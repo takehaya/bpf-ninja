@@ -99,6 +99,12 @@ func TestIntegrationLoader(t *testing.T) {
 		{"region-validated", "hook", true, nil, func(r *Rule) {}},
 		{"region-rejected", "plain", false, nil, func(r *Rule) {}},
 		{"region-rejected-closed", "refused", true, nil, func(r *Rule) {}},
+		// The instructions read again after the validator ran are compared
+		// with the ones validated: changed or unreadable, the rewrite is not
+		// loaded.
+		{"region-reread-same", "hook", true, nil, func(r *Rule) {}},
+		{"region-reread-changed", "plain", false, nil, func(r *Rule) {}},
+		{"region-reread-failed", "refused", true, nil, func(r *Rule) {}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("SYSCALLHOOK_INTEGRATION_CHILD", tc.expected)
@@ -135,11 +141,20 @@ func TestIntegrationLoader(t *testing.T) {
 			if tc.name == "discover-only" {
 				opts.Rules = nil
 			}
-			if tc.name == "region-validated" {
+			if tc.name == "region-validated" || strings.HasPrefix(tc.name, "region-reread") {
 				opts.RegionValidator = []string{regionvalBinary(t)}
 			} else if strings.HasPrefix(tc.name, "region-rejected") {
 				opts.RegionValidator = []string{fakeValidator(t, `echo '{"validated":false,"structure":{"failed_stage":"kappa","reason":"forced"}}'`)}
 			}
+			rereads := 0
+			opts.rereadFault = map[string]func([]byte, error) ([]byte, error){
+				"region-reread-same": func(again []byte, err error) ([]byte, error) { rereads++; return again, err },
+				"region-reread-changed": func(again []byte, err error) ([]byte, error) {
+					rereads++
+					return append(bytes.Clone(again[:len(again)-1]), again[len(again)-1]^1), err
+				},
+				"region-reread-failed": func([]byte, error) ([]byte, error) { rereads++; return nil, errors.New("forced read error") },
+			}[tc.name]
 			code, err := Run(ctx, child, opts)
 			data, _ := os.ReadFile(out.Name())
 			t.Logf("supervisor:\n%sloader:\n%s", &logs, data)
@@ -214,6 +229,14 @@ func TestIntegrationLoader(t *testing.T) {
 			if strings.HasPrefix(tc.name, "region-rejected") && !strings.Contains(logs.String(),
 				"injection skipped: region validator rejected the transform: not validated: stage kappa: forced; probe was not installed") {
 				t.Fatal("no region validator rejection reported")
+			}
+			if reason := map[string]string{"region-reread-changed": "the instructions in the tracee changed while they were validated",
+				"region-reread-failed": "forced read error"}[tc.name]; reason != "" && !strings.Contains(logs.String(),
+				"injection skipped: region validator rejected the transform: "+reason+"; probe was not installed") {
+				t.Fatal("no rejection of the instructions read again reported")
+			}
+			if strings.HasPrefix(tc.name, "region-reread") && rereads == 0 {
+				t.Fatal("the instructions were not read again")
 			}
 		})
 	}
@@ -862,7 +885,7 @@ func integrationCause(name string) string {
 		return "selector"
 	case strings.HasPrefix(name, "preload"):
 		return "stack"
-	case strings.HasPrefix(name, "region-rejected"):
+	case strings.HasPrefix(name, "region-rejected"), strings.HasPrefix(name, "region-reread"):
 		return "checker"
 	}
 	return "transform"
