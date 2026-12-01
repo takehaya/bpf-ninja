@@ -27,8 +27,10 @@ lint: ## Run lefthook pre-commit on all files
 	lefthook run pre-commit --all-files
 
 lint-ci: ## Run lefthook pre-commit on changed files (for CI)
+	@git rev-parse --verify --quiet '$(DIFF_FROM_BRANCH_NAME)^{commit}' >/dev/null || \
+		{ echo "lint-ci: $(DIFF_FROM_BRANCH_NAME) is not a commit" >&2; exit 1; }
 	@if ! git diff --quiet $(DIFF_FROM_BRANCH_NAME) HEAD; then \
-		git diff --name-only -z $(DIFF_FROM_BRANCH_NAME) HEAD | xargs -0 lefthook run pre-commit --file; \
+		git diff --name-only -z --diff-filter=d $(DIFF_FROM_BRANCH_NAME) HEAD | lefthook run pre-commit --files-from-stdin; \
 	fi
 
 test: test-unit
