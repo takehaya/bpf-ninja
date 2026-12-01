@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0](https://github.com/takehaya/bpf-ninja/compare/v0.33.1...v0.34.0) (2026-12-01)
+
+
+### 🎉 Features
+
+* **inject-run:** validate each rewrite with the region validator before it loads ([#343](https://github.com/takehaya/bpf-ninja/issues/343)) ([8c00cbc](https://github.com/takehaya/bpf-ninja/commit/8c00cbc3dbd24caa70b6a7a677d7703ee4c9b851))
+
 ## [0.33.1](https://github.com/takehaya/bpf-ninja/compare/v0.33.0...v0.33.1) (2026-11-24)
 
 
