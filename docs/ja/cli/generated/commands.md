@@ -59,6 +59,7 @@ COMMANDS:
    set         manage pinned-map match sets (see --set / --arg-filter @NAME)
    merge       merge leftover per-CPU tag shards from --split-by-tag into one pcap-ng per tag
    inject-run  run an unmodified BPF loader under the experimental ptrace injector
+   regionval   check capture files with the region validator and print one JSON result per line (see tools/regionval/README.md)
    help, h     Shows a list of commands or help for one command
 
 GLOBAL OPTIONS:
@@ -864,6 +865,7 @@ OPTIONS:
    --stop-every-syscall    stop the target at every syscall, not only at program and BTF loads; the default falls back to this where its seccomp filter cannot be used
    --lookups-json string   write every loaded XDP, tc, cgroup_skb and netfilter program's lookups and maps, with a rule to edit, as JSON to this file; rules become optional
    --lookups-kinds string  with --lookups-json, the comma-separated kinds to list and name in each rule: lookups, map_calls, helpers, kfuncs, tail_calls, entry (default all); lookups alone writes a hook rule for the maps with lookups
+   --validate-regions      validate each rewrite with the region validator (bpf-ninja regionval) before it loads; a rewrite it does not validate, or one the checker cannot be applied to, is treated as a checker rejection
    --help, -h              show help
 
 GLOBAL OPTIONS:
@@ -931,4 +933,78 @@ GLOBAL OPTIONS:
 | <code>stop-every-syscall</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>lookups-json</code> | <code>string</code> | <code></code> | false | false | <code></code> |
 | <code>lookups-kinds</code> | <code>string</code> | <code></code> | false | false | <code></code> |
+| <code>validate-regions</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
+| <code>help, h</code> | <code>bool</code> | <code>(help では省略)</code> | false | false | <code></code> |
+
+## bpf-ninja regionval
+
+```text
+NAME:
+   bpf-ninja regionval - check capture files with the region validator and print one JSON result per line (see tools/regionval/README.md)
+
+USAGE:
+   bpf-ninja regionval [options] capture.json...
+
+OPTIONS:
+   --help, -h  show help
+
+GLOBAL OPTIONS:
+   --interface string, -i string                    network interface to capture on
+   --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
+   --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
+   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --write string, -w string                        write packets to pcap file instead of stdout
+   --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both (see README). tc-entry / tc-exit are deprecated aliases (default: "entry")
+   --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
+   --count int, -c int                              exit after capturing N packets (0 = unlimited) (default: 0)
+   --func string [ --func string ]                  attach to a specific __noinline subfunction (by BTF name) instead of the entry function; repeatable; distinct names select multiple targets, skipping unavailable functions with warnings
+   --allow-dispatcher-slot                          allow probes on unreplaced global dispatcher functions (may block later freplace with EBUSY)
+   --list-funcs                                     list BTF functions with loaded availability and exit
+   --list-progs                                     list programs reachable from the target: freplace + tail calls + CPUMAP/DEVMAP/DEVMAP_HASH redirect targets (followed transitively), then exit
+   --list-maps                                      with --list-progs, also list each function's calls and the maps it uses, with the op (lookup, update, delete, tail_call, ...) and source line, as a tree that replaces the --list-progs text; needs root to read the translated instructions
+   --lookups-json string                            with --list-maps, read the file inject-run --lookups-json wrote and mark each map use with the load-time site of the same call and why it cannot be instrumented
+   --json                                           emit --list-progs / --list-funcs / --list-params output as JSON on stdout instead of human-readable text on stderr
+   --site string                                    capture at one injected site: a label or pc from the file inject-run --hooks-json wrote (needs --hooks-json and one -p); sets --func to the site's hook, adds --arg-filter site==PC, ANDed with other --arg-filter, and does not follow reloads
+   --hooks-json string                              with --site, the file inject-run --hooks-json wrote; its entry for -p must have the loaded program's tag
+   --arg-filter string [ --arg-filter string ]      filter by function argument value (requires --func or an entry function with filterable parameters); format: param=value (or ==), param!=value, param>=val, param<=val, param=min..max; also param->member.member with constant array indexes as in param->member[N].member, param[0], status.ret and status.flags at a generated hook, be16/32/64(value) for equality, pointer=null/!=null, or @NAME to match against a --set pinned-map set
+   --set string [ --set string ]                    define a named match set backed by a pinned BPF hash map: NAME=/sys/fs/bpf/path[,key(field=arg:param,...)]; reference it with --arg-filter @NAME (function arg) or the DSL predicate layer[field in @NAME] (packet field). Use bpf-ninja set to update entries during capture without re-attaching
+   --list-params                                    list filterable parameters for the target function (requires --func or an entry function with filterable parameters) and exit
+   --members                                        with --list-params, show pointer members and whether --arg-filter / --arg-echo accepts them
+   --members-depth int                              maximum named member levels with --list-params --members (1..32) (default: 3)
+   --arg-echo                                       diagnostic: print integer args (or positional argument expressions, as for --arg-filter) for each call (gated by --arg-filter if set) instead of capturing packets; requires --func or an entry function with filterable parameters; combine with -c N to stop after N
+   --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
+   --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
+   --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --verbose, -v                                    verbose output to stderr
+   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
+   --cpuprofile string                              write Go cpu profile to file (bench / debugging)
+   --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
+   --bench-drop                                     (--mode xdp only) return XDP_DROP after capturing instead of XDP_PASS, bypassing kernel skb-create / IP drop path. Bench-only; production should leave this off
+   --no-cpu-affinity                                disable pinning each per-shard ringbuf reader to its producer CPU (diagnostic opt-out)
+   --no-follow                                      observe only the programs given at start; by default a capture at a hook inject-run generated also attaches to programs loaded later that carry the hook
+   --ringbuf-size int                               total ringbuf capacity in MiB (power of two, at most 2048); in sharded modes split evenly across CPUs (default: 64)
+   --legacy-timestamp                               use a per-batch userland time.Now() instead of the per-packet kernel bpf_ktime_get_ns() timestamp
+   --raw-dump                                       dump ringbuf records verbatim to per-CPU .raw files; reconstruct standard pcap-ng offline via bpf-ninja convert
+   --split-by-tag                                   route matched packets to a separate pcap per set-map value (tag): -w out.pcap yields out.<tag>.pcap. requires -w (not stdout); live per-CPU files are flushed each second so they can be pulled mid-capture
+   --max-bytes int                                  stop the whole capture once total output bytes reach N (pcap-ng packet-block bytes; per-file headers excluded, batch-granular). Works with or without --split-by-tag; the shards are merged and the process exits 0 as with -c. Per-tag caps moved to the set entries: set add ... max-bytes=N (0 / omitted = uncapped) (default: 0)
+   --finalize-on-del                                with --split-by-tag and --set: when a tag's last set entry is removed and a kernel grace period and reader drain barrier have completed, flush+close its per-CPU shards and merge them into <stem>.<tag><ext> while the capture keeps running — the merged file appearing is the completion ack. Finalized tags are single-use: re-added entries with that tag stay blocked
+   --exit-when-capped                               with --split-by-tag and --set: exit 0 once every entry that has a per-entry cap (set add ... max-bytes=N) reached it; uncapped entries and tag 0 do not participate
+   --fast-reader                                    use the in-tree mmap+atomic batch ringbuf reader instead of cilium/ebpf's per-record API; supported in both --raw-dump and pcap-ng paths
+   --no-wakeup                                      set BPF_RB_NO_WAKEUP on every ringbuf submit, so the kernel never wakes the reader; each fast-reader shard then polls every 1 ms, even when idle, instead of waiting up to 50 ms for a quarter of its ring to fill. requires --fast-reader
+   --busy-poll                                      spin the fast-reader shard goroutines on ReadBatch instead of blocking in epoll_wait; the consumer never sleeps so it drains continuously and needs no wakeup. burns a core per shard. requires --fast-reader; pair with --no-wakeup
+   --rx-cores int                                   pin all shard readers to permitted CPU IDs >=N; every producer shard is drained. requires --fast-reader; configure RX affinity separately (default: 0)
+   --in-memory-buffer int                           if >0, allocate this many MiB per raw-dump shard in a pre-touched mmap buffer; hold bytes until Close to bypass write(2) and tmpfs page faults in the hot path (raw-dump only) (default: 0)
+   --rx-hwts                                        use NIC hardware timestamps (bpf_xdp_metadata_rx_timestamp kfunc, Linux 6.8+); --mode xdp only; software fallback if kfunc / driver unsupported
+   --tc-vlan-reinsert                               at tc, put the outer VLAN tag the kernel moved into skb metadata back into the DSL filter's bytes, so the filter matches the frame as on the wire (eth/vlan[tci==100]/... works; eth/ipv4/tcp no longer matches tagged frames). Captured bytes are unchanged. Refused with a filter at a static --func whose context is read with bpf_probe_read_kernel. Default off
+   --observer-prefetch                              force the fentry/fexit filter to probe_read the full 512-byte scratch regardless of the chain's actual prefix needs. Trades a per-packet helper-CPU cost for warming the ice driver's L1 dcache; on prod_tx_reflect-style targets this accelerated the observed XDP program by ~70% in our measurements. Default off — most deployments prefer lower observer CPU
+   --latency-sample-period int                      if >0, sample every Nth ringbuf record's BPF-submit→reader-read latency per shard. Samples land in --latency-sample-output (default stderr summary) for offline percentile analysis. Raw-dump path only (default: 0)
+   --latency-sample-output string                   tsv path to dump latency samples (one int64 ns per line). Empty = print summary (p50/p90/p99/p99.9/p99.99/max) to stderr
+   --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
+   --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
+```
+
+| Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
+|---|---|---|---|---|---|
 | <code>help, h</code> | <code>bool</code> | <code>(help では省略)</code> | false | false | <code></code> |

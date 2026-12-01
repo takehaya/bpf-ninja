@@ -58,6 +58,9 @@ func testInjectRunCommand(t *testing.T, every bool) {
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("target ran despite unwritable --hooks-json")
 	}
+	if err := newRootCommand().Run(context.Background(), args("--validate-regions", "--", "/bin/true")); err != nil {
+		t.Fatal(err)
+	}
 	if err := newRootCommand().Run(context.Background(), args("--")); err == nil {
 		t.Fatal("accepted missing target")
 	}

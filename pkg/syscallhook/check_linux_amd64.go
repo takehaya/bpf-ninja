@@ -13,11 +13,17 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/injectcheck"
 )
 
-func loadCheckPolicy(err error, failClosed bool) (bool, error) {
+// loadCheckPolicy says whether the checker checks a rewrite whose check
+// inputs gave err. With the region validator (validate), a rewrite the
+// checker cannot be applied to is rejected, since it would load unvalidated.
+func loadCheckPolicy(err error, failClosed, validate bool) (bool, error) {
 	if err == nil {
 		return true, nil
 	}
 	if errors.Is(err, inject.ErrCheckerNotApplicable) {
+		if validate {
+			return false, checkerRejection{fmt.Errorf("region validator rejected the transform: %v, so the rewrite was not validated; probe was not installed", err)}
+		}
 		if failClosed {
 			return false, err
 		}

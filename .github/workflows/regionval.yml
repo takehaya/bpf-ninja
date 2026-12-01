@@ -6,10 +6,14 @@ on:
     branches: [main]
     paths:
       - "tools/regionval/**"
+      - "go.mod"
+      - "go.sum"
       - ".github/workflows/regionval.yml"
   pull_request:
     paths:
       - "tools/regionval/**"
+      - "go.mod"
+      - "go.sum"
       - ".github/workflows/regionval.yml"
 
 permissions:
@@ -36,8 +40,8 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: tools/regionval/go.mod
-          cache-dependency-path: tools/regionval/go.sum
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
 
       - name: Install Dafny, goimports and golangci-lint
         run: |

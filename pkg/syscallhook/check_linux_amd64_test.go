@@ -79,13 +79,22 @@ func TestCallxCheckPolicy(t *testing.T) {
 	if !errors.Is(notApplicable, inject.ErrCheckerNotApplicable) {
 		t.Fatalf("callx was not classified: %v", notApplicable)
 	}
-	check, err := loadCheckPolicy(notApplicable, false)
+	check, err := loadCheckPolicy(notApplicable, false, false)
 	if check || err != nil {
 		t.Fatalf("default did not proceed unchecked: check=%v err=%v", check, err)
 	}
-	check, err = loadCheckPolicy(notApplicable, true)
+	check, err = loadCheckPolicy(notApplicable, true, false)
 	if check || !errors.Is(err, inject.ErrCheckerNotApplicable) {
 		t.Fatalf("fail-closed did not refuse: check=%v err=%v", check, err)
+	}
+	// With the region validator the rewrite is rejected in both modes, as a
+	// checker rejection, and the message says why it was not validated.
+	for _, failClosed := range []bool{false, true} {
+		check, err = loadCheckPolicy(notApplicable, failClosed, true)
+		if check || !errors.As(err, &checkerRejection{}) || refusalCause(err, nil, false) != "checker" || !strings.Contains(err.Error(),
+			"region validator rejected the transform: checker not applicable: cannot pair indirect callx at instruction 0, so the rewrite was not validated") {
+			t.Fatalf("fail-closed=%v with the validator: check=%v err=%v", failClosed, check, err)
+		}
 	}
 }
 
@@ -161,7 +170,7 @@ func TestRefusalCause(t *testing.T) {
 			t.Errorf("refusalOutcome(%v, %d) = %q, want %q", tc.refused, tc.ret, got, tc.want)
 		}
 	}
-	if _, err := loadCheckPolicy(fmt.Errorf("bad"), false); !errors.As(err, &checkerRejection{}) {
+	if _, err := loadCheckPolicy(fmt.Errorf("bad"), false, false); !errors.As(err, &checkerRejection{}) {
 		t.Fatalf("loadCheckPolicy: %v", err)
 	}
 }

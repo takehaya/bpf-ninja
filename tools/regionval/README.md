@@ -16,8 +16,11 @@ the Dafny core, which is proved sound (see [Dafny core](#dafny-core)). The Go
 core in `core/` runs on every window as well and gives the rule and reason
 of a failure. The output marks every window where the two cores differ.
 
-regionval is its own Go module, separate from the bpf-ninja binary, and it does
-not import bpf-ninja's packages. Its only input is the capture file.
+regionval is part of the bpf-ninja module and of the bpf-ninja binary, as
+`bpf-ninja regionval`, but shares no code with the rewriter or the load-time
+checker: its packages import no other package of the module, and only the
+bpf-ninja command imports them (`TestIndependentOfTheRewriter` fails
+otherwise). Its only input is the capture file.
 
 ## Running it
 
@@ -29,6 +32,7 @@ needs golangci-lint, and the proof steps need Dafny (see
 cd tools/regionval
 make build                         # ./regionval
 ./regionval capture.json...        # one JSON result per line on stdout
+bpf-ninja regionval capture.json...  # the same, from the bpf-ninja binary
 make test                          # Go tests, no Dafny needed
 ./scripts/corpus.sh DIR            # every *.json under DIR, with a summary
 make ci                            # what CI runs (Dafny, Go tests, golangci-lint)
@@ -109,7 +113,9 @@ ignores the rest:
 | `floors` | `[{"name": func, "floor": f}]`, the lowest stack offset each original function uses |
 | `hints.certificate.original` | where each original instruction sits in T; not trusted, the `kappa` check below verifies it |
 
-bpf-ninja does not write capture files yet. The files under
+`bpf-ninja inject-run --validate-regions` writes such a file for each
+rewrite its load-time checker accepted, runs `bpf-ninja regionval` on it before
+the load and removes it; see `docs/en/inject-run.md`. The files under
 `testdata/captures` were taken from loads on Linux 6.12.
 
 ## What it checks
@@ -125,7 +131,10 @@ validated.
 - `funcs`: func_info and BTF give the function boundaries of O and T. A
   function of T whose name is not in O was inserted (a hook or a wrapper).
 - `floors`: each floor entry is unique and in `[-512, 0]`. A function without
-  a floor is not a structure failure; its windows fail rule `C1`.
+  a floor is not a structure failure; its windows fail rule `C1`. Each floor
+  is then rounded down to a multiple of 8 (-12 becomes -16), the floor
+  `Floor8` at which the whole-run theorem takes the windows to be valid
+  (`dafny/sim/Rewrite.dfy`), and both cores use the rounded floor.
 - `kappa`: each original instruction appears in T, in order, with the same
   opcode, registers, offset and immediate. Jump offsets and function references
   must match after relocation. A helper call that bpf-ninja wrapped appears as
@@ -133,8 +142,7 @@ validated.
 - `edges`: each original jump and function reference lands on the relocated
   target.
 - `windows`: the inserted code between two original instructions can be cut
-  into windows, for example an entry prologue and the prelude of the first
-  site do not overlap.
+  into windows (see [Shared runs](#shared-runs)).
 - `calls`: every call to an inserted function targets a function start and
   comes from an allowed place, every inserted function is called (a wrapper
   exactly once), and every inserted instruction belongs to exactly one window.
@@ -165,11 +173,52 @@ conditions can hold, so this covers more paths than can run. At the end of
 each path it checks the obligations below by comparing symbolic terms. Two terms that are equal but
 written differently compare as unequal, so that case fails closed.
 
+### Shared runs
+
+Two kinds of inserted run belong to two windows, and nothing in T marks
+where the first ends: the run between two adjacent original helper calls
+I-1 and I (the postlude of I-1 and the prelude of I), and the run before a
+helper call or hooked kfunc centre that is the first instruction of its
+function (the prologue and the prelude of the call). For such a run
+`layout.go` (`splitShared`) tries each cut b, from the end of the run to its
+start, so that the first cut tried gives I no prelude. The cut sets e(I),
+the entry of I, to b. A cut is kept when
+
+- every original branch to I lands on b (with such a branch only that cut
+  is tried),
+- no hook call in the run that `RB` binds at a lookup (a parameter named
+  `key` or `value`) leaves a site window centred on a lookup helper, when
+  I-1 or I is one; otherwise a cut could move the hook into a window that
+  gets no `RB` check, and
+- the Dafny core validates the windows the cut changes: those of I-1 or the
+  prologue, and of I.
+
+If no cut is kept, the load fails stage `windows`. The cut is outside the
+proof. With the kept cut, every window is judged again and the structure
+checks run, as for any other load. The whole-run theorem (see
+[From windows to whole runs](#from-windows-to-whole-runs)) takes the
+decomposition into windows as given and holds for any one that meets its
+conditions, so a load validated with a cut other than the one bpf-ninja
+meant is still covered. `RB` is outside the theorem, hence the second
+condition.
+
+Where three or more calls are adjacent, the runs between them share the
+window of each middle call and form a chain. A chain is cut from its first
+run to its last: each run keeps the first cut that validates, with the runs
+before it at their kept cuts and the runs after it at their ends. If a run
+has no such cut, the chain is cut again from its last run to its first, with
+the runs before each run at their ends. A chain that validates only with a
+combination neither order reaches is refused (`TestSharedRunChainOrder`).
+Each cut tried cuts all of T again and judges up to two windows, so the
+search time grows with the number of cuts tried times the length of T and
+of the run, and a large program with many shared runs can take seconds.
+
 ### Obligations
 
 The `rule` of a window that is not validated is one of these. Here f is the
-floor of the function that holds the window, and "entry value" is the value a
-register or stack byte had when the window started.
+floor of the function that holds the window, rounded down to a multiple of
+8, and "entry value" is the value a register or stack byte had when the
+window started.
 
 | Rule | Obligation |
 |---|---|
@@ -297,6 +346,12 @@ wrong.
   report for the original program and is taken as given. The original program
   uses no stack below its floor, so a helper called with the original
   arguments writes only `[f, 0)`.
+- **Function names.** The capture holds the rewritten program's BTF but not
+  the original's. The names of the original functions, and with them the
+  floor each function gets, are read from the rewritten program's BTF at the
+  type ids of the original func_info. A rewriter that swapped the names of
+  two FUNC types consistently would give each function the other's floor,
+  and regionval would not notice.
 - **The Dafny specification.** `dafny/src/Semantics.dfy` and `Bits.dfy` (the
   semantics of the allowed instructions and the Dafny decoder) match the
   kernel, and `Obligations.dfy` states what a window must keep. The
@@ -352,7 +407,11 @@ wrong.
 - **Window cutting, kinds and the contract.** The code that cuts T into
   windows and assigns each window's kind (`layout.go`) is outside the proof,
   and so is `dafny/contract`, which makes the checks outside `Validate` and
-  picks the spec for each kind. The contract rejects an unknown kind.
+  picks the spec for each kind. The contract rejects an unknown kind. Where
+  a shared run is cut, the cut must be one decomposition of T (one e(I),
+  windows that do not overlap), which the `edges` and `calls` checks
+  verify. `RB` checks the hook calls a cut puts into a lookup's window, and
+  `rbKept` keeps a cut from moving a hook call that `RB` binds out of it.
 - **The specs.** The presets in `dafny/src/Api.dfy` say which obligations
   each window kind gets.
   The proof holds for any spec; whether a spec asks enough of its kind is
@@ -369,7 +428,11 @@ wrong.
 - **The wrapper.** `dafny/regionvaldafny` converts the window bytes and the
   spec to Dafny values and the verdict back.
 - **What was checked is what was loaded.** The capture records the exact
-  instructions given to the kernel.
+  instructions given to the kernel. `inject-run --validate-regions` reads them
+  from the loader's memory again after regionval returns and refuses the load
+  if they changed, but a thread of the loader can still change them after
+  that read, and the function records in the capture come from bpf-ninja's
+  own copy, not from the loader's memory that the kernel reads.
 - **From windows to the program.** regionval shows that every window meets its
   obligations. `dafny/sim` proves that validated windows imply the same
   observation for whole runs, in a model of the original and the rewritten
@@ -491,7 +554,7 @@ bundles .NET and Z3 4.12.1. `dafny translate go` also needs `goimports`
 (`go install golang.org/x/tools/cmd/goimports@v0.52.0`).
 
 The `regionval` workflow verifies the core on every change under
-`tools/regionval`. The `regionval-sim` workflow runs `make verify-sim` when a
+`tools/regionval` or to `go.mod` and `go.sum`. The `regionval-sim` workflow runs `make verify-sim` when a
 file under `dafny/` or the Makefile changes, or when started by hand, and
 keeps a CSV with the duration and resource count of every batch.
 
@@ -512,9 +575,10 @@ between runs.
 
 ## Tests
 
-- `testdata/captures`: five real captures. The test pins the result of each:
-  four validated (covering site, hook, entry, callback, pass and wrapper
-  windows) and one that fails the structure check.
+- `testdata/captures`: five real captures. The test pins the result of
+  each: all five validated (covering site, hook, entry, callback, pass and
+  wrapper windows, and a prologue that runs into a helper call at the
+  function's first instruction).
 - `testdata/export`: synthetic captures. The `clean` set must be validated.
   Each capture in `planted` has one planted fault and must be rejected by one
   specific rule.

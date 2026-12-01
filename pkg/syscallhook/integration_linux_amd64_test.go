@@ -94,6 +94,11 @@ func TestIntegrationLoader(t *testing.T) {
 		// The discover cases also set OnDiscover; discover-only has no rule.
 		{"discover-auto", "hook", true, nil, func(r *Rule) { r.Auto, r.Map = true, "" }},
 		{"discover-only", "plain", true, nil, func(r *Rule) {}},
+		// The region validator validates the rewrite; one that does not ends
+		// the load as a checker rejection does.
+		{"region-validated", "hook", true, nil, func(r *Rule) {}},
+		{"region-rejected", "plain", false, nil, func(r *Rule) {}},
+		{"region-rejected-closed", "refused", true, nil, func(r *Rule) {}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("SYSCALLHOOK_INTEGRATION_CHILD", tc.expected)
@@ -129,6 +134,11 @@ func TestIntegrationLoader(t *testing.T) {
 			}
 			if tc.name == "discover-only" {
 				opts.Rules = nil
+			}
+			if tc.name == "region-validated" {
+				opts.RegionValidator = []string{regionvalBinary(t)}
+			} else if strings.HasPrefix(tc.name, "region-rejected") {
+				opts.RegionValidator = []string{fakeValidator(t, `echo '{"validated":false,"structure":{"failed_stage":"kappa","reason":"forced"}}'`)}
 			}
 			code, err := Run(ctx, child, opts)
 			data, _ := os.ReadFile(out.Name())
@@ -197,6 +207,13 @@ func TestIntegrationLoader(t *testing.T) {
 			}
 			if tc.name == "dispatch" && !strings.Contains(logs.String(), ", static, dispatch") {
 				t.Fatal("no dispatch hook reported")
+			}
+			if tc.name == "region-validated" && !strings.Contains(logs.String(), `program "p": region validator validated windows=`) {
+				t.Fatal("no region validation reported")
+			}
+			if strings.HasPrefix(tc.name, "region-rejected") && !strings.Contains(logs.String(),
+				"injection skipped: region validator rejected the transform: not validated: stage kappa: forced; probe was not installed") {
+				t.Fatal("no region validator rejection reported")
 			}
 		})
 	}
@@ -674,6 +691,10 @@ func TestIntegrationJumpLimit(t *testing.T) {
 			"2 sites requested, 1 kept after 1 trial loads", "lookup branches miss-first"}, []string{"injection skipped"}},
 		{"both-fail-closed", "both", "hook", true, nil, []string{"retrying with lookup misses first", "retrying with fewer sites",
 			"2 sites requested, 1 kept after 1 trial loads", "lookup branches miss-first"}, []string{"injection skipped"}},
+		// The region validator validates each rewrite that is sent: both
+		// layouts and the one the retry keeps, not the retry's trials.
+		{"both-validated", "both", "hook", true, nil, []string{"retrying with lookup misses first", "retrying with fewer sites",
+			"2 sites requested, 1 kept after 1 trial loads", "lookup branches miss-first"}, []string{"injection skipped"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("SYSCALLHOOK_JUMP_CHILD", tc.shape+":"+tc.expected)
@@ -688,8 +709,12 @@ func TestIntegrationJumpLimit(t *testing.T) {
 			var injected []Injection
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			code, err := Run(ctx, []string{os.Args[0], "-test.run=^TestIntegrationJumpLimit$"}, Options{Rules: []Rule{rule}, FailClosed: tc.closed,
-				Stdout: out, Stderr: out, Log: &logs, OnInject: func(inj Injection) { injected = append(injected, inj) }})
+			opts := Options{Rules: []Rule{rule}, FailClosed: tc.closed,
+				Stdout: out, Stderr: out, Log: &logs, OnInject: func(inj Injection) { injected = append(injected, inj) }}
+			if tc.name == "both-validated" {
+				opts.RegionValidator = []string{regionvalBinary(t)}
+			}
+			code, err := Run(ctx, []string{os.Args[0], "-test.run=^TestIntegrationJumpLimit$"}, opts)
 			data, _ := os.ReadFile(out.Name())
 			t.Logf("supervisor:\n%sloader:\n%s", &logs, data)
 			if err != nil || code != 0 {
@@ -707,6 +732,15 @@ func TestIntegrationJumpLimit(t *testing.T) {
 				if strings.Contains(logs.String(), text) {
 					t.Errorf("log has %q", text)
 				}
+			}
+			// Three sent rewrites per load; the kept one loads inside the
+			// retry, before its summary.
+			const validated = `program "p": region validator validated windows=`
+			text := logs.String()
+			last := strings.LastIndex(text, validated)
+			if tc.name == "both-validated" && (strings.Count(text, validated) != 3*len(injected) ||
+				last < strings.LastIndex(text, "retrying with fewer sites") || last > strings.LastIndex(text, "1 kept after")) {
+				t.Error("not each sent rewrite, the kept one last, was validated")
 			}
 		})
 	}
@@ -828,6 +862,8 @@ func integrationCause(name string) string {
 		return "selector"
 	case strings.HasPrefix(name, "preload"):
 		return "stack"
+	case strings.HasPrefix(name, "region-rejected"):
+		return "checker"
 	}
 	return "transform"
 }
