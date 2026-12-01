@@ -14,7 +14,7 @@ import (
 // import no other package of the module, and only the bpf-ninja command
 // imports them. Every Go file of the module counts, tests included.
 func TestIndependentOfTheRewriter(t *testing.T) {
-	const module, self = "github.com/takehaya/bpf-ninja/", "github.com/takehaya/bpf-ninja/tools/regionval"
+	const module, self = "github.com/takehaya/bpf-ninja", "github.com/takehaya/bpf-ninja/tools/regionval"
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -44,9 +44,10 @@ func TestIndependentOfTheRewriter(t *testing.T) {
 		inside := strings.HasPrefix(rel, "tools/regionval/")
 		for _, spec := range f.Imports {
 			imp, _ := strconv.Unquote(spec.Path.Value)
+			ofModule := imp == module || strings.HasPrefix(imp, module+"/")
 			validator := imp == self || strings.HasPrefix(imp, self+"/")
 			switch {
-			case inside && strings.HasPrefix(imp, module) && !validator:
+			case inside && ofModule && !validator:
 				t.Errorf("%s imports %s: the validator must not use the rest of the module", rel, imp)
 			case !inside && validator && !strings.HasPrefix(rel, "cmd/bpf-ninja/"):
 				t.Errorf("%s imports %s: only cmd/bpf-ninja may use the validator", rel, imp)
