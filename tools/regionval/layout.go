@@ -264,19 +264,42 @@ type shared struct {
 // extract partitions the inserted instructions into windows and
 // returns e(i), the T index a branch to original i must land on. A shared
 // run is cut where every window the cut changes is validated (splitShared).
+// Runs that share the window of the call between them form a chain; a chain
+// is cut from its first run to its last, and only if that finds no cut,
+// from its last run to its first.
 func (l *Layout) extract(wrapped map[int]int) (map[int]int, error) {
 	cut := map[int]int{}
 	entry, runs, err := l.cutWindows(wrapped, cut)
 	if err != nil || len(runs) == 0 {
 		return entry, err
 	}
-	for _, r := range runs {
-		if err := l.splitShared(wrapped, cut, r); err != nil {
-			return nil, err
+	for s, e := 0, 0; s < len(runs); s = e {
+		for e = s + 1; e < len(runs) && runs[e].fn == runs[e-1].fn && !runs[e].prologue && runs[e].orig == runs[e-1].orig+1; e++ {
+		}
+		if err := l.cutChain(wrapped, cut, runs[s:e]); err != nil {
+			back := slices.Clone(runs[s:e])
+			slices.Reverse(back)
+			if e-s == 1 || l.cutChain(wrapped, cut, back) != nil {
+				return nil, err
+			}
 		}
 	}
 	entry, _, err = l.cutWindows(wrapped, cut)
 	return entry, err
+}
+
+// cutChain cuts the runs of one chain in the order given. If a run has no
+// cut, it leaves every run of the chain at its end and returns the error.
+func (l *Layout) cutChain(wrapped, cut map[int]int, chain []shared) error {
+	for _, r := range chain {
+		if err := l.splitShared(wrapped, cut, r); err != nil {
+			for _, q := range chain {
+				delete(cut, q.orig)
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // splitShared tries the cuts of r from its end to its start and keeps the

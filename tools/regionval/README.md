@@ -197,10 +197,15 @@ checks run, as for any other load. The whole-run theorem (see
 decomposition into windows as given and holds for any one that meets its
 conditions, so a load validated with a cut other than the one bpf-ninja
 meant is still covered. `RB` is outside the theorem, hence the second
-condition. Runs are cut one after the other: where three or more calls are
-adjacent, a run keeps the first cut that validates while the runs after it
-are cut at their ends, and a combination that only a joint choice would
-find is not found.
+condition.
+
+Where three or more calls are adjacent, the runs between them share the
+window of each middle call and form a chain. A chain is cut from its first
+run to its last: each run keeps the first cut that validates, with the runs
+before it at their kept cuts and the runs after it at their ends. If a run
+has no such cut, the chain is cut again from its last run to its first, with
+the runs before each run at their ends. A chain that validates only with a
+combination neither order reaches is refused (`TestSharedRunChainOrder`).
 
 ### Obligations
 

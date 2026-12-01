@@ -222,3 +222,37 @@ func TestSharedRunChain(t *testing.T) {
 	}
 	wantWindows(t, "chain", p, []win{{"prologue", 0, 1, -1}, {"site", 2, 9, 2}, {"site", 9, 16, 9}, {"site", 16, 23, 16}, {"hook", 24, 26, -1}})
 }
+
+// Chains of adjacent calls to helper 7 (no arguments): the runs share the
+// window of each middle call. late: the second run writes r0, so it is
+// valid only as the third call's prelude; the left-to-right search judges
+// the middle call with all of the second run as its postlude and finds no
+// cut, so the chain is cut again from its end. early is its mirror image.
+// lateRestore: the first run saves and clobbers r6 and the second restores
+// it, so both belong to the middle call; cut from the end first, the middle
+// call would be judged with no prelude and fail, which the left-to-right
+// order, tried first, avoids. both needs the first order for its first two
+// runs and the second for its last two; a joint choice exists, but neither
+// order finds it, so it is refused.
+func TestSharedRunChainOrder(t *testing.T) {
+	chain := func(n int, runs ...[]a) pair {
+		o := []a{mov(6, 1).begins("main")}
+		tt := []a{mov(6, 1).begins("main")}
+		kappa := []int{0}
+		for i := 0; i < n; i++ {
+			o = append(o, helper(7))
+			if i > 0 {
+				tt = append(tt, runs[i-1]...)
+			}
+			kappa = append(kappa, len(tt))
+			tt = append(tt, helper(7))
+		}
+		kappa = append(kappa, len(tt))
+		return pair{o: append(o, exit()), t: append(tt, exit()), kappa: kappa, floor: -8}
+	}
+	save, clobber, restore, store, r0 := stx(-16, 6), movi(6, 0), ldx(6, -16), stx(-24, 6), movi(0, 0)
+	wantWindows(t, "late", chain(3, []a{save}, []a{r0}), []win{{"site", 1, 3, 1}, {"site", 4, 6, 5}})
+	wantWindows(t, "early", chain(3, []a{r0}, []a{save}), []win{{"site", 2, 5, 3}})
+	wantWindows(t, "lateRestore", chain(3, []a{save, clobber}, []a{restore}), []win{{"site", 2, 6, 4}})
+	wantNoCut(t, "both", chain(5, []a{save, clobber}, []a{restore}, []a{store}, []a{r0}))
+}
