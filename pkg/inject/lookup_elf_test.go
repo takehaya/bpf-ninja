@@ -60,9 +60,22 @@ char _license[] SEC("license") = "GPL";
 	if err != nil || len(sites) != 2 {
 		t.Fatalf("discovery: %+v, %v", sites, err)
 	}
+	src, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(elf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A site names the file its line's line_info record names. For lines under
+	// #line, clang 21 records the #line file and clang 18 the file of the
+	// enclosing function, so the expectation comes from the object.
+	files := map[uint32]string{}
+	for _, ins := range src.Programs["ingress"].Instructions {
+		if source, ok := ins.Source().(*btf.Line); ok {
+			files[source.LineNumber()] = source.FileName()
+		}
+	}
 	for i, site := range sites {
 		if site.MapName != "sessions" || site.KeyTypeName != "u32" || site.ValueTypeName != "session" ||
-			site.FuncName != "ingress" || !strings.HasSuffix(site.File, "lookup_fixture.c") ||
+			site.FuncName != "ingress" || site.File != files[site.Line] ||
 			site.Line != uint32(100+i*100) || site.Reason != "" || site.SitePC <= uint32(site.InstructionIndex) {
 			t.Fatalf("unexpected site: %+v", site)
 		}
@@ -80,10 +93,6 @@ char _license[] SEC("license") = "GPL";
 	}
 	if res.Site != sites[1] || res.InsertedAt != 0 || res.InsertedSlots != 16 || res.AddedBytes != 128 {
 		t.Fatalf("unexpected result: %+v", res)
-	}
-	src, err := ebpf.LoadCollectionSpecFromReader(bytes.NewReader(elf))
-	if err != nil {
-		t.Fatal(err)
 	}
 	assertRawLookupParity(t, src, req, res)
 	want, err := checksum(src.Programs["ingress"].Instructions, src.ByteOrder)

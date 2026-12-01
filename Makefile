@@ -26,9 +26,17 @@ install-lint-tools: ## install lint tools
 lint: ## Run lefthook pre-commit on all files
 	lefthook run pre-commit --all-files
 
+# bash with pipefail, so that a git diff that fails makes lint-ci fail
+# instead of handing lefthook an empty list.
+lint-ci: SHELL := /bin/bash
+lint-ci: .SHELLFLAGS := -o pipefail -c
 lint-ci: ## Run lefthook pre-commit on changed files (for CI)
+	@git rev-parse --verify --quiet '$(DIFF_FROM_BRANCH_NAME)^{commit}' >/dev/null || \
+		{ echo "lint-ci: $(DIFF_FROM_BRANCH_NAME) is not a commit" >&2; exit 1; }
 	@if ! git diff --quiet $(DIFF_FROM_BRANCH_NAME) HEAD; then \
-		git diff --name-only -z $(DIFF_FROM_BRANCH_NAME) HEAD | xargs -0 lefthook run pre-commit --file; \
+		{ git diff --name-only -z --diff-filter=d $(DIFF_FROM_BRANCH_NAME) HEAD && \
+		  git diff --name-only -z --no-renames --diff-filter=D $(DIFF_FROM_BRANCH_NAME) HEAD -- '*.go'; } | \
+		lefthook run pre-commit --files-from-stdin; \
 	fi
 
 test: test-unit

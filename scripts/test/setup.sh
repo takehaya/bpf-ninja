@@ -24,7 +24,8 @@ sudo ip link set dev veth0 xdp obj "$SCRIPT_DIR/xdp_pass.o" sec xdp
 # Attach dummy TC clsact classifier so --mode tc-{entry,exit} has a
 # fentry/fexit target. tc qdisc + filter is per-direction (ingress);
 # bpf-ninja attaches as a tracing observer, not a forwarder.
-sudo tc qdisc add dev veth0 clsact
+sudo tc qdisc add dev veth0 clsact ||
+    { echo "setup: cannot add a clsact qdisc to veth0; the tc tests need a kernel with CONFIG_NET_SCH_INGRESS" >&2; exit 1; }
 sudo tc filter add dev veth0 ingress bpf direct-action obj "$SCRIPT_DIR/tc_pass.o" sec classifier
 
 # Attach the dummy cgroup-skb filter to a scratch cgroup v2 directory so

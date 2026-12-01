@@ -61,9 +61,12 @@ jobs:
       - name: Run lefthook (push)
         if: github.event_name == 'push'
         run: |
-          FILES=$(git diff --name-only "${{ github.event.before }}" HEAD | tr '\n' ' ')
-          if [[ -n "$FILES" ]]; then
-            lefthook run pre-commit --file "$FILES"
+          # The first push of a branch, or a force push whose old head is not
+          # fetched, has no base commit here; lint every file then.
+          if git rev-parse --verify --quiet "${{ github.event.before }}^{commit}" >/dev/null; then
+            make lint-ci DIFF_FROM_BRANCH_NAME="${{ github.event.before }}"
+          else
+            make lint
           fi
 
       - name: Run lefthook (pull_request)
