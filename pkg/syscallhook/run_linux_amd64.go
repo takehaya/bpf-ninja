@@ -1833,7 +1833,7 @@ func (s *supervisor) rewriteLoad(raw, listed inject.RawProgram, homes map[int16]
 	if errors.Is(err, inject.ErrCheckerNotApplicable) && drop == nil {
 		s.log("program %q: %v; load not validated", rule.Program, err)
 	}
-	t.check, err = loadCheckPolicy(err, s.options.FailClosed)
+	t.check, err = loadCheckPolicy(err, s.options.FailClosed, len(s.options.RegionValidator) != 0)
 	if err != nil {
 		return t, entry, err
 	}
@@ -1926,6 +1926,14 @@ func (s *supervisor) load(r *remote, attr []byte, name string, form HookForm, t 
 			capture, err := regionCapture(name, t, encoded)
 			if err == nil {
 				windows, err = validateRegions(s.options.RegionValidator, capture, regionValidatorTimeout)
+			}
+			// The validator takes milliseconds, and the kernel copies the instructions from
+			// the tracee: read them again so that it gets the ones validated.
+			if err == nil {
+				var again []byte
+				if again, err = readMemory(r.pid, u64(patched, 8), uint64(len(encoded))); err == nil && !bytes.Equal(again, encoded) {
+					err = errors.New("the instructions in the tracee changed while they were validated")
+				}
 			}
 			if err != nil {
 				return 0, "", checkerRejection{fmt.Errorf("region validator rejected the transform: %w; probe was not installed", err)}

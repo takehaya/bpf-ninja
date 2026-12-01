@@ -5,6 +5,7 @@ package syscallhook
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf/asm"
 	"github.com/takehaya/bpf-ninja/pkg/inject"
 )
 
@@ -59,6 +61,27 @@ func wrappedRewrite(t *testing.T) *transformed {
 		t.Fatalf("rewrite: check=%v err=%v", rewrite != nil && rewrite.check, err)
 	}
 	return rewrite
+}
+
+// A rewrite the checker cannot be applied to (an indirect call) loads
+// unchecked without the region validator, and is rejected with it.
+func TestRegionValidatorCheckerNotApplicable(t *testing.T) {
+	raw := wrappedSubprogram(t)
+	n := len(raw.Instructions)
+	callx := asm.Instruction{OpCode: asm.OpCode(asm.JumpClass).SetJumpOp(asm.Call).SetSource(asm.RegSource), Src: asm.R3}
+	raw.Instructions = append(append(append(asm.Instructions(nil), raw.Instructions[:n-2]...), callx), raw.Instructions[n-2:]...)
+	stack := inject.StackReport{Source: "verifier", FrameRounding: 16, Functions: []inject.FrameFloor{
+		{Name: "p", Start: 0, Floor: 0}, {Name: "sub", Start: 4, Floor: -496}}}
+	for _, validator := range [][]string{nil, {"regionval"}} {
+		s := &supervisor{options: Options{Log: io.Discard, RegionValidator: validator}}
+		rewrite, _, err := s.rewriteLoad(raw, raw, nil, "p", Rule{Program: "p", Auto: true, Hook: "lookup_hook"}, HookForm{Form: "global"}, stack, false, nil)
+		if validator == nil && (err != nil || rewrite == nil || rewrite.check) {
+			t.Fatalf("without the validator: %v", err)
+		}
+		if validator != nil && (!errors.As(err, &checkerRejection{}) || !strings.Contains(err.Error(), "so the rewrite was not validated")) {
+			t.Fatalf("with the validator: %v", err)
+		}
+	}
 }
 
 // The capture holds the streams the checker saw, the original's func_info,

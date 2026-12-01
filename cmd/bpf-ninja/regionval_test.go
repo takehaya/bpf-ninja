@@ -20,7 +20,8 @@ func TestRegionvalCommand(t *testing.T) {
 	app := newRootCommand()
 	var out bytes.Buffer
 	app.Writer = &out
-	if err := app.Run(context.Background(), []string{"bpf-ninja", "regionval", capture}); err != nil {
+	// As inject-run --validate-regions runs it.
+	if err := app.Run(context.Background(), []string{"bpf-ninja", "regionval", "--no-async-preempt-off", capture}); err != nil {
 		t.Fatal(err)
 	}
 	untimed := func(data []byte) map[string]any {

@@ -375,7 +375,11 @@ wrong.
 - **The wrapper.** `dafny/regionvaldafny` converts the window bytes and the
   spec to Dafny values and the verdict back.
 - **What was checked is what was loaded.** The capture records the exact
-  instructions given to the kernel.
+  instructions given to the kernel. `inject-run --validate-regions` reads them
+  from the loader's memory again after regionval returns and refuses the load
+  if they changed, but a thread of the loader can still change them after
+  that read, and the function records in the capture come from bpf-ninja's
+  own copy, not from the loader's memory that the kernel reads.
 - **From windows to the program.** regionval shows that every window meets its
   obligations. `dafny/sim` proves that validated windows imply the same
   observation for whole runs, in a model of the original and the rewritten

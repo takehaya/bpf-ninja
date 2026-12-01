@@ -847,10 +847,10 @@ Diagnostics go to stderr:
 |---|---|
 | `program "P": untrusted hook form F (REASON)` | The hook form chosen for a matched load. |
 | `program "P": checker accepted sites=N hooks=N floor=N` | The assembled substituted stream passed the load-stream checker. |
-| `program "P": checker not applicable: REASON; load not validated` | The checker cannot pair this stream. The substituted load proceeds unchecked by default; `--fail-closed` returns `EPERM`. |
+| `program "P": checker not applicable: REASON; load not validated` | The checker cannot pair this stream. The substituted load proceeds unchecked by default; `--fail-closed` returns `EPERM`; with `--validate-regions` the load ends as after a checker rejection. |
 | `program "P": injection skipped: checker rejected the transform: ERR; probe was not installed; attempted ...` | The stream could not be read or decoded, or the checker rejected it. The original program is retried by default; `--fail-closed` returns `EPERM`. |
 | `program "P": region validator validated windows=N time=Tus` | Follows the checker line with `--validate-regions`: the [region validator](#region-validator) validated the N windows of the rewrite in T microseconds. |
-| `program "P": injection skipped: region validator rejected the transform: ERR; probe was not installed; attempted ...` | The region validator did not validate the rewrite, failed or timed out; ERR names the failed stage, or the window with its rule and reason. The load ends as after a checker rejection. |
+| `program "P": injection skipped: region validator rejected the transform: ERR; probe was not installed; attempted ...` | The region validator did not validate the rewrite, failed or timed out, the checker could not be applied to the rewrite, or the instructions changed in the tracee while they were validated; ERR names the failed stage, or the window with its rule and reason, or the other cause. The load ends as after a checker rejection. |
 | `program "P": injected hook "H" (...), tracee fd N` | The rewritten program loaded. The line names each hook with its map and site PCs, then each skipped site, `maps` name and `calls` name and why. After a [jump sequence limit](#jump-sequence-limit) retry it ends with `, lookup branches miss-first`. |
 | `program "P": hook "H" observes only the result of C: REASON` | Follows the injected line for each call hook whose callee has a row with `arg` but gets the result-only hook in this program; REASON is the hook's `arg_reason` in the [hooks file](#hooks-file). |
 | `program "P": outside the theorem's premise: calls NAME, ...` | Follows the injected line for a load with `outside_premise` in the [hooks file](#hooks-file). |
@@ -934,6 +934,7 @@ The checker cannot pair an indirect `callx` instruction with its target.
 `inject.BuildLookupTargets` therefore returns `inject.ErrCheckerNotApplicable` for a matched transformed stream containing `callx`.
 By default `inject-run` reports `checker not applicable: cannot pair indirect callx at instruction N; load not validated` and loads the substituted stream unchecked, preserving programs such as Kmesh that use indirect BPF calls.
 With `--fail-closed`, it refuses that load with `EPERM`.
+With `--validate-regions` and without `--fail-closed`, the rewrite cannot be validated, so the original program loads instead; see [Region validator](#region-validator).
 
 A program with an indirect jump (`BPF_JA|BPF_X`) is not rewritten.
 Its jump table holds instruction indexes of the original program, and the table is frozen before the load, so inserted instructions would send the jump to the wrong place.
@@ -951,17 +952,20 @@ In both modes:
 
 `--validate-regions` adds a second check to each rewrite the load-stream checker accepted, by the region validator of [`tools/regionval`](../../tools/regionval/README.md), which the `bpf-ninja` binary contains as `bpf-ninja regionval`.
 The validator decides for each window of inserted instructions whether it keeps the original program's behaviour and whether the hooks at map lookups get the lookup's key and value.
-Right before the rewrite is loaded, `inject-run` writes the original and the rewritten instructions it checked, both programs' function records, the rewrite's BTF, the stack floors the rewrite used and the instruction correspondence to a capture file in a new private temporary directory, runs its own executable as `bpf-ninja regionval FILE`, and removes the directory.
+Right before the rewrite is loaded, `inject-run` writes the original and the rewritten instructions it checked, both programs' function records, the rewrite's BTF, the stack floors the rewrite used and the instruction correspondence to a capture file in a new private temporary directory, runs the running `bpf-ninja` image (`/proc/self/exe`) as `bpf-ninja regionval FILE`, and removes the directory.
+Only the user `inject-run` runs as can read and write that directory.
+A `bpf-ninja` file replaced during the run does not change the validator.
 The validator shares no code with the rewriter or the checker.
+After the validator returns, `inject-run` reads the instructions from the tracee again and rejects the rewrite if they changed; a thread of the loader can still change them after that read, and the function and line records are not read again.
 
 - A validated rewrite loads, and stderr shows `region validator validated windows=N time=Tus` after the checker line.
 - A rewrite the validator does not validate ends the load as a checker rejection does: the original program loads, or with `--fail-closed` the load is refused with `EPERM`. The same holds when the validator exits with an error, prints something other than its result, or runs longer than 5 seconds. The hooks file lists the load in `refused` with cause `checker`.
 - The validator is sound, not complete: it may not validate a correct rewrite, for example one whose inserted code it cannot split into windows. Such a load falls back as well.
 - Only the rewrite sent to the kernel is validated, also after the [jump sequence limit](#jump-sequence-limit) retry and the [retry with fewer sites](#refused-rewrites); trial loads are not.
-- A load the checker is not applicable to (`callx`) is not validated either; it loads unchecked, or is refused with `--fail-closed`.
+- A rewrite the checker cannot be applied to, one with an indirect call (`callx`), cannot be validated, so it ends as a checker rejection too. Without `--validate-regions` such a rewrite loads unchecked, as [Load-stream check](#load-stream-check) describes.
 
 Each validated load costs one validator run, which grows with the number of windows.
-In load-only tests of 20 rewrites of XDP and tc programs with 4 to 9 windows each, it took a median of 9 ms and at most 17 ms per load; on saved rewrites with up to 149 windows the validation itself took at most about 130 ms.
+In load-only tests of 20 rewrites of XDP and tc programs with 4 to 9 windows each, it took a median of 9 to 10 ms and at most 20 ms per load; on saved rewrites with up to 149 windows the validation itself took at most about 130 ms.
 
 ## Syscall stops
 
