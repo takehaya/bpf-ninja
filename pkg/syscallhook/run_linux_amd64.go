@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/cilium/ebpf"
@@ -38,6 +39,11 @@ type Options struct {
 	Stdin, Stdout, Stderr *os.File
 	Log                   io.Writer
 	FrameRounding         int
+	// RegionValidator, if set, is the path of a region validator binary
+	// (tools/regionval). Each rewrite the load-time checker accepted is then
+	// validated by it before it is loaded; a rewrite it does not validate is
+	// treated as one the checker rejected.
+	RegionValidator string
 	// preloadError is a test-only fault injection point. It is deliberately
 	// unexported so callers cannot bypass verifier accounting.
 	preloadError error
@@ -1687,6 +1693,7 @@ type transformed struct {
 	result    *inject.LookupResultRaw
 	request   inject.LookupRequestRaw
 	original  asm.Instructions
+	funcInfo  []byte // the original's func_info, for the region validator
 	insns     []byte
 	cert      injectcheck.Certificate
 	premises  injectcheck.Premises
@@ -1818,7 +1825,7 @@ func (s *supervisor) rewriteLoad(raw, listed inject.RawProgram, homes map[int16]
 	if err != nil {
 		return nil, "", err
 	}
-	t = &transformed{result: result, request: request, original: raw.Instructions, missFirst: missFirst, retry: drop != nil,
+	t = &transformed{result: result, request: request, original: raw.Instructions, funcInfo: raw.FuncInfo, missFirst: missFirst, retry: drop != nil,
 		build: list.Fingerprint, labels: list.Labels, premise: inject.PremiseCalls(raw.Instructions, listed.Kernel, listed.Modules),
 		unread: inject.NotReviewed(raw.Instructions, listed.Kernel, listed.Modules, homes)}
 	t.cert, t.premises, err = loadCheckInputs(raw.Instructions, result, request.Stack, stack)
@@ -1901,6 +1908,8 @@ func (s *supervisor) load(r *remote, attr []byte, name string, form HookForm, t 
 	// thread resumes. It neither freezes sibling threads nor proves kernel
 	// acceptance, BTF meaning, fd bindings, verifier behavior, or JIT behavior.
 	var verdict injectcheck.Verdict
+	var windows int
+	var validated time.Duration
 	if t.check {
 		encoded, err := readMemory(r.pid, u64(patched, 8), uint64(u32(patched, 4))*8)
 		if err != nil {
@@ -1909,6 +1918,18 @@ func (s *supervisor) load(r *remote, attr []byte, name string, form HookForm, t 
 		verdict, err = checkLoad(t.original, encoded, t.cert, t.premises)
 		if err != nil {
 			return 0, "", checkerRejection{fmt.Errorf("checker rejected the transform: %w; probe was not installed", err)}
+		}
+		// Only a rewrite that is sent is validated, the one a retry keeps included; trials are not.
+		if s.options.RegionValidator != "" && !trial {
+			start := time.Now()
+			capture, err := regionCapture(name, t, encoded)
+			if err == nil {
+				windows, err = validateRegions(s.options.RegionValidator, capture, regionValidatorTimeout)
+			}
+			if err != nil {
+				return 0, "", checkerRejection{fmt.Errorf("region validator rejected the transform: %w; probe was not installed", err)}
+			}
+			validated = time.Since(start)
 		}
 	}
 	if trial {
@@ -1922,6 +1943,9 @@ func (s *supervisor) load(r *remote, attr []byte, name string, form HookForm, t 
 	}
 	if t.check && !trial {
 		s.log("program %q: checker accepted sites=%d hooks=%d floor=%d", name, verdict.Counts.Sites, verdict.Counts.Hooks, verdict.Premises.LowestOffset)
+		if s.options.RegionValidator != "" {
+			s.log("program %q: region validator validated windows=%d time=%dus", name, windows, validated.Microseconds())
+		}
 	}
 	if len(patched) >= 144 && !trial {
 		out, e := readMemory(r.pid, addr+140, 4)

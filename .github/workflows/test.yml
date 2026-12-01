@@ -103,13 +103,14 @@ jobs:
         run: |
           CGO_ENABLED=0 GOFLAGS= go test -c -tags integration -o syscallhook.test ./pkg/syscallhook
           CGO_ENABLED=0 GOFLAGS= go build -o loader ./pkg/syscallhook/testdata/maptypes/loader.go
+          (cd tools/regionval && CGO_ENABLED=0 GOFLAGS= go build -o ../../regionval ./cmd/regionval)
           clang -O2 -g -target bpf -c pkg/syscallhook/testdata/maptypes/program.c -o program.o
 
       - name: Privileged supervisor integration tests (no skips)
         shell: sudo bash -e {0}
         # The runner kernel accepts arg:untrusted, so the real probe must pick global hooks.
         run: >-
-          env SYSCALLHOOK_MAP_TYPES_ELF=./program.o BPF_NINJA_EXPECT_HOOK_FORM=global
+          env SYSCALLHOOK_MAP_TYPES_ELF=./program.o SYSCALLHOOK_REGIONVAL=./regionval BPF_NINJA_EXPECT_HOOK_FORM=global
           /usr/bin/python3 scripts/test/privileged.py --syscallhook-binary ./syscallhook.test
 
       - name: Load inject observer examples

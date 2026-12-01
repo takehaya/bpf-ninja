@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -53,6 +54,7 @@ func newInjectRunCommand() *cli.Command {
 			&cli.BoolFlag{Name: "stop-every-syscall", Usage: "stop the target at every syscall, not only at program and BTF loads; the default falls back to this where its seccomp filter cannot be used"},
 			&cli.StringFlag{Name: "lookups-json", Usage: "write every loaded XDP, tc, cgroup_skb and netfilter program's lookups and maps, with a rule to edit, as JSON to this file; rules become optional"},
 			&cli.StringFlag{Name: "lookups-kinds", Usage: "with --lookups-json, the comma-separated kinds to list and name in each rule: lookups, map_calls, helpers, kfuncs, tail_calls, entry (default all); lookups alone writes a hook rule for the maps with lookups"},
+			&cli.StringFlag{Name: "region-validator", Usage: "validate each rewrite the checker accepted with this region validator binary (tools/regionval) before it loads; one it does not validate is treated as a checker rejection"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			var input io.Reader = strings.NewReader(os.Getenv("BPF_NINJA_INJECT_CONFIG"))
@@ -76,9 +78,16 @@ func newInjectRunCommand() *cli.Command {
 					return err
 				}
 			}
+			var validator string
+			if path := cmd.String("region-validator"); path != "" {
+				var err error
+				if validator, err = exec.LookPath(path); err != nil {
+					return fmt.Errorf("--region-validator: %w", err)
+				}
+			}
 			ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 			defer cancel()
-			opts := syscallhook.Options{Rules: rules, FailClosed: cmd.Bool("fail-closed"), EverySyscall: cmd.Bool("stop-every-syscall"), FrameRounding: inject.RunningKernelFrameRounding()}
+			opts := syscallhook.Options{Rules: rules, FailClosed: cmd.Bool("fail-closed"), EverySyscall: cmd.Bool("stop-every-syscall"), FrameRounding: inject.RunningKernelFrameRounding(), RegionValidator: validator}
 			// The target owns stdout, so the hooks go to a file. It exists,
 			// empty, before the target starts.
 			var hooksErr, lookupsErr error

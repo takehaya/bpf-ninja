@@ -109,7 +109,9 @@ ignores the rest:
 | `floors` | `[{"name": func, "floor": f}]`, the lowest stack offset each original function uses |
 | `hints.certificate.original` | where each original instruction sits in T; not trusted, the `kappa` check below verifies it |
 
-bpf-ninja does not write capture files yet. The files under
+`bpf-ninja inject-run --region-validator PATH` writes such a file for each
+rewrite its load-time checker accepted, runs regionval on it before the load
+and removes it; see `docs/en/inject-run.md`. The files under
 `testdata/captures` were taken from loads on Linux 6.12.
 
 ## What it checks
