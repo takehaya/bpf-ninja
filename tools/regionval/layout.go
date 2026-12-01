@@ -118,7 +118,9 @@ func Analyze(c *Capture) (*Layout, error) {
 		if _, dup := l.Floors[f.Name]; dup || f.Floor > 0 || f.Floor < -512 {
 			return nil, fail("floors", "floor entry %q %d duplicate or outside [-512, 0]", f.Name, f.Floor)
 		}
-		l.Floors[f.Name] = f.Floor
+		// The whole-run theorem judges windows at Floor8 of the floor
+		// (dafny/sim/Rewrite.dfy), the floor rounded down to a multiple of 8.
+		l.Floors[f.Name] = f.Floor &^ 7
 	}
 	if c.Hints.Certificate == nil {
 		return nil, fail("kappa", "no certificate hint (own κ search not implemented)")

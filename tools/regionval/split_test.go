@@ -256,3 +256,28 @@ func TestSharedRunChainOrder(t *testing.T) {
 	wantWindows(t, "lateRestore", chain(3, []a{save, clobber}, []a{restore}), []win{{"site", 2, 6, 4}})
 	wantNoCut(t, "both", chain(5, []a{save, clobber}, []a{restore}, []a{store}, []a{r0}))
 }
+
+// A floor that is not a multiple of 8 is rounded down, as the whole-run
+// theorem takes it (Floor8): with floor -12, a 4-byte store at r10-16 is
+// above the rounded floor -16 and refused (C1); one at r10-20 is below it.
+func TestFloorRoundedDown(t *testing.T) {
+	stw := func(o int16, s uint8) a { return a{op: 0x63, dst: 10, src: s, off: o} }
+	at := func(off, floor int16) pair {
+		return pair{o: []a{mov(6, 1).begins("main"), helper(7), exit()},
+			t:     []a{mov(6, 1).begins("main"), stw(off, 6), helper(7), exit()},
+			kappa: []int{0, 2, 3}, floor: floor}
+	}
+	l, err := Analyze(at(-16, -12).capture(t))
+	if err != nil || l.Floors["main"] != -16 {
+		t.Fatalf("floor %v, %v; want -16", l.Floors, err)
+	}
+	for _, c := range []struct {
+		off, floor int16
+		ok         bool
+	}{{-16, -12, false}, {-16, -16, false}, {-20, -12, true}, {-16, -8, true}} {
+		r := runFile(t, at(c.off, c.floor).capture(t))
+		if r.Validated != c.ok || !c.ok && !slices.Equal(rejectedBy(r), []string{"C1"}) {
+			t.Errorf("store at %d, floor %d: validated %v, rejected by %v; want %v", c.off, c.floor, r.Validated, rejectedBy(r), c.ok)
+		}
+	}
+}

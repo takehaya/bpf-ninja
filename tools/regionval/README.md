@@ -131,7 +131,10 @@ validated.
 - `funcs`: func_info and BTF give the function boundaries of O and T. A
   function of T whose name is not in O was inserted (a hook or a wrapper).
 - `floors`: each floor entry is unique and in `[-512, 0]`. A function without
-  a floor is not a structure failure; its windows fail rule `C1`.
+  a floor is not a structure failure; its windows fail rule `C1`. Each floor
+  is then rounded down to a multiple of 8 (-12 becomes -16), the floor
+  `Floor8` at which the whole-run theorem takes the windows to be valid
+  (`dafny/sim/Rewrite.dfy`), and both cores use the rounded floor.
 - `kappa`: each original instruction appears in T, in order, with the same
   opcode, registers, offset and immediate. Jump offsets and function references
   must match after relocation. A helper call that bpf-ninja wrapped appears as
@@ -210,8 +213,9 @@ combination neither order reaches is refused (`TestSharedRunChainOrder`).
 ### Obligations
 
 The `rule` of a window that is not validated is one of these. Here f is the
-floor of the function that holds the window, and "entry value" is the value a
-register or stack byte had when the window started.
+floor of the function that holds the window, rounded down to a multiple of
+8, and "entry value" is the value a register or stack byte had when the
+window started.
 
 | Rule | Obligation |
 |---|---|
