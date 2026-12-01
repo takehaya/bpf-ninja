@@ -346,6 +346,12 @@ wrong.
   report for the original program and is taken as given. The original program
   uses no stack below its floor, so a helper called with the original
   arguments writes only `[f, 0)`.
+- **Function names.** The capture holds the rewritten program's BTF but not
+  the original's. The names of the original functions, and with them the
+  floor each function gets, are read from the rewritten program's BTF at the
+  type ids of the original func_info. A rewriter that swapped the names of
+  two FUNC types consistently would give each function the other's floor,
+  and regionval would not notice.
 - **The Dafny specification.** `dafny/src/Semantics.dfy` and `Bits.dfy` (the
   semantics of the allowed instructions and the Dafny decoder) match the
   kernel, and `Obligations.dfy` states what a window must keep. The
