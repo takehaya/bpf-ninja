@@ -270,23 +270,42 @@ func TestAnnounceDropsUnresponsiveCapture(t *testing.T) {
 		}
 	}()
 
-	done := make(chan struct{})
+	// The call that finds the capture's buffer full waits one deadline for
+	// the write and drops the capture; no call may block longer, and no later
+	// call may wait a deadline again. The bounds are per call and leave out
+	// the peer's acknowledgement delay, so a busy machine cannot trip them.
+	type call struct {
+		took     time.Duration
+		notified int
+	}
+	calls := make(chan call, announcements)
 	go func() {
+		defer close(calls)
 		for id := uint32(1); id <= announcements; id++ {
 			acks <- uint64(id)
-			s.Announce(id, []string{"hook_a"})
+			start := time.Now()
+			notified, _ := s.Announce(id, []string{"hook_a"})
+			calls <- call{time.Since(start), notified}
 		}
 		close(acks)
 		<-acksDone
-		close(done)
 	}()
-	// Each acknowledged announcement takes about the ack's delay; the drop
-	// costs one deadline, and a few more are slack.
-	select {
-	case <-done:
-	case <-time.After(announcements*2*time.Millisecond + 10*opts.Deadline):
-		_ = silent.conn.Close()
-		t.Fatal("Announce blocked while writing to an unresponsive capture, or waited the deadline after the drop")
+	waited := 0
+	for open := true; open; {
+		select {
+		case c, ok := <-calls:
+			open = ok
+			if ok && c.notified == 0 && c.took >= opts.Deadline {
+				waited++
+			}
+			if waited > 1 {
+				_ = silent.conn.Close()
+				t.Fatal("Announce waited the deadline again after dropping the unresponsive capture")
+			}
+		case <-time.After(10 * opts.Deadline):
+			_ = silent.conn.Close()
+			t.Fatal("Announce blocked while writing to an unresponsive capture")
+		}
 	}
 	waitSubscribers(t, s, 0)
 	if notified, _ := s.Announce(announcements+1, []string{"hook_a"}); notified != 0 {
