@@ -136,9 +136,9 @@ func TestIntegrationLoader(t *testing.T) {
 				opts.Rules = nil
 			}
 			if tc.name == "region-validated" {
-				opts.RegionValidator = regionvalBinary(t)
+				opts.RegionValidator = []string{regionvalBinary(t)}
 			} else if strings.HasPrefix(tc.name, "region-rejected") {
-				opts.RegionValidator = fakeValidator(t, `echo '{"validated":false,"structure":{"failed_stage":"kappa","reason":"forced"}}'`)
+				opts.RegionValidator = []string{fakeValidator(t, `echo '{"validated":false,"structure":{"failed_stage":"kappa","reason":"forced"}}'`)}
 			}
 			code, err := Run(ctx, child, opts)
 			data, _ := os.ReadFile(out.Name())
@@ -712,7 +712,7 @@ func TestIntegrationJumpLimit(t *testing.T) {
 			opts := Options{Rules: []Rule{rule}, FailClosed: tc.closed,
 				Stdout: out, Stderr: out, Log: &logs, OnInject: func(inj Injection) { injected = append(injected, inj) }}
 			if tc.name == "both-validated" {
-				opts.RegionValidator = regionvalBinary(t)
+				opts.RegionValidator = []string{regionvalBinary(t)}
 			}
 			code, err := Run(ctx, []string{os.Args[0], "-test.run=^TestIntegrationJumpLimit$"}, opts)
 			data, _ := os.ReadFile(out.Name())

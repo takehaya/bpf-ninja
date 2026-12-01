@@ -36,8 +36,7 @@ func regionvalBinary(t *testing.T) string {
 	return bin
 }
 
-// fakeValidator is a region validator that runs script with the capture
-// path as $1.
+// fakeValidator is a region validator that runs script with its arguments.
 func fakeValidator(t *testing.T, script string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "regionval")
@@ -99,7 +98,7 @@ func TestRegionCaptureValidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	windows, err := validateRegions(regionvalBinary(t), capture, regionValidatorTimeout)
+	windows, err := validateRegions([]string{regionvalBinary(t)}, capture, regionValidatorTimeout)
 	if err != nil || windows == 0 {
 		t.Fatalf("windows=%d err=%v", windows, err)
 	}
@@ -114,7 +113,7 @@ func TestValidateRegions(t *testing.T) {
 		windows      int
 		err          string
 	}{
-		{"validated", `stat -c '%a' "$(dirname "$1")" > ` + seen + `; cat "$1" >> ` + seen + `; echo '{"validated":true,"counts":{"windows":3}}'`, 3, ""},
+		{"validated", `[ "$1" = regionval ] || exit 9; stat -c '%a' "$(dirname "$2")" > ` + seen + `; cat "$2" >> ` + seen + `; echo '{"validated":true,"counts":{"windows":3}}'`, 3, ""},
 		{"window", `echo '{"validated":false,"structure":{"ok":true},"windows":[{"kind":"prologue","validated":true},` +
 			`{"kind":"site","func":"p","start":4,"validated":false,"rule":"C2","reason":"r6 changes"}]}'`,
 			0, "not validated: site window at 4 in p: rule C2: r6 changes"},
@@ -132,7 +131,7 @@ func TestValidateRegions(t *testing.T) {
 				bin = fakeValidator(t, tc.script)
 			}
 			start := time.Now()
-			windows, err := validateRegions(bin, []byte(`{"format":1}`), 200*time.Millisecond)
+			windows, err := validateRegions([]string{bin, "regionval"}, []byte(`{"format":1}`), 200*time.Millisecond)
 			if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) || windows != tc.windows {
 				t.Fatalf("windows=%d err=%v, want %d and %q", windows, err, tc.windows, tc.err)
 			}
@@ -141,7 +140,8 @@ func TestValidateRegions(t *testing.T) {
 			}
 		})
 	}
-	// The capture reached the validator in a private directory, removed afterwards.
+	// The capture reached the validator after its leading argument, in a
+	// private directory removed afterwards.
 	data, err := os.ReadFile(seen)
 	if err != nil || string(data) != "700\n"+`{"format":1}` {
 		t.Fatalf("validator saw %q: %v", data, err)

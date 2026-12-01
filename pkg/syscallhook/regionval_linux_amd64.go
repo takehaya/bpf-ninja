@@ -61,11 +61,11 @@ func regionCapture(program string, t *transformed, encoded []byte) ([]byte, erro
 	return json.Marshal(c)
 }
 
-// validateRegions runs the region validator bin on capture, from a file in a
-// private directory it removes afterwards, and returns the number of windows
-// of a validated load. A load it does not validate, its failure, output it
-// cannot read and a run past timeout are errors.
-func validateRegions(bin string, capture []byte, timeout time.Duration) (int, error) {
+// validateRegions runs the region validator command on capture, from a file
+// in a private directory it removes afterwards, and returns the number of
+// windows of a validated load. A load it does not validate, its failure,
+// output it cannot read and a run past timeout are errors.
+func validateRegions(command []string, capture []byte, timeout time.Duration) (int, error) {
 	dir, err := os.MkdirTemp("", "bpf-ninja-regionval-")
 	if err != nil {
 		return 0, err
@@ -77,7 +77,7 @@ func validateRegions(bin string, capture []byte, timeout time.Duration) (int, er
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, path).Output()
+	out, err := exec.CommandContext(ctx, command[0], append(slices.Clone(command[1:]), path)...).Output()
 	if ctx.Err() != nil {
 		return 0, fmt.Errorf("timed out after %v", timeout)
 	}

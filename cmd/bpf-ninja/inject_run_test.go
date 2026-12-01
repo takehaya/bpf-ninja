@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/urfave/cli/v3"
@@ -59,19 +58,8 @@ func testInjectRunCommand(t *testing.T, every bool) {
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("target ran despite unwritable --hooks-json")
 	}
-	// So does a region validator that is missing or not executable.
-	plain := filepath.Join(t.TempDir(), "regionval")
-	if err := os.WriteFile(plain, nil, 0o600); err != nil {
+	if err := newRootCommand().Run(context.Background(), args("--validate-regions", "--", "/bin/true")); err != nil {
 		t.Fatal(err)
-	}
-	for _, validator := range []string{filepath.Join(t.TempDir(), "missing"), plain} {
-		err := newRootCommand().Run(context.Background(), args("--region-validator", validator, "--", "/bin/touch", marker))
-		if err == nil || !strings.Contains(err.Error(), "--region-validator") {
-			t.Fatalf("accepted --region-validator %s: %v", validator, err)
-		}
-		if _, err := os.Stat(marker); err == nil {
-			t.Fatalf("target ran despite --region-validator %s", validator)
-		}
 	}
 	if err := newRootCommand().Run(context.Background(), args("--")); err == nil {
 		t.Fatal("accepted missing target")

@@ -482,7 +482,7 @@ Choose an ELF and types that describe the live map, including CO-RE or loader ad
 ### Command line
 
 ```text
-bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--region-validator PATH] [--stop-every-syscall] -- TARGET [ARGS...]
+bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] -- TARGET [ARGS...]
 ```
 
 | Flag | Meaning |
@@ -492,8 +492,8 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `--hooks-json FILE` | Write the injected programs and their hooks to FILE. See [Hooks file](#hooks-file). |
 | `--lookups-json FILE` | Write every XDP, tc, cgroup_skb and netfilter program the target loads, with its map, helper, kernel-function and tail calls and a ready rule. Rules are then optional. See [Lookups file](#lookups-file). |
 | `--lookups-kinds KINDS` | With `--lookups-json`: the comma-separated kinds to list and name in each rule, from `lookups`, `map_calls`, `helpers`, `kfuncs`, `tail_calls` and `entry`. The default is all. `lookups` alone writes a `hook` rule for the maps with lookups. |
-| `--region-validator PATH` | Validate each rewrite the checker accepted with the region validator binary PATH before it loads. See [Region validator](#region-validator). |
 | `--stop-every-syscall` | Stop the target at the entry and exit of every syscall instead of only at program and BTF loads. See [Syscall stops](#syscall-stops). |
+| `--validate-regions` | Validate each rewrite the checker accepted with the region validator before it loads. See [Region validator](#region-validator). |
 
 - Flags before `--` belong to `inject-run`; the command and arguments after it belong to the target.
 - `--config` takes precedence over `BPF_NINJA_INJECT_CONFIG`.
@@ -849,7 +849,7 @@ Diagnostics go to stderr:
 | `program "P": checker accepted sites=N hooks=N floor=N` | The assembled substituted stream passed the load-stream checker. |
 | `program "P": checker not applicable: REASON; load not validated` | The checker cannot pair this stream. The substituted load proceeds unchecked by default; `--fail-closed` returns `EPERM`. |
 | `program "P": injection skipped: checker rejected the transform: ERR; probe was not installed; attempted ...` | The stream could not be read or decoded, or the checker rejected it. The original program is retried by default; `--fail-closed` returns `EPERM`. |
-| `program "P": region validator validated windows=N time=Tus` | Follows the checker line with `--region-validator`: the [region validator](#region-validator) validated the N windows of the rewrite in T microseconds. |
+| `program "P": region validator validated windows=N time=Tus` | Follows the checker line with `--validate-regions`: the [region validator](#region-validator) validated the N windows of the rewrite in T microseconds. |
 | `program "P": injection skipped: region validator rejected the transform: ERR; probe was not installed; attempted ...` | The region validator did not validate the rewrite, failed or timed out; ERR names the failed stage, or the window with its rule and reason. The load ends as after a checker rejection. |
 | `program "P": injected hook "H" (...), tracee fd N` | The rewritten program loaded. The line names each hook with its map and site PCs, then each skipped site, `maps` name and `calls` name and why. After a [jump sequence limit](#jump-sequence-limit) retry it ends with `, lookup branches miss-first`. |
 | `program "P": hook "H" observes only the result of C: REASON` | Follows the injected line for each call hook whose callee has a row with `arg` but gets the result-only hook in this program; REASON is the hook's `arg_reason` in the [hooks file](#hooks-file). |
@@ -949,19 +949,19 @@ In both modes:
 
 ### Region validator
 
-`--region-validator PATH` adds a second check to each rewrite the load-stream checker accepted, by the region validator in [`tools/regionval`](../../tools/regionval/README.md) (`make -C tools/regionval build` builds it).
+`--validate-regions` adds a second check to each rewrite the load-stream checker accepted, by the region validator of [`tools/regionval`](../../tools/regionval/README.md), which the `bpf-ninja` binary contains as `bpf-ninja regionval`.
 The validator decides for each window of inserted instructions whether it keeps the original program's behaviour and whether the hooks at map lookups get the lookup's key and value.
-Right before the rewrite is loaded, `inject-run` writes the original and the rewritten instructions it checked, both programs' function records, the rewrite's BTF, the stack floors the rewrite used and the instruction correspondence to a capture file in a new private temporary directory, runs `PATH FILE`, and removes the directory.
+Right before the rewrite is loaded, `inject-run` writes the original and the rewritten instructions it checked, both programs' function records, the rewrite's BTF, the stack floors the rewrite used and the instruction correspondence to a capture file in a new private temporary directory, runs its own executable as `bpf-ninja regionval FILE`, and removes the directory.
+The validator shares no code with the rewriter or the checker.
 
 - A validated rewrite loads, and stderr shows `region validator validated windows=N time=Tus` after the checker line.
 - A rewrite the validator does not validate ends the load as a checker rejection does: the original program loads, or with `--fail-closed` the load is refused with `EPERM`. The same holds when the validator exits with an error, prints something other than its result, or runs longer than 5 seconds. The hooks file lists the load in `refused` with cause `checker`.
 - The validator is sound, not complete: it may not validate a correct rewrite, for example one whose inserted code it cannot split into windows. Such a load falls back as well.
 - Only the rewrite sent to the kernel is validated, also after the [jump sequence limit](#jump-sequence-limit) retry and the [retry with fewer sites](#refused-rewrites); trial loads are not.
 - A load the checker is not applicable to (`callx`) is not validated either; it loads unchecked, or is refused with `--fail-closed`.
-- `inject-run` refuses to start when PATH does not exist or is not executable.
 
 Each validated load costs one validator run, which grows with the number of windows.
-In load-only tests of 20 rewrites of XDP and tc programs with 4 to 9 windows each, it took a median of 7 ms and at most 16 ms per load; on saved rewrites with up to 149 windows it took at most about 130 ms.
+In load-only tests of 20 rewrites of XDP and tc programs with 4 to 9 windows each, it took a median of 9 ms and at most 17 ms per load; on saved rewrites with up to 149 windows the validation itself took at most about 130 ms.
 
 ## Syscall stops
 

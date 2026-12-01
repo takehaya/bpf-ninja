@@ -4,10 +4,7 @@
     "bump-minor-pre-major": true,
     "packages": {
         ".": {
-            "release-type": "go",
-            "exclude-paths": [
-                "tools/regionval"
-            ]
+            "release-type": "go"
         }
     },
     "changelog-sections": [

@@ -5,3 +5,7 @@ linters:
     - errcheck
     - govet
     - staticcheck
+  exclusions:
+    paths:
+      # Go translated from the Dafny sources (tools/regionval/Makefile, dafny-gen).
+      - tools/regionval/dafny/gen-go

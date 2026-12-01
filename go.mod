@@ -5,6 +5,7 @@ go 1.25.5
 require (
 	github.com/cilium/ebpf v0.22.0
 	github.com/cloudflare/cbpfc v0.0.0-20260219140841-0661ad29132c
+	github.com/dafny-lang/DafnyRuntimeGo/v4 v4.11.0
 	github.com/google/gopacket v1.1.19
 	github.com/urfave/cli/v3 v3.7.0
 	github.com/vishvananda/netlink v1.3.1

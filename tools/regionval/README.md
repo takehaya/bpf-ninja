@@ -16,8 +16,11 @@ the Dafny core, which is proved sound (see [Dafny core](#dafny-core)). The Go
 core in `core/` runs on every window as well and gives the rule and reason
 of a failure. The output marks every window where the two cores differ.
 
-regionval is its own Go module, separate from the bpf-ninja binary, and it does
-not import bpf-ninja's packages. Its only input is the capture file.
+regionval is part of the bpf-ninja module and of the bpf-ninja binary, as
+`bpf-ninja regionval`, but shares no code with the rewriter or the load-time
+checker: its packages import no other package of the module, and only the
+bpf-ninja command imports them (`TestIndependentOfTheRewriter` fails
+otherwise). Its only input is the capture file.
 
 ## Running it
 
@@ -29,6 +32,7 @@ needs golangci-lint, and the proof steps need Dafny (see
 cd tools/regionval
 make build                         # ./regionval
 ./regionval capture.json...        # one JSON result per line on stdout
+bpf-ninja regionval capture.json...  # the same, from the bpf-ninja binary
 make test                          # Go tests, no Dafny needed
 ./scripts/corpus.sh DIR            # every *.json under DIR, with a summary
 make ci                            # what CI runs (Dafny, Go tests, golangci-lint)
@@ -109,9 +113,9 @@ ignores the rest:
 | `floors` | `[{"name": func, "floor": f}]`, the lowest stack offset each original function uses |
 | `hints.certificate.original` | where each original instruction sits in T; not trusted, the `kappa` check below verifies it |
 
-`bpf-ninja inject-run --region-validator PATH` writes such a file for each
-rewrite its load-time checker accepted, runs regionval on it before the load
-and removes it; see `docs/en/inject-run.md`. The files under
+`bpf-ninja inject-run --validate-regions` writes such a file for each
+rewrite its load-time checker accepted, runs `bpf-ninja regionval` on it before
+the load and removes it; see `docs/en/inject-run.md`. The files under
 `testdata/captures` were taken from loads on Linux 6.12.
 
 ## What it checks
@@ -493,7 +497,7 @@ bundles .NET and Z3 4.12.1. `dafny translate go` also needs `goimports`
 (`go install golang.org/x/tools/cmd/goimports@v0.52.0`).
 
 The `regionval` workflow verifies the core on every change under
-`tools/regionval`. The `regionval-sim` workflow runs `make verify-sim` when a
+`tools/regionval` or to `go.mod` and `go.sum`. The `regionval-sim` workflow runs `make verify-sim` when a
 file under `dafny/` or the Makefile changes, or when started by hand, and
 keeps a CSV with the duration and resource count of every batch.
 

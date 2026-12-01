@@ -39,11 +39,12 @@ type Options struct {
 	Stdin, Stdout, Stderr *os.File
 	Log                   io.Writer
 	FrameRounding         int
-	// RegionValidator, if set, is the path of a region validator binary
-	// (tools/regionval). Each rewrite the load-time checker accepted is then
+	// RegionValidator, if set, is the command of a region validator
+	// (tools/regionval): a path and leading arguments, to which the capture
+	// file is added. Each rewrite the load-time checker accepted is then
 	// validated by it before it is loaded; a rewrite it does not validate is
 	// treated as one the checker rejected.
-	RegionValidator string
+	RegionValidator []string
 	// preloadError is a test-only fault injection point. It is deliberately
 	// unexported so callers cannot bypass verifier accounting.
 	preloadError error
@@ -1920,7 +1921,7 @@ func (s *supervisor) load(r *remote, attr []byte, name string, form HookForm, t 
 			return 0, "", checkerRejection{fmt.Errorf("checker rejected the transform: %w; probe was not installed", err)}
 		}
 		// Only a rewrite that is sent is validated, the one a retry keeps included; trials are not.
-		if s.options.RegionValidator != "" && !trial {
+		if len(s.options.RegionValidator) != 0 && !trial {
 			start := time.Now()
 			capture, err := regionCapture(name, t, encoded)
 			if err == nil {
@@ -1943,7 +1944,7 @@ func (s *supervisor) load(r *remote, attr []byte, name string, form HookForm, t 
 	}
 	if t.check && !trial {
 		s.log("program %q: checker accepted sites=%d hooks=%d floor=%d", name, verdict.Counts.Sites, verdict.Counts.Hooks, verdict.Premises.LowestOffset)
-		if s.options.RegionValidator != "" {
+		if len(s.options.RegionValidator) != 0 {
 			s.log("program %q: region validator validated windows=%d time=%dus", name, windows, validated.Microseconds())
 		}
 	}

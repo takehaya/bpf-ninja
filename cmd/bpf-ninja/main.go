@@ -387,7 +387,7 @@ Examples:
   bpf-ninja -i eth0 -w out.pcap`,
 		Flags:                 rootFlags(),
 		Action:                run,
-		Commands:              []*cli.Command{newConvertCommand(), newSetCommand(), newMergeCommand(), newInjectRunCommand()},
+		Commands:              []*cli.Command{newConvertCommand(), newSetCommand(), newMergeCommand(), newInjectRunCommand(), newRegionvalCommand()},
 		EnableShellCompletion: true,
 		// Do not split slice-flag values on commas. --set carries a key
 		// mapping whose own syntax uses commas
