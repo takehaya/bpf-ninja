@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/takehaya/bpf-ninja/tools/regionval/core"
+	"github.com/takehaya/bpf-ninja/tools/regionval/dafny/contract"
 )
 
 // Func is one function of a stream, from func_info and BTF.
@@ -248,11 +249,118 @@ func (l *Layout) kfuncCentre(G Func, j int) bool {
 	return G.Start <= j && j < G.End && l.O[j].IsKfuncCall() && !call(j-1) && !call(j+1)
 }
 
+// shared is an inserted run that two windows share with no mark between
+// them: the prologue of a function and the prelude of the call that is its
+// first instruction, or the postlude of helper call orig-1 and the prelude
+// of helper call orig. The cut b splits T[lo:hi] into T[lo:b] for the first
+// window and T[b:hi] for the second, and e(orig) = b.
+type shared struct {
+	fn       string
+	orig     int
+	lo, hi   int
+	prologue bool
+}
+
 // extract partitions the inserted instructions into windows and
-// returns e(i), the T index a branch to original i must land on.
+// returns e(i), the T index a branch to original i must land on. A shared
+// run is cut where every window the cut changes is validated (splitShared).
 func (l *Layout) extract(wrapped map[int]int) (map[int]int, error) {
+	cut := map[int]int{}
+	entry, runs, err := l.cutWindows(wrapped, cut)
+	if err != nil || len(runs) == 0 {
+		return entry, err
+	}
+	for _, r := range runs {
+		if err := l.splitShared(wrapped, cut, r); err != nil {
+			return nil, err
+		}
+	}
+	entry, _, err = l.cutWindows(wrapped, cut)
+	return entry, err
+}
+
+// splitShared tries the cuts of r from its end to its start and keeps the
+// first under which an original branch to r.orig lands on the cut, no hook
+// call RB checks at a lookup leaves the lookup's window (rbKept), and the
+// Dafny core validates every window the cut changes. The cut is a guess;
+// the windows it gives are judged again with all others, so a wrong guess
+// leaves the load not validated. The first cut tried gives the second
+// window no prelude, the cut the run would have if orig were not a call.
+func (l *Layout) splitShared(wrapped, cut map[int]int, r shared) error {
+	oRaw, tRaw := rawIndex(l.O), l.tIndex()
+	fixed := -1 // e(orig) set by an original branch to orig; -1: none
+	for j, o := range l.O {
+		if t, ok := oRaw[o.JumpTarget()]; o.IsJump() && ok && t == r.orig {
+			if got, ok := tRaw[l.T[l.Kappa[j]].JumpTarget()]; ok && (fixed < 0 || fixed == got) {
+				fixed = got
+			} else {
+				fixed = len(l.T) // two different landings: no cut fits
+			}
+		}
+	}
+	for b := r.hi; b >= r.lo; b-- {
+		if fixed >= 0 && b != fixed {
+			continue
+		}
+		cut[r.orig] = b
+		if _, _, err := l.cutWindows(wrapped, cut); err != nil {
+			return err
+		}
+		if l.rbKept(r) && l.cutValidated(r) {
+			return nil
+		}
+	}
+	delete(cut, r.orig)
+	if r.prologue {
+		return fail("windows", "%q: no cut between the prologue and the prelude of original %d validates", r.fn, r.orig)
+	}
+	return fail("windows", "%q: no cut of the inserted run between helper calls %d and %d validates", r.fn, r.orig-1, r.orig)
+}
+
+// cutValidated reports whether the Dafny core validates the windows the
+// cut of r changes: the prologue or the site of call r.orig-1, and the site
+// of call r.orig. A pass load before a call to the function sees the
+// prologue only through its one store's source r_G, which every prologue
+// cut from r that validates shares, so it is judged with the rest.
+func (l *Layout) cutValidated(r shared) bool {
+	for _, w := range l.Windows {
+		if w.Func != r.fn || w.Orig != r.orig && (r.prologue || w.Orig != r.orig-1) {
+			continue
+		}
+		insns, body, helper := l.WindowBytes(w)
+		if !contract.Validate(l.CoreWindow(w), insns, body, helper).Validated {
+			return false
+		}
+	}
+	return true
+}
+
+// rbKept reports whether every hook call in r that RB binds at a lookup (a
+// parameter named key or value) lies in a site window centred on a lookup
+// helper, when a call next to r is one. Otherwise the cut would take the
+// hook out of RB.
+func (l *Layout) rbKept(r shared) bool {
+	lookup := func(i int) bool { return l.O[i].IsHelperCall() && isLookup(l.O[i].Imm) }
+	if !lookup(r.orig) && (r.prologue || !lookup(r.orig-1)) {
+		return true
+	}
+	for j := range l.binds(r.lo, r.hi) {
+		h := r.lo + j
+		i := slices.IndexFunc(l.Windows, func(w Window) bool { return w.Start <= h && h < w.End })
+		if i < 0 || l.Windows[i].Kind != "site" || l.Windows[i].Callee >= 0 || !lookup(l.Windows[i].Orig) {
+			return false
+		}
+	}
+	return true
+}
+
+// cutWindows cuts T into l.Windows, with each shared run cut at cut[orig]
+// (its end if absent), and returns e and the shared runs.
+func (l *Layout) cutWindows(wrapped, cut map[int]int) (map[int]int, []shared, error) {
 	k := l.Kappa
 	entry := map[int]int{}
+	var runs []shared
+	l.Windows = nil
 	of := 0
 	for _, F := range l.TFuncs {
 		if F.Inserted {
@@ -272,17 +380,34 @@ func (l *Layout) extract(wrapped map[int]int) (map[int]int, error) {
 			}
 			g := span{lo, k[i]}
 			helperBefore := i > G.Start && l.O[i-1].IsHelperCall()
+			first := i == G.Start && (l.O[i].IsHelperCall() || l.kfuncCentre(G, i) && i+1 < G.End && k[i+1] > k[i]+1)
+			if first || helperBefore && l.O[i].IsHelperCall() {
+				// Code before a call that starts its function holds the
+				// prologue and the call's prelude; a hooked kfunc centre,
+				// one a run follows, is no different from a helper here.
+				// Before an unhooked kfunc it is the prologue. Between two
+				// helper calls it holds the postlude of the first and the
+				// prelude of the second.
+				runs = append(runs, shared{fn: F.Name, orig: i, lo: g.start, hi: g.end, prologue: first})
+				b, ok := cut[i]
+				if !ok {
+					b = g.end
+				}
+				switch {
+				case b > g.start && first:
+					l.Windows = append(l.Windows, Window{Kind: "prologue", Func: F.Name, Start: g.start, End: b, Center: -1, Orig: i, Callee: -1})
+				case b > g.start:
+					post[i-1] = span{g.start, b}
+				}
+				if b < g.end {
+					pre[i] = span{b, g.end}
+				}
+				entry[i] = b
+				continue
+			}
 			switch {
-			case i == G.Start && (l.O[i].IsHelperCall() || l.kfuncCentre(G, i) && i+1 < G.End && k[i+1] > k[i]+1):
-				// Code before a call that starts its function could be the
-				// prologue or the call's prelude; a hooked kfunc centre, one
-				// a run follows, is no different from a helper here. Before
-				// an unhooked kfunc it is the prologue.
-				return nil, fail("windows", "%q: prologue and prelude of original %d are not separable", F.Name, i)
 			case i == G.Start:
 				l.Windows = append(l.Windows, Window{Kind: "prologue", Func: F.Name, Start: g.start, End: g.end, Center: -1, Orig: i, Callee: -1})
-			case helperBefore && l.O[i].IsHelperCall():
-				return nil, fail("windows", "%q: inserted run between helper calls %d and %d is not separable", F.Name, i-1, i)
 			case helperBefore:
 				post[i-1] = g
 			case l.O[i].IsHelperCall():
@@ -297,7 +422,7 @@ func (l *Layout) extract(wrapped map[int]int) (map[int]int, error) {
 			}
 		}
 		if last := k[G.End-1]; last+1 < F.End {
-			return nil, fail("windows", "%q: %d inserted instructions after the last original instruction", F.Name, F.End-last-1)
+			return nil, nil, fail("windows", "%q: %d inserted instructions after the last original instruction", F.Name, F.End-last-1)
 		}
 		for i := G.Start; i < G.End; i++ {
 			p, hasPre := pre[i]
@@ -325,7 +450,7 @@ func (l *Layout) extract(wrapped map[int]int) (map[int]int, error) {
 		}
 	}
 	slices.SortFunc(l.Windows, func(a, b Window) int { return a.Start - b.Start })
-	return entry, nil
+	return entry, runs, nil
 }
 
 func mapValues(m map[int]int) []int {

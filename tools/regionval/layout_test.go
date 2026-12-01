@@ -87,7 +87,11 @@ func assemble(t *testing.T, prog []a, ids map[string]uint32) (insns, fi []byte) 
 
 // btfFuncs builds a BTF blob: type 1 = FUNC_PROTO, then one FUNC per name
 // (ids 2, 3, ...).
-func btfFuncs(names ...string) ([]byte, map[string]uint32) {
+func btfFuncs(names ...string) ([]byte, map[string]uint32) { return btfFuncsWith(nil, names...) }
+
+// btfFuncsWith is btfFuncs where a FUNC named in params has, after the
+// FUNCs, a FUNC_PROTO of its own with those parameter names (type void).
+func btfFuncsWith(params map[string][]string, names ...string) ([]byte, map[string]uint32) {
 	le := binary.LittleEndian
 	strs := []byte{0}
 	var types []byte
@@ -96,12 +100,29 @@ func btfFuncs(names ...string) ([]byte, map[string]uint32) {
 			types = le.AppendUint32(types, x)
 		}
 	}
+	str := func(s string) uint32 {
+		off := uint32(len(strs))
+		strs = append(append(strs, s...), 0)
+		return off
+	}
 	put(0, 13<<24, 0) // FUNC_PROTO, vlen 0, returns void
 	ids := map[string]uint32{}
+	proto := uint32(len(names) + 2)
 	for i, n := range names {
-		put(uint32(len(strs)), 12<<24, 1)
-		strs = append(append(strs, n...), 0)
+		p := uint32(1)
+		if params[n] != nil {
+			p, proto = proto, proto+1
+		}
+		put(str(n), 12<<24, p)
 		ids[n] = uint32(i + 2)
+	}
+	for _, n := range names {
+		if ps := params[n]; ps != nil {
+			put(0, 13<<24|uint32(len(ps)), 0)
+			for _, s := range ps {
+				put(str(s), 0)
+			}
+		}
 	}
 	hdr := make([]byte, 24)
 	le.PutUint16(hdr, 0xeb9f)
@@ -114,9 +135,10 @@ func btfFuncs(names ...string) ([]byte, map[string]uint32) {
 }
 
 type pair struct {
-	o, t  []a
-	kappa []int
-	floor int16
+	o, t   []a
+	kappa  []int
+	floor  int16
+	params map[string][]string // BTF parameter names of a function, if any
 }
 
 func (p pair) capture(t *testing.T) *Capture {
@@ -127,7 +149,7 @@ func (p pair) capture(t *testing.T) *Capture {
 			names = append(names, x.fn)
 		}
 	}
-	blob, ids := btfFuncs(names...)
+	blob, ids := btfFuncsWith(p.params, names...)
 	oi, ofi := assemble(t, p.o, ids)
 	ti, tfi := assemble(t, p.t, ids)
 	c := &Capture{Format: 1, OriginalInsnsHex: hex.EncodeToString(oi), OriginalFuncInfoHex: hex.EncodeToString(ofi),
@@ -283,8 +305,8 @@ func TestStructureRejects(t *testing.T) {
 			p.t[5].call = "other"
 		}},
 		{"original function missing", "funcs", passPair, func(p *pair) { p.t[7].fn = "renamed" }},
-		{"inserted run between two helper calls", "windows", func() pair {
-			return pair{o: []a{helper(5).begins("main"), helper(5), exit()}, t: []a{helper(5).begins("main"), stx(-16, 0), helper(5), exit()}, kappa: []int{0, 2, 3}, floor: -8}
+		{"run between two helper calls that no cut validates", "windows", func() pair {
+			return pair{o: []a{helper(5).begins("main"), helper(5), exit()}, t: []a{helper(5).begins("main"), stx(-8, 0), helper(5), exit()}, kappa: []int{0, 2, 3}, floor: -8}
 		}, nil},
 		{"floor above zero", "floors", sitePair, func(p *pair) { p.floor = 8 }},
 	}
@@ -588,12 +610,12 @@ func TestKfuncCutting(t *testing.T) {
 }
 
 // A call centre at the first instruction of a function: code inserted
-// before it could be the function's prologue or the call's prelude, so a
-// helper or a hooked kfunc centre (a run follows it) there is refused with
-// stage windows. A kfunc that starts its function with nothing inserted
-// before it, that is next to another call and so centres no site, or that
-// no run follows (unhooked) keeps its cut: the code before it is the
-// prologue.
+// before it could be the function's prologue or the call's prelude, so
+// before a helper or a hooked kfunc centre (a run follows it) the layout
+// tries the cuts (split_test.go); here the prologue takes the whole run. A
+// kfunc that starts its function with nothing inserted before it, that is
+// next to another call and so centres no site, or that no run follows
+// (unhooked) keeps its cut: the code before it is the prologue.
 func TestCallAtFunctionStart(t *testing.T) {
 	post := []a{stx(-16, 0), ldx(1, -8), movw(2, 1), mov(3, 0), call("hook"), ldx(0, -16)}
 	hook := []a{movi(0, 0).begins("hook"), exit()}
@@ -607,7 +629,7 @@ func TestCallAtFunctionStart(t *testing.T) {
 	argStoreAtSub := func(c a) pair {
 		return pair{
 			o: []a{mov(6, 1).begins("main"), call("sub"), exit(), c.begins("sub"), exit()},
-			t: []a{stx(-8, 1).begins("main"), mov(6, 1), call("sub"), exit(),
+			t: []a{stx(-24, 1).begins("main"), mov(6, 1), call("sub"), exit(),
 				stx(-24, 2).begins("sub"), c, exit()},
 			kappa: []int{1, 2, 3, 5, 6}, floor: -16,
 		}
@@ -615,16 +637,13 @@ func TestCallAtFunctionStart(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		p    pair
+		want []win
 	}{
-		{"helper at main", atMain(helper(5))},
-		{"kfunc at main", atMain(kfunc(60001, 0))},
-		{"helper at sub after an argument store", argStoreAtSub(helper(5))},
+		{"helper at main", atMain(helper(5)), []win{{"prologue", 0, 1, -1}, {"site", 1, 8, 1}, {"hook", 9, 11, -1}}},
+		{"kfunc at main", atMain(kfunc(60001, 0)), []win{{"prologue", 0, 1, -1}, {"site", 1, 8, 1}, {"hook", 9, 11, -1}}},
+		{"helper at sub after an argument store", argStoreAtSub(helper(5)), []win{{"prologue", 0, 1, -1}, {"prologue", 4, 5, -1}}},
 	} {
-		_, err := Analyze(c.p.capture(t))
-		var se *StructError
-		if !errors.As(err, &se) || se.Stage != "windows" || !strings.Contains(err.Error(), "not separable") {
-			t.Errorf("%s: got %v, want stage windows, not separable", c.name, err)
-		}
+		wantWindows(t, c.name, c.p, c.want)
 	}
 	for _, c := range []struct {
 		name string

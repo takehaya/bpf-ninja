@@ -41,11 +41,11 @@ func TestCaptures(t *testing.T) {
 			kinds: map[string]int{"prologue-P1": 1, "site-P8": 34, "hook-P7": 19},
 		},
 		{
-			// The entry prologue and the prelude of the first site touch,
-			// so the windows cannot be cut apart.
+			// The entry prologue runs into the first instruction, a helper
+			// call: the prologue takes the whole run.
 			file:  "xdp-tools--xdp-tools--xdp_trafficgen.bpf.o--xdp_redirect_notouch.json",
-			stage: "windows",
-			kinds: map[string]int{},
+			ok:    true,
+			kinds: map[string]int{"prologue-P1": 1, "site": 1, "hook-P7": 2},
 		},
 	} {
 		t.Run(c.file, func(t *testing.T) {

@@ -139,8 +139,7 @@ validated.
 - `edges`: each original jump and function reference lands on the relocated
   target.
 - `windows`: the inserted code between two original instructions can be cut
-  into windows, for example an entry prologue and the prelude of the first
-  site do not overlap.
+  into windows (see [Shared runs](#shared-runs)).
 - `calls`: every call to an inserted function targets a function start and
   comes from an allowed place, every inserted function is called (a wrapper
   exactly once), and every inserted instruction belongs to exactly one window.
@@ -170,6 +169,38 @@ with a symbolic machine. A path is followed whether or not its branch
 conditions can hold, so this covers more paths than can run. At the end of
 each path it checks the obligations below by comparing symbolic terms. Two terms that are equal but
 written differently compare as unequal, so that case fails closed.
+
+### Shared runs
+
+Two kinds of inserted run belong to two windows, and nothing in T marks
+where the first ends: the run between two adjacent original helper calls
+I-1 and I (the postlude of I-1 and the prelude of I), and the run before a
+helper call or hooked kfunc centre that is the first instruction of its
+function (the prologue and the prelude of the call). For such a run
+`layout.go` (`splitShared`) tries each cut b, from the end of the run to its
+start, so that the first cut tried gives I no prelude. The cut sets e(I),
+the entry of I, to b. A cut is kept when
+
+- every original branch to I lands on b (with such a branch only that cut
+  is tried),
+- no hook call in the run that `RB` binds at a lookup (a parameter named
+  `key` or `value`) leaves a site window centred on a lookup helper, when
+  I-1 or I is one; otherwise a cut could move the hook into a window that
+  gets no `RB` check, and
+- the Dafny core validates the windows the cut changes: those of I-1 or the
+  prologue, and of I.
+
+If no cut is kept, the load fails stage `windows`. The cut is outside the
+proof. With the kept cut, every window is judged again and the structure
+checks run, as for any other load. The whole-run theorem (see
+[From windows to whole runs](#from-windows-to-whole-runs)) takes the
+decomposition into windows as given and holds for any one that meets its
+conditions, so a load validated with a cut other than the one bpf-ninja
+meant is still covered. `RB` is outside the theorem, hence the second
+condition. Runs are cut one after the other: where three or more calls are
+adjacent, a run keeps the first cut that validates while the runs after it
+are cut at their ends, and a combination that only a joint choice would
+find is not found.
 
 ### Obligations
 
@@ -358,7 +389,11 @@ wrong.
 - **Window cutting, kinds and the contract.** The code that cuts T into
   windows and assigns each window's kind (`layout.go`) is outside the proof,
   and so is `dafny/contract`, which makes the checks outside `Validate` and
-  picks the spec for each kind. The contract rejects an unknown kind.
+  picks the spec for each kind. The contract rejects an unknown kind. Where
+  a shared run is cut, the cut must be one decomposition of T (one e(I),
+  windows that do not overlap), which the `edges` and `calls` checks
+  verify. `RB` checks the hook calls a cut puts into a lookup's window, and
+  `rbKept` keeps a cut from moving a hook call that `RB` binds out of it.
 - **The specs.** The presets in `dafny/src/Api.dfy` say which obligations
   each window kind gets.
   The proof holds for any spec; whether a spec asks enough of its kind is
@@ -522,9 +557,10 @@ between runs.
 
 ## Tests
 
-- `testdata/captures`: five real captures. The test pins the result of each:
-  four validated (covering site, hook, entry, callback, pass and wrapper
-  windows) and one that fails the structure check.
+- `testdata/captures`: five real captures. The test pins the result of
+  each: all five validated (covering site, hook, entry, callback, pass and
+  wrapper windows, and a prologue that runs into a helper call at the
+  function's first instruction).
 - `testdata/export`: synthetic captures. The `clean` set must be validated.
   Each capture in `planted` has one planted fault and must be rejected by one
   specific rule.
