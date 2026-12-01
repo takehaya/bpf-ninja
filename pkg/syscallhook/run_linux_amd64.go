@@ -84,6 +84,10 @@ type Options struct {
 	// loadFault is a test-only fault injection point: a rewritten program
 	// the kernel loaded is refused when it returns an error for the hooks.
 	loadFault func([]inject.LookupHook) error
+	// rereadFault is a test-only fault injection point: it is given the
+	// instructions read again after region validation and the read's error,
+	// and returns the ones load compares in their place.
+	rereadFault func([]byte, error) ([]byte, error)
 }
 
 // Discovery lists the lookups of one program load (see
@@ -1927,11 +1931,16 @@ func (s *supervisor) load(r *remote, attr []byte, name string, form HookForm, t 
 			if err == nil {
 				windows, err = validateRegions(s.options.RegionValidator, capture, regionValidatorTimeout)
 			}
-			// The validator takes milliseconds, and the kernel copies the instructions from
-			// the tracee: read them again so that it gets the ones validated.
+			// The kernel copies the instructions from the tracee, whose other threads run
+			// while the validator does: read them again and reject the rewrite if they
+			// changed while it ran. A change after this read is not detected.
 			if err == nil {
 				var again []byte
-				if again, err = readMemory(r.pid, u64(patched, 8), uint64(len(encoded))); err == nil && !bytes.Equal(again, encoded) {
+				again, err = readMemory(r.pid, u64(patched, 8), uint64(len(encoded)))
+				if s.options.rereadFault != nil {
+					again, err = s.options.rereadFault(again, err)
+				}
+				if err == nil && !bytes.Equal(again, encoded) {
 					err = errors.New("the instructions in the tracee changed while they were validated")
 				}
 			}

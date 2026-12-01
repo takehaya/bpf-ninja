@@ -173,3 +173,31 @@ func TestValidateRegions(t *testing.T) {
 		t.Fatalf("capture directories left: %v %v", left, err)
 	}
 }
+
+// A validator whose descendant still holds its output gives an error within
+// the timeout and the wait delay when the validator is killed at the timeout,
+// and within the wait delay when the validator exits.
+func TestValidateRegionsDescendantHoldsOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, script    string
+		timeout, within time.Duration
+		err             string
+	}{
+		{"killed", `sleep 5; echo '{"validated":true}'`, 200 * time.Millisecond,
+			200*time.Millisecond + regionValidatorWaitDelay, "timed out after 200ms"},
+		{"exited", `sleep 5 & echo '{"validated":true}'`, 4 * time.Second,
+			regionValidatorWaitDelay, exec.ErrWaitDelay.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := fakeValidator(t, tc.script)
+			start := time.Now()
+			_, err := validateRegions([]string{bin}, []byte(`{"format":1}`), tc.timeout)
+			if elapsed := time.Since(start); elapsed > tc.within+500*time.Millisecond {
+				t.Fatalf("returned after %v, want within %v: %v", elapsed, tc.within, err)
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Fatalf("err=%v, want %q", err, tc.err)
+			}
+		})
+	}
+}

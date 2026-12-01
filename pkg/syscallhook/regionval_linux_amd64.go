@@ -22,6 +22,11 @@ import (
 // regionValidatorTimeout bounds one run of the region validator.
 const regionValidatorTimeout = 5 * time.Second
 
+// regionValidatorWaitDelay bounds the wait for the validator's output after
+// the validator exits or is killed, which a descendant that inherited the
+// output would otherwise extend until the descendant exits.
+const regionValidatorWaitDelay = time.Second
+
 // regionCaptureFile is a capture file of the region validator, format 1
 // (tools/regionval/README.md, Capture files).
 type regionCaptureFile struct {
@@ -64,7 +69,8 @@ func regionCapture(program string, t *transformed, encoded []byte) ([]byte, erro
 // validateRegions runs the region validator command on capture, from a file
 // in a private directory it removes afterwards, and returns the number of
 // windows of a validated load. A load it does not validate, its failure,
-// output it cannot read and a run past timeout are errors.
+// output it cannot read, a run past timeout and output still held open
+// regionValidatorWaitDelay after the validator ends are errors.
 func validateRegions(command []string, capture []byte, timeout time.Duration) (int, error) {
 	dir, err := os.MkdirTemp("", "bpf-ninja-regionval-")
 	if err != nil {
@@ -77,7 +83,9 @@ func validateRegions(command []string, capture []byte, timeout time.Duration) (i
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, command[0], append(slices.Clone(command[1:]), path)...).Output()
+	cmd := exec.CommandContext(ctx, command[0], append(slices.Clone(command[1:]), path)...)
+	cmd.WaitDelay = regionValidatorWaitDelay
+	out, err := cmd.Output()
 	if ctx.Err() != nil {
 		return 0, fmt.Errorf("timed out after %v", timeout)
 	}
