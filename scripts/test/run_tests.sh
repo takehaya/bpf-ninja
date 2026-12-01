@@ -47,7 +47,7 @@ interrupt_child() {
 
 send_packets() {
     local out
-    if ! out=$(ip netns exec xdptest ping -c "$1" -W 1 10.0.0.1 2>&1); then
+    if ! out=$(ip netns exec xdptest ping -c "$1" -W 1 198.18.0.1 2>&1); then
         echo "$out" >&2
         return 1
     fi
@@ -59,6 +59,7 @@ capture_failure_diagnostics() {
     ip addr >&2
     ip route show table all >&2
     ip rule >&2
+    ip route get 198.18.0.2 >&2
     bpftool net >&2
     bpftool prog show >&2
     command -v nft >/dev/null && nft list ruleset >&2
@@ -403,7 +404,7 @@ test_split_per_entry_cap() {
         -w "$pcap" 'eth/ipv4/icmp[type in @caps]' > /dev/null 2>"$err" &
     local pid=$!
     sleep 2
-    ip netns exec xdptest ping -c 40 -i 0.1 -W 1 10.0.0.1 >/dev/null 2>&1 || true
+    ip netns exec xdptest ping -c 40 -i 0.1 -W 1 198.18.0.1 >/dev/null 2>&1 || true
     wait $pid
     local rc=$?
 
@@ -443,7 +444,7 @@ test_cap_finalize_flow() {
         --finalize-on-del -w "$pcap" 'eth/ipv4/icmp[type in @caps]' > /dev/null 2>"$err" &
     local pid=$!
     sleep 2
-    ip netns exec xdptest ping -c 60 -i 0.1 -W 1 10.0.0.1 >/dev/null 2>&1 &
+    ip netns exec xdptest ping -c 60 -i 0.1 -W 1 198.18.0.1 >/dev/null 2>&1 &
     local pingpid=$!
 
     # cap (~0.5s of traffic) -> park -> quiesce (2 cycles) -> merge.
@@ -492,7 +493,7 @@ test_cap_finalize_exit() {
         -w "$pcap" 'eth/ipv4/icmp[type in @caps]' > /dev/null 2>"$err" &
     local pid=$!
     sleep 2
-    ip netns exec xdptest ping -c 60 -i 0.1 -W 1 10.0.0.1 >/dev/null 2>&1 || true
+    ip netns exec xdptest ping -c 60 -i 0.1 -W 1 198.18.0.1 >/dev/null 2>&1 || true
     wait $pid
     local rc=$?
 
@@ -559,7 +560,7 @@ test_max_bytes_total() {
     timeout 15 "$BINARY" -i veth0 --max-bytes 300 -w "$pcap" icmp > /dev/null 2>"$err" &
     local pid=$!
     sleep 2
-    ip netns exec xdptest ping -c 40 -i 0.1 -W 1 10.0.0.1 >/dev/null 2>&1 || true
+    ip netns exec xdptest ping -c 40 -i 0.1 -W 1 198.18.0.1 >/dev/null 2>&1 || true
     wait $pid
     local rc=$?
     local count=$(capture_count "$err")

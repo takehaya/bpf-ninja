@@ -8,12 +8,15 @@ clang -O2 -g -target bpf -c "$SCRIPT_DIR/xdp_pass.c" -o "$SCRIPT_DIR/xdp_pass.o"
 clang -O2 -g -target bpf -c "$SCRIPT_DIR/tc_pass.c" -o "$SCRIPT_DIR/tc_pass.o"
 clang -O2 -g -target bpf -c "$SCRIPT_DIR/cgroup_pass.c" -o "$SCRIPT_DIR/cgroup_pass.o"
 
-# Create netns + veth pair
+# Create netns + veth pair. The pair uses 198.18.0.0/24 (RFC 2544
+# benchmarking range): runners on AWS have a DHCP host route to the VPC
+# resolver 10.0.0.2 via their uplink, which took the replies away from a
+# pair numbered in 10.0.0.0/24.
 sudo ip netns add xdptest
 sudo ip link add veth0 type veth peer name veth1
 sudo ip link set veth1 netns xdptest
-sudo ip addr add 10.0.0.1/24 dev veth0
-sudo ip netns exec xdptest ip addr add 10.0.0.2/24 dev veth1
+sudo ip addr add 198.18.0.1/24 dev veth0
+sudo ip netns exec xdptest ip addr add 198.18.0.2/24 dev veth1
 sudo ip link set veth0 up
 sudo ip netns exec xdptest ip link set veth1 up
 sudo ip netns exec xdptest ip link set lo up
@@ -42,7 +45,7 @@ if mountpoint -q /sys/fs/cgroup && mountpoint -q /sys/fs/bpf; then
     fi
 fi
 
-echo "setup complete: veth0 (10.0.0.1 + XDP + tc clsact) <-> xdptest:veth1 (10.0.0.2)"
+echo "setup complete: veth0 (198.18.0.1 + XDP + tc clsact) <-> xdptest:veth1 (198.18.0.2)"
 bpftool prog show name xdp_pass 2>/dev/null || true
 bpftool prog show name tc_pass 2>/dev/null || true
 bpftool cgroup show "$CGROUP_TEST_DIR" 2>/dev/null || true
