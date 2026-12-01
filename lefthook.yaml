@@ -1,6 +1,10 @@
 ---
 # Default checks need no libpcap. CI also runs these with CGO_ENABLED=1
 # and GOFLAGS=-tags=enable_libpcap to cover the optional configuration.
+# doublestar lets **/ match zero directories, so the globs below also
+# cover files at the repository root.
+glob_matcher: doublestar
+
 pre-commit:
   parallel: true
   commands:
@@ -10,9 +14,9 @@ pre-commit:
     trailing-whitespace:
       glob: "**/*"
       exclude:
-        - "*.md"
-        - "*.patch"
-        - "*.o"
+        - "**/*.md"
+        - "**/*.patch"
+        - "**/*.o"
       run: |
         for file in {staged_files}; do
           if ! file --mime-type "$file" | grep -q "text/"; then
