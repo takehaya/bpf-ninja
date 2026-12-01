@@ -209,6 +209,9 @@ before it at their kept cuts and the runs after it at their ends. If a run
 has no such cut, the chain is cut again from its last run to its first, with
 the runs before each run at their ends. A chain that validates only with a
 combination neither order reaches is refused (`TestSharedRunChainOrder`).
+Each cut tried cuts all of T again and judges up to two windows, so the
+search time grows with the number of cuts tried times the length of T and
+of the run, and a large program with many shared runs can take seconds.
 
 ### Obligations
 
