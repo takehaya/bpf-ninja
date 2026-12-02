@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.34.1](https://github.com/takehaya/bpf-ninja/compare/v0.34.0...v0.34.1) (2026-12-01)
+
+
+### 🐛 Bug Fixes
+
+* **ci:** lint every changed file, including files at the repository root ([#344](https://github.com/takehaya/bpf-ninja/issues/344)) ([181874e](https://github.com/takehaya/bpf-ninja/commit/181874eded237d5e0e2a26235c182ef725fba437))
+* **inject-run:** stop waiting for validator output held by a descendant ([#348](https://github.com/takehaya/bpf-ninja/issues/348)) ([7f18cf9](https://github.com/takehaya/bpf-ninja/commit/7f18cf90651dc416864728b1de7320929a02d53b))
+* **test:** number the integration veth pair outside 10.0.0.0/24 ([#347](https://github.com/takehaya/bpf-ninja/issues/347)) ([98243c9](https://github.com/takehaya/bpf-ninja/commit/98243c9e231def91bcbf9e0c59e74690840871f5))
+
 ## [0.34.0](https://github.com/takehaya/bpf-ninja/compare/v0.33.1...v0.34.0) (2026-12-01)
 
 
