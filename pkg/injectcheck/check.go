@@ -1071,77 +1071,126 @@ func callbackHelper(id asm.BuiltinFunc) bool {
 func stackSpill(ins asm.Instruction) bool {
 	return ins.OpCode == asm.StoreMem(asm.RFP, 0, asm.R0, asm.DWord).OpCode && ins.Dst == asm.RFP
 }
+
+// checkBefore checks is, the prelude inserted before the helper or call at a
+// site in the frame with floor f: it is one of the spill sequences of that
+// helper or, when call is not nil, the one of that call target, and every
+// slot it names is inside the stack.
 func checkBefore(helper asm.Instruction, is asm.Instructions, f, lowest int, ctx *CtxSource, call *targetBinding) error {
-	store := func(off int, r asm.Register) asm.Instruction { return asm.StoreMem(asm.RFP, int16(off), r, asm.DWord) }
-	withCtx := func(v asm.Instructions) asm.Instructions {
-		if ctx == nil {
-			return v
-		}
-		switch {
-		case ctx.Reg >= int(asm.R6) && ctx.Reg <= int(asm.R9) && ctx.Slot == 0:
-			return append(v, store(f+slotContext, asm.Register(ctx.Reg)))
-		case ctx.Reg == 0 && int(ctx.Slot) >= lowest && ctx.Slot <= -8 && ctx.Slot%8 == 0:
-			return append(v, asm.LoadMem(asm.R0, asm.RFP, ctx.Slot, asm.DWord), store(f+slotContext, asm.R0))
-		default:
-			return nil
-		}
-	}
+	p := prelude{f: f, lowest: lowest, ctx: ctx}
 	var variants []asm.Instructions
-	withMaps := []bool{false, true}
 	if call != nil {
-		// The callee's argument register goes to the key slot before the
-		// context initialization; without an argument, only the latter.
-		withMaps = nil
-		v := asm.Instructions{}
-		if call.argReg != 0 {
-			v = asm.Instructions{store(f+slotKey, asm.Register(call.argReg))}
-		}
-		if v = withCtx(v); v != nil {
-			variants = append(variants, v)
+		variants = p.callVariants(call)
+	} else {
+		for _, withMap := range []bool{false, true} {
+			variants = append(variants, p.helperVariants(helper, withMap)...)
 		}
 	}
-	for _, withMap := range withMaps {
-		v := asm.Instructions{store(f+slotKey, asm.R2)}
-		switch helperID(helper) {
-		case asm.FnTailCall:
-			v = asm.Instructions{store(f+slotKey, asm.R3)}
-			if withMap {
-				v = append(v, store(f+slotMap, asm.R2))
+	if slices.ContainsFunc(variants, func(v asm.Instructions) bool { return equal(is, v) }) {
+		for _, ins := range is {
+			if int(ins.Offset) < stackBottom {
+				return reject(SpillBounds, "stack spill outside frame")
 			}
-			variants = append(variants, slices.Clone(v))
-			v = append(v, store(f+slotContext, asm.R1))
-			variants = append(variants, v)
-			continue
-		case asm.FnMapUpdateElem:
-			at := f + slotMap
-			if withMap {
-				at = f + slotValue
-			}
-			v = append(v, store(f+slotResult, asm.R4), store(at, asm.R3))
-		case asm.FnMapPushElem:
-			v = append(v, store(f+slotResult, asm.R3))
 		}
-		if withMap {
-			v = append(v, store(f+slotMap, asm.R1))
-		}
-		if v = withCtx(v); v != nil {
-			variants = append(variants, v)
-		}
-	}
-	for _, v := range variants {
-		if equal(is, v) {
-			for _, ins := range is {
-				if int(ins.Offset) < stackBottom {
-					return reject(SpillBounds, "stack spill outside frame")
-				}
-			}
-			return nil
-		}
+		return nil
 	}
 	if ctx != nil {
 		return reject(CtxProvenance, "callee context initialization does not match its premise")
 	}
 	return reject(PreludeShape, "not a helper observation spill sequence")
+}
+
+// prelude builds the spill sequences checkBefore accepts at one site: the
+// frame floor its slots are relative to, the trusted stack floor of its
+// function, and the context source its target names, if any.
+type prelude struct {
+	f, lowest int
+	ctx       *CtxSource
+}
+
+// spill is the store of r into the stack slot at off.
+func spill(off int, r asm.Register) asm.Instruction {
+	return asm.StoreMem(asm.RFP, int16(off), r, asm.DWord)
+}
+
+// withCtx appends to v the initialization of the context slot from the
+// source the premise names: nothing without a premise, a store of R6-R9, or
+// a load of an aligned slot at or above the stack floor through R0 and its
+// store. It is nil for any other source.
+func (p prelude) withCtx(v asm.Instructions) asm.Instructions {
+	f, lowest, ctx := p.f, p.lowest, p.ctx
+	if ctx == nil {
+		return v
+	}
+	switch {
+	case ctx.Reg >= int(asm.R6) && ctx.Reg <= int(asm.R9) && ctx.Slot == 0:
+		return append(v, spill(f+slotContext, asm.Register(ctx.Reg)))
+	case ctx.Reg == 0 && int(ctx.Slot) >= lowest && ctx.Slot <= -8 && ctx.Slot%8 == 0:
+		return append(v, asm.LoadMem(asm.R0, asm.RFP, ctx.Slot, asm.DWord), spill(f+slotContext, asm.R0))
+	default:
+		return nil
+	}
+}
+
+// callVariants lists the preludes of a call target, at most one.
+func (p prelude) callVariants(call *targetBinding) []asm.Instructions {
+	// The callee's argument register goes to the key slot before the
+	// context initialization; without an argument, only the latter.
+	v := asm.Instructions{}
+	if call.argReg != 0 {
+		v = asm.Instructions{spill(p.f+slotKey, asm.Register(call.argReg))}
+	}
+	if v = p.withCtx(v); v != nil {
+		return []asm.Instructions{v}
+	}
+	return nil
+}
+
+// helperVariants lists the preludes of a map helper or a tail call, with
+// the spill of its map if withMap.
+func (p prelude) helperVariants(helper asm.Instruction, withMap bool) []asm.Instructions {
+	if helperID(helper) == asm.FnTailCall {
+		return p.tailCallVariants(withMap)
+	}
+	if v := p.withCtx(p.helperSpills(helper, withMap)); v != nil {
+		return []asm.Instructions{v}
+	}
+	return nil
+}
+
+// tailCallVariants is the two preludes of a tail call: the spill of its
+// index and, withMap, of its map, alone and followed by the initialization
+// of the context slot from R1.
+func (p prelude) tailCallVariants(withMap bool) []asm.Instructions {
+	f := p.f
+	v := asm.Instructions{spill(f+slotKey, asm.R3)}
+	if withMap {
+		v = append(v, spill(f+slotMap, asm.R2))
+	}
+	without := slices.Clone(v)
+	return []asm.Instructions{without, append(v, spill(f+slotContext, asm.R1))}
+}
+
+// helperSpills is the argument spills before a map helper other than a tail
+// call: R2, then an update's flags and value or a push's flags and, withMap,
+// the map.
+func (p prelude) helperSpills(helper asm.Instruction, withMap bool) asm.Instructions {
+	f := p.f
+	v := asm.Instructions{spill(f+slotKey, asm.R2)}
+	switch helperID(helper) {
+	case asm.FnMapUpdateElem:
+		at := f + slotMap
+		if withMap {
+			at = f + slotValue
+		}
+		v = append(v, spill(f+slotResult, asm.R4), spill(at, asm.R3))
+	case asm.FnMapPushElem:
+		v = append(v, spill(f+slotResult, asm.R3))
+	}
+	if withMap {
+		v = append(v, spill(f+slotMap, asm.R1))
+	}
+	return v
 }
 func equal(a, b asm.Instructions) bool { return slices.EqualFunc(a, b, same) }
 
@@ -1227,100 +1276,152 @@ func checkWrapper(site int, helper asm.Instruction, out asm.Instructions, pcs []
 	if c := asm.BuiltinFunc(helper.Constant); !helper.IsBuiltinCall() || c != asm.FnMapLookupElem && c != asm.FnMapLookupPercpuElem {
 		return reject(WrapperShape, "only a lookup helper can move into a wrapper")
 	}
+	plan, err := plannedWrapper(site, targets)
+	if err != nil {
+		return err
+	}
+	head := plan.head(helper)
+	tail := asm.Instructions{asm.Mov.Reg(asm.R0, asm.R8), asm.Return()}
+	is := out[w.Start:w.End]
+	bodies := plan.bodies()
+	k := slices.IndexFunc(bodies, func(body asm.Instructions) bool {
+		return sameWrapper(is, slices.Concat(head, body, tail))
+	})
+	if k < 0 {
+		return reject(WrapperShape, "not the planned lookup wrapper body")
+	}
+	body := bodies[k]
+	first, second := plan.arms(body)
+	n := 0
+	for j := range body {
+		if !body[j].IsFunctionCall() {
+			continue
+		}
+		when := first
+		if n > 0 {
+			when = second
+		}
+		n++
+		if _, err := hookCall(out, pcs, idx, w.Start+len(head)+j, hooks, targets, site, when, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// wrapperPlan is what a wrapped site's targets plan for its wrapper: the
+// hook of each result arm, or nil for an arm that calls nothing.
+type wrapperPlan struct {
+	hit, miss *targetBinding
+}
+
+// plannedWrapper is the plan of the wrapper of site: at least one result arm
+// has a target, and each target has its planned arguments.
+func plannedWrapper(site int, targets targetBindings) (wrapperPlan, error) {
 	hit, miss := targets.arm(site, TargetHit), targets.arm(site, TargetMiss)
 	if hit == nil && miss == nil {
-		return reject(CallTarget, "wrapped site %d has no planned hook", site)
+		return wrapperPlan{}, reject(CallTarget, "wrapped site %d has no planned hook", site)
 	}
-	withMap := false
 	for _, b := range []*targetBinding{hit, miss} {
 		if b != nil && b.args == nil {
-			return inputError(InputTarget, "wrapped site %d target has no planned arguments", site)
+			return wrapperPlan{}, inputError(InputTarget, "wrapped site %d target has no planned arguments", site)
 		}
+	}
+	return wrapperPlan{hit: hit, miss: miss}, nil
+}
+
+// head is the start of the wrapper, up to the copy of the helper's result:
+// it keeps the context and the key, and the map when a planned hook takes
+// it, and runs the helper.
+func (p wrapperPlan) head(helper asm.Instruction) asm.Instructions {
+	withMap := false
+	for _, b := range []*targetBinding{p.hit, p.miss} {
 		withMap = withMap || b != nil && slices.Contains(b.args, ArgMap)
-	}
-	from := map[ArgRole]asm.Register{ArgCtx: asm.R6, ArgKey: asm.R7, ArgValue: asm.R0, ArgMap: asm.R9}
-	// An arm's argument moves and its call, whose target hookCall checks.
-	arm := func(b *targetBinding) asm.Instructions {
-		var is asm.Instructions
-		for i, role := range b.args {
-			if role == ArgSite {
-				is = append(is, asm.Mov.Imm32(asm.R1+asm.Register(i), b.sitePC))
-			} else {
-				is = append(is, asm.Mov.Reg(asm.R1+asm.Register(i), from[role]))
-			}
-		}
-		return append(is, asm.Call.Label(""))
-	}
-	guard := func(j asm.JumpOp, offset int) asm.Instruction {
-		ins := asm.JEq.Imm(asm.R0, 0, "")
-		if j == asm.JNE {
-			ins = asm.JNE.Imm(asm.R0, 0, "")
-		}
-		ins.Offset = int16(offset)
-		return ins
-	}
-	var bodies []asm.Instructions
-	switch {
-	case hit != nil && miss != nil:
-		onHit, onMiss := arm(hit), arm(miss)
-		bodies = append(bodies,
-			slices.Concat(asm.Instructions{guard(asm.JEq, len(onHit)+1)}, onHit, asm.Instructions{jaBy(len(onMiss))}, onMiss),
-			slices.Concat(asm.Instructions{guard(asm.JNE, len(onMiss)+1)}, onMiss, asm.Instructions{jaBy(len(onHit))}, onHit))
-	case hit != nil:
-		onHit := arm(hit)
-		bodies = append(bodies,
-			slices.Concat(asm.Instructions{guard(asm.JEq, len(onHit))}, onHit),
-			slices.Concat(asm.Instructions{guard(asm.JNE, 1), jaBy(len(onHit))}, onHit))
-	default:
-		onMiss := arm(miss)
-		bodies = append(bodies, slices.Concat(asm.Instructions{guard(asm.JNE, len(onMiss))}, onMiss))
 	}
 	head := asm.Instructions{asm.Mov.Reg(asm.R6, asm.R4), asm.Mov.Reg(asm.R7, asm.R2)}
 	if withMap {
 		head = append(head, asm.Mov.Reg(asm.R9, asm.R1))
 	}
-	head = append(head, helper, asm.Mov.Reg(asm.R8, asm.R0))
-	tail := asm.Instructions{asm.Mov.Reg(asm.R0, asm.R8), asm.Return()}
-	is := out[w.Start:w.End]
-	call := asm.Call.Label("")
-	for _, body := range bodies {
-		want := slices.Concat(head, body, tail)
-		if len(want) != len(is) || !slices.EqualFunc(is, want, func(a, b asm.Instruction) bool {
-			if b.OpCode == call.OpCode && b.Src == call.Src {
-				return a.IsFunctionCall() && a.OpCode == call.OpCode
-			}
-			return same(a, b)
-		}) {
-			continue
+	return append(head, helper, asm.Mov.Reg(asm.R8, asm.R0))
+}
+
+// bodies lists what the plan allows between the head and the tail of the
+// wrapper: the result guard, which may test for a hit or a miss first, and
+// the planned arms.
+func (p wrapperPlan) bodies() []asm.Instructions {
+	hit, miss := p.hit, p.miss
+	switch {
+	case hit != nil && miss != nil:
+		onHit, onMiss := wrapperArm(hit), wrapperArm(miss)
+		return []asm.Instructions{
+			slices.Concat(asm.Instructions{wrapperGuard(asm.JEq, len(onHit)+1)}, onHit, asm.Instructions{jaBy(len(onMiss))}, onMiss),
+			slices.Concat(asm.Instructions{wrapperGuard(asm.JNE, len(onMiss)+1)}, onMiss, asm.Instructions{jaBy(len(onHit))}, onHit),
 		}
-		// The arm that runs on a hit is the one after a JEq guard.
-		first, second := TargetHit, TargetMiss
-		if body[0].OpCode.JumpOp() == asm.JNE {
-			first, second = TargetMiss, TargetHit
+	case hit != nil:
+		onHit := wrapperArm(hit)
+		return []asm.Instructions{
+			slices.Concat(asm.Instructions{wrapperGuard(asm.JEq, len(onHit))}, onHit),
+			slices.Concat(asm.Instructions{wrapperGuard(asm.JNE, 1), jaBy(len(onHit))}, onHit),
 		}
-		if hit == nil || miss == nil {
-			first, second = TargetMiss, TargetMiss
-			if miss == nil {
-				first, second = TargetHit, TargetHit
-			}
-		}
-		n := 0
-		for j := range body {
-			if !body[j].IsFunctionCall() {
-				continue
-			}
-			when := first
-			if n > 0 {
-				when = second
-			}
-			n++
-			if _, err := hookCall(out, pcs, idx, w.Start+len(head)+j, hooks, targets, site, when, true); err != nil {
-				return err
-			}
-		}
-		return nil
+	default:
+		onMiss := wrapperArm(miss)
+		return []asm.Instructions{slices.Concat(asm.Instructions{wrapperGuard(asm.JNE, len(onMiss))}, onMiss)}
 	}
-	return reject(WrapperShape, "not the planned lookup wrapper body")
+}
+
+// arms gives the result arm of the first hook call in body, one of bodies,
+// and of the second.
+func (p wrapperPlan) arms(body asm.Instructions) (first, second TargetWhen) {
+	// The arm that runs on a hit is the one after a JEq guard.
+	first, second = TargetHit, TargetMiss
+	if body[0].OpCode.JumpOp() == asm.JNE {
+		first, second = TargetMiss, TargetHit
+	}
+	if p.hit == nil || p.miss == nil {
+		first, second = TargetMiss, TargetMiss
+		if p.miss == nil {
+			first, second = TargetHit, TargetHit
+		}
+	}
+	return first, second
+}
+
+// wrapperArm is an arm's argument moves and its call, whose target hookCall
+// checks.
+func wrapperArm(b *targetBinding) asm.Instructions {
+	from := map[ArgRole]asm.Register{ArgCtx: asm.R6, ArgKey: asm.R7, ArgValue: asm.R0, ArgMap: asm.R9}
+	var is asm.Instructions
+	for i, role := range b.args {
+		if role == ArgSite {
+			is = append(is, asm.Mov.Imm32(asm.R1+asm.Register(i), b.sitePC))
+		} else {
+			is = append(is, asm.Mov.Reg(asm.R1+asm.Register(i), from[role]))
+		}
+	}
+	return append(is, asm.Call.Label(""))
+}
+
+// wrapperGuard is the test of the helper's result against zero that
+// branches by offset: j is JEq, taken on a miss, or JNE, taken on a hit.
+func wrapperGuard(j asm.JumpOp, offset int) asm.Instruction {
+	ins := asm.JEq.Imm(asm.R0, 0, "")
+	if j == asm.JNE {
+		ins = asm.JNE.Imm(asm.R0, 0, "")
+	}
+	ins.Offset = int16(offset)
+	return ins
+}
+
+// sameWrapper reports whether the wrapper is is want, taking any call to
+// another BPF function for a call in want.
+func sameWrapper(is, want asm.Instructions) bool {
+	call := asm.Call.Label("")
+	return len(want) == len(is) && slices.EqualFunc(is, want, func(a, b asm.Instruction) bool {
+		if b.OpCode == call.OpCode && b.Src == call.Src {
+			return a.IsFunctionCall() && a.OpCode == call.OpCode
+		}
+		return same(a, b)
+	})
 }
 
 func jaBy(n int) asm.Instruction {

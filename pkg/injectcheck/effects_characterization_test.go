@@ -11,6 +11,8 @@ package injectcheck
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/cilium/ebpf/asm"
@@ -221,6 +223,130 @@ func TestCharacterizationPostludeDirect(t *testing.T) {
 				got = "rejection " + string(rejection.Kind) + ": " + err.Error()
 			} else if err != nil {
 				got = "error: " + err.Error()
+			}
+			if got != tc.want {
+				t.Errorf("got  %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// liveNames lists the registers of a liveness mask, or "-" for none.
+func liveNames(mask uint16) string {
+	var names []string
+	for r := asm.R0; r <= asm.RFP; r++ {
+		if mask&(1<<r) != 0 {
+			names = append(names, fmt.Sprintf("r%d", r))
+		}
+	}
+	if mask > allRegs {
+		names = append(names, fmt.Sprintf("%#x", mask&^allRegs))
+	}
+	if len(names) == 0 {
+		return "-"
+	}
+	return strings.Join(names, " ")
+}
+
+// Characterization of liveness, called directly on small originals: the
+// registers each instruction class reads and writes, the successors of each
+// kind of jump, and a backward edge that takes a second sweep. Check resolves
+// every edge of the original and refuses a register past R10 before it
+// computes liveness, so the errors and the all-registers fallback are out of
+// its reach. want lists the registers live before each instruction, and then
+// at the final sentinel.
+func TestCharacterizationLiveness(t *testing.T) {
+	to := func(ins asm.Instruction, off int16) asm.Instruction {
+		ins.Offset = off
+		return ins
+	}
+	call := asm.OpCode(asm.JumpClass).SetJumpOp(asm.Call)
+	kfunc := asm.Instruction{OpCode: call, Src: asm.PseudoKfuncCall, Constant: 7}
+	gotol := asm.Instruction{OpCode: asm.OpCode(asm.Jump32Class).SetJumpOp(asm.Ja), Constant: 1}
+	for _, tc := range []struct {
+		name string
+		in   asm.Instructions
+		want string
+	}{
+		{"alu", asm.Instructions{
+			asm.Mov.Reg(asm.R1, asm.R2), asm.Add.Reg(asm.R3, asm.R1), asm.Mov.Imm(asm.R4, 5),
+			asm.Mov.Reg32(asm.R0, asm.R3), asm.Add.Imm(asm.R0, 1), asm.Neg.Imm(asm.R0, 0), asm.Return(),
+		}, "r2 r3; r1 r3; r3; r3; r0; r0; r0; -"},
+		{"memory", asm.Instructions{
+			asm.LoadMem(asm.R2, asm.R1, 0, asm.Word), asm.StoreMem(asm.RFP, -8, asm.R2, asm.DWord),
+			asm.StoreImm(asm.R3, 0, 0, asm.Word), asm.StoreXAdd(asm.R4, asm.R5, asm.DWord),
+			asm.Mov.Imm(asm.R0, 0), asm.Return(),
+		}, "r1 r3 r4 r5 r10; r2 r3 r4 r5 r10; r3 r4 r5; r4 r5; -; r0; -"},
+		{"wide-immediate", asm.Instructions{
+			asm.LoadImm(asm.R1, 1<<40, asm.DWord), functionPointer(asm.R2, "f"),
+			asm.Mov.Reg(asm.R0, asm.R1).WithSymbol("f"), asm.Add.Reg(asm.R0, asm.R2), asm.Return(),
+		}, "-; r1; r1 r2; r0 r2; r0; -"},
+		// A legacy packet load reads every register and writes its Dst, R0.
+		{"packet-load", asm.Instructions{
+			asm.Mov.Imm(asm.R0, 0), asm.Mov.Reg(asm.R6, asm.R1), asm.LoadAbs(0, asm.Word),
+			asm.LoadInd(asm.R0, asm.R7, 0, asm.Byte), asm.Return(),
+		}, "r1 r2 r3 r4 r5 r7 r8 r9 r10; r0 r1 r2 r3 r4 r5 r7 r8 r9 r10; r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10; r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10; r0; -"},
+		{"branches", asm.Instructions{
+			to(asm.JEq.Imm(asm.R1, 0, ""), 3), to(asm.JGT.Reg32(asm.R2, asm.R3, ""), 2),
+			asm.Mov.Reg(asm.R0, asm.R4), to(asm.Ja.Label(""), 1),
+			asm.Mov.Reg(asm.R0, asm.R5), asm.Return(),
+		}, "r1 r2 r3 r4 r5; r2 r3 r4 r5; r4; r0; r5; r0; -"},
+		// gotol takes its target from the constant and has no fall-through.
+		{"long-jump", asm.Instructions{
+			gotol, asm.Mov.Reg(asm.R0, asm.R1), asm.Mov.Reg(asm.R0, asm.R2), asm.Return(),
+		}, "r2; r1 r2; r2; r0; -"},
+		// A helper reads its arguments and writes R0-R5; a helper with no
+		// known prototype and a kernel function read R1-R5.
+		{"helper-calls", asm.Instructions{
+			asm.FnKtimeGetNs.Call(), asm.FnMapLookupElem.Call(), asm.BuiltinFunc(9999).Call(),
+			{OpCode: call, Constant: -1}, kfunc, asm.FnMapUpdateElem.Call(),
+			asm.Add.Reg(asm.R0, asm.R6), asm.Return(),
+		}, "r6; r1 r2 r6; r1 r2 r3 r4 r5 r6; r1 r2 r3 r4 r5 r6; r1 r2 r3 r4 r5 r6; r1 r2 r3 r4 r6; r0 r6; r0; -"},
+		// A subprogram call reads what its callee does, of R1-R5.
+		{"subprogram-call", asm.Instructions{
+			asm.Call.Label("sub"), asm.Return(),
+			asm.Mov.Reg(asm.R0, asm.R2).WithSymbol("sub"), asm.Add.Reg(asm.R0, asm.R6), asm.Return(),
+		}, "r2; r0; r2 r6; r0 r6; r0; -"},
+		// The backward branch at 3 makes R0-R3 live at 1 only on a second sweep.
+		{"loop", asm.Instructions{
+			asm.Mov.Imm(asm.R0, 0), asm.Add.Reg(asm.R0, asm.R1), asm.Mov.Reg(asm.R1, asm.R2),
+			to(asm.JNE.Imm(asm.R3, 0, ""), -3), asm.Return(),
+		}, "r1 r2 r3; r0 r1 r2 r3; r0 r2 r3; r0 r1 r2 r3; r0; -"},
+		// A register past R10 stands for all of them, read or written.
+		{"invalid-source-register", asm.Instructions{asm.Mov.Reg(asm.R1, asm.Register(11)), asm.Return()}, "r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10; r0; -"},
+		{"invalid-destination-register", asm.Instructions{asm.Mov.Imm(asm.Register(11), 0), asm.Return()}, "-; r0; -"},
+
+		{"jump-past-the-end", asm.Instructions{to(asm.Ja.Label(""), 5), asm.Return()}, "rejection edge_slot: edge at 0 targets non-instruction slot 6"},
+		{"jump-into-a-wide-instruction", asm.Instructions{
+			to(asm.Ja.Label(""), 1), asm.LoadImm(asm.R1, 0, asm.DWord), asm.Return(),
+		}, "rejection edge_slot: edge at 0 targets non-instruction slot 2"},
+		{"jump-already-resolved", asm.Instructions{to(asm.Ja.Label("end"), 0), asm.Return().WithSymbol("end")}, "rejection edge_resolved: already resolved symbolic edge at 0"},
+		{"jump-ambiguous", asm.Instructions{asm.Ja.Label("end"), asm.Return().WithSymbol("end"), asm.Return().WithSymbol("end")}, `rejection symbol_ambiguous: ambiguous symbol "end"`},
+		{"call-unresolved", asm.Instructions{asm.Call.Label("missing"), asm.Return()}, `rejection symbol_unresolved: unresolved symbol "missing"`},
+		// Jumps are resolved first, in order; calls during the sweeps, from the end.
+		{"first-unresolved-jump", asm.Instructions{asm.JEq.Imm(asm.R1, 0, "a"), asm.Ja.Label("b"), asm.Return()}, `rejection symbol_unresolved: unresolved symbol "a"`},
+		{"last-unresolved-call", asm.Instructions{asm.Call.Label("a"), asm.Call.Label("b"), asm.Return()}, `rejection symbol_unresolved: unresolved symbol "b"`},
+		{"jump-before-call", asm.Instructions{asm.Call.Label("a"), asm.Ja.Label("b"), asm.Return()}, `rejection symbol_unresolved: unresolved symbol "b"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pcs, idx := slots(tc.in)
+			live, err := liveness(tc.in, pcs, idx)
+			var got string
+			var rejection *Rejection
+			switch {
+			case errors.As(err, &rejection):
+				got = "rejection " + string(rejection.Kind) + ": " + err.Error()
+			case err != nil:
+				got = "error: " + err.Error()
+			default:
+				names := make([]string, len(live))
+				for i, mask := range live {
+					names[i] = liveNames(mask)
+				}
+				got = strings.Join(names, "; ")
+			}
+			if err != nil && live != nil {
+				t.Errorf("liveness returned %v with its error", live)
 			}
 			if got != tc.want {
 				t.Errorf("got  %s\nwant %s", got, tc.want)

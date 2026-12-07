@@ -562,96 +562,156 @@ func checkU32(site int, load asm.Instruction, is, out asm.Instructions, pcs []in
 // helpers use their arity; BPF calls use callee live-in; unknown helpers and
 // kfuncs read all argument registers.
 func liveness(in asm.Instructions, pcs []int, idx map[int]int) ([]uint16, error) {
-	n := len(in)
-	live := make([]uint16, n+1)
-	reads := make([]uint16, n)
-	writes := make([]uint16, n)
-	succ := make([][]int, n)
-	bit := func(r asm.Register) uint16 {
-		if r > asm.RFP {
-			return allRegs
-		}
-		return 1 << r
-	}
-	for i, ins := range in {
-		cl := ins.OpCode.Class()
-		r, w := uint16(0), uint16(0)
-		switch cl {
-		case asm.ALUClass, asm.ALU64Class:
-			w = bit(ins.Dst)
-			if ins.OpCode.ALUOp() != asm.Mov {
-				r |= bit(ins.Dst)
-			}
-			if ins.OpCode.Source() == asm.RegSource {
-				r |= bit(ins.Src)
-			}
-		case asm.LdXClass:
-			r = bit(ins.Src)
-			w = bit(ins.Dst)
-		case asm.LdClass:
-			if ins.OpCode.Mode() != asm.ImmMode {
-				r = allRegs
-			}
-			w = bit(ins.Dst)
-		case asm.StClass:
-			r = bit(ins.Dst)
-		case asm.StXClass:
-			r = bit(ins.Dst) | bit(ins.Src)
-		case asm.JumpClass, asm.Jump32Class:
-			switch ins.OpCode.JumpOp() {
-			case asm.Call:
-				r = argRegs
-				w = callerSaved
-				if ins.IsBuiltinCall() {
-					r = helperReads(ins.Constant)
-				}
-			case asm.Exit:
-				r = resultRegs
-			case asm.Ja:
-			default:
-				r = bit(ins.Dst)
-				if ins.OpCode.Source() == asm.RegSource {
-					r |= bit(ins.Src)
-				}
-			}
-		default:
-			r = allRegs
-		}
-		reads[i], writes[i] = r, w
-		if cl.IsJump() && ins.OpCode.JumpOp() != asm.Call && ins.OpCode.JumpOp() != asm.Exit {
-			j, e := target(in, pcs, idx, i)
-			if e != nil {
-				return nil, e
-			}
-			succ[i] = append(succ[i], j)
-		}
-		if !cl.IsJump() || ins.OpCode.JumpOp() != asm.Ja && ins.OpCode.JumpOp() != asm.Exit {
-			succ[i] = append(succ[i], i+1)
-		}
+	f := liveFlow{in: in, pcs: pcs, idx: idx, live: make([]uint16, len(in)+1)}
+	if err := f.scan(); err != nil {
+		return nil, err
 	}
 	for change := true; change; {
-		change = false
-		for i := n - 1; i >= 0; i-- {
-			after := uint16(0)
-			for _, j := range succ[i] {
-				after |= live[j]
-			}
-			r := reads[i]
-			if in[i].IsFunctionCall() {
-				j, e := target(in, pcs, idx, i)
-				if e != nil {
-					return nil, e
-				}
-				r = live[j] & argRegs
-			}
-			v := r | after&^writes[i]
-			if v != live[i] {
-				live[i] = v
-				change = true
-			}
+		var err error
+		if change, err = f.sweep(); err != nil {
+			return nil, err
 		}
 	}
 	// Check consumes liveness at the lexical continuation, which is precisely
 	// where helper/u32 postludes return. The final sentinel has no live registers.
-	return live, nil
+	return f.live, nil
+}
+
+// liveFlow is the dataflow problem liveness solves: for each original
+// instruction the registers it reads and writes and the instructions that
+// may run next, and the registers found live before it so far.
+type liveFlow struct {
+	in  asm.Instructions
+	pcs []int
+	idx map[int]int
+
+	reads, writes []uint16
+	succ          [][]int
+	live          []uint16 // one longer than in: the final sentinel
+}
+
+// scan fills in what each instruction reads and writes and its successors.
+func (f *liveFlow) scan() error {
+	n := len(f.in)
+	f.reads, f.writes, f.succ = make([]uint16, n), make([]uint16, n), make([][]int, n)
+	for i, ins := range f.in {
+		f.reads[i], f.writes[i] = readsWrites(ins)
+		var err error
+		if f.succ[i], err = f.successors(i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// regBit is the mask of register r, or of every register for one past R10.
+func regBit(r asm.Register) uint16 {
+	if r > asm.RFP {
+		return allRegs
+	}
+	return 1 << r
+}
+
+// readsWrites gives the registers ins reads and the registers it writes, as
+// masks. For a BPF call the reads are a placeholder: liveBefore takes the
+// callee's live-in registers instead.
+func readsWrites(ins asm.Instruction) (r, w uint16) {
+	switch ins.OpCode.Class() {
+	case asm.ALUClass, asm.ALU64Class:
+		w = regBit(ins.Dst)
+		if ins.OpCode.ALUOp() != asm.Mov {
+			r |= regBit(ins.Dst)
+		}
+		if ins.OpCode.Source() == asm.RegSource {
+			r |= regBit(ins.Src)
+		}
+	case asm.LdXClass:
+		r = regBit(ins.Src)
+		w = regBit(ins.Dst)
+	case asm.LdClass:
+		if ins.OpCode.Mode() != asm.ImmMode {
+			r = allRegs
+		}
+		w = regBit(ins.Dst)
+	case asm.StClass:
+		r = regBit(ins.Dst)
+	case asm.StXClass:
+		r = regBit(ins.Dst) | regBit(ins.Src)
+	case asm.JumpClass, asm.Jump32Class:
+		switch ins.OpCode.JumpOp() {
+		case asm.Call:
+			r = argRegs
+			w = callerSaved
+			if ins.IsBuiltinCall() {
+				r = helperReads(ins.Constant)
+			}
+		case asm.Exit:
+			r = resultRegs
+		case asm.Ja:
+		default:
+			r = regBit(ins.Dst)
+			if ins.OpCode.Source() == asm.RegSource {
+				r |= regBit(ins.Src)
+			}
+		}
+	default:
+		r = allRegs
+	}
+	return r, w
+}
+
+// successors lists the instructions that may run right after instruction i:
+// the target of a jump or a branch, and the next instruction unless i is a
+// jump or an exit.
+func (f *liveFlow) successors(i int) ([]int, error) {
+	ins := f.in[i]
+	cl := ins.OpCode.Class()
+	var succ []int
+	if cl.IsJump() && ins.OpCode.JumpOp() != asm.Call && ins.OpCode.JumpOp() != asm.Exit {
+		j, e := target(f.in, f.pcs, f.idx, i)
+		if e != nil {
+			return nil, e
+		}
+		succ = append(succ, j)
+	}
+	if !cl.IsJump() || ins.OpCode.JumpOp() != asm.Ja && ins.OpCode.JumpOp() != asm.Exit {
+		succ = append(succ, i+1)
+	}
+	return succ, nil
+}
+
+// sweep recomputes the registers live before each instruction, from the last
+// to the first, and reports whether any changed.
+func (f *liveFlow) sweep() (bool, error) {
+	change := false
+	for i := len(f.in) - 1; i >= 0; i-- {
+		v, err := f.liveBefore(i)
+		if err != nil {
+			return false, err
+		}
+		if v != f.live[i] {
+			f.live[i] = v
+			change = true
+		}
+	}
+	return change, nil
+}
+
+// liveBefore is the registers live before instruction i, given those live
+// before its successors: what it reads, and what is live after it that it
+// does not write. A BPF call reads the argument registers live at its callee.
+func (f *liveFlow) liveBefore(i int) (uint16, error) {
+	after := uint16(0)
+	for _, j := range f.succ[i] {
+		after |= f.live[j]
+	}
+	r := f.reads[i]
+	if f.in[i].IsFunctionCall() {
+		j, e := target(f.in, f.pcs, f.idx, i)
+		if e != nil {
+			return 0, e
+		}
+		r = f.live[j] & argRegs
+	}
+	return r | after&^f.writes[i], nil
 }
