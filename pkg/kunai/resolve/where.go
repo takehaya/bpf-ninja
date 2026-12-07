@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
@@ -426,6 +427,7 @@ func resolveOptionField(layer *ir.LayerInstance, optName, tail string, fp *ast.F
 			}
 			names = append(names, strings.ToUpper(l.OutParam))
 		}
+		slices.Sort(names)
 		return nil, errorf(fp.Pos, "protocol %q has no option named %q (declared options: %v)", layer.Spec.Name, optName, names)
 	}
 	if tail == "exists" {
