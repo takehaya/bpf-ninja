@@ -256,16 +256,40 @@ func filteredPaths(t *testing.T) {
 	if err != nil || code != 7 || log != filtered || len(left) != 0 {
 		t.Fatalf("followed child: code=%d err=%v left=%v log=%q", code, err, left, log)
 	}
-	code, log, err = runPath(t, Options{Rules: []Rule{testRule()}}, "/bin/sh", "-c", `(sleep 0.3) & exit 5`)
+	// The wait line counts the children the supervisor follows when the target
+	// exits, and it follows a child from the child's first stop on. The target
+	// therefore exits only once the child has run (a FIFO open returns when
+	// both ends are open), and the child outlives the supervisor's reaping of
+	// the target ($$ is the target in the subshell too). The child's loop uses
+	// builtins only, so it is the one child when the target exits.
+	ready := filepath.Join(t.TempDir(), "ready")
+	if err := unix.Mkfifo(ready, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, log, err = runPath(t, Options{Rules: []Rule{testRule()}}, "/bin/sh", "-c",
+		`(: >"$0"; while kill -0 $$ 2>/dev/null; do :; done; exec sleep 0.3) & read line <"$0"; exit 5`, ready)
 	if lines := strings.Split(log, "\n"); err != nil || code != 5 || len(lines) != 3 || lines[0]+"\n" != filtered || !waitLogLine.MatchString(lines[1]) {
 		t.Fatalf("outliving child: code=%d err=%v log=%q", code, err, log)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	// The run is cancelled once the target has started its child and waits:
+	// opening the write end of a FIFO returns when the target opens the read
+	// end.
+	gate := filepath.Join(t.TempDir(), "gate")
+	if err := unix.Mkfifo(gate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	go func() {
+		if f, err := os.OpenFile(gate, os.O_WRONLY, 0); err == nil {
+			defer func() { _ = f.Close() }()
+		}
+		cancel()
+	}()
 	var logs bytes.Buffer
-	code, err = run(ctx, []string{"/bin/sh", "-c", `sleep 60 & wait`}, Options{Rules: []Rule{testRule()}, Log: &logs}, noProbe, noProbe)
+	code, err = run(ctx, []string{"/bin/sh", "-c", `sleep 60 & read line <"$0"`, gate}, Options{Rules: []Rule{testRule()}, Log: &logs}, noProbe, noProbe)
 	// The log may go on to say that the child outlives the killed target.
-	if !errors.Is(err, context.DeadlineExceeded) || code != 128+int(unix.SIGKILL) || !strings.HasPrefix(logs.String(), filtered) {
+	if !errors.Is(err, context.Canceled) || code != 128+int(unix.SIGKILL) || !strings.HasPrefix(logs.String(), filtered) {
 		t.Fatalf("cancel: code=%d err=%v log=%q", code, err, &logs)
 	}
 	for _, failClosed := range []bool{false, true} {
