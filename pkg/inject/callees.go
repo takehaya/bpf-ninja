@@ -66,82 +66,28 @@ func DiscoverCallSitesRaw(p RawProgram, mapCalls []LookupSite) (CallDiscovery, e
 		return CallDiscovery{}, err
 	}
 	// The sites of callees with a row, with the reasons a rule naming them would see.
-	calls := slices.Concat(SupportedCalls(), hookableHelpers())
-	for i := range insns {
-		if ins := &insns[i]; ins.IsKfuncCall() {
-			if _, name, _ := callee(ins, p.Kernel, p.Modules); !slices.Contains(calls, name) {
-				if row, _ := kfuncRow(name, kfuncProto(ins, p.Kernel, p.Modules)); row != nil {
-					calls = append(calls, name)
-				}
-			}
-		}
-	}
-	known, err := discoverSites(insns, p.Type, resolve, LookupRequest{Calls: calls, Kernel: p.Kernel, Modules: p.Modules})
+	known, err := discoverSites(insns, p.Type, resolve, LookupRequest{Calls: callsWithRows(insns, p), Kernel: p.Kernel, Modules: p.Modules})
 	if err != nil {
 		return CallDiscovery{}, err
 	}
-	rows := map[uint32]LookupSite{}
+	l := callListing{program: p, rows: map[uint32]LookupSite{}, typed: map[string]bool{}, callees: map[string]int{}}
 	var callSites []discoveredLookup
 	for _, site := range known {
 		if site.Op == HookCall {
-			rows[site.SitePC] = site.LookupSite
+			l.rows[site.SitePC] = site.LookupSite
 			callSites = append(callSites, site)
 		}
 	}
 	// A callee is typed as the transform's grouping makes its hook.
-	typed := map[string]bool{}
 	groups, _ := selectCalls(callSites, LookupRequest{Kernel: p.Kernel, Modules: p.Modules}, types)
 	for _, group := range groups {
-		typed[group.call.Name] = group.typed
+		l.typed[group.call.Name] = group.typed
 	}
-	var d CallDiscovery
-	callees := map[string]int{}
-	var funcName, file string
-	var line uint32
 	it := insns.Iterate()
 	for it.Next() {
-		pc, ins := uint32(it.Offset), it.Ins
-		if fn := btf.FuncMetadata(ins); fn != nil {
-			funcName, file, line = fn.Name, "", 0
-			if n := len(d.Funcs); n != 0 {
-				d.Funcs[n-1].End = pc
-			}
-			d.Funcs = append(d.Funcs, FuncRange{Name: fn.Name, Start: pc})
-		}
-		if src, ok := ins.Source().(*btf.Line); ok {
-			file, line = src.FileName(), src.LineNumber()
-		}
-		if !ins.IsBuiltinCall() && !ins.IsKfuncCall() {
-			continue
-		}
-		site := LookupSite{Op: HookCall, FuncName: funcName, File: file, Line: line, SitePC: pc, InstructionIndex: it.Index}
-		if ins.IsBuiltinCall() {
-			if _, ok := mapCallOps[asm.BuiltinFunc(ins.Constant)]; ok {
-				continue
-			}
-			if asm.BuiltinFunc(ins.Constant) == asm.FnTailCall {
-				site.Op = HookTailCall
-				d.TailCalls = append(d.TailCalls, site)
-				continue
-			}
-		}
-		c := calleeOf(ins, p.Kernel, p.Modules)
-		if row, ok := rows[pc]; ok {
-			site = row
-		} else {
-			site.Reason = c.Reason
-		}
-		site.Call = c.Name
-		i, ok := callees[c.Kind+"\x00"+c.Name]
-		if !ok {
-			i = len(d.Callees)
-			callees[c.Kind+"\x00"+c.Name] = i
-			c.Typed = typed[c.Name]
-			d.Callees = append(d.Callees, c)
-		}
-		d.Callees[i].Sites = append(d.Callees[i].Sites, pc)
-		d.Sites = append(d.Sites, site)
+		l.add(uint32(it.Offset), it.Index, it.Ins)
 	}
+	d := l.d
 	if n := len(d.Funcs); n != 0 {
 		d.Funcs[n-1].End = uint32(insns.Size() / asm.InstructionSize)
 	}
@@ -149,6 +95,93 @@ func DiscoverCallSitesRaw(p RawProgram, mapCalls []LookupSite) (CallDiscovery, e
 	d.Labels = SiteLabels(d.Funcs, all)
 	d.Fingerprint, err = ListingFingerprint(p, d.Funcs, d.Labels, all)
 	return d, err
+}
+
+// callsWithRows names every callee of insns a rule may hook: the supported
+// and the hookable helpers, and each kernel function p calls that has a row.
+func callsWithRows(insns asm.Instructions, p RawProgram) []string {
+	calls := slices.Concat(SupportedCalls(), hookableHelpers())
+	for i := range insns {
+		ins := &insns[i]
+		if !ins.IsKfuncCall() {
+			continue
+		}
+		if _, name, _ := callee(ins, p.Kernel, p.Modules); !slices.Contains(calls, name) {
+			if row, _ := kfuncRow(name, kfuncProto(ins, p.Kernel, p.Modules)); row != nil {
+				calls = append(calls, name)
+			}
+		}
+	}
+	return calls
+}
+
+// callListing is the walk of DiscoverCallSitesRaw over a program's
+// instructions: what the transform's discovery said about the call sites,
+// the function and source line the walk is in, and the listing so far.
+type callListing struct {
+	program RawProgram
+	rows    map[uint32]LookupSite // the transform's site by PC, for a callee with a row
+	typed   map[string]bool       // by callee name
+
+	funcName, file string
+	line           uint32
+
+	d       CallDiscovery
+	callees map[string]int // kind and name to the index in d.Callees
+}
+
+// add lists the instruction at pc. A function start ends the function
+// before it; a tail call goes to TailCalls; a map call is not listed; any
+// other helper or kernel-function call goes to Sites and to its callee.
+func (l *callListing) add(pc uint32, index int, ins *asm.Instruction) {
+	d := &l.d
+	if fn := btf.FuncMetadata(ins); fn != nil {
+		l.funcName, l.file, l.line = fn.Name, "", 0
+		if n := len(d.Funcs); n != 0 {
+			d.Funcs[n-1].End = pc
+		}
+		d.Funcs = append(d.Funcs, FuncRange{Name: fn.Name, Start: pc})
+	}
+	if src, ok := ins.Source().(*btf.Line); ok {
+		l.file, l.line = src.FileName(), src.LineNumber()
+	}
+	if !ins.IsBuiltinCall() && !ins.IsKfuncCall() {
+		return
+	}
+	site := LookupSite{Op: HookCall, FuncName: l.funcName, File: l.file, Line: l.line, SitePC: pc, InstructionIndex: index}
+	if ins.IsBuiltinCall() {
+		if _, ok := mapCallOps[asm.BuiltinFunc(ins.Constant)]; ok {
+			return
+		}
+		if asm.BuiltinFunc(ins.Constant) == asm.FnTailCall {
+			site.Op = HookTailCall
+			d.TailCalls = append(d.TailCalls, site)
+			return
+		}
+	}
+	l.addCall(site, ins)
+}
+
+// addCall lists a call site and its callee. The site of a callee with a row
+// is the transform's; any other carries its callee's Reason.
+func (l *callListing) addCall(site LookupSite, ins *asm.Instruction) {
+	d, pc := &l.d, site.SitePC
+	c := calleeOf(ins, l.program.Kernel, l.program.Modules)
+	if row, ok := l.rows[pc]; ok {
+		site = row
+	} else {
+		site.Reason = c.Reason
+	}
+	site.Call = c.Name
+	i, ok := l.callees[c.Kind+"\x00"+c.Name]
+	if !ok {
+		i = len(d.Callees)
+		l.callees[c.Kind+"\x00"+c.Name] = i
+		c.Typed = l.typed[c.Name]
+		d.Callees = append(d.Callees, c)
+	}
+	d.Callees[i].Sites = append(d.Callees[i].Sites, pc)
+	d.Sites = append(d.Sites, site)
 }
 
 // calleeOf describes the callee of a helper or kernel-function call, without sites.

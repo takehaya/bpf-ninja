@@ -588,67 +588,13 @@ func splice(input asm.Instructions, req Request) (asm.Instructions, error) {
 func relocTarget(ins *asm.Instruction, pc int, indices map[int]int, input asm.Instructions) (target int, relative, function bool, err error) {
 	switch {
 	case ins.IsLoadOfFunctionPointer():
-		if ins.Offset != 0 || ins.Constant < math.MinInt32 || ins.Constant > math.MaxInt32 {
-			return 0, false, false, refuse("malformed function-pointer load at %d", pc)
-		}
-		t := pc + 1 + int(ins.Constant)
-		if ref := ins.Reference(); ref != "" {
-			if ins.Constant != -1 {
-				return 0, false, false, refuse("symbolic function-pointer load at %d is already resolved", pc)
-			}
-			count := 0
-			for offset, idx := range indices {
-				if input[idx].Symbol() == ref {
-					t = offset
-					count++
-				}
-			}
-			if count != 1 {
-				return 0, false, false, refuse("function-pointer reference %q at %d has %d definitions", ref, pc, count)
-			}
-		}
-		idx, ok := indices[t]
-		if !ok {
-			return 0, false, false, refuse("function-pointer load at %d targets %d, not an instruction boundary", pc, t)
-		}
-		if t == 0 || btf.FuncMetadata(&input[idx]) == nil {
-			return 0, false, false, refuse("function-pointer load at %d targets %d, not a subprogram start", pc, t)
-		}
-		return t, ins.Reference() == "", true, nil
+		return relocFuncPointer(ins, pc, indices, input)
 
 	case ins.IsFunctionCall():
-		if ins.Reference() != "" {
-			// Symbolic bpf2bpf call: resolved by name at marshal time against
-			// the rebuilt stream, so leave it untouched. A resolved symbolic
-			// call (constant already set) would be ambiguous; refuse it.
-			if ins.Constant != -1 {
-				return 0, false, false, refuse("symbolic call at %d is already resolved", pc)
-			}
-			return 0, false, true, nil
-		}
-		t := pc + 1 + int(ins.Constant)
-		if _, ok := indices[t]; !ok {
-			return 0, false, false, refuse("numeric call at %d targets %d, not an instruction boundary", pc, t)
-		}
-		return t, true, true, nil
+		return relocCall(ins, pc, indices)
 
 	case ins.OpCode.Class().IsJump() && ins.OpCode.JumpOp() != asm.Call && ins.OpCode.JumpOp() != asm.Exit:
-		// Its table holds instruction indexes of the input and is frozen before
-		// the load, so inserted instructions would misdirect the jump.
-		if isIndirectJump(ins) {
-			return 0, false, false, refuse("indirect jump at %d is unsupported", pc)
-		}
-		if ins.Reference() != "" {
-			return 0, false, false, refuse("symbolic branch at %d is unsupported", pc)
-		}
-		if ins.OpCode.Class() == asm.Jump32Class && ins.OpCode.JumpOp() == asm.Ja {
-			return 0, false, false, refuse("long jump at %d is unsupported", pc)
-		}
-		t := pc + 1 + int(ins.Offset)
-		if _, ok := indices[t]; !ok {
-			return 0, false, false, refuse("branch at %d targets %d, not an instruction boundary", pc, t)
-		}
-		return t, true, false, nil
+		return relocBranch(ins, pc, indices)
 
 	default:
 		// Non-branch instruction. A dangling reference that is neither a call,
@@ -659,6 +605,77 @@ func relocTarget(ins *asm.Instruction, pc int, indices map[int]int, input asm.In
 		}
 		return 0, false, false, nil
 	}
+}
+
+// relocFuncPointer is relocTarget for a callback load: its numeric or
+// symbolic target must be the start of a subprogram.
+func relocFuncPointer(ins *asm.Instruction, pc int, indices map[int]int, input asm.Instructions) (target int, relative, function bool, err error) {
+	if ins.Offset != 0 || ins.Constant < math.MinInt32 || ins.Constant > math.MaxInt32 {
+		return 0, false, false, refuse("malformed function-pointer load at %d", pc)
+	}
+	t := pc + 1 + int(ins.Constant)
+	if ref := ins.Reference(); ref != "" {
+		if ins.Constant != -1 {
+			return 0, false, false, refuse("symbolic function-pointer load at %d is already resolved", pc)
+		}
+		count := 0
+		for offset, idx := range indices {
+			if input[idx].Symbol() == ref {
+				t = offset
+				count++
+			}
+		}
+		if count != 1 {
+			return 0, false, false, refuse("function-pointer reference %q at %d has %d definitions", ref, pc, count)
+		}
+	}
+	idx, ok := indices[t]
+	if !ok {
+		return 0, false, false, refuse("function-pointer load at %d targets %d, not an instruction boundary", pc, t)
+	}
+	if t == 0 || btf.FuncMetadata(&input[idx]) == nil {
+		return 0, false, false, refuse("function-pointer load at %d targets %d, not a subprogram start", pc, t)
+	}
+	return t, ins.Reference() == "", true, nil
+}
+
+// relocCall is relocTarget for a bpf-to-bpf call.
+func relocCall(ins *asm.Instruction, pc int, indices map[int]int) (target int, relative, function bool, err error) {
+	if ins.Reference() != "" {
+		// Symbolic bpf2bpf call: resolved by name at marshal time against
+		// the rebuilt stream, so leave it untouched. A resolved symbolic
+		// call (constant already set) would be ambiguous; refuse it.
+		if ins.Constant != -1 {
+			return 0, false, false, refuse("symbolic call at %d is already resolved", pc)
+		}
+		return 0, false, true, nil
+	}
+	t := pc + 1 + int(ins.Constant)
+	if _, ok := indices[t]; !ok {
+		return 0, false, false, refuse("numeric call at %d targets %d, not an instruction boundary", pc, t)
+	}
+	return t, true, true, nil
+}
+
+// relocBranch is relocTarget for a jump other than a call or an exit: only
+// a numeric direct branch with an int16 offset is followed.
+func relocBranch(ins *asm.Instruction, pc int, indices map[int]int) (target int, relative, function bool, err error) {
+	// Its table holds instruction indexes of the input and is frozen before
+	// the load, so inserted instructions would misdirect the jump.
+	if isIndirectJump(ins) {
+		return 0, false, false, refuse("indirect jump at %d is unsupported", pc)
+	}
+	if ins.Reference() != "" {
+		return 0, false, false, refuse("symbolic branch at %d is unsupported", pc)
+	}
+	if ins.OpCode.Class() == asm.Jump32Class && ins.OpCode.JumpOp() == asm.Ja {
+		return 0, false, false, refuse("long jump at %d is unsupported", pc)
+	}
+	t := pc + 1 + int(ins.Offset)
+	if _, ok := indices[t]; !ok {
+		return 0, false, false, refuse("branch at %d targets %d, not an instruction boundary", pc, t)
+	}
+	return t, true, false, nil
 }
 
 // relocateOffset uses the first raw slot plus one even for two-slot LDIMM64

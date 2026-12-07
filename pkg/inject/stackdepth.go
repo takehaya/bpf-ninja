@@ -63,48 +63,72 @@ func stackCallGraph(insns asm.Instructions, lowest int16) ([]stackFunc, error) {
 }
 
 func stackCallGraphAudit(insns asm.Instructions, audit StackAudit) ([]stackFunc, error) {
-	var funcs []stackFunc
-	var starts []int
-	byStart, bySymbol := map[int]int{}, map[string]int{}
+	g := indexStackFuncs(insns)
+	if err := g.linkCalls(insns); err != nil {
+		return nil, err
+	}
+	funcs, starts := g.funcs, append(g.starts, len(insns))
+	for i := range funcs {
+		funcs[i].depth = stackFrameDepth(insns[starts[i]:starts[i+1]], audit.floor(funcs[i].name))
+	}
+	return funcs, nil
+}
+
+// stackFuncIndex locates the functions of a program for stackCallGraphAudit:
+// the instruction index each starts at, and the function at a raw slot or
+// behind a symbol.
+type stackFuncIndex struct {
+	funcs    []stackFunc
+	starts   []int
+	byStart  map[int]int
+	bySymbol map[string]int
+}
+
+// indexStackFuncs splits insns into functions at BTF function metadata; the
+// first instruction starts the entry with or without it.
+func indexStackFuncs(insns asm.Instructions) *stackFuncIndex {
+	g := &stackFuncIndex{byStart: map[int]int{}, bySymbol: map[string]int{}}
 	it := insns.Iterate()
 	for it.Next() {
-		if fn := btf.FuncMetadata(it.Ins); fn != nil || it.Offset == 0 {
-			starts = append(starts, it.Index)
-			name := it.Ins.Symbol()
-			if fn != nil {
-				name = fn.Name
-			}
-			byStart[int(it.Offset)] = len(funcs)
-			if sym := it.Ins.Symbol(); sym != "" {
-				bySymbol[sym] = len(funcs)
-			}
-			funcs = append(funcs, stackFunc{name: name})
+		fn := btf.FuncMetadata(it.Ins)
+		if fn == nil && it.Offset != 0 {
+			continue
 		}
+		g.starts = append(g.starts, it.Index)
+		name := it.Ins.Symbol()
+		if fn != nil {
+			name = fn.Name
+		}
+		g.byStart[int(it.Offset)] = len(g.funcs)
+		if sym := it.Ins.Symbol(); sym != "" {
+			g.bySymbol[sym] = len(g.funcs)
+		}
+		g.funcs = append(g.funcs, stackFunc{name: name})
 	}
-	edges := make([]map[int]bool, len(funcs))
+	return g
+}
+
+// linkCalls gives each function its tail-call flag and the functions its
+// bpf-to-bpf calls and callback references target.
+func (g *stackFuncIndex) linkCalls(insns asm.Instructions) error {
+	edges := make([]map[int]bool, len(g.funcs))
 	cur := 0
-	it = insns.Iterate()
+	it := insns.Iterate()
 	for it.Next() {
 		pc, ins := int(it.Offset), it.Ins
-		if i, ok := byStart[pc]; ok {
+		if i, ok := g.byStart[pc]; ok {
 			cur = i
 		}
-		f := &funcs[cur]
+		f := &g.funcs[cur]
 		if ins.IsBuiltinCall() && ins.Constant == int64(asm.FnTailCall) {
 			f.tailCall = true
 		}
 		if !ins.IsFunctionCall() && !ins.IsLoadOfFunctionPointer() {
 			continue
 		}
-		var target int
-		var ok bool
-		if ref := ins.Reference(); ref != "" {
-			target, ok = bySymbol[ref]
-		} else {
-			target, ok = byStart[pc+1+int(ins.Constant)]
-		}
+		target, ok := g.referenced(pc, ins)
 		if !ok {
-			return nil, refuse("function reference at %d does not target a subprogram", pc)
+			return refuse("function reference at %d does not target a subprogram", pc)
 		}
 		f.walk = append(f.walk, target)
 		if edges[cur] == nil {
@@ -115,11 +139,18 @@ func stackCallGraphAudit(insns asm.Instructions, audit StackAudit) ([]stackFunc,
 			f.callees = append(f.callees, target)
 		}
 	}
-	starts = append(starts, len(insns))
-	for i := range funcs {
-		funcs[i].depth = stackFrameDepth(insns[starts[i]:starts[i+1]], audit.floor(funcs[i].name))
+	return nil
+}
+
+// referenced is the function a call or a callback reference at pc targets,
+// by its symbol or by its numeric offset.
+func (g *stackFuncIndex) referenced(pc int, ins *asm.Instruction) (int, bool) {
+	if ref := ins.Reference(); ref != "" {
+		target, ok := g.bySymbol[ref]
+		return target, ok
 	}
-	return funcs, nil
+	target, ok := g.byStart[pc+1+int(ins.Constant)]
+	return target, ok
 }
 
 // stackTopoOrder lists funcs callers first. A cycle is recursion, which the

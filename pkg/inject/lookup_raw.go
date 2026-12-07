@@ -220,15 +220,8 @@ func transformLookupRawGuarded(p RawProgram, req LookupRequestRaw, probe func() 
 	if err != nil {
 		return nil, err
 	}
-	// Numeric map loads have no Reference metadata for checkReferences to see.
-	// Maps are told apart by fd, so an unnamed map only fails to match a
-	// MapName selector.
-	for i := range insns {
-		if insns[i].IsLoadFromMap() {
-			if _, m := resolve(&insns[i]); m == nil {
-				return nil, refuse("map fd %d lacks identity", int32(insns[i].Constant))
-			}
-		}
+	if err := checkRawMapIdentity(insns, resolve); err != nil {
+		return nil, err
 	}
 	r := req.Request()
 	r.Kernel = p.Kernel
@@ -253,27 +246,11 @@ func transformLookupRawGuarded(p RawProgram, req LookupRequestRaw, probe func() 
 	if err != nil {
 		return nil, refuse("parsing extended BTF: %v", err)
 	}
-	hookIDs := map[string]btf.TypeID{}
-	for i := range out {
-		if fn := btf.FuncMetadata(&out[i]); fn != nil {
-			for _, hook := range plan.hooks {
-				if fn.Name == hook.Name {
-					if hookIDs[hook.Name], err = builder.Add(fn); err != nil {
-						return nil, refuse("hook BTF ID: %v", err)
-					}
-				}
-			}
-		}
+	hookIDs, err := rawHookTypeIDs(out, plan.hooks, builder)
+	if err != nil {
+		return nil, err
 	}
-	for i := range plan.hooks {
-		hook := &plan.hooks[i]
-		hook.TypeID = hookIDs[hook.Name]
-		for off := 0; off < len(fi); off += 8 {
-			if btf.TypeID(binary.NativeEndian.Uint32(fi[off+4:])) == hook.TypeID {
-				hook.FuncInfo = bytes.Clone(fi[off : off+8])
-			}
-		}
-	}
+	setRawHookFuncInfo(plan.hooks, hookIDs, fi)
 	sourceSum, err := checksum(insns, rawByteOrder())
 	if err != nil {
 		return nil, fmt.Errorf("inject: checksumming source: %w", err)
@@ -287,6 +264,57 @@ func transformLookupRawGuarded(p RawProgram, req LookupRequestRaw, probe func() 
 		HookFuncInfo: plan.hooks[0].FuncInfo, HookTypeID: plan.hooks[0].TypeID, HookName: plan.hooks[0].Name,
 		Site: plan.first(), Sites: plan.sites, Hooks: plan.hooks, Skipped: plan.skipped,
 		SourceChecksum: sourceSum, TransformedChecksum: resultSum, InsertedSlots: added / asm.InstructionSize, AddedBytes: added}, nil
+}
+
+// checkRawMapIdentity refuses a program that loads a map RawProgram.Maps
+// does not describe.
+func checkRawMapIdentity(insns asm.Instructions, resolve lookupMapResolver) error {
+	// Numeric map loads have no Reference metadata for checkReferences to see.
+	// Maps are told apart by fd, so an unnamed map only fails to match a
+	// MapName selector.
+	for i := range insns {
+		if insns[i].IsLoadFromMap() {
+			if _, m := resolve(&insns[i]); m == nil {
+				return refuse("map fd %d lacks identity", int32(insns[i].Constant))
+			}
+		}
+	}
+	return nil
+}
+
+// rawHookTypeIDs is the ID builder gives the BTF function of each hook in
+// out, by hook name.
+func rawHookTypeIDs(out asm.Instructions, hooks []LookupHook, builder *btf.Builder) (map[string]btf.TypeID, error) {
+	hookIDs := map[string]btf.TypeID{}
+	for i := range out {
+		fn := btf.FuncMetadata(&out[i])
+		if fn == nil {
+			continue
+		}
+		for _, hook := range hooks {
+			if fn.Name == hook.Name {
+				var err error
+				if hookIDs[hook.Name], err = builder.Add(fn); err != nil {
+					return nil, refuse("hook BTF ID: %v", err)
+				}
+			}
+		}
+	}
+	return hookIDs, nil
+}
+
+// setRawHookFuncInfo gives each hook its BTF ID and the func_info record of
+// fi that names it.
+func setRawHookFuncInfo(hooks []LookupHook, hookIDs map[string]btf.TypeID, fi []byte) {
+	for i := range hooks {
+		hook := &hooks[i]
+		hook.TypeID = hookIDs[hook.Name]
+		for off := 0; off < len(fi); off += 8 {
+			if btf.TypeID(binary.NativeEndian.Uint32(fi[off+4:])) == hook.TypeID {
+				hook.FuncInfo = bytes.Clone(fi[off : off+8])
+			}
+		}
+	}
 }
 
 // Seed original IDs, including unnamed types, before adding hook types.
