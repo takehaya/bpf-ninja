@@ -130,8 +130,11 @@ func TestCheckHookPrefixKeysErrors(t *testing.T) {
 			t.Errorf("%s:\n got  %v\nwant %s", tc.data, err, tc.want)
 		}
 	}
-	// The text after the prefix is encoding/json's.
-	for _, data := range []string{``, `[`, `[{`, `[{"a"`, `[{"a":`, `[{"a":1`, `[{"a":1,]`, `[{"a":tru}]`, `[{"hook_prefix":"a","hook_prefix":}]`, `[{"hook_prefix":""`, `[null,{"a":1}`} {
+	// The text after the prefix is encoding/json's. Use malformed elements
+	// rather than an unclosed outer array: under Go 1.25 json.Decoder.More is
+	// false at EOF, and checkHookPrefixKeys runs after ParseConfig has decoded
+	// the array.
+	for _, data := range []string{``, `[tru`, `[{`, `[{"a"`, `[{"a":`, `[{"a":1`, `[{"a":1,]`, `[{"a":tru}]`, `[{"hook_prefix":"a","hook_prefix":}]`, `[{"hook_prefix":""`, `[null,{"a":1},tru`} {
 		err := checkHookPrefixKeys([]byte(data))
 		if data == `[{"hook_prefix":""` {
 			// The empty key is reported before the end of its rule is read.
