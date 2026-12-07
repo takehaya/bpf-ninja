@@ -134,14 +134,24 @@ func TestAnalyzeXlatedFunctions(t *testing.T) {
 // the first inlined instruction's, else the map load's; an instruction
 // without line info keeps the last line, and a function starts without one.
 func TestAnalyzeXlatedLines(t *testing.T) {
-	// A *btf.Line only comes out of a compiled object.
-	spec, err := ebpf.LoadCollectionSpec(testutil.CompileBPFSource(t, mapUseSource))
+	// A *btf.Line only comes out of a compiled object; keep the fixture free
+	// of system headers so the unit test builds without kernel or libbpf packages.
+	const lineSource = `
+#define SEC(name) __attribute__((section(name), used))
+SEC("xdp") int line_fixture(volatile int *p) {
+	int a = *p;
+	int b = *p;
+	int c = *p;
+	return a + b + c;
+}
+`
+	spec, err := ebpf.LoadCollectionSpec(testutil.CompileBPFSource(t, lineSource))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var lines []*btf.Line
 	seen := map[uint32]bool{}
-	for _, ins := range spec.Programs["map_use_test"].Instructions {
+	for _, ins := range spec.Programs["line_fixture"].Instructions {
 		if l, ok := ins.Source().(*btf.Line); ok && l.LineNumber() != 0 && !seen[l.LineNumber()] {
 			seen[l.LineNumber()] = true
 			lines = append(lines, l)
