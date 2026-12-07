@@ -384,7 +384,7 @@ func sharedTargetHook(targets []attach.Target, progType ebpf.ProgramType) (*hook
 	for _, t := range targets[1:] {
 		th, tok := hook.ByProgramType(t.EffectiveHookType())
 		if !tok {
-			return nil, hook.UnsupportedTypeError(t.Type)
+			return nil, hook.UnsupportedTypeError(t.EffectiveHookType())
 		}
 		if th != h {
 			return nil, fmt.Errorf("mixed target hooks (%s and %s); attach one bpf-ninja per hook", h.Kind, th.Kind)

@@ -19,7 +19,7 @@ func TestLoadMultiPointShapeErrors(t *testing.T) {
 	xdp := attach.Target{Type: ebpf.XDP, FuncName: "xdp_fn"}
 	tc := attach.Target{Type: ebpf.SchedCLS, FuncName: "tc_fn"}
 	kprobe := attach.Target{Type: ebpf.Kprobe, FuncName: "kprobe_fn"}
-	// EXT target whose hook type no hook covers: the error names its Type.
+	// EXT target whose hook type no hook covers: the error names that hook type.
 	extKprobe := attach.Target{Type: ebpf.Extension, HookType: ebpf.Kprobe, FuncName: "ext_fn"}
 	entry, exit := Stage{}, Stage{IsFexit: true}
 
@@ -62,7 +62,7 @@ func TestLoadMultiPointShapeErrors(t *testing.T) {
 		{name: "unsupported EXT hook type", targets: []attach.Target{extKprobe}, stages: []Stage{entry}, want: hook.UnsupportedTypeError(ebpf.Kprobe).Error()},
 		{name: "unsupported first before mixed", targets: []attach.Target{kprobe, xdp, tc}, stages: []Stage{entry}, want: hook.UnsupportedTypeError(ebpf.Kprobe).Error()},
 		{name: "unsupported later type", targets: []attach.Target{xdp, kprobe}, stages: []Stage{entry}, want: hook.UnsupportedTypeError(ebpf.Kprobe).Error()},
-		{name: "unsupported later EXT names its type", targets: []attach.Target{xdp, extKprobe}, stages: []Stage{entry}, want: hook.UnsupportedTypeError(ebpf.Extension).Error()},
+		{name: "unsupported later EXT names its hook type", targets: []attach.Target{xdp, extKprobe}, stages: []Stage{entry}, want: hook.UnsupportedTypeError(ebpf.Kprobe).Error()},
 		{name: "mixed hooks", targets: []attach.Target{xdp, tc}, stages: []Stage{entry}, want: "mixed target hooks (xdp and tc); attach one bpf-ninja per hook"},
 		{name: "mixed hooks, first mismatch", targets: []attach.Target{tc, tc, xdp, kprobe}, stages: []Stage{exit}, want: "mixed target hooks (tc and xdp); attach one bpf-ninja per hook"},
 		{name: "later targets in order", targets: []attach.Target{tc, kprobe, xdp}, stages: []Stage{exit}, want: hook.UnsupportedTypeError(ebpf.Kprobe).Error()},
