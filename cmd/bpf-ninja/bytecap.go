@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 
@@ -153,6 +155,45 @@ func unionTagInfos(sets []*setmap.Set) ([]setmap.TagInfo, error) {
 		infos = append(infos, in...)
 	}
 	return infos, nil
+}
+
+// seedCapLimits takes the startup snapshot of the set entries: it seeds
+// the per-entry cap limits from it and warns on stderr about caps this
+// run cannot enforce.
+func seedCapLimits(sets []*setmap.Set, caps *byteCaps, exitWhenCapped bool) {
+	infos, err := unionTagInfos(sets)
+	if err != nil {
+		if caps != nil && caps.perTag {
+			fmt.Fprintf(os.Stderr, "warning: reading set map entries: %v (per-entry caps start unenforced)\n", err)
+		}
+		return
+	}
+	perTagOn := caps != nil && caps.perTag
+	if perTagOn {
+		caps.refreshLimits(infos)
+	}
+	hasCapEntry := anyCapEntry(infos)
+	if hasCapEntry && !perTagOn {
+		fmt.Fprintf(os.Stderr, "warning: set entries carry max-bytes caps, but per-entry caps are only enforced with --split-by-tag on a cap-capable map layout — they will be ignored in this run\n")
+	}
+	if exitWhenCapped && !hasCapEntry {
+		if perTagOn {
+			fmt.Fprintf(os.Stderr, "warning: no set entry currently carries max-bytes; --exit-when-capped will not trigger until one is added\n")
+		} else {
+			fmt.Fprintf(os.Stderr, "warning: no attached set layout can carry max-bytes (plain tag value); --exit-when-capped can never trigger in this run — recreate the map with the default --value layout to use per-entry caps\n")
+		}
+	}
+}
+
+// anyCapEntry reports whether a tagged entry of the snapshot carries a
+// max-bytes cap.
+func anyCapEntry(infos []setmap.TagInfo) bool {
+	for _, in := range infos {
+		if in.Tag != 0 && in.MaxBytes > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // activeTags reduces a TagInfo snapshot to the distinct non-zero tags
