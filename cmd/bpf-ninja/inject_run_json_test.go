@@ -293,3 +293,68 @@ func TestInjectionJSONLabels(t *testing.T) {
 		t.Errorf("%+v", out)
 	}
 }
+
+// A site carries a frame and floor only when the stack report has a source
+// and lists the site's function; the entry call takes the entry function's.
+func TestInjectionJSONFrames(t *testing.T) {
+	inj := syscallhook.Injection{Program: "p", Func: "entry", Type: ebpf.XDP,
+		Labels: map[uint32]string{inject.DispatchEntrySite: "not a site", 3: "a@p+3"},
+		Stack:  inject.StackReport{Source: "verifier", Functions: []inject.FrameFloor{{Name: "entry", Floor: -16}, {Name: "sub", Floor: -8}, {Name: "", Floor: -24}}},
+		Hooks: []inject.LookupHook{
+			{Name: "h_entry", Kind: inject.HookEntry},
+			{Name: "h_a", Kind: inject.HookLookup, MapName: "a", Sites: []inject.LookupSite{
+				{SitePC: 3, MapName: "a", FuncName: "sub"}, {SitePC: 4, MapName: "a", FuncName: "unlisted"}, {SitePC: 5, MapName: "a"}}},
+		},
+		Skipped: []inject.LookupSite{{SitePC: 6, MapName: "b", FuncName: "entry", Reason: "r"}, {SitePC: 7, Op: inject.HookUpdate, MapName: "b", FuncName: "unlisted", Reason: "r"}}}
+	got, err := json.Marshal(injectionJSON(inj))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const head = `{"program":"p","func":"entry","type":"XDP","prog_id":0,"ctx_type":"xdp_md","hook_form":{"form":"","reason":""},"hooks":[`
+	want := head +
+		`{"name":"h_entry","kind":"entry","sites":[{"kind":"entry","pc":4294967295,"frame":"entry","floor":-16}],"untrusted":false,"copied":false,"static":false,"read_only":false},` +
+		`{"name":"h_a","kind":"typed","map":"a","sites":[{"kind":"lookup","pc":3,"map":"a","func":"sub","label":"a@p+3","frame":"sub","floor":-8},{"kind":"lookup","pc":4,"map":"a","func":"unlisted"},{"kind":"lookup","pc":5,"map":"a"}],"untrusted":false,"copied":false,"static":false,"read_only":false}],` +
+		`"skipped":[{"kind":"lookup","pc":6,"map":"b","func":"entry","frame":"entry","floor":-16,"reason":"r"},{"kind":"update","pc":7,"map":"b","func":"unlisted","reason":"r"}],` +
+		`"stack":{"source":"verifier","functions":[{"name":"entry","verified_depth":0,"text_depth":0,"text_exact":false,"floor":-16,"source":""},{"name":"sub","verified_depth":0,"text_depth":0,"text_exact":false,"floor":-8,"source":""},{"name":"","verified_depth":0,"text_depth":0,"text_exact":false,"floor":-24,"source":""}]}}`
+	if string(got) != want {
+		t.Errorf("with a stack report:\n got %s\nwant %s", got, want)
+	}
+	// Without a source the report is left out, and every frame with it.
+	inj.Stack.Source = ""
+	got, err = json.Marshal(injectionJSON(inj))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = head +
+		`{"name":"h_entry","kind":"entry","sites":[{"kind":"entry","pc":4294967295}],"untrusted":false,"copied":false,"static":false,"read_only":false},` +
+		`{"name":"h_a","kind":"typed","map":"a","sites":[{"kind":"lookup","pc":3,"map":"a","func":"sub","label":"a@p+3"},{"kind":"lookup","pc":4,"map":"a","func":"unlisted"},{"kind":"lookup","pc":5,"map":"a"}],"untrusted":false,"copied":false,"static":false,"read_only":false}],` +
+		`"skipped":[{"kind":"lookup","pc":6,"map":"b","func":"entry","reason":"r"},{"kind":"update","pc":7,"map":"b","func":"unlisted","reason":"r"}]}`
+	if string(got) != want {
+		t.Errorf("without a source:\n got %s\nwant %s", got, want)
+	}
+}
+
+// The merged dispatch hook takes its when from its lookups, the last that
+// has one; a site of another map call carries its own. A hook that is not a
+// dispatch hook stays apart, and one without sites writes an empty list.
+func TestInjectionJSONDispatchWhen(t *testing.T) {
+	inj := syscallhook.Injection{Program: "p", Type: ebpf.SchedCLS, Hooks: []inject.LookupHook{
+		{Name: "d", Kind: inject.HookUpdate, When: "error", MapName: "a", Dispatch: true, Sites: []inject.LookupSite{{SitePC: 40, MapName: "a", Op: inject.HookUpdate}}},
+		{Name: "h_tail", Kind: inject.HookTailCall, When: "any"},
+		{Name: "d", Kind: inject.HookLookup, When: "miss", MapName: "a", Dispatch: true, Copied: true, Sites: []inject.LookupSite{{SitePC: 30, MapName: "a"}}},
+		{Name: "d", Kind: inject.HookLookup, MapName: "b", Dispatch: true, Sites: []inject.LookupSite{{SitePC: 10, MapName: "b"}}},
+		{Name: "d", Kind: inject.HookDelete, When: "any", MapName: "b", Dispatch: true, Sites: []inject.LookupSite{{SitePC: 20, MapName: "b", Op: inject.HookDelete}}},
+		{Name: "d", Kind: inject.HookTailCall, When: "any", Dispatch: true, Sites: []inject.LookupSite{{SitePC: 20}}},
+	}}
+	got, err := json.Marshal(injectionJSON(inj))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"program":"p","func":"","type":"SchedCLS","prog_id":0,"ctx_type":"__sk_buff","hook_form":{"form":"","reason":""},"hooks":[` +
+		`{"name":"d","kind":"dispatch","when":"miss","sites":[{"kind":"lookup","pc":10,"map":"b"},{"kind":"delete","pc":20,"map":"b","when":"any"},{"kind":"tail_call","pc":20},{"kind":"lookup","pc":30,"map":"a"},{"kind":"update","pc":40,"map":"a","when":"error"}],"untrusted":false,"copied":false,"static":false,"read_only":false},` +
+		`{"name":"h_tail","kind":"tail_call","when":"any","sites":[],"untrusted":false,"copied":false,"static":false,"read_only":false,"site_param":true}],` +
+		`"skipped":[]}`
+	if string(got) != want {
+		t.Errorf("\n got %s\nwant %s", got, want)
+	}
+}

@@ -56,23 +56,13 @@ func newInjectRunCommand() *cli.Command {
 			&cli.BoolFlag{Name: "validate-regions", Usage: "validate each rewrite with the region validator (bpf-ninja regionval) before it loads; a rewrite it does not validate, or one the checker cannot be applied to, is treated as a checker rejection"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			var input io.Reader = strings.NewReader(os.Getenv("BPF_NINJA_INJECT_CONFIG"))
-			if path := cmd.String("config"); path != "" {
-				f, err := os.Open(path)
-				if err != nil {
-					return err
-				}
-				defer func() { _ = f.Close() }()
-				input = f
-			} else if os.Getenv("BPF_NINJA_INJECT_CONFIG") == "" {
-				input = nil
-				if cmd.String("lookups-json") == "" {
-					return fmt.Errorf("--config or BPF_NINJA_INJECT_CONFIG is required")
-				}
+			input, closeInput, err := injectRunConfig(cmd)
+			if err != nil {
+				return err
 			}
+			defer closeInput()
 			var rules []syscallhook.Rule
 			if input != nil {
-				var err error
 				if rules, err = syscallhook.ParseConfig(input); err != nil {
 					return err
 				}
@@ -92,28 +82,9 @@ func newInjectRunCommand() *cli.Command {
 			opts := syscallhook.Options{Rules: rules, FailClosed: cmd.Bool("fail-closed"), EverySyscall: cmd.Bool("stop-every-syscall"), FrameRounding: inject.RunningKernelFrameRounding(), RegionValidator: validator}
 			// The target owns stdout, so the hooks go to a file. It exists,
 			// empty, before the target starts.
-			var hooksErr, lookupsErr error
-			if path := cmd.String("hooks-json"); path != "" {
-				hooks, err := newHooksWriter(path)
-				if err != nil {
-					return fmt.Errorf("--hooks-json: %w", err)
-				}
-				opts.OnInject = func(inj syscallhook.Injection) {
-					if err := hooks.add(inj); err != nil {
-						_, _ = fmt.Fprintf(os.Stderr, "inject-run: --hooks-json: %v\n", err)
-						hooksErr = cmp.Or(hooksErr, err)
-						return
-					}
-					for _, site := range hooks.lastDead {
-						_, _ = fmt.Fprintf(os.Stderr, "inject-run: site pc %d (map %s) is dead in this load: %s\n", site.PC, site.Map, site.DeadCause)
-					}
-				}
-				opts.OnRefuse = func(refusal syscallhook.Refusal) {
-					if err := hooks.refuse(refusal); err != nil {
-						_, _ = fmt.Fprintf(os.Stderr, "inject-run: --hooks-json: %v\n", err)
-						hooksErr = cmp.Or(hooksErr, err)
-					}
-				}
+			var files injectRunFiles
+			if err := files.writeHooks(cmd.String("hooks-json"), &opts); err != nil {
+				return err
 			}
 			// Captures that follow a hook subscribe to this run's loads. Each
 			// injected load is announced before the hooks file is written,
@@ -127,24 +98,8 @@ func newInjectRunCommand() *cli.Command {
 				defer func() { _ = server.Close() }()
 				opts.OnInject = announceInjections(opts.OnInject, server, logf)
 			}
-			kinds, err := parseLookupsKinds(cmd.String("lookups-kinds"))
-			if err != nil {
-				return fmt.Errorf("--lookups-kinds: %w", err)
-			}
-			if cmd.String("lookups-kinds") != "" && cmd.String("lookups-json") == "" {
-				return fmt.Errorf("--lookups-kinds needs --lookups-json")
-			}
-			if path := cmd.String("lookups-json"); path != "" {
-				lookups, err := newLookupsWriter(path, kinds)
-				if err != nil {
-					return fmt.Errorf("--lookups-json: %w", err)
-				}
-				opts.OnDiscover = func(d syscallhook.Discovery) {
-					if err := lookups.add(d); err != nil {
-						_, _ = fmt.Fprintf(os.Stderr, "inject-run: --lookups-json: %v\n", err)
-						lookupsErr = cmp.Or(lookupsErr, err)
-					}
-				}
+			if err := files.writeLookups(cmd, &opts); err != nil {
+				return err
 			}
 			code, err := syscallhook.Run(ctx, cmd.Args().Slice(), opts)
 			if err != nil {
@@ -153,13 +108,103 @@ func newInjectRunCommand() *cli.Command {
 			if code != 0 {
 				return cli.Exit(fmt.Sprintf("target exited with status %d", code), code)
 			}
-			if hooksErr != nil {
-				return fmt.Errorf("--hooks-json: %w", hooksErr)
-			}
-			if lookupsErr != nil {
-				return fmt.Errorf("--lookups-json: %w", lookupsErr)
-			}
-			return nil
+			return files.err()
 		},
 	}
+}
+
+// injectRunConfig returns the reader of the injection rules: the --config
+// file, otherwise BPF_NINJA_INJECT_CONFIG. Without either the reader is nil,
+// which only --lookups-json allows. The returned func closes the --config
+// file.
+func injectRunConfig(cmd *cli.Command) (io.Reader, func(), error) {
+	if path := cmd.String("config"); path != "" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		return f, func() { _ = f.Close() }, nil
+	}
+	if os.Getenv("BPF_NINJA_INJECT_CONFIG") == "" {
+		if cmd.String("lookups-json") == "" {
+			return nil, nil, fmt.Errorf("--config or BPF_NINJA_INJECT_CONFIG is required")
+		}
+		return nil, func() {}, nil
+	}
+	return strings.NewReader(os.Getenv("BPF_NINJA_INJECT_CONFIG")), func() {}, nil
+}
+
+// injectRunFiles is the first failure to write each of --hooks-json and
+// --lookups-json during the run. A failure does not stop the target: it is
+// reported on stderr and returned after the run.
+type injectRunFiles struct {
+	hooksErr, lookupsErr error
+}
+
+// writeHooks, with a --hooks-json path, creates the file and makes opts add
+// every injected and every refused load to it.
+func (f *injectRunFiles) writeHooks(path string, opts *syscallhook.Options) error {
+	if path == "" {
+		return nil
+	}
+	hooks, err := newHooksWriter(path)
+	if err != nil {
+		return fmt.Errorf("--hooks-json: %w", err)
+	}
+	opts.OnInject = func(inj syscallhook.Injection) {
+		if err := hooks.add(inj); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "inject-run: --hooks-json: %v\n", err)
+			f.hooksErr = cmp.Or(f.hooksErr, err)
+			return
+		}
+		for _, site := range hooks.lastDead {
+			_, _ = fmt.Fprintf(os.Stderr, "inject-run: site pc %d (map %s) is dead in this load: %s\n", site.PC, site.Map, site.DeadCause)
+		}
+	}
+	opts.OnRefuse = func(refusal syscallhook.Refusal) {
+		if err := hooks.refuse(refusal); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "inject-run: --hooks-json: %v\n", err)
+			f.hooksErr = cmp.Or(f.hooksErr, err)
+		}
+	}
+	return nil
+}
+
+// writeLookups checks --lookups-kinds and, with --lookups-json, creates the
+// file and makes opts add every discovered load to it.
+func (f *injectRunFiles) writeLookups(cmd *cli.Command, opts *syscallhook.Options) error {
+	kinds, err := parseLookupsKinds(cmd.String("lookups-kinds"))
+	if err != nil {
+		return fmt.Errorf("--lookups-kinds: %w", err)
+	}
+	if cmd.String("lookups-kinds") != "" && cmd.String("lookups-json") == "" {
+		return fmt.Errorf("--lookups-kinds needs --lookups-json")
+	}
+	path := cmd.String("lookups-json")
+	if path == "" {
+		return nil
+	}
+	lookups, err := newLookupsWriter(path, kinds)
+	if err != nil {
+		return fmt.Errorf("--lookups-json: %w", err)
+	}
+	opts.OnDiscover = func(d syscallhook.Discovery) {
+		if err := lookups.add(d); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "inject-run: --lookups-json: %v\n", err)
+			f.lookupsErr = cmp.Or(f.lookupsErr, err)
+		}
+	}
+	return nil
+}
+
+// err is the failure the run ends with when the target exited with status 0:
+// that of the hooks file before that of the lookups file.
+func (f *injectRunFiles) err() error {
+	if f.hooksErr != nil {
+		return fmt.Errorf("--hooks-json: %w", f.hooksErr)
+	}
+	if f.lookupsErr != nil {
+		return fmt.Errorf("--lookups-json: %w", f.lookupsErr)
+	}
+	return nil
 }

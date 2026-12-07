@@ -40,73 +40,123 @@ type siteHooksProg struct {
 // its pc. A hook that reports it without a site parameter is refused: the
 // capture filters on site.
 func resolveSite(data []byte, path string, progID uint32, tag, site string) ([]string, uint32, error) {
+	prog, err := siteHooksProgram(data, path, progID, tag)
+	if err != nil {
+		return nil, 0, err
+	}
+	ref := parseSiteRef(site)
+	hooks, pc, err := ref.hooks(prog)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(hooks) != 0 {
+		return hooks, pc, nil
+	}
+	if !ref.byPC {
+		// A base label names every copy that carries it with a #N suffix.
+		// The argument filters are ANDed and have no or, so one capture
+		// cannot take several sites: name the copies to choose from.
+		labels := siteCopies(prog, site)
+		if len(labels) == 1 {
+			return nil, 0, fmt.Errorf("--site: %q names one site; give %s", site, labels[0])
+		}
+		if len(labels) > 1 {
+			return nil, 0, fmt.Errorf("--site: %q names %d sites; give one of %s", site, len(labels), strings.Join(labels, " "))
+		}
+	}
+	return nil, 0, fmt.Errorf("--site: no site %q in program %d", site, progID)
+}
+
+// siteHooksProgram reads the hooks file data and returns its entry for
+// program progID, which must carry the kernel tag tag.
+func siteHooksProgram(data []byte, path string, progID uint32, tag string) (siteHooksProg, error) {
 	var file siteHooksFile
 	if err := json.Unmarshal(data, &file); err != nil {
-		return nil, 0, fmt.Errorf("--site: %s: %w", path, err)
+		return siteHooksProg{}, fmt.Errorf("--site: %s: %w", path, err)
 	}
 	// Version 3 records site_param; an older file has no such field, so it
 	// would refuse every hook as one without a site parameter.
 	if file.Version < hooksJSONVersion {
-		return nil, 0, fmt.Errorf("--site: %s is a version %d hooks file, written by an older build without site_param; write it again with this build's inject-run --hooks-json", path, file.Version)
+		return siteHooksProg{}, fmt.Errorf("--site: %s is a version %d hooks file, written by an older build without site_param; write it again with this build's inject-run --hooks-json", path, file.Version)
 	}
 	if file.Version > hooksJSONVersion {
-		return nil, 0, fmt.Errorf("--site: %s: unsupported version %d", path, file.Version)
+		return siteHooksProg{}, fmt.Errorf("--site: %s: unsupported version %d", path, file.Version)
 	}
 	i := slices.IndexFunc(file.Programs, func(p siteHooksProg) bool {
 		return p.ProgID == progID
 	})
 	if i < 0 {
-		return nil, 0, fmt.Errorf("--site: %s has no program with prog_id %d", path, progID)
+		return siteHooksProg{}, fmt.Errorf("--site: %s has no program with prog_id %d", path, progID)
 	}
 	prog := file.Programs[i]
 	if prog.Tag != tag {
-		return nil, 0, fmt.Errorf("--site: %s lists prog_id %d with tag %s but the loaded program has tag %s; the file is from another load", path, progID, prog.Tag, tag)
+		return siteHooksProg{}, fmt.Errorf("--site: %s lists prog_id %d with tag %s but the loaded program has tag %s; the file is from another load", path, progID, prog.Tag, tag)
 	}
-	pc, byPC := uint32(0), false
+	return prog, nil
+}
+
+// siteRef is a --site value: a pc when it reads as one, a label otherwise.
+type siteRef struct {
+	label string
+	pc    uint32
+	byPC  bool
+}
+
+func parseSiteRef(site string) siteRef {
+	ref := siteRef{label: site}
 	if n, err := strconv.ParseUint(site, 10, 32); err == nil {
-		pc, byPC = uint32(n), true
+		ref.pc, ref.byPC = uint32(n), true
 	}
+	return ref
+}
+
+// names reports whether r names the site with this pc and label.
+func (r siteRef) names(pc uint32, label string) bool {
+	if r.byPC {
+		return pc == r.pc
+	}
+	return label == r.label
+}
+
+// hooks returns the hooks of prog that report the site r names, and the
+// site's pc. The entry is not a site. A hook that reports the site without a
+// site parameter is an error.
+func (r siteRef) hooks(prog siteHooksProg) ([]string, uint32, error) {
 	var hooks []string
+	pc := r.pc
 	for _, hook := range prog.Hooks {
 		for _, s := range hook.Sites {
-			if s.Kind != "entry" && (byPC && s.PC == pc || !byPC && s.Label == site) {
-				if !hook.SiteParam {
-					return nil, 0, fmt.Errorf("--site: hook %q is a %s hook, which has no site parameter; capture it with --func %s", hook.Name, hook.Kind, hook.Name)
-				}
-				hooks, pc = append(hooks, hook.Name), s.PC
-				break
+			if s.Kind == "entry" || !r.names(s.PC, s.Label) {
+				continue
 			}
+			if !hook.SiteParam {
+				return nil, 0, fmt.Errorf("--site: hook %q is a %s hook, which has no site parameter; capture it with --func %s", hook.Name, hook.Kind, hook.Name)
+			}
+			hooks, pc = append(hooks, hook.Name), s.PC
+			break
 		}
-	}
-	if len(hooks) == 0 && !byPC {
-		// A base label names every copy that carries it with a #N suffix.
-		// The argument filters are ANDed and have no or, so one capture
-		// cannot take several sites: name the copies to choose from.
-		copies := map[uint32]string{}
-		for _, hook := range prog.Hooks {
-			for _, s := range hook.Sites {
-				if n, ok := strings.CutPrefix(s.Label, site+"#"); ok && s.Kind != "entry" {
-					if _, err := strconv.ParseUint(n, 10, 32); err == nil {
-						copies[s.PC] = s.Label
-					}
-				}
-			}
-		}
-		if len(copies) != 0 {
-			labels := make([]string, 0, len(copies))
-			for _, pc := range slices.Sorted(maps.Keys(copies)) {
-				labels = append(labels, copies[pc])
-			}
-			if len(labels) == 1 {
-				return nil, 0, fmt.Errorf("--site: %q names one site; give %s", site, labels[0])
-			}
-			return nil, 0, fmt.Errorf("--site: %q names %d sites; give one of %s", site, len(labels), strings.Join(labels, " "))
-		}
-	}
-	if len(hooks) == 0 {
-		return nil, 0, fmt.Errorf("--site: no site %q in program %d", site, progID)
 	}
 	return hooks, pc, nil
+}
+
+// siteCopies returns the labels of the copies of the base label site in
+// prog, those that carry it with a #N suffix, in pc order.
+func siteCopies(prog siteHooksProg, site string) []string {
+	copies := map[uint32]string{}
+	for _, hook := range prog.Hooks {
+		for _, s := range hook.Sites {
+			if n, ok := strings.CutPrefix(s.Label, site+"#"); ok && s.Kind != "entry" {
+				if _, err := strconv.ParseUint(n, 10, 32); err == nil {
+					copies[s.PC] = s.Label
+				}
+			}
+		}
+	}
+	labels := make([]string, 0, len(copies))
+	for _, pc := range slices.Sorted(maps.Keys(copies)) {
+		labels = append(labels, copies[pc])
+	}
+	return labels
 }
 
 // expandSite turns --site and --hooks-json into --func for the hooks that

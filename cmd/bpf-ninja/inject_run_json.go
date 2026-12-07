@@ -263,6 +263,41 @@ func siteParam(hook inject.LookupHook) bool {
 	return hook.SiteArg
 }
 
+// siteNotes adds to a site what the load's listing and stack report say of
+// it: its label and, when the report has a source and lists the site's
+// function, that frame and its floor.
+type siteNotes struct {
+	labels map[uint32]string // by pc
+	floors map[string]int16  // by function
+	framed bool              // the stack report has a source
+}
+
+func newSiteNotes(labels map[uint32]string, stack inject.StackReport) siteNotes {
+	floors := make(map[string]int16, len(stack.Functions))
+	for _, frame := range stack.Functions {
+		floors[frame.Name] = frame.Floor
+	}
+	return siteNotes{labels: labels, floors: floors, framed: stack.Source != ""}
+}
+
+// setFrame sets the frame and floor of site, a site of function name.
+func (n siteNotes) setFrame(site *hookSiteJSON, name string) {
+	if !n.framed || name == "" {
+		return
+	}
+	floor, ok := n.floors[name]
+	if !ok {
+		return
+	}
+	site.Frame, site.Floor = name, &floor
+}
+
+// annotate sets the label of site, by its pc, and its frame and floor.
+func (n siteNotes) annotate(site *hookSiteJSON, name string) {
+	site.Label = n.labels[site.PC]
+	n.setFrame(site, name)
+}
+
 func injectionJSON(inj syscallhook.Injection) injectedProgJSON {
 	out := injectedProgJSON{HookForm: inj.HookForm, Program: inj.Program, Func: inj.Func, Type: inj.Type.String(), ProgID: inj.ProgID,
 		Build: inj.Build, Tag: inj.Tag, CtxType: inject.ContextType(inj.Type), Hooks: []hookJSON{}, Skipped: []hookSiteJSON{}}
@@ -272,40 +307,13 @@ func injectionJSON(inj syscallhook.Injection) injectedProgJSON {
 	if len(inj.NotReviewed) != 0 {
 		out.NotReviewed = "calls " + strings.Join(inj.NotReviewed, ", ")
 	}
-	floors := make(map[string]int16, len(inj.Stack.Functions))
-	for _, frame := range inj.Stack.Functions {
-		floors[frame.Name] = frame.Floor
-	}
 	if inj.Stack.Source != "" {
 		out.Stack = &inj.Stack
 	}
-	setFrame := func(site *hookSiteJSON, name string) {
-		if out.Stack == nil || name == "" {
-			return
-		}
-		floor, ok := floors[name]
-		if !ok {
-			return
-		}
-		site.Frame, site.Floor = name, &floor
-	}
+	notes := newSiteNotes(inj.Labels, inj.Stack)
 	dispatch := -1
 	for _, hook := range inj.Hooks {
-		var sites []hookSiteJSON
-		if hook.Kind == inject.HookEntry {
-			site := hookSiteJSON{Kind: string(inject.HookEntry), PC: inject.DispatchEntrySite}
-			setFrame(&site, inj.Func)
-			sites = append(sites, site)
-		}
-		for _, site := range hook.Sites {
-			s := siteJSON(hook.Kind, site)
-			s.Label = inj.Labels[site.SitePC]
-			setFrame(&s, site.FuncName)
-			if hook.Dispatch && hook.Kind.MapCall() {
-				s.When = hook.When
-			}
-			sites = append(sites, s)
-		}
+		sites := hookSitesJSON(hook, inj.Func, notes)
 		when := hook.When
 		if hook.Dispatch && hook.Kind != inject.HookLookup {
 			when = ""
@@ -318,25 +326,10 @@ func injectionJSON(inj syscallhook.Injection) injectedProgJSON {
 			}
 			continue
 		}
-		h := hookJSON{Name: hook.Name, Kind: hookKind(hook), When: when, Sites: sites, Untrusted: hook.Untrusted, Copied: hook.Copied, Static: hook.Static, ReadOnly: hook.ReadOnly,
-			SiteParam: siteParam(hook)}
-		if !hook.Dispatch {
-			h.Map = hook.MapName
-		}
-		if hook.Kind == inject.HookCall {
-			h.Call, h.ArgReg, h.ArgType, h.ArgSize, h.Ret, h.RetSize, h.RetSigned = hook.Call, hook.ArgReg, hook.ArgType, hook.ArgSize, "scalar", hook.RetSize, hook.RetSigned
-			h.ArgReason, h.RetType = hook.ArgReason, hook.RetType
-			if hook.RetPtr {
-				h.Ret = "pointer"
-			}
-		}
-		if h.Sites == nil {
-			h.Sites = []hookSiteJSON{}
-		}
 		if hook.Dispatch {
 			dispatch = len(out.Hooks)
 		}
-		out.Hooks = append(out.Hooks, h)
+		out.Hooks = append(out.Hooks, newHookJSON(hook, when, sites))
 	}
 	// The merged groups are per map and kind; order them as the program runs:
 	// the entry call first, then by PC.
@@ -350,28 +343,75 @@ func injectionJSON(inj syscallhook.Injection) injectedProgJSON {
 		slices.SortStableFunc(out.Hooks[dispatch].Sites, func(a, b hookSiteJSON) int { return cmp.Compare(rank(a), rank(b)) })
 	}
 	for _, site := range inj.Skipped {
-		if site.Op == "" && site.SitePC == 0 && site.MapName != "" { // see syscallhook's unmatchedMapsName
-			out.SkippedMaps = append(out.SkippedMaps, skippedMapJSON{Map: site.MapName, Reason: site.Reason})
-			continue
-		}
-		if inject.UnknownCallsName(site) {
-			out.SkippedCalls = append(out.SkippedCalls, skippedCallJSON{Name: site.Call, Reason: site.Reason})
-			continue
-		}
-		if site.KernelAdded {
-			out.KernelAddedCalls = append(out.KernelAddedCalls, skippedCallJSON{Name: site.Call, Reason: site.Reason})
-			continue
-		}
-		kind := site.Op
-		if kind == "" {
-			kind = inject.HookLookup
-		}
-		s := siteJSON(kind, site)
-		s.Label = inj.Labels[site.SitePC]
-		setFrame(&s, site.FuncName)
-		out.Skipped = append(out.Skipped, s)
+		out.addSkipped(site, notes)
 	}
 	return out
+}
+
+// hookSitesJSON lists the sites hook reports: for an entry hook the entry
+// call, a site of entryFunc, then the hook's own. A map call site of a
+// dispatch hook carries the hook's when.
+func hookSitesJSON(hook inject.LookupHook, entryFunc string, notes siteNotes) []hookSiteJSON {
+	var sites []hookSiteJSON
+	if hook.Kind == inject.HookEntry {
+		site := hookSiteJSON{Kind: string(inject.HookEntry), PC: inject.DispatchEntrySite}
+		notes.setFrame(&site, entryFunc)
+		sites = append(sites, site)
+	}
+	for _, site := range hook.Sites {
+		s := siteJSON(hook.Kind, site)
+		notes.annotate(&s, site.FuncName)
+		if hook.Dispatch && hook.Kind.MapCall() {
+			s.When = hook.When
+		}
+		sites = append(sites, s)
+	}
+	return sites
+}
+
+// newHookJSON is the entry of hook as a function of its own, with the when
+// and the sites it is listed with.
+func newHookJSON(hook inject.LookupHook, when string, sites []hookSiteJSON) hookJSON {
+	h := hookJSON{Name: hook.Name, Kind: hookKind(hook), When: when, Sites: sites, Untrusted: hook.Untrusted, Copied: hook.Copied, Static: hook.Static, ReadOnly: hook.ReadOnly,
+		SiteParam: siteParam(hook)}
+	if !hook.Dispatch {
+		h.Map = hook.MapName
+	}
+	if hook.Kind == inject.HookCall {
+		h.Call, h.ArgReg, h.ArgType, h.ArgSize, h.Ret, h.RetSize, h.RetSigned = hook.Call, hook.ArgReg, hook.ArgType, hook.ArgSize, "scalar", hook.RetSize, hook.RetSigned
+		h.ArgReason, h.RetType = hook.ArgReason, hook.RetType
+		if hook.RetPtr {
+			h.Ret = "pointer"
+		}
+	}
+	if h.Sites == nil {
+		h.Sites = []hookSiteJSON{}
+	}
+	return h
+}
+
+// addSkipped lists one entry of the transform's Skipped: a maps or calls
+// name, which has no pc, in the list of its kind, and a site in Skipped.
+func (out *injectedProgJSON) addSkipped(site inject.LookupSite, notes siteNotes) {
+	if site.Op == "" && site.SitePC == 0 && site.MapName != "" { // see syscallhook's unmatchedMapsName
+		out.SkippedMaps = append(out.SkippedMaps, skippedMapJSON{Map: site.MapName, Reason: site.Reason})
+		return
+	}
+	if inject.UnknownCallsName(site) {
+		out.SkippedCalls = append(out.SkippedCalls, skippedCallJSON{Name: site.Call, Reason: site.Reason})
+		return
+	}
+	if site.KernelAdded {
+		out.KernelAddedCalls = append(out.KernelAddedCalls, skippedCallJSON{Name: site.Call, Reason: site.Reason})
+		return
+	}
+	kind := site.Op
+	if kind == "" {
+		kind = inject.HookLookup
+	}
+	s := siteJSON(kind, site)
+	notes.annotate(&s, site.FuncName)
+	out.Skipped = append(out.Skipped, s)
 }
 
 // hooksWriter rewrites path with every injection so far.

@@ -237,29 +237,9 @@ func progNode(id uint32, name, edge string, n nodeMaps, children []attach.Reacha
 		}
 	}
 	for i, fn := range n.maps.Funcs {
-		f := treeNode{text: "func " + fn.Name}
-		var extra []string
-		if len(fn.Calls) > 0 {
-			extra = append(extra, "calls: "+strings.Join(fn.Calls, ", "))
-		}
-		if len(fn.Callbacks) > 0 {
-			extra = append(extra, "callbacks: "+strings.Join(fn.Callbacks, ", "))
-		}
-		if len(extra) > 0 {
-			f.text += "  (" + strings.Join(extra, "; ") + ")"
-		}
+		f := treeNode{text: funcText(fn)}
 		for j, u := range fn.Maps {
-			cols := useColumns(u)
-			text := "map " + fmt.Sprintf("%-*s", width[0], cols[0])
-			for c, v := range cols[1:] {
-				text += fmt.Sprintf("  %-*s", width[c+1], v)
-			}
-			for _, part := range []string{n.status(i, j, u, children), useDetails(u, n.site(i, j))} {
-				if part != "" {
-					text += "  " + part
-				}
-			}
-			f.kids = append(f.kids, treeNode{text: strings.TrimRight(text, " ")})
+			f.kids = append(f.kids, treeNode{text: useText(u, width, n.status(i, j, u, children), useDetails(u, n.site(i, j)))})
 		}
 		node.kids = append(node.kids, f)
 	}
@@ -267,6 +247,39 @@ func progNode(id uint32, name, edge string, n nodeMaps, children []attach.Reacha
 		node.kids = append(node.kids, child(c, edgeText(c, mapNames)))
 	}
 	return node
+}
+
+// funcText is the line of one function: its name and, in parentheses, the
+// functions it calls and the callbacks it passes.
+func funcText(fn attach.FuncMaps) string {
+	text := "func " + fn.Name
+	var extra []string
+	if len(fn.Calls) > 0 {
+		extra = append(extra, "calls: "+strings.Join(fn.Calls, ", "))
+	}
+	if len(fn.Callbacks) > 0 {
+		extra = append(extra, "callbacks: "+strings.Join(fn.Callbacks, ", "))
+	}
+	if len(extra) > 0 {
+		text += "  (" + strings.Join(extra, "; ") + ")"
+	}
+	return text
+}
+
+// useText is the line of one map use: its columns padded to width, then the
+// parts that are not empty.
+func useText(u attach.MapUse, width [4]int, parts ...string) string {
+	cols := useColumns(u)
+	text := "map " + fmt.Sprintf("%-*s", width[0], cols[0])
+	for c, v := range cols[1:] {
+		text += fmt.Sprintf("  %-*s", width[c+1], v)
+	}
+	for _, part := range parts {
+		if part != "" {
+			text += "  " + part
+		}
+	}
+	return strings.TrimRight(text, " ")
 }
 
 // useColumns are the aligned columns of a map use: name, type, op, place.

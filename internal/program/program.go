@@ -594,6 +594,25 @@ type attachPlan struct {
 	records          []*record.Layout
 }
 
+// targetSite is what the observers of one target are built from beside the
+// plan: its filters, its site and its record.
+type targetSite struct {
+	filters filter.TargetFilters
+	slot    int            // the target writes site id slot+1
+	rec     *record.Layout // nil records nothing
+	snap    *fieldSnap     // the snapshot of a filter-mode record's fields, nil without one
+}
+
+// targetSite returns the site of the target at slot. A record in filter mode
+// snapshots its fields under snapKey.
+func (plan *attachPlan) targetSite(slot, snapKey int, tf filter.TargetFilters, rec *record.Layout) targetSite {
+	var snap *fieldSnap
+	if rec != nil && rec.Mode == record.ModeFilter {
+		snap = &fieldSnap{fd: plan.snapFD, key: snapKey, layout: rec}
+	}
+	return targetSite{filters: tf, slot: slot, rec: rec, snap: snap}
+}
+
 // attachTarget builds and attaches the observers of t, one per stage. slot
 // is the target's site: it writes site id slot+1. It snapshots filter fields
 // under snapKey (the slot for an initial target); rec is its record layout
@@ -606,34 +625,11 @@ type attachPlan struct {
 func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) (notes []attach.TargetDiagnostic, reason string, err error) {
 	h := plan.hook
 	startProgs, startLinks := len(p.progs), len(p.links)
-	defer func() {
-		if err != nil {
-			p.links = closeTargetResources(p.links, startLinks)
-			p.progs = closeTargetResources(p.progs, startProgs)
-			return
-		}
-		if p.owner == nil {
-			p.owner = map[*ebpf.Program]uint32{}
-		}
-		for _, pr := range p.progs[startProgs:] {
-			p.owner[pr] = t.ProgID
-		}
-	}()
-	var snap *fieldSnap
-	if rec != nil && rec.Mode == record.ModeFilter {
-		snap = &fieldSnap{fd: plan.snapFD, key: snapKey, layout: rec}
-	}
-	static := false
-	if (h.Kind == hook.KindXDP || h.Kind == hook.KindTC || h.Kind == hook.KindCgroupSKB || h.Kind == hook.KindNetfilter) && t.FuncName != "" {
-		spec, specErr := p.extensionGuard.Spec(t.Program)
-		if specErr != nil {
-			return notes, attach.TargetStaticCtxRefused, specErr
-		}
-		var fn *btf.Func
-		if specErr := spec.TypeByName(t.FuncName, &fn); specErr != nil {
-			return notes, attach.TargetStaticCtxRefused, specErr
-		}
-		static = fn.Linkage == btf.StaticFunc
+	defer func() { p.settleTarget(t, startProgs, startLinks, err) }()
+	site := plan.targetSite(slot, snapKey, tf, rec)
+	static, err := p.staticTarget(h, t)
+	if err != nil {
+		return notes, attach.TargetStaticCtxRefused, err
 	}
 	// Gated: stages are ordered entry, exit; attach the fexit first
 	// so no fentry can fill the hold before its consumer exists
@@ -641,64 +637,30 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey int, t attach.Targe
 	// entry image with a later packet).
 	generatedCtxUnchecked := false
 	for si := len(plan.stages) - 1; si >= 0; si-- {
-		st, c := plan.stages[si], plan.comp[si]
+		st := plan.stages[si]
 		stLabel, attachType := tracingLabel(st.IsFexit)
 		targetHook := h
 		probeRead := false
 		if static {
-			probeRead, err = staticNeedsProbeRead(h, t.Program, t.FuncName, attachType, t.Availability)
-			if err == nil && probeRead {
-				err = checkStaticCtxArgForTarget(t.Program, t.FuncName, t.Generated)
-				if err == nil && t.Generated && skipGeneratedCtxProof && !generatedCtxUnchecked {
-					notes = append(notes, attach.TargetDiagnostic{
-						ProgID: t.ProgID, FuncName: t.FuncName, Availability: t.Availability,
-						Reason: attach.TargetStaticCtxUnchecked,
-						Detail: "generated hook; the context argument is the saved program context, which rests on the stack floor",
-					})
-					generatedCtxUnchecked = true
-				}
-			}
+			probeRead, err = staticCtxProbeRead(h, t, attachType)
 			if err != nil {
 				return notes, attach.TargetStaticCtxRefused, err
 			}
 			if probeRead {
-				switch h.Kind {
-				case hook.KindXDP:
-					targetHook = staticXDPHook(h, st.IsFexit)
-				case hook.KindNetfilter:
-					targetHook = staticNFHook(h, t.FuncName, st.IsFexit)
-				default:
-					targetHook = staticTCHook(h, t.FuncName)
+				if t.Generated && skipGeneratedCtxProof && !generatedCtxUnchecked {
+					notes = append(notes, generatedCtxUncheckedNote(t))
+					generatedCtxUnchecked = true
 				}
+				targetHook = staticProbeReadHook(h, t.FuncName, st.IsFexit)
 			}
 		}
 		var returnOffset int16
-		if st.IsFexit {
-			spec, specErr := p.extensionGuard.Spec(t.Program)
-			if specErr != nil {
-				return notes, "", specErr
-			}
-			returnOffset, err = fexitReturnOffsetFromSpec(spec, t.FuncName)
-			if err != nil {
-				return notes, "", fmt.Errorf("fexit target %s: %w", t.FuncName, err)
-			}
-			if probeRead {
-				// The kernel discarded the static prototype, so ask it for
-				// the return value instead of using a BTF-derived ctx slot.
-				returnOffset = fexitReturnViaHelper
-			}
+		returnOffset, err = p.stageReturnOffset(st, t, probeRead)
+		if err != nil {
+			return notes, "", err
 		}
 		var insns asm.Instructions
-		switch {
-		case plan.gated && !st.IsFexit:
-			insns, err = buildGatedEntryInsns(targetHook, c.out, tf, plan.holdFD, plan.holdStopFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, plan.gateFD)
-		case plan.gated:
-			insns, err = buildGatedExitInsns(targetHook, c.out, tf, plan.eventsFD, plan.holdFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, returnOffset, plan.gateFD, probeRead)
-		case plan.recording:
-			insns, err = buildRecordingInsns(targetHook, c.out, tf, plan.eventsFD, plan.scratchFD, plan.statsFD, st.IsFexit, returnOffset, c.slots, c.pktRefs, plan.gateFD, rec, uint8(slot+1), snap)
-		default:
-			insns, err = buildTracingInsnsForHook(targetHook, c.out, tf, plan.eventsFD, plan.scratchFD, plan.statsFD, st.IsFexit, returnOffset, c.slots, c.pktRefs, plan.gateFD)
-		}
+		insns, err = plan.observerInsns(si, site, targetHook, returnOffset, probeRead)
 		if err != nil {
 			return notes, "", err
 		}
@@ -707,6 +669,119 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey int, t attach.Targe
 		}
 	}
 	return notes, "", nil
+}
+
+// settleTarget ends an attachTarget call that started with startProgs
+// programs and startLinks links: after an error it closes the observers the
+// call attached, otherwise it records t's program as their owner.
+func (p *Probe) settleTarget(t attach.Target, startProgs, startLinks int, err error) {
+	if err != nil {
+		p.links = closeTargetResources(p.links, startLinks)
+		p.progs = closeTargetResources(p.progs, startProgs)
+		return
+	}
+	if p.owner == nil {
+		p.owner = map[*ebpf.Program]uint32{}
+	}
+	for _, pr := range p.progs[startProgs:] {
+		p.owner[pr] = t.ProgID
+	}
+}
+
+// staticTarget reports whether t names a static function of a program at a
+// packet hook: its observers may have to read the context the kernel no
+// longer types (staticCtxProbeRead).
+func (p *Probe) staticTarget(h *hook.Hook, t attach.Target) (bool, error) {
+	static := false
+	if (h.Kind == hook.KindXDP || h.Kind == hook.KindTC || h.Kind == hook.KindCgroupSKB || h.Kind == hook.KindNetfilter) && t.FuncName != "" {
+		spec, specErr := p.extensionGuard.Spec(t.Program)
+		if specErr != nil {
+			return false, specErr
+		}
+		var fn *btf.Func
+		if specErr := spec.TypeByName(t.FuncName, &fn); specErr != nil {
+			return false, specErr
+		}
+		static = fn.Linkage == btf.StaticFunc
+	}
+	return static, nil
+}
+
+// staticCtxProbeRead reports whether the observer of the static function t
+// at attachType has to read the context with bpf_probe_read_kernel
+// (staticNeedsProbeRead). When it has to, the function's context argument is
+// checked as well; an error of either check refuses the target.
+func staticCtxProbeRead(h *hook.Hook, t attach.Target, attachType ebpf.AttachType) (bool, error) {
+	probeRead, err := staticNeedsProbeRead(h, t.Program, t.FuncName, attachType, t.Availability)
+	if err == nil && probeRead {
+		err = checkStaticCtxArgForTarget(t.Program, t.FuncName, t.Generated)
+	}
+	return probeRead, err
+}
+
+// generatedCtxUncheckedNote is the diagnostic of a generated hook whose
+// context argument was not proven (skipGeneratedCtxProof).
+func generatedCtxUncheckedNote(t attach.Target) attach.TargetDiagnostic {
+	return attach.TargetDiagnostic{
+		ProgID: t.ProgID, FuncName: t.FuncName, Availability: t.Availability,
+		Reason: attach.TargetStaticCtxUnchecked,
+		Detail: "generated hook; the context argument is the saved program context, which rests on the stack floor",
+	}
+}
+
+// staticProbeReadHook is h for an observer of the static function funcName
+// that reads the context with bpf_probe_read_kernel.
+func staticProbeReadHook(h *hook.Hook, funcName string, isFexit bool) *hook.Hook {
+	switch h.Kind {
+	case hook.KindXDP:
+		return staticXDPHook(h, isFexit)
+	case hook.KindNetfilter:
+		return staticNFHook(h, funcName, isFexit)
+	default:
+		return staticTCHook(h, funcName)
+	}
+}
+
+// stageReturnOffset is where the observer of stage st of t finds the return
+// value: zero at the entry, which has none; at the exit the context slot
+// after the function's parameters, or fexitReturnViaHelper when the observer
+// reads the context with bpf_probe_read_kernel.
+func (p *Probe) stageReturnOffset(st Stage, t attach.Target, probeRead bool) (int16, error) {
+	if !st.IsFexit {
+		return 0, nil
+	}
+	spec, specErr := p.extensionGuard.Spec(t.Program)
+	if specErr != nil {
+		return 0, specErr
+	}
+	returnOffset, err := fexitReturnOffsetFromSpec(spec, t.FuncName)
+	if err != nil {
+		return 0, fmt.Errorf("fexit target %s: %w", t.FuncName, err)
+	}
+	if probeRead {
+		// The kernel discarded the static prototype, so ask it for
+		// the return value instead of using a BTF-derived ctx slot.
+		returnOffset = fexitReturnViaHelper
+	}
+	return returnOffset, nil
+}
+
+// observerInsns builds the observer of stage si for the target at site.
+// targetHook is the plan's hook or its form for a static function
+// (staticProbeReadHook), returnOffset the fexit return slot.
+func (plan *attachPlan) observerInsns(si int, site targetSite, targetHook *hook.Hook, returnOffset int16, probeRead bool) (asm.Instructions, error) {
+	st, c := plan.stages[si], plan.comp[si]
+	tf := site.filters
+	switch {
+	case plan.gated && !st.IsFexit:
+		return buildGatedEntryInsns(targetHook, c.out, tf, plan.holdFD, plan.holdStopFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, plan.gateFD)
+	case plan.gated:
+		return buildGatedExitInsns(targetHook, c.out, tf, plan.eventsFD, plan.holdFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, returnOffset, plan.gateFD, probeRead)
+	case plan.recording:
+		return buildRecordingInsns(targetHook, c.out, tf, plan.eventsFD, plan.scratchFD, plan.statsFD, st.IsFexit, returnOffset, c.slots, c.pktRefs, plan.gateFD, site.rec, uint8(site.slot+1), site.snap)
+	default:
+		return buildTracingInsnsForHook(targetHook, c.out, tf, plan.eventsFD, plan.scratchFD, plan.statsFD, st.IsFexit, returnOffset, c.slots, c.pktRefs, plan.gateFD)
+	}
 }
 
 // validateTracingTarget checks targetProg is a type bpf-ninja can attach a

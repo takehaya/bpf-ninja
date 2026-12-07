@@ -5,8 +5,10 @@ package main
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/urfave/cli/v3"
@@ -80,5 +82,99 @@ func testInjectRunCommand(t *testing.T, every bool) {
 	t.Setenv("BPF_NINJA_INJECT_CONFIG", "[]")
 	if err := newRootCommand().Run(context.Background(), args("--", "/bin/true")); err == nil {
 		t.Fatal("accepted empty config")
+	}
+}
+
+// TestInjectRunFlagOrder pins the order of the checks before the target
+// starts and what each has already done when it refuses: the rules, the
+// hooks file, the lookups kinds and then the lookups file.
+func TestInjectRunFlagOrder(t *testing.T) {
+	const rules = `[{"program":"p","map":"sessions","hook":"lookup_hook"}]`
+	const emptyHooks = "{\n  \"version\": 3,\n  \"programs\": []\n}\n"
+	dir := t.TempDir()
+	rulesPath := filepath.Join(dir, "rules.json")
+	if err := os.WriteFile(rulesPath, []byte(rules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badRulesPath := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(badRulesPath, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing")
+	const kindsErr = `--lookups-kinds: unknown kind "x"; kinds are lookups, map_calls, helpers, kfuncs, tail_calls, entry`
+	for _, tc := range []struct {
+		name string
+		env  string
+		args []string
+		// want is the whole error, wantPrefix its start when the rest names a
+		// temporary file; both empty for a run that succeeds.
+		want, wantPrefix string
+		notExist         bool
+		ran              bool
+		hooks, lookups   string // the files' content afterwards, "" for none
+	}{
+		{name: "no rules", args: []string{"--hooks-json", "HOOKS"},
+			want: "--config or BPF_NINJA_INJECT_CONFIG is required"},
+		{name: "missing config file", env: rules, args: []string{"--config", filepath.Join(missing, "rules.json"), "--hooks-json", "HOOKS", "--lookups-json", "LOOKUPS", "--lookups-kinds", "x"},
+			want: "open " + filepath.Join(missing, "rules.json") + ": no such file or directory", notExist: true},
+		{name: "config file read before the other flags", env: rules, args: []string{"--config", badRulesPath, "--hooks-json", "HOOKS", "--lookups-kinds", "x"},
+			want: "injection config: json: cannot unmarshal object into Go value of type []syscallhook.Rule"},
+		{name: "environment rules read before the other flags", env: `{}`, args: []string{"--hooks-json", filepath.Join(missing, "hooks.json"), "--lookups-kinds", "x"},
+			want: "injection config: json: cannot unmarshal object into Go value of type []syscallhook.Rule"},
+		{name: "config file wins over the environment", env: `{}`, args: []string{"--config", rulesPath, "--hooks-json", "HOOKS"},
+			ran: true, hooks: emptyHooks},
+		{name: "unwritable hooks file before the kinds", env: rules, args: []string{"--hooks-json", filepath.Join(missing, "hooks.json"), "--lookups-kinds", "x"},
+			wantPrefix: "--hooks-json: open " + filepath.Join(missing, ".hooks.json."), notExist: true},
+		{name: "hooks file written before the kinds are read", env: rules, args: []string{"--hooks-json", "HOOKS", "--lookups-kinds", "x", "--lookups-json", "LOOKUPS"},
+			want: kindsErr, hooks: emptyHooks},
+		{name: "unknown kind before the missing lookups file", env: rules, args: []string{"--lookups-kinds", "lookups,x"},
+			want: `--lookups-kinds: unknown kind "x"; kinds are lookups, map_calls, helpers, kfuncs, tail_calls, entry`},
+		{name: "kinds without a lookups file", env: rules, args: []string{"--hooks-json", "HOOKS", "--lookups-kinds", "lookups"},
+			want: "--lookups-kinds needs --lookups-json", hooks: emptyHooks},
+		{name: "unwritable lookups file", args: []string{"--hooks-json", "HOOKS", "--lookups-json", filepath.Join(missing, "lookups.json")},
+			wantPrefix: "--lookups-json: open " + filepath.Join(missing, ".lookups.json."), notExist: true, hooks: emptyHooks},
+		{name: "both files", env: rules, args: []string{"--hooks-json", "HOOKS", "--lookups-json", "LOOKUPS", "--lookups-kinds", "lookups,entry"},
+			ran: true, hooks: emptyHooks, lookups: "{\n  \"version\": 4,\n  \"programs\": []\n}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BPF_NINJA_INJECT_CONFIG", tc.env)
+			out := t.TempDir()
+			hooks, lookups, marker := filepath.Join(out, "hooks.json"), filepath.Join(out, "lookups.json"), filepath.Join(out, "ran")
+			argv := []string{"bpf-ninja", "inject-run"}
+			for _, a := range tc.args {
+				switch a {
+				case "HOOKS":
+					a = hooks
+				case "LOOKUPS":
+					a = lookups
+				}
+				argv = append(argv, a)
+			}
+			app := newRootCommand()
+			app.ExitErrHandler = func(context.Context, *cli.Command, error) {}
+			err := app.Run(context.Background(), append(argv, "--", "/bin/touch", marker))
+			switch {
+			case tc.want == "" && tc.wantPrefix == "":
+				if err != nil {
+					t.Fatalf("error %v", err)
+				}
+			case err == nil:
+				t.Fatal("no error")
+			case tc.want != "" && err.Error() != tc.want, !strings.HasPrefix(err.Error(), tc.wantPrefix):
+				t.Fatalf("error %q, want %q", err, tc.want+tc.wantPrefix)
+			}
+			if tc.notExist != errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("errors.Is(%v, fs.ErrNotExist) = %v", err, !tc.notExist)
+			}
+			if _, statErr := os.Stat(marker); (statErr == nil) != tc.ran {
+				t.Errorf("target ran: %v, want %v", statErr == nil, tc.ran)
+			}
+			for path, want := range map[string]string{hooks: tc.hooks, lookups: tc.lookups} {
+				data, readErr := os.ReadFile(path)
+				if want == "" && !errors.Is(readErr, fs.ErrNotExist) || string(data) != want {
+					t.Errorf("%s: %q (%v), want %q", filepath.Base(path), data, readErr, want)
+				}
+			}
+		})
 	}
 }

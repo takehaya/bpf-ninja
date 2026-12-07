@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,5 +82,55 @@ func TestMatchLoadCalls(t *testing.T) {
 	}
 	if _, err := readLoadCalls(path); err == nil {
 		t.Error("accepted version 5")
+	}
+}
+
+// TestProgNodeText pins the lines TestMatchLoadCalls does not print: the
+// note of an incomplete listing, a function's callbacks, a map known by id
+// alone, and the columns of a program without a lookups file.
+func TestProgNodeText(t *testing.T) {
+	n := nodeMaps{maps: attach.ProgMaps{Note: "helper calls are not resolved: kallsyms is unreadable", Funcs: []attach.FuncMaps{
+		{Name: "entry", Calls: []string{"classify", "walk"}, Callbacks: []string{"each_cb"}, Maps: []attach.MapUse{
+			{MapID: 4, Op: attach.MapOpRef, PC: 3},
+			{MapID: 5, MapName: "a_long_name", MapType: ebpf.CPUMap, Op: attach.MapOpRedirect, File: "src/p.c", Line: 12, Inlined: true},
+			{MapID: 6, MapName: "jmp", MapType: ebpf.ProgramArray, Op: attach.MapOpTailCall},
+		}},
+		{Name: "each_cb", Callbacks: []string{"inner_cb", "other_cb"}, Maps: []attach.MapUse{
+			{MapID: 7, MapName: "flows", MapType: ebpf.Hash, Op: attach.MapOpLookup, File: "p.c", Line: 3},
+		}},
+		{Name: "walk"},
+	}}}
+	children := []attach.ReachableProgram{
+		{ProgID: 30, ProgName: "on_cpu", Via: "cpumap", Maps: []attach.MapKeys{{MapID: 5, Keys: []uint32{0, 1, 2}}, {MapID: 99, Keys: []uint32{4}}}},
+		{ProgID: 31, ProgName: "ext", Via: "freplace"},
+	}
+	var edges []string
+	tree := progNode(2, "entry", "  (edge)", n, children, func(c attach.ReachableProgram, edge string) treeNode {
+		edges = append(edges, edge)
+		return treeNode{text: fmt.Sprintf("prog %d  %s%s", c.ProgID, c.ProgName, edge)}
+	})
+	var out strings.Builder
+	printTree(&out, tree)
+	want := `prog 2  entry  (edge)
+├─ (helper calls are not resolved: kallsyms is unreadable)
+├─ func entry  (calls: classify, walk; callbacks: each_cb)
+│  ├─ map id=4         unknown       ref
+│  ├─ map a_long_name  CPUMap        redirect   p.c:12  → prog 30  (inlined)
+│  └─ map jmp          ProgramArray  tail_call
+├─ func each_cb  (callbacks: inner_cb, other_cb)
+│  └─ map flows        Hash          lookup     p.c:3
+├─ func walk
+├─ prog 30  on_cpu  (cpumap redirect: a_long_name[0-2], map id=99[4])
+└─ prog 31  ext  (freplace)
+`
+	if out.String() != want {
+		t.Errorf("tree:\n%s\nwant:\n%s", out.String(), want)
+	}
+	if want := []string{"  (cpumap redirect: a_long_name[0-2], map id=99[4])", "  (freplace)"}; !slices.Equal(edges, want) {
+		t.Errorf("edges = %q, want %q", edges, want)
+	}
+	// A program with nothing to list is its heading alone.
+	if got := progNode(9, "empty", "", nodeMaps{}, nil, nil); got.text != "prog 9  empty" || got.kids != nil {
+		t.Errorf("empty program: %+v", got)
 	}
 }

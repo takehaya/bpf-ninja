@@ -77,47 +77,9 @@ func (l *capLifecycle) tick() (exitNow bool) {
 		l.caps.refreshLimits(infos)
 	}
 
-	hasActive := map[uint32]bool{}
-	for _, in := range infos {
-		if in.Tag != 0 && in.State == setmap.StateActive {
-			hasActive[in.Tag] = true
-			l.everActive[in.Tag] = true
-		}
-	}
-
-	if l.fin != nil && l.caps != nil {
-		for _, tag := range l.caps.cappedTags() {
-			if !hasActive[tag] {
-				continue
-			}
-			ok := true
-			for _, s := range l.sets {
-				if _, serr := s.Def.SetState(tag, setmap.StateCapped); serr != nil {
-					fmt.Fprintf(os.Stderr, "warning: parking capped tag %d: %v (will retry)\n", tag, serr)
-					ok = false
-				}
-			}
-			if ok && !l.parkLogged[tag] {
-				l.parkLogged[tag] = true
-				fmt.Fprintf(os.Stderr, "tag %d parked (state=capped)\n", tag)
-			}
-		}
-	}
-
-	if l.fin != nil {
-		for _, tag := range l.fin.step(activeTags(infos)) {
-			if err := l.fin.finalize(tag); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: %v\n", err)
-				continue
-			}
-			for _, s := range l.sets {
-				if _, serr := s.Def.SetState(tag, setmap.StateFinalized); serr != nil {
-					fmt.Fprintf(os.Stderr, "warning: marking tag %d finalized: %v\n", tag, serr)
-				}
-			}
-			fmt.Fprintf(os.Stderr, "tag %d finalized -> %s\n", tag, output.TagMergedPath(l.basePath, tag))
-		}
-	}
+	hasActive := l.noteActive(infos)
+	l.parkCapped(hasActive)
+	l.finalizeQuiesced(infos)
 
 	if l.fin != nil && l.fin.Err() != nil {
 		return true
@@ -127,6 +89,66 @@ func (l *capLifecycle) tick() (exitNow bool) {
 		return true
 	}
 	return false
+}
+
+// noteActive returns the tags with an active entry in the snapshot and
+// remembers them in everActive.
+func (l *capLifecycle) noteActive(infos []setmap.TagInfo) map[uint32]bool {
+	hasActive := map[uint32]bool{}
+	for _, in := range infos {
+		if in.Tag != 0 && in.State == setmap.StateActive {
+			hasActive[in.Tag] = true
+			l.everActive[in.Tag] = true
+		}
+	}
+	return hasActive
+}
+
+// parkCapped is step 2 of tick: with a finalizer and caps, it parks
+// (state=capped) every capped tag that still has an active entry in the
+// snapshot, and says so once per tag.
+func (l *capLifecycle) parkCapped(hasActive map[uint32]bool) {
+	if l.fin == nil || l.caps == nil {
+		return
+	}
+	for _, tag := range l.caps.cappedTags() {
+		if !hasActive[tag] {
+			continue
+		}
+		ok := true
+		for _, s := range l.sets {
+			if _, serr := s.Def.SetState(tag, setmap.StateCapped); serr != nil {
+				fmt.Fprintf(os.Stderr, "warning: parking capped tag %d: %v (will retry)\n", tag, serr)
+				ok = false
+			}
+		}
+		if ok && !l.parkLogged[tag] {
+			l.parkLogged[tag] = true
+			fmt.Fprintf(os.Stderr, "tag %d parked (state=capped)\n", tag)
+		}
+	}
+}
+
+// finalizeQuiesced is step 3 of tick: it steps the finalizer against the
+// snapshot's active tags, then closes and merges each tag the step
+// acknowledged and marks its entries state=finalized. A tag that fails to
+// finalize gets a warning and keeps its state.
+func (l *capLifecycle) finalizeQuiesced(infos []setmap.TagInfo) {
+	if l.fin == nil {
+		return
+	}
+	for _, tag := range l.fin.step(activeTags(infos)) {
+		if err := l.fin.finalize(tag); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+			continue
+		}
+		for _, s := range l.sets {
+			if _, serr := s.Def.SetState(tag, setmap.StateFinalized); serr != nil {
+				fmt.Fprintf(os.Stderr, "warning: marking tag %d finalized: %v\n", tag, serr)
+			}
+		}
+		fmt.Fprintf(os.Stderr, "tag %d finalized -> %s\n", tag, output.TagMergedPath(l.basePath, tag))
+	}
 }
 
 // exitReady reports whether every participating tag (effective cap > 0)
