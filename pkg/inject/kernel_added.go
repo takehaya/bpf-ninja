@@ -127,7 +127,7 @@ type packetFlow struct {
 	funcOf    map[int]int // pc to the pc of its function's first instruction
 	symbols   map[string]int
 	starts    []int
-	callbacks map[int]bool // address-taken functions
+	callbacks []int // address-taken functions, in ascending order
 
 	// Summaries grow across passes, including stores into a caller's frame.
 	rets                   map[int]packetValue
@@ -146,7 +146,7 @@ type packetFlow struct {
 func newPacketFlow(insns asm.Instructions, kernel *btf.Spec, modules map[int16]*btf.Spec) (*packetFlow, error) {
 	f := &packetFlow{
 		insns: insns, kernel: kernel, modules: modules,
-		indices: map[int]int{}, funcOf: map[int]int{}, symbols: map[string]int{}, callbacks: map[int]bool{},
+		indices: map[int]int{}, funcOf: map[int]int{}, symbols: map[string]int{},
 		rets: map[int]packetValue{}, slots: map[packetSlot]packetValue{}, crossStores: map[packetSlot]packetValue{},
 	}
 	it := insns.Iterate()
@@ -160,16 +160,19 @@ func newPacketFlow(insns asm.Instructions, kernel *btf.Spec, modules map[int16]*
 		}
 		f.indices[pc], f.funcOf[pc] = it.Index, f.starts[len(f.starts)-1]
 	}
-	// Resolve address-taken functions for helper and kfunc callbacks.
-	for pc, idx := range f.indices {
-		if ins := &insns[idx]; ins.IsLoadOfFunctionPointer() {
-			target, _, _, err := relocTarget(ins, pc, f.indices, insns)
+	// Resolve address-taken functions for helper and kfunc callbacks, in
+	// program order: the refusal is that of the first load that has one.
+	taken := map[int]bool{}
+	for it = insns.Iterate(); it.Next(); {
+		if it.Ins.IsLoadOfFunctionPointer() {
+			target, _, _, err := relocTarget(it.Ins, int(it.Offset), f.indices, insns)
 			if err != nil {
 				return nil, err
 			}
-			f.callbacks[target] = true
+			taken[target] = true
 		}
 	}
+	f.callbacks = slices.Sorted(maps.Keys(taken))
 	return f, nil
 }
 
@@ -442,7 +445,9 @@ func (st *packetStep) callHelper() {
 	for _, k := range s.regs[asm.R1 : asm.R5+1] {
 		input = joinPacket(input, k)
 	}
-	for target := range f.callbacks {
+	// The worklist is a stack, so the callback at the lowest pc, queued last,
+	// runs first: which refusal or write ends the pass must not vary by run.
+	for _, target := range slices.Backward(f.callbacks) {
 		args := packetState{}
 		for r := asm.R1; r <= asm.R5; r++ {
 			args.regs[r] = input
