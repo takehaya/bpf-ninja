@@ -162,91 +162,127 @@ var inlinedLookupKinds = map[ebpf.MapType]bool{ebpf.Array: true, ebpf.PerCPUArra
 // helpers, R2 for bpf_tail_call. A pointer that is used otherwise keeps
 // MapOpRef, except the arithmetic an inlined array lookup starts with.
 func analyzeXlated(insns asm.Instructions, progName string, lookup func(uint32) mapIdentity, helper func(int64) string) []FuncMaps {
-	starts := map[int]int{}
-	var funcs []FuncMaps
+	w := xlatedWalk{starts: map[int]int{}, pending: map[asm.Register]int{}, lookup: lookup, helper: helper}
 	it := insns.Iterate()
 	for it.Next() {
 		if fn := btf.FuncMetadata(it.Ins); fn != nil {
-			starts[int(it.Offset)] = len(funcs)
-			funcs = append(funcs, FuncMaps{Name: fn.Name})
+			w.starts[int(it.Offset)] = len(w.funcs)
+			w.funcs = append(w.funcs, FuncMaps{Name: fn.Name})
 		}
 	}
-	if len(funcs) == 0 {
+	if len(w.funcs) == 0 {
 		// Without BTF the program is one function named after itself.
-		starts[0], funcs = 0, []FuncMaps{{Name: progName}}
-	}
-	// pending maps a register to the index of the use it holds.
-	pending := map[asm.Register]int{}
-	cur := 0
-	var file string
-	var line uint32
-	addCall := func(list []string, pc int, rel int64) []string {
-		if i, ok := starts[pc+int(rel)+1]; ok && !slices.Contains(list, funcs[i].Name) {
-			list = append(list, funcs[i].Name)
-		}
-		return list
+		w.starts[0], w.funcs = 0, []FuncMaps{{Name: progName}}
 	}
 	it = insns.Iterate()
 	for it.Next() {
-		pc, ins := int(it.Offset), it.Ins
-		if i, ok := starts[pc]; ok {
-			cur, file, line = i, "", 0
-			clear(pending)
+		w.step(int(it.Offset), it.Ins)
+	}
+	return w.funcs
+}
+
+// xlatedWalk is the state of analyzeXlated's walk over the instructions.
+type xlatedWalk struct {
+	starts map[int]int // pc of each function's first instruction to its index in funcs
+	funcs  []FuncMaps
+	lookup func(uint32) mapIdentity
+	helper func(int64) string
+	// pending maps a register to the index of the use it holds.
+	pending map[asm.Register]int
+	cur     int // index in funcs of the function being walked
+	file    string
+	line    uint32
+}
+
+// addCall adds the function that starts rel instructions after the one at pc
+// to list, once.
+func (w *xlatedWalk) addCall(list []string, pc int, rel int64) []string {
+	if i, ok := w.starts[pc+int(rel)+1]; ok && !slices.Contains(list, w.funcs[i].Name) {
+		list = append(list, w.funcs[i].Name)
+	}
+	return list
+}
+
+// step applies the instruction at pc: it enters the function that starts
+// there, follows the source line, records what the instruction references and
+// drops the map pointers it ends.
+func (w *xlatedWalk) step(pc int, ins *asm.Instruction) {
+	if i, ok := w.starts[pc]; ok {
+		w.cur, w.file, w.line = i, "", 0
+		clear(w.pending)
+	}
+	if src, ok := ins.Source().(*btf.Line); ok {
+		w.file, w.line = src.FileName(), src.LineNumber()
+	}
+	fn := &w.funcs[w.cur]
+	switch {
+	case ins.IsLoadFromMap():
+		w.loadMap(fn, pc, ins)
+		return
+	case ins.OpCode == asm.LoadImmOp(asm.DWord) && ins.Src == asm.PseudoFunc:
+		fn.Callbacks = w.addCall(fn.Callbacks, pc, int64(int32(ins.Constant)))
+	case ins.IsFunctionCall():
+		// JIT-ed programs dump the subprogram index in imm and the
+		// relative target in off; the interpreter keeps it in imm.
+		rel := int64(ins.Offset)
+		if rel == 0 {
+			rel = ins.Constant
 		}
-		if src, ok := ins.Source().(*btf.Line); ok {
-			file, line = src.FileName(), src.LineNumber()
-		}
-		fn := &funcs[cur]
-		switch {
-		case ins.IsLoadFromMap():
-			id := uint32(ins.Constant)
-			m := lookup(id)
-			use := MapUse{MapID: id, MapName: m.name, MapType: m.typ, Op: MapOpRef, File: file, Line: line, PC: pc}
-			if ins.Src == asm.PseudoMapValue {
-				use.Op = MapOpValue
+		fn.Calls = w.addCall(fn.Calls, pc, rel)
+	case ins.IsBuiltinCall():
+		w.helperCall(fn, ins)
+	}
+	w.dropPending(fn, ins)
+}
+
+// loadMap records the map reference the load at pc makes. A map pointer is
+// left pending in the register it is loaded into.
+func (w *xlatedWalk) loadMap(fn *FuncMaps, pc int, ins *asm.Instruction) {
+	id := uint32(ins.Constant)
+	m := w.lookup(id)
+	use := MapUse{MapID: id, MapName: m.name, MapType: m.typ, Op: MapOpRef, File: w.file, Line: w.line, PC: pc}
+	if ins.Src == asm.PseudoMapValue {
+		use.Op = MapOpValue
+	}
+	fn.Maps = append(fn.Maps, use)
+	delete(w.pending, ins.Dst)
+	if use.Op == MapOpRef {
+		w.pending[ins.Dst] = len(fn.Maps) - 1
+	}
+}
+
+// helperCall gives the map pointer pending in a helper call's map argument
+// the operation and source line of the call, when the helper is known.
+func (w *xlatedWalk) helperCall(fn *FuncMaps, ins *asm.Instruction) {
+	reg, op := asm.R1, ""
+	if ins.Constant == int64(asm.FnTailCall) {
+		reg, op = asm.R2, MapOpTailCall
+	} else {
+		op = helperOp(w.helper(ins.Constant))
+	}
+	if i, ok := w.pending[reg]; ok && op != "" {
+		fn.Maps[i].Op, fn.Maps[i].File, fn.Maps[i].Line = op, w.file, w.line
+	}
+}
+
+// dropPending forgets the map pointers an instruction ends: all of them at a
+// jump or call, which ends the basic block, and the one in a register the
+// instruction overwrites. An add that overwrites a pointer to a map whose
+// lookup the verifier inlines is that lookup.
+func (w *xlatedWalk) dropPending(fn *FuncMaps, ins *asm.Instruction) {
+	class := ins.OpCode.Class()
+	switch {
+	case class.IsJump():
+		clear(w.pending)
+	case class.IsALU() || class == asm.LdXClass || class == asm.LdClass:
+		if i, ok := w.pending[ins.Dst]; ok {
+			if class == asm.ALU64Class && ins.OpCode.ALUOp() == asm.Add && inlinedLookupKinds[fn.Maps[i].MapType] {
+				fn.Maps[i].Op, fn.Maps[i].Inlined = MapOpLookup, true
+				fn.Maps[i].File, fn.Maps[i].Line = w.file, w.line
 			}
-			fn.Maps = append(fn.Maps, use)
-			delete(pending, ins.Dst)
-			if use.Op == MapOpRef {
-				pending[ins.Dst] = len(fn.Maps) - 1
-			}
-			continue
-		case ins.OpCode == asm.LoadImmOp(asm.DWord) && ins.Src == asm.PseudoFunc:
-			fn.Callbacks = addCall(fn.Callbacks, pc, int64(int32(ins.Constant)))
-		case ins.IsFunctionCall():
-			// JIT-ed programs dump the subprogram index in imm and the
-			// relative target in off; the interpreter keeps it in imm.
-			rel := int64(ins.Offset)
-			if rel == 0 {
-				rel = ins.Constant
-			}
-			fn.Calls = addCall(fn.Calls, pc, rel)
-		case ins.IsBuiltinCall():
-			reg, op := asm.R1, ""
-			if ins.Constant == int64(asm.FnTailCall) {
-				reg, op = asm.R2, MapOpTailCall
-			} else {
-				op = helperOp(helper(ins.Constant))
-			}
-			if i, ok := pending[reg]; ok && op != "" {
-				fn.Maps[i].Op, fn.Maps[i].File, fn.Maps[i].Line = op, file, line
-			}
-		}
-		class := ins.OpCode.Class()
-		switch {
-		case class.IsJump():
-			clear(pending)
-		case class.IsALU() || class == asm.LdXClass || class == asm.LdClass:
-			if i, ok := pending[ins.Dst]; ok {
-				if class == asm.ALU64Class && ins.OpCode.ALUOp() == asm.Add && inlinedLookupKinds[fn.Maps[i].MapType] {
-					fn.Maps[i].Op, fn.Maps[i].Inlined = MapOpLookup, true
-					fn.Maps[i].File, fn.Maps[i].Line = file, line
-				}
-				delete(pending, ins.Dst)
-			}
+			delete(w.pending, ins.Dst)
 		}
 	}
-	return funcs
 }
 
 // helperOp maps a kernel function a helper call reaches to a map operation.

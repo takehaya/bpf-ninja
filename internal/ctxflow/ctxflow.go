@@ -138,66 +138,107 @@ func (s *ctxState) step(ins asm.Instruction) {
 	op, other := ins.OpCode, ctxKind{}
 	switch cls := op.Class(); {
 	case cls == asm.ALU64Class && op.ALUOp() == asm.Mov && ins.Offset == 0:
-		if op.Source() == asm.RegSource {
-			other = s.reg(ins.Src)
-		}
-		s.set(ins.Dst, other)
+		s.stepMov(ins)
 	case cls == asm.ALU64Class && (op.ALUOp() == asm.Add || op.ALUOp() == asm.Sub):
-		d := s.reg(ins.Dst)
-		switch {
-		case op.Source() == asm.ImmSource && d.t == ctxFrame:
-			off := int64(d.off) + ins.Constant
-			if op.ALUOp() == asm.Sub {
-				off = int64(d.off) - ins.Constant
-			}
-			other = ctxKind{t: ctxAny}
-			if off >= -512 && off <= 0 {
-				other = ctxKind{t: ctxFrame, off: int16(off)}
-			}
-		case d.t >= ctxFunc || op.Source() == asm.RegSource && s.reg(ins.Src).t >= ctxFunc:
-			other = ctxKind{t: ctxAny}
-		}
-		s.set(ins.Dst, other)
+		s.stepAddSub(ins)
 	case cls.IsALU():
 		s.set(ins.Dst, other)
 	case cls == asm.LdXClass:
-		base := s.reg(ins.Src)
-		if base.t == ctxAny {
-			other = base
-		} else if i, ok := ctxSlot(int(base.off) + int(ins.Offset)); ok && base.t == ctxFrame && op.Mode() == asm.MemMode && op.Size() == asm.DWord {
-			other = s.slots[i]
-		}
-		s.set(ins.Dst, other)
+		s.stepLoad(ins)
 	case cls == asm.LdClass && op.Mode() == asm.ImmMode:
-		if ins.IsLoadOfFunctionPointer() {
-			other = ctxKind{t: ctxFunc}
-		}
-		s.set(ins.Dst, other)
+		s.stepLoadImm(ins)
 	case cls == asm.LdClass: // LD_ABS/IND clobber R0-R5 like a call
 		for r := asm.R0; r <= asm.R5; r++ {
 			s.set(r, other)
 		}
 	case cls == asm.StClass && op.Mode() == asm.AtomicMode: // BPF_NOSPEC
 	case cls == asm.StClass || cls == asm.StXClass:
-		atomic := cls == asm.StXClass && op.Mode() != asm.MemMode // PROBE_ATOMIC too, in translated code
-		k := other
-		if atomic {
-			k = ctxKind{t: ctxAny}
-		} else if cls == asm.StXClass && op.Size() == asm.DWord {
-			k = s.reg(ins.Src)
+		s.stepStore(ins)
+	}
+}
+
+// stepMov applies a 64-bit mov that does not sign-extend: Dst gets what Src
+// holds, or a scalar for a constant.
+func (s *ctxState) stepMov(ins asm.Instruction) {
+	other := ctxKind{}
+	if ins.OpCode.Source() == asm.RegSource {
+		other = s.reg(ins.Src)
+	}
+	s.set(ins.Dst, other)
+}
+
+// stepAddSub applies a 64-bit add or sub. A constant moves a frame pointer
+// while it stays in the frame; any other arithmetic on what may be a frame or
+// function pointer gives ctxAny, and a scalar otherwise.
+func (s *ctxState) stepAddSub(ins asm.Instruction) {
+	op, other := ins.OpCode, ctxKind{}
+	d := s.reg(ins.Dst)
+	switch {
+	case op.Source() == asm.ImmSource && d.t == ctxFrame:
+		off := int64(d.off) + ins.Constant
+		if op.ALUOp() == asm.Sub {
+			off = int64(d.off) - ins.Constant
 		}
-		s.store(s.reg(ins.Dst), int(ins.Offset), int(op.Size().Sizeof()), k)
-		if atomic {
-			// cmpxchg writes R0, a fetch Src and load-acquire Dst; the old value
-			// can point into the frame only if the memory is the frame.
-			loaded := ctxKind{}
-			if s.reg(ins.Dst).t >= ctxFrame || s.reg(ins.Src).t >= ctxFrame {
-				loaded = ctxKind{t: ctxAny}
-			}
-			for _, r := range []asm.Register{asm.R0, ins.Src, ins.Dst} {
-				s.set(r, joinCtx(s.reg(r), loaded))
-			}
+		other = ctxKind{t: ctxAny}
+		if off >= -512 && off <= 0 {
+			other = ctxKind{t: ctxFrame, off: int16(off)}
 		}
+	case d.t >= ctxFunc || op.Source() == asm.RegSource && s.reg(ins.Src).t >= ctxFunc:
+		other = ctxKind{t: ctxAny}
+	}
+	s.set(ins.Dst, other)
+}
+
+// stepLoad applies a load through Src: an 8-byte load of a tracked slot gives
+// what the slot holds, a load through an unknown pointer ctxAny, and any other
+// load a scalar.
+func (s *ctxState) stepLoad(ins asm.Instruction) {
+	op, other := ins.OpCode, ctxKind{}
+	base := s.reg(ins.Src)
+	if base.t == ctxAny {
+		other = base
+	} else if i, ok := ctxSlot(int(base.off) + int(ins.Offset)); ok && base.t == ctxFrame && op.Mode() == asm.MemMode && op.Size() == asm.DWord {
+		other = s.slots[i]
+	}
+	s.set(ins.Dst, other)
+}
+
+// stepLoadImm applies an ld_imm64: a function pointer, or a scalar.
+func (s *ctxState) stepLoadImm(ins asm.Instruction) {
+	other := ctxKind{}
+	if ins.IsLoadOfFunctionPointer() {
+		other = ctxKind{t: ctxFunc}
+	}
+	s.set(ins.Dst, other)
+}
+
+// stepStore applies a store through Dst, atomics included: an 8-byte register
+// store writes what Src holds, an atomic ctxAny and any other store a scalar.
+func (s *ctxState) stepStore(ins asm.Instruction) {
+	op, cls := ins.OpCode, ins.OpCode.Class()
+	atomic := cls == asm.StXClass && op.Mode() != asm.MemMode // PROBE_ATOMIC too, in translated code
+	k := ctxKind{}
+	if atomic {
+		k = ctxKind{t: ctxAny}
+	} else if cls == asm.StXClass && op.Size() == asm.DWord {
+		k = s.reg(ins.Src)
+	}
+	s.store(s.reg(ins.Dst), int(ins.Offset), int(op.Size().Sizeof()), k)
+	if atomic {
+		s.atomicLoad(ins)
+	}
+}
+
+// atomicLoad applies the register writes of an atomic, after its store.
+func (s *ctxState) atomicLoad(ins asm.Instruction) {
+	// cmpxchg writes R0, a fetch Src and load-acquire Dst; the old value
+	// can point into the frame only if the memory is the frame.
+	loaded := ctxKind{}
+	if s.reg(ins.Dst).t >= ctxFrame || s.reg(ins.Src).t >= ctxFrame {
+		loaded = ctxKind{t: ctxAny}
+	}
+	for _, r := range []asm.Register{asm.R0, ins.Src, ins.Dst} {
+		s.set(r, joinCtx(s.reg(r), loaded))
 	}
 }
 

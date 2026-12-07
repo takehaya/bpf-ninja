@@ -192,67 +192,95 @@ func ParseAndValidateFilters(exprs []string, params []attach.FuncParamInfo) ([]A
 
 	var filters []ArgFilter
 	for _, expr := range exprs {
-		pf, err := ParseArgFilter(expr)
+		f, err := parseAndValidateFilter(expr, params)
 		if err != nil {
 			return nil, err
 		}
-
-		var param attach.FuncParamInfo
-		if pf.Null {
-			param, err = attach.ResolvePointerArg(pf.ParamName, params)
-		} else {
-			param, err = attach.ResolveArg(pf.ParamName, params)
-		}
-		if err != nil {
-			return nil, err
-		}
-
-		if pf.BigEndian != 0 {
-			if pf.BigEndian != param.Size {
-				return nil, fmt.Errorf("%q: be%d width must equal the %d-bit argument/member width", expr, pf.BigEndian*8, param.Size*8)
-			}
-			// Compare the stored bit pattern, including a signed leaf's sign extension.
-			if param.Signed && param.Size < 8 {
-				shift := 64 - param.Size*8
-				pf.Value = uint64(int64(pf.Value<<shift) >> shift)
-			}
-		}
-		// Validate that filter values fit within the parameter's bit width.
-		if err := validateValueRange(pf.Value, param.Size, param.Signed, expr); err != nil {
-			return nil, err
-		}
-		if pf.Op == OpRange {
-			if err := validateValueRange(pf.MaxValue, param.Size, param.Signed, expr); err != nil {
-				return nil, err
-			}
-			// Re-check min <= max under the resolved signedness.
-			if param.Signed {
-				if int64(pf.Value) > int64(pf.MaxValue) {
-					return nil, fmt.Errorf("invalid range in %q: min (%d) > max (%d) for signed parameter", expr, int64(pf.Value), int64(pf.MaxValue))
-				}
-			} else {
-				if pf.Value > pf.MaxValue {
-					return nil, fmt.Errorf("invalid range in %q: min (%d) > max (%d)", expr, pf.Value, pf.MaxValue)
-				}
-			}
-		}
-
-		filters = append(filters, ArgFilter{
-			ParamName:     pf.ParamName,
-			Pointer:       pf.Null,
-			ParamIndex:    param.Index,
-			ParamSize:     param.Size,
-			Signed:        param.Signed,
-			Deref:         param.Deref,
-			Offset:        param.Offset,
-			ThroughOpaque: param.ThroughOpaque,
-			Op:            pf.Op,
-			Value:         pf.Value,
-			MaxValue:      pf.MaxValue,
-		})
+		filters = append(filters, f)
 	}
 
 	return filters, nil
+}
+
+// parseAndValidateFilter parses one filter expression and validates it
+// against the BTF parameter it names.
+func parseAndValidateFilter(expr string, params []attach.FuncParamInfo) (ArgFilter, error) {
+	pf, err := ParseArgFilter(expr)
+	if err != nil {
+		return ArgFilter{}, err
+	}
+
+	var param attach.FuncParamInfo
+	if pf.Null {
+		param, err = attach.ResolvePointerArg(pf.ParamName, params)
+	} else {
+		param, err = attach.ResolveArg(pf.ParamName, params)
+	}
+	if err != nil {
+		return ArgFilter{}, err
+	}
+
+	if pf.BigEndian != 0 {
+		if err := storedNetworkValue(&pf, param, expr); err != nil {
+			return ArgFilter{}, err
+		}
+	}
+	// Validate that filter values fit within the parameter's bit width.
+	if err := validateValueRange(pf.Value, param.Size, param.Signed, expr); err != nil {
+		return ArgFilter{}, err
+	}
+	if pf.Op == OpRange {
+		if err := validateRangeMax(pf, param, expr); err != nil {
+			return ArgFilter{}, err
+		}
+	}
+
+	return ArgFilter{
+		ParamName:     pf.ParamName,
+		Pointer:       pf.Null,
+		ParamIndex:    param.Index,
+		ParamSize:     param.Size,
+		Signed:        param.Signed,
+		Deref:         param.Deref,
+		Offset:        param.Offset,
+		ThroughOpaque: param.ThroughOpaque,
+		Op:            pf.Op,
+		Value:         pf.Value,
+		MaxValue:      pf.MaxValue,
+	}, nil
+}
+
+// storedNetworkValue checks that a network-order literal has the width of
+// param and turns pf.Value into the bit pattern param is stored as.
+func storedNetworkValue(pf *ParsedFilter, param attach.FuncParamInfo, expr string) error {
+	if pf.BigEndian != param.Size {
+		return fmt.Errorf("%q: be%d width must equal the %d-bit argument/member width", expr, pf.BigEndian*8, param.Size*8)
+	}
+	// Compare the stored bit pattern, including a signed leaf's sign extension.
+	if param.Signed && param.Size < 8 {
+		shift := 64 - param.Size*8
+		pf.Value = uint64(int64(pf.Value<<shift) >> shift)
+	}
+	return nil
+}
+
+// validateRangeMax checks the upper bound of a range filter: that it fits
+// param and is not below the lower bound.
+func validateRangeMax(pf ParsedFilter, param attach.FuncParamInfo, expr string) error {
+	if err := validateValueRange(pf.MaxValue, param.Size, param.Signed, expr); err != nil {
+		return err
+	}
+	// Re-check min <= max under the resolved signedness.
+	if param.Signed {
+		if int64(pf.Value) > int64(pf.MaxValue) {
+			return fmt.Errorf("invalid range in %q: min (%d) > max (%d) for signed parameter", expr, int64(pf.Value), int64(pf.MaxValue))
+		}
+	} else {
+		if pf.Value > pf.MaxValue {
+			return fmt.Errorf("invalid range in %q: min (%d) > max (%d)", expr, pf.Value, pf.MaxValue)
+		}
+	}
+	return nil
 }
 
 // validateValueRange checks that value fits within the given parameter size and signedness.
