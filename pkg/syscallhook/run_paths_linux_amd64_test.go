@@ -273,21 +273,26 @@ func filteredPaths(t *testing.T) {
 	}
 	// The run is cancelled once the target has started its child and waits:
 	// opening the write end of a FIFO returns when the target opens the read
-	// end.
+	// end. Keep the write end open until run returns (and wait on the child as
+	// well) so EOF on the FIFO cannot let the target exit before SIGKILL.
 	gate := filepath.Join(t.TempDir(), "gate")
 	if err := unix.Mkfifo(gate, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		if f, err := os.OpenFile(gate, os.O_WRONLY, 0); err == nil {
-			defer func() { _ = f.Close() }()
-		}
+		f, err := os.OpenFile(gate, os.O_WRONLY, 0)
 		cancel()
+		if err == nil {
+			<-done
+			_ = f.Close()
+		}
 	}()
 	var logs bytes.Buffer
-	code, err = run(ctx, []string{"/bin/sh", "-c", `sleep 60 & read line <"$0"`, gate}, Options{Rules: []Rule{testRule()}, Log: &logs}, noProbe, noProbe)
+	code, err = run(ctx, []string{"/bin/sh", "-c", `sleep 60 & read line <"$0"; wait`, gate}, Options{Rules: []Rule{testRule()}, Log: &logs}, noProbe, noProbe)
 	// The log may go on to say that the child outlives the killed target.
 	if !errors.Is(err, context.Canceled) || code != 128+int(unix.SIGKILL) || !strings.HasPrefix(logs.String(), filtered) {
 		t.Fatalf("cancel: code=%d err=%v log=%q", code, err, &logs)
