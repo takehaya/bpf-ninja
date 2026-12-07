@@ -152,31 +152,9 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if protoName == "" {
 		return nil, fmt.Errorf("%s: empty protocol name after stripping .p4", p)
 	}
-	// A vocab file must declare a primary header named "<protoname>_h".
-	// Additional headers are allowed for auxiliary layouts (GTP option
-	// headers, SRv6 segment entries, etc.) and are accessible via File.
-	// Reject duplicate header names up-front: p4lite/parser.go does not
-	// dedup on its own, so without this loop a typo like
-	// `header ipv4_h { ... } header ipv4_h { ... }` would silently pick
-	// the first copy and the second would never load-bear anything.
-	primaryName := protoName + "_h"
-	var primary *p4lite.Header
-	seenHeaders := make(map[string]bool, len(file.Headers))
-	for _, h := range file.Headers {
-		if seenHeaders[h.Name] {
-			return nil, fmt.Errorf("%s: duplicate header %q", p, h.Name)
-		}
-		seenHeaders[h.Name] = true
-		if h.Name == primaryName {
-			primary = h
-		}
-	}
-	if primary == nil {
-		names := make([]string, len(file.Headers))
-		for i, h := range file.Headers {
-			names[i] = h.Name
-		}
-		return nil, fmt.Errorf("%s: missing primary header %q (declared headers: %v)", p, primaryName, names)
+	primary, err := findPrimaryHeader(file, protoName, p)
+	if err != nil {
+		return nil, err
 	}
 	fields := make([]Field, len(primary.Fields))
 	for i, f := range primary.Fields {
@@ -213,25 +191,9 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if err != nil {
 		return nil, err
 	}
-	stackCounts, err := readParserParamCounts(file, fields, p)
+	stackCounts, err := loadStackCounts(file, fields, machine, p)
 	if err != nil {
 		return nil, err
-	}
-	// Derive element counts for aux stacks driven by an element-granular
-	// ParserCounter walk (the annotation-free SRv6 segment path). The
-	// explicit @kunai_stack_count annotation, when present, wins.
-	derivedCounts, err := deriveStackCountsFromCounters(machine, p)
-	if err != nil {
-		return nil, err
-	}
-	for stack, spec := range derivedCounts {
-		if _, annotated := stackCounts[stack]; annotated {
-			continue
-		}
-		if stackCounts == nil {
-			stackCounts = make(map[string]*StackCountSpec)
-		}
-		stackCounts[stack] = spec
 	}
 	spec := &ProtocolSpec{
 		Name:              protoName,
@@ -254,29 +216,94 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if err := resolveStackLayouts(spec); err != nil {
 		return nil, err
 	}
-	if err := validateOptionRegion(spec); err != nil {
-		return nil, err
-	}
-	if err := validateStackCapacity(spec); err != nil {
-		return nil, err
-	}
-	if err := validateDeclareOnlyStacks(spec); err != nil {
-		return nil, err
-	}
-	if res.ChainEnd != nil {
-		// Validate the field exists in the primary header now; the
-		// loader is the right place because resolver / codegen otherwise
-		// have to re-derive the same diagnostic per-call.
-		if _, ok := spec.FindField(res.ChainEnd.FieldName); !ok {
-			return nil, fmt.Errorf("%s: CHAIN_END const %q references unknown field %q", p, res.ChainEnd.Name, res.ChainEnd.FieldName)
-		}
-	}
-	if err := validateLayoutExclusivity(spec); err != nil {
+	if err := validateLoadedSpec(spec); err != nil {
 		return nil, err
 	}
 	spec.selfValidating = computeSelfValidating(spec)
 	spec.requires = computeRequires(spec)
 	return spec, nil
+}
+
+// findPrimaryHeader returns the primary header of protocol protoName
+// in file, rejecting a header name declared twice.
+func findPrimaryHeader(file *p4lite.File, protoName, source string) (*p4lite.Header, error) {
+	// A vocab file must declare a primary header named "<protoname>_h".
+	// Additional headers are allowed for auxiliary layouts (GTP option
+	// headers, SRv6 segment entries, etc.) and are accessible via File.
+	// Reject duplicate header names up-front: p4lite/parser.go does not
+	// dedup on its own, so without this loop a typo like
+	// `header ipv4_h { ... } header ipv4_h { ... }` would silently pick
+	// the first copy and the second would never load-bear anything.
+	primaryName := protoName + "_h"
+	var primary *p4lite.Header
+	seenHeaders := make(map[string]bool, len(file.Headers))
+	for _, h := range file.Headers {
+		if seenHeaders[h.Name] {
+			return nil, fmt.Errorf("%s: duplicate header %q", source, h.Name)
+		}
+		seenHeaders[h.Name] = true
+		if h.Name == primaryName {
+			primary = h
+		}
+	}
+	if primary == nil {
+		names := make([]string, len(file.Headers))
+		for i, h := range file.Headers {
+			names[i] = h.Name
+		}
+		return nil, fmt.Errorf("%s: missing primary header %q (declared headers: %v)", source, primaryName, names)
+	}
+	return primary, nil
+}
+
+// loadStackCounts resolves the runtime element count of each aux stack:
+// the @kunai_stack_count annotations first, then the counts derived
+// from the parser machine for the stacks left without one.
+func loadStackCounts(file *p4lite.File, fields []Field, machine *ParseStateMachine, source string) (map[string]*StackCountSpec, error) {
+	stackCounts, err := readParserParamCounts(file, fields, source)
+	if err != nil {
+		return nil, err
+	}
+	// Derive element counts for aux stacks driven by an element-granular
+	// ParserCounter walk (the annotation-free SRv6 segment path). The
+	// explicit @kunai_stack_count annotation, when present, wins.
+	derivedCounts, err := deriveStackCountsFromCounters(machine, source)
+	if err != nil {
+		return nil, err
+	}
+	for stack, spec := range derivedCounts {
+		if _, annotated := stackCounts[stack]; annotated {
+			continue
+		}
+		if stackCounts == nil {
+			stackCounts = make(map[string]*StackCountSpec)
+		}
+		stackCounts[stack] = spec
+	}
+	return stackCounts, nil
+}
+
+// validateLoadedSpec runs the load-time checks that need the assembled
+// spec, after its stack layouts are resolved.
+func validateLoadedSpec(spec *ProtocolSpec) error {
+	if err := validateOptionRegion(spec); err != nil {
+		return err
+	}
+	if err := validateStackCapacity(spec); err != nil {
+		return err
+	}
+	if err := validateDeclareOnlyStacks(spec); err != nil {
+		return err
+	}
+	if spec.ChainEnd != nil {
+		// Validate the field exists in the primary header now; the
+		// loader is the right place because resolver / codegen otherwise
+		// have to re-derive the same diagnostic per-call.
+		if _, ok := spec.FindField(spec.ChainEnd.FieldName); !ok {
+			return fmt.Errorf("%s: CHAIN_END const %q references unknown field %q", spec.Source, spec.ChainEnd.Name, spec.ChainEnd.FieldName)
+		}
+	}
+	return validateLayoutExclusivity(spec)
 }
 
 // validateLayoutExclusivity rejects vocab files that combine the

@@ -403,33 +403,8 @@ func (p *parser) parseConst() (*Const, error) {
 		return nil, err
 	}
 	c := &Const{Pos: startPos}
-	switch p.cur.Kind {
-	case TokBool:
-		c.IsBool = true
-		if err := p.advance(); err != nil {
-			return nil, err
-		}
-	case TokBit:
-		if err := p.advance(); err != nil {
-			return nil, err
-		}
-		if _, err := p.expect(TokLAngle); err != nil {
-			return nil, err
-		}
-		width, err := p.expect(TokInt)
-		if err != nil {
-			return nil, err
-		}
-		// Consts carry a uint64 value, so the width cap here is 64.
-		if width.Int < 1 || width.Int > 64 {
-			return nil, p.errorf(width.Pos, "const bit width %d out of range [1,64]", width.Int)
-		}
-		c.Bits = int(width.Int)
-		if _, err := p.expect(TokRAngle); err != nil {
-			return nil, err
-		}
-	default:
-		return nil, p.errorf(p.cur.Pos, "expected 'bool' or 'bit<N>' in const, got %s", p.cur.Kind)
+	if err := p.parseConstType(c); err != nil {
+		return nil, err
 	}
 	name, err := p.expect(TokIdent)
 	if err != nil {
@@ -439,6 +414,48 @@ func (p *parser) parseConst() (*Const, error) {
 	if _, err := p.expect(TokEquals); err != nil {
 		return nil, err
 	}
+	if err := p.parseConstValue(c); err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(TokSemi); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// parseConstType consumes the `bool` or `bit<N>` type of a const
+// declaration and records it in c.
+func (p *parser) parseConstType(c *Const) error {
+	switch p.cur.Kind {
+	case TokBool:
+		c.IsBool = true
+		return p.advance()
+	case TokBit:
+		if err := p.advance(); err != nil {
+			return err
+		}
+		if _, err := p.expect(TokLAngle); err != nil {
+			return err
+		}
+		width, err := p.expect(TokInt)
+		if err != nil {
+			return err
+		}
+		// Consts carry a uint64 value, so the width cap here is 64.
+		if width.Int < 1 || width.Int > 64 {
+			return p.errorf(width.Pos, "const bit width %d out of range [1,64]", width.Int)
+		}
+		c.Bits = int(width.Int)
+		_, err = p.expect(TokRAngle)
+		return err
+	default:
+		return p.errorf(p.cur.Pos, "expected 'bool' or 'bit<N>' in const, got %s", p.cur.Kind)
+	}
+}
+
+// parseConstValue consumes the value of a const declaration, a boolean
+// or an integer literal according to the type already recorded in c.
+func (p *parser) parseConstValue(c *Const) error {
 	if c.IsBool {
 		switch p.cur.Kind {
 		case TokTrue:
@@ -446,28 +463,22 @@ func (p *parser) parseConst() (*Const, error) {
 		case TokFalse:
 			c.Bool = false
 		default:
-			return nil, p.errorf(p.cur.Pos, "expected 'true' or 'false', got %s", p.cur.Kind)
+			return p.errorf(p.cur.Pos, "expected 'true' or 'false', got %s", p.cur.Kind)
 		}
-		if err := p.advance(); err != nil {
-			return nil, err
-		}
-	} else {
-		vt, err := p.expect(TokInt)
-		if err != nil {
-			return nil, err
-		}
-		if c.Bits < 64 {
-			max := uint64(1) << c.Bits
-			if vt.Int >= max {
-				return nil, p.errorf(vt.Pos, "value %d does not fit in bit<%d>", vt.Int, c.Bits)
-			}
-		}
-		c.Int = vt.Int
+		return p.advance()
 	}
-	if _, err := p.expect(TokSemi); err != nil {
-		return nil, err
+	vt, err := p.expect(TokInt)
+	if err != nil {
+		return err
 	}
-	return c, nil
+	if c.Bits < 64 {
+		max := uint64(1) << c.Bits
+		if vt.Int >= max {
+			return p.errorf(vt.Pos, "value %d does not fit in bit<%d>", vt.Int, c.Bits)
+		}
+	}
+	c.Int = vt.Int
+	return nil
 }
 
 func (p *parser) parseParser() (*Parser, error) {
@@ -483,26 +494,8 @@ func (p *parser) parseParser() (*Parser, error) {
 		return nil, err
 	}
 	par := &Parser{Name: name.Value, Pos: startPos}
-	for p.cur.Kind != TokRParen && p.cur.Kind != TokEOF {
-		var paramAnnotations []Annotation
-		for p.cur.Kind == TokAt {
-			ann, err := p.parseAnnotation()
-			if err != nil {
-				return nil, err
-			}
-			paramAnnotations = append(paramAnnotations, *ann)
-		}
-		param, err := p.parseParam()
-		if err != nil {
-			return nil, err
-		}
-		param.Annotations = paramAnnotations
-		par.Params = append(par.Params, param)
-		if _, ok, err := p.accept(TokComma); err != nil {
-			return nil, err
-		} else if !ok {
-			break
-		}
+	if err := p.parseParserParams(par); err != nil {
+		return nil, err
 	}
 	if _, err := p.expect(TokRParen); err != nil {
 		return nil, err
@@ -511,32 +504,79 @@ func (p *parser) parseParser() (*Parser, error) {
 		return nil, err
 	}
 	for p.cur.Kind != TokRBrace && p.cur.Kind != TokEOF {
-		switch p.cur.Kind {
-		case TokState:
-			st, err := p.parseState()
-			if err != nil {
-				return nil, err
-			}
-			par.States = append(par.States, st)
-		case TokParserCounter:
-			ci, err := p.parseCounterInst()
-			if err != nil {
-				return nil, err
-			}
-			for _, prev := range par.Counters {
-				if prev.Name == ci.Name {
-					return nil, p.errorf(ci.Pos, "ParserCounter %q already declared at %s", ci.Name, prev.Pos)
-				}
-			}
-			par.Counters = append(par.Counters, ci)
-		default:
-			return nil, p.errorf(p.cur.Pos, "expected 'state' or 'ParserCounter' in parser body, got %s (%q)", p.cur.Kind, p.cur.Value)
+		if err := p.parseParserMember(par); err != nil {
+			return nil, err
 		}
 	}
 	if _, err := p.expect(TokRBrace); err != nil {
 		return nil, err
 	}
 	return par, nil
+}
+
+// parseParserParams consumes the comma-separated parameter list of a
+// parser block into par.Params and stops before the closing `)`.
+func (p *parser) parseParserParams(par *Parser) error {
+	for p.cur.Kind != TokRParen && p.cur.Kind != TokEOF {
+		param, err := p.parseAnnotatedParam()
+		if err != nil {
+			return err
+		}
+		par.Params = append(par.Params, param)
+		if _, ok, err := p.accept(TokComma); err != nil {
+			return err
+		} else if !ok {
+			break
+		}
+	}
+	return nil
+}
+
+// parseAnnotatedParam consumes one parser parameter together with the
+// annotations written in front of it.
+func (p *parser) parseAnnotatedParam() (Param, error) {
+	var paramAnnotations []Annotation
+	for p.cur.Kind == TokAt {
+		ann, err := p.parseAnnotation()
+		if err != nil {
+			return Param{}, err
+		}
+		paramAnnotations = append(paramAnnotations, *ann)
+	}
+	param, err := p.parseParam()
+	if err != nil {
+		return Param{}, err
+	}
+	param.Annotations = paramAnnotations
+	return param, nil
+}
+
+// parseParserMember consumes one declaration of a parser body, a state
+// or a ParserCounter instance, into par.
+func (p *parser) parseParserMember(par *Parser) error {
+	switch p.cur.Kind {
+	case TokState:
+		st, err := p.parseState()
+		if err != nil {
+			return err
+		}
+		par.States = append(par.States, st)
+		return nil
+	case TokParserCounter:
+		ci, err := p.parseCounterInst()
+		if err != nil {
+			return err
+		}
+		for _, prev := range par.Counters {
+			if prev.Name == ci.Name {
+				return p.errorf(ci.Pos, "ParserCounter %q already declared at %s", ci.Name, prev.Pos)
+			}
+		}
+		par.Counters = append(par.Counters, ci)
+		return nil
+	default:
+		return p.errorf(p.cur.Pos, "expected 'state' or 'ParserCounter' in parser body, got %s (%q)", p.cur.Kind, p.cur.Value)
+	}
 }
 
 // parseCounterInst handles `ParserCounter() <name>;` — a no-arg
@@ -1524,24 +1564,11 @@ func (p *parser) parseCase(keyCount int) (Case, error) {
 			return Case{}, err
 		}
 	case TokLParen:
-		if err := p.advance(); err != nil {
+		values, err := p.parseCaseTuple()
+		if err != nil {
 			return Case{}, err
 		}
-		for p.cur.Kind != TokRParen && p.cur.Kind != TokEOF {
-			m, err := p.parseMatch()
-			if err != nil {
-				return Case{}, err
-			}
-			c.Values = append(c.Values, m)
-			if _, ok, err := p.accept(TokComma); err != nil {
-				return Case{}, err
-			} else if !ok {
-				break
-			}
-		}
-		if _, err := p.expect(TokRParen); err != nil {
-			return Case{}, err
-		}
+		c.Values = values
 		if len(c.Values) != keyCount {
 			return Case{}, p.errorf(startPos, "select case has %d values, expected %d", len(c.Values), keyCount)
 		}
@@ -1569,6 +1596,31 @@ func (p *parser) parseCase(keyCount int) (Case, error) {
 		return Case{}, err
 	}
 	return c, nil
+}
+
+// parseCaseTuple consumes the parenthesised value tuple of a select
+// case, `(` through `)`.
+func (p *parser) parseCaseTuple() ([]Match, error) {
+	if err := p.advance(); err != nil {
+		return nil, err
+	}
+	var values []Match
+	for p.cur.Kind != TokRParen && p.cur.Kind != TokEOF {
+		m, err := p.parseMatch()
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, m)
+		if _, ok, err := p.accept(TokComma); err != nil {
+			return nil, err
+		} else if !ok {
+			break
+		}
+	}
+	if _, err := p.expect(TokRParen); err != nil {
+		return nil, err
+	}
+	return values, nil
 }
 
 func (p *parser) parseTransitionTarget() (string, error) {

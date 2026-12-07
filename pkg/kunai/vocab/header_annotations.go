@@ -251,28 +251,53 @@ func forEachParserParamAnnotation(
 	if file == nil {
 		return nil
 	}
-	seen := make(map[string]bool)
+	w := &parserParamAnnotationWalk{
+		annName:     annName,
+		allowedKeys: allowedKeys,
+		source:      source,
+		seen:        make(map[string]bool),
+		fn:          fn,
+	}
 	for _, par := range file.Parsers {
 		for i := range par.Params {
-			prm := &par.Params[i]
-			for _, ann := range prm.Annotations {
-				if ann.Name != annName {
-					continue
-				}
-				if err := requireKnownKeys(ann, allowedKeys, source); err != nil {
-					return err
-				}
-				if !prm.IsOut || !prm.IsArray {
-					return fmt.Errorf("%s:%s: @%s only applies to `out X[N] name` parameters (got %q)", source, ann.Pos, annName, prm.VarName)
-				}
-				if seen[prm.VarName] {
-					return fmt.Errorf("%s:%s: parameter %q has multiple @%s annotations", source, ann.Pos, prm.VarName, annName)
-				}
-				seen[prm.VarName] = true
-				if err := fn(prm, ann); err != nil {
-					return err
-				}
+			if err := w.visitParam(&par.Params[i]); err != nil {
+				return err
 			}
+		}
+	}
+	return nil
+}
+
+// parserParamAnnotationWalk is the state of one
+// forEachParserParamAnnotation call: the annotation it looks for, the
+// callback, and the parameter names already seen carrying it.
+type parserParamAnnotationWalk struct {
+	annName     string
+	allowedKeys map[string]bool
+	source      string
+	seen        map[string]bool
+	fn          func(prm *p4lite.Param, ann p4lite.Annotation) error
+}
+
+// visitParam checks each @<annName> annotation on prm and hands it to
+// the callback.
+func (w *parserParamAnnotationWalk) visitParam(prm *p4lite.Param) error {
+	for _, ann := range prm.Annotations {
+		if ann.Name != w.annName {
+			continue
+		}
+		if err := requireKnownKeys(ann, w.allowedKeys, w.source); err != nil {
+			return err
+		}
+		if !prm.IsOut || !prm.IsArray {
+			return fmt.Errorf("%s:%s: @%s only applies to `out X[N] name` parameters (got %q)", w.source, ann.Pos, w.annName, prm.VarName)
+		}
+		if w.seen[prm.VarName] {
+			return fmt.Errorf("%s:%s: parameter %q has multiple @%s annotations", w.source, ann.Pos, prm.VarName, w.annName)
+		}
+		w.seen[prm.VarName] = true
+		if err := w.fn(prm, ann); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -573,45 +598,21 @@ func lowerKunaiVariableTail(ann p4lite.Annotation, h *p4lite.Header, source stri
 	}
 	bitInByte := bitOff % 8
 	lsbShift := 8 - bitInByte - fieldBits
-	fieldExtractionMask := ((1 << fieldBits) - 1) << lsbShift
-	mask := fieldExtractionMask
-	if mTok, ok := ann.KVs["mask"]; ok {
-		if mTok.Kind != p4lite.AnnotationInt {
-			return nil, fmt.Errorf("%s:%s: @kunai_variable_tail.mask must be an int literal", source, ann.Pos)
-		}
-		if mTok.Int == 0 {
-			return nil, fmt.Errorf("%s:%s: @kunai_variable_tail.mask=0 makes the trail length always zero — unintended", source, ann.Pos)
-		}
-		if mTok.Int >= (1 << fieldBits) {
-			return nil, fmt.Errorf("%s:%s: @kunai_variable_tail.mask=0x%x exceeds the %d-bit field %q (max 0x%x)", source, ann.Pos, mTok.Int, fieldBits, lenFieldVal.Ident, (1<<fieldBits)-1)
-		}
-		mask = int(mTok.Int) << lsbShift
+	mask, err := variableTailMask(ann, lenFieldVal.Ident, fieldBits, lsbShift, source)
+	if err != nil {
+		return nil, err
 	}
-	shift := lsbShift
-	if sTok, ok := ann.KVs["shift"]; ok {
-		if sTok.Kind != p4lite.AnnotationInt {
-			return nil, fmt.Errorf("%s:%s: @kunai_variable_tail.shift must be an int literal", source, ann.Pos)
-		}
-		shift = int(sTok.Int)
+	shift, err := readOptionalIntAnnotation(ann, "shift", lsbShift, source)
+	if err != nil {
+		return nil, err
 	}
-	base := 0
-	if bTok, ok := ann.KVs["base"]; ok {
-		if bTok.Kind != p4lite.AnnotationInt {
-			return nil, fmt.Errorf("%s:%s: @kunai_variable_tail.base must be an int literal", source, ann.Pos)
-		}
-		base = int(bTok.Int)
+	base, err := readOptionalIntAnnotation(ann, "base", 0, source)
+	if err != nil {
+		return nil, err
 	}
-	minTotal := 0
-	if mTok, ok := ann.KVs["min_total"]; ok {
-		if mTok.Kind != p4lite.AnnotationInt {
-			return nil, fmt.Errorf("%s:%s: @kunai_variable_tail.min_total must be an int literal", source, ann.Pos)
-		}
-		// The annotation integer is unsigned, so only the upper bound and
-		// the unit need checking: min_total removes whole scale units.
-		if mTok.Int > 0xFFFF || mTok.Int%uint64(scale) != 0 {
-			return nil, fmt.Errorf("%s:%s: @kunai_variable_tail.min_total=%d must be a multiple of scale=%d below 65536", source, ann.Pos, mTok.Int, scale)
-		}
-		minTotal = int(mTok.Int)
+	minTotal, err := variableTailMinTotal(ann, scale, source)
+	if err != nil {
+		return nil, err
 	}
 	return &VariableTailSpec{
 		LenFieldByteOff: bitOff / 8,
@@ -621,6 +622,46 @@ func lowerKunaiVariableTail(ann p4lite.Annotation, h *p4lite.Header, source stri
 		Base:            base,
 		MinTotal:        minTotal,
 	}, nil
+}
+
+// variableTailMask returns the LenMask of a @kunai_variable_tail whose
+// len_field is fieldBits wide and sits lsbShift bits above its byte's
+// LSB: the `mask` key moved up to the field, or the whole field when
+// the key is absent.
+func variableTailMask(ann p4lite.Annotation, lenField string, fieldBits, lsbShift int, source string) (int, error) {
+	fieldExtractionMask := ((1 << fieldBits) - 1) << lsbShift
+	mTok, ok := ann.KVs["mask"]
+	if !ok {
+		return fieldExtractionMask, nil
+	}
+	if mTok.Kind != p4lite.AnnotationInt {
+		return 0, fmt.Errorf("%s:%s: @kunai_variable_tail.mask must be an int literal", source, ann.Pos)
+	}
+	if mTok.Int == 0 {
+		return 0, fmt.Errorf("%s:%s: @kunai_variable_tail.mask=0 makes the trail length always zero — unintended", source, ann.Pos)
+	}
+	if mTok.Int >= (1 << fieldBits) {
+		return 0, fmt.Errorf("%s:%s: @kunai_variable_tail.mask=0x%x exceeds the %d-bit field %q (max 0x%x)", source, ann.Pos, mTok.Int, fieldBits, lenField, (1<<fieldBits)-1)
+	}
+	return int(mTok.Int) << lsbShift, nil
+}
+
+// variableTailMinTotal reads the optional `min_total` key of a
+// @kunai_variable_tail, 0 when absent.
+func variableTailMinTotal(ann p4lite.Annotation, scale int, source string) (int, error) {
+	mTok, ok := ann.KVs["min_total"]
+	if !ok {
+		return 0, nil
+	}
+	if mTok.Kind != p4lite.AnnotationInt {
+		return 0, fmt.Errorf("%s:%s: @kunai_variable_tail.min_total must be an int literal", source, ann.Pos)
+	}
+	// The annotation integer is unsigned, so only the upper bound and
+	// the unit need checking: min_total removes whole scale units.
+	if mTok.Int > 0xFFFF || mTok.Int%uint64(scale) != 0 {
+		return 0, fmt.Errorf("%s:%s: @kunai_variable_tail.min_total=%d must be a multiple of scale=%d below 65536", source, ann.Pos, mTok.Int, scale)
+	}
+	return int(mTok.Int), nil
 }
 
 // lowerKunaiWriteback validates @kunai_writeback[source=F, parent=P.F]
@@ -677,6 +718,19 @@ func readIntAnnotation(ann p4lite.Annotation, key string, source string) (int, e
 	v, ok := ann.KVs[key]
 	if !ok {
 		return 0, fmt.Errorf("%s:%s: @%s is missing required int key %q", source, ann.Pos, ann.Name, key)
+	}
+	if v.Kind != p4lite.AnnotationInt {
+		return 0, fmt.Errorf("%s:%s: @%s.%s must be an int literal", source, ann.Pos, ann.Name, key)
+	}
+	return int(v.Int), nil
+}
+
+// readOptionalIntAnnotation is readIntAnnotation for a key that may be
+// left out; def is the value of an absent key.
+func readOptionalIntAnnotation(ann p4lite.Annotation, key string, def int, source string) (int, error) {
+	v, ok := ann.KVs[key]
+	if !ok {
+		return def, nil
 	}
 	if v.Kind != p4lite.AnnotationInt {
 		return 0, fmt.Errorf("%s:%s: @%s.%s must be an int literal", source, ann.Pos, ann.Name, key)
