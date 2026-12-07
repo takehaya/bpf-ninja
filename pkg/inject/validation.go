@@ -74,9 +74,11 @@ func generatedHookStarts(out asm.Instructions, hooks []LookupHook) (map[string]i
 		}
 		starts[name] = i
 	}
-	for name := range wanted {
-		if _, ok := starts[name]; !ok {
-			return nil, fmt.Errorf("inject: generated hook symbol %q not found", name)
+	// In the order of hooks, so that the error names the same hook on every
+	// run.
+	for _, hook := range hooks {
+		if _, ok := starts[hook.Name]; !ok {
+			return nil, fmt.Errorf("inject: generated hook symbol %q not found", hook.Name)
 		}
 	}
 	return starts, nil

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -840,8 +841,9 @@ func checkLookupStack(req LookupRequest, reserve int) error {
 	if req.Stack.FrameRounding != 0 && req.Stack.FrameRounding != 16 && req.Stack.FrameRounding != 32 {
 		return refuse("StackAudit.FrameRounding must be 16 or 32")
 	}
-	for name, offset := range req.Stack.Frames {
-		if offset > 0 || offset < -512 {
+	// In name order, so that the refusal names the same frame on every run.
+	for _, name := range slices.Sorted(maps.Keys(req.Stack.Frames)) {
+		if offset := req.Stack.Frames[name]; offset > 0 || offset < -512 {
 			return refuse("StackAudit.Frames[%q] must be in [-512, 0]", name)
 		}
 	}

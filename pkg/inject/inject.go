@@ -65,6 +65,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -359,8 +360,9 @@ func validIdent(s string) bool {
 // checkNoCollision refuses if HookName already exists as an instruction symbol,
 // function-metadata name, or BTF Func anywhere in the collection.
 func checkNoCollision(spec *ebpf.CollectionSpec, hook string) error {
-	for name, p := range spec.Programs {
-		if err := checkInstructionCollision(p.Instructions, hook); err != nil {
+	// In name order, so that the error names the same program on every run.
+	for _, name := range slices.Sorted(maps.Keys(spec.Programs)) {
+		if err := checkInstructionCollision(spec.Programs[name].Instructions, hook); err != nil {
 			return fmt.Errorf("program %q: %w", name, err)
 		}
 	}
