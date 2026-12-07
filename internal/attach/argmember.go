@@ -52,88 +52,117 @@ func ResolveArg(expr string, params []FuncParamInfo) (FuncParamInfo, error) {
 			}
 			return p, nil
 		}
-		ptr, ok := btf.UnderlyingType(p.Type).(*btf.Pointer)
-		if !ok {
-			if p.StatusWord {
-				return FuncParamInfo{}, fmt.Errorf("%q: status is not a pointer; use %s.ret or %s.flags", expr, name, name)
-			}
-			return FuncParamInfo{}, fmt.Errorf("parameter %q must be a pointer to a struct/union", name)
-		}
-		typ := btf.UnderlyingType(ptr.Target)
-		if _, void := typ.(*btf.Void); void && p.VoidSize > 0 {
-			// A sized untyped key or value reads as the struct { u8 bytes[N]; }
-			// a static hook declares for a map without BTF.
-			bytes := &btf.Array{Index: &btf.Int{Name: "u32", Size: 4}, Type: &btf.Int{Name: "u8", Size: 1}, Nelems: p.VoidSize}
-			typ = &btf.Struct{Size: p.VoidSize, Members: []btf.Member{{Name: "bytes", Type: bytes}}}
-		}
-		var offset uint64
-		if rootIndexes != nil {
-			if rootIndexes[0] != "0" {
-				return FuncParamInfo{}, fmt.Errorf("%q: a pointer argument takes only [0] before any array index, got [%s]", expr, rootIndexes[0])
-			}
-			var err error
-			if typ, offset, err = indexArray(expr, typ, rootIndexes[1:]); err != nil {
-				return FuncParamInfo{}, err
-			}
-		}
-		var membersPath []string
-		if path != "" {
-			membersPath = strings.Split(path, ".")
-		}
-		through := false
-		for _, step := range membersPath {
-			member, rest, indexed := strings.Cut(step, "[")
-			if s, ok := typ.(*btf.Struct); ok && hookabi.Opaque(s) {
-				through = true
-			}
-			members, ok := aggregateMembers(typ)
-			if !ok {
-				return FuncParamInfo{}, fmt.Errorf("%q: cannot select member %q from %s; expected struct/union", expr, member, memberKind(typ))
-			}
-			matches, names := findMembers(members, member, 0)
-			if len(matches) == 0 {
-				return FuncParamInfo{}, fmt.Errorf("%q: member %q not found; available members: %v", expr, member, names)
-			}
-			if len(matches) != 1 {
-				return FuncParamInfo{}, fmt.Errorf("%q: ambiguous anonymous member %q", expr, member)
-			}
-			m := matches[0]
-			if m.BitfieldSize != 0 {
-				return FuncParamInfo{}, fmt.Errorf("%q: bitfield member %q is not supported", expr, member)
-			}
-			if m.offset%8 != 0 {
-				return FuncParamInfo{}, fmt.Errorf("%q: member %q is not byte-aligned", expr, member)
-			}
-			offset += m.offset / 8
-			typ = btf.UnderlyingType(m.Type)
-			through = through || m.opaque
-			if indexed {
-				elem, at, err := indexArray(expr, typ, splitIndexes(rest))
-				if err != nil {
-					return FuncParamInfo{}, err
-				}
-				typ, offset = elem, offset+at
-			}
-		}
-		switch t := typ.(type) {
-		case *btf.Int:
-			p.Size, p.Signed = t.Size, t.Encoding&btf.Signed != 0
-		case *btf.Enum:
-			p.Size, p.Signed = t.Size, t.Signed
-		default:
-			return FuncParamInfo{}, fmt.Errorf("%q: final member must be an integer or enum, got %s", expr, memberKind(typ))
-		}
-		if p.Size != 1 && p.Size != 2 && p.Size != 4 && p.Size != 8 {
-			return FuncParamInfo{}, fmt.Errorf("%q: unsupported member size %d (expected 1, 2, 4, or 8)", expr, p.Size)
-		}
-		if offset > math.MaxInt32 {
-			return FuncParamInfo{}, fmt.Errorf("%q: member offset %d exceeds supported range", expr, offset)
-		}
-		p.Name, p.Kind, p.TypeName = expr, "", ""
-		p.Deref, p.Offset, p.ThroughOpaque = true, uint32(offset), through
-		return p, nil
+		return resolvePointee(expr, rootIndexes, path, p)
 	}
 	return FuncParamInfo{}, fmt.Errorf("parameter %q not found; available parameters: %v", name, available)
+}
+
+// resolvePointee resolves the integer that expr reads through pointer
+// parameter p: rootIndexes are the indexes written on the parameter itself
+// (nil for param->path) and path the dotted member steps after them.
+func resolvePointee(expr string, rootIndexes []string, path string, p FuncParamInfo) (FuncParamInfo, error) {
+	typ, err := pointeeType(expr, p)
+	if err != nil {
+		return FuncParamInfo{}, err
+	}
+	var offset uint64
+	if rootIndexes != nil {
+		if rootIndexes[0] != "0" {
+			return FuncParamInfo{}, fmt.Errorf("%q: a pointer argument takes only [0] before any array index, got [%s]", expr, rootIndexes[0])
+		}
+		if typ, offset, err = indexArray(expr, typ, rootIndexes[1:]); err != nil {
+			return FuncParamInfo{}, err
+		}
+	}
+	var membersPath []string
+	if path != "" {
+		membersPath = strings.Split(path, ".")
+	}
+	through := false
+	for _, step := range membersPath {
+		next, at, opaque, err := selectMember(expr, typ, step)
+		if err != nil {
+			return FuncParamInfo{}, err
+		}
+		typ, offset, through = next, offset+at, through || opaque
+	}
+	switch t := typ.(type) {
+	case *btf.Int:
+		p.Size, p.Signed = t.Size, t.Encoding&btf.Signed != 0
+	case *btf.Enum:
+		p.Size, p.Signed = t.Size, t.Signed
+	default:
+		return FuncParamInfo{}, fmt.Errorf("%q: final member must be an integer or enum, got %s", expr, memberKind(typ))
+	}
+	if p.Size != 1 && p.Size != 2 && p.Size != 4 && p.Size != 8 {
+		return FuncParamInfo{}, fmt.Errorf("%q: unsupported member size %d (expected 1, 2, 4, or 8)", expr, p.Size)
+	}
+	if offset > math.MaxInt32 {
+		return FuncParamInfo{}, fmt.Errorf("%q: member offset %d exceeds supported range", expr, offset)
+	}
+	p.Name, p.Kind, p.TypeName = expr, "", ""
+	p.Deref, p.Offset, p.ThroughOpaque = true, uint32(offset), through
+	return p, nil
+}
+
+// pointeeType returns the type parameter p points to, refusing a parameter
+// that is not a pointer.
+func pointeeType(expr string, p FuncParamInfo) (btf.Type, error) {
+	ptr, ok := btf.UnderlyingType(p.Type).(*btf.Pointer)
+	if !ok {
+		if p.StatusWord {
+			return nil, fmt.Errorf("%q: status is not a pointer; use %s.ret or %s.flags", expr, p.Name, p.Name)
+		}
+		return nil, fmt.Errorf("parameter %q must be a pointer to a struct/union", p.Name)
+	}
+	typ := btf.UnderlyingType(ptr.Target)
+	if _, void := typ.(*btf.Void); void && p.VoidSize > 0 {
+		// A sized untyped key or value reads as the struct { u8 bytes[N]; }
+		// a static hook declares for a map without BTF.
+		bytes := &btf.Array{Index: &btf.Int{Name: "u32", Size: 4}, Type: &btf.Int{Name: "u8", Size: 1}, Nelems: p.VoidSize}
+		typ = &btf.Struct{Size: p.VoidSize, Members: []btf.Member{{Name: "bytes", Type: bytes}}}
+	}
+	return typ, nil
+}
+
+// selectMember applies one member step of expr, "member" or "member[N]...",
+// to the struct/union typ. It returns the selected type, its byte offset
+// from typ and whether the step passes through a hookabi.Opaque struct.
+func selectMember(expr string, typ btf.Type, step string) (btf.Type, uint64, bool, error) {
+	member, rest, indexed := strings.Cut(step, "[")
+	through := false
+	if s, ok := typ.(*btf.Struct); ok && hookabi.Opaque(s) {
+		through = true
+	}
+	members, ok := aggregateMembers(typ)
+	if !ok {
+		return nil, 0, false, fmt.Errorf("%q: cannot select member %q from %s; expected struct/union", expr, member, memberKind(typ))
+	}
+	matches, names := findMembers(members, member, 0)
+	if len(matches) == 0 {
+		return nil, 0, false, fmt.Errorf("%q: member %q not found; available members: %v", expr, member, names)
+	}
+	if len(matches) != 1 {
+		return nil, 0, false, fmt.Errorf("%q: ambiguous anonymous member %q", expr, member)
+	}
+	m := matches[0]
+	if m.BitfieldSize != 0 {
+		return nil, 0, false, fmt.Errorf("%q: bitfield member %q is not supported", expr, member)
+	}
+	if m.offset%8 != 0 {
+		return nil, 0, false, fmt.Errorf("%q: member %q is not byte-aligned", expr, member)
+	}
+	offset := m.offset / 8
+	typ = btf.UnderlyingType(m.Type)
+	through = through || m.opaque
+	if indexed {
+		elem, at, err := indexArray(expr, typ, splitIndexes(rest))
+		if err != nil {
+			return nil, 0, false, err
+		}
+		typ, offset = elem, offset+at
+	}
+	return typ, offset, through, nil
 }
 
 // splitIndexes splits "1][2]", the text after a step's first bracket.
