@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 
@@ -125,37 +126,82 @@ func collectQueriedOptions(p *ir.Program) (queriedOptions, error) {
 	if p == nil {
 		return qo, nil
 	}
-	visit := func(f *ir.FieldRef) { qo.record(f) }
 	for _, layer := range p.Layers {
-		visitLayerPredicates(layer, visit)
+		visitLayerPredicates(layer, qo.record)
 	}
 	// A where / capture read of an alternation member needs to know
 	// whether that member is the one that matched. A member's own bracket
 	// predicate runs inside its branch and does not.
-	qo.members = map[*ir.LayerInstance]int{}
-	readGroups := map[int]bool{}
-	dispatchGroups := map[int]bool{}
-	divergedUnder := func(l *ir.LayerInstance) bool {
-		return l != nil && l.Dispatch != nil && l.Dispatch.IsAltDiverged
+	qo.members = alternationMemberIndex(p.Layers)
+	dispatchGroups := divergedDispatchGroups(p.Layers)
+	readGroups := maps.Clone(dispatchGroups)
+	qo.recordReads(p, readGroups)
+	qo.sortDemand()
+	qo.whereOnlyGroups = map[int]bool{}
+	for pos := range readGroups {
+		if !dispatchGroups[pos] {
+			qo.whereOnlyGroups[pos] = true
+		}
 	}
-	for i, layer := range p.Layers {
+	plan, err := planStack(p.Layers, qo.demand, readGroups, validReadLayers(p))
+	if err != nil {
+		return queriedOptions{}, err
+	}
+	// Every demand key is a layer of the program (or an alternation
+	// member), so the plan placed its slots; anything else is a walker or
+	// resolver bug, caught here rather than as a silent "not recorded".
+	for layer := range qo.demand {
+		if _, ok := plan.aux[layer]; !ok {
+			return queriedOptions{}, fmt.Errorf("codegen: %s has queried options but is not a layer of the program", layer.DisplayName())
+		}
+	}
+	qo.plan = plan
+	return qo, nil
+}
+
+// alternationMemberIndex maps every alternation member of the chain to
+// its index in its group.
+func alternationMemberIndex(layers []*ir.LayerInstance) map[*ir.LayerInstance]int {
+	members := map[*ir.LayerInstance]int{}
+	for _, layer := range layers {
 		if layer == nil {
 			continue
 		}
 		for j, alt := range layer.Alternation {
-			qo.members[alt] = j
+			members[alt] = j
+		}
+	}
+	return members
+}
+
+// divergedDispatchGroups is the chain positions of the alternation groups
+// whose matched member the next layer's dispatch reads.
+func divergedDispatchGroups(layers []*ir.LayerInstance) map[int]bool {
+	dispatchGroups := map[int]bool{}
+	divergedUnder := func(l *ir.LayerInstance) bool {
+		return l != nil && l.Dispatch != nil && l.Dispatch.IsAltDiverged
+	}
+	for i, layer := range layers {
+		if layer == nil {
+			continue
 		}
 		// The layer after a group whose members dispatch it differently
 		// (`(ipv4|ipv6)/tcp`, or a second group `(ipv4|ipv6)/(tcp|udp)`)
 		// picks its dispatch by the matched member.
-		if i > 0 && p.Layers[i-1] != nil && len(p.Layers[i-1].Alternation) > 0 &&
+		if i > 0 && layers[i-1] != nil && len(layers[i-1].Alternation) > 0 &&
 			(divergedUnder(layer) || slices.ContainsFunc(layer.Alternation, divergedUnder)) {
-			readGroups[p.Layers[i-1].LayerPos] = true
-			dispatchGroups[p.Layers[i-1].LayerPos] = true
+			dispatchGroups[layers[i-1].LayerPos] = true
 		}
 	}
+	return dispatchGroups
+}
+
+// recordReads records the demand of every where / capture field
+// reference, and adds to readGroups the groups whose member one of them
+// reads.
+func (qo queriedOptions) recordReads(p *ir.Program, readGroups map[int]bool) {
 	visitRead := func(f *ir.FieldRef) {
-		visit(f)
+		qo.record(f)
 		if f != nil {
 			if _, ok := qo.members[f.Layer]; ok {
 				readGroups[f.Layer.LayerPos] = true
@@ -172,6 +218,10 @@ func collectQueriedOptions(p *ir.Program) (queriedOptions, error) {
 			visitRead(f)
 		}
 	}
+}
+
+// sortDemand orders every layer's demand by kind byte, then by name.
+func (qo queriedOptions) sortDemand() {
 	for layer, layouts := range qo.demand {
 		sort.Slice(layouts, func(i, j int) bool {
 			if layouts[i].DynamicKindByte != layouts[j].DynamicKindByte {
@@ -181,59 +231,56 @@ func collectQueriedOptions(p *ir.Program) (queriedOptions, error) {
 		})
 		qo.demand[layer] = layouts
 	}
-	qo.whereOnlyGroups = map[int]bool{}
-	for pos := range readGroups {
-		if !dispatchGroups[pos] {
-			qo.whereOnlyGroups[pos] = true
-		}
-	}
+}
+
+// validReadLayers is the layers and alternation members whose option
+// validity something reads.
+func validReadLayers(p *ir.Program) map[*ir.LayerInstance]bool {
 	// `<layer>.options.valid` atoms: the walk must run for those layers
 	// and record its outcome.
 	validRead := map[*ir.LayerInstance]bool{}
-	var findValid func(c *ir.Condition)
-	findValid = func(c *ir.Condition) {
-		if c == nil {
-			return
-		}
-		if c.Kind == ast.WAtomBoolValid && c.BoolField != nil {
-			validRead[c.BoolField.Layer] = true
-		}
-		for _, sub := range []*ir.Condition{c.Left, c.Right, c.Inner, c.BoolL, c.BoolR} {
-			findValid(sub)
-		}
-	}
-	findValid(p.Where)
+	markValidAtoms(p.Where, validRead)
 	for _, layer := range p.Layers {
 		if layer == nil {
 			continue
 		}
 		for _, l := range append([]*ir.LayerInstance{layer}, layer.Alternation...) {
-			for _, pred := range l.Predicates {
-				if pred != nil && pred.Kind == ast.PredValid {
-					validRead[l] = true
-				}
+			if hasValidPredicate(l) {
+				validRead[l] = true
 			}
 		}
 	}
 	for _, cap := range p.Captures {
 		if cap != nil {
-			findValid(cap.Where)
+			markValidAtoms(cap.Where, validRead)
 		}
 	}
-	plan, err := planStack(p.Layers, qo.demand, readGroups, validRead)
-	if err != nil {
-		return queriedOptions{}, err
-	}
-	// Every demand key is a layer of the program (or an alternation
-	// member), so the plan placed its slots; anything else is a walker or
-	// resolver bug, caught here rather than as a silent "not recorded".
-	for layer := range qo.demand {
-		if _, ok := plan.aux[layer]; !ok {
-			return queriedOptions{}, fmt.Errorf("codegen: %s has queried options but is not a layer of the program", layer.DisplayName())
+	return validRead
+}
+
+// hasValidPredicate reports whether one of l's bracket predicates is
+// `options.valid`.
+func hasValidPredicate(l *ir.LayerInstance) bool {
+	for _, pred := range l.Predicates {
+		if pred != nil && pred.Kind == ast.PredValid {
+			return true
 		}
 	}
-	qo.plan = plan
-	return qo, nil
+	return false
+}
+
+// markValidAtoms adds to validRead the layer of every
+// `<layer>.options.valid` atom in c.
+func markValidAtoms(c *ir.Condition, validRead map[*ir.LayerInstance]bool) {
+	if c == nil {
+		return
+	}
+	if c.Kind == ast.WAtomBoolValid && c.BoolField != nil {
+		validRead[c.BoolField.Layer] = true
+	}
+	for _, sub := range []*ir.Condition{c.Left, c.Right, c.Inner, c.BoolL, c.BoolR} {
+		markValidAtoms(sub, validRead)
+	}
 }
 
 // visitLayerPredicates fans visit() over a layer's bracket

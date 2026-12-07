@@ -625,43 +625,11 @@ func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cb
 		// which lets the subsequent `pkt + R3` adds verify.
 		asm.JGT.Imm(asm.R3, int32(ScratchBufSize), rejectLabel),
 	}
-	if c.regionCounter != "" {
-		slot, err := c.counterSlot(c.regionCounter)
-		if err != nil {
-			return nil, err
-		}
-		insns = append(insns,
-			asm.LoadMem(asm.R1, asm.R2, mainStackOffsetFromCb(slot), asm.DWord),
-			asm.JGT.Imm(asm.R1, ScratchBufSize, rejectLabel),
-			asm.JGT.Reg(asm.R3, asm.R1, rejectLabel),
-			asm.JEq.Reg(asm.R3, asm.R1, breakLabel),
-			asm.Add.Reg(asm.R1, asm.R4),
-			asm.Mov.Reg(asm.R5, asm.R1),
-		)
-	} else if hasCounterAndKindKeys(entry.Trans.Select) {
-		zeroLabel := breakLabel
-		switch counterTrueTargetFor2Key(entry.Trans.Select) {
-		case vocab.StateAccept:
-		case vocab.StateReject:
-			zeroLabel = rejectLabel
-		default:
-			return nil, fmt.Errorf("%w: counter/kind loop requires a terminal zero-counter target", ErrNotImplemented)
-		}
-		slot, err := c.counterSlot(entry.Trans.Select.Keys[0].Counter)
-		if err != nil {
-			return nil, err
-		}
-		insns = append(insns,
-			asm.LoadMem(asm.R1, asm.R2, mainStackOffsetFromCb(slot), asm.DWord),
-			asm.JEq.Imm(asm.R1, 0, zeroLabel),
-			asm.JGT.Imm(asm.R1, ScratchBufSize, rejectLabel),
-			asm.Add.Reg(asm.R1, asm.R3),
-			asm.JGT.Imm(asm.R1, ScratchBufSize, rejectLabel),
-			asm.Add.Reg(asm.R1, asm.R4),
-			asm.JGT.Reg(asm.R1, asm.R5, rejectLabel),
-			asm.Mov.Reg(asm.R5, asm.R1),
-		)
+	regionEnd, err := c.emitCallbackRegionEnd(entry, breakLabel, rejectLabel)
+	if err != nil {
+		return nil, err
 	}
+	insns = append(insns, regionEnd...)
 
 	// Accumulator-walk convergence: the cursor is a data-dependent
 	// accumulator whose tracked range's smin creeps up each iteration, so
@@ -729,20 +697,7 @@ func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cb
 		asm.Mov.Imm(asm.R0, 1).WithSymbol(breakLabel), asm.Return(),
 	)
 	if hasCounterAndKindKeys(entry.Trans.Select) {
-		// R5 bounds the declared region; native packet loads also require
-		// a direct comparison with data_end. R6 is local to the callback:
-		// the BPF call ABI preserves the caller's R6 across the invocation.
-		bounded := make(asm.Instructions, 0, len(insns)*2)
-		for _, ins := range insns {
-			bounded = append(bounded, ins)
-			if ins.OpCode == asm.LoadMemOp(asm.DWord) && ins.Dst == asm.R5 && ins.Src == asm.R2 && ins.Offset == bpfLoopCbCtxScratchEndField {
-				bounded = append(bounded, asm.Mov.Reg(asm.R6, asm.R5))
-			}
-			if ins.OpCode == asm.JGT.Reg(asm.R0, asm.R5, "").OpCode && ins.Src == asm.R5 {
-				bounded = append(bounded, asm.JGT.Reg(ins.Dst, asm.R6, ins.Reference()))
-			}
-		}
-		insns = bounded
+		insns = boundRegionChecksByPacketEnd(insns)
 	}
 
 	// The branch-count tripwire guards against scalar-ID inflation across
@@ -758,6 +713,75 @@ func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cb
 		}
 	}
 	return insns, nil
+}
+
+// emitCallbackRegionEnd narrows R5, the end of the bytes the callback may
+// read, to the end of the region a counter declares: the entry's region
+// counter (the region ends at an absolute cursor; a cursor already there
+// breaks), or the remaining-bytes counter of a (counter, kind) select
+// (the region ends that many bytes past the cursor; zero bytes left
+// takes the select's terminal counter-true target). It emits nothing for
+// an entry with neither.
+func (c *pmCtx) emitCallbackRegionEnd(entry *vocab.ParseState, breakLabel, rejectLabel string) (asm.Instructions, error) {
+	if c.regionCounter != "" {
+		slot, err := c.counterSlot(c.regionCounter)
+		if err != nil {
+			return nil, err
+		}
+		return asm.Instructions{
+			asm.LoadMem(asm.R1, asm.R2, mainStackOffsetFromCb(slot), asm.DWord),
+			asm.JGT.Imm(asm.R1, ScratchBufSize, rejectLabel),
+			asm.JGT.Reg(asm.R3, asm.R1, rejectLabel),
+			asm.JEq.Reg(asm.R3, asm.R1, breakLabel),
+			asm.Add.Reg(asm.R1, asm.R4),
+			asm.Mov.Reg(asm.R5, asm.R1),
+		}, nil
+	}
+	if !hasCounterAndKindKeys(entry.Trans.Select) {
+		return nil, nil
+	}
+	zeroLabel := breakLabel
+	switch counterTrueTargetFor2Key(entry.Trans.Select) {
+	case vocab.StateAccept:
+	case vocab.StateReject:
+		zeroLabel = rejectLabel
+	default:
+		return nil, fmt.Errorf("%w: counter/kind loop requires a terminal zero-counter target", ErrNotImplemented)
+	}
+	slot, err := c.counterSlot(entry.Trans.Select.Keys[0].Counter)
+	if err != nil {
+		return nil, err
+	}
+	return asm.Instructions{
+		asm.LoadMem(asm.R1, asm.R2, mainStackOffsetFromCb(slot), asm.DWord),
+		asm.JEq.Imm(asm.R1, 0, zeroLabel),
+		asm.JGT.Imm(asm.R1, ScratchBufSize, rejectLabel),
+		asm.Add.Reg(asm.R1, asm.R3),
+		asm.JGT.Imm(asm.R1, ScratchBufSize, rejectLabel),
+		asm.Add.Reg(asm.R1, asm.R4),
+		asm.JGT.Reg(asm.R1, asm.R5, rejectLabel),
+		asm.Mov.Reg(asm.R5, asm.R1),
+	}, nil
+}
+
+// boundRegionChecksByPacketEnd returns the callback's instructions with
+// every `JGT x, R5` region check followed by the same check against the
+// packet end, kept in R6 from the load of the scratch end.
+func boundRegionChecksByPacketEnd(insns asm.Instructions) asm.Instructions {
+	// R5 bounds the declared region; native packet loads also require
+	// a direct comparison with data_end. R6 is local to the callback:
+	// the BPF call ABI preserves the caller's R6 across the invocation.
+	bounded := make(asm.Instructions, 0, len(insns)*2)
+	for _, ins := range insns {
+		bounded = append(bounded, ins)
+		if ins.OpCode == asm.LoadMemOp(asm.DWord) && ins.Dst == asm.R5 && ins.Src == asm.R2 && ins.Offset == bpfLoopCbCtxScratchEndField {
+			bounded = append(bounded, asm.Mov.Reg(asm.R6, asm.R5))
+		}
+		if ins.OpCode == asm.JGT.Reg(asm.R0, asm.R5, "").OpCode && ins.Src == asm.R5 {
+			bounded = append(bounded, asm.JGT.Reg(ins.Dst, asm.R6, ins.Reference()))
+		}
+	}
+	return bounded
 }
 
 // emitMultiStateDispatch builds the per-case cascade for the entry's
@@ -964,79 +988,46 @@ func (c *pmCtx) emitMultiStateCounterKindDispatch(entry *vocab.ParseState, entry
 	insns = append(insns, boundedScalarLoad(asm.R0, asm.R4, asm.R3, asm.R5, kindShape.loadSize, c.selfLoopCbSym(entryIdx)+"_reject")...)
 	insns = append(insns, kindShape.normalize(asm.R0)...)
 	insns = append(insns, asm.StoreMem(asm.R10, stashKeySlots[kindIdx], asm.R0, asm.DWord))
-	kindAddr := selectAddr{dst: asm.R0, fromStash: true, stashR10: asm.R10, stashSlots: stashKeySlots}
 
 	// The counter-false default (`(false, _)`) needs locating ahead
 	// of the case loop so the elision check sees the right fall-
 	// through target regardless of vocab declaration order.
-	counterFalseDefaultTarget := sel.Default
-	for _, kase := range sel.Cases {
-		cv := kase.Values[counterIdx]
-		isCounterFalse := cv.IsWildcard || (cv.IsBool && !cv.Bool)
-		if !isCounterFalse {
-			continue
-		}
-		if kase.Values[kindIdx].IsWildcard {
-			counterFalseDefaultTarget = kase.Target
-			break
-		}
-	}
+	counterFalseDefaultTarget := counterFalseDefaultTargetFor2Key(sel)
 	defaultElidable := c.defaultIsLengthByteAdvance(counterFalseDefaultTarget)
 	defaultLabel := fmt.Sprintf("%s_default_%d", c.labelNS, c.selectCounter())
-	sharedLengthLabel := defaultLabel + "_length"
-	shareLength := c.regionCounter != "" && defaultElidable
+	arms := &counterKindArms{
+		c:                 c,
+		entryIdx:          entryIdx,
+		addr:              addr,
+		kindAddr:          selectAddr{dst: asm.R0, fromStash: true, stashR10: asm.R10, stashSlots: stashKeySlots},
+		kindShape:         kindShape,
+		breakLabel:        breakLabel,
+		continueLabel:     continueLabel,
+		defaultTarget:     counterFalseDefaultTarget,
+		defaultElidable:   defaultElidable,
+		defaultLabel:      defaultLabel,
+		sharedLengthLabel: defaultLabel + "_length",
+		shareLength:       c.regionCounter != "" && defaultElidable,
+	}
 
 	// Walk counter-false cases. Concrete kinds emit JNE; wildcard
 	// kind already captured above. Counter-true cases are deferred
 	// to the tail body.
 	for _, kase := range sel.Cases {
-		cv := kase.Values[counterIdx]
-		isCounterFalse := cv.IsWildcard || (cv.IsBool && !cv.Bool)
-		if !isCounterFalse {
-			continue
-		}
-		kv := kase.Values[kindIdx]
-		if kv.IsWildcard {
+		if !isCounterFalseCase(kase) || kase.Values[kindIdx].IsWildcard {
 			continue
 		}
 		if defaultElidable && c.caseRedundantWithDefault(kase.Target) && c.machine.States[kase.Target].Trans.Kind == vocab.TransDirect {
 			continue
 		}
-		caseSkip := fmt.Sprintf("%s_%s_%d_skip", c.labelNS, addr.labelTag, c.selectCounter())
-		insns = append(insns, emitKeyCompare(kindAddr, kindShape, kindIdx, kv.Value, caseSkip)...)
-		if defaultElidable && c.fixedOptionLengthCheck(kase.Target, counterFalseDefaultTarget) {
-			sib := c.machine.States[kase.Target]
-			if shareLength {
-				insns = append(insns, asm.Mov.Imm(asm.R7, int32(sib.Extracts[0].HeaderSize/8)), asm.Ja.Label(sharedLengthLabel), landingNoop(caseSkip))
-				continue
-			}
-			shape, err := c.resolveSelectKey(sib.Trans.Select.Keys[0])
-			if err != nil {
-				return nil, err
-			}
-			shape.byteOffsetFromR4 += sib.Extracts[0].HeaderSize / 8
-			insns = append(insns, emitKeyCompare(addr, shape, 0, uint64(sib.Extracts[0].HeaderSize/8), c.selfLoopCbSym(entryIdx)+"_reject")...)
-			insns = append(insns, asm.Ja.Label(defaultLabel), landingNoop(caseSkip))
-			continue
-		}
-		if shareLength && c.sameLengthAdvance(kase.Target, counterFalseDefaultTarget) {
-			insns = append(insns, asm.Ja.Label(defaultLabel), landingNoop(caseSkip))
-			continue
-		}
-		body, err := c.emitMultiStateCaseBody(kase.Target, entryIdx, breakLabel, continueLabel)
+		arm, err := arms.emitKindCase(kase)
 		if err != nil {
 			return nil, err
 		}
-		insns = append(insns, body...)
-		insns = append(insns, landingNoop(caseSkip))
+		insns = append(insns, arm...)
 	}
 	insns = append(insns, landingNoop(defaultLabel))
-	var defaultBody asm.Instructions
-	if shareLength {
-		defaultBody = c.emitSharedLengthAdvance(counterFalseDefaultTarget, sharedLengthLabel, continueLabel, c.selfLoopCbSym(entryIdx)+"_reject")
-	} else {
-		defaultBody, err = c.emitMultiStateCaseBody(counterFalseDefaultTarget, entryIdx, breakLabel, continueLabel)
-	}
+	defaultBody, err := arms.emitDefaultBody()
 	if err != nil {
 		return nil, err
 	}
@@ -1053,6 +1044,113 @@ func (c *pmCtx) emitMultiStateCounterKindDispatch(entry *vocab.ParseState, entry
 	}
 	insns = append(insns, trueBody...)
 	return insns, nil
+}
+
+// isCounterFalseCase reports whether a case of the 2-key (counter,
+// lookahead) select applies while the counter is not zero. Like
+// counterTrueTargetFor2Key it indexes the counter slot at 0 of the tuple;
+// the helpers below index the kind slot at 1.
+func isCounterFalseCase(kase vocab.SelectCase) bool {
+	cv := kase.Values[0]
+	return cv.IsWildcard || (cv.IsBool && !cv.Bool)
+}
+
+// counterFalseDefaultTargetFor2Key picks the target of the counter-false
+// arm with a wildcard kind (`(false, _)`), falling back to sel.Default.
+func counterFalseDefaultTargetFor2Key(sel *vocab.SelectOp) int {
+	for _, kase := range sel.Cases {
+		if !isCounterFalseCase(kase) {
+			continue
+		}
+		if kase.Values[1].IsWildcard {
+			return kase.Target
+		}
+	}
+	return sel.Default
+}
+
+// counterKindArms emits the counter-false arms of a 2-key (counter,
+// lookahead) dispatch: one per concrete kind, then the default.
+type counterKindArms struct {
+	c        *pmCtx
+	entryIdx int
+	// addr is the dispatch's own selectAddr; kindAddr reads the kind the
+	// dispatch stashed.
+	addr      selectAddr
+	kindAddr  selectAddr
+	kindShape selectKeyShape
+
+	breakLabel, continueLabel string
+
+	// defaultTarget is the counter-false default state and defaultLabel
+	// the landing in front of its body; defaultElidable is set when that
+	// state is a length-byte advance.
+	defaultTarget   int
+	defaultElidable bool
+	defaultLabel    string
+	// shareLength is set when the arms that only differ in their length
+	// jump into one shared advance at sharedLengthLabel.
+	shareLength       bool
+	sharedLengthLabel string
+}
+
+// rejectLabel is the callback's reject landing.
+func (a *counterKindArms) rejectLabel() string {
+	return a.c.selfLoopCbSym(a.entryIdx) + "_reject"
+}
+
+// emitKindCase emits the arm of one concrete kind: the compare that skips
+// it, its body, and the skip landing.
+func (a *counterKindArms) emitKindCase(kase vocab.SelectCase) (asm.Instructions, error) {
+	caseSkip := fmt.Sprintf("%s_%s_%d_skip", a.c.labelNS, a.addr.labelTag, a.c.selectCounter())
+	insns := emitKeyCompare(a.kindAddr, a.kindShape, 1, kase.Values[1].Value, caseSkip)
+	body, err := a.kindCaseBody(kase.Target)
+	if err != nil {
+		return nil, err
+	}
+	insns = append(insns, body...)
+	return append(insns, landingNoop(caseSkip)), nil
+}
+
+// kindCaseBody is what the arm targeting state `target` runs: the
+// default's advance when the state is that advance with a fixed length
+// (fixedOptionLengthCheck) or the same advance (sameLengthAdvance), the
+// state's own body otherwise.
+func (a *counterKindArms) kindCaseBody(target int) (asm.Instructions, error) {
+	if a.defaultElidable && a.c.fixedOptionLengthCheck(target, a.defaultTarget) {
+		return a.fixedLengthCaseBody(target)
+	}
+	if a.shareLength && a.c.sameLengthAdvance(target, a.defaultTarget) {
+		return asm.Instructions{asm.Ja.Label(a.defaultLabel)}, nil
+	}
+	return a.c.emitMultiStateCaseBody(target, a.entryIdx, a.breakLabel, a.continueLabel)
+}
+
+// fixedLengthCaseBody is the body of an arm whose state is the default's
+// advance with a fixed length: it hands that length to the shared
+// advance, or checks the option's length byte against it and takes the
+// default.
+func (a *counterKindArms) fixedLengthCaseBody(target int) (asm.Instructions, error) {
+	sib := a.c.machine.States[target]
+	if a.shareLength {
+		return asm.Instructions{asm.Mov.Imm(asm.R7, int32(sib.Extracts[0].HeaderSize/8)), asm.Ja.Label(a.sharedLengthLabel)}, nil
+	}
+	shape, err := a.c.resolveSelectKey(sib.Trans.Select.Keys[0])
+	if err != nil {
+		return nil, err
+	}
+	shape.byteOffsetFromR4 += sib.Extracts[0].HeaderSize / 8
+	insns := emitKeyCompare(a.addr, shape, 0, uint64(sib.Extracts[0].HeaderSize/8), a.rejectLabel())
+	return append(insns, asm.Ja.Label(a.defaultLabel)), nil
+}
+
+// emitDefaultBody emits the counter-false default: the shared length
+// advance when the arms share one, the default state's body otherwise.
+func (a *counterKindArms) emitDefaultBody() (asm.Instructions, error) {
+	if a.shareLength {
+		return a.c.emitSharedLengthAdvance(a.defaultTarget, a.sharedLengthLabel, a.continueLabel, a.rejectLabel()), nil
+	}
+	return a.c.emitMultiStateCaseBody(a.defaultTarget, a.entryIdx, a.breakLabel, a.continueLabel)
 }
 
 // counterTrueTargetFor2Key picks the counter-true target for a 2-key
