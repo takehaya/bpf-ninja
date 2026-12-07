@@ -49,6 +49,16 @@ func parseProgAttr(b []byte) error {
 	if u32(b, 72) == 0 || u32(b, 88) == 0 {
 		return fmt.Errorf("program BTF and func_info are required")
 	}
+	if err := checkProgMetadata(b); err != nil {
+		return err
+	}
+	return checkProgExtensions(b)
+}
+
+// checkProgMetadata checks the record size and the total size of the
+// func_info and line_info of the program load attr b; a table without
+// records is not checked.
+func checkProgMetadata(b []byte) error {
 	for _, f := range []struct{ size, count, want int }{{76, 88, 8}, {92, 104, 16}} {
 		if u32(b, f.count) == 0 {
 			continue
@@ -60,6 +70,12 @@ func parseProgAttr(b []byte) error {
 			return fmt.Errorf("metadata exceeds %d bytes", maxBuffer)
 		}
 	}
+	return nil
+}
+
+// checkProgExtensions refuses a program load attr b that sets an input the
+// rewrite cannot carry over, or any byte after the fields known here.
+func checkProgExtensions(b []byte) error {
 	// These inputs contain instruction offsets, a token, or a signature over the
 	// original instructions. Zero-valued extension fields are OK. fd_array (120)
 	// and fd_array_cnt (148) pass through unchanged: the rewrite adds no map or
@@ -67,23 +83,24 @@ func parseProgAttr(b []byte) error {
 	// runs in the tracee, where the array's fds are valid. Map loads by index are
 	// refused separately (fdArrayMapIndex).
 	for _, f := range []struct{ off, size int }{{116, 4}, {128, 8}, {136, 4}, {144, 4}, {152, 8}, {160, 4}, {164, 4}} {
-		if len(b) > f.off {
-			end := min(len(b), f.off+f.size)
-			for _, v := range b[f.off:end] {
-				if v != 0 {
-					return fmt.Errorf("unsupported PROG_LOAD extension at offset %d", f.off)
-				}
-			}
+		if len(b) > f.off && !allZero(b[f.off:min(len(b), f.off+f.size)]) {
+			return fmt.Errorf("unsupported PROG_LOAD extension at offset %d", f.off)
 		}
 	}
-	if len(b) > 168 {
-		for _, v := range b[168:] {
-			if v != 0 {
-				return fmt.Errorf("unknown nonzero PROG_LOAD extension")
-			}
-		}
+	if len(b) > 168 && !allZero(b[168:]) {
+		return fmt.Errorf("unknown nonzero PROG_LOAD extension")
 	}
 	return nil
+}
+
+// allZero reports whether every byte of b is zero.
+func allZero(b []byte) bool {
+	for _, v := range b {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // fdArray returns the fd_array pointer of a program load, or 0 when the attr

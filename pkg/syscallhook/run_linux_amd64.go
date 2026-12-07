@@ -558,16 +558,9 @@ func seize(pid, flags int) error {
 	if err := ptrace(unix.PTRACE_DETACH, pid, uintptr(unix.SIGSTOP)); err != nil {
 		return err
 	}
-	var status unix.WaitStatus
-	for {
-		_, err := unix.Wait4(pid, &status, unix.WUNTRACED|unix.WCONTINUED, nil)
-		if err == unix.EINTR {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		break
+	status, err := waitGroupStop(pid)
+	if err != nil {
+		return err
 	}
 	if !status.Stopped() {
 		return fmt.Errorf("target did not stop for PTRACE_SEIZE: %#x", uint32(status))
@@ -578,50 +571,91 @@ func seize(pid, flags int) error {
 	if err := unix.Kill(pid, unix.SIGCONT); err != nil {
 		return err
 	}
-	var mask uint64
-	masked := false
-	var held []unix.Signal
+	return (&seizing{pid: pid}).resumeToCont()
+}
+
+// waitGroupStop waits for the target, which seize has detached with a
+// SIGSTOP, to change state as an untraced child: the group stop it is seized
+// in.
+func waitGroupStop(pid int) (unix.WaitStatus, error) {
+	var status unix.WaitStatus
 	for {
-		status, err := waitThread(pid)
+		_, err := unix.Wait4(pid, &status, unix.WUNTRACED|unix.WCONTINUED, nil)
+		if err == unix.EINTR {
+			continue
+		}
+		return status, err
+	}
+}
+
+// seizing is what seize keeps while the seized target goes from its group
+// stop to the signal-delivery stop of the SIGCONT: the signal mask to put
+// back at that stop, if SIGCONT was unblocked in it, and the signals
+// reported before it, to send again.
+type seizing struct {
+	pid    int
+	mask   uint64
+	masked bool
+	held   []unix.Signal
+}
+
+// resumeToCont resumes the target stop by stop until the signal-delivery
+// stop of the SIGCONT, where it leaves it.
+func (sz *seizing) resumeToCont() error {
+	for {
+		status, err := waitThread(sz.pid)
 		if err != nil {
 			return err
 		}
 		switch {
 		case status.Stopped() && status.StopSignal() == unix.SIGCONT && uint32(status)>>16 == 0:
-			if masked {
-				if err := signalMask(pid, unix.PTRACE_SETSIGMASK, &mask); err != nil {
-					return err
-				}
-			}
-			for _, sig := range held {
-				if err := unix.Tgkill(pid, pid, sig); err != nil {
-					return err
-				}
-			}
-			return nil
+			return sz.restore()
 		case status.Stopped() && uint32(status)>>16 == unix.PTRACE_EVENT_STOP:
-			if !masked {
-				if err := signalMask(pid, unix.PTRACE_GETSIGMASK, &mask); err != nil {
-					return err
-				}
-				unblocked := mask &^ (1 << (unix.SIGCONT - 1))
-				if err := signalMask(pid, unix.PTRACE_SETSIGMASK, &unblocked); err != nil {
-					return err
-				}
-				masked = true
-			}
-			if err := unix.PtraceSyscall(pid, 0); err != nil {
+			if err := sz.unblock(); err != nil {
 				return err
 			}
 		case status.Stopped() && uint32(status)>>16 == 0 && status.StopSignal() != unix.SIGTRAP|0x80:
-			held = append(held, status.StopSignal())
-			if err := unix.PtraceSyscall(pid, 0); err != nil {
-				return err
-			}
+			sz.held = append(sz.held, status.StopSignal())
 		default:
 			return fmt.Errorf("unexpected stop while seizing the target: %#x", uint32(status))
 		}
+		if err := unix.PtraceSyscall(sz.pid, 0); err != nil {
+			return err
+		}
 	}
+}
+
+// unblock removes SIGCONT from the target's signal mask, once, and keeps the
+// mask the target had.
+func (sz *seizing) unblock() error {
+	if sz.masked {
+		return nil
+	}
+	if err := signalMask(sz.pid, unix.PTRACE_GETSIGMASK, &sz.mask); err != nil {
+		return err
+	}
+	unblocked := sz.mask &^ (1 << (unix.SIGCONT - 1))
+	if err := signalMask(sz.pid, unix.PTRACE_SETSIGMASK, &unblocked); err != nil {
+		return err
+	}
+	sz.masked = true
+	return nil
+}
+
+// restore puts back the signal mask unblock changed and sends the held
+// signals to the target again.
+func (sz *seizing) restore() error {
+	if sz.masked {
+		if err := signalMask(sz.pid, unix.PTRACE_SETSIGMASK, &sz.mask); err != nil {
+			return err
+		}
+	}
+	for _, sig := range sz.held {
+		if err := unix.Tgkill(sz.pid, sz.pid, sig); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // seccompMode returns the Seccomp field of the thread's status.
@@ -2086,66 +2120,81 @@ func hookSummary(result *inject.LookupResultRaw) string {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		fmt.Fprintf(&b, "hook %q (%s", hook.Name, hook.Kind)
-		if hook.MapName != "" {
-			fmt.Fprintf(&b, " map %q", hook.MapName)
-		}
-		if hook.Generic {
-			b.WriteString(" generic")
-			var named []string
-			atRuntime := false
-			for _, site := range hook.Sites {
-				if site.MapName == "" {
-					atRuntime = true
-				} else if !slices.Contains(named, site.MapName) {
-					named = append(named, site.MapName)
-				}
-			}
-			for _, name := range named {
-				fmt.Fprintf(&b, " map %q", name)
-			}
-			if atRuntime {
-				b.WriteString(" runtime map")
-			}
-		}
-		if hook.Untrusted {
-			b.WriteString(", untrusted pointers")
-		}
-		if hook.Copied {
-			b.WriteString(", value copied to stack")
-		}
-		if hook.Static {
-			b.WriteString(", static")
-		}
-		if hook.Dispatch {
-			b.WriteString(", dispatch")
-		}
-		for j, site := range hook.Sites {
-			if j == 0 {
-				b.WriteString(", site pc")
-			} else {
-				b.WriteByte(',')
-			}
-			fmt.Fprintf(&b, " %d", site.SitePC)
-		}
-		b.WriteByte(')')
+		writeHookSummary(&b, hook)
 	}
 	for _, site := range result.Skipped {
-		if unmatchedMapsName(site) {
-			fmt.Fprintf(&b, "; skipped map %q (%s)", site.MapName, site.Reason)
-			continue
-		}
-		if inject.UnknownCallsName(site) {
-			fmt.Fprintf(&b, "; skipped call %q (%s)", site.Call, site.Reason)
-			continue
-		}
-		if site.KernelAdded {
-			fmt.Fprintf(&b, "; call %q (%s)", site.Call, site.Reason)
-			continue
-		}
-		fmt.Fprintf(&b, "; skipped pc %d (%s)", site.SitePC, site.Reason)
+		writeSkippedSummary(&b, site)
 	}
 	return b.String()
+}
+
+// writeHookSummary writes the hookSummary entry of one hook.
+func writeHookSummary(b *strings.Builder, hook inject.LookupHook) {
+	fmt.Fprintf(b, "hook %q (%s", hook.Name, hook.Kind)
+	if hook.MapName != "" {
+		fmt.Fprintf(b, " map %q", hook.MapName)
+	}
+	if hook.Generic {
+		b.WriteString(" generic")
+		writeGenericMaps(b, hook.Sites)
+	}
+	if hook.Untrusted {
+		b.WriteString(", untrusted pointers")
+	}
+	if hook.Copied {
+		b.WriteString(", value copied to stack")
+	}
+	if hook.Static {
+		b.WriteString(", static")
+	}
+	if hook.Dispatch {
+		b.WriteString(", dispatch")
+	}
+	for j, site := range hook.Sites {
+		if j == 0 {
+			b.WriteString(", site pc")
+		} else {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(b, " %d", site.SitePC)
+	}
+	b.WriteByte(')')
+}
+
+// writeGenericMaps writes the maps of a generic hook's sites: each map a
+// site references directly, once, then "runtime map" when a site's map is
+// known only at run time.
+func writeGenericMaps(b *strings.Builder, sites []inject.LookupSite) {
+	var named []string
+	atRuntime := false
+	for _, site := range sites {
+		if site.MapName == "" {
+			atRuntime = true
+		} else if !slices.Contains(named, site.MapName) {
+			named = append(named, site.MapName)
+		}
+	}
+	for _, name := range named {
+		fmt.Fprintf(b, " map %q", name)
+	}
+	if atRuntime {
+		b.WriteString(" runtime map")
+	}
+}
+
+// writeSkippedSummary writes the hookSummary entry of one skipped site or
+// name.
+func writeSkippedSummary(b *strings.Builder, site inject.LookupSite) {
+	switch {
+	case unmatchedMapsName(site):
+		fmt.Fprintf(b, "; skipped map %q (%s)", site.MapName, site.Reason)
+	case inject.UnknownCallsName(site):
+		fmt.Fprintf(b, "; skipped call %q (%s)", site.Call, site.Reason)
+	case site.KernelAdded:
+		fmt.Fprintf(b, "; call %q (%s)", site.Call, site.Reason)
+	default:
+		fmt.Fprintf(b, "; skipped pc %d (%s)", site.SitePC, site.Reason)
+	}
 }
 
 // unmatchedMapsName reports a skipped entry for a Maps name that matches no
@@ -2191,32 +2240,53 @@ func extractRaw(r *remote, attr []byte, spec *btf.Spec) (inject.RawProgram, erro
 		if err != nil {
 			return p, err
 		}
-		// A map without BTF (often a program array) keeps its identity; the
-		// transform skips or refuses lookups that need its types.
-		var key, value btf.Type
-		if id := u32(info, 64); id != 0 {
-			types, err := kernelBTF(id)
-			if err != nil {
-				return p, fmt.Errorf("map fd %d BTF: %w", fd, err)
-			}
-			// A zero type id is a side declared only by size; it stays nil.
-			if kid := u32(info, 68); kid != 0 {
-				if key, err = types.TypeByID(btf.TypeID(kid)); err != nil {
-					return p, err
-				}
-			}
-			if vid := u32(info, 72); vid != 0 {
-				if value, err = types.TypeByID(btf.TypeID(vid)); err != nil {
-					return p, err
-				}
-			}
-		}
-		m := inject.RawMap{Name: cstring(info[24:40]), Type: ebpf.MapType(u32(info, 0)), KeySize: u32(info, 8), ValueSize: u32(info, 12), Flags: u32(info, 20), BTFID: btf.ID(u32(info, 64)), Key: key, Value: value}
-		if m.Type == ebpf.ArrayOfMaps || m.Type == ebpf.HashOfMaps {
-			// The kernel does not report the inner-map template's flags.
-			m.InnerFlags = unix.BPF_F_RDONLY_PROG
+		m, err := rawMapFromInfo(fd, info)
+		if err != nil {
+			return p, err
 		}
 		p.Maps[fd] = m
 	}
 	return p, nil
+}
+
+// rawMapFromInfo is the map behind the tracee's descriptor fd as its
+// bpf_map_info describes it, with the key and value types of its BTF.
+func rawMapFromInfo(fd int32, info []byte) (inject.RawMap, error) {
+	key, value, err := mapInfoTypes(fd, info)
+	if err != nil {
+		return inject.RawMap{}, err
+	}
+	m := inject.RawMap{Name: cstring(info[24:40]), Type: ebpf.MapType(u32(info, 0)), KeySize: u32(info, 8), ValueSize: u32(info, 12), Flags: u32(info, 20), BTFID: btf.ID(u32(info, 64)), Key: key, Value: value}
+	if m.Type == ebpf.ArrayOfMaps || m.Type == ebpf.HashOfMaps {
+		// The kernel does not report the inner-map template's flags.
+		m.InnerFlags = unix.BPF_F_RDONLY_PROG
+	}
+	return m, nil
+}
+
+// mapInfoTypes returns the key and value types that the bpf_map_info of the
+// tracee's descriptor fd names in the map's kernel BTF.
+func mapInfoTypes(fd int32, info []byte) (key, value btf.Type, err error) {
+	// A map without BTF (often a program array) keeps its identity; the
+	// transform skips or refuses lookups that need its types.
+	id := u32(info, 64)
+	if id == 0 {
+		return nil, nil, nil
+	}
+	types, err := kernelBTF(id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("map fd %d BTF: %w", fd, err)
+	}
+	// A zero type id is a side declared only by size; it stays nil.
+	if kid := u32(info, 68); kid != 0 {
+		if key, err = types.TypeByID(btf.TypeID(kid)); err != nil {
+			return nil, nil, err
+		}
+	}
+	if vid := u32(info, 72); vid != 0 {
+		if value, err = types.TypeByID(btf.TypeID(vid)); err != nil {
+			return nil, nil, err
+		}
+	}
+	return key, value, nil
 }

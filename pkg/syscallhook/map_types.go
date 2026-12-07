@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -141,46 +142,9 @@ func mapTypesLive(p *inject.RawProgram, name string) (int32, inject.RawMap, erro
 func mapType(types *btf.Spec, name string, fallback btf.Type, size uint32, side string) (btf.Type, error) {
 	typ := fallback
 	if name != "" {
-		if types == nil {
-			return nil, fmt.Errorf("map types ELF: no BTF for map_btf.%s_type %q", side, name)
-		}
-		matches, err := types.AnyTypesByName(name)
-		if err != nil && !errors.Is(err, btf.ErrNotFound) {
-			return nil, fmt.Errorf("map types ELF: map_btf.%s_type %q: %w", side, name, err)
-		}
-		// cilium/ebpf v0.22.0 AnyTypesByName can leave non-exact candidates, so filter them ourselves.
-		var exact []btf.Type
-		for _, candidate := range matches {
-			if candidate.TypeName() != name {
-				continue
-			}
-			if n, err := btf.Sizeof(candidate); err != nil || n <= 0 {
-				continue // Forward declarations and other unsized entries are not layouts.
-			}
-			duplicate := false
-			for _, previous := range exact {
-				if reflect.DeepEqual(btf.UnderlyingType(candidate), btf.UnderlyingType(previous)) {
-					duplicate = true
-					break
-				}
-			}
-			if !duplicate {
-				exact = append(exact, candidate)
-			}
-		}
-		matches = exact
-		if len(matches) == 0 {
-			return nil, fmt.Errorf("map types ELF: map_btf.%s_type %q missing or has no sized layout", side, name)
-		}
-		if len(matches) != 1 {
-			return nil, fmt.Errorf("map types ELF: ambiguous map_btf.%s_type %q (%d distinct layouts)", side, name, len(matches))
-		}
-		typ = matches[0]
-		if fallback != nil {
-			if !reflect.DeepEqual(btf.UnderlyingType(typ), btf.UnderlyingType(fallback)) {
-				return nil, fmt.Errorf("map types ELF: map_btf.%s_type %q would replace the ELF map's declared type %q", side, name, fallback.TypeName())
-			}
-			typ = fallback
+		var err error
+		if typ, err = namedMapType(types, name, fallback, side); err != nil {
+			return nil, err
 		}
 	}
 	if typ == nil {
@@ -197,4 +161,54 @@ func mapType(types *btf.Spec, name string, fallback btf.Type, size uint32, side 
 		return nil, fmt.Errorf("map types ELF: %s BTF size mismatch: want %d, got %d", side, size, n)
 	}
 	return typ, nil
+}
+
+// namedMapType resolves map_btf.<side>_type name to the one sized layout of
+// that name in types. A side the ELF map declares (fallback) accepts only
+// its own layout and keeps the declared type.
+func namedMapType(types *btf.Spec, name string, fallback btf.Type, side string) (btf.Type, error) {
+	if types == nil {
+		return nil, fmt.Errorf("map types ELF: no BTF for map_btf.%s_type %q", side, name)
+	}
+	matches, err := types.AnyTypesByName(name)
+	if err != nil && !errors.Is(err, btf.ErrNotFound) {
+		return nil, fmt.Errorf("map types ELF: map_btf.%s_type %q: %w", side, name, err)
+	}
+	// cilium/ebpf v0.22.0 AnyTypesByName can leave non-exact candidates, so filter them ourselves.
+	matches = exactLayouts(matches, name)
+	if len(matches) == 0 {
+		return nil, fmt.Errorf("map types ELF: map_btf.%s_type %q missing or has no sized layout", side, name)
+	}
+	if len(matches) != 1 {
+		return nil, fmt.Errorf("map types ELF: ambiguous map_btf.%s_type %q (%d distinct layouts)", side, name, len(matches))
+	}
+	typ := matches[0]
+	if fallback == nil {
+		return typ, nil
+	}
+	if !reflect.DeepEqual(btf.UnderlyingType(typ), btf.UnderlyingType(fallback)) {
+		return nil, fmt.Errorf("map types ELF: map_btf.%s_type %q would replace the ELF map's declared type %q", side, name, fallback.TypeName())
+	}
+	return fallback, nil
+}
+
+// exactLayouts keeps the candidates named exactly name that have a size,
+// one for each distinct underlying type.
+func exactLayouts(candidates []btf.Type, name string) []btf.Type {
+	var exact []btf.Type
+	for _, candidate := range candidates {
+		if candidate.TypeName() != name {
+			continue
+		}
+		if n, err := btf.Sizeof(candidate); err != nil || n <= 0 {
+			continue // Forward declarations and other unsized entries are not layouts.
+		}
+		duplicate := slices.ContainsFunc(exact, func(previous btf.Type) bool {
+			return reflect.DeepEqual(btf.UnderlyingType(candidate), btf.UnderlyingType(previous))
+		})
+		if !duplicate {
+			exact = append(exact, candidate)
+		}
+	}
+	return exact
 }
