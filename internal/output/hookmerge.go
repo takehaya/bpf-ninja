@@ -225,7 +225,8 @@ func checkHookOptions(o []byte) (hasID bool, err error) {
 	if len(o) == 0 {
 		return false, nil
 	}
-	var sawComment, sawEnd bool
+	var seen hookOptions
+	var sawEnd bool
 	for pos := 0; pos < len(o); {
 		if len(o)-pos < 4 {
 			return false, fmt.Errorf("truncated hook EPB option header")
@@ -242,33 +243,47 @@ func checkHookOptions(o []byte) (hasID bool, err error) {
 		if pos+n > len(o) {
 			return false, fmt.Errorf("hook EPB option %d overruns the block", code)
 		}
-		switch code {
-		case epbOptPacketID:
-			if hasID {
-				return false, fmt.Errorf("duplicate epb_packetid")
-			}
-			if sawComment {
-				return false, fmt.Errorf("epb_packetid after opt_comment")
-			}
-			if n != 8 || binary.LittleEndian.Uint64(o[pos:]) == 0 {
-				return false, fmt.Errorf("invalid epb_packetid")
-			}
-			hasID = true
-		case epbOptComment:
-			if sawComment {
-				return false, fmt.Errorf("duplicate opt_comment")
-			}
-			if n == 0 {
-				return false, fmt.Errorf("empty opt_comment")
-			}
-			sawComment = true
-		default:
-			return false, fmt.Errorf("unexpected hook EPB option %d", code)
+		if err := seen.add(code, o[pos:pos+n]); err != nil {
+			return false, err
 		}
 		pos += (n + 3) &^ 3
 	}
 	if !sawEnd {
 		return false, fmt.Errorf("hook EPB options missing opt_endofopt")
 	}
-	return hasID, nil
+	return seen.packetID, nil
+}
+
+// hookOptions is which of a hook EPB's options checkHookOptions has passed.
+type hookOptions struct {
+	packetID, comment bool
+}
+
+// add checks the option code with value val against the ones before it:
+// each at most once, the epb_packetid first.
+func (s *hookOptions) add(code uint16, val []byte) error {
+	switch code {
+	case epbOptPacketID:
+		if s.packetID {
+			return fmt.Errorf("duplicate epb_packetid")
+		}
+		if s.comment {
+			return fmt.Errorf("epb_packetid after opt_comment")
+		}
+		if len(val) != 8 || binary.LittleEndian.Uint64(val) == 0 {
+			return fmt.Errorf("invalid epb_packetid")
+		}
+		s.packetID = true
+	case epbOptComment:
+		if s.comment {
+			return fmt.Errorf("duplicate opt_comment")
+		}
+		if len(val) == 0 {
+			return fmt.Errorf("empty opt_comment")
+		}
+		s.comment = true
+	default:
+		return fmt.Errorf("unexpected hook EPB option %d", code)
+	}
+	return nil
 }

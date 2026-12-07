@@ -58,17 +58,11 @@ func run() error {
 	}
 	defer coll.Close()
 	// observerLayout puts the latency entry observer first, before either push.
-	for _, name := range names {
-		p, ok := coll.Programs[name]
-		if !ok {
-			return fmt.Errorf("%s object lacks program %q", kind, name)
-		}
-		l, err := link.AttachTracing(link.TracingOptions{Program: p})
-		if err != nil {
-			return err
-		}
-		defer func() { _ = l.Close() }()
+	detach, err := attachObservers(coll, kind, names)
+	if err != nil {
+		return err
 	}
+	defer detach()
 	m, ok := coll.Maps[mapName]
 	if !ok {
 		return fmt.Errorf("%s object lacks map %q", kind, mapName)
@@ -90,6 +84,38 @@ func run() error {
 		return err
 	}
 	go func() { <-ctx.Done(); _ = rd.Close() }()
+	return printEvents(rd, kind)
+}
+
+// attachObservers attaches the named programs of coll in order and returns
+// the func that detaches them, last first. When one cannot be attached it
+// detaches the earlier ones itself.
+func attachObservers(coll *ebpf.Collection, kind string, names []string) (detach func(), err error) {
+	var links []link.Link
+	detach = func() {
+		for _, l := range slices.Backward(links) {
+			_ = l.Close()
+		}
+	}
+	for _, name := range names {
+		p, ok := coll.Programs[name]
+		if !ok {
+			detach()
+			return nil, fmt.Errorf("%s object lacks program %q", kind, name)
+		}
+		l, err := link.AttachTracing(link.TracingOptions{Program: p})
+		if err != nil {
+			detach()
+			return nil, err
+		}
+		links = append(links, l)
+	}
+	return detach, nil
+}
+
+// printEvents prints the events of a conditional or latency observer until
+// the reader is closed.
+func printEvents(rd *ringbuf.Reader, kind string) error {
 	for {
 		rec, err := rd.Read()
 		if errors.Is(err, ringbuf.ErrClosed) {
@@ -98,31 +124,50 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		b := rec.RawSample
-		switch kind {
-		case "conditional":
-			if len(b) != 32 {
-				return fmt.Errorf("conditional event size: %d", len(b))
-			}
-			op := binary.LittleEndian.Uint32(b)
-			if int(op) >= len(hooks) {
-				return fmt.Errorf("unknown op: %d", op)
-			}
-			fmt.Printf("hook=%s site=%d value=%d ret=%d cpu=%d\n", hooks[op], binary.LittleEndian.Uint32(b[4:]),
-				binary.LittleEndian.Uint64(b[8:]), int32(binary.LittleEndian.Uint64(b[16:])), binary.LittleEndian.Uint32(b[24:]))
-		case "latency":
-			if len(b) != 24 {
-				return fmt.Errorf("latency event size: %d", len(b))
-			}
-			op := binary.LittleEndian.Uint32(b[4:])
-			names := []string{"ninja_recent_push", "ninja_seen_push"}
-			if int(op) >= len(names) {
-				return fmt.Errorf("unknown latency op: %d", op)
-			}
-			fmt.Printf("hook=%s site=%d ret=%d ns=%d\n", names[op], binary.LittleEndian.Uint32(b),
-				int32(binary.LittleEndian.Uint64(b[8:])), binary.LittleEndian.Uint64(b[16:]))
+		if err := printEvent(kind, rec.RawSample); err != nil {
+			return err
 		}
 	}
+}
+
+// printEvent prints one event in the format of its observer kind.
+func printEvent(kind string, b []byte) error {
+	switch kind {
+	case "conditional":
+		return printConditional(b)
+	case "latency":
+		return printLatency(b)
+	}
+	return nil
+}
+
+// printConditional prints one event of the conditional observer.
+func printConditional(b []byte) error {
+	if len(b) != 32 {
+		return fmt.Errorf("conditional event size: %d", len(b))
+	}
+	op := binary.LittleEndian.Uint32(b)
+	if int(op) >= len(hooks) {
+		return fmt.Errorf("unknown op: %d", op)
+	}
+	fmt.Printf("hook=%s site=%d value=%d ret=%d cpu=%d\n", hooks[op], binary.LittleEndian.Uint32(b[4:]),
+		binary.LittleEndian.Uint64(b[8:]), int32(binary.LittleEndian.Uint64(b[16:])), binary.LittleEndian.Uint32(b[24:]))
+	return nil
+}
+
+// printLatency prints one event of the latency observer.
+func printLatency(b []byte) error {
+	if len(b) != 24 {
+		return fmt.Errorf("latency event size: %d", len(b))
+	}
+	op := binary.LittleEndian.Uint32(b[4:])
+	names := []string{"ninja_recent_push", "ninja_seen_push"}
+	if int(op) >= len(names) {
+		return fmt.Errorf("unknown latency op: %d", op)
+	}
+	fmt.Printf("hook=%s site=%d ret=%d ns=%d\n", names[op], binary.LittleEndian.Uint32(b),
+		int32(binary.LittleEndian.Uint64(b[8:])), binary.LittleEndian.Uint64(b[16:]))
+	return nil
 }
 
 // The loader waits for this file before running its first packet.

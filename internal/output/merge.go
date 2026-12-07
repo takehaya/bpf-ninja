@@ -88,64 +88,14 @@ func mergeFiles(inPaths []string, outPath string, cfg Config) error {
 	// Inputs are re-read through gopacket, which drops EPB options, so
 	// a merged file never carries packet ids: use the plain layout.
 	cfg.MultiPoint = false
-	var closers []*os.File
-	var readers []*pcapgo.NgReader
-	defer func() {
-		for _, f := range closers {
-			_ = f.Close()
-		}
-	}()
-
+	var in mergeInputs
+	defer in.close()
 	for _, p := range inPaths {
-		f, err := os.Open(p)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return fmt.Errorf("opening shard %s: %w", p, err)
-		}
-		if err := validatePcapBlocks(f); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("validating shard %s: %w", p, err)
-		}
-		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			_ = f.Close()
+		if err := in.open(p); err != nil {
 			return err
 		}
-		r, err := pcapgo.NewNgReader(f, pcapgo.DefaultNgReaderOptions)
-		if err != nil {
-			_ = f.Close()
-			return fmt.Errorf("reading shard %s header: %w", p, err)
-		}
-		closers = append(closers, f)
-		readers = append(readers, r)
 	}
-
-	// Exit-mode merge with no configured verdict interfaces (the
-	// standalone `bpf-ninja merge` subcommand does not know the hook):
-	// seed the output layout from the first input's interface table so
-	// the merged file keeps the shards' interface names whatever hook
-	// wrote them.
-	if cfg.IsFexit && len(cfg.Actions) == 0 && len(readers) > 0 {
-		r := readers[0]
-		for i := range r.NInterfaces() {
-			intf, ierr := r.Interface(i)
-			if ierr != nil {
-				break
-			}
-			cfg.Actions = append(cfg.Actions, ActionName{Value: uint32(i), Name: intf.Name})
-			if cfg.LinkType == 0 {
-				cfg.LinkType = intf.LinkType
-			}
-		}
-	}
-	if cfg.IsFexit && len(cfg.Actions) == 0 {
-		// Nothing usable to seed from (all inputs missing/unreadable),
-		// so there are no packets either: drop to the plain single-
-		// interface layout and still produce a valid empty pcap-ng at
-		// outPath, matching the non-fexit readerless behavior.
-		cfg = Config{LinkType: cfg.LinkType}
-	}
+	cfg = seedExitLayout(cfg, in.readers)
 
 	// Write to a temp file and rename on success so a mid-merge failure
 	// (disk full / short write) never leaves a truncated base file over the
@@ -163,55 +113,8 @@ func mergeFiles(inPaths []string, outPath string, cfg Config) error {
 		}
 	}()
 
-	// One reusable buffer per shard. The heap holds at most one item per
-	// shard at a time, and a shard's next packet is only read after its
-	// current item has been popped and written, so overwriting the buffer
-	// is safe and avoids a per-packet allocation across the whole merge.
-	bufs := make([][]byte, len(readers))
-	h := &mergeHeap{}
-	for i, r := range readers {
-		if it, err := nextItem(r, i, &bufs[i]); err == nil {
-			heap.Push(h, it)
-		} else if !errors.Is(err, io.EOF) {
-			return fmt.Errorf("reading shard packet: %w", err)
-		}
-	}
-
-	// Exit-mode interface mapping is by NAME, not index: each shard may
-	// have lazily added unknown-verdict interfaces in its own encounter
-	// order, so the same index can mean different verdicts across shards.
-	// ifaceMap caches source-index → output-id per reader.
-	ifaceMap := make([]map[int]int, len(readers))
-	outIface := func(rIdx, srcIdx int) int {
-		if !cfg.IsFexit {
-			return 0
-		}
-		m := ifaceMap[rIdx]
-		if m == nil {
-			m = map[int]int{}
-			ifaceMap[rIdx] = m
-		}
-		if id, ok := m[srcIdx]; ok {
-			return id
-		}
-		id := 0
-		if intf, ierr := readers[rIdx].Interface(srcIdx); ierr == nil {
-			id = out.ifaceIDByName(intf.Name)
-		}
-		m[srcIdx] = id
-		return id
-	}
-
-	for h.Len() > 0 {
-		it := heap.Pop(h).(mergeItem)
-		if err := out.writePacketIface(it.ts, it.data, it.origLen, outIface(it.idx, it.srcIface)); err != nil {
-			return fmt.Errorf("writing merged packet: %w", err)
-		}
-		if next, err := nextItem(readers[it.idx], it.idx, &bufs[it.idx]); err == nil {
-			heap.Push(h, next)
-		} else if !errors.Is(err, io.EOF) {
-			return fmt.Errorf("reading shard packet: %w", err)
-		}
+	if err := newShardMerge(in.readers, out, cfg.IsFexit).run(); err != nil {
+		return err
 	}
 
 	// Flush+close the temp before renaming so all bytes are on disk; a
@@ -224,6 +127,168 @@ func mergeFiles(inPaths []string, outPath string, cfg Config) error {
 	}
 	committed = true
 	return nil
+}
+
+// mergeInputs is the shard files of one merge that exist, each with the
+// reader the merge pulls its packets from.
+type mergeInputs struct {
+	files   []*os.File
+	readers []*pcapgo.NgReader
+}
+
+// open validates the shard at p and adds it with a reader at its first
+// packet. A missing shard is skipped.
+func (in *mergeInputs) open(p string) error {
+	f, err := os.Open(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("opening shard %s: %w", p, err)
+	}
+	if err := validatePcapBlocks(f); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("validating shard %s: %w", p, err)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		_ = f.Close()
+		return err
+	}
+	r, err := pcapgo.NewNgReader(f, pcapgo.DefaultNgReaderOptions)
+	if err != nil {
+		_ = f.Close()
+		return fmt.Errorf("reading shard %s header: %w", p, err)
+	}
+	in.files = append(in.files, f)
+	in.readers = append(in.readers, r)
+	return nil
+}
+
+// close closes every shard open added.
+func (in *mergeInputs) close() {
+	for _, f := range in.files {
+		_ = f.Close()
+	}
+}
+
+// seedExitLayout gives an exit-mode merge that has no verdict interfaces a
+// layout to write: the first input's interfaces, or the plain layout when
+// there is none to take.
+func seedExitLayout(cfg Config, readers []*pcapgo.NgReader) Config {
+	if !cfg.IsFexit || len(cfg.Actions) != 0 {
+		return cfg
+	}
+	// Exit-mode merge with no configured verdict interfaces (the
+	// standalone `bpf-ninja merge` subcommand does not know the hook):
+	// seed the output layout from the first input's interface table so
+	// the merged file keeps the shards' interface names whatever hook
+	// wrote them.
+	if len(readers) > 0 {
+		r := readers[0]
+		for i := range r.NInterfaces() {
+			intf, ierr := r.Interface(i)
+			if ierr != nil {
+				break
+			}
+			cfg.Actions = append(cfg.Actions, ActionName{Value: uint32(i), Name: intf.Name})
+			if cfg.LinkType == 0 {
+				cfg.LinkType = intf.LinkType
+			}
+		}
+	}
+	if len(cfg.Actions) == 0 {
+		// Nothing usable to seed from (all inputs missing/unreadable),
+		// so there are no packets either: drop to the plain single-
+		// interface layout and still produce a valid empty pcap-ng at
+		// outPath, matching the non-fexit readerless behavior.
+		cfg = Config{LinkType: cfg.LinkType}
+	}
+	return cfg
+}
+
+// shardMerge is the state of one k-way merge: the shard readers, the heap
+// of each shard's next packet, and the writer the packets go to in
+// timestamp order.
+type shardMerge struct {
+	readers []*pcapgo.NgReader
+	out     *Writer
+	isFexit bool
+	// One reusable buffer per shard. The heap holds at most one item per
+	// shard at a time, and a shard's next packet is only read after its
+	// current item has been popped and written, so overwriting the buffer
+	// is safe and avoids a per-packet allocation across the whole merge.
+	bufs [][]byte
+	h    *mergeHeap
+	// Exit-mode interface mapping is by NAME, not index: each shard may
+	// have lazily added unknown-verdict interfaces in its own encounter
+	// order, so the same index can mean different verdicts across shards.
+	// ifaceMap caches source-index → output-id per reader.
+	ifaceMap []map[int]int
+}
+
+// newShardMerge prepares the merge of readers into out; isFexit maps each
+// packet's interface by name, otherwise all go to interface 0.
+func newShardMerge(readers []*pcapgo.NgReader, out *Writer, isFexit bool) *shardMerge {
+	return &shardMerge{
+		readers:  readers,
+		out:      out,
+		isFexit:  isFexit,
+		bufs:     make([][]byte, len(readers)),
+		h:        &mergeHeap{},
+		ifaceMap: make([]map[int]int, len(readers)),
+	}
+}
+
+// run writes every shard's packets to out in timestamp order.
+func (m *shardMerge) run() error {
+	for i := range m.readers {
+		if err := m.advance(i); err != nil {
+			return err
+		}
+	}
+	for m.h.Len() > 0 {
+		it := heap.Pop(m.h).(mergeItem)
+		if err := m.out.writePacketIface(it.ts, it.data, it.origLen, m.outIface(it.idx, it.srcIface)); err != nil {
+			return fmt.Errorf("writing merged packet: %w", err)
+		}
+		if err := m.advance(it.idx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// advance puts shard i's next packet on the heap; a shard at its end adds
+// nothing.
+func (m *shardMerge) advance(i int) error {
+	it, err := nextItem(m.readers[i], i, &m.bufs[i])
+	if err == nil {
+		heap.Push(m.h, it)
+	} else if !errors.Is(err, io.EOF) {
+		return fmt.Errorf("reading shard packet: %w", err)
+	}
+	return nil
+}
+
+// outIface is the output interface id of interface srcIdx of shard rIdx.
+func (m *shardMerge) outIface(rIdx, srcIdx int) int {
+	if !m.isFexit {
+		return 0
+	}
+	ids := m.ifaceMap[rIdx]
+	if ids == nil {
+		ids = map[int]int{}
+		m.ifaceMap[rIdx] = ids
+	}
+	if id, ok := ids[srcIdx]; ok {
+		return id
+	}
+	id := 0
+	if intf, ierr := m.readers[rIdx].Interface(srcIdx); ierr == nil {
+		id = m.out.ifaceIDByName(intf.Name)
+	}
+	ids[srcIdx] = id
+	return id
 }
 
 // nextItem reads the next packet from a shard reader into the shard's

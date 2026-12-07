@@ -516,17 +516,11 @@ func resolveRetTypes(hs []helper, protoRets map[string][]retDecl, joins map[stri
 		if h.Kind != kindPointer {
 			continue
 		}
-		types := map[string]bool{}
+		var types map[string]bool
 		if _, ok := overrides[h.ID]; !ok {
-			for p := range joins[h.Name] {
-				for _, d := range protoRets[p] {
-					t, err := retType(d, lists)
-					if err != nil {
-						problems = append(problems, fmt.Sprintf("%d %s: %s: %v", h.ID, h.Name, p, err))
-					}
-					types[t] = true
-				}
-			}
+			var unread []string
+			types, unread = joinedRetTypes(h, protoRets, joins[h.Name], lists)
+			problems = append(problems, unread...)
 		}
 		if len(types) == 1 {
 			for t := range types {
@@ -541,6 +535,23 @@ func resolveRetTypes(hs []helper, protoRets map[string][]retDecl, joins map[stri
 		return fmt.Errorf("result types:\n\t%s", strings.Join(problems, "\n\t"))
 	}
 	return nil
+}
+
+// joinedRetTypes is the set of structs the result declarations of protos,
+// the prototypes h joins, give ("" for an untyped one), with a problem for
+// each declaration retType cannot read.
+func joinedRetTypes(h *helper, protoRets map[string][]retDecl, protos map[string]bool, lists map[string][]string) (types map[string]bool, problems []string) {
+	types = map[string]bool{}
+	for p := range protos {
+		for _, d := range protoRets[p] {
+			t, err := retType(d, lists)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("%d %s: %s: %v", h.ID, h.Name, p, err))
+			}
+			types[t] = true
+		}
+	}
+	return types, problems
 }
 
 // parseOverrides reads "id kind # reason" lines, at most one per id.
