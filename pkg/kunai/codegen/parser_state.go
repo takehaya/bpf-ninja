@@ -572,178 +572,26 @@ func (c *pmCtx) emitSelfEdgeDispatch() (asm.Instructions, error) {
 func (c *pmCtx) emitStateBody(state *vocab.ParseState, stateIdx int, isEntry bool) (asm.Instructions, asm.Instructions, error) {
 	selfLoop := transitionRefsState(state.Trans, stateIdx)
 	if vocab.IsMultiStateLoopEntry(c.machine.States, stateIdx) {
-		if c.canFallbackToBulkAdvance(stateIdx) {
-			return c.emitCounterDrivenBulkAdvance(state, stateIdx)
-		}
-		// Querying >=2 options of a length-byte TLV layer (TCP
-		// options) records N option positions into N distinct stack
-		// slots; the verifier then tracks the cross-product of which
-		// slot holds which position across the walk and blows its 1M
-		// instruction-processing budget (rejected on every kernel and
-		// host).
-		//
-		// The accumulator lowering (acc.go) sidesteps that for the
-		// supported shape — a pure conjunction of `<option.field> ==
-		// <const>` over the queried options — by collecting one RESULT
-		// BIT per leaf into a single slot instead of N positions into N
-		// slots, so exactly one recorded slot survives and the walk
-		// converges. When the plan is active for this layer take that
-		// path; the per-iteration prelude reads the live option field and
-		// ORs its match bit into the accumulator.
-		//
-		// Without an active plan, reject >=2 length-byte options at compile
-		// time with a clear diagnostic rather than emit bytecode the
-		// verifier will refuse. One option per filter still works on the
-		// normal path.
-		if options := c.queried.optionDemand(c.layer); c.isLengthByteOptionLoop(stateIdx) && len(options) >= 2 && c.accPlan.atomsFor(c.layer) == nil {
-			if c.pc != nil && c.pc.accWhy != "" {
-				return nil, nil, fmt.Errorf("%w: %q reads %d distinct options, and they cannot fold into one accumulator: %s", ErrNotImplemented, c.spec.Name, len(options), c.pc.accWhy)
-			}
-			return nil, nil, fmt.Errorf("%w: querying %d distinct options of %q in one filter is supported only when every read of them is an `<option>.<field> == <const>` equality, in the bracket or ANDed at the top level of the where clause (at most %d, where multiple fields on one option each count); rewrite the reads to that form — no `!=`, no ordering, no `in` — or query a single option", ErrNotImplemented, len(options), c.spec.Name, accMaxAtoms)
-		}
-		// Accumulator queries lower to one combined bpf_loop: the per-
-		// iteration cursor and accumulator forgets (emitAccPrelude /
-		// emitMultiStateCallback) make it converge for any option count, so
-		// a single TLV re-scan carries every queried option. The callback's
-		// branch-count guard is exempted for this converging shape (see
-		// emitMultiStateCallback).
-		return c.emitMultiStateSelfLoop(state, stateIdx)
+		return c.emitMultiStateLoopEntry(state, stateIdx)
 	}
 
 	if (len(state.Advances) > 0 || len(state.Counters) > 0) && state.OffsetAtEntry < 0 {
 		return nil, nil, fmt.Errorf("%w: state %q has dynamic R4 on entry; pkt.advance and counter ops require a static layer-entry offset", ErrNotImplemented, state.Name)
 	}
 
-	var insns asm.Instructions
-	stashAddr := inlineSelectAddr
-	// Running byte distance from layer-entry to R4. Updated as each
-	// extract emits its post-bounds Add.Imm; the Counters block reads
-	// the post-extract value to anchor primary-header byte loads.
-	fixedHs := state.OffsetAtEntry
+	b := inlineStateBody{c: c, state: state, stashAddr: inlineSelectAddr, fixedHs: state.OffsetAtEntry}
 	for i, ex := range state.Extracts {
-		exInsns, err := c.emitExtract(ex)
-		if err != nil {
+		if err := b.extract(ex, isEntry && i == 0); err != nil {
 			return nil, nil, err
 		}
-		insns = append(insns, exInsns...)
-		if isEntry && i == 0 && len(c.prePreds) > 0 {
-			// Predicates that neither a write-back nor a push count can
-			// affect run here, before the walk (byte-identical bytecode
-			// to the pre-D-032 layout, and a mismatch rejects before the
-			// walk).
-			preds, err := emitPredicates(c.prePreds, c.pc)
-			if err != nil {
-				return nil, nil, err
-			}
-			c.prePredsEmitted = true
-			insns = append(insns, preds...)
-		}
-		hs := ex.HeaderSize / 8
-		insns = append(insns, emitAdvance(hs))
-		fixedHs += hs
-		if vt, ok := variableTailFor(c.spec, ex.HeaderName); ok && !c.deferPrimaryTail(ex.HeaderName) {
-			if err := c.bindWriteBackSlot(&vt); err != nil {
-				return nil, nil, err
-			}
-			if state.Trans.Kind == vocab.TransSelect {
-				// Inline ABI: R0/R1 are scratch_start/end, R4 is the
-				// running offset (offsetBase). Use R3 as the load
-				// destination / pointer scratch and R5 as the scalar
-				// scratch.
-				stashInsns, err := emitStashSelectKeys(state.Trans.Select, c, stashEnv{
-					addrReg:      asm.R3,
-					scalarReg:    asm.R5,
-					offset:       offsetBase,
-					scratchStart: asm.R0,
-					scratchEnd:   asm.R1,
-				}, dslReject)
-				if err != nil {
-					return nil, nil, err
-				}
-				insns = append(insns, stashInsns...)
-				stashAddr = selectAddr{
-					dst:        asm.R3,
-					labelTag:   "vcase",
-					fromStash:  true,
-					stashR10:   asm.R10,
-					stashSlots: stashKeySlots,
-				}
-			}
-			tail, err := emitVariableTrailInline(hs, vt, dslReject)
-			if err != nil {
-				return nil, nil, err
-			}
-			insns = append(insns, tail...)
-			c.r4IsRange = true
-		}
-		// Count the push once the whole entry (fixed part and tail) is in
-		// bounds — the same point the self-loop callback counts at.
-		insns = append(insns, c.emitStackPushCount(ex, asm.R3,
-			func(slot int16) asm.Instruction { return asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord) },
-			func(slot int16) asm.Instruction { return asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord) })...)
 	}
-
-	// Counter ops precede advances, matching the supported source order. fixedHs is
-	// the byte distance from layer-entry to R4 — counter set loads
-	// the count from a primary-header byte at `R4 - fixedHs +
-	// LenByteOff`.
-	for _, op := range state.Counters {
-		distance, err := counterHeaderDistance(op, state.Extracts, fixedHs)
-		if err != nil {
-			return nil, nil, err
-		}
-		body, err := c.emitCounterOp(op, distance, inlineCounterEnv(), dslReject)
-		if err != nil {
-			return nil, nil, err
-		}
-		insns = append(insns, body...)
+	if err := b.counters(); err != nil {
+		return nil, nil, err
 	}
-
-	// Per-AdvanceOp emit: pkt.advance(...) has three template
-	// variants the loader has already lowered. Field and Lookahead
-	// templates share the variableTailSkip path; they differ only in
-	// the "bytes already advanced" arg (state.OffsetAtEntry vs 0).
-	// Literal templates are a fixed bounds-checked Add.Imm. Advances
-	// are mutually exclusive with Extracts (loader-enforced), so
-	// fixedHs is still equal to state.OffsetAtEntry here.
-	for _, adv := range state.Advances {
-		switch adv.Kind {
-		case vocab.AdvanceOpField:
-			// emitVariableTrailInline anchors its byte load at the
-			// layer-entry slot via state.OffsetAtEntry, which only
-			// matches a primary-header field. The loader admits aux-
-			// targeted advance for the SACK / RR option-with-trailing
-			// -array shape, but that form must live in a multi-state
-			// loop sibling whose state.OffsetAtEntry is undefined and
-			// therefore never reaches this inline path; reject loudly
-			// rather than emit a silently mis-anchored load.
-			if c.machine.AuxLayouts[adv.Target] != nil {
-				return nil, nil, fmt.Errorf("%w: pkt.advance via aux-header field (target=%q) outside a multi-state loop sibling is not supported", ErrNotImplemented, adv.Target)
-			}
-			vt := variableTailSkipFromHeaderLength(adv.Skip)
-			tail, err := emitVariableTrailInline(state.OffsetAtEntry, vt, dslReject)
-			if err != nil {
-				return nil, nil, err
-			}
-			insns = append(insns, tail...)
-			c.r4IsRange = true
-		case vocab.AdvanceOpLookahead:
-			// LenByteOff is R4-relative; pass hs=0 to skip the
-			// layer-entry adjustment emitVariableTrail folds in.
-			vt := variableTailSkipFromHeaderLength(adv.Skip)
-			tail, err := emitVariableTrailInline(0, vt, dslReject)
-			if err != nil {
-				return nil, nil, err
-			}
-			insns = append(insns, tail...)
-			c.r4IsRange = true
-		case vocab.AdvanceOpLiteral:
-			insns = append(insns, emitBounds(adv.LiteralBytes, dslReject)...)
-			insns = append(insns, emitAdvance(adv.LiteralBytes))
-		default:
-			return nil, nil, fmt.Errorf("%w: unknown AdvanceOp kind %d", ErrNotImplemented, adv.Kind)
-		}
+	if err := b.advances(); err != nil {
+		return nil, nil, err
 	}
+	insns, stashAddr := b.insns, b.stashAddr
 
 	// Only the inline non-stash path reads R4 live; stash mode pre-
 	// loaded the byte before any range-introducing emit, and callback
@@ -778,6 +626,218 @@ func (c *pmCtx) emitStateBody(state *vocab.ParseState, stateIdx int, isEntry boo
 	}
 	insns = append(insns, loopCall...)
 	return insns, callback, nil
+}
+
+// emitMultiStateLoopEntry lowers a state that enters a multi-state loop:
+// a counter-driven bulk advance when the walk can fall back to one,
+// otherwise the combined bpf_loop, after rejecting the option demand the
+// verifier cannot follow.
+func (c *pmCtx) emitMultiStateLoopEntry(state *vocab.ParseState, stateIdx int) (asm.Instructions, asm.Instructions, error) {
+	if c.canFallbackToBulkAdvance(stateIdx) {
+		return c.emitCounterDrivenBulkAdvance(state, stateIdx)
+	}
+	// Querying >=2 options of a length-byte TLV layer (TCP
+	// options) records N option positions into N distinct stack
+	// slots; the verifier then tracks the cross-product of which
+	// slot holds which position across the walk and blows its 1M
+	// instruction-processing budget (rejected on every kernel and
+	// host).
+	//
+	// The accumulator lowering (acc.go) sidesteps that for the
+	// supported shape — a pure conjunction of `<option.field> ==
+	// <const>` over the queried options — by collecting one RESULT
+	// BIT per leaf into a single slot instead of N positions into N
+	// slots, so exactly one recorded slot survives and the walk
+	// converges. When the plan is active for this layer take that
+	// path; the per-iteration prelude reads the live option field and
+	// ORs its match bit into the accumulator.
+	//
+	// Without an active plan, reject >=2 length-byte options at compile
+	// time with a clear diagnostic rather than emit bytecode the
+	// verifier will refuse. One option per filter still works on the
+	// normal path.
+	if options := c.queried.optionDemand(c.layer); c.isLengthByteOptionLoop(stateIdx) && len(options) >= 2 && c.accPlan.atomsFor(c.layer) == nil {
+		if c.pc != nil && c.pc.accWhy != "" {
+			return nil, nil, fmt.Errorf("%w: %q reads %d distinct options, and they cannot fold into one accumulator: %s", ErrNotImplemented, c.spec.Name, len(options), c.pc.accWhy)
+		}
+		return nil, nil, fmt.Errorf("%w: querying %d distinct options of %q in one filter is supported only when every read of them is an `<option>.<field> == <const>` equality, in the bracket or ANDed at the top level of the where clause (at most %d, where multiple fields on one option each count); rewrite the reads to that form — no `!=`, no ordering, no `in` — or query a single option", ErrNotImplemented, len(options), c.spec.Name, accMaxAtoms)
+	}
+	// Accumulator queries lower to one combined bpf_loop: the per-
+	// iteration cursor and accumulator forgets (emitAccPrelude /
+	// emitMultiStateCallback) make it converge for any option count, so
+	// a single TLV re-scan carries every queried option. The callback's
+	// branch-count guard is exempted for this converging shape (see
+	// emitMultiStateCallback).
+	return c.emitMultiStateSelfLoop(state, stateIdx)
+}
+
+// inlineStateBody accumulates the inline lowering of one state's
+// extracts, counter ops and advances for emitStateBody, in that order.
+type inlineStateBody struct {
+	c     *pmCtx
+	state *vocab.ParseState
+	insns asm.Instructions
+	// stashAddr is where the state's transition select reads its keys:
+	// live off R4 until a variable trail forces them into the stash slots.
+	stashAddr selectAddr
+	// Running byte distance from layer-entry to R4. Updated as each
+	// extract emits its post-bounds Add.Imm; the Counters block reads
+	// the post-extract value to anchor primary-header byte loads.
+	fixedHs int
+}
+
+// extract emits one extract of the state: its bounds check, the advance
+// past the header, the header's variable tail and the stack push count.
+// The layer's pre-walk predicates follow the bounds check of the entry
+// state's first extract (firstOfEntry).
+func (b *inlineStateBody) extract(ex vocab.ExtractOp, firstOfEntry bool) error {
+	c := b.c
+	exInsns, err := c.emitExtract(ex)
+	if err != nil {
+		return err
+	}
+	b.insns = append(b.insns, exInsns...)
+	if firstOfEntry && len(c.prePreds) > 0 {
+		// Predicates that neither a write-back nor a push count can
+		// affect run here, before the walk (byte-identical bytecode
+		// to the pre-D-032 layout, and a mismatch rejects before the
+		// walk).
+		preds, err := emitPredicates(c.prePreds, c.pc)
+		if err != nil {
+			return err
+		}
+		c.prePredsEmitted = true
+		b.insns = append(b.insns, preds...)
+	}
+	hs := ex.HeaderSize / 8
+	b.insns = append(b.insns, emitAdvance(hs))
+	b.fixedHs += hs
+	if vt, ok := variableTailFor(c.spec, ex.HeaderName); ok && !c.deferPrimaryTail(ex.HeaderName) {
+		if err := b.variableTail(hs, vt); err != nil {
+			return err
+		}
+	}
+	// Count the push once the whole entry (fixed part and tail) is in
+	// bounds — the same point the self-loop callback counts at.
+	b.insns = append(b.insns, c.emitStackPushCount(ex, asm.R3,
+		func(slot int16) asm.Instruction { return asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord) },
+		func(slot int16) asm.Instruction { return asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord) })...)
+	return nil
+}
+
+// variableTail skips the variable tail `vt` of the header just extracted
+// (`hs` bytes). When the state transitions on a select, the select keys
+// are stashed first and stashAddr switches to the stash slots, since the
+// skip moves R4 past the header they are read from (see emitStateBody).
+func (b *inlineStateBody) variableTail(hs int, vt variableTailSkip) error {
+	c := b.c
+	if err := c.bindWriteBackSlot(&vt); err != nil {
+		return err
+	}
+	if b.state.Trans.Kind == vocab.TransSelect {
+		// Inline ABI: R0/R1 are scratch_start/end, R4 is the
+		// running offset (offsetBase). Use R3 as the load
+		// destination / pointer scratch and R5 as the scalar
+		// scratch.
+		stashInsns, err := emitStashSelectKeys(b.state.Trans.Select, c, stashEnv{
+			addrReg:      asm.R3,
+			scalarReg:    asm.R5,
+			offset:       offsetBase,
+			scratchStart: asm.R0,
+			scratchEnd:   asm.R1,
+		}, dslReject)
+		if err != nil {
+			return err
+		}
+		b.insns = append(b.insns, stashInsns...)
+		b.stashAddr = selectAddr{
+			dst:        asm.R3,
+			labelTag:   "vcase",
+			fromStash:  true,
+			stashR10:   asm.R10,
+			stashSlots: stashKeySlots,
+		}
+	}
+	tail, err := emitVariableTrailInline(hs, vt, dslReject)
+	if err != nil {
+		return err
+	}
+	b.insns = append(b.insns, tail...)
+	c.r4IsRange = true
+	return nil
+}
+
+// counters emits the state's counter ops.
+//
+// Counter ops precede advances, matching the supported source order. fixedHs is
+// the byte distance from layer-entry to R4 — counter set loads
+// the count from a primary-header byte at `R4 - fixedHs +
+// LenByteOff`.
+func (b *inlineStateBody) counters() error {
+	for _, op := range b.state.Counters {
+		distance, err := counterHeaderDistance(op, b.state.Extracts, b.fixedHs)
+		if err != nil {
+			return err
+		}
+		body, err := b.c.emitCounterOp(op, distance, inlineCounterEnv(), dslReject)
+		if err != nil {
+			return err
+		}
+		b.insns = append(b.insns, body...)
+	}
+	return nil
+}
+
+// advances emits the state's pkt.advance ops.
+//
+// Per-AdvanceOp emit: pkt.advance(...) has three template
+// variants the loader has already lowered. Field and Lookahead
+// templates share the variableTailSkip path; they differ only in
+// the "bytes already advanced" arg (state.OffsetAtEntry vs 0).
+// Literal templates are a fixed bounds-checked Add.Imm. Advances
+// are mutually exclusive with Extracts (loader-enforced), so
+// fixedHs is still equal to state.OffsetAtEntry here.
+func (b *inlineStateBody) advances() error {
+	c := b.c
+	for _, adv := range b.state.Advances {
+		switch adv.Kind {
+		case vocab.AdvanceOpField:
+			// emitVariableTrailInline anchors its byte load at the
+			// layer-entry slot via state.OffsetAtEntry, which only
+			// matches a primary-header field. The loader admits aux-
+			// targeted advance for the SACK / RR option-with-trailing
+			// -array shape, but that form must live in a multi-state
+			// loop sibling whose state.OffsetAtEntry is undefined and
+			// therefore never reaches this inline path; reject loudly
+			// rather than emit a silently mis-anchored load.
+			if c.machine.AuxLayouts[adv.Target] != nil {
+				return fmt.Errorf("%w: pkt.advance via aux-header field (target=%q) outside a multi-state loop sibling is not supported", ErrNotImplemented, adv.Target)
+			}
+			vt := variableTailSkipFromHeaderLength(adv.Skip)
+			tail, err := emitVariableTrailInline(b.state.OffsetAtEntry, vt, dslReject)
+			if err != nil {
+				return err
+			}
+			b.insns = append(b.insns, tail...)
+			c.r4IsRange = true
+		case vocab.AdvanceOpLookahead:
+			// LenByteOff is R4-relative; pass hs=0 to skip the
+			// layer-entry adjustment emitVariableTrail folds in.
+			vt := variableTailSkipFromHeaderLength(adv.Skip)
+			tail, err := emitVariableTrailInline(0, vt, dslReject)
+			if err != nil {
+				return err
+			}
+			b.insns = append(b.insns, tail...)
+			c.r4IsRange = true
+		case vocab.AdvanceOpLiteral:
+			b.insns = append(b.insns, emitBounds(adv.LiteralBytes, dslReject)...)
+			b.insns = append(b.insns, emitAdvance(adv.LiteralBytes))
+		default:
+			return fmt.Errorf("%w: unknown AdvanceOp kind %d", ErrNotImplemented, adv.Kind)
+		}
+	}
+	return nil
 }
 
 // emitExtract emits the bounds check for one ExtractOp. The actual

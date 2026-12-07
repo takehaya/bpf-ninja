@@ -15,168 +15,218 @@ func (r *resolver) resolveWhere(w *ast.WhereExpr) (*ir.Condition, error) {
 		return nil, nil
 	}
 	c := &ir.Condition{Kind: w.Kind, Pos: w.Pos}
+	var err error
 	switch w.Kind {
 	case ast.WOr, ast.WAnd:
-		l, err := r.resolveWhere(w.Left)
-		if err != nil {
-			return nil, err
-		}
-		rt, err := r.resolveWhere(w.Right)
-		if err != nil {
-			return nil, err
-		}
-		c.Left, c.Right = l, rt
+		c.Left, c.Right, err = r.resolveWherePair(w.Left, w.Right)
 	case ast.WNot:
-		inner, err := r.resolveWhere(w.Inner)
-		if err != nil {
-			return nil, err
-		}
-		c.Inner = inner
+		c.Inner, err = r.resolveWhere(w.Inner)
 	case ast.WAtomArith:
-		al, err := r.resolveArith(w.ArithL)
-		if err != nil {
-			return nil, err
-		}
-		ar, err := r.resolveArith(w.ArithR)
-		if err != nil {
-			return nil, err
-		}
-		// Mid-width slice cmp (F12): when both sides are sliced
-		// fields with matching widths > 64 bits, desugar into an
-		// AND (for ==) / OR (for !=) of LDX-aligned sub-cmps. The
-		// sub-cmps each ride the existing single-LDX path, so no
-		// new emit is needed.
-		if rewritten := tryDesugarMultiLDXSliceCmp(al, ar, w.Op, w.Pos); rewritten != nil {
-			return rewritten, nil
-		}
-		c.ArithL, c.ArithR = al, ar
-		c.Op = w.Op
-		// Type checks: literal fit-check across the full arith tree
-		// and static divide/modulo-by-zero detection. See
-		// docs/ja/dsl-types.md §6.1, §7.
-		if err := checkArithCondition(c); err != nil {
-			return nil, err
-		}
-		// Optional F1 strict-arith pass: caller opt-in via
-		// resolve.Options.StrictArithLint promotes obvious overflow
-		// shapes (field + field, field - field with RHS ≥ LHS,
-		// field * field) from silent-wrap into a resolver error.
-		if r.opts.StrictArithLint {
-			if err := lintArithCondition(c); err != nil {
-				return nil, err
-			}
-		}
+		return r.resolveWhereArith(w, c)
 	case ast.WAtomLiteralCmp:
-		ref, err := r.resolveQualifiedField(w.LiteralField)
-		if err != nil {
-			return nil, err
-		}
-		if err := checkLiteralWidthShape(ref, w.LiteralValue, w.Pos); err != nil {
-			return nil, err
-		}
-		// Ordered cmp on network literals is forbidden by §6.2.
-		// Parser already gates this on the LHS-literal path, but the
-		// RHS-literal path admits the operator from parseArithExpr
-		// without a kind-aware check; reject here so both paths see
-		// the same diagnostic.
-		if w.LiteralOp != ast.CmpEq && w.LiteralOp != ast.CmpNeq {
-			kind := "CIDR"
-			switch w.LiteralValue.Kind {
-			case ast.ValIPv4, ast.ValIPv6, ast.ValMAC:
-				kind = "address"
-			}
-			return nil, errOrderedNotAllowed(w.Pos, w.LiteralOp, kind)
-		}
-		c.LiteralField = ref
-		c.LiteralValue = w.LiteralValue
-		c.LiteralOp = w.LiteralOp
+		err = r.resolveWhereLiteralCmp(w, c)
 	case ast.WAtomAction:
-		if r.allowedActions == nil {
-			return nil, errorf(w.Pos, "`action == %s` is not available on this host (no action atoms declared in caps)", w.ActionValue)
-		}
-		if _, ok := r.allowedActions[w.ActionValue]; !ok {
-			return nil, errUnknownActionLiteral(w.Pos, w.ActionValue, len(r.allowedActions))
-		}
-		c.ActionValue = w.ActionValue
+		err = r.resolveWhereAction(w, c)
 	case ast.WAny, ast.WAll:
-		inner, err := r.resolveWhere(w.Inner)
-		if err != nil {
-			return nil, err
-		}
-		c.Inner = inner
-		// The inner expression must reference exactly one aux header
-		// stack with no explicit index; that stack becomes the
-		// iteration target. Single-aux refs and primary fields stay
-		// constant within the iteration. We materialise the target
-		// here so codegen does not have to walk the IR again.
-		target, err := r.findQuantTarget(inner, w.Pos)
-		if err != nil {
-			return nil, err
-		}
-		c.QuantTarget = target
+		err = r.resolveWhereQuant(w, c)
 	case ast.WAtomBoolLit:
 		c.BoolLitValue = w.BoolLitValue
 	case ast.WAtomBoolExists:
-		// Re-attach the trailing `.exists` segment so resolveQualifiedField
-		// dispatches to the existing aux-exists path.
-		fpWithExists := &ast.FieldPath{
-			Parts: append(append([]string(nil), w.BoolField.Parts...), "exists"),
-			Pos:   w.BoolField.Pos,
-		}
-		if len(w.BoolField.Indices) > 0 {
-			fpWithExists.Indices = append([]*ast.IndexExpr(nil), w.BoolField.Indices...)
-		}
-		ref, err := r.resolveQualifiedField(fpWithExists)
-		if err != nil {
-			return nil, err
-		}
-		if !ref.IsExistsCheck() {
-			if ref.Aux == nil {
-				return nil, errorf(w.Pos, "%s does not name an aux header (`.exists` requires an aux reference)", w.BoolField.String())
-			}
-			// Resolver returned a field; collapse to the synthetic
-			// exists sentinel (Field == nil) for codegen.
-			ref.Field = nil
-		}
-		c.BoolField = ref
+		c.BoolField, err = r.resolveWhereBoolExists(w)
 	case ast.WAtomBoolValid:
-		// `<layer>.<option segment>.valid`: the layer's declared option
-		// region parsed without fault (spec D-029).
-		parts := w.BoolField.Parts
-		layer, err := r.lookupByQualifier(parts[0], w.Pos)
-		if err != nil {
-			return nil, err
-		}
-		if err := checkOptionsValid(layer, parts[1], w.BoolField.String(), w.Pos); err != nil {
-			return nil, err
-		}
-		// A reference with neither field nor aux: the absent-layer guard
-		// and the runtime-offset marking see the layer through it.
-		c.BoolField = &ir.FieldRef{Layer: layer}
+		c.BoolField, err = r.resolveWhereBoolValid(w)
 	case ast.WAtomBoolEq:
-		// Defense in depth: parser already blocks ordered cmp on Bool
-		// in maybeBoolEqTail, but a future parser refactor could let
-		// it slip past — reject here too so §12 T-Where-BoolEq's
-		// op_eq ∈ {==, !=} side condition is enforced at the IR
-		// boundary.
-		if w.BoolEqOp != ast.CmpEq && w.BoolEqOp != ast.CmpNeq {
-			return nil, errOrderedNotAllowed(w.Pos, w.BoolEqOp, "Bool")
-		}
-		left, err := r.resolveWhere(w.BoolL)
-		if err != nil {
-			return nil, err
-		}
-		right, err := r.resolveWhere(w.BoolR)
-		if err != nil {
-			return nil, err
-		}
-		c.BoolL = left
-		c.BoolR = right
-		c.BoolEqOp = w.BoolEqOp
+		err = r.resolveWhereBoolEq(w, c)
 	default:
 		return nil, errorf(w.Pos, "internal: unknown where kind %v", w.Kind)
 	}
+	if err != nil {
+		return nil, err
+	}
 	return c, nil
+}
+
+// resolveWherePair resolves the two operands of a binary where node,
+// left first; the right operand is not resolved when the left fails.
+func (r *resolver) resolveWherePair(left, right *ast.WhereExpr) (*ir.Condition, *ir.Condition, error) {
+	l, err := r.resolveWhere(left)
+	if err != nil {
+		return nil, nil, err
+	}
+	rt, err := r.resolveWhere(right)
+	if err != nil {
+		return nil, nil, err
+	}
+	return l, rt, nil
+}
+
+// resolveWhereArith resolves an arithmetic comparison atom into c and
+// type-checks it. It returns c, or the desugared condition that replaces
+// it when the comparison is a mid-width slice cmp.
+func (r *resolver) resolveWhereArith(w *ast.WhereExpr, c *ir.Condition) (*ir.Condition, error) {
+	al, err := r.resolveArith(w.ArithL)
+	if err != nil {
+		return nil, err
+	}
+	ar, err := r.resolveArith(w.ArithR)
+	if err != nil {
+		return nil, err
+	}
+	// Mid-width slice cmp (F12): when both sides are sliced
+	// fields with matching widths > 64 bits, desugar into an
+	// AND (for ==) / OR (for !=) of LDX-aligned sub-cmps. The
+	// sub-cmps each ride the existing single-LDX path, so no
+	// new emit is needed.
+	if rewritten := tryDesugarMultiLDXSliceCmp(al, ar, w.Op, w.Pos); rewritten != nil {
+		return rewritten, nil
+	}
+	c.ArithL, c.ArithR = al, ar
+	c.Op = w.Op
+	// Type checks: literal fit-check across the full arith tree
+	// and static divide/modulo-by-zero detection. See
+	// docs/ja/dsl-types.md §6.1, §7.
+	if err := checkArithCondition(c); err != nil {
+		return nil, err
+	}
+	// Optional F1 strict-arith pass: caller opt-in via
+	// resolve.Options.StrictArithLint promotes obvious overflow
+	// shapes (field + field, field - field with RHS ≥ LHS,
+	// field * field) from silent-wrap into a resolver error.
+	if r.opts.StrictArithLint {
+		if err := lintArithCondition(c); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// resolveWhereLiteralCmp resolves a `<field> <op> <network literal>`
+// atom into c, checking the literal's shape against the field and the
+// operator against the literal's kind.
+func (r *resolver) resolveWhereLiteralCmp(w *ast.WhereExpr, c *ir.Condition) error {
+	ref, err := r.resolveQualifiedField(w.LiteralField)
+	if err != nil {
+		return err
+	}
+	if err := checkLiteralWidthShape(ref, w.LiteralValue, w.Pos); err != nil {
+		return err
+	}
+	// Ordered cmp on network literals is forbidden by §6.2.
+	// Parser already gates this on the LHS-literal path, but the
+	// RHS-literal path admits the operator from parseArithExpr
+	// without a kind-aware check; reject here so both paths see
+	// the same diagnostic.
+	if w.LiteralOp != ast.CmpEq && w.LiteralOp != ast.CmpNeq {
+		kind := "CIDR"
+		switch w.LiteralValue.Kind {
+		case ast.ValIPv4, ast.ValIPv6, ast.ValMAC:
+			kind = "address"
+		}
+		return errOrderedNotAllowed(w.Pos, w.LiteralOp, kind)
+	}
+	c.LiteralField = ref
+	c.LiteralValue = w.LiteralValue
+	c.LiteralOp = w.LiteralOp
+	return nil
+}
+
+// resolveWhereAction resolves an `action == <name>` atom into c; the
+// name must be one of the action atoms the host declared.
+func (r *resolver) resolveWhereAction(w *ast.WhereExpr, c *ir.Condition) error {
+	if r.allowedActions == nil {
+		return errorf(w.Pos, "`action == %s` is not available on this host (no action atoms declared in caps)", w.ActionValue)
+	}
+	if _, ok := r.allowedActions[w.ActionValue]; !ok {
+		return errUnknownActionLiteral(w.Pos, w.ActionValue, len(r.allowedActions))
+	}
+	c.ActionValue = w.ActionValue
+	return nil
+}
+
+// resolveWhereQuant resolves an any/all quantifier into c: the inner
+// expression, then the aux header stack it iterates.
+func (r *resolver) resolveWhereQuant(w *ast.WhereExpr, c *ir.Condition) error {
+	inner, err := r.resolveWhere(w.Inner)
+	if err != nil {
+		return err
+	}
+	c.Inner = inner
+	// The inner expression must reference exactly one aux header
+	// stack with no explicit index; that stack becomes the
+	// iteration target. Single-aux refs and primary fields stay
+	// constant within the iteration. We materialise the target
+	// here so codegen does not have to walk the IR again.
+	target, err := r.findQuantTarget(inner, w.Pos)
+	if err != nil {
+		return err
+	}
+	c.QuantTarget = target
+	return nil
+}
+
+// resolveWhereBoolExists resolves a `<aux>.exists` Bool atom to the
+// exists-check reference codegen reads.
+func (r *resolver) resolveWhereBoolExists(w *ast.WhereExpr) (*ir.FieldRef, error) {
+	// Re-attach the trailing `.exists` segment so resolveQualifiedField
+	// dispatches to the existing aux-exists path.
+	fpWithExists := &ast.FieldPath{
+		Parts: append(append([]string(nil), w.BoolField.Parts...), "exists"),
+		Pos:   w.BoolField.Pos,
+	}
+	if len(w.BoolField.Indices) > 0 {
+		fpWithExists.Indices = append([]*ast.IndexExpr(nil), w.BoolField.Indices...)
+	}
+	ref, err := r.resolveQualifiedField(fpWithExists)
+	if err != nil {
+		return nil, err
+	}
+	if !ref.IsExistsCheck() {
+		if ref.Aux == nil {
+			return nil, errorf(w.Pos, "%s does not name an aux header (`.exists` requires an aux reference)", w.BoolField.String())
+		}
+		// Resolver returned a field; collapse to the synthetic
+		// exists sentinel (Field == nil) for codegen.
+		ref.Field = nil
+	}
+	return ref, nil
+}
+
+// resolveWhereBoolValid resolves a `.valid` Bool atom to a reference
+// naming the layer whose option region it tests.
+func (r *resolver) resolveWhereBoolValid(w *ast.WhereExpr) (*ir.FieldRef, error) {
+	// `<layer>.<option segment>.valid`: the layer's declared option
+	// region parsed without fault (spec D-029).
+	parts := w.BoolField.Parts
+	layer, err := r.lookupByQualifier(parts[0], w.Pos)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkOptionsValid(layer, parts[1], w.BoolField.String(), w.Pos); err != nil {
+		return nil, err
+	}
+	// A reference with neither field nor aux: the absent-layer guard
+	// and the runtime-offset marking see the layer through it.
+	return &ir.FieldRef{Layer: layer}, nil
+}
+
+// resolveWhereBoolEq resolves a `<bool> ==/!= <bool>` atom into c.
+func (r *resolver) resolveWhereBoolEq(w *ast.WhereExpr, c *ir.Condition) error {
+	// Defense in depth: parser already blocks ordered cmp on Bool
+	// in maybeBoolEqTail, but a future parser refactor could let
+	// it slip past — reject here too so §12 T-Where-BoolEq's
+	// op_eq ∈ {==, !=} side condition is enforced at the IR
+	// boundary.
+	if w.BoolEqOp != ast.CmpEq && w.BoolEqOp != ast.CmpNeq {
+		return errOrderedNotAllowed(w.Pos, w.BoolEqOp, "Bool")
+	}
+	left, right, err := r.resolveWherePair(w.BoolL, w.BoolR)
+	if err != nil {
+		return err
+	}
+	c.BoolL = left
+	c.BoolR = right
+	c.BoolEqOp = w.BoolEqOp
+	return nil
 }
 
 // findQuantTarget locates the single aux header stack the inner
