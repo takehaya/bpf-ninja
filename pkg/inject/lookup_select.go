@@ -19,7 +19,7 @@ func selectAutoLookups(sites []discoveredLookup, req LookupRequest, reserved []s
 		}
 		selected[name] = false
 	}
-	sel := autoLookupSelection{req: req, selected: selected, index: map[string]int{}}
+	sel := autoLookupSelection{req: req, selected: selected, index: map[autoGroupKey]int{}}
 	for _, site := range sites {
 		sel.place(site)
 	}
@@ -47,19 +47,31 @@ type autoLookupSelection struct {
 	// Empty selects every map.
 	selected        map[string]bool
 	groups, generic []lookupGroup
-	// index finds a group, in groups or generic, by its key and op.
-	index   map[string]int
+	// index finds a group's place in groups, or with a generic key in
+	// generic.
+	index   map[autoGroupKey]int
 	skipped []LookupSite
 }
 
-// add appends site to the group of key and site's op in groups, which is
-// s.groups or s.generic, starting the group with the first site.
-func (s *autoLookupSelection) add(groups []lookupGroup, key string, site discoveredLookup, isGeneric bool) []lookupGroup {
+// autoGroupKey identifies a group of an autoLookupSelection: the typed group
+// of op and the map of identity mapID, or with generic, where mapID is empty,
+// the generic group of op. A map's identity is thus never taken for a generic
+// group, whatever the map is called.
+type autoGroupKey struct {
+	generic bool
+	mapID   string
+	op      HookKind
+}
+
+// add appends site to the group of mapID and site's op in groups, which is
+// s.groups, or with isGeneric and no mapID s.generic, starting the group with
+// the first site.
+func (s *autoLookupSelection) add(groups []lookupGroup, mapID string, site discoveredLookup, isGeneric bool) []lookupGroup {
 	op := site.Op
 	if op == "" {
 		op = HookLookup
 	}
-	key += "\x00" + string(op)
+	key := autoGroupKey{generic: isGeneric, mapID: mapID, op: op}
 	i, ok := s.index[key]
 	if !ok {
 		i = len(groups)
@@ -98,7 +110,7 @@ func (s *autoLookupSelection) place(site discoveredLookup) {
 	}
 	if site.generic || site.typedOnly {
 		site.Reason = ""
-		s.generic = s.add(s.generic, "generic", site, true)
+		s.generic = s.add(s.generic, "", site, true)
 		return
 	}
 	if site.Reason != "" {
