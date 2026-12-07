@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -158,9 +159,11 @@ func (r *observerRun) capture() error {
 		iface = r.infos[0].IfaceName
 	}
 	label := captureTargetLabel(attached, iface)
-	h, ok := hook.ByProgramType(attached[0].EffectiveHookType())
+	hookType := attached[0].EffectiveHookType()
+	h, ok := hook.ByProgramType(hookType)
 	if !ok {
-		return hook.UnsupportedTypeError(r.targets[0].Type)
+		// The capture loop that releases the probe never starts.
+		return errors.Join(hook.UnsupportedTypeError(hookType), probe.Quiesce(), probe.Close())
 	}
 	cfg := r.outputConfig(h, multiPoint, layouts, probe)
 	var following *followManager
