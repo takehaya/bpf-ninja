@@ -7,6 +7,7 @@
 package injectcheck
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -495,7 +496,8 @@ func (ck *checker) bindTargets() error {
 	}
 	ck.targets = targets
 	funcStarts := originalFunctionStarts(ck.in, ck.premises.Frames)
-	for key, b := range targets {
+	for _, key := range targets.sorted() {
+		b := targets[key]
 		if !b.call {
 			continue // the entry target's site is -1
 		}
@@ -586,13 +588,13 @@ func (ck *checker) contextPremises() error {
 	if err != nil {
 		return err
 	}
-	for start, ctx := range callbacks {
-		if int(ctx.Arg) < ck.lowestAt(0) {
+	for _, start := range slices.Sorted(maps.Keys(callbacks)) {
+		if ctx := callbacks[start]; int(ctx.Arg) < ck.lowestAt(0) {
 			return reject(CtxProvenance, "the callback at %d gets fp%d, below the entry floor %d", start, ctx.Arg, ck.lowestAt(0))
 		}
 	}
-	for site, start := range callbackOwner {
-		if ck.floorAt(site) != ck.floorAt(start) {
+	for _, site := range slices.Sorted(maps.Keys(callbackOwner)) {
+		if start := callbackOwner[site]; ck.floorAt(site) != ck.floorAt(start) {
 			return reject(CtxProvenance, "callback site %d has floor %d, but the callback at %d stores the context below floor %d", site, ck.floorAt(site), start, ck.floorAt(start))
 		}
 	}
@@ -600,8 +602,8 @@ func (ck *checker) contextPremises() error {
 	if err != nil {
 		return err
 	}
-	for site, start := range passOwner {
-		if ck.floorAt(site) != ck.floorAt(start) {
+	for _, site := range slices.Sorted(maps.Keys(passOwner)) {
+		if start := passOwner[site]; ck.floorAt(site) != ck.floorAt(start) {
 			return reject(CtxProvenance, "site %d has floor %d, but its function at %d stores the context below floor %d", site, ck.floorAt(site), start, ck.floorAt(start))
 		}
 	}
@@ -673,7 +675,8 @@ func (ck *checker) claimPassLoads() error {
 // callback holding a site.
 func (ck *checker) claimCallbackPrologues() error {
 	gaps := ck.gaps
-	for start, ctx := range ck.callbacks {
+	for _, start := range slices.Sorted(maps.Keys(ck.callbacks)) {
+		ctx := ck.callbacks[start]
 		if len(gaps[0]) == 0 {
 			return reject(CtxProvenance, "callback at %d reads an entry context slot that is never spilled", start)
 		}
@@ -1343,6 +1346,15 @@ type targetBinding struct {
 
 type targetBindings map[targetKey]*targetBinding
 
+// sorted returns the keys by site and then by condition: a loop that may
+// stop at an error takes the targets in this order, so that the error it
+// reports is that of the lowest site and not of the map's order.
+func (b targetBindings) sorted() []targetKey {
+	return slices.SortedFunc(maps.Keys(b), func(x, y targetKey) int {
+		return cmp.Or(cmp.Compare(x.site, y.site), cmp.Compare(x.when, y.when))
+	})
+}
+
 func newTargetBindings(targets []SiteTarget, sites int, hooks map[int]bool) (targetBindings, error) {
 	b := make(targetBindings, len(targets))
 	whenBySite := map[int][]string{} // conditions in input order
@@ -1486,8 +1498,8 @@ func (b targetBindings) planned(site int, when TargetWhen, lookup bool) bool {
 }
 
 func (b targetBindings) checkUsed() error {
-	for key, target := range b {
-		if !target.used {
+	for _, key := range b.sorted() {
+		if target := b[key]; !target.used {
 			return reject(CallTarget, "planned site target is not called: site=%d when=%s hook=%d", key.site, key.when, target.hook)
 		}
 	}

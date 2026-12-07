@@ -176,8 +176,8 @@ func (s *callbackScan) checkSlots(targets targetBindings, frames []FrameFloor) e
 			return reject(CtxProvenance, "a frame floor starts at %d, inside the entry or a callback", frame.Start)
 		}
 	}
-	for key, binding := range targets {
-		if s.entry[key.site] && binding.ctx != nil && binding.ctx.Param == 0 && len(binding.ctx.Pass) == 0 {
+	for _, key := range targets.sorted() {
+		if binding := targets[key]; s.entry[key.site] && binding.ctx != nil && binding.ctx.Param == 0 && len(binding.ctx.Pass) == 0 {
 			return reject(CtxProvenance, "entry site %d names a context source, which would rewrite the slot callbacks read", key.site)
 		}
 	}

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -92,12 +94,13 @@ func canonicalFields(data []byte, typ reflect.Type) error {
 			}
 			allowed[name] = f.Type
 		}
-		for key, value := range fields {
+		// By name, so that the field an error names does not vary by run.
+		for _, key := range slices.Sorted(maps.Keys(fields)) {
 			t, ok := allowed[key]
 			if !ok {
 				return fmt.Errorf("unknown field %q", key)
 			}
-			if err := canonicalFields(value, t); err != nil {
+			if err := canonicalFields(fields[key], t); err != nil {
 				return fmt.Errorf("%s: %w", key, err)
 			}
 		}
