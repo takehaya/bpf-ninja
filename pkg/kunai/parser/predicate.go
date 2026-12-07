@@ -187,60 +187,79 @@ func (p *parser) tryParseIndexExpr() (*ast.IndexExpr, error) {
 	}
 	switch p.cur.Kind {
 	case lexer.TokInt:
-		v := p.cur.Int
-		if err := p.advance(); err != nil {
-			return nil, err
-		}
-		if p.cur.Kind == lexer.TokColon {
-			// Bit-slice `[lo:hi]`: half-open range, lo inclusive /
-			// hi exclusive. Bit 0 is the network-order MSB, matching
-			// the IETF convention users expect when reading e.g.
-			// `ipv6.src[0:32]` as "the first 32 bits".
-			if err := p.advance(); err != nil {
-				return nil, err
-			}
-			if p.cur.Kind != lexer.TokInt {
-				return nil, p.errorf(p.cur.Pos, "expected slice end after ':' in `[lo:hi]`, got %s", p.cur.Kind)
-			}
-			hi := p.cur.Int
-			if err := p.advance(); err != nil {
-				return nil, err
-			}
-			if _, err := p.expect(lexer.TokRBracket); err != nil {
-				return nil, err
-			}
-			if hi <= v {
-				return nil, p.errorf(openPos, "bit-slice [%d:%d] requires lo < hi", v, hi)
-			}
-			return &ast.IndexExpr{IsSlice: true, SliceLo: v, SliceHi: hi, Pos: openPos}, nil
-		}
-		if _, err := p.expect(lexer.TokRBracket); err != nil {
-			return nil, err
-		}
-		return &ast.IndexExpr{Int: v, IsInt: true, Pos: openPos}, nil
+		return p.parseIntIndex(openPos)
 	case lexer.TokIdent:
-		head, err := p.expect(lexer.TokIdent)
-		if err != nil {
-			return nil, err
-		}
-		// Inside the index brackets the field path may not carry
-		// further nested indices: that would invite ambiguity with
-		// the surrounding bracket. Reuse the dotted-path parse and
-		// then guard against nested indices.
-		fp, err := p.parseFieldPathFromHead(head)
-		if err != nil {
-			return nil, err
-		}
-		if hasAnyIndex(fp) {
-			return nil, p.errorf(openPos, "nested index inside index expression %q is not supported", fp.String())
-		}
-		if _, err := p.expect(lexer.TokRBracket); err != nil {
-			return nil, err
-		}
-		return &ast.IndexExpr{Field: fp, Pos: openPos}, nil
+		return p.parseFieldIndex(openPos)
 	default:
 		return nil, p.errorf(p.cur.Pos, "expected integer or field reference inside `[...]`, got %s", p.cur.Kind)
 	}
+}
+
+// parseIntIndex parses the rest of an index that opens with an int
+// literal (p.cur): the static index `[N]`, or the bit-slice `[lo:hi]`
+// when a ':' follows.
+func (p *parser) parseIntIndex(openPos ast.Position) (*ast.IndexExpr, error) {
+	v := p.cur.Int
+	if err := p.advance(); err != nil {
+		return nil, err
+	}
+	if p.cur.Kind == lexer.TokColon {
+		return p.parseBitSliceEnd(openPos, v)
+	}
+	if _, err := p.expect(lexer.TokRBracket); err != nil {
+		return nil, err
+	}
+	return &ast.IndexExpr{Int: v, IsInt: true, Pos: openPos}, nil
+}
+
+// parseBitSliceEnd parses `:hi]` of a bit-slice whose `[lo` is already
+// consumed, with p.cur on the ':'.
+func (p *parser) parseBitSliceEnd(openPos ast.Position, lo uint64) (*ast.IndexExpr, error) {
+	// Bit-slice `[lo:hi]`: half-open range, lo inclusive /
+	// hi exclusive. Bit 0 is the network-order MSB, matching
+	// the IETF convention users expect when reading e.g.
+	// `ipv6.src[0:32]` as "the first 32 bits".
+	if err := p.advance(); err != nil {
+		return nil, err
+	}
+	if p.cur.Kind != lexer.TokInt {
+		return nil, p.errorf(p.cur.Pos, "expected slice end after ':' in `[lo:hi]`, got %s", p.cur.Kind)
+	}
+	hi := p.cur.Int
+	if err := p.advance(); err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(lexer.TokRBracket); err != nil {
+		return nil, err
+	}
+	if hi <= lo {
+		return nil, p.errorf(openPos, "bit-slice [%d:%d] requires lo < hi", lo, hi)
+	}
+	return &ast.IndexExpr{IsSlice: true, SliceLo: lo, SliceHi: hi, Pos: openPos}, nil
+}
+
+// parseFieldIndex parses the rest of a dynamic index `[<proto>.<field>]`
+// with p.cur on the field path's leading identifier.
+func (p *parser) parseFieldIndex(openPos ast.Position) (*ast.IndexExpr, error) {
+	head, err := p.expect(lexer.TokIdent)
+	if err != nil {
+		return nil, err
+	}
+	// Inside the index brackets the field path may not carry
+	// further nested indices: that would invite ambiguity with
+	// the surrounding bracket. Reuse the dotted-path parse and
+	// then guard against nested indices.
+	fp, err := p.parseFieldPathFromHead(head)
+	if err != nil {
+		return nil, err
+	}
+	if hasAnyIndex(fp) {
+		return nil, p.errorf(openPos, "nested index inside index expression %q is not supported", fp.String())
+	}
+	if _, err := p.expect(lexer.TokRBracket); err != nil {
+		return nil, err
+	}
+	return &ast.IndexExpr{Field: fp, Pos: openPos}, nil
 }
 
 func ensureIndexLen(indices []*ast.IndexExpr, n int) []*ast.IndexExpr {

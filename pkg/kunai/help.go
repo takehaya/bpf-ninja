@@ -180,19 +180,7 @@ func WriteProtocolHelp(w io.Writer, name string) error {
 		return fmt.Errorf("unknown protocol %q (bundled: %s)", name, strings.Join(sortedProtocolNames(v), ", "))
 	}
 
-	bytes := protocolHeaderBytes(spec)
-	suffix := ""
-	if spec.HasVariableLayout() {
-		suffix = " minimum (variable layout, see Notes)"
-	}
-	if _, err := fmt.Fprintf(w, "%s — header %d bytes%s\n\n", spec.Name, bytes, suffix); err != nil {
-		return err
-	}
-
-	if _, err := io.WriteString(w, "Fields (bit width, running byte offset):\n"); err != nil {
-		return err
-	}
-	if err := writeFieldRows(w, "  ", len(spec.Fields), vocabFieldRow(spec.Fields)); err != nil {
+	if err := writeHeaderSummary(w, spec); err != nil {
 		return err
 	}
 
@@ -208,6 +196,34 @@ func WriteProtocolHelp(w io.Writer, name string) error {
 		}
 	}
 
+	if err := writeDispatchEdges(w, spec, v); err != nil {
+		return err
+	}
+	return writeLayoutNotes(w, spec)
+}
+
+// writeHeaderSummary prints the title line (protocol name and header
+// size) and the primary header's field rows.
+func writeHeaderSummary(w io.Writer, spec *vocab.ProtocolSpec) error {
+	bytes := protocolHeaderBytes(spec)
+	suffix := ""
+	if spec.HasVariableLayout() {
+		suffix = " minimum (variable layout, see Notes)"
+	}
+	if _, err := fmt.Fprintf(w, "%s — header %d bytes%s\n\n", spec.Name, bytes, suffix); err != nil {
+		return err
+	}
+
+	if _, err := io.WriteString(w, "Fields (bit width, running byte offset):\n"); err != nil {
+		return err
+	}
+	return writeFieldRows(w, "  ", len(spec.Fields), vocabFieldRow(spec.Fields))
+}
+
+// writeDispatchEdges prints the protocols that dispatch to spec and the
+// ones it dispatches to, one line per discriminating field. A protocol
+// with neither prints nothing.
+func writeDispatchEdges(w io.Writer, spec *vocab.ProtocolSpec, v map[string]*vocab.ProtocolSpec) error {
 	parents := dispatchParents(spec)
 	if len(parents) > 0 {
 		if _, err := fmt.Fprintf(w, "\nDispatched from: %s\n", strings.Join(parents, ", ")); err != nil {
@@ -216,44 +232,50 @@ func WriteProtocolHelp(w io.Writer, name string) error {
 	}
 
 	children := dispatchChildren(spec.Name, v)
-	if len(children) > 0 {
-		if _, err := io.WriteString(w, "Dispatches to:\n"); err != nil {
+	if len(children) == 0 {
+		return nil
+	}
+	if _, err := io.WriteString(w, "Dispatches to:\n"); err != nil {
+		return err
+	}
+	for _, edge := range children {
+		if _, err := fmt.Fprintf(w, "  via %-12s -> %s\n", edge.Field, strings.Join(edge.Children, ", ")); err != nil {
 			return err
 		}
-		for _, edge := range children {
-			if _, err := fmt.Fprintf(w, "  via %-12s -> %s\n", edge.Field, strings.Join(edge.Children, ", ")); err != nil {
-				return err
-			}
-		}
 	}
+	return nil
+}
 
+// writeLayoutNotes prints the Notes section of a variable-layout
+// protocol; a fixed-layout protocol prints nothing.
+func writeLayoutNotes(w io.Writer, spec *vocab.ProtocolSpec) error {
 	// Notes: emit one line per *present* variability source. Some
 	// protocols carry more than one (e.g. ipv4 has both a parser-block
 	// pkt.advance trailer AND a parser-machine version self-check), so
 	// the branches are independent — switch{first-match} would silently
 	// drop the second source.
-	if spec.HasVariableLayout() {
-		if _, err := io.WriteString(w, "\nNotes:\n"); err != nil {
+	if !spec.HasVariableLayout() {
+		return nil
+	}
+	if _, err := io.WriteString(w, "\nNotes:\n"); err != nil {
+		return err
+	}
+	if vs := spec.PrimaryAdvanceSkip(); vs != nil {
+		if _, err := fmt.Fprintf(w, "  variable trailer: ((byte@%d & 0x%x) >> %d) * %d - %d bytes past fixed header\n",
+			vs.LenByteOff, vs.LenMask, vs.LenShift, vs.Scale, vs.Base); err != nil {
 			return err
 		}
-		if vs := spec.PrimaryAdvanceSkip(); vs != nil {
-			if _, err := fmt.Fprintf(w, "  variable trailer: ((byte@%d & 0x%x) >> %d) * %d - %d bytes past fixed header\n",
-				vs.LenByteOff, vs.LenMask, vs.LenShift, vs.Scale, vs.Base); err != nil {
-				return err
-			}
-		}
-		if len(spec.FlagTriggers) > 0 {
-			if _, err := fmt.Fprintf(w, "  flag-triggered optional fields gated on byte@%d\n", spec.FlagsByteOffset); err != nil {
-				return err
-			}
-		}
-		if spec.ParseStateMachine != nil {
-			if _, err := io.WriteString(w, "  parser state machine (variable extension headers or self-validation)\n"); err != nil {
-				return err
-			}
+	}
+	if len(spec.FlagTriggers) > 0 {
+		if _, err := fmt.Fprintf(w, "  flag-triggered optional fields gated on byte@%d\n", spec.FlagsByteOffset); err != nil {
+			return err
 		}
 	}
-
+	if spec.ParseStateMachine != nil {
+		if _, err := io.WriteString(w, "  parser state machine (variable extension headers or self-validation)\n"); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
