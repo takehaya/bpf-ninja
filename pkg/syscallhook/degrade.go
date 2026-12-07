@@ -111,118 +111,168 @@ type retryResult[A any] struct {
 // added to sites that loaded. When the budget ends, sites not kept by then are
 // dropped with budgetUsedUp. The result is always a set a trial accepted.
 func retry[A any](sites []retrySite, why string, budget int, bare bool, trial func(drop map[uint32]string) (A, bool, string, error)) (retryResult[A], error) {
-	out := retryResult[A]{dropped: map[uint32]string{}}
-	refused := map[uint32]string{}
-	try := func(keep []retrySite) (bool, string, error) {
-		in := map[uint32]bool{}
-		for _, site := range keep {
-			in[site.pc] = true
-		}
-		drop := map[uint32]string{}
-		for _, site := range sites {
-			if !in[site.pc] {
-				drop[site.pc] = cmp.Or(refused[site.pc], budgetUsedUp)
-			}
-		}
-		budget--
-		out.trials++
-		art, ok, why, err := trial(drop)
-		if err == nil && ok {
-			out.art, out.loaded, out.kept = art, true, nil
-			for _, site := range keep {
-				out.kept = append(out.kept, site.pc)
-			}
-		}
-		return ok, why, err
-	}
-	finish := func() (retryResult[A], error) {
-		for _, site := range sites {
-			if out.loaded && !slices.Contains(out.kept, site.pc) {
-				out.dropped[site.pc] = cmp.Or(refused[site.pc], budgetUsedUp)
-			}
-		}
-		return out, nil
-	}
+	r := retrySearch[A]{sites: sites, budget: budget, trial: trial, out: retryResult[A]{dropped: map[uint32]string{}}, refused: map[uint32]string{}}
 	if budget <= 0 || len(sites) == 0 {
-		return out, nil
+		return r.out, nil
 	}
 	if !bare {
-		if ok, _, err := try(nil); err != nil || !ok {
-			return out, err
+		if ok, _, err := r.try(nil); err != nil || !ok {
+			return r.out, err
 		}
 	}
-	with := func(good []retrySite, more ...retrySite) []retrySite { return append(slices.Clone(good), more...) }
+	if err := r.search(why); err != nil {
+		return r.out, err
+	}
+	return r.finish()
+}
+
+// retrySearch is the state of one retry: its sites and trial, the trials
+// left of its budget, the result so far (out) and the reason of each site
+// dropped as refused in its combination (refused).
+type retrySearch[A any] struct {
+	sites   []retrySite
+	budget  int
+	trial   func(drop map[uint32]string) (A, bool, string, error)
+	out     retryResult[A]
+	refused map[uint32]string
+}
+
+// withSites returns good followed by more, in a slice of its own.
+func withSites(good []retrySite, more ...retrySite) []retrySite {
+	return append(slices.Clone(good), more...)
+}
+
+// try runs one trial with only the sites of keep, charges it to the budget
+// and, when the kernel accepted it, makes it the result.
+func (r *retrySearch[A]) try(keep []retrySite) (bool, string, error) {
+	in := map[uint32]bool{}
+	for _, site := range keep {
+		in[site.pc] = true
+	}
+	drop := map[uint32]string{}
+	for _, site := range r.sites {
+		if !in[site.pc] {
+			drop[site.pc] = cmp.Or(r.refused[site.pc], budgetUsedUp)
+		}
+	}
+	r.budget--
+	r.out.trials++
+	art, ok, why, err := r.trial(drop)
+	if err == nil && ok {
+		r.out.art, r.out.loaded, r.out.kept = art, true, nil
+		for _, site := range keep {
+			r.out.kept = append(r.out.kept, site.pc)
+		}
+	}
+	return ok, why, err
+}
+
+// finish returns the result, with the reason of every site it did not keep.
+func (r *retrySearch[A]) finish() (retryResult[A], error) {
+	for _, site := range r.sites {
+		if r.out.loaded && !slices.Contains(r.out.kept, site.pc) {
+			r.out.dropped[site.pc] = cmp.Or(r.refused[site.pc], budgetUsedUp)
+		}
+	}
+	return r.out, nil
+}
+
+// search keeps and drops sites, after the base, until none is left or the
+// budget ends (see retry); why is the kernel's message for all of them.
+func (r *retrySearch[A]) search(why string) error {
 	var good []retrySite
-	rest, known := sites, true // known: good plus rest is refused, with why
+	rest, known := r.sites, true // known: good plus rest is refused, with why
 	for len(rest) != 0 {
 		if !known {
-			if budget <= 0 {
-				break
+			if r.budget <= 0 {
+				return nil
 			}
-			ok, w, err := try(with(good, rest...))
-			if err != nil {
-				return out, err
-			}
-			if ok {
-				good, rest = with(good, rest...), nil
-				break
+			ok, w, err := r.try(withSites(good, rest...))
+			if err != nil || ok {
+				return err
 			}
 			why = w
 		}
 		known = false
-		lo, hi := 0, len(rest) // good+rest[:lo] loads, good+rest[:hi] is refused with why
-		for hi-lo > 1 && budget > 0 {
-			mid := (lo + hi) / 2
-			ok, w, err := try(with(good, rest[:mid]...))
-			if err != nil {
-				return out, err
-			}
-			if ok {
-				lo = mid
-			} else {
-				hi, why = mid, w
-			}
+		lo, w, found, err := r.bisect(good, rest, why)
+		if err != nil || !found {
+			return err
 		}
-		if hi-lo > 1 {
-			break
-		}
+		why = w
 		culprit := rest[lo]
-		good, rest = with(good, rest[:lo]...), rest[lo+1:]
-		refused[culprit.pc] = refusedHere(why)
-		var same []retrySite
-		for _, site := range rest {
-			if site.hook == culprit.hook {
-				same = append(same, site)
-			}
-		}
-		if len(same) > 1 && budget > 0 {
-			ok, _, err := try(with(good, same...))
-			if err != nil {
-				return out, err
-			}
-			if ok {
-				good, same = with(good, same...), nil
-			}
-		}
-		for _, site := range same {
-			if budget <= 0 {
-				break
-			}
-			ok, w, err := try(with(good, site))
-			if err != nil {
-				return out, err
-			}
-			if ok {
-				good = with(good, site)
-			} else {
-				refused[site.pc] = refusedHere(w)
-			}
+		good, rest = withSites(good, rest[:lo]...), rest[lo+1:]
+		r.refused[culprit.pc] = refusedHere(why)
+		if good, err = r.keepSameHook(good, sitesOfHook(rest, culprit.hook)); err != nil {
+			return err
 		}
 		rest = slices.DeleteFunc(slices.Clone(rest), func(site retrySite) bool {
-			return refused[site.pc] != "" || slices.Contains(good, site)
+			return r.refused[site.pc] != "" || slices.Contains(good, site)
 		})
 	}
-	return finish()
+	return nil
+}
+
+// bisect finds the longest prefix of rest that loads with good, given that
+// good loads and good plus rest is refused, with why: rest[:lo] is that
+// prefix, and the returned why is that of the trial with rest[lo] added.
+// found is false when the budget ended first.
+func (r *retrySearch[A]) bisect(good, rest []retrySite, why string) (lo int, _ string, found bool, err error) {
+	lo, hi := 0, len(rest) // good+rest[:lo] loads, good+rest[:hi] is refused with why
+	for hi-lo > 1 && r.budget > 0 {
+		mid := (lo + hi) / 2
+		ok, w, err := r.try(withSites(good, rest[:mid]...))
+		if err != nil {
+			return lo, why, false, err
+		}
+		if ok {
+			lo = mid
+		} else {
+			hi, why = mid, w
+		}
+	}
+	return lo, why, hi-lo <= 1, nil
+}
+
+// sitesOfHook returns the sites among sites that call hook.
+func sitesOfHook(sites []retrySite, hook string) []retrySite {
+	var same []retrySite
+	for _, site := range sites {
+		if site.hook == hook {
+			same = append(same, site)
+		}
+	}
+	return same
+}
+
+// keepSameHook tries same, the sites left of the hook of a site just
+// dropped, with good: together, when more than one, and then each on its
+// own. It returns good with those that loaded; one refused on its own is
+// dropped as refused in this combination.
+func (r *retrySearch[A]) keepSameHook(good, same []retrySite) ([]retrySite, error) {
+	if len(same) > 1 && r.budget > 0 {
+		ok, _, err := r.try(withSites(good, same...))
+		if err != nil {
+			return good, err
+		}
+		if ok {
+			good, same = withSites(good, same...), nil
+		}
+	}
+	for _, site := range same {
+		if r.budget <= 0 {
+			break
+		}
+		ok, w, err := r.try(withSites(good, site))
+		if err != nil {
+			return good, err
+		}
+		if ok {
+			good = withSites(good, site)
+		} else {
+			r.refused[site.pc] = refusedHere(w)
+		}
+	}
+	return good, nil
 }
 
 // errNothingLoads ends a retry in which no trial load passed, not even the
