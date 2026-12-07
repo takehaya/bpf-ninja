@@ -2,7 +2,6 @@ package program
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -270,8 +269,14 @@ func setupVeth(t *testing.T, xdpProg *ebpf.Program, veth0, veth1, ip0, ip1 strin
 	return veth0
 }
 
-// countEvents attaches a probe, sends ping traffic, and returns the number of perf events received.
-func countEvents(t *testing.T, targetProg *ebpf.Program, funcName, iface, pingTarget string, isFexit bool, argFilters []filter.ArgFilter, pingCount, maxEvents int) int {
+// countEvents attaches a probe, sends frames out the veth end named peer so
+// that the other end receives them, and returns the number of events received.
+//
+// The frames are sent directly rather than with ping: both ends of the pair
+// are in one namespace, so ARP for the far address is not answered on every
+// host, and then the only traffic is what IPv6 emits once when the link comes
+// up. A second probe on the same pair would see nothing.
+func countEvents(t *testing.T, targetProg *ebpf.Program, funcName, peer string, isFexit bool, argFilters []filter.ArgFilter, maxEvents int) int {
 	t.Helper()
 
 	var probe *Probe
@@ -309,21 +314,31 @@ func countEvents(t *testing.T, targetProg *ebpf.Program, funcName, iface, pingTa
 	}
 	defer stop()
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = exec.Command("ping", "-c", fmt.Sprintf("%d", pingCount), "-W", "1", "-I", iface, pingTarget).CombinedOutput()
-	}()
+	link, err := netlink.LinkByName(peer)
+	if err != nil {
+		t.Fatalf("LinkByName(%s): %v", peer, err)
+	}
+	sendFrame(t, link.Attrs().Index, experimentalFrame(link.Attrs().HardwareAddr))
 
-	deadline := time.Now().Add(time.Duration(pingCount+5) * time.Second)
+	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if int(count.Load()) >= maxEvents {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	<-done
 	return int(count.Load())
+}
+
+// experimentalFrame builds a minimum-size broadcast Ethernet frame from src
+// with the IEEE local experimental EtherType, which no protocol handler
+// claims: XDP sees it and the stack then drops it.
+func experimentalFrame(src net.HardwareAddr) []byte {
+	frame := make([]byte, 60)
+	copy(frame[0:6], []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
+	copy(frame[6:12], src)
+	frame[12], frame[13] = 0x88, 0xb5
+	return frame
 }
 
 // runFilterMatrix attaches one probe per filter expression and fails
