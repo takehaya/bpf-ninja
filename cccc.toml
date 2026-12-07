@@ -1,0 +1,20 @@
+# Cognitive complexity gate, run by lefthook (`make lint`) as `cccc .`.
+# https://github.com/moznion/cccc
+#
+# A function over max-cognitive fails the check. Split it into helpers named
+# for its phases or cases rather than raising the limit.
+languages     = ["go"]
+max-cognitive = 30
+format        = "simple"
+violations    = true
+exclude = [
+  # Tests: table-driven cases and their checks score high without being hard
+  # to follow.
+  "*_test.go",
+  # Generated code.
+  "*_gen.go",
+  "tools/regionval/dafny/gen-go/**",
+  # The region validator keeps every rule as one tagged `if` in one function
+  # (core/oblig.go), so that the rules can be matched against the proof.
+  "tools/regionval/**",
+]
