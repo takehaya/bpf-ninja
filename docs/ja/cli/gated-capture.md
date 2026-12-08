@@ -4,9 +4,9 @@
 両方の条件に一致した packet だけが出力されます。
 この動作を gated capture と呼びます。
 decap した後に捨てた packet のように、入口の姿と出口の判定を組にして確かめたいときに使います。
-観測点と target の選び方は [Capture の対象と観測点](capture.md) を参照してください。
+観測点と target の選び方は [Capture の観測点と対象を選ぶ](capture.md) を参照してください。
 
-## 最小の例
+## 最小の例を試す
 
 ```bash
 # decap 後に捨てられた packet を、decap 前と decap 後の両方の姿で取る
@@ -46,7 +46,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 - `--emit` は `--mode` を 2 つ指定したときだけ使用できます。
 - `-c` は出力される record の数で数えます。`--emit both` では 1 packet が 2 record になるため、`-c 10` は 5 組分です。
 
-## 制約
+## 使えない組み合わせを確かめる
 
 次の組み合わせと環境では、gated capture を使えないか、警告が出ます。
 
@@ -60,7 +60,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
   kernel のバージョンを読み取れないときも同様に停止します。
   該当する kernel では `--mode` を 1 つずつ使うか、修正済みの kernel を使ってください。
 
-## 取り置きと取りこぼし
+## 取り置きと取りこぼしを知る
 
 入口での姿は、出口の判定が出るまで kernel の中で保持されます。
 保持できなかった実行は計数され、capture の状態に表れます。

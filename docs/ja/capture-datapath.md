@@ -506,7 +506,7 @@ hold に関する計数は 4 つあります。
 | `hold_depth_resync` | `statHoldResync` | fentry が古い深さを 0 から数え直しました。 |
 
 停止後に残った hold は `Probe.residualHolds` が数えます。
-利用者から見た意味は [gated capture の取り置きの節](cli/gated-capture.md#取り置きと取りこぼし) にあります。
+利用者から見た意味は [gated capture の取り置きの節](cli/gated-capture.md#取り置きと取りこぼしを知る) にあります。
 
 ## ステージ 3 で CPU ごとの ring に分ける
 

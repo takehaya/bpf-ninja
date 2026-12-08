@@ -1,4 +1,4 @@
-# Capture の対象と観測点
+# Capture の観測点と対象を選ぶ
 
 このページでは、packet を取得する場所 (観測点) と、対象にするプログラム (target) の選び方を説明します。
 必要な環境と対応 hook は [README の Modes](../../../README.md#modes) を参照してください。
@@ -6,7 +6,7 @@
 例にある `eth0`、program ID、関数名は説明用の値です。
 実際の値は `--list-progs` や `--list-funcs` で確認してください。
 
-## 最小の例
+## 最小の例を試す
 
 ```sh
 sudo bpf-ninja -i eth0 -c 10 -w first.pcap 'eth/ipv4/tcp[dport==443]'
@@ -66,7 +66,7 @@ sudo bpf-ninja -p <EXT_ID> --list-params
 - freplace link を持つプログラムでは、ほかの global subfunction への probe も既定で拒否します。`--allow-dispatcher-slot` で解除できますが、その probe が後の freplace を `EBUSY` にする可能性があります。
 - link の一覧は取得した時点のものです。並行して attach が変わると kernel の attach エラーになる場合があります。そのときは一覧を取り直してください。
 
-## 開始と停止
+## 開始して停止する
 
 起動後に `capturing (...)...` と表示されてから packet を送ります。
 Ctrl-C または `-c N` で停止すると、summary が表示されて最終的な pcap が出力されます。
@@ -157,7 +157,7 @@ sudo bpf-ninja -p 1610 -p 1611 -p 1614 \
 `--list-maps` を追加すると、関数ごとの呼び出しと map の使い方も表示します。
 詳しい使い方は [map の呼び出しを一覧する](../inject-run-guide.md#1-map-の呼び出しを一覧する) を参照してください。
 
-### ID の代わりに名前で選ぶ (`--prog-name`)
+### `--prog-name` で名前から選ぶ
 
 ```bash
 sudo bpf-ninja -i ens2f0 --prog-name upf_dl_v4 --prog-name upf_dl_v6 \
@@ -169,7 +169,7 @@ sudo bpf-ninja -i ens2f0 --prog-name upf_dl_v4 --prog-name upf_dl_v6 \
 - kernel のプログラム名は 15 文字で切り詰められるため、長い名前は前方一致で解決します。
 - 同じ名前に複数のプログラムが一致すると、特定できないためエラーになります。そのときは `-p <id>` を使ってください。
 
-### 一覧を JSON で得る (`--json`)
+### `--json` で一覧を JSON にする
 
 `--json` を付けると、`--list-progs`、`--list-funcs`、`--list-params` の結果を JSON 形式で stdout に出力します。
 `--list-progs` と `--list-funcs` を同時に渡すと、到達ツリーの各プログラムに BTF 関数の一覧が付きます。
@@ -183,7 +183,7 @@ sudo bpf-ninja -i ens2f0 --list-progs --json | jq '.[].reachable[].name'
 sudo bpf-ninja -i ens2f0 --list-progs --list-funcs --json | jq '.[].reachable[] | {name, funcs}'
 ```
 
-## `--func` を指定した exit の戻り値
+## `--func` を指定した exit の戻り値を読む
 
 `--mode exit --func NAME` は、対象の関数ごとに BTF の prototype から戻り値の位置を求めます。
 引数の数が異なる関数を複数指定しても、DSL の `action` と pcap の metadata は、それぞれの関数の実際の戻り値を使います。

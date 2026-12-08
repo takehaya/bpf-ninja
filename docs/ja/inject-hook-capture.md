@@ -6,7 +6,7 @@
 hook の作り方は [inject-run でロード時に hook を追加する](inject-run-guide.md) を、call hook の引数は [プログラムの入口と helper、kernel 関数の呼び出しを観測する](inject-call-and-capture.md) を参照してください。
 例にある `$PROG_ID` は、`inject-run --hooks-json` が書いた file の `prog_id` です。
 
-## 最小の例
+## 最小の例を試す
 
 ```sh
 bpf-ninja -p "$PROG_ID" --func ninja_sessions -w sessions.pcap
@@ -152,14 +152,14 @@ inject した hook で取得するとき、その hook がどのような値で�
   明示するとエラーになり、既定値は自動で無効になります。
 - 記録する対象は 255 個までです。これを超えると、明示した `--record` はエラーになり、既定値は無効になります。
 
-### `filter` の記録
+### `filter` で記録する
 
 - 各フィールドは 1 回だけ読み取り、その値ですべての条件を判定して記録します。記録された値は必ず条件を満たしています。
 - 読み取るフィールドがなければ記録せず、通常の pcap の形のままになります。
 - LPM trie のキー構造体以外の `bpf_*` 構造体に含まれるメンバー (`struct bpf_sock_tuple` の `tuple->ipv4.dport` など) は、絞り込みには使えますが記録されません。
   既定ではそのフィールドを記録対象から外し、`-v` で名前を表示します。`--record filter` を明示した場合はエラーになります。
 
-### `entry` の記録
+### `entry` で記録する
 
 - キーと値はマップの BTF を使って復号します。無名の構造体や共用体のメンバーは `--arg-filter` と同じ名前で出力します。
 - 配列と名前付きの共用体は 16 進数で出力します。
@@ -176,7 +176,7 @@ inject した hook で取得するとき、その hook がどのような値で�
 - generic hook と dispatch hook は複数のマップを扱うため、サイズのタグがありません。
   `entry` は `site` (`info` の下位 32 ビット) と `info` 全体だけを `site=N info=0x...` として記録します。
 
-### コメントの書式
+### コメントの書式を読む
 
 - 空白区切りの `名前=値` の並びです。
 - 名前は `--arg-filter` と同じ書き方です (`value->action`、`key->hdr.prefixlen`、`value[0]`)。
@@ -187,7 +187,7 @@ inject した hook で取得するとき、その hook がどのような値で�
 - NULL 判定の対象は `value=null` または `value!=null` になります。
 - `--record-max` で切り詰められた値は `value_bytes=4/8` (8 バイト中 4 バイトを記録) と出力されます。
 
-### pcapng の形
+### pcapng の interface を確かめる
 
 - (プログラム, 関数) の組ごとに 1 つの pcapng interface を作ります。
   interface 名は関数名です。同じ関数名が複数のプログラムにあるときは `func@progid` になります。
@@ -196,7 +196,7 @@ inject した hook で取得するとき、その hook がどのような値で�
 - コメントの最大長が `return=` を含めて pcapng の option 1 つ分 (65535 バイト) に収まらない場合、明示した `--record` はエラーになります。
   `entry` なら `--record-max` を下げ、`filter` なら条件のフィールドを減らしてください。既定値の場合は自動で無効になります。
 
-### 記録の例
+### 記録の例を見る
 
 次は、[record fixture](../../internal/program/record_kernel_test.go) での例です。
 この fixture のプログラムは、`pols` を lookup して update し、読み取り専用の map `ro` を lookup します。
