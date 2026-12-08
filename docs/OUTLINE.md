@@ -25,7 +25,14 @@
 - [フィルタ式の書き方と実例](docs/ja/dsl-usage.md) | パケットフィルタ式の構文と実例
 - [カスタムプロトコル（p4lite vocab）の作成](docs/ja/dsl-vocab-authoring.md) | `.p4` プロトコル定義を追加する手順
 
-### 4. 実例レシピ・運用・切り分け
+### 4. Bytecode Injection（inject-run）
+
+- [inject-run の基本とルールの書き方](docs/ja/inject-run-guide.md) | 呼び出しの一覧から rule を作り、hook を付けてロードする手順
+- [helper と kernel 関数の呼び出しを観測し、hook で packet を取る](docs/ja/inject-call-and-capture.md) | entry、tail call、call hook の指定と、hook での capture
+- [自作の observer を付ける](docs/ja/inject-observers.md) | fentry observer による集計、CPU ID、経過時間の取得
+- [診断と失敗、検証、制約](docs/ja/inject-operations.md) | stderr の診断、失敗時の動作、検査、syscall の停止、制約、kernel の要件
+
+### 5. 実例レシピ・運用・切り分け
 
 - [実例レシピ一覧](docs/ja/examples/README.md) | 目的別の実行例インデックス
 - [定番キャプチャレシピ](docs/ja/examples/capture-recipes.md) | よく使うキャプチャコマンドのレシピ集
