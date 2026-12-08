@@ -628,6 +628,8 @@ def build_book(
         encoding="utf-8",
     )
 
+    shutil.copy2(WEBSITE_DIR / "sidebar-fold.js", work_dir / "sidebar-fold.js")
+
     # Write SUMMARY.md. Each part is a draft chapter (it has no page of its
     # own) so that mdBook renders a fold toggle for it; `# Part` headings
     # cannot be folded.
@@ -664,13 +666,13 @@ no-section-label = true
 site-url = "{site_url}"
 git-repository-url = "{REPO_URL}"
 additional-css = ["custom.css"]
-additional-js = ["version-switcher.js"]
+additional-js = ["version-switcher.js", "sidebar-fold.js"]
 default-theme = "light"
 preferred-dark-theme = "navy"
 
 [output.html.fold]
 enable = true
-level = 0
+level = 9
 
 [output.html.search]
 enable = true
