@@ -20,7 +20,7 @@
 
 ## 1. クイックスタート
 
-固定長ヘッダを持ち、親のフィールドで識別できるプロトコルであれば、次の 4 ステップで完了します。
+固定長ヘッダを持ち、親のフィールドで識別できるプロトコルであれば、次の 5 ステップで完了します。
 
 ```p4
 // pkg/kunai/protocols/foo.p4
@@ -45,6 +45,7 @@ parser FooParser(packet_in pkt, out foo_h hdr) {
 2. `go test ./pkg/kunai/...` を実行し、vocab がロードでき、既存テストが緑のままであることを確認します。
 3. `make p4c-check` を実行し、本物の p4c でも parse できることを確認します。CI でも同じ検査が走ります。
 4. `internal/program/load_dsl_test.go` の `dslEntryExprs` に式を 1 本追加し、`make test-bpf` で実 verifier を通過することを確認します。
+5. `make lean-vocab` と `make docs-update` を実行し、更新された `spec/lean/Kunai/VocabData.lean` と `docs/ja/cli/generated/protocols.md` を一緒に commit します。どちらも `.p4` から生成するファイルで、CI が生成結果との一致を検査します。
 
 これで DSL から `eth/ipv4/udp/foo` と書けます。`dport==4444` のチェックは dispatch const から自動で emit されます。
 
@@ -296,7 +297,7 @@ parser IPv6Parser(packet_in pkt, out ipv6_h hdr, out ipv6_ext_h[8] exts) {
 }
 ```
 
-- スタック容量 `[8]` が loop 上限を兼ねます。`<SELF>_MAX_DEPTH` でさらに絞れます。
+- loop の上限は `<SELF>_MAX_DEPTH` で、スタック容量は上限を兼ねません。loader は容量が「push する state の数 × (1 + `<SELF>_MAX_DEPTH`)」以上であることを要求し、足りないと `the parser can push N entries onto X but it holds M` の load エラーにします。`<SELF>_MAX_DEPTH` を宣言しないと既定の 8 が使われるので、push が 1 か所でも容量は 9 必要です。ipv6.p4 は `IPV6_MAX_DEPTH = 4` を宣言しているため必要な容量は 5 で、`[8]` に収まります。
 - 要素 header が可変長 tail を持つ場合は、`@kunai_variable_tail` を header に付けます (§8)。
 - 連鎖の最後の next_header を親の dispatch に反映したい場合は `@kunai_writeback` を使います (§8)。
 
@@ -540,6 +541,11 @@ vimto -kernel :6.6 exec -- go test -v -count 1 -timeout 5m ./internal/program/ -
 
 # 5. 本物の p4c で parse できるか (docker 必要、CI ゲート)
 make p4c-check
+
+# 6. .p4 から生成するファイルを更新する (CI ゲート)
+#    spec/lean/Kunai/VocabData.lean と docs/ja/cli/generated/protocols.md
+make lean-vocab
+make docs-update
 ```
 
 リリース前のチェックリストを示します。
@@ -551,6 +557,7 @@ make p4c-check
 - [ ] `pkt.advance` の mask で verifier 向けの静的上限を確保している (§7.1)
 - [ ] `dslEntryExprs` に式を追加し、dsltest に accept と reject 両方のケースを追加した
 - [ ] `make p4c-check` が通る
+- [ ] `make lean-vocab` と `make docs-update` を実行し、生成された差分を commit した
 - [ ] 既存 .p4 の流儀に合わせ、識別値や layout の出典である RFC や 3GPP 文書をコメントで引用した
 - [ ] `docs/ja/dsl-usage.md` のプロトコル一覧に追記した
 

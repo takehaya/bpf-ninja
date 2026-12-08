@@ -6,6 +6,8 @@
 bpf-ninja の既定の DSL と legacy cbpfc（`--cbpf` の tcpdump 構文）を比較する測定手順です。
 本文の出力例は当時の参考値であり、現在の環境で再測定した結果ではありません。
 
+cbpfc 側の測定には `enable_libpcap` 付きの build が必要です。既定の build は `--cbpf` をエラーにし、Go ベンチにも `cbpfc/` の行を出しません。バイナリは `make build-libpcap` で作り、Go ベンチには `-tags enable_libpcap` を付けます。どちらも C コンパイラと libpcap-dev を使います。
+
 ## 何を測るか
 
 3 つの軸を分けて測ります。混ぜて測ると原因が切り分けにくくなります。
@@ -21,8 +23,10 @@ A 軸 + B 軸は go test -bench (`internal/program/bench_test.go`) で取れま�
 ## A/B 軸 (Go ベンチ)
 
 ```bash
-go test -bench=BenchmarkCompile -benchmem -benchtime=1s ./internal/program/...
+go test -tags enable_libpcap -bench=BenchmarkCompile -benchmem -benchtime=1s ./internal/program/...
 ```
+
+`-tags enable_libpcap` を外すと `dsl/` の行だけが出ます。
 
 参考値として、Xeon 8362、Linux 6.x での出力例を示します。
 
@@ -86,7 +90,8 @@ sudo ip link set veth0 up
 sudo ip netns exec testns ip link set veth1 up
 sudo ip netns exec testns ip link set lo up
 
-# Dummy XDP_PASS attachment
+# Dummy XDP_PASS attachment (xdp_pass.o はリポジトリに含まれないので先に作る)
+clang -O2 -g -target bpf -c scripts/test/xdp_pass.c -o scripts/test/xdp_pass.o
 sudo ip link set dev veth0 xdp obj scripts/test/xdp_pass.o sec xdp
 ```
 
@@ -111,7 +116,7 @@ sudo iperf3 -c 10.0.0.2 -t 30 -P 4
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
   timeout 30 bpf-ninja -i veth0 -c 0 > /dev/null
 
-# (B) cbpfc filter 経由 (--cbpf で legacy 構文に切替)
+# (B) cbpfc filter 経由 (--cbpf で legacy 構文に切替。make build-libpcap で作ったバイナリが必要)
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
   timeout 30 bpf-ninja --cbpf -i veth0 -c 0 "tcp port 443" > /dev/null
 

@@ -102,7 +102,7 @@ IPv4 / IPv6 / MAC は独立した型ではなく、Int<N> の特定 width とし
 これにより次の利点があります。
 
 - Int<32> 同士なので、`ipv4.dst < 10.0.0.10` のような ordered cmp が自然に書けます。
-- Int<48> 同士なので、`eth.src + 1 == eth.dst` のような MAC 算術も書けます。
+- MAC も Int<48> として、整数と同じ型規則に従います。ただし 6 byte の field を整数として読む codegen はまだありません。`where` に書けるのは MAC リテラルとの `==` / `!=` で、算術や別の field との比較は `ErrNotImplemented` になります (§8.8)。
 - IPv4 とは Int<32> である、MAC とは Int<48> であると説明し直せて、type 系の sort 数が減ります。
 
 ### 3.3 Subtyping
@@ -331,7 +331,7 @@ Int<N> ⊓ Int<M> = Int<max(N, M)>           (zero-extension で短い方を拡�
 例を示します。
 
 - `tcp.dport (Int<16>) == ipv4.ttl (Int<8>)` → 両者を `Int<16>` に lift して比較します。上位バイトには 0 が入ります。
-- `eth.src (Int<48>) < 0xaabbccddeeff (literal)` → literal を `Int<48>` に narrow し、ordered cmp を `Int<48>` で行います。
+- `ipv4.dst (Int<32>) < 0x0a000100 (literal)` → literal を `Int<32>` に narrow し、ordered cmp を `Int<32>` で行います。
 - `ipv6.src (Int<128>) == ipv4.dst (Int<32>)` → Int<32> を zero-extend して `Int<128>` に lift します。
 
 DSL の整数はすべて unsigned のため、符号拡張は行いません。
@@ -381,7 +381,7 @@ operand 制約は次のとおりです。
 - リテラル narrow を含め、両 operand とも `Int<N>` である必要があります。
 - `Bool`, `Action`, `CIDR4`, `CIDR6` は禁止で、型エラーになります。
 
-結果型は `Int<max(N, M)>` で、modulo `2^max(N, M)` の silent wrap です。
+結果型は `Int<max(N, M)>` です。この幅はリテラルの fit check (§7.3) に使うだけで、値はこの幅では巻き戻りません。64 bit までの算術は operand の宣言幅にかかわらず 64 bit で計算し、巻き戻るのは 2^64 を超えたときだけです。64 bit を超える field を含む `+` `-` は 2^128 で巻き戻ります (§13.9)。
 
 concrete syntax の binding 強さを表す precedence は次のとおりです。
 
@@ -396,17 +396,19 @@ bitwise op は通常の C と同様に `&` を mul-class、`|`/`^` を add-class
 
 | 式 | 結果型 | 値 (例) |
 |---|---|---|
-| `tcp.dport + 1` | `Int<16>` mod 2¹⁶ | dport=65535 のとき結果 0 (wrap) |
+| `tcp.dport + 1` | `Int<16>` | dport=65535 のとき結果 65536 (巻き戻らない) |
 | `tcp.dport + ipv4.ttl` | `Int<16>` (widen) | |
 | `ipv6.src + 1` | `Int<128>` mod 2¹²⁸ | 64 bit 超は `+` `-` のみ (§13.9) |
-| `ipv4.total_length - 20` | `Int<16>` mod 2¹⁶ | total=10 のとき結果 65526 (wrap) |
-| `tcp.window * 2` | `Int<16>` mod 2¹⁶ | overflow は silent wrap |
+| `ipv4.total_length - 20` | `Int<16>` | total=10 のとき結果 2⁶⁴ − 10 (64 bit で巻き戻る) |
+| `tcp.window * 2` | `Int<16>` | window=65535 のとき結果 131070 (巻き戻らない) |
 | `tcp.flags & 0x12` | `Int<9>` (TCP flags は 9 bit) | bitwise AND |
 | `tcp.dport >> 4` | `Int<16>` | logical right shift |
 
+比較相手のリテラルは宣言幅で fit check されます。`tcp.dport + 1 == 65536` は 65536 が `Int<16>` に収まらないので型エラーです。宣言幅を超えた値は `tcp.dport + 1 > 65535` のように順序比較で調べます。
+
 static な `/0` `%0` は、RHS が literal `0` のとき resolver で reject します。
 
-runtime の `/0` `%0` は、BPF 既定の結果 0 を意味論として codify します。`tcp.dport / ipv4.ttl` で TTL=0 だったとき、結果は 0 になります。
+runtime の 0 除算は BPF の既定に合わせます。`/` は 0 を返し、`%` は被除数をそのまま返します (§13.9)。TTL=0 のとき、`tcp.dport / ipv4.ttl` は 0、`tcp.dport % ipv4.ttl` は `tcp.dport` の値になります。
 
 shift 量について、`<<` / `>>` の RHS は `[0, 64)` 以内の static literal を推奨します。範囲外は静的 reject にはせず、BPF 定義の masked shift 挙動に従います。
 
@@ -423,21 +425,23 @@ shift 量について、`<<` / `>>` の RHS は `[0, 64)` 以内の static liter
 | `Int<32>` | `CIDR4` | ✅ subnet membership | ❌ |
 | `Int<128>` | `CIDR6` | ✅ subnet membership | ❌ |
 | `Int<N>` (N≠32, ≠128) | `CIDR4` / `CIDR6` | ❌ width mismatch | ❌ |
-| `Action` | `Action` literal | ✅ | ❌ |
-| `Action` literal | `Action` | ✅ 対称 | ❌ |
+| `action` | `Action` literal | `==` だけ ✅ (`!=` は parse エラー) | ❌ |
+| `Action` literal | `action` | ❌ parse エラー (`action` は左辺にだけ書ける) | ❌ |
 | `Bool` | `Bool` | ✅ iff / xor | ❌ |
 | `CIDR4/6` | `CIDR4/6` | ❌ | ❌ |
 | 異 kind (`Int<32>` × `CIDR6`、`Int<N>` × `Action` 等) | | ❌ | ❌ |
 
 #### LHS / RHS 対称性
 
-すべての比較演算は operand を入れ替えても等価です。例を示します。
+`action` を除く比較演算は operand を入れ替えても等価です。例を示します。
 
 - `tcp.dport == 443` ≡ `443 == tcp.dport`
 - `ipv4.dst == 10.0.0.0/24` ≡ `10.0.0.0/24 == ipv4.dst`
 - `tcp.dport < 1024` ≡ `1024 > tcp.dport` のように、ordered cmp は op を反転します。
 
 parser は LHS / RHS どちらにも literal を許容します。
+
+`action` の比較だけは `action == NAME` の形に限ります。`action != NAME` と `NAME == action` は parse エラーです。一致しないことを条件にするときは `not (action == NAME)` と書きます。
 
 ### 6.3 論理演算 (`not`, `and`, `or`)
 
@@ -607,16 +611,16 @@ modulo by zero
 
 ### 8.7a overflow / underflow 疑い (F1: opt-in `StrictArithLint`)
 
-`codegen.Capabilities.StrictArithLint` を有効にすると、保守的に検出した overflow / underflow パターンを resolver が型エラーとして次のように reject します。
+`resolve.Options.StrictArithLint` を有効にすると、保守的に検出した overflow / underflow パターンを resolver が型エラーとして次のように reject します。この option を渡せるのは `resolve.ResolveWithOptions` を直接呼ぶコードだけです。`kunai.Compile` と CLI には有効にする手段がありません。
 
 ```
-arith may overflow: <expr> can exceed Int<N> max value (use a wider field or guard)    # errArithOverflowSuspect
-arith may underflow: <expr> can fall below 0 (RHS may exceed LHS)                       # errArithUnderflowSuspect
+arith + on two field operands likely overflows the result width (StrictArithLint); cast or rewrite to make the wrap intent explicit    # errArithOverflowSuspect
+arith - on two field operands (LHS bit<16>, RHS bit<16>) likely underflows: RHS is at least as wide as LHS (StrictArithLint)           # errArithUnderflowSuspect
 ```
 
 検出パターンは false-positive を避けるため保守的で、次のとおりです。
-- `field + field` / `field * field` で結果が Int<max(N,M)> をはみ出し得るパターン
-- `field - field` で RHS ≥ LHS となる可能性があるパターン
+- `field + field` / `field * field` (両 operand が field の加算と乗算)
+- `field - field` で RHS の field 幅が LHS の field 幅以上のパターン
 
 `field + const` などの一般パターンは pass します。
 
@@ -631,6 +635,18 @@ eth/ipv6/tcp where ipv6.src[0:128] + 1 == 1         # compile できる
 eth/ipv6/tcp where ipv6.src[0:128] == 1             # compile できる
 eth/ipv6[traffic_class[0:6] == 46]/tcp              # compile できる
 eth/ipv4/udp/geneve[ovn.ingress_port == 7]          # compile できる
+```
+
+3 byte と 6 byte の field を整数として読む形も未実装です。6 byte の MAC は、MAC リテラルとの比較なら書けます。`where` では `==` / `!=`、bracket では順序比較も使えます。MAC の算術と、整数リテラルや別の field との比較は `where` に書けません。3 byte の field (`vxlan.vni`、`geneve.vni`、`nsh.spi`) は bracket でも `where` でもそのままは読めないので、field 全体を指す bit-slice で書きます。
+
+```
+eth where eth.src + 1 == eth.dst                    # ErrNotImplemented
+eth where eth.src == eth.dst                        # ErrNotImplemented
+eth where eth.src == aa:bb:cc:dd:ee:ff              # compile できる
+eth[src < aa:bb:cc:dd:ee:ff]                        # compile できる
+eth/ipv4/udp/vxlan[vni == 100]                      # ErrNotImplemented
+eth/ipv4/udp/vxlan[vni[0:24] == 100]                # compile できる
+eth/ipv4/udp/vxlan where vxlan.vni[0:24] == 100     # compile できる
 ```
 
 bracket predicate の整数リテラルは 64 bit まで比べられます。`tcp[seq > 0x80000000]` や、byte を入れ替えると 2^31 以上になる `tcp[seq == 128]` では、定数を register に置いて比べます。
@@ -683,7 +699,7 @@ pre-squash backup として、161 commit の細かい history を `pre-squash-ba
 
 | # | 項目 | 由来 |
 |---|---|---|
-| F1 | overflow lint mode ✅ 完了 (`resolve.Options.StrictArithLint` opt-in、`codegen.Capabilities.StrictArithLint` 経由で host が選択)。検出パターンは保守的: `field + field` / `field * field` の overflow、`field - field` で RHS ≥ LHS の underflow を error 化。`field + const` などの一般パターンは false-positive を避けるため pass | §6.1 silent wrap への安全網 |
+| F1 | overflow lint mode ✅ 完了 (`resolve.Options.StrictArithLint` opt-in。`kunai.Compile` と CLI からは有効にできない)。検出パターンは保守的: `field + field` / `field * field` の overflow、`field - field` で RHS の幅が LHS 以上の underflow を error 化。`field + const` などの一般パターンは false-positive を避けるため pass | §6.1 の 64 bit 計算で宣言幅を超える式への安全網 |
 | F2 | 明示 cast 構文 (`(bit<32>) tcp.dport`) ⏸ 仕様で導入しないと決定 (§5.5)。F1 の overflow ケアの代替手段が必要になったら再検討 | §5.5 |
 | F3 | `Int<128>` ordered cmp の codegen ✅ bracket / where-arith 両方完了。bracket は `emitOrderedWireCmp` (IPv6 の primary と aux、IPv4、MAC の literal を chunk ごとに host order で比べる)、where-arith は `genArithCompare128` の ordered branch で同じ lex compare ロジックを共有 (high half decision + low half fall-through、`highHalfJumps` / `lowHalfMissJump` を流用) | §9.1 |
 | F4 | `Int<128>` arith binop (`+`, `-`) の codegen ✅ 完了。`field == field` / `field op const == field` / `field op field == field` の全形が verifier-load 通過。旧版が `field op const` で permission denied になっていたのは emit が R6/R7 (host-callee-saved) を使い ABI 違反していたため。現在は const-relative carry detect (R5+const 後 `R5 < const` で wrap 判定、orig 保存不要) と stack-bridged の field+field shape で R6-R8 完全不使用。実装は `genArith128FieldOpConst` / `genArith128FieldOpField` で分岐 | §9.1 |
@@ -867,10 +883,10 @@ network literal と field の比較 (§7.5、§12.3 の T-CmpCIDR4 / T-CmpCIDR6)
 op_a ∈ {+, −, *, /, %, &, |, ^, <<, >>}
 op_a = / または % のとき e₂ ≠ const(0)             ; 静的 div-zero reject (§6.1)
 ──────────────────────────────────────────────
-Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>           ; mod 2^max wrap (bitwise / shift も同じ結果型)
+Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>           ; 幅は literal narrow 用。値は 64 bit で計算 (§13.9)。bitwise / shift も同じ結果型
 ```
 
-bitwise / shift 演算 (`&`, `|`, `^`, `<<`, `>>`) も算術と同じ widening / wrap 規則に従います。`<<` / `>>` の RHS は概念的にスカラーの shift 量であって、型計算上は他の二項演算と同じ扱いですが、§6.1 末尾のとおり実用上は static literal を推奨します。
+bitwise / shift 演算 (`&`, `|`, `^`, `<<`, `>>`) も算術と同じ widening 規則に従います。`<<` / `>>` の RHS は概念的にスカラーの shift 量であって、型計算上は他の二項演算と同じ扱いですが、§6.1 末尾のとおり実用上は static literal を推奨します。
 
 literal narrow では、`Γ ⊢ e₁ : Int<·>` のとき、cmp 相手 field の幅か算術 binop の他方の幅という surrounding context から N を決定し、fit-check (§7) を通します。
 
@@ -898,12 +914,12 @@ literal narrow では、`Γ ⊢ e₁ : Int<·>` のとき、cmp 相手 field の
 
 
 [T-CmpAction]
-Γ ⊢ a : Action     op_c ∈ {==, !=}
+Γ ⊢ a : Action
 ─────────────────────────────────
-Γ ⊢ cmp(action_keyword, op_c, a) : Bool
+Γ ⊢ cmp(action_keyword, ==, a) : Bool
 ```
 
-`CIDR/Action/Bool` に対する順序付き cmp は rule が存在しないため、型エラーになります。
+`CIDR/Action/Bool` に対する順序付き cmp は rule が存在しないため、型エラーになります。`action` の比較は `action == NAME` の形だけで、`!=` と左右を入れ替えた形は構文にありません (§6.2)。
 
 ### 12.4 Bool atom と論理結合
 

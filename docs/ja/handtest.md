@@ -567,8 +567,8 @@ Filterable parameters for process_packet (id=XXXX):
 sudo ./bpf-ninja -i vtest0 --list-params
 ```
 
-期待: `--list-params requires --func or an entry function with filterable integer parameters` を含むエラーになる。
-この XDP entry は整数引数を持たないため。
+期待: `--list-params requires --func or an entry function with filterable parameters` を含むエラーになる。
+この XDP entry は絞り込みに使える引数を持たないため。
 
 ### 4.5 完全一致フィルタ（マッチ）
 
@@ -641,8 +641,8 @@ sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "no_such=42"
 sudo ./bpf-ninja -i vtest0 --arg-filter "tunnel_id=42"
 ```
 
-期待: `--arg-filter requires --func or an entry function with filterable integer parameters` を含むエラーになる。
-この XDP entry は整数引数を持たないため。
+期待: `--arg-filter requires --func or an entry function with filterable parameters` を含むエラーになる。
+この XDP entry は絞り込みに使える引数を持たないため。
 
 ### 4.13 クリーンアップ
 

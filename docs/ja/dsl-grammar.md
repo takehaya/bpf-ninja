@@ -125,8 +125,7 @@ atom           ::= '(' or-expr ')'
 bool-atom      ::= bool-literal | aux-exists | field-ref      (* Int<N> field also coerces to Bool here *)
 bool-literal   ::= 'true' | 'false'
 aux-exists     ::= field-ref '.' 'exists'
-action-atom    ::= 'action' op action-value
-                 | action-value op 'action'                   (* symmetric: XDP_DROP == action *)
+action-atom    ::= 'action' '==' action-value                 (* only this form: no '!=', no swapped operands *)
 action-value   ::= ident                                      (* host-registered action name; see below *)
 quant-atom     ::= ('any' | 'all') '(' or-expr ')'
 cmp-expr       ::= cmp-operand op cmp-operand
@@ -306,24 +305,26 @@ stmt           ::= ident '.' 'extract' '(' arg ')' ';'                          
                  | ident '.' counter-op ';'                                              (* mechanism 8 ParserCounter ops: pc.set / pc.decrement *)
 arg            ::= ident ('.' ident)?                (* ident or ident.next *)
 advance-arg    ::= integer                                                               (* template C: literal byte count *)
-                 | '(' '(' 'bit' '<' INT '>' ')' '(' 'hdr' '.' ident '-' integer ')' ')' '<<' integer
-                                                                                          (* template A: ((bit<N>)(hdr.<F> - K)) << S — IPv4 IHL / TCP data_offset 系 *)
-                 | '(' '(' 'bit' '<' INT '>' ')' lookahead-expr ')' '<<' integer
+                 | '(' '(' 'bit' '<' INT '>' ')' field-operand ')' '<<' integer
+                                                                                          (* template A: ((bit<N>)(hdr.<F> - K)) << S or ((bit<N>)(hdr.<F> & MASK)) << S *)
+                 | '(' '(' 'bit' '<' INT '>' ')' lookahead-slice ')' '<<' integer
                                                                                           (* template B: lookahead-driven trailer (TCP TLV options length byte) *)
-lookahead-expr ::= 'pkt' '.' 'lookahead' '<' 'bit' '<' INT '>' '>' '(' ')' ('[' INT ':' INT ']')?
-                                                                                          (* MSB-first inclusive bit-slice *)
-counter-op     ::= 'set' '(' counter-set-arg ')'                                         (* pc.set(<aux>.<field>) or pc.set(((bit<N>)(...)) << S) *)
-                 | 'decrement' '(' counter-decrement-arg ')'                              (* pc.decrement(<INT>) or pc.decrement(<aux>.<field>) *)
-counter-set-arg ::= ident '.' ident                                                       (* aux.field, e.g. ipv4.ihl *)
-                 | '(' '(' 'bit' '<' INT '>' ')' '(' ident '.' ident '-' integer ')' ')' '<<' integer
-                                                                                          (* same template-A shape as pkt.advance *)
-counter-decrement-arg ::= integer | ident '.' ident                                       (* literal or aux.field *)
+field-operand  ::= '(' ident '.' ident ('-' integer | '&' integer) ')'                   (* subtract form (IPv4 IHL / TCP data_offset) or mask form (IPv6 / SRH hdr_ext_len) *)
+lookahead-expr ::= 'pkt' '.' 'lookahead' '<' 'bit' '<' INT '>' '>' '(' ')'
+lookahead-slice ::= lookahead-expr '[' INT ':' INT ']'                                   (* required slice, written [hi:lo]: inclusive, bit 0 = LSB, hi >= lo *)
+counter-op     ::= 'set' '(' counter-set-arg ')'
+                 | 'decrement' '(' counter-decrement-arg ')'
+counter-set-arg ::= '(' '(' 'bit' '<' INT '>' ')' field-operand ')' '<<' integer         (* shifted form, same shape as template A: pc.set(((bit<N>)(hdr.<F> - K)) << S) *)
+                 | '(' 'bit' '<' INT '>' ')' '(' ident '.' ident ('+' integer)? ')'       (* bare-cast form, an element count without a shift: pc.set((bit<N>)(hdr.<F> + K)) *)
+counter-decrement-arg ::= integer                                                         (* pc.decrement(<INT>) *)
+                 | ident '.' ident                                                        (* pc.decrement(<aux>.<field>) *)
+                 | '(' 'bit' '<' INT '>' ')' lookahead-slice                              (* pc.decrement((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) *)
 transition     ::= 'transition' transition-target ';'
 transition-target ::= 'accept' | 'reject' | ident
                  | 'select' '(' key-list ')' '{' case+ '}'
 key-list       ::= key (',' key)*
 key            ::= ident ('.' ident)*                                                    (* dotted field path *)
-                 | lookahead-expr                                                         (* pkt.lookahead<bit<N>>() (with optional bit-slice) as a select key *)
+                 | lookahead-expr                                                         (* pkt.lookahead<bit<N>>() as a select key; a bit-slice is not accepted here *)
                  | ident '.' 'is_zero' '(' ')'                                            (* pc.is_zero() — bool match-key, paired with `true` / `false` cases *)
 case           ::= case-keyset ':' transition-target ';'
 case-keyset    ::= integer | 'true' | 'false' | '_' | 'default'
@@ -340,11 +341,13 @@ case-keyset    ::= integer | 'true' | 'false' | '_' | 'default'
 - 引数 direction は `packet_in` / `out` のみで、`in` / `inout` は未対応です。
 - statement は `obj.extract(target)` / `obj.extract(target.next)` / `pkt.advance(...)` / `pc.set(...)` / `pc.decrement(...)` のみです。`verify` / 代入文 / `if` / `else` などは未対応です。詳細は `vocab/p4lite/conformance_test.go::TestSubsetRejectsParserStatementsBeyondExtract` を参照してください。
 - `pkt.advance` の template は次の 3 種です。
-  - template A の `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` は、IPv4 IHL や TCP data_offset のように、primary header の field × scale で trailer 長を決めます。詳細は internals §6.5 mechanism 1 を参照してください。
-  - template B の `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[lo:hi]) << S)` は、TCP TLV options のように、wire 上の length byte を peek して advance します。詳細は §6.5 mechanism 7 を参照してください。
+  - template A の `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` は、IPv4 IHL や TCP data_offset のように、primary header の field × scale で trailer 長を決めます。`- K` の代わりに `& MASK` と書く mask 形 `pkt.advance(((bit<N>)(hdr.<F> & MASK)) << S)` もあります。詳細は internals §6.5 mechanism 1 を参照してください。
+  - template B の `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) << S)` は、TCP TLV options のように、wire 上の length byte を peek して advance します。slice は省略できません。`[hi:lo]` の順に書き、bit 0 が最下位 bit で両端を含みます。`[0:7]` のような逆順は `use [hi:lo] convention` のエラーになります。詳細は §6.5 mechanism 7 を参照してください。
   - template C の `pkt.advance(<INT>)` は固定 byte 数で、`pkt.advance(8)` などと書きます。
 - `pc.set(...)` は parser block の start state でのみ呼べます。counter は per-parser-invocation で 0 に初期化され、変更は 1 回限りです。
-- `pc.decrement(N)` / `pc.decrement(<aux>.<field>)` は self-loop の反復毎に呼びます。zero に到達した時点で `select(pc.is_zero())` の `true` ケースが発火します。
+- `pc.set` の引数は 2 形です。byte 数を入れる shift 形は template A と同じ `pc.set(((bit<N>)(hdr.<F> - K)) << S)` か、その mask 形です。要素数を入れる bare-cast 形は `pc.set((bit<N>)(hdr.<F> + K))` で、shift がなく `+ K` は省略できます。`pc.set(hdr.<F>)` のように field 名だけを渡す形はありません。
+- `pc.decrement(N)` / `pc.decrement(<aux>.<field>)` / `pc.decrement((bit<N>)pkt.lookahead<bit<M>>()[hi:lo])` は self-loop の反復毎に呼びます。zero に到達した時点で `select(pc.is_zero())` の `true` ケースが発火します。
+- `select` の key に書く `pkt.lookahead<bit<N>>()` には slice を付けられません。
 - `select` case は、整数、1-key bool match の場合の `true`/`false`、`_`、`default`、tuple のみです。mask の `val &&& mask`、range の `a..b`、名前参照は未対応です。
 
 convention として、bundled vocab は vlan / udp / icmp などの固定 size protocol でも、常に `parser <Proto>Parser(...) { state start { pkt.extract(hdr); transition accept; } }` の trivial block を declare します。loader は `isTrivialMachine` で同 shape を検出し、legacy fixed-size codegen path である `ParseStateMachine = nil` に集約します。block の有無で生成 BPF は変わりませんが、全 vocab が同じ header + const + parser block の 3 段構成になり、`make p4c-check` も自然に通ります。
@@ -386,13 +389,12 @@ drift 検知は CI で grammar_test が走ることで担保される予定で�
 
 DSL の `layer-chain` は grammar 上 root を制約しませんが、operational semantic としては次のとおりです。
 
-- Ethernet 経由の packet を XDP/TC で受け取る前提では、chain は `eth/...` で始めます。
+- Ethernet 経由の packet を XDP/TC で受け取る前提では、chain は `eth/...` で始めます。tc clsact でも filter が読む packet は Ethernet header から始まります。
 - VLAN/QinQ stacking なら `eth/(vlan|qinq)/...` とします。
 - VXLAN inner なら、outer + inner で `eth/ipv4/udp/vxlan/eth/...` とします。
 
 例外は次のとおりです。
 
-- tc clsact ターゲット (fentry) では、入り口で既に L2 解析済みの場合があり、短い chain で問題ありません。
 - cgroup-skb と netfilter のターゲットでは packet が network header (L3) 始まりなので、`ipv4/...` / `ipv6/...` 起点が正しい chain です (`eth` 起点は逆に warning)。
 - vocab 学習目的で、自前 testing として特定 protocol だけ codegen を確認したい時は、短 chain も valid です。
 
