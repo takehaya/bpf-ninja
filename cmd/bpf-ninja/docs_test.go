@@ -99,7 +99,11 @@ func commandReference(t *testing.T) []byte {
 			if m, ok := f.(cli.DocGenerationMultiValueFlag); ok {
 				multi = m.IsMultiValueFlag()
 			}
+			// Mirror the help text: an explicit DefaultText, else the flag's value.
 			value := doc.GetDefaultText()
+			if value == "" && doc.TakesValue() && !required {
+				value = doc.GetValue()
+			}
 			if !doc.IsDefaultVisible() {
 				value = "(help では省略)"
 			}

@@ -15,7 +15,7 @@
    ▼
 ① kunai (または cBPF) フィルタを inline 評価   ← accept なら続行、reject なら抜ける
    ▼
-② capture epilogue: per-CPU ringbuf に reserve → metadata 32B + パケット本体を書く → submit
+② capture epilogue: per-CPU ringbuf に reserve → metadata 32B (+ record block) + パケット本体を書く → submit
    ▼
 ③ per-CPU sharded ringbuf (ARRAY_OF_MAPS + CPU ごとの inner RingBuf)
    ▼
@@ -60,15 +60,17 @@ accept 後の書き出しは、tracing の `captureWithRingbuf` と XDP-native �
 ringbuf に積まれる 1 レコードである `RawSample` は次の固定レイアウトです。定義は `internal/capture/capture.go` にあります。program 側の `metadataSize` と一致することは `TestMetadataSizeMatchesCapture` でピン留めしてあります。
 
 ```
-RawSample = [ metadata 32B ] [ packet bytes (caplen B) ] [ trailing slack ]
+RawSample = [ metadata 32B ] [ record block ] [ packet bytes (caplen B) ] [ trailing slack ]
 ```
+
+record block は `mode` の上位 bit が立っているレコードにだけあります。metadata の各 field は次のとおりです。
 
 | offset | size | field        | 内容                                                  |
 |:------:|:----:|:-------------|:------------------------------------------------------|
 |   0    |  8   | kernel_ts_ns | `bpf_ktime_get_ns()` の値、CLOCK_MONOTONIC            |
 |   8    |  4   | action       | 対象プログラムの戻り値。単独 entry と native は固定 |
-|   12   |  1   | mode         | 0=entry/fentry, 1=exit/fexit, 2=xdp-native            |
-|   13   |  1   | _pad         | 0                                                     |
+|   12   |  1   | mode         | 下位 7 bit は 0=entry/fentry, 1=exit/fexit, 2=xdp-native。上位 bit `0x80` (`ModeRecordFlag`) は metadata の直後に record block が続くことを表す |
+|   13   |  1   | site_id      | 判断状態を記録する capture で、target ごとに振った番号 (1..255)。reader はこの番号で record block の layout を選ぶ。記録しない capture では 0 |
 |   14   |  2   | caplen       | 後続パケット領域のうち実際に有効なバイト数             |
 |   16   |  4   | tag          | マッチした set エントリの value、set 未マッチや set 無しなら 0 |
 |   20   |  8   | packet_id    | gated entry/exit の対応 ID。それ以外は 0 |
@@ -77,7 +79,8 @@ RawSample = [ metadata 32B ] [ packet bytes (caplen B) ] [ trailing slack ]
 注意点は次のとおりです。
 
 - 全マルチバイトフィールドはホストエンディアンです。BPF 側は `asm.StoreMem` でネイティブエンディアンに書くので、reader は `binary.NativeEndian` で読みます。
-- スロットは常に `metadataSize + maxCapLen` バイト予約されますが、producer が書くのは `32 + caplen` バイトだけです。残りの slack は未初期化メモリですが、submit すると予約全体が consumer から見えます。reader は `caplen` を信じてそこまでだけを読みます。
+- record block は、`--record` が有効な capture が書く判断状態の記録です。先頭の u16 が block 全体の長さで、reader はその長さだけ進んだ位置からパケット本体を読みます。block の大きさは program の load 時に決まります。形式は `internal/record` にあります。
+- スロットは常に `metadataSize + record block の大きさ + maxCapLen` バイト予約されますが、producer が書くのは metadata と record block と `caplen` バイトだけです。残りの slack は未初期化メモリですが、submit すると予約全体が consumer から見えます。reader は `caplen` を信じてそこまでだけを読みます。
 - `tag` は set lookup がヒットしたときにマッチしたエントリの value が入ります。複数の set をまたぐときはソース順で最後にマッチした set の value になります。CLI の `--split-by-tag` はこの tag を使ってパケットを tag ごとに別々の pcap へ振り分けます。
 - 単独の fexit と gated capture は対象プログラムの戻り値を観測できるので、exit 側で `where action == XDP_DROP` のような述語が書けます。gated capture は exit の判定後に取り置いた entry 画像を出すため、その entry record にも最終の戻り値が入ります。単独の fentry はまだ戻り値が決まっていないので action は無効です。
 

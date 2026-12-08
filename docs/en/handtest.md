@@ -571,7 +571,7 @@ Filterable parameters for process_packet (id=XXXX):
 sudo ./bpf-ninja -i vtest0 --list-params
 ```
 
-Expected: An error containing `--list-params requires --func or an entry function with filterable integer parameters`, because this XDP entry has no integer parameters.
+Expected: An error containing `--list-params requires --func or an entry function with filterable parameters`, because this XDP entry has no filterable parameters.
 
 ### 4.5 Exact Match Filter (Hit)
 
@@ -643,7 +643,7 @@ Expected: Error message listing available parameter names.
 sudo ./bpf-ninja -i vtest0 --arg-filter "tunnel_id=42"
 ```
 
-Expected: An error containing `--arg-filter requires --func or an entry function with filterable integer parameters`, because this XDP entry has no integer parameters.
+Expected: An error containing `--arg-filter requires --func or an entry function with filterable parameters`, because this XDP entry has no filterable parameters.
 
 ### 4.13 Cleanup
 

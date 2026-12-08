@@ -128,9 +128,9 @@ GLOBAL OPTIONS:
 | <code>prog-name</code> | <code>string</code> | <code></code> | false | true | <code></code> |
 | <code>cgroup</code> | <code>string</code> | <code></code> | false | false | <code></code> |
 | <code>write, w</code> | <code>string</code> | <code></code> | false | false | <code></code> |
-| <code>mode</code> | <code>string</code> | <code></code> | false | true | <code></code> |
-| <code>emit</code> | <code>string</code> | <code></code> | false | false | <code></code> |
-| <code>count, c</code> | <code>int</code> | <code></code> | false | false | <code></code> |
+| <code>mode</code> | <code>string</code> | <code>&#34;entry&#34;</code> | false | true | <code></code> |
+| <code>emit</code> | <code>string</code> | <code>&#34;both&#34;</code> | false | false | <code></code> |
+| <code>count, c</code> | <code>int</code> | <code>0</code> | false | false | <code></code> |
 | <code>func</code> | <code>string</code> | <code></code> | false | true | <code></code> |
 | <code>allow-dispatcher-slot</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>list-funcs</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
@@ -144,39 +144,39 @@ GLOBAL OPTIONS:
 | <code>set</code> | <code>string</code> | <code></code> | false | true | <code></code> |
 | <code>list-params</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>members</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
-| <code>members-depth</code> | <code>int</code> | <code></code> | false | false | <code></code> |
+| <code>members-depth</code> | <code>int</code> | <code>3</code> | false | false | <code></code> |
 | <code>arg-echo</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>cbpf</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>dsl-help</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>dump-asm</code> | <code>string</code> | <code></code> | false | false | <code></code> |
 | <code>dump-hook</code> | <code>string</code> | <code></code> | false | false | <code></code> |
 | <code>verbose, v</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
-| <code>snaplen</code> | <code>int</code> | <code></code> | false | false | <code></code> |
+| <code>snaplen</code> | <code>int</code> | <code>0</code> | false | false | <code></code> |
 | <code>null-output</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>cpuprofile</code> | <code>string</code> | <code></code> | false | false | <code></code> |
 | <code>no-async-preempt-off</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>bench-drop</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>no-cpu-affinity</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>no-follow</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
-| <code>ringbuf-size</code> | <code>int</code> | <code></code> | false | false | <code></code> |
+| <code>ringbuf-size</code> | <code>int</code> | <code>64</code> | false | false | <code></code> |
 | <code>legacy-timestamp</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>raw-dump</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>split-by-tag</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
-| <code>max-bytes</code> | <code>int</code> | <code></code> | false | false | <code></code> |
+| <code>max-bytes</code> | <code>int</code> | <code>0</code> | false | false | <code></code> |
 | <code>finalize-on-del</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>exit-when-capped</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>fast-reader</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>no-wakeup</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>busy-poll</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
-| <code>rx-cores</code> | <code>int</code> | <code></code> | false | false | <code></code> |
-| <code>in-memory-buffer</code> | <code>int</code> | <code></code> | false | false | <code></code> |
+| <code>rx-cores</code> | <code>int</code> | <code>0</code> | false | false | <code></code> |
+| <code>in-memory-buffer</code> | <code>int</code> | <code>0</code> | false | false | <code></code> |
 | <code>rx-hwts</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>tc-vlan-reinsert</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>observer-prefetch</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
-| <code>latency-sample-period</code> | <code>int</code> | <code></code> | false | false | <code></code> |
+| <code>latency-sample-period</code> | <code>int</code> | <code>0</code> | false | false | <code></code> |
 | <code>latency-sample-output</code> | <code>string</code> | <code></code> | false | false | <code></code> |
-| <code>record</code> | <code>string</code> | <code></code> | false | false | <code></code> |
-| <code>record-max</code> | <code>int</code> | <code></code> | false | false | <code></code> |
+| <code>record</code> | <code>string</code> | <code>&#34;filter&#34;</code> | false | false | <code></code> |
+| <code>record-max</code> | <code>int</code> | <code>256</code> | false | false | <code></code> |
 | <code>help, h</code> | <code>bool</code> | <code>(help では省略)</code> | false | false | <code></code> |
 | <code>version, V</code> | <code>bool</code> | <code>(help では省略)</code> | false | false | <code></code> |
 
@@ -382,8 +382,8 @@ GLOBAL OPTIONS:
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
 |---|---|---|---|---|---|
 | <code>key</code> | <code>string</code> | <code></code> | true | false | <code></code> |
-| <code>value</code> | <code>string</code> | <code></code> | false | false | <code></code> |
-| <code>max-entries</code> | <code>int</code> | <code></code> | false | false | <code></code> |
+| <code>value</code> | <code>string</code> | <code>&#34;tag:u32,state:u8,max_bytes:u64&#34;</code> | false | false | <code></code> |
+| <code>max-entries</code> | <code>int</code> | <code>1024</code> | false | false | <code></code> |
 | <code>help, h</code> | <code>bool</code> | <code>(help では省略)</code> | false | false | <code></code> |
 
 ## bpf-ninja set add
