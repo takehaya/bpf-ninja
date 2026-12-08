@@ -9,7 +9,7 @@ bpf-ninja の filter 式である DSL のドキュメント index です。GTP-U
 | あなたは | 読む順 |
 |---|---|
 | 使いたい (CLI のフィルタ式を書く) | [`dsl-usage.md`](./dsl-usage.md) → [`dsl-grammar.md`](./dsl-grammar.md) (詳しい文法) |
-| library として使いたい (Go から `kunai.Compile`) | [`pkg/kunai/README.md`](../../pkg/kunai/README.md) (英語) |
+| library として使いたい (Go から `kunai.Compile`) | [`pkg/kunai/README.ja.md`](../../pkg/kunai/README.ja.md)、英語版は [`pkg/kunai/README.md`](../../pkg/kunai/README.md) |
 | vocab を書きたい (新プロトコル追加) | [`dsl-vocab-authoring.md`](./dsl-vocab-authoring.md) (hands-on 完全版) + [`pkg/kunai/protocols/`](../../pkg/kunai/protocols/) の既存 .p4 |
 | 可変長構造をどう vocab で表すか知りたい (chain vs aux の判断) | [`dsl-internals.md` §6](./dsl-internals.md#6-可変長構造の分類と表現) |
 | TCP 多 option フィルタの codegen を知りたい (bit accumulator + forget) | [`dsl-multi-option-accumulator.md`](./dsl-multi-option-accumulator.md) |

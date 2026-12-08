@@ -232,7 +232,7 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 鍵は最大 3 本のタプルです。鍵にできるのは次の 3 種です。
 
 - extract 済み header のフィールド `hdr.<field>` または `<stack>.last.<field>`。aux gating に使う場合は単一 byte 内に収める必要があります。
-- `pkt.lookahead<bit<8>>()`。未消費の次 1 byte を覗きます。8 bit 限定です。
+- `pkt.lookahead<bit<N>>()`。未消費の先頭 N bit を覗きます。N は 8、16、24 のいずれかです。
 - `<counter>.is_zero()`。ParserCounter の残量を判定します。case 値は `true` または `false` です。
 
 case 値は整数 literal、同一ファイルで宣言した named const、wildcard の `_`、bool のいずれかです。範囲 match は書けません。named const を使うと識別値に名前が付くので、srv6.p4 の `SRV6_ROUTING_TYPE: walk;` のように value-only const (§5) を立てて、コメントで RFC を引きながら書けます。整数 literal を inline で書く場合は、その値の出典をコメントで残します。
@@ -272,7 +272,7 @@ pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); // (c) lookahead 形
 - (b) と (b') の `F` は 1 byte 内に収まるフィールドに限り、byte 境界は跨げません。`-K` と `&MASK` は併用できません。
 - codegen は byte 単位でしか進められないため、shift は `S >= 3` が必要です。
 - (c) の lookahead 幅 M は 8 の倍数で、slice `[hi:lo]` はちょうど 8 bit かつ byte 境界から始まる必要があります。
-- mask は verifier 対策を兼ねます。`& 0x0F` のように上限を抑えておくと、verifier が静的上限を証明できます。同じ目的のキャップは ipv6.p4 の `@kunai_variable_tail[..., mask=0x03]` (§8) でも使われています。raw advance の実例は ipv4.p4 / tcp.p4 のコメントを参照してください。
+- mask は verifier 対策を兼ねます。`& 0x0F` のように上限を抑えておくと、verifier が静的上限を証明できます。同じ目的のキャップは ipv6.p4 の `@kunai_variable_tail[..., mask=0xff]` (§8) でも使われています。raw advance の実例は ipv4.p4 / tcp.p4 のコメントを参照してください。
 - (b) で primary を対象にする advance は、R4 が primary 末尾に固定されている前提のため、extract と同じ state には書けません。専用 state に分離します。
 
 ### 7.2 MPLS 型の chain self-loop
@@ -392,7 +392,7 @@ const bit<8> GRE_OPT_LEN_K             = 4;
 kind byte で dispatch する TLV 列です。形の要件は `IsMultiStateLoopEntry` が定義しており、次のとおりです。
 
 - `parse_options` のような entry state は本体が空で、`transition select` だけを持ちます。
-- select の鍵は、`pkt.lookahead<bit<8>>()` 単独、`<counter>.is_zero()` 単独、その 2 本のタプルのいずれかです。
+- select の鍵は、`pkt.lookahead<bit<N>>()` 単独、`<counter>.is_zero()` 単独、その 2 本のタプルのいずれかです。N は 8、16、24 のいずれかです。
 - 各 case の行き先は accept / reject か、entry に戻る sibling state です。sibling は直接戻るほか、extract したヘッダのフィールドを `select` で検証し、正常時は entry、不正時は `default: reject;` に遷移できます。
 
 sibling の書き方は次の 3 パターンです。以下は `tcp.p4` の抜粋で、`pc` は TCP options の残り byte 数を管理する ParserCounter です (§7.8)。`pkt.extract(mss)` は宣言されたヘッダ長 (4 byte) を読み進めますが、パケット中の `mss.length` が 4 であることまでは保証しないため、続く `select` で検証します。
@@ -512,7 +512,7 @@ vocab を書いたら、`go test ./pkg/kunai/vocab/...` が最初の関門です
 | `parser blocks declared; MVP supports at most one` | parser block は 1 個まで |
 | `parser "P" has N states; MVP cap is 16` | state 数の上限 |
 | `transition select has N keys; MVP cap is 3` | 鍵は 3 本まで。タプルを分解する |
-| `lookahead<bit<N>>() select keys must be exactly 8 bits` | 覗き読みの鍵は 1 byte 限定 |
+| `` `pkt.lookahead<bit<N>>()` select keys must be 8, 16, or 24 bits `` | 覗き読みの鍵は 8、16、24 bit のいずれか。ほかの幅は `pkt.advance` の引数で slice するか、先に header を extract する |
 | `state "X" pushes N stack entries; MVP allows at most one` | push は 1 state に 1 回 |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | primary 駆動の advance を専用 state に分離する |
 | `aux "X" extracted by multiple states` | extract する state は一意にする |

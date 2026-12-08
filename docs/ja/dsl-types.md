@@ -350,9 +350,9 @@ v ∈ Int<N> → (v != 0) ∈ Bool         (Bool 要求文脈で発火)
 
 Bool 要求文脈は次のとおりです。
 
-- `where atom` (`where tcp.syn`)
-- `not` の operand (`not tcp.syn`)
-- `and` / `or` の operand (`tcp.syn and tcp.ack`)
+- `where atom` (`where mpls.s`)
+- `not` の operand (`not mpls.s`)
+- `and` / `or` の operand (`mpls.s and ipv4.ttl`)
 - `any(...)` / `all(...)` の inner expression
 - `Bool == Bool` / `Bool != Bool` の operand (片方が Bool のとき他方も Bool に coerce)
 
@@ -360,7 +360,7 @@ Bool 要求文脈は次のとおりです。
 
 | 式 | 解釈 |
 |---|---|
-| `where tcp.syn` | `tcp.syn != 0` (Int<1> → Bool) |
+| `where mpls.s` | `mpls.s != 0` (Int<1> → Bool) |
 | `where ipv4.ttl` | `ipv4.ttl != 0` (実質 always true、tautology だが型 OK) |
 | `where tcp.dport - 80` | `(tcp.dport - 80) != 0` ≡ `tcp.dport != 80` |
 | `where 0` | `false` (literal-Bool fold) |
