@@ -76,6 +76,12 @@ func uniqueValue(d *json.Decoder) error {
 }
 
 func canonicalFields(data []byte, typ reflect.Type) error {
+	for typ.Kind() == reflect.Pointer {
+		if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+			return nil
+		}
+		typ = typ.Elem()
+	}
 	if typ == reflect.TypeFor[json.RawMessage]() || typ == reflect.TypeFor[Instructions]() {
 		return nil
 	}

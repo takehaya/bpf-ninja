@@ -60,6 +60,9 @@ func TestCharacterizationPairJSON(t *testing.T) {
 		{"field-in-other-case", strings.Replace(pair(7, certificate, premises), `"format"`, `"Format"`, 1), `input.json: unknown field "Format"`},
 		{"unknown-field-in-certificate", pair(7, `{"original":[],"extra":1}`, premises), `input.json: certificate: unknown field "extra"`},
 		{"unknown-field-in-target", pair(7, certificate, targets(plain+`,{"site":0,"when":"any","hook":1,"extra":1}`)), `input.json: premises: targets: [1]: unknown field "extra"`},
+		{"null-ctx-in-target", pair(7, certificate, targets(`{"site":0,"when":"any","hook":1,"ctx":null}`)), "accepted"},
+		{"ctx-field-in-other-case", pair(7, certificate, targets(`{"site":0,"when":"any","hook":1,"ctx":{"Slot":-8}}`)), `input.json: premises: targets: [0]: ctx: unknown field "Slot"`},
+		{"ctx-pass-field-in-other-case", pair(7, certificate, targets(`{"site":0,"when":"any","hook":1,"ctx":{"pass":[{"Start":0,"reg":1}]}}`)), `input.json: premises: targets: [0]: ctx: pass: [0]: unknown field "Start"`},
 		{"unknown-field-in-frame", pair(7, certificate, framed(`[{"Start":0,"lowest_offset":-8}]`)), `input.json: premises: frames: [0]: unknown field "Start"`},
 		{"unknown-fields-by-name", pair(7, `{"original":[],"zeta":1}`, `{"lowest_offset":-8,"targets":[],"alpha":1}`), `input.json: certificate: unknown field "zeta"`},
 		{"certificate-not-an-object", pair(7, `5`, premises), "input.json: certificate: json: …"},
@@ -143,15 +146,18 @@ func TestCharacterizationCanonicalFields(t *testing.T) {
 	}
 	type outer struct {
 		Plain  inner
+		Ptr    *inner
 		List   []inner `json:"list"`
 		Nested [][]inner
 	}
 	for _, tc := range []struct{ name, data, want string }{
 		{"go-name", `{"Plain":{"Plain":1,"named":2},"list":[{"Plain":1}],"Nested":[[{"named":1}]]}`, "accepted"},
 		{"null", `null`, "accepted"},
+		{"null-pointer", `{"Ptr":null}`, "accepted"},
 		{"lower-case-go-name", `{"plain":{}}`, `unknown field "plain"`},
 		{"go-name-of-tagged-field", `{"List":[]}`, `unknown field "List"`},
 		{"in-struct", `{"Plain":{"Named":1}}`, `Plain: unknown field "Named"`},
+		{"in-pointer", `{"Ptr":{"Named":1}}`, `Ptr: unknown field "Named"`},
 		{"in-slice", `{"list":[{},{"plain":1}]}`, `list: [1]: unknown field "plain"`},
 		{"in-nested-slice", `{"Nested":[[],[{},{"x":1}]]}`, `Nested: [1]: [1]: unknown field "x"`},
 		{"first-by-name", `{"list":[{"x":1}],"Plain":{"y":1}}`, `Plain: unknown field "y"`},
