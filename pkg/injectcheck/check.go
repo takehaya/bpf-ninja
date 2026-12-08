@@ -1310,9 +1310,11 @@ func checkWrapper(site int, helper asm.Instruction, out asm.Instructions, pcs []
 }
 
 // wrapperPlan is what a wrapped site's targets plan for its wrapper: the
-// hook of each result arm, or nil for an arm that calls nothing.
+// hook of each result arm, or nil for an arm that calls nothing, together
+// with each arm's planned argument moves and call.
 type wrapperPlan struct {
-	hit, miss *targetBinding
+	hit, miss     *targetBinding
+	onHit, onMiss asm.Instructions
 }
 
 // plannedWrapper is the plan of the wrapper of site: at least one result arm
@@ -1322,12 +1324,19 @@ func plannedWrapper(site int, targets targetBindings) (wrapperPlan, error) {
 	if hit == nil && miss == nil {
 		return wrapperPlan{}, reject(CallTarget, "wrapped site %d has no planned hook", site)
 	}
-	for _, b := range []*targetBinding{hit, miss} {
-		if b != nil && b.args == nil {
-			return wrapperPlan{}, inputError(InputTarget, "wrapped site %d target has no planned arguments", site)
+	plan := wrapperPlan{hit: hit, miss: miss}
+	var err error
+	if hit != nil {
+		if plan.onHit, err = wrapperArm(site, hit); err != nil {
+			return wrapperPlan{}, err
 		}
 	}
-	return wrapperPlan{hit: hit, miss: miss}, nil
+	if miss != nil {
+		if plan.onMiss, err = wrapperArm(site, miss); err != nil {
+			return wrapperPlan{}, err
+		}
+	}
+	return plan, nil
 }
 
 // head is the start of the wrapper, up to the copy of the helper's result:
@@ -1349,23 +1358,19 @@ func (p wrapperPlan) head(helper asm.Instruction) asm.Instructions {
 // wrapper: the result guard, which may test for a hit or a miss first, and
 // the planned arms.
 func (p wrapperPlan) bodies() []asm.Instructions {
-	hit, miss := p.hit, p.miss
 	switch {
-	case hit != nil && miss != nil:
-		onHit, onMiss := wrapperArm(hit), wrapperArm(miss)
+	case p.hit != nil && p.miss != nil:
 		return []asm.Instructions{
-			slices.Concat(asm.Instructions{wrapperGuard(asm.JEq, len(onHit)+1)}, onHit, asm.Instructions{jaBy(len(onMiss))}, onMiss),
-			slices.Concat(asm.Instructions{wrapperGuard(asm.JNE, len(onMiss)+1)}, onMiss, asm.Instructions{jaBy(len(onHit))}, onHit),
+			slices.Concat(asm.Instructions{wrapperGuard(asm.JEq, len(p.onHit)+1)}, p.onHit, asm.Instructions{jaBy(len(p.onMiss))}, p.onMiss),
+			slices.Concat(asm.Instructions{wrapperGuard(asm.JNE, len(p.onMiss)+1)}, p.onMiss, asm.Instructions{jaBy(len(p.onHit))}, p.onHit),
 		}
-	case hit != nil:
-		onHit := wrapperArm(hit)
+	case p.hit != nil:
 		return []asm.Instructions{
-			slices.Concat(asm.Instructions{wrapperGuard(asm.JEq, len(onHit))}, onHit),
-			slices.Concat(asm.Instructions{wrapperGuard(asm.JNE, 1), jaBy(len(onHit))}, onHit),
+			slices.Concat(asm.Instructions{wrapperGuard(asm.JEq, len(p.onHit))}, p.onHit),
+			slices.Concat(asm.Instructions{wrapperGuard(asm.JNE, 1), jaBy(len(p.onHit))}, p.onHit),
 		}
 	default:
-		onMiss := wrapperArm(miss)
-		return []asm.Instructions{slices.Concat(asm.Instructions{wrapperGuard(asm.JNE, len(onMiss))}, onMiss)}
+		return []asm.Instructions{slices.Concat(asm.Instructions{wrapperGuard(asm.JNE, len(p.onMiss))}, p.onMiss)}
 	}
 }
 
@@ -1387,18 +1392,25 @@ func (p wrapperPlan) arms(body asm.Instructions) (first, second TargetWhen) {
 }
 
 // wrapperArm is an arm's argument moves and its call, whose target hookCall
-// checks.
-func wrapperArm(b *targetBinding) asm.Instructions {
+// checks. Every argument role must be one a lookup wrapper can supply.
+func wrapperArm(site int, b *targetBinding) (asm.Instructions, error) {
+	if b.args == nil {
+		return nil, inputError(InputTarget, "wrapped site %d target has no planned arguments", site)
+	}
 	from := map[ArgRole]asm.Register{ArgCtx: asm.R6, ArgKey: asm.R7, ArgValue: asm.R0, ArgMap: asm.R9}
 	var is asm.Instructions
 	for i, role := range b.args {
 		if role == ArgSite {
 			is = append(is, asm.Mov.Imm32(asm.R1+asm.Register(i), b.sitePC))
-		} else {
-			is = append(is, asm.Mov.Reg(asm.R1+asm.Register(i), from[role]))
+			continue
 		}
+		reg, ok := from[role]
+		if !ok {
+			return nil, inputError(InputTarget, "wrapped site %d target has unsupported wrapper argument role %q", site, role)
+		}
+		is = append(is, asm.Mov.Reg(asm.R1+asm.Register(i), reg))
 	}
-	return append(is, asm.Call.Label(""))
+	return append(is, asm.Call.Label("")), nil
 }
 
 // wrapperGuard is the test of the helper's result against zero that
