@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.34.2](https://github.com/takehaya/bpf-ninja/compare/v0.34.1...v0.34.2) (2026-12-08)
+
+
+### 🐛 Bug Fixes
+
+* **helpergen:** sort joined prototype names when reporting return-type errors ([#359](https://github.com/takehaya/bpf-ninja/issues/359)) ([b510270](https://github.com/takehaya/bpf-ninja/commit/b510270b82f78cd2cb482985684daeaa75a20a6f))
+* **inject-run:** validate --lookups-kinds before creating --hooks-json ([#356](https://github.com/takehaya/bpf-ninja/issues/356)) ([ba4b2b4](https://github.com/takehaya/bpf-ninja/commit/ba4b2b49d344e368dbecb1916fc9eb9ac6ef924f))
+* **injectcheck:** reject unsupported argument roles in wrapperArm ([#364](https://github.com/takehaya/bpf-ninja/issues/364)) ([e30a360](https://github.com/takehaya/bpf-ninja/commit/e30a360f34cb31e90843468877440462ea201d5a))
+* **injectcheck:** share format version checks between UnmarshalJSON and Validate ([#354](https://github.com/takehaya/bpf-ninja/issues/354)) ([2571509](https://github.com/takehaya/bpf-ninja/commit/2571509715033f7691209aaf4347700bfe05435e))
+* **injectcheck:** traverse pointer types when checking canonical JSON field names ([#353](https://github.com/takehaya/bpf-ninja/issues/353)) ([01fdeb7](https://github.com/takehaya/bpf-ninja/commit/01fdeb71e2839f72e69ba075aad232f90ae61963))
+* **output:** preserve shard interface table in standalone exit-mode merge ([#358](https://github.com/takehaya/bpf-ninja/issues/358)) ([24c4d8e](https://github.com/takehaya/bpf-ninja/commit/24c4d8ee034d02d7ec6cbceec2a0979ff5cc918a))
+* **output:** stop multi-point fast batch when lazy interface creation fails ([#357](https://github.com/takehaya/bpf-ninja/issues/357)) ([e97b8b5](https://github.com/takehaya/bpf-ninja/commit/e97b8b5e93cc63d4a4045d625f35c5c326382e6d))
+* **output:** validate pcap-ng block bodies and options before gopacket reads a shard ([#352](https://github.com/takehaya/bpf-ninja/issues/352)) ([fe0b61a](https://github.com/takehaya/bpf-ninja/commit/fe0b61a961fe1d13bccc80a6a0e1eea94d78c087))
+* **p4lite:** reject trailing commas in annotations, parameter lists, and select lists ([#363](https://github.com/takehaya/bpf-ninja/issues/363)) ([06c94a5](https://github.com/takehaya/bpf-ninja/commit/06c94a58d7bc5f3e00bd2b4b69e160a482cf1368))
+* **syscallhook:** include pending newborn children in the target-exit wait log ([#355](https://github.com/takehaya/bpf-ninja/issues/355)) ([67b1de4](https://github.com/takehaya/bpf-ninja/commit/67b1de477022387549db453d1ee2369858716cff))
+* **test:** send frames directly in the tail call subfunction test ([#349](https://github.com/takehaya/bpf-ninja/issues/349)) ([fb17947](https://github.com/takehaya/bpf-ninja/commit/fb1794754f45b6e6f9e3fdc2e17976e9a6c6a4e4))
+
+
+### 📝 Documentation
+
+* **codegen:** move emitInSetPredicate doc comment above its function ([#360](https://github.com/takehaya/bpf-ninja/issues/360)) ([cda08b0](https://github.com/takehaya/bpf-ninja/commit/cda08b0ee8f8052c25afafb163d25cda24033447))
+
+
+### ♻️ Code Refactoring
+
+* bring every function to cognitive complexity 25 or below and gate it at 30 ([#350](https://github.com/takehaya/bpf-ninja/issues/350)) ([95b6a95](https://github.com/takehaya/bpf-ninja/commit/95b6a95a73e34bf03cb819ddd945f1b2c809f667))
+* **cli:** drop unreachable error return from resolveFilterSyntax ([#361](https://github.com/takehaya/bpf-ninja/issues/361)) ([bbf6a36](https://github.com/takehaya/bpf-ninja/commit/bbf6a36eda9c0df342a2a920cbc9d1511b51a20b))
+* **ctxflow:** drop unreachable callerless branch in refuseUnsettled ([#362](https://github.com/takehaya/bpf-ninja/issues/362)) ([e7abb30](https://github.com/takehaya/bpf-ninja/commit/e7abb3097c2548af6d5cd1f4835449f0fa436f56))
+
 ## [0.34.1](https://github.com/takehaya/bpf-ninja/compare/v0.34.0...v0.34.1) (2026-12-01)
 
 
