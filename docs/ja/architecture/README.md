@@ -1,8 +1,8 @@
-# 実装を読むための案内
+# 全体の構造とコードの対応を知る
 
 このページでは、現在の実装を処理の流れに沿って説明します。調べる対象ごとの実装と関連文書も示します。
 
-## 全体の構造
+## 全体の構造をつかむ
 
 capture では、`cmd/bpf-ninja` が target を探します。続いて `internal/program` がフィルターをコンパイルし、プログラムを attach します。
 図[-@fig:arch-capture-overview]において、矢印は呼び出しや生成を、ラベル付きの矢印はデータの流れを表します。
@@ -14,28 +14,47 @@ capture では、`cmd/bpf-ninja` が target を探します。続いて `interna
 `internal/capture` は、プログラムが ringbuf に書いた記録を読み取ります。`internal/output` は、`-w` を付けた場合はファイルに、付けない場合は標準出力に pcapng を書き出します。
 
 inject-run では、loader 自身がロードするプログラムに観測 hook を加えます。その hook に対して、上の capture を attach します。
-capture は開始時に利用者が指定したプログラムだけへ observer を attach する。
-開始後は、inject-run からの通知と program ID の監視によって、同じ hook を持つ新しいプログラムを追う。
-ただし、別の tracing link があるプログラムには follower を付けない。
-capture は `/run/bpf-ninja/follow.lock` を attach の終了まで保持し、取得を最大 1 秒待つ。
-異なる mount namespace ではこの lock を共有しない。
-inject-run は、通知した capture が処理を終えるまで、1 回のロードにつき最大 1 秒間 loader を止めておく ([reload 後のプログラムを追う](../inject-hook-capture.md#reload-後のプログラムを追う))。
 図[-@fig:arch-inject-overview]において、矢印は呼び出し、生成、attach を、ラベル付きの矢印はデータの流れを、点線は利用者の操作を表します。
 
 ![inject-run と capture 連携の全体構造](../../figures/svg/arch-inject-overview.svg){#fig:arch-inject-overview width=150mm}
 
-`pkg/syscallhook` は loader の `BPF_PROG_LOAD` を横取りします。rule に一致したプログラムには `pkg/inject` で観測 hook を追加し、loader のプロセス内でロードします。
-一致しないプログラムはそのままロードされ、注入に失敗した場合も `--fail-closed` がなければ元のプログラムをロードします。
+`pkg/syscallhook` は loader を ptrace の下で起動し、seccomp filter で `bpf(2)` の `BPF_PROG_LOAD` と `BPF_BTF_LOAD` だけで止めます。
+rule に一致したプログラムには `pkg/inject` で観測 hook を追加し、loader のプロセス内でロードします。
+`pkg/inject` は、context の証明に `internal/ctxflow` を、hook の BTF の decl tag に `internal/hookabi` を、呼び出し先の表に `tools/helpergen` の生成物を使います。
+置き換える命令列は、ロードの直前に `pkg/injectcheck` が検査します。
+`--validate-regions` を付けると、Dafny で健全性を証明した core を持つ `tools/regionval` も検査します。
+一致しないプログラムはそのままロードされます。
+注入や検査に失敗した場合も、`--fail-closed` がなければ元のプログラムをロードします。
 `--hooks-json` を指定すると、`cmd/bpf-ninja` が `prog_id` と hook 名を `hooks.json` に書くので、それを `-p` と `--func` に渡します。
 
-## CLI から出力まで
+capture は開始時に、利用者が指定したプログラムだけへ observer を attach します。
+開始後は、inject-run からの通知と program ID の監視によって、同じ hook を持つ新しいプログラムを追います。
+ただし、別の tracing link があるプログラムには follower を付けません。
+capture は `/run/bpf-ninja/follow.lock` を attach の終了まで保持し、取得を最大 1 秒待ちます。
+異なる mount namespace ではこの lock を共有しません。
+`internal/follow` の通知を受けた capture が処理を終えるまで、inject-run は 1 回のロードにつき最大 1 秒間 loader を止めておくので、loader が新しいプログラムを使う前に observer を attach できます。
+capture の側の動作は [reload 後のプログラムを追う](../inject-hook-capture.md#reload-後のプログラムを追う) にあります。
+
+inject-run の内部は、次の 3 つのページで説明します。
+
+- [pkg/inject がプログラムを書き換える手順](../internals/inject-pipeline-and-abi.md) は、site の発見と選択、命令の挿入、hook の ABI、stack の slot を扱います。
+- [pkg/syscallhook がロードを横取りする仕組み](../internals/syscallhook-supervisor.md) は、ptrace と seccomp、1 回の `BPF_PROG_LOAD` の手順、失敗時の経路、hooks file、follow の保留を扱います。
+- [書き換えの検査の構造](../internals/injection-verification.md) は、等価性の主張、`pkg/injectcheck`、`tools/regionval`、Dafny の証明、証明なしで信頼するものを扱います。
+
+## CLI から出力までのコードを探す
 
 | 調べる対象 | 実装 | 説明と契約 |
 |---|---|---|
 | 引数と target の探索 | [cmd/bpf-ninja](../../../cmd/bpf-ninja/)、[internal/attach](../../../internal/attach/) | [capture guide](../cli/capture.md)、[対応 hook](../../../README.md#modes) |
 | 関数ごとの map 利用と注入可否の表示 | [listmaps.go](../../../cmd/bpf-ninja/listmaps.go)、[mapuse.go](../../../internal/attach/mapuse.go) | [map 利用から観測までの手順](../../en/inject-walkthrough.md) |
-| load 前の観測 hook 注入 | [pkg/inject](../../../pkg/inject/) | [map 操作の観測](../../en/lookup-site-injection.md)、[監査済み u32 値の観測](../../en/typed-injection.md) |
-| 未変更 loader の起動と load 時注入 | [inject-run CLI](../../../cmd/bpf-ninja/inject_run.go)、[pkg/syscallhook](../../../pkg/syscallhook/) | [syscall hook 設計](../../en/bpf-syscall-hook-design.md)、[inject-run の制約と操作](../../en/inject-run.md) |
+| load 前の観測 hook 注入 | [pkg/inject](../../../pkg/inject/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md)、[map 操作の観測](../../en/lookup-site-injection.md)、[監査済み u32 値の観測](../../en/typed-injection.md) |
+| context の証明 | [internal/ctxflow](../../../internal/ctxflow/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md#context-の証明を-capture-と共有する) |
+| hook の BTF の decl tag | [internal/hookabi](../../../internal/hookabi/) | [hook の ABI と decl tag](../internals/inject-pipeline-and-abi.md#hook-の-abi-と-decl-tag-を知る) |
+| helper の表の生成 | [tools/helpergen](../../../tools/helpergen/) | [呼び出し先の表と tools/helpergen](../internals/inject-pipeline-and-abi.md#呼び出し先の表と-toolshelpergen-を更新する) |
+| 未変更 loader の起動と load 時注入 | [inject-run CLI](../../../cmd/bpf-ninja/inject_run.go)、[pkg/syscallhook](../../../pkg/syscallhook/) | [ロードの横取り](../internals/syscallhook-supervisor.md)、[syscall hook 設計](../../en/bpf-syscall-hook-design.md)、[inject-run の制約と操作](../../en/inject-run.md) |
+| ロードと capture の連携 | [internal/follow](../../../internal/follow/) | [capture が attach するまでロードを止める](../internals/syscallhook-supervisor.md#capture-が-attach-するまでロードを止める) |
+| ロード直前の独立検査 | [pkg/injectcheck](../../../pkg/injectcheck/)、[cmd/inject-check](../../../cmd/inject-check/) | [書き換えの検査の構造](../internals/injection-verification.md)、[pkg/injectcheck の README](../../../pkg/injectcheck/README.ja.md) |
+| region validator と Dafny の証明 | [tools/regionval](../../../tools/regionval/)、[dafny](../../../tools/regionval/dafny/) | [書き換えの検査の構造](../internals/injection-verification.md#toolsregionval-が確かめることを知る)、[regionval README](../../../tools/regionval/README.md) |
 | hook 種別ごとの能力と packet layout | [internal/hook](../../../internal/hook/)、[host adapters](../../../pkg/kunai/host/) | [host ABI](../host-abi-reference.md) |
 | 構文から型付き IR への変換 | [parser](../../../pkg/kunai/parser/)、[resolve](../../../pkg/kunai/resolve/)、[ir](../../../pkg/kunai/ir/) | [文法](../dsl-grammar.md)、[型の仕様](../dsl-types.md) |
 | protocol の定義とロード | [protocols](../../../pkg/kunai/protocols/)、[vocab](../../../pkg/kunai/vocab/) | [vocab 作成](../dsl-vocab-authoring.md)、[vocab loader と試験](../internals/kunai-vocab-and-testing.md) |
@@ -44,7 +63,7 @@ inject-run は、通知した capture が処理を終えるまで、1 回のロ�
 | writer、合算、完了 | [internal/output](../../../internal/output/)、[CLI lifecycle](../../../cmd/bpf-ninja/) | [capture lifecycle](../capture-lifecycle.md) |
 | 回帰試験と形式モデル | [dsltest](../../../pkg/kunai/dsltest/)、[Lean](../../../spec/lean/) | [vocab loader と試験](../internals/kunai-vocab-and-testing.md#3-試験の仕組みを使う)、[privileged tests](../../privileged-tests.md)、[Lean README](../../../spec/lean/README.md) |
 
-## 解説記事と仕様の使い分け
+## 解説記事と仕様を使い分ける
 
 [vocabulary に P4-16 を使う理由](../kunai-overview-article.md)は、protocol の知識の書き方を選んだ理由を説明します。
 コンパイラの内部は[コンパイラのパイプライン](../dsl-internals.md)、[host ABI](../host-abi-reference.md)、[vocab loader と試験](../internals/kunai-vocab-and-testing.md)にあります。
@@ -68,11 +87,11 @@ Lean の記録にある提案中や承認済みという状態は、その台帳
 ADR の状態への変換や番号の統合は行いません。
 Lean は DSL と parser-machine のモデルであり、eBPF 命令意味論、codegen correctness、verifier 全体の証明を含みません。
 
-## 保守
+## 変更に合わせて文書を保つ
 
-- CLI の挙動を変えたら、利用手順と該当する回帰試験を更新する。
-- ABI や output 契約を変えたら、近接する定義と横断解説の該当箇所を確認する。
-- 設計の理由を変えたら、既存 ADR との関係を記録する。
-- 測定を根拠にする場合は [測定の記録項目](../adr/README.md#測定を記録する)を満たす。
+- CLI の挙動を変えたら、利用手順と該当する回帰試験を更新します。
+- ABI や output 契約を変えたら、近接する定義と横断解説の該当箇所を確認します。
+- 設計の理由を変えたら、既存 ADR との関係を記録します。
+- 測定を根拠にする場合は、[測定の記録項目](../adr/README.md#測定を記録する)を満たします。
 
 [Kunai フィルタ DSL を知る](../dsl-introduction.md) · [Repository README](../../../README.md)
