@@ -379,20 +379,6 @@ func (pc *predCtx) dispatchDone(l *ir.LayerInstance) bool {
 	return pc != nil && pc.guarded != nil && pc.guarded == l
 }
 
-// emitInSetPredicate lowers `field in @set` for architecture B: it does
-// NOT emit a map lookup (kunai stays map-agnostic). Instead it extracts
-// the packet field into the host-owned R10 slot the SetSlotResolver
-// designates, so the host can look the pinned map up against those bytes
-// after the filter returns. The atom never affects the verdict — only a
-// layer that cannot be reached fails, via the shared dslReject the field
-// load already jumps to.
-//
-// Byte order (correctness-critical): `set add` writes the key value in
-// native byte order (setmap.BuildKey/putUint use binary.NativeEndian).
-// emitBoundedLoad packs network-order packet bytes into R3 as a host-LE
-// integer, so a multi-byte field is byte-reversed relative to its
-// numeric value. HostTo(BE) brings R3 to the numeric value in host
-// order; StoreMem then writes it native-endian, matching the map key.
 // field128RawOffset returns the byte offset of a 16-byte (128-bit) field
 // to be extracted as raw wire bytes, and ok=true when the field is one:
 // a primary-header field (ipv6.dst) or a static aux-stack element
@@ -446,6 +432,20 @@ func auxStaticByteOffset(aux *ir.AuxRef) (int, error) {
 	return off, nil
 }
 
+// emitInSetPredicate lowers `field in @set` for architecture B: it does
+// NOT emit a map lookup (kunai stays map-agnostic). Instead it extracts
+// the packet field into the host-owned R10 slot the SetSlotResolver
+// designates, so the host can look the pinned map up against those bytes
+// after the filter returns. The atom never affects the verdict — only a
+// layer that cannot be reached fails, via the shared dslReject the field
+// load already jumps to.
+//
+// Byte order (correctness-critical): `set add` writes the key value in
+// native byte order (setmap.BuildKey/putUint use binary.NativeEndian).
+// emitBoundedLoad packs network-order packet bytes into R3 as a host-LE
+// integer, so a multi-byte field is byte-reversed relative to its
+// numeric value. HostTo(BE) brings R3 to the numeric value in host
+// order; StoreMem then writes it native-endian, matching the map key.
 func emitInSetPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, error) {
 	k, err := resolveInSetKey(pred, pc)
 	if err != nil {
