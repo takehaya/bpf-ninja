@@ -21,9 +21,9 @@ commit、kernel、CPU topology、NIC/driver、hook、式、snaplen、offered rat
 - captured が XDP 到達数より少ないだけでは ring overflow と断定できません。filter、停止時点、hold loss 等も確認します。
 - `complete` と損失指標の関係は [capture lifecycle](../capture-lifecycle.md)に従います。
 
-## 3. 効果の大きい順に設定を変える
+## 3. 律速箇所に合わせて設定を変える
 
-この見出しは旧リンクを保持しています。実際の優先順位は測定した律速箇所で決めます。
+変える設定の優先順位は、測定した律速箇所で決めます。
 一度に一つの条件を変え、必要な packet bytes と待ち時間を満たす範囲で比較します。
 
 ### 3.1 snaplen を下げる
@@ -32,9 +32,8 @@ commit、kernel、CPU topology、NIC/driver、hook、式、snaplen、offered rat
 packet の読取り量と ring の占有量を減らせますが、後段で必要な header/payload を切り落とさないよう、pcap を確認します。
 `--snaplen 0` は強制長を無効にする指定です。
 
-### 3.2 --fast-reader を常用する
+### 3.2 --fast-reader を試す
 
-見出しは旧リンクを維持するために残していますが、`--fast-reader` の常用は測定結果に基づいて判断してください。
 `--fast-reader` は mmap と atomic を使う reader です。
 既定 reader と同じ負荷で比較し、CPU 使用量、損失、latency を確認して採否を決めます。
 
@@ -65,6 +64,7 @@ cgroup-skb/loopback の約 0.2 Mpps の負荷では、observer cost が約 3.3 �
 ### 3.6 split-core でコアを分離する
 
 `--rx-cores N` は全 shard の reader を許可された CPU ID のうち N 以上へ配置します。
+`--rx-cores` と `--busy-poll` は `--fast-reader` が必要です。
 RX の affinity は別に設定し、queue 数だけで CPU 配置が決まると考えないでください。
 `--busy-poll` は CPU を消費するため、target の処理能力と idle の余裕を同時に測ります。
 NIC queue や IRQ の変更は運用に影響するため、別の作業として扱います。

@@ -58,7 +58,7 @@ sudo ./bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
 - [Examples](examples/README.md)：目的と期待する結果から選びます。
 - [DSL](dsl-overview.md)：パケットの構造に合わせた式を書きます。
 - [capture guide](cli/capture.md)：モードとターゲットを選びます。
-- [利用ガイド](dsl-usage.md)：DSL の書き方と性能に関する flag を説明します。
+- [利用ガイド](dsl-usage.md)：フィルタ式の書き方を説明します。
 - [inject-run](../en/inject-run.md)と[実行例](../en/inject-walkthrough.md)：`--list-progs --list-maps` でマップ操作を調べ、ロード時に観測用のフックを追加します（英語、Linux x86-64 の実験的機能）。
 - [終了の意味](../capture-lifecycle.md)：停止した後に何を確認するかを説明します。
 

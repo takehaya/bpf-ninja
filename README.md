@@ -261,8 +261,8 @@ The counters do not count filter and parse rejections, so they do not cover ever
 | `--in-memory-buffer MB` | Buffer up to MB MiB per shard in pre-touched heap and write it out only when the buffer fills or at exit, keeping `write(2)` off the hot path. Memory use is MB × shard count. **Requires `--raw-dump`** |
 | `--observer-prefetch` | Entry/exit only: always copy the full 512-byte scratch instead of only the prefix the filter needs. Costs observer CPU, but can speed up the observed program by warming its L1 data cache. Default off |
 
-[dsl-usage.md](./docs/ja/dsl-usage.md#performance-flags) covers the flags in detail and the snaplen trade-off of the DSL `capture` clause.
-[tuning.md](./docs/ja/tuning.md) gives the order in which to try them.
+[dsl-usage.md](./docs/ja/dsl-usage.md#snaplen-トレードオフ-重要) covers the snaplen trade-off of the DSL `capture` clause.
+[tuning.md](./docs/ja/tuning.md) describes how to measure a capture and which settings to compare.
 
 ### Diagnostics and benchmarking flags
 

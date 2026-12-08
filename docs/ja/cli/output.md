@@ -86,7 +86,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - 途中で kill された場合は合算されません。残ったファイルは後から `bpf-ninja merge` でまとめられます。
 
 ```bash
-sudo bpf-ninja merge --base out.pcap          # out.cpuN.<tag> を out.<tag> にまとめる
+sudo bpf-ninja merge --base out.pcap          # out.cpuN.<tag>.pcap を out.<tag>.pcap にまとめる
 sudo bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
 ```
 

@@ -2,7 +2,7 @@
 
 フィルタ式は default で bpf-ninja DSL としてコンパイルされます。tcpdump/cbpfc では書きにくい多段カプセル化 (GTP-U over UDP、MPLS label stack、VXLAN inner Ethernet など) をプロトコルスタックの形のまま記述できることがゴールです。
 
-このドキュメントは利用者向けです。formal な EBNF と例文表は [dsl-grammar.md](./dsl-grammar.md) にあります。新しいプロトコル vocab を書きたい場合は [`pkg/kunai/protocols/`](../../pkg/kunai/protocols/) の既存 .p4 と [`pkg/kunai/vocab/loader.go`](../../pkg/kunai/vocab/loader.go) を参考にしてください。
+このドキュメントは利用者向けです。formal な EBNF と例文表は [dsl-grammar.md](./dsl-grammar.md) にあります。新しいプロトコル vocab を書きたい場合は [vocab 作成ガイド](./dsl-vocab-authoring.md) を参照してください。
 
 [capture の選択](cli/capture.md)、[出力と完了](cli/output.md)、[set の操作](cli/sets.md)、[capture recipes](examples/capture-recipes.md) は別のガイドです。
 このページはフィルタ式の構文と意味を説明します。
@@ -22,39 +22,11 @@ sudo bpf-ninja -i veth0 "eth/ipv4/tcp[dport==443]"
 - フィルタ式は位置引数として末尾に渡します。
 - 既存の `-w pcap`、`-c count`、`--mode entry/exit/xdp` などはすべて DSL でも使えます。
 
-#### `--mode` 一覧
+観測点 (`--mode`) と target の選び方は [capture guide](cli/capture.md) で説明しています。
+フィルタ式を書くときに target の種類が関係するのは、chain の起点です。
 
-| Mode | Attach 方法 | 既存プログラム | return action 観測 | 主用途 |
-|---|---|---|---|---|
-| `entry` (default) | fentry trampoline | 必須 (BTF 付) | × (packet only) | production プログラムに来る前のパケットを観測 |
-| `exit` | fexit trampoline | 必須 (BTF 付) | ○ (`XDP_PASS`/`TC_ACT_OK`/...) | 判断結果を観測する。`where action == XDP_DROP` 等で絞れる |
-| `xdp` | netdev に直接 attach | 不要 (既に attach されているとエラー) | n/a (常に `XDP_PASS`) | XDP が attach されていない netdev の standalone capture |
-
-hook 種別 (XDP / TC clsact / cgroup-skb / netfilter) は指定不要です。ターゲットプログラムの型から自動判別されます。`-p <progID>` はどの対応型でも受け付け、`-i <iface>` は interface の XDP プログラムを引き、`--cgroup <path>` は cgroup v2 パスに attach された cgroup-skb プログラムを列挙します (BPF_PROG_QUERY、ingress + egress)。TC clsact filter (`tc filter add ... direction ingress/egress` で張ったもの) も fentry/fexit の対象にできますが、TC clsact qdisc の interface walk は未配線のため、target 指定は `-p <progID>` のみです。
-
-attach 済みの freplace (`BPF_PROG_TYPE_EXT`) も `-p <EXT_ID>` で指定できます。
-`-p <dispatcher_ID> --list-progs` は `freplace` の子プログラムを表示します。
-packet の読み方と action 名は置換元の型から選び、probe と BTF の参照先は EXT 自身です。
-未 attach の EXT は拒否します。
-
-```sh
-sudo bpf-ninja -p <EXT_ID> --mode entry 'eth/ipv4' --mode exit 'eth/ipv4' --emit both -w ext.pcap
-sudo bpf-ninja -p <EXT_ID> --list-params
-```
-
-EXT の entry が ctx の後に `orig_ret` などの整数引数を持つ場合、`--func` なしで
-`--arg-filter` / `--list-params` / `--arg-echo` を使えます。
-置換済みの stub への probe は拒否し、指定すべき EXT ID をエラーに表示します。
-freplace link を持つプログラムの他の global subfunction も既定では保護します。
-`--allow-dispatcher-slot` で解除できますが、その probe が後の freplace を `EBUSY` にする可能性があります。
-link 一覧は snapshot のため、並行して attach が変わると kernel の attach エラーになる場合があります。その場合は一覧を取り直してください。
-
-
-cgroup-skb ターゲットには注意点が 2 つあります。パケットは network header (L3) 始まりで Ethernet ヘッダを含まないため、DSL チェインは `ipv4/...` または `ipv6/...` を起点にします (`eth/...` は警告付きで誤 parse になります)。pcap-ng 出力も LINKTYPE_RAW になり、Wireshark / tcpdump はバージョン nibble から v4/v6 を自動判定します。
-
-netfilter ターゲット (BPF_PROG_TYPE_NETFILTER、カーネル 6.4+) も同じく L3 始まりで、cgroup-skb と同じ注意点が当てはまります。target 指定は `-p <progID>` のみで、exit mode の verdict は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞れます (両方拾うなら `or` でつなぎます) (カーネルが netfilter BPF の返り値をこの 2 値に制限しているため、これで全 verdict です)。
-
-旧 `--mode tc-entry` / `tc-exit` は `entry` / `exit` の deprecated alias として残っています (stderr に警告が出ます)。
+- XDP と tc の target では、packet は Ethernet ヘッダから始まります。chain は `eth/...` で始めます。
+- cgroup-skb と netfilter の target では、packet は network header (L3) から始まり、Ethernet ヘッダを含みません。chain は `ipv4/...` または `ipv6/...` で始めます。`eth/...` で始めると警告が出て、誤った位置を読みます。
 
 ## 文法
 
@@ -69,7 +41,7 @@ eth/ipv4/udp/vxlan/eth/ipv4/tcp     # 内側 Ethernet を再度展開
 eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 ```
 
-各レイヤは vocab で定義された lowercase の protocol 名です。バンドル済みの vocab は次のとおりです。
+各レイヤは vocab で定義された lowercase の protocol 名です。バンドル済みの vocab は次のとおりです。field の一覧は [同梱プロトコル全一覧](cli/generated/protocols.md) にあります。
 
 | 名前 | 用途 | 補足 |
 |---|---|---|
@@ -81,6 +53,7 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `cw` | EoMPLS Control Word |
 | `mpls` | label stack (詳細は後述) |
 | `gre`、`vxlan`、`geneve` | encapsulation |
+| `esp` | IPsec ESP (IPv4 / IPv6 の protocol 50) | 平文の固定 8 B (`spi`、`seq`) だけを読む。その先は暗号化されているので、chain は `esp` で終える |
 | `gtp` | GTP-U (固定 8 B + E/S/PN flag で optional 4 B + ext header 列) |
 | `srv6` | SRH (固定 8 B + segment list)。segment list は `srv6.segments[N]` で aux header stack として access できる |
 | `pfcp` | PFCP (UDP 8805)。固定 4 B の後に S flag で node 形式 (`pfcp.node`、4 B) か session 形式 (`pfcp.sess`、SEID 付き 12 B) の aux header。IE は解析しない |
@@ -182,6 +155,7 @@ eth/ipv4/tcp where action == XDP_DROP            # exit mode 限定
 |---|---|
 | 比較 | `==`, `!=`, `<`, `<=`, `>`, `>=` |
 | 算術 | `+`, `-`, `*`, `/`, `%` |
+| bit 演算 | `&`, `\|`, `^`, `<<`, `>>` |
 | 論理 | `or`, `and`, `not` (`&&`/`\|\|` も可) |
 | カッコ | `(`, `)` |
 
@@ -329,7 +303,7 @@ host adapter ごとの定数表は `pkg/kunai/host/xdp/xdp.go` / `pkg/kunai/host
 
 ### Capture 節
 
-`capture` でパケットを perf ring に送る量・条件を細かく制御できます。
+`capture` でパケットを ringbuf に送る量・条件を細かく制御できます。
 
 ```
 eth/ipv4/tcp                                # 既定 (snaplen 1500)
@@ -361,7 +335,7 @@ MVP では次の制限があります。
 
 `capture` 句を書かない場合は `capture all` の sugar として扱われ、既定で full packet を取ります。host 側の `DefaultCapLen=1500` にフォールバックし、libpcap / tcpdump の `-s 0` 相当です。これは `tcp where dport==443` と書いたら payload まで取れるという tcpdump 互換の UX を優先した設計です。
 
-高 rate capture (>1 Mpps 級) で ringbuf 予約サイズを縮めて throughput を上げたい場合は、明示的に `capture headers` または `headers+N` を書きます。paper §6 の R32 数字 (filter+payload 14+ Mpps) はこの opt-in 状態で測定しています。
+高 rate capture (>1 Mpps 級) で ringbuf 予約サイズを縮めて throughput を上げたい場合は、明示的に `capture headers` または `headers+N` を書きます。
 
 | 書き方 | ringbuf 予約 | 用途 |
 |---|---|---|
@@ -370,7 +344,7 @@ MVP では次の制限があります。
 | `tcp where dport==443 capture headers+64` | 118 B | header + L7 先頭 64 B |
 | `--snaplen N` (CLI 上書き) | N B | 上記全てを N で clamp |
 
-なお filter 評価コスト (in-kernel scratch read) は `capture` 句に関係なく常に `inferFilterMinPrefix` で動的に縮められており、これが R32 の filter cost 14×→0× の win です。縮まらないのは ringbuf 予約 / pcap 出力サイズだけです。
+なお filter 評価のための scratch への読み出しは、`capture` 句に関係なく、filter が読む範囲 (`inferFilterMinPrefix`) まで常に縮められます。`capture` 句で変わるのは ringbuf 予約と pcap 出力のサイズだけです。
 
 ### Alternation
 
@@ -515,57 +489,6 @@ where (tcp.dport == 443) == gtp.opt.exists   # iff (両方真 or 両方偽)
 where (tcp.dport == 443) != gtp.opt.exists   # xor (片方だけ真)
 ```
 
-## `--mode xdp` で native XDP として直接 attach する
-
-この節の操作説明は [capture guide](cli/capture.md) に移しました。
-
-## 入口と出口の両方に一致した packet だけを取る (`--mode` を 2 回)
-
-この節の操作説明は [capture guide](cli/capture.md) に移しました。
-
-## 出力ファイルレイアウト (per-CPU sharded)
-
-この節の操作説明は [output guide](cli/output.md) に移しました。
-
-## 複数の (プログラム, 関数) に同時アタッチする
-
-この節の操作説明は [capture guide](cli/capture.md) に移しました。
-
-### `--list-progs` で到達可能プログラムを洗い出す
-
-この節の操作説明は [capture guide](cli/capture.md) に移しました。
-
-### ID の代わりに名前で選ぶ (`--prog-name`)
-
-この節の操作説明は [capture guide](cli/capture.md) に移しました。
-
-### list 出力を JSON で得る (`--json`)
-
-この節の操作説明は [capture guide](cli/capture.md) に移しました。
-
-## 集合マッチ (`--set` / `--arg-filter @NAME`)
-
-この節の操作説明は [sets guide](cli/sets.md) に移しました。
-
-### DSL `layer[field in @NAME]` でパケットフィールドを照合する
-
-この節の操作説明は [sets guide](cli/sets.md) に移しました。
-
-## 関数引数の値を覗く (`--arg-echo`)
-
-この節の操作説明は [capture guide](cli/capture.md) に移しました。
-
-## capture point の書き方 (`--arg-filter` が当たらないとき)
-
-この節の操作説明は [capture guide](cli/capture.md) に移しました。
-
-## Performance flags
-
-現在の flag と既定値は `bpf-ninja --help`、測定と選び方は [tuning](tuning.md) を参照してください。
-`--no-wakeup`、`--busy-poll`、`--rx-cores` は `--fast-reader` が前提です。
-`--in-memory-buffer` は raw-dump、`--rx-hwts` は xdp mode 用です。
-`--snaplen 0` は DSL の capture 長に従う指定で、0 byte を取得する指定ではありません。
-
 ## Hand-test として `--dump-asm` で eBPF asm を覗く
 
 `--dump-asm` を付けると、フィルタをコンパイルした結果の eBPF 命令列を load せずに stdout に print して exit します。`-i` / `-p` は不要です。さまざまな式を試して codegen の挙動を確認したいときに便利です。
@@ -578,7 +501,7 @@ DSL の dump は既定ビルドで使えます。
 | 値 | 範囲 |
 |---|---|
 | `--dump-asm filter` | kunai (DSL) または cbpfc (tcpdump) が出した filter Main + Callbacks + CaptureInfo だけを print する。target-agnostic ABI (R0=pkt_start, R1=pkt_end → R2=accept/reject @ filter_result) |
-| `--dump-asm full` | 上記を `loadProbe` の wrapper (xdp_buff load + scratch コピー + bpf_xdp_output + return) で囲んだ完全な tracing program を print する。load しないので map FD は 0 placeholder のままで問題ない |
+| `--dump-asm full` | 上記を tracing program の wrapper (context の読み出し、scratch へのコピー、ringbuf への書き込み、return) で囲んだ完全な tracing program を print する。load しないので map FD は 0 placeholder のままで問題ない |
 
 ```bash
 # DSL filter のみ
@@ -590,47 +513,19 @@ bpf-ninja --cbpf --dump-asm filter "tcp port 443"
 # 完全な tracing program (mode 別に shape が変わる)
 bpf-ninja --dump-asm full --mode entry "eth/ipv4/tcp[dport==443]"
 bpf-ninja --dump-asm full --mode exit "eth/ipv4/tcp where action == XDP_DROP"
+
+# hook を指定する (既定は xdp)
+bpf-ninja --dump-asm filter --dump-hook tc "eth/vlan?/ipv4/tcp"
+bpf-ninja --dump-asm filter --dump-hook cgroup-skb "ipv4/tcp"
 ```
+
+`--dump-asm` には target がないので、hook の種類は `--dump-hook xdp|tc|cgroup-skb|netfilter` で指定します。既定は `xdp` です。hook によって filter の扱いが変わる箇所を、手元で確かめられます。たとえば `--dump-hook tc "eth/vlan/ipv4/tcp"` は [tc での VLAN tag](#tc-での-vlan-tag) で説明した型エラーになり、`--dump-hook cgroup-skb "eth/ipv4/tcp"` は chain の起点についての warning を出します。
+
+`--dump-asm full` は対象の関数が決まっていないので、`--mode exit` の戻り値の位置として、引数が 1 個のときの offset `+8` を仮に表示します。実際の attach では対象ごとの BTF から位置を求めます。
 
 DSL の parse error / type error も同じ経路を通るので、`--dump-asm filter` は構文/型のサニティチェックにも使えます。load 前に stderr に error を出して exit 1 します。
 
 resolver が出す warning も、通常のキャプチャと同じく `warning:` で始まる行として stderr に出ます。たとえば `eth/ipv4/(tcp|tcp)` のように alternation に同じ protocol を 2 回書くと、後ろの member が match しないことを知らせる warning が asm より先に出ます。asm は stdout にだけ出るので、パイプや diff に warning が混ざることはありません。
-
-## Hand-test として `set` map を手元で叩く
-
-この節の操作説明は [sets guide](cli/sets.md) に移しました。
-
-### ライフサイクルをひととおり流す
-
-この節の操作説明は [sets guide](cli/sets.md) に移しました。
-
-### value すなわち tag を出し入れする
-
-この節の操作説明は [sets guide](cli/sets.md) に移しました。
-
-### 複数の値を照合する
-
-この節の操作説明は [sets guide](cli/sets.md) に移しました。
-
-### bpftool で map を直接覗く
-
-この節の操作説明は [sets guide](cli/sets.md) に移しました。
-
-### 16 バイトの SID キーを確認する
-
-この節の操作説明は [sets guide](cli/sets.md) に移しました。
-
-## tag ごとに pcap を出し分ける (`--split-by-tag`)
-
-この節の操作説明は [output guide](cli/output.md) に移しました。
-
-### set del で tag の出力を完成させる (`--finalize-on-del`)
-
-この節の操作説明は [output guide](cli/output.md) に移しました。
-
-### entry ごとの出力サイズ上限 (`set add ... max-bytes=N`)
-
-この節の操作説明は [output guide](cli/output.md) に移しました。
 
 ## 仕組みの概要
 
@@ -639,32 +534,14 @@ resolver が出す warning も、通常のキャプチャと同じく `warning:`
 2. IR を eBPF 命令に codegen します。
    - 静的チェーンや predicate は素直に展開します。
    - chain (`+`/`*`/大きい `{n,m}`) は bpf_loop + bpf2bpf callback で、BTF func_info 付きで emit します。
-   - alternation は uniform-size 制約のもとで sequence 展開します。
+   - alternation は alt ごとの dispatch に展開します。alt の間で header size が異なってもかまいません。
 3. 既存の runFilter / capture / fentry-fexit ラッパに乗せて kernel に load します。
-4. verifier が通ればそのまま動きます。MVP 範囲は bpf_loop が必須のため kernel 5.17+ で動作確認しています。
+4. verifier が通ればそのまま動きます。固定の chain は Linux 5.8 以降で動きます。quantifier (`+`、`*`、上限が 4 を超える `{n,m}`)、可変長ヘッダ、alternation は `bpf_loop` と bpf2bpf を使うので Linux 5.17 以降が必要です。機能ごとの要件は [README の Prerequisites](../../README.md#prerequisites) にあります。
 
 ## 参考
 
 - [dsl-overview.md](./dsl-overview.md): DSL ドキュメント index
 - [dsl-grammar.md](./dsl-grammar.md): formal EBNF + 例文
 - [dsl-types.md](./dsl-types.md): 型システム (型・暗黙変換・widening・fit check・エラーカタログ)
-- vocab 一覧: `pkg/kunai/protocols/*.p4`
-
-### 明示した関数のfexit戻り値
-
-`--mode exit --func NAME` は、各対象関数のBTF prototypeから戻り値の位置を求めます。
-異なる引数数の関数を複数指定しても、DSLの `action` とpcap metadataは同じ実戻り値を使います。
-packet captureで対応するprototypeは、先頭がcontext pointer、引数が1〜5個の
-scalar/pointer（各8byte以下）、戻り値が32bit integer/enumのものです。
-void・pointer・64bit戻り値やaggregate引数は、誤った値に切り詰めず明示的にエラーにします。
-
-`--func` を明示したexit出力では、interface名は `return:0x00000002` のような生の
-32bit値になります。helperの戻り値が同じ数値でも、呼び出し元の最終XDP/TC verdictを
-意味するとは限らないためです。DSLの `action == XDP_PASS` 等の定数は引き続き数値比較であり、
-その関数の戻り値が当該定数と等しいことを検査します。`--func` を指定しないentrypointの
-exit出力は従来のhook verdict名を使います。
-
-`--dump-asm full` は対象未解決のため、1引数のreturn offset `+8` をplaceholderとして表示します。
-実際のattachでは対象ごとのBTFから解決します。
-
-P4-liteの1つのstate内では、`extract` → counter操作 → `advance` の順を基本とします。順序に依存しない定数の`decrement`は`advance`の後にも書けます。`lookahead`やheader fieldを読むcounter操作はcursor移動前に評価され、inline stateとloop callbackで共通です。`advance`やcounter操作の後に`extract`する記述、field依存counterを`advance`後に置く記述、field依存`advance`を他の`advance`と同じstateに置く記述は未対応として拒否します。必要な場合はstateを分けてください。1 stateだけのparserでも追加のcounter・advance操作は省略しません。
+- [同梱プロトコル全一覧](cli/generated/protocols.md): vocab と field の一覧。定義は `pkg/kunai/protocols/*.p4`
+- [vocab 作成ガイド](./dsl-vocab-authoring.md): 新しいプロトコルの追加手順

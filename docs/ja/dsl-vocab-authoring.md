@@ -217,6 +217,16 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 | `pkt.advance(...)` | byte 単位のスキップ。テンプレートは §7.1 の 3 種 | primary フィールド駆動の advance は extract と同じ state に同居できないため専用 state に分ける。aux 駆動、lookahead、literal は同居できる |
 | `pc.set(...)` / `pc.decrement(...)` | ParserCounter 操作 (§7.8) | set の対象フィールドは primary 内 |
 
+1 つの state の中では、`extract`、counter 操作、`advance` の順に書くのを基本とします。
+
+- 定数の `decrement` は順序に依存しないので、`advance` の後にも書けます。
+- `lookahead` や header のフィールドを読む counter 操作は、cursor が動く前に評価されます。この扱いは inline の state でも loop の callback でも同じです。
+- 次の書き方は未対応として拒否します。必要なときは state を分けてください。
+  - `advance` や counter 操作の後に `extract` を書く
+  - フィールドに依存する counter 操作を `advance` の後に書く
+  - フィールドに依存する `advance` を、ほかの `advance` と同じ state に書く
+- state が 1 つだけの parser でも、追加の counter 操作と `advance` は省略されません。
+
 ### 6.4 transition select の鍵
 
 鍵は最大 3 本のタプルです。鍵にできるのは次の 3 種です。
