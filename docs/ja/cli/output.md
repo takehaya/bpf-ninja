@@ -53,7 +53,9 @@ stdout は対話的な確認向けです。高 rate の環境では `-w` を使�
 
 - `--raw-dump -w session` は `session.W<offset>.cpu<N>.raw` を出力します。自動では合算しません。
 - 停止後に `bpf-ninja convert -r 'session.W*.cpu*.raw' -o session.pcapng` を実行して pcap-ng に変換します。
-  `-o` を省略すると stdout に出力します。
+- `-r` と `--read` は同じ flag で、入力の `.raw` ファイルか glob の pattern を受け取ります。flag を繰り返して複数指定でき、同じファイルは 1 回だけ読みます。一致するファイルのない pattern は、その文字列をファイル名として開きます。この flag は必須です。
+- `-o` と `--output` は出力する pcap-ng の path です。省略すると stdout に出力します。
+- `convert` は入力のファイルを 1 つずつ順に書き出します。複数の CPU のファイルを渡すと、出力の packet は CPU ごとにまとまり、全体では時刻順に並びません。
 - `convert` に渡せるのは `.raw` ファイルだけです。`.cpuN` の pcap-ng shard は入力にできません。
 
 変換とデータ救出の手順は [offline 出力処理](../examples/offline-output.md) にあります。
@@ -89,6 +91,10 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 sudo bpf-ninja merge --base out.pcap          # out.cpuN.<tag>.pcap を out.<tag>.pcap にまとめる
 sudo bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
 ```
+
+- `--base` と `-b` は同じ flag で、capture のときに `-w` に渡した path を指定します。この flag は必須です。
+- `--fexit` は、`--mode exit` で取った shard に付けます。判定ごとの pcap-ng interface を、合算したファイルでも保ちます。
+- `merge` は tag ごとに shard を時刻順に合算します。元の shard は消しません。
 
 ### 制約
 

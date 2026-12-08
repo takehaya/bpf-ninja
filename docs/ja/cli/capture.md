@@ -33,8 +33,8 @@ hook の種類 (XDP、tc、cgroup-skb、netfilter) は target から自動で判
 
 | 指定 | 意味 |
 |---|---|
-| `-i IFACE` | interface に付いた XDP プログラム |
-| `-p ID` | program ID。複数指定できます |
+| `-i IFACE`、`--interface IFACE` | interface に付いた XDP プログラム |
+| `-p ID`、`--prog-id ID` | program ID。複数指定できます |
 | `--cgroup PATH` | cgroup v2 に付いた cgroup-skb プログラム (ingress と egress) |
 | `-i IFACE --prog-name NAME` | interface から到達できるプログラムを名前で選びます。複数指定できます |
 | `--func NAME` | entry 関数の代わりに `__noinline` のサブ関数を対象にします。複数指定できます |
@@ -67,6 +67,14 @@ sudo bpf-ninja -p <EXT_ID> --list-params
 - link の一覧は取得した時点のものです。並行して attach が変わると kernel の attach エラーになる場合があります。そのときは一覧を取り直してください。
 
 ## 開始して停止する
+
+出力先、停止する件数、表示の詳しさは次の flag で決めます。
+
+| 指定 | 意味 |
+|---|---|
+| `-w PATH`、`--write PATH` | pcap-ng を PATH に書きます。指定しないと、1 本の pcap-ng の stream を標準出力に書きます。shard と合算は [出力とキャプチャの完了](output.md) で説明します |
+| `-c N`、`--count N` | N 個の packet を取ったら停止します。0 は上限なしで、既定です |
+| `-v`、`--verbose` | attach した target などの詳しい情報を stderr に出します |
 
 起動後に `capturing (...)...` と表示されてから packet を送ります。
 Ctrl-C または `-c N` で停止すると、summary が表示されて最終的な pcap が出力されます。

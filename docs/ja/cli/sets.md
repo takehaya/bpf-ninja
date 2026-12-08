@@ -199,6 +199,7 @@ sudo bpf-ninja -i eth0 --mode xdp \
   キーは 1、2、4、8 バイトの整数、`__u8[16]`、またはこれらのみを持つ struct です。キー全体は最大 64 バイトです。
   bitfield と、境界に揃っていないフィールドは使えません。
 - BTF のない map は `set create` で作り直してください。
+- `set schema PIN` は、bpf-ninja が BTF から読み取ったキーの各フィールドの名前、型、offset と、キーと value の大きさ、`max_entries` を表示します。`set add` に書くフィールド名と、bpftool で直接書き込むときの offset は、この表示に合わせます。
 - value は単一の整数か、`tag` で始まる struct です。struct に追加できるのは `state` (u8) と `max_bytes` (u64) だけです。
 - bpftool などで直接書き込むときは、パディングを 0 で埋めてください。hash はキーの全バイトから計算されるため、パディングが 0 でないと一致しません。
   `bpf-ninja set add` はこの処理を自動で行います。

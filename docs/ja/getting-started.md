@@ -16,6 +16,8 @@ make build
 ./bpf-ninja --help
 ```
 
+`--version` と `-V` は、バージョン、commit、build の日時を表示します。
+`--help` と `-h` は flag の一覧を表示します。`bpf-ninja set create --help` のように、各サブコマンドにも使えます。
 ソースからビルドした場合、バージョンは通常 `dev` になります。
 不具合を報告する際は、`git rev-parse HEAD` のコミットと `uname -r` の出力も添えてください。
 
