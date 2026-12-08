@@ -1,0 +1,88 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,decorations.pathreplacing}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1mm, y=1mm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\small,
+  text=ink,
+  o/.style={draw=teal, fill=teal!10, line width=0.6pt, minimum width=26mm, minimum height=5mm, font=\ttfamily\footnotesize, inner sep=1pt},
+  t/.style={draw=teal, fill=teal!10, line width=0.6pt, minimum width=40mm, minimum height=5mm, font=\ttfamily\footnotesize, inner sep=1pt},
+  ins/.style={draw=blue, fill=blue!8, line width=0.6pt, minimum width=40mm, minimum height=5mm, font=\sffamily\footnotesize, inner sep=1pt},
+  fn/.style={draw=amber, fill=amber!8, line width=0.6pt, minimum width=40mm, minimum height=5mm, font=\sffamily\footnotesize, inner sep=1pt},
+  kappa/.style={-{Stealth[length=1.8mm]}, draw=slate, line width=0.5pt},
+  win/.style={decorate, decoration={brace, amplitude=2.5pt}, draw=ink, line width=0.7pt},
+  wlbl/.style={font=\sffamily\footnotesize, anchor=west, align=left},
+  title/.style={font=\sffamily\small\bfseries, anchor=south west},
+  note/.style={font=\sffamily\footnotesize, text=slate, align=left, anchor=north west}
+]
+  % ---------------- (a) cutting T into windows ----------------
+  \node[title] at (-4,8) {(a) The rewritten stream T cut into windows};
+  \node[font=\sffamily\footnotesize\bfseries] at (13,3) {O (original)};
+  \node[font=\sffamily\footnotesize\bfseries] at (70,3) {T (rewritten)};
+
+  % original stream
+  \node[o] (o0) at (13,-8) {O[0]};
+  \node[o] (o1) at (13,-24) {call helper, O[i-1]};
+  \node[o] (o2) at (13,-35) {call helper, O[i]};
+  \node[o] (o3) at (13,-52) {call lookup, O[j]};
+  \node[o] (o4) at (13,-60) {exit};
+
+  % rewritten stream
+  \node[ins] (pro) at (70,-3) {entry prologue};
+  \node[t] (t0) at (70,-8) {O[0]};
+  \node[ins] (pre1) at (70,-19) {prelude of i-1};
+  \node[t] (t1) at (70,-24) {call helper};
+  \node[ins, minimum height=6mm] (run) at (70,-29.5) {postlude of i-1 | prelude of i};
+  \node[t] (t2) at (70,-35) {call helper};
+  \node[ins] (post2) at (70,-40) {postlude of i};
+  \node[ins] (wp) at (70,-47) {\texttt{r4 = ctx}};
+  \node[t] (t3) at (70,-52) {call W};
+  \node[t] (t4) at (70,-60) {exit};
+  \node[fn] (hook) at (70,-67) {hook body};
+  \node[fn, minimum height=9mm, align=center] (w) at (70,-75.5) {wrapper W, called by\\\texttt{call W}; holds O[j]};
+  \node[font=\sffamily\footnotesize, text=slate, inner sep=1pt] at (70,-13.2) {original code, in no window};
+
+  \foreach \a/\b in {o0/t0, o1/t1, o2/t2, o3/t3, o4/t4} {
+    \draw[kappa] (\a.east) -- (\b.west);
+  }
+  \node[font=\sffamily\footnotesize, text=slate] at (39,-4) {$\kappa$};
+
+  % windows on the right
+  \draw[win] (91,-0.5) -- (91,-5.5);
+  \node[wlbl] at (93,-3) {\texttt{prologue-P1}};
+  \draw[win] (91,-16.5) -- (91,-29.5);
+  \node[wlbl] at (93,-23) {\texttt{site} of i-1};
+  \draw[win] (95,-29.5) -- (95,-42.5);
+  \node[wlbl] at (97,-36) {\texttt{site} of i};
+  \draw[win] (91,-44.5) -- (91,-54.5);
+  \node[wlbl] at (93,-49.5) {\texttt{site-P8}, with W\\inlined as a 2nd frame};
+  \draw[win] (91,-64.5) -- (91,-69.5);
+  \node[wlbl] at (93,-67) {\texttt{hook-P7}};
+
+  % ---------------- (b) cutting a shared run ----------------
+  \node[title] at (-4,-88) {(b) Cutting the run between two adjacent helper calls};
+  \def\Y{-104}
+  \node[t, minimum width=18mm] (c1) at (8,\Y) {call, i-1};
+  \foreach \k in {0,...,5} {
+    \node[ins, minimum width=10mm] (r\k) at (23+10*\k,\Y) {};
+  }
+  \node[t, minimum width=18mm] (c2) at (88,\Y) {call, i};
+  \node[font=\sffamily\footnotesize] at (18,\Y+6) {lo};
+  \node[font=\sffamily\footnotesize] at (78,\Y+6) {hi};
+  \draw[amber, line width=1.2pt] (48,\Y+4.5) -- (48,\Y-4.5);
+  \node[font=\sffamily\footnotesize, text=amber] at (48,\Y+7) {cut b = e(i)};
+  \draw[decorate, decoration={brace, amplitude=2.5pt, mirror}, draw=ink, line width=0.7pt] (-1,\Y-4) -- (47.5,\Y-4);
+  \node[font=\sffamily\footnotesize] at (23,\Y-9) {window of i-1: T[..b)};
+  \draw[decorate, decoration={brace, amplitude=2.5pt, mirror}, draw=ink, line width=0.7pt] (48.5,\Y-4) -- (97,\Y-4);
+  \node[font=\sffamily\footnotesize] at (73,\Y-9) {window of i: T[b..)};
+  \draw[-{Stealth[length=2mm]}, draw=amber, line width=0.7pt] (78,\Y+11) -- node[above, font=\sffamily\footnotesize, text=amber] {b tried from hi down to lo} (18,\Y+11);
+
+\end{tikzpicture}
+\end{document}
