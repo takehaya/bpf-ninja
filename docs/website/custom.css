@@ -84,3 +84,15 @@ main table td {
 .sidebar-iframe-inner .chapter li > a.toggle {
     display: none;
 }
+
+/* Version selector added to the menu bar by version-switcher.js. */
+.version-select {
+    margin-inline-end: 8px;
+    padding: 2px 4px;
+    font-size: 1.4rem;
+    color: var(--fg);
+    background-color: var(--bg);
+    border: 1px solid var(--searchbar-border-color);
+    border-radius: 4px;
+    vertical-align: middle;
+}
