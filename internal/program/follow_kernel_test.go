@@ -172,6 +172,11 @@ func TestBpfFollowerRecordSite(t *testing.T) {
 			}
 			var epbs [2][]recordEPB
 			for gen := range pkts {
+				// The runs above may land on different CPUs, and the rings
+				// are read CPU by CPU: put the records back in time order.
+				slices.SortStableFunc(pkts[gen], func(a, b capture.Packet) int {
+					return a.Timestamp.Compare(b.Timestamp)
+				})
 				// Both files are decoded with the first generation's layouts,
 				// as the capture's writer does.
 				path := filepath.Join(t.TempDir(), "r.pcapng")
