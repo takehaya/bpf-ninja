@@ -43,7 +43,7 @@ A ready rule selects its program by the entry function's name, which may not mat
   [`sites`](#choose-sites-from-the-listing) narrows further, to single calls.
 - At each matched load, `inject-run` first takes each function's stack floor from a trial verifier load; see [Stack floor](#stack-floor).
 - stderr reports each injection, for example `inject-run: program "xdp_ingress": injected hook "ninja_sessions" (lookup map "sessions", site pc 6), tracee fd 9`.
-  The line ends with each site the rule skipped and why, and the [hooks file](#hooks-file) lists the same.
+  After the hooks, the line lists each site the rule skipped and why, and the [hooks file](#hooks-file) lists the same.
 - A `calls` name that is neither a helper nor a kernel function of the load, such as a misspelt one, has no site.
   The injection line includes `; skipped call "NAME" (Calls name "NAME" is neither a helper nor a kernel function of this load)`, and the hooks file lists it in `skipped_calls`.
   When nothing else is left to hook, the load is not rewritten: `no call site is instrumented (N skipped); Calls names that are neither a helper nor a kernel function of this load: "NAME"`.
@@ -77,7 +77,7 @@ To hook only the second lookup and only the second clock read, add to the ready 
   So deleting the last `only` entry of a hook restores all its sites. An empty `only` or `except` list and an empty label are refused.
 - `except` removes the sites it names and keeps the rest.
 - A site left out is listed in `skipped` with the reason `not selected by the rule's sites`. `sites` never adds a hook that the rule without it would not place.
-- `build` is the listing's fingerprint. When the program is rebuilt, loaded on another kernel, or listed by another version of bpf-ninja, the load has another fingerprint, and the selection may not mean the same calls. `inject-run` then loads the program without hooks, logs `program "xdp_fwd_main": injection skipped: rule sites were listed from build sha256:5d0c... but this load is build sha256:9b77...; list again with --lookups-json and copy the sites from the new file`, and lists the load in the hooks file's `refused`. With `--fail-closed` the load is refused.
+- `build` is the listing's fingerprint: a hash of the instructions as the loader passes them, the maps they reference, the listed sites and the function ranges. A rebuilt program has another fingerprint. So can the same object on another kernel, where the loader's relocations change the instructions, or listed by another version of bpf-ninja, which may find other sites. The selection may then not mean the same calls. For a load with another fingerprint, `inject-run` loads the program without hooks, logs `program "xdp_fwd_main": injection skipped: rule sites were listed from build sha256:5d0c... but this load is build sha256:9b77...; list again with --lookups-json and copy the sites from the new file`, and lists the load in the hooks file's `refused`. With `--fail-closed` the load is refused.
 - An entry that names no site of the program, such as a label of another program, is refused the same way: `rule sites: "L" names no site of this program`.
 - `sites` needs a rule written with `hook_prefix`, takes `only` or `except` but not both, and does not combine with `map`, `func`, `line`, `all_matches` or `site_pcs`.
 - When the compiler merges calls from several source lines into one instruction, they are one site with one label, and they cannot be selected apart.
@@ -127,7 +127,7 @@ bpf-ninja -p "$PROG_ID" --func ninja_sessions --arg-filter 'value->action==2' -w
   - `none` turns recording off.
 - At a static XDP, tc, cgroup_skb or netfilter hook, the capture reads the context with `bpf_probe_read_kernel` when the kernel rejects direct reads.
   This is a fallback: a static function that accepts direct reads keeps them.
-  It first checks that the entry function passes the context to every call; [arg-member-filter.md](arg-member-filter.md) lists what that check refuses.
+  It first checks that every call of the static function passes the program context as its first argument; [arg-member-filter.md](arg-member-filter.md) lists what that check refuses.
   The hooks inject-run generates, tagged `bpf-ninja:hook`, skip that repeated check: their first argument is the saved program context.
   At a tc, cgroup_skb or netfilter hook on this path, it captures only the linear packet head.
   At a tc hook it refuses a filter with `--tc-vlan-reinsert`; cgroup_skb and netfilter packets have no Ethernet header, so the flag has no effect there.
@@ -254,7 +254,7 @@ It skips these sites:
 - a site whose spill slots do not fit below its function's stack floor, unless a [wrapper](#stack-floor) can hold them;
 - sites that would make the rewritten program break a kernel call-chain stack limit.
   After the call hooks, which every rule drops first, `auto` drops the sites whose context is passed down, then the sites in callbacks, then the sites that need slots below the three base ones (see [Stack floor](#stack-floor); the generic hook, update hooks and copied read-only values), and then, if the program still breaks the limit, every map-call site.
-  With `dispatch` it drops every map-call site at once.
+  With `dispatch` every map-call site needs a slot below the three base ones, so that step drops them all.
 
 `auto` keeps the `entry` and `tail_calls` hooks.
 If nothing is left to instrument, the injection fails.
@@ -327,7 +327,7 @@ The hook receives the call's result as `ret` and, for a callee with a memory arg
 - A name the program never calls adds no hook. The [lookups file](#lookups-file) lists every callee of a program in `callees`; a callee that cannot be hooked has a `reason`.
 - `calls` works on its own and with `map`, `auto`, `entry` and `tail_calls`, but not with `dispatch`.
 - `ops`, `maps`, `func`, `line`, `all_matches`, `site_pcs` and `copy_read_only` select map calls and do not apply to `calls`.
-- A call site that cannot be hooked runs unchanged and is listed in `skipped` with a reason that starts with `call:`: a call right before or after another call, a call that is the first instruction of its function, a kernel-function call that cannot be named, a function without a context or without stack room for the slots, or a hook that would take the program past the kernel's 256 functions.
+- A call site that cannot be hooked runs unchanged and is listed in `skipped`. The reason starts with `call:` for a call right before or after another call, a call that is the first instruction of its function, a kernel-function call that cannot be named or that has no hook, a hook whose slots do not fit below its function's stack floor, and a hook that would take the program past the kernel's 256 functions. A call in a function without a context or without a stack floor gets the reason a map call gets there, without the prefix.
   The program's other call sites keep their hooks.
 - When the rewrite would break a kernel call-chain stack limit, every call hook is dropped first, under every rule.
   At the 256-function limit the call hooks go one callee at a time, from the end of the order in [Refused rewrites](#refused-rewrites), until the program fits.
@@ -338,7 +338,7 @@ The hook receives the call's result as `ret` and, for a callee with a memory arg
 - A call the kernel refuses to hook, such as one inside a `bpf_preempt_disable` region on kernels 6.10 to 6.14, is dropped by the [retry](#refused-rewrites) with a reason that starts with `load:`.
 - A program that takes a spin lock keeps its call hooks: with a lock held the kernel accepts only `bpf_spin_unlock` and a few kfuncs, none of which can be hooked, so no hooked call lies inside a locked region.
 - If no call site and no other hook is left, the transformation fails with `no call site is instrumented (N skipped)`.
-- When `arg` cannot be typed, and on every hook whose `ret` is a pointer, `arg` is `const void *` with its size in the `bpf-ninja:arg_size=N` decl tag, as on other untrusted hooks. On kernels without `arg:untrusted`, or with `static_untrusted`, such a hook is static and keeps the typed prototype.
+- When `arg` cannot be typed, and on every hook whose `ret` is a pointer, `arg` is `const void *`, as on other untrusted hooks. Its size is in the `bpf-ninja:arg_size=N` decl tag when every byte of it is plain data; an `arg` that holds a pointer or a `bpf_*` field, such as `struct bpf_sock_tuple`, gets no tag. On kernels without `arg:untrusted`, or with `static_untrusted`, such a hook is static and keeps the typed prototype.
   A capture reads such an `arg` by its bytes, `arg->bytes[i]`. For the conntrack lookups, `struct bpf_ct_opts` holds `error`, a little-endian `s32`, at bytes 4 to 7, so `--arg-filter 'arg->bytes[4]==254'` selects the lookups that set `error` to -2 (`-ENOENT`, whose low byte is 0xfe), and `--record entry` writes the whole `arg` in hex.
 - `inject-run` reads the running kernel's BTF once, when there are rules or `--lookups-json` is given, to name kfunc calls, label their sites and type their arguments.
   A kernel function from a module, such as conntrack on most distribution kernels, is named through the module's BTF, which the program passes in its fd array.
@@ -510,7 +510,7 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 ### Rule keys
 
 The configuration is a JSON array of rules.
-`inject-run` rejects unknown keys, trailing data, an empty array, two rules for the same `program`, and files over 1 MiB before the target starts.
+`inject-run` rejects unknown keys, trailing data, an empty array, two different rules for the same `program`, and files over 1 MiB before the target starts.
 It catches most errors against the table below at that point too.
 The rest, such as a selector that matches nothing, show up only when the program loads, and that load's injection fails.
 A rule whose `program` never loads produces no diagnostic at all.
@@ -858,8 +858,9 @@ Diagnostics go to stderr:
 | `site pc N (map M) is dead in this load: CAUSE` | The verifier removed every hook of this site in the load just listed; see `dead_in_this_load` in the [hooks file](#hooks-file). |
 | `program "P": stack depth unavailable: ERR` | The [stack audit](#stack-floor) failed; the load ends as [When the kernel refuses a rewrite](#when-the-kernel-refuses-a-rewrite) says. |
 | `program "P": ...: verifier jump sequence limit: ...; retrying with lookup misses first` | The verifier refused the rewritten program with `The sequence of N jumps is too complex`; see [Jump sequence limit](#jump-sequence-limit). |
-| `program "P": transformed PROG_LOAD: ERR; retrying with fewer sites` | The kernel refused the rewritten program; see [Refused rewrites](#refused-rewrites). |
-| `program "P": N sites requested, K kept after T trial loads (budget 24, U used before); dropped pc A: REASON; ...` | The retry's result: the sites the first rewrite hooked, the sites the loaded rewrite hooks, and each dropped site with its reason. |
+| `program "P": ERR with the loader's verifier log; trying the rewrite with a log of its own` | The kernel answered `ENOSPC` to the rewritten program while writing the loader's verifier log, which it also does when only the log does not fit. `inject-run` loads the rewrite once more with a log buffer of its own to tell the two apart. |
+| `program "P": transformed PROG_LOAD: ERR; retrying with fewer sites` | The kernel refused the rewritten program; see [Refused rewrites](#refused-rewrites). After the trial of the row above, the line starts with `trial PROG_LOAD:` instead. |
+| `program "P": N sites requested, K kept after T trial loads (budget 24, U used before); dropped pc A: REASON; ...` | The retry's result: the hooked sites the retry may drop (not a lookup the rule selects with `map`, nor the dispatch entry), the sites the loaded rewrite hooks, and each dropped site with its reason. |
 | `program "P": N sites requested, no rewrite loaded after T trial loads (budget 24, U used before); the original program loads` | The retry found no rewrite the kernel accepts, or the one it kept was refused when loaded. The original program loads; with `--fail-closed` the line ends with `the load is refused (--fail-closed)` instead. |
 | `program "P": injection skipped: ERR[; attempted ...]` | A read, metadata, transform or BTF-load error, or no rewrite loaded, not even after the retry. After a rejection the line names the hooks it attempted. |
 | `bpf command N: injection skipped: ERR` | `inject-run` could not read or accept the arguments of a `BPF_BTF_LOAD` or `BPF_PROG_LOAD` call, for example a matched load without BTF, or two rules match the same load (`ambiguous program selectors`). |
@@ -952,7 +953,7 @@ In both modes:
 
 `--validate-regions` adds a second check to each rewrite the load-stream checker accepted, by the region validator of [`tools/regionval`](../../tools/regionval/README.md), which the `bpf-ninja` binary contains as `bpf-ninja regionval`.
 The validator decides for each window of inserted instructions whether it keeps the original program's behaviour and whether the hooks at map lookups get the lookup's key and value.
-Right before the rewrite is loaded, `inject-run` writes the original and the rewritten instructions it checked, both programs' function records, the rewrite's BTF, the stack floors the rewrite used and the instruction correspondence to a capture file in a new private temporary directory, runs the running `bpf-ninja` image (`/proc/self/exe`) as `bpf-ninja regionval FILE`, and removes the directory.
+Right before the rewrite is loaded, `inject-run` writes the original and the rewritten instructions it checked, both programs' function records, the rewrite's BTF, the stack floors the rewrite used and the instruction correspondence to a capture file in a new private temporary directory, runs the running `bpf-ninja` image (`/proc/self/exe`) as `bpf-ninja regionval --no-async-preempt-off FILE`, and removes the directory.
 Only the user `inject-run` runs as can read and write that directory.
 A `bpf-ninja` file replaced during the run does not change the validator.
 The validator shares no code with the rewriter or the checker.
@@ -969,7 +970,7 @@ In load-only tests of 20 rewrites of XDP and tc programs with 4 to 9 windows eac
 
 ## Syscall stops
 
-By default `inject-run` installs a seccomp filter in the target at its first syscall.
+By default `inject-run` installs a seccomp filter in the target when its first syscall returns, not counting `execve`, `execveat` and `rt_sigreturn`.
 The target then stops only on native `bpf(2)` with `BPF_PROG_LOAD` or `BPF_BTF_LOAD`, also when the command carries the `BPF_COMMON_ATTRS` flag of Linux 7.3.
 Other `bpf(2)` commands, such as map operations, and every other syscall run without a stop.
 With `--stop-every-syscall`, or where the filter cannot be used, the target stops at the entry and exit of every syscall of every thread instead.
@@ -978,7 +979,7 @@ Each of those stops costs the target about 12 to 14 µs, so a target that makes 
 `inject-run` logs `inject-run: stopping only on bpf()` when the filter is in place.
 It stops on every syscall instead, and logs `inject-run: stopping on every syscall: REASON`, when:
 
-- the target already runs under a seccomp filter, for example one inherited from a container runtime or a systemd unit, which could kill or refuse the call that adds the filter;
+- the target already runs under seccomp (`Seccomp` in `/proc/PID/status` is not 0), for example with a filter inherited from a container runtime or a systemd unit, which could kill or refuse the call that adds the filter;
 - `seccomp(2)` refuses the filter, for example with `EACCES` because the target lacks `CAP_SYS_ADMIN` (`inject-run` never sets `no_new_privs`), or with `EINVAL` or `ENOSYS`, as on a kernel without seccomp filter support;
 - the target's seccomp mode cannot be read from `/proc/PID/status`;
 - the target's first syscall comes from a process that is not native x86-64 or from a thread that is not alone.
@@ -1062,9 +1063,8 @@ Neither changes where hooks go. The use of the seven helpers above and a stored 
 - A function-name selector uses the BTF `inject-run` saw the loader load.
   It may not match when the BTF fd was duplicated, inherited, passed in from outside, or evicted from the 64 MiB cache.
   Use the kernel program name then.
-- Loads must use 8-byte `func_info` and 16-byte `line_info` records.
-  Each input buffer can be at most 16 MiB, and the attr at most 4096 bytes.
-  `inject-run` refuses loads with kernel-side CO-RE records, map references by fd-array index, tokens, signatures or other unknown extensions.
+- `inject-run` rewrites only loads that use 8-byte `func_info` and 16-byte `line_info` records, with input buffers of at most 16 MiB each and an attr of at most 4096 bytes, and without kernel-side CO-RE records, map references by fd-array index, tokens, signatures or other unknown extensions.
+  Another load that a rule matches loads unchanged, or is refused with `--fail-closed`. One that no rule matches loads unchanged; with `--lookups-json` it is logged as `lookup discovery skipped` and left out of the listing.
   An fd array of module BTF for kernel-function calls passes through unchanged.
 - An offloaded XDP program (loaded with `prog_ifindex` and without `BPF_F_XDP_DEV_BOUND_ONLY`) gets no hooks: its trial load reports no stack depth, so every site has the reason `stack audit unavailable`. A device-bound program that the host runs is hooked like any other; see [XDP receive metadata](#xdp-receive-metadata).
 - A program with an indirect jump (`BPF_JA|BPF_X`) is never rewritten, so its sites are not observed and it does not appear in `--lookups-json`.
