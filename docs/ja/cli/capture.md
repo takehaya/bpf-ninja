@@ -31,6 +31,7 @@ hook の種類 (XDP、tc、cgroup-skb、netfilter) は target から自動で判
 | `--func NAME` | entry 関数の代わりに `__noinline` のサブ関数を対象にします。複数指定できます |
 
 `-i`、`-p`、`--cgroup` はいずれか 1 つだけを指定します。
+`-p`、`--prog-name`、`--func` のように複数指定できる flag は、値をカンマで区切りません。`-p 1610 -p 1611` のように、値ごとに flag を繰り返します。
 
 hook の種類ごとの注意点は次のとおりです。
 

@@ -15,7 +15,6 @@ outline that covers the subject until then.
 ### 1. Installation and basic use
 
 - [Quick start and requirements](docs/en/getting-started.md) | Checking the requirements and running a first capture
-- [CLI guide and command overview](docs/en/cli/README.md) | How to read the CLI, and where each command is described
 
 ### 2. Packet capture and observation points
 
@@ -27,7 +26,6 @@ outline that covers the subject until then.
 
 ### 3. Kunai filter DSL
 
-- [Kunai DSL overview](docs/en/dsl-overview.md) | What the Kunai filter DSL is and where to start
 - [Why Kunai was designed and how it works](docs/en/kunai-overview-article.md) | The background of the Kunai design and its main mechanisms
 - [Writing filter expressions, with examples](docs/en/dsl-usage.md) | Syntax of packet filter expressions, with examples
 - [Writing a custom protocol (p4lite vocabulary)](docs/en/dsl-vocab-authoring.md) | How to add a `.p4` protocol definition
@@ -42,7 +40,6 @@ outline that covers the subject until then.
 
 ### 5. Example recipes, operation and troubleshooting
 
-- [Example recipes](docs/en/examples/README.md) | Index of examples by goal
 - [Common capture recipes](docs/en/examples/capture-recipes.md) | Recipes for frequently used capture commands
 - [Filters for tunnels and stacked headers](docs/en/examples/tunnel-filters.md) | Filter examples for VLAN, VXLAN, MPLS, SRv6 and other headers
 - [Updating @set values at run time](docs/en/examples/runtime-sets.md) | Updating the `@set` values of a running filter
@@ -95,5 +92,4 @@ outline that covers the subject until then.
 
 ### 3. Research material and talks
 
-- [Research material index](docs/en/research/README.md) | How measurement records and talks are organized, and how to read them
 - [eBPF Workshop 2026 publication](docs/publications/ebpf_workshop_2026/README.md) | The fixed version of the published paper and its reproduction artifacts

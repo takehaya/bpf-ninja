@@ -7,7 +7,6 @@
 ### 1. 導入と基本操作
 
 - [クイックスタートと前提条件](docs/ja/getting-started.md) | 必要条件の確認と最初のキャプチャ手順
-- [CLI ガイドとコマンド体系](docs/ja/cli/README.md) | CLI 全体の読み方とコマンド一覧への案内
 
 ### 2. パケットキャプチャと観測点
 
@@ -19,7 +18,6 @@
 
 ### 3. Kunai フィルタ DSL
 
-- [Kunai DSL の概要](docs/ja/dsl-overview.md) | Kunai フィルタ DSL の全体像と入口
 - [Kunai の設計動機と全体像](docs/ja/kunai-overview-article.md) | Kunai を設計した背景と主な仕組み
 - [フィルタ式の書き方と実例](docs/ja/dsl-usage.md) | パケットフィルタ式の構文と実例
 - [カスタムプロトコル（p4lite vocab）の作成](docs/ja/dsl-vocab-authoring.md) | `.p4` プロトコル定義を追加する手順
@@ -34,7 +32,6 @@
 
 ### 5. 実例レシピ・運用・切り分け
 
-- [実例レシピ一覧](docs/ja/examples/README.md) | 目的別の実行例インデックス
 - [定番キャプチャレシピ](docs/ja/examples/capture-recipes.md) | よく使うキャプチャコマンドのレシピ集
 - [トンネル・多段ヘッダのフィルタ例](docs/ja/examples/tunnel-filters.md) | VLAN・VXLAN・MPLS・SRv6 等のフィルタ例
 - [実行時 @set 更新レシピ](docs/ja/examples/runtime-sets.md) | 稼働中フィルタの `@set` を動的更新する例
@@ -87,5 +84,4 @@
 
 ### 3. 研究資料と発表
 
-- [研究資料索引](docs/ja/research/README.md) | 測定記録・発表資料の分類と読み方
 - [eBPF Workshop 2026 公開資料](docs/publications/ebpf_workshop_2026/README.md) | 固定版の公開論文・再現アーティファクト

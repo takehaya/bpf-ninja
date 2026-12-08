@@ -14,7 +14,7 @@ tcpdump cannot show what an XDP or tc program did to a packet, and cBPF filters 
 - The tcpdump syntax (`--cbpf`, through [cbpfc](https://github.com/cloudflare/cbpfc)) is kept for compatibility in an optional libpcap build and is planned for removal.
 - The experimental [`inject-run`](docs/en/inject-run.md) adds hooks after map, helper and kernel-function calls in selected XDP, tc, cgroup_skb or netfilter programs as an unmodified loader loads them (Linux x86-64).
 
-[Documentation / ドキュメント](docs/README.md) · [日本語の導入](docs/ja/getting-started.md) · [Examples](docs/ja/examples/README.md)
+[Documentation / ドキュメント](docs/README.md) · [日本語の導入](docs/ja/getting-started.md) · [Examples](docs/ja/examples/capture-recipes.md)
 
 ## Install
 
@@ -184,7 +184,7 @@ sudo bpf-ninja -i eth0 --mode exit \
   [dsl-usage.md](./docs/ja/dsl-usage.md#tc-での-vlan-tag) covers optional tags, QinQ and tunnels.
 - bpf-ninja's `.p4` vocab files are a strict subset of P4-16: they declare only `header`, `const` and `parser` blocks, not a full p4c-compatible program.
 
-Guides: [DSL usage](./docs/ja/dsl-usage.md), [grammar (EBNF)](./docs/ja/dsl-grammar.md), [internals and codegen ABI](./docs/ja/dsl-internals.md), [index](./docs/ja/dsl-overview.md).
+Guides: [DSL usage](./docs/ja/dsl-usage.md), [grammar (EBNF)](./docs/ja/dsl-grammar.md), [internals and codegen ABI](./docs/ja/dsl-internals.md).
 
 ### Legacy: tcpdump syntax (`--cbpf`)
 

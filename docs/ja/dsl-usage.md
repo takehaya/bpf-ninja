@@ -540,7 +540,6 @@ resolver が出す warning も、通常のキャプチャと同じく `warning:`
 
 ## 参考
 
-- [dsl-overview.md](./dsl-overview.md): DSL ドキュメント index
 - [dsl-grammar.md](./dsl-grammar.md): formal EBNF + 例文
 - [dsl-types.md](./dsl-types.md): 型システム (型・暗黙変換・widening・fit check・エラーカタログ)
 - [同梱プロトコル全一覧](cli/generated/protocols.md): vocab と field の一覧。定義は `pkg/kunai/protocols/*.p4`

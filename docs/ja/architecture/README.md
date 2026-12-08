@@ -73,6 +73,6 @@ Lean は DSL と parser-machine のモデルであり、eBPF 命令意味論、c
 - CLI の挙動を変えたら、利用手順と該当する回帰試験を更新する。
 - ABI や output 契約を変えたら、近接する定義と横断解説の該当箇所を確認する。
 - 設計の理由を変えたら、既存 ADR との関係を記録する。
-- 測定を根拠にする場合は [研究資料の記録項目](../research/README.md)を満たす。
+- 測定を根拠にする場合は [測定の記録項目](../adr/README.md#測定を記録する)を満たす。
 
-[DSL 索引](../dsl-overview.md) · [Repository README](../../../README.md)
+[DSL 利用ガイド](../dsl-usage.md) · [Repository README](../../../README.md)
