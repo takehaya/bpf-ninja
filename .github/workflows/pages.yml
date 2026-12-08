@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - main
+    # A new release tag adds its version to the site. Path filters are not
+    # evaluated for tag pushes.
+    tags:
+      - "v*"
     paths:
       - "docs/**"
       - "pkg/*/README*.md"
@@ -25,9 +29,13 @@ jobs:
     name: Build mdBook site
     runs-on: ubuntu-24.04
     steps:
+      # Deployments build main at the site root and every release tag under
+      # /vX.Y.Z/, so they need the tags; a tag push still deploys main.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ github.ref_type == 'tag' && 'main' || '' }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
 
       - name: Install pinned mdBook binary
         run: |
@@ -46,7 +54,8 @@ jobs:
       - name: Build and verify static site
         env:
           MDBOOK_SITE_URL: /bpf-ninja/
-        run: python3 docs/website/build.py
+          SITE_BUILD_FLAGS: ${{ github.event_name != 'pull_request' && '--all-versions' || '' }}
+        run: python3 docs/website/build.py $SITE_BUILD_FLAGS
 
       - name: Setup Pages
         if: github.event_name != 'pull_request'
