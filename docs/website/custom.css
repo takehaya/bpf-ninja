@@ -68,3 +68,19 @@ main table td {
     background: rgba(44, 93, 158, 0.06);
     border-radius: 0 8px 8px 0;
 }
+
+/* Parts are draft chapters in SUMMARY.md so that they fold. mdBook greys
+   out draft chapters; show the part label like the former part title. */
+.chapter li.chapter-item > div {
+    color: var(--sidebar-fg);
+    font-weight: bold;
+}
+
+/* The no-JavaScript sidebar (toc.html) cannot toggle folds: keep it open. */
+.sidebar-iframe-inner .chapter li:not(.expanded) + li > ol {
+    display: block;
+}
+
+.sidebar-iframe-inner .chapter li > a.toggle {
+    display: none;
+}

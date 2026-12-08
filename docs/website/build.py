@@ -602,7 +602,9 @@ def main() -> None:
     # Copy custom CSS
     shutil.copy2(ROOT / "docs" / "website" / "custom.css", work_dir / "custom.css")
 
-    # Write SUMMARY.md
+    # Write SUMMARY.md. Each part is a draft chapter (it has no page of its
+    # own) so that mdBook renders a fold toggle for it; `# Part` headings
+    # cannot be folded.
     summary_lines = [
         "# Summary",
         "",
@@ -610,15 +612,14 @@ def main() -> None:
         "",
     ]
     for part in parts:
-        summary_lines.append(f"# {part.title}")
-        summary_lines.append("")
+        summary_lines.append(f"- [{part.title}]()")
         for page in part.pages:
-            summary_lines.append(f"- [{page.title}]({page.staged_path})")
+            summary_lines.append(f"  - [{page.title}]({page.staged_path})")
         for ch in part.chapters:
-            summary_lines.append(f"- [{ch.title}]({ch.staged_path})")
+            summary_lines.append(f"  - [{ch.title}]({ch.staged_path})")
             for page in ch.pages:
-                summary_lines.append(f"  - [{page.title}]({page.staged_path})")
-        summary_lines.append("")
+                summary_lines.append(f"    - [{page.title}]({page.staged_path})")
+    summary_lines.append("")
     (src_dir / "SUMMARY.md").write_text("\n".join(summary_lines), encoding="utf-8")
 
     site_url = os.environ.get("MDBOOK_SITE_URL", "/")
@@ -645,7 +646,7 @@ preferred-dark-theme = "navy"
 
 [output.html.fold]
 enable = true
-level = 1
+level = 0
 
 [output.html.search]
 enable = true
