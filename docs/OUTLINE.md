@@ -12,7 +12,7 @@
 
 - [観測モードと対象の指定](docs/ja/cli/capture.md) | mode の選び方、hook の種類ごとの target、複数のプログラムと関数への attach
 - [入口と出口の両方に一致した packet を取る](docs/ja/cli/gated-capture.md) | `--mode` を 2 つ使う gated capture、`--emit`、取り置きと取りこぼし
-- [引数・構造体メンバによる絞り込み](docs/ja/arg-member-filter.md) | `--arg-filter` による関数引数・メンバフィルタ
+- [関数の引数とメンバーで絞り込む](docs/ja/arg-member-filter.md) | `--arg-filter` と `--arg-echo` で、整数の引数とポインター引数のメンバーを比べる
 - [動的 @set の作成と運用](docs/ja/cli/sets.md) | 実行時に更新できる `@set` の管理方法
 - [出力形式・shard・merge・上限管理](docs/ja/cli/output.md) | pcapng / raw 出力、分割 shard、merge、byte cap
 - [キャプチャの完了と損失の指標](docs/ja/capture-lifecycle.md) | `capture status` の読み方と停止時の処理

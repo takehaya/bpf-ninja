@@ -195,63 +195,45 @@ sudo bpf-ninja -i ens2f0 --list-progs --list-funcs --json | jq '.[].reachable[] 
 - DSL の `action == XDP_PASS` などの定数は数値として比較します。その関数の戻り値が定数と等しいかを検査します。
 - `--func` を指定しない exit では、interface 名は `xdp:DROP` のような hook の判定名になります。
 
-## 関数引数の値を見る (`--arg-echo`)
+## static 関数を対象にする
 
-`--arg-echo` は、`--func` で選んだ関数がどのような引数で呼ばれているかを表示します。
-packet の取得は行いません。
-`--arg-filter "imsi=..."` が一致しないときに、IMSI が 10 進数か TBCD かなどを確かめるのに使えます。
+`--func` で static 関数を選ぶと、kernel が context の直接の読み取りを拒否することがあります。
+static の XDP、tc、cgroup-skb、netfilter の関数では、直接読み取りのプローブが scalar コンテキストとして拒否された場合に、失敗を処理できるヘルパーでコンテキストを読み取ります。
+直接読み取りが通る static 関数は、そのまま直接読み取ります。
 
-```bash
-# 絞り込みに使える引数を確認する
-sudo bpf-ninja -p 1661 --func upf_capture_point_ul --list-params
-#   imsi  [8 bytes, unsigned, arg index 1]
-#   teid  [4 bytes, unsigned, arg index 2]
+### 呼び出し元が context を渡しているかを確かめる
 
-# 1 回だけ表示して終了する
-sudo bpf-ninja -p 1661 --func upf_capture_point_ul --arg-echo -c 1
-#   upf_capture_point_ul: imsi=999990000000001 (0x38d7c50ba9c01) teid=12345 (0x3039)
-```
+失敗を処理できる読み取りは、どのポインターでもコンテキストとして受け付けてしまいます。
+そのためこの経路を使う前に、bpf-ninja は対象の変換後の命令列を調べ、すべての呼び出しが第 1 引数にプログラムのコンテキストを渡していることを確かめます。
+直接呼び出しの連鎖にある各関数が BTF のコンテキスト引数を持ち、対象関数の第 1 引数まで同じコンテキストを渡す場合を確かめます。
+コンテキストは各呼び出し位置でレジスターか 8 byte のスタック退避に残っている必要があります。
 
-- `--func` の指定、または絞り込める引数を持つ entry 関数が必要です。
-- 既定では、`--list-params` が挙げる整数引数を 10 進数と 16 進数で表示します。
-  位置引数に `'q->imsi'` や `'value[0]'` のような式を書くと、その値を表示します。
-- `--arg-filter` と組み合わせると、条件に一致した呼び出しだけを表示します。
-- 同じ値の組が連続すると、1 行にまとめて `(xN)` と表示します。
-- `-c N` で N 件表示して終了します。指定しないと Ctrl-C で止めるまで続きます。
-- 対象にできるのは (プログラム, 関数) の 1 組だけです。
-- `--set` と `--arg-filter @NAME` は使用できません。指定できる `--mode` も 1 つだけです。
+検査は次の場合に拒否します。
 
-## 自作の capture point で `--arg-filter` が当たらないとき
+- コンテキストを渡さない呼び出し元か、コンテキスト引数のない関数がある場合です。
+- 対象関数が関数ポインターとして使われている場合と、間接ジャンプがある場合です。
+- コンテキストの退避を、呼び出し先が上書きしうる場合です。
+- コンテキストの退避が、ヘルパーか kfunc に渡したスタックバッファに重なるか、それより上にあり、再読み込みまでに呼び出しか、スタック以外を指すポインター経由の書き込みがある場合です。
+- スタックポインターと関数ポインターでありうる値の両方を受け取るヘルパーか kfunc の呼び出しより前に、コンテキストを退避している場合です。このような呼び出しには、フレームに書き込みうるコールバックが渡ります。
+- スタック引数を r11 経由で格納している場合です。r11 は、Linux 7.2 以降が 6 番目以降の引数に使うレジスターです。
+- x86-64 以外のホストで、変換後の命令列がヘルパー ID を隠している場合です。CAP_SYSLOG を与え、`kernel.kptr_restrict` を 2 未満に保てば避けられます。
 
-`--func` で狙う capture point を自作するときは、引数を関数の本体で使う必要があります。
-関数本体が空だと、コンパイラは使わない引数をレジスタ (r1 から r5) から落とすことがあります。
-BTF の関数シグネチャは残るため、`--list-params` は正しく表示され、attach も capture も成功します。
-しかし fentry/fexit の trampoline が保存するのはレジスタの中身であるため、bpf-ninja は呼び出し元が残した無関係な値を読み取ってしまいます。
+拒否されたときは、呼び出し元か global 関数でキャプチャしてください。
+複数 target のキャプチャでは、拒否された target を警告付きでスキップし、他の target への attach は残します。一つも attach できなければ失敗します。
+エントリが呼ぶ関数を後から extension で置き換える場合は考慮しません。それにはプログラム自体を置き換えるのと同じ権限が要るためです。
 
-このときの症状は次のとおりです。
+`inject-run` が `bpf-ninja:hook` タグを付けたフックでは、この検査を省きます。
+第 1 引数は保存済みのプログラムコンテキストであり、その整合性は注入時に決めたスタックの床に依存します。
+このタグは生成した関数であるというローダー側の表明であり、別のローダーが付けたタグを bpf-ninja は検証しません。
 
-- filter なしの capture は正常に動きます。`--list-params` も正しく表示されます。
-- `--arg-filter "imsi=<真値>"` や `--arg-filter @SET` の完全一致が 1 件も当たりません。
-- 範囲比較 (`imsi>=...`) は、桁だけ合う値で一致したりしなかったりします。
-  目的の値を計算している途中の断片がレジスタに残っているためです。
+### この経路で packet を読む
 
-この問題が疑わしいときは、まず `--arg-echo` で trampoline が保存した値を確認してください。
-datapath 側のデバッグ出力と食い違っていれば、引数がレジスタから落ちています。
+static tc と cgroup-skb では、カーネル BTF から求めた `sk_buff` のオフセットを使い、`data`、`len`、`data_len` を `bpf_probe_read_kernel` で読みます。static netfilter では、先に `bpf_nf_ctx.skb` を同じく BTF のオフセットで `bpf_probe_read_kernel` で読み、その `sk_buff` から同じ 3 つを読みます。
+キャプチャする範囲は線形ヘッドの `len - data_len` bytes に限り、fragment は含めません。
+読み取りに失敗した場合はキャプチャしません。
+tc では、この経路でフィルターに `--tc-vlan-reinsert` を付けると、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。cgroup_skb と netfilter では、このフラグは効果がありません。
 
-対策は、対象プログラム側で引数をレジスタに固定することです。
-リポジトリの `include/keep_args.h` にある `KEEP_ARGS()` を関数本体の先頭に置いてください。
+これらの経路の exit と gated キャプチャには、action の取得用に、upstream Linux 5.17 以降にある `bpf_get_func_ret` も必要です。
+カーネルが BTF プロトタイプを破棄している可能性があるため、引数数から戻り値の位置を推測しません。
 
-```c
-#include "keep_args.h"
-
-__attribute__((noinline))
-int upf_capture_point_ul(struct xdp_md *ctx, __u64 imsi, __u32 teid) {
-    KEEP_ARGS(ctx, imsi, teid);
-    return 0;
-}
-```
-
-`KEEP_ARGS` は各引数をレジスタ入力の空の asm に通すだけで、命令は増えません。
-libbpf の `bpf_helpers.h` がある環境では、同じ働きをする `barrier_var()` を引数ごとに並べても構いません。
-
-[入口と出口の両方に一致した packet を取る](gated-capture.md) · [生成した hook で packet を取る](../inject-hook-capture.md) · [出力とキャプチャの完了](output.md) · [CLI コマンドとフラグの一覧](generated/commands.md)
+[入口と出口の両方に一致した packet を取る](gated-capture.md) · [生成した hook で packet を取る](../inject-hook-capture.md) · [関数の引数とメンバーで絞り込む](../arg-member-filter.md) · [出力とキャプチャの完了](output.md) · [CLI コマンドとフラグの一覧](generated/commands.md)

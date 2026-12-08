@@ -16,7 +16,7 @@ XDP プログラムのない interface では、bpf-ninja 自身が XDP プロ�
 | 必要条件を確かめて最初の packet を取る | [導入と最初の確認](getting-started.md) | [隔離環境で ICMP を取得する](examples/capture-recipes.md) |
 | 動いているプログラムの packet を取る | [Capture の対象と観測点](cli/capture.md) | [出力とキャプチャの完了](cli/output.md)、[キャプチャの完了と損失の指標](capture-lifecycle.md) |
 | フィルタ式を書く | [フィルタ式の書き方](dsl-usage.md) | [トンネル内部の式を確認する](examples/tunnel-filters.md)、[フィルタをロードせず確認する](examples/inspect-filter.md) |
-| 関数の引数や構造体のメンバーで絞り込む | [引数とメンバーで絞り込む](arg-member-filter.md) | [Set map の作成と更新](cli/sets.md) |
+| 関数の引数や構造体のメンバーで絞り込む | [関数の引数とメンバーで絞り込む](arg-member-filter.md) | [Set map の作成と更新](cli/sets.md) |
 | map、helper、kernel 関数の呼び出しを観測する | [inject-run でロード時に hook を追加する](inject-run-guide.md) | [プログラムの入口と helper、kernel 関数の呼び出しを観測する](inject-call-and-capture.md)、[自作の observer を付ける](inject-observers.md) |
 | flag、式、protocol の正確な定義を引く | [CLI コマンドとフラグの一覧](cli/generated/commands.md) | [文法](dsl-grammar.md)、[型規則](dsl-types.md)、[同梱プロトコルの一覧](cli/generated/protocols.md) |
 | 動かない、件数が少ないなどの問題を調べる | [キャプチャの問題を切り分ける](troubleshooting.md) | [性能チューニング](tuning.md) |

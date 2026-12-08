@@ -76,7 +76,7 @@ capture は `3 packets captured` を報告し、tcpdump の 3 行はすべて宛
 - `value->action!=2` は port 80 を選びます。
 - `value->port==be16(443)` は port 443 を選びます。`port` には network byte order の byte 列が入っているためです。記録された `value->port` は、格納された byte 列を host byte order の整数として表示し、`be16` の literal の形にはなりません。
 - set も使えます。`--set 'ports=/sys/fs/bpf/ports,key(dport=arg:key->dport)' --arg-filter '@ports'` のように書きます。
-- 比較、set の対応付け、読み取りの失敗については [引数とメンバーで絞り込む](arg-member-filter.md) を参照してください。
+- 比較、set の対応付け、読み取りの失敗については [関数の引数とメンバーで絞り込む](arg-member-filter.md) を参照してください。
 
 scalar への pointer を取る hook では、添字 0 で値を読みます。
 
@@ -95,14 +95,8 @@ lookup の miss を取るには、hook の形に注意します。
 ### static な hook での読み取りを確かめる
 
 static な XDP、tc、cgroup_skb、netfilter の hook では、kernel が context の直接の読み取りを拒否することがあります。
-そのとき capture は、`bpf_probe_read_kernel` で context を読みます。
-
-- これは代替の経路です。直接の読み取りを受け付ける static 関数では、直接の読み取りを続けます。
-- capture は先に、対象の static 関数へのすべての呼び出しが、第 1 引数にプログラムの context を渡していることを確かめます。この検査が拒否する条件は [引数とメンバーで絞り込む](arg-member-filter.md) にあります。
-- `inject-run` が生成し、`bpf-ninja:hook` の tag が付いた hook では、この検査を繰り返しません。第 1 引数は、保存済みのプログラムの context です。
-- この経路の tc、cgroup_skb、netfilter の hook では、packet の線形の先頭部分だけを取ります。
-- この経路の tc の hook では、`--tc-vlan-reinsert` を付けた filter を拒否します。cgroup_skb と netfilter の packet には Ethernet header がないため、この flag は効果を持ちません。
-- この経路での exit の capture と gated capture は、action を `bpf_get_func_ret` で得ます。kernel が hook の BTF の prototype を捨てているためです。この helper は upstream の Linux 5.17 以降にあります。
+そのとき capture は、[static 関数を対象にする](cli/capture.md#static-関数を対象にする) と同じ経路で、`bpf_probe_read_kernel` を使って context と packet を読みます。
+`inject-run` が生成し、`bpf-ninja:hook` の tag が付いた hook では、呼び出し元が context を渡しているかの検査を繰り返しません。第 1 引数は、保存済みのプログラムの context です。
 
 ## site を 1 つ選んで取る
 

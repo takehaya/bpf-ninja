@@ -20,7 +20,7 @@ outline that covers the subject until then.
 
 - [Observation modes and targets](docs/en/cli/capture.md) | Choosing a mode, targets for each hook kind, and attaching to several programs and functions
 - [Capturing packets that match at entry and exit](docs/en/cli/gated-capture.md) | Gated capture with two `--mode` flags, `--emit`, and how pairs are held and lost
-- [Filtering on arguments and struct members](docs/en/arg-member-filter.md) | Filtering on function arguments and members with `--arg-filter`
+- [Filtering on arguments and struct members](docs/en/arg-member-filter.md) | Comparing integer arguments and pointer members with `--arg-filter` and `--arg-echo`
 - [Creating and using dynamic @set values](docs/en/cli/sets.md) | Managing `@set` values that can change at run time
 - [Output formats, shards, merge and size limits](docs/en/cli/output.md) | pcapng and raw output, shards, merge and byte caps
 - [Capture completion and loss counters](docs/capture-lifecycle.md) | Reading `capture status` and what happens when a capture stops
