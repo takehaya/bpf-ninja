@@ -62,8 +62,8 @@ memory の引数を持つ呼び出し先では、呼び出しが終わった時�
 `ops`、`maps`、`func`、`line`、`all_matches`、`site_pcs`、`copy_read_only` は map の呼び出しを選ぶ key であり、`calls` には作用しません。
 
 `calls` という語は、ほかの場所では別の意味で使われます。
-[lookups file](../en/inject-run.md#lookups-file) の `calls` は map helper の呼び出しの一覧です。
-[`--list-maps`](../en/inject-run.md#map-listing-of-a-running-program) の `calls` は、ある関数が呼ぶ BPF 関数の一覧です。
+[lookups file](inject-reference.md#lookups-file-を読む) の `calls` は map helper の呼び出しの一覧です。
+[`--list-maps`](inject-reference.md#ロード済みのプログラムの-map-の一覧を読む) の `calls` は、ある関数が呼ぶ BPF 関数の一覧です。
 
 ### 指定できる名前を確かめる
 
@@ -88,7 +88,7 @@ kernel 関数は、動作中の kernel のものと、プログラムが fd arra
 - そのロードの helper でも kernel 関数でもない名前には site がなく、hooks file の `skipped_calls` に載ります。詳細は [呼び出しを一覧して既製の rule でロードする](inject-run-guide.md#呼び出しを一覧して既製の-rule-でロードする) を参照してください。
 - プログラムが呼んでいない名前は、hook を追加しません。
 
-[lookups file](../en/inject-run.md#lookups-file) の `callees` には、プログラムの呼び出し先がすべて載ります。
+[lookups file](inject-reference.md#lookups-file-を読む) の `callees` には、プログラムの呼び出し先がすべて載ります。
 hook を付けられない呼び出し先には `reason` が付きます。
 
 ### hook が付かない呼び出しを確かめる
@@ -123,7 +123,7 @@ kernel は、ロードの時点で、呼び出し先への呼び出しを自分�
 その呼び出しには hook を付けられません。
 該当するのは、packet data を直接書き込む可能性のある tc プログラムでの `bpf_skb_pull_data` です。
 
-- injection の行に `; call "bpf_skb_pull_data" (not hookable, added by the kernel at load: ...)` が付き、hooks file の [`kernel_added_calls`](../en/inject-run.md#hooks-file) に載ります。
+- injection の行に `; call "bpf_skb_pull_data" (not hookable, added by the kernel at load: ...)` が付き、hooks file の [`kernel_added_calls`](inject-reference.md#hooks-file-を読む) に載ります。
 - プログラム自身が書いた `bpf_skb_pull_data` の呼び出しには、hook が付きます。
 - ほかに hook を付けるものが残らないときは、ロードを拒否し、`kernel_added_calls` は書きません。拒否の診断 `no call site is instrumented` に、加えられた呼び出しの名前が出ます。
 
@@ -135,7 +135,7 @@ conntrack のように module にある kernel 関数は、プログラムが fd
 |---|---|
 | `kernel BTF unavailable: kernel-function calls are not hooked: ERR` | kernel の BTF を読めません。kernel 関数の呼び出しは、名前を特定できないものとして skip します |
 | `module BTF at fd_array offset N unavailable: its kernel-function calls are not hooked: ERR` | module の BTF を読めません。その module の kernel 関数の呼び出しは、名前を特定できないものとして skip します |
-| `module BTF at fd_array offset N has no name: its kernel-function calls are reported as not reviewed: ERR` | module の名前だけを読めません。呼び出しには hook が付き、[`not_reviewed`](../en/inject-run.md#hooks-file) に載ります |
+| `module BTF at fd_array offset N has no name: its kernel-function calls are reported as not reviewed: ERR` | module の名前だけを読めません。呼び出しには hook が付き、[`not_reviewed`](inject-reference.md#hooks-file-を読む) に載ります |
 
 ### `ret` と `arg` の読み方を確かめる
 

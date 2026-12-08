@@ -54,6 +54,7 @@ outline that covers the subject until then.
 
 - [All CLI commands and flags](docs/en/cli/generated/commands.md) | Generated reference of commands and flags
 - [All bundled protocols](docs/en/cli/generated/protocols.md) | Generated list of the bundled `.p4` protocol definitions
+- [inject-run reference](docs/en/inject-reference.md) | Command line, rule keys, stack floor, hook names, hooks file, lookups file and map listing | see: docs/en/inject-run.md
 - [Kunai DSL and p4lite grammar reference](docs/en/dsl-grammar.md) | Grammar of filter expressions and of the p4lite vocabulary
 - [Type rules, operations and errors](docs/en/dsl-types.md) | The type system, literals, operation rules, fit checks, type errors and implementation coverage
 - [Formal semantics of the Kunai DSL](docs/en/dsl-semantics.md) | Abstract syntax, typing rules, operational semantics, the parser machine semantics and the link to the implementation

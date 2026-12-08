@@ -71,7 +71,7 @@ injection が成功したロードでは、次の行が出ます。
 | `program "P": checker accepted sites=N hooks=N floor=N` | 組み立てた置き換え後の命令列が、ロード直前の検査を通りました |
 | `program "P": region validator validated windows=N time=Tus` | `--validate-regions` を付けたとき、checker の行に続きます。[region validator](#region-validator-で書き換えを検査する) が書き換えの N 個の window を T マイクロ秒で検証しました |
 | `program "P": injected hook "H" (...), tracee fd N` | 書き換えたプログラムがロードされました。hook ごとに map と site の PC が並び、その後ろに skip した site、`maps` の名前、`calls` の名前とその理由が続きます。[jump の上限](#jump-の上限に当たったときの再試行を知る) の再試行の後は、行の末尾が `, lookup branches miss-first` になります |
-| `program "P": hook "H" observes only the result of C: REASON` | injected の行に続きます。表に `arg` の行がある呼び出し先が、このプログラムでは結果だけの hook になった場合に、call hook ごとに出ます。REASON は [hooks file](../en/inject-run.md#hooks-file) の `arg_reason` です |
+| `program "P": hook "H" observes only the result of C: REASON` | injected の行に続きます。表に `arg` の行がある呼び出し先が、このプログラムでは結果だけの hook になった場合に、call hook ごとに出ます。REASON は [hooks file](inject-reference.md#hooks-file-を読む) の `arg_reason` です |
 | `program "P": outside the theorem's premise: calls NAME, ...` | injected の行に続きます。hooks file に `outside_premise` があるロードです |
 | `program "P": kernel functions without a review record: calls NAME, ...` | injected の行に続きます。hooks file に `not_reviewed` があるロードです |
 | `site pc N (map M) is dead in this load: CAUSE` | 直前に出たロードで、verifier がこの site の hook をすべて取り除きました。`--hooks-json` を付けたときに出ます。hooks file の `dead_in_this_load` を参照してください |
@@ -119,7 +119,7 @@ capture の側の動作は [reload 後のプログラムを追う](inject-hook-c
 loader のほかのプログラムは、引き続き rule と照合されます。
 `--fail-closed` を付けていると、そのようなロードはすべて `EPERM` で拒否されます。
 
-`map` で site を 1 つ指定した rule では、`--fail-closed` がなくても、kernel から [stack の監査](../en/inject-run.md#stack-floor) を得られないロードを `EPERM` で拒否します。
+`map` で site を 1 つ指定した rule では、`--fail-closed` がなくても、kernel から [stack の監査](inject-reference.md#stack-の床を知る) を得られないロードを `EPERM` で拒否します。
 該当するのは次の場合です。
 
 - プログラムが offload されている場合です。
@@ -333,7 +333,7 @@ kernel が受け付けた書き換え後のプログラムは、同じ入力と�
 - プログラムが呼ぶすべての kernel 関数が、前提に照らして確認済みです。確認済みのものは、vmlinux と `nf_conntrack` module にある `bpf_xdp_ct_lookup`、`bpf_skb_ct_lookup`、`bpf_ct_release` です。確認の記録は、関数の名前と、それを定義する kernel の BTF の組で照合します。
 - XDP の受信 metadata の関数は確認済みではありません。verifier がそれらを driver 自身の関数に置き換え、driver の関数はほかの code を実行できるためです。
 
-前提の外にあるロードは、[hooks file](../en/inject-run.md#hooks-file) の 2 つの field と、それぞれの log の行で分かります。
+前提の外にあるロードは、[hooks file](inject-reference.md#hooks-file-を読む) の 2 つの field と、それぞれの log の行で分かります。
 
 | field | log の行 | 意味 |
 |---|---|---|

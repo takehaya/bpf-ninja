@@ -116,7 +116,7 @@ sudo bpf-ninja -p "$PROG_ID" --hooks-json hooks.json \
 - `site` 引数を持たない hook はエラーになります。その hook は `--func` で指定してください。
 - `--dump-asm` と `--mode xdp` では使用できません。
 
-label の付け方と site の選び方は [一覧から site を選ぶ](inject-run-guide.md#一覧から-site-を選ぶ) を、hooks file の形式は [Hooks file](../en/inject-run.md#hooks-file) を参照してください。
+label の付け方と site の選び方は [一覧から site を選ぶ](inject-run-guide.md#一覧から-site-を選ぶ) を、hooks file の形式は [hooks file を読む](inject-reference.md#hooks-file-を読む) を参照してください。
 
 `--site` が拒否したときの診断は次のとおりです。
 

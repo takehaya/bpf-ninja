@@ -18,7 +18,7 @@ XDP プログラムのない interface では、bpf-ninja 自身が XDP プロ�
 | フィルタ式を書く | [Kunai フィルタ DSL を知る](dsl-introduction.md) | [bpf-ninja DSL 利用ガイド](dsl-usage.md)、[フィルタをロードせず確認する](examples/inspect-filter.md) |
 | 関数の引数や構造体のメンバーで絞り込む | [関数の引数とメンバーで絞り込む](arg-member-filter.md) | [Set map の作成と更新](cli/sets.md) |
 | map、helper、kernel 関数の呼び出しを観測する | [inject-run でロード時に hook を追加する](inject-run-guide.md) | [プログラムの入口と helper、kernel 関数の呼び出しを観測する](inject-call-and-capture.md)、[自作の observer を付ける](inject-observers.md) |
-| flag、式、protocol の正確な定義を引く | [CLI コマンドとフラグの一覧](cli/generated/commands.md) | [文法](dsl-grammar.md)、[型規則](dsl-types.md)、[同梱プロトコルの一覧](cli/generated/protocols.md) |
+| flag、式、protocol の正確な定義を引く | [CLI コマンドとフラグの一覧](cli/generated/commands.md) | [inject-run のリファレンス](inject-reference.md)、[文法](dsl-grammar.md)、[型規則](dsl-types.md)、[同梱プロトコルの一覧](cli/generated/protocols.md) |
 | 動かない、件数が少ないなどの問題を調べる | [キャプチャの問題を切り分ける](troubleshooting.md) | [性能チューニング](tuning.md) |
 | 実機で動作を確かめる | [手動試験](handtest.md) | 英語の [privileged tests](../privileged-tests.md) |
 | 実装を読む | [実装を読むための案内](architecture/README.md) | [キャプチャデータパス](capture-datapath.md)、[コンパイルパイプライン](dsl-internals.md) |

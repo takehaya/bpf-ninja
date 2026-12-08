@@ -29,7 +29,7 @@ loader は、`bpf(2)` を直接呼ぶ Go のプログラムでも、C の loader
 | 集計、CPU ID、経過時間を自作の observer で取る | [自作の observer を付ける](inject-observers.md) |
 | 診断を読み、失敗時の動作、検証、制約、kernel の要件を確かめる | [失敗を診断し、検証と制約を確かめる](inject-operations.md) |
 | BTF のない map の hook 引数に型を補う | [Loader の ELF から map の型を補う](inject-map-types.md) |
-| flag、rule の key、hooks file、lookups file の全項目を調べる | [inject-run の Reference](../en/inject-run.md#reference) |
+| flag、rule の key、hooks file、lookups file の全項目を調べる | [inject-run のリファレンスを引く](inject-reference.md) |
 
 ## 3 つの手順で始める
 
@@ -160,7 +160,7 @@ prog 464334  entry
 そのままロードすると、これらすべてに hook が付きます。
 名前や `entry` を消すと hook は減り、増えることはありません。
 
-`--list-maps` の表示の読み方は [Map listing of a running program](../en/inject-run.md#map-listing-of-a-running-program) を参照してください。
+`--list-maps` の表示の読み方は [ロード済みのプログラムの map の一覧を読む](inject-reference.md#ロード済みのプログラムの-map-の一覧を読む) を参照してください。
 
 ### 2. rule を書く
 
@@ -254,29 +254,29 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 - `hook_prefix` で書いた rule では、名前を消しても hook が増えることはありません。既製の rule はこの書き方です。
 - `map` を使う rule は、site を自分で 1 つ指定します。この rule は、`hook_prefix` で書いても `ops` なしでその lookup を観測します。
 - 両方を書くときは、同じ値にする必要があります。空の `hook_prefix` は拒否します。
-- 名前は C の識別子にします。hook の名前は 127 byte までで、rule が付ける最も長い suffix の分を残す必要があります。suffix の一覧と hook の引数は [Hook names](../en/inject-run.md#hook-names) を参照してください。
+- 名前は C の識別子にします。hook の名前は 127 byte までで、rule が付ける最も長い suffix の分を残す必要があります。suffix の一覧と hook の引数は [hook の名前と引数を知る](inject-reference.md#hook-の名前と引数を知る) を参照してください。
 
-すべての key と制約は [Rule keys](../en/inject-run.md#rule-keys) に、flag の一覧は [Command line](../en/inject-run.md#command-line) にあります。
+すべての key と制約は [rule の key を書く](inject-reference.md#rule-の-key-を書く) に、flag の一覧は [コマンドラインを指定する](inject-reference.md#コマンドラインを指定する) にあります。
 
 ## 呼び出しを一覧して既製の rule でロードする
 
 `--lookups-json` は、loader がロードするすべてのプログラムを、その呼び出しと既製の rule とともに一覧にします。
 ロードの内容は変えません。
-file の形式は [Lookups file](../en/inject-run.md#lookups-file) を参照してください。
+file の形式は [lookups file を読む](inject-reference.md#lookups-file-を読む) を参照してください。
 
 - 既製の rule は `auto` を使い、hook の prefix は `ninja` です。map `sessions` の lookup には hook `ninja_sessions` が付き、miss は `ninja_sessions_miss` に届きます。
 - 既製の rule は、呼び出しのある名前付きの map をすべて挙げます。プログラムが呼ぶ操作はそれぞれ `op:any` として挙げます。entry と、hook を付けられるすべての呼び出し先も挙げます。プログラムに tail call があれば、それも指定します。
 - 観測を減らすには、`maps`、`ops`、`calls` から名前を消すか、`entry` や `tail_calls` を消します。
 - 個々の呼び出しまで絞るには [`sites`](#一覧から-site-を選ぶ) を使います。
-- 一致したロードのたびに、`inject-run` はまず試行ロードで各関数の stack の床を求めます。詳細は [Stack floor](../en/inject-run.md#stack-floor) を参照してください。
-- stderr には injection ごとに 1 行が出ます。たとえば `inject-run: program "xdp_ingress": injected hook "ninja_sessions" (lookup map "sessions", site pc 6), tracee fd 9` です。rule が skip した site があると、hook の並びの後ろ、`tracee fd` の前に、その site と理由が入ります。[hooks file](../en/inject-run.md#hooks-file) にも同じ内容が載ります。
+- 一致したロードのたびに、`inject-run` はまず試行ロードで各関数の stack の床を求めます。詳細は [stack の床を知る](inject-reference.md#stack-の床を知る) を参照してください。
+- stderr には injection ごとに 1 行が出ます。たとえば `inject-run: program "xdp_ingress": injected hook "ninja_sessions" (lookup map "sessions", site pc 6), tracee fd 9` です。rule が skip した site があると、hook の並びの後ろ、`tracee fd` の前に、その site と理由が入ります。[hooks file](inject-reference.md#hooks-file-を読む) にも同じ内容が載ります。
 - `calls` に書いた名前が、そのロードの helper でも kernel 関数でもない場合、たとえば綴りを誤った場合は、その名前に site はありません。injection の行に `; skipped call "NAME" (Calls name "NAME" is neither a helper nor a kernel function of this load)` が付き、hooks file の `skipped_calls` に載ります。ほかに hook を付けるものが残らないときは、ロードを書き換えず、`no call site is instrumented (N skipped); Calls names that are neither a helper nor a kernel function of this load: "NAME"` を出します。
 - ロードを書き換えられないとき、`inject-run` は原因とともに `injection skipped` を出し、元のプログラムをロードさせます。詳細は [kernel が書き換えを拒否したときの動作を知る](#kernel-が書き換えを拒否したときの動作を知る) を参照してください。
 
 ## 一覧から site を選ぶ
 
 名前を消す方法では、map ごと、または呼び出し先ごとに rule を絞ります。
-1 つの呼び出し先の呼び出しのうち一部だけを残すには、[lookups file](../en/inject-run.md#lookups-file) にある label か `pc` の値を `sites` に写します。
+1 つの呼び出し先の呼び出しのうち一部だけを残すには、[lookups file](inject-reference.md#lookups-file-を読む) にある label か `pc` の値を `sites` に写します。
 
 次の例では、`route()` が inline 展開される関数で、`fwd.c` の 41 行目で `bpf_fib_lookup` を呼びます。
 プログラムは `route()` を 2 回呼び、時計も 2 回読みます。
@@ -358,7 +358,7 @@ inline 展開された 2 つの呼び出しは、同じ label `bpf_fib_lookup@xd
 ### `auto` が skip する site を確かめる
 
 `auto` は、hook を付けられない site を skip してそのまま残します。
-skip した site は、理由とともに診断と [hooks file](../en/inject-run.md#hooks-file) の `skipped` に載ります。
+skip した site は、理由とともに診断と [hooks file](inject-reference.md#hooks-file-を読む) の `skipped` に載ります。
 skip するのは次の site です。
 
 - context 引数を持たない関数にある site、呼び出し元が context を渡さない関数にある site、callee-saved register にも整列した stack slot にも context が残っていない site を skip します。ただし、その関数まで context を渡せる場合は対象になります。渡せないときは、理由の末尾に `; ctx pass:` とその原因が付きます。原因には、関数が static でない、callback として使われている、どの引数 register も書き込む前に読んでいる、呼び出し元も context を渡せない、などがあります。
@@ -369,7 +369,7 @@ skip するのは次の site です。
 - `maps` に名前のない map の呼び出しを skip します。理由は `map not selected by Maps` です。
 - hook のない種類の map の呼び出しを skip します。
 - hook の名前が 127 byte を超える site を skip します。
-- 退避用の slot が関数の stack の床の下に収まらない site を skip します。ただし、[wrapper](../en/inject-run.md#stack-floor) が slot を持てる場合は対象になります。
+- 退避用の slot が関数の stack の床の下に収まらない site を skip します。ただし、[wrapper](inject-reference.md#stack-の床を知る) が slot を持てる場合は対象になります。
 - 書き換え後のプログラムが kernel の call chain の stack 上限を超える原因になる site を skip します。
 
 stack 上限を超えるときに外す順序は決まっています。
@@ -394,7 +394,7 @@ context を渡せる条件と callback の条件は [制約](inject-operations.m
 複数に一致すると、injection は失敗します。
 
 - compiler は、1 つの lookup を同じ行番号のまま複数の場所へ inline 展開することがあります。そのすべてを対象にするには `"all_matches": true` を加えます。
-- 一部だけを対象にするには、ロード時の命令 index を `"site_pcs": [293, 1942]` のように並べます。index は [lookups file](../en/inject-run.md#lookups-file) と [`--list-maps --lookups-json`](../en/inject-run.md#map-listing-of-a-running-program) で確認できます。
+- 一部だけを対象にするには、ロード時の命令 index を `"site_pcs": [293, 1942]` のように並べます。index は [lookups file](inject-reference.md#lookups-file-を読む) と [`--list-maps --lookups-json`](inject-reference.md#ロード済みのプログラムの-map-の一覧を読む) で確認できます。
 - `func` と `line` は、lookup をその BTF 関数とその行に限ります。どちらも `map` が必要です。
 - この hook には `site` 引数がなく、形は `lookup_hook(ctx, key, value)` です。
 
