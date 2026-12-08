@@ -39,9 +39,11 @@ import (
 	"fmt"
 	"go/format"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -542,7 +544,7 @@ func resolveRetTypes(hs []helper, protoRets map[string][]retDecl, joins map[stri
 // each declaration retType cannot read.
 func joinedRetTypes(h *helper, protoRets map[string][]retDecl, protos map[string]bool, lists map[string][]string) (types map[string]bool, problems []string) {
 	types = map[string]bool{}
-	for p := range protos {
+	for _, p := range slices.Sorted(maps.Keys(protos)) {
 		for _, d := range protoRets[p] {
 			t, err := retType(d, lists)
 			if err != nil {
