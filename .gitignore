@@ -175,3 +175,6 @@ __pycache__/
 /spec/lean/Kunai/*.tmp
 # go build output of the Lean vocabulary generator
 /vocab2lean
+
+# mdBook site build output (docs/website/build.py)
+/build/

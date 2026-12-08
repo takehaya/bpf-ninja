@@ -1,0 +1,71 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  font=\sffamily\small,
+  text=ink,
+  node distance=9mm and 11mm,
+  box/.style={
+    rectangle, rounded corners=3pt, draw=blue, fill=blue!7,
+    line width=0.7pt, align=center, inner sep=5pt, minimum width=36mm, minimum height=10mm
+  },
+  subbox/.style={
+    rectangle, rounded corners=2.5pt, draw=teal, fill=white,
+    line width=0.65pt, align=center, inner sep=4pt, minimum width=26mm, minimum height=8.5mm
+  },
+  kern/.style={
+    rectangle, rounded corners=3pt, draw=teal, fill=teal!8,
+    line width=0.7pt, align=center, inner sep=5pt, minimum width=44mm, minimum height=10mm
+  },
+  flow/.style={-{Stealth[length=2.2mm]}, draw=ink, line width=0.75pt},
+  lbl/.style={font=\sffamily\footnotesize, text=slate, fill=white, inner sep=1.5pt}
+]
+  % Top row: CLI -> attach / program
+  \node[box] (cli) {\textbf{\texttt{cmd/bpf-ninja}}\\CLI・引数解析};
+  \node[box, right=18mm of cli] (attach) {\textbf{\texttt{internal/attach}}\\target 探索};
+  \node[box, below=10mm of cli] (program) {\textbf{\texttt{internal/program}}\\生成・ロード・attach};
+  \node[box, right=18mm of program] (hook) {\textbf{\texttt{internal/hook}}\\hook 種別ごとの能力};
+
+  % Kunai compiler pipeline subgraph
+  \node[subbox, below=15mm of program, xshift=-22mm] (parser) {\texttt{pkg/kunai/parser}};
+  \node[subbox, right=10mm of parser] (resolve) {\texttt{pkg/kunai/resolve}};
+  \node[subbox, right=10mm of resolve] (codegen) {\texttt{pkg/kunai/codegen}};
+
+  \begin{pgfonlayer}{background}
+    \node[
+      draw=teal!70, fill=teal!5, rounded corners=4pt, dashed, line width=0.7pt,
+      inner xsep=6pt, inner ysep=10pt, yshift=3pt,
+      fit=(parser)(resolve)(codegen),
+      label={[anchor=north west, font=\sffamily\footnotesize\bfseries, text=teal]north west:\texttt{pkg/kunai}（DSL コンパイラ）}
+    ] (kunai) {};
+  \end{pgfonlayer}
+
+  % Kernel & datapath row
+  \node[kern, below=14mm of kunai, xshift=-28mm] (bpf) {\textbf{tracing / XDP プログラム}\\fentry/fexit または XDP attach};
+  \node[kern, right=14mm of bpf, minimum width=24mm] (ringbuf) {\textbf{\texttt{ringbuf}}\\記録バッファ};
+
+  % Reader & output row
+  \node[box, below=11mm of bpf] (capture) {\textbf{\texttt{internal/capture}}\\ringbuf reader};
+  \node[box, right=14mm of capture, minimum width=36mm] (output) {\textbf{\texttt{internal/output}}\\pcapng / raw writer};
+
+  % Arrows
+  \draw[flow] (cli) -- (attach);
+  \draw[flow] (cli) -- (program);
+  \draw[flow] (program) -- (hook);
+  \draw[flow] (program.south) -- (program.south |- kunai.north);
+
+  \draw[flow] (parser) -- node[above, lbl] {AST} (resolve);
+  \draw[flow] (resolve) -- node[above, lbl] {IR} (codegen);
+
+  \draw[flow] (program.west) -- ++(-8mm,0) |- (bpf.west);
+  \draw[flow] (kunai.south -| bpf.north) -- (bpf.north);
+  \draw[flow] (bpf) -- node[above, lbl] {記録} (ringbuf);
+  \draw[flow] (ringbuf.south) -- ++(0,-4.5mm) -| node[pos=0.25, above, lbl] {サンプル} (capture.north);
+  \draw[flow] (capture) -- node[above, lbl] {パケット} (output);
+\end{tikzpicture}
+\end{document}

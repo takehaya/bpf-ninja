@@ -109,3 +109,41 @@ docs-update: ## Regenerate CLI and protocol references without loading BPF
 
 docs-check: ## Fail if generated references drift from this checkout
 	go test $(GO_TAG_FLAGS) ./cmd/bpf-ninja -run '^TestDocumentation$$' -count=1
+
+.PHONY: figures figures-image figures-local site site-image site-local site-serve
+
+DOCKER ?= $(shell command -v docker 2>/dev/null || { test ! -x /Applications/Docker.app/Contents/Resources/bin/docker || printf '%s' /Applications/Docker.app/Contents/Resources/bin/docker; } || : )
+ifeq ($(strip $(DOCKER)),)
+DOCKER = docker
+endif
+
+FIGURES_IMAGE ?= bpf-ninja-figures:bookworm
+SITE_IMAGE ?= bpf-ninja-site:bookworm
+
+figures-image: ## Build the Docker image for compiling TikZ figures to SVG
+	"$(DOCKER)" build -f docs/figures/Dockerfile -t "$(FIGURES_IMAGE)" docs/figures
+
+figures: figures-image ## Compile docs/figures/tikz/*.tex to docs/figures/svg/*.svg in Docker
+	"$(DOCKER)" run --rm --network none --user "$$(id -u):$$(id -g)" \
+	  -v "$(CURDIR)/docs/figures:/work/docs/figures" \
+	  "$(FIGURES_IMAGE)" sh docs/figures/build-figures.sh
+
+figures-local: ## Compile docs/figures/tikz/*.tex to docs/figures/svg/*.svg using local lualatex
+	sh docs/figures/build-figures.sh
+
+site-image: ## Build the Docker image for generating the mdBook documentation site
+	"$(DOCKER)" build --platform linux/amd64 -f docs/website/Dockerfile -t "$(SITE_IMAGE)" docs/website
+
+site: site-image ## Build the mdBook documentation site into build/site/ in Docker
+	@mkdir -p build
+	"$(DOCKER)" run --rm --network none --user "$$(id -u):$$(id -g)" \
+	  -e MDBOOK_SITE_URL \
+	  -v "$(CURDIR):/work:ro" \
+	  -v "$(CURDIR)/build:/work/build" \
+	  "$(SITE_IMAGE)" python3 docs/website/build.py
+
+site-local: ## Build the mdBook documentation site into build/site/ using local mdbook
+	python3 docs/website/build.py
+
+site-serve: ## Serve build/site/ locally on http://localhost:8000/
+	python3 -m http.server -d build/site 8000

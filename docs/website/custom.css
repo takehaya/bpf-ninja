@@ -1,0 +1,70 @@
+:root {
+    --content-max-width: 860px;
+}
+
+body {
+    font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif;
+    line-height: 1.85;
+    font-feature-settings: "palt";
+}
+
+main p {
+    margin-block: 0.95em;
+}
+
+main h1, main h2, main h3, main h4 {
+    line-height: 1.4;
+}
+
+main table {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
+    border-collapse: collapse;
+    margin: 1.2em 0;
+}
+
+main table th,
+main table td {
+    line-height: 1.6;
+}
+
+.book-figure {
+    margin: 1.6em auto;
+    padding: 1rem 1rem 0.85rem;
+    text-align: center;
+    background: #ffffff;
+    border: 1px solid rgba(37, 53, 74, 0.16);
+    border-radius: 8px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.book-figure img {
+    display: block;
+    margin: 0 auto;
+    width: auto;
+    max-width: 100%;
+    height: auto;
+}
+
+.book-figure figcaption {
+    margin-top: 0.75rem;
+    font-size: 0.9em;
+    line-height: 1.55;
+    color: #334155;
+    text-align: left;
+}
+
+.book-figure .fig-num {
+    font-weight: 700;
+    color: #1e3a5f;
+    margin-right: 0.5em;
+}
+
+.chapter-opening {
+    margin: 1.4em 0 1.8em;
+    padding: 1.1rem 1.3rem;
+    border-left: 4px solid #2c5d9e;
+    background: rgba(44, 93, 158, 0.06);
+    border-radius: 0 8px 8px 0;
+}

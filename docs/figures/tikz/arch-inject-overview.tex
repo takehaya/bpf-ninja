@@ -1,0 +1,54 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  font=\sffamily\small,
+  text=ink,
+  box/.style={
+    rectangle, rounded corners=3pt, draw=blue, fill=blue!7,
+    line width=0.7pt, align=center, inner sep=5pt, minimum width=40mm, minimum height=10mm
+  },
+  verify/.style={
+    rectangle, rounded corners=3pt, draw=amber, fill=amber!8,
+    line width=0.7pt, align=center, inner sep=4.5pt, minimum width=40mm, minimum height=9mm
+  },
+  kern/.style={
+    rectangle, rounded corners=3pt, draw=teal, fill=teal!8,
+    line width=0.7pt, align=center, inner sep=5pt, minimum width=44mm, minimum height=10mm
+  },
+  flow/.style={-{Stealth[length=2.2mm]}, draw=ink, line width=0.75pt},
+  userflow/.style={-{Stealth[length=2.2mm]}, draw=slate, dashed, line width=0.75pt},
+  lbl/.style={font=\sffamily\footnotesize, text=slate, fill=white, inner sep=1.5pt}
+]
+  % Left column: inject-run -> supervisor -> loaded prog
+  \node[box] (run) {\textbf{\texttt{cmd/bpf-ninja: inject-run}}\\CLI・rule 解釈};
+  \node[box, below=12mm of run] (sup) {\textbf{\texttt{pkg/syscallhook}}\\ptrace / seccomp supervisor};
+  \node[kern, below=15mm of sup] (loaded) {\textbf{観測 hook 付きプログラム}\\loader プロセス内でロード};
+
+  % Right column: inject + verifiers
+  \node[box, right=24mm of sup, yshift=8mm] (inject) {\textbf{\texttt{pkg/inject}}\\観測 hook の注入};
+  \node[verify, below=9mm of inject] (check) {\textbf{\texttt{pkg/injectcheck} / \texttt{regionval}}\\書き換え検証（独立検査）};
+
+  % Bottom-right: hooks.json & follow -> capture
+  \node[box, right=24mm of loaded, yshift=4mm] (hooks) {\textbf{\texttt{hooks.json} / \texttt{internal/follow}}\\prog\_id・hook 名・最大 1 秒 hold};
+  \node[kern, below=12mm of hooks] (func) {\textbf{\texttt{bpf-ninja -p ID --func HOOK}}\\capture 経路で attach};
+
+  % Arrows
+  \draw[flow] (run) -- (sup);
+  \draw[flow] (sup.east) -- ++(5mm,0) |- node[pos=0.75, above, lbl] {対象命令} (inject.west);
+  \draw[flow] (inject) -- (check);
+  \draw[flow] (check.west) -- ++(-5mm,0) |- node[pos=0.25, below, lbl] {検証済み命令} (sup.south east);
+  \draw[flow] (sup) -- node[left, lbl] {\texttt{BPF\_PROG\_LOAD}} (loaded);
+
+  \draw[flow] (run.east) -- ++(58mm,0) |- node[pos=0.25, right, lbl] {prog\_id / hook 名} (hooks.east);
+  \draw[flow] (sup.south east) ++(0,-2mm) -- (hooks.north west);
+  \draw[userflow] (hooks) -- node[right, lbl] {利用者指定 / follow 連携} (func);
+  \draw[flow] (func.west) -| node[pos=0.25, below, lbl] {fentry/fexit attach} (loaded.south);
+\end{tikzpicture}
+\end{document}
