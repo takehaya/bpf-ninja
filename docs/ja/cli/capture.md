@@ -228,7 +228,7 @@ sudo bpf-ninja -p 1610 -p 1611 -p 1614 \
 
 到達した先も同じようにたどるため、多段の構成でも末端のプログラム ID まで表示されます。
 `--list-maps` を追加すると、関数ごとの呼び出しと map の使い方も表示します。
-詳しい使い方は [walkthrough の map 一覧の節](../../en/inject-walkthrough.md#1-list-the-map-calls) を参照してください。
+詳しい使い方は [map の呼び出しを一覧する](../inject-run-guide.md#1-map-の呼び出しを一覧する) を参照してください。
 
 ### ID の代わりに名前で選ぶ (`--prog-name`)
 
@@ -286,7 +286,7 @@ sudo bpf-ninja -p "$PROG_ID" --hooks-json hooks.json \
 - `site` 引数を持たない hook はエラーになります。その hook は `--func` で指定してください。
 - `--dump-asm` と `--mode xdp` では使用できません。
 
-hooks file の形式とエラーの一覧は [inject-run の Capture packets at a hook](../../en/inject-run.md#capture-packets-at-a-hook) を参照してください。
+エラーの一覧は [site を 1 つ選んで取る](../inject-call-and-capture.md#site-を-1-つ選んで取る) を、hooks file の形式は [Hooks file](../../en/inject-run.md#hooks-file) を参照してください。
 
 ## 関数引数の値を見る (`--arg-echo`)
 
@@ -378,7 +378,7 @@ inject した hook で取得するとき、その hook がどのような値で�
 - コメントの最大長が `return=` を含めて pcapng の option 1 つ分 (65535 バイト) に収まらない場合、明示した `--record` はエラーになります。
   `entry` なら `--record-max` を下げ、`filter` なら条件のフィールドを減らしてください。既定値の場合は自動で無効になります。
 
-実際の出力例は [walkthrough の記録の節](../../en/inject-walkthrough.md#record-the-decision-state-with-each-packet) を参照してください。
+実際の出力例は [判断材料を packet と一緒に記録する](../inject-call-and-capture.md#判断材料を-packet-と一緒に記録する) を参照してください。
 
 ## reload 後のプログラムを追う
 
