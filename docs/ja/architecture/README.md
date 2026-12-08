@@ -5,23 +5,9 @@
 ## 全体の構造
 
 capture では、`cmd/bpf-ninja` が target を探します。続いて `internal/program` がフィルターをコンパイルし、プログラムを attach します。
-矢印は呼び出しや生成を、ラベル付きの矢印はデータの流れを表します。
+図[-@fig:arch-capture-overview]において、矢印は呼び出しや生成を、ラベル付きの矢印はデータの流れを表します。
 
-```mermaid
-flowchart TD
-  subgraph kunai["pkg/kunai: DSL のコンパイル"]
-    parser["pkg/kunai/parser"] -- "AST" --> resolve["pkg/kunai/resolve"]
-    resolve -- "型付き IR (pkg/kunai/ir)" --> codegen["pkg/kunai/codegen"]
-  end
-  cli["cmd/bpf-ninja: CLI"] --> program["internal/program: プログラムの生成、ロード、attach"]
-  cli --> attach["internal/attach: target の探索"]
-  program --> hook["internal/hook: hook 種別ごとの能力"]
-  program --> kunai
-  program --> bpf["tracing プログラム: target の関数に fentry/fexit で attach"]
-  bpf -- "記録" --> ringbuf["ringbuf"]
-  ringbuf -- "記録" --> capture["internal/capture: reader"]
-  capture -- "パケット" --> output["internal/output: writer"]
-```
+![capture 経路の全体構造](../../figures/svg/arch-capture-overview.svg){#fig:arch-capture-overview width=150mm}
 
 `internal/program` は、hook 種別の能力に合わせて `pkg/kunai` でフィルターをコンパイルします。生成した tracing プログラムは、target プログラムの関数に fentry または fexit で attach します。
 `--mode xdp` では、bpf-ninja のプログラムを XDP として netdev に attach します。
@@ -34,18 +20,9 @@ capture は開始時に利用者が指定したプログラムだけへ observer
 capture は `/run/bpf-ninja/follow.lock` を attach の終了まで保持し、取得を最大 1 秒待つ。
 異なる mount namespace ではこの lock を共有しない。
 inject-run は、通知した capture が処理を終えるまで、1 回のロードにつき最大 1 秒間 loader を止めておく ([reload 後のプログラムを追う](../cli/capture.md#reload-後のプログラムを追う))。
-矢印は呼び出し、生成、attach を、ラベル付きの矢印はデータの流れを、点線は利用者の操作を表します。
+図[-@fig:arch-inject-overview]において、矢印は呼び出し、生成、attach を、ラベル付きの矢印はデータの流れを、点線は利用者の操作を表します。
 
-```mermaid
-flowchart TD
-  run["cmd/bpf-ninja: inject-run"] --> sup["pkg/syscallhook: ptrace supervisor"]
-  sup -- "rule に一致した load の命令" --> inject["pkg/inject: 観測 hook の追加"]
-  inject -- "観測 hook 付きの命令" --> sup
-  sup --> loaded["観測 hook 付きプログラム: loader のプロセス内でロード"]
-  run -- "prog_id と hook 名" --> hooks["hooks.json: --hooks-json を指定した場合"]
-  hooks -.-> func["bpf-ninja -p ID --func HOOK: 上の capture 経路"]
-  func --> loaded
-```
+![inject-run と capture 連携の全体構造](../../figures/svg/arch-inject-overview.svg){#fig:arch-inject-overview width=150mm}
 
 `pkg/syscallhook` は loader の `BPF_PROG_LOAD` を横取りします。rule に一致したプログラムには `pkg/inject` で観測 hook を追加し、loader のプロセス内でロードします。
 一致しないプログラムはそのままロードされ、注入に失敗した場合も `--fail-closed` がなければ元のプログラムをロードします。
