@@ -47,7 +47,8 @@
 - [CLI コマンド・フラグ全一覧](docs/ja/cli/generated/commands.md) | コマンドとフラグの自動生成リファレンス
 - [同梱プロトコル全一覧](docs/ja/cli/generated/protocols.md) | 同梱 `.p4` プロトコル定義の自動生成一覧
 - [Kunai DSL / p4lite 文法リファレンス](docs/ja/dsl-grammar.md) | フィルタ式と p4lite 語彙の文法定義
-- [型規則・演算・エラー仕様](docs/ja/dsl-types.md) | 型システム、演算規則、エラー、形式仕様
+- [型規則・演算・エラー仕様](docs/ja/dsl-types.md) | 型システム、リテラル、演算規則、値域チェック、型エラー、実装範囲
+- [Kunai DSL の形式仕様](docs/ja/dsl-semantics.md) | 抽象構文、型付け規則、操作的意味論、parser machine の意味論、実装との対応
 - [Kunai Go ライブラリ API](pkg/kunai/README.ja.md) | `pkg/kunai` を Go ライブラリとして利用する API
 - [Kunai host ABI リファレンス](docs/ja/host-abi-reference.md) | host が渡す capability と受け取る出力、レジスタと stack の約束
 

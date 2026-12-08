@@ -94,7 +94,8 @@ Kunai の式が読める範囲と、使える kernel には次の制限があり
 | CLI のフィルタ式を書く | [bpf-ninja DSL 利用ガイド](dsl-usage.md) |
 | トンネルの式をロード前に確かめる | [トンネル内部の式を確認する](examples/tunnel-filters.md) |
 | 文法を正確に引く | [DSL 文法定義](dsl-grammar.md) |
-| 型、演算子、エラーの規則を引く | [型規則・演算・エラー仕様](dsl-types.md) |
+| 型、演算子、エラーの規則を引く | [Kunai DSL の型と演算の規則を引く](dsl-types.md) |
+| 抽象構文、型付け規則、操作的意味論を読む | [Kunai DSL の形式仕様を読む](dsl-semantics.md) |
 | 同梱の protocol と field を調べる | [同梱プロトコルの一覧](cli/generated/protocols.md) |
 | 新しい protocol を追加する | [P4 で新しいプロトコルを追加する Vocab 開発ガイド](dsl-vocab-authoring.md) |
 | Go のライブラリとして使う | [Kunai Go ライブラリ API](../../pkg/kunai/README.ja.md) |
