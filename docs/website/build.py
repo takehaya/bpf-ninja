@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
-"""Build an mdBook documentation site for bpf-ninja from docs/OUTLINE.md."""
+"""Build an mdBook documentation site for bpf-ninja from docs/OUTLINE.md.
+
+By default only the current tree is built into build/site/. With
+--all-versions, the newest release tags that contain docs/OUTLINE.md are
+also built, each from its own tree, into build/site/vX.Y.Z/. Every version
+uses the build script, CSS and JavaScript of this checkout.
+"""
 from __future__ import annotations
 
+import argparse
 import html
+import json
 import os
 import posixpath
 import re
@@ -15,8 +23,10 @@ from urllib.parse import quote, unquote
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO_URL = "https://github.com/takehaya/bpf-ninja"
-REPO_BLOB_URL = f"{REPO_URL}/blob/main/"
-REPO_TREE_URL = f"{REPO_URL}/tree/main/"
+WEBSITE_DIR = ROOT / "docs" / "website"
+RELEASE_TAG_RE = re.compile(r'^v(\d+)\.(\d+)\.(\d+)$')
+MAX_VERSIONS = 20
+MAIN_LABEL = "main（開発版）"
 
 FIG_DEF_RE = re.compile(
     r'^!\[([^\]]*)\]\(([^)]*figures/svg/([^/)]+\.svg))\)\{([^}]*)\}\s*$'
@@ -29,6 +39,13 @@ INLINE_TOKEN_RE = re.compile(
     r'|((?:図)?\[-@fig:[\w-]+\])'
 )
 FENCE_RE = re.compile(r'^\s*(`{3,}|~{3,})')
+
+
+@dataclass(frozen=True)
+class Source:
+    """The tree a book is built from and the git ref its repository links use."""
+    root: Path
+    ref: str
 
 
 @dataclass
@@ -82,8 +99,8 @@ def derive_staged_path(repo_path: str) -> str:
     return clean
 
 
-def parse_outline(outline_path: Path) -> tuple[str, PageEntry, list[PartEntry]]:
-    lines = outline_path.read_text(encoding="utf-8").splitlines()
+def parse_outline(src_root: Path) -> tuple[str, PageEntry, list[PartEntry]]:
+    lines = (src_root / "docs" / "OUTLINE.md").read_text(encoding="utf-8").splitlines()
     book_title = "bpf-ninja ドキュメント"
     if lines and lines[0].startswith("# "):
         raw_title = lines[0][2:].strip()
@@ -161,7 +178,7 @@ def parse_outline(outline_path: Path) -> tuple[str, PageEntry, list[PartEntry]]:
     seen_repo: set[str] = set()
     seen_staged: set[str] = set()
     for page in all_pages:
-        if not (ROOT / page.repo_path).is_file():
+        if not (src_root / page.repo_path).is_file():
             raise FileNotFoundError(f"OUTLINE.md references missing file: {page.repo_path}")
         if page.repo_path in seen_repo:
             raise ValueError(f"Duplicate repo path in OUTLINE.md: {page.repo_path}")
@@ -243,6 +260,7 @@ def rewrite_link_target(
     orig_repo_path: str,
     current_staged: str,
     repo_to_staged: dict[str, str],
+    src: Source,
 ) -> str:
     target = raw_target.strip()
     title_suffix = ""
@@ -273,10 +291,10 @@ def rewrite_link_target(
     if not path_part:
         return raw_target
 
-    src_dir = (ROOT / orig_repo_path).parent
+    src_dir = (src.root / orig_repo_path).parent
     resolved = (src_dir / unquote(path_part)).resolve()
     try:
-        rel_repo = resolved.relative_to(ROOT).as_posix()
+        rel_repo = resolved.relative_to(src.root).as_posix()
     except ValueError as exc:
         raise ValueError(
             f"{orig_repo_path}: link escapes repository root: {raw_target}"
@@ -293,10 +311,10 @@ def rewrite_link_target(
             return f"{rel_staged}{frag_suffix}{title_suffix}"
         if rel_repo == ".":
             return f"{REPO_URL}{title_suffix}"
-        return f"{REPO_TREE_URL}{rel_repo}{frag_suffix}{title_suffix}"
+        return f"{REPO_URL}/tree/{src.ref}/{rel_repo}{frag_suffix}{title_suffix}"
 
     if resolved.is_file():
-        return f"{REPO_BLOB_URL}{rel_repo}{frag_suffix}{title_suffix}"
+        return f"{REPO_URL}/blob/{src.ref}/{rel_repo}{frag_suffix}{title_suffix}"
 
     raise FileNotFoundError(
         f"{orig_repo_path}: broken relative link target {raw_target!r} (resolved to {rel_repo})"
@@ -309,6 +327,7 @@ def transform_inline_line(
     current_staged: str,
     fig_index: dict[str, tuple[str, str]],
     repo_to_staged: dict[str, str],
+    src: Source,
 ) -> str:
     def repl_token(match: re.Match[str]) -> str:
         code_span, md_link, fig_ref = match.group(1), match.group(2), match.group(3)
@@ -334,7 +353,7 @@ def transform_inline_line(
         if bang == "!":
             return md_link
         new_target = rewrite_link_target(
-            target, orig_repo_path, current_staged, repo_to_staged
+            target, orig_repo_path, current_staged, repo_to_staged, src
         )
         return f"[{label}]({new_target})"
 
@@ -347,6 +366,7 @@ def transform_markdown(
     current_staged: str,
     fig_index: dict[str, tuple[str, str]],
     repo_to_staged: dict[str, str],
+    src: Source,
 ) -> str:
     out_lines: list[str] = []
     fence: str | None = None
@@ -389,6 +409,7 @@ def transform_markdown(
                 current_staged,
                 fig_index,
                 repo_to_staged,
+                src,
             )
         )
 
@@ -407,10 +428,6 @@ def normalize_and_verify_built_site(
     assert 'name="robots"' not in index_html or "noindex" not in index_html, (
         "Unexpected noindex meta tag in index.html"
     )
-    robots_txt = (site_dir / "robots.txt").read_text(encoding="utf-8")
-    assert "Disallow: /" not in robots_txt, "robots.txt must allow indexing"
-    assert (site_dir / ".nojekyll").is_file(), "Missing .nojekyll"
-
     ids_by_page: dict[str, set[str]] = {}
     collapsed_id_map: dict[str, dict[str, str]] = {}
     all_fig_anchors: set[str] = set()
@@ -513,17 +530,60 @@ def normalize_and_verify_built_site(
             html_path.write_text(new_content, encoding="utf-8")
 
     if errors:
-        sys.exit("\n".join(errors))
+        sys.exit("\n".join([f"{site_dir.relative_to(ROOT)}:"] + errors))
 
 
-def main() -> None:
-    book_title, intro, parts = parse_outline(ROOT / "docs" / "OUTLINE.md")
+def release_tags() -> list[str]:
+    """Return the newest release tags that contain docs/OUTLINE.md, newest first."""
+    listed = subprocess.run(
+        ["git", "-C", str(ROOT), "tag", "--list", "v*"],
+        check=True, capture_output=True, text=True,
+    ).stdout.split()
+    tags = sorted(
+        (tag for tag in listed if RELEASE_TAG_RE.match(tag)),
+        key=lambda tag: tuple(int(n) for n in RELEASE_TAG_RE.match(tag).groups()),
+        reverse=True,
+    )
+    eligible: list[str] = []
+    for tag in tags:
+        has_outline = subprocess.run(
+            ["git", "-C", str(ROOT), "cat-file", "-e", f"{tag}:docs/OUTLINE.md"],
+            capture_output=True,
+        ).returncode == 0
+        if has_outline:
+            eligible.append(tag)
+            if len(eligible) == MAX_VERSIONS:
+                break
+    return eligible
+
+
+def extract_tree(tag: str, dest: Path) -> None:
+    """Write the tree of a tag into dest without touching the working tree."""
+    dest.mkdir(parents=True)
+    archive = subprocess.Popen(
+        ["git", "-C", str(ROOT), "archive", "--format=tar", tag], stdout=subprocess.PIPE
+    )
+    assert archive.stdout is not None
+    subprocess.run(["tar", "-x", "-f", "-", "-C", str(dest)], stdin=archive.stdout, check=True)
+    archive.stdout.close()
+    if archive.wait() != 0:
+        raise RuntimeError(f"git archive {tag} failed")
+
+
+def build_book(
+    src: Source, site_dir: Path, work_dir: Path, site_url: str, site_root_rel: str
+) -> None:
+    """Build one version of the book from src into site_dir.
+
+    site_root_rel is the site root relative to site_dir ("" for main).
+    """
+    book_title, intro, parts = parse_outline(src.root)
+    if site_root_rel:
+        book_title = f"{book_title}（{src.ref}）"
     all_pages = iter_all_pages(intro, parts)
     repo_to_staged = {page.repo_path: page.staged_path for page in all_pages}
 
-    work_dir = ROOT / "build" / "mdbook-work"
     src_dir = work_dir / "src"
-    site_dir = ROOT / "build" / "site"
 
     if work_dir.exists():
         shutil.rmtree(work_dir)
@@ -532,7 +592,7 @@ def main() -> None:
     src_dir.mkdir(parents=True)
 
     raw_texts = {
-        page.repo_path: (ROOT / page.repo_path).read_text(encoding="utf-8")
+        page.repo_path: (src.root / page.repo_path).read_text(encoding="utf-8")
         for page in all_pages
     }
 
@@ -545,10 +605,10 @@ def main() -> None:
         for fig_id, svg_name in scan_figures_in_markdown(raw_texts[page.repo_path]):
             if fig_id in fig_index:
                 raise ValueError(f"Duplicate figure id: {fig_id}")
-            svg_src = ROOT / "docs" / "figures" / "svg" / svg_name
+            svg_src = src.root / "docs" / "figures" / "svg" / svg_name
             if not svg_src.is_file():
                 raise FileNotFoundError(
-                    f"{page.repo_path}: missing SVG {svg_src.relative_to(ROOT)} (run `make figures`)"
+                    f"{page.repo_path}: missing SVG {svg_src.relative_to(src.root)} (run `make figures`)"
                 )
             fig_counters[page.part_num] = fig_counters.get(page.part_num, 0) + 1
             fig_index[fig_id] = (
@@ -563,7 +623,7 @@ def main() -> None:
         svg_dest_dir.mkdir(parents=True, exist_ok=True)
         for svg_name in sorted(referenced_svgs):
             shutil.copy2(
-                ROOT / "docs" / "figures" / "svg" / svg_name,
+                src.root / "docs" / "figures" / "svg" / svg_name,
                 svg_dest_dir / svg_name,
             )
 
@@ -575,6 +635,7 @@ def main() -> None:
             page.staged_path,
             fig_index,
             repo_to_staged,
+            src,
         )
         dest = src_dir / page.staged_path
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -599,8 +660,14 @@ def main() -> None:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text("\n".join(ch_lines), encoding="utf-8")
 
-    # Copy custom CSS
-    shutil.copy2(ROOT / "docs" / "website" / "custom.css", work_dir / "custom.css")
+    # Copy custom CSS, and the version selector with this version's settings
+    shutil.copy2(WEBSITE_DIR / "custom.css", work_dir / "custom.css")
+    docs_version = json.dumps({"version": src.ref, "siteRoot": site_root_rel})
+    (work_dir / "version-switcher.js").write_text(
+        f"const docsVersion = {docs_version};\n"
+        + (WEBSITE_DIR / "version-switcher.js").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
 
     # Write SUMMARY.md. Each part is a draft chapter (it has no page of its
     # own) so that mdBook renders a fold toggle for it; `# Part` headings
@@ -622,10 +689,6 @@ def main() -> None:
     summary_lines.append("")
     (src_dir / "SUMMARY.md").write_text("\n".join(summary_lines), encoding="utf-8")
 
-    site_url = os.environ.get("MDBOOK_SITE_URL", "/")
-    if not site_url.endswith("/"):
-        site_url += "/"
-
     book_toml = f'''[book]
 title = "{book_title}"
 authors = ["Takeru Hayasaka"]
@@ -641,6 +704,7 @@ no-section-label = true
 site-url = "{site_url}"
 git-repository-url = "{REPO_URL}"
 additional-css = ["custom.css"]
+additional-js = ["version-switcher.js"]
 default-theme = "light"
 preferred-dark-theme = "navy"
 
@@ -656,14 +720,51 @@ limit-results = 30
 
     subprocess.run(["mdbook", "build", str(work_dir)], check=True)
 
-    (site_dir / "robots.txt").write_text("User-agent: *\nAllow: /\n", encoding="utf-8")
-    (site_dir / ".nojekyll").write_text("", encoding="utf-8")
-
     normalize_and_verify_built_site(site_dir, fig_index, referenced_svgs)
     print(
         f"mdBook build complete: {len(all_pages)} pages, "
         f"{len(fig_index)} figures -> {site_dir.relative_to(ROOT)}/"
     )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--all-versions",
+        action="store_true",
+        help=f"also build the newest {MAX_VERSIONS} release tags that contain "
+        "docs/OUTLINE.md into build/site/vX.Y.Z/",
+    )
+    args = parser.parse_args()
+
+    site_url = os.environ.get("MDBOOK_SITE_URL", "/")
+    if not site_url.endswith("/"):
+        site_url += "/"
+    site_dir = ROOT / "build" / "site"
+    versions_dir = ROOT / "build" / "versions"
+
+    # main first: mdBook empties its build directory, which holds the others.
+    build_book(Source(ROOT, "main"), site_dir, ROOT / "build" / "mdbook-work", site_url, "")
+    versions = [{"version": "main", "label": MAIN_LABEL, "path": ""}]
+
+    if versions_dir.exists():
+        shutil.rmtree(versions_dir)
+    for tag in release_tags() if args.all_versions else []:
+        tree = versions_dir / tag / "tree"
+        extract_tree(tag, tree)
+        build_book(
+            Source(tree.resolve(), tag), site_dir / tag, versions_dir / tag / "mdbook-work",
+            f"{site_url}{tag}/", "../",
+        )
+        shutil.rmtree(tree)
+        versions.append({"version": tag, "label": tag, "path": f"{tag}/"})
+
+    (site_dir / "versions.json").write_text(
+        json.dumps(versions, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    (site_dir / "robots.txt").write_text("User-agent: *\nAllow: /\n", encoding="utf-8")
+    (site_dir / ".nojekyll").write_text("", encoding="utf-8")
+    print(f"Versions: {', '.join(v['version'] for v in versions)}")
 
 
 if __name__ == "__main__":
