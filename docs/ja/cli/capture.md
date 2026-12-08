@@ -108,7 +108,7 @@ sudo bpf-ninja --cbpf --mode xdp -i eth0 "tcp port 443"
   kfunc が使えない環境では警告を出し、software の時刻に戻ります。
   kfunc を使うとき、bpf-ninja は自分の XDP プログラムを対象の interface に bind してロードします。
 - [`--record`](../inject-hook-capture.md#判断材料を-packet-と一緒に記録する) は使用できません。
-- raw-dump の record metadata では、mode の値は 2 になります (entry は 0、exit は 1)。
+- raw-dump の record metadata では、mode の値は 2 になります。entry は 0、exit は 1 です。
 
 `--mode xdp` では、DSL と `--cbpf` のどちらの filter もロードできます。
 filter は packet 上で直接動作するため、可変 offset の読み出し時には packet 末尾との境界比較が行われます。

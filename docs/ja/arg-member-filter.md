@@ -214,7 +214,7 @@ sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-filter 'status.flags==
 sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-echo 'status.ret' 'status.flags'
 ```
 
-フックが成功した呼び出しを受け取るのは `update:any` のような `:any` の操作だけです。`update` だけでは失敗時にしか呼ばれないため、`status.ret==0` には `:any` が必要です（[操作の表](inject-run-guide.md#観測する-map-と操作を選ぶ)）。
+フックが成功した呼び出しを受け取るのは `update:any` のような `:any` の操作だけです。`update` だけでは失敗時にしか呼ばれないため、`status.ret==0` には `:any` が必要です。操作の一覧は [観測する map と操作を選ぶ](inject-run-guide.md#観測する-map-と操作を選ぶ) にあります。
 シフトと符号拡張はプローブが比較の前に行います。
 `status` だけを書くと全体を表します。
 `--list-params` は `status` の下にこの 2 つを表示します。
@@ -316,10 +316,8 @@ sudo bpf-ninja -p <ID> --func lookup_hook \
 
 生成されたフックでキャプチャすると、これらのフィルターとセットのキーが読む値を、各パケットの pcapng コメントとして書き込みます。
 たとえば `value->action=2 key->dport=443` のようになります。
-`--record entry` を指定すると、`site`、`status`、キー、値のうちフックにあるものを書き込みます。キーと値はそれぞれ最大 `--record-max` バイト（既定は 256）です。generic と dispatch のフックでは `site` と `info` だけを書き込みます。`--record none` で無効にできます。
-記録の規則と出力例は [判断材料を packet と一緒に記録する](inject-hook-capture.md#判断材料を-packet-と一緒に記録する) を参照してください。
-`filter` は各フィールドを 1 回読み、その読み取り値ですべての条件を判定して記録するため、記録値はその条件を満たします。`entry` はフックでキーと値を読むため、フィルターが見ていないフィールドは別の CPU による変更と食い違う場合があります。
-LPM trie のキー構造体以外の `bpf_*` 構造体の中のメンバー (`struct bpf_sock_tuple` の `tuple->ipv4.dport` など) に対するフィルターやセットのキーは、通常どおり絞り込みに使えますが記録しません。既定ではコメントから外して `-v` でその名前を表示し、`--record filter` を明示した場合は拒否します。
+`filter` は各フィールドを 1 回読み、その読み取り値ですべての条件を判定して記録するため、記録値はその条件を満たします。
+記録する内容の選び方、記録しないメンバー、コメントの書式、出力例は [判断材料を packet と一緒に記録する](inject-hook-capture.md#判断材料を-packet-と一緒に記録する) にあります。
 
 ## IMSI を確認してからキャプチャする
 
