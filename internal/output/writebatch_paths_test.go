@@ -161,3 +161,91 @@ func TestWriteBatchExitInterfaceFailure(t *testing.T) {
 		t.Fatalf("OnError got %v", reported)
 	}
 }
+
+// failOnceSink fails the next Write when armed and counts any bytes written
+// after that failure.
+type failOnceSink struct {
+	failOnce  bool
+	failed    bool
+	afterFail int
+}
+
+func (s *failOnceSink) Write(p []byte) (int, error) {
+	if s.failOnce && !s.failed {
+		s.failed = true
+		return 0, errSinkGone
+	}
+	if s.failed {
+		s.afterFail += len(p)
+	}
+	return len(p), nil
+}
+
+// A multi-point fast-writer batch stops immediately when lazily adding an
+// unknown-verdict interface fails, rather than writing packets to interface 0.
+func TestWriteBatchMultiPointInterfaceFailure(t *testing.T) {
+	t.Run("unbuffered-no-writes-after-failed-idb", func(t *testing.T) {
+		sink := &failOnceSink{}
+		var reported []error
+		cfg := xdpExitConfig()
+		cfg.MultiPoint = true
+		cfg.IsFexit = true
+		cfg.OnError = func(err error) { reported = append(reported, err) }
+		w := &Writer{cfg: cfg}
+		if err := w.initMultiPoint(sink); err != nil {
+			t.Fatal(err)
+		}
+		initial := []capture.Packet{sized(5, capture.Packet{Mode: 1, Action: 1, PacketID: 1})}
+		if err := w.WriteBatch(initial); err != nil || w.LastBatchBytes() != 56 {
+			t.Fatalf("initial batch: %v, last %d, want 56", err, w.LastBatchBytes())
+		}
+		sink.failOnce = true
+		err := w.WriteBatch([]capture.Packet{
+			sized(4, capture.Packet{Mode: 1, Action: 9, PacketID: 2}),
+			sized(4, capture.Packet{Mode: 0, PacketID: 3}),
+		})
+		if err != errSinkGone || sink.afterFail != 0 || w.LastBatchBytes() != 56 {
+			t.Fatalf("batch: err=%v afterFail=%d last=%d, want errSinkGone/0/56", err, sink.afterFail, w.LastBatchBytes())
+		}
+		if len(reported) != 1 || reported[0] != errSinkGone {
+			t.Fatalf("OnError got %v, want [%v]", reported, errSinkGone)
+		}
+		if again := w.WriteBatch(initial); again != errSinkGone {
+			t.Fatalf("later batch: %v, want %v", again, errSinkGone)
+		}
+	})
+
+	t.Run("buffered-overflow-on-lazy-idb", func(t *testing.T) {
+		sink := &armedSink{}
+		var reported []error
+		cfg := xdpExitConfig()
+		cfg.MultiPoint = true
+		cfg.IsFexit = true
+		cfg.OnError = func(err error) { reported = append(reported, err) }
+		w := &Writer{cfg: cfg, bufWriter: bufio.NewWriterSize(sink, 128)}
+		if err := w.initMultiPoint(w.bufWriter); err != nil {
+			t.Fatal(err)
+		}
+		initial := []capture.Packet{sized(5, capture.Packet{Mode: 1, Action: 1, PacketID: 1})}
+		if err := w.WriteBatch(initial); err != nil || w.LastBatchBytes() != 56 {
+			t.Fatalf("initial batch: %v, last %d, want 56", err, w.LastBatchBytes())
+		}
+		if err := w.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		sink.armed = true
+		// The first packet (108 bytes) fits inside the 128-byte buffer, so the
+		// lazy IDB for Action 9 is what overflows and triggers errSinkGone.
+		err := w.WriteBatch([]capture.Packet{
+			sized(60, capture.Packet{Mode: 1, Action: 1, PacketID: 2}),
+			sized(4, capture.Packet{Mode: 1, Action: 9, PacketID: 3}),
+			sized(4, capture.Packet{Mode: 0, PacketID: 4}),
+		})
+		if err != errSinkGone || w.LastBatchBytes() != 56 {
+			t.Fatalf("batch: err=%v last=%d, want errSinkGone/56", err, w.LastBatchBytes())
+		}
+		if len(reported) != 1 || reported[0] != errSinkGone {
+			t.Fatalf("OnError got %v, want [%v]", reported, errSinkGone)
+		}
+	})
+}

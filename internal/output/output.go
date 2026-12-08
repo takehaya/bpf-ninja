@@ -447,7 +447,11 @@ func (w *Writer) writeMultiPointBatch(pkts []capture.Packet) error {
 	var batchBytes uint64
 	for i := range pkts {
 		p := &pkts[i]
-		if err := w.fastWriter.WritePacketID(p.Timestamp, p.Data, p.OrigLen, w.ifaceIDForPacket(p), p.PacketID); err != nil {
+		ifaceID := w.ifaceIDForPacket(p)
+		if w.failure != nil {
+			return w.failBatch(w.failure)
+		}
+		if err := w.fastWriter.WritePacketID(p.Timestamp, p.Data, p.OrigLen, ifaceID, p.PacketID); err != nil {
 			return w.failBatch(err)
 		}
 		batchBytes += uint64(EPBSizeID(len(p.Data)))
