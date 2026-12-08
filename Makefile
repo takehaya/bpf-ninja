@@ -119,9 +119,10 @@ endif
 
 FIGURES_IMAGE ?= bpf-ninja-figures:bookworm
 SITE_IMAGE ?= bpf-ninja-site:bookworm
-# SITE_VERSIONS=1 also builds each release tag that has docs/OUTLINE.md into
-# build/site/vX.Y.Z/. In Docker this mounts the git directory read-only, at
-# its own path so that a linked worktree also finds it.
+# The site has a Japanese book in build/site/ja/ and an English book in
+# build/site/en/. SITE_VERSIONS=1 also builds each release tag that has
+# docs/OUTLINE.md into build/site/vX.Y.Z/. In Docker this mounts the git
+# directory read-only, at its own path so that a linked worktree also finds it.
 SITE_VERSIONS ?=
 SITE_BUILD_FLAGS = $(if $(SITE_VERSIONS),--all-versions)
 SITE_GIT_DIR = $(if $(SITE_VERSIONS),$(shell git rev-parse --path-format=absolute --git-common-dir))

@@ -25,9 +25,10 @@ jobs:
     name: Build mdBook site
     runs-on: ubuntu-24.04
     steps:
-      # Deployments build main at the site root and every release tag under
-      # /vX.Y.Z/, so they need the tags. The release workflow starts this
-      # workflow on main after it creates a tag.
+      # Deployments build main's Japanese and English books under /ja/ and
+      # /en/, and every release tag under /vX.Y.Z/, so they need the tags.
+      # Pull requests build the current tree only. The release workflow
+      # starts this workflow on main after it creates a tag.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
