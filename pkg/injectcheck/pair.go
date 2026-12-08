@@ -147,38 +147,7 @@ type Verdict struct {
 // Validate runs the API check on the same projection decoded by the CLI.
 func (p Pair) Validate() (Verdict, error) {
 	v := Verdict{Premises: p.Premises}
-	if !supportedFormat(p.Format) {
-		err := inputError(InputVersion, "format must be 2 through %d, got %d", FormatVersion, p.Format)
-		v.Kind = InputVersion
-		v.Reason = err.Error()
-		return v, err
-	}
-	if p.Format < 3 {
-		for _, target := range p.Premises.Targets {
-			if target.Ctx != nil {
-				err := inputError(InputVersion, "format 2 does not support target context provenance")
-				v.Kind, v.Reason = InputVersion, err.Error()
-				return v, err
-			}
-		}
-	}
-	if p.Format < 5 && callbackPremise(p.Premises.Targets) {
-		err := inputError(InputVersion, "format %d does not support callback context sources", p.Format)
-		v.Kind, v.Reason = InputVersion, err.Error()
-		return v, err
-	}
-	if p.Format < 4 && len(p.Premises.Frames) != 0 {
-		err := inputError(InputVersion, "format %d does not support per-frame stack floors", p.Format)
-		v.Kind, v.Reason = InputVersion, err.Error()
-		return v, err
-	}
-	if p.Format < 6 && wrapperPremise(p.Certificate, p.Premises.Targets) {
-		err := inputError(InputVersion, "format %d does not support wrappers or planned lookup arguments", p.Format)
-		v.Kind, v.Reason = InputVersion, err.Error()
-		return v, err
-	}
-	if p.Format < 7 && hasPassPremise(p.Premises.Targets) {
-		err := inputError(InputVersion, "format %d does not support passed context sources", p.Format)
+	if err := formatAllows(p.Format, p.Certificate, p.Premises); err != nil {
 		v.Kind, v.Reason = InputVersion, err.Error()
 		return v, err
 	}
