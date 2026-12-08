@@ -55,6 +55,12 @@ func readHookLayout(path string) ([]string, layers.LinkType, error) {
 		return nil, 0, err
 	}
 	defer func() { _ = f.Close() }()
+	if err := validatePcapBlocks(f); err != nil {
+		return nil, 0, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, 0, err
+	}
 	r, err := pcapgo.NewNgReader(f, pcapgo.DefaultNgReaderOptions)
 	if err != nil {
 		return nil, 0, err
