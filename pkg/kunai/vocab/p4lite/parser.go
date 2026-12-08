@@ -234,8 +234,24 @@ func (p *parser) parseAnnotation() (*Annotation, error) {
 	if _, err := p.expect(TokLBracket); err != nil {
 		return nil, err
 	}
-	var kvs map[string]AnnotationValue
-	for p.cur.Kind != TokRBracket {
+	kvs, err := p.parseAnnotationKVs(nameTok.Value)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(TokRBracket); err != nil {
+		return nil, err
+	}
+	return &Annotation{Name: nameTok.Value, KVs: kvs, Pos: startPos}, nil
+}
+
+// parseAnnotationKVs consumes zero or more comma-separated `k=v` pairs inside
+// a structured annotation's `[...]` without permitting a trailing comma.
+func (p *parser) parseAnnotationKVs(name string) (map[string]AnnotationValue, error) {
+	if p.cur.Kind == TokRBracket {
+		return nil, nil
+	}
+	kvs := make(map[string]AnnotationValue)
+	for {
 		keyTok, err := p.expect(TokIdent)
 		if err != nil {
 			return nil, err
@@ -248,22 +264,15 @@ func (p *parser) parseAnnotation() (*Annotation, error) {
 			return nil, err
 		}
 		if _, exists := kvs[keyTok.Value]; exists {
-			return nil, p.errorf(keyTok.Pos, "duplicate annotation key %q in @%s", keyTok.Value, nameTok.Value)
-		}
-		if kvs == nil {
-			kvs = make(map[string]AnnotationValue)
+			return nil, p.errorf(keyTok.Pos, "duplicate annotation key %q in @%s", keyTok.Value, name)
 		}
 		kvs[keyTok.Value] = val
 		if _, ok, err := p.accept(TokComma); err != nil {
 			return nil, err
 		} else if !ok {
-			break
+			return kvs, nil
 		}
 	}
-	if _, err := p.expect(TokRBracket); err != nil {
-		return nil, err
-	}
-	return &Annotation{Name: nameTok.Value, KVs: kvs, Pos: startPos}, nil
 }
 
 // parseAnnotationValue parses one RHS of a `k=v` pair: an integer
@@ -517,7 +526,10 @@ func (p *parser) parseParser() (*Parser, error) {
 // parseParserParams consumes the comma-separated parameter list of a
 // parser block into par.Params and stops before the closing `)`.
 func (p *parser) parseParserParams(par *Parser) error {
-	for p.cur.Kind != TokRParen && p.cur.Kind != TokEOF {
+	if p.cur.Kind == TokRParen || p.cur.Kind == TokEOF {
+		return nil
+	}
+	for {
 		param, err := p.parseAnnotatedParam()
 		if err != nil {
 			return err
@@ -526,10 +538,9 @@ func (p *parser) parseParserParams(par *Parser) error {
 		if _, ok, err := p.accept(TokComma); err != nil {
 			return err
 		} else if !ok {
-			break
+			return nil
 		}
 	}
-	return nil
 }
 
 // parseAnnotatedParam consumes one parser parameter together with the
@@ -1394,19 +1405,11 @@ func (p *parser) parseSelect() (*Select, error) {
 	if _, err := p.expect(TokLParen); err != nil {
 		return nil, err
 	}
-	sel := &Select{Pos: startPos}
-	for p.cur.Kind != TokRParen && p.cur.Kind != TokEOF {
-		key, err := p.parseSelectKey()
-		if err != nil {
-			return nil, err
-		}
-		sel.Keys = append(sel.Keys, key)
-		if _, ok, err := p.accept(TokComma); err != nil {
-			return nil, err
-		} else if !ok {
-			break
-		}
+	keys, err := p.parseSelectKeys()
+	if err != nil {
+		return nil, err
 	}
+	sel := &Select{Pos: startPos, Keys: keys}
 	if _, err := p.expect(TokRParen); err != nil {
 		return nil, err
 	}
@@ -1424,6 +1427,27 @@ func (p *parser) parseSelect() (*Select, error) {
 		return nil, err
 	}
 	return sel, nil
+}
+
+// parseSelectKeys consumes zero or more comma-separated select key expressions
+// inside `select(...)` without permitting a trailing comma.
+func (p *parser) parseSelectKeys() ([]SelectKey, error) {
+	if p.cur.Kind == TokRParen || p.cur.Kind == TokEOF {
+		return nil, nil
+	}
+	var keys []SelectKey
+	for {
+		key, err := p.parseSelectKey()
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+		if _, ok, err := p.accept(TokComma); err != nil {
+			return nil, err
+		} else if !ok {
+			return keys, nil
+		}
+	}
 }
 
 // parseSelectKey accepts a dotted field path, a
@@ -1605,16 +1629,18 @@ func (p *parser) parseCaseTuple() ([]Match, error) {
 		return nil, err
 	}
 	var values []Match
-	for p.cur.Kind != TokRParen && p.cur.Kind != TokEOF {
-		m, err := p.parseMatch()
-		if err != nil {
-			return nil, err
-		}
-		values = append(values, m)
-		if _, ok, err := p.accept(TokComma); err != nil {
-			return nil, err
-		} else if !ok {
-			break
+	if p.cur.Kind != TokRParen && p.cur.Kind != TokEOF {
+		for {
+			m, err := p.parseMatch()
+			if err != nil {
+				return nil, err
+			}
+			values = append(values, m)
+			if _, ok, err := p.accept(TokComma); err != nil {
+				return nil, err
+			} else if !ok {
+				break
+			}
 		}
 	}
 	if _, err := p.expect(TokRParen); err != nil {
