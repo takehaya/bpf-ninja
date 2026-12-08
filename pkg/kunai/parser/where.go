@@ -116,61 +116,95 @@ func (p *parser) parseWhereExpr(minPrec int) (whereValue, error) {
 
 func (p *parser) combineWhere(left whereValue, token lexer.Token, right whereValue) (whereValue, error) {
 	result := whereValue{pos: left.pos}
+	var err error
 	if token.Kind == lexer.TokAnd || token.Kind == lexer.TokOr {
-		l, err := p.whereBool(left)
-		if err != nil {
-			return result, err
-		}
-		r, err := p.whereBool(right)
-		if err != nil {
-			return result, err
-		}
-		kind := ast.WAnd
-		if token.Kind == lexer.TokOr {
-			kind = ast.WOr
-		}
-		result.boolean = &ast.WhereExpr{Kind: kind, Left: l, Right: r, Pos: token.Pos}
-		return result, nil
+		result.boolean, err = p.combineWhereLogical(left, token, right)
+	} else if op, ok := cmpOpFor(token.Kind); ok {
+		result.boolean, err = p.combineWhereCmp(left, token, op, right)
+	} else {
+		result.arith, err = p.combineWhereArith(left, token, right)
 	}
-	if op, ok := cmpOpFor(token.Kind); ok {
-		if left.literal != nil || right.literal != nil {
-			if op != ast.CmpEq && op != ast.CmpNeq {
-				return result, p.errorf(token.Pos, "ordered comparison %s not allowed for network literals", op)
-			}
-			field, lit := left.arith, right.literal
-			side := "left"
-			if left.literal != nil {
-				field, lit, side = right.arith, left.literal, "right"
-			}
-			if field == nil || field.Kind != ast.ArithField {
-				return result, p.errorf(token.Pos, "%s-hand side of network-literal comparison must be a single field path; got an arithmetic expression", side)
-			}
-			result.boolean = &ast.WhereExpr{Kind: ast.WAtomLiteralCmp, LiteralField: field.Field, LiteralOp: op, LiteralValue: lit, Pos: left.pos}
-			return result, nil
-		}
-		if left.boolean != nil || right.boolean != nil {
-			if op != ast.CmpEq && op != ast.CmpNeq {
-				return result, p.errorf(token.Pos, "ordered comparison %s not allowed for Bool (Bool supports only == and !=)", op)
-			}
-			l, err := p.whereBool(left)
-			if err != nil {
-				return result, err
-			}
-			r, err := p.whereBool(right)
-			if err != nil {
-				return result, err
-			}
-			result.boolean = &ast.WhereExpr{Kind: ast.WAtomBoolEq, BoolL: l, BoolR: r, BoolEqOp: op, Pos: left.pos}
-		} else {
-			result.boolean = &ast.WhereExpr{Kind: ast.WAtomArith, ArithL: left.arith, Op: op, ArithR: right.arith, Pos: left.pos}
-		}
-		return result, nil
+	return result, err
+}
+
+// combineWhereLogical joins two operands with `and` / `or`; each is
+// converted to Bool first, left before right.
+func (p *parser) combineWhereLogical(left whereValue, token lexer.Token, right whereValue) (*ast.WhereExpr, error) {
+	l, err := p.whereBool(left)
+	if err != nil {
+		return nil, err
 	}
+	r, err := p.whereBool(right)
+	if err != nil {
+		return nil, err
+	}
+	kind := ast.WAnd
+	if token.Kind == lexer.TokOr {
+		kind = ast.WOr
+	}
+	return &ast.WhereExpr{Kind: kind, Left: l, Right: r, Pos: token.Pos}, nil
+}
+
+// combineWhereCmp builds the comparison atom the operand types select: a
+// network-literal comparison when either side is a literal, a Boolean
+// equality when either side is Bool, an integer comparison otherwise.
+func (p *parser) combineWhereCmp(left whereValue, token lexer.Token, op ast.CmpOp, right whereValue) (*ast.WhereExpr, error) {
+	if left.literal != nil || right.literal != nil {
+		return p.combineWhereLiteralCmp(left, token, op, right)
+	}
+	if left.boolean != nil || right.boolean != nil {
+		return p.combineWhereBoolEq(left, token, op, right)
+	}
+	return &ast.WhereExpr{Kind: ast.WAtomArith, ArithL: left.arith, Op: op, ArithR: right.arith, Pos: left.pos}, nil
+}
+
+// combineWhereLiteralCmp compares a network literal on either side with
+// the single field path on the other; only == and != apply.
+func (p *parser) combineWhereLiteralCmp(left whereValue, token lexer.Token, op ast.CmpOp, right whereValue) (*ast.WhereExpr, error) {
+	if op != ast.CmpEq && op != ast.CmpNeq {
+		return nil, p.errorf(token.Pos, "ordered comparison %s not allowed for network literals", op)
+	}
+	field, lit := left.arith, right.literal
+	side := "left"
+	if left.literal != nil {
+		field, lit, side = right.arith, left.literal, "right"
+	}
+	if field == nil || field.Kind != ast.ArithField {
+		return nil, p.errorf(token.Pos, "%s-hand side of network-literal comparison must be a single field path; got an arithmetic expression", side)
+	}
+	return &ast.WhereExpr{Kind: ast.WAtomLiteralCmp, LiteralField: field.Field, LiteralOp: op, LiteralValue: lit, Pos: left.pos}, nil
+}
+
+// combineWhereBoolEq compares two operands as Bool, converting an
+// integer side; only == and != apply.
+func (p *parser) combineWhereBoolEq(left whereValue, token lexer.Token, op ast.CmpOp, right whereValue) (*ast.WhereExpr, error) {
+	if op != ast.CmpEq && op != ast.CmpNeq {
+		return nil, p.errorf(token.Pos, "ordered comparison %s not allowed for Bool (Bool supports only == and !=)", op)
+	}
+	l, err := p.whereBool(left)
+	if err != nil {
+		return nil, err
+	}
+	r, err := p.whereBool(right)
+	if err != nil {
+		return nil, err
+	}
+	return &ast.WhereExpr{Kind: ast.WAtomBoolEq, BoolL: l, BoolR: r, BoolEqOp: op, Pos: left.pos}, nil
+}
+
+// combineWhereArith applies an arithmetic or bitwise operator to two
+// integer operands.
+func (p *parser) combineWhereArith(left whereValue, token lexer.Token, right whereValue) (*ast.ArithExpr, error) {
 	if left.arith == nil || right.arith == nil {
-		return result, p.errorf(token.Pos, "arithmetic operator %s requires integer operands", token.Kind)
+		return nil, p.errorf(token.Pos, "arithmetic operator %s requires integer operands", token.Kind)
 	}
+	return &ast.ArithExpr{Kind: ast.ArithBinOp, Op: arithOpFor(token.Kind), Left: left.arith, Right: right.arith, Pos: token.Pos}, nil
+}
+
+// arithOpFor maps lexer arithmetic and bitwise tokens to AST operators.
+func arithOpFor(k lexer.TokenKind) ast.ArithOp {
 	var op ast.ArithOp
-	switch token.Kind {
+	switch k {
 	case lexer.TokPlus:
 		op = ast.ArithAdd
 	case lexer.TokMinus:
@@ -192,8 +226,7 @@ func (p *parser) combineWhere(left whereValue, token lexer.Token, right whereVal
 	case lexer.TokShr:
 		op = ast.ArithShr
 	}
-	result.arith = &ast.ArithExpr{Kind: ast.ArithBinOp, Op: op, Left: left.arith, Right: right.arith, Pos: token.Pos}
-	return result, nil
+	return op
 }
 
 func (p *parser) parseWherePrimary() (whereValue, error) {
@@ -203,19 +236,9 @@ func (p *parser) parseWherePrimary() (whereValue, error) {
 	case lexer.TokLParen:
 		return p.parseWhereGroup()
 	case lexer.TokNot:
-		if err := p.advance(); err != nil {
-			return v, err
-		}
-		inner, err := p.parseWhereExpr(precNot)
-		if err != nil {
-			return v, err
-		}
-		b, err := p.whereBool(inner)
-		if err != nil {
-			return v, err
-		}
-		v.boolean = &ast.WhereExpr{Kind: ast.WNot, Inner: b, Pos: pos}
-		return v, nil
+		var err error
+		v.boolean, err = p.parseWhereNot(pos)
+		return v, err
 	case lexer.TokTrue, lexer.TokFalse:
 		v.boolean = &ast.WhereExpr{Kind: ast.WAtomBoolLit, BoolLitValue: p.cur.Kind == lexer.TokTrue, Pos: pos}
 		return v, p.advance()
@@ -224,39 +247,13 @@ func (p *parser) parseWherePrimary() (whereValue, error) {
 		v.boolean, err = p.parseActionAtom(pos)
 		return v, err
 	case lexer.TokAny, lexer.TokAll:
-		kind := ast.WAny
-		if p.cur.Kind == lexer.TokAll {
-			kind = ast.WAll
-		}
-		if err := p.advance(); err != nil {
-			return v, err
-		}
-		if p.cur.Kind != lexer.TokLParen {
-			return v, p.errorf(p.cur.Pos, "expected '(', got %s (%q)", p.cur.Kind, p.cur.Text)
-		}
-		inner, err := p.parseWhereGroup()
-		if err != nil {
-			return v, err
-		}
-		b, err := p.whereBool(inner)
-		if err != nil {
-			return v, err
-		}
-		v.boolean = &ast.WhereExpr{Kind: kind, Inner: b, Pos: pos}
-		return v, nil
+		var err error
+		v.boolean, err = p.parseWhereQuantifier(pos)
+		return v, err
 	case lexer.TokMinus:
-		if err := p.advance(); err != nil {
-			return v, err
-		}
-		if p.cur.Kind != lexer.TokInt {
-			return v, p.errorf(p.cur.Pos, "expected integer literal after unary '-', got %s", p.cur.Kind)
-		}
-		n := p.cur.Int
-		if n > uint64(1)<<63 {
-			return v, p.errorf(pos, "negative literal -%d exceeds the supported range [-2^63, 0)", n)
-		}
-		v.arith = &ast.ArithExpr{Kind: ast.ArithConst, Const: ^n + 1, Negative: true, Pos: pos}
-		return v, p.advance()
+		var err error
+		v.arith, err = p.parseNegativeInt(pos)
+		return v, err
 	}
 	// Network literals share initial structural tokens with fields and integers.
 	// Re-read just this primary in value mode, restoring it on a miss.
@@ -274,21 +271,86 @@ func (p *parser) parseWherePrimary() (whereValue, error) {
 		v.arith = &ast.ArithExpr{Kind: ast.ArithConst, Const: p.cur.Int, ConstHi: p.cur.IntHi, Wide: true, Pos: pos}
 		return v, p.advance()
 	case lexer.TokIdent:
-		field, err := p.parseFieldPath()
-		if err != nil {
-			return v, err
-		}
-		switch {
-		case fieldPathEndsWithExists(field):
-			v.boolean = &ast.WhereExpr{Kind: ast.WAtomBoolExists, BoolField: stripExistsTail(field), Pos: pos}
-		case fieldPathIsValid(field):
-			v.boolean = &ast.WhereExpr{Kind: ast.WAtomBoolValid, BoolField: stripExistsTail(field), Pos: pos}
-		default:
-			v.arith = &ast.ArithExpr{Kind: ast.ArithField, Field: field, Pos: pos}
-		}
-		return v, nil
+		return p.parseWhereFieldPrimary(pos)
 	}
 	return v, p.errorf(pos, "expected integer, field path, Boolean or '(' in expression, got %s", p.cur.Kind)
+}
+
+// parseWhereNot parses `not <operand>` with p.cur on the `not`; the
+// operand is converted to Bool.
+func (p *parser) parseWhereNot(pos ast.Position) (*ast.WhereExpr, error) {
+	if err := p.advance(); err != nil {
+		return nil, err
+	}
+	inner, err := p.parseWhereExpr(precNot)
+	if err != nil {
+		return nil, err
+	}
+	b, err := p.whereBool(inner)
+	if err != nil {
+		return nil, err
+	}
+	return &ast.WhereExpr{Kind: ast.WNot, Inner: b, Pos: pos}, nil
+}
+
+// parseWhereQuantifier parses `any(<expr>)` / `all(<expr>)` with p.cur
+// on the keyword; the parenthesised body is converted to Bool.
+func (p *parser) parseWhereQuantifier(pos ast.Position) (*ast.WhereExpr, error) {
+	kind := ast.WAny
+	if p.cur.Kind == lexer.TokAll {
+		kind = ast.WAll
+	}
+	if err := p.advance(); err != nil {
+		return nil, err
+	}
+	if p.cur.Kind != lexer.TokLParen {
+		return nil, p.errorf(p.cur.Pos, "expected '(', got %s (%q)", p.cur.Kind, p.cur.Text)
+	}
+	inner, err := p.parseWhereGroup()
+	if err != nil {
+		return nil, err
+	}
+	b, err := p.whereBool(inner)
+	if err != nil {
+		return nil, err
+	}
+	return &ast.WhereExpr{Kind: kind, Inner: b, Pos: pos}, nil
+}
+
+// parseNegativeInt parses `-<integer literal>` with p.cur on the `-`
+// into a two's-complement constant marked Negative.
+func (p *parser) parseNegativeInt(pos ast.Position) (*ast.ArithExpr, error) {
+	if err := p.advance(); err != nil {
+		return nil, err
+	}
+	if p.cur.Kind != lexer.TokInt {
+		return nil, p.errorf(p.cur.Pos, "expected integer literal after unary '-', got %s", p.cur.Kind)
+	}
+	n := p.cur.Int
+	if n > uint64(1)<<63 {
+		return nil, p.errorf(pos, "negative literal -%d exceeds the supported range [-2^63, 0)", n)
+	}
+	return &ast.ArithExpr{Kind: ast.ArithConst, Const: ^n + 1, Negative: true, Pos: pos}, p.advance()
+}
+
+// parseWhereFieldPrimary parses a field path primary: a path ending in
+// `.exists` and an option region's `.valid` are Boolean atoms, any other
+// path is an integer operand.
+func (p *parser) parseWhereFieldPrimary(pos ast.Position) (whereValue, error) {
+	v := whereValue{pos: pos}
+	field, err := p.parseFieldPath()
+	if err != nil {
+		return v, err
+	}
+	switch {
+	case fieldPathEndsWithExists(field):
+		v.boolean = &ast.WhereExpr{Kind: ast.WAtomBoolExists, BoolField: stripExistsTail(field), Pos: pos}
+	case fieldPathIsValid(field):
+		v.boolean = &ast.WhereExpr{Kind: ast.WAtomBoolValid, BoolField: stripExistsTail(field), Pos: pos}
+	default:
+		v.arith = &ast.ArithExpr{Kind: ast.ArithField, Field: field, Pos: pos}
+	}
+	return v, nil
 }
 
 func (p *parser) parseWhereGroup() (whereValue, error) {

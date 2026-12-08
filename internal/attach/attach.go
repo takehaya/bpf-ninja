@@ -690,10 +690,10 @@ func GetFuncParamsFromSpec(spec *btf.Spec, funcName string) ([]FuncParamInfo, er
 		return nil, fmt.Errorf("function %q has unexpected type %T (expected FuncProto)", funcName, fn.Type)
 	}
 
+	src := paramSource{fn: fn}
 	// Size tags are trusted only on hooks inject-run generated.
-	var voidSize map[string]uint32
 	if slices.Contains(fn.Tags, hookabi.HookTag) {
-		voidSize = hookabi.SizeTags(fn.Tags)
+		src.voidSize = hookabi.SizeTags(fn.Tags)
 	}
 	var params []FuncParamInfo
 	for i, p := range proto.Params {
@@ -711,53 +711,72 @@ func GetFuncParamsFromSpec(spec *btf.Spec, funcName string) ([]FuncParamInfo, er
 			continue
 		}
 		if ptr, ok := underlying.(*btf.Pointer); ok {
-			kind := "ptr"
-			target := btf.UnderlyingType(ptr.Target)
-			switch target.(type) {
-			case *btf.Struct:
-				kind = "ptr-struct"
-			case *btf.Union:
-				kind = "ptr-union"
-			}
-			typeName := target.TypeName()
-			if kind == "ptr" {
-				typeName = ArgTypeName(ptr.Target)
-			}
-			info := FuncParamInfo{Name: p.Name, Index: i, Size: 8, Kind: kind, TypeName: typeName, Type: p.Type}
-			if _, isVoid := target.(*btf.Void); isVoid {
-				info.VoidSize = voidSize[p.Name]
-				if p.Name == "ret" && voidSize != nil {
-					typeRet(&info, hookabi.RetType(fn.Tags))
-				}
-			}
-			params = append(params, info)
+			params = append(params, src.pointerParam(i, p, ptr))
 			continue
 		}
 		intType, ok := underlying.(*btf.Int)
 		if !ok {
 			continue
 		}
-
-		info := FuncParamInfo{
-			Name:       p.Name,
-			Index:      i,
-			Size:       intType.Size,
-			Signed:     intType.Encoding == btf.Signed,
-			StatusWord: p.Name == "status" && intType.Size == 8 && slices.Contains(fn.Tags, hookabi.HookTag),
-		}
-		if p.Name == "ret" && intType.Size == 8 && voidSize["ret"] < 8 {
-			info.RetSize = voidSize["ret"]
-			info.RetSigned = info.RetSize != 0 && slices.Contains(fn.Tags, hookabi.RetSignedTag)
-			if info.RetSize != 0 {
-				// The parameter is the result: every reader (listing, echo,
-				// filter, record) sees its width and signedness.
-				info.Size, info.Signed = info.RetSize, info.RetSigned
-			}
-		}
-		params = append(params, info)
+		params = append(params, src.intParam(i, p, intType))
 	}
 
 	return params, nil
+}
+
+// paramSource is the function GetFuncParamsFromSpec describes the parameters
+// of. voidSize holds the sizes its decl tags give (hookabi.SizeTags), nil
+// unless the function is a generated hook.
+type paramSource struct {
+	fn       *btf.Func
+	voidSize map[string]uint32
+}
+
+// pointerParam describes parameter p at index i, a pointer. On a generated
+// hook an untyped pointer takes its size, and ret its type, from the tags.
+func (s paramSource) pointerParam(i int, p btf.FuncParam, ptr *btf.Pointer) FuncParamInfo {
+	kind := "ptr"
+	target := btf.UnderlyingType(ptr.Target)
+	switch target.(type) {
+	case *btf.Struct:
+		kind = "ptr-struct"
+	case *btf.Union:
+		kind = "ptr-union"
+	}
+	typeName := target.TypeName()
+	if kind == "ptr" {
+		typeName = ArgTypeName(ptr.Target)
+	}
+	info := FuncParamInfo{Name: p.Name, Index: i, Size: 8, Kind: kind, TypeName: typeName, Type: p.Type}
+	if _, isVoid := target.(*btf.Void); isVoid {
+		info.VoidSize = s.voidSize[p.Name]
+		if p.Name == "ret" && s.voidSize != nil {
+			typeRet(&info, hookabi.RetType(s.fn.Tags))
+		}
+	}
+	return info
+}
+
+// intParam describes parameter p at index i, an integer. On a generated hook
+// status is the status word and a u64 ret narrows to the tagged result width.
+func (s paramSource) intParam(i int, p btf.FuncParam, intType *btf.Int) FuncParamInfo {
+	info := FuncParamInfo{
+		Name:       p.Name,
+		Index:      i,
+		Size:       intType.Size,
+		Signed:     intType.Encoding == btf.Signed,
+		StatusWord: p.Name == "status" && intType.Size == 8 && slices.Contains(s.fn.Tags, hookabi.HookTag),
+	}
+	if p.Name == "ret" && intType.Size == 8 && s.voidSize["ret"] < 8 {
+		info.RetSize = s.voidSize["ret"]
+		info.RetSigned = info.RetSize != 0 && slices.Contains(s.fn.Tags, hookabi.RetSignedTag)
+		if info.RetSize != 0 {
+			// The parameter is the result: every reader (listing, echo,
+			// filter, record) sees its width and signedness.
+			info.Size, info.Signed = info.RetSize, info.RetSigned
+		}
+	}
+	return info
 }
 
 // typeRet gives a generated call hook's const void *ret the kernel type

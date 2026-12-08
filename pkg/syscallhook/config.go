@@ -172,35 +172,11 @@ func Validate(rules []Rule) error {
 	}
 	seen := make(map[string]int)
 	for i, r := range rules {
-		if r.Hook != "" && r.HookPrefix != "" && r.Hook != r.HookPrefix {
-			return fmt.Errorf("rule %d: hook and hook_prefix are both given and differ (%q and %q); keep hook_prefix", i, r.Hook, r.HookPrefix)
+		if err := r.checkRequired(i); err != nil {
+			return err
 		}
-		if r.Hook == "" && r.HookPrefix == "" {
-			return fmt.Errorf("rule %d: hook_prefix is required", i)
-		}
-		if r.Program == "" || (r.Map == "" && !r.Auto && !r.Entry && !r.TailCalls && len(r.Calls) == 0) {
-			return fmt.Errorf("rule %d: program and one of map, auto, entry, tail_calls or calls are required", i)
-		}
-		if (r.Auto || r.Map == "") && (r.Func != "" || r.Line != 0 || r.AllMatches || len(r.SitePCs) > 0) {
-			return fmt.Errorf("rule %d: func, line, all_matches and site_pcs filter map and cannot be used with auto or without map", i)
-		}
-		if len(r.Maps) != 0 && !r.Auto {
-			return fmt.Errorf("rule %d: maps filters auto and needs it", i)
-		}
-		if _, err := parseOps(r.Ops); err != nil {
-			return fmt.Errorf("rule %d: %w", i, err)
-		}
-		if len(r.Ops) != 0 && r.Map == "" && !r.Auto {
-			return fmt.Errorf("rule %d: ops applies to the hooks of map or auto", i)
-		}
-		if err := r.validateMapTypes(); err != nil {
-			return fmt.Errorf("rule %d: %w", i, err)
-		}
-		if r.Auto && r.Map != "" {
-			return fmt.Errorf("rule %d: auto selects every supported lookup; map must be empty", i)
-		}
-		if err := r.validateSites(); err != nil {
-			return fmt.Errorf("rule %d: %w", i, err)
+		if err := r.checkCombinations(i); err != nil {
+			return err
 		}
 		if j, ok := seen[r.Program]; ok {
 			if !reflect.DeepEqual(rules[j], r) {
@@ -209,22 +185,75 @@ func Validate(rules []Rule) error {
 			continue // identical to rule j, which was checked
 		}
 		seen[r.Program] = i
-		if r.AllMatches && len(r.SitePCs) > 0 {
-			return fmt.Errorf("rule %d: all_matches and site_pcs are mutually exclusive", i)
+		if err := r.checkDistinct(i); err != nil {
+			return err
 		}
-		if r.StackLowestOffset != nil {
-			return fmt.Errorf("rule %d: stack_lowest_offset is no longer accepted; inject-run takes the stack floor from the verifier; remove the field", i)
-		}
-		if r.LegacyFrameRounding != nil {
-			return fmt.Errorf("rule %d: frame_rounding is no longer accepted; inject-run detects the running kernel's frame rounding; remove the field", i)
-		}
-		// The hook-name and stack limits come from inject, so Validate cannot
-		// drift from the transform. The generic-hook map slot, a CopyReadOnly
-		// value copy and call-chain limits are program-dependent and are
-		// enforced during the transform.
-		if err := inject.ValidateRaw(r.request()); err != nil {
-			return fmt.Errorf("rule %d: %w", i, err)
-		}
+	}
+	return nil
+}
+
+// checkRequired checks that rule i, r, names its hook once, its program and
+// at least one kind of site.
+func (r Rule) checkRequired(i int) error {
+	if r.Hook != "" && r.HookPrefix != "" && r.Hook != r.HookPrefix {
+		return fmt.Errorf("rule %d: hook and hook_prefix are both given and differ (%q and %q); keep hook_prefix", i, r.Hook, r.HookPrefix)
+	}
+	if r.Hook == "" && r.HookPrefix == "" {
+		return fmt.Errorf("rule %d: hook_prefix is required", i)
+	}
+	if r.Program == "" || (r.Map == "" && !r.Auto && !r.Entry && !r.TailCalls && len(r.Calls) == 0) {
+		return fmt.Errorf("rule %d: program and one of map, auto, entry, tail_calls or calls are required", i)
+	}
+	return nil
+}
+
+// checkCombinations checks the fields of rule i, r, that depend on what the
+// rule selects: the site filters need map without auto, maps needs auto, ops
+// must parse and need map or auto, map_btf and sites have their own checks,
+// and auto excludes map.
+func (r Rule) checkCombinations(i int) error {
+	if (r.Auto || r.Map == "") && (r.Func != "" || r.Line != 0 || r.AllMatches || len(r.SitePCs) > 0) {
+		return fmt.Errorf("rule %d: func, line, all_matches and site_pcs filter map and cannot be used with auto or without map", i)
+	}
+	if len(r.Maps) != 0 && !r.Auto {
+		return fmt.Errorf("rule %d: maps filters auto and needs it", i)
+	}
+	if _, err := parseOps(r.Ops); err != nil {
+		return fmt.Errorf("rule %d: %w", i, err)
+	}
+	if len(r.Ops) != 0 && r.Map == "" && !r.Auto {
+		return fmt.Errorf("rule %d: ops applies to the hooks of map or auto", i)
+	}
+	if err := r.validateMapTypes(); err != nil {
+		return fmt.Errorf("rule %d: %w", i, err)
+	}
+	if r.Auto && r.Map != "" {
+		return fmt.Errorf("rule %d: auto selects every supported lookup; map must be empty", i)
+	}
+	if err := r.validateSites(); err != nil {
+		return fmt.Errorf("rule %d: %w", i, err)
+	}
+	return nil
+}
+
+// checkDistinct holds the checks Validate runs once per program, on rule i,
+// r, the first for its program: an identical later rule is not checked again.
+func (r Rule) checkDistinct(i int) error {
+	if r.AllMatches && len(r.SitePCs) > 0 {
+		return fmt.Errorf("rule %d: all_matches and site_pcs are mutually exclusive", i)
+	}
+	if r.StackLowestOffset != nil {
+		return fmt.Errorf("rule %d: stack_lowest_offset is no longer accepted; inject-run takes the stack floor from the verifier; remove the field", i)
+	}
+	if r.LegacyFrameRounding != nil {
+		return fmt.Errorf("rule %d: frame_rounding is no longer accepted; inject-run detects the running kernel's frame rounding; remove the field", i)
+	}
+	// The hook-name and stack limits come from inject, so Validate cannot
+	// drift from the transform. The generic-hook map slot, a CopyReadOnly
+	// value copy and call-chain limits are program-dependent and are
+	// enforced during the transform.
+	if err := inject.ValidateRaw(r.request()); err != nil {
+		return fmt.Errorf("rule %d: %w", i, err)
 	}
 	return nil
 }
@@ -269,35 +298,46 @@ func checkHookPrefixKeys(data []byte) error {
 		return fmt.Errorf("injection config: %w", err)
 	}
 	for i := 0; d.More(); i++ {
-		if tok, err := d.Token(); err != nil || tok == nil { // { or null
-			if err != nil {
-				return fmt.Errorf("injection config: %w", err)
-			}
-			continue
-		}
-		given := 0
-		for d.More() {
-			key, err := d.Token()
-			if err != nil {
-				return fmt.Errorf("injection config: %w", err)
-			}
-			var v json.RawMessage
-			if err := d.Decode(&v); err != nil {
-				return fmt.Errorf("injection config: %w", err)
-			}
-			if name, _ := key.(string); !strings.EqualFold(name, "hook_prefix") {
-				continue
-			}
-			if given++; given > 1 {
-				return fmt.Errorf("rule %d: hook_prefix is given more than once (keys match in any case)", i)
-			}
-			if string(v) == `""` || string(v) == "null" {
-				return fmt.Errorf("rule %d: hook_prefix is empty; give the prefix or remove the key", i)
-			}
-		}
-		if _, err := d.Token(); err != nil { // }
+		tok, err := d.Token() // { or null
+		if err != nil {
 			return fmt.Errorf("injection config: %w", err)
 		}
+		if tok == nil {
+			continue
+		}
+		if err := checkHookPrefixKey(d, i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkHookPrefixKey reads the members of rule i from d, which is past the
+// rule's opening brace, through its closing brace, and refuses a hook_prefix
+// key that is empty or null or is given more than once.
+func checkHookPrefixKey(d *json.Decoder, i int) error {
+	given := 0
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return fmt.Errorf("injection config: %w", err)
+		}
+		var v json.RawMessage
+		if err := d.Decode(&v); err != nil {
+			return fmt.Errorf("injection config: %w", err)
+		}
+		if name, _ := key.(string); !strings.EqualFold(name, "hook_prefix") {
+			continue
+		}
+		if given++; given > 1 {
+			return fmt.Errorf("rule %d: hook_prefix is given more than once (keys match in any case)", i)
+		}
+		if string(v) == `""` || string(v) == "null" {
+			return fmt.Errorf("rule %d: hook_prefix is empty; give the prefix or remove the key", i)
+		}
+	}
+	if _, err := d.Token(); err != nil { // }
+		return fmt.Errorf("injection config: %w", err)
 	}
 	return nil
 }

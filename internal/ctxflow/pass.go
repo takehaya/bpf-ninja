@@ -41,98 +41,140 @@ var helperArgs = "0" +
 // accepts at least what it accepts here. It fails on a jump or call that does
 // not resolve to an instruction.
 func ArgReads(insns asm.Instructions, start int) (uint8, error) {
-	pcs, index, symbols := make([]int, len(insns)), map[int]int{}, map[string]int{}
+	a := argReader{insns: insns, pcs: make([]int, len(insns)), index: map[int]int{}, symbols: map[string]int{}, memo: map[int]uint8{}, busy: map[int]bool{}}
 	pc := 0
 	for i := range insns {
-		pcs[i], index[pc] = pc, i
+		a.pcs[i], a.index[pc] = pc, i
 		if sym := insns[i].Symbol(); sym != "" {
-			symbols[sym] = i
+			a.symbols[sym] = i
 		}
 		pc += int(insns[i].Size() / asm.InstructionSize)
 	}
-	target := func(i int) (int, error) {
-		ins := &insns[i]
-		if ref := ins.Reference(); ref != "" {
-			if t, ok := symbols[ref]; ok {
-				return t, nil
-			}
-			return 0, fmt.Errorf("instruction %d references unknown symbol %q", i, ref)
-		}
-		rel := int(ins.Offset)
-		if ins.IsFunctionCall() || ins.OpCode.Class() == asm.Jump32Class && ins.OpCode.JumpOp() == asm.Ja {
-			rel = int(int32(ins.Constant))
-		}
-		if t, ok := index[pcs[i]+1+rel]; ok {
+	r, err := a.reads(start)
+	return r &^ 1, err
+}
+
+// argReader is the state of one ArgReads call: the program with its raw pcs
+// and symbols, and what each function reached so far reads.
+type argReader struct {
+	insns   asm.Instructions
+	pcs     []int          // raw pc of each decoded index
+	index   map[int]int    // decoded index of each raw pc
+	symbols map[string]int // decoded index of each symbol
+	memo    map[int]uint8  // reads of each function already walked, by its start
+	busy    map[int]bool   // functions being walked, to refuse recursion
+}
+
+// target returns the decoded index the jump or call at i goes to.
+func (a *argReader) target(i int) (int, error) {
+	ins := &a.insns[i]
+	if ref := ins.Reference(); ref != "" {
+		if t, ok := a.symbols[ref]; ok {
 			return t, nil
 		}
-		return 0, fmt.Errorf("instruction %d targets no instruction", i)
+		return 0, fmt.Errorf("instruction %d references unknown symbol %q", i, ref)
 	}
-	memo, busy := map[int]uint8{}, map[int]bool{}
-	var reads func(int) (uint8, error)
-	reads = func(start int) (uint8, error) {
-		if r, ok := memo[start]; ok {
-			return r, nil
+	rel := int(ins.Offset)
+	if ins.IsFunctionCall() || ins.OpCode.Class() == asm.Jump32Class && ins.OpCode.JumpOp() == asm.Ja {
+		rel = int(int32(ins.Constant))
+	}
+	if t, ok := a.index[a.pcs[i]+1+rel]; ok {
+		return t, nil
+	}
+	return 0, fmt.Errorf("instruction %d targets no instruction", i)
+}
+
+// reads returns the registers R0-R5 that some path from the function at start
+// reads before writing.
+func (a *argReader) reads(start int) (uint8, error) {
+	if r, ok := a.memo[start]; ok {
+		return r, nil
+	}
+	if a.busy[start] {
+		return 0, fmt.Errorf("recursive call to instruction %d", start)
+	}
+	a.busy[start] = true
+	defer delete(a.busy, start)
+	// written[i] is the set every path from start has written before i.
+	written, work, out := map[int]uint8{start: 0}, []int{start}, uint8(0)
+	for len(work) > 0 {
+		i := work[len(work)-1]
+		work = work[:len(work)-1]
+		if i < 0 || i >= len(a.insns) {
+			return 0, fmt.Errorf("control leaves the program at %d", i)
 		}
-		if busy[start] {
-			return 0, fmt.Errorf("recursive call to instruction %d", start)
+		w := written[i]
+		use, def, err := a.operandsAt(i)
+		if err != nil {
+			return 0, err
 		}
-		busy[start] = true
-		defer delete(busy, start)
-		// written[i] is the set every path from start has written before i.
-		written, work, out := map[int]uint8{start: 0}, []int{start}, uint8(0)
-		for len(work) > 0 {
-			i := work[len(work)-1]
-			work = work[:len(work)-1]
-			if i < 0 || i >= len(insns) {
-				return 0, fmt.Errorf("control leaves the program at %d", i)
-			}
-			ins, w := &insns[i], written[i]
-			use, def := operands(ins)
-			if ins.IsFunctionCall() {
-				t, err := target(i)
-				if err != nil {
-					return 0, err
-				}
-				if fn := btf.FuncMetadata(&insns[t]); fn != nil && fn.Linkage != btf.StaticFunc {
-					use = 0b111110
-				} else if use, err = reads(t); err != nil {
-					return 0, err
-				}
-			}
-			out |= use &^ w
-			w |= def
-			var succ []int
-			op := ins.OpCode
-			switch {
-			case op.Class().IsJump() && op.JumpOp() == asm.Exit:
-			case op.Class().IsJump() && op.JumpOp() != asm.Call:
-				t, err := target(i)
-				if err != nil {
-					return 0, err
-				}
-				succ = append(succ, t)
-				if op.JumpOp() != asm.Ja {
-					succ = append(succ, i+1)
-				}
-			default:
-				succ = append(succ, i+1)
-			}
-			for _, s := range succ {
-				next := w
-				if old, seen := written[s]; seen {
-					if next &= old; next == old {
-						continue
-					}
-				}
-				written[s] = next
+		out |= use &^ w
+		w |= def
+		succ, err := a.successors(i)
+		if err != nil {
+			return 0, err
+		}
+		for _, s := range succ {
+			if narrowWritten(written, s, w) {
 				work = append(work, s)
 			}
 		}
-		memo[start] = out
-		return out, nil
 	}
-	r, err := reads(start)
-	return r &^ 1, err
+	a.memo[start] = out
+	return out, nil
+}
+
+// operandsAt returns the registers R0-R5 the instruction at i reads and writes
+// (see operands), with a bpf-to-bpf call's reads taken from its callee.
+func (a *argReader) operandsAt(i int) (use, def uint8, err error) {
+	ins := &a.insns[i]
+	use, def = operands(ins)
+	if !ins.IsFunctionCall() {
+		return use, def, nil
+	}
+	t, err := a.target(i)
+	if err != nil {
+		return 0, 0, err
+	}
+	if fn := btf.FuncMetadata(&a.insns[t]); fn != nil && fn.Linkage != btf.StaticFunc {
+		return 0b111110, def, nil
+	}
+	use, err = a.reads(t)
+	return use, def, err
+}
+
+// successors returns the instructions control may reach from the one at i: a
+// jump's target first, then the next instruction unless the jump always
+// leaves; none after an exit.
+func (a *argReader) successors(i int) ([]int, error) {
+	op := a.insns[i].OpCode
+	switch {
+	case op.Class().IsJump() && op.JumpOp() == asm.Exit:
+		return nil, nil
+	case op.Class().IsJump() && op.JumpOp() != asm.Call:
+		t, err := a.target(i)
+		if err != nil {
+			return nil, err
+		}
+		if op.JumpOp() != asm.Ja {
+			return []int{t, i + 1}, nil
+		}
+		return []int{t}, nil
+	}
+	return []int{i + 1}, nil
+}
+
+// narrowWritten records that a path reaches instruction s with the registers
+// w written. It reports whether s must be walked: on its first visit, or
+// again when this path leaves out a register every earlier one had written.
+func narrowWritten(written map[int]uint8, s int, w uint8) bool {
+	if old, seen := written[s]; seen {
+		if w &= old; w == old {
+			return false
+		}
+	}
+	written[s] = w
+	return true
 }
 
 // operands returns the registers R0-R5 an instruction reads and writes,

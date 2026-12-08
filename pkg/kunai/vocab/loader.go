@@ -152,31 +152,9 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if protoName == "" {
 		return nil, fmt.Errorf("%s: empty protocol name after stripping .p4", p)
 	}
-	// A vocab file must declare a primary header named "<protoname>_h".
-	// Additional headers are allowed for auxiliary layouts (GTP option
-	// headers, SRv6 segment entries, etc.) and are accessible via File.
-	// Reject duplicate header names up-front: p4lite/parser.go does not
-	// dedup on its own, so without this loop a typo like
-	// `header ipv4_h { ... } header ipv4_h { ... }` would silently pick
-	// the first copy and the second would never load-bear anything.
-	primaryName := protoName + "_h"
-	var primary *p4lite.Header
-	seenHeaders := make(map[string]bool, len(file.Headers))
-	for _, h := range file.Headers {
-		if seenHeaders[h.Name] {
-			return nil, fmt.Errorf("%s: duplicate header %q", p, h.Name)
-		}
-		seenHeaders[h.Name] = true
-		if h.Name == primaryName {
-			primary = h
-		}
-	}
-	if primary == nil {
-		names := make([]string, len(file.Headers))
-		for i, h := range file.Headers {
-			names[i] = h.Name
-		}
-		return nil, fmt.Errorf("%s: missing primary header %q (declared headers: %v)", p, primaryName, names)
+	primary, err := findPrimaryHeader(file, protoName, p)
+	if err != nil {
+		return nil, err
 	}
 	fields := make([]Field, len(primary.Fields))
 	for i, f := range primary.Fields {
@@ -213,25 +191,9 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if err != nil {
 		return nil, err
 	}
-	stackCounts, err := readParserParamCounts(file, fields, p)
+	stackCounts, err := loadStackCounts(file, fields, machine, p)
 	if err != nil {
 		return nil, err
-	}
-	// Derive element counts for aux stacks driven by an element-granular
-	// ParserCounter walk (the annotation-free SRv6 segment path). The
-	// explicit @kunai_stack_count annotation, when present, wins.
-	derivedCounts, err := deriveStackCountsFromCounters(machine, p)
-	if err != nil {
-		return nil, err
-	}
-	for stack, spec := range derivedCounts {
-		if _, annotated := stackCounts[stack]; annotated {
-			continue
-		}
-		if stackCounts == nil {
-			stackCounts = make(map[string]*StackCountSpec)
-		}
-		stackCounts[stack] = spec
 	}
 	spec := &ProtocolSpec{
 		Name:              protoName,
@@ -254,29 +216,94 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if err := resolveStackLayouts(spec); err != nil {
 		return nil, err
 	}
-	if err := validateOptionRegion(spec); err != nil {
-		return nil, err
-	}
-	if err := validateStackCapacity(spec); err != nil {
-		return nil, err
-	}
-	if err := validateDeclareOnlyStacks(spec); err != nil {
-		return nil, err
-	}
-	if res.ChainEnd != nil {
-		// Validate the field exists in the primary header now; the
-		// loader is the right place because resolver / codegen otherwise
-		// have to re-derive the same diagnostic per-call.
-		if _, ok := spec.FindField(res.ChainEnd.FieldName); !ok {
-			return nil, fmt.Errorf("%s: CHAIN_END const %q references unknown field %q", p, res.ChainEnd.Name, res.ChainEnd.FieldName)
-		}
-	}
-	if err := validateLayoutExclusivity(spec); err != nil {
+	if err := validateLoadedSpec(spec); err != nil {
 		return nil, err
 	}
 	spec.selfValidating = computeSelfValidating(spec)
 	spec.requires = computeRequires(spec)
 	return spec, nil
+}
+
+// findPrimaryHeader returns the primary header of protocol protoName
+// in file, rejecting a header name declared twice.
+func findPrimaryHeader(file *p4lite.File, protoName, source string) (*p4lite.Header, error) {
+	// A vocab file must declare a primary header named "<protoname>_h".
+	// Additional headers are allowed for auxiliary layouts (GTP option
+	// headers, SRv6 segment entries, etc.) and are accessible via File.
+	// Reject duplicate header names up-front: p4lite/parser.go does not
+	// dedup on its own, so without this loop a typo like
+	// `header ipv4_h { ... } header ipv4_h { ... }` would silently pick
+	// the first copy and the second would never load-bear anything.
+	primaryName := protoName + "_h"
+	var primary *p4lite.Header
+	seenHeaders := make(map[string]bool, len(file.Headers))
+	for _, h := range file.Headers {
+		if seenHeaders[h.Name] {
+			return nil, fmt.Errorf("%s: duplicate header %q", source, h.Name)
+		}
+		seenHeaders[h.Name] = true
+		if h.Name == primaryName {
+			primary = h
+		}
+	}
+	if primary == nil {
+		names := make([]string, len(file.Headers))
+		for i, h := range file.Headers {
+			names[i] = h.Name
+		}
+		return nil, fmt.Errorf("%s: missing primary header %q (declared headers: %v)", source, primaryName, names)
+	}
+	return primary, nil
+}
+
+// loadStackCounts resolves the runtime element count of each aux stack:
+// the @kunai_stack_count annotations first, then the counts derived
+// from the parser machine for the stacks left without one.
+func loadStackCounts(file *p4lite.File, fields []Field, machine *ParseStateMachine, source string) (map[string]*StackCountSpec, error) {
+	stackCounts, err := readParserParamCounts(file, fields, source)
+	if err != nil {
+		return nil, err
+	}
+	// Derive element counts for aux stacks driven by an element-granular
+	// ParserCounter walk (the annotation-free SRv6 segment path). The
+	// explicit @kunai_stack_count annotation, when present, wins.
+	derivedCounts, err := deriveStackCountsFromCounters(machine, source)
+	if err != nil {
+		return nil, err
+	}
+	for stack, spec := range derivedCounts {
+		if _, annotated := stackCounts[stack]; annotated {
+			continue
+		}
+		if stackCounts == nil {
+			stackCounts = make(map[string]*StackCountSpec)
+		}
+		stackCounts[stack] = spec
+	}
+	return stackCounts, nil
+}
+
+// validateLoadedSpec runs the load-time checks that need the assembled
+// spec, after its stack layouts are resolved.
+func validateLoadedSpec(spec *ProtocolSpec) error {
+	if err := validateOptionRegion(spec); err != nil {
+		return err
+	}
+	if err := validateStackCapacity(spec); err != nil {
+		return err
+	}
+	if err := validateDeclareOnlyStacks(spec); err != nil {
+		return err
+	}
+	if spec.ChainEnd != nil {
+		// Validate the field exists in the primary header now; the
+		// loader is the right place because resolver / codegen otherwise
+		// have to re-derive the same diagnostic per-call.
+		if _, ok := spec.FindField(spec.ChainEnd.FieldName); !ok {
+			return fmt.Errorf("%s: CHAIN_END const %q references unknown field %q", spec.Source, spec.ChainEnd.Name, spec.ChainEnd.FieldName)
+		}
+	}
+	return validateLayoutExclusivity(spec)
 }
 
 // validateLayoutExclusivity rejects vocab files that combine the
@@ -302,7 +329,7 @@ const maxDepthCap = 64
 // Regexes applied to the suffix after "<SELF>_". Parent names are
 // single tokens (no underscores); field names may contain underscores.
 //
-// Order in classifyConsts matters: reChainEnd is matched *before*
+// Order in classifyBareConst matters: reChainEnd is matched *before*
 // reField so a const literally named `<SELF>_CHAIN_END_<X>` is
 // classified as a chain-end signal even though reField would also
 // accept it (parent="CHAIN", field="END_X"). A protocol whose
@@ -466,119 +493,9 @@ func classifyConsts(cs []*p4lite.Const, protoName, source string, knownProtos ma
 			return classifyResult{}, fmt.Errorf("%s: duplicate const %q", source, c.Name)
 		}
 		seenNames[c.Name] = true
-		if !strings.HasPrefix(c.Name, "KUNAI_") {
-			if req, err := dispatchRequiredMask(c, source); err != nil {
-				return classifyResult{}, err
-			} else if req != nil {
-				return classifyResult{}, fmt.Errorf("%s: @kunai_dispatch_require is valid only on a base field dispatch const, not %q", source, c.Name)
-			}
+		if err := classifyConst(&res, c, protoUpper, source, knownProtos); err != nil {
+			return classifyResult{}, err
 		}
-		// KUNAI_ is the authoritative marker for an inter-layer dispatch
-		// edge. A KUNAI_-prefixed const must be a real dispatch:
-		// `KUNAI_<SELF>_<PARENT>_<FIELD>` with a real <PARENT>, or
-		// `KUNAI_<SELF>_<PARENT>_NO_CHECK`. Strip the prefix and hand it to
-		// classifyKunaiConst, which rejects a phantom-parent (value-only)
-		// const — those must be written *without* KUNAI_. The original
-		// c.Name is kept for diagnostics and dup detection.
-		if s, ok := strings.CutPrefix(c.Name, "KUNAI_"); ok {
-			if s == "" {
-				return classifyResult{}, fmt.Errorf("%s: const %q has empty name after the KUNAI_ prefix", source, c.Name)
-			}
-			dc, err := classifyKunaiConst(c, s, protoUpper, source, knownProtos)
-			if err != nil {
-				return classifyResult{}, err
-			}
-			res.Consts = append(res.Consts, *dc)
-			continue
-		}
-		// A bare (non-KUNAI_) const is never a dispatch edge. It is a
-		// structural marker (MAX_DEPTH / CHAIN_END / OPT-flag) or a
-		// value-only select-match value (routing_type / ext / option kind,
-		// parent is a phantom). Run it through the structural families and
-		// the value-only <PARENT>_<FIELD> path; a bare const whose shape
-		// *would* be a dispatch (real parent, or NO_CHECK) is an
-		// enforcement error pointing the author at the KUNAI_ prefix.
-		name := c.Name
-		if !strings.HasPrefix(name, protoUpper+"_") {
-			return classifyResult{}, fmt.Errorf("%s: const %q must begin with %q (self-prefix derived from filename)", source, c.Name, protoUpper+"_")
-		}
-		rest := name[len(protoUpper)+1:]
-		if rest == "MAX_DEPTH" {
-			if c.IsBool {
-				return classifyResult{}, fmt.Errorf("%s: MAX_DEPTH const %q must be bit<N>, got bool", source, c.Name)
-			}
-			if c.Int == 0 {
-				return classifyResult{}, fmt.Errorf("%s: MAX_DEPTH const %q must be >= 1", source, c.Name)
-			}
-			if c.Int > maxDepthCap {
-				return classifyResult{}, fmt.Errorf("%s: MAX_DEPTH const %q = %d exceeds cap %d", source, c.Name, c.Int, maxDepthCap)
-			}
-			if res.MaxDepth != 0 {
-				return classifyResult{}, fmt.Errorf("%s: duplicate MAX_DEPTH declaration %q", source, c.Name)
-			}
-			res.MaxDepth = int(c.Int)
-			continue
-		}
-		// Only the flag-trigger OPT_ keys are structural. Other OPT_*
-		// names (OPT_EOL, OPT_NOP, OPT_RR, ... — option *kinds*) are
-		// value-only select-match values whose phantom parent is "opt";
-		// they fall through to the reField path below and fold into the
-		// select arm. Without this narrowing a value-only const like
-		// IPV4_OPT_EOL (rest "OPT_EOL") would be mis-routed into the
-		// flag-trigger machinery and rejected.
-		if isOptFlagKey(rest) {
-			if c.IsBool {
-				return classifyResult{}, fmt.Errorf("%s: OPT const %q must be bit<N>, got bool", source, c.Name)
-			}
-			if err := setOptFlagsField(&res.OptFlags, rest[len("OPT_"):], c, source); err != nil {
-				return classifyResult{}, err
-			}
-			continue
-		}
-		if strings.HasPrefix(rest, "HDRLEN_") {
-			return classifyResult{}, fmt.Errorf("%s: HDRLEN_* const family is no longer supported; express the variable trailer with `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` inside the parser block instead (const %q)", source, c.Name)
-		}
-		if m := reChainEnd.FindStringSubmatch(rest); m != nil {
-			if c.IsBool {
-				return classifyResult{}, fmt.Errorf("%s: CHAIN_END const %q must be bit<N>, got bool", source, c.Name)
-			}
-			if res.ChainEnd != nil {
-				return classifyResult{}, fmt.Errorf("%s: duplicate CHAIN_END declaration %q (only one chain-termination signal per protocol is supported)", source, c.Name)
-			}
-			res.ChainEnd = &ChainEndConst{
-				Name:      c.Name,
-				FieldName: strings.ToLower(m[1]),
-				Value:     c.Int,
-				Bits:      c.Bits,
-			}
-			continue
-		}
-		if m := reNoCheck.FindStringSubmatch(rest); m != nil {
-			// NO_CHECK is an inter-layer dispatch edge: it must carry the
-			// KUNAI_ marker. A bare NO_CHECK is an enforcement error.
-			return classifyResult{}, fmt.Errorf("%s: NO_CHECK const %q is an inter-layer dispatch edge — prefix it with KUNAI_ (KUNAI_%s)", source, c.Name, c.Name)
-		}
-		if reSanityName.MatchString(rest) {
-			return classifyResult{}, fmt.Errorf("%s: const %q uses the SANITY family, which has been removed — declare a parser-block `transition select(<field>) { ...; default: reject; }` to self-validate the protocol instead", source, c.Name)
-		}
-		if m := reField.FindStringSubmatch(rest); m != nil {
-			if c.IsBool {
-				return classifyResult{}, fmt.Errorf("%s: field-dispatch const %q must be bit<N>, got bool", source, c.Name)
-			}
-			parent := strings.ToLower(m[1])
-			if knownProtos[parent] {
-				// A real parent makes this a dispatch edge, which must
-				// carry the KUNAI_ marker. Loud-fail and point the author
-				// at the prefix.
-				return classifyResult{}, fmt.Errorf("%s: const %q dispatches to layer %q — it is an inter-layer dispatch edge, prefix it with KUNAI_ (KUNAI_%s)", source, c.Name, parent, c.Name)
-			}
-			// Phantom parent: a value-only select-match const (routing_type
-			// / ext / option kind). Validated as bit<N> above; folded into
-			// the select arm by p4lite. Not a dispatch edge, so it does not
-			// enter res.Consts.
-			continue
-		}
-		return classifyResult{}, fmt.Errorf("%s: const %q does not match <SELF>_{<PARENT>_<FIELD>|MAX_DEPTH|CHAIN_END_<FIELD>} or KUNAI_<SELF>_{<PARENT>_<FIELD>|<PARENT>_NO_CHECK}", source, c.Name)
 	}
 	if err := mergeAltDispatchConsts(&res, source); err != nil {
 		return classifyResult{}, err
@@ -587,6 +504,146 @@ func classifyConsts(cs []*p4lite.Const, protoName, source string, knownProtos ma
 		return classifyResult{}, err
 	}
 	return res, nil
+}
+
+// classifyConst files one const into res: a KUNAI_-prefixed const as a
+// dispatch edge in res.Consts, a bare one through classifyBareConst.
+func classifyConst(res *classifyResult, c *p4lite.Const, protoUpper, source string, knownProtos map[string]bool) error {
+	// KUNAI_ is the authoritative marker for an inter-layer dispatch
+	// edge. A KUNAI_-prefixed const must be a real dispatch:
+	// `KUNAI_<SELF>_<PARENT>_<FIELD>` with a real <PARENT>, or
+	// `KUNAI_<SELF>_<PARENT>_NO_CHECK`. Strip the prefix and hand it to
+	// classifyKunaiConst, which rejects a phantom-parent (value-only)
+	// const — those must be written *without* KUNAI_. The original
+	// c.Name is kept for diagnostics and dup detection.
+	s, ok := strings.CutPrefix(c.Name, "KUNAI_")
+	if !ok {
+		return classifyBareConst(res, c, protoUpper, source, knownProtos)
+	}
+	if s == "" {
+		return fmt.Errorf("%s: const %q has empty name after the KUNAI_ prefix", source, c.Name)
+	}
+	dc, err := classifyKunaiConst(c, s, protoUpper, source, knownProtos)
+	if err != nil {
+		return err
+	}
+	res.Consts = append(res.Consts, *dc)
+	return nil
+}
+
+// classifyBareConst files one const that lacks the KUNAI_ prefix: it
+// records a structural marker in res, accepts a value-only select-match
+// value, and rejects everything else.
+func classifyBareConst(res *classifyResult, c *p4lite.Const, protoUpper, source string, knownProtos map[string]bool) error {
+	if req, err := dispatchRequiredMask(c, source); err != nil {
+		return err
+	} else if req != nil {
+		return fmt.Errorf("%s: @kunai_dispatch_require is valid only on a base field dispatch const, not %q", source, c.Name)
+	}
+	// A bare (non-KUNAI_) const is never a dispatch edge. It is a
+	// structural marker (MAX_DEPTH / CHAIN_END / OPT-flag) or a
+	// value-only select-match value (routing_type / ext / option kind,
+	// parent is a phantom). Run it through the structural families and
+	// the value-only <PARENT>_<FIELD> path; a bare const whose shape
+	// *would* be a dispatch (real parent, or NO_CHECK) is an
+	// enforcement error pointing the author at the KUNAI_ prefix.
+	name := c.Name
+	if !strings.HasPrefix(name, protoUpper+"_") {
+		return fmt.Errorf("%s: const %q must begin with %q (self-prefix derived from filename)", source, c.Name, protoUpper+"_")
+	}
+	rest := name[len(protoUpper)+1:]
+	if rest == "MAX_DEPTH" {
+		return setMaxDepth(res, c, source)
+	}
+	// Only the flag-trigger OPT_ keys are structural. Other OPT_*
+	// names (OPT_EOL, OPT_NOP, OPT_RR, ... — option *kinds*) are
+	// value-only select-match values whose phantom parent is "opt";
+	// they fall through to the reField path below and fold into the
+	// select arm. Without this narrowing a value-only const like
+	// IPV4_OPT_EOL (rest "OPT_EOL") would be mis-routed into the
+	// flag-trigger machinery and rejected.
+	if isOptFlagKey(rest) {
+		if c.IsBool {
+			return fmt.Errorf("%s: OPT const %q must be bit<N>, got bool", source, c.Name)
+		}
+		return setOptFlagsField(&res.OptFlags, rest[len("OPT_"):], c, source)
+	}
+	if strings.HasPrefix(rest, "HDRLEN_") {
+		return fmt.Errorf("%s: HDRLEN_* const family is no longer supported; express the variable trailer with `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` inside the parser block instead (const %q)", source, c.Name)
+	}
+	if m := reChainEnd.FindStringSubmatch(rest); m != nil {
+		return setChainEnd(res, c, m[1], source)
+	}
+	if m := reNoCheck.FindStringSubmatch(rest); m != nil {
+		// NO_CHECK is an inter-layer dispatch edge: it must carry the
+		// KUNAI_ marker. A bare NO_CHECK is an enforcement error.
+		return fmt.Errorf("%s: NO_CHECK const %q is an inter-layer dispatch edge — prefix it with KUNAI_ (KUNAI_%s)", source, c.Name, c.Name)
+	}
+	if reSanityName.MatchString(rest) {
+		return fmt.Errorf("%s: const %q uses the SANITY family, which has been removed — declare a parser-block `transition select(<field>) { ...; default: reject; }` to self-validate the protocol instead", source, c.Name)
+	}
+	if m := reField.FindStringSubmatch(rest); m != nil {
+		return checkValueOnlyConst(c, m[1], source, knownProtos)
+	}
+	return fmt.Errorf("%s: const %q does not match <SELF>_{<PARENT>_<FIELD>|MAX_DEPTH|CHAIN_END_<FIELD>} or KUNAI_<SELF>_{<PARENT>_<FIELD>|<PARENT>_NO_CHECK}", source, c.Name)
+}
+
+// setMaxDepth records the protocol's <SELF>_MAX_DEPTH const in res: a
+// single bit<N> declaration within [1, maxDepthCap].
+func setMaxDepth(res *classifyResult, c *p4lite.Const, source string) error {
+	if c.IsBool {
+		return fmt.Errorf("%s: MAX_DEPTH const %q must be bit<N>, got bool", source, c.Name)
+	}
+	if c.Int == 0 {
+		return fmt.Errorf("%s: MAX_DEPTH const %q must be >= 1", source, c.Name)
+	}
+	if c.Int > maxDepthCap {
+		return fmt.Errorf("%s: MAX_DEPTH const %q = %d exceeds cap %d", source, c.Name, c.Int, maxDepthCap)
+	}
+	if res.MaxDepth != 0 {
+		return fmt.Errorf("%s: duplicate MAX_DEPTH declaration %q", source, c.Name)
+	}
+	res.MaxDepth = int(c.Int)
+	return nil
+}
+
+// setChainEnd records the protocol's <SELF>_CHAIN_END_<FIELD> const in
+// res; field is the <FIELD> part as declared (uppercase).
+func setChainEnd(res *classifyResult, c *p4lite.Const, field, source string) error {
+	if c.IsBool {
+		return fmt.Errorf("%s: CHAIN_END const %q must be bit<N>, got bool", source, c.Name)
+	}
+	if res.ChainEnd != nil {
+		return fmt.Errorf("%s: duplicate CHAIN_END declaration %q (only one chain-termination signal per protocol is supported)", source, c.Name)
+	}
+	res.ChainEnd = &ChainEndConst{
+		Name:      c.Name,
+		FieldName: strings.ToLower(field),
+		Value:     c.Int,
+		Bits:      c.Bits,
+	}
+	return nil
+}
+
+// checkValueOnlyConst validates a bare <SELF>_<PARENT>_<FIELD> const,
+// which must be a value-only select-match value; parentToken is the
+// <PARENT> part as declared (uppercase).
+func checkValueOnlyConst(c *p4lite.Const, parentToken, source string, knownProtos map[string]bool) error {
+	if c.IsBool {
+		return fmt.Errorf("%s: field-dispatch const %q must be bit<N>, got bool", source, c.Name)
+	}
+	parent := strings.ToLower(parentToken)
+	if knownProtos[parent] {
+		// A real parent makes this a dispatch edge, which must
+		// carry the KUNAI_ marker. Loud-fail and point the author
+		// at the prefix.
+		return fmt.Errorf("%s: const %q dispatches to layer %q — it is an inter-layer dispatch edge, prefix it with KUNAI_ (KUNAI_%s)", source, c.Name, parent, c.Name)
+	}
+	// Phantom parent: a value-only select-match const (routing_type
+	// / ext / option kind). Validated as bit<N> above; folded into
+	// the select arm by p4lite. Not a dispatch edge, so it does not
+	// enter res.Consts.
+	return nil
 }
 
 // checkOneFieldDispatchPerParent rejects a child with two field

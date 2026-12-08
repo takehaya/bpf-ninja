@@ -107,78 +107,23 @@ func buildAccPlan(p *ir.Program, where *ir.Condition, qo queriedOptions) (*accPl
 	// atoms stays non-nil even when every leaf is `never`: atomsFor must
 	// still report the plan to the walk (emitStateBody / the prelude).
 	plan := &accPlan{layer: layer, atoms: []accAtom{}, folded: map[*ir.Predicate]bool{}}
-	seen := map[*vocab.AuxLayout]bool{}
-	add := func(atom accAtom) {
-		// The option still counts as covered: its position slot is not
-		// wanted, the leaf just can never hold.
-		seen[atom.layout] = true
-		if atom.never {
-			plan.never = true
-			return
-		}
-		atom.bit = len(plan.atoms)
-		plan.atoms = append(plan.atoms, atom)
-		plan.mask |= uint64(1) << uint(atom.bit)
+	b := &accPlanBuilder{plan: plan, qo: qo, seen: map[*vocab.AuxLayout]bool{}}
+	if reason := b.foldBrackets(); reason != "" {
+		return nil, reason
 	}
-	for _, pred := range layer.Predicates {
-		if dynamicAuxLayoutOf(pred.Field) == nil {
-			continue
-		}
-		atom, ok := predToAtom(pred, qo)
-		if !ok {
-			return nil, fmt.Sprintf("the bracket predicate on %s is not `== <integer>` on the whole field, the only form the walk folds", optionFieldName(pred.Field))
-		}
-		plan.folded[pred] = true
-		add(atom)
-	}
-	whereOnLayer := false
-	for _, leaf := range flattenAnd(where) {
-		if leaf.Kind == ast.WAtomBoolValid && leaf.BoolField != nil && leaf.BoolField.Layer == layer {
-			plan.valid, whereOnLayer = true, true
-			continue
-		}
-		if l, atom, ok := eqLeafToAtom(leaf, qo); ok && l == layer {
-			add(atom)
-			whereOnLayer = true
-			continue
-		}
-		// An atom on the layer is false when the layer is absent (D-003),
-		// like a folded equality, so it also keeps the verdict when the
-		// layer's brackets are folded.
-		if accAtomOnLayer(leaf, layer) {
-			whereOnLayer = true
-		}
-		plan.rest = andCondition(plan.rest, leaf, leaf.Pos)
-	}
+	b.foldWhere(where)
 	if plan.valid {
 		if _, ok := qo.validSlot(layer); !ok {
 			return nil, ""
 		}
 	}
-	// The capture conditions are already part of where (computeCapture);
-	// the capture fields are not.
-	var fields []*ir.FieldRef
-	for _, c := range p.Captures {
-		fields = append(fields, c.Fields...)
+	if reason := b.unfoldedOptionRead(p); reason != "" {
+		return nil, reason
 	}
-	ir.WalkConditionFieldRefs(plan.rest, func(f *ir.FieldRef) { fields = append(fields, f) })
-	for _, f := range fields {
-		if f != nil && f.Layer == layer && dynamicAuxLayoutOf(f) != nil {
-			return nil, fmt.Sprintf("%s is read by a where or capture term the walk cannot fold: only `<option>.<field> == <integer>` on a whole field, ANDed at the top level of the where clause, folds", optionFieldName(f))
-		}
-	}
-	// Every option the layer queries must be covered by an atom; an
-	// uncovered one would still want its own position slot (the explosion
-	// shape this lowering exists to avoid).
-	for _, layout := range qo.optionDemand(layer) {
-		if !seen[layout] {
-			return nil, ""
-		}
-	}
-	if len(seen) < 2 {
+	if !b.coversDemand() {
 		return nil, ""
 	}
-	if len(plan.folded) > 0 && !whereOnLayer && !accLayerAlwaysPresent(layer, qo) {
+	if len(plan.folded) > 0 && !b.whereOnLayer && !accLayerAlwaysPresent(layer, qo) {
 		// One check per instance would need the accumulator reset between
 		// instances. Defence only: the resolver refuses a repeated tcp, the
 		// one protocol with a length-byte option walk today.
@@ -199,6 +144,107 @@ func buildAccPlan(p *ir.Program, where *ir.Condition, qo queriedOptions) (*accPl
 		return nil, fmt.Sprintf("the filter has %d equalities on %s options; the walk folds at most %d", len(plan.atoms), layer.DisplayName(), accMaxAtoms)
 	}
 	return plan, ""
+}
+
+// accPlanBuilder folds the reads of plan.layer's options into plan, one
+// source at a time: the layer's brackets, then the where conjuncts.
+type accPlanBuilder struct {
+	plan *accPlan
+	qo   queriedOptions
+	// seen holds the options an atom covers, `never` atoms included.
+	seen map[*vocab.AuxLayout]bool
+	// whereOnLayer is set once a where conjunct reads the layer.
+	whereOnLayer bool
+}
+
+// add gives the atom the next result bit, or marks the plan `never`.
+func (b *accPlanBuilder) add(atom accAtom) {
+	// The option still counts as covered: its position slot is not
+	// wanted, the leaf just can never hold.
+	b.seen[atom.layout] = true
+	if atom.never {
+		b.plan.never = true
+		return
+	}
+	atom.bit = len(b.plan.atoms)
+	b.plan.atoms = append(b.plan.atoms, atom)
+	b.plan.mask |= uint64(1) << uint(atom.bit)
+}
+
+// foldBrackets lowers the layer's bracket predicates on options into
+// atoms. It returns the refusal reason for one the walk cannot fold, and
+// "" otherwise.
+func (b *accPlanBuilder) foldBrackets() string {
+	for _, pred := range b.plan.layer.Predicates {
+		if dynamicAuxLayoutOf(pred.Field) == nil {
+			continue
+		}
+		atom, ok := predToAtom(pred, b.qo)
+		if !ok {
+			return fmt.Sprintf("the bracket predicate on %s is not `== <integer>` on the whole field, the only form the walk folds", optionFieldName(pred.Field))
+		}
+		b.plan.folded[pred] = true
+		b.add(atom)
+	}
+	return ""
+}
+
+// foldWhere lowers the where clause's top-level conjuncts: an equality on
+// one of the layer's options becomes an atom, `<layer>.options.valid`
+// sets plan.valid, and every other conjunct joins plan.rest.
+func (b *accPlanBuilder) foldWhere(where *ir.Condition) {
+	layer := b.plan.layer
+	for _, leaf := range flattenAnd(where) {
+		if leaf.Kind == ast.WAtomBoolValid && leaf.BoolField != nil && leaf.BoolField.Layer == layer {
+			b.plan.valid, b.whereOnLayer = true, true
+			continue
+		}
+		if l, atom, ok := eqLeafToAtom(leaf, b.qo); ok && l == layer {
+			b.add(atom)
+			b.whereOnLayer = true
+			continue
+		}
+		// An atom on the layer is false when the layer is absent (D-003),
+		// like a folded equality, so it also keeps the verdict when the
+		// layer's brackets are folded.
+		if accAtomOnLayer(leaf, layer) {
+			b.whereOnLayer = true
+		}
+		b.plan.rest = andCondition(b.plan.rest, leaf, leaf.Pos)
+	}
+}
+
+// unfoldedOptionRead returns the refusal reason when a capture field or a
+// rest conjunct still reads one of the layer's options, and "" when none
+// does.
+func (b *accPlanBuilder) unfoldedOptionRead(p *ir.Program) string {
+	// The capture conditions are already part of where (computeCapture);
+	// the capture fields are not.
+	var fields []*ir.FieldRef
+	for _, c := range p.Captures {
+		fields = append(fields, c.Fields...)
+	}
+	ir.WalkConditionFieldRefs(b.plan.rest, func(f *ir.FieldRef) { fields = append(fields, f) })
+	for _, f := range fields {
+		if f != nil && f.Layer == b.plan.layer && dynamicAuxLayoutOf(f) != nil {
+			return fmt.Sprintf("%s is read by a where or capture term the walk cannot fold: only `<option>.<field> == <integer>` on a whole field, ANDed at the top level of the where clause, folds", optionFieldName(f))
+		}
+	}
+	return ""
+}
+
+// coversDemand reports whether the atoms cover every option the layer
+// queries, and at least two of them.
+func (b *accPlanBuilder) coversDemand() bool {
+	// Every option the layer queries must be covered by an atom; an
+	// uncovered one would still want its own position slot (the explosion
+	// shape this lowering exists to avoid).
+	for _, layout := range b.qo.optionDemand(b.plan.layer) {
+		if !b.seen[layout] {
+			return false
+		}
+	}
+	return len(b.seen) >= 2
 }
 
 // accCandidates lists, in chain order, the layers (alternation members

@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"runtime/pprof"
 	"slices"
 	"strings"
 	"sync"
@@ -24,7 +23,6 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/capture"
 	"github.com/takehaya/bpf-ninja/internal/capture/fastrb"
 	"github.com/takehaya/bpf-ninja/internal/filter"
-	"github.com/takehaya/bpf-ninja/internal/follow"
 	"github.com/takehaya/bpf-ninja/internal/hook"
 	"github.com/takehaya/bpf-ninja/internal/output"
 	"github.com/takehaya/bpf-ninja/internal/program"
@@ -402,223 +400,37 @@ Examples:
 
 func run(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Bool("dsl-help") {
-		// Positional arg, when present, names a bundled protocol
-		// whose fields the user wants to inspect.
-		if args := cmd.Args().Slice(); len(args) > 0 {
-			return printProtoHelp(os.Stdout, args[0])
-		}
-		return printDSLHelp(os.Stdout)
+		return runDSLHelp(cmd)
 	}
 
 	if cmd.Bool("cbpf") && !program.CBPFEnabled {
 		return program.ErrCBPFUnavailable
 	}
 
-	if path := cmd.String("cpuprofile"); path != "" {
-		f, err := os.Create(path)
-		if err != nil {
-			return fmt.Errorf("cpuprofile: %w", err)
-		}
-		defer func() { _ = f.Close() }()
-		if err := pprof.StartCPUProfile(f); err != nil {
-			return fmt.Errorf("cpuprofile start: %w", err)
-		}
-		defer pprof.StopCPUProfile()
-	}
-
-	capture.LegacyTimestamp = cmd.Bool("legacy-timestamp")
-	capture.DisableCPUAffinity = cmd.Bool("no-cpu-affinity")
-	capture.BusyPoll = cmd.Bool("busy-poll")
-	if capture.BusyPoll && !cmd.Bool("fast-reader") {
-		return fmt.Errorf("--busy-poll requires --fast-reader (it spins the in-tree fast reader)")
-	}
-	capture.SplitCoreRX = int(cmd.Int("rx-cores"))
-	if capture.SplitCoreRX > 0 && !cmd.Bool("fast-reader") {
-		return fmt.Errorf("--rx-cores requires --fast-reader (split-core mode only applies to the in-tree fast reader)")
-	}
-	sz, err := ringbufBytes(cmd.Int("ringbuf-size"))
+	stopProfile, err := startCPUProfile(cmd.String("cpuprofile"))
+	defer stopProfile()
 	if err != nil {
 		return err
 	}
-	program.RingbufSize = sz
-	if cmd.Bool("no-wakeup") {
-		if !cmd.Bool("fast-reader") {
-			return fmt.Errorf("--no-wakeup requires --fast-reader")
-		}
-		capture.NoWakeup = true
-	}
-	if mib := cmd.Int("in-memory-buffer"); mib > 0 {
-		if !cmd.Bool("raw-dump") {
-			return fmt.Errorf("--in-memory-buffer requires --raw-dump")
-		}
-	}
-	if cmd.Bool("split-by-tag") {
-		// Splitting routes packets into per-tag files, so it needs a file
-		// base to derive names from; stdout is a single stream, and the
-		// raw/null paths do not produce pcap files to split.
-		switch {
-		case cmd.String("write") == "":
-			return fmt.Errorf("--split-by-tag requires -w <path> (stdout is a single stream and cannot be split)")
-		case cmd.Bool("raw-dump"):
-			return fmt.Errorf("--split-by-tag cannot be combined with --raw-dump")
-		case cmd.Bool("null-output"):
-			return fmt.Errorf("--split-by-tag cannot be combined with --null-output")
-		}
-	}
-	if cmd.Int("max-bytes") < 0 {
-		return fmt.Errorf("--max-bytes must be >= 0")
-	}
-	if cmd.Int("max-bytes") > 0 {
-		// The cap counts pcap-ng bytes at the writer; the raw and null
-		// paths never reach that writer.
-		switch {
-		case cmd.Bool("raw-dump"):
-			return fmt.Errorf("--max-bytes cannot be combined with --raw-dump")
-		case cmd.Bool("null-output"):
-			return fmt.Errorf("--max-bytes cannot be combined with --null-output")
-		}
-	}
-	if cmd.Bool("exit-when-capped") {
-		switch {
-		case !cmd.Bool("split-by-tag"):
-			return fmt.Errorf("--exit-when-capped requires --split-by-tag (per-entry caps apply to per-tag files)")
-		case len(cmd.StringSlice("set")) == 0:
-			return fmt.Errorf("--exit-when-capped requires at least one --set (caps come from `set add ... max-bytes=N` entries)")
-		}
-	}
-	if cmd.Bool("finalize-on-del") {
-		switch {
-		case !cmd.Bool("split-by-tag"):
-			return fmt.Errorf("--finalize-on-del requires --split-by-tag (it finalizes per-tag files)")
-		case len(cmd.StringSlice("set")) == 0:
-			return fmt.Errorf("--finalize-on-del requires at least one --set (entry removal is the finalize signal)")
-		}
-	}
-	if snaplen := cmd.Int("snaplen"); snaplen > 0 {
-		program.SnaplenOverride = int(snaplen)
-	}
-	if cmd.Bool("observer-prefetch") {
-		program.ObserverPrefetch = true
-	}
-	if err := applyTCVlanReinsert(cmd); err != nil {
-		return err
-	}
-	if period := cmd.Int("latency-sample-period"); period > 0 {
-		capture.LatencySamplePeriod = int64(period)
-	}
 
-	modes := cmd.StringSlice("mode")
-	// The hook kind (xdp / tc / ...) is auto-detected from the target
-	// program's type; --mode only picks the capture point(s). dumpHook is
-	// the one place a hook must be named explicitly, because --dump-asm
-	// compiles without a target program to detect from.
-	dumpHook := hook.Kind(cmd.String("dump-hook"))
-	var isFexit, isXDPNative bool
-	for i, m := range modes {
-		switch m {
-		case "entry":
-		case "exit":
-			isFexit = true
-		case "tc-entry", "tc-exit":
-			newMode := strings.TrimPrefix(m, "tc-")
-			fmt.Fprintf(os.Stderr, "warning: --mode %s is deprecated; the hook is auto-detected from the target program, use --mode %s\n", m, newMode)
-			if dumpHook == "" {
-				dumpHook = hook.KindTC
-			}
-			modes[i] = newMode
-			if newMode == "exit" {
-				isFexit = true
-			}
-		case "xdp":
-			isXDPNative = true
-		default:
-			return fmt.Errorf("invalid mode %q: must be entry, exit, or xdp (tc-entry / tc-exit are deprecated aliases)", m)
-		}
-	}
-	// Two modes (entry + exit) take one quoted filter after each --mode
-	// (urfave keeps flags and positionals interleaved in order), or none.
-	args := cmd.Args().Slice()
-	if len(modes) > 1 {
-		switch {
-		case isXDPNative:
-			return fmt.Errorf("--mode xdp cannot be combined with other modes")
-		case modes[0] == modes[1] || len(modes) > 2:
-			return fmt.Errorf("--mode accepts entry and exit at most once each (got %s)", strings.Join(modes, ", "))
-		case len(args) != 0 && len(args) != len(modes):
-			return fmt.Errorf("with %d --mode flags give one quoted filter after each --mode (or none); got %d positional arguments", len(modes), len(args))
-		case cmd.Bool("arg-echo"):
-			return fmt.Errorf("--arg-echo takes a single --mode (it attaches one probe and prints its args; no gated capture)")
-		case cmd.Bool("split-by-tag"):
-			return fmt.Errorf("--split-by-tag takes a single --mode (per-tag files use the single-point layout)")
-		}
-	}
-	// mode is the single capture point for the paths that take exactly
-	// one (--dump-asm, native XDP) and the run label otherwise.
-	mode := strings.Join(modes, "+")
-	if dumpHook == "" {
-		dumpHook = hook.KindXDP
-	}
-	// --emit is validated here, before the --dump-asm / --mode xdp /
-	// --arg-echo early returns, so a stray value never passes silently.
-	emit, err := program.ParseEmit(cmd.String("emit"))
+	opts, err := parseRunOptions(cmd)
 	if err != nil {
-		return err
-	}
-	if cmd.IsSet("emit") && len(modes) < 2 {
-		return fmt.Errorf("--emit only applies with two --mode (entry + exit); a single --mode always emits its own records")
-	}
-	rec, err := parseRecordFlags(cmd)
-	if err != nil {
-		return err
-	}
-	if cmd.Bool("rx-hwts") {
-		if !isXDPNative {
-			return fmt.Errorf("--rx-hwts requires --mode xdp (kfunc only available on XDP-native)")
-		}
-		if err := program.ResolveHWTimestampKfunc(); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: --rx-hwts requested but kfunc unavailable (%v); falling back to software bpf_ktime_get_ns\n", err)
-		} else {
-			// ice xdp_metadata_rx_timestamp returns wall-clock-aligned
-			// ns (PHC initialised to system time at driver load), so
-			// ParseRawSample must NOT add the monotonic→wall offset.
-			capture.WallOffsetNs = 0
-		}
-	}
-
-	if err := validateMembersFlags(cmd); err != nil {
 		return err
 	}
 
 	if scope := cmd.String("dump-asm"); scope != "" {
-		if err := rec.unsupported("--dump-asm"); err != nil {
-			return err
-		}
-		if cmd.String("site") != "" || cmd.String("hooks-json") != "" {
-			return fmt.Errorf("--dump-asm does not take --site or --hooks-json: they select a site of a running program")
-		}
-		if len(modes) > 1 {
-			return fmt.Errorf("--dump-asm renders one capture point; pass a single --mode")
-		}
-		filterExpr := strings.Join(cmd.Args().Slice(), " ")
-		useDSL, err := resolveFilterSyntax(cmd)
-		if err != nil {
-			return err
-		}
-		return program.DumpAsm(os.Stdout, os.Stderr, program.DumpScope(scope), filterExpr, useDSL, mode, dumpHook)
+		return runDumpAsm(cmd, scope, opts)
 	}
 
-	if isXDPNative {
-		if err := rec.unsupported("--mode xdp"); err != nil {
+	if opts.isXDPNative {
+		if err := opts.rec.unsupported("--mode xdp"); err != nil {
 			return err
 		}
 		return runXDPNative(cmd)
 	}
 
 	startedAt := bootNow()
-	boundaryID := uint32(0)
-	if !cmd.Bool("no-follow") && len(modes) == 1 {
-		boundaryID = latestProgramID()
-	}
+	boundaryID := followBoundaryID(cmd, opts.modes)
 	infos, err := findTargets(cmd)
 	if err != nil {
 		return err
@@ -632,153 +444,38 @@ func run(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 
-	// --json only shapes the --list-* output; on a normal capture run it
-	// would silently do nothing while pcap still streamed to stdout. Reject
-	// it early so a JSON-consuming pipeline fails loudly instead.
-	if cmd.Bool("json") && !cmd.Bool("list-progs") && !cmd.Bool("list-funcs") && !cmd.Bool("list-params") {
-		return fmt.Errorf("--json only applies to --list-progs / --list-funcs / --list-params")
-	}
-
-	if cmd.Bool("list-maps") && !cmd.Bool("list-progs") {
-		return fmt.Errorf("--list-maps needs --list-progs")
-	}
-	if cmd.String("lookups-json") != "" && !cmd.Bool("list-maps") {
-		return fmt.Errorf("--lookups-json needs --list-maps")
+	if err := validateListingFlags(cmd); err != nil {
+		return err
 	}
 
 	// --list-progs: show reachable programs (tail calls +
 	// CPUMAP/DEVMAP/DEVMAP_HASH redirect targets, followed
 	// transitively) for each target, then exit
 	if cmd.Bool("list-progs") {
-		asJSON := cmd.Bool("json")
-		withFuncs := cmd.Bool("list-funcs")
-		var maps *mapsLister
-		if cmd.Bool("list-maps") {
-			if maps, err = newMapsLister(cmd.String("lookups-json")); err != nil {
-				return err
-			}
-		}
-		var jsonOut []progsTargetJSON
-		for _, info := range infos {
-			progs, err := attach.WalkReachablePrograms(info.Program, info.ProgID)
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				jt := progsTargetJSON{ID: info.ProgID, Func: info.FuncName, Reachable: []progNodeJSON{}}
-				if withFuncs {
-					f := funcsToJSON(fetchNodeFuncs(info.ProgID, info))
-					jt.Funcs = &f
-				}
-				if maps != nil {
-					m := maps.list(info.ProgID, info.Program)
-					jt.Maps, jt.MapsNote = mapsToJSON(m), m.maps.Note
-				}
-				for _, p := range progs {
-					n := progNodeJSON{ID: p.ProgID, Name: p.ProgName, Via: p.Via, Keys: p.Keys, Depth: p.Depth, Parent: p.ParentID}
-					if withFuncs {
-						f := funcsToJSON(fetchNodeFuncs(p.ProgID, nil))
-						n.Funcs = &f
-					}
-					if maps != nil {
-						m := maps.list(p.ProgID, nil)
-						n.Maps, n.MapsNote = mapsToJSON(m), m.maps.Note
-					}
-					jt.Reachable = append(jt.Reachable, n)
-				}
-				jsonOut = append(jsonOut, jt)
-				continue
-			}
-			byParent := map[uint32][]attach.ReachableProgram{}
-			for _, p := range progs {
-				byParent[p.ParentID] = append(byParent[p.ParentID], p)
-			}
-			if maps != nil {
-				printTree(os.Stderr, maps.progTree(info.ProgID, info.FuncName, "", info.Program, byParent))
-				continue
-			}
-			fmt.Fprintf(os.Stderr, "id=%-6d %s\n", info.ProgID, info.FuncName)
-			if withFuncs {
-				printNodeFuncs(info.ProgID, info, "    ")
-			}
-			var printProgs func(parent uint32, indent string)
-			printProgs = func(parent uint32, indent string) {
-				for _, c := range byParent[parent] {
-					fmt.Fprintf(os.Stderr, "%sid=%-6d %s (%s[%s])\n",
-						indent, c.ProgID, c.ProgName, c.Via, formatKeyRanges(c.Keys))
-					if withFuncs {
-						printNodeFuncs(c.ProgID, nil, indent+"    ")
-					}
-					printProgs(c.ProgID, indent+"  ")
-				}
-			}
-			printProgs(info.ProgID, "  ")
-		}
-		if asJSON {
-			return emitJSON(jsonOut)
-		}
-		return nil
+		return listProgs(cmd, infos)
 	}
 
 	// --list-funcs: print all BTF functions with loaded availability and exit.
 	// (When combined with --list-progs, the funcs are printed per reachable
 	// node in the list-progs handler above, which returns first.)
 	if cmd.Bool("list-funcs") {
-		asJSON := cmd.Bool("json")
-		var jsonOut []funcsTargetJSON
-		for _, info := range infos {
-			funcs, err := info.ListFuncs()
-			if err != nil {
-				return fmt.Errorf("program (id=%d): %w", info.ProgID, err)
-			}
-			if asJSON {
-				jsonOut = append(jsonOut, funcsTargetJSON{ID: info.ProgID, Funcs: funcsToJSON(funcs)})
-				continue
-			}
-			fmt.Fprintf(os.Stderr, "BTF functions in program (id=%d):\n", info.ProgID)
-			printFuncRows(os.Stderr, funcs, "  ")
-		}
-		if asJSON {
-			return emitJSON(jsonOut)
-		}
-		return nil
+		return listFuncs(cmd, infos)
 	}
 
 	// Resolve the concrete (program, func) attach pairs: each --func
 	// selects matching BTF functions in every target program. Unavailable
 	// functions fail a single selection or are skipped in multi-selections;
 	// without --func each program contributes its entry function.
-	funcNames := cmd.StringSlice("func")
-	targets, diagnostics, err := attach.ResolveTargets(infos, funcNames, cmd.Bool("allow-dispatcher-slot"))
-	printTargetDiagnostics(os.Stderr, diagnostics)
+	targets, err := resolveAttachTargets(cmd, infos)
 	if err != nil {
 		return err
-	}
-	if err := validateImplicitEntryParams(cmd, targets); err != nil {
-		return err
-	}
-	for _, t := range targets {
-		logVerbose(cmd, "attach target: prog id=%d func=%q", t.ProgID, t.FuncName)
 	}
 
 	// --list-params: show filterable parameters per attach pair, then exit.
 	// Params were resolved once from each program's cached BTF during
 	// ResolveTargets.
 	if cmd.Bool("list-params") {
-		asJSON := cmd.Bool("json")
-		var jsonOut []paramsTargetJSON
-		for _, t := range targets {
-			jt := paramsToJSON(t, cmd.Bool("members"), cmd.Int("members-depth"))
-			if asJSON {
-				jsonOut = append(jsonOut, jt)
-				continue
-			}
-			printParams(os.Stderr, jt)
-		}
-		if asJSON {
-			return emitJSON(jsonOut)
-		}
-		return nil
+		return listParams(cmd, targets)
 	}
 
 	// --set: open the named pinned-map sets. The CLI owns the map handles;
@@ -803,156 +500,21 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	// then validate and resolve both per target — the same param name can
 	// sit at a different arg index (or width) in different funcs, so each
 	// attach pair gets filters bound to its own BTF param layout.
-	setRefs, plainExprs := filter.SplitFilterExprs(cmd.StringSlice("arg-filter"))
-	resolveFilters := func(t attach.Target) (filter.TargetFilters, error) {
-		return resolveTargetFilters(cmd, plainExprs, setRefs, sets, t)
+	filters, err := resolveArgFilters(cmd, targets, sets)
+	if err != nil {
+		return err
 	}
-	var filters []filter.TargetFilters
-	if len(plainExprs) > 0 || len(setRefs) > 0 {
-		filters = make([]filter.TargetFilters, len(targets))
-		for i, t := range targets {
-			if filters[i], err = resolveFilters(t); err != nil {
-				return err
-			}
-		}
-	}
+	observer := &observerRun{cmd: cmd, opts: opts, infos: infos, targets: targets, sets: sets, filters: filters,
+		startedAt: startedAt, boundaryID: boundaryID}
 
 	// --arg-echo: emit the function's integer args instead of capturing
 	// packets. Single-target diagnostic — with multiple attach pairs the
 	// interleaved output would be ambiguous, so require exactly one; set
 	// references are not supported on this path in v1.
 	if cmd.Bool("arg-echo") {
-		if err := rec.unsupported("--arg-echo"); err != nil {
-			return err
-		}
-		if len(targets) != 1 {
-			return fmt.Errorf("--arg-echo supports exactly one (program, func) target; %d resolved", len(targets))
-		}
-		if len(setRefs) > 0 {
-			return fmt.Errorf("--arg-echo does not support set references (@%s); use plain --arg-filter expressions", setRefs[0])
-		}
-		t := targets[0]
-		var af []filter.ArgFilter
-		if filters != nil {
-			af = filters[0].Args
-		}
-		echoParams, err := attach.ResolveEchoArgs(args, t.Params)
-		if err != nil {
-			return err
-		}
-		probe, err := program.LoadArgEcho(t.Program, t.FuncName, af, echoParams, isFexit, t.AllowDispatcherSlot, t.Availability)
-		if err != nil {
-			return err
-		}
-		printProbeWarnings(probe)
-		return runArgEchoLoop(cmd, probe, t.FuncName)
+		return observer.argEcho()
 	}
-
-	// One capture stage per --mode. A single mode takes the positional
-	// words joined as its filter (unquoted `tcp port 80` still works);
-	// two modes take one filter each (validated above).
-	var stages []program.Stage
-	if len(modes) == 1 {
-		filterExpr := strings.Join(args, " ")
-		if filterExpr != "" {
-			logVerbose(cmd, "filter: %s", filterExpr)
-		}
-		stages = []program.Stage{{IsFexit: isFexit, Expr: filterExpr}}
-	} else {
-		for i, m := range modes {
-			expr := ""
-			if len(args) > 0 {
-				expr = args[i]
-			}
-			logVerbose(cmd, "%s filter: %s", m, expr)
-			stages = append(stages, program.Stage{IsFexit: m == "exit", Expr: expr})
-		}
-	}
-	multiPoint := len(stages) > 1
-
-	useDSL, err := resolveFilterSyntax(cmd)
-	if err != nil {
-		return err
-	}
-	if multiPoint {
-		for _, st := range stages {
-			if !st.IsFexit && st.Expr == "" && emit != program.EmitExit {
-				fmt.Fprintf(os.Stderr, "warning: no entry filter — every packet is copied into the hold slot until its exit verdict is known\n")
-			}
-		}
-		if rt, err := os.ReadFile("/sys/kernel/realtime"); err == nil && strings.TrimSpace(string(rt)) == "1" {
-			fmt.Fprintf(os.Stderr, "warning: PREEMPT_RT kernel: the per-CPU hold of a gated capture assumes the fentry and fexit of one invocation run back to back; pairs may be dropped\n")
-		}
-		logVerbose(cmd, "gated capture: entry AND exit, emit=%s", cmd.String("emit"))
-	}
-	if multiPoint {
-		if err := rec.unsupported("a gated (entry + exit) capture"); err != nil {
-			return err
-		}
-	}
-	if cmd.Bool("raw-dump") {
-		if err := rec.unsupported("--raw-dump"); err != nil {
-			return err
-		}
-	}
-	layouts, err := rec.layouts(targets, filters)
-	if err != nil {
-		return err
-	}
-	for _, m := range rec.omitted(targets, filters) {
-		logVerbose(cmd, "%s", m)
-	}
-	followEnabled := !cmd.Bool("no-follow") && !multiPoint
-	loadProbe := captureLoadProbe(followEnabled)
-	probe, err := loadProbe(targets, stages, filters, useDSL, sets, emit, layouts)
-	if err != nil {
-		return err
-	}
-	printTargetDiagnostics(os.Stderr, probe.TargetDiagnostics)
-	printPartialCoverage(os.Stderr, len(targets), probe.AttachedTargetIndices)
-	printProbeWarnings(probe)
-
-	attached := attachedTargets(targets, probe.AttachedTargetIndices)
-	iface := ""
-	if len(targets) == 1 {
-		iface = infos[0].IfaceName
-	}
-	label := captureTargetLabel(attached, iface)
-	h, ok := hook.ByProgramType(attached[0].EffectiveHookType())
-	if !ok {
-		return hook.UnsupportedTypeError(targets[0].Type)
-	}
-	cfg := outputConfigFor(h, isFexit)
-	if isFexit && len(cmd.StringSlice("func")) > 0 {
-		// Explicit capture points can return application values unrelated to
-		// the enclosing hook's verdict. Keep their raw bits in the pcap name.
-		cfg.RawReturn = true
-		cfg.Actions = []output.ActionName{{Value: 0, Name: "return:0x00000000"}}
-	}
-	cfg.MultiPoint = multiPoint
-	if layouts != nil {
-		recordOutput(&cfg, targets, layouts, probe.AttachedTargetIndices, isFexit)
-		for _, i := range probe.AttachedTargetIndices {
-			l := layouts[i]
-			if l != nil {
-				logVerbose(cmd, "record %s at %s (id=%d)", l.Mode, targets[i].FuncName, targets[i].ProgID)
-			}
-		}
-	}
-	var following *followManager
-	if followEnabled {
-		fc := followConfig{filters: resolveFilters, stderr: os.Stderr, boundaryID: boundaryID, startedAt: startedAt,
-			lock: program.LockFollowers, logf: func(format string, args ...any) { logVerbose(cmd, format, args...) }}
-		if layouts != nil {
-			fc.layout = rec.layout
-		}
-		fc.newClient = func(hooks []string, handle follow.Handler) followClient {
-			return follow.NewClient(hooks, handle, follow.Options{Logf: fc.logf})
-		}
-		following = newFollowManager(probe, &kernelFollowSource{hook: h, allowSlot: cmd.Bool("allow-dispatcher-slot")},
-			targets, probe.AttachedTargetIndices, fc)
-	}
-	return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("%s, mode=%s", label, mode), sets, following)
+	return observer.capture()
 }
 
 type captureProbeLoader func([]attach.Target, []program.Stage, []filter.TargetFilters, bool, []*setmap.Set, program.Emit, []*record.Layout) (*program.Probe, error)
@@ -1356,19 +918,7 @@ func epbBytes(w *output.Writer, _ []capture.Packet) uint64 {
 // tag files into <base>.<tag><ext> on a clean shutdown.
 func captureLoopShardedSplit(cmd *cli.Command, inners []*ebpf.Map, cfg output.Config, label, basePath string, caps *byteCaps, sets []*setmap.Set, fin *tagFinalizer, ctl *captureControl) (retErr error) {
 	cfg.OnError = ctl.outputErr.record
-	// One tag->writer map per shard; only ever touched by that shard's
-	// goroutine (writeShard runs single-threaded per shardIdx). The entry
-	// caches the tag's shared byte counter and finalize state so the
-	// write path never takes the byteCaps / finalizer lock.
-	type tagShard struct {
-		w   *output.Writer
-		ctr *tagCounter  // non-nil only when per-entry caps can apply (split + sets)
-		st  *tagFinState // non-nil only with --finalize-on-del
-	}
-	shardWriters := make([]map[uint32]*tagShard, len(inners))
-	for i := range shardWriters {
-		shardWriters[i] = map[uint32]*tagShard{}
-	}
+	split := newSplitShards(basePath, cfg, len(inners), caps, fin, ctl)
 	defer func() {
 		// With the finalizer active its registry is the ground truth for
 		// not-yet-closed writers: it excludes what finalize already
@@ -1378,7 +928,7 @@ func captureLoopShardedSplit(cmd *cli.Command, inners []*ebpf.Map, cfg output.Co
 			retErr = errors.Join(retErr, fin.closeAll())
 			return
 		}
-		for _, m := range shardWriters {
+		for _, m := range split.shardWriters {
 			for _, e := range m {
 				if e.w != nil {
 					retErr = errors.Join(retErr, e.w.Close())
@@ -1387,135 +937,7 @@ func captureLoopShardedSplit(cmd *cli.Command, inners []*ebpf.Map, cfg output.Co
 		}
 	}()
 
-	perTag := caps != nil && caps.perTag
-	entryFor := func(shardIdx int, tag uint32) *tagShard {
-		m := shardWriters[shardIdx]
-		if e := m[tag]; e != nil {
-			return e
-		}
-		e := &tagShard{}
-		if perTag {
-			e.ctr = caps.counterFor(tag)
-		}
-		if fin != nil {
-			e.st = fin.stateFor(tag)
-		}
-		m[tag] = e
-		return e
-	}
-
-	openWriter := func(shardIdx int, tag uint32) (*output.Writer, error) {
-		w, err := output.NewWriter(output.TagShardPath(basePath, shardIdx, tag), cfg)
-		if err != nil {
-			// Splitting opens one file (and fd) per distinct tag per CPU, so
-			// a large tag cardinality can exhaust the fd limit mid-capture;
-			// surface that cause instead of a bare "too many open files".
-			if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
-				return nil, fmt.Errorf("%w — --split-by-tag opens one file per (CPU, tag); raise `ulimit -n` or reduce the number of distinct tags", err)
-			}
-			return nil, err
-		}
-		// Keep the live file current so it is complete within a second of
-		// the last write (e.g. after its set entry is removed).
-		w.EnablePeriodicFlush(time.Second)
-		return w, nil
-	}
-
-	writeShard := func(shardIdx int, pkts []capture.Packet) error {
-		// Write same-tag runs as batches; packets from one set-map value
-		// tend to arrive together, so this stays close to WriteBatch cost.
-		for i := 0; i < len(pkts); {
-			tag := pkts[i].Tag
-			j := i + 1
-			for j < len(pkts) && pkts[j].Tag == tag {
-				j++
-			}
-			e := entryFor(shardIdx, tag)
-			if e.st != nil && e.st.finalized.Load() {
-				// Finalized (its set entry was removed and it quiesced):
-				// its writers belong to the finalizer now, which closed
-				// them before merging. Records can only appear here if
-				// the entry was re-added after finalize — drop them.
-				e.w = nil
-				warnDropped(tag, e.st)
-				ctl.limited.Add(uint64(j - i))
-				i = j
-				continue
-			}
-			if e.ctr != nil && e.ctr.capped.Load() {
-				ctl.limited.Add(uint64(j - i))
-				// Capped (possibly by another shard): drop the run and
-				// release the fd. capped is one-way, so the writer is
-				// never reopened (NewWriter would truncate the file).
-				if e.w != nil {
-					if err := e.w.Close(); err != nil {
-						if fin != nil {
-							fin.fail(tag, err)
-						}
-						return err
-					}
-					e.w = nil
-					if fin != nil {
-						fin.deregister(tag, shardIdx)
-					}
-				}
-				i = j
-				continue
-			}
-			if e.w == nil {
-				w, err := openWriter(shardIdx, tag)
-				if err != nil {
-					if fin != nil {
-						fin.fail(tag, err)
-					}
-					return err
-				}
-				e.w = w
-				if fin != nil {
-					fin.register(tag, shardIdx, w)
-				}
-			}
-
-			if err := e.w.WriteBatch(pkts[i:j]); err != nil {
-				if fin != nil {
-					fin.fail(tag, err)
-				}
-				return err
-			}
-			ctl.written.Add(uint64(j - i))
-			if caps != nil {
-				n := epbBytes(e.w, pkts[i:j])
-				if e.ctr != nil && caps.addTag(e.ctr, n) {
-					// The printed limit is the effective per-tag reduction
-					// (see effectiveLimits), not necessarily any single
-					// entry's max-bytes value.
-					fmt.Fprintf(os.Stderr, "tag %d capped at %d bytes (effective max-bytes %d)\n",
-						tag, e.ctr.bytes.Load(), e.ctr.limit.Load())
-					// Release this shard's fd right away instead of on
-					// the next sighting — traffic may stop here. Other
-					// shards close theirs when they next see the tag
-					// (their writers are not ours to touch).
-					if err := e.w.Close(); err != nil {
-						if fin != nil {
-							fin.fail(tag, err)
-						}
-						return err
-					}
-					e.w = nil
-					if fin != nil {
-						fin.deregister(tag, shardIdx)
-					}
-				}
-				if caps.totalLimit > 0 {
-					caps.addTotal(n)
-				}
-			}
-			i = j
-		}
-		return nil
-	}
-
-	return pumpShards(cmd, inners, label, writeShard, caps, sets, fin, ctl)
+	return pumpShards(cmd, inners, label, split.writeShard, caps, sets, fin, ctl)
 }
 
 // pumpShards runs the per-shard reader, handing each batch to writeShard,
@@ -1565,67 +987,15 @@ func pumpShards(cmd *cli.Command, inners []*ebpf.Map, label string, writeShard f
 	// map data, so silently-unenforced budgets deserve one stderr line
 	// while the operator is still watching.
 	if len(sets) > 0 {
-		if infos, err := unionTagInfos(sets); err == nil {
-			perTagOn := caps != nil && caps.perTag
-			if perTagOn {
-				caps.refreshLimits(infos)
-			}
-			hasCapEntry := false
-			for _, in := range infos {
-				if in.Tag != 0 && in.MaxBytes > 0 {
-					hasCapEntry = true
-					break
-				}
-			}
-			if hasCapEntry && !perTagOn {
-				fmt.Fprintf(os.Stderr, "warning: set entries carry max-bytes caps, but per-entry caps are only enforced with --split-by-tag on a cap-capable map layout — they will be ignored in this run\n")
-			}
-			if exitWhenCapped && !hasCapEntry {
-				if perTagOn {
-					fmt.Fprintf(os.Stderr, "warning: no set entry currently carries max-bytes; --exit-when-capped will not trigger until one is added\n")
-				} else {
-					fmt.Fprintf(os.Stderr, "warning: no attached set layout can carry max-bytes (plain tag value); --exit-when-capped can never trigger in this run — recreate the map with the default --value layout to use per-entry caps\n")
-				}
-			}
-		} else if caps != nil && caps.perTag {
-			fmt.Fprintf(os.Stderr, "warning: reading set map entries: %v (per-entry caps start unenforced)\n", err)
-		}
+		seedCapLimits(sets, caps, exitWhenCapped)
 	}
 
-	var stop func()
-	var readerErr func() error
-	var readerFailure <-chan struct{}
-	readerLabel := "ringbuf.Reader"
-	if fastReader {
-		fr, err := capture.NewFastShardedReader(inners)
-		if err != nil {
-			return err
-		}
-		stop, err = fr.RunShardsFast(sink)
-		readerErr = fr.Err
-		readerFailure = fr.Failures()
-		ctl.barrier = fr.Barrier
-		ctl.stats = fr.Stats()
-		if err != nil {
-			return err
-		}
-		readerLabel = "fastrb (mmap bypass)"
-	} else {
-		r, err := capture.NewShardedReader(inners)
-		if err != nil {
-			return err
-		}
-		stop, err = r.RunShards(sink)
-		readerErr = r.Err
-		readerFailure = r.Failures()
-		ctl.barrier = r.Barrier
-		ctl.stats = r.Stats()
-		if err != nil {
-			return err
-		}
+	reader, err := ctl.startShardReader(fastReader, inners, sink)
+	if err != nil {
+		return err
 	}
 
-	stop = ctl.stopBeforeDrain(stop, readerErr, failure)
+	stop := ctl.stopBeforeDrain(reader.stop, reader.err, failure)
 	if fin != nil {
 		fin.begin = func(tag uint32) (func() (bool, error), error) {
 			if ctl.blockTag == nil || ctl.barrier == nil {
@@ -1645,53 +1015,28 @@ func pumpShards(cmd *cli.Command, inners []*ebpf.Map, label string, writeShard f
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sig)
 
-	fmt.Fprintf(os.Stderr, "capturing (%s, %s, %d shards via %s)...\n", label, mode, len(inners), readerLabel)
+	fmt.Fprintf(os.Stderr, "capturing (%s, %s, %d shards via %s)...\n", label, mode, len(inners), reader.label)
 
 	// Poll only when something can actually end the capture early or
 	// needs a periodic decision (per-entry caps need the ~1s snapshot
 	// to refresh limits and park capped entries).
 	needSnapshot := exitWhenCapped || fin != nil || (caps != nil && caps.perTag)
 	needPoll := count > 0 || caps != nil || needSnapshot
+	wait := captureWait{sig: sig, reader: reader, failure: failure}
 	if needPoll {
 		// Same 10 ms poll as -c; the set-map iteration costs syscalls,
 		// so one shared ~1s lifecycle tick handles the limit refresh,
 		// the state transitions, the exit decision, and the finalizer
 		// (see capLifecycle.tick for the ordering contract).
-		lc := newCapLifecycle(caps, fin, sets, cmd.String("write"), exitWhenCapped)
-		for it := 0; ; it++ {
-			select {
-			case <-readerFailure:
-				failure.record(readerErr())
-				goto done
-			case <-failure.done:
-				goto done
-			case <-sig:
-				goto done
-			default:
-				if count > 0 && captured.Load() >= count {
-					goto done
-				}
-				if caps != nil && caps.totalReached() {
-					fmt.Fprintf(os.Stderr, "\ntotal output cap reached (--max-bytes %d); stopping\n", caps.totalLimit)
-					goto done
-				}
-				if needSnapshot && it%100 == 0 && lc.tick() {
-					goto done
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+		limits := captureLimits{count: count, captured: &captured, caps: caps, snapshot: needSnapshot,
+			lifecycle: newCapLifecycle(caps, fin, sets, cmd.String("write"), exitWhenCapped)}
+		for it := 0; !wait.ended() && !limits.reached(it); it++ {
+			time.Sleep(10 * time.Millisecond)
 		}
 	} else {
-		select {
-		case <-sig:
-		case <-readerFailure:
-			failure.record(readerErr())
-			goto done
-		case <-failure.done:
-		}
+		wait.block()
 	}
 
-done:
 	stop()
 	fmt.Fprintf(os.Stderr, "\n%d packets captured\n", ctl.written.Load()+ctl.nullRecords.Load())
 	if fin != nil {
@@ -1711,43 +1056,9 @@ func captureLoopShardedRaw(cmd *cli.Command, inners []*ebpf.Map, label, basePath
 	}
 
 	offset := capture.WallOffsetNs
-	inMemMiB := cmd.Int("in-memory-buffer")
-	writers := make([]output.Sink, len(inners))
-	// Parallelise writer init: each in-memory writer mmaps and
-	// MAP_POPULATE-prefaults its buffer (page-allocation blocks for
-	// the full buffer size), so sequential init across all shards
-	// would visibly delay capture start.
-	var initWg sync.WaitGroup
-	initErrs := make([]error, len(inners))
-	for i := range inners {
-		initWg.Add(1)
-		go func(i int) {
-			defer initWg.Done()
-			path := fmt.Sprintf("%s.W%d.cpu%d.raw", basePath, offset, i)
-			var w output.Sink
-			var err error
-			if inMemMiB > 0 {
-				w, err = output.NewInMemoryRawDumpWriter(path, offset, int(inMemMiB)*1024*1024)
-			} else {
-				w, err = output.NewRawDumpWriter(path, offset)
-			}
-			if err != nil {
-				initErrs[i] = err
-				return
-			}
-			writers[i] = w
-		}(i)
-	}
-	initWg.Wait()
-	for i, err := range initErrs {
-		if err != nil {
-			for _, prev := range writers {
-				if prev != nil {
-					_ = prev.Close()
-				}
-			}
-			return fmt.Errorf("opening raw-dump writer %d: %w", i, err)
-		}
+	writers, err := openRawDumpWriters(basePath, offset, cmd.Int("in-memory-buffer"), len(inners))
+	if err != nil {
+		return err
 	}
 	defer func() {
 		for _, w := range writers {
@@ -1806,77 +1117,28 @@ func captureLoopShardedRaw(cmd *cli.Command, inners []*ebpf.Map, label, basePath
 		}
 		return err
 	}
-	var stop func()
-	var readerErr func() error
-	var readerFailure <-chan struct{}
-	if fastReader {
-		fr, err := capture.NewFastShardedReader(inners)
-		if err != nil {
-			return err
-		}
-		stop, err = fr.RunRawShardsFast(rawSink)
-		readerErr = fr.Err
-		readerFailure = fr.Failures()
-		ctl.barrier = fr.Barrier
-		ctl.stats = fr.Stats()
-		if err != nil {
-			return err
-		}
-	} else {
-		r, err := capture.NewShardedReader(inners)
-		if err != nil {
-			return err
-		}
-		stop, err = r.RunRawShards(rawSink)
-		readerErr = r.Err
-		readerFailure = r.Failures()
-		ctl.barrier = r.Barrier
-		ctl.stats = r.Stats()
-		if err != nil {
-			return err
-		}
+	reader, err := ctl.startRawShardReader(fastReader, inners, rawSink)
+	if err != nil {
+		return err
 	}
 
-	stop = ctl.stopBeforeDrain(stop, readerErr, failure)
-	readerLabel := "ringbuf.Reader"
-	if fastReader {
-		readerLabel = "fastrb (mmap bypass)"
-	}
+	stop := ctl.stopBeforeDrain(reader.stop, reader.err, failure)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sig)
 
 	fmt.Fprintf(os.Stderr, "capturing (%s, sharded raw-dump, %d shards via %s, wall_offset_ns=%d)...\n",
-		label, len(inners), readerLabel, offset)
+		label, len(inners), reader.label, offset)
 
+	wait := captureWait{sig: sig, reader: reader, failure: failure}
 	if count > 0 {
-		for {
-			select {
-			case <-readerFailure:
-				failure.record(readerErr())
-				goto done
-			case <-failure.done:
-				goto done
-			case <-sig:
-				goto done
-			default:
-				if captured.Load() >= count {
-					goto done
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+		for !wait.ended() && captured.Load() < count {
+			time.Sleep(10 * time.Millisecond)
 		}
 	} else {
-		select {
-		case <-sig:
-		case <-readerFailure:
-			failure.record(readerErr())
-			goto done
-		case <-failure.done:
-		}
+		wait.block()
 	}
 
-done:
 	stop()
 	var total uint64
 	for i := range shardCounts {
@@ -1886,19 +1148,8 @@ done:
 	// Close writers eagerly so flushAll() runs before we print the
 	// durability summary; the deferred Close becomes a no-op for
 	// nil'd slots.
-	var anomalies output.WriteAnomalies
-	for i, w := range writers {
-		if w == nil {
-			continue
-		}
-		if cerr := w.Close(); cerr != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("closing raw shard %d: %w", i, cerr))
-		}
-		if r, ok := w.(output.AnomalyReporter); ok {
-			anomalies.Add(r.Anomalies())
-		}
-		writers[i] = nil
-	}
+	anomalies, closeErr := closeRawDumpWriters(writers)
+	retErr = closeErr
 	fmt.Fprintf(os.Stderr, "\n%d packets captured (raw-dump)\n", total)
 	if anomalies.Any() {
 		retErr = errors.Join(retErr, fmt.Errorf("raw output lost data: flush_errors=%d short_writes=%d bytes_lost=%d", anomalies.FlushErrors, anomalies.ShortWrites, anomalies.BytesLost))
@@ -1911,6 +1162,68 @@ done:
 		reportLatencySamples(cmd.String("latency-sample-output"))
 	}
 	return errors.Join(retErr, failure.err())
+}
+
+// openRawDumpWriters opens one raw-dump writer per shard, in memory when
+// inMemMiB is set. On a failure it closes the writers that did open.
+func openRawDumpWriters(basePath string, offset uint64, inMemMiB, shards int) ([]output.Sink, error) {
+	writers := make([]output.Sink, shards)
+	// Parallelise writer init: each in-memory writer mmaps and
+	// MAP_POPULATE-prefaults its buffer (page-allocation blocks for
+	// the full buffer size), so sequential init across all shards
+	// would visibly delay capture start.
+	var initWg sync.WaitGroup
+	initErrs := make([]error, shards)
+	for i := range shards {
+		initWg.Add(1)
+		go func(i int) {
+			defer initWg.Done()
+			path := fmt.Sprintf("%s.W%d.cpu%d.raw", basePath, offset, i)
+			var w output.Sink
+			var err error
+			if inMemMiB > 0 {
+				w, err = output.NewInMemoryRawDumpWriter(path, offset, inMemMiB*1024*1024)
+			} else {
+				w, err = output.NewRawDumpWriter(path, offset)
+			}
+			if err != nil {
+				initErrs[i] = err
+				return
+			}
+			writers[i] = w
+		}(i)
+	}
+	initWg.Wait()
+	for i, err := range initErrs {
+		if err != nil {
+			for _, prev := range writers {
+				if prev != nil {
+					_ = prev.Close()
+				}
+			}
+			return nil, fmt.Errorf("opening raw-dump writer %d: %w", i, err)
+		}
+	}
+	return writers, nil
+}
+
+// closeRawDumpWriters closes every open raw-dump writer and clears its
+// slot. It returns the write-path anomalies the writers counted and the
+// close errors, joined.
+func closeRawDumpWriters(writers []output.Sink) (anomalies output.WriteAnomalies, retErr error) {
+	for i, w := range writers {
+		if w == nil {
+			continue
+		}
+		if cerr := w.Close(); cerr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("closing raw shard %d: %w", i, cerr))
+		}
+		if r, ok := w.(output.AnomalyReporter); ok {
+			anomalies.Add(r.Anomalies())
+		}
+		writers[i] = nil
+	}
+	return anomalies, retErr
 }
 
 // reportLatencySamples drains capture.LatencySamples (filled by the

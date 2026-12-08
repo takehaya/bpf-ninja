@@ -204,35 +204,16 @@ func checkChainShape(layers []*ir.LayerInstance) error {
 	}
 	for i, l := range layers {
 		if l.Alternation != nil {
-			for _, alt := range l.Alternation {
-				if alt.Alternation != nil || alt.Quant != ast.QuantOne {
-					return errorf(alt.Pos, "alternatives cannot carry quantifiers or nest alternation groups")
-				}
-				for _, parent := range runtimeParents(layers, i) {
-					if c := alt.Spec.SelectDispatchConst(parent.Spec.Name); c == nil || c.Type != vocab.DispatchField {
-						return errorf(alt.Pos, "alternative %s needs a field dispatch under %s (to be told apart from the other alternatives)", alt.Spec.Name, parent.Spec.Name)
-					}
-				}
+			if err := checkAlternatives(layers, i); err != nil {
+				return err
 			}
 			continue
 		}
-		// A layer that can repeat dispatches its second and later
-		// instances against its own protocol, which needs a declared
-		// constant: self-validation is not a chain link (spec D-037).
-		if l.CanRepeat() && l.Spec.SelectDispatchConst(l.Spec.Name) == nil {
-			self := strings.ToUpper(l.Spec.Name)
-			return errorf(l.Pos, "repeated %s needs a dispatch constant under itself (declare KUNAI_%s_%s_<FIELD> or KUNAI_%s_%s_NO_CHECK in %s.p4); without one it can be optional (`?`), not repeated", l.Spec.Name, self, self, self, self, l.Spec.Name)
+		if err := checkSelfDispatch(l); err != nil {
+			return err
 		}
-		// An open bound stands for MAX_DEPTH instances (spec evalProtoLayer:
-		// fuel := m.getD maxDepth), so `{n,}` with n above it can never be
-		// satisfied: the spec's `iterate` runs out of fuel below the minimum
-		// and makes the filter ill-typed rather than always false.
-		if l.Quant == ast.QuantRange && l.RangeMax < 0 && l.RangeMin > l.Spec.ChainDepth() {
-			bound := fmt.Sprintf("the default MAX_DEPTH (%d)", l.Spec.ChainDepth())
-			if l.Spec.MaxDepth != 0 {
-				bound = fmt.Sprintf("%s_MAX_DEPTH (%d)", strings.ToUpper(l.Spec.Name), l.Spec.MaxDepth)
-			}
-			return errorf(l.Pos, "{%d,} on %s: the minimum exceeds %s, the bound an open quantifier stands for", l.RangeMin, l.Spec.Name, bound)
+		if err := checkOpenBound(l); err != nil {
+			return err
 		}
 		if i == 0 {
 			continue
@@ -240,6 +221,53 @@ func checkChainShape(layers []*ir.LayerInstance) error {
 		if err := checkNoCheckAbsence(l, layers[i-1]); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// checkAlternatives refuses a member of the alternation group at
+// layers[i] that carries a quantifier or nests a group, or that has no
+// field dispatch under a layer that can precede the group at run time.
+func checkAlternatives(layers []*ir.LayerInstance, i int) error {
+	for _, alt := range layers[i].Alternation {
+		if alt.Alternation != nil || alt.Quant != ast.QuantOne {
+			return errorf(alt.Pos, "alternatives cannot carry quantifiers or nest alternation groups")
+		}
+		for _, parent := range runtimeParents(layers, i) {
+			if c := alt.Spec.SelectDispatchConst(parent.Spec.Name); c == nil || c.Type != vocab.DispatchField {
+				return errorf(alt.Pos, "alternative %s needs a field dispatch under %s (to be told apart from the other alternatives)", alt.Spec.Name, parent.Spec.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// checkSelfDispatch refuses a layer that can repeat when its protocol
+// declares no dispatch constant under itself.
+func checkSelfDispatch(l *ir.LayerInstance) error {
+	// A layer that can repeat dispatches its second and later
+	// instances against its own protocol, which needs a declared
+	// constant: self-validation is not a chain link (spec D-037).
+	if l.CanRepeat() && l.Spec.SelectDispatchConst(l.Spec.Name) == nil {
+		self := strings.ToUpper(l.Spec.Name)
+		return errorf(l.Pos, "repeated %s needs a dispatch constant under itself (declare KUNAI_%s_%s_<FIELD> or KUNAI_%s_%s_NO_CHECK in %s.p4); without one it can be optional (`?`), not repeated", l.Spec.Name, self, self, self, self, l.Spec.Name)
+	}
+	return nil
+}
+
+// checkOpenBound refuses an open quantifier `{n,}` whose minimum exceeds
+// the depth the open bound stands for.
+func checkOpenBound(l *ir.LayerInstance) error {
+	// An open bound stands for MAX_DEPTH instances (spec evalProtoLayer:
+	// fuel := m.getD maxDepth), so `{n,}` with n above it can never be
+	// satisfied: the spec's `iterate` runs out of fuel below the minimum
+	// and makes the filter ill-typed rather than always false.
+	if l.Quant == ast.QuantRange && l.RangeMax < 0 && l.RangeMin > l.Spec.ChainDepth() {
+		bound := fmt.Sprintf("the default MAX_DEPTH (%d)", l.Spec.ChainDepth())
+		if l.Spec.MaxDepth != 0 {
+			bound = fmt.Sprintf("%s_MAX_DEPTH (%d)", strings.ToUpper(l.Spec.Name), l.Spec.MaxDepth)
+		}
+		return errorf(l.Pos, "{%d,} on %s: the minimum exceeds %s, the bound an open quantifier stands for", l.RangeMin, l.Spec.Name, bound)
 	}
 	return nil
 }
@@ -489,42 +517,7 @@ func addChainRootWarning(p *ir.Program, f *ast.Filter, opts Options) {
 // into the same slot — codegen's per-alt advance logic guarantees
 // whichever alt matched is the one whose R4 entry was just stored.
 func markRuntimeOffsetLayers(p *ir.Program) {
-	// A layer makes every later layer's start offset runtime-variable
-	// when it is a heterogeneous-size alternation or has a variable-
-	// length body (parser-machine trailer / pkt.advance skip). A
-	// uniform-size alt group is not heterogeneous, but a member with a
-	// variable-length body still shifts post-alt offsets on the branch
-	// that matches it (e.g. `(vxlan|geneve)` — both 8-byte fixed, but
-	// geneve carries an opt_len-driven options trailer), so the alt
-	// members are checked too.
-	hasVarBody := func(l *ir.LayerInstance) bool {
-		return l != nil && l.Spec != nil && l.Spec.HasVariableLayout()
-	}
-	// A quantified layer is a boundary too: how many headers it matched
-	// (zero included) decides where everything after it starts, and its
-	// own presence and last-instance start are runtime facts (D-003).
-	isRuntimeBoundary := func(l *ir.LayerInstance) bool {
-		return ir.IsHeterogeneousAlt(l) || hasVarBody(l) || slices.ContainsFunc(l.Alternation, hasVarBody) || l.Quant != ast.QuantOne
-	}
-	boundary := -1
-	for i, l := range p.Layers {
-		if l == nil {
-			continue
-		}
-		l.LayerPos = i
-		for _, alt := range l.Alternation {
-			if alt != nil {
-				alt.LayerPos = i
-			}
-		}
-		// The earliest runtime boundary fixes the point past which every
-		// later layer's start offset is runtime, so downstream where /
-		// capture reads must address through the per-layer entry slot
-		// instead of a compile-time prefix.
-		if boundary == -1 && isRuntimeBoundary(l) {
-			boundary = i
-		}
-	}
+	boundary := assignLayerPositions(p.Layers)
 	if boundary == -1 {
 		return
 	}
@@ -533,14 +526,7 @@ func markRuntimeOffsetLayers(p *ir.Program) {
 	// where read tests which member matched before it uses the slot. A
 	// capture target does not read the slot (its length is a static upper
 	// bound), so it is not a reason to mark the member.
-	hetAltMember := map[*ir.LayerInstance]bool{}
-	for _, l := range p.Layers {
-		if ir.IsHeterogeneousAlt(l) {
-			for _, alt := range l.Alternation {
-				hetAltMember[alt] = true
-			}
-		}
-	}
+	hetAltMember := heterogeneousAltMembers(p.Layers)
 	// A quantified layer marks itself (its slot carries presence and the
 	// last instance); a het-alt / variable-body boundary layer does not,
 	// since its own start is still the static prefix.
@@ -577,4 +563,67 @@ func markRuntimeOffsetLayers(p *ir.Program) {
 			visitField(f)
 		}
 	}
+}
+
+// assignLayerPositions sets LayerPos on every layer and alt member and
+// returns the index of the earliest runtime boundary, -1 when the chain
+// has none.
+func assignLayerPositions(layers []*ir.LayerInstance) int {
+	boundary := -1
+	for i, l := range layers {
+		if l == nil {
+			continue
+		}
+		l.LayerPos = i
+		for _, alt := range l.Alternation {
+			if alt != nil {
+				alt.LayerPos = i
+			}
+		}
+		// The earliest runtime boundary fixes the point past which every
+		// later layer's start offset is runtime, so downstream where /
+		// capture reads must address through the per-layer entry slot
+		// instead of a compile-time prefix.
+		if boundary == -1 && isRuntimeBoundary(l) {
+			boundary = i
+		}
+	}
+	return boundary
+}
+
+// hasVarBody reports whether l has a variable-length layer body.
+func hasVarBody(l *ir.LayerInstance) bool {
+	return l != nil && l.Spec != nil && l.Spec.HasVariableLayout()
+}
+
+// isRuntimeBoundary reports whether l makes the start offset of every
+// later layer a runtime fact.
+func isRuntimeBoundary(l *ir.LayerInstance) bool {
+	// A layer makes every later layer's start offset runtime-variable
+	// when it is a heterogeneous-size alternation or has a variable-
+	// length body (parser-machine trailer / pkt.advance skip). A
+	// uniform-size alt group is not heterogeneous, but a member with a
+	// variable-length body still shifts post-alt offsets on the branch
+	// that matches it (e.g. `(vxlan|geneve)` — both 8-byte fixed, but
+	// geneve carries an opt_len-driven options trailer), so the alt
+	// members are checked too.
+	//
+	// A quantified layer is a boundary too: how many headers it matched
+	// (zero included) decides where everything after it starts, and its
+	// own presence and last-instance start are runtime facts (D-003).
+	return ir.IsHeterogeneousAlt(l) || hasVarBody(l) || slices.ContainsFunc(l.Alternation, hasVarBody) || l.Quant != ast.QuantOne
+}
+
+// heterogeneousAltMembers collects the members of every heterogeneous-
+// size alternation group in the chain.
+func heterogeneousAltMembers(layers []*ir.LayerInstance) map[*ir.LayerInstance]bool {
+	hetAltMember := map[*ir.LayerInstance]bool{}
+	for _, l := range layers {
+		if ir.IsHeterogeneousAlt(l) {
+			for _, alt := range l.Alternation {
+				hetAltMember[alt] = true
+			}
+		}
+	}
+	return hetAltMember
 }

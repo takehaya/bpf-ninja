@@ -228,74 +228,18 @@ func LoadMultiPointRecordFollow(targets []attach.Target, stages []Stage, filters
 }
 
 func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []filter.TargetFilters, useDSL bool, sets []*setmap.Set, emit Emit, records []*record.Layout, following bool) (*Probe, error) {
-	if records != nil && (len(records) != len(targets) || len(stages) != 1 || len(targets) > 255) {
-		return nil, fmt.Errorf("a recording capture takes one stage and one layout per target (1..255 targets)")
-	}
-	if len(targets) == 0 {
-		return nil, fmt.Errorf("no attach targets")
-	}
-	if len(stages) == 0 {
-		return nil, fmt.Errorf("no capture stages")
-	}
-	gated := len(stages) > 1
-	if gated {
-		if len(stages) != 2 || stages[0].IsFexit == stages[1].IsFexit {
-			return nil, fmt.Errorf("a gated capture takes exactly one entry and one exit stage")
-		}
-		if stages[0].IsFexit { // entry first, so comp[0] is the entry stage
-			stages = []Stage{stages[1], stages[0]}
-		}
-		if len(targets) != 1 {
-			return nil, fmt.Errorf("a gated (entry + exit) capture takes exactly one target function; the per-CPU hold cannot follow nested or multi-stage targets")
-		}
-		if err := checkGatedTailCallTarget(targets[0].Program, targets[0].FuncName); err != nil {
-			return nil, err
-		}
-	}
-	if filters != nil && len(filters) != len(targets) {
-		return nil, fmt.Errorf("filters length %d does not match %d targets", len(filters), len(targets))
+	stages, gated, err := checkCaptureShape(targets, stages, filters, records)
+	if err != nil {
+		return nil, err
 	}
 	progType := targets[0].EffectiveHookType()
-	h, ok := hook.ByProgramType(progType)
-	if !ok {
-		return nil, hook.UnsupportedTypeError(progType)
+	h, err := sharedTargetHook(targets, progType)
+	if err != nil {
+		return nil, err
 	}
-	// Same-hook, not same-progType: SchedCLS and SchedACT targets share
-	// the tc hook (identical prologue and capabilities) and may mix.
-	for _, t := range targets[1:] {
-		th, tok := hook.ByProgramType(t.EffectiveHookType())
-		if !tok {
-			return nil, hook.UnsupportedTypeError(t.Type)
-		}
-		if th != h {
-			return nil, fmt.Errorf("mixed target hooks (%s and %s); attach one bpf-ninja per hook", h.Kind, th.Kind)
-		}
-	}
-
-	// One compile per stage: entry and exit see different packet
-	// layouts and capabilities (the verdict only exists at exit).
-	comp := make([]compiledStage, len(stages))
-	var anyFexit, anyMain bool
-	for i, st := range stages {
-		// DSL `field in @set` extracts packet fields into a host key buffer;
-		// build the slot resolver so kunai emits the extraction stores.
-		var slots *pktSetSlots
-		if len(sets) > 0 {
-			slots = newPktSetSlots(sets)
-		}
-		out, err := compileFilterWithSlots(st.Expr, useDSL, st.IsFexit, progType, slots)
-		if slots != nil && slots.allocErr() != nil {
-			return nil, slots.allocErr() // clearer than the downstream codegen error
-		}
-		if err != nil {
-			return nil, err
-		}
-		if SnaplenOverride > 0 {
-			out.Capture.MaxCapLen = SnaplenOverride
-		}
-		comp[i] = compiledStage{out: out, slots: slots, pktRefs: referencedSets(out.Extractions)}
-		anyFexit = anyFexit || st.IsFexit
-		anyMain = anyMain || len(out.Main) > 0
+	comp, anyFexit, anyMain, err := compileStages(stages, useDSL, progType, sets)
+	if err != nil {
+		return nil, err
 	}
 
 	label, _ := tracingLabel(anyFexit)
@@ -328,36 +272,11 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 	holdFD, holdStopFD := 0, 0
 	entryCapLen := 0
 	if gated {
-		entryCapLen = comp[0].out.Capture.MaxCapLen
-		if entryCapLen <= 0 {
-			entryCapLen = defaultCapLen
-		}
-		holdSize := holdHdr
-		if emit != EmitExit {
-			holdSize += entryCapLen
-		}
-		holdMap, err := ebpf.NewMap(&ebpf.MapSpec{
-			Name: "ninja_gated_hold", Type: ebpf.PerCPUArray,
-			KeySize: 4, ValueSize: uint32(holdSize), MaxEntries: uint32(holdSlots),
-		})
+		holdFD, holdStopFD, entryCapLen, err = probe.createGatedHold(comp[0].out.Capture.MaxCapLen, emit)
 		if err != nil {
 			_ = probe.Close()
-			return nil, fmt.Errorf("creating hold map: %w", err)
+			return nil, err
 		}
-		probe.maps = append(probe.maps, holdMap)
-		probe.holdMap = holdMap
-		holdFD = holdMap.FD()
-		stop, err := ebpf.NewMap(&ebpf.MapSpec{
-			Name: "ninja_hold_stop", Type: ebpf.Array,
-			KeySize: 4, ValueSize: 4, MaxEntries: 1,
-		})
-		if err != nil {
-			_ = probe.Close()
-			return nil, fmt.Errorf("creating hold stop map: %w", err)
-		}
-		probe.maps = append(probe.maps, stop)
-		probe.holdStop = stop
-		holdStopFD = stop.FD()
 	}
 
 	// Filter scratch buffer: kunai/cBPF eval cannot read xdp_buff packet
@@ -368,58 +287,23 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 	// sequentially on a CPU, so one per-CPU scratch serves all of them.
 	scratchFD := 0
 	if anyMain {
-		scratchMap, err := ebpf.NewMap(&ebpf.MapSpec{
-			Name: fmt.Sprintf("ninja_%s_sc", label), Type: ebpf.PerCPUArray,
-			KeySize: 4, ValueSize: scratchBufSize, MaxEntries: 1,
-		})
-		if err != nil {
-			_ = probe.Close()
-			return nil, fmt.Errorf("creating scratch map: %w", err)
-		}
-		probe.maps = append(probe.maps, scratchMap)
-		scratchFD = scratchMap.FD()
-	}
-
-	// Per-CPU snapshot of each filter-mode record field, written as the
-	// filter compares and read back when the block is filled, so the record
-	// is the value the condition tested rather than a re-read. Each target
-	// snapshots under its own key (attachTarget); a capture at a generated
-	// hook reserves keys for the programs it follows (AttachFollower).
-	snapFD := 0
-	maxFields := 0
-	for i := range records {
-		if records[i] != nil && records[i].Mode == record.ModeFilter {
-			maxFields = max(maxFields, len(records[i].Fields))
-		}
-	}
-	if maxFields > 0 {
-		spare := recordSnapshotEntries(targets, following) - len(targets)
-		for k := len(targets) + spare - 1; k >= len(targets); k-- {
-			probe.snapFree = append(probe.snapFree, k)
-		}
-		snapMap, err := ebpf.NewMap(&ebpf.MapSpec{
-			Name: fmt.Sprintf("ninja_%s_rec", label), Type: ebpf.PerCPUArray,
-			KeySize: 4, ValueSize: uint32(8 * maxFields), MaxEntries: uint32(len(targets) + spare),
-		})
-		if err != nil {
-			_ = probe.Close()
-			return nil, fmt.Errorf("creating record snapshot map: %w", err)
-		}
-		probe.maps = append(probe.maps, snapMap)
-		snapFD = snapMap.FD()
-	}
-
-	gateFD := 0
-	hasSets := len(sets) > 0
-	for _, tf := range filters {
-		hasSets = hasSets || len(tf.Sets) > 0
-	}
-	if hasSets {
-		gateFD, err = probe.initTagBarrier()
+		scratchFD, err = probe.createScratch(label)
 		if err != nil {
 			_ = probe.Close()
 			return nil, err
 		}
+	}
+
+	snapFD, maxFields, err := probe.createRecordSnapshot(label, targets, records, following)
+	if err != nil {
+		_ = probe.Close()
+		return nil, err
+	}
+
+	gateFD, err := probe.createSetGate(sets, filters)
+	if err != nil {
+		_ = probe.Close()
+		return nil, err
 	}
 
 	// Instructions are built per target: the packet-filter part depends
@@ -437,6 +321,207 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 		slots: len(targets), maxFields: maxFields, records: records,
 	}
 	probe.plan = plan
+	if err := probe.attachTargets(plan, targets, filters, records); err != nil {
+		_ = probe.Close()
+		return nil, err
+	}
+	return probe, nil
+}
+
+// checkCaptureShape refuses a capture whose targets, stages, filters and
+// record layouts do not fit together. It returns the stages to capture,
+// entry before exit, and whether they form a gated capture.
+func checkCaptureShape(targets []attach.Target, stages []Stage, filters []filter.TargetFilters, records []*record.Layout) ([]Stage, bool, error) {
+	if records != nil && (len(records) != len(targets) || len(stages) != 1 || len(targets) > 255) {
+		return nil, false, fmt.Errorf("a recording capture takes one stage and one layout per target (1..255 targets)")
+	}
+	if len(targets) == 0 {
+		return nil, false, fmt.Errorf("no attach targets")
+	}
+	if len(stages) == 0 {
+		return nil, false, fmt.Errorf("no capture stages")
+	}
+	gated := len(stages) > 1
+	if gated {
+		var err error
+		if stages, err = gatedStages(targets, stages); err != nil {
+			return nil, false, err
+		}
+	}
+	if filters != nil && len(filters) != len(targets) {
+		return nil, false, fmt.Errorf("filters length %d does not match %d targets", len(filters), len(targets))
+	}
+	return stages, gated, nil
+}
+
+// gatedStages checks the stages and the target of a gated (entry + exit)
+// capture and returns the stages ordered entry, exit.
+func gatedStages(targets []attach.Target, stages []Stage) ([]Stage, error) {
+	if len(stages) != 2 || stages[0].IsFexit == stages[1].IsFexit {
+		return nil, fmt.Errorf("a gated capture takes exactly one entry and one exit stage")
+	}
+	if stages[0].IsFexit { // entry first, so comp[0] is the entry stage
+		stages = []Stage{stages[1], stages[0]}
+	}
+	if len(targets) != 1 {
+		return nil, fmt.Errorf("a gated (entry + exit) capture takes exactly one target function; the per-CPU hold cannot follow nested or multi-stage targets")
+	}
+	if err := checkGatedTailCallTarget(targets[0].Program, targets[0].FuncName); err != nil {
+		return nil, err
+	}
+	return stages, nil
+}
+
+// sharedTargetHook returns the hook every target attaches through. progType
+// is the first target's effective hook type.
+func sharedTargetHook(targets []attach.Target, progType ebpf.ProgramType) (*hook.Hook, error) {
+	h, ok := hook.ByProgramType(progType)
+	if !ok {
+		return nil, hook.UnsupportedTypeError(progType)
+	}
+	// Same-hook, not same-progType: SchedCLS and SchedACT targets share
+	// the tc hook (identical prologue and capabilities) and may mix.
+	for _, t := range targets[1:] {
+		th, tok := hook.ByProgramType(t.EffectiveHookType())
+		if !tok {
+			return nil, hook.UnsupportedTypeError(t.EffectiveHookType())
+		}
+		if th != h {
+			return nil, fmt.Errorf("mixed target hooks (%s and %s); attach one bpf-ninja per hook", h.Kind, th.Kind)
+		}
+	}
+	return h, nil
+}
+
+// compileStages compiles each stage's filter and reports whether any stage
+// is an exit stage (anyFexit) and whether any has a filter body (anyMain).
+func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets []*setmap.Set) (comp []compiledStage, anyFexit, anyMain bool, err error) {
+	// One compile per stage: entry and exit see different packet
+	// layouts and capabilities (the verdict only exists at exit).
+	comp = make([]compiledStage, len(stages))
+	for i, st := range stages {
+		// DSL `field in @set` extracts packet fields into a host key buffer;
+		// build the slot resolver so kunai emits the extraction stores.
+		var slots *pktSetSlots
+		if len(sets) > 0 {
+			slots = newPktSetSlots(sets)
+		}
+		out, err := compileFilterWithSlots(st.Expr, useDSL, st.IsFexit, progType, slots)
+		if slots != nil && slots.allocErr() != nil {
+			return nil, false, false, slots.allocErr() // clearer than the downstream codegen error
+		}
+		if err != nil {
+			return nil, false, false, err
+		}
+		if SnaplenOverride > 0 {
+			out.Capture.MaxCapLen = SnaplenOverride
+		}
+		comp[i] = compiledStage{out: out, slots: slots, pktRefs: referencedSets(out.Extractions)}
+		anyFexit = anyFexit || st.IsFexit
+		anyMain = anyMain || len(out.Main) > 0
+	}
+	return comp, anyFexit, anyMain, nil
+}
+
+// createGatedHold creates the per-CPU hold slots of a gated capture and the
+// flag that stops fentry from writing them, and returns their FDs with the
+// entry capture length the hold is sized for. entryMaxCapLen is the entry
+// stage's compiled capture length.
+func (p *Probe) createGatedHold(entryMaxCapLen int, emit Emit) (holdFD, holdStopFD, entryCapLen int, err error) {
+	entryCapLen = entryMaxCapLen
+	if entryCapLen <= 0 {
+		entryCapLen = defaultCapLen
+	}
+	holdSize := holdHdr
+	if emit != EmitExit {
+		holdSize += entryCapLen
+	}
+	holdMap, err := ebpf.NewMap(&ebpf.MapSpec{
+		Name: "ninja_gated_hold", Type: ebpf.PerCPUArray,
+		KeySize: 4, ValueSize: uint32(holdSize), MaxEntries: uint32(holdSlots),
+	})
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("creating hold map: %w", err)
+	}
+	p.maps = append(p.maps, holdMap)
+	p.holdMap = holdMap
+	holdFD = holdMap.FD()
+	stop, err := ebpf.NewMap(&ebpf.MapSpec{
+		Name: "ninja_hold_stop", Type: ebpf.Array,
+		KeySize: 4, ValueSize: 4, MaxEntries: 1,
+	})
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("creating hold stop map: %w", err)
+	}
+	p.maps = append(p.maps, stop)
+	p.holdStop = stop
+	holdStopFD = stop.FD()
+	return holdFD, holdStopFD, entryCapLen, nil
+}
+
+// createScratch creates the per-CPU filter scratch buffer and returns its FD.
+func (p *Probe) createScratch(label string) (int, error) {
+	scratchMap, err := ebpf.NewMap(&ebpf.MapSpec{
+		Name: fmt.Sprintf("ninja_%s_sc", label), Type: ebpf.PerCPUArray,
+		KeySize: 4, ValueSize: scratchBufSize, MaxEntries: 1,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("creating scratch map: %w", err)
+	}
+	p.maps = append(p.maps, scratchMap)
+	return scratchMap.FD(), nil
+}
+
+// createRecordSnapshot creates the filter-record snapshot map when a target
+// records in filter mode. It returns the map's FD, 0 without one, and the
+// widest filter record (maxFields).
+//
+// Per-CPU snapshot of each filter-mode record field, written as the
+// filter compares and read back when the block is filled, so the record
+// is the value the condition tested rather than a re-read. Each target
+// snapshots under its own key (attachTarget); a capture at a generated
+// hook reserves keys for the programs it follows (AttachFollower).
+func (p *Probe) createRecordSnapshot(label string, targets []attach.Target, records []*record.Layout, following bool) (snapFD, maxFields int, err error) {
+	for i := range records {
+		if records[i] != nil && records[i].Mode == record.ModeFilter {
+			maxFields = max(maxFields, len(records[i].Fields))
+		}
+	}
+	if maxFields <= 0 {
+		return 0, maxFields, nil
+	}
+	spare := recordSnapshotEntries(targets, following) - len(targets)
+	for k := len(targets) + spare - 1; k >= len(targets); k-- {
+		p.snapFree = append(p.snapFree, k)
+	}
+	snapMap, err := ebpf.NewMap(&ebpf.MapSpec{
+		Name: fmt.Sprintf("ninja_%s_rec", label), Type: ebpf.PerCPUArray,
+		KeySize: 4, ValueSize: uint32(8 * maxFields), MaxEntries: uint32(len(targets) + spare),
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("creating record snapshot map: %w", err)
+	}
+	p.maps = append(p.maps, snapMap)
+	return snapMap.FD(), maxFields, nil
+}
+
+// createSetGate initialises the tag barrier when the capture has sets, its
+// own or in a target's arg filters, and returns the gate's FD, 0 without one.
+func (p *Probe) createSetGate(sets []*setmap.Set, filters []filter.TargetFilters) (int, error) {
+	hasSets := len(sets) > 0
+	for _, tf := range filters {
+		hasSets = hasSets || len(tf.Sets) > 0
+	}
+	if !hasSets {
+		return 0, nil
+	}
+	return p.initTagBarrier()
+}
+
+// attachTargets attaches the plan's observers to every target, in order, and
+// records which targets attached and which were refused. It fails when a
+// target fails the whole load or when no target attached.
+func (p *Probe) attachTargets(plan *attachPlan, targets []attach.Target, filters []filter.TargetFilters, records []*record.Layout) error {
 	var results targetAttachResults
 	for i, t := range targets {
 		var tf filter.TargetFilters
@@ -447,11 +532,10 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 		if records != nil {
 			rec = records[i]
 		}
-		notes, reason, err := probe.attachTarget(plan, i, i, t, tf, rec)
+		notes, reason, err := p.attachTarget(plan, i, i, t, tf, rec)
 		results.diagnostics = append(results.diagnostics, notes...)
 		if err != nil && reason == "" {
-			_ = probe.Close()
-			return nil, err
+			return err
 		}
 		if err != nil {
 			results.refused(t, reason, err)
@@ -460,12 +544,11 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 		results.didAttach(i)
 	}
 	if err := results.err(); err != nil {
-		_ = probe.Close()
-		return nil, err
+		return err
 	}
-	probe.TargetDiagnostics = results.diagnostics
-	probe.AttachedTargetIndices = results.attached
-	return probe, nil
+	p.TargetDiagnostics = results.diagnostics
+	p.AttachedTargetIndices = results.attached
+	return nil
 }
 
 func recordSnapshotEntries(targets []attach.Target, following bool) int {
@@ -511,6 +594,25 @@ type attachPlan struct {
 	records          []*record.Layout
 }
 
+// targetSite is what the observers of one target are built from beside the
+// plan: its filters, its site and its record.
+type targetSite struct {
+	filters filter.TargetFilters
+	slot    int            // the target writes site id slot+1
+	rec     *record.Layout // nil records nothing
+	snap    *fieldSnap     // the snapshot of a filter-mode record's fields, nil without one
+}
+
+// targetSite returns the site of the target at slot. A record in filter mode
+// snapshots its fields under snapKey.
+func (plan *attachPlan) targetSite(slot, snapKey int, tf filter.TargetFilters, rec *record.Layout) targetSite {
+	var snap *fieldSnap
+	if rec != nil && rec.Mode == record.ModeFilter {
+		snap = &fieldSnap{fd: plan.snapFD, key: snapKey, layout: rec}
+	}
+	return targetSite{filters: tf, slot: slot, rec: rec, snap: snap}
+}
+
 // attachTarget builds and attaches the observers of t, one per stage. slot
 // is the target's site: it writes site id slot+1. It snapshots filter fields
 // under snapKey (the slot for an initial target); rec is its record layout
@@ -523,34 +625,11 @@ type attachPlan struct {
 func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) (notes []attach.TargetDiagnostic, reason string, err error) {
 	h := plan.hook
 	startProgs, startLinks := len(p.progs), len(p.links)
-	defer func() {
-		if err != nil {
-			p.links = closeTargetResources(p.links, startLinks)
-			p.progs = closeTargetResources(p.progs, startProgs)
-			return
-		}
-		if p.owner == nil {
-			p.owner = map[*ebpf.Program]uint32{}
-		}
-		for _, pr := range p.progs[startProgs:] {
-			p.owner[pr] = t.ProgID
-		}
-	}()
-	var snap *fieldSnap
-	if rec != nil && rec.Mode == record.ModeFilter {
-		snap = &fieldSnap{fd: plan.snapFD, key: snapKey, layout: rec}
-	}
-	static := false
-	if (h.Kind == hook.KindXDP || h.Kind == hook.KindTC || h.Kind == hook.KindCgroupSKB || h.Kind == hook.KindNetfilter) && t.FuncName != "" {
-		spec, specErr := p.extensionGuard.Spec(t.Program)
-		if specErr != nil {
-			return notes, attach.TargetStaticCtxRefused, specErr
-		}
-		var fn *btf.Func
-		if specErr := spec.TypeByName(t.FuncName, &fn); specErr != nil {
-			return notes, attach.TargetStaticCtxRefused, specErr
-		}
-		static = fn.Linkage == btf.StaticFunc
+	defer func() { p.settleTarget(t, startProgs, startLinks, err) }()
+	site := plan.targetSite(slot, snapKey, tf, rec)
+	static, err := p.staticTarget(h, t)
+	if err != nil {
+		return notes, attach.TargetStaticCtxRefused, err
 	}
 	// Gated: stages are ordered entry, exit; attach the fexit first
 	// so no fentry can fill the hold before its consumer exists
@@ -558,64 +637,30 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey int, t attach.Targe
 	// entry image with a later packet).
 	generatedCtxUnchecked := false
 	for si := len(plan.stages) - 1; si >= 0; si-- {
-		st, c := plan.stages[si], plan.comp[si]
+		st := plan.stages[si]
 		stLabel, attachType := tracingLabel(st.IsFexit)
 		targetHook := h
 		probeRead := false
 		if static {
-			probeRead, err = staticNeedsProbeRead(h, t.Program, t.FuncName, attachType, t.Availability)
-			if err == nil && probeRead {
-				err = checkStaticCtxArgForTarget(t.Program, t.FuncName, t.Generated)
-				if err == nil && t.Generated && skipGeneratedCtxProof && !generatedCtxUnchecked {
-					notes = append(notes, attach.TargetDiagnostic{
-						ProgID: t.ProgID, FuncName: t.FuncName, Availability: t.Availability,
-						Reason: attach.TargetStaticCtxUnchecked,
-						Detail: "generated hook; the context argument is the saved program context, which rests on the stack floor",
-					})
-					generatedCtxUnchecked = true
-				}
-			}
+			probeRead, err = staticCtxProbeRead(h, t, attachType)
 			if err != nil {
 				return notes, attach.TargetStaticCtxRefused, err
 			}
 			if probeRead {
-				switch h.Kind {
-				case hook.KindXDP:
-					targetHook = staticXDPHook(h, st.IsFexit)
-				case hook.KindNetfilter:
-					targetHook = staticNFHook(h, t.FuncName, st.IsFexit)
-				default:
-					targetHook = staticTCHook(h, t.FuncName)
+				if t.Generated && skipGeneratedCtxProof && !generatedCtxUnchecked {
+					notes = append(notes, generatedCtxUncheckedNote(t))
+					generatedCtxUnchecked = true
 				}
+				targetHook = staticProbeReadHook(h, t.FuncName, st.IsFexit)
 			}
 		}
 		var returnOffset int16
-		if st.IsFexit {
-			spec, specErr := p.extensionGuard.Spec(t.Program)
-			if specErr != nil {
-				return notes, "", specErr
-			}
-			returnOffset, err = fexitReturnOffsetFromSpec(spec, t.FuncName)
-			if err != nil {
-				return notes, "", fmt.Errorf("fexit target %s: %w", t.FuncName, err)
-			}
-			if probeRead {
-				// The kernel discarded the static prototype, so ask it for
-				// the return value instead of using a BTF-derived ctx slot.
-				returnOffset = fexitReturnViaHelper
-			}
+		returnOffset, err = p.stageReturnOffset(st, t, probeRead)
+		if err != nil {
+			return notes, "", err
 		}
 		var insns asm.Instructions
-		switch {
-		case plan.gated && !st.IsFexit:
-			insns, err = buildGatedEntryInsns(targetHook, c.out, tf, plan.holdFD, plan.holdStopFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, plan.gateFD)
-		case plan.gated:
-			insns, err = buildGatedExitInsns(targetHook, c.out, tf, plan.eventsFD, plan.holdFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, returnOffset, plan.gateFD, probeRead)
-		case plan.recording:
-			insns, err = buildRecordingInsns(targetHook, c.out, tf, plan.eventsFD, plan.scratchFD, plan.statsFD, st.IsFexit, returnOffset, c.slots, c.pktRefs, plan.gateFD, rec, uint8(slot+1), snap)
-		default:
-			insns, err = buildTracingInsnsForHook(targetHook, c.out, tf, plan.eventsFD, plan.scratchFD, plan.statsFD, st.IsFexit, returnOffset, c.slots, c.pktRefs, plan.gateFD)
-		}
+		insns, err = plan.observerInsns(si, site, targetHook, returnOffset, probeRead)
 		if err != nil {
 			return notes, "", err
 		}
@@ -624,6 +669,119 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey int, t attach.Targe
 		}
 	}
 	return notes, "", nil
+}
+
+// settleTarget ends an attachTarget call that started with startProgs
+// programs and startLinks links: after an error it closes the observers the
+// call attached, otherwise it records t's program as their owner.
+func (p *Probe) settleTarget(t attach.Target, startProgs, startLinks int, err error) {
+	if err != nil {
+		p.links = closeTargetResources(p.links, startLinks)
+		p.progs = closeTargetResources(p.progs, startProgs)
+		return
+	}
+	if p.owner == nil {
+		p.owner = map[*ebpf.Program]uint32{}
+	}
+	for _, pr := range p.progs[startProgs:] {
+		p.owner[pr] = t.ProgID
+	}
+}
+
+// staticTarget reports whether t names a static function of a program at a
+// packet hook: its observers may have to read the context the kernel no
+// longer types (staticCtxProbeRead).
+func (p *Probe) staticTarget(h *hook.Hook, t attach.Target) (bool, error) {
+	static := false
+	if (h.Kind == hook.KindXDP || h.Kind == hook.KindTC || h.Kind == hook.KindCgroupSKB || h.Kind == hook.KindNetfilter) && t.FuncName != "" {
+		spec, specErr := p.extensionGuard.Spec(t.Program)
+		if specErr != nil {
+			return false, specErr
+		}
+		var fn *btf.Func
+		if specErr := spec.TypeByName(t.FuncName, &fn); specErr != nil {
+			return false, specErr
+		}
+		static = fn.Linkage == btf.StaticFunc
+	}
+	return static, nil
+}
+
+// staticCtxProbeRead reports whether the observer of the static function t
+// at attachType has to read the context with bpf_probe_read_kernel
+// (staticNeedsProbeRead). When it has to, the function's context argument is
+// checked as well; an error of either check refuses the target.
+func staticCtxProbeRead(h *hook.Hook, t attach.Target, attachType ebpf.AttachType) (bool, error) {
+	probeRead, err := staticNeedsProbeRead(h, t.Program, t.FuncName, attachType, t.Availability)
+	if err == nil && probeRead {
+		err = checkStaticCtxArgForTarget(t.Program, t.FuncName, t.Generated)
+	}
+	return probeRead, err
+}
+
+// generatedCtxUncheckedNote is the diagnostic of a generated hook whose
+// context argument was not proven (skipGeneratedCtxProof).
+func generatedCtxUncheckedNote(t attach.Target) attach.TargetDiagnostic {
+	return attach.TargetDiagnostic{
+		ProgID: t.ProgID, FuncName: t.FuncName, Availability: t.Availability,
+		Reason: attach.TargetStaticCtxUnchecked,
+		Detail: "generated hook; the context argument is the saved program context, which rests on the stack floor",
+	}
+}
+
+// staticProbeReadHook is h for an observer of the static function funcName
+// that reads the context with bpf_probe_read_kernel.
+func staticProbeReadHook(h *hook.Hook, funcName string, isFexit bool) *hook.Hook {
+	switch h.Kind {
+	case hook.KindXDP:
+		return staticXDPHook(h, isFexit)
+	case hook.KindNetfilter:
+		return staticNFHook(h, funcName, isFexit)
+	default:
+		return staticTCHook(h, funcName)
+	}
+}
+
+// stageReturnOffset is where the observer of stage st of t finds the return
+// value: zero at the entry, which has none; at the exit the context slot
+// after the function's parameters, or fexitReturnViaHelper when the observer
+// reads the context with bpf_probe_read_kernel.
+func (p *Probe) stageReturnOffset(st Stage, t attach.Target, probeRead bool) (int16, error) {
+	if !st.IsFexit {
+		return 0, nil
+	}
+	spec, specErr := p.extensionGuard.Spec(t.Program)
+	if specErr != nil {
+		return 0, specErr
+	}
+	returnOffset, err := fexitReturnOffsetFromSpec(spec, t.FuncName)
+	if err != nil {
+		return 0, fmt.Errorf("fexit target %s: %w", t.FuncName, err)
+	}
+	if probeRead {
+		// The kernel discarded the static prototype, so ask it for
+		// the return value instead of using a BTF-derived ctx slot.
+		returnOffset = fexitReturnViaHelper
+	}
+	return returnOffset, nil
+}
+
+// observerInsns builds the observer of stage si for the target at site.
+// targetHook is the plan's hook or its form for a static function
+// (staticProbeReadHook), returnOffset the fexit return slot.
+func (plan *attachPlan) observerInsns(si int, site targetSite, targetHook *hook.Hook, returnOffset int16, probeRead bool) (asm.Instructions, error) {
+	st, c := plan.stages[si], plan.comp[si]
+	tf := site.filters
+	switch {
+	case plan.gated && !st.IsFexit:
+		return buildGatedEntryInsns(targetHook, c.out, tf, plan.holdFD, plan.holdStopFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, plan.gateFD)
+	case plan.gated:
+		return buildGatedExitInsns(targetHook, c.out, tf, plan.eventsFD, plan.holdFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, returnOffset, plan.gateFD, probeRead)
+	case plan.recording:
+		return buildRecordingInsns(targetHook, c.out, tf, plan.eventsFD, plan.scratchFD, plan.statsFD, st.IsFexit, returnOffset, c.slots, c.pktRefs, plan.gateFD, site.rec, uint8(site.slot+1), site.snap)
+	default:
+		return buildTracingInsnsForHook(targetHook, c.out, tf, plan.eventsFD, plan.scratchFD, plan.statsFD, st.IsFexit, returnOffset, c.slots, c.pktRefs, plan.gateFD)
+	}
 }
 
 // validateTracingTarget checks targetProg is a type bpf-ninja can attach a

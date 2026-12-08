@@ -165,7 +165,7 @@ func (c *pmCtx) resolveSelectKey(sk vocab.SelectKey) (selectKeyShape, error) {
 		// Read the next power-of-two ≥ ceil(bits/8) bytes at the
 		// cursor, byte-swap to host order (multi-byte only), and
 		// right-shift so the key's bits land in the LSBs. Allowed
-		// widths are gated in vocab/parser_machine.go::buildSelect
+		// widths are gated in vocab/parser_machine.go::buildSelectKey
 		// (8/16/24); the value (≤ 0xFFFFFF) still fits a JNE.Imm.
 		loadBytes := loadBytesForBits(sk.Bits)
 		loadSize, err := asmSizeFor(loadBytes)

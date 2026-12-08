@@ -1106,7 +1106,7 @@ func TestResolveBracketNestedOptionPath(t *testing.T) {
 		"eth/ipv4/tcp[options.SACK.blocks.left == 5]":             "needs an index inside a bracket predicate",
 		"eth/ipv4/tcp[options.SACK.blocks[tcp.window].left == 5]": "requires a constant index",
 		"eth/ipv4/tcp[options.MSS.exists == 1]":                   "Bool atom of a where clause",
-		"eth/ipv4/tcp[options.NOPE.value == 1]":                   "no option named",
+		"eth/ipv4/tcp[options.NOPE.value == 1]":                   `no option named "NOPE" (declared options: [MSS SACK SACK_PERM TS WS])`,
 		"eth/ipv4/tcp[opts.MSS.value == 1]":                       "nested field access",
 		"eth/ipv4/tcp[options[0].MSS.value == 1]":                 "does not take an index",
 	} {

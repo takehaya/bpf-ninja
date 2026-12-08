@@ -37,22 +37,9 @@ func CallbackCall(insns asm.Instructions, i int) (Callback, int, int, string) {
 	if insns[i].Dst != asm.R2 {
 		return Callback{}, 0, 0, "the function pointer is not loaded into the helper's callback argument"
 	}
-	call := i + 1
-	for ; ; call++ {
-		if call >= len(insns) {
-			return Callback{}, 0, 0, "the function pointer reaches no call"
-		}
-		ins, op := &insns[call], insns[call].OpCode
-		if op.Class().IsJump() && op.JumpOp() == asm.Call {
-			break
-		}
-		if op.Class().IsJump() {
-			return Callback{}, 0, 0, "a branch separates the function pointer from its call"
-		}
-		// An ld_imm64's Src is a pseudo source, not a register.
-		if ins.Dst == asm.R2 || ins.Src == asm.R2 && op.Class() != asm.LdClass || writesImplicitly(*ins) {
-			return Callback{}, 0, 0, "the function pointer is copied, stored or overwritten before its call"
-		}
+	call, why := pointerCall(insns, i)
+	if why != "" {
+		return Callback{}, 0, 0, why
 	}
 	out := Callback{Helper: asm.BuiltinFunc(insns[call].Constant)}
 	switch {
@@ -67,18 +54,51 @@ func CallbackCall(insns asm.Instructions, i int) (Callback, int, int, string) {
 	default:
 		return Callback{}, 0, 0, fmt.Sprintf("the callback goes to %s, not bpf_loop or bpf_for_each_map_elem", out.Helper)
 	}
+	arg, from, why := callbackContext(insns, call)
+	if why != "" {
+		return Callback{}, 0, 0, why
+	}
+	out.Arg = arg
+	return out, from, call, ""
+}
+
+// pointerCall returns the index of the first call after the function-pointer
+// load at index i, or why the pointer in R2 does not reach it untouched.
+func pointerCall(insns asm.Instructions, i int) (int, string) {
+	for call := i + 1; ; call++ {
+		if call >= len(insns) {
+			return 0, "the function pointer reaches no call"
+		}
+		ins, op := &insns[call], insns[call].OpCode
+		if op.Class().IsJump() && op.JumpOp() == asm.Call {
+			return call, ""
+		}
+		if op.Class().IsJump() {
+			return 0, "a branch separates the function pointer from its call"
+		}
+		// An ld_imm64's Src is a pseudo source, not a register.
+		if ins.Dst == asm.R2 || ins.Src == asm.R2 && op.Class() != asm.LdClass || writesImplicitly(*ins) {
+			return 0, "the function pointer is copied, stored or overwritten before its call"
+		}
+	}
+}
+
+// callbackContext walks back from the helper call at index call to the
+// `r3 = r10` its R3 starts from. It returns the constant added to R10 since
+// and the index of that instruction, or why R3 is not R10 plus a constant.
+func callbackContext(insns asm.Instructions, call int) (int16, int, string) {
 	offset := int64(0)
 	for j := call - 1; ; j-- {
 		if j < 0 {
-			return Callback{}, 0, 0, "the callback context is not R10 plus a constant"
+			return 0, 0, "the callback context is not R10 plus a constant"
 		}
 		ins, op := &insns[j], insns[j].OpCode
 		cls := op.Class()
 		switch {
 		case cls.IsJump():
-			return Callback{}, 0, 0, "the callback context is not R10 plus a constant in the helper's block"
+			return 0, 0, "the callback context is not R10 plus a constant in the helper's block"
 		case writesImplicitly(*ins):
-			return Callback{}, 0, 0, "an atomic or legacy packet load may overwrite the callback context before the helper"
+			return 0, 0, "an atomic or legacy packet load may overwrite the callback context before the helper"
 		case cls.IsStore() || ins.Dst != asm.R3:
 			continue
 		case op == asm.Add.Imm(asm.R3, 0).OpCode:
@@ -86,14 +106,13 @@ func CallbackCall(insns asm.Instructions, i int) (Callback, int, int, string) {
 			continue
 		case op == asm.Mov.Reg(asm.R3, asm.RFP).OpCode && ins.Src == asm.RFP && ins.Offset == 0:
 			if offset > -8 || offset < -512 {
-				return Callback{}, 0, 0, fmt.Sprintf("the callback context R10%+d is outside the frame", offset)
+				return 0, 0, fmt.Sprintf("the callback context R10%+d is outside the frame", offset)
 			}
-			out.Arg = int16(offset)
-			return out, j, call, ""
+			return int16(offset), j, ""
 		case op == asm.Mov.Imm(asm.R3, 0).OpCode && ins.Constant == 0 && offset == 0:
-			return Callback{}, 0, 0, "the callback context is NULL"
+			return 0, 0, "the callback context is NULL"
 		}
-		return Callback{}, 0, 0, "the callback context is not R10 plus a constant"
+		return 0, 0, "the callback context is not R10 plus a constant"
 	}
 }
 

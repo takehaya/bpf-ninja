@@ -459,26 +459,8 @@ func run(ctx context.Context, argv []string, opts Options, probeUntrusted, probe
 	if len(argv) == 0 {
 		return 0, fmt.Errorf("target command is required after --")
 	}
-	if opts.FrameRounding == 0 {
-		opts.FrameRounding = 32
-	}
-	if len(opts.Rules) != 0 || opts.OnDiscover == nil {
-		if err := Validate(opts.Rules); err != nil {
-			return 0, err
-		}
-		opts.Rules = uniqueRules(opts.Rules)
-	}
-	if opts.Stdin == nil {
-		opts.Stdin = os.Stdin
-	}
-	if opts.Stdout == nil {
-		opts.Stdout = os.Stdout
-	}
-	if opts.Stderr == nil {
-		opts.Stderr = os.Stderr
-	}
-	if opts.Log == nil {
-		opts.Log = opts.Stderr
+	if err := applyDefaults(&opts); err != nil {
+		return 0, err
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -493,108 +475,19 @@ func run(ctx context.Context, argv []string, opts Options, probeUntrusted, probe
 	// procs holds a pidfd for the target and for each followed child process,
 	// which a cancel or a supervisor error kills. Unlike a pid, a pidfd never
 	// reaches another process that reuses the number after a reap.
-	var procsMu sync.Mutex
-	procs := map[int]int{}
-	pidfdOpen := opts.pidfdOpen
-	if pidfdOpen == nil {
-		pidfdOpen = unix.PidfdOpen
-	}
-	addProc := func(p int) error {
-		procsMu.Lock()
-		_, exists := procs[p]
-		procsMu.Unlock()
-		if exists {
-			return nil
-		}
-		fd, err := pidfdOpen(p, 0)
-		if err != nil {
-			return err
-		}
-		procsMu.Lock()
-		procs[p] = fd
-		procsMu.Unlock()
-		return nil
-	}
-	dropProc := func(p int) {
-		procsMu.Lock()
-		defer procsMu.Unlock()
-		if fd, ok := procs[p]; ok {
-			_ = unix.Close(fd)
-			delete(procs, p)
-		}
-	}
-	killAll := func() {
-		procsMu.Lock()
-		defer procsMu.Unlock()
-		for _, fd := range procs {
-			_ = unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)
-		}
-	}
-	defer func() {
-		procsMu.Lock()
-		defer procsMu.Unlock()
-		for _, fd := range procs {
-			_ = unix.Close(fd)
-		}
-	}()
-	if err := addProc(pid); err != nil {
+	procs := newProcSet(opts.pidfdOpen)
+	defer procs.closeAll()
+	if err := procs.add(pid); err != nil {
 		_ = unix.Kill(pid, unix.SIGKILL)
 		_, _ = cmd.Process.Wait()
 		return 0, fmt.Errorf("pidfd_open (Linux >=5.3 required): %w", err)
 	}
-	done := make(chan struct{})
-	cancelDone := make(chan struct{})
-	defer func() {
-		close(done)
-		<-cancelDone
-	}()
-	go func() {
-		defer close(cancelDone)
-		select {
-		case <-ctx.Done():
-			killAll()
-		case <-done:
-		}
-	}()
-	threads := map[int]*thread{pid: {}}
+	defer killOnCancel(ctx, procs)()
+	tr := tracing{ctx: ctx, pid: pid, procs: procs, threads: map[int]*thread{pid: {}}, pending: map[int]struct{}{}}
 	finished := false
 	defer func() {
-		if finished {
-			return
-		}
-		killAll()
-		for _, tracee := range tracedProcesses(unix.Gettid()) {
-			threads[tracee] = &thread{}
-			_ = unix.Kill(tracee, unix.SIGKILL)
-		}
-		// Reap any thread first: waiting for the leader before its dying siblings
-		// can deadlock because Linux delays the leader's final wait notification.
-		for len(threads) != 0 {
-			var status unix.WaitStatus
-			tid, err := unix.Wait4(-1, &status, unix.WALL|unix.WNOTHREAD, nil)
-			if err == unix.EINTR {
-				continue
-			}
-			if err != nil {
-				break
-			}
-			if status.Exited() || status.Signaled() {
-				delete(threads, tid)
-				dropProc(tid)
-				continue
-			}
-			if status.Stopped() {
-				threads[tid] = &thread{}
-				switch status.TrapCause() {
-				case unix.PTRACE_EVENT_CLONE, unix.PTRACE_EVENT_FORK, unix.PTRACE_EVENT_VFORK:
-					if child, err := unix.PtraceGetEventMsg(tid); err == nil {
-						threads[int(child)] = &thread{}
-					}
-				}
-				// A signal supplied to PTRACE_CONT is not delivered at an event stop.
-				_ = unix.Kill(tid, unix.SIGKILL)
-				_ = unix.PtraceCont(tid, 0)
-			}
+		if !finished {
+			tr.killTracees()
 		}
 	}()
 	status, err := waitThread(pid)
@@ -602,8 +495,8 @@ func run(ctx context.Context, argv []string, opts Options, probeUntrusted, probe
 		return 0, err
 	}
 	if !status.Stopped() {
-		delete(threads, pid)
-		dropProc(pid)
+		delete(tr.threads, pid)
+		procs.drop(pid)
 		return 0, fmt.Errorf("target did not stop at exec: %#x", uint32(status))
 	}
 	flags := unix.PTRACE_O_TRACESYSGOOD | unix.PTRACE_O_TRACECLONE | unix.PTRACE_O_TRACEEXEC | unix.PTRACE_O_EXITKILL
@@ -616,214 +509,15 @@ func run(ctx context.Context, argv []string, opts Options, probeUntrusted, probe
 	s := supervisor{probeUntrusted: sync.OnceValue(probeUntrusted), probeTailCallReachability: sync.OnceValue(probeTailCallReachability),
 		options: opts, btf: make(map[uint32]rememberedBTF), filterPending: !opts.EverySyscall && !testEverySyscall}
 	s.loadKernel(btf.LoadKernelSpec)
-	exitCode := 0
-	pending := map[int]struct{}{}
-	recordLeftThreads := func() {
-		if opts.leftThreads != nil {
-			*opts.leftThreads = slices.Sorted(maps.Keys(threads))
-		}
-	}
-	for {
-		procsMu.Lock()
-		haveProcs := len(procs) != 0
-		procsMu.Unlock()
-		waitFor := -1
-		if !haveProcs {
-			for waitFor = range pending {
-				break
-			}
-			if waitFor == -1 {
-				recordLeftThreads()
-				break
-			}
-		}
-		tid, err := unix.Wait4(waitFor, &status, unix.WALL|unix.WNOTHREAD, nil)
-		if err == unix.EINTR {
-			continue
-		}
-		if err == unix.ECHILD && waitFor != -1 {
-			delete(pending, waitFor)
-			continue
-		}
-		// No tracee is left. threads cannot tell: an entry can stay behind for a
-		// thread reaped before its creator's clone event was handled, which adds
-		// the tid again, and a tracee can be missing from it, such as the child
-		// of a fork event that ended in ESRCH.
-		if err == unix.ECHILD {
-			recordLeftThreads()
-			break
-		}
-		if err != nil {
-			return 0, err
-		}
-		delete(pending, tid)
-		if opts.stops != nil {
-			*opts.stops++
-		}
-		t := threads[tid]
-		if t == nil {
-			t = &thread{newborn: true}
-			threads[tid] = t
-		}
-		if status.Exited() || status.Signaled() {
-			delete(threads, tid)
-			// Only leaders have an entry in procs. Linux reports their exit only
-			// after every other thread of the group has exited.
-			dropProc(tid)
-			if tid == pid {
-				if status.Exited() {
-					exitCode = status.ExitStatus()
-				} else {
-					exitCode = 128 + int(status.Signal())
-				}
-				// Followed child processes run on, traced, until they exit too.
-				procsMu.Lock()
-				left := slices.Sorted(maps.Keys(procs))
-				procsMu.Unlock()
-				if len(left) != 0 {
-					s.log("target exited with status %d; waiting for %d child processes (PIDs %s); interrupt to kill them",
-						exitCode, len(left), strings.Trim(fmt.Sprint(left), "[]"))
-				}
-			}
-			continue
-		}
-		if !status.Stopped() {
-			continue
-		}
-		sig := int(status.StopSignal())
-		event := status.TrapCause()
-		// PTRACE_EVENT_STOP comes with SIGTRAP for a newborn or an interrupt and
-		// with the stop signal for a group stop, which only PTRACE_LISTEN keeps.
-		stopEvent := uint32(status)>>16 == unix.PTRACE_EVENT_STOP
-		listen := stopEvent && status.StopSignal() != unix.SIGTRAP
-		switch {
-		case event == unix.PTRACE_EVENT_CLONE || event == unix.PTRACE_EVENT_FORK || event == unix.PTRACE_EVENT_VFORK:
-			child, err := unix.PtraceGetEventMsg(tid)
-			if err == unix.ESRCH {
-				continue
-			}
-			if err != nil {
-				return 0, err
-			}
-			if threads[int(child)] == nil {
-				threads[int(child)] = &thread{newborn: true}
-				pending[int(child)] = struct{}{}
-			}
-			sig = 0
-		case event == unix.PTRACE_EVENT_EXEC:
-			sig = 0
-			if t.foreign {
-				// exec from a nonleader gives it the leader's tid; the old tid has
-				// no exit to report.
-				former, err := unix.PtraceGetEventMsg(tid)
-				if err == unix.ESRCH {
-					continue
-				}
-				if err != nil {
-					return 0, err
-				}
-				if int(former) != tid {
-					delete(threads, int(former))
-				}
-				break
-			}
-			// exec from a nonleader changes its tid to pid and destroys other threads.
-			maps.DeleteFunc(threads, func(_ int, t *thread) bool { return !t.foreign })
-			threads[pid] = &thread{}
-			s.btf = make(map[uint32]rememberedBTF)
-			s.cacheBytes = 0
-		case event == unix.PTRACE_EVENT_SECCOMP:
-			sig = 0
-			regs, ok, err := s.seccompStop(tid, t)
-			if err != nil {
-				return 0, err
-			}
-			if !ok {
-				continue
-			}
-			t.traceExit = (t.btf != nil || t.refusal != nil) && !t.foreign && regs.Orig_rax == unix.SYS_BPF
-		case t.newborn && stopEvent:
-			t.newborn = false
-			// A new process: on the every-syscall path, only a clone without
-			// CLONE_THREAD comes here (fork and vfork are not traced); it is detached
-			// without changes. With the filter, every new process is followed.
-			group, err := threadGroup(tid)
-			if err != nil {
-				_ = unix.PtraceCont(tid, int(unix.SIGKILL))
-				return 0, fmt.Errorf("thread group of %d: %w", tid, err)
-			}
-			if group != pid {
-				if !s.filtered {
-					if err := unix.PtraceDetach(tid); err != nil {
-						return 0, err
-					}
-					delete(threads, tid)
-					continue
-				}
-				t.foreign = true
-				if err := addProc(group); err != nil {
-					_ = unix.Kill(group, unix.SIGKILL)
-					return 0, fmt.Errorf("child process %d: pidfd_open: %w", group, err)
-				}
-				if ctx.Err() != nil {
-					killAll()
-				}
-			}
-			sig = 0
-		case stopEvent:
-			sig = 0
-		case status.StopSignal() == unix.SIGTRAP|0x80:
-			op, arch, err := syscallStop(tid)
-			// exit_group in another thread can destroy a reported syscall stop.
-			// Keep the tid until its final wait notification is reaped.
-			if err == unix.ESRCH {
-				continue
-			}
-			if err != nil {
-				return 0, fmt.Errorf("PTRACE_GET_SYSCALL_INFO (Linux >=5.3 required): %w", err)
-			}
-			var regs unix.PtraceRegs
-			if err := unix.PtraceGetRegs(tid, &regs); err != nil {
-				if err == unix.ESRCH {
-					continue
-				}
-				return 0, err
-			}
-			if arch == 0xc000003e && regs.Orig_rax == unix.SYS_BPF {
-				switch op {
-				case 1:
-					err = s.entry(tid, t, regs)
-				case 2:
-					err = s.exit(tid, t, regs)
-				}
-				if err != nil {
-					return 0, err
-				}
-			}
-			t.traceExit = false
-			if s.filterPending && op == 2 {
-				if err := s.installFilter(tid, len(threads), arch, regs); err != nil {
-					return 0, err
-				}
-			}
-			sig = 0
-		}
-		resume := unix.PtraceSyscall
-		if s.filtered && !t.traceExit {
-			resume = unix.PtraceCont
-		}
-		if listen {
-			resume = func(tid, _ int) error { return ptrace(unix.PTRACE_LISTEN, tid, 0) }
-		}
-		if err := resume(tid, sig); err != nil && err != unix.ESRCH {
-			return 0, err
-		}
+	tr.s = &s
+	if err := tr.loop(); err != nil {
+		return 0, err
 	}
 	finished = true
 	if ctx.Err() != nil {
-		return exitCode, ctx.Err()
+		return tr.exitCode, ctx.Err()
 	}
-	return exitCode, nil
+	return tr.exitCode, nil
 }
 
 func tracedProcesses(tracer int) []int {
@@ -864,16 +558,9 @@ func seize(pid, flags int) error {
 	if err := ptrace(unix.PTRACE_DETACH, pid, uintptr(unix.SIGSTOP)); err != nil {
 		return err
 	}
-	var status unix.WaitStatus
-	for {
-		_, err := unix.Wait4(pid, &status, unix.WUNTRACED|unix.WCONTINUED, nil)
-		if err == unix.EINTR {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		break
+	status, err := waitGroupStop(pid)
+	if err != nil {
+		return err
 	}
 	if !status.Stopped() {
 		return fmt.Errorf("target did not stop for PTRACE_SEIZE: %#x", uint32(status))
@@ -884,50 +571,91 @@ func seize(pid, flags int) error {
 	if err := unix.Kill(pid, unix.SIGCONT); err != nil {
 		return err
 	}
-	var mask uint64
-	masked := false
-	var held []unix.Signal
+	return (&seizing{pid: pid}).resumeToCont()
+}
+
+// waitGroupStop waits for the target, which seize has detached with a
+// SIGSTOP, to change state as an untraced child: the group stop it is seized
+// in.
+func waitGroupStop(pid int) (unix.WaitStatus, error) {
+	var status unix.WaitStatus
 	for {
-		status, err := waitThread(pid)
+		_, err := unix.Wait4(pid, &status, unix.WUNTRACED|unix.WCONTINUED, nil)
+		if err == unix.EINTR {
+			continue
+		}
+		return status, err
+	}
+}
+
+// seizing is what seize keeps while the seized target goes from its group
+// stop to the signal-delivery stop of the SIGCONT: the signal mask to put
+// back at that stop, if SIGCONT was unblocked in it, and the signals
+// reported before it, to send again.
+type seizing struct {
+	pid    int
+	mask   uint64
+	masked bool
+	held   []unix.Signal
+}
+
+// resumeToCont resumes the target stop by stop until the signal-delivery
+// stop of the SIGCONT, where it leaves it.
+func (sz *seizing) resumeToCont() error {
+	for {
+		status, err := waitThread(sz.pid)
 		if err != nil {
 			return err
 		}
 		switch {
 		case status.Stopped() && status.StopSignal() == unix.SIGCONT && uint32(status)>>16 == 0:
-			if masked {
-				if err := signalMask(pid, unix.PTRACE_SETSIGMASK, &mask); err != nil {
-					return err
-				}
-			}
-			for _, sig := range held {
-				if err := unix.Tgkill(pid, pid, sig); err != nil {
-					return err
-				}
-			}
-			return nil
+			return sz.restore()
 		case status.Stopped() && uint32(status)>>16 == unix.PTRACE_EVENT_STOP:
-			if !masked {
-				if err := signalMask(pid, unix.PTRACE_GETSIGMASK, &mask); err != nil {
-					return err
-				}
-				unblocked := mask &^ (1 << (unix.SIGCONT - 1))
-				if err := signalMask(pid, unix.PTRACE_SETSIGMASK, &unblocked); err != nil {
-					return err
-				}
-				masked = true
-			}
-			if err := unix.PtraceSyscall(pid, 0); err != nil {
+			if err := sz.unblock(); err != nil {
 				return err
 			}
 		case status.Stopped() && uint32(status)>>16 == 0 && status.StopSignal() != unix.SIGTRAP|0x80:
-			held = append(held, status.StopSignal())
-			if err := unix.PtraceSyscall(pid, 0); err != nil {
-				return err
-			}
+			sz.held = append(sz.held, status.StopSignal())
 		default:
 			return fmt.Errorf("unexpected stop while seizing the target: %#x", uint32(status))
 		}
+		if err := unix.PtraceSyscall(sz.pid, 0); err != nil {
+			return err
+		}
 	}
+}
+
+// unblock removes SIGCONT from the target's signal mask, once, and keeps the
+// mask the target had.
+func (sz *seizing) unblock() error {
+	if sz.masked {
+		return nil
+	}
+	if err := signalMask(sz.pid, unix.PTRACE_GETSIGMASK, &sz.mask); err != nil {
+		return err
+	}
+	unblocked := sz.mask &^ (1 << (unix.SIGCONT - 1))
+	if err := signalMask(sz.pid, unix.PTRACE_SETSIGMASK, &unblocked); err != nil {
+		return err
+	}
+	sz.masked = true
+	return nil
+}
+
+// restore puts back the signal mask unblock changed and sends the held
+// signals to the target again.
+func (sz *seizing) restore() error {
+	if sz.masked {
+		if err := signalMask(sz.pid, unix.PTRACE_SETSIGMASK, &sz.mask); err != nil {
+			return err
+		}
+	}
+	for _, sig := range sz.held {
+		if err := unix.Tgkill(sz.pid, sz.pid, sig); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // seccompMode returns the Seccomp field of the thread's status.
@@ -1112,31 +840,68 @@ func (s *supervisor) entry(pid int, t *thread, regs unix.PtraceRegs) error {
 		return s.skipEntry(pid, regs, err)
 	}
 	if command == unix.BPF_BTF_LOAD {
-		if len(attr) < 20 {
-			return s.skipEntry(pid, regs, fmt.Errorf("short BTF_LOAD attr"))
-		}
-		t.btf, err = readMemory(pid, u64(attr, 0), uint64(u32(attr, 16)))
-		if err != nil {
-			return s.skipEntry(pid, regs, err)
-		}
-		return nil
+		return s.btfLoadEntry(pid, t, regs, attr)
 	}
+	return s.progLoadEntry(pid, t, regs, attr)
+}
+
+// btfLoadEntry handles the entry stop of a BPF_BTF_LOAD with attr: the
+// thread keeps the BTF the tracee loads, for exit to remember by its fd.
+func (s *supervisor) btfLoadEntry(pid int, t *thread, regs unix.PtraceRegs, attr []byte) error {
+	if len(attr) < 20 {
+		return s.skipEntry(pid, regs, fmt.Errorf("short BTF_LOAD attr"))
+	}
+	var err error
+	t.btf, err = readMemory(pid, u64(attr, 0), uint64(u32(attr, 16)))
+	if err != nil {
+		return s.skipEntry(pid, regs, err)
+	}
+	return nil
+}
+
+// loadNames returns the names a rule can select the load attr by: the
+// kernel program name and, when the load's BTF fd is a remembered one, the
+// entry function's.
+func (s *supervisor) loadNames(pid int, attr []byte) (name, entryName string) {
 	// The kernel name is available even on old, BTF-less loads. Full function
 	// names additionally use the remembered BTF; live fd identity is checked below.
-	name := ""
 	if len(attr) >= 64 {
 		name = cstring(attr[48:64])
 	}
-	entryName := ""
 	// shortcut: full-name preselection needs the original remembered BTF fd;
 	// resolve a live BTF ID here before supporting duped or inherited BTF fds.
-	if len(attr) >= 92 {
-		if remembered, ok := s.btf[u32(attr, 72)]; ok {
-			if spec, err := btf.LoadSpecFromReader(bytes.NewReader(remembered.blob)); err == nil {
-				entryName, _ = readEntryName(pid, attr, spec)
-			}
+	if len(attr) < 92 {
+		return name, ""
+	}
+	remembered, ok := s.btf[u32(attr, 72)]
+	if !ok {
+		return name, ""
+	}
+	if spec, err := btf.LoadSpecFromReader(bytes.NewReader(remembered.blob)); err == nil {
+		entryName, _ = readEntryName(pid, attr, spec)
+	}
+	return name, entryName
+}
+
+// loadAttrError is why the load attr cannot be listed or rewritten: an attr
+// parseProgAttr refuses, or instructions that index maps by fd_array
+// (fdArrayMapIndex).
+func loadAttrError(pid int, attr []byte) error {
+	err := parseProgAttr(attr)
+	if err == nil && fdArray(attr) != 0 {
+		var insns []byte
+		if insns, err = readMemory(pid, u64(attr, 8), uint64(u32(attr, 4))*8); err == nil {
+			err = fdArrayMapIndex(insns)
 		}
 	}
+	return err
+}
+
+// progLoadEntry handles the entry stop of a BPF_PROG_LOAD with attr: a load
+// a rule selects is rewritten (injectLoad), and one that is only listed
+// (OnDiscover) loads unchanged.
+func (s *supervisor) progLoadEntry(pid int, t *thread, regs unix.PtraceRegs, attr []byte) error {
+	name, entryName := s.loadNames(pid, attr)
 	rule, err := s.selectRule(name, entryName)
 	if err != nil {
 		return s.skipMatched(pid, t, regs, Refusal{Program: name, Func: entryName, Reason: err.Error(), Cause: "selector"})
@@ -1145,14 +910,7 @@ func (s *supervisor) entry(pid int, t *thread, regs unix.PtraceRegs) error {
 	if rule == nil && !discover {
 		return nil
 	}
-	err = parseProgAttr(attr)
-	if err == nil && fdArray(attr) != 0 {
-		var insns []byte
-		if insns, err = readMemory(pid, u64(attr, 8), uint64(u32(attr, 4))*8); err == nil {
-			err = fdArrayMapIndex(insns)
-		}
-	}
-	if err != nil {
+	if err := loadAttrError(pid, attr); err != nil {
 		if rule == nil {
 			s.log("program %q: lookup discovery skipped: %v", name, err)
 			return nil
@@ -1163,28 +921,7 @@ func (s *supervisor) entry(pid int, t *thread, regs unix.PtraceRegs) error {
 	if err != nil {
 		return err
 	}
-	rounding := s.options.FrameRounding
-	stack, stackErr := s.preloadDepths(r, attr, rounding)
-	if s.options.preloadError != nil {
-		stackErr = s.options.preloadError
-	}
-	if stackErr != nil {
-		stack = inject.StackReport{Source: "unavailable", FrameRounding: rounding, Error: stackErr.Error()}
-		s.log("program %q: stack depth unavailable: %v", name, stackErr)
-	} else {
-		parts := make([]string, 0, len(stack.Functions))
-		for _, frame := range stack.Functions {
-			switch {
-			case frame.Dead:
-				parts = append(parts, fmt.Sprintf("%s dead", frame.Name))
-			case frame.SkipReason != "":
-				parts = append(parts, fmt.Sprintf("%s skipped (%s)", frame.Name, frame.SkipReason))
-			default:
-				parts = append(parts, fmt.Sprintf("%s %d (verified %d, text %d)", frame.Name, frame.Floor, frame.VerifiedDepth, frame.TextDepth))
-			}
-		}
-		s.log("program %q: stack floor from the verifier: %s", name, strings.Join(parts, ", "))
-	}
+	stack, stackErr := s.stackAudit(r, attr, name)
 	if discover {
 		if err := s.discover(r, attr, name, stack); err != nil {
 			s.log("program %q: lookup discovery failed: %v", name, err)
@@ -1194,114 +931,221 @@ func (s *supervisor) entry(pid int, t *thread, regs unix.PtraceRegs) error {
 		}
 	}
 	if rule == nil {
-		// Load the original program unchanged.
-		ret, err := r.call(unix.SYS_BPF, regs.Rdi, regs.Rsi, regs.Rdx, regs.R10, regs.R8)
-		if err != nil {
-			return err
-		}
-		return r.finish(ret)
+		return loadUnchanged(r, regs)
 	}
-	form := chooseHookForm(rule.StaticUntrusted, s.probeUntrusted)
-	if form.Reason == "probe_inconclusive" {
+	return s.injectLoad(&matchedLoad{r: r, regs: regs, attr: attr, name: name, entryName: entryName, rule: rule, stack: stack, stackErr: stackErr})
+}
+
+// loadUnchanged ends the entry stop of a load no rule selects: the call the
+// tracee made, with the registers regs, runs as it is.
+func loadUnchanged(r *remote, regs unix.PtraceRegs) error {
+	// Load the original program unchanged.
+	ret, err := r.call(unix.SYS_BPF, regs.Rdi, regs.Rsi, regs.Rdx, regs.R10, regs.R8)
+	if err != nil {
+		return err
+	}
+	return r.finish(ret)
+}
+
+// stackAudit is the stack audit of the load attr of program name
+// (preloadDepths), which it logs. With an error the report says only that
+// the audit is unavailable.
+func (s *supervisor) stackAudit(r *remote, attr []byte, name string) (inject.StackReport, error) {
+	rounding := s.options.FrameRounding
+	stack, stackErr := s.preloadDepths(r, attr, rounding)
+	if s.options.preloadError != nil {
+		stackErr = s.options.preloadError
+	}
+	if stackErr != nil {
+		stack = inject.StackReport{Source: "unavailable", FrameRounding: rounding, Error: stackErr.Error()}
+		s.log("program %q: stack depth unavailable: %v", name, stackErr)
+		return stack, stackErr
+	}
+	s.log("program %q: stack floor from the verifier: %s", name, stackFloors(stack))
+	return stack, nil
+}
+
+// stackFloors lists the functions of stack for the log: each with its floor
+// and depths, or as dead or skipped.
+func stackFloors(stack inject.StackReport) string {
+	parts := make([]string, 0, len(stack.Functions))
+	for _, frame := range stack.Functions {
+		switch {
+		case frame.Dead:
+			parts = append(parts, fmt.Sprintf("%s dead", frame.Name))
+		case frame.SkipReason != "":
+			parts = append(parts, fmt.Sprintf("%s skipped (%s)", frame.Name, frame.SkipReason))
+		default:
+			parts = append(parts, fmt.Sprintf("%s %d (verified %d, text %d)", frame.Name, frame.Floor, frame.VerifiedDepth, frame.TextDepth))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// matchedLoad is a program load the rule selects, at its entry stop. r, regs
+// and attr are the stopped call, name the kernel program name and entryName
+// the entry function's as loadNames gave it, stack and stackErr the stack
+// audit. The rest is how the rewrite went so far: ret is the tracee's
+// PROG_LOAD result, rewrite the last rewrite and entry the entry function
+// name the transform read, err why no rewrite loaded (nil once one did),
+// branches what the log adds for a rewrite with lookup misses first, and
+// step and cause what failedLoad decided for a rewrite that did not load.
+type matchedLoad struct {
+	r               *remote
+	regs            unix.PtraceRegs
+	attr            []byte
+	name, entryName string
+	rule            *Rule
+	form            HookForm
+	stack           inject.StackReport
+	stackErr        error
+
+	ret      int64
+	rewrite  *transformed
+	entry    string
+	err      error
+	branches string
+	step     loadStep
+	cause    string
+}
+
+// injectLoad ends the entry stop of the matched load m: the rewrite loads in
+// place of the original program and is reported (OnInject), or the original
+// loads or the load is refused, and that is reported (OnRefuse).
+func (s *supervisor) injectLoad(m *matchedLoad) error {
+	m.form = chooseHookForm(m.rule.StaticUntrusted, s.probeUntrusted)
+	if m.form.Reason == "probe_inconclusive" {
 		s.log("global arg:untrusted probe inconclusive: %v", s.probeUntrusted())
 	}
-	s.log("program %q: untrusted hook form %s (%s)", name, form.Form, form.Reason)
-	var ret int64
-	var rewrite *transformed
-	var entry string
-	var injectErr error
-	branches := ""
-	s.extra = 0
-	if stackErr != nil {
-		injectErr = fmt.Errorf("stack depth unavailable: %w", stackErr)
-	} else {
-		ret, rewrite, entry, injectErr = s.transformLoad(r, attr, *rule, form, stack, false)
-		if errors.Is(injectErr, errJumpLimit) && r.broken == nil {
-			s.log("program %q: %v; retrying with lookup misses first", name, injectErr)
-			branches = ", lookup branches miss-first"
-			ret, rewrite, entry, injectErr = s.transformLoad(r, attr, *rule, form, stack, true)
-		}
-	}
-	step, cause := stepOriginal, ""
-	if injectErr != nil && r.broken == nil {
-		failure := loadFailure{err: injectErr, stackErr: stackErr, loaderLog: loaderLog(attr)}
-		if step, cause = failedLoad(failure, s.options.FailClosed, *rule); step == stepLogTrial {
-			s.log("program %q: %v with the loader's verifier log; trying the rewrite with a log of its own", name, injectErr)
-			s.extra++
-			trialErr := s.logTrial(r, attr, rule.Program, form, rewrite)
-			failure.logTried = true
-			if trialErr == nil {
-				failure.logPassed = true
-				injectErr = fmt.Errorf("%w; the rewrite passes with a log of its own: the loader's verifier log buffer is too small", injectErr)
-			} else {
-				injectErr = trialErr
-			}
-			failure.err = injectErr
-			step, cause = failedLoad(failure, s.options.FailClosed, *rule)
-		}
-		if step == stepRetry && r.broken == nil {
-			s.log("program %q: %v; retrying with fewer sites", name, injectErr)
-			ret, rewrite, injectErr = s.retryLoad(r, attr, *rule, form, stack, rewrite, injectErr)
-			if failure.err, failure.retried = injectErr, true; injectErr != nil {
-				step, cause = failedLoad(failure, s.options.FailClosed, *rule)
-			}
-		}
-	}
-	if r.broken != nil {
-		return r.broken
+	s.log("program %q: untrusted hook form %s (%s)", m.name, m.form.Form, m.form.Reason)
+	s.rewriteMatched(m)
+	s.afterFailedRewrite(m)
+	if m.r.broken != nil {
+		return m.r.broken
 	}
 	var result *inject.LookupResultRaw
 	summary := ""
-	if rewrite != nil {
-		result = rewrite.result
+	if m.rewrite != nil {
+		result = m.rewrite.result
 		summary = hookSummary(result)
 	}
-	if injectErr != nil {
-		if !errors.Is(injectErr, inject.ErrCheckerNotApplicable) {
-			if summary != "" {
-				s.log("program %q: injection skipped: %v; attempted %s", name, injectErr, summary)
-			} else {
-				s.log("program %q: injection skipped: %v", name, injectErr)
-			}
-		}
-		// --fail-closed refuses every load that ends without hooks, whatever
-		// step the last decision gave.
-		refuse := s.options.FailClosed || step == stepRefuse
-		ret, err = retryOriginalOrRefuse(refuse, func() (int64, error) {
-			// Substituted attrs and buffers live in scratch memory, so the original
-			// registers, attr and input buffers still describe the unchanged load.
-			// A verifier attempt may have written the caller-owned log buffer.
-			return r.call(unix.SYS_BPF, regs.Rdi, regs.Rsi, regs.Rdx, regs.R10, regs.R8)
-		})
-		if err != nil {
-			return err
-		}
-		if s.options.OnRefuse != nil {
-			s.options.OnRefuse(Refusal{Program: name, Func: cmp.Or(entry, entryName), Reason: injectErr.Error(),
-				Cause: cause, Outcome: refusalOutcome(refuse, ret)})
-		}
+	var err error
+	if m.err != nil {
+		err = s.loadWithoutHooks(m, summary)
 	} else {
-		s.log("program %q: injected %s, tracee fd %d%s", name, summary, ret, branches)
-		for _, hook := range result.Hooks {
-			if hook.ArgReason != "" {
-				s.log("program %q: hook %q observes only the result of %s: %s", name, hook.Name, hook.Call, hook.ArgReason)
-			}
+		err = s.reportInjection(m, result, summary)
+	}
+	if err != nil {
+		return err
+	}
+	return m.r.finish(m.ret)
+}
+
+// rewriteMatched rewrites the load m and loads the rewrite (transformLoad),
+// a second time with lookup misses first when the verifier's jump limit
+// refused the first. Without a stack audit nothing is rewritten.
+func (s *supervisor) rewriteMatched(m *matchedLoad) {
+	s.extra = 0
+	if m.stackErr != nil {
+		m.err = fmt.Errorf("stack depth unavailable: %w", m.stackErr)
+		return
+	}
+	m.ret, m.rewrite, m.entry, m.err = s.transformLoad(m.r, m.attr, *m.rule, m.form, m.stack, false)
+	if errors.Is(m.err, errJumpLimit) && m.r.broken == nil {
+		s.log("program %q: %v; retrying with lookup misses first", m.name, m.err)
+		m.branches = ", lookup branches miss-first"
+		m.ret, m.rewrite, m.entry, m.err = s.transformLoad(m.r, m.attr, *m.rule, m.form, m.stack, true)
+	}
+}
+
+// afterFailedRewrite decides what happens to the load m when its rewrite
+// did not load (failedLoad), and runs what the decision asks for first: the
+// trial with a log of the supervisor's own, then the retry with fewer sites.
+func (s *supervisor) afterFailedRewrite(m *matchedLoad) {
+	m.step, m.cause = stepOriginal, ""
+	if m.err == nil || m.r.broken != nil {
+		return
+	}
+	failure := loadFailure{err: m.err, stackErr: m.stackErr, loaderLog: loaderLog(m.attr)}
+	if m.step, m.cause = failedLoad(failure, s.options.FailClosed, *m.rule); m.step == stepLogTrial {
+		s.log("program %q: %v with the loader's verifier log; trying the rewrite with a log of its own", m.name, m.err)
+		s.extra++
+		trialErr := s.logTrial(m.r, m.attr, m.rule.Program, m.form, m.rewrite)
+		failure.logTried = true
+		if trialErr == nil {
+			failure.logPassed = true
+			m.err = fmt.Errorf("%w; the rewrite passes with a log of its own: the loader's verifier log buffer is too small", m.err)
+		} else {
+			m.err = trialErr
 		}
-		inj := s.injection(name, entry, ebpf.ProgramType(u32(attr, 0)), form, stack, rewrite)
-		if s.options.OnInject != nil {
-			// bpf_prog_info starts with type, id and the 8-byte tag.
-			if info, err := r.info(uint32(ret), 16); err != nil {
-				s.log("program %q: cannot query program ID: %v", name, err)
-			} else {
-				inj.ProgID, inj.Tag = u32(info, 4), hex.EncodeToString(info[8:16])
-			}
-			if r.broken != nil {
-				return r.broken
-			}
-			s.options.OnInject(inj)
+		failure.err = m.err
+		m.step, m.cause = failedLoad(failure, s.options.FailClosed, *m.rule)
+	}
+	if m.step == stepRetry && m.r.broken == nil {
+		s.log("program %q: %v; retrying with fewer sites", m.name, m.err)
+		m.ret, m.rewrite, m.err = s.retryLoad(m.r, m.attr, *m.rule, m.form, m.stack, m.rewrite, m.err)
+		if failure.err, failure.retried = m.err, true; m.err != nil {
+			m.step, m.cause = failedLoad(failure, s.options.FailClosed, *m.rule)
 		}
 	}
-	return r.finish(ret)
+}
+
+// loadWithoutHooks ends the load m, whose rewrite did not load: it logs
+// why, with summary (the hooks attempted), loads the original program or
+// refuses the load, and reports that (OnRefuse).
+func (s *supervisor) loadWithoutHooks(m *matchedLoad, summary string) error {
+	if !errors.Is(m.err, inject.ErrCheckerNotApplicable) {
+		if summary != "" {
+			s.log("program %q: injection skipped: %v; attempted %s", m.name, m.err, summary)
+		} else {
+			s.log("program %q: injection skipped: %v", m.name, m.err)
+		}
+	}
+	// --fail-closed refuses every load that ends without hooks, whatever
+	// step the last decision gave.
+	refuse := s.options.FailClosed || m.step == stepRefuse
+	ret, err := retryOriginalOrRefuse(refuse, func() (int64, error) {
+		// Substituted attrs and buffers live in scratch memory, so the original
+		// registers, attr and input buffers still describe the unchanged load.
+		// A verifier attempt may have written the caller-owned log buffer.
+		return m.r.call(unix.SYS_BPF, m.regs.Rdi, m.regs.Rsi, m.regs.Rdx, m.regs.R10, m.regs.R8)
+	})
+	if err != nil {
+		return err
+	}
+	m.ret = ret
+	if s.options.OnRefuse != nil {
+		s.options.OnRefuse(Refusal{Program: m.name, Func: cmp.Or(m.entry, m.entryName), Reason: m.err.Error(),
+			Cause: m.cause, Outcome: refusalOutcome(refuse, ret)})
+	}
+	return nil
+}
+
+// reportInjection logs the rewrite of the load m that loaded, with result
+// and summary its hooks, and reports it (OnInject) with the loaded
+// program's ID and tag.
+func (s *supervisor) reportInjection(m *matchedLoad, result *inject.LookupResultRaw, summary string) error {
+	s.log("program %q: injected %s, tracee fd %d%s", m.name, summary, m.ret, m.branches)
+	for _, hook := range result.Hooks {
+		if hook.ArgReason != "" {
+			s.log("program %q: hook %q observes only the result of %s: %s", m.name, hook.Name, hook.Call, hook.ArgReason)
+		}
+	}
+	inj := s.injection(m.name, m.entry, ebpf.ProgramType(u32(m.attr, 0)), m.form, m.stack, m.rewrite)
+	if s.options.OnInject == nil {
+		return nil
+	}
+	// bpf_prog_info starts with type, id and the 8-byte tag.
+	if info, err := m.r.info(uint32(m.ret), 16); err != nil {
+		s.log("program %q: cannot query program ID: %v", m.name, err)
+	} else {
+		inj.ProgID, inj.Tag = u32(info, 4), hex.EncodeToString(info[8:16])
+	}
+	if m.r.broken != nil {
+		return m.r.broken
+	}
+	s.options.OnInject(inj)
+	return nil
 }
 
 // injection is the report of the rewrite that loaded for program name, with
@@ -1860,16 +1704,9 @@ func (s *supervisor) load(r *remote, attr []byte, name string, form HookForm, t 
 	result := t.result
 	// Load BTF inside the tracee. A supervisor-owned fd is not a valid substitute
 	// for prog_btf_fd, even when its numeric value happens to match a target fd.
-	btfAddr, err := r.alloc(result.BTFBytes)
+	fd, err := loadRewriteBTF(r, result.BTFBytes)
 	if err != nil {
 		return 0, "", err
-	}
-	btfAttr := make([]byte, 32)
-	put64(btfAttr, 0, btfAddr)
-	put32(btfAttr, 16, uint32(len(result.BTFBytes)))
-	fd, err := r.bpf(unix.BPF_BTF_LOAD, btfAttr)
-	if err != nil {
-		return 0, "", fmt.Errorf("tracee extended BTF load: %w", err)
 	}
 	defer func() {
 		closed, closeErr := r.call(unix.SYS_CLOSE, uint64(fd))
@@ -1878,76 +1715,17 @@ func (s *supervisor) load(r *remote, attr []byte, name string, form HookForm, t 
 			err = r.broken
 		}
 	}()
-	patched := bytes.Clone(attr)
-	put32(patched, 72, uint32(fd))
-	for _, buffer := range []struct {
-		data                            []byte
-		ptr, count, sizeOff, recordSize int
-	}{
-		{t.insns, 8, 4, -1, 8}, {result.FuncInfo, 80, 88, 76, 8}, {result.LineInfo, 96, 104, 92, 16},
-	} {
-		addr, err := r.alloc(buffer.data)
-		if err != nil {
-			return 0, "", err
-		}
-		put64(patched, buffer.ptr, addr)
-		put32(patched, buffer.count, uint32(len(buffer.data)/buffer.recordSize))
-		if buffer.sizeOff >= 0 {
-			put32(patched, buffer.sizeOff, uint32(buffer.recordSize))
-		}
-	}
-	const logSize = 64 << 10
-	var logAddr uint64
-	if trial {
-		if logAddr, err = r.alloc(make([]byte, logSize)); err != nil {
-			return 0, "", err
-		}
-		statsLog(patched, logSize, logAddr) // verifier errors print at any level
-	}
-	// Preserve kernel output fields (currently log_true_size) in the caller's attr.
-	addr, err := r.alloc(patched)
+	patched, addr, logAddr, err := substituteLoad(r, attr, t, fd, trial)
 	if err != nil {
 		return 0, "", err
 	}
 	// This checks the bytes read from attr.insns immediately before the traced
 	// thread resumes. It neither freezes sibling threads nor proves kernel
 	// acceptance, BTF meaning, fd bindings, verifier behavior, or JIT behavior.
-	var verdict injectcheck.Verdict
-	var windows int
-	var validated time.Duration
+	var checked loadChecked
 	if t.check {
-		encoded, err := readMemory(r.pid, u64(patched, 8), uint64(u32(patched, 4))*8)
-		if err != nil {
-			return 0, "", checkerRejection{fmt.Errorf("checker rejected the transform: read substituted load stream: %w; probe was not installed", err)}
-		}
-		verdict, err = checkLoad(t.original, encoded, t.cert, t.premises)
-		if err != nil {
-			return 0, "", checkerRejection{fmt.Errorf("checker rejected the transform: %w; probe was not installed", err)}
-		}
-		// Only a rewrite that is sent is validated, the one a retry keeps included; trials are not.
-		if len(s.options.RegionValidator) != 0 && !trial {
-			start := time.Now()
-			capture, err := regionCapture(name, t, encoded)
-			if err == nil {
-				windows, err = validateRegions(s.options.RegionValidator, capture, regionValidatorTimeout)
-			}
-			// The kernel copies the instructions from the tracee, whose other threads run
-			// while the validator does: read them again and reject the rewrite if they
-			// changed while it ran. A change after this read is not detected.
-			if err == nil {
-				var again []byte
-				again, err = readMemory(r.pid, u64(patched, 8), uint64(len(encoded)))
-				if s.options.rereadFault != nil {
-					again, err = s.options.rereadFault(again, err)
-				}
-				if err == nil && !bytes.Equal(again, encoded) {
-					err = errors.New("the instructions in the tracee changed while they were validated")
-				}
-			}
-			if err != nil {
-				return 0, "", checkerRejection{fmt.Errorf("region validator rejected the transform: %w; probe was not installed", err)}
-			}
-			validated = time.Since(start)
+		if checked, err = s.checkSubstituted(r, name, t, patched, trial); err != nil {
+			return 0, "", err
 		}
 	}
 	if trial {
@@ -1960,59 +1738,220 @@ func (s *supervisor) load(r *remote, attr []byte, name string, form HookForm, t 
 		return 0, "", err
 	}
 	if t.check && !trial {
-		s.log("program %q: checker accepted sites=%d hooks=%d floor=%d", name, verdict.Counts.Sites, verdict.Counts.Hooks, verdict.Premises.LowestOffset)
-		if len(s.options.RegionValidator) != 0 {
-			s.log("program %q: region validator validated windows=%d time=%dus", name, windows, validated.Microseconds())
-		}
+		s.logChecked(name, checked)
 	}
 	if len(patched) >= 144 && !trial {
-		out, e := readMemory(r.pid, addr+140, 4)
-		if e == nil {
-			e = writeMemory(r.pid, r.saved.Rsi+140, out)
-		}
-		if e != nil {
-			r.broken = e
-			return 0, "", e
+		if err := copyOutputFields(r, addr); err != nil {
+			return 0, "", err
 		}
 	}
-	if ret >= 0 && s.options.loadFault != nil {
-		if fault := s.options.loadFault(result.Hooks); fault != nil {
-			if err := s.closeProgram(r, ret); err != nil {
-				return 0, "", err
-			}
-			ret, why = -int64(unix.EACCES), fault.Error()
-		}
+	if ret, why, err = s.loadFaulted(r, result.Hooks, ret); err != nil {
+		return 0, "", err
 	}
 	if trial && ret >= 0 {
 		return 0, "", s.closeProgram(r, ret)
 	}
 	if err := syscallError(ret, nil); err != nil {
 		if trial {
-			if why == "" {
-				log, readErr := readMemory(r.pid, logAddr, logSize)
-				if readErr != nil {
-					return 0, "", fmt.Errorf("reading the trial load's log: %w", readErr)
-				}
-				why = lastLogLine(cstring(log))
-			}
-			why = cmp.Or(why, err.Error())
-			return 0, why, refusedLoad{fmt.Errorf("trial PROG_LOAD: %w", err), why}
+			why, err = trialRefusal(r, logAddr, why, err)
+		} else {
+			why, err = s.rewriteRefusal(r, patched, form, t, why, err)
 		}
-		// Not after the retry: its rewrite is final, and the load would go
-		// past the budget.
-		if !t.missFirst && !t.retry && missFirstDiffers(t.request, result) {
-			s.extra++
-			hit, diagnosed := s.hitJumpLimit(r, patched)
-			if hit {
-				err = fmt.Errorf("%w: %w", errJumpLimit, err)
-			}
-			why = cmp.Or(why, diagnosed)
-		}
-		// Carry the summary so the caller can name the attempted hooks, and a
-		// hint when an untrusted-pointer ABI mismatch may be the cause.
-		return 0, why, refusedLoad{fmt.Errorf("transformed PROG_LOAD: %w%s", err, untrustedHint(form, result, err)), why}
+		return 0, why, err
 	}
 	return ret, "", nil
+}
+
+// trialLogSize is the size of the verifier log a trial load (load) carries.
+const trialLogSize = 64 << 10
+
+// loadRewriteBTF loads blob, the BTF of a rewrite, in the tracee and
+// returns its fd there.
+func loadRewriteBTF(r *remote, blob []byte) (int64, error) {
+	btfAddr, err := r.alloc(blob)
+	if err != nil {
+		return 0, err
+	}
+	btfAttr := make([]byte, 32)
+	put64(btfAttr, 0, btfAddr)
+	put32(btfAttr, 16, uint32(len(blob)))
+	fd, err := r.bpf(unix.BPF_BTF_LOAD, btfAttr)
+	if err != nil {
+		return 0, fmt.Errorf("tracee extended BTF load: %w", err)
+	}
+	return fd, nil
+}
+
+// substituteLoad returns the attr of the load of t, patched: the loader's
+// attr with the rewrite's BTF fd (btfFD), instructions, func_info and
+// line_info, which it copies into the tracee's scratch memory, and for a
+// trial with a log of its own at logAddr. attrAddr is where patched is in
+// the tracee.
+func substituteLoad(r *remote, attr []byte, t *transformed, btfFD int64, trial bool) (patched []byte, attrAddr, logAddr uint64, err error) {
+	patched = bytes.Clone(attr)
+	put32(patched, 72, uint32(btfFD))
+	for _, buffer := range []struct {
+		data                            []byte
+		ptr, count, sizeOff, recordSize int
+	}{
+		{t.insns, 8, 4, -1, 8}, {t.result.FuncInfo, 80, 88, 76, 8}, {t.result.LineInfo, 96, 104, 92, 16},
+	} {
+		addr, err := r.alloc(buffer.data)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		put64(patched, buffer.ptr, addr)
+		put32(patched, buffer.count, uint32(len(buffer.data)/buffer.recordSize))
+		if buffer.sizeOff >= 0 {
+			put32(patched, buffer.sizeOff, uint32(buffer.recordSize))
+		}
+	}
+	if trial {
+		if logAddr, err = r.alloc(make([]byte, trialLogSize)); err != nil {
+			return nil, 0, 0, err
+		}
+		statsLog(patched, trialLogSize, logAddr) // verifier errors print at any level
+	}
+	// Preserve kernel output fields (currently log_true_size) in the caller's attr.
+	attrAddr, err = r.alloc(patched)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return patched, attrAddr, logAddr, nil
+}
+
+// loadChecked is what the load-time check of a rewrite gave, for the log:
+// the checker's verdict and, with the region validator, the windows it
+// validated and the time it took.
+type loadChecked struct {
+	verdict   injectcheck.Verdict
+	windows   int
+	validated time.Duration
+}
+
+// checkSubstituted runs the load-time checker on the instructions of t as
+// the tracee holds them for the load with the attr patched, and then, for a
+// load that is not a trial, the region validator. A rewrite either refuses
+// is a checkerRejection.
+func (s *supervisor) checkSubstituted(r *remote, name string, t *transformed, patched []byte, trial bool) (checked loadChecked, err error) {
+	encoded, err := readMemory(r.pid, u64(patched, 8), uint64(u32(patched, 4))*8)
+	if err != nil {
+		return checked, checkerRejection{fmt.Errorf("checker rejected the transform: read substituted load stream: %w; probe was not installed", err)}
+	}
+	checked.verdict, err = checkLoad(t.original, encoded, t.cert, t.premises)
+	if err != nil {
+		return checked, checkerRejection{fmt.Errorf("checker rejected the transform: %w; probe was not installed", err)}
+	}
+	// Only a rewrite that is sent is validated, the one a retry keeps included; trials are not.
+	if len(s.options.RegionValidator) == 0 || trial {
+		return checked, nil
+	}
+	start := time.Now()
+	checked.windows, err = s.validateSubstituted(r, name, t, patched, encoded)
+	if err != nil {
+		return checked, checkerRejection{fmt.Errorf("region validator rejected the transform: %w; probe was not installed", err)}
+	}
+	checked.validated = time.Since(start)
+	return checked, nil
+}
+
+// validateSubstituted runs the region validator on the rewrite t of program
+// name, whose instructions the checker read as encoded, and returns the
+// number of windows it validated.
+func (s *supervisor) validateSubstituted(r *remote, name string, t *transformed, patched, encoded []byte) (windows int, err error) {
+	capture, err := regionCapture(name, t, encoded)
+	if err != nil {
+		return 0, err
+	}
+	windows, err = validateRegions(s.options.RegionValidator, capture, regionValidatorTimeout)
+	if err != nil {
+		return 0, err
+	}
+	// The kernel copies the instructions from the tracee, whose other threads run
+	// while the validator does: read them again and reject the rewrite if they
+	// changed while it ran. A change after this read is not detected.
+	again, err := readMemory(r.pid, u64(patched, 8), uint64(len(encoded)))
+	if s.options.rereadFault != nil {
+		again, err = s.options.rereadFault(again, err)
+	}
+	if err == nil && !bytes.Equal(again, encoded) {
+		err = errors.New("the instructions in the tracee changed while they were validated")
+	}
+	return windows, err
+}
+
+// logChecked logs what the checker and the region validator accepted of the
+// load of program name that was sent.
+func (s *supervisor) logChecked(name string, checked loadChecked) {
+	s.log("program %q: checker accepted sites=%d hooks=%d floor=%d", name, checked.verdict.Counts.Sites, checked.verdict.Counts.Hooks, checked.verdict.Premises.LowestOffset)
+	if len(s.options.RegionValidator) != 0 {
+		s.log("program %q: region validator validated windows=%d time=%dus", name, checked.windows, checked.validated.Microseconds())
+	}
+}
+
+// copyOutputFields copies the kernel's output field of the attr a load was
+// sent with, at addr in the tracee, to the caller's attr. An error breaks r.
+func copyOutputFields(r *remote, addr uint64) error {
+	out, e := readMemory(r.pid, addr+140, 4)
+	if e == nil {
+		e = writeMemory(r.pid, r.saved.Rsi+140, out)
+	}
+	if e != nil {
+		r.broken = e
+	}
+	return e
+}
+
+// loadFaulted applies the loadFault test hook to a load of hooks that
+// returned ret. A program the hook refuses is closed, and the load counts as
+// refused with EACCES, with the fault as why.
+func (s *supervisor) loadFaulted(r *remote, hooks []inject.LookupHook, ret int64) (int64, string, error) {
+	if ret < 0 || s.options.loadFault == nil {
+		return ret, "", nil
+	}
+	fault := s.options.loadFault(hooks)
+	if fault == nil {
+		return ret, "", nil
+	}
+	if err := s.closeProgram(r, ret); err != nil {
+		return 0, "", err
+	}
+	return -int64(unix.EACCES), fault.Error(), nil
+}
+
+// trialRefusal is the refusedLoad of a trial load the kernel refused with
+// err. Its why is the one given, else the last line of the trial's log at
+// logAddr, else err's message.
+func trialRefusal(r *remote, logAddr uint64, why string, err error) (string, error) {
+	if why == "" {
+		log, readErr := readMemory(r.pid, logAddr, trialLogSize)
+		if readErr != nil {
+			return "", fmt.Errorf("reading the trial load's log: %w", readErr)
+		}
+		why = lastLogLine(cstring(log))
+	}
+	why = cmp.Or(why, err.Error())
+	return why, refusedLoad{fmt.Errorf("trial PROG_LOAD: %w", err), why}
+}
+
+// rewriteRefusal is the refusedLoad of the load of t, sent with the attr
+// patched in place of the tracee's own, that the kernel refused with err. A
+// refusal the jump limit may have caused is diagnosed (hitJumpLimit): it is
+// then an errJumpLimit, and without a why given the diagnosis is the why.
+func (s *supervisor) rewriteRefusal(r *remote, patched []byte, form HookForm, t *transformed, why string, err error) (string, error) {
+	// Not after the retry: its rewrite is final, and the load would go
+	// past the budget.
+	if !t.missFirst && !t.retry && missFirstDiffers(t.request, t.result) {
+		s.extra++
+		hit, diagnosed := s.hitJumpLimit(r, patched)
+		if hit {
+			err = fmt.Errorf("%w: %w", errJumpLimit, err)
+		}
+		why = cmp.Or(why, diagnosed)
+	}
+	// Carry the summary so the caller can name the attempted hooks, and a
+	// hint when an untrusted-pointer ABI mismatch may be the cause.
+	return why, refusedLoad{fmt.Errorf("transformed PROG_LOAD: %w%s", err, untrustedHint(form, t.result, err)), why}
 }
 
 // closeProgram closes the program fd a trial or refused load got.
@@ -2181,66 +2120,81 @@ func hookSummary(result *inject.LookupResultRaw) string {
 		if i > 0 {
 			b.WriteString(", ")
 		}
-		fmt.Fprintf(&b, "hook %q (%s", hook.Name, hook.Kind)
-		if hook.MapName != "" {
-			fmt.Fprintf(&b, " map %q", hook.MapName)
-		}
-		if hook.Generic {
-			b.WriteString(" generic")
-			var named []string
-			atRuntime := false
-			for _, site := range hook.Sites {
-				if site.MapName == "" {
-					atRuntime = true
-				} else if !slices.Contains(named, site.MapName) {
-					named = append(named, site.MapName)
-				}
-			}
-			for _, name := range named {
-				fmt.Fprintf(&b, " map %q", name)
-			}
-			if atRuntime {
-				b.WriteString(" runtime map")
-			}
-		}
-		if hook.Untrusted {
-			b.WriteString(", untrusted pointers")
-		}
-		if hook.Copied {
-			b.WriteString(", value copied to stack")
-		}
-		if hook.Static {
-			b.WriteString(", static")
-		}
-		if hook.Dispatch {
-			b.WriteString(", dispatch")
-		}
-		for j, site := range hook.Sites {
-			if j == 0 {
-				b.WriteString(", site pc")
-			} else {
-				b.WriteByte(',')
-			}
-			fmt.Fprintf(&b, " %d", site.SitePC)
-		}
-		b.WriteByte(')')
+		writeHookSummary(&b, hook)
 	}
 	for _, site := range result.Skipped {
-		if unmatchedMapsName(site) {
-			fmt.Fprintf(&b, "; skipped map %q (%s)", site.MapName, site.Reason)
-			continue
-		}
-		if inject.UnknownCallsName(site) {
-			fmt.Fprintf(&b, "; skipped call %q (%s)", site.Call, site.Reason)
-			continue
-		}
-		if site.KernelAdded {
-			fmt.Fprintf(&b, "; call %q (%s)", site.Call, site.Reason)
-			continue
-		}
-		fmt.Fprintf(&b, "; skipped pc %d (%s)", site.SitePC, site.Reason)
+		writeSkippedSummary(&b, site)
 	}
 	return b.String()
+}
+
+// writeHookSummary writes the hookSummary entry of one hook.
+func writeHookSummary(b *strings.Builder, hook inject.LookupHook) {
+	fmt.Fprintf(b, "hook %q (%s", hook.Name, hook.Kind)
+	if hook.MapName != "" {
+		fmt.Fprintf(b, " map %q", hook.MapName)
+	}
+	if hook.Generic {
+		b.WriteString(" generic")
+		writeGenericMaps(b, hook.Sites)
+	}
+	if hook.Untrusted {
+		b.WriteString(", untrusted pointers")
+	}
+	if hook.Copied {
+		b.WriteString(", value copied to stack")
+	}
+	if hook.Static {
+		b.WriteString(", static")
+	}
+	if hook.Dispatch {
+		b.WriteString(", dispatch")
+	}
+	for j, site := range hook.Sites {
+		if j == 0 {
+			b.WriteString(", site pc")
+		} else {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(b, " %d", site.SitePC)
+	}
+	b.WriteByte(')')
+}
+
+// writeGenericMaps writes the maps of a generic hook's sites: each map a
+// site references directly, once, then "runtime map" when a site's map is
+// known only at run time.
+func writeGenericMaps(b *strings.Builder, sites []inject.LookupSite) {
+	var named []string
+	atRuntime := false
+	for _, site := range sites {
+		if site.MapName == "" {
+			atRuntime = true
+		} else if !slices.Contains(named, site.MapName) {
+			named = append(named, site.MapName)
+		}
+	}
+	for _, name := range named {
+		fmt.Fprintf(b, " map %q", name)
+	}
+	if atRuntime {
+		b.WriteString(" runtime map")
+	}
+}
+
+// writeSkippedSummary writes the hookSummary entry of one skipped site or
+// name.
+func writeSkippedSummary(b *strings.Builder, site inject.LookupSite) {
+	switch {
+	case unmatchedMapsName(site):
+		fmt.Fprintf(b, "; skipped map %q (%s)", site.MapName, site.Reason)
+	case inject.UnknownCallsName(site):
+		fmt.Fprintf(b, "; skipped call %q (%s)", site.Call, site.Reason)
+	case site.KernelAdded:
+		fmt.Fprintf(b, "; call %q (%s)", site.Call, site.Reason)
+	default:
+		fmt.Fprintf(b, "; skipped pc %d (%s)", site.SitePC, site.Reason)
+	}
 }
 
 // unmatchedMapsName reports a skipped entry for a Maps name that matches no
@@ -2286,32 +2240,53 @@ func extractRaw(r *remote, attr []byte, spec *btf.Spec) (inject.RawProgram, erro
 		if err != nil {
 			return p, err
 		}
-		// A map without BTF (often a program array) keeps its identity; the
-		// transform skips or refuses lookups that need its types.
-		var key, value btf.Type
-		if id := u32(info, 64); id != 0 {
-			types, err := kernelBTF(id)
-			if err != nil {
-				return p, fmt.Errorf("map fd %d BTF: %w", fd, err)
-			}
-			// A zero type id is a side declared only by size; it stays nil.
-			if kid := u32(info, 68); kid != 0 {
-				if key, err = types.TypeByID(btf.TypeID(kid)); err != nil {
-					return p, err
-				}
-			}
-			if vid := u32(info, 72); vid != 0 {
-				if value, err = types.TypeByID(btf.TypeID(vid)); err != nil {
-					return p, err
-				}
-			}
-		}
-		m := inject.RawMap{Name: cstring(info[24:40]), Type: ebpf.MapType(u32(info, 0)), KeySize: u32(info, 8), ValueSize: u32(info, 12), Flags: u32(info, 20), BTFID: btf.ID(u32(info, 64)), Key: key, Value: value}
-		if m.Type == ebpf.ArrayOfMaps || m.Type == ebpf.HashOfMaps {
-			// The kernel does not report the inner-map template's flags.
-			m.InnerFlags = unix.BPF_F_RDONLY_PROG
+		m, err := rawMapFromInfo(fd, info)
+		if err != nil {
+			return p, err
 		}
 		p.Maps[fd] = m
 	}
 	return p, nil
+}
+
+// rawMapFromInfo is the map behind the tracee's descriptor fd as its
+// bpf_map_info describes it, with the key and value types of its BTF.
+func rawMapFromInfo(fd int32, info []byte) (inject.RawMap, error) {
+	key, value, err := mapInfoTypes(fd, info)
+	if err != nil {
+		return inject.RawMap{}, err
+	}
+	m := inject.RawMap{Name: cstring(info[24:40]), Type: ebpf.MapType(u32(info, 0)), KeySize: u32(info, 8), ValueSize: u32(info, 12), Flags: u32(info, 20), BTFID: btf.ID(u32(info, 64)), Key: key, Value: value}
+	if m.Type == ebpf.ArrayOfMaps || m.Type == ebpf.HashOfMaps {
+		// The kernel does not report the inner-map template's flags.
+		m.InnerFlags = unix.BPF_F_RDONLY_PROG
+	}
+	return m, nil
+}
+
+// mapInfoTypes returns the key and value types that the bpf_map_info of the
+// tracee's descriptor fd names in the map's kernel BTF.
+func mapInfoTypes(fd int32, info []byte) (key, value btf.Type, err error) {
+	// A map without BTF (often a program array) keeps its identity; the
+	// transform skips or refuses lookups that need its types.
+	id := u32(info, 64)
+	if id == 0 {
+		return nil, nil, nil
+	}
+	types, err := kernelBTF(id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("map fd %d BTF: %w", fd, err)
+	}
+	// A zero type id is a side declared only by size; it stays nil.
+	if kid := u32(info, 68); kid != 0 {
+		if key, err = types.TypeByID(btf.TypeID(kid)); err != nil {
+			return nil, nil, err
+		}
+	}
+	if vid := u32(info, 72); vid != 0 {
+		if value, err = types.TypeByID(btf.TypeID(vid)); err != nil {
+			return nil, nil, err
+		}
+	}
+	return key, value, nil
 }

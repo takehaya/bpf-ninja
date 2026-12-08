@@ -447,6 +447,50 @@ func auxStaticByteOffset(aux *ir.AuxRef) (int, error) {
 }
 
 func emitInSetPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, error) {
+	k, err := resolveInSetKey(pred, pc)
+	if err != nil {
+		return nil, err
+	}
+	if err := k.sizeKey(); err != nil {
+		return nil, err
+	}
+	switch {
+	case k.is128:
+		return k.emitRaw128(), nil
+	case k.window != 0:
+		return k.emitWindowed()
+	default:
+		return k.emitScalar()
+	}
+}
+
+// inSetKey is the key one `field in @set` predicate extracts: the host
+// slot it goes to and the packet bytes it is read from.
+type inSetKey struct {
+	pred *ir.Predicate
+	pc   *predCtx
+	// fieldName is the DSL field name, which is the set's key field name.
+	fieldName string
+	// slotOff and slotSize are the host slot the SetSlotResolver designates
+	// for the key field.
+	slotOff  int16
+	slotSize int
+	// fieldOff is the field's constant byte offset in its layer; it stays 0
+	// for a walked entry or a located option, which are read at run time.
+	fieldOff int
+	// bytes is the key's width: 1, 2, 4 or 8, or 16 when is128.
+	bytes int
+	// is128 marks a 16-byte field, stored as its raw wire bytes.
+	is128 bool
+	// window is the covering load of a 3-, 5-, 6- or 7-byte primary field,
+	// 0 for a field with a load of its own size.
+	window int
+}
+
+// resolveInSetKey finds the host slot for pred's key field, rejecting a
+// host without set support, an unknown set or key field, a slot inside
+// kunai's stack region and a key field written twice.
+func resolveInSetKey(pred *ir.Predicate, pc *predCtx) (*inSetKey, error) {
 	if pc == nil || pc.sets == nil {
 		return nil, fmt.Errorf("%w: `in @%s` needs a host that supports set matching", ErrNotImplemented, pred.SetName)
 	}
@@ -478,7 +522,13 @@ func emitInSetPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, erro
 			}
 		}
 	}
+	return &inSetKey{pred: pred, pc: pc, fieldName: fieldName, slotOff: slotOff, slotSize: slotSize}, nil
+}
 
+// inSetFieldWindow resolves where an in-set key field is read: its
+// constant byte offset (0 when it is read at run time), its width in
+// bytes, and whether it is a 16-byte field copied as raw wire bytes.
+func inSetFieldWindow(ref *ir.FieldRef) (fieldOff, bytes int, is128 bool, err error) {
 	// A 16-byte (128-bit) field is rejected by fieldRefByteOffset (which
 	// caps at a single <=8-byte load), so resolve its offset separately and
 	// take the two-DWord store path. This covers a primary field
@@ -492,25 +542,34 @@ func emitInSetPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, erro
 	// the predicate after the walk. An option the walk located is read off
 	// its recorded position, after the walk too. No variable-length stack
 	// and no option carries a 16-byte field.
-	var fieldOff, bytes int
-	var is128 bool
-	var err error
-	if needsEntryAddress(pred.Field) || dynamicAuxLayoutOf(pred.Field) != nil {
-		_, bytes, err = scalarFieldWindow(pred.Field)
-	} else if fieldOff, is128, err = field128RawOffset(pred.Field); err == nil {
-		if is128 {
-			bytes = 16
-		} else {
-			fieldOff, bytes, err = scalarFieldWindow(pred.Field)
-		}
+	if needsEntryAddress(ref) || dynamicAuxLayoutOf(ref) != nil {
+		_, bytes, err = scalarFieldWindow(ref)
+		return 0, bytes, false, err
 	}
+	fieldOff, is128, err = field128RawOffset(ref)
 	if err != nil {
-		return nil, err
+		return 0, 0, false, err
+	}
+	if is128 {
+		return fieldOff, 16, true, nil
+	}
+	fieldOff, bytes, err = scalarFieldWindow(ref)
+	return fieldOff, bytes, false, err
+}
+
+// sizeKey resolves the field's window and settles the key's width, which
+// must be the width of the set's key field.
+func (k *inSetKey) sizeKey() error {
+	ref := k.pred.Field
+	var err error
+	k.fieldOff, k.bytes, k.is128, err = inSetFieldWindow(ref)
+	if err != nil {
+		return err
 	}
 	// A slice straddling 9 bytes reads into one 64-bit register, so its
 	// key is 8 bytes (spec ldxBytes).
-	if bytes == sliceSplitWindow {
-		bytes = 8
+	if k.bytes == sliceSplitWindow {
+		k.bytes = 8
 	}
 	// A byte-clean primary field of 3, 5, 6 or 7 bytes (vxlan.vni, eth.dst)
 	// has no load of its own size. Its key is the smallest covering window
@@ -518,22 +577,21 @@ func emitInSetPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, erro
 	// u32 set holds a VNI and a u64 set a MAC as a number. The window must
 	// stay inside the fixed header: past it may be past the packet, and the
 	// bounded load would reject a frame whose field is all there.
-	window := 0
-	if !is128 && pred.Field.Aux != nil && pred.Field.Slice == nil && nextLDXSize(bytes) != bytes {
+	if !k.is128 && ref.Aux != nil && ref.Slice == nil && nextLDXSize(k.bytes) != k.bytes {
 		// The spec keys an aux field the same way, but no aux field a
 		// filter would key on has such a width (only ipv6 ext padding).
-		return nil, fmt.Errorf("%w: aux field %s.%s is %d bytes; a key window for it is not wired", ErrNotImplemented, pred.Field.Layer.Spec.Name, fieldName, bytes)
+		return fmt.Errorf("%w: aux field %s.%s is %d bytes; a key window for it is not wired", ErrNotImplemented, ref.Layer.Spec.Name, k.fieldName, k.bytes)
 	}
-	if !is128 && pred.Field.Aux == nil && pred.Field.Slice == nil && nextLDXSize(bytes) != bytes {
-		window = nextLDXSize(bytes)
-		hdr, err := headerSize(pred.Field.Layer.Spec)
+	if !k.is128 && ref.Aux == nil && ref.Slice == nil && nextLDXSize(k.bytes) != k.bytes {
+		k.window = nextLDXSize(k.bytes)
+		hdr, err := headerSize(ref.Layer.Spec)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if fieldOff+window > hdr {
-			return nil, fmt.Errorf("%w: %s.%s is %d bytes and its %d-byte key window would run past the %d-byte header", ErrNotImplemented, pred.Field.Layer.Spec.Name, fieldName, bytes, window, hdr)
+		if k.fieldOff+k.window > hdr {
+			return fmt.Errorf("%w: %s.%s is %d bytes and its %d-byte key window would run past the %d-byte header", ErrNotImplemented, ref.Layer.Spec.Name, k.fieldName, k.bytes, k.window, hdr)
 		}
-		bytes = window
+		k.bytes = k.window
 	}
 	// bytes is now 1/2/4/8 (scalarFieldWindow rejects wider windows, and a
 	// 3- to 7-byte field took its window) or 16 (the is128 path), so no
@@ -542,12 +600,26 @@ func emitInSetPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, erro
 	// write a prefix of the key (relying on zero-fill), which silently
 	// matches just zero-extended entries — a mis-configuration trap.
 	// Size the set key field to the packet field's width.
-	if bytes != slotSize {
-		return nil, fmt.Errorf("packet field %q is %d bytes but set @%s key field %q is %d bytes; widths must match (create the set with a matching field type)", fieldName, bytes, pred.SetName, fieldName, slotSize)
+	if k.bytes != k.slotSize {
+		return fmt.Errorf("packet field %q is %d bytes but set @%s key field %q is %d bytes; widths must match (create the set with a matching field type)", k.fieldName, k.bytes, k.pred.SetName, k.fieldName, k.slotSize)
 	}
+	return nil
+}
 
+// record reports the extraction of storeSize bytes into the key's slot to
+// the host, when it collects extractions.
+func (k *inSetKey) record(storeSize int) {
+	if k.pc.out != nil {
+		*k.pc.out = append(*k.pc.out, ExtractSlot{
+			SetName: k.pred.SetName, FieldName: k.fieldName,
+			StackOff: k.slotOff, StoreSize: storeSize,
+		})
+	}
+}
+
+// emitRaw128 stores a 16-byte field as two DWords of raw wire bytes.
+func (k *inSetKey) emitRaw128() asm.Instructions {
 	var insns asm.Instructions
-
 	// 16-byte (IPv6 address / SID): store the raw network-order bytes. A
 	// walked entry never consults field128RawOffset, so a 16-byte field in
 	// a variable-length stack (none exists) would fall to asmSizeFor and
@@ -559,69 +631,61 @@ func emitInSetPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, erro
 	// putUint), so the key matches. Do not add a byte-swap here in any
 	// later "unify the store path" refactor — it would reverse the SID on
 	// a little-endian host and silently break every IPv6 match.
-	if is128 {
-		// A static aux-stack element (srv6.segments[N].addr) gates on
-		// presence just like the <=8 aux path; a primary field has no aux
-		// and emitAuxGating is skipped. Dynamic/iterator stacks are rejected
-		// at resolve time and in field128RawOffset.
-		if pred.Field.Aux != nil {
-			insns = append(insns, emitAuxGating(pred.Field.Aux.Gating, r4Anchor(), dslReject)...)
-		}
-		insns = append(insns, emitFieldLoad(pc.fieldAnchor(), fieldOff, asm.DWord)...)
-		insns = append(insns, asm.StoreMem(asm.R10, slotOff, asm.R3, asm.DWord))
-		insns = append(insns, emitBoundedLoad(asm.R3, int16(fieldOff+8), asm.DWord, dslReject)...)
-		insns = append(insns, asm.StoreMem(asm.R10, slotOff+8, asm.R3, asm.DWord))
-		if pc.out != nil {
-			*pc.out = append(*pc.out, ExtractSlot{
-				SetName: pred.SetName, FieldName: fieldName,
-				StackOff: slotOff, StoreSize: 16,
-			})
-		}
-		return insns, nil
+	//
+	// A static aux-stack element (srv6.segments[N].addr) gates on
+	// presence just like the <=8 aux path; a primary field has no aux
+	// and emitAuxGating is skipped. Dynamic/iterator stacks are rejected
+	// at resolve time and in field128RawOffset.
+	if k.pred.Field.Aux != nil {
+		insns = append(insns, emitAuxGating(k.pred.Field.Aux.Gating, r4Anchor(), dslReject)...)
 	}
+	insns = append(insns, emitFieldLoad(k.pc.fieldAnchor(), k.fieldOff, asm.DWord)...)
+	insns = append(insns, asm.StoreMem(asm.R10, k.slotOff, asm.R3, asm.DWord))
+	insns = append(insns, emitBoundedLoad(asm.R3, int16(k.fieldOff+8), asm.DWord, dslReject)...)
+	insns = append(insns, asm.StoreMem(asm.R10, k.slotOff+8, asm.R3, asm.DWord))
+	k.record(16)
+	return insns
+}
 
+// emitWindowed stores a 3-, 5-, 6- or 7-byte primary field through its
+// covering load window.
+func (k *inSetKey) emitWindowed() (asm.Instructions, error) {
 	// The field sits at the window's most significant end, so after the
 	// byte swap a right shift by the trailing bytes leaves its value.
-	if window != 0 {
-		size, err := asmSizeFor(window)
-		if err != nil {
-			return nil, err
-		}
-		width := pred.Field.Field.Bits / 8
-		insns = append(insns, emitFieldLoad(pc.fieldAnchor(), fieldOff, size)...)
-		insns = append(insns,
-			asm.HostTo(asm.BE, asm.R3, size),
-			asm.RSh.Imm(asm.R3, int32(8*(window-width))),
-			asm.StoreMem(asm.R10, slotOff, asm.R3, size),
-		)
-		if pc.out != nil {
-			*pc.out = append(*pc.out, ExtractSlot{
-				SetName: pred.SetName, FieldName: fieldName,
-				StackOff: slotOff, StoreSize: window,
-			})
-		}
-		return insns, nil
-	}
-
-	load, loaded, size, err := emitScalarFieldLoad(pred.Field, predicateLoadSite(pc))
+	size, err := asmSizeFor(k.window)
 	if err != nil {
 		return nil, err
 	}
-	if loaded != bytes {
-		return nil, fmt.Errorf("codegen: set key field %q sized %d bytes but read as %d", fieldName, bytes, loaded)
+	width := k.pred.Field.Field.Bits / 8
+	var insns asm.Instructions
+	insns = append(insns, emitFieldLoad(k.pc.fieldAnchor(), k.fieldOff, size)...)
+	insns = append(insns,
+		asm.HostTo(asm.BE, asm.R3, size),
+		asm.RSh.Imm(asm.R3, int32(8*(k.window-width))),
+		asm.StoreMem(asm.R10, k.slotOff, asm.R3, size),
+	)
+	k.record(k.window)
+	return insns, nil
+}
+
+// emitScalar stores a field with a load of its own size as its numeric
+// value in native byte order.
+func (k *inSetKey) emitScalar() (asm.Instructions, error) {
+	load, loaded, size, err := emitScalarFieldLoad(k.pred.Field, predicateLoadSite(k.pc))
+	if err != nil {
+		return nil, err
 	}
+	if loaded != k.bytes {
+		return nil, fmt.Errorf("codegen: set key field %q sized %d bytes but read as %d", k.fieldName, k.bytes, loaded)
+	}
+	var insns asm.Instructions
 	// Normalize the register to the field's numeric value in host order.
 	insns = append(insns, load...)
-	insns = append(insns, emitFieldValue(pred.Field, bytes, size)...)
+	insns = append(insns, emitFieldValue(k.pred.Field, k.bytes, size)...)
 	// Store native-endian into the host key slot (matches `set add`).
-	insns = append(insns, asm.StoreMem(asm.R10, slotOff, asm.R3, size))
+	insns = append(insns, asm.StoreMem(asm.R10, k.slotOff, asm.R3, size))
 
-	if pc.out != nil {
-		*pc.out = append(*pc.out, ExtractSlot{
-			SetName: pred.SetName, FieldName: fieldName,
-			StackOff: slotOff, StoreSize: bytes,
-		})
-	}
+	k.record(k.bytes)
 	return insns, nil
 }
 
@@ -1155,81 +1219,116 @@ func emitInPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, error) 
 		return insns, nil
 	}
 
-	matchLabel := pc.freshLabel(predMatchLabel)
+	e := &inListEmitter{
+		pc: pc, insns: insns, matchLabel: pc.freshLabel(predMatchLabel),
+		bytes: bytes, fieldBits: fieldBits, hostOrder: hostOrder,
+	}
+	for i, v := range pred.List {
+		switch {
+		case v.Kind == ast.ValRange:
+			e.emitRange(v, i+1 == len(pred.List))
+		case v.Kind == ast.ValCIDR && v.Prefix < 32:
+			e.emitCIDR(v)
+		default:
+			e.emitValue(v)
+		}
+	}
+	insns = append(e.insns, asm.Ja.Label(dslReject))
+	insns = append(insns, landingNoop(e.matchLabel))
+	return insns, nil
+}
+
+// inListEmitter appends the compares of a scalar `in` list, one
+// alternative at a time, against the field already loaded in R3.
+type inListEmitter struct {
+	pc    *predCtx
+	insns asm.Instructions
+	// matchLabel is the landing an alternative that holds jumps to.
+	matchLabel string
 	// A range alternative's below-lo branch jumps to the next
 	// alternative; the label lands on that alternative's first compare,
 	// so `pending` carries it there instead of a filler instruction.
-	pending := ""
-	emit := func(ins asm.Instructions) {
-		if pending != "" {
-			ins[0] = ins[0].WithSymbol(pending)
-			pending = ""
-		}
-		insns = append(insns, ins...)
+	pending string
+	// bytes is the width of the load and fieldBits the field's effective
+	// width; hostOrder is set when R3 was brought to host order.
+	bytes     int
+	fieldBits int
+	hostOrder bool
+}
+
+// emit appends one alternative's instructions, placing the pending
+// next-alternative label on the first of them.
+func (e *inListEmitter) emit(ins asm.Instructions) {
+	if e.pending != "" {
+		ins[0] = ins[0].WithSymbol(e.pending)
+		e.pending = ""
 	}
-	for i, v := range pred.List {
-		last := i+1 == len(pred.List)
-		if v.Kind == ast.ValRange {
-			// `lo ≤ R3 ≤ hi` in host order (D-011): below lo → next
-			// alternative (the final reject for the last one), at most
-			// hi → match. The resolver fit-checked both bounds.
-			lo, hi := v.RangeLo, v.RangeHi
-			next := dslReject
-			if lo > 0 {
-				if !last {
-					next = pc.freshLabel(predInNextLabel)
-				}
-				emit(cmpR3Const(asm.JLT, lo, next))
-			}
-			emit(cmpR3Const(asm.JLE, hi, matchLabel))
-			if next != dslReject {
-				pending = next
-			}
-			continue
+	e.insns = append(e.insns, ins...)
+}
+
+// emitRange emits a `lo..hi` alternative; last marks the final
+// alternative of the list.
+func (e *inListEmitter) emitRange(v *ast.Value, last bool) {
+	// `lo ≤ R3 ≤ hi` in host order (D-011): below lo → next
+	// alternative (the final reject for the last one), at most
+	// hi → match. The resolver fit-checked both bounds.
+	lo, hi := v.RangeLo, v.RangeHi
+	next := dslReject
+	if lo > 0 {
+		if !last {
+			next = e.pc.freshLabel(predInNextLabel)
 		}
-		// An IPv4 CIDR masks a copy of the field (R2) so the register
-		// stays whole for the remaining alternatives; the mask and the
-		// network take the same byte order as the register. A /32 is a
-		// host, a /0 was caught by classifyInList.
-		if v.Kind == ast.ValCIDR && v.Prefix < 32 {
-			maskBE := uint64(ipv4PrefixMaskBE(v.Prefix))
-			netBE := uint64(binary.BigEndian.Uint32(v.V4[:])) & maskBE
-			if bytes > 1 && !hostOrder {
-				maskBE = swapValueBytes(maskBE, bytes)
-				netBE = swapValueBytes(netBE, bytes)
-			}
-			body := asm.Instructions{
-				asm.Mov.Reg(asm.R2, asm.R3),
-				asm.And.Imm(asm.R2, int32(uint32(maskBE))),
-			}
-			emit(append(body, cmpRegConst(asm.R2, asm.JEq, netBE, matchLabel)...))
-			continue
-		}
-		var value uint64
-		switch v.Kind {
-		case ast.ValIPv4, ast.ValCIDR:
-			value = uint64(binary.BigEndian.Uint32(v.V4[:]))
-		case ast.ValMAC:
-			value = macValue(v)
-		default:
-			value = v.Int
-		}
-		if fieldBits < 64 {
-			value &= (uint64(1) << fieldBits) - 1
-		}
-		// Multi-byte fields land in R3 in network-byte order packed
-		// as little-endian; mirror emitIntPredicate by byte-swapping
-		// the constant so a single JEq still matches. A register already
-		// brought to host order (sub-byte field, or a list with a range)
-		// compares against the plain constant.
-		if bytes > 1 && !hostOrder {
-			value = swapValueBytes(value, bytes)
-		}
-		emit(cmpR3Const(asm.JEq, value, matchLabel))
+		e.emit(cmpR3Const(asm.JLT, lo, next))
 	}
-	insns = append(insns, asm.Ja.Label(dslReject))
-	insns = append(insns, landingNoop(matchLabel))
-	return insns, nil
+	e.emit(cmpR3Const(asm.JLE, hi, e.matchLabel))
+	if next != dslReject {
+		e.pending = next
+	}
+}
+
+// emitCIDR emits an IPv4 CIDR alternative shorter than /32.
+func (e *inListEmitter) emitCIDR(v *ast.Value) {
+	// An IPv4 CIDR masks a copy of the field (R2) so the register
+	// stays whole for the remaining alternatives; the mask and the
+	// network take the same byte order as the register. A /32 is a
+	// host, a /0 was caught by classifyInList.
+	maskBE := uint64(ipv4PrefixMaskBE(v.Prefix))
+	netBE := uint64(binary.BigEndian.Uint32(v.V4[:])) & maskBE
+	if e.bytes > 1 && !e.hostOrder {
+		maskBE = swapValueBytes(maskBE, e.bytes)
+		netBE = swapValueBytes(netBE, e.bytes)
+	}
+	body := asm.Instructions{
+		asm.Mov.Reg(asm.R2, asm.R3),
+		asm.And.Imm(asm.R2, int32(uint32(maskBE))),
+	}
+	e.emit(append(body, cmpRegConst(asm.R2, asm.JEq, netBE, e.matchLabel)...))
+}
+
+// emitValue emits a single-value alternative: an integer, an IPv4 host
+// (or /32) or a MAC read as a number.
+func (e *inListEmitter) emitValue(v *ast.Value) {
+	var value uint64
+	switch v.Kind {
+	case ast.ValIPv4, ast.ValCIDR:
+		value = uint64(binary.BigEndian.Uint32(v.V4[:]))
+	case ast.ValMAC:
+		value = macValue(v)
+	default:
+		value = v.Int
+	}
+	if e.fieldBits < 64 {
+		value &= (uint64(1) << e.fieldBits) - 1
+	}
+	// Multi-byte fields land in R3 in network-byte order packed
+	// as little-endian; mirror emitIntPredicate by byte-swapping
+	// the constant so a single JEq still matches. A register already
+	// brought to host order (sub-byte field, or a list with a range)
+	// compares against the plain constant.
+	if e.bytes > 1 && !e.hostOrder {
+		value = swapValueBytes(value, e.bytes)
+	}
+	e.emit(cmpR3Const(asm.JEq, value, e.matchLabel))
 }
 
 // inListShape is the lowering an `in` list takes, decided by the widest

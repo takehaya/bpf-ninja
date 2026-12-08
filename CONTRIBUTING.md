@@ -61,6 +61,10 @@ The equivalent build command is `CGO_ENABLED=1 go build -tags enable_libpcap ./c
 This binary needs libpcap at runtime.
 The default build supports DSL filters, pcapng output, and conversion/merging; `--cbpf` and its assembly dumps return an error explaining how to enable legacy support.
 
+The checks include a cognitive complexity limit for Go functions, measured by [cccc](https://github.com/moznion/cccc) with the settings in `cccc.toml`; `make install-lint-tools` installs the pinned release.
+When a function goes over the limit, split it into helpers named for its phases or cases instead of raising the limit.
+Tests, generated code and `tools/regionval` are not measured.
+
 Local Lefthook checks default to the libpcap-free configuration.
 To run the same checks with legacy support, use `CGO_ENABLED=1 GOFLAGS=-tags=enable_libpcap make lint`.
 CI checks both configurations.

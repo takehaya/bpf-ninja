@@ -185,24 +185,11 @@ func genBpfLoopChain(layer *ir.LayerInstance, index int, all []*ir.LayerInstance
 		return nil, nil, err
 	}
 	mainInsns = append(mainInsns, sentinel...)
-	if optionalChain {
-		// Whole-chain skip: peek the parent dispatch; on mismatch
-		// jump past every iteration (including the bpf_loop call and
-		// its reload) so offsetBase stays put for the next layer.
-		body, err := emitPeekedIterZero(layer, index, all, absentLabel, qo, pc)
-		if err != nil {
-			return nil, nil, err
-		}
-		mainInsns = append(mainInsns, body...)
-	} else {
-		// `+` / `{n,m}` with n ≥ 1: iteration 0 is a mandatory
-		// parent-dispatched layer identical to a QuantOne.
-		first, err := genStaticLayer(layer, index, all, qo, pc)
-		if err != nil {
-			return nil, nil, err
-		}
-		mainInsns = append(mainInsns, first...)
+	first, err := genBpfLoopIterZero(layer, index, all, optionalChain, absentLabel, qo, pc)
+	if err != nil {
+		return nil, nil, err
 	}
+	mainInsns = append(mainInsns, first...)
 
 	// Both branches above consumed iteration 0 and advanced offsetBase. If
 	// that header already signals chain-end (e.g. an MPLS single-label
@@ -302,6 +289,21 @@ func genBpfLoopChain(layer *ir.LayerInstance, index int, all []*ir.LayerInstance
 	}
 
 	return mainInsns, callback, nil
+}
+
+// genBpfLoopIterZero emits iteration 0 of a bpf_loop chain, the one the
+// parent dispatches: skippable to absentLabel for an optional chain,
+// mandatory otherwise.
+func genBpfLoopIterZero(layer *ir.LayerInstance, index int, all []*ir.LayerInstance, optionalChain bool, absentLabel string, qo queriedOptions, pc *predCtx) (asm.Instructions, error) {
+	if optionalChain {
+		// Whole-chain skip: peek the parent dispatch; on mismatch
+		// jump past every iteration (including the bpf_loop call and
+		// its reload) so offsetBase stays put for the next layer.
+		return emitPeekedIterZero(layer, index, all, absentLabel, qo, pc)
+	}
+	// `+` / `{n,m}` with n ≥ 1: iteration 0 is a mandatory
+	// parent-dispatched layer identical to a QuantOne.
+	return genStaticLayer(layer, index, all, qo, pc)
 }
 
 // genBpfLoopCallback builds the bpf2bpf subprogram bpf_loop calls

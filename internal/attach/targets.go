@@ -75,78 +75,104 @@ func (d TargetDiagnostic) String() string {
 // Program-type validation (uniform, supported) is owned by program.loadMulti,
 // the single enforcement point every attach path passes through.
 func ResolveTargets(infos []*ProgInfo, funcNames []string, allowDispatcherSlot bool) ([]Target, []TargetDiagnostic, error) {
-	var targets []Target
-	var diagnostics []TargetDiagnostic
-	seenPair := map[string]bool{}
-	funcFound := map[string]bool{}
-	names := make([]string, 0, len(funcNames))
+	r := targetResolver{infos: infos, allowDispatcherSlot: allowDispatcherSlot, seenPair: map[string]bool{}, funcFound: map[string]bool{}}
+	r.funcNames = make([]string, 0, len(funcNames))
 	for _, name := range funcNames {
-		if !slices.Contains(names, name) {
-			names = append(names, name)
+		if !slices.Contains(r.funcNames, name) {
+			r.funcNames = append(r.funcNames, name)
 		}
 	}
-	funcNames = names
-	multi := len(infos) > 1 || len(funcNames) > 1
+	r.multi = len(infos) > 1 || len(r.funcNames) > 1
 	for _, info := range infos {
-		names := funcNames
+		names := r.funcNames
 		if len(names) == 0 {
 			names = []string{info.FuncName}
 		}
 		for _, fn := range names {
-			a := info.FuncAvailability(fn)
-			if a.Reason == FuncMissing {
-				if !multi {
-					return nil, diagnostics, fmt.Errorf("program (id=%d) function %q: %s; available functions: %v", info.ProgID, fn, a.Explain(), availableFuncs(infos))
-				}
-				continue // Missing BTF names are expected across programs; check all below.
+			if err := r.resolve(info, fn); err != nil {
+				return nil, r.diagnostics, err
 			}
-			funcFound[fn] = true
-			key := fmt.Sprintf("%d/%s", info.ProgID, fn)
-			if seenPair[key] {
-				continue
-			}
-			seenPair[key] = true
-			d := TargetDiagnostic{ProgID: info.ProgID, FuncName: fn, Availability: a}
-			if a.Unavailable() {
-				if !multi {
-					return nil, diagnostics, fmt.Errorf("program (id=%d) function %q: %s", info.ProgID, fn, a.Explain())
-				}
-				d.Skipped = true
-				diagnostics = append(diagnostics, d)
-				continue
-			}
-			if a.Reason == FuncUnknown {
-				diagnostics = append(diagnostics, d)
-			}
-			var params []FuncParamInfo
-			var generated bool
-			if len(funcNames) > 0 || info.Type == ebpf.Extension {
-				spec, err := info.BTFSpecCached()
-				if err != nil {
-					return nil, diagnostics, fmt.Errorf("program (id=%d): %w", info.ProgID, err)
-				}
-				params, err = GetFuncParamsFromSpec(spec, fn)
-				if err != nil {
-					return nil, diagnostics, fmt.Errorf("program (id=%d) func %s: %w", info.ProgID, fn, err)
-				}
-				generated = IsGeneratedHook(spec, fn)
-			}
-			target := Target{Program: info.Program, ProgID: info.ProgID, FuncName: fn,
-				Type: info.Type, HookType: info.HookType, Params: params, AllowDispatcherSlot: allowDispatcherSlot, Availability: a,
-				Generated: generated}
-			target.HookType = target.EffectiveHookType()
-			targets = append(targets, target)
 		}
 	}
-	for _, fn := range funcNames {
-		if !funcFound[fn] {
-			return nil, diagnostics, fmt.Errorf("%s: function %q not found in any target program's BTF; available functions: %v", FuncMissing, fn, availableFuncs(infos))
+	for _, fn := range r.funcNames {
+		if !r.funcFound[fn] {
+			return nil, r.diagnostics, fmt.Errorf("%s: function %q not found in any target program's BTF; available functions: %v", FuncMissing, fn, availableFuncs(infos))
 		}
 	}
-	if len(targets) == 0 {
-		return nil, diagnostics, fmt.Errorf("no attachable (program, function) pairs resolved; see https://github.com/takehaya/bpf-ninja/blob/main/docs/en/attach-troubleshooting.md")
+	if len(r.targets) == 0 {
+		return nil, r.diagnostics, fmt.Errorf("no attachable (program, function) pairs resolved; see https://github.com/takehaya/bpf-ninja/blob/main/docs/en/attach-troubleshooting.md")
 	}
-	return targets, diagnostics, nil
+	return r.targets, r.diagnostics, nil
+}
+
+// targetResolver is the state of one ResolveTargets call.
+type targetResolver struct {
+	infos               []*ProgInfo
+	funcNames           []string // the requested names, each once
+	multi               bool     // more than one program or name is selected
+	allowDispatcherSlot bool
+	seenPair            map[string]bool // "progID/func" pairs already resolved
+	funcFound           map[string]bool // names some program's BTF has
+	targets             []Target
+	diagnostics         []TargetDiagnostic
+}
+
+// resolve adds the target for function fn of info, or a diagnostic when a
+// multi-selection skips it. A single selection fails instead of skipping.
+func (r *targetResolver) resolve(info *ProgInfo, fn string) error {
+	a := info.FuncAvailability(fn)
+	if a.Reason == FuncMissing {
+		if !r.multi {
+			return fmt.Errorf("program (id=%d) function %q: %s; available functions: %v", info.ProgID, fn, a.Explain(), availableFuncs(r.infos))
+		}
+		return nil // Missing BTF names are expected across programs; check all below.
+	}
+	r.funcFound[fn] = true
+	key := fmt.Sprintf("%d/%s", info.ProgID, fn)
+	if r.seenPair[key] {
+		return nil
+	}
+	r.seenPair[key] = true
+	d := TargetDiagnostic{ProgID: info.ProgID, FuncName: fn, Availability: a}
+	if a.Unavailable() {
+		if !r.multi {
+			return fmt.Errorf("program (id=%d) function %q: %s", info.ProgID, fn, a.Explain())
+		}
+		d.Skipped = true
+		r.diagnostics = append(r.diagnostics, d)
+		return nil
+	}
+	if a.Reason == FuncUnknown {
+		r.diagnostics = append(r.diagnostics, d)
+	}
+	params, generated, err := r.funcParams(info, fn)
+	if err != nil {
+		return err
+	}
+	target := Target{Program: info.Program, ProgID: info.ProgID, FuncName: fn,
+		Type: info.Type, HookType: info.HookType, Params: params, AllowDispatcherSlot: r.allowDispatcherSlot, Availability: a,
+		Generated: generated}
+	target.HookType = target.EffectiveHookType()
+	r.targets = append(r.targets, target)
+	return nil
+}
+
+// funcParams reads the parameters of function fn and whether it is a generated
+// hook from info's BTF. It reads nothing for an entry function taken without
+// a requested name, unless the program is an extension.
+func (r *targetResolver) funcParams(info *ProgInfo, fn string) ([]FuncParamInfo, bool, error) {
+	if len(r.funcNames) == 0 && info.Type != ebpf.Extension {
+		return nil, false, nil
+	}
+	spec, err := info.BTFSpecCached()
+	if err != nil {
+		return nil, false, fmt.Errorf("program (id=%d): %w", info.ProgID, err)
+	}
+	params, err := GetFuncParamsFromSpec(spec, fn)
+	if err != nil {
+		return nil, false, fmt.Errorf("program (id=%d) func %s: %w", info.ProgID, fn, err)
+	}
+	return params, IsGeneratedHook(spec, fn), nil
 }
 
 // availableFuncs collects the BTF function names across all target

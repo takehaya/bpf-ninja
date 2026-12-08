@@ -333,7 +333,7 @@ func equalStrs(a, b []string) bool {
 // --- EOF / unterminated-block diagnostics ---
 //
 // The list-parsing loops in parser.go (parseHeader / parseParser /
-// parseSelect / parseCase) used to spin until the closing token,
+// parseParserParams / parseSelect / parseCaseTuple) used to spin until the closing token,
 // relying on inner expect() calls to fail on EOF. That meant a
 // missing `}` or `)` would surface as e.g. "expected 'bit', got EOF"
 // — the message points at the next token kind, not at the missing

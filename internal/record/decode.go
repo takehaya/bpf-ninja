@@ -276,11 +276,7 @@ func (s *memberSink) walk(prefix string, members []btf.Member, base uint32, n in
 			if hookabi.Opaque(t) {
 				continue
 			}
-			p := name + "."
-			if m.Name == "" {
-				p = prefix
-			}
-			s.walk(p, t.Members, off, n)
+			s.walk(structPrefix(prefix, name, m.Name == ""), t.Members, off, n)
 		case *btf.Int, *btf.Enum:
 			bits := uint32(m.BitfieldSize)
 			if size, ok := scalarSpan(t, off%8, bits); ok && int(off/8+size) <= n {
@@ -301,6 +297,15 @@ func (s *memberSink) walk(prefix string, members []btf.Member, base uint32, n in
 		}
 		// Pointers and anything else are not decision state: skip.
 	}
+}
+
+// structPrefix is the prefix of the members of the struct member name: its
+// own name and a dot, or the enclosing prefix when it is anonymous.
+func structPrefix(prefix, name string, anonymous bool) string {
+	if anonymous {
+		return prefix
+	}
+	return name + "."
 }
 
 func (s *memberSink) visit(name string, t btf.Type, off, bits uint32, size int) {

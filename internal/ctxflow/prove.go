@@ -130,60 +130,92 @@ func Prove(insns asm.Instructions, ctxStruct btf.Type) map[int]Proof {
 
 	remaining := len(p.funcs)
 	for progress := true; progress && remaining > 0; {
-		progress = false
-		for i, fn := range p.funcs {
-			proof := out[fn.Start]
-			if proof.Proven || proof.Reason != "" {
-				continue
-			}
-			// The verifier checks a global function independently from its
-			// callers. Start it from its BTF-described context parameter just
-			// like the program entry; only static functions inherit the
-			// obligation that every direct caller passes context.
-			if i == 0 || fn.Linkage == btf.GlobalFunc {
-				states, reason := p.analyze(fn)
-				proof.States, proof.Reason = states, reason
-				proof.Proven = reason == ""
-				out[fn.Start] = proof
-				progress, remaining = true, remaining-1
-				continue
-			}
-			callers := p.callers[fn.Start]
-			if len(callers) == 0 {
-				proof.Reason = "function has no direct caller"
-				out[fn.Start], progress, remaining = proof, true, remaining-1
-				continue
-			}
-			ready, bad := true, ""
-			for _, call := range callers {
-				callerProof := out[p.funcs[call.caller].Start]
-				if !callerProof.Proven {
-					if callerProof.Reason == "" {
-						ready = false
-						break
-					}
-					bad = fmt.Sprintf("a caller does not pass the context (%s@%d)", p.funcs[call.caller].Name, call.pc)
-					break
-				}
-				state, ok := callerProof.States[call.pc]
-				reg := asm.R1 + asm.Register(fn.CtxParam)
-				if !ok || state.state.reg(reg).t != ctxValue {
-					bad = fmt.Sprintf("a caller does not pass the context (%s@%d)", p.funcs[call.caller].Name, call.pc)
-					break
-				}
-			}
-			if !ready {
-				continue
-			}
-			if bad != "" {
-				proof.Reason = bad
-			} else {
-				proof.States, proof.Reason = p.analyze(fn)
-				proof.Proven = proof.Reason == ""
-			}
-			out[fn.Start], progress, remaining = proof, true, remaining-1
+		settled := p.settleRound(out)
+		progress, remaining = settled > 0, remaining-settled
+	}
+	p.refuseUnsettled(out)
+	p.proveCallbacks(out)
+	chains, why := p.passes(out)
+	for start, proof := range out {
+		if start != 0 {
+			proof.Pass, proof.PassReason = chains[start], why[start]
+			out[start] = proof
 		}
 	}
+	return out
+}
+
+// settleRound visits the functions in order once, settling in out each open
+// function whose proof no longer waits on a caller, and returns how many it
+// settled. A function settled early in the round counts for its callees
+// later in the same round.
+func (p *flowProgram) settleRound(out map[int]Proof) int {
+	settled := 0
+	for i, fn := range p.funcs {
+		proof := out[fn.Start]
+		if proof.Proven || proof.Reason != "" {
+			continue
+		}
+		// The verifier checks a global function independently from its
+		// callers. Start it from its BTF-described context parameter just
+		// like the program entry; only static functions inherit the
+		// obligation that every direct caller passes context.
+		if i == 0 || fn.Linkage == btf.GlobalFunc {
+			states, reason := p.analyze(fn)
+			proof.States, proof.Reason = states, reason
+			proof.Proven = reason == ""
+			out[fn.Start] = proof
+			settled++
+			continue
+		}
+		callers := p.callers[fn.Start]
+		if len(callers) == 0 {
+			proof.Reason = "function has no direct caller"
+			out[fn.Start] = proof
+			settled++
+			continue
+		}
+		ready, bad := p.callersPassContext(fn, callers, out)
+		if !ready {
+			continue
+		}
+		if bad != "" {
+			proof.Reason = bad
+		} else {
+			proof.States, proof.Reason = p.analyze(fn)
+			proof.Proven = proof.Reason == ""
+		}
+		out[fn.Start] = proof
+		settled++
+	}
+	return settled
+}
+
+// callersPassContext checks that every direct caller of the static function
+// fn passes the context in fn's context parameter. ready is false while a
+// caller's own proof is still open; otherwise bad names the first caller
+// that does not pass the context, or is empty when all do.
+func (p *flowProgram) callersPassContext(fn function, callers []callSite, out map[int]Proof) (ready bool, bad string) {
+	for _, call := range callers {
+		callerProof := out[p.funcs[call.caller].Start]
+		if !callerProof.Proven {
+			if callerProof.Reason == "" {
+				return false, ""
+			}
+			return true, fmt.Sprintf("a caller does not pass the context (%s@%d)", p.funcs[call.caller].Name, call.pc)
+		}
+		state, ok := callerProof.States[call.pc]
+		reg := asm.R1 + asm.Register(fn.CtxParam)
+		if !ok || state.state.reg(reg).t != ctxValue {
+			return true, fmt.Sprintf("a caller does not pass the context (%s@%d)", p.funcs[call.caller].Name, call.pc)
+		}
+	}
+	return true, ""
+}
+
+// refuseUnsettled gives a reason to every function the rounds left open,
+// a function waiting on a caller whose own proof never settled.
+func (p *flowProgram) refuseUnsettled(out map[int]Proof) {
 	for _, fn := range p.funcs {
 		proof := out[fn.Start]
 		if !proof.Proven && proof.Reason == "" {
@@ -197,6 +229,11 @@ func Prove(insns asm.Instructions, ctxStruct btf.Type) map[int]Proof {
 			out[fn.Start] = proof
 		}
 	}
+}
+
+// proveCallbacks refuses each function used as a callback, attaching the
+// Callback that proveCallback accepts or else its more specific reason.
+func (p *flowProgram) proveCallbacks(out map[int]Proof) {
 	for _, fn := range p.funcs {
 		if proof := out[fn.Start]; p.callback[fn.Start] {
 			proof.Reason = "function is used as a callback"
@@ -207,14 +244,6 @@ func Prove(insns asm.Instructions, ctxStruct btf.Type) map[int]Proof {
 			out[fn.Start] = proof
 		}
 	}
-	chains, why := p.passes(out)
-	for start, proof := range out {
-		if start != 0 {
-			proof.Pass, proof.PassReason = chains[start], why[start]
-			out[start] = proof
-		}
-	}
-	return out
 }
 
 // CallsRefusal reports why calls to name are not proved to pass the program
@@ -340,67 +369,24 @@ func (p *flowProgram) analyze(fn function) (map[int]State, string) {
 		pc := work[len(work)-1]
 		work = work[:len(work)-1]
 		state := in[pc]
-		for {
-			idx, ok := p.at[pc]
-			if !ok || pc < fn.Start || pc >= fn.End {
+		idx, ok := p.at[pc]
+		if !ok || pc < fn.Start || pc >= fn.End {
+			return nil, "control leaves the function or lands inside an instruction"
+		}
+		ins := &p.insns[idx]
+		if ins.OpCode.Class().IsStore() && ins.Dst == regParams {
+			return nil, "function passes a stack argument through r11"
+		}
+		in[pc] = state
+		succ, reason := p.flow(pc, ins, &state)
+		if reason != "" {
+			return nil, reason
+		}
+		for _, target := range succ {
+			if target < fn.Start || target >= fn.End {
 				return nil, "control leaves the function or lands inside an instruction"
 			}
-			ins := &p.insns[idx]
-			if ins.OpCode.Class().IsStore() && ins.Dst == regParams {
-				return nil, "function passes a stack argument through r11"
-			}
-			in[pc] = state
-			next := pc + int(ins.Size()/asm.InstructionSize)
-			succ := []int{next}
-			op := ins.OpCode
-			switch {
-			case op.Class().IsJump() && op.JumpOp() == asm.Call:
-				keep := state.regs
-				callee, direct := -1, false
-				if ins.IsFunctionCall() {
-					callee, direct = p.target(pc, ins)
-					if !direct {
-						return nil, fmt.Sprintf("the call at instruction %d does not reach a function start", pc)
-					}
-				}
-				state.call(!direct, direct && p.writeFree[callee], p.fnPtrElsewhere)
-				if ins.IsBuiltinCall() && ins.Constant == int64(asm.FnGetSmpProcessorId) {
-					for reg := asm.R1; reg <= asm.R5; reg++ {
-						state.regs[reg] = joinCtx(keep[reg], ctxKind{})
-					}
-				}
-			case op.Class().IsJump() && op.JumpOp() == asm.Ja && op.Source() == asm.RegSource:
-				return nil, fmt.Sprintf("the indirect jump at instruction %d is not followed", pc)
-			case op.Class().IsJump() && op.JumpOp() == asm.Exit:
-				succ = nil
-			case op.Class().IsJump():
-				var target int
-				if ref := ins.Reference(); ref != "" {
-					var ok bool
-					target, ok = p.symbols[ref]
-					if !ok {
-						return nil, fmt.Sprintf("the jump at instruction %d has no target", pc)
-					}
-				} else {
-					target = pc + 1 + int(ins.Offset)
-					if op.Class() == asm.Jump32Class && op.JumpOp() == asm.Ja {
-						target = pc + 1 + int(int32(ins.Constant))
-					}
-				}
-				succ = []int{target}
-				if op.JumpOp() != asm.Ja {
-					succ = append(succ, next)
-				}
-			default:
-				state.step(*ins)
-			}
-			for _, target := range succ {
-				if target < fn.Start || target >= fn.End {
-					return nil, "control leaves the function or lands inside an instruction"
-				}
-				merge(target, state)
-			}
-			break
+			merge(target, state)
 		}
 	}
 	states := make(map[int]State, len(in))
@@ -408,6 +394,74 @@ func (p *flowProgram) analyze(fn function) (map[int]State, string) {
 		states[pc] = State{state}
 	}
 	return states, ""
+}
+
+// flow applies the instruction at pc to state and returns the instructions
+// control can reach next, or the reason the instruction cannot be followed.
+func (p *flowProgram) flow(pc int, ins *asm.Instruction, state *ctxState) (succ []int, reason string) {
+	next := pc + int(ins.Size()/asm.InstructionSize)
+	op := ins.OpCode
+	switch {
+	case op.Class().IsJump() && op.JumpOp() == asm.Call:
+		if reason = p.flowCall(pc, ins, state); reason != "" {
+			return nil, reason
+		}
+		return []int{next}, ""
+	case op.Class().IsJump() && op.JumpOp() == asm.Ja && op.Source() == asm.RegSource:
+		return nil, fmt.Sprintf("the indirect jump at instruction %d is not followed", pc)
+	case op.Class().IsJump() && op.JumpOp() == asm.Exit:
+		return nil, ""
+	case op.Class().IsJump():
+		var target int
+		if target, reason = p.jumpTarget(pc, ins); reason != "" {
+			return nil, reason
+		}
+		succ = []int{target}
+		if op.JumpOp() != asm.Ja {
+			succ = append(succ, next)
+		}
+		return succ, ""
+	default:
+		state.step(*ins)
+		return []int{next}, ""
+	}
+}
+
+// flowCall applies the call at pc to state, or returns why the call cannot
+// be followed.
+func (p *flowProgram) flowCall(pc int, ins *asm.Instruction, state *ctxState) string {
+	keep := state.regs
+	callee, direct := -1, false
+	if ins.IsFunctionCall() {
+		callee, direct = p.target(pc, ins)
+		if !direct {
+			return fmt.Sprintf("the call at instruction %d does not reach a function start", pc)
+		}
+	}
+	state.call(!direct, direct && p.writeFree[callee], p.fnPtrElsewhere)
+	if ins.IsBuiltinCall() && ins.Constant == int64(asm.FnGetSmpProcessorId) {
+		for reg := asm.R1; reg <= asm.R5; reg++ {
+			state.regs[reg] = joinCtx(keep[reg], ctxKind{})
+		}
+	}
+	return ""
+}
+
+// jumpTarget returns where the jump at pc lands when taken, or why it has
+// no target.
+func (p *flowProgram) jumpTarget(pc int, ins *asm.Instruction) (int, string) {
+	if ref := ins.Reference(); ref != "" {
+		target, ok := p.symbols[ref]
+		if !ok {
+			return 0, fmt.Sprintf("the jump at instruction %d has no target", pc)
+		}
+		return target, ""
+	}
+	target, op := pc+1+int(ins.Offset), ins.OpCode
+	if op.Class() == asm.Jump32Class && op.JumpOp() == asm.Ja {
+		target = pc + 1 + int(int32(ins.Constant))
+	}
+	return target, ""
 }
 
 // HeldAt returns a context held in R6-R9, preferring the lowest register, or

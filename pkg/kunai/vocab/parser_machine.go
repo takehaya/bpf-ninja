@@ -667,72 +667,16 @@ func indexStates(p *p4lite.Parser, source string) (map[string]int, int, error) {
 func buildState(s *p4lite.State, ctx *buildCtx) (*ParseState, error) {
 	ps := &ParseState{Name: s.Name, Pos: s.Pos}
 
-	pushCount := 0
 	for _, stmt := range s.Stmts {
-		switch v := stmt.(type) {
-		case *p4lite.ExtractStmt:
-			if len(ps.Advances) > 0 || len(ps.Counters) > 0 {
-				return nil, fmt.Errorf("%s:%s: pkt.extract must precede counter operations and pkt.advance in a state", ctx.source, v.Pos)
-			}
-			op, err := buildExtract(v, ctx)
-			if err != nil {
-				return nil, err
-			}
-			if op.IsStackPush {
-				pushCount++
-			}
-			ps.Extracts = append(ps.Extracts, op)
-		case *p4lite.AdvanceStmt:
-			op, err := buildAdvance(v, ctx)
-			if err != nil {
-				return nil, err
-			}
-			if len(ps.Advances) > 0 && (op.Kind == AdvanceOpField || ps.Advances[0].Kind == AdvanceOpField) {
-				return nil, fmt.Errorf("%s:%s: field-based pkt.advance requires its own state", ctx.source, v.Pos)
-			}
-			ps.Advances = append(ps.Advances, op)
-		case *p4lite.CounterCallStmt:
-			op, err := buildCounter(v, ctx)
-			if err != nil {
-				return nil, err
-			}
-			// Callback lowering evaluates cursor-dependent decrements before
-			// advances. Reject the opposite source order rather than silently
-			// reading another option's length.
-			if op.DecrementLookaheadByteOffR && len(ps.Advances) != 0 {
-				return nil, fmt.Errorf("%s:%s: lookahead counter decrement must precede pkt.advance", ctx.source, v.Pos)
-			}
-			// A literal decrement commutes with advances. Other counters read
-			// cursor/header-relative bytes and must keep the canonical order.
-			if len(ps.Advances) > 0 && (op.Kind != CounterOpDecrement || op.DecrementTarget != "") {
-				return nil, fmt.Errorf("%s:%s: cursor-dependent counter operation must precede pkt.advance", ctx.source, v.Pos)
-			}
-			ps.Counters = append(ps.Counters, op)
-		default:
-			return nil, fmt.Errorf("%s:%s: state %q contains an unsupported statement type %T", ctx.source, s.Pos, s.Name, stmt)
+		if err := addStateStmt(ps, s, stmt, ctx); err != nil {
+			return nil, err
 		}
 	}
-	if pushCount > 1 {
+	if pushCount := stackPushCount(ps.Extracts); pushCount > 1 {
 		return nil, fmt.Errorf("%s:%s: state %q pushes %d stack entries; MVP allows at most one stack push per state", ctx.source, s.Pos, s.Name, pushCount)
 	}
-	if len(ps.Advances) > 0 && len(ps.Extracts) > 0 {
-		// Primary-targeted AdvanceField addressing assumes R4 is at
-		// primary-end on entry — folding state.OffsetAtEntry into a
-		// layer-relative byte load. Mixing it with an extract that
-		// has moved R4 already breaks that invariant. Aux-targeted
-		// AdvanceField, AdvanceOpLookahead (R4-relative), and
-		// AdvanceOpLiteral (fixed) all addr relative to the post-
-		// extract R4 so they're safe; the SACK shape (`extract(sack);
-		// advance((sack.length - 2) << 3);`) needs this co-residency.
-		for _, adv := range ps.Advances {
-			if adv.Kind != AdvanceOpField {
-				continue
-			}
-			h := ctx.headerRefs[adv.Target]
-			if h == ctx.primary {
-				return nil, fmt.Errorf("%s:%s: state %q mixes pkt.extract with primary-targeted pkt.advance; MVP requires the advance to live in its own state (R4 is fixed at primary-end on entry)", ctx.source, s.Pos, s.Name)
-			}
-		}
+	if err := checkExtractWithPrimaryAdvance(ps, s, ctx); err != nil {
+		return nil, err
 	}
 
 	trans, err := buildTransition(s.Transition, ctx)
@@ -741,6 +685,108 @@ func buildState(s *p4lite.State, ctx *buildCtx) (*ParseState, error) {
 	}
 	ps.Trans = trans
 	return ps, nil
+}
+
+// addStateStmt lowers one statement of state s and appends the result
+// to ps, enforcing the source order the statement kinds must keep.
+func addStateStmt(ps *ParseState, s *p4lite.State, stmt p4lite.Stmt, ctx *buildCtx) error {
+	switch v := stmt.(type) {
+	case *p4lite.ExtractStmt:
+		return addStateExtract(ps, v, ctx)
+	case *p4lite.AdvanceStmt:
+		return addStateAdvance(ps, v, ctx)
+	case *p4lite.CounterCallStmt:
+		return addStateCounter(ps, v, ctx)
+	default:
+		return fmt.Errorf("%s:%s: state %q contains an unsupported statement type %T", ctx.source, s.Pos, s.Name, stmt)
+	}
+}
+
+// addStateExtract appends a pkt.extract to ps. Extracts must come
+// first in a state.
+func addStateExtract(ps *ParseState, es *p4lite.ExtractStmt, ctx *buildCtx) error {
+	if len(ps.Advances) > 0 || len(ps.Counters) > 0 {
+		return fmt.Errorf("%s:%s: pkt.extract must precede counter operations and pkt.advance in a state", ctx.source, es.Pos)
+	}
+	op, err := buildExtract(es, ctx)
+	if err != nil {
+		return err
+	}
+	ps.Extracts = append(ps.Extracts, op)
+	return nil
+}
+
+// addStateAdvance appends a pkt.advance to ps. A field-based advance
+// cannot share a state with another advance.
+func addStateAdvance(ps *ParseState, as *p4lite.AdvanceStmt, ctx *buildCtx) error {
+	op, err := buildAdvance(as, ctx)
+	if err != nil {
+		return err
+	}
+	if len(ps.Advances) > 0 && (op.Kind == AdvanceOpField || ps.Advances[0].Kind == AdvanceOpField) {
+		return fmt.Errorf("%s:%s: field-based pkt.advance requires its own state", ctx.source, as.Pos)
+	}
+	ps.Advances = append(ps.Advances, op)
+	return nil
+}
+
+// addStateCounter appends a counter operation to ps, rejecting one
+// that reads the cursor after a pkt.advance has moved it.
+func addStateCounter(ps *ParseState, cs *p4lite.CounterCallStmt, ctx *buildCtx) error {
+	op, err := buildCounter(cs, ctx)
+	if err != nil {
+		return err
+	}
+	// Callback lowering evaluates cursor-dependent decrements before
+	// advances. Reject the opposite source order rather than silently
+	// reading another option's length.
+	if op.DecrementLookaheadByteOffR && len(ps.Advances) != 0 {
+		return fmt.Errorf("%s:%s: lookahead counter decrement must precede pkt.advance", ctx.source, cs.Pos)
+	}
+	// A literal decrement commutes with advances. Other counters read
+	// cursor/header-relative bytes and must keep the canonical order.
+	if len(ps.Advances) > 0 && (op.Kind != CounterOpDecrement || op.DecrementTarget != "") {
+		return fmt.Errorf("%s:%s: cursor-dependent counter operation must precede pkt.advance", ctx.source, cs.Pos)
+	}
+	ps.Counters = append(ps.Counters, op)
+	return nil
+}
+
+// stackPushCount counts the extracts that push a header stack entry.
+func stackPushCount(extracts []ExtractOp) int {
+	n := 0
+	for _, ex := range extracts {
+		if ex.IsStackPush {
+			n++
+		}
+	}
+	return n
+}
+
+// checkExtractWithPrimaryAdvance rejects a state that both extracts
+// and runs a primary-targeted field advance.
+func checkExtractWithPrimaryAdvance(ps *ParseState, s *p4lite.State, ctx *buildCtx) error {
+	if len(ps.Advances) == 0 || len(ps.Extracts) == 0 {
+		return nil
+	}
+	// Primary-targeted AdvanceField addressing assumes R4 is at
+	// primary-end on entry — folding state.OffsetAtEntry into a
+	// layer-relative byte load. Mixing it with an extract that
+	// has moved R4 already breaks that invariant. Aux-targeted
+	// AdvanceField, AdvanceOpLookahead (R4-relative), and
+	// AdvanceOpLiteral (fixed) all addr relative to the post-
+	// extract R4 so they're safe; the SACK shape (`extract(sack);
+	// advance((sack.length - 2) << 3);`) needs this co-residency.
+	for _, adv := range ps.Advances {
+		if adv.Kind != AdvanceOpField {
+			continue
+		}
+		h := ctx.headerRefs[adv.Target]
+		if h == ctx.primary {
+			return fmt.Errorf("%s:%s: state %q mixes pkt.extract with primary-targeted pkt.advance; MVP requires the advance to live in its own state (R4 is fixed at primary-end on entry)", ctx.source, s.Pos, s.Name)
+		}
+	}
+	return nil
 }
 
 // buildCounter resolves a `<counter>.set(...)` or
@@ -1120,31 +1166,11 @@ func buildSelect(sel *p4lite.Select, ctx *buildCtx) (*SelectOp, error) {
 	}
 	keys := make([]SelectKey, len(sel.Keys))
 	for i, k := range sel.Keys {
-		switch k.Kind {
-		case p4lite.SelectKeyField:
-			ref, err := resolveFieldRef(k.Path, ctx, k.Pos)
-			if err != nil {
-				return nil, err
-			}
-			keys[i] = SelectKey{Kind: SelectKeyField, Field: ref, Pos: k.Pos}
-		case p4lite.SelectKeyLookahead:
-			// Codegen loads a lookahead key as the next power-of-two
-			// LDX, byte-swaps, and shifts/masks to the key width. It
-			// supports byte-multiple widths up to 24 bits (e.g. a
-			// Geneve option class+type discriminator); a 24-bit value
-			// still fits a JNE.Imm case compare.
-			if !allowedLookaheadBits(k.Bits) {
-				return nil, fmt.Errorf("%s:%s: `pkt.lookahead<bit<%d>>()` select keys must be 8, 16, or 24 bits; for other widths, slice the value inside a pkt.advance arg or extract a header first", ctx.source, k.Pos, k.Bits)
-			}
-			keys[i] = SelectKey{Kind: SelectKeyLookahead, Bits: k.Bits, Pos: k.Pos}
-		case p4lite.SelectKeyCounterIsZero:
-			if !ctx.hasCounter(k.Counter) {
-				return nil, fmt.Errorf("%s:%s: select key references undeclared counter %q", ctx.source, k.Pos, k.Counter)
-			}
-			keys[i] = SelectKey{Kind: SelectKeyCounterIsZero, Counter: k.Counter, Pos: k.Pos}
-		default:
-			return nil, fmt.Errorf("%s:%s: unknown SelectKey kind %d", ctx.source, k.Pos, k.Kind)
+		key, err := buildSelectKey(k, ctx)
+		if err != nil {
+			return nil, err
 		}
+		keys[i] = key
 	}
 
 	out := &SelectOp{Keys: keys, Default: StateReject, Pos: sel.Pos}
@@ -1172,6 +1198,36 @@ func buildSelect(sel *p4lite.Select, ctx *buildCtx) (*SelectOp, error) {
 		out.Cases = append(out.Cases, SelectCase{Values: vals, Target: target, Pos: c.Pos})
 	}
 	return out, nil
+}
+
+// buildSelectKey resolves one `select` key: a header field, a
+// pkt.lookahead window or a counter zero test.
+func buildSelectKey(k p4lite.SelectKey, ctx *buildCtx) (SelectKey, error) {
+	switch k.Kind {
+	case p4lite.SelectKeyField:
+		ref, err := resolveFieldRef(k.Path, ctx, k.Pos)
+		if err != nil {
+			return SelectKey{}, err
+		}
+		return SelectKey{Kind: SelectKeyField, Field: ref, Pos: k.Pos}, nil
+	case p4lite.SelectKeyLookahead:
+		// Codegen loads a lookahead key as the next power-of-two
+		// LDX, byte-swaps, and shifts/masks to the key width. It
+		// supports byte-multiple widths up to 24 bits (e.g. a
+		// Geneve option class+type discriminator); a 24-bit value
+		// still fits a JNE.Imm case compare.
+		if !allowedLookaheadBits(k.Bits) {
+			return SelectKey{}, fmt.Errorf("%s:%s: `pkt.lookahead<bit<%d>>()` select keys must be 8, 16, or 24 bits; for other widths, slice the value inside a pkt.advance arg or extract a header first", ctx.source, k.Pos, k.Bits)
+		}
+		return SelectKey{Kind: SelectKeyLookahead, Bits: k.Bits, Pos: k.Pos}, nil
+	case p4lite.SelectKeyCounterIsZero:
+		if !ctx.hasCounter(k.Counter) {
+			return SelectKey{}, fmt.Errorf("%s:%s: select key references undeclared counter %q", ctx.source, k.Pos, k.Counter)
+		}
+		return SelectKey{Kind: SelectKeyCounterIsZero, Counter: k.Counter, Pos: k.Pos}, nil
+	default:
+		return SelectKey{}, fmt.Errorf("%s:%s: unknown SelectKey kind %d", ctx.source, k.Pos, k.Kind)
+	}
 }
 
 // resolveTransitionTarget maps "accept" / "reject" / state-name to a

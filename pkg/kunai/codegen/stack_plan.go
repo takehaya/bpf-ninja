@@ -52,56 +52,106 @@ type stackPlan struct {
 // in `readGroups` (chain positions of the groups whose matched member is
 // read); it fails when the plan would run past the BPF stack.
 func planStack(layers []*ir.LayerInstance, demand map[*ir.LayerInstance][]*vocab.AuxLayout, readGroups map[int]bool, validRead map[*ir.LayerInstance]bool) (*stackPlan, error) {
-	plan := &stackPlan{entry: map[int]int16{}, aux: map[*ir.LayerInstance]int16{}, matched: map[int]int16{}, valid: map[*ir.LayerInstance]int16{}, writeBack: map[*ir.LayerInstance]int16{}}
-	cursor := int(stackPlanTop)
-	// take hands out `slots` consecutive slots for `l`, naming it when the
-	// plan runs past the BPF stack.
-	take := func(l *ir.LayerInstance, slots int, what string) (int16, error) {
-		first := cursor
-		cursor -= 8 * slots
-		if cursor+8 < int(bpfStackBottom) {
-			return 0, fmt.Errorf("%w: %s of %s (chain position %d, %d bytes) end %d bytes past the 512-byte BPF stack: the runtime entry slots, dynamic aux slots and matched-member slots of this filter do not fit (reference fewer options, or a shallower chain)", ErrNotImplemented, what, l.DisplayName(), l.LayerPos+1, 8*slots, int(bpfStackBottom)-(cursor+8))
-		}
-		return int16(first), nil
+	p := &stackPlanner{
+		plan:   &stackPlan{entry: map[int]int16{}, aux: map[*ir.LayerInstance]int16{}, matched: map[int]int16{}, valid: map[*ir.LayerInstance]int16{}, writeBack: map[*ir.LayerInstance]int16{}},
+		cursor: int(stackPlanTop),
 	}
+	if err := p.placeEntrySlots(layers); err != nil {
+		return nil, err
+	}
+	if err := p.placeAuxSlots(layers, demand); err != nil {
+		return nil, err
+	}
+	if err := p.placeMatchedSlots(layers, readGroups); err != nil {
+		return nil, err
+	}
+	if err := p.placeValidSlots(layers, validRead); err != nil {
+		return nil, err
+	}
+	if err := p.placeWriteBackSlots(layers); err != nil {
+		return nil, err
+	}
+	return p.plan, nil
+}
+
+// stackPlanner builds a stackPlan one slot family at a time; the families
+// are packed in the order planStack places them.
+type stackPlanner struct {
+	plan *stackPlan
+	// cursor is the next free slot, moving down from stackPlanTop.
+	cursor int
+}
+
+// take hands out `slots` consecutive slots for `l`, naming it when the
+// plan runs past the BPF stack.
+func (p *stackPlanner) take(l *ir.LayerInstance, slots int, what string) (int16, error) {
+	first := p.cursor
+	p.cursor -= 8 * slots
+	if p.cursor+8 < int(bpfStackBottom) {
+		return 0, fmt.Errorf("%w: %s of %s (chain position %d, %d bytes) end %d bytes past the 512-byte BPF stack: the runtime entry slots, dynamic aux slots and matched-member slots of this filter do not fit (reference fewer options, or a shallower chain)", ErrNotImplemented, what, l.DisplayName(), l.LayerPos+1, 8*slots, int(bpfStackBottom)-(p.cursor+8))
+	}
+	return int16(first), nil
+}
+
+// placeEntrySlots gives one runtime entry slot to every chain position
+// with a layer, or an alternation member, marked NeedsRuntimeOffset.
+func (p *stackPlanner) placeEntrySlots(layers []*ir.LayerInstance) error {
 	marked := func(l *ir.LayerInstance) bool { return l != nil && l.NeedsRuntimeOffset }
 	for _, l := range layers {
 		if l == nil || (!marked(l) && !slices.ContainsFunc(l.Alternation, marked)) {
 			continue
 		}
-		if _, dup := plan.entry[l.LayerPos]; dup {
-			return nil, fmt.Errorf("codegen: two marked layers share chain position %d (%s); the resolver assigns LayerPos", l.LayerPos, l.DisplayName())
+		if _, dup := p.plan.entry[l.LayerPos]; dup {
+			return fmt.Errorf("codegen: two marked layers share chain position %d (%s); the resolver assigns LayerPos", l.LayerPos, l.DisplayName())
 		}
-		slot, err := take(l, 1, "the runtime entry slot")
+		slot, err := p.take(l, 1, "the runtime entry slot")
 		if err != nil {
-			return nil, err
+			return err
 		}
-		plan.entry[l.LayerPos] = slot
+		p.plan.entry[l.LayerPos] = slot
 	}
+	return nil
+}
+
+// placeAuxSlots gives every layer and alternation member with dynamic-aux
+// demand one slot per demanded layout.
+func (p *stackPlanner) placeAuxSlots(layers []*ir.LayerInstance, demand map[*ir.LayerInstance][]*vocab.AuxLayout) error {
 	for _, l := range layers {
 		if l == nil {
 			continue
 		}
 		for _, m := range append([]*ir.LayerInstance{l}, l.Alternation...) {
 			if n := len(demand[m]); m != nil && n > 0 {
-				slot, err := take(m, n, "the dynamic aux slots")
+				slot, err := p.take(m, n, "the dynamic aux slots")
 				if err != nil {
-					return nil, err
+					return err
 				}
-				plan.aux[m] = slot
+				p.plan.aux[m] = slot
 			}
 		}
 	}
+	return nil
+}
+
+// placeMatchedSlots gives one matched-member slot to every alternation
+// group in `readGroups`.
+func (p *stackPlanner) placeMatchedSlots(layers []*ir.LayerInstance, readGroups map[int]bool) error {
 	for _, l := range layers {
 		if l == nil || len(l.Alternation) == 0 || !readGroups[l.LayerPos] {
 			continue
 		}
-		slot, err := take(l, 1, "the matched-member slot")
+		slot, err := p.take(l, 1, "the matched-member slot")
 		if err != nil {
-			return nil, err
+			return err
 		}
-		plan.matched[l.LayerPos] = slot
+		p.plan.matched[l.LayerPos] = slot
 	}
+	return nil
+}
+
+// placeValidSlots gives one option-validity slot to every layer and
+// alternation member in `validRead`.
+func (p *stackPlanner) placeValidSlots(layers []*ir.LayerInstance, validRead map[*ir.LayerInstance]bool) error {
 	for _, l := range layers {
 		if l == nil {
 			continue
@@ -112,13 +162,19 @@ func planStack(layers []*ir.LayerInstance, demand map[*ir.LayerInstance][]*vocab
 			if m == nil || !validRead[m] {
 				continue
 			}
-			slot, err := take(m, 1, "the option-validity slot")
+			slot, err := p.take(m, 1, "the option-validity slot")
 			if err != nil {
-				return nil, err
+				return err
 			}
-			plan.valid[m] = slot
+			p.plan.valid[m] = slot
 		}
 	}
+	return nil
+}
+
+// placeWriteBackSlots gives one write-back slot to every layer and
+// alternation member whose protocol declares a write-back.
+func (p *stackPlanner) placeWriteBackSlots(layers []*ir.LayerInstance) error {
 	for _, l := range layers {
 		if l == nil {
 			continue
@@ -128,12 +184,12 @@ func planStack(layers []*ir.LayerInstance, demand map[*ir.LayerInstance][]*vocab
 			if m == nil || writeBackOf(m.Spec) == nil {
 				continue
 			}
-			slot, err := take(m, 1, "the write-back slot")
+			slot, err := p.take(m, 1, "the write-back slot")
 			if err != nil {
-				return nil, err
+				return err
 			}
-			plan.writeBack[m] = slot
+			p.plan.writeBack[m] = slot
 		}
 	}
-	return plan, nil
+	return nil
 }

@@ -78,6 +78,13 @@ pre-commit:
       glob: "**/*.go"
       run: CGO_ENABLED=${CGO_ENABLED:-0} golangci-lint run --fix ./...
 
+    # The limit and the excluded paths are in cccc.toml.
+    cccc:
+      glob:
+        - "**/*.go"
+        - "cccc.toml"
+      run: cccc .
+
     go-test:
       glob: "**/*.go"
       run: CGO_ENABLED=${CGO_ENABLED:-0} go test ./...

@@ -405,39 +405,74 @@ func (w *Writer) WriteBatch(pkts []capture.Packet) (err error) {
 	if w.closed {
 		return os.ErrClosed
 	}
-	if w.fastWriter != nil {
-		var batchBytes uint64
-		for i := range pkts {
-			p := &pkts[i]
-			var err error
-			switch {
-			case len(w.cfg.Hooks) > 0:
-				if p.SiteID == 0 || int(p.SiteID) > len(w.cfg.Hooks) || (p.PacketID == 0 && !w.cfg.NoRunIDs) {
-					return w.failBatch(fmt.Errorf("invalid hook record: site_id=%d packet_id=%d", p.SiteID, p.PacketID))
-				}
-				comment, cerr := w.recordComment(p)
-				if cerr != nil {
-					return w.failBatch(cerr)
-				}
-				if err = w.fastWriter.WriteHookPacket(p.Timestamp, p.Data, p.OrigLen, int(p.SiteID)-1, p.PacketID, comment); err == nil {
-					batchBytes += uint64(HookEPBSize(len(p.Data), p.PacketID != 0, len(comment)))
-				}
-			case w.cfg.MultiPoint:
-				if err = w.fastWriter.WritePacketID(p.Timestamp, p.Data, p.OrigLen, w.ifaceIDForPacket(p), p.PacketID); err == nil {
-					batchBytes += uint64(EPBSizeID(len(p.Data)))
-				}
-			default:
-				if err = w.fastWriter.WritePacket(p.Timestamp, p.Data, p.OrigLen); err == nil {
-					batchBytes += uint64(EPBSize(len(p.Data)))
-				}
-			}
-			if err != nil {
-				return w.failBatch(err)
-			}
-		}
-		w.lastBatchBytes = batchBytes
-		return nil
+	switch {
+	case w.fastWriter == nil:
+		return w.writeGopacketBatch(pkts)
+	case len(w.cfg.Hooks) > 0:
+		return w.writeHookBatch(pkts)
+	case w.cfg.MultiPoint:
+		return w.writeMultiPointBatch(pkts)
+	default:
+		return w.writePlainBatch(pkts)
 	}
+}
+
+// writeHookBatch writes a batch in the hook layout: every record on its
+// site's interface, with its packet id and its record block as the comment.
+// A record of an unknown site, or without the packet id the capture
+// requires, fails the batch.
+func (w *Writer) writeHookBatch(pkts []capture.Packet) error {
+	var batchBytes uint64
+	for i := range pkts {
+		p := &pkts[i]
+		if p.SiteID == 0 || int(p.SiteID) > len(w.cfg.Hooks) || (p.PacketID == 0 && !w.cfg.NoRunIDs) {
+			return w.failBatch(fmt.Errorf("invalid hook record: site_id=%d packet_id=%d", p.SiteID, p.PacketID))
+		}
+		comment, cerr := w.recordComment(p)
+		if cerr != nil {
+			return w.failBatch(cerr)
+		}
+		if err := w.fastWriter.WriteHookPacket(p.Timestamp, p.Data, p.OrigLen, int(p.SiteID)-1, p.PacketID, comment); err != nil {
+			return w.failBatch(err)
+		}
+		batchBytes += uint64(HookEPBSize(len(p.Data), p.PacketID != 0, len(comment)))
+	}
+	w.lastBatchBytes = batchBytes
+	return nil
+}
+
+// writeMultiPointBatch writes a batch in the multi-point layout: every
+// record on its entry or verdict interface, with its packet id.
+func (w *Writer) writeMultiPointBatch(pkts []capture.Packet) error {
+	var batchBytes uint64
+	for i := range pkts {
+		p := &pkts[i]
+		if err := w.fastWriter.WritePacketID(p.Timestamp, p.Data, p.OrigLen, w.ifaceIDForPacket(p), p.PacketID); err != nil {
+			return w.failBatch(err)
+		}
+		batchBytes += uint64(EPBSizeID(len(p.Data)))
+	}
+	w.lastBatchBytes = batchBytes
+	return nil
+}
+
+// writePlainBatch writes a batch on the fast writer's single interface.
+func (w *Writer) writePlainBatch(pkts []capture.Packet) error {
+	var batchBytes uint64
+	for i := range pkts {
+		p := &pkts[i]
+		if err := w.fastWriter.WritePacket(p.Timestamp, p.Data, p.OrigLen); err != nil {
+			return w.failBatch(err)
+		}
+		batchBytes += uint64(EPBSize(len(p.Data)))
+	}
+	w.lastBatchBytes = batchBytes
+	return nil
+}
+
+// writeGopacketBatch writes a batch through gopacket's NgWriter: on
+// interface 0, or in exit mode on each packet's verdict interface.
+func (w *Writer) writeGopacketBatch(pkts []capture.Packet) error {
 	var ci gopacket.CaptureInfo
 	w.lastBatchBytes = 0
 	for i := range pkts {

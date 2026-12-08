@@ -1,0 +1,61 @@
+package codegen
+
+import (
+	"testing"
+
+	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/ir"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
+)
+
+// A quantifier whose body folds to false is false itself when that holds
+// for every packet: any() always, all() only over a domain that is
+// statically non-empty (a declared capacity and no runtime count). The
+// quantifier is kept otherwise, with its body unfolded for the walker.
+func TestFoldQuantifierOverConstantFalseBody(t *testing.T) {
+	pos := ast.Position{Line: 1, Col: 11}
+	quantifier := func(kind ast.WhereKind, spec *vocab.ProtocolSpec, capacity int) *ir.Condition {
+		layer := &ir.LayerInstance{Spec: spec}
+		iter := &ir.FieldRef{Layer: layer, Aux: &ir.AuxRef{OutParam: "entries", Stack: &ir.StackIndex{IsIterator: true}}}
+		return &ir.Condition{
+			Kind: kind,
+			Pos:  pos,
+			Inner: &ir.Condition{
+				Kind:  ast.WAnd,
+				Left:  &ir.Condition{Kind: ast.WAtomLiteralCmp, LiteralField: iter},
+				Right: &ir.Condition{Kind: ast.WAtomBoolLit, BoolLitValue: false},
+			},
+			QuantTarget: &ir.QuantTarget{Layer: layer, OutParam: "entries", Capacity: capacity},
+		}
+	}
+	uncounted := &vocab.ProtocolSpec{Name: "foo"}
+	counted := &vocab.ProtocolSpec{Name: "foo", StackCounts: map[string]*vocab.StackCountSpec{"entries": {}}}
+	for _, tc := range []struct {
+		name      string
+		w         *ir.Condition
+		wantFalse bool
+	}{
+		{"any", quantifier(ast.WAny, uncounted, 4), true},
+		{"any over a runtime count", quantifier(ast.WAny, counted, 4), true},
+		{"any over no capacity", quantifier(ast.WAny, uncounted, 0), true},
+		{"all over a static domain", quantifier(ast.WAll, uncounted, 4), true},
+		{"all over a runtime count", quantifier(ast.WAll, counted, 4), false},
+		{"all over no capacity", quantifier(ast.WAll, uncounted, 0), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := foldBooleanConstants(tc.w)
+			if tc.wantFalse {
+				if got.Kind != ast.WAtomBoolLit || got.BoolLitValue || got.Pos != pos {
+					t.Fatalf("folded to %+v, want the literal false at %v", got, pos)
+				}
+				return
+			}
+			if got == tc.w {
+				t.Fatalf("returned the caller's node, want a copy")
+			}
+			if got.Kind != tc.w.Kind || got.Inner != tc.w.Inner || got.QuantTarget != tc.w.QuantTarget {
+				t.Fatalf("folded to %+v, want the quantifier with its body unfolded", got)
+			}
+		})
+	}
+}

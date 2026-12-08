@@ -983,105 +983,150 @@ func checkHostLayerSupport(p *ir.Program, host HostLayout) error {
 	if !host.VlanInMetadata {
 		return nil
 	}
-	isTag := func(l *ir.LayerInstance) bool {
-		return l != nil && l.Spec != nil && (l.Spec.Name == "vlan" || l.Spec.Name == "qinq")
-	}
 	// The kernel moves only the outer tag: a tag layer right after the
 	// root eth, with only tags (or alternations of tags) in between. A
 	// tag further in, inside a tunnel, is in the packet bytes and needs
 	// none of the rules below (spec D-008).
-	outer := map[*ir.LayerInstance]bool{}
-	if len(p.Layers) > 0 && p.Layers[0] != nil && p.Layers[0].Spec != nil && p.Layers[0].Spec.Name == "eth" {
-		for _, l := range p.Layers[1:] {
-			members := l.Alternation
-			if len(members) == 0 {
-				members = []*ir.LayerInstance{l}
-			}
-			if !slices.ContainsFunc(members, isTag) || slices.ContainsFunc(members, func(m *ir.LayerInstance) bool { return !isTag(m) }) {
-				// A non-tag ends the outer stack; a mixed alternation
-				// still puts its tag members in the outer position.
-				for _, m := range members {
-					if isTag(m) {
-						outer[m] = true
-					}
-				}
-				break
-			}
-			outer[l] = true
-			for _, m := range l.Alternation {
-				outer[m] = true
-			}
-		}
-	}
-	isVlan := func(l *ir.LayerInstance) bool { return isTag(l) && outer[l] }
+	c := &outerTagCheck{outer: outerTagLayers(p.Layers), altAdvice: map[*ir.LayerInstance]string{}}
 	// A tag inside an alternation cannot be skipped, so the advice for it
 	// rewrites the whole alternation: its tags as optional layers (qinq
 	// first, the order the dispatch allows), then the other members.
-	altAdvice := map[*ir.LayerInstance]string{}
 	for _, l := range p.Layers {
 		if l == nil || len(l.Alternation) == 0 {
 			continue
 		}
-		var leaves func(l *ir.LayerInstance) []*ir.LayerInstance
-		leaves = func(l *ir.LayerInstance) []*ir.LayerInstance {
-			if len(l.Alternation) == 0 {
-				return []*ir.LayerInstance{l}
-			}
-			var out []*ir.LayerInstance
-			for _, m := range l.Alternation {
-				out = append(out, leaves(m)...)
-			}
-			return out
-		}
-		var tags, rest []string
-		for _, m := range leaves(l) {
-			if isVlan(m) {
-				if !slices.Contains(tags, m.Spec.Name+"?") {
-					tags = append(tags, m.Spec.Name+"?")
-				}
-			} else if m.Spec != nil {
-				rest = append(rest, m.Spec.Name)
-			}
-		}
-		slices.Sort(tags) // qinq? before vlan?
-		rewrite := strings.Join(tags, "/")
-		switch len(rest) {
-		case 0:
-		case 1:
-			rewrite += "/" + rest[0]
-		default:
-			rewrite += "/(" + strings.Join(rest, "|") + ")"
-		}
-		advice := fmt.Sprintf("a tag inside an alternation cannot be skipped; write %s instead, which also matches frames without the tag, or have the host put the tag back", rewrite)
-		for _, m := range leaves(l) {
-			if isVlan(m) {
-				altAdvice[m] = advice
-			}
-		}
+		c.adviseAlternation(l)
 	}
 	// One walk over every layer and alternation member: the first tag
 	// that cannot be absent is the type error.
-	var typeErr error
-	var walk func(l *ir.LayerInstance, inAlt bool)
-	walk = func(l *ir.LayerInstance, inAlt bool) {
-		if l == nil || typeErr != nil {
-			return
-		}
-		if isVlan(l) && (inAlt || !l.Absentable()) {
-			fix := fmt.Sprintf("make the layer optional (%s?) or remove it, or have the host put the tag back", l.Spec.Name)
-			if a, ok := altAdvice[l]; ok {
-				fix = a
-			}
-			typeErr = withPos(fmt.Errorf("%w: layer %q: the kernel moves the outer VLAN tag into skb metadata before the program runs, so a tagged frame does not carry it in the packet bytes; %s", ErrVlanInMetadata, l.Spec.Name, fix), l.Pos)
-		}
-		for _, alt := range l.Alternation {
-			walk(alt, true)
-		}
-	}
 	for _, l := range p.Layers {
-		walk(l, false)
+		if err := c.firstMandatoryTag(l, false); err != nil {
+			return err
+		}
 	}
-	return typeErr
+	return nil
+}
+
+// outerTagCheck is the state of checkHostLayerSupport's VLAN rule.
+type outerTagCheck struct {
+	// outer holds the layers and alternation members in the outer tag
+	// position (outerTagLayers).
+	outer map[*ir.LayerInstance]bool
+	// altAdvice is the fix to suggest for an outer tag that is a member of
+	// an alternation.
+	altAdvice map[*ir.LayerInstance]string
+}
+
+// isTagLayer reports whether l is a vlan or qinq layer.
+func isTagLayer(l *ir.LayerInstance) bool {
+	return l != nil && l.Spec != nil && (l.Spec.Name == "vlan" || l.Spec.Name == "qinq")
+}
+
+// isVlan reports whether l is a tag layer in the outer position, the one
+// the kernel moves into skb metadata.
+func (c *outerTagCheck) isVlan(l *ir.LayerInstance) bool { return isTagLayer(l) && c.outer[l] }
+
+// outerTagLayers marks the layers and alternation members in the outer
+// tag position: the run of tags right after a root eth.
+func outerTagLayers(layers []*ir.LayerInstance) map[*ir.LayerInstance]bool {
+	outer := map[*ir.LayerInstance]bool{}
+	if len(layers) == 0 || layers[0] == nil || layers[0].Spec == nil || layers[0].Spec.Name != "eth" {
+		return outer
+	}
+	for _, l := range layers[1:] {
+		members := l.Alternation
+		if len(members) == 0 {
+			members = []*ir.LayerInstance{l}
+		}
+		if !slices.ContainsFunc(members, isTagLayer) || slices.ContainsFunc(members, func(m *ir.LayerInstance) bool { return !isTagLayer(m) }) {
+			// A non-tag ends the outer stack; a mixed alternation
+			// still puts its tag members in the outer position.
+			for _, m := range members {
+				if isTagLayer(m) {
+					outer[m] = true
+				}
+			}
+			break
+		}
+		outer[l] = true
+		for _, m := range l.Alternation {
+			outer[m] = true
+		}
+	}
+	return outer
+}
+
+// alternationLeaves lists the layers of the alternation group l that are
+// not groups themselves, nested groups flattened in order.
+func alternationLeaves(l *ir.LayerInstance) []*ir.LayerInstance {
+	if len(l.Alternation) == 0 {
+		return []*ir.LayerInstance{l}
+	}
+	var out []*ir.LayerInstance
+	for _, m := range l.Alternation {
+		out = append(out, alternationLeaves(m)...)
+	}
+	return out
+}
+
+// adviseAlternation records, for every outer tag of the alternation group
+// l, the advice that rewrites the whole group.
+func (c *outerTagCheck) adviseAlternation(l *ir.LayerInstance) {
+	leaves := alternationLeaves(l)
+	advice := fmt.Sprintf("a tag inside an alternation cannot be skipped; write %s instead, which also matches frames without the tag, or have the host put the tag back", c.alternationRewrite(leaves))
+	for _, m := range leaves {
+		if c.isVlan(m) {
+			c.altAdvice[m] = advice
+		}
+	}
+}
+
+// alternationRewrite spells the chain to write instead of an alternation
+// with these leaves: its outer tags as optional layers, then the other
+// members (one as a layer, several as an alternation).
+func (c *outerTagCheck) alternationRewrite(leaves []*ir.LayerInstance) string {
+	var tags, rest []string
+	for _, m := range leaves {
+		if c.isVlan(m) {
+			if !slices.Contains(tags, m.Spec.Name+"?") {
+				tags = append(tags, m.Spec.Name+"?")
+			}
+		} else if m.Spec != nil {
+			rest = append(rest, m.Spec.Name)
+		}
+	}
+	slices.Sort(tags) // qinq? before vlan?
+	rewrite := strings.Join(tags, "/")
+	switch len(rest) {
+	case 0:
+	case 1:
+		rewrite += "/" + rest[0]
+	default:
+		rewrite += "/(" + strings.Join(rest, "|") + ")"
+	}
+	return rewrite
+}
+
+// firstMandatoryTag walks l and its alternation members and returns the
+// type error for the first outer tag that cannot be absent; inAlt is set
+// for a member of an alternation.
+func (c *outerTagCheck) firstMandatoryTag(l *ir.LayerInstance, inAlt bool) error {
+	if l == nil {
+		return nil
+	}
+	if c.isVlan(l) && (inAlt || !l.Absentable()) {
+		fix := fmt.Sprintf("make the layer optional (%s?) or remove it, or have the host put the tag back", l.Spec.Name)
+		if a, ok := c.altAdvice[l]; ok {
+			fix = a
+		}
+		return withPos(fmt.Errorf("%w: layer %q: the kernel moves the outer VLAN tag into skb metadata before the program runs, so a tagged frame does not carry it in the packet bytes; %s", ErrVlanInMetadata, l.Spec.Name, fix), l.Pos)
+	}
+	for _, alt := range l.Alternation {
+		if err := c.firstMandatoryTag(alt, true); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // genLayer dispatches on the quantifier and emits the layer's own

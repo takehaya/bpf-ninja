@@ -33,6 +33,8 @@ install_tool "jq" "sudo apt-get install -y jq"
 install_tool "dos2unix" "sudo apt-get install -y dos2unix"
 install_tool "clang-format" "sudo apt-get install -y clang-format"
 install_tool "golangci-lint" "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
+# cccc is a release binary, pinned by version and digest in install_cccc.sh.
+install_tool "cccc" "${SCRIPT_DIR}/install_cccc.sh"
 
 echo ""
 echo "All lint tools have been installed."

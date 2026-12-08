@@ -131,43 +131,55 @@ func buildEntry(params []attach.FuncParamInfo, maxBytes int) (*record.Layout, er
 		Site: record.Scalar{ParamIndex: -1}, Status: record.Scalar{ParamIndex: -1},
 		Key: record.Bytes{Name: "key", ParamIndex: -1}, Value: record.Bytes{Name: "value", ParamIndex: -1}}
 	for _, p := range params {
-		switch p.Name {
-		case "site":
-			if p.Kind == "" && p.Size == 4 {
-				l.Site = record.Scalar{Name: "site", ParamIndex: p.Index, Size: 4}
-			}
-		case "info":
-			if p.Kind == "" && p.Size == 8 {
-				if !l.Site.Present() {
-					l.Site = record.Scalar{Name: "info", ParamIndex: p.Index, Size: 4}
-				}
-				if !l.Status.Present() {
-					l.Status = record.Scalar{Name: "info", ParamIndex: p.Index, Size: 8}
-				}
-			}
-		case "status":
-			if p.Kind == "" && p.Size == 8 {
-				l.Status = record.Scalar{Name: "status", ParamIndex: p.Index, Size: 8}
-			}
-		case "ret":
-			// Only an integer result: a pointer result's address must not
-			// reach the capture file. A result narrower than 8 bytes
-			// (RetSize, with Size and Signed set from it) is recorded masked
-			// to its width.
-			if p.Kind == "" && (p.Size == 8 || p.RetSize != 0) {
-				l.Status = record.Scalar{Name: "ret", ParamIndex: p.Index, Size: p.Size, Signed: p.Signed}
-			}
-		case "key", "arg":
-			// A call hook's arg takes the key's slot; it never has a key.
-			l.Key = entryBytes(p, maxBytes)
-		case "value":
-			l.Value = entryBytes(p, maxBytes)
-		}
+		setEntryParam(l, p, maxBytes)
 	}
 	if !l.Site.Present() && !l.Status.Present() && !l.Key.Present() && !l.Value.Present() {
 		return nil, nil
 	}
 	return l, nil
+}
+
+// setEntryParam gives hook parameter p the slot of l its name stands for,
+// when its shape fits; any other parameter is not recorded.
+func setEntryParam(l *record.Layout, p attach.FuncParamInfo, maxBytes int) {
+	switch p.Name {
+	case "site":
+		if p.Kind == "" && p.Size == 4 {
+			l.Site = record.Scalar{Name: "site", ParamIndex: p.Index, Size: 4}
+		}
+	case "info":
+		if p.Kind == "" && p.Size == 8 {
+			setEntryInfo(l, p)
+		}
+	case "status":
+		if p.Kind == "" && p.Size == 8 {
+			l.Status = record.Scalar{Name: "status", ParamIndex: p.Index, Size: 8}
+		}
+	case "ret":
+		// Only an integer result: a pointer result's address must not
+		// reach the capture file. A result narrower than 8 bytes
+		// (RetSize, with Size and Signed set from it) is recorded masked
+		// to its width.
+		if p.Kind == "" && (p.Size == 8 || p.RetSize != 0) {
+			l.Status = record.Scalar{Name: "ret", ParamIndex: p.Index, Size: p.Size, Signed: p.Signed}
+		}
+	case "key", "arg":
+		// A call hook's arg takes the key's slot; it never has a key.
+		l.Key = entryBytes(p, maxBytes)
+	case "value":
+		l.Value = entryBytes(p, maxBytes)
+	}
+}
+
+// setEntryInfo lets an info argument stand in for the site and the status
+// that no earlier parameter gave.
+func setEntryInfo(l *record.Layout, p attach.FuncParamInfo) {
+	if !l.Site.Present() {
+		l.Site = record.Scalar{Name: "info", ParamIndex: p.Index, Size: 4}
+	}
+	if !l.Status.Present() {
+		l.Status = record.Scalar{Name: "info", ParamIndex: p.Index, Size: 8}
+	}
 }
 
 // entryBytes sizes a key, value or arg argument. A pointer's pointee size comes

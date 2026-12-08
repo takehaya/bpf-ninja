@@ -175,7 +175,7 @@ module SimRewrite {
   ghost function Owner(P: seq<OInstr>, i: nat): nat decreases i {
     if i in FnSet(P) || i == 0 then i else Owner(P, i - 1)
   }
-  // f_F = 8 * floor(l_F / 8) (check.go:269; lookup.go:797-803).
+  // f_F = 8 * floor(l_F / 8) (floorAt in check.go; lookupSlots in lookup.go).
   function Floor8(l: int): int { 8 * (l / 8) }
   ghost function Fl(P: seq<OInstr>, ell: nat -> int, i: nat): int { Floor8(ell(Owner(P, i))) }
 

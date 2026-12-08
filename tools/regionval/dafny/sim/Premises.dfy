@@ -115,7 +115,7 @@ module SimPremises {
   }
 
   // A3b: a helper reads r1..r_n with r1..r_n within the checker's table
-  // (helpers.go:6-26, a set of argument registers); a kfunc reads at most
+  // (helperReads in helpers.go, a set of argument registers); a kfunc reads at most
   // r1-r5; the lookups (ids 1, 195) do not read r4; tail_call's table entry
   // has r1-r3.  That no helper reads r0 is the model (args start at r1).
   ghost predicate A3b(env: Env, tbl: bv32 -> set<nat>) {
@@ -153,7 +153,7 @@ module SimPremises {
 
   // ================= structural conditions (checker) =================
 
-  // Floors (check.go:237-247): one per function, in [-512, 0].
+  // Floors (checkFloors in check.go): one per function, in [-512, 0].
   ghost predicate FloorsOk(P: seq<OInstr>, ell: nat -> int) {
     forall g | g in FnSet(P) :: -(STK as int) <= ell(g) <= 0
   }
@@ -195,7 +195,8 @@ module SimPremises {
 
   ghost function SetOf(rs: seq<nat>): set<nat> { set r | r in rs }
 
-  // reads(j) and writes(j) of effects.go:387-454 (helper reads from tbl).
+  // reads(j) and writes(j) of readsWrites and liveBefore in effects.go
+  // (helper reads from tbl).
   ghost function ReadsL(ins: OInstr, live: nat -> set<nat>, tbl: bv32 -> set<nat>): set<nat> {
     match ins
     case Alu(_, _, srcs) => SetOf(srcs)

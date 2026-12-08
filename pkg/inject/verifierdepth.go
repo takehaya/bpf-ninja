@@ -184,15 +184,9 @@ func FrameFloors(depths []int, loadedFuncs []string, insns asm.Instructions, ker
 	if len(depths) != len(loadedFuncs) {
 		return report, fmt.Errorf("verifier reported %d stack depths for %d loaded functions", len(depths), len(loadedFuncs))
 	}
-	loaded := make(map[string]int, len(loadedFuncs))
-	for i, name := range loadedFuncs {
-		if _, exists := loaded[name]; exists {
-			return report, fmt.Errorf("loaded function name %q is ambiguous", name)
-		}
-		if depths[i] < 0 || depths[i] > 512 {
-			return report, fmt.Errorf("function %q has invalid verifier stack depth %d", name, depths[i])
-		}
-		loaded[name] = depths[i]
+	loaded, err := loadedStackDepths(depths, loadedFuncs)
+	if err != nil {
+		return report, err
 	}
 	ranges, err := instructionFunctions(insns)
 	if err != nil {
@@ -215,17 +209,7 @@ func FrameFloors(depths []int, loadedFuncs []string, insns asm.Instructions, ker
 			continue
 		}
 		text, exact := stackFrameDepthExact(insns[fn.start:fn.end], int16(-verified))
-		floor.TextDepth, floor.TextExact = text, exact
-		depth := max(verified, text)
-		floor.Floor = int16(-depth)
-		floor.Source = "verifier"
-		if text > verified {
-			floor.Source = "text"
-		} else if verified > text {
-			floor.Note = "the verifier counted more than the deepest direct access (aliases, callee writes through a caller pointer, or verifier-added stack use)"
-		}
-		slots := lookupSlots(floor.Floor)
-		floor.Slots = &FrameSlots{Context: slots.ctx, Key: slots.key, Result: slots.result, Map: slots.mapSlot, Value: slots.updateValue(true)}
+		setLiveFrameFloor(&floor, text, exact)
 		if kernel.Major < 6 || kernel.Major == 6 && kernel.Minor < 8 {
 			if !exact {
 				floor.SkipReason = "kernel before 6.8 does not count variable-offset stack accesses and the text scan is not exact"
@@ -240,6 +224,40 @@ func FrameFloors(depths []int, loadedFuncs []string, insns asm.Instructions, ker
 		}
 	}
 	return report, nil
+}
+
+// setLiveFrameFloor fills in the floor of a function the verifier counted:
+// the deeper of its VerifiedDepth and the text scan, and the slots a lookup
+// would take below it.
+func setLiveFrameFloor(floor *FrameFloor, text int, exact bool) {
+	verified := floor.VerifiedDepth
+	floor.TextDepth, floor.TextExact = text, exact
+	depth := max(verified, text)
+	floor.Floor = int16(-depth)
+	floor.Source = "verifier"
+	if text > verified {
+		floor.Source = "text"
+	} else if verified > text {
+		floor.Note = "the verifier counted more than the deepest direct access (aliases, callee writes through a caller pointer, or verifier-added stack use)"
+	}
+	slots := lookupSlots(floor.Floor)
+	floor.Slots = &FrameSlots{Context: slots.ctx, Key: slots.key, Result: slots.result, Map: slots.mapSlot, Value: slots.updateValue(true)}
+}
+
+// loadedStackDepths is the verifier's stack depth of each loaded function,
+// by name.
+func loadedStackDepths(depths []int, loadedFuncs []string) (map[string]int, error) {
+	loaded := make(map[string]int, len(loadedFuncs))
+	for i, name := range loadedFuncs {
+		if _, exists := loaded[name]; exists {
+			return nil, fmt.Errorf("loaded function name %q is ambiguous", name)
+		}
+		if depths[i] < 0 || depths[i] > 512 {
+			return nil, fmt.Errorf("function %q has invalid verifier stack depth %d", name, depths[i])
+		}
+		loaded[name] = depths[i]
+	}
+	return loaded, nil
 }
 
 // FrameFloorsRaw restores function and line metadata from a syscall load

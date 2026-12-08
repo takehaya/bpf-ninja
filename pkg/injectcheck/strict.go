@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -79,37 +81,58 @@ func canonicalFields(data []byte, typ reflect.Type) error {
 	}
 	switch typ.Kind() {
 	case reflect.Struct:
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(data, &fields); err != nil {
-			return err
-		}
-		allowed := map[string]reflect.Type{}
-		for i := 0; i < typ.NumField(); i++ {
-			f := typ.Field(i)
-			name := strings.Split(f.Tag.Get("json"), ",")[0]
-			if name == "" {
-				name = f.Name
-			}
-			allowed[name] = f.Type
-		}
-		for key, value := range fields {
-			t, ok := allowed[key]
-			if !ok {
-				return fmt.Errorf("unknown field %q", key)
-			}
-			if err := canonicalFields(value, t); err != nil {
-				return fmt.Errorf("%s: %w", key, err)
-			}
-		}
+		return canonicalStruct(data, typ)
 	case reflect.Slice:
-		var values []json.RawMessage
-		if err := json.Unmarshal(data, &values); err != nil {
-			return err
+		return canonicalSlice(data, typ.Elem())
+	}
+	return nil
+}
+
+// canonicalStruct checks the object data against the struct typ: every key
+// is the JSON name of a field, and its value is canonical for that field.
+func canonicalStruct(data []byte, typ reflect.Type) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	allowed := jsonFieldTypes(typ)
+	// By name, so that the field an error names does not vary by run.
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		t, ok := allowed[key]
+		if !ok {
+			return fmt.Errorf("unknown field %q", key)
 		}
-		for i, value := range values {
-			if err := canonicalFields(value, typ.Elem()); err != nil {
-				return fmt.Errorf("[%d]: %w", i, err)
-			}
+		if err := canonicalFields(fields[key], t); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+	}
+	return nil
+}
+
+// jsonFieldTypes maps the JSON name of each field of the struct typ, its
+// tag's or else its own, to the field's type.
+func jsonFieldTypes(typ reflect.Type) map[string]reflect.Type {
+	allowed := map[string]reflect.Type{}
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		name := strings.Split(f.Tag.Get("json"), ",")[0]
+		if name == "" {
+			name = f.Name
+		}
+		allowed[name] = f.Type
+	}
+	return allowed
+}
+
+// canonicalSlice checks each element of the array data against elem.
+func canonicalSlice(data []byte, elem reflect.Type) error {
+	var values []json.RawMessage
+	if err := json.Unmarshal(data, &values); err != nil {
+		return err
+	}
+	for i, value := range values {
+		if err := canonicalFields(value, elem); err != nil {
+			return fmt.Errorf("[%d]: %w", i, err)
 		}
 	}
 	return nil

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cilium/ebpf"
 	"github.com/takehaya/bpf-ninja/pkg/inject"
 	"github.com/takehaya/bpf-ninja/pkg/syscallhook"
 )
@@ -108,95 +109,15 @@ func discoveryJSON(d syscallhook.Discovery, kinds map[string]bool) discoveredPro
 	if d.Stack.Source != "" {
 		out.Stack = &d.Stack
 	}
-	floors := make(map[string]int16, len(d.Stack.Functions))
-	for _, frame := range d.Stack.Functions {
-		floors[frame.Name] = frame.Floor
-	}
-	setFrame := func(site *hookSiteJSON, name string) {
-		site.Label = d.CallSites.Labels[site.PC]
-		floor, ok := floors[name]
-		if out.Stack == nil || name == "" || !ok {
-			return
-		}
-		site.Frame, site.Floor = name, &floor
-	}
-	index := map[string]int{}
-	addMap := func(name string) int {
-		i, ok := index[name]
-		if !ok {
-			i = len(out.Maps)
-			index[name] = i
-			out.Maps = append(out.Maps, discoveredMapJSON{Name: name, Type: d.Maps[name].String(), Sites: []uint32{}, Ops: []string{}})
-		}
-		return i
-	}
-	// A site in a function with no usable floor is listed as Auto skips it.
-	audit := inject.StackAudit{Frames: d.Stack.Frames(), Source: d.Stack.Source}
-	mark := audit.MarkUnaudited
-	if d.Stack.Source == "unavailable" {
-		// inject-run does not transform a load whose trial load failed.
-		mark = func(sites []inject.LookupSite) []inject.LookupSite {
-			sites = slices.Clone(sites)
-			for i := range sites {
-				sites[i].Reason, sites[i].Generic = "stack audit unavailable", false
-			}
-			return sites
-		}
-	}
-	for _, site := range mark(d.Lookups) {
-		s := discoveredSiteJSON(site)
-		setFrame(&s, site.FuncName)
-		out.Lookups = append(out.Lookups, s)
-		if site.MapName == "" {
-			continue
-		}
-		if _, ok := index[site.MapName]; !ok {
-			out.Rule.Maps = append(out.Rule.Maps, site.MapName)
-		}
-		i := addMap(site.MapName)
-		out.Maps[i].Sites = append(out.Maps[i].Sites, site.SitePC)
-	}
-	// Then the maps without lookups, by name so the output is stable.
-	var rest []string
-	for name := range d.Maps {
-		if _, ok := index[name]; !ok && name != "" {
-			rest = append(rest, name)
-		}
-	}
-	slices.Sort(rest)
-	for _, name := range rest {
-		addMap(name)
-	}
-	for _, site := range mark(d.Calls) {
-		s := discoveredSiteJSON(site)
-		setFrame(&s, site.FuncName)
-		out.Calls = append(out.Calls, s)
-		if i, ok := index[site.MapName]; ok && !slices.Contains(out.Maps[i].Ops, string(site.Op)) {
-			out.Maps[i].Ops = append(out.Maps[i].Ops, string(site.Op))
-		}
-	}
-	calleeKind := map[uint32]string{}
-	for _, c := range d.CallSites.Callees {
-		for _, pc := range c.Sites {
-			calleeKind[pc] = c.Kind
-		}
-		if kinds[c.Kind+"s"] {
-			out.Callees = append(out.Callees, calleeJSON{Name: c.Name, Kind: c.Kind, Module: c.Module, Ret: string(c.Ret), RetType: c.RetType,
-				Typed: c.Typed, Sites: c.Sites, Reason: c.Reason})
-		}
-	}
-	for _, site := range mark(d.CallSites.Sites) {
-		if kinds[calleeKind[site.SitePC]+"s"] {
-			s := discoveredSiteJSON(site)
-			setFrame(&s, site.FuncName)
-			out.CallSites = append(out.CallSites, s)
-		}
-	}
+	l := discoveryListing{out: &out, mapTypes: d.Maps, index: map[string]int{},
+		notes: newSiteNotes(d.CallSites.Labels, d.Stack), mark: unauditedMarker(d.Stack)}
+	l.addLookups(d.Lookups)
+	l.addOtherMaps()
+	l.addCalls(d.Calls)
+	l.addCallees(d.CallSites, kinds)
 	if kinds["tail_calls"] {
-		for _, site := range mark(d.CallSites.TailCalls) {
-			s := discoveredSiteJSON(site)
-			setFrame(&s, site.FuncName)
-			out.TailCalls = append(out.TailCalls, s)
+		for _, site := range l.mark(d.CallSites.TailCalls) {
+			out.TailCalls = append(out.TailCalls, l.site(site))
 		}
 	}
 	out.Rule.Program = cmp.Or(d.Func, d.Program)
@@ -213,6 +134,119 @@ func discoveryJSON(d syscallhook.Discovery, kinds map[string]bool) discoveredPro
 		out.Rule = syscallhook.Rule{} // it would hook nothing: every load would refuse it
 	}
 	return out
+}
+
+// discoveryListing fills out, the listing of one discovered load, from the
+// load's sites and maps.
+type discoveryListing struct {
+	out      *discoveredProgJSON
+	mapTypes map[string]ebpf.MapType // the maps the program references, by name
+	index    map[string]int          // a listed map's index in out.Maps, by name
+	notes    siteNotes
+	// mark gives every site the Reason and Generic Auto would give it.
+	mark func([]inject.LookupSite) []inject.LookupSite
+}
+
+// unauditedMarker returns the function that marks the sites of a load with
+// this stack report as Auto would treat them.
+func unauditedMarker(stack inject.StackReport) func([]inject.LookupSite) []inject.LookupSite {
+	// A site in a function with no usable floor is listed as Auto skips it.
+	audit := inject.StackAudit{Frames: stack.Frames(), Source: stack.Source}
+	mark := audit.MarkUnaudited
+	if stack.Source == "unavailable" {
+		// inject-run does not transform a load whose trial load failed.
+		mark = func(sites []inject.LookupSite) []inject.LookupSite {
+			sites = slices.Clone(sites)
+			for i := range sites {
+				sites[i].Reason, sites[i].Generic = "stack audit unavailable", false
+			}
+			return sites
+		}
+	}
+	return mark
+}
+
+// site is a marked site as the lookups file writes it, with its label and
+// its frame and floor.
+func (l *discoveryListing) site(site inject.LookupSite) hookSiteJSON {
+	s := discoveredSiteJSON(site)
+	l.notes.annotate(&s, site.FuncName)
+	return s
+}
+
+// addMap returns the index of the named map in out.Maps, listing the map
+// when it is not there yet.
+func (l *discoveryListing) addMap(name string) int {
+	i, ok := l.index[name]
+	if !ok {
+		i = len(l.out.Maps)
+		l.index[name] = i
+		l.out.Maps = append(l.out.Maps, discoveredMapJSON{Name: name, Type: l.mapTypes[name].String(), Sites: []uint32{}, Ops: []string{}})
+	}
+	return i
+}
+
+// addLookups lists the lookups and, in the order of their first lookup, the
+// maps they name, each with the pcs of its lookups. Those maps are the maps
+// of the rule that lists lookups alone.
+func (l *discoveryListing) addLookups(lookups []inject.LookupSite) {
+	for _, site := range l.mark(lookups) {
+		l.out.Lookups = append(l.out.Lookups, l.site(site))
+		if site.MapName == "" {
+			continue
+		}
+		if _, ok := l.index[site.MapName]; !ok {
+			l.out.Rule.Maps = append(l.out.Rule.Maps, site.MapName)
+		}
+		i := l.addMap(site.MapName)
+		l.out.Maps[i].Sites = append(l.out.Maps[i].Sites, site.SitePC)
+	}
+}
+
+// addOtherMaps lists the maps no lookup has named.
+func (l *discoveryListing) addOtherMaps() {
+	// Then the maps without lookups, by name so the output is stable.
+	var rest []string
+	for name := range l.mapTypes {
+		if _, ok := l.index[name]; !ok && name != "" {
+			rest = append(rest, name)
+		}
+	}
+	slices.Sort(rest)
+	for _, name := range rest {
+		l.addMap(name)
+	}
+}
+
+// addCalls lists the map calls and gives each listed map the ops the program
+// calls on it, in the order of their first call.
+func (l *discoveryListing) addCalls(calls []inject.LookupSite) {
+	for _, site := range l.mark(calls) {
+		l.out.Calls = append(l.out.Calls, l.site(site))
+		if i, ok := l.index[site.MapName]; ok && !slices.Contains(l.out.Maps[i].Ops, string(site.Op)) {
+			l.out.Maps[i].Ops = append(l.out.Maps[i].Ops, string(site.Op))
+		}
+	}
+}
+
+// addCallees lists the helpers and kernel functions of the listed kinds and
+// the sites that call them.
+func (l *discoveryListing) addCallees(calls inject.CallDiscovery, kinds map[string]bool) {
+	calleeKind := map[uint32]string{}
+	for _, c := range calls.Callees {
+		for _, pc := range c.Sites {
+			calleeKind[pc] = c.Kind
+		}
+		if kinds[c.Kind+"s"] {
+			l.out.Callees = append(l.out.Callees, calleeJSON{Name: c.Name, Kind: c.Kind, Module: c.Module, Ret: string(c.Ret), RetType: c.RetType,
+				Typed: c.Typed, Sites: c.Sites, Reason: c.Reason})
+		}
+	}
+	for _, site := range l.mark(calls.Sites) {
+		if kinds[calleeKind[site.SitePC]+"s"] {
+			l.out.CallSites = append(l.out.CallSites, l.site(site))
+		}
+	}
 }
 
 // readyRule is the hook_prefix rule that names everything of the listed kinds

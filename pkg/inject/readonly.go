@@ -96,41 +96,84 @@ func (s readOnlyState) join(o readOnlyState) readOnlyState {
 // A subprogram that references a devmap may still hand the pointer back, so a
 // call may return a devmap pointer, or store one through a stack argument.
 func readOnlyPointers(insns asm.Instructions, indices map[int]int, resolve lookupMapResolver) (map[int]readOnlyState, error) {
-	mapPointer := func(ins *asm.Instruction) pointerState {
-		_, m := resolve(ins)
-		if m == nil {
-			// cilium/ebpf represents a .kconfig extern as an unresolved
-			// PseudoMapValue load whose private metadata creates the map later.
-			if ins.IsLoadFromMap() && ins.Src == asm.PseudoMapValue {
-				return pointerState{roMap: true}
-			}
-			return pointerState{}
-		}
-		if m.Type == ebpf.DevMap || m.Type == ebpf.DevMapHash {
-			return pointerState{devMap: true}
-		}
-		mapInMap := m.Type == ebpf.HashOfMaps || m.Type == ebpf.ArrayOfMaps
-		return pointerState{roMap: !mapInMap && m.Flags&bpfFRdonlyProg != 0,
-			innerROMap: mapInMap && m.InnerFlags&bpfFRdonlyProg != 0}
+	f := readOnlyFlow{insns: insns, indices: indices, resolve: resolve, before: map[int]readOnlyState{}}
+	f.scanMapLoads()
+	if !f.roMaps && !f.devMaps {
+		return f.before, nil
 	}
+
+	entry := readOnlyState{}
+	entry.regs[asm.RFP] = pointerState{stack: stackKnown}
+	f.before[0] = entry
+	f.work = []int{0}
+	for len(f.work) > 0 {
+		pc := f.work[len(f.work)-1]
+		f.work = f.work[:len(f.work)-1]
+		if err := f.stepAt(pc); err != nil {
+			return nil, err
+		}
+	}
+	return f.before, nil
+}
+
+// readOnlyFlow is the state of readOnlyPointers: the program, what its map
+// loads say about it as a whole, and the worklist over the entry function.
+type readOnlyFlow struct {
+	insns   asm.Instructions
+	indices map[int]int
+	resolve lookupMapResolver
+
+	// roMaps and devMaps are whether the program loads a read-only map and a
+	// devmap; subprogReadOnly and subprogDevMap are what a call to one of its
+	// subprograms may return (see scanMapLoads).
+	roMaps, devMaps                bool
+	subprogReadOnly, subprogDevMap bool
+
+	// The state before each pc reached so far, and the pcs yet to run.
+	before map[int]readOnlyState
+	work   []int
+}
+
+// mapPointer is what a map load leaves in its register.
+func (f *readOnlyFlow) mapPointer(ins *asm.Instruction) pointerState {
+	_, m := f.resolve(ins)
+	if m == nil {
+		// cilium/ebpf represents a .kconfig extern as an unresolved
+		// PseudoMapValue load whose private metadata creates the map later.
+		if ins.IsLoadFromMap() && ins.Src == asm.PseudoMapValue {
+			return pointerState{roMap: true}
+		}
+		return pointerState{}
+	}
+	if m.Type == ebpf.DevMap || m.Type == ebpf.DevMapHash {
+		return pointerState{devMap: true}
+	}
+	mapInMap := m.Type == ebpf.HashOfMaps || m.Type == ebpf.ArrayOfMaps
+	return pointerState{roMap: !mapInMap && m.Flags&bpfFRdonlyProg != 0,
+		innerROMap: mapInMap && m.InnerFlags&bpfFRdonlyProg != 0}
+}
+
+// scanMapLoads finds which kinds of read-only map the program loads, and
+// whether a subprogram may hand a pointer into one back to its caller.
+func (f *readOnlyFlow) scanMapLoads() {
 	// Subprograms follow the entry function. devLoad and devUse are whether
 	// the current subprogram loads a devmap pointer and looks something up or
 	// makes a call that could. subprogDevMap is whether any subprogram loads one.
-	roMaps, devMaps, inSubprog, subprogReadOnly, subprogDevMap := false, false, false, false, false
+	inSubprog := false
 	devLoad, devUse := false, false
-	endFunc := func() { subprogReadOnly = subprogReadOnly || inSubprog && devLoad && devUse }
-	it := insns.Iterate()
+	endFunc := func() { f.subprogReadOnly = f.subprogReadOnly || inSubprog && devLoad && devUse }
+	it := f.insns.Iterate()
 	for it.Next() {
 		if it.Offset > 0 && btf.FuncMetadata(it.Ins) != nil {
 			endFunc()
 			inSubprog, devLoad, devUse = true, false, false
 		}
 		if it.Ins.IsLoadFromMap() {
-			switch p := mapPointer(it.Ins); {
+			switch p := f.mapPointer(it.Ins); {
 			case p.devMap:
-				devMaps, devLoad, subprogDevMap = true, true, subprogDevMap || inSubprog
+				f.devMaps, devLoad, f.subprogDevMap = true, true, f.subprogDevMap || inSubprog
 			case p != (pointerState{}):
-				roMaps, subprogReadOnly = true, subprogReadOnly || inSubprog
+				f.roMaps, f.subprogReadOnly = true, f.subprogReadOnly || inSubprog
 			}
 		}
 		fn := asm.BuiltinFunc(it.Ins.Constant)
@@ -138,57 +181,52 @@ func readOnlyPointers(insns asm.Instructions, indices map[int]int, resolve looku
 			it.Ins.IsBuiltinCall() && (fn == asm.FnMapLookupElem || fn == asm.FnMapLookupPercpuElem || takesCallback(fn))
 	}
 	endFunc()
-	before := map[int]readOnlyState{}
-	if !roMaps && !devMaps {
-		return before, nil
-	}
+}
 
-	entry := readOnlyState{}
-	entry.regs[asm.RFP] = pointerState{stack: stackKnown}
-	before[0] = entry
-	work := []int{0}
-	reach := func(pc int, s readOnlyState) {
-		if old, seen := before[pc]; seen {
-			s = old.join(s)
-			if s.equal(old) {
-				return
-			}
-		}
-		before[pc] = s
-		work = append(work, pc)
-	}
-	for len(work) > 0 {
-		pc := work[len(work)-1]
-		work = work[:len(work)-1]
-		idx, ok := indices[pc]
-		if !ok {
-			continue
-		}
-		ins := &insns[idx]
-		s := before[pc]
-		s.slots = maps.Clone(s.slots)
-		readOnlyStep(&s, ins, mapPointer, subprogReadOnly, subprogDevMap, roMaps)
-		next := pc + int(ins.Size()/asm.InstructionSize)
-		op := ins.OpCode
-		switch {
-		case op.JumpOp() == asm.Exit:
-			continue
-		case !op.Class().IsJump() || op.JumpOp() == asm.Call:
-			reach(next, s)
-			continue
-		}
-		target, relative, function, err := relocTarget(ins, pc, indices, insns)
-		if err != nil {
-			return nil, err
-		}
-		if relative && !function {
-			reach(target, s)
-		}
-		if op.JumpOp() != asm.Ja {
-			reach(next, s)
+// reach joins s into the state before pc, and queues pc when that adds to it.
+func (f *readOnlyFlow) reach(pc int, s readOnlyState) {
+	if old, seen := f.before[pc]; seen {
+		s = old.join(s)
+		if s.equal(old) {
+			return
 		}
 	}
-	return before, nil
+	f.before[pc] = s
+	f.work = append(f.work, pc)
+}
+
+// stepAt applies the instruction at pc to its own copy of the state before
+// it, and passes the result on to the instructions that may follow in the
+// entry function.
+func (f *readOnlyFlow) stepAt(pc int) error {
+	idx, ok := f.indices[pc]
+	if !ok {
+		return nil
+	}
+	ins := &f.insns[idx]
+	s := f.before[pc]
+	s.slots = maps.Clone(s.slots)
+	readOnlyStep(&s, ins, f.mapPointer, f.subprogReadOnly, f.subprogDevMap, f.roMaps)
+	next := pc + int(ins.Size()/asm.InstructionSize)
+	op := ins.OpCode
+	switch {
+	case op.JumpOp() == asm.Exit:
+		return nil
+	case !op.Class().IsJump() || op.JumpOp() == asm.Call:
+		f.reach(next, s)
+		return nil
+	}
+	target, relative, function, err := relocTarget(ins, pc, f.indices, f.insns)
+	if err != nil {
+		return err
+	}
+	if relative && !function {
+		f.reach(target, s)
+	}
+	if op.JumpOp() != asm.Ja {
+		f.reach(next, s)
+	}
+	return nil
 }
 
 // readOnlyStep applies ins to s (see readOnlyPointers). kfuncReadOnly marks
@@ -196,136 +234,173 @@ func readOnlyPointers(insns asm.Instructions, indices map[int]int, resolve looku
 func readOnlyStep(s *readOnlyState, ins *asm.Instruction, mapPointer func(*asm.Instruction) pointerState, subprogReadOnly, subprogDevMap, kfuncReadOnly bool) {
 	op, class := ins.OpCode, ins.OpCode.Class()
 	regs := &s.regs
-	clearSlots := func(off int64, size int64) {
-		for slot := off &^ 7; slot < off+size; slot += 8 {
-			delete(s.slots, slot)
-		}
-	}
-	// load and store access ins.Offset from a base register; only 8-byte
-	// accesses move a pointer.
-	load := func(base pointerState) pointerState {
-		if op.Size() != asm.DWord {
-			return pointerState{}
-		}
-		switch base.stack {
-		case stackKnown:
-			return joinTracked(s.anySlot, s.slots[base.off+int64(ins.Offset)])
-		case stackUnknown:
-			p := s.anySlot
-			for _, slot := range s.slots {
-				p = joinTracked(p, slot)
-			}
-			return p
-		}
-		return pointerState{}
-	}
-	store := func(p pointerState) {
-		if op.Size() != asm.DWord {
-			p = pointerState{}
-		}
-		switch base := regs[ins.Dst]; base.stack {
-		case stackKnown:
-			off := base.off + int64(ins.Offset)
-			clearSlots(off, int64(op.Size().Sizeof()))
-			if p != (pointerState{}) && off%8 == 0 {
-				if s.slots == nil {
-					s.slots = map[int64]pointerState{}
-				}
-				s.slots[off] = p
-			}
-		case stackUnknown:
-			s.anySlot = joinTracked(s.anySlot, p)
-		}
-	}
+	st := readOnlyInsn{s: s, ins: ins}
 	switch {
 	case ins.IsBuiltinCall() || ins.IsKfuncCall():
-		ret := pointerState{}
-		fn := asm.BuiltinFunc(ins.Constant)
-		if ins.IsKfuncCall() || takesCallback(fn) {
-			// The callback is a subprogram and may write through a stack argument.
-			subprogCall(s, subprogReadOnly, subprogDevMap)
-		}
-		if ins.IsKfuncCall() && kfuncReadOnly || (fn == asm.FnMapLookupElem || fn == asm.FnMapLookupPercpuElem) && (regs[asm.R1].roMap || regs[asm.R1].devMap) {
-			ret.readOnly = true
-		}
-		if (fn == asm.FnMapLookupElem || fn == asm.FnMapLookupPercpuElem) && regs[asm.R1].innerROMap {
-			ret.roMap = true
-		}
-		for r := asm.R0; r <= asm.R5; r++ {
-			regs[r] = pointerState{}
-		}
-		regs[asm.R0] = ret
+		st.callHelper(subprogReadOnly, subprogDevMap, kfuncReadOnly)
 	case ins.IsFunctionCall():
 		ret := subprogCall(s, subprogReadOnly, subprogDevMap)
-		for r := asm.R0; r <= asm.R5; r++ {
-			regs[r] = pointerState{}
-		}
+		clear(regs[asm.R0 : asm.R5+1])
 		regs[asm.R0] = ret
 	case class.IsJump():
 	case class == asm.LdClass && op != asm.LoadImmOp(asm.DWord):
 		// A legacy packet load sets R0 and clobbers R1-R5.
-		for r := asm.R0; r <= asm.R5; r++ {
-			regs[r] = pointerState{}
-		}
+		clear(regs[asm.R0 : asm.R5+1])
 	case op == asm.LoadImmOp(asm.DWord):
-		p := pointerState{}
-		switch {
-		case ins.IsLoadFromMap() && ins.Src == asm.PseudoMapValue:
-			// The verifier refuses a devmap value load; mark one anyway.
-			mp := mapPointer(ins)
-			p.readOnly = mp.roMap || mp.devMap
-		case ins.IsLoadFromMap():
-			p = mapPointer(ins)
-		}
-		regs[ins.Dst] = p
+		regs[ins.Dst] = st.loadImm(mapPointer)
 	case class == asm.ALU64Class && op.ALUOp() == asm.Mov && op.Source() == asm.RegSource && ins.Offset == 0:
 		regs[ins.Dst] = regs[ins.Src]
 	case class == asm.ALU64Class && (op.ALUOp() == asm.Add || op.ALUOp() == asm.Sub):
-		p := regs[ins.Dst]
-		p.roMap, p.devMap = false, false
-		if src := regs[ins.Src]; op.ALUOp() == asm.Add && op.Source() == asm.RegSource {
-			// scalar += pointer makes a pointer.
-			p.readOnly = p.readOnly || src.readOnly
-			if src.stack != notStack && p.stack == notStack {
-				p.stack = stackUnknown
-			}
-		}
-		switch {
-		case p.stack == stackKnown && op.Source() == asm.ImmSource && op.ALUOp() == asm.Add:
-			p.off += int64(ins.Constant)
-		case p.stack == stackKnown && op.Source() == asm.ImmSource:
-			p.off -= int64(ins.Constant)
-		case p.stack == stackKnown:
-			p.stack, p.off = stackUnknown, 0
-		}
-		regs[ins.Dst] = p
+		regs[ins.Dst] = st.addSub()
 	case class.IsALU():
 		regs[ins.Dst] = pointerState{}
 	case class == asm.LdXClass:
-		regs[ins.Dst] = load(regs[ins.Src])
+		regs[ins.Dst] = st.load(regs[ins.Src])
 	case class == asm.StXClass && op.AtomicOp() == atomicLoadAcquire:
-		regs[ins.Dst] = load(regs[ins.Src])
+		regs[ins.Dst] = st.load(regs[ins.Src])
 	case class == asm.StXClass && op.AtomicOp() == atomicStoreRelease:
-		store(regs[ins.Src])
+		st.store(regs[ins.Src])
 	case class == asm.StXClass && op.Mode() == asm.AtomicMode:
-		// A fetch returns the old value, which may be a spilled pointer; the
-		// slot is left holding a scalar.
-		old := load(regs[ins.Dst])
-		if base := regs[ins.Dst]; base.stack == stackKnown {
-			clearSlots(base.off+int64(ins.Offset), int64(op.Size().Sizeof()))
-		}
-		switch atomic := op.AtomicOp(); {
-		case atomic == asm.CmpXchg:
-			regs[asm.R0] = old
-		case atomic&atomicFetch != 0:
-			regs[ins.Src] = old
-		}
+		st.fetch()
 	case class == asm.StXClass:
-		store(regs[ins.Src])
+		st.store(regs[ins.Src])
 	case class == asm.StClass:
-		store(pointerState{})
+		st.store(pointerState{})
 	}
 	regs[asm.RFP] = pointerState{stack: stackKnown}
+}
+
+// readOnlyInsn is one instruction of readOnlyStep with the state it changes.
+type readOnlyInsn struct {
+	s   *readOnlyState
+	ins *asm.Instruction
+}
+
+// clearSlots forgets the tracked spills that size bytes at off overlap.
+func (st readOnlyInsn) clearSlots(off int64, size int64) {
+	for slot := off &^ 7; slot < off+size; slot += 8 {
+		delete(st.s.slots, slot)
+	}
+}
+
+// load and store access ins.Offset from a base register; only 8-byte
+// accesses move a pointer.
+func (st readOnlyInsn) load(base pointerState) pointerState {
+	s := st.s
+	if st.ins.OpCode.Size() != asm.DWord {
+		return pointerState{}
+	}
+	switch base.stack {
+	case stackKnown:
+		return joinTracked(s.anySlot, s.slots[base.off+int64(st.ins.Offset)])
+	case stackUnknown:
+		p := s.anySlot
+		for _, slot := range s.slots {
+			p = joinTracked(p, slot)
+		}
+		return p
+	}
+	return pointerState{}
+}
+
+// store writes p through the base register ins.Dst (see load).
+func (st readOnlyInsn) store(p pointerState) {
+	s, ins, op := st.s, st.ins, st.ins.OpCode
+	if op.Size() != asm.DWord {
+		p = pointerState{}
+	}
+	switch base := s.regs[ins.Dst]; base.stack {
+	case stackKnown:
+		off := base.off + int64(ins.Offset)
+		st.clearSlots(off, int64(op.Size().Sizeof()))
+		if p != (pointerState{}) && off%8 == 0 {
+			if s.slots == nil {
+				s.slots = map[int64]pointerState{}
+			}
+			s.slots[off] = p
+		}
+	case stackUnknown:
+		s.anySlot = joinTracked(s.anySlot, p)
+	}
+}
+
+// fetch applies an atomic operation other than a load-acquire or a
+// store-release.
+func (st readOnlyInsn) fetch() {
+	ins, op, regs := st.ins, st.ins.OpCode, &st.s.regs
+	// A fetch returns the old value, which may be a spilled pointer; the
+	// slot is left holding a scalar.
+	old := st.load(regs[ins.Dst])
+	if base := regs[ins.Dst]; base.stack == stackKnown {
+		st.clearSlots(base.off+int64(ins.Offset), int64(op.Size().Sizeof()))
+	}
+	switch atomic := op.AtomicOp(); {
+	case atomic == asm.CmpXchg:
+		regs[asm.R0] = old
+	case atomic&atomicFetch != 0:
+		regs[ins.Src] = old
+	}
+}
+
+// callHelper applies a helper or kfunc call: R0 takes what the call may
+// return from a read-only map, and R1-R5 are clobbered.
+func (st readOnlyInsn) callHelper(subprogReadOnly, subprogDevMap, kfuncReadOnly bool) {
+	ins, regs := st.ins, &st.s.regs
+	ret := pointerState{}
+	fn := asm.BuiltinFunc(ins.Constant)
+	if ins.IsKfuncCall() || takesCallback(fn) {
+		// The callback is a subprogram and may write through a stack argument.
+		subprogCall(st.s, subprogReadOnly, subprogDevMap)
+	}
+	if ins.IsKfuncCall() && kfuncReadOnly || (fn == asm.FnMapLookupElem || fn == asm.FnMapLookupPercpuElem) && (regs[asm.R1].roMap || regs[asm.R1].devMap) {
+		ret.readOnly = true
+	}
+	if (fn == asm.FnMapLookupElem || fn == asm.FnMapLookupPercpuElem) && regs[asm.R1].innerROMap {
+		ret.roMap = true
+	}
+	clear(regs[asm.R0 : asm.R5+1])
+	regs[asm.R0] = ret
+}
+
+// loadImm is what a 64-bit immediate load leaves in its register: a map
+// load its map, a map-value load a pointer into the value.
+func (st readOnlyInsn) loadImm(mapPointer func(*asm.Instruction) pointerState) pointerState {
+	ins := st.ins
+	p := pointerState{}
+	switch {
+	case ins.IsLoadFromMap() && ins.Src == asm.PseudoMapValue:
+		// The verifier refuses a devmap value load; mark one anyway.
+		mp := mapPointer(ins)
+		p.readOnly = mp.roMap || mp.devMap
+	case ins.IsLoadFromMap():
+		p = mapPointer(ins)
+	}
+	return p
+}
+
+// addSub is what a 64-bit addition or subtraction leaves in ins.Dst: no
+// longer a map, still a pointer, and a stack pointer whose offset stays
+// known only when a constant moves it.
+func (st readOnlyInsn) addSub() pointerState {
+	ins, op, regs := st.ins, st.ins.OpCode, &st.s.regs
+	p := regs[ins.Dst]
+	p.roMap, p.devMap = false, false
+	if src := regs[ins.Src]; op.ALUOp() == asm.Add && op.Source() == asm.RegSource {
+		// scalar += pointer makes a pointer.
+		p.readOnly = p.readOnly || src.readOnly
+		if src.stack != notStack && p.stack == notStack {
+			p.stack = stackUnknown
+		}
+	}
+	switch {
+	case p.stack == stackKnown && op.Source() == asm.ImmSource && op.ALUOp() == asm.Add:
+		p.off += int64(ins.Constant)
+	case p.stack == stackKnown && op.Source() == asm.ImmSource:
+		p.off -= int64(ins.Constant)
+	case p.stack == stackKnown:
+		p.stack, p.off = stackUnknown, 0
+	}
+	return p
 }
 
 // subprogCall applies a call to a subprogram, or a callback a helper calls,

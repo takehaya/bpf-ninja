@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/cilium/ebpf/asm"
 
@@ -51,146 +52,26 @@ var matchedAltReg = asm.R5
 //   - alt members must use Field dispatch (a NoCheck alternative
 //     would always "win")
 func genAlternation(layer *ir.LayerInstance, index int, all []*ir.LayerInstance, qo queriedOptions, plan *accPlan, pc *predCtx) (asm.Instructions, asm.Instructions, error) {
-	if layer.Quant != ast.QuantOne {
-		return nil, nil, fmt.Errorf("%w: quantifier %s on alternation group", ErrNotImplemented, layer.QuantText())
-	}
-	if index == 0 {
-		return nil, nil, fmt.Errorf("%w: alternation as the first layer has no parent to dispatch from", ErrNotImplemented)
-	}
-	// The member guards read the static parent; after optional layers
-	// (or an alternation behind them) that dispatch a member differently
-	// the guard would be unsound.
-	for _, alt := range layer.Alternation {
-		alike, err := ir.RuntimeParentsDispatchAlike(all, index, alt.Spec)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !alike {
-			return nil, nil, fmt.Errorf("%w: alternation %s after optional layers whose runtime parents dispatch %q differently", ErrNotImplemented, layer.DisplayName(), alt.Spec.Name)
-		}
-	}
-	alts := layer.Alternation
-	if len(alts) < 2 {
-		return nil, nil, fmt.Errorf("%w: alternation needs at least two alternatives, got %d", ErrNotImplemented, len(alts))
-	}
-	if len(alts) > altCountCap {
-		return nil, nil, fmt.Errorf("%w: alternation with %d alts exceeds MVP cap %d", ErrNotImplemented, len(alts), altCountCap)
-	}
-
-	if err := validateAlternatives(alts); err != nil {
+	if err := checkAlternationShape(layer, index, all); err != nil {
 		return nil, nil, err
 	}
-
-	altEnd := fmt.Sprintf("dsl_alt_end_%d", index)
-
-	var (
-		insns     asm.Instructions
-		callbacks asm.Instructions
-	)
-	// If the accumulator plan targets one of these alternation members,
-	// zero its acc slot before the dispatch. A non-matching branch never
-	// runs that member's parser machine (which is where the slot is
-	// otherwise inited), so without this the post-layer (acc & mask) == mask
-	// check would read an undefined slot on that branch. An inLayer plan
-	// checks inside the member and needs no store here; it shares it.
-	if plan != nil {
-		for _, alt := range alts {
-			if plan.layer != alt {
-				continue
-			}
-			slot, err := plan.accSlot(qo)
-			if err != nil {
-				return nil, nil, err
-			}
-			// R3 is a scratch register here (the same one
-			// emitDynamicAuxSentinelInit uses); R0/R1 hold the packet
-			// window and must not be clobbered.
-			insns = append(insns,
-				asm.Mov.Imm(asm.R3, 0),
-				asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord),
-			)
-			break
-		}
+	g := &alternationGen{
+		layer: layer, index: index, all: all, qo: qo, plan: plan, pc: pc,
+		altEnd: fmt.Sprintf("dsl_alt_end_%d", index),
 	}
-	for i, alt := range alts {
-		altStart := len(insns)
 
-		// Guard for non-last alts: route a mismatch to the next alt's
-		// entry. Last alt has no guard since its body's dispatch
-		// already targets dslReject (correct on no-match).
-		if i+1 < len(alts) {
-			nextAltLabel := fmt.Sprintf("dsl_alt_%d_%d", index, i+1)
-			// The guard is the member's own dispatch, failing to the next
-			// alt instead of dslReject; after a group whose members
-			// dispatch this one differently it is picked by the parent's
-			// matched member.
-			guard, err := genParentDispatch(alt, index, all, qo, precedingLayersLeaveR4Range(all, index), layerEntryIsRange(all, index-1), nextAltLabel)
-			if err != nil {
-				return nil, nil, err
-			}
-			insns = append(insns, guard...)
-		}
-
-		// Full alt-member body via the same path a standalone layer
-		// would take (bounds + dispatch + preds + advance + tail +
-		// flags + parser machine). Dispatch in the body re-checks the
-		// same field as the guard but with dslReject as failLabel —
-		// since the guard already passed, the body's dispatch will
-		// pass too, so the duplicate is dead code at runtime. The
-		// alternative is threading a custom fail label through every
-		// layer emit which is a much larger refactor for marginal gain.
-		// Thread the accumulator plan only to the member it targets (e.g.
-		// the tcp member of `(tcp|udp) where tcp.options.MSS.value == ..`);
-		// other members and the non-accumulator case get nil and stay on
-		// the per-option path. The acc slot was zeroed above so a non-
-		// matching branch still leaves it defined for the post-layer mask
-		// check.
-		altPlan := (*accPlan)(nil)
-		if plan != nil && plan.layer == alt {
-			altPlan = plan
-		}
-		// A guarded member's body skips its dispatch: the guard ran the
-		// same one and only falls through when it passed.
-		bodyPC := pc
-		if i+1 < len(alts) {
-			guarded := predCtx{guarded: alt}
-			if pc != nil {
-				guarded = *pc
-				guarded.guarded = alt
-			}
-			bodyPC = &guarded
-		}
-		altBody, altCbs, err := genLayerInner(alt, index, all, qo, altPlan, bodyPC)
+	insns, err := g.zeroAccSlot()
+	if err != nil {
+		return nil, nil, err
+	}
+	var callbacks asm.Instructions
+	for i := range layer.Alternation {
+		member, memberCbs, err := g.genMember(i)
 		if err != nil {
 			return nil, nil, err
 		}
-		insns = append(insns, altBody...)
-		callbacks = append(callbacks, altCbs...)
-
-		// Something reads which member matched (the slot is planned only
-		// then): the next layer's diverged dispatch, or a where / capture
-		// read of a member, which is false on another member (D-003)
-		// instead of reading this member's bytes. R3 is scratch after the
-		// member's body.
-		if slot, ok := qo.matchedSlot(layer.LayerPos); ok {
-			insns = append(insns,
-				asm.Mov.Imm(asm.R3, int32(i)),
-				asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord),
-			)
-		}
-
-		if i > 0 {
-			sym := fmt.Sprintf("dsl_alt_%d_%d", index, i)
-			if existing := insns[altStart].Symbol(); existing != "" {
-				return nil, nil, fmt.Errorf("codegen: alt %d entry already carries symbol %q", i, existing)
-			}
-			insns[altStart] = insns[altStart].WithSymbol(sym)
-		}
-
-		if i+1 < len(alts) {
-			insns = append(insns, asm.Ja.Label(altEnd))
-		}
-		// The last alt falls through naturally to the altEnd landing.
+		insns = append(insns, member...)
+		callbacks = append(callbacks, memberCbs...)
 	}
 
 	// Landing for the `Ja altEnd` jumps from earlier alts. We use a
@@ -199,8 +80,166 @@ func genAlternation(layer *ir.LayerInstance, index int, all []*ir.LayerInstance,
 	// after a bpf_loop call R3 is killed by the helper, while R0 is
 	// reloaded from a stack save. Same idiom genParserMachine's done
 	// landing uses for the same reason.
-	insns = append(insns, asm.Mov.Reg(asm.R0, asm.R0).WithSymbol(altEnd))
+	insns = append(insns, asm.Mov.Reg(asm.R0, asm.R0).WithSymbol(g.altEnd))
 	return insns, callbacks, nil
+}
+
+// checkAlternationShape applies genAlternation's MVP constraints to the
+// group at chain position index, in the order their errors are reported.
+func checkAlternationShape(layer *ir.LayerInstance, index int, all []*ir.LayerInstance) error {
+	if layer.Quant != ast.QuantOne {
+		return fmt.Errorf("%w: quantifier %s on alternation group", ErrNotImplemented, layer.QuantText())
+	}
+	if index == 0 {
+		return fmt.Errorf("%w: alternation as the first layer has no parent to dispatch from", ErrNotImplemented)
+	}
+	// The member guards read the static parent; after optional layers
+	// (or an alternation behind them) that dispatch a member differently
+	// the guard would be unsound.
+	for _, alt := range layer.Alternation {
+		alike, err := ir.RuntimeParentsDispatchAlike(all, index, alt.Spec)
+		if err != nil {
+			return err
+		}
+		if !alike {
+			return fmt.Errorf("%w: alternation %s after optional layers whose runtime parents dispatch %q differently", ErrNotImplemented, layer.DisplayName(), alt.Spec.Name)
+		}
+	}
+	alts := layer.Alternation
+	if len(alts) < 2 {
+		return fmt.Errorf("%w: alternation needs at least two alternatives, got %d", ErrNotImplemented, len(alts))
+	}
+	if len(alts) > altCountCap {
+		return fmt.Errorf("%w: alternation with %d alts exceeds MVP cap %d", ErrNotImplemented, len(alts), altCountCap)
+	}
+
+	return validateAlternatives(alts)
+}
+
+// alternationGen carries genAlternation's arguments and the group's end
+// label to the per-member emitters.
+type alternationGen struct {
+	layer *ir.LayerInstance
+	index int
+	all   []*ir.LayerInstance
+	qo    queriedOptions
+	plan  *accPlan
+	pc    *predCtx
+	// altEnd is the landing every member but the last jumps to.
+	altEnd string
+}
+
+// zeroAccSlot emits the store that defines the accumulator slot on every
+// branch of the group; it emits nothing when the plan targets no member.
+func (g *alternationGen) zeroAccSlot() (asm.Instructions, error) {
+	// If the accumulator plan targets one of these alternation members,
+	// zero its acc slot before the dispatch. A non-matching branch never
+	// runs that member's parser machine (which is where the slot is
+	// otherwise inited), so without this the post-layer (acc & mask) == mask
+	// check would read an undefined slot on that branch. An inLayer plan
+	// checks inside the member and needs no store here; it shares it.
+	if g.plan == nil || !slices.Contains(g.layer.Alternation, g.plan.layer) {
+		return nil, nil
+	}
+	slot, err := g.plan.accSlot(g.qo)
+	if err != nil {
+		return nil, err
+	}
+	// R3 is a scratch register here (the same one
+	// emitDynamicAuxSentinelInit uses); R0/R1 hold the packet
+	// window and must not be clobbered.
+	return asm.Instructions{
+		asm.Mov.Imm(asm.R3, 0),
+		asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord),
+	}, nil
+}
+
+// genMember emits alternative i of the group: its guard (every member but
+// the last), its layer body, the matched-member store, its entry symbol
+// and the jump to the group's end. It returns the member's instructions
+// and its callbacks.
+func (g *alternationGen) genMember(i int) (asm.Instructions, asm.Instructions, error) {
+	alts := g.layer.Alternation
+	alt := alts[i]
+	guarded := i+1 < len(alts)
+	var insns asm.Instructions
+
+	// Guard for non-last alts: route a mismatch to the next alt's
+	// entry. Last alt has no guard since its body's dispatch
+	// already targets dslReject (correct on no-match).
+	if guarded {
+		nextAltLabel := fmt.Sprintf("dsl_alt_%d_%d", g.index, i+1)
+		// The guard is the member's own dispatch, failing to the next
+		// alt instead of dslReject; after a group whose members
+		// dispatch this one differently it is picked by the parent's
+		// matched member.
+		guard, err := genParentDispatch(alt, g.index, g.all, g.qo, precedingLayersLeaveR4Range(g.all, g.index), layerEntryIsRange(g.all, g.index-1), nextAltLabel)
+		if err != nil {
+			return nil, nil, err
+		}
+		insns = append(insns, guard...)
+	}
+
+	// Full alt-member body via the same path a standalone layer
+	// would take (bounds + dispatch + preds + advance + tail +
+	// flags + parser machine). Dispatch in the body re-checks the
+	// same field as the guard but with dslReject as failLabel —
+	// since the guard already passed, the body's dispatch will
+	// pass too, so the duplicate is dead code at runtime. The
+	// alternative is threading a custom fail label through every
+	// layer emit which is a much larger refactor for marginal gain.
+	// Thread the accumulator plan only to the member it targets (e.g.
+	// the tcp member of `(tcp|udp) where tcp.options.MSS.value == ..`);
+	// other members and the non-accumulator case get nil and stay on
+	// the per-option path. The acc slot was zeroed above so a non-
+	// matching branch still leaves it defined for the post-layer mask
+	// check.
+	altPlan := (*accPlan)(nil)
+	if g.plan != nil && g.plan.layer == alt {
+		altPlan = g.plan
+	}
+	// A guarded member's body skips its dispatch: the guard ran the
+	// same one and only falls through when it passed.
+	bodyPC := g.pc
+	if guarded {
+		guardedPC := predCtx{guarded: alt}
+		if g.pc != nil {
+			guardedPC = *g.pc
+			guardedPC.guarded = alt
+		}
+		bodyPC = &guardedPC
+	}
+	altBody, altCbs, err := genLayerInner(alt, g.index, g.all, g.qo, altPlan, bodyPC)
+	if err != nil {
+		return nil, nil, err
+	}
+	insns = append(insns, altBody...)
+
+	// Something reads which member matched (the slot is planned only
+	// then): the next layer's diverged dispatch, or a where / capture
+	// read of a member, which is false on another member (D-003)
+	// instead of reading this member's bytes. R3 is scratch after the
+	// member's body.
+	if slot, ok := g.qo.matchedSlot(g.layer.LayerPos); ok {
+		insns = append(insns,
+			asm.Mov.Imm(asm.R3, int32(i)),
+			asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord),
+		)
+	}
+
+	if i > 0 {
+		sym := fmt.Sprintf("dsl_alt_%d_%d", g.index, i)
+		if existing := insns[0].Symbol(); existing != "" {
+			return nil, nil, fmt.Errorf("codegen: alt %d entry already carries symbol %q", i, existing)
+		}
+		insns[0] = insns[0].WithSymbol(sym)
+	}
+
+	if guarded {
+		insns = append(insns, asm.Ja.Label(g.altEnd))
+	}
+	// The last alt falls through naturally to the altEnd landing.
+	return insns, altCbs, nil
 }
 
 // validateAlternatives walks the alt list once rejecting MVP-invalid

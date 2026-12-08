@@ -170,23 +170,11 @@ func genStaticChain(layer *ir.LayerInstance, index int, all []*ir.LayerInstance,
 		if i >= layer.RangeMin {
 			target = chainDone
 		}
-		dispatch, err := genDispatch(selfLayer, layer, hs, qo, selfRange, selfRange, target)
+		iter, err := genStaticChainIter(selfLayer, layer, hs, qo, selfRange, target, replayPC)
 		if err != nil {
 			return nil, err
 		}
-		insns = append(insns, dispatch...)
-		insns = append(insns, emitBounds(hs, dslReject)...)
-		preds, err := emitPredicates(layer.Predicates, replayPC)
-		if err != nil {
-			return nil, err
-		}
-		insns = append(insns, preds...)
-		entry, err := emitLayerEntryStore(layer, qo)
-		if err != nil {
-			return nil, err
-		}
-		insns = append(insns, entry...)
-		insns = append(insns, emitAdvance(hs))
+		insns = append(insns, iter...)
 	}
 
 	// All RangeMax headers consumed without an earlier natural end: the
@@ -199,6 +187,31 @@ func genStaticChain(layer *ir.LayerInstance, index int, all []*ir.LayerInstance,
 	}
 	insns = append(insns, overRun...)
 	return chainLanding(insns, layer, optional, chainDone, absentLabel, index, all, qo)
+}
+
+// genStaticChainIter emits one iteration i ≥ 1 of the static unroll: the
+// self dispatch against the previous header, failing to target, then the
+// header's bounds check, predicates, entry store and advance.
+func genStaticChainIter(selfLayer, layer *ir.LayerInstance, hs int, qo queriedOptions, selfRange bool, target string, replayPC *predCtx) (asm.Instructions, error) {
+	var insns asm.Instructions
+	dispatch, err := genDispatch(selfLayer, layer, hs, qo, selfRange, selfRange, target)
+	if err != nil {
+		return nil, err
+	}
+	insns = append(insns, dispatch...)
+	insns = append(insns, emitBounds(hs, dslReject)...)
+	preds, err := emitPredicates(layer.Predicates, replayPC)
+	if err != nil {
+		return nil, err
+	}
+	insns = append(insns, preds...)
+	entry, err := emitLayerEntryStore(layer, qo)
+	if err != nil {
+		return nil, err
+	}
+	insns = append(insns, entry...)
+	insns = append(insns, emitAdvance(hs))
+	return insns, nil
 }
 
 // genOptionalMachineLayer lowers `?` / `{0,1}` on a parser-machine layer:

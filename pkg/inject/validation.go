@@ -35,6 +35,30 @@ func BuildLookupTargets(out asm.Instructions, hooks []LookupHook) ([]injectcheck
 			return nil, fmt.Errorf("%w: cannot pair indirect callx at instruction %d", ErrCheckerNotApplicable, i)
 		}
 	}
+	starts, err := generatedHookStarts(out, hooks)
+	if err != nil {
+		return nil, err
+	}
+
+	set := lookupTargetSet{targets: make([]injectcheck.SiteTarget, 0), seen: map[lookupTargetKey]bool{}}
+	for _, hook := range hooks {
+		if err := set.addHook(hook, starts[hook.Name]); err != nil {
+			return nil, err
+		}
+	}
+	targets := set.targets
+	sort.Slice(targets, func(i, j int) bool {
+		if targets[i].Site != targets[j].Site {
+			return targets[i].Site < targets[j].Site
+		}
+		return targets[i].When < targets[j].When
+	})
+	return targets, nil
+}
+
+// generatedHookStarts finds the instruction that carries each hook's symbol.
+// Every hook name must label exactly one instruction of out.
+func generatedHookStarts(out asm.Instructions, hooks []LookupHook) (map[string]int, error) {
 	wanted := map[string]bool{}
 	for _, hook := range hooks {
 		wanted[hook.Name] = true
@@ -50,119 +74,150 @@ func BuildLookupTargets(out asm.Instructions, hooks []LookupHook) ([]injectcheck
 		}
 		starts[name] = i
 	}
-	for name := range wanted {
-		if _, ok := starts[name]; !ok {
-			return nil, fmt.Errorf("inject: generated hook symbol %q not found", name)
+	// In the order of hooks, so that the error names the same hook on every
+	// run.
+	for _, hook := range hooks {
+		if _, ok := starts[hook.Name]; !ok {
+			return nil, fmt.Errorf("inject: generated hook symbol %q not found", hook.Name)
 		}
 	}
+	return starts, nil
+}
 
-	targets := make([]injectcheck.SiteTarget, 0)
-	type targetKey struct {
-		site int
-		when injectcheck.TargetWhen
+// lookupTargetKey is what tells two targets apart: one site may have one
+// target per condition.
+type lookupTargetKey struct {
+	site int
+	when injectcheck.TargetWhen
+}
+
+// lookupTargetSet collects the targets of BuildLookupTargets in hook order.
+type lookupTargetSet struct {
+	targets []injectcheck.SiteTarget
+	seen    map[lookupTargetKey]bool
+}
+
+// add appends target, unless its site already has one for the same condition.
+func (set *lookupTargetSet) add(target injectcheck.SiteTarget) error {
+	key := lookupTargetKey{target.Site, target.When}
+	if set.seen[key] {
+		return fmt.Errorf("inject: duplicate target site=%d when=%s", target.Site, target.When)
 	}
-	seen := map[targetKey]bool{}
-	add := func(target injectcheck.SiteTarget) error {
-		key := targetKey{target.Site, target.When}
-		if seen[key] {
-			return fmt.Errorf("inject: duplicate target site=%d when=%s", target.Site, target.When)
+	set.seen[key] = true
+	set.targets = append(set.targets, target)
+	return nil
+}
+
+// addHook adds the targets of one hook, whose symbol is at instruction start:
+// one for the program's entry, or one for each of the hook's sites.
+func (set *lookupTargetSet) addHook(hook LookupHook, start int) error {
+	when, err := hookTargetWhen(hook)
+	if err != nil {
+		return err
+	}
+	if hook.Kind == HookEntry {
+		return set.add(injectcheck.SiteTarget{Site: -1, When: when, Hook: start})
+	}
+	for _, site := range hook.Sites {
+		target, err := hookSiteTarget(hook, site, when, start)
+		if err != nil {
+			return err
 		}
-		seen[key] = true
-		targets = append(targets, target)
+		if err := set.add(target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// hookSiteTarget is the target of hook at one of its sites: where the site
+// finds the context and which arguments the hook takes there.
+func hookSiteTarget(hook LookupHook, site LookupSite, when injectcheck.TargetWhen, start int) (injectcheck.SiteTarget, error) {
+	ctx, err := targetCtxSource(site)
+	if err != nil {
+		return injectcheck.SiteTarget{}, err
+	}
+	target := injectcheck.SiteTarget{Site: site.InstructionIndex, When: when, Hook: start, Ctx: ctx, Args: lookupHookArgs(hook, when)}
+	if hook.Kind == HookCall {
+		// The two call argument lists (injectcheck's callABIs).
+		target.Args = []injectcheck.ArgRole{injectcheck.ArgCtx, injectcheck.ArgSite, injectcheck.ArgRet}
+		if hook.ArgReg != 0 {
+			target.Args = []injectcheck.ArgRole{injectcheck.ArgCtx, injectcheck.ArgSite, injectcheck.ArgArg, injectcheck.ArgRet}
+		}
+		target.ArgReg = hook.ArgReg
+	}
+	if hook.SiteArg && target.Args != nil {
+		target.SitePC = int32(site.SitePC)
+	}
+	return target, nil
+}
+
+// hookTargetWhen is the condition under which the checker expects hook's
+// call: always for an entry, tail-call or call hook, a lookup result for a
+// lookup hook (a hit when unset), and an error or any result for another map
+// call's hook.
+func hookTargetWhen(hook LookupHook) (injectcheck.TargetWhen, error) {
+	when := injectcheck.TargetWhen(hook.When)
+	switch {
+	case hook.Kind == HookEntry || hook.Kind == HookTailCall || hook.Kind == HookCall:
+		when = injectcheck.TargetAny
+	case hook.Kind == HookLookup && when == "":
+		when = injectcheck.TargetHit
+	case hook.Kind == HookLookup && (when == injectcheck.TargetHit || when == injectcheck.TargetMiss || when == injectcheck.TargetAny):
+	case hook.Kind != HookLookup && (when == injectcheck.TargetError || when == injectcheck.TargetAny):
+	default:
+		return "", fmt.Errorf("inject: invalid target condition %q for %s hook %q", hook.When, hook.Kind, hook.Name)
+	}
+	return when, nil
+}
+
+// lookupHookArgs is the argument list a lookup hook takes (see genericHook and
+// lookupHook): a typed miss hook has no value, a generic or Dispatch one
+// adds the map.
+func lookupHookArgs(hook LookupHook, when injectcheck.TargetWhen) []injectcheck.ArgRole {
+	if hook.Kind != HookLookup {
 		return nil
 	}
-	// args is the argument list a lookup hook takes (see genericHook and
-	// lookupHook): a typed miss hook has no value, a generic or Dispatch one
-	// adds the map.
-	args := func(hook LookupHook, when injectcheck.TargetWhen) []injectcheck.ArgRole {
-		if hook.Kind != HookLookup {
-			return nil
-		}
-		list := []injectcheck.ArgRole{injectcheck.ArgCtx}
-		if hook.SiteArg {
-			list = append(list, injectcheck.ArgSite)
-		}
-		list = append(list, injectcheck.ArgKey)
-		switch {
-		case hook.Generic || hook.Dispatch:
-			list = append(list, injectcheck.ArgValue, injectcheck.ArgMap)
-		case when != injectcheck.TargetMiss:
-			list = append(list, injectcheck.ArgValue)
-		}
-		return list
+	list := []injectcheck.ArgRole{injectcheck.ArgCtx}
+	if hook.SiteArg {
+		list = append(list, injectcheck.ArgSite)
 	}
-	ctxSource := func(site LookupSite) (*injectcheck.CtxSource, error) {
-		var param, arg int
-		if n, err := fmt.Sscanf(site.CtxSource, "callback:r%d:fp%d", &param, &arg); err == nil && n == 2 &&
-			arg >= -512 && arg <= -8 && fmt.Sprintf("callback:r%d:fp%d", param, arg) == site.CtxSource {
-			return &injectcheck.CtxSource{Param: param, Arg: int16(arg)}, nil
-		}
-		if chain, ok := strings.CutPrefix(site.CtxSource, "pass:"); ok {
-			return passCtxPremise(site, chain)
-		}
-		switch {
-		case site.CtxSource == "" || site.CtxSource == "entry":
-			return nil, nil
-		case len(site.CtxSource) == 2 && site.CtxSource[0] == 'r':
-			reg, err := strconv.Atoi(site.CtxSource[1:])
-			if err == nil && reg >= int(asm.R6) && reg <= int(asm.R9) {
-				return &injectcheck.CtxSource{Reg: reg}, nil
-			}
-		case strings.HasPrefix(site.CtxSource, "fp-"):
-			off, err := strconv.ParseInt(site.CtxSource[2:], 10, 16)
-			if err == nil && off <= -8 && off >= -512 && off%8 == 0 {
-				return &injectcheck.CtxSource{Slot: int16(off)}, nil
-			}
-		}
-		return nil, fmt.Errorf("inject: invalid context source %q at site %d", site.CtxSource, site.InstructionIndex)
+	list = append(list, injectcheck.ArgKey)
+	switch {
+	case hook.Generic || hook.Dispatch:
+		list = append(list, injectcheck.ArgValue, injectcheck.ArgMap)
+	case when != injectcheck.TargetMiss:
+		list = append(list, injectcheck.ArgValue)
 	}
-	for _, hook := range hooks {
-		when := injectcheck.TargetWhen(hook.When)
-		switch {
-		case hook.Kind == HookEntry || hook.Kind == HookTailCall || hook.Kind == HookCall:
-			when = injectcheck.TargetAny
-		case hook.Kind == HookLookup && when == "":
-			when = injectcheck.TargetHit
-		case hook.Kind == HookLookup && (when == injectcheck.TargetHit || when == injectcheck.TargetMiss || when == injectcheck.TargetAny):
-		case hook.Kind != HookLookup && (when == injectcheck.TargetError || when == injectcheck.TargetAny):
-		default:
-			return nil, fmt.Errorf("inject: invalid target condition %q for %s hook %q", hook.When, hook.Kind, hook.Name)
+	return list
+}
+
+// targetCtxSource parses a site's CtxSource into the checker's premise about
+// where the context is at the site; nil is the entry's R1.
+func targetCtxSource(site LookupSite) (*injectcheck.CtxSource, error) {
+	var param, arg int
+	if n, err := fmt.Sscanf(site.CtxSource, "callback:r%d:fp%d", &param, &arg); err == nil && n == 2 &&
+		arg >= -512 && arg <= -8 && fmt.Sprintf("callback:r%d:fp%d", param, arg) == site.CtxSource {
+		return &injectcheck.CtxSource{Param: param, Arg: int16(arg)}, nil
+	}
+	if chain, ok := strings.CutPrefix(site.CtxSource, "pass:"); ok {
+		return passCtxPremise(site, chain)
+	}
+	switch {
+	case site.CtxSource == "" || site.CtxSource == "entry":
+		return nil, nil
+	case len(site.CtxSource) == 2 && site.CtxSource[0] == 'r':
+		reg, err := strconv.Atoi(site.CtxSource[1:])
+		if err == nil && reg >= int(asm.R6) && reg <= int(asm.R9) {
+			return &injectcheck.CtxSource{Reg: reg}, nil
 		}
-		if hook.Kind == HookEntry {
-			if err := add(injectcheck.SiteTarget{Site: -1, When: when, Hook: starts[hook.Name]}); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		for _, site := range hook.Sites {
-			ctx, err := ctxSource(site)
-			if err != nil {
-				return nil, err
-			}
-			target := injectcheck.SiteTarget{Site: site.InstructionIndex, When: when, Hook: starts[hook.Name], Ctx: ctx, Args: args(hook, when)}
-			if hook.Kind == HookCall {
-				// The two call argument lists (injectcheck's callABIs).
-				target.Args = []injectcheck.ArgRole{injectcheck.ArgCtx, injectcheck.ArgSite, injectcheck.ArgRet}
-				if hook.ArgReg != 0 {
-					target.Args = []injectcheck.ArgRole{injectcheck.ArgCtx, injectcheck.ArgSite, injectcheck.ArgArg, injectcheck.ArgRet}
-				}
-				target.ArgReg = hook.ArgReg
-			}
-			if hook.SiteArg && target.Args != nil {
-				target.SitePC = int32(site.SitePC)
-			}
-			if err := add(target); err != nil {
-				return nil, err
-			}
+	case strings.HasPrefix(site.CtxSource, "fp-"):
+		off, err := strconv.ParseInt(site.CtxSource[2:], 10, 16)
+		if err == nil && off <= -8 && off >= -512 && off%8 == 0 {
+			return &injectcheck.CtxSource{Slot: int16(off)}, nil
 		}
 	}
-	sort.Slice(targets, func(i, j int) bool {
-		if targets[i].Site != targets[j].Site {
-			return targets[i].Site < targets[j].Site
-		}
-		return targets[i].When < targets[j].When
-	})
-	return targets, nil
+	return nil, fmt.Errorf("inject: invalid context source %q at site %d", site.CtxSource, site.InstructionIndex)
 }
 
 // passCtxPremise parses a passCtxSource chain: rN@START, or saved-rN@START for
