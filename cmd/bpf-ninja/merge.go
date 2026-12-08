@@ -32,8 +32,8 @@ func newMergeCommand() *cli.Command {
 		Name:  "merge",
 		Usage: "merge leftover per-CPU tag shards from --split-by-tag into one pcap-ng per tag",
 		Description: `Merge the per-CPU tag shard files a --split-by-tag capture leaves behind
-(<base>.cpuN.<tag>) into a single time-ordered pcap-ng per tag
-(<base>.<tag>). A clean shutdown does this automatically; run this when the
+(out.cpuN.<tag>.pcap for --base out.pcap) into a single time-ordered pcap-ng
+per tag (out.<tag>.pcap). A clean shutdown does this automatically; run this when the
 capture was killed and the per-CPU files still need reconciling. The shard
 files are left in place.
 

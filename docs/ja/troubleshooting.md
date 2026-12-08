@@ -6,7 +6,7 @@ pcap の payload に機密情報が含まれる場合は、そのまま公開 is
 | 症状 | 最初に確認すること | 次の資料 |
 |---|---|---|
 | 式の解析に失敗する | tcpdump 構文には `--cbpf` が必要であり、libpcap 付きの build でのみ使える。DSL は packet の開始位置（L2/L3）に合う chain にする | [DSL](dsl-overview.md) |
-| target が見つからない | XDP は `-i`、TC は `-p` を指定する。BTF、権限、現在の ID、関数名を確認する | [capture guide](cli/capture.md) |
+| target が見つからない | XDP は `-i` か `-p`、tc と netfilter は `-p`、cgroup-skb は `--cgroup` か `-p` を指定する。BTF、権限、現在の ID、関数名を確認する | [capture guide](cli/capture.md) |
 | xdp mode が既存の XDP を拒否する | 既存 program の観測には entry/exit を使う。観測のために無条件で detach しない | [mode 選択](cli/capture.md) |
 | 0 件のまま終わらない | count は一致した記録でのみ増える。一致しない場合は Ctrl-C で止める | [一致と不一致](examples/capture-recipes.md) |
 | `capturing (...)...` が出ない | 起動失敗と setup 待ちを区別する。終了 summary がない状態を 0 件の成功とみなさない | [高負荷 attach の過去の調査](attach-under-load-rcu-finding.md) |

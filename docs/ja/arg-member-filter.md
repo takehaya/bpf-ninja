@@ -196,6 +196,36 @@ sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-echo 'status.ret' 'sta
 `--list-params` は `status` の下にこの 2 つを表示します。
 どちらも `inject-run` が生成したフックにだけあり、ほかの関数の引数に `status.ret` を指定すると、引数名によらず拒否します。
 
+## 呼び出しフックが返すポインターの先を読む
+
+ヘルパーやカーネル関数の呼び出しに付けた[フック](../en/inject-run.md#read-fields-behind-a-pointer-result)のうち、呼び出し先が型の分かるポインターを返すものは、その型を decl tag の `ret_type` に持ちます。
+キャプチャはこのタグをもとに、`ret` にカーネルの構造体または共用体の型を与えます。型は vmlinux の BTF か、その型を定義するモジュールから取ります。
+`ret->member` はポインター引数のメンバーと同じように使えます。対象は整数と列挙型で、入れ子のメンバーと定数の配列添字を書けます。ビットフィールドは使えず、`->` は 1 回だけです。
+bpf-ninja は条件に書かれたフィールドを読むだけで、値の意味は解釈しません。オブジェクトをコピーすることはなく、`--record entry` は `ret` を記録しません。
+読み取り中のフォールトは処理されます。参照が見つからなかった場合のように `ret` が NULL のときは、メンバーの条件がすべて不成立になり、値は書かれません。
+
+conntrack エントリーの status を使うと、その status を持つコネクションのパケットを選べます。
+
+```sh
+sudo bpf-ninja -p <ID> --func obs_bpf_xdp_ct_lookup --list-params --members
+sudo bpf-ninja -p <ID> --func obs_bpf_xdp_ct_lookup --arg-filter 'ret->status==14' --record filter -w ct.pcapng
+```
+
+ソケットの共通部分にある family を使うと、ソケットの参照のうち IPv4 で見つかったものを選べます。
+
+```sh
+sudo bpf-ninja -p <ID> --func obs_bpf_skc_lookup_tcp --arg-filter 'ret->skc_family==2' --arg-echo 'ret->skc_num'
+```
+
+型が付くのは次の結果です。
+
+- 構造体または共用体へのポインターを返すカーネル関数の結果です。`bpf_xdp_ct_lookup` と `bpf_skb_ct_lookup` では `nf_conn` になります。
+- ソケットのヘルパーの結果です。背後にあるカーネルの構造体の型になります。`sock` のほか、`bpf_skc_lookup_tcp` では `sock_common`、`bpf_tcp_sock` では `tcp_sock` です。
+- プロトタイプが BTF の型を名指しするヘルパーの結果です。`bpf_skc_to_*` のキャスト、`bpf_get_current_task_btf`、`bpf_task_pt_regs` が該当します。
+
+マップの値、メモリ、dynptr のデータ、kptr、`void *` の結果には型が付きません。このとき `ret` に使えるのは `ret==null` と `ret!=null` だけです。
+ソケットの結果はカーネルの `struct sock` の系統であり、プログラムが読む `struct bpf_sock` とは別のものです。
+
 ## ネットワークバイトオーダーの値を比較する
 
 ネットワークバイトオーダーで格納された引数やメンバーには、`be16(...)`、`be32(...)`、`be64(...)` を使います。
@@ -273,7 +303,8 @@ bpf-ninja は対象プログラムの BTF から、選択した関数のプロ�
 引数の位置を特定し、typedef や修飾子を外してポインターの参照先を調べ、メンバーを名前でたどります。
 無名メンバーの子は外側のスコープで解決します。
 オフセットは元の参照先から累積し、最後の整数または列挙型から幅と符号を決定します。
-C のレイアウトを推測したり、同名のカーネル型を代用したりする処理ではありません。
+引数については、ロード済みのプログラムの型を使います。C のレイアウトを推測したり、同名のカーネル型を代用したりはしません。
+型の付いた呼び出しフックの `ret` は例外です。その型は、フックの `ret_type` タグが名指しするカーネルの構造体または共用体です。動作中のカーネルの BTF から名前で探し、vmlinux になければ、その型を定義するただ 1 つのモジュールを使います。詳しくは[呼び出しフックが返すポインターの先を読む](#呼び出しフックが返すポインターの先を読む)を参照してください。
 
 生成した entry/exit プローブは引数のポインターを取得し、null でないことを確認してからオフセットを加算します。
 値の読み取りにはカーネルの `bpf_probe_read_kernel` ヘルパーを使います。
