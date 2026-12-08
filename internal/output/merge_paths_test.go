@@ -71,11 +71,43 @@ func mergedPackets(t *testing.T, path string) []string {
 	}
 }
 
+// mergedInterfaces reads all interface names of a merged pcap-ng file in order.
+func mergedInterfaces(t *testing.T, path string) []string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	r, err := pcapgo.NewNgReader(f, pcapgo.DefaultNgReaderOptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		_, _, err := r.ReadPacketData()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := make([]string, r.NInterfaces())
+	for i := range names {
+		intf, err := r.Interface(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names[i] = intf.Name
+	}
+	return names
+}
+
 // A merge that knows no verdict interfaces (the standalone merge of exit
-// shards) takes its link type and first interfaces from what the reader has
-// seen of the first input when it opens (here xdp:ABORTED, interface 0), then
-// adds the interfaces packets name in the order the merge meets them. Packets
-// with one timestamp keep the order the heap gives them.
+// shards) takes its link type and initial interface table from the first
+// input, preserving the shard's verdict interface order, then adds lazily
+// created unknown-verdict interfaces in the order the merge meets them.
+// Packets with one timestamp keep the order the heap gives them.
 func TestMergeSeedsExitLayoutFromFirstShard(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "out.pcapng")
 	cfg := xdpExitConfig()
@@ -88,22 +120,46 @@ func TestMergeSeedsExitLayoutFromFirstShard(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"1 a 1:xdp:PASS/101",
-		"1 e 2:xdp:UNKNOWN(8)/101",
-		"2 b 3:xdp:UNKNOWN(9)/101",
-		"2 f 3:xdp:UNKNOWN(9)/101",
-		"2 c 1:xdp:PASS/101",
-		"2 i 1:xdp:PASS/101",
-		"2 j 4:xdp:DROP/101",
-		"3 g 4:xdp:DROP/101",
-		"4 d 3:xdp:UNKNOWN(9)/101",
-		"4 h 2:xdp:UNKNOWN(8)/101",
+		"1 a 2:xdp:PASS/101",
+		"1 e 5:xdp:UNKNOWN(8)/101",
+		"2 b 6:xdp:UNKNOWN(9)/101",
+		"2 f 6:xdp:UNKNOWN(9)/101",
+		"2 c 2:xdp:PASS/101",
+		"2 i 2:xdp:PASS/101",
+		"2 j 1:xdp:DROP/101",
+		"3 g 1:xdp:DROP/101",
+		"4 d 6:xdp:UNKNOWN(9)/101",
+		"4 h 5:xdp:UNKNOWN(8)/101",
 	}
 	if got := mergedPackets(t, base); !reflect.DeepEqual(got, want) {
 		t.Fatalf("merged packets:\n got %q\nwant %q", got, want)
 	}
+	wantIfaces := []string{
+		"xdp:ABORTED", "xdp:DROP", "xdp:PASS", "xdp:TX", "xdp:REDIRECT",
+		"xdp:UNKNOWN(8)", "xdp:UNKNOWN(9)",
+	}
+	if got := mergedInterfaces(t, base); !reflect.DeepEqual(got, wantIfaces) {
+		t.Fatalf("merged interfaces:\n got %q\nwant %q", got, wantIfaces)
+	}
 	if _, err := os.Stat(base + ".merging"); !os.IsNotExist(err) {
 		t.Fatalf("temp file left behind: %v", err)
+	}
+
+	// An empty first shard (0 packets, upfront IDBs only) still seeds the
+	// full configured verdict interface table for the remaining shards.
+	emptyBase := filepath.Join(t.TempDir(), "empty-first.pcapng")
+	writeTaggedShard(t, emptyBase+".cpu0", cfg, nil)
+	writeTaggedShard(t, emptyBase+".cpu1", cfg, []shardPacket{{1, 'x', 2}, {2, 'y', 1}})
+	if err := MergeShardFiles(emptyBase, 2, Config{IsFexit: true}); err != nil {
+		t.Fatal(err)
+	}
+	wantEmptyPkts := []string{"1 x 2:xdp:PASS/101", "2 y 1:xdp:DROP/101"}
+	if got := mergedPackets(t, emptyBase); !reflect.DeepEqual(got, wantEmptyPkts) {
+		t.Fatalf("empty-first merged packets:\n got %q\nwant %q", got, wantEmptyPkts)
+	}
+	wantEmptyIfaces := []string{"xdp:ABORTED", "xdp:DROP", "xdp:PASS", "xdp:TX", "xdp:REDIRECT"}
+	if got := mergedInterfaces(t, emptyBase); !reflect.DeepEqual(got, wantEmptyIfaces) {
+		t.Fatalf("empty-first merged interfaces:\n got %q\nwant %q", got, wantEmptyIfaces)
 	}
 }
 

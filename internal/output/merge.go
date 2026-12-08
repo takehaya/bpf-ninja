@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"time"
 
@@ -95,7 +96,7 @@ func mergeFiles(inPaths []string, outPath string, cfg Config) error {
 			return err
 		}
 	}
-	cfg = seedExitLayout(cfg, in.readers)
+	cfg = seedExitLayout(cfg, in.files)
 
 	// Write to a temp file and rename on success so a mid-merge failure
 	// (disk full / short write) never leaves a truncated base file over the
@@ -174,27 +175,17 @@ func (in *mergeInputs) close() {
 // seedExitLayout gives an exit-mode merge that has no verdict interfaces a
 // layout to write: the first input's interfaces, or the plain layout when
 // there is none to take.
-func seedExitLayout(cfg Config, readers []*pcapgo.NgReader) Config {
+func seedExitLayout(cfg Config, files []*os.File) Config {
 	if !cfg.IsFexit || len(cfg.Actions) != 0 {
 		return cfg
 	}
 	// Exit-mode merge with no configured verdict interfaces (the
 	// standalone `bpf-ninja merge` subcommand does not know the hook):
 	// seed the output layout from the first input's interface table so
-	// the merged file keeps the shards' interface names whatever hook
-	// wrote them.
-	if len(readers) > 0 {
-		r := readers[0]
-		for i := range r.NInterfaces() {
-			intf, ierr := r.Interface(i)
-			if ierr != nil {
-				break
-			}
-			cfg.Actions = append(cfg.Actions, ActionName{Value: uint32(i), Name: intf.Name})
-			if cfg.LinkType == 0 {
-				cfg.LinkType = intf.LinkType
-			}
-		}
+	// the merged file keeps the shards' interface names and order
+	// whatever hook wrote them.
+	if len(files) > 0 {
+		cfg = seedFromShard(cfg, files[0])
 	}
 	if len(cfg.Actions) == 0 {
 		// Nothing usable to seed from (all inputs missing/unreadable),
@@ -202,6 +193,29 @@ func seedExitLayout(cfg Config, readers []*pcapgo.NgReader) Config {
 		// interface layout and still produce a valid empty pcap-ng at
 		// outPath, matching the non-fexit readerless behavior.
 		cfg = Config{LinkType: cfg.LinkType}
+	}
+	return cfg
+}
+
+// seedFromShard reads the first shard's initial interface table via an
+// independent section reader so the merge reader's file offset stays untouched.
+// NewNgReader stops after interface 0 until ReadPacketData advances past the
+// remaining header IDBs.
+func seedFromShard(cfg Config, f *os.File) Config {
+	r, err := pcapgo.NewNgReader(io.NewSectionReader(f, 0, math.MaxInt64), pcapgo.DefaultNgReaderOptions)
+	if err != nil {
+		return cfg
+	}
+	_, _, _ = r.ReadPacketData()
+	for i := range r.NInterfaces() {
+		intf, ierr := r.Interface(i)
+		if ierr != nil {
+			break
+		}
+		cfg.Actions = append(cfg.Actions, ActionName{Value: uint32(i), Name: intf.Name})
+		if cfg.LinkType == 0 {
+			cfg.LinkType = intf.LinkType
+		}
 	}
 	return cfg
 }
