@@ -87,7 +87,7 @@ func testInjectRunCommand(t *testing.T, every bool) {
 
 // TestInjectRunFlagOrder pins the order of the checks before the target
 // starts and what each has already done when it refuses: the rules, the
-// hooks file, the lookups kinds and then the lookups file.
+// lookups kinds, the hooks file, and then the lookups file.
 func TestInjectRunFlagOrder(t *testing.T) {
 	const rules = `[{"program":"p","map":"sessions","hook":"lookup_hook"}]`
 	const emptyHooks = "{\n  \"version\": 3,\n  \"programs\": []\n}\n"
@@ -123,14 +123,16 @@ func TestInjectRunFlagOrder(t *testing.T) {
 			want: "injection config: json: cannot unmarshal object into Go value of type []syscallhook.Rule"},
 		{name: "config file wins over the environment", env: `{}`, args: []string{"--config", rulesPath, "--hooks-json", "HOOKS"},
 			ran: true, hooks: emptyHooks},
-		{name: "unwritable hooks file before the kinds", env: rules, args: []string{"--hooks-json", filepath.Join(missing, "hooks.json"), "--lookups-kinds", "x"},
-			wantPrefix: "--hooks-json: open " + filepath.Join(missing, ".hooks.json."), notExist: true},
-		{name: "hooks file written before the kinds are read", env: rules, args: []string{"--hooks-json", "HOOKS", "--lookups-kinds", "x", "--lookups-json", "LOOKUPS"},
-			want: kindsErr, hooks: emptyHooks},
+		{name: "kinds validated before opening hooks file", env: rules, args: []string{"--hooks-json", filepath.Join(missing, "hooks.json"), "--lookups-kinds", "x"},
+			want: kindsErr},
+		{name: "invalid kinds writes no hooks file", env: rules, args: []string{"--hooks-json", "HOOKS", "--lookups-kinds", "x", "--lookups-json", "LOOKUPS"},
+			want: kindsErr},
 		{name: "unknown kind before the missing lookups file", env: rules, args: []string{"--lookups-kinds", "lookups,x"},
 			want: `--lookups-kinds: unknown kind "x"; kinds are lookups, map_calls, helpers, kfuncs, tail_calls, entry`},
 		{name: "kinds without a lookups file", env: rules, args: []string{"--hooks-json", "HOOKS", "--lookups-kinds", "lookups"},
-			want: "--lookups-kinds needs --lookups-json", hooks: emptyHooks},
+			want: "--lookups-kinds needs --lookups-json"},
+		{name: "unwritable hooks file before lookups file", env: rules, args: []string{"--hooks-json", filepath.Join(missing, "hooks.json"), "--lookups-json", filepath.Join(missing, "lookups.json"), "--lookups-kinds", "lookups"},
+			wantPrefix: "--hooks-json: open " + filepath.Join(missing, ".hooks.json."), notExist: true},
 		{name: "unwritable lookups file", args: []string{"--hooks-json", "HOOKS", "--lookups-json", filepath.Join(missing, "lookups.json")},
 			wantPrefix: "--lookups-json: open " + filepath.Join(missing, ".lookups.json."), notExist: true, hooks: emptyHooks},
 		{name: "both files", env: rules, args: []string{"--hooks-json", "HOOKS", "--lookups-json", "LOOKUPS", "--lookups-kinds", "lookups,entry"},

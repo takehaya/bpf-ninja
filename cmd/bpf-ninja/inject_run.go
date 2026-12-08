@@ -67,6 +67,10 @@ func newInjectRunCommand() *cli.Command {
 					return err
 				}
 			}
+			kinds, err := injectRunLookupsKinds(cmd)
+			if err != nil {
+				return err
+			}
 			var validator []string
 			if cmd.Bool("validate-regions") {
 				// The running image, even if its file is replaced during the run;
@@ -98,7 +102,7 @@ func newInjectRunCommand() *cli.Command {
 				defer func() { _ = server.Close() }()
 				opts.OnInject = announceInjections(opts.OnInject, server, logf)
 			}
-			if err := files.writeLookups(cmd, &opts); err != nil {
+			if err := files.writeLookups(cmd.String("lookups-json"), kinds, &opts); err != nil {
 				return err
 			}
 			code, err := syscallhook.Run(ctx, cmd.Args().Slice(), opts)
@@ -170,17 +174,22 @@ func (f *injectRunFiles) writeHooks(path string, opts *syscallhook.Options) erro
 	return nil
 }
 
-// writeLookups checks --lookups-kinds and, with --lookups-json, creates the
-// file and makes opts add every discovered load to it.
-func (f *injectRunFiles) writeLookups(cmd *cli.Command, opts *syscallhook.Options) error {
+// injectRunLookupsKinds parses --lookups-kinds and checks that it is paired
+// with --lookups-json before any output file is created.
+func injectRunLookupsKinds(cmd *cli.Command) (map[string]bool, error) {
 	kinds, err := parseLookupsKinds(cmd.String("lookups-kinds"))
 	if err != nil {
-		return fmt.Errorf("--lookups-kinds: %w", err)
+		return nil, fmt.Errorf("--lookups-kinds: %w", err)
 	}
 	if cmd.String("lookups-kinds") != "" && cmd.String("lookups-json") == "" {
-		return fmt.Errorf("--lookups-kinds needs --lookups-json")
+		return nil, fmt.Errorf("--lookups-kinds needs --lookups-json")
 	}
-	path := cmd.String("lookups-json")
+	return kinds, nil
+}
+
+// writeLookups, with a --lookups-json path, creates the file and makes opts
+// add every discovered load to it.
+func (f *injectRunFiles) writeLookups(path string, kinds map[string]bool, opts *syscallhook.Options) error {
 	if path == "" {
 		return nil
 	}
