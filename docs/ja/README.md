@@ -32,7 +32,7 @@ map 操作の injection は、BTF と制御フロー解析によって site の 
 [実装を読むための案内](architecture/README.md)から、処理の順序とコードの責務をたどれます。
 
 - [Capture datapath](capture-datapath.md)：カーネルから出力までの実装。
-- [DSL internals](dsl-internals.md)：compiler と host ABI。
+- [DSL internals](dsl-internals.md)：compiler の処理。[host ABI](host-abi-reference.md)は host との約束、[vocab loader と試験](internals/kunai-vocab-and-testing.md)は `.p4` の読み込みと試験の仕組み。
 - [Map 操作の injection](../en/lookup-site-injection.md)と[u32 load site の typed injection](../en/typed-injection.md)：変換 API、hook ABI、呼び出し側の監査条件（英語）。
 - [BPF syscall hook の設計](../en/bpf-syscall-hook-design.md)：`inject-run` の構成と実装状況（英語）。
 - [Vocab 作成](dsl-vocab-authoring.md)：protocol を追加する手順。

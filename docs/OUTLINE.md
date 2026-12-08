@@ -50,6 +50,7 @@
 - [Kunai DSL / p4lite 文法リファレンス](docs/ja/dsl-grammar.md) | フィルタ式と p4lite 語彙の文法定義
 - [型規則・演算・エラー仕様](docs/ja/dsl-types.md) | 型システム、演算規則、エラー、形式仕様
 - [Kunai Go ライブラリ API](pkg/kunai/README.ja.md) | `pkg/kunai` を Go ライブラリとして利用する API
+- [Kunai host ABI リファレンス](docs/ja/host-abi-reference.md) | host が渡す capability と受け取る出力、レジスタと stack の約束
 
 ## Part 3: Internal Docs
 
@@ -60,7 +61,8 @@
 
 ### 2. Kunai コンパイラ内部
 
-- [コンパイルパイプラインとコード生成](docs/ja/dsl-internals.md) | frontend・IR・codegen・host ABI の内部設計
+- [コンパイルパイプラインとコード生成](docs/ja/dsl-internals.md) | lexer・parser・resolver・codegen の処理、レジスタと stack、可変長の walk
+- [vocab loader と試験の仕組み](docs/ja/internals/kunai-vocab-and-testing.md) | `.p4` の読み込み、p4lite と p4c-check、dsltest と spec vector
 - [TCP オプション多段アキュムレータ設計](docs/ja/dsl-multi-option-accumulator.md) | 複数 TCP オプション条件の単一パス評価設計
 
 ### 3. Bytecode Injection・検証・テスト
