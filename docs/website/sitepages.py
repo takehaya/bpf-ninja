@@ -130,19 +130,21 @@ def redirect_page(target: str) -> str:
 def write_legacy_redirects(site_dir: Path, list_file: Path) -> None:
     """Before the site had a book per language, the Japanese pages were at
     the site root. list_file names those pages; each gets a page at its old
-    path that goes to ja/<same path>."""
+    path that goes to ja/<same path>. A line "old new" sends a page that
+    no longer exists to ja/<new>, the page that took over its subject."""
     count = 0
     for line in list_file.read_text(encoding="utf-8").splitlines():
-        old = line.strip()
-        if not old:
+        fields = line.split()
+        if not fields:
             continue
-        if not (site_dir / "ja" / old).is_file():
-            print(f"::warning::legacy URL {old} has no page ja/{old}; no redirect written", flush=True)
+        old, new = fields[0], fields[-1]
+        if not (site_dir / "ja" / new).is_file():
+            print(f"::warning::legacy URL {old} has no page ja/{new}; no redirect written", flush=True)
             continue
         dest = site_dir / old
         if dest.exists():
             raise FileExistsError(f"legacy URL {old} collides with a generated file")
-        target = posixpath.relpath(f"ja/{old}", posixpath.dirname(old) or ".")
+        target = posixpath.relpath(f"ja/{new}", posixpath.dirname(old) or ".")
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(redirect_page(target), encoding="utf-8")
         count += 1

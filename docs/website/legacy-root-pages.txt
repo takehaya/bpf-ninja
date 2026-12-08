@@ -11,20 +11,20 @@ cli/capture.html
 cli/generated/commands.html
 cli/generated/protocols.html
 cli/output.html
-cli/overview.html
+cli/overview.html cli/capture.html
 cli/sets.html
 dsl-benchmark.html
 dsl-grammar.html
 dsl-internals.html
 dsl-multi-option-accumulator.html
-dsl-overview.html
+dsl-overview.html dsl-introduction.html
 dsl-types.html
 dsl-usage.html
 dsl-vocab-authoring.html
 examples/capture-recipes.html
 examples/inspect-filter.html
 examples/offline-output.html
-examples/overview.html
+examples/overview.html examples/capture-recipes.html
 examples/runtime-sets.html
 examples/tunnel-filters.html
 getting-started.html
@@ -51,7 +51,7 @@ part4-ch2.html
 part4-ch3.html
 print.html
 publications/ebpf_workshop_2026/overview.html
-research/overview.html
+research/overview.html adr/overview.html
 spec/lean-decisions.html
 toc.html
 troubleshooting.html
