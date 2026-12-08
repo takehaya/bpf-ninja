@@ -219,13 +219,8 @@ func (p *flowProgram) refuseUnsettled(out map[int]Proof) {
 	for _, fn := range p.funcs {
 		proof := out[fn.Start]
 		if !proof.Proven && proof.Reason == "" {
-			callers := p.callers[fn.Start]
-			if len(callers) != 0 {
-				call := callers[0]
-				proof.Reason = fmt.Sprintf("a caller does not pass the context (%s@%d)", p.funcs[call.caller].Name, call.pc)
-			} else {
-				proof.Reason = "function has no direct caller"
-			}
+			call := p.callers[fn.Start][0]
+			proof.Reason = fmt.Sprintf("a caller does not pass the context (%s@%d)", p.funcs[call.caller].Name, call.pc)
 			out[fn.Start] = proof
 		}
 	}
