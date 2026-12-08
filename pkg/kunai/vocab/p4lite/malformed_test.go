@@ -95,7 +95,10 @@ func TestParseParserRejects(t *testing.T) {
 		{"annotation_without_param", `parser P(@x[k=1]) {}`, "t.p4:1:17: expected 'packet_in' or 'out' in parser parameter, got ')'"},
 		{"lexer_error_after_param", `parser P(packet_in pkt $`, "t.p4:1:24: unexpected character '$'"},
 		{"missing_comma", `parser P(packet_in pkt out h_t hdr) {}`, "t.p4:1:24: expected ')', got 'out' (\"out\")"},
-		{"eof_in_params", `parser P(packet_in pkt,`, "t.p4:1:24: expected ')', got EOF (\"\")"},
+		{"eof_in_params", `parser P(packet_in pkt,`, "t.p4:1:24: expected 'packet_in' or 'out' in parser parameter, got EOF"},
+		{"trailing_comma_in_params", `parser P(packet_in pkt,) {}`, "t.p4:1:24: expected 'packet_in' or 'out' in parser parameter, got ')'"},
+		{"trailing_comma_in_annotation", `parser P(@a[k=1,] packet_in pkt) {}`, "t.p4:1:17: expected identifier, got ']' (\"]\")"},
+		{"trailing_comma_in_select", `parser P(packet_in pkt, out h_t hdr) { state start { transition select(hdr.a,) { default: accept; } } }`, "t.p4:1:78: expected identifier, got ')' (\")\")"},
 		{"missing_lbrace", `parser P(packet_in pkt) state start { transition accept; }`, "t.p4:1:25: expected '{', got 'state' (\"state\")"},
 		{"bad_state", `parser P(packet_in pkt) { state { transition accept; } }`, "t.p4:1:33: expected identifier, got '{' (\"{\")"},
 		{"bad_counter", `parser P(packet_in pkt) { ParserCounter pc; }`, "t.p4:1:41: expected '(', got identifier (\"pc\")"},
@@ -112,10 +115,10 @@ func TestParseParserRejects(t *testing.T) {
 }
 
 // TestParseParserShapes pins the declaration order of params, counters
-// and states, which annotations land on which param, and that a
-// trailing comma and an empty parameter list or body are accepted.
+// and states, which annotations land on which param, and that an empty
+// parameter list or body is accepted.
 func TestParseParserShapes(t *testing.T) {
-	src := `parser P(@a[k=1] @b[x=y] packet_in pkt, out h_t hdr, @c[] out s_t[4] st,) {
+	src := `parser P(@a[k=1] @b[x=y] packet_in pkt, out h_t hdr, @c[] out s_t[4] st) {
  ParserCounter() c1;
  state start { transition next; }
  ParserCounter() c2;
@@ -188,7 +191,8 @@ func TestParseCaseRejects(t *testing.T) {
 		{"tuple_too_few", "\n   (1): accept;", "t.p4:4:4: select case has 1 values, expected 2"},
 		{"tuple_too_many", "\n   (1, 2, 3): accept;", "t.p4:4:4: select case has 3 values, expected 2"},
 		{"tuple_empty", `(): accept;`, "t.p4:3:37: select case has 0 values, expected 2"},
-		{"tuple_trailing_comma_too_few", `(1,): accept;`, "t.p4:3:37: select case has 1 values, expected 2"},
+		{"tuple_trailing_comma", `(1,): accept;`, "t.p4:3:40: expected integer, named const, '_' or true/false in select match, got ')'"},
+		{"tuple_trailing_comma_two_values", `(1, 2,): accept;`, "t.p4:3:43: expected integer, named const, '_' or true/false in select match, got ')'"},
 		{"single_value_for_two_keys", "\n   1: accept;", "t.p4:4:4: select case has 1 value, expected 2"},
 		{"lexer_error_in_single_value", `1 $`, "t.p4:3:39: unexpected character '$'"},
 		{"no_value", `: accept;`, "t.p4:3:37: expected 'default', value (int or true/false), or '(' for select case, got ':'"},
@@ -208,15 +212,14 @@ func TestParseCaseRejects(t *testing.T) {
 	}
 }
 
-// TestParseCaseShapes pins the Case built from each accepted form and
-// that a trailing comma in a value tuple is accepted.
+// TestParseCaseShapes pins the Case built from each accepted form.
 func TestParseCaseShapes(t *testing.T) {
 	src := `parser P(packet_in pkt, out h_t hdr) {
  state start {
   transition select(hdr.a, hdr.b) {
    (1, _): accept;
    default: reject;
-   (true, 3,): start;
+   (true, 3): start;
   }
  }
  state one {
