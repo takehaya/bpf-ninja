@@ -415,3 +415,31 @@ func TestResolveRetTypes(t *testing.T) {
 		t.Errorf("rendered table differs: %v", d)
 	}
 }
+
+func TestResolveRetTypesDeterministicErrorOrder(t *testing.T) {
+	rets := map[string][]retDecl{
+		"p_a": {{Kind: "RET_PTR_TO_BTF_ID", BTFID: "bad_a"}},
+		"p_b": {{Kind: "RET_PTR_TO_BTF_ID", BTFID: "bad_b"}},
+		"p_c": {{Kind: "RET_PTR_TO_BTF_ID", BTFID: "bad_c"}},
+		"p_d": {{Kind: "RET_PTR_TO_BTF_ID", BTFID: "bad_d"}},
+	}
+	joins := map[string]map[string]bool{
+		"h": {"p_d": true, "p_b": true, "p_a": true, "p_c": true},
+	}
+	uapi := map[string]string{"h": "sock"}
+	want := strings.Join([]string{
+		"result types:",
+		`	1 h: p_a: RET_PTR_TO_BTF_ID with .ret_btf_id "bad_a", not &list[index]`,
+		`	1 h: p_b: RET_PTR_TO_BTF_ID with .ret_btf_id "bad_b", not &list[index]`,
+		`	1 h: p_c: RET_PTR_TO_BTF_ID with .ret_btf_id "bad_c", not &list[index]`,
+		`	1 h: p_d: RET_PTR_TO_BTF_ID with .ret_btf_id "bad_d", not &list[index]`,
+		`	1 h: the uapi prototype returns struct sock, the kernel's prototypes give ""`,
+	}, "\n")
+	for i := range 50 {
+		hs := []helper{{ID: 1, Name: "h", Kind: kindPointer}}
+		err := resolveRetTypes(hs, rets, joins, nil, uapi, nil)
+		if err == nil || err.Error() != want {
+			t.Fatalf("iter %d:\ngot:\n%v\nwant:\n%s", i, err, want)
+		}
+	}
+}
