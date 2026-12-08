@@ -75,17 +75,20 @@ func loadTailcallCollection(t *testing.T) (dispatcher, leaf *ebpf.Program, progA
 	return objs.Dispatcher, objs.Leaf, objs.ProgArray
 }
 
-// setupVethWithXDP creates a veth pair and attaches the given XDP program.
-func setupVethWithXDP(t *testing.T, xdpProg *ebpf.Program) (ifaceName string) {
+// setupVethWithXDP creates a veth pair, attaches the given XDP program to one
+// end, and returns the name of the other end: a frame sent out of it is
+// received by the program.
+func setupVethWithXDP(t *testing.T, xdpProg *ebpf.Program) (peerName string) {
 	t.Helper()
-	return setupVeth(t, xdpProg, "tcftest0", "tcftest1", "10.99.0.1", "10.99.0.2")
+	setupVeth(t, xdpProg, "tcftest0", "tcftest1", "10.99.0.1", "10.99.0.2")
+	return "tcftest1"
 }
 
-// countProbeEvents attaches fentry or fexit to funcName, sends packets,
-// and returns the number of perf events received.
-func countProbeEvents(t *testing.T, targetProg *ebpf.Program, funcName, iface string, isFexit bool) int {
+// countProbeEvents attaches fentry or fexit to funcName, sends frames out of
+// peer, and returns the number of events received.
+func countProbeEvents(t *testing.T, targetProg *ebpf.Program, funcName, peer string, isFexit bool) int {
 	t.Helper()
-	return countEvents(t, targetProg, funcName, iface, "10.99.0.2", isFexit, nil, 5, 5)
+	return countEvents(t, targetProg, funcName, peer, isFexit, nil, 5)
 }
 
 // TestBpfTailcallSubfunc verifies that fentry/fexit on a __noinline subfunction
@@ -94,10 +97,10 @@ func countProbeEvents(t *testing.T, targetProg *ebpf.Program, funcName, iface st
 // Requires: root, clang, kernel 6.x+ with bpf2bpf + tail call coexistence.
 func TestBpfTailcallSubfunc(t *testing.T) {
 	dispatcher, leaf, _ := loadTailcallCollection(t)
-	iface := setupVethWithXDP(t, dispatcher)
+	peer := setupVethWithXDP(t, dispatcher)
 
 	t.Run("fentry/subfunc_in_leaf", func(t *testing.T) {
-		count := countProbeEvents(t, leaf, "process_in_leaf", iface, false)
+		count := countProbeEvents(t, leaf, "process_in_leaf", peer, false)
 		if count == 0 {
 			t.Fatal("expected events from fentry on subfunc in tail-called program, got 0")
 		}
@@ -105,17 +108,17 @@ func TestBpfTailcallSubfunc(t *testing.T) {
 	})
 
 	t.Run("fentry/leaf_entry", func(t *testing.T) {
-		count := countProbeEvents(t, leaf, "xdp_leaf", iface, false)
+		count := countProbeEvents(t, leaf, "xdp_leaf", peer, false)
 		t.Logf("received %d events (expected 0 for tail call target entry)", count)
 	})
 
 	t.Run("fentry/dispatcher_direct", func(t *testing.T) {
-		count := countProbeEvents(t, dispatcher, "xdp_dispatcher", iface, false)
+		count := countProbeEvents(t, dispatcher, "xdp_dispatcher", peer, false)
 		t.Logf("received %d events", count)
 	})
 
 	t.Run("fexit/subfunc_in_leaf", func(t *testing.T) {
-		count := countProbeEvents(t, leaf, "process_in_leaf", iface, true)
+		count := countProbeEvents(t, leaf, "process_in_leaf", peer, true)
 		if count == 0 {
 			t.Fatal("expected events from fexit on subfunc in tail-called program, got 0")
 		}
@@ -123,7 +126,7 @@ func TestBpfTailcallSubfunc(t *testing.T) {
 	})
 
 	t.Run("fexit/leaf_entry", func(t *testing.T) {
-		count := countProbeEvents(t, leaf, "xdp_leaf", iface, true)
+		count := countProbeEvents(t, leaf, "xdp_leaf", peer, true)
 		t.Logf("received %d events (expected 0 for tail call target entry)", count)
 	})
 }
