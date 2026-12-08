@@ -2,7 +2,7 @@
 
 bpf-ninja の DSL は filter 式 DSL と p4lite vocab DSL の 2 言語で構成されます。本ドキュメントには、両者の formal EBNF と、各 production rule に対応する parser 関数 / 例文を載せています。
 
-文法を変更したら、このドキュメントと該当 parser コード、さらに将来は `pkg/kunai/parser/grammar_test.go` の例文表を同時更新する規律でメンテナンスします。
+文法を変更したら、このドキュメントと該当 parser コードを同時に更新する規律でメンテナンスします。
 
 記法は W3C EBNF 風で、次のとおりです。
 - `A ::= B` 定義
@@ -177,13 +177,13 @@ field-ref の shape、つまり where 節で使えるフィールドアクセス
 | Production | parser | 例文 |
 |---|---|---|
 | `or-expr` | `where.go::parseOrExpr` | `tcp.dport == 443 or tcp.dport == 80` |
-| `and-expr` | `where.go::parseAndExpr` | `... and ipv4.ttl > 64` |
-| `not-expr` | `where.go::parseNotExpr` | `not action == XDP_DROP` |
+| `and-expr` / `cmp-expr` / `arith-expr` | `where.go::parseWhereExpr` | `... and ipv4.ttl > 64` / `ipv4.total_length > 100` / `ipv4.total_length - 20` |
+| `not-expr` | `where.go::parseWhereNot` | `not action == XDP_DROP` |
 | `action-atom` | `where.go::parseActionAtom` | `action == XDP_DROP` (fexit only) |
-| `quant-atom` | `where.go::parseQuantAtom` | `any(srv6.segments.addr == fc00::1)` |
-| `arith-cmp` | `where.go::parseArithCmp` | `ipv4.total_length > 100` |
-| `arith-expr` | `where.go::parseArithExpr` | `ipv4.total_length - 20` |
-| `arith-factor` | `where.go::parseArithFac` | `outer.dst` / `0xc0a80101` / `tcp.options.MSS.value` |
+| `quant-atom` | `where.go::parseWhereQuantifier` | `any(srv6.segments.addr == fc00::1)` |
+| `atom` | `where.go::parseWherePrimary` | `outer.dst` / `0xc0a80101` / `tcp.options.MSS.value` |
+
+二項演算子は `parseWhereExpr` が precedence climbing で 1 つの関数にまとめて処理します。優先順位は弱い順に `or`、`and`、比較、add-class (`+` `-` `|` `^`)、mul-class (`*` `/` `%` `&` `<<` `>>`) の 5 段です。
 
 `any` / `all` の quantifier 仕様は次のとおりです。
 - `any(EXPR)` は ∃ にあたり、EXPR 内の index 無しの aux header stack 参照を iteration 変数として扱い、stack の少なくとも 1 entry が EXPR を満たすとき true になります。
@@ -348,7 +348,7 @@ case-keyset    ::= integer | 'true' | 'false' | '_' | 'default'
 - `pc.set` の引数は 2 形です。byte 数を入れる shift 形は template A と同じ `pc.set(((bit<N>)(hdr.<F> - K)) << S)` か、その mask 形です。要素数を入れる bare-cast 形は `pc.set((bit<N>)(hdr.<F> + K))` で、shift がなく `+ K` は省略できます。`pc.set(hdr.<F>)` のように field 名だけを渡す形はありません。
 - `pc.decrement(N)` / `pc.decrement(<aux>.<field>)` / `pc.decrement((bit<N>)pkt.lookahead<bit<M>>()[hi:lo])` は self-loop の反復毎に呼びます。zero に到達した時点で `select(pc.is_zero())` の `true` ケースが発火します。
 - `select` の key に書く `pkt.lookahead<bit<N>>()` には slice を付けられません。
-- `select` case は、整数、1-key bool match の場合の `true`/`false`、`_`、`default`、tuple のみです。mask の `val &&& mask`、range の `a..b`、名前参照は未対応です。
+- `select` case は、整数、1-key bool match の場合の `true`/`false`、`_`、`default`、tuple のみです。同じファイルで宣言した整数の named const も case に書けます。mask の `val &&& mask` と range の `a..b` は未対応です。
 
 convention として、bundled vocab は vlan / udp / icmp などの固定 size protocol でも、常に `parser <Proto>Parser(...) { state start { pkt.extract(hdr); transition accept; } }` の trivial block を declare します。loader は `isTrivialMachine` で同 shape を検出し、legacy fixed-size codegen path である `ParseStateMachine = nil` に集約します。block の有無で生成 BPF は変わりませんが、全 vocab が同じ header + const + parser block の 3 段構成になり、`make p4c-check` も自然に通ります。
 
@@ -381,9 +381,7 @@ parser EthParser(packet_in pkt, out eth_h hdr) {
 2. `pkg/kunai/parser/` または `pkg/kunai/vocab/p4lite/` の parser 関数の修正
 3. 例文表、つまり本ファイルの例文列の更新
 4. 型に関わる変更なら [`dsl-types.md`](./dsl-types.md) も更新
-5. 将来は `pkg/kunai/parser/grammar_test.go` の例文 table を accept / reject 各 1 ケース以上で更新
-
-drift 検知は CI で grammar_test が走ることで担保される予定で、現状は手動レビューです。
+この文書と parser の食い違いを検出する自動テストはありません。同期は手動のレビューで保ちます。コードブロックの中で `# compile できる` または `# ErrNotImplemented` で終わる例文だけは、`TestDocMarkedDSLExamples` が実際に compile して確かめます。
 
 ## Chain root convention
 

@@ -129,22 +129,35 @@ const bit<16> KUNAI_IPV4_ETH_ETHERTYPE  = 0x0800;
 const bit<16> KUNAI_IPV4_VLAN_ETHERTYPE = 0x0800;
 const bit<16> KUNAI_IPV4_QINQ_ETHERTYPE = 0x0800;
 
-// IHL trailing は parser block の pkt.advance template A で表現
+// IHL が示す option 領域は ParserCounter で残りを数えながら歩く
 //   - 自己検証 (version == 4) — 親に Field dispatch がない場合 (MPLS / GTP-U
 //     の下) でも、 version=4 を確認することで chain を許可
-//   - skip_options state で IHL × 4 byte - 20 byte の trailer を advance
-parser IPv4Parser(packet_in pkt, out ipv4_h hdr) {
+//   - walk state が option を 1 つずつ読み、counter が 0 になるか EOL に達したら終える
+parser IPv4Parser(packet_in pkt,
+                  out ipv4_h                  hdr,
+                  out ipv4_opt_router_alert_h router_alert,
+                  out ipv4_opt_rr_h           rr,
+                  out ipv4_rr_addr_h[9]       addrs) {
+    ParserCounter() pc;
     state start {
         pkt.extract(hdr);
+        pc.set(((bit<8>)(hdr.ihl - 5)) << 5);
         transition select(hdr.version) {
-            4:       skip_options;
+            4:       walk;
             default: reject;
         }
     }
-    state skip_options {
-        pkt.advance(((bit<32>)(hdr.ihl - 5)) << 5);  // (ihl - 5) × 32 bit
-        transition accept;
+    state walk {
+        transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) {
+            (true,  _):                    accept;
+            (false, IPV4_OPT_EOL):         accept;
+            (false, IPV4_OPT_NOP):         parse_nop;
+            (false, IPV4_OPT_RR):          parse_rr;
+            (false, IPV4_OPT_ROUTER_ALERT): parse_router_alert;
+            (false, _):                    reject;
+        }
     }
+    /* parse_nop / parse_rr / parse_router_alert は省略 */
 }
 ```
 
@@ -237,7 +250,7 @@ kunai 自身は XDP を知らず、XDP を知る adapter が wrap する、と�
 
 - 複雑なパケットでは tcpdump より overhead が大きくなります。各 layer で bounds check + dispatch check + advance の overhead が乗るためです。単純な `tcp port 443` のようなフィルタなら、tcpdump 構文 + cbpfc の方が短い BPF 命令列を生成します。cbpfc-vs-DSL benchmark は `docs/ja/dsl-benchmark.md` を参照してください。
 - chain quantifier 使用時は kernel 5.17 以降が必要です。`+`, `*`, 大きい `{n,m}` が `bpf_loop` を要求するためです。eth/ipv4/tcp のような単純な fixed-size chain は、もっと古い kernel でも動きます。
-- vocab は P4-16 strict subset です。action / table / control / apply / extern は使えません。これは、kunai が必要とする情報は header layout + parser logic だけ、という割り切りです。
+- vocab は P4-16 strict subset です。action / table / control / apply は使えません。extern は `ParserCounter` だけを受け付けます。これは、kunai が必要とする情報は header layout + parser logic だけ、という割り切りです。
 
 ## まとめ
 
@@ -248,6 +261,6 @@ kunai は、packet filter の DSL を次の方針で設計したライブラリ�
 - chain quantifier は静的 unroll と bpf_loop を使い分けます。古い kernel との互換性と表現力のバランスを取るためです。
 - parser block の `transition select` で protocol が自己検証します。これにより vocab が self-contained になります。
 
-開発を重ねた結果、17 protocol を bundle して、GTP-U の 7 階層 encapsulation や SRv6 segments の `any()` 量化、TCP options の kind 別 lookup まで 1 行の DSL で書けるようになりました。
+開発を重ねた結果、23 protocol を bundle して、GTP-U の 7 階層 encapsulation や SRv6 segments の `any()` 量化、TCP options の kind 別 lookup まで 1 行の DSL で書けるようになりました。
 
 詳しい仕様は英語版 `pkg/kunai/README.md` と日本語版 `pkg/kunai/README.ja.md` を、internal は `docs/ja/dsl-internals.md` を、文法 BNF は `docs/ja/dsl-grammar.md` を参照してください。親リポジトリ `bpf-ninja` の default filter syntax として、実 packet capture に使えます。

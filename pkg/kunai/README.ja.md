@@ -138,6 +138,7 @@ type Output struct {
     Capture     CaptureInfo
     Extractions []ExtractSlot    // `in @set` の map lookup 用に埋めた stack slot
     Warnings    []string         // 非致命的な resolver / codegen の注意
+    WireFrame   bool             // filter が回線上のフレームどおりに読む (host が外側の VLAN tag を metadata に持つときは false)
 }
 type CaptureInfo struct {
     MaxCapLen       int // 0 = caller default (ホストの DefaultCapLen に fallback)
@@ -165,7 +166,7 @@ userspace の `BPF_PROG_TEST_RUN` や独自 tracing のような他のホスト�
 エラーは各フェーズからそのまま返ります。`errors.As` / `errors.Is` で識別します。
 
 - lexer / parser のエラーは `*lexer.SyntaxError` です。
-- resolver のエラーは `*resolve.Error` です。syntax error 型のエイリアスで、file / line / col を保持します。
+- resolver のエラーは `*resolve.ResolveError` です。`lexer.SyntaxError` のエイリアスで、file / line / col を保持します。
 - codegen のエラーには `codegen.ErrNotImplemented` が含まれます。これは MVP codegen がまだ emit していない有効な DSL に対するエラーで、本物のバグと区別するには `errors.Is(err, codegen.ErrNotImplemented)` を使います。`codegen.ErrVlanInMetadata` は、VLAN tag を skb metadata に持つ host (tc, cgroup-skb, netfilter) で必須の `vlan` / `qinq` layer を書いたときの型エラーで、`ErrNotImplemented` を wrap しません。
 
 ## 同梱 vocabulary
@@ -176,7 +177,7 @@ userspace の `BPF_PROG_TEST_RUN` や独自 tracing のような他のホスト�
 
 `.p4` ファイルは P4-16 構文の strict subset で、公式の `p4c --parse-only` を通ります。CI がすべての変更でこれを検証します。テストハーネスは親リポジトリの `docker/p4c-check/` にあります。
 
-vocabulary のパース結果は、`pkg/kunai/dslvocab/` の `dslvocab.Bundled()` が `sync.Once` でキャッシュします。同一プロセスで `kunai.Compile()` を何度呼んでも、17 ファイルのパースは 1 回だけです。パースは microsecond オーダーで BPF プログラムのロードに比べて誤差のため、on-disk やビルド時の永続キャッシュは持ちません。
+vocabulary のパース結果は、`pkg/kunai/dslvocab/` の `dslvocab.Bundled()` が `sync.Once` でキャッシュします。同一プロセスで `kunai.Compile()` を何度呼んでも、23 ファイルのパースは 1 回だけです。パースは microsecond オーダーで BPF プログラムのロードに比べて誤差のため、on-disk やビルド時の永続キャッシュは持ちません。
 
 ## バージョニングと安定性
 

@@ -140,6 +140,7 @@ type Output struct {
     Capture     CaptureInfo
     Extractions []ExtractSlot    // stack slots staged for `in @set` map lookups
     Warnings    []string         // non-fatal resolver / codegen notices
+    WireFrame   bool             // the filter parses the frame as on the wire (false when the host keeps the outer VLAN tag in metadata)
 }
 type CaptureInfo struct {
     MaxCapLen       int  // 0 = caller default (host falls back to its DefaultCapLen)
@@ -187,7 +188,7 @@ Other hosts (userspace `BPF_PROG_TEST_RUN`, custom tracing) supply their own `Ac
 Errors are returned as-is from each phase. Recognise them with `errors.As`/`errors.Is`:
 
 - Lexer / parser errors are `*lexer.SyntaxError`.
-- Resolver errors are `*resolve.Error` (alias of the syntax error type, with file/line/col preserved).
+- Resolver errors are `*resolve.ResolveError` (an alias of `lexer.SyntaxError`, with file/line/col preserved).
 - Codegen errors include `codegen.ErrNotImplemented` for valid DSL that the MVP codegen has not yet emitted (use `errors.Is(err, codegen.ErrNotImplemented)` to distinguish from real bugs), and `codegen.ErrVlanInMetadata`, a type error for a mandatory `vlan` / `qinq` layer at a host that keeps the VLAN tag in skb metadata (tc, cgroup-skb, netfilter); it does not wrap `ErrNotImplemented`.
 
 ## Bundled vocabulary
@@ -198,7 +199,7 @@ To add a new protocol, drop a `<name>.p4` file into `protocols/` and follow the 
 
 The `.p4` files are a strict subset of P4-16 syntax: they pass the official `p4c --parse-only`, and CI verifies this on every change. See `docker/p4c-check/` in the parent repo for the test harness.
 
-Vocabulary parsing is memoised: `dslvocab.Bundled()` (in `pkg/kunai/dslvocab/`) wraps `vocab.Load` with `sync.Once`, so the 17 `.p4` files are parsed once per process and every subsequent `kunai.Compile()` call reuses the cached `ProtocolSpec` map. There is no persistent on-disk or build-time cache: parsing the bundled set takes microseconds and is dwarfed by BPF program load, so the in-memory cache is sufficient.
+Vocabulary parsing is memoised: `dslvocab.Bundled()` (in `pkg/kunai/dslvocab/`) wraps `vocab.Load` with `sync.Once`, so the 23 `.p4` files are parsed once per process and every subsequent `kunai.Compile()` call reuses the cached `ProtocolSpec` map. There is no persistent on-disk or build-time cache: parsing the bundled set takes microseconds and is dwarfed by BPF program load, so the in-memory cache is sufficient.
 
 ## Versioning & stability
 
