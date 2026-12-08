@@ -16,7 +16,6 @@
 - [動的 @set の作成と運用](docs/ja/cli/sets.md) | 実行時に更新できる `@set` の管理方法
 - [出力形式・shard・merge・上限管理](docs/ja/cli/output.md) | pcapng / raw 出力、分割 shard、merge、byte cap
 - [キャプチャの完了と損失の指標](docs/ja/capture-lifecycle.md) | `capture status` の読み方と停止時の処理
-- [Loader ELF からの map 型補完](docs/ja/inject-map-types.md) | BTF のない map に対する型補完手順
 
 ### 3. Kunai フィルタ DSL
 
@@ -28,9 +27,10 @@
 ### 4. Bytecode Injection（inject-run）
 
 - [inject-run の基本とルールの書き方](docs/ja/inject-run-guide.md) | 呼び出しの一覧から rule を作り、hook を付けてロードする手順
-- [helper と kernel 関数の呼び出しを観測し、hook で packet を取る](docs/ja/inject-call-and-capture.md) | entry、tail call、call hook の指定と、hook での capture
+- [呼び出しの観測と hook での capture](docs/ja/inject-call-and-capture.md) | entry、tail call、call hook の指定と、hook での capture
 - [自作の observer を付ける](docs/ja/inject-observers.md) | fentry observer による集計、CPU ID、経過時間の取得
-- [診断と失敗、検証、制約](docs/ja/inject-operations.md) | stderr の診断、失敗時の動作、検査、syscall の停止、制約、kernel の要件
+- [Loader ELF からの map 型補完](docs/ja/inject-map-types.md) | BTF のない map に対する型補完手順
+- [診断・検証・制約](docs/ja/inject-operations.md) | stderr の診断、失敗時の動作、検査、syscall の停止、制約、kernel の要件
 
 ### 5. 実例レシピ・運用・切り分け
 
