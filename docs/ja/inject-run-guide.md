@@ -24,7 +24,8 @@ loader は、`bpf(2)` を直接呼ぶ Go のプログラムでも、C の loader
 
 | 目的 | ページ |
 |---|---|
-| helper と kernel 関数の呼び出しを観測し、hook で packet を取る | [helper と kernel 関数の呼び出しを観測し、hook で packet を取る](inject-call-and-capture.md) |
+| プログラムの入口、失敗した tail call、helper と kernel 関数の呼び出しを観測する | [プログラムの入口と helper、kernel 関数の呼び出しを観測する](inject-call-and-capture.md) |
+| hook に届いた packet を取り、判断材料を記録し、reload 後も追う | [生成した hook で packet を取る](inject-hook-capture.md) |
 | 集計、CPU ID、経過時間を自作の observer で取る | [自作の observer を付ける](inject-observers.md) |
 | 診断を読み、失敗時の動作、検証、制約、kernel の要件を確かめる | [失敗を診断し、検証と制約を確かめる](inject-operations.md) |
 | BTF のない map の hook 引数に型を補う | [Loader の ELF から map の型を補う](inject-map-types.md) |
@@ -211,7 +212,7 @@ int ninja_seen_peek(struct xdp_md *ctx, u32 site, const __u32 *value, u64 status
 `status` の下位 32 bit には helper の結果が入り、その上には push の flag が入ります。
 pop の hook は helper の後に動くので、helper が書き込んだ値を受け取ります。
 
-この hook で packet を取る手順は [hook で packet を取る](inject-call-and-capture.md#hook-で-packet-を取る) に、observer を付けて trace を読む手順は [observer を hook に attach する](inject-observers.md#observer-を-hook-に-attach-する) にあります。
+この hook で packet を取る手順は [生成した hook で packet を取る](inject-hook-capture.md) に、observer を付けて trace を読む手順は [observer を hook に attach する](inject-observers.md#observer-を-hook-に-attach-する) にあります。
 
 ## rule file の基本を押さえる
 
@@ -322,7 +323,7 @@ inline 展開された 2 つの呼び出しは、同じ label `bpf_fib_lookup@xd
 - `--fail-closed` を付けていると、そのロードは拒否されます。
 - 別のプログラムの label のように、そのプログラムのどの site も指さない項目も、同じ扱いで拒否します。診断は `rule sites: "L" names no site of this program` です。
 
-1 つの site だけで packet を取る方法は [hook で packet を取る](inject-call-and-capture.md#hook-で-packet-を取る) を参照してください。
+1 つの site だけで packet を取る方法は [site を 1 つ選んで取る](inject-hook-capture.md#site-を-1-つ選んで取る) を参照してください。
 
 ## 観測する map と操作を選ぶ
 

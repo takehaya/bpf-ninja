@@ -111,7 +111,7 @@ hook を追う capture については、次の行が出ます。
 | `refused a capture: ERR`、`refused capture pid N: ERR` | 相手が root で動いていないか、別の protocol version を使っています |
 | `captures cannot follow this run's loads: ERR` | この network namespace の 32 個の socket が、すべてほかの `inject-run` に使われています。capture は、この実行のプログラムを ID の監視で見つけます |
 
-capture の側の動作は [reload 後のプログラムを追う](cli/capture.md#reload-後のプログラムを追う) を参照してください。
+capture の側の動作は [reload 後のプログラムを追う](inject-hook-capture.md#reload-後のプログラムを追う) を参照してください。
 
 ## 元のプログラムに戻る場合と EPERM になる場合を見分ける
 

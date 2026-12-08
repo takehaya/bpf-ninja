@@ -184,8 +184,8 @@ func TestDocumentation(t *testing.T) {
 
 func TestFollowDocumentationDescribesProgramAdmission(t *testing.T) {
 	for path, want := range map[string]string{
-		"../../docs/en/inject-run.md":  "whether they follow the same hook or different hooks",
-		"../../docs/ja/cli/capture.md": "同じ hook でも異なる hook でも",
+		"../../docs/en/inject-run.md":          "whether they follow the same hook or different hooks",
+		"../../docs/ja/inject-hook-capture.md": "同じ hook でも異なる hook でも",
 	} {
 		contents, err := os.ReadFile(path)
 		if err != nil {
@@ -204,7 +204,7 @@ func TestFollowDocumentationDescribesScopeAndDeadline(t *testing.T) {
 			"Another target thread keeps running until it reaches a stop",
 			"If a retry attaches the observer, the capture reports a `late` gap",
 		},
-		"../../docs/ja/cli/capture.md": {
+		"../../docs/ja/inject-hook-capture.md": {
 			"同じ種類 (XDP、tc、cgroup-skb、netfilter) のプログラム",
 			"停止点 (program または BTF のロード、signal、`--stop-every-syscall`",
 			"再試行で observer を attach できた場合は、ロードからの時間を含む `late` gap",

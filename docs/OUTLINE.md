@@ -10,7 +10,8 @@
 
 ### 2. パケットキャプチャと観測点
 
-- [観測モード・対象指定・follow・record](docs/ja/cli/capture.md) | mode 選択、対象指定、`--record`、`follow` の使い方
+- [観測モードと対象の指定](docs/ja/cli/capture.md) | mode の選び方、hook の種類ごとの target、複数のプログラムと関数への attach
+- [入口と出口の両方に一致した packet を取る](docs/ja/cli/gated-capture.md) | `--mode` を 2 つ使う gated capture、`--emit`、取り置きと取りこぼし
 - [引数・構造体メンバによる絞り込み](docs/ja/arg-member-filter.md) | `--arg-filter` による関数引数・メンバフィルタ
 - [動的 @set の作成と運用](docs/ja/cli/sets.md) | 実行時に更新できる `@set` の管理方法
 - [出力形式・shard・merge・上限管理](docs/ja/cli/output.md) | pcapng / raw 出力、分割 shard、merge、byte cap
@@ -25,7 +26,8 @@
 ### 4. Bytecode Injection（inject-run）
 
 - [inject-run の基本とルールの書き方](docs/ja/inject-run-guide.md) | 呼び出しの一覧から rule を作り、hook を付けてロードする手順
-- [呼び出しの観測と hook での capture](docs/ja/inject-call-and-capture.md) | entry、tail call、call hook の指定と、hook での capture
+- [プログラムの入口と呼び出しの観測](docs/ja/inject-call-and-capture.md) | entry、tail call、call hook の指定と、`ret` と `arg` の読み方
+- [生成した hook で packet を取る](docs/ja/inject-hook-capture.md) | hook への capture、`--site`、`--record`、reload 後のプログラムの追跡
 - [自作の observer を付ける](docs/ja/inject-observers.md) | fentry observer による集計、CPU ID、経過時間の取得
 - [Loader ELF からの map 型補完](docs/ja/inject-map-types.md) | BTF のない map に対する型補完手順
 - [診断・検証・制約](docs/ja/inject-operations.md) | stderr の診断、失敗時の動作、検査、syscall の停止、制約、kernel の要件

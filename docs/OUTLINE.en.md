@@ -18,7 +18,8 @@ outline that covers the subject until then.
 
 ### 2. Packet capture and observation points
 
-- [Observation modes, targets, follow and record](docs/en/cli/capture.md) | Choosing a mode and targets, `--record` and `follow`
+- [Observation modes and targets](docs/en/cli/capture.md) | Choosing a mode, targets for each hook kind, and attaching to several programs and functions
+- [Capturing packets that match at entry and exit](docs/en/cli/gated-capture.md) | Gated capture with two `--mode` flags, `--emit`, and how pairs are held and lost
 - [Filtering on arguments and struct members](docs/en/arg-member-filter.md) | Filtering on function arguments and members with `--arg-filter`
 - [Creating and using dynamic @set values](docs/en/cli/sets.md) | Managing `@set` values that can change at run time
 - [Output formats, shards, merge and size limits](docs/en/cli/output.md) | pcapng and raw output, shards, merge and byte caps
@@ -33,7 +34,8 @@ outline that covers the subject until then.
 ### 4. Bytecode injection (inject-run)
 
 - [Add hooks at load time with inject-run](docs/en/inject-run.md) | Listing the calls, writing rules, adding hooks and loading
-- [Observing calls and capturing at hooks](docs/en/inject-call-and-capture.md) | Program entry, tail calls, call hooks, and capturing packets at a hook | see: docs/en/inject-run.md
+- [Observing program entry and calls](docs/en/inject-call-and-capture.md) | Program entry, tail calls, call hooks, and how to read `ret` and `arg` | see: docs/en/inject-run.md
+- [Capturing packets at a generated hook](docs/en/inject-hook-capture.md) | Capturing at a hook, `--site`, `--record`, and following reloaded programs | see: docs/en/inject-run.md
 - [Attaching your own observer](docs/en/inject-observers.md) | Counting with fentry observers, adding CPU IDs and measuring elapsed time
 - [Map types from a loader ELF](docs/en/inject-map-types.md) | Supplying types for maps that have no BTF | see: docs/en/inject-run.md
 - [Diagnostics, checks and limits](docs/en/inject-operations.md) | Diagnostics on stderr, behavior on failure, checks, syscall stops, limits and kernel requirements | see: docs/en/inject-run.md

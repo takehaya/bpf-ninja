@@ -38,7 +38,7 @@ bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
 - `--arg-echo` を付けると、packet の capture ではなく引数の出力になります。`push.pcap` を書くには 1 つ目の command を使います。
 - `status.ret` は helper の結果を符号付き整数として表します。そのため、この条件は flag の値によらず、失敗した push を選びます。
 
-capture の使い方は [hook で packet を取る](inject-call-and-capture.md#hook-で-packet-を取る) を参照してください。
+capture の使い方は [生成した hook で packet を取る](inject-hook-capture.md) を参照してください。
 
 ## observer を hook に attach する
 

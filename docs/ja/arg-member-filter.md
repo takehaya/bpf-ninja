@@ -262,7 +262,7 @@ sudo bpf-ninja -p <ID> --func ninja_seen_peek --arg-echo 'value[0]'
 対応するのは整数または列挙型へのポインターの添字 0 だけで、構造体全体や型が不明な `void` の参照先は読めません。
 対象フックの BTF にスカラー型が残っている必要があります。
 マップを BTF なしでロードすると、フックの参照先が型不明のバイト列構造体になり、`[0]` を使えない場合があります。
-queue の BTF と typed lookup のミス時の引数については、[key と value で絞り込む](inject-call-and-capture.md#key-と-value-で絞り込む) を参照してください。
+queue の BTF と typed lookup のミス時の引数については、[key と value で絞り込む](inject-hook-capture.md#key-と-value-で絞り込む) を参照してください。
 
 ## メンバーからセットのキーを組み立てる
 
@@ -293,7 +293,7 @@ sudo bpf-ninja -p <ID> --func lookup_hook \
 生成されたフックでキャプチャすると、これらのフィルターとセットのキーが読む値を、各パケットの pcapng コメントとして書き込みます。
 たとえば `value->action=2 key->dport=443` のようになります。
 `--record entry` を指定すると、`site`、`status`、キー、値のうちフックにあるものを書き込みます。キーと値はそれぞれ最大 `--record-max` バイト（既定は 256）です。generic と dispatch のフックでは `site` と `info` だけを書き込みます。`--record none` で無効にできます。
-記録の規則は [判断材料を packet と一緒に記録する](cli/capture.md#判断材料を-packet-と一緒に記録する---record) を、出力例は [フックでの記録の例](inject-call-and-capture.md#判断材料を-packet-と一緒に記録する) を参照してください。
+記録の規則と出力例は [判断材料を packet と一緒に記録する](inject-hook-capture.md#判断材料を-packet-と一緒に記録する) を参照してください。
 `filter` は各フィールドを 1 回読み、その読み取り値ですべての条件を判定して記録するため、記録値はその条件を満たします。`entry` はフックでキーと値を読むため、フィルターが見ていないフィールドは別の CPU による変更と食い違う場合があります。
 LPM trie のキー構造体以外の `bpf_*` 構造体の中のメンバー (`struct bpf_sock_tuple` の `tuple->ipv4.dport` など) に対するフィルターやセットのキーは、通常どおり絞り込みに使えますが記録しません。既定ではコメントから外して `-v` でその名前を表示し、`--record filter` を明示した場合は拒否します。
 
