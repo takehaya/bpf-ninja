@@ -684,8 +684,6 @@ func printProbeWarnings(probe *program.Probe) {
 	program.WriteWarnings(os.Stderr, probe.Warnings)
 }
 
-// resolveFilterSyntax returns whether to use the DSL path (default)
-// or the legacy cBPF path (--cbpf).
 // applyTCVlanReinsert sets program.TCVlanReinsert from --tc-vlan-reinsert.
 // The option changes the bytes a DSL filter reads; a --cbpf filter always
 // reads the bytes as the kernel holds them, so the combination is refused.
@@ -700,12 +698,14 @@ func applyTCVlanReinsert(cmd *cli.Command) error {
 	return nil
 }
 
-func resolveFilterSyntax(cmd *cli.Command) (useDSL bool, err error) {
+// resolveFilterSyntax returns whether to use the DSL path (default)
+// or the legacy cBPF path (--cbpf).
+func resolveFilterSyntax(cmd *cli.Command) bool {
 	useCBPF := cmd.Bool("cbpf")
 	if useCBPF {
 		fmt.Fprintln(os.Stderr, "warning: --cbpf selects the legacy cBPF path; prefer the default DSL.")
 	}
-	return !useCBPF, nil
+	return !useCBPF
 }
 
 // runCaptureLoop wires a loaded probe to the per-CPU sharded reader
@@ -1314,10 +1314,7 @@ func runXDPNative(cmd *cli.Command) error {
 		fmt.Fprintln(os.Stderr, "warning: --bench-drop active: returning XDP_DROP after capture (bench-only)")
 	}
 	filterExpr := strings.Join(cmd.Args().Slice(), " ")
-	useDSL, err := resolveFilterSyntax(cmd)
-	if err != nil {
-		return err
-	}
+	useDSL := resolveFilterSyntax(cmd)
 
 	ifaceName := cmd.String("interface")
 	state, err := attach.InspectInterface(ifaceName)
