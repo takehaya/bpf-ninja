@@ -39,14 +39,15 @@ inject-run は、通知した capture が処理を終えるまで、1 回のロ�
 | hook 種別ごとの能力と packet layout | [internal/hook](../../../internal/hook/)、[host adapters](../../../pkg/kunai/host/) | [host ABI](../host-abi-reference.md) |
 | 構文から型付き IR への変換 | [parser](../../../pkg/kunai/parser/)、[resolve](../../../pkg/kunai/resolve/)、[ir](../../../pkg/kunai/ir/) | [文法](../dsl-grammar.md)、[型の仕様](../dsl-types.md) |
 | protocol の定義とロード | [protocols](../../../pkg/kunai/protocols/)、[vocab](../../../pkg/kunai/vocab/) | [vocab 作成](../dsl-vocab-authoring.md)、[vocab loader と試験](../internals/kunai-vocab-and-testing.md) |
-| eBPF 命令と host ABI | [codegen](../../../pkg/kunai/codegen/)、[internal/program](../../../internal/program/) | [codegen 解説](../kunai-codegen-deepdive.md)、[option accumulator](../dsl-multi-option-accumulator.md) |
+| eBPF 命令と host ABI | [codegen](../../../pkg/kunai/codegen/)、[internal/program](../../../internal/program/) | [コンパイラのパイプライン](../dsl-internals.md)、[host ABI](../host-abi-reference.md)、[option accumulator](../dsl-multi-option-accumulator.md) |
 | ringbuf と reader | [internal/capture](../../../internal/capture/) | [capture datapath](../capture-datapath.md) |
 | writer、合算、完了 | [internal/output](../../../internal/output/)、[CLI lifecycle](../../../cmd/bpf-ninja/) | [capture lifecycle](../capture-lifecycle.md) |
 | 回帰試験と形式モデル | [dsltest](../../../pkg/kunai/dsltest/)、[Lean](../../../spec/lean/) | [vocab loader と試験](../internals/kunai-vocab-and-testing.md#3-試験の仕組みを使う)、[privileged tests](../../privileged-tests.md)、[Lean README](../../../spec/lean/README.md) |
 
 ## 解説記事と仕様の使い分け
 
-[kunai 概説](../kunai-overview-article.md)、[DSL deep-dive](../kunai-dsl-deepdive.md)、[codegen deep-dive](../kunai-codegen-deepdive.md)は、実装の考え方を読むための連載です。
+[kunai 概説](../kunai-overview-article.md)は、実装の考え方を読むための記事です。
+コンパイラの内部は[コンパイラのパイプライン](../dsl-internals.md)、[host ABI](../host-abi-reference.md)、[vocab loader と試験](../internals/kunai-vocab-and-testing.md)にあります。
 サポートする式は文法と型の仕様、実際の対応は同じ版の実装と回帰試験で確認してください。
 ABI の定数、ライブラリ API、build 手順は変更するコードの近くに正本を残します。
 横断的な説明のために、それらを別の場所へ複製しません。

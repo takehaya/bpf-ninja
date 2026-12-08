@@ -17,7 +17,7 @@ bpf-ninja の filter 式である DSL のドキュメント index です。GTP-U
 | 形式仕様を読みたい (抽象構文、typing judgments、操作的意味論) | [`dsl-types.md` Part II](./dsl-types.md#part-ii-形式仕様-構文論--操作的意味論) (§11-§15) |
 | 中身をレビューしたい (codegen / verifier) | [`dsl-internals.md`](./dsl-internals.md)、[`host-abi-reference.md`](./host-abi-reference.md)、[`internals/kunai-vocab-and-testing.md`](./internals/kunai-vocab-and-testing.md) |
 | 性能比較したい | [`dsl-benchmark.md`](./dsl-benchmark.md) |
-| 設計思想を物語形式で読みたい (連載 3 部作) | [`kunai-overview-article.md`](./kunai-overview-article.md) → [`kunai-dsl-deepdive.md`](./kunai-dsl-deepdive.md) → [`kunai-codegen-deepdive.md`](./kunai-codegen-deepdive.md) |
+| 設計思想を物語形式で読みたい | [`kunai-overview-article.md`](./kunai-overview-article.md) |
 
 関数引数の構造体メンバーで絞り込む場合は、パケット用 DSL とは別に `--arg-filter` を使います。
 メンバー一覧の調べ方と `--arg-echo` による確認手順は、[日本語ガイド](./arg-member-filter.md)と [English guide](../en/arg-member-filter.md) を参照してください。
@@ -34,9 +34,7 @@ bpf-ninja の filter 式である DSL のドキュメント index です。GTP-U
 | [`internals/kunai-vocab-and-testing.md`](./internals/kunai-vocab-and-testing.md) | vocab loader の内部、p4lite と P4-16、`make p4c-check`、dsltest と spec vector |
 | [`dsl-vocab-authoring.md`](./dsl-vocab-authoring.md) | vocab 開発の hands-on ガイド。.p4 の書き方全規約 (const / parser block / annotation)、可変長 8 機構の書き分け、loader 制約早見表、テスト手順、実例 walkthrough |
 | [`dsl-benchmark.md`](./dsl-benchmark.md) | cbpfc vs DSL のベンチ方法論 |
-| [`kunai-overview-article.md`](./kunai-overview-article.md) | 連載 3 部作の第 1 回。なぜ kunai を作ったか / DSL で書ける式 / 全体アーキ (読み物) |
-| [`kunai-dsl-deepdive.md`](./kunai-dsl-deepdive.md) | 連載 3 部作の第 2 回。lexer / parser / resolver の実装読み込み (読み物) |
-| [`kunai-codegen-deepdive.md`](./kunai-codegen-deepdive.md) | 連載 3 部作の第 3 回。IR → BPF lowering / ABI / chain quantifier 戦略 (読み物) |
+| [`kunai-overview-article.md`](./kunai-overview-article.md) | なぜ kunai を作ったか / DSL で書ける式 / 全体アーキ (読み物) |
 | [`../../pkg/kunai/README.md`](../../pkg/kunai/README.md) | library 利用者向け (英語、godoc/pkg.go.dev 想定) |
 
 ## 30 秒でわかる概要
