@@ -319,10 +319,7 @@ func runDumpAsm(cmd *cli.Command, scope string, o *runOptions) error {
 		return fmt.Errorf("--dump-asm renders one capture point; pass a single --mode")
 	}
 	filterExpr := strings.Join(cmd.Args().Slice(), " ")
-	useDSL, err := resolveFilterSyntax(cmd)
-	if err != nil {
-		return err
-	}
+	useDSL := resolveFilterSyntax(cmd)
 	return program.DumpAsm(os.Stdout, os.Stderr, program.DumpScope(scope), filterExpr, useDSL, o.mode, o.dumpHook)
 }
 

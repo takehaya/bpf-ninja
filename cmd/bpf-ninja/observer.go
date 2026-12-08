@@ -121,10 +121,7 @@ func (r *observerRun) capture() error {
 	stages := captureStages(cmd, o)
 	multiPoint := len(stages) > 1
 
-	useDSL, err := resolveFilterSyntax(cmd)
-	if err != nil {
-		return err
-	}
+	useDSL := resolveFilterSyntax(cmd)
 	if multiPoint {
 		warnGatedCapture(cmd, stages, o.emit)
 		if err := o.rec.unsupported("a gated (entry + exit) capture"); err != nil {
