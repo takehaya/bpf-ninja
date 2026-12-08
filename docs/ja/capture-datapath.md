@@ -771,7 +771,7 @@ file をまたぐ並べ替えは行いません。
 
 capture は終了時に `capture status=` で始まる 1 行を stderr に出します。
 この行は、kernel の計数と user space の計数を `captureReport` が突き合わせて作ります。
-各 field の利用者向けの意味は [Capture completion](../capture-lifecycle.md) の表にあります。
+各 field の利用者向けの意味は [キャプチャの完了と損失の指標](capture-lifecycle.md) の表にあります。
 この節は、数がどこで増えるかだけを示します。
 
 kernel の計数は `ninja_stats` にあります。
@@ -884,7 +884,7 @@ finalizer は [finalize.go](../../cmd/bpf-ninja/finalize.go) の `tagFinalizer` 
 
 writer の close に失敗した tag は `failed` に入り、合算した file を作りません。
 合算の失敗は次の `tick` で再試行します。
-利用者向けの契約は [Capture completion](../capture-lifecycle.md) と [出力の説明の finalize の節](cli/output.md#set-del-で-tag-の出力を完成させる---finalize-on-del) にあります。
+利用者向けの契約は [キャプチャの完了と損失の指標](capture-lifecycle.md) と [出力の説明の finalize の節](cli/output.md#set-del-で-tag-の出力を完成させる---finalize-on-del) にあります。
 
 ## reload 後のプログラムへ observer を付ける
 
@@ -1019,6 +1019,6 @@ gated capture は必ず 2 本を attach するので、attach を試みる前に
 - [capture guide](cli/capture.md) は、観測点、gated capture、`--record`、follow の使い方を扱います。
 - [出力の説明](cli/output.md) は、shard、合算、`--split-by-tag`、byte cap の使い方を扱います。
 - [set の説明](cli/sets.md) は、set の key と value の作り方を扱います。
-- [Capture completion](../capture-lifecycle.md) は、停止の契約と `capture status` の field の意味を扱います。
+- [キャプチャの完了と損失の指標](capture-lifecycle.md) は、停止の契約と `capture status` の field の意味を扱います。
 - [性能チューニングガイド](tuning.md) は、reader と ring の設定の選び方を扱います。
 - [高負荷下 attach と RCU 調査記録](attach-under-load-rcu-finding.md) は、outer map の更新を並列にした理由の測定を扱います。
