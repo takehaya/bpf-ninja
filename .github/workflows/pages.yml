@@ -4,10 +4,6 @@ on:
   push:
     branches:
       - main
-    # A new release tag adds its version to the site. Path filters are not
-    # evaluated for tag pushes.
-    tags:
-      - "v*"
     paths:
       - "docs/**"
       - "pkg/*/README*.md"
@@ -30,11 +26,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       # Deployments build main at the site root and every release tag under
-      # /vX.Y.Z/, so they need the tags; a tag push still deploys main.
+      # /vX.Y.Z/, so they need the tags. The release workflow starts this
+      # workflow on main after it creates a tag.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: ${{ github.ref_type == 'tag' && 'main' || '' }}
           fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
 
       - name: Install pinned mdBook binary

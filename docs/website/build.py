@@ -752,11 +752,19 @@ def main() -> None:
     for tag in release_tags() if args.all_versions else []:
         tree = versions_dir / tag / "tree"
         extract_tree(tag, tree)
-        build_book(
-            Source(tree.resolve(), tag), site_dir / tag, versions_dir / tag / "mdbook-work",
-            f"{site_url}{tag}/", "../",
-        )
-        shutil.rmtree(tree)
+        try:
+            build_book(
+                Source(tree.resolve(), tag), site_dir / tag, versions_dir / tag / "mdbook-work",
+                f"{site_url}{tag}/", "../",
+            )
+        except (Exception, SystemExit) as exc:
+            # A release whose docs this script can no longer build must not
+            # keep main from deploying: leave it out and say so.
+            print(f"::warning::skipping {tag}: {exc}", flush=True)
+            shutil.rmtree(site_dir / tag, ignore_errors=True)
+            continue
+        finally:
+            shutil.rmtree(tree, ignore_errors=True)
         versions.append({"version": tag, "label": tag, "path": f"{tag}/"})
 
     (site_dir / "versions.json").write_text(

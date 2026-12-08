@@ -68,3 +68,19 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  docs:
+    # Add the new release to the documentation site. The Pages environment
+    # deploys only from main, so start the Pages workflow there instead of
+    # letting the tag push trigger it.
+    runs-on: ubuntu-24.04
+    needs: release-please
+    if: needs.release-please.outputs.releases_created == 'true'
+    permissions:
+      actions: write
+    steps:
+      - name: Rebuild the documentation site with the new release
+        run: gh workflow run pages.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
