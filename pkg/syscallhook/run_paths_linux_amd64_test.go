@@ -271,6 +271,12 @@ func filteredPaths(t *testing.T) {
 	if lines := strings.Split(log, "\n"); err != nil || code != 5 || len(lines) != 3 || lines[0]+"\n" != filtered || !waitLogLine.MatchString(lines[1]) {
 		t.Fatalf("outliving child: code=%d err=%v log=%q", code, err, log)
 	}
+	for i := range 5 {
+		code, log, err = runPath(t, Options{Rules: []Rule{testRule()}}, "/bin/sh", "-c", `(sleep 0.2) & exit 5`)
+		if lines := strings.Split(log, "\n"); err != nil || code != 5 || len(lines) != 3 || lines[0]+"\n" != filtered || !waitLogLine.MatchString(lines[1]) {
+			t.Fatalf("unsynchronized child (iter %d): code=%d err=%v log=%q", i, code, err, log)
+		}
+	}
 	// The run is cancelled once the target has started its child and waits:
 	// opening the write end of a FIFO returns when the target opens the read
 	// end. Keep the write end open until run returns (and wait on the child as
@@ -331,5 +337,63 @@ func TestFilteredPaths(t *testing.T) {
 	}
 	if err != nil || !bytes.Contains(out, []byte("filtered paths passed")) {
 		t.Fatalf("helper failed: %v\n%s", err, out)
+	}
+}
+
+func TestOnExitCountsPendingChildProcess(t *testing.T) {
+	cmd := exec.Command("/bin/sleep", "10")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	self := os.Getpid()
+	childPid := cmd.Process.Pid
+	wantLine := fmt.Sprintf("inject-run: target exited with status 5; waiting for 1 child processes (PIDs %d); interrupt to kill them\n", childPid)
+
+	for _, tc := range []struct {
+		name     string
+		filtered bool
+		inProcs  bool
+		pending  []int
+		want     string
+	}{
+		{"pending-child-filtered", true, false, []int{childPid}, wantLine},
+		{"pending-child-unfiltered", false, false, []int{childPid}, ""},
+		{"pending-same-thread-group", true, false, []int{self}, ""},
+		{"pending-and-tracked-dedup", true, true, []int{childPid}, wantLine},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			ps := newProcSet(func(int, int) (int, error) { return -1, nil })
+			if tc.inProcs {
+				if err := ps.add(childPid); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pending := map[int]struct{}{}
+			for _, tid := range tc.pending {
+				pending[tid] = struct{}{}
+			}
+			tr := &tracing{
+				pid:     self,
+				procs:   ps,
+				threads: map[int]*thread{self: {}},
+				pending: pending,
+				s: &supervisor{
+					filtered: tc.filtered,
+					options:  Options{Log: &logs},
+				},
+			}
+			tr.onExit(self, unix.WaitStatus(5<<8))
+			if tr.exitCode != 5 {
+				t.Fatalf("exitCode = %d, want 5", tr.exitCode)
+			}
+			if got := logs.String(); got != tc.want {
+				t.Fatalf("log = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

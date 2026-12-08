@@ -301,11 +301,29 @@ func (tr *tracing) onExit(tid int, status unix.WaitStatus) {
 		tr.exitCode = 128 + int(status.Signal())
 	}
 	// Followed child processes run on, traced, until they exit too.
-	left := tr.procs.pids()
+	left := tr.leftProcs()
 	if len(left) != 0 {
 		tr.s.log("target exited with status %d; waiting for %d child processes (PIDs %s); interrupt to kill them",
 			tr.exitCode, len(left), strings.Trim(fmt.Sprint(left), "[]"))
 	}
+}
+
+// leftProcs lists the followed child processes in ascending PID order,
+// including newborn processes from clone, fork or vfork events whose first
+// stop has not run yet.
+func (tr *tracing) leftProcs() []int {
+	left := tr.procs.pids()
+	if !tr.s.filtered {
+		return left
+	}
+	for tid := range tr.pending {
+		group, err := threadGroup(tid)
+		if err == nil && group != tr.pid && !slices.Contains(left, group) {
+			left = append(left, group)
+		}
+	}
+	slices.Sort(left)
+	return left
 }
 
 // onStop handles a ptrace stop of the thread t with tid by its kind and
