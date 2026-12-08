@@ -70,12 +70,20 @@
 
 ## Part 4: ADR・ベンチマーク・研究資料
 
+### 1. ADR（設計判断の記録）
+
 - [ADR 台帳と運用方針](docs/ja/adr/README.md) | 設計判断の記録一覧とルール
 - [ADR 0001: fast-reader ゼロコピーフラッシュ](docs/ja/adr/0001-fast-reader-zero-copy-flush.md) | reader ゼロコピーフラッシュの検討と却下記録
 - [ADR 0002: split-core 最適幅](docs/ja/adr/0002-split-core-capture-optimal-width.md) | split-core キャプチャの並列幅に関する決定
 - [ADR 0003: bpf_loop カーソルマスク](docs/ja/adr/0003-mask-bpf-loop-cursor.md) | verifier 対策としての `bpf_loop` カーソルマスク
+
+### 2. 仕様の決定と測定の記録
+
 - [Kunai 意味論の決定台帳（D-NNN）](spec/lean/DECISIONS.md) | Lean 仕様と Go 実装の意味論決定・差分台帳
 - [Kunai フィルタ性能ベンチマーク](docs/ja/dsl-benchmark.md) | フィルタ評価コストの測定方法と結果
 - [高負荷下 attach と RCU 調査記録](docs/ja/attach-under-load-rcu-finding.md) | 高負荷下での attach 挙動と RCU の調査メモ
+
+### 3. 研究資料と発表
+
 - [研究資料索引](docs/ja/research/README.md) | 測定記録・発表資料の分類と読み方
 - [eBPF Workshop 2026 公開資料](docs/publications/ebpf_workshop_2026/README.md) | 固定版の公開論文・再現アーティファクト
