@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+
+    <path id="kunaiBladeFull" fill-rule="evenodd" d="
+      M 256 44
+      L 340 256
+      L 256 468
+      L 172 256
+      Z
+      M 256 106
+      L 312 256
+      L 256 406
+      L 200 256
+      Z
+    " />
+
+    <clipPath id="leftHalf">
+      <rect x="0" y="0" width="256" height="512" />
+    </clipPath>
+    <clipPath id="rightHalf">
+      <rect x="256" y="0" width="256" height="512" />
+    </clipPath>
+  </defs>
+
+
+  <g clip-path="url(#leftHalf)">
+    <use href="#kunaiBladeFull" fill="#FFFFFF" />
+  </g>
+
+
+
+  <polygon points="256,246 444,336 256,426 68,336" fill="#00C49A" fill-opacity="0.86" />
+
+
+  <polygon points="256,166 444,256 256,346 68,256" fill="#8FAEC4" fill-opacity="0.78" />
+
+
+  <polygon points="256,86 444,176 256,266 68,176" fill="#F08CAE" fill-opacity="0.86" />
+
+
+  <g clip-path="url(#leftHalf)">
+
+    <polygon points="256,44 256,120 218,140" fill="#FFFFFF" />
+    <polygon points="256,468 256,406 226,392" fill="#FFFFFF" />
+  </g>
+
+
+  <g clip-path="url(#rightHalf)">
+    <use href="#kunaiBladeFull" fill="#FFFFFF" />
+  </g>
+</svg>

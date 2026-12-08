@@ -1,7 +1,8 @@
 # bpf-ninja
 
-> [!NOTE]
-> Formerly xdp-ninja. GitHub redirects the old repository URL. The Go module path is `github.com/takehaya/bpf-ninja`, and environment variables use the `BPF_NINJA_*` prefix; `XDP_NINJA_*` names are not read.
+<p align="center">
+  <img src="docs/images/256px/bpf-ninja-logo-dark-256.png" width="160" alt="bpf-ninja logo">
+</p>
 
 bpf-ninja captures packets at BPF hook points: XDP, tc, cgroup-skb and netfilter.
 tcpdump cannot show what an XDP or tc program did to a packet, and cBPF filters cannot read the inner headers of VXLAN, GTP, MPLS or SRv6.

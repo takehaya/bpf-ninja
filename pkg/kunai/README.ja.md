@@ -2,6 +2,10 @@
 
 # kunai
 
+<p align="center">
+  <img src="../../docs/images/256px/kunai-logo-dark-256.png" width="160" alt="kunai のロゴ">
+</p>
+
 `kunai` は、一行のパケットフィルタ DSL を target-portable な eBPF 命令列にコンパイルする小さな Go ライブラリです。プロトコルヘッダの記述には P4 風の vocabulary ファイルを使います。
 
 [bpf-ninja](https://github.com/takehaya/bpf-ninja) から切り出されたライブラリで、bpf-ninja のデフォルト DSL フィルタモードの実体です。ただしパッケージ自体は自己完結しており、public surface に XDP 固有の依存はありません。連続したパケットバイト列のウィンドウを見せられるホストであれば、tracing、fentry/fexit、tc、userspace BPF のどれにでも組み込めます。

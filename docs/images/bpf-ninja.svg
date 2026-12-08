@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+
+    <linearGradient id="prismBase" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E88E5" stop-opacity="0.92" />
+      <stop offset="100%" stop-color="#0D47A1" stop-opacity="0.92" />
+    </linearGradient>
+    <linearGradient id="prismTop" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#42A5F5" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#1565C0" stop-opacity="0.45" />
+    </linearGradient>
+
+
+    <path id="geometricHook" fill-rule="evenodd" d="
+      M 192 64
+      L 244 116
+      L 192 168
+      L 182 158
+      L 118 222
+      L 182 286
+      L 220 248
+      L 196 248
+      L 196 220
+      L 278 220
+      L 182 316
+      L 76 210
+      L 161 125
+      L 140 104
+      Z
+      M 192 94
+      L 214 116
+      L 192 138
+      L 170 116
+      Z
+    " />
+  </defs>
+
+
+  <polygon points="256,152 360,256 256,360 152,256" fill="url(#prismBase)" />
+
+
+  <use href="#geometricHook" fill="#FFFFFF" />
+
+
+  <use href="#geometricHook" fill="#00D2A8" transform="rotate(180 256 256)" />
+
+
+  <polygon points="256,152 360,256 256,256 152,256" fill="url(#prismTop)" opacity="0.55" />
+  <polygon points="256,196 316,256 256,316 196,256" fill="#29B6F6" opacity="0.38" />
+</svg>

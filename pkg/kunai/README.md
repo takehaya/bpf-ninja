@@ -2,6 +2,10 @@
 
 # kunai
 
+<p align="center">
+  <img src="../../docs/images/256px/kunai-logo-dark-256.png" width="160" alt="kunai logo">
+</p>
+
 `kunai` is a small Go library that compiles a one-liner packet-filter DSL into target-portable eBPF instructions, using P4-flavoured vocabulary files to describe protocol headers.
 
 It was extracted from [bpf-ninja](https://github.com/takehaya/bpf-ninja) and is the engine behind its default DSL filter mode, but the package is self-contained: it has no XDP-specific dependencies in its public surface and can be wired into any tracing / fentry / fexit / tc / userspace BPF host that exposes a contiguous packet-bytes window.
