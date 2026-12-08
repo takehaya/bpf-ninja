@@ -167,11 +167,15 @@ with `capture headers` (or shrink via the host's CLI `--snaplen`).
 reads from the packet: the chain's natural header prefix sum combined
 with the merged where-clause's rightmost field end. The tracing
 host (LoadEntry / LoadExit) uses it to size the
-`bpf_probe_read_kernel` into its per-CPU scratch map, so simple
-filters (e.g. `eth/ipv4/tcp where tcp.dport == 443` → 54 B) avoid
-copying the conservative `ScratchBufSize` per packet. Zero means
-the analyser bailed (quantified chain, heterogeneous alternation) and the host
-should fall back to the full scratch read. **`FilterMinPrefix` is
+`bpf_probe_read_kernel` into its per-CPU scratch map, so filters
+whose layers are all fixed-length (e.g. `eth/vlan[tci==100]` → 18 B)
+avoid copying the conservative `ScratchBufSize` per packet. Zero means
+the analyser bailed and the host should fall back to the full scratch
+read. It does so when a layer is quantified, when a layer's offset is
+known only at run time, and when a layer has a parser machine or
+flag-gated optional fields. The bundled `ipv4`, `ipv6` and `tcp` have
+parser machines, so `eth/ipv4/tcp where tcp.dport == 443` gives 0.
+**`FilterMinPrefix` is
 independent of `MaxCapLen`**: the scratch-read optimisation always
 applies, whether or not the user opted into the ringbuf-reservation
 optimisation via `capture headers`.
