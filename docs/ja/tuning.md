@@ -19,7 +19,7 @@ commit、kernel、CPU topology、NIC/driver、hook、式、snaplen、offered rat
 - `--null-output` と `-w` を比較すると、保存処理の寄与を調べられます。出力を捨てても filter と reader の処理は残ります。
 - NIC receive、対象 program の処理数、filter 一致数、終了 summary、ring loss、出力件数を区別します。
 - captured が XDP 到達数より少ないだけでは ring overflow と断定できません。filter、停止時点、hold loss 等も確認します。
-- `complete` と損失指標の関係は [capture lifecycle](../capture-lifecycle.md)に従います。
+- `complete` と損失指標の関係は [capture lifecycle](capture-lifecycle.md)に従います。
 
 ## 3. 律速箇所に合わせて設定を変える
 

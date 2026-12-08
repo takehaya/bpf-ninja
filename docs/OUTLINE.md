@@ -15,7 +15,7 @@
 - [引数・構造体メンバによる絞り込み](docs/ja/arg-member-filter.md) | `--arg-filter` による関数引数・メンバフィルタ
 - [動的 @set の作成と運用](docs/ja/cli/sets.md) | 実行時に更新できる `@set` の管理方法
 - [出力形式・shard・merge・上限管理](docs/ja/cli/output.md) | pcapng / raw 出力、分割 shard、merge、byte cap
-- [Loader ELF からの map 型補完](docs/ja/inject-map-types.md) | BTF のない map に対する型補完手順
+- [キャプチャの完了と損失の指標](docs/ja/capture-lifecycle.md) | `capture status` の読み方と停止時の処理
 
 ### 3. Kunai フィルタ DSL
 
@@ -24,7 +24,15 @@
 - [フィルタ式の書き方と実例](docs/ja/dsl-usage.md) | パケットフィルタ式の構文と実例
 - [カスタムプロトコル（p4lite vocab）の作成](docs/ja/dsl-vocab-authoring.md) | `.p4` プロトコル定義を追加する手順
 
-### 4. 実例レシピ・運用・切り分け
+### 4. Bytecode Injection（inject-run）
+
+- [inject-run の基本とルールの書き方](docs/ja/inject-run-guide.md) | 呼び出しの一覧から rule を作り、hook を付けてロードする手順
+- [呼び出しの観測と hook での capture](docs/ja/inject-call-and-capture.md) | entry、tail call、call hook の指定と、hook での capture
+- [自作の observer を付ける](docs/ja/inject-observers.md) | fentry observer による集計、CPU ID、経過時間の取得
+- [Loader ELF からの map 型補完](docs/ja/inject-map-types.md) | BTF のない map に対する型補完手順
+- [診断・検証・制約](docs/ja/inject-operations.md) | stderr の診断、失敗時の動作、検査、syscall の停止、制約、kernel の要件
+
+### 5. 実例レシピ・運用・切り分け
 
 - [実例レシピ一覧](docs/ja/examples/README.md) | 目的別の実行例インデックス
 - [定番キャプチャレシピ](docs/ja/examples/capture-recipes.md) | よく使うキャプチャコマンドのレシピ集

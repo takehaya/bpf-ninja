@@ -190,7 +190,7 @@ sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-filter 'status.flags==
 sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-echo 'status.ret' 'status.flags'
 ```
 
-フックが成功した呼び出しを受け取るのは `update:any` のような `:any` の操作だけです。`update` だけでは失敗時にしか呼ばれないため、`status.ret==0` には `:any` が必要です（[操作の表](../en/inject-run.md#choose-the-maps-and-operations-to-observe)）。
+フックが成功した呼び出しを受け取るのは `update:any` のような `:any` の操作だけです。`update` だけでは失敗時にしか呼ばれないため、`status.ret==0` には `:any` が必要です（[操作の表](inject-run-guide.md#観測する-map-と操作を選ぶ)）。
 シフトと符号拡張はプローブが比較の前に行います。
 `status` だけを書くと全体を表します。
 `--list-params` は `status` の下にこの 2 つを表示します。
@@ -198,7 +198,7 @@ sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-echo 'status.ret' 'sta
 
 ## 呼び出しフックが返すポインターの先を読む
 
-ヘルパーやカーネル関数の呼び出しに付けた[フック](../en/inject-run.md#read-fields-behind-a-pointer-result)のうち、呼び出し先が型の分かるポインターを返すものは、その型を decl tag の `ret_type` に持ちます。
+ヘルパーやカーネル関数の呼び出しに付けた[フック](inject-call-and-capture.md#pointer-の結果の先にある-field-を読む)のうち、呼び出し先が型の分かるポインターを返すものは、その型を decl tag の `ret_type` に持ちます。
 キャプチャはこのタグをもとに、`ret` にカーネルの構造体または共用体の型を与えます。型は vmlinux の BTF か、その型を定義するモジュールから取ります。
 `ret->member` はポインター引数のメンバーと同じように使えます。対象は整数と列挙型で、入れ子のメンバーと定数の配列添字を書けます。ビットフィールドは使えず、`->` は 1 回だけです。
 bpf-ninja は条件に書かれたフィールドを読むだけで、値の意味は解釈しません。オブジェクトをコピーすることはなく、`--record entry` は `ret` を記録しません。
@@ -262,7 +262,7 @@ sudo bpf-ninja -p <ID> --func ninja_seen_peek --arg-echo 'value[0]'
 対応するのは整数または列挙型へのポインターの添字 0 だけで、構造体全体や型が不明な `void` の参照先は読めません。
 対象フックの BTF にスカラー型が残っている必要があります。
 マップを BTF なしでロードすると、フックの参照先が型不明のバイト列構造体になり、`[0]` を使えない場合があります。
-queue の BTF と typed lookup のミス時の引数については、[walkthrough](../en/inject-walkthrough.md#6-capture-the-packets-at-a-hook) を参照してください。
+queue の BTF と typed lookup のミス時の引数については、[key と value で絞り込む](inject-call-and-capture.md#key-と-value-で絞り込む) を参照してください。
 
 ## メンバーからセットのキーを組み立てる
 
@@ -293,7 +293,7 @@ sudo bpf-ninja -p <ID> --func lookup_hook \
 生成されたフックでキャプチャすると、これらのフィルターとセットのキーが読む値を、各パケットの pcapng コメントとして書き込みます。
 たとえば `value->action=2 key->dport=443` のようになります。
 `--record entry` を指定すると、`site`、`status`、キー、値のうちフックにあるものを書き込みます。キーと値はそれぞれ最大 `--record-max` バイト（既定は 256）です。generic と dispatch のフックでは `site` と `info` だけを書き込みます。`--record none` で無効にできます。
-詳しくは[ウォークスルー](../en/inject-walkthrough.md#record-the-decision-state-with-each-packet)を参照してください。
+記録の規則は [判断材料を packet と一緒に記録する](cli/capture.md#判断材料を-packet-と一緒に記録する---record) を、出力例は [フックでの記録の例](inject-call-and-capture.md#判断材料を-packet-と一緒に記録する) を参照してください。
 `filter` は各フィールドを 1 回読み、その読み取り値ですべての条件を判定して記録するため、記録値はその条件を満たします。`entry` はフックでキーと値を読むため、フィルターが見ていないフィールドは別の CPU による変更と食い違う場合があります。
 LPM trie のキー構造体以外の `bpf_*` 構造体の中のメンバー (`struct bpf_sock_tuple` の `tuple->ipv4.dport` など) に対するフィルターやセットのキーは、通常どおり絞り込みに使えますが記録しません。既定ではコメントから外して `-v` でその名前を表示し、`--record filter` を明示した場合は拒否します。
 

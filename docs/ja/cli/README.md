@@ -11,10 +11,10 @@ protocol の一覧は `--dsl-help` の出力と同じ内容です。
 - flag 表の必須列は、flag の宣言上の属性を示します。`convert --read` や `merge --base` のように、実行時に必須かどうかを検査する入力もあります。
 - `set create` には key schema が必須です。`set resize` は writer を止めてから実行してください。新しい map の容量は次の attach から有効になります。
 - `--list-progs --list-maps` は、各関数の呼び出しと map 操作を tree で表示します。ロード済み program の命令を読み取るため、root 権限が必要です。`--lookups-json` には、同じロードで `inject-run --lookups-json` が出力したファイルを渡します。
-- `inject-run --config rules.json -- <target> [args...]` は、無変更の BPF loader を起動し、ロード時に hook を注入します。Linux x86-64 限定の実験的な機能です。設定と制約は [inject-run](../../en/inject-run.md) を参照してください。
+- `inject-run --config rules.json -- <target> [args...]` は、無変更の BPF loader を起動し、ロード時に hook を注入します。Linux x86-64 限定の実験的な機能です。設定は [inject-run の基本とルールの書き方](../inject-run-guide.md) を、制約は [診断と失敗、検証、制約](../inject-operations.md#制約を確かめる) を参照してください。flag と rule の key の一覧は [英語の Reference](../../en/inject-run.md#reference) にあります。
 - `capture status=complete` は、記録の drain と出力が完了したことを示します。wire 上の全パケットを取得したことや、fsync で永続化したことは意味しません。
 
-mode、hook、target の選び方は [capture guide](capture.md) を、終了と損失の指標は [capture lifecycle](../../capture-lifecycle.md) を参照してください。
+mode、hook、target の選び方は [capture guide](capture.md) を、終了と損失の指標は [capture lifecycle](../capture-lifecycle.md) を参照してください。
 
 ## 生成物の更新
 
