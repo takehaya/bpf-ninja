@@ -1,0 +1,315 @@
+# pkg/syscallhook がロードを横取りする仕組みを追う
+
+このページは、`inject-run` の supervisor が loader の `BPF_PROG_LOAD` を止め、書き換えたプログラムを loader の代わりにロードするまでを、段階ごとに説明します。
+`pkg/syscallhook` を変更する開発者が、各段階のコードの場所と、失敗したときにどの経路へ進むかを調べるために使います。
+利用者向けの操作は [inject-run でロード時に hook を追加する](../inject-run-guide.md) に、診断と失敗時の動作は [診断・検証・制約](../inject-operations.md) にあります。
+命令列の書き換えそのものは [pkg/inject がプログラムを書き換える手順](inject-pipeline-and-abi.md) で、書き換えの検査は [書き換えの検査の構造](injection-verification.md) で説明します。
+
+## 全体の流れをつかむ
+
+1 回の `BPF_PROG_LOAD` で supervisor が行うことを順に示します。
+図[-@fig:inject-load-sequence]は、loader、supervisor、kernel、region validator、capture の間のやり取りを、失敗時の分岐を含めて示します。
+
+![inject-run の下での 1 回の BPF_PROG_LOAD](../../figures/svg/inject-load-sequence.svg){#fig:inject-load-sequence width=150mm}
+
+| 順 | 処理 | 関数 |
+|---:|---|---|
+| 1 | 止まった thread の attr を読み、rule を選び、元の syscall を飛ばします | `entry`、`progLoadEntry`、`beginRemote` |
+| 2 | 元のプログラムを試行ロードし、関数ごとの床を求めます。`--lookups-json` の一覧もここで作ります | `stackAudit`、`preloadDepths`、`discover` |
+| 3 | untrusted になる hook の形を決めます | `chooseHookForm` |
+| 4 | 命令列と metadata を読み、`pkg/inject` で書き換えます | `transform`、`rewriteLoad` |
+| 5 | 書き換えの BTF を tracee の中でロードします | `loadRewriteBTF` |
+| 6 | 置き換える buffer を tracee に書き、命令列を読み戻して `pkg/injectcheck` で検査します | `substituteLoad`、`checkSubstituted`、`checkLoad` |
+| 7 | `--validate-regions` のとき、region validator を実行し、命令列を読み直します | `validateSubstituted`、`validateRegions` |
+| 8 | 置き換えた attr で `BPF_PROG_LOAD` を発行します | `load` |
+| 9 | 拒否されたときは、miss を先にする配置、自身の log での試行、site を減らした再試行のどれかに進みます | `rewriteMatched`、`afterFailedRewrite`、`retryLoad` |
+| 10 | 成功したロードを capture に知らせ、確認を待ちます | `reportInjection`、`announceInjections` |
+| 11 | hooks file を書き直し、loader の thread を戻り値とともに再開します | `hooksWriter.add`、`remote.finish` |
+
+実装は [run_linux_amd64.go](../../../pkg/syscallhook/run_linux_amd64.go) を中心に、次の file に分かれています。
+
+| file | 内容 |
+|---|---|
+| [runloop_linux_amd64.go](../../../pkg/syscallhook/runloop_linux_amd64.go) | wait の loop と、停止の種類ごとの処理です |
+| [remote_linux_amd64.go](../../../pkg/syscallhook/remote_linux_amd64.go) | tracee の中で syscall を発行する仕組みです |
+| [check_linux_amd64.go](../../../pkg/syscallhook/check_linux_amd64.go) | `pkg/injectcheck` の入力の組み立てと検査です |
+| [regionval_linux_amd64.go](../../../pkg/syscallhook/regionval_linux_amd64.go) | region validator の capture file と実行です |
+| [degrade.go](../../../pkg/syscallhook/degrade.go) | site を減らす再試行の探索です |
+| [form_linux_amd64.go](../../../pkg/syscallhook/form_linux_amd64.go)、[tailcall_guard_linux_amd64.go](../../../pkg/syscallhook/tailcall_guard_linux_amd64.go) | `arg:untrusted` の probe と、tail call の probe です |
+| [config.go](../../../pkg/syscallhook/config.go)、[sites.go](../../../pkg/syscallhook/sites.go)、[map_types.go](../../../pkg/syscallhook/map_types.go) | rule の解析、`sites` の選択、`map_btf` の型の補完です |
+| [attr.go](../../../pkg/syscallhook/attr.go) | `bpf_attr` の offset と大きさの検査です |
+
+## target を ptrace の下で起動する
+
+`Run` は target を起動し、最初の停止で `PTRACE_SEIZE` に移ります。
+
+`run` は、ptrace の操作をすべて 1 つの OS thread で行うために `runtime.LockOSThread` を呼びます。
+target は `exec.Command` で `SysProcAttr.Ptrace` を付けて起動するので、`PTRACE_TRACEME` で exec の直後に止まります。
+`seize` は、group stop を扱えるように、target を `PTRACE_SEIZE` に移します。
+
+1. `PTRACE_DETACH` に `SIGSTOP` を付けて切り離し、group stop で止まるのを待ちます。
+2. `PTRACE_SEIZE` で付け直し、`SIGCONT` を送ります。
+3. `SIGCONT` の signal 配送の停止まで target を進め、その signal を渡さずに再開します。途中で届いたほかの signal は、後で送り直します。
+
+付ける option は `PTRACE_O_TRACESYSGOOD`、`PTRACE_O_TRACECLONE`、`PTRACE_O_TRACEEXEC`、`PTRACE_O_EXITKILL` です。
+supervisor が死ぬと、`PTRACE_O_EXITKILL` によって kernel が target を kill します。
+target と追跡する子プロセスは、`procSet` が pidfd で持ちます。
+中断のときは、pid を使い回された別のプロセスではなく、確実に同じプロセスを kill できます。
+
+`tracing.loop` は `wait4` で停止を受け取り、`onStop` が停止の種類で処理を分けます。
+clone、fork、vfork、exec、seccomp の event と、syscall の停止を扱います。
+
+## seccomp filter で `bpf()` だけを止める
+
+既定では、target は `bpf(2)` のロードだけで止まります。
+ここでは、この方法と、すべての syscall で止める方法の違いを説明します。
+利用者から見た違いは [syscall での止め方を選ぶ](../inject-operations.md#syscall-での止め方を選ぶ) にあります。
+
+最初は、target のすべての syscall の入口と出口で止まります。
+target の最初の syscall の出口で、`installFilter` が target の中で `seccomp(2)` を発行し、`bpfStopFilter` を入れます。
+`execve`、`execveat`、`rt_sigreturn` は、`SYSCALL` 命令の直後に戻らないので、最初の syscall に数えません。
+filter は次の条件の呼び出しだけを `SECCOMP_RET_TRACE` で止め、ほかを通します。
+
+- arch が `AUDIT_ARCH_X86_64` です。
+- syscall の番号が `SYS_bpf` です。
+- command の下位 32 bit から `BPF_COMMON_ATTRS` の bit を除いた値が、`BPF_PROG_LOAD` か `BPF_BTF_LOAD` です。
+
+止める呼び出しの action の data は `0x4250` です。
+`seccompStop` は、data がこの値でない停止を target 自身の filter のものとして扱い、kernel と同じように `ENOSYS` で失敗させます。
+filter を入れると、`PTRACE_O_TRACESECCOMP`、`PTRACE_O_TRACEFORK`、`PTRACE_O_TRACEVFORK` を加えます。
+filter は子プロセスに引き継がれるので、子プロセスも追跡します。
+子プロセスの `bpf(2)` は書き換えずに通します。
+
+`filterUnusable` は、次の場合に filter を使わず、すべての syscall で止め続けます。
+
+- `/proc/PID/status` の `Seccomp` を読めないか、0 ではありません。
+- target が native の x86-64 のプロセスではありません。
+- 最初の syscall の時点で、target の thread が 1 つではありません。
+
+`seccomp(2)` が失敗したときも、すべての syscall で止める方法に残ります。
+`--stop-every-syscall` を付けたときは、filter を入れません。
+filter があるとき、`resume` は `PtraceCont` で再開し、出口の停止が要る `bpf(2)` だけを `PtraceSyscall` で再開します。
+出口の停止が要るのは、`BPF_BTF_LOAD` と、rule に一致したが書き換えずに通すロードです。
+後者は、出口で kernel の結果を `refused` に記録します。
+
+## tracee の中で syscall を発行する
+
+supervisor は、止まった thread の中から自分の syscall を発行します。
+この仕組みが `remote` です。
+試行ロード、BTF のロード、map の情報の照会、置き換えたロードは、すべてこの仕組みで tracee の中から発行します。
+fd の番号は tracee の中でしか意味を持たず、ロードは target の権限と制限の下で行う必要があるためです。
+
+- `beginRemote` は、停止した位置の 2 byte 前が x86-64 の `SYSCALL` 命令であることを確かめ、catch できる signal をすべて block します。入口の停止では、`orig_rax` を -1 にして元の syscall を飛ばし、出口の停止まで進めます。
+- `call` は、保存した register の `rip` を 2 戻し、syscall の番号と引数を入れて、入口と出口の停止まで進めます。実行可能な memory と target の stack には書き込みません。
+- `alloc` は、最初の呼び出しで tracee の中に 64 MiB の匿名 memory を `mmap` し、buffer をそこに書きます。
+- `bpf` と `info` は、その memory に attr を置いて `bpf(2)` を発行します。`info` は `BPF_OBJ_GET_INFO_BY_FD` です。
+- `finish` は、memory を `munmap` し、戻り値を `rax` に入れた register と元の signal mask を戻します。
+
+ptrace の操作が途中で失敗すると、`remote.broken` に記録し、以後の呼び出しをすべて失敗させます。
+register と memory が不確かなまま target を再開しないように、supervisor はこのエラーで target を kill して終わります。
+
+## 1 回の BPF_PROG_LOAD を処理する
+
+rule に一致したロードを、図[-@fig:inject-load-sequence]の順に追います。
+
+### attr を読み rule を選ぶ
+
+`entry` は、command が `BPF_PROG_LOAD` か `BPF_BTF_LOAD` の呼び出しだけを扱います。
+attr は 4096 byte までです。
+これを超える呼び出しと attr を読めない呼び出しは書き換えずに通し、`--fail-closed` では `EPERM` を返します。
+`progLoadEntry` は次の順に処理します。
+
+1. `loadNames` が、attr のプログラム名と、覚えている BTF から entry 関数の名前を読みます。
+2. `selectRule` が rule を選びます。2 つの rule が一致すると、`selector` の理由で書き換えません。
+3. `loadAttrError` が、`parseProgAttr` で attr を検査します。BTF と func_info を持たないロード、record の大きさが 8 と 16 byte でないロード、知らない拡張を持つロード、fd_array の index で map を参照する命令を持つロードは書き換えません。rule が一致していれば、元のまま通すか、`--fail-closed` で `EPERM` を返します。
+4. `beginRemote` で元の syscall を飛ばし、以後の処理はすべて tracee の中から行います。
+
+一致する rule がなく、`--lookups-json` も指定していないロードは、何もせずに通します。
+
+### 試行ロードで床を求める
+
+`preloadDepths` は、元のプログラムをそのまま試行ロードし、関数ごとの stack の深さを読みます。
+
+1. `offloadAudit` は、device に offload するロードを除きます。offload するプログラムでは、host の verifier が stack の深さを報告しないためです。
+2. `programBTF` と `extractRaw` が、命令列、func_info、line_info、map の情報を tracee から読みます。
+3. indirect jump の `BPF_JA|BPF_X` があれば、試行ロードをせずに終わります。成功したロードは命令の表を恒久的に bind し、元のロードが失敗するようになるためです。
+4. attr を複製し、log を `BPF_LOG_STATS` の 64 KiB の buffer に向けて `BPF_PROG_LOAD` を発行します。
+5. `ParseStackDepths` が log の深さを読み、`loadedFunctions` が読み込まれた関数の順を func_info の照会で求めます。
+6. `FrameFloorsRaw` が関数ごとの床を求め、試行で得た fd を閉じます。
+
+`trialLoadError` は、試行が失敗した理由を 2 つに分けます。
+verifier がプログラムを拒否した場合は `errTrialVerifier` で、`ENOSPC` や `EBUSY` のようにプログラムについて何も言わない errno の場合は `errAuditUnavailable` です。
+`--lookups-json` を指定したときは、この後で `discover` がプログラムの呼び出しを一覧にして `OnDiscover` に渡します。
+
+### hook の形を決める
+
+`chooseHookForm` は、untrusted になる hook を global にするか static にするかを決めます。
+rule が `static_untrusted` を指定すれば static にします。
+指定しなければ、`probeGlobalUntrusted` が supervisor のプロセスから小さなプログラムをロードし、global 関数の `arg:untrusted` を kernel が受け付けるかを確かめます。
+probe は 1 回の実行で 1 回だけ動き、結果を以後のロードで使います。
+
+| 結果 | 形 | `hook_form.reason` |
+|---|---|---|
+| probe が通った | global | `probe_arg_untrusted_supported` |
+| verifier の log が tag を拒否した | static | `probe_arg_untrusted_unsupported` |
+| ほかの理由で失敗した | global | `probe_inconclusive` |
+| rule の指定 | static | `config_static_untrusted_true` |
+
+### 書き換える
+
+`transform` は、変換の入力を tracee から読み直してから `rewriteLoad` を呼びます。
+
+1. `programBTF` が BTF を読みます。覚えている BTF の ID が live の fd の ID と一致すればそれを使い、そうでなければ kernel から ID で読みます。
+2. `readEntryName` で entry 関数の名前を読み直し、rule がまだ一致することを確かめます。
+3. `extractRaw` が命令列、func_info、line_info を読み、map ごとに tracee の中で `BPF_OBJ_GET_INFO_BY_FD` を発行し、map の BTF を kernel から ID で開きます。
+4. `programModules` が、kfunc の呼び出しの fd_array から module の BTF を開きます。
+
+`rewriteLoad` は、panic をエラーに変える `guard` の中で次を行います。
+
+1. `listing` で map の呼び出しと call site を一覧にし、label と fingerprint を求めます。rule の `sites` は、この一覧で `Drop` を作ります。
+2. `supplyMapTypes` が、`map_btf` の ELF から BTF のない map の型を補います。
+3. rule から `LookupRequestRaw` を作り、床、hook の形、`MissFirst` を入れます。
+4. `injectcheck.Label` で元の命令に label を付けます。
+5. `TransformLookupRawGuarded` で書き換えます。tail call の probe もここから呼びます。
+6. `PremiseCalls` と `NotReviewed` で、等価性の前提の外にある呼び出しを記録します。
+7. `loadCheckInputs` で、`pkg/injectcheck` の certificate と premises を組み立てます。
+8. 命令列を wire 形式に marshal します。
+
+`loadCheckPolicy` は、checker を適用できない書き換えの扱いを決めます。
+`callx` を含む書き換えは、既定では検査せずにロードし、`--fail-closed` では拒否します。
+`--validate-regions` では検証できないので、checker の拒否と同じに扱います。
+
+### 置き換えた命令列を検査してロードする
+
+`load` は、書き換えを loader の代わりにロードします。
+
+1. `loadRewriteBTF` が、書き換えの BTF を tracee の中で `BPF_BTF_LOAD` します。supervisor が持つ fd は `prog_btf_fd` に使えないためです。
+2. `substituteLoad` が、命令列、func_info、line_info を scratch の memory に書き、それを指す attr の複製を作ります。
+3. `checkSubstituted` が、attr の `insns` と `insn_cnt` が示す範囲を tracee から読み戻し、`checkLoad` で decode して `pkg/injectcheck` で検査します。
+4. `--validate-regions` のときは、`validateSubstituted` が region validator を実行し、終わった後で命令列をもう一度読みます。読んだ byte が変わっていれば拒否します。
+5. loader の command と Linux 7.3 の共通の attr を保ったまま、置き換えた attr で `BPF_PROG_LOAD` を発行します。
+6. `copyOutputFields` が、kernel が書いた `log_true_size` を loader の attr に写します。
+7. 書き換えの BTF の fd を閉じます。
+
+検査は、kernel が buffer をコピーする直前の byte を見ます。
+ただし、検査の後で兄弟の thread が buffer を書き換えることは防げません。
+region validator の実行については [region validator を inject-run から呼ぶ](injection-verification.md#region-validator-を-inject-run-から呼ぶ) で説明します。
+
+### 拒否されたロードをやり直す
+
+kernel が書き換えを拒否すると、`rewriteRefusal` がまず理由を調べます。
+miss を先にする配置で結果が変わる書き換えなら、`hitJumpLimit` が自身の log でもう一度ロードし、log に `jumps is too complex` があるかを見ます。
+この上限に当たったときは、`rewriteMatched` が `MissFirst` を付けて書き換え直し、手順 4 からやり直します。
+
+それでも拒否されたときは、`failedLoad` が次に進む先を決めます。
+
+| 状況 | 次の段階 |
+|---|---|
+| loader が verifier log を求め、`ENOSPC` で拒否された | `stepLogTrial` です。自身の log で 1 回試します。通れば loader の log buffer が小さすぎると判断して元のプログラムをロードし、拒否されればその理由で再試行します |
+| kernel が拒否した | `stepRetry` です。`retryLoad` が site を減らして探します |
+| 検査が拒否した、変換が失敗した、stack の監査ができない | 元のプログラムをロードします。`--fail-closed` では `EPERM` で拒否し、`map` で site を明示した rule で kernel が stack の監査を出せないときも拒否します |
+
+`retryLoad` は `degrade` で、ロードできる小さい書き換えを試行ロードで探します。
+候補の site は `RetryRank` と pc の順に並べ、`map` で明示した lookup と dispatch の entry の呼び出しは候補にしません。
+試行、jump の上限の調査のロード、自身の log での試行は、合わせて 24 回の `trialBudget` に数えます。
+探索の手順と理由の文字列は [拒否された書き換えを site を減らして再試行する](../inject-operations.md#拒否された書き換えを-site-を減らして再試行する) にあります。
+試行が受け付けた最後の書き換えを、試したとおりの内容でロードします。
+
+どの書き換えもロードできなかったときは、`loadWithoutHooks` が元の register で元の syscall をやり直すか、`--fail-closed` では `EPERM` を返します。
+置き換えた attr と buffer は scratch の memory にあるので、元の attr と buffer は変わっていません。
+結果は `OnRefuse` で hooks file の `refused` に記録します。
+`cause` は `refusalCause` が決め、`outcome` は `refusalOutcome` が決めます。
+
+### ロードを報告して再開する
+
+ロードが成功すると、`reportInjection` が `info` で program ID と tag を読み、`OnInject` を呼びます。
+`inject-run` の `OnInject` は、capture への通知、hooks file の書き直しの順に動きます。
+どちらも loader の thread を止めたまま実行し、終わった後で `finish` が thread を再開します。
+loader が新しい fd を受け取るのはこの後なので、loader がプログラムを attach したり実行したりする前に、capture は observer を attach でき、hooks file にもそのプログラムが載っています。
+
+## 失敗の種類と扱いを知る
+
+ロードが hook なしで終わる理由と、元のプログラムに戻すか拒否するかの規則をまとめます。
+
+`refusalCause` は、hooks file の `refused` の `cause` を次の値に決めます。
+
+| `cause` | 状況 |
+|---|---|
+| `sites` | rule の `sites` がロードを拒否しました |
+| `analysis` | stack の解析がプログラムを扱えません。panic と indirect jump もここに入ります |
+| `verifier` | verifier が元のプログラムの試行ロードを拒否しました |
+| `stack` | kernel が stack の監査を出せないか、tracee の側の操作が失敗しました |
+| `checker` | load 時の checker か region validator が書き換えを拒否したか、checker を適用できません |
+| `retry` | kernel が書き換えを拒否し、再試行でもロードできませんでした |
+| `loader_log` | 書き換えは自身の log では通り、loader の log buffer では通りません |
+| `selector` | 2 つ以上の rule がロードに一致しました |
+| `transform` | ロードを書き換えられませんでした |
+
+`refuseOriginal` は、hook なしで終わるロードを拒否するかを決めます。
+`--fail-closed` のときと、`map` で site を明示した rule で kernel が stack の監査を出せないときに拒否します。
+それ以外は元のプログラムをロードします。
+analysis の段階の panic は `guard` がエラーに変えるので、supervisor は終わらずに、このロードだけが hook なしで終わります。
+一方、ptrace の停止の順序の崩れ、register の復元の失敗、scratch の片付けの失敗は致命的で、target を kill します。
+
+## BPF_BTF_LOAD を覚えておく
+
+supervisor は `BPF_BTF_LOAD` も止め、読み込まれた BTF を覚えます。
+`BPF_PROG_LOAD` は BTF を fd で参照するだけなので、entry 関数の名前で rule を選ぶには、先に読み込まれた BTF の中身が要ります。
+
+- `btfLoadEntry` は、入口の停止で BTF の blob を tracee から読み、thread に持たせます。
+- `exit` は、出口の停止で呼び出しが成功していれば、tracee の中で `BPF_OBJ_GET_INFO_BY_FD` を発行して BTF の ID を読み、blob を fd ごとに覚えます。
+- 覚える量は合計 64 MiB までで、超えると全部を捨てます。target が exec したときも捨てます。
+- `loadNames` は、ロードの `prog_btf_fd` が覚えている fd なら、その blob から entry 関数の名前を読みます。
+- `programBTF` は、覚えている ID が live の fd の ID と一致するときだけ blob を使います。使い回された fd が別の BTF を指す場合を除くためです。
+
+fd を複製した BTF、引き継いだ BTF、外から渡された BTF、捨てた BTF では、関数名の rule が一致しないことがあります。
+その場合は kernel のプログラム名で rule を書きます。
+
+## hooks file と lookups file を書く
+
+`--hooks-json` と `--lookups-json` の file は、`cmd/bpf-ninja` が書きます。
+file の形式は [Hooks file](../../en/inject-run.md#hooks-file) と [Lookups file](../../en/inject-run.md#lookups-file) にあります。
+
+どちらの file も、target の起動前に空の一覧で作ります。
+書き込みは `writeJSONFile` で行い、同じ directory の一時 file に書いてから rename します。
+読む側は、いつでも完全な版を読めます。
+一時 file は 0644 にするので、権限のない読み手も読めます。
+
+- hooks file は [inject_run_json.go](../../../cmd/bpf-ninja/inject_run_json.go) の `hooksWriter` が書きます。`add` は成功したロードを、`refuse` は hook なしで終わったロードを加え、そのたびに全体を書き直します。
+- `add` は、生成した hook がロードされたプログラムの func_info にあるかを確かめます。verifier が到達しない hook を消したときは、hook と site に `dead_in_this_load` を付けます。
+- lookups file は [inject_run_lookups.go](../../../cmd/bpf-ninja/inject_run_lookups.go) の `lookupsWriter` が、`OnDiscover` で受け取った一覧から書きます。
+
+file の書き込みに失敗しても、target は止めません。
+エラーは stderr に出し、target が成功したときは `inject-run` の終了 status を 1 にします。
+
+## capture が attach するまでロードを止める
+
+`inject-run` は、成功したロードを capture に知らせ、capture が observer を attach するまで loader を止めます。
+protocol は [internal/follow](../../../internal/follow/follow.go) にあります。
+capture の側の処理は [capture datapath](../capture-datapath.md#reload-後のプログラムへ-observer-を付ける) で説明します。
+
+- supervisor は `follow.Listen` で、abstract namespace の unix socket `@bpf-ninja/inject-run/<slot>` のうち、空いている最初の slot を bind します。slot は 0 から 31 までです。
+- capture はすべての slot に接続し、追う hook の名前を `hello` で送ります。どちらの側も、相手が root で動いていることを `SO_PEERCRED` で確かめます。
+- `announceInjections` は、ロードごとに `Server.Announce` を呼びます。`Announce` は、そのプログラムの hook のどれかを追う capture に `load` を送り、すべての `ack` か、1 秒の `HoldDeadline` を待ちます。
+- capture は observer を attach してから `ack` を返します。期限に間に合わなかった capture の接続は閉じ、ロードはそのまま続けます。
+
+observer の attach の失敗や遅れは、`--fail-closed` があってもロードを拒否しません。
+abstract socket は network namespace ごとにあるので、別の namespace の capture は通知を受け取らず、program ID の監視でプログラムを見つけます。
+
+## 制約を知る
+
+supervisor の作りから来る制約をまとめます。
+利用者向けの一覧は [制約を確かめる](../inject-operations.md#制約を確かめる) にあります。
+
+- instrument するのは、起動したプロセスとその thread だけです。子プロセスは追跡しますが、書き換えません。
+- 止めるのはロードする thread だけで、兄弟の thread は動き続けます。読み戻しと検査の後で buffer を変える loader には対応しません。
+- native の x86-64 の `bpf(2)` だけを扱います。compat と x32 の呼び出しは書き換えずに通します。
+- syscall の replay の途中で予期しない停止があると、監督を終えます。
+
+## 関連する文書を読む
+
+- [pkg/inject がプログラムを書き換える手順](inject-pipeline-and-abi.md) は、手順 4 の変換を扱います。
+- [書き換えの検査の構造](injection-verification.md) は、手順 6 と 7 の検査を扱います。
+- [実装の案内](../architecture/README.md) は、inject-run 全体の構造を示します。
+- [診断・検証・制約](../inject-operations.md) は、stderr の診断と失敗時の動作を利用者の側から扱います。
+- [bpf-syscall-hook-design.md](../../en/bpf-syscall-hook-design.md) は、ptrace を選んだ理由を英語で説明します。
