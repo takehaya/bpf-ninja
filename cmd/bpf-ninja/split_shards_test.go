@@ -554,6 +554,34 @@ func TestSplitShardsConcurrentShards(t *testing.T) {
 	}
 }
 
+func TestSplitShardsOpenWriterFDLimitHint(t *testing.T) {
+	const wantHint = "--split-by-tag opens one file per (CPU, tag); raise `ulimit -n` or reduce the number of distinct tags"
+	for _, tc := range []struct {
+		name     string
+		errno    syscall.Errno
+		wantHint bool
+	}{
+		{"emfile", syscall.EMFILE, true},
+		{"enfile", syscall.ENFILE, true},
+		{"eacces", syscall.EACCES, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSplitFixture(t, 1, nil, false)
+			f.split.newWriter = func(path string, _ output.Config) (*output.Writer, error) {
+				return nil, &os.PathError{Op: "open", Path: path, Err: tc.errno}
+			}
+			err := f.split.writeShard(0, splitBatch(1, 7))
+			if !errors.Is(err, tc.errno) {
+				t.Fatalf("writeShard error = %v, want %v", err, tc.errno)
+			}
+			hasHint := strings.Contains(err.Error(), wantHint)
+			if hasHint != tc.wantHint {
+				t.Fatalf("writeShard error = %q; wantHint=%v", err.Error(), tc.wantHint)
+			}
+		})
+	}
+}
+
 // BenchmarkSplitShardsWrite measures the split write path alone: one
 // 256-packet batch per iteration into /dev/null-backed tag files.
 //
