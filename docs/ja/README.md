@@ -19,7 +19,7 @@ map 操作の injection は、BTF と制御フロー解析によって site の 
 | inject hook で集計、CPU ID、経過時間を観測する | [observer examples](../en/inject-observers.md)（英語） |
 | フィルタを書く | [DSL 索引](dsl-overview.md)、[利用ガイド](dsl-usage.md)、[文法](dsl-grammar.md)、[型と意味](dsl-types.md) |
 | 関数の引数や構造体のメンバで絞り込む | [arg-member-filter](arg-member-filter.md) |
-| 終了とファイルの完成を判断する | [Capture lifecycle](../capture-lifecycle.md)（英語） |
+| 終了とファイルの完成を判断する | [キャプチャの完了と損失の指標](capture-lifecycle.md) |
 | 環境を用意して動作確認する | [手動試験](handtest.md)、[privileged tests](../privileged-tests.md)（英語） |
 | 性能を測って調整する | [Tuning](tuning.md) |
 | 起動、0件、未完成の出力に関する問題を切り分ける | [Troubleshooting](troubleshooting.md) |

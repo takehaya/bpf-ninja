@@ -15,6 +15,7 @@
 - [引数・構造体メンバによる絞り込み](docs/ja/arg-member-filter.md) | `--arg-filter` による関数引数・メンバフィルタ
 - [動的 @set の作成と運用](docs/ja/cli/sets.md) | 実行時に更新できる `@set` の管理方法
 - [出力形式・shard・merge・上限管理](docs/ja/cli/output.md) | pcapng / raw 出力、分割 shard、merge、byte cap
+- [キャプチャの完了と損失の指標](docs/ja/capture-lifecycle.md) | `capture status` の読み方と停止時の処理
 - [Loader ELF からの map 型補完](docs/ja/inject-map-types.md) | BTF のない map に対する型補完手順
 
 ### 3. Kunai フィルタ DSL

@@ -14,7 +14,7 @@ protocol の一覧は `--dsl-help` の出力と同じ内容です。
 - `inject-run --config rules.json -- <target> [args...]` は、無変更の BPF loader を起動し、ロード時に hook を注入します。Linux x86-64 限定の実験的な機能です。設定と制約は [inject-run](../../en/inject-run.md) を参照してください。
 - `capture status=complete` は、記録の drain と出力が完了したことを示します。wire 上の全パケットを取得したことや、fsync で永続化したことは意味しません。
 
-mode、hook、target の選び方は [capture guide](capture.md) を、終了と損失の指標は [capture lifecycle](../../capture-lifecycle.md) を参照してください。
+mode、hook、target の選び方は [capture guide](capture.md) を、終了と損失の指標は [capture lifecycle](../capture-lifecycle.md) を参照してください。
 
 ## 生成物の更新
 

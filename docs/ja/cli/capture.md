@@ -437,7 +437,7 @@ warning: FOLLOW GAP: prog=412 func=ninja_sessions reason=late unobserved_ms=23
 gap があっても capture と loader は止まらず、終了コードは 0 のままです。
 observer を attach できなくても、`--fail-closed` の有無にかかわらずロードは拒否されません。
 開始時の attach がすべて成功し、後からロードされたプログラムがすべて loader の停止中に attach できた capture は、`complete` かつ `follow_gaps=0` で終わります。
-hook を追う capture の `capture status` の行には、末尾に `follow_attached`、`follow_held`、`follow_gaps`、`follow_gap_ms` が付きます ([Capture completion](../../capture-lifecycle.md))。
+hook を追う capture の `capture status` の行には、末尾に `follow_attached`、`follow_held`、`follow_gaps`、`follow_gap_ms` が付きます。各 field の意味は [キャプチャの完了と損失の指標](../capture-lifecycle.md) を参照してください。
 `follow_attached` は現在 attach されている follower observer の数であり、reload に伴う増加を確認できます。
 
 observer は target program をロードされたままにします。
