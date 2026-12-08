@@ -27,7 +27,7 @@ outline that covers the subject until then.
 
 ### 3. Kunai filter DSL
 
-- [Why Kunai was designed and how it works](docs/en/kunai-overview-article.md) | The background of the Kunai design and its main mechanisms
+- [Introduction to the Kunai filter DSL](docs/en/dsl-introduction.md) | What the DSL is for, a short tour of the syntax, what it compiles to, and what to read next
 - [Writing filter expressions, with examples](docs/en/dsl-usage.md) | Syntax of packet filter expressions, with examples
 - [Writing a custom protocol (p4lite vocabulary)](docs/en/dsl-vocab-authoring.md) | How to add a `.p4` protocol definition
 
@@ -70,6 +70,7 @@ outline that covers the subject until then.
 
 - [Compilation pipeline and code generation](docs/en/dsl-internals.md) | The lexer, parser, resolver and code generator, registers and stack, and walking variable-length layers
 - [The vocabulary loader and the test infrastructure](docs/en/internals/kunai-vocab-and-testing.md) | Loading `.p4` files, p4lite and p4c-check, dsltest and the spec vectors
+- [Why the vocabulary uses P4-16](docs/en/kunai-overview-article.md) | Why a subset of P4-16 was chosen to describe protocols
 - [Accumulator for several TCP options](docs/en/dsl-multi-option-accumulator.md) | Evaluating conditions on several TCP options in a single pass
 
 ### 3. Bytecode injection, validation and tests

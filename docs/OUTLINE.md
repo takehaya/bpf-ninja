@@ -19,7 +19,7 @@
 
 ### 3. Kunai フィルタ DSL
 
-- [Kunai の設計動機と全体像](docs/ja/kunai-overview-article.md) | Kunai を設計した背景と主な仕組み
+- [Kunai フィルタ DSL を知る](docs/ja/dsl-introduction.md) | DSL の目的、構文の概観、コンパイル先、次に読むページ
 - [フィルタ式の書き方と実例](docs/ja/dsl-usage.md) | パケットフィルタ式の構文と実例
 - [カスタムプロトコル（p4lite vocab）の作成](docs/ja/dsl-vocab-authoring.md) | `.p4` プロトコル定義を追加する手順
 
@@ -62,6 +62,7 @@
 
 - [コンパイルパイプラインとコード生成](docs/ja/dsl-internals.md) | lexer・parser・resolver・codegen の処理、レジスタと stack、可変長の walk
 - [vocab loader と試験の仕組み](docs/ja/internals/kunai-vocab-and-testing.md) | `.p4` の読み込み、p4lite と p4c-check、dsltest と spec vector
+- [vocabulary に P4-16 を使う理由](docs/ja/kunai-overview-article.md) | protocol の知識の書き方として P4-16 の部分集合を選んだ理由
 - [TCP オプション多段アキュムレータ設計](docs/ja/dsl-multi-option-accumulator.md) | 複数 TCP オプション条件の単一パス評価設計
 
 ### 3. Bytecode Injection・検証・テスト

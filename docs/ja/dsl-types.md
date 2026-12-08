@@ -715,6 +715,7 @@ pre-squash backup として、161 commit の細かい history を `pre-squash-ba
 
 ## 10. 関連ドキュメント
 
+- [`dsl-introduction.md`](./dsl-introduction.md) (Kunai の概要と、各ページへの案内)
 - [`dsl-grammar.md`](./dsl-grammar.md) (formal EBNF + 例文。本書の具象構文側)
 - [`dsl-internals.md`](./dsl-internals.md) (内部実装ノート、ABI、vocab 開発ガイド)
 - [`dsl-usage.md`](./dsl-usage.md) (エンドユーザー向け CLI ガイド)

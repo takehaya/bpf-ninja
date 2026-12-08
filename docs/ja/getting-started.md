@@ -57,7 +57,7 @@ sudo ./bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
 
 - [Examples](examples/capture-recipes.md)：隔離した環境で一致と不一致を確かめます。
 - [capture guide](cli/capture.md)：モードとターゲットを選びます。
-- [利用ガイド](dsl-usage.md)：フィルタ式の書き方を説明します。
+- [Kunai フィルタ DSL を知る](dsl-introduction.md)：フィルタ式の構文を概観し、次に読むページを選びます。
 - [inject-run](inject-run-guide.md)と[実行例](inject-run-guide.md#例で一通りの流れを確かめる)：`--list-progs --list-maps` でマップ操作を調べ、ロード時に観測用のフックを追加します（Linux x86-64 の実験的機能）。
 - [終了の意味](capture-lifecycle.md)：停止した後に何を確認するかを説明します。
 

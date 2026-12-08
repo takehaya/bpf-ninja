@@ -46,7 +46,7 @@ inject-run は、通知した capture が処理を終えるまで、1 回のロ�
 
 ## 解説記事と仕様の使い分け
 
-[kunai 概説](../kunai-overview-article.md)は、実装の考え方を読むための記事です。
+[vocabulary に P4-16 を使う理由](../kunai-overview-article.md)は、protocol の知識の書き方を選んだ理由を説明します。
 コンパイラの内部は[コンパイラのパイプライン](../dsl-internals.md)、[host ABI](../host-abi-reference.md)、[vocab loader と試験](../internals/kunai-vocab-and-testing.md)にあります。
 サポートする式は文法と型の仕様、実際の対応は同じ版の実装と回帰試験で確認してください。
 ABI の定数、ライブラリ API、build 手順は変更するコードの近くに正本を残します。
@@ -75,4 +75,4 @@ Lean は DSL と parser-machine のモデルであり、eBPF 命令意味論、c
 - 設計の理由を変えたら、既存 ADR との関係を記録する。
 - 測定を根拠にする場合は [測定の記録項目](../adr/README.md#測定を記録する)を満たす。
 
-[DSL 利用ガイド](../dsl-usage.md) · [Repository README](../../../README.md)
+[Kunai フィルタ DSL を知る](../dsl-introduction.md) · [Repository README](../../../README.md)
