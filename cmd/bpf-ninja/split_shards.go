@@ -28,6 +28,7 @@ type splitShards struct {
 	perTag       bool      // per-entry caps may apply
 	fin          *tagFinalizer
 	ctl          *captureControl
+	newWriter    func(string, output.Config) (*output.Writer, error)
 	shardWriters []map[uint32]*tagShard
 }
 
@@ -49,6 +50,7 @@ func newSplitShards(basePath string, cfg output.Config, numShards int, caps *byt
 		perTag:       caps != nil && caps.perTag,
 		fin:          fin,
 		ctl:          ctl,
+		newWriter:    output.NewWriter,
 		shardWriters: shardWriters,
 	}
 }
@@ -72,7 +74,7 @@ func (s *splitShards) entryFor(shardIdx int, tag uint32) *tagShard {
 
 // openWriter opens the shard's live file of tag.
 func (s *splitShards) openWriter(shardIdx int, tag uint32) (*output.Writer, error) {
-	w, err := output.NewWriter(output.TagShardPath(s.basePath, shardIdx, tag), s.cfg)
+	w, err := s.newWriter(output.TagShardPath(s.basePath, shardIdx, tag), s.cfg)
 	if err != nil {
 		// Splitting opens one file (and fd) per distinct tag per CPU, so
 		// a large tag cardinality can exhaust the fd limit mid-capture;
