@@ -58,6 +58,7 @@ outline that covers the subject until then.
 - [Kunai DSL and p4lite grammar reference](docs/en/dsl-grammar.md) | Grammar of filter expressions and of the p4lite vocabulary
 - [Type rules, operations and errors](docs/en/dsl-types.md) | The type system, operation rules, errors and the formal specification
 - [Kunai Go library API](pkg/kunai/README.md) | The API for using `pkg/kunai` as a Go library
+- [Kunai host ABI reference](docs/en/host-abi-reference.md) | What a host passes to the compiler and gets back, and the register and stack contract
 
 ## Part 3: Internal docs
 
@@ -68,7 +69,8 @@ outline that covers the subject until then.
 
 ### 2. Kunai compiler internals
 
-- [Compilation pipeline and code generation](docs/en/dsl-internals.md) | Internal design of the frontend, IR, code generation and host ABI
+- [Compilation pipeline and code generation](docs/en/dsl-internals.md) | The lexer, parser, resolver and code generator, registers and stack, and walking variable-length layers
+- [The vocabulary loader and the test infrastructure](docs/en/internals/kunai-vocab-and-testing.md) | Loading `.p4` files, p4lite and p4c-check, dsltest and the spec vectors
 - [Accumulator for several TCP options](docs/en/dsl-multi-option-accumulator.md) | Evaluating conditions on several TCP options in a single pass
 
 ### 3. Bytecode injection, validation and tests
