@@ -204,7 +204,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.IntFlag{
 			Name:  "max-bytes",
-			Usage: "stop the whole capture once total output bytes reach N (pcap-ng packet-block bytes; per-file headers excluded, batch-granular). Works with or without --split-by-tag; the shards are merged and the process exits 0 as with -c. Per-tag caps moved to the set entries: set add ... max-bytes=N (0 / omitted = uncapped)",
+			Usage: "stop the whole capture once total output bytes reach N (pcap-ng packet-block bytes; per-file headers excluded, batch-granular); 0 (the default) means no limit. Works with or without --split-by-tag; the shards are merged and the process exits 0 as with -c. To limit the output of one tag instead, give its set entries a cap: set add ... max-bytes=N",
 		},
 		&cli.BoolFlag{
 			Name:  "finalize-on-del",
@@ -246,7 +246,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:  "observer-prefetch",
-			Usage: "force the fentry/fexit filter to probe_read the full 512-byte scratch regardless of the chain's actual prefix needs. Trades a per-packet helper-CPU cost for warming the ice driver's L1 dcache; on prod_tx_reflect-style targets this accelerated the observed XDP program by ~70% in our measurements. Default off — most deployments prefer lower observer CPU",
+			Usage: "force the fentry/fexit filter to probe_read the full 512-byte scratch instead of only the prefix the expression needs. Costs observer CPU per packet, but loads the first 512 bytes of the packet into the CPU cache, which can speed up the observed XDP program. Off by default: the filter then copies the prefix the compiler computed for the expression",
 		},
 		&cli.IntFlag{
 			Name:  "latency-sample-period",
