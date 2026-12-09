@@ -1,6 +1,6 @@
 # inject-walkthrough
 
-The sources of [docs/en/inject-walkthrough.md](../../docs/en/inject-walkthrough.md): the XDP program, its loader, the fentry observer and the rule.
+The sources of the example in [docs/en/inject-run.md](../../docs/en/inject-run.md#walk-through-an-example) and [docs/en/inject-observers.md](../../docs/en/inject-observers.md#attach-an-observer-to-a-hook): the XDP program, its loader, the fentry observer and the rule.
 
 - `bpf/prog.c`: the program whose queue and bloom filter calls are observed.
 - `loader/`: loads `prog.o`, prints its program ID and runs it once a second with `BPF_PROG_TEST_RUN`. An optional second argument names a file to wait for before the workload starts.

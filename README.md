@@ -14,7 +14,7 @@ tcpdump cannot show what an XDP or tc program did to a packet, and cBPF filters 
 - The tcpdump syntax (`--cbpf`, through [cbpfc](https://github.com/cloudflare/cbpfc)) is kept for compatibility in an optional libpcap build and is planned for removal.
 - The experimental [`inject-run`](docs/en/inject-run.md) adds hooks after map, helper and kernel-function calls in selected XDP, tc, cgroup_skb or netfilter programs as an unmodified loader loads them (Linux x86-64).
 
-[Documentation / ドキュメント](docs/README.md) · [日本語の導入](docs/ja/getting-started.md) · [Examples](docs/ja/examples/capture-recipes.md)
+[Documentation / ドキュメント](docs/README.md) · [日本語の導入](docs/ja/getting-started.md) · [Examples](docs/en/examples/capture-recipes.md)
 
 ## Install
 
@@ -133,7 +133,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" --mode exit "eth
 - Entry records go to a `<hook>:entry` pcap-ng interface.
   Both images of one invocation carry the same opaque `epb_packetid` (CPU and per-CPU sequence, no kernel address), so they pair up.
 - `-c` counts records: `-c 10` with `--emit both` is 5 pairs.
-- The merged `-w` file and the output of `merge` and `convert` drop the id; pair on the stdout stream, the per-CPU shard files or the raw dump, which keep it (see [offline output](docs/ja/examples/offline-output.md)).
+- The merged `-w` file and the output of `merge` and `convert` drop the id; pair on the stdout stream, the per-CPU shard files or the raw dump, which keep it (see [offline output](docs/en/examples/offline-output.md)).
 - Under ring pressure an entry record can appear without its exit twin, because the exit-side reservation failed after the entry was written.
   Treat an unpaired entry as a drop, not as a verdict.
 
@@ -181,10 +181,10 @@ sudo bpf-ninja -i eth0 --mode exit \
   By default the filter reads the bytes as the kernel holds them, so `eth/ipv4/tcp` also matches single-tagged frames, and a filter that requires the outer tag (`eth/vlan[tci==100]/...`) is a compile error.
   `--tc-vlan-reinsert` puts the tag back into the bytes the filter reads, so you write filters against the frame as it was on the wire.
   Captured bytes stay as the kernel holds them either way.
-  [dsl-usage.md](./docs/ja/dsl-usage.md#tc-での-vlan-tag) covers optional tags, QinQ and tunnels.
+  [dsl-usage.md](./docs/en/dsl-usage.md#vlan-tags-in-tc) covers optional tags, QinQ and tunnels.
 - bpf-ninja's `.p4` vocab files are a strict subset of P4-16: they declare only `header`, `const` and `parser` blocks, not a full p4c-compatible program.
 
-Guides: [DSL usage](./docs/ja/dsl-usage.md), [grammar (EBNF)](./docs/ja/dsl-grammar.md), [internals and codegen ABI](./docs/en/dsl-internals.md), [introduction](./docs/ja/dsl-introduction.md).
+Guides: [DSL usage](./docs/en/dsl-usage.md), [grammar (EBNF)](./docs/ja/dsl-grammar.md), [internals and codegen ABI](./docs/en/dsl-internals.md), [introduction](./docs/en/dsl-introduction.md).
 
 ### Legacy: tcpdump syntax (`--cbpf`)
 
@@ -262,8 +262,8 @@ The counters do not count filter and parse rejections, so they do not cover ever
 | `--in-memory-buffer MB` | Buffer up to MB MiB per shard in pre-touched heap and write it out only when the buffer fills or at exit, keeping `write(2)` off the hot path. Memory use is MB × shard count. **Requires `--raw-dump`** |
 | `--observer-prefetch` | Entry/exit only: always copy the full 512-byte scratch instead of only the prefix the filter needs. Costs observer CPU, but can speed up the observed program by warming its L1 data cache. Default off |
 
-[dsl-usage.md](./docs/ja/dsl-usage.md#snaplen-トレードオフ-重要) covers the snaplen trade-off of the DSL `capture` clause.
-[tuning.md](./docs/ja/tuning.md) describes how to measure a capture and which settings to compare.
+[dsl-usage.md](./docs/en/dsl-usage.md#the-snaplen-trade-off) covers the snaplen trade-off of the DSL `capture` clause.
+[tuning.md](./docs/en/tuning.md) describes how to measure a capture and which settings to compare.
 
 ### Diagnostics and benchmarking flags
 
@@ -415,7 +415,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "sids=/sys/fs/bpf/sids" \
   'eth/ipv6[dst in @sids]'
 ```
 
-[The set guide](docs/ja/cli/sets.md) covers composite keys, tags, per-tag output and caps.
+[The set guide](docs/en/cli/sets.md) covers composite keys, tags, per-tag output and caps.
 
 ## Load-time hooks
 
@@ -424,9 +424,13 @@ sudo bpf-ninja -i eth0 --mode xdp --set "sids=/sys/fs/bpf/sids" \
 It is experimental and runs on Linux x86-64 only.
 `--list-progs --list-maps` shows the map operations of a loaded program.
 
-- [inject-run](docs/en/inject-run.md): usage, rules and limits.
-- [Walkthrough](docs/en/inject-walkthrough.md) from discovery to an fentry observer and a capture, with [example sources](examples/inject-walkthrough/README.md).
+- [inject-run](docs/en/inject-run.md): listing the calls, writing rules and loading with hooks, with a [walkthrough](docs/en/inject-run.md#walk-through-an-example) of an example program and its [sources](examples/inject-walkthrough/README.md).
+- [Entry, tail-call and call hooks](docs/en/inject-call-and-capture.md): hooks at program entry, after failed tail calls and after helper and kernel-function calls, and how to read `ret` and `arg`.
+- [Capture at a generated hook](docs/en/inject-hook-capture.md): capturing at a hook, `--site`, `--record`, and following reloaded programs.
 - [Observer examples](docs/en/inject-observers.md): in-kernel counters, CPU-tagged failures and timing across hooks, with [example sources](examples/inject-observers/README.md).
+- [Map types from a loader ELF](docs/en/inject-map-types.md): types for the hooks of maps created without BTF.
+- [Diagnostics, checks and limits](docs/en/inject-operations.md): stderr, behavior on failure, the load-time checks, syscall stops, limits and kernel requirements.
+- [inject-run reference](docs/en/inject-reference.md): command line, rule keys, stack floor, hook names, hooks file, lookups file and map listing.
 
 ## Options
 
@@ -451,12 +455,12 @@ Specify exactly one of `-i`, `-p` or `--cgroup`.
 | `--dump-hook` | Hook whose capabilities/prologue `--dump-asm` renders: `xdp` (default) \| `tc` \| `cgroup-skb` \| `netfilter` (offline compiles have no target program to auto-detect from) | n/a |
 | `--func` | Attach to a specific `__noinline` subfunction by BTF name | entry, exit |
 | `--list-funcs` | List all BTF functions with loaded availability and exit | entry, exit |
-| `--no-follow` | Observe only the programs given at start. By default a capture at a hook `inject-run` generated also attaches to programs loaded later that carry the hook: `inject-run` holds each load for at most one second while the capture attaches, and a program the capture could only find by polling is reported as a [`FOLLOW GAP`](docs/en/inject-run.md#follow-a-hook-across-reloads) | entry, exit |
+| `--no-follow` | Observe only the programs given at start. By default a capture at a hook `inject-run` generated also attaches to programs loaded later that carry the hook: `inject-run` holds each load for at most one second while the capture attaches, and a program the capture could only find by polling is reported as a [`FOLLOW GAP`](docs/en/inject-hook-capture.md#follow-a-hook-across-reloads) | entry, exit |
 | `--allow-dispatcher-slot` | Allow probing an unreplaced global dispatcher subfunction; may block later freplace with `EBUSY` | entry, exit |
 | `--list-progs` | List reachable freplace, tail-call, and redirect-map targets and exit | entry, exit |
 | `--list-maps` | With `--list-progs`, also list each function's calls and the maps it uses, with the op (`lookup`, `update`, `delete`, `tail_call`, ...) and source line, read from the loaded program's translated instructions (needs root) | entry, exit |
 | `--lookups-json` | With `--list-maps`, read the file `inject-run --lookups-json` wrote and mark each map use with its load-time site and why it cannot be instrumented | entry, exit |
-| `--site` | Capture at one injected site: a label or `pc` from the file `inject-run --hooks-json` wrote. Needs `--hooks-json` and one `-p`; selects the site's hook, adds `--arg-filter site==PC`, and does not follow reloads. See [Capture packets at a hook](docs/en/inject-run.md#capture-packets-at-a-hook) | entry, exit |
+| `--site` | Capture at one injected site: a label or `pc` from the file `inject-run --hooks-json` wrote. Needs `--hooks-json` and one `-p`; selects the site's hook, adds `--arg-filter site==PC`, and does not follow reloads. See [Capture at one site](docs/en/inject-hook-capture.md#capture-at-one-site) | entry, exit |
 | `--hooks-json` | With `--site`, the file `inject-run --hooks-json` wrote; its entry for `-p` must have the loaded program's tag | entry, exit |
 | `--list-params` | List integer and pointer parameters for the target function (requires `--func` or an EXT entry with filterable parameters) | entry, exit |
 | `--members` | With `--list-params`, show the pointee member tree or scalar `[0]` expression, layout, and filter/echo eligibility | entry, exit |
@@ -465,7 +469,7 @@ Specify exactly one of `-i`, `-p` or `--cgroup`.
 | `--arg-filter` | Filter an integer argument or pointer member (requires `--func` or an EXT entry with filterable parameters); `=`, `==`, `!=`, `>=`, `<=`, and `min..max` for `param`, `param->member[N].member`, `param[0]`, or `status.ret`/`status.flags` at a generated hook; `be16/32/64(value)` for equality and `param==null`/`!=null` for pointers | entry, exit |
 | `--set` | Define a named match set backed by a pinned BPF hash map: `NAME=/sys/fs/bpf/path[,key(field=arg:expression,...)]` (including members and indexes). Reference it with `--arg-filter @NAME` or the DSL predicate `layer[field in @NAME]`; manage entries at runtime with `bpf-ninja set`. Repeatable | all |
 | `--arg-echo` | Print integer args or positional member/scalar-pointee expressions (e.g. `--arg-echo 'q->imsi' 'value[0]'`) for each call, gated by `--arg-filter`, instead of capturing. Requires `--func` or an EXT entry with filterable parameters, and a single `--mode`; combine with `-c N` | entry, exit |
-| `--record` | At an injected hook, write decision state as each packet's pcapng comment: `filter` (default; the arguments and members `--arg-filter` and `--set` keys read), `entry` (whichever of site, status, key and value the hook has, key and value cut to `--record-max` bytes; only site and info at a generic or dispatch hook) or `none`. See [the walkthrough](docs/en/inject-walkthrough.md#record-the-decision-state-with-each-packet) | entry, exit |
+| `--record` | At an injected hook, write decision state as each packet's pcapng comment: `filter` (default; the arguments and members `--arg-filter` and `--set` keys read), `entry` (whichever of site, status, key and value the hook has, key and value cut to `--record-max` bytes; only site and info at a generic or dispatch hook) or `none`. See [Record the decision state with each packet](docs/en/inject-hook-capture.md#record-the-decision-state-with-each-packet) | entry, exit |
 | `--record-max` | With `--record entry`, record at most N bytes each of the key and the value (default 256, at most 4096) | entry, exit |
 | `--split-by-tag` | Route matched packets to one pcap per set-map value (tag): `-w out.pcap` yields `out.<tag>.pcap` (requires `-w`) | all |
 | `--max-bytes` | Stop the whole capture once total output bytes reach N (works with or without `--split-by-tag`). Per-tag caps live on the set entries: `set add ... max-bytes=N` (0 / omitted = uncapped; entries sharing a tag share one budget: an uncapped entry makes the tag uncapped, otherwise the largest cap wins) | all |

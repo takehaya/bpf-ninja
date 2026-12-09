@@ -25,11 +25,11 @@ An `unknown` target still goes through kernel validation; a failed load keeps it
 bpf-ninja never guesses a name or redirects a request to another program.
 
 Some kernels lose tail-call reachability metadata when a static or global BPF subprogram contains `bpf_tail_call` and calls another BPF subprogram, which can make attached JIT code crash even though the program loaded successfully.
-`inject-run` previously could create that shape by adding a hook call.
-It now detects rewrites that would introduce the shape, runs a native `BPF_PROG_TEST_RUN` probe once without attaching it, and refuses the affected hook sites if the kernel fails the probe or the result is inconclusive; other sites remain available, and the normal failure policy applies when none remain.
+Adding a hook call with `inject-run` can create that shape.
+When a rewrite would introduce the shape into a program that did not have it, `inject-run` runs a native `BPF_PROG_TEST_RUN` probe once without attaching it, and refuses the affected hook sites if the kernel fails the probe or the result is inconclusive; other sites remain available, and the normal failure policy applies when none remain.
 
 Static generated hooks carry the `bpf-ninja:hook` tag and do not run the ordinary translated-instruction context proof.
-Their first argument comes from the context slot reserved below the original function's stack floor, so the capture reports that the context check rests on that floor.
+Their first argument comes from the context slot reserved below the original function's stack floor, so the capture prints `N generated hook(s): context check rests on the stack floor.` instead.
 Untagged static functions keep the ordinary proof and refusal behavior.
 
 ## A function absent from func_info
@@ -55,9 +55,9 @@ If the check cannot be completed, `dead_check_error` is recorded and no dead mar
 - A request for one distinct program and function fails with the full diagnostic when that function is unavailable, even if the same `--func` name is repeated.
 - With several distinct `--func` names or several programs, bpf-ninja skips unavailable targets.
   It also skips an individual target when the static-context proof refuses it or the kernel rejects that target's observer, while keeping observers that already attached to other targets.
-  It warns with a short reason for each, and prints separate counts for absent functions, external declarations, static-context refusals and observer-load failures on stderr.
-  A late refusal also prints `PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`; this stable key/value line is the script-readable coverage status, and the following `capturing (...)` line names only attached targets.
-  With `--record`, a refused target keeps its site-ID slot so later records remain decodable, but its pcapng interface name starts with `SKIPPED:`.
+  It warns with a short reason for each, and prints separate counts for absent functions, external declarations, static-context refusals and observer-load failures on stderr, in a line that starts with `Skipped N target(s):`.
+  When targets are skipped at load time, that is, refused by the static-context proof or by the kernel, it also prints `warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`; this stable key/value line is the script-readable coverage status, and the following `capturing (...)` line names only attached targets.
+  With `--record`, a refused target keeps its pcapng interface slot so that the site IDs of later targets do not change, but its interface name starts with `SKIPPED:`.
 - A name missing from the BTF of some selected programs is skipped without a warning.
   A name missing from every selected program is an error.
 - If no target attaches, the command fails; it never weakens an observer or guesses that a refused context is safe.

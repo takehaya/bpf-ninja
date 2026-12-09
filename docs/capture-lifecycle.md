@@ -1,87 +1,110 @@
-# Capture completion
+# Capture completion and loss counters
 
-Shutdown detaches every observer, waits for existing non-sleepable BPF
-invocations, records each ring's producer position, and joins readers after
-those records reach the sink. Writers then flush/close and the CLI merges
-files before releasing maps. `stop` and probe `Close` are idempotent.
-A count/byte cap may deliberately omit records from the drained backlog.
-An output error remains an error through shutdown; draining does not repair it.
+This page explains how to read the `capture status` line printed at the end, and what happens when a capture stops.
+For the kinds of output file and when to use each, see [Output and capture completion](en/cli/output.md).
 
-Tag completion additionally inserts a capture-local tombstone before waiting
-for BPF invocations. This prevents a concurrent set re-add from restarting the
-tag. After the kernel barrier, every shard must acknowledge the recorded
-producer position **after** writer registration and its batch write return.
-The coordinator polls acknowledgements without blocking on a slow sink.
-A stalled shard therefore delays completion instead of losing its backlog.
-Tombstones are retained for the capture lifetime, with a limit of 65,536 tags;
-allocation/update failure prevents an acknowledgement.
+## Read the final status
 
-The kernel barrier uses an update of the existing map-in-map slot to the same
-inner map. Linux's `maybe_wait_bpf_programs` waits for an RCU grace period on
-map-in-map updates, so preexisting BPF invocations have finished when the
-syscall returns. See the [Linux implementation](https://github.com/torvalds/linux/blob/v6.1/kernel/bpf/syscall.c#L156-L165).
-This relies on the non-sleepable tracing/XDP programs that bpf-ninja loads;
-it must be revisited before adding sleepable observers.
+When the stop and the merge are done, bpf-ninja prints the totals of the whole capture in one line, `capture status=...`.
+Here is an example.
 
-Completion covers successful write, flush, close and final-file rename.
-It does not include `fsync` durability across power loss. Existing broken
-shards or output failures prevent a successful final file/ack. Packet selection,
-parse limits and intentional output caps still define the capture scope.
+```
+capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_miss=0 copy_fail=0 hold_overwrite=0 hold_unpaired=0 hold_depth_overflow=0 hold_depth_resync=0 consumed=120 written=120 intentional_limit=0 null_discard=0 malformed=0 persistence_unconfirmed=0 drained_at_stop=3 affinity_failures=0 filtered_or_parse_rejected=unmeasured
+```
 
-After shutdown and merge, `capture status=...` reports one session's totals:
+`status` has one of four values.
+
+| Value | Meaning |
+| --- | --- |
+| `complete` | Every exported record was read and handed to a writer that succeeded. No producer loss was measured, and the final flush, close and merge succeeded |
+| `limited` | Records were omitted on purpose because of a count, byte or tag limit |
+| `discarded` | Records were sent to the null output |
+| `incomplete` | There was unexpected loss, a malformed record, a record whose saving could not be confirmed, a capture or saving error, or a follow gap. It takes precedence over the other values |
+
+- When a counter cannot be read, bpf-ninja prints `unknown`, not 0.
+- Loss in the ring is diagnostic information and does not by itself make the exit code non-zero. I/O, metadata and synchronization errors give a non-zero exit code.
+- When the reader did not start, bpf-ninja prints only `capture status=incomplete transport=unavailable (reader did not start)`.
+
+## What each field means
 
 | Field | Unit and meaning |
 | --- | --- |
-| `selected` | Export attempts after the filter, set membership and tag gate; sum of the four producer outcomes below (the two `hold_` counters are not included: their exit decision is unknown) |
+| `selected` | Export attempts after the filter, the set lookup and the tag gate. It is the sum of the four producer outcomes below. The two fields that start with `hold_` are not included, because the exit verdict is unknown |
 | `exported` | Records submitted to the ring |
-| `ringbuf_reserve_fail` | Selected records lost because reserve returned NULL |
-| `lookup_miss` | Selected records with no ring map for their CPU |
-| `copy_fail` | Reserved records discarded after a packet-copy helper failed |
-| `hold_overwrite` | Gated captures: entry-matched invocations whose hold was overwritten before their exit ran (a probe skipped by a trampoline rewrite) |
-| `hold_unpaired` | Gated captures: entry images their own exit never consumed (an exit of a different invocation did, or none had by the end of the capture) |
-| `hold_depth_overflow` | Gated captures: entry-matched invocations nested deeper on one CPU than the hold slots (10), so not held |
-| `hold_depth_resync` | Gated captures: restarts of a per-CPU nesting depth left stale by a skipped fexit (the holds it overwrites are counted as `hold_overwrite`) |
-| `consumed` | Non-discard ring records consumed across all shards |
-| `written` | Records in successful writer calls; final status also checks flush/close/merge |
-| `intentional_limit` | Consumed records omitted because of a count/byte/tag cap |
-| `null_discard` | Records intentionally sent to null output |
-| `malformed` | Consumed records with invalid metadata/caplen; also a capture error |
-| `persistence_unconfirmed` | Consumed records not accounted for by a successful write, cap, null sink or malformed record |
-| `drained_at_stop` | Records consumed by the final drain after the producer barrier; excludes batches already being written |
-| `affinity_failures` | Failed reader pin attempts in this session |
-| `filtered_or_parse_rejected` | Always `unmeasured`: packets the filter or the parser rejected are not counted |
-| `follow_attached` | Follower observers currently attached to programs loaded after startup; the four `follow_` fields are printed only by a capture that [follows a generated hook](en/inject-run.md#follow-a-hook-across-reloads) |
-| `follow_held` | Observers attached to later programs while `inject-run` kept the loader stopped, so before the program could run |
-| `follow_gaps` | `FOLLOW GAP` reports for programs loaded after startup whose hook ran, or may have run, without this capture's observer |
-| `follow_gap_ms` | Milliseconds from load to observer attach, or to the report for a program that is not observed, summed over the gaps |
+| `ringbuf_reserve_fail` | Records lost because reserve returned NULL |
+| `lookup_miss` | Records for which the ring map of the CPU was not found |
+| `copy_fail` | Records discarded after reserve because the helper that copies the packet failed |
+| `hold_overwrite` | In a gated capture, runs that matched the entry condition but whose hold was overwritten before the exit ran. This happens when a trampoline rewrite skips a probe |
+| `hold_unpaired` | In a gated capture, images held at entry that the exit of the same run did not use. Either the exit of another run used them, or no exit used them before the capture ended |
+| `hold_depth_overflow` | In a gated capture, runs that matched the entry condition but nested deeper on one CPU than the number of hold levels (10), and so were not held |
+| `hold_depth_resync` | In a gated capture, how many times a per-CPU nesting depth left stale by a skipped fexit was counted again from the start. A hold overwritten at that point is counted in `hold_overwrite` |
+| `consumed` | Ring records read from all shards, excluding records marked as discarded |
+| `written` | Records in successful writer calls. The final status also depends on the results of flush, close and merge |
+| `intentional_limit` | Records read but omitted because of a count, byte or tag limit |
+| `null_discard` | Records sent to the null output on purpose |
+| `malformed` | Records read with invalid metadata or caplen. They are also a capture error |
+| `persistence_unconfirmed` | Records read that are accounted for by none of a successful write, a limit, the null output or a malformed record |
+| `drained_at_stop` | Records read by the final drain after the producer barrier. Batches already being written are not included |
+| `affinity_failures` | How many times pinning a reader to a CPU failed in this capture |
+| `filtered_or_parse_rejected` | Always `unmeasured`. Packets dropped by the filter or the parser are not counted |
+| `follow_attached` | Follower observers currently attached to programs loaded after the start. The four fields that start with `follow_` are printed only by a capture that [follows a generated hook](en/inject-hook-capture.md#follow-a-hook-across-reloads) |
+| `follow_held` | Observers attached to a later program while `inject-run` kept the loader stopped. In this case the observer was attached before the program ran |
+| `follow_gaps` | `FOLLOW GAP` reports. Each means that the hook of a program loaded after the start ran, or may have run, without this capture's observer |
+| `follow_gap_ms` | The time from load to observer attach, summed over the gaps, in milliseconds. For a program that is not observed, the time from load to the report is used |
 
-`complete` means all exported records were consumed and handed to successful
-writers, no measured producer loss occurred, and final flush/close/merge
-succeeded. `limited` marks intentional record omission; `discarded` marks null
-output. `incomplete` overrides these for unexpected loss, invalid records,
-unconfirmed records, any capture/persistence error, or a follow gap. Counter-read failures
-print `unknown`, never zero. When no reader started, the line is only
-`capture status=incomplete transport=unavailable (reader did not start)`. Ring loss is diagnostic and does not itself make
-the process exit nonzero; I/O, metadata and synchronization errors do.
+## What the totals cover
 
-These totals count observer events, not unique network packets: attaching to
-multiple functions can produce multiple events for one packet. They describe
-only the attached hooks and the possible CPU shards created at startup.
-Filtering and parse rejection are not counted separately and are explicitly
-`unmeasured`. Snapshot/capture limits still apply, including the tracing
-filter's 512-byte scratch window, protocol loop bounds and the selected DSL
-capture length or snaplen. `complete` does not promise full wire payloads,
-all network traffic, fsync durability or recovery from a killed process.
-Tag acks confirm the committed records through their barrier were saved;
-producer losses remain visible in the session report.
+- The totals count observer events, not packets on the network. When you attach to several functions, one packet produces several events.
+- They cover only the attached hooks and the per-CPU shards created at startup for the possible CPUs.
+- Packets dropped by the filter or the parser are not counted separately. `filtered_or_parse_rejected=unmeasured` states this explicitly.
+- The snapshot and capture limits still apply: the 512-byte scratch the tracing filter can read, the loop limits of protocols, and the DSL capture length or snaplen.
+- `complete` does not promise the whole payload on the wire, all network traffic, durability through fsync, or recovery from a killed process.
+- A tag ack confirms that the records committed up to the barrier were saved. Producer-side losses stay in the totals of the whole capture.
+- `-c` is an exact maximum across concurrent shards. A byte limit is checked at batch boundaries, so it can be exceeded by the concurrent batches.
+- A failed batch may have partly reached a writer, so its bytes are not treated as confirmed records. When the status is `incomplete`, the `written` count alone is no evidence that the records were saved.
 
-`-c` is an exact maximum across concurrent shards; byte caps remain batch
-boundaries and can overshoot by concurrent batches. A failed batch may have
-partially reached a writer, so its bytes are not presented as confirmed records.
-The `written` count alone is not a durability claim if final status is incomplete.
+## Order of the stop
 
-Reproduce the local successful-export and read-window cost comparisons with
-`sudo go test ./internal/program -run '^$' -bench
-'Benchmark(ExportAccounting|TracingReadWindow)$' -benchtime=10000x -count=5`.
-They include syscall and amortized ring-drain time. They are comparison fixtures,
-not NIC throughput measurements or a universal performance guarantee.
+The stop proceeds in this order.
+
+1. Detach every observer.
+2. Wait for running non-sleepable BPF invocations to finish.
+3. Record the producer position of each ring.
+4. Stop the readers after the records up to that position have reached the sink.
+5. Flush and close the writers.
+6. The CLI merges the files and then releases the maps.
+
+- `stop` and the probe's `Close` give the same result no matter how many times they are called.
+- With a count or byte limit, records in the drained backlog may be omitted on purpose.
+- An output error stays an error after the stop finishes. The drain does not clear it.
+
+Completion means that write, flush, close and the rename to the final file succeeded.
+It does not include `fsync` durability against power loss.
+If a broken shard is left over or the output failed, neither the final file nor the ack succeeds.
+Completion does not change the fact that packet selection, parse limits and intended output limits define the scope of the capture.
+
+## What happens when a tag's output is finished
+
+When [`--finalize-on-del`](en/cli/output.md#finish-the-output-of-a-tag-with-set-del---finalize-on-del) finishes the output of a tag, bpf-ninja does the following in addition to the stop order.
+
+- Before waiting for BPF invocations, it inserts a tombstone that only this capture uses. Even if the same entry is added to the set again concurrently, the tag does not restart.
+- After the kernel barrier, every shard acknowledges that it has processed up to the recorded producer position. A shard acknowledges only after the writer registration and the batch write have returned.
+- The coordinator polls for the acks, so a slow sink does not block it. A shard that makes no progress delays completion, but its backlog is not lost.
+- Tombstones are kept until the capture ends. The limit is 65,536 tags. If allocating or updating a tombstone fails, no ack is given.
+
+The kernel barrier updates an existing slot of a map-in-map with the same inner map.
+Linux's `maybe_wait_bpf_programs` waits for an RCU grace period on map-in-map updates, so when the syscall returns, the BPF invocations that started before it have finished.
+The code is in the [Linux implementation](https://github.com/torvalds/linux/blob/v6.1/kernel/bpf/syscall.c#L156-L165).
+This relies on the tracing and XDP programs that bpf-ninja loads being non-sleepable. Before adding a sleepable observer, this method must be reviewed.
+
+## Reproduce the cost comparison
+
+You can reproduce the cost comparison of export accounting and of the read window locally with this command.
+
+```bash
+sudo go test ./internal/program -run '^$' \
+  -bench 'Benchmark(ExportAccounting|TracingReadWindow)$' -benchtime=10000x -count=5
+```
+
+The results include the syscall time and the amortized ring drain time.
+They are comparison measurements, not a measurement of NIC throughput or a performance guarantee.
