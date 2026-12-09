@@ -77,7 +77,8 @@ The `keywords` table decides the keywords: a spelling read as an identifier that
 `absolute` is not in the table and is read as `TokIdent`.
 Only the parser of the capture clause treats `absolute` specially, by looking at the integer that follows.
 
-`TokInt` is decimal or hexadecimal with `0x`; a value that does not fit in 64 bits is an error.
+`TokInt` is decimal, hexadecimal with `0x` or octal with `0o`; a value that does not fit in 64 bits is an error.
+`parseUint` also refuses a decimal number with a leading zero, such as `010`.
 `TokWide` is a single token of the form `int<128>(n)`, with the low 64 bits in `Int` and the high bits in `IntHi`.
 `TokValue` is a literal read in value mode, with the classified `*ast.Value` in `Value`.
 
@@ -102,6 +103,7 @@ After the value, the next token is read with `Next` again.
 Network literals in the where clause are read differently, inside `parseWherePrimary`.
 The parser keeps, in `preCurSnap`, a `Snapshot` of the position where it started reading the previous token.
 `tryNetworkLiteral` goes back to that position with `Restore`, reads again with `NextValue`, and accepts the result as a literal if it is IPv4, IPv6, MAC or CIDR.
+Before that re-read, `Next` has read the first digits of the literal with `readInt`. Digits that are not an integer, such as the `08` of `08:00:27:00:00:01`, are not an error there when `atNetworkLiteral` finds that the value at that position is a network literal.
 Otherwise it goes back and reads again with `Next`, continuing with an integer, `int<128>(n)` or a field path.
 
 ### 2.3 Build the layer chain and the quantifiers
