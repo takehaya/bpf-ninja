@@ -2,7 +2,7 @@
 
 `pkg/kunai/protocols/*.p4` に P4-16 の strict subset である p4lite でプロトコル定義を 1 ファイル追加すると、DSL のレイヤ名として使えるようになります。このドキュメントは、ファイルの書き方、const / parser block / annotation の全規約、loader が reject するもの、テスト手順までを、`pkg/kunai/vocab/loader.go` と `pkg/kunai/vocab/parser_machine.go` の実装に基づいてまとめた hands-on ガイドです。
 
-なぜこの形なのかという設計背景は [`dsl-internals.md` §3](./dsl-internals.md#3-vocab-開発ガイド) を、可変長構造 8 機構の分類と codegen 上の扱いは [同 §6](./dsl-internals.md#6-可変長構造の分類と表現) を、p4lite の formal EBNF は [`dsl-grammar.md`](./dsl-grammar.md) を参照してください。
+loader がこの形をどう読むかは [vocab loader と試験の仕組み](./internals/kunai-vocab-and-testing.md) を、可変長構造 8 機構の codegen 上の扱いは [`dsl-internals.md` §6](./dsl-internals.md#6-可変長の層を-walk-する) を、p4lite の formal EBNF は [`dsl-grammar.md`](./dsl-grammar.md) を参照してください。
 
 ## 目次
 
@@ -79,7 +79,7 @@ P4-16 として valid でも、次の構文は reject されます。
 - positional annotation `@name(arg, arg)`。構造化 KV 形式のみ受け付ける
 - 任意の式、代入、`verify()`。statement は上記テンプレートに限る
 
-詳細な互換性監査は [`dsl-internals.md` §5](./dsl-internals.md#5-p4-16-互換性) を参照してください。
+P4-16 との違いの一覧は [vocab loader と試験の仕組み §2.9](./internals/kunai-vocab-and-testing.md#29-p4-16-との関係を確かめる) を参照してください。
 
 ## 4. Header 宣言
 
@@ -239,7 +239,7 @@ case 値は整数 literal、同一ファイルで宣言した named const、wild
 
 ## 7. 可変長構造でどの機構を選ぶか
 
-可変長や多態なプロトコルは、下表から機構を選びます。分類の設計議論と codegen 上の扱いは [`dsl-internals.md` §6.5](./dsl-internals.md#65-vocab-declaration-mechanism-8-種) の Mechanism 1～8 が正典です。ここでは vocab に何を書くかだけを示します。
+可変長や多態なプロトコルは、下表から機構を選びます。codegen 上の扱いは [`dsl-internals.md` §6.5](./dsl-internals.md#65-vocab-の-8-つの機構を生成側から見る) の Mechanism 1 から 8 にあります。ここでは vocab に何を書くかだけを示します。
 
 | 構造 | 機構 | 実例 |
 |---|---|---|
@@ -628,8 +628,7 @@ make p4c-check                                          # P4-16 互換
 
 ## 関連ドキュメント
 
-- [`dsl-internals.md` §3](./dsl-internals.md#3-vocab-開発ガイド)。dispatch type の設計判断など概念面をまとめています
-- [`dsl-internals.md` §5](./dsl-internals.md#5-p4-16-互換性)。p4lite と P4-16 の互換性を監査しています
-- [`dsl-internals.md` §6](./dsl-internals.md#6-可変長構造の分類と表現)。可変長 8 機構の分類、設計議論、codegen 上の扱いを説明しています
+- [vocab loader と試験の仕組み](./internals/kunai-vocab-and-testing.md)。loader の処理順、const の分類、p4lite と P4-16 の違い、`make p4c-check` を説明しています
+- [`dsl-internals.md` §6](./dsl-internals.md#6-可変長の層を-walk-する)。可変長 8 機構の codegen 上の扱いを説明しています
 - [`dsl-grammar.md`](./dsl-grammar.md)。filter 式と p4lite の formal EBNF を定義しています
 - [`dsl-usage.md`](./dsl-usage.md)。対応プロトコル一覧を含むユーザー向けの CLI ガイドです

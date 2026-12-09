@@ -1015,7 +1015,8 @@ gated capture は必ず 2 本を attach するので、attach を試みる前に
 ## 関連する文書を読む
 
 - [実装の案内](architecture/README.md) は、コード全体の構造と文書の対応を示します。
-- [kunai codegen deep-dive](kunai-codegen-deepdive.md) は、ステージ 1 の式の命令列の生成を扱います。
+- [Kunai コンパイラのパイプラインを読む](dsl-internals.md) は、ステージ 1 の式の命令列の生成を扱います。
+- [Kunai の host ABI を引く](host-abi-reference.md) は、式の命令列と wrapper の間のレジスタと stack の約束を扱います。
 - [capture guide](cli/capture.md) は、観測点、gated capture、`--record`、follow の使い方を扱います。
 - [出力の説明](cli/output.md) は、shard、合算、`--split-by-tag`、byte cap の使い方を扱います。
 - [set の説明](cli/sets.md) は、set の key と value の作り方を扱います。
