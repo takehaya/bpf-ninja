@@ -100,7 +100,7 @@ sudo ip link set dev veth0 xdp obj scripts/test/xdp_pass.o sec xdp
 ```bash
 # pktgen (kernel module、より低レベル)
 sudo modprobe pktgen
-# /proc/net/pktgen/* で送信プロファイルを書く (省略 — manpage 参照)
+# /proc/net/pktgen/* で送信プロファイルを書く (手順は manpage を参照)
 
 # 簡易 (iperf3 を netns 内で動かす)
 sudo ip netns exec testns iperf3 -s &

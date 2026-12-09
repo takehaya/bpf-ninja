@@ -553,7 +553,7 @@ vimto -kernel :6.6 exec -- go test -v -count 1 -timeout 5m ./internal/program/ -
 make p4c-check
 
 # 6. .p4 から生成するファイルを更新する (CI ゲート)
-#    spec/lean/Kunai/VocabData.lean と docs/ja/cli/generated/protocols.md
+#    spec/lean/Kunai/VocabData.lean と docs/{ja,en}/cli/generated/protocols.md
 make lean-vocab
 make docs-update
 ```
@@ -569,7 +569,7 @@ make docs-update
 - [ ] `make p4c-check` が通る
 - [ ] `make lean-vocab` と `make docs-update` を実行し、生成された差分を commit した
 - [ ] 既存 .p4 の流儀に合わせ、識別値や layout の出典である RFC や 3GPP 文書をコメントで引用した
-- [ ] `docs/ja/dsl-usage.md` のプロトコル一覧に追記した
+- [ ] `docs/ja/dsl-usage.md` と `docs/en/dsl-usage.md` のプロトコル一覧に追記した
 
 なお、`internal/program/filterset_test.go` の `WantInsns` は命令数の pin であり、codegen 本体を変えたときだけ更新します。vocab 追加だけで既存 pin が動いた場合は意図しない副作用なので、原因を調べてください。
 

@@ -553,7 +553,7 @@ vimto -kernel :6.6 exec -- go test -v -count 1 -timeout 5m ./internal/program/ -
 make p4c-check
 
 # 6. Update the files generated from .p4 (CI gate)
-#    spec/lean/Kunai/VocabData.lean and docs/ja/cli/generated/protocols.md
+#    spec/lean/Kunai/VocabData.lean and docs/{ja,en}/cli/generated/protocols.md
 make lean-vocab
 make docs-update
 ```
@@ -569,7 +569,7 @@ Here is the checklist before release:
 - [ ] `make p4c-check` passes
 - [ ] `make lean-vocab` and `make docs-update` have been run, and the generated diff is committed
 - [ ] Following the style of the existing .p4 files, comments cite the RFCs or 3GPP documents that are the sources of the identifying values and the layout
-- [ ] The protocol is added to the protocol list in `docs/ja/dsl-usage.md`
+- [ ] The protocol is added to the protocol lists in `docs/ja/dsl-usage.md` and `docs/en/dsl-usage.md`
 
 `WantInsns` in `internal/program/filterset_test.go` pins instruction counts and is updated only when the codegen itself changes. If adding a vocabulary alone moves an existing pin, it is an unintended side effect; find out why.
 

@@ -487,7 +487,7 @@ The main fields of a slot are:
 4. It evaluates the exit expression with `buildFilterBody`.
 5. It checks the exit tag with `emitTagBarrier`, then checks the hold's tag in the same map.
 6. Unless `--emit exit` is given, it checks `holdCopyErr` and counts a nonzero value as `copy_fail`.
-7. It builds the packet id as `CPU number << packetIDCPUShift | holdSeq`. `packetIDCPUShift` is 48.
+7. It builds the packet id as `cpu << packetIDCPUShift | seq`. `cpu` is the CPU number, `seq` is the sequence number at offset `holdSeq` of the hold slot, and `packetIDCPUShift` is 48.
 8. It writes records according to `--emit`. `captureFromHold` writes the entry record, with `mode` 0, from the hold, and `captureWithRingbuf` writes the exit record, with `mode` 1.
 
 The identity is the value that `Hook.Identity` reads, and it is the same at the entry and the exit of one call.
