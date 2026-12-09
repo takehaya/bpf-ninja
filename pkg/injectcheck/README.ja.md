@@ -1,5 +1,7 @@
 # 注入後の命令列の独立検査
 
+[English](README.md)
+
 `pkg/injectcheck` は `pkg/inject` の変換結果を独立に検査し、`pkg/inject` の通常コードも target binding の型を利用する。
 `cmd/inject-check` は、変換器への依存を含めず個別にビルドする開発ツールである。
 `inject-run` もこの package を使い、置換する `BPF_PROG_LOAD` を再開する直前に assemble 済みの命令列を検査する。
