@@ -56,8 +56,10 @@ supervisor が死ぬと、`PTRACE_O_EXITKILL` によって kernel が target を
 target と追跡する子プロセスは、`procSet` が pidfd で持ちます。
 中断のときは、pid を使い回された別のプロセスではなく、確実に同じプロセスを kill できます。
 
-`tracing.loop` は `wait4` で停止を受け取り、`onStop` が停止の種類で処理を分けます。
+`tracing.loop` は、どの子プロセスに対しても `wait4` で停止を受け取り、`onStop` が停止の種類で処理を分けます。
 clone、fork、vfork、exec、seccomp の event と、syscall の停止を扱います。
+group stop は、停止を保つ `PTRACE_LISTEN` で再開し、syscall の入口と出口は `PTRACE_GET_SYSCALL_INFO` で見分けます。
+wait の loop はどの子プロセスの status も受け取ってしまうので、自身が wait するほかの子プロセスを持つプロセスから `Run` を呼んではいけません。
 
 ## seccomp filter で `bpf()` だけを止める
 
@@ -78,7 +80,7 @@ filter は次の条件の呼び出しだけを `SECCOMP_RET_TRACE` で止め、�
 `seccompStop` は、data がこの値でない停止を target 自身の filter のものとして扱い、kernel と同じように `ENOSYS` で失敗させます。
 filter を入れると、`PTRACE_O_TRACESECCOMP`、`PTRACE_O_TRACEFORK`、`PTRACE_O_TRACEVFORK` を加えます。
 filter は子プロセスに引き継がれるので、子プロセスも追跡します。
-子プロセスの `bpf(2)` は書き換えずに通します。
+子プロセスの `bpf(2)` は書き換えずに通します。target が先に終了したときは、残りの子プロセスの終了を待ちます。
 
 `filterUnusable` は、次の場合に filter を使わず、すべての syscall で止め続けます。
 
@@ -121,7 +123,7 @@ attr は 4096 byte までです。
 
 1. `loadNames` が、attr のプログラム名と、覚えている BTF から entry 関数の名前を読みます。
 2. `selectRule` が rule を選びます。2 つの rule が一致すると、`selector` の理由で書き換えません。
-3. `loadAttrError` が、`parseProgAttr` で attr を検査します。BTF と func_info を持たないロード、record の大きさが 8 と 16 byte でないロード、知らない拡張を持つロード、fd_array の index で map を参照する命令を持つロードは書き換えません。rule が一致していれば、元のまま通すか、`--fail-closed` で `EPERM` を返します。
+3. `loadAttrError` が、`parseProgAttr` で attr を検査します。BTF と func_info を持たないロード、record の大きさが 8 と 16 byte でないロード、知らない拡張を持つロード、fd_array の index で map を参照する命令を持つロードは書き換えません。`checkProgExtensions` は、命令の offset を含む拡張の field を拒否します。kernel 側の CO-RE の record、token、元の命令列に対する署名がその例です。`fd_array` は変えずに通します。書き換えは map も kfunc の呼び出しも加えないので、その中の index の意味は変わりません。rule が一致していれば、元のまま通すか、`--fail-closed` で `EPERM` を返します。
 4. `beginRemote` で元の syscall を飛ばし、以後の処理はすべて tracee の中から行います。
 
 一致する rule がなく、`--lookups-json` も指定していないロードは、何もせずに通します。
@@ -161,13 +163,13 @@ probe は 1 回の実行で 1 回だけ動き、結果を以後のロードで�
 
 1. `programBTF` が BTF を読みます。覚えている BTF の ID が live の fd の ID と一致すればそれを使い、そうでなければ kernel から ID で読みます。
 2. `readEntryName` で entry 関数の名前を読み直し、rule がまだ一致することを確かめます。
-3. `extractRaw` が命令列、func_info、line_info を読み、map ごとに tracee の中で `BPF_OBJ_GET_INFO_BY_FD` を発行し、map の BTF を kernel から ID で開きます。
+3. `extractRaw` が命令列、func_info、line_info を読み、map ごとに tracee の中で `BPF_OBJ_GET_INFO_BY_FD` を発行し、map の BTF を kernel から ID で開きます。kernel は inner map の template の flag を報告しないので、inner map はすべて `BPF_F_RDONLY_PROG` として扱います。
 4. `programModules` が、kfunc の呼び出しの fd_array から module の BTF を開きます。
 
 `rewriteLoad` は、panic をエラーに変える `guard` の中で次を行います。
 
-1. `listing` で map の呼び出しと call site を一覧にし、label と fingerprint を求めます。rule の `sites` は、この一覧で `Drop` を作ります。
-2. `supplyMapTypes` が、`map_btf` の ELF から BTF のない map の型を補います。
+1. `listing` で map の呼び出しと call site を一覧にし、label と fingerprint を求めます。rule の `sites` は、この一覧で `Drop` を作ります。一覧の fingerprint が、`sites` の項目を写した元の fingerprint と異なるロードには、hook を付けません。
+2. `supplyMapTypes` が、`map_btf` の ELF から BTF のない map の型を補います。変えるのは hook の metadata だけで、live の map は変えません。既に BTF を持つ live の map、type、大きさ、flag が ELF と異なる map を拒否し、`CheckSuppliedMapTypes` を通して、data でない型と特殊な field を含む型も拒否します。
 3. rule から `LookupRequestRaw` を作り、床、hook の形、`MissFirst` を入れます。
 4. `injectcheck.Label` で元の命令に label を付けます。
 5. `TransformLookupRawGuarded` で書き換えます。tail call の probe もここから呼びます。
@@ -291,7 +293,7 @@ capture の側の処理は [capture datapath](../capture-datapath.md#reload-後�
 - supervisor は `follow.Listen` で、abstract namespace の unix socket `@bpf-ninja/inject-run/<slot>` のうち、空いている最初の slot を bind します。slot は 0 から 31 までです。
 - capture はすべての slot に接続し、追う hook の名前を `hello` で送ります。どちらの側も、相手が root で動いていることを `SO_PEERCRED` で確かめます。
 - `announceInjections` は、ロードごとに `Server.Announce` を呼びます。`Announce` は、そのプログラムの hook のどれかを追う capture に `load` を送り、すべての `ack` か、1 秒の `HoldDeadline` を待ちます。
-- capture は observer を attach してから `ack` を返します。期限に間に合わなかった capture の接続は閉じ、ロードはそのまま続けます。
+- capture は observer を attach してから `ack` を返します。capture どうしは、follower の受け入れと attach を lock file の `/run/bpf-ninja/follow.lock` で順に行い、lock は最大 1 秒待ちます。capture は、自身が持たない tracing link が既にあるプログラムを追いません。期限に間に合わなかった capture の接続は閉じ、ロードはそのまま続けます。
 
 observer の attach の失敗や遅れは、`--fail-closed` があってもロードを拒否しません。
 abstract socket は network namespace ごとにあるので、別の namespace の capture は通知を受け取らず、program ID の監視でプログラムを見つけます。
