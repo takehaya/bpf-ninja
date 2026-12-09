@@ -938,5 +938,5 @@ where 節から求めた長さは `MaxCapLen` には使わないので、capture
 - [`dsl-vocab-authoring.md`](dsl-vocab-authoring.md) は、`.p4` を書く人向けの規約です。
 - [`dsl-types.md`](dsl-types.md) は、型の規則と意味論です。
 - [`dsl-multi-option-accumulator.md`](dsl-multi-option-accumulator.md) は、複数の TCP option を 1 回の walk で評価する仕組みです。
-- [Kunai の設計動機と全体像](kunai-overview-article.md) は、Kunai を作った背景を説明します。
+- [vocabulary に P4-16 を使う理由](kunai-overview-article.md) は、protocol の知識の書き方を選んだ理由を説明します。
 - [`codegen.go`](../../pkg/kunai/codegen/codegen.go) のパッケージ doc は、レジスタと label の約束の原典です。
