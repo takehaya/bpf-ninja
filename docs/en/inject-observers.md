@@ -37,6 +37,7 @@ bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
 
 - `--arg-echo` selects argument output instead of packet capture. Use the first command to write `push.pcap`.
 - `status.ret` is the helper's result as a signed integer, so this condition selects the failed pushes whatever their flags.
+- The observers that the CLI generates may call only the helpers listed in [Helpers that generated observers may call](observer-helpers.md). An observer of your own is not checked against that list.
 
 For how to use the capture, see [Capture packets at a generated hook](inject-hook-capture.md).
 

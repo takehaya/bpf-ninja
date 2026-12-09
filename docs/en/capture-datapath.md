@@ -89,7 +89,7 @@ The filter and the maps are shared by all targets; only the instructions are bui
 What changes per target is the argument offsets, the way the context of a static function is read, and the position of the fexit return value.
 
 Before loading, `tryAttachTracingProbe` checks the helper calls in the instructions with `checkObserverHelpers`.
-An observer may call only the helpers on that function's list, so a change that uses a new helper must also update the list.
+An observer may call only the helpers on that function's list, so a change that uses a new helper must also update the list. [Helpers that generated observers may call](observer-helpers.md) gives the list and what the check covers.
 The program names are `bpf_ninja_entry` and `bpf_ninja_exit`.
 
 When `attachTarget` returns a target with a reason, that target is skipped and the capture continues with the others.
