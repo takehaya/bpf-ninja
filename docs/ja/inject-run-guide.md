@@ -406,7 +406,7 @@ observer を 1 回 attach するだけで、すべてを観測できます。
 
 - kernel 7.0 から 7.2.5 では、tail call を使うプログラムは tracing の attach を 1 つしか受け付けません。この kernel では `dispatch` が役に立ちます。
 - hook の形は generic で、`hook(ctx, u64 info, const void *key, const void *value, const void *map)` です。
-- `info` の下位 32 bit が site です。残りの bit と、呼び出し元ごとに渡す値は [lookup-site-injection.md](../en/lookup-site-injection.md#one-dispatch-hook) を参照してください。
+- `info` の下位 32 bit が site です。残りの bit と、呼び出し元ごとに渡す値は [pkg/inject がプログラムを書き換える手順](internals/inject-pipeline-and-abi.md#hook-の種類と引数を知る) を参照してください。
 - `dispatch` は stack の slot をもう 1 つ使います。
 - `copy_read_only`、`map_btf`、`calls` とは併用できません。
 

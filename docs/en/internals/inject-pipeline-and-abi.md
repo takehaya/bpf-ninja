@@ -249,7 +249,7 @@ The shape of the inserted instructions depends on the kind of site:
 | Site | Prelude | Postlude |
 |---|---|---|
 | lookup | Saves `r2` to the key slot. Generic and dispatch sites also save `r1` to the map slot | Saves `r0` to the result slot, tests the result, calls the hook for that result, and restores `r0` |
-| update | Saves `r2` to the key slot, the flags in `r4` to the result slot, and the value pointer in `r3` | Reads the flags, saves `r0`, builds the status or `info`, calls the hook, and restores `r0`. For `CallError` it branches on the sign of `w0` |
+| update | Saves `r2` to the key slot, the flags in `r4` to the result slot, and the value pointer in `r3` | Reads the flags, saves `r0`, builds the status or `info`, calls the hook, and restores `r0`. For `CallError` it branches on the sign of `w0`, not `r0`: on 6.1 the kernel replaces the helper with the map's own operation, which returns `int`, so an error leaves the upper half of `r0` zero |
 | delete, push, pop, peek | Saves `r2` to the key slot. Push also saves the flags in `r3` to the result slot | Same shape as update. For operations without flags the status is just the result |
 | tail call | Saves the index in `r3` to the key slot. Dispatch also saves `r2` to the map slot, and functions other than the entry also save `r1` to the context slot | Calls the hook with the context, site and index. `r0` to `r5` cannot be read, so nothing is restored |
 | call | For a hook with an argument, saves the argument register to the key slot | Saves `r0`, calls the hook with the context, site, argument and result, and restores `r0`. There is no branch |
@@ -294,6 +294,10 @@ The `info` of a generic or dispatch hook has these bits:
 | 36 to 43 | The low 8 bits of the flags of update and push |
 | 48 to 63 | The low 16 bits of the helper's result. Read as signed, they give the error value |
 
+A dispatch hook gets the same arguments at a lookup as the generic hook: the site, the key, the value and the map.
+After a failed tail call, `key` points to the spilled index register, a `u64` whose low 32 bits the helper used, `value` is NULL, and `map` is the prog array.
+At the entry call, `info` is `DispatchEntrySite` and every pointer is NULL.
+
 `LookupHook` is the plan for one hook. It has `Kind`, `When`, `MapName` and `Sites`, and these flags:
 `SiteArg` means the hook has a `site` argument, `Generic` that it is a generic hook, and `Dispatch` that the request was a dispatch request.
 `Untrusted`, `Static`, `Copied` and `ReadOnly` give the hook's form, described in the next sections.
@@ -329,14 +333,19 @@ A value that the program cannot write, or cannot read, therefore cannot be passe
 
 | Form | Function | Body | When |
 |---|---|---|---|
-| typed | Global, with typed `const KEY *` and `const VALUE *` | Reads the first field of the context, tests each pointer for NULL and reads one byte through it, and returns 0 | The default |
-| untrusted | Global, with `const void *` tagged `arg:untrusted` | Reads the context, reads one byte through each pointer, and returns 0. The loads handle faults, so there is no NULL test | Lookup hooks that meet the conditions below, generic hooks, dispatch hooks, call hooks with an untyped argument, and call hooks whose result is a pointer |
+| typed | Global, with typed `const KEY *` and `const VALUE *` | Reads the first field of the context (`ctxRead`: 8 bytes of `bpf_nf_ctx`, whose verifier allows only 8-byte reads, and 4 bytes of the other contexts), tests each pointer for NULL and reads one byte through it, and returns 0 | The default |
+| untrusted | Global, with `const void *` tagged `arg:untrusted` | Reads the context, reads one byte through each pointer, and returns 0. An untrusted pointer is not nullable, so a comparison with zero would be a pointer comparison that loaders without `CAP_PERFMON` may not make; the loads handle faults and read zero from a NULL pointer | Lookup hooks that meet the conditions below, generic hooks, dispatch hooks, call hooks with an untyped argument, and call hooks whose result is a pointer |
 | static | Static, with the original prototype | Only `r0 = 0` and `exit` | Used instead of a hook that would be untrusted, with `StaticUntrusted` |
+
+`checkLookupMap` decides which maps a typed lookup hook can take.
+The map must be a hash, array, per-CPU hash, per-CPU array, LRU hash, LRU per-CPU hash, LPM trie, devmap or devmap hash; other kinds can return special objects, such as the inner map of a map-in-map.
+`checkMapField` requires a key or value type with BTF to have a nonzero size equal to the map's key or value size, and refuses `struct xdp_md`, `struct __sk_buff`, `struct bpf_nf_ctx` and `struct bpf_dynptr`, which have a special pointer ABI as arguments of a global function.
+An LPM trie hook receives the key of the query, not the matched prefix.
 
 A lookup hook becomes untrusted when:
 
 - The map has `BPF_F_RDONLY_PROG` or `BPF_F_WRONLY_PROG`. Devmaps and devmap hashes fall under this, because the kernel sets `BPF_F_RDONLY_PROG` on them at creation.
-- The value's BTF has a field that only helpers and kfuncs may touch, such as `bpf_spin_lock`, `bpf_timer` or a kptr. `specialField` walks the type to find one.
+- The value's BTF has a field that only helpers and kfuncs may touch, such as `bpf_spin_lock`, `bpf_timer` or a kptr. `specialField` walks the type, through nested structs, unions, arrays and typedefs, to find one: `bpf_spin_lock`, `bpf_res_spin_lock`, `bpf_timer`, `bpf_wq`, `bpf_task_work`, `bpf_list_head`, `bpf_list_node`, `bpf_rb_root`, `bpf_rb_node`, `bpf_refcount`, or a pointer tagged `kptr`, `kptr_untrusted`, `kptr_ref`, `percpu_kptr` or `uptr`.
 - The key or value may point to a value of a read-only map. `readOnlyPointers` decides this.
 
 Miss, update, delete, push, pop and peek hooks stay typed, because their key and value normally point to the program's own memory.
@@ -364,7 +373,7 @@ Figure [-@fig:inject-frame-layout] shows the frame of a function that has sites,
 | `FrameRounding` | The unit to which the kernel rounds frame sizes. 16 is the JIT rule of Linux 6.9 and later; 0 and 32 mean the 32-byte rule |
 
 For `inject-run`, `FrameFloors` decides the floor of each function.
-It takes the deeper of the stack depth the verifier reported and the deepest offset that an instruction accesses directly.
+It takes the deeper of the stack depth the verifier reported and the deepest offset that an instruction accesses directly, so that the verifier's removal of fastcall spills cannot make a floor shallower than the original instructions.
 On kernels older than Linux 6.8, a function whose instruction scan is not exact gets no floor, because those kernels do not count accesses at variable offsets in the depth.
 
 `lookupSlots` places the slots below f, the floor rounded down to a multiple of 8:
@@ -537,6 +546,7 @@ Every refusal wraps `ErrRefused` and leaves the input unchanged.
 - A program with a direct stack access below the floor is refused.
 - When a branch offset no longer fits in an int16, the transform drops call sites and tries again, and refuses if it still does not fit.
 - An instruction that calls the program's entry, an unknown reference, and a reference to an already resolved function are refused.
+- A request with `TailCalls` for a program without `bpf_tail_call` is refused, and so is a transform that is left with no hook to generate.
 - `inject-run` excludes programs with an indirect jump, `BPF_JA|BPF_X`, before the trial load.
 - `BuildLookupTargets` returns `ErrCheckerNotApplicable` for instructions with an indirect call, `callx`, because the checker cannot match up the targets.
 

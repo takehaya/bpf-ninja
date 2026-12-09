@@ -312,4 +312,3 @@ supervisor の作りから来る制約をまとめます。
 - [書き換えの検査の構造](injection-verification.md) は、手順 6 と 7 の検査を扱います。
 - [実装の案内](../architecture/README.md) は、inject-run 全体の構造を示します。
 - [診断・検証・制約](../inject-operations.md) は、stderr の診断と失敗時の動作を利用者の側から扱います。
-- [bpf-syscall-hook-design.md](../../en/bpf-syscall-hook-design.md) は、ptrace を選んだ理由を英語で説明します。

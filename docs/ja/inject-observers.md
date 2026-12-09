@@ -333,7 +333,7 @@ static な hook の observer は、`ctx` を含むすべての引数を `u64` �
 `copy_read_only` は `dispatch` と併用できず、コピーには slot の下の stack が必要です。
 
 [hooks file](inject-reference.md#hooks-file-を読む) は、選択を `hook_form` に、それぞれの hook の形を `untrusted`、`copied`、`static` に示します。
-これらの形の背景にある verifier の規則は [lookup-site-injection.md](../en/lookup-site-injection.md#supported-sites-and-trust-boundary) を参照してください。
+これらの形の背景にある verifier の規則は [pkg/inject がプログラムを書き換える手順](internals/inject-pipeline-and-abi.md#typeduntrustedstatic-の-hook-を使い分ける) を参照してください。
 
 ## BTF のない map に型を補う
 

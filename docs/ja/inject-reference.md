@@ -170,7 +170,7 @@ rule が付ける最も長い suffix が、`hook` の長さの上限を決めま
 | `tail_calls` | `_tail_call` | 117 まで |
 
 `calls` の名前は数えません。hook の名前が 127 byte を超える呼び出し先は skip します。
-`info` の bit を含む hook の ABI の全体は、英語の [lookup-site-injection.md](../en/lookup-site-injection.md#automatic-selection) にあります。
+`info` の bit を含む hook の ABI の全体は、[pkg/inject がプログラムを書き換える手順](internals/inject-pipeline-and-abi.md#hook-の種類と引数を知る) にあります。
 
 ## hooks file を読む
 

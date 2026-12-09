@@ -56,8 +56,10 @@ If the supervisor dies, `PTRACE_O_EXITKILL` makes the kernel kill the target.
 `procSet` holds the target and the traced child processes as pidfds.
 On abort, this kills exactly the same process, never an unrelated process that reused the pid.
 
-`tracing.loop` receives stops with `wait4`, and `onStop` dispatches on the kind of stop.
+`tracing.loop` receives stops with `wait4` on any child, and `onStop` dispatches on the kind of stop.
 It handles clone, fork, vfork, exec and seccomp events, and syscall stops.
+It resumes a group stop with `PTRACE_LISTEN`, which keeps the stop, and tells a syscall entry from an exit with `PTRACE_GET_SYSCALL_INFO`.
+Because the wait loop can consume the status of any child, `Run` must not be called from a process that has other children it waits for.
 
 ## Stop only bpf() with a seccomp filter
 
@@ -78,7 +80,7 @@ The action data of a stopped call is `0x4250`.
 `seccompStop` treats a stop with any other data as coming from the target's own filter, and fails the call with `ENOSYS`, as the kernel would.
 Once the filter is installed, the supervisor adds `PTRACE_O_TRACESECCOMP`, `PTRACE_O_TRACEFORK` and `PTRACE_O_TRACEVFORK`.
 Child processes inherit the filter, so the supervisor traces them too.
-It lets their `bpf(2)` calls through without rewriting them.
+It lets their `bpf(2)` calls through without rewriting them, and when the target exits first, it waits for the remaining child processes.
 
 `filterUnusable` keeps stopping on every syscall, without the filter, when:
 
@@ -120,7 +122,7 @@ A call with a larger attr, or whose attr cannot be read, is let through without 
 
 1. `loadNames` reads the program name from the attr and the entry function name from the remembered BTF.
 2. `selectRule` selects a rule. When two rules match, the load is not rewritten, with the reason `selector`.
-3. `loadAttrError` checks the attr with `parseProgAttr`. A load without BTF and func_info, a load whose record sizes are not 8 and 16 bytes, a load with unknown extensions, and a load with instructions that reference a map by fd_array index are not rewritten. If a rule matched, the load goes through unchanged, or gets `EPERM` with `--fail-closed`.
+3. `loadAttrError` checks the attr with `parseProgAttr`. A load without BTF and func_info, a load whose record sizes are not 8 and 16 bytes, a load with unknown extensions, and a load with instructions that reference a map by fd_array index are not rewritten. `checkProgExtensions` refuses the extension fields that hold instruction offsets, such as kernel-side CO-RE records, a token, or a signature over the original instructions. `fd_array` passes through unchanged: the rewrite adds no map or kfunc call, so every index into it keeps its meaning. If a rule matched, the load goes through unchanged, or gets `EPERM` with `--fail-closed`.
 4. `beginRemote` skips the original syscall; everything after this runs from inside the tracee.
 
 A load that matches no rule, without `--lookups-json`, goes through untouched.
@@ -160,13 +162,13 @@ The probe runs once per run, and later loads reuse its result.
 
 1. `programBTF` reads the BTF. If the ID of the remembered BTF matches the ID of the live fd, it uses that BTF; otherwise it reads the BTF from the kernel by ID.
 2. `readEntryName` reads the entry function name again and confirms that the rule still matches.
-3. `extractRaw` reads the instructions, func_info and line_info, issues `BPF_OBJ_GET_INFO_BY_FD` inside the tracee for each map, and opens each map's BTF from the kernel by ID.
+3. `extractRaw` reads the instructions, func_info and line_info, issues `BPF_OBJ_GET_INFO_BY_FD` inside the tracee for each map, and opens each map's BTF from the kernel by ID. The kernel does not report the flags of an inner-map template, so every inner map counts as `BPF_F_RDONLY_PROG`.
 4. `programModules` opens the module BTF from the fd_array of kfunc calls.
 
 `rewriteLoad` does the following inside `guard`, which turns a panic into an error:
 
-1. `listing` lists the map calls and call sites and works out their labels and the fingerprint. The rule's `sites` builds `Drop` from this listing.
-2. `supplyMapTypes` fills in the types of maps without BTF from the `map_btf` ELF file.
+1. `listing` lists the map calls and call sites and works out their labels and the fingerprint. The rule's `sites` builds `Drop` from this listing; a load whose listing fingerprint differs from the one the `sites` entries were copied from gets no hooks.
+2. `supplyMapTypes` fills in the types of maps without BTF from the `map_btf` ELF file. It changes only the hook metadata, never a live map: it refuses a live map that already has BTF, a map whose type, sizes or flags differ from the ELF's, and, through `CheckSuppliedMapTypes`, a type that is not data or that contains a special field.
 3. It builds a `LookupRequestRaw` from the rule and sets the floors, the hook form and `MissFirst`.
 4. `injectcheck.Label` labels the original instructions.
 5. `TransformLookupRawGuarded` rewrites. The tail call probe is also called from here.
@@ -290,7 +292,7 @@ The capture side is described in [Capture data path and ringbuf output](../captu
 - The supervisor binds, with `follow.Listen`, the first free slot among the abstract unix sockets `@bpf-ninja/inject-run/<slot>`. Slots run from 0 to 31.
 - The capture connects to every slot and sends the names of the hooks it follows in `hello`. Each side checks with `SO_PEERCRED` that the other runs as root.
 - `announceInjections` calls `Server.Announce` for each load. `Announce` sends `load` to the captures that follow any hook of that program, and waits for every `ack` or for `HoldDeadline`, which is 1 second.
-- The capture attaches its observers and then returns `ack`. The connection of a capture that misses the deadline is closed, and the load goes on.
+- The capture attaches its observers and then returns `ack`. Captures serialize follower admission and attach with the lock file `/run/bpf-ninja/follow.lock`, waiting at most 1 second for it, and a capture refuses to follow a program that already has a tracing link it does not hold. The connection of a capture that misses the deadline is closed, and the load goes on.
 
 A failed or late observer attach does not refuse the load, even with `--fail-closed`.
 Abstract sockets are per network namespace, so a capture in another namespace gets no notification and finds the program by watching program IDs.
