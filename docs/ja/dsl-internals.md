@@ -77,7 +77,8 @@ keyword は `keywords` の表で決まり、識別子として読んだ綴りが
 `absolute` は表に無く、`TokIdent` として読まれます。
 capture 節の parser だけが、続く整数を見て `absolute` を特別に扱います。
 
-`TokInt` は 10 進か `0x` の 16 進で、64 bit に収まらない値はエラーになります。
+`TokInt` は 10 進、`0x` の 16 進、`0o` の 8 進のいずれかで、64 bit に収まらない値はエラーになります。
+`010` のように先頭に 0 を付けた 10 進の数も、`parseUint` がエラーにします。
 `TokWide` は `int<128>(n)` の形の 1 つのトークンで、下位 64 bit を `Int`、上位を `IntHi` に持ちます。
 `TokValue` は値モードで読んだ literal で、分類した `*ast.Value` を `Value` に持ちます。
 
@@ -102,6 +103,7 @@ parser は、角括弧の中で比較演算子の右辺を読むときと、`in 
 where 節の network literal は、`parseWherePrimary` の中で別の方法で読みます。
 parser は直前のトークンを読み始めた位置の `Snapshot` を `preCurSnap` に保持しています。
 `tryNetworkLiteral` はこの位置に `Restore` で戻って `NextValue` で読み直し、結果が IPv4、IPv6、MAC、CIDR のいずれかなら literal として採用します。
+読み直す前に、`Next` は literal の先頭の数字を `readInt` で読んでいます。`08:00:27:00:00:01` の `08` のように整数として読めない数字でも、`atNetworkLiteral` がその位置の値を network literal と判定すれば、`readInt` はエラーにしません。
 それ以外なら位置を戻して `Next` で読み直し、整数、`int<128>(n)`、field path のいずれかとして続けます。
 
 ### 2.3 層の列と量化子を組み立てる
