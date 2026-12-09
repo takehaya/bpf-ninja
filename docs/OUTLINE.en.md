@@ -49,6 +49,7 @@ outline that covers the subject until then.
 - [Offline processing with raw-dump, convert and merge](docs/en/examples/offline-output.md) | Converting and merging the output of a fast raw dump afterwards
 - [Performance tuning](docs/en/tuning.md) | Measuring where records are lost, and what each performance and diagnostic flag changes and costs
 - [Troubleshooting](docs/en/troubleshooting.md) | Problems at startup, captures with no packets and incomplete output
+- [Functions missing from a loaded program](docs/en/attach-troubleshooting.md) | What to do when a function cannot be attached, for example after `Subprog <name> doesn't exist`: availability reasons and several targets
 
 ## Part 2: CLI and DSL reference
 

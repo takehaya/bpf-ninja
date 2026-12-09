@@ -20,7 +20,7 @@ A name in BTF does not make a function attachable.
 | `not_in_target_program` | The BTF has only an external declaration, with no body in this target. |
 | `unknown` | bpf-ninja could not check membership, for example because reading `func_info` was denied or is unsupported. |
 
-A function count of zero means the loader did not supply `func_info`, or the caller lacks `CAP_BPF`.
+A `func_info` record count of zero means the loader did not supply `func_info`, or the caller lacks `CAP_BPF`.
 An `unknown` target still goes through kernel validation; a failed load keeps its verifier error and full log.
 bpf-ninja never guesses a name or redirects a request to another program.
 

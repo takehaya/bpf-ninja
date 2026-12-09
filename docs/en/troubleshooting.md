@@ -45,14 +45,14 @@ A name in BTF does not make a function attachable.
 | `not_in_target_program` | The BTF has only an external declaration, and this target has no body for the function |
 | `unknown` | Membership in `func_info` could not be checked, for example because reading it was denied or is unsupported |
 
-If the number of functions is 0, the loader did not pass `func_info`, or the caller lacks `CAP_BPF`.
+If the `func_info` record count is 0, the loader did not pass `func_info`, or the caller lacks `CAP_BPF`.
 `unknown` targets are still validated by the kernel. If the load fails, keep the original verifier error and the whole log.
 bpf-ninja does not guess similar names or move the request to another program.
 
-On some kernels, when a static or global BPF subprogram contains `bpf_tail_call` and also calls another BPF subprogram, the information about tail-call reachability is lost, and the JIT code crashes after attach even though the load succeeded.
+On some kernels, when a static or global BPF subprogram contains `bpf_tail_call` and also calls another BPF subprogram, the information about tail-call reachability is lost. The JIT code then crashes after attach even though the load succeeded.
 Adding hook calls with `inject-run` can create this instruction structure.
-Only when the rewrite would create the structure where the original program did not have it, `inject-run` tests a native program once with `BPF_PROG_TEST_RUN` without attaching it, and rejects the affected hook sites if it detects the problem or cannot decide the result.
-Other sites are kept, and if none remain, the usual failure policy applies.
+Only when the rewrite would create the structure where the original program did not have it, `inject-run` runs a small native probe program once with `BPF_PROG_TEST_RUN`, without attaching it. If the probe detects the problem or its result cannot be decided, `inject-run` rejects the affected hook sites.
+Other sites are kept. If none remain, the usual failure policy applies.
 
 ### Functions missing from func_info
 
@@ -77,8 +77,8 @@ If the check cannot be made, it records `dead_check_error` and does not guess th
 - When you give a single pair of program and function and the function cannot be used, bpf-ninja fails with a detailed explanation. The same applies when you repeat the same `--func`.
 - When you give several different `--func` flags or several programs, bpf-ninja skips the targets that cannot be used.
   When the static context proof rejects a target, or the kernel rejects the observer of a target, only that target is skipped, and observers already attached to other targets stay attached.
-  bpf-ninja prints a short reason for each target. It prints to stderr the number of skipped targets, separately for functions missing from `func_info`, external declarations, static context rejections and observer load failures.
-  When targets are skipped at load time, it also prints `PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`, a stable key/value line that scripts can read.
+  bpf-ninja prints a short reason for each target. It also prints to stderr the number of skipped targets, separately for functions missing from `func_info`, external declarations, static context rejections and observer load failures, in a line that starts with `Skipped N target(s):`.
+  When targets are skipped at load time, it also prints `warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`, a stable key/value line that scripts can read.
   The `capturing (...)` line that follows shows only the attached targets.
   With `--record`, the interface slot of a rejected target is kept so that the site IDs that follow do not change, but its pcapng interface name gets the prefix `SKIPPED:`.
 - A function name missing from the BTF of some of the programs is skipped without a warning.
