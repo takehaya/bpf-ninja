@@ -334,7 +334,7 @@ To capture packets at one site only, see [Capture at one site](inject-hook-captu
 ```
 
 `auto` hooks every supported call of the observed ops, with one hook per map and op.
-The observed ops are exactly those that `ops` lists. In a rule written with `hook`, like this one, a rule without `ops` observes lookups.
+The observed ops are exactly those that `ops` lists. In a rule written with `hook`, like this one, leaving out `ops` observes lookups.
 `maps` limits the rule to the named maps; calls on other maps run unchanged.
 `ops` picks the calls, and the results of those calls, that call a hook.
 

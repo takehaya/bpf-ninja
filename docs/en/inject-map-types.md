@@ -30,7 +30,7 @@ A relative path is relative to the supervisor's working directory, and the super
 It parses as ELF the same bytes whose hash it checked.
 
 What gets supplied is the BTF of the generated hook.
-A supplied type must be plain data, also through typedefs and qualifiers. A type with a special field such as a spin lock, a timer or a kptr is refused, and so are `xdp_md`, `__sk_buff`, `bpf_nf_ctx` and `bpf_dynptr`, which have a special pointer ABI.
+A supplied type must be plain data, looking through typedefs and qualifiers. A type with a special field such as a spin lock, a timer or a kptr is refused, and so are `xdp_md`, `__sk_buff`, `bpf_nf_ctx` and `bpf_dynptr`, which have a special pointer ABI.
 Because of these limits, the supplied types change only the hook metadata: the generated instructions, the trust in pointers and the decision to copy a value stay the same.
 `inject-run` never loads the ELF's instructions or maps, and leaves the live map, its contents and its BTF alone.
 With the types added to the BTF of the generated program, `--list-params --members` and `--arg-filter` can use the members.
