@@ -402,8 +402,6 @@ packet の取得には、次の制約があります。
 
 - cgroup_skb と netfilter のプログラムでは packet が network header から始まるので、`--func` の record には Ethernet header がありません。
 
-これらの制約をなくすための作業は [bpf-syscall-hook-design.md](../en/bpf-syscall-hook-design.md#remaining-work) にあります。
-
 ## kernel の要件を確かめる
 
 | 必要なもの | 用途 | kernel |

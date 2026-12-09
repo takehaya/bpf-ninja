@@ -287,7 +287,7 @@ func TestLookupELFGates(t *testing.T) {
 // a 3-slot hook; TailCalls 6 per tail call (7 outside the entry function) and
 // a 3-slot hook. With Dispatch: 11 per lookup site, Entry 6 in the prologue,
 // 9 per tail call (10 outside the entry function), and one hook of 6 slots, 2
-// when static. docs/en/lookup-site-injection.md states the same formula.
+// when static.
 func TestLookupInsertedSlots(t *testing.T) {
 	auto := func(edit func(*LookupRequest)) LookupRequest {
 		req := autoReq()

@@ -1,0 +1,70 @@
+# 0001 Zero-copy flush in the fast reader
+
+- Status: Rejected
+- Date: 2026-07-07
+
+## Background
+
+When the capture throughput limit was isolated at high rates (about 1.6 to 1.8 Mpps, 64 logical CPUs, Intel E810), the bottleneck turned out to be neither storage, nor serialization, nor `write(2)`.
+Throughput did not change with `--null-output`, and was about the same as writing pcap-ng to disk with `-w`.
+The bottleneck was the per-record processing in the user-space reader.
+
+That per-record processing contained a copy that looked removable.
+`batchBuilder.add` in `internal/capture/capture.go` copies each packet's payload into a per-shard arena (`b.arena = append(b.arena, pkt.Data...)`).
+The hypothesis was that removing this copy and writing to pcap directly from the mmapped ring would lower the per-record cost.
+
+## Why the copy exists
+
+The copy is deliberate. It came in with commit #43, "copy packet payload into a per-shard arena to stop batch aliasing".
+`fastrb.Reader.ReadBatch` in the fast reader advances the consumer position in one step at the end of the loop that walks the records.
+The caller, `RunShardsFast`, runs `flush` (the pcap write) after `ReadBatch` returns.
+The consumer position therefore advances before the flush; once it has advanced, the kernel sees the slot as free, and the producer (BPF) can overwrite it.
+If `add` kept `Packet.Data` as a reference into the ring instead of copying it, the data would already be overwritten at flush time.
+That is why the payload is saved to the arena.
+
+## What was implemented
+
+Zero copy was achieved by committing the consumer position late:
+
+- `fastrb.Reader` gained `ReadBatchPeek`, which walks up to N records without advancing the position, and `Commit`, which publishes the position.
+- `RunShardsFast` became a loop of `ReadBatchPeek` (into the batch as ring references, without copying), then `flush`, then `Commit`.
+- N was fixed at the existing batch width (256). This keeps the slots the producer sees as unconsumed within one batch, so the producer is not starved during a flush.
+- Burst tolerance drops with a slow sink, so the mode was made opt-in as `--zero-copy` (which requires `--fast-reader`).
+
+Correctness was confirmed.
+A pcap taken with `--zero-copy` read correctly with 0 corruption, and the existing aliasing regression test stayed green.
+
+## Measurements
+
+`--fast-reader` (arena copy) and `--fast-reader --zero-copy` were measured alternately under the same load, over an effective 12-second window.
+
+| Packet length | fast-reader (arena copy) | fast-reader --zero-copy |
+|---|---|---|
+| 128B | 1.21〜1.25 Mpps | 1.26 Mpps |
+| 64B | 1.22〜1.24 Mpps | 1.16 Mpps |
+
+The difference was about the size of the measurement noise, with no significant improvement.
+At 64B throughput was slightly lower.
+
+## Decision and reasons
+
+Zero copy is not adopted.
+
+The per-record payload copy was not the bottleneck.
+Copying 128B stays within the L1 cache and takes a few ns, which disappears among the other fixed per-record work: reading each field in `ParseRawSample`, calling `time.Unix`, appending the `Packet` value, and running the batch and flush loops.
+Per-record processing was correctly identified as the bottleneck, but the copy was a small share of it.
+Smaller packets mean less to copy, and the change did not help more at 64B than at 128B either.
+
+For the few percent it might gain, `--zero-copy` does not justify its complexity: a two-step peek/commit API, and the side effect of tying ring release to sink speed.
+
+## Next steps
+
+To raise per-record throughput further, measure these instead of the copy:
+
+- Making the fixed per-record work lighter: moving the field reads of `ParseRawSample` and the `time.Unix` conversion to batch granularity, reducing copies of the `Packet` value, and so on.
+- Splitting drain from parse and write into a pipeline: the mmap drain on the producer core, parsing and writing on another core, handed over through an SPSC queue. The argument for moving the reader to another core applies here.
+
+## References
+
+- Isolating the bottleneck, and the map-in-map setup: [../capture-datapath.md](../capture-datapath.md)
+- The commit that added the copy: #43 "copy packet payload into a per-shard arena to stop batch aliasing"

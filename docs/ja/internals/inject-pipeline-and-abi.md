@@ -551,4 +551,3 @@ API の詳細は [typed-injection.md](../../en/typed-injection.md) にありま�
 - [書き換えの検査の構造](injection-verification.md) は、変換の結果を検査する仕組みを扱います。
 - [実装の案内](../architecture/README.md) は、inject-run 全体の構造とコードの対応を示します。
 - [inject-run でロード時に hook を追加する](../inject-run-guide.md) と [診断・検証・制約](../inject-operations.md) は、利用者向けの操作を扱います。
-- [lookup-site-injection.md](../../en/lookup-site-injection.md) は、ライブラリ API の英語の説明です。

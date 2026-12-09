@@ -170,7 +170,7 @@ The longest suffix a rule appends limits the length of `hook`:
 | `tail_calls` | `_tail_call` | Up to 117 |
 
 A `calls` name does not count: a callee whose hook name would be longer than 127 bytes is skipped.
-[lookup-site-injection.md](lookup-site-injection.md#automatic-selection) describes the full hook ABI, including the bits of `info`.
+[How pkg/inject rewrites a program](internals/inject-pipeline-and-abi.md#hook-kinds-and-arguments) describes the full hook ABI, including the bits of `info`.
 
 ## Hooks file
 

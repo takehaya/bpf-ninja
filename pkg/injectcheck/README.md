@@ -42,7 +42,7 @@ The checker verifies that the prelude copies the named source; it does not prove
 For map calls, omission selects the existing entry-frame path; the older P4 tail-call shape may instead initialize a callee frame directly from helper R1.
 For a lookup, `any` requires the hook on both the hit and miss paths.
 For a lookup site, `Args` lists what the planned hook takes from R1 on (`ctx`, then `site`, `key`, `value` and `map` as the hook has them), and `SitePC` the immediate of its `site` argument.
-Only the five lists a lookup hook can have are valid: typed with or without `site`, a typed miss without `value`, and generic `ctx, site, key, value, map`.
+Only the five lists a lookup hook can have are valid: two typed lists, with or without `site`; two typed miss lists without `value`, with or without `site`; and generic `ctx, site, key, value, map`.
 Each lookup hook call must then pass those roles in that order, with no argument register set past the last one; `inject.BuildLookupTargets` fills them from the plan.
 In a wrapper every role is bound exactly, `value` to the helper's R0.
 At an unwrapped site `value` is bound less tightly: it may be the helper's R0 or any stack pointer below the site's map slot, not exactly the copy the plan made.
@@ -114,12 +114,12 @@ A callee-frame site must initialize its context slot in the helper prelude from 
 A callback site's function must instead start with `ldx r0, [param + entry_floor - 8 - arg]; stx [floor - 8], r0`, with function references landing on the load and branches landing after the store.
 For such a function the checker re-derives the premise from the original stream: the site is reachable from the function's start without a call, the function is never called directly, and every reference to it is reachable from instruction 0, loaded into R2 with the same `bpf_loop` or `bpf_for_each_map_elem` call as its next call, with R3 formed as `arg` by straight-line code that nothing else writes R3 in, atomics and legacy packet loads included, and that no branch enters.
 The site and the start must have the same frame floor, no frame floor may start inside the entry or a callback after its start, `arg` may not be below the entry floor, entry sites may not name a context source, and the program must have no u32 region, which saves R0 in a context slot.
+That the function is static, and that the entry's slot holds the context, rest on the transformer's proof and on the stack floors, which must cover the callback's writes into the entry frame through `callback_ctx`.
+Unreferenced exception callbacks are outside this frame-identification premise.
 A site with a `pass` premise has no context initialization in its prelude; each function in the list must start with `stx [floor - 8], reg`.
 Unless the function is `saved`, every original call to it must be preceded by `ldx reg, [caller_floor - 8]`, where the caller is the entry or another function in a `pass` list, and the checker re-derives the premise: the site is reachable from the first function's start, each function is called directly and never referenced as a callback, and no path in it reads `reg` before writing it (by the checker's own liveness, not the transformer's analysis: a helper reads its argument registers, an unknown helper or a kfunc R1-R5, a legacy packet load every register, a subprogram call what the callee reads).
 A `saved` function's register is its own context parameter, which rests on the transformer's proof like `Reg` and `Slot`.
 The site, the call and its caller must have the same frame floor, no frame floor may start inside such a function after its start, nor inside the entry when the entry passes the context, and the program must have no u32 region.
-That the function is static, and that the entry's slot holds the context, rest on the transformer's proof and on the stack floors, which must cover the callback's writes into the entry frame through `callback_ctx`.
-Unreferenced exception callbacks are outside this frame-identification premise.
 
 Acceptance covers the **compared projection**: decoded instruction fields, references, resolved edges and the checked insertion rules.
 In-memory originals must also retain identical CO-RE, kconfig, kfunc and ksym metadata pointers at every correspondence; none is permitted in inserted regions, including hooks.
@@ -175,7 +175,7 @@ The trusted premises, including targets, are echoed with the verdict.
 | Outcome | Type | CLI exit | Examples |
 | --- | --- | --- | --- |
 | Accepted | nil | 0 | All checked rules hold |
-| Input error | `*InputError` | 2 | Malformed JSON; missing/null required field; empty original/mapping; mapping length/order error; invalid/overlapping hook ranges; absent or malformed target plan; a call target the transformer never plans (at the first instruction of a callback or of a function the context is passed to, or right before or after another call), at a helper that runs or registers a callback, or passing a register its callee does not read; floor outside [-512,0]; invalid original register or CFG; unsupported format |
+| Input error | `*InputError` | 2 | Malformed JSON; missing/null required field; empty original/mapping; mapping length/order error; invalid/overlapping hook ranges; absent, malformed or duplicate target plan; a call target the transformer never plans (at the first instruction of a callback or of a function the context is passed to, or right before or after another call), at a helper that runs or registers a callback, or passing a register its callee does not read; floor outside [-512,0]; invalid original register or CFG; unsupported format |
 | Rejected transformation | `*Rejection` | 1 | Changed instruction/reference/edge; unplanned call or missing planned call; unsafe inserted store, branch, register effect or hook; metadata change; associated map |
 
 Decode/file/usage errors go to stderr; structural input errors found by validation also receive a JSON verdict.
