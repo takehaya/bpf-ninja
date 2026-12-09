@@ -50,6 +50,7 @@ A wrapped site needs `Args`; without them other sites keep only the provenance r
 The caller must use `inject.BuildLookupTargets` or derive the same data from the plan, never from transformed call references.
 `BuildLookupTargets` returns `inject.ErrCheckerNotApplicable` for an indirect `callx`, whose target it cannot pair.
 `inject-run` loads that substituted stream without validation by default and refuses it only with `--fail-closed`.
+With `--validate-regions`, `inject-run` treats it as a checker rejection, because the rewrite would otherwise load unvalidated.
 The checker checks its range and direct RFP accesses, but cannot establish the alias audit from the instruction projection.
 An indirect jump (`BPF_JA|BPF_X`) in either stream is rejected with `indirect_jump`, because its targets are in a map outside both streams.
 
@@ -131,6 +132,7 @@ Check before map association, using a shared, unchanged external symbol/FD bindi
 Numeric FDs are identifiers in that namespace, not transferable live maps.
 
 A call target (a target whose `Args` is a call-hook list) is accepted only after a helper outside the map helpers, the tail call and the helpers that run or register a callback (ids 164, 170, 180, 181, 209), or after a kernel-function call.
+A call-hook list is `ctx, site, ret` or `ctx, site, arg, ret`. `ret` is the callee's R0. `arg` is the callee's argument register that the target names in `arg_reg`, one of R1 to R5, saved in the key slot before the call. `arg_reg` is set exactly when the list contains `arg`, and for a helper it must be a register the helper reads.
 For kernel functions the no-callback, no-lock and returns-once premises are enforced by the transformer's deny-list, because the checker sees a BTF id but not the kernel function's name.
 The safety of an accepted call hook rests on the hook-body check (P7: the body only loads) and on the postlude checks that restore R0 and keep R6-R9 and the stack above the floor, not on the kernel refusing the load.
 
@@ -185,8 +187,8 @@ The kinds distinguish empty original, empty mapping, length mismatch and invalid
 
 Run `go test ./pkg/injectcheck ./pkg/inject ./cmd/inject-check`.
 `TestPairCorpus` builds the CLI and compares its complete verdict with the API and expected `{accepted, kind}` for the committed format 2 pair JSON corpus, including seven accepted configurations and all eleven mutations.
-`TestTranslationValidationSubprogramContextPairCorpus` round-trips accepted register and slot premises through format 3 and rejects a different register, a different slot, and a missing matching initialization.
 This is the scope of the committed CLI/API agreement evidence.
+`TestTranslationValidationSubprogramContextPairCorpus` round-trips accepted register and slot premises through the current format, `injectcheck.FormatVersion`, and rejects a different register, a different slot, and a missing matching initialization.
 `TestTranslationValidationEquivalence` compares checked site counts and certificate hook names against the plan, including entry-only hooks, and reports site-bearing and zero-site fixtures separately.
 The dependency test rejects a direct or transitive dependency on `pkg/inject` from the checker or CLI.
 
