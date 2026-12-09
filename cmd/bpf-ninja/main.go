@@ -188,7 +188,7 @@ func rootFlags() []cli.Flag {
 		&cli.IntFlag{
 			Name:  "ringbuf-size",
 			Value: 64,
-			Usage: "total ringbuf capacity in MiB (power of two, at most 2048); in sharded modes split evenly across CPUs",
+			Usage: "total ringbuf capacity in MiB (power of two, at most 2048); in sharded modes split evenly across the possible CPUs, with at least 64 KiB per shard and each share rounded down to a power of two",
 		},
 		&cli.BoolFlag{
 			Name:  "legacy-timestamp",
@@ -220,7 +220,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:  "no-wakeup",
-			Usage: "set BPF_RB_NO_WAKEUP on every ringbuf submit, so the kernel never wakes the reader; each fast-reader shard then polls every 1 ms, even when idle, instead of waiting up to 50 ms for a quarter of its ring to fill. requires --fast-reader",
+			Usage: "set BPF_RB_NO_WAKEUP on every ringbuf submit, so the kernel never wakes the reader; each fast-reader shard then polls every 1 ms, even when idle, instead of being woken each time its backlog crosses another quarter of its ring and waiting at most 50 ms otherwise. requires --fast-reader",
 		},
 		&cli.BoolFlag{
 			Name:  "busy-poll",
