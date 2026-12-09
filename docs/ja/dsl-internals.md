@@ -13,21 +13,19 @@ host が渡すものと受け取るものは [host ABI リファレンス](host-
 
 入口は `pkg/kunai/compile.go` の `Compile` です。
 `Compile` は `dslvocab.Bundled` で同梱の vocab を読み、`CompileWithVocab` に渡します。
-`CompileWithVocab` は次の 3 つの関数を順に呼び、どの段のエラーもそのまま返します。
+`CompileWithVocab` は 3 つの関数を順に呼び、どの段のエラーもそのまま返します。
+図[-@fig:kunai-compile-pipeline]は、vocab の読み込みを含めた 4 つの段と、段の間を流れる値を示します。
 
-```
-expr string
-  │  parser.Parse(expr, "", reservedLabels(caps))
-  ▼
-*ast.Filter                  名前は文字列のままです
-  │  resolve.ResolveWithOptions(f, v, caps.Lang.Action,
-  │      resolve.Options{PacketStartsAtL3: caps.Host.PacketStartsAtL3})
-  ▼
-*ir.Program                  各層が *vocab.ProtocolSpec に束ねられています
-  │  codegen.Gen(prog, caps)
-  ▼
-codegen.Output               Main、Callbacks、Capture、Extractions、Warnings、WireFrame
-```
+![kunai.Compile が式を codegen.Output にするまでの 4 つの段](../figures/svg/kunai-compile-pipeline.svg){#fig:kunai-compile-pipeline width=140mm}
+
+| 番号 | 呼び出し | 返す値 |
+|---:|---|---|
+| 1 | `dslvocab.Bundled()` | `map[string]*vocab.ProtocolSpec` です。`protocols.FS` の `.p4` を `vocab.Load` で読んだ結果です。 |
+| 2 | `parser.Parse(expr, "", reservedLabels(caps))` | `*ast.Filter` です。名前は文字列のままです。 |
+| 3 | `resolve.ResolveWithOptions(f, v, caps.Lang.Action, resolve.Options{PacketStartsAtL3: caps.Host.PacketStartsAtL3})` | `*ir.Program` です。各層が `*vocab.ProtocolSpec` に束ねられています。 |
+| 4 | `codegen.Gen(prog, caps)` | `codegen.Output` です。`Main`、`Callbacks`、`Capture`、`Extractions`、`Warnings`、`WireFrame` を持ちます。 |
+
+図の右の枠は、各段が `caps` から受け取る値です。
 
 `reservedLabels(caps)` は、parser が `@label` として拒む名前の集合を決めます。
 `caps.Lex.ReservedLabels` が nil でなければそれを使います。

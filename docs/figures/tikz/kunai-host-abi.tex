@@ -1,0 +1,63 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1mm, y=1mm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\footnotesize,
+  text=ink,
+  host/.style={rectangle, rounded corners=2.5pt, draw=blue, fill=blue!7, line width=0.65pt, align=center, inner sep=3pt, minimum height=8mm},
+  kunai/.style={rectangle, rounded corners=2.5pt, draw=teal, fill=teal!8, line width=0.65pt, align=center, inner sep=3pt, minimum height=8mm},
+  flow/.style={-{Stealth[length=2mm]}, draw=ink, line width=0.7pt},
+  place/.style={-{Stealth[length=2mm]}, draw=teal, line width=0.7pt},
+  value/.style={-{Stealth[length=2mm]}, draw=slate, line width=0.7pt, dashed},
+  lbl/.style={font=\sffamily\scriptsize, text=slate, fill=white, inner sep=1pt},
+  frame/.style={rounded corners=4pt, dashed, line width=0.6pt},
+  ftitle/.style={font=\sffamily\scriptsize\bfseries, anchor=north west, inner sep=1pt},
+  side/.style={font=\sffamily\small\bfseries, anchor=base}
+]
+  % column centres
+  \def\H{30}  \def\K{113}
+  \node[side, text=blue] at (\H,10) {host};
+  \node[side, text=teal] at (\K,10) {\texttt{pkg/kunai}};
+
+  % compile time
+  \node[host, text width=62mm] (caps) at (\H,0) {\texttt{codegen.Capabilities\{Lex, Lang, Host\}}};
+  \node[kunai, text width=46mm] (compile) at (\K,0) {\texttt{kunai.Compile(expr, caps)}};
+  \draw[flow] (caps) -- node[above, lbl] {\texttt{expr}, \texttt{caps}} (compile);
+
+  % the wrapper, top to bottom in instruction order
+  \node[host,  text width=62mm] (w1) at (\H,-27) {packet window\\R0 = first byte, R1 = end of the readable bytes};
+  \node[kunai, text width=62mm] (w2) at (\H,-40) {\texttt{Main}\\leaves the result in R2};
+  \node[host,  text width=62mm] (w3) at (\H,-53) {\texttt{filter\_result}: branch on R2\\1 accept, 0 reject};
+  \node[host,  text width=62mm] (w4) at (\H,-65) {set lookups, capture};
+  \node[host,  text width=62mm] (w5) at (\H,-76) {last \texttt{Return}};
+  \node[kunai, text width=62mm] (w6) at (\H,-87) {\texttt{Callbacks}};
+  \begin{pgfonlayer}{background}
+    \node[frame, draw=blue!70, fill=blue!3, inner xsep=5pt, inner ysep=4pt, yshift=5pt, minimum height=80mm,
+      fit=(w1)(w6)] (wrap) {};
+  \end{pgfonlayer}
+  \node[ftitle, text=blue] at ([xshift=2pt, yshift=-1.5pt]wrap.north west) {wrapper program, in instruction order};
+
+  % what Compile returns
+  \node[kunai, text width=40mm] (o1) at (\K,-40) {\texttt{Main}};
+  \node[kunai, text width=40mm, fill=white] (o2) at (\K,-63.5) {\texttt{Capture}, \texttt{Extractions},\\\texttt{Warnings}, \texttt{WireFrame}};
+  \node[kunai, text width=40mm] (o3) at (\K,-87) {\texttt{Callbacks}};
+  \begin{pgfonlayer}{background}
+    \node[frame, draw=teal!70, fill=teal!4, inner xsep=5pt, inner ysep=4pt, yshift=5pt, minimum height=67mm,
+      fit=(o1)(o3)] (out) {};
+  \end{pgfonlayer}
+  \node[ftitle, text=teal] at ([xshift=2pt, yshift=-1.5pt]out.north west) {\texttt{codegen.Output}};
+  \draw[flow] (compile.south) -- (compile.south |- out.north);
+
+  \draw[place] (o1) -- (w2);
+  \draw[place] (o3) -- (w6);
+  \draw[value] (o2.west) -- node[above, lbl] {values} (o2.west -| wrap.east);
+\end{tikzpicture}
+\end{document}

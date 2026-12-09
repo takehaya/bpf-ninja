@@ -6,22 +6,22 @@ capture の経路を変更する開発者が、各段階の処理とコードの
 
 ## 全体の流れをつかむ
 
-1 つの packet は、次の 5 つのステージを順に通ります。
+1 つの packet は、5 つのステージを順に通ります。
+図[-@fig:capture-datapath-stages]は、hook から出力までの経路をステージの番号とともに示します。
 
-```
-target プログラムの関数、または --mode xdp の netdev
-   │  fentry と fexit の observer、または XDP プログラムが動きます
-   ▼
-ステージ 1  フィルター     引数の条件、set の lookup、kunai または cBPF の式を評価します
-   ▼
-ステージ 2  ring への書き込み  reserve、metadata と record block と packet の書き込み、submit を行います
-   ▼
-ステージ 3  CPU ごとの ring   ARRAY_OF_MAPS が CPU の枠ごとの RingBuf を引きます
-   ▼
-ステージ 4  reader          shard ごとの goroutine が読み、batch にして sink へ渡します
-   ▼
-ステージ 5  writer          pcap-ng の shard file、標準出力、raw-dump のいずれかに書きます
-```
+![packet が hook から出力に届くまでの 5 つのステージ](../figures/svg/capture-datapath-stages.svg){#fig:capture-datapath-stages width=150mm}
+
+| ステージ | 名前 | 処理 |
+|---:|---|---|
+| 1 | フィルター | 引数の条件、set の lookup、kunai または cBPF の式を評価します。 |
+| 2 | ring への書き込み | reserve、metadata と record block と packet の書き込み、submit を行います。 |
+| 3 | CPU ごとの ring | `ARRAY_OF_MAPS` が CPU の枠ごとの `RingBuf` を引きます。 |
+| 4 | reader | shard ごとの goroutine が読み、batch にして sink へ渡します。 |
+| 5 | writer | pcap-ng の shard file、標準出力、raw-dump の file のいずれかに書きます。 |
+
+経路の入口は、target プログラムの関数か、`--mode xdp` の netdev です。
+関数では fentry と fexit の observer が動き、netdev では XDP プログラムが動きます。
+ステージ 5 には `--split-by-tag` と `--null-output` の経路もあり、[ステージ 5 で出力を書く](#ステージ-5-で出力を書く) の表に並べています。
 
 ステージ 1 と 2 は、kernel の中で動く 1 本の BPF プログラムです。
 `pkg/kunai` が生成するのは、ステージ 1 の式の命令列だけです。
@@ -915,17 +915,20 @@ follow は、`--no-follow` がなく、`--mode` が 1 つの capture で有効�
 - message は 1 行に 1 つの JSON object です。`type` は `hello`、`load`、`ack`、`resume` のいずれかです。
 - `hello` の `version` が `follow.Version` と違う相手とは通信しません。
 
-```
-capture                                   inject-run
-   │  hello{version, hooks}  ───────────▶  │
-   │  ◀───────────────────  hello{version} │
-   │                                       │  hook を持つプログラムのロードで loader を止めます
-   │  ◀───────  load{seq, prog_id, hooks}  │
-   │  observer を attach します            │
-   │  ack{seq}  ────────────────────────▶  │
-   │  ◀──────────────  resume{seq, held}   │
-   │                                       │  全 capture の応答か期限のあとで loader を進めます
-```
+図[-@fig:follow-load-sequence]は、1 つの capture と 1 つの `inject-run` が交わす message を、番号の順に示します。
+
+![capture と inject-run が load の通知を交わす順序](../figures/svg/follow-load-sequence.svg){#fig:follow-load-sequence width=140mm}
+
+| 番号 | 動く側 | 内容 |
+|---:|---|---|
+| 1 | capture | 接続の直後に `hello` を送り、`version` と、追う hook 名の `hooks` を伝えます。 |
+| 2 | `inject-run` | `hello` で自分の `version` を返します。 |
+| 3 | `inject-run` | hook を持つプログラムのロードで loader を止めます。 |
+| 4 | `inject-run` | `load` で `seq`、`prog_id`、`hooks` を知らせます。 |
+| 5 | capture | 知らされたプログラムに observer を attach します。 |
+| 6 | capture | `ack` を同じ `seq` で返します。 |
+| 7 | `inject-run` | `resume` を同じ `seq` で送り、loader が `ack` まで止まっていたかを `held` で伝えます。 |
+| 8 | `inject-run` | 全 capture の応答か期限のあとで loader を進めます。 |
 
 `inject-run` の側では、`announceInjections` が `syscallhook.Options.OnInject` を包み、load ごとに `Server.Announce` を呼びます。
 
