@@ -80,7 +80,7 @@ vocabulary は、P4-16 の部分集合である p4lite で書かれています�
 bpf-ninja は、これを XDP、tc、cgroup-skb、netfilter の fentry と fexit、または `--mode xdp` の XDP プログラムに組み込んで kernel にロードします。
 固定の chain は Linux 5.8 以降で動きます。
 quantifier の `+` と `*`、上限が 4 を超える `{n,m}`、可変長ヘッダ、alternation は `bpf_loop` と bpf2bpf の呼び出しを使うので、Linux 5.17 以降が必要です。
-機能ごとの要件は [パケットを取得するための条件](getting-started.md#パケットを取得するための条件) にあります。
+機能ごとの要件は [パケットを取得するための条件を確認する](getting-started.md#パケットを取得するための条件を確認する) にあります。
 
 ## 制限を知る
 
@@ -101,9 +101,9 @@ Kunai の式で読める範囲と、使える kernel には次の制限があり
 | 型、演算子、エラーの規則を引く | [Kunai DSL の型と演算の規則を引く](dsl-types.md) |
 | 抽象構文、型付け規則、操作的意味論を読む | [Kunai DSL の形式仕様を読む](dsl-semantics.md) |
 | 同梱の protocol と field を調べる | [同梱プロトコルの一覧](cli/generated/protocols.md) |
-| 新しい protocol を追加する | [P4 で新しいプロトコルを追加する Vocab 開発ガイド](dsl-vocab-authoring.md) |
+| 新しい protocol を追加する | [P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md) |
 | Go のライブラリとして使う | [Kunai Go ライブラリ API](../../pkg/kunai/README.ja.md) |
 | host から渡す値と受け取る出力を調べる | [Kunai の host ABI を引く](host-abi-reference.md) |
 | コンパイラの実装を読む | [Kunai コンパイラのパイプラインを読む](dsl-internals.md)、[vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) |
-| vocabulary に P4-16 を使う理由を読む | [Kunai の vocabulary に P4-16 を使う理由](kunai-overview-article.md) |
+| vocabulary に P4-16 を使う理由を読む | [Kunai の vocabulary に P4-16 を使うのはなぜか](kunai-overview-article.md) |
 | cbpfc と比べた性能を見る | [DSL ベンチ方法論](dsl-benchmark.md) |

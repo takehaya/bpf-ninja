@@ -1,9 +1,9 @@
-# Kunai の vocabulary に P4-16 を使う理由
+# Kunai の vocabulary に P4-16 を使うのはなぜか
 
 Kunai は、protocol の知識を `pkg/kunai/protocols/*.p4` の vocabulary に集めています。
 IPv4 の header がどのような layout か、親の protocol のどの field がどの値のときに次の protocol に進むか、といった知識です。
 このページでは、その vocabulary の書き方に P4-16 の部分集合を選んだ理由を説明します。
-`.p4` の書き方は [P4 で新しいプロトコルを追加する Vocab 開発ガイド](dsl-vocab-authoring.md) を、読み込みの実装は [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) を参照してください。
+`.p4` の書き方は [P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md) を、読み込みの実装は [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) を参照してください。
 
 ## 3 つの書き方を比べる
 

@@ -52,7 +52,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 | `follow_gaps` | `FOLLOW GAP` の報告の数です。開始後にロードされたプログラムの hook が、この capture の observer なしで動いた、または動いた可能性があることを表します |
 | `follow_gap_ms` | ロードから observer の attach までの時間を、gap について合計した値です。単位はミリ秒です。観測されないプログラムでは、ロードから報告までの時間を使います |
 
-## 集計が表す範囲
+## 集計が表す範囲を知る
 
 - 集計は observer の event の数であり、ネットワーク上の packet の数ではありません。複数の関数に attach すると、1 つの packet から複数の event が出ます。
 - 対象は、attach した hook と、起動時に作った possible CPU ごとの shard だけです。
@@ -83,7 +83,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 壊れた shard が残っている場合や出力に失敗した場合は、最終ファイルも ack も成功になりません。
 完了しても、packet の選択、parse の上限、意図した出力の上限が capture の範囲を決めることは変わりません。
 
-## tag の出力を完成させるときの処理
+## tag の出力を完成させるときの処理を知る
 
 [`--finalize-on-del`](cli/output.md#set-del-で-tag-の出力を完成させる---finalize-on-del) で tag の出力を完成させるときは、停止の順序に加えて次の処理を行います。
 

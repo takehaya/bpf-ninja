@@ -26,7 +26,7 @@ TCP options は、kind、length、payload が並ぶ可変長の TLV です。そ
 N 個になると、verifier はどの slot にどの値が入っているかの組み合わせを追います。
 さらに、後で述べる cursor の非収束も重なり、状態の数が爆発します。
 
-## 2. 解決の骨子となる bit accumulator
+## 2. bit accumulator で解決する
 
 N 個の位置を記録する代わりに、評価結果の bit を 1 個の slot に畳みます。
 
@@ -43,7 +43,7 @@ atom は、`<option>.<field> == <const>` の等式 1 個を指します。`MSS.v
 は 1 atom で、`MSS.length == 4` を足すと 2 atom になります。同じ MSS でも、フィールドが違えば
 別の atom です。
 
-## 3. なぜループが収束しないか、そして forget
+## 3. ループが収束しない理由と forget を知る
 
 accumulator にしただけでは、まだ verifier を通りません。`bpf_loop` は、今回のループ先頭の
 状態が前回の状態に含まれる RANGE_WITHIN の関係を判定できたときに、探索を打ち切ります。これが収束です。
@@ -177,7 +177,7 @@ codegen には別に、callback の分岐命令の数を静的に数える tripw
   走らず、acc が 0 のままなので、mask check で拒否されます。bracket だけを畳むときは、
   check が tcp の member の中で走るので、udp の経路は check を通りません。
 
-## 7. 関連するファイルとテスト
+## 7. 関連するファイルとテストを見る
 
 - `pkg/kunai/codegen/acc.go` には `buildAccPlan`、`accMaxAtoms`、`emitAccMaskCheck` があります。`buildAccPlan` は、どの bracket と `where` の項を
   accumulator にするかを判定し、`never`、`folded`、`rest` に振り分け、拒否の理由を返します。
