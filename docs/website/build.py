@@ -332,6 +332,26 @@ def transform_markdown(
     return "\n".join(out_lines) + "\n"
 
 
+ICON_ATTR_RE = re.compile(r'\b(src|srcset)="([^":]*docs/icons/[^"]+)"')
+
+
+def stage_icons(text: str, page: PageEntry, src: Source, src_dir: Path) -> str:
+    """Copy the docs/icons files that a page's raw HTML shows into the book.
+
+    mdBook passes raw HTML through unchanged, so a path such as
+    ../../docs/icons/kunai/logo-w.svg would point outside the built site.
+    """
+    def repl(match: re.Match[str]) -> str:
+        target = ((src.root / page.repo_path).parent / match.group(2)).resolve()
+        staged = target.relative_to(src.root / "docs").as_posix()
+        dest = src_dir / staged
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(target, dest)
+        return f'{match.group(1)}="{posix_relpath(staged, page.staged_path)}"'
+
+    return ICON_ATTR_RE.sub(repl, text)
+
+
 def normalize_and_verify_built_site(
     site_dir: Path,
     books: dict[str, tuple[dict[str, tuple[str, str]], set[str]]],
@@ -602,6 +622,7 @@ def build_book(
                 links,
                 src,
             )
+            rendered = stage_icons(rendered, page, src, src_dir)
         else:
             rendered = stub_markdown(page, counterparts[page.repo_path], outline, links.other_lang)
         dest = src_dir / page.staged_path

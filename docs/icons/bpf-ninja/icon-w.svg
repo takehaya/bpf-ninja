@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <g transform="translate(512,512) scale(0.589849) translate(-1024,-1024.0)">
+
+
+      <!-- Central Blue Observer Prism (exact 45-deg diamond, radius 352, 180-deg symmetric) -->
+      <polygon points="1024,672 672,1024 1024,1376 1376,1024" fill="#0068FF"/>
+      <polygon points="1024,672 672,1024 930,940" fill="#0593FF"/>
+      <polygon points="1024,1376 1376,1024 1118,1108" fill="#0593FF"/>
+      <polygon points="930,940 1208,940 1376,1024 1118,1108 840,1108 672,1024" fill="#148EFF"/>
+      <polygon points="1024,846 930,940 1118,940" fill="#00CCFE"/>
+      <polygon points="1024,1202 1118,1108 930,1108" fill="#0478FF"/>
+      <polygon points="672,1024 930,940 756,1108" fill="#0074FF"/>
+      <polygon points="1376,1024 1118,1108 1292,940" fill="#0074FF"/>
+
+      <path d="M 789 299 L 574 514 L 689 629 L 295 1023 L 749 1477 L 1118 1108 L 756 1108 L 840 1192 L 752 1280 L 496 1024 L 1004 516 Z M 789 433 L 870 514 L 789 595 L 708 514 Z" fill="#FFFFFF" fill-rule="evenodd"/>
+      <path d="M 789 299 L 574 514 L 689 629 L 295 1023 L 749 1477 L 1118 1108 L 756 1108 L 840 1192 L 752 1280 L 496 1024 L 1004 516 Z M 789 433 L 870 514 L 789 595 L 708 514 Z" fill="#00CCA6" fill-rule="evenodd" transform="rotate(180 1024 1024)"/>
+
+  </g>
+</svg>

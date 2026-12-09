@@ -1,7 +1,10 @@
 # bpf-ninja
 
 <p align="center">
-  <img src="docs/images/256px/bpf-ninja-logo-dark-256.png" width="160" alt="bpf-ninja logo">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/icons/bpf-ninja/logo-b.svg">
+    <img src="docs/icons/bpf-ninja/logo-w.svg" width="360" alt="bpf-ninja">
+  </picture>
 </p>
 
 bpf-ninja captures packets at BPF hook points: XDP, tc, cgroup-skb and netfilter.

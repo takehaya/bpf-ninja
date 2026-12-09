@@ -3,7 +3,10 @@
 # kunai
 
 <p align="center">
-  <img src="../../docs/images/256px/kunai-logo-dark-256.png" width="160" alt="kunai logo">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="../../docs/icons/kunai/logo-b.svg">
+    <img src="../../docs/icons/kunai/logo-w.svg" width="280" alt="kunai">
+  </picture>
 </p>
 
 `kunai` is a small Go library that compiles a one-liner packet-filter DSL into target-portable eBPF instructions, using P4-flavoured vocabulary files to describe protocol headers.
