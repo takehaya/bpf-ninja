@@ -27,7 +27,6 @@ rule からこの検出結果を上書きすることはできません。
 ## fentry/fexit の Subprog エラーを調べる
 
 `Subprog <name> doesn't exist` が出た場合は、program ID と、完全に一致する BTF 関数名を確認します。
-bpf-ninja のエラーメッセージは、同じ内容を扱う[ロード済みの program にない関数](attach-troubleshooting.md)のページを案内します。
 
 ```sh
 sudo bpf-ninja -p "$PROG_ID" --list-funcs --json
@@ -36,64 +35,5 @@ sudo bpf-ninja -p "$PROG_ID" --func "$FUNC" --list-params
 
 BTF に名前があるだけでは、attach できるとは限りません。
 `--list-funcs` は、関数ごとに availability の理由を示します。
-
-| 理由 | 意味 |
-|---|---|
-| `present` | BTF type ID がロード済みの `func_info` にあります。attach の時には、カーネルによるほかの検査も受けます |
-| `absent_from_loaded_func_info` | BTF FUNC はありますが、この program の `func_info` にはありません。[次の節](#func_info-にない関数)を参照してください |
-| `missing_btf_func` | 名前が完全に一致する BTF FUNC がありません |
-| `not_in_target_program` | BTF にあるのは外部宣言だけで、この target に関数の本体がありません |
-| `unknown` | 読み取りが拒否された、または対応していないなどの理由で、`func_info` に含まれるかを確認できません |
-
-`func_info` の件数が 0 の場合は、loader が `func_info` を渡していないか、呼び出し元の `CAP_BPF` が足りません。
-`unknown` の対象も、カーネルが検証します。ロードに失敗した場合は、元の verifier error とログ全体を残してください。
-bpf-ninja は、似た名前を推測したり、別の program に付け替えたりしません。
-
-一部のカーネルでは、static または global の BPF subprogram が `bpf_tail_call` と別の BPF subprogram の呼び出しを含むと、tail call の到達可能性を示す情報が失われます。その場合、ロードに成功しても、attach の後に JIT code がクラッシュします。
-`inject-run` が hook の呼び出しを加えると、この命令の構造ができることがあります。
-元の program になかったこの構造を rewrite が作る場合に限り、`inject-run` は検査用の native program を attach せずに `BPF_PROG_TEST_RUN` で一度実行します。問題を検出した場合や結果を判定できない場合は、該当する hook site を拒否します。
-ほかの site は残します。一つも残らなければ、通常の失敗時の方針に従います。
-
-### func_info にない関数
-
-理由だけでは、次の二つの原因を区別できません。
-
-- verifier が今回のロードで到達できないと判断し、関数を除去した。設定で機能を無効にした場合などに起きます。
-  除去された関数の処理は、今回のロードでは実行されません。
-  該当する機能を有効にして program をロードし直すと、観測できます。
-  到達できない static 関数は、どのカーネルでも除去されることがあります。
-  到達できない global 関数が除去されるのは、global subprog の遅延検証に対応するカーネルだけです。
-  この仕組みは Linux 6.8 の [commit 2afae08c9dcb8ac648414277cec70c2fe6a34d9e](https://github.com/torvalds/linux/commit/2afae08c9dcb8ac648414277cec70c2fe6a34d9e) で入りました。古いカーネルに含まれるかは、バックポートの有無によります。
-- 共有 BTF が、別の program に本体のある関数を記述している。
-  この場合は、その program を対象にしてください。
-
-ただし、bpf-ninja が前者を証明できる限られた場合があります。
-`inject-run` は生成した hook を同じロードの `func_info` と照合し、hook がなければ `--hooks-json` に `dead_in_this_load` と `dead_cause` を記録します。
-同じ site を報告する生成 hook がすべてない場合に限り、その site も dead とします。
-照合できない場合は `dead_check_error` を記録し、dead だとは推測しません。
-
-### 複数の関数や program を指定した場合
-
-- program と関数の組を一つだけ指定した場合、その関数が使えなければ、詳しい説明を出して失敗します。同じ `--func` を繰り返した場合も同じです。
-- 異なる複数の `--func` や複数の program を指定した場合は、使えない対象をスキップします。
-  static context の証明が拒否した対象と、対象ごとの observer をカーネルが拒否した対象も、その対象だけをスキップします。すでに別の対象へ attach できた observer は残します。
-  対象ごとに短い理由を警告します。さらに、`func_info` にない関数、外部宣言、static context の拒否、observer のロード失敗に分けて、スキップした件数を `Skipped N target(s):` で始まる行で stderr に出します。
-  load の時に対象をスキップした場合は、`warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N` も出します。スクリプトで読める、安定した key/value 形式の行です。
-  続く `capturing (...)` の行には、attach した対象だけを表示します。
-  `--record` では、後に続く site ID を変えないように拒否した対象の interface slot を残し、その pcapng interface 名に `SKIPPED:` を付けます。
-- 一部の program の BTF にない関数名は、警告なしでスキップします。
-  どの program にもない関数名はエラーになります。
-- 一つも attach できない場合は失敗します。拒否された context を安全だと推測したり、observer の検査を弱めたりはしません。
-- `--list-params --json` は、attach できる対象の配列を出します。各要素は `func`、`id`、`params` を持ちます。
-  スキップした対象は、stderr の警告にだけ出ます。
-- `--json` は一覧の表示だけに効きます。capture の出力は packet data のままです。
-
-### --list-funcs の一覧
-
-- `--list-funcs` は、`func_info` にない関数や外部宣言も含めて、すべての BTF FUNC を一覧に出します。
-- object の BTF を共有する別の program の関数も `absent_from_loaded_func_info` になります。そのため、この理由だけでは verifier が除去したとは判断できません。
-- 各行は、完全に一致する BTF type ID で判定します。同じ名前の関数も、それぞれ固有の availability を持ちます。
-- テキストの出力は、短い理由だけを示します。
-  JSON では、`availability` に `reason` と `btf_func_present` を含めます。さらに、分かっている場合は `func_type_id` を、判定できなかった場合は `detail` を含めます。
-- availability が `unknown` の場合、テキストの出力は、最初に得られた詳細を program ごとに一度表示します。
-- `--list-progs --list-funcs` でも同じ情報を出します。
+理由の読み方、`func_info` にない関数の原因、複数の関数や program を指定したときの扱いは、[ロード済みの program にない関数を調べる](attach-troubleshooting.md) にあります。
+bpf-ninja のエラーメッセージも、このページを案内します。

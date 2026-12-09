@@ -1,4 +1,4 @@
-# ロード済みの program にない関数
+# ロード済みの program にない関数を調べる
 
 fentry や fexit が `Subprog <name> doesn't exist` を報告した場合は、program ID と、完全に一致する BTF 関数名を確認します。
 
@@ -10,12 +10,12 @@ sudo bpf-ninja -p "$PROG_ID" --func "$FUNC" --list-params
 BTF に名前があるだけでは、attach できるとは限りません。
 `--list-funcs` は、関数ごとに availability の理由を示します。
 
-## availability の理由
+## availability の理由を読む
 
 | 理由 | 意味 |
 |---|---|
 | `present` | BTF type ID が、ロード済みの program の `func_info` にあります。attach の時には、カーネルによるほかの検査も受けます。 |
-| `absent_from_loaded_func_info` | BTF FUNC はありますが、この program の `func_info` にはありません。[後の節](#func_info-にない関数)を参照してください。 |
+| `absent_from_loaded_func_info` | BTF FUNC はありますが、この program の `func_info` にはありません。[後の節](#func_info-にない関数の原因を分ける)を参照してください。 |
 | `missing_btf_func` | 名前が完全に一致する BTF FUNC がありません。 |
 | `not_in_target_program` | BTF にあるのは外部宣言だけで、この target に本体がありません。 |
 | `unknown` | `func_info` の読み取りが拒否された、または対応していないなどの理由で、bpf-ninja は含まれるかを確認できませんでした。 |
@@ -32,7 +32,7 @@ bpf-ninja は、名前を推測したり、要求を別の program に向け直�
 最初の引数は、元の関数の stack の床より下に確保した context の slot から来ます。そのため capture は、証明の代わりに `N generated hook(s): context check rests on the stack floor.` を表示します。
 tag のない static 関数には、通常の証明と拒否の扱いがそのまま適用されます。
 
-## func_info にない関数
+## func_info にない関数の原因を分ける
 
 理由だけでは、次の二つの原因を区別できません。
 
@@ -50,7 +50,7 @@ bpf-ninja が前者を証明できる、もっと狭い場合が一つありま�
 site を dead とするのは、その site の生成 hook がすべてない場合だけです。
 照合を終えられない場合は `dead_check_error` を記録し、dead の印を推測で付けることはしません。
 
-## 複数の関数や program
+## 複数の関数や program を指定する
 
 - program と関数の組が一つだけの要求は、その関数が使えなければ、詳しい診断を出して失敗します。同じ `--func` の名前を繰り返しても同じです。
 - 異なる複数の `--func` の名前や複数の program を指定した場合、bpf-ninja は使えない対象をスキップします。
@@ -65,7 +65,7 @@ site を dead とするのは、その site の生成 hook がすべてない場
   スキップした対象は、stderr の警告にだけ出ます。
 - `--json` は一覧の表示だけに効きます。capture の出力は packet data のままです。
 
-## --list-funcs の一覧
+## --list-funcs の一覧を読む
 
 - `--list-funcs` は、`func_info` にない関数や外部宣言も含めて、すべての BTF FUNC を一覧に出します。
 - object の BTF を共有するほかの program の関数も `absent_from_loaded_func_info` になります。そのため、この理由だけでは verifier が関数を除去したとは言えません。
