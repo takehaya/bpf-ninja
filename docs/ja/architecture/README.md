@@ -46,12 +46,12 @@ inject-run の内部は、次の 3 つのページで説明します。
 | 調べる対象 | 実装 | 説明と契約 |
 |---|---|---|
 | 引数と target の探索 | [cmd/bpf-ninja](../../../cmd/bpf-ninja/)、[internal/attach](../../../internal/attach/) | [capture guide](../cli/capture.md)、[対応 hook](../../../README.md#modes) |
-| 関数ごとの map 利用と注入可否の表示 | [listmaps.go](../../../cmd/bpf-ninja/listmaps.go)、[mapuse.go](../../../internal/attach/mapuse.go) | [map 利用から観測までの手順](../../en/inject-walkthrough.md) |
-| load 前の観測 hook 注入 | [pkg/inject](../../../pkg/inject/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md)、[map 操作の観測](../../en/lookup-site-injection.md)、[監査済み u32 値の観測](../../en/typed-injection.md) |
+| 関数ごとの map 利用と注入可否の表示 | [listmaps.go](../../../cmd/bpf-ninja/listmaps.go)、[mapuse.go](../../../internal/attach/mapuse.go) | [inject-run で hook を加える手順](../inject-run-guide.md) |
+| load 前の観測 hook 注入 | [pkg/inject](../../../pkg/inject/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md)、[監査済み u32 値の観測](../../en/typed-injection.md) |
 | context の証明 | [internal/ctxflow](../../../internal/ctxflow/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md#context-の証明を-capture-と共有する) |
 | hook の BTF の decl tag | [internal/hookabi](../../../internal/hookabi/) | [hook の ABI と decl tag](../internals/inject-pipeline-and-abi.md#hook-の-abi-と-decl-tag-を知る) |
 | helper の表の生成 | [tools/helpergen](../../../tools/helpergen/) | [呼び出し先の表と tools/helpergen](../internals/inject-pipeline-and-abi.md#呼び出し先の表と-toolshelpergen-を更新する) |
-| 未変更 loader の起動と load 時注入 | [inject-run CLI](../../../cmd/bpf-ninja/inject_run.go)、[pkg/syscallhook](../../../pkg/syscallhook/) | [ロードの横取り](../internals/syscallhook-supervisor.md)、[syscall hook 設計](../../en/bpf-syscall-hook-design.md)、[inject-run の制約と操作](../../en/inject-run.md) |
+| 未変更 loader の起動と load 時注入 | [inject-run CLI](../../../cmd/bpf-ninja/inject_run.go)、[pkg/syscallhook](../../../pkg/syscallhook/) | [ロードの横取り](../internals/syscallhook-supervisor.md)、[診断、検査、制約](../inject-operations.md) |
 | ロードと capture の連携 | [internal/follow](../../../internal/follow/) | [capture が attach するまでロードを止める](../internals/syscallhook-supervisor.md#capture-が-attach-するまでロードを止める) |
 | ロード直前の独立検査 | [pkg/injectcheck](../../../pkg/injectcheck/)、[cmd/inject-check](../../../cmd/inject-check/) | [書き換えの検査の構造](../internals/injection-verification.md)、[pkg/injectcheck の README](../../../pkg/injectcheck/README.ja.md) |
 | region validator と Dafny の証明 | [tools/regionval](../../../tools/regionval/)、[dafny](../../../tools/regionval/dafny/) | [書き換えの検査の構造](../internals/injection-verification.md#toolsregionval-が確かめることを知る)、[regionval README](../../../tools/regionval/README.md) |

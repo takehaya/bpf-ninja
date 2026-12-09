@@ -179,7 +179,7 @@ They exist only on a hook `inject-run` generated; `status.ret` on another functi
 
 ## Read fields behind a call hook's pointer result
 
-A [call hook](inject-run.md#read-fields-behind-a-pointer-result) whose callee returns a pointer of a known type names that type in its `ret_type` decl tag.
+A [call hook](inject-call-and-capture.md#read-fields-behind-a-pointer-result) whose callee returns a pointer of a known type names that type in its `ret_type` decl tag.
 The capture then gives `ret` the kernel's struct or union, from vmlinux BTF or from the module that defines it, and `ret->member` works as a pointer argument's member does: integers and enums, nested members and constant array indexes, no bitfields, one `->`.
 The tool reads the fields the condition names and does not interpret them; the object is never copied, and `--record entry` does not record `ret`.
 The read is fault-handled; a NULL `ret`, such as a missed lookup, fails every member condition and writes no value.
@@ -237,7 +237,7 @@ Discovery shows `value[0]` with its type, size, and signedness.
 Only index zero of an integer/enum pointee is supported; this syntax cannot read a whole struct or an untyped `void` pointee.
 The target hook must retain the scalar type in BTF.
 A map loaded without BTF may instead produce an opaque byte-struct hook, which cannot use `[0]`.
-See the [walkthrough](inject-walkthrough.md#6-capture-the-packets-at-a-hook) for queue BTF and typed lookup/miss hook differences.
+See the [walkthrough](inject-hook-capture.md#filter-on-the-key-and-value) for queue BTF and typed lookup/miss hook differences.
 
 ## Build set keys from members
 
@@ -264,7 +264,7 @@ Nested members need an explicit path, and `@NAME` always names the set itself.
 ## Record the values with each packet
 
 At a generated hook, the capture writes the values these filters and set keys read as each packet's pcapng comment, such as `value->action=2 key->dport=443`.
-`--record entry` writes whichever of `site`, `status`, the key and the value the hook has instead, the key and value cut to `--record-max` bytes (default 256), or only `site` and `info` at a generic or dispatch hook; `--record none` turns it off. See the [walkthrough](inject-walkthrough.md#record-the-decision-state-with-each-packet).
+`--record entry` writes whichever of `site`, `status`, the key and the value the hook has instead, the key and value cut to `--record-max` bytes (default 256), or only `site` and `info` at a generic or dispatch hook; `--record none` turns it off. See the [walkthrough](inject-hook-capture.md#record-the-decision-state-with-each-packet).
 `filter` records the value each field's conditions tested, read once as the filter ran, so the recorded value satisfies them; `entry` reads the key and value at the hook.
 A filter or set key on a member inside a `bpf_*` struct other than the LPM trie key structs, such as `tuple->ipv4.dport` in `struct bpf_sock_tuple`, still filters as usual but is not recorded: by default the comment leaves it out and `-v` names it, and an explicit `--record filter` refuses it.
 

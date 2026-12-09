@@ -9,7 +9,7 @@ bpf-ninja の各機能を手動で検証する手順書。
 各キャプチャを Ctrl-C で停止してから、この手順で作成した資源だけを削除してください。
 [Docs の入口](README.md)も参照してください。
 関数が見つからない場合や `Subprog` エラーが発生した場合は、[Subprog エラーの切り分け](troubleshooting.md#fentryfexit-の-subprog-エラーを調べる)を参照してください。
-実験的な `inject-run` によるロード時の hook 追加は、別の[injection walkthrough](../en/inject-walkthrough.md)（英語）を参照してください。
+実験的な `inject-run` によるロード時の hook 追加は、別の[injection walkthrough](../en/inject-run.md#walk-through-an-example)（英語）を参照してください。
 
 ## 前提条件
 

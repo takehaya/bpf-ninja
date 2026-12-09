@@ -4,7 +4,7 @@
 
 `pkg/injectcheck` independently validates instruction streams rewritten by `pkg/inject`; `pkg/inject` also uses its target-binding types in production code.
 `cmd/inject-check` is a development tool built separately so its dependency closure excludes the transformer.
-`inject-run` also uses this package to check the assembled substituted stream immediately before resuming `BPF_PROG_LOAD`; see [load-stream check](../../docs/en/inject-run.md#load-stream-check).
+`inject-run` also uses this package to check the assembled substituted stream immediately before resuming `BPF_PROG_LOAD`; see [load-stream check](../../docs/en/inject-operations.md#scope-of-the-load-stream-check).
 `Check` independently compares the originals, resolves control-flow edges, derives insertion regions and validates every inserted instruction.
 It does not reuse the transformer's relocation or liveness decisions.
 The trusted `Premises.Targets` input supplies the plan's site/result-to-hook binding because instruction shapes alone do not identify intent.
