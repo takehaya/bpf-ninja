@@ -29,7 +29,7 @@ make build-libpcap
 ./bpf-ninja --cbpf --dump-asm filter 'tcp port 443'
 ```
 
-In the default build, `--cbpf` prints an error that explains how to build and exits, also when combined with `--dump-asm`. Only `--dsl-help` works even when `--cbpf` is given.
+In the default build, `--cbpf` prints an error that explains how to build and exits. It does the same when combined with `--dump-asm`. Only `--dsl-help` works even when `--cbpf` is given.
 
 ## Check an error
 
@@ -44,8 +44,8 @@ At hooks that start at L3, start with the IP header.
 
 ## Read the results
 
-Each command exits by itself and creates no files or kernel resources.
+Each command exits on its own and creates no files or kernel resources.
 The printed instructions show only that compilation succeeded.
-Whether the verifier accepts the program and whether it matches real packets is checked with the [isolated recipe](capture-recipes.md) or the [privileged tests](../../privileged-tests.md).
+Whether the verifier accepts the program and whether it matches real packets are checked with the [isolated recipe](capture-recipes.md) or the [privileged tests](../../privileged-tests.md).
 
 [Capture ICMP in an isolated environment](capture-recipes.md)

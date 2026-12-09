@@ -5,7 +5,7 @@
 ## 全体の構造をつかむ
 
 capture では、`cmd/bpf-ninja` が target を探します。続いて `internal/program` がフィルターをコンパイルし、プログラムを attach します。
-図[-@fig:arch-capture-overview]において、矢印は呼び出しや生成を、ラベル付きの矢印はデータの流れを表します。
+図[-@fig:arch-capture-overview]では、矢印は呼び出しや生成を、ラベル付きの矢印はデータの流れを表します。
 
 ![capture 経路の全体構造](../../figures/svg/arch-capture-overview.svg){#fig:arch-capture-overview width=150mm}
 
@@ -14,20 +14,20 @@ capture では、`cmd/bpf-ninja` が target を探します。続いて `interna
 `internal/capture` は、プログラムが ringbuf に書いた記録を読み取ります。`internal/output` は、`-w` を付けた場合はファイルに、付けない場合は標準出力に pcapng を書き出します。
 
 inject-run では、loader 自身がロードするプログラムに観測 hook を加えます。その hook に対して、上の capture を attach します。
-図[-@fig:arch-inject-overview]において、矢印は呼び出し、生成、attach を、ラベル付きの矢印はデータの流れを、点線は利用者の操作を表します。
+図[-@fig:arch-inject-overview]では、矢印は呼び出し、生成、attach を、ラベル付きの矢印はデータの流れを、点線は利用者の操作を表します。
 
 ![inject-run と capture 連携の全体構造](../../figures/svg/arch-inject-overview.svg){#fig:arch-inject-overview width=150mm}
 
 `pkg/syscallhook` は loader を ptrace の下で起動し、seccomp filter で `bpf(2)` の `BPF_PROG_LOAD` と `BPF_BTF_LOAD` だけで止めます。
 rule に一致したプログラムには `pkg/inject` で観測 hook を追加し、loader のプロセス内でロードします。
-`pkg/inject` は、context の証明に `internal/ctxflow` を、hook の BTF の decl tag に `internal/hookabi` を、呼び出し先の表に `tools/helpergen` の生成物を使います。
+`pkg/inject` は、context の証明に `internal/ctxflow` を使います。hook の BTF の decl tag には `internal/hookabi` を、呼び出し先の表には `tools/helpergen` の生成物を使います。
 置き換える命令列は、ロードの直前に `pkg/injectcheck` が検査します。
 `--validate-regions` を付けると、Dafny で健全性を証明した core を持つ `tools/regionval` も検査します。
 一致しないプログラムはそのままロードされます。
 注入や検査に失敗した場合も、`--fail-closed` がなければ元のプログラムをロードします。
 `--hooks-json` を指定すると、`cmd/bpf-ninja` が `prog_id` と hook 名を `hooks.json` に書くので、それを `-p` と `--func` に渡します。
 
-capture は開始時に、利用者が指定したプログラムだけへ observer を attach します。
+capture は開始時に、利用者が指定したプログラムだけに observer を attach します。
 開始後は、inject-run からの通知と program ID の監視によって、同じ hook を持つ新しいプログラムを追います。
 ただし、別の tracing link があるプログラムには follower を付けません。
 capture は `/run/bpf-ninja/follow.lock` を attach の終了まで保持し、取得を最大 1 秒待ちます。
@@ -68,7 +68,7 @@ inject-run の内部は、次の 3 つのページで説明します。
 [vocabulary に P4-16 を使う理由](../kunai-overview-article.md)は、protocol の知識の書き方を選んだ理由を説明します。
 コンパイラの内部は[コンパイラのパイプライン](../dsl-internals.md)、[host ABI](../host-abi-reference.md)、[vocab loader と試験](../internals/kunai-vocab-and-testing.md)にあります。
 サポートする式は文法と型の仕様、実際の対応は同じ版の実装と回帰試験で確認してください。
-ABI の定数、ライブラリ API、build 手順は変更するコードの近くに正本を残します。
+ABI の定数、ライブラリ API、build 手順については、変更するコードの近くに正本を残します。
 横断的な説明のために、それらを別の場所へ複製しません。
 
 ## 設計判断を追う
@@ -79,13 +79,13 @@ ABI の定数、ライブラリ API、build 手順は変更するコードの近
 | 記録 | 状態 | 読むときの条件 |
 |---|---|---|
 | [0001 zero-copy flush](../adr/0001-fast-reader-zero-copy-flush.md) | 却下 | 当時の reader ownership と測定条件に対する判断 |
-| [0002 split-core 幅](../adr/0002-split-core-capture-optimal-width.md) | 採用 | 64 論理 CPU、E810、128B、cpumap 負荷の記録。すべての環境での最適値ではありません |
+| [0002 split-core 幅](../adr/0002-split-core-capture-optimal-width.md) | 採用 | 64 論理 CPU、E810、128B、cpumap 負荷の記録です。すべての環境での最適値ではありません |
 | [0003 callback cursor mask](../adr/0003-mask-bpf-loop-cursor.md) | 採用 | 記載された kernel と verifier の問題に対する判断 |
 
 [Lean Decisions](../../../spec/lean/DECISIONS.md)の `D-NNN` は、意味論の未確定点と Go/Lean の差を追う別の台帳です。
 Lean の記録にある提案中や承認済みという状態は、その台帳での意味を保ちます。
-ADR の状態への変換や番号の統合は行いません。
-Lean は DSL と parser-machine のモデルであり、eBPF 命令意味論、codegen correctness、verifier 全体の証明を含みません。
+ADR の状態へ変換したり、番号を統合したりしません。
+Lean は DSL と parser-machine のモデルです。eBPF 命令意味論、codegen correctness、verifier 全体の証明は含みません。
 
 ## 変更に合わせて文書を保つ
 

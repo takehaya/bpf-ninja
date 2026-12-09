@@ -11,7 +11,7 @@ explicitly selected files; do not merge a private branch or its history.
 Check embedded speaker notes, document metadata, links, and build dependencies
 before pushing a publication branch. A public draft PR is already public.
 
-Install the local checks after cloning (Python 3 and Lefthook are required):
+Install the local checks after cloning. Python 3 and Lefthook are required:
 
 ```sh
 lefthook install
@@ -79,7 +79,7 @@ These privileged suites need root and clang with BPF support; see [the integrati
 | `make test-all` | All three | All of the above |
 
 clang is needed only to run the BPF load tests locally.
-Using bpf-ninja does not need it.
+Using bpf-ninja does not require it.
 
 CI runs the privileged Go suites on kernels 6.1, 6.6, 6.12, 6.15, 6.18, 7.0, 7.1, 7.2 and 7.3-rc4 with [vimto](https://github.com/lmb/vimto) and QEMU.
 The shell integration tests run once, on the kernel of the CI runner.
@@ -101,8 +101,8 @@ vimto -kernel :6.6 exec -- go test -v -count 1 -timeout 5m ./internal/program/ -
 ## Bytecode golden
 
 `pkg/kunai/dsltest/testdata/golden` pins the bytecode kunai emits for every
-filter the spec vectors compile and for a curated list (the evaluation filter
-set, the tc load matrix, and a few netfilter and set filters). `go test ./...`
+filter the spec vectors compile and for a curated list: the evaluation filter
+set, the tc load matrix, and a few netfilter and set filters. `go test ./...`
 compares against it, so a refactor that should not change the output needs no
 extra step.
 
@@ -112,7 +112,7 @@ counts and which part changed (`code` for the instructions, `meta` for the
 capture length, set extractions and warnings). The curated `.asm` files show
 the change as text. `make golden-diff GOLDEN_BASE=main` prints the text diff
 of every filter between the base and the working tree, so a reviewer can check
-the filters the manifest lists only by hash; an added or removed filter shows
+the filters the manifest lists only by hash. An added or removed filter shows
 in full against an empty file. The diff leaves out instruction
 indexes, so inserted instructions do not renumber the rest of the program;
 `GOLDEN_DIFF_INDEX=1` keeps them. To tell the outcomes apart in a script, run

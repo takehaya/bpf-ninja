@@ -231,7 +231,7 @@ rec_pols_update	site=30 status=0x00000002fffffffe key->policy_index=5 value->pol
 ## reload 後のプログラムを追う
 
 loader が datapath を reload すると新しいプログラムがロードされますが、capture の observer は古いプログラムに付いたままです。
-そこで、`inject-run` が生成した hook への capture は、開始後にロードされた同じ種類のプログラムを追います。生成した hook とは、`bpf-ninja:hook` の decl tag が付いた関数です。追うプログラムの種類は XDP、tc、cgroup-skb、netfilter です。
+そこで、`inject-run` が生成した hook (`bpf-ninja:hook` の decl tag が付いた関数) への capture は、開始後にロードされた同じ種類 (XDP、tc、cgroup-skb、netfilter) のプログラムを追います。
 
 - 開始時には、利用者が指定したプログラムだけに observer を attach します。
   その時点ですでに存在し、同じ hook を持つほかのプログラムには attach せず、gap も報告しません。
@@ -242,7 +242,7 @@ loader が datapath を reload すると新しいプログラムがロードさ�
     `--fail-closed` を付けない場合、変換に失敗して元のプログラムへ戻したロードには生成 hook がなく、通知も行われません。一致したすべてのロードへ hook を加えるかロードを拒否する必要がある場合は、`--fail-closed` を付けます。
     `inject-run` が待つのは、1 回のロードにつき全 capture の合計で 1 秒までです。1 秒を過ぎるとロードを先に進め、capture はその attach を遅れとして報告します。
     この待機は `inject-run` の単一の tracing thread 上で直列に実行されます。
-    target のほかの thread は、supervisor が処理する停止点に達するまでは動き続けます。停止点は program または BTF のロード、signal、`--stop-every-syscall` での任意の system call です。その後は、保持中のロードが解放されるまで待ちます。複数のロードが続くと、ロードごとの待機時間が累積します。
+    target のほかの thread は、supervisor が処理する停止点 (program または BTF のロード、signal、`--stop-every-syscall` での任意の system call) に達するまでは動き続け、その後は保持中のロードが解放されるまで待ちます。複数のロードが続くと、ロードごとの待機時間が累積します。
     timeout の後は接続を閉じ、capture は 2 秒ごとの走査で再接続します。
     再接続後の次のロードでは、その capture を再び 1 秒まで待ちます。
   - 20 ms ごとに program ID を監視します。別の network namespace にある `inject-run` や、32 個の socket がすべて使われていた `inject-run` のプログラムは、この方法で見つけます。

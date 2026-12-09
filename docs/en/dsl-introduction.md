@@ -3,7 +3,7 @@
 Kunai is the filter DSL that selects the packets bpf-ninja captures.
 It is the default filter syntax of bpf-ninja, and you pass the expression as the last positional argument of the command.
 With the tcpdump syntax of `--cbpf`, multi-level encapsulations such as GTP-U, MPLS, VXLAN and SRv6 can only be written by computing byte offsets by hand.
-In Kunai, you write such packets as the protocols stack up, in order.
+In Kunai, you write such packets in the order the protocols are stacked.
 You can also write conditions that walk variable-length structures, such as a chain of IPv6 extension headers, and conditions such as "any SRv6 segment matches".
 
 To filter on function arguments or struct members, use `--arg-filter`, which has its own syntax separate from Kunai.
@@ -74,7 +74,7 @@ Figure [-@fig:dsl-compile-overview] shows the stages of compilation.
 | `*ir.Program` | The IR with the vocabulary resolved. `resolve.ResolveWithOptions` in `pkg/kunai/resolve` builds it. |
 | `codegen.Output` | Holds the `asm.Instructions`. `codegen.Gen` in `pkg/kunai/codegen` builds it, and the host loads it into the kernel with cilium/ebpf. |
 
-Kunai parses the expression into a syntax tree, resolves the protocols, the fields and the conditions for moving from a parent to a child against the vocabulary in `pkg/kunai/protocols/*.p4`, checks the types, and then compiles it into eBPF instructions.
+Kunai parses the expression into a syntax tree and resolves the protocols, the fields and the conditions for moving from a parent to a child against the vocabulary in `pkg/kunai/protocols/*.p4`. It then checks the types and compiles the expression into eBPF instructions.
 The vocabulary is written in p4lite, a subset of P4-16.
 The generated instructions are cilium/ebpf `asm.Instructions`: an eBPF subprogram that assumes neither XDP nor tc.
 bpf-ninja embeds it in an fentry or fexit program for XDP, tc, cgroup-skb or netfilter, or in the XDP program of `--mode xdp`, and loads it into the kernel.

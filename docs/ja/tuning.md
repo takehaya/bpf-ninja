@@ -72,7 +72,7 @@ NIC の RX の affinity は、これとは別に設定します。
 [ADR 0002](adr/0002-split-core-capture-optimal-width.md) は、cpumap で全 core に packet を分ける XDP の datapath と同じ host で capture した測定です。
 datapath を `0..N-1` の core に、RSS を N 個の queue に絞り、reader を `--rx-cores N --busy-poll --no-wakeup` で `N..2N-1` に置きました。
 64 論理 CPU の host では N=16 が最も多く取れ、分離しないときより約 19% 多くなりました。
-reader に専用の core がない共有の構成で `--busy-poll` だけを使うと、reader がすべての core を使ってしまい、取れる量は 1.30 Mpps から 0.70 Mpps に落ちました。
+reader に専用の core がない共有の構成で `--busy-poll` だけを使うと、reader がすべての core を使ってしまいました。取れる量は 1.30 Mpps から 0.70 Mpps に落ちました。
 datapath を絞ると datapath 自身の転送容量も減るので、N は、datapath が総流量を捌ける最小の core 数に取ります。
 
 ### 出力の経路を軽くする
@@ -90,7 +90,7 @@ datapath を絞ると datapath 自身の転送容量も減るので、N は、da
 bpf-ninja は起動時に、環境変数 `GODEBUG` に `asyncpreemptoff=1` を加えて自分自身を実行し直します。
 reader の goroutine が止まらずに回り続けると、Go が goroutine を切り替えるための SIGURG の処理に CPU を取られるためです。
 `GODEBUG` にすでに `asyncpreemptoff=1` があるときは、実行し直しません。
-`--no-async-preempt-off` を付けると、この実行し直しを行わず、Go の既定の動作のままにします。
+`--no-async-preempt-off` を付けると、この実行し直しを行わず、Go が既定で行う動作のままにします。
 違いを比べるときに使います。
 
 ### ベンチマーク専用の設定を使う

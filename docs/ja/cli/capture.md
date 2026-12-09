@@ -145,7 +145,7 @@ IPv6 拡張ヘッダの値は stack に保持するため、`--mode xdp` は受�
   指定した param を持たない関数が混ざるとエラーになります。
 - hook の種類が違う target (XDP と tc など) は混在できません。hook ごとに bpf-ninja を起動してください。
 
-たとえばモバイルコアの UPF では、上り (UL) と下り (DL) の capture point が別のプログラムにあり、多段の dispatcher (cpu_dispatch → CPUMAP → 方向別ハンドラ) を通ります。
+たとえばモバイルコアの UPF では、上り (UL) と下り (DL) の capture point が別のプログラムにあります。多段の dispatcher (cpu_dispatch → CPUMAP → 方向別ハンドラ) を通ります。
 `__noinline` のサブ関数は呼び出し元のプログラムごとにコピーされるため、DL の関数は IPv4 ハンドラ (id 1610) と IPv6 ハンドラ (id 1611) の両方に存在します。
 この場合も関数名 1 つで両方に attach でき、UL と合わせて 1 回の起動で済みます。
 
@@ -235,7 +235,7 @@ int parse_headers(struct xdp_md *ctx) {
 ## `--func` を指定した exit の戻り値を読む
 
 `--mode exit --func NAME` は、対象の関数ごとに BTF の prototype から戻り値の位置を求めます。
-引数の数が異なる関数を複数指定しても、DSL の `action` と pcap の metadata は、それぞれの関数の実際の戻り値を使います。
+引数の数が異なる関数を複数指定しても、DSL の `action` と pcap の metadata は、各関数の実際の戻り値を使います。
 
 - 対応する prototype は、先頭が context pointer で、引数が 1 個から 5 個の scalar または pointer (それぞれ 8 byte 以下)、戻り値が 32 bit の integer または enum のものです。
 - void、pointer、64 bit の戻り値と、aggregate の引数は、値を切り詰めずにエラーにします。
@@ -247,7 +247,7 @@ int parse_headers(struct xdp_md *ctx) {
 ## static 関数を対象にする
 
 `--func` で static 関数を選ぶと、kernel が context の直接の読み取りを拒否することがあります。
-static の XDP、tc、cgroup-skb、netfilter の関数では、直接読み取りのプローブが scalar コンテキストとして拒否された場合に、失敗を処理できるヘルパーでコンテキストを読み取ります。
+static の XDP、tc、cgroup-skb、netfilter の関数では、直接読み取りのプローブが scalar コンテキストとして拒否される場合があります。そのときは、失敗を処理できるヘルパーでコンテキストを読み取ります。
 直接読み取りが通る static 関数は、そのまま直接読み取ります。
 
 ### 呼び出し元が context を渡しているかを確かめる
@@ -277,7 +277,7 @@ static の XDP、tc、cgroup-skb、netfilter の関数では、直接読み取�
 
 ### この経路で packet を読む
 
-static tc と cgroup-skb では、カーネル BTF から求めた `sk_buff` のオフセットを使い、`data`、`len`、`data_len` を `bpf_probe_read_kernel` で読みます。static netfilter では、先に `bpf_nf_ctx.skb` を同じく BTF のオフセットで `bpf_probe_read_kernel` で読み、その `sk_buff` から同じ 3 つを読みます。
+static tc と cgroup-skb では、カーネル BTF から求めた `sk_buff` のオフセットを使い、`data`、`len`、`data_len` を `bpf_probe_read_kernel` で読みます。static netfilter では、先に `bpf_nf_ctx.skb` を同じく BTF のオフセットを使って `bpf_probe_read_kernel` で読み、その `sk_buff` から同じ 3 つを読みます。
 キャプチャする範囲は線形ヘッドの `len - data_len` bytes に限り、fragment は含めません。
 読み取りに失敗した場合はキャプチャしません。
 tc では、この経路でフィルターに `--tc-vlan-reinsert` を付けると、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。cgroup_skb と netfilter では、このフラグは効果がありません。

@@ -2,7 +2,7 @@
 
 Kunai は、bpf-ninja が capture する packet を選ぶためのフィルタ DSL です。
 bpf-ninja の既定のフィルタ構文で、式はコマンドの最後の位置引数として渡します。
-GTP-U、MPLS、VXLAN、SRv6 のような多段のカプセル化は、tcpdump 構文の `--cbpf` では byte offset を手で計算しないと書けません。
+GTP-U や MPLS、VXLAN、SRv6 のように多段にカプセル化された packet を選ぶ式は、tcpdump 構文の `--cbpf` では byte offset を手で計算しないと書けません。
 Kunai では、こうした packet をプロトコルが積み重なった順に書けます。
 IPv6 の拡張ヘッダの列のような可変長の構造をたどる条件や、SRv6 の segment のどれかが一致するといった条件も書けます。
 
@@ -74,7 +74,7 @@ eth/ipv4/tcp where action == XDP_DROP
 | `*ir.Program` | vocabulary を解決した IR で、`pkg/kunai/resolve` の `resolve.ResolveWithOptions` が作ります。 |
 | `codegen.Output` | `asm.Instructions` の命令列を持ちます。`pkg/kunai/codegen` の `codegen.Gen` が作り、host が cilium/ebpf で kernel にロードします。 |
 
-Kunai は式を構文木にし、`pkg/kunai/protocols/*.p4` の vocabulary に照らして protocol、field、親から子へ進む条件を解決し、型を検査してから eBPF の命令列にコンパイルします。
+Kunai は式を構文木にします。`pkg/kunai/protocols/*.p4` の vocabulary に照らして protocol や field、親から子へ進む条件を解決します。型を検査してから eBPF の命令列にコンパイルします。
 vocabulary は、P4-16 の部分集合である p4lite で書かれています。
 生成する命令列は cilium/ebpf の `asm.Instructions` で、XDP や tc を前提にしない eBPF の subprogram です。
 bpf-ninja は、これを XDP、tc、cgroup-skb、netfilter の fentry と fexit、または `--mode xdp` の XDP プログラムに組み込んで kernel にロードします。
@@ -84,7 +84,7 @@ quantifier の `+` と `*`、上限が 4 を超える `{n,m}`、可変長ヘッ�
 
 ## 制限を知る
 
-Kunai の式が読める範囲と、使える kernel には次の制限があります。
+Kunai の式で読める範囲と、使える kernel には次の制限があります。
 
 - entry と exit では、フィルタが読めるのは packet の先頭 512 byte までです。詳しくは [読めるのはパケットの先頭 512 byte まで](dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。
 - cgroup-skb と netfilter の packet は L3 から始まるので、式は `ipv4/...` か `ipv6/...` から書きます。

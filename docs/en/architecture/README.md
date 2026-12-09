@@ -14,7 +14,7 @@ With `--mode xdp`, bpf-ninja attaches its program to the netdev as an XDP progra
 `internal/capture` reads the records that the program writes to the ringbuf. `internal/output` writes pcapng to a file when you give `-w`, and to standard output otherwise.
 
 In inject-run, observation hooks are added to the programs that the loader itself loads. The capture described above then attaches to those hooks.
-In Figure [-@fig:arch-inject-overview], arrows show calls, generation and attaches, labeled arrows show data flow, and dotted lines show what the user does.
+In Figure [-@fig:arch-inject-overview], arrows show calls, generation and attaches; labeled arrows show data flow; and dotted lines show what the user does.
 
 ![Overall structure of inject-run and how a capture works with it](../../figures/svg/arch-inject-overview.svg){#fig:arch-inject-overview width=150mm}
 
@@ -28,11 +28,11 @@ If the injection or a check fails, the original program is loaded unless `--fail
 With `--hooks-json`, `cmd/bpf-ninja` writes the `prog_id` and the hook names to `hooks.json`; pass them to `-p` and `--func`.
 
 When a capture starts, it attaches observers only to the programs the user named.
-After that, it follows new programs that have the same hook, using the notifications from inject-run and by watching program IDs.
+After that, it follows new programs that have the same hook, using the notifications from inject-run and watching program IDs.
 It does not add a follower to a program that already has another tracing link.
 The capture holds `/run/bpf-ninja/follow.lock` until its attaches finish, and waits at most one second to acquire it.
 Captures in different mount namespaces do not share this lock.
-inject-run keeps the loader stopped until the captures it notified through `internal/follow` have finished, and holds that load for at most one second, so the observers can attach before the loader uses the new program.
+inject-run keeps the loader stopped until the captures it notified through `internal/follow` have finished. It holds that load for at most one second, so the observers can attach before the loader uses the new program.
 [Capturing packets at a generated hook](../inject-hook-capture.md) describes what the capture does.
 
 Three pages describe the internals of inject-run:
@@ -65,9 +65,9 @@ Three pages describe the internals of inject-run:
 
 ## Articles and specifications
 
-[Why the vocabulary uses P4-16](../kunai-overview-article.md) explains how the way of writing protocol knowledge was chosen.
+[Why the vocabulary uses P4-16](../kunai-overview-article.md) explains how protocol knowledge came to be written this way.
 The compiler internals are in [the compiler pipeline](../dsl-internals.md), [the host ABI](../host-abi-reference.md) and [the vocabulary loader and tests](../internals/kunai-vocab-and-testing.md).
-For which expressions are supported, read the grammar and the type rules; for what actually works, check the implementation and the regression tests of the same version.
+For the expressions that are supported, read the grammar and the type rules; for what works, check the implementation and the regression tests of the same version.
 ABI constants, the library API and build steps have their authoritative text next to the code they describe.
 Cross-cutting documents do not copy them elsewhere.
 
