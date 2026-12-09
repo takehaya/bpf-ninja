@@ -87,7 +87,7 @@ For what the counters mean, see [Capture completion and loss counters](../../cap
 
 To match entry records with exit records, use an output that keeps `epb_packetid`.
 
-- The pcap-ng interfaces are the per-verdict interfaces of exit mode (`xdp:DROP`, `xdp:PASS` and so on), plus `xdp:entry` for the entry records.
+- The pcap-ng interfaces are the per-verdict interfaces of exit mode (`xdp:DROP`, `xdp:PASS` and so on), plus `<hook>:entry` for the entry records, such as `xdp:entry` or `tc:entry`.
 - In the stream to standard output and in the per-CPU shards (`path.pcap.cpuN` for `-w path.pcap`), each record carries an `epb_packetid` option.
   Its value is `cpu << 48 | seq`, where `cpu` is the CPU number and `seq` counts the packets that matched the entry condition on that CPU. The entry and exit records of the same run carry the same value.
   It contains no kernel address.

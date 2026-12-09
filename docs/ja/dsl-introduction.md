@@ -80,7 +80,7 @@ vocabulary は、P4-16 の部分集合である p4lite で書かれています�
 bpf-ninja は、これを XDP、tc、cgroup-skb、netfilter の fentry と fexit、または `--mode xdp` の XDP プログラムに組み込んで kernel にロードします。
 固定の chain は Linux 5.8 以降で動きます。
 quantifier の `+` と `*`、上限が 4 を超える `{n,m}`、可変長ヘッダ、alternation は `bpf_loop` と bpf2bpf の呼び出しを使うので、Linux 5.17 以降が必要です。
-機能ごとの要件は [README の Prerequisites](../../README.md#prerequisites) にあります。
+機能ごとの要件は [パケットを取得するための条件](getting-started.md#パケットを取得するための条件) にあります。
 
 ## 制限を知る
 

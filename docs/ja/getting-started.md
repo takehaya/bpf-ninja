@@ -8,7 +8,7 @@
 リポジトリのルートディレクトリで実行します。
 Go のバージョンは `go.mod` に従います。
 通常のビルドに C コンパイラや libpcap は不要です。
-配布バイナリを使う場合は [Install](../../README.md#install) を参照してください。
+配布バイナリを使う場合は [配布バイナリをインストールする](#配布バイナリをインストールする) を参照してください。
 
 ```sh
 make build
@@ -28,7 +28,37 @@ Ubuntu では `libpcap-dev`、Fedora では `libpcap-devel` をインストー�
 
 ```sh
 make build-libpcap
+# make を使わずに同じものをビルドする
+CGO_ENABLED=1 go build -tags enable_libpcap ./cmd/bpf-ninja
 ```
+
+## 配布バイナリをインストールする
+
+GitHub の各 release には、Linux x86-64 用の archive が 2 つあります。
+release の `checksums.txt` は両方を対象にしています。
+
+| archive | 内容 |
+|---|---|
+| `bpf-ninja_<version>_linux_x86_64.tar.gz` | 既定のビルドです。静的にリンクされており、libpcap は不要です。DSL のフィルタ、pcap-ng の出力、`convert` と `merge` が動作します |
+| `bpf-ninja_<version>_linux_x86_64_enable_libpcap.tar.gz` | 従来の `--cbpf` フィルタ用に libpcap を有効にしたビルドです。実行時に libpcap が必要です |
+
+インストール用のスクリプトは、既定の archive を GitHub Releases からダウンロードし、`bpf-ninja` を `/usr/local/bin` にインストールします。
+このスクリプトには `jq` が必要です。
+`go install` は既定のビルドを作ります。Go が必要ですが、libpcap は不要です。
+配布バイナリを使う場合は Go は不要です。
+
+```sh
+# 最新の release をインストールする
+curl -fsSL https://raw.githubusercontent.com/takehaya/bpf-ninja/main/scripts/install.sh | sudo bash
+
+# バージョンを指定してインストールする
+curl -fsSL https://raw.githubusercontent.com/takehaya/bpf-ninja/main/scripts/install.sh | sudo bash -s -- --version vX.Y.Z
+
+# Go でビルドしてインストールする
+CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
+```
+
+`--cbpf` を使う場合は、同じ release から `enable_libpcap` の archive をダウンロードし、中の `bpf-ninja` バイナリをインストールしてください。
 
 ## パケットを取得するための条件
 
@@ -38,9 +68,19 @@ make build-libpcap
 - xdp モードでは、対象のインターフェースに XDP がアタッチされていないこと
 
 使用する機能によって追加の要件があります。
-DSL の一部の繰り返しとポインタ引数の読み取りには Linux 5.17 以降が必要です。
-netfilter には 6.4 以降、ハードウェアタイムスタンプには 6.8 以降とドライバの対応が必要です。
-詳細は [Prerequisites](../../README.md#prerequisites) と [Modes](../../README.md#modes) を参照してください。
+
+| 機能 | 必要なもの |
+|---|---|
+| `--mode entry` と `--mode exit` | BTF 付きでロード済みの対象 BPF プログラム (XDP、tc clsact、cgroup-skb、netfilter) が必要です。`-i` では、インターフェースに XDP プログラムがアタッチされている必要があります。tc の対象は `-p <progID>` で、cgroup-skb の対象は `--cgroup <path>` か `-p` で指定します |
+| `--mode xdp` | インターフェースに XDP プログラムがアタッチされていないことが必要です。bpf-ninja 自体が XDP プログラムになります |
+| 単純な DSL の chain と `--cbpf` のフィルタ | Linux 5.8 以降が必要です |
+| 固定長の layer に付けた DSL の chain quantifier `+`、`*`、m が 4 を超える `{n,m}`、可変長のヘッダ (IPv6 拡張ヘッダ、GTP の option、SRv6 の segment)、alternation (`(a\|b)`) | `bpf_loop` と bpf2bpf のサブプログラムを使うため、Linux 5.17 以降が必要です。`ipv4+` や `ipv6*` のように可変長の layer を繰り返す場合は、`bpf_loop` の chain ではなく `MAX_DEPTH` 個の parser machine に展開します。各 machine の option や拡張ヘッダの走査には、引き続き 5.17 が必要です |
+| ポインター引数のメンバーによる絞り込みと echo、スカラーポインターの `[0]` の読み取り、ポインターと NULL の比較、メンバーから組み立てるセットのキー | Linux 5.17 以降にある `bpf_get_func_arg` ヘルパーが必要です |
+| bpf-ninja が `bpf_probe_read_kernel` でコンテキストを読む static 関数での exit と gated capture | Linux 5.17 以降にある `bpf_get_func_ret` ヘルパーが必要です。[static 関数を対象にする](cli/capture.md#static-関数を対象にする) を参照してください |
+| netfilter の対象 | Linux 6.4 以降が必要です |
+| `--rx-hwts` | Linux 6.8 以降とドライバの対応が必要です |
+
+モードと対象の選び方は [Capture の観測点と対象を選ぶ](cli/capture.md) で説明します。
 
 ## 最初のキャプチャ
 

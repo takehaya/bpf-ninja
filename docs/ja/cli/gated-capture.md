@@ -87,7 +87,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 
 入口と出口の record を対応づけるには、`epb_packetid` が残る出力を使います。
 
-- pcap-ng の interface は、exit mode と同じ判定ごとの interface (`xdp:DROP`、`xdp:PASS` など) に、入口の record 用の `xdp:entry` を加えたものです。
+- pcap-ng の interface は、exit mode と同じ判定ごとの interface (`xdp:DROP`、`xdp:PASS` など) に、入口の record 用の `<hook>:entry` (`xdp:entry` や `tc:entry` など) を加えたものです。
 - 標準出力への stream と、CPU ごとの shard (`-w path.pcap` の `path.pcap.cpuN`) では、各 record に `epb_packetid` option が付きます。
   値は `cpu << 48 | seq` です。`cpu` は CPU 番号で、`seq` はその CPU で入口の条件に一致した packet の通し番号です。同じ実行の入口と出口の record には同じ値が入ります。
   kernel のアドレスは含まれません。

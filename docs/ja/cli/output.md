@@ -20,6 +20,7 @@
 ## CPU ごとの shard と合算ファイル
 
 ringbuf は CPU ごとの shard に分かれており、user space でも shard ごとに 1 つのファイルへ書き出します。
+各 shard が自分のファイルに書くため、書き込みの間で lock を共有しません。
 `-w path.pcap` の出力は次のようになります。
 
 ```

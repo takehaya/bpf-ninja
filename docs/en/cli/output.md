@@ -20,6 +20,7 @@ You can try the steps from the stop to checking the pcap in the [capture recipe]
 ## Per-CPU shards and the merged file
 
 The ringbuf is split into per-CPU shards, and user space also writes one file per shard.
+Each shard writes its own file, so the writers share no lock.
 The output of `-w path.pcap` looks like this.
 
 ```

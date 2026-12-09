@@ -30,7 +30,7 @@ sudo bpf-ninja -p 1661 --func upf_capture_point_ul --arg-echo -c 1
 先頭のコンテキスト引数はパラメーター一覧に含まれません。
 EXT の置換関数など、対応する引数を持つエントリ関数では `--func` を省略できます。
 エントリ関数にコンテキスト引数しかない場合は、`--func` でサブ関数を選びます。
-アタッチの前提は [README](../../README.md#attaching-to-subfunctions-entryexit-only) を参照してください。
+アタッチの前提は [attach するサブ関数を用意する](cli/capture.md#attach-するサブ関数を用意する) を参照してください。
 static 関数を選んだときの読み取りの条件は [static 関数を対象にする](cli/capture.md#static-関数を対象にする) にあります。
 
 `-p <ID> --list-funcs` はプログラムの BTF 関数と、それぞれに attach できるかを一覧にします。
@@ -143,6 +143,7 @@ jq '.. | objects | select(.filterable? == true) | .expression' params.json
 
 既存の最上位の配列、`func`、`id`、引数の各フィールドは変わりません。
 生成されたフックの `status` の項目には常に `fields` 配列があり、引数と同じ形で `status.ret` と `status.flags` を持ちます。どちらも 1 つの引数の一部です。
+ポインター引数には常に `kind` と `type_name` が付きます。`kind` は `ptr-struct`、`ptr-union`、`ptr` のいずれかで、`type_name` は指す先の型の名前です。
 `--members` を付けた場合だけ、ポインター引数に `type` と `members` 配列が追加されます。
 参照先にメンバーがなければ空配列になります。
 個々のメンバーは次の形式です。

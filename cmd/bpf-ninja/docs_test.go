@@ -249,7 +249,6 @@ func TestFollowDocumentationDescribesScopeAndDeadline(t *testing.T) {
 			"停止点 (program または BTF のロード、signal、`--stop-every-syscall`",
 			"再試行で observer を attach できた場合は、ロードからの時間を含む `late` gap",
 		},
-		"../../README.md":                      {"holds each load for at most one second"},
 		"../../docs/ja/architecture/README.md": {"1 回のロードにつき最大 1 秒間 loader を止めておく"},
 		"../../docs/en/architecture/README.md": {"holds that load for at most one second"},
 	} {
