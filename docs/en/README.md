@@ -24,4 +24,4 @@ For each goal, the table names the page to read first and the pages to read next
 | Read the implementation | [A guide to reading the implementation](architecture/README.md) | [Capture data path](capture-datapath.md), [compilation pipeline](dsl-internals.md) |
 | Read the records of design decisions and measurements | [ADR index](adr/README.md) | [eBPF Workshop 2026 publication](../publications/ebpf_workshop_2026/README.md) |
 
-The Japanese documentation starts at [bpf-ninja ドキュメント](../ja/README.md).
+The Japanese pages start from [Documentation](../README.md).

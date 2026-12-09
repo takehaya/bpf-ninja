@@ -1,7 +1,5 @@
 # Independent validation of injected instructions
 
-[日本語](README.ja.md)
-
 `pkg/injectcheck` independently validates instruction streams rewritten by `pkg/inject`; `pkg/inject` also uses its target-binding types in production code.
 `cmd/inject-check` is a development tool built separately so its dependency closure excludes the transformer.
 `inject-run` also uses this package to check the assembled substituted stream immediately before resuming `BPF_PROG_LOAD`; see [load-stream check](../../docs/en/inject-operations.md#scope-of-the-load-stream-check).
@@ -146,12 +144,12 @@ go build -o inject-check ./cmd/inject-check
 ```
 
 The writer and reader share the tagged `injectcheck.Pair` type.
-Format 3 adds the optional callee context source to the decoded `asm.OpCode` representation pinned by format 2.
+Format 3 adds the optional callee context source to the decoded `asm.OpCode` representation of format 2.
 Format 4 adds per-function floors in `premises.frames`.
 Format 5 adds `param` and `arg` to `ctx`.
 Format 6 adds `certificate.wrappers` and the target fields `args` and `site_pc`.
 Format 7 adds `pass` to `ctx`; readers accept versions 2 through 7.
-The format number is not the kernel opcode byte.
+An instruction's `opcode` is the `asm.OpCode` value of cilium/ebpf v0.22.0, the version `go.mod` requires, and does not map one to one to the kernel's opcode byte.
 Required, case-sensitive top-level keys are `format`, `original`, `transformed`, `certificate` and `premises`.
 `certificate.original`, `premises.lowest_offset`, and `premises.targets` are also required; format 4 may additionally provide `premises.frames` entries with both `start` and `lowest_offset`, beginning at zero.
 `certificate.hooks` and `certificate.wrappers` may be empty or omitted, and `premises.targets` may be empty only when there are no inserted calls.
