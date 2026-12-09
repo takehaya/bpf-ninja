@@ -392,7 +392,6 @@ inst = layer-instance-of(p, π, ok)             ; ok は [E-Pred-Valid] / [E-W-V
 ∃ ρ ∈ π̄. ⟨ρ, σ'⟩ ⇓_P false
 ─────────────────────────────
 ⟨L, σ⟩ ⇓_P ✗
-```
 
 [E-Layer-Alt-First]                           ; D-004 / D-010
 L̄ = L_1 · … · L_k
@@ -405,6 +404,7 @@ L̄ = L_1 · … · L_k
 ∀ i. parent_dispatch(p_i, σ, P) = miss
 ─────────────────────────────────────────────
 ⟨alt(L̄), σ⟩ ⇓_P ✗
+```
 
 `parent_dispatch(p, σ, P)` は、まず直前の header が p 自身で、その header が p の終端の印 (`<SELF>_CHAIN_END_<FIELD>`、MPLS の s-bit = 1) を持つなら miss です。この判定は const の種類より先に行います。それ以外では、親 layer の dispatch const が Field なら親のその field の値で判定し、NO_CHECK なら常に ok、const が無く p が self-validating (parser block が `default: reject` を持つ) なら p のヘッダ自身の検査 (ipv4 の `version == 4` など) で判定します (D-017)。親 const があるうえでヘッダ自身の検査に失敗した場合は miss ではなく [E-Layer-Proto-1-Fail-Pred] です。NO_CHECK の下に `?` / `*` / `{0,m}` を置くことは不在を検出できないため型エラーです。
 
@@ -762,7 +762,7 @@ Compile が成功した filter F は任意の packet P に対して spec の意�
 
 1. Type soundness (resolver) は、`Γ ⊢ F : FilterOK` ⇒ resolver は IR を生成してエラーを返さない、という保証です。実装としては `resolve/typing.go` で fit-check / div-zero を含むすべての §12 rule を網羅的に走らせます。不足ケースは型エラーとして reject されるべきで、見逃しがあれば spec バグまたは実装バグです。
 2. Codegen soundness (BPF instructions) は、well-typed IR ⇒ 等価な命令列、という保証です。実装は `codegen/` 配下のテーブル駆動 emit です。§9 のとおり、型は OK でも codegen が命令を生成しない形 (65〜127 bit の slice を使う算術など) は `ErrNotImplemented` になります。Int<128> の乗算、除算、剰余は型エラーです。Soundness は emit に成功した命令列について成立します。
-3. Verifier 通過性は、emit された命令列が kernel BPF verifier に通る、という性質です。形式的保証はありませんが、`internal/program/load_dsl_test.go` を 5 kernel matrix で実行する回帰 test で経験的に検証しています。
+3. Verifier 通過性は、emit された命令列が kernel BPF verifier に通る、という性質です。形式的保証はありませんが、`internal/program/load_dsl_test.go` を `.github/workflows/bpf_load_test.yaml` の kernel matrix で実行する回帰 test で経験的に検証しています。
 
 lemma-style の完全な証明はありません。本書の主目的は、証明できる土台を spec として固定することです。
 

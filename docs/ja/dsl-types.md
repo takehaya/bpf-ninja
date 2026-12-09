@@ -100,7 +100,7 @@ IPv4 / IPv6 / MAC は独立した型ではなく、Int<N> の特定 width とし
 
 これにより次の利点があります。
 
-- Int<32> 同士なので、`ipv4.dst < 10.0.0.10` のような ordered cmp が自然に書けます。
+- 両辺が Int<32> なので、アドレスの ordered cmp を自然に書けます。bracket predicate では `ipv4[dst < 10.0.0.10]`、where 節では `ipv4.dst < 0x0a00000a` と書きます。where 節でアドレスリテラルとの ordered cmp を書くと、parser が拒否します (§8.3)。
 - MAC も Int<48> として、整数と同じ型規則に従います。ただし codegen は 6 byte の field を整数として読みません。`where` に書けるのは MAC リテラルとの `==` / `!=` で、算術や別の field との比較は `ErrNotImplemented` になります (§8.8)。
 - IPv4 とは Int<32> である、MAC とは Int<48> であると説明し直せて、type 系の sort 数が減ります。
 
@@ -176,6 +176,8 @@ where (ipv6.src[0:32] & 0xff000000) != 0                    # arith / bitwise �
 | 10進 | `443`, `1024` |
 | 16進 (`0x` prefix) | `0xff`, `0xc0a80101` |
 | 負数 (`-` prefix) | `-1`, `-128` |
+
+16 進の prefix は `0X` とも書けます。`0` で始まる 2 桁以上の数字の並びは 8 進として読むので、`010` は 8 になり、`09` はエラーになります。
 
 parser-time の値域は `[-2⁶³, 2⁶⁴)` です。これを超える数値リテラルは parser でエラーになります。`Int<128>` 文脈 (`ipv6.src` など) でも同じです。
 
@@ -463,7 +465,7 @@ or   : Bool × Bool → Bool
 
 §6.2 のとおり、ordered cmp は不可です。CIDR の境界相対比較は `Int<N>` の `<` `>` で次のように書きます。
 
-- range の境界を明示して `ipv4.dst >= 10.0.0.0 and ipv4.dst <= 10.0.0.255` と書きます。
+- range の境界を明示して、bracket predicate では `ipv4[dst >= 10.0.0.0, dst <= 10.0.0.255]`、where 節では `ipv4.dst >= 0x0a000000 and ipv4.dst <= 0x0a0000ff` と書きます。
 
 ### 6.5 quantifier (`any`, `all`)
 
@@ -539,13 +541,15 @@ literal の暗黙幅と field の幅が異なるときに reject します。
 | `ipv4.dst == fe80::1` | ❌ IPv6 literal は Int<128>、ipv4.dst は Int<32> → width mismatch |
 | `tcp.dport == aa:bb:cc:dd:ee:ff` | ❌ MAC literal は Int<48>、tcp.dport は Int<16> → width mismatch |
 | `ipv4.dst == fe80::/64` | ❌ CIDR6 (Int<128> 用)、ipv4.dst は Int<32> → AF mismatch |
-| `tcp.dport == XDP_DROP` | ❌ Action と Int<16> → kind mismatch |
+| `tcp.dport == XDP_DROP` | ❌ 値の位置の `XDP_DROP` は Action リテラルとして読まれず、parser が拒否する |
 | `ipv6.dst[64:128] == fc00::2` | ❌ IPv6 literal は Int<128>、slice 後の ipv6.dst[64:128] は Int<64> → width mismatch |
 | `ipv6.dst[96:128] == 10.0.0.1` | ✅ slice 後の幅 Int<32> が IPv4 literal と一致する |
 
 field の幅は §3.4 の slice を適用した後の幅 (T-FieldSlice) です。bracket predicate の `==` と `in [...]` の各要素も同じ規則で、`ipv6[dst[64:128] == fc00::2]` は reject、`ipv6[dst[96:128] == 10.0.0.1]` は通ります。
 
-補足すると、§3.2 で IP/MAC を Int<N> に吸収したので同幅であれば OK とも書けますが、リテラル parser が識別している kind 情報 (IPv4 / IPv6 / MAC) を使って、`IPv4 literal cannot be compared with bit<16> field tcp.dport (IPv4 requires bit<32>)` のようなより親切なエラーメッセージを出します。
+Action リテラルを書けるのは `action == NAME` の形だけです。where 節の `tcp.dport == XDP_DROP` は `field path "XDP_DROP" must be qualified (e.g. 'ipv4.src' or '<label>.<field>')` になり、bracket predicate の `tcp[dport == XDP_DROP]` は `predicate value cannot be a bare identifier "XDP_DROP"` で始まるエラーになります。
+
+§3.2 で IP と MAC を Int<N> に含めたので、幅が同じなら通すという規則だけでも足ります。実際には、リテラル parser が識別した IPv4、IPv6、MAC の kind を使い、`IPv4 address literal needs a bit<32> field; tcp.dport is bit<16>` のように分かりやすいエラーメッセージを出します。
 
 ## 8. 型エラー一覧
 
@@ -580,7 +584,7 @@ ordered comparison < not allowed for CIDR (CIDR supports only == and !=)        
 ordered comparison < not allowed for address (address supports only == and !=)                           # resolver (where 句の network literal。bracket では address literal の順序比較を許す)
 ```
 
-parser は LHS-literal / Bool 経路で早期に reject し、resolver は IR boundary で defense in depth として再 reject します。
+parser は LHS-literal / Bool 経路で早期に reject し、resolver は IR boundary で defense in depth として再 reject します。where 節で network literal と ordered cmp を書いた場合は、resolver に届く前に parser が `ordered comparison < not allowed for network literals` を報告します。
 
 ### 8.4 coercion / kind mismatch
 
@@ -606,6 +610,8 @@ CIDR "10.0.0.0/33": invalid CIDR address: ...                                   
 unknown action "XDP_FOO" (host accepts 5 symbols)                                     # errUnknownActionLiteral
 action can only be compared with a symbolic action literal; got integer 1
 ```
+
+フィルタ式では、`action ==` の後の整数を parser が先に拒否し、`expected identifier, got integer ("1")` を報告します。
 
 ### 8.7 division / modulo
 

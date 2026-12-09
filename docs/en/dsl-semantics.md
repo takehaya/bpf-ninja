@@ -392,7 +392,6 @@ inst = layer-instance-of(p, π, ok)             ; ok is read by [E-Pred-Valid] /
 ∃ ρ ∈ π̄. ⟨ρ, σ'⟩ ⇓_P false
 ─────────────────────────────
 ⟨L, σ⟩ ⇓_P ✗
-```
 
 [E-Layer-Alt-First]                           ; D-004 / D-010
 L̄ = L_1 · … · L_k
@@ -405,6 +404,7 @@ L̄ = L_1 · … · L_k
 ∀ i. parent_dispatch(p_i, σ, P) = miss
 ─────────────────────────────────────────────
 ⟨alt(L̄), σ⟩ ⇓_P ✗
+```
 
 `parent_dispatch(p, σ, P)` is first miss when the previous header is p itself and that header carries p's end mark (`<SELF>_CHAIN_END_<FIELD>`, such as the MPLS s-bit = 1). This check comes before the kind of constant is looked at. Otherwise, if the dispatch const of the parent layer is a Field, the value of that field of the parent decides; if it is NO_CHECK, the result is always ok; and if there is no const and p is self-validating (its parser block has `default: reject`), p's own header check (such as `version == 4` for ipv4) decides (D-017). When a parent const exists and p's own header check then fails, the result is not miss but [E-Layer-Proto-1-Fail-Pred]. Putting `?` / `*` / `{0,m}` under NO_CHECK is a type error, because absence cannot be detected.
 
