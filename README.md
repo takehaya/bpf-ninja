@@ -184,7 +184,7 @@ sudo bpf-ninja -i eth0 --mode exit \
   [dsl-usage.md](./docs/ja/dsl-usage.md#tc-での-vlan-tag) covers optional tags, QinQ and tunnels.
 - bpf-ninja's `.p4` vocab files are a strict subset of P4-16: they declare only `header`, `const` and `parser` blocks, not a full p4c-compatible program.
 
-Guides: [DSL usage](./docs/ja/dsl-usage.md), [grammar (EBNF)](./docs/ja/dsl-grammar.md), [internals and codegen ABI](./docs/ja/dsl-internals.md), [introduction](./docs/ja/dsl-introduction.md).
+Guides: [DSL usage](./docs/ja/dsl-usage.md), [grammar (EBNF)](./docs/ja/dsl-grammar.md), [internals and codegen ABI](./docs/en/dsl-internals.md), [introduction](./docs/ja/dsl-introduction.md).
 
 ### Legacy: tcpdump syntax (`--cbpf`)
 
