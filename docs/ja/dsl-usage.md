@@ -48,20 +48,20 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `eth` | Ethernet II | DIX 形式、14 byte |
 | `ipv4`、`ipv6` | L3 |
 | `tcp`、`udp` | L4 |
-| `icmp`、`icmp6` | type/code フィルタに使える |
+| `icmp`、`icmp6` | type/code のフィルタに使えます。 |
 | `vlan`、`qinq` | 802.1Q / 802.1ad |
 | `cw` | EoMPLS Control Word |
-| `mpls` | label stack (詳細は後述) |
+| `mpls` | label stack です。詳細は後で説明します。 |
 | `gre`、`vxlan`、`geneve` | encapsulation |
-| `esp` | IPsec ESP (IPv4 / IPv6 の protocol 50) | 平文の固定 8 B (`spi`、`seq`) だけを読む。その先は暗号化されているので、chain は `esp` で終える |
+| `esp` | IPsec ESP (IPv4 / IPv6 の protocol 50) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。その先は暗号化されているので、chain は `esp` で終えます。 |
 | `gtp` | GTP-U (固定 8 B + E/S/PN flag で optional 4 B + ext header 列) |
-| `srv6` | SRH (固定 8 B + segment list)。segment list は `srv6.segments[N]` で aux header stack として access できる |
-| `pfcp` | PFCP (UDP 8805)。固定 4 B の後に S flag で node 形式 (`pfcp.node`、4 B) か session 形式 (`pfcp.sess`、SEID 付き 12 B) の aux header。IE は解析しない |
-| `sctp` | SCTP。共通ヘッダ 12 B と最初の chunk の header (`sctp.chunk`、4 B)。2 つ目以降の chunk は読まない |
-| `arp` | IPv4 の ARP (28 B、eth / vlan / qinq の ethertype 0x0806)。hlen = 6 かつ plen = 4 でなければ reject。htype と ptype は検査しない |
-| `nsh` | NSH (base + service path header の 8 B)。MD type 1 は context 16 B を `nsh.md1` で読める。MD type 2 は length 分の TLV を読み飛ばす。next_proto で ipv4 / ipv6 / eth / mpls へ |
-| `erspan` | GRE 上の ERSPAN type II (protocol type 0x88BE) と type III (0x22EB)。GRE の sequence-number bit を要求するため type I は対象外。共通の 4 B の後、version で `erspan.v2` (4 B) か `erspan.v3` (8 B、O bit で platform subheader 8 B を読み飛ばす)。type III は FT = 0 の Ethernet payload だけを扱う |
-| `igmp` | IGMP v2 / v3 の共通 8 B (`type`, `max_resp_code`, `checksum`, `group`)。v3 report では `max_resp_code` を Flags として読む。v3 report の group record と v3 query の拡張部は読まない |
+| `srv6` | SRH (固定 8 B + segment list) です。segment list は `srv6.segments[N]` で aux header stack として access できます。 |
+| `pfcp` | PFCP (UDP 8805) です。固定 4 B の後に、S flag によって node 形式 (`pfcp.node`、4 B) か session 形式 (`pfcp.sess`、SEID 付き 12 B) の aux header が続きます。IE は解析しません。 |
+| `sctp` | SCTP です。共通ヘッダ 12 B と、最初の chunk の header (`sctp.chunk`、4 B) を読みます。2 つ目以降の chunk は読みません。 |
+| `arp` | IPv4 の ARP (28 B、eth / vlan / qinq の ethertype 0x0806) です。hlen = 6 かつ plen = 4 でなければ reject します。htype と ptype は検査しません。 |
+| `nsh` | NSH (base + service path header の 8 B) です。MD type 1 は context 16 B を `nsh.md1` で読めます。MD type 2 は length 分の TLV を読み飛ばします。next_proto によって ipv4 / ipv6 / eth / mpls へ進みます。 |
+| `erspan` | GRE 上の ERSPAN type II (protocol type 0x88BE) と type III (0x22EB) です。GRE の sequence-number bit を要求するため、type I は対象外です。共通の 4 B の後、version によって `erspan.v2` (4 B) か `erspan.v3` (8 B) を読み、`erspan.v3` では O bit が立っていれば platform subheader の 8 B を読み飛ばします。type III は FT = 0 の Ethernet payload だけを扱います。 |
+| `igmp` | IGMP v2 / v3 の共通 8 B (`type`, `max_resp_code`, `checksum`, `group`) です。v3 report では `max_resp_code` を Flags として読みます。v3 report の group record と v3 query の拡張部は読みません。 |
 
 ### Quantifier
 
@@ -71,11 +71,11 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 |---|---|
 | (なし) | 必ず 1 回 |
 | `?` | 0 または 1 回 (optional) |
-| `+` | 1 回以上。固定長 layer は bpf_loop で展開し、self edge を持つ parser-machine の layer (ipv4、ipv6) は `<PROTO>_MAX_DEPTH` 個 (ipv4 は 8、ipv6 は 4) まで instance ごとに parser を展開する |
-| `*` | 0 回以上 (先頭の peek でスキップ)。上限は `+` と同じ |
-| `{n}` | ちょうど n 回 (静的アンロール、`{n,n}` と等価。`{1,1}` ≡ `1` は chain-end 信号を持たない proto で Lean 保証済: `spec/lean/Kunai/Laws.lean: one_eq_range_layer`。mpls では `{1,1}` がスタックの終端も要求する) |
-| `{n,m}` | n〜m 回。固定長 layer は m≤4 を静的アンロールし、それ以上は bpf_loop。self edge を持つ parser-machine の layer (ipv4、ipv6) は m≤8 まで書け、instance ごとに parser が走る。`where` でその layer を参照するには `@label` を付け、最後に match した header を指す |
-| `{n,}` | n 回以上。上限は `+` と同じで、n が `<PROTO>_MAX_DEPTH` を超える式は型エラー |
+| `+` | 1 回以上です。固定長 layer は bpf_loop で展開します。self edge を持つ parser-machine の layer (ipv4、ipv6) は、`<PROTO>_MAX_DEPTH` 個まで instance ごとに parser を展開し、その数は ipv4 が 8、ipv6 が 4 です。 |
+| `*` | 0 回以上で、先頭を peek して該当しなければスキップします。上限は `+` と同じです。 |
+| `{n}` | ちょうど n 回で、静的にアンロールし、`{n,n}` と等価です。chain-end 信号を持たない proto で `{1,1}` ≡ `1` であることは、Lean で保証しています (`spec/lean/Kunai/Laws.lean` の `one_eq_range_layer`)。mpls では `{1,1}` がスタックの終端も要求します。 |
+| `{n,m}` | n〜m 回です。固定長 layer は m≤4 なら静的にアンロールし、それより大きければ bpf_loop を使います。self edge を持つ parser-machine の layer (ipv4、ipv6) は m≤8 まで書け、instance ごとに parser が走ります。`where` でその layer を参照するには `@label` を付けます。label は最後に match した header を指します。 |
+| `{n,}` | n 回以上です。上限は `+` と同じで、n が `<PROTO>_MAX_DEPTH` を超える式は型エラーになります。 |
 
 例を示します。
 
@@ -91,7 +91,7 @@ MPLS の s-bit のように、スタックの終端を示す印を持つ protoco
 
 #### tc での VLAN tag
 
-tc では多くの場合、kernel が外側の VLAN tag を 1 枚 skb metadata に移してから program が動くので、filter が見る byte 列にその tag はありません。既定では filter はこの byte 列に当たるので、`eth/ipv4/tcp` は tag 付きのフレームにも match し、外側の tag を必須にした形 (`eth/vlan/…`、`eth/vlan[tci==100]/…`) は tag 付きのフレームに match しえないので compile 時の型エラーになります。optional にした `eth/vlan?/ipv4/tcp` は書けます。optional な外側の tag の field を bracket や `where` で読むこともできますが、読めるのは byte 列に残っている tag だけです。1 枚だけ tag の付いたフレームでは `vlan?` は不在になり、`vlan[tci==100]?` は評価されず、`where vlan.tci == 100` は false になります。`--tc-vlan-reinsert` を付けると、bpf-ninja は metadata の tag を filter に渡す byte 列の MAC アドレスの直後に戻し、filter は回線上のフレームどおりに書けます: `eth/vlan[tci==100]/ipv4/tcp` は 802.1Q のフレーム、`eth/qinq/vlan/ipv4/tcp` は QinQ のフレームに match し、`eth/ipv4/tcp` は tag 付きのフレームに match しなくなります。どちらでも capture される byte 列は kernel が持っているもので、metadata にある tag は含みません。option を付けたとき `capture vlan` のように layer で長さを決める capture は 4 byte 多めに取ります。`--cbpf` の pcap 形式のフィルタは option に関係なく kernel が持つ byte 列に当たります。static な `--func` でコンテキストを `bpf_probe_read_kernel` で読む経路では、フィルターに option を付けると拒否します。cgroup-skb と netfilter は L3 から始まるので VLAN は関係しません。
+tc では多くの場合、kernel が外側の VLAN tag を 1 枚 skb metadata に移してから program が動くので、filter が見る byte 列にその tag はありません。既定では filter はこの byte 列に当たるので、`eth/ipv4/tcp` は tag 付きのフレームにも match し、外側の tag を必須にした形 (`eth/vlan/…`、`eth/vlan[tci==100]/…`) は tag 付きのフレームに match しえないので compile 時の型エラーになります。optional にした `eth/vlan?/ipv4/tcp` は書けます。optional な外側の tag の field を bracket や `where` で読むこともできますが、読めるのは byte 列に残っている tag だけです。1 枚だけ tag の付いたフレームでは `vlan?` は不在になり、`vlan[tci==100]?` は評価されず、`where vlan.tci == 100` は false になります。`--tc-vlan-reinsert` を付けると、bpf-ninja は metadata の tag を filter に渡す byte 列の MAC アドレスの直後に戻し、filter は回線上のフレームどおりに書けます。たとえば `eth/vlan[tci==100]/ipv4/tcp` は 802.1Q のフレーム、`eth/qinq/vlan/ipv4/tcp` は QinQ のフレームに match し、`eth/ipv4/tcp` は tag 付きのフレームに match しなくなります。どちらでも capture される byte 列は kernel が持っているもので、metadata にある tag は含みません。option を付けたとき `capture vlan` のように layer で長さを決める capture は 4 byte 多めに取ります。`--cbpf` の pcap 形式のフィルタは option に関係なく kernel が持つ byte 列に当たります。static な `--func` でコンテキストを `bpf_probe_read_kernel` で読む経路では、フィルターに option を付けると拒否します。cgroup-skb と netfilter は L3 から始まるので VLAN は関係しません。
 
 ingress では tag が常に metadata に移ります。egress では、既定の `reorder_hdr on` の VLAN デバイスから送られたフレームの tag は metadata にありますが、packet socket に tag 付きで書き込まれたフレームは tag が byte 列に残ります。`--tc-vlan-reinsert` を付けると、後者は byte 列をそのまま使うので、filter からはどちらも同じフレームに見えます。metadata に移るのは外側の tag 1 枚だけです。この制約がかかるのは root の `eth` の直後に続く `vlan` / `qinq` だけで、トンネルの内側の tag は既定のままでも byte 列から読めます。たとえば `eth/ipv4/udp/vxlan/eth/vlan[tci==100]/ipv4/tcp` はそのまま書けます。QinQ のフレームでは外側の S-tag だけが metadata に移り、内側の C-tag は byte 列に残ります。そのため既定のままでは `eth/vlan?/ipv4/tcp` の `vlan` が C-tag にマッチし、`eth/ipv4/tcp` は QinQ のフレームに match しません。`eth/vlan[tci==100]?/ipv4/tcp` や `where vlan.tci == 100` が読むのもこの C-tag です。S-tag を含めて回線上のフレームどおりに判定したいときは `--tc-vlan-reinsert` を付けます。tag の有無や種類を問わず match させたいとき、既定の tc では必須の `(vlan|qinq)` が compile 時のエラーになり、alternation には `?` を付けられないので、`eth/qinq?/vlan?/ipv4/tcp` のように書きます。
 
@@ -159,7 +159,7 @@ eth/ipv4/tcp where action == XDP_DROP            # exit mode 限定
 | 論理 | `or`, `and`, `not` (`&&`/`\|\|` も可) |
 | カッコ | `(`, `)` |
 
-IPv6 アドレス (`Int<128>`) の算術は `+` と `-` だけです。2⁶⁴ 以上の定数は `int<128>(10 進の値)` で書きます (素の整数リテラルは 64 bit まで):
+IPv6 アドレス (`Int<128>`) の算術は `+` と `-` だけです。素の整数リテラルは 64 bit までなので、2⁶⁴ 以上の定数は `int<128>(10 進の値)` で書きます。
 
 ```
 eth/ipv6/tcp where ipv6.src + int<128>(18446744073709551616) == ipv6.dst
@@ -182,7 +182,7 @@ filter が読めるのはパケットの先頭 512 byte (`codegen.ScratchBufSize
 | 形 | 例 | 用途 |
 |---|---|---|
 | `proto.field` | `tcp.dport` | primary header の field (チェーン内 1 個のとき) |
-| `@label.field` | `outer.src` | 同 protocol が複数あるときラベルで識別 |
+| `@label.field` | `outer.src` | 同じ protocol が複数あるときの、ラベルによる識別 |
 | `proto.aux.field` | `gtp.opt.next_ext` | 単発 auxiliary header の field |
 | `proto.stack[N].field` | `srv6.segments[0].addr` | aux header stack の N 番目 (静的 index) |
 | `proto.stack[expr].field` | `srv6.segments[srv6.last_entry].addr` | 動的 index (parent header field 由来) |
@@ -192,12 +192,12 @@ stack の index は静的でも動的でも、抽出された要素数以上を�
 
 量化された layer の field も参照できます。
 
-- `?` / `{0,1}` の layer (`eth/vlan?/ipv4/tcp where vlan.tci == 100`): layer が無いパケットでは、その field を含む atom は **false** になります (`==` も `!=` も)。「無い、または 100 でない」は `not (vlan.tci == 100)` と書きます。
-- `{n,m>1}` / `+` / `*` の layer は複数 header にマッチしうるので、素の proto 名では ambiguous エラーになります。`@label` を付けると**最後にマッチした header** を指します (`eth/mpls@m{1,8}/ipv4/tcp where m.label == 7`)。
-- `{0,0}` の layer は header を 1 つも取りません。bracket の predicate は評価されず、label も束縛されないので、その `@label` を読む atom は false になります。`@label` を付けずに素の proto 名で読むとエラーになります。次の layer は `{0,0}` の手前の layer を親として dispatch します (`eth/mpls{0,0}/mpls/ipv4/tcp` は `eth/mpls/ipv4/tcp` と同じです)。`capture` の対象にすると、手前の layer までを capture します。
-- 量化 layer の後ろの layer (`eth/vlan?/ipv4/tcp where ipv4.ttl == 64`) は普通に参照できます。offset は実行時に解決されます。実行時 offset を持てる layer の数に固定の上限はありません。ただし実行時 offset、aux の位置、alternation の member 番号、`options.valid` の結果を置く stack 上の領域は filter 全体で 36 slot なので、これに収まらない filter は `ErrNotImplemented` になります。
-- alternation の member (`eth/(ipv4|ipv6)/tcp where ipv4.ttl == 64`、label なら `(ipv4@a|ipv6) where a.ttl == 64`): 別の member がマッチしたパケットでは、その field を含む atom は **false** になります (`?` の layer が無い場合と同じ扱い)。member ごとの条件は `or` で並べます (`where ipv4.ttl == 64 or ipv6.hop_limit == 64`)。
-- `any` / `all` の対象 stack を持つ layer が無いときは、どちらも false です (空 stack の場合とは違います)。
+- `?` / `{0,1}` の layer、たとえば `eth/vlan?/ipv4/tcp where vlan.tci == 100` の `vlan` では、layer が無いパケットで、その field を含む atom は `==` でも `!=` でも false になります。layer が無いか 100 でないパケットを選ぶには、`not (vlan.tci == 100)` と書きます。
+- `{n,m>1}` / `+` / `*` の layer は複数 header にマッチしうるので、素の proto 名では ambiguous エラーになります。`@label` を付けると最後にマッチした header を指し、`eth/mpls@m{1,8}/ipv4/tcp where m.label == 7` のように書けます。
+- `{0,0}` の layer は header を 1 つも取りません。bracket の predicate は評価されず、label も束縛されないので、その `@label` を読む atom は false になります。`@label` を付けずに素の proto 名で読むとエラーになります。次の layer は `{0,0}` の手前の layer を親として dispatch するので、`eth/mpls{0,0}/mpls/ipv4/tcp` は `eth/mpls/ipv4/tcp` と同じです。`capture` の対象にすると、手前の layer までを capture します。
+- `eth/vlan?/ipv4/tcp where ipv4.ttl == 64` の `ipv4` のように、量化 layer の後ろの layer は普通に参照できます。offset は実行時に解決されます。実行時 offset を持てる layer の数に固定の上限はありません。ただし実行時 offset、aux の位置、alternation の member 番号、`options.valid` の結果を置く stack 上の領域は filter 全体で 36 slot なので、これに収まらない filter は `ErrNotImplemented` になります。
+- alternation の member の field、たとえば `eth/(ipv4|ipv6)/tcp where ipv4.ttl == 64` や、label を使った `(ipv4@a|ipv6) where a.ttl == 64` では、別の member がマッチしたパケットで、その field を含む atom は false になります。`?` の layer が無い場合と同じ扱いです。member ごとの条件は、`where ipv4.ttl == 64 or ipv6.hop_limit == 64` のように `or` で並べます。
+- `any` / `all` の対象 stack を持つ layer が無いときは、どちらも false です。空 stack の場合とは結果が違います。
 
 あるプロトコルにどんな aux / stack / options が露出しているか調べたいときは、`bpf-ninja --dsl-help <proto>` で full reference を出せます。たとえば `--dsl-help srv6` では `segments[0..7]` stack の field と access pattern が、`--dsl-help gtp` では `opt` aux + `exts[0..8]` stack が、`--dsl-help tcp` では options walk の named entries が一覧されます。
 
@@ -265,15 +265,15 @@ eth/ipv6/srv6/tcp where all(srv6.segments.addr == fc00::1)
 
 SRv6 segments のような parent-count 系には自動 count guard が入り、`srv6.last_entry+1` を超えた walk は無視されます。
 
-stack の容量を超える要素は保持されません (srv6.segments は 8 個)。9 個以上の segment を持つ SRH も正当なので reject はせず、最初の 8 個だけを保持して、次の header は `(last_entry+1) × 16` の先から読みます。このとき `any` と `srv6.segments[i]` は保持した 8 個だけを見て、`all` は false になります (全部を確かめられないため)。
+stack の容量を超える要素は保持されません。srv6.segments の容量は 8 個です。9 個以上の segment を持つ SRH も正当なので reject はせず、最初の 8 個だけを保持して、次の header は `(last_entry+1) × 16` の先から読みます。このとき `any` と `srv6.segments[i]` は保持した 8 個だけを見ます。`all` は全部を確かめられないため false になります。
 
 #### SRH の無い SRv6
 
 `srv6` layer は SRH (Segment Routing Header、routing type 4 の Routing Header) を表します。SRv6 でも SRH を付けない packet があります。
-- RFC 8986 の H.Encaps.Red (reduced encapsulation) で、segment が 1 つだけ、flag / tag / TLV も不要なとき。SRH を省き、SID は外側 IPv6 の宛先アドレスにだけ置きます。
-- RFC 9800 の圧縮 SID (uSID / CSID)。複数の SID を 1 つの IPv6 アドレス (CSID container) に詰め、SRH 無しで複数 hop をたどれます。
+- RFC 8986 の H.Encaps.Red (reduced encapsulation) では、segment が 1 つだけで flag / tag / TLV も不要なとき、SRH を省き、SID は外側 IPv6 の宛先アドレスにだけ置きます。
+- RFC 9800 の圧縮 SID (uSID / CSID) では、複数の SID を 1 つの IPv6 アドレス (CSID container) に詰め、SRH 無しで複数 hop をたどれます。
 
-この packet は header の並びとしては普通の IPv6 なので、`eth/ipv6/srv6/...` には match しません (`srv6` が無い)。宛先アドレスが SID (locator prefix) であることで書き分けます。
+この packet は header の並びとしては普通の IPv6 で、`srv6` が無いので、`eth/ipv6/srv6/...` には match しません。宛先アドレスが SID (locator prefix) であることで書き分けます。
 
 ```
 # SRH があってもなくても、SRv6 locator 宛て
@@ -286,7 +286,7 @@ eth/ipv6/tcp where ipv6.dst == fc00:0:1::/48
 eth/ipv6/tcp where ipv6.dst[0:32] == 0xfc000000 and ipv6.dst[32:48] == 0x0100
 ```
 
-`srv6` layer があるときは SRH が実在し、RFC 8754 により segment list は 1 個以上あります。segment list が壊れた SRH は packet ごと reject されます (srv6.p4 は `@kunai_option_region[on_fault=fail]`、D-029)。
+`srv6` layer があるときは SRH が実在し、RFC 8754 により segment list は 1 個以上あります。srv6.p4 が `@kunai_option_region[on_fault=fail]` を宣言しているので、segment list が壊れた SRH は packet ごと reject されます (D-029)。
 
 #### action atom
 
@@ -327,7 +327,7 @@ MVP では次の制限があります。
 
 - フィールド列指定 (`capture tcp.flags, ipv4.dst`) は未対応です。
 - `capture headers` の長さは各 layer の固定ヘッダ長の合計で、IPv4 option や TCP option、IPv6 の拡張ヘッダのように parser が歩いた可変部分は含みません。`eth/ipv6/tcp capture headers` に Hop-by-Hop 拡張ヘッダ 8 byte が付いたフレームでは 74 byte で切れるので、拡張ヘッダまで欲しいときは `headers+N` か `capture all` を使います。
-- capture の長さは compile 時に決まる上限です。量化 layer (`?`/`+`/`*`/`{n,m}`) を含むフィルタでは、その layer が最大数マッチした場合の長さを取ります (`eth/vlan?/ipv4/tcp capture headers` は 58 byte、`eth/mpls+/ipv4/tcp capture headers` は MPLS_MAX_DEPTH 分の 32 byte を含み、`eth/ipv4+/tcp capture headers` は 8 個の IPv4 ヘッダ分の 194 byte)。layer が無い / 短いパケットでは、その分だけ余分に capture されます (`min(pkt_len, 上限)` で切られる)。`capture vlan` のように無いかもしれない layer を対象にすると、無いときも同じ上限が使われます。複数の capture 句を書いた場合も実装は句ごとの上限の最大値を 1 つ使うので、「vlan があれば vlan+8、無ければ ipv4+8」のような実行時の使い分けは (仕様上は句を落として表現できますが) 実装ではできません。
+- capture の長さは compile 時に決まる上限です。量化 layer (`?`/`+`/`*`/`{n,m}`) を含むフィルタでは、その layer が最大数マッチした場合の長さを取ります。`eth/vlan?/ipv4/tcp capture headers` は 58 byte です。`eth/mpls+/ipv4/tcp capture headers` は MPLS_MAX_DEPTH 分の 32 byte を含み、`eth/ipv4+/tcp capture headers` は 8 個の IPv4 ヘッダ分の 194 byte です。layer が無いか短いパケットでは、その分だけ余分に capture され、`min(pkt_len, 上限)` で切られます。`capture vlan` のように無いかもしれない layer を対象にすると、無いときも同じ上限が使われます。複数の capture 句を書いた場合も、実装は句ごとの上限の最大値を 1 つ使います。そのため、vlan があれば vlan+8、無ければ ipv4+8 のような実行時の使い分けは、仕様上は句を落として表現できますが、実装ではできません。
 - proto 名で指定するとき chain 内に複数 instance があると ambiguous error になります。`@label` で一意化します。
 - `absolute` は capture 内の contextual keyword です。label が `absolute` という名前と衝突する稀なケースでは `absolute+0` で label 解釈を強制できます。
 
@@ -340,9 +340,9 @@ MVP では次の制限があります。
 | 書き方 | ringbuf 予約 | 用途 |
 |---|---|---|
 | `tcp where dport==443` (= `capture all` 暗黙) | 1500 B | tcpdump 相当、payload 完全保存 |
-| `tcp where dport==443 capture headers` | 54 B | 高 rate、header 解析だけしたい |
+| `tcp where dport==443 capture headers` | 54 B | 高 rate で、header だけを解析したいとき |
 | `tcp where dport==443 capture headers+64` | 118 B | header + L7 先頭 64 B |
-| `--snaplen N` (CLI 上書き) | N B | 上記全てを N で clamp |
+| `--snaplen N` (CLI 上書き) | N B | 上記のすべてを N で clamp します。 |
 
 なお filter 評価のための scratch への読み出しは、`capture` 句に関係なく、filter が読む範囲 (`inferFilterMinPrefix`) まで常に縮められます。`capture` 句で変わるのは ringbuf 予約と pcap 出力のサイズだけです。
 
@@ -357,10 +357,10 @@ eth/(vlan|qinq)/ipv4/tcp
 
 codegen が enforce する MVP 制約は次のとおりです。
 
-- 2〜4 alt
-- `?`/`+`/`*` 等の quantifier は alt 全体には付けられず、QuantOne のみ
-- 先頭 layer 不可
-- 各 alt は親からの Field dispatch const が必要です (NoCheck dispatch の alt は不可)
+- alt は 2〜4 個です。
+- `?`/`+`/`*` などの quantifier は alt 全体には付けられず、QuantOne だけです。
+- 先頭の layer には置けません。
+- 各 alt には親からの Field dispatch const が必要で、NoCheck dispatch の alt は置けません。
 - ネストした alt group は flatten され、`(a|b|c|d)` と等価に扱われます
 - header size は alt 間で異なっていても構いません。サイズが異なる場合、後続 layer の field 参照は実行時 offset 経由になります
 - alt 後の layer は、各 alt に対する dispatch const を持っている必要があります。VLAN/QinQ → IPv4 のように全 alt で揃っていれば単一チェック、IPv4/IPv6 → TCP のように field が異なる場合も、alt ごとの dispatch (diverged dispatch) として動きます。
@@ -500,8 +500,8 @@ DSL の dump は既定ビルドで使えます。
 
 | 値 | 範囲 |
 |---|---|
-| `--dump-asm filter` | kunai (DSL) または cbpfc (tcpdump) が出した filter Main + Callbacks + CaptureInfo だけを print する。target-agnostic ABI (R0=pkt_start, R1=pkt_end → R2=accept/reject @ filter_result) |
-| `--dump-asm full` | 上記を tracing program の wrapper (context の読み出し、scratch へのコピー、ringbuf への書き込み、return) で囲んだ完全な tracing program を print する。load しないので map FD は 0 placeholder のままで問題ない |
+| `--dump-asm filter` | kunai (DSL) または cbpfc (tcpdump) が出した filter Main + Callbacks + CaptureInfo だけを print します。ABI は target-agnostic です (R0=pkt_start, R1=pkt_end → R2=accept/reject @ filter_result)。 |
+| `--dump-asm full` | 上記を tracing program の wrapper で囲んだ、完全な tracing program を print します。wrapper は context の読み出し、scratch へのコピー、ringbuf への書き込み、return を行います。load しないので、map FD は 0 の placeholder のままで問題ありません。 |
 
 ```bash
 # DSL filter のみ
@@ -533,8 +533,8 @@ resolver が出す warning も、通常のキャプチャと同じく `warning:`
 
 ## 参考
 
-- [dsl-introduction.md](./dsl-introduction.md): Kunai の概要と、ほかのページへの案内
-- [dsl-grammar.md](./dsl-grammar.md): formal EBNF + 例文
-- [dsl-types.md](./dsl-types.md): 型システム (型・暗黙変換・widening・fit check・エラーカタログ)
-- [同梱プロトコル全一覧](cli/generated/protocols.md): vocab と field の一覧。定義は `pkg/kunai/protocols/*.p4`
-- [vocab 作成ガイド](./dsl-vocab-authoring.md): 新しいプロトコルの追加手順
+- [dsl-introduction.md](./dsl-introduction.md) は、Kunai の概要と、ほかのページへの案内です。
+- [dsl-grammar.md](./dsl-grammar.md) は、formal EBNF と例文を載せています。
+- [dsl-types.md](./dsl-types.md) は、型、暗黙変換、widening、fit check、エラーカタログを含む型システムを説明しています。
+- [同梱プロトコル全一覧](cli/generated/protocols.md) は、vocab と field の一覧です。定義は `pkg/kunai/protocols/*.p4` にあります。
+- [vocab 作成ガイド](./dsl-vocab-authoring.md) は、新しいプロトコルの追加手順を説明しています。

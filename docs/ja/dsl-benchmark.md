@@ -1,6 +1,6 @@
 # DSL ベンチ方法論
 
-資料の位置づけ：比較方法論。記載の出力例と過去の測定を、現在の性能値として扱わないでください。
+この資料は比較の方法論です。記載の出力例と過去の測定を、現在の性能値として扱わないでください。
 [実装の案内](architecture/README.md) · [ADR の台帳](adr/README.md)
 
 bpf-ninja の既定の DSL と legacy cbpfc（`--cbpf` の tcpdump 構文）を比較する測定手順です。
@@ -14,9 +14,9 @@ cbpfc 側の測定には `enable_libpcap` 付きの build が必要です。既�
 
 | 軸 | 何が出る | 用途 |
 |---|---|---|
-| コンパイル時間 | `kunai.Compile` / cbpfc が 1 フィルタ式を eBPF 命令に変換するまでの μs | 起動レイテンシ (ホットパスではない) |
-| 生成命令数 | フィルタの emit 命令数 (内訳: main + bpf2bpf callbacks) | verifier 通過時間と pcap 取得開始までのウォーミング |
-| per-packet PPS | フィルタが kernel で動くときのパケット/秒スループット | 真のホットパスであり、これが本命 |
+| コンパイル時間 | `kunai.Compile` / cbpfc が 1 フィルタ式を eBPF 命令に変換するまでの μs | ホットパスではない起動レイテンシ |
+| 生成命令数 | main と bpf2bpf callbacks に分けた、フィルタの emit 命令数 | verifier 通過時間と pcap 取得開始までのウォーミング |
+| per-packet PPS | フィルタが kernel で動くときのパケット/秒スループット | 真のホットパスで、これが本命です。 |
 
 A 軸 + B 軸は go test -bench (`internal/program/bench_test.go`) で取れます。C 軸は kernel + ネットワーク負荷生成器が必要なので別建てです。
 
@@ -134,11 +134,11 @@ sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
 | パターン | 想定 pps (相対) | コメント |
 |---|---|---|
 | Filter 無し (A) | 100% | ベースライン (XDP_PASS + xdp_output コピー) |
-| cbpfc (B) | 95-99% | フィルタ評価は線形、十数命令 |
-| DSL (C, 単純チェーン) | 90-98% | layer 毎の bounds + dispatch があるので命令数は cbpfc より多いが、verifier が同等の最適化を入れる |
-| DSL (C, bpf_loop chain) | 70-90% | bpf_loop callback 1 回あたり ~15 命令 + helper 呼出オーバーヘッド (MPLS 4 段なら ~80 命令分のオーバーヘッド) |
+| cbpfc (B) | 95-99% | フィルタ評価は線形で、十数命令です。 |
+| DSL (C, 単純チェーン) | 90-98% | layer ごとの bounds と dispatch があるので命令数は cbpfc より多いですが、verifier が同等の最適化を入れます。 |
+| DSL (C, bpf_loop chain) | 70-90% | bpf_loop callback 1 回あたり ~15 命令と、helper 呼出のオーバーヘッドがかかります。MPLS 4 段なら ~80 命令分のオーバーヘッドです。 |
 
-重要なのは、ベースラインに対する相対値を見ることです。絶対 pps は CPU / NIC / kernel バージョン / XDP target の最適化レベルで簡単に倍違います。
+ベースラインに対する相対値を見てください。絶対 pps は CPU / NIC / kernel バージョン / XDP target の最適化レベルで簡単に倍違います。
 
 ### 5. fexit の相対オーバーヘッド
 
@@ -170,16 +170,16 @@ C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりで
 
 `docs/ja/` 配下に数値付きのレポートを書きたいときは、次のようにまとめます。
 
-- 環境 (kernel uname -r、CPU、NIC、bpf-ninja コミット) を冒頭に固定する
-- 同じハードで cbpfc/DSL/baseline を順番ではなくインターリーブで測定する (温度ドリフト緩和)
-- 標準偏差 / 95% CI を出す。1 回計測の数値は当てにならない
-- フィルタ式は同義のものだけ並べる (DSL でしか書けない式は別表)
+- 環境 (kernel uname -r、CPU、NIC、bpf-ninja コミット) を冒頭に固定します。
+- 同じハードで cbpfc/DSL/baseline を、順番ではなくインターリーブで測定します。温度ドリフトを緩和するためです。
+- 標準偏差 / 95% CI を出します。1 回計測の数値は当てになりません。
+- フィルタ式は同義のものだけを並べ、DSL でしか書けない式は別表にします。
 
 数値は環境特化なので、本ドキュメントには手順だけを残し、実測レポートは別ファイル (`docs/ja/benchmarks/<date>-<hwtag>.md`) に分けると保守しやすくなります。
 
 ## 参考
 
-- [dsl-usage.md](./dsl-usage.md): フィルタの書き方
-- [`pkg/kunai/protocols/`](../../pkg/kunai/protocols/): vocab 拡張は既存 .p4 ファイルを参考にする
-- `internal/program/bench_test.go`: Go ベンチ実装
-- `scripts/test/setup.sh`: veth 環境セットアップの参考
+- [dsl-usage.md](./dsl-usage.md) は、フィルタの書き方を説明しています。
+- vocab を拡張するときは、[`pkg/kunai/protocols/`](../../pkg/kunai/protocols/) の既存の .p4 ファイルを参考にします。
+- `internal/program/bench_test.go` は、Go ベンチの実装です。
+- `scripts/test/setup.sh` は、veth 環境のセットアップの参考になります。

@@ -18,8 +18,8 @@ TCP options は、kind、length、payload が並ぶ可変長の TLV です。そ
 の self-loop、つまり `bpf_loop` で歩きます。素直に実装すると次のようになります。
 
 - 問い合わせた option ごとに、その option のパケット内のオフセットを専用の stack
-  slot に記録する。
-- ループの後で、各 slot からオフセットを取り出してフィールドを読み、比べる。
+  slot に記録します。
+- ループの後で、各 slot からオフセットを取り出してフィールドを読み、比べます。
 
 この形は option が 1 種類なら通りますが、2 種類以上を問い合わせると、verifier が
 100 万命令の予算を超えて `processed 1000001 insns` で拒否します。記録する slot が
@@ -30,12 +30,12 @@ N 個になると、verifier はどの slot にどの値が入っているかの
 
 N 個の位置を記録する代わりに、評価結果の bit を 1 個の slot に畳みます。
 
-- ループの中で、各 option を live cursor の位置でその場で評価する。
+- ループの中で、各 option を live cursor の位置でその場で評価します。
 - `option.field == const` が成り立ったら、その atom に割り当てた bit を
-  accumulator の slot に OR する。
-- ループの後の `where` の判定は、`(acc & mask) == mask` の 1 回だけになる。
-  mask は全 atom の bit の OR である。option が 1 個でも欠けると、その bit が 0 のまま
-  なので AND が成り立たない。
+  accumulator の slot に OR します。
+- ループの後の `where` の判定は、`(acc & mask) == mask` の 1 回だけになります。
+  mask は全 atom の bit の OR です。option が 1 個でも欠けると、その bit が 0 のまま
+  なので AND が成り立ちません。
 
 記録する slot が 1 個に減るので、N 個の slot から来る状態の爆発がなくなります。
 
@@ -49,11 +49,11 @@ accumulator にしただけでは、まだ verifier を通りません。`bpf_lo
 状態が前回の状態に含まれる RANGE_WITHIN の関係を判定できたときに、探索を打ち切ります。これが収束です。
 ところが、先頭で生きている可変のスカラーが収束を妨げます。
 
-- cursor は options 領域の中のバイトオフセットで、毎周、実行時の長さの分だけ進む。
+- cursor は options 領域の中のバイトオフセットで、毎周、実行時の長さの分だけ進みます。
   そのため、verifier が追う範囲の下限 smin が少しずつ上がり、前回の状態に含まれ
-  ない。収束しないので、verifier は状態ごとに callback を探索し直す。
+  ません。収束しないので、verifier は状態ごとに callback を探索し直します。
 - accumulator はループの中で bit を OR していくので、verifier はその bit の
-  組み合わせの履歴を精密に追う。option が D 種類あると、2^D 通りに枝分かれする。
+  組み合わせの履歴を精密に追います。option が D 種類あると、2^D 通りに枝分かれします。
 
 どちらも forget で畳みます。forget は、XOR を使った恒等変換です。
 
@@ -70,10 +70,10 @@ forget(x, width):
 
 salt の幅 `width` は、変わりうる bit をすべて覆う幅にします。
 
-- 0 から 511 の 9 bit に収まる cursor には、`byte` で足りる。
-- atom の数だけ bit フラグを持つ accumulator には、`u64` が必要である。`byte` では下位 8 bit
-  しか忘れないので、9 個目以降の bit が履歴を持ったまま 2^(N-8) 通りに枝分かれする。そのため、`byte` の salt では
-  8 atom 前後が上限になる。
+- 0 から 511 の 9 bit に収まる cursor には、`byte` で足ります。
+- atom の数だけ bit フラグを持つ accumulator には、`u64` が必要です。`byte` では下位 8 bit
+  しか忘れないので、9 個目以降の bit が履歴を持ったまま 2^(N-8) 通りに枝分かれします。そのため、`byte` の salt では
+  8 atom 前後が上限になります。
 
 ## 4. 最終形の疑似コード
 
@@ -179,15 +179,15 @@ codegen には別に、callback の分岐命令の数を静的に数える tripw
 
 ## 7. 関連するファイルとテスト
 
-- `pkg/kunai/codegen/acc.go`: `buildAccPlan`、`accMaxAtoms`、`emitAccMaskCheck`。`buildAccPlan` は、どの bracket と `where` の項を
-  accumulator にするかを判定し、`never`、`folded`、`rest` に振り分け、拒否の理由を返す。
-- `pkg/kunai/codegen/parser_loop.go`: cursor の forget と分岐ガードの免除を行う `emitMultiStateCallback` と、
-  atom の評価と acc の forget を行う `emitAccPrelude`。
-- `internal/program/tcp_accumulator_load_test.go`: `TestBpfTCPAccumulator{XDP,TC}`
-  は、2、3、4、8、14 atom が 6.1 から 7.3-rc4 のすべてのカーネルでロードできることを vimto の matrix で確かめる。
-- `pkg/kunai/dsltest/acc_correctness_test.go`: forget が実行時の判定結果を
-  壊していないことを確かめる。すべて一致すれば match、欠けや不一致があれば reject になる。
-- `pkg/kunai/dsltest/option_bracket_test.go` の `TestBracketTwoOptionAccumulator`:
-  bracket の `==` を畳んだフィルタを、stack を 0x00 で埋めた場合と 0xff で埋めた場合で確かめる。
-- `pkg/kunai/compile_test.go` の `TestCompileBracketOptionsFoldIntoAccumulator`:
-  畳んだ形に walk の後の slot の読み出しがないこと、mask の bit 数、拒否の理由を確かめる。
+- `pkg/kunai/codegen/acc.go` には `buildAccPlan`、`accMaxAtoms`、`emitAccMaskCheck` があります。`buildAccPlan` は、どの bracket と `where` の項を
+  accumulator にするかを判定し、`never`、`folded`、`rest` に振り分け、拒否の理由を返します。
+- `pkg/kunai/codegen/parser_loop.go` には、cursor の forget と分岐ガードの免除を行う `emitMultiStateCallback` と、
+  atom の評価と acc の forget を行う `emitAccPrelude` があります。
+- `internal/program/tcp_accumulator_load_test.go` の `TestBpfTCPAccumulator{XDP,TC}`
+  は、2、3、4、8、14 atom が 6.1 から 7.3-rc4 のすべてのカーネルでロードできることを vimto の matrix で確かめます。
+- `pkg/kunai/dsltest/acc_correctness_test.go` は、forget が実行時の判定結果を
+  壊していないことを確かめます。すべて一致すれば match、欠けや不一致があれば reject になります。
+- `pkg/kunai/dsltest/option_bracket_test.go` の `TestBracketTwoOptionAccumulator` は、
+  bracket の `==` を畳んだフィルタを、stack を 0x00 で埋めた場合と 0xff で埋めた場合で確かめます。
+- `pkg/kunai/compile_test.go` の `TestCompileBracketOptionsFoldIntoAccumulator` は、
+  畳んだ形に walk の後の slot の読み出しがないこと、mask の bit 数、拒否の理由を確かめます。

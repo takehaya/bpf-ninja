@@ -47,7 +47,7 @@ sudo bpf-ninja set resize /sys/fs/bpf/flows --max-entries 4096
 
 | コマンド | 働き |
 |---|---|
-| `set create PIN --key SCHEMA [--value SCHEMA] [--max-entries N]` | BTF 付きの hash map を作成して pin します。`--max-entries` の既定値は 1024 です (1 から 2^32-1) |
+| `set create PIN --key SCHEMA [--value SCHEMA] [--max-entries N]` | BTF 付きの hash map を作成して pin します。`--max-entries` の既定値は 1024 で、指定できる範囲は 1 から 2^32-1 です |
 | `set add PIN field=value ... [tag=N] [max-bytes=N]` | entry を追加または更新します |
 | `set del PIN field=value ...` | entry を削除します |
 | `set list PIN` | すべての entry を `field=value ... tag=N state=S max-bytes=M` の形式で表示します。value が単一整数の map では `tag=N` までです |
@@ -56,7 +56,7 @@ sudo bpf-ninja set resize /sys/fs/bpf/flows --max-entries 4096
 
 ## キー
 
-- `--key` には `name:type` をカンマ区切りで指定します (例: `"imsi:u64,teid:u32"`)。
+- `--key` には、`"imsi:u64,teid:u32"` のように `name:type` をカンマ区切りで指定します。
 - 型は `u8`、`u16`、`u32`、`u64`、`ipv6` (16 バイトのアドレスや SRv6 SID) です。
 - 数値のフィールドはそれぞれの幅に、`ipv6` は 8 バイト境界に揃えて配置されます。キー全体は最大 64 バイトです。
 - 24 bit の VNI は `u32` のフィールドに、MAC は `u64` のフィールドに入れます。
@@ -95,7 +95,7 @@ value の既定の型は `tag:u32,state:u8,max_bytes:u64` の struct です。
   `()` は bash のメタ文字のため、引用符が必要です。
 - `arg:` には `key->dport` のようなメンバー参照の式も書けます。
 - `@NAME` は、ほかの `--arg-filter` と AND 条件で組み合わさります。`--set` は複数定義できます。
-- 引数がキーのフィールドより広い場合、値が切り詰められるためエラーになります (u64 の引数を u32 のフィールドに入れる場合など)。
+- u64 の引数を u32 のフィールドに入れる場合のように、引数がキーのフィールドより広いと、値が切り詰められるためエラーになります。
 - `--arg-filter @NAME` は `--mode entry` と `--mode exit` でのみ使えます。`--arg-echo` とは併用できません。
 
 ## packet のフィールドと照合する (DSL の `layer[field in @NAME]`)
