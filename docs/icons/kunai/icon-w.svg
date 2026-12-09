@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <g transform="translate(512,512) scale(0.567010) translate(-1024,-1040.0)">
+
+      <path d="M 1024 264 L 716 1024 L 1024 1816 L 1024 1580 L 814 1024 L 1024 500 Z" fill="#FFFFFF"/>
+      <polygon points="1024,960 1714,1286 1024,1612 334,1286" fill="#06B893" fill-opacity="0.80"/>
+      <polygon points="1024,698 1714,1024 1024,1350 334,1024" fill="#7594AC" fill-opacity="0.74"/>
+      <polygon points="1024,436 1714,762 1024,1088 334,762" fill="#EC7A9B" fill-opacity="0.78"/>
+      <path d="M 1024 264 L 1332 1024 L 1024 1816 L 1024 1580 L 1234 1024 L 1024 500 Z" fill="#FFFFFF"/>
+
+  </g>
+</svg>

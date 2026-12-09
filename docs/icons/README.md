@@ -4,16 +4,18 @@ bpf-ninja と、パケットフィルター DSL のパッケージ Kunai のロ�
 
 ## ファイルを選ぶ
 
-| 図案 | SVG | PNG |
+| 図案 | フォルダ | ファイル |
 |---|---|---|
-| bpf-ninja のロゴ | [bpf-ninja.svg](bpf-ninja.svg) | `bpf-ninja-logo-dark`、`bpf-ninja-logo-transparent` |
-| Kunai のロゴ | [kunai.svg](kunai.svg) | `kunai-logo-dark`、`kunai-logo-transparent` |
-| マスコットのオーベルジーヌ | ありません | `bpf-ninja-mascot-dark`、`bpf-ninja-mascot-transparent` |
+| bpf-ninja のロゴ | `bpf-ninja/` | `logo-w`、`logo-b`、`icon-w`、`icon-b` |
+| Kunai のロゴ | `kunai/` | `logo-w`、`logo-b`、`icon-w`、`icon-b` |
+| マスコットのオーベルジーヌ | `mascot/` | `bpf-ninja-mascot-dark`、`bpf-ninja-mascot-transparent` |
 
-- PNG は 64、256、512、1024 px の 4 つの大きさがあり、`64px/`、`256px/`、`512px/`、`1024px/` に入っています。
-- ファイル名の末尾には `-64`、`-256`、`-512` のように大きさが付きます。1024 px のファイルには付きません。
-- `dark` は暗い背景が付いた画像で、`transparent` は背景が透明な画像です。ロゴの一部は白いので、明るい背景に置くときは `dark` を使います。
-- SVG のロゴには背景がありません。
+- `logo` は名前の文字が入った横長のロゴで、`icon` は図形だけの正方形です。どちらにも SVG と PNG があり、背景は透明です。
+- `-w` は文字と白い図形を白で描いた版で、暗い背景に置きます。基本にするのはこの版です。
+- `-b` は同じ部分を濃紺で描いた版で、明るい背景に置きます。
+- リポジトリの README は `-w` を表示し、閲覧者の画面が明るい配色のときだけ `-b` に切り替えます。
+- マスコットは PNG だけで、64、256、512、1024 px の 4 つの大きさがあります。ファイル名の末尾には `-64`、`-256`、`-512` のように大きさが付きます。1024 px のファイルには付きません。
+- マスコットの `dark` は暗い背景が付いた画像で、`transparent` は背景が透明な画像です。
 
 ## 全体の方針を知る
 
@@ -28,7 +30,10 @@ P4 がロゴとマスコットを、Go がロゴと Gopher を使い分けてい
 
 ## bpf-ninja のロゴを読み解く
 
-![bpf-ninja のロゴ](256px/bpf-ninja-logo-dark-256.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="bpf-ninja/logo-b.svg">
+  <img src="bpf-ninja/logo-w.svg" width="360" alt="bpf-ninja のロゴ">
+</picture>
 
 ### 技術的な背景
 
@@ -49,7 +54,10 @@ bpf-ninja は、ロード時にバイトコードを書き換えて、空の hoo
 
 ## Kunai のロゴを読み解く
 
-![Kunai のロゴ](256px/kunai-logo-dark-256.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="kunai/logo-b.svg">
+  <img src="kunai/logo-w.svg" width="280" alt="Kunai のロゴ">
+</picture>
 
 ### 技術的な背景
 
@@ -76,7 +84,7 @@ Kunai は、protocol header の条件を層ごとに書き、verifier が受け�
 
 ## マスコットのオーベルジーヌを知る
 
-![マスコットのオーベルジーヌ](256px/bpf-ninja-mascot-dark-256.png)
+![マスコットのオーベルジーヌ](mascot/bpf-ninja-mascot-dark-256.png)
 
 マスコットは、釣り竿を持ったナスです。名前はオーベルジーヌ (Aubergine) です。
 形式検証やバイトコードの書き換えのような低レイヤーの技術に、Jellycat や P4 のクマのような力の抜けた愛嬌を添えて、発表やコミュニティで覚えてもらいやすくする役割を持ちます。

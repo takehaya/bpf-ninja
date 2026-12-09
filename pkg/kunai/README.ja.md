@@ -3,7 +3,10 @@
 # kunai
 
 <p align="center">
-  <img src="../../docs/images/256px/kunai-logo-dark-256.png" width="160" alt="kunai のロゴ">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="../../docs/icons/kunai/logo-b.svg">
+    <img src="../../docs/icons/kunai/logo-w.svg" width="280" alt="kunai">
+  </picture>
 </p>
 
 `kunai` は、一行のパケットフィルタ DSL を target-portable な eBPF 命令列にコンパイルする小さな Go ライブラリです。プロトコルヘッダの記述には P4 風の vocabulary ファイルを使います。
