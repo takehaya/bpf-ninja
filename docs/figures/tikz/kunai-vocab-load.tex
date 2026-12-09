@@ -1,0 +1,67 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1mm, y=1mm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\footnotesize,
+  text=ink,
+  stage/.style={rectangle, rounded corners=2.5pt, draw=blue, fill=blue!7, line width=0.65pt, align=center, inner sep=3pt, minimum height=8mm},
+  data/.style={rectangle, rounded corners=2.5pt, draw=teal, fill=white, line width=0.6pt, align=center, inner sep=3pt, minimum height=7mm},
+  check/.style={rectangle, rounded corners=2.5pt, draw=amber, fill=amber!8, line width=0.65pt, align=center, inner sep=3pt, minimum height=8mm},
+  flow/.style={-{Stealth[length=2mm]}, draw=ink, line width=0.7pt},
+  lbl/.style={font=\sffamily\scriptsize, text=slate, fill=white, inner sep=1pt},
+  frame/.style={rounded corners=4pt, dashed, line width=0.6pt},
+  ftitle/.style={font=\ttfamily\scriptsize\bfseries, anchor=north west, inner sep=1pt},
+  stepno/.style={circle, draw=slate, fill=white, font=\sffamily\scriptsize, inner sep=0.6pt, minimum size=3.6mm}
+]
+  % the source files and the check that reads them directly
+  \node[data, text width=46mm] (p4) at (0,0) {\texttt{pkg/kunai/protocols/*.p4}};
+  \node[check, text width=40mm] (p4c) at (62,0) {\texttt{make p4c-check}\\\texttt{p4test --parse-only}};
+  \draw[flow] (p4) -- (p4c);
+
+  % vocab.Load: loadFile for each file, then the checks across files
+  \node[stage, text width=46mm] (parse) at (0,-25) {\texttt{p4lite.Parse}\\syntax of the P4-16 subset};
+  \node[data,  text width=46mm] (file) at (0,-37.5)  {\texttt{*p4lite.File}};
+  \node[stage, text width=46mm] (build) at (0,-50) {build and check the spec\\names, parser machine, capacity};
+  \node[stage, text width=46mm] (cross) at (0,-68) {checks across files\\duplicates, dispatch collisions};
+  \begin{pgfonlayer}{background}
+    \draw[frame, draw=blue!70, fill=blue!3] (-34,-9) rectangle (34,-78);
+    \draw[frame, draw=blue!70, fill=white] (-29.5,-14.5) rectangle (29.5,-56.5);
+  \end{pgfonlayer}
+  \node[ftitle, text=blue] at (-33,-9.8) {vocab.Load};
+  \node[ftitle, text=blue] at (-28.5,-15.3) {loadFile, per file};
+  \draw[flow] (p4.south) -- (parse.north);
+  \draw[flow] (parse) -- (file);
+  \draw[flow] (file) -- (build);
+  \draw[flow] (build) -- (cross);
+
+  % the result and what reads it
+  \node[data, text width=52mm] (spec) at (0,-91) {\texttt{map[string]*vocab.ProtocolSpec}};
+  \draw[flow] (cross) -- (spec);
+  \node[lbl, anchor=west] at ([xshift=2mm]spec.east) {kept by \texttt{dslvocab.Bundled}};
+
+  \node[stage, text width=36mm] (u1) at (-46,-110) {\texttt{resolve}, \texttt{codegen}\\compile a filter};
+  \node[stage, text width=40mm] (u2) at (0,-110)   {\texttt{WriteProtocolCatalogue}\\\texttt{WriteProtocolHelp}};
+  \node[stage, text width=36mm] (u3) at (46,-110)  {\texttt{vocab2lean}\\\texttt{make lean-vocab}};
+  \draw[flow] (spec.south) -- ++(0,-4) -| (u1.north);
+  \draw[flow] (spec.south) -- (u2.north);
+  \draw[flow] (spec.south) -- ++(0,-4) -| (u3.north);
+
+  \node[data, text width=40mm] (o2) at (0,-125)  {\texttt{--dsl-help}, \texttt{protocols.md}};
+  \node[data, text width=36mm] (o3) at (46,-125) {\texttt{VocabData.lean}};
+  \draw[flow] (u2) -- (o2);
+  \draw[flow] (u3) -- (o3);
+
+  % stage numbers
+  \node[stepno] at (parse.north west) {1};
+  \node[stepno] at (build.north west) {2};
+  \node[stepno] at (cross.north west) {2};
+\end{tikzpicture}
+\end{document}

@@ -63,12 +63,16 @@ eth/ipv4/tcp where action == XDP_DROP
 
 ## 何にコンパイルされるかを知る
 
-```
-filter expr  →  AST  →  IR (vocab 解決済)  →  asm.Instructions  →  cilium/ebpf load
-   ↑                ↑                              ↑
-   one-liner       parser                          codegen
-                   (pkg/kunai/parser/)          (pkg/kunai/codegen/)
-```
+図[-@fig:dsl-compile-overview]は、コンパイルの段を示します。
+
+![Kunai の式が命令列になるまでの段](../figures/svg/kunai-compile-pipeline.svg){#fig:dsl-compile-overview width=140mm}
+
+| 図の値 | 内容 |
+|---|---|
+| `expr string` | 1 行の式です。 |
+| `*ast.Filter` | 式の構文木で、`pkg/kunai/parser` の `parser.Parse` が作ります。 |
+| `*ir.Program` | vocabulary を解決した IR で、`pkg/kunai/resolve` の `resolve.ResolveWithOptions` が作ります。 |
+| `codegen.Output` | `asm.Instructions` の命令列を持ちます。`pkg/kunai/codegen` の `codegen.Gen` が作り、host が cilium/ebpf で kernel にロードします。 |
 
 Kunai は式を構文木にし、`pkg/kunai/protocols/*.p4` の vocabulary に照らして protocol、field、親から子へ進む条件を解決し、型を検査してから eBPF の命令列にコンパイルします。
 vocabulary は、P4-16 の部分集合である p4lite で書かれています。

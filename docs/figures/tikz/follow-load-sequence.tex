@@ -1,0 +1,70 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1mm, y=1mm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\footnotesize,
+  text=ink,
+  lane/.style={font=\sffamily\small\bfseries, anchor=base},
+  sub/.style={font=\ttfamily\scriptsize, text=slate, anchor=base},
+  life/.style={draw=slate!60, line width=0.5pt, dash pattern=on 2pt off 2pt},
+  act/.style={rectangle, rounded corners=2pt, draw=blue, fill=blue!7, line width=0.6pt, align=center, inner sep=2.5pt},
+  kact/.style={rectangle, rounded corners=2pt, draw=teal, fill=teal!8, line width=0.6pt, align=center, inner sep=2.5pt},
+  msg/.style={-{Stealth[length=1.8mm]}, draw=ink, line width=0.6pt},
+  lbl/.style={font=\ttfamily\scriptsize, text=ink, fill=white, inner sep=1pt},
+  stepno/.style={circle, draw=slate, fill=white, font=\sffamily\scriptsize, inner sep=0.6pt, minimum size=3.6mm}
+]
+  % lanes: centre x of each
+  \def\CA{14}  \def\SU{84}  \def\LO{128}
+  \node[lane] at (\CA,7) {capture};
+  \node[sub]  at (\CA,3) {follow.Client};
+  \node[lane] at (\SU,7) {inject-run};
+  \node[sub]  at (\SU,3) {follow.Server};
+  \node[lane] at (\LO,7) {loader};
+  \foreach \x in {\CA,\SU,\LO} { \draw[life] (\x,1) -- (\x,-92); }
+
+  % 1, 2: the handshake
+  \draw[msg] (\CA,-6) -- node[above, lbl] {hello\{version, hooks\}} (\SU,-6);
+  \draw[msg] (\SU,-15) -- node[above, lbl] {hello\{version\}} (\CA,-15);
+
+  % 3: a load with a hook stops the loader
+  \node[kact, text width=22mm] (l3) at (\LO,-28) {\texttt{bpf()}:\\\texttt{BPF\_PROG\_LOAD}};
+  \node[act, text width=34mm] (s3) at (\SU,-28) {program with a hook\\loaded; loader stopped};
+  \draw[msg] (l3) -- (s3);
+
+  % 4: the announcement
+  \draw[msg] (\SU,-42) -- node[above, lbl] {load\{seq, prog\_id, hooks\}} (\CA,-42);
+
+  % 5: the capture attaches
+  \node[act, text width=24mm] (c5) at (\CA,-51) {attach observers};
+
+  % 6, 7: ack and resume
+  \draw[msg] (\CA,-61) -- node[above, lbl] {ack\{seq\}} (\SU,-61);
+  \draw[msg] (\SU,-70) -- node[above, lbl] {resume\{seq, held\}} (\CA,-70);
+
+  % 8: the loader continues
+  \node[act, text width=34mm] (s8) at (\SU,-84) {every ack arrived, or\\\texttt{HoldDeadline} (1 s) passed};
+  \node[kact, text width=22mm] (l8) at (\LO,-84) {\texttt{bpf()} returns};
+  \draw[msg] (s8) -- (l8);
+
+  % the loader waits in its syscall between 3 and 8
+  \draw[draw=teal, line width=1.6pt] (l3.south) -- (l8.north);
+
+  % step numbers
+  \node[stepno] at (\CA,-6) {1};
+  \node[stepno] at (\SU,-15) {2};
+  \node[stepno] at (s3.north west) {3};
+  \node[stepno] at (\SU,-42) {4};
+  \node[stepno] at (c5.north west) {5};
+  \node[stepno] at (\CA,-61) {6};
+  \node[stepno] at (\SU,-70) {7};
+  \node[stepno] at (s8.north west) {8};
+\end{tikzpicture}
+\end{document}
