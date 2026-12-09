@@ -214,7 +214,7 @@ sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-filter 'status.flags==
 sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-echo 'status.ret' 'status.flags'
 ```
 
-Only `:any` operations such as `update:any` give the hook the calls that succeeded. With plain `update` the hook is called only on failure, so `status.ret==0` needs `:any`. The operations are listed in [Choose the maps and operations to observe](inject-run.md).
+Only `:any` operations such as `update:any` give the hook the calls that succeeded. With plain `update` the hook is called only on failure, so `status.ret==0` needs `:any`. The operations are listed in [Choose the maps and operations to observe](inject-run.md#choose-the-maps-and-operations-to-observe).
 The probe does the shift and the sign extension before the comparison.
 `status` alone means the whole value.
 `--list-params` shows the two fields under `status`.
@@ -222,7 +222,7 @@ Both exist only at hooks that `inject-run` generated; `status.ret` on an argumen
 
 ## Read fields behind a call hook's pointer result
 
-A [hook](inject-call-and-capture.md) on a helper or kernel-function call whose callee returns a pointer of a known type carries that type in its `ret_type` decl tag.
+A [hook](inject-call-and-capture.md#read-fields-behind-a-pointer-result) on a helper or kernel-function call whose callee returns a pointer of a known type carries that type in its `ret_type` decl tag.
 From this tag, the capture gives `ret` the type of a kernel struct or union. The type comes from the vmlinux BTF or from the module that defines it.
 You can use `ret->member` in the same way as a member of a pointer argument: integers and enums, with nested members and constant array indexes. Bitfields cannot be used, and `->` appears only once.
 bpf-ninja only reads the fields the condition names and does not interpret their values. It never copies the object, and `--record entry` does not record `ret`.
@@ -286,7 +286,7 @@ The list also shows `value[0]` with its type, size and signedness.
 Only index 0 of a pointer to an integer or enum is supported. A whole struct, or a `void` pointee of unknown type, cannot be read.
 The BTF of the target hook must keep the scalar type.
 If a map is loaded without BTF, the hook's pointee becomes a byte-array struct of unknown type, and `[0]` may not be usable.
-For the BTF of queues and the arguments of a typed lookup on a miss, see [Filter on the key and the value](inject-hook-capture.md).
+For the BTF of queues and the arguments of a typed lookup on a miss, see [Filter on the key and value](inject-hook-capture.md#filter-on-the-key-and-value).
 
 ## Build set keys from members
 
@@ -317,7 +317,7 @@ A nested member needs an explicit path, and `@NAME` always means the name of the
 When you capture at a generated hook, bpf-ninja writes the values these filters and set keys read into each packet's pcapng comment.
 An example is `value->action=2 key->dport=443`.
 `filter` reads each field once, evaluates every condition on the value it read and records that value, so the recorded value satisfies the condition.
-How to choose what is recorded, which members are not recorded, the comment format and example output are in [Record decision state with each packet](inject-hook-capture.md).
+How to choose what is recorded, which members are not recorded, the comment format and example output are in [Record the decision state with each packet](inject-hook-capture.md#record-the-decision-state-with-each-packet).
 
 ## Check an IMSI before capturing
 

@@ -5,7 +5,7 @@
 `pkg/injectcheck` は `pkg/inject` の変換結果を独立に検査し、`pkg/inject` の通常コードも target binding の型を利用する。
 `cmd/inject-check` は、変換器への依存を含めず個別にビルドする開発ツールである。
 `inject-run` もこの package を使い、置換する `BPF_PROG_LOAD` を再開する直前に assemble 済みの命令列を検査する。
-検査時点と保証範囲は、[load-stream check](../../docs/en/inject-run.md#load-stream-check)に示す。
+検査時点と保証範囲は、[load-stream check](../../docs/en/inject-operations.md#scope-of-the-load-stream-check)に示す。
 `Check` は元命令の比較、制御フロー辺の解決、挿入領域の導出、挿入された全命令の検査を独立に行う。
 変換器の再配置と liveness の判定は再利用しない。
 命令形式だけでは site の意図を識別できないため、信頼済み入力 `Premises.Targets` で plan の site、結果、hook の対応を渡す。

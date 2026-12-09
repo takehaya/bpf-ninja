@@ -10,7 +10,7 @@ Stop each capture with Ctrl-C before cleanup.
 Remove only the resources created by this procedure.
 See the [documentation entry point](../README.md).
 For a missing subfunction or `Subprog` error, see [attach troubleshooting](attach-troubleshooting.md).
-For load-time hooks via the experimental `inject-run` launcher, see the separate [injection walkthrough](inject-walkthrough.md).
+For load-time hooks via the experimental `inject-run` launcher, see the separate [injection walkthrough](inject-run.md#walk-through-an-example).
 
 ## Prerequisites
 

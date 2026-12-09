@@ -1,0 +1,87 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1mm, y=1mm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\footnotesize,
+  text=ink,
+  src/.style={rectangle, rounded corners=2.5pt, draw=slate, fill=white, line width=0.6pt, align=center, inner sep=3pt, minimum height=9mm},
+  kern/.style={rectangle, rounded corners=2.5pt, draw=teal, fill=teal!8, line width=0.65pt, align=center, inner sep=3pt, minimum height=9mm},
+  ring/.style={rectangle, rounded corners=2.5pt, draw=teal, fill=white, line width=0.6pt, align=center, inner sep=2.5pt, minimum height=9mm, text width=20mm},
+  user/.style={rectangle, rounded corners=2.5pt, draw=blue, fill=blue!7, line width=0.65pt, align=center, inner sep=2.5pt, minimum height=9mm},
+  outp/.style={rectangle, rounded corners=2.5pt, draw=blue, fill=white, line width=0.6pt, align=center, inner sep=2.5pt, minimum height=9mm, text width=32mm},
+  dots/.style={font=\sffamily\small, text=slate},
+  flow/.style={-{Stealth[length=2mm]}, draw=ink, line width=0.7pt},
+  lbl/.style={font=\sffamily\scriptsize, text=slate, fill=white, inner sep=1pt},
+  frame/.style={rounded corners=4pt, dashed, line width=0.6pt, inner xsep=5pt, inner ysep=5pt},
+  ftitle/.style={font=\sffamily\scriptsize\bfseries, anchor=south west, inner sep=1pt},
+  side/.style={font=\sffamily\scriptsize\bfseries, text=slate},
+  stepno/.style={circle, draw=slate, fill=white, font=\sffamily\scriptsize, inner sep=0.6pt, minimum size=3.6mm}
+]
+  % where the program runs
+  \node[src, text width=50mm] (fn) at (33,0)  {function of the target program\\fentry or fexit observer};
+  \node[src, text width=50mm] (nd) at (97,0)  {netdev, \texttt{--mode xdp}\\XDP program};
+
+  % stages 1 and 2: one BPF program
+  \node[kern, text width=50mm] (s1) at (33,-23) {\textbf{filter}\\argument filters, set lookups,\\kunai or cBPF expression};
+  \node[kern, text width=50mm] (s2) at (97,-23) {\textbf{ring write}\\reserve; metadata, record block,\\packet; submit};
+  \begin{pgfonlayer}{background}
+    \node[frame, draw=teal!70, fill=teal!4, fit=(s1)(s2)] (prog) {};
+  \end{pgfonlayer}
+  \node[ftitle, text=teal] at ([xshift=2pt, yshift=1pt]prog.north west) {one BPF program};
+  \draw[flow] (fn.south) -- (fn.south |- prog.north);
+  \draw[flow] (nd.south) -- (nd.south |- prog.north);
+  \draw[flow] (s1) -- node[above=0.6mm, lbl] {match} (s2);
+
+  % stage 3: one ring for each CPU slot
+  \node[ring] (r0) at (19,-52)  {\texttt{RingBuf}\\CPU 0};
+  \node[ring] (r1) at (51,-52)  {\texttt{RingBuf}\\CPU 1};
+  \node[dots] (rd) at (81,-52)  {\dots};
+  \node[ring] (rn) at (111,-52) {\texttt{RingBuf}\\CPU $n-1$};
+  \begin{pgfonlayer}{background}
+    \node[frame, draw=teal!70, fill=teal!4, fit=(r0)(rn)] (outer) {};
+  \end{pgfonlayer}
+  \node[ftitle, text=teal] at ([xshift=2pt, yshift=1pt]outer.north west) {\texttt{ARRAY\_OF\_MAPS}, key: CPU number};
+  \draw[flow] (s2.south) -- node[right, lbl, pos=0.38] {ring of the running CPU} (s2.south |- outer.north);
+
+  % stage 4: one reader for each shard
+  \node[user, text width=20mm] (q0) at (19,-77)  {reader\\shard 0};
+  \node[user, text width=20mm] (q1) at (51,-77)  {reader\\shard 1};
+  \node[dots] (qd) at (81,-77)  {\dots};
+  \node[user, text width=20mm] (qn) at (111,-77) {reader\\shard $n-1$};
+  \draw[flow] (r0) -- (q0);
+  \draw[flow] (r1) -- (q1);
+  \draw[flow] (rn) -- (qn);
+
+  % stage 5: the sink writes to one of these
+  \node[outp] (w0) at (22,-103)  {\texttt{path.cpu<N>}\\pcap-ng shard files};
+  \node[outp] (w1) at (65,-103)  {standard output\\pcap-ng};
+  \node[outp] (w2) at (108,-103) {raw files\\\texttt{--raw-dump}};
+  \begin{pgfonlayer}{background}
+    \node[frame, draw=blue!70, fill=blue!3, fit=(w0)(w2)] (sink) {};
+  \end{pgfonlayer}
+  \node[ftitle, text=blue, anchor=south] at ([yshift=1pt]81,0 |- sink.north) {sink, one of};
+  \draw[flow] (q0.south) -- (q0.south |- sink.north);
+  \draw[flow] (q1.south) -- (q1.south |- sink.north);
+  \draw[flow] (qn.south) -- node[right, lbl, pos=0.4] {batch} (qn.south |- sink.north);
+
+  % kernel and user space
+  \draw[draw=slate!70, line width=0.5pt, dash pattern=on 1pt off 1.5pt] (-9,-64.5) -- (135,-64.5);
+  \node[side, anchor=south east] at (135,-64) {kernel};
+  \node[side, anchor=north east] at (135,-65) {user space};
+
+  % stage numbers
+  \node[stepno] at (s1.north west) {1};
+  \node[stepno] at (s2.north west) {2};
+  \node[stepno] at (outer.west) {3};
+  \node[stepno] at (outer.west |- q0) {4};
+  \node[stepno] at (sink.west) {5};
+\end{tikzpicture}
+\end{document}

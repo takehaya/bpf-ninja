@@ -47,7 +47,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 | `drained_at_stop` | Records read by the final drain after the producer barrier. Batches already being written are not included |
 | `affinity_failures` | How many times pinning a reader to a CPU failed in this capture |
 | `filtered_or_parse_rejected` | Always `unmeasured`. Packets dropped by the filter or the parser are not counted |
-| `follow_attached` | Follower observers currently attached to programs loaded after the start. The four fields that start with `follow_` are printed only by a capture that [follows a generated hook](en/inject-hook-capture.md) |
+| `follow_attached` | Follower observers currently attached to programs loaded after the start. The four fields that start with `follow_` are printed only by a capture that [follows a generated hook](en/inject-hook-capture.md#follow-a-hook-across-reloads) |
 | `follow_held` | Observers attached to a later program while `inject-run` kept the loader stopped. In this case the observer was attached before the program ran |
 | `follow_gaps` | `FOLLOW GAP` reports. Each means that the hook of a program loaded after the start ran, or may have run, without this capture's observer |
 | `follow_gap_ms` | The time from load to observer attach, summed over the gaps, in milliseconds. For a program that is not observed, the time from load to the report is used |

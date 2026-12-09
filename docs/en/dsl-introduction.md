@@ -63,12 +63,16 @@ To find the protocols and fields you can use, see `--dsl-help` and [All bundled 
 
 ## What it compiles to
 
-```
-filter expr  →  AST  →  IR (vocab resolved)  →  asm.Instructions  →  cilium/ebpf load
-   ↑                ↑                              ↑
-   one-liner       parser                          codegen
-                   (pkg/kunai/parser/)          (pkg/kunai/codegen/)
-```
+Figure [-@fig:dsl-compile-overview] shows the stages of compilation.
+
+![The stages through which a Kunai expression becomes instructions](../figures/svg/kunai-compile-pipeline.svg){#fig:dsl-compile-overview width=140mm}
+
+| Value in the figure | What it is |
+|---|---|
+| `expr string` | The one-line expression. |
+| `*ast.Filter` | The syntax tree of the expression. `parser.Parse` in `pkg/kunai/parser` builds it. |
+| `*ir.Program` | The IR with the vocabulary resolved. `resolve.ResolveWithOptions` in `pkg/kunai/resolve` builds it. |
+| `codegen.Output` | Holds the `asm.Instructions`. `codegen.Gen` in `pkg/kunai/codegen` builds it, and the host loads it into the kernel with cilium/ebpf. |
 
 Kunai parses the expression into a syntax tree, resolves the protocols, the fields and the conditions for moving from a parent to a child against the vocabulary in `pkg/kunai/protocols/*.p4`, checks the types, and then compiles it into eBPF instructions.
 The vocabulary is written in p4lite, a subset of P4-16.

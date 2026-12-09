@@ -1,0 +1,70 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1mm, y=1mm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\footnotesize,
+  text=ink,
+  stage/.style={rectangle, rounded corners=2.5pt, draw=blue, fill=blue!7, line width=0.65pt, align=center, inner sep=3pt, minimum height=8mm},
+  data/.style={rectangle, rounded corners=2.5pt, draw=teal, fill=white, line width=0.6pt, align=center, inner sep=3pt, minimum height=7mm},
+  arg/.style={rectangle, rounded corners=2.5pt, draw=slate, fill=white, line width=0.55pt, align=center, inner sep=3pt, minimum height=7mm},
+  flow/.style={-{Stealth[length=2mm]}, draw=ink, line width=0.7pt},
+  argflow/.style={-{Stealth[length=1.8mm]}, draw=slate, line width=0.6pt},
+  lbl/.style={font=\sffamily\scriptsize, text=slate, fill=white, inner sep=1pt},
+  stepno/.style={circle, draw=slate, fill=white, font=\sffamily\scriptsize, inner sep=0.6pt, minimum size=3.6mm}
+]
+  % column centres
+  \def\V{-52}  \def\M{0}  \def\C{51}
+
+  % middle column: the value that flows and the three calls
+  \node[data,  text width=44mm] (expr) at (\M,0)   {\texttt{expr string}};
+  \node[stage, text width=44mm] (parse) at (\M,-13) {\texttt{parser.Parse}};
+  \node[data,  text width=44mm] (ast) at (\M,-26)  {\texttt{*ast.Filter}};
+  \node[stage, text width=44mm] (res) at (\M,-39)  {\texttt{resolve.ResolveWithOptions}};
+  \node[data,  text width=44mm] (ir) at (\M,-52)   {\texttt{*ir.Program}};
+  \node[stage, text width=44mm] (gen) at (\M,-65)  {\texttt{codegen.Gen}};
+  \node[data,  text width=44mm] (out) at (\M,-81)  {\texttt{codegen.Output}\\[1pt]
+    \texttt{Main}, \texttt{Callbacks},\\
+    \texttt{Capture}, \texttt{Extractions},\\
+    \texttt{Warnings}, \texttt{WireFrame}};
+  \draw[flow] (expr) -- (parse);
+  \draw[flow] (parse) -- (ast);
+  \draw[flow] (ast) -- (res);
+  \draw[flow] (res) -- (ir);
+  \draw[flow] (ir) -- (gen);
+  \draw[flow] (gen) -- (out);
+
+  % left column: the vocabulary
+  \node[data,  text width=34mm] (fs) at (\V,-13)   {\texttt{protocols.FS}\\\texttt{*.p4}};
+  \node[stage, text width=34mm] (bundled) at (\V,-26) {\texttt{dslvocab.Bundled}\\\texttt{vocab.Load}};
+  \node[data,  text width=34mm] (vocab) at (\V,-39) {\texttt{map[string]}\\\texttt{*vocab.ProtocolSpec}};
+  \draw[flow] (fs) -- (bundled);
+  \draw[flow] (bundled) -- (vocab);
+  \draw[flow] (vocab) -- (res);
+
+  % right column: what each call takes from caps
+  \node[arg, text width=40mm] (a1) at (\C,-13) {\texttt{reservedLabels(caps)}};
+  \node[arg, text width=40mm] (a2) at (\C,-39) {\texttt{caps.Lang.Action}\\\texttt{caps.Host.PacketStartsAtL3}};
+  \node[arg, text width=40mm] (a3) at (\C,-65) {\texttt{caps}};
+  \draw[argflow] (a1) -- (parse);
+  \draw[argflow] (a2) -- (res);
+  \draw[argflow] (a3) -- (gen);
+  \begin{pgfonlayer}{background}
+    \node[draw=slate!70, fill=slate!5, rounded corners=4pt, dashed, line width=0.6pt,
+      inner xsep=3.5pt, inner ysep=4pt, fit=(a1)(a2)(a3), yshift=3pt, minimum height=68mm] (caps) {};
+  \end{pgfonlayer}
+  \node[font=\sffamily\scriptsize\bfseries, text=slate, anchor=north west] at ([xshift=1.5pt, yshift=-1pt]caps.north west) {\texttt{caps codegen.Capabilities}};
+
+  % step numbers
+  \foreach \n/\s in {1/bundled, 2/parse, 3/res, 4/gen} {
+    \node[stepno] at (\s.north west) {\n};
+  }
+\end{tikzpicture}
+\end{document}
