@@ -95,7 +95,7 @@ header mpls_h {
 ```
 
 - Fields are a list of `bit<N> name;`, with names made of lowercase letters, underscores and digits.
-- The bits of all fields must add up to a multiple of 8, that is, the header must be byte-aligned. This applies not only to the primary header but also to auxiliary headers that are extracted or used as stack elements.
+- The bits of all fields must add up to a multiple of 8, that is, the header must be byte-aligned. This applies to the primary header and also to auxiliary headers that are extracted or used as stack elements.
 - DSL predicates such as `mpls[label==100]` and `where ipv4.ttl < 5` use the field names declared here as they are. The codegen handles the masks and shifts of sub-byte fields such as `bit<20> label`, so write the fields plainly, following the wire layout.
 
 Auxiliary headers come in three kinds: a single aux such as GTP's `gtp_opt_h`, a stack element such as IPv6's `ipv6_ext_h` or SRv6's `srv6_seg_h`, and a TLV option such as TCP's `tcp_opt_mss_h`. §7 explains how to use each.
