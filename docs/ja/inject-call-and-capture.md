@@ -1,7 +1,7 @@
-# helper と kernel 関数の呼び出しを観測し、hook で packet を取る
+# プログラムの入口と helper、kernel 関数の呼び出しを観測する
 
 `inject-run` の rule に `entry`、`tail_calls`、`calls` を書くと、map の呼び出し以外の場所にも hook を置けます。
-置いた hook には bpf-ninja の capture を付けられ、hook の引数で packet を選べます。
+置いた hook には bpf-ninja の capture を付けられ、hook の引数で packet を選べます。capture の手順は [生成した hook で packet を取る](inject-hook-capture.md) にあります。
 このページでできることは次のとおりです。
 
 | 目的 | 節 |
@@ -10,7 +10,7 @@
 | route lookup の結果や時計の値など、helper と kernel 関数の結果を見る | [helper と kernel 関数の呼び出しを観測する](#helper-と-kernel-関数の呼び出しを観測する) |
 | XDP の受信 metadata の値を読む | [XDP の受信 metadata を読む](#xdp-の受信-metadata-を読む) |
 | conntrack の entry など、返された pointer の先を読む | [pointer の結果の先にある field を読む](#pointer-の結果の先にある-field-を読む) |
-| hook に届いた packet を保存し、hook の引数で絞り込む | [hook で packet を取る](#hook-で-packet-を取る) |
+| hook に届いた packet を保存し、hook の引数で絞り込む | [生成した hook で packet を取る](inject-hook-capture.md) |
 
 rule file の基本と、hook 付きでロードする手順は [inject-run でロード時に hook を追加する](inject-run-guide.md) を参照してください。
 例にある `$PROG_ID` は、`inject-run --hooks-json` が書いた file の `prog_id` です。
@@ -62,8 +62,8 @@ memory の引数を持つ呼び出し先では、呼び出しが終わった時�
 `ops`、`maps`、`func`、`line`、`all_matches`、`site_pcs`、`copy_read_only` は map の呼び出しを選ぶ key であり、`calls` には作用しません。
 
 `calls` という語は、ほかの場所では別の意味で使われます。
-[lookups file](../en/inject-run.md#lookups-file) の `calls` は map helper の呼び出しの一覧です。
-[`--list-maps`](../en/inject-run.md#map-listing-of-a-running-program) の `calls` は、ある関数が呼ぶ BPF 関数の一覧です。
+[lookups file](inject-reference.md#lookups-file-を読む) の `calls` は map helper の呼び出しの一覧です。
+[`--list-maps`](inject-reference.md#ロード済みのプログラムの-map-の一覧を読む) の `calls` は、ある関数が呼ぶ BPF 関数の一覧です。
 
 ### 指定できる名前を確かめる
 
@@ -88,7 +88,7 @@ kernel 関数は、動作中の kernel のものと、プログラムが fd arra
 - そのロードの helper でも kernel 関数でもない名前には site がなく、hooks file の `skipped_calls` に載ります。詳細は [呼び出しを一覧して既製の rule でロードする](inject-run-guide.md#呼び出しを一覧して既製の-rule-でロードする) を参照してください。
 - プログラムが呼んでいない名前は、hook を追加しません。
 
-[lookups file](../en/inject-run.md#lookups-file) の `callees` には、プログラムの呼び出し先がすべて載ります。
+[lookups file](inject-reference.md#lookups-file-を読む) の `callees` には、プログラムの呼び出し先がすべて載ります。
 hook を付けられない呼び出し先には `reason` が付きます。
 
 ### hook が付かない呼び出しを確かめる
@@ -123,7 +123,7 @@ kernel は、ロードの時点で、呼び出し先への呼び出しを自分�
 その呼び出しには hook を付けられません。
 該当するのは、packet data を直接書き込む可能性のある tc プログラムでの `bpf_skb_pull_data` です。
 
-- injection の行に `; call "bpf_skb_pull_data" (not hookable, added by the kernel at load: ...)` が付き、hooks file の [`kernel_added_calls`](../en/inject-run.md#hooks-file) に載ります。
+- injection の行に `; call "bpf_skb_pull_data" (not hookable, added by the kernel at load: ...)` が付き、hooks file の [`kernel_added_calls`](inject-reference.md#hooks-file-を読む) に載ります。
 - プログラム自身が書いた `bpf_skb_pull_data` の呼び出しには、hook が付きます。
 - ほかに hook を付けるものが残らないときは、ロードを拒否し、`kernel_added_calls` は書きません。拒否の診断 `no call site is instrumented` に、加えられた呼び出しの名前が出ます。
 
@@ -135,7 +135,7 @@ conntrack のように module にある kernel 関数は、プログラムが fd
 |---|---|
 | `kernel BTF unavailable: kernel-function calls are not hooked: ERR` | kernel の BTF を読めません。kernel 関数の呼び出しは、名前を特定できないものとして skip します |
 | `module BTF at fd_array offset N unavailable: its kernel-function calls are not hooked: ERR` | module の BTF を読めません。その module の kernel 関数の呼び出しは、名前を特定できないものとして skip します |
-| `module BTF at fd_array offset N has no name: its kernel-function calls are reported as not reviewed: ERR` | module の名前だけを読めません。呼び出しには hook が付き、[`not_reviewed`](../en/inject-run.md#hooks-file) に載ります |
+| `module BTF at fd_array offset N has no name: its kernel-function calls are reported as not reviewed: ERR` | module の名前だけを読めません。呼び出しには hook が付き、[`not_reviewed`](inject-reference.md#hooks-file-を読む) に載ります |
 
 ### `ret` と `arg` の読み方を確かめる
 
@@ -260,157 +260,5 @@ bpf-ninja -p "$PROG_ID" --hooks-json hooks.json --site 'bpf_ktime_get_ns@xdp_ing
 
 ## hook で packet を取る
 
-hook は、プログラムの `ctx` を第 1 引数に取ります。
-そのため bpf-ninja の capture は、プログラムのほかの関数と同じように hook に attach でき、hook が呼ばれるたびにその packet を pcap に書きます。
-
-```sh
-bpf-ninja -p "$PROG_ID" --func ninja_sessions -w sessions.pcap
-bpf-ninja -p "$PROG_ID" --func ninja_sessions --list-params --members
-bpf-ninja -p "$PROG_ID" --func ninja_sessions --arg-filter 'value->action==2' -w action2.pcap
-```
-
-- capture が packet を受け取るのは、プログラムが hook を呼んだときだけです。何が取れるかは rule で決まります。
-- `--list-params` は hook の整数引数と pointer 引数を一覧にし、`--members` は member と scalar の参照先の式を表示します。
-- `--arg-filter` では、key と value の member を選べます。hook が持っていれば `site` と `status` も選べます。call hook では `arg` と `ret` を選べ、型のある pointer の結果ではその先の field も選べます。
-- `status.ret` と `status.flags` は、`status` の半分ずつを選びます。`status` と書くと `(u32)ret | flags << 32` の全体を比較するため、`status=0` は `BPF_EXIST` 付きの push のような flag 付きの成功には一致しません。詳細は [ヘルパーの結果で選ぶ](arg-member-filter.md#ヘルパーの結果で選ぶ) を参照してください。
-- `--mode exit` を付けると、capture は hook から戻るときに動きます。記録される戻り値は hook のもので常に 0 であり、プログラムの action ではありません。記録を行う capture は、各コメントの先頭にこれを `return=0x00000000` と書きます。
-- cgroup_skb と netfilter のプログラムでは packet が network header から始まるため、`--func` の record には Ethernet header がありません。
-
-[例で一通りの流れを確かめる](inject-run-guide.md#例で一通りの流れを確かめる) でロードしたプログラムでは、次のようになります。
-
-```sh
-bpf-ninja -p "$PROG_ID" --func ninja_recent_push -v -c 3 -w push.pcap
-```
-
-```
-attach target: prog id=2 func="ninja_recent_push"
-capturing (prog "ninja_recent_push" id=2, mode=entry, sharded, 2 shards via ringbuf.Reader)...
-
-3 packets captured
-```
-
-- この例の rule は `peek` なので、`ninja_seen_peek` で取れるのは、bloom filter がまだ見ていない長さの packet だけです。4 つの長さがすべて入った後は何も取れません。すべての peek を取るには `peek:any` を使います。
-- `--arg-filter site=24` は pc 24 の push を残し、`--arg-filter status.ret==0` は成功した呼び出しを残します。
-- この loader の packet は 0 で埋められているため、`tcpdump` は切り詰められた frame として表示します。
-
-### site を 1 つ選んで取る
-
-`--site LABEL|PC --hooks-json hooks.json` は、1 つの site から呼ばれたときの packet だけを取ります。
-
-```sh
-bpf-ninja -p "$PROG_ID" --hooks-json hooks.json --site 'bpf_fib_lookup@xdp_fwd_main:41#2' -w fib.pcap
-```
-
-使い方と制約は [inject した hook の 1 か所で取る](cli/capture.md#inject-した-hook-の-1-か所で取る---site) にあります。
-`--site` が拒否したときの診断は次のとおりです。
-
-| 診断 | 原因 |
-|---|---|
-| `--site: FILE has no program with prog_id N` | hooks file に `-p` のプログラムがありません |
-| `--site: FILE lists prog_id N with tag X but the loaded program has tag Y; the file is from another load` | hooks file の `tag` がロード済みのプログラムの tag と違います。file は別のロードのものです |
-| `--site: no site "L" in program N` | その label または `pc` の site がプログラムにありません |
-| `--site: "L" names N sites; give one of L#1 L#2 ...` | suffix のない label が複数の site を指しています。引数の filter は AND でつながり、`site==A \|\| site==B` を表せません |
-| `--site: "L" names one site; give L#N` | suffix のない label が、hook の付いた 1 つの site だけを指しています。[一覧から site を選ぶ](inject-run-guide.md#一覧から-site-を選ぶ) の rule での `bpf_fib_lookup@xdp_fwd_main:41` がその例です |
-| `--site: hook "H" is a KIND hook, which has no site parameter; capture it with --func H` | hook に `site` 引数がありません。hooks file にその hook の `site_param` がない場合です |
-| `--site: FILE is a version N hooks file, written by an older build without site_param; write it again with this build's inject-run --hooks-json` | hooks file の version が 2 か 1 であるか、`version` がなく 0 として読まれました |
-| `--site: FILE: unsupported version N` | hooks file の version が対応しているものより新しいです |
-
-hooks file の形式は [Hooks file](../en/inject-run.md#hooks-file) を参照してください。
-
-### key と value で絞り込む
-
-value が `struct pol { __u32 action; __u16 port; }` である hash map を例にします。
-生成された型付きの hook の引数を調べてから、value で絞り込みます。
-
-```sh
-bpf-ninja -p "$PROG_ID" --func ninja_policies --list-params --members
-bpf-ninja -p "$PROG_ID" --func ninja_policies \
-  --arg-filter 'value->action==2' -c 3 -w action2.pcap
-```
-
-[test fixture](../../scripts/test/argmember/) は、このような map を `inject-run` の下でロードし、`BPF_PROG_TEST_RUN` で port 443、80、22 宛ての TCP packet を送ります。
-port 443 と 80 には action が 2 と 1 の entry があり、port 22 は見つかりません。
-kernel 7.0.13 では、引数の一覧に次の行が含まれます。
-
-```text
-  value: const struct pol * (arg index 3)
-    value->action  __u32  off 0  size 4  unsigned  filterable
-    value->port  __u16  off 4  size 2  unsigned  filterable
-```
-
-capture は `3 packets captured` を報告し、tcpdump の 3 行はすべて宛先 port が 443 です。
-最初の行は次のとおりです。
-
-```text
-20:31:00.340572 IP 10.0.0.1.40000 > 10.0.0.2.443: Flags [S], seq 0:10, win 0, length 10
-```
-
-- `value->action!=2` は port 80 を選びます。
-- `value->port==be16(443)` は port 443 を選びます。`port` には network byte order の byte 列が入っているためです。記録された `value->port` は、格納された byte 列を host byte order の整数として表示し、`be16` の literal の形にはなりません。
-- set も使えます。`--set 'ports=/sys/fs/bpf/ports,key(dport=arg:key->dport)' --arg-filter '@ports'` のように書きます。
-- 比較、set の対応付け、読み取りの失敗については [ポインター引数のメンバーを調べて絞り込む](arg-member-filter.md) を参照してください。
-
-scalar への pointer を取る hook では、添字 0 で値を読みます。
-
-- bloom filter と queue の hook は scalar への pointer を取ります。`ninja_seen_peek` や `ninja_recent_push` では `--arg-filter 'value[0]==64'` を使います。
-- すべての長さが bloom filter に入った後も値の検査を続けるには、`peek:any` を使います。
-- 例の loader は、queue に大きさ 0 の BTF の key を与えています。これにより、queue の value の型 `__u64` が map の作成後も残ります。
-- この key がないと、loader は BTF なしで queue の作成をやり直します。そのとき hook は value を型のない byte 列として表し、`[0]` を使えません。
-
-lookup の miss を取るには、hook の形に注意します。
-
-- 型付きの lookup hook は、hit のときだけ呼ばれます。`_miss` の hook には `value` 引数がありません。
-- `--arg-filter 'value==null'` で miss を取るには、`lookup:any` を指定した dispatch hook を使います。この hook の `const void *value` は NULL になることがあります。
-- `value!=null` は、value を参照せずに hit を選びます。
-- global な hook の `arg:untrusted` の pointer を拒否する kernel では、`inject-run` がその hook を自動で static にします。test matrix の中では 6.1、6.6、6.12、6.15 がこれに当たります。`"static_untrusted": true` を書くと、常に static になります。
-
-### 判断材料を packet と一緒に記録する
-
-`inject-run` が生成した hook での capture は、その呼び出しを決めた値を、各 packet の pcapng コメントに書きます。
-書く内容は `--record` で選びます。
-値の選び方、記録の規則、コメントの書式は [判断材料を packet と一緒に記録する](cli/capture.md#判断材料を-packet-と一緒に記録する---record) にあります。
-
-次は、[record fixture](../../internal/program/record_kernel_test.go) での例です。
-この fixture のプログラムは、`pols` を lookup して update し、読み取り専用の map `ro` を lookup します。
-`ro` の hook は static です。
-出力は kernel 7.0.13 のものです。
-
-```sh
-bpf-ninja -p "$PROG_ID" --func rec_pols --arg-filter 'value->pol_rc>=3' \
-  --arg-filter 'key->policy_index<=9' -c 2 -w filter.pcapng
-bpf-ninja -p "$PROG_ID" --func rec_pols --func rec_pols_update --func rec_ro \
-  --record entry -c 10 -w entry.pcapng
-tshark -r entry.pcapng -T fields -e frame.interface_name -e frame.comment
-```
-
-```text
-rec_pols	site=13 key->policy_index=1 value->pol_rc=2 value->port=1001 value->pad=0
-rec_pols_update	site=30 status=0x0000000200000000 key->policy_index=1 value->pol_rc=10 value->port=0 value->pad=0
-rec_ro	site=35 key[0]=1 value[0]=7
-...
-rec_pols_update	site=30 status=0x00000002fffffffe key->policy_index=5 value->pol_rc=50 value->port=0 value->pad=0
-```
-
-- `filter.pcapng` のコメントは `value->pol_rc=3 key->policy_index=2` と `value->pol_rc=4 key->policy_index=3` です。
-- 値で packet を選ぶには、`-Y 'frame.comment matches "value->pol_rc=3( |$)"'` を使います。`contains` では `value->pol_rc=30` にも一致します。
-- `filter` は、条件が検査した値を記録します。`entry` は hook で field を読むため、filter が検査していない field は、並行して変わる map の entry と食い違うことがあります。
-- `entry` は map の value 全体を file に書きます。value に host の外へ出したくない data があるときは、`filter` を使うか、`--record-max` を小さくしてください。
-
-### static な hook での読み取りを確かめる
-
-static な XDP、tc、cgroup_skb、netfilter の hook では、kernel が context の直接の読み取りを拒否することがあります。
-そのとき capture は、`bpf_probe_read_kernel` で context を読みます。
-
-- これは代替の経路です。直接の読み取りを受け付ける static 関数では、直接の読み取りを続けます。
-- capture は先に、対象の static 関数へのすべての呼び出しが、第 1 引数にプログラムの context を渡していることを確かめます。この検査が拒否する条件は [ポインター引数のメンバーを調べて絞り込む](arg-member-filter.md) にあります。
-- `inject-run` が生成し、`bpf-ninja:hook` の tag が付いた hook では、この検査を繰り返しません。第 1 引数は、保存済みのプログラムの context です。
-- この経路の tc、cgroup_skb、netfilter の hook では、packet の線形の先頭部分だけを取ります。
-- この経路の tc の hook では、`--tc-vlan-reinsert` を付けた filter を拒否します。cgroup_skb と netfilter の packet には Ethernet header がないため、この flag は効果を持ちません。
-- この経路での exit の capture と gated capture は、action を `bpf_get_func_ret` で得ます。kernel が hook の BTF の prototype を捨てているためです。この helper は upstream の Linux 5.17 以降にあります。
-
-### reload 後のプログラムを追う
-
-capture の実行中に loader がプログラムをロードし直すと、`inject-run` はそのロードを最大 1 秒止め、その間に capture が新しいプログラムへ attach します。
-follower を付けるのは、別の capture やツールがそのプログラムをまだ観測していないときだけです。
-`--site` を付けた capture は、reload 後のプログラムを追いません。
-追跡の条件、gap の報告、`--no-follow` は [reload 後のプログラムを追う](cli/capture.md#reload-後のプログラムを追う) を参照してください。
+call hook も、map の hook と同じように capture の `--func` で指定でき、`ret` と `arg` で packet を選べます。
+hook への capture、`--site` で 1 つの呼び出しだけを取る方法、`--record` による記録、reload 後のプログラムの追跡は [生成した hook で packet を取る](inject-hook-capture.md) にあります。

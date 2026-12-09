@@ -5,7 +5,7 @@ pcap の payload に機密情報が含まれる場合は、そのまま公開 is
 
 | 症状 | 最初に確認すること | 次の資料 |
 |---|---|---|
-| 式の解析に失敗する | tcpdump 構文には `--cbpf` が必要であり、libpcap 付きの build でのみ使える。DSL は packet の開始位置（L2/L3）に合う chain にする | [DSL](dsl-overview.md) |
+| 式の解析に失敗する | tcpdump 構文には `--cbpf` が必要であり、libpcap 付きの build でのみ使える。DSL は packet の開始位置（L2/L3）に合う chain にする | [DSL](dsl-usage.md) |
 | target が見つからない | XDP は `-i` か `-p`、tc と netfilter は `-p`、cgroup-skb は `--cgroup` か `-p` を指定する。BTF、権限、現在の ID、関数名を確認する | [capture guide](cli/capture.md) |
 | xdp mode が既存の XDP を拒否する | 既存 program の観測には entry/exit を使う。観測のために無条件で detach しない | [mode 選択](cli/capture.md) |
 | 0 件のまま終わらない | count は一致した記録でのみ増える。一致しない場合は Ctrl-C で止める | [一致と不一致](examples/capture-recipes.md) |
@@ -13,7 +13,7 @@ pcap の payload に機密情報が含まれる場合は、そのまま公開 is
 | set の更新が反映されない | 同じ pin/key を参照しているか確認する。resize 後は再 attach する。capped/finalized の state と tag の再利用も確認する | [set guide](cli/sets.md) |
 | tag の完成ファイルがない | live shard と ack を区別する。全 entry の削除、stderr、drain、出力エラーを確認する。固定秒数の経過だけで成功とみなさない | [output guide](cli/output.md) |
 | convert が拒否する | 入力が raw V3 か V2 か確認する。pcap-ng shard や raw V1 を渡していないか確認する | [offline 出力](examples/offline-output.md) |
-| `FOLLOW GAP` が出て `capture status=incomplete` になる | 生成 hook への capture は reload 後のプログラムを追う。`reason=late` は observer が付く前に新しいプログラムが動いた可能性を示す。同じ network namespace でも、1 秒の期限切れ、再接続までの間、まだ接続していない別の `inject-run` からのロードでは `late` になり得る。`reason=observed_by_other` は別の capture またはツールがすでに観測しているか、follower lock を 1 秒以内に取得できなかったことを示す。`reason=attach_failed` と follower lock のエラーが出た場合は、`/run/bpf-ninja` が書き込み可能か確認する。それ以外の `reason` でも、そのプログラムは観測されていない | [reload 後のプログラムを追う](cli/capture.md#reload-後のプログラムを追う) |
+| `FOLLOW GAP` が出て `capture status=incomplete` になる | 生成 hook への capture は reload 後のプログラムを追う。`reason=late` は observer が付く前に新しいプログラムが動いた可能性を示す。同じ network namespace でも、1 秒の期限切れ、再接続までの間、まだ接続していない別の `inject-run` からのロードでは `late` になり得る。`reason=observed_by_other` は別の capture またはツールがすでに観測しているか、follower lock を 1 秒以内に取得できなかったことを示す。`reason=attach_failed` と follower lock のエラーが出た場合は、`/run/bpf-ninja` が書き込み可能か確認する。それ以外の `reason` でも、そのプログラムは観測されていない | [reload 後のプログラムを追う](inject-hook-capture.md#reload-後のプログラムを追う) |
 | 件数が少ない | filter、NIC、ring、hold、writer の計数を分けて確認する。終了コードだけで無損失と判断しない | [lifecycle](capture-lifecycle.md)、[tuning](tuning.md) |
 
 kernel へのロードや attach の問題は、実際の kernel と必要な権限がある環境で再現する。

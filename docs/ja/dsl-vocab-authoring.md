@@ -243,7 +243,7 @@ case 値は整数 literal、同一ファイルで宣言した named const、wild
 
 | 構造 | 機構 | 実例 |
 |---|---|---|
-| 固定 header と、長さフィールド駆動の不透明な trailer | §7.1 variable trailer | tcp の data_offset、ipv4 の ihl。両者は option walk と併用 |
+| 固定 header と、長さフィールド駆動の不透明な trailer | §7.1 variable trailer | nsh の length。tcp の data_offset と ipv4 の ihl は、この機構ではなく §7.7 と §7.8 の ParserCounter に option 領域の長さを入れる |
 | 同一 header の連接。区切りが無く、ユーザーが `+` で明示する | §7.2 chain self-loop | mpls |
 | next フィールドで自走する同一形の拡張ヘッダ連鎖 | §7.3 parser self-loop | ipv6 ext、gtp ext |
 | ParserCounter で要素数を数えながら 1 個ずつ push する固定間隔の要素列 | §7.4 element-driven stack walk | srv6 segments |

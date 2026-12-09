@@ -433,7 +433,7 @@ user space では次の順で処理します。
 4. `FastNgWriter.WriteHookPacket` が、その文字列を EPB の `opt_comment` として書きます。
 
 exit の capture では `Config.RecordReturn` が立ち、コメントの先頭に `return=0x` と 8 桁の戻り値が付きます。
-コメントの書式は [capture guide の記録の節](cli/capture.md#判断材料を-packet-と一緒に記録する---record) にあります。
+コメントの書式は [hook での capture の記録の節](inject-hook-capture.md#判断材料を-packet-と一緒に記録する) にあります。
 
 ## 入口と出口の両方で判定する
 
@@ -506,7 +506,7 @@ hold に関する計数は 4 つあります。
 | `hold_depth_resync` | `statHoldResync` | fentry が古い深さを 0 から数え直しました。 |
 
 停止後に残った hold は `Probe.residualHolds` が数えます。
-利用者から見た意味は [capture guide の取り置きの節](cli/capture.md#取り置きと取りこぼし) にあります。
+利用者から見た意味は [gated capture の取り置きの節](cli/gated-capture.md#取り置きと取りこぼしを知る) にあります。
 
 ## ステージ 3 で CPU ごとの ring に分ける
 
@@ -890,7 +890,7 @@ writer の close に失敗した tag は `failed` に入り、合算した file 
 
 `inject-run` が生成した hook への capture は、開始後にロードされた同じ hook を持つプログラムにも observer を付けます。
 この処理を follow と呼び、付けた observer を follower と呼びます。
-利用者向けの説明は [capture guide の follow の節](cli/capture.md#reload-後のプログラムを追う) にあります。
+利用者向けの説明は [hook での capture の follow の節](inject-hook-capture.md#reload-後のプログラムを追う) にあります。
 
 follow は、`--no-follow` がなく、`--mode` が 1 つの capture で有効です。
 `observerRun.follower` が `followManager` を作ります。
@@ -1017,7 +1017,7 @@ gated capture は必ず 2 本を attach するので、attach を試みる前に
 - [実装の案内](architecture/README.md) は、コード全体の構造と文書の対応を示します。
 - [Kunai コンパイラのパイプラインを読む](dsl-internals.md) は、ステージ 1 の式の命令列の生成を扱います。
 - [Kunai の host ABI を引く](host-abi-reference.md) は、式の命令列と wrapper の間のレジスタと stack の約束を扱います。
-- [capture guide](cli/capture.md) は、観測点、gated capture、`--record`、follow の使い方を扱います。
+- [capture guide](cli/capture.md) は観測点と target の選び方を、[gated capture](cli/gated-capture.md) は入口と出口の組を、[生成した hook での capture](inject-hook-capture.md) は `--site`、`--record`、follow の使い方を扱います。
 - [出力の説明](cli/output.md) は、shard、合算、`--split-by-tag`、byte cap の使い方を扱います。
 - [set の説明](cli/sets.md) は、set の key と value の作り方を扱います。
 - [キャプチャの完了と損失の指標](capture-lifecycle.md) は、停止の契約と `capture status` の field の意味を扱います。

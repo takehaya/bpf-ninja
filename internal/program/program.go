@@ -882,7 +882,7 @@ func tracingLoadError(name, funcName string, availability attach.FuncAvailabilit
 //   useDSL=false: tcpdump expression → cBPF → eBPF via cbpfc (requires the enable_libpcap build tag)
 //   useDSL=true:  bpf-ninja DSL → eBPF via kunai.Compile (default)
 //
-// See docs/ja/dsl-overview.md for the DSL doc index. The codegen
+// See docs/ja/dsl-introduction.md for an introduction to the DSL. The codegen
 // ABI this wrapper plugs into is documented in
 // pkg/kunai/codegen/codegen.go (KunaiStackTop and the package doc).
 

@@ -47,7 +47,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 | `drained_at_stop` | producer の barrier の後、最後の drain で読み出した record の数です。すでに書き込み中だった batch は含みません |
 | `affinity_failures` | この capture で reader の CPU への固定に失敗した回数です |
 | `filtered_or_parse_rejected` | 常に `unmeasured` です。filter と parse で落ちた分は数えていません |
-| `follow_attached` | 開始後にロードされたプログラムに、現在 attach している follower observer の数です。`follow_` で始まる 4 つは、[生成された hook を追う](cli/capture.md#reload-後のプログラムを追う) capture だけが表示します |
+| `follow_attached` | 開始後にロードされたプログラムに、現在 attach している follower observer の数です。`follow_` で始まる 4 つは、[生成された hook を追う](inject-hook-capture.md#reload-後のプログラムを追う) capture だけが表示します |
 | `follow_held` | `inject-run` が loader を止めている間に、後からロードされたプログラムへ attach した observer の数です。この場合、プログラムが動く前に observer が付いています |
 | `follow_gaps` | `FOLLOW GAP` の報告の数です。開始後にロードされたプログラムの hook が、この capture の observer なしで動いた、または動いた可能性があることを表します |
 | `follow_gap_ms` | ロードから observer の attach までの時間を、gap について合計した値です。単位はミリ秒です。観測されないプログラムでは、ロードから報告までの時間を使います |

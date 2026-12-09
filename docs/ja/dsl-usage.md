@@ -527,20 +527,13 @@ DSL の parse error / type error も同じ経路を通るので、`--dump-asm fi
 
 resolver が出す warning も、通常のキャプチャと同じく `warning:` で始まる行として stderr に出ます。たとえば `eth/ipv4/(tcp|tcp)` のように alternation に同じ protocol を 2 回書くと、後ろの member が match しないことを知らせる warning が asm より先に出ます。asm は stdout にだけ出るので、パイプや diff に warning が混ざることはありません。
 
-## 仕組みの概要
+## 仕組みを知る
 
-1. one-liner を AST → IR に解決します。vocab に照らして protocol/field/dispatch をバインドします。
-   - 同時に型システムが異幅 cmp の widening、リテラルの fit-check、Bool/Action/CIDR の文脈チェックを行います ([`dsl-types.md`](./dsl-types.md))。
-2. IR を eBPF 命令に codegen します。
-   - 静的チェーンや predicate は素直に展開します。
-   - chain (`+`/`*`/大きい `{n,m}`) は bpf_loop + bpf2bpf callback で、BTF func_info 付きで emit します。
-   - alternation は alt ごとの dispatch に展開します。alt の間で header size が異なってもかまいません。
-3. 既存の runFilter / capture / fentry-fexit ラッパに乗せて kernel に load します。
-4. verifier が通ればそのまま動きます。固定の chain は Linux 5.8 以降で動きます。quantifier (`+`、`*`、上限が 4 を超える `{n,m}`)、可変長ヘッダ、alternation は `bpf_loop` と bpf2bpf を使うので Linux 5.17 以降が必要です。機能ごとの要件は [README の Prerequisites](../../README.md#prerequisites) にあります。
+式が何にコンパイルされ、どの kernel で動くかは [何にコンパイルされるかを知る](dsl-introduction.md#何にコンパイルされるかを知る) で説明しています。
 
 ## 参考
 
-- [dsl-overview.md](./dsl-overview.md): DSL ドキュメント index
+- [dsl-introduction.md](./dsl-introduction.md): Kunai の概要と、ほかのページへの案内
 - [dsl-grammar.md](./dsl-grammar.md): formal EBNF + 例文
 - [dsl-types.md](./dsl-types.md): 型システム (型・暗黙変換・widening・fit check・エラーカタログ)
 - [同梱プロトコル全一覧](cli/generated/protocols.md): vocab と field の一覧。定義は `pkg/kunai/protocols/*.p4`

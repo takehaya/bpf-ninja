@@ -19,7 +19,7 @@ capture は開始時に利用者が指定したプログラムだけへ observer
 ただし、別の tracing link があるプログラムには follower を付けない。
 capture は `/run/bpf-ninja/follow.lock` を attach の終了まで保持し、取得を最大 1 秒待つ。
 異なる mount namespace ではこの lock を共有しない。
-inject-run は、通知した capture が処理を終えるまで、1 回のロードにつき最大 1 秒間 loader を止めておく ([reload 後のプログラムを追う](../cli/capture.md#reload-後のプログラムを追う))。
+inject-run は、通知した capture が処理を終えるまで、1 回のロードにつき最大 1 秒間 loader を止めておく ([reload 後のプログラムを追う](../inject-hook-capture.md#reload-後のプログラムを追う))。
 図[-@fig:arch-inject-overview]において、矢印は呼び出し、生成、attach を、ラベル付きの矢印はデータの流れを、点線は利用者の操作を表します。
 
 ![inject-run と capture 連携の全体構造](../../figures/svg/arch-inject-overview.svg){#fig:arch-inject-overview width=150mm}
@@ -46,7 +46,7 @@ inject-run は、通知した capture が処理を終えるまで、1 回のロ�
 
 ## 解説記事と仕様の使い分け
 
-[kunai 概説](../kunai-overview-article.md)は、実装の考え方を読むための記事です。
+[vocabulary に P4-16 を使う理由](../kunai-overview-article.md)は、protocol の知識の書き方を選んだ理由を説明します。
 コンパイラの内部は[コンパイラのパイプライン](../dsl-internals.md)、[host ABI](../host-abi-reference.md)、[vocab loader と試験](../internals/kunai-vocab-and-testing.md)にあります。
 サポートする式は文法と型の仕様、実際の対応は同じ版の実装と回帰試験で確認してください。
 ABI の定数、ライブラリ API、build 手順は変更するコードの近くに正本を残します。
@@ -73,6 +73,6 @@ Lean は DSL と parser-machine のモデルであり、eBPF 命令意味論、c
 - CLI の挙動を変えたら、利用手順と該当する回帰試験を更新する。
 - ABI や output 契約を変えたら、近接する定義と横断解説の該当箇所を確認する。
 - 設計の理由を変えたら、既存 ADR との関係を記録する。
-- 測定を根拠にする場合は [研究資料の記録項目](../research/README.md)を満たす。
+- 測定を根拠にする場合は [測定の記録項目](../adr/README.md#測定を記録する)を満たす。
 
-[DSL 索引](../dsl-overview.md) · [Repository README](../../../README.md)
+[Kunai フィルタ DSL を知る](../dsl-introduction.md) · [Repository README](../../../README.md)

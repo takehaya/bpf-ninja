@@ -4,12 +4,12 @@
 
 `make docs-update` で更新し、`make docs-check` で生成元との差分を検査します。
 この文書を含むソースのコマンド定義と urfave/cli の help から生成しています。
-説明文は CLI と共通の英語です。[読み方と操作上の制約](../README.md)も参照してください。
+説明文は CLI と共通の英語です。各 flag の使い方は、[ドキュメントの入口](../../README.md)から目的のページへ進んで確認してください。
 
 表の必須列は flag metadata の Required を示します。
 Action 内の入力検査は表に含まれません。
 複数値列は slice/map flag が複数の値を受け付けるかを示します。
-mode などの組合せ条件は、操作上の制約を確認してください。
+mode などの組合せ条件は、各コマンドのページを確認してください。
 各表には、そのコマンドの公開 flag を記載します。
 help ブロックには、継承した flag を含む実際の help 出力を記録します。
 非表示の flag と completion command は一覧の対象外です。

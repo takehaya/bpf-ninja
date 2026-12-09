@@ -47,4 +47,4 @@ L3 から始まる hook では IP ヘッダから記述します。
 命令の表示で分かるのは、コンパイルが成功したことまでです。
 verifier による受理と実パケットへの一致は、[隔離 recipe](capture-recipes.md) または [privileged tests](../../privileged-tests.md) で確認します。
 
-[Examples に戻る](README.md)
+[隔離環境で ICMP を取得する](capture-recipes.md)

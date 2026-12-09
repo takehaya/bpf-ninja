@@ -16,6 +16,8 @@ make build
 ./bpf-ninja --help
 ```
 
+`--version` と `-V` は、バージョン、commit、build の日時を表示します。
+`--help` と `-h` は flag の一覧を表示します。`bpf-ninja set create --help` のように、各サブコマンドにも使えます。
 ソースからビルドした場合、バージョンは通常 `dev` になります。
 不具合を報告する際は、`git rev-parse HEAD` のコミットと `uname -r` の出力も添えてください。
 
@@ -55,10 +57,9 @@ sudo ./bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
 
 ## 次に読む資料
 
-- [Examples](examples/README.md)：目的と期待する結果から選びます。
-- [DSL](dsl-overview.md)：パケットの構造に合わせた式を書きます。
+- [Examples](examples/capture-recipes.md)：隔離した環境で一致と不一致を確かめます。
 - [capture guide](cli/capture.md)：モードとターゲットを選びます。
-- [利用ガイド](dsl-usage.md)：フィルタ式の書き方を説明します。
+- [Kunai フィルタ DSL を知る](dsl-introduction.md)：フィルタ式の構文を概観し、次に読むページを選びます。
 - [inject-run](inject-run-guide.md)と[実行例](inject-run-guide.md#例で一通りの流れを確かめる)：`--list-progs --list-maps` でマップ操作を調べ、ロード時に観測用のフックを追加します（Linux x86-64 の実験的機能）。
 - [終了の意味](capture-lifecycle.md)：停止した後に何を確認するかを説明します。
 
