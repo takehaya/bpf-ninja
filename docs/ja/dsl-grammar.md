@@ -55,9 +55,9 @@ quantifier     ::= '?' | '+' | '*' | '{' INT '}' | '{' INT ',' INT? '}'
 predicate は quantifier より前に書きます。`vlan[tci==100]+` は受け付けますが、`vlan+[tci==100]` は構文エラーです。1 つの layer に書ける `[...]` は 1 つだけで、複数の条件は `[a==1, b==2]` のようにカンマで並べます。
 
 resolver / codegen が enforce する制約は次のとおりです。
-- Alternation は alt 数 2-4、先頭 layer に置けない、quantifier 不可、各 alt は親からの Field dispatch 必須 (NoCheck 不可)。ネストした group は flatten され、header size は alt 間で異なっていても構いません
-- `?` / `*` は親 dispatch を peek できないため、最初の layer に置けない
-- 1 protocol あたり最大 2 ラベル
+- Alternation の alt 数は 2-4 で、先頭 layer には置けず、quantifier も付けられません。各 alt には親からの Field dispatch が必須で、NoCheck は使えません。ネストした group は flatten され、header size は alt 間で異なっていても構いません。
+- `?` / `*` は親 dispatch を peek できないため、最初の layer に置けません。
+- ラベルは 1 protocol あたり最大 2 個です。
 
 ### 1.3 Predicate
 
@@ -92,7 +92,7 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* colon 区切り 6
 | `predicate` (has) | `predicate.go::parsePredicate` (`PredHas` branch) | `[flags has SYN]` *(codegen reject)* |
 | `field-path` (1-part) | `predicate.go::parseFieldPath` | `dport` / `src` |
 | `field-path` (2-part = aux) | `predicate.go::parseFieldPath` | `opt.next_ext` (gtp の auxiliary header field) |
-| `field-path` (3/4-part = option) | `predicate.go::parseFieldPath` | `options.MSS.value`、`options.SACK.blocks[0].left` (option の中の stack は option を経由して書く) |
+| `field-path` (3/4-part = option) | `predicate.go::parseFieldPath` | `options.MSS.value`、`options.SACK.blocks[0].left`。option の中の stack は option を経由して書きます。 |
 
 Op の仕様は次のとおりです。
 - `==` / `!=` は全 value 型で動きます。
@@ -173,10 +173,10 @@ field-ref の shape、つまり where 節で使えるフィールドアクセス
 | Shape | 例 | 意味 |
 |---|---|---|
 | `proto.field` | `tcp.dport` | primary header の field |
-| `@label.field` | `outer.src` | 同 protocol が複数あるときラベルで識別 |
+| `@label.field` | `outer.src` | 同じ protocol が複数あるときの、ラベルによる識別 |
 | `proto.aux.field` | `gtp.opt.next_ext` | 単発 aux header の field (auto gating) |
-| `proto.aux.exists` | `gtp.opt.exists` | aux が抽出されたかの bool。`where gtp.opt.exists` のように bare bool atom として書ける |
-| `proto.options.valid` / `proto[options.valid]` | `tcp.options.valid`, `tcp[options.valid]` | 宣言された option 領域 (ipv4 の IHL、tcp の data_offset、geneve の opt_len) が壊れずに読めたかの bool。壊れていると packet は reject されず option が無い扱いになる (D-029) ので、壊れた packet を弾くにはこれを使う。layer が無ければ false |
+| `proto.aux.exists` | `gtp.opt.exists` | aux が抽出されたかを表す bool です。`where gtp.opt.exists` のように bare bool atom として書けます。 |
+| `proto.options.valid` / `proto[options.valid]` | `tcp.options.valid`, `tcp[options.valid]` | 宣言された option 領域 (ipv4 の IHL、tcp の data_offset、geneve の opt_len) が壊れずに読めたかを表す bool です。領域が壊れていても packet は reject されず、option が無い扱いになるので (D-029)、壊れた packet を弾くにはこれを使います。layer が無ければ false です。 |
 | `proto.stack[N].field` | `srv6.segments[0].addr` | aux header stack の N 番目 (静的 index) |
 | `proto.stack[proto.f].field` | `srv6.segments[srv6.last_entry].addr` | 動的 index (parent header field 由来) |
 | `proto.options.NAME.field` | `tcp.options.MSS.value` | TCP/IPv4 option lookup (`<NAME>` は declared option) |
@@ -284,11 +284,11 @@ Dispatch 命名規約は次のとおりです。loader が `vocab/loader.go` 内
 
 | 名前パターン | regex | 意味 |
 |---|---|---|
-| `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | 親の `field` がこの値のとき自分にディスパッチ |
-| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | 同じ edge の追加受理値。base const の `AltValues` にマージされ、いずれかの値に一致すればディスパッチする。`<NAME>` は値の出自を示す説明用 (例: `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472`)。番号形式 `_ALT<n>` はエラー。`_alt` はフィールド名の末尾として予約 |
-| `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | 検査なしで blind cast |
-| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | bpf_loop chain の上限 (既定 8、最大 64) |
-| `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | chain 終了条件 (例: MPLS の s-bit) |
+| `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | 親の `field` がこの値のとき、自分にディスパッチします。 |
+| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | 同じ edge の追加受理値です。base const の `AltValues` にマージされ、いずれかの値に一致すればディスパッチします。`<NAME>` は値の出自を示す説明で、たとえば `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` のように付けます。番号形式の `_ALT<n>` はエラーになります。`_alt` はフィールド名の末尾として予約されています。 |
+| `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | 検査せずに blind cast します。 |
+| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | bpf_loop chain の上限です。既定は 8、最大は 64 です。 |
+| `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | MPLS の s-bit のような、chain の終了条件です。 |
 
 `<SELF>_<PARENT>_SANITY_<TYPE>` という名前の const は使えません。値の検査は、parser block 内で `transition select(field) { v: accept; default: reject; }` 形式の self-validating dispatch として declare します。loader は `reSanityName` regex でこの形の名前を見つけると、明示エラーで拒否します。
 
@@ -388,6 +388,7 @@ parser EthParser(packet_in pkt, out eth_h hdr) {
 2. `pkg/kunai/parser/` または `pkg/kunai/vocab/p4lite/` の parser 関数の修正
 3. 例文表、つまり本ファイルの例文列の更新
 4. 型に関わる変更なら [`dsl-types.md`](./dsl-types.md) も更新
+
 この文書と parser の食い違いを検出する自動テストはありません。同期は手動のレビューで保ちます。コードブロックの中で `# compile できる` または `# ErrNotImplemented` で終わる例文だけは、`TestDocMarkedDSLExamples` が実際に compile して確かめます。
 
 ## Chain root convention
@@ -400,7 +401,7 @@ DSL の `layer-chain` は grammar 上 root を制約しませんが、operationa
 
 例外は次のとおりです。
 
-- cgroup-skb と netfilter のターゲットでは packet が network header (L3) 始まりなので、`ipv4/...` / `ipv6/...` 起点が正しい chain です (`eth` 起点は逆に warning)。
+- cgroup-skb と netfilter のターゲットでは packet が network header (L3) 始まりなので、`ipv4/...` / `ipv6/...` 起点が正しい chain で、`eth` 起点は逆に warning になります。
 - vocab 学習目的で、自前 testing として特定 protocol だけ codegen を確認したい時は、短 chain も valid です。
 
 root が `eth` 以外の短 chain は resolver で warning が出ますが、compile は通ります。
