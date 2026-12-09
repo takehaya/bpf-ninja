@@ -19,10 +19,10 @@ interface `eth0` に付いた XDP プログラムの入口で、TCP の 443 番�
 
 | 指定 | 付く場所 | 使う場面 |
 |---|---|---|
-| `--mode entry` (既定) | 既存プログラムの入口 (fentry) | プログラムが受け取った直後の packet を確認する |
-| `--mode exit` | 既存プログラムの出口 (fexit) | 戻り値 (`where action == ...`) や書き換え後の packet を確認する |
-| `--mode entry EXPR --mode exit EXPR` | 入口と出口の両方 | 両方の条件に一致した packet だけを取得する。[入口と出口の両方に一致した packet を取る](gated-capture.md) で説明します |
-| `--mode xdp` | bpf-ninja 自体が interface の XDP になる | XDP が付いていない interface で取得する |
+| `--mode entry` (既定) | 既存プログラムの入口 (fentry) | プログラムが受け取った直後の packet を確認するときに使います。 |
+| `--mode exit` | 既存プログラムの出口 (fexit) | 戻り値 (`where action == ...`) や書き換え後の packet を確認するときに使います。 |
+| `--mode entry EXPR --mode exit EXPR` | 入口と出口の両方 | 両方の条件に一致した packet だけを取得するときに使います。[入口と出口の両方に一致した packet を取る](gated-capture.md) で説明します。 |
+| `--mode xdp` | bpf-ninja 自体が interface の XDP になります。 | XDP が付いていない interface で取得するときに使います。 |
 
 entry と exit を使うには、BTF 付きの target プログラムが先に動いている必要があります。
 hook の種類 (XDP、tc、cgroup-skb、netfilter) は target から自動で判定されます。
