@@ -69,6 +69,9 @@
 
 ### 3. Bytecode Injection・検証・テスト
 
+- [書き換えの手順と hook の ABI](docs/ja/internals/inject-pipeline-and-abi.md) | site の発見と選択、命令の挿入、hook の種類と ABI、stack の slot、呼び出し先の表
+- [ロードの横取りと再試行](docs/ja/internals/syscallhook-supervisor.md) | ptrace と seccomp、1 回の BPF_PROG_LOAD の手順、失敗時の経路、hooks file、follow の保留
+- [書き換えの検査の構造](docs/ja/internals/injection-verification.md) | 等価性の主張、pkg/injectcheck、region validator、Dafny の証明、信頼するもの
 - [独立チェッカ（pkg/injectcheck）](pkg/injectcheck/README.ja.md) | 変換結果の独立検査アーキテクチャと証明書形式
 - [手動実機検証チェックリスト](docs/ja/handtest.md) | 実機カーネルでの手動検証手順
 

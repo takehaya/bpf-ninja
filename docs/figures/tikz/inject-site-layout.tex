@@ -1,0 +1,83 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1mm, y=1mm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\small,
+  text=ink,
+  ins/.style={font=\ttfamily\footnotesize, anchor=west, inner sep=1pt},
+  num/.style={font=\ttfamily\footnotesize, anchor=east, text=slate, inner sep=1pt},
+  orig/.style={fill=teal!12, draw=none},
+  hit/.style={fill=blue!9, draw=none},
+  miss/.style={fill=amber!12, draw=none},
+  save/.style={fill=slate!10, draw=none},
+  jmp/.style={-{Stealth[length=2mm]}, draw=ink, line width=0.7pt, rounded corners=2pt},
+  note/.style={font=\sffamily\footnotesize, text=slate, align=left, anchor=west},
+  title/.style={font=\sffamily\small\bfseries, anchor=south west}
+]
+  \def\H{5}
+  % one row: \row{column x}{row}{style}{text}
+  \newcommand{\row}[4]{%
+    \fill[#3] (#1-1,-\H*#2+2.3) rectangle (#1+44,-\H*#2-2.3);
+    \node[ins] at (#1,-\H*#2) {#4};
+    \node[num] at (#1-1.5,-\H*#2) {#2};
+  }
+
+  % ---------------- left: hit first (the default) ----------------
+  \node[title] at (-6,7) {Hit first (default)};
+  \node[note, anchor=south west] at (-6,2.6) {the hit falls through, the miss branch waits};
+  \row{0}{0}{save}{*(u64 *)(r10 + key) = r2}
+  \row{0}{1}{orig}{call bpf\_map\_lookup\_elem}
+  \row{0}{2}{save}{*(u64 *)(r10 + result) = r0}
+  \row{0}{3}{save}{if r0 == 0 goto +6}
+  \row{0}{4}{hit}{r1 = *(u64 *)(r10 + ctx)}
+  \row{0}{5}{hit}{w2 = SITE}
+  \row{0}{6}{hit}{r3 = *(u64 *)(r10 + key)}
+  \row{0}{7}{hit}{r4 = r0}
+  \row{0}{8}{hit}{call HOOK\_MAP}
+  \row{0}{9}{hit}{goto +4}
+  \row{0}{10}{miss}{r1 = *(u64 *)(r10 + ctx)}
+  \row{0}{11}{miss}{w2 = SITE}
+  \row{0}{12}{miss}{r3 = *(u64 *)(r10 + key)}
+  \row{0}{13}{miss}{call HOOK\_MAP\_miss}
+  \row{0}{14}{save}{r0 = *(u64 *)(r10 + result)}
+  \draw[jmp] (44,-\H*3) -- ++(3,0) |- (44,-\H*10);
+  \draw[jmp] (44,-\H*9) -- ++(6,0) |- (44,-\H*14);
+
+  % ---------------- right: miss first ----------------
+  \def\X{64}
+  \node[title] at (\X-6,7) {Miss first (\texttt{MissFirst})};
+  \node[note, anchor=south west] at (\X-6,2.6) {the miss falls through, the hit branch waits};
+  \row{\X}{0}{save}{*(u64 *)(r10 + key) = r2}
+  \row{\X}{1}{orig}{call bpf\_map\_lookup\_elem}
+  \row{\X}{2}{save}{*(u64 *)(r10 + result) = r0}
+  \row{\X}{3}{save}{if r0 != 0 goto +5}
+  \row{\X}{4}{miss}{r1 = *(u64 *)(r10 + ctx)}
+  \row{\X}{5}{miss}{w2 = SITE}
+  \row{\X}{6}{miss}{r3 = *(u64 *)(r10 + key)}
+  \row{\X}{7}{miss}{call HOOK\_MAP\_miss}
+  \row{\X}{8}{miss}{goto +5}
+  \row{\X}{9}{hit}{r1 = *(u64 *)(r10 + ctx)}
+  \row{\X}{10}{hit}{w2 = SITE}
+  \row{\X}{11}{hit}{r3 = *(u64 *)(r10 + key)}
+  \row{\X}{12}{hit}{r4 = r0}
+  \row{\X}{13}{hit}{call HOOK\_MAP}
+  \row{\X}{14}{save}{r0 = *(u64 *)(r10 + result)}
+  \draw[jmp] (\X+44,-\H*3) -- ++(3,0) |- (\X+44,-\H*9);
+  \draw[jmp] (\X+44,-\H*8) -- ++(6,0) |- (\X+44,-\H*14);
+
+  % legend
+  \def\L{-77}
+  \fill[save] (-4,\L) rectangle (1,\L-3.5); \node[note] at (2,\L-1.75) {inserted: spill, guard, restore};
+  \fill[orig] (44,\L) rectangle (49,\L-3.5); \node[note] at (50,\L-1.75) {original call};
+  \fill[hit] (74,\L) rectangle (79,\L-3.5); \node[note] at (80,\L-1.75) {hit arm};
+  \fill[miss] (96,\L) rectangle (101,\L-3.5); \node[note] at (102,\L-1.75) {miss arm};
+\end{tikzpicture}
+\end{document}

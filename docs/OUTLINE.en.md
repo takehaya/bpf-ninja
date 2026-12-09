@@ -77,6 +77,9 @@ outline that covers the subject until then.
 
 ### 3. Bytecode injection, validation and tests
 
+- [How pkg/inject rewrites a program](docs/en/internals/inject-pipeline-and-abi.md) | Finding and selecting sites, inserting instructions, hook kinds and ABI, stack slots and the call table | see: docs/en/inject-run.md
+- [How pkg/syscallhook intercepts a load](docs/en/internals/syscallhook-supervisor.md) | ptrace and seccomp stops, the steps of one BPF_PROG_LOAD, fallbacks, the hooks file and the follow hold | see: docs/en/inject-run.md
+- [How a rewrite is checked](docs/en/internals/injection-verification.md) | The equivalence claim, pkg/injectcheck, the region validator, the Dafny proof and what is trusted | see: pkg/injectcheck/README.md
 - [Independent checker (pkg/injectcheck)](pkg/injectcheck/README.md) | How transformed programs are checked independently, and the certificate format
 - [Manual test checklist](docs/en/handtest.md) | Manual checks on a real kernel
 

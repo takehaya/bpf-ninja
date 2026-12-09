@@ -1,0 +1,103 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1mm, y=1mm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\footnotesize,
+  text=ink,
+  lane/.style={font=\sffamily\small\bfseries, anchor=base},
+  life/.style={draw=slate!60, line width=0.5pt, dash pattern=on 2pt off 2pt},
+  act/.style={rectangle, rounded corners=2pt, draw=blue, fill=blue!7, line width=0.6pt, align=center, inner sep=2pt},
+  kact/.style={rectangle, rounded corners=2pt, draw=teal, fill=teal!8, line width=0.6pt, align=center, inner sep=2pt},
+  vact/.style={rectangle, rounded corners=2pt, draw=amber, fill=amber!8, line width=0.6pt, align=center, inner sep=2pt},
+  fall/.style={rectangle, rounded corners=2pt, draw=amber, fill=white, line width=0.6pt, dashed, align=left, inner sep=2.5pt},
+  msg/.style={-{Stealth[length=1.8mm]}, draw=ink, line width=0.6pt},
+  fmsg/.style={-{Stealth[length=1.8mm]}, draw=amber, line width=0.6pt, dashed},
+  lbl/.style={font=\sffamily\scriptsize, text=slate, fill=white, inner sep=1pt},
+  stepno/.style={circle, draw=slate, fill=white, font=\sffamily\scriptsize, inner sep=0.6pt, minimum size=3.6mm}
+]
+  % lanes: centre x of each
+  \def\LO{7}  \def\SU{45}  \def\KE{93}  \def\VA{120}  \def\CA{143}
+  \node[lane] at (\LO,2) {loader};
+  \node[lane] at (\SU,2) {supervisor};
+  \node[lane] at (\KE,2) {kernel};
+  \node[lane] at (\VA,2) {regionval};
+  \node[lane] at (\CA,2) {capture};
+  \foreach \x in {\LO,\SU,\KE,\VA,\CA} { \draw[life] (\x,0) -- (\x,-158); }
+
+  % 1: the stop
+  \node[kact, text width=13mm] (l1) at (\LO,-6) {\texttt{bpf()}:\\\texttt{PROG\_LOAD}};
+  \node[act, text width=40mm] (s1) at (\SU,-6) {stopped: read attr, select the\\rule, skip the original call};
+  \draw[msg] (l1) -- (s1);
+
+  % 2: trial load of the original
+  \node[kact, text width=26mm] (k2) at (\KE,-18) {verify the original\\(\texttt{BPF\_LOG\_STATS})};
+  \node[act, text width=40mm] (s2) at (\SU,-18) {frame floors from the depths;\\listing for \texttt{--lookups-json}};
+  \draw[msg] ([yshift=1.5mm]s2.east) -- node[above, lbl] {trial load} ([yshift=1.5mm]k2.west);
+  \draw[msg] ([yshift=-1.5mm]k2.west) -- node[below, lbl] {depths, fd} ([yshift=-1.5mm]s2.east);
+
+  % 3: hook form probe
+  \node[kact, text width=26mm] (k3) at (\KE,-30) {\texttt{arg:untrusted} probe,\\once per run};
+  \node[act, text width=40mm] (s3) at (\SU,-30) {choose the hook form\\(global or static)};
+  \draw[msg] (s3) -- (k3);
+
+  % 4: the transform
+  \node[act, text width=40mm] (s4) at (\SU,-43) {read insns, records, maps, BTF;\\\texttt{TransformLookupRawGuarded}};
+  \node[kact, text width=26mm, dashed] (k4) at (\KE,-43) {tail-call probe,\\only when needed};
+  \draw[msg, dashed] (s4) -- (k4);
+
+  % 5: the rewrite's BTF
+  \node[kact, text width=26mm] (k5) at (\KE,-55) {\texttt{BPF\_BTF\_LOAD} of\\the rewrite's BTF};
+  \node[act, text width=40mm] (s5) at (\SU,-55) {extended BTF, func\_info\\and line\_info};
+  \draw[msg] (s5) -- (k5);
+
+  % 6: the load-time checker
+  \node[act, text width=40mm] (s6) at (\SU,-67) {copy to scratch, read the\\insns back, \texttt{injectcheck}};
+
+  % 7: the region validator
+  \node[vact, text width=18mm] (v7) at (\VA,-80) {capture file:\\validated?};
+  \node[act, text width=40mm] (s7) at (\SU,-80) {\texttt{--validate-regions}:\\run, then read insns again};
+  \draw[msg] ([yshift=1.5mm]s7.east) -- node[above, lbl, pos=0.3] {capture file} ([yshift=1.5mm]v7.west);
+  \draw[msg] ([yshift=-1.5mm]v7.west) -- node[below, lbl, pos=0.3] {result, $\le$ 5 s} ([yshift=-1.5mm]s7.east);
+
+  % 8: the rewritten load
+  \node[kact, text width=26mm] (k8) at (\KE,-93) {verify and load\\the rewrite};
+  \node[act, text width=40mm] (s8) at (\SU,-93) {substituted \texttt{BPF\_PROG\_LOAD}\\with the loader's command};
+  \draw[msg] ([yshift=1.5mm]s8.east) -- ([yshift=1.5mm]k8.west);
+  \draw[msg] ([yshift=-1.5mm]k8.west) -- node[below, lbl] {fd} ([yshift=-1.5mm]s8.east);
+
+  % fallback when the kernel refuses
+  \node[fall, text width=58mm] (f8) at (\SU+12,-111) {refused:\\
+    1. jump limit: miss-first rewrite, back to 4\\
+    2. \texttt{ENOSPC} with the loader's log: own log\\
+    3. fewer sites, trial loads within 24\\
+    4. none loads: original load, or \texttt{EPERM}};
+  \draw[fmsg] (k8.south) |- node[pos=0.25, right, lbl] {refused} (f8.east);
+
+  % 9: hold for the captures
+  \node[kact, text width=18mm] (c9) at (\CA,-130) {attach\\observers};
+  \node[act, text width=40mm] (s9) at (\SU,-130) {\texttt{internal/follow}:\\hold the loader $\le$ 1 s};
+  \draw[msg] ([yshift=1.5mm]s9.east) -- node[above, lbl, pos=0.2] {load: prog\_id, hooks} ([yshift=1.5mm]c9.west);
+  \draw[msg] ([yshift=-1.5mm]c9.west) -- node[below, lbl, pos=0.2] {ack} ([yshift=-1.5mm]s9.east);
+
+  % 10: hooks file
+  \node[act, text width=40mm] (s10) at (\SU,-141) {write the hooks file};
+
+  % 11: resume
+  \node[kact, text width=13mm] (l11) at (\LO,-152) {returns\\the fd};
+  \node[act, text width=40mm] (s11) at (\SU,-152) {resume: unmap scratch, set\\\texttt{rax}, restore the signal mask};
+  \draw[msg] (s11) -- (l11);
+
+  % step numbers
+  \foreach \n/\s in {1/s1, 2/s2, 3/s3, 4/s4, 5/s5, 6/s6, 7/s7, 8/s8, 9/s9, 10/s10, 11/s11} {
+    \node[stepno] at (\s.north west) {\n};
+  }
+\end{tikzpicture}
+\end{document}
