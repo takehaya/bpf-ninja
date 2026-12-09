@@ -17,9 +17,10 @@ tcpdump -n -r converted.pcapng
 ```
 
 - `convert` prints the number of records it processed to stderr.
-- The input is the raw V3 format. The V2 format written by 0.26 to 0.32 can also be read, but V2 does not carry the original packet length, so the original length is set to the captured length.
-- Raw files in the V1 format are rejected. Convert V1 with bpf-ninja 0.25 or earlier.
-- The pcap-ng `.cpuN` shards are not raw, so they cannot be passed to `convert`.
+- The first 16 bytes of a raw file, its magic, tell the format. `--raw-dump` writes the V3 format, which starts with `XNINJA-RAW-V3` and keeps the original packet length in the 32-byte metadata of each record.
+- The V2 format, whose metadata is 28 bytes, can also be read. V2 does not carry the original packet length, so the original length is set to the captured length.
+- The V1 format, whose metadata is 20 bytes, cannot be read. `convert` fails with an error that gives `converting` and the input path, followed by `raw dump is format V1 (20-byte record metadata); this build reads V2 and V3 — convert it with bpf-ninja 0.25 or earlier`.
+- The pcap-ng `.cpuN` shards are not raw, so they cannot be passed to `convert`. Passing one gives an error that contains `magic mismatch`.
 
 ## Merge tag shards
 
