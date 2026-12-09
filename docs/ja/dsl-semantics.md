@@ -12,9 +12,9 @@
 14. [p4lite parser machine の意味論](#14-p4lite-parser-machine-の意味論)
 15. [実装との対応 (Soundness sketch)](#15-実装との対応-soundness-sketch)
 
-Part I は、どこに何の check を入れるかという実装者向けの実用仕様です。Part II は言語仕様としての形式定義であり、抽象構文・型付け規則・操作的意味論を judgment 形式で書き下します。verifier 通過 ⇒ spec 通り動くという codegen の正当性を、将来 lemma として証明したいときの土台になります。
+Part I は、どこに何の check を入れるかという実装者向けの実用仕様です。Part II は言語仕様としての形式定義であり、抽象構文・型付け規則・操作的意味論を judgment 形式で書き下します。verifier 通過 ⇒ spec 通り動くという codegen の正当性を、lemma として証明するときの土台になります。
 
-実装が Part II と乖離した場合は、コードか Part II のどちらかが間違っています。両者を同期しているのが Part I の実装ステージング §9 と §15 です。
+実装が Part II と乖離した場合は、コードか Part II のどちらかが間違っています。両者の対応は、Part I の §9 (codegen の対応範囲) と §15 にまとめています。
 
 ## 11. 抽象構文
 
@@ -53,7 +53,7 @@ q  ::= 1 | ? | + | * | {n,m}                               quantifier (n,m ∈ �
 π  ::= cmp(f, op_c, v)                                     bracket cmp predicate
      | in(f, v̄)                                            v̄ ∈ (Int_lit | Int_lit..Int_lit)* (整数と範囲、両端は f の幅に収まる)
      | valid                                               `[options.valid]`: この layer の option 領域が壊れていない (D-029)
-     (`has` は §6 bitwise `&` で superseded — F6/F8 参照)
+     (`has` は codegen が対応しないので π に含めない。§6.1 の bitwise `&` で書く)
 
 w  ::= or(w, w) | and(w, w) | not(w)
      | atom_arith(e, op_c, e)                              算術 cmp
@@ -84,13 +84,13 @@ f  ::= ident                                               primary field
      | ident.exists                                        aux extract bool
 
 v  ::= int_lit(n)                                          n ∈ [−2⁶³, 2⁶⁴)
-     | range_lit(lo, hi)                                   N..M, predicate-only (codegen staged)
+     | range_lit(lo, hi)                                   N..M, `in` predicate only
      | ipv4_lit | ipv6_lit | mac_lit                       fixed-width Int<32> / Int<128> / Int<48>
      | cidr_lit(af, prefix)                                af ∈ {4, 6}
      | bool_lit(b)
      | action_lit(a)                                       a ∈ caps.Lang.Action ∪ XDP_*
      | ident_lit(name)                                     bare identifier (action keyword carrier; resolver narrows)
-     | string_lit(s)                                       MVP-unsupported, parser-only
+     | string_lit(s)                                       parser-only, unsupported by codegen
 
 a  ::= XDP_PASS | XDP_DROP | XDP_TX | XDP_REDIRECT | XDP_ABORTED  (host-supplied)
 ```
@@ -106,7 +106,7 @@ capture spec 対応表 (concrete syntax → AST `CaptureKind`) は次のとお�
 | `headers+N` | `CapHeadersPlus` | 上記 + N byte |
 | `label+N` / `proto+N` / `layer-target` | `CapToLayer` (`Extra=N`) | 対象 layer まで + N byte |
 | `absolute(N)` | `CapAbsolute` | chain 構造に依存しない静的 N byte |
-| `fields(f̄)` | `CapFields` | 個別 field 列挙、MVP-unsupported |
+| `fields(f̄)` | `CapFields` | 個別 field 列挙、codegen 非対応 |
 
 ### 11.3 環境 Γ
 
@@ -192,7 +192,7 @@ literal narrow では、`Γ ⊢ e₁ : Int<·>` のとき、cmp 相手 field の
 [T-CmpOrd-Int]
 Γ ⊢ e₁ : Int<N>     Γ ⊢ e₂ : Int<M>     op_c ∈ {<, ≤, >, ≥}
 ─────────────────────────────────────────────────────
-Γ ⊢ cmp(e₁, op_c, e₂) : Bool                                   ; codegen max(N,M) ≤ 128 (F3 で bracket / where-arith 両方)
+Γ ⊢ cmp(e₁, op_c, e₂) : Bool                                   ; codegen max(N,M) ≤ 128 (bracket と where-arith の両方)
 
 
 [T-CmpCIDR4]                                  [T-CmpCIDR6]
@@ -608,7 +608,7 @@ op_a = %:  r = n₂ ≠ 0 ? n₁ mod n₂ : n₁                                
 op_a ∈ {<<, >>}: shift 量は n₂ mod 64                                    ; BPF の masked shift (D-014)
 w > 64:
 op_a ∈ {+, −}: r = (n₁ op_a n₂) mod 2^w                                  ; Int<128> は 2 word で計算 (D-035)
-op_a ∉ {+, −}: ill-typed                                                 ; §9.1、bit slice か CIDR literal で書く
+op_a ∉ {+, −}: ill-typed                                                 ; §9、bit slice か CIDR literal で書く
 ──────────────────────────────────────────────
 ⟨binop(op_a, e₁, e₂), σ⟩ ⇓_P r
 ```
@@ -625,7 +625,7 @@ aux header の extract semantics を定義します。`pkg/kunai/protocols/*.p4`
 ψ = ⟨s, π, α⟩
   s : StateName        現在の parser state (`start`、ユーザ定義状態、`accept`、`reject`)
   π : ℕ                cursor (proto layer 内の相対 offset)
-  α : AuxView record   抽出済 aux の蓄積 (拡張中)
+  α : AuxView record   抽出済 aux の蓄積
 ```
 
 `accept` / `reject` は terminal です。
@@ -729,7 +729,7 @@ bundled の `.p4` は §14.2 の規則に無い構文を使います。`spec/lea
 | `MAX_DEPTH` | 同じか手前の状態への遷移を 1 反復と数え、`MAX_DEPTH` 回で accept (D-026) |
 | lookahead で option の kind byte を読んだ | その option の view を π に置く (extract しない `parse_sack` / `parse_rr` 用、D-030)。重複は最後が勝つ |
 | layer の長さ | `max(宣言長, machine が消費した長さ)` (D-025) |
-| 宣言された option 領域 (ipv4 の IHL、tcp の data_offset、geneve の opt_len) の中で ⊥ | layer は reject されず、option を 1 つも持たない (領域が空だった場合と同じ)。chain は宣言長の先へ進む (D-029)。宣言長そのものが不正 (data_offset < 5 など) か、領域が packet に収まらない場合は従来どおり reject |
+| 宣言された option 領域 (ipv4 の IHL、tcp の data_offset、geneve の opt_len) の中で ⊥ | layer は reject されず、option を 1 つも持たない (領域が空だった場合と同じ)。chain は宣言長の先へ進む (D-029)。宣言長そのものが不正 (data_offset < 5 など) か、領域が packet に収まらない場合は reject |
 
 where 側: 抽出されなかった option / 範囲外の stack index を含む atom は false (D-027, D-031)。`any`/`all` は抽出した要素数 (owner-bound stack は owner の length byte から) を範囲とする。
 
@@ -760,15 +760,15 @@ Compile が成功した filter F は任意の packet P に対して spec の意�
 
 このうち実装が保証する範囲は次のとおりです。
 
-1. Type soundness (resolver) は、`Γ ⊢ F : FilterOK` ⇒ resolver は IR を生成してエラーを返さない、という保証です。実装としては `resolve/typing.go` で fit-check / div-zero を含むすべての §12 rule を網羅的に走らせます。現状は完全実装です。不足ケースは型エラーとして reject されるべきで、見逃しがあれば spec バグまたは実装バグです。
-2. Codegen soundness (BPF instructions) は、well-typed IR ⇒ 等価な命令列、という保証です。実装は `codegen/` 配下のテーブル駆動 emit です。現状は §9.1 のとおり Int<128> 系の一部演算 (乗算 / 除算 / 剰余) が未実装または廃止で、型は OK でも `ErrNotImplemented` になり得ます。Soundness は emit に成功した命令列について成立します。
+1. Type soundness (resolver) は、`Γ ⊢ F : FilterOK` ⇒ resolver は IR を生成してエラーを返さない、という保証です。実装としては `resolve/typing.go` で fit-check / div-zero を含むすべての §12 rule を網羅的に走らせます。不足ケースは型エラーとして reject されるべきで、見逃しがあれば spec バグまたは実装バグです。
+2. Codegen soundness (BPF instructions) は、well-typed IR ⇒ 等価な命令列、という保証です。実装は `codegen/` 配下のテーブル駆動 emit です。§9 のとおり、型は OK でも codegen が命令を生成しない形 (65〜127 bit の slice を使う算術など) は `ErrNotImplemented` になります。Int<128> の乗算、除算、剰余は型エラーです。Soundness は emit に成功した命令列について成立します。
 3. Verifier 通過性は、emit された命令列が kernel BPF verifier に通る、という性質です。形式的保証はありませんが、`internal/program/load_dsl_test.go` を 5 kernel matrix で実行する回帰 test で経験的に検証しています。
 
-完全な lemma-style 証明は将来課題です。本書の主目的は、証明できる土台を spec として固定することです。
+lemma-style の完全な証明はありません。本書の主目的は、証明できる土台を spec として固定することです。
 
 ### 15.3 Proof sketch (各 sub-claim の方針)
 
-§11 と §13 は Lean 4 で実行可能な全域関数として `spec/lean/` に書き直してあります (§15.4)。Codegen soundness と verifier 通過性の機械証明は将来課題で、以下は人間レベルの sketch です。
+§11 と §13 は Lean 4 で実行可能な全域関数として `spec/lean/` に書き直してあります (§15.4)。Codegen soundness と verifier 通過性には機械証明がなく、以下は人間レベルの sketch です。
 
 #### Type soundness (resolver、構造帰納)
 
@@ -779,7 +779,7 @@ resolver は AST を root から再帰的に walk します。各 §12 rule に�
 | T-FieldPrim / T-FieldAux | `resolve/where.go::resolveQualifiedField`。素の proto 名は chain 内の静的 instance 数が 1 のときだけ束縛し、上限が 1 でない量化 (`{n,m>1}`, `+`, `*`) は複数扱いで ambiguous (D-013、`lookupByQualifier`)。`@label` は最後にマッチした instance を指す (D-018) |
 | T-IntLit + narrow | `resolve/typing.go::checkArithExpr` |
 | T-CmpEq-Int / T-CmpOrd-Int | `resolve/typing.go::checkArithCondition` (経由で `arithCmpTargetBits`) |
-| T-CmpCIDR4 / T-CmpCIDR6 | `resolve/typing.go::checkLiteralWidthShape` (旧名: `validateLiteralFieldType`) |
+| T-CmpCIDR4 / T-CmpCIDR6 | `resolve/typing.go::checkLiteralWidthShape` |
 | T-Where-Bool-Decay | parser で WAtomArith に書き換え (parseCmpOrBoolAtom) |
 | T-And / T-Or / T-Not | `resolve/where.go::resolveWhere` の `WAnd / WOr / WNot` 分岐 |
 | T-Quant | `resolve/where.go::findQuantTarget` |
@@ -788,7 +788,7 @@ resolver は AST を root から再帰的に walk します。各 §12 rule に�
 
 帰納ステップは、各 rule で前提の typing が成立 ⇒ resolver の関数は前提の構造を expect ⇒ IR を返すか既知のエラーパスに入る、という流れです。
 
-D8 一元化 (commit `0f353cd1`) と Bool ordered cmp resolver reject (commit `d87caff9`) で、§12 の rule は resolver 側で全網羅されました。残るギャップは、構造的に IR に出てこない、parser 側で先に reject される経路のみです。§15.4 punch list では Type soundness 行を ✅ 完了に更新済みです。
+§12 の rule はすべて resolver 側 (`resolve/typing.go`、`resolve/typing_errors.go`) で検査します。resolver が検査しないのは、parser が先に reject するため IR に現れない経路だけです。
 
 #### Codegen soundness (operational simulation)
 
@@ -823,17 +823,17 @@ BPF verifier の通過性は kernel に委ねられますが、kunai は次の�
 
 これらを保ちつつ insns 列が verifier に通れば、insns が実行できるという operational soundness の前提条件は満たされます。
 
-### 15.4 残タスク
+### 15.4 証明と検証の範囲
 
-| 項目 | 状態 |
+| 項目 | 範囲 |
 |---|---|
-| Type soundness の §12 rule 全網羅 (D8 一元化) | ✅ 完了 (resolve/typing.go + typing_errors.go に集約、ordered cmp on Bool/network literal の resolver-side defense in depth も完備) |
-| Codegen soundness の lemma-style 証明 | 未着手 (sketch のみ) |
-| Verifier acceptance の formal property | 未着手 (経験的検証のみ) |
-| Mechanical proof framework 選定 | ✅ Lean 4 (`spec/lean/`)。§11 抽象構文と §13 意味論を全域関数 `Kunai.eval` として実装し、golden vector を `pkg/kunai/dsltest/testdata/spec_vectors.json` に書き出して実機 BPF と照合する。対象は構文論と意味論のみで、BPF 命令列・verifier は対象外。§13 が未定義だった挙動と実装との食い違いは `spec/lean/DECISIONS.md` に記録 |
+| Type soundness の §12 rule | resolver がすべての rule を検査する (resolve/typing.go と typing_errors.go。Bool と network literal の ordered cmp も resolver 側で重ねて reject する) |
+| Codegen soundness の lemma-style 証明 | なし (§15.3 の sketch のみ) |
+| Verifier acceptance の formal property | なし (経験的検証のみ) |
+| 機械化の枠組み | Lean 4 (`spec/lean/`)。§11 抽象構文と §13 意味論を全域関数 `Kunai.eval` として実装し、golden vector を `pkg/kunai/dsltest/testdata/spec_vectors.json` に書き出して実機 BPF と照合する。対象は構文論と意味論のみで、BPF 命令列・verifier は対象外。§13 で決まっていなかった挙動と、実装との食い違いの扱いは `spec/lean/DECISIONS.md` に記録する |
 
 #### 既知の verifier corner case
 
-経験的検証で発見済みの、型 OK / Compile 成功 / kernel verifier reject となるケースは次のとおりです。
+型 OK で Compile も成功するのに kernel verifier が reject しうる形と、codegen の対処は次のとおりです。
 
-- `where false` のケースは ✅ 解決済みで、実装は `codegen.go::isConstantFalseCondition` です。filter top-level の where が constant-false に評価されるとき、Gen は layer chain emit を skip して、minimal always-reject program (R2=0 → filter_result) のみ返します。これにより、chain bounds check の side effect が unreachable な accept tail と組み合わさって verifier 側 liveness 検査に引っかかる事態を回避します。dslEntryExprs にも復帰済みです。
+- top-level の where が constant-false に評価される filter (`where false` など) では、Gen は layer chain の emit を省き、最小の always-reject program (R2=0 → filter_result) だけを返します (`codegen.go::isConstantFalseCondition`)。chain の bounds check の副作用と到達しない accept tail が組み合わさって、verifier の liveness 検査に引っかかるのを避けるためです。
