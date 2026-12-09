@@ -21,10 +21,12 @@ import (
 // slews the wall clock.
 var WallOffsetNs uint64
 
-// LegacyTimestamp, when true, switches Packet.Timestamp to a per-batch
-// userspace time.Now() (all packets in a 256-batch share one
-// timestamp) instead of the per-packet kernel monotonic-time. Set via
-// the --legacy-timestamp CLI flag.
+// LegacyTimestamp, when true, replaces Packet.Timestamp (the per-packet
+// kernel monotonic time) with a userspace time.Now(). Read, RunShards and
+// RunShardsFast take it for each record as they parse it; only ReadBatch
+// takes it once and gives it to every record of the batch. The raw
+// readers (RunRawShards, RunRawShardsFast) pass records through
+// unchanged. Set via the --legacy-timestamp CLI flag.
 var LegacyTimestamp bool
 
 // BusyPoll, when true, makes the fast-reader shard goroutines spin on
