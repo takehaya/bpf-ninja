@@ -28,7 +28,7 @@ Stages 1 and 2 are a single BPF program that runs in the kernel.
 `internal/program` adds the context reads, the set lookups and the stage 2 writes around them.
 Stage 3 is a BPF map, and stages 4 and 5 run in user space.
 
-The code calls a capture that decides at both entry and exit a gated capture.
+In the code, a capture that decides at both entry and exit is called a gated capture.
 A gated capture splits stages 1 and 2 into two programs, one for fentry and one for fexit.
 
 The following table lists, for each mechanism, where its code is and which section of this page covers it.
