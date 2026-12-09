@@ -60,7 +60,7 @@ CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
 
 `--cbpf` を使う場合は、同じ release から `enable_libpcap` の archive をダウンロードし、中の `bpf-ninja` バイナリをインストールしてください。
 
-## パケットを取得するための条件
+## パケットを取得するための条件を確認する
 
 - Linux 5.8 以降と `/sys/kernel/btf/vmlinux`
 - root 権限
@@ -95,7 +95,7 @@ XDP プログラムがアタッチされたインターフェースでは、次�
 sudo ./bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
 ```
 
-## 次に読む資料
+## 次に読む資料を選ぶ
 
 - [Examples](examples/capture-recipes.md)：隔離した環境で一致と不一致を確かめます。
 - [capture guide](cli/capture.md)：モードとターゲットを選びます。

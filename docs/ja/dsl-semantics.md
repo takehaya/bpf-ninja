@@ -287,7 +287,7 @@ alt(L̄) は chain の先頭ではない
 Γ ⊢ ⟨L̄, w?, c̄⟩ : FilterOK
 ```
 
-#### host によって変わる規則
+#### host によって規則が変わる
 
 tc / cgroup-skb / netfilter のように kernel が外側の VLAN tag を skb metadata に移す host は、`vlanInMetadata` を真にします。この host では、外側の tag の位置にある `vlan` / `qinq` layer を省略可能にしなければなりません。外側の tag の位置とは、chain の root が `eth` で、root からその layer までの間に tag しか無い位置です。tag は `vlan` と `qinq` で、tag だけから成る alternation も tag として数えます。この判定は chain の protocol 名だけを見ます。
 
@@ -700,7 +700,7 @@ eval-key(k, α) =
 
 実装対応としては、`pkg/kunai/vocab/p4lite/parser.go` が select expression を AST に格納し、`pkg/kunai/codegen/parser_select.go` がこれを `R3 = mem[π + field_offset]` + 必要なら `R3 &= const` に展開します。
 
-### 14.4 layer 全体での aux 抽出
+### 14.4 layer 全体で aux を抽出する
 
 `[E-Layer-Proto-1]` における `aux-extract(p, π, P, α)` は、`start → accept` (または `reject`) までの transitive closure として次のように定義されます。
 
@@ -713,7 +713,7 @@ aux-extract(p, π, P, α) = ⟨α', true⟩   if ⟨start, 0, α⟩ →* ⟨acce
 
 2 番目の場合、その layer は option を 1 つも持ちません。途中まで抽出した option も捨てます。次の layer は宣言長から始まります。宣言長は header の長さ field から決まる領域の終わりです。flag (`ok(inst)`) は instance に記録され、`[E-Pred-Valid]` / `[E-W-Valid]` が読みます。`[E-Layer-Proto-1]` の `α'` はこの組の 1 番目です。`⊥` (reject) は親 layer の `[E-Layer-Proto-1-Fail-Pred]` 系統の失敗にマップされます。3 番目の場合に当たるのは、option 領域を持たない layer です。`on_fault=fail` を宣言した layer (bundled vocab では srv6) も、領域に入る前の reject も同じです。
 
-### 14.5 §14 が省略している構文と、その意味
+### 14.5 §14 が省略している構文とその意味を補う
 
 bundled の `.p4` は §14.2 の規則に無い構文を使います。`spec/lean/Kunai/Eval/Machine.lean` は、DECISIONS D-025〜D-032 のとおり次のように解釈します。
 

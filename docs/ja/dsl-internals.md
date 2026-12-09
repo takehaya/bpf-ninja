@@ -323,7 +323,7 @@ gtp は ipv4 を指す const を持たないので、内側の ipv4 は parser b
 ### 3.7 エラーの型と典型的なメッセージを知る
 
 ここでは、各段が返すエラーの型、位置の付け方、利用者がよく見るメッセージをまとめます。
-`.p4` の読み込みで出るエラーは [`dsl-vocab-authoring.md` §9](dsl-vocab-authoring.md#9-loader-と-codegen-が-reject-するもの) にあります。
+`.p4` の読み込みで出るエラーは [`dsl-vocab-authoring.md` §9](dsl-vocab-authoring.md#9-loader-と-codegen-が-reject-するものを知る) にあります。
 
 | 型 | 返す段 | 位置 |
 |---|---|---|

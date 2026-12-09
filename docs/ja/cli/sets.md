@@ -155,7 +155,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "macs=/sys/fs/bpf/macs" \
 - byte 境界から始まらない slice では、ヘッダ上の bit 範囲が収まる読み出し幅がキーの幅になります。
   `ipv6[traffic_class[0:4] in @tc]` は `u8`、DSCP の `ipv6[traffic_class[0:6] in @dscp]` は `u16` のキーになります。
 
-### 書ける場所
+### 書ける場所を知る
 
 - 定数の添字を持つ aux フィールドを使えます。`srv6[segments[0].addr in @sids]` は segment list の 0 番目を参照します。
 - `ipv6[exts[1].next_header in @nh]` のように entry の長さが変わる stack でも、定数の添字であれば手前の entry をたどって位置を求めます。該当する entry がない packet は一致しません。

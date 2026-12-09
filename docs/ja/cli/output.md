@@ -5,7 +5,7 @@
 `--split-by-tag` では tag ごとのファイルに分け、`--finalize-on-del` ではファイルの出現によって tag ごとの完了を知らせます。
 前回のファイルと取り違えないよう、実行ごとに新しい出力ディレクトリを使ってください。
 
-## 停止後に確認すること
+## 停止後に確認する
 
 1. Ctrl-C か SIGTERM で停止を要求し、プロセスの終了を待ちます。
 2. 終了コード、`capture status`、loss counters を確認します。
@@ -109,7 +109,7 @@ sudo bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
   tag が多いときは `ulimit -n` を引き上げてください。
   ファイルは tag の packet が初めて来たときに開くので、上限に達するとその時点でエラーになり、`ulimit -n` を上げるか tag の種類を減らすよう示します。
 
-### 書き込みに失敗したとき
+### 書き込みに失敗したときの動作を知る
 
 - write、flush、close のいずれかに失敗すると、非ゼロの終了コードで終了します。不完全な shard から合算ファイルを出力して成功扱いにすることはありません。
 - 元の shard は、原因調査やデータ救出のために残されます。
@@ -214,7 +214,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - entry 自体は削除されないため、`set list` で各キーのジョブの進行状況を確認できます。
 - `--finalize-on-del` を付けない場合は state を書き換えず、上限を超えた record を user space で破棄するだけです。
 
-### pinned map に残る状態
+### pinned map に残る状態を知る
 
 - state は pinned map に保存され、プロセスをまたいで維持されます。
 - capped や finalized になった entry は次回の capture でも一致しないため、同じコマンドを再実行してもその tag の packet は取得されません。
