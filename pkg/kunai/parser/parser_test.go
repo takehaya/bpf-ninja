@@ -711,3 +711,27 @@ func TestParseAllExamples(t *testing.T) {
 		}
 	}
 }
+
+// TestWhereAddressWithLeadingZeroDigits: an address in a where clause is
+// lexed structurally before it is re-read as a value, and its first digits
+// need not be an integer literal.
+func TestWhereAddressWithLeadingZeroDigits(t *testing.T) {
+	for _, src := range []string{
+		"eth/ipv4 where eth.dst == 08:00:27:00:00:01",
+		"eth/ipv4 where eth.dst == 00:11:22:33:44:55",
+		"eth/ipv4 where 09:00:27:00:00:01 == eth.dst",
+	} {
+		if _, err := Parse(src, "t", nil); err != nil {
+			t.Errorf("Parse(%q): %v", src, err)
+		}
+	}
+	for _, src := range []string{
+		"eth/ipv4 where ipv4.ttl == 010",
+		"eth/ipv4 where ipv4.dst == 010.0.0.1",
+		"eth/ipv6 where ipv6.src[08:16] == 1",
+	} {
+		if _, err := Parse(src, "t", nil); err == nil {
+			t.Errorf("Parse(%q): expected an error", src)
+		}
+	}
+}

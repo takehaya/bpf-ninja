@@ -1,6 +1,7 @@
 package lexer
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -49,11 +50,11 @@ func buildRange(raw, loStr, hiStr string, pos ast.Position) (*ast.Value, error) 
 	if loStr == "" || hiStr == "" {
 		return nil, fmt.Errorf("range %q: empty side of '..'", raw)
 	}
-	lo, err := strconv.ParseUint(loStr, 0, 64)
+	lo, err := parseUint(loStr)
 	if err != nil {
 		return nil, fmt.Errorf("range lower bound %q: %v", loStr, err)
 	}
-	hi, err := strconv.ParseUint(hiStr, 0, 64)
+	hi, err := parseUint(hiStr)
 	if err != nil {
 		return nil, fmt.Errorf("range upper bound %q: %v", hiStr, err)
 	}
@@ -150,17 +151,38 @@ func buildInt(raw string, pos ast.Position) (*ast.Value, error) {
 		// as its 2's-complement uint64 so the resolver can narrow it
 		// to any target Int<N> per dsl-types.md §4.1.
 		signed, err := strconv.ParseInt(raw, 0, 64)
+		if err == nil && bareLeadingZero(raw[1:]) {
+			err = errLeadingZero
+		}
 		if err != nil {
 			return nil, fmt.Errorf("invalid integer %q: %v", raw, err)
 		}
 		// #nosec G115 — intentional reinterpretation as uint64.
 		return &ast.Value{Kind: ast.ValInt, Raw: raw, Int: uint64(signed), Negative: true, Pos: pos}, nil
 	}
-	v, err := strconv.ParseUint(raw, 0, 64)
+	v, err := parseUint(raw)
 	if err != nil {
 		return nil, fmt.Errorf("invalid integer %q: %v", raw, err)
 	}
 	return &ast.Value{Kind: ast.ValInt, Raw: raw, Int: v, Pos: pos}, nil
+}
+
+var errLeadingZero = errors.New("leading zero: write decimal without it, or octal with the 0o prefix")
+
+// bareLeadingZero reports digits that strconv's base 0 would read as octal
+// without a 0o prefix. Some readers take such a number as decimal, so it is
+// refused instead of read either way.
+func bareLeadingZero(s string) bool {
+	return len(s) > 1 && s[0] == '0' && (s[1] == '_' || s[1] >= '0' && s[1] <= '9')
+}
+
+// parseUint reads an unsigned integer literal with strconv's base 0 rules,
+// except that octal needs the 0o prefix.
+func parseUint(s string) (uint64, error) {
+	if bareLeadingZero(s) {
+		return 0, errLeadingZero
+	}
+	return strconv.ParseUint(s, 0, 64)
 }
 
 // isMACShape is a cheap format test for `XX:XX:XX:XX:XX:XX`. It runs
@@ -209,6 +231,11 @@ func isIntegerLiteral(s string) bool {
 			}
 		}
 		return true
+	}
+	// 0o octal: the digits after the prefix are checked like decimal ones
+	// here; parseUint refuses 8 and 9.
+	if len(s) > 2 && (strings.HasPrefix(s, "0o") || strings.HasPrefix(s, "0O")) {
+		s = s[2:]
 	}
 	for i := 0; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {

@@ -175,9 +175,10 @@ The implementation is TokColon in `lexer/lexer.go`, the slice branch of `parser/
 |---|---|
 | Decimal | `443`, `1024` |
 | Hexadecimal (`0x` prefix) | `0xff`, `0xc0a80101` |
+| Octal (`0o` prefix) | `0o17`, `0o777` |
 | Negative (`-` prefix) | `-1`, `-128` |
 
-The hexadecimal prefix can also be written `0X`. A run of two or more digits that starts with `0` is read as octal, so `010` is 8 and `09` is an error.
+The prefixes can also be written `0X` and `0O`. A decimal number with a leading zero, such as `010`, is an error: write `10`, or `0o10` for octal.
 
 At parse time the range is `[-2⁶³, 2⁶⁴)`. A numeric literal outside it is a parser error. This holds in an `Int<128>` context (such as `ipv6.src`) too.
 

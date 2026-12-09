@@ -510,3 +510,36 @@ func TestValueUnrecognized(t *testing.T) {
 		t.Fatal("expected error for 3-octet IPv4-like input")
 	}
 }
+
+// TestOctalNeedsPrefix: octal is written 0o in a where operand, a bracket
+// value and a range end, and a bare leading zero is refused in each, since
+// it reads as decimal to some and as octal to others.
+func TestOctalNeedsPrefix(t *testing.T) {
+	toks := lexAll(t, "0o10 0O17 0 0or")
+	if toks[0].Int != 8 || toks[1].Int != 15 || toks[2].Int != 0 {
+		t.Errorf("where operands = %d %d %d, want 8 15 0", toks[0].Int, toks[1].Int, toks[2].Int)
+	}
+	if toks[3].Kind != TokInt || toks[4].Kind != TokOr {
+		t.Errorf("`0or` = %v %v, want an integer and `or`", toks[3].Kind, toks[4].Kind)
+	}
+	if v := nextValueAt(t, "0o10]").Value; v.Kind != ast.ValInt || v.Int != 8 {
+		t.Errorf("bracket 0o10 = %+v, want Int 8", v)
+	}
+	if v := nextValueAt(t, "0o10..0o17]").Value; v.Kind != ast.ValRange || v.RangeLo != 8 || v.RangeHi != 15 {
+		t.Errorf("range 0o10..0o17 = %+v, want 8..15", v)
+	}
+	for _, src := range []string{"010", "00", "0o8"} {
+		if _, err := New([]byte(src), "t").Next(); err == nil {
+			t.Errorf("where operand %q: expected an error", src)
+		}
+	}
+	for _, src := range []string{"010]", "-010]", "0o8]", "010..20]", "1..0_17]"} {
+		if _, err := New([]byte(src), "t").NextValue(); err == nil {
+			t.Errorf("value %q: expected an error", src)
+		}
+	}
+	_, err := New([]byte("010"), "t").Next()
+	if err == nil || !strings.Contains(err.Error(), "0o prefix") {
+		t.Errorf("error for 010 = %v, want it to name the 0o prefix", err)
+	}
+}
