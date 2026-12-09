@@ -37,7 +37,6 @@ cd bpf-ninja
 make build
 ```
 
-
 The default release archive, `bpf-ninja_<version>_linux_x86_64.tar.gz`, is statically linked, needs no libpcap, and is the one the installer selects.
 The legacy `--cbpf` filters need the `_enable_libpcap` archive from the same release, which needs the libpcap runtime.
 [Quick start and requirements](docs/en/getting-started.md) has the build details.
@@ -60,7 +59,7 @@ sudo bpf-ninja --mode xdp -i eth0 "eth/ipv4/tcp[dport==443]" | tcpdump -n -r -
 # Attach by program ID: XDP, tc, cgroup-skb or netfilter, detected from the program type
 sudo bpf-ninja -p 42 | tcpdump -n -r -
 
-# Write to files and stop after 100 packets (see Sharded output)
+# Write to files and stop after 100 packets
 sudo bpf-ninja -i eth0 -w capture.pcap -c 100
 
 # Legacy tcpdump syntax (libpcap build only)
@@ -107,8 +106,7 @@ Some features need a newer kernel or a program already loaded.
 
 ## Publications
 
-- [eBPF Workshop 2026: Kunai](docs/publications/ebpf_workshop_2026/README.md) —
-  paper source, figures, measurement data, and build instructions.
+- [eBPF Workshop 2026: Kunai](docs/publications/ebpf_workshop_2026/README.md): paper source, figures, measurement data, and build instructions.
 
 ## Acknowledgements
 
@@ -116,7 +114,6 @@ bpf-ninja's design was inspired by the following projects:
 
 - [xdp-dump](https://github.com/xdp-project/xdp-tools/blob/main/xdp-dump/README.org) (xdp-tools): the fentry/fexit trampoline approach for tracing XDP programs
 - [xdpcap](https://github.com/cloudflare/xdpcap) (Cloudflare): tcpdump filter compilation via cBPF→eBPF ([cbpfc](https://github.com/cloudflare/cbpfc)), and the overall architecture of capturing XDP packets to pcap
-
 
 ## License
 

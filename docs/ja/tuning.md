@@ -54,7 +54,7 @@ kernel の中の probe と対象のプログラムの CPU は含みません。
 ### 保存する長さと ring の大きさを変える
 
 - `--snaplen N` は、packet ごとに保存する長さを N byte に固定します。0 のときは、DSL の `capture` 句の長さを使い、それもなければ 1500 byte です。短くすると、packet のコピーと ring の占有が減ります。後段の解析に要る header と payload が残る長さにしてください。
-- `--ringbuf-size N` は、ring 全体の容量を MiB で指定します。2 の累乗で 1 から 2048 までです。既定は 64 です。shard に分ける mode では、possible な CPU ごとに均等に分けます。各 shard は最低 64 KiB で、割り当ては 2 の累乗に切り下げます。大きくすると瞬間的な burst を受け止められますが、reader が平均して追いつかない状態は解消しません。容量の分だけ kernel の memory を使います。
+- `--ringbuf-size N` は、ring 全体の容量を MiB で指定します。2 の累乗で 1 から 2048 までです。既定は 64 です。shard に分ける mode では、possible CPU ごとに均等に分けます。各 shard は最低 64 KiB で、割り当ては 2 の累乗に切り下げます。大きくすると瞬間的な burst を受け止められますが、reader が平均して追いつかない状態は解消しません。容量の分だけ kernel の memory を使います。
 
 ### reader を速くする
 
