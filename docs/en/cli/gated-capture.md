@@ -9,19 +9,16 @@ For how to choose the capture point and the target, see [Choose the capture poin
 ## Try the smallest example
 
 ```bash
-# decap 後に捨てられた packet を、decap 前と decap 後の両方の姿で取る
+# Capture packets dropped after decap, both before and after decap
 sudo bpf-ninja -i eth0 \
   --mode entry "eth/ipv4/udp[dport==6081]" \
   --mode exit  "eth/ipv4/tcp where action == XDP_DROP" \
   -w both.pcapng
 
-# 同じ条件で decap 前の姿だけを取る
+# Same conditions, but only the image before decap
 sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
   --mode exit "eth where action == XDP_DROP" --emit entry
 ```
-
-The first command captures packets that were dropped after decapsulation, both as they were before decapsulation and as they were after it.
-The second command captures only the image before decapsulation, under the same conditions.
 
 ## Write the expressions
 

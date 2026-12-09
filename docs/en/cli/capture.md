@@ -87,13 +87,13 @@ Normally bpf-ninja is an observer that attaches fentry/fexit to an existing XDP 
 With `--mode xdp`, bpf-ninja itself attaches to the interface as an XDP program.
 
 ```bash
-# TCP/443 だけを取り、ほかは素通しする (XDP_PASS)
+# Capture only TCP/443 and pass everything else (XDP_PASS)
 sudo bpf-ninja --mode xdp -i eth0 "eth/ipv4/tcp[dport==443]"
 
-# UDP をすべて取る
+# Capture all UDP
 sudo bpf-ninja --mode xdp -i eth0 "eth/ipv4/udp"
 
-# tcpdump の構文は --cbpf で使う (enable_libpcap 付きの build が必要)
+# Use tcpdump syntax with --cbpf (needs a build with enable_libpcap)
 sudo bpf-ninja --cbpf --mode xdp -i eth0 "tcp port 443"
 ```
 
@@ -141,11 +141,11 @@ A `__noinline` subfunction is copied into each program that calls it, so the DL 
 Even so, one function name attaches to both, and a single run covers UL as well.
 
 ```bash
-# dispatcher から末端の program ID までを洗い出す
+# List the program IDs from the dispatcher down to the last program
 sudo bpf-ninja -i ens2f0 --list-progs
 
-# UL と DL (v4 と v6) に 1 回で付ける。upf_capture_point_dl は 1610 と 1611 に、
-# upf_capture_point_ul は 1614 だけに一致する
+# Attach to UL and DL (v4 and v6) in one run. upf_capture_point_dl matches
+# 1610 and 1611; upf_capture_point_ul matches only 1614
 sudo bpf-ninja -p 1610 -p 1611 -p 1614 \
   --func upf_capture_point_ul --func upf_capture_point_dl \
   --arg-filter "imsi=999990000000001" -w all.pcap
@@ -184,10 +184,10 @@ When you pass `--list-progs` and `--list-funcs` together, each program in the re
 In an entry or exit capture, `--json` without one of these lists is an error.
 
 ```bash
-# 到達ツリーを JSON で
+# The reachable tree as JSON
 sudo bpf-ninja -i ens2f0 --list-progs --json | jq '.[].reachable[].name'
 
-# 到達ツリーと各プログラムの BTF 関数を JSON で
+# The reachable tree and the BTF functions of each program as JSON
 sudo bpf-ninja -i ens2f0 --list-progs --list-funcs --json | jq '.[].reachable[] | {name, funcs}'
 ```
 

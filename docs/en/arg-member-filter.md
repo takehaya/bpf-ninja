@@ -11,17 +11,16 @@ Argument filters also work in a gated capture, where the conditions must hold at
 In this example, the uplink capture point of a UPF receives the IMSI and the TEID as integer arguments.
 
 ```bash
-# 絞り込みに使える引数を確認する
+# Check which arguments you can filter on
 sudo bpf-ninja -p 1661 --func upf_capture_point_ul --list-params
 #   imsi  [8 bytes, unsigned, arg index 1]
 #   teid  [4 bytes, unsigned, arg index 2]
 
-# 1 回だけ表示して終了する
+# Print once and exit
 sudo bpf-ninja -p 1661 --func upf_capture_point_ul --arg-echo -c 1
 #   upf_capture_point_ul: imsi=999990000000001 (0x38d7c50ba9c01) teid=12345 (0x3039)
 ```
 
-The first command lists the arguments you can filter on. The second prints the arguments of one call and exits.
 With `--arg-filter "imsi=999990000000001"`, bpf-ninja captures only the packets of calls made with this IMSI.
 
 ## Choose the target function

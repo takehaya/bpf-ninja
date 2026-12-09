@@ -28,12 +28,10 @@ The original shards are kept after the merge.
 
 ```sh
 bpf-ninja merge --base out.pcap
-# exit mode の shard の場合
+# For shards captured in exit mode
 bpf-ninja merge --base out.pcap --fexit
 tcpdump -n -r out.7.pcap
 ```
-
-Add `--fexit` for shards captured in exit mode.
 
 - `out.7.pcap` is an example of the output for tag=7.
 - A corrupt or truncated shard is an error.

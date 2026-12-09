@@ -28,45 +28,35 @@ Comparisons and arithmetic across layers go after `where`, and `capture` sets th
 When the same protocol appears twice, labels such as `@inner` tell them apart.
 
 ```
-# 基本: encapsulation 階層を chain で表現
+# Basics: a chain follows the encapsulation layers
 eth/ipv4/udp/vxlan/eth/ipv4@inner/tcp[dport==80]
 
-# chain quantifier (+ * ?) で「0 個以上」「1 個以上」を表現
-eth/vlan?/ipv4/tcp                                   # VLAN tag は optional
-eth/mpls+/ipv4/tcp                                   # MPLS stack は 1 段以上
-eth/mpls{1,4}/ipv4/tcp                               # MPLS stack 1-4 段
+# Chain quantifiers (+ * ?) for optional and repeated layers
+eth/vlan?/ipv4/tcp                                   # VLAN tag is optional
+eth/mpls+/ipv4/tcp                                   # one or more MPLS labels
+eth/mpls{1,4}/ipv4/tcp                               # 1 to 4 MPLS labels
 
 # alternation
-eth/(ipv4|ipv6)/tcp                                  # IPv4 でも IPv6 でも
+eth/(ipv4|ipv6)/tcp                                  # IPv4 or IPv6
 
-# where 句で arithmetic / boolean / IP literal compare
+# where clause: arithmetic, boolean, IP literal compare
 eth/ipv4@outer/udp/gtp/ipv4@inner/tcp where outer.total_length == inner.total_length + 36
 eth/ipv6/tcp where ipv6.dst == fc00::/16
 eth/ipv4/tcp where (ipv4.src == 10.0.0.0/8 or ipv4.src == 192.168.0.0/16) and tcp.dport == 443
 
-# capture: パケットの何バイトを userspace に渡すか
-eth/ipv4/tcp[dport==443] capture headers+128                    # ヘッダ + 128B
-eth/ipv6/srv6/tcp capture absolute 256                          # 先頭 256B 固定
+# capture: how many bytes of the packet go to user space
+eth/ipv4/tcp[dport==443] capture headers+128                    # headers + 128B
+eth/ipv6/srv6/tcp capture absolute 256                          # fixed first 256B
 
 # aux header: GTP opt / IPv6 ext / SRv6 segments / TCP options
-eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.next_ext == 0           # GTP optional header の field
+eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.next_ext == 0           # GTP optional header field
 eth/ipv6/srv6/tcp where srv6.segments[0].addr == fc00::1        # SRv6 segments[N]
-eth/ipv6/srv6/tcp where any(srv6.segments.addr == fc00::1)      # ∃ 量化
+eth/ipv6/srv6/tcp where any(srv6.segments.addr == fc00::1)      # existential (∃)
 eth/ipv4/tcp where tcp.options.MSS.value == 1460                # TCP option lookup
 
-# action atom (fexit attach 時): XDP の return code で絞り込み
+# action atom (fexit attach): filter on the XDP return code
 eth/ipv4/tcp where action == XDP_DROP
 ```
-
-The groups in the block show:
-
-- a chain that follows the encapsulation layers;
-- chain quantifiers: `?` makes the VLAN tag optional, `+` means one or more MPLS labels, and `{1,4}` one to four;
-- alternation: IPv4 or IPv6;
-- `where` clauses with arithmetic, boolean operators and comparisons with IP literals;
-- the `capture` clause, which sets how many bytes of the packet go to user space: the headers plus 128 bytes, or a fixed 256 bytes from the start;
-- aux headers: a field of the GTP optional header, SRv6 `segments[N]`, an existential `any(...)` and a TCP option lookup;
-- the `action` atom, which filters on the XDP return code when attached with fexit.
 
 The `action` at the end is the verdict the program returned. The verdict is known only at exit, so it works only with `--mode exit`.
 To find the protocols and fields you can use, see `--dsl-help` and [All bundled protocols](cli/generated/protocols.md).
@@ -74,7 +64,7 @@ To find the protocols and fields you can use, see `--dsl-help` and [All bundled 
 ## What it compiles to
 
 ```
-filter expr  →  AST  →  IR (vocab 解決済)  →  asm.Instructions  →  cilium/ebpf load
+filter expr  →  AST  →  IR (vocab resolved)  →  asm.Instructions  →  cilium/ebpf load
    ↑                ↑                              ↑
    one-liner       parser                          codegen
                    (pkg/kunai/parser/)          (pkg/kunai/codegen/)

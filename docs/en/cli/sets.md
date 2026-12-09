@@ -23,27 +23,25 @@ Adding and deleting entries takes effect at once in the running capture.
 ## Basic flow
 
 ```bash
-# 1) set を作る (BTF 付きの hash map を pin する)
+# 1) Create the set (pin a hash map with BTF)
 sudo bpf-ninja set create /sys/fs/bpf/flows --key "imsi:u64,teid:u32" --max-entries 1024
 
-# 2) entry を入れる (フィールド名で指定する。幅とパディングはツールが合わせる)
+# 2) Insert an entry by field name (the tool handles widths and padding)
 sudo bpf-ninja set add /sys/fs/bpf/flows imsi=999990000000001 teid=0x3039 tag=1
 
-# 3) capture する (--set で名前を付け、@NAME で参照する)
+# 3) Capture (name the set with --set, refer to it as @NAME)
 sudo bpf-ninja -p 1661 --func upf_capture_point_ul \
   --set "flows=/sys/fs/bpf/flows" --arg-filter "@flows" -w out.pcap
 
-# 4) capture 中でも出し入れできる
+# 4) Add and delete entries even during the capture
 sudo bpf-ninja set add /sys/fs/bpf/flows imsi=999990000000777 teid=100
 sudo bpf-ninja set del /sys/fs/bpf/flows imsi=999990000000001 teid=0x3039
 sudo bpf-ninja set list /sys/fs/bpf/flows
 sudo bpf-ninja set schema /sys/fs/bpf/flows
 
-# 5) 容量が足りなくなったら resize する (entry と BTF のスキーマは保つ)
+# 5) Resize when it runs out of room (keeps entries and the BTF schema)
 sudo bpf-ninja set resize /sys/fs/bpf/flows --max-entries 4096
 ```
-
-The steps are: create the set (pin a hash map with BTF); insert an entry by field name, with the tool handling widths and padding; capture, naming the set with `--set` and referring to it with `@NAME`; add and delete entries during the capture; and resize the set when it runs out of room, keeping its entries and its BTF schema.
 
 ## Subcommands
 
@@ -107,37 +105,35 @@ The packet field itself is the key.
 It works with `--mode entry`, `--mode exit` and `--mode xdp`.
 
 ```bash
-# set は同じ (キー = 照合する値)
+# The set is the same (key = the value to match)
 sudo bpf-ninja set create /sys/fs/bpf/teids --key "teid:u32"
 sudo bpf-ninja set add    /sys/fs/bpf/teids teid=0x3039
 
-# packet の gtp.teid を set と照合する
+# Match gtp.teid of the packet against the set
 sudo bpf-ninja -p 1661 --set "teids=/sys/fs/bpf/teids" \
   'eth/ipv4/udp/gtp[teid in @teids]' -w out.pcap
 
-# 複合キーは 1 つの角括弧にカンマで並べる (entry の中は AND)
+# A composite key: list fields with commas in one bracket (AND within an entry)
 sudo bpf-ninja set create /sys/fs/bpf/flows --key "teid:u32,msg_type:u8"
 sudo bpf-ninja -i eth0 --mode xdp --set "flows=/sys/fs/bpf/flows" \
   'eth/ipv4/udp/gtp[teid in @flows, msg_type in @flows]'
 
-# 128 bit の SRv6 SID (IPv6 の宛先) を照合する。キーの型は ipv6
+# Match a 128-bit SRv6 SID (the IPv6 destination); the key type is ipv6
 sudo bpf-ninja set create /sys/fs/bpf/sids --key "dst:ipv6"
 sudo bpf-ninja set add    /sys/fs/bpf/sids dst=fc00::1
 sudo bpf-ninja -i eth0 --mode xdp --set "sids=/sys/fs/bpf/sids" \
   'eth/ipv6[dst in @sids]'
 
-# SRH の segment list の N 番目の SID を照合する。segments[0] は最終の宛先
+# Match the N-th SID of the SRH segment list; segments[0] is the final destination
 sudo bpf-ninja -i eth0 --mode xdp --set "sids=/sys/fs/bpf/sids" \
   'eth/ipv6/srv6[segments[0].addr in @sids]'
 
-# 送信元 MAC を照合する。48 bit の MAC は u64 のキーで、値は MAC の表記で書ける
+# Match the source MAC; a 48-bit MAC is a u64 key, written in MAC notation
 sudo bpf-ninja set create /sys/fs/bpf/macs --key "src:u64"
 sudo bpf-ninja set add    /sys/fs/bpf/macs src=aa:bb:cc:dd:ee:ff
 sudo bpf-ninja -i eth0 --mode xdp --set "macs=/sys/fs/bpf/macs" \
   'eth[src in @macs]/ipv4/tcp'
 ```
-
-The examples match, in order: `gtp.teid` against a set whose key is the value to match; a composite key, written as a comma-separated list in one bracket (AND within an entry); a 128-bit SRv6 SID (the IPv6 destination) with a key of type `ipv6`; the N-th SID of the SRH segment list, where `segments[0]` is the final destination; and the source MAC, a 48-bit value in a `u64` key that you can write in MAC notation.
 
 ### Names and types
 
@@ -177,13 +173,11 @@ To express an OR condition, add several entries to the same set.
 Each entry is an independent key, and the packet matches if it matches any of them.
 
 ```bash
-# (imsi=999990000000001 かつ teid=0x1000) または
-# (imsi=999990000000777 かつ teid=0x2000)
+# (imsi=999990000000001 and teid=0x1000) or
+# (imsi=999990000000777 and teid=0x2000)
 sudo bpf-ninja set add $PIN imsi=999990000000001 teid=0x1000 tag=1
 sudo bpf-ninja set add $PIN imsi=999990000000777 teid=0x2000 tag=1
 ```
-
-This matches (imsi=999990000000001 and teid=0x1000) or (imsi=999990000000777 and teid=0x2000).
 
 You can also combine several sets in one filter.
 Define several `--set` flags, and in the DSL list them with commas, as in `layer[a in @s1, b in @s2]`.
@@ -232,27 +226,25 @@ This needs root and a mounted bpffs.
 ```bash
 PIN=/sys/fs/bpf/bpfninja_handtest
 
-# 1) BTF 付きの hash map を作って pin する。この例では value を u32 の tag だけにする
+# 1) Create and pin a hash map with BTF; here the value is only a u32 tag
 sudo bpf-ninja set create $PIN --key "imsi:u64,teid:u32" --value "tag:u32" --max-entries 1024
 
-# 2) フィールド名で entry を入れる。tag が value になる
+# 2) Insert entries by field name; tag becomes the value
 sudo bpf-ninja set add $PIN imsi=999990000000001 teid=0x3039 tag=1
 sudo bpf-ninja set add $PIN imsi=999990000000777 teid=100    tag=2
 
-# 3) 読み戻す
+# 3) Read them back
 sudo bpf-ninja set list   $PIN
 sudo bpf-ninja set schema $PIN
 
-# 4) 上書きする
+# 4) Overwrite
 sudo bpf-ninja set add  $PIN imsi=999990000000777 teid=100 tag=9
-sudo bpf-ninja set list $PIN | grep 999990000000777              # tag=9 になる
+sudo bpf-ninja set list $PIN | grep 999990000000777              # now tag=9
 
-# 5) 消す
+# 5) Delete
 sudo bpf-ninja set del  $PIN imsi=999990000000001 teid=0x3039
 sudo bpf-ninja set list $PIN
 ```
-
-The steps create and pin a hash map with BTF whose value is only a u32 tag, insert entries by field name with the tag as the value, read them back, overwrite one entry (its tag becomes 9), and delete an entry.
 
 The output of step 3 looks like this.
 The order is the order of the hash map walk, so it varies between runs and kernels.

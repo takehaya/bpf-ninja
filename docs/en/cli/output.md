@@ -23,31 +23,27 @@ The ringbuf is split into per-CPU shards, and user space also writes one file pe
 The output of `-w path.pcap` looks like this.
 
 ```
-path.pcap         ← 全 shard を時刻順に合算した pcap-ng (そのまま使う)
-path.pcap.cpu0    ← CPU 0 が受けた packet (残る)
-path.pcap.cpu1    ← CPU 1 が受けた packet (残る)
+path.pcap         ← pcap-ng of all shards merged in time order (use this)
+path.pcap.cpu0    ← packets CPU 0 received (kept)
+path.pcap.cpu1    ← packets CPU 1 received (kept)
 ...
-path.pcap.cpuN    ← N は /sys/devices/system/cpu/possible の最大 CPU 番号
+path.pcap.cpuN    ← N is the highest CPU number in /sys/devices/system/cpu/possible
 ```
-
-`path.pcap` is the pcap-ng of all shards merged in time order, ready to use. Each `path.pcap.cpuN` holds the packets that CPU N received and is kept after the merge; N goes up to the highest CPU number in `/sys/devices/system/cpu/possible`.
 
 - When you stop (Ctrl-C or `-c`), bpf-ninja merges all shards in time order and writes `path.pcap`.
 - During the merge it prints `merging N shard(s) into path.pcap ...`, and when it is done, `merged into path.pcap (per-CPU .cpuN kept)`.
 - The `.cpuN` files are kept, so you can read them one by one or merge them yourself with `mergecap`.
 
 ```bash
-# 全 CPU 分を時刻順に読む
+# Read all CPUs in time order
 tcpdump -r path.pcap
 
-# CPU 12 が受けた分だけ読む
+# Read only what CPU 12 received
 tcpdump -r path.pcap.cpu12
 
-# 自分で合算する (path.pcap と同じ内容)
+# Merge them yourself (same content as path.pcap)
 mergecap -w merged.pcap path.pcap.cpu*
 ```
-
-The commands read all CPUs in time order, read only what CPU 12 received, and merge the shards yourself (with the same content as `path.pcap`).
 
 Without `-w`, the output of all CPUs is combined into one pcap-ng stream on stdout.
 `sudo bpf-ninja ... | tcpdump -r -` shows the packets of all CPUs.
@@ -92,11 +88,9 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - If the process is killed, nothing is merged. You can combine the remaining files later with `bpf-ninja merge`.
 
 ```bash
-sudo bpf-ninja merge --base out.pcap          # out.cpuN.<tag>.pcap を out.<tag>.pcap にまとめる
-sudo bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
+sudo bpf-ninja merge --base out.pcap          # combine out.cpuN.<tag>.pcap into out.<tag>.pcap
+sudo bpf-ninja merge --base out.pcap --fexit  # for shards captured with --mode exit
 ```
-
-The first command combines `out.cpuN.<tag>.pcap` into `out.<tag>.pcap`; the second is for shards captured with `--mode exit`.
 
 - `--base` and `-b` are the same flag and take the path you gave to `-w` for the capture. The flag is required.
 - Add `--fexit` for shards captured with `--mode exit`. It keeps the per-verdict pcap-ng interfaces in the merged file.
@@ -136,13 +130,11 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
   --split-by-tag --finalize-on-del -w out.pcap \
   'eth/ipv4/udp/gtp[teid in @tunnels]'
 
-# 別のシェルから: entry を消してファイルを待つ
+# From another shell: delete the entry and wait for the file
 sudo bpf-ninja set del $PIN teid=0x1000
 timeout 30s sh -c 'until [ -f out.1.pcap ]; do sleep 0.1; done'
-# timeout したら失敗。capture の stderr とプロセスの状態を確認する
+# A timeout is a failure; check the capture's stderr and process state
 ```
-
-The second part runs in another shell: it deletes the entry and waits for the file. A timeout is a failure; check the stderr of the capture and the state of the process.
 
 ### How completion is decided
 
@@ -176,14 +168,12 @@ Omitting `max-bytes` or setting it to 0 means no limit.
 ```bash
 sudo bpf-ninja set add $PIN teid=0x1000 tag=1 max-bytes=104857600
 sudo bpf-ninja set add $PIN teid=0x2000 tag=2 max-bytes=10485760
-sudo bpf-ninja set add $PIN teid=0x3000 tag=3      # 上限なし
+sudo bpf-ninja set add $PIN teid=0x3000 tag=3      # no limit
 
 sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
   --split-by-tag --exit-when-capped -w out.pcap \
   'eth/ipv4/udp/gtp[teid in @tunnels]'
 ```
-
-The entry with tag 3 has no limit.
 
 ### How bytes are counted
 

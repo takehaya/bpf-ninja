@@ -24,13 +24,13 @@ A protocol with a fixed-length header that its parent identifies by a field take
 
 ```p4
 // pkg/kunai/protocols/foo.p4
-header foo_h {              // ← primary header 名は <ファイル名>_h 固定
+header foo_h {              // ← the primary header must be named <file name>_h
     bit<8>  version;
     bit<8>  flags;
     bit<16> reserved;
 }
 
-// foo は UDP dport==4444 で識別 (Field dispatch)
+// foo is identified by UDP dport==4444 (Field dispatch)
 const bit<16> KUNAI_FOO_UDP_DPORT = 4444;
 
 parser FooParser(packet_in pkt, out foo_h hdr) {
@@ -40,8 +40,6 @@ parser FooParser(packet_in pkt, out foo_h hdr) {
     }
 }
 ```
-
-The primary header must be named `<file name>_h`, and `foo` is identified by UDP `dport==4444` (a Field dispatch).
 
 1. Put the file above at `pkg/kunai/protocols/foo.p4`. `//go:embed *.p4` picks it up, so a rebuild is all it takes to load it.
 2. Run `go test ./pkg/kunai/...` and check that the vocabulary loads and the existing tests still pass.
@@ -129,13 +127,11 @@ The following families have been removed, and the loader rejects them with an er
 ### 5.1 Field dispatch
 
 ```p4
-// ipv4 は eth または vlan 経由で来るとき、親の ethertype が 0x0800
+// When ipv4 comes after eth or vlan, the parent's ethertype is 0x0800
 const bit<16> KUNAI_IPV4_ETH_ETHERTYPE  = 0x0800;
 const bit<16> KUNAI_IPV4_VLAN_ETHERTYPE = 0x0800;
 const bit<16> KUNAI_IPV4_QINQ_ETHERTYPE = 0x0800;
 ```
-
-When ipv4 comes after eth or vlan, the parent's ethertype is 0x0800.
 
 - Make the bit width match the declared width of the parent field: `bit<16>` for `ethertype`.
 - Write the value as you read it, without byte-swapping. Converting to network order is the codegen's job.
@@ -146,10 +142,8 @@ When ipv4 comes after eth or vlan, the parent's ethertype is 0x0800.
 
 ```p4
 const bool KUNAI_ETH_VXLAN_NO_CHECK = true;   // VXLAN inner Ethernet
-const bool KUNAI_MPLS_MPLS_NO_CHECK = true;   // MPLS label stack (区切り無し)
+const bool KUNAI_MPLS_MPLS_NO_CHECK = true;   // MPLS label stack (no separator)
 ```
-
-The MPLS label stack has no separator.
 
 This is the last resort when there is no identifying field at the boundary with the parent. It trusts only the order the user wrote in the one-liner and casts blindly. Only `= true` is valid; declaring `false` is not allowed.
 
@@ -158,16 +152,14 @@ This is the last resort when there is no identifying field at the boundary with 
 `KUNAI_<SELF>_<SELF>_*` is read from the second iteration of `+` / `*` / `{n,m}` onward. Self-dispatch is also an inter-layer dispatch edge, so it takes `KUNAI_`.
 
 ```p4
-const bit<16> KUNAI_VLAN_VLAN_ETHERTYPE = 0x8100;  // inner VLAN は ethertype 再一致で識別
-const bool    KUNAI_MPLS_MPLS_NO_CHECK  = true;    // label に区切りが無いので blind
+const bit<16> KUNAI_VLAN_VLAN_ETHERTYPE = 0x8100;  // inner VLAN: matched by the ethertype again
+const bool    KUNAI_MPLS_MPLS_NO_CHECK  = true;    // labels have no separator, so blind
 ```
-
-An inner VLAN is identified by matching the ethertype again; MPLS labels have no separator, so the dispatch is blind.
 
 A protocol without a self-dispatch cannot be chained with a quantifier. When a field value can signal the end of the chain, also declare `CHAIN_END`, like this.
 
 ```p4
-const bit<1> MPLS_CHAIN_END_S = 1;   // bottom-of-stack ビット
+const bit<1> MPLS_CHAIN_END_S = 1;   // bottom-of-stack bit
 ```
 
 ### 5.4 Choose a dispatch type
@@ -204,15 +196,13 @@ parser SRv6Parser(packet_in pkt, out srv6_h hdr, ...) {
     state start {
         pkt.extract(hdr);
         transition select(hdr.routing_type) {
-            SRV6_ROUTING_TYPE: walk;     // routing_type 4 で SRH 確定
-            default:           reject;   // それ以外は不一致
+            SRV6_ROUTING_TYPE: walk;     // routing_type 4 confirms an SRH
+            default:           reject;   // anything else does not match
         }
     }
     ...
 }
 ```
-
-Routing type 4 confirms an SRH; anything else does not match.
 
 When the `transition select(<primary field>)` of the start state has `default: reject`, the resolver synthesizes `DispatchSelfValidating` and allows the chain even without a dispatch const on the parent side. The reject check runs at run time. To accept several values, list the cases, as in `1: accept; 2: accept; ...`.
 
@@ -271,13 +261,11 @@ Mind the minimum kernel too. The self-loops and chain quantifiers of §7.2 / §7
 Only these three forms of advance can be written as statements; arbitrary expressions are not parsed.
 
 ```p4
-pkt.advance(64);                                            // (a) literal: 固定 bit 数 (8 の倍数、> 0)
-pkt.advance(((bit<32>)(hdr.ihl - 5)) << 5);                 // (b) field 減算形: (F - K) * 2^(S-3) byte
-pkt.advance(((bit<32>)(hdr.hdr_ext_len & 0x0F)) << 6);      // (b') field mask 形: (F & MASK) * 2^(S-3) byte
-pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); // (c) lookahead 形: 覗いた byte 値 * 2^(S-3) byte
+pkt.advance(64);                                            // (a) literal: fixed bit count (multiple of 8, > 0)
+pkt.advance(((bit<32>)(hdr.ihl - 5)) << 5);                 // (b) field subtraction: (F - K) * 2^(S-3) bytes
+pkt.advance(((bit<32>)(hdr.hdr_ext_len & 0x0F)) << 6);      // (b') field mask: (F & MASK) * 2^(S-3) bytes
+pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); // (c) lookahead: peeked byte value * 2^(S-3) bytes
 ```
-
-The forms are: (a) a literal, a fixed number of bits (a multiple of 8, greater than 0); (b) field subtraction, (F - K) * 2^(S-3) bytes; (b') a field mask, (F & MASK) * 2^(S-3) bytes; and (c) a lookahead, the peeked byte value * 2^(S-3) bytes.
 
 The restrictions are in `buildAdvance*` in `parser_machine.go`.
 
@@ -334,11 +322,11 @@ parser SRv6Parser(packet_in pkt,
     ParserCounter() pc;
     state start {
         pkt.extract(hdr);
-        // セグメント数 = last_entry + 1 で counter を seed
-        // (RFC 8754: last_entry は最後のセグメントの index)
+        // Seed the counter with the segment count, last_entry + 1
+        // (RFC 8754: last_entry is the index of the last segment)
         pc.set((bit<8>)(hdr.last_entry + 1));
         transition select(hdr.routing_type) {
-            SRV6_ROUTING_TYPE: walk;     // routing_type 4 で SRH 確定
+            SRV6_ROUTING_TYPE: walk;     // routing_type 4 confirms an SRH
             default:           reject;
         }
     }
@@ -349,14 +337,12 @@ parser SRv6Parser(packet_in pkt,
         }
     }
     state consume_seg {
-        pkt.extract(segments.next);      // 16 byte を 1 個 push
-        pc.decrement(1);                 // 1 要素ぶん減らす
+        pkt.extract(segments.next);      // push one 16-byte segment
+        pc.decrement(1);                 // count down one element
         transition walk;
     }
 }
 ```
-
-The counter is seeded with the number of segments, `last_entry + 1` (in RFC 8754, `last_entry` is the index of the last segment). Each `consume_seg` pushes one 16-byte segment and decrements the counter by one element.
 
 - The bare-cast add form `pc.set((bit<8>)(hdr.<F> + K))` (scale=1) makes the walk element-driven. The counter drops by 1 for each pushed segment, so the loader derives the number of elements for `any` / `all` from the seed field `last_entry` and the addend `+1`. `@kunai_stack_count` is not needed.
 - The same count also determines the position of the next header. After the walk converges, the codegen re-anchors R4 at `layer_entry + 8 + (last_entry+1)*16`. This uses the property that, in an SRH without TLVs, the end of the segment list is the start of the next header (RFC 8754).
@@ -370,8 +356,8 @@ The counter is seeded with the number of segments, `last_entry + 1` (in RFC 8754
 state start {
     pkt.extract(gtp);
     transition select(gtp.e, gtp.s, gtp.pn) {
-        (0, 0, 0): accept;        // 全 bit 0 → optional 無し
-        default:   parse_opt;     // どれか立っていれば aux あり
+        (0, 0, 0): accept;        // all bits 0 → no optional part
+        default:   parse_opt;     // any bit set → aux present
     }
 }
 state parse_opt {
@@ -379,8 +365,6 @@ state parse_opt {
     ...
 }
 ```
-
-If all bits are 0 there is no optional part; if any is set, the aux is present.
 
 In the MVP, the loader's `computeAuxLayouts` and `computeAuxGating` recognize only two gating forms:
 
@@ -394,14 +378,12 @@ The gating keys are fields of the primary header, and all keys must fit within t
 Keep the parser block trivial and declare the layout with the OPT_* consts of the table in §5. P4-16 `select` can only match on equality and cannot express a bit test, which is why only this family is driven by consts. See also the comments in gre.p4.
 
 ```p4
-const bit<8> GRE_OPT_FLAGS_BYTE_OFFSET = 0;     // flag byte の位置 (primary 内)
+const bit<8> GRE_OPT_FLAGS_BYTE_OFFSET = 0;     // position of the flag byte (in primary)
 const bit<8> GRE_OPT_TRIGGER_C         = 0x80;  // bit mask
-const bit<8> GRE_OPT_LEN_C             = 4;     // 立っていたら 4 byte 進む
+const bit<8> GRE_OPT_LEN_C             = 4;     // if set, advance 4 bytes
 const bit<8> GRE_OPT_TRIGGER_K         = 0x20;
 const bit<8> GRE_OPT_LEN_K             = 4;
 ```
-
-The first const is the position of the flag byte (within the primary header); a set bit advances 4 bytes.
 
 The declaration order is the order of appearance on the wire, and the codegen advances in this order. Always pair TRIGGER and LEN by NAME.
 
@@ -416,7 +398,7 @@ This is a list of TLVs dispatched by a kind byte. `IsMultiStateLoopEntry` define
 Siblings are written in three patterns. The following is an excerpt of `tcp.p4`; `pc` is the ParserCounter that tracks the remaining bytes of the TCP options (§7.8). `pkt.extract(mss)` advances by the declared header length (4 bytes) but does not guarantee that `mss.length` in the packet is 4, so the `select` that follows validates it.
 
 ```p4
-state parse_mss {                             // (1) extract + 長さ検証
+state parse_mss {                             // (1) extract + length check
     pkt.extract(mss);
     pc.decrement(4);
     transition select(mss.length) {
@@ -424,19 +406,17 @@ state parse_mss {                             // (1) extract + 長さ検証
         default: reject;
     }
 }
-state parse_nop {                             // (2) 固定スキップ形
+state parse_nop {                             // (2) fixed skip
     pkt.advance(8);
     pc.decrement(1);
     transition parse_options;
 }
-state parse_sack {                            // (3) advance-only 形
+state parse_sack {                            // (3) advance only
     pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]);
     pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3);
     transition parse_options;
 }
 ```
-
-The three patterns are (1) extract plus length validation, (2) a fixed skip, and (3) advance only.
 
 (3) is the dispatched-but-not-extracted form. If you name the state `parse_<aux name>`, the loader associates the kind value of the dispatch case with an out parameter such as `out tcp_opt_sack_h sack`, and the DSL can refer to `tcp.options.SACK.kind` and the like even without an extract. A slot prelude records R3 on entry to the state as the option base. This form is easier on the verifier than an extract paired with a field-driven advance. For details, see the comment on `parse_sack` in tcp.p4.
 
@@ -460,7 +440,7 @@ parser IPv4Parser(packet_in pkt, out ipv4_h hdr, ...) {
     ParserCounter() pc;
     state start {
         pkt.extract(hdr);
-        pc.set(((bit<8>)(hdr.ihl - 5)) << 5);   // 残 trailer byte 数 (§7.1 と同じ cast-shift 形)
+        pc.set(((bit<8>)(hdr.ihl - 5)) << 5);   // remaining trailer bytes (cast-shift form of §7.1)
         transition select(hdr.version) {
             4:       walk;
             default: reject;
@@ -468,7 +448,7 @@ parser IPv4Parser(packet_in pkt, out ipv4_h hdr, ...) {
     }
     state walk {
         transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) {
-            (true,  _):   accept;          // counter 枯渇 → 終了
+            (true,  _):   accept;          // counter exhausted → done
             (false, 0):   accept;          // EOL
             (false, 1):   parse_nop;
             (false, 148): parse_router_alert;
@@ -479,8 +459,6 @@ parser IPv4Parser(packet_in pkt, out ipv4_h hdr, ...) {
     ...
 }
 ```
-
-`pc.set` takes the number of remaining trailer bytes, in the same cast-shift form as §7.1. When the counter runs out, the walk ends.
 
 The argument of `decrement` has three forms: a literal, `pc.decrement(4)`; an aux field, `pc.decrement(opt.length)`; and a lookahead slice, `pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0])`. The aux field form is limited to byte-aligned 8-bit fields, and the primary header cannot be used. `set` reads only fields of the primary header.
 
@@ -555,39 +533,30 @@ Finally, the errors from the resolver and the codegen when a DSL expression is c
 ## 10. Tests and checklist
 
 ```bash
-# 1. vocab がロードでき、resolver / codegen の既存テストが緑のまま (root 不要)
+# 1. The vocab loads; existing resolver / codegen tests stay green (no root)
 go test ./pkg/kunai/...
 
-# 2. packet-level の意味検証 (root 必要、BPF_PROG_TEST_RUN)
-#    gopacket でフレームを組み、DSL が accept/reject を正しく出すかを実カーネルで確認
+# 2. Packet-level semantics (needs root, BPF_PROG_TEST_RUN)
+#    Build frames with gopacket; check DSL accept/reject on a real kernel
 sudo env "PATH=$PATH" "HOME=$HOME" "GOPATH=$(go env GOPATH)" "GOMODCACHE=$(go env GOMODCACHE)" \
     go test -v ./pkg/kunai/dsltest/
 
-# 3. 実 verifier 通過 (host 込み)。新プロトコルの式を
-#    internal/program/load_dsl_test.go の dslEntryExprs に足してから:
+# 3. Pass the real verifier (with the host), after adding expressions
+#    for the new protocol to dslEntryExprs in internal/program/load_dsl_test.go:
 make test-bpf
 
-# 4. カーネル matrix (CI は 6.1 / 6.6 / 6.12 / 6.15 / 6.18 / 7.0 / 7.1 / 7.2 / 7.3-rc4)。特に bpf_loop を使う形
-#    (§7.3 / §7.7 / §7.8) は古いカーネルの 1M insn 予算に当たりやすいので必須
+# 4. Kernel matrix (CI: 6.1 / 6.6 / 6.12 / 6.15 / 6.18 / 7.0 / 7.1 / 7.2 / 7.3-rc4). Required for
+#    bpf_loop forms (§7.3 / §7.7 / §7.8), which easily hit the 1M insn budget of old kernels
 vimto -kernel :6.6 exec -- go test -v -count 1 -timeout 5m ./internal/program/ -run TestBpf
 
-# 5. 本物の p4c で parse できるか (docker 必要、CI ゲート)
+# 5. The real p4c can parse it (needs Docker; CI gate)
 make p4c-check
 
-# 6. .p4 から生成するファイルを更新する (CI ゲート)
-#    spec/lean/Kunai/VocabData.lean と docs/ja/cli/generated/protocols.md
+# 6. Update the files generated from .p4 (CI gate)
+#    spec/lean/Kunai/VocabData.lean and docs/ja/cli/generated/protocols.md
 make lean-vocab
 make docs-update
 ```
-
-The steps are:
-
-1. Check that the vocabulary loads and the existing resolver and codegen tests still pass (no root needed).
-2. Check the meaning at the packet level (root needed, `BPF_PROG_TEST_RUN`): build frames with gopacket and check on a real kernel that the DSL accepts and rejects correctly.
-3. Check that it passes the real verifier, including the host, after adding expressions for the new protocol to `dslEntryExprs` in `internal/program/load_dsl_test.go`.
-4. Run the kernel matrix (CI uses 6.1 / 6.6 / 6.12 / 6.15 / 6.18 / 7.0 / 7.1 / 7.2 / 7.3-rc4). This is required in particular for forms that use bpf_loop (§7.3 / §7.7 / §7.8), which easily hit the 1M instruction budget of older kernels.
-5. Check that the real p4c can parse it (needs Docker; a CI gate).
-6. Update the files generated from the `.p4` files, `spec/lean/Kunai/VocabData.lean` and `docs/ja/cli/generated/protocols.md` (a CI gate).
 
 Here is the checklist before release:
 
@@ -612,21 +581,21 @@ This example adds a protocol over UDP that also self-validates that msg_type is 
 // pkg/kunai/protocols/wg.p4
 //
 // WireGuard transport (https://www.wireguard.com/protocol/).
-// 全 message type 共通の先頭 4 byte: type (1 byte) + reserved (3 byte)。
+// The first 4 bytes of every message type: type (1 byte) + reserved (3 bytes).
 header wg_h {
     bit<8>  msg_type;
     bit<24> reserved;
 }
 
-// 慣習的な listen port で識別する Field dispatch。この検査は
-// eth/ipv4/udp/wg と書いたとき必ず emit される点に注意。WireGuard の
-// ように port が運用で変わるプロトコルでは、Field dispatch を宣言せず
-// 自己検証 (下記 parser block) だけに頼る選択もある。
+// Field dispatch by the customary listen port. Note that this check is
+// always emitted when you write eth/ipv4/udp/wg. For a protocol such as
+// WireGuard, whose port changes with the deployment, you can also declare
+// no Field dispatch and rely only on self-validation (parser block below).
 const bit<16> KUNAI_WG_UDP_DPORT = 51820;
 
-// 自己検証: msg_type 1..4 (handshake init / response / cookie / data)
-// 以外は reject。これにより資格のある親の下なら dispatch const 無し
-// でも chain を許可される (DispatchSelfValidating)。
+// Self-validation: reject anything but msg_type 1..4 (handshake init /
+// response / cookie / data). Under an eligible parent, this allows the
+// chain even without a dispatch const (DispatchSelfValidating).
 parser WgParser(packet_in pkt, out wg_h hdr) {
     state start {
         pkt.extract(hdr);
@@ -641,20 +610,12 @@ parser WgParser(packet_in pkt, out wg_h hdr) {
 }
 ```
 
-The comments in the file say:
-
-- Every message type starts with the same 4 bytes: type (1 byte) and reserved (3 bytes).
-- The Field dispatch identifies WireGuard by its customary listen port. This check is always emitted when you write `eth/ipv4/udp/wg`. For a protocol such as WireGuard, whose port changes with the deployment, you can also choose to declare no Field dispatch and rely only on the self-validation in the parser block.
-- The self-validation rejects anything but msg_type 1..4 (handshake init / response / cookie / data). Under an eligible parent, this allows the chain even without a dispatch const (`DispatchSelfValidating`).
-
 Check it as follows.
 
 ```bash
-go test ./pkg/kunai/vocab/... ./pkg/kunai/resolve/...   # ロード + 解決
-make p4c-check                                          # P4-16 互換
+go test ./pkg/kunai/vocab/... ./pkg/kunai/resolve/...   # load + resolve
+make p4c-check                                          # P4-16 compatibility
 ```
-
-The first command checks loading and resolution; the second checks P4-16 compatibility.
 
 Add the following to `dslEntryExprs` in `internal/program/load_dsl_test.go`.
 

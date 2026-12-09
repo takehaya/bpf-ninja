@@ -37,11 +37,9 @@ Join layers with slashes.
 ```
 eth/ipv4/tcp
 eth/ipv6/icmp6
-eth/ipv4/udp/vxlan/eth/ipv4/tcp     # 内側 Ethernet を再度展開
-eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
+eth/ipv4/udp/vxlan/eth/ipv4/tcp     # expands the inner Ethernet again
+eth/ipv4/udp/gtp/ipv4/tcp           # inner IP of GTP-U
 ```
-
-The third line expands the inner Ethernet frame again; the fourth reaches the inner IP of GTP-U.
 
 Each layer is a lowercase protocol name defined in the vocabulary. The bundled vocabulary has the following protocols. Their fields are listed in [All bundled protocols](cli/generated/protocols.md).
 
@@ -82,14 +80,12 @@ A quantifier follows a layer and expresses consecutive occurrences.
 Some examples:
 
 ```
-eth/vlan?/ipv4/tcp                  # 任意 VLAN 1 段
-eth/vlan{1,3}/ipv4/tcp              # VLAN 1〜3 段
-eth/mpls+/ipv4/tcp                  # MPLS label stack (s-bit で終端)
-eth/mpls{2,8}/ipv4/tcp              # MPLS 2〜8 段 (9 段以上のスタックには match しない)
-eth/vlan*/ipv4/tcp                  # VLAN 0〜N 段
+eth/vlan?/ipv4/tcp                  # one optional VLAN tag
+eth/vlan{1,3}/ipv4/tcp              # 1 to 3 VLAN tags
+eth/mpls+/ipv4/tcp                  # MPLS label stack (ended by the s-bit)
+eth/mpls{2,8}/ipv4/tcp              # 2 to 8 MPLS labels (a stack of 9 or more does not match)
+eth/vlan*/ipv4/tcp                  # 0 to N VLAN tags
 ```
-
-In order: one optional VLAN tag; 1 to 3 VLAN tags; an MPLS label stack ended by the s-bit; 2 to 8 MPLS labels (a stack of 9 or more does not match); 0 to N VLAN tags.
 
 For a protocol with a mark for the end of the stack, such as the MPLS s-bit, if the header at the upper bound of the quantifier lacks that mark, the stack is taken to be deeper than the bound and the packet is rejected. This rule is decided in D-024 of [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md). `eth/mpls{1,2}/ipv4/tcp` does not match a stack of 3 or more, and `mpls?` matches only packets without MPLS and stacks that end after one label. The bound of `mpls+` and `mpls*` is `MPLS_MAX_DEPTH`, 8 labels. For protocols without an end mark, such as `vlan`, the chain moves on to the next layer when the bound is reached. Quantifiers are greedy and do not backtrack, so for a protocol with an end mark, writing the same protocol right after the quantifier, as in `mpls?/mpls` or `mpls{1,4}/mpls`, means the trailing `mpls` never matches. The same protocol after an unbounded quantifier, as in `vlan+/vlan`, matches only stacks deeper than the bound. The resolver prints a warning for these forms and suggests a single quantifier such as `mpls{1,2}` or `mpls{2,5}`.
 
@@ -105,16 +101,14 @@ On ingress the tag is always moved into the metadata. On egress, frames sent fro
 
 ```
 eth/ipv4/tcp[dport==443]
-eth/ipv4[src==10.0.0.1, dst==192.168.1.0/24]/tcp   # 複数フィールド (AND)
-eth/ipv4/tcp[sport==12345, dport==443]              # port の両端を指定
-eth/ipv4[ttl==64]/icmp[type==8]                     # 異なるレイヤに別々の predicate
+eth/ipv4[src==10.0.0.1, dst==192.168.1.0/24]/tcp   # several fields (AND)
+eth/ipv4/tcp[sport==12345, dport==443]              # both ports
+eth/ipv4[ttl==64]/icmp[type==8]                     # separate predicates on different layers
 eth/ipv6/tcp[sport==80]
 eth/ipv6[src==2001:db8::/32]/tcp                   # IPv6 CIDR
-eth/ipv6[dst==fe80::1]/udp                         # IPv6 アドレス
-eth[dst==de:ad:be:ef:00:01]/ipv4/tcp               # MAC アドレス
+eth/ipv6[dst==fe80::1]/udp                         # IPv6 address
+eth[dst==de:ad:be:ef:00:01]/ipv4/tcp               # MAC address
 ```
-
-The examples show several fields (AND), both ports, separate predicates on different layers, an IPv6 CIDR, an IPv6 address and a MAC address.
 
 The supported operators are `==`, `!=`, `<`, `<=`, `>` and `>=`.
 
@@ -125,25 +119,21 @@ Every literal supports `==` / `!=`. Ordered comparisons (`<`, `<=`, `>`, `>=`) w
 `field in [...]` is an OR that is true if the field matches any of the candidates. Candidates can be integers, ranges `lo..hi`, addresses and CIDRs. Addresses and CIDRs are compared as with `==`, and a CIDR matches by prefix.
 
 ```
-eth/ipv4/tcp[dport in [80, 443, 8000..8080]]       # 整数と範囲
-eth/ipv4[dst in [10.0.0.1, 10.0.0.2]]/tcp           # IPv4 アドレスの列
-eth/ipv4[src in [10.0.0.0/8, 192.168.1.1]]/tcp      # CIDR とアドレスの混在
+eth/ipv4/tcp[dport in [80, 443, 8000..8080]]       # integers and ranges
+eth/ipv4[dst in [10.0.0.1, 10.0.0.2]]/tcp           # list of IPv4 addresses
+eth/ipv4[src in [10.0.0.0/8, 192.168.1.1]]/tcp      # CIDRs mixed with addresses
 eth/ipv6[src in [fc00::1, fc00::/16]]/tcp           # IPv6
 eth[src in [aa:bb:cc:dd:ee:01, 11:22:33:44:55:66]]/ipv4/tcp
 eth/ipv6/srv6[segments[1].addr in [fc00::1, fc00::2]]/tcp
 ```
-
-The examples show integers and ranges, a list of IPv4 addresses, CIDRs mixed with addresses, IPv6, MAC addresses and SRv6 segments.
 
 It also works on bit-sliced fields. `ipv6[dst[96:128] in [10.0.0.1, 10.0.0.2]]` compares the lower 32 bits with a list of IPv4 addresses. An integer for a 128-bit or 48-bit field is compared as the address whose value is that integer: the `5` in `eth[src in [11:22:33:44:55:66, 5]]` or `eth[src == 5]` is the same as 00:00:00:00:00:05. Range candidates likewise compare the bytes of the field as a big-endian number: `eth[src in [0x667788990000..0x66778899ffff]]` matches 66:77:88:99:00:00 through 66:77:88:99:ff:ff. The ends of a range are integers up to 2^64-1, so for a 128-bit field only addresses whose upper 64 bits are 0 fall in a range. A slice that does not start or end on a byte boundary is read as a number and compared with the value of the address: `ipv6[dst[92:124] == 10.0.0.1]` compares the 32 bits from bit 92 of dst with 10.0.0.1. A slice of 64 bits or less can be read even when it spans 9 bytes, as in `ipv6[dst[60:124] == 0xa00000]`. A field that does not start on a byte boundary can also be sliced, so the IPv6 DSCP can be written as `ipv6[traffic_class[0:6] == 46]` or `ipv6[traffic_class[0:6] in [40..47]]`. Option fields work the same way: the 15-bit `ingress_port` of the Geneve OVN option can be written as `geneve[ovn.ingress_port == 7]` or `geneve[ovn.ingress_port in [1, 7]]`.
 
 Aux header fields can also be accessed inside a bracket. Here is the GTP-U opt block as an example.
 
 ```
-eth/ipv4/udp/gtp[opt.next_ext == 0]/ipv4/tcp     # GTP の auxiliary header opt の next_ext field
+eth/ipv4/udp/gtp[opt.next_ext == 0]/ipv4/tcp     # next_ext field of the GTP auxiliary header opt
 ```
-
-This reads the `next_ext` field of the GTP auxiliary header `opt`.
 
 Aux header stacks such as `gtp.exts` and `srv6.segments` need an index or `where any/all(...)`, though. See [Where clause](#where-clause) for details.
 
@@ -156,10 +146,8 @@ Add `where <expr>` after the layer chain to write broader conditions.
 ```
 eth/ipv4/tcp where tcp.dport == 443 or tcp.dport == 80
 eth/ipv4/tcp where ipv4.total_length > 100 and tcp.dport == 443
-eth/ipv4/tcp where action == XDP_DROP            # exit mode 限定
+eth/ipv4/tcp where action == XDP_DROP            # exit mode only
 ```
-
-The last line works only in exit mode.
 
 #### Operators
 
@@ -216,32 +204,25 @@ To see which aux headers, stacks and options a protocol exposes, print its full 
 #### Examples of aux header, stack and option access
 
 ```
-# GTP-U の opt block の next_ext (gating 自動)
+# next_ext of the GTP-U opt block (gated automatically)
 eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.next_ext == 0
 
-# SRv6 segment list の特定位置
-eth/ipv6/srv6/tcp where srv6.segments[0].addr == fc00::1            # 最終 dest (wire 先頭)
-eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr == X    # 最後の hop
-eth/ipv6/srv6/tcp where srv6.segments[srv6.segments_left].addr == X # 現 active hop
+# Specific positions in the SRv6 segment list
+eth/ipv6/srv6/tcp where srv6.segments[0].addr == fc00::1            # final destination (first on the wire)
+eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr == X    # last hop
+eth/ipv6/srv6/tcp where srv6.segments[srv6.segments_left].addr == X # currently active hop
 
 # IPv6 / GTP-U extension headers
-eth/ipv6/tcp where ipv6.exts[0].next_header == 44                    # exts[1] の type
-eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.next_ext == 0x85           # gtp.exts[0] の type
-eth/ipv4/udp/gtp/ipv4/tcp where gtp.exts[0].next_ext == 0x85        # gtp.exts[1] の type (gtp.exts[0] が 4 byte のとき)
-eth/ipv4/udp/gtp/ipv4/tcp where gtp.exts[0].ext_type[0:4] == 1      # gtp.exts[0] の中身の先頭 4 bit
+eth/ipv6/tcp where ipv6.exts[0].next_header == 44                    # type of exts[1]
+eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.next_ext == 0x85           # type of gtp.exts[0]
+eth/ipv4/udp/gtp/ipv4/tcp where gtp.exts[0].next_ext == 0x85        # type of gtp.exts[1] (when gtp.exts[0] is 4 bytes)
+eth/ipv4/udp/gtp/ipv4/tcp where gtp.exts[0].ext_type[0:4] == 1      # first 4 bits of the content of gtp.exts[0]
 
-# TCP option lookup (走査して match)
+# TCP option lookup (walks the options and matches)
 eth/ipv4/tcp where tcp.options.MSS.value == 1460
 eth/ipv4/tcp where tcp.options.WS.shift > 5
 eth/ipv4/tcp where tcp.options.TS.tsval > 0
 ```
-
-The block shows:
-
-- the `next_ext` of the GTP-U opt block, which is gated automatically;
-- specific positions in the SRv6 segment list: the final destination (first on the wire), the last hop, and the currently active hop;
-- IPv6 and GTP-U extension headers: the type of `exts[1]`, the type of `gtp.exts[0]`, the type of `gtp.exts[1]` (when `gtp.exts[0]` is 4 bytes), and the first 4 bits of the content of `gtp.exts[0]`;
-- TCP option lookups, which walk the options and match.
 
 The type of a GTP-U extension header is not in the extension itself but in the Next Extension Header Type of the one before it (TS 29.281 §5.2.1). The type of `gtp.exts[0]` is in `gtp.opt.next_ext`. When `gtp.exts[0]` through `gtp.exts[i]` are all 4 bytes (`ext_length == 1`), the type of `gtp.exts[i+1]` is in `gtp.exts[i].next_ext`. Despite its name, `gtp.exts[i].ext_type` is the first 2 bytes of the content of `gtp.exts[i]`; in a PDU Session Container it holds the PDU type and the QFI. To check a type together with its content, list the indexes one by one, because `any(...)` cannot refer to the previous entry. For example, a packet whose PDU Session Container has PDU type 1 and QFI 9, with the container as the first or the second extension, is written like this.
 
@@ -258,15 +239,13 @@ The `gtp` parser (`pkg/kunai/protocols/gtp.p4`) reads the fourth byte of each ex
 When one filter looks at two or more kinds of TCP option, write every condition that reads an option field in the form `<option>.<field> == <constant>`. Put these conditions in a bracket, or as terms of the outermost `and` of the `where` clause. Other terms of the `where` clause, such as `tcp.dport == 80`, `ipv4.ttl == 64` and `options.valid`, can be mixed in freely as long as they do not read options. If you write a constant that does not fit the field with `int<128>(n)`, the filter matches no packet. Mixing in a condition that reads an option with `!=`, an ordered comparison, `in` or `.exists`, or inside `or` or `not`, is `ErrNotImplemented`. An option `==` in the bracket of a layer that may be absent, such as `tcp?` or an alternation member, also compiles. In a packet where the layer is absent, the condition is not evaluated, as with any other bracket.
 
 ```
-eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7                     # compile できる
-eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]                                                     # compile できる
-eth/ipv4/tcp[mss.value == 1460] where tcp.options.WS.shift == 7 and tcp.dport == 80                 # compile できる
+eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7                     # compiles
+eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]                                                     # compiles
+eth/ipv4/tcp[mss.value == 1460] where tcp.options.WS.shift == 7 and tcp.dport == 80                 # compiles
 eth/ipv4/tcp[mss.value == 1460, ts.tsval > 5]                                                      # ErrNotImplemented
-eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]?                                                    # compile できる
-eth/ipv4/(tcp[mss.value == 1460, ws.shift == 7]|udp)                                               # compile できる
+eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]?                                                    # compiles
+eth/ipv4/(tcp[mss.value == 1460, ws.shift == 7]|udp)                                               # compiles
 ```
-
-The lines marked `# compile できる` compile; the line marked `# ErrNotImplemented` does not.
 
 When the filter looks at only one kind of TCP option, and for IPv4 and Geneve options, this restriction does not apply. For how it works, see [`dsl-multi-option-accumulator.md`](./dsl-multi-option-accumulator.md).
 
@@ -275,14 +254,12 @@ When the filter looks at only one kind of TCP option, and for IPv4 and Geneve op
 You can quantify over all entries of an aux header stack.
 
 ```
-# どれかの segment が一致 (∃)
+# Any segment matches (∃)
 eth/ipv6/srv6/tcp where any(srv6.segments.addr == fc00::1)
 
-# 全 segment が一致 (∀)
+# Every segment matches (∀)
 eth/ipv6/srv6/tcp where all(srv6.segments.addr == fc00::1)
 ```
-
-The first matches if any segment matches (∃); the second if every segment matches (∀).
 
 Inside `any/all`, write the aux header stack name without an index. It becomes the iteration variable. EXPR can contain at most one stack reference; more than one is a parse error.
 
@@ -299,17 +276,15 @@ The `srv6` layer represents the SRH (Segment Routing Header, a Routing Header of
 Such a packet is an ordinary IPv6 packet as a sequence of headers, so it does not match `eth/ipv6/srv6/...` (there is no `srv6`). Tell them apart by the destination address being a SID (a locator prefix).
 
 ```
-# SRH があってもなくても、SRv6 locator 宛て
+# To the SRv6 locator, with or without an SRH
 eth/ipv6/srv6?/tcp where ipv6.dst == fc00:0:1::/48
 
-# SRH の無い SRv6 だけ (SRH があるものは除く)
+# Only SRv6 without an SRH (packets with an SRH excluded)
 eth/ipv6/tcp where ipv6.dst == fc00:0:1::/48
 
-# uSID: 宛先アドレスの中の個々の CSID を bit slice で読む (locator block 32 bit、uSID 16 bit の例)
+# uSID: read each CSID in the destination address with a bit slice (32-bit locator block, 16-bit uSIDs)
 eth/ipv6/tcp where ipv6.dst[0:32] == 0xfc000000 and ipv6.dst[32:48] == 0x0100
 ```
-
-The first expression matches packets to the SRv6 locator with or without an SRH; the second matches only SRv6 without an SRH; the third reads individual CSIDs in the destination address with bit slices (with a 32-bit locator block and 16-bit uSIDs).
 
 When the `srv6` layer is present, the SRH exists, and by RFC 8754 the segment list has at least one entry. An SRH with a broken segment list rejects the whole packet (srv6.p4 has `@kunai_option_region[on_fault=fail]`, D-029).
 
@@ -331,26 +306,20 @@ For the constant table of each host adapter, see `FexitCapabilities()` in `pkg/k
 `capture` controls in detail how much of the packet is sent to the ringbuf, and under what conditions.
 
 ```
-eth/ipv4/tcp                                # 既定 (snaplen 1500)
-eth/ipv4/tcp capture all                    # 既定と同じ
-eth/ipv4/tcp capture headers                # chain 全レイヤのヘッダ合計バイトのみ
-eth/ipv4/tcp capture headers+64             # ヘッダ + 64 byte ペイロード
+eth/ipv4/tcp                                # default (snaplen 1500)
+eth/ipv4/tcp capture all                    # same as the default
+eth/ipv4/tcp capture headers                # only the header bytes of all layers in the chain
+eth/ipv4/tcp capture headers+64             # headers + 64 bytes of payload
 eth/ipv4/tcp capture headers+128 where tcp.dport > 1024
 
-# 特定 layer まで (label / proto 名で指定)
-eth/ipv4@outer/udp/gtp/ipv4@inner/tcp capture inner       # @inner の末尾まで
+# Up to a specific layer (by label or protocol name)
+eth/ipv4@outer/udp/gtp/ipv4@inner/tcp capture inner       # to the end of @inner
 eth/ipv4@outer/udp/gtp/ipv4@inner/tcp capture inner+64    # +64 byte
-eth/ipv4/tcp capture ipv4                                  # chain に 1 つだけなら proto 名でも可
+eth/ipv4/tcp capture ipv4                                  # a protocol name works if the chain has only one
 
-# 先頭からの絶対バイト数
+# Absolute number of bytes from the start
 eth/ipv4/tcp capture absolute 96
 ```
-
-The block shows:
-
-- the default (snaplen 1500), `capture all` (the same as the default), only the total header bytes of all layers in the chain, and the headers plus 64 bytes of payload;
-- capture up to a specific layer, named by label or protocol: to the end of `@inner`, 64 bytes more, or by protocol name when the chain has only one instance;
-- an absolute number of bytes from the start.
 
 A per-capture `where` is combined with the top-level `where` by AND.
 
@@ -413,53 +382,47 @@ Label names consist of letters, digits and `_`. Reserved words such as `XDP_*` c
 ### Basics
 
 ```bash
-# ICMP echo request だけ
+# Only ICMP echo requests
 sudo bpf-ninja -i veth0 "eth/ipv4/icmp[type==8]"
 
-# IPv6 TCP に絞って snaplen 256
+# Only IPv6 TCP, snaplen 256
 sudo bpf-ninja -i veth0 "eth/ipv6/tcp capture headers+128"
 
-# fexit 観測で XDP が DROP したものだけ
+# Observing with fexit, only what XDP dropped
 sudo bpf-ninja -i veth0 --mode exit "eth/ipv4/tcp where action == XDP_DROP"
 ```
-
-The commands capture only ICMP echo requests, IPv6 TCP with a snaplen of 256, and, observing with fexit, only what XDP dropped.
 
 ### Encapsulation
 
 ```bash
-# VLAN 任意 1 段の TCP/443
+# TCP/443 with one optional VLAN tag
 sudo bpf-ninja -i veth0 "eth/vlan?/ipv4/tcp[dport==443]"
 
-# QinQ + VLAN いずれか
+# Either QinQ or VLAN
 sudo bpf-ninja -i veth0 "eth/(vlan|qinq)/ipv4/tcp"
 
-# MPLS スタック (s-bit で終端、IPv4 ペイロード)
+# MPLS stack (ended by the s-bit, IPv4 payload)
 sudo bpf-ninja -i veth0 "eth/mpls+/ipv4/tcp"
 
 # VXLAN inner Ethernet/IP/TCP
 sudo bpf-ninja -i veth0 "eth/ipv4/udp/vxlan/eth/ipv4/tcp"
 
-# GTP-U inner IP, ラベル付き outer/inner
+# GTP-U inner IP, labelled outer/inner
 sudo bpf-ninja -i veth0 \
   "eth/ipv4@outer/udp/gtp/ipv4@inner/tcp where outer.src == 0xc0a80001"
 ```
 
-The commands capture TCP/443 with one optional VLAN tag, either QinQ or VLAN, an MPLS stack ended by the s-bit with an IPv4 payload, VXLAN with inner Ethernet/IP/TCP, and the inner IP of GTP-U with labelled outer and inner headers.
-
 ### Combining where and capture
 
 ```bash
-# total_length 100 byte 超の TCP のみ、ヘッダ + 64 byte 取得
+# Only TCP with total_length over 100 bytes; take headers + 64 bytes
 sudo bpf-ninja -i veth0 \
   "eth/ipv4/tcp where ipv4.total_length > 100 capture headers+64"
 
-# TCP/443 か TCP/80
+# TCP/443 or TCP/80
 sudo bpf-ninja -i veth0 \
   "eth/ipv4/tcp where tcp.dport == 443 or tcp.dport == 80"
 ```
-
-The first command captures only TCP with a total_length over 100 bytes, taking the headers plus 64 bytes; the second captures TCP/443 or TCP/80.
 
 ## Examples of type errors
 
@@ -516,17 +479,15 @@ Bool has no natural order, so `<`, `>` and the like are not allowed. Use `==` (i
 You can write a bool atom directly under `where` ([`dsl-types.md` §5.4](./dsl-types.md)).
 
 ```
-where true                              # 常に match (where 省略と等価)
-where false                             # 常に no-match
-where gtp.opt.exists                    # GTP-U の opt block が抽出されたか
-where not tcp.options.valid             # TCP option 領域が壊れている packet だけ (D-029)
-# bracket でも書ける (肯定形のみ): eth/ipv4/tcp[options.valid, dport == 443]
-where tcp.dport                         # tcp.dport != 0 の縮約 (Int<N> -> Bool decay)
-where (tcp.dport == 443) == gtp.opt.exists   # iff (両方真 or 両方偽)
-where (tcp.dport == 443) != gtp.opt.exists   # xor (片方だけ真)
+where true                              # always matches (same as omitting where)
+where false                             # never matches
+where gtp.opt.exists                    # whether the GTP-U opt block was extracted
+where not tcp.options.valid             # only packets with a broken TCP option area (D-029)
+# also in a bracket (positive form only): eth/ipv4/tcp[options.valid, dport == 443]
+where tcp.dport                         # shorthand for tcp.dport != 0 (Int<N> -> Bool decay)
+where (tcp.dport == 443) == gtp.opt.exists   # iff (both true or both false)
+where (tcp.dport == 443) != gtp.opt.exists   # xor (exactly one true)
 ```
-
-In order: always match (the same as omitting `where`); never match; whether the GTP-U opt block was extracted; only packets whose TCP option area is broken (D-029), which can also be written in a bracket in the positive form, as in `eth/ipv4/tcp[options.valid, dport == 443]`; shorthand for `tcp.dport != 0` (the `Int<N> -> Bool` decay); iff (both true or both false); and xor (exactly one true).
 
 ## Inspect the eBPF asm with `--dump-asm` as a hand test
 
@@ -543,22 +504,20 @@ There are two scopes.
 | `--dump-asm full` | Prints the complete tracing program: the above wrapped in the tracing program's wrapper (reading the context, copying into scratch, writing to the ringbuf, returning). Nothing is loaded, so map FDs stay as 0 placeholders, which is fine |
 
 ```bash
-# DSL filter のみ
+# DSL filter only
 bpf-ninja --dump-asm filter "eth/ipv4/tcp where tcp.dport == 443"
 
-# tcpdump filter のみ (cbpfc 出力、enable_libpcap ビルドと --cbpf が必要)
+# tcpdump filter only (cbpfc output; needs the enable_libpcap build and --cbpf)
 bpf-ninja --cbpf --dump-asm filter "tcp port 443"
 
-# 完全な tracing program (mode 別に shape が変わる)
+# Complete tracing program (its shape depends on the mode)
 bpf-ninja --dump-asm full --mode entry "eth/ipv4/tcp[dport==443]"
 bpf-ninja --dump-asm full --mode exit "eth/ipv4/tcp where action == XDP_DROP"
 
-# hook を指定する (既定は xdp)
+# Choose the hook (default xdp)
 bpf-ninja --dump-asm filter --dump-hook tc "eth/vlan?/ipv4/tcp"
 bpf-ninja --dump-asm filter --dump-hook cgroup-skb "ipv4/tcp"
 ```
-
-The commands dump only a DSL filter; only a tcpdump filter (cbpfc output, which needs the `enable_libpcap` build and `--cbpf`); the complete tracing program, whose shape depends on the mode; and a filter for a given hook (the default is xdp).
 
 `--dump-asm` has no target, so give the hook kind with `--dump-hook xdp|tc|cgroup-skb|netfilter`. The default is `xdp`. You can check locally where the handling of the filter depends on the hook. For example, `--dump-hook tc "eth/vlan/ipv4/tcp"` gives the type error explained in [VLAN tags in tc](#vlan-tags-in-tc), and `--dump-hook cgroup-skb "eth/ipv4/tcp"` prints a warning about where the chain starts.
 
