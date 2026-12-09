@@ -533,7 +533,7 @@ It saves `r0` and `r2` to two slots below the floor, puts the site in `r1`, call
 The caller must make sure that `r1`, `r3`, `r4` and `r5` are not read after the site.
 The body of the generated hook is `w0 = w1`, `w0 ^= w2`, `exit`, and it does not carry the `bpf-ninja:hook` tag.
 `pkg/injectcheck` checks this shape as P6.
-The API is described in [typed-injection.md](../typed-injection.md).
+The API is described in [Observe a u32 value with the library API](../typed-injection.md).
 
 ## Refusals and limits
 

@@ -96,7 +96,11 @@ lookup の miss を取るには、hook の形に注意します。
 
 static な XDP、tc、cgroup_skb、netfilter の hook では、kernel が context の直接の読み取りを拒否することがあります。
 そのとき capture は、[static 関数を対象にする](cli/capture.md#static-関数を対象にする) と同じ経路で、`bpf_probe_read_kernel` を使って context と packet を読みます。
-`inject-run` が生成し、`bpf-ninja:hook` の tag が付いた hook では、呼び出し元が context を渡しているかの検査を繰り返しません。第 1 引数は、保存済みのプログラムの context です。
+直接の読み取りが通る static 関数は、そのまま直接読みます。
+この経路を使う前に、capture は static 関数のすべての呼び出しが第 1 引数にプログラムの context を渡していることを確かめます。
+検査が拒否する場合は [呼び出し元が context を渡しているかを確かめる](cli/capture.md#呼び出し元が-context-を渡しているかを確かめる) にあります。
+`inject-run` が生成し、`bpf-ninja:hook` の tag が付いた hook では、この検査を省きます。第 1 引数は、保存済みのプログラムの context です。
+この経路では、tc、cgroup_skb、netfilter の hook は packet の線形ヘッドだけを取ります。tc の hook は、`--tc-vlan-reinsert` を付けた filter を拒否します。
 
 ## site を 1 つ選んで取る
 
@@ -156,7 +160,7 @@ inject した hook で取得するとき、その hook がどのような値で�
 
 - 各フィールドは 1 回だけ読み取り、その値ですべての条件を判定して記録します。記録された値は必ず条件を満たしています。
 - 読み取るフィールドがなければ記録せず、通常の pcap の形のままになります。
-- LPM trie のキー構造体以外の `bpf_*` 構造体に含まれるメンバー (`struct bpf_sock_tuple` の `tuple->ipv4.dport` など) は、絞り込みには使えますが記録されません。
+- `bpf_*` 構造体に含まれるメンバーは、絞り込みには使えますが記録されません。`struct bpf_sock_tuple` の `tuple->ipv4.dport` がその例です。LPM trie のキー構造体と、引数の構造体の `bpf_fib_lookup` と `bpf_ct_opts` は例外で、記録されます。
   既定ではそのフィールドを記録対象から外し、`-v` で名前を表示します。`--record filter` を明示した場合はエラーになります。
 
 ### `entry` で記録する
@@ -168,7 +172,7 @@ inject した hook で取得するとき、その hook がどのような値で�
   `--record entry` のときだけ指定できます。
 - 値渡しの整数は、全体を記録するか、まったく記録しないかのどちらかになります。
 - ポインター、`bpf_*` 構造体 (`bpf_timer`、ロック、kptr を持つ構造体など)、およびそれらを含む配列や共用体は記録されません。
-  uapi の LPM trie キー構造体である `bpf_lpm_trie_key`、`bpf_lpm_trie_key_hdr`、`bpf_lpm_trie_key_u8` は記録されます。
+  uapi の LPM trie キー構造体である `bpf_lpm_trie_key`、`bpf_lpm_trie_key_hdr`、`bpf_lpm_trie_key_u8` と、引数の構造体の `bpf_fib_lookup` と `bpf_ct_opts` は記録されます。`bpf_ct_opts___local` のように `___` の付いた名前も同じです。
   プログラムが通常の整数フィールドに入れたアドレスは、整数として記録されます。
 - untrusted な per-map hook の `const void *` のキーと値には、`inject-run` がマップから `bpf-ninja:key_size` と `bpf-ninja:value_size` の decl tag を付けます。
   `entry` はこれを読んで生のバイト列を 16 進数で記録します。
@@ -299,5 +303,7 @@ follow が有効な filter 記録では follower 用の snapshot key を 1,024 �
 key 1 個の per-CPU map value は `8 × 記録する field 数 × possible CPU 数` byte であり、これに kernel の map 管理領域が加わります。
 field 数が上限の 32 個なら follower 用領域は possible CPU 当たり 256 KiB であり、16 CPU では 4 MiB、192 CPU では 48 MiB になります。field が 1 個なら possible CPU 当たり 8 KiB になります。
 追跡するプログラムが増えて key を使い切ると、次の attach は失敗し、`attach_failed` の gap が報告され、status は `incomplete` になります。
+
+[scripts/test/follow](../../scripts/test/follow/README.md) は、traffic を流している間にプログラムを置き換え、ロードを止める場合、監視で見つける場合、filter を解決できない場合、2 つの capture が競合する場合を確かめます。
 
 ロードを止めて capture を待つ `inject-run` 側の診断は [stderr の診断を読む](inject-operations.md#stderr-の診断を読む) にあります。
