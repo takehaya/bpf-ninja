@@ -185,8 +185,8 @@ The kinds distinguish empty original, empty mapping, length mismatch and invalid
 
 Run `go test ./pkg/injectcheck ./pkg/inject ./cmd/inject-check`.
 `TestPairCorpus` builds the CLI and compares its complete verdict with the API and expected `{accepted, kind}` for the committed format 2 pair JSON corpus, including seven accepted configurations and all eleven mutations.
-`TestTranslationValidationSubprogramContextPairCorpus` round-trips accepted register and slot premises through format 3 and rejects a different register, a different slot, and a missing matching initialization.
 This is the scope of the committed CLI/API agreement evidence.
+`TestTranslationValidationSubprogramContextPairCorpus` round-trips accepted register and slot premises through the current format, `injectcheck.FormatVersion`, and rejects a different register, a different slot, and a missing matching initialization.
 `TestTranslationValidationEquivalence` compares checked site counts and certificate hook names against the plan, including entry-only hooks, and reports site-bearing and zero-site fixtures separately.
 The dependency test rejects a direct or transitive dependency on `pkg/inject` from the checker or CLI.
 
