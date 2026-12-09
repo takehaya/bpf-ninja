@@ -333,7 +333,7 @@ Write-only maps and the generic hook still follow the global or static choice.
 `copy_read_only` does not combine with `dispatch`, and the copy needs stack below the slots.
 
 The [hooks file](inject-reference.md#hooks-file) reports the choice in `hook_form`, and the form of each hook in `untrusted`, `copied` and `static`.
-[lookup-site-injection.md](lookup-site-injection.md#supported-sites-and-trust-boundary) explains the verifier rules behind these forms.
+[How pkg/inject rewrites a program](internals/inject-pipeline-and-abi.md#typed-untrusted-and-static-hooks) explains the verifier rules behind these forms.
 
 ## Supply types for a map without BTF
 

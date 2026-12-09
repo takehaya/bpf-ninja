@@ -91,18 +91,17 @@ Only the Put into the outer map was sequential.
 The fix makes the Put parallel too.
 
 ```go
-// 修正前: 逐次 Put。1 回ごとに synchronize_rcu を待つ
+// before the fix: sequential Puts, each waiting for synchronize_rcu
 for i, inner := range inners {
     if err := outer.Put(uint32(i), inner); err != nil { ... }
 }
 
-// 修正後: 並列 Put。grace period が合流し、待ちは実質 1 回分になる
+// after the fix: parallel Puts; the grace periods merge, so the wait is in effect one
 for i, inner := range inners {
     go func(i int, inner *ebpf.Map) { putErrs[i] = outer.Put(uint32(i), inner) }(i, inner)
 }
 ```
 
-The first loop is the code before the fix: sequential Puts, each waiting for `synchronize_rcu`. The second is the fix: parallel Puts, whose grace periods merge so that the wait is in effect only one.
 `synchronize_rcu` calls issued in parallel can share the same grace period, so the 64 waits collapse into about one.
 
 ## Measurements after the fix

@@ -75,7 +75,7 @@ It keeps a branch that targeted the next original instruction landing past the i
 It leaves symbolic bpf-to-bpf calls and callback loads for the loader to resolve by name.
 It preserves original instruction, BTF, line, map, and CO-RE metadata.
 
-Callback loads (`LDIMM64` with `BPF_PSEUDO_FUNC`) share the [lookup transform's relocation rules](lookup-site-injection.md#relocation-and-audit-outputs).
+Callback loads (`LDIMM64` with `BPF_PSEUDO_FUNC`) share the [lookup transform's relocation rules](internals/inject-pipeline-and-abi.md#insert-the-instructions).
 Symbolic loads require constant `-1` and exactly one matching symbol; numeric loads use a signed `int32` offset from the first raw slot plus one.
 Both must target a non-entry instruction carrying BTF function metadata.
 Malformed loads, already-resolved symbolic loads, missing or duplicate callback symbols, and targets without subprogram metadata are refused.

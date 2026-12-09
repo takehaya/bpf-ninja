@@ -90,46 +90,40 @@ sudo ip link set veth0 up
 sudo ip netns exec testns ip link set veth1 up
 sudo ip netns exec testns ip link set lo up
 
-# Dummy XDP_PASS attachment (xdp_pass.o はリポジトリに含まれないので先に作る)
+# Dummy XDP_PASS attachment (xdp_pass.o is not in the repository, so build it first)
 clang -O2 -g -target bpf -c scripts/test/xdp_pass.c -o scripts/test/xdp_pass.o
 sudo ip link set dev veth0 xdp obj scripts/test/xdp_pass.o sec xdp
 ```
 
-`xdp_pass.o` is not in the repository, so the `clang` line builds it first.
-
 ### 2. Sending side (pktgen / iperf3 / traffic generation)
 
 ```bash
-# pktgen (kernel module、より低レベル)
+# pktgen (kernel module, lower level)
 sudo modprobe pktgen
-# /proc/net/pktgen/* で送信プロファイルを書く (省略 — manpage 参照)
+# write the send profile under /proc/net/pktgen/* (omitted; see the manual page)
 
-# 簡易 (iperf3 を netns 内で動かす)
+# simpler (run iperf3 inside the netns)
 sudo ip netns exec testns iperf3 -s &
 sudo iperf3 -c 10.0.0.2 -t 30 -P 4
 ```
-
-pktgen is a kernel module and works at a lower level; write its send profile under `/proc/net/pktgen/*` (see its manual page). For a simpler setup, run iperf3 inside the netns.
 
 ### 3. Run bpf-ninja and measure pps
 
 Compare three patterns under the same conditions.
 
 ```bash
-# (A) Filter 無し (= XDP_PASS のみ)
+# (A) no filter (XDP_PASS only)
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
   timeout 30 bpf-ninja -i veth0 -c 0 > /dev/null
 
-# (B) cbpfc filter 経由 (--cbpf で legacy 構文に切替。make build-libpcap で作ったバイナリが必要)
+# (B) through a cbpfc filter (--cbpf switches to the legacy syntax; needs the binary built with make build-libpcap)
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
   timeout 30 bpf-ninja --cbpf -i veth0 -c 0 "tcp port 443" > /dev/null
 
-# (C) DSL filter 経由
+# (C) through a DSL filter
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
   timeout 30 bpf-ninja -i veth0 -c 0 "eth/ipv4/tcp[dport==443]" > /dev/null
 ```
-
-(A) has no filter, only XDP_PASS. (B) goes through a cbpfc filter: `--cbpf` switches to the legacy syntax and needs the binary built with `make build-libpcap`. (C) goes through a DSL filter.
 
 `bpf-ninja` prints `N packets captured` on stderr. Run for 30 seconds; N/30 is the effective pps. The `cycles` / `instructions` of `perf stat` give a rough idea of the kernel-side overhead.
 

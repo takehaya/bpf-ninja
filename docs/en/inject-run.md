@@ -407,7 +407,7 @@ One observer attach then sees them all.
 
 - On kernels 7.0 to 7.2.5, a program that uses tail calls accepts only one tracing attach. `dispatch` helps on those kernels.
 - The hook has the generic signature `hook(ctx, u64 info, const void *key, const void *value, const void *map)`.
-- The low 32 bits of `info` are the site. For the other bits and what each caller passes, see [lookup-site-injection.md](lookup-site-injection.md#one-dispatch-hook).
+- The low 32 bits of `info` are the site. For the other bits and what each caller passes, see [How pkg/inject rewrites a program](internals/inject-pipeline-and-abi.md#hook-kinds-and-arguments).
 - `dispatch` needs one more stack slot.
 - It does not combine with `copy_read_only`, `map_btf` or `calls`.
 

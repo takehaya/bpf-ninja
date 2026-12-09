@@ -400,8 +400,6 @@ This limit applies to packet capture:
 
 - In cgroup_skb and netfilter programs the packet starts at the network header, so the `--func` records have no Ethernet header.
 
-[bpf-syscall-hook-design.md](bpf-syscall-hook-design.md#remaining-work) lists the work needed to lift these limits.
-
 ## Kernel requirements
 
 | Need | For | Kernel |
