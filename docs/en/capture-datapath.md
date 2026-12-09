@@ -142,7 +142,7 @@ The pointer to the tracing argument array is saved at -48.
 ## Read the packet for each hook kind
 
 The hook registry gathers what differs between kinds of target program into one `hook.Hook`.
-Callers look it up with `hook.ByProgramType` or `hook.ByName` instead of branching on the program type in many places.
+Callers look it up with `hook.ByProgramType` or `hook.ByName`, so they do not branch on the program type in many places.
 
 A `Hook` has the following fields.
 
@@ -193,7 +193,7 @@ For the output settings it uses the hook returned by `hook.ByName(hook.KindXDP)`
 ## Read the context of a static function with helpers
 
 When you attach to a static function, the kernel may discard the function's prototype and treat `args[0]` as a scalar.
-The mechanism in this section then reads the context with `bpf_probe_read_kernel` and separately checks that the value it reads really is the context.
+The mechanism in this section then reads the context with `bpf_probe_read_kernel` and separately checks that the value it reads is the context.
 
 `Probe.staticTarget` checks whether the BTF linkage of the target function is `btf.StaticFunc`.
 If it is static, `staticNeedsProbeRead` loads, without attaching it, a small tracing program that contains only the hook's `PacketPrologue`.
@@ -211,7 +211,7 @@ For a target that cannot be read directly, `staticProbeReadHook` makes a copy of
 A call in which a helper fails jumps to `exit` and writes nothing.
 On this path fexit cannot find the position of the return value from BTF, so `stageReturnOffset` returns `fexitReturnViaHelper` and `loadSavedReturn` reads the return value with `bpf_get_func_ret`.
 `OuterVlanTag` of `staticTCHook` returns an error, so `--tc-vlan-reinsert` filters cannot be used on this path.
-The exit of a gated capture restores the depth and consumes the hold before the prologue, which can fail.
+The exit of a gated capture restores the depth and consumes the hold before the prologue. The prologue can fail.
 `deferPrologue` in `buildGatedExitInsns` chooses this order.
 
 Once the kernel has discarded the prototype, the verifier no longer checks what `args[0]` holds.
@@ -221,7 +221,7 @@ Reading some other pointer as the context would write unrelated kernel memory ou
 - `hidesHelperIDs` refuses dumps in which the helper IDs are hidden as 0 on hosts other than amd64.
 - `ctxflow.CallsRefusal` checks that every call to the target function passes the context as the first argument, and returns a string with the reason when this cannot be shown.
 
-`Prove` in `internal/ctxflow` tracks where the context is, for each BTF function.
+`Prove` in `internal/ctxflow` tracks, for each BTF function, where the context is.
 It keeps a state for each of R0 to R9 and for each 8-byte stack slot from fp-8 to fp-512.
 For the entry function and global functions, it starts from the context argument in BTF.
 A static function is proven only if all its direct callers are proven and, at each call, the register of the context argument holds the context.
@@ -332,8 +332,8 @@ The epilogue runs in this order:
 8. `bpf_ringbuf_submit` makes the space visible to the reader.
 
 The reserve length is passed as an immediate.
-The `caplen` field of the metadata carries the length actually copied.
-Reserve and submit are used instead of `bpf_ringbuf_output` to save the internal memcpy that `bpf_ringbuf_output` does.
+The `caplen` field of the metadata carries the length that was copied.
+Reserve and submit are used because they avoid the internal memcpy that `bpf_ringbuf_output` does.
 
 `maxCapLen` is `codegen.Output.Capture.MaxCapLen`.
 If the DSL has a `capture` clause, it is that length; otherwise it is 0 and `DefaultCapLen`, 1500, is used.
@@ -510,7 +510,7 @@ What they mean to the user is described in [Capturing packets that match at entr
 
 ## Split into per-CPU rings in stage 3
 
-There is not one ring but one per CPU slot.
+There is one ring per CPU slot.
 The BPF program writes only to the shard of the CPU it runs on, and one reader runs per shard.
 
 `createShardedRingbuf` builds the following:

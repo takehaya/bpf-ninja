@@ -1,7 +1,7 @@
 # bpf-ninja documentation
 
 bpf-ninja extracts the packets that a running BPF program handles and writes them as pcap-ng.
-It attaches fentry and fexit to XDP, tc, cgroup-skb and netfilter programs and, without changing the target program, records the packets the program received, and the packets it finished processing together with its verdict.
+It attaches fentry and fexit to XDP, tc, cgroup-skb and netfilter programs without changing the target program. It records the packets the program received and the packets it finished processing together with its verdict.
 You select packets with Kunai, a filter DSL.
 Conditions can also refer to the headers inside a tunnel.
 On an interface that has no XDP program, bpf-ninja itself becomes the XDP program.

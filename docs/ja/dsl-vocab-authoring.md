@@ -1,6 +1,6 @@
 # P4 で新しいプロトコルを追加する Vocab 開発ガイド
 
-`pkg/kunai/protocols/*.p4` に P4-16 の strict subset である p4lite でプロトコル定義を 1 ファイル追加すると、DSL のレイヤ名として使えるようになります。このドキュメントは、ファイルの書き方、const / parser block / annotation の全規約、loader が reject するもの、テスト手順までを、`pkg/kunai/vocab/loader.go` と `pkg/kunai/vocab/parser_machine.go` の実装に基づいてまとめた hands-on ガイドです。
+`pkg/kunai/protocols/*.p4` に P4-16 の strict subset である p4lite でプロトコル定義を 1 ファイル追加すると、DSL のレイヤ名として使えるようになります。このドキュメントは hands-on ガイドです。対象は、ファイルの書き方、const / parser block / annotation の全規約、loader が reject するもの、テスト手順までです。内容は `pkg/kunai/vocab/loader.go` と `pkg/kunai/vocab/parser_machine.go` の実装に基づいています。
 
 loader がこの形をどう読むかは [vocab loader と試験の仕組み](./internals/kunai-vocab-and-testing.md) を、可変長構造 8 機構の codegen 上の扱いは [`dsl-internals.md` §6](./dsl-internals.md#6-可変長の層を-walk-する) を、p4lite の formal EBNF は [`dsl-grammar.md`](./dsl-grammar.md) を参照してください。
 
@@ -77,7 +77,7 @@ P4-16 として valid でも、次の構文は reject されます。
 
 - `action` / `table` / `control` / `apply`、および ParserCounter 以外の `extern`
 - positional annotation `@name(arg, arg)`。受け付けるのは構造化 KV 形式だけです。
-- 任意の式、代入、`verify()`。statement は上記のテンプレートに限ります。
+- 任意の式、代入、`verify()` は書けません。statement は上記のテンプレートに限ります。
 
 P4-16 との違いの一覧は [vocab loader と試験の仕組み §2.9](./internals/kunai-vocab-and-testing.md#29-p4-16-との関係を確かめる) を参照してください。
 
@@ -96,13 +96,13 @@ header mpls_h {
 - 全フィールドの bit 合計は 8 の倍数、つまり byte-aligned でなければなりません。primary header だけでなく、extract やスタック要素になる補助 header も同様です。
 - `mpls[label==100]` や `where ipv4.ttl < 5` のような DSL の predicate は、ここで宣言したフィールド名をそのまま使います。`bit<20> label` のような sub-byte フィールドの mask と shift は codegen が処理するので、wire layout どおりに素直に書きます。
 
-補助 header の用途は、GTP の `gtp_opt_h` のような単発 aux、IPv6 の `ipv6_ext_h` や SRv6 の `srv6_seg_h` のようなスタック要素、TCP の `tcp_opt_mss_h` のような TLV option の 3 種です。各形の使い方は §7 で説明します。
+補助 header の用途は 3 種です。GTP の `gtp_opt_h` のような単発 aux、IPv6 の `ipv6_ext_h` や SRv6 の `srv6_seg_h` のようなスタック要素、TCP の `tcp_opt_mss_h` のような TLV option です。各形の使い方は §7 で説明します。
 
 ## 5. 名前で意味が決まる Const 宣言
 
-const は名前のパターンによって loader の `vocab/loader.go::classifyConsts` が分類します。`<SELF>` はファイル名の uppercase、`<PARENT>` は親プロトコル名の uppercase で underscore を含まない単一トークン、`<FIELD>` は親 primary header のフィールド名の uppercase で underscore を含められます。
+const は名前のパターンによって loader の `vocab/loader.go::classifyConsts` が分類します。`<SELF>` はファイル名の uppercase です。`<PARENT>` は親プロトコル名の uppercase で、underscore を含まない単一トークンです。`<FIELD>` は親 primary header のフィールド名の uppercase で、underscore を含められます。
 
-`KUNAI_` は inter-layer dispatch のマーカです。親レイヤから自分へ遷移する dispatch const (Field / NoCheck / self-dispatch) には `KUNAI_` を付け、それ以外の value-only const と構造 const には付けません。value-only とは、select-match の値そのものを表す const のことで、routing_type や option kind、next-header 種別など、親が実在プロトコルでない phantom parent のものを指します。たとえば `SRV6_ROUTING_TYPE`、`IPV4_OPT_RR`、`IPV6_NH_FRAGMENT` がこれにあたります。これらは parser block の select arm に畳み込まれるだけで dispatch edge ではないので無印にします。`<SELF>_MAX_DEPTH` / `<SELF>_CHAIN_END_<FIELD>` / `<SELF>_OPT_*` のような構造 const も同様に無印です。loader はこの規約を強制します。dispatch の形 (実在親への Field / NO_CHECK) なのに `KUNAI_` が無いとエラーになり、逆に `KUNAI_` 付きで親が非プロトコルだとエラーになります。
+`KUNAI_` は inter-layer dispatch のマーカです。親レイヤから自分へ遷移する dispatch const (Field / NoCheck / self-dispatch) には `KUNAI_` を付けます。それ以外の value-only const と構造 const には付けません。value-only とは、select-match の値そのものを表す const のことです。routing_type や option kind、next-header 種別など、親が実在プロトコルでない phantom parent のものを指します。たとえば `SRV6_ROUTING_TYPE`、`IPV4_OPT_RR`、`IPV6_NH_FRAGMENT` がこれにあたります。これらは parser block の select arm に畳み込まれるだけで dispatch edge ではないので無印にします。`<SELF>_MAX_DEPTH` / `<SELF>_CHAIN_END_<FIELD>` / `<SELF>_OPT_*` のような構造 const も同様に無印です。loader はこの規約を強制します。dispatch の形 (実在親への Field / NO_CHECK) なのに `KUNAI_` が無いとエラーになり、逆に `KUNAI_` 付きで親が非プロトコルだとエラーになります。
 
 | パターン | 型 | 意味 |
 |---|---|---|
@@ -117,7 +117,7 @@ const は名前のパターンによって loader の `vocab/loader.go::classify
 
 1 つの子が 1 つの親に宣言できる Field dispatch は 1 つだけです。同じ field の別の値は `_ALT_<NAME>` に書きます。
 
-別の子が同じ親の同じ field の同じ値を宣言すると、ロードエラーになります。その値のパケットは両方の子に match するので、alternation や optional layer では先に書いた子だけが採用され、後ろの子は黙って隠れてしまうためです。値は `_ALT_` の値も含め、宣言した幅に関係なく比べます。親自身への self edge も比べる対象になり、値を持たない NO_CHECK の dispatch は対象になりません。同じ値で区別したい 2 つの protocol は、1 つの protocol にまとめて predicate で見分けます。
+別の子が同じ親の同じ field に同じ値を宣言すると、ロードエラーになります。その値のパケットは両方の子に match するので、alternation や optional layer では先に書いた子だけが採用され、後ろの子は黙って隠れてしまうためです。値は `_ALT_` の値も含め、宣言した幅に関係なく比べます。親自身への self edge も比べる対象になり、値を持たない NO_CHECK の dispatch は対象になりません。同じ値で区別したい 2 つの protocol は、1 つの protocol にまとめて predicate で見分けます。
 
 次の family は撤廃済みで、宣言すると loader が error で reject します。
 
@@ -187,7 +187,7 @@ parser FooParser(packet_in pkt, out foo_h hdr) {
 }
 ```
 
-1 state で primary を extract して accept するだけの形は trivial と判定され、parser machine を作らず、bounds check と固定 advance のみの固定長高速経路を通ります。固定長プロトコルは必ずこの形で書きます。
+1 state で primary を extract して accept するだけの形は trivial と判定されます。parser machine を作らず、bounds check と固定 advance のみの固定長の高速経路を通ります。固定長プロトコルは必ずこの形で書きます。
 
 ### 6.2 自己検証
 
@@ -231,9 +231,9 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 
 鍵は最大 3 本のタプルです。鍵にできるのは次の 3 種です。
 
-- extract 済み header のフィールド `hdr.<field>` または `<stack>.last.<field>`。aux gating に使う場合は単一 byte 内に収める必要があります。
-- `pkt.lookahead<bit<N>>()`。未消費の先頭 N bit を覗きます。N は 8、16、24 のいずれかです。
-- `<counter>.is_zero()`。ParserCounter の残量を判定します。case 値は `true` または `false` です。
+- extract 済み header のフィールド `hdr.<field>` または `<stack>.last.<field>` です。aux gating に使う場合は単一 byte 内に収める必要があります。
+- `pkt.lookahead<bit<N>>()` です。未消費の先頭 N bit を覗きます。N は 8、16、24 のいずれかです。
+- `<counter>.is_zero()` です。ParserCounter の残量を判定します。case 値は `true` または `false` です。
 
 case 値は整数 literal、同一ファイルで宣言した named const、wildcard の `_`、bool のいずれかです。範囲 match は書けません。named const を使うと識別値に名前が付くので、srv6.p4 の `SRV6_ROUTING_TYPE: walk;` のように value-only const (§5) を立てて、コメントで RFC を引きながら書けます。整数 literal を inline で書く場合は、その値の出典をコメントで残します。
 
@@ -252,7 +252,7 @@ case 値は整数 literal、同一ファイルで宣言した named const、wild
 | kind byte で dispatch する TLV option 列 | §7.7 TLV options walk | tcp options |
 | byte 数 counter で終端を判定する TLV walk | §7.8 ParserCounter walk | ipv4 options |
 
-排他制約として、OPT_* const family (§7.6) と non-trivial parser block は同一ファイルで併用できません。loader の `validateLayoutExclusivity` が reject します。codegen は parser machine を優先するため、OPT_* が気付かれないまま無効になる事故を防ぐ目的です。
+排他制約として、OPT_* const family (§7.6) と non-trivial parser block は同一ファイルで併用できません。loader の `validateLayoutExclusivity` が reject します。codegen は parser machine を優先するため、OPT_* が気付かれないまま無効になる事故を防ぐのが目的です。
 
 カーネル下限にも注意してください。§7.2 / §7.3 / §7.7 / §7.8 の self-loop と chain quantifier は `bpf_loop` に落ちるため、Linux 5.17 以降が必須です。trivial と §7.1 / §7.5 / §7.6 だけのチェインは、もっと古いカーネルでも動きます。
 
@@ -307,13 +307,13 @@ parser IPv6Parser(packet_in pkt, out ipv6_h hdr, out ipv6_ext_h[8] exts) {
 }
 ```
 
-- loop の上限は `<SELF>_MAX_DEPTH` で、スタック容量は上限を兼ねません。loader はスタック容量として、push する state の数に (1 + `<SELF>_MAX_DEPTH`) を掛けた値以上を要求し、足りないと `the parser can push N entries onto X but it holds M` の load エラーにします。`<SELF>_MAX_DEPTH` を宣言しないと既定の 8 が使われるので、push が 1 か所でも容量は 9 必要です。ipv6.p4 は `IPV6_MAX_DEPTH = 4` を宣言しているため必要な容量は 5 で、`[8]` に収まります。
+- loop の上限は `<SELF>_MAX_DEPTH` で、スタック容量は上限を兼ねません。loader はスタック容量として、push する state の数に (1 + `<SELF>_MAX_DEPTH`) を掛けた値以上を要求します。足りないと `the parser can push N entries onto X but it holds M` の load エラーになります。`<SELF>_MAX_DEPTH` を宣言しないと既定の 8 が使われるので、push が 1 か所でも容量は 9 必要です。ipv6.p4 は `IPV6_MAX_DEPTH = 4` を宣言しているため必要な容量は 5 で、`[8]` に収まります。
 - 要素 header が可変長 tail を持つ場合は、`@kunai_variable_tail` を header に付けます (§8)。
 - 連鎖の最後の next_header を親の dispatch に反映したい場合は `@kunai_writeback` を使います (§8)。
 
 ### 7.4 SRv6 型の element-driven stack walk
 
-SRv6 の segment list は、ParserCounter をセグメント数で seed して 1 要素ずつ push する element-driven walk で表現します。bundled srv6.p4 は `@kunai_layout` / `@kunai_stack_count` / `@kunai_variable_tail` を一切使いません。要素数も next-header 位置も、この walk の形から loader と codegen が導出します。
+SRv6 の segment list は element-driven walk で表現します。ParserCounter をセグメント数で seed し、1 要素ずつ push します。bundled srv6.p4 は `@kunai_layout` / `@kunai_stack_count` / `@kunai_variable_tail` を一切使いません。要素数も next-header 位置も、この walk の形から loader と codegen が導出します。
 
 ```p4
 parser SRv6Parser(packet_in pkt,
@@ -368,8 +368,8 @@ state parse_opt {
 
 loader の `computeAuxLayouts` と `computeAuxGating` が認識する gating は、MVP では次の 2 形だけです。
 
-1. default→aux 形。上記 GTP のように、明示 case がちょうど 1 個で全値が 0、default が aux state を指す形です。
-2. explicit 形。aux state を指すのが唯一の明示 case で、鍵 1 本かつ具体値の形です。
+1. default→aux 形は、上記 GTP のように、明示 case がちょうど 1 個で全値が 0、default が aux state を指す形です。
+2. explicit 形は、aux state を指すのが唯一の明示 case で、鍵 1 本かつ具体値の形です。
 
 gating の鍵は primary header のフィールドで、全鍵が同一 byte 内に収まる必要があります。これ以外の形は、常に存在する aux として黙って通すのではなく error にします。
 
@@ -418,9 +418,9 @@ state parse_sack {                            // (3) advance-only 形
 }
 ```
 
-(3) は dispatched-but-not-extracted 形です。state 名を `parse_<aux名>` にしておくと、loader が dispatch case の kind 値と `out tcp_opt_sack_h sack` のような out param を関連付け、extract 無しでも DSL から `tcp.options.SACK.kind` などを参照できます。slot prelude が state 進入時の R3 を option base として記録する仕組みです。extract と field 駆動 advance の組よりも verifier に優しい形です。詳細は tcp.p4 の `parse_sack` コメントを参照してください。
+(3) は dispatched-but-not-extracted 形です。state 名を `parse_<aux名>` にしておくと、loader が dispatch case の kind 値と `out tcp_opt_sack_h sack` のような out param を関連付けます。extract 無しでも DSL から `tcp.options.SACK.kind` などを参照できます。slot prelude が state 進入時の R3 を option base として記録する仕組みです。extract と field 駆動 advance の組よりも verifier に優しい形です。詳細は tcp.p4 の `parse_sack` コメントを参照してください。
 
-SACK blocks や IPv4 RR addrs のように、option の後ろに固定長要素の配列がぶら下がる形では、`out tcp_sack_block_h[4] blocks` のように宣言だけのスタックを並べておきます。loader の `resolveOwnedStacks` が、extract 1 個とその aux 駆動の advance 1 個を持つ state、または `parse_<aux>` の advance-only state を owner として自動で束ねます。DSL からは `tcp.options.SACK.blocks[0].left` のような 5-part path で届きます。
+SACK blocks や IPv4 RR addrs のように、option の後ろに固定長要素の配列がぶら下がる形では、`out tcp_sack_block_h[4] blocks` のように宣言だけのスタックを並べておきます。loader の `resolveOwnedStacks` が owner を自動で束ねます。owner になるのは、extract 1 個とその aux 駆動の advance 1 個を持つ state、または `parse_<aux>` の advance-only state です。DSL からは `tcp.options.SACK.blocks[0].left` のような 5-part path で届きます。
 
 DSL 上の参照名は `<proto>.options.<OUT_PARAM 名>.<field>` です。`options` セグメント名は `@kunai_option_segment` で変更できます。out param 名は case-insensitive に解決されるため、DSL では `MSS` や `SACK` のような大文字表記が使えます。
 
@@ -628,7 +628,7 @@ make p4c-check                                          # P4-16 互換
 
 ## 関連ドキュメント
 
-- [vocab loader と試験の仕組み](./internals/kunai-vocab-and-testing.md)。loader の処理順、const の分類、p4lite と P4-16 の違い、`make p4c-check` を説明しています
-- [`dsl-internals.md` §6](./dsl-internals.md#6-可変長の層を-walk-する)。可変長 8 機構の codegen 上の扱いを説明しています
-- [`dsl-grammar.md`](./dsl-grammar.md)。filter 式と p4lite の formal EBNF を定義しています
-- [`dsl-usage.md`](./dsl-usage.md)。対応プロトコル一覧を含むユーザー向けの CLI ガイドです
+- [vocab loader と試験の仕組み](./internals/kunai-vocab-and-testing.md) では、loader の処理順、const の分類、p4lite と P4-16 の違い、`make p4c-check` を説明しています
+- [`dsl-internals.md` §6](./dsl-internals.md#6-可変長の層を-walk-する) では、可変長 8 機構の codegen 上の扱いを説明しています
+- [`dsl-grammar.md`](./dsl-grammar.md) では、filter 式と p4lite の formal EBNF を定義しています
+- [`dsl-usage.md`](./dsl-usage.md) は、対応プロトコル一覧を含むユーザー向けの CLI ガイドです

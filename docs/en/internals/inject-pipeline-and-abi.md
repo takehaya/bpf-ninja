@@ -250,7 +250,7 @@ The shape of the inserted instructions depends on the kind of site:
 |---|---|---|
 | lookup | Saves `r2` to the key slot. Generic and dispatch sites also save `r1` to the map slot | Saves `r0` to the result slot, tests the result, calls the hook for that result, and restores `r0` |
 | update | Saves `r2` to the key slot, the flags in `r4` to the result slot, and the value pointer in `r3` | Reads the flags, saves `r0`, builds the status or `info`, calls the hook, and restores `r0`. For `CallError` it branches on the sign of `w0`, not `r0`: on 6.1 the kernel replaces the helper with the map's own operation, which returns `int`, so an error leaves the upper half of `r0` zero |
-| delete, push, pop, peek | Saves `r2` to the key slot. Push also saves the flags in `r3` to the result slot | Same shape as update. For operations without flags the status is just the result |
+| delete, push, pop, peek | Saves `r2` to the key slot. Push also saves the flags in `r3` to the result slot | Same shape as update. For operations without flags the status is the result |
 | tail call | Saves the index in `r3` to the key slot. Dispatch also saves `r2` to the map slot, and functions other than the entry also save `r1` to the context slot | Calls the hook with the context, site and index. `r0` to `r5` cannot be read, so nothing is restored |
 | call | For a hook with an argument, saves the argument register to the key slot | Saves `r0`, calls the hook with the context, site, argument and result, and restores `r0`. There is no branch |
 | entry | None | Calls the hook after the entry context spill and reloads `r1` from the context slot |
@@ -339,7 +339,7 @@ A value that the program cannot write, or cannot read, therefore cannot be passe
 
 `checkLookupMap` decides which maps a typed lookup hook can take.
 The map must be a hash, array, per-CPU hash, per-CPU array, LRU hash, LRU per-CPU hash, LPM trie, devmap or devmap hash; other kinds can return special objects, such as the inner map of a map-in-map.
-`checkMapField` requires a key or value type with BTF to have a nonzero size equal to the map's key or value size, and refuses `struct xdp_md`, `struct __sk_buff`, `struct bpf_nf_ctx` and `struct bpf_dynptr`, which have a special pointer ABI as arguments of a global function.
+`checkMapField` requires a key or value type with BTF to have a nonzero size equal to the map's key or value size. It refuses `struct xdp_md`, `struct __sk_buff`, `struct bpf_nf_ctx` and `struct bpf_dynptr`, which have a special pointer ABI as arguments of a global function.
 An LPM trie hook receives the key of the query, not the matched prefix.
 
 A lookup hook becomes untrusted when:

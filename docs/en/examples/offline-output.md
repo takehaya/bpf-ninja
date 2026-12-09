@@ -1,7 +1,7 @@
 # Convert saved output
 
 Run these commands after the capture has exited normally.
-You can also copy the shards of a process that has exited to a working directory and run them there.
+You can also copy the shards of a process that has exited to a working directory and run the commands there.
 Use different paths for input and output, and do not overwrite earlier output.
 No root privileges are needed, only permission to read the input and to write to the output location.
 
@@ -17,7 +17,7 @@ tcpdump -n -r converted.pcapng
 ```
 
 - `convert` prints the number of records it processed to stderr.
-- The first 16 bytes of a raw file, its magic, tell the format. `--raw-dump` writes the V3 format, which starts with `XNINJA-RAW-V3` and keeps the original packet length in the 32-byte metadata of each record.
+- The first 16 bytes of a raw file are its magic, which tells the format. `--raw-dump` writes the V3 format, which starts with `XNINJA-RAW-V3` and keeps the original packet length in the 32-byte metadata of each record.
 - The V2 format, whose metadata is 28 bytes, can also be read. V2 does not carry the original packet length, so the original length is set to the captured length.
 - The V1 format, whose metadata is 20 bytes, cannot be read. `convert` fails with an error that gives `converting` and the input path, followed by `raw dump is format V1 (20-byte record metadata); this build reads V2 and V3 — convert it with bpf-ninja 0.25 or earlier`.
 - The pcap-ng `.cpuN` shards are not raw, so they cannot be passed to `convert`. Passing one gives an error that contains `magic mismatch`.

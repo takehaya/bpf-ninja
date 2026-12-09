@@ -6,7 +6,7 @@
 ## load が遅くなった原因を知る
 
 Linux 7.0 以降の kernel では、TCP option を読む filter の load が遅くなりました。
-dsltest の `TestSpecVectorsGenerated` は、kernel 6.18 の guest で 46 秒、7.0 から 7.3-rc4 の guest で 170〜200 秒かかり、Ubuntu 26.04 の host では 5 分の timeout を超えました。
+dsltest の `TestSpecVectorsGenerated` は、kernel 6.18 の guest で 46 秒、7.0 から 7.3-rc4 の guest で 170〜200 秒かかりました。Ubuntu 26.04 の host では 5 分の timeout を超えました。
 1 回の load で見ると、最も遅い vector は約 30 ms から約 340 ms になりました。
 遅くなるのは option の walk を含む filter だけで、単純な filter の load 時間は変わりません。
 
@@ -64,7 +64,7 @@ packet が scratch をちょうど埋めると cursor は正当に 512 になり
 
 mask は R3 そのものにはかけず、R0 に取った複製にかけます。
 書き戻しの後に、cursor の下限を読む命令が続く場所があるからです。
-たとえば、IPv6 拡張 header の walk では書き戻しの直後に最小長の check があり、chain の callback では直後に cursor の下限を check してから負の offset を折り込みます。
+たとえば、IPv6 拡張 header の walk では書き戻しの直後に最小長の check があります。chain の callback では、直後に cursor の下限を check してから負の offset を折り込みます。
 R3 を直接 mask すると、それまで静的に成立しなかった分岐が生きた分岐になり、反復ごとに状態が 1 つ増えます。
 R3 を直接 mask した版では、C2 は 7424 から 8364 に、C3 は 1394 から 1800 に増えました。
 6 か所とも、書き戻しの後の R0 は、読まれる前に必ず書き換えられます。
@@ -110,7 +110,7 @@ sudo go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest
 kernel の key は release の先頭 2 つの数字なので、7.3-rc4 と 7.3 は同じ行を使います。
 手元の kernel では、基準値と比べた結果を log に出すだけで、失敗にはしません。
 
-codegen の変更で processed が意図どおりに変わったときは、CI の log か artifact `verifier-matrix-kernel-*` の `verifier_stats_kernel_*.log` から `VSTAT-BASELINE` の行を集め、`verifierBaseline` の該当する行を置き換えます。
+codegen の変更で processed が意図どおりに変わったときは、CI の log か artifact `verifier-matrix-kernel-*` の `verifier_stats_kernel_*.log` から `VSTAT-BASELINE` の行を集めます。`verifierBaseline` の該当する行を置き換えます。
 kernel をまたいで比べるのは、processed と状態の数だけにします。
 
 ## 6.x の kernel での変化を追う
@@ -127,16 +127,16 @@ ghcr.io/cilium/ci-kernels の中間の image で `TestVerifierStats` を動か�
 | P3 | 962 | 1634 | 1262 | 1261 | 1633 | 1562 | 1543 | 1543 | 1543 |
 | C1 | 11112 | 18177 | 16952 | 16951 | 18176 | 19439 | 19439 | 9872 | 9872 |
 
-6.8-rc4 から 6.8 で TCP option の filter が 1.4 倍から 1.7 倍になった原因は、commit e9a8e5a587ca (bpf: check bpf_func_state->callback_depth when pruning states) だと考えています。
+6.8-rc4 から 6.8 で TCP option の filter が 1.4 倍から 1.7 倍になりました。原因は、commit e9a8e5a587ca (bpf: check bpf_func_state->callback_depth when pruning states) だと考えています。
 6.8-rc4 と 6.8 の差、6.7.4 と 6.6.155 の差が、どちらもこの commit の有無と一致するからです。
 この commit は、bpf_loop の callback の状態を、残りの反復数が違う状態と合流させていた安全性の不具合を直します。
 backport は 6.6.22 と 6.7.10 で入ったので、6.6.155 の値は 6.8 とほぼ同じになり、それより前の 6.7.4 は低くなっています。
 安全性の修正なので、この増加は受け入れます。
 
-6.9 から 6.10 では、TCP option の filter だけがさらに 1.5 倍から 1.7 倍になり、IPv4 option の P3 と比較用の C1 は変わりませんでした。
+6.9 から 6.10 では、TCP option の filter だけがさらに 1.5 倍から 1.7 倍になりました。IPv4 option の P3 と比較用の C1 は変わりませんでした。
 v6.10 で callback が実行する命令の追跡を変えた commit のうち、仕組みが合う候補は 138cc42c05d1 (bpf/verifier: improve XOR and OR range computation) です。
 この commit からは、定数でない register との XOR の結果は unknown にならず、tnum から値域を計算します。
-callback の先頭では、cursor を 1 byte の salt と 2 回 XOR して値域の履歴を消していますが、salt が 1 byte なので bit 8 以上の知識が残ります。
+callback の先頭では、cursor を 1 byte の salt と 2 回 XOR して値域の履歴を消しています。salt が 1 byte なので、bit 8 以上の知識が残ります。
 そこで salt を 8 byte にし、bound check も 8 byte にして測りました。
 P2 は 6.12 で 2543 から 1572 に戻り、6.9 とほぼ同じ値になりました。
 option を 1 種類だけ読む P1 と S6 は、6.12 では約 1.7 倍に増え、6.15 以降では減りました。
@@ -145,9 +145,9 @@ option を 1 種類だけ読む P1 と S6 は、6.12 では約 1.7 倍に増え�
 増える filter のほうが減る filter より重いので、この変更は採りませんでした。
 bisect はしていないので、138cc42c05d1 が原因だとは確定していません。
 
-6.10 から 6.11 で C1 が約半分になったのは、linked register の定数差を追う 98d7ca374ba4 (bpf: Track delta between "linked" registers) によると考えていますが、確かめてはいません。
+6.10 から 6.11 で C1 が約半分になったのは、linked register の定数差を追う 98d7ca374ba4 (bpf: Track delta between "linked" registers) によると考えています。確かめてはいません。
 
-中間の kernel を CI で測るには、bpf_load_test の matrix に tag を足し、`privileged.py` の代わりに、`KUNAI_VERIFIER_STRICT` を付けずに `vimto -sudo -kernel :TAG -- go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest` を実行します。
+中間の kernel を CI で測るには、bpf_load_test の matrix に tag を足します。`privileged.py` の代わりに、`KUNAI_VERIFIER_STRICT` を付けずに `vimto -sudo -kernel :TAG -- go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest` を実行します。
 `privileged.py --kernel` は既知の kernel しか受け付けず、基準値のない kernel を失敗にするからです。
 
 ## 未解決の点を挙げる
@@ -162,7 +162,7 @@ v7.1 に入っていて v7.0 に入っていない commit のうち、仕組み�
 - f1606dd0ac49 と b254c6d816e5 は、静的に死んだ分岐を pruning します。
 
 2026-10-08 に、bpf_loop の callback の pruning regression を直す patch が upstream に投稿されました。
-件名は bpf: Fix state pruning regression in bpf_loop() callbacks で、kernel-patches/bpf の #14273、patchwork の series 1181930 にあります。
+件名は bpf: Fix state pruning regression in bpf_loop() callbacks です。kernel-patches/bpf の #14273、patchwork の series 1181930 にあります。
 この patch は f597664454bd を Fixes に持ち、`clean_live_states()` で、読み込みの印が揃っていない状態を飛ばす処理を外します。
 patch の説明によると、SCC の戻り辺を待つ callback の状態で死んだ stack slot が掃除されず、pruning が効かなくなる不具合を直します。
 Fixes の f597664454bd は 7.0 で入った commit なので、6.x の増加とは関係しません。

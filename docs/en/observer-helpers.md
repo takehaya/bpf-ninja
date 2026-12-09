@@ -9,7 +9,7 @@ This page lists those helpers, says what the check rules out and what it does no
 `tryAttachTracingProbe` runs the check before it loads a tracing program.
 Every tracing program that bpf-ninja attaches goes through it:
 
-- the capture programs of `--mode entry` and `--mode exit`, including gated capture, recording and the observers a capture attaches to reloaded programs
+- the capture programs of `--mode entry` and `--mode exit`, including gated capture, recording and the observers that capture attaches to reloaded programs
 - the `--arg-echo` program
 
 The check covers the generated callback subprograms too, because they are part of the same instructions.

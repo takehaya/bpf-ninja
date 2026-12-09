@@ -1,6 +1,6 @@
 # 失敗を診断し、検証と制約を確かめる
 
-`inject-run` は、書き換えに失敗しても loader を止めないことを既定にしています。
+既定では、`inject-run` は書き換えに失敗しても loader を止めません。
 このページでは、hook が付かなかった原因を調べる方法、失敗時の動作を選ぶ flag、書き換えの検証、制約を説明します。
 
 | 目的 | 節 |
@@ -129,7 +129,7 @@ loader のほかのプログラムは、引き続き rule と照合されます�
 ほかの rule では、同じ場合に元のプログラムがロードされます。
 `auto` の rule と、`auto` なしで `calls`、`entry`、`tail_calls` を使う rule がこれに当たります。
 
-次のロードは、`--fail-closed` がなければ、`map` の rule を含むどの rule でも変更なしでロードされ、loader は kernel 自身のエラーと log を受け取ります。
+次のロードは、`--fail-closed` がなければ、`map` の rule を含むどの rule でも変更なしでロードされます。loader は kernel 自身のエラーと log を受け取ります。
 
 - verifier が拒否するプログラムです。試行の log に理由があり errno が上の 5 つ以外である場合と、log が空で errno が `EACCES` または `EINVAL` である場合です。
 - stack の解析が扱えないプログラムです。
@@ -197,7 +197,7 @@ kernel は、2 つの site を一緒では拒否し、それぞれ単独では�
 
 - site を外すのは、ロードできた site にその site だけを加えた試行が拒否された後に限ります。理由は `load: refused in this combination (the kept sites plus this one): MESSAGE` です。MESSAGE は verifier の最後の message で、log を読めなかったときは errno です。この理由は、その site 単独については何も示しません。
 - 変換そのものが書き換えを拒否した試行は、拒否として数えます。kernel の 256 関数を超える場合がその例です。
-- 試行と、[jump の上限](#jump-の上限に当たったときの再試行を知る) の節のやり直しのロードは、プログラムのロード 1 回につき 24 回の検証という予算に数えます。miss を先にする書き換えのロードと、残した書き換えの最後のロードは数えません。そのため、拒否されたロードが最初の書き換えの後に行う検証は、最大 26 回です。
+- 試行と、[jump の上限](#jump-の上限に当たったときの再試行を知る) の節でやり直すロードは、プログラムのロード 1 回につき 24 回の検証という予算に数えます。miss を先にする書き換えのロードと、残した書き換えの最後のロードは数えません。そのため、拒否されたロードが最初の書き換えの後に行う検証は、最大 26 回です。
 - 予算を使い切ると、その時点で残していない site は `load: not kept: the budget of 24 trial loads was used up` として外れます。
 - kernel の拒否以外の理由で試行が失敗すると、それより前に通った試行があっても、再試行はそこで終わります。元のプログラムがロードされ、`--fail-closed` では `EPERM` で失敗します。ロード時の checker が試行の書き換えを拒否した場合がその例です。
 - stderr には、求めた site の数、残した site の数、外した site ごとの理由が出ます。hooks file は、外した site を `skipped` に載せます。
@@ -206,7 +206,7 @@ loader が verifier log を求めていて、書き換えが `ENOSPC` で失敗�
 kernel が verifier の拒否の代わりにこの errno を返した可能性があるためです。
 
 - `inject-run` は、自身の log で書き換えをもう一度ロードします。このロードは予算に数えます。
-- そのロードが拒否されると、その拒否について再試行を行います。
+- そのロードが拒否されると、その拒否について再試行します。
 - そのロードが通ると、loader の log buffer が書き換えには小さすぎることが分かります。元のプログラムが loader の log でロードされ、`refused` の `cause` は `loader_log` になります。kernel 6.4 以降では、kernel がそのロードも `ENOSPC` で拒否することがあります。
 - loader が Linux 7.3 の共通の attribute だけで求めた log は読みません。
 
@@ -220,9 +220,9 @@ kernel が verifier の拒否の代わりにこの errno を返した可能性�
 - 停止中の thread を `BPF_PROG_LOAD` のために再開する直前に、その byte の範囲を decode して検査します。
 
 検査が示すのは、その時点で読んだ byte 列が、試行ロードで得た関数ごとの床と plan に基づく site の対象の下で `pkg/injectcheck` の条件を満たすことです。
-次のことは示しません。
+検査が示さないのは次の点です。
 
-- 検査は tracee の memory を固定しません。読み取りの後、kernel が buffer をコピーする前に、兄弟 thread が命令列の buffer を書き換えることができます。
+- 検査は tracee の memory を固定しません。読み取りの後、kernel が buffer をコピーする前に、兄弟 thread が命令列の buffer を書き換えられます。
 - kernel がプログラムを受け付けること、BTF の意味、fd の同一性、verifier の正しさ、JIT の正しさ、外から attach した observer の動作は示しません。
 
 checker は、間接呼び出しの `callx` 命令をその対象と対応付けできません。
@@ -244,12 +244,12 @@ indirect jump の `BPF_JA|BPF_X` を持つプログラムは書き換えませ�
 ## region validator で書き換えを検査する
 
 `--validate-regions` は、ロード直前の検査が受け付けた書き換えに、2 つ目の検査を加えます。
-検査を行うのは [`tools/regionval`](../../tools/regionval/README.md) の region validator で、`bpf-ninja` の binary に `bpf-ninja regionval` として含まれています。
-validator は、挿入した命令の window ごとに、元のプログラムの動作を保つか、map の lookup の hook が lookup の key と value を受け取るかを判定します。
+検査するのは [`tools/regionval`](../../tools/regionval/README.md) の region validator で、`bpf-ninja` の binary に `bpf-ninja regionval` として含まれています。
+validator は、挿入した命令の window ごとに、元のプログラムの動作を保つかを判定します。map の lookup の hook が lookup の key と value を受け取るかも判定します。
 
 実行の流れは次のとおりです。
 
-- 書き換えをロードする直前に、`inject-run` は capture file を新しい専用の一時 directory に書きます。内容は、検査した元の命令列と書き換え後の命令列、両方のプログラムの関数の record、書き換えの BTF、書き換えが使った stack の床、命令の対応です。
+- 書き換えをロードする直前に、`inject-run` は capture file を新しい専用の一時 directory に書きます。内容は、検査した元の命令列と書き換え後の命令列、両方のプログラムにある関数の record、書き換えの BTF、書き換えが使った stack の床、命令の対応です。
 - 実行中の `bpf-ninja` の image である `/proc/self/exe` を、`regionval --no-async-preempt-off FILE` の引数で実行し、その後 directory を削除します。
 - その directory を読み書きできるのは、`inject-run` を実行している user だけです。
 - 実行中に `bpf-ninja` の file が置き換えられても、validator は変わりません。
@@ -258,7 +258,7 @@ validator は、挿入した命令の window ごとに、元のプログラム�
 
 結果は次のとおりです。
 
-- 検証された書き換えはロードされ、stderr の checker の行の後に `region validator validated windows=N time=Tus` が出ます。
+- 検証された書き換えはロードされ、stderr の checker の行に続いて `region validator validated windows=N time=Tus` が出ます。
 - validator が検証しなかった書き換えは、checker が拒否したときと同じ結果になります。元のプログラムがロードされ、`--fail-closed` ではロードが `EPERM` で拒否されます。validator がエラーで終了したとき、結果以外のものを出力したとき、5 秒を超えて動いたときも同じです。hooks file は、そのロードを `cause` が `checker` の `refused` に載せます。
 - validator は健全ですが完全ではありません。正しい書き換えを検証できないことがあります。挿入した code を window に分けられない書き換えがその例です。そのロードも元のプログラムに戻ります。
 - 検証するのは kernel に送る書き換えだけです。[jump の上限](#jump-の上限に当たったときの再試行を知る) の再試行の後と [site を減らした再試行](#拒否された書き換えを-site-を減らして再試行する) の後の書き換えも検証します。試行ロードは検証しません。
@@ -266,13 +266,13 @@ validator は、挿入した命令の window ごとに、元のプログラム�
 
 検証するロード 1 回につき、validator を 1 回実行します。
 時間は window の数とともに増えます。
-4 から 9 個の window を持つ XDP と tc のプログラムの書き換え 20 個をロードだけで試すと、ロード 1 回の中央値は 9 から 10 ms、最大は 20 ms です。
+4 から 9 個の window を持つ XDP と tc のプログラムの書き換え 20 個をロードだけで試すと、ロード 1 回の中央値は 9 から 10 ms です。最大は 20 ms です。
 保存した書き換えで window が最大 149 個のものでは、検証そのものの時間は最大で約 130 ms です。
 
 ## syscall での止め方を選ぶ
 
 既定では、`inject-run` は target に seccomp filter を入れます。
-入れるのは、target の最初の syscall の終了時です。`execve`、`execveat`、`rt_sigreturn` は最初の syscall に数えません。
+入れるのは、target が最初の syscall を終えたときです。`execve`、`execveat`、`rt_sigreturn` は最初の syscall に数えません。
 
 - filter があると、target が止まるのは、native の `bpf(2)` の `BPF_PROG_LOAD` と `BPF_BTF_LOAD` だけです。command に Linux 7.3 の `BPF_COMMON_ATTRS` flag が付いていても止まります。
 - map の操作などほかの `bpf(2)` の command と、ほかのすべての syscall は、止まらずに動きます。
@@ -317,7 +317,7 @@ filter を使う方法では、子プロセスも kill されます。target の
 ## 等価性の主張とその前提を確かめる
 
 kernel が受け付けた書き換え後のプログラムは、同じ入力と状態に対して、元のプログラムと同じ戻り値、同じ packet への作用、同じ map への作用を与えます。
-この主張は、元のプログラムの動作が、自身のコンパイル後の code、挿入した命令が進める counter、呼び出し先が実行または登録するプログラムの code、時刻のどれにも依存しないことを前提にします。
+この主張は、元のプログラムの動作が、次のいずれにも依存しないことを前提にします。自身のコンパイル後の code、挿入した命令が進める counter、呼び出し先が実行または登録するプログラムの code、時刻です。
 前提の内容は次のとおりです。
 
 - 元のプログラムは、code の address、call stack、branch record をプログラムに返す helper を呼びません。該当するのは `bpf_get_stack`、`bpf_get_stackid`、`bpf_get_task_stack`、`bpf_get_branch_snapshot`、`bpf_get_func_ip`、`bpf_read_branch_records` です。perf counter を返す `bpf_perf_event_read`、`bpf_perf_event_read_value`、`bpf_perf_prog_read_value` も呼びません。
@@ -390,7 +390,7 @@ rule と selector には、次の制約があります。
 hook を置ける場所には、次の制約があります。
 
 - map の呼び出しに hook を付けられるのは、entry 関数の中と、呼び出される subprogram の中です。subprogram では、BTF の引数、呼び出し元、保持されている context の値をすべて証明できる必要があります。
-- `bpf_loop` と `bpf_for_each_map_elem` の callback の中にも付けられます。条件は、entry 関数が自分の frame の中を指す pointer を、どの呼び出しでも同じ offset で渡していることです。その callback は、入口でその pointer を通して entry の context の slot から context を読みます。その site の `ctx_source` は `callback:r2:fp-104` のようになります。これは、callback が pointer を受け取る register と、entry の frame の中の pointer の offset です。
+- `bpf_loop` と `bpf_for_each_map_elem` の callback の中にも付けられます。条件は、entry 関数が自分の frame の中を指す pointer を、どの呼び出しでも同じ offset で渡していることです。その callback は、入口でその pointer を通して entry の context の slot から context を読みます。その site の `ctx_source` は `callback:r2:fp-104` のようになります。これは、callback が pointer を受け取る register と、entry の frame 内にある pointer の offset です。
 - callback の site の hook は、untrusted な pointer を取ります。key が callback 自身の stack にあり、update では value も callback 自身の stack にあるときは例外です。詳細は [arg:untrusted のない kernel でロードする](inject-observers.md#arguntrusted-のない-kernel-でロードする) を参照してください。
 - そのほかの callback と、証明できない site は skip されます。
 - context を保持していない static 関数には、entry から context を渡します。その関数は、入口で context を自分の context の slot に保存します。保存する値は、証明された自分の context 引数か、引数 register の値です。後者では、関数がその register を書き込む前に読まないことと、その関数へのすべての直接の呼び出しが、先に呼び出し元の context の slot からその register へ読み込むことが条件です。呼び出し元の slot は、entry のものか、同じ条件を満たす別の関数のものです。

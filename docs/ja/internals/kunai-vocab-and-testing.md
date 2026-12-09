@@ -65,7 +65,7 @@ CI では、本物の P4 コンパイラによる検査と、Lean の仕様と�
 7. `loadStackCounts` が stack の要素の数の求め方を決めます。
 8. `ProtocolSpec` を組み立て、`resolveStackLayouts` が宣言だけの stack の位置を決めます。
 9. `validateLoadedSpec` が、組み立てた spec を検査します。
-10. `computeSelfValidating` と `computeRequires` が、自己検証の有無と、自己検証で調べる primary の field を計算して保持します。resolver は前者で `DispatchSelfValidating` を選び、codegen は後者で optional な層の有無を調べます。
+10. `computeSelfValidating` と `computeRequires` が、自己検証の有無と、自己検証で調べる primary の field を計算して保持します。resolver は前者で `DispatchSelfValidating` を選びます。codegen は後者で optional な層の有無を調べます。
 
 すべてのファイルを読んだあと、`Load` はファイルをまたぐ検査をします。
 
@@ -88,7 +88,7 @@ resolver と codegen が主に読む項目は次のとおりです。
 | `OptionSegment`、`OptionRegionFault` | option を指す path の 2 番目の部分の名前と、領域の中の失敗の扱いです。 |
 | `File`、`Source` | p4lite の AST 全体と、エラーに使うファイルの path です。 |
 
-`HasVariableLayout` は、parser machine か flag trigger を持つ protocol で真になり、codegen は子の dispatch を layer-entry slot から読むかどうかをこれで決めます。
+`HasVariableLayout` は、parser machine か flag trigger を持つ protocol で真になります。codegen は子の dispatch を layer-entry slot から読むかどうかをこれで決めます。
 
 ### 2.2 2 段の検査を区別する
 
@@ -271,7 +271,7 @@ p4lite は P4-16 の strict subset で、vocab に必要な宣言だけを受け
 
 `make p4c-check` は、同梱の `.p4` が本物の P4 コンパイラで読めることを確かめます。
 `scripts/p4c-check.sh` が `docker/p4c-check` の image を作って実行します。
-image は p4c の版を固定した `p4lang/p4c` を土台にし、`check.sh` がファイルごとに `#include <core.p4>` を先頭に足した写しを `p4test --parse-only --Werror` に渡します。
+image は p4c の版を固定した `p4lang/p4c` を土台にします。`check.sh` がファイルごとに `#include <core.p4>` を先頭に足した写しを `p4test --parse-only --Werror` に渡します。
 通ったファイルは内容の hash で `.p4c-cache` に印を残し、次回は読み飛ばします。
 
 CI の `.github/workflows/p4c-check.yml` は、`.p4`、`pkg/kunai/vocab`、`docker/p4c-check`、`scripts/p4c-check.sh`、workflow 自身が変わったときに同じ検査を実行します。
@@ -322,7 +322,7 @@ filter の前には、set の key の領域の -40 から 16 byte を 0 にし�
 結果は XDP の戻り値で、受理なら `XDP_PASS` です。
 
 packet は `builders.go` の関数が gopacket で組み立てます。
-`Build` は `PacketOpts` に従って Ethernet、VLAN、MPLS、IP、IPv4 と TCP の option、L4、payload を並べ、`BuildGTPU`、`BuildSRv6`、`BuildGRE` などが各 protocol の frame を作ります。
+`Build` は `PacketOpts` に従って Ethernet、VLAN、MPLS、IP、IPv4 と TCP の option、L4、payload を並べます。`BuildGTPU`、`BuildSRv6`、`BuildGRE` などが各 protocol の frame を作ります。
 
 ### 3.3 golden で命令列の変化を見る
 
@@ -359,7 +359,7 @@ vector は、host の種類、式、packet、action、set、期待する判定�
 | それ以外 | コンパイルでき、root があれば packet の判定が Lean と一致することです。 |
 
 host の種類は `specHostCaps` が `Capabilities` に対応させ、`Kunai/Host.lean` の host と揃えています。
-set を宣言した vector では、`specSetSlots` が bpf-ninja と同じ規則で key の slot を割り当て、filter が書いた key を vector の要素と照らします。
+set を宣言した vector では、`specSetSlots` が bpf-ninja と同じ規則で key の slot を割り当てます。filter が書いた key を vector の要素と照らします。
 root があるときは、kunai の stack を 0 で埋めた場合と -1 で埋めた場合の 2 回、同じ vector を流します。
 書く前の slot を読む filter は、2 回の結果が食い違うので見つかります。
 `checkCaptureBound` は、`headers`、`headers+N`、`absolute N` だけの vector で、`MaxCapLen` と packet の長さの小さいほうが Lean の期待と一致することも確かめます。

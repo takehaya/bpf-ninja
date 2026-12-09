@@ -95,7 +95,7 @@ The key is built from the fentry arguments.
   `()` are bash metacharacters, so quotes are required.
 - `arg:` also accepts a member expression such as `key->dport`.
 - `@NAME` is combined with the other `--arg-filter` conditions by AND. You can define several `--set` flags.
-- An argument wider than its key field is an error, because the value would be truncated (for example, a u64 argument for a u32 field).
+- An argument wider than its key field, for example a u64 argument for a u32 field, is an error, because the value would be truncated.
 - `--arg-filter @NAME` works only with `--mode entry` and `--mode exit`. It cannot be combined with `--arg-echo`.
 
 ## Match packet fields (`layer[field in @NAME]` in the DSL)

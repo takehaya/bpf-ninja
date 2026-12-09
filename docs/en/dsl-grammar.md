@@ -55,7 +55,7 @@ quantifier     ::= '?' | '+' | '*' | '{' INT '}' | '{' INT ',' INT? '}'
 Write the predicate before the quantifier. `vlan[tci==100]+` is accepted; `vlan+[tci==100]` is a syntax error. A layer takes only one `[...]`; put several conditions in it separated by commas, as in `[a==1, b==2]`.
 
 The resolver and the code generator enforce these limits:
-- An alternation has 2 to 4 alternatives, cannot be the first layer and cannot take a quantifier, and each alternative needs a Field dispatch from the parent (NoCheck is not allowed). Nested groups are flattened, and the alternatives may have different header sizes.
+- An alternation has 2 to 4 alternatives, cannot be the first layer and cannot take a quantifier, and each alternative needs a Field dispatch from the parent. NoCheck is not allowed. Nested groups are flattened, and the alternatives may have different header sizes.
 - `?` and `*` cannot be the first layer, because they need to peek at the parent's dispatch.
 - A protocol can have at most 2 labels.
 
@@ -92,7 +92,7 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* 6 colon-separated
 | `predicate` (has) | `predicate.go::parsePredicate` (`PredHas` branch) | `[flags has SYN]` *(codegen reject)* |
 | `field-path` (1-part) | `predicate.go::parseFieldPath` | `dport` / `src` |
 | `field-path` (2-part = aux) | `predicate.go::parseFieldPath` | `opt.next_ext` (a field of the GTP auxiliary header) |
-| `field-path` (3/4-part = option) | `predicate.go::parseFieldPath` | `options.MSS.value`, `options.SACK.blocks[0].left` (a stack inside an option is reached through the option) |
+| `field-path` (3/4-part = option) | `predicate.go::parseFieldPath` | `options.MSS.value`, `options.SACK.blocks[0].left`; a stack inside an option is reached through the option |
 
 Operators:
 - `==` and `!=` work on every value type.
@@ -180,7 +180,7 @@ The field-ref shapes, that is, the field accesses you can use in a where clause:
 | `proto.options.valid` / `proto[options.valid]` | `tcp.options.valid`, `tcp[options.valid]` | Bool: whether the declared option region (the IHL of ipv4, the data_offset of tcp, the opt_len of geneve) could be read intact. A broken region does not reject the packet; the layer is treated as having no options (D-029), so use this to drop broken packets. False when the layer is absent |
 | `proto.stack[N].field` | `srv6.segments[0].addr` | The Nth entry of an aux header stack (static index) |
 | `proto.stack[proto.f].field` | `srv6.segments[srv6.last_entry].addr` | Dynamic index (taken from a field of the parent header) |
-| `proto.options.NAME.field` | `tcp.options.MSS.value` | TCP/IPv4 option lookup (`<NAME>` is a declared option) |
+| `proto.options.NAME.field` | `tcp.options.MSS.value` | TCP/IPv4 option lookup; `<NAME>` is a declared option |
 
 | Production | Parser | Example |
 |---|---|---|
@@ -196,7 +196,7 @@ The field-ref shapes, that is, the field accesses you can use in a where clause:
 The `any` and `all` quantifiers:
 - `any(EXPR)` is ∃. It treats the aux header stack reference without an index in EXPR as the iteration variable, and is true when at least one entry of the stack satisfies EXPR.
 - `all(EXPR)` is ∀. It is true when every entry satisfies EXPR.
-- EXPR must contain exactly one stack reference without an index to serve as the iteration variable. Zero or more than one is a parse-time error.
+- EXPR must contain exactly one stack reference without an index; that reference is the iteration variable. Zero or more than one is a parse-time error.
 - The loop is unrolled statically, once per entry of the stack capacity. For a stack whose length comes from the parent, such as SRv6 segments, each iteration has an `iter < parent.last_entry+1` guard, so a walk past the real number of entries cannot match by mistake.
 - For example, `where any(srv6.segments.addr == fc00::1)` means that the path contains that segment. `any` and `all` range only over aux header stacks. The headers of a quantified layer such as `vlan+` are not covered, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a parse-time error.
 
@@ -402,7 +402,7 @@ The grammar does not restrict the root of a `layer-chain`, but in practice:
 
 Exceptions:
 
-- At cgroup-skb and netfilter targets the packet starts at the network header (L3), so the correct chain starts with `ipv4/...` or `ipv6/...` (an `eth` root gives a warning there).
+- At cgroup-skb and netfilter targets the packet starts at the network header (L3), so the correct chain starts with `ipv4/...` or `ipv6/...`. An `eth` root gives a warning there.
 - A short chain is valid when you want to check the generated code for one protocol, for example while you learn to write a vocabulary.
 
 A short chain whose root is not `eth` gives a resolver warning but still compiles.

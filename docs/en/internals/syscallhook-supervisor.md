@@ -111,7 +111,7 @@ To avoid resuming the target with uncertain registers and memory, the supervisor
 
 ## Handle one BPF_PROG_LOAD
 
-This section follows a load that matches a rule, in the order of Figure [-@fig:inject-load-sequence].
+A load that matches a rule is handled in the order of Figure [-@fig:inject-load-sequence].
 
 ### Read the attr and select a rule
 
@@ -168,7 +168,7 @@ The probe runs once per run, and later loads reuse its result.
 `rewriteLoad` does the following inside `guard`, which turns a panic into an error:
 
 1. `listing` lists the map calls and call sites and works out their labels and the fingerprint. The rule's `sites` builds `Drop` from this listing; a load whose listing fingerprint differs from the one the `sites` entries were copied from gets no hooks.
-2. `supplyMapTypes` fills in the types of maps without BTF from the `map_btf` ELF file. It changes only the hook metadata, never a live map: it refuses a live map that already has BTF, a map whose type, sizes or flags differ from the ELF's, and, through `CheckSuppliedMapTypes`, a type that is not data or that contains a special field.
+2. `supplyMapTypes` fills in the types of maps without BTF from the `map_btf` ELF file. It changes only the hook metadata, never a live map. It refuses a live map that already has BTF, a map whose type, sizes or flags differ from the ELF's, and, through `CheckSuppliedMapTypes`, a type that is not data or that contains a special field.
 3. It builds a `LookupRequestRaw` from the rule and sets the floors, the hook form and `MissFirst`.
 4. `injectcheck.Label` labels the original instructions.
 5. `TransformLookupRawGuarded` rewrites. The tail call probe is also called from here.
@@ -184,7 +184,7 @@ With `--validate-regions` it cannot be validated, so it is treated like a checke
 
 `load` loads the rewrite in the loader's place:
 
-1. `loadRewriteBTF` loads the BTF of the rewrite with `BPF_BTF_LOAD` inside the tracee, because an fd held by the supervisor cannot serve as `prog_btf_fd`.
+1. `loadRewriteBTF` loads the BTF of the rewrite with `BPF_BTF_LOAD` inside the tracee, because an fd held by the supervisor cannot be `prog_btf_fd`.
 2. `substituteLoad` writes the instructions, func_info and line_info to the scratch memory and builds a copy of the attr that points to them.
 3. `checkSubstituted` reads back from the tracee the range that `insns` and `insn_cnt` in the attr describe, and `checkLoad` decodes it and checks it with `pkg/injectcheck`.
 4. With `--validate-regions`, `validateSubstituted` runs the region validator and, when it finishes, reads the instructions once more. If the bytes changed, the load is refused.
@@ -292,14 +292,14 @@ The capture side is described in [Capture data path and ringbuf output](../captu
 - The supervisor binds, with `follow.Listen`, the first free slot among the abstract unix sockets `@bpf-ninja/inject-run/<slot>`. Slots run from 0 to 31.
 - The capture connects to every slot and sends the names of the hooks it follows in `hello`. Each side checks with `SO_PEERCRED` that the other runs as root.
 - `announceInjections` calls `Server.Announce` for each load. `Announce` sends `load` to the captures that follow any hook of that program, and waits for every `ack` or for `HoldDeadline`, which is 1 second.
-- The capture attaches its observers and then returns `ack`. Captures serialize follower admission and attach with the lock file `/run/bpf-ninja/follow.lock`, waiting at most 1 second for it, and a capture refuses to follow a program that already has a tracing link it does not hold. The connection of a capture that misses the deadline is closed, and the load goes on.
+- The capture attaches its observers and then returns `ack`. Captures serialize follower admission and attach with the lock file `/run/bpf-ninja/follow.lock`, waiting at most 1 second for it. A capture refuses to follow a program that already has a tracing link it does not hold. The connection of a capture that misses the deadline is closed, and the load goes on.
 
 A failed or late observer attach does not refuse the load, even with `--fail-closed`.
 Abstract sockets are per network namespace, so a capture in another namespace gets no notification and finds the program by watching program IDs.
 
 ## Limits
 
-This section lists the limits that come from how the supervisor is built.
+The limits below come from how the supervisor is built.
 The list for users is in [Diagnostics, checks and limits](../inject-operations.md).
 
 - Only the started process and its threads are instrumented. Child processes are traced but not rewritten.

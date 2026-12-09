@@ -2,7 +2,7 @@
 
 このページは、Kunai のフィルタ式が BPF の命令列になるまでの処理を、`pkg/kunai` のコードに沿って説明します。
 コンパイラを変更する開発者と、その変更をレビューする人が、各段の処理とコードの場所を調べるために使います。
-host が渡すものと受け取るものは [host ABI リファレンス](host-abi-reference.md) に、vocab loader と試験の仕組みは [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) にあります。
+host が渡すものと受け取るものは [host ABI リファレンス](host-abi-reference.md) にあります。vocab loader と試験の仕組みは [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) にあります。
 式の書き方は [`dsl-usage.md`](dsl-usage.md)、文法は [`dsl-grammar.md`](dsl-grammar.md)、型と意味は [`dsl-types.md`](dsl-types.md)、`.p4` の書き方は [`dsl-vocab-authoring.md`](dsl-vocab-authoring.md) を参照してください。
 
 ## 1. 全体の流れをつかむ
@@ -58,8 +58,8 @@ vocab loader の内部、`make p4c-check`、`dsltest` と試験の仕組みは [
 
 ## 2. 字句解析と構文解析を読む
 
-この節は、式を AST にする `lexer` と `parser` の仕組みを説明します。
-parser は protocol 名や field 名を文字列のまま残し、存在するかどうかは resolver が調べます。
+ここでは、式を AST にする `lexer` と `parser` の仕組みを説明します。
+parser は protocol 名や field 名を文字列のまま残します。存在するかどうかは resolver が調べます。
 
 ### 2.1 トークンの種類を知る
 
@@ -183,7 +183,7 @@ capture 節は `parser/capture.go` が読み、複数書くとすべて `Filter.
 
 ## 3. 名前を解決して IR を作る
 
-この節は、`resolve` が AST を vocab に束ね、codegen がそのまま使える IR を作る流れを説明します。
+ここでは、`resolve` が AST を vocab に束ね、codegen がそのまま使える IR を作る流れを説明します。
 型の規則そのものは [`dsl-types.md`](dsl-types.md) にあり、ここでは関数の分担を示します。
 
 ### 3.1 resolver の入口と Options を知る
@@ -248,7 +248,7 @@ protocol 名と同じ label と、同じ label の重複はエラーです。
 すべての層は、label の有無にかかわらず `autoKey` の `<proto>#<Index>` でも登録されます。
 この表が `Program.LabelTable` になります。
 
-lexer は `#` を受け付けないので、式から `<proto>#<Index>` を書くことはできません。
+lexer は `#` を受け付けないので、式から `<proto>#<Index>` は書けません。
 where 節の field path の先頭は `lookupByQualifier` が解決します。
 `labels` にある名前ならその層を返し、protocol 名なら chain にその protocol が 1 つだけで、繰り返さない量化子のときに限ってその層を返します。
 2 つ以上ある場合や繰り返しうる場合は、label を付けるよう案内するエラーになります。
@@ -272,11 +272,11 @@ path は `.` で区切った 2 個から 5 個の部分からなり、形で次�
 `<NAME>` は小文字に直して parser block の out parameter と照合します。
 
 `FieldRef` は `Layer`、primary の `Field`、aux の場合の `Aux`、bit-slice の `Slice` を持ちます。
-`AuxRef` は out parameter の名前、header の名前、層の先頭からの位置、大きさ、gating、field の bit 位置、stack の添字の `StackIndex`、option の中の stack の場合の `OwnerOption` を持ちます。
+`AuxRef` は out parameter の名前、header の名前、層の先頭からの位置、大きさ、gating、field の bit 位置を持ちます。stack の添字の `StackIndex` と、option の中の stack の場合の `OwnerOption` も持ちます。
 
 型の検査は `resolve/typing.go` にあります。
 `checkLiteralWidthShape` は network literal と field の幅が合うことを、`checkBracketIntFit` は整数の値が field の幅に収まることを確かめます。
-`checkArithCondition` は算術式の幅を検査し、`tryDesugarMultiLDXSliceCmp` は 1 回の load で読めない幅の slice の比較を、load の幅ごとの比較の `and` と `or` に書き換えます。
+`checkArithCondition` は算術式の幅を検査します。`tryDesugarMultiLDXSliceCmp` は 1 回の load で読めない幅の slice の比較を、load の幅ごとに比べる `and` と `or` に書き換えます。
 `lintArithCondition` は、`Options.StrictArithLint` のときに桁あふれの疑いをエラーにします。
 型のエラーの文面は `resolve/typing_errors.go` に集めてあり、`typing_errors_test.go` が [`dsl-types.md` §8](dsl-types.md#8-型エラー一覧) の一覧と照合します。
 
@@ -322,7 +322,7 @@ gtp は ipv4 を指す const を持たないので、内側の ipv4 は parser b
 
 ### 3.7 エラーの型と典型的なメッセージを知る
 
-この節は、各段が返すエラーの型、位置の付け方、利用者がよく見るメッセージをまとめます。
+ここでは、各段が返すエラーの型、位置の付け方、利用者がよく見るメッセージをまとめます。
 `.p4` の読み込みで出るエラーは [`dsl-vocab-authoring.md` §9](dsl-vocab-authoring.md#9-loader-と-codegen-が-reject-するもの) にあります。
 
 | 型 | 返す段 | 位置 |
@@ -385,7 +385,7 @@ codegen が `ErrNotImplemented` で返す典型的なメッセージは次のと
 
 ## 4. コード生成の骨格を読む
 
-この節は、`codegen.Gen` の処理順、1 つの層の命令列、レジスタと stack の約束を説明します。
+ここでは、`codegen.Gen` の処理順、1 つの層の命令列、レジスタと stack の約束を説明します。
 
 ### 4.1 codegen.Gen の処理順をたどる
 
@@ -627,7 +627,7 @@ host がどの命令を返すかは [host ABI リファレンス](host-abi-refer
 
 ## 6. 可変長の層を walk する
 
-この節は、繰り返す層と、長さが中身で決まる層の生成を説明します。
+ここでは、繰り返す層と、長さが中身で決まる層の生成を説明します。
 可変長の構造は 2 つに分けて書きます。
 外側に同じ形の header が並ぶ VLAN や MPLS は、別の層として量化子で繰り返します。
 1 つの header の中に要素が並ぶ SRv6 の segment や TCP の option は、protocol の parser block が aux header として読みます。
@@ -783,13 +783,13 @@ inline の 1 回目が無いので、反復の上限は `MAX_DEPTH + 1` で、`p
 同梱の tcp.p4 の entry は `pc.is_zero()` と lookahead の組で分岐するので、Mechanism 8 の counter の扱いも当てはまります。
 
 callback は、kind で分岐する前に `emitDynamicAuxSlotPrelude` を置きます。
-この prelude は kind の byte を読み、読まれる option の kind と一致すれば、その option の dynamic aux slot に現在の cursor を書きます。
+この prelude は kind の byte を読みます。読まれる option の kind と一致すれば、その option の dynamic aux slot に現在の cursor を書きます。
 slot に書く値が kind の byte だけで決まるので、verifier はどの case を通ったかと、どの slot を書いたかの組み合わせを反復ごとに追いません。
 2 つ以上の option を等値で比べる形では、prelude の代わりに `emitAccPrelude` が結果の bit を 1 つの slot に集めます。
 
 walk の中で長さの不正を見つけると、callback は拒否の値を書いて終えます。
 header が長さを宣言する領域の walk では、拒否を `<layer>_malformed_<state>` の landing で受け取ります。
-この landing は R4 を walk の入口に戻し、option の slot を -1 に戻し、option-validity slot を 0 にし、宣言された長さだけ進みます。
+この landing は R4 を walk の入口に戻します。option の slot を -1 に戻し、option-validity slot を 0 にし、宣言された長さだけ進みます。
 宣言された長さそのものの検査は walk の前に残るので、そちらの失敗は拒否です。
 
 #### Mechanism 8 で ParserCounter が数える領域を walk する
@@ -837,7 +837,7 @@ loader は `MAX_DEPTH` を 64 まで受け付けますが、生成器は使う�
 
 ## 7. 上限と生成しない形を確かめる
 
-この節は、型は正しいが生成器が扱わない形と、資源の上限をまとめます。
+ここでは、型は正しいが生成器が扱わない形と、資源の上限をまとめます。
 `ErrNotImplemented` の説明は `codegen/codegen.go` にあり、利用者向けの一覧はこの節と §3.7 です。
 
 ### 7.1 上限と ErrNotImplemented の一覧を引く
@@ -866,7 +866,7 @@ loader は `MAX_DEPTH` を 64 まで受け付けますが、生成器は使う�
 `ScratchBufSize` の打ち切りは仕様には無い制限で、spec の vector `srv6-past-scratch-window` が既知の差として記録しています。
 利用者向けの説明は [`dsl-usage.md`](dsl-usage.md) にあります。
 
-次の式は、上の表の境界の例です。
+次の式は、上の表で示した境界の例です。
 
 ```
 eth/ipv4{1,8}/tcp  # compile できる
@@ -885,7 +885,7 @@ eth/ipv4/tcp capture tcp.flags, ipv4.dst  # ErrNotImplemented
 
 - `pkg/kunai/notimpl_inventory_test.go` の `TestNotImplementedBoundaries` は、文書に書いた上限ごとに、上限を越える式と 1 つ内側の式を並べて確かめます。
 - 同じファイルの `TestDocMarkedDSLExamples` は、`docs/ja/dsl-*.md` のコードブロックで行末に `# compile できる` か `# ErrNotImplemented` を付けた式をコンパイルし、印のとおりになるかを確かめます。
-- Lean の spec が作る vector のうち、`goStatus` が `notImplemented` のものは、Go が `ErrNotImplemented` を返すことを確かめます。
+- Lean の spec が作る vector のうち、`goStatus` が `notImplemented` のものについては、Go が `ErrNotImplemented` を返すことを確かめます。
 
 試験の仕組みは [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md#3-試験の仕組みを使う) にあります。
 
@@ -926,7 +926,7 @@ tracing の host は、この長さだけ packet を scratch に写します。
 - `NeedsRuntimeOffset` が立った層、または量化子の付いた層です。
 - parser machine か flag trigger を持つ層です。alternation では選択肢のどれかがこれに当たる場合です。
 
-それ以外では、alternation の最も長い選択肢で数えた全層の header の長さと、`inferMinCapLenFromWhere` が求めた where 節と角括弧の述語が読む field の末尾の、大きいほうを返します。
+それ以外では、alternation の最も長い選択肢で数えた全層の header の長さを求めます。`inferMinCapLenFromWhere` が求めた where 節と角括弧の述語が読む field の末尾と、この長さのうち大きいほうを返します。
 `eth/vlan[tci==100]` は 18 byte になり、parser machine を持つ ipv4 を含む `eth/ipv4/tcp` は 0 になります。
 `inferFilterMinPrefix` は解析中の panic を受け止めて 0 を返し、標準エラーに理由を書きます。
 

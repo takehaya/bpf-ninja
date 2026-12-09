@@ -2,13 +2,13 @@
 
 set は bpffs に pin された BTF 付きの hash map です。
 map のキーが照合する値そのもので、value は小さな tag です。
-キャプチャ中に entry を追加や削除でき、re-attach は不要です。
+キャプチャ中に entry の追加や削除ができ、re-attach は不要です。
 
 - Linux で BPF map を操作する権限と、書き込み可能な bpffs が必要です。
 - 新しい pin 名を使い、既存の map を上書きしないでください。例にある pin 名を使う場合も、共有ホストでは事前に存在しないか確認してください。
 - 片付けるときは `set list` と `set schema` の結果を保存してから、自分で作成した pin だけを `rm -- "$PIN"` で削除します。
   `set del` は entry を削除するコマンドであり、map の unpin ではありません。
-- 専用の namespace の利用や pin の片付けまでを含む手順は [実行中の更新 recipe](../examples/runtime-sets.md) にあります。
+- 専用の namespace を利用し、pin を片付けるまでを含む手順は [実行中の更新 recipe](../examples/runtime-sets.md) にあります。
 
 ## なぜ set を使うか
 
@@ -202,7 +202,7 @@ sudo bpf-ninja -i eth0 --mode xdp \
 - `set schema PIN` は、bpf-ninja が BTF から読み取ったキーの各フィールドの名前、型、offset と、キーと value の大きさ、`max_entries` を表示します。`set add` に書くフィールド名と、bpftool で直接書き込むときの offset は、この表示に合わせます。
 - value は単一の整数か、`tag` で始まる struct です。struct に追加できるのは `state` (u8) と `max_bytes` (u64) だけです。
 - bpftool などで直接書き込むときは、パディングを 0 で埋めてください。hash はキーの全バイトから計算されるため、パディングが 0 でないと一致しません。
-  `bpf-ninja set add` はこの処理を自動で行います。
+  `bpf-ninja set add` はこの処理を自動で済ませます。
 
 ## resize
 

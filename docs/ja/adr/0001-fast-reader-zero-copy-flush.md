@@ -15,10 +15,10 @@
 
 ## コピーが要る理由を知る
 
-このコピーは意図して入れたもので、コミット #43 の copy packet payload into a per-shard arena to stop batch aliasing で入っています。
+このコピーは意図して入れたものです。コミット #43 の copy packet payload into a per-shard arena to stop batch aliasing で入っています。
 fast-reader の `fastrb.Reader.ReadBatch` は、レコードを走査するループの末尾で consumer position をまとめて進めます。
-呼び出し側の `RunShardsFast` は、`ReadBatch` が返ってから pcap に書き込む `flush` を行います。
-つまり consumer position は flush より前に進むので、position が進んだ時点で kernel からはそのスロットが空いているように見え、producer である BPF が上書きできます。
+呼び出し側の `RunShardsFast` は、`ReadBatch` が返ってから pcap に書き込む `flush` をします。
+つまり consumer position は flush より前に進みます。position が進んだ時点で kernel からはそのスロットが空いているように見え、producer である BPF が上書きできます。
 `add` がコピーせずに `Packet.Data` を ring への参照のまま持つと、flush の時点ではすでに上書きされています。
 そのため、ペイロードを arena へ退避しています。
 
@@ -61,8 +61,8 @@ per-record 処理が律速だという切り分けは正しかったものの、
 
 per-record のスループットをさらに上げるなら、コピーではなく次のものを測ります。
 
-- per-record の固定の処理そのものを軽くすること。たとえば、`ParseRawSample` のフィールドの読み出しと `time.Unix` の変換をバッチ単位に寄せることや、`Packet` 値のコピーを減らすことです。
-- drain と parse/write をパイプラインに分けること。mmap の drain を producer のコアに、パースと書き込みを別のコアに置き、SPSC で受け渡します。reader を別のコアへ逃がす議論は、ここで生きます。
+- per-record の固定の処理そのものを軽くします。たとえば、`ParseRawSample` のフィールドの読み出しと `time.Unix` の変換をバッチ単位に寄せることや、`Packet` 値のコピーを減らすことです。
+- drain と parse/write をパイプラインに分けます。mmap の drain を producer のコアに、パースと書き込みを別のコアに置き、SPSC で受け渡します。reader を別のコアへ逃がす議論は、ここで生きてきます。
 
 ## 関連する資料を読む
 

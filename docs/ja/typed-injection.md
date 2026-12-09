@@ -84,7 +84,7 @@ func Example_cooperativeLoader() {
 |---|---|
 | `ELFSHA256` | 監査した ELF の byte 列の SHA-256 を、64 桁の 16 進数で書きます |
 | `ProgramName` | 変換するプログラムの ELF の symbol です。native の `ebpf.XDP` プログラムでなければなりません |
-| `SitePC` | site の位置を、変換前の平坦化した `ProgramSpec.Instructions` の raw slot の index で示します。`LdImm64` は 2 slot を使い、後ろに付いた subprogram も数えます。ELF の section の offset ではありません |
+| `SitePC` | site の位置を、変換前の平坦化した `ProgramSpec.Instructions` にある raw slot の index で示します。`LdImm64` は 2 slot を使い、後ろに付いた subprogram も数えます。ELF の section の offset ではありません |
 | `HookName` | 生成する関数の名前です。1 から 127 文字の C と BTF の識別子で、collection の命令の symbol、関数の metadata、BTF の `Func` のどれとも重なってはなりません |
 | `Load` | site の命令の `LoadShape` です。`PtrReg` は `R0` で、`Offset` は load の offset です |
 | `Stack` | プログラムの `StackAudit` です |
@@ -92,7 +92,7 @@ func Example_cooperativeLoader() {
 `Transform` が使う `StackAudit` の field は次の 2 つです。
 
 - `LowestOffset` は、プログラムが使う `R10` からの最も負の offset です。pointer の別名を通した access と、呼び出す subprogram の access も含めます。[-512, 0] の範囲でなければなりません。
-- `FrameRounding` は、実行中の kernel が Linux 6.9 以降の JIT の stack の規則を使うと分かっているときだけ 16 にします。0 と 32 は 32 byte の規則を選びます。ほかの値は拒否します。
+- `FrameRounding` は、実行中の kernel が Linux 6.9 以降の JIT で使う stack の規則に従うと分かっているときだけ 16 にします。0 と 32 は 32 byte の規則を選びます。ほかの値は拒否します。
 
 `Frames` と `Source` は、`inject-run` が lookup の変換のために埋める field です。
 
@@ -160,7 +160,7 @@ site より後の命令は 6 slot ずれるので、変換はそれらへの参�
 callback の load は、`BPF_PSEUDO_FUNC` の `LdImm64` です。
 symbolic な callback の load は、定数が -1 で、一致する symbol が 1 つだけである必要があります。
 数値の callback の load は、最初の raw slot の次から数えた符号付き `int32` の offset を持ちます。
-どちらも、entry 以外の、BTF の関数の metadata を持つ命令を指す必要があります。
+どちらも、entry 以外で BTF の関数の metadata を持つ命令を指す必要があります。
 
 ## 出力を確かめる
 
@@ -175,7 +175,7 @@ symbolic な callback の load は、定数が -1 で、一致する symbol が 
 | `InsertedSlots` | 9 です。挿入した 6 slot と、生成した関数の 3 slot の合計です |
 | `AddedBytes` | `InsertedSlots` × 8 です |
 
-checksum の対象は opcode、register、offset、定数で、symbolic な呼び出しと callback の load の定数は -1 のまま数えます。
+checksum の対象は opcode、register、offset、定数です。symbolic な呼び出しと callback の load の定数は -1 のまま数えます。
 BTF、source の行、CO-RE の relocation、map と symbol の参照は対象に含みません。
 そのため checksum は、hook の呼び出しが解決された先を固定せず、kernel がロードするプログラムも特定しません。
 checksum は命令の変化に気づくために記録します。それ以外の source の内容を結び付けるのは `ELFSHA256` です。

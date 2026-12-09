@@ -150,7 +150,7 @@ pop  site=30 value=112 ret=0 flags=0
 - When the queue is full, the program pops the oldest length to make room, but it never pushes the new length again. If the program meant to keep the two most recent lengths, it needed `BPF_EXIST`, which drops the oldest element of a full queue.
 
 The program's actions do not change.
-Every run with the hooks returned `XDP_PASS`, as it does when the loader runs without `inject-run`.
+Every run with the hooks returned `XDP_PASS`, as when the loader runs without `inject-run`.
 
 ## Use the three examples
 

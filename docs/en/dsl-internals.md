@@ -833,7 +833,7 @@ The following constants set the limits of walks and expansions.
 | `DefaultMaxDepth` | 8 | `vocab/model.go` | The iteration limit for protocols that do not declare `<SELF>_MAX_DEPTH`. |
 | `maxDepthCap` | 64 | `vocab/loader.go` | The largest `<SELF>_MAX_DEPTH` the loader accepts. |
 
-The loader accepts a `MAX_DEPTH` of up to 64, but the generator refuses values above the limits above, depending on where they are used.
+The loader accepts a `MAX_DEPTH` of up to 64, but the generator refuses values above these limits, depending on where they are used.
 
 ## 7. Limits and forms that are not generated
 

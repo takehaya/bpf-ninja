@@ -176,9 +176,9 @@ op_a = / または % のとき e₂ ≠ const(0)             ; 静的 div-zero r
 Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>           ; 幅は literal narrow 用。値は 64 bit で計算 (§13.9)。bitwise / shift も同じ結果型
 ```
 
-bitwise / shift 演算 (`&`, `|`, `^`, `<<`, `>>`) も算術と同じ widening 規則に従います。`<<` / `>>` の RHS は概念的にスカラーの shift 量であって、型計算上は他の二項演算と同じ扱いですが、§6.1 末尾のとおり実用上は static literal を推奨します。
+bitwise / shift 演算 (`&`, `|`, `^`, `<<`, `>>`) も算術と同じ widening 規則に従います。`<<` / `>>` の RHS は概念的にスカラーの shift 量です。型計算上は他の二項演算と同じ扱いですが、§6.1 末尾のとおり実用上は static literal を推奨します。
 
-literal narrow では、`Γ ⊢ e₁ : Int<·>` のとき、cmp 相手 field の幅か算術 binop の他方の幅という surrounding context から N を決定し、fit-check (§7) を通します。
+literal narrow では、`Γ ⊢ e₁ : Int<·>` のとき、cmp 相手 field の幅か算術 binop の他方の幅という surrounding context から N を決定します。fit-check (§7) を通します。
 
 ### 12.3 比較
 
@@ -209,7 +209,7 @@ literal narrow では、`Γ ⊢ e₁ : Int<·>` のとき、cmp 相手 field の
 Γ ⊢ cmp(action_keyword, ==, a) : Bool
 ```
 
-`CIDR/Action/Bool` に対する順序付き cmp は rule が存在しないため、型エラーになります。`action` の比較は `action == NAME` の形だけで、`!=` と左右を入れ替えた形は構文にありません (§6.2)。
+`CIDR/Action/Bool` に対する順序付き cmp は rule が存在しないため、型エラーになります。`action` の比較は `action == NAME` の形だけです。§6.2 のとおり、`!=` と左右を入れ替えた形は構文にありません。
 
 ### 12.4 Bool atom と論理結合
 
@@ -406,7 +406,7 @@ L̄ = L_1 · … · L_k
 ⟨alt(L̄), σ⟩ ⇓_P ✗
 ```
 
-`parent_dispatch(p, σ, P)` は、まず直前の header が p 自身で、その header が p の終端の印 (`<SELF>_CHAIN_END_<FIELD>`、MPLS の s-bit = 1) を持つなら miss です。この判定は const の種類より先に行います。それ以外では、親 layer の dispatch const が Field なら親のその field の値で判定し、NO_CHECK なら常に ok、const が無く p が self-validating (parser block が `default: reject` を持つ) なら p のヘッダ自身の検査 (ipv4 の `version == 4` など) で判定します (D-017)。親 const があるうえでヘッダ自身の検査に失敗した場合は miss ではなく [E-Layer-Proto-1-Fail-Pred] です。NO_CHECK の下に `?` / `*` / `{0,m}` を置くことは不在を検出できないため型エラーです。
+`parent_dispatch(p, σ, P)` は、まず直前の header が p 自身で、その header が p の終端の印 (`<SELF>_CHAIN_END_<FIELD>`、MPLS の s-bit = 1) を持つなら miss です。この判定は const の種類より先に行います。それ以外では、親 layer の dispatch const が Field なら親のその field の値で判定します。NO_CHECK なら常に ok です。const が無く、p が self-validating (parser block が `default: reject` を持つ) なら、p のヘッダ自身の検査 (ipv4 の `version == 4` など) で判定します。根拠は D-017 です。親 const があるうえでヘッダ自身の検査に失敗した場合は miss ではなく [E-Layer-Proto-1-Fail-Pred] です。NO_CHECK の下に `?` / `*` / `{0,m}` を置くことは不在を検出できないため型エラーです。
 
 ### 13.5 Quantifier
 
@@ -458,13 +458,13 @@ parent_dispatch(p, σ_i, P) = ok   かつ   ⟨L(1), σ_i⟩ ⇓_P ✗      ; bo
 
 `ended(p, σ)` は、p が MPLS の s-bit のようなスタックの終端を示す印を持つ protocol のとき、σ で最後に取り出した p の header にその印があることを表します。終端の印は vocab の `MPLS_CHAIN_END_S` のような `<SELF>_CHAIN_END_<FIELD>` const で宣言します。印を持たない protocol では常に真です。上限に達して反復を止めた時点で終端の印が無ければ、スタックは quantifier が許すより深いので ✗ になります。dispatch の miss で止まった場合は検査しません。§13.4 のとおり、終端の印を持つ header の次では parent_dispatch が miss になるので、miss で止まったスタックは既に終端しているか、次の header が p ではありません。`?` は `{0,1}` と同じ要求を持ちます。根拠は `spec/lean/DECISIONS.md` の D-024 で、Lean では `chainEnded` / `iterate` / `extractOpt` が対応します。
 
-反復が正常に止まるのは parent_dispatch の miss か上限への到達だけです。dispatch が一致したうえで L(1) が失敗した場合 (bounds 越え、bracket predicate の不成立) は、`?` の case B と同じく skip にはならず、layer 全体が ✗ になります (`spec/lean/DECISIONS.md` D-001, D-005)。したがって `L?` ≡ `L{0,1}` です (`spec/lean/Kunai/Laws.lean: opt_eq_range`)。
+反復が正常に止まるのは parent_dispatch の miss か上限への到達だけです。dispatch が一致したうえで L(1) が失敗した場合 (bounds 越え、bracket predicate の不成立) は、`?` の case B と同じく skip にはなりません。layer 全体が ✗ になります。根拠は `spec/lean/DECISIONS.md` の D-001 と D-005 です。したがって `L?` ≡ `L{0,1}` です。`spec/lean/Kunai/Laws.lean` の `opt_eq_range` がこれを示しています。
 
-実装対応としては、固定長 layer の `+` / `*` / `{n,m>4}` は `pkg/kunai/codegen/bpfloop.go` で `bpf_loop` + bpf2bpf callback として emit し、`{n,m≤4}` は `chain.go` で静的に unroll します。どちらの経路も上限に達したところで終端の印を確かめます。parser machine を持つ可変長 layer (ipv4、ipv6) はどの quantifier でも instance ごとに parser machine を展開し (`genStaticMachineChain`)、open bound は `iterate` の fuel と同じ値である `<PROTO>_MAX_DEPTH` 個の instance に置き換えます。
+実装対応としては、固定長 layer の `+` / `*` / `{n,m>4}` は `pkg/kunai/codegen/bpfloop.go` で `bpf_loop` + bpf2bpf callback として emit し、`{n,m≤4}` は `chain.go` で静的に unroll します。どちらの経路も上限に達したところで終端の印を確かめます。parser machine を持つ可変長 layer (ipv4、ipv6) は、どの quantifier でも instance ごとに `genStaticMachineChain` で parser machine を展開します。open bound は、`iterate` の fuel と同じ値である `<PROTO>_MAX_DEPTH` 個の instance に置き換えます。
 
 ### 13.6 Capture 評価
 
-`eval-captures` は層解決後の chain 状態 ⟨π', α', Λ'⟩ から、各 capture clause を per-clause なバイト範囲に解決します。
+`eval-captures` は、層解決後の chain 状態 ⟨π', α', Λ'⟩ から各 capture clause を clause ごとのバイト範囲に解決します。
 
 ```
 captures : list of (offset_start, offset_end, view)
@@ -523,9 +523,9 @@ inst = この layer の instance (σ' 内)
 ⟨valid, σ'⟩ ⇓_P ok(inst)                     ; ok は §14.4 の aux-extract が返す flag
 ```
 
-`in @name` の layer は必ず抽出される位置に無ければなりません。量化された layer (`?` `*` `+` `{n,m}`) と alternation の member では、key が書かれない経路があるため ill-typed です (D-036)。host は set ごとに key を 1 つ持って 1 回 lookup するので、同じ set を 2 つの predicate から参照する filter と、参照した key を chain 順に各 key の幅で align して並べると host の key buffer の 16 byte に収まらない filter も ill-typed です。仕様が扱うのは scalar set だけで、複合 key の set は対象外です。slice の key は 64 bit 以下か、Int<128> の field 全体を指す `[0:128]` に限ります。65 bit から 127 bit の slice には key の型がないので ill-typed です。
+`in @name` の layer は必ず抽出される位置に無ければなりません。量化された layer (`?` `*` `+` `{n,m}`) と alternation の member では、key が書かれない経路があるため、D-036 のとおり ill-typed です。host は set ごとに key を 1 つ持って 1 回 lookup します。そのため、同じ set を 2 つの predicate から参照する filter も ill-typed です。参照した key を chain 順に各 key の幅で align して並べた結果が host の key buffer の 16 byte に収まらない filter も ill-typed です。仕様が扱うのは scalar set だけで、複合 key の set は対象外です。slice の key は 64 bit 以下か、Int<128> の field 全体を指す `[0:128]` に限ります。65 bit から 127 bit の slice には key の型がないので ill-typed です。
 
-`f` は layer 自身の primary field のほか、where と同じ規則で aux header / 定数 index の stack 要素 (`srv6[segments[0].addr == …]`, `ipv6[exts[1].next_header == 6]`) を指せます (T-FieldAux / T-FieldStackStatic)。読み出しは `load(f, σ', P)` と同じです。この共有を述べた定理が `spec/lean` の `Laws.lean` の `bracket_eq_where` で、filter 全体について accept が一致することを述べた定理が `bracket_iff_where_eval` です。仮定と範囲は定理の docstring にあります。抽出されなかった aux や範囲外の要素は predicate を false にし (D-027 / D-031)、write-back 後の値を見ます (D-032)。index 無しの iterator 形と動的 index は bracket では ill-typed なので、`where` を使います。
+`f` は layer 自身の primary field を指します。where と同じ規則 (T-FieldAux / T-FieldStackStatic) で、aux header / 定数 index の stack 要素 (`srv6[segments[0].addr == …]`, `ipv6[exts[1].next_header == 6]`) も指せます。読み出しは `load(f, σ', P)` と同じです。この共有を述べた定理が `spec/lean` の `Laws.lean` の `bracket_eq_where` です。filter 全体について accept が一致することを述べた定理が `bracket_iff_where_eval` です。仮定と範囲は定理の docstring にあります。D-027 / D-031 のとおり、抽出されなかった aux や範囲外の要素は predicate を false にします。読み出しは、D-032 のとおり write-back 後の値を見ます。index 無しの iterator 形と動的 index は bracket では ill-typed なので、`where` を使います。
 
 ### 13.8 Where 式
 
@@ -613,7 +613,7 @@ op_a ∉ {+, −}: ill-typed                                                 ; �
 ⟨binop(op_a, e₁, e₂), σ⟩ ⇓_P r
 ```
 
-64 bit までの算術は operand の宣言幅にかかわらず Int<64> で行い、`max(width(e₁), width(e₂))` は literal narrow (§7.3 の fit check) にだけ使います。`ipv4.ttl + 1` は ttl = 255 のとき 256 であり、0 には巻き戻りません。64 bit を超える field (ipv6 の src / dst) を含む算術は `+` と `-` だけが定義され、2^128 で巻き戻ります (D-035)。比較は幅に関係なく値どうしの比較です。
+64 bit までの算術は operand の宣言幅にかかわらず Int<64> で行い、`max(width(e₁), width(e₂))` は literal narrow (§7.3 の fit check) にだけ使います。`ipv4.ttl + 1` は ttl = 255 のとき 256 であり、0 には巻き戻りません。64 bit を超える field (ipv6 の src / dst) を含む算術は、`+` と `-` だけが定義されています。結果は D-035 のとおり 2^128 で巻き戻ります。比較は幅に関係なく値どうしの比較です。
 
 ## 14. p4lite parser machine の意味論
 
@@ -711,29 +711,29 @@ aux-extract(p, π, P, α) = ⟨α', true⟩   if ⟨start, 0, α⟩ →* ⟨acce
                         = ⊥            if →* ⟨reject⟩ (それ以外)
 ```
 
-2 番目の場合、その layer は option を 1 つも持たず (途中まで抽出した option も捨てる)、次の layer は宣言長 (header の長さ field から決まる領域の終わり) から始まります。flag (`ok(inst)`) は instance に記録され、`[E-Pred-Valid]` / `[E-W-Valid]` が読みます。`[E-Layer-Proto-1]` の `α'` はこの組の 1 番目です。`⊥` (reject) は親 layer の `[E-Layer-Proto-1-Fail-Pred]` 系統の失敗にマップされます。option 領域を持たない layer、`on_fault=fail` を宣言した layer (bundled vocab では srv6)、領域に入る前の reject は 3 番目の場合です。
+2 番目の場合、その layer は option を 1 つも持ちません。途中まで抽出した option も捨てます。次の layer は宣言長から始まります。宣言長は header の長さ field から決まる領域の終わりです。flag (`ok(inst)`) は instance に記録され、`[E-Pred-Valid]` / `[E-W-Valid]` が読みます。`[E-Layer-Proto-1]` の `α'` はこの組の 1 番目です。`⊥` (reject) は親 layer の `[E-Layer-Proto-1-Fail-Pred]` 系統の失敗にマップされます。3 番目の場合に当たるのは、option 領域を持たない layer です。`on_fault=fail` を宣言した layer (bundled vocab では srv6) も、領域に入る前の reject も同じです。
 
 ### 14.5 §14 が省略している構文と、その意味
 
-bundled の `.p4` は §14.2 の規則に無い構文を使います。`spec/lean/Kunai/Eval/Machine.lean` は次のとおり解釈します (DECISIONS D-025〜D-032)。
+bundled の `.p4` は §14.2 の規則に無い構文を使います。`spec/lean/Kunai/Eval/Machine.lean` は、DECISIONS D-025〜D-032 のとおり次のように解釈します。
 
 | 構文 | 意味 |
 |---|---|
 | `pkt.extract(h)` で `π + \|h\| > \|P\|` | ⊥ |
-| `pkt.advance(N)` / `advance((f − K) ≪ S)` / `advance(lookahead[hi:lo] ≪ S)` | π を進めます。パケット末尾を越えれば ⊥ です。lookahead 駆動の advance は、読んだバイトを越えて進まなければ ⊥ です (D-028)。 |
+| `pkt.advance(N)` / `advance((f − K) ≪ S)` / `advance(lookahead[hi:lo] ≪ S)` | π を進めます。パケット末尾を越えれば ⊥ です。lookahead 駆動の advance は、D-028 のとおり、読んだバイトを越えて進まなければ ⊥ です。 |
 | `c.set(expr)` / `c.decrement(n)` / `c.is_zero()` | counter は自然数です。decrement が残量を超えれば ⊥ です。 |
 | `pkt.lookahead<bit<M>>()` | π から M bit を読みます。末尾を越えれば ⊥ です。 |
 | `@kunai_variable_tail` | extract の直後に `((byte & mask) ≫ shift) × scale − min_total + base` バイトを追加で消費します。scaled 値が `min_total` 未満なら ⊥ です。 |
-| `@kunai_writeback[source, parent]` | aux の byte を、primary header の該当 byte の値として instance に重ねます。後続の dispatch、where、bracket predicate はこの値を見ます (D-032)。Go は値を layer ごとの stack slot に持ち、packet は書き換えません。capture は wire の byte を返します。 |
-| `extract(stack.next)` で `\|stack\| = capacity` | 宣言された領域の中なら、要素を積まずに読み飛ばし、stack に切り詰めの印を付けます。cursor と counter は進みます。`all` はその stack に対して false になり、`any` と index 参照は残った要素だけを見ます。領域の外なら ⊥ です (P-Extract-Stack-Full)。 |
-| `MAX_DEPTH` | 同じか手前の状態への遷移を 1 反復と数え、`MAX_DEPTH` 回で accept します (D-026)。 |
-| lookahead で option の kind byte を読んだ | その option の view を π に置きます。extract しない `parse_sack` / `parse_rr` のための規則です (D-030)。重複は最後が勝ちます。 |
+| `@kunai_writeback[source, parent]` | aux の byte を、primary header の該当 byte の値として instance に重ねます。後続の dispatch、where、bracket predicate は D-032 のとおりこの値を見ます。Go は値を layer ごとの stack slot に持ち、packet は書き換えません。capture は wire の byte を返します。 |
+| `extract(stack.next)` で `\|stack\| = capacity` | 宣言された領域の中なら、要素を積まずに読み飛ばし、stack に切り詰めの印を付けます。cursor と counter は進みます。`all` はその stack に対して false になり、`any` と index 参照は残った要素だけを見ます。領域の外なら ⊥ です。これは P-Extract-Stack-Full の規則です。 |
+| `MAX_DEPTH` | 同じか手前の状態への遷移を 1 反復と数え、D-026 のとおり `MAX_DEPTH` 回で accept します。 |
+| lookahead で option の kind byte を読んだ | その option の view を π に置きます。D-030 の規則で、extract しない `parse_sack` / `parse_rr` のためのものです。重複は最後が勝ちます。 |
 | layer の長さ | `max(宣言長, machine が消費した長さ)` (D-025) |
-| 宣言された option 領域 (ipv4 の IHL、tcp の data_offset、geneve の opt_len) の中で ⊥ | layer は reject されず、領域が空だった場合と同じく option を 1 つも持ちません。chain は宣言長の先へ進みます (D-029)。宣言長そのものが data_offset < 5 のように不正な場合と、領域が packet に収まらない場合は reject です。 |
+| 宣言された option 領域 (ipv4 の IHL、tcp の data_offset、geneve の opt_len) の中で ⊥ | layer は reject されず、領域が空だった場合と同じく option を 1 つも持ちません。chain は D-029 のとおり宣言長の先へ進みます。宣言長そのものが data_offset < 5 のように不正な場合と、領域が packet に収まらない場合は reject です。 |
 
-where 側では、抽出されなかった option や範囲外の stack index を含む atom は false です (D-027, D-031)。`any`/`all` は抽出した要素数を範囲とし、owner-bound stack の要素数は owner の length byte から決めます。
+where 側では、D-027 / D-031 のとおり、抽出されなかった option や範囲外の stack index を含む atom は false です。`any`/`all` は抽出した要素数を範囲とし、owner-bound stack の要素数は owner の length byte から決めます。
 
-壊れた option 領域の扱いは D-029 で決めています。kind 不明、長さ 0、領域の末尾をまたぐ option などで walk が失敗しても、packet は reject されません。その layer は option を持たないものとして扱われ、option を読む atom は抽出されなかった option と同じく false になります。たとえば `not (tcp.options.MSS.value == 1460)` は true です。途中までに見えた option も含めて全部が無いことになります。verdict はその atom が読むものだけで決まり、filter の他の場所で option を参照しているかどうかには依存しません。Go は option を参照しない filter では walk 自体を省き (宣言長だけ進む)、参照する filter では walk が失敗したとき option の slot を不在に戻して宣言長だけ進みます。`on_fault=fail` の layer は、filter がその領域を読まなくても walk を走らせ、壊れていれば reject します。どの layer がこの扱いになるかは、protocol の P4 定義で決まります。header が長さを宣言する領域、つまり counter で区切られた walk を持ち、parser に `@kunai_option_region[on_fault=fail]` が無い layer です。bundled vocab では ipv4 / tcp / geneve が該当します。srv6 は `fail` を宣言しているので、segment list が壊れていれば reject します。壊れた領域そのものは Bool 型の `<layer>.options.valid` で読めます。これはこの扱いになる layer だけに書け、それ以外では型エラーになります。layer が無ければ false です。`where not tcp.options.valid` で壊れた packet だけを、`where tcp.options.valid and …` で壊れた packet を除いて選べます。bracket predicate としても `tcp[options.valid]` と書けます。他の predicate と同じく、layer が dispatch された後に false なら reject し、`?` の layer でも skip にはなりません (D-001)。`ipv4[options.valid]{1,2}` のように繰り返す layer では、instance ごとに評価されます。この atom を書くと、その layer は option を参照しなくても walk が走ります。同じ layer の option の等値比較を 2 つ以上 `and` で並べた式 (accumulator 経路) にも混ぜられます。同じ layer の flag は mask check と一緒に、別の layer の flag は mask check の後で確かめます (vectors `tcp-opts-valid-with-two-options`, `tcp-opts-valid-with-two-options-other-layer`)。
+壊れた option 領域の扱いは D-029 で決めています。kind 不明、長さ 0、領域の末尾をまたぐ option などで walk が失敗しても、packet は reject されません。その layer は option を持たないものとして扱われ、option を読む atom は抽出されなかった option と同じく false になります。たとえば `not (tcp.options.MSS.value == 1460)` は true です。途中までに見えた option も含めて全部が無いことになります。verdict はその atom が読むものだけで決まり、filter の他の場所で option を参照しているかどうかには依存しません。Go は option を参照しない filter では walk 自体を省き、宣言長だけ進めます。参照する filter では、walk が失敗したとき option の slot を不在に戻して宣言長だけ進めます。`on_fault=fail` の layer は、filter がその領域を読まなくても walk を走らせ、壊れていれば reject します。どの layer がこの扱いになるかは、protocol の P4 定義で決まります。header が長さを宣言する領域、つまり counter で区切られた walk を持ち、parser に `@kunai_option_region[on_fault=fail]` が無い layer です。bundled vocab では ipv4 / tcp / geneve が該当します。srv6 は `fail` を宣言しているので、segment list が壊れていれば reject します。壊れた領域そのものは Bool 型の `<layer>.options.valid` で読めます。これはこの扱いになる layer にだけ書けます。それ以外では型エラーになります。layer が無ければ false です。`where not tcp.options.valid` で壊れた packet だけを、`where tcp.options.valid and …` で壊れた packet を除いて選べます。bracket predicate としても `tcp[options.valid]` と書けます。他の predicate と同じく、layer が dispatch された後に false なら reject します。`?` の layer でも D-001 のとおり skip にはなりません。`ipv4[options.valid]{1,2}` のように繰り返す layer では、instance ごとに評価されます。この atom を書くと、その layer は option を参照しなくても walk が走ります。同じ layer の option の等値比較を 2 つ以上 `and` で並べた式 (accumulator 経路) にも混ぜられます。同じ layer の flag は mask check と一緒に確かめます。別の layer の flag は mask check の後で確かめます。vector は `tcp-opts-valid-with-two-options` と `tcp-opts-valid-with-two-options-other-layer` です。
 
 ## 15. 実装との対応 (Soundness sketch)
 
@@ -768,7 +768,7 @@ lemma-style の完全な証明はありません。本書の主目的は、証�
 
 ### 15.3 Proof sketch (各 sub-claim の方針)
 
-§11 と §13 は Lean 4 で実行可能な全域関数として `spec/lean/` に書き直してあります (§15.4)。Codegen soundness と verifier 通過性には機械証明がなく、以下は人間レベルの sketch です。
+§11 と §13 は、§15.4 のとおり、Lean 4 で実行可能な全域関数として `spec/lean/` に書き直してあります。Codegen soundness と verifier 通過性には機械証明がなく、以下は人間レベルの sketch です。
 
 #### Type soundness (resolver、構造帰納)
 
@@ -776,11 +776,11 @@ resolver は AST を root から再帰的に walk します。各 §12 rule に�
 
 | §12 rule | resolver 実装 |
 |---|---|
-| T-FieldPrim / T-FieldAux | `resolve/where.go::resolveQualifiedField`。素の proto 名は chain 内の静的 instance 数が 1 のときだけ束縛し、上限が 1 でない量化 (`{n,m>1}`, `+`, `*`) は複数扱いで ambiguous になります (D-013、`lookupByQualifier`)。`@label` は最後にマッチした instance を指します (D-018)。 |
+| T-FieldPrim / T-FieldAux | `resolve/where.go::resolveQualifiedField`。素の proto 名は chain 内の静的 instance 数が 1 のときだけ束縛します。上限が 1 でない量化 (`{n,m>1}`, `+`, `*`) は複数扱いで ambiguous になります。根拠は D-013 と `lookupByQualifier` です。`@label` は D-018 のとおり最後にマッチした instance を指します。 |
 | T-IntLit + narrow | `resolve/typing.go::checkArithExpr` |
 | T-CmpEq-Int / T-CmpOrd-Int | `resolve/typing.go::checkArithCondition` (経由で `arithCmpTargetBits`) |
 | T-CmpCIDR4 / T-CmpCIDR6 | `resolve/typing.go::checkLiteralWidthShape` |
-| T-Where-Bool-Decay | parser が WAtomArith に書き換えます (parseCmpOrBoolAtom)。 |
+| T-Where-Bool-Decay | parser の parseCmpOrBoolAtom が WAtomArith に書き換えます。 |
 | T-And / T-Or / T-Not | `resolve/where.go::resolveWhere` の `WAnd / WOr / WNot` 分岐 |
 | T-Quant | `resolve/where.go::findQuantTarget` |
 
@@ -810,7 +810,7 @@ codegen は IR ノードを `asm.Instructions` に展開します。サブクレ
 - cmp simulation では、`cmp(e, ==, v) ⇓ b` ⟺ emit された `JEq R3, imm, label` の routing (jump 先 == fallthrough のとき b=true) が一致します。
 - chain step simulation では、`[E-Layer-Proto-1]` の `π' = π + total_bytes` ⟺ emit される `add R4, |hdr|` (`R4` が cursor) が対応します。
 
-これら全部を機械的に証明したい場合は、BPF 命令を非解釈関数で encode する SMT で行う手がありますが、本プロジェクトでは verifier 通過 + dsltest による packet test という経験的検証に依存します。
+これら全部を機械的に証明したい場合は、BPF 命令を非解釈関数で encode する SMT で行う手があります。本プロジェクトでは verifier 通過 + dsltest による packet test という経験的検証に依存します。
 
 #### Verifier acceptance (帰納的構造)
 
@@ -836,4 +836,4 @@ BPF verifier の通過性は kernel に委ねられますが、kunai は次の�
 
 型 OK で Compile も成功するのに kernel verifier が reject しうる形と、codegen の対処は次のとおりです。
 
-- top-level の where が constant-false に評価される filter (`where false` など) では、Gen は layer chain の emit を省き、最小の always-reject program (R2=0 → filter_result) だけを返します (`codegen.go::isConstantFalseCondition`)。chain の bounds check の副作用と到達しない accept tail が組み合わさって、verifier の liveness 検査に引っかかるのを避けるためです。
+- top-level の where が constant-false に評価される filter (`where false` など) では、Gen は layer chain の emit を省き、最小の always-reject program (R2=0 → filter_result) だけを返します。判定は `codegen.go::isConstantFalseCondition` にあります。chain の bounds check の副作用と到達しない accept tail が組み合わさって、verifier の liveness 検査に引っかかるのを避けるためです。

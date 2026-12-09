@@ -102,11 +102,11 @@ IPv4 / IPv6 / MAC は独立した型ではなく、Int<N> の特定 width とし
 
 - 両辺が Int<32> なので、アドレスの ordered cmp を自然に書けます。bracket predicate では `ipv4[dst < 10.0.0.10]`、where 節では `ipv4.dst < 0x0a00000a` と書きます。where 節でアドレスリテラルとの ordered cmp を書くと、parser が拒否します (§8.3)。
 - MAC も Int<48> として、整数と同じ型規則に従います。ただし codegen は 6 byte の field を整数として読みません。`where` に書けるのは MAC リテラルとの `==` / `!=` で、算術や別の field との比較は `ErrNotImplemented` になります (§8.8)。
-- IPv4 とは Int<32> である、MAC とは Int<48> であると説明し直せて、type 系の sort 数が減ります。
+- IPv4 を Int<32>、MAC を Int<48> と説明し直せて、type 系の sort 数が減ります。
 
 ### 3.3 Subtyping
 
-subtype 関係は持ちません。`Int<8> ⊑ Int<16>` のような暗黙ワイドニングは subtype ではなく、§5 の explicit な widening 演算として表現します。これにより次の効果があります。
+subtype 関係は持ちません。`Int<8> ⊑ Int<16>` のような暗黙ワイドニングは、§5 の explicit な widening 演算として表現します。これにより次の効果があります。
 
 - 異幅 cmp が暗黙に通る事故を意図的な widening に置き換えます。
 - subtype 探索が要らないため、型推論が単純になります。
@@ -182,7 +182,7 @@ prefix は `0X`、`0O` とも書けます。`010` のように先頭に 0 を付
 
 parser-time の値域は `[-2⁶³, 2⁶⁴)` です。これを超える数値リテラルは parser でエラーになります。`Int<128>` 文脈 (`ipv6.src` など) でも同じです。
 
-2⁶⁴ 以上の値は型付きリテラル `int<128>(n)` で書きます (D-038)。`n` は 10 進の `[0, 2¹²⁸)` で、空白を挟まずに書きます。
+2⁶⁴ 以上の値は、D-038 のとおり型付きリテラル `int<128>(n)` で書きます。`n` は 10 進の `[0, 2¹²⁸)` で、空白を挟まずに書きます。
 
 ```
 eth/ipv6/tcp where ipv6.src + int<128>(18446744073709551616) == ipv6.dst   # 2⁶⁴ を足す
@@ -246,9 +246,9 @@ parser-time 制約は次のとおりです。
 
 ### 4.4.1 MAC 表記の単一化に関する決定事項
 
-実用上、MAC アドレスには 3 つの慣習表記が流通しています。IEEE / ifconfig / ip-link で使われる colon (`aa:bb:cc:dd:ee:ff`)、Windows や一部 syslog で使われる dash (`aa-bb-cc-dd-ee-ff`)、Cisco IOS で使われる Cisco dot (`aabb.ccdd.eeff`) です。本書はこのうち colon のみを受理します。理由は次のとおりです。
+実用上、MAC アドレスには 3 つの慣習表記が流通しています。IEEE / ifconfig / ip-link では colon (`aa:bb:cc:dd:ee:ff`) が使われます。Windows や一部 syslog では dash (`aa-bb-cc-dd-ee-ff`) が使われます。Cisco IOS では Cisco dot (`aabb.ccdd.eeff`) が使われます。本書はこのうち colon のみを受理します。理由は次のとおりです。
 
-1. lexer の値モード曖昧性を回避するためです。Cisco dot 形式は `aabb.ccdd.eeff` のように `.` を区切り文字に使います。一方、IPv4 リテラルも `.` 区切り (`10.0.0.1`) です。同一トークン内で `.` を 2 用途に分けると、classifier が `aabb.ccdd.eeff` と `10.0.0.1.5` (= 5 oct なので即 reject されますが、先読みコストが要ります) を区別できず、正規表現ベースで解いてもエッジケースが残ります。
+1. lexer の値モード曖昧性を回避するためです。Cisco dot 形式は `aabb.ccdd.eeff` のように `.` を区切り文字に使います。一方、IPv4 リテラルも `.` 区切り (`10.0.0.1`) です。同一トークン内で `.` を 2 用途に分けると、classifier が `aabb.ccdd.eeff` と `10.0.0.1.5` (= 5 oct なので即 reject されますが、先読みコストが要ります) を区別できません。正規表現ベースで解いてもエッジケースが残ります。
 2. dash 形式は構造的に value-byte を使うためです。§4.1 のとおり、`-` は値モードで負数 literal の prefix として既に役割を持ちます。`-aa-bb-..` のような頭から `-` で始まる token を MAC として扱おうとすると、負数判定と衝突します。
 3. canonical form を統一するためです。1 つの形式に絞ることで、filter 文字列を比較・キャッシュ・diff する処理が単純化されます。
 4. 必要なら IDE / wrapper レイヤで変換できるためです。dash / dot 表記を colon に正規化するのは 1 行の置換なので、library 利用者の責務として外側に出します。
@@ -333,7 +333,7 @@ Int<N> ⊓ Int<M> = Int<max(N, M)>           (zero-extension で短い方を拡�
 - `ipv4.dst (Int<32>) < 0x0a000100 (literal)` → literal を `Int<32>` に narrow し、ordered cmp を `Int<32>` で行います。
 - `ipv6.src (Int<128>) == ipv4.dst (Int<32>)` → Int<32> を zero-extend して `Int<128>` に lift します。
 
-DSL の整数はすべて unsigned のため、符号拡張は行いません。
+DSL の整数はすべて unsigned のため、符号拡張はしません。
 
 ### 5.3 widening の適用範囲
 
@@ -353,7 +353,7 @@ Bool 要求文脈は次のとおりです。
 - `not` の operand (`not mpls.s`)
 - `and` / `or` の operand (`mpls.s and ipv4.ttl`)
 - `any(...)` / `all(...)` の inner expression
-- `Bool == Bool` / `Bool != Bool` の operand。片方が Bool のとき、他方も Bool に coerce します。
+- `Bool == Bool` / `Bool != Bool` の operand です。片方が Bool のとき、他方も Bool に coerce します。
 
 例を示します。
 
@@ -365,7 +365,7 @@ Bool 要求文脈は次のとおりです。
 | `where 0` | `false` (literal-Bool fold) |
 | `where 1` | `true` (literal-Bool fold) |
 
-逆方向 (Bool → Int) の coercion は行いません。`true + 1` のような書き方は型エラーです。
+逆方向 (Bool → Int) には coerce しません。`true + 1` のような書き方は型エラーです。
 
 ### 5.5 明示 cast 構文
 
@@ -585,7 +585,7 @@ ordered comparison < not allowed for CIDR (CIDR supports only == and !=)        
 ordered comparison < not allowed for address (address supports only == and !=)                           # resolver (where 句の network literal。bracket では address literal の順序比較を許す)
 ```
 
-parser は LHS-literal / Bool 経路で早期に reject し、resolver は IR boundary で defense in depth として再 reject します。where 節で network literal と ordered cmp を書いた場合は、resolver に届く前に parser が `ordered comparison < not allowed for network literals` を報告します。
+parser は LHS-literal / Bool 経路で早期に reject します。resolver は IR boundary で defense in depth として再 reject します。where 節で network literal と ordered cmp を書いた場合は、resolver に届く前に parser が `ordered comparison < not allowed for network literals` を報告します。
 
 ### 8.4 coercion / kind mismatch
 
@@ -679,13 +679,13 @@ bracket predicate の整数リテラルは 64 bit まで比べられます。`tc
 | `==`, `!=` | ✅ single load | ✅ dual load |
 | `<`, `≤`, `>`, `≥` | ✅ | ✅ bracket と where-arith の両方で使えます (`emitOrderedWireCmp`、`genArithCompare128` の ordered branch)。register pair を上位から辞書式に比べます。 |
 | `+`, `-` | ✅ | ✅ where 経路で、`field op const` と `field op field` の両方に対応します。carry / borrow は stack を経由して渡します。 |
-| `*` | ✅ | ❌ 型エラーです (D-035)。bit-slice で書きます。 |
-| `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | ✅ | ❌ 型エラーです (D-035)。bit slice か CIDR literal で書きます。 |
+| `*` | ✅ | ❌ D-035 のとおり、型エラーです。bit-slice で書きます。 |
+| `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | ✅ | ❌ D-035 のとおり、型エラーです。bit slice か CIDR literal で書きます。 |
 | bit-slice `field[lo:hi]` | ✅ 任意の bit 範囲を single LDX + bswap + shift+mask で読みます。9 byte にまたがるときは LDX を 2 回使います。 | ✅ 端点が byte-aligned のときに限り cmp できます。resolver が AND/OR-chain に desugar します。 |
 
-表の ❌ は型エラー (resolver が拒否) です。型としては well-typed でも codegen が配線していない形 (65〜127 bit の slice) は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術 (`srv6.segments[i].addr`) は primary field と同じに扱います。64 bit 以下の部分式 (幅の狭い field、64 bit までの slice、`tcp.dport * 2`) は 64 bit で計算され、zero-extend されて 128 bit の operand に加わります (`ipv6.src + tcp.dport`)。
+表の ❌ は型エラー (resolver が拒否) です。型としては well-typed でも codegen が配線していない形 (65〜127 bit の slice) は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術 (`srv6.segments[i].addr`) は primary field と同じに扱います。64 bit 以下の部分式 (幅の狭い field、64 bit までの slice、`tcp.dport * 2`) は 64 bit で計算されます。zero-extend された値が 128 bit の operand に加わります。たとえば `ipv6.src + tcp.dport` です。
 
-Literal narrow (§4.1 / §7.3) について、負数を 2's complement で uint64 化したものを含む整数リテラルは、codegen の最終 emit 直前に対象 field の幅 N でマスクされます。`tcp.dport == -1` ⇒ 比較 immediate = `0xffff` (Int<16> narrow) となります。比較に使うのは、こうして得た field 幅の bit パターンです。int32 の immediate に収まる値は immediate で、収まらない値は register に置いて比べます。実装は bracket predicate 用 (`codegen/predicate.go::emitIntPredicate`) と where arith cmp 用 (`codegen/where.go::genArithWithBits`、target bits は両 operand の field 最大幅から計算) の 2 箇所です。二項演算の operand になっているリテラルは、比較全体の幅ではなく隣の operand の幅で fit-check され、その幅に narrow されます。隣もリテラルだけなら 64 bit です (D-009)。`ipv4.ttl + 300 == tcp.dport` は 300 が `Int<8>` に収まらないので型エラー、`tcp.seq == tcp.dport + -1` の `-1` は `0xffff` です。
+Literal narrow (§4.1 / §7.3) では、負数を 2's complement で uint64 化したものを含む整数リテラルを、codegen の最終 emit 直前に対象 field の幅 N でマスクします。`tcp.dport == -1` ⇒ 比較 immediate = `0xffff` (Int<16> narrow) となります。比較に使うのは、こうして得た field 幅の bit パターンです。int32 の immediate に収まる値は immediate で比べます。収まらない値は register に置いて比べます。実装は 2 箇所です。bracket predicate 用は `codegen/predicate.go::emitIntPredicate` です。where arith cmp 用は `codegen/where.go::genArithWithBits` で、target bits は両 operand の field 最大幅から計算します。二項演算の operand になっているリテラルは、比較全体の幅ではなく隣の operand の幅で fit-check され、その幅に narrow されます。隣もリテラルだけなら、D-009 のとおり 64 bit です。`ipv4.ttl + 300 == tcp.dport` は 300 が `Int<8>` に収まらないので型エラーです。`tcp.seq == tcp.dport + -1` の `-1` は `0xffff` です。
 
 ## 10. 関連ドキュメント
 

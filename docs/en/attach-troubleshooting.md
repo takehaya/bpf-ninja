@@ -26,7 +26,7 @@ bpf-ninja never guesses a name or redirects a request to another program.
 
 Some kernels lose tail-call reachability metadata when a static or global BPF subprogram contains `bpf_tail_call` and calls another BPF subprogram, which can make attached JIT code crash even though the program loaded successfully.
 Adding a hook call with `inject-run` can create that shape.
-When a rewrite would introduce the shape into a program that did not have it, `inject-run` runs a native `BPF_PROG_TEST_RUN` probe once without attaching it, and refuses the affected hook sites if the kernel fails the probe or the result is inconclusive; other sites remain available, and the normal failure policy applies when none remain.
+When a rewrite would introduce the shape into a program that did not have it, `inject-run` runs a native `BPF_PROG_TEST_RUN` probe once without attaching it. It refuses the affected hook sites if the kernel fails the probe or the result is inconclusive. Other sites remain available, and the normal failure policy applies when none remain.
 
 Static generated hooks carry the `bpf-ninja:hook` tag and do not run the ordinary translated-instruction context proof.
 Their first argument comes from the context slot reserved below the original function's stack floor, so the capture prints `N generated hook(s): context check rests on the stack floor.` instead.
@@ -56,7 +56,7 @@ If the check cannot be completed, `dead_check_error` is recorded and no dead mar
 - With several distinct `--func` names or several programs, bpf-ninja skips unavailable targets.
   It also skips an individual target when the static-context proof refuses it or the kernel rejects that target's observer, while keeping observers that already attached to other targets.
   It warns with a short reason for each, and prints separate counts for absent functions, external declarations, static-context refusals and observer-load failures on stderr, in a line that starts with `Skipped N target(s):`.
-  When targets are skipped at load time, that is, refused by the static-context proof or by the kernel, it also prints `warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`; this stable key/value line is the script-readable coverage status, and the following `capturing (...)` line names only attached targets.
+  When targets are skipped at load time, that is, refused by the static-context proof or by the kernel, it also prints `warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`. This stable key/value line is the script-readable coverage status, and the following `capturing (...)` line names only attached targets.
   With `--record`, a refused target keeps its pcapng interface slot so that the site IDs of later targets do not change, but its interface name starts with `SKIPPED:`.
 - A name missing from the BTF of some selected programs is skipped without a warning.
   A name missing from every selected program is an error.

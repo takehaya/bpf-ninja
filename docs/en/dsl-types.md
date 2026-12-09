@@ -100,7 +100,7 @@ The literal parser tells `ValIPv4`, `ValIPv6` and `ValMAC` apart, but in the typ
 
 This has these benefits:
 
-- Both sides are Int<32>, so ordered comparisons on addresses are natural: `ipv4[dst < 10.0.0.10]` in a bracket predicate, or `ipv4.dst < 0x0a00000a` in a where clause (in a where clause the parser rejects an ordered comparison with an address literal, §8.3).
+- Both sides are Int<32>, so ordered comparisons on addresses are natural: `ipv4[dst < 10.0.0.10]` in a bracket predicate, or `ipv4.dst < 0x0a00000a` in a where clause. In a where clause, the parser rejects an ordered comparison with an address literal (§8.3).
 - MAC, as Int<48>, follows the same type rules as integers. The code generator, however, does not read a 6-byte field as an integer. In `where` you can compare a MAC field with a MAC literal using `==` / `!=`; arithmetic and comparison with another field give `ErrNotImplemented` (§8.8).
 - IPv4 can be described as Int<32> and MAC as Int<48>, which reduces the number of sorts in the type system.
 
@@ -189,7 +189,7 @@ eth/ipv6/tcp where ipv6.src + int<128>(18446744073709551616) == ipv6.dst   # add
 eth/ipv6/tcp where ipv6.dst - ipv6.src == int<128>(1)                      # small values work too
 ```
 
-`int<128>(n)` does not take its width from the context; it is always `Int<128>`. Arithmetic that contains it is therefore computed in 128 bits (§13.9, `+` and `-` only), and `tcp.dport - int<128>(100)` wraps modulo 2¹²⁸ (not 64 bits). It can appear only inside a where expression, not as the value of a bracket predicate (write `ipv6[src == …]` with an IPv6 literal or a CIDR).
+`int<128>(n)` does not take its width from the context; it is always `Int<128>`. Arithmetic that contains it is therefore computed in 128 bits (§13.9, `+` and `-` only), and `tcp.dport - int<128>(100)` wraps modulo 2¹²⁸ (not 64 bits). It can appear only inside a where expression, not as the value of a bracket predicate. Write `ipv6[src == …]` with an IPv6 literal or a CIDR.
 
 A negative number such as `-1` is narrowed to the context type `Int<N>` in two's complement. In an `Int<16>` context, for example, `-1` ⤳ `0xffff`.
 
@@ -248,7 +248,7 @@ The type is `Int<48>`.
 
 Three notations for MAC addresses are in common use: colon (`aa:bb:cc:dd:ee:ff`), used by IEEE, ifconfig and ip-link; dash (`aa-bb-cc-dd-ee-ff`), used by Windows and some syslog formats; and Cisco dot (`aabb.ccdd.eeff`), used by Cisco IOS. The DSL accepts only the colon form, for these reasons:
 
-1. It avoids an ambiguity in the lexer's value mode. The Cisco dot form uses `.` as its separator, as in `aabb.ccdd.eeff`, and so does an IPv4 literal (`10.0.0.1`). If `.` served two purposes inside one token, the classifier could not tell `aabb.ccdd.eeff` from `10.0.0.1.5` (which has 5 octets and is rejected at once, but only after a costly lookahead), and even a regular-expression approach leaves edge cases.
+1. It avoids an ambiguity in the lexer's value mode. The Cisco dot form uses `.` as its separator, as in `aabb.ccdd.eeff`, and so does an IPv4 literal (`10.0.0.1`). If `.` served two purposes inside one token, the classifier could not tell `aabb.ccdd.eeff` from `10.0.0.1.5` (which has 5 octets and is rejected at once, but only after a costly lookahead). Even a regular-expression approach leaves edge cases.
 2. The dash form collides with value bytes. As §4.1 says, `-` already prefixes a negative literal in value mode. Treating a token that starts with `-`, such as `-aa-bb-..`, as a MAC address would conflict with negative number detection.
 3. It gives one canonical form. With a single notation, comparing, caching and diffing filter strings stays simple.
 4. An IDE or wrapper layer can convert when needed. Normalizing the dash or dot form to colons is a one-line substitution, so it is left to library users.
@@ -267,7 +267,7 @@ Parse-time constraints:
 - The prefix must be in the range of its address family (`/0` to `/32`, or `/0` to `/128`).
 - Nonzero host bits are rejected. `10.0.0.5/24`, for example, is rejected; write `10.0.0.0/24`.
   - The error message guides you with `network would be 10.0.0.0/24` + `(suggestion: 10.0.0.5/32 for the single host)`.
-- `/0`, which matches every address, and the host matches `/32` / `/128` are allowed.
+- `/0`, which matches every address, is allowed, as are the host matches `/32` and `/128`.
 
 The type is `CIDR4` / `CIDR6`.
 
@@ -300,7 +300,7 @@ The type is `Action`.
 
 ## 5. Implicit conversion and widening
 
-This section defines the implicit conversions that take place when literals and integers of different widths are compared or combined.
+Implicit conversions take place when literals and integers of different widths are compared or combined.
 
 ### 5.1 Principal typing of literals
 
@@ -353,7 +353,7 @@ Contexts that require Bool:
 - the operand of `not` (`not mpls.s`)
 - the operands of `and` / `or` (`mpls.s and ipv4.ttl`)
 - the inner expression of `any(...)` / `all(...)`
-- the operands of `Bool == Bool` / `Bool != Bool` (when one side is Bool, the other is coerced to Bool too)
+- the operands of `Bool == Bool` / `Bool != Bool`; when one side is Bool, the other is coerced to Bool too
 
 Examples:
 
@@ -550,7 +550,7 @@ The width of a field is its width after the slice of §3.4 is applied (T-FieldSl
 
 An Action literal can be written only in the form `action == NAME`. In a where clause, `tcp.dport == XDP_DROP` gives `field path "XDP_DROP" must be qualified (e.g. 'ipv4.src' or '<label>.<field>')`; in a bracket predicate, `tcp[dport == XDP_DROP]` gives an error that starts with `predicate value cannot be a bare identifier "XDP_DROP"`.
 
-Since §3.2 absorbs IP and MAC into Int<N>, the rule could simply say that equal widths are fine. The resolver instead uses the kind that the literal parser recognized (IPv4, IPv6 or MAC) to give a more helpful error message, such as `IPv4 address literal needs a bit<32> field; tcp.dport is bit<16>`.
+Since §3.2 absorbs IP and MAC into Int<N>, the rule could say that equal widths are fine. The resolver instead uses the kind that the literal parser recognized (IPv4, IPv6 or MAC) to give a more helpful error message, such as `IPv4 address literal needs a bit<32> field; tcp.dport is bit<16>`.
 
 ## 8. Type errors
 
@@ -685,7 +685,7 @@ The type system uses the same rules for every width, but which operations the co
 
 A ❌ in the table is a type error (the resolver rejects it). A well-typed form that the code generator does not wire up (a slice of 65 to 127 bits) returns `ErrNotImplemented`. `Int<128>` arithmetic on an aux field (`srv6.segments[i].addr`) is handled like a primary field. Subexpressions of 64 bits or less (narrow fields, slices up to 64 bits, `tcp.dport * 2`) are computed in 64 bits and zero-extended when they join a 128-bit operand (`ipv6.src + tcp.dport`).
 
-For literal narrowing (§4.1 / §7.3), an integer literal, including a negative number converted to uint64 in two's complement, is masked to the width N of the target field just before the code generator emits it. `tcp.dport == -1` ⇒ the comparison immediate is `0xffff` (Int<16> narrow). The comparison uses this field-width bit pattern. A value that fits in an int32 immediate is compared as an immediate; a larger value is put in a register first. The masking happens in two places: for bracket predicates (`codegen/predicate.go::emitIntPredicate`) and for where arith comparisons (`codegen/where.go::genArithWithBits`, with the target bits computed from the widest field of the two operands). A literal that is an operand of a binary operation is fit-checked against the width of the operand next to it, not the width of the whole comparison, and narrowed to that width (64 bits when the other operand is also only literals, D-009). `ipv4.ttl + 300 == tcp.dport` is a type error because 300 does not fit in `Int<8>`, and the `-1` in `tcp.seq == tcp.dport + -1` is `0xffff`.
+For literal narrowing (§4.1 / §7.3), an integer literal, including a negative number converted to uint64 in two's complement, is masked to the width N of the target field just before the code generator emits it. `tcp.dport == -1` ⇒ the comparison immediate is `0xffff` (Int<16> narrow). The comparison uses this field-width bit pattern. A value that fits in an int32 immediate is compared as an immediate; a larger value is put in a register first. The masking happens in two places: for bracket predicates (`codegen/predicate.go::emitIntPredicate`) and for where arith comparisons (`codegen/where.go::genArithWithBits`, with the target bits computed from the widest field of the two operands). A literal that is an operand of a binary operation is fit-checked against the width of the operand next to it, not the width of the whole comparison. It is narrowed to that width (64 bits when the other operand is also only literals, D-009). `ipv4.ttl + 300 == tcp.dport` is a type error because 300 does not fit in `Int<8>`, and the `-1` in `tcp.seq == tcp.dport + -1` is `0xffff`.
 
 ## 10. Related documents
 

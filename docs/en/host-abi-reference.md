@@ -266,7 +266,7 @@ The authoritative source is the package doc of `codegen/codegen.go`.
 | R10 | Stack. | Uses the ranges of §7. | Unchanged. |
 
 `Main` does not call bpf2bpf functions.
-The only helper it may call is `bpf_loop`; after the call it reloads R0 and R1, and R4 too during a layer walk, from the ctx on the stack.
+The only helper it may call is `bpf_loop`; after the call it reloads R0 and R1 from the ctx on the stack, and R4 too during a layer walk.
 `TestGolden` in `pkg/kunai/dsltest` checks, for every golden filter, that `Main` does not write R6 to R9 and does not call bpf2bpf functions.
 `TestZeroCapsIsHostAgnostic` in `pkg/kunai` checks that a filter compiled with the zero value of `Capabilities` does not refer to R6 to R9 and does not touch slots shallower than `KunaiStackTop`.
 
@@ -275,7 +275,7 @@ A callback may use R6 and R7 internally, but the BPF calling convention preserve
 
 bpf-ninja's tracing wrapper puts the context in R6, the start of the packet in R7, `orig_len` in R8 and the readable packet length in R9 before it runs the filter.
 R8 keeps `orig_len` across the filter, and it is then written to the capture metadata.
-This contract is the contract of `Hook.PacketPrologue` in `internal/hook`, and [the capture data path](capture-datapath.md) has a table of it too.
+This is the contract of `Hook.PacketPrologue` in `internal/hook`, and [the capture data path](capture-datapath.md) has a table of it too.
 
 ## 7. Share the stack
 

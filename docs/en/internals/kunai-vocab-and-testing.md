@@ -148,7 +148,7 @@ A replaced arm is the same as an arm written with the integer directly.
 
 ### 2.4 Classify consts
 
-A const's name decides its meaning, and `classifyConsts` classifies them.
+A const's name decides its meaning, and `classifyConsts` classifies the consts.
 It first refuses consts with the same name.
 It then calls `classifyConst` for each const, which splits them by whether the name starts with `KUNAI_`.
 
@@ -340,7 +340,7 @@ For a change that is not meant to change the instructions, check that the golden
 
 ### 3.4 Compare with the spec vectors generated from Lean
 
-`spec/lean` is a specification that writes the syntax and semantics of Kunai as Lean 4 functions.
+`spec/lean` is a specification that states the syntax and semantics of Kunai as Lean 4 functions.
 `make lean-gen` produces two JSON files from the Lean evaluator.
 
 | File | Content |

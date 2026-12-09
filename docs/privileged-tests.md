@@ -13,8 +13,9 @@ collide. Do not run another host suite or integration setup concurrently.
 | Kernel matrix | Every `TestBpf*` in internal/program and cmd/bpf-ninja; all tests in internal/attach, internal/capture/..., and pkg/kunai/dsltest | vimto, kernels 6.1/6.6/6.12/6.15/6.18/7.0/7.1/7.2/7.3-rc4 |
 
 The host profile includes `TestLinearHeadClampAtCgroupSKB`,
-`TestVlanUntagAtTCIngress` and `TestBpfVlanWireFrameAtTC` (tagged, untagged and
-QinQ frames over a veth pair, by default and with `--tc-vlan-reinsert`). It also exercises all attach discovery tests. The
+`TestVlanUntagAtTCIngress` and `TestBpfVlanWireFrameAtTC`. These tests cover
+tagged, untagged and QinQ frames over a veth pair, by default and with
+`--tc-vlan-reinsert`. It also exercises all attach discovery tests. The
 matrix includes literal/slice, grouping, IPv6 length, and TCP option tests via
 the complete DSL suite, plus tracing read-window tests with variable headers.
 `python3 scripts/test/privileged.py --kernel 6.12` runs a matrix cell locally.
@@ -24,7 +25,7 @@ baseline or the kernel has no baseline; the host profile only logs the numbers
 (see docs/en/adr/0003-mask-bpf-loop-cursor.md).
 
 After the Go suites and their audit, both profiles build and run the
-[follow scenario](../scripts/test/follow/README.md): a loader under
+[follow scenario](../scripts/test/follow/README.md). A loader under
 `inject-run` replaces a program while a capture runs at its hook, once with
 the load held for the capture, once with polling, and once with a held load
 whose new hook cannot resolve the requested filter member. A fourth case starts
@@ -48,7 +49,7 @@ suite has a fifteen-minute timeout; the matrix job has a twenty-minute timeout.
 The program suite contains bounded three-second negative argument-filter waits,
 so its duration dominates the smaller attach, capture, and DSL suites.
 
-Shell capture tests inspect the **final merged pcap-ng** using the independent
+Shell capture tests inspect the final merged pcap-ng using the independent
 Python reader in `scripts/test/assert_pcap.py`. Packet counts are checked against
 the shutdown summary for unsplit captures; split/capped captures must contain
 packets with the expected length. Action interface names, Ethernet versus raw

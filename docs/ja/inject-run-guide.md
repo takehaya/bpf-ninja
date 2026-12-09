@@ -1,6 +1,6 @@
 # inject-run でロード時に hook を追加する
 
-`bpf-ninja inject-run` は、BPF loader を ptrace の下で起動し、loader がロードする XDP、tc、cgroup_skb、netfilter のプログラムのうち rule で選んだものを、ロードの時点で書き換えます。
+`bpf-ninja inject-run` は、BPF loader を ptrace の下で起動します。loader がロードする XDP、tc、cgroup_skb、netfilter のプログラムのうち rule で選んだものを、ロードの時点で書き換えます。
 書き換えたプログラムは、rule が選んだ場所で hook 関数を呼びます。
 
 | hook を置く場所 | rule の key |
@@ -60,7 +60,7 @@ bpf-ninja -p "$PROG_ID" --func "$HOOK" -c 10 -w hook.pcap
 ## 例で一通りの流れを確かめる
 
 小さな XDP プログラムを使い、map の呼び出しの一覧から hook 付きのロードまでを順に実行します。
-プログラム、loader、observer、rule は [examples/inject-walkthrough](../../examples/inject-walkthrough) にあり、build と実行の command もそこにあります。
+プログラム、loader、observer、rule は [examples/inject-walkthrough](../../examples/inject-walkthrough) にあります。build と実行の command もそこにあります。
 interface には何も attach しません。loader は `BPF_PROG_TEST_RUN` でプログラムを実行します。
 この節の出力は kernel 7.0 の host で記録したもので、長い file path は `prog.c` に縮めています。
 
@@ -112,7 +112,7 @@ char LICENSE[] SEC("license") = "GPL";
 ```
 
 loader は通常の cilium/ebpf のプログラムです。
-`prog.o` をロードしてプログラムの ID を表示し、64、80、96、112 byte の packet を順に使って、1 秒に 1 回プログラムを実行します。
+`prog.o` をロードしてプログラムの ID を表示します。64、80、96、112 byte の packet を順に使って、1 秒に 1 回プログラムを実行します。
 第 2 引数を渡すと、その名前の file が現れるまで workload の開始を待ちます。
 `inject-run` のために loader を変更する必要はありません。
 
@@ -212,7 +212,7 @@ int ninja_seen_peek(struct xdp_md *ctx, u32 site, const __u32 *value, u64 status
 `status` の下位 32 bit には helper の結果が入り、その上には push の flag が入ります。
 pop の hook は helper の後に動くので、helper が書き込んだ値を受け取ります。
 
-この hook で packet を取る手順は [生成した hook で packet を取る](inject-hook-capture.md) に、observer を付けて trace を読む手順は [observer を hook に attach する](inject-observers.md#observer-を-hook-に-attach-する) にあります。
+この hook で packet を取る手順は [生成した hook で packet を取る](inject-hook-capture.md) にあります。observer を付けて trace を読む手順は [observer を hook に attach する](inject-observers.md#observer-を-hook-に-attach-する) にあります。
 
 ## rule file の基本を押さえる
 
@@ -239,7 +239,7 @@ rule file は、rule を並べた JSON の配列です。
 - 1 MiB を超えるものを拒否します。
 
 key の組み合わせの誤りも、ほとんどはこの時点で見つかります。
-どの呼び出しにも一致しない指定などの残りの誤りは、プログラムがロードされるときに初めて分かり、そのロードの injection が失敗します。
+どの呼び出しにも一致しない指定などの残りの誤りは、プログラムがロードされるときに初めて分かります。そのロードの injection が失敗します。
 `program` が一度もロードされない rule については、診断は何も出ません。
 
 `hook_prefix` と `hook` では、省略した key の扱いが違います。
@@ -276,9 +276,9 @@ file の形式は [lookups file を読む](inject-reference.md#lookups-file-を�
 ## 一覧から site を選ぶ
 
 名前を消す方法では、map ごと、または呼び出し先ごとに rule を絞ります。
-1 つの呼び出し先の呼び出しのうち一部だけを残すには、[lookups file](inject-reference.md#lookups-file-を読む) にある label か `pc` の値を `sites` に写します。
+1 つの呼び出し先への呼び出しのうち一部だけを残すには、[lookups file](inject-reference.md#lookups-file-を読む) にある label か `pc` の値を `sites` に写します。
 
-次の例では、`route()` が inline 展開される関数で、`fwd.c` の 41 行目で `bpf_fib_lookup` を呼びます。
+次の例では、`route()` は inline 展開される関数で、`fwd.c` の 41 行目で `bpf_fib_lookup` を呼びます。
 プログラムは `route()` を 2 回呼び、時計も 2 回読みます。
 
 ```json
@@ -306,7 +306,7 @@ inline 展開された 2 つの呼び出しは、同じ label `bpf_fib_lookup@xd
 - 上の例では、map、entry、ほかの呼び出し先の hook は残ります。`bpf_fib_lookup` は pc 97 だけに、`bpf_ktime_get_ns` は pc 130 だけに hook が付きます。
 - ある hook について `only` の項目をすべて消すと、その hook の site はすべて元に戻ります。
 - `except` は、指定した site を外し、残りを保ちます。
-- `sites` は、それがない rule で付かない hook を加えることはありません。外された site は、理由 `not selected by the rule's sites` とともに `skipped` に載ります。
+- `sites` は、それがない rule では付かない hook を加えません。外された site は、理由 `not selected by the rule's sites` とともに `skipped` に載ります。
 
 `sites` には次の制約があります。
 
@@ -374,7 +374,7 @@ skip するのは次の site です。
 
 stack 上限を超えるときに外す順序は決まっています。
 どの rule でも、最初に call hook を外します。
-`auto` はその後、呼び出し元から context を渡される site、callback の中の site、基本の 3 つより下の slot を必要とする site の順に外します。
+`auto` はその後、site を次の順に外します。呼び出し元から context を渡される site、callback の中の site、基本の 3 つより下の slot を必要とする site です。
 最後の種類には、generic hook、update の hook、読み取り専用の value のコピーが当たります。
 それでも上限を超えるときは、map の呼び出しの site をすべて外します。
 `dispatch` を使う rule では、map の呼び出しの site がどれも基本の 3 つより下の slot を必要とするため、その段階で一度にすべて外れます。
@@ -413,16 +413,16 @@ observer を 1 回 attach するだけで、すべてを観測できます。
 ## kernel が書き換えを拒否したときの動作を知る
 
 kernel が書き換え後のプログラムを拒否すると、`inject-run` は試行ロードを繰り返し、ロードできる書き換えが見つかるまで site を減らします。
-外した site は、`load:` で始まる理由とともに `skipped` に載り、そのプログラムのほかの site の hook は残ります。
+外した site は、`load:` で始まる理由とともに `skipped` に載ります。そのプログラムでほかの site に付けた hook は残ります。
 
 ロードできる書き換えが 1 つもないとき、またはロードをまったく書き換えられないときは、元のプログラムが hook なしでロードされます。
 loader のほかのプログラムは、引き続き rule と照合されます。
 ただし、次のロードは元のプログラムに戻さず、`EPERM` で拒否します。
 
-- `--fail-closed` を付けているときの、そのようなロードすべてを拒否します。
+- `--fail-closed` を付けているときは、そのようなロードをすべて拒否します。
 - `map` で site を 1 つ指定した rule のロードのうち、kernel から stack の監査を得られないものを拒否します。
 
 rule に一致して hook なしで終わったロードは、hooks file の `refused` に `cause` と `outcome` とともに載ります。
 target が正常に終了しても、injection が行われたとは限りません。診断か hooks file で確かめてください。
 
-再試行の手順は [拒否された書き換えを site を減らして再試行する](inject-operations.md#拒否された書き換えを-site-を減らして再試行する) に、`EPERM` になる条件の詳細は [元のプログラムに戻る場合と EPERM になる場合を見分ける](inject-operations.md#元のプログラムに戻る場合と-eperm-になる場合を見分ける) にあります。
+再試行の手順は [拒否された書き換えを site を減らして再試行する](inject-operations.md#拒否された書き換えを-site-を減らして再試行する) にあります。`EPERM` になる条件の詳細は [元のプログラムに戻る場合と EPERM になる場合を見分ける](inject-operations.md#元のプログラムに戻る場合と-eperm-になる場合を見分ける) にあります。

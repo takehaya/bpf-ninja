@@ -6,7 +6,7 @@
 `eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7`
 や `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]` のように、同じ TLV リストである
 TCP options から複数の option を問い合わせるフィルタを、eBPF にどう落とすかを扱います。
-TLV options walk の Mechanism 7 の上に乗る codegen の技法で、Mechanism 7 は `dsl-internals.md` §6.5 で説明しています。
+TLV options walk の Mechanism 7 の上に乗る codegen の技法です。Mechanism 7 は `dsl-internals.md` §6.5 で説明しています。
 
 要点を先に述べます。複数の option を 1 個の bit accumulator に畳み、1 本の
 bpf_loop で評価します。素直に書くと verifier に拒否されるので、ループの中で
@@ -15,7 +15,7 @@ cursor と accumulator を毎周 verifier に忘れさせます。この forget 
 ## 1. 何が難しいか
 
 TCP options は、kind、length、payload が並ぶ可変長の TLV です。そのため、parser machine
-の self-loop、つまり `bpf_loop` で歩きます。素直に実装すると次のようになります。
+の self-loop である `bpf_loop` で歩きます。素直に実装すると次のようになります。
 
 - 問い合わせた option ごとに、その option のパケット内のオフセットを専用の stack
   slot に記録します。
@@ -127,7 +127,7 @@ codegen には別に、callback の分岐命令の数を静的に数える tripw
   なので、TCP で書けるものは実質すべて通ります。同じ field の `==` を繰り返すと
   上限を超えることがあります。その場合は、等式の数を挙げたエラーで拒否します。
 - 構造上の上限は約 31 です。`where` の後の `(acc & mask) == mask` を 32 bit の即値で組んで
-  いるためで、組んでいるのは `emitAccMaskCheck` です。32 個以上の bit を使うには、mask をレジスタに
+  いるためです。組んでいるのは `emitAccMaskCheck` です。32 個以上の bit を使うには、mask をレジスタに
   載せる変更が必要です。
 - accumulator を使うのは、length-byte の TLV walk を持ち、異なる option を
   2 種類以上読む layer がちょうど 1 つあるときです。この判定は `accCandidates` が行います。そうした layer が
@@ -135,13 +135,13 @@ codegen には別に、callback の分岐命令の数を静的に数える tripw
   TCP だけなので、2 つになるのは alternation に tcp を 2 回書いたときに限られます。
   alternation は親の dispatch が一致した最初の member を採用し、残りを試さないので、
   2 つ目以降の tcp は一致しません。拒否の理由には resolver の warning と同じ説明である
-  `ir.AlternationShadowText` を使い、option を 1 種類しか読まない先頭の tcp も含めて
+  `ir.AlternationShadowText` を使います。option を 1 種類しか読まない先頭の tcp も含めて
   同じ protocol の member をすべて挙げ、1 つだけ残すよう勧めます。warning が勧める
   `where` の `or` は、ここでは使えません。`or` の下で option を読む項は、walk が畳めない
   ためです。
 - さらに、その layer の option の読み出しが、すべて `<option>.<field> == <const>`
   の形である必要があります。この判定は `buildAccPlan` が行います。読み出しは、bracket の predicate を変換する `predToAtom` の経路でも、
-  `where` の一番外側の AND の項を変換する `eqLeafToAtom` の経路でも構いません。畳んだ bracket の
+  `where` の一番外側にある AND の項を変換する `eqLeafToAtom` の経路でも構いません。畳んだ bracket の
   predicate は `accPlan.folded` に入り、`splitPredicates` はそれを飛ばします。
   同じ layer の `<layer>.options.valid` は、`emitAccMaskCheck` が mask の後で確かめます。
 - `where` の残りの項は `accPlan.rest` にまとめ、mask check の後に通常の
@@ -184,7 +184,8 @@ codegen には別に、callback の分岐命令の数を静的に数える tripw
 - `pkg/kunai/codegen/parser_loop.go` には、cursor の forget と分岐ガードの免除を行う `emitMultiStateCallback` と、
   atom の評価と acc の forget を行う `emitAccPrelude` があります。
 - `internal/program/tcp_accumulator_load_test.go` の `TestBpfTCPAccumulator{XDP,TC}`
-  は、2、3、4、8、14 atom が 6.1 から 7.3-rc4 のすべてのカーネルでロードできることを vimto の matrix で確かめます。
+  は、atom の数が 2、3、4、8、14 の場合に、6.1 から 7.3-rc4 のすべてのカーネルで
+  ロードできることを vimto の matrix で確かめます。
 - `pkg/kunai/dsltest/acc_correctness_test.go` は、forget が実行時の判定結果を
   壊していないことを確かめます。すべて一致すれば match、欠けや不一致があれば reject になります。
 - `pkg/kunai/dsltest/option_bracket_test.go` の `TestBracketTwoOptionAccumulator` は、

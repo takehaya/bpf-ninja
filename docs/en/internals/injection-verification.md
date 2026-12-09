@@ -4,7 +4,7 @@ This page explains what `inject-run` claims about a rewritten program, and which
 There are three checks:
 `pkg/injectcheck`, which runs on every rewrite; `tools/regionval`, which runs with `--validate-regions`; and the kernel verifier at load time.
 The core of the `tools/regionval` decision is written in Dafny and proven sound.
-Use this page when you change the checks or read their results, to see where the boundaries lie between what is proven, the Go code that actually runs, and what is trusted without proof.
+Use this page when you change the checks or read their results, to see where the boundaries lie between what is proven, the Go code that runs, and what is trusted without proof.
 The user-facing description is in [Diagnostics, checks and limits](../inject-operations.md).
 
 ## The structure of the checks
@@ -68,7 +68,7 @@ The hypotheses of the theorem are:
 
 The premises outside the theorem narrow the range over which `inject-run` states the claim:
 
-- `helperPremise` puts outside the premises the helpers that return code addresses or branch records, the helpers that return perf counters, the helpers that call or register a subprogram of the same program as a callback, and the helpers that take a lock the verifier tracks. `bpf_loop` and `bpf_for_each_map_elem` fall under this too.
+- `helperPremise` puts outside the premises the helpers that return code addresses or branch records, those that return perf counters, those that call or register a subprogram of the same program as a callback, and those that take a lock the verifier tracks. `bpf_loop` and `bpf_for_each_map_elem` fall under this too.
 - `denyReason` puts outside the premises the kernel functions for locks and critical sections, the functions that register callbacks, `bpf_throw`, iterators and others. Kernel functions whose prototype takes a callback are outside as well.
 - `PremiseCalls` finds whether the original program calls any of these, and lists their names in `outside_premise` in the hooks file. The claim does not hold for that load.
 - `NotReviewed` finds calls of kernel functions that have no review record in `reviewedKfuncs`, and lists them in `not_reviewed`. No claim is stated for that load.
@@ -161,7 +161,7 @@ The README and the code comments use them, and apart from P6 they also correspon
 | P8 | A wrapper that the lookup helper was moved into | `checkWrapperPrelude`, `checkWrapper` | `site-P8` |
 
 The hooks for `Calls` are handled as call targets.
-`checkCallTarget` checks that a call target comes right after a call of a helper other than the map helpers and `bpf_tail_call`, or of a kernel function; that it does not come right after a helper that takes a callback; that there is no call right before or after it; and that it is not at the start of a function.
+`checkCallTarget` checks that a call target comes right after a call of a helper other than the map helpers and `bpf_tail_call`, or of a kernel function. It also checks that the target does not come right after a helper that takes a callback, that there is no call right before or after it, and that it is not at the start of a function.
 P6 is the shape of `Transform`, the library API that `inject-run` does not use.
 
 ### Effects of inserted instructions on each path
@@ -299,8 +299,8 @@ Figure [-@fig:regionval-windows] shows how T is split into windows, and how the 
 | `passload-P9` | The instructions that pass the context before a call of such a function |
 | `hook-P7` | The body of an inserted hook |
 
-The inserted instructions between two adjacent helper calls serve both as the postlude of the first call and as the prelude of the next.
-The inserted instructions before a call at the start of a function likewise serve as both prologue and prelude.
+The inserted instructions between two adjacent helper calls are both the postlude of the first call and the prelude of the next.
+The inserted instructions before a call at the start of a function are likewise both prologue and prelude.
 Nothing in T marks the boundary, so `splitShared` tries boundaries b from back to front.
 A boundary b is kept when:
 

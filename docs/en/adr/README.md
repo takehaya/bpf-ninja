@@ -14,9 +14,9 @@ Each record starts with a `Status:` line. Its value is one of:
 
 - Adopted: the code is implemented according to this decision.
 - Rejected: considered but not adopted.
-- Superseded: adopted once, then replaced by another decision (write the number of the replacing record).
+- Superseded: adopted once, then replaced by another decision. Write the number of the replacing record.
 
-The body describes the change that was considered and why, the numbers that were actually measured and under which conditions, the decision and its reasons, and the trade-offs and other directions that may matter later.
+The body describes the change that was considered and why, the numbers that were measured and under which conditions, the decision and its reasons, and the trade-offs and other directions that may matter later.
 Decide by measurement, not by guesswork.
 
 ## Record measurements

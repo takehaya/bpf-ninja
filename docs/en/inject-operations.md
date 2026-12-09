@@ -23,7 +23,7 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 ## What happens when a rewrite fails
 
 By default, when the transformation, the metadata, the BTF load, the substituted kernel load or the checker fails, the original program loads unchanged.
-This page calls that failing open.
+That is failing open.
 
 - When no rewrite loads, `inject-run` retries the original syscall with its original arguments. It does the same when the checker cannot read, decode or validate the instructions.
 - It does not retry with another hook form. The only other rewrites it tries are the one after the [jump sequence limit](#retry-at-the-jump-sequence-limit) and those [with fewer sites](#retry-a-refused-rewrite-with-fewer-sites).
@@ -119,7 +119,7 @@ When no rewrite loads, or the load cannot be rewritten at all, the original prog
 The loader's other programs are still matched against the rules.
 With `--fail-closed`, every such load is refused with `EPERM`.
 
-A rule that names its one site with `map` refuses with `EPERM`, even without `--fail-closed`, a load for which the kernel cannot give the [stack audit](inject-reference.md#stack-floor).
+Even without `--fail-closed`, a rule that names its one site with `map` refuses a load with `EPERM` when the kernel cannot give the [stack audit](inject-reference.md#stack-floor).
 These are the cases:
 
 - The program is offloaded.
@@ -332,7 +332,7 @@ The premise in detail:
   - the casts `bpf_cast_to_kern_ctx` and `bpf_rdonly_cast`
   - `bpf_session_cookie`, `bpf_session_is_return` and `__bpf_trap`
 - Kernel functions that return nothing, such as `bpf_ct_release`, are within the premise, although `calls` cannot hook them.
-- Seven helpers depend on the program's code or on counters only through how they are used: `bpf_probe_read_kernel`, `bpf_probe_read_kernel_str`, `bpf_snprintf`, `bpf_snprintf_btf`, `bpf_trace_printk`, `bpf_trace_vprintk` and `bpf_perf_event_output`. The program does not hand the first six an address of its own code or of the kernel stack. The records it sends with `bpf_perf_event_output`, `bpf_trace_printk` and `bpf_trace_vprintk` are compared without the fields the consumer adds to them (stacks, counters, time).
+- Seven helpers depend on the program's code or on counters only through how they are used: `bpf_probe_read_kernel`, `bpf_probe_read_kernel_str`, `bpf_snprintf`, `bpf_snprintf_btf`, `bpf_trace_printk`, `bpf_trace_vprintk` and `bpf_perf_event_output`. The program does not hand the first six an address of its own code or of the kernel stack. The records it sends with `bpf_perf_event_output`, `bpf_trace_printk` and `bpf_trace_vprintk` are compared without the stacks, counters and time that the consumer adds to them.
 - The program does not observe its stack or task memory through typed task or per-CPU pointers.
 - The program does not store pointers to its own code or stack into a map, the packet or an output record. That means the address of a subprogram (`ld_imm64` of a function), and, in a subprogram, the distance from its frame to a caller's frame, which the reserved slots change. Both need `CAP_PERFMON`.
 - The stack slots the tool reserves lie below every access the original program makes. The stack audit checks this before every rewrite.
@@ -391,7 +391,7 @@ These limits apply to where hooks can go:
 - Map calls can also be hooked in `bpf_loop` and `bpf_for_each_map_elem` callbacks, when the entry function passes them a pointer into its own frame, at the same offset at every call. Such a callback loads the context from the entry's context slot through that pointer on entry. Its sites report a `ctx_source` such as `callback:r2:fp-104`: the register the callback receives the pointer in, and the pointer's offset in the entry frame.
 - A callback site's hook takes untrusted pointers, unless its key, and an update's value, are on the callback's own stack. See [Load on kernels without `arg:untrusted`](inject-observers.md#load-on-kernels-without-arguntrusted).
 - Other callbacks, and sites that cannot be proved, are skipped.
-- A static function that holds no context gets one passed down from the entry. On entry it stores the context into its own context slot. The value it stores is its own proved context parameter, or an argument register. In the second case, the function must never read that register before writing it, and every direct call to the function must first load that register from the caller's context slot, which is the entry's or that of another such function.
+- A static function that holds no context gets one passed down from the entry. On entry it stores the context into its own context slot. The value it stores is its own proved context parameter, or an argument register. In the second case, the function must never read that register before writing it. Every direct call to the function must first load that register from the caller's context slot, which is the entry's or that of another such function.
 - Such a site reports a `ctx_source` such as `pass:r5@120,saved-r1@40`: the register and decoded start index of the site's function and of each function above it. `saved-` marks a function that saves its own parameter.
 - The kernel does not check the context that a generated static hook receives. These proofs and the checker are what stand behind it.
 

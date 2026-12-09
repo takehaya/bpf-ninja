@@ -8,7 +8,7 @@ This page covers how filters that query several options from the same TLV list (
 and `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]`.
 It is a codegen technique built on top of Mechanism 7, the TLV option walk, which `dsl-internals.md` §6.5 describes.
 
-In short, several options are folded into one bit accumulator and evaluated in a single
+Several options are folded into one bit accumulator and evaluated in a single
 bpf_loop. The straightforward version is rejected by the verifier, so the loop makes the verifier
 forget the cursor and the accumulator on every iteration. This forget lets the loop converge.
 
@@ -136,7 +136,7 @@ succeeds. §7 lists them.
   An alternation takes the first member whose parent dispatch matched and does not try the rest,
   so the second and later tcp never match. The reason given for the refusal is the same explanation as the resolver's warning,
   `ir.AlternationShadowText`: it lists every member of the same protocol, including a leading tcp
-  that reads only one kind of option, and recommends keeping just one. The `or` in `where` that the warning
+  that reads only one kind of option, and recommends keeping only one. The `or` in `where` that the warning
   recommends cannot be used here, because the walk cannot fold terms that read options under an `or`.
 - On top of that, every option read of that layer must have the form `<option>.<field> == <const>`.
   `buildAccPlan` decides this. A read may come through `predToAtom`, which converts a bracket predicate, or through

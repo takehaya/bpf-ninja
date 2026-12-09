@@ -81,7 +81,7 @@ hook に attach した observer の状態は観測に含めません。
 
 ## pkg/injectcheck の入力を知る
 
-`pkg/injectcheck` の `Check` は、2 つの命令列と、信頼しないヒントと、信頼する入力を受け取ります。
+`pkg/injectcheck` の `Check` は、2 つの命令列、信頼しないヒント、信頼する入力を受け取ります。
 実装は [pkg/injectcheck](../../../pkg/injectcheck/) にあり、英語と日本語の [README](../../../pkg/injectcheck/README.ja.md) が形式の詳細を示します。
 
 ```go
@@ -105,7 +105,7 @@ func Check(in, out asm.Instructions, c Certificate, premises Premises) (Counts, 
 | `Site` | 元の命令 index です。entry hook では -1 です |
 | `When` | hook を呼ぶ結果の条件です。`hit`、`miss`、`any`、`error` のどれかです |
 | `Hook` | hook の本体の開始 index です |
-| `Ctx` | callee の frame の context の在りかです。register、slot、callback の `{param, arg}`、引き渡しの `pass` の列のどれかです |
+| `Ctx` | callee の frame にある context の在りかです。register、slot、callback の `{param, arg}`、引き渡しの `pass` の列のどれかです |
 | `Args` | hook が `r1` から順に受け取る役割です |
 | `SitePC` | `site` 引数の即値です |
 | `ArgReg` | call hook の `arg` の register です |
@@ -133,7 +133,7 @@ func Check(in, out asm.Instructions, c Certificate, premises Premises) (Counts, 
 | 5 | `findGaps` | 挿入した命令を、直後の元の命令ごとの gap にまとめます。hook が gap を分けることはありません |
 | 6 | `contextPremises` | callback と引き渡しの前提を元の命令列から導き直し、床が合うことを確かめます |
 | 7 | `claimContextCode` | 引き渡しの関数の先頭の store、呼び出しの前の load、callback の先頭の load と store を、前提どおりの形で gap から取ります |
-| 8 | `claimPreludes` | wrapper の site の 1 命令の prelude と、helper の site の prelude を gap の末尾から取ります。helper の site の prelude は、許される spill の形のどれかと完全に一致する必要があります |
+| 8 | `claimPreludes` | wrapper の site にある 1 命令の prelude と、helper の site の prelude を gap の末尾から取ります。helper の site の prelude は、許される spill の形のどれかと完全に一致する必要があります |
 | 9 | `liveness` | 元の CFG で register の liveness を求めます |
 | 10 | `compareOriginals` | すべての元の命令が、分岐の offset を除いて変わらず残ります。分岐は元の対象の prelude か関数の先頭に着地し、直接の stack 参照は床より下にありません。CO-RE、kconfig、kfunc、ksym の metadata の同一性も変わりません |
 | 11 | `checkRegions` | entry の領域と、元の命令ごとの postlude を検査します |
@@ -151,7 +151,7 @@ func Check(in, out asm.Instructions, c Certificate, premises Premises) (Counts, 
 |---|---|---|---|
 | P1 | entry の context spill、entry hook と dispatch の引数、`r1` の復元 | `checkEntry` | `prologue-P1` |
 | P1b | 同期 callback の先頭での context の load と store | `callbackFrames`、`claimCallbackPrologues` | `prologue-P1b` |
-| P1c | callee の frame の context の初期化と、context を引き渡す関数の先頭の store と呼び出しの前の load | `prelude.withCtx`、`passFrames`、`claimPassStores`、`claimPassLoads` | `site`、`prologue-P9`、`passload-P9` |
+| P1c | callee の frame にある context の初期化と、context を引き渡す関数の先頭の store と呼び出しの前の load | `prelude.withCtx`、`passFrames`、`claimPassStores`、`claimPassLoads` | `site`、`prologue-P9`、`passload-P9` |
 | P2 | lookup の spill と、結果で分岐する postlude | `checkBefore`、`checkAfter` | `site` |
 | P3 | update と delete の spill と postlude | `checkBefore`、`checkAfter` | `site` |
 | P4 | tail call の spill と、失敗したときの postlude | `prelude.tailCallVariants`、`checkAfter` | `site-P4` |
@@ -161,18 +161,18 @@ func Check(in, out asm.Instructions, c Certificate, premises Premises) (Counts, 
 | P8 | lookup の helper を移した wrapper | `checkWrapperPrelude`、`checkWrapper` | `site-P8` |
 
 `Calls` の hook は call target として扱います。
-`checkCallTarget` は、call target が map helper と `bpf_tail_call` 以外の helper か kernel 関数の直後にあり、callback を取る helper の直後ではなく、前後に呼び出しがなく、関数の先頭でもないことを確かめます。
+`checkCallTarget` は、call target が map helper と `bpf_tail_call` 以外の helper か kernel 関数の直後にあることを確かめます。callback を取る helper の直後でないこと、前後に呼び出しがないこと、関数の先頭でないことも確かめます。
 P6 は、`inject-run` が使わないライブラリ API の `Transform` の形です。
 
 ### 経路ごとに挿入した命令の作用を追う
 
-`checkAfter` は、site の postlude のすべての経路を記号的にたどります。
+`checkAfter` は、site の postlude にあるすべての経路を記号的にたどります。
 実装は [effects.go](../../../pkg/injectcheck/effects.go) にあります。
 状態は register と stack の slot が持つ値の名前で、helper の結果、context、entry の値を区別します。
 
 - postlude の最初で `r0` を result slot に保存し、最後に戻す形を `checkSaveRestore` が確かめます。tail call は例外で、`RET_VOID` の規約により `r0` は読めません。
 - 分岐と呼び出しの数を `checkStructure` が確かめます。lookup は結果の分岐が 1 つで、hook の呼び出しが 1 つか 2 つです。ほかの helper は呼び出しが 1 つで、分岐は 1 つまでです。tail call と call target の postlude は分岐を持ちません。
-- store は result slot への保存か、lookup の value の写しの組だけで、床の下に収まる必要があります。
+- store は result slot への保存か、lookup の value を写す組だけで、床の下に収まる必要があります。
 - load の宛先は `r0` から `r5` で、`r0` への load は最後の復元だけです。
 - ALU は `r1` から `r5` だけに書き、mov、and、lsh、or、床の下を指す frame pointer の加算だけを許します。
 - 分岐は前向きで postlude の中に着地し、guard は `r0` と 0 の比較だけです。lookup は 64 bit の `==` か `!=`、ほかの helper は 32 bit の `s>=` です。
@@ -269,7 +269,7 @@ regionval の package は module のほかの package を import せず、`TestI
 
 ### 命令列を window に分ける
 
-`Analyze` は、構造の検査を行い、書き換え後の命令列 T を window に分けます。
+`Analyze` は、構造を検査し、書き換え後の命令列 T を window に分けます。
 実装は [layout.go](../../../tools/regionval/layout.go) にあります。
 どの段階でも失敗すると、load は検証されず、`structure.failed_stage` に段階の名前が入ります。
 
@@ -283,7 +283,7 @@ regionval の package は module のほかの package を import せず、`TestI
 | `windows` | 元の命令の間の挿入した命令を window に分けられます |
 | `calls` | 挿入した関数への呼び出しは関数の先頭に向かい、許された場所から出ます。挿入した命令は、ちょうど 1 つの window に属します |
 
-図[-@fig:regionval-windows]は、T を window に分ける様子と、隣り合う helper 呼び出しの間の挿入した命令の分け方を示します。
+図[-@fig:regionval-windows]は、T を window に分ける様子と、隣り合う helper 呼び出しの間に挿入した命令の分け方を示します。
 
 ![T を window に分ける様子と、隣り合う呼び出しの間の分け方](../../figures/svg/regionval-windows.svg){#fig:regionval-windows width=130mm}
 
@@ -291,7 +291,7 @@ window の種類は `windowKind` が決め、種類ごとに確かめる義務�
 
 | `core_kind` | window |
 |---|---|
-| `site` | helper か kfunc の呼び出しの前後の挿入した命令と、その呼び出しです |
+| `site` | helper か kfunc の呼び出しの前後にある挿入した命令と、その呼び出しです |
 | `site-P4` | `bpf_tail_call` の前後です。`r0` の義務はありません |
 | `site-P8` | `call W` の前の命令と `call W` です。W の本体を 2 つ目の frame として含めます |
 | `prologue-P1` | プログラムの入口の prologue です |
@@ -300,8 +300,8 @@ window の種類は `windowKind` が決め、種類ごとに確かめる義務�
 | `passload-P9` | そのような関数を呼ぶ前に context を渡す命令です |
 | `hook-P7` | 挿入した hook の本体です |
 
-隣り合う 2 つの helper 呼び出しの間の挿入した命令は、前の呼び出しの postlude と次の呼び出しの prelude を兼ねます。
-関数の先頭の呼び出しの前の挿入した命令も、prologue と prelude を兼ねます。
+隣り合う 2 つの helper 呼び出しの間に挿入した命令は、前の呼び出しの postlude と次の呼び出しの prelude を兼ねます。
+関数の先頭にある呼び出しの前の挿入した命令も、prologue と prelude を兼ねます。
 T の中にはその境目を示すものがないので、`splitShared` が境目 b を後ろから前へ順に試します。
 b を残す条件は次のとおりです。
 
@@ -319,7 +319,7 @@ window ごとに、2 つの core が判定を出します。
 判定は Dafny の core のもので、Go の core は規則の名前と理由を出します。
 
 Go の core は [core](../../../tools/regionval/core/) にあります。
-`Explore` は、window のすべての構文上の経路を、分岐の条件が成り立つかに関係なくたどります。
+`Explore` は、window にあるすべての構文上の経路を、分岐の条件が成り立つかに関係なくたどります。
 値は記号の項で、項の比較は構造の一致です。
 同じ値でも書き方の違う項は等しくないと判定するので、その場合は検証しない側に倒れます。
 経路は 1024 本まで、1 本の経路は 4096 命令までです。
@@ -349,7 +349,7 @@ Dafny の core は [dafny/src](../../../tools/regionval/dafny/src/) にありま
 `Checker.Validate` は、window の byte と、window の種類ごとの `Spec` を受け取り、`Validated` か理由付きの `NotValidated` を返します。
 `Api.dfy` の `SiteSpec`、`TailSiteSpec`、`WrapSiteSpec`、`EntryPrologueSpec`、`CallbackPrologueSpec`、`PassPrologueSpec`、`PassLoadSpec`、`HookBodySpec` が、種類ごとの `Spec` です。
 `dafny/contract` の `Validate` は、`Checker.Validate` が見ない条件を先に確かめ、種類に合う `Spec` を選びます。
-hook の呼び出しの対象、`site-P4` の中心が `bpf_tail_call` であること、`P9` の register と `S10` の liveness、register の書き込みの規則がその条件です。
+その条件は、hook の呼び出しの対象と、`site-P4` の中心が `bpf_tail_call` であることです。`P9` の register と `S10` の liveness、register の書き込みの規則も条件です。
 Dafny の core は、分岐を window ごとに 10 個までに制限し、`call W` の前の命令がすべて `r4` だけに書くことを要求します。
 Go の core だけが検証した window は検証されず、規則は `dafny` になります。
 
@@ -384,7 +384,7 @@ Dafny の 2 つの定理と、それが Go のコードとどう関係するか�
 
 ### window の健全性の定理を読む
 
-`Soundness.Soundness` は、`Checker.Validate(raw, sp)` が `Validated` を返すなら、どの入口の register、どの stack、どの oracle の値、十分な fuel についても、window の実行が `ObligationsHold` を満たすことを示します。
+`Soundness.Soundness` は、`Checker.Validate(raw, sp)` が `Validated` を返すなら、window の実行が `ObligationsHold` を満たすことを示します。どの入口の register、どの stack、どの oracle の値、十分な fuel についても成り立ちます。
 `sp` が wrapper の site なら、実行は W の本体を 2 つ目の frame として含む `RunWrap` です。
 義務は `Obligations.dfy` が述べます。
 
@@ -428,7 +428,7 @@ Go で動くのはその翻訳なので、翻訳が意味を保つこと、Dafny
 `make dafny-check-gen` は、commit した `gen-go` が新しい翻訳と一致することを確かめますが、翻訳の正しさは確かめません。
 `dafny/sim` の証明は Go に翻訳せず、実行時には動きません。
 
-2 つの記号の解釈器と、具体の解釈器が 2 つあり、test で互いを照合します。
+記号の解釈器が 2 つと、具体の解釈器が 2 つあり、test で互いを照合します。
 
 - `dafny/xcheck` は、手で書いた window と `testdata` のすべての window で 2 つの core の判定が一致することを要求し、Dafny の具体の意味と `interp` を乱数の入力で比べます。
 - `interp` は、RFC 9669 から独立に書いた具体の解釈器です。乱数の window と `testdata` の window を記号と具体の両方で実行し、経路、register、stack、未知の値の数が一致することを要求します。
@@ -445,7 +445,7 @@ CI では、`regionval` の workflow が `tools/regionval` か `go.mod` と `go.
 
 | 分類 | 信頼するもの |
 |---|---|
-| 検査の入力 | 試行ロードの verifier の stack の報告から作った床です。capture の BTF から読む元の関数の名前です。hook の引数の名前 `key` と `value` と、`value` が指す型の大きさです。`pkg/injectcheck` の plan の target です |
+| 検査の入力 | 試行ロードで verifier が報告する stack から作った床です。capture の BTF から読む元の関数の名前です。hook の引数の名前 `key` と `value` と、`value` が指す型の大きさです。`pkg/injectcheck` の plan の target です |
 | 元のプログラム | verifier を通る BPF で、helper の後で `r1` から `r5` を書く前に読みません。定理の前提を満たします |
 | 仕様 | `Semantics.dfy` と `Bits.dfy` の命令の意味と decoder、`Obligations.dfy` の義務、`Model.dfy` の実行の意味、`Api.dfy` の種類ごとの `Spec` です。`Spec` が種類にとって十分かは証明の外です |
 | 呼び出し規約 | helper は `r0` に結果を入れ、`r1` から `r5` を未定義にし、`r6` から `r10` を保ち、床より上の stack だけに書きます。lookup は `r4` を読みません。hook と wrapper の呼び出しは呼び出し元の `r6` から `r10` と stack を保ちます |

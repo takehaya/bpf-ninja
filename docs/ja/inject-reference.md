@@ -1,6 +1,6 @@
 # inject-run のリファレンスを引く
 
-このページは、`inject-run` のコマンドライン、rule の key、stack の床、hook の名前、hooks file、lookups file、ロード済みのプログラムの map の一覧を、項目ごとに示します。
+このページは、`inject-run` のコマンドライン、rule の key、stack の床、hook の名前を、項目ごとに示します。hooks file、lookups file、ロード済みのプログラムの map の一覧も、項目ごとに示します。
 手順は [inject-run でロード時に hook を追加する](inject-run-guide.md) を、診断と制約は [失敗を診断し、検証と制約を確かめる](inject-operations.md) を参照してください。
 
 ## コマンドラインを指定する
@@ -37,13 +37,13 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 設定は rule を並べた JSON の配列です。
 `inject-run` は、未知の key、配列の後ろの余分なデータ、空の配列、同じ `program` に対する内容の違う 2 つの rule、1 MiB を超える file を、target の起動前に拒否します。
 下の表に対する誤りの多くも、このときに見つけます。
-一致する呼び出しのない指定のような残りの誤りは、プログラムがロードされたときに初めて分かり、そのロードの injection が失敗します。
+一致する呼び出しのない指定のような残りの誤りは、プログラムがロードされたときに初めて分かります。そのロードの injection が失敗します。
 `program` が一度もロードされない rule については、診断は何も出ません。
 
 | Key | 型 | 既定 | 意味 | 制約 |
 |---|---|---|---|---|
 | `program` | string | 必須 | 書き換えるプログラムです。kernel のプログラム名か、entry 関数の名前で指定します。 | kernel のプログラム名は 15 文字までです。関数名はそれより長くても構いません。1 つのプログラムに rule は 1 つです。2 回ロードされるプログラムの既製の rule のように、同じプログラムに対する内容の同じ rule は 1 つとして扱います。 |
-| `hook_prefix` | string | `hook_prefix` か `hook` が必須 | hook の名前の prefix です。`map` の rule の lookup の hook と、`dispatch` の rule の 1 つの hook には suffix が付きません。`hook_prefix` で書いた rule は、すべての種類を明示します。`maps`、`ops`、`calls` がないか空なら、その種類には hook を付けません。`map` の rule は site を自分で 1 つ指定し、`hook` のときと同じく `ops` なしでその lookup を観測します。 | `hook` と同じです。`hook` と両方書くときは同じ値にします。 |
+| `hook_prefix` | string | `hook_prefix` か `hook` が必須 | hook の名前の prefix です。`map` の rule が付ける lookup の hook と、`dispatch` の rule が付ける 1 つの hook には suffix が付きません。`hook_prefix` で書いた rule は、すべての種類を明示します。`maps`、`ops`、`calls` がないか空なら、その種類には hook を付けません。`map` の rule は site を自分で 1 つ指定し、`hook` のときと同じく `ops` なしでその lookup を観測します。 | `hook` と同じです。`hook` と両方書くときは同じ値にします。 |
 | `hook` | string | `hook_prefix` か `hook` が必須 | hook の名前です。`auto`、`entry`、`tail_calls`、`calls`、`ops` があるときは hook の名前の prefix になります。`dispatch` では 1 つの hook の名前です。`hook` で書いた rule では、`maps` と `ops` は下の既定を使います。 | C の識別子です。最も長い suffix を付けても 127 byte に収まる必要があります。[hook の名前と引数を知る](#hook-の名前と引数を知る) を参照してください。 |
 | `map` | string | なし | この map に対する lookup を観測します。kernel の map 名で正確に指定します。 | `auto` とは併用できません。rule には `map`、`auto`、`entry`、`tail_calls`、`calls` のうち 1 つが必要です。 |
 | `func` | string | なし | `map` と一緒に使い、この BTF 関数の中の lookup だけを選びます。 | `map` が必要です。 |
@@ -55,19 +55,19 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `ops` | string array | `["lookup"]`。`hook_prefix` ではなし | hook を呼ぶ呼び出しと結果です。[観測する map と操作を選ぶ](inject-run-guide.md#観測する-map-と操作を選ぶ) の表を参照してください。 | `map` か `auto` が必要です。`lookup` 以外の操作には `auto` が必要です。それぞれの操作は 1 回だけ書けるので、`lookup:hit` と `lookup:miss` を並べると拒否します。代わりに `lookup:any` を使います。 |
 | `entry` | bool | false | プログラムの先頭に `HOOK_entry(ctx)` を加えます。 | |
 | `tail_calls` | bool | false | 失敗したそれぞれの tail call の後に `HOOK_tail_call(ctx, site, index)` を加えます。 | プログラムが `bpf_tail_call` を呼んでいる必要があります。 |
-| `calls` | string array | なし | 名前を書いた helper と kernel 関数のそれぞれの呼び出しの後に `HOOK_<name>` を加えます。[helper と kernel 関数の呼び出しを観測する](inject-call-and-capture.md#helper-と-kernel-関数の呼び出しを観測する) を参照してください。 | helper と kernel 関数の kernel 上の名前を、それぞれ 1 回ずつ書きます。その節が拒否するものは書けません。`dispatch` とは併用できません。 |
+| `calls` | string array | なし | 名前を書いた helper と kernel 関数それぞれの呼び出しの後に `HOOK_<name>` を加えます。[helper と kernel 関数の呼び出しを観測する](inject-call-and-capture.md#helper-と-kernel-関数の呼び出しを観測する) を参照してください。 | helper と kernel 関数の kernel 上の名前を、それぞれ 1 回ずつ書きます。その節が拒否するものは書けません。`dispatch` とは併用できません。 |
 | `dispatch` | bool | false | すべての site を、`hook` に書いた名前の 1 つの hook に送ります。 | `copy_read_only`、`map_btf`、`calls` とは併用できません。 |
 | `copy_read_only` | bool | false | `BPF_F_RDONLY_PROG` の map の value を stack に写し、その写しを型付きの hook に渡します。 | `dispatch` とは併用できません。写しには slot より下の stack が必要です。 |
 | `static_untrusted` | bool | false (probe で決める) | `arg:untrusted` の pointer を取ることになる hook を、probe せずに static にします。 | |
 | `map_btf` | object | なし | BTF なしで作られた map の key と value の型です。 | [Loader の ELF から map の型を補う](inject-map-types.md) を参照してください。 |
-| `sites` | object | なし | `{"build": FINGERPRINT, "only": [...]}` か `{"build": FINGERPRINT, "except": [...]}` です。label か `pc` で site を残すか外し、一覧の `build` に結び付きます。[一覧から site を選ぶ](inject-run-guide.md#一覧から-site-を選ぶ) を参照してください。 | `hook_prefix` が必要です。`only` と `except` のどちらか一方だけを書きます。`map`、`func`、`line`、`all_matches`、`site_pcs` とは併用できません。 |
+| `sites` | object | なし | `{"build": FINGERPRINT, "only": [...]}` か `{"build": FINGERPRINT, "except": [...]}` です。label か `pc` で site を残すか外します。一覧の `build` に結び付きます。[一覧から site を選ぶ](inject-run-guide.md#一覧から-site-を選ぶ) を参照してください。 | `hook_prefix` が必要です。`only` と `except` のどちらか一方だけを書きます。`map`、`func`、`line`、`all_matches`、`site_pcs` とは併用できません。 |
 
 ## stack の床を知る
 
 `inject-run` は、各 hook の退避用の slot を、site を持つ関数に割り当てられた最も深い stack の byte より下に置きます。
-この関数ごとの床は、verifier の統計を有効にして元のプログラムを 1 回ロードし、ロードされた関数の順序を読み、試行の file descriptor をすぐに閉じて求めます。
+この関数ごとの床は、verifier の統計を有効にして元のプログラムを 1 回ロードし、ロードされた関数の順序を読んで求めます。試行の file descriptor はすぐに閉じます。
 verifier の計算には、stack の別名、helper の buffer、可変の offset、呼び出し元の frame pointer を通した書き込みが含まれます。
-fast-call の spill の除去の後などに、直接の命令が verifier の報告より深くまで届くときは、直接のアクセスを優先します。
+fast-call の spill を除去した後などに、直接の命令が verifier の報告より深くまで届くときは、直接のアクセスを優先します。
 試行は元のロードの属性を使い、検証を 1 回増やします。大きなプログラムでは数秒かかることがあります。
 
 Linux 6.8 より前の kernel は、可変の offset のアクセスのすべてを報告する深さに含めません。
@@ -76,32 +76,32 @@ Linux 6.8 より前の kernel は、可変の offset のアクセスのすべて
 写しを可変の offset で使う、memory に格納する、返す、または jump の時点でいずれかのレジスタに持っているときは、正確ではありません。
 写しを BPF 関数、kfunc、helper に渡すときも正確ではありません。
 例外は、map の lookup、update、delete の helper の key、map の update の helper の value、`bpf_xdp_load_bytes` の buffer です。
-床のない関数には `skip_reason` `kernel before 6.8 does not count variable-offset stack accesses and the text scan is not exact` が付き、stderr の床の行には `NAME skipped (REASON)` と出ます。
+床のない関数には `skip_reason` `kernel before 6.8 does not count variable-offset stack accesses and the text scan is not exact` が付きます。stderr の床の行には `NAME skipped (REASON)` と出ます。
 プログラムがどうなるかは、その関数の場所によって決まります。
 
 - entry 関数に床がないときは、どの rule でもプログラムを書き換えられません。変換は `entry function "NAME" has no usable stack floor` で失敗します。
 - `auto` は、床のないほかの関数にある site を、理由 `stack floor unavailable for this function` で skip し、残りに hook を付けます。
   そのような関数を通して context を渡す site は、`ctx pass: stack floor unavailable for NAME` で skip します。
   site が 1 つも残らず、rule が `entry` も `tail_calls` の hook も加えないときは、変換は `no supported lookup sites (N skipped)` で失敗します。
-- そのような site を選ぶ明示の rule は、変換が `lookup at PC: stack floor unavailable for this function` か、`ctx pass` の理由で失敗します。
+- そのような site を選ぶ明示の rule では、変換が `lookup at PC: stack floor unavailable for this function` か、`ctx pass` の理由で失敗します。
 - どの rule でも、`tail_calls` は床のない関数の中の tail call を skip します。
 
 変換が失敗すると、`program "P": injection skipped: inject: refused: ...` が出ます。
-試行ロードか解析が失敗したときに、どの rule が元のプログラムをロードし、どの rule がロードを拒否するかは、[kernel が書き換えを拒否したときの動作を知る](inject-run-guide.md#kernel-が書き換えを拒否したときの動作を知る) にあります。
+試行ロードか解析が失敗したときに、どの rule が元のプログラムをロードするか、どの rule がロードを拒否するかは、[kernel が書き換えを拒否したときの動作を知る](inject-run-guide.md#kernel-が書き換えを拒否したときの動作を知る) にあります。
 
 `--lookups-json` と `--hooks-json` の `stack` block には、kernel の release、すべての関数の verifier と直接の命令から求めた深さ、選んだ床、その出所、予約した slot が載ります。
 各 hook の site にも `frame` と `floor` が載ります。
 stderr には、変換の前に同じ床を短い 1 行で出します。
 手動で上書きする方法はありません。
-`stack_lowest_offset` を含む rule は、それを削除するよう求めるエラーで拒否します。
+`stack_lowest_offset` を含む rule は、それを削除するよう求めるエラーで拒否されます。
 
 変換はそれぞれの床を 8 byte 単位に切り下げ、その frame の退避用の slot をその下に置きます。
-slot を持つ frame は、hook の呼び出しも行います。
-frame を 32 byte に丸める kernel、つまり 6.1 の世代の kernel と interpreter では、その呼び出しを 512 byte の stack のうち 32 byte と数えるので、変換は slot を 480 byte 以内に収めます。
-Linux 6.9 以降で `net.core.bpf_jit_enable` が `1` か `2` のときは、`inject-run` は JIT の 16 byte の丸めと 0 byte の空の hook frame を使い、site の frame が 512 byte をすべて使えるようにします。
+slot を持つ frame は、hook も呼び出します。
+frame を 32 byte に丸める kernel、つまり 6.1 の世代の kernel と interpreter では、その呼び出しを 512 byte の stack のうち 32 byte と数えます。そのため、変換は slot を 480 byte 以内に収めます。
+Linux 6.9 以降で `net.core.bpf_jit_enable` が `1` か `2` のときは、`inject-run` は JIT の 16 byte の丸めと 0 byte の空の hook frame を使います。site の frame が 512 byte をすべて使えるようにします。
 `uname` か sysctl を読めないとき、または状態を判別できないときは、32 byte の規則のままにします。
 rule で上書きする方法はありません。
-廃止した `frame_rounding` を含む rule は、それを削除するよう求めるエラーで拒否します。
+廃止した `frame_rounding` を含む rule は、それを削除するよう求めるエラーで拒否されます。
 余裕を残せる最も深い床は、rule によって次のように決まります。
 
 | rule にあるもの | slot | 32 byte または不明 | Linux 6.9 以降の JIT |
@@ -114,8 +114,8 @@ rule で上書きする方法はありません。
 | `update` の操作と `dispatch` | 5 | -440 | -472 |
 
 残りはプログラムによって決まるので、変換が検査します。
-generic hook は 4 つ目の slot を使い、境界は -448 です。update では 5 つ目を使い、-440 です。
-`copy_read_only` は value の写しを 4 つ目の slot の下に置くので、写した value には、-448 に value の大きさを 8 byte 単位に切り上げた値を足した境界が必要です。
+generic hook は 4 つ目の slot を使い、境界は -448 です。update では 5 つ目を使い、境界は -440 です。
+`copy_read_only` は value の写しを 4 つ目の slot の下に置きます。そのため、写した value には、-448 に value の大きさを 8 byte 単位に切り上げた値を足した境界が必要です。
 `auto` は収まらない site を skip し、明示の `map` の rule は失敗します。
 拒否の理由には、関数と、収まらない slot か byte 数が出ます。
 
@@ -123,8 +123,8 @@ generic hook は 4 つ目の slot を使い、境界は -448 です。update で
 変換はその helper を小さな static 関数に移します。slot N の site では `HOOK__siteN` です。
 この関数は、ctx、key、結果、map を自分の R6 から R9 に持ち、helper と hook を呼び、helper の結果を返します。
 stack を使わないので 0 byte と数え、8 段の frame の上限に 1 段を加えます。
-site は、entry の frame の退避用の slot から、または subprogram でそれを持つレジスタか slot から ctx を R4 に読みます。
-そのため entry の frame の site にはその 1 つの slot が必要で、entry の床は `-504` が最も深くなります。
+site は ctx を R4 に読みます。entry の frame にある退避用の slot から読むか、subprogram でそれを持つレジスタか slot から読みます。
+そのため entry の frame の site にはその 1 つの slot が必要で、entry の床は最も深くて `-504` になります。
 32 byte の規則ではこの関数を 32 byte と数えるので、この形は使いません。
 この形をとるのは `lookup` の site だけです。読み取り専用の value の写しには、引き続き stack が必要です。
 各 hook の site の `wrapper` に、その関数が載ります。
@@ -235,14 +235,14 @@ verifier が到達できない hook を取り除いたときは、後の attach 
 | `hooks[].copied` | value が stack の写しです。 |
 | `hooks[].static` | hook が static です。すべての引数を `u64` として読みます。 |
 | `hooks[].read_only` | `BPF_F_RDONLY_PROG` の map に対する型付きの lookup の hook です。 |
-| `hooks[].site_param` | hook が `u32 site` 引数を持つとき `true` です。capture の `--site` はこの引数で絞り込みます。`call` と `tail_call` の hook と、`auto` の rule の `typed` の hook が該当します。site を `info` で渡す `entry`、`generic`、`dispatch` の hook と、`auto` のない `map` の rule の `typed` の hook にはありません。 |
+| `hooks[].site_param` | hook が `u32 site` 引数を持つとき `true` です。capture の `--site` はこの引数で絞り込みます。`call` と `tail_call` の hook と、`auto` の rule にある `typed` の hook が該当します。site を `info` で渡す `entry`、`generic`、`dispatch` の hook と、`auto` のない `map` の rule にある `typed` の hook にはありません。 |
 | `hooks[].dead_in_this_load` | 生成したこの hook が、ロードされたプログラムの `func_info` にないとき `true` です。このロードでは attach しないでください。 |
 | `hooks[].dead_cause` | 到達できない hook に印を付けた理由です。今は、verifier がこのロードで到達できない生成 hook を取り除いたことを示します。 |
 | `hooks[].sites[].dead_in_this_load`、`dead_cause` | site が到達できないとするのは、その site を報告する生成 hook がすべてないときだけです。たとえば hit の hook が残っている間は、miss の hook がなくても site に印を付けません。 |
 | `skipped` | `auto` が hook を付けなかった map の呼び出し、`calls` の hook を付けられなかった呼び出しの site (理由は `call:` で始まる)、rule の `sites` が外した site (`not selected by the rule's sites`)、[再試行](inject-operations.md#拒否された書き換えを-site-を減らして再試行する) で外した site (理由は `load:` で始まる) を、site の field と `reason` とともに載せます。再試行したロードで求めた site は、`hooks` の site と外した site を合わせたものです。 |
-| `skipped_maps` | `hook_prefix` の rule の `maps` の名前のうち、rule が観測する呼び出しに一致しないもので、それぞれ `map` と `reason` を持ちます。該当するものがないときはありません。 |
-| `skipped_calls` | rule の `calls` の名前のうち、そのロードの helper でも kernel 関数でもないもので、それぞれ `name` と `reason` を持ちます。知られた名前でプログラムが呼んでいないものは載りません。該当するものがないときはありません。 |
-| `kernel_added_calls` | rule の `calls` の名前のうち、書き換えの後のロードで kernel がプログラムに加える命令からも呼ぶことがあるもので、それぞれ `name` と `reason` を持ちます。そのような呼び出しには `pc` も hook もないので、プログラム自身の呼び出しの site で動く rule の call hook は、その呼び出し先のすべての呼び出しを見るわけではありません。該当するのは、packet data を直接書き込む可能性のある tc プログラムでの `bpf_skb_pull_data` だけです。verifier はそのようなプログラムの先頭に `bpf_skb_pull_data(skb, 0)` を置き、skb が clone されているとき、たとえば送信元が再送のために持っている TCP の segment のときに動きます。プログラム自身の呼び出しには hook が付いたままです。該当するものがないときはありません。 |
+| `skipped_maps` | `hook_prefix` の rule にある `maps` の名前のうち、rule が観測する呼び出しに一致しないもので、それぞれ `map` と `reason` を持ちます。該当するものがないときはありません。 |
+| `skipped_calls` | rule の `calls` にある名前のうち、そのロードの helper でも kernel 関数でもないもので、それぞれ `name` と `reason` を持ちます。知られた名前でプログラムが呼んでいないものは載りません。該当するものがないときはありません。 |
+| `kernel_added_calls` | rule の `calls` にある名前のうち、書き換えの後のロードで kernel がプログラムに加える命令からも呼ぶことがあるもので、それぞれ `name` と `reason` を持ちます。そのような呼び出しには `pc` も hook もないので、プログラム自身の呼び出しの site で動く rule の call hook は、その呼び出し先のすべての呼び出しを見るわけではありません。該当するのは、packet data を直接書き込む可能性のある tc プログラムでの `bpf_skb_pull_data` だけです。verifier はそのようなプログラムの先頭に `bpf_skb_pull_data(skb, 0)` を置き、skb が clone されているとき、たとえば送信元が再送のために持っている TCP の segment のときに動きます。プログラム自身の呼び出しには hook が付いたままです。該当するものがないときはありません。 |
 | `outside_premise` | `calls NAME, ...` の形で、[等価性の主張の前提](inject-operations.md#等価性の主張とその前提を確かめる) から外れる元のプログラムの呼び出しを示します。前提が名指しする helper と kernel 関数、および callback を取る kernel 関数です。このロードでは主張が成り立ちません。ほかの呼び出しの hook は通常どおり動きます。名前を特定できなかった kernel 関数の呼び出しは、それらのどれかである可能性があるので、`a kernel function that could not be named` として載ります。プログラムがそのどれも呼ばないときはありません。 |
 | `not_reviewed` | `calls NAME, ...` の形で、元のプログラムが呼ぶ kernel 関数のうち、実装を前提と照らして確認していないものを、呼び出しの順に示します。名前を特定できなかった呼び出しは `a kernel function that could not be named` として載ります。受信 metadata の関数は、たとえば `bpf_xdp_metadata_rx_hash (the device's driver supplies the implementation)` として載ります。確認した場所と違う場所で定義された確認済みの関数は `NAME (in MODULE)` として、module の名前を読めなかったときは `NAME (in a module not named)` として載ります。主張は、この field のないロードについてだけ述べています。hook はほかのロードと同じように置きます。プログラムが呼ぶ kernel 関数がすべて確認済みのとき、または kernel 関数を呼ばないときはありません。`bpf_rcu_read_lock` や名前を特定できなかった呼び出しのように、1 つの kernel 関数が両方の field に載ることがあります。どちらの field もロードの前には読めず、[lookups file](#lookups-file-を読む) にはありません。 |
 | `dead_check_error` | hook の比較が 1 つ以上失敗したときにあります。影響を受けた hook と、それが報告しうる site には印が付きません。独立に存在しないと確かめた hook と site には、印が付くことがあります。印のない結果から推測しないでください。 |
@@ -298,15 +298,15 @@ file は hooks file と同じように書きます。target の起動前に file
 | Field | 意味 |
 |---|---|
 | `version` | 4 です。field の意味が変わるか field を取り除くときだけ変わり、新しい field は加わることがあります。`--list-maps --lookups-json` は version 1 から 4 を読みます。 |
-| `build` | 一覧の fingerprint です。loader が渡した命令列 (map の fd は 0 にし、map value の offset は残す)、各 map の参照の名前と型、label 付きのすべての site、BTF 関数とその命令の範囲から計算した SHA-256 です。プログラムを build し直したとき、別の kernel、ロードごとに relocation の違う loader、別の version の bpf-ninja での一覧では、別の fingerprint になります。 |
+| `build` | 一覧の fingerprint です。loader が渡した命令列 (map の fd は 0 にし、map value の offset は残す)、各 map への参照の名前と型、label 付きのすべての site、BTF 関数とその命令の範囲から計算した SHA-256 です。プログラムを build し直したとき、別の kernel、ロードごとに relocation の違う loader、別の version の bpf-ninja での一覧では、別の fingerprint になります。 |
 | `maps` | プログラムが参照するすべての map です。lookup のある map が先に、最初の lookup の順に並び、それぞれの lookup の `pc` が `sites` に入ります。ほかの map はその後に名前の順で並びます。`ops` は、それぞれの map に対して呼ばれる操作です。 |
 | `lookups` | lookup の呼び出しで、hooks file の site と同じ field を持ちます。 |
 | `calls` | lookup、per-CPU の lookup、update、delete、push、pop、peek のすべての呼び出しで、操作が `kind` に入ります。 |
 | `callees` | map の helper と `bpf_tail_call` を除く、プログラムが呼ぶすべての helper と kernel 関数です。`kind` は `helper` か `kfunc`、`module` は module の kernel 関数の fd array での offset、`ret` は結果 (`scalar`、`pointer`、`void`)、`ret_type` は pointer の結果が指す構造体か共用体が分かるときのその名前、`sites` は各呼び出しの `pc` です。`reason` のない呼び出し先は `calls` に書けます。`typed` は、そのプログラムで hook が型付きの `arg` を取るとき true です。`arg` と整数の結果を持つ表の行があり、その site が 1 つの定数の大きさで一致する場合です。これは rule の `sites` や stack の上限より前に、すべての site について求めます。ほかの呼び出し先は結果だけの hook か、pointer の結果とともに `const void *arg` を受け取ります。それ以外の呼び出し先には、hook を付けない理由を示す `reason` が付きます。callback、lock、戻らない呼び出しか何も返さない呼び出し、verifier が書き換える呼び出し、kernel での test のない pointer の種類、手元の kernel BTF に prototype のない kernel 関数などです。 |
 | `call_sites` | `callees` の呼び出しで、`kind` は `call`、呼び出し先は `call` に入ります。`calls` に書ける呼び出し先の site には、それを名指しする rule が受け取る `reason` が付きます。 |
 | `tail_calls` | `bpf_tail_call` の site です。 |
-| すべての site の `label` | site の名前です。`NAME@FUNC:LINE`、または line info がないときは `NAME@FUNC+SLOT` です。SLOT は関数の最初の命令から数えた命令の slot です。NAME は、lookup では map (実行時にだけ分かる map では `(any)`)、ほかの map の呼び出しでは `flows/update` のような `MAP/OP`、呼び出しでは呼び出し先、tail call では `tail_call` です。複数の site が同じ label を持つときは、`pc` の順にそれぞれ `#1`、`#2`、... が付くので、suffix のない label はそのすべてを指します。 |
-| lookup か呼び出しの `reason` | `auto` がその site を skip することを示します。`"generic": true` も付いているときは、`auto` がその site を generic hook に送ることを示します。reason のない site は探索を通り、使える frame の床を持っています。その slot が収まるかは、`auto` が選ぶときに初めて決まります ([ロード済みのプログラムの map の一覧を読む](#ロード済みのプログラムの-map-の一覧を読む) を参照)。 |
+| すべての site の `label` | site の名前です。`NAME@FUNC:LINE`、または line info がないときは `NAME@FUNC+SLOT` です。SLOT は関数の最初の命令から数えた命令の slot です。NAME は、lookup では map (実行時にだけ分かる map では `(any)`)、ほかの map の呼び出しでは `flows/update` のような `MAP/OP`、呼び出しでは呼び出し先、tail call では `tail_call` です。複数の site が同じ label を持つときは、`pc` の順にそれぞれ `#1`、`#2` といった suffix が付くので、suffix のない label はそのすべてを指します。 |
+| lookup か呼び出しの `reason` | `auto` がその site を skip することを示します。`"generic": true` も付いているときは、`auto` がその site を generic hook に送ることを示します。reason のない site は探索を通り、使える frame の床を持っています。その slot が収まるかは、`auto` が選ぶときに初めて決まります。[ロード済みのプログラムの map の一覧を読む](#ロード済みのプログラムの-map-の一覧を読む) を参照してください。 |
 | lookup か呼び出しの `ctx_source` | site の frame を初期化するのに使う、証明できた出所です。`entry`、`r6` から `r9`、または `fp-80` のような整列した slot です。出所を証明できなかったときはありません。 |
 | lookup か呼び出しの `frame`、`floor` | site を持つ関数の frame と、その退避用の slot を置くのに使った床です。 |
 | `stack` | 試行ロードでの verifier の計算です。`skip_reason` のある関数には hook を付けません。それが entry 関数のときは、プログラム全体に hook を付けません。[stack の床を知る](#stack-の床を知る) を参照してください。`dead` は、verifier がこのロードからその関数を省いたことを示します。`source` が `verifier` のとき、どちらかの印のある関数の中の lookup と呼び出し、および `functions` にない関数の中のものには、理由 `stack floor unavailable for this function` が付き、`generic` は付きません。generic hook が受け取れる場所でも、`auto` はそれを skip します。stack の監査が失敗したとき (offload したプログラム、間接 jump、試行ロードの失敗、解析のエラー) は、`source` が `unavailable` になり、`error` に原因が入ります。原因に関係なく、すべての lookup と呼び出しに理由 `stack audit unavailable` が付き、`generic` は付きません。そのロードは [kernel が書き換えを拒否したときの動作を知る](inject-run-guide.md#kernel-が書き換えを拒否したときの動作を知る) のとおりに終わり、hooks file の `refused` がその `cause` (`stack`、`analysis`、`verifier`) を示します。 |
@@ -357,7 +357,7 @@ prog 2  entry
 この一覧は kernel が保持する変換後の命令を読むので、root が必要です。
 そこでは verifier が map の helper を map 自身の関数の呼び出しに置き換えており、その kernel の symbol から操作が分かります。
 kernel の address を読めないとき (`kptr_restrict`) は、操作が `ref` と出ます。
-それぞれの使用は、操作、map、関数、file、行が同じロード時の呼び出しに、順に対応付けます。
+それぞれの使用を、操作、map、関数、file、行が同じロード時の呼び出しに、順に対応付けます。
 プログラムは entry 関数で探します。2 回以上ロードされたプログラムでは、最後のロードを使います。
 `--json` を付けると、各プログラムに、関数の一覧と、それぞれの `calls`、`callbacks`、`uses` を持つ `maps` の一覧が付きます。
 そこでの使用の `pc` は変換後の命令の index で、`site` と `reason` は lookups file から取ります。

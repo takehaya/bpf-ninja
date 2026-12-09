@@ -1,7 +1,7 @@
 # bpf-ninja ドキュメント
 
 bpf-ninja は、動作中の BPF プログラムが扱う packet を pcap-ng で取り出すツールです。
-XDP、tc、cgroup-skb、netfilter のプログラムに fentry と fexit で attach し、対象のプログラムを変えずに、プログラムが受け取った packet と、処理を終えた packet とその判定を記録します。
+XDP、tc、cgroup-skb、netfilter のプログラムに fentry と fexit で attach します。対象のプログラムを変えずに、プログラムが受け取った packet と、処理を終えた packet およびその判定を記録します。
 packet は Kunai というフィルタ DSL で選びます。
 トンネルの内側の header も条件に書けます。
 XDP プログラムのない interface では、bpf-ninja 自身が XDP プログラムになります。
