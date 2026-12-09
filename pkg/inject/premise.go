@@ -34,7 +34,7 @@ const (
 // The raw memory readers and the output helpers do not mark either: the
 // claim assumes that a program does not hand them its own code or the
 // kernel stack, and that a consumer compares their records without the
-// fields it adds (docs/en/inject-run.md, the premise of the claim).
+// fields it adds (docs/en/inject-operations.md, the premise of the claim).
 //
 // testdata/helper_premise.tsv gives every helper id the clause it falls
 // under, with the evidence; TestHelperPremiseTable keeps the two equal.

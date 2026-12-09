@@ -50,7 +50,7 @@ After shutdown and merge, `capture status=...` reports one session's totals:
 | `drained_at_stop` | Records consumed by the final drain after the producer barrier; excludes batches already being written |
 | `affinity_failures` | Failed reader pin attempts in this session |
 | `filtered_or_parse_rejected` | Always `unmeasured`: packets the filter or the parser rejected are not counted |
-| `follow_attached` | Follower observers currently attached to programs loaded after startup; the four `follow_` fields are printed only by a capture that [follows a generated hook](en/inject-run.md#follow-a-hook-across-reloads) |
+| `follow_attached` | Follower observers currently attached to programs loaded after startup; the four `follow_` fields are printed only by a capture that [follows a generated hook](en/inject-hook-capture.md#follow-a-hook-across-reloads) |
 | `follow_held` | Observers attached to later programs while `inject-run` kept the loader stopped, so before the program could run |
 | `follow_gaps` | `FOLLOW GAP` reports for programs loaded after startup whose hook ran, or may have run, without this capture's observer |
 | `follow_gap_ms` | Milliseconds from load to observer attach, or to the report for a program that is not observed, summed over the gaps |

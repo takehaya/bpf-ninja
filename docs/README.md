@@ -7,7 +7,7 @@
 - [Filtering on function arguments and pointer members (English)](en/arg-member-filter.md), [日本語](ja/arg-member-filter.md)
 - [DSL usage guide (Japanese)](ja/dsl-usage.md)
 - [Experimental inject-run launcher and configuration (English)](en/inject-run.md)
-- [Map discovery and injection walkthrough (English)](en/inject-walkthrough.md), with [example sources](../examples/inject-walkthrough/README.md)
+- [Map discovery and injection walkthrough (English)](en/inject-run.md#walk-through-an-example), with [example sources](../examples/inject-walkthrough/README.md)
 - [Small observers for inject hooks (English)](en/inject-observers.md), with [example sources](../examples/inject-observers/README.md)
 - [Map-operation injection API and hook ABI (English)](en/lookup-site-injection.md)
 - [Audited u32 load-site injection API (English)](en/typed-injection.md)
