@@ -434,7 +434,7 @@ It is experimental and runs on Linux x86-64 only.
 
 ## Options
 
-The [complete command reference](docs/ja/cli/generated/commands.md) lists every flag and subcommand; [protocols.md](docs/ja/cli/generated/protocols.md) lists the DSL protocols and fields.
+The [complete command reference](docs/en/cli/generated/commands.md) lists every flag and subcommand; [protocols.md](docs/en/cli/generated/protocols.md) lists the DSL protocols and fields.
 Specify exactly one of `-i`, `-p` or `--cgroup`.
 
 | Option | Description | Modes |

@@ -1,12 +1,12 @@
 # Kunai DSL の型と演算の規則を引く
 
-DSL filter 式の型、リテラル、暗黙変換、演算、値域チェック、型エラー、実装範囲を定める言語仕様です。本ドキュメントは仕様、すなわち resolver / codegen が実装すべきルール集であり、現実装の挙動描写ではありません。どこまで現 codegen が対応するかという実装ステージングは §9 を参照してください。
+DSL filter 式の型、リテラル、暗黙変換、演算、値域チェック、型エラー、実装範囲を定める言語仕様です。resolver はこの規則に従って式を検査し、規則に反する式を型エラーとして拒否します。型としては正しくても codegen が命令を生成しない形があり、その範囲は §9 にまとめています。
 
 `dsl-grammar.md` が parser の受理する表記である具象構文を、本書が型と演算の規則を、[`dsl-semantics.md`](./dsl-semantics.md) が抽象構文、型付け規則、操作的意味論を扱います。関係は概ね EBNF (concrete) → AST (abstract syntax) → 型付け規則 → 操作的意味論という対応です。コンパイラの実装は `dsl-internals.md` に、vocab の書き方は `dsl-vocab-authoring.md` にあります。節の番号は 2 つの文書で通しで、§11 以降は `dsl-semantics.md` にあります。
 
 ## 目次
 
-### Part I. 型システム (実装済)
+### Part I. 型システム
 
 1. [はじめに](#1-はじめに)
 2. [表記規約](#2-表記規約)
@@ -16,7 +16,7 @@ DSL filter 式の型、リテラル、暗黙変換、演算、値域チェック
 6. [演算](#6-演算)
 7. [値域チェック (fit check)](#7-値域チェック-fit-check)
 8. [型エラー一覧](#8-型エラー一覧)
-9. [実装ステージング](#9-実装ステージング)
+9. [codegen の対応範囲を確かめる](#9-codegen-の対応範囲を確かめる)
 10. [関連ドキュメント](#10-関連ドキュメント)
 
 ### Part II. 形式仕様 (構文論 + 操作的意味論)
@@ -33,14 +33,11 @@ Part II は [`dsl-semantics.md`](./dsl-semantics.md) にあります。
 
 ### 1.1 動機
 
-DSL は parser / resolver / codegen の 3 段で構成されますが、resolver は従来、フィールドが declare 済みか、dispatch が解決可能かといった構造的検査しか行っておらず、値の型と幅に関する検査には次のような穴がありました。
+DSL は parser / resolver / codegen の 3 段で構成されます。resolver は、フィールドが declare されているか、dispatch を解決できるかという構造の検査に加えて、値の型と幅を検査します。本書は全 expression に明示的な型と coercion ルールを与え、resolver はこの規則に反する式を `static reject` します。規則は次のような式を扱います。
 
-- bracket predicate `[dport == 99999]` には fit check があり、16bit field に収まらない 99999 を reject していました。
-- where 算術 `tcp.dport > 99999` は未検査で、暗黙ゼロ拡張で通っていました。
-- `tcp.dport == ipv4.ttl` (16bit vs 8bit) のような異幅 cmp が無警告で通っていました。
-- `gtp.opt.exists + 1` のような kind 違反が arith に紛れ込む余地がありました。
-
-本書はこの穴を塞ぐため、全 expression に明示的な型と coercion ルールを与えます。実装は resolver で `static reject` を発火させる形です。
+- bracket predicate `[dport == 99999]` と where 算術 `tcp.dport > 99999` は、99999 が 16bit field に収まらないので、どちらも reject します (§7)。
+- `tcp.dport == ipv4.ttl` (16bit と 8bit) のような異幅の比較は、短い方を zero-extend して広い方の幅で比べます (§5.2)。
+- `gtp.opt.exists + 1` のように Bool を算術に使う式は型エラーです (§6.1、§8.4)。
 
 ### 1.2 スコープ
 
@@ -51,7 +48,7 @@ DSL は parser / resolver / codegen の 3 段で構成されますが、resolver
 ### 1.3 目的の優先順位
 
 1. 誤用を早期に検出します。typo / 異幅混在 / kind 違反を resolver で reject します。
-2. 直感を保存します。tcpdump 風の式 (`tcp.dport == 443`) は今までどおり通ります。
+2. 直感を保存します。tcpdump 風の式 (`tcp.dport == 443`) はそのまま書けます。
 3. uniform な拡張性を保ちます。IPv4 / IPv6 / MAC を別 kind ではなく `Int<N>` に吸収して構造を単純化します。
 
 ## 2. 表記規約
@@ -104,7 +101,7 @@ IPv4 / IPv6 / MAC は独立した型ではなく、Int<N> の特定 width とし
 これにより次の利点があります。
 
 - Int<32> 同士なので、`ipv4.dst < 10.0.0.10` のような ordered cmp が自然に書けます。
-- MAC も Int<48> として、整数と同じ型規則に従います。ただし 6 byte の field を整数として読む codegen はまだありません。`where` に書けるのは MAC リテラルとの `==` / `!=` で、算術や別の field との比較は `ErrNotImplemented` になります (§8.8)。
+- MAC も Int<48> として、整数と同じ型規則に従います。ただし codegen は 6 byte の field を整数として読みません。`where` に書けるのは MAC リテラルとの `==` / `!=` で、算術や別の field との比較は `ErrNotImplemented` になります (§8.8)。
 - IPv4 とは Int<32> である、MAC とは Int<48> であると説明し直せて、type 系の sort 数が減ります。
 
 ### 3.3 Subtyping
@@ -113,7 +110,6 @@ subtype 関係は持ちません。`Int<8> ⊑ Int<16>` のような暗黙ワイ
 
 - 異幅 cmp が暗黙に通る事故を意図的な widening に置き換えます。
 - subtype 探索が要らないため、型推論が単純になります。
-- 将来 `(bit<32>) tcp.dport` のような explicit cast 構文を入れる余地を残します。
 
 ### 3.4 Bit-slice
 
@@ -135,7 +131,7 @@ field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusi
 | `ipv4.dst[0:8]` | `Int<8>` | IPv4 アドレスの最上位 octet (Class A の network 番号など) |
 | `ipv6.traffic_class[0:6]` | `Int<6>` | IPv6 の DSCP。traffic_class は header の bit 4 から始まるので、header の bit 4..10 を読む |
 
-結果幅と用途のマトリクス (§9.1) は次のとおりです。
+結果幅と用途のマトリクス (§9) は次のとおりです。
 
 | 範囲 | cmp (`==`/`!=`) | arith binop / bitwise | non-aligned 端点 |
 |---|---|---|---|
@@ -241,7 +237,7 @@ parser-time 制約は次のとおりです。
 
 - colon 区切り 6 octet のみを受理します。
 - 大文字小文字はどちらも許容します。
-- dash 区切り (`aa-bb-..`) と Cisco dot 形式 (`aabb.ccdd.eeff`) は拒否します。この決定は確定です。
+- dash 区切り (`aa-bb-..`) と Cisco dot 形式 (`aabb.ccdd.eeff`) は拒否します。
 
 型は `Int<48>` です。
 
@@ -253,8 +249,6 @@ parser-time 制約は次のとおりです。
 2. dash 形式は構造的に value-byte を使うためです。§4.1 のとおり、`-` は値モードで負数 literal の prefix として既に役割を持ちます。`-aa-bb-..` のような頭から `-` で始まる token を MAC として扱おうとすると、負数判定と衝突します。
 3. canonical form を統一するためです。1 つの形式に絞ることで、filter 文字列を比較・キャッシュ・diff する処理が単純化されます。
 4. 必要なら IDE / wrapper レイヤで変換できるためです。dash / dot 表記を colon に正規化するのは 1 行の置換なので、library 利用者の責務として外側に出します。
-
-このため §4.4 の reject は最終決定であり、follow-up として再検討する予定はありません。
 
 ### 4.5 CIDR リテラル
 
@@ -372,7 +366,7 @@ Bool 要求文脈は次のとおりです。
 
 ### 5.5 明示 cast 構文
 
-導入しません。follow-up F2 (§9.4) として登録済みで、将来的に必要になったら検討します。
+DSL には明示 cast 構文がありません。`(bit<32>) tcp.dport` のような書き方は parser がエラーにします。幅の違う operand は §5.2 の widening で揃い、field の一部の bit は §3.4 の bit-slice で取り出します。
 
 ## 6. 演算
 
@@ -393,6 +387,8 @@ concrete syntax の binding 強さを表す precedence は次のとおりです�
 | 低 | `+` `-` `\|` `^` (add-class) |
 
 bitwise op は通常の C と同様に `&` を mul-class、`|`/`^` を add-class に置きます。これにより `tcp.flags & 0x12 == 0x12` は `(tcp.flags & 0x12) == 0x12` と読まれます。
+
+flag の検査はこの bitwise `&` で書きます。bracket predicate の `field has FLAG` は parser が受け付けますが、codegen が対応しておらず `ErrNotImplemented` になります (§8.8)。
 
 例を示します。
 
@@ -420,7 +416,7 @@ shift 量について、`<<` / `>>` の RHS は `[0, 64)` 以内の static liter
 
 | LHS | RHS | `==` `!=` | `<` `≤` `>` `≥` |
 |---|---|---|---|
-| `Int<N>` | `Int<M>` | ✅ widen to `Int<max(N,M)>` (codegen ≤128。bracket は dual-LDX、where-arith は F3 ordered + F4 eq/ne) | ✅ 同左 |
+| `Int<N>` | `Int<M>` | ✅ widen to `Int<max(N,M)>` (codegen ≤128。bracket は dual-LDX、where-arith は上位と下位の 64 bit を順に比べる) | ✅ 同左 |
 | `Int<N>` | literal `v` | ✅ `v ⤳ Int<N>` (fit check, codegen ≤128) | ✅ 同左 |
 | literal `v` | `Int<N>` | ✅ 対称 | ✅ 対称 |
 | literal `v` | literal `w` | ✅ コンパイル時 fold | ✅ 同左 |
@@ -588,7 +584,14 @@ parser は LHS-literal / Bool 経路で早期に reject し、resolver は IR bo
 
 ### 8.4 coercion / kind mismatch
 
-Spec 上は禁止ですが、現 parser/AST が Bool/Action/CIDR を arith node の operand に出せない構造のため、明示エラーは発生しません。D8 一元化 (`resolve/typing.go`) で operand-kind の resolver-side reject 自体は実装しましたが、parser/AST 構造上 unreachable な経路なので catalog には行が立ちません。
+Bool、CIDR、アドレスリテラルを算術の operand に書くと、parser が次のエラーで拒否します。`action` は `action == NAME` の形でしか書けないので、算術に書くと parse エラーになります。
+
+```
+arithmetic operator '+' requires integer operands                        # parser (gtp.opt.exists + 1、ipv4.dst + 10.0.0.0/24 など)
+expected '==' after 'action', got '+'                                    # parser
+```
+
+resolver (`resolve/typing.go`) にも operand の kind を検査する処理がありますが、parser が先に拒否するため、この経路の式は resolver に届きません。
 
 ### 8.5 CIDR 専用
 
@@ -611,7 +614,7 @@ division by zero                                                                
 modulo by zero
 ```
 
-### 8.7a overflow / underflow 疑い (F1: opt-in `StrictArithLint`)
+### 8.7a overflow / underflow 疑い (opt-in の `StrictArithLint`)
 
 `resolve.Options.StrictArithLint` を有効にすると、保守的に検出した overflow / underflow パターンを resolver が型エラーとして次のように reject します。この option を渡せるのは `resolve.ResolveWithOptions` を直接呼ぶコードだけです。`kunai.Compile` と CLI には有効にする手段がありません。
 
@@ -626,9 +629,9 @@ arith - on two field operands (LHS bit<16>, RHS bit<16>) likely underflows: RHS 
 
 `field + const` などの一般パターンは pass します。
 
-### 8.8 codegen 未実装 (resolver は OK、codegen で reject)
+### 8.8 codegen が拒否する形 (resolver は OK、codegen で reject)
 
-`ErrNotImplemented` の wrapped reason として現れます。たとえば `ipv6.dst[0:72] + 1 == 1` のように 65 bit から 127 bit の slice を算術に使うと、メッセージに未配線の理由が書かれます。128 bit の field 全体を指す `[0:128]` は field と同じなので、未実装には当たりません。
+`ErrNotImplemented` の wrapped reason として現れます。たとえば `ipv6.dst[0:72] + 1 == 1` のように 65 bit から 127 bit の slice を算術に使うと、メッセージに codegen が対応していない理由が書かれます。128 bit の field 全体を指す `[0:128]` は field と同じなので、`ErrNotImplemented` にはなりません。
 
 ```
 eth/ipv6/tcp where ipv6.dst[0:72] + 1 == 1          # ErrNotImplemented
@@ -639,7 +642,14 @@ eth/ipv6[traffic_class[0:6] == 46]/tcp              # compile できる
 eth/ipv4/udp/geneve[ovn.ingress_port == 7]          # compile できる
 ```
 
-3 byte と 6 byte の field を整数として読む形も未実装です。6 byte の MAC は、MAC リテラルとの比較なら書けます。`where` では `==` / `!=`、bracket では順序比較も使えます。MAC の算術と、整数リテラルや別の field との比較は `where` に書けません。3 byte の field (`vxlan.vni`、`geneve.vni`、`nsh.spi`) は bracket でも `where` でもそのままは読めないので、field 全体を指す bit-slice で書きます。
+bracket predicate の `has` も codegen が対応していません。flag は bitwise `&` で検査します (§6.1)。
+
+```
+eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
+eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compile できる
+```
+
+codegen は 3 byte と 6 byte の field を整数として読みません。6 byte の MAC は、MAC リテラルとの比較なら書けます。`where` では `==` / `!=`、bracket では順序比較も使えます。MAC の算術と、整数リテラルや別の field との比較は `where` に書けません。3 byte の field (`vxlan.vni`、`geneve.vni`、`nsh.spi`) は bracket でも `where` でもそのままは読めないので、field 全体を指す bit-slice で書きます。
 
 ```
 eth where eth.src + 1 == eth.dst                    # ErrNotImplemented
@@ -653,67 +663,22 @@ eth/ipv4/udp/vxlan where vxlan.vni[0:24] == 100     # compile できる
 
 bracket predicate の整数リテラルは 64 bit まで比べられます。`tcp[seq > 0x80000000]` や、byte を入れ替えると 2^31 以上になる `tcp[seq == 128]` では、定数を register に置いて比べます。
 
-## 9. 実装ステージング
+## 9. codegen の対応範囲を確かめる
 
-### 9.1 codegen サポート範囲
-
-型システムは uniform に書かれていますが、codegen の実装は次のように段階的に展開します。
+型システムは幅によらず同じ規則で書かれていますが、codegen が命令を生成できる演算は operand の幅によって次のように分かれます。
 
 | 操作 | N ≤ 64 | 64 < N ≤ 128 |
 |---|---|---|
-| `==`, `!=` | ✅ 既存 (single load) | ✅ 既存 (dual load。IPv6 cmp 経路 / F4) |
-| `<`, `≤`, `>`, `≥` | ✅ 既存 | ✅ bracket / where-arith 両方実装 (F3、`emitOrderedWireCmp` + `genArithCompare128` ordered branch、register-pair lex compare) |
-| `+`, `-` | ✅ 既存 | ✅ where 経路で完全実装 (F4。`field op const`、`field op field` 両方、stack-bridged carry / borrow) |
-| `*` | ✅ 既存 | ❌ 型エラー (D-035。F11 bit-slice で代替) |
-| `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | ✅ 既存 | ❌ 型エラー (D-035。bit slice か CIDR literal で書く) |
-| bit-slice `field[lo:hi]` | ✅ 任意 bit 範囲 (single LDX + bswap + shift+mask、9 byte にまたがるときは 2 回の LDX、F11/F13) | ✅ byte-aligned 端点に限り cmp 可 (F12 で resolver desugar) |
+| `==`, `!=` | ✅ single load | ✅ dual load |
+| `<`, `≤`, `>`, `≥` | ✅ | ✅ bracket と where-arith の両方 (`emitOrderedWireCmp`、`genArithCompare128` の ordered branch。register pair を上位から辞書式に比べる) |
+| `+`, `-` | ✅ | ✅ where 経路 (`field op const` と `field op field` の両方。carry / borrow は stack を経由して渡す) |
+| `*` | ✅ | ❌ 型エラー (D-035。bit-slice で書く) |
+| `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | ✅ | ❌ 型エラー (D-035。bit slice か CIDR literal で書く) |
+| bit-slice `field[lo:hi]` | ✅ 任意 bit 範囲 (single LDX + bswap + shift+mask、9 byte にまたがるときは 2 回の LDX) | ✅ byte-aligned 端点に限り cmp 可 (resolver が AND/OR-chain に desugar する) |
 
 表の ❌ は型エラー (resolver が拒否) です。型としては well-typed でも codegen が配線していない形 (65〜127 bit の slice) は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術 (`srv6.segments[i].addr`) は primary field と同じに扱います。64 bit 以下の部分式 (幅の狭い field、64 bit までの slice、`tcp.dport * 2`) は 64 bit で計算され、zero-extend されて 128 bit の operand に加わります (`ipv6.src + tcp.dport`)。
 
-Literal narrow (§4.1 / §7.3) について、負数を 2's complement で uint64 化したものを含む整数リテラルは、codegen の最終 emit 直前に対象 field の幅 N でマスクされます。`tcp.dport == -1` ⇒ 比較 immediate = `0xffff` (Int<16> narrow) となります。比較に使うのは、こうして得た field 幅の bit パターンです。int32 の immediate に収まる値は immediate で、収まらない値は register に置いて比べます。実装は bracket predicate 用 (`codegen/predicate.go::emitIntPredicate`) と where arith cmp 用 (`codegen/where.go::genArithWithBits`、target bits は両 operand の field 最大幅から計算) の 2 箇所です。 二項演算の operand になっているリテラルは、比較全体の幅ではなく隣の operand の幅で fit-check され、その幅に narrow されます (隣もリテラルだけなら 64 bit、D-009)。`ipv4.ttl + 300 == tcp.dport` は 300 が `Int<8>` に収まらないので型エラー、`tcp.seq == tcp.dport + -1` の `-1` は `0xffff` です。
-
-### 9.2 段階展開の意図
-
-- 型仕様は uniform で書くため、drift しません。
-- 実装は需要に応じて codegen を追加する PR を出すだけで、型仕様は不変です。
-- ユーザーには型 OK だが実装待ちであることを素直に伝えます。
-
-### 9.3 実装履歴メモ
-
-`feat/p4_based_dsl` ブランチで DSL コンパイラを 0 から立ち上げ、その上に本書の型システム + 形式仕様を載せました。最終的に次の 6 つの章別 commit に整理して land しました。
-
-| commit | 章 |
-|---|---|
-| `1ba5b8d7` | feat(dsl): kunai DSL compiler (scaffolding through multi-protocol vocab) |
-| `ca45e1a4` | feat(dsl): aux header system (gating, stacks, dynamic indices, option walk) |
-| `4e997249` | refactor(dsl): vocab maintenance (self-validating dispatch + p4c interop) |
-| `2fc3120d` | feat(dsl): static type system + formal spec (PR-1 ~ D8) ← 本書 Part I + Part II |
-| `69e65376` | feat(dsl): F1-F13 follow-up landings ← §9.4 全 follow-up |
-| `9e180f54` | chore(dsl): branch review polish (P0 nil-refs + unit tests + doc sync) |
-
-各 commit の body には子機能の内訳とヘルパ関数名・テスト名が並ぶので、`git log --format=full feat/p4_based_dsl ^main` で章別の落とし込みを追えます。本書の D0-D10 各決定がどう実装に降りたかは `2fc3120d` および `69e65376` を参照してください。
-
-pre-squash backup として、161 commit の細かい history を `pre-squash-backup` tag に保存しています。必要なら `git log pre-squash-backup` で個別 commit 単位の追跡が可能です。
-
-### 9.4 follow-up 項目
-
-本書の決定に直接由来する後続作業は次のとおりです。
-
-| # | 項目 | 由来 |
-|---|---|---|
-| F1 | overflow lint mode ✅ 完了 (`resolve.Options.StrictArithLint` opt-in。`kunai.Compile` と CLI からは有効にできない)。検出パターンは保守的: `field + field` / `field * field` の overflow、`field - field` で RHS の幅が LHS 以上の underflow を error 化。`field + const` などの一般パターンは false-positive を避けるため pass | §6.1 の 64 bit 計算で宣言幅を超える式への安全網 |
-| F2 | 明示 cast 構文 (`(bit<32>) tcp.dport`) ⏸ 仕様で導入しないと決定 (§5.5)。F1 の overflow ケアの代替手段が必要になったら再検討 | §5.5 |
-| F3 | `Int<128>` ordered cmp の codegen ✅ bracket / where-arith 両方完了。bracket は `emitOrderedWireCmp` (IPv6 の primary と aux、IPv4、MAC の literal を chunk ごとに host order で比べる)、where-arith は `genArithCompare128` の ordered branch で同じ lex compare ロジックを共有 (high half decision + low half fall-through、`highHalfJumps` / `lowHalfMissJump` を流用) | §9.1 |
-| F4 | `Int<128>` arith binop (`+`, `-`) の codegen ✅ 完了。`field == field` / `field op const == field` / `field op field == field` の全形が verifier-load 通過。旧版が `field op const` で permission denied になっていたのは emit が R6/R7 (host-callee-saved) を使い ABI 違反していたため。現在は const-relative carry detect (R5+const 後 `R5 < const` で wrap 判定、orig 保存不要) と stack-bridged の field+field shape で R6-R8 完全不使用。実装は `genArith128FieldOpConst` / `genArith128FieldOpField` で分岐 | §9.1 |
-| F5 | `Int<128>` arith binop (`*`) の codegen ❌ 廃止 (= スコープから外す)。代替として bit-slice 構文 `field[lo:hi]` を導入 (下記参照)。実用上 IPv6 同士の乗算は使い道がなく、bit-slice の方が prefix/suffix 比較で広く使えるため | §9.1 |
-| F11 | bit-slice `field[lo:hi]` ✅ MVP 完了。bracket predicate / where-arith 両方で使用可 | dsl-types.md §3.4 |
-| F12 | bit-slice の (64, 128) 中間 width cmp ✅ 完了 (resolver で AND/OR-chain に desugar、`tryDesugarMultiLDXSliceCmp`) | F11 の延長 |
-| F13 | bit-slice の non-aligned 範囲 (`[3:9]`, `[4:12]` など) ✅ 完了 (codegen で pow2-cover load → bswap → shift+mask、`emitSliceShiftMask`)。≤ 64bit 内なら任意の bit 範囲を抽出可。`[60:124]` のように 9 byte にまたがる範囲は、`emitSplitSliceLoad` が 8 byte と 1 byte に分けて load し、`emitFieldValue` が合成する | F11 の延長 |
-| F6 | bitwise op (`&`, `|`, `^`, `<<`, `>>`) ✅ 完了。precedence: `&` `<<` `>>` は mul/div 級、`|` `^` は add/sub 級 | DSL 機能拡張 (TCP flag check 等で需要) |
-| F7 | `field in [...]` 実装 ✅ 整数と範囲 `lo..hi` に加えて IPv4 / IPv6 / MAC / CIDR の alternatives も完了 (`emitInPredicate`、IPv6 と MAC は範囲も含めて `emitInAddrList`)。範囲の端は 64 bit の整数なので、128 bit の field で上位 64 bit が 0 でない範囲は書けない | 既存 dead syntax の有効化 |
-| F8 | `field has FLAG` 専用 codegen ⏸ superseded。F6 の bitwise `&` で同等表現 (`tcp.flags & 0x12 == 0x12`) が書けるので独自 emit は不要と判断。resolver は引き続き `PredHas` を `Unsupported` 扱い (使うと `ErrNotImplemented`) で、ユーザーには bitwise 形式を促す形になっている。vocab 側に flag 定数を declare するのは vocab 著者の自由 | F6 で代替 |
-| F9 | `flow.*` dead syntax 削除 ✅ 完了 | 整理 |
-| F10 | `Bool == Bool` precision-preserving codegen ✅ 完了 | `genConditionAsBool` で各 operand を {0, 1} に評価して register に置き、scratch slot 経由で比較。per-packet operand 評価は 1 回ずつ |
+Literal narrow (§4.1 / §7.3) について、負数を 2's complement で uint64 化したものを含む整数リテラルは、codegen の最終 emit 直前に対象 field の幅 N でマスクされます。`tcp.dport == -1` ⇒ 比較 immediate = `0xffff` (Int<16> narrow) となります。比較に使うのは、こうして得た field 幅の bit パターンです。int32 の immediate に収まる値は immediate で、収まらない値は register に置いて比べます。実装は bracket predicate 用 (`codegen/predicate.go::emitIntPredicate`) と where arith cmp 用 (`codegen/where.go::genArithWithBits`、target bits は両 operand の field 最大幅から計算) の 2 箇所です。二項演算の operand になっているリテラルは、比較全体の幅ではなく隣の operand の幅で fit-check され、その幅に narrow されます (隣もリテラルだけなら 64 bit、D-009)。`ipv4.ttl + 300 == tcp.dport` は 300 が `Int<8>` に収まらないので型エラー、`tcp.seq == tcp.dport + -1` の `-1` は `0xffff` です。
 
 ## 10. 関連ドキュメント
 

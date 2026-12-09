@@ -163,7 +163,7 @@ func withPos(err error, pos ast.Position) error {
 // A few sites guard internal invariants ("resolver bug", "unknown ...
 // kind") and should be unreachable. The user-facing lists are
 // docs/ja/dsl-internals.md §7.1 (the limits table) and §3.7, and
-// docs/ja/dsl-types.md §8.8 and §9.1.
+// docs/ja/dsl-types.md §8.8 and §9.
 var ErrNotImplemented = errors.New("dsl codegen is not yet fully implemented")
 
 // ErrVlanInMetadata is the type error for a mandatory vlan or qinq layer
@@ -362,7 +362,7 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 	// always-reject program and skip the chain entirely. Without
 	// this short-circuit the kernel verifier objects to the chain's
 	// bounds-check side effects becoming dead state once where false
-	// jumps over the accept tail (dsl-types.md §15.4 known corner
+	// jumps over the accept tail (dsl-semantics.md §15.4 known corner
 	// case). Capture clauses are dropped because they fire only on
 	// the accept path that no packet will ever reach.
 	if isConstantFalseCondition(where) {

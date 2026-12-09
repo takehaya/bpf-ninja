@@ -192,7 +192,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:  "legacy-timestamp",
-			Usage: "use a per-batch userland time.Now() instead of the per-packet kernel bpf_ktime_get_ns() timestamp",
+			Usage: "timestamp each packet with the userland time.Now() taken when the reader reads its record, instead of the kernel bpf_ktime_get_ns() taken at capture; no effect with --raw-dump",
 		},
 		&cli.BoolFlag{
 			Name:  "raw-dump",
@@ -251,12 +251,12 @@ func rootFlags() []cli.Flag {
 		&cli.IntFlag{
 			Name:  "latency-sample-period",
 			Value: 0,
-			Usage: "if >0, sample every Nth ringbuf record's BPF-submit→reader-read latency per shard. Samples land in --latency-sample-output (default stderr summary) for offline percentile analysis. Raw-dump path only",
+			Usage: "if >0, sample every Nth ringbuf record's BPF-submit→reader-read latency per shard and report the samples when the capture ends: a percentile summary on stderr, plus the samples in --latency-sample-output if set. Takes effect only with --raw-dump and --fast-reader together",
 		},
 		&cli.StringFlag{
 			Name:  "latency-sample-output",
 			Value: "",
-			Usage: "tsv path to dump latency samples (one int64 ns per line). Empty = print summary (p50/p90/p99/p99.9/p99.99/max) to stderr",
+			Usage: "with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way",
 		},
 		&cli.StringFlag{
 			Name: "record", Value: string(record.ModeFilter),
@@ -1227,9 +1227,9 @@ func closeRawDumpWriters(writers []output.Sink) (anomalies output.WriteAnomalies
 }
 
 // reportLatencySamples drains capture.LatencySamples (filled by the
-// fast-reader's per-shard goroutines) into either a tsv file or a
-// stderr percentile summary. Empty path = stderr summary; non-empty
-// path = one int64 ns per line, all shards concatenated.
+// fast-reader's per-shard goroutines). It always prints a percentile
+// summary to stderr; a non-empty path also gets every sample, one int64
+// ns per line, all shards concatenated.
 func reportLatencySamples(outputPath string) {
 	var all []int64
 	for _, shard := range capture.LatencySamples {

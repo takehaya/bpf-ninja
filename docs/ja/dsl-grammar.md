@@ -54,7 +54,7 @@ quantifier     ::= '?' | '+' | '*' | '{' INT '}' | '{' INT ',' INT? '}'
 
 predicate は quantifier より前に書きます。`vlan[tci==100]+` は受け付けますが、`vlan+[tci==100]` は構文エラーです。1 つの layer に書ける `[...]` は 1 つだけで、複数の条件は `[a==1, b==2]` のようにカンマで並べます。
 
-resolver / codegen が enforce する MVP 制約は次のとおりです。
+resolver / codegen が enforce する制約は次のとおりです。
 - Alternation は alt 数 2-4、先頭 layer に置けない、quantifier 不可、各 alt は親からの Field dispatch 必須 (NoCheck 不可)。ネストした group は flatten され、header size は alt 間で異なっていても構いません
 - `?` / `*` は親 dispatch を peek できないため、最初の layer に置けない
 - 1 protocol あたり最大 2 ラベル
@@ -65,9 +65,9 @@ resolver / codegen が enforce する MVP 制約は次のとおりです。
 predicate-list ::= '[' predicate (',' predicate)* ']'     (* カンマは AND *)
 predicate      ::= field-path op value
                  | option-segment '.valid'                (* tcp[options.valid]: option 領域が壊れていない (D-029) *)
-                 | field-path 'in' value-list             (* F7: value / integer '..' integer の OR-chain。アドレスと CIDR も書ける *)
+                 | field-path 'in' value-list             (* value / integer '..' integer の OR-chain。アドレスと CIDR も書ける *)
                  | field-path 'in' '@' set-name           (* pinned-map 集合照合 *)
-                 | field-path 'has' flag-name             (* F6 bitwise & で superseded *)
+                 | field-path 'has' flag-name             (* codegen 非対応 (ErrNotImplemented)。bitwise & で書く *)
 field-path     ::= field-name ('.' field-name)*            (* aux access: <aux>.<field>、option は options.<NAME>.<field> も可 *)
 field-name     ::= [a-z] [a-z0-9_]*
 op             ::= '==' | '!=' | '<' | '<=' | '>' | '>='
@@ -97,6 +97,12 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* colon 区切り 6
 Op の仕様は次のとおりです。
 - `==` / `!=` は全 value 型で動きます。
 - `<`, `<=`, `>`, `>=` は整数と IPv4 / IPv6 / MAC のアドレスリテラルで使えます。アドレスはワイヤ上のバイト列を符号なし整数として読んだ値で比べます。CIDR は `==` / `!=` だけです。
+
+`in` の仕様は次のとおりです。
+- `field in [...]` は alternative のどれか 1 つに一致すれば true です。alternative には値 (整数、IPv4 / IPv6 / MAC、CIDR) と範囲 `lo..hi` を混ぜて書けます。
+- 範囲 `lo..hi` は両端を含みます。両端は 0 以上 2^64 未満の整数で、負数とアドレスは範囲の端に書けません。そのため 128 bit の field では、2^64 以上の値を含む範囲は書けません。
+
+`has` は parser が受け付けますが、codegen が対応していないので `ErrNotImplemented` になります。flag は where 節で `tcp.flags & 0x12 == 0x12` のように bitwise `&` で検査します ([`dsl-types.md §6.1`](./dsl-types.md#61-算術演算-----------))。
 
 CIDR の特例は次のとおりです。
 - `/0 ==` は命令ゼロになり、常に match します。
@@ -192,11 +198,11 @@ field-ref の shape、つまり where 節で使えるフィールドアクセス
 - 静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系は、per-iter `iter < parent.last_entry+1` の guard を入れて、実 entry 数を超えた walk が誤 match しないよう保護します。
 - 例えば `where any(srv6.segments.addr == fc00::1)` は、経路に該当 segment が含まれることを表します。`any` / `all` の対象は aux header stack だけです。`vlan+` のような量化 layer の各 header は対象にならないので、`eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` は parse-time error になります。
 
-MVP 制約は次のとおりです。
+制約は次のとおりです。
 - 算術ネストは 16 段 (`maxArithDepth`) までで、17 段以上は ErrNotImplemented になります。比較の両辺がともに 16 段の場合と、`Bool == Bool` の内側で上限が下がる場合は [`dsl-usage.md` の演算子の節](./dsl-usage.md#演算子) にまとめています。
 - `action == NAME` は、host 側で `Capabilities.Lang` の `Action` map と `ActionFetcher` を提供しているときのみ使えます。XDP の場合は fexit attach (`--mode exit`) で `pkg/kunai/host/xdp.FexitCapabilities()` 経由で有効化されます。
 - 同 protocol が 2 段以上ある場合、`proto.field` だけでは ambiguous になるため `@label.field` が必須です。
-- PR-A〜PR-D で landing した aux predicate / stack index access / options lookup は、wrapper protocol の中身を見るため、protocol 側の `out` parameter declaration が必要です。詳細は `dsl-internals.md §6` を参照してください。
+- aux predicate、stack の index 参照、options lookup は、wrapper protocol の中身を見るため、protocol 側の `out` parameter declaration が必要です。詳細は `dsl-internals.md §6` を参照してください。
 - Aux 系の補助関数 / stack walk は bracket form (`proto[...]`) と where form の両方で動きます。aux field に対しても、整数比較に加えてアドレスや CIDR のリテラルとの比較が書けます。例えば `srv6[segments[0].addr == fc00::/16]` や `where any(srv6.segments.addr == fc00::/16)` と書けます。
 
 ### 1.5 Capture 節
@@ -221,7 +227,7 @@ capture-spec   ::= 'all'
 - `<label_or_proto> (+N)?` は、指定 layer の末尾までを、指定があれば任意の N bytes を加えて capture します。label が複数候補にマッチする protocol 名なら ambiguous error、chain 内に存在しなければ unknown error になります。
 - `absolute N` は先頭固定の N bytes を capture します。chain shape に依存せず、quantifier 制約もありません。
 
-MVP 制約は次のとおりです。
+制約は次のとおりです。
 - 量化 layer (`?`/`+`/`*`/`{n,m}`) を含む filter の `headers (+N)?` / `<label_or_proto> (+N)?` は、量化 layer が最大数マッチした場合の長さを上限として capture します。layer が少ないパケットでは、その分だけ余分に capture されます。詳しくは [`dsl-usage.md`](./dsl-usage.md) の capture 節を参照してください。
 - per-capture の `where` は filter 全体の `where` と AND 合成されます。
 - `absolute` は capture 内の contextual keyword です。label が `absolute` という名前と衝突する稀なケースでは、`absolute+0` で label 解釈を強制できます。
@@ -242,7 +248,7 @@ extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* body skipped; vo
 |---|---|---|
 | `file` | `vocab/p4lite/parser.go::Parse` | (proto file 全体) |
 
-Reject keywords (`vocab/p4lite/lexer.go::rejectedKeywords`) は `action`, `table`, `control`, `apply` です。`extern` は受理されますが本体は opaque-skip され、現在 vocab loader が認識する extern は `ParserCounter` のみです (B-5 / mechanism 8)。
+Reject keywords (`vocab/p4lite/lexer.go::rejectedKeywords`) は `action`, `table`, `control`, `apply` です。`extern` は受理されますが本体は opaque-skip され、vocab loader が認識する extern は `ParserCounter` のみです (mechanism 8)。
 
 ### 2.2 Header
 
@@ -283,7 +289,7 @@ Dispatch 命名規約は次のとおりです。loader が `vocab/loader.go` 内
 | `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | bpf_loop chain の上限 (既定 8、最大 64) |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | chain 終了条件 (例: MPLS の s-bit) |
 
-legacy の `<SELF>_<PARENT>_SANITY_<TYPE>` は廃止されました。代わりに parser block 内で `transition select(field) { v: accept; default: reject; }` 形式で self-validating dispatch を declare します。`reSanityName` regex は、legacy 名を見つけたら明示エラーで弾くために残しています。
+`<SELF>_<PARENT>_SANITY_<TYPE>` という名前の const は使えません。値の検査は、parser block 内で `transition select(field) { v: accept; default: reject; }` 形式の self-validating dispatch として declare します。loader は `reSanityName` regex でこの形の名前を見つけると、明示エラーで拒否します。
 
 制約は次のとおりです。
 - bit 幅は 1..64 で、値は uint64 で保持します。
