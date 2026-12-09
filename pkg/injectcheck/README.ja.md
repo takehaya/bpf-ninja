@@ -51,6 +51,7 @@ wrapper を使う site には `Args` が必須です。`Args` のないほかの
 caller は `inject.BuildLookupTargets` を使うか、同じ情報を plan から作る必要があります。変換後の call の reference から作ってはいけません。
 `BuildLookupTargets` は、宛先を対応づけられない indirect `callx` に `inject.ErrCheckerNotApplicable` を返します。
 この場合、`inject-run` は既定では置換後の stream を検査しないままロードし、`--fail-closed` を指定したときだけ拒否します。
+`--validate-regions` を指定した場合は、検証しないままロードすることになるので、checker の拒否と同じに扱います。
 チェッカーは値の範囲と RFP への直接のアクセスを検査しますが、命令の projection からは alias audit の正しさを確かめられません。
 どちらかの stream に indirect jump の `BPF_JA|BPF_X` があれば、`indirect_jump` で拒否します。その宛先は、両方の stream の外にある map に入っているからです。
 
@@ -136,6 +137,7 @@ nil の metadata key はロード時の意味を持たないので、checker と
 数値の FD はその名前空間での識別子です。プロセスをまたいで実際の map を受け渡す形式にはなりません。
 
 call target は、`Args` が call hook の引数列である target です。call target を受理するのは、map helper、tail call、callback を実行または登録する helper 以外の helper の直後か、kernel function の呼び出しの直後だけです。callback を実行または登録する helper の id は 164、170、180、181、209 です。
+call hook の引数列は `ctx, site, ret` か `ctx, site, arg, ret` です。`ret` は callee の R0 です。`arg` は、target の `arg_reg` が示す callee の引数 register で、R1 から R5 のどれかです。call の前に key slot へ保存した値を渡します。`arg_reg` は、引数列が `arg` を含むときにだけ指定します。helper の場合は、その helper が読む register でなければなりません。
 kernel function が callback を取らないこと、lock を取らないこと、一度だけ戻ることは、transformer の deny-list が保証します。checker は BTF id を見ますが、kernel function の名前は見ないからです。
 受理した call hook の安全性は、kernel がロードを拒否することには依存しません。hook の本体の検査と postlude の検査に依存します。本体の検査は P7 で、本体がロードだけを行うことを確かめます。postlude の検査は、R0 を戻し、R6-R9 と床より上の stack を保つことを確かめます。
 
