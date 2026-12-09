@@ -60,6 +60,7 @@
 
 - [全体構造とモジュール対応表](docs/ja/architecture/README.md) | capture と inject-run の全体構成とコード責務
 - [キャプチャデータパスと ringbuf 出力](docs/ja/capture-datapath.md) | カーネルから ringbuf・writer までの実装詳細
+- [生成する observer が呼べる helper](docs/ja/observer-helpers.md) | capture と `--arg-echo` の tracing プログラムに許可する helper の一覧と検査の範囲
 
 ### 2. Kunai コンパイラ内部
 
@@ -71,6 +72,7 @@
 ### 3. Bytecode Injection・検証・テスト
 
 - [書き換えの手順と hook の ABI](docs/ja/internals/inject-pipeline-and-abi.md) | site の発見と選択、命令の挿入、hook の種類と ABI、stack の slot、呼び出し先の表
+- [u32 の値を観測するライブラリ API](docs/ja/typed-injection.md) | `inject.Transform` の要求、利用者が保証すること、挿入する命令、出力、拒否
 - [ロードの横取りと再試行](docs/ja/internals/syscallhook-supervisor.md) | ptrace と seccomp、1 回の BPF_PROG_LOAD の手順、失敗時の経路、hooks file、follow の保留
 - [書き換えの検査の構造](docs/ja/internals/injection-verification.md) | 等価性の主張、pkg/injectcheck、region validator、Dafny の証明、信頼するもの
 - [独立チェッカ（pkg/injectcheck）](pkg/injectcheck/README.ja.md) | 変換結果の独立検査アーキテクチャと証明書形式

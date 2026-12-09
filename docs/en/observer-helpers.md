@@ -1,21 +1,59 @@
-# Helper allow-list for generated observers
+# Helpers that generated observers may call
 
-Every generated fentry or fexit capture program and argument-echo program passes a helper allow-list in the common tracing-program load path.
-The scan includes generated callback subprograms because they share the same instruction stream.
-BPF-to-BPF calls within that stream are allowed, while unknown helpers, indirect calls, and kfunc calls are rejected before the program reaches the kernel.
-Native XDP capture is not a tracing observer and is outside this allow-list.
-The earlier allow-list omitted `bpf_ringbuf_query` after wake-up batching added that helper, so it rejected current generated observers.
-The list now includes that read-only query and tests every current tracing observer form against the full allow-list.
+bpf-ninja generates fentry and fexit programs for capture and for `--arg-echo`.
+Before it loads one, `checkObserverHelpers` in [observer_helpers.go](../../internal/program/observer_helpers.go) checks every call in its instructions against a list of allowed helpers.
+This page lists those helpers, says what the check rules out and what it does not, and shows what to change when a generator needs another helper.
 
-| Allowed helper | Generated use |
+## Where the check runs
+
+`tryAttachTracingProbe` runs the check before it loads a tracing program.
+Every tracing program that bpf-ninja attaches goes through it:
+
+- the capture programs of `--mode entry` and `--mode exit`, including gated capture, recording and the observers a capture attaches to reloaded programs
+- the `--arg-echo` program
+
+The check covers the generated callback subprograms too, because they are part of the same instructions.
+BPF-to-BPF calls inside those instructions are allowed.
+A helper that is not on the list, an indirect call and a kfunc call are refused, and the program is not loaded.
+The error reads `observer call at instruction N is not allowed: INSTRUCTION`.
+Native XDP capture with `--mode xdp` loads an XDP program, not a tracing observer, and is not checked.
+
+## Allowed helpers
+
+| Allowed helper | What generated programs use it for |
 |---|---|
-| `bpf_map_lookup_elem` | Read filters, gates, counters, scratch storage, and ring shards from observer maps. |
-| `bpf_probe_read_kernel` | Copy packet, context, or argument bytes into observer-owned memory. |
-| `bpf_ktime_get_ns`, `bpf_jiffies64`, `bpf_get_smp_processor_id` | Create timestamps, detect stale gated frames, and select a shard. |
-| `bpf_get_func_arg`, `bpf_get_func_ret` | Read trampoline arguments and return values. |
-| `bpf_loop` | Run bounded generated DSL callbacks. |
-| `bpf_ringbuf_reserve`, `bpf_ringbuf_query`, `bpf_ringbuf_submit`, `bpf_ringbuf_discard` | Reserve output, calculate the batched wake-up flag, and release records in observer rings. |
+| `bpf_map_lookup_elem` | Read filters, gates, counters, scratch storage and ring shards from the observer's maps |
+| `bpf_probe_read_kernel` | Copy packet, context or argument bytes into memory the observer owns |
+| `bpf_ktime_get_ns`, `bpf_jiffies64`, `bpf_get_smp_processor_id` | Take timestamps, detect stale gated frames and select a shard |
+| `bpf_get_func_arg`, `bpf_get_func_ret` | Read the arguments and the return value from the trampoline |
+| `bpf_loop` | Run the bounded callbacks that the DSL compiler generates |
+| `bpf_ringbuf_reserve`, `bpf_ringbuf_query`, `bpf_ringbuf_submit`, `bpf_ringbuf_discard` | Reserve output, compute the batched wake-up flag, and release records in the observer's rings |
 
-The allow-list prevents a generator change from silently adding a helper that updates maps, writes user memory, redirects packets, overrides a return value, or tail-calls another program.
-It does not prove that a permitted map belongs to the observer, that a permitted destination has no target alias, that callbacks terminate, or that observation has no timing, scheduling, memory-pressure, or cache effects.
-The kernel verifier remains responsible for type, bounds, and control-flow checks.
+## What the check rules out
+
+With this list, a change to a generator cannot quietly add a helper that updates a map, writes user memory, redirects packets, overrides a return value or tail-calls another program.
+`TestObserverHelpersRejectStateChangingAndUnknownCalls` checks that `bpf_map_update_elem`, `bpf_map_delete_elem`, `bpf_tail_call`, `bpf_redirect`, `bpf_override_return`, `bpf_probe_write_user`, `bpf_get_prandom_u32`, an unknown helper number and a kfunc call are refused.
+
+The check does not establish these:
+
+- that a map the program may read belongs to the observer
+- that a destination the program writes has no alias in the target
+- that callbacks terminate
+- that observation has no effect on timing, scheduling, memory pressure or caches
+
+Types, bounds and control flow are checked by the kernel's verifier.
+An observer that you write and load yourself, as in [Attach your own observer](inject-observers.md), does not go through this check.
+
+## Add a helper
+
+When a generator starts to call a helper that is not on the list, every capture that uses that generator fails to load.
+Make these changes together:
+
+1. Add the helper to the `switch` in `checkObserverHelpers`.
+2. Add it to the list at the end of `TestObserverFormsUseAllowedHelpers`. That test builds each observer form (entry, exit, gated entry, gated exit, static exit, recording and `--arg-echo`), checks each against the allow-list, and fails when a listed helper is emitted by none of them.
+3. Add a row to the table on this page.
+
+## Related pages
+
+- [Capture data path and ringbuf output](capture-datapath.md): how capture builds and attaches its observers
+- [Attach your own observer](inject-observers.md): writing an observer of your own for a generated hook

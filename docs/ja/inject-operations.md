@@ -86,9 +86,9 @@ injection が成功したロードでは、次の行が出ます。
 | `program "P": injection skipped: region validator rejected the transform: ERR; probe was not installed; attempted ...` | region validator が書き換えを検証しなかった、失敗した、時間切れになった、checker を書き換えに適用できなかった、検証の間に tracee の命令列が変わった、のいずれかです。ERR には、失敗した段階、または window とその rule と理由、またはそれ以外の原因が出ます。ロードは checker が拒否したときと同じ結果になります |
 | `program "P": stack depth unavailable: ERR` | stack の監査が失敗しました。ロードの結果は [元のプログラムに戻る場合と EPERM になる場合を見分ける](#元のプログラムに戻る場合と-eperm-になる場合を見分ける) のとおりです |
 | `program "P": ...: verifier jump sequence limit: ...; retrying with lookup misses first` | verifier が、書き換えたプログラムを `The sequence of N jumps is too complex` で拒否しました。[jump の上限に当たったときの再試行を知る](#jump-の上限に当たったときの再試行を知る) を参照してください |
-| `program "P": ERR with the loader's verifier log; trying the rewrite with a log of its own` | loader の verifier log を使ったロードが失敗したので、`inject-run` 自身の log で書き換えをもう一度ロードします |
+| `program "P": ERR with the loader's verifier log; trying the rewrite with a log of its own` | loader の verifier log を書いている間に、kernel が書き換えたプログラムに `ENOSPC` を返しました。kernel は log だけが入りきらないときにもこの errno を返します。どちらなのかを見分けるため、`inject-run` は自身の log で書き換えをもう一度ロードします |
 | `program "P": transformed PROG_LOAD: ERR; retrying with fewer sites` | kernel が書き換えたプログラムを拒否しました。自身の log でのロードが拒否された後では、`transformed PROG_LOAD:` の部分が `trial PROG_LOAD:` になります。[拒否された書き換えを site を減らして再試行する](#拒否された書き換えを-site-を減らして再試行する) を参照してください |
-| `program "P": N sites requested, K kept after T trial loads (budget 24, U used before); dropped pc A: REASON; ...` | 再試行の結果です。N は最初の書き換えが hook を付けた site のうち再試行が外せるものの数、K はロードされた書き換えに残った数です。外した site ごとに理由が続きます |
+| `program "P": N sites requested, K kept after T trial loads (budget 24, U used before); dropped pc A: REASON; ...` | 再試行の結果です。N は最初の書き換えが hook を付けた site のうち再試行が外せるものの数、K はロードされた書き換えに残った数です。rule が `map` で選んだ lookup と dispatch の入口は、N に含まれません。外した site ごとに理由が続きます |
 | `program "P": N sites requested, no rewrite loaded after T trial loads (budget 24, U used before); the original program loads` | 再試行で kernel が受け付ける書き換えが見つからないか、残した書き換えがロード時に拒否されました。元のプログラムがロードされます。`--fail-closed` では、行の末尾が `the load is refused (--fail-closed)` になります |
 
 injection を行わなかったロードでは、次の行が出ます。
@@ -186,7 +186,7 @@ kernel は、2 つの site を一緒では拒否し、それぞれ単独では�
 
 手順は次のとおりです。
 
-1. 外す候補は、拒否された書き換えが hook を付けた site です。rule が `map` で明示した lookup は候補になりません。entry hook は外しません。
+1. 外す候補は、拒否された書き換えが hook を付けた site です。rule が `map` で明示した lookup と dispatch の入口は候補になりません。entry hook は外しません。
 2. 候補は、lookup、ほかの map の呼び出し、tail call、表に型付きの行がある呼び出し先、helper の結果だけの hook、kernel 関数の結果だけの hook の順に並びます。結果だけの hook では scalar が pointer より先です。それぞれの種類の中では pc の順です。
 3. 最初に、候補を 1 つも含まない書き換えをロードします。これを base と呼びます。kernel が base を拒否すると、元のプログラムがロードされ、`--fail-closed` では `EPERM` で失敗します。
 4. base が何にも hook を付けない場合、base は元のプログラムそのものです。`entry` も `map` の lookup もない rule がこれに当たります。この base はロードせず、回数にも数えず、そこから探索を始めます。
@@ -226,6 +226,7 @@ kernel が verifier の拒否の代わりにこの errno を返した可能性�
 - kernel がプログラムを受け付けること、BTF の意味、fd の同一性、verifier の正しさ、JIT の正しさ、外から attach した observer の動作は示しません。
 
 checker は、間接呼び出しの `callx` 命令をその対象と対応付けできません。
+そのため `inject.BuildLookupTargets` は、`callx` を含む一致した変換後の命令列に対して `inject.ErrCheckerNotApplicable` を返します。
 `callx` を含む一致したロードは、次のように扱います。
 
 | flag | 結果 |
@@ -319,19 +320,27 @@ kernel が受け付けた書き換え後のプログラムは、同じ入力と�
 この主張は、元のプログラムの動作が、自身のコンパイル後の code、挿入した命令が進める counter、呼び出し先が実行または登録するプログラムの code、時刻のどれにも依存しないことを前提にします。
 前提の内容は次のとおりです。
 
-- 元のプログラムは、code の address、call stack、branch record をプログラムに返す helper を呼びません。perf counter を返す helper も呼びません。
-- 元のプログラムは、同じプログラムの subprogram を callback として呼ぶ helper、または登録する helper を呼びません。verifier が追跡する lock を取得または解放する `bpf_spin_lock` と `bpf_spin_unlock` も呼びません。
+- 元のプログラムは、code の address、call stack、branch record をプログラムに返す helper を呼びません。該当するのは `bpf_get_stack`、`bpf_get_stackid`、`bpf_get_task_stack`、`bpf_get_branch_snapshot`、`bpf_get_func_ip`、`bpf_read_branch_records` です。perf counter を返す `bpf_perf_event_read`、`bpf_perf_event_read_value`、`bpf_perf_prog_read_value` も呼びません。
+- 元のプログラムは、同じプログラムの subprogram を callback として呼ぶ helper、または登録する helper を呼びません。該当するのは `bpf_for_each_map_elem`、`bpf_loop`、`bpf_find_vma`、`bpf_user_ringbuf_drain`、`bpf_timer_set_callback` です。verifier が追跡する lock を取得または解放する `bpf_spin_lock` と `bpf_spin_unlock` も呼びません。
 - `bpf_tail_call` や sockmap の update のように、ほかのプログラムを動かすだけの helper と、呼び出しの中で lock を取って放す helper は、前提の範囲内です。
-- 元のプログラムは、callback を取る kernel 関数を呼びません。lock と critical section の関数、callback を登録する関数、`bpf_throw`、iterator、verifier が lock を保持したままの実行を許す関数、割り当ての関数、cast の `bpf_cast_to_kern_ctx` と `bpf_rdonly_cast`、`bpf_session_cookie`、`bpf_session_is_return`、`__bpf_trap` も呼びません。
+- 元のプログラムは、callback を取る kernel 関数を呼びません。関数の prototype を指す引数を持つものがこれに当たります。次の kernel 関数も呼びません。
+  - lock と critical section の関数の `bpf_res_spin_lock*`、`bpf_res_spin_unlock*`、`bpf_preempt_disable`、`bpf_preempt_enable`、`bpf_rcu_read_lock`、`bpf_rcu_read_unlock`、`bpf_local_irq_save`、`bpf_local_irq_restore`
+  - callback を登録する `bpf_rbtree_add_impl`、`bpf_wq_set_callback`、`bpf_wq_set_callback_impl`、`bpf_task_work_schedule_signal`、`bpf_task_work_schedule_resume` と、後の 2 つの `_impl`
+  - `bpf_throw`
+  - iterator の `bpf_iter_*_new`、`_next`、`_destroy`
+  - verifier が lock を保持したままの実行を許す `bpf_list_*`、`bpf_rbtree_*`、`bpf_refcount_acquire_impl`、`bpf_stream_*`、`bpf_arena_*_pages`
+  - 割り当ての `bpf_obj_new_impl`、`bpf_percpu_obj_new_impl`、`bpf_obj_drop_impl`、`bpf_percpu_obj_drop_impl`
+  - cast の `bpf_cast_to_kern_ctx` と `bpf_rdonly_cast`
+  - `bpf_session_cookie`、`bpf_session_is_return`、`__bpf_trap`
 - `bpf_ct_release` のように何も返さない kernel 関数は、`calls` で hook を付けられませんが、前提の範囲内です。
 - `bpf_probe_read_kernel`、`bpf_probe_read_kernel_str`、`bpf_snprintf`、`bpf_snprintf_btf`、`bpf_trace_printk`、`bpf_trace_vprintk`、`bpf_perf_event_output` の 7 つの helper は、使い方によってだけ code や counter に依存します。プログラムは、最初の 6 つに自身の code や kernel の stack の address を渡しません。`bpf_perf_event_output`、`bpf_trace_printk`、`bpf_trace_vprintk` で送る record は、consumer が加える stack、counter、時刻の field を除いて比較します。
 - プログラムは、型付きの task の pointer や per-CPU の pointer を通して、自身の stack や task の memory を観測しません。
-- プログラムは、自身の code や stack への pointer を、map、packet、出力の record に格納しません。subprogram の address と、subprogram の中での自分の frame から呼び出し元の frame までの距離がこれに当たります。予約した slot はこの距離を変えます。どちらにも `CAP_PERFMON` が必要です。
+- プログラムは、自身の code や stack への pointer を、map、packet、出力の record に格納しません。関数を指す `ld_imm64` で得る subprogram の address と、subprogram の中での自分の frame から呼び出し元の frame までの距離がこれに当たります。予約した slot はこの距離を変えます。どちらにも `CAP_PERFMON` が必要です。
 - ツールが予約する stack の slot は、元のプログラムのどの access よりも下にあります。これは、書き換えのたびに stack の監査が確かめます。
 - 同じ入力と状態には、ほかのプログラムと user space による並行した更新と、乱数の列が含まれます。時刻は含まれません。時計の helper は呼べますが、別の値を返すことがあります。
 - verifier は、呼び出しを書き換える箇所で、両方のプログラムを同じように扱います。fast-call の pattern と隠れた引数がその箇所です。
-- プログラムが呼ぶすべての kernel 関数が、前提に照らして確認済みです。確認済みのものは、vmlinux と `nf_conntrack` module にある `bpf_xdp_ct_lookup`、`bpf_skb_ct_lookup`、`bpf_ct_release` です。確認の記録は、関数の名前と、それを定義する kernel の BTF の組で照合します。
-- XDP の受信 metadata の関数は確認済みではありません。verifier がそれらを driver 自身の関数に置き換え、driver の関数はほかの code を実行できるためです。
+- プログラムが呼ぶすべての kernel 関数が、前提に照らして確認済みです。確認済みのものは、vmlinux と `nf_conntrack` module にある `bpf_xdp_ct_lookup`、`bpf_skb_ct_lookup`、`bpf_ct_release` です。確認の記録は、関数の名前と、それを定義する kernel の BTF の組で照合します。BTF は vmlinux か、ロードが渡す BTF の module で、module は kernel が付けた名前で照合します。両方が一致した呼び出しだけを確認済みとして数えます。この照合が決めるのは、呼び出しが指す BTF の定義であり、実行される code ではありません。kernel は呼び出しをその BTF で検査した後、関数の address を vmlinux とロード済みの module から global な名前で探します。そのため前提には、ロード済みのほかの module が同じ名前の symbol を定義していないことも含まれます。
+- XDP の受信 metadata の関数は確認済みではありません。verifier がそれらを driver 自身の関数に置き換え、driver の関数はほかの code を実行できるためです。`inject-run` は driver の名前を示しません。
 
 前提の外にあるロードは、[hooks file](inject-reference.md#hooks-file-を読む) の 2 つの field と、それぞれの log の行で分かります。
 
@@ -345,7 +354,6 @@ kernel が受け付けた書き換え後のプログラムは、同じ入力と�
 - 検出しない前提もあります。上の 7 つの helper の使い方と、code または stack の address の格納は検出しません。
 - どちらの field も、ロードの前には分かりません。lookups file にはこれらの field がありません。
 
-除外する helper と kernel 関数の名前の一覧、および確認の記録の照合の詳細は [Equivalence claim](../en/inject-operations.md#equivalence-claim-and-its-premise) を参照してください。
 
 ## 制約を確かめる
 

@@ -97,9 +97,10 @@ To capture lookup misses, mind the shape of the hook:
 At a static XDP, tc, cgroup_skb or netfilter hook, the kernel may refuse direct reads of the context.
 The capture then reads the context and the packet with `bpf_probe_read_kernel`, on the same path as for any static function.
 A static function that accepts direct reads keeps them.
-Before it takes that path, the capture checks that every call of the static function passes the program context as its first argument; [Observation modes and targets](cli/capture.md) describes that path and what the check refuses.
-Hooks that `inject-run` generated carry the tag `bpf-ninja:hook` and skip that check: their first argument is the saved program context.
-On this path, a tc, cgroup_skb or netfilter hook captures only the linear packet head, and a tc hook refuses a filter with `--tc-vlan-reinsert`.
+Before it takes that path, the capture checks that every call of the static function passes the program context as its first argument.
+[Check that the callers pass the context](cli/capture.md#check-that-the-callers-pass-the-context) lists what the check refuses.
+Hooks that `inject-run` generated carry the tag `bpf-ninja:hook` and skip that check. Their first argument is the saved program context.
+On this path, a tc, cgroup_skb or netfilter hook captures only the linear packet head. A tc hook refuses a filter with `--tc-vlan-reinsert`.
 
 ## Capture at one site
 
@@ -159,7 +160,7 @@ A capture at an injected hook writes, as each packet's pcapng comment, the value
 
 - Each field is read once, and all its conditions are tested on that read, so the recorded value is the value the conditions tested.
 - Without a field to read, nothing is recorded and the file keeps the plain pcap layout.
-- A member inside a `bpf_*` struct other than the LPM trie key structs, such as `tuple->ipv4.dport` in `struct bpf_sock_tuple`, still filters but is not recorded.
+- A member inside a `bpf_*` struct still filters but is not recorded. `tuple->ipv4.dport` in `struct bpf_sock_tuple` is an example. The LPM trie key structs and the argument structs `bpf_fib_lookup` and `bpf_ct_opts` are exceptions and are recorded.
   The default leaves that field out of the recording and `-v` names it; an explicit `--record filter` is refused.
 
 ### Record with `entry`
@@ -171,7 +172,7 @@ A capture at an injected hook writes, as each packet's pcapng comment, the value
   It is accepted only with `--record entry`.
 - An integer passed by value is recorded whole or not at all.
 - Pointers, `bpf_*` structs (timers, locks, kptr holders and the like), and arrays or unions holding either are not recorded.
-  The uapi LPM trie key structs `bpf_lpm_trie_key`, `bpf_lpm_trie_key_hdr` and `bpf_lpm_trie_key_u8` are recorded.
+  The uapi LPM trie key structs `bpf_lpm_trie_key`, `bpf_lpm_trie_key_hdr` and `bpf_lpm_trie_key_u8` are recorded, and so are the argument structs `bpf_fib_lookup` and `bpf_ct_opts`, also under a name with a `___` suffix such as `bpf_ct_opts___local`.
   An address that a program keeps in a plain integer field is recorded as an integer.
 - On the `const void *` key and value of an untrusted per-map hook, `inject-run` puts the decl tags `bpf-ninja:key_size` and `bpf-ninja:value_size` from the map.
   `entry` reads them and records the raw bytes in hex.
@@ -303,6 +304,6 @@ Each key costs `8 × recorded fields × possible CPUs` bytes of per-CPU map valu
 With the maximum of 32 fields, the follower reserve costs 256 KiB per possible CPU, which is 4 MiB for 16 CPUs or 48 MiB for 192 CPUs. One field costs 8 KiB per possible CPU.
 If the capture follows enough programs to use up the keys, the next attach fails, an `attach_failed` gap is reported, and the status is `incomplete`.
 
-[scripts/test/follow](../../scripts/test/follow/README.md) replaces a program during traffic and checks the held, polling, unresolved-filter and two-capture contention cases.
+[scripts/test/follow](../../scripts/test/follow/README.md) replaces a program during traffic. It checks the cases where the load is held, where the capture finds the program by polling, where the filter cannot be resolved, and where two captures contend.
 
 For the diagnostics `inject-run` prints when it holds a load for a capture, see [Read the diagnostics on stderr](inject-operations.md#read-the-diagnostics-on-stderr).

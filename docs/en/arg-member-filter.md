@@ -426,5 +426,3 @@ Pointer members are shown, but bpf-ninja never follows them, even a pointer to t
 The list of a union shows its layout and does not tell which member the caller is currently using.
 Ambiguous names from anonymous members, and accumulated offsets beyond the supported range, are also rejected.
 `--arg-echo` itself does not support sets.
-
-[日本語版](../ja/arg-member-filter.md)

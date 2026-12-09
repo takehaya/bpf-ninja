@@ -47,7 +47,7 @@ inject-run の内部は、次の 3 つのページで説明します。
 |---|---|---|
 | 引数と target の探索 | [cmd/bpf-ninja](../../../cmd/bpf-ninja/)、[internal/attach](../../../internal/attach/) | [capture guide](../cli/capture.md)、[対応 hook](../../../README.md#modes) |
 | 関数ごとの map 利用と注入可否の表示 | [listmaps.go](../../../cmd/bpf-ninja/listmaps.go)、[mapuse.go](../../../internal/attach/mapuse.go) | [inject-run で hook を加える手順](../inject-run-guide.md) |
-| load 前の観測 hook 注入 | [pkg/inject](../../../pkg/inject/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md)、[監査済み u32 値の観測](../../en/typed-injection.md) |
+| load 前の観測 hook 注入 | [pkg/inject](../../../pkg/inject/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md)、[map の操作の観測](../inject-run-guide.md)、[hook の種類と hooks file](../inject-reference.md)、[u32 の値を観測するライブラリ API](../typed-injection.md) |
 | context の証明 | [internal/ctxflow](../../../internal/ctxflow/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md#context-の証明を-capture-と共有する) |
 | hook の BTF の decl tag | [internal/hookabi](../../../internal/hookabi/) | [hook の ABI と decl tag](../internals/inject-pipeline-and-abi.md#hook-の-abi-と-decl-tag-を知る) |
 | helper の表の生成 | [tools/helpergen](../../../tools/helpergen/) | [呼び出し先の表と tools/helpergen](../internals/inject-pipeline-and-abi.md#呼び出し先の表と-toolshelpergen-を更新する) |
@@ -79,7 +79,7 @@ ABI の定数、ライブラリ API、build 手順は変更するコードの近
 | 記録 | 状態 | 読むときの条件 |
 |---|---|---|
 | [0001 zero-copy flush](../adr/0001-fast-reader-zero-copy-flush.md) | 却下 | 当時の reader ownership と測定条件に対する判断 |
-| [0002 split-core 幅](../adr/0002-split-core-capture-optimal-width.md) | 採用 | 64 論理 CPU、E810、128B、cpumap 負荷の記録。全環境の最適値ではない |
+| [0002 split-core 幅](../adr/0002-split-core-capture-optimal-width.md) | 採用 | 64 論理 CPU、E810、128B、cpumap 負荷の記録。すべての環境での最適値ではありません |
 | [0003 callback cursor mask](../adr/0003-mask-bpf-loop-cursor.md) | 採用 | 記載された kernel と verifier の問題に対する判断 |
 
 [Lean Decisions](../../../spec/lean/DECISIONS.md)の `D-NNN` は、意味論の未確定点と Go/Lean の差を追う別の台帳です。

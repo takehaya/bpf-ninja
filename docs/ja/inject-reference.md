@@ -107,8 +107,8 @@ rule で上書きする方法はありません。
 | rule にあるもの | slot | 32 byte または不明 | Linux 6.9 以降の JIT |
 |---|---:|---:|---:|
 | `map`、`auto`、`calls` | 3 | -456 | -488 |
-| `tail_calls`。`entry` はあってもなくてもよく、lookup はない | 2 | -464 | -496 |
-| `entry` だけ。`dispatch` があってもよい | 1 | -472 | -504 |
+| `tail_calls`。`entry` はあってもなくてもよく、lookup はありません | 2 | -464 | -496 |
+| `entry` だけ。`dispatch` があってもかまいません | 1 | -472 | -504 |
 | `map`、`auto`、`tail_calls` のいずれかと `dispatch` | 4 | -448 | -480 |
 | `update` の操作 | 4 | -448 | -480 |
 | `update` の操作と `dispatch` | 5 | -440 | -472 |
@@ -219,7 +219,7 @@ verifier が到達できない hook を取り除いたときは、後の attach 
 | `hook_form.form` | `global` か `static` です。untrusted な pointer を取ることになる hook に対する選択で、プログラムにそのような hook がなくても載ります。 |
 | `hook_form.reason` | `probe_arg_untrusted_supported`、`probe_arg_untrusted_unsupported`、`probe_inconclusive`、`config_static_untrusted_true` のいずれかです。 |
 | `hooks[].name` | attach する関数です。 |
-| `hooks[].kind` | `typed` (1 つの map の hook。`untrusted` が立っていなければ key と value に map の型が付く)、`generic` (`HOOK_any` の hook)、`entry`、`tail_call`、`call`、`dispatch` のいずれかです。 |
+| `hooks[].kind` | `typed` (1 つの map の hook。`untrusted` が立っていなければ key と value に map の型が付きます)、`generic` (`HOOK_any` の hook)、`entry`、`tail_call`、`call`、`dispatch` のいずれかです。 |
 | `hooks[].when` | hook を呼ぶ結果です。lookup では `hit`、`miss`、`any`、ほかの map の呼び出しでは `error` か `any`、call hook では `any` です。dispatch hook の `when` はその lookup のもので、ほかの map の呼び出しの site はそれぞれ自分の `when` を持ちます。 |
 | `hooks[].map` | `typed` の hook の map です。generic と dispatch の hook では、各 site が map を示します。 |
 | `hooks[].call` | `call` の hook の呼び出し先です。たとえば `bpf_fib_lookup` です。 |

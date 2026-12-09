@@ -89,7 +89,7 @@ loader は `program.LoadMultiPointRecord` か `program.LoadMultiPointRecordFollo
 target ごとに変わるのは、引数の offset、static 関数の context の読み方、fexit の戻り値の位置です。
 
 `tryAttachTracingProbe` は、ロードの前に `checkObserverHelpers` で命令列の helper 呼び出しを検査します。
-observer が呼べる helper はこの関数の一覧にあるものだけなので、新しい helper を使う変更では一覧も更新します。
+observer が呼べる helper はこの関数の一覧にあるものだけなので、新しい helper を使う変更では一覧も更新します。一覧と検査の範囲は [生成する observer が呼べる helper を知る](observer-helpers.md) にあります。
 プログラム名は `bpf_ninja_entry` と `bpf_ninja_exit` です。
 
 `attachTarget` が reason を付けて返した target は飛ばされ、capture は残りの target で続きます。

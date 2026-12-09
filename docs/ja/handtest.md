@@ -1,8 +1,8 @@
-# ハンドテスト: bpf-ninja パケットキャプチャ
+# bpf-ninja のパケットキャプチャを手で試す
 
-bpf-ninja の各機能を手動で検証する手順書。
+このページは、bpf-ninja の各機能を手で検証する手順をまとめています。
 シンプルな XDP プログラムへの fentry/fexit から始め、
-`--func` によるサブ関数プローブ、tail call 環境での動作まで段階的に確認する。
+`--func` によるサブ関数のプローブ、tail call の環境での動作まで、段階的に確かめます。
 
 この手順は使い捨て Linux 環境用です。
 固定名の `nstest`、`vtest0`、`vtest1` が存在する場合は実行を止めてください。
@@ -11,15 +11,15 @@ bpf-ninja の各機能を手動で検証する手順書。
 関数が見つからない場合や `Subprog` エラーが発生した場合は、[Subprog エラーの切り分け](troubleshooting.md#fentryfexit-の-subprog-エラーを調べる)を参照してください。
 実験的な `inject-run` によるロード時の hook 追加は、[inject-run の利用手順](inject-run-guide.md)を参照してください。
 
-## 前提条件
+## 前提条件を確かめる
 
-- Linux kernel 6.x 以上（bpf2bpf call と tail call の共存をサポート）
+- bpf2bpf call と tail call の共存をサポートする Linux kernel 6.x 以上
 - root 権限
 - clang, bpftool, tcpdump
-- C コンパイラ（cgo の既定は gcc）、libpcap の開発用ファイル（Debian/Ubuntu では `libpcap-dev`）および実行時ライブラリ
-- `enable_libpcap` を有効にしたビルド（1.5 節で legacy の `--cbpf` を使うため）
+- C コンパイラと、libpcap の開発用ファイルおよび実行時ライブラリ。cgo が既定で使うコンパイラは gcc で、Debian/Ubuntu での開発用ファイルは `libpcap-dev` です。
+- `enable_libpcap` を有効にしたビルド。1.5 節で legacy の `--cbpf` を使うために必要です。
 
-## 0. ビルド
+## 0. ビルドする
 
 ```bash
 cd /path/to/bpf-ninja
@@ -28,11 +28,11 @@ CGO_ENABLED=1 go build -tags enable_libpcap -o bpf-ninja ./cmd/bpf-ninja/
 
 ---
 
-## Part 1: エントリ関数への fentry/fexit
+## Part 1 エントリ関数に fentry と fexit を付ける
 
-最もシンプルなケース。XDP プログラムのエントリ関数にアタッチしてパケットをキャプチャする。
+最もシンプルなケースです。XDP プログラムのエントリ関数にアタッチして、パケットをキャプチャします。
 
-### 1.1 テスト用プログラムの作成
+### 1.1 テスト用のプログラムを作る
 
 ```bash
 cat > /tmp/xdp_simple.c << 'EOF'
@@ -49,7 +49,7 @@ EOF
 clang -O2 -g -target bpf -c /tmp/xdp_simple.c -o /tmp/xdp_simple.o
 ```
 
-### 1.2 環境構築
+### 1.2 環境を作る
 
 ```bash
 sudo ip netns add nstest
@@ -61,41 +61,41 @@ sudo ip link set vtest0 up
 sudo ip netns exec nstest ip link set vtest1 up
 sudo ip netns exec nstest ip link set lo up
 
-# XDP プログラムをアタッチ
+# XDP プログラムをアタッチします
 sudo ip link set dev vtest0 xdp obj /tmp/xdp_simple.o sec xdp
 ```
 
-疎通確認:
+疎通を確かめます。
 
 ```bash
 sudo ip netns exec nstest ping -c 3 10.77.0.1
 ```
 
-### 1.3 fentry（XDP 処理前のキャプチャ）
+### 1.3 fentry で XDP の処理前を取る
 
-ターミナル 1:
+ターミナル 1 で実行します。
 
 ```bash
 sudo ./bpf-ninja -i vtest0 -v | tcpdump -n -r -
 ```
 
-ターミナル 2:
+ターミナル 2 で実行します。
 
 ```bash
 sudo ip netns exec nstest ping -c 5 10.77.0.1
 ```
 
-期待: ICMP パケットがキャプチャされる。
+ICMP パケットがキャプチャされることを確かめます。
 
-### 1.4 fexit（XDP 処理後のキャプチャ）
+### 1.4 fexit で XDP の処理後を取る
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --mode exit -v | tcpdump -n -r -
 ```
 
-期待: ICMP パケットがキャプチャされる。
+ICMP パケットがキャプチャされることを確かめます。
 
-### 1.5 フィルタ付き
+### 1.5 フィルタを付けて取る
 
 ```bash
 # マッチするフィルタ
@@ -105,25 +105,25 @@ sudo ./bpf-ninja -i vtest0 "eth/ipv4/icmp" -v | tcpdump -n -r -
 sudo ./bpf-ninja -i vtest0 --cbpf "tcp port 80" -v | tcpdump -n -r -
 ```
 
-各コマンドは別々に実行し、`capturing (...)...` が出てからターミナル 2 で ping を送る。
-送信後はターミナル 1 で Ctrl-C を押し、終了 summary を確認する。
-DSL の `eth/ipv4/icmp` では ICMP が記録され、legacy の `--cbpf "tcp port 80"` では `0 packets captured` になる。
-不一致では件数が増えないため、`-c 3` を終了条件にしない。
-起動失敗や summary の欠落を 0 件と扱わない。
+各コマンドは別々に実行し、`capturing (...)...` が出てからターミナル 2 で ping を送ります。
+送ったらターミナル 1 で Ctrl-C を押し、終了 summary を確かめます。
+DSL の `eth/ipv4/icmp` では ICMP が記録され、legacy の `--cbpf "tcp port 80"` では `0 packets captured` になります。
+一致しない場合は件数が増えないので、`-c 3` を終了の条件にしないでください。
+起動の失敗や summary の欠落を、0 件の結果として扱わないでください。
 
-### 1.6 pcap ファイル出力
+### 1.6 pcap ファイルに書き出す
 
 ```bash
 sudo ./bpf-ninja -i vtest0 "eth/ipv4/icmp" -w /tmp/capture.pcap -c 5
-# 別ターミナルで capturing (...)... を確認後:
+# 別のターミナルで capturing (...)... を確かめてから実行します
 # sudo ip netns exec nstest ping -c 5 10.77.0.1
-# capture が正常終了してから:
+# capture が正常に終了してから実行します
 tcpdump -n -r /tmp/capture.pcap
 ```
 
-期待: pcap ファイルが生成され、tcpdump で読める。
+pcap ファイルが生成され、tcpdump で読めることを確かめます。
 
-### 1.7 クリーンアップ
+### 1.7 後片付けをする
 
 ```bash
 sudo ip link set dev vtest0 xdp off
@@ -133,12 +133,12 @@ sudo ip netns delete nstest 2>/dev/null
 
 ---
 
-## Part 2: `--func` によるサブ関数プローブ
+## Part 2 `--func` でサブ関数をプローブする
 
-`__noinline` サブ関数にアタッチしてキャプチャする。
-global と static の両方を含むプログラムで動作を確認する。
+`__noinline` サブ関数にアタッチしてキャプチャします。
+global と static の両方を含むプログラムで動作を確かめます。
 
-### 2.1 テスト用プログラムの作成
+### 2.1 テスト用のプログラムを作る
 
 ```
 xdp_main
@@ -173,7 +173,7 @@ struct iphdr {
     __be32 daddr;
 } __attribute__((packed));
 
-/* static __noinline: verifier が呼び出し元のコンテキストで検証する */
+/* static __noinline は、verifier が呼び出し元のコンテキストで検証します */
 static __attribute__((noinline))
 int parse_headers(struct xdp_md *ctx) {
     void *data     = (void *)(long)ctx->data;
@@ -193,7 +193,7 @@ int parse_headers(struct xdp_md *ctx) {
     return ip->protocol;
 }
 
-/* global __noinline: verifier が独立して検証する */
+/* global __noinline は、verifier が独立して検証します */
 __attribute__((noinline))
 int classify_packet(struct xdp_md *ctx) {
     int proto = parse_headers(ctx);
@@ -212,10 +212,10 @@ EOF
 clang -O2 -g -target bpf -c /tmp/xdp_subfunc.c -o /tmp/xdp_subfunc.o
 ```
 
-> 注意点として、`__noinline` サブ関数の body は `ctx->data` 等にアクセスする非自明な処理が必要になる。
-> `return 2;` だけの trivial な body は `clang -O2` で定数畳み込みされ、bpf2bpf call ごと消えてしまう。
+> `__noinline` サブ関数の body には、`ctx->data` などにアクセスする非自明な処理が必要です。
+> `return 2;` だけの trivial な body は `clang -O2` で定数畳み込みされ、bpf2bpf call ごと消えてしまいます。
 
-### 2.2 環境構築
+### 2.2 環境を作る
 
 ```bash
 sudo ip netns add nstest
@@ -230,19 +230,19 @@ sudo ip netns exec nstest ip link set lo up
 sudo ip link set dev vtest0 xdp obj /tmp/xdp_subfunc.o sec xdp
 ```
 
-疎通確認:
+疎通を確かめます。
 
 ```bash
 sudo ip netns exec nstest ping -c 3 10.77.0.1
 ```
 
-### 2.3 `--list-funcs` で関数一覧を確認
+### 2.3 `--list-funcs` で関数の一覧を確かめる
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --list-funcs
 ```
 
-期待出力:
+期待する出力は次のとおりです。
 
 ```
 BTF functions in program (id=XXXX):
@@ -251,39 +251,39 @@ BTF functions in program (id=XXXX):
   xdp_main                                 [global] present
 ```
 
-### 2.4 fentry on `classify_packet`（global）
+### 2.4 global の `classify_packet` に fentry を付ける
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func classify_packet -v | tcpdump -n -r -
 ```
 
-期待: ICMP パケットがキャプチャされる。
+ICMP パケットがキャプチャされることを確かめます。
 
-### 2.5 fentry on `parse_headers`（static）
+### 2.5 static の `parse_headers` に fentry を付ける
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func parse_headers -v | tcpdump -n -r -
 ```
 
-期待: 同様にキャプチャされる。
+同様にキャプチャされることを確かめます。
 
-### 2.6 fexit on サブ関数
+### 2.6 サブ関数に fexit を付ける
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func classify_packet --mode exit -v | tcpdump -n -r -
 ```
 
-期待: キャプチャされる。
+キャプチャされることを確かめます。
 
-### 2.7 存在しない関数名（エラー）
+### 2.7 存在しない関数名でエラーにする
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func no_such_func
 ```
 
-期待: 利用可能な関数名を含むエラーメッセージが表示される。
+利用できる関数名を含むエラーメッセージが表示されることを確かめます。
 
-### 2.8 クリーンアップ
+### 2.8 後片付けをする
 
 ```bash
 sudo ip link set dev vtest0 xdp off
@@ -293,12 +293,12 @@ sudo ip netns delete nstest 2>/dev/null
 
 ---
 
-## Part 3: tail call 環境でのサブ関数プローブ
+## Part 3 tail call の先でサブ関数をプローブする
 
 dispatcher が tail call で leaf を呼び出す構成で、
-leaf 内のサブ関数に fentry/fexit をアタッチできることを確認する。
+leaf 内のサブ関数に fentry/fexit をアタッチできることを確かめます。
 
-### 3.1 テスト用プログラムの作成
+### 3.1 テスト用のプログラムを作る
 
 ```
 xdp_dispatcher
@@ -386,7 +386,7 @@ EOF
 clang -O2 -g -target bpf -c /tmp/xdp_tc_subfunc.c -o /tmp/xdp_tc_subfunc.o
 ```
 
-### 3.2 環境構築
+### 3.2 環境を作る
 
 ```bash
 sudo ip netns add nstest
@@ -398,87 +398,87 @@ sudo ip link set vtest0 up
 sudo ip netns exec nstest ip link set vtest1 up
 sudo ip netns exec nstest ip link set lo up
 
-# bpftool でロード（dispatcher と leaf を別プログラムとしてロード）
+# bpftool で dispatcher と leaf を別のプログラムとしてロードします
 sudo rm -rf /sys/fs/bpf/tctest
 sudo mkdir -p /sys/fs/bpf/tctest
 sudo bpftool prog loadall /tmp/xdp_tc_subfunc.o /sys/fs/bpf/tctest
 
-# プログラム ID を取得
+# プログラム ID を取得します
 DISP_ID=$(sudo bpftool prog show pinned /sys/fs/bpf/tctest/xdp_dispatcher | head -1 | awk '{print $1}' | tr -d ':')
 LEAF_ID=$(sudo bpftool prog show pinned /sys/fs/bpf/tctest/xdp_leaf | head -1 | awk '{print $1}' | tr -d ':')
 echo "DISP_ID=$DISP_ID LEAF_ID=$LEAF_ID"
 
-# dispatcher をインターフェースにアタッチ
+# dispatcher をインターフェースにアタッチします
 sudo bpftool net attach xdp id "$DISP_ID" dev vtest0
 
-# prog_array を pin して tail call を設定
+# prog_array を pin して tail call を設定します
 MAP_ID=$(sudo bpftool prog show id "$DISP_ID" | grep -oP 'map_ids \K\d+')
 sudo bpftool map pin id "$MAP_ID" /sys/fs/bpf/tctest/prog_array
 sudo bpftool map update pinned /sys/fs/bpf/tctest/prog_array key 0 0 0 0 value id "$LEAF_ID"
 ```
 
-疎通確認:
+疎通を確かめます。
 
 ```bash
 sudo ip netns exec nstest ping -c 3 10.77.0.1
 ```
 
-### 3.3 `--list-progs` で tail call ツリーを確認
+### 3.3 `--list-progs` で tail call のツリーを確かめる
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --list-progs
 ```
 
-期待出力:
+期待する出力は次のとおりです。
 
 ```
 id=XXXX   xdp_dispatcher
 id=YYYY   xdp_leaf (tailcall[0])
 ```
 
-`--list-maps` を足すと、同じプログラムが関数の木として表示され、関数ごとに呼び出す関数と使う map が並ぶ。
-map の行には map の名前と種類、操作（`lookup`、`update`、`delete`、`tail_call` など）、ソースの行が出る。dispatcher の program array は `tail_call` の行になり、`→` のあとに leaf のプログラム ID が出る。
+`--list-maps` を足すと、同じプログラムが関数の木として表示され、関数ごとに呼び出す関数と使う map が並びます。
+map の行には、map の名前と種類、`lookup`、`update`、`delete`、`tail_call` などの操作、ソースの行が出ます。dispatcher の program array は `tail_call` の行になり、`→` のあとに leaf のプログラム ID が出ます。
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --list-progs --list-maps
 ```
 
-### 3.4 leaf のサブ関数一覧
+### 3.4 leaf のサブ関数を一覧する
 
 ```bash
 sudo ./bpf-ninja -p $LEAF_ID --list-funcs
 ```
 
-### 3.5 fentry on サブ関数（tail call 経由で発火するか）
+### 3.5 tail call を経たサブ関数で fentry が発火するか試す
 
 ```bash
 sudo ./bpf-ninja -p $LEAF_ID --func classify_packet -v | tcpdump -n -r -
 ```
 
-期待: ICMP パケットがキャプチャされる。
-tail call 先プログラム内の bpf2bpf call はトランポリンが正常に動作する。
+ICMP パケットがキャプチャされることを確かめます。
+tail call 先のプログラムの中の bpf2bpf call では、トランポリンが正常に動作します。
 
-### 3.6 fexit on サブ関数
+### 3.6 サブ関数に fexit を付ける
 
 ```bash
 sudo ./bpf-ninja -p $LEAF_ID --func classify_packet --mode exit -v | tcpdump -n -r -
 ```
 
-期待: キャプチャされる。
+キャプチャされることを確かめます。
 
-### 3.7 tail call 先エントリ関数への直接アタッチ（発火しないケース）
+### 3.7 tail call 先のエントリ関数では発火しないことを確かめる
 
 ```bash
 sudo ./bpf-ninja -p $LEAF_ID -v | tcpdump -n -r -
 ```
 
-期待: `0 packets captured`。
-1.5 節と同様に、capture 開始後に ping を送り、Ctrl-C で停止して終了 summary を確認する。
-tail call は `jmp` でエントリのトランポリンをバイパスするため、
-エントリ関数への fentry は発火しない。
-一方、内部の bpf2bpf call は通常の関数呼び出しなのでトランポリンが動作する。
+`0 packets captured` になることを確かめます。
+1.5 節と同様に、capture が始まってから ping を送り、Ctrl-C で停止して終了 summary を確かめます。
+tail call は `jmp` でエントリのトランポリンをバイパスするので、
+エントリ関数への fentry は発火しません。
+一方、内部の bpf2bpf call は通常の関数呼び出しなので、トランポリンが動作します。
 
-### 3.8 クリーンアップ
+### 3.8 後片付けをする
 
 ```bash
 sudo bpftool net detach xdp dev vtest0
@@ -489,13 +489,13 @@ sudo ip netns delete nstest 2>/dev/null
 
 ---
 
-## Part 4: `--arg-filter` による引数フィルタリング
+## Part 4 `--arg-filter` で引数を絞り込む
 
-`--func` で指定したサブ関数の引数値でフィルタリングする。
-整数型の引数（最初の xdp_md ポインタを除く）が対象。
-フィルタ可能な整数引数を持つエントリ関数では `--func` を省略できるが、この例のエントリ関数は `ctx` しか持たない。
+`--func` で指定したサブ関数の引数の値で絞り込みます。
+対象は整数型の引数で、最初の xdp_md ポインタは除きます。
+絞り込める整数の引数を持つエントリ関数では `--func` を省略できますが、この例のエントリ関数は `ctx` しか持ちません。
 
-### 4.1 テスト用プログラムの作成
+### 4.1 テスト用のプログラムを作る
 
 ```
 xdp_entry
@@ -513,7 +513,7 @@ int process_packet(struct xdp_md *ctx, __u32 tunnel_id) {
     void *data_end = (void *)(long)ctx->data_end;
     if (data + 1 > data_end)
         return 1;
-    volatile __u32 id = tunnel_id; /* 最適化で引数が消えるのを防止 */
+    volatile __u32 id = tunnel_id; /* 最適化で引数が消えるのを防ぎます */
     return (id > 0) ? 2 : 1;
 }
 
@@ -527,7 +527,7 @@ EOF
 clang -O2 -g -target bpf -c /tmp/xdp_argfilter.c -o /tmp/xdp_argfilter.o
 ```
 
-### 4.2 環境構築
+### 4.2 環境を作る
 
 ```bash
 sudo ip netns add nstest
@@ -542,53 +542,53 @@ sudo ip netns exec nstest ip link set lo up
 sudo ip link set dev vtest0 xdp obj /tmp/xdp_argfilter.o sec xdp
 ```
 
-疎通確認:
+疎通を確かめます。
 
 ```bash
 sudo ip netns exec nstest ping -c 3 10.77.0.1
 ```
 
-### 4.3 `--list-params` でフィルタ可能なパラメータを確認
+### 4.3 `--list-params` で絞り込めるパラメータを確かめる
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func process_packet --list-params
 ```
 
-期待出力:
+期待する出力は次のとおりです。
 
 ```
 Filterable parameters for process_packet (id=XXXX):
   tunnel_id            [4 bytes, unsigned, arg index 1]
 ```
 
-### 4.4 `--list-params` を `--func` なしで実行（エラー）
+### 4.4 `--list-params` を `--func` なしで実行してエラーにする
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --list-params
 ```
 
-期待: `--list-params requires --func or an entry function with filterable parameters` を含むエラーになる。
-この XDP entry は絞り込みに使える引数を持たないため。
+`--list-params requires --func or an entry function with filterable parameters` を含むエラーになることを確かめます。
+この XDP entry は、絞り込みに使える引数を持たないからです。
 
-### 4.5 完全一致フィルタ（マッチ）
+### 4.5 完全一致のフィルタで一致させる
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=42" -v | tcpdump -n -r -
 ```
 
-期待: tunnel_id=42 なのでパケットがキャプチャされる。
+tunnel_id=42 なので、パケットがキャプチャされることを確かめます。
 
-### 4.6 完全一致フィルタ（不一致）
+### 4.6 完全一致のフィルタで外す
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=99" -v | tcpdump -n -r -
 ```
 
-期待: `0 packets captured`。
-この節以降の引数フィルタの各コマンドは別々に実行し、capture 開始後に ping を送る。
-1.5 節と同様に Ctrl-C で停止し、終了 summary を確認する。
+`0 packets captured` になることを確かめます。
+この節から後の引数フィルタの各コマンドは別々に実行し、capture が始まってから ping を送ります。
+1.5 節と同様に Ctrl-C で停止し、終了 summary を確かめます。
 
-### 4.7 範囲フィルタ
+### 4.7 範囲で絞り込む
 
 ```bash
 # マッチ (42 は 40..50 の範囲内)
@@ -598,7 +598,7 @@ sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=40..50"
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=100..200" -v | tcpdump -n -r -
 ```
 
-### 4.8 比較フィルタ
+### 4.8 比較で絞り込む
 
 ```bash
 # >= (42 >= 40 → マッチ)
@@ -611,40 +611,40 @@ sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id<=50" -v
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id>=100" -v | tcpdump -n -r -
 ```
 
-### 4.9 16進数値
+### 4.9 16 進数の値を使う
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=0x2a" -v | tcpdump -n -r -
 ```
 
-期待: 0x2a = 42 なのでキャプチャされる。
+0x2a = 42 なので、キャプチャされることを確かめます。
 
-### 4.10 パケットフィルタとの併用
+### 4.10 パケットフィルタと組み合わせる
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=42" "eth/ipv4/icmp" -v | tcpdump -n -r -
 ```
 
-期待: 引数フィルタとパケットフィルタの両方を満たすパケットのみキャプチャされる。
+引数フィルタとパケットフィルタの両方を満たすパケットだけがキャプチャされることを確かめます。
 
-### 4.11 存在しないパラメータ名（エラー）
+### 4.11 存在しないパラメータ名でエラーにする
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "no_such=42"
 ```
 
-期待: 利用可能なパラメータ名を含むエラーメッセージが表示される。
+利用できるパラメータ名を含むエラーメッセージが表示されることを確かめます。
 
-### 4.12 `--arg-filter` を `--func` なしで実行（エラー）
+### 4.12 `--arg-filter` を `--func` なしで実行してエラーにする
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --arg-filter "tunnel_id=42"
 ```
 
-期待: `--arg-filter requires --func or an entry function with filterable parameters` を含むエラーになる。
-この XDP entry は絞り込みに使える引数を持たないため。
+`--arg-filter requires --func or an entry function with filterable parameters` を含むエラーになることを確かめます。
+この XDP entry は、絞り込みに使える引数を持たないからです。
 
-### 4.13 クリーンアップ
+### 4.13 後片付けをする
 
 ```bash
 sudo ip link set dev vtest0 xdp off
