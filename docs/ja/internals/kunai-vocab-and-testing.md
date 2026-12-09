@@ -9,19 +9,20 @@ loader が作った `ProtocolSpec` をコンパイラがどう使うかは [Kuna
 
 vocab は 2 段の検査を通って `ProtocolSpec` になり、resolver と codegen がそれを読みます。
 CI では、本物の P4 コンパイラによる検査と、Lean の仕様との照合も走ります。
+図[-@fig:kunai-vocab-load]は、`.p4` が `ProtocolSpec` になる経路と、結果を読む側を示します。
 
-```
-pkg/kunai/protocols/*.p4
-   │  p4lite.Parse          1 段目  P4-16 の部分集合として構文を検査します
-   ▼
-*p4lite.File
-   │  vocab.Load            2 段目  名前の規約、parser machine の形、容量を検査します
-   ▼
-map[string]*vocab.ProtocolSpec  ──▶  resolve、codegen
-   │
-   ├─ make p4c-check        p4test --parse-only で P4-16 として読めるかを確かめます
-   └─ vocab2lean            Lean の仕様の VocabData.lean を作ります
-```
+![.p4 の vocab を読み込む経路と、結果の使い道](../../figures/svg/kunai-vocab-load.svg){#fig:kunai-vocab-load width=140mm}
+
+| 図の部分 | 内容 |
+|---|---|
+| 1 `p4lite.Parse` | 1 段目の検査です。P4-16 の部分集合として構文を検査し、`*p4lite.File` を返します。 |
+| 2 build and check the spec | 2 段目の検査のうち、ファイルごとに行う部分です。`loadFile` が名前の規約、parser machine の形、容量を検査し、`ProtocolSpec` を組み立てます。 |
+| 2 checks across files | 2 段目の検査のうち、全ファイルを読んだあとに行う部分です。`vocab.Load` が protocol 名の重複、annotation が指す field、dispatch の衝突を調べます。 |
+| `map[string]*vocab.ProtocolSpec` | `vocab.Load` の結果です。同梱の vocab の結果は `dslvocab.Bundled` が保持します。 |
+| `resolve`、`codegen` | フィルタのコンパイルで spec を読みます。 |
+| `WriteProtocolCatalogue`、`WriteProtocolHelp` | `--dsl-help` の出力と `protocols.md` を作ります。 |
+| `vocab2lean` | `make lean-vocab` で、Lean の仕様の `VocabData.lean` を作ります。 |
+| `make p4c-check` | `.p4` を loader を通さずに読み、`p4test --parse-only` で P4-16 として読めるかを確かめます。 |
 
 | 仕組み | 場所 | 節 |
 |---|---|---|

@@ -7,21 +7,25 @@
 ## 1. 全体の約束をつかむ
 
 host とコンパイラの間の約束は、コンパイル時の値と、実行時のレジスタと stack の 2 つに分かれます。
+図[-@fig:kunai-host-abi]は、コンパイル時に行き来する値と、受け取った命令列を wrapper に置く位置を示します。
 
-```
-host                                            pkg/kunai
- │  codegen.Capabilities{Lex, Lang, Host}  ──▶  kunai.Compile(expr, caps)
- │                                              │
- │  codegen.Output                         ◀──  │
- │    Main, Callbacks, Capture,                 │
- │    Extractions, Warnings, WireFrame          │
- ▼
-wrapper の命令列
-  packet の先頭を scratch に写し、R0 と R1 を用意します
-  Main を置きます                       結果は R2、到達点は filter_result
-  R2 で分岐し、set を lookup し、capture します
-  最後の Return の後ろに Callbacks を置きます
-```
+![host が kunai.Compile に渡すもの、受け取るもの、wrapper の中の配置](../figures/svg/kunai-host-abi.svg){#fig:kunai-host-abi width=140mm}
+
+host は `codegen.Capabilities` の `Lex`、`Lang`、`Host` を組み立て、式と一緒に `kunai.Compile` に渡します。
+`kunai.Compile` は `codegen.Output` を返します。
+host は wrapper の命令列を、図の上から下の順に並べます。
+
+| 図の部分 | 出す側 | 内容 |
+|---|---|---|
+| packet window | host | filter が読む byte の範囲を用意します。R0 に先頭を、R1 に読める最後の byte の次を置きます。 |
+| `Main` | kunai | filter の本体です。結果を R2 に置き、`filter_result` の label に着きます。 |
+| `filter_result` | host | R2 で分岐します。R2 は受理なら 1、拒否なら 0 です。 |
+| set lookups, capture | host | set を lookup し、capture します。 |
+| last `Return` | host | host の最後の `Return` です。 |
+| `Callbacks` | kunai | host が最後の `Return` の後ろに置きます。 |
+
+`Capture`、`Extractions`、`Warnings`、`WireFrame` は命令列ではない値で、host が wrapper を組み立てるときに読みます。
+bpf-ninja の tracing の wrapper は packet の先頭を scratch に写してから R0 と R1 を置き、XDP native の wrapper は packet の memory をそのまま指します。
 
 | 約束 | 内容 | 節 |
 |---|---|---|

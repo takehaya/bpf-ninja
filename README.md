@@ -14,7 +14,7 @@ tcpdump cannot show what an XDP or tc program did to a packet, and cBPF filters 
 - The tcpdump syntax (`--cbpf`, through [cbpfc](https://github.com/cloudflare/cbpfc)) is kept for compatibility in an optional libpcap build and is planned for removal.
 - The experimental [`inject-run`](docs/en/inject-run.md) adds hooks after map, helper and kernel-function calls in selected XDP, tc, cgroup_skb or netfilter programs as an unmodified loader loads them (Linux x86-64).
 
-[Documentation / ドキュメント](docs/README.md) · [日本語の導入](docs/ja/getting-started.md) · [Examples](docs/ja/examples/capture-recipes.md)
+[Documentation / ドキュメント](docs/README.md) · [日本語の導入](docs/ja/getting-started.md) · [Examples](docs/en/examples/capture-recipes.md)
 
 ## Install
 
@@ -133,7 +133,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" --mode exit "eth
 - Entry records go to a `<hook>:entry` pcap-ng interface.
   Both images of one invocation carry the same opaque `epb_packetid` (CPU and per-CPU sequence, no kernel address), so they pair up.
 - `-c` counts records: `-c 10` with `--emit both` is 5 pairs.
-- The merged `-w` file and the output of `merge` and `convert` drop the id; pair on the stdout stream, the per-CPU shard files or the raw dump, which keep it (see [offline output](docs/ja/examples/offline-output.md)).
+- The merged `-w` file and the output of `merge` and `convert` drop the id; pair on the stdout stream, the per-CPU shard files or the raw dump, which keep it (see [offline output](docs/en/examples/offline-output.md)).
 - Under ring pressure an entry record can appear without its exit twin, because the exit-side reservation failed after the entry was written.
   Treat an unpaired entry as a drop, not as a verdict.
 
@@ -181,10 +181,10 @@ sudo bpf-ninja -i eth0 --mode exit \
   By default the filter reads the bytes as the kernel holds them, so `eth/ipv4/tcp` also matches single-tagged frames, and a filter that requires the outer tag (`eth/vlan[tci==100]/...`) is a compile error.
   `--tc-vlan-reinsert` puts the tag back into the bytes the filter reads, so you write filters against the frame as it was on the wire.
   Captured bytes stay as the kernel holds them either way.
-  [dsl-usage.md](./docs/ja/dsl-usage.md#tc-での-vlan-tag) covers optional tags, QinQ and tunnels.
+  [dsl-usage.md](./docs/en/dsl-usage.md#vlan-tags-in-tc) covers optional tags, QinQ and tunnels.
 - bpf-ninja's `.p4` vocab files are a strict subset of P4-16: they declare only `header`, `const` and `parser` blocks, not a full p4c-compatible program.
 
-Guides: [DSL usage](./docs/ja/dsl-usage.md), [grammar (EBNF)](./docs/ja/dsl-grammar.md), [internals and codegen ABI](./docs/ja/dsl-internals.md), [introduction](./docs/ja/dsl-introduction.md).
+Guides: [DSL usage](./docs/en/dsl-usage.md), [grammar (EBNF)](./docs/ja/dsl-grammar.md), [internals and codegen ABI](./docs/ja/dsl-internals.md), [introduction](./docs/en/dsl-introduction.md).
 
 ### Legacy: tcpdump syntax (`--cbpf`)
 
@@ -262,8 +262,8 @@ The counters do not count filter and parse rejections, so they do not cover ever
 | `--in-memory-buffer MB` | Buffer up to MB MiB per shard in pre-touched heap and write it out only when the buffer fills or at exit, keeping `write(2)` off the hot path. Memory use is MB × shard count. **Requires `--raw-dump`** |
 | `--observer-prefetch` | Entry/exit only: always copy the full 512-byte scratch instead of only the prefix the filter needs. Costs observer CPU, but can speed up the observed program by warming its L1 data cache. Default off |
 
-[dsl-usage.md](./docs/ja/dsl-usage.md#snaplen-トレードオフ-重要) covers the snaplen trade-off of the DSL `capture` clause.
-[tuning.md](./docs/ja/tuning.md) describes how to measure a capture and which settings to compare.
+[dsl-usage.md](./docs/en/dsl-usage.md#the-snaplen-trade-off) covers the snaplen trade-off of the DSL `capture` clause.
+[tuning.md](./docs/en/tuning.md) describes how to measure a capture and which settings to compare.
 
 ### Diagnostics and benchmarking flags
 
@@ -415,7 +415,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "sids=/sys/fs/bpf/sids" \
   'eth/ipv6[dst in @sids]'
 ```
 
-[The set guide](docs/ja/cli/sets.md) covers composite keys, tags, per-tag output and caps.
+[The set guide](docs/en/cli/sets.md) covers composite keys, tags, per-tag output and caps.
 
 ## Load-time hooks
 
