@@ -121,12 +121,12 @@ The cliff is gone, and even when started under load, capture begins within secon
 This fix repairs only the setup.
 Two other limits found during the measurements are recorded here.
 
-**The limit of the pcap write path**: at 1.42 Mpps offered, `--null-output` read about 1.2 Mpps or more, but writing pcap-ng with `-w` levelled off at around 1.1 Mpps.
+The limit of the pcap write path: at 1.42 Mpps offered, `--null-output` read about 1.2 Mpps or more, but writing pcap-ng with `-w` levelled off at around 1.1 Mpps.
 The bottleneck is on the write side, not the read side.
 The cause has not been broken down (file system, page cache, serialization).
 For capture at high rates, `--raw-dump` (writing raw bytes and converting offline) is the practical workaround.
 
-**Readers starved when the producer cores saturate**: near line rate (78 Mpps in this environment), capture dropped to zero even when attached beforehand.
+Readers starved when the producer cores saturate: near line rate (78 Mpps in this environment), capture dropped to zero even when attached beforehand.
 The presumed mechanism is that the shard readers are pinned by default to the same CPUs as the producers, so when a CPU saturates with softirqs, the user-space reader on it cannot run.
 This is a different problem from the attach hang, and it is not fixed.
 It does not show in deployments where the cores that carry the target traffic have headroom (the intended use case: targeting a few flows).
