@@ -80,7 +80,7 @@ The generated instructions are cilium/ebpf `asm.Instructions`: an eBPF subprogra
 bpf-ninja embeds it in an fentry or fexit program for XDP, tc, cgroup-skb or netfilter, or in the XDP program of `--mode xdp`, and loads it into the kernel.
 Fixed chains work on Linux 5.8 and later.
 The quantifiers `+` and `*`, `{n,m}` with an upper bound above 4, variable-length headers and alternation use `bpf_loop` and bpf2bpf calls, so they need Linux 5.17 or later.
-The requirements of each feature are in [Prerequisites in the README](../../README.md#prerequisites).
+The requirements of each feature are in [Requirements for capturing packets](getting-started.md#requirements-for-capturing-packets).
 
 ## Limits
 

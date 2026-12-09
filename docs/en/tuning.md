@@ -54,14 +54,14 @@ When there are no samples, it prints `latency-sample: no samples collected`.
 ### Change the saved length and the ring size
 
 - `--snaplen N` fixes the length saved per packet at N bytes. With 0, it uses the length of the DSL `capture` clause, or 1500 bytes if there is none. A shorter length means less packet copying and less ring occupancy. Keep it long enough for the headers and payload that later analysis needs.
-- `--ringbuf-size N` gives the capacity of the whole ring in MiB, as a power of 2 from 1 to 2048. The default is 64. In modes that split into shards, it is divided evenly across CPUs. A larger ring absorbs short bursts, but does not help when the reader cannot keep up on average. It uses kernel memory equal to its capacity.
+- `--ringbuf-size N` gives the capacity of the whole ring in MiB, as a power of 2 from 1 to 2048. The default is 64. In modes that split into shards, it is divided evenly across the possible CPUs. Each shard gets at least 64 KiB, and its share is rounded down to a power of 2. A larger ring absorbs short bursts, but does not help when the reader cannot keep up on average. It uses kernel memory equal to its capacity.
 
 ### Make the reader faster
 
 - `--fast-reader` uses a reader that reads in batches with mmap and atomics, instead of the per-record API of cilium/ebpf. It works with both pcap-ng and `--raw-dump`.
-- `--no-wakeup` puts `BPF_RB_NO_WAKEUP` on every submit, so the kernel never wakes the reader. By default, the reader waits until a quarter of the ring is filled or 50 ms have passed. With `--no-wakeup`, each shard wakes up every 1 ms to read, even when nothing arrives, so in a capture with few matches the reader uses more CPU. It needs `--fast-reader`.
+- `--no-wakeup` puts `BPF_RB_NO_WAKEUP` on every submit, so the kernel never wakes the reader. By default, a submit wakes the reader only when it takes the unread part of the ring past another quarter of the ring, and the reader otherwise waits at most 50 ms. With `--no-wakeup`, each shard wakes up every 1 ms to read, even when nothing arrives, so in a capture with few matches the reader uses more CPU. It needs `--fast-reader`.
 - `--busy-poll` makes the reader keep reading instead of waiting in `epoll_wait`. It uses up one core per shard. It needs `--fast-reader` and is combined with `--no-wakeup`.
-- `--no-cpu-affinity` stops the default pinning of the reader of shard N to CPU N. The default pinning lets that CPU read the cache lines the BPF producer has just written. Use it to compare the effect of the pinning.
+- `--no-cpu-affinity` stops the default pinning of the reader of shard N to CPU N. The default pinning lets that CPU read the cache lines the BPF producer has just written. It also turns off the placement that `--rx-cores` sets. Use it to compare the effect of the pinning.
 
 ### Give the readers dedicated cores
 
@@ -96,6 +96,7 @@ Use it to compare the difference.
 ### Use benchmark-only settings
 
 `--bench-drop` works only with `--mode xdp` and returns `XDP_DROP` for every packet, matching or not.
+In other modes, bpf-ninja ignores the flag.
 With the default `XDP_PASS`, the kernel creates an skb for each packet; removing that work lets you measure the upper limit of the capture alone.
 Packets are dropped, so use it only in an isolated benchmark environment.
 

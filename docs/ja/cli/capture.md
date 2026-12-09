@@ -1,7 +1,7 @@
 # Capture の観測点と対象を選ぶ
 
 このページでは、packet を取得する場所 (観測点) と、対象にするプログラム (target) の選び方を説明します。
-必要な環境と対応 hook は [README の Modes](../../../README.md#modes) を参照してください。
+必要な環境は [パケットを取得するための条件](../getting-started.md#パケットを取得するための条件) を参照してください。
 準備から停止までを一通り試すには [隔離 capture recipe](../examples/capture-recipes.md) を使ってください。
 例にある `eth0`、program ID、関数名は説明用の値です。
 実際の値は `--list-progs` や `--list-funcs` で確認してください。
@@ -25,6 +25,9 @@ interface `eth0` に付いた XDP プログラムの入口で、TCP の 443 番�
 | `--mode xdp` | bpf-ninja 自体が interface の XDP になります。 | XDP が付いていない interface で取得するときに使います。 |
 
 entry と exit を使うには、BTF 付きの target プログラムが先に動いている必要があります。
+どちらも BPF trampoline を通して attach し、target プログラムを変更しません。
+entry で見えるのは packet だけです。exit では `XDP_PASS`、`TC_ACT_OK`、`SK_PASS` などの判定も見えます。hook ごとの判定の名前は [action atom](../dsl-usage.md#action-atom) にあります。
+`--mode xdp` には BTF は不要です。
 hook の種類 (XDP、tc、cgroup-skb、netfilter) は target から自動で判定されます。
 `--mode tc-entry` と `--mode tc-exit` は非推奨の別名です。
 指定すると警告を表示し、`entry` および `exit` として動作します。
@@ -47,7 +50,13 @@ hook の種類ごとの注意点は次のとおりです。
 - tc の target は `-p ID` で指定します。interface から tc のプログラムを探す指定はありません。
 - tc では、kernel が外側の VLAN tag を skb metadata に移してからプログラムを動かします。tag を条件にするフィルタの書き方と `--tc-vlan-reinsert` は [tc での VLAN tag](../dsl-usage.md#tc-での-vlan-tag) を参照してください。
 - cgroup-skb の target では、packet は network header (L3) から始まり、Ethernet ヘッダを含みません。フィルタ式は `ipv4/...` または `ipv6/...` で始めます。`eth/...` で始めると警告が出て、誤った位置を読みます。pcap-ng の link type は LINKTYPE_RAW になり、Wireshark と tcpdump は先頭の version から IPv4 と IPv6 を判定します。
-- netfilter の target は Linux 6.4 以降で使え、`-p ID` で指定します。cgroup-skb と同じく packet は L3 から始まります。exit の判定は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞れます。kernel が netfilter の BPF プログラムの戻り値をこの 2 つに限っているので、判定はこれですべてです。
+- netfilter の target は Linux 6.4 以降で使え、`-p ID` で指定します。対象は、bpf_link で `NF_INET_*` の hook に attach されたプログラムです。cgroup-skb と同じく packet は L3 から始まります。exit の判定は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞れます。kernel が netfilter の BPF プログラムの戻り値をこの 2 つに限っているので、判定はこれですべてです。
+
+```bash
+# cgroup-skb では packet が IP ヘッダから始まる
+sudo bpf-ninja --cgroup /sys/fs/cgroup/my-service "ipv4/tcp[dport==443]" | tcpdump -n -r -
+sudo bpf-ninja --cgroup /sys/fs/cgroup/my-service --mode exit "ipv4/tcp where action == SK_DROP"
+```
 
 ### freplace のプログラムを対象にする
 
@@ -190,6 +199,38 @@ sudo bpf-ninja -i ens2f0 --list-progs --json | jq '.[].reachable[].name'
 # 到達ツリーと各プログラムの BTF 関数を JSON で
 sudo bpf-ninja -i ens2f0 --list-progs --list-funcs --json | jq '.[].reachable[] | {name, funcs}'
 ```
+
+## attach するサブ関数を用意する
+
+`--func` は、target プログラムの entry 関数の代わりに、`__noinline` のサブ関数に fentry または fexit を attach します。
+サブ関数は、`struct xdp_md *ctx` のようなプログラムのコンテキストを第 1 引数に取る必要があります。
+global と static のどちらの `__noinline` サブ関数も使えます。
+
+```c
+/* global: BTF に必ず残ります */
+__attribute__((noinline))
+int classify_packet(struct xdp_md *ctx) {
+    void *data = (void *)(long)ctx->data;
+    void *data_end = (void *)(long)ctx->data_end;
+    if (data + 1 > data_end) return 1;
+    return 2;
+}
+
+/* static: これも使えますが、本体に実際の処理が必要です */
+static __attribute__((noinline))
+int parse_headers(struct xdp_md *ctx) {
+    void *data = (void *)(long)ctx->data;
+    void *data_end = (void *)(long)ctx->data_end;
+    if (data + 1 > data_end) return -1;
+    return 2;
+}
+```
+
+- サブ関数の本体には、`ctx->data` を読むなどの実際の処理を書いてください。
+  `return 2;` のような処理のない本体は、`clang -O2` が定数に畳み込み、bpf2bpf の呼び出しを消してしまいます。
+- `--arg-filter` や `--arg-echo` で読む引数は、すべて本体で使う必要があります。
+  [引数がレジスターから落ちていないか確かめる](../arg-member-filter.md#引数がレジスターから落ちていないか確かめる) を参照してください。
+- static のサブ関数でコンテキストを読む方法は [static 関数を対象にする](#static-関数を対象にする) を参照してください。
 
 ## `--func` を指定した exit の戻り値を読む
 

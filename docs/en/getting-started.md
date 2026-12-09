@@ -8,7 +8,7 @@ Start by building on Linux and running the [offline example](examples/inspect-fi
 Run the commands in the root directory of the repository.
 The Go version is the one `go.mod` names.
 A normal build needs no C compiler and no libpcap.
-To use a release binary instead, see [Install](../../README.md#install).
+To use a release binary instead, see [Install a release binary](#install-a-release-binary).
 
 ```sh
 make build
@@ -28,7 +28,37 @@ If you do not want to use a compiler, use the `enable_libpcap` release binary.
 
 ```sh
 make build-libpcap
+# The same build without make
+CGO_ENABLED=1 go build -tags enable_libpcap ./cmd/bpf-ninja
 ```
+
+## Install a release binary
+
+Each release on GitHub has two archives for Linux x86-64.
+`checksums.txt` in the release covers both.
+
+| Archive | What it contains |
+|---|---|
+| `bpf-ninja_<version>_linux_x86_64.tar.gz` | The default build. It is statically linked and needs no libpcap. DSL filters, pcap-ng output, `convert` and `merge` work |
+| `bpf-ninja_<version>_linux_x86_64_enable_libpcap.tar.gz` | The build with libpcap, for the legacy `--cbpf` filters. It needs the libpcap runtime |
+
+The install script downloads the default archive from GitHub Releases and installs `bpf-ninja` in `/usr/local/bin`.
+It needs `jq`.
+`go install` builds the default build and needs Go, but no libpcap.
+A release binary needs no Go.
+
+```sh
+# Install the latest release
+curl -fsSL https://raw.githubusercontent.com/takehaya/bpf-ninja/main/scripts/install.sh | sudo bash
+
+# Install a specific version
+curl -fsSL https://raw.githubusercontent.com/takehaya/bpf-ninja/main/scripts/install.sh | sudo bash -s -- --version vX.Y.Z
+
+# Build and install with Go
+CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
+```
+
+To use `--cbpf`, download the `enable_libpcap` archive from the same release and install the `bpf-ninja` binary in it.
 
 ## Requirements for capturing packets
 
@@ -38,9 +68,19 @@ make build-libpcap
 - For xdp mode, no XDP program attached to the target interface
 
 Some features have further requirements.
-Some DSL loops and reading pointer arguments need Linux 5.17 or later.
-netfilter needs 6.4 or later, and hardware timestamps need 6.8 or later and driver support.
-See [Prerequisites](../../README.md#prerequisites) and [Modes](../../README.md#modes) for details.
+
+| Feature | What it needs |
+|---|---|
+| `--mode entry` and `--mode exit` | A target BPF program (XDP, tc clsact, cgroup-skb or netfilter) already loaded with BTF. With `-i`, an XDP program attached to the interface. Give a tc target with `-p <progID>`, and a cgroup-skb target with `--cgroup <path>` or `-p` |
+| `--mode xdp` | No XDP program attached to the interface. bpf-ninja becomes the XDP program |
+| Plain DSL chains and `--cbpf` filters | Linux 5.8 or later |
+| The DSL chain quantifiers `+`, `*` and `{n,m}` with m above 4 on a fixed-length layer, variable-length headers (IPv6 extension headers, GTP options, SRv6 segments) and alternation (`(a\|b)`) | Linux 5.17 or later, for `bpf_loop` and bpf2bpf subprograms. A repeated variable-length layer, such as `ipv4+` or `ipv6*`, unrolls to `MAX_DEPTH` parser machines instead of a `bpf_loop` chain. The option or extension walk of each machine still needs 5.17 |
+| Pointer arguments: member filters and echo, `[0]` reads of scalar pointers, NULL comparisons of pointers and set keys built from members | The `bpf_get_func_arg` helper, in Linux 5.17 or later |
+| Exit and gated capture at a static function whose context bpf-ninja reads with `bpf_probe_read_kernel` | The `bpf_get_func_ret` helper, in Linux 5.17 or later. See [Target a static function](cli/capture.md#target-a-static-function) |
+| netfilter targets | Linux 6.4 or later |
+| `--rx-hwts` | Linux 6.8 or later and driver support |
+
+How to choose a mode and a target is explained in [Choose the capture point and the target](cli/capture.md).
 
 ## First capture
 

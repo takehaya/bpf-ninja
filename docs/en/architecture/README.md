@@ -45,7 +45,7 @@ Three pages describe the internals of inject-run:
 
 | Subject | Code | Description and contract |
 |---|---|---|
-| Arguments and target discovery | [cmd/bpf-ninja](../../../cmd/bpf-ninja/), [internal/attach](../../../internal/attach/) | [capture guide](../cli/capture.md), [supported hooks](../../../README.md#modes) |
+| Arguments and target discovery | [cmd/bpf-ninja](../../../cmd/bpf-ninja/), [internal/attach](../../../internal/attach/) | [capture guide](../cli/capture.md), [supported hooks](../cli/capture.md#specify-the-target) |
 | Map use per function and whether a site can be injected | [listmaps.go](../../../cmd/bpf-ninja/listmaps.go), [mapuse.go](../../../internal/attach/mapuse.go) | [from listing the map calls to capturing](../inject-run.md) |
 | Observation hook injection before the load | [pkg/inject](../../../pkg/inject/) | [rewrite steps and hook ABI](../internals/inject-pipeline-and-abi.md), [observing map operations](../inject-run.md), [hook kinds and the hooks file](../inject-reference.md), [library API that observes a u32 value](../typed-injection.md) |
 | Proof of the context | [internal/ctxflow](../../../internal/ctxflow/) | [rewrite steps and hook ABI](../internals/inject-pipeline-and-abi.md) |

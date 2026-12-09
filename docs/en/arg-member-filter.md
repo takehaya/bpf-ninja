@@ -30,7 +30,7 @@ Select the program with `-p <ID>`, and with `--func classify` a subfunction that
 The leading context argument is not included in the parameter list.
 An entry function that has suitable arguments, such as the replacement function of an EXT, can omit `--func`.
 If the entry function has only the context argument, select a subfunction with `--func`.
-For the requirements for attaching, see the [README](../../README.md#attaching-to-subfunctions-entryexit-only).
+For the requirements for attaching, see [Prepare a subfunction to attach to](cli/capture.md#prepare-a-subfunction-to-attach-to).
 The conditions for reading a static function are in [Target a static function](cli/capture.md#target-a-static-function).
 
 `-p <ID> --list-funcs` lists the BTF functions of the program and whether each one can be attached.
@@ -143,6 +143,7 @@ jq '.. | objects | select(.filterable? == true) | .expression' params.json
 
 The top-level array, `func`, `id` and the fields of each argument keep their shape.
 The `status` entry of a generated hook always has a `fields` array, which holds `status.ret` and `status.flags` in the same shape as an argument. Both are parts of the one argument.
+A pointer argument always has `kind`, which is `ptr-struct`, `ptr-union` or `ptr`, and `type_name`, the name of the pointee type.
 Only with `--members` do pointer arguments get `type` and a `members` array.
 If the pointee has no members, the array is empty.
 Each member has this form.

@@ -71,6 +71,33 @@ CI checks both configurations.
 `make test-bpf` always enables legacy support for both test discovery and execution, and `make test-integration` builds the libpcap variant.
 These privileged suites need root and clang with BPF support; see [the integration prerequisites](scripts/test/README.md).
 
+| Command | Runs | Needs |
+|---|---|---|
+| `make test` | Unit tests (`go test ./...`), with no BPF | Nothing extra |
+| `make test-bpf` | `scripts/test/privileged.py`: the privileged Go suites, including verifier load tests of the generated fentry, fexit and xdp programs | root, python3, clang, a C compiler and libpcap-dev, because it builds with `-tags enable_libpcap`. See [privileged tests](docs/privileged-tests.md) |
+| `make test-integration` | `scripts/test/run_tests.sh`: a veth pair with a dummy XDP program, entry and exit capture, filters, pcap output and graceful shutdown. It removes the veth pair at the end | root, clang, tcpdump, python3, a C compiler (gcc) and libpcap-dev, because it runs `make build-libpcap` first |
+| `make test-all` | All three | All of the above |
+
+clang is needed only to run the BPF load tests locally.
+Using bpf-ninja does not need it.
+
+CI runs the privileged Go suites on kernels 6.1, 6.6, 6.12, 6.15, 6.18, 7.0, 7.1, 7.2 and 7.3-rc4 with [vimto](https://github.com/lmb/vimto) and QEMU.
+The shell integration tests run once, on the kernel of the CI runner.
+To run the load tests on one kernel locally, install vimto and QEMU first.
+`.vimto.toml` runs the commands as root in the VM.
+
+```sh
+# Install vimto and QEMU
+CGO_ENABLED=0 go install lmb.io/vimto@v0.4.0
+sudo apt install qemu-system-x86
+
+# One cell of the CI kernel matrix
+python3 scripts/test/privileged.py --kernel 6.6
+
+# Only the BPF verifier load tests, on a specific kernel
+vimto -kernel :6.6 exec -- go test -v -count 1 -timeout 5m ./internal/program/ -run TestBpf
+```
+
 ## Bytecode golden
 
 `pkg/kunai/dsltest/testdata/golden` pins the bytecode kunai emits for every

@@ -54,14 +54,14 @@ kernel の中の probe と対象のプログラムの CPU は含みません。
 ### 保存する長さと ring の大きさを変える
 
 - `--snaplen N` は、packet ごとに保存する長さを N byte に固定します。0 のときは、DSL の `capture` 句の長さを使い、それもなければ 1500 byte です。短くすると、packet のコピーと ring の占有が減ります。後段の解析に要る header と payload が残る長さにしてください。
-- `--ringbuf-size N` は、ring 全体の容量を MiB で指定します。2 の累乗で 1 から 2048 までです。既定は 64 です。shard に分ける mode では、CPU ごとに均等に分けます。大きくすると瞬間的な burst を受け止められますが、reader が平均して追いつかない状態は解消しません。容量の分だけ kernel の memory を使います。
+- `--ringbuf-size N` は、ring 全体の容量を MiB で指定します。2 の累乗で 1 から 2048 までです。既定は 64 です。shard に分ける mode では、possible な CPU ごとに均等に分けます。各 shard は最低 64 KiB で、割り当ては 2 の累乗に切り下げます。大きくすると瞬間的な burst を受け止められますが、reader が平均して追いつかない状態は解消しません。容量の分だけ kernel の memory を使います。
 
 ### reader を速くする
 
 - `--fast-reader` は、cilium/ebpf の record ごとの API の代わりに、mmap と atomic を使って batch で読む reader を使います。pcap-ng と `--raw-dump` のどちらでも使えます。
-- `--no-wakeup` は、すべての submit に `BPF_RB_NO_WAKEUP` を付け、kernel が reader を起こさないようにします。既定では、reader は ring の 1/4 が埋まるか 50 ms たつまで待ちます。`--no-wakeup` では、各 shard が何も来ない間も 1 ms ごとに起きて読みに行くので、一致の少ない capture では reader の CPU が増えます。`--fast-reader` が必要です。
+- `--no-wakeup` は、すべての submit に `BPF_RB_NO_WAKEUP` を付け、kernel が reader を起こさないようにします。既定では、submit によって ring の未読の部分がさらに 1/4 を超えたときだけ reader を起こし、それ以外では reader は最大 50 ms 待ちます。`--no-wakeup` では、各 shard が何も来ない間も 1 ms ごとに起きて読みに行くので、一致の少ない capture では reader の CPU が増えます。`--fast-reader` が必要です。
 - `--busy-poll` は、reader が `epoll_wait` で待たずに読み続けるようにします。shard ごとに 1 つの core を使い切ります。`--fast-reader` が必要で、`--no-wakeup` と組み合わせます。
-- `--no-cpu-affinity` は、shard N の reader を CPU N に固定する既定の動作を止めます。既定の固定は、BPF の producer が書いた直後の cache line をその CPU で読むためのものです。固定の効果を比べるときに使います。
+- `--no-cpu-affinity` は、shard N の reader を CPU N に固定する既定の動作を止めます。既定の固定は、BPF の producer が書いた直後の cache line をその CPU で読むためのものです。`--rx-cores` による配置も止めます。固定の効果を比べるときに使います。
 
 ### reader に専用の core を与える
 
@@ -96,6 +96,7 @@ reader の goroutine が止まらずに回り続けると、Go が goroutine を
 ### ベンチマーク専用の設定を使う
 
 `--bench-drop` は `--mode xdp` でだけ使え、一致の有無にかかわらず、すべての packet に `XDP_DROP` を返します。
+ほかの mode では、bpf-ninja はこの flag を無視します。
 既定の `XDP_PASS` では kernel が packet ごとに skb を作るので、その処理を外して capture だけの上限を測れます。
 packet は捨てられるので、隔離したベンチマーク環境でだけ使ってください。
 

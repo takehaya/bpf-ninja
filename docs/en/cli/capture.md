@@ -1,7 +1,7 @@
 # Choose the capture point and the target
 
 This page explains how to choose where packets are captured (the capture point) and which program to observe (the target).
-For the required environment and the supported hooks, see [Modes in the README](../../../README.md#modes).
+For the required environment, see [Requirements for capturing packets](../getting-started.md#requirements-for-capturing-packets).
 To try everything from setup to stop, use the [isolated capture recipe](../examples/capture-recipes.md).
 The `eth0`, program IDs and function names in the examples are placeholders.
 Look up the real values with `--list-progs` and `--list-funcs`.
@@ -25,6 +25,9 @@ Without `-w`, bpf-ninja writes pcap-ng to standard output.
 | `--mode xdp` | bpf-ninja itself becomes the XDP program of the interface | Capture on an interface that has no XDP program |
 
 entry and exit need a target program with BTF that is already running.
+They attach through a BPF trampoline and leave the target program unchanged.
+entry sees only the packet. exit also sees the verdict, such as `XDP_PASS`, `TC_ACT_OK` or `SK_PASS`; the names for each hook are in [The action atom](../dsl-usage.md#the-action-atom).
+`--mode xdp` needs no BTF.
 bpf-ninja detects the hook kind (XDP, tc, cgroup-skb or netfilter) from the target.
 `--mode tc-entry` and `--mode tc-exit` are deprecated aliases.
 They print a warning and behave as `entry` and `exit`.
@@ -47,7 +50,13 @@ Each hook kind has its own points to watch.
 - Specify a tc target with `-p ID`. There is no option that looks up a tc program from an interface.
 - In tc, the kernel moves the outer VLAN tag into skb metadata before it runs the program. For how to write filters on the tag, and for `--tc-vlan-reinsert`, see [VLAN tags in tc](../dsl-usage.md#vlan-tags-in-tc).
 - At a cgroup-skb target, the packet starts at the network header (L3) and has no Ethernet header. Start the filter expression with `ipv4/...` or `ipv6/...`. An expression that starts with `eth/...` prints a warning and reads the wrong offsets. The pcap-ng link type is LINKTYPE_RAW, and Wireshark and tcpdump tell IPv4 from IPv6 by the leading version field.
-- netfilter targets need Linux 6.4 or later and are specified with `-p ID`. As with cgroup-skb, the packet starts at L3. You can filter the exit verdict with `where action == NF_DROP` or `where action == NF_ACCEPT`. The kernel limits the return value of a netfilter BPF program to these two, so they cover every verdict.
+- netfilter targets need Linux 6.4 or later and are specified with `-p ID`. The target is a program that a bpf_link attached to an `NF_INET_*` hook. As with cgroup-skb, the packet starts at L3. You can filter the exit verdict with `where action == NF_DROP` or `where action == NF_ACCEPT`. The kernel limits the return value of a netfilter BPF program to these two, so they cover every verdict.
+
+```bash
+# cgroup-skb: the packet starts at the IP header
+sudo bpf-ninja --cgroup /sys/fs/cgroup/my-service "ipv4/tcp[dport==443]" | tcpdump -n -r -
+sudo bpf-ninja --cgroup /sys/fs/cgroup/my-service --mode exit "ipv4/tcp where action == SK_DROP"
+```
 
 ### Target a freplace program
 
@@ -190,6 +199,38 @@ sudo bpf-ninja -i ens2f0 --list-progs --json | jq '.[].reachable[].name'
 # The reachable tree and the BTF functions of each program as JSON
 sudo bpf-ninja -i ens2f0 --list-progs --list-funcs --json | jq '.[].reachable[] | {name, funcs}'
 ```
+
+## Prepare a subfunction to attach to
+
+`--func` attaches fentry or fexit to a `__noinline` subfunction of the target program instead of its entry function.
+The subfunction must take the program context, such as `struct xdp_md *ctx`, as its first argument.
+Both global and static `__noinline` subfunctions work.
+
+```c
+/* Global: always kept in BTF */
+__attribute__((noinline))
+int classify_packet(struct xdp_md *ctx) {
+    void *data = (void *)(long)ctx->data;
+    void *data_end = (void *)(long)ctx->data_end;
+    if (data + 1 > data_end) return 1;
+    return 2;
+}
+
+/* Static: also works, but the body must be non-trivial */
+static __attribute__((noinline))
+int parse_headers(struct xdp_md *ctx) {
+    void *data = (void *)(long)ctx->data;
+    void *data_end = (void *)(long)ctx->data_end;
+    if (data + 1 > data_end) return -1;
+    return 2;
+}
+```
+
+- Give the subfunction a non-trivial body, for example one that reads `ctx->data`.
+  `clang -O2` folds a trivial body such as `return 2;` into a constant and removes the bpf2bpf call.
+- The body must use every argument that you read with `--arg-filter` or `--arg-echo`.
+  See [Check that arguments stay in registers](../arg-member-filter.md#check-that-arguments-stay-in-registers).
+- For how bpf-ninja reads the context in a static subfunction, see [Target a static function](#target-a-static-function).
 
 ## Read the return value at exit with `--func`
 

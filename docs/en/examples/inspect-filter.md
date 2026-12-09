@@ -13,7 +13,8 @@ After running `make build` on Linux, run the following commands in the repositor
 ./bpf-ninja --dump-asm full --dump-hook xdp --mode exit 'eth/ipv4/tcp where action == XDP_DROP'
 ```
 
-- The first two show the short syntax reference and the fields of a protocol.
+- `--dsl-help` shows the short syntax reference and the list of bundled protocols.
+  `--dsl-help ipv4` shows the fields of one protocol, its aux headers and options, the protocols it is dispatched from and to, and notes such as a variable layout.
 - `filter` shows the instructions of the filter itself. `full` shows the instructions assembled into a complete program: a tracing program for entry and exit, or an XDP program for `--mode xdp`.
 - `--dump-hook` gives the hook for offline work, where no target is looked up.
 - Warnings go to stderr. Only the instructions go to stdout.

@@ -45,7 +45,7 @@ inject-run の内部は、次の 3 つのページで説明します。
 
 | 調べる対象 | 実装 | 説明と契約 |
 |---|---|---|
-| 引数と target の探索 | [cmd/bpf-ninja](../../../cmd/bpf-ninja/)、[internal/attach](../../../internal/attach/) | [capture guide](../cli/capture.md)、[対応 hook](../../../README.md#modes) |
+| 引数と target の探索 | [cmd/bpf-ninja](../../../cmd/bpf-ninja/)、[internal/attach](../../../internal/attach/) | [capture guide](../cli/capture.md)、[対応 hook](../cli/capture.md#target-を指定する) |
 | 関数ごとの map 利用と注入可否の表示 | [listmaps.go](../../../cmd/bpf-ninja/listmaps.go)、[mapuse.go](../../../internal/attach/mapuse.go) | [inject-run で hook を加える手順](../inject-run-guide.md) |
 | load 前の観測 hook 注入 | [pkg/inject](../../../pkg/inject/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md)、[map の操作の観測](../inject-run-guide.md)、[hook の種類と hooks file](../inject-reference.md)、[u32 の値を観測するライブラリ API](../typed-injection.md) |
 | context の証明 | [internal/ctxflow](../../../internal/ctxflow/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md#context-の証明を-capture-と共有する) |

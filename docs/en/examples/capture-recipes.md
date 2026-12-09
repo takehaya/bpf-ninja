@@ -13,7 +13,7 @@ The whole procedure is in [docs-capture.sh](../../../scripts/test/docs-capture.s
 
 If anything is missing, the script detects it and stops.
 It does not mount anything or install packages.
-Also check the [supported environments](../../../README.md#prerequisites).
+Also check the [supported environments](../getting-started.md#requirements-for-capturing-packets).
 
 ## Run
 
