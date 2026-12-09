@@ -276,7 +276,7 @@ alt(L̄) は chain の先頭ではない
 ────────────────────────────────────────────────
 Γ ⊢ alt(L̄) : LayerOK
 
-(枝のサイズは異なってよい。以前の uniform-size 制約は `dsl-grammar.md` / `dsl-usage.md` / 実装と食い違っていたため撤回、D-004)
+(枝のサイズは異なってよい、D-004)
 
 
 [T-Filter]
@@ -306,7 +306,7 @@ p ∈ {vlan, qinq}     lo(q) ≥ 1
 
 Lean では `Check.lean` の `outerTagPos` と `checkProtoShape` が対応し、Go は `codegen.ErrVlanInMetadata` を返します。トンネルの内側の tag と、root が `eth` でない chain には適用されません。bpf-ninja の tc host に `--tc-vlan-reinsert` を付けると、spec の host は `tc_wire_entry` / `tc_wire_exit` になります。この host では `vlanInMetadata` が偽なので、この規則は適用されません。
 
-省略可能な外側の tag はこの規則に当たらず、bracket predicate や where / capture での読み取りを含めて compile できます。filter は kernel が持つ byte 列を見るので、tag が 1 枚のフレームではこの layer は不在になり、QinQ のフレームでは C-tag を読みます。経緯は `spec/lean/DECISIONS.md` の D-008 と追記 1〜6 にあります。
+省略可能な外側の tag はこの規則に当たらず、bracket predicate や where / capture での読み取りを含めて compile できます。filter は kernel が持つ byte 列を見るので、tag が 1 枚のフレームではこの layer は不在になり、QinQ のフレームでは C-tag を読みます。判断の根拠は `spec/lean/DECISIONS.md` の D-008 と追記 1〜6 にあります。
 
 ## 13. 操作的意味論 (Operational Semantics)
 
@@ -713,7 +713,7 @@ aux-extract(p, π, P, α) = ⟨α', true⟩   if ⟨start, 0, α⟩ →* ⟨acce
 
 2 番目の場合、その layer は option を 1 つも持たず (途中まで抽出した option も捨てる)、次の layer は宣言長 (header の長さ field から決まる領域の終わり) から始まります。flag (`ok(inst)`) は instance に記録され、`[E-Pred-Valid]` / `[E-W-Valid]` が読みます。`[E-Layer-Proto-1]` の `α'` はこの組の 1 番目です。`⊥` (reject) は親 layer の `[E-Layer-Proto-1-Fail-Pred]` 系統の失敗にマップされます。option 領域を持たない layer、`on_fault=fail` を宣言した layer (bundled vocab では srv6)、領域に入る前の reject は 3 番目の場合です。
 
-### 14.5 §14 が省略している構文と、その意味 (Phase 5)
+### 14.5 §14 が省略している構文と、その意味
 
 bundled の `.p4` は §14.2 の規則に無い構文を使います。`spec/lean/Kunai/Eval/Machine.lean` は次のとおり解釈します (DECISIONS D-025〜D-032)。
 
