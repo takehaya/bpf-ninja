@@ -5,7 +5,7 @@
 `pkg/injectcheck` は `pkg/inject` の変換結果を独立に検査し、`pkg/inject` の通常コードも target binding の型を利用する。
 `cmd/inject-check` は、変換器への依存を含めず個別にビルドする開発ツールである。
 `inject-run` もこの package を使い、置換する `BPF_PROG_LOAD` を再開する直前に assemble 済みの命令列を検査する。
-検査時点と保証範囲は、[load-stream check](../../docs/en/inject-operations.md#scope-of-the-load-stream-check)に示す。
+検査時点と保証範囲は、[ロード直前の検査の範囲を知る](../../docs/ja/inject-operations.md#ロード直前の検査の範囲を知る)に示す。
 `Check` は元命令の比較、制御フロー辺の解決、挿入領域の導出、挿入された全命令の検査を独立に行う。
 変換器の再配置と liveness の判定は再利用しない。
 命令形式だけでは site の意図を識別できないため、信頼済み入力 `Premises.Targets` で plan の site、結果、hook の対応を渡す。
@@ -152,12 +152,13 @@ go build -o inject-check ./cmd/inject-check
 ```
 
 writer と reader はタグ付きの `injectcheck.Pair` 型を共有する。
-format 3 は、format 2 が固定した cilium/ebpf v0.22 の decoded `asm.OpCode` 表現に、任意の callee context 由来を追加する。
+format 3 は、format 2 の decoded `asm.OpCode` 表現に、任意の callee context 由来を追加する。
 format 4 は `premises.frames` に関数別の床を追加する。
 format 5 は `ctx` に `param` と `arg` を追加する。
 format 6 は `certificate.wrappers` と target のフィールド `args`、`site_pc` を追加する。
 format 7 は `ctx` に `pass` を追加する。
-reader は format 2 から 7 を受理し、format 番号は kernel の opcode byte とは異なる。
+reader は format 2 から 7 を受理する。
+命令の `opcode` は、`go.mod` が指定する cilium/ebpf v0.22.0 の `asm.OpCode` の値で、kernel の opcode byte とは 1 対 1 に対応しない。
 必須のトップレベルキーは `format`、`original`、`transformed`、`certificate`、`premises` で、大文字小文字を区別する。
 `certificate.original`、`premises.lowest_offset`、`premises.targets` も必須で、format 4 では `start` と `lowest_offset` の両方を持ち、0 から始まる `premises.frames` も指定できる。
 `certificate.hooks` と `certificate.wrappers` は空または省略してよく、`premises.targets` を空にできるのは挿入 call がない場合だけである。

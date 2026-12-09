@@ -251,7 +251,7 @@ site は 1 つずつ扱い、hook を付けられない site はほかの site �
 | site | prelude | postlude |
 |---|---|---|
 | lookup | key slot に `r2` を保存します。generic と dispatch では map slot に `r1` も保存します | `r0` を result slot に保存し、結果を検査し、結果ごとの hook を呼び、`r0` を戻します |
-| update | key slot に `r2`、result slot に flag の `r4`、value の pointer の `r3` を保存します | flag を読み、`r0` を保存し、status か `info` を作って hook を呼び、`r0` を戻します。`CallError` のときは `w0` の符号で分岐します |
+| update | key slot に `r2`、result slot に flag の `r4`、value の pointer の `r3` を保存します | flag を読み、`r0` を保存し、status か `info` を作って hook を呼び、`r0` を戻します。`CallError` のときは `r0` ではなく `w0` の符号で分岐します。6.1 の kernel は helper を map 自身の `int` を返す操作に置き換えるので、error のときも `r0` の上位半分は 0 になるためです |
 | delete、push、pop、peek | key slot に `r2` を保存します。push は result slot に flag の `r3` も保存します | update と同じ形です。flag のない操作の status は結果だけです |
 | tail call | key slot に index の `r3` を保存します。dispatch では map slot に `r2`、entry 以外の関数では context slot に `r1` も保存します | context、site、index で hook を呼びます。`r0` から `r5` は読めないので戻しません |
 | call | 引数を持つ hook では key slot に引数の register を保存します | `r0` を保存し、context、site、引数、結果で hook を呼び、`r0` を戻します。分岐はありません |
@@ -297,6 +297,10 @@ generic hook と dispatch hook の `info` は、次の bit を持ちます。
 | 36 から 43 | update と push の flag の下位 8 bit です |
 | 48 から 63 | helper の結果の下位 16 bit です。符号付きで読むと error の値になります |
 
+dispatch hook は、lookup では generic hook と同じ引数を受け取ります。site、key、value、map です。
+失敗した tail call の後では、`key` は退避した index の register を指します。これは `u64` で、helper が使ったのは下位 32 bit です。`value` は NULL で、`map` は prog array です。
+entry の呼び出しでは、`info` が `DispatchEntrySite` で、pointer はすべて NULL です。
+
 `LookupHook` は hook ごとの plan で、`Kind`、`When`、`MapName`、`Sites` と、次の flag を持ちます。
 `SiteArg` は `site` 引数があること、`Generic` は generic hook であること、`Dispatch` は dispatch の要求であることを示します。
 `Untrusted`、`Static`、`Copied`、`ReadOnly` は、次の節で説明する hook の形を示します。
@@ -332,14 +336,21 @@ verifier は global 関数の memory 引数を、`const` の pointer でも書�
 
 | 形 | 関数 | 本体 | 条件 |
 |---|---|---|---|
-| typed | global、型付きの `const KEY *` と `const VALUE *` | context の先頭の field を読み、pointer ごとに NULL を検査して 1 byte を読み、0 を返します | 既定の形です |
-| untrusted | global、`arg:untrusted` を付けた `const void *` | context を読み、pointer ごとに 1 byte を読み、0 を返します。fault を処理する load になるので NULL の検査はありません | 下の条件に当たる lookup hook、generic hook、dispatch hook、型付きでない引数を持つ call hook、結果が pointer の call hook |
+| typed | global、型付きの `const KEY *` と `const VALUE *` | context の先頭の field を `ctxRead` で読み、pointer ごとに NULL を検査して 1 byte を読み、0 を返します。`ctxRead` は、verifier が 8 byte の読み取りしか許さない `bpf_nf_ctx` では 8 byte、ほかの context では 4 byte を読みます | 既定の形です |
+| untrusted | global、`arg:untrusted` を付けた `const void *` | context を読み、pointer ごとに 1 byte を読み、0 を返します。untrusted の pointer は nullable ではないので、0 との比較は pointer の比較になり、`CAP_PERFMON` のない loader には許されません。そのため NULL の検査はなく、fault を処理する load が NULL の pointer から 0 を読みます | 下の条件に当たる lookup hook、generic hook、dispatch hook、型付きでない引数を持つ call hook、結果が pointer の call hook |
 | static | static、prototype は元の形 | `r0 = 0` と `exit` だけです | `StaticUntrusted` のとき、untrusted になる hook の代わりに使います |
+
+typed の lookup hook が受け取れる map は、`checkLookupMap` が決めます。
+map は hash、array、per-CPU hash、per-CPU array、LRU hash、LRU per-CPU hash、LPM trie、devmap、devmap hash のどれかである必要があります。ほかの種類は、map-in-map の内側の map のような特別な object を返すことがあるためです。
+`checkMapField` は、BTF を持つ key と value の型に、0 でなく map の key と value の大きさに等しい大きさを求めます。
+`struct xdp_md`、`struct __sk_buff`、`struct bpf_nf_ctx`、`struct bpf_dynptr` は、global 関数の引数として特別な pointer の ABI を持つので拒否します。
+LPM trie の hook が受け取る key は、一致した prefix ではなく、問い合わせの key です。
 
 lookup hook が untrusted になる条件は次のとおりです。
 
 - map が `BPF_F_RDONLY_PROG` か `BPF_F_WRONLY_PROG` を持ちます。devmap と devmap hash は、kernel が作成時に `BPF_F_RDONLY_PROG` を付けるので、これに当たります。
-- value の BTF が、`bpf_spin_lock`、`bpf_timer`、kptr のように helper と kfunc からだけ触れる field を持ちます。`specialField` が型をたどって探します。
+- value の BTF が、`bpf_spin_lock`、`bpf_timer`、kptr のように helper と kfunc からだけ触れる field を持ちます。`specialField` は、入れ子の struct、union、配列、typedef をたどって探します。
+  対象は `bpf_spin_lock`、`bpf_res_spin_lock`、`bpf_timer`、`bpf_wq`、`bpf_task_work`、`bpf_list_head`、`bpf_list_node`、`bpf_rb_root`、`bpf_rb_node`、`bpf_refcount` と、`kptr`、`kptr_untrusted`、`kptr_ref`、`percpu_kptr`、`uptr` の tag を付けた pointer です。
 - key か value が、読み取り専用の map の value を指す可能性があります。`readOnlyPointers` がこれを判定します。
 
 miss、update、delete、push、pop、peek の hook は、key と value が通常はプログラム自身の memory なので typed のままです。
@@ -368,6 +379,7 @@ hook のために予約する stack の slot は、関数ごとの床の下に�
 
 `inject-run` の床は、`FrameFloors` が関数ごとに決めます。
 verifier が報告した stack の深さと、命令が直接参照する最も深い offset のうち、深いほうを使います。
+こうすることで、verifier が fastcall の spill を取り除いても、床が元の命令より浅くなりません。
 Linux 6.8 より前の kernel では、命令の走査が正確でない関数に床を付けません。
 その kernel は、可変の offset の access を深さに数えないためです。
 
@@ -529,7 +541,7 @@ site は `R2 = *(u32 *)(R0 + Offset)` の load で、次の命令が `r1` を定
 呼び出し元は、`r1`、`r3`、`r4`、`r5` が site の後で読まれないことを保証する必要があります。
 生成する hook の本体は `w0 = w1`、`w0 ^= w2`、`exit` で、`bpf-ninja:hook` の tag を持ちません。
 `pkg/injectcheck` はこの形を P6 として検査します。
-API の詳細は [typed-injection.md](../../en/typed-injection.md) にあります。
+API の詳細は [ライブラリ API で u32 の値を観測する](../typed-injection.md) にあります。
 
 ## 拒否と制約を知る
 
@@ -542,6 +554,7 @@ API の詳細は [typed-injection.md](../../en/typed-injection.md) にありま�
 - 直接の stack 参照が床より下にあるプログラムは拒否します。
 - 分岐の offset が int16 に収まらなくなるときは、call site を外してやり直し、それでも収まらなければ拒否します。
 - プログラムの entry を呼ぶ命令、未知の参照、すでに解決済みの関数の参照は拒否します。
+- `bpf_tail_call` のないプログラムへの `TailCalls` の要求は拒否します。生成する hook が 1 つも残らない変換も拒否します。
 - indirect jump の `BPF_JA|BPF_X` を持つプログラムは、`inject-run` が試行ロードの前に除外します。
 - `BuildLookupTargets` は、indirect call の `callx` を持つ命令列に `ErrCheckerNotApplicable` を返します。検査の側で対象を対応付けられないためです。
 

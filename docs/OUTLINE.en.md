@@ -67,6 +67,7 @@ a page that links to the Japanese page.
 
 - [Overall structure and module map](docs/en/architecture/README.md) | How capture and inject-run are built, and which code does what
 - [Capture data path and ringbuf output](docs/en/capture-datapath.md) | Implementation details from the kernel through the ringbuf to the writers
+- [Helpers that generated observers may call](docs/en/observer-helpers.md) | The helpers allowed in the tracing programs of capture and `--arg-echo`, and what the check covers
 
 ### 2. Kunai compiler internals
 
@@ -78,6 +79,7 @@ a page that links to the Japanese page.
 ### 3. Bytecode injection, validation and tests
 
 - [How pkg/inject rewrites a program](docs/en/internals/inject-pipeline-and-abi.md) | Finding and selecting sites, inserting instructions, hook kinds and ABI, stack slots and the call table
+- [Library API that observes a u32 value](docs/en/typed-injection.md) | The request of `inject.Transform`, what the caller certifies, the inserted instructions, the output and the refusals
 - [How pkg/syscallhook intercepts a load](docs/en/internals/syscallhook-supervisor.md) | ptrace and seccomp stops, the steps of one BPF_PROG_LOAD, fallbacks, the hooks file and the follow hold
 - [How a rewrite is checked](docs/en/internals/injection-verification.md) | The equivalence claim, pkg/injectcheck, the region validator, the Dafny proof and what is trusted
 - [Independent checker (pkg/injectcheck)](pkg/injectcheck/README.md) | How transformed programs are checked independently, and the certificate format
