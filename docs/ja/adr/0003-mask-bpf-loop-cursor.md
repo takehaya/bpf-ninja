@@ -35,6 +35,7 @@ filter ごとに、verifier が処理した命令数 (processed) と、同時に
 - S4 は `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7] where tcp.dport == 80` で、TCP option の accumulator を使います。
 - P2 は `eth/ipv4/tcp where tcp.options.valid` で、TCP option の walk だけを含みます。
 - C1 は `eth/ipv6{1,5}/tcp`、C2 は `eth/vlan?/ipv6/tcp where ipv6.exts[ipv6.hop_limit].next_header == 6`、C3 は `eth/(ipv4|ipv6)/tcp` で、TCP option を読まない比較用の filter です。
+- 残りは、S2 の `eth/ipv4/tcp[options.valid] where (tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7)`、S3 の `eth/ipv4/tcp[options.valid, mss.value == 1460, ws.shift == 7]`、S5 の `eth/ipv4/(tcp[mss.value == 1460, ws.shift == 7]|udp) where tcp.options.valid`、S6 の `eth/vlan?/ipv4/tcp where all((tcp.options.SACK.blocks.right == 200) or (vlan.tci == 5))`、P1 の `eth/ipv4/tcp[mss.value == 1460]`、P3 の `eth/ipv4/tcp where ipv4.options.valid` です。
 
 mask を入れる前の processed は次のとおりで、7.1、7.2、7.3-rc4 は同じ値でした。
 
@@ -66,7 +67,7 @@ mask は R3 そのものにはかけず、R0 に取った複製にかけます�
 書き戻しの後に、cursor の下限を読む命令が続く場所があるからです。
 たとえば、IPv6 拡張 header の walk では書き戻しの直後に最小長の check があります。chain の callback では、直後に cursor の下限を check してから負の offset を折り込みます。
 R3 を直接 mask すると、それまで静的に成立しなかった分岐が生きた分岐になり、反復ごとに状態が 1 つ増えます。
-R3 を直接 mask した版では、C2 は 7424 から 8364 に、C3 は 1394 から 1800 に増えました。
+R3 を直接 mask した版では、7.1 以降で C2 は 7424 から 8364 に、C3 は 1394 から 1800 に増えました。
 6 か所とも、書き戻しの後の R0 は、読まれる前に必ず書き換えられます。
 
 mask を入れた後の processed は次のとおりです。
@@ -82,8 +83,8 @@ mask を入れた後の processed は次のとおりです。
 
 TCP option の filter は、7.0 でほぼ半分になり、7.1 以降は 6.18 の元の値より小さくなりました。
 S1 の peak_states は、7.0 で 6063 から 3290 に、7.1 以降で 2257 から 1286 に減りました。
-6.1 と 6.6 はこの commit を持たないので、ほとんど変わりません。増える filter でも 3.5% 以内で、6.6 では S2 が 7599 から 3085 に減りました。
-spec vector は 9 つの kernel すべてで通りました。
+6.1 と 6.6 は commit f597664454bd を持たないので、ほとんど変わりません。増える filter でも 3.5% 以内で、6.6 では S2 が 7599 から 3085 に減りました。
+spec vector は、CI の matrix にある 9 つの kernel すべてで通りました。6.1、6.6、6.12、6.15、6.18、7.0、7.1、7.2、7.3-rc4 の 9 つです。
 
 ## 代償と別の形を比べる
 
@@ -108,7 +109,7 @@ sudo go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest
 `scripts/test/privileged.py --kernel` は、`KUNAI_VERIFIER_STRICT=1` を付けて実行します。
 このとき、processed が `verifierBaseline` の値の 1.5 倍を超えた filter と、基準値のない kernel や filter は失敗になります。
 kernel の key は release の先頭 2 つの数字なので、7.3-rc4 と 7.3 は同じ行を使います。
-手元の kernel では、基準値と比べた結果を log に出すだけで、失敗にはしません。
+上のコマンドのように `KUNAI_VERIFIER_STRICT=1` を付けない場合は、基準値と比べた結果を log に出すだけで、失敗にはしません。
 
 codegen の変更で processed が意図どおりに変わったときは、CI の log か artifact `verifier-matrix-kernel-*` の `verifier_stats_kernel_*.log` から `VSTAT-BASELINE` の行を集めます。`verifierBaseline` の該当する行を置き換えます。
 kernel をまたいで比べるのは、processed と状態の数だけにします。

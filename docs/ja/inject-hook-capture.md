@@ -100,7 +100,7 @@ XDP、tc、cgroup_skb、netfilter の static な hook では、kernel が contex
 この経路を使う前に、capture は static 関数のすべての呼び出しが第 1 引数にプログラムの context を渡していることを確かめます。
 検査が拒否する場合は [呼び出し元が context を渡しているかを確かめる](cli/capture.md#呼び出し元が-context-を渡しているかを確かめる) にあります。
 `inject-run` が生成し、`bpf-ninja:hook` の tag が付いた hook では、この検査を省きます。第 1 引数は、保存済みのプログラムの context です。
-この経路では、tc、cgroup_skb、netfilter の hook は packet の線形ヘッドだけを取ります。tc の hook は、`--tc-vlan-reinsert` を付けた filter を拒否します。
+この経路では、tc、cgroup_skb、netfilter の hook は packet の線形ヘッドだけを取ります。tc の hook では、filter の式と `--tc-vlan-reinsert` を一緒に指定すると拒否されます。
 
 ## site を 1 つ選んで取る
 
@@ -249,7 +249,7 @@ loader が datapath を reload すると新しいプログラムがロードさ�
     開始時に接続できる `inject-run` がなければ、capture は `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...` を出力します。
 - 新しいプログラムの record は、その hook 名を持つ最初の `-p` target と同じ pcapng interface、counter、ring に入ります。
   `--arg-filter`、`--set`、`--record` は新しいプログラムの BTF に対して解決し直します。
-- 対象は `--mode` が 1 つの capture です。入口と出口の両方に一致させる capture と、hook と同じ名前を持つだけの関数は追いません。
+- 対象は、`--mode` を 1 つだけ使う capture です。入口と出口の両方に一致させる capture と、hook と同じ名前を持つだけの関数は追いません。
 - `--no-follow` を付けると、開始時に指定したプログラムだけに観測範囲を制限します。
 - `--site` を付けた capture も、reload 後のプログラムを追いません。
 
@@ -272,7 +272,7 @@ lock の待機上限は 1 秒です。取得できなければ何も attach せ�
 
 ID の監視では loader を止められないため、この方法で見つけたプログラムは observer が付く前に動くことがあります。
 2 回の監視の間にロードと解放が終わった短命なプログラムも見つけられず、この場合を観測できるのは supervisor がロードを保持したときだけです。
-capture は、そのようなプログラムと観測できないプログラムを stderr に 1 行ずつ報告し、終了時の `capture status` は `incomplete` になります。
+capture は、遅れた attach と下の表の理由で観測できないプログラムを stderr に 1 行ずつ報告し、終了時の `capture status` は `incomplete` になります。
 
 ```
 warning: FOLLOW GAP: prog=412 func=ninja_sessions reason=late unobserved_ms=23
@@ -301,7 +301,7 @@ observer は target program をロードされたままにします。
 多数の reload をまたぐ長時間の capture では、再起動して古い observer を detach し、プログラムと map を解放できるようにする必要があります。
 follow が有効な filter 記録では follower 用の snapshot key を 1,024 個使えます。`--no-follow` ではこの領域を予約しません。
 key 1 個の per-CPU map value は `8 × 記録する field 数 × possible CPU 数` byte です。これに kernel の map 管理領域が加わります。
-field 数が上限の 32 個なら follower 用領域は possible CPU 当たり 256 KiB です。16 CPU では 4 MiB、192 CPU では 48 MiB になります。field が 1 個なら possible CPU 当たり 8 KiB になります。
+field 数が上限の 32 個なら、1,024 個の key を合わせた follower 用領域は possible CPU 当たり 256 KiB です。16 CPU では 4 MiB、192 CPU では 48 MiB になります。field が 1 個なら possible CPU 当たり 8 KiB になります。
 追跡するプログラムが増えて key を使い切ると、次の attach は失敗します。`attach_failed` の gap が報告され、status は `incomplete` になります。
 
 [scripts/test/follow](../../scripts/test/follow/README.md) は、traffic を流している間にプログラムを置き換えます。ロードを止める場合、監視で見つける場合、filter を解決できない場合、2 つの capture が競合する場合を確かめます。

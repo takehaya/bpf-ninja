@@ -29,7 +29,7 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
   A nonzero target status also prints `target exited with status N`.
 - `inject-run` exits with status 1 and an `error: ...` line in these cases: its configuration is invalid, `inject-run` itself fails, SIGINT or SIGTERM stops it, or writing the hooks or lookups file fails although the target succeeded.
 - Every `bpf(2)` command other than `BPF_BTF_LOAD` and a matched `BPF_PROG_LOAD` passes through unchanged.
-- `inject-run` needs ptrace, the target's BPF operations, and the right to open BTF objects by ID in the supervisor.
+- `inject-run` needs ptrace, the target's BPF operations, and the right to open BTF objects by ID in the `inject-run` process itself.
   The tests run as root.
 
 ## Rule keys
@@ -43,7 +43,7 @@ A rule whose `program` never loads produces no diagnostic at all.
 | Key | Type | Default | Meaning | Constraints |
 |---|---|---|---|---|
 | `program` | string | Required | The program to rewrite: its kernel program name or its entry function name. | Kernel program names have at most 15 characters; a function name can be longer. One rule per program. Identical rules for one program, such as the ready rules of a program loaded twice, count as one. |
-| `hook_prefix` | string | `hook_prefix` or `hook` is required | The prefix of the hook names. The lookup hook of a `map` rule and the one hook of a `dispatch` rule carry no suffix. A rule written with `hook_prefix` states every kind: a missing or empty `maps`, `ops` or `calls` hooks nothing of that kind. A `map` rule names its one site itself and observes its lookup without `ops`, as with `hook`. | The same as for `hook`. When `hook` is given too, both must be equal. |
+| `hook_prefix` | string | `hook_prefix` or `hook` is required | The prefix of the hook names. The lookup hook of a `map` rule and the one hook of a `dispatch` rule carry no suffix; the miss hook of a `map` rule ends in `_miss`. A rule written with `hook_prefix` states every kind: a missing or empty `maps`, `ops` or `calls` hooks nothing of that kind. A `map` rule names its one site itself and observes its lookup without `ops`, as with `hook`. | The same as for `hook`. When `hook` is given too, both must be equal. |
 | `hook` | string | `hook_prefix` or `hook` is required | The hook name. With `auto`, `entry`, `tail_calls`, `calls` or `ops`, the prefix of the hook names. With `dispatch`, the name of the one hook. In a rule written with `hook`, `maps` and `ops` keep the defaults below. | A C identifier. It must leave room for the longest suffix within 127 bytes; see [Hook names and arguments](#hook-names-and-arguments). |
 | `map` | string | None | Observe lookups on this map, given by its exact kernel map name. | Not with `auto`. A rule needs one of `map`, `auto`, `entry`, `tail_calls` and `calls`. |
 | `func` | string | None | With `map`: only the lookups in this BTF function. | Needs `map`. |
@@ -89,7 +89,7 @@ What happens to the program depends on where that function is:
 A failed transformation prints `program "P": injection skipped: inject: refused: ...`.
 When the trial load or the analysis fails, [When the kernel refuses a rewrite](inject-run.md#when-the-kernel-refuses-a-rewrite) describes which rules load the original program and which refuse the load.
 
-The `stack` block in `--lookups-json` and `--hooks-json` records the kernel release, every function's verifier and direct-text depths, the selected floor and its source, and the reserved slots.
+The `stack` block in `--lookups-json` and `--hooks-json` records the kernel release, every function's verifier and direct-text depths, the floor selected for each function and that floor's source, and the reserved slots.
 Each hook site also records its `frame` and `floor`.
 stderr prints the same floors in a compact line before the transformation.
 There is no manual override.
@@ -122,12 +122,12 @@ The refusal names the function and the slots or bytes that do not fit.
 Under the 6.9+ JIT rule, a lookup site that does not fit is not refused when it needs no stack of its own.
 The transform moves its helper into a small static function, `HOOK__siteN` for the site at slot N.
 That function keeps ctx, the key, the result and the map in its own R6 to R9, calls the helper and the hook, and returns the helper's result.
-It uses no stack, so it counts as zero bytes and adds one frame to the 8-frame limit.
+It uses no stack, so it counts as zero bytes and adds one frame to the kernel's limit of 8 frames on one call chain.
 The site loads ctx into R4 from the entry frame's spill slot, or from the register or slot that holds it in a subprogram.
 An entry-frame site therefore still needs that one slot, so `-504` is the deepest entry floor.
 The 32-byte rule charges the function 32 bytes, so this form is not used there.
 Only `lookup` sites take this form; a copied read-only value still needs stack.
-Each hook site records the function in its `wrapper` field.
+Each site that takes this form records the function in its `wrapper` field.
 
 ## Hook names and arguments
 
@@ -310,7 +310,7 @@ Under `inject-run`, each program also has a `stack` block, as in the hooks file,
 | `ctx_source` on a lookup or call | The proven source used to initialize the site's frame: `entry`, `r6` through `r9`, or an aligned slot such as `fp-80`. Omitted when no source was proven. |
 | `frame`, `floor` on a lookup or call | The function frame that owns the site, and the floor used to place its spill slots. |
 | `stack` | The trial load's verifier accounting. A function with `skip_reason` gets no hooks, and when it is the entry function, the whole program gets none; see [Stack floor](#stack-floor). `dead` means the verifier omitted that function from this load. When `source` is `verifier`, every lookup or call in a function with either mark, or in a function missing from `functions`, has the reason `stack floor unavailable for this function` and no `generic`: `auto` skips it, even where the generic hook could take it. When the stack audit failed (an offloaded program, an indirect jump, a failed trial load or an error of the analysis), `source` is `unavailable` and `error` gives the cause, and every lookup and call has the reason `stack audit unavailable` and no `generic`, whatever the cause. The load then ends as [When the kernel refuses a rewrite](inject-run.md#when-the-kernel-refuses-a-rewrite) says, and the hooks file's `refused` gives its `cause` (`stack`, `analysis` or `verifier`). |
-| `rule` | A ready rule written with `hook_prefix`, whose `program` is the entry function name. For when such a selector does not match, see [Limits](inject-operations.md#limits); a rule that matches nothing prints nothing. It names every named map with a call of a listed op, each such op as `op:any`, the callees without a `reason` in `calls`, `entry`, and `tail_calls` when the program calls `bpf_tail_call`. It never sets `dispatch`. Absent when it would name nothing. Delete names to observe less; a missing or empty list hooks nothing of its kind. |
+| `rule` | A ready rule written with `hook_prefix`, whose `program` is the entry function name. With `--lookups-kinds lookups` alone, it is a `hook` rule instead, as described below the table. For when such a selector does not match, see [Limits](inject-operations.md#limits); a rule that matches nothing prints nothing. It names every named map with a call of a listed op, each such op as `op:any`, the callees without a `reason` in `calls`, `entry`, and `tail_calls` when the program calls `bpf_tail_call`. It never sets `dispatch`. Absent when it would name nothing. Delete names to observe less; a missing or empty list hooks nothing of its kind. |
 
 `--lookups-kinds` picks the kinds that `callees`, `call_sites`, `tail_calls` and `rule` cover: `lookups` (lookup ops), `map_calls` (the other map ops), `helpers`, `kfuncs`, `tail_calls` and `entry`.
 `maps`, `lookups` and `calls` are always written.

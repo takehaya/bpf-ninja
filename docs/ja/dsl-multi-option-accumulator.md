@@ -6,7 +6,7 @@
 `eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7`
 や `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]` のように、同じ TLV リストである
 TCP options から複数の option を問い合わせるフィルタを、eBPF にどう落とすかを扱います。
-TLV options walk の Mechanism 7 の上に乗る codegen の技法です。Mechanism 7 は `dsl-internals.md` §6.5 で説明しています。
+この変換は TLV options walk の Mechanism 7 の上に乗る codegen の技法です。Mechanism 7 は `dsl-internals.md` §6.5 で説明しています。
 
 要点を先に述べます。複数の option を 1 個の bit accumulator に畳み、1 本の
 bpf_loop で評価します。素直に書くと verifier に拒否されるので、ループの中で
@@ -70,7 +70,7 @@ forget(x, width):
 
 salt の幅 `width` は、変わりうる bit をすべて覆う幅にします。
 
-- 0 から 511 の 9 bit に収まる cursor には、`byte` で足ります。
+- 0 から 511 の 9 bit に収まる cursor には、実運用上 `byte` を使います。下位 8 bit を消せば下限の上昇が十分に畳まれて収束するためです。Linux 6.10 以降では bit 8 の情報が残りますが、8 byte の salt にすると複数 option のフィルタがかえって重くなるため採用していません。経緯は ADR 0003 にあります。
 - atom の数だけ bit フラグを持つ accumulator には、`u64` が必要です。`byte` では下位 8 bit
   しか忘れないので、9 個目以降の bit が履歴を持ったまま 2^(N-8) 通りに枝分かれします。そのため、`byte` の salt では
   8 atom 前後が上限になります。
@@ -129,7 +129,7 @@ codegen には別に、callback の分岐命令の数を静的に数える tripw
 - 構造上の上限は約 31 です。`where` の後の `(acc & mask) == mask` を 32 bit の即値で組んで
   いるためです。組んでいるのは `emitAccMaskCheck` です。32 個以上の bit を使うには、mask をレジスタに
   載せる変更が必要です。
-- accumulator を使うのは、length-byte の TLV walk を持ち、異なる option を
+- accumulator を使うのは、alternation の各 member も 1 つの layer として数えたうえで、length-byte の TLV walk を持ち、異なる option を
   2 種類以上読む layer がちょうど 1 つあるときです。この判定は `accCandidates` が行います。そうした layer が
   2 つ以上あると、それぞれの名前と位置を挙げて拒否します。同梱の語彙で該当するのは
   TCP だけなので、2 つになるのは alternation に tcp を 2 回書いたときに限られます。
@@ -155,7 +155,7 @@ codegen には別に、callback の分岐命令の数を静的に数える tripw
   `where` に同じ layer の atom がないときは、mask
   check を chain の後ではなく、layer の walk の直後にある done landing に置きます。これを示すのが `accPlan.inLayer` です。
   不在になりうる layer とは、min が 0 の layer と alternation の member です。layer がない経路は、この check を通りません。`where` に同じ layer
-  の atom があれば、layer が不在のときに verdict が偽になるので、chain の後で check します。
+  の atom があるときは、D-003 により layer が不在なら verdict を偽にする必要があります。walk が走らなければ accumulator は初期値の 0 のままなので、chain の後の mask check が不在の layer を拒否し、正しい verdict になります。
   layer が必ず存在する場合も、chain の後で check します。この判定は `accLayerAlwaysPresent` が行います。
 - 繰り返す layer は、instance ごとに accumulator を 0 に戻す必要があるので拒否します。
 - 同じ option が 2 回以上現れたときは、最後のものの値で判定します。仕様の `latestView` と、位置の slot を使う経路に

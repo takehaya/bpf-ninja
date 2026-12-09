@@ -23,7 +23,7 @@ The path starts at a function of the target program or, with `--mode xdp`, at a 
 On a function, fentry and fexit observers run; on a netdev, an XDP program runs.
 Stage 5 also has paths for `--split-by-tag` and `--null-output`; the table in [Write the output in stage 5](#write-the-output-in-stage-5) lists them.
 
-Stages 1 and 2 are a single BPF program that runs in the kernel.
+For a single-mode capture, stages 1 and 2 are a single BPF program that runs in the kernel.
 `pkg/kunai` generates only the instructions of the stage 1 expression.
 `internal/program` adds the context reads, the set lookups and the stage 2 writes around them.
 Stage 3 is a BPF map, and stages 4 and 5 run in user space.
@@ -174,11 +174,11 @@ Both keep their results with `sync.Once`.
 
 For hooks that see an `sk_buff`, R9 is the length of the linear head, `len - data_len`.
 Bytes in frags are not captured, but they count toward the length because R8, `orig_len`, holds `len`.
-For XDP, R8 is `data_end - data` and does not count multi-buffer frags.
+For an XDP tracing hook, R8 is `data_end - data` and does not count multi-buffer frags.
 In cgroup-skb and netfilter, `skb->data` points at the L3 header, so the link type is raw IP.
 
 At exit, `Actions` gives the interface name of each verdict in the output.
-xdp has `xdp:ABORTED` to `xdp:REDIRECT`, tc has `tc:TC_ACT_UNSPEC` to `tc:TC_ACT_TRAP`, cgroup-skb has `cgroup-skb:SK_DROP` and `cgroup-skb:SK_PASS`, and netfilter has `netfilter:NF_DROP` and `netfilter:NF_ACCEPT`.
+xdp maps 0 to 4 to `xdp:ABORTED`, `xdp:DROP`, `xdp:PASS`, `xdp:TX` and `xdp:REDIRECT`; tc maps -1 to `tc:TC_ACT_UNSPEC` and 0 to 8 to `tc:TC_ACT_OK`, `tc:TC_ACT_RECLASSIFY`, `tc:TC_ACT_SHOT`, `tc:TC_ACT_PIPE`, `tc:TC_ACT_STOLEN`, `tc:TC_ACT_QUEUED`, `tc:TC_ACT_REPEAT`, `tc:TC_ACT_REDIRECT` and `tc:TC_ACT_TRAP`; cgroup-skb maps 0 and 1 to `cgroup-skb:SK_DROP` and `cgroup-skb:SK_PASS`; and netfilter maps 0 and 1 to `netfilter:NF_DROP` and `netfilter:NF_ACCEPT`.
 Signed verdicts are kept as u32 bit patterns, so `TC_ACT_UNSPEC` is `0xffffffff`.
 
 `sharedTargetHook` requires all targets to belong to the same `*Hook`.
@@ -349,7 +349,7 @@ With 0, the kernel queues a wakeup every time the reader has caught up.
 
 Failure paths jump to counter labels.
 A NULL from the outer map lookup goes to `rb_lookup_fail`, a NULL from reserve to `rb_fail`, and a failed packet copy to `rb_copy_fail`.
-`rb_copy_fail` discards the space with `bpf_ringbuf_discard` before counting.
+`rb_copy_fail` discards the space with `bpf_ringbuf_discard` and falls through to `rb_copy_count` to count the failure.
 `emitExportTerminals` places these labels.
 
 A `--mode xdp` program returns `XDP_PASS` after writing.
@@ -450,7 +450,7 @@ The entry packet cannot go to the ring before the decision, so fentry keeps it i
 This keeps fentry from writing holds while no program consumes them.
 
 The hold is a `PerCPUArray` named `ninja_gated_hold`.
-It has `holdSlots` entries, the same value as `maxHoldSlots`, 10.
+It has `holdSlots` entries; `holdSlots` is a variable initialized to the constant `maxHoldSlots`, 10, so tests can lower the limit.
 The index is the depth of nested calls on that CPU.
 The value size is the header, `holdHdr`, plus the entry capture length; with `--emit exit` it is the header only.
 
@@ -541,7 +541,7 @@ Neither the contents nor the path change.
 The reader starts one goroutine per shard, turns records into batches of `capture.Packet`, and hands them to a sink.
 There are two implementations, and `captureControl.startShardReader` chooses between them depending on `--fast-reader`.
 
-| | default reader | fast reader |
+| Item | default reader | fast reader |
 |---|---|---|
 | Type | `capture.Reader` | `capture.FastShardedReader` |
 | Start | `NewShardedReader`, `RunShards` | `NewFastShardedReader`, `RunShardsFast` |
@@ -845,7 +845,7 @@ When the capture ends, `pumpShards` calls the function that `captureControl.stop
    3. It waits for each shard to advance its consumer position to `final` and finish.
 4. The defer of the capture loop, such as `captureLoopSharded`, closes the writers.
 5. `runCaptureLoop` merges the shard files.
-6. The defer of `runCaptureLoop` calls `Probe.ExportStats` and `Probe.Close` and prints the `capture status` line.
+6. The defer of `runCaptureLoop` calls `followManager.stop`, `Probe.Quiesce` (a no-op when step 2 already ran), `Probe.ExportStats` and `Probe.Close`, and prints the `capture status` line.
 
 `Probe.Quiesce` stops the producers and runs only once, through `sync.Once`.
 The maps stay open after the links are closed, so the readers can read what remains.
@@ -950,7 +950,7 @@ On the capture side, `Client.serve` receives `load` and calls `followManager.ann
 - A follower joins the site of the first target with the same function name. The maps and the site id are those of the original target, so the records go to the same ring, counters and interface.
 - `--arg-filter` and the record layout are resolved again against the BTF of the new program. The layout is compared with that of the joined site with `record.SameComment`, and if the comment shape changes, `ErrLayoutChanged` is returned.
 - A follower with a filter record takes its own snapshot key from `snapFree`. `LoadMultiPointRecordFollow` reserves `followerSnapKeys`, 1,024 keys.
-- The probe of a gated capture does not accept followers.
+- `AttachFollower` rejects calls on the probe of a gated capture. A gated capture has two `--mode` values, so `observerRun.capture` already disables follow for it before any follower can attach.
 
 `settle` counts the results of the attaches.
 Observers attached while the loader was stopped are counted in `held`.

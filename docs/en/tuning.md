@@ -59,13 +59,13 @@ When there are no samples, it prints `latency-sample: no samples collected`.
 ### Make the reader faster
 
 - `--fast-reader` uses a reader that reads in batches with mmap and atomics, instead of the per-record API of cilium/ebpf. It works with both pcap-ng and `--raw-dump`.
-- `--no-wakeup` puts `BPF_RB_NO_WAKEUP` on every submit, so the kernel never wakes the reader. By default, a submit wakes the reader only when it takes the unread part of the ring past another quarter of the ring, and the reader otherwise waits at most 50 ms. With `--no-wakeup`, each shard wakes up every 1 ms to read, even when nothing arrives, so in a capture with few matches the reader uses more CPU. It needs `--fast-reader`.
-- `--busy-poll` makes the reader keep reading instead of waiting in `epoll_wait`. It uses up one core per shard. It needs `--fast-reader` and is combined with `--no-wakeup`.
+- `--no-wakeup` puts `BPF_RB_NO_WAKEUP` on every submit, so the kernel never wakes the reader. By default, a submit wakes the reader only when it takes the unread backlog across a multiple of a quarter of the ring, and the reader otherwise waits at most 50 ms. With `--no-wakeup`, each shard wakes up every 1 ms to read, even when nothing arrives, so in a capture with few matches the reader uses more CPU. It needs `--fast-reader`.
+- `--busy-poll` makes the reader keep reading instead of waiting in `epoll_wait`. It uses up one core per shard. It needs `--fast-reader`; pair it with `--no-wakeup` so the kernel does not wake a reader that is already spinning.
 - `--no-cpu-affinity` stops the default pinning of the reader of shard N to CPU N. The default pinning lets that CPU read the cache lines the BPF producer has just written. It also turns off the placement that `--rx-cores` sets. Use it to compare the effect of the pinning.
 
 ### Give the readers dedicated cores
 
-`--rx-cores N` places the readers of all shards on the permitted CPUs whose ID is N or greater. All shards are still read.
+`--rx-cores N` assigns the readers of all shards in order across the permitted CPUs whose ID is N or greater. When CPUs `N..2N-1` are permitted, shards `0..N-1` land on `N..2N-1`. All shards are still read.
 It needs `--fast-reader`.
 Set the RX affinity of the NIC separately.
 
@@ -78,7 +78,7 @@ Limiting the datapath also reduces its own forwarding capacity, so choose N as t
 ### Lighten the output path
 
 - `--raw-dump` writes the ring records as they are to per-CPU `.raw` files, and leaves the formatting into pcap-ng to a later `bpf-ninja convert`. The steps are in [Convert saved output](examples/offline-output.md). When the reader or the target program is the bottleneck, the effect is small.
-- `--in-memory-buffer N` allocates N MiB of memory per `--raw-dump` shard at startup, accumulates records there and writes them out at the end. This avoids `write(2)` and page faults during the capture. When the buffer is full, it writes once at that point, and only then is it slower. The memory used is N MiB times the number of shards. It needs `--raw-dump`.
+- `--in-memory-buffer N` allocates N MiB of memory per `--raw-dump` shard at startup, accumulates records there and writes them out at the end. This avoids `write(2)` and page faults during the capture. When the buffer is full, it flushes once to disk, resets the buffer and continues capturing, so only that flush is slower. The memory used is N MiB times the number of shards. It needs `--raw-dump`.
 
 ### Change how the probe reads
 
@@ -91,7 +91,7 @@ At startup, bpf-ninja adds `asyncpreemptoff=1` to the environment variable `GODE
 When the reader goroutines spin without stopping, handling the SIGURG that Go uses to switch goroutines takes CPU.
 If `GODEBUG` already contains `asyncpreemptoff=1`, bpf-ninja does not re-execute.
 With `--no-async-preempt-off`, it skips the re-execution and keeps Go's default behavior.
-Use it to compare the difference.
+Use it to compare with the default re-execution that sets `asyncpreemptoff=1`.
 
 ### Use benchmark-only settings
 

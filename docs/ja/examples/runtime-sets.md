@@ -42,7 +42,7 @@ script は、新しい出力先に tag=7 の合算ファイルが作られるの
 - script は capture を止めた後、自分で作った pin だけを外します。共有の map は削除しません。
 
 次のコマンドで、一連の実行、期待件数、停止、後片付けを確認できます。
-script は `--cbpf` も試すため、libpcap 付きで build します。C コンパイラと libpcap の開発用パッケージが必要です。
+script は tcpdump 構文のコンパイルに libpcap を使う `--cbpf` も試すため、libpcap 付きで build します。C コンパイラと libpcap の開発用パッケージが必要です。
 
 ```sh
 make build-libpcap
@@ -50,4 +50,4 @@ sudo bash scripts/test/docs-capture.sh
 ```
 
 複合 key、IPv6 key、cap については、[set guide](../cli/sets.md) と [output guide](../cli/output.md) を参照してください。
-cap は tag 単位で共有され、その state は pin に残ります。再利用する前に状態を確認してください。
+cap は tag 単位で共有され、各 entry の state は pin した map に残ります。pin した map や key を再利用する前に、`set list` で状態を確認してください。

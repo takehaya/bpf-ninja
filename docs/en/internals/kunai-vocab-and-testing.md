@@ -62,7 +62,7 @@ It then calls `loadFile` for each file.
 4. `buildParseStateMachine` turns the parser block into a state machine. §2.5 describes this.
 5. `buildFlagTriggers` pairs `OPT_TRIGGER_<NAME>` with `OPT_LEN_<NAME>`.
 6. `readHeaderAnnotations`, `readParserOptionSegment`, `readParserOptionRegion` and `readParserParamLayouts` read the annotations.
-7. `loadStackCounts` decides how the number of elements of each stack is found.
+7. `loadStackCounts` decides how the number of elements of each stack is found, calling `readParserParamCounts` for `@kunai_stack_count` and `deriveStackCountsFromCounters` otherwise.
 8. It assembles the `ProtocolSpec`, and `resolveStackLayouts` decides the positions of stacks that are only declared.
 9. `validateLoadedSpec` checks the assembled spec.
 10. `computeSelfValidating` and `computeRequires` compute and store whether the protocol validates itself and which primary fields that self-validation checks. The resolver uses the former to choose `DispatchSelfValidating`, and codegen uses the latter to check whether an optional layer is present.
@@ -219,7 +219,7 @@ Annotations with unknown names are skipped; unknown keys in a known annotation a
 The meaning of each key is in [`dsl-vocab-authoring.md` §8](../dsl-vocab-authoring.md).
 
 `loadStackCounts` finds the number of elements of a stack in one of two ways.
-If there is `@kunai_stack_count`, it uses that; otherwise `deriveStackCountsFromCounters` derives it from the shape of the parser machine.
+It calls `readParserParamCounts` to read `@kunai_stack_count`, and otherwise `deriveStackCountsFromCounters` derives it from the shape of the parser machine.
 The latter finds a walk that pushes an element and decrements the counter once per element in the same state, and takes the field that sets the counter, plus the added value, as the number of elements.
 The bundled srv6.p4 gets `last_entry + 1` as its number of elements this way.
 
@@ -232,7 +232,7 @@ The bundled srv6.p4 gets `last_entry + 1` as its number of elements this way.
 | `validateOptionRegion` | The region whose failures are skipped is counted in bytes, and its length is decided in the entry state. |
 | `validateStackCapacity` | Each stack can hold the number of elements that the parser can push. |
 | `validateDeclareOnlyStacks` | A top-level stack that is never pushed has `@kunai_layout`. |
-| Check of the `CHAIN_END` field | The field of `<SELF>_CHAIN_END_<FIELD>` is in the primary header. |
+| Inline check in `validateLoadedSpec` (via `FindField`) | The field of `<SELF>_CHAIN_END_<FIELD>` is in the primary header. |
 | `validateLayoutExclusivity` | A protocol does not use both flag triggers and a non-trivial parser block. |
 
 `validateStackCapacity` compares `StackPushBound` with the capacity of each stack.

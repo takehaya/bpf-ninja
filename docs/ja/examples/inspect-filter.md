@@ -16,7 +16,7 @@ Linux で `make build` を実行したあと、リポジトリのルートで次
 - `--dsl-help` は、簡易構文と同梱のプロトコルの一覧を表示します。
   `--dsl-help ipv4` は、1 つのプロトコルについて注記を表示します。注記の内容は、フィールド、aux header と option、dispatch 元と dispatch 先のプロトコル、可変長の layout などです。
 - `filter` はフィルタ本体の命令を表示します。`full` は、entry と exit では tracing プログラムとして、`--mode xdp` では XDP プログラムとして組み立てた命令を表示します。
-- `--dump-hook` は、ターゲットを探さないオフライン処理で hook を指定します。
+- `--dump-hook` は、ターゲットを探さないオフライン処理で hook (`xdp`、`tc`、`cgroup-skb`、`netfilter`、既定は `xdp`) を指定します。capture mode は `--mode` で `entry`、`exit`、`xdp` から選びます。
 - 警告は stderr に出力されます。stdout には命令だけが出力されます。
 
 ## legacy 構文

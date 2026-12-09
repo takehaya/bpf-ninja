@@ -8,7 +8,7 @@ How to write rules is in [Add hooks at load time with inject-run](../inject-run.
 ## The pipeline
 
 The table lists the functions that one transform calls, in order.
-`inject-run` calls `TransformLookupRawGuarded`; the library API that takes an ELF file calls `TransformLookup`.
+`inject-run` calls `TransformLookupRawGuarded`, and a library user with an ELF file calls `TransformLookup`.
 Both run the stages below in `lookupTransform.run` and stop at the first stage that refuses.
 The code is in [lookup_transform.go](../../../pkg/inject/lookup_transform.go).
 
@@ -333,7 +333,7 @@ A value that the program cannot write, or cannot read, therefore cannot be passe
 
 | Form | Function | Body | When |
 |---|---|---|---|
-| typed | Global, with typed `const KEY *` and `const VALUE *` | Reads the first field of the context (`ctxRead`: 8 bytes of `bpf_nf_ctx`, whose verifier allows only 8-byte reads, and 4 bytes of the other contexts), tests each pointer for NULL and reads one byte through it, and returns 0 | The default |
+| typed | Global, with typed `const KEY *` and `const VALUE *` | Reads the first field of the context with `ctxRead`, tests each pointer for NULL and reads one byte through it, and returns 0. `ctxRead` reads 8 bytes of `bpf_nf_ctx`, whose verifier allows only 8-byte reads, and 4 bytes of the other contexts | The default |
 | untrusted | Global, with `const void *` tagged `arg:untrusted` | Reads the context, reads one byte through each pointer, and returns 0. An untrusted pointer is not nullable, so a comparison with zero would be a pointer comparison that loaders without `CAP_PERFMON` may not make; the loads handle faults and read zero from a NULL pointer | Lookup hooks that meet the conditions below, generic hooks, dispatch hooks, call hooks with an untyped argument, and call hooks whose result is a pointer |
 | static | Static, with the original prototype | Only `r0 = 0` and `exit` | Used instead of a hook that would be untrusted, with `StaticUntrusted` |
 
@@ -424,7 +424,7 @@ When a chain that the transform made deeper goes over a limit, sites are dropped
 
 1. All `Calls` sites.
 2. With `Auto`, sites in functions that receive the context passed down, then callback sites.
-3. With `Auto`, groups that use slots below the three base slots, then all map groups. The entry hook and the tail-call hook stay.
+3. With `Auto`, groups that use slots below the context, key and result slots, then all map groups. The entry hook and the tail-call hook stay.
 
 If the limits are still broken, the transform is refused.
 When the number of functions goes over 256, groups are dropped from the end of the `RetryRank` order.
@@ -528,7 +528,7 @@ When nothing is left, the transform is refused.
 `Transform` is a library API; neither `inject-run` nor any other command calls it.
 
 `Transform` adds a call of `int HOOK(u32 site, u32 value)` at one site in an XDP program from an ELF file.
-The site is a load `R2 = *(u32 *)(R0 + Offset)`, and the next instruction must redefine `r1`.
+The site is a load `R2 = *(u32 *)(R0 + Offset)`, and the next instruction must redefine `r1`. The inserted call puts the site in `r1`, and that redefinition shows that the old value of `r1` is not used after the site.
 It saves `r0` and `r2` to two slots below the floor, puts the site in `r1`, calls the hook, and restores the two registers.
 The caller must make sure that `r1`, `r3`, `r4` and `r5` are not read after the site.
 The body of the generated hook is `w0 = w1`, `w0 ^= w2`, `exit`, and it does not carry the `bpf-ninja:hook` tag.

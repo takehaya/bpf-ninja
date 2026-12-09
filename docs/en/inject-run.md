@@ -16,7 +16,7 @@ You do not change the loader, its source or its object files.
 The loader can be a Go program that calls `bpf(2)` directly or a C loader.
 
 `inject-run` is experimental and runs on Linux x86-64 only.
-When the checker can pair a substituted instruction stream, `pkg/injectcheck` checks it before its `BPF_PROG_LOAD` runs.
+When the checker in `pkg/injectcheck` can pair every call of a substituted instruction stream with its target, it checks the stream before the `BPF_PROG_LOAD` that carries the stream runs.
 For the `callx` instructions it cannot pair, see [Scope of the load-stream check](inject-operations.md#scope-of-the-load-stream-check).
 
 This page takes you from the list of calls to a rule, and from the rule to a load with hooks.
@@ -171,7 +171,7 @@ This rule observes every push and pop and the failed peeks, and leaves the looku
 ```
 
 - `push:any` and `pop:any` call the hooks after every call. `peek` means `peek:error`, so its hook runs only when the peek fails. In this example a peek fails when the length is new.
-- `inject-run` performs one trial verifier load and places the spill region below the stack floor of the function that owns it. The `stack` block in `lookups.json` records the floor and the reserved slots.
+- `inject-run` performs one trial verifier load and places each hook's spill slots below the stack floor of the function that owns the site. The `stack` block in `lookups.json` records the floor and the reserved slots.
 - Without `maps`, `auto` takes every map. The lookup on `stats` gets no hook, because `lookup` is not in `ops`.
 
 ### 3. Load with the hooks
@@ -209,7 +209,7 @@ int ninja_seen_peek(struct xdp_md *ctx, u32 site, const __u32 *value, u64 status
 ```
 
 `site` is the call's `pc`.
-`status` holds the helper's result in the low 32 bits and a push's flags above them.
+`status` holds the helper's result in the low 32 bits and, for a push, its flags above them. For a pop or a peek, the upper 32 bits are 0.
 A pop hook runs after the helper, so it sees the value the helper wrote.
 
 To capture packets at these hooks, see [Capture packets at a generated hook](inject-hook-capture.md).
@@ -365,7 +365,7 @@ It lists each skipped site with the reason in the diagnostic and in the `skipped
 - A site in a function without a context parameter, in a function whose caller does not pass the context, or at a point where no callee-saved register or aligned stack slot still holds the context. The site is taken when the context can be passed down to its function. When it cannot, the reason ends with `; ctx pass:`. The cause is, for example, a function that is not static, a function used as a callback, a function that reads every argument register before writing it, or a caller that cannot pass the context either.
 - A site in a function that has no stack floor. The reason is `stack floor unavailable for this function`.
 - A site whose context would be passed through a function without an audited stack floor, and a site whose context slot does not fit below that floor.
-- A site in a callback, unless its context can be proved through its caller. Cases that cannot be proved include a timer callback, a callback passed to another helper or a kfunc, a callback that is not static, a callback passed by a function other than the entry, and a callback that is also called directly. A `callback_ctx` that is NULL, that does not point to the stack, that lies below the entry's stack floor, or that differs between calls cannot be proved either. Neither can an atomic, a legacy packet load or a branch between the function pointer or `callback_ctx` and the helper call.
+- A site in a callback, unless its context can be proved through its caller. Cases that cannot be proved include a timer callback, a callback passed to another helper or a kfunc, a callback that is not static, a callback passed by a function other than the entry, and a callback that is also called directly. A `callback_ctx` that is NULL, that does not point to the stack, that lies below the entry's stack floor, or that differs between calls cannot be proved either. The same holds when an atomic instruction, a legacy packet load or a branch lies between the function pointer or `callback_ctx` and the helper call.
 - A site in a callback whose key or value may point to read-only memory, when it shares a hook with sites outside callbacks that could otherwise stay typed.
 - A call on a map that `maps` does not name. The reason is `map not selected by Maps`.
 - A call on a map kind that has no hook.
@@ -405,7 +405,7 @@ If it matches several, the injection fails.
 The entry call and the failed tail calls reach this hook too.
 One observer attach then sees them all.
 
-- On kernels 7.0 to 7.2.5, a program that uses tail calls accepts only one tracing attach. `dispatch` helps on those kernels.
+- On kernels 7.0 up to and including 7.2.5, a program that uses tail calls accepts only one tracing attach. `dispatch` helps on those kernels.
 - The hook has the generic signature `hook(ctx, u64 info, const void *key, const void *value, const void *map)`.
 - The low 32 bits of `info` are the site. For the other bits and what each caller passes, see [How pkg/inject rewrites a program](internals/inject-pipeline-and-abi.md#hook-kinds-and-arguments).
 - `dispatch` needs one more stack slot.
@@ -421,7 +421,7 @@ The loader's other programs are still matched against the rules.
 These loads are refused with `EPERM` instead of falling back to the original:
 
 - every such load under `--fail-closed`;
-- a load of a rule that names its one site with `map`, when the kernel cannot give the stack audit.
+- a load of a rule that names its site with `map`, also one that `all_matches` or `site_pcs` widens to several sites, when the kernel cannot give the stack audit.
 
 The hooks file lists each matched load that ended without hooks in `refused`, with its `cause` and `outcome`.
 A target that exits successfully has not necessarily been injected; check the diagnostic or the hooks file.

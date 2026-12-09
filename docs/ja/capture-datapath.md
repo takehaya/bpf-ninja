@@ -23,7 +23,7 @@ capture の経路を変更する開発者が、各段階の処理とコードの
 関数では fentry と fexit の observer が動き、netdev では XDP プログラムが動きます。
 ステージ 5 には `--split-by-tag` と `--null-output` の経路もあり、[ステージ 5 で出力を書く](#ステージ-5-で出力を書く) の表に並べています。
 
-ステージ 1 と 2 は、kernel の中で動く 1 本の BPF プログラムです。
+単一モードの capture では、ステージ 1 と 2 は kernel の中で動く 1 本の BPF プログラムです。
 `pkg/kunai` が生成するのは、ステージ 1 の式の命令列だけです。
 context の読み出し、set の lookup、ステージ 2 の書き込みは、`internal/program` がその前後に付けます。
 ステージ 3 は BPF map で、ステージ 4 と 5 は user space の処理です。
@@ -174,11 +174,11 @@ VLAN の member は `skBuffVlanOffsets` が求めます。
 
 `sk_buff` を見る hook では、R9 は linear head の長さ `len - data_len` になります。
 frag にある byte は capture に入りませんが、R8 の `orig_len` には `len` が入るので長さには数えられます。
-XDP の R8 は `data_end - data` で、multi-buffer の frag を数えません。
+XDP の tracing hook では R8 は `data_end - data` で、multi-buffer の frag を数えません。
 cgroup-skb と netfilter では `skb->data` が L3 header を指すため、link type は raw IP です。
 
 `Actions` は exit の出力で verdict ごとの interface 名になります。
-xdp は `xdp:ABORTED` から `xdp:REDIRECT`、tc は `tc:TC_ACT_UNSPEC` から `tc:TC_ACT_TRAP`、cgroup-skb は `cgroup-skb:SK_DROP` と `cgroup-skb:SK_PASS`、netfilter は `netfilter:NF_DROP` と `netfilter:NF_ACCEPT` です。
+xdp は 0 から 4 を順に `xdp:ABORTED`、`xdp:DROP`、`xdp:PASS`、`xdp:TX`、`xdp:REDIRECT` に、tc は -1 を `tc:TC_ACT_UNSPEC` に、0 から 8 を順に `tc:TC_ACT_OK`、`tc:TC_ACT_RECLASSIFY`、`tc:TC_ACT_SHOT`、`tc:TC_ACT_PIPE`、`tc:TC_ACT_STOLEN`、`tc:TC_ACT_QUEUED`、`tc:TC_ACT_REPEAT`、`tc:TC_ACT_REDIRECT`、`tc:TC_ACT_TRAP` に、cgroup-skb は 0 と 1 を `cgroup-skb:SK_DROP` と `cgroup-skb:SK_PASS` に、netfilter は 0 と 1 を `netfilter:NF_DROP` と `netfilter:NF_ACCEPT` に対応させます。
 符号付きの verdict は u32 の bit pattern で持つので、`TC_ACT_UNSPEC` は `0xffffffff` です。
 
 `sharedTargetHook` は、全 target が同じ `*Hook` に属することを求めます。
@@ -349,7 +349,7 @@ flag に 0 は使いません。
 
 失敗した経路は計数の label へ跳びます。
 outer map の lookup が NULL なら `rb_lookup_fail`、reserve が NULL なら `rb_fail`、packet の写しが失敗すれば `rb_copy_fail` です。
-`rb_copy_fail` は `bpf_ringbuf_discard` で領域を捨ててから計数します。
+`rb_copy_fail` は `bpf_ringbuf_discard` で領域を捨て、続けて `rb_copy_count` で失敗を数えます。
 これらの label は `emitExportTerminals` が置きます。
 
 `--mode xdp` のプログラムは、書いたあと `XDP_PASS` を返します。
@@ -450,7 +450,7 @@ gated capture は、入口の式と出口の式の両方に一致した packet �
 hold を消費するプログラムがないうちに fentry が hold を書かないようにするためです。
 
 hold は `ninja_gated_hold` という `PerCPUArray` です。
-entry は `holdSlots` 個で、値は `maxHoldSlots` と同じ 10 です。
+entry は `holdSlots` 個です。`holdSlots` は定数 `maxHoldSlots` (10) で初期化する変数で、テストから上限を下げられます。
 index は、その CPU で入れ子になった呼び出しの深さです。
 value の大きさは header の `holdHdr` に入口の capture 長を足した値で、`--emit exit` では header だけになります。
 
@@ -541,7 +541,7 @@ user space が outer を更新するのは `Probe.Barrier` だけです。
 reader は shard ごとに goroutine を 1 つ立て、record を `capture.Packet` の batch にして sink へ渡します。
 実装は 2 つあり、`captureControl.startShardReader` が `--fast-reader` の有無で選びます。
 
-| | default reader | fast reader |
+| 項目 | default reader | fast reader |
 |---|---|---|
 | 型 | `capture.Reader` | `capture.FastShardedReader` |
 | 開始 | `NewShardedReader`、`RunShards` | `NewFastShardedReader`、`RunShardsFast` |
@@ -845,7 +845,7 @@ capture を終わらせるのは、signal、`-c` と byte cap、reader の失敗
    3. 各 shard が consumer の位置を `final` まで進めて終わるのを待ちます。
 4. `captureLoopSharded` など capture の loop の defer が writer を閉じます。
 5. `runCaptureLoop` が shard file を合算します。
-6. `runCaptureLoop` の defer が `Probe.ExportStats` と `Probe.Close` を呼び、`capture status` の行を出します。
+6. `runCaptureLoop` の defer が `followManager.stop`、`Probe.Quiesce` (手順 2 で実行済みなら何もしません)、`Probe.ExportStats`、`Probe.Close` を呼び、`capture status` の行を出します。
 
 `Probe.Quiesce` は producer を止める処理で、`sync.Once` によって 1 回だけ実行されます。
 link を閉じたあとも map は開いたままなので、reader は残りを読めます。
@@ -950,7 +950,7 @@ attach は `followManager.observe` が行い、`Probe.AttachFollower` を呼び�
 - follower は、同じ関数名を持つ最初の target の site に合流します。map と site id は初めの target と同じなので、record は同じ ring、計数、interface に入ります。
 - `--arg-filter` と record layout は、新しいプログラムの BTF に対して解決し直します。layout は `record.SameComment` で合流先と比べ、コメントの形が変わるなら `ErrLayoutChanged` を返します。
 - filter の record を持つ follower は、`snapFree` から自分用の snapshot key を取ります。`followerSnapKeys` の 1,024 個を `LoadMultiPointRecordFollow` が予約しています。
-- gated capture の probe は follower を受け付けません。
+- `AttachFollower` は gated capture の probe への呼び出しを拒否します。gated capture は `--mode` が 2 つあるため、`observerRun.capture` の時点で follow を無効にしています。
 
 attach の結果は `settle` が数えます。
 loader が止まっている間に付いた observer は `held` に数えます。

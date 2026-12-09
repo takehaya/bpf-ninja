@@ -16,7 +16,7 @@ go build -o loader-bin ./loader
 go build -o observer-bin ./observer
 ```
 
-Then, as root, load the program with the hooks, and attach the observer to the program ID that the loader prints. That ID is also the `prog_id` in `hooks.json`:
+Then, as root, load the program with the hooks, and attach the observer to the program ID that the loader prints. That ID is also the `prog_id` in `hooks.json`, which `inject-run` writes:
 
 ```sh
 bpf-ninja inject-run --config rules.json --hooks-json hooks.json -- ./loader-bin prog.o > id.txt &

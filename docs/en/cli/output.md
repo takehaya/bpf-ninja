@@ -54,7 +54,7 @@ stdout is meant for interactive checks. Use `-w` at high rates.
 
 - `--raw-dump -w session` writes `session.W<offset>.cpu<N>.raw`. It does not merge the files automatically.
 - After the stop, convert them to pcap-ng with `bpf-ninja convert -r 'session.W*.cpu*.raw' -o session.pcapng`.
-- `-r` and `--read` are the same flag and take an input `.raw` file or a glob pattern. You can repeat the flag to give several, and the same file is read only once. A pattern that matches no file is opened as a file name. The flag is required.
+- `-r` and `--read` are the same flag and take an input `.raw` file or a glob pattern. You can repeat the flag to give several, and the same file is read only once. If a pattern matches no files, bpf-ninja treats it as a literal file path. The flag is required.
 - `-o` and `--output` give the path of the output pcap-ng. Without it, the output goes to stdout.
 - `convert` writes the input files one after another. If you pass the files of several CPUs, the output packets are grouped by CPU and are not in time order overall.
 - `convert` accepts only `.raw` files. The `.cpuN` pcap-ng shards cannot be its input.
@@ -89,8 +89,8 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - If the process is killed, nothing is merged. You can combine the remaining files later with `bpf-ninja merge`.
 
 ```bash
-sudo bpf-ninja merge --base out.pcap          # combine out.cpuN.<tag>.pcap into out.<tag>.pcap
-sudo bpf-ninja merge --base out.pcap --fexit  # for shards captured with --mode exit
+bpf-ninja merge --base out.pcap          # combine out.cpuN.<tag>.pcap into out.<tag>.pcap
+bpf-ninja merge --base out.pcap --fexit  # for shards captured with --mode exit
 ```
 
 - `--base` and `-b` are the same flag and take the path you gave to `-w` for the capture. The flag is required.
@@ -100,7 +100,7 @@ sudo bpf-ninja merge --base out.pcap --fexit  # for shards captured with --mode 
 ### Limits
 
 - `-w` is required. stdout is a single stream and cannot be split into files.
-- It cannot be combined with `--raw-dump`, `--null-output` or a gated capture, which uses two `--mode` flags.
+- It cannot be combined with `--raw-dump`, `--null-output` or a [gated capture](gated-capture.md), which uses two `--mode` flags.
 - Packets that match no set entry are not captured and go into no file.
 - With a filter that uses no set, every packet has tag 0 and goes to `out.0.pcap`.
 - With a filter that refers to several sets, the tag of the last matching set in the order of the expression is used.
@@ -113,9 +113,9 @@ sudo bpf-ninja merge --base out.pcap --fexit  # for shards captured with --mode 
 
 - If a write, a flush or a close fails, the process exits with a non-zero exit code. It never writes a merged file from incomplete shards and reports success.
 - The original shards are kept for investigation and data recovery.
-- If the shards are intact and only creating the merged file failed, you can retry the merge.
+- If the shards are intact and only creating the merged file failed, you can retry the merge with `bpf-ninja merge --base` after the capture stops. Under `--finalize-on-del`, the capture also retries a failed merge on the next sweep.
 - `merge` continues when a shard is missing, but reports an error if an existing shard is corrupt or truncated.
-- A tag whose merge failed under `--finalize-on-del` does not get a completion signal or `state=finalized`, even on a retry.
+- A tag whose write, flush or close failed under `--finalize-on-del` does not get a completion signal or `state=finalized`, even on a retry.
 - Completion here covers flushing and closing the buffers and renaming the merged file. It does not include an fsync against power loss.
 
 ## Finish the output of a tag with set del (`--finalize-on-del`)
@@ -147,7 +147,7 @@ Completion is based on BPF processing and output processing finishing, not on a 
 4. It merges after every shard has been read up to that position and the writers have finished writing.
 
 - Even when the output of other tags lags behind, a tag is never declared complete while it still has unprocessed records.
-- The time to completion is not fixed. If it fails, do not treat it as a normal completion; check stderr and the exit status.
+- The time to completion is not fixed. If finalization fails, do not treat it as a normal completion; check stderr and the exit status.
 
 ### Notes
 
@@ -156,7 +156,7 @@ Completion is based on BPF processing and output processing finishing, not on a 
   If you add an entry with the same tag again, its records are discarded and a warning is printed to stderr once. `out.<tag>.pcap` is not updated.
 - Up to 65,536 stopped tags can be held. When the limit is reached or the synchronization fails, bpf-ninja reports an error.
 - Even for a tag that received no packets, deleting the entry produces an empty (header-only) `out.<tag>.pcap`. You can treat it as the completion signal in the same way.
-  However, if you delete an entry within about one second of adding it, it disappears before the capture sees it and is not detected.
+  However, the capture polls the set maps about once a second. If you delete an entry within about one second of adding it, the entry can disappear before a poll sees it, so the deletion is not detected.
 - The live files are kept after the merge.
 
 ## Per-entry output limit (`set add ... max-bytes=N`)
@@ -164,7 +164,7 @@ Completion is based on BPF processing and output processing finishing, not on a 
 The limit on output bytes is kept per entry (tag) in the set map.
 When you give `max-bytes=N` to `set add`, writing stops for that tag alone once its output (the total over all shards) reaches N bytes.
 Other tags keep capturing.
-Omitting `max-bytes` or setting it to 0 means no limit.
+For a new entry, omitting `max-bytes` or setting it to 0 means no limit. When updating an existing entry with the same tag, omitting `max-bytes` keeps the current limit.
 
 ```bash
 sudo bpf-ninja set add $PIN teid=0x1000 tag=1 max-bytes=104857600
@@ -201,7 +201,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - When every entry that has a limit has reached it, the process exits with 0.
   Entries without a limit and tag 0 are not counted.
 - The usual merge runs before the exit, so the caller can collect the finished `out.<tag>.pcap`.
-- If every entry with a limit is already capped or finalized at startup, there is nothing to capture and the process exits with 0 at once.
+- If every entry with a limit is already capped or finalized at startup, every limited entry is already settled and the process exits with 0 at once, even if entries without a limit remain.
 - If no entry has a limit yet, bpf-ninja prints a warning and waits until one is added.
   If the map value is a single integer, which cannot hold a limit, it warns that it will not exit automatically.
 - It needs `--split-by-tag` and `--set`.

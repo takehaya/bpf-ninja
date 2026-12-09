@@ -189,7 +189,7 @@ capture 節は `parser/capture.go` が読み、複数書くとすべて `Filter.
 ### 3.1 resolver の入口と Options を知る
 
 `resolve.Resolve(f, vocab, allowedActions)` は、`Options` を空にして `ResolveWithOptions` を呼びます。
-`Compile` は `ResolveWithOptions` を直接呼び、`allowedActions` に `caps.Lang.Action` を渡します。
+`Compile` から呼ばれる `CompileWithVocab` は `ResolveWithOptions` を直接呼び、`allowedActions` に `caps.Lang.Action` を渡します。
 
 | 引数 | 意味 |
 |---|---|
@@ -418,7 +418,7 @@ label は `labeler` が `dsl_<prefix>_<n>` の形で振ります。
 | 量化子なしで parser machine なし | `genStaticLayer` |
 | `?` で parser machine あり | `genOptionalMachineLayer` |
 | `?` で parser machine なし | `{0,1}` として `genStaticChain` |
-| `{n,1}` で parser machine あり | `{1,1}` なら `genParserMachine`、`{0,1}` なら `genOptionalMachineLayer` |
+| `{n,1}`、つまり範囲の形で書いた `{0,1}` か `{1,1}` で parser machine あり | `{1,1}` なら `genParserMachine`、`{0,1}` なら `genOptionalMachineLayer` |
 | 繰り返す量化子で parser machine あり | `genStaticMachineChain` |
 | `{n,m}` で m が `staticChainCap` 以下 | `genStaticChain` |
 | それ以外の `{n,m}`、`+`、`*` | `genBpfLoopChain` |
@@ -485,8 +485,9 @@ kunai がそこに触れるのは、host が渡した `ActionFetcher` の命令�
 | -232 から -512 | `stackPlanTop`、`bpfStackBottom` | stack plan です。36 個の slot があります。 |
 
 算術の slot の使い方は `codegen/where.go` の `arithStackBase` の説明にあります。
-128 bit の経路は slot 0 から 4 を `arith128ReservedSlots` として使い、`Bool == Bool` は左辺の値を slot 15 から下へ置きます。
+128 bit の経路は slot 0 から 4 の 5 個を `arith128ReservedSlots` として使い、`Bool == Bool` は左辺の値を slot 15 から下へ置きます。
 parser machine は select の鍵を `parser_select.go` の `stashKeySlots` に退避し、その offset は -56、-64、-72 です。
+これらの offset は算術の slot 0 から 2 と同じ場所ですが、使う時期が重なりません。parser machine は層の命令列の中で動き、算術は where 節に属します。where 節は `genCondition` がすべての層の後に出します。
 
 layer-entry slot は、長さが実行時に決まる層の先頭位置を持ちます。
 `emitStaticLayerTail` と parser machine の入口は、その層の先頭の R4 をここに書きます。
@@ -911,7 +912,7 @@ capture 節があれば、`captureLength` が節ごとの長さを求め、最�
 長さは header の固定部だけを数えます。
 長さの違う選択肢を持つ alternation は最も長い選択肢を、量化子の付いた層は一致しうる最大の数の instance を数えます。
 walk が読む option や拡張ヘッダは数えないので、それらを持つ frame は最後の header の途中で切れます。
-`eth/ipv4/tcp capture headers` は 54 byte、`eth/vlan+/ipv4/udp capture headers` は vlan を `MAX_DEPTH` の 8 個として 74 byte です。
+`eth/ipv4/tcp capture headers` は 54 byte、`eth/vlan+/ipv4/udp capture headers` は vlan を `MAX_DEPTH` の 8 個として 74 byte です。vlan は `MAX_DEPTH` を宣言しないので、既定の `DefaultMaxDepth` の 8 になります。
 
 各 capture 節の `where` は全体の where 節に `and` で合わさり、filter の条件になります。
 

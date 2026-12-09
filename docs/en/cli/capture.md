@@ -50,7 +50,7 @@ Each hook kind has its own points to watch.
 - Specify a tc target with `-p ID`. There is no option that looks up a tc program from an interface.
 - In tc, the kernel moves the outer VLAN tag into skb metadata before it runs the program. For how to write filters on the tag, and for `--tc-vlan-reinsert`, see [VLAN tags in tc](../dsl-usage.md#vlan-tags-in-tc).
 - At a cgroup-skb target, the packet starts at the network header (L3) and has no Ethernet header. Start the filter expression with `ipv4/...` or `ipv6/...`. An expression that starts with `eth/...` prints a warning and reads the wrong offsets. The pcap-ng link type is LINKTYPE_RAW, and Wireshark and tcpdump tell IPv4 from IPv6 by the leading version field.
-- Netfilter targets need Linux 6.4 or later and are specified with `-p ID`. The target is a program that is attached with a bpf_link to an `NF_INET_*` hook. As with cgroup-skb, the packet starts at L3. You can filter the exit verdict with `where action == NF_DROP` or `where action == NF_ACCEPT`. The kernel limits the return value of a netfilter BPF program to these two, so they cover every verdict.
+- Netfilter targets need Linux 6.4 or later and are specified with `-p ID`. There is no option that looks up a netfilter program; check the ID with `bpftool prog show`. The target is a program that is attached with a bpf_link to an `NF_INET_*` hook. As with cgroup-skb, the packet starts at L3. You can filter the exit verdict with `where action == NF_DROP` or `where action == NF_ACCEPT`. The kernel limits the return value of a netfilter BPF program to these two, so they cover every verdict.
 
 ```bash
 # cgroup-skb: the packet starts at the IP header
@@ -92,7 +92,7 @@ For what to check after a stop, see [Output and capture completion](output.md#wh
 
 ## Attach directly to an interface with `--mode xdp`
 
-Normally bpf-ninja is an observer that attaches fentry/fexit to an existing XDP program.
+Normally bpf-ninja is an observer that attaches fentry/fexit to an existing program, such as an XDP or tc program.
 With `--mode xdp`, bpf-ninja itself attaches to the interface as an XDP program.
 
 ```bash
@@ -117,7 +117,7 @@ sudo bpf-ninja --cbpf --mode xdp -i eth0 "tcp port 443"
   Where the kfunc is not available, bpf-ninja prints a warning and falls back to the software time.
   When it uses the kfunc, bpf-ninja loads its XDP program bound to the target interface.
 - [`--record`](../inject-hook-capture.md) cannot be used.
-- In the raw-dump record metadata, the mode value is 2; entry is 0 and exit is 1.
+- In the metadata of each record that `--raw-dump` writes, the `mode` field is 2; entry is 0 and exit is 1. The fields are listed in [Read the RawSample layout](../capture-datapath.md#read-the-rawsample-layout).
 
 `--mode xdp` can load both DSL and `--cbpf` filters.
 The filter runs directly on the packet, so reads at variable offsets are bounds-checked against the end of the packet.
@@ -272,7 +272,7 @@ In a capture with several targets, a rejected target is skipped with a warning a
 The check does not account for an extension that later replaces a function the entry calls. Doing that needs the same privilege as replacing the program itself.
 
 Hooks that `inject-run` tagged with `bpf-ninja:hook` skip this check.
-Their first argument is the saved program context, and its integrity depends on the stack floor chosen at injection.
+Their first argument is the saved program context, and its integrity depends on the [stack floor](../inject-reference.md#stack-floor) chosen at injection.
 The tag is the loader's claim that the function is generated; bpf-ninja does not verify a tag that another loader added.
 
 ### How this path reads the packet
@@ -280,7 +280,7 @@ The tag is the loader's claim that the function is generated; bpf-ninja does not
 For static tc and cgroup-skb, bpf-ninja reads `data`, `len` and `data_len` with `bpf_probe_read_kernel` at the `sk_buff` offsets it finds in the kernel BTF. For static netfilter, it first reads `bpf_nf_ctx.skb` with `bpf_probe_read_kernel` at its BTF offset in the same way, then reads the same three fields from that `sk_buff`.
 The captured range is limited to the `len - data_len` bytes of the linear head and does not include fragments.
 If a read fails, the packet is not captured.
-In tc, a filter with `--tc-vlan-reinsert` on this path is rejected with `--tc-vlan-reinsert is not supported at static tc function "NAME"`. For cgroup_skb and netfilter the flag has no effect.
+In tc, a filter with `--tc-vlan-reinsert` on this path is rejected with `--tc-vlan-reinsert is not supported at static tc function "NAME"`. For cgroup-skb and netfilter the flag has no effect.
 
 Exit and gated captures on these paths also need `bpf_get_func_ret`, available in upstream Linux 5.17 and later, to get the action.
 The kernel may have discarded the BTF prototype, so bpf-ninja does not guess the position of the return value from the number of arguments.

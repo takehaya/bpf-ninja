@@ -48,7 +48,7 @@ F  ::= ⟨L̄, w?, c̄⟩                                         filter
 L  ::= proto(p, ℓ?, q, π̄)                                  single protocol layer
      | alt(L̄)                                              alternation (2 to 4 alternatives, each a proto; sizes may differ)
 
-q  ::= 1 | ? | + | * | {n,m}                               quantifier (n,m ∈ ℕ)
+q  ::= 1 | ? | + | * | {n,m} | {n,}                        quantifier (n,m ∈ ℕ)
 
 π  ::= cmp(f, op_c, v)                                     bracket cmp predicate
      | in(f, v̄)                                            v̄ ∈ (Int_lit | Int_lit..Int_lit)* (integers and ranges; both ends fit the width of f)
@@ -209,7 +209,7 @@ For literal narrowing, when `Γ ⊢ e₁ : Int<·>`, N is decided by the surroun
 Γ ⊢ cmp(action_keyword, ==, a) : Bool
 ```
 
-There is no rule for an ordered comparison on `CIDR/Action/Bool`, so such a comparison is a type error. A comparison with `action` has only the form `action == NAME`; `!=` and the swapped form are not in the syntax (§6.2).
+There is no rule for an ordered comparison on `CIDR4`, `CIDR6`, `Action` or `Bool`, so such a comparison is a type error. A comparison with `action` has only the form `action == NAME`; `!=` and the swapped form are not in the syntax (§6.2).
 
 ### 12.4 Bool atoms and logical connectives
 
@@ -452,6 +452,7 @@ parent_dispatch(p, σ_i, P) = ok   and   ⟨L(1), σ_i⟩ ⇓_P ✗      ; out o
 
 [E-Quant-Plus]    ≡  L({1, m_chain})            ; m_chain is <SELF>_MAX_DEPTH of the vocabulary
 [E-Quant-Star]    ≡  L({0, m_chain})
+[E-Quant-Open]    ≡  L({n, m_chain})            ; q = {n,}
 ```
 
 Here `m_chain` is the `<SELF>_MAX_DEPTH` that the protocol's vocabulary declares; for `mpls` it is 8. `evalProtoLayer` in Lean's `Eval/Layer.lean` uses `spec.maxDepth` and makes values above 32 (`chainCap`) illTyped. Go uses the same limit of 32 (`bpfLoopChainCap`).
@@ -711,7 +712,7 @@ aux-extract(p, π, P, α) = ⟨α', true⟩   if ⟨start, 0, α⟩ →* ⟨acce
                         = ⊥            if →* ⟨reject⟩ (otherwise)
 ```
 
-In the second case the layer has no options (options extracted part of the way are dropped too), and the next layer starts at the declared length (the end of the region that the length field of the header sets). The flag (`ok(inst)`) is recorded on the instance and read by `[E-Pred-Valid]` / `[E-W-Valid]`. The `α'` of `[E-Layer-Proto-1]` is the first element of this pair. `⊥` (reject) maps to a failure of the `[E-Layer-Proto-1-Fail-Pred]` family in the parent layer. A layer without an option region, a layer that declares `on_fault=fail` (srv6 in the bundled vocabulary) and a reject before entering the region fall under the third case.
+In the second case the layer has no options (options extracted part of the way are dropped too), and the next layer starts at the declared length (the end of the region that the length field of the header sets). The flag (`ok(inst)`) is recorded on the instance and read by `[E-Pred-Valid]` / `[E-W-Valid]`. The `α'` of `[E-Layer-Proto-1]` is the first element of this pair. `⊥` (reject) is a failure of the layer itself and is handled like `[E-Layer-Proto-1-Fail-Pred]`: ⟨L, σ⟩ ⇓_P ✗, and a `?` layer does not skip. A layer without an option region, a layer that declares `on_fault=fail` (srv6 in the bundled vocabulary) and a reject before entering the region fall under the third case.
 
 ### 14.5 Syntax §14 leaves out, and its meaning
 
@@ -727,7 +728,7 @@ The bundled `.p4` files use syntax that the rules of §14.2 do not cover. `spec/
 | `@kunai_writeback[source, parent]` | overlay bytes of the aux header on the instance as the values of the matching bytes of the primary header. Later dispatch, where and bracket predicates see these values (D-032). Go keeps the values in a stack slot per layer and does not rewrite the packet. Capture returns the bytes on the wire |
 | `extract(stack.next)` with `\|stack\| = capacity` | inside the declared region, skip the element without pushing it (the cursor and the counter advance) and mark the stack as truncated. `all` is false for that stack, and `any` and index references see only the elements that were kept. Outside the region, ⊥ (P-Extract-Stack-Full) |
 | `MAX_DEPTH` | each transition to the same or an earlier state counts as one iteration; accept after `MAX_DEPTH` of them (D-026) |
-| a lookahead that reads the kind byte of an option | put the view of that option at π (for `parse_sack` / `parse_rr`, which do not extract, D-030). For duplicates, the last one wins |
+| a lookahead that reads the kind byte of an option | add to α a view of that option that starts at the cursor π, so that where can read the option although `parse_sack` / `parse_rr` do not extract it (D-030). For duplicates, the last one wins |
 | length of the layer | `max(declared length, length the machine consumed)` (D-025) |
 | ⊥ inside a declared option region (the IHL of ipv4, the data_offset of tcp, the opt_len of geneve) | the layer is not rejected and has no options (as if the region were empty). The chain continues after the declared length (D-029). If the declared length itself is invalid (data_offset < 5 and so on) or the region does not fit in the packet, reject |
 
@@ -836,4 +837,4 @@ If the instruction sequence passes the verifier while keeping these, the precond
 
 Forms that are well-typed and compile but could be rejected by the kernel verifier, and how the code generator handles them:
 
-- For a filter whose top-level where evaluates to a constant false (such as `where false`), Gen skips emitting the layer chain and returns only a minimal always-reject program (R2=0 → filter_result) (`codegen.go::isConstantFalseCondition`). This keeps the side effects of the chain's bounds checks, combined with an unreachable accept tail, from failing the verifier's liveness check.
+- For a filter whose top-level where evaluates to a constant false (such as `where false`), Gen skips emitting the layer chain and returns only a minimal always-reject program (R2=0 → filter_result) (`codegen.go::isConstantFalseCondition`). Without this shortcut, `where false` jumps over the accept tail, and the state that the chain's bounds checks leave behind becomes dead; the verifier's liveness check would reject that program.

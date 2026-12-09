@@ -18,7 +18,7 @@ Measure the three axes separately. Mixing them makes it hard to tell where a cos
 | Emitted instructions | The number of instructions the filter emits (broken down into main + bpf2bpf callbacks) | Verifier time and the warm-up before pcap capture starts |
 | Per-packet PPS | Packets per second while the filter runs in the kernel | The hot path, and the figure that matters |
 
-Axes A and B come from go test -bench (`internal/program/bench_test.go`). Axis C needs a kernel and a network load generator, so it is set up separately.
+Axes A and B, compile time and emitted instructions, come from `go test -bench` (`internal/program/bench_test.go`). Axis C, per-packet PPS, needs a kernel and a network load generator, so it is set up separately.
 
 ## Axes A and B (Go benchmarks)
 
@@ -112,7 +112,7 @@ sudo iperf3 -c 10.0.0.2 -t 30 -P 4
 Compare three patterns under the same conditions.
 
 ```bash
-# (A) no filter (XDP_PASS only)
+# (A) no filter (every packet is captured)
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
   timeout 30 bpf-ninja -i veth0 -c 0 > /dev/null
 
@@ -133,10 +133,10 @@ The expected trends are:
 
 | Pattern | Expected pps (relative) | Comment |
 |---|---|---|
-| No filter (A) | 100% | Baseline (XDP_PASS + xdp_output copy) |
+| No filter (A) | 100% | Baseline (XDP_PASS + copy into the ringbuf) |
 | cbpfc (B) | 95-99% | Filter evaluation is linear, a dozen or so instructions |
 | DSL (C, simple chain) | 90-98% | Bounds checks and dispatch for each layer mean more instructions than cbpfc, but the verifier applies comparable optimizations |
-| DSL (C, bpf_loop chain) | 70-90% | ~15 instructions per bpf_loop callback plus the helper call overhead (~80 instructions for 4 MPLS labels) |
+| DSL (C, bpf_loop chain) | 70-90% | ~15 instructions per bpf_loop callback plus the helper call overhead, about 80 instructions of overhead in total for 4 MPLS labels |
 
 Look at the values relative to the baseline. Absolute pps easily differs by a factor of two with the CPU, NIC, kernel version and the optimization level of the XDP target.
 
@@ -153,15 +153,15 @@ sudo bpf-ninja -i veth0 --mode exit -c 0 \
 
 These are the typical cases in which the DSL looks heavier than cbpfc on axis C:
 
-1. Capture `headers+N` is a benefit when it is smaller than libpcap's default snaplen (1500): it reduces how much `bpf_xdp_output` copies. It never costs more.
+1. Capture `headers+N` is a benefit when it is smaller than bpf-ninja's default capture length `DefaultCapLen` (1500): it reduces the ringbuf reservation and the bytes copied into it. It never costs more.
 2. A layered chain (`mpls+`, `vlan*`) adds one call of the bpf_loop helper. The per-iteration callback hardly shows in a line-rate benchmark, but its cost grows linearly with the number of iterations times the callback's instructions.
 3. `where` arithmetic: an arithmetic comparison such as `ipv4.total_length > 100` takes only an LDX, a BSwap and a compare, about the same as cbpfc.
 4. An alternation `(a|b)` tries the dispatch of each alternative in turn, so the cost is linear in the number of alternatives. `(a|b|c|d)` is 4 times as much in the worst case, but altCountCap=4 bounds it.
 
 ## Common benchmark pitfalls
 
-- Do not mix environments with different uname -r. bpf_loop needs 5.17+; on older kernels, loading a DSL chain fails outright.
-- A filter reads only the first `ScratchBufSize` (512 bytes) of the packet. See [`dsl-usage.md`](./dsl-usage.md) for how each host handles this. The capture size and the range the filter evaluates are separate. The prefix length copied to the per-CPU map is another setting, controlled by `MaxCapLen`.
+- Do not mix environments with different uname -r. bpf_loop needs 5.17+; on older kernels, loading a DSL chain that uses bpf_loop fails outright.
+- A filter reads only the first `ScratchBufSize` (512 bytes) of the packet. See [`dsl-usage.md`](./dsl-usage.md) for how each host handles this. The capture size and the range the filter evaluates are separate. The number of bytes copied into each ringbuf record is another setting, controlled by `MaxCapLen`.
 - veth environments are sensitive to GRO/GSO, so make them uniform with `ethtool -K vethX gso off tso off gro off`.
 - Check with `mpstat` that the load source (pktgen/iperf3) is limited by the NIC and not by the CPU.
 - Check that writing to the same pcap file is not limiting on IO. Point it at `-w /dev/null`, or cut it short with `-c 100` or similar.

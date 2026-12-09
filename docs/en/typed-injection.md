@@ -10,7 +10,7 @@ int HOOK(u32 site, u32 value);
 An fentry program attached to `HOOK` then sees `site`, the site's slot index, and `value`, the u32 that the program loaded at that site.
 Neither `inject-run` nor any other command calls `Transform`.
 `inject-run` uses the lookup transform of the same package, which finds its stack floors from a trial load; [How pkg/inject rewrites a program](internals/inject-pipeline-and-abi.md) describes it.
-`Transform` takes the stack floor and the liveness of registers from your audit of the ELF build.
+`Transform` takes the stack floor from your audit of the ELF build in `Request.Stack`, and relies on that audit for the liveness of registers, which no field carries; see [Know what you certify](#know-what-you-certify).
 
 | Goal | Section |
 |---|---|
@@ -94,7 +94,7 @@ The first argument is a site number, not a packet context, so bpf-ninja cannot c
 - `LowestOffset` is the most negative offset from `R10` that the program uses, including accesses through pointer aliases and in called subprograms. It must be in [-512, 0].
 - `FrameRounding` is 16 only when you know that the running kernel uses the JIT stack rule of Linux 6.9 and later. 0 and 32 select the 32-byte rule. Other values are refused.
 
-`Frames` and `Source` are filled by `inject-run` for the lookup transform.
+The other two fields of `StackAudit`, `Frames` and `Source`, are filled by `inject-run` for the lookup transform.
 
 ## Choose a site
 
@@ -147,7 +147,7 @@ r2 = *(u64 *)(r10 + spill1)        ; restore value
 
 - The generated `HOOK` is appended as a global function with BTF function metadata and a generated source line, because the kernel needs line info for every function. Its body is `w0 = w1`, `w0 ^= w2` and `exit`. It carries no `bpf-ninja:hook` tag.
 - The spill slots go below `LowestOffset` rounded down to a multiple of 8. The offsets are computed in a wider integer type, so a very negative `LowestOffset` cannot wrap around into a positive offset. Slots that would go below -512 are refused.
-- The frame that holds the slots also calls the hook. The transform refuses a program whose call chains would then exceed a verifier stack limit that the original program kept. Under the 32-byte rule, the 512-byte combined limit makes -464 the deepest usable `LowestOffset`. Under the 16-byte rule, the site frame can use all 512 bytes.
+- The frame that holds the slots also calls the hook, so the hook's frame adds to the call chains through that frame. The transform refuses a program whose call chains would then exceed a verifier stack limit that the original program kept. Under the 32-byte rule, the hook's empty frame counts as 32 bytes of the 512-byte combined limit, which leaves 480 bytes for the site frame. With the two 8-byte spill slots below the floor, -464 is then the deepest usable `LowestOffset`. Under the 16-byte rule, the site frame can use all 512 bytes.
 - `pkg/injectcheck` checks this shape as P6. See [Independent checker (pkg/injectcheck)](../../pkg/injectcheck/README.md).
 
 Instructions after the site move by six slots, and the transform fixes up the references to them:

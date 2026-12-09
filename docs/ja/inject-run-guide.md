@@ -16,7 +16,7 @@ loader、そのソース、object file を変更する必要はありません�
 loader は、`bpf(2)` を直接呼ぶ Go のプログラムでも、C の loader でも構いません。
 
 `inject-run` は実験的な機能であり、Linux x86-64 でのみ動作します。
-置き換える命令列は、checker が対応付けできる場合、その `BPF_PROG_LOAD` を実行する前に `pkg/injectcheck` で検査します。
+`pkg/injectcheck` の checker は、置き換える命令列のすべての呼び出しをその対象と対応付けできる場合、その命令列を、それを渡す `BPF_PROG_LOAD` の実行前に検査します。
 対応付けできない `callx` の扱いは [ロード直前の検査の範囲を知る](inject-operations.md#ロード直前の検査の範囲を知る) を参照してください。
 
 このページでは、呼び出しの一覧から rule を作り、hook を付けてロードするまでを説明します。
@@ -171,7 +171,7 @@ prog 464334  entry
 ```
 
 - `push:any` と `pop:any` は、呼び出しのたびに hook を呼びます。`peek` は `peek:error` と同じ意味で、peek が失敗したときだけ hook を呼びます。この例では、長さが新しいときに peek が失敗します。
-- `inject-run` は verifier の試行ロードを 1 回行い、退避用の領域を、それを持つ関数の stack の床より下に置きます。`lookups.json` の `stack` には、床と予約した slot が記録されます。
+- `inject-run` は verifier の試行ロードを 1 回行い、各 hook の退避用の slot を、site を持つ関数の stack の床より下に置きます。`lookups.json` の `stack` には、床と予約した slot が記録されます。
 - `maps` がないので、`auto` はすべての map を対象にします。`ops` に `lookup` がないので、`stats` の lookup には hook を付けません。
 
 ### 3. hook を付けてロードする
@@ -209,7 +209,7 @@ int ninja_seen_peek(struct xdp_md *ctx, u32 site, const __u32 *value, u64 status
 ```
 
 `site` は呼び出しの `pc` です。
-`status` の下位 32 bit には helper の結果が入り、その上には push の flag が入ります。
+`status` の下位 32 bit には helper の結果が入り、push ではその上に flag が入ります。pop と peek では上位 32 bit は 0 です。
 pop の hook は helper の後に動くので、helper が書き込んだ値を受け取ります。
 
 この hook で packet を取る手順は [生成した hook で packet を取る](inject-hook-capture.md) にあります。observer を付けて trace を読む手順は [observer を hook に attach する](inject-observers.md#observer-を-hook-に-attach-する) にあります。
@@ -404,7 +404,7 @@ context を渡せる条件と callback の条件は [制約](inject-operations.m
 entry の呼び出しと失敗した tail call もこの hook に届きます。
 observer を 1 回 attach するだけで、すべてを観測できます。
 
-- kernel 7.0 から 7.2.5 では、tail call を使うプログラムは tracing の attach を 1 つしか受け付けません。この kernel では `dispatch` が役に立ちます。
+- kernel 7.0 以上 7.2.5 以下では、tail call を使うプログラムは tracing の attach を 1 つしか受け付けません。この kernel では `dispatch` が役に立ちます。
 - hook の形は generic で、`hook(ctx, u64 info, const void *key, const void *value, const void *map)` です。
 - `info` の下位 32 bit が site です。残りの bit と、呼び出し元ごとに渡す値は [pkg/inject がプログラムを書き換える手順](internals/inject-pipeline-and-abi.md#hook-の種類と引数を知る) を参照してください。
 - `dispatch` は stack の slot をもう 1 つ使います。
@@ -420,7 +420,7 @@ loader のほかのプログラムは、引き続き rule と照合されます�
 ただし、次のロードは元のプログラムに戻さず、`EPERM` で拒否します。
 
 - `--fail-closed` を付けているときは、そのようなロードをすべて拒否します。
-- `map` で site を 1 つ指定した rule のロードのうち、kernel から stack の監査を得られないものを拒否します。
+- `map` で site を指定した rule のロードのうち、kernel から stack の監査を得られないものを拒否します。`all_matches` や `site_pcs` で複数の site に広げた rule も同じです。
 
 rule に一致して hook なしで終わったロードは、hooks file の `refused` に `cause` と `outcome` とともに載ります。
 target が正常に終了しても、injection が行われたとは限りません。診断か hooks file で確かめてください。

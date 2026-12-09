@@ -46,22 +46,22 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | 名前 | 用途 | 補足 |
 |---|---|---|
 | `eth` | Ethernet II | DIX 形式、14 byte |
-| `ipv4`、`ipv6` | L3 |
-| `tcp`、`udp` | L4 |
-| `icmp`、`icmp6` | type/code のフィルタに使えます。 |
-| `vlan`、`qinq` | 802.1Q / 802.1ad |
-| `cw` | EoMPLS Control Word |
-| `mpls` | label stack です。詳細は後で説明します。 |
-| `gre`、`vxlan`、`geneve` | encapsulation |
+| `ipv4`、`ipv6` | L3 | |
+| `tcp`、`udp` | L4 | |
+| `icmp`、`icmp6` | type/code のフィルタに使えます。 | |
+| `vlan`、`qinq` | 802.1Q / 802.1ad | |
+| `cw` | EoMPLS Control Word | |
+| `mpls` | label stack です。詳細は後で説明します。 | |
+| `gre`、`vxlan`、`geneve` | encapsulation | |
 | `esp` | IPsec ESP (IPv4 / IPv6 の protocol 50) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。その先は暗号化されているので、chain は `esp` で終えます。 |
-| `gtp` | GTP-U (固定 8 B + E/S/PN flag で optional 4 B + ext header 列) |
-| `srv6` | SRH (固定 8 B + segment list) です。segment list は `srv6.segments[N]` で aux header stack として access できます。 |
-| `pfcp` | PFCP (UDP 8805) です。固定 4 B の後に、S flag によって node 形式 (`pfcp.node`、4 B) か session 形式 (`pfcp.sess`、SEID 付き 12 B) の aux header が続きます。IE は解析しません。 |
-| `sctp` | SCTP です。共通ヘッダ 12 B と、最初の chunk の header (`sctp.chunk`、4 B) を読みます。2 つ目以降の chunk は読みません。 |
-| `arp` | IPv4 の ARP (28 B、eth / vlan / qinq の ethertype 0x0806) です。hlen = 6 かつ plen = 4 でなければ reject します。htype と ptype は検査しません。 |
-| `nsh` | NSH (base + service path header の 8 B) です。MD type 1 は context 16 B を `nsh.md1` で読めます。MD type 2 は length 分の TLV を読み飛ばします。next_proto によって ipv4 / ipv6 / eth / mpls へ進みます。 |
-| `erspan` | GRE 上の ERSPAN type II (protocol type 0x88BE) と type III (0x22EB) です。GRE の sequence-number bit を要求するため、type I は対象外です。共通の 4 B の後、version によって `erspan.v2` (4 B) か `erspan.v3` (8 B) を読み、`erspan.v3` では O bit が立っていれば platform subheader の 8 B を読み飛ばします。type III は FT = 0 の Ethernet payload だけを扱います。 |
-| `igmp` | IGMP v2 / v3 の共通 8 B (`type`, `max_resp_code`, `checksum`, `group`) です。v3 report では `max_resp_code` を Flags として読みます。v3 report の group record と v3 query の拡張部は読みません。 |
+| `gtp` | GTP-U (固定 8 B + E/S/PN flag で optional 4 B + ext header 列) | |
+| `srv6` | SRH (固定 8 B + segment list) です。segment list は `srv6.segments[N]` で aux header stack として access できます。 | |
+| `pfcp` | PFCP (UDP 8805) です。固定 4 B の後に、S flag によって node 形式 (`pfcp.node`、4 B) か session 形式 (`pfcp.sess`、SEID 付き 12 B) の aux header が続きます。IE は解析しません。 | |
+| `sctp` | SCTP です。共通ヘッダ 12 B と、最初の chunk の header (`sctp.chunk`、4 B) を読みます。2 つ目以降の chunk は読みません。 | |
+| `arp` | IPv4 の ARP (28 B、eth / vlan / qinq の ethertype 0x0806) です。hlen = 6 かつ plen = 4 でなければ reject します。htype と ptype は検査しません。 | |
+| `nsh` | NSH (base + service path header の 8 B) です。MD type 1 は context 16 B を `nsh.md1` で読めます。MD type 2 は length 分の TLV を読み飛ばします。next_proto によって ipv4 / ipv6 / eth / mpls へ進みます。 | |
+| `erspan` | GRE 上の ERSPAN type II (protocol type 0x88BE) と type III (0x22EB) です。GRE の sequence-number bit を要求するため、type I は対象外です。共通の 4 B の後、version によって `erspan.v2` (4 B) か `erspan.v3` (8 B) を読み、`erspan.v3` では O bit が立っていれば platform subheader の 8 B を読み飛ばします。type III は FT = 0 の Ethernet payload だけを扱います。 | |
+| `igmp` | IGMP v2 / v3 の共通 8 B (`type`, `max_resp_code`, `checksum`, `group`) です。v3 report では `max_resp_code` を Flags として読みます。v3 report の group record と v3 query の拡張部は読みません。 | |
 
 ### Quantifier
 
@@ -74,7 +74,7 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `+` | 1 回以上です。固定長 layer は bpf_loop で展開します。self edge を持つ parser-machine の layer (ipv4、ipv6) は、`<PROTO>_MAX_DEPTH` 個まで instance ごとに parser を展開し、その数は ipv4 が 8、ipv6 が 4 です。 |
 | `*` | 0 回以上で、先頭を peek して該当しなければスキップします。上限は `+` と同じです。 |
 | `{n}` | ちょうど n 回で、静的にアンロールし、`{n,n}` と等価です。chain-end 信号を持たない proto で `{1,1}` ≡ `1` であることは、`spec/lean/Kunai/Laws.lean` の `one_eq_range_layer` として Lean で保証しています。mpls では `{1,1}` がスタックの終端も要求します。 |
-| `{n,m}` | n〜m 回です。固定長 layer は m≤4 なら静的にアンロールし、それより大きければ bpf_loop を使います。self edge を持つ parser-machine の layer (ipv4、ipv6) は m≤8 まで書け、instance ごとに parser が走ります。`where` でその layer を参照するには `@label` を付けます。label は最後に match した header を指します。 |
+| `{n,m}` | n〜m 回です。固定長 layer は m≤4 なら静的にアンロールし、それより大きければ bpf_loop を使います。self edge を持つ parser-machine の layer (ipv4、ipv6) は m≤8 まで書け、instance ごとに parser が走ります。この明示した m は `<PROTO>_MAX_DEPTH` に制限されません。`<PROTO>_MAX_DEPTH` が上限になるのは `+`、`*`、`{n,}` だけです。`where` でその layer を参照するには `@label` を付けます。label は最後に match した header を指します。 |
 | `{n,}` | n 回以上です。上限は `+` と同じで、n が `<PROTO>_MAX_DEPTH` を超える式は型エラーになります。 |
 
 例を示します。
@@ -91,7 +91,7 @@ MPLS の s-bit のように、スタックの終端を示す印を持つ protoco
 
 #### tc で VLAN tag を扱う
 
-tc では多くの場合、kernel が外側の VLAN tag を 1 枚 skb metadata に移してから program が動きます。そのため filter が見る byte 列にその tag はありません。既定では filter はこの byte 列に当たります。そのため `eth/ipv4/tcp` は tag 付きのフレームにも match します。外側の tag を必須にした形 (`eth/vlan/…`、`eth/vlan[tci==100]/…`) は tag 付きのフレームに match しえないので、compile 時の型エラーになります。optional にした `eth/vlan?/ipv4/tcp` は書けます。optional な外側の tag の field を bracket や `where` で読むこともできますが、読めるのは byte 列に残っている tag だけです。1 枚だけ tag の付いたフレームでは `vlan?` は不在になり、`vlan[tci==100]?` は評価されず、`where vlan.tci == 100` は false になります。`--tc-vlan-reinsert` を付けると、bpf-ninja は metadata の tag を filter に渡す byte 列の MAC アドレスの直後に戻します。filter は回線上のフレームどおりに書けます。たとえば `eth/vlan[tci==100]/ipv4/tcp` は 802.1Q のフレーム、`eth/qinq/vlan/ipv4/tcp` は QinQ のフレームに match し、`eth/ipv4/tcp` は tag 付きのフレームに match しなくなります。どちらでも capture される byte 列は kernel が持っているもので、metadata にある tag は含みません。option を付けたとき `capture vlan` のように layer で長さを決める capture は 4 byte 多めに取ります。`--cbpf` の pcap 形式のフィルタは常に kernel が持つ byte 列に当たるため、bpf-ninja はこの option と `--cbpf` の併用を拒否します。static な `--func` でコンテキストを `bpf_probe_read_kernel` で読む経路では、フィルターに option を付けると拒否します。cgroup-skb と netfilter は L3 から始まるので VLAN は関係しません。
+tc では多くの場合、kernel が外側の VLAN tag を 1 枚 skb metadata に移してから program が動きます。そのため filter が見る byte 列にその tag はありません。既定では filter はこの byte 列に当たります。そのため `eth/ipv4/tcp` は tag 付きのフレームにも match します。外側の tag を必須にした形 (`eth/vlan/…`、`eth/vlan[tci==100]/…`) は tag 付きのフレームに match しえないので、compile 時の型エラーになります。optional にした `eth/vlan?/ipv4/tcp` は書けます。optional な外側の tag の field を bracket や `where` で読むこともできますが、読めるのは byte 列に残っている tag だけです。1 枚だけ tag の付いたフレームでは `vlan?` は不在になり、`vlan[tci==100]?` は評価されず、`where vlan.tci == 100` は false になります。`--tc-vlan-reinsert` を付けると、bpf-ninja は metadata の tag を filter に渡す byte 列の MAC アドレスの直後に戻します。filter は回線上のフレームどおりに書けます。たとえば `eth/vlan[tci==100]/ipv4/tcp` は 802.1Q のフレーム、`eth/qinq/vlan/ipv4/tcp` は QinQ のフレームに match し、`eth/ipv4/tcp` は tag 付きのフレームに match しなくなります。どちらでも capture される byte 列は kernel が持っているもので、metadata にある tag は含みません。option を付けたとき `capture vlan` のように layer で長さを決める capture は 4 byte 多めに取ります。`--cbpf` の pcap 形式のフィルタは常に kernel が持つ byte 列に当たるため、bpf-ninja はこの option と `--cbpf` の併用を拒否します。static な `--func` でコンテキストを `bpf_probe_read_kernel` で読む経路では、filter に option を付けると拒否します。cgroup-skb と netfilter は L3 から始まるので VLAN は関係しません。
 
 ingress では tag が常に metadata に移ります。egress では、既定の `reorder_hdr on` の VLAN デバイスから送られたフレームの tag は metadata にあります。packet socket に tag 付きで書き込まれたフレームは tag が byte 列に残ります。`--tc-vlan-reinsert` を付けると、後者は byte 列をそのまま使うので、filter からはどちらも同じフレームに見えます。metadata に移るのは外側の tag 1 枚だけです。この制約がかかるのは root の `eth` の直後に続く `vlan` / `qinq` だけで、トンネルの内側の tag は既定のままでも byte 列から読めます。たとえば `eth/ipv4/udp/vxlan/eth/vlan[tci==100]/ipv4/tcp` はそのまま書けます。QinQ のフレームでは外側の S-tag だけが metadata に移り、内側の C-tag は byte 列に残ります。そのため既定のままでは `eth/vlan?/ipv4/tcp` の `vlan` が C-tag にマッチし、`eth/ipv4/tcp` は QinQ のフレームに match しません。`eth/vlan[tci==100]?/ipv4/tcp` や `where vlan.tci == 100` が読むのもこの C-tag です。S-tag を含めて回線上のフレームどおりに判定したいときは `--tc-vlan-reinsert` を付けます。tag の有無や種類を問わず match させたいとき、既定の tc では必須の `(vlan|qinq)` が compile 時のエラーになります。alternation には `?` を付けられないので、`eth/qinq?/vlan?/ipv4/tcp` のように書きます。
 
@@ -169,7 +169,7 @@ eth/ipv6/srv6/tcp where srv6.segments[1].addr[64:128] == 2
 
 segment のような 16 byte の aux field も、primary の `ipv6.dst[64:128]` と同じく `[0:64]` や `[64:128]` の slice で 64 bit の値として読めます。静的 index でも動的 index でも同じで、bracket predicate の中でも使えます。`srv6[segments[1].addr[0:64] == 0xfc00000000000000]` のように、64 bit までの値と比べられます。
 
-IPv4 / IPv6 / MAC のアドレスリテラルと CIDR は slice 後の幅と比べます。`ipv6.dst[96:128] == 10.0.0.1` や `ipv6.dst[96:128] == 10.0.0.0/8` のように、IPv6 アドレスの下位 32 bit を IPv4 のリテラルと比較できます。逆に `ipv6.dst[64:128] == fc00::2` は 64 bit の slice と 128 bit のリテラルなので型エラーになります。アドレスリテラルと比べる slice は byte 境界で始まり byte 境界で終わる必要があります。
+IPv4 / IPv6 / MAC のアドレスリテラルと CIDR は slice 後の幅と比べます。`ipv6.dst[96:128] == 10.0.0.1` や `ipv6.dst[96:128] == 10.0.0.0/8` のように、IPv6 アドレスの下位 32 bit を IPv4 のリテラルと比較できます。逆に `ipv6.dst[64:128] == fc00::2` は 64 bit の slice と 128 bit のリテラルなので型エラーになります。byte 境界で始まらない、または終わらない slice も、IPv4 や MAC のリテラル、IPv4 の CIDR と比べられます。`ipv6.dst[92:124] == 10.0.0.1` のように、slice は数として読みます。
 
 算術ネストは MVP では 16 段までです。それを超えると `ErrNotImplemented` になります。上限は `maxArithDepth` 定数で管理されています。比較の両辺がともに 16 段のときも、片方の値を退避する場所が無いので `ErrNotImplemented` です。`Bool == Bool` の内側では、外側の真偽値の退避に 1 段ずつ使うので、その分だけ浅くなります。`Bool == Bool` 自体の入れ子は 11 段までです。
 
@@ -236,7 +236,7 @@ eth/ipv4/udp/gtp/ipv4/udp where
 
 `gtp` の parser (`pkg/kunai/protocols/gtp.p4`) は、長さによらず各 extension の 4 byte 目を `next_ext` として読み、その値で次の extension に進むかどうかも決めます。TS 29.281 では Next Extension Header Type は extension の最後の byte にあります。そのため、4 byte を超える extension があると、その後ろでは上の対応が成り立ちません。walk が実際の chain より早く止まるか、内側の packet を extension として読み進みます。そのため、`gtp` の後ろの layer は正しい位置から読まれず、`gtp` の後ろに layer を書いた filter はどの条件でもその packet に一致しないことがあります。`gtp.exts` に入る extension は 9 個までです。`gtp` の後ろに layer を書いた filter は、extension が 10 個以上ある packet にはどの条件でも一致しません。extension の列が先頭 512 byte を越える packet にも一致しません。`gtp` で終わる filter では、10 個目以降の extension が `gtp.exts` に入らないだけです。
 
-1 つの filter で TCP の option を 2 種類以上見る場合は、option の field を読む条件をすべて `<option>.<field> == <定数>` の形にします。この条件は bracket に書くか、`where` 句の一番外側の `and` の項として書きます。`where` 句のほかの項、たとえば `tcp.dport == 80`、`ipv4.ttl == 64`、`options.valid` は、option を読まない限り自由に混ぜられます。`int<128>(n)` で field に収まらない定数を書くと、その filter はどの packet にも一致しません。option を `!=`、大小比較、`in`、`.exists` で読む条件や、`or` と `not` の内側で読む条件を混ぜると `ErrNotImplemented` になります。`tcp?` や alternation の member のように不在になりうる layer の bracket に option の `==` を書いた場合も compile できます。layer が不在の packet では、ほかの bracket と同じく条件は評価されません。
+1 つの filter で TCP の option を 2 種類以上見る場合は、option の field を読む条件をすべて `<option>.<field> == <定数>` の形にします。この条件は bracket に書くか、`where` 句の一番外側の `and` の項として書きます。`where` 句のほかの項、たとえば `tcp.dport == 80`、`ipv4.ttl == 64`、`options.valid` は、option を読まない限り自由に混ぜられます。`int<128>(n)` で field に収まらない定数を書くと、その filter は compile でき、どの packet にも一致しません。同じ定数を普通の整数リテラルで書くと型エラーになります。option を `!=`、大小比較、`in`、`.exists` で読む条件や、`or` と `not` の内側で読む条件を混ぜると `ErrNotImplemented` になります。`tcp?` や alternation の member のように不在になりうる layer の bracket に option の `==` を書いた場合も compile できます。layer が不在の packet では、ほかの bracket と同じく条件は評価されません。
 
 ```
 eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7                     # compile できる
@@ -333,13 +333,13 @@ MVP では次の制限があります。
 
 #### snaplen トレードオフ (重要)
 
-`capture` 句を書かない場合は `capture all` の sugar として扱われ、既定で full packet を取ります。host 側の `DefaultCapLen=1500` にフォールバックし、libpcap / tcpdump の `-s 0` 相当です。これは `tcp where dport==443` と書いたら payload まで取れるという tcpdump 互換の UX を優先した設計です。
+`capture` 句を書かない場合は `capture all` の sugar として扱われます。host 側の `DefaultCapLen=1500` にフォールバックするので、1500 byte までの packet は全体を取り、それより長い packet は 1500 byte で切り詰めます。これは `tcp where dport==443` と書いたら payload まで取れるという tcpdump 互換の UX を優先した設計です。
 
 高 rate capture (>1 Mpps 級) で ringbuf 予約サイズを縮めて throughput を上げたい場合は、明示的に `capture headers` または `headers+N` を書きます。
 
 | 書き方 | ringbuf 予約 | 用途 |
 |---|---|---|
-| `tcp where dport==443` (= `capture all` 暗黙) | 1500 B | tcpdump 相当、payload 完全保存 |
+| `tcp where dport==443` (= `capture all` 暗黙) | 1500 B | tcpdump に近い使い方で、先頭 1500 B までの payload を残します。 |
 | `tcp where dport==443 capture headers` | 54 B | 高 rate で、header だけを解析したいとき |
 | `tcp where dport==443 capture headers+64` | 118 B | header + L7 先頭 64 B |
 | `--snaplen N` (CLI 上書き) | N B | 上記のすべてを N で clamp します。 |

@@ -50,7 +50,7 @@ hook の種類ごとの注意点は次のとおりです。
 - tc の target は `-p ID` で指定します。interface から tc のプログラムを探す指定はありません。
 - tc では、kernel が外側の VLAN tag を skb metadata に移してからプログラムを動かします。tag を条件にするフィルタの書き方と `--tc-vlan-reinsert` は [tc で VLAN tag を扱う](../dsl-usage.md#tc-で-vlan-tag-を扱う) を参照してください。
 - cgroup-skb の target では、packet は network header (L3) から始まり、Ethernet ヘッダを含みません。フィルタ式は `ipv4/...` または `ipv6/...` で始めます。`eth/...` で始めると警告が出て、誤った位置を読みます。pcap-ng の link type は LINKTYPE_RAW になり、Wireshark と tcpdump は先頭の version から IPv4 と IPv6 を判定します。
-- netfilter の target は Linux 6.4 以降で使え、`-p ID` で指定します。対象は、bpf_link で `NF_INET_*` の hook に attach されたプログラムです。cgroup-skb と同じく packet は L3 から始まります。exit の判定は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞れます。kernel が netfilter の BPF プログラムの戻り値をこの 2 つに限っているので、判定はこれですべてです。
+- netfilter の target は Linux 6.4 以降で使え、`-p ID` で指定します。netfilter のプログラムを探す指定はないため、ID は `bpftool prog show` などで確認します。対象は、bpf_link で `NF_INET_*` の hook に attach されたプログラムです。cgroup-skb と同じく packet は L3 から始まります。exit の判定は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞れます。kernel が netfilter の BPF プログラムの戻り値をこの 2 つに限っているので、判定はこれですべてです。
 
 ```bash
 # cgroup-skb では packet が IP ヘッダから始まる
@@ -92,7 +92,7 @@ Ctrl-C または `-c N` で停止すると、summary が表示されて最終的
 
 ## `--mode xdp` で interface に直接 attach する
 
-通常、bpf-ninja は既存の XDP プログラムに fentry/fexit で attach する観測ツールです。
+通常、bpf-ninja は既存のプログラム (XDP や tc のプログラムなど) に fentry/fexit で attach する観測ツールです。
 一方 `--mode xdp` では、bpf-ninja 自体が XDP プログラムとして interface に attach されます。
 
 ```bash
@@ -117,7 +117,7 @@ sudo bpf-ninja --cbpf --mode xdp -i eth0 "tcp port 443"
   kfunc が使えない環境では警告を出し、software の時刻に戻ります。
   kfunc を使うとき、bpf-ninja は自分の XDP プログラムを対象の interface に bind してロードします。
 - [`--record`](../inject-hook-capture.md#判断材料を-packet-と一緒に記録する) は使用できません。
-- raw-dump の record metadata では、mode の値は 2 になります。entry は 0、exit は 1 です。
+- `--raw-dump` が書く各 record の metadata では、`mode` field の値は 2 になります。entry は 0、exit は 1 です。field の一覧は [RawSample の layout を読む](../capture-datapath.md#rawsample-の-layout-を読む) にあります。
 
 `--mode xdp` では、DSL と `--cbpf` のどちらの filter もロードできます。
 filter は packet 上で直接動作するため、可変 offset の読み出し時には packet 末尾との境界比較が行われます。
@@ -272,7 +272,7 @@ static の XDP、tc、cgroup-skb、netfilter の関数では、直接読み取�
 エントリが呼ぶ関数を後から extension で置き換える場合は考慮しません。それにはプログラム自体を置き換えるのと同じ権限が要るためです。
 
 `inject-run` が `bpf-ninja:hook` タグを付けたフックでは、この検査を省きます。
-第 1 引数は保存済みのプログラムコンテキストであり、その整合性は注入時に決めたスタックの床に依存します。
+第 1 引数は保存済みのプログラムコンテキストであり、その整合性は注入時に決めた [stack の床](../inject-reference.md#stack-の床を知る) に依存します。
 このタグは生成した関数であるというローダー側の表明であり、別のローダーが付けたタグを bpf-ninja は検証しません。
 
 ### この経路で packet を読む
@@ -280,7 +280,7 @@ static の XDP、tc、cgroup-skb、netfilter の関数では、直接読み取�
 static tc と cgroup-skb では、カーネル BTF から求めた `sk_buff` のオフセットを使い、`data`、`len`、`data_len` を `bpf_probe_read_kernel` で読みます。static netfilter では、先に `bpf_nf_ctx.skb` を同じく BTF のオフセットを使って `bpf_probe_read_kernel` で読み、その `sk_buff` から同じ 3 つを読みます。
 キャプチャする範囲は線形ヘッドの `len - data_len` bytes に限り、fragment は含めません。
 読み取りに失敗した場合はキャプチャしません。
-tc では、この経路でフィルターに `--tc-vlan-reinsert` を付けると、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。cgroup_skb と netfilter では、このフラグは効果がありません。
+tc では、この経路で `--tc-vlan-reinsert` を指定してフィルターを使うと、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。cgroup-skb と netfilter では、このフラグは効果がありません。
 
 これらの経路の exit と gated キャプチャには、action の取得用に、upstream Linux 5.17 以降にある `bpf_get_func_ret` も必要です。
 カーネルが BTF プロトタイプを破棄している可能性があるため、引数数から戻り値の位置を推測しません。

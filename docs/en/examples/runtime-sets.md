@@ -42,7 +42,7 @@ A tag that has been finalized is not reused in the same capture.
 - After stopping the capture, the script removes only the pins it created. It does not delete shared maps.
 
 You can check the whole run, the expected counts, the stop and the cleanup with the following commands.
-The script also tries `--cbpf`, so build with libpcap. This needs a C compiler and the libpcap development package.
+The script also tries `--cbpf`, which uses libpcap to compile tcpdump syntax, so build with libpcap. This needs a C compiler and the libpcap development package.
 
 ```sh
 make build-libpcap
@@ -50,4 +50,4 @@ sudo bash scripts/test/docs-capture.sh
 ```
 
 For composite keys, IPv6 keys and caps, see the [set guide](../cli/sets.md) and the [output guide](../cli/output.md).
-A cap is shared per tag, and its state stays in the pin. Check the state before you reuse it.
+A cap is shared per tag, and each entry's state stays in the pinned map. Check the state with `set list` before you reuse the pinned map or key.

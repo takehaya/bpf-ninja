@@ -11,9 +11,9 @@
 
 `kunai` is a small Go library that compiles a one-liner packet-filter DSL into target-portable eBPF instructions, using P4-flavoured vocabulary files to describe protocol headers.
 
-It was extracted from [bpf-ninja](https://github.com/takehaya/bpf-ninja) and is the engine behind its default DSL filter mode. The package is self-contained: it has no XDP-specific dependencies in its public surface and can be wired into any tracing / fentry / fexit / tc / userspace BPF host that exposes a contiguous packet-bytes window.
+It was extracted from [bpf-ninja](https://github.com/takehaya/bpf-ninja) and is the engine behind its default DSL filter mode. The core `pkg/kunai` package is self-contained: it has no XDP-specific dependencies, because the optional XDP adapter lives in the separate `host/xdp` sub-package, and it can be wired into any tracing / fentry / fexit / tc / userspace BPF host that exposes a contiguous packet-bytes window.
 
-> Status: pre-1.0. The public API is small (one `Compile` call) but may shift as the surface stabilises. Expect breaking changes between minor versions until 1.0.
+> Status: pre-1.0. The public API is centred on `Compile`, with supporting ABI, help and host-adapter symbols listed under Versioning & stability below, and may shift as the surface stabilises. Expect breaking changes between minor versions until 1.0.
 
 ## What it does
 
@@ -31,7 +31,7 @@ eth/ipv4/tcp where tcp.options.MSS.value == 1460                        # TCP op
 `kunai.Compile` returns:
 
 - A main eBPF instruction stream that writes `1` (accept) or `0` (reject) into `R2`.
-- Optional bpf2bpf callback subprograms, used internally by the `+`/`*`/`{n,m}` chain quantifiers, which lower to `bpf_loop`.
+- Optional bpf2bpf callback subprograms, used internally when a filter lowers to `bpf_loop`: quantifiers (`+`, `*`, `{n,m>4}`) on a fixed-length layer, parser-machine self-loops, and `any`/`all` walks above `staticAuxCap`.
 - A `CaptureInfo` describing how many bytes of each packet the host should hand to perf-buffer / ring-buffer output.
 - An `Extractions` list naming the packet fields the filter staged into stack slots for `field in @set` predicates, and a `Warnings` list of non-fatal compile notices.
 
@@ -94,7 +94,7 @@ The formal EBNF lives in [`docs/en/dsl-grammar.md`](https://github.com/takehaya/
 
 ## API
 
-The public surface is intentionally tiny. Sub-packages are exported but considered semi-internal: they exist to type the return value of `Compile` and to author custom vocabulary files at runtime, not as a programming surface.
+The public surface is intentionally small: the compilation and help entry points in `kunai`, the ABI and error types in `codegen` / `lexer` / `resolve`, and the host adapters under `host/`, listed under Versioning & stability below. Other exported sub-packages, such as `ast`, `ir`, `parser` and `vocab`, are semi-internal: they exist to type internal stages or load custom vocabulary files at runtime, not as a general programming surface.
 
 ```go
 // kunai
@@ -155,19 +155,19 @@ type CaptureInfo struct {
 
 `MaxCapLen` is the payload byte count the host should reserve in the
 ringbuf and copy from the packet. A non-zero value comes from an
-explicit `capture` clause (e.g. `capture headers` → 54 B,
-`capture headers+64` → 118 B, `capture absolute 96` → 96 B). When the
+explicit `capture` clause; for `eth/ipv4/tcp`, `capture headers` gives 54 B,
+`capture headers+64` gives 118 B, and `capture absolute 96` gives 96 B. When the
 DSL omits the `capture` clause entirely, the value stays at zero and
 the host is expected to fall back to its own default. `bpf-ninja`
-uses `DefaultCapLen = 1500` to match libpcap / tcpdump's full-packet
-behaviour. The no-clause case is sugar for `capture all`; users who
+uses `DefaultCapLen = 1500`, capturing frames of up to 1500 bytes in full
+and truncating longer frames. The no-clause case is sugar for `capture all`; users who
 want the ringbuf-reservation throughput win must opt in explicitly
 with `capture headers`, or shrink via the host's CLI `--snaplen`.
 
 `FilterMinPrefix` is the maximum byte offset the compiled filter
 reads from the packet: the chain's natural header prefix sum combined
-with the merged where-clause's rightmost field end. The tracing
-host (LoadEntry / LoadExit) uses it to size the
+with the merged where-clause's rightmost field end. bpf-ninja's tracing
+host (`internal/program/program.go`, `filterScanLen`) uses it to size the
 `bpf_probe_read_kernel` into its per-CPU scratch map, so filters
 whose layers are all fixed-length (e.g. `eth/vlan[tci==100]` → 18 B)
 avoid copying the conservative `ScratchBufSize` per packet. Zero means

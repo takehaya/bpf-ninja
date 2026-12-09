@@ -118,7 +118,7 @@ Keep these points in mind when you read the arguments:
 
 - The observer gets each argument as a raw `u64` from `bpf_get_func_arg`.
 - The low 32 bits of `status`, cast to a signed integer, are the helper's return value. The upper bits hold a push's flags.
-- Reading the hook's pointer arguments directly from the fentry context was refused on kernel 7.0 with `invalid bpf_context access`. That is the form that takes `const __u64 *value` with `BPF_PROG`.
+- Reading the hook's pointer arguments directly from the fentry context was refused on kernel 7.0 with `invalid bpf_context access`. The refused form is a `BPF_PROG` program that takes `const __u64 *value` as a parameter.
 - bpftrace 0.25 lists the hooks, as in `fentry:bpf:ID:ninja_recent_push`, but could not parse their arguments.
 - An observer that uses a ring buffer drops an event when the reservation fails.
 
@@ -147,7 +147,7 @@ pop  site=30 value=112 ret=0 flags=0
 - A peek appears only for a length the bloom filter has not seen, with `ret=-2`, which is `ENOENT`. This is because the rule observes failed peeks only.
 - The third packet's push fails with `E2BIG`, as `ret=-7`: the queue holds 64 and 80. The pop that follows takes 64 out, so the queue keeps 80 and never receives 96.
 - From then on, the 64-byte and 96-byte packets always find the queue full. Each fails to push and only pops the oldest length, so the queue never holds 64 or 96 again.
-- When the queue is full, the program pops the oldest length to make room, but it never pushes the new length again. If the program meant to keep the two most recent lengths, it needed `BPF_EXIST`, which drops the oldest element of a full queue.
+- When the queue is full, the program pops the oldest length to make room, but it never pushes the new length again. If the program meant to keep the two most recent lengths, its push needed the flag `BPF_EXIST` instead of `BPF_ANY`. With `BPF_EXIST`, a push to a full queue drops the oldest element.
 
 The program's actions do not change.
 Every run with the hooks returned `XDP_PASS`, as when the loader runs without `inject-run`.
@@ -331,9 +331,9 @@ An observer at a static hook reads every argument, `ctx` included, as a `u64` ad
 `"copy_read_only": true` keeps typed hooks for `BPF_F_RDONLY_PROG` maps instead.
 Such a hook gets a pointer to a stack copy of the value.
 Write-only maps and the generic hook still follow the global or static choice.
-`copy_read_only` does not combine with `dispatch`, and the copy needs stack below the slots.
+`copy_read_only` does not combine with `dispatch`, and the copy needs stack below the hook's stack slots, as [Stack floor](inject-reference.md#stack-floor) describes.
 
-The [hooks file](inject-reference.md#hooks-file) reports the choice in `hook_form`, and the form of each hook in `untrusted`, `copied` and `static`.
+The [hooks file](inject-reference.md#hooks-file) reports the choice in `hook_form`, and the form of each hook in its boolean fields `untrusted`, `copied` and `static`.
 [How pkg/inject rewrites a program](internals/inject-pipeline-and-abi.md#typed-untrusted-and-static-hooks) explains the verifier rules behind these forms.
 
 ## Supply types for a map without BTF

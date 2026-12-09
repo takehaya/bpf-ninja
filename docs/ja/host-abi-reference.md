@@ -37,7 +37,7 @@ bpf-ninja の tracing の wrapper は packet の先頭を scratch に写して�
 | stack | host と kunai が使う stack の範囲です。 | §7 |
 | scratch window | filter が読める packet の長さの上限です。 | §8 |
 
-adapter は `Capabilities` を返すだけで、命令を出しません。
+adapter は `Capabilities` を返すだけで、wrapper のどの部分も組み立てません。adapter が渡す命令は `FexitFetcher` の命令だけで、codegen がそれを `Main` の中に置きます。
 packet を写す wrapper は host の側にあり、bpf-ninja では `internal/program` と `internal/hook` が持ちます。
 §9 でその場所を示します。
 
@@ -53,7 +53,7 @@ packet を写す wrapper は host の側にあり、bpf-ninja では `internal/p
 | `Host` | `HostLayout` | resolver と codegen |
 
 zero 値の `Capabilities` は、action atom も set も使わない filter を作ります。VLAN tag が packet の byte にあり、Ethernet から始まる packet を前提にします。
-コンパイラは map と ActionFetcher を読むだけなので、変更しない限り 1 つの値を複数の goroutine で共有できます。
+コンパイラは `Action` と `ReservedLabels` の map を読み、`ActionFetcher` と `SetSlots` の method を呼ぶだけなので、map を変更せず、これらの実装が並行呼び出しに対して安全であれば、1 つの値を複数の goroutine で共有できます。
 
 ### 2.1 LexCaps でラベルを予約する
 
@@ -151,6 +151,7 @@ bpf-ninja は adapter を直接選ばず、`internal/hook` の `Hook` が持つ 
 
 外側の tag の層とは、根の `eth` の直後にあり、間に tag の層しか無い vlan か qinq の層です。
 トンネルの中の tag は packet の byte にあるので、この規則の対象ではありません。
+cgroup-skb や netfilter での `ipv4/...` の chain のように根が `eth` でない chain には外側の tag の層が無く、このエラーになりません。
 
 | 式 | `VlanInMetadata` が真の host での結果 |
 |---|---|
@@ -176,7 +177,7 @@ bpf-ninja はこのエラーのとき、`--tc-vlan-reinsert` を案内する hin
 | `Warnings` | `[]string` | resolver と codegen の警告です。 |
 | `WireFrame` | `bool` | filter が wire 上の frame の byte を前提にしているかを示します。 |
 
-`Output.Instructions` は `Main` と `Callbacks` をつないだ列を返します。
+`Output.Instructions()` は method で、`Main` と `Callbacks` をつないだ列を返します。
 wrapper を使わずに読み込む場合は、この列をそのまま使えます。
 
 ### 5.1 Main と Callbacks をつなぐ
@@ -188,7 +189,7 @@ bpf-ninja の `runFilter` は、`Main` の直後に `JEq R2, 0, exit` を置き�
 `Callbacks` は main の制御の流れの外に置く必要があります。
 host は自分の最後の `Return` の後ろに `Callbacks` を並べます。
 `Callbacks` が空でなければ、kernel は外側のプログラムにも BTF の func_info を求めます。host は自分の最初の命令に `codegen.MainFilterFuncBTF(name)` の `btf.Func` を付けます。
-bpf-ninja の `finishProgram` は、`exit` の label と `Return` を置いたあとにこの 2 つを行い、名前に `bpf_ninja_filter` を使います。
+bpf-ninja の `finishProgram` は、`exit` の label と `Return` を置いたあとに、名前を `bpf_ninja_filter` とした `btf.Func` を付け、`Callbacks` を後ろに並べます。
 callback の最初の命令には、codegen が自分の `btf.Func` を付けています。
 
 ### 5.2 CaptureInfo を読む
@@ -202,7 +203,7 @@ callback の最初の命令には、codegen が自分の `btf.Func` を付けて
 | `FilterMinPrefix` | filter が判定のために読む packet の先頭の長さです。 | 解析を断念しました。host は scratch window の全体を写します。 |
 
 bpf-ninja は `MaxCapLen` が 0 なら `DefaultCapLen` の 1500 byte を使い、`--snaplen` の `SnaplenOverride` があればそれを優先します。
-`FilterMinPrefix` は tracing の経路の `filterScanLen` が使い、1 から 512 の範囲にあれば写す長さにします。
+`FilterMinPrefix` は tracing の経路の `filterScanLen` が使い、1 から 512 の範囲にあれば写す長さにし、そうでなければ 512 byte を写します。
 `--observer-prefetch` の `ObserverPrefetch` が真なら、常に 512 byte を写します。
 XDP native の経路は packet を写さないので、`FilterMinPrefix` を使いません。
 
@@ -257,12 +258,12 @@ bpf-ninja の tc の経路では、`buildFilterBody` が `WireFrame` を見て `
 
 | レジスタ | 入口 | `Main` の中 | 出口 |
 |---|---|---|---|
-| R0 | scratch の先頭です。 | kunai が使います。 | 不定です。 |
+| R0 | packet window の先頭です。tracing の host では scratch の先頭、XDP native では packet の memory を指します。 | kunai が使います。 | 不定です。 |
 | R1 | 読める最後の byte の次を指します。 | bounds 検査の上限です。 | 不定です。 |
 | R2 | 不要です。 | 定数の置き場にも使います。 | 受理なら 1、拒否なら 0 です。 |
 | R3、R4、R5 | 不要です。 | kunai が使います。 | 不定です。 |
 | R6、R7、R8 | host の値です。 | 読み書きしません。 | 入口と同じです。 |
-| R9 | packet の長さです。 | 読み書きしません。 | 入口と同じです。 |
+| R9 | 読める packet の長さです。 | 読み書きしません。 | 入口と同じです。 |
 | R10 | stack です。 | §7 の範囲を使います。 | 変わりません。 |
 
 `Main` は bpf2bpf の関数を呼びません。

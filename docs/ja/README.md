@@ -5,7 +5,7 @@ XDP、tc、cgroup-skb、netfilter のプログラムに fentry と fexit で att
 packet は Kunai というフィルタ DSL で選びます。
 トンネルの内側の header も条件に書けます。
 XDP プログラムのない interface では、bpf-ninja 自身が XDP プログラムになります。
-実験的な機能の `inject-run` は、loader がプログラムをロードするときに hook を加えて、map、helper、kernel 関数の呼び出しを観測できるようにします。
+Linux x86-64 でのみ使える実験的な機能である `inject-run` は、loader がプログラムをロードするときに hook を加えて、map、helper、kernel 関数の呼び出しを観測できるようにします。
 
 ## 最初に読むページを選ぶ
 

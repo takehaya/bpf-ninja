@@ -54,7 +54,7 @@ stdout は対話的な確認向けです。高 rate の環境では `-w` を使�
 
 - `--raw-dump -w session` は `session.W<offset>.cpu<N>.raw` を出力します。自動では合算しません。
 - 停止後に `bpf-ninja convert -r 'session.W*.cpu*.raw' -o session.pcapng` を実行して pcap-ng に変換します。
-- `-r` と `--read` は同じ flag で、入力の `.raw` ファイルか glob の pattern を受け取ります。flag を繰り返して複数指定でき、同じファイルは 1 回だけ読みます。一致するファイルのない pattern は、その文字列をファイル名として開きます。この flag は必須です。
+- `-r` と `--read` は同じ flag で、入力の `.raw` ファイルか glob の pattern を受け取ります。flag を繰り返して複数指定でき、同じファイルは 1 回だけ読みます。一致するファイルのない pattern は、そのままファイルパスとして開きます。この flag は必須です。
 - `-o` と `--output` は出力する pcap-ng の path です。省略すると stdout に出力します。
 - `convert` は入力のファイルを 1 つずつ順に書き出します。複数の CPU のファイルを渡すと、出力の packet は CPU ごとにまとまり、全体では時刻順に並びません。
 - `convert` に渡せるのは `.raw` ファイルだけです。`.cpuN` の pcap-ng shard は入力にできません。
@@ -89,8 +89,8 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - 途中で kill された場合は合算されません。残ったファイルは後から `bpf-ninja merge` でまとめられます。
 
 ```bash
-sudo bpf-ninja merge --base out.pcap          # out.cpuN.<tag>.pcap を out.<tag>.pcap にまとめる
-sudo bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
+bpf-ninja merge --base out.pcap          # out.cpuN.<tag>.pcap を out.<tag>.pcap にまとめる
+bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
 ```
 
 - `--base` と `-b` は同じ flag で、capture のときに `-w` に渡した path を指定します。この flag は必須です。
@@ -100,7 +100,7 @@ sudo bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
 ### 制約
 
 - `-w` が必要です。stdout は 1 本のストリームなのでファイルを分けられません。
-- `--raw-dump`、`--null-output`、gated capture (`--mode` を 2 つ指定) とは併用できません。
+- `--raw-dump`、`--null-output`、[gated capture](gated-capture.md) (`--mode` を 2 つ指定) とは併用できません。
 - set に一致しなかった packet は取得されず、どのファイルにも入りません。
 - set を使わない filter では、全 packet の tag が 0 になり、`out.0.pcap` に出力されます。
 - 複数の set を参照する filter では、記述順で最後に一致した set の tag が使われます。
@@ -113,9 +113,9 @@ sudo bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
 
 - write、flush、close のいずれかに失敗すると、非ゼロの終了コードで終了します。不完全な shard から合算ファイルを出力して成功扱いにすることはありません。
 - 元の shard は、原因調査やデータ救出のために残されます。
-- shard が正常で合算ファイルの作成だけに失敗した場合は、合算を再試行できます。
+- shard が正常で合算ファイルの作成だけに失敗した場合は、capture 停止後に `bpf-ninja merge --base` で合算を再試行できます。`--finalize-on-del` では、合算に失敗しても次の巡回で自動的に再試行します。
 - `merge` は存在しない shard があっても処理を続けますが、既存の shard に破損や切り詰めがある場合はエラーにします。
-- `--finalize-on-del` で合算に失敗した tag は、再試行しても完了通知や `state=finalized` にはなりません。
+- `--finalize-on-del` で write、flush、close に失敗した tag は、再試行しても完了通知や `state=finalized` にはなりません。
 - ここでいう完了とは、バッファの flush と close、および合算ファイルの rename までを指します。電源断に備える fsync は含みません。
 
 ## set del で tag の出力を完成させる (`--finalize-on-del`)
@@ -147,7 +147,7 @@ timeout 30s sh -c 'until [ -f out.1.pcap ]; do sleep 0.1; done'
 4. 全 shard がその位置まで読み切り、writer の書き込み完了を確認してから合算します。
 
 - ほかの tag の保存が遅れていても、未処理の record を残したまま完了と判定することはありません。
-- 完了までにかかる秒数は一定ではありません。失敗したときは正常完了とみなさず、stderr と終了状態を確認してください。
+- 完了までにかかる秒数は一定ではありません。完了処理に失敗したときは正常完了とみなさず、stderr と終了状態を確認してください。
 
 ### 注意
 
@@ -156,7 +156,7 @@ timeout 30s sh -c 'until [ -f out.1.pcap ]; do sleep 0.1; done'
   同じ tag の entry を後から追加し直しても record は破棄され、stderr に 1 回だけ警告が出ます。`out.<tag>.pcap` は更新されません。
 - 停止した tag は 65,536 個まで保持できます。上限に達したときや同期処理に失敗したときは、エラーを報告します。
 - packet が 1 つも来なかった tag でも、entry の削除後に空 (ヘッダのみ) の `out.<tag>.pcap` を作ります。完了の合図として同じように扱えます。
-  ただし、entry を追加してから約 1 秒以内に削除すると、capture がその entry を認識する前に消えるため検知できません。
+  ただし、capture は set map を約 1 秒ごとに確認します。entry を追加してから約 1 秒以内に削除すると、確認の前に entry が消えるため削除を検知できません。
 - live ファイルは合算後も残ります。
 
 ## entry ごとの出力上限 (`set add ... max-bytes=N`)
@@ -164,7 +164,7 @@ timeout 30s sh -c 'until [ -f out.1.pcap ]; do sleep 0.1; done'
 出力バイト数の上限は、entry (tag) ごとに set map で管理します。
 `set add` に `max-bytes=N` を指定すると、その tag の出力 (全 shard の合計) が N バイトに達した時点で、その tag への書き込みだけが止まります。
 ほかの tag は取得を続けます。
-`max-bytes` を省略するか 0 にすると、上限なしになります。
+新規の entry では、`max-bytes` を省略するか 0 にすると上限なしになります。既存の entry を同じ tag で更新するときに省略すると、現在の上限を維持します。
 
 ```bash
 sudo bpf-ninja set add $PIN teid=0x1000 tag=1 max-bytes=104857600
@@ -201,7 +201,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - 上限付きの entry がすべて上限に達した時点で、プロセスが exit 0 します。
   上限なしの entry と tag 0 は判定から除外されます。
 - 終了前に通常どおり合算するため、呼び出し側は完成した `out.<tag>.pcap` を回収できます。
-- 起動時点で上限付きの entry がすべて capped または finalized の場合、取得対象がないためすぐに exit 0 します。
+- 起動時点で上限付きの entry がすべて capped または finalized の場合、上限付きの entry がすべて完了しているため、上限なしの entry が残っていてもすぐに exit 0 します。
 - 上限付きの entry がまだないときは、警告を出して追加されるまで待機します。
   map の value が単一の整数であり上限を保持できない形式のときは、自動終了しない旨を警告します。
 - `--split-by-tag` と `--set` が必要です。

@@ -17,7 +17,7 @@
 | `affinity_failures` | reader を CPU に固定できませんでした | `--rx-cores` と、許可された CPU の集合 |
 
 集計は filter で落ちた packet を数えず、NIC での drop も含みません。
-NIC の統計と、対象プログラムが処理した数も合わせて記録してください。
+NIC の統計と、対象プログラムが処理した packet 数も合わせて記録してください。
 entry と exit の observer は対象のプログラムを変えませんが、packet ごとに CPU を使います。
 bpf-ninja を付けていないときの対象の throughput も測っておきます。
 
@@ -59,13 +59,13 @@ kernel の中の probe と対象のプログラムの CPU は含みません。
 ### reader を速くする
 
 - `--fast-reader` は、cilium/ebpf の record ごとの API の代わりに、mmap と atomic を使って batch で読む reader を使います。pcap-ng と `--raw-dump` のどちらでも使えます。
-- `--no-wakeup` は、すべての submit に `BPF_RB_NO_WAKEUP` を付け、kernel が reader を起こさないようにします。既定では、submit によって ring の未読の部分がさらに 1/4 を超えたときだけ reader を起こし、それ以外では reader は最大 50 ms 待ちます。`--no-wakeup` では、各 shard が何も来ない間も 1 ms ごとに起きて読みに行くので、一致の少ない capture では reader の CPU が増えます。`--fast-reader` が必要です。
-- `--busy-poll` は、reader が `epoll_wait` で待たずに読み続けるようにします。shard ごとに 1 つの core を使い切ります。`--fast-reader` が必要で、`--no-wakeup` と組み合わせます。
+- `--no-wakeup` は、すべての submit に `BPF_RB_NO_WAKEUP` を付け、kernel が reader を起こさないようにします。既定では、submit によって ring の未読量が ring 容量の 1/4 の倍数をまたいだときだけ reader を起こし、それ以外では reader は最大 50 ms 待ちます。`--no-wakeup` では、各 shard が何も来ない間も 1 ms ごとに起きて読みに行くので、一致の少ない capture では reader の CPU が増えます。`--fast-reader` が必要です。
+- `--busy-poll` は、reader が `epoll_wait` で待たずに読み続けるようにします。shard ごとに 1 つの core を使い切ります。`--fast-reader` が必要です。すでに回り続けている reader を kernel が起こさないよう、`--no-wakeup` と組み合わせて使います。
 - `--no-cpu-affinity` は、shard N の reader を CPU N に固定する既定の動作を止めます。既定の固定は、BPF の producer が書いた直後の cache line をその CPU で読むためのものです。`--rx-cores` による配置も止めます。固定の効果を比べるときに使います。
 
 ### reader に専用の core を与える
 
-`--rx-cores N` は、すべての shard の reader を、許可された CPU のうち ID が N 以上のものに置きます。すべての shard を読む点は変わりません。
+`--rx-cores N` は、すべての shard の reader を、許可された CPU のうち ID が N 以上のものに順に割り当てます。CPU `N..2N-1` が許可されている場合、shard `0..N-1` の reader は `N..2N-1` に置かれます。すべての shard を読む点は変わりません。
 `--fast-reader` が必要です。
 NIC の RX の affinity は、これとは別に設定します。
 
@@ -78,7 +78,7 @@ datapath を絞ると datapath 自身の転送容量も減るので、N は、da
 ### 出力の経路を軽くする
 
 - `--raw-dump` は、ring の record をそのまま CPU ごとの `.raw` file に書き、pcap-ng への整形を後の `bpf-ninja convert` に回します。手順は [保存済み出力を変換する](examples/offline-output.md) にあります。reader か対象のプログラムが律速のときは、効果が小さくなります。
-- `--in-memory-buffer N` は、`--raw-dump` の shard ごとに N MiB の memory を起動時に確保し、record をそこにためて終了時に書き出します。capture 中の `write(2)` と page fault を避けられます。buffer が一杯になるとその時点で 1 回書き出すので、そのときだけ遅くなります。使う memory は N MiB に shard の数を掛けた値です。`--raw-dump` が必要です。
+- `--in-memory-buffer N` は、`--raw-dump` の shard ごとに N MiB の memory を起動時に確保し、record をそこにためて終了時に書き出します。capture 中の `write(2)` と page fault を避けられます。buffer が一杯になるとその時点で 1 回 disk へ書き出して buffer を空にし、capture を続けます。遅くなるのはその書き出しのときだけです。使う memory は N MiB に shard の数を掛けた値です。`--raw-dump` が必要です。
 
 ### probe の読み方を変える
 
@@ -91,7 +91,7 @@ bpf-ninja は起動時に、環境変数 `GODEBUG` に `asyncpreemptoff=1` を�
 reader の goroutine が止まらずに回り続けると、Go が goroutine を切り替えるための SIGURG の処理に CPU を取られるためです。
 `GODEBUG` にすでに `asyncpreemptoff=1` があるときは、実行し直しません。
 `--no-async-preempt-off` を付けると、この実行し直しを行わず、Go が既定で行う動作のままにします。
-違いを比べるときに使います。
+`asyncpreemptoff=1` を付けて実行し直す既定の動作と違いを比べるときに使います。
 
 ### ベンチマーク専用の設定を使う
 

@@ -88,7 +88,7 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* colon 区切り 6
 |---|---|---|
 | `predicate` (cmp) | `predicate.go::parsePredicate` | `[dport==443]`, `[src!=fe80::1]`, `[opt.next_ext == 0]` |
 | `predicate` (in) | `predicate.go::parsePredicate` (`PredIn` branch) | `[dport in [80, 443]]`、`[dport in [80, 1000..2000]]` |
-| `predicate` (in @set) | `predicate.go::parsePredicate` (`PredInSet` branch) | `gtp[teid in @teids]`、複合キーは `gtp[teid in @f, msg_type in @f]` |
+| `predicate` (in @set) | `predicate.go::parsePredicate` (`PredInSet` branch) | `gtp[teid in @teids]`、複合キーは `gtp[teid in @f, msg_type in @f]` のようにキーのフィールドごとに同じ set を書きます。値の組が `@f` の 1 つの entry に一致すると match します。複合キーの説明は [Set map の作成と更新](cli/sets.md) にあります。 |
 | `predicate` (has) | `predicate.go::parsePredicate` (`PredHas` branch) | `[flags has SYN]` *(codegen reject)* |
 | `field-path` (1-part) | `predicate.go::parseFieldPath` | `dport` / `src` |
 | `field-path` (2-part = aux) | `predicate.go::parseFieldPath` | `opt.next_ext` (gtp の auxiliary header field) |
@@ -156,7 +156,7 @@ LHS / RHS は対称です。`cmp-expr` は両 operand に IPv4/IPv6/MAC/CIDR の
 
 `bool-atom` 位置に `field-ref` が来た場合、その field の型が `Int<N>` であれば、C 風に Bool 文脈で `!= 0` として coerce されます。詳細は [`dsl-types.md §5.4`](./dsl-types.md#54-intn--bool-coercion-bool-文脈) を参照してください。
 
-`bool-atom` は次の三つの形を取り得ます。
+`bool-atom` は次の三つの形を取り得ます。下の例の 1 行目から 3 行目がその三つです。4 行目は括弧で囲んだ比較と `bool-atom` を `==` で組み合わせた形で、次の段落の後で説明します。
 
 ```
 where true                              # bool-literal
@@ -197,7 +197,7 @@ field-ref の shape、つまり where 節で使えるフィールドアクセス
 - `any(EXPR)` は ∃ にあたります。EXPR 内の index 無しの aux header stack 参照を iteration 変数として扱い、stack の少なくとも 1 entry が EXPR を満たすとき true になります。
 - `all(EXPR)` は ∀ にあたり、全 entry が EXPR を満たすとき true になります。
 - iteration 変数として、EXPR 内に index 無しの stack 参照を 1 個だけ要求します。複数または 0 個は parse-time error です。
-- 静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系は、per-iter `iter < parent.last_entry+1` の guard を入れて、実 entry 数を超えた walk が誤 match しないよう保護します。
+- [`dsl-internals.md` §5.5](./dsl-internals.md#55-any-と-all-を展開する) の bpf_loop の条件に当てはまる式を除き、静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系は、per-iter `iter < parent.last_entry+1` の guard を入れて、実 entry 数を超えた walk が誤 match しないよう保護します。
 - 例えば `where any(srv6.segments.addr == fc00::1)` は、経路に該当 segment が含まれることを表します。`any` / `all` の対象は aux header stack だけです。`vlan+` のような量化 layer の各 header は対象にならないので、`eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` は parse-time error になります。
 
 制約は次のとおりです。
@@ -243,14 +243,14 @@ capture-spec   ::= 'all'
 ```ebnf
 file           ::= top-decl*
 top-decl       ::= header-decl | const-decl | extern-decl | parser-decl
-extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* body skipped; vocab loader currently consumes only ParserCounter *)
+extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* body skipped; the vocab loader does not read it *)
 ```
 
 | Production | parser | 例文 |
 |---|---|---|
 | `file` | `vocab/p4lite/parser.go::Parse` | (proto file 全体) |
 
-Reject keywords (`vocab/p4lite/lexer.go::rejectedKeywords`) は `action`, `table`, `control`, `apply` です。`extern` は受理されますが本体は opaque-skip され、vocab loader が認識する extern は `ParserCounter` のみです。`ParserCounter` は mechanism 8 に対応します。
+Reject keywords (`vocab/p4lite/lexer.go::rejectedKeywords`) は `action`, `table`, `control`, `apply` です。`extern` はどの名前でも受理されますが、本体は opaque-skip され、vocab loader は宣言を読みません。parser block の中でインスタンス化できる extern は `ParserCounter` だけです。`ParserCounter` は mechanism 8 に対応します。
 
 ### 2.2 Header
 
@@ -288,7 +288,7 @@ Dispatch 命名規約は次のとおりです。loader が `vocab/loader.go` 内
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | 親の `field` がこの値のとき、自分にディスパッチします。 |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | 同じ edge の追加受理値です。base const の `AltValues` にマージされ、いずれかの値に一致すればディスパッチします。`<NAME>` は値の出自を示す説明で、たとえば `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` のように付けます。番号形式の `_ALT<n>` はエラーになります。`_alt` はフィールド名の末尾として予約されています。 |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | 検査せずに blind cast します。 |
-| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | bpf_loop chain の上限です。既定は 8、最大は 64 です。 |
+| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | open な quantifier (`+`、`*`、`{n,}`) が表す instance の数と、その protocol の parser loop の反復の上限です。既定は 8 です。loader が受け付ける最大は 64 で、codegen は用途ごとにそれより低い上限を設けます。上限の一覧は [`dsl-internals.md` §6.6](./dsl-internals.md#66-反復の上限を一覧する) にあります。 |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | MPLS の s-bit のような chain の終了条件です。 |
 
 `<SELF>_<PARENT>_SANITY_<TYPE>` という名前の const は使えません。値の検査は、parser block 内で `transition select(field) { v: accept; default: reject; }` 形式の self-validating dispatch として declare します。loader は `reSanityName` regex でこの形の名前を見つけると、明示エラーで拒否します。
@@ -402,10 +402,10 @@ DSL の `layer-chain` は grammar 上 root を制約しませんが、operationa
 
 例外は次のとおりです。
 
-- cgroup-skb と netfilter のターゲットでは packet が network header (L3) 始まりなので、`ipv4/...` / `ipv6/...` 起点が正しい chain です。`eth` 起点は逆に warning になります。
+- cgroup-skb と netfilter のターゲットでは packet が network header (L3) 始まりなので、`ipv4/...` / `ipv6/...` 起点が正しい chain です。`eth` 起点は逆に warning になり、誤った offset を読みます。
 - vocab 学習目的で、自前 testing として特定 protocol だけ codegen を確認したい時は、短 chain も valid です。
 
-root が `eth` 以外の短 chain は resolver で warning が出ますが、compile は通ります。
+XDP と tc では、root が `eth` 以外の短 chain は resolver で warning が出ますが、compile は通ります。cgroup-skb と netfilter では、root が `ipv4` と `ipv6` 以外のときに warning が出ます。
 
 ## 4. 参考
 

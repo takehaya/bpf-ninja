@@ -28,21 +28,21 @@ sudo bash scripts/test/docs-capture.sh
 
 ## 期待結果
 
-script は一意な名前の namespace に 192.0.2.1/30 と 192.0.2.2/30 を設定します。
-受信側の `doc0` に attach し、`capturing (...)...` の表示を待ってから送信側で ping を送信します。
+script は一意な名前の namespace を二つ作り、受信側の `doc0` に 192.0.2.1/30、送信側の `doc1` に 192.0.2.2/30 を設定します。
+受信側の `doc0` に attach し、`capturing (...)...` の表示を待ってから送信側で 192.0.2.1 へ ping を送信します。
 
 | ケース | 式と指定 | 結果 |
 |---|---|---|
 | DSL 一致 | `eth/ipv4/icmp[type==8]`、`-c 3` | summary と pcap が 3 件になります。 |
-| DSL 不一致 | `eth/ipv4/tcp[dport==80]` | ping の後に SIGTERM で停止し、summary と pcap は 0 件です。 |
+| DSL 不一致 | `eth/ipv4/tcp[dport==80]` | ping の後に script が SIGTERM で停止し、summary と pcap は 0 件です。 |
 | legacy 一致 | `--cbpf 'icmp'`、`-c 3` | ICMP が 3 件になります。 |
-| raw-dump | 同じ ICMP 式と `--raw-dump` | `convert` の後に pcap が 3 件になります。 |
+| raw-dump | 同じ ICMP 式、`-c 3`、`--raw-dump` | `convert` の後に pcap が 3 件になります。 |
 | set 更新 | [runtime set](runtime-sets.md) | 同じ capture 中の del と add を反映して 6 件になります。 |
-| tag finalize | 同じ set の tag=7 | 削除後に合算ファイルから 3 件を読み取れます。 |
+| tag finalize | `eth/ipv4/icmp[type in @types]`、`--set`、`--split-by-tag`、`--finalize-on-del`、同じ set の tag 7 | entry を削除した後に、合算された tag のファイル `tag.7.pcap` から 3 件を読み取れ、`merge --base` の後も同じ 3 件になります。 |
 
 起動の成功は、経過時間ではなく `capturing (...)...` の表示で判定します。
 不一致のケースでは指定した count に達しないため、signal で停止します。
-timeout、起動失敗、summary の欠落、pcap の読み取り失敗がある場合は、正常な 0 件の結果として扱いません。
+timeout、起動失敗、summary の欠落、pcap の読み取り失敗がある場合は、正常な 0 件の結果として扱わず、script は 0 以外の終了コードで失敗して停止します。
 最後に `Documentation capture examples passed` が表示されます。
 
 ## 停止と片付け
@@ -57,4 +57,4 @@ pcap と stderr は、表示された `/tmp/bpf-ninja-docs.*` ディレクトリ
 CI でも実行されます。
 より広範囲の回帰試験は `make test-bpf` と `make test-integration` で実行できます。必要な環境は [privileged tests](../../privileged-tests.md) を参照してください。
 
-[capture guide](../cli/capture.md) · [出力 guide](../cli/output.md)
+[capture guide](../cli/capture.md) · [output guide](../cli/output.md)

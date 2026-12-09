@@ -28,7 +28,7 @@ Zero copy was achieved by committing the consumer position late:
 
 - `fastrb.Reader` gained `ReadBatchPeek`, which walks up to N records without advancing the position, and `Commit`, which publishes the position.
 - `RunShardsFast` became a loop of `ReadBatchPeek` (into the batch as ring references, without copying), then `flush`, then `Commit`.
-- N was fixed at the existing batch width (256). This keeps the slots the producer sees as unconsumed within one batch, so the producer is not starved during a flush.
+- N was fixed at the existing batch width of 256 records. This keeps the slots the producer sees as unconsumed within one batch, so the producer is not starved during a flush.
 - Burst tolerance drops with a slow sink, so the mode was made opt-in as `--zero-copy`, which requires `--fast-reader`.
 
 Correctness was confirmed.
@@ -40,8 +40,8 @@ A pcap taken with `--zero-copy` read correctly with 0 corruption, and the existi
 
 | Packet length | fast-reader (arena copy) | fast-reader --zero-copy |
 |---|---|---|
-| 128B | 1.21〜1.25 Mpps | 1.26 Mpps |
-| 64B | 1.22〜1.24 Mpps | 1.16 Mpps |
+| 128B | 1.21 to 1.25 Mpps | 1.26 Mpps |
+| 64B | 1.22 to 1.24 Mpps | 1.16 Mpps |
 
 The difference was about the size of the measurement noise, with no significant improvement.
 At 64B throughput was slightly lower.
@@ -62,9 +62,10 @@ For the few percent it might gain, `--zero-copy` does not justify its complexity
 To raise per-record throughput further, measure these instead of the copy:
 
 - Making the fixed per-record work lighter: moving the field reads of `ParseRawSample` and the `time.Unix` conversion to batch granularity, reducing copies of the `Packet` value, and so on.
-- Splitting drain from parse and write into a pipeline: the mmap drain on the producer core, parsing and writing on another core, handed over through an SPSC queue. The argument for moving the reader to another core applies here.
+- Splitting drain from parse and write into a pipeline: the mmap drain on the producer core, parsing and writing on another core, handed over through an SPSC queue. The argument in [ADR 0002](0002-split-core-capture-optimal-width.md) for moving the reader to another core applies here.
 
 ## References
 
-- Isolating the bottleneck, and the map-in-map setup: [../capture-datapath.md](../capture-datapath.md)
+- The diagnostic flags for isolating the bottleneck: [../tuning.md](../tuning.md#find-the-cause-with-diagnostic-flags)
+- The map-in-map setup: [../capture-datapath.md](../capture-datapath.md)
 - The commit that added the copy: #43 "copy packet payload into a per-shard arena to stop batch aliasing"

@@ -1,7 +1,7 @@
 # Kunai フィルタ DSL を知る
 
 Kunai は、bpf-ninja が capture する packet を選ぶためのフィルタ DSL です。
-bpf-ninja の既定のフィルタ構文で、式はコマンドの最後の位置引数として渡します。
+bpf-ninja の既定のフィルタ構文で、式は `bpf-ninja` コマンドの最後の位置引数として渡します。
 GTP-U や MPLS、VXLAN、SRv6 のように多段にカプセル化された packet を選ぶ式は、tcpdump 構文の `--cbpf` では byte offset を手で計算しないと書けません。
 Kunai では、こうした packet をプロトコルが積み重なった順に書けます。
 IPv6 の拡張ヘッダの列のような可変長の構造をたどる条件や、SRv6 の segment のどれかが一致するといった条件も書けます。
@@ -77,16 +77,16 @@ eth/ipv4/tcp where action == XDP_DROP
 Kunai は式を構文木にします。`pkg/kunai/protocols/*.p4` の vocabulary に照らして protocol や field、親から子へ進む条件を解決します。型を検査してから eBPF の命令列にコンパイルします。
 vocabulary は、P4-16 の部分集合である p4lite で書かれています。
 生成する命令列は cilium/ebpf の `asm.Instructions` で、XDP や tc を前提にしない eBPF の subprogram です。
-bpf-ninja は、これを XDP、tc、cgroup-skb、netfilter の fentry と fexit、または `--mode xdp` の XDP プログラムに組み込んで kernel にロードします。
+bpf-ninja は、これを XDP、tc、cgroup-skb、netfilter を対象とする fentry や fexit プログラム、または `--mode xdp` の XDP プログラムに組み込んで kernel にロードします。
 固定の chain は Linux 5.8 以降で動きます。
-quantifier の `+` と `*`、上限が 4 を超える `{n,m}`、可変長ヘッダ、alternation は `bpf_loop` と bpf2bpf の呼び出しを使うので、Linux 5.17 以降が必要です。
+固定長の layer に付けた quantifier の `+` と `*` と上限が 4 を超える `{n,m}`、可変長ヘッダ、alternation は `bpf_loop` と bpf2bpf の呼び出しを使うので、Linux 5.17 以降が必要です。
 機能ごとの要件は [パケットを取得するための条件を確認する](getting-started.md#パケットを取得するための条件を確認する) にあります。
 
 ## 制限を知る
 
 Kunai の式で読める範囲と、使える kernel には次の制限があります。
 
-- entry と exit では、フィルタが読めるのは packet の先頭 512 byte までです。詳しくは [読めるのはパケットの先頭 512 byte まで](dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。
+- entry と exit では、フィルタが読めるのは packet の先頭 512 byte までです。`--mode xdp` でも、512 byte より先を読めるのは固定長の layer だけの chain です。詳しくは [読めるのはパケットの先頭 512 byte まで](dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。
 - cgroup-skb と netfilter の packet は L3 から始まるので、式は `ipv4/...` か `ipv6/...` から書きます。
 - `action` は exit でだけ使えます。entry の式に書くとコンパイルエラーになります。
 - tcpdump 構文の `--cbpf` は、libpcap 付きの build でだけ使えます。

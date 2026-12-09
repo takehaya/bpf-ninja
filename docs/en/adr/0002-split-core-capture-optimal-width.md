@@ -19,15 +19,15 @@ The means to narrow this width is a setting of the target data path (`PGWU_XDP_D
 ## Measurements
 
 The target data path was confined to the N cores `0..N-1`, RSS was narrowed to N queues, and the readers were pinned to `N..2N-1` with `--rx-cores N --busy-poll --no-wakeup`.
-Captured pps was measured while varying N. Each measurement ran at 128B under high load, with its own burst and an effective 11〜12-second window, on 64 logical CPUs and an Intel E810.
+Captured pps was measured while varying N. Each measurement ran with 128B packets under high load, with its own burst and an effective 11〜12-second window, on 64 logical CPUs and an Intel E810.
 
 | N | Readers | Idle cores | Captured |
 |---|---|---|---|
 | 8 | 8 | 48 | 1.46 Mpps |
 | **16** | 16 | 32 | **1.60 Mpps** |
-| 24 | 24 | 8 | 1.48 Mpps |
+| 24 | 24 | 16 | 1.48 Mpps |
 | 32 | 32 | 0 | 1.36 Mpps |
-| No split (64 shared) | — | 0 | about 1.35 Mpps |
+| No split (64 shared) | 64 (shared) | 0 | about 1.35 Mpps |
 
 The curve is a peak at N=16.
 

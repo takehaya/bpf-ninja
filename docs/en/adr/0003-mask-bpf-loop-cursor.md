@@ -35,6 +35,7 @@ The main ones are:
 - S4 is `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7] where tcp.dport == 80`, which uses the TCP option accumulator.
 - P2 is `eth/ipv4/tcp where tcp.options.valid`, which contains only the TCP option walk.
 - C1 is `eth/ipv6{1,5}/tcp`, C2 is `eth/vlan?/ipv6/tcp where ipv6.exts[ipv6.hop_limit].next_header == 6`, and C3 is `eth/(ipv4|ipv6)/tcp`: comparison filters that do not read TCP options.
+- The others are S2 `eth/ipv4/tcp[options.valid] where (tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7)`, S3 `eth/ipv4/tcp[options.valid, mss.value == 1460, ws.shift == 7]`, S5 `eth/ipv4/(tcp[mss.value == 1460, ws.shift == 7]|udp) where tcp.options.valid`, S6 `eth/vlan?/ipv4/tcp where all((tcp.options.SACK.blocks.right == 200) or (vlan.tci == 5))`, P1 `eth/ipv4/tcp[mss.value == 1460]` and P3 `eth/ipv4/tcp where ipv4.options.valid`.
 
 Before the mask, processed was as follows; 7.1, 7.2 and 7.3-rc4 gave the same values.
 
@@ -65,7 +66,7 @@ when a packet fills the scratch exactly, the cursor is legitimately 512, and `0x
 The mask is applied to a copy taken in R0, not to R3 itself, because at some places an instruction that reads the cursor's lower bound follows the write-back.
 For example, the IPv6 extension header walk has a minimum-length check right after the write-back, and the chain callback checks the cursor's lower bound right after it before folding in a negative offset.
 Masking R3 directly turns branches that could not be taken statically into live branches, which adds one state per iteration.
-With R3 masked directly, C2 went from 7424 to 8364 and C3 from 1394 to 1800.
+On 7.1 and later, with R3 masked directly, C2 went from 7424 to 8364 and C3 from 1394 to 1800.
 At all 6 places, R0 is always overwritten after the write-back before it is read.
 
 After the mask, processed is:
@@ -81,8 +82,8 @@ After the mask, processed is:
 
 The TCP option filters roughly halved on 7.0, and on 7.1 and later dropped below the original 6.18 values.
 The peak_states of S1 fell from 6063 to 3290 on 7.0, and from 2257 to 1286 on 7.1 and later.
-6.1 and 6.6 do not have the commit and hardly change: filters that grow do so by at most 3.5%, and on 6.6 S2 fell from 7599 to 3085.
-The spec vectors passed on all 9 kernels.
+6.1 and 6.6 do not have commit f597664454bd and hardly change: filters that grow do so by at most 3.5%, and on 6.6 S2 fell from 7599 to 3085.
+The spec vectors passed on all 9 kernels of the CI matrix: 6.1, 6.6, 6.12, 6.15, 6.18, 7.0, 7.1, 7.2 and 7.3-rc4.
 
 ## Trade-offs
 
@@ -107,7 +108,7 @@ sudo go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest
 `scripts/test/privileged.py --kernel` runs it with `KUNAI_VERIFIER_STRICT=1`.
 In that mode, a filter whose processed exceeds 1.5 times its value in `verifierBaseline` fails, and so does a kernel or filter without a baseline value.
 The kernel key is the first two numbers of the release, so 7.3-rc4 and 7.3 use the same row.
-On a local kernel the comparison with the baseline is only logged and does not fail.
+Without `KUNAI_VERIFIER_STRICT=1`, as in the command above, the comparison with the baseline is only logged and does not fail.
 
 When a codegen change moves processed as intended, collect the `VSTAT-BASELINE` lines from the CI log or from `verifier_stats_kernel_*.log` in the `verifier-matrix-kernel-*` artifacts, and replace the matching rows of `verifierBaseline`.
 Compare only processed and the state counts across kernels.

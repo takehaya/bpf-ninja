@@ -43,7 +43,7 @@ entry から context を受け渡される site では、`{start, reg, saved}` �
 map call で省略すると、既存の entry-frame の経路を使います。従来の P4 の tail-call の形では、helper の R1 から callee frame を直接初期化することもあります。
 lookup の `any` は、hit と miss の両方の経路で hook を呼ぶことを要求します。
 lookup site の `Args` は、計画した hook が R1 から順に受け取るものを表します。先頭は `ctx` で、続いて hook が持つ順に `site`、`key`、`value`、`map` が並びます。`SitePC` は `site` 引数の即値を表します。
-有効なのは、lookup hook が持ちうる 5 通りの列だけです。`site` の有無で分かれる typed の 2 通り、`value` を持たない typed miss の 2 通り、generic の `ctx, site, key, value, map` がこれに当たります。
+有効なのは、lookup hook が持ちうる 5 通りの列だけです。`site` の有無で分かれる typed の 2 通り、`value` を持たず `site` の有無で分かれる typed miss の 2 通り、generic の `ctx, site, key, value, map` がこれに当たります。
 lookup hook の各 call は、これらの役割をこの順で渡し、最後の引数より後の引数 register を設定してはいけません。`inject.BuildLookupTargets` は plan からこれらを埋めます。
 wrapper ではすべての役割を厳密に束縛し、`value` は helper の R0 に束縛します。
 wrapper を使わない site では `value` の束縛が緩くなります。helper の R0 か、site の map slot より下を指す任意の stack pointer であれば受理します。plan が作ったコピーそのものとは限りません。
@@ -52,6 +52,7 @@ caller は `inject.BuildLookupTargets` を使うか、同じ情報を plan か�
 `BuildLookupTargets` は、宛先を対応づけられない indirect `callx` に `inject.ErrCheckerNotApplicable` を返します。
 この場合、`inject-run` は既定では置換後の stream を検査しないままロードし、`--fail-closed` を指定したときだけ拒否します。
 `--validate-regions` を指定した場合は、検証しないままロードすることになるので、checker の拒否と同じに扱います。
+このときは元のプログラムをロードし、`--fail-closed` も指定していればロードを拒否します。
 チェッカーは値の範囲と RFP への直接のアクセスを検査しますが、命令の projection からは alias audit の正しさを確かめられません。
 どちらかの stream に indirect jump の `BPF_JA|BPF_X` があれば、`indirect_jump` で拒否します。その宛先は、両方の stream の外にある map に入っているからです。
 
@@ -136,8 +137,8 @@ nil の metadata key はロード時の意味を持たないので、checker と
 検査は map を関連付ける前に、両方の命令列で共有する、変化しない外部の symbol/FD 対応表のもとで行います。
 数値の FD はその名前空間での識別子です。プロセスをまたいで実際の map を受け渡す形式にはなりません。
 
-call target は、`Args` が call hook の引数列である target です。call target を受理するのは、map helper、tail call、callback を実行または登録する helper 以外の helper の直後か、kernel function の呼び出しの直後だけです。callback を実行または登録する helper の id は 164、170、180、181、209 です。
-call hook の引数列は `ctx, site, ret` か `ctx, site, arg, ret` です。`ret` は callee の R0 です。`arg` は、target の `arg_reg` が示す callee の引数 register で、R1 から R5 のどれかです。call の前に key slot へ保存した値を渡します。`arg_reg` は、引数列が `arg` を含むときにだけ指定します。helper の場合は、その helper が読む register でなければなりません。
+call target は、`Args` が call hook の引数列である target です。call target を受理するのは、map helper でも tail call でもなく、callback を実行または登録する helper でもない helper の直後か、kernel function の呼び出しの直後だけです。callback を実行または登録する helper の id は 164、170、180、181、209 です。
+call hook の引数列は `ctx, site, ret` か `ctx, site, arg, ret` です。`ret` は callee の R0 です。`arg` は、target の `arg_reg` が示す callee の引数 register で、R1 から R5 のどれかです。hook には、call の前に key slot へ保存したその register の値を渡します。`arg_reg` は、引数列が `arg` を含むときにだけ指定します。helper の場合は、その helper が読む register でなければなりません。
 kernel function が callback を取らないこと、lock を取らないこと、一度だけ戻ることは、transformer の deny-list が保証します。checker は BTF id を見ますが、kernel function の名前は見ないからです。
 受理した call hook の安全性は、kernel がロードを拒否することには依存しません。hook の本体の検査と postlude の検査に依存します。本体の検査は P7 で、本体がロードだけを行うことを確かめます。postlude の検査は、R0 を戻し、R6-R9 と床より上の stack を保つことを確かめます。
 
@@ -153,7 +154,7 @@ go build -o inject-check ./cmd/inject-check
 ```
 
 writer と reader は、タグ付きの `injectcheck.Pair` 型を共有します。
-format 3 は、format 2 の decoded `asm.OpCode` の表現に、任意で指定する callee context の由来を加えます。
+format 3 は、format 2 の decoded `asm.OpCode` の表現を保ったまま、任意で指定する callee context の由来として target のフィールド `ctx` を加えます。
 format 4 は、`premises.frames` に関数ごとの床を加えます。
 format 5 は、`ctx` に `param` と `arg` を加えます。
 format 6 は、`certificate.wrappers` と、target のフィールド `args`、`site_pc` を加えます。
@@ -164,7 +165,7 @@ reader は format 2 から 7 を受理します。
 `certificate.original`、`premises.lowest_offset`、`premises.targets` も必須です。format 4 では、`start` と `lowest_offset` の両方を持つ要素からなり、0 から始まる `premises.frames` も指定できます。
 `certificate.hooks` と `certificate.wrappers` は、空でも省略してもかまいません。`premises.targets` を空にできるのは、挿入した call がない場合だけです。
 Span のフィールドは `start` と `end` です。target のフィールドは `site`、`when`、`hook` と、任意の `ctx`、`args`、`site_pc` です。
-`ctx` は、6 から 9 の値を取る `reg` か、整列した負の frame offset である `slot` のどちらかを持ちます。
+`ctx` は次のどれか 1 つを持ちます。6 から 9 の値を取る `reg`、整列した負の frame offset である `slot`、2 か 4 の値を取る `param` と entry frame の中の負の offset である `arg` の組、`{start, reg, saved}` の列である `pass` です。
 命令のフィールドは `opcode`、`dst`、`src`、`offset`、`constant`、`symbol`、`reference` です。
 `PseudoMapValue` の offset は `constant` の上位 32-bit に、pseudo kind は `src` に保持します。
 未知のフィールドと、規定と異なる大文字小文字の表記は、入力エラーになります。

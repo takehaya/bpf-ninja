@@ -51,6 +51,7 @@ The caller must use `inject.BuildLookupTargets` or derive the same data from the
 `BuildLookupTargets` returns `inject.ErrCheckerNotApplicable` for an indirect `callx`, whose target it cannot pair.
 `inject-run` loads that substituted stream without validation by default and refuses it only with `--fail-closed`.
 With `--validate-regions`, `inject-run` treats it as a checker rejection, because the rewrite would otherwise load unvalidated.
+The original program then loads, or with `--fail-closed` the load is refused.
 The checker checks its range and direct RFP accesses, but cannot establish the alias audit from the instruction projection.
 An indirect jump (`BPF_JA|BPF_X`) in either stream is rejected with `indirect_jump`, because its targets are in a map outside both streams.
 
@@ -148,7 +149,7 @@ go build -o inject-check ./cmd/inject-check
 ```
 
 The writer and reader share the tagged `injectcheck.Pair` type.
-Format 3 adds the optional callee context source to the decoded `asm.OpCode` representation of format 2.
+Format 3 keeps the decoded `asm.OpCode` representation of format 2 and adds the optional callee context source, the target field `ctx`.
 Format 4 adds per-function floors in `premises.frames`.
 Format 5 adds `param` and `arg` to `ctx`.
 Format 6 adds `certificate.wrappers` and the target fields `args` and `site_pc`.
@@ -158,7 +159,7 @@ Required, case-sensitive top-level keys are `format`, `original`, `transformed`,
 `certificate.original`, `premises.lowest_offset`, and `premises.targets` are also required; format 4 may additionally provide `premises.frames` entries with both `start` and `lowest_offset`, beginning at zero.
 `certificate.hooks` and `certificate.wrappers` may be empty or omitted, and `premises.targets` may be empty only when there are no inserted calls.
 Span fields are `start` and `end`; target fields are `site`, `when`, `hook`, and optional `ctx`, `args` and `site_pc`.
-`ctx` contains either `reg` (6 through 9) or `slot` (an aligned negative frame offset).
+`ctx` contains exactly one of `reg` (6 through 9), `slot` (an aligned negative frame offset), `param` (2 or 4) with `arg` (a negative offset in the entry frame), or `pass` (a list of `{start, reg, saved}`).
 Instruction fields are `opcode`, `dst`, `src`, `offset`, `constant`, `symbol` and `reference`.
 `PseudoMapValue` offsets remain in the upper 32 bits of `constant`, with its pseudo kind in `src`.
 Unknown fields and noncanonical case spellings are input errors.

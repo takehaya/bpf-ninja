@@ -18,7 +18,7 @@ cbpfc 側の測定には `enable_libpcap` 付きの build が必要です。既�
 | 生成命令数 | main と bpf2bpf callbacks に分けた、フィルタの emit 命令数 | verifier 通過時間と pcap 取得開始までのウォーミング |
 | per-packet PPS | フィルタが kernel で動くときのパケット/秒スループット | 真のホットパスで、これが本命です。 |
 
-A 軸と B 軸は go test -bench (`internal/program/bench_test.go`) で取れます。C 軸は kernel + ネットワーク負荷生成器が必要なので別建てです。
+表の上から順に、コンパイル時間を A 軸、生成命令数を B 軸、per-packet PPS を C 軸と呼びます。A 軸と B 軸は `go test -bench` (`internal/program/bench_test.go`) で取れます。C 軸は kernel + ネットワーク負荷生成器が必要なので別建てです。
 
 ## A/B 軸 (Go ベンチ)
 
@@ -112,7 +112,7 @@ sudo iperf3 -c 10.0.0.2 -t 30 -P 4
 3 パターンを同条件で比較します。
 
 ```bash
-# (A) Filter 無し (= XDP_PASS のみ)
+# (A) Filter 無し (すべての packet を capture)
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
   timeout 30 bpf-ninja -i veth0 -c 0 > /dev/null
 
@@ -133,7 +133,7 @@ sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
 
 | パターン | 想定 pps (相対) | コメント |
 |---|---|---|
-| Filter 無し (A) | 100% | ベースライン (XDP_PASS + xdp_output コピー) |
+| Filter 無し (A) | 100% | ベースライン (XDP_PASS + ringbuf へのコピー) です。 |
 | cbpfc (B) | 95-99% | フィルタ評価は線形で、十数命令です。 |
 | DSL (C, 単純チェーン) | 90-98% | layer ごとの bounds と dispatch があるので命令数は cbpfc より多いですが、verifier が同等の最適化を入れます。 |
 | DSL (C, bpf_loop chain) | 70-90% | bpf_loop callback 1 回あたり ~15 命令と、helper 呼出のオーバーヘッドがかかります。MPLS 4 段なら ~80 命令分のオーバーヘッドです。 |
@@ -153,15 +153,15 @@ sudo bpf-ninja -i veth0 --mode exit -c 0 \
 
 C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりです。
 
-1. Capture `headers+N` は、既定の libpcap snaplen (1500) より小さい場合に `bpf_xdp_output` のコピー量を抑えられるという利点があります。逆の場合はありません。
+1. Capture `headers+N` は、bpf-ninja の既定の capture 長 `DefaultCapLen` (1500) より小さい場合に、ringbuf の予約量とそこへのコピー量を抑えられるという利点があります。逆の場合はありません。
 2. Layered chain (`mpls+`、`vlan*`) では bpf_loop helper の呼び出しが 1 回追加されます。callback per iter は line-rate ベンチでは効きにくいですが、イテレーション数 × callback 命令数で線形に効きます。
 3. `where` 算術では、`ipv4.total_length > 100` のような算術比較は LDX + BSwap + 比較で済むので、cbpfc とほぼ同等です。
 4. alternation `(a|b)` は各 alt の dispatch を順に試すので、1 alt あたり線形コストになります。`(a|b|c|d)` で worst case 4 倍ですが、altCountCap=4 なので有界です。
 
 ## ベンチで陥りがちな罠を避ける
 
-- uname -r が違う環境を混ぜてはいけません。bpf_loop は 5.17+ で、それより古いと DSL の chain は load 自体が失敗します。
-- filter が読むのは packet の先頭 `ScratchBufSize` (512 byte) までです。host ごとの扱いは [`dsl-usage.md`](./dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。capture 量とフィルタ評価範囲が分離されている事実を忘れないでください。per-CPU map にコピーする prefix 長は別です。`MaxCapLen` で制御します。
+- uname -r が違う環境を混ぜてはいけません。bpf_loop は 5.17+ で、それより古いと bpf_loop を使う DSL の chain は load 自体が失敗します。
+- filter が読むのは packet の先頭 `ScratchBufSize` (512 byte) までです。host ごとの扱いは [`dsl-usage.md`](./dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。capture 量とフィルタ評価範囲が分離されている事実を忘れないでください。ringbuf の record ごとにコピーする byte 数は別です。`MaxCapLen` で制御します。
 - veth 環境は GRO/GSO の影響を受けやすいので、`ethtool -K vethX gso off tso off gro off` で揃えてください。
 - 負荷源 (pktgen/iperf3) の上限が NIC でなく CPU になっていないか、`mpstat` で確認してください。
 - 同じ pcap ファイルへの書き込みで IO が律速していないか確認してください。`-w /dev/null` に向けるか、`-c 100` などで頭を切ります。
