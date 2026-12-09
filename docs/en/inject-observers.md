@@ -1,36 +1,169 @@
-# Small observers for inject hooks
+# Attach your own observer
 
-Use the CLI first: `--func` selects a hook, `--arg-filter` selects calls by their integer arguments, `--arg-echo` prints those arguments, and `-w` saves packets.
-Add an argument filter to the [walkthrough's capture example](inject-walkthrough.md#6-capture-the-packets-at-a-hook) to select failed pushes:
+You can attach your own fentry program, an observer, to a hook that `inject-run` added.
+An observer reads the hook's arguments and writes to its own maps.
+It cannot change the target program's verdict.
+
+Write an observer when the CLI cannot give you the result.
+
+| Goal | Section |
+|---|---|
+| Count calls and failures inside the kernel | [Count calls and failures](#count-calls-and-failures) |
+| Add the CPU ID to selected events | [Add the CPU ID to failed calls](#add-the-cpu-id-to-failed-calls) |
+| Keep state across hooks and measure elapsed time | [Measure entry-to-push time](#measure-entry-to-push-time) |
+| Read the call hooks of helpers and kernel functions | [Read the arguments of a call hook](#read-the-arguments-of-a-call-hook) |
+| Use hooks on a kernel that does not know `arg:untrusted` | [Load on kernels without `arg:untrusted`](#load-on-kernels-without-arguntrusted) |
+
+For packet bytes and lengths, use bpf-ninja's capture.
+The examples use the program and the rule of [Walk through an example](inject-run.md#walk-through-an-example).
+
+## Check whether the CLI is enough
+
+Try the CLI first.
+`--func` selects a hook, `--arg-filter` selects calls by their integer arguments, `--arg-echo` prints those arguments, and `-w` saves packets.
+To save only the failed pushes, add an argument filter to the capture:
 
 ```sh
 bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
   --arg-filter 'status.ret!=0' -w push.pcap
 ```
 
-To print the arguments instead, run a separate command:
+To print the arguments instead of the packets, run a separate command:
 
 ```sh
 bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
   --arg-filter 'status.ret!=0' --arg-echo
 ```
 
-`--arg-echo` selects argument output instead of packet capture; use the first command to write `push.pcap`.
-`status.ret` is the helper's result as a signed integer, so this selects failed pushes whatever their flags.
-Write an observer when the CLI cannot supply the result: aggregate counts in the kernel, add the CPU ID to selected events, or keep state across hooks to measure elapsed time.
-For packet bytes and lengths, use the built-in capture.
+- `--arg-echo` selects argument output instead of packet capture. Use the first command to write `push.pcap`.
+- `status.ret` is the helper's result as a signed integer, so this condition selects the failed pushes whatever their flags.
+
+For how to use the capture, see [Capture packets at a generated hook](inject-hook-capture.md).
+
+## Attach an observer to a hook
+
+`inject-run` does not attach observers.
+The observer does these steps itself:
+
+1. Open the program by the `prog_id` in the [hooks file](inject-reference.md#hooks-file).
+2. Attach an fentry program to a hook by its name.
+3. Read the arguments with `bpf_get_func_arg`, and the memory they point to with `bpf_probe_read_kernel`.
+
+An fentry program attached to a hook of the `prog_id` program sees every call of that hook.
+The observer below is `bpf/observer.c` in the example.
+It reads the arguments with `bpf_get_func_arg` and sends them to user space through a ring buffer.
+
+```c
+struct event {
+  __u32 op;
+  __u32 site;
+  __u64 value;
+  __u64 status;
+};
+struct {
+  __uint(type, BPF_MAP_TYPE_RINGBUF);
+  __uint(max_entries, 4096);
+} events SEC(".maps");
+
+static int report(void *ctx, __u32 op) {
+  __u64 site = 0, value = 0, status = 0;
+  struct event *e;
+
+  bpf_get_func_arg(ctx, 1, &site);
+  bpf_get_func_arg(ctx, 2, &value);
+  bpf_get_func_arg(ctx, 3, &status);
+  e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+  if (!e)
+    return 0;
+  e->op = op;
+  e->site = site;
+  e->value = 0;
+  /* The bloom filter holds __u32 values, the queue __u64 ones. */
+  bpf_probe_read_kernel(&e->value, op == 2 ? sizeof(__u32) : sizeof(__u64),
+                        (void *)value);
+  e->status = status;
+  bpf_ringbuf_submit(e, 0);
+  return 0;
+}
+
+SEC("fentry/ninja_recent_push")
+int on_push(void *ctx) { return report(ctx, 0); }
+
+SEC("fentry/ninja_recent_pop")
+int on_pop(void *ctx) { return report(ctx, 1); }
+
+SEC("fentry/ninja_seen_peek")
+int on_peek(void *ctx) { return report(ctx, 2); }
+```
+
+The Go side is `observer/main.go` in the example.
+It opens the transformed program by its ID, makes it the attach target, and prints each event.
+
+```go
+target, _ := ebpf.NewProgramFromID(ebpf.ProgramID(id))
+spec, _ := ebpf.LoadCollectionSpec("observer.o")
+for _, p := range spec.Programs {
+	p.AttachTarget = target
+}
+coll, _ := ebpf.NewCollection(spec)
+for _, name := range []string{"on_push", "on_pop", "on_peek"} {
+	l, _ := link.AttachTracing(link.TracingOptions{Program: coll.Programs[name]})
+	defer func() { _ = l.Close() }()
+}
+// read coll.Maps["events"] with ringbuf.NewReader and print each record
+```
+
+Keep these points in mind when you read the arguments:
+
+- The observer gets each argument as a raw `u64` from `bpf_get_func_arg`.
+- The low 32 bits of `status`, cast to a signed integer, are the helper's return value. The upper bits hold a push's flags.
+- Reading the hook's pointer arguments directly from the fentry context was refused on kernel 7.0 with `invalid bpf_context access`. That is the form that takes `const __u64 *value` with `BPF_PROG`.
+- bpftrace 0.25 lists the hooks, as in `fentry:bpf:ID:ninja_recent_push`, but could not parse their arguments.
+- An observer that uses a ring buffer drops an event when the reservation fails.
+
+The commands to build and run the example are in [examples/inject-walkthrough](../../examples/inject-walkthrough).
+
+### Read the trace
+
+The trace below was taken with the observer started after the loader's first run.
+That first run was a 64-byte packet, which filled the first slot of the queue.
+
+```
+peek site=11 value=80 ret=-2 flags=0
+push site=24 value=80 ret=0 flags=0
+peek site=11 value=96 ret=-2 flags=0
+push site=24 value=96 ret=-7 flags=0
+pop  site=30 value=64 ret=0 flags=0
+peek site=11 value=112 ret=-2 flags=0
+push site=24 value=112 ret=0 flags=0
+push site=24 value=64 ret=-7 flags=0
+pop  site=30 value=80 ret=0 flags=0
+push site=24 value=80 ret=0 flags=0
+push site=24 value=96 ret=-7 flags=0
+pop  site=30 value=112 ret=0 flags=0
+```
+
+- A peek appears only for a length the bloom filter has not seen, with `ret=-2`, which is `ENOENT`. This is because the rule observes failed peeks only.
+- The third packet's push fails with `E2BIG`, as `ret=-7`: the queue holds 64 and 80. The pop that follows takes 64 out, so the queue keeps 80 and never receives 96.
+- From then on, the 64-byte and 96-byte packets always find the queue full. Each fails to push and only pops the oldest length, so the queue never holds 64 or 96 again.
+- When the queue is full, the program pops the oldest length to make room, but it never pushes the new length again. If the program meant to keep the two most recent lengths, it needed `BPF_EXIST`, which drops the oldest element of a full queue.
+
+The program's actions do not change.
+Every run with the hooks returned `XDP_PASS`, as it does when the loader runs without `inject-run`.
+
+## Use the three examples
 
 The three examples in [examples/inject-observers](../../examples/inject-observers) reuse the walkthrough's XDP program and loader.
-Its [README](../../examples/inject-observers/README.md) has the build, run and VM verification commands.
-These observers read hook arguments and write their own maps; they cannot change the target's verdict.
-They obtain raw `u64` arguments with `bpf_get_func_arg`.
-The conditional observer also reads pointed-to memory with `bpf_probe_read_kernel`, as in the walkthrough.
-The low 32 bits of `status`, cast to a signed integer, hold the helper's return value; the upper bits hold push flags.
+Its [README](../../examples/inject-observers/README.md) has the commands to build, run and verify them.
 
-## Count calls and failures
+- In these examples, the loader prints its program ID and then waits for a start file before the workload starts. The observer creates that file after it has attached and set up its reader. So even when the observer starts late, it sees the first four bloom-filter pushes.
+- Counts, CPU placement and elapsed times can vary between runs.
+- `site` is the position of the original instruction, and it changes with the compiler version. A program built with clang 18 has its pushes at sites 20 and 27; with clang 21, at 18 and 24.
+
+### Count calls and failures
 
 [count.c](../../examples/inject-observers/bpf/count.c) attaches to `ninja_recent_push`, `ninja_recent_pop` and `ninja_seen_peek`.
-It counts calls and failures by `(op, site)` in a per-CPU hash map with room for 128 keys:
+It counts calls and failures by `(op, site)` in a per-CPU hash map with room for 128 keys.
 
 ```c
   __u64 site = 0, status = 0;
@@ -49,13 +182,12 @@ It counts calls and failures by `(op, site)` in a per-CPU hash map with room for
   }
 ```
 
-The Go command sums the CPU values and prints cumulative totals every second.
-The BPF observer sends no per-call events, so user space does not have to receive each call to count it.
-Counts start when the observer attaches, and reading them does not produce an atomic snapshot across CPUs.
+- The Go command sums the per-CPU values and prints the cumulative totals every second.
+- The BPF observer sends no per-call events, so user space does not have to receive each call to count it.
+- The counts start when the observer attaches. Reading them does not give a snapshot taken at one instant across all CPUs.
+- The reused rule has `push:any` and `pop:any`, but `peek:error` only, so every counted peek is a failure. To count the successful peeks too, copy the walkthrough's rule and change it to `peek:any`.
 
-The reused rule has `push:any` and `pop:any`, but only `peek:error`, so every counted peek is a failure.
-Use `peek:any` in a copy of the walkthrough rule to count successful peeks too.
-A recorded snapshot on 7.0.13 was:
+A snapshot on kernel 7.0.13:
 
 ```text
 snapshot
@@ -64,12 +196,12 @@ hook=ninja_recent_pop site=30 calls=2 failures=0
 hook=ninja_seen_peek site=11 calls=4 failures=4
 ```
 
-## Add the CPU ID to failed calls
+### Add the CPU ID to failed calls
 
-[conditional.c](../../examples/inject-observers/bpf/conditional.c) attaches to the same three hooks.
-It emits events for failed calls to push, pop and peek.
-Failure filtering alone is already available through `--arg-filter`; this observer adds `bpf_get_smp_processor_id()` to each selected event, which `--arg-echo` cannot provide.
-It checks the signed low 32 bits of `status` in the kernel before reserving ring-buffer space:
+[conditional.c](../../examples/inject-observers/bpf/conditional.c) attaches to the same three hooks and emits an event for each failed push, pop and peek.
+`--arg-filter` can already select the failures.
+This observer adds the value of `bpf_get_smp_processor_id()` to each selected event, which `--arg-echo` cannot provide.
+It checks the signed low 32 bits of `status` in the kernel before it reserves ring-buffer space.
 
 ```c
   __u64 site = 0, value = 0, status = 0;
@@ -87,9 +219,11 @@ It checks the signed low 32 bits of `status` in the kernel before reserving ring
   bpf_ringbuf_submit(e, 0);
 ```
 
-The rule already suppresses successful peeks; the observer also suppresses successful pushes and pops despite their `:any` rules.
-The two-entry queue returns `-7` (`-E2BIG`) when full, and a bloom-filter miss returns `-2` (`-ENOENT`).
-The first events on 7.0.13 were:
+- The rule already leaves out the successful peeks. The observer also leaves out the successful pushes and pops, whose ops are `:any` in the rule.
+- The two-entry queue returns `-7`, which is `-E2BIG`, when it is full. A bloom-filter miss returns `-2`, which is `-ENOENT`.
+- With live XDP traffic, the CPU ID tells where the hook ran. The program runs in softirq, so the PID and comm cannot identify the source of a packet.
+
+The first events on kernel 7.0.13:
 
 ```text
 hook=ninja_seen_peek site=11 value=64 ret=-2 cpu=0
@@ -98,14 +232,13 @@ hook=ninja_seen_peek site=11 value=96 ret=-2 cpu=1
 hook=ninja_recent_push site=24 value=96 ret=-7 cpu=1
 ```
 
-For live XDP traffic, the CPU ID describes where the hook ran.
-Softirq execution makes PID and comm unsuitable for identifying the source of a packet.
+### Measure entry-to-push time
 
-## Measure entry-to-push time
-
-[latency.c](../../examples/inject-observers/bpf/latency.c) keeps state across hooks, which the CLI's argument filtering cannot do.
-Its [rule](../../examples/inject-observers/latency-rules.json) adds `"entry": true` to the walkthrough rule to inject `ninja_entry(ctx)`.
-The entry observer stores a timestamp in a one-element per-CPU array; observers on the queue and bloom-filter push hooks subtract it from the current time:
+[latency.c](../../examples/inject-observers/bpf/latency.c) keeps state across hooks.
+The CLI's argument filters cannot do that.
+Its [rule](../../examples/inject-observers/latency-rules.json) adds `"entry": true` to the walkthrough's rule, which adds `ninja_entry(ctx)`.
+The entry observer stores a timestamp in a one-element per-CPU array.
+The observers on the queue and bloom-filter push hooks subtract that timestamp from the current time.
 
 ```c
 SEC("fentry/ninja_entry")
@@ -127,12 +260,14 @@ static int report(void *ctx, __u32 op) {
   /* ... emit op, site, status and elapsed through the ring buffer ... */
 ```
 
-The Go command attaches `on_entry` first and closes links in reverse order, keeping entry attached until both push observers have detached.
-This prevents a remaining push observer from using a timestamp from an earlier invocation during shutdown.
-Before the first entry timestamp, `report` simply skips the event.
-The Go command rejects an object that does not match the requested example with a descriptive error.
-Latency events identify the hook as well as its original instruction position (`site`); compiler versions can change that position.
-A run on 7.0.13 included both the bloom-filter push and queue push:
+- The Go command attaches `on_entry` first and closes the links in reverse order, so the entry observer stays attached until both push observers have detached. This keeps a remaining push observer from using the timestamp of an earlier run during shutdown.
+- Before the first entry timestamp, `report` emits no event.
+- The Go command refuses an object that does not match the requested example, with an error that says why.
+- A latency event names both the hook and `site`, the original instruction's position.
+- The time includes the map calls in between and the observer's overhead. It measures neither the push helper alone nor the program's whole run.
+- The per-CPU slot fits this example, where each CPU runs one invocation at a time without nesting. Nested runs would need separate state. An entry hook reached through a tail call overwrites the timestamp.
+
+A run on kernel 7.0.13 shows both the bloom-filter push and the queue push:
 
 ```text
 hook=ninja_seen_push site=18 ret=0 ns=454
@@ -141,73 +276,67 @@ hook=ninja_seen_push site=18 ret=0 ns=1505
 hook=ninja_recent_push site=24 ret=0 ns=18062
 ```
 
-These times include intervening map calls and observer overhead; they measure neither the push helper alone nor the program's full duration.
-The per-CPU slot suits this fixture's single, non-nested invocation per CPU.
-Nested invocations would need separate state, and an entry hook reached through a tail call resets the timestamp.
+## Read the arguments of a call hook
 
-## Observe helper and kernel-function calls
+A rule's `calls` adds one hook per named callee, `HOOK_<name>`, which is called right after every call of it.
+An observer attaches to it by name, as to a map hook.
+For how to write the rule and which callees it accepts, see [Observe helper and kernel-function calls](inject-call-and-capture.md#observe-helper-and-kernel-function-calls).
 
-A rule's `calls` key (see [inject-run.md](inject-run.md#observe-helper-and-kernel-function-calls)) adds one hook per named callee, `HOOK_<name>`, called right after every call of it.
-An observer attaches to it by name like to a map hook.
 The hook has one of three prototypes:
 
 | Hook | Prototype | Callees |
-| --- | --- | --- |
-| Typed argument | `ctx, u32 site, const T *arg, u64 ret` | `bpf_fib_lookup` (`T` is `struct bpf_fib_lookup`); `bpf_skb_load_bytes`, `bpf_xdp_load_bytes` and `bpf_probe_read_kernel`, whose `arg` is `struct { u8 bytes[N]; }`; and the XDP receive-metadata kernel functions `bpf_xdp_metadata_rx_timestamp`, `bpf_xdp_metadata_rx_hash` and `bpf_xdp_metadata_rx_vlan_tag` (`T` is `u64`, `u32` or `u16`, from the kernel prototype) |
-| Result-only scalar | `ctx, u32 site, u64 ret` | every other helper or kernel function with an integer result, such as `bpf_ktime_get_ns` |
-| Result-only pointer | `ctx, u32 site, const void *ret` | helpers and kernel functions with a pointer result |
+|---|---|---|
+| Typed argument | `ctx, u32 site, const T *arg, u64 ret` | `bpf_fib_lookup`, where `T` is `struct bpf_fib_lookup`. `bpf_skb_load_bytes`, `bpf_xdp_load_bytes` and `bpf_probe_read_kernel`, whose `arg` is `struct { u8 bytes[N]; }`. The XDP receive-metadata kernel functions `bpf_xdp_metadata_rx_timestamp`, `bpf_xdp_metadata_rx_hash` and `bpf_xdp_metadata_rx_vlan_tag`, where `T` is `u64`, `u32` or `u16` from the kernel prototype |
+| Result-only scalar | `ctx, u32 site, u64 ret` | Every other helper and kernel function with an integer result, such as `bpf_ktime_get_ns` |
+| Result-only pointer | `ctx, u32 site, const void *ret` | Helpers and kernel functions with a pointer result |
 
-The socket and conntrack lookups have a pointer result and an argument: `ctx, u32 site, const void *arg, const void *ret`.
+The socket and conntrack lookups have both a pointer result and an argument; their prototype is `ctx, u32 site, const void *arg, const void *ret`.
 The hooks file gives each call hook's `arg_reg`, `arg_type`, `arg_size`, `ret`, `ret_size`, `ret_signed` and `ret_type`.
 
-- Read each argument as a `u64` with `bpf_get_func_arg`: `site` is argument 1, then `arg` when the hook has one, then `ret`. The kernel tests' observers read call hooks this way.
-- `arg` is the address of the callee's argument as the callee left it; read `arg_size` bytes through it with `bpf_probe_read_kernel`.
-- A scalar `ret` is the result. When the hooks file gives `ret_size`, only that many low bytes count, sign-extended when `ret_signed` is true.
-- A pointer `ret` is NULL when the call failed. Behind it is the kernel struct that `ret_type` names; read its fields with `bpf_probe_read_kernel`, as the capture does for `ret->FIELD`.
-- A hook with a pointer, or an `arg` that cannot be typed, takes `const void *` pointers under `arg:untrusted`, or is static on kernels without that tag or with `static_untrusted`. At a static hook every argument, `ctx` included, is a `u64`; read memory with `bpf_probe_read_kernel` there too.
+An observer reads them like this:
 
-The CLI covers the common selections:
+- Read each argument as a `u64` with `bpf_get_func_arg`. `site` is argument 1, then `arg` when the hook has one, then `ret`.
+- `arg` is the address of the callee's argument as the call left it. Read `arg_size` bytes through it with `bpf_probe_read_kernel`.
+- A scalar `ret` is the result itself. When the hooks file gives `ret_size`, only that many low bytes are the result; sign-extend them when `ret_signed` is true.
+- A pointer `ret` is NULL when the call failed. Behind it is the kernel struct that `ret_type` names; read its fields with `bpf_probe_read_kernel`.
+- A hook with a pointer, and a hook whose `arg` cannot be typed, take `const void *` pointers under `arg:untrusted`. On kernels that do not know that tag, and in a rule with `static_untrusted`, such a hook is static.
 
-```sh
-bpf-ninja -p "$PROG_ID" --func ninja_bpf_fib_lookup --arg-filter 'ret!=0' -w fib.pcapng
-bpf-ninja -p "$PROG_ID" --func ninja_bpf_fib_lookup --arg-filter 'arg->ifindex=4' --arg-echo
-bpf-ninja -p "$PROG_ID" --func ninja_bpf_xdp_ct_lookup --arg-filter 'ret=null' -w miss.pcapng
-```
+The CLI covers the common selections.
+[Read `ret` and `arg`](inject-call-and-capture.md#read-ret-and-arg) gives the rules for comparing and recording `ret` and `arg`.
 
-An integer `ret` compares as a number at the width of the callee's result, sign-extended when the result is signed, so `ret=-22` matches a failing `int` result; a pointer `ret` compares with `null`, and a typed one also through `ret->FIELD`.
-An 8-byte `ret` (every helper, and a `long` kernel function) compares unsigned: `ret<=-1` matches every call.
-`arg->member` selects a member of a typed `arg`, and `arg->bytes[i]` a byte of a sized `const void *arg`.
-`--record entry` writes `site`, `ret` as a decimal, and the members of `arg`, for example `site=560 ret=0 arg->family=2 ... arg->ifindex=4`; a sized `const void *arg` is written as hex (`arg=0200...`) and one without a size tag is left out.
-`--record filter` also writes an integer `ret` as a decimal.
-A result narrower than 8 bytes is written at its width, signed for a signed result; an 8-byte result is written as a signed 64-bit decimal (`ret=-1`), although a filter compares it unsigned.
-The address in a pointer `ret` is never recorded: `entry` leaves it out, and `filter` writes `ret=null` or `ret!=null` and the fields its condition names.
+## Load on kernels without `arg:untrusted`
 
-## VM verification
+These hooks take `arg:untrusted` pointers:
 
-On 2026-10-29, the following checks passed in KVM VMs with 2 GiB RAM and two CPUs.
+- a lookup hook on a `BPF_F_RDONLY_PROG` or `BPF_F_WRONLY_PROG` map;
+- a lookup hook on a map whose value holds a `bpf_spin_lock`, `bpf_timer`, kptr or similar field;
+- a hook whose key or value may point into a read-only map's value;
+- a hook with a site in a callback, when the key, or an update's value, is not on the callback's own stack;
+- the generic `HOOK_any` hooks and the dispatch hook.
 
-| Kernel | Full check (clang 21) | Full check (clang 18) | Latency startup delayed 5 seconds | Load-only |
-| --- | --- | --- | --- | --- |
-| 6.1.188 | PASS | PASS | PASS | PASS |
-| 7.0.13 | PASS | PASS | PASS | PASS |
+Kernels that do not know the tag reject these hooks in their global form.
+`inject-run` chooses the form like this:
 
-The excerpts above are verbatim from the normal 7.0.13 run with clang 21.
-The clang 18 program used push sites 20 and 27; the clang 21 program used 18 and 24.
-The alternate compiler and delay were exercised by a local VM driver; the committed `verify.sh` runs the normal check or `--load-only`.
+- By default, it loads a minimal probe program once per run to test the tag.
+- If the kernel accepts the probe, these hooks stay global.
+- If the verifier rejects the probe as an unsupported tag or an unsized `UNKNOWN` reference, these hooks become static.
+- The probe tests the ABI, not the kernel version, so it handles backports too.
+- If the probe fails for another reason, such as permissions or resources, `inject-run` logs it and keeps the global form. If the kernel then rejects the hooks, the load is handled as [What happens when a rewrite fails](inject-operations.md#what-happens-when-a-rewrite-fails) describes.
+- `"static_untrusted": true` makes these hooks static without probing.
+- The choice affects only these hooks. Ordinary typed hooks stay global.
 
-The full `verify.sh` check uses a fresh loader per observer and verifies event contents and `XDP_PASS` verdicts through `BPF_PROG_TEST_RUN`.
-The loader prints its program ID, then waits for a start file created by the observer after attachment and reader setup.
-This preserves the four initial Bloom-filter pushes even when observer startup is delayed.
-The README's manual commands use the same gate.
-Verification identifies the two latency producers by hook name rather than fixed instruction positions.
-Counts, CPU placement and elapsed times can vary between runs.
-Ring-buffer observers drop an event if reservation fails.
+An observer at a static hook reads every argument, `ctx` included, as a `u64` address, and reads memory with `bpf_probe_read_kernel`.
 
-CI builds the objects and then runs `verify.sh --load-only` after the privileged BPF suites, as root with bpffs mounted.
-That check loads and attaches all three examples for two seconds each; the full VM run also checks counters, event contents and loader verdicts.
+`"copy_read_only": true` keeps typed hooks for `BPF_F_RDONLY_PROG` maps instead.
+Such a hook gets a pointer to a stack copy of the value.
+Write-only maps and the generic hook still follow the global or static choice.
+`copy_read_only` does not combine with `dispatch`, and the copy needs stack below the slots.
 
-## See also
+The [hooks file](inject-reference.md#hooks-file) reports the choice in `hook_form`, and the form of each hook in `untrusted`, `copied` and `static`.
+[lookup-site-injection.md](lookup-site-injection.md#supported-sites-and-trust-boundary) explains the verifier rules behind these forms.
 
-- [inject-walkthrough.md](inject-walkthrough.md) for discovery, hook arguments and built-in capture.
-- [inject-run.md](inject-run.md) for `entry`, `ops` and the hook metadata file.
-- [lookup-site-injection.md](lookup-site-injection.md#pushes-pops-and-peeks) for the push/pop/peek ABI.
+## Supply types for a map without BTF
+
+When a loader creates a map without BTF, the hook passes the key and value as untyped bytes, and member filters such as `value->identity` fail.
+If the loader's ELF has the key and value types, the rule's `map_btf` supplies them to the hook.
+For the configuration and the conditions under which it is refused, see [Supply map types from a loader ELF](inject-map-types.md).

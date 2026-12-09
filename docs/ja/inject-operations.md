@@ -345,7 +345,7 @@ kernel が受け付けた書き換え後のプログラムは、同じ入力と�
 - 検出しない前提もあります。上の 7 つの helper の使い方と、code または stack の address の格納は検出しません。
 - どちらの field も、ロードの前には分かりません。lookups file にはこれらの field がありません。
 
-除外する helper と kernel 関数の名前の一覧、および確認の記録の照合の詳細は [Equivalence claim](../en/inject-run.md#equivalence-claim) を参照してください。
+除外する helper と kernel 関数の名前の一覧、および確認の記録の照合の詳細は [Equivalence claim](../en/inject-operations.md#equivalence-claim-and-its-premise) を参照してください。
 
 ## 制約を確かめる
 

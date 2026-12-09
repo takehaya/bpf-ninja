@@ -88,7 +88,7 @@ var docsLanguages = []docsLanguage{
 		dir: "en",
 		commandsIntro: "Run `make docs-update` to regenerate this file; `make docs-check` fails when it differs from the source.\n" +
 			"It is generated from the command definitions and the urfave/cli help of the source tree that contains it.\n" +
-			"The descriptions are the English text the CLI prints. To learn how to use a flag, start at the [documentation home](../../../README.md) and go to the page for your task.\n\n" +
+			"The descriptions are the English text the CLI prints. To learn how to use a flag, start at the [documentation home](../../README.md) and go to the page for your task.\n\n" +
 			"The Required column shows the Required setting in the flag metadata.\nChecks that a command makes on its input when it runs are not shown.\n" +
 			"The Multiple column shows whether a slice or map flag accepts more than one value.\nFor the flags that a mode or another flag requires, see the page of each command.\n" +
 			"Each table lists the public flags of its command.\nThe help block shows the actual help output, including inherited flags.\n" +
@@ -223,7 +223,7 @@ func TestDocumentation(t *testing.T) {
 
 func TestFollowDocumentationDescribesProgramAdmission(t *testing.T) {
 	for path, want := range map[string]string{
-		"../../docs/en/inject-run.md":          "whether they follow the same hook or different hooks",
+		"../../docs/en/inject-hook-capture.md": "whether they follow the same hook or different hooks",
 		"../../docs/ja/inject-hook-capture.md": "同じ hook でも異なる hook でも",
 	} {
 		contents, err := os.ReadFile(path)
@@ -238,10 +238,11 @@ func TestFollowDocumentationDescribesProgramAdmission(t *testing.T) {
 
 func TestFollowDocumentationDescribesScopeAndDeadline(t *testing.T) {
 	for path, wants := range map[string][]string{
-		"../../docs/en/inject-run.md": {
+		"../../docs/en/inject-hook-capture.md": {
 			"programs of the same kind (XDP, tc, cgroup-skb or netfilter)",
 			"Another target thread keeps running until it reaches a stop",
 			"If a retry attaches the observer, the capture reports a `late` gap",
+			"holds that load for at most one second",
 		},
 		"../../docs/ja/inject-hook-capture.md": {
 			"同じ種類 (XDP、tc、cgroup-skb、netfilter) のプログラム",
@@ -249,7 +250,6 @@ func TestFollowDocumentationDescribesScopeAndDeadline(t *testing.T) {
 			"再試行で observer を attach できた場合は、ロードからの時間を含む `late` gap",
 		},
 		"../../README.md":                      {"holds each load for at most one second"},
-		"../../docs/en/inject-walkthrough.md":  {"holds that load for at most one second"},
 		"../../docs/ja/architecture/README.md": {"1 回のロードにつき最大 1 秒間 loader を止めておく"},
 	} {
 		contents, err := os.ReadFile(path)

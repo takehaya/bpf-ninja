@@ -268,7 +268,7 @@ fd を複製した BTF、引き継いだ BTF、外から渡された BTF、捨�
 ## hooks file と lookups file を書く
 
 `--hooks-json` と `--lookups-json` の file は、`cmd/bpf-ninja` が書きます。
-file の形式は [Hooks file](../../en/inject-run.md#hooks-file) と [Lookups file](../../en/inject-run.md#lookups-file) にあります。
+file の形式は [hooks file](../inject-reference.md#hooks-file-を読む) と [lookups file](../inject-reference.md#lookups-file-を読む) の節にあります。
 
 どちらの file も、target の起動前に空の一覧で作ります。
 書き込みは `writeJSONFile` で行い、同じ directory の一時 file に書いてから rename します。

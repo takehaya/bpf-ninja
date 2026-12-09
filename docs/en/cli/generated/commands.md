@@ -4,7 +4,7 @@
 
 Run `make docs-update` to regenerate this file; `make docs-check` fails when it differs from the source.
 It is generated from the command definitions and the urfave/cli help of the source tree that contains it.
-The descriptions are the English text the CLI prints. To learn how to use a flag, start at the [documentation home](../../../README.md) and go to the page for your task.
+The descriptions are the English text the CLI prints. To learn how to use a flag, start at the [documentation home](../../README.md) and go to the page for your task.
 
 The Required column shows the Required setting in the flag metadata.
 Checks that a command makes on its input when it runs are not shown.

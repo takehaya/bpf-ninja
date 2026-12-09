@@ -73,7 +73,7 @@ type Options struct {
 	// target and every followed process have exited, with the target's status;
 	// cancelling ctx kills them all. Where the filter cannot
 	// be installed, Run logs why and stops on every syscall. See
-	// docs/en/inject-run.md for what each mode changes for the target.
+	// docs/en/inject-operations.md for what each mode changes for the target.
 	EverySyscall bool
 	// stops counts ptrace stops, for tests.
 	stops *int
