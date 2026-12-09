@@ -3,18 +3,21 @@
 // the vocabulary. The resolver:
 //
 //   - Looks up each protocol leaf in the vocabulary
-//   - Selects a dispatch constant for each adjacent (parent, child)
-//     pair, preferring Field > Sanity > NoCheck
+//   - Selects a dispatch for each adjacent (parent, child) pair: the
+//     child's Field const for that parent, else its NoCheck const
+//     (vocab.ProtocolSpec.SelectDispatchConst), else self-validation
+//     when the child's parser block rejects by default (selectDispatch)
 //   - Tracks @label assignments, auto-indexes repeated protocols
-//     without labels, and enforces the MVP 2-label-per-protocol cap
+//     without labels, and enforces the cap of MaxLabelInstancesPerProto
+//     labeled instances per protocol
 //   - Rejects unknown protocols and unknown field references
 //   - Rejects chain shapes the typing rules exclude (alternation or
 //     optional first layer, alternatives without a field dispatch,
 //     optional layers whose absence cannot be detected) and marks the
 //     predicates codegen does not emit yet
 //
-// Where-clause and capture-clause resolution live in sibling files and
-// arrive in the next commit.
+// Where-clause and capture-clause resolution live in where.go and
+// capture.go.
 package resolve
 
 import (
