@@ -24,4 +24,4 @@ XDP プログラムのない interface では、bpf-ninja 自身が XDP プロ�
 | 実装を読む | [実装を読むための案内](architecture/README.md) | [キャプチャデータパス](capture-datapath.md)、[コンパイルパイプライン](dsl-internals.md) |
 | 設計判断と測定の記録を読む | [ADR の台帳](adr/README.md) | [eBPF Workshop 2026 公開資料](../publications/ebpf_workshop_2026/README.md) |
 
-英語のページは [Documentation](../README.md) から読めます。
+英語のドキュメントは [bpf-ninja documentation](../en/README.md) から読めます。

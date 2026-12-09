@@ -97,10 +97,10 @@ The public surface is intentionally tiny. Sub-packages are exported but consider
 // kunai
 func Compile(expr string, caps codegen.Capabilities) (codegen.Output, error)
 
-// codegen — three phase-scoped groups composed into a thin aggregate.
+// codegen: three phase-scoped groups composed into a thin aggregate.
 type Capabilities struct {
     Lex  LexCaps  // parser: label reservation
-    Lang LangCaps // resolver + codegen: action atoms
+    Lang LangCaps   // resolver + codegen: action / set atom
     Host HostLayout // codegen: host packet-layout facts
 }
 
@@ -118,8 +118,7 @@ type LangCaps struct {
     // Required iff Action is non-nil.
     ActionFetcher ActionFetcher
     // SetSlots resolves a `field in @set` predicate to the R10 stack
-    // slot the filter stores the extracted field into.
-    // nil disables `in @set` atoms.
+    // slot that holds the extracted field. nil disables `in @set`.
     SetSlots SetSlotResolver
 }
 
@@ -129,8 +128,7 @@ type HostLayout struct {
     // error; an optional one compiles and reads whatever tag is left.
     VlanInMetadata bool
     // PacketStartsAtL3: the packet window begins at the network header
-    // (cgroup-skb), so the resolver warns on an `eth/...` chain root
-    // instead of on a non-eth one.
+    // (cgroup-skb), so the resolver warns on an `eth/...` chain root.
     PacketStartsAtL3 bool
 }
 

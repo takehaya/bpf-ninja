@@ -41,6 +41,7 @@
 - [raw-dump・convert・merge のオフライン処理](docs/ja/examples/offline-output.md) | 高速ダンプ後のオフライン変換・結合手順
 - [性能チューニング](docs/ja/tuning.md) | 損失の場所の測り方と、性能と診断の flag ごとの効果と代償
 - [トラブルシューティング](docs/ja/troubleshooting.md) | 起動・0 件・未完成出力などの切り分け
+- [ロード済みの program にない関数](docs/ja/attach-troubleshooting.md) | `Subprog <name> doesn't exist` などで関数に attach できないときの、availability の理由と複数対象の扱い
 
 ## Part 2: CLI・DSL リファレンス
 

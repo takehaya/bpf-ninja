@@ -45,7 +45,7 @@ parser FooParser(packet_in pkt, out foo_h hdr) {
 2. Run `go test ./pkg/kunai/...` and check that the vocabulary loads and the existing tests still pass.
 3. Run `make p4c-check` and check that the real p4c can parse it too. CI runs the same check.
 4. Add one expression to `dslEntryExprs` in `internal/program/load_dsl_test.go`, and check with `make test-bpf` that it passes the real verifier.
-5. Run `make lean-vocab` and `make docs-update`, and commit the updated `spec/lean/Kunai/VocabData.lean` and `docs/ja/cli/generated/protocols.md` with it. Both are generated from the `.p4` files, and CI checks that they match the generated output.
+5. Run `make lean-vocab` and `make docs-update`, and commit the updated `spec/lean/Kunai/VocabData.lean`, `docs/ja/cli/generated/protocols.md` and `docs/en/cli/generated/protocols.md` with it. They are all generated from the `.p4` files, and CI checks that they match the generated output.
 
 You can now write `eth/ipv4/udp/foo` in the DSL. The `dport==4444` check is emitted automatically from the dispatch const.
 
@@ -553,7 +553,7 @@ vimto -kernel :6.6 exec -- go test -v -count 1 -timeout 5m ./internal/program/ -
 make p4c-check
 
 # 6. Update the files generated from .p4 (CI gate)
-#    spec/lean/Kunai/VocabData.lean and docs/ja/cli/generated/protocols.md
+#    spec/lean/Kunai/VocabData.lean and docs/{ja,en}/cli/generated/protocols.md
 make lean-vocab
 make docs-update
 ```
@@ -569,7 +569,7 @@ Here is the checklist before release:
 - [ ] `make p4c-check` passes
 - [ ] `make lean-vocab` and `make docs-update` have been run, and the generated diff is committed
 - [ ] Following the style of the existing .p4 files, comments cite the RFCs or 3GPP documents that are the sources of the identifying values and the layout
-- [ ] The protocol is added to the protocol list in `docs/ja/dsl-usage.md`
+- [ ] The protocol is added to the protocol lists in `docs/ja/dsl-usage.md` and `docs/en/dsl-usage.md`
 
 `WantInsns` in `internal/program/filterset_test.go` pins instruction counts and is updated only when the codegen itself changes. If adding a vocabulary alone moves an existing pin, it is an unintended side effect; find out why.
 

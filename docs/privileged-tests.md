@@ -21,7 +21,7 @@ the complete DSL suite, plus tracing read-window tests with variable headers.
 The matrix also sets `KUNAI_VERIFIER_STRICT=1`, so `TestVerifierStats` fails
 when a probe's processed instruction count exceeds 1.5 times its per-kernel
 baseline or the kernel has no baseline; the host profile only logs the numbers
-(see docs/ja/adr/0003-mask-bpf-loop-cursor.md).
+(see docs/en/adr/0003-mask-bpf-loop-cursor.md).
 
 After the Go suites and their audit, both profiles build and run the
 [follow scenario](../scripts/test/follow/README.md): a loader under

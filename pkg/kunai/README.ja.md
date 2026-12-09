@@ -97,7 +97,7 @@ public surface は意図的に最小です。サブパッケージは export さ
 // kunai
 func Compile(expr string, caps codegen.Capabilities) (codegen.Output, error)
 
-// codegen — フェーズ別の 3 グループを束ねる薄い集約体。
+// codegen: フェーズ別の 3 グループを束ねる薄い集約体。
 type Capabilities struct {
     Lex  LexCaps    // parser: label の予約
     Lang LangCaps   // resolver + codegen: action / set atom

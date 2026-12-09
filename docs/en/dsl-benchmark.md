@@ -100,7 +100,7 @@ sudo ip link set dev veth0 xdp obj scripts/test/xdp_pass.o sec xdp
 ```bash
 # pktgen (kernel module, lower level)
 sudo modprobe pktgen
-# write the send profile under /proc/net/pktgen/* (omitted; see the manual page)
+# write the send profile under /proc/net/pktgen/* (see the manual page for the steps)
 
 # simpler (run iperf3 inside the netns)
 sudo ip netns exec testns iperf3 -s &

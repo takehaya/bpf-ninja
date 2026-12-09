@@ -47,23 +47,27 @@ func (c *pmCtx) emitSelfLoop(state *vocab.ParseState, stateIdx int) (asm.Instruc
 
 // canFallbackToBulkAdvance reports whether the multi-state-loop
 // entry at stateIdx can be lowered as a single-shot bulk advance
-// instead of a bpf_loop walk. Two conditions must hold:
+// instead of a bpf_loop walk. All of these must hold:
 //
-//  1. The entry's select uses a counter key (1-key counter or 2-key
-//     counter+lookahead). Lookahead-only walks (Mechanism 7 TCP
-//     options) need iter-level kind dispatch and have no static
-//     bulk-skip equivalent.
-//  2. No options for this layer are queried by the program. When
+//  1. The entry's select has a counter key (SelectKeyCounterIsZero),
+//     alone or next to a lookahead key. Lookahead-only walks
+//     (Mechanism 7, TCP options) need a kind dispatch on every
+//     iteration and have no static bulk-skip equivalent.
+//  2. The program does not read `<layer>.options.valid`, which needs
+//     the outcome of the walk.
+//  3. If this entry is the loop whose region faults reject
+//     (ProtocolSpec.FailsRegionFault), the walk is an aux-stack walk
+//     (srv6 segments), whose re-anchor already rejects those faults.
+//  4. No options of this layer are queried:
 //     `len(c.queried.optionDemand(c.layer)) == 0` (push count slots do
-//     not count: nothing records a position for them), no per-option
-//     position recording is needed, so the bpf_loop's only job is to advance
-//     R4 past the trailer — which the bulk-advance path does in
-//     ~10 insns instead of dragging in a bpf_loop subprogram and
-//     its 32-iter verifier exploration.
+//     not count: nothing records a position for them). Then no
+//     per-option position is recorded, and the walk's only job is to
+//     advance R4 past the trailer, which the bulk advance does without
+//     a bpf_loop subprogram and its verifier exploration.
 //
-// This is the demand-driven escape hatch that lets ipv4.p4 stay on
-// Mechanism 8 without blowing the 1M-insn verifier limit on chains
-// like `eth/ipv4/udp/gtp/...` where ipv4 options aren't queried.
+// This is the demand-driven path that keeps ipv4.p4 on Mechanism 8
+// without exceeding the verifier's 1M-instruction limit on chains like
+// `eth/ipv4/udp/gtp/...` where no ipv4 option is queried.
 func (c *pmCtx) canFallbackToBulkAdvance(stateIdx int) bool {
 	state := c.machine.States[stateIdx]
 	sel := state.Trans.Select

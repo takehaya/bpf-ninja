@@ -248,7 +248,7 @@ push する state が 1 つで戻る遷移があり、`MAX_DEPTH` を宣言し�
 | ファイル | 作るコマンド | 確かめる CI |
 |---|---|---|
 | `spec/lean/Kunai/VocabData.lean` | `make lean-vocab` が `spec/lean/gen/vocab2lean` を実行します。 | `.github/workflows/lean-spec.yml` |
-| `docs/ja/cli/generated/protocols.md` | `make docs-update` | `cmd/bpf-ninja` の `TestDocumentation` で、`make docs-check` はこの試験だけを走らせます。 |
+| `docs/{ja,en}/cli/generated/protocols.md` | `make docs-update` | `cmd/bpf-ninja` の `TestDocumentation` で、`make docs-check` はこの試験だけを走らせます。 |
 
 `vocab2lean` は loader の出力から Lean の vocab を書くので、Lean の仕様が `.p4` からずれません。
 

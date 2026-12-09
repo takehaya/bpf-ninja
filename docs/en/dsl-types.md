@@ -177,6 +177,8 @@ The implementation is TokColon in `lexer/lexer.go`, the slice branch of `parser/
 | Hexadecimal (`0x` prefix) | `0xff`, `0xc0a80101` |
 | Negative (`-` prefix) | `-1`, `-128` |
 
+The hexadecimal prefix can also be written `0X`. A run of two or more digits that starts with `0` is read as octal, so `010` is 8 and `09` is an error.
+
 At parse time the range is `[-2⁶³, 2⁶⁴)`. A numeric literal outside it is a parser error. This holds in an `Int<128>` context (such as `ipv6.src`) too.
 
 Write a value of 2⁶⁴ or more as the typed literal `int<128>(n)` (D-038). `n` is decimal in `[0, 2¹²⁸)`, written without spaces.
@@ -539,11 +541,13 @@ A literal whose implicit width differs from the width of the field is rejected.
 | `ipv4.dst == fe80::1` | ❌ the IPv6 literal is Int<128>, ipv4.dst is Int<32> → width mismatch |
 | `tcp.dport == aa:bb:cc:dd:ee:ff` | ❌ the MAC literal is Int<48>, tcp.dport is Int<16> → width mismatch |
 | `ipv4.dst == fe80::/64` | ❌ CIDR6 (for Int<128>), ipv4.dst is Int<32> → AF mismatch |
-| `tcp.dport == XDP_DROP` | ❌ Action and Int<16> → kind mismatch |
+| `tcp.dport == XDP_DROP` | ❌ `XDP_DROP` in a value position is not read as an Action literal; the parser rejects it |
 | `ipv6.dst[64:128] == fc00::2` | ❌ the IPv6 literal is Int<128>, the sliced ipv6.dst[64:128] is Int<64> → width mismatch |
 | `ipv6.dst[96:128] == 10.0.0.1` | ✅ the sliced width Int<32> matches the IPv4 literal |
 
 The width of a field is its width after the slice of §3.4 is applied (T-FieldSlice). The `==` of a bracket predicate and each element of `in [...]` follow the same rule: `ipv6[dst[64:128] == fc00::2]` is rejected, and `ipv6[dst[96:128] == 10.0.0.1]` passes.
+
+An Action literal can be written only in the form `action == NAME`. In a where clause, `tcp.dport == XDP_DROP` gives `field path "XDP_DROP" must be qualified (e.g. 'ipv4.src' or '<label>.<field>')`; in a bracket predicate, `tcp[dport == XDP_DROP]` gives an error that starts with `predicate value cannot be a bare identifier "XDP_DROP"`.
 
 Since §3.2 absorbs IP and MAC into Int<N>, the rule could simply say that equal widths are fine. The resolver instead uses the kind that the literal parser recognized (IPv4, IPv6 or MAC) to give a more helpful error message, such as `IPv4 address literal needs a bit<32> field; tcp.dport is bit<16>`.
 

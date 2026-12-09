@@ -487,7 +487,7 @@ fexit の `buildGatedExitInsns` は次の順で動きます。
 4. `buildFilterBody` で出口の式を評価します。
 5. `emitTagBarrier` で出口の tag を調べ、続けて hold の tag も同じ map で調べます。
 6. `--emit exit` でなければ `holdCopyErr` を調べ、0 以外なら `copy_fail` に数えます。
-7. packet id を `CPU 番号 << packetIDCPUShift | holdSeq` として作ります。`packetIDCPUShift` は 48 です。
+7. packet id を `cpu << packetIDCPUShift | seq` として作ります。`cpu` は CPU 番号、`seq` は hold の slot の `holdSeq` の位置にある通し番号で、`packetIDCPUShift` は 48 です。
 8. `--emit` に従って record を書きます。`captureFromHold` が hold から `mode` 0 の入口の record を書き、`captureWithRingbuf` が `mode` 1 の出口の record を書きます。
 
 identity は `Hook.Identity` が読む値で、同じ呼び出しの入口と出口で変わりません。

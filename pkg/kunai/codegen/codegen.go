@@ -305,8 +305,11 @@ const dslReject = "dsl_reject"
 //     dispatch). Only the layers that need a
 //     slot take one, so 36 slots are available to a filter in total;
 //     planStack refuses a filter that needs more.
-//   - host: any subset of [-1, KunaiStackTop+1]; bpf-ninja uses -48
-//     for the saved tracing args pointer.
+//   - host: any subset of [-1, KunaiStackTop+1]. Across a DSL filter
+//     bpf-ninja keeps -8, -12 and -48 (the saved tracing args pointer)
+//     live and builds the DSL packet-set key in [-40, -24)
+//     (internal/program/setslots.go); the stack table in
+//     internal/program/program.go lists every host slot.
 //
 // The host may additionally use slots at or below this line *strictly
 // before* jumping into the filter (temporal reuse): bpf-ninja's set

@@ -76,7 +76,7 @@ value-list     ::= '[' alternative (',' alternative)* ']'
 alternative    ::= value | integer '..' integer              (* 範囲は両端含む、`in` 専用 *)
 set-name       ::= [a-z] [a-z0-9_]*                        (* --set NAME= で宣言した集合 *)
 flag-name      ::= [A-Z] [A-Z0-9_]*
-integer        ::= '-'? ('0x' [0-9a-fA-F]+ | [0-9]+)        (* 値域: [-2^63, 2^64) *)
+integer        ::= '-'? ('0' [xX] [0-9a-fA-F]+ | [0-9]+)    (* 値域: [-2^63, 2^64)。0 で始まる 2 桁以上は 8 進 *)
 ipv4           ::= INT '.' INT '.' INT '.' INT              (* 各 INT: 0..255、zero-prefix 拒否 *)
 ipv4-cidr      ::= ipv4 '/' INT                             (* INT: 0..32、host bits ゼロ必須 *)
 ipv6           ::= (* RFC 4291 形式、zone id (%xxx) 拒否、bracket 拒否 *)
@@ -101,6 +101,7 @@ Op の仕様は次のとおりです。
 `in` の仕様は次のとおりです。
 - `field in [...]` は alternative のどれか 1 つに一致すれば true です。alternative には値 (整数、IPv4 / IPv6 / MAC、CIDR) と範囲 `lo..hi` を混ぜて書けます。
 - 範囲 `lo..hi` は両端を含みます。両端は 0 以上 2^64 未満の整数で、負数とアドレスは範囲の端に書けません。そのため 128 bit の field では、2^64 以上の値を含む範囲は書けません。
+- 範囲の両端は、Go の `strconv.ParseUint` の基数 0 の規則で読みます。`integer` の書き方に加えて、`0b` の 2 進、`0o` の 8 進、数字の間の `_` も受け付けます。たとえば `[dport in [1_000..0x7d0]]` は 1000 から 2000 までです。
 
 `has` は parser が受け付けますが、codegen が対応していないので `ErrNotImplemented` になります。flag は where 節で `tcp.flags & 0x12 == 0x12` のように bitwise `&` で検査します ([`dsl-types.md §6.1`](./dsl-types.md#61-算術演算-----------))。
 
