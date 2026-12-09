@@ -212,6 +212,7 @@ func TestFollowDocumentationDescribesScopeAndDeadline(t *testing.T) {
 		},
 		"../../README.md":                      {"holds each load for at most one second"},
 		"../../docs/ja/architecture/README.md": {"1 回のロードにつき最大 1 秒間 loader を止めておく"},
+		"../../docs/en/architecture/README.md": {"holds that load for at most one second"},
 	} {
 		contents, err := os.ReadFile(path)
 		if err != nil {
