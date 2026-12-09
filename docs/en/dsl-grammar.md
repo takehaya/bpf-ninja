@@ -76,7 +76,7 @@ value-list     ::= '[' alternative (',' alternative)* ']'
 alternative    ::= value | integer '..' integer              (* range includes both ends; `in` only *)
 set-name       ::= [a-z] [a-z0-9_]*                        (* a set declared with --set NAME= *)
 flag-name      ::= [A-Z] [A-Z0-9_]*
-integer        ::= '-'? ('0' [xX] [0-9a-fA-F]+ | [0-9]+)    (* range: [-2^63, 2^64); two or more digits starting with 0 are octal *)
+integer        ::= '-'? ('0' [xX] [0-9a-fA-F]+ | '0' [oO] [0-7]+ | [0-9]+)    (* range: [-2^63, 2^64); no 0 before other decimal digits *)
 ipv4           ::= INT '.' INT '.' INT '.' INT              (* each INT: 0..255, no leading zeros *)
 ipv4-cidr      ::= ipv4 '/' INT                             (* INT: 0..32, host bits must be zero *)
 ipv6           ::= (* RFC 4291 form; zone id (%xxx) and brackets rejected *)
@@ -101,7 +101,8 @@ Operators:
 `in`:
 - `field in [...]` is true when the field matches any one of the alternatives. You can mix values (integers, IPv4, IPv6, MAC, CIDR) and ranges `lo..hi` in one list.
 - A range `lo..hi` includes both ends. Both ends are integers from 0 to below 2^64; negative numbers and addresses cannot be range ends. On a 128-bit field you therefore cannot write a range that contains values of 2^64 or more.
-- The range ends are read with the base-0 rules of Go's `strconv.ParseUint`. Besides the `integer` spellings, they accept binary with `0b`, octal with `0o`, and `_` between digits. For example, `[dport in [1_000..0x7d0]]` covers 1000 to 2000.
+- Octal is written with the `0o` prefix. A decimal number with a leading zero, such as `010`, is an error, because it reads as 10 to some and as 8 to others.
+- Besides the `integer` spellings, the range ends accept binary with `0b` and `_` between digits. For example, `[dport in [1_000..0x7d0]]` covers 1000 to 2000.
 
 The parser accepts `has`, but the code generator does not support it and returns `ErrNotImplemented`. Test flags in the where clause with bitwise `&`, as in `tcp.flags & 0x12 == 0x12` ([`dsl-types.md §6.1`](./dsl-types.md#61-arithmetic-operators-----------)).
 

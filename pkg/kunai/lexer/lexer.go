@@ -15,7 +15,6 @@ package lexer
 import (
 	"fmt"
 	"math/big"
-	"strconv"
 	"strings"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
@@ -242,16 +241,24 @@ func (l *Lexer) readInt(pos ast.Position) (Token, error) {
 			l.advance()
 		}
 	} else {
+		// 0o octal, only when a digit follows: `0or` stays `0` and `or`.
+		if l.pos+2 < len(l.src) && l.src[l.pos] == '0' && (l.src[l.pos+1] == 'o' || l.src[l.pos+1] == 'O') && l.src[l.pos+2] >= '0' && l.src[l.pos+2] <= '9' {
+			l.advance()
+			l.advance()
+		}
 		for l.pos < len(l.src) && l.src[l.pos] >= '0' && l.src[l.pos] <= '9' {
 			l.advance()
 		}
 	}
 	text := string(l.src[start:l.pos])
-	v, err := strconv.ParseUint(text, 0, 64)
+	v, err := parseUint(text)
 	if err != nil {
+		if l.atNetworkLiteral(start) {
+			return Token{Kind: TokInt, Text: text, Pos: pos}, nil
+		}
 		// 128 bits are at most 39 decimal digits; a longer run is not worth
 		// parsing for the hint.
-		if len(text) <= 40 {
+		if len(text) <= 40 && !bareLeadingZero(text) {
 			if b, ok := new(big.Int).SetString(text, 0); ok && b.BitLen() <= 128 {
 				return Token{}, l.syntaxErr(pos, "integer literal %s exceeds 64 bits; write int<128>(%s) for a wider value", text, b)
 			}
@@ -259,6 +266,26 @@ func (l *Lexer) readInt(pos ast.Position) (Token, error) {
 		return Token{}, l.syntaxErr(pos, "invalid integer literal %q: %v", text, err)
 	}
 	return Token{Kind: TokInt, Text: text, Int: v, Pos: pos}, nil
+}
+
+// atNetworkLiteral reports whether the value-mode run at start is an address
+// literal. The parser lexes a where operand structurally and then re-reads an
+// address in value mode (tryNetworkLiteral), so the leading digits of one
+// need not be an integer: `08:00:27:00:00:01` starts with "08".
+func (l *Lexer) atNetworkLiteral(start int) bool {
+	end := start
+	for end < len(l.src) && isValueByte(l.src[end]) {
+		end++
+	}
+	v, err := classifyValue(string(l.src[start:end]), ast.Position{})
+	if err != nil {
+		return false
+	}
+	switch v.Kind {
+	case ast.ValIPv4, ast.ValIPv6, ast.ValMAC, ast.ValCIDR:
+		return true
+	}
+	return false
 }
 
 // widePrefix opens the one typed literal form, `int<128>(n)`.

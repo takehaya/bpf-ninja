@@ -112,7 +112,7 @@ eth[dst==de:ad:be:ef:00:01]/ipv4/tcp               # MAC address
 
 The supported operators are `==`, `!=`, `<`, `<=`, `>` and `>=`.
 
-Values are integer literals (decimal / hexadecimal with `0x`), IPv4 (`10.0.0.1`), IPv4 CIDR (`10.0.0.0/8`), IPv6 (`fe80::1`), IPv6 CIDR (`2001:db8::/32`) and MAC (`de:ad:be:ef:00:01`).
+Values are integer literals (decimal / hexadecimal with `0x` / octal with `0o`), IPv4 (`10.0.0.1`), IPv4 CIDR (`10.0.0.0/8`), IPv6 (`fe80::1`), IPv6 CIDR (`2001:db8::/32`) and MAC (`de:ad:be:ef:00:01`).
 
 Every literal supports `==` / `!=`. Ordered comparisons (`<`, `<=`, `>`, `>=`) work with integer literals and with IPv4 / IPv6 / MAC address literals. An address is compared as the unsigned integer read from its bytes on the wire, so `ipv4[src >= 128.0.0.0]` matches addresses with the top bit set. CIDRs support only `==` / `!=`. Address literals in a `where` clause support only `==` / `!=`; write ordered comparisons there with an integer literal such as `int<128>(n)`.
 
