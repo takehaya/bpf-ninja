@@ -1,10 +1,10 @@
 # DSL benchmark methodology
 
-What this page is: a comparison methodology. Do not read the example output and past measurements here as current performance figures.
+This page is a comparison methodology. Do not read the example output and past measurements here as current performance figures.
 [Overall structure and module map](architecture/README.md) · [ADR index](adr/README.md)
 
-This is the procedure for comparing bpf-ninja's default DSL with legacy cbpfc (the tcpdump syntax of `--cbpf`).
-The example output on this page is reference data from when it was taken, not a measurement on the current environment.
+This is the procedure for comparing bpf-ninja's default DSL with legacy cbpfc, the tcpdump syntax of `--cbpf`.
+The example output on this page is reference data from the time it was taken, not a measurement on the current environment.
 
 Measuring the cbpfc side needs a build with `enable_libpcap`. The default build turns `--cbpf` into an error and prints no `cbpfc/` lines in the Go benchmarks. Build the binary with `make build-libpcap`, and pass `-tags enable_libpcap` to the Go benchmarks. Both need a C compiler and libpcap-dev.
 
@@ -16,7 +16,7 @@ Measure the three axes separately. Mixing them makes it hard to tell where a cos
 |---|---|---|
 | Compile time | μs for `kunai.Compile` / cbpfc to turn one filter expression into eBPF instructions | Startup latency (not the hot path) |
 | Emitted instructions | The number of instructions the filter emits (broken down into main + bpf2bpf callbacks) | Verifier time and the warm-up before pcap capture starts |
-| Per-packet PPS | Packets per second while the filter runs in the kernel | The real hot path, and the figure that matters |
+| Per-packet PPS | Packets per second while the filter runs in the kernel | The hot path, and the figure that matters |
 
 Axes A and B come from go test -bench (`internal/program/bench_test.go`). Axis C needs a kernel and a network load generator, so it is set up separately.
 
@@ -136,7 +136,7 @@ The expected trends are:
 | No filter (A) | 100% | Baseline (XDP_PASS + xdp_output copy) |
 | cbpfc (B) | 95-99% | Filter evaluation is linear, a dozen or so instructions |
 | DSL (C, simple chain) | 90-98% | Bounds checks and dispatch for each layer mean more instructions than cbpfc, but the verifier applies comparable optimizations |
-| DSL (C, bpf_loop chain) | 70-90% | ~15 instructions per bpf_loop callback plus the helper call overhead (~80 instructions of overhead for 4 MPLS labels) |
+| DSL (C, bpf_loop chain) | 70-90% | ~15 instructions per bpf_loop callback plus the helper call overhead (~80 instructions for 4 MPLS labels) |
 
 Look at the values relative to the baseline. Absolute pps easily differs by a factor of two with the CPU, NIC, kernel version and the optimization level of the XDP target.
 
@@ -161,7 +161,7 @@ These are the typical cases in which the DSL looks heavier than cbpfc on axis C:
 ## Common benchmark pitfalls
 
 - Do not mix environments with different uname -r. bpf_loop needs 5.17+; on older kernels, loading a DSL chain fails outright.
-- A filter reads only the first `ScratchBufSize` (512 bytes) of the packet. See [`dsl-usage.md`](./dsl-usage.md) for how each host handles this. Keep in mind that the capture size and the range the filter evaluates are separate. The prefix length copied to the per-CPU map is another setting, controlled by `MaxCapLen`.
+- A filter reads only the first `ScratchBufSize` (512 bytes) of the packet. See [`dsl-usage.md`](./dsl-usage.md) for how each host handles this. The capture size and the range the filter evaluates are separate. The prefix length copied to the per-CPU map is another setting, controlled by `MaxCapLen`.
 - veth environments are sensitive to GRO/GSO, so make them uniform with `ethtool -K vethX gso off tso off gro off`.
 - Check with `mpstat` that the load source (pktgen/iperf3) is limited by the NIC and not by the CPU.
 - Check that writing to the same pcap file is not limiting on IO. Point it at `-w /dev/null`, or cut it short with `-c 100` or similar.
@@ -171,9 +171,9 @@ These are the typical cases in which the DSL looks heavier than cbpfc on axis C:
 When you want to write a report with numbers under `docs/ja/`, put it together like this:
 
 - Fix the environment (kernel uname -r, CPU, NIC, bpf-ninja commit) at the top.
-- On the same hardware, interleave the cbpfc/DSL/baseline measurements instead of running them in sequence (to reduce thermal drift).
+- On the same hardware, interleave the cbpfc/DSL/baseline measurements instead of running them in sequence. This reduces thermal drift.
 - Give the standard deviation / 95% CI. A number from a single run is not reliable.
-- List only equivalent filter expressions side by side (expressions only the DSL can write go in a separate table).
+- List only equivalent filter expressions side by side. Expressions only the DSL can write go in a separate table.
 
 The numbers are specific to the environment, so this document keeps only the procedure; measured reports are easier to maintain in separate files (`docs/ja/benchmarks/<date>-<hwtag>.md`).
 

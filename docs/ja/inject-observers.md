@@ -15,7 +15,7 @@ observer を書くのは、CLI では結果を得られないときです。
 | `arg:untrusted` を知らない kernel で hook を使う | [arg:untrusted のない kernel でロードする](#arguntrusted-のない-kernel-でロードする) |
 
 packet の byte 列と長さを取るには、bpf-ninja の capture を使ってください。
-例のプログラムと rule は [例で一通りの流れを確かめる](inject-run-guide.md#例で一通りの流れを確かめる) のものを使います。
+例のプログラムと rule には、[例で一通りの流れを確かめる](inject-run-guide.md#例で一通りの流れを確かめる) のものを使います。
 
 ## CLI で足りるかを先に確かめる
 
@@ -44,7 +44,7 @@ capture の使い方は [生成した hook で packet を取る](inject-hook-cap
 ## observer を hook に attach する
 
 `inject-run` は observer を attach しません。
-observer の側で、次の手順を行います。
+observer の側で、次の手順を踏みます。
 
 1. [hooks file](inject-reference.md#hooks-file-を読む) の `prog_id` でプログラムを開きます。
 2. fentry プログラムを、hook の名前を指定して attach します。
@@ -126,7 +126,7 @@ build と実行の command は [examples/inject-walkthrough](../../examples/inje
 
 ### trace を読む
 
-次の trace は、loader の最初の実行の後に observer を開始したときのものです。
+次の trace は、loader を最初に実行した後に observer を開始したときのものです。
 最初の実行は 64 byte の packet で、queue の 1 つ目の slot を埋めています。
 
 ```
@@ -199,7 +199,7 @@ hook=ninja_seen_peek site=11 calls=4 failures=4
 
 ### 失敗した呼び出しに CPU ID を付ける
 
-[conditional.c](../../examples/inject-observers/bpf/conditional.c) は、同じ 3 つの hook に attach し、push、pop、peek の失敗した呼び出しについて event を出します。
+[conditional.c](../../examples/inject-observers/bpf/conditional.c) は、同じ 3 つの hook に attach します。push、pop、peek の失敗した呼び出しについて event を出します。
 失敗だけを選ぶことは `--arg-filter` でもできます。
 この observer は、選んだ event に `bpf_get_smp_processor_id()` の値を加えます。これは `--arg-echo` では得られません。
 ring buffer の領域を reserve する前に、kernel の中で `status` の符号付きの下位 32 bit を調べます。
@@ -297,7 +297,7 @@ hooks file には、call hook ごとに `arg_reg`、`arg_type`、`arg_size`、`r
 observer は次のように読みます。
 
 - それぞれの引数を `bpf_get_func_arg` で `u64` として読みます。`site` が引数 1 で、hook が `arg` を持てばその次が `arg`、最後が `ret` です。
-- `arg` は、呼び出しが終わった時点の呼び出し先の引数の address です。`bpf_probe_read_kernel` で `arg_size` byte を読みます。
+- `arg` は、呼び出しが終わった時点における呼び出し先の引数の address です。`bpf_probe_read_kernel` で `arg_size` byte を読みます。
 - scalar の `ret` は結果そのものです。hooks file に `ret_size` があるときは、下位のその byte 数だけが結果です。`ret_signed` が true なら符号拡張します。
 - pointer の `ret` は、呼び出しが失敗したとき NULL です。その先には `ret_type` が示す kernel の構造体があり、field を `bpf_probe_read_kernel` で読みます。
 - pointer を持つ hook と、`arg` に型を付けられない hook は、`arg:untrusted` の下で `const void *` の pointer を取ります。その tag を知らない kernel と `static_untrusted` を指定した rule では、static になります。
@@ -311,11 +311,11 @@ observer は次のように読みます。
 
 - `BPF_F_RDONLY_PROG` または `BPF_F_WRONLY_PROG` の map の lookup hook です。
 - value に `bpf_spin_lock`、`bpf_timer`、kptr などの field を持つ map の lookup hook です。
-- key または value が読み取り専用の map の value の中を指す可能性のある hook です。
+- key または value が読み取り専用である map の value の中を指す可能性のある hook です。
 - callback の中に site を持つ hook のうち、key が callback 自身の stack でないもの、または update の value が callback 自身の stack でないものです。
 - generic の `HOOK_any` の hook と dispatch hook です。
 
-この tag を知らない kernel は、global の形のこれらの hook を拒否します。
+この tag を知らない kernel は、global の形をとるこれらの hook を拒否します。
 `inject-run` は次のように形を決めます。
 
 - 既定では、実行ごとに 1 回、最小の probe プログラムをロードして tag を検査します。
@@ -338,6 +338,6 @@ static な hook の observer は、`ctx` を含むすべての引数を `u64` �
 
 ## BTF のない map に型を補う
 
-loader が BTF なしで map を作ると、hook は key と value を型のない byte 列として渡し、`value->identity` のような member の filter は失敗します。
+loader が BTF なしで map を作ると、hook は key と value を型のない byte 列として渡します。`value->identity` のような member の filter は失敗します。
 loader の ELF に key と value の型があれば、rule の `map_btf` で hook に型を補えます。
 設定と拒否の条件は [Loader の ELF から map の型を補う](inject-map-types.md) を参照してください。
