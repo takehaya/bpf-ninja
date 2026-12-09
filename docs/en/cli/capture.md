@@ -1,0 +1,247 @@
+# Choose the capture point and the target
+
+This page explains how to choose where packets are captured (the capture point) and which program to observe (the target).
+For the required environment and the supported hooks, see [Modes in the README](../../../README.md#modes).
+To try everything from setup to stop, use the [isolated capture recipe](../examples/capture-recipes.md).
+The `eth0`, program IDs and function names in the examples are placeholders.
+Look up the real values with `--list-progs` and `--list-funcs`.
+
+## Try the smallest example
+
+```sh
+sudo bpf-ninja -i eth0 -c 10 -w first.pcap 'eth/ipv4/tcp[dport==443]'
+```
+
+This captures 10 packets to TCP port 443 at the entry of the XDP program attached to interface `eth0`, and writes them to `first.pcap`.
+Without `-w`, bpf-ninja writes pcap-ng to standard output.
+
+## Choose the capture point
+
+| Flag | Where it attaches | When to use it |
+|---|---|---|
+| `--mode entry` (default) | Entry of an existing program (fentry) | See the packet just as the program receives it |
+| `--mode exit` | Exit of an existing program (fexit) | See the return value (`where action == ...`) or the packet after the program rewrote it |
+| `--mode entry EXPR --mode exit EXPR` | Both entry and exit | Capture only the packets that match both conditions. See [Capture packets that match at entry and exit](gated-capture.md) |
+| `--mode xdp` | bpf-ninja itself becomes the XDP program of the interface | Capture on an interface that has no XDP program |
+
+entry and exit need a target program with BTF that is already running.
+bpf-ninja detects the hook kind (XDP, tc, cgroup-skb or netfilter) from the target.
+`--mode tc-entry` and `--mode tc-exit` are deprecated aliases.
+They print a warning and behave as `entry` and `exit`.
+
+## Specify the target
+
+| Flag | Meaning |
+|---|---|
+| `-i IFACE`, `--interface IFACE` | The XDP program attached to the interface |
+| `-p ID`, `--prog-id ID` | A program ID. You can give it more than once |
+| `--cgroup PATH` | The cgroup-skb programs attached to a cgroup v2 path (ingress and egress) |
+| `-i IFACE --prog-name NAME` | Select a program reachable from the interface by name. You can give it more than once |
+| `--func NAME` | Target a `__noinline` subfunction instead of the entry function. You can give it more than once |
+
+Give exactly one of `-i`, `-p` and `--cgroup`.
+Flags that take several values, such as `-p`, `--prog-name` and `--func`, do not accept comma-separated values. Repeat the flag for each value, as in `-p 1610 -p 1611`.
+
+Each hook kind has its own points to watch.
+
+- Specify a tc target with `-p ID`. There is no option that looks up a tc program from an interface.
+- In tc, the kernel moves the outer VLAN tag into skb metadata before it runs the program. For how to write filters on the tag, and for `--tc-vlan-reinsert`, see [VLAN tags in tc](../dsl-usage.md#vlan-tags-in-tc).
+- At a cgroup-skb target, the packet starts at the network header (L3) and has no Ethernet header. Start the filter expression with `ipv4/...` or `ipv6/...`. An expression that starts with `eth/...` prints a warning and reads the wrong offsets. The pcap-ng link type is LINKTYPE_RAW, and Wireshark and tcpdump tell IPv4 from IPv6 by the leading version field.
+- netfilter targets need Linux 6.4 or later and are specified with `-p ID`. As with cgroup-skb, the packet starts at L3. You can filter the exit verdict with `where action == NF_DROP` or `where action == NF_ACCEPT`. The kernel limits the return value of a netfilter BPF program to these two, so they cover every verdict.
+
+### Target a freplace program
+
+You can also give an attached freplace program (`BPF_PROG_TYPE_EXT`) with `-p <EXT_ID>`.
+`-p <dispatcher_ID> --list-progs` shows the freplace children.
+bpf-ninja chooses how to read the packet and the action names from the type of the replaced program, and probes and looks up BTF in the EXT itself.
+An EXT that is not attached is rejected.
+
+```bash
+sudo bpf-ninja -p <EXT_ID> --mode entry 'eth/ipv4' --mode exit 'eth/ipv4' --emit both -w ext.pcap
+sudo bpf-ninja -p <EXT_ID> --list-params
+```
+
+- When the entry of the EXT has integer arguments after ctx, such as `orig_ret`, you can use `--arg-filter`, `--list-params` and `--arg-echo` without `--func`.
+- A probe on a stub that has been replaced is rejected, and the error names the EXT ID to give instead.
+- In a program that has freplace links, probes on its other global subfunctions are also rejected by default. `--allow-dispatcher-slot` lifts this, but such a probe can make a later freplace fail with `EBUSY`.
+- The list of links is a snapshot taken when bpf-ninja reads it. If attachments change at the same time, the kernel can return an attach error. Read the list again in that case.
+
+## Start and stop
+
+These flags set the output, the number of packets after which to stop, and how much detail to print.
+
+| Flag | Meaning |
+|---|---|
+| `-w PATH`, `--write PATH` | Write pcap-ng to PATH. Without it, bpf-ninja writes one pcap-ng stream to standard output. Shards and the merged file are explained in [Output and capture completion](output.md) |
+| `-c N`, `--count N` | Stop after capturing N packets. 0 means no limit and is the default |
+| `-v`, `--verbose` | Print more detail, such as the attached targets, to stderr |
+
+Send packets after bpf-ninja prints `capturing (...)...`.
+When you stop with Ctrl-C or `-c N`, bpf-ninja prints a summary and writes the final pcap.
+Packets that do not match the filter do not count, so stop a test that checks for non-matches by hand.
+For what to check after a stop, see [Output and capture completion](output.md#what-to-check-after-a-stop).
+
+## Attach directly to an interface with `--mode xdp`
+
+Normally bpf-ninja is an observer that attaches fentry/fexit to an existing XDP program.
+With `--mode xdp`, bpf-ninja itself attaches to the interface as an XDP program.
+
+```bash
+# Capture only TCP/443 and pass everything else (XDP_PASS)
+sudo bpf-ninja --mode xdp -i eth0 "eth/ipv4/tcp[dport==443]"
+
+# Capture all UDP
+sudo bpf-ninja --mode xdp -i eth0 "eth/ipv4/udp"
+
+# Use tcpdump syntax with --cbpf (needs a build with enable_libpcap)
+sudo bpf-ninja --cbpf --mode xdp -i eth0 "tcp port 443"
+```
+
+- Matching packets are written to the per-CPU ringbuf.
+- The return value is `XDP_PASS` by default.
+  With `--bench-drop`, bpf-ninja returns `XDP_DROP` for every packet, matching or not. This is only for an isolated benchmark environment.
+- bpf-ninja does not start on an interface that already has an XDP program.
+  It stops with the error `error: interface eth0 already has XDP program (id=42, mode=driver); use --mode entry to observe it via fentry, or detach the existing program first`.
+- `-i` is required.
+  `-p`, `--prog-name`, `--cgroup`, `--func`, `--arg-filter`, `--site`, `--hooks-json` and `--list-*` cannot be combined with it.
+- `--rx-hwts` (the NIC hardware timestamp) works only with `--mode xdp`.
+  Where the kfunc is not available, bpf-ninja prints a warning and falls back to the software time.
+  When it uses the kfunc, bpf-ninja loads its XDP program bound to the target interface.
+- [`--record`](../inject-hook-capture.md) cannot be used.
+- In the raw-dump record metadata, the mode value is 2. entry is 0 and exit is 1.
+
+`--mode xdp` can load both DSL and `--cbpf` filters.
+The filter runs directly on the packet, so reads at variable offsets are bounds-checked against the end of the packet.
+You can use IPv4 and IPv6 chains, dispatch with IPv6 as the parent (`eth/ipv6/ipv6/tcp`, `eth/ipv4/ipv6/tcp`), repeats such as `ipv4{1,2}` and `ipv6{1,2}`, the optional words of gre, alternation, quantifiers, the capture clause and the where clause.
+IPv6 extension header values are kept on the stack, so `--mode xdp` passes the received frame through unchanged.
+
+## Attach to several programs and functions
+
+You can give both `-p` and `--func` more than once.
+Each `--func` attaches to every given program that has the function in its BTF and in its loaded `func_info`.
+Without `--func`, bpf-ninja attaches to the entry function of each program.
+
+| Situation | Behavior |
+|---|---|
+| The function name is missing from the BTF of some programs | Those programs are skipped without a warning |
+| The function name is in the BTF of no program | Error |
+| With several function names or several programs, a target has a BTF FUNC but is missing from `func_info`, or is an external declaration | It is skipped with a warning that gives the reason, and the count is printed to stderr |
+| With one program and one function name, the function cannot be used | Fails with a detailed explanation |
+| Every target was skipped | Fails and prints a link to the troubleshooting page |
+
+To narrow down the problem, see [Investigate subprog errors](../troubleshooting.md#investigate-fentryfexit-subprog-errors).
+
+- All attach points write to one shared ringbuf, so the output goes to one pcap in time order.
+- `--arg-filter` is resolved against the BTF of each function. It works even when the same parameter name is at a different position in different functions.
+  If one of the functions lacks the given parameter, it is an error.
+- Targets of different hook kinds (such as XDP and tc) cannot be mixed. Start one bpf-ninja per hook kind.
+
+For example, in the UPF of a mobile core, the uplink (UL) and downlink (DL) capture points are in different programs and pass through a multi-stage dispatcher (cpu_dispatch → CPUMAP → per-direction handler).
+A `__noinline` subfunction is copied into each program that calls it, so the DL function exists in both the IPv4 handler (id 1610) and the IPv6 handler (id 1611).
+Even so, one function name attaches to both, and a single run covers UL as well.
+
+```bash
+# List the program IDs from the dispatcher down to the last program
+sudo bpf-ninja -i ens2f0 --list-progs
+
+# Attach to UL and DL (v4 and v6) in one run. upf_capture_point_dl matches
+# 1610 and 1611; upf_capture_point_ul matches only 1614
+sudo bpf-ninja -p 1610 -p 1611 -p 1614 \
+  --func upf_capture_point_ul --func upf_capture_point_dl \
+  --arg-filter "imsi=999990000000001" -w all.pcap
+```
+
+### Find the reachable programs with `--list-progs`
+
+`--list-progs` follows the programs reachable from a starting program and lists them.
+The start is the XDP program of `-i`, the ID of `-p`, or the cgroup-skb programs of `--cgroup`.
+It follows three kinds of edges.
+
+- freplace: an attached EXT program that replaces a function.
+- tail call: the target of an entry in the `PROG_ARRAY` that `bpf_tail_call` uses.
+- redirect: an XDP program attached to an entry of a `CPUMAP`, `DEVMAP` or `DEVMAP_HASH`, which is where `bpf_redirect_map()` sends the packet.
+
+It follows each program it reaches in the same way, so even a multi-stage setup is listed down to the last program ID.
+Add `--list-maps` to also show the calls and the map use of each function.
+For details, see [List the map calls](../inject-run.md).
+
+### Select by name with `--prog-name`
+
+```bash
+sudo bpf-ninja -i ens2f0 --prog-name upf_dl_v4 --prog-name upf_dl_v6 \
+  --func upf_capture_point_dl --arg-filter "imsi=999990000000001" -w dl.pcap
+```
+
+- `--prog-name` resolves names in the reachable tree of `-i`. `-i` is required.
+- It cannot be used with `--mode xdp`. Specify tc programs with `-p`.
+- The kernel truncates program names to 15 characters, so a longer name is resolved by prefix.
+- If several programs match the same name, the name is ambiguous and bpf-ninja reports an error. Use `-p <id>` in that case.
+
+### Print the lists as JSON with `--json`
+
+With `--json`, bpf-ninja writes the results of `--list-progs`, `--list-funcs` and `--list-params` to stdout as JSON.
+When you pass `--list-progs` and `--list-funcs` together, each program in the reachable tree carries the list of its BTF functions.
+In an entry or exit capture, `--json` without one of these lists is an error.
+
+```bash
+# The reachable tree as JSON
+sudo bpf-ninja -i ens2f0 --list-progs --json | jq '.[].reachable[].name'
+
+# The reachable tree and the BTF functions of each program as JSON
+sudo bpf-ninja -i ens2f0 --list-progs --list-funcs --json | jq '.[].reachable[] | {name, funcs}'
+```
+
+## Read the return value at exit with `--func`
+
+`--mode exit --func NAME` finds where the return value is from the BTF prototype of each target function.
+Even when you give several functions with different numbers of arguments, the DSL `action` and the pcap metadata use the actual return value of each function.
+
+- Supported prototypes have a context pointer first, 1 to 5 arguments that are scalars or pointers (each 8 bytes or smaller), and a 32-bit integer or enum return value.
+- A void, pointer or 64-bit return value, or an aggregate argument, is an error rather than a truncated value.
+- The pcap-ng interface name is the raw 32-bit value, as in `return:0x00000002`.
+  A helper function can return the same number as a hook verdict, but that does not mean it is the final XDP or tc verdict of the caller.
+- Constants such as `action == XDP_PASS` in the DSL are compared as numbers. The comparison checks whether the return value of that function equals the constant.
+- At an exit without `--func`, the interface name is the verdict name of the hook, as in `xdp:DROP`.
+
+## Target a static function
+
+When you select a static function with `--func`, the kernel may reject direct reads of the context.
+For static XDP, tc, cgroup-skb and netfilter functions, if the kernel rejects the direct-read probe as a scalar context, bpf-ninja reads the context with a helper that can handle a failure.
+A static function that accepts direct reads is read directly.
+
+### Check that the callers pass the context
+
+A read that can handle a failure accepts any pointer as the context.
+So before it uses this path, bpf-ninja examines the translated instructions of the target and checks that every call passes the program context as the first argument.
+It checks that each function in the chain of direct calls has a BTF context argument and passes the same context on to the first argument of the target function.
+At each call site, the context must stay in a register or in an 8-byte stack slot.
+
+The check rejects these cases:
+
+- A caller that does not pass the context, or a function that has no context argument.
+- The target function is used as a function pointer, or there is an indirect jump.
+- A callee may overwrite the saved context.
+- The saved context overlaps or lies above a stack buffer passed to a helper or kfunc, and before it is reloaded there is a call or a write through a pointer that does not point to the stack.
+- The context is saved before a call to a helper or kfunc that receives both a stack pointer and a value that may be a function pointer. Such a call is passed a callback that may write to the frame.
+- Stack arguments are stored through r11. r11 is the register that Linux 7.2 and later use for the sixth and later arguments.
+- On a host other than x86-64, the translated instructions hide the helper IDs. You can avoid this by granting CAP_SYSLOG and keeping `kernel.kptr_restrict` below 2.
+
+When the check rejects a target, capture at a caller or at a global function.
+In a capture with several targets, a rejected target is skipped with a warning and the other targets stay attached. If none can be attached, the capture fails.
+The check does not account for an extension that later replaces a function the entry calls. Doing that needs the same privilege as replacing the program itself.
+
+Hooks that `inject-run` tagged with `bpf-ninja:hook` skip this check.
+Their first argument is the saved program context, and its integrity depends on the stack floor chosen at injection.
+The tag is the loader's claim that the function is generated; bpf-ninja does not verify a tag that another loader added.
+
+### How this path reads the packet
+
+For static tc and cgroup-skb, bpf-ninja reads `data`, `len` and `data_len` with `bpf_probe_read_kernel`, at the `sk_buff` offsets it finds in the kernel BTF. For static netfilter, it first reads `bpf_nf_ctx.skb` with `bpf_probe_read_kernel` at its BTF offset in the same way, then reads the same three fields from that `sk_buff`.
+The captured range is limited to the `len - data_len` bytes of the linear head and does not include fragments.
+If a read fails, the packet is not captured.
+In tc, a filter with `--tc-vlan-reinsert` on this path is rejected with `--tc-vlan-reinsert is not supported at static tc function "NAME"`. For cgroup_skb and netfilter the flag has no effect.
+
+Exit and gated captures on these paths also need `bpf_get_func_ret`, available in upstream Linux 5.17 and later, to get the action.
+The kernel may have discarded the BTF prototype, so bpf-ninja does not guess the position of the return value from the number of arguments.
+
+[Capture packets that match at entry and exit](gated-capture.md) · [Capture packets at a generated hook](../inject-hook-capture.md) · [Filter on arguments and members](../arg-member-filter.md) · [Output and capture completion](output.md) · [All CLI commands and flags](generated/commands.md)

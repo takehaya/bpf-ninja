@@ -8,7 +8,7 @@ a page that links to the Japanese page. "| see: path" names a page of this
 outline that covers the subject until then.
 -->
 
-[Introduction](docs/README.md)
+[Introduction](docs/en/README.md)
 
 ## Part 1: Usage
 
