@@ -4,8 +4,7 @@
 This outline has the same parts, chapters and entries, in the same order, as
 docs/OUTLINE.md: the n-th entry here is the English page of the n-th entry
 there. An entry may name a file that does not exist yet; the site then shows
-a page that links to the Japanese page. "| see: path" names a page of this
-outline that covers the subject until then.
+a page that links to the Japanese page.
 -->
 
 [Introduction](docs/en/README.md)
@@ -34,11 +33,11 @@ outline that covers the subject until then.
 ### 4. Bytecode injection (inject-run)
 
 - [Add hooks at load time with inject-run](docs/en/inject-run.md) | Listing the calls, writing rules, adding hooks and loading
-- [Observing program entry and calls](docs/en/inject-call-and-capture.md) | Program entry, tail calls, call hooks, and how to read `ret` and `arg` | see: docs/en/inject-run.md
-- [Capturing packets at a generated hook](docs/en/inject-hook-capture.md) | Capturing at a hook, `--site`, `--record`, and following reloaded programs | see: docs/en/inject-run.md
+- [Observing program entry and calls](docs/en/inject-call-and-capture.md) | Program entry, tail calls, call hooks, and how to read `ret` and `arg`
+- [Capturing packets at a generated hook](docs/en/inject-hook-capture.md) | Capturing at a hook, `--site`, `--record`, and following reloaded programs
 - [Attaching your own observer](docs/en/inject-observers.md) | Counting with fentry observers, adding CPU IDs and measuring elapsed time
-- [Map types from a loader ELF](docs/en/inject-map-types.md) | Supplying types for maps that have no BTF | see: docs/en/inject-run.md
-- [Diagnostics, checks and limits](docs/en/inject-operations.md) | Diagnostics on stderr, behavior on failure, checks, syscall stops, limits and kernel requirements | see: docs/en/inject-run.md
+- [Map types from a loader ELF](docs/en/inject-map-types.md) | Supplying types for maps that have no BTF
+- [Diagnostics, checks and limits](docs/en/inject-operations.md) | Diagnostics on stderr, behavior on failure, checks, syscall stops, limits and kernel requirements
 
 ### 5. Example recipes, operation and troubleshooting
 
@@ -55,7 +54,7 @@ outline that covers the subject until then.
 
 - [All CLI commands and flags](docs/en/cli/generated/commands.md) | Generated reference of commands and flags
 - [All bundled protocols](docs/en/cli/generated/protocols.md) | Generated list of the bundled `.p4` protocol definitions
-- [inject-run reference](docs/en/inject-reference.md) | Command line, rule keys, stack floor, hook names, hooks file, lookups file and map listing | see: docs/en/inject-run.md
+- [inject-run reference](docs/en/inject-reference.md) | Command line, rule keys, stack floor, hook names, hooks file, lookups file and map listing
 - [Kunai DSL and p4lite grammar reference](docs/en/dsl-grammar.md) | Grammar of filter expressions and of the p4lite vocabulary
 - [Type rules, operations and errors](docs/en/dsl-types.md) | The type system, literals, operation rules, fit checks, type errors and implementation coverage
 - [Formal semantics of the Kunai DSL](docs/en/dsl-semantics.md) | Abstract syntax, typing rules, operational semantics, the parser machine semantics and the link to the implementation
@@ -78,9 +77,9 @@ outline that covers the subject until then.
 
 ### 3. Bytecode injection, validation and tests
 
-- [How pkg/inject rewrites a program](docs/en/internals/inject-pipeline-and-abi.md) | Finding and selecting sites, inserting instructions, hook kinds and ABI, stack slots and the call table | see: docs/en/inject-run.md
-- [How pkg/syscallhook intercepts a load](docs/en/internals/syscallhook-supervisor.md) | ptrace and seccomp stops, the steps of one BPF_PROG_LOAD, fallbacks, the hooks file and the follow hold | see: docs/en/inject-run.md
-- [How a rewrite is checked](docs/en/internals/injection-verification.md) | The equivalence claim, pkg/injectcheck, the region validator, the Dafny proof and what is trusted | see: pkg/injectcheck/README.md
+- [How pkg/inject rewrites a program](docs/en/internals/inject-pipeline-and-abi.md) | Finding and selecting sites, inserting instructions, hook kinds and ABI, stack slots and the call table
+- [How pkg/syscallhook intercepts a load](docs/en/internals/syscallhook-supervisor.md) | ptrace and seccomp stops, the steps of one BPF_PROG_LOAD, fallbacks, the hooks file and the follow hold
+- [How a rewrite is checked](docs/en/internals/injection-verification.md) | The equivalence claim, pkg/injectcheck, the region validator, the Dafny proof and what is trusted
 - [Independent checker (pkg/injectcheck)](pkg/injectcheck/README.md) | How transformed programs are checked independently, and the certificate format
 - [Manual test checklist](docs/en/handtest.md) | Manual checks on a real kernel
 

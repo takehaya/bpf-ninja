@@ -45,7 +45,7 @@ parser FooParser(packet_in pkt, out foo_h hdr) {
 2. `go test ./pkg/kunai/...` を実行し、vocab がロードでき、既存テストが緑のままであることを確認します。
 3. `make p4c-check` を実行し、本物の p4c でも parse できることを確認します。CI でも同じ検査が走ります。
 4. `internal/program/load_dsl_test.go` の `dslEntryExprs` に式を 1 本追加し、`make test-bpf` で実 verifier を通過することを確認します。
-5. `make lean-vocab` と `make docs-update` を実行し、更新された `spec/lean/Kunai/VocabData.lean` と `docs/ja/cli/generated/protocols.md` を一緒に commit します。どちらも `.p4` から生成するファイルで、CI が生成結果との一致を検査します。
+5. `make lean-vocab` と `make docs-update` を実行し、更新された `spec/lean/Kunai/VocabData.lean`、`docs/ja/cli/generated/protocols.md`、`docs/en/cli/generated/protocols.md` を一緒に commit します。いずれも `.p4` から生成するファイルで、CI が生成結果との一致を検査します。
 
 これで DSL から `eth/ipv4/udp/foo` と書けます。`dport==4444` のチェックは dispatch const から自動で emit されます。
 
