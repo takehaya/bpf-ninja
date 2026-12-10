@@ -29,7 +29,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 
 | Field | Unit and meaning |
 | --- | --- |
-| `selected` | Export attempts after the filter, the set lookup and the tag gate. It is the sum of the four producer outcomes below. The four fields that start with `hold_` are not included. They count runs whose exit verdict was lost, or resyncs of the nesting depth |
+| `selected` | Export attempts after the filter, the set lookup and the tag gate. It is the sum of the four producer outcomes below. The four fields that start with `hold_` are not included. They count entry images that were not held or did not pair with the exit of their own run, so no export was attempted for them, and resyncs of the nesting depth |
 | `exported` | Records submitted to the ring |
 | `ringbuf_reserve_fail` | Records lost because reserve returned NULL |
 | `lookup_miss` | Records for which the ring map of the CPU was not found |

@@ -29,7 +29,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 
 | Field | 単位と意味 |
 | --- | --- |
-| `selected` | filter、set の照合、tag の gate を通った後に export を試みた回数です。下にある 4 つの producer の結果を合計したものです。`hold_` で始まる 4 つは含みません。これらが数えるのは、出口の判定が失われた実行か、入れ子の深さを数え直した回数です |
+| `selected` | filter、set の照合、tag の gate を通った後に export を試みた回数です。下にある 4 つの producer の結果を合計したものです。`hold_` で始まる 4 つは含みません。これらが数えるのは、保持されなかったか同じ実行の出口と組にならなかったために export を試みなかった入口の内容と、入れ子の深さを数え直した回数です |
 | `exported` | ring に submit した record の数です |
 | `ringbuf_reserve_fail` | reserve が NULL を返したために失われた record の数です |
 | `lookup_miss` | その CPU の ring map が見つからなかった record の数です |

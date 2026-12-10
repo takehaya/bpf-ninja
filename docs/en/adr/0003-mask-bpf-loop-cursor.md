@@ -66,7 +66,7 @@ when a packet fills the scratch exactly, the cursor is legitimately 512, and `0x
 The mask is applied to a copy taken in R0, not to R3 itself, because at some places an instruction that reads the cursor's lower bound follows the write-back.
 For example, the IPv6 extension header walk has a minimum-length check right after the write-back, and the chain callback checks the cursor's lower bound right after it before folding in a negative offset.
 Masking R3 directly turns branches that could not be taken statically into live branches, which adds one state per iteration.
-On 7.1 and later, with R3 masked directly, C2 went from 7424 to 8364 and C3 from 1394 to 1800.
+With R3 masked directly, C2 went from 7424 to 8364 and C3 from 1394 to 1800.
 At all 6 places, R0 is always overwritten after the write-back before it is read.
 
 After the mask, processed is:
