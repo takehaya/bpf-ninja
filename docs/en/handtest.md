@@ -1,15 +1,14 @@
 # Manual test: bpf-ninja packet capture
 
-This is a procedure for checking the features of bpf-ninja by hand.
-It starts with fentry and fexit on a simple XDP program,
-then checks subfunction probes with `--func` and behavior with tail calls, step by step.
+This procedure checks bpf-ninja's features by hand.
+It starts with fentry and fexit on a simple XDP program, then moves on to subfunction probes with `--func` and tail call behavior, step by step.
 
 Run this procedure in a disposable Linux environment.
 If `nstest`, `vtest0` or `vtest1` already exists, stop.
 Stop each capture with Ctrl-C, then remove only the resources this procedure created.
 See also the [documentation entry point](../README.md).
 If a function is not found or you get a `Subprog` error, see [Troubleshooting](troubleshooting.md).
-For adding hooks at load time with the experimental `inject-run`, see [Add hooks at load time with inject-run](inject-run.md).
+To add hooks at load time with the experimental `inject-run`, see [Add hooks at load time with inject-run](inject-run.md).
 
 ## Prerequisites
 
@@ -30,7 +29,7 @@ CGO_ENABLED=1 go build -tags enable_libpcap -o bpf-ninja ./cmd/bpf-ninja/
 
 ## Part 1: fentry and fexit on the entry function
 
-The simplest case. Attach to the XDP program's entry function and capture packets.
+The simplest case: attach to the XDP program's entry function and capture packets.
 
 ### 1.1 Create the test program
 
@@ -108,8 +107,8 @@ sudo ./bpf-ninja -i vtest0 --cbpf "tcp port 80" -v | tcpdump -n -r -
 ```
 
 Run each command separately.
-Wait for `capturing (...)...`, then send ping from terminal 2.
-Press Ctrl-C in terminal 1 after sending and inspect the shutdown summary.
+Wait for `capturing (...)...`, then send a ping from terminal 2.
+After sending, press Ctrl-C in terminal 1 and inspect the shutdown summary.
 The DSL chain `eth/ipv4/icmp` records ICMP; legacy `--cbpf "tcp port 80"` reports `0 packets captured`.
 Do not use `-c 3` to stop the negative case: no matching packets will advance the count.
 If startup fails or the shutdown summary is missing, the test has not confirmed a zero-packet result.
@@ -124,7 +123,7 @@ sudo ./bpf-ninja -i vtest0 "eth/ipv4/icmp" -w /tmp/capture.pcap -c 5
 tcpdump -n -r /tmp/capture.pcap
 ```
 
-Expected: A pcap file is generated and readable by tcpdump.
+Expected: A pcap file is generated and tcpdump can read it.
 
 ### 1.7 Clean up
 
@@ -214,7 +213,7 @@ clang -O2 -g -target bpf -c /tmp/xdp_subfunc.c -o /tmp/xdp_subfunc.o
 ```
 
 > The body of a `__noinline` subfunction must do something non-trivial, such as reading `ctx->data`.
-> A trivial body such as `return 2;` is constant-folded by `clang -O2`, and the bpf2bpf call disappears with it.
+> `clang -O2` constant-folds a trivial body such as `return 2;`, and the bpf2bpf call disappears with it.
 
 ### 2.2 Set up the environment
 
@@ -284,7 +283,7 @@ Expected: Packets are captured.
 sudo ./bpf-ninja -i vtest0 --func no_such_func
 ```
 
-Expected: Error message listing available functions.
+Expected: An error message that lists the available functions.
 
 ### 2.8 Clean up
 
@@ -298,8 +297,7 @@ sudo ip netns delete nstest 2>/dev/null
 
 ## Part 3: Subfunction probes with tail calls
 
-Verify that fentry/fexit on subfunctions works when the parent program
-is reached via tail call from a dispatcher.
+Verify that fentry/fexit on subfunctions works when a dispatcher reaches the parent program through a tail call.
 
 ### 3.1 Create the test program
 
@@ -437,8 +435,8 @@ id=XXXX   xdp_dispatcher
 id=YYYY   xdp_leaf (tailcall[0])
 ```
 
-Add `--list-maps` to show the same programs as a tree of their functions, with the functions each one calls and the maps it uses.
-Each map line gives the map name and type, the op (`lookup`, `update`, `delete`, `tail_call`, ...) and the source line; the dispatcher's program array shows as `tail_call` with `→` and the leaf's program ID.
+Add `--list-maps` to show the same programs as a tree of their functions, along with the functions each one calls and the maps it uses.
+Each map line gives the map name and type, the op (`lookup`, `update`, `delete`, `tail_call`, ...), and the source line; the dispatcher's program array appears as `tail_call` with `→` and the leaf's program ID.
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --list-progs --list-maps
@@ -490,11 +488,9 @@ sudo ./bpf-ninja -p $LEAF_ID -v | tcpdump -n -r -
 ```
 
 Expected: `0 packets captured`.
-As in section 1.5, send ping after capture starts, stop with Ctrl-C, and check the shutdown summary.
-Tail calls use `jmp` to bypass the entry function's trampoline,
-so fentry on the entry function does not fire.
-However, internal bpf2bpf calls are regular function calls
-and their trampolines work correctly.
+As in section 1.5, send ping after the capture starts, then stop with Ctrl-C and check the shutdown summary.
+Tail calls use `jmp` to bypass the entry function's trampoline, so fentry on the entry function does not fire.
+However, internal bpf2bpf calls are regular function calls, and their trampolines work correctly.
 
 ### 3.8 Clean up
 
@@ -509,7 +505,7 @@ sudo ip netns delete nstest 2>/dev/null
 
 ## Part 4: Argument filters with `--arg-filter`
 
-Filter based on the values of function arguments specified with `--func`.
+Filter on the values of function arguments specified with `--func`.
 This part tests integer parameters, excluding the first `xdp_md` context pointer. For pointer arguments and struct members, see [Filter on arguments and members](arg-member-filter.md).
 Entry functions with filterable integer parameters also support these options without `--func`; this fixture's entry has only `ctx`.
 
@@ -585,7 +581,7 @@ Filterable parameters for process_packet (id=XXXX):
 sudo ./bpf-ninja -i vtest0 --list-params
 ```
 
-Expected: An error containing `--list-params requires --func or an entry function with filterable parameters`, because this XDP entry has no filterable parameters.
+Expected: An error containing `--list-params requires --func or an entry function with filterable parameters`, since this XDP entry has no filterable parameters.
 
 ### 4.5 Exact match filter (match)
 
@@ -595,7 +591,7 @@ For sections 4.5 through 4.10, run each command separately, wait for `capturing 
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=42" -v | tcpdump -n -r -
 ```
 
-Expected: Packets are captured since tunnel_id=42.
+Expected: Packets are captured because tunnel_id=42.
 
 ### 4.6 Exact match filter (no match)
 
@@ -635,7 +631,7 @@ sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id>=100" -
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=0x2a" -v | tcpdump -n -r -
 ```
 
-Expected: Packets are captured since 0x2a = 42.
+Expected: Packets are captured because 0x2a = 42.
 
 ### 4.10 Together with a packet filter
 
@@ -643,7 +639,7 @@ Expected: Packets are captured since 0x2a = 42.
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=42" "eth/ipv4/icmp" -v | tcpdump -n -r -
 ```
 
-Expected: Only packets matching both the argument filter and the packet filter are captured.
+Expected: Only packets that match both the argument filter and the packet filter are captured.
 
 ### 4.11 A parameter name that does not exist (error)
 
@@ -651,7 +647,7 @@ Expected: Only packets matching both the argument filter and the packet filter a
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "no_such=42"
 ```
 
-Expected: Error message listing available parameter names.
+Expected: An error message that lists the available parameter names.
 
 ### 4.12 `--arg-filter` without `--func` (error)
 

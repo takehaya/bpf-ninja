@@ -1,9 +1,9 @@
 # Capture の観測点と対象を選ぶ
 
-このページでは、packet を取得する場所 (観測点) と、対象にするプログラム (target) の選び方を説明します。
+このページでは、パケットを取得する場所 (観測点) と、対象にするプログラム (target) の選び方を説明します。
 必要な環境は [パケットを取得するための条件を確認する](../getting-started.md#パケットを取得するための条件を確認する) を参照してください。
 準備から停止までを一通り試すには [隔離 capture recipe](../examples/capture-recipes.md) を使ってください。
-例にある `eth0`、program ID、関数名は説明用の値です。
+例に出てくる `eth0`、program ID、関数名は説明用の値です。
 実際の値は `--list-progs` や `--list-funcs` で確認してください。
 
 ## 最小の例を試す
@@ -12,45 +12,50 @@
 sudo bpf-ninja -i eth0 -c 10 -w first.pcap 'eth/ipv4/tcp[dport==443]'
 ```
 
-interface `eth0` に付いた XDP プログラムの入口で、TCP の 443 番宛ての packet を 10 個取り、`first.pcap` に書きます。
-`-w` を省くと、pcap-ng を標準出力に書きます。
+インターフェース `eth0` に付いた XDP プログラムの入口で、宛先ポートが 443 の TCP パケットを 10 個取得し、`first.pcap` に書き出します。
+`-w` を省くと、pcap-ng を標準出力に書き出します。
 
 ## 観測点を選ぶ
 
+図[-@fig:capture-points] に、Linux ホスト上で bpf-ninja がパケットを取得できる場所の全体像を示します。
+bpf-ninja 単体では既存プログラムの入口 (`entry`)・出口 (`exit`) や `__noinline` サブ関数 (`--func`) で観測でき、プログラム内部の map 操作や helper/kfunc 呼び出し、tail call 先の開始地点まで観測したい場合は [inject-run](../inject-run-guide.md) でロード時に hook を追加します。
+
+![bpf-ninja が観測できる場所：境界の entry/exit と inject-run が追加するプログラム内部の hook](../../figures/svg/capture-points-ja.svg){#fig:capture-points width=155mm}
+
 | 指定 | 付く場所 | 使う場面 |
 |---|---|---|
-| `--mode entry` (既定) | 既存プログラムの入口 (fentry) | プログラムが受け取った直後の packet を確認するときに使います。 |
-| `--mode exit` | 既存プログラムの出口 (fexit) | 戻り値 (`where action == ...`) や書き換え後の packet を確認するときに使います。 |
-| `--mode entry EXPR --mode exit EXPR` | 入口と出口の両方 | 両方の条件に一致した packet だけを取得するときに使います。[入口と出口の両方に一致した packet を取る](gated-capture.md) で説明します。 |
-| `--mode xdp` | bpf-ninja 自体が interface の XDP になります。 | XDP が付いていない interface で取得するときに使います。 |
+| `--mode entry` (既定) | 既存プログラムの入口 (fentry) | プログラムが受け取った直後のパケットを確認するときに使います。 |
+| `--mode exit` | 既存プログラムの出口 (fexit) | 戻り値 (`where action == ...`) や書き換え後のパケットを確認するときに使います。 |
+| `--mode entry EXPR --mode exit EXPR` | 入口と出口の両方 | 両方の条件に一致したパケットだけを取得するときに使います。[入口と出口の両方に一致した packet を取る](gated-capture.md) で説明します。 |
+| `--mode xdp` | bpf-ninja 自体がインターフェースの XDP プログラムになります。 | XDP プログラムが付いていないインターフェースで取得するときに使います。 |
 
-entry と exit を使うには、BTF 付きの target プログラムが先に動いている必要があります。
-どちらも BPF trampoline を通して attach し、target プログラムを変更しません。
-entry で見えるのは packet だけです。exit では `XDP_PASS`、`TC_ACT_OK`、`SK_PASS` などの判定も見えます。hook ごとの判定の名前は [action atom](../dsl-usage.md#action-atom) にあります。
+entry と exit を使うには、BTF 付きの target プログラムがあらかじめ動いている必要があります。
+どちらも BPF trampoline 経由で attach し、target プログラムを変更しません。
+entry で見えるのはパケットだけです。exit では `XDP_PASS`、`TC_ACT_OK`、`SK_PASS` などの判定も見えます。hook ごとの判定の名前は [action atom](../dsl-usage.md#action-atom) に載っています。
 `--mode xdp` には BTF は不要です。
 hook の種類 (XDP、tc、cgroup-skb、netfilter) は target から自動で判定されます。
 `--mode tc-entry` と `--mode tc-exit` は非推奨の別名です。
-指定すると警告を表示し、`entry` および `exit` として動作します。
+指定すると警告を表示し、それぞれ `entry`、`exit` として動作します。
 
 ## target を指定する
 
 | 指定 | 意味 |
 |---|---|
-| `-i IFACE`、`--interface IFACE` | interface に付いた XDP プログラム |
+| `-i IFACE`、`--interface IFACE` | インターフェースに付いた XDP プログラム |
 | `-p ID`、`--prog-id ID` | program ID。複数指定できます |
 | `--cgroup PATH` | cgroup v2 に付いた cgroup-skb プログラム (ingress と egress) |
-| `-i IFACE --prog-name NAME` | interface から到達できるプログラムを名前で選びます。複数指定できます |
+| `-i IFACE --prog-name NAME` | インターフェースから到達できるプログラムを名前で選びます。複数指定できます |
 | `--func NAME` | entry 関数の代わりに `__noinline` のサブ関数を対象にします。複数指定できます |
 
 `-i`、`-p`、`--cgroup` はいずれか 1 つだけを指定します。
-`-p`、`--prog-name`、`--func` のように複数指定できる flag は、値をカンマで区切りません。`-p 1610 -p 1611` のように、値ごとに flag を繰り返します。
+`-p`、`--prog-name`、`--func` のように複数指定できるフラグでは、値をカンマで区切りません。`-p 1610 -p 1611` のように、値ごとにフラグを繰り返します。
 
 hook の種類ごとの注意点は次のとおりです。
 
-- tc の target は `-p ID` で指定します。interface から tc のプログラムを探す指定はありません。
-- tc では、kernel が外側の VLAN tag を skb metadata に移してからプログラムを動かします。tag を条件にするフィルタの書き方と `--tc-vlan-reinsert` は [tc で VLAN tag を扱う](../dsl-usage.md#tc-で-vlan-tag-を扱う) を参照してください。
-- cgroup-skb の target では、packet は network header (L3) から始まり、Ethernet ヘッダを含みません。フィルタ式は `ipv4/...` または `ipv6/...` で始めます。`eth/...` で始めると警告が出て、誤った位置を読みます。pcap-ng の link type は LINKTYPE_RAW になり、Wireshark と tcpdump は先頭の version から IPv4 と IPv6 を判定します。
-- netfilter の target は Linux 6.4 以降で使え、`-p ID` で指定します。netfilter のプログラムを探す指定はないため、ID は `bpftool prog show` などで確認します。対象は、bpf_link で `NF_INET_*` の hook に attach されたプログラムです。cgroup-skb と同じく packet は L3 から始まります。exit の判定は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞れます。kernel が netfilter の BPF プログラムの戻り値をこの 2 つに限っているので、判定はこれですべてです。
+- tc の target は `-p ID` で指定します。インターフェースから tc のプログラムを探す指定はありません。
+- tc では、カーネルが外側の VLAN tag を skb metadata に移してからプログラムを実行します。tag を条件にするフィルタの書き方と `--tc-vlan-reinsert` は [tc で VLAN tag を扱う](../dsl-usage.md#tc-で-vlan-tag-を扱う) を参照してください。
+- cgroup-skb の target では、パケットは network header (L3) から始まり、Ethernet ヘッダを含みません。フィルタ式は `ipv4/...` または `ipv6/...` で始めます。`eth/...` で始めると警告が出て、誤った位置を読みます。pcap-ng の link type は LINKTYPE_RAW になり、Wireshark と tcpdump は先頭の version から IPv4 か IPv6 かを判定します。
+- netfilter の target は Linux 6.4 以降で使え、`-p ID` で指定します。netfilter のプログラムを探す指定はないため、ID は `bpftool prog show` などで確認します。対象は、bpf_link で `NF_INET_*` の hook に attach されたプログラムです。cgroup-skb と同じく、パケットは L3 から始まります。exit の判定は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞り込めます。カーネルが netfilter の BPF プログラムの戻り値をこの 2 つに限っているため、判定はこの 2 つですべてです。
 
 ```bash
 # cgroup-skb では packet が IP ヘッダから始まる
@@ -62,7 +67,7 @@ sudo bpf-ninja --cgroup /sys/fs/cgroup/my-service --mode exit "ipv4/tcp where ac
 
 attach 済みの freplace (`BPF_PROG_TYPE_EXT`) も `-p <EXT_ID>` で指定できます。
 `-p <dispatcher_ID> --list-progs` は freplace の子プログラムを表示します。
-packet の読み方と action 名は置換元の型から選び、probe と BTF の参照先は EXT 自身になります。
+パケットの読み方と action 名は置換元の型に従って決まり、probe と BTF は EXT 自身を参照します。
 attach されていない EXT は拒否します。
 
 ```bash
@@ -70,30 +75,30 @@ sudo bpf-ninja -p <EXT_ID> --mode entry 'eth/ipv4' --mode exit 'eth/ipv4' --emit
 sudo bpf-ninja -p <EXT_ID> --list-params
 ```
 
-- EXT の entry が ctx の後に `orig_ret` などの整数引数を持つ場合、`--func` なしで `--arg-filter`、`--list-params`、`--arg-echo` を使えます。
-- 置換済みの stub への probe は拒否し、指定すべき EXT ID をエラーに表示します。
-- freplace link を持つプログラムでは、ほかの global subfunction への probe も既定で拒否します。`--allow-dispatcher-slot` で解除できますが、その probe が後の freplace を `EBUSY` にする可能性があります。
-- link の一覧は取得した時点のものです。並行して attach が変わると kernel の attach エラーになる場合があります。そのときは一覧を取り直してください。
+- EXT の entry が ctx の後に `orig_ret` などの整数引数を持つ場合は、`--func` なしで `--arg-filter`、`--list-params`、`--arg-echo` を使えます。
+- 置換済みの stub への probe は拒否し、指定すべき EXT ID をエラーメッセージに表示します。
+- freplace link を持つプログラムでは、ほかの global subfunction への probe も既定で拒否します。`--allow-dispatcher-slot` で解除できますが、その probe のために、後から行う freplace が `EBUSY` になる可能性があります。
+- link の一覧は取得した時点のものです。並行して attach の状態が変わると、カーネルの attach エラーになる場合があります。そのときは一覧を取り直してください。
 
 ## 開始して停止する
 
-出力先、停止する件数、表示の詳しさは次の flag で決めます。
+出力先、停止するまでの件数、表示の詳しさは次のフラグで指定します。
 
 | 指定 | 意味 |
 |---|---|
-| `-w PATH`、`--write PATH` | pcap-ng を PATH に書きます。指定しないと、1 本の pcap-ng の stream を標準出力に書きます。shard と合算は [出力とキャプチャの完了](output.md) で説明します |
-| `-c N`、`--count N` | N 個の packet を取ったら停止します。0 は上限なしで、既定です |
+| `-w PATH`、`--write PATH` | pcap-ng を PATH に書きます。指定しないと、1 本の pcap-ng ストリームを標準出力に書きます。shard と合算は [出力とキャプチャの完了](output.md) で説明します |
+| `-c N`、`--count N` | N 個のパケットを取得したら停止します。0 は上限なしを意味し、既定値です |
 | `-v`、`--verbose` | attach した target などの詳しい情報を stderr に出します |
 
-起動後に `capturing (...)...` と表示されてから packet を送ります。
-Ctrl-C または `-c N` で停止すると、summary が表示されて最終的な pcap が出力されます。
-条件に一致しない packet は count に含まれないため、一致しないことを確認する試験では手動で停止してください。
+起動後に `capturing (...)...` と表示されてから、パケットを送ります。
+Ctrl-C または `-c N` で停止すると、summary が表示され、最終的な pcap が出力されます。
+条件に一致しないパケットは count に含まれません。そのため、一致しないことを確かめる試験では手動で停止してください。
 停止後の確認手順は [出力とキャプチャの完了](output.md#停止後に確認する) を参照してください。
 
 ## `--mode xdp` で interface に直接 attach する
 
-通常、bpf-ninja は既存のプログラム (XDP や tc のプログラムなど) に fentry/fexit で attach する観測ツールです。
-一方 `--mode xdp` では、bpf-ninja 自体が XDP プログラムとして interface に attach されます。
+通常、bpf-ninja は既存のプログラム (XDP や tc のプログラムなど) に fentry/fexit で attach して観測するツールです。
+一方 `--mode xdp` では、bpf-ninja 自体が XDP プログラムとしてインターフェースに attach されます。
 
 ```bash
 # TCP/443 だけを取り、ほかは素通しする (XDP_PASS)
@@ -106,28 +111,28 @@ sudo bpf-ninja --mode xdp -i eth0 "eth/ipv4/udp"
 sudo bpf-ninja --cbpf --mode xdp -i eth0 "tcp port 443"
 ```
 
-- 条件に一致した packet は per-CPU の ringbuf に書き込まれます。
+- 条件に一致したパケットは per-CPU の ringbuf に書き込まれます。
 - 戻り値は既定で `XDP_PASS` です。
-  `--bench-drop` を指定すると、一致の有無にかかわらず、すべての packet に `XDP_DROP` を返します。これは隔離されたベンチマーク環境専用です。
-- すでに XDP が付いている interface では起動しません。
+  `--bench-drop` を指定すると、一致したかどうかにかかわらず、すべてのパケットに `XDP_DROP` を返します。これは隔離したベンチマーク環境専用のオプションです。
+- XDP プログラムがすでに付いているインターフェースでは起動しません。
   `error: interface eth0 already has XDP program (id=42, mode=driver); use --mode entry to observe it via fentry, or detach the existing program first` というエラーを出して停止します。
 - `-i` の指定が必須です。
   `-p`、`--prog-name`、`--cgroup`、`--func`、`--arg-filter`、`--site`、`--hooks-json`、`--list-*` は併用できません。
-- `--rx-hwts` (NIC の hardware timestamp) は `--mode xdp` でのみ使用できます。
-  kfunc が使えない環境では警告を出し、software の時刻に戻ります。
-  kfunc を使うとき、bpf-ninja は自分の XDP プログラムを対象の interface に bind してロードします。
+- `--rx-hwts` (NIC のハードウェアタイムスタンプ) は `--mode xdp` でのみ使用できます。
+  kfunc が使えない環境では警告を出し、ソフトウェアの時刻にフォールバックします。
+  kfunc を使うときは、bpf-ninja は自身の XDP プログラムを対象のインターフェースに bind してロードします。
 - [`--record`](../inject-hook-capture.md#判断材料を-packet-と一緒に記録する) は使用できません。
 - `--raw-dump` が書く各 record の metadata では、`mode` field の値は 2 になります。entry は 0、exit は 1 です。field の一覧は [RawSample の layout を読む](../capture-datapath.md#rawsample-の-layout-を読む) にあります。
 
-`--mode xdp` では、DSL と `--cbpf` のどちらの filter もロードできます。
-filter は packet 上で直接動作するため、可変 offset の読み出し時には packet 末尾との境界比較が行われます。
-IPv4 と IPv6 の chain、IPv6 を親にした dispatch (`eth/ipv6/ipv6/tcp`、`eth/ipv4/ipv6/tcp`)、`ipv4{1,2}` や `ipv6{1,2}` の繰り返し、gre の optional word、alternation、quantifier、capture 句、where 句を使用できます。
-IPv6 拡張ヘッダの値は stack に保持するため、`--mode xdp` は受け取った frame を書き換えずにそのまま通します。
+`--mode xdp` では、DSL と `--cbpf` のどちらのフィルターもロードできます。
+フィルターはパケット上で直接動作するため、可変オフセットで読み出すときはパケット末尾との境界を比較します。
+使用できる構文は、IPv4 と IPv6 の chain、IPv6 を親にした dispatch (`eth/ipv6/ipv6/tcp`、`eth/ipv4/ipv6/tcp`)、`ipv4{1,2}` や `ipv6{1,2}` の繰り返し、gre の optional word、alternation、quantifier、capture 句、where 句です。
+IPv6 拡張ヘッダの値はスタックに保持するため、`--mode xdp` は受け取ったフレームを書き換えずにそのまま通します。
 
 ## 複数のプログラムと関数に attach する
 
 `-p` と `--func` はどちらも複数回指定できます。
-各 `--func` は、指定したプログラムのうち、BTF とロード済みの `func_info` にその関数を持つものすべてに attach します。
+`--func` で指定した関数ごとに、指定したプログラムのうち BTF とロード済みの `func_info` にその関数を持つものすべてに attach します。
 `--func` を省略すると、各プログラムの entry 関数に attach します。
 
 | 状況 | 動作 |
@@ -140,12 +145,13 @@ IPv6 拡張ヘッダの値は stack に保持するため、`--mode xdp` は受�
 
 問題の切り分けは [Subprog エラーの調べ方](../troubleshooting.md#fentryfexit-の-subprog-エラーを調べる) を参照してください。
 
-- すべての attach 点は 1 本の共有 ringbuf に書き込むため、出力は 1 つの pcap に時刻順で記録されます。
-- `--arg-filter` は関数ごとに BTF を引いて解決します。同じ param 名が関数によって別の位置にあっても正しく動作します。
-  指定した param を持たない関数が混ざるとエラーになります。
-- hook の種類が違う target (XDP と tc など) は混在できません。hook ごとに bpf-ninja を起動してください。
+- すべての attach 点は 1 本の共有 ringbuf に書き込むため、出力は 1 つの pcap に時刻順に記録されます。
+- `--arg-filter` は関数ごとに BTF を参照して解決します。同じ param 名が関数によって別の位置にあっても正しく動作します。
+  指定した param を持たない関数が含まれているとエラーになります。
+- hook の種類が異なる target (XDP と tc など) は混在させられません。hook の種類ごとに bpf-ninja を起動してください。
 
-たとえばモバイルコアの UPF では、上り (UL) と下り (DL) の capture point が別のプログラムにあります。多段の dispatcher (cpu_dispatch → CPUMAP → 方向別ハンドラ) を通ります。
+たとえばモバイルコアの UPF では、上り (UL) と下り (DL) の capture point が別のプログラムにあります。
+これらのプログラムには、多段の dispatcher (cpu_dispatch → CPUMAP → 方向別ハンドラ) を通って到達します。
 `__noinline` のサブ関数は呼び出し元のプログラムごとにコピーされるため、DL の関数は IPv4 ハンドラ (id 1610) と IPv6 ハンドラ (id 1611) の両方に存在します。
 この場合も関数名 1 つで両方に attach でき、UL と合わせて 1 回の起動で済みます。
 
@@ -168,10 +174,10 @@ sudo bpf-ninja -p 1610 -p 1611 -p 1614 \
 
 - freplace は、関数を置き換えている attach 済みの EXT プログラムです。
 - tail call は、`bpf_tail_call` が使う `PROG_ARRAY` の entry が指す先です。
-- redirect は、`CPUMAP`、`DEVMAP`、`DEVMAP_HASH` の entry に付いた XDP プログラムで、`bpf_redirect_map()` の飛び先です。
+- redirect は、`CPUMAP`、`DEVMAP`、`DEVMAP_HASH` の entry に付いた XDP プログラムで、`bpf_redirect_map()` の redirect 先です。
 
 到達した先も同じようにたどるため、多段の構成でも末端のプログラム ID まで表示されます。
-`--list-maps` を追加すると、関数ごとの呼び出しと map の使い方も表示します。
+`--list-maps` を加えると、関数ごとの呼び出しと map の使い方も表示します。
 詳しい使い方は [map の呼び出しを一覧する](../inject-run-guide.md#1-map-の呼び出しを一覧する) を参照してください。
 
 ### `--prog-name` で名前から選ぶ
@@ -183,14 +189,14 @@ sudo bpf-ninja -i ens2f0 --prog-name upf_dl_v4 --prog-name upf_dl_v6 \
 
 - `--prog-name` は `-i` の到達ツリーから名前を解決します。`-i` の指定が必須です。
 - `--mode xdp` では使用できません。tc のプログラムは `-p` で指定してください。
-- kernel のプログラム名は 15 文字で切り詰められるため、長い名前は前方一致で解決します。
+- カーネルのプログラム名は 15 文字で切り詰められるため、長い名前は前方一致で解決します。
 - 同じ名前に複数のプログラムが一致すると、特定できないためエラーになります。そのときは `-p <id>` を使ってください。
 
 ### `--json` で一覧を JSON にする
 
 `--json` を付けると、`--list-progs`、`--list-funcs`、`--list-params` の結果を JSON 形式で stdout に出力します。
 `--list-progs` と `--list-funcs` を同時に渡すと、到達ツリーの各プログラムに BTF 関数の一覧が付きます。
-entry と exit の capture で、これらの一覧なしに `--json` を指定するとエラーになります。
+entry と exit のキャプチャで、これらの一覧を指定せずに `--json` を指定するとエラーになります。
 
 ```bash
 # 到達ツリーを JSON で
@@ -227,7 +233,7 @@ int parse_headers(struct xdp_md *ctx) {
 ```
 
 - サブ関数の本体には、`ctx->data` を読むなどの実際の処理を書いてください。
-  `return 2;` のような処理のない本体は、`clang -O2` が定数に畳み込み、bpf2bpf の呼び出しを消してしまいます。
+  `return 2;` のように処理のない本体は、`clang -O2` が定数に畳み込み、bpf2bpf の呼び出しを消してしまいます。
 - `--arg-filter` や `--arg-echo` で読む引数は、すべて本体で使う必要があります。
   [引数がレジスターから落ちていないか確かめる](../arg-member-filter.md#引数がレジスターから落ちていないか確かめる) を参照してください。
 - static のサブ関数でコンテキストを読む方法は [static 関数を対象にする](#static-関数を対象にする) を参照してください。
@@ -235,7 +241,7 @@ int parse_headers(struct xdp_md *ctx) {
 ## `--func` を指定した exit の戻り値を読む
 
 `--mode exit --func NAME` は、対象の関数ごとに BTF の prototype から戻り値の位置を求めます。
-引数の数が異なる関数を複数指定しても、DSL の `action` と pcap の metadata は、各関数の実際の戻り値を使います。
+引数の数が異なる関数を複数指定しても、DSL の `action` と pcap の metadata には、関数ごとに実際の戻り値が使われます。
 
 - 対応する prototype は、先頭が context pointer で、引数が 1 個から 5 個の scalar または pointer (それぞれ 8 byte 以下)、戻り値が 32 bit の integer または enum のものです。
 - void、pointer、64 bit の戻り値と、aggregate の引数は、値を切り詰めずにエラーにします。
@@ -246,16 +252,16 @@ int parse_headers(struct xdp_md *ctx) {
 
 ## static 関数を対象にする
 
-`--func` で static 関数を選ぶと、kernel が context の直接の読み取りを拒否することがあります。
-static の XDP、tc、cgroup-skb、netfilter の関数では、直接読み取りのプローブが scalar コンテキストとして拒否される場合があります。そのときは、失敗を処理できるヘルパーでコンテキストを読み取ります。
+`--func` で static 関数を選ぶと、カーネルがコンテキストの直接読み取りを拒否することがあります。
+対象が XDP、tc、cgroup-skb、netfilter の static 関数であれば、直接読み取りのプローブが scalar コンテキストとして拒否された場合に、失敗を処理できるヘルパーでコンテキストを読み取ります。
 直接読み取りが通る static 関数は、そのまま直接読み取ります。
 
 ### 呼び出し元が context を渡しているかを確かめる
 
 失敗を処理できる読み取りは、どのポインターでもコンテキストとして受け付けてしまいます。
 そのためこの経路を使う前に、bpf-ninja は対象の変換後の命令列を調べ、すべての呼び出しが第 1 引数にプログラムのコンテキストを渡していることを確かめます。
-直接呼び出しの連鎖にある各関数が BTF のコンテキスト引数を持ち、対象関数の第 1 引数まで同じコンテキストを渡す場合を確かめます。
-コンテキストは各呼び出し位置でレジスターか 8 byte のスタック退避に残っている必要があります。
+直接呼び出しの連鎖にある各関数が BTF のコンテキスト引数を持ち、対象関数の第 1 引数まで同じコンテキストを渡していることを確かめます。
+コンテキストは、各呼び出し位置でレジスターか 8 byte のスタック退避に残っている必要があります。
 
 検査は次の場合に拒否します。
 
@@ -268,21 +274,21 @@ static の XDP、tc、cgroup-skb、netfilter の関数では、直接読み取�
 - x86-64 以外のホストで、変換後の命令列がヘルパー ID を隠している場合です。CAP_SYSLOG を与え、`kernel.kptr_restrict` を 2 未満に保てば避けられます。
 
 拒否されたときは、呼び出し元か global 関数でキャプチャしてください。
-複数 target のキャプチャでは、拒否された target を警告付きでスキップし、他の target への attach は残します。一つも attach できなければ失敗します。
-エントリが呼ぶ関数を後から extension で置き換える場合は考慮しません。それにはプログラム自体を置き換えるのと同じ権限が要るためです。
+複数 target のキャプチャでは、拒否された target を警告付きでスキップし、ほかの target への attach は維持します。1 つも attach できなければ失敗します。
+エントリが呼ぶ関数を後から extension で置き換える場合は考慮しません。そのためには、プログラム自体を置き換えるのと同じ権限が必要だからです。
 
-`inject-run` が `bpf-ninja:hook` タグを付けたフックでは、この検査を省きます。
-第 1 引数は保存済みのプログラムコンテキストであり、その整合性は注入時に決めた [stack の床](../inject-reference.md#stack-の床を知る) に依存します。
-このタグは生成した関数であるというローダー側の表明であり、別のローダーが付けたタグを bpf-ninja は検証しません。
+`inject-run` が `bpf-ninja:hook` タグを付けたフックでは、この検査を省略します。
+第 1 引数は保存済みのプログラムコンテキストであり、その整合性は注入時に決めた [スタック下限 (stack floor)](../inject-reference.md#stack-の床を知る) に依存します。
+このタグは、その関数を生成したことをローダー側が表明するものです。別のローダーが付けたタグを bpf-ninja は検証しません。
 
 ### この経路で packet を読む
 
-static tc と cgroup-skb では、カーネル BTF から求めた `sk_buff` のオフセットを使い、`data`、`len`、`data_len` を `bpf_probe_read_kernel` で読みます。static netfilter では、先に `bpf_nf_ctx.skb` を同じく BTF のオフセットを使って `bpf_probe_read_kernel` で読み、その `sk_buff` から同じ 3 つを読みます。
-キャプチャする範囲は線形ヘッドの `len - data_len` bytes に限り、fragment は含めません。
+static tc と cgroup-skb では、カーネル BTF から求めた `sk_buff` のオフセットを使い、`data`、`len`、`data_len` を `bpf_probe_read_kernel` で読みます。static netfilter では、まず `bpf_nf_ctx.skb` を同じく BTF から求めたオフセットを使って `bpf_probe_read_kernel` で読み、その `sk_buff` から同じ 3 つを読みます。
+キャプチャする範囲は線形ヘッドの `len - data_len` bytes に限られ、fragment は含みません。
 読み取りに失敗した場合はキャプチャしません。
 tc では、この経路で `--tc-vlan-reinsert` を指定してフィルターを使うと、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。cgroup-skb と netfilter では、このフラグは効果がありません。
 
-これらの経路の exit と gated キャプチャには、action の取得用に、upstream Linux 5.17 以降にある `bpf_get_func_ret` も必要です。
-カーネルが BTF プロトタイプを破棄している可能性があるため、引数数から戻り値の位置を推測しません。
+これらの経路で exit と gated キャプチャを使うには、action を取得するために、upstream Linux 5.17 以降にある `bpf_get_func_ret` も必要です。
+カーネルが BTF プロトタイプを破棄している可能性があるため、引数の数から戻り値の位置を推測しません。
 
 [入口と出口の両方に一致した packet を取る](gated-capture.md) · [生成した hook で packet を取る](../inject-hook-capture.md) · [関数の引数とメンバーで絞り込む](../arg-member-filter.md) · [出力とキャプチャの完了](output.md) · [CLI コマンドとフラグの一覧](generated/commands.md)

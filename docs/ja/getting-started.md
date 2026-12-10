@@ -1,7 +1,7 @@
 # 導入と最初の確認
 
 フィルタの確認だけなら、BPF のロードも root 権限も不要です。
-まずは Linux 上でビルドし、[offline の例](examples/inspect-filter.md)を実行してください。
+まずは Linux 上でビルドし、[オフラインの例](examples/inspect-filter.md)を実行してください。
 
 ## ビルド
 
@@ -16,15 +16,15 @@ make build
 ./bpf-ninja --help
 ```
 
-`--version` と `-V` は、バージョン、commit、build の日時を表示します。
-`--help` と `-h` は flag の一覧を表示します。`bpf-ninja set create --help` のように、各サブコマンドにも使えます。
+`--version` と `-V` は、バージョン、コミット、ビルド日時を表示します。
+`--help` と `-h` はフラグの一覧を表示します。`bpf-ninja set create --help` のように、各サブコマンドにも使えます。
 ソースからビルドした場合、バージョンは通常 `dev` になります。
 不具合を報告する際は、`git rev-parse HEAD` のコミットと `uname -r` の出力も添えてください。
 
 従来の tcpdump 構文（`--cbpf`）を使う場合のみ、libpcap を有効にしてビルドします。
 このビルドには C コンパイラ（cgo の既定は gcc）と libpcap の開発用パッケージが必要です。
 Ubuntu では `libpcap-dev`、Fedora では `libpcap-devel` をインストールしてから実行してください。
-コンパイラを使わない場合は、release の `enable_libpcap` 版バイナリを使います。
+コンパイラを使わない場合は、リリースの `enable_libpcap` 版バイナリを使います。
 
 ```sh
 make build-libpcap
@@ -34,15 +34,15 @@ CGO_ENABLED=1 go build -tags enable_libpcap ./cmd/bpf-ninja
 
 ## 配布バイナリをインストールする
 
-GitHub の各 release には、Linux x86-64 用の archive が 2 つあります。
-release の `checksums.txt` は両方を対象にしています。
+GitHub の各リリースには、Linux x86-64 用のアーカイブが 2 つあります。
+リリースの `checksums.txt` は両方のアーカイブを対象にしています。
 
-| archive | 内容 |
+| アーカイブ | 内容 |
 |---|---|
 | `bpf-ninja_<version>_linux_x86_64.tar.gz` | 既定のビルドです。静的にリンクされており、libpcap は不要です。DSL のフィルタ、pcap-ng の出力、`convert` と `merge` が動作します |
 | `bpf-ninja_<version>_linux_x86_64_enable_libpcap.tar.gz` | 従来の `--cbpf` フィルタ用に libpcap を有効にしたビルドです。実行時に libpcap が必要です |
 
-インストール用のスクリプトは、既定の archive を GitHub Releases からダウンロードし、`bpf-ninja` を `/usr/local/bin` にインストールします。
+インストール用のスクリプトは、既定のアーカイブを GitHub Releases からダウンロードし、`bpf-ninja` を `/usr/local/bin` にインストールします。
 このスクリプトには `jq` が必要です。
 `go install` は既定のビルドを作ります。Go が必要ですが、libpcap は不要です。
 配布バイナリを使う場合は Go は不要です。
@@ -58,7 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/takehaya/bpf-ninja/main/scripts/ins
 CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
 ```
 
-`--cbpf` を使う場合は、同じ release から `enable_libpcap` の archive をダウンロードし、中の `bpf-ninja` バイナリをインストールしてください。
+`--cbpf` を使う場合は、同じリリースから `enable_libpcap` のアーカイブをダウンロードし、中の `bpf-ninja` バイナリをインストールしてください。
 
 ## パケットを取得するための条件を確認する
 
@@ -67,7 +67,7 @@ CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
 - entry モードと exit モードでは、BTF 付きの対象 BPF プログラムがロード済みであることが必要です
 - xdp モードでは、対象のインターフェースに XDP がアタッチされていないことが必要です
 
-使用する機能によって追加の要件があります。
+使用する機能によっては、追加の要件があります。
 
 | 機能 | 必要なもの |
 |---|---|
@@ -85,8 +85,8 @@ CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
 ## 最初のキャプチャ
 
 初めてパケットを取得するときは、使い捨ての Linux VM を使ってください。
-[隔離 capture recipe](examples/capture-recipes.md)では、namespace と veth を作成してフィルタが期待どおりに一致することと一致しないことを確認します。
-既存のターゲットを観測する手順は[手動試験](handtest.md)にあります。
+[隔離キャプチャのレシピ](examples/capture-recipes.md)では、namespace と veth を作成してフィルタが期待どおりに一致することと一致しないことを確認します。
+既存の対象を観測する手順は[手動試験](handtest.md)にあります。
 試験のために、運用中のインターフェースや既存の XDP を変更しないでください。
 
 XDP プログラムがアタッチされたインターフェースでは、次のコマンドで entry のパケットを取得できます。
@@ -98,7 +98,7 @@ sudo ./bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
 ## 次に読む資料を選ぶ
 
 - [Examples](examples/capture-recipes.md)：隔離した環境で一致と不一致を確かめます。
-- [capture guide](cli/capture.md)：モードとターゲットを選びます。
+- [capture guide](cli/capture.md)：モードと対象を選びます。
 - [Kunai フィルタ DSL を知る](dsl-introduction.md)：フィルタ式の構文を概観し、次に読むページを選びます。
 - [inject-run](inject-run-guide.md)と[実行例](inject-run-guide.md#例で一通りの流れを確かめる)：`--list-progs --list-maps` でマップ操作を調べ、ロード時に観測用のフックを追加します。Linux x86-64 の実験的機能です。
 - [終了の意味](capture-lifecycle.md)：停止した後に何を確認するかを説明します。

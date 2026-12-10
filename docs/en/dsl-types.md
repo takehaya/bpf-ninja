@@ -1,8 +1,8 @@
 # Kunai DSL types and operations
 
-This language specification defines the types, literals, implicit conversions, operations, fit checks, type errors and implementation coverage of DSL filter expressions. The resolver checks expressions against these rules and rejects any expression that breaks them as a type error. Some well-typed forms are still ones the code generator cannot emit; §9 lists them.
+This language specification defines the types, literals, implicit conversions, operations, fit checks, type errors, and implementation coverage of DSL filter expressions. The resolver checks expressions against these rules and rejects any violation as a type error. The code generator cannot yet emit some well-typed forms; §9 lists them.
 
-`dsl-grammar.md` covers the concrete syntax, the notation the parser accepts; this page covers the type and operation rules; and [`dsl-semantics.md`](./dsl-semantics.md) covers the abstract syntax, the typing rules and the operational semantics. Roughly, they relate as EBNF (concrete) → AST (abstract syntax) → typing rules → operational semantics. The compiler implementation is described in `dsl-internals.md`, and how to write a vocabulary in `dsl-vocab-authoring.md`. Section numbers run on across the two specification pages; §11 and later are in `dsl-semantics.md`.
+`dsl-grammar.md` covers the concrete syntax, the notation the parser accepts. This page covers the type and operation rules, and [`dsl-semantics.md`](./dsl-semantics.md) covers the abstract syntax, typing rules, and operational semantics. Roughly, the relationship is EBNF (concrete) → AST (abstract syntax) → typing rules → operational semantics. `dsl-internals.md` describes the compiler implementation, and `dsl-vocab-authoring.md` explains how to write a vocabulary. Section numbers continue across the two specification pages; §11 and later are in `dsl-semantics.md`.
 
 ## Contents
 
@@ -33,23 +33,23 @@ Part II is in [`dsl-semantics.md`](./dsl-semantics.md).
 
 ### 1.1 Motivation
 
-The DSL compiler has three stages: parser, resolver and code generator. Besides structural checks (whether a field is declared, whether a dispatch can be resolved), the resolver checks the types and widths of values. This page gives every expression an explicit type and coercion rules, and the resolver rejects statically any expression that breaks them. The rules cover expressions like these:
+The DSL compiler has three stages: parser, resolver, and code generator. Besides structural checks (whether a field is declared, whether a dispatch can be resolved), the resolver checks the types and widths of values. This page gives every expression an explicit type and coercion rules, and the resolver statically rejects any expression that breaks them. The rules cover expressions such as these:
 
 - The bracket predicate `[dport == 99999]` and the where arithmetic `tcp.dport > 99999` are both rejected, because 99999 does not fit in a 16-bit field (§7).
 - A comparison of different widths, such as `tcp.dport == ipv4.ttl` (16 bits and 8 bits), zero-extends the narrower side and compares at the wider width (§5.2).
-- An expression that uses a Bool in arithmetic, such as `gtp.opt.exists + 1`, is a type error (§6.1, §8.4).
+- Using a Bool in arithmetic, such as `gtp.opt.exists + 1`, is a type error (§6.1, §8.4).
 
 ### 1.2 Scope
 
-- The rules cover the whole structure of a DSL filter expression: layer chain, predicates, where and capture.
-- The p4lite vocabulary language (`.p4` files) has its own type system and is out of scope. This page takes the bit widths of the fields a vocabulary declares as input.
-- The operational semantics, such as reduction and the evaluation rules on a packet, are formalized in §13 and §14 of [`dsl-semantics.md`](./dsl-semantics.md).
+- The rules cover the entire structure of a DSL filter expression: layer chain, predicates, where, and capture.
+- The p4lite vocabulary language (`.p4` files) has its own type system and is out of scope. This page takes as input the bit widths that a vocabulary declares for its fields.
+- The operational semantics, including reduction and packet evaluation rules, are formalized in §13 and §14 of [`dsl-semantics.md`](./dsl-semantics.md).
 
 ### 1.3 Priorities
 
-1. Catch mistakes early. The resolver rejects typos, mixed widths and kind violations.
+1. Catch mistakes early. The resolver rejects typos, mixed widths, and kind violations.
 2. Keep expressions intuitive. tcpdump-style expressions (`tcp.dport == 443`) work as written.
-3. Extend uniformly. IPv4, IPv6 and MAC are absorbed into `Int<N>` instead of being separate kinds, which keeps the structure simple.
+3. Extend uniformly. IPv4, IPv6, and MAC are absorbed into `Int<N>` instead of being separate kinds, which keeps the structure simple.
 
 ## 2. Notation
 
@@ -76,7 +76,7 @@ The EBNF uses the notation of `dsl-grammar.md`.
     | Action
 ```
 
-Each type has this role:
+Each type plays this role:
 
 | Type | Role | Source |
 |---|---|---|
@@ -96,24 +96,24 @@ IPv4, IPv6 and MAC are not separate types. Each is a particular width of Int<N>.
 | IPv6 address value | `Int<128>` |
 | MAC address value | `Int<48>` |
 
-The literal parser tells `ValIPv4`, `ValIPv6` and `ValMAC` apart, but in the type system they are plain Int<N>. The distinction is used only for diagnostics such as error messages.
+The literal parser tells `ValIPv4`, `ValIPv6`, and `ValMAC` apart, but the type system treats them as plain Int<N>. The parser uses the distinction only in diagnostics, such as error messages.
 
-This has these benefits:
+This approach has three benefits:
 
-- Both sides are Int<32>, so ordered comparisons on addresses are natural: `ipv4[dst < 10.0.0.10]` in a bracket predicate, or `ipv4.dst < 0x0a00000a` in a where clause. In a where clause, the parser rejects an ordered comparison with an address literal (§8.3).
-- MAC, as Int<48>, follows the same type rules as integers. The code generator, however, does not read a 6-byte field as an integer. In `where` you can compare a MAC field with a MAC literal using `==` / `!=`; arithmetic and comparison with another field give `ErrNotImplemented` (§8.8).
-- IPv4 can be described as Int<32> and MAC as Int<48>, which reduces the number of sorts in the type system.
+- Both sides are Int<32>, so ordered address comparisons are natural: `ipv4[dst < 10.0.0.10]` in a bracket predicate, or `ipv4.dst < 0x0a00000a` in a where clause. In a where clause, the parser rejects an ordered comparison with an address literal (§8.3).
+- MAC, as Int<48>, follows the same type rules as integers. The code generator, however, does not read a 6-byte field as an integer. In `where`, you can compare a MAC field with a MAC literal using `==` / `!=`; arithmetic and comparison with another field give `ErrNotImplemented` (§8.8).
+- Describing IPv4 as Int<32> and MAC as Int<48> reduces the number of sorts in the type system.
 
 ### 3.3 Subtyping
 
-There is no subtype relation. Implicit widening such as `Int<8> ⊑ Int<16>` is not subtyping; it is the explicit widening operation of §5. This has two effects:
+There is no subtype relation. Implicit widening such as `Int<8> ⊑ Int<16>` is not subtyping; it is the explicit widening operation of §5. Two consequences follow:
 
 - Comparisons of different widths no longer pass by accident; they go through a defined widening.
-- Type inference stays simple, because there is no subtype search.
+- Type inference stays simple because there is no subtype search.
 
 ### 3.4 Bit-slice
 
-A bit range of a field is taken with this bit-slice syntax:
+This bit-slice syntax selects a bit range of a field:
 
 ```
 field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusive
@@ -121,25 +121,23 @@ field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusi
                                 ; result type = Int<hi - lo>
 ```
 
-Examples:
-
 | Expression | Result type | Meaning |
 |---|---|---|
 | `ipv6.src[0:32]` | `Int<32>` | The first 4 octets of an IPv6 address (the `/32` prefix as a number) |
 | `ipv6.src[96:128]` | `Int<32>` | The last 4 octets (for example, to check IPv4-compatible IPv6 addresses) |
 | `ipv6.src[64:128]` | `Int<64>` | The lower half (the interface ID when the prefix is /64) |
 | `ipv4.dst[0:8]` | `Int<8>` | The most significant octet of an IPv4 address (such as a Class A network number) |
-| `ipv6.traffic_class[0:6]` | `Int<6>` | The IPv6 DSCP. traffic_class starts at bit 4 of the header, so this reads header bits 4..10 |
+| `ipv6.traffic_class[0:6]` | `Int<6>` | The IPv6 DSCP. `traffic_class` starts at bit 4 of the header, so this reads header bits 4..10 |
 
 What each result width supports (§9):
 
 | Range | cmp (`==`/`!=`) | arith binop / bitwise | non-aligned endpoints |
 |---|---|---|---|
-| `≤ 64` | Yes: single LDX | Yes: single register | Yes: the code generator does a `pow2 ≥ cover` LDX → bswap → shift+mask. A slice that spans 9 bytes is assembled from a load of the first 8 bytes and a load of the 9th byte. A slice of a field that does not start on a byte boundary is read through a window that covers its bit range in the header (`traffic_class[0:6]` is bits 4..10, so 2 bytes). A field that is not sliced but whose bits span 9 bytes (such as a 64-bit field that starts at bit 1) is read like the slice `[0:width]` |
-| `(64, 128)` | Yes: when both sides are slices of the same width, the resolver desugars the comparison into an AND/OR chain of LDX-aligned chunks (for example `[0:96]` → `[0:64]` AND `[64:96]`). Cannot be compared with a constant or an operand of a different width | No: not supported, because the value does not fit in a single register | No: byte-aligned endpoints required |
-| `= 128` | Yes: `[0:128]` of a 128-bit field is the field itself, and compares with constants, `int<128>`, fields, and in ordered comparisons | Yes: the same 128-bit `+` / `-` as the field | does not apply |
+| `≤ 64` | Yes: a single LDX | Yes: a single register | Yes: the code generator does a `pow2 ≥ cover` LDX → bswap → shift+mask. A slice that spans 9 bytes is assembled from a load of the first 8 bytes and a load of the 9th byte. A slice of a field that does not start on a byte boundary is read through a window that covers its bit range in the header (`traffic_class[0:6]` is bits 4..10, so 2 bytes). A field that is not sliced but whose bits span 9 bytes (such as a 64-bit field that starts at bit 1) is read like the slice `[0:width]` |
+| `(64, 128)` | Yes: when both sides are slices of the same width, the resolver desugars the comparison into an AND/OR chain of LDX-aligned chunks (for example `[0:96]` → `[0:64]` AND `[64:96]`). It cannot be compared with a constant or an operand of a different width | No: not supported, because the value does not fit in a single register | No: requires byte-aligned endpoints |
+| `= 128` | Yes: `[0:128]` of a 128-bit field is the field itself; it compares with constants, `int<128>`, and fields, and it supports ordered comparisons | Yes: the same 128-bit `+` / `-` as the field | Does not apply |
 
-A `!=` chain is joined with OR, and an `==` chain with AND. When an endpoint crosses a 64-bit boundary, both ends must be byte-aligned; slices wider than 64 bits with sub-byte endpoints are out of scope.
+A `!=` chain uses OR and an `==` chain uses AND. When an endpoint crosses a 64-bit boundary, both ends must be byte-aligned; slices wider than 64 bits with sub-byte endpoints are out of scope.
 
 The type rule:
 
@@ -157,7 +155,7 @@ The semantics:
   where n = (bits lo..hi-1 of load(f, σ, P), concatenated in host order)
 ```
 
-Slices work both in bracket predicates and in where arithmetic:
+Slices work in both bracket predicates and where arithmetic:
 
 ```
 eth/ipv6[src[0:32]==0x20010db8]/tcp                        # bracket
@@ -178,9 +176,9 @@ The implementation is TokColon in `lexer/lexer.go`, the slice branch of `parser/
 | Octal (`0o` prefix) | `0o17`, `0o777` |
 | Negative (`-` prefix) | `-1`, `-128` |
 
-The prefixes can also be written `0X` and `0O`. A decimal number with a leading zero, such as `010`, is an error: write `10`, or `0o10` for octal.
+You can also write the prefixes as `0X` and `0O`. A decimal number with a leading zero, such as `010`, is an error: write `10`, or `0o10` for octal.
 
-At parse time the range is `[-2⁶³, 2⁶⁴)`. A numeric literal outside it is a parser error. This holds in an `Int<128>` context (such as `ipv6.src`) too.
+At parse time the range is `[-2⁶³, 2⁶⁴)`. A numeric literal outside it is a parser error. The same applies in an `Int<128>` context, such as `ipv6.src`.
 
 Write a value of 2⁶⁴ or more as the typed literal `int<128>(n)` (D-038). `n` is decimal in `[0, 2¹²⁸)`, written without spaces.
 
@@ -223,8 +221,8 @@ Examples: `fe80::1`, `2001:db8::1`, `::ffff:1.2.3.4`
 Parse-time constraints:
 
 - The form follows RFC 4291.
-- A zone id (`%eth0`) is rejected, because it is not part of the packet bytes.
-- The bracket form (`[fe80::1]`) is rejected, to avoid confusion with URL notation.
+- A zone id (`%eth0`) is rejected because it is not part of the packet bytes.
+- The bracket form (`[fe80::1]`) is rejected to avoid confusion with URL notation.
 
 The type is `Int<128>`.
 
@@ -239,18 +237,18 @@ Examples: `aa:bb:cc:dd:ee:ff`, `AA:BB:CC:DD:EE:FF`
 Parse-time constraints:
 
 - Only 6 colon-separated octets are accepted.
-- Upper and lower case are both allowed.
+- Both upper and lower case are allowed.
 - The dash form (`aa-bb-..`) and the Cisco dot form (`aabb.ccdd.eeff`) are rejected.
 
 The type is `Int<48>`.
 
 ### 4.4.1 Why MAC addresses have one notation
 
-Three notations for MAC addresses are in common use: colon (`aa:bb:cc:dd:ee:ff`), used by IEEE, ifconfig and ip-link; dash (`aa-bb-cc-dd-ee-ff`), used by Windows and some syslog formats; and Cisco dot (`aabb.ccdd.eeff`), used by Cisco IOS. The DSL accepts only the colon form, for these reasons:
+Three notations for MAC addresses are in common use: colon (`aa:bb:cc:dd:ee:ff`), used by IEEE, ifconfig, and ip-link; dash (`aa-bb-cc-dd-ee-ff`), used by Windows and some syslog formats; and Cisco dot (`aabb.ccdd.eeff`), used by Cisco IOS. The DSL accepts only the colon form, for these reasons:
 
-1. It avoids an ambiguity in the lexer's value mode. The Cisco dot form uses `.` as its separator, as in `aabb.ccdd.eeff`, and so does an IPv4 literal (`10.0.0.1`). If `.` served two purposes inside one token, the classifier could not tell `aabb.ccdd.eeff` from `10.0.0.1.5` (which has 5 octets and is rejected at once, but only after a costly lookahead). Even a regular-expression approach leaves edge cases.
+1. It avoids an ambiguity in the lexer's value mode. The Cisco dot form uses `.` as its separator, as in `aabb.ccdd.eeff`, and so does an IPv4 literal (`10.0.0.1`). If `.` served two purposes inside one token, the classifier could not distinguish `aabb.ccdd.eeff` from `10.0.0.1.5` (which has 5 octets and is rejected immediately, but only after a costly lookahead), and even a regular-expression approach leaves edge cases.
 2. The dash form collides with value bytes. As §4.1 says, `-` already prefixes a negative literal in value mode. Treating a token that starts with `-`, such as `-aa-bb-..`, as a MAC address would conflict with negative number detection.
-3. It gives one canonical form. With a single notation, comparing, caching and diffing filter strings stays simple.
+3. It gives one canonical form. With a single notation, comparing, caching, and diffing filter strings stays simple.
 4. An IDE or wrapper layer can convert when needed. Normalizing the dash or dot form to colons is a one-line substitution, so it is left to library users.
 
 ### 4.5 CIDR literals
@@ -267,7 +265,7 @@ Parse-time constraints:
 - The prefix must be in the range of its address family (`/0` to `/32`, or `/0` to `/128`).
 - Nonzero host bits are rejected. `10.0.0.5/24`, for example, is rejected; write `10.0.0.0/24`.
   - The error message says `network would be 10.0.0.0/24` and suggests both forms: `(suggestion: 10.0.0.0/24 for the subnet, or 10.0.0.5/32 for the single host)`. The full message is in §8.5.
-- `/0`, which matches every address, is allowed, as are the host matches `/32` and `/128`.
+- Both `/0` (which matches every address) and host matches (`/32` or `/128`) are allowed.
 
 The type is `CIDR4` / `CIDR6`.
 
@@ -294,7 +292,7 @@ Examples: `XDP_DROP`, `XDP_PASS`, `XDP_TX`, `XDP_REDIRECT`, `XDP_ABORTED`
 Resolve-time constraints:
 
 - Only identifiers registered in the `caps.Lang.Action` map are valid.
-- An unregistered identifier such as `XDP_FOO` is rejected by the resolver.
+- The resolver rejects an unregistered identifier such as `XDP_FOO`.
 
 The type is `Action`.
 
@@ -304,7 +302,7 @@ Implicit conversions take place when literals and integers of different widths a
 
 ### 5.1 Principal typing of literals
 
-Right after parsing, an integer literal `v` is a value without a type. When its context determines the type it needs, it is narrowed to that type. This narrowing is the fit check.
+Immediately after parsing, an integer literal `v` is a value without a type. When its context determines the type it needs, it is narrowed to that type. This narrowing is the fit check.
 
 In detail:
 
@@ -330,30 +328,30 @@ Int<N> ⊓ Int<M> = Int<max(N, M)>           (the shorter one is zero-extended)
 Examples:
 
 - `tcp.dport (Int<16>) == ipv4.ttl (Int<8>)` → both are lifted to `Int<16>` and compared. The upper byte is filled with 0.
-- `ipv4.dst (Int<32>) < 0x0a000100 (literal)` → the literal is narrowed to `Int<32>`, and the ordered comparison is done in `Int<32>`.
-- `ipv6.src (Int<128>) == ipv4.dst (Int<32>)` → the Int<32> is zero-extended and lifted to `Int<128>`.
+- `ipv4.dst (Int<32>) < 0x0a000100 (literal)` → the literal is narrowed to `Int<32>`, and the ordered comparison runs in `Int<32>`.
+- `ipv6.src (Int<128>) == ipv4.dst (Int<32>)` → the `Int<32>` operand is zero-extended and lifted to `Int<128>`.
 
 All DSL integers are unsigned, so there is no sign extension.
 
 ### 5.3 Where widening applies
 
-Widening applies to both operands of a comparison and to the operands of an arithmetic operation. The result type of arithmetic is `Int<max(N, M)>`, as in §6.1.
+Widening applies to both operands in a comparison and in an arithmetic operation. The result type of an arithmetic operation is `Int<max(N, M)>`, as in §6.1.
 
 ### 5.4 `Int<N>` → `Bool` coercion (Bool context)
 
-When an `Int<N>` value appears where a Bool is required, it is coerced as a C-style non-zero check:
+The DSL uses a C-style non-zero check to coerce an `Int<N>` value to Bool where a Bool is required:
 
 ```
 v ∈ Int<N> → (v != 0) ∈ Bool         (applies in a context that requires Bool)
 ```
 
-Contexts that require Bool:
+Contexts that require a Bool:
 
 - `where atom` (`where mpls.s`)
 - the operand of `not` (`not mpls.s`)
 - the operands of `and` / `or` (`mpls.s and ipv4.ttl`)
 - the inner expression of `any(...)` / `all(...)`
-- the operands of `Bool == Bool` / `Bool != Bool`; when one side is Bool, the other is coerced to Bool too
+- the operands of `Bool == Bool` / `Bool != Bool`; when one side is Bool, the other side is coerced to Bool as well
 
 Examples:
 
@@ -365,11 +363,11 @@ Examples:
 | `where 0` | `false` (literal-Bool fold) |
 | `where 1` | `true` (literal-Bool fold) |
 
-There is no coercion the other way (Bool → Int). `true + 1` is a type error.
+There is no coercion in the other direction (`Bool` → `Int`). `true + 1` is a type error.
 
 ### 5.5 Explicit cast syntax
 
-The DSL has no explicit cast syntax. The parser rejects forms such as `(bit<32>) tcp.dport`. Operands of different widths are brought to one width by the widening of §5.2, and bits of a field are taken with the bit-slice of §3.4.
+The DSL has no explicit cast syntax, and the parser rejects forms such as `(bit<32>) tcp.dport`. Widening (§5.2) brings operands of different widths to a common width, and the bit-slice of §3.4 extracts bits from a field.
 
 ## 6. Operations
 
@@ -378,20 +376,20 @@ The DSL has no explicit cast syntax. The parser rejects forms such as `(bit<32>)
 Operand constraints:
 
 - Both operands must be `Int<N>`, including narrowed literals.
-- `Bool`, `Action`, `CIDR4` and `CIDR6` are not allowed and give a type error.
+- `Bool`, `Action`, `CIDR4`, and `CIDR6` are not allowed and produce a type error.
 
-The result type is `Int<max(N, M)>`. This width is used only for the fit check of literals (§7.3); the value does not wrap at this width. Arithmetic up to 64 bits is computed in 64 bits whatever the declared widths of the operands, and wraps only past 2^64. `+` and `-` involving a field wider than 64 bits wrap at 2^128 (§13.9).
+The result type is `Int<max(N, M)>`. This width only matters for the literal fit check (§7.3); the value does not wrap at this width. Arithmetic up to 64 bits runs in 64 bits regardless of the operands' declared widths, and wraps only past 2^64. When `+` or `-` involves a field wider than 64 bits, the result wraps at 2^128 (§13.9).
 
-Precedence, the binding strength in the concrete syntax:
+Precedence (binding strength in the concrete syntax):
 
 | Precedence | Operators |
 |---|---|
 | High | `*` `/` `%` `&` `<<` `>>` (mul-class) |
 | Low | `+` `-` `\|` `^` (add-class) |
 
-As in C, the bitwise `&` is in the mul class and `|`/`^` are in the add class. `tcp.flags & 0x12 == 0x12` therefore reads as `(tcp.flags & 0x12) == 0x12`.
+As in C, bitwise `&` belongs to the mul class, while `|` and `^` belong to the add class. `tcp.flags & 0x12 == 0x12` therefore parses as `(tcp.flags & 0x12) == 0x12`.
 
-Test flags with this bitwise `&`. The parser accepts the bracket predicate `field has FLAG`, but the code generator does not support it and returns `ErrNotImplemented` (§8.8).
+Use this bitwise `&` to test flags. The parser accepts the bracket predicate `field has FLAG`, but the code generator does not support it and returns `ErrNotImplemented` (§8.8).
 
 Examples:
 
@@ -405,13 +403,13 @@ Examples:
 | `tcp.flags & 0x12` | `Int<9>` (TCP flags are 9 bits) | bitwise AND |
 | `tcp.dport >> 4` | `Int<16>` | logical right shift |
 
-A literal on the other side of a comparison is fit-checked at the declared width. `tcp.dport + 1 == 65536` is a type error, because 65536 does not fit in `Int<16>`. To test for values beyond the declared width, use an ordered comparison such as `tcp.dport + 1 > 65535`.
+A literal on the other side of a comparison is fit-checked against the declared width. `tcp.dport + 1 == 65536` is a type error, because 65536 does not fit in `Int<16>`. To test values beyond the declared width, use an ordered comparison such as `tcp.dport + 1 > 65535`.
 
-A static `/0` or `%0`, where the right-hand side is the literal `0`, is rejected by the resolver.
+The resolver rejects a static `/0` or `%0`, where the right-hand side is the literal `0`.
 
-Division by zero at run time follows the BPF default: `/` returns 0, and `%` returns the dividend unchanged (§13.9). When TTL=0, `tcp.dport / ipv4.ttl` is 0 and `tcp.dport % ipv4.ttl` is the value of `tcp.dport`.
+At run time, division by zero follows the BPF default: `/` returns 0, and `%` returns the dividend unchanged (§13.9). When TTL=0, `tcp.dport / ipv4.ttl` is 0 and `tcp.dport % ipv4.ttl` is the value of `tcp.dport`.
 
-For the shift amount, a static literal in `[0, 64)` is recommended on the right of `<<` / `>>`. Values out of range are not rejected statically; they follow the masked shift behavior that BPF defines.
+For the shift amount, a static literal in `[0, 64)` is recommended for the right operand of `<<` / `>>`. Static checking does not reject out-of-range values; they follow the masked shift behavior BPF defines.
 
 ### 6.2 Comparison operators (`==`, `!=`, `<`, `≤`, `>`, `≥`)
 
@@ -434,7 +432,7 @@ For the shift amount, a static literal in `[0, 64)` is recommended on the right 
 
 #### LHS / RHS symmetry
 
-Except for `action`, swapping the operands of a comparison gives the same result. For example:
+Swapping the operands of a comparison gives the same result, except for `action`. For example:
 
 - `tcp.dport == 443` ≡ `443 == tcp.dport`
 - `ipv4.dst == 10.0.0.0/24` ≡ `10.0.0.0/24 == ipv4.dst`
@@ -442,11 +440,11 @@ Except for `action`, swapping the operands of a comparison gives the same result
 
 The parser accepts a literal on either side.
 
-A comparison with `action` must have the form `action == NAME`. `action != NAME` and `NAME == action` are parse errors. To require a mismatch, write `not (action == NAME)`.
+A comparison with `action` must use the form `action == NAME`. `action != NAME` and `NAME == action` are parse errors. To require a mismatch, write `not (action == NAME)`.
 
 ### 6.3 Logical operators (`not`, `and`, `or`)
 
-The operands must be `Bool`. An Int<N> may appear through the Int<N> → Bool coercion.
+The operands must be `Bool`. An Int<N> can appear through the Int<N> → Bool coercion.
 
 ```
 not  : Bool → Bool
@@ -550,7 +548,7 @@ The width of a field is its width after the slice of §3.4 is applied (T-FieldSl
 
 An Action literal can be written only in the form `action == NAME`. In a where clause, `tcp.dport == XDP_DROP` gives `field path "XDP_DROP" must be qualified (e.g. 'ipv4.src' or '<label>.<field>')`; in a bracket predicate, `tcp[dport == XDP_DROP]` gives an error that starts with `predicate value cannot be a bare identifier "XDP_DROP"`.
 
-Since §3.2 absorbs IP and MAC into Int<N>, the rule could say that equal widths are fine. The resolver instead uses the kind that the literal parser recognized (IPv4, IPv6 or MAC) to give a more helpful error message, such as `IPv4 address literal needs a bit<32> field; tcp.dport is bit<16>`.
+Since §3.2 absorbs IP and MAC into Int<N>, the rule could simply say that equal widths are fine. The resolver instead uses the kind that the literal parser recognized (IPv4, IPv6, or MAC) to give a more helpful error message, such as `IPv4 address literal needs a bit<32> field; tcp.dport is bit<16>`.
 
 ## 8. Type errors
 
@@ -589,7 +587,7 @@ The parser rejects early on the literal-on-the-left and Bool paths, and the reso
 
 ### 8.4 Coercion and kind mismatch
 
-A Bool, CIDR or address literal used as an arithmetic operand is rejected by the parser with the error below. `action` can only be written as `action == NAME`, so using it in arithmetic is a parse error.
+A Bool, CIDR, or address literal used as an arithmetic operand is rejected by the parser with the error below. `action` can only be written as `action == NAME`, so using it in arithmetic is a parse error.
 
 ```
 arithmetic operator '+' requires integer operands                        # parser (gtp.opt.exists + 1, ipv4.dst + 10.0.0.0/24, ...)
@@ -612,7 +610,7 @@ unknown action "XDP_FOO" (host accepts 5 symbols)                               
 action can only be compared with a symbolic action literal; got integer 1
 ```
 
-In a filter expression, an integer after `action ==` is rejected by the parser first, with `expected identifier, got integer ("1")`.
+In a filter expression, the parser rejects an integer after `action ==` first, with `expected identifier, got integer ("1")`.
 
 ### 8.7 Division and modulo
 
@@ -623,14 +621,14 @@ modulo by zero
 
 ### 8.7a Suspected overflow and underflow (opt-in `StrictArithLint`)
 
-With `resolve.Options.StrictArithLint` enabled, the resolver rejects conservatively detected overflow and underflow patterns as type errors, as below. Only code that calls `resolve.ResolveWithOptions` directly can pass this option; `kunai.Compile` and the CLI have no way to enable it.
+When `resolve.Options.StrictArithLint` is enabled, the resolver rejects conservatively detected overflow and underflow patterns as type errors, as shown below. Only code that calls `resolve.ResolveWithOptions` directly can pass this option; `kunai.Compile` and the CLI cannot enable it.
 
 ```
 arith + on two field operands likely overflows the result width (StrictArithLint); cast or rewrite to make the wrap intent explicit    # errArithOverflowSuspect
 arith - on two field operands (LHS bit<16>, RHS bit<16>) likely underflows: RHS is at least as wide as LHS (StrictArithLint)           # errArithUnderflowSuspect
 ```
 
-To avoid false positives, the detected patterns are conservative:
+The detected patterns are conservative, to avoid false positives:
 - `field + field` / `field * field` (addition and multiplication of two fields)
 - `field - field` where the RHS field is at least as wide as the LHS field
 
@@ -638,7 +636,7 @@ General patterns such as `field + const` pass.
 
 ### 8.8 Forms the code generator rejects (accepted by the resolver)
 
-These appear as the wrapped reason of `ErrNotImplemented`. When you use a slice of 65 to 127 bits in arithmetic, as in `ipv6.dst[0:72] + 1 == 1`, the message says why the code generator cannot handle it. `[0:128]` covers a whole 128-bit field and is the same as the field, so it does not give `ErrNotImplemented`.
+These appear as the wrapped reason of `ErrNotImplemented`. When you use a slice of 65 to 127 bits in arithmetic, as in `ipv6.dst[0:72] + 1 == 1`, the message explains why the code generator cannot handle it. `[0:128]` covers a whole 128-bit field and is the same as the field, so it does not produce `ErrNotImplemented`.
 
 ```
 eth/ipv6/tcp where ipv6.dst[0:72] + 1 == 1          # ErrNotImplemented
@@ -649,14 +647,14 @@ eth/ipv6[traffic_class[0:6] == 46]/tcp              # compiles
 eth/ipv4/udp/geneve[ovn.ingress_port == 7]          # compiles
 ```
 
-The code generator does not support `has` in a bracket predicate either. Test flags with bitwise `&` (§6.1).
+The code generator also does not support `has` in a bracket predicate. Test flags with bitwise `&` (§6.1).
 
 ```
 eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
 eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compiles
 ```
 
-The code generator does not read 3-byte and 6-byte fields as integers. A 6-byte MAC field can be compared with a MAC literal: with `==` / `!=` in `where`, and also with ordered comparisons in a bracket. In `where`, arithmetic on a MAC, and comparison of a MAC with an integer literal or another field, give `ErrNotImplemented`. A 3-byte field (`vxlan.vni`, `geneve.vni`, `nsh.spi`) cannot be read as is in a bracket or in `where`; write it as a bit-slice that covers the whole field.
+The code generator does not read 3-byte or 6-byte fields as integers. You can compare a 6-byte MAC field with a MAC literal using `==` / `!=` in `where`, and with ordered comparisons in a bracket. In `where`, arithmetic on a MAC, or comparing a MAC with an integer literal or another field, gives `ErrNotImplemented`. A 3-byte field (`vxlan.vni`, `geneve.vni`, `nsh.spi`) cannot be read as is in a bracket or in `where`; write it as a bit-slice that covers the whole field.
 
 ```
 eth where eth.src + 1 == eth.dst                    # ErrNotImplemented
@@ -668,11 +666,11 @@ eth/ipv4/udp/vxlan[vni[0:24] == 100]                # compiles
 eth/ipv4/udp/vxlan where vxlan.vni[0:24] == 100     # compiles
 ```
 
-An integer literal in a bracket predicate can be compared up to 64 bits. For `tcp[seq > 0x80000000]`, or `tcp[seq == 128]`, which becomes 2^31 or more after the byte swap, the constant is put in a register for the comparison.
+An integer literal in a bracket predicate can be compared up to 64 bits. For `tcp[seq > 0x80000000]`, or `tcp[seq == 128]`, which becomes 2^31 or more after the byte swap, the constant is placed in a register for the comparison.
 
 ## 9. Code generator coverage
 
-The type system uses the same rules for every width, but which operations the code generator can emit depends on the width of the operands:
+The type system applies the same rules at every width, but which operations the code generator can emit depends on the width of the operands:
 
 | Operation | N ≤ 64 | 64 < N ≤ 128 |
 |---|---|---|
@@ -685,7 +683,7 @@ The type system uses the same rules for every width, but which operations the co
 
 A cell that says No in the table above is a type error (the resolver rejects it). A well-typed form that the code generator does not wire up (a slice of 65 to 127 bits) returns `ErrNotImplemented`. `Int<128>` arithmetic on an aux field (`srv6.segments[i].addr`) is handled like a primary field. Subexpressions of 64 bits or less (narrow fields, slices up to 64 bits, `tcp.dport * 2`) are computed in 64 bits and zero-extended when they join a 128-bit operand (`ipv6.src + tcp.dport`).
 
-For literal narrowing (§4.1 / §7.3), an integer literal, including a negative number converted to uint64 in two's complement, is masked to the width N of the target field just before the code generator emits it. `tcp.dport == -1` ⇒ the comparison immediate is `0xffff` (Int<16> narrow). The comparison uses this field-width bit pattern. A value that fits in an int32 immediate is compared as an immediate; a larger value is put in a register first. The masking happens in two places: for bracket predicates (`codegen/predicate.go::emitIntPredicate`) and for where arith comparisons (`codegen/where.go::genArithWithBits`, with the target bits computed from the widest field of the two operands). A literal that is an operand of a binary operation is fit-checked against the width of the operand next to it, not the width of the whole comparison. It is narrowed to that width (64 bits when the other operand is also only literals, D-009). `ipv4.ttl + 300 == tcp.dport` is a type error because 300 does not fit in `Int<8>`, and the `-1` in `tcp.seq == tcp.dport + -1` is `0xffff`.
+For literal narrowing (§4.1 / §7.3), the code generator masks an integer literal to the width N of the target field just before it emits the literal. This includes a negative number converted to uint64 in two's complement. `tcp.dport == -1` ⇒ the comparison immediate is `0xffff` (Int<16> narrow). The comparison uses this field-width bit pattern. A value that fits in an int32 immediate is compared as an immediate; a larger value goes into a register first. Masking happens in two places: for bracket predicates (`codegen/predicate.go::emitIntPredicate`) and for where arith comparisons (`codegen/where.go::genArithWithBits`, with the target bits computed from the widest field of the two operands). A literal that is an operand of a binary operation is fit-checked against the width of the operand next to it, not the width of the whole comparison, and is narrowed to that width (64 bits when the other operand is also only literals, D-009). `ipv4.ttl + 300 == tcp.dport` is a type error because 300 does not fit in `Int<8>`, and the `-1` in `tcp.seq == tcp.dport + -1` is `0xffff`.
 
 ## 10. Related documents
 

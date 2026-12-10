@@ -1,6 +1,6 @@
 # キャプチャの完了と損失の指標
 
-このページでは、終了時に表示される `capture status` の読み方と、capture が止まるときの処理を説明します。
+このページでは終了時に表示される `capture status` の読み方と、capture が停止するときの処理を説明します。
 出力ファイルの種類と使い分けは [出力とキャプチャの完了](cli/output.md) を参照してください。
 
 ## 終了時の状態を読む
@@ -27,25 +27,25 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 
 ## 各 field の意味
 
-| Field | 単位と意味 |
+| フィールド | 単位と意味 |
 | --- | --- |
-| `selected` | filter、set の照合、tag の gate を通った後に export を試みた回数です。下にある 4 つの producer の結果を合計したものです。`hold_` で始まる 4 つは含みません。これらが数えるのは、保持されなかったか同じ実行の出口と組にならなかったために export を試みなかった入口の内容と、入れ子の深さを数え直した回数です |
+| `selected` | filter、set の照合、tag の gate を通過した後に export を試みた回数です。下に挙げる 4 つの producer の結果を合計したものです。`hold_` で始まる 4 つは含みません。これらが数えるのは、保持されなかったか同じ実行の出口と組にならなかったために export を試みなかった入口の内容と、入れ子の深さを数え直した回数です |
 | `exported` | ring に submit した record の数です |
 | `ringbuf_reserve_fail` | reserve が NULL を返したために失われた record の数です |
 | `lookup_miss` | その CPU の ring map が見つからなかった record の数です |
-| `copy_fail` | reserve の後、packet をコピーする helper が失敗して破棄した record の数です |
-| `hold_overwrite` | gated capture で、入口の条件に一致した実行のうち、出口が動く前に hold を上書きされたものの数です。trampoline の書き換えで probe が飛ばされたときに起きます |
+| `copy_fail` | reserve の後にパケットをコピーする helper が失敗し、破棄された record の数です |
+| `hold_overwrite` | gated capture で、入口の条件に一致した実行のうち、出口が動く前に hold を上書きされた実行の数です。trampoline の書き換えによって probe が飛ばされたときに発生します |
 | `hold_unpaired` | gated capture で、入口で保持した内容のうち、同じ実行の出口が使わなかったものの数です。別の実行の出口が使った場合と、capture の終了までどの出口も使わなかった場合があります |
-| `hold_depth_overflow` | gated capture で、入口の条件に一致した実行のうち、1 つの CPU で hold の段数 (10) より深く入れ子になり、保持されなかったものの数です |
+| `hold_depth_overflow` | gated capture で、入口の条件に一致した実行のうち、1 つの CPU で hold の段数 (10) より深く入れ子になり、保持されなかった実行の数です |
 | `hold_depth_resync` | gated capture で、fexit が飛ばされて古くなった CPU ごとの入れ子の深さを数え直した回数です。このとき上書きした hold は `hold_overwrite` に数えます |
-| `consumed` | すべての shard で読み出した、破棄扱いでない ring record の数です |
-| `written` | 成功した writer の呼び出しに含まれる record の数です。最終的な状態は flush、close、合算の結果も見て決まります |
+| `consumed` | すべての shard で読み出した ring record のうち、破棄扱いでないものの数です |
+| `written` | 成功した writer の呼び出しに含まれる record の数です。最終的な状態は flush、close、合算の結果も踏まえて決まります |
 | `intentional_limit` | 読み出した record のうち、count、byte、tag の上限によって省いたものの数です |
 | `null_discard` | 意図して null 出力に送った record の数です |
 | `malformed` | 読み出した record のうち、metadata または caplen が不正だったものの数です。capture のエラーにもなります |
-| `persistence_unconfirmed` | 読み出した record のうち、成功した書き込み、上限、null 出力、不正な record のどれにも当たらないものの数です |
+| `persistence_unconfirmed` | 読み出した record のうち、成功した書き込み、上限、null 出力、不正な record のどれにも該当しないものの数です |
 | `drained_at_stop` | producer の barrier の後、最後の drain で読み出した record の数です。これらは `consumed` にも数えます。すでに書き込み中だった batch は含みません |
-| `affinity_failures` | この capture で reader の CPU への固定に失敗した回数です |
+| `affinity_failures` | この capture で reader を CPU に固定することに失敗した回数です |
 | `filtered_or_parse_rejected` | 常に `unmeasured` です。filter と parse で落ちた分は数えていません |
 | `follow_attached` | capture の間に、開始後にロードされたプログラムへ attach した follower observer の数です。`follow_` で始まる 4 つは、[生成された hook を追う](inject-hook-capture.md#reload-後のプログラムを追う) capture だけが表示します |
 | `follow_held` | `inject-run` が loader を止めている間に、後からロードされたプログラムへ attach した observer の数です。この場合、プログラムが動く前に observer が付いています |
@@ -54,14 +54,14 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 
 ## 集計が表す範囲を知る
 
-- 集計は observer の event の数であり、ネットワーク上の packet の数ではありません。複数の関数に attach すると、1 つの packet から複数の event が出ます。
-- 対象は、attach した hook と、起動時に作った possible CPU ごとの shard だけです。
+- 集計は observer の event の数であり、ネットワーク上のパケットの数ではありません。複数の関数に attach すると、1 つのパケットから複数の event が発生します。
+- 対象は attach した hook と、起動時に作成した possible CPU ごとの shard だけです。
 - filter と parse で落ちた分は別に数えていません。そのことを `filtered_or_parse_rejected=unmeasured` で明示します。
-- snapshot と capture の上限はそのまま適用されます。tracing filter が読める 512 byte の scratch、各 protocol が [`<SELF>_MAX_DEPTH`](dsl-vocab-authoring.md#5-const-宣言の名前で意味を決める) で決める繰り返しの上限、DSL の capture 長または snaplen がこれに当たります。
-- `complete` は、回線上の payload 全体、すべてのネットワークトラフィック、fsync による永続性、kill されたプロセスからの回復を約束するものではありません。
-- tag の ack は、barrier までに commit された record が保存されたことを確認するものです。producer 側の損失は、capture 全体の集計に残ります。
+- snapshot と capture の上限はそのまま適用されます。tracing filter が読める 512 byte の scratch、各 protocol が [`<SELF>_MAX_DEPTH`](dsl-vocab-authoring.md#5-const-宣言の名前で意味を決める) で決める繰り返しの上限、DSL の capture 長または snaplen が該当します。
+- `complete` は、回線上の payload 全体、すべてのネットワークトラフィック、fsync による永続性、kill されたプロセスからの回復を保証するものではありません。
+- tag の ack は barrier までに commit された record が保存されたことを確認するものです。producer 側の損失は capture 全体の集計に残ります。
 - `-c` (`--count`、packet 数の上限) は、並行する shard 全体での厳密な上限です。byte の上限は batch の境界で判定するため、並行する batch の分だけ超えることがあります。
-- 失敗した batch は一部が writer に届いている場合があるため、その byte を確認済みの record としては扱いません。状態が `incomplete` のとき、`written` の数だけでは保存できたことの根拠になりません。
+- 失敗した batch は一部が writer に届いている場合があるため、その byte を確認済みの record としては扱いません。状態が `incomplete` のとき、`written` の数だけでは保存できた根拠になりません。
 
 ## 停止の順序
 
@@ -74,32 +74,32 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 5. writer を flush して close します。
 6. CLI がファイルを合算し、その後で map を解放します。
 
-- `stop` と probe の `Close` は、何度呼んでも同じ結果になります。
+- `stop` と probe の `Close` は何度呼んでも同じ結果になります。
 - count や byte の上限がある場合、drain した backlog の record を意図して省くことがあります。
 - 出力のエラーは、停止の処理が終わってもエラーのままです。drain によって解消されることはありません。
 
-完了が意味するのは、write、flush、close、最終ファイルへの rename が成功したことです。
+完了とは、write、flush、close、最終ファイルへの rename が成功したことを指します。
 電源断に耐える `fsync` の永続性は含みません。
 壊れた shard が残っている場合や出力に失敗した場合は、最終ファイルも ack も成功になりません。
-完了しても、packet の選択、parse の上限、意図した出力の上限が capture の範囲を決めることは変わりません。
+パケットの選択、parse の上限、意図した出力の上限が capture の範囲を決めることは、完了しても変わりません。
 
 ## tag の出力を完成させるときの処理を知る
 
 [`--finalize-on-del`](cli/output.md#set-del-で-tag-の出力を完成させる---finalize-on-del) で tag の出力を完成させるときは、停止の順序に加えて次の処理を行います。
 
 - BPF の呼び出しを待つ前に、その capture だけが使う tombstone を入れます。これにより、並行して set に同じ entry が再び追加されても、tag は再開されません。
-- kernel の barrier の後、すべての shard が、記録した producer の位置まで処理したことを ack します。ack するのは、writer の登録と batch の書き込みが返った後です。
+- kernel の barrier の後、すべての shard が記録した producer の位置まで処理したことを ack します。ack するのは、writer の登録と batch の書き込みが返った後です。
 - coordinator は ack を polling で確認するので、遅い sink があっても止まりません。進まない shard があると完了が遅れますが、その backlog は失われません。
 - tombstone は capture の終了まで保持します。上限は 65,536 tag です。tombstone の割り当てや更新に失敗すると、ack は行われません。
 
-kernel の barrier には、map-in-map の既存の slot を同じ inner map で更新する方法を使います。
-Linux の `maybe_wait_bpf_programs` は、map-in-map の更新で RCU の grace period を待ちます。そのため syscall が返った時点で、それ以前に始まっていた BPF の呼び出しは終わっています。
+kernel の barrier には map-in-map の既存の slot を同じ inner map で更新する方法を使います。
+Linux の `maybe_wait_bpf_programs` は map-in-map の更新で RCU の grace period を待ちます。そのため syscall が返った時点で、それ以前に始まっていた BPF の呼び出しは終わっています。
 該当する処理は [Linux の実装](https://github.com/torvalds/linux/blob/v6.1/kernel/bpf/syscall.c#L156-L165) にあります。
 この方法は、bpf-ninja がロードする tracing と XDP のプログラムが non-sleepable であることに依存しています。sleepable な observer を追加するときは、先にこの方法を見直す必要があります。
 
 ## コストの比較を再現する
 
-export の計数と読み出し範囲のコストの比較は、次のコマンドで手元で再現できます。
+export の計数と読み出し範囲のコストの比較は、次のコマンドを使えば手元で再現できます。
 
 ```bash
 sudo go test ./internal/program -run '^$' \

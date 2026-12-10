@@ -1,11 +1,11 @@
 # Capture completion and loss counters
 
-This page explains how to read the `capture status` line printed at the end, and what happens when a capture stops.
-For the kinds of output file and when to use each, see [Output and capture completion](en/cli/output.md).
+This page explains how to read the `capture status` line printed at the end and what happens when a capture stops.
+For the output file types and when to use each, see [Output and capture completion](en/cli/output.md).
 
 ## Read the final status
 
-When the stop and the merge are done, bpf-ninja prints the totals of the whole capture in one line, `capture status=...`.
+When the stop and merge finish, bpf-ninja prints the totals for the whole capture in one line, `capture status=...`.
 Here is an example.
 
 ```
@@ -22,7 +22,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 | `incomplete` | There was unexpected loss, a malformed record, a record whose saving could not be confirmed, a capture or saving error, or a follow gap. It takes precedence over the other values |
 
 - When the producer counters in the kernel cannot be read, bpf-ninja prints `unknown`, not 0, for the nine fields from `selected` to `hold_depth_resync`.
-- Loss in the ring is diagnostic information and does not by itself make the exit code non-zero. I/O, metadata and synchronization errors give a non-zero exit code.
+- Ring loss is diagnostic information and does not by itself make the exit code non-zero. I/O, metadata and synchronization errors do give a non-zero exit code.
 - When the reader did not start, bpf-ninja prints only `capture status=incomplete transport=unavailable (reader did not start)`.
 
 ## What each field means
@@ -32,11 +32,11 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 | `selected` | Export attempts after the filter, the set lookup and the tag gate. It is the sum of the four producer outcomes below. The four fields that start with `hold_` are not included. They count entry images that were not held or did not pair with the exit of their own run, so no export was attempted for them, and resyncs of the nesting depth |
 | `exported` | Records submitted to the ring |
 | `ringbuf_reserve_fail` | Records lost because reserve returned NULL |
-| `lookup_miss` | Records for which the ring map of the CPU was not found |
-| `copy_fail` | Records discarded after reserve because the helper that copies the packet failed |
+| `lookup_miss` | Records whose CPU ring map was not found |
+| `copy_fail` | Records discarded after reserve because the packet-copy helper failed |
 | `hold_overwrite` | In a gated capture, runs that matched the entry condition but whose hold was overwritten before the exit ran. This happens when a trampoline rewrite skips a probe |
 | `hold_unpaired` | In a gated capture, images held at entry that the exit of the same run did not use. Either the exit of another run used them, or no exit used them before the capture ended |
-| `hold_depth_overflow` | In a gated capture, runs that matched the entry condition but nested deeper on one CPU than the number of hold levels (10), and so were not held |
+| `hold_depth_overflow` | In a gated capture, runs that matched the entry condition but nested deeper on one CPU than the number of hold levels (10), so they were not held |
 | `hold_depth_resync` | In a gated capture, how many times a per-CPU nesting depth left stale by a skipped fexit was counted again from the start. A hold overwritten at that point is counted in `hold_overwrite` |
 | `consumed` | Ring records read from all shards, excluding records marked as discarded |
 | `written` | Records in successful writer calls. The final status also depends on the results of flush, close and merge |
@@ -60,7 +60,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 - The snapshot and capture limits still apply: the 512-byte scratch the tracing filter can read, the iteration limit each protocol sets with [`<SELF>_MAX_DEPTH`](en/dsl-vocab-authoring.md#5-const-declarations-whose-names-carry-meaning), and the DSL capture length or snaplen.
 - `complete` does not promise the whole payload on the wire, all network traffic, durability through fsync, or recovery from a killed process.
 - A tag ack confirms that the records committed up to the barrier were saved. Producer-side losses stay in the totals of the whole capture.
-- `-c` (`--count`, the packet count limit) is an exact maximum across concurrent shards. A byte limit is checked at batch boundaries, so it can be exceeded by the concurrent batches.
+- `-c` (`--count`, the packet count limit) is an exact maximum across concurrent shards. A byte limit is checked at batch boundaries, so concurrent batches can exceed it.
 - A failed batch may have partly reached a writer, so its bytes are not treated as confirmed records. When the status is `incomplete`, the `written` count alone is no evidence that the records were saved.
 
 ## Order of the stop
@@ -99,7 +99,7 @@ This relies on the tracing and XDP programs that bpf-ninja loads being non-sleep
 
 ## Reproduce the cost comparison
 
-You can reproduce the cost comparison of export accounting and the read window locally with this command.
+You can reproduce the local cost comparison for export accounting and the read window with this command.
 
 ```bash
 sudo go test ./internal/program -run '^$' \
@@ -107,4 +107,4 @@ sudo go test ./internal/program -run '^$' \
 ```
 
 The results include the syscall time and the amortized ring drain time.
-They are comparison measurements, not a measurement of NIC throughput or a performance guarantee.
+They are comparison measurements, not a measure of NIC throughput or a performance guarantee.

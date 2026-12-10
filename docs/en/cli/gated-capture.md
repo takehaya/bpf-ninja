@@ -1,10 +1,10 @@
 # Capture packets that match at entry and exit
 
-When you give both `--mode entry` and `--mode exit`, bpf-ninja attaches to the entry and the exit of the same program at once.
+When you pass both `--mode entry` and `--mode exit`, bpf-ninja attaches to the entry and the exit of the same program at once.
 Only packets that match both conditions are written.
 This is called a gated capture.
-Use it when you want to check the image at entry together with the verdict at exit, for example a packet that the program dropped after decapsulating it.
-For how to choose the capture point and the target, see [Choose the capture point and the target](capture.md).
+Use it to check the image at entry together with the verdict at exit, for example for a packet the program dropped after decapsulating it.
+To choose the capture point and the target, see [Choose the capture point and the target](capture.md).
 
 ## Try the smallest example
 
@@ -22,20 +22,20 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 
 ## Write the expressions
 
-Write the entry and exit expressions for the packet as it is at each point.
+Write the entry and exit expressions for the packet as it appears at each point.
 
 - After each `--mode`, give one quoted expression.
-  If you give no expression at all, both are unconditional.
+  If you give no expression, both are unconditional.
   If the number of expressions does not match the number of `--mode` flags, it is an error.
-- With a single `--mode`, the positional arguments joined with spaces form the expression.
+- With a single `--mode`, the positional arguments joined by spaces form the expression.
 - The entry expression is evaluated on the packet as the program received it.
-- The exit expression is evaluated on the packet after the program finished with it, and on the verdict (`where action == ...`).
+- The exit expression is evaluated on the packet after the program has finished with it, and on the verdict (`where action == ...`).
   Write it for the layout after any decapsulation or rewriting.
   In the example above the program removes the outer Ethernet, IPv4 and UDP headers together with the tunnel header after them, so at exit the inner Ethernet header comes first.
 
 ## Choose the records to emit
 
-`--emit` selects which images of a packet that matched both conditions are written.
+`--emit` selects which images are written for a packet that matched both conditions.
 
 | Value | Records written |
 |---|---|
@@ -43,38 +43,38 @@ Write the entry and exit expressions for the packet as it is at each point.
 | `entry` | Only the entry image |
 | `exit` | Only the exit image. The entry stage only leaves a mark, so this is the lightest |
 
-- `--emit` can be used only with two `--mode` flags.
+- `--emit` works only with two `--mode` flags.
 - `-c` counts the records written. With `--emit both` one packet produces two records, so `-c 10` means 5 pairs.
 
 ## Check the combinations that cannot be used
 
-With the following combinations and environments, a gated capture cannot be used, or a warning is printed.
+A gated capture is unavailable or prints a warning with the following combinations and environments.
 
-- It can target only one function. It cannot be combined with several `--func` flags or with several programs.
+- It can target only one function. It cannot be combined with multiple `--func` flags or with several programs.
 - It cannot be combined with `--mode xdp`, `--split-by-tag`, `--arg-echo`, `--record` or `--dump-asm`.
-- The same `--mode` cannot be given twice.
-- On a PREEMPT_RT kernel, bpf-ninja prints a warning at startup. Records of a pair can be lost.
+- You cannot give the same `--mode` twice.
+- On a PREEMPT_RT kernel, bpf-ninja prints a warning at startup, and records of a pair can be lost.
 - An empty entry expression holds every packet, so bpf-ninja prints a warning. With `--emit exit` there is no warning.
-- For a program that uses tail calls (such as the inline decapsulation of Cilium or Katran), kernels 7.0 up to and including 7.2.5 reject the second attach.
-  After the failed attach the trampoline can be corrupted and the machine can panic, so bpf-ninja does not try the attach; it prints an explanation and stops. The problem is CVE-2026-92485 and is fixed in 7.2.6 and 7.3-rc1.
+- For a program that uses tail calls (such as the inline decapsulation in Cilium or Katran), kernels 7.0 up to and including 7.2.5 reject the second attach.
+  A failed attach can corrupt the trampoline and panic the machine, so bpf-ninja does not attempt it; it prints an explanation and stops. The problem is CVE-2026-92485; it is fixed in 7.2.6 and 7.3-rc1.
   bpf-ninja also stops when it cannot read the kernel version.
   On an affected kernel, use one `--mode` at a time or use a fixed kernel.
 
 ## How images are held and lost
 
 The image at entry is held in the kernel until the verdict at exit is known.
-Runs that could not be held are counted and show up in the capture status.
+Runs that could not be held are counted and appear in the capture status.
 
 - The packet image at entry is held in a per-CPU scratch area (the hold) until the verdict at exit.
   It is written to the ring only when both conditions are met at exit.
   Except with `--emit exit`, this copy happens for every packet that matches the entry condition.
-- If the target program re-enters the same function, for example through `bpf_clone_redirect`, each nesting depth uses its own area.
+- If the target program re-enters the same function, for example through `bpf_clone_redirect`, each nesting depth gets its own area.
   The outer and inner runs are each written as their own pair.
 - Each CPU has 10 levels of scratch area, which covers the transmit nesting limit the kernel allows.
   Re-entry through `bpf_clone_redirect` goes through a transmit, and the kernel allows at most 9 nested runs below the outer one, so 10 levels hold them all.
   A deeper run is not held and is counted in `hold_depth_overflow`.
 - If another attach rewrites the trampoline and a probe is skipped, the run is counted in `hold_overwrite` or `hold_unpaired`.
-  If the depth count goes wrong, the next run counts again from the start and is counted in `hold_depth_resync`.
+  If the depth count goes wrong, the next run restarts the count and is counted in `hold_depth_resync`.
 - When any of these happens, the final `capture status` is `incomplete`. Records are never paired wrongly.
 - When the ring is full, an entry record can be written while no room can be reserved for its exit record.
   Treat an entry record without a matching exit record as lost, and do not use it as evidence of a verdict.
@@ -86,7 +86,7 @@ For what the counters mean, see [Capture completion and loss counters](../../cap
 
 ## Check the output format
 
-To match entry records with exit records, use an output that keeps `epb_packetid`.
+To match entry records to exit records, use an output that preserves `epb_packetid`.
 
 - The pcap-ng interfaces are the per-verdict interfaces of exit mode (`xdp:DROP`, `xdp:PASS` and so on), plus `<hook>:entry` for the entry records, such as `xdp:entry` or `tc:entry`.
 - In the stream to standard output and in the per-CPU shards (`path.pcap.cpuN` for `-w path.pcap`), each record carries an `epb_packetid` option.

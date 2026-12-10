@@ -1,39 +1,32 @@
 # Decisions
 
-Behaviours that `docs/ja/dsl-types.md` §13 leaves undefined, and how the Lean
-spec resolves them. "現行 Go 実装の挙動" was measured on 2026-10-01 with
-`kunai.Compile` / `dsltest.Runner` under root (XDP, zero `Capabilities`),
-on the commit this file was added in. Vector ids refer to `Kunai/Vectors/*.lean`.
+`docs/ja/dsl-types.md` §13 が未定義のままにしている挙動と、Lean 仕様がそれをどう解決するかをまとめる。「現行 Go 実装の挙動」は 2026-10-01 に、本ファイルを追加したコミット上で、root 権限 (XDP、`Capabilities` はゼロ) の下で `kunai.Compile` / `dsltest.Runner` を用いて計測した。vector id は `Kunai/Vectors/*.lean` を指す。
 
-Status values: 提案中 (implemented as recommended, awaiting sign-off) /
-承認済 (date).
+状態の値: 提案中 (推奨どおり実装済み、承認待ち) / 承認済 (日付)。
 
-One entry per open point, numbered `D-NNN`. Each records the question, the
-candidates, what the Go implementation does today (with the test or code that
-shows it), the recommendation, the status, and where the decision is reflected.
-Entries are never deleted; a rejected candidate stays in the log.
+未解決の論点ごとに 1 エントリを置き、`D-NNN` の番号を付ける。各エントリには、問い、候補、Go 実装の現在の挙動 (それを示すテストまたはコード付き)、推奨、状態、決定の反映先を記録する。エントリは決して削除しない。却下した候補もログに残す。
 
 ## D-001: quantifier 途中の predicate 失敗
-- 論点: `mpls[label==5]{1,8}` で 2 回目の反復の predicate が false のとき、(a) そこで反復を止め k=1 で成功、(b) layer 全体 ✗。§13.5 [E-Quant-Range-Step] の停止条件は dispatch miss / bounds のみで predicate 失敗を含まない。
+- 論点: `mpls[label==5]{1,8}` で、2 回目の反復の predicate が false になったとき、(a) その時点で反復を止めて k=1 で成功とするか、(b) layer 全体を ✗ とするか。§13.5 [E-Quant-Range-Step] の停止条件は dispatch miss と bounds だけで、predicate の失敗は含んでいない。
 - 候補: (a) 停止して k 反復で成功 / (b) ✗
-- 現行 Go 実装の挙動: **経路により異なる。** 静的 unroll (`{1,3}`, m ≤ 4) は (b): `eth/mpls[label == 5]{1,3}/ipv4/tcp` にラベル 5,6,7 → reject。bpf_loop 経路 (`{1,8}`, `+`) は predicate を **初回反復にしか適用しない**: 同じパケットで `{1,8}` → accept、`[label == 6]{1,8}` → reject、`[label == 7]{1,8}` → reject。(a) でも (b) でもない。`codegen/chain.go:83-133` vs `codegen/bpfloop.go`。
-- 推奨: (b)。predicate は「その layer のすべてのインスタンスが満たすべき条件」と読むのが `vlan[tci==100]?` の既存挙動 (`vlan_tagflex_test.go:42-54`) と整合する。bpf_loop 経路は issue として報告する (Go の挙動は変えない)。
+- 現行 Go 実装の挙動: **経路によって異なる。** 静的 unroll (`{1,3}`, m ≤ 4) は (b) である: `eth/mpls[label == 5]{1,3}/ipv4/tcp` にラベル 5,6,7 を与えると reject。bpf_loop 経路 (`{1,8}`, `+`) は predicate を **初回の反復にしか適用しない**: 同じパケットで `{1,8}` は accept、`[label == 6]{1,8}` は reject、`[label == 7]{1,8}` は reject となる。(a) でも (b) でもない。`codegen/chain.go:83-133` 対 `codegen/bpfloop.go`。
+- 推奨: (b)。predicate は「その layer のすべてのインスタンスが満たすべき条件」と読むのが、`vlan[tci==100]?` の既存挙動 (`vlan_tagflex_test.go:42-54`) と整合する。bpf_loop 経路は issue として報告する (Go の挙動は変えない)。
 - 状態: 承認済 (2026-10-01)
 - 反映先: `Eval/Layer.lean` `iterate` (`.error .pred => throw e`), vectors `quant-pred-mid-fail`, `quant-pred-mid-fail-static`, `quant-pred-first-fail`, `quant-pred-all-hold`
 
 ## D-002: greedy / バックトラック無し
-- 論点: `eth/mpls{1,8}/mpls/ipv4` は greedy なら決してマッチしない。仕様として確定するか。
-- 候補: (a) greedy 確定 / (b) バックトラック
-- 現行 Go 実装の挙動: greedy。`eth/mpls{1,8}/mpls/ipv4/tcp` (3 ラベル) → reject、`eth/mpls{1,2}/ipv4/tcp` (3 ラベル) → reject (2 個消費後 ipv4 を 3 個目のラベルで parse して version 不一致)。
+- 論点: `eth/mpls{1,8}/mpls/ipv4` は greedy に解釈すると決してマッチしない。これを仕様として確定してよいか。
+- 候補: (a) greedy で確定 / (b) バックトラック
+- 現行 Go 実装の挙動: greedy。`eth/mpls{1,8}/mpls/ipv4/tcp` (3 ラベル) は reject、`eth/mpls{1,2}/ipv4/tcp` (3 ラベル) も reject (2 個消費した後、3 個目のラベルを ipv4 として parse して version 不一致)。
 - 推奨: (a)。BPF で backtracking は現実的でなく、§13.5 の k の決め方 (最初の失敗で停止) も greedy を含意する。resolver に到達不能警告を出す issue を起票する。
 - 状態: 承認済 (2026-10-01)
 - 反映先: `Eval/Layer.lean` `iterate`, vectors `quant-greedy-unreachable`, `quant-range-greedy-overrun`
 
 ## D-003: 不在レイヤの field 参照
-- 論点: `eth/vlan?/ipv4 where vlan.tci == 10` で vlan が無いとき。
+- 論点: `eth/vlan?/ipv4 where vlan.tci == 10` で vlan が存在しないとき。
 - 候補: (a) 比較 (atom) は false / (b) filter は reject / (c) 型エラー
-- 現行 Go 実装の挙動 (2026-10-01 時点): **コンパイル時 `ErrNotImplemented`** ("where-clause field on quantified layer" / "past quantified layer")。→ PR #126 で実装 (`TestCompileWhereOnQuantifiedLayers`, `dsltest/absent_layer_test.go`): 量化 layer は entry slot に「不在」または最後の instance の開始を記録し、where の atom は slot が不在なら false へ飛ぶ。`eth/vlan?/ipv4/tcp where tcp.dport == 80` は通る (ipv4 が可変長 slot 境界になるため)。`README.ja.md:18` の例 `eth/mpls{1,8}/ipv4/tcp where ipv4.total_length > 100` は当初コンパイルできなかった (例を差し替え済) が、この実装で通るようになった (`TestCompileWhereOnQuantifiedLayers`)。
-- 推奨: (a)。atom 単位で false にする。(b) は `not (vlan.tci == 1)` を書けなくし、(c) は実装制限を仕様に昇格させる。ユーザー決定 (2026-10-01): 仕様は純粋に書き、Go の制限は vector の `goStatus: notImplemented` で表す。注意: `not (vlan.tci == 1)` は不在時に true になる。
+- 現行 Go 実装の挙動 (2026-10-01 時点): **コンパイル時に `ErrNotImplemented`** ("where-clause field on quantified layer" / "past quantified layer")。→ PR #126 で実装 (`TestCompileWhereOnQuantifiedLayers`、`dsltest/absent_layer_test.go`): 量化 layer は entry slot に「不在」または最後の instance の開始を記録し、where の atom は slot が不在なら false へ飛ぶ。`eth/vlan?/ipv4/tcp where tcp.dport == 80` は通る (ipv4 が可変長 slot 境界になるため)。`README.ja.md:18` の例 `eth/mpls{1,8}/ipv4/tcp where ipv4.total_length > 100` は当初コンパイルできなかった (例は差し替え済み) が、この実装で通るようになった (`TestCompileWhereOnQuantifiedLayers`)。
+- 推奨: (a)。atom 単位で false にする。(b) は `not (vlan.tci == 1)` を書けなくし、(c) は実装の制限を仕様に昇格させてしまう。ユーザー決定 (2026-10-01): 仕様は純粋に書き、Go の制限は vector の `goStatus: notImplemented` で表す。注意: `not (vlan.tci == 1)` は不在時に true になる。
 - 状態: 承認済 (2026-10-01)。不在時の真理値表:
 
   | パケット | `vlan.tci == 10` | `vlan.tci != 10` | `not (vlan.tci == 10)` |
@@ -42,27 +35,27 @@ Entries are never deleted; a rejected candidate stays in the log.
   | vlan あり、tci=20 | false | true | true |
   | vlan なし | false | false | true |
 
-  無い layer への比較はどの演算子でも false。「あって tci≠10」は `!=`、「無いか、あっても≠10」は `not (==)` と書き分ける。
+  存在しない layer への比較は、どの演算子でも false になる。「存在して tci≠10」は `!=`、「存在しないか、存在しても tci≠10」は `not (==)` と書き分ける。
 - 反映先: `Eval/Where.lean` `loadField` (`none`), `evalWhere` `.arith`/`.litCmp` (`| pure false`), vectors `where-absent-layer-false`, `where-absent-layer-not`, `where-past-quantified-ok`
 
 ## D-004: alternation の順序と重なり
-- 論点: `(vlan|qinq)` で両方の dispatch が一致するとき先勝ちか。alt 枝の同サイズ制約 (§11, T-LayerAlt) が何を保証するか。
-- 候補: (a) 先勝ち commit (後続枝は試さない) / (b) 一意一致を要求 / (c) 失敗時に次の枝を試す
-- 現行 Go 実装の挙動: (a)。`eth/(vlan|qinq)/ipv4/tcp` と `(qinq|vlan)` はどちらも vlan パケットに accept、`(vlan[tci == 200]|qinq)` は tci=100 で reject (predicate 失敗後に qinq を試さない)。同一 proto を 2 枝に書く `(ipv4[ttl == 1]|ipv4[ttl == 255])` は **ロード時に "duplicate symbol" で失敗** (Go bug、issue)。同サイズ制約は `codegen/alternation.go` に無く、`dsl-grammar.md:56` / `dsl-usage.md:257` もサイズ差を許す。
+- 論点: `(vlan|qinq)` で両方の dispatch が一致する場合に先勝ちとするか。alt 枝の同サイズ制約 (§11, T-LayerAlt) が何を保証するのか。
+- 候補: (a) 先勝ちで commit (後続の枝は試さない) / (b) 一意一致を要求 / (c) 失敗時に次の枝を試す
+- 現行 Go 実装の挙動: (a)。`eth/(vlan|qinq)/ipv4/tcp` と `(qinq|vlan)` はどちらも vlan パケットに accept し、`(vlan[tci == 200]|qinq)` は tci=100 で reject する (predicate 失敗後に qinq を試さない)。同一 proto を 2 枝に書く `(ipv4[ttl == 1]|ipv4[ttl == 255])` は **ロード時に "duplicate symbol" で失敗** する (Go の bug、issue)。同サイズ制約は `codegen/alternation.go` に無く、`dsl-grammar.md:56` / `dsl-usage.md:257` もサイズ差を許している。
 - 推奨: (a)。§13 に [E-Layer-Alt-First] を追加し、T-LayerAlt の uniform-size 制約は削除する (dsl-types.md 修正提案)。
 - 状態: 承認済 (2026-10-01)
 - 反映先: `Eval/Layer.lean` `evalAlt`, vectors `alt-first`, `alt-second`, `alt-none`, `alt-first-pred-fails` (Go のラベル衝突は `fix/kunai-spec-conformance` で修正済)
 
 ## D-005: `?` の skip 条件と Range-Step の停止条件
-- 論点: [E-Quant-Optional] case B は dispatch miss だけを skip にしている。dispatch は一致するが bounds で L(1) が失敗する場合は skip か ✗ か。また [E-Quant-Range-Step] は bounds 失敗を停止条件に含めているため、文字どおりだと `?` ≢ `{0,1}` になる。
-- 候補: (1) 仕様書どおり非対称のまま (`?` は ✗、`{0,1}` / `*` は k=0 ✓) / (2) Range-Step の停止条件から bounds を外し、すべての quantifier で「skip / 停止は dispatch miss のみ、bounds 失敗は ✗」に揃える
-- 現行 Go 実装の挙動: **経路により異なる。** `eth/vlan?` も `eth/vlan*` も eth + vlan 2 バイトのパケットを reject (`codegen.go:1040-1062` は親の dispatch field だけを peek し、以後の bounded load 失敗は `dslReject`)。一方 bpf_loop 経路は反復途中の bounds 失敗を「そこで停止」と扱う: `eth/mpls{1,8}` に 2 個目のラベルが 2 バイトで切れたパケット → accept (k=1)。`{0,1}` は `ErrNotImplemented`。案 1 でも案 2 でも Go のどちらかの経路とは食い違う。
+- 論点: [E-Quant-Optional] の case B は dispatch miss だけを skip としている。dispatch は一致するが bounds により L(1) が失敗する場合は skip か ✗ か。また、[E-Quant-Range-Step] は bounds の失敗を停止条件に含めているため、文字どおりに読むと `?` ≢ `{0,1}` になる。
+- 候補: (1) 仕様書どおり非対称のまま (`?` は ✗、`{0,1}` / `*` は k=0 で ✓) / (2) Range-Step の停止条件から bounds を外し、すべての quantifier で「skip / 停止は dispatch miss のみ、bounds 失敗は ✗」に揃える
+- 現行 Go 実装の挙動: **経路によって異なる。** `eth/vlan?` も `eth/vlan*` も、eth + vlan の 2 バイトのパケットを reject する (`codegen.go:1040-1062` は親の dispatch field だけを peek し、以降の bounded load の失敗は `dslReject`)。一方、bpf_loop 経路は反復途中の bounds 失敗を「そこで停止」と扱う: `eth/mpls{1,8}` に 2 個目のラベルが 2 バイトで切れたパケット → accept (k=1)。`{0,1}` は `ErrNotImplemented`。案 1 でも案 2 でも、Go のどちらかの経路とは食い違う。
 - 推奨: (2)。dispatch が一致しているのにヘッダが壊れているパケットを accept するのは説明できず、Go の実測とも一致し、`?` ≡ `{0,1}` が定理になる。
 - 状態: 承認済 (2026-10-01、案 2)
 - 反映先: `Eval/Layer.lean` `iterate` (bounds は `throw`), `Laws.lean: opt_eq_range`, vectors `quant-opt-bounds-reject`, `quant-range01-bounds-skip`, `quant-star-bounds-skip`, `quant-range-truncated-mid-chain`, `dsl-types.md` §13.5
 
 ## D-006: 切り詰めパケットと where
-- 論点: chain は通ったが where の field が packet 末尾を越える場合。
+- 論点: chain は通ったが、where の field がパケットの末尾を越える場合。
 - 候補: (a) reject / (b) false
 - 現行 Go 実装の挙動: reject (`ranged_predicate_test.go:20` "truncated TCP predicate field")。Phase 2 の範囲 (primary field のみ) では chain の bounds 検査が先に効くため到達不能。
 - 推奨: (a)。
@@ -70,30 +63,30 @@ Entries are never deleted; a rejected candidate stays in the log.
 - 反映先: `Eval/Where.lean` `loadField` (`throw .reject`)。vector は Phase 5 (aux field) で追加
 
 ## D-007: `any` / `all` の空 stack
-- 論点: §13.8 注記どおり any → false, all → true。
+- 論点: §13.8 の注記どおり、any → false、all → true とする。
 - 現行 Go 実装の挙動: 同じ (`dsl-types.md:1136`, §6.5)。
-- 推奨: 採用。空 stack は「layer はあるが要素が 0」のとき。layer 自体が無い (skip された optional) ときは D-003 と同じく `any` も `all` も false (vector `srv6-all-absent-layer`)。
+- 推奨: 採用。空のスタックは「layer はあるが要素が 0」の場合を指す。layer 自体が無い (skip された optional) 場合は、D-003 と同じく `any` も `all` も false になる (vector `srv6-all-absent-layer`)。
 - 状態: 承認済 (2026-10-01、一括) (実装は Phase 5)
 - 反映先: `Eval/Where.lean` `evalWhere` `.any`/`.all`
 
 ## D-008: host により意味が変わる箇所
-- 論点: `packetStartsAtL3` のとき `eth` root は警告だが reject ではない。Lean ではどう扱うか。
+- 論点: `packetStartsAtL3` のとき、`eth` root は警告になるが reject にはならない。Lean ではこれをどう扱うか。
 - 候補: (a) illTyped / (b) バイト列上で評価して結果に任せる
 - 現行 Go 実装の挙動: 警告のみ。`Compile("eth/ipv4", {PacketStartsAtL3: true})` はエラーなし。
 - 推奨: (b)。警告は意味論の外。cursor 0 から評価し、L3 パケットに `eth` を当てれば普通に reject される。
 - 状態: 承認済 (2026-10-01、一括)
 - 反映先: `Eval.lean` (host は dispatch に関与しない), vectors `host-l3-ipv4-root`, `host-l3-eth-root`
-- 追記 (2026-10-03): `vlanInMetadata` の host で必須の `vlan` layer (alternation の枝を含む) は illTyped。Go も `ErrNotImplemented` ではなく型エラーを返すようにした (`codegen.ErrVlanInMetadata`、vectors `host-tc-vlan-mandatory`, `host-tc-vlan-alt*`, `host-tc-qinq-vlan`)。追記 2 (2026-10-05): 規則を `qinq` にも広げた (`Host.tagInMetadata`)。kernel の `skb_vlan_untag` は 802.1Q と 802.1ad の外側 tag を同じように metadata に移すので、byte 列に無い理由は両者で同じ。Go も必須の `qinq` を `ErrVlanInMetadata` にした (vectors `host-tc-qinq-mandatory`, `host-tc-qinq-optional`)。
-- 追記 3 (2026-10-07、ユーザー決定): kernel が metadata に移すのは外側の tag だけなので、規則を位置で絞った。対象は root の `eth` の直後に tag (vlan / qinq、tag だけの alternation を含む) だけが並ぶ位置の tag で、トンネルの内側 (`eth/ipv4/udp/vxlan/eth/vlan/...`) の tag は packet の byte 列にあるので、必須にしても bracket / where / capture で読んでもよい。`eth/qinq?/vlan` の vlan は間に tag しか無いので外側のまま (型エラー)。spec: `Check.outerTagPos` (chain の protocol 名だけを見る静的な規則)。レビューを受けて、`evalProtoLayer` にあった実行時の同じ判定は外した (`check` を通った filter では到達せず、利用者の vocab では optional な非 tag layer が不在のときに静的な規則と食い違いえたため)。root が `eth` でない chain (tc の `vlan/...`、L3 から始まる host) には規則を当てない。Go: `checkHostLayerSupport` の全規則 (型エラー、tag の predicate、where / capture での読み取り) を外側の tag に限った。vectors `host-tc-inner-vlan*`, `host-tc-qinq-opt-then-vlan`。
-- 追記 4 (2026-10-07、ユーザー決定): bpf-ninja の tc host は、kernel が skb metadata に移した外側の tag を filter に渡す byte 列へ戻す (MAC アドレスの直後に TPID と TCI の 4 byte)。filter は回線上のフレームを見るので、tc でも vlan / qinq はほかの host と同じ意味になる (`eth/vlan[tci==100]/...` は普通の 802.1Q フレームに、`eth/qinq/vlan/...` は QinQ に match する)。metadata から戻すのは 1 枚だけで、kernel が外すのも 1 枚だけ (2 枚目は byte 列に残る)。spec: `HostKind.tc_entry` / `tc_exit` は `vlanInMetadata := false`。追記 1〜3 の規則は、tag を戻さない tc host (kunai library の `host/tc` の `EntryCapabilities`、spec の `tc_raw_entry`) と cgroup-skb / netfilter に残る。Go: `hook.Hook.OuterVlanTag` (tc は `struct sk_buff` の `vlan_proto` / `vlan_tci` を BTF で読む。6.1 までは `vlan_present` bit を見る) と `program.wireFrameCopy`、caps は `tc.WireEntryCapabilities` / `WireFexitCapabilities`。tag を戻すのは DSL の filter だけで (`codegen.Output.WireFrame`)、pcap 形式の filter は従来どおり kernel が持つ byte 列に当てる。capture する byte 列は kernel が持つもののまま (tag 無し)。vectors `host-tc-*` (wire)、`host-tc-raw-*` (旧規則)、veth 上の `TestVlanWireFrameAtTC`。
-- 追記 5 (2026-10-07、ユーザー決定): tag を戻すのは option (`--tc-vlan-reinsert`) を付けたときだけにした。既定は追記 4 以前と同じで、filter は kernel が持つ byte 列に当たる (`eth/ipv4/tcp` が tag 付きのフレームにも match し、外側の tag を読む形は追記 1〜3 の規則で拒否)。spec: `tc_entry` / `tc_exit` は `vlanInMetadata := true` に戻し、option 付きを `tc_wire_entry` / `tc_wire_exit` とした (vectors `host-tc-wire-*`)。Go: `program.TCVlanReinsert` が立っているとき、`hook.Hook.OuterVlanTag` を持つ host の compile で `VlanInMetadata` を外す。capture する byte 列はどちらでも kernel が持つもの。
-- 追記 6 (2026-10-10、ユーザー決定): Go が独自に持っていた「optional な外側 tag の bracket predicate と where / capture での読み取りは `ErrNotImplemented`」の規則を外し、Lean と同じく byte 列で評価する。1 枚だけ tag の付いたフレームでは optional な tag layer は不在 (predicate は評価されず、where の参照は false、D-003)、QinQ では byte 列に残る C-tag が `vlan` として読める。残る規則は必須の外側 tag の型エラーだけ (Lean `checkProtoShape` と同じ)。vector `host-tc-outer-labelled-where` は ok。Go: `checkHostLayerSupport`、veth 上の `TestBpfVlanWireFrameAtTC` の default ケース。
+- 追記 (2026-10-03): `vlanInMetadata` の host で必須の `vlan` layer (alternation の枝を含む) は illTyped。Go も `ErrNotImplemented` ではなく型エラーを返すようにした (`codegen.ErrVlanInMetadata`、vectors `host-tc-vlan-mandatory`, `host-tc-vlan-alt*`, `host-tc-qinq-vlan`)。追記 2 (2026-10-05): 規則を `qinq` にも広げた (`Host.tagInMetadata`)。kernel の `skb_vlan_untag` は 802.1Q と 802.1ad の外側 tag を同じように metadata に移すので、バイト列に無い理由は両者で同じ。Go も必須の `qinq` を `ErrVlanInMetadata` にした (vectors `host-tc-qinq-mandatory`, `host-tc-qinq-optional`)。
+- 追記 3 (2026-10-07、ユーザー決定): kernel が metadata に移すのは外側の tag だけなので、規則を位置で絞った。対象は、root の `eth` の直後に tag (vlan / qinq、tag だけの alternation を含む) だけが続く位置にある tag である。トンネルの内側 (`eth/ipv4/udp/vxlan/eth/vlan/...`) の tag はパケットのバイト列にあるため、必須としても、bracket / where / capture で読んでもよい。`eth/qinq?/vlan` の vlan は間に tag しか無いため外側のままで (型エラー)。spec: `Check.outerTagPos` (chain の protocol 名だけを見る静的な規則)。レビューを受けて、`evalProtoLayer` にあった実行時の同じ判定は外した (`check` を通った filter では到達せず、利用者の vocab では optional な非 tag layer が不在のときに静的な規則と食い違い得るため)。root が `eth` でない chain (tc の `vlan/...`、L3 から始まる host) には規則を当てない。Go: `checkHostLayerSupport` の全規則 (型エラー、tag の predicate、where / capture での読み取り) を外側の tag に限った。vectors `host-tc-inner-vlan*`, `host-tc-qinq-opt-then-vlan`。
+- 追記 4 (2026-10-07、ユーザー決定): bpf-ninja の tc host は、kernel が skb metadata に移した外側の tag を、filter に渡すバイト列へ戻す (MAC アドレスの直後に TPID と TCI の 4 バイト)。filter は回線上のフレームを見るので、tc でも vlan / qinq はほかの host と同じ意味になる (`eth/vlan[tci==100]/...` は普通の 802.1Q フレームに、`eth/qinq/vlan/...` は QinQ にマッチする)。metadata から戻すのは 1 枚だけで、kernel が外すのも 1 枚だけ (2 枚目はバイト列に残る)。spec: `HostKind.tc_entry` / `tc_exit` は `vlanInMetadata := false`。追記 1〜3 の規則は、tag を戻さない tc host (kunai library の `host/tc` の `EntryCapabilities`、spec の `tc_raw_entry`) と cgroup-skb / netfilter に残る。Go: `hook.Hook.OuterVlanTag` (tc は `struct sk_buff` の `vlan_proto` / `vlan_tci` を BTF で読む。6.1 までは `vlan_present` bit を見る) と `program.wireFrameCopy`、caps は `tc.WireEntryCapabilities` / `WireFexitCapabilities`。tag を戻すのは DSL の filter だけで (`codegen.Output.WireFrame`)、pcap 形式の filter は従来どおり kernel が持つバイト列に当てる。capture するバイト列は kernel が持つもののまま (tag 無し)。vectors `host-tc-*` (wire)、`host-tc-raw-*` (旧規則)、veth 上の `TestVlanWireFrameAtTC`。
+- 追記 5 (2026-10-07、ユーザー決定): tag を戻すのはオプション (`--tc-vlan-reinsert`) を付けたときだけにした。既定は追記 4 以前と同じで、filter は kernel が持つバイト列に当たる (`eth/ipv4/tcp` が tag 付きのフレームにもマッチし、外側の tag を読む形は追記 1〜3 の規則で拒否)。spec: `tc_entry` / `tc_exit` は `vlanInMetadata := true` に戻し、オプション付きを `tc_wire_entry` / `tc_wire_exit` とした (vectors `host-tc-wire-*`)。Go: `program.TCVlanReinsert` が立っているとき、`hook.Hook.OuterVlanTag` を持つ host のコンパイルで `VlanInMetadata` を外す。capture するバイト列はどちらでも kernel が持つもの。
+- 追記 6 (2026-10-10、ユーザー決定): Go が独自に持っていた「optional な外側 tag の bracket predicate と where / capture での読み取りは `ErrNotImplemented`」という規則を外し、Lean と同じくバイト列で評価する。1 枚だけ tag の付いたフレームでは optional な tag layer は不在 (predicate は評価されず、where の参照は false、D-003)、QinQ ではバイト列に残る C-tag が `vlan` として読める。残る規則は必須の外側 tag の型エラーだけ (Lean `checkProtoShape` と同じ)。vector `host-tc-outer-labelled-where` は ok。Go: `checkHostLayerSupport`、veth 上の `TestBpfVlanWireFrameAtTC` の既定のケース。
 
 ## D-009: 算術の幅 (定数同士)
-- 論点: `mod 2^max(width(e₁), width(e₂))` の width が定数由来のとき。
+- 論点: `mod 2^max(width(e₁), width(e₂))` の width が定数に由来するとき。
 - 候補: (a) 64 / (b) 文脈 (兄弟 operand) の幅、無ければ 64
 - 現行 Go 実装の挙動: 定数は兄弟 field の幅で fit-check される ("value 256 does not fit in bit<8> (in arithmetic context)")。定数同士は fold (`300 > 200` → true)。`-1 == 255` は `ErrNotImplemented` (int32 immediate)。
-- 推奨: (b) を narrow (fit check) に使い、演算自体は D-015 により 64 bit。
+- 推奨: (b) を narrow (fit check) に用い、演算自体は D-015 により 64 bit とする。
 - 状態: 承認済 (2026-10-01、一括)
 - 反映先: `Eval/Where.lean` `sideWidths`, `evalArith` `.const`, vectors `typ-literal-fit`, `typ-literal-fit-arith`, `where-const-fold`
 
@@ -111,8 +104,8 @@ Entries are never deleted; a rejected candidate stays in the log.
 - 反映先: `Eval/Layer.lean` `evalPred`, `Eval/Check.lean` (range の両端が field 幅に収まる、lo ≤ hi), vectors `pred-in-list`, `pred-in-range`, `pred-in-range-miss`, `typ-pred-in-range-wide`
 
 ## D-012: Phase 2 のプロトコル簡略化
-- 論点: vocab を手で写す際に落としたもの。
-- 内容: ipv6 拡張ヘッダ (next_header ∈ {0,44,60} で Go は `ipv6_ext_h` を walk し cursor が進む)、ipv4 options の kind 検査 (Go は EOL/NOP/RR/RA 以外を reject; Lean は IHL 分を読み飛ばすだけ)、tcp options の walk (Go は MSS/WS/SACK/TS の length 検査で reject しうる)、srv6/gre/gtp/geneve/qinq/esp/icmp。vector はこれらを踏まないパケットだけを使う (ipv4 options は NOP、tcp options は NOP)。
+- 論点: vocab を手で写す際に省いたもの。
+- 内容: ipv6 拡張ヘッダ (next_header ∈ {0,44,60} で Go は `ipv6_ext_h` を walk し cursor が進む)、ipv4 options の kind 検査 (Go は EOL/NOP/RR/RA 以外を reject; Lean は IHL 分を読み飛ばすだけ)、tcp options の walk (Go は MSS/WS/SACK/TS の length 検査で reject しうる)、srv6/gre/gtp/geneve/qinq/esp/icmp。vector はこれらの経路を踏まないパケットだけを用いる (ipv4 options は NOP、tcp options は NOP)。
 - 状態: 承認済 (2026-10-01、一括) (Phase 5 で解消)
 - 反映先: `Vocab.lean`
 
@@ -148,7 +141,7 @@ Entries are never deleted; a rejected candidate stays in the log.
 - 論点: `select(version) { 4: …; default: reject }` の ⊥ を dispatch miss と見るか predicate 失敗と見るか (`ipv4?` の skip 判定に影響)。
 - 候補: (a) 常に Fail-Pred (§14.4 の記述) / (b) 常に dispatch miss (skip) / (c) 親 const が無く自己検証が唯一の dispatch のときだけ miss、親 const があるときは Fail-Pred
 - 現行 Go 実装の挙動: `eth/ipv4/tcp` に version=5 → reject。`eth/ipv4?/tcp` は **verifier で load 失敗** ("math between map_value pointer and register with unbounded min value")、issue 4。`eth/mpls/ipv4?/tcp` はコンパイルできる。
-- 推奨: (c)。`mpls/ipv4?` では version が「次は ipv4 か」を判定する唯一の材料なので miss (skip) が自然。`eth/ipv4?` では ethertype がすでに ipv4 と言っているので、version≠4 は破損であり D-005 と同じく ✗。
+- 推奨: (c)。`mpls/ipv4?` では version が「次は ipv4 か」を判定する唯一の材料なので miss (skip) が自然。`eth/ipv4?` では ethertype がすでに ipv4 を示しているので、version≠4 は破損であり D-005 と同じく ✗。
 - 状態: 承認済 (2026-10-01、案 c)
 - 反映先: `Eval/Layer.lean` `dispatch` (edge 無し + `requires` を dispatch 段階で検査), `extract` (`requires`), vectors `quant-selfvalidating-skip`, `quant-selfvalidating-present`, `quant-selfvalidating-short-v4` / `-short-v6` / `-empty`, `quant-selfvalidating-cascade`, `quant-selfvalidating-broken`, `typ-no-dispatch-after-skip` (Go は親定数の無い場合、parser の entry select が要求する field を probe する), `dsl-types.md` §13.5
 
@@ -172,8 +165,8 @@ Entries are never deleted; a rejected candidate stays in the log.
 - 推奨: (a)。`capture vlan+8 capture ipv4+8` のように複数句を並べれば「vlan があれば vlan+8、無ければ ipv4+8」が書けるので、省く方が表現力がある。Go は `?` 以降の `capture <layer>` が `ErrNotImplemented` で、実装時に再確認する。
 - 状態: 承認済 (2026-10-01、案 a)
 - 反映先: `Eval/Where.lean` `evalCapture` `.toLayer`
-- Go (PR #126): capture 長は compile 時の上限 (全 instance がある場合、`prefixHeaderSizeUpper`)。対象 layer が無いときは句を落とせず上限分を capture する (verdict は一致、vectors `cap-absent-layer`, `cap-present-layer`)。
-- 追記 (2026-10-05): alternation の member を対象にした capture (`(ipv4@a|ipv6) capture a`) も同じ規則: 別の member がマッチした packet では `a` は不在で句は落ちる。Go はここでも compile 時の上限 (その member のサイズ) を capture する。where の atom (#146 で matched-member slot を確かめるようにした) と違い capture 長は immediate なので、host 側に長さを渡す経路を変えない限り揃えられない (vectors `cap-alt-member-*`)。
+- Go (PR #126): capture 長は compile 時の上限 (全 instance がある場合、`prefixHeaderSizeUpper`)。対象 layer が無いときは句を省けず上限分を capture する (verdict は一致、vectors `cap-absent-layer`, `cap-present-layer`)。
+- 追記 (2026-10-05): alternation の member を対象にした capture (`(ipv4@a|ipv6) capture a`) も同じ規則: 別の member がマッチした packet では `a` は不在で句は省かれる。Go はここでも compile 時の上限 (その member のサイズ) を capture する。where の atom (#146 で matched-member slot を確かめるようにした) と違い capture 長は immediate なので、host 側に長さを渡す経路を変えない限り揃えられない (vectors `cap-alt-member-*`)。
 
 ## D-021: per-capture `where` の合成
 - 論点: §13.6 は `gate(c, σ) = false` なら capture 句を省くだけ (verdict は変えない) と読める。`dsl-grammar.md:219` / `dsl-usage.md:217` は「filter 全体の where と AND 合成」。
@@ -204,7 +197,7 @@ Entries are never deleted; a rejected candidate stays in the log.
 - 気づき: `labelProto` (静的) は alternation の member の label を見ないが、`evalAlt` は member の label を束縛し、`resolveRef` (動的) は `st.labels` を先に見る。label が protocol 名と同じだと (`eth/ipv4/(tcp@ipv4|udp) where ipv4.src == …`) 静的には ipv4、実行時には tcp の instance を読んでしまう。Go の resolver は label と protocol 名の衝突を型エラーにしているので、Lean の `check` にも同じ規則を入れて塞いだ。label の重複 (Go は `duplicate label`) も同様に型エラーにした (vectors `typ-label-collides`, `typ-label-collides-alt`, `typ-label-duplicate`)。member の label を where から参照する形 (`(tcp@x|udp) where x.dport …`) は当初 Lean では未知の名前として illTyped だった。追記 (2026-10-03): `labelProto` が alternation の member の label も見るようにした (Go の resolver は元から受け付ける)。意味は D-003 のまま: その member がマッチしなかった packet では label は束縛されず、atom は false。protocol 名で member を指す形 (`(vlan|qinq) where vlan.tci == 100`) も同じ。Go はここで食い違っていた: 同じサイズの alternation ではどの member がマッチしたかを見ずに同じ offset を読み (qinq の packet で `vlan.tci` が qinq の tci を読んで accept)、サイズの違う alternation は `ErrNotImplemented` だった。alternation がマッチした member の番号を stack slot に記録し、member を読む atom がそれを先に確かめる形に直し、サイズの違う alternation も通るようにした (vectors `where-alt-*`)。capture の対象が member の形は未対応のまま。同じ protocol の member が 2 つある alternation (`(ipv4@a|ipv4@b) where ipv4.ttl …`) を protocol 名で指すのは曖昧として illTyped (`staticCount` が member を数える。Go の resolver と同じ)。あわせて直した Go の不具合 2 件: alternation が 2 つ続く形 (`eth/(ipv4|ipv6)/(tcp|udp)`) は verifier に拒否されていた (2 つ目の group の member が、match した member の番号を初期化されない register から読んでいた。番号は slot から読むようにした。vectors `alt-two-groups*`)。`any` / `all` の body が stack の持ち主以外の不在 layer を読むと quantifier 全体が false になっていた (`all(x.f == 1 or vlan.tci == 5)`。不在はその atom だけを false にする。vectors `where-quant-other-*`)。上の定理は「p の名前を label に持つ layer が無い」を仮定に置いている。
 
 ## D-024: 上限 m に達したときの over-run
-- 論点: `mpls{1,2}` に 3 段のスタック。§13.5 の Range-Step は「k = m で停止 ✓」とだけ言うが、3 段目が残ったまま次の layer (無ければ accept) に進むのは「深さ 1〜2 のスタック」という読みに反する。
+- 論点: `mpls{1,2}` に 3 段のスタック。§13.5 の Range-Step は「k = m で停止 ✓」とだけ定めるが、3 段目が残ったまま次の layer (無ければ accept) に進むのは「深さ 1〜2 のスタック」という読みに反する。
 - 候補: (a) k = m で無条件に ✓ / (b) chain-end を宣言する proto では m 個目のヘッダが end 信号 (MPLS s=1) を持たなければ ✗
 - 現行 Go 実装の挙動: 静的 unroll (`chainEndRequire`) は (b)、bpf_loop 経路 (`+`, `{n,m>4}`) は (a) (既知の gap、`bpfloop.go` のコメント)。
 - 推奨: (b)。`{n,m}` と `+`/`*` (m = MAX_DEPTH) を同じ規則にし、「サポートする深さを超えたスタックは reject」と読む。bpf_loop 側は issue。
@@ -272,7 +265,7 @@ Entries are never deleted; a rejected candidate stays in the log.
 - 推奨: §13.4 [E-Layer-Proto-1] の `∀ ρ ∈ π̄. ⟨ρ, σ'⟩` どおり aux-extract 後 (write-back 後) の値。bracket と where が同じ値を見る。
 - 状態: 承認済 (2026-10-01、一括)
 - 反映先: `Eval/Layer.lean` `extract` (predicates は `inst` の patches 込みで評価), vector `ipv6-next-header-writeback-bracket` (goStatus mismatch)
-- 追記 (2026-10-11): Go は write-back を packet への store で実装していたため、filter を live packet の上で動かす native XDP では拡張ヘッダ付き IPv6 frame の next_header を内側 protocol で上書きしたまま XDP_PASS していた (tracing host は scratch copy に書くので無害)。store は entry が range の ipv6 では verifier にも落ちていた。Lean の patches と同じ overlay として、値を layer instance ごとの stack slot に持ち、後続 layer の dispatch、where、bracket がその slot を読む形に変更。capture は `evalCapture` と同じく wire の byte を返す。
+- 追記 (2026-10-11): Go は write-back を packet への store で実装していたため、filter を live packet の上で動かす native XDP では拡張ヘッダ付き IPv6 frame の next_header を内側 protocol で上書きしたまま XDP_PASS していた (tracing host は scratch copy に書くので無害)。store は entry が range の ipv6 では verifier でも失敗していた。Lean の patches と同じ overlay として、値を layer instance ごとの stack slot に持ち、後続 layer の dispatch、where、bracket がその slot を読む形に変更。capture は `evalCapture` と同じく wire の byte を返す。
 
 ## D-033: 読めない lookahead key
 - 論点: counter が 0 でちょうどパケット末尾にいるとき、`select(pc.is_zero(), lookahead<8>)` の lookahead は読めない。`(true, _)` で accept すべきか ⊥ か。
@@ -331,7 +324,7 @@ Entries are never deleted; a rejected candidate stays in the log.
 ## D-040: PFCP の vocab
 - 論点: PFCP (3GPP TS 29.244 §7.2.2、UDP 8805) を header だけ追加する。S flag で header の後半 (node 形式 / session 形式) の形が変わる。IE は解析するか。
 - 決定: 固定 4 byte (`version`, `spare`, `fo`, `mp`, `s`, `msg_type`, `length`) を primary とし、後半を s で gate された 2 つの aux にする: s = 0 は `node` (`seq` 24 bit + spare)、s = 1 は `sess` (`seid` 64 bit、`seq` 24 bit、`priority` 4 bit + spare)。2 つの aux は互いに排他で、不在の aux への比較は D-003 / D-027 どおり false。s が後半の形を決めるので、後半が packet に収まらなければ reject (node 形式なら足りる長さでも s = 1 なら reject)。dispatch は `udp.dport == 8805` だけ (応答の宛先 port は要求元の source port で、TS 29.244 は 8805 に固定しないため。GTP-U と同じ扱い)。
-- 落としたもの: IE (TLV 列) の walk。pfcp は終端 layer で、子 layer への edge は無い。IE の type は 16 bit で、p4lite の TLV walk が select key に使える lookahead は 8/16/24 bit だが、IE の長さは 16 bit で `pkt.advance` の lookahead は 1 byte の slice しか取れないため、IE を長さで読み飛ばす walk が書けない。
+- 省いたもの: IE (TLV 列) の walk。pfcp は終端 layer で、子 layer への edge は無い。IE の type は 16 bit で、p4lite の TLV walk が select key に使える lookahead は 8/16/24 bit だが、IE の長さは 16 bit で `pkt.advance` の lookahead は 1 byte の slice しか取れないため、IE を長さで読み飛ばす walk が書けない。
 - 現行 Go 実装の挙動: 3 byte の aux field (`pfcp.node.seq`, `pfcp.sess.seq`) を読む式は `ErrNotImplemented` ("field size 3 bytes not supported"、D-036 追記の 3〜7 byte の aux field と同じ制限)。64 bit の `pfcp.sess.seid` と 4 bit の `pfcp.sess.priority` は compile できる。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/pfcp.p4`, `Vectors/Protocols.lean` の vectors `pfcp-*` (`pfcp-node-seq`, `pfcp-sess-seq` は goStatus notImplemented)
@@ -339,7 +332,7 @@ Entries are never deleted; a rejected candidate stays in the log.
 ## D-041: SCTP の vocab
 - 論点: SCTP (RFC 9260) の共通ヘッダと chunk header をどこまで表すか。
 - 決定: 共通ヘッダ 12 byte (`sport`, `dport`, `vtag`, `checksum`) を primary、最初の chunk の header (`type`, `flags`, `length`) を無条件に抽出する aux `chunk` とする。RFC 9260 §3 は chunk を 1 つ以上要求するので、共通ヘッダだけで終わる packet は reject (vector `sctp-no-chunk`)。dispatch は `ipv4.protocol` / `ipv6.next_header` / `srv6.next_header` == 132 (tcp / udp と同じ親)。
-- 落としたもの: 2 つ目以降の chunk と chunk の中身 (DATA の TSN、INIT の initiate tag など)。chunk は 16 bit の length を 4 の倍数に切り上げた分だけ読み飛ばすが、p4lite の `pkt.advance` が長さとして読めるのは 1 byte の field か lookahead の 1 byte の slice だけで、切り上げも書けない。sctp は終端 layer。
+- 省いたもの: 2 つ目以降の chunk と chunk の中身 (DATA の TSN、INIT の initiate tag など)。chunk は 16 bit の length を 4 の倍数に切り上げた分だけ読み飛ばすが、p4lite の `pkt.advance` が長さとして読めるのは 1 byte の field か lookahead の 1 byte の slice だけで、切り上げも書けない。sctp は終端 layer。
 - 現行 Go 実装の挙動: すべての vector が compile できる (Runner.Match は root が要るので CI)。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/sctp.p4`, vectors `sctp-*`
@@ -348,7 +341,7 @@ Entries are never deleted; a rejected candidate stays in the log.
 - 論点: ARP (RFC 826) は hardware / protocol address の長さを header 自身が持つ。Ethernet / IPv4 の形 (28 byte) だけを表すとき、何を検査するか。
 - 決定: `htype`, `ptype`, `hlen`, `plen`, `oper`, `sha` (48 bit), `spa`, `tha` (48 bit), `tpa` の固定 28 byte。start state が `(hlen, plen) == (6, 4)` 以外を reject する。field の位置を決めるのはこの 2 つだけなので、`htype` (Ethernet = 1 と IEEE 802 = 6 は同じ形) と `ptype` は検査しない。IPv4 の ARP に限りたいときは `arp[ptype == 0x0800]` と書く。dispatch は eth / vlan / qinq の ethertype 0x0806。
 - 帰結: start state の select の default が reject なので、arp は ipv4 と同じく self-validating になり、edge の無い親の後にも書ける (`eth/mpls/arp` は well-typed で、label の後ろが hlen 6 / plen 4 なら accept、vector `arp-under-mpls-selfvalidating`)。親に定数がある `eth/arp?` で長さが違えば skip ではなく reject (D-017 (c)、vector `arp-opt-broken`)。
-- 落としたもの: 6 / 4 以外の address 長の ARP (IPv6 の前の ATM ARP など) と RARP (ethertype 0x8035)。`ptype == 0x0800` も検査に入れる案は、Go の codegen が parser の select key に 1 byte を越える field (`select key arp_h.ptype straddles byte boundary`) を使えないため採らなかった。layout の正しさには不要なので失うものは無い。
+- 省いたもの: 6 / 4 以外の address 長の ARP (IPv6 の前の ATM ARP など) と RARP (ethertype 0x8035)。`ptype == 0x0800` も検査に入れる案は、Go の codegen が parser の select key に 1 byte を越える field (`select key arp_h.ptype straddles byte boundary`) を使えないため採らなかった。layout の正しさには不要なので失うものは無い。
 - 現行 Go 実装の挙動: 48 bit の `sha` / `tha` を整数と比べる式は `ErrNotImplemented` ("field size 6 bytes not supported"、`eth.dst` と同じ)。MAC リテラルとの比較は compile できる。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/arp.p4`, vectors `arp-*` (`arp-where-tha-int` は goStatus notImplemented)
@@ -357,7 +350,7 @@ Entries are never deleted; a rejected candidate stays in the log.
 - 論点: NSH (RFC 8300) は MD type により context header の形が違う (type 1 は固定 16 byte、type 2 は可変長 TLV)。どこまで表すか。
 - 決定: base header と service path header の 8 byte (`version`, `o`, `u1`, `ttl`, `length`, `u2`, `md_type`, `next_proto`, `spi`, `si`) を primary とする。`md_type == 1` は 16 byte の context を aux `md1` (`ctx1`〜`ctx4`) として抽出し、`md_type == 2` は `length` (NSH 全体の 4 byte 単位の長さ) から 8 byte を引いた分を読み飛ばす。それ以外の MD type は reject。`length < 2` は reject (vector `nsh-md2-length-below-2`)。dispatch は eth / vlan / qinq の ethertype と gre の protocol_type の 0x894F。子は `next_proto` で ipv4 (1)、ipv6 (2)、eth (3)、mpls (5) (定数は子の .p4 に置く)。
 - 帰結: start state の select の default が reject なので nsh は self-validating (`requires md_type ∈ {1, 2}`)。親定数のある `eth/nsh?` で MD type が不正なら skip ではなく reject (D-017 (c))。
-- 落としたもの: MD type 2 の TLV の中身。TLV の長さは 4 byte 目の下位 7 bit (byte 単位で、値は 4 の倍数まで padding される) で、p4lite の lookahead による advance / counter decrement は 1 byte をそのまま (または shift して) 使うだけなので、U bit の mask と 4 の倍数への切り上げが書けず、TLV を 1 つずつ walk できない。MD type 1 で `length != 6` の packet も検査しない (16 byte の context を読んで先へ進む)。next_proto 4 (NSH in NSH) と 6〜8 (実験用) は子 protocol への edge を持たない。
+- 省いたもの: MD type 2 の TLV の中身。TLV の長さは 4 byte 目の下位 7 bit (byte 単位で、値は 4 の倍数まで padding される) で、p4lite の lookahead による advance / counter decrement は 1 byte をそのまま (または shift して) 使うだけなので、U bit の mask と 4 の倍数への切り上げが書けず、TLV を 1 つずつ walk できない。MD type 1 で `length != 6` の packet も検査しない (16 byte の context を読んで先へ進む)。next_proto 4 (NSH in NSH) と 6〜8 (実験用) は子 protocol への edge を持たない。
 - 現行 Go 実装の挙動: 24 bit の `spi` を読む式 (bracket / where) は `ErrNotImplemented` ("field size 3 bytes not supported"、`vxlan.vni` と同じ)。`si`、6 bit で byte をまたぐ `ttl`、`md1.ctx*` は compile できる。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/nsh.p4` と `eth.p4` / `ipv4.p4` / `ipv6.p4` / `mpls.p4` の `KUNAI_*_NSH_NEXT_PROTO`, vectors `nsh-*` (`nsh-where-spi` は goStatus notImplemented)
@@ -366,7 +359,7 @@ Entries are never deleted; a rejected candidate stays in the log.
 - 論点: ERSPAN type II と type III (GRE 上) を 1 つの protocol にするか 2 つにするか。type III の platform-specific subheader (O bit) をどう扱うか。
 - 決定: 1 つの protocol `erspan` にする。先頭 4 byte (`version`, `vlan`, `cos`, `en`, `t`, `session_id`) は両者で同じ位置なので primary とし、`version` で後半を選ぶ: 1 (type II) は aux `v2` (`reserved`, `index`)、2 (type III) は aux `v3` (`timestamp`, `sgt`, `p`, `ft`, `hw_id`, `d`, `gra`, `o`)。それ以外の version は reject。dispatch は gre の protocol_type 0x88BE (type II) と `_ALT_TYPE3` の 0x22EB (type III) に加えて、GRE の sequence-number bit を要求する。type III は FT = 0 の Ethernet payload だけを許す。子は `eth` (`KUNAI_ETH_ERSPAN_NO_CHECK`)。type II の `en` は type III では BSO で、同じ bit を同じ名前で読む。
 - 帰結: GRE の sequence-number bit により、同じ protocol type 0x88BE の type I と type II を packet から識別する。layout を決めるのは GRE の protocol type ではなく version で、0x88BE に version 2 が載っていれば type III として読む (vector `erspan-version-over-gre-type`)。start state の default が reject なので erspan は self-validating (`requires version ∈ {1, 2}`)。
-- 落としたもの: type III の platform-specific subheader の中身。O = 1 のとき 8 byte を `pkt.advance(64)` で読み飛ばすだけで抽出しない。aux の gate は entry state から 1 hop の select だけが書け (`computeAuxGating`)、subheader は v3 の O bit の先 (2 hop) にあるため。type I (ERSPAN header 無し、GRE 0x88BE で sequence-number bit 無し) と type III の FT が 0 以外の payload も表さない。
+- 省いたもの: type III の platform-specific subheader の中身。O = 1 のとき 8 byte を `pkt.advance(64)` で読み飛ばすだけで抽出しない。aux の gate は entry state から 1 hop の select だけが書け (`computeAuxGating`)、subheader は v3 の O bit の先 (2 hop) にあるため。type I (ERSPAN header 無し、GRE 0x88BE で sequence-number bit 無し) と type III の FT が 0 以外の payload も表さない。
 - 現行 Go 実装の挙動: `v2.index` (bit 12 から 20 bit) を読む式は `ErrNotImplemented` ("read through bytes [1,5), past its 4-byte entry"、D-036 追記の「窓が entry を越える aux field」)。他の field と O = 1 の skip は compile できる。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/erspan.p4`, `eth.p4` の `KUNAI_ETH_ERSPAN_NO_CHECK`, vectors `erspan*` (`erspan2-index` は goStatus notImplemented)
@@ -375,7 +368,7 @@ Entries are never deleted; a rejected candidate stays in the log.
 - 論点: IGMP v2 (RFC 2236) と v3 (RFC 9776) は先頭 8 byte の形を共有するが、v3 report では後半 4 byte の意味が違い、v3 query は v2 query と同じ type で後ろに拡張部を持つ。何を表すか。
 - 決定: 共通の 8 byte (`type`, `max_resp_code`, `checksum`, `group`) だけを primary とする。v3 report (type 0x22) では `max_resp_code` は RFC 9776 section 4.2.3 の Flags を読み、`group` は Reserved (16) + Number of Group Records (16) を読む。dispatch は `ipv4.protocol == 2`。group record は抽出しない。
 - 帰結: record 数が 0 の v3 report は padding の有無にかかわらず共通 header として accept する (vectors `igmp-v3-report-no-records`, `igmp-v3-report-no-records-padding`)。padding を存在しない record として公開しない。
-- 落としたもの: v3 query の拡張部 (S, QRV, QQIC, source 数, source list) と v3 report の group record。v3 query は v2 query と同じ type 0x11 で、区別は IP payload の長さ (12 byte 以上) だけで、parser の select からは見えない。group record は record 数が 16 bit で、aux の gate が primary の 1 byte の mask (`computeAuxGating` / `mergeBitFieldsToMask`) しか見られないため、存在を正しく判定できない。v1 (RFC 1112) の type 0x12 は v2 と同じ 8 byte として読める。
+- 省いたもの: v3 query の拡張部 (S, QRV, QQIC, source 数, source list) と v3 report の group record。v3 query は v2 query と同じ type 0x11 で、区別は IP payload の長さ (12 byte 以上) だけで、parser の select からは見えない。group record は record 数が 16 bit で、aux の gate が primary の 1 byte の mask (`computeAuxGating` / `mergeBitFieldsToMask`) しか見られないため、存在を正しく判定できない。v1 (RFC 1112) の type 0x12 は v2 と同じ 8 byte として読める。
 - 現行 Go 実装の挙動: すべての vector が compile できる。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/igmp.p4`, vectors `igmp-*`
@@ -384,27 +377,27 @@ Entries are never deleted; a rejected candidate stays in the log.
 
 `fix/kunai-spec-conformance` で対応済みのものは ✅、残りは `issues/` に本文がある。
 
-1. ✅ bpf_loop 経路の quantifier predicate が初回反復にしか適用されない (D-001) — callback が毎反復 predicate を replay。
-2. ✅ `README.ja.md:18` の例がコンパイルできない (D-003) — 例を差し替え。量化 layer 以降の where field 参照自体は未実装のまま。
-3. ✅ 同一 proto を含む alternation がロード時 "duplicate symbol" (D-004) — ラベル名に layer Index を含めた。
-4. ✅ `eth/ipv4?/tcp` が verifier で落ちる (D-017) — 可変長 / self-validating な optional layer は `ErrNotImplemented` に。その後、親に dispatch 定数がある可変長 layer の `?` / `{0,1}` (`ipv6/srv6?`, `eth/ipv4?`, `ipv4/gre?`) は実装: parser machine の entry dispatch の失敗先を absent ラベルにし、dispatch は bounds / slot store / advance より前なので absent 経路は R4 と slot を触らない (vectors `quant-selfvalidating-broken`, `quant-opt-*`, `srv6-opt-*`, `gre-opt-*`, `srv6-all-absent-layer`)。親定数の無い self-validating layer の `?` (`mpls/ipv4?`、cascade の中で定数の無い runtime parent に当たる `ipv6/srv6?/ipv4?` も) は、parser の entry select が要求する primary field (`vocab.Requires`、Lean の `requires` と同じ出所) を layer を消費する前に probe する: select が reject する値なら miss で skip、読めなければ miss ではなく layer 自身の bounds check が reject (vectors `quant-selfvalidating-*`, `srv6-opt-then-ipv4-opt`)。可変長 layer の繰り返し (`{0,m>1}`, `*`) は未実装。
-5. ✅ `{0,1}` が `ErrNotImplemented` (D-005) — `{0,m}` (m ≤ 4) は `?` の peek 経路 + 静的 unroll。
-6. ✅ 到達不能 chain `mpls{1,8}/mpls` に警告が無い (D-002) — resolver が警告を出す。
-7. ✅ `dsl-types.md` の記述 (D-004, D-015, D-021, D-022) — `feat/lean-spec` で修正済。
-8. ✅ bpf_loop 経路が反復途中の bounds 失敗を「停止」と扱う (D-005) — dispatch 一致後の bounds 失敗は reject。
-9. bpf_loop 経路の RangeMin 判定が VLAN (self-dispatch で停止) で 1 つずれていた — 8 と同時に修正済 ✅。
+1. ✅ bpf_loop 経路の quantifier predicate が初回反復にしか適用されない (D-001): callback が毎反復 predicate を replay。
+2. ✅ `README.ja.md:18` の例がコンパイルできない (D-003): 例を差し替え。量化 layer 以降の where field 参照自体は未実装のまま。
+3. ✅ 同一 proto を含む alternation がロード時 "duplicate symbol" (D-004): ラベル名に layer Index を含めた。
+4. ✅ `eth/ipv4?/tcp` が verifier で失敗する (D-017): 可変長 / self-validating な optional layer は `ErrNotImplemented` に。その後、親に dispatch 定数がある可変長 layer の `?` / `{0,1}` (`ipv6/srv6?`, `eth/ipv4?`, `ipv4/gre?`) は実装: parser machine の entry dispatch の失敗先を absent ラベルにし、dispatch は bounds / slot store / advance より前なので absent 経路は R4 と slot を触らない (vectors `quant-selfvalidating-broken`, `quant-opt-*`, `srv6-opt-*`, `gre-opt-*`, `srv6-all-absent-layer`)。親定数の無い self-validating layer の `?` (`mpls/ipv4?`、cascade の中で定数の無い runtime parent に当たる `ipv6/srv6?/ipv4?` も) は、parser の entry select が要求する primary field (`vocab.Requires`、Lean の `requires` と同じ出所) を layer を消費する前に probe する: select が reject する値なら miss で skip、読めなければ miss ではなく layer 自身の bounds check が reject (vectors `quant-selfvalidating-*`, `srv6-opt-then-ipv4-opt`)。可変長 layer の繰り返し (`{0,m>1}`, `*`) は未実装。
+5. ✅ `{0,1}` が `ErrNotImplemented` (D-005): `{0,m}` (m ≤ 4) は `?` の peek 経路 + 静的 unroll。
+6. ✅ 到達不能 chain `mpls{1,8}/mpls` に警告が無い (D-002): resolver が警告を出す。
+7. ✅ `dsl-types.md` の記述 (D-004, D-015, D-021, D-022): `feat/lean-spec` で修正済。
+8. ✅ bpf_loop 経路が反復途中の bounds 失敗を「停止」と扱う (D-005): dispatch 一致後の bounds 失敗は reject。
+9. bpf_loop 経路の RangeMin 判定が VLAN (self-dispatch で停止) で 1 つずれていた (8 と同時に修正済 ✅)。
 
-10. ✅ bpf_loop 経路が反復上限で chain-end 信号を要求しない (D-024) — ループ後に最後の header の end 信号を要求 (`fix/kunai-spec-conformance-3`)。
+10. ✅ bpf_loop 経路が反復上限で chain-end 信号を要求しない (D-024): ループ後に最後の header の end 信号を要求 (`fix/kunai-spec-conformance-3`)。
 
-11. ✅ 抽出されなかった option の field 参照が filter 全体を reject する (D-027) — atom が false になるよう fail label を通した (`fix/kunai-spec-conformance-2`)。
-12. ✅ 壊れた option 領域 (D-029) — 2026-10-05 に仕様を改訂して解消: 宣言された option 領域の中で walk が失敗したら、その layer は option を持たないものとし chain は続く。Go も option を参照する filter で同じ扱いにした (mismatch 0)。
-13. ✅ 静的 index が count を見ない・`!=` が範囲外で true (D-031) — count source のある stack (srv6, SACK, RR) は #120、parser machine が push する stack (ipv6.exts, gtp.exts) は push 数を数える demand slot で #121。可変長 ext header の `exts[i]` は読む側で手前の entry を辿って位置を出す (`fix/kunai-spec-conformance-4`, vectors `ipv6-exts-index-after-long-ext`, `ipv6-exts-any-after-long-ext`)。可変長 entry への動的 index も、push 上限まで展開した walk を index の段で止めて読む (PR #131, vectors `ipv6-exts-dynamic-index-var-len*`, `gtp-ext-dynamic-index`)。 count field を持つ stack の動的 index と bracket の静的 index は 2026-10-10 の追記のとおり同じ guard に揃えた。
-14. ✅ bracket predicate が write-back 前の値を見る (D-032) — write-back を持つ proto は walk 後に評価。
+11. ✅ 抽出されなかった option の field 参照が filter 全体を reject する (D-027): atom が false になるよう fail label を通した (`fix/kunai-spec-conformance-2`)。
+12. ✅ 壊れた option 領域 (D-029): 2026-10-05 に仕様を改訂して解消: 宣言された option 領域の中で walk が失敗したら、その layer は option を持たないものとし chain は続く。Go も option を参照する filter で同じ扱いにした (mismatch 0)。
+13. ✅ 静的 index が count を見ない・`!=` が範囲外で true (D-031): count source のある stack (srv6, SACK, RR) は #120、parser machine が push する stack (ipv6.exts, gtp.exts) は push 数を数える demand slot で #121。可変長 ext header の `exts[i]` は読む側で手前の entry を辿って位置を出す (`fix/kunai-spec-conformance-4`, vectors `ipv6-exts-index-after-long-ext`, `ipv6-exts-any-after-long-ext`)。可変長 entry への動的 index も、push 上限まで展開した walk を index の段で止めて読む (PR #131, vectors `ipv6-exts-dynamic-index-var-len*`, `gtp-ext-dynamic-index`)。 count field を持つ stack の動的 index と bracket の静的 index は 2026-10-10 の追記のとおり同じ guard に揃えた。
+14. ✅ bracket predicate が write-back 前の値を見る (D-032): write-back を持つ proto は walk 後に評価。
 15. ✅ `tcp.options.X.exists` を実装。
-16. ✅ `eth/mpls*/ipv4/tcp` が ARP を accept する (D-034) — skip された layer の後の dispatch は実行時の親に対して行う。1 つの optional は absent edge で grandparent に dispatch (#120)、連続する optional は各 optional の entry slot (不在 sentinel) を近い順に試す cascade で実行時の親を選ぶ (`fix/kunai-consecutive-optionals`, vectors `absent-consecutive-*`)。全候補で dispatch が同じ読みになる形 (`eth/qinq?/vlan?/ipv4`) は従来どおり静的 1 回。
-17. ✅ (spec 側) Lean の bracket predicate が primary header の field しか型付けしなかった — `resolveBracket` で where と同じ規則 (T-FieldAux / T-FieldStackStatic、不在なら false、write-back 後の値) に拡張 (`fix/kunai-spec-conformance-4`, vectors `ipv6-exts-bracket-*`, `gtp-exts-bracket`)。Go は push 数で数える stack を index する bracket predicate を walk 後に評価し push count で guard する (write-back を持つ ipv6 は全 predicate を walk 後、持たない gtp はその predicate だけを walk 後に回し、他は walk 前のまま; vectors `gtp-exts-bracket`, `gtp-exts-bracket-absent`, `gtp-exts-bracket-mixed`)。固定長 layer の量化 (vlan, mpls) は反復ごとの replay で count が確定しないため `ErrNotImplemented` のまま (push-counted stack を持つのは可変長 layer だけなので、実際には当たらない)。可変長 layer の `{n,m}` は instance ごとに machine が走るので、instance ごとの count で guard する (19)。
-18. ✅ 自己 edge の dispatch が前 header の chain-end 信号を見ない — `eth/mpls/mpls` が 1 label の stack で 2 枚目を ipv4 の先頭 4 byte から読んでいた。`genDispatch` が同一 proto の親に対して先に end 信号を検査する (PR #128, vectors `chain-mpls-self-edge-miss`, `quant-self-edge-opt`, `quant-self-edge-star`)。
+16. ✅ `eth/mpls*/ipv4/tcp` が ARP を accept する (D-034): skip された layer の後の dispatch は実行時の親に対して行う。1 つの optional は absent edge で grandparent に dispatch (#120)、連続する optional は各 optional の entry slot (不在 sentinel) を近い順に試す cascade で実行時の親を選ぶ (`fix/kunai-consecutive-optionals`, vectors `absent-consecutive-*`)。全候補で dispatch が同じ読みになる形 (`eth/qinq?/vlan?/ipv4`) は従来どおり静的 1 回。
+17. ✅ (spec 側) Lean の bracket predicate が primary header の field しか型付けしなかった: `resolveBracket` で where と同じ規則 (T-FieldAux / T-FieldStackStatic、不在なら false、write-back 後の値) に拡張 (`fix/kunai-spec-conformance-4`, vectors `ipv6-exts-bracket-*`, `gtp-exts-bracket`)。Go は push 数で数える stack を index する bracket predicate を walk 後に評価し push count で guard する (write-back を持つ ipv6 は全 predicate を walk 後、持たない gtp はその predicate だけを walk 後に回し、他は walk 前のまま; vectors `gtp-exts-bracket`, `gtp-exts-bracket-absent`, `gtp-exts-bracket-mixed`)。固定長 layer の量化 (vlan, mpls) は反復ごとの replay で count が確定しないため `ErrNotImplemented` のまま (push-counted stack を持つのは可変長 layer だけなので、実際には当たらない)。可変長 layer の `{n,m}` は instance ごとに machine が走るので、instance ごとの count で guard する (19)。
+18. ✅ 自己 edge の dispatch が前 header の chain-end 信号を見ない: `eth/mpls/mpls` が 1 label の stack で 2 枚目を ipv4 の先頭 4 byte から読んでいた。`genDispatch` が同一 proto の親に対して先に end 信号を検査する (PR #128, vectors `chain-mpls-self-edge-miss`, `quant-self-edge-opt`, `quant-self-edge-star`)。
 
-19. ✅ self edge を持つ可変長 layer の繰り返し (`ipv4{1,2}`, `ipv4{0,2}`、m ≤ 4) — instance ごとに parser machine を 1 つずつ出し、2 個目以降は前の instance の entry から self edge を dispatch する (`genStaticMachineChain`、PR の vector `bracket-opts-valid-repeated`)。bracket predicate は instance ごとに走り、where の参照は最後の instance を指す。`ipv4*` / `ipv4+` / `{n,}` と `{n,m}` (m ≤ 8) も同じ展開で実装した (2026-10-11、D-037 の追記)。
+19. ✅ self edge を持つ可変長 layer の繰り返し (`ipv4{1,2}`, `ipv4{0,2}`、m ≤ 4): instance ごとに parser machine を 1 つずつ出し、2 個目以降は前の instance の entry から self edge を dispatch する (`genStaticMachineChain`、PR の vector `bracket-opts-valid-repeated`)。bracket predicate は instance ごとに走り、where の参照は最後の instance を指す。`ipv4*` / `ipv4+` / `{n,}` と `{n,m}` (m ≤ 8) も同じ展開で実装した (2026-10-11、D-037 の追記)。
 
 残: self edge の無い protocol の繰り返し (`srv6{0,2}`, `gre*`) は型エラー (D-037)。可変長 layer の繰り返しは 8 instance が実装上限。

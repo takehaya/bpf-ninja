@@ -1,8 +1,9 @@
 # Add a new protocol in P4: vocabulary authoring guide
 
-Add one protocol definition file in p4lite, a strict subset of P4-16, to `pkg/kunai/protocols/*.p4`, and the protocol becomes usable as a layer name in the DSL. This is a hands-on guide, based on the implementation in `pkg/kunai/vocab/loader.go` and `pkg/kunai/vocab/parser_machine.go`, that covers how to write the file, every convention for consts, parser blocks and annotations, what the loader, resolver and codegen reject, and how to test.
+Add a single protocol definition file in p4lite, a strict subset of P4-16, to `pkg/kunai/protocols/*.p4`, and the protocol becomes available as a layer name in the DSL.
+This hands-on guide, based on the implementation in `pkg/kunai/vocab/loader.go` and `pkg/kunai/vocab/parser_machine.go`, covers how to write the file, all the conventions for consts, parser blocks, and annotations, what the loader, resolver, and codegen reject, and how to test.
 
-For how the loader reads these forms, see [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md); for how the codegen handles the eight mechanisms for variable-length structures, see [`dsl-internals.md` §6](./dsl-internals.md); for the formal EBNF of p4lite, see [`dsl-grammar.md`](./dsl-grammar.md).
+For how the loader reads these forms, see [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md); for how the codegen handles the eight mechanisms for variable-length structures, see [`dsl-internals.md` §6](./dsl-internals.md); for p4lite's formal EBNF, see [`dsl-grammar.md`](./dsl-grammar.md).
 
 ## Contents
 
@@ -20,7 +21,7 @@ For how the loader reads these forms, see [The vocabulary loader and the test in
 
 ## 1. Quick start
 
-A protocol with a fixed-length header that its parent identifies by a field takes these five steps.
+To add a protocol with a fixed-length header that its parent identifies by a field, follow these five steps.
 
 ```p4
 // pkg/kunai/protocols/foo.p4
@@ -41,11 +42,11 @@ parser FooParser(packet_in pkt, out foo_h hdr) {
 }
 ```
 
-1. Put the file above at `pkg/kunai/protocols/foo.p4`. `//go:embed *.p4` picks it up, so a rebuild is all it takes to load it.
-2. Run `go test ./pkg/kunai/...` and check that the vocabulary loads and the existing tests still pass.
-3. Run `make p4c-check` and check that the real p4c can parse it too. CI runs the same check.
-4. Add one expression to `dslEntryExprs` in `internal/program/load_dsl_test.go`, and check with `make test-bpf` that it passes the real verifier.
-5. Run `make lean-vocab` and `make docs-update`, and commit the updated `spec/lean/Kunai/VocabData.lean`, `docs/ja/cli/generated/protocols.md` and `docs/en/cli/generated/protocols.md` with it. They are all generated from the `.p4` files, and CI checks that they match the generated output.
+1. Place the file shown above at `pkg/kunai/protocols/foo.p4`. `//go:embed *.p4` picks it up, so a rebuild is all it takes to load it.
+2. Run `go test ./pkg/kunai/...` and confirm that the vocabulary loads and the existing tests still pass.
+3. Run `make p4c-check` and confirm that the real p4c can parse it too. CI runs the same check.
+4. Add an expression to `dslEntryExprs` in `internal/program/load_dsl_test.go`, and use `make test-bpf` to confirm that it passes the real verifier.
+5. Run `make lean-vocab` and `make docs-update`, and commit the updated `spec/lean/Kunai/VocabData.lean`, `docs/ja/cli/generated/protocols.md` and `docs/en/cli/generated/protocols.md` with it. All of them are generated from the `.p4` files, and CI checks that they match the generator's output.
 
 You can now write `eth/ipv4/udp/foo` in the DSL. The `dport==4444` check is emitted automatically from the dispatch const.
 
@@ -55,28 +56,28 @@ You can now write `eth/ipv4/udp/foo` in the DSL. The `dport==4444` check is emit
 |---|---|
 | Location | `pkg/kunai/protocols/<name>.p4`. One protocol per file; subdirectories are not read |
 | Protocol name | The file name without `.p4`, in lowercase. It becomes the DSL layer name: for `mpls.p4`, you write `eth/mpls/ipv4` |
-| Primary header | A header declaration named `<name>_h` is required. Without it the loader rejects the file |
-| Auxiliary headers | Any number can be written in the same file, for options, extension headers and stack elements. Duplicate names are rejected |
-| Const prefix | Every const is self-prefixed, that is, starts with `<NAME in uppercase>_`. Violations are rejected |
+| Primary header | A header declaration named `<name>_h` is required. Without it, the loader rejects the file |
+| Auxiliary headers | You can write any number of them in the same file, for options, extension headers, and stack elements. The loader rejects duplicate names |
+| Const prefix | Every const is self-prefixed, that is, starts with `<NAME in uppercase>_`. The loader rejects violations |
 | Inclusion | `//go:embed *.p4` in `protocols/embed.go` adds the file to the build automatically |
-| P4-16 compatibility | The file must pass `p4c --parse-only`. `make p4c-check` verifies this, and CI gates on it. The only kunai extensions are annotations and `extern ParserCounter`, both within standard P4-16 |
+| P4-16 compatibility | The file must pass `p4c --parse-only`. `make p4c-check` verifies this, and CI gates on it. The only kunai extensions are annotations and `extern ParserCounter`, both of which are within standard P4-16 |
 
 ## 3. What p4lite accepts and rejects
 
-p4lite is a hand-written parser for a strict subset of P4-16, in `pkg/kunai/vocab/p4lite/`. It accepts these constructs:
+p4lite is a hand-written parser for a strict subset of P4-16 and lives in `pkg/kunai/vocab/p4lite/`. It accepts these constructs:
 
 - `header H { bit<N> f; ... }`, where N is 1..2048
 - `const bit<N> X = <int>;` and `const bool X = true;`
-- `parser P(packet_in pkt, out H hdr, out H2[N] stack) { state ... }`. At most one parser block per file
+- `parser P(packet_in pkt, out H hdr, out H2[N] stack) { state ... }`. A file may contain at most one parser block
 - Statements inside a state: `pkt.extract(<out>)`, `pkt.extract(<stack>.next)`, the three templates of `pkt.advance(...)` (§7.1), and `set` and `decrement` of a ParserCounter
-- `transition accept;`, `transition reject;`, `transition <state>;` and `transition select(...) { ... }`. A select tuple has at most 3 keys
-- The declaration `extern ParserCounter { ... }`, and instantiation inside a parser with `ParserCounter() pc;`
-- Structured annotations `@name[k=v, ...]`, on headers, parsers and parser parameters
+- `transition accept;`, `transition reject;`, `transition <state>;` and `transition select(...) { ... }`. A select tuple holds at most 3 keys
+- The declaration `extern ParserCounter { ... }` and instantiation inside a parser as `ParserCounter() pc;`
+- Structured annotations `@name[k=v, ...]` on headers, parsers and parser parameters
 
 These constructs are rejected even though they are valid P4-16:
 
 - `action` / `table` / `control` / `apply`, and instantiating any `extern` other than `ParserCounter` inside a parser block. Top-level `extern` declarations are accepted with any name and their bodies are skipped
-- Positional annotations `@name(arg, arg)`. Only the structured key-value form is accepted
+- Positional annotations `@name(arg, arg)`; only the structured key-value form is accepted
 - Arbitrary expressions, assignments and `verify()`. Statements are limited to the templates above
 
 For the full list of differences from P4-16, see [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md).
@@ -92,34 +93,34 @@ header mpls_h {
 }
 ```
 
-- Fields are a list of `bit<N> name;`, with names made of lowercase letters, underscores and digits.
-- The bits of all fields must add up to a multiple of 8, that is, the header must be byte-aligned. This applies to the primary header and also to auxiliary headers that are extracted or used as stack elements.
-- DSL predicates such as `mpls[label==100]` and `where ipv4.ttl < 5` use the field names declared here as they are. The codegen handles the masks and shifts of sub-byte fields such as `bit<20> label`, so write the fields plainly, following the wire layout.
+- Fields are written as `bit<N> name;`, and names use lowercase letters, underscores and digits.
+- The bits of all fields must add up to a multiple of 8, so the header must be byte-aligned. This holds for the primary header and for auxiliary headers that are extracted or used as stack elements.
+- DSL predicates such as `mpls[label==100]` and `where ipv4.ttl < 5` use the field names declared here directly. The codegen handles the masks and shifts for sub-byte fields such as `bit<20> label`, so write fields plainly to match the wire layout.
 
-Auxiliary headers come in three kinds: a single aux such as GTP's `gtp_opt_h`, a stack element such as IPv6's `ipv6_ext_h` or SRv6's `srv6_seg_h`, and a TLV option such as TCP's `tcp_opt_mss_h`. §7 explains how to use each.
+Auxiliary headers come in three kinds: a single aux such as GTP's `gtp_opt_h`, a stack element such as IPv6's `ipv6_ext_h` or SRv6's `srv6_seg_h`, and a TLV option such as TCP's `tcp_opt_mss_h`. §7 explains how to use each kind.
 
 ## 5. Const declarations whose names carry meaning
 
-The loader's `vocab/loader.go::classifyConsts` classifies consts by the pattern of their names. `<SELF>` is the file name in uppercase; `<PARENT>` is the parent protocol name in uppercase, a single token without underscores; `<FIELD>` is the name of a field of the parent's primary header in uppercase, which may contain underscores.
+The loader's `vocab/loader.go::classifyConsts` classifies consts by the pattern of their names. `<SELF>` is the file name in uppercase. `<PARENT>` is the parent protocol name in uppercase, a single token without underscores. `<FIELD>` is the name of a field in the parent's primary header, in uppercase, and may contain underscores.
 
-`KUNAI_` marks an inter-layer dispatch. Put `KUNAI_` on dispatch consts that move from a parent layer to this one (Field / NoCheck / self-dispatch), and not on value-only consts or structural consts. A value-only const is the value of a select match itself, such as a routing_type, an option kind or a next-header type, whose parent is a phantom parent rather than a real protocol. Examples are `SRV6_ROUTING_TYPE`, `IPV4_OPT_RR` and `IPV6_NH_FRAGMENT`. They are only folded into the select arms of the parser block and are not dispatch edges, so they carry no prefix. Structural consts such as `<SELF>_MAX_DEPTH` / `<SELF>_CHAIN_END_<FIELD>` / `<SELF>_OPT_*` carry no prefix either. The loader enforces this convention: a const with the shape of a dispatch (Field / NO_CHECK to a real parent) but without `KUNAI_` is an error, and so is a const with `KUNAI_` whose parent is not a protocol.
+`KUNAI_` marks an inter-layer dispatch. Put `KUNAI_` on dispatch consts that move from a parent layer to this one (Field / NoCheck / self-dispatch), but not on value-only or structural consts. A value-only const is the value of a select match itself, such as a routing_type, an option kind or a next-header type, and its parent is a phantom parent rather than a real protocol. Examples are `SRV6_ROUTING_TYPE`, `IPV4_OPT_RR` and `IPV6_NH_FRAGMENT`. They are only folded into the select arms of the parser block, not turned into dispatch edges, so they carry no prefix. Structural consts such as `<SELF>_MAX_DEPTH` / `<SELF>_CHAIN_END_<FIELD>` / `<SELF>_OPT_*` carry no prefix either. The loader enforces this convention: a const with the shape of a dispatch (Field / NO_CHECK to a real parent) but without `KUNAI_` is an error, and so is a const with `KUNAI_` whose parent is not a protocol.
 
 | Pattern | Type | Meaning |
 |---|---|---|
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `bit<N>` | Field dispatch. When the parent's `field` has this value, expand as this protocol |
-| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `bit<N>`, same width as the base | An additional accepted value for the same edge. It is merged into the base's `AltValues`, and matching any of them expands the layer. `<NAME>` describes where the value comes from; when there are several, tell them apart by name. A missing base, a different width, a duplicate value or the numbered form `_ALT<n>` is a load error. Example: `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472`, the legacy Linux port used by Cilium / flannel |
-| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `bool`, always true | NoCheck dispatch. A blind cast without a check |
-| `<SELF>_MAX_DEPTH` | `bit<N>`, 1..64 | The iteration limit of bpf_loop-based constructs such as chain quantifiers and parser self-loops. 8 if not declared |
-| `<SELF>_CHAIN_END_<FIELD>` | `bit<N>` | The chain end condition. At most one per protocol. `<FIELD>` must exist in the primary header |
-| `<SELF>_OPT_FLAGS_BYTE_OFFSET` | `bit<N>` | The position of the flag byte for a flag-triggered optional (§7.6). Must be within the primary header |
+| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `bit<N>`, same width as the base | An extra accepted value for the same edge. It is merged into the base's `AltValues`, and matching any of them expands the layer. `<NAME>` says where the value comes from; with several, keep them distinct by name. A missing base, a different width, a duplicate value or the numbered form `_ALT<n>` is a load error. Example: `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` (the legacy Linux port used by Cilium / flannel) |
+| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `bool`, always true | NoCheck dispatch. A blind cast with no check |
+| `<SELF>_MAX_DEPTH` | `bit<N>`, 1..64 | The iteration limit for bpf_loop-based constructs such as chain quantifiers and parser self-loops. Defaults to 8 when not declared |
+| `<SELF>_CHAIN_END_<FIELD>` | `bit<N>` | The chain end condition. At most one per protocol, and `<FIELD>` must exist in the primary header |
+| `<SELF>_OPT_FLAGS_BYTE_OFFSET` | `bit<N>` | The position of the flag byte for a flag-triggered optional (§7.6). It must lie within the primary header |
 | `<SELF>_OPT_TRIGGER_<NAME>` | `bit<N>`, range (0, 0xFF] | A flag bit mask. Always paired with `OPT_LEN_<NAME>` |
 | `<SELF>_OPT_LEN_<NAME>` | `bit<N>`, greater than 0 | The number of bytes to advance when the trigger is set |
 
-A child can declare only one Field dispatch under a given parent. Write other values of the same field as `_ALT_<NAME>`.
+A child may declare only one Field dispatch under a given parent. Write other values of the same field as `_ALT_<NAME>`.
 
-If another child declares the same value of the same field of the same parent, it is a load error. Packets with that value would match both children, so in an alternation or an optional layer only the child written first would be taken, and the later child would be hidden without notice. Values, including `_ALT_` values, are compared regardless of their declared width. Self edges to the parent itself are compared too; NO_CHECK dispatches, which have no value, are not. Two protocols that you want to tell apart under the same value should be merged into one protocol and distinguished by predicates.
+If another child declares the same value for the same field of the same parent, that is a load error. A packet with that value would match both children, so in an alternation or an optional layer only the child written first would be taken, and the later child would be hidden without notice. Values, including `_ALT_` values, are compared regardless of declared width. Self edges to the parent itself are compared too; NO_CHECK dispatches have no value and are not. If you want to tell two protocols apart under the same value, merge them into one protocol and distinguish them by predicates.
 
-The following families have been removed, and the loader rejects them with an error:
+The following families have been removed, and the loader rejects them:
 
 - Replace the `*_SANITY_*` family with self-validation in the parser block, `transition select(<field>) { ...; default: reject; }` (§6.2).
 - Replace the `<SELF>_HDRLEN_*` family with `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` in the parser block (§7.1).
@@ -133,7 +134,7 @@ const bit<16> KUNAI_IPV4_VLAN_ETHERTYPE = 0x0800;
 const bit<16> KUNAI_IPV4_QINQ_ETHERTYPE = 0x0800;
 ```
 
-- Make the bit width match the declared width of the parent field: `bit<16>` for `ethertype`.
+- Match the bit width to the declared width of the parent field: `bit<16>` for `ethertype`.
 - Write the value as you read it, without byte-swapping. Converting to network order is the codegen's job.
 - With several parents, declare a separate const for each parent, one per line as above, even when the value is the same.
 - A layer right after an alternation such as `(ipv4|ipv6)/tcp` needs one dispatch const for each alternative. If the consts agree across the alternatives, the codegen emits a single check; if the field or the value differs but every alternative is a Field dispatch, it emits a per-alternative diverged dispatch.
@@ -145,7 +146,7 @@ const bool KUNAI_ETH_VXLAN_NO_CHECK = true;   // VXLAN inner Ethernet
 const bool KUNAI_MPLS_MPLS_NO_CHECK = true;   // MPLS label stack (no separator)
 ```
 
-This is the last resort when there is no identifying field at the boundary with the parent. It trusts only the order the user wrote in the one-liner and casts blindly. Only `= true` is valid; declaring `false` is not allowed.
+This is the last resort when no identifying field exists at the boundary with the parent. It trusts only the order the user wrote in the one-liner and casts blindly. Only `= true` is valid; declaring `false` is not allowed.
 
 ### 5.3 Self-dispatch for chain quantifiers
 
@@ -168,7 +169,7 @@ When more than one form applies under the same parent, the resolver picks them i
 
 1. If the parent has a field that names the next protocol, use Field.
 2. If the parent has none but your own primary header has an identifying field, such as the version of IPv4 / IPv6, the routing_type of SRv6 or the msg_type of WireGuard, self-validate in the parser block (§6.2). No const is needed.
-3. If there is neither, as with the inner Ethernet of an encapsulation, use NO_CHECK.
+3. If neither exists, as with the inner Ethernet of an encapsulation, use NO_CHECK.
 
 Without any of these forms, the resolver rejects the expression with `no dispatch constant for ...`.
 
@@ -187,7 +188,7 @@ parser FooParser(packet_in pkt, out foo_h hdr) {
 }
 ```
 
-A form with one state that extracts the primary header and accepts is classified as trivial. No parser machine is built, and the layer takes the fast fixed-length path with only a bounds check and a fixed advance. Always write fixed-length protocols in this form.
+A form with one state that extracts the primary header and accepts is classified as trivial. No parser machine is built; the layer takes the fast fixed-length path with only a bounds check and a fixed advance. Always write fixed-length protocols in this form.
 
 ### 6.2 Self-validation
 
@@ -204,7 +205,7 @@ parser SRv6Parser(packet_in pkt, out srv6_h hdr, ...) {
 }
 ```
 
-When the `transition select(<primary field>)` of the start state has `default: reject`, the resolver synthesizes `DispatchSelfValidating` and allows the chain even without a dispatch const on the parent side. The reject check runs at run time. To accept several values, list the cases, as in `1: accept; 2: accept; ...`.
+When the start state's `transition select(<primary field>)` has `default: reject`, the resolver synthesizes `DispatchSelfValidating` and allows the chain even without a dispatch const on the parent side. The reject check runs at run time. To accept several values, list the cases, as in `1: accept; 2: accept; ...`.
 
 A `transition select` without `default` also rejects implicitly. The P4-16 spec leaves this case unspecified, but the codegen fixes it to reject for determinism.
 
@@ -212,15 +213,15 @@ A `transition select` without `default` also rejects implicitly. The P4-16 spec 
 
 | Statement | Meaning | Restrictions |
 |---|---|---|
-| `pkt.extract(<out>)` | Takes in an aux or the primary header and advances R4 | The header must be byte-aligned. The same aux cannot be extracted in several states |
+| `pkt.extract(<out>)` | Consumes an aux or the primary header and advances R4 | The header must be byte-aligned. The same aux cannot be extracted in several states |
 | `pkt.extract(<stack>.next)` | Pushes one element onto a stack | At most one push per state |
 | `pkt.advance(...)` | Skips bytes. The three templates are in §7.1 | An advance driven by a primary field cannot share a state with an extract, so put it in its own state. Advances driven by an aux, a lookahead or a literal can share it |
 | `pc.set(...)` / `pc.decrement(...)` | ParserCounter operations (§7.8) | The field that `set` reads must be in the primary header |
 
-Within one state, write `extract`, then counter operations, then `advance`, as a rule.
+Within one state, the rule is to write `extract`, then counter operations, then `advance`.
 
 - A constant `decrement` does not depend on order, so it can also come after `advance`.
-- A counter operation that reads a `lookahead` or a header field is evaluated before the cursor moves. This is the same in inline states and in loop callbacks.
+- A counter operation that reads a `lookahead` or a header field is evaluated before the cursor moves. The same holds in inline states and in loop callbacks.
 - The following are rejected as unsupported. Split the state when you need them.
   - An `extract` after an `advance` or a counter operation
   - A field-dependent counter operation after an `advance`
@@ -229,36 +230,36 @@ Within one state, write `extract`, then counter operations, then `advance`, as a
 
 ### 6.4 Keys of transition select
 
-The keys are a tuple of at most 3. A key can be one of three kinds:
+The keys form a tuple of at most 3. A key is one of three kinds:
 
-- A field of an extracted header, `hdr.<field>` or `<stack>.last.<field>`. When it is used for aux gating, it must fit within a single byte.
+- A field of an extracted header, `hdr.<field>` or `<stack>.last.<field>`. For aux gating, it must fit within a single byte.
 - `pkt.lookahead<bit<N>>()`, which peeks at the first N unconsumed bits. N is 8, 16 or 24.
-- `<counter>.is_zero()`, which tests whether a ParserCounter is used up. Its case values are `true` or `false`.
+- `<counter>.is_zero()`, which tests whether a ParserCounter is exhausted. Its case values are `true` or `false`.
 
-A case value is an integer literal, a named const declared in the same file, the wildcard `_`, or a bool. Range matches cannot be written. A named const gives the identifying value a name, so you can define a value-only const (§5) and write, as srv6.p4 does, `SRV6_ROUTING_TYPE: walk;` with a comment that cites the RFC. When you write an integer literal inline, leave a comment that gives the source of the value.
+A case value is an integer literal, a named const declared in the same file, the wildcard `_`, or a bool. You cannot write range matches. A named const gives the identifying value a name: define a value-only const (§5) and write `SRV6_ROUTING_TYPE: walk;`, as srv6.p4 does, with a comment that cites the RFC. When you write an integer literal inline, leave a comment that gives the source of the value.
 
 ## 7. Choose a mechanism for a variable-length structure
 
-For a variable-length or polymorphic protocol, choose a mechanism from the table below. Their handling in the codegen is described as Mechanisms 1 to 8 in [`dsl-internals.md` §6.5](./dsl-internals.md). This section shows only what to write in the vocabulary.
+For a variable-length or polymorphic protocol, choose a mechanism from the table below. The codegen handles them as described under Mechanisms 1 to 8 in [`dsl-internals.md` §6.5](./dsl-internals.md). This section shows only what to write in the vocabulary.
 
 | Structure | Mechanism | Example |
 |---|---|---|
 | A fixed header and an opaque trailer whose length comes from a length field | §7.1 variable trailer | The length of nsh. The data_offset of tcp and the ihl of ipv4 do not use this mechanism; they put the length of the option area into the ParserCounter of §7.7 and §7.8 |
 | A sequence of identical headers without separators, made explicit by the user with `+` | §7.2 chain self-loop | mpls |
-| A chain of extension headers of the same shape that steps itself by a next field | §7.3 parser self-loop | ipv6 ext, gtp ext |
+| A chain of extension headers of the same shape that advances itself through a next field | §7.3 parser self-loop | ipv6 ext, gtp ext |
 | A list of evenly spaced elements, pushed one at a time while a ParserCounter counts them | §7.4 element-driven stack walk | srv6 segments |
 | A single optional gated by flags | §7.5 gated single aux | gtp opt |
 | A list of optionals whose lengths are set per flag bit | §7.6 flag-triggered | gre |
 | A list of TLV options dispatched by a kind byte | §7.7 TLV options walk | tcp options |
 | A TLV walk that ends when a byte counter runs out | §7.8 ParserCounter walk | ipv4 options |
 
-As an exclusivity rule, the OPT_* const family (§7.6) and a non-trivial parser block cannot be used in the same file. The loader's `validateLayoutExclusivity` rejects the combination. The codegen gives priority to the parser machine, and the rule prevents OPT_* from being silently ignored.
+The OPT_* const family (§7.6) and a non-trivial parser block are mutually exclusive within a file. The loader's `validateLayoutExclusivity` rejects the combination. The codegen gives the parser machine priority, so the rule keeps OPT_* from being silently ignored.
 
-Mind the minimum kernel too. The self-loops and chain quantifiers of §7.2 / §7.3 / §7.7 / §7.8 compile to `bpf_loop`, so they need Linux 5.17 or later. A chain of trivial layers and §7.1 / §7.5 / §7.6 only also runs on older kernels.
+Keep the minimum kernel in mind as well. The self-loops and chain quantifiers of §7.2 / §7.3 / §7.7 / §7.8 compile to `bpf_loop`, so they need Linux 5.17 or later. A chain of trivial layers, or §7.1 / §7.5 / §7.6 alone, also runs on older kernels.
 
 ### 7.1 The three `pkt.advance` templates for a variable trailer
 
-Only these three forms of advance can be written as statements; arbitrary expressions are not parsed.
+Only these three advance forms can be written as statements; the parser does not accept arbitrary expressions.
 
 ```p4
 pkt.advance(64);                                            // (a) literal: fixed bit count (multiple of 8, > 0)
@@ -272,16 +273,16 @@ The restrictions are in `buildAdvance*` in `parser_machine.go`.
 - In (b) and (b'), `F` must be a field within one byte; it cannot cross a byte boundary. `-K` and `&MASK` cannot be combined.
 - The codegen can advance only by whole bytes, so the shift needs `S >= 3`.
 - In (c), the lookahead width M is a multiple of 8, and the slice `[hi:lo]` must be exactly 8 bits and start on a byte boundary.
-- The mask also serves the verifier. Capping the value, as with `& 0x0F`, lets the verifier prove a static bound. ipv6.p4 uses a cap for the same purpose in `@kunai_variable_tail[..., mask=0xff]` (§8). For examples of raw advances, see the comments in ipv4.p4 / tcp.p4.
-- An advance of form (b) on the primary header assumes that R4 is fixed at the end of the primary header, so it cannot be in the same state as the extract. Put it in its own state.
+- The mask also helps the verifier. Capping the value, as with `& 0x0F`, lets the verifier prove a static bound. ipv6.p4 uses a cap for the same purpose in `@kunai_variable_tail[..., mask=0xff]` (§8). For examples of raw advances, see the comments in ipv4.p4 / tcp.p4.
+- An advance of form (b) on the primary header assumes that R4 is fixed at the end of the primary header, so it cannot share a state with the extract. Put it in its own state.
 
 ### 7.2 MPLS-style chain self-loop
 
-The vocabulary needs only consts, and the parser block stays trivial. Declare the self-dispatch `KUNAI_MPLS_MPLS_NO_CHECK` and the structural consts `MPLS_MAX_DEPTH` and `MPLS_CHAIN_END_S` as in §5. Only when the user writes a quantifier without an upper bound or with one above 4, such as `mpls+` or `mpls{1,8}`, does the codegen fall back to bpf_loop. With an upper bound of 4 or less, as in `mpls{1,3}`, it unrolls statically.
+The vocabulary needs only consts, and the parser block stays trivial. Declare the self-dispatch `KUNAI_MPLS_MPLS_NO_CHECK` and the structural consts `MPLS_MAX_DEPTH` and `MPLS_CHAIN_END_S` as in §5. The codegen falls back to bpf_loop only when the user writes a quantifier with no upper bound or one above 4, such as `mpls+` or `mpls{1,8}`. With an upper bound of 4 or less, as in `mpls{1,3}`, it unrolls statically.
 
 ### 7.3 IPv6-ext-style parser self-loop
 
-This form pushes one element with `extract(<stack>.next)` and steps itself by referring to the previous element with `<stack>.last`.
+This form pushes one element with `extract(<stack>.next)` and advances by referring to the previous element with `<stack>.last`.
 
 ```p4
 parser IPv6Parser(packet_in pkt, out ipv6_h hdr, out ipv6_ext_h[8] exts) {
@@ -307,13 +308,13 @@ parser IPv6Parser(packet_in pkt, out ipv6_h hdr, out ipv6_ext_h[8] exts) {
 }
 ```
 
-- The loop limit is `<SELF>_MAX_DEPTH`; the stack capacity does not double as the limit. The loader requires the capacity to be at least "the number of states that push × (1 + `<SELF>_MAX_DEPTH`)", and otherwise fails to load with `the parser can push N entries onto X but it holds M`. Without a `<SELF>_MAX_DEPTH` declaration the default of 8 applies, so even with a single push the capacity must be 9. ipv6.p4 declares `IPV6_MAX_DEPTH = 4`, so the required capacity is 5, which fits in `[8]`.
+- The loop limit is `<SELF>_MAX_DEPTH`; the stack capacity is not the limit. The loader requires the capacity to be at least "the number of states that push × (1 + `<SELF>_MAX_DEPTH`)", and otherwise fails to load with `the parser can push N entries onto X but it holds M`. Without a `<SELF>_MAX_DEPTH` declaration, the default of 8 applies, so even with a single push the capacity must be 9. ipv6.p4 declares `IPV6_MAX_DEPTH = 4`, so the required capacity is 5, which fits in `[8]`.
 - If the element header has a variable-length tail, put `@kunai_variable_tail` on the header (§8).
 - To make the last next_header of the chain count for the parent's dispatch, use `@kunai_writeback` (§8).
 
 ### 7.4 SRv6-style element-driven stack walk
 
-The SRv6 segment list is expressed as an element-driven walk that seeds a ParserCounter with the number of segments and pushes one element at a time. The bundled srv6.p4 uses none of `@kunai_layout` / `@kunai_stack_count` / `@kunai_variable_tail`. The loader and the codegen derive both the number of elements and the position of the next header from the shape of this walk.
+The SRv6 segment list is an element-driven walk that seeds a ParserCounter with the number of segments and pushes one element at a time. The bundled srv6.p4 uses none of `@kunai_layout` / `@kunai_stack_count` / `@kunai_variable_tail`. The loader and the codegen derive both the number of elements and the position of the next header from the shape of this walk.
 
 ```p4
 parser SRv6Parser(packet_in pkt,
@@ -345,7 +346,7 @@ parser SRv6Parser(packet_in pkt,
 ```
 
 - The bare-cast add form `pc.set((bit<8>)(hdr.<F> + K))` (scale=1) makes the walk element-driven. The counter drops by 1 for each pushed segment, so the loader derives the number of elements for `any` / `all` from the seed field `last_entry` and the addend `+1`. `@kunai_stack_count` is not needed.
-- The same count also determines the position of the next header. After the walk converges, the codegen re-anchors R4 at `layer_entry + 8 + (last_entry+1)*16`. This uses the property that, in an SRH without TLVs, the end of the segment list is the start of the next header (RFC 8754).
+- The same count also determines where the next header starts. After the walk converges, the codegen re-anchors R4 at `layer_entry + 8 + (last_entry+1)*16`. This uses the property that, in an SRH without TLVs, the end of the segment list is the start of the next header (RFC 8754).
 - `consume_seg` pushes onto the stack, so `@kunai_layout` is not needed either. The base of the stack follows from the layer-entry offset of the push state (= `sizeof(srv6_h)` = 8).
 - Chaining past an SRH with TLVs is not supported. R4 stops at the end of the segment list, so if you chain another layer after an SRH with trailing TLVs such as Padding or HMAC, as in `eth/ipv6/srv6/tcp`, the next header is not reached. TLV support is optional in RFC 8754 Section 2, so this limit conforms to the standard. Segment references such as `srv6.segments[N]` and `any` / `all` work correctly with or without trailing TLVs.
 - `routing_type 4` is named by the value-only const `SRV6_ROUTING_TYPE`. Its parent, `ROUTING`, is a phantom parent, so it has no `KUNAI_`. See §5 for details. The loader only folds it into the select arm and does not treat it as a dispatch edge.
@@ -371,11 +372,11 @@ In the MVP, the loader's `computeAuxLayouts` and `computeAuxGating` recognize on
 1. The default→aux form. As in the GTP example above, there is exactly one explicit case, with all values 0, and default points to the aux state.
 2. The explicit form. The only explicit case points to the aux state, with a single key and a concrete value.
 
-The gating keys are fields of the primary header, and all keys must fit within the same byte. Any other form is an error. The loader does not accept it silently as an aux that is always present.
+The gating keys are fields of the primary header, and all keys must fit within the same byte. Any other form is an error; the loader does not silently accept it as an aux that is always present.
 
 ### 7.6 GRE-style flag-triggered optional
 
-Keep the parser block trivial and declare the layout with the OPT_* consts of the table in §5. P4-16 `select` can only match on equality and cannot express a bit test, which is why only this family is driven by consts. See also the comments in gre.p4.
+Keep the parser block trivial, and declare the layout with the OPT_* consts from the table in §5. P4-16 `select` matches on equality only and cannot express a bit test, which is why consts drive only this family. See also the comments in gre.p4.
 
 ```p4
 const bit<8> GRE_OPT_FLAGS_BYTE_OFFSET = 0;     // position of the flag byte (in primary)
@@ -385,17 +386,17 @@ const bit<8> GRE_OPT_TRIGGER_K         = 0x20;
 const bit<8> GRE_OPT_LEN_K             = 4;
 ```
 
-The declaration order is the order of appearance on the wire, and the codegen advances in this order. Always pair TRIGGER and LEN by NAME.
+The declaration order follows the order of appearance on the wire, and the codegen advances in that order. Always pair TRIGGER and LEN by NAME.
 
 ### 7.7 TCP-style TLV options walk
 
-This is a list of TLVs dispatched by a kind byte. `IsMultiStateLoopEntry` defines the requirements of the shape:
+This is a list of TLVs dispatched by a kind byte. `IsMultiStateLoopEntry` defines what the shape requires:
 
 - The entry state, such as `parse_options`, has an empty body and only a `transition select`.
 - The select key is `pkt.lookahead<bit<N>>()` alone, `<counter>.is_zero()` alone, or a tuple of the two. N is 8, 16 or 24.
-- Each case leads to accept / reject or to a sibling state that returns to the entry. A sibling either returns directly, or validates a field of the header it extracted with a `select`, going to the entry when it is valid and to `default: reject;` when it is not.
+- Each case leads to accept / reject or to a sibling state that returns to the entry. A sibling either returns directly or validates a field of the header it extracted with a `select`, going to the entry when the field is valid and to `default: reject;` when it is not.
 
-Siblings are written in three patterns. The following is an excerpt of `tcp.p4`; `pc` is the ParserCounter that tracks the remaining bytes of the TCP options (§7.8). `pkt.extract(mss)` advances by the declared header length (4 bytes) but does not guarantee that `mss.length` in the packet is 4, so the `select` that follows validates it.
+Siblings are written in three patterns. The following is an excerpt of `tcp.p4`; `pc` is the ParserCounter that tracks the remaining bytes of the TCP options (§7.8). `pkt.extract(mss)` advances by the declared header length (4 bytes) but does not guarantee that `mss.length` in the packet is 4, so the `select` that follows checks it.
 
 ```p4
 state parse_mss {                             // (1) extract + length check
@@ -418,15 +419,15 @@ state parse_sack {                            // (3) advance only
 }
 ```
 
-(3) is the dispatched-but-not-extracted form. If you name the state `parse_<aux>`, the loader associates the kind value of the dispatch case with an out parameter such as `out tcp_opt_sack_h sack`, and the DSL can refer to `tcp.options.SACK.kind` and the like even without an extract. Before the loop callback's kind dispatch, codegen emits a short sequence, the slot prelude, that checks the kind byte and records R3 in a stack slot as the option base. This form is easier on the verifier than an extract paired with a field-driven advance. For details, see the comment on `parse_sack` in tcp.p4.
+(3) is the dispatched-but-not-extracted form. When you name the state `parse_<aux>`, the loader associates the kind value of the dispatch case with an out parameter such as `out tcp_opt_sack_h sack`, so the DSL can refer to `tcp.options.SACK.kind` and the like even without an extract. Before the loop callback's kind dispatch, codegen emits a short sequence, the slot prelude, that checks the kind byte and records R3 in a stack slot as the option base. This form is easier for the verifier than an extract paired with a field-driven advance. For details, see the comment on `parse_sack` in tcp.p4.
 
-For an option followed by an array of fixed-length elements, such as SACK blocks or IPv4 RR addresses, declare a stack that is only declared, such as `out tcp_sack_block_h[4] blocks`. The loader's `resolveOwnedStacks` automatically binds it to its owner: a state with one extract and one advance driven by that aux, or an advance-only `parse_<aux>` state. The DSL reaches it with a five-part path such as `tcp.options.SACK.blocks[0].left`.
+For an option followed by an array of fixed-length elements, such as SACK blocks or IPv4 RR addresses, use a declare-only stack such as `out tcp_sack_block_h[4] blocks`. The loader's `resolveOwnedStacks` binds it automatically to its owner: a state with one extract and one advance driven by that aux, or an advance-only `parse_<aux>` state. The DSL reaches it with a five-part path such as `tcp.options.SACK.blocks[0].left`.
 
-The DSL reference name is `<proto>.options.<OUT_PARAM name>.<field>`. `@kunai_option_segment` changes the segment name `options`. Out parameter names are resolved case-insensitively, so the DSL can use uppercase names such as `MSS` and `SACK`.
+The DSL reference name is `<proto>.options.<OUT_PARAM name>.<field>`. `@kunai_option_segment` changes the segment name `options`. Out parameter names resolve case-insensitively, so the DSL can use uppercase names such as `MSS` and `SACK`.
 
 ### 7.8 IPv4-style ParserCounter walk
 
-This form, compatible with Tofino TNA, ends the walk by the number of remaining trailer bytes. The vocabulary needs the following extern declaration.
+This form is compatible with Tofino TNA and ends the walk by the number of remaining trailer bytes. The vocabulary needs the following extern declaration.
 
 ```p4
 extern ParserCounter {
@@ -460,11 +461,11 @@ parser IPv4Parser(packet_in pkt, out ipv4_h hdr, ...) {
 }
 ```
 
-The argument of `decrement` has three forms: a literal, `pc.decrement(4)`; an aux field, `pc.decrement(opt.length)`; and a lookahead slice, `pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0])`. The aux field form is limited to byte-aligned 8-bit fields, and the primary header cannot be used. `set` reads only fields of the primary header.
+The argument to `decrement` has three forms: a literal, `pc.decrement(4)`; an aux field, `pc.decrement(opt.length)`; and a lookahead slice, `pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0])`. The aux field form is limited to byte-aligned 8-bit fields and cannot use the primary header. `set` reads only fields of the primary header.
 
 ## 8. @kunai_* annotations
 
-All annotations are written in the structured form `@name[k=v, ...]`. Unknown annotation names are ignored as reserved for the future, but unknown keys of a known annotation are rejected, so that a typo does not silently become a no-op. The header and parser annotations are defined in `vocab/header_annotations.go`.
+All annotations use the structured form `@name[k=v, ...]`. Unknown annotation names are ignored as reserved for future use, but unknown keys of a known annotation are rejected, so that a typo does not silently become a no-op. The header and parser annotations are defined in `vocab/header_annotations.go`.
 
 | Annotation | Where | Keys | Use |
 |---|---|---|---|
@@ -476,33 +477,33 @@ All annotations are written in the structured form `@name[k=v, ...]`. Unknown an
 | `@kunai_stack_count` | parser parameter `out X[N]` | `field` required, `offset` | Gives the run-time number of elements for `any` / `all` quantifiers as the value of the primary `field` plus `offset`. `field` is a byte-aligned 8-bit field. Not used by the bundled vocabulary at present (SRv6 moved to deriving the number of elements from the parser counter), but the loader still supports it, and an explicit declaration takes precedence over the count derived from a counter |
 | `@kunai_dispatch_require` | A base Field dispatch const | `field` required, `mask` required and non-zero | In addition to the dispatch value matching, requires every bit of `mask` to be set in the `field` of the parent's primary header (`field & mask == mask`). Use it to tell apart two formats that the value alone cannot distinguish, by a flag of the parent. The requirement applies to the `_ALT_` values too. `field` must be byte-aligned and 32 bits or less, and `mask` must fit the width of the field. The loader accepts a 24-bit field, but the codegen reads only 8, 16 and 32 bits, so an expression that uses the dispatch then fails with `ErrNotImplemented`. Putting it on an `_ALT_` const, a NO_CHECK or an unprefixed const is a loader error. It is defined by `dispatchRequiredMask` in `vocab/loader.go` |
 
-For usage examples, see ipv6.p4, which uses `variable_tail` and `writeback`. An example of `@kunai_dispatch_require` is in erspan.p4: it requires `mask=0x1000` (the sequence-number bit) in the GRE `flags`; this excludes type I, which uses the same protocol type 0x88BE. `@kunai_layout` / `@kunai_stack_count` have no users in the bundled vocabulary at present, but the loader still interprets both annotations.
+For usage examples, see ipv6.p4, which uses `variable_tail` and `writeback`. An example of `@kunai_dispatch_require` appears in erspan.p4: it requires `mask=0x1000` (the sequence-number bit) in the GRE `flags`, which excludes type I, the format that uses the same protocol type 0x88BE. `@kunai_layout` / `@kunai_stack_count` have no users in the bundled vocabulary at present, but the loader still interprets both annotations.
 
 ## 9. What the loader and the codegen reject
 
-After you write a vocabulary, `go test ./pkg/kunai/vocab/...` is the first gate. The tables below list typical errors and how to fix them. First, the errors from the loader in `vocab/loader.go`.
+After you write a vocabulary, `go test ./pkg/kunai/vocab/...` is your first gate. The tables below list the typical errors and how to fix them. First, the errors from the loader in `vocab/loader.go`.
 
 | Gist of the error | Cause and fix |
 |---|---|
 | `missing primary header "<name>_h"` | The primary header name does not match the file name |
 | `const "X" must begin with "<SELF>_"` | The self-prefix is missing |
-| `const "X" does not match <SELF>_{...} or KUNAI_<SELF>_{...}` | The name does not match any pattern. A typical cause is an underscore in `<PARENT>` |
-| `... is an inter-layer dispatch edge — prefix it with KUNAI_` / `... is an inter-layer dispatch edge, prefix it with KUNAI_` | A dispatch shape (Field / NO_CHECK to a real parent) without the prefix. Add `KUNAI_` (§5) |
-| `KUNAI_ marks an inter-layer dispatch edge ... drop the KUNAI_ prefix for a value-only select-match const` | A const with `KUNAI_` whose parent is not a protocol (routing_type, option kind and so on). Remove `KUNAI_` (§5) |
+| `const "X" does not match <SELF>_{...} or KUNAI_<SELF>_{...}` | The name matches no pattern. A typical cause is an underscore in `<PARENT>` |
+| `... is an inter-layer dispatch edge — prefix it with KUNAI_` / `... is an inter-layer dispatch edge, prefix it with KUNAI_` | A dispatch shape (Field / NO_CHECK to a real parent) with no prefix. Add `KUNAI_` (§5) |
+| `KUNAI_ marks an inter-layer dispatch edge ... drop the KUNAI_ prefix for a value-only select-match const` | A `KUNAI_` const whose parent is not a protocol (routing_type, option kind and so on). Remove `KUNAI_` (§5) |
 | `uses the SANITY family, which has been removed` | Rewrite it as self-validation in the parser block (§6.2) |
 | `HDRLEN_* const family is no longer supported` | Rewrite it with a `pkt.advance` template (§7.1) |
-| `duplicate const "X"` / `duplicate header "X"` / `duplicate protocol "X"` | A duplicate declaration. It is gated twice so that it also fails in a vendored environment without p4c |
-| `dispatch consts "X" and "Y" both dispatch under "p"` | One child declared two Field dispatches under the same parent. Keep one; write other values of the same field as `_ALT_<NAME>` (§5) |
+| `duplicate const "X"` / `duplicate header "X"` / `duplicate protocol "X"` | A duplicate declaration. The check is gated twice so it also fails in a vendored environment without p4c |
+| `dispatch consts "X" and "Y" both dispatch under "p"` | One child declared two Field dispatches under the same parent. Keep one and write the other values of the same field as `_ALT_<NAME>` (§5) |
 | `dispatch const "X" claims p.f == v, which "Y" in ... already claims` | Another child declares the same value of the same parent field. Change one of the values, or merge them into one protocol and tell them apart with predicates (§5) |
-| `@kunai_dispatch_require is valid only on a base field dispatch const, not "X"` | The annotation is on an `_ALT_` const, a NO_CHECK or an unprefixed const. Move it to the base Field dispatch const (§8) |
-| `dispatch requirement on "X" references unknown field` / `needs a byte-aligned parent field of at most 32 bits` / `dispatch requirement mask ... does not fit` | The `field` of `@kunai_dispatch_require` is not in the parent's primary header, is not byte-aligned or is wider than 32 bits, or the `mask` exceeds the width of the field (§8) |
+| `@kunai_dispatch_require is valid only on a base field dispatch const, not "X"` | The annotation sits on an `_ALT_` const, a NO_CHECK or an unprefixed const. Move it to the base Field dispatch const (§8) |
+| `dispatch requirement on "X" references unknown field` / `needs a byte-aligned parent field of at most 32 bits` / `dispatch requirement mask ... does not fit` | The `field` in `@kunai_dispatch_require` is not in the parent's primary header, is not byte-aligned or is wider than 32 bits, or the `mask` exceeds the field width (§8) |
 | `declares both a non-trivial parser block and OPT_TRIGGER_*` | §7.6 and a parser machine are mutually exclusive. Use one of them |
 | `OPT_TRIGGER_X declared without matching OPT_LEN_X` | TRIGGER and LEN must be paired. The reverse is checked too |
-| `MAX_DEPTH ... exceeds cap 64` | The loader's limit is 64. The codegen handles chain iterations and single-state self-loops only up to 32, so see also the table further below. Considering the verifier's instruction budget, a single-digit value is recommended |
+| `MAX_DEPTH ... exceeds cap 64` | The loader's limit is 64. The codegen handles chain iterations and single-state self-loops only up to 32, so see also the table further below. Given the verifier's instruction budget, a single-digit value is recommended |
 | `top-level declare-only aux stack "X" has no @kunai_layout` | Appears when you use a top-level stack that is never pushed. Add `@kunai_layout[after=primary]` (§8). A form that pushes with `consume_seg`, like SRv6 (§7.4), never gets this error |
 | `CHAIN_END const "X" references unknown field` | `<FIELD>` is not in the primary header |
 | `@kunai_option_region is missing required key on_fault` / `on_fault must be skip or fail` / `given twice` | As §8 says, write `on_fault=skip` or `on_fault=fail` in the annotation, exactly once |
-| `@kunai_option_region on a parser with no header-bounded region` | The annotation is on a parser without a region. Remove it, as §8 explains |
+| `@kunai_option_region on a parser with no header-bounded region` | The annotation sits on a parser without a region. Remove it, as §8 explains |
 | `the region walked by state "X" is not counted in bytes` / `the counter "C" that ends the region ... is not set in the parser's entry state` | A region whose failures cannot be `skip`. As §8 and spec D-029 describe, decrement the counter in bytes and set it in the entry state, or add `@kunai_option_region[on_fault=fail]` |
 
 Next, the errors from the parser machine in `vocab/parser_machine.go`.
@@ -510,7 +511,7 @@ Next, the errors from the parser machine in `vocab/parser_machine.go`.
 | Gist of the error | Cause and fix |
 |---|---|
 | `parser blocks declared; MVP supports at most one` | At most one parser block |
-| `parser "P" has N states; MVP cap is 16` | The limit on the number of states |
+| `parser "P" has N states; MVP cap is 16` | The state-count limit |
 | `transition select has N keys; MVP cap is 3` | At most 3 keys. Split the tuple |
 | `` `pkt.lookahead<bit<N>>()` select keys must be 8, 16, or 24 bits `` | A lookahead key is 8, 16 or 24 bits. For other widths, slice in the argument of `pkt.advance`, or extract a header first |
 | `state "X" pushes N stack entries; MVP allows at most one` | One push per state |
@@ -520,13 +521,13 @@ Next, the errors from the parser machine in `vocab/parser_machine.go`.
 | `aux gating shape unsupported` / `keys span multiple bytes` | Use one of the two MVP forms of §7.5 |
 | `has no start state` | The `state start` that P4-16 requires is missing |
 
-Finally, the errors from the resolver and the codegen when a DSL expression is compiled.
+Finally, the errors from the resolver and codegen when a DSL expression is compiled.
 
 | Gist of the error | Cause and fix |
 |---|---|
 | `no dispatch constant for "foo" under "udp"` | Declare one of the forms of §5.4. As a const, `KUNAI_FOO_UDP_<FIELD\|NO_CHECK>` |
 | `repeated foo needs a dispatch constant under itself` | A quantifier that can repeat two or more times (`+`, `*`, `{n,m}` with an upper bound of 2 or more) needs a self-dispatch. Declare `KUNAI_FOO_FOO_*` as §5.3 and spec D-037 describe. A protocol without a self-dispatch can take at most `?` |
-| `alternation alts disagree on dispatch for "tcp"` | Dispatches that differ between alternatives are allowed in themselves. The error appears when an alternative that is not a Field dispatch is mixed in, so declare a Field const for every alternative |
+| `alternation alts disagree on dispatch for "tcp"` | Dispatches may differ between alternatives. The error appears when an alternative that is not a Field dispatch is mixed in, so declare a Field const for every alternative |
 | `parser machine P self-loop depth N exceeds cap M` / `multi-state self-loop depth N exceeds cap M` | Lower `<SELF>_MAX_DEPTH`. The default is 8; a single-state self-loop allows up to 32, and a multi-state loop such as a TLV walk iterates `MAX_DEPTH` + 1 times against a cap of 64, so `MAX_DEPTH` can be at most 63 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` iterate `<SELF>_MAX_DEPTH` times, and the limit is 32. Lower `<SELF>_MAX_DEPTH`, or make the bound explicit with `foo{n,m}` |
 
@@ -558,24 +559,24 @@ make lean-vocab
 make docs-update
 ```
 
-Here is the checklist before release:
+Use this checklist before release:
 
 - [ ] The primary header is named `<file name>_h`, and every header is byte-aligned
-- [ ] A dispatch const with `KUNAI_` is declared for each parent. A self-validating parser or NO_CHECK also works, but NO_CHECK is the last resort
-- [ ] If quantifiers must work, a self-dispatch is declared, with CHAIN_END and MAX_DEPTH as needed
-- [ ] Variable-length parts use one of the eight mechanisms of §7, without mixing OPT_* and a parser machine
+- [ ] Declare a dispatch const with `KUNAI_` for each parent. A self-validating parser or NO_CHECK also works, but use NO_CHECK only as a last resort
+- [ ] If you need quantifiers to work, declare a self-dispatch, with CHAIN_END and MAX_DEPTH as needed
+- [ ] For variable-length parts, use one of the eight mechanisms in §7, and do not mix OPT_* with a parser machine
 - [ ] The mask of `pkt.advance` gives the verifier a static bound (§7.1)
-- [ ] Expressions are added to `dslEntryExprs`, and both accept and reject cases are added to dsltest
+- [ ] Add the expressions to `dslEntryExprs`, and add both accept and reject cases to dsltest
 - [ ] `make p4c-check` passes
-- [ ] `make lean-vocab` and `make docs-update` have been run, and the generated diff is committed
-- [ ] Following the style of the existing .p4 files, comments cite the RFCs or 3GPP documents that are the sources of the identifying values and the layout
-- [ ] The protocol is added to the protocol lists in `docs/ja/dsl-usage.md` and `docs/en/dsl-usage.md`
+- [ ] Run `make lean-vocab` and `make docs-update`, and commit the generated diff
+- [ ] Comments follow the style of the existing .p4 files and cite the RFCs or 3GPP documents that are the sources of the identifying values and the layout
+- [ ] Add the protocol to the protocol lists in `docs/ja/dsl-usage.md` and `docs/en/dsl-usage.md`
 
-`WantInsns` in `internal/program/filterset_test.go` pins instruction counts and is updated only when the codegen itself changes. If adding a vocabulary alone moves an existing pin, it is an unintended side effect; find out why.
+`WantInsns` in `internal/program/filterset_test.go` pins instruction counts; update it only when the codegen itself changes. If adding only a vocabulary moves an existing pin, it is an unintended side effect; find out why.
 
 ## 11. Example: adding WireGuard
 
-This example adds a protocol over UDP that also self-validates that msg_type is one of 1..4.
+This example adds a protocol over UDP that also self-validates msg_type as one of 1..4.
 
 ```p4
 // pkg/kunai/protocols/wg.p4
@@ -624,11 +625,11 @@ Add the following to `dslEntryExprs` in `internal/program/load_dsl_test.go`.
 "eth/ipv4/udp/wg where wg.msg_type == 4",
 ```
 
-Pass the verifier with `make test-bpf`, and add accept / reject tests that build frames with gopacket to `pkg/kunai/dsltest/`. Follow the pattern of the existing `runner_test.go`. You can then write `bpf-ninja -i eth0 'eth/ipv4/udp/wg where wg.msg_type == 1'`.
+Pass the verifier with `make test-bpf`, and add accept/reject tests that build frames with gopacket to `pkg/kunai/dsltest/`. Follow the pattern in the existing `runner_test.go`. You can then write `bpf-ninja -i eth0 'eth/ipv4/udp/wg where wg.msg_type == 1'`.
 
 ## Related documents
 
-- [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md): the processing order of the loader, the classification of consts, the differences between p4lite and P4-16, and `make p4c-check`
+- [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md): the loader's processing order, how consts are classified, how p4lite and P4-16 differ, and `make p4c-check`
 - [`dsl-internals.md` §6](./dsl-internals.md): how the codegen handles the eight mechanisms for variable-length structures
 - [`dsl-grammar.md`](./dsl-grammar.md): the formal EBNF of filter expressions and p4lite
-- [`dsl-usage.md`](./dsl-usage.md): the CLI guide for users, including the list of supported protocols
+- [`dsl-usage.md`](./dsl-usage.md): the user-facing CLI guide, including the supported protocols

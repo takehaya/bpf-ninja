@@ -14,8 +14,8 @@
 `complete` は、対象の drain と出力が完了したことを表します。
 すべての wire packet を取得できたことや、fsync による耐久性を保証するものではありません。
 損失の指標が出ているときは、終了コードだけで成功と判断しないでください。
-契約の詳細は [capture lifecycle](../capture-lifecycle.md) にあります。
-停止から pcap の検査までの手順は [実行 recipe](../examples/capture-recipes.md) で試せます。
+この仕様の詳細は [capture lifecycle](../capture-lifecycle.md) にあります。
+停止から pcap の検査までの手順は [実行レシピ](../examples/capture-recipes.md) で試せます。
 
 ## CPU ごとの shard と合算ファイル
 
@@ -59,7 +59,7 @@ stdout は対話的な確認向けです。高 rate の環境では `-w` を使�
 - `convert` は入力のファイルを 1 つずつ順に書き出します。複数の CPU のファイルを渡すと、出力の packet は CPU ごとにまとまり、全体では時刻順に並びません。
 - `convert` に渡せるのは `.raw` ファイルだけです。`.cpuN` の pcap-ng shard は入力にできません。
 
-変換とデータ救出の手順は [offline 出力処理](../examples/offline-output.md) にあります。
+変換とデータ救出の手順は [オフライン出力処理](../examples/offline-output.md) にあります。
 
 ## tag ごとに pcap を分ける (`--split-by-tag`)
 
@@ -107,7 +107,7 @@ bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
 - `--value "tag:u64"` などで tag を 8 バイトにした場合、ファイルの振り分けには下位 32 ビットが使われます。
 - live ファイルは CPU と tag の組み合わせごとに 1 つ開くため、tag の種類が多いとファイルディスクリプタを多く消費します。
   tag が多いときは `ulimit -n` を引き上げてください。
-  ファイルは tag の packet が初めて来たときに開くので、上限に達するとその時点でエラーになり、`ulimit -n` を上げるか tag の種類を減らすよう示します。
+  ファイルは tag の packet が初めて来たときに開くので、上限に達するとその時点でエラーになり、`ulimit -n` を上げるか tag の種類を減らすよう案内します。
 
 ### 書き込みに失敗したときの動作を知る
 
@@ -141,7 +141,7 @@ timeout 30s sh -c 'until [ -f out.1.pcap ]; do sleep 0.1; done'
 
 完了の判定は、無通信の経過時間ではなく、BPF 処理と出力処理の完了に基づきます。
 
-1. 削除を検出した tag を、capture 専用の map で停止させます。
+1. 削除を検出した tag を capture 専用の map で停止させます。
 2. kernel の grace period を待ち、実行中の BPF 処理を完了させます。
 3. 各 ring の producer 位置を記録します。
 4. 全 shard がその位置まで読み切り、writer の書き込み完了を確認してから合算します。
@@ -161,8 +161,8 @@ timeout 30s sh -c 'until [ -f out.1.pcap ]; do sleep 0.1; done'
 
 ## entry ごとの出力上限 (`set add ... max-bytes=N`)
 
-出力バイト数の上限は、entry (tag) ごとに set map で管理します。
-`set add` に `max-bytes=N` を指定すると、その tag の出力 (全 shard の合計) が N バイトに達した時点で、その tag への書き込みだけが止まります。
+出力バイト数の上限は、entry（tag）ごとに set map で管理します。
+`set add` に `max-bytes=N` を指定すると、その tag の出力（全 shard の合計）が N バイトに達した時点で、その tag への書き込みだけが止まります。
 ほかの tag は取得を続けます。
 新規の entry では、`max-bytes` を省略するか 0 にすると上限なしになります。既存の entry を同じ tag で更新するときに省略すると、現在の上限を維持します。
 
@@ -181,7 +181,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - 計算対象は pcap-ng の packet block のバイト数です。ファイルごとの固定ヘッダは含みません。
 - 上限の判定は ringbuf のバッチ単位で行うため、shard ごとに最大 1 バッチ分超過することがあります。
 - record が持つ情報は tag だけなので、上限は tag 単位で機能します。同じ tag を持つ複数の entry は、1 つの上限枠を共有します。
-- 同じ tag の entry 間で上限値が異なるときは、最も大きい値が使われます。上限なし (0) の entry が 1 つでもあれば、その tag は上限なしになります。
+- 同じ tag の entry 間で上限値が異なるときは、最も大きい値が使われます。上限なし（0）の entry が 1 つでもあれば、その tag は上限なしになります。
 - 上限は `--split-by-tag` を指定したときだけ有効です。指定せずに上限付きの entry が存在すると、起動時に警告を出します。
 
 ### 変更と状態
@@ -191,14 +191,14 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - 既存の entry を `set add` で更新するとき、`max-bytes=` を省略すると現在の上限が維持されます。上限を解除するには `max-bytes=0` を指定します。
 - tag を変更する更新は新しいジョブとして扱われ、state と上限はその `set add` の指定値で初期化されます。
 - 上限に達した tag の live ファイルは閉じられ、ファイルディスクリプタが解放されます。
-  到達を検知した CPU のファイルは即座に閉じられ、ほかの CPU のファイルは次にその tag の packet を処理したときに閉じられます。
+  上限到達を検知した CPU のファイルは即座に閉じられ、ほかの CPU のファイルは次にその tag の packet を処理したときに閉じられます。
 - キャプチャプロセスと `set add` は、map の value を同期なしで読み書きします。後から書いた方が優先されます。
   競合によって state の書き込みが失われても、約 1 秒ごとの巡回処理で修復されます。
   まれに `set add` による上限の変更が競合で失われることがあります。反映されない場合はもう一度実行してください。
 
 ### `--exit-when-capped`
 
-- 上限付きの entry がすべて上限に達した時点で、プロセスが exit 0 します。
+- 上限付きの entry がすべて上限に達した時点で、プロセスは exit 0 で終了します。
   上限なしの entry と tag 0 は判定から除外されます。
 - 終了前に通常どおり合算するため、呼び出し側は完成した `out.<tag>.pcap` を回収できます。
 - 起動時点で上限付きの entry がすべて capped または finalized の場合、上限付きの entry がすべて完了しているため、上限なしの entry が残っていてもすぐに exit 0 します。
@@ -208,7 +208,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 
 ### `--finalize-on-del` と組み合わせる
 
-- 上限に達した tag は、entry の `state` が `capped` に書き換わり、kernel 側での一致判定も止まります。
+- 上限に達した tag では、entry の `state` が `capped` に書き換わり、kernel 側での一致判定も止まります。
 - 続けて完了処理に進み、`out.<tag>.pcap` を合算してから、最後に `state=finalized` へ更新します。
 - `--exit-when-capped` による終了はこの完了処理を待ちます。そのため、exit 0 した時点ですべての上限付き tag の合算ファイルと `state=finalized` がそろっています。上限到達から exit までは数秒かかります。
 - entry 自体は削除されないため、`set list` で各キーのジョブの進行状況を確認できます。
@@ -219,14 +219,14 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - state は pinned map に保存され、プロセスをまたいで維持されます。
 - capped や finalized になった entry は次回の capture でも一致しないため、同じコマンドを再実行してもその tag の packet は取得されません。
 - 同じキーを新しいジョブで再利用するには、`set add ... tag=<新しい番号>` で別の tag を割り当てます。同じ tag を再び有効にする方法はありません。
-- 外部ツールで作成した pinned map の value が struct の場合、先頭が `tag` で、ほかに `state` (u8) と `max_bytes` (u64) だけを持つ構造でなければ開くときにエラーになります。value が単一の整数の map はそのまま開けます。
+- 外部ツールで作成した pinned map の value が struct の場合、先頭が `tag` で、ほかに `state` (u8) と `max_bytes` (u64) だけを持つ構造になっていなければ、開くときにエラーになります。value が単一の整数の map はそのまま開けます。
 
 ## プロセス全体の上限 (`--max-bytes`)
 
 - `--max-bytes N` は、出力の合計が N バイトに達した時点でキャプチャ全体を停止します。バイト数の数え方は entry ごとの上限と同じです。
 - `--split-by-tag` がなくても使えます。
 - 上限に達して停止すると、`-c` と同様に shard を合算して exit 0 します。
-- 0 以上の値を指定してください。0 (既定) は上限なしです。
+- 0 以上の値を指定してください。0（既定）は上限なしです。
 - `--raw-dump` や `--null-output` とは併用できません。
 
 [DSL 利用ガイドに戻る](../dsl-usage.md)

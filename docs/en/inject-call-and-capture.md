@@ -1,7 +1,7 @@
 # Observe program entry and helper and kernel-function calls
 
-With `entry`, `tail_calls` and `calls` in an `inject-run` rule, you can place hooks at places other than map calls.
-bpf-ninja's capture attaches to these hooks too, and selects packets by the hook's arguments; [Capture packets at a generated hook](inject-hook-capture.md) describes the capture.
+The `entry`, `tail_calls` and `calls` keys in an `inject-run` rule place hooks at sites other than map calls.
+bpf-ninja's capture attaches to these hooks too and selects packets by the hook's arguments; [Capture packets at a generated hook](inject-hook-capture.md) describes how it works.
 This page covers these tasks:
 
 | Goal | Section |
@@ -12,19 +12,19 @@ This page covers these tasks:
 | Read behind a returned pointer, such as a conntrack entry | [Read fields behind a pointer result](#read-fields-behind-a-pointer-result) |
 | Save the packets that reach a hook, and select them by the hook's arguments | [Capture packets at a generated hook](inject-hook-capture.md) |
 
-For the basics of a rule file and how to load with hooks, see [Add hooks at load time with inject-run](inject-run.md).
+For rule-file basics and loading with hooks, see [Add hooks at load time with inject-run](inject-run.md).
 `$PROG_ID` in the examples is the `prog_id` from the file that `inject-run --hooks-json` wrote.
 
 ## Observe program entry and failed tail calls
 
-An fentry on a program does not fire when the program is entered through `bpf_tail_call`.
-An entry hook sees those runs too.
+An fentry on a program does not fire when `bpf_tail_call` enters the program.
+An entry hook does see those runs.
 
 ```json
 [{"program": "next_stage", "entry": true, "hook": "obs"}]
 ```
 
-- `"entry": true` adds `HOOK_entry(ctx)`. This hook runs at the start of every run, including a run entered through a tail call.
+- `"entry": true` adds `HOOK_entry(ctx)`. The hook runs at the start of every run, including a run entered through a tail call.
 - `"tail_calls": true` adds `HOOK_tail_call(ctx, u32 site, u32 index)`. This hook runs after a `bpf_tail_call` fails anywhere in the program.
 - A successful tail call does not return, so it calls no hook.
 - A program with `tail_calls` must call `bpf_tail_call`.
@@ -40,9 +40,9 @@ An entry hook sees those runs too.
 
 `calls` names the helpers and kernel functions whose calls you want to observe.
 Kernel functions are also called kfuncs.
-Each named callee that the program calls gets one hook, `HOOK_<name>`, which runs right after every call of it.
+Each named callee that the program calls gets one hook, `HOOK_<name>`, which runs right after every call to it.
 The hook receives the call's result as `ret`.
-For a callee with a memory argument, the hook also receives that argument as `arg`, as the call left it.
+For a callee with a memory argument, the hook also receives that argument as `arg`, in the state the call left it.
 
 | Callee | Hook arguments | `arg` | `ret` |
 |---|---|---|---|
@@ -61,17 +61,17 @@ For a callee with a memory argument, the hook also receives that argument as `ar
 It does not combine with `dispatch`.
 `ops`, `maps`, `func`, `line`, `all_matches`, `site_pcs` and `copy_read_only` select map calls and do not apply to `calls`.
 
-The word "calls" has another meaning in two other places.
+The word "calls" means something else in two other places.
 `calls` in the [lookups file](inject-reference.md#lookups-file) lists the map helper calls.
 `calls` in [`--list-maps`](inject-reference.md#map-listing-of-a-running-program) lists the BPF functions that a function calls.
 
 ### Check which names you can use
 
-Besides the callees with a row in the table, `calls` accepts every helper, and every kernel function, by its kernel name.
-The kernel functions are those of the running kernel, and those of a module whose BTF the program passes in its fd array.
+Beyond the callees listed in the table, `calls` accepts every helper and every kernel function by its kernel name.
+The kernel functions are those of the running kernel and those of a module whose BTF the program passes in its fd array.
 These callees cannot be hooked:
 
-- Callees that run or register a callback. For a kernel function, that is any function with a parameter that points to a function prototype.
+- Callees that run or register a callback. For a kernel function, this means any function with a parameter that points to a function prototype.
 - Callees that take or release a lock or a critical section, that do not return, or that return nothing.
 - The iterator kernel functions `bpf_iter_*_new`, `_next` and `_destroy`.
 - The kernel functions the verifier lets run with a lock held, such as `bpf_list_*` and `bpf_rbtree_*`.
@@ -103,8 +103,8 @@ The reason starts with `call:` for these sites:
 - a call whose hook slots do not fit below its function's stack floor;
 - a call whose hook would take the program past the kernel's limit of 256 functions.
 
-Calls in a function that has no context, and calls in a function that has no stack floor, are skipped too.
-Their reason is the one a map call gets there, without the `call:` prefix.
+Calls in a function with no context or no stack floor are skipped too.
+Their reason is the one a map call receives there, without the `call:` prefix.
 
 When a limit is reached, hooks are dropped in this order:
 
@@ -119,22 +119,22 @@ There are a few more cases:
 - A program that takes a spin lock keeps its call hooks. While a lock is held, the kernel accepts only `bpf_spin_unlock` and a few kfuncs, none of which can be hooked, so no hooked call lies inside a locked region.
 - When no call site and no other hook is left, the transformation fails with `no call site is instrumented (N skipped)`.
 
-The kernel may add its own call of a callee to the program at load time.
+The kernel may add its own call to a callee to the program at load time.
 No hook can follow that call.
 The one such call is `bpf_skb_pull_data` in a tc program that may write packet data directly.
 
 - The injection line includes `; call "bpf_skb_pull_data" (not hookable, added by the kernel at load: ...)`, and the hooks file lists the call in [`kernel_added_calls`](inject-reference.md#hooks-file).
-- The program's own calls of `bpf_skb_pull_data` get hooks.
+- The program's own calls to `bpf_skb_pull_data` get hooks.
 - When nothing else is left to hook, the load is refused and no `kernel_added_calls` entry is written. The refusal `no call site is instrumented` names the added call.
 
-To name kfunc calls, label their sites and type their arguments, `inject-run` reads the running kernel's BTF once.
+`inject-run` reads the running kernel's BTF once to name kfunc calls, label their sites and type their arguments.
 It reads it when there are rules or when `--lookups-json` is given.
 A kernel function from a module, such as conntrack, is named through the module's BTF, which the program passes in its fd array.
 
 | Diagnostic | Meaning |
 |---|---|
 | `kernel BTF unavailable: kernel-function calls are not hooked: ERR` | The kernel BTF cannot be read. Each kernel-function call is skipped as one that cannot be named |
-| `module BTF at fd_array offset N unavailable: its kernel-function calls are not hooked: ERR` | The module's BTF cannot be read. Each call of that module's kernel functions is skipped as one that cannot be named |
+| `module BTF at fd_array offset N unavailable: its kernel-function calls are not hooked: ERR` | The module's BTF cannot be read. Each call to that module's kernel functions is skipped as one that cannot be named |
 | `module BTF at fd_array offset N has no name: its kernel-function calls are reported as not reviewed: ERR` | Only the module's name cannot be read. The calls are hooked, and [`not_reviewed`](inject-reference.md#hooks-file) lists them |
 
 ### Read `ret` and `arg`
@@ -149,31 +149,31 @@ bpf-ninja -p "$PROG_ID" --func ninja_bpf_xdp_ct_lookup --arg-filter 'ret=null' -
 
 An integer `ret` works like this:
 
-- A kernel function's integer result narrower than 8 bytes fills only the low bytes of `ret`; the bytes above it are not part of the result. The hooks file gives the width as `ret_size`, and a capture records only those bytes.
-- A filter compares only those bytes, sign-extended when the result is signed. A failing `int` result is selected with `--arg-filter 'ret==-22'`. For an unsigned result, write an unsigned number of its width.
-- An 8-byte result compares unsigned. Helper results and the results of kernel functions that return `long` are 8 bytes. So `ret<=-1` matches every call.
-- A capture writes a narrow signed result as a signed decimal, as in `ret=-22`. It writes every 8-byte result as a signed 64-bit decimal too, as in `ret=-1`, although a filter compares it unsigned.
+- When a kernel function's integer result is narrower than 8 bytes, it fills only the low bytes of `ret`; the bytes above are not part of the result. The hooks file reports the width as `ret_size`, and a capture records only those bytes.
+- A filter compares only those bytes, sign-extended when the result is signed. To select a failing `int` result, use `--arg-filter 'ret==-22'`. For an unsigned result, write an unsigned number of the same width.
+- An 8-byte result compares as unsigned. Helper results and the results of kernel functions that return `long` are 8 bytes, so `ret<=-1` matches every call.
+- A capture writes a narrow signed result as a signed decimal, such as `ret=-22`. It also writes every 8-byte result as a signed 64-bit decimal, such as `ret=-1`, even though a filter compares it as unsigned.
 
 A pointer `ret` works like this:
 
 - A pointer `ret` compares with `null`. A typed `ret` also compares through `ret->FIELD`.
-- The address in a pointer is never recorded. `--record entry` leaves `ret` out, and `--record filter` writes `ret=null` or `ret!=null` and the fields that the condition names.
+- The address a pointer holds is never recorded. `--record entry` leaves `ret` out, and `--record filter` writes `ret=null` or `ret!=null` and the fields that the condition names.
 
 `arg` works like this:
 
 - `arg->member` selects a member of a typed `arg`.
 - When `arg` cannot be typed, and on every hook whose `ret` is a pointer, `arg` is `const void *`.
-- The size of such an `arg` is in the decl tag `bpf-ninja:arg_size=N` when every byte of it is plain data, and a capture reads it byte by byte as `arg->bytes[i]`. The socket lookups, whose `arg` is a `struct bpf_sock_tuple`, get no tag.
+- Such an `arg` carries its size in the decl tag `bpf-ninja:arg_size=N` when all its bytes are plain data, and a capture reads it byte by byte as `arg->bytes[i]`. The socket lookups, whose `arg` is a `struct bpf_sock_tuple`, get no tag.
 - On kernels without `arg:untrusted`, and in a rule with `static_untrusted`, such a hook is static and keeps the typed prototype.
-- For the conntrack lookups, `struct bpf_ct_opts` holds `error`, a little-endian `s32`, at bytes 4 to 7. `--arg-filter 'arg->bytes[4]==254'` selects the lookups that set `error` to -2. That is `-ENOENT`, whose low byte is 0xfe.
-- `--record entry` writes `site`, `ret` as a decimal, and the members of `arg`, for example `site=560 ret=0 arg->family=2 ... arg->ifindex=4`. A sized `const void *arg` is written in hex, as in `arg=0200...`, and an `arg` without a size tag is left out.
+- For the conntrack lookups, `struct bpf_ct_opts` holds `error`, a little-endian `s32`, in bytes 4 to 7. `--arg-filter 'arg->bytes[4]==254'` selects the lookups that set `error` to -2, which is `-ENOENT`, whose low byte is 0xfe.
+- `--record entry` writes `site`, `ret` as a decimal, and the members of `arg`, as in `site=560 ret=0 arg->family=2 ... arg->ifindex=4`. A sized `const void *arg` is written in hex, as in `arg=0200...`, and an `arg` without a size tag is left out.
 - `--record filter` also writes an integer `ret` as a decimal.
 
 A callee with a row in the table may still get no `arg`:
 
-- This happens when its `arg` would need more than one size in one program, when the size is not a constant set in the call's basic block, or when the size is outside 1 to 512.
-- Such a callee is not skipped. All its sites fall back to the hook that a callee without a row gets, under the same name: `(ctx, u32 site, u64 ret)` or `(ctx, u32 site, const void *ret)`, by its result.
-- The hooks file then gives no `arg_reg`, `arg_type` or `arg_size` for the hook, and `arg_reason` says why, such as `bpf_xdp_load_bytes is called with more than one argument size in this program (14 and 20)`. stderr gives the same reason once per program and hook.
+- That happens when its `arg` would need more than one size in a single program, when the size is not a constant set in the call's basic block, or when the size falls outside 1 to 512.
+- Such a callee is not skipped. All its sites fall back to the hook that a callee without a row gets, under the same name: `(ctx, u32 site, u64 ret)` or `(ctx, u32 site, const void *ret)`, depending on its result.
+- The hooks file then gives no `arg_reg`, `arg_type` or `arg_size` for the hook, and `arg_reason` explains why, as in `bpf_xdp_load_bytes is called with more than one argument size in this program (14 and 20)`. stderr reports the same reason once per program and hook.
 
 ## Read XDP receive metadata
 
@@ -186,7 +186,7 @@ Their hooks therefore take `(ctx, u32 site, const T *arg, u64 ret)`.
 |---|---|---|---|
 | `bpf_xdp_metadata_rx_timestamp` | R2 | `u64` | The timestamp |
 | `bpf_xdp_metadata_rx_hash` | R2 | `u32` | The hash |
-| `bpf_xdp_metadata_rx_vlan_tag` | R3 | `u16` | The VLAN tag control information in host byte order. The low 12 bits are the VLAN ID |
+| `bpf_xdp_metadata_rx_vlan_tag` | R3 | `u16` | The VLAN tag control information in host byte order; the low 12 bits are the VLAN ID |
 
 A capture reads the value as `arg[0]` in `--arg-filter`, `--arg-echo` and `--record`.
 For example, write `--arg-filter 'ret==0' --arg-echo 'arg[0]'`.
@@ -250,7 +250,7 @@ It has no line info, so the labels give instruction slots.
 ```
 
 - The ready rule names the two callees without a `reason`. The spin lock gets no hook.
-- Loaded with this rule, each named callee gets one hook, which runs right after every call of it. `ninja_bpf_ktime_get_ns(ctx, u32 site, u64 ret)` sees the clock value in `ret`, and `site` is the call's `pc`.
+- Loaded with this rule, each named callee gets one hook, which runs right after every call to it. `ninja_bpf_ktime_get_ns(ctx, u32 site, u64 ret)` sees the clock value in `ret`, and `site` is the call's `pc`.
 - A capture at this hook works as at a map hook. With `--site`, it captures at one call only.
 
 ```sh

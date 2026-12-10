@@ -1,16 +1,16 @@
 # Why the Kunai vocabulary uses P4-16
 
-Kunai keeps its knowledge of protocols in the vocabulary in `pkg/kunai/protocols/*.p4`.
-This is knowledge such as the layout of the IPv4 header, or which value of which field of the parent protocol leads to the next protocol.
-This page explains why a subset of P4-16 was chosen as the language of that vocabulary.
-For how to write `.p4` files, see [Writing a custom protocol](dsl-vocab-authoring.md); for how they are loaded, see [The vocabulary loader and the test infrastructure](internals/kunai-vocab-and-testing.md).
+Kunai stores its protocol knowledge in the vocabulary files under `pkg/kunai/protocols/*.p4`.
+That knowledge covers things like the layout of the IPv4 header, or which value in which parent-protocol field selects the next protocol.
+This page explains why Kunai chose a subset of P4-16 as the language for that vocabulary.
+To learn how to write `.p4` files, see [Writing a custom protocol](dsl-vocab-authoring.md); to learn how they are loaded, see [The vocabulary loader and the test infrastructure](internals/kunai-vocab-and-testing.md).
 
 ## Three ways to write it
 
 There are three ways to keep protocol knowledge in one place:
 
-1. Hardcode it in Go, with a Go struct per protocol and its field offsets written out.
-2. Write it declaratively in YAML or JSON, as static declaration files.
+1. Hardcode it in Go as a struct per protocol, with field offsets written out by hand.
+2. Write it declaratively as static YAML or JSON declaration files.
 3. Borrow an existing packet description language.
 
 Kunai chose the third: a strict subset of P4-16.
@@ -18,13 +18,13 @@ Kunai calls this subset `p4lite`.
 
 ## Why P4-16
 
-P4-16 was chosen for these reasons:
+Kunai chose P4-16 for these reasons:
 
 - P4 is a language designed to describe packet headers. A `header` block describes the field layout, and a `parser` block describes extraction, `transition select` and variable extension headers.
 - The official P4 compiler can check the syntax. `make p4c-check` passes every bundled `.p4` file through `p4test --parse-only`, and CI runs the same check when the `.p4` files or the vocabulary implementation change. As long as Kunai does not extend the P4 grammar, the vocabulary files stay valid P4-16.
-- Declarative metadata such as dispatch, variable trailers and option walks is expressed through naming conventions for families of consts and through parser blocks. Consts for dispatch between layers carry the `KUNAI_` prefix: a Field dispatch is `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>`, and a NoCheck dispatch is `KUNAI_<SELF>_<PARENT>_NO_CHECK = true`. Value-only consts, such as a routing_type or an option kind, and structural consts such as `<SELF>_MAX_DEPTH` have no prefix, which keeps `KUNAI_` as a marker for dispatch edges only. A variable trailer is written, for example, with the template `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` in a parser block, which is Mechanism 1 in [`dsl-internals.md` §6.5](dsl-internals.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side). The consts and parser blocks are standard P4-16 syntax; Kunai gives meaning to the naming conventions and the shapes of the templates.
+- Kunai expresses declarative metadata, such as dispatch, variable trailers and option walks, through naming conventions for families of consts and through parser blocks. Consts for dispatch between layers carry the `KUNAI_` prefix: a Field dispatch is `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>`, and a NoCheck dispatch is `KUNAI_<SELF>_<PARENT>_NO_CHECK = true`. Value-only consts, such as a routing_type or an option kind, and structural consts such as `<SELF>_MAX_DEPTH` have no prefix, which keeps `KUNAI_` as a marker for dispatch edges only. For example, you write a variable trailer with the template `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` in a parser block, which is Mechanism 1 in [`dsl-internals.md` §6.5](dsl-internals.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side). The consts and parser blocks are standard P4-16 syntax; Kunai gives meaning to the naming conventions and the shapes of the templates.
 
-As an example, here is an excerpt from `pkg/kunai/protocols/ipv4.p4`:
+For example, here is an excerpt from `pkg/kunai/protocols/ipv4.p4`:
 
 ```p4
 header ipv4_h {
@@ -73,7 +73,7 @@ parser IPv4Parser(packet_in pkt,
 ```
 
 Because the vocabulary is data, you can add a new protocol by dropping in one `.p4` file, without editing Kunai's code. When adding a protocol to this repository, also regenerate the derived files and run the checks listed in [Writing a custom protocol](dsl-vocab-authoring.md#10-tests-and-checklist).
-There are 23 bundled protocols: eth, ipv4, ipv6, tcp, udp, icmp, icmp6, vlan, qinq, cw, mpls, gre, vxlan, geneve, gtp, srv6, esp, pfcp, sctp, arp, nsh, erspan and igmp.
+Kunai bundles 23 protocols: eth, ipv4, ipv6, tcp, udp, icmp, icmp6, vlan, qinq, cw, mpls, gre, vxlan, geneve, gtp, srv6, esp, pfcp, sctp, arp, nsh, erspan and igmp.
 
-Where the parent has no field that identifies the child protocol, the `transition select` in the child's parser block validates the child itself.
-This is described in [Bind layers to the vocabulary and select the dispatch](dsl-internals.md#33-bind-layers-to-the-vocabulary-and-select-the-dispatch) and in the self-validation section of [Writing a custom protocol](dsl-vocab-authoring.md).
+When the parent has no field that identifies the child protocol, the `transition select` in the child's parser block validates the child itself.
+See [Bind layers to the vocabulary and select the dispatch](dsl-internals.md#33-bind-layers-to-the-vocabulary-and-select-the-dispatch) and the self-validation section of [Writing a custom protocol](dsl-vocab-authoring.md).

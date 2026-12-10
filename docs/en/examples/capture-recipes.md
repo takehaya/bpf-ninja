@@ -1,24 +1,24 @@
 # Capture ICMP in an isolated environment
 
-This recipe creates two dedicated network namespaces and a veth pair, and checks matches and non-matches in xdp mode, the legacy syntax, raw-dump and set updates.
-It does not touch existing interfaces or XDP programs.
-The whole procedure is in [docs-capture.sh](../../../scripts/test/docs-capture.sh).
+This recipe creates two dedicated network namespaces and a veth pair, then checks matches and non-matches in xdp mode, the legacy syntax, raw-dump, and set updates.
+It leaves existing interfaces and XDP programs untouched.
+The full procedure is in [docs-capture.sh](../../../scripts/test/docs-capture.sh).
 
 ## Requirements
 
 - A disposable Linux VM and root privileges
 - Kernel BTF (`/sys/kernel/btf/vmlinux`) and a mounted bpffs
-- iproute2, ping, tcpdump, GNU timeout and nsenter
+- iproute2, ping, tcpdump, GNU timeout, and nsenter
 - A C compiler (gcc is the cgo default) and the libpcap development package (`libpcap-dev` on Ubuntu)
 
-If anything is missing, the script detects it and stops.
+The script detects anything missing and stops.
 It does not mount anything or install packages.
-Also check the [supported environments](../getting-started.md#requirements-for-capturing-packets).
+See also the [supported environments](../getting-started.md#requirements-for-capturing-packets).
 
 ## Run
 
 The script also tests the legacy `--cbpf`, so build with libpcap enabled.
-With a binary built by the default `make build`, the script stops before it creates the network.
+With a binary from the default `make build`, the script stops before it creates the network.
 Run the following in the repository root.
 
 ```sh
@@ -41,20 +41,21 @@ It attaches to `doc0`, waits for `capturing (...)...`, and then sends pings to 1
 | Tag finalize | `eth/ipv4/icmp[type in @types]`, `--set`, `--split-by-tag`, `--finalize-on-del`, tag 7 of the same set | After deleting the entry, 3 packets can be read from the merged tag file `tag.7.pcap`, and again after `merge --base` |
 
 A successful start is judged by the `capturing (...)...` message, not by elapsed time.
-In the non-match case the count is never reached, so the capture is stopped with a signal.
-A timeout, a failed start, a missing summary or a pcap that cannot be read fails the script with a non-zero exit status instead of being treated as a valid result of 0 packets.
+In the non-match case the count is never reached, so the script stops the capture with a signal.
+A timeout, a failed start, a missing summary, or an unreadable pcap fails the script with a non-zero exit status instead of being treated as a valid result of 0 packets.
 At the end, the script prints `Documentation capture examples passed`.
 
 ## Stop and clean up
 
 Each capture has a time limit.
-On exit or interruption, the script stops its running child processes and removes the namespaces and pins it created.
-The pcaps and stderr are kept in the `/tmp/bpf-ninja-docs.*` directory the script prints.
-After you have checked them, remove only this directory by hand.
-When you report a bug, include the commit, `uname -r` and the final summary.
+On exit or interruption, the script stops its child processes and removes the namespaces and pins it created.
+The script keeps the pcaps and stderr in the `/tmp/bpf-ninja-docs.*` directory it prints.
+After you check them, remove only this directory by hand.
+When you report a bug, include the commit, `uname -r`, and the final summary.
 
 This script checks a small ICMP capture and its output.
 CI runs it too.
-Broader regression tests run with `make test-bpf` and `make test-integration`. For the environment they need, see [privileged tests](../../privileged-tests.md).
+Broader regression tests run with `make test-bpf` and `make test-integration`.
+For the environment they need, see [privileged tests](../../privileged-tests.md).
 
 [Capture guide](../cli/capture.md) · [Output guide](../cli/output.md)

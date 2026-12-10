@@ -7,8 +7,8 @@ loader が作った `ProtocolSpec` をコンパイラがどう使うかは [Kuna
 
 ## 1. 全体を見渡す
 
-vocab は 2 段の検査を通って `ProtocolSpec` になり、resolver と codegen がそれを読みます。
-CI では、本物の P4 コンパイラによる検査と、Lean の仕様との照合も走ります。
+vocab は 2 段の検査を通って `ProtocolSpec` になり、resolver と codegen が読みます。
+CI では、本物の P4 コンパイラによる検査と、Lean の仕様との照合も実行されます。
 図[-@fig:kunai-vocab-load]は、`.p4` が `ProtocolSpec` になる経路と、結果を読む側を示します。
 
 ![.p4 の vocab を読み込む経路と、結果の使い道](../../figures/svg/kunai-vocab-load.svg){#fig:kunai-vocab-load width=140mm}
@@ -64,15 +64,15 @@ CI では、本物の P4 コンパイラによる検査と、Lean の仕様と�
 6. `readHeaderAnnotations`、`readParserOptionSegment`、`readParserOptionRegion`、`readParserParamLayouts` が annotation を読みます。
 7. `loadStackCounts` が stack の要素の数の求め方を決めます。`@kunai_stack_count` は `readParserParamCounts` で読み、無ければ `deriveStackCountsFromCounters` で求めます。
 8. `ProtocolSpec` を組み立て、`resolveStackLayouts` が宣言だけの stack の位置を決めます。
-9. `validateLoadedSpec` が、組み立てた spec を検査します。
-10. `computeSelfValidating` と `computeRequires` が、自己検証の有無と、自己検証で調べる primary の field を計算して保持します。resolver は前者で `DispatchSelfValidating` を選びます。codegen は後者で optional な層の有無を調べます。
+9. `validateLoadedSpec` が組み立てた spec を検査します。
+10. `computeSelfValidating` と `computeRequires` が、自己検証の有無と、自己検証で調べる primary の field を計算して保持します。resolver は前者で `DispatchSelfValidating` を選び、codegen は後者で optional な層の有無を調べます。
 
 すべてのファイルを読んだあと、`Load` はファイルをまたぐ検査をします。
 
 - 同じ protocol 名のファイルが 2 つあれば拒みます。
 - `resolveHeaderWritebackTargets` が `@kunai_writeback` の書き戻し先の field を確かめます。
 - `validateDispatchRequiredMasks` が `@kunai_dispatch_require` の field と mask を親の header に照らして確かめます。
-- `checkDispatchCollisions` が、2 つの子が同じ親の field の同じ値を主張していないかを確かめます。
+- `checkDispatchCollisions` が、2 つの子が同じ親の field に同じ値を指定していないかを確かめます。
 
 組み立てた `ProtocolSpec` は `vocab/model.go` で定義されています。
 resolver と codegen が主に読む項目は次のとおりです。
@@ -149,61 +149,61 @@ p4lite の受け付ける範囲は `p4lite/conformance_test.go` が、P4-16 で�
 ### 2.4 const を分類する
 
 const は名前で意味が決まり、`classifyConsts` が分類します。
-最初に、同じ名前の const があれば拒みます。
-続けて const ごとに `classifyConst` を呼び、`KUNAI_` で始まるかどうかで分けます。
+まず、同じ名前の const があれば拒みます。
+続けて const ごとに `classifyConst` を呼び、名前が `KUNAI_` で始まるかどうかで振り分けます。
 
 `KUNAI_` で始まる const は、層から層への dispatch です。
 `classifyKunaiConst` が次のように分類します。
 
 | 名前 | 分類 | 条件 |
 |---|---|---|
-| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `DispatchNoCheck` | `bool` で値が `true` でなければなりません。 |
-| `KUNAI_<SELF>_<PARENT>_<FIELD>` | `DispatchField` | `bit<N>` で、`<PARENT>` が `knownProtos` にある protocol でなければなりません。 |
+| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `DispatchNoCheck` | `bool` 型で、値が `true` でなければなりません。 |
+| `KUNAI_<SELF>_<PARENT>_<FIELD>` | `DispatchField` | `bit<N>` 型で、`<PARENT>` が `knownProtos` にある protocol でなければなりません。 |
 
-`<PARENT>` が protocol でなければ、`KUNAI_` を外すよう案内するエラーになります。
-base の Field dispatch の const には、`@kunai_dispatch_require` を付けられます。
+`<PARENT>` が protocol でなければ、`KUNAI_` を外すよう促すエラーになります。
+base の Field dispatch 用 const には、`@kunai_dispatch_require` を付けられます。
 
 `KUNAI_` で始まらない const は、`classifyBareConst` が次の順に調べます。
 
 1. `<SELF>_` で始まらなければ拒みます。
-2. `<SELF>_MAX_DEPTH` は `setMaxDepth` が記録します。`bit<N>` で、値は 1 から `maxDepthCap` の 64 までです。
+2. `<SELF>_MAX_DEPTH` は `setMaxDepth` が記録します。`bit<N>` 型で、値の範囲は 1 から `maxDepthCap` である 64 までです。
 3. `<SELF>_OPT_FLAGS_BYTE_OFFSET`、`<SELF>_OPT_TRIGGER_<NAME>`、`<SELF>_OPT_LEN_<NAME>` は flag trigger の値として記録します。
-4. `<SELF>_HDRLEN_` で始まる名前は、`pkt.advance` で書くよう案内するエラーにします。
-5. `<SELF>_CHAIN_END_<FIELD>` は `setChainEnd` が記録します。1 つの protocol に 1 つだけです。
-6. `<SELF>_<PARENT>_NO_CHECK` は、`KUNAI_` を付けるよう案内するエラーにします。
-7. `SANITY` を含む名前は、parser block の自己検証で書くよう案内するエラーにします。
-8. `<SELF>_<PARENT>_<FIELD>` は `checkValueOnlyConst` が調べます。`<PARENT>` が本物の protocol なら `KUNAI_` を付けるよう案内するエラーにし、そうでなければ select の値として受け付けます。
-9. どれにも当たらなければ `does not match` のエラーにします。
+4. `<SELF>_HDRLEN_` で始まる名前は、`pkt.advance` で書くよう促すエラーにします。
+5. `<SELF>_CHAIN_END_<FIELD>` は `setChainEnd` が記録します。1 つの protocol につき 1 つだけです。
+6. `<SELF>_<PARENT>_NO_CHECK` は、`KUNAI_` を付けるよう促すエラーにします。
+7. `SANITY` を含む名前は、parser block の自己検証で書くよう促すエラーにします。
+8. `<SELF>_<PARENT>_<FIELD>` は `checkValueOnlyConst` が調べます。`<PARENT>` が実際の protocol なら `KUNAI_` を付けるよう促すエラーにし、そうでなければ select の値として受け付けます。
+9. どれにも当たらなければ `does not match` というエラーにします。
 
-`CHAIN_END` を `<PARENT>_<FIELD>` より先に調べるので、`<SELF>_CHAIN_END_<X>` は Field dispatch と読まれません。
+`CHAIN_END` を `<PARENT>_<FIELD>` より先に調べるので、`<SELF>_CHAIN_END_<X>` は Field dispatch とは解釈されません。
 select の値として受け付けた const は `Consts` に入らず、p4lite が select の arm に畳み込みます。
 
-分類のあと、`mergeAltDispatchConsts` が `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT` と `..._ALT_<NAME>` を base の const の `AltValues` に移します。
-`_ALT2` のような番号の付いた形は拒みます。
-`checkOneFieldDispatchPerParent` は、1 つの子が同じ親に 2 つの Field dispatch を持たないことを確かめます。
+分類後、`mergeAltDispatchConsts` が `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT` と `..._ALT_<NAME>` を base の const の `AltValues` に移します。
+`_ALT2` のような番号付きの形は拒否します。
+`checkOneFieldDispatchPerParent` は、1 つの子が同じ親に 2 つの Field dispatch を持たないことを検証します。
 
 ### 2.5 parser block を state machine にする
 
-`buildParseStateMachine` は、parser block を `vocab.ParseStateMachine` にします。
-parser block が無いファイルは nil を返します。
+`buildParseStateMachine` は、parser block を `vocab.ParseStateMachine` に変換します。
+parser block が無いファイルでは nil を返します。
 
-1. parser block が 2 つ以上あれば拒みます。
-2. `resolveParserParams` が out の引数を header と stack に分けます。
-3. `indexStates` が state に番号を振り、`start` を入口にします。state の数は `parserMachineMaxStates` の 16 までです。
+1. parser block が 2 つ以上あれば拒否します。
+2. `resolveParserParams` が out 引数を header と stack に分けます。
+3. `indexStates` が state に番号を振り、`start` を入口にします。state の数は最大 16 で、上限は `parserMachineMaxStates` です。
 4. `resolveCounters` が `ParserCounter` の宣言を集めます。
-5. `buildState` が state ごとに statement と遷移を `ParseState` にします。select の鍵は `parserMachineMaxKeys` の 3 つまで、lookahead の鍵は 8、16、24 bit のいずれかです。1 つの state の push は 1 回までです。
-6. `validateStateGraph` が遷移の形を確かめます。
-7. `isTrivialMachine` が真なら nil を返します。`start` だけの state が primary を取り出して accept する形で、codegen は固定長の経路で扱います。
-8. `assignStateOffsets` が state ごとの層の先頭からの位置を決めます。1 つの state に 2 つの位置から届く形は拒みます。
-9. `computeAuxLayouts` が aux header の位置と gating を、`resolveOwnedStacks` が option の中の stack の持ち主を決めます。
+5. `buildState` が state ごとに statement と遷移を `ParseState` に変換します。select のキーは最大 3 つで、上限は `parserMachineMaxKeys` です。lookahead のキーは 8、16、24 bit のいずれかです。1 つの state で push できるのは 1 回までです。
+6. `validateStateGraph` が遷移の形を検証します。
+7. `isTrivialMachine` が真なら nil を返します。`start` だけの state が primary を取り出して accept する形であり、codegen では固定長の経路として扱います。
+8. `assignStateOffsets` が state ごとに層の先頭からの位置を決めます。1 つの state に 2 つの位置から到達する形は拒みます。
+9. `computeAuxLayouts` が aux header の位置と gating を決め、`resolveOwnedStacks` が option 内の stack の所有者を決めます。
 
-`vocab.IsMultiStateLoopEntry` と `vocab.MultiStateLoopAbsorbedStates` は、TLV の walk の入口と、その callback に取り込む state を codegen に教えます。
+`vocab.IsMultiStateLoopEntry` と `vocab.MultiStateLoopAbsorbedStates` は、TLV の walk の入口と、その callback に取り込む state を codegen に知らせます。
 loader は extern の宣言を読みません。
 `ParserCounter` の宣言は、`make p4c-check` で p4c が名前を解決できるように書きます。
 
 ### 2.6 annotation を読む
 
-loader が意味を持たせる annotation は、`header_annotations.go` の定数と `loader.go` の `dispatchRequiredMask` が名前を決めています。
+loader が意味を持たせる annotation は、`header_annotations.go` の定数と `loader.go` の `dispatchRequiredMask` が名前を定めています。
 
 | annotation | 付ける場所 | 読む関数 |
 |---|---|---|
@@ -215,46 +215,46 @@ loader が意味を持たせる annotation は、`header_annotations.go` の定�
 | `@kunai_stack_count` | parser の引数 | `readParserParamCounts` |
 | `@kunai_dispatch_require` | base の Field dispatch の const | `dispatchRequiredMask` |
 
-知らない名前の annotation は読み飛ばし、知っている annotation の知らないキーは `requireKnownKeys` が拒みます。
+知らない名前の annotation は読み飛ばします。知っている annotation に知らないキーがあれば、`requireKnownKeys` が拒否します。
 各キーの意味は [`dsl-vocab-authoring.md` §8](../dsl-vocab-authoring.md#8-kunai_-アノテーション) にあります。
 
-stack の要素の数は、`loadStackCounts` が 2 つの方法で決めます。
+stack の要素数は、`loadStackCounts` が 2 つの方法で決めます。
 `@kunai_stack_count` があれば `readParserParamCounts` で読み、無ければ `deriveStackCountsFromCounters` が parser machine の形から求めます。
-後者は、同じ state で要素を push して counter を要素ごとに減らす walk を見つけ、counter を設定する field と足す値を要素の数にします。
-同梱の srv6.p4 は、この方法で `last_entry + 1` を要素の数にします。
+後者は、同じ state で要素を push し、要素ごとに counter を減らす walk を見つけて、counter を設定する field とそこに足す値から要素数を求めます。
+同梱の srv6.p4 は、この方法で `last_entry + 1` を要素数にします。
 
 ### 2.7 stack の容量を検査する
 
-`validateLoadedSpec` は、組み立てた spec に次の検査をします。
+`validateLoadedSpec` は、組み立てた spec に対して次の検査を行います。
 
 | 関数 | 検査 |
 |---|---|
-| `validateOptionRegion` | 失敗を読み飛ばす領域が byte で数えられ、入口の state で長さが決まることを確かめます。 |
-| `validateStackCapacity` | parser が push しうる要素の数を stack が持てることを確かめます。 |
-| `validateDeclareOnlyStacks` | push されない top level の stack に `@kunai_layout` があることを確かめます。 |
-| `validateLoadedSpec` 内の検査 (`FindField`) | `<SELF>_CHAIN_END_<FIELD>` の field が primary にあることを確かめます。 |
-| `validateLayoutExclusivity` | flag trigger と自明でない parser block を同じ protocol で使っていないことを確かめます。 |
+| `validateOptionRegion` | 失敗を読み飛ばす領域が byte 単位で数えられることと、入口の state で長さが決まることを検証します。 |
+| `validateStackCapacity` | parser が push しうる要素数を stack が保持できることを検証します。 |
+| `validateDeclareOnlyStacks` | push されない top level の stack に `@kunai_layout` があることを検証します。 |
+| `validateLoadedSpec` 内の検査 (`FindField`) | `<SELF>_CHAIN_END_<FIELD>` の field が primary にあることを検証します。 |
+| `validateLayoutExclusivity` | flag trigger と自明でない parser block を同じ protocol で使っていないことを検証します。 |
 
-`validateStackCapacity` は、stack ごとに `StackPushBound` を容量と比べます。
-`StackPushBound` は、その stack に push する state ごとに 1 を数え、machine が戻る遷移を持てばさらに `MAX_DEPTH` を足した数です。
-容量が足りなければ、`the parser can push N entries onto X but it holds M` のエラーにします。
-push する state が 1 つで戻る遷移があり、`MAX_DEPTH` を宣言しなければ、既定の 8 を足して 9 個の容量が要ります。
-長さを宣言する領域の中で header の field から要素の数を数える stack は、容量を超えた要素を切り捨てて扱うので、この検査の対象外です。
+`validateStackCapacity` は、stack ごとに `StackPushBound` を容量と比較します。
+`StackPushBound` は、その stack に push する state ごとに 1 を数え、machine が戻る遷移を持つ場合は、さらに `MAX_DEPTH` を足した値です。
+容量が足りなければ、`the parser can push N entries onto X but it holds M` というエラーにします。
+push する state が 1 つだけで、戻る遷移があり、`MAX_DEPTH` を宣言していなければ、既定の 8 を足して 9 個分の容量が必要です。
+長さを宣言する領域内で header の field から要素数を数える stack は、容量を超えた要素を切り捨てて扱うため、この検査の対象外です。
 
 ### 2.8 生成するファイルを揃える
 
-`.p4` から作るファイルが 2 つあり、どちらも CI が `.p4` と一致するかを確かめます。
+`.p4` から生成するファイルが 2 つあり、どちらも `.p4` と一致しているかを CI が検証します。
 
 | ファイル | 作るコマンド | 確かめる CI |
 |---|---|---|
 | `spec/lean/Kunai/VocabData.lean` | `make lean-vocab` が `spec/lean/gen/vocab2lean` を実行します。 | `.github/workflows/lean-spec.yml` |
-| `docs/{ja,en}/cli/generated/protocols.md` | `make docs-update` | `cmd/bpf-ninja` の `TestDocumentation` で、`make docs-check` はこの試験だけを走らせます。 |
+| `docs/{ja,en}/cli/generated/protocols.md` | `make docs-update` | `cmd/bpf-ninja` の `TestDocumentation` が検証し、`make docs-check` はこの試験だけを実行します。 |
 
-`vocab2lean` は loader の出力から Lean の vocab を書くので、Lean の仕様が `.p4` からずれません。
+`vocab2lean` は loader の出力から Lean の vocab を生成するため、Lean の仕様が `.p4` からずれることはありません。
 
 ### 2.9 P4-16 との関係を確かめる
 
-p4lite は P4-16 の strict subset で、vocab に必要な宣言だけを受け付けます。
+p4lite は P4-16 の厳密な部分集合であり、vocab に必要な宣言だけを受け付けます。
 主な違いは次のとおりです。
 
 | 領域 | P4-16 | p4lite |
@@ -269,28 +269,29 @@ p4lite は P4-16 の strict subset で、vocab に必要な宣言だけを受け
 | 整数 | 10 進、16 進、8 進、2 進、幅付き | 10 進と 16 進です。 |
 | annotation | 任意の宣言に `@name` と `@name(...)` | `@name[k=v, ...]` だけです。 |
 
-`make p4c-check` は、同梱の `.p4` が本物の P4 コンパイラで読めることを確かめます。
-`scripts/p4c-check.sh` が `docker/p4c-check` の image を作って実行します。
-image は p4c の版を固定した `p4lang/p4c` を土台にします。`check.sh` がファイルごとに `#include <core.p4>` を先頭に足した写しを `p4test --parse-only --Werror` に渡します。
-通ったファイルは内容の hash で `.p4c-cache` に印を残し、次回は読み飛ばします。
+`make p4c-check` は、同梱の `.p4` が本物の P4 コンパイラで読めることを検証します。
+`scripts/p4c-check.sh` が `docker/p4c-check` の image を作成して実行します。
+image は、p4c の版を固定した `p4lang/p4c` を土台にしています。
+`check.sh` は、ファイルごとに `#include <core.p4>` を先頭に追加したコピーを `p4test --parse-only --Werror` に渡します。
+検査に通ったファイルは内容の hash を基に `.p4c-cache` に印を残し、次回は読み飛ばします。
 
-CI の `.github/workflows/p4c-check.yml` は、`.p4`、`pkg/kunai/vocab`、`docker/p4c-check`、`scripts/p4c-check.sh`、workflow 自身が変わったときに同じ検査を実行します。
-docker の layer と `.p4c-cache` の印は、GitHub Actions の cache に残します。
+CI の `.github/workflows/p4c-check.yml` は、`.p4`、`pkg/kunai/vocab`、`docker/p4c-check`、`scripts/p4c-check.sh`、workflow 自身のいずれかが変わったときに同じ検査を実行します。
+Docker の layer と `.p4c-cache` の印は、GitHub Actions の cache に残します。
 
 ## 3. 試験の仕組みを使う
 
-この節は、Kunai のコンパイラを確かめる試験の種類と、それぞれの仕組みを説明します。
+この節は Kunai のコンパイラを確かめる試験の種類と、それぞれの仕組みを説明します。
 
 ### 3.1 root なしで走る試験を知る
 
-`go test ./pkg/kunai/...` は root なしで走ります。
-packet を流す試験は root が要るので飛ばされ、コンパイルだけを確かめる試験が走ります。
+`go test ./pkg/kunai/...` は root 権限なしで実行できます。
+packet を流す試験は root が要るので飛ばされ、コンパイルだけを確かめる試験が実行されます。
 
 | 試験 | 場所 | 確かめること |
 |---|---|---|
 | package ごとの単体試験 | `lexer`、`parser`、`resolve`、`codegen`、`vocab`、`vocab/p4lite` | 各段の振る舞いとエラーです。`vocab` の試験は同梱の vocab をすべて読みます。 |
 | `TestGolden` | `dsltest/golden_test.go` | 生成する命令列が golden と一致することです。§3.3 で説明します。 |
-| `TestSpecVectors`、`TestSpecVectorsGenerated` | `dsltest/spec_vectors_test.go` | root なしでは、コンパイルの期待と capture の長さだけを確かめます。 |
+| `TestSpecVectors`、`TestSpecVectorsGenerated` | `dsltest/spec_vectors_test.go` | root なしでは、コンパイルの期待結果と capture の長さだけを確かめます。 |
 | `TestSpecASTRoundTrip` | `dsltest/spec_ast_json_test.go` | Lean の印字、Go の parser、JSON の符号化が一致することです。 |
 | `TestNotImplementedBoundaries`、`TestDocMarkedDSLExamples` | `pkg/kunai/notimpl_inventory_test.go` | 文書に書いた上限と、文書の例の判定です。 |
 | `TestZeroCapsIsHostAgnostic` | `pkg/kunai/compile_test.go` | zero 値の `Capabilities` の filter が host の register と stack に触れないことです。 |
@@ -315,7 +316,7 @@ bpf-ninja の内部の package に依存しないので、Kunai の試験の hel
 | `Runner.MatchKey(t, pkt)` | `Match` に加えて、set の key の領域に filter が書いた 16 byte を返します。 |
 
 wrapper は `runner.go` の `buildXDPWrapper` が作ります。
-`bpf_xdp_load_bytes` で packet の先頭を `ScratchBufSize` の大きさの per-CPU map に写し、R0 と R1 を用意して filter を実行します。
+`bpf_xdp_load_bytes` で packet の先頭を `ScratchBufSize` の大きさの per-CPU map にコピーし、R0 と R1 を用意して filter を実行します。
 map の後ろには 16 byte の tracing の引数を模した領域があり、stack の -48 にその pointer を置きます。
 そのため、host の `FexitFetcher` は bpf-ninja の fexit と同じ形で action を読めます。
 filter の前には、set の key の領域の -40 から 16 byte を 0 にします。
@@ -327,12 +328,12 @@ packet は `builders.go` の関数が gopacket で組み立てます。
 ### 3.3 golden で命令列の変化を見る
 
 `TestGolden` は、codegen の出力を `dsltest/testdata/golden` と比べます。
-対象は、spec vector のうちコンパイルできるはずのすべての式と、`goldenCurated` に並べた式です。
+対象は spec vector のうちコンパイルできるはずのすべての式と、`goldenCurated` に並べた式です。
 
 - `manifest.tsv` は、対象の式ごとに出力の hash を持ちます。
 - `goldenCurated` の式は、命令列の全文も `F01.asm` のようなファイルに持ちます。レビューでは主にこの全文を読みます。
 - 各式を 2 回コンパイルし、結果が違えば失敗します。label の番号が式だけで決まることも確かめます。
-- `hostRegsKept` が、`Main` が R6 から R9 を書かず、bpf2bpf の関数を呼ばないことを確かめます。
+- `hostRegsKept` が、`Main` が R6 から R9 を書き換えず、bpf2bpf の関数を呼ばないことを確かめます。
 
 命令列を変えるつもりの変更では、`make golden-update` で golden を書き直し、変わった式の一覧を確かめます。
 `make golden-diff GOLDEN_BASE=main` は、指定した base との間で全式の命令列の差分を表示します。
@@ -348,18 +349,18 @@ packet は `builders.go` の関数が gopacket で組み立てます。
 | `dsltest/testdata/spec_vectors.json` | Lean の中で期待する判定を証明した golden の vector です。 |
 | `dsltest/testdata/spec_vectors_gen.json` | golden の packet を切り詰めたり byte を反転したりした vector で、判定は Lean の評価器が計算したものです。 |
 
-vector は、host の種類、式、packet、action、set、期待する判定、`goStatus` を持ちます。
+vector は host の種類、式、packet、action、set、期待する判定、`goStatus` を持ちます。
 `TestSpecVectors` と `TestSpecVectorsGenerated` は、vector ごとに次のように確かめます。
 
 | `goStatus` と期待 | 確かめること |
 |---|---|
-| `mismatch` | 文書化した差で、結果を記録するだけで判定しません。 |
+| `mismatch` | 文書化した差であり、結果を記録するだけで合否は判定しません。 |
 | `notImplemented` | `Compile` が `ErrNotImplemented` を返すことです。 |
 | 期待が `illTyped` | `Compile` が `ErrNotImplemented` 以外のエラーを返すことです。 |
 | それ以外 | コンパイルでき、root があれば packet の判定が Lean と一致することです。 |
 
 host の種類は `specHostCaps` が `Capabilities` に対応させ、`Kunai/Host.lean` の host と揃えています。
-set を宣言した vector では、`specSetSlots` が bpf-ninja と同じ規則で key の slot を割り当てます。filter が書いた key を vector の要素と照らします。
+set を宣言した vector では、`specSetSlots` が bpf-ninja と同じ規則で key の slot を割り当て、filter が書いた key を vector の要素と照合します。
 root があるときは、kunai の stack を 0 で埋めた場合と -1 で埋めた場合の 2 回、同じ vector を流します。
 書く前の slot を読む filter は、2 回の結果が食い違うので見つかります。
 `checkCaptureBound` は、`headers`、`headers+N`、`absolute N` だけの vector で、`MaxCapLen` と packet の長さの小さいほうが Lean の期待と一致することも確かめます。
@@ -375,7 +376,7 @@ Lean の仕様は、式の構文と意味論、aux header を読む p4lite の p
 すべての packet で一致することの証明ではありません。
 
 実装には、仕様に無い制限もあります。
-`ScratchBufSize` の 512 byte の打ち切りがその例で、vector `srv6-past-scratch-window` が `goStatus` の `mismatch` として記録しています。
+`ScratchBufSize` の 512 byte の打ち切りがその例で、vector `srv6-past-scratch-window` は、`goStatus` に `mismatch` として記録しています。
 `notImplemented` の vector は、仕様では意味があるが Go が生成しない形です。
 
 verifier が受け付けるかどうかは、Lean の照合とは別に、kernel 上で load する試験が確かめます。
@@ -387,7 +388,7 @@ root でなければ何もせずに戻ります。
 
 - 各 filter について、処理した命令数と状態の数を `VSTAT` の行に書きます。
 - 最後に、`verifierBaseline` の 1 行と同じ形の `VSTAT-BASELINE` の行を書きます。基準値を更新するときは、この行を貼り付けます。
-- 環境変数 `KUNAI_VERIFIER_STRICT` が 1 なら、処理した命令数が基準値に `verifierHeadroom` の 1.5 を掛けた値を超えた filter と、基準値の無い kernel と filter を失敗にします。
+- 環境変数 `KUNAI_VERIFIER_STRICT` が 1 なら、処理した命令数が基準値に `verifierHeadroom` の 1.5 を掛けた値を超えた filter や、基準値の無い kernel と filter を失敗にします。
 - 1 でなければ、同じ結果を記録するだけで失敗にしません。
 
 `scripts/test/privileged.py` は `--kernel` を付けて kernel の image の上で試験するときに `KUNAI_VERIFIER_STRICT=1` を設定します。
@@ -400,15 +401,15 @@ root でなければ何もせずに戻ります。
 
 bpf-ninja の wrapper を含めた load の試験は `internal/program` にあり、名前が `TestBpf` で始まります。
 `internal/program/load_dsl_test.go` の `dslEntryExprs` は、verifier を通るべき式の一覧です。
-`make test-bpf` は `scripts/test/privileged.py` を root で実行し、host の kernel で試験を走らせます。
-`privileged.py --kernel <版>` は、vimto の VM の中で試験を走らせます。
+`make test-bpf` は `scripts/test/privileged.py` を root で実行し、host の kernel で試験を実行します。
+`privileged.py --kernel <版>` は、vimto の VM の中で試験を実行します。
 このとき `internal/program` などでは、名前が `TestBpf` で始まる試験だけを選びます。
 CI の `.github/workflows/bpf_load_test.yaml` は、`matrix.kernel` に並べた kernel ごとに `privileged.py --kernel` を実行します。
 
 ## 関連する文書を読む
 
-- [`dsl-vocab-authoring.md`](../dsl-vocab-authoring.md) は、`.p4` を書く人向けの規約、エラーの対処、試験の手順です。
-- [Kunai コンパイラのパイプラインを読む](../dsl-internals.md) は、`ProtocolSpec` を使うコンパイラの処理です。
-- [`dsl-grammar.md`](../dsl-grammar.md) は、フィルタ式と p4lite の文法です。
-- [`spec/lean/README.md`](../../../spec/lean/README.md) は、Lean の仕様の構成と vector の足し方です。
-- [privileged tests](../../privileged-tests.md) は、root が要る試験の走らせ方です。
+- [`dsl-vocab-authoring.md`](../dsl-vocab-authoring.md) は、`.p4` を書く人向けの規約、エラーの対処、試験の手順を解説しています。
+- [Kunai コンパイラのパイプラインを読む](../dsl-internals.md) は、`ProtocolSpec` を使うコンパイラの処理を解説しています。
+- [`dsl-grammar.md`](../dsl-grammar.md) は、フィルタ式と p4lite の文法を解説しています。
+- [`spec/lean/README.md`](../../../spec/lean/README.md) は、Lean の仕様の構成と vector の足し方を解説しています。
+- [privileged tests](../../privileged-tests.md) は、root が必要な試験の実行手順を解説しています。

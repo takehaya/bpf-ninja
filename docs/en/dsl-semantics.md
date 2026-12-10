@@ -1,8 +1,8 @@
 # Formal semantics of the Kunai DSL
 
 This page is Part II of the Kunai DSL language specification.
-Part I, which defines types, literals, operations, fit checks, the list of type errors and the implementation coverage, is [`dsl-types.md`](./dsl-types.md).
-Section numbers run on across the two pages, so §1 to §10 in the text refer to sections of `dsl-types.md`.
+Part I defines types, literals, operations, fit checks, the list of type errors and the implementation coverage; it lives in [`dsl-types.md`](./dsl-types.md).
+Section numbers run across the two pages, so §1 to §10 refer to sections of `dsl-types.md`.
 
 ## Contents
 
@@ -12,13 +12,13 @@ Section numbers run on across the two pages, so §1 to §10 in the text refer to
 14. [Semantics of the p4lite parser machine](#14-semantics-of-the-p4lite-parser-machine)
 15. [Correspondence with the implementation (soundness sketch)](#15-correspondence-with-the-implementation-soundness-sketch)
 
-Part I is a practical specification for implementers: which check goes where. Part II is the formal definition of the language; it writes out the abstract syntax, the typing rules and the operational semantics as judgments. It is the basis for proving, as a lemma, that the code generator is correct: passing the verifier implies behaving as the specification says.
+Part I is a practical specification for implementers: which check goes where. Part II gives the formal definition of the language, writing out the abstract syntax, typing rules and operational semantics as judgments. It is the basis for a correctness lemma for the code generator: passing the verifier implies behaving as the specification says.
 
-When the implementation and Part II disagree, either the code or Part II is wrong. How the two correspond is set out in §9 of Part I (code generator coverage) and in §15.
+When the implementation and Part II disagree, either the code or Part II is wrong. §9 of Part I (code generator coverage) and §15 set out how the two correspond.
 
 ## 11. Abstract syntax
 
-`dsl-grammar.md` covers the concrete syntax, the EBNF that the parser accepts. This section gives the abstract syntax, an inductive definition of the AST nodes. Mapping concrete to abstract syntax is the job of the parser (`pkg/kunai/parser/`).
+`dsl-grammar.md` covers the concrete syntax: the EBNF that the parser accepts. This section gives the abstract syntax, an inductive definition of the AST nodes. Mapping concrete syntax to abstract syntax is the parser's job (`pkg/kunai/parser/`).
 
 ### 11.1 Notation
 
@@ -97,7 +97,7 @@ a  ::= XDP_PASS | XDP_DROP | XDP_TX | XDP_REDIRECT | XDP_ABORTED  (host-supplied
 
 An overline, as in `L̄`, means zero or more repetitions. `?` means optional.
 
-How capture specs map from the concrete syntax to the AST `CaptureKind`:
+How capture specs map from concrete syntax to the AST `CaptureKind`:
 
 | Spec form | AST kind | Notes |
 |---|---|---|
@@ -110,7 +110,7 @@ How capture specs map from the concrete syntax to the AST `CaptureKind`:
 
 ### 11.3 The environment Γ
 
-Typing and the semantics refer to this environment:
+Typing and the semantics use this environment:
 
 ```
 Γ = ⟨V, Λ, Σ, Caps⟩
@@ -121,7 +121,7 @@ V    : Vocabulary           — proto name → ProtocolSpec (field widths and au
 Caps : Action → Int<32>     — the action key set the host accepts
 ```
 
-The resolver takes the syntax tree and Γ as input, and outputs the IR, a subset of the abstract syntax, with type information.
+The resolver takes the syntax tree and Γ as input and outputs the IR, a subset of the abstract syntax, with type information.
 
 ## 12. Typing judgments
 
@@ -163,7 +163,7 @@ b ∈ {true, false}                 a ∈ Caps
 Γ ⊢ bool_lit(b) : Bool           Γ ⊢ action_lit(a) : Action
 ```
 
-When a network literal is compared with a field (§7.5, T-CmpCIDR4 / T-CmpCIDR6 in §12.3), the width of the field is its width after T-FieldSlice of §3.4. `ipv6.dst[96:128]` is Int<32>, so it can be compared with an IPv4 literal; `ipv6.dst[64:128]` is Int<64>, so it cannot be compared with an IPv6 literal.
+When a network literal is compared with a field (§7.5, T-CmpCIDR4 / T-CmpCIDR6 in §12.3), the field's width is its width after T-FieldSlice of §3.4. `ipv6.dst[96:128]` is Int<32>, so it can be compared with an IPv4 literal; `ipv6.dst[64:128]` is Int<64>, so it cannot be compared with an IPv6 literal.
 
 ### 12.2 Arithmetic
 
@@ -176,9 +176,9 @@ e₂ ≠ const(0) when op_a = / or %                   ; static div-zero reject 
 Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>           ; the width is for literal narrowing; the value is computed in 64 bits (§13.9); bitwise / shift have the same result type
 ```
 
-The bitwise and shift operators (`&`, `|`, `^`, `<<`, `>>`) follow the same widening rule as arithmetic. The right operand of `<<` / `>>` is conceptually a scalar shift amount. In the type computation it is treated like any other binary operand, but in practice a static literal is recommended, as at the end of §6.1.
+The bitwise and shift operators (`&`, `|`, `^`, `<<`, `>>`) follow the same widening rule as arithmetic. The right operand of `<<` / `>>` is conceptually a scalar shift amount; the type computation treats it like any other binary operand, but in practice a static literal is recommended, as at the end of §6.1.
 
-For literal narrowing, when `Γ ⊢ e₁ : Int<·>`, N is decided by the surrounding context, either the width of the field it is compared with or the width of the other operand of an arithmetic binop. The literal goes through the fit check (§7).
+For literal narrowing, when `Γ ⊢ e₁ : Int<·>`, N is decided by the surrounding context (either the width of the field it is compared with or the width of the other operand of an arithmetic binop), and the literal goes through the fit check (§7).
 
 ### 12.3 Comparison
 
@@ -209,7 +209,7 @@ For literal narrowing, when `Γ ⊢ e₁ : Int<·>`, N is decided by the surroun
 Γ ⊢ cmp(action_keyword, ==, a) : Bool
 ```
 
-There is no rule for an ordered comparison on `CIDR4`, `CIDR6`, `Action` or `Bool`, so such a comparison is a type error. A comparison with `action` has only the form `action == NAME`; `!=` and the swapped form are not in the syntax (§6.2).
+No rule covers an ordered comparison on `CIDR4`, `CIDR6`, `Action` or `Bool`, so such a comparison is a type error. A comparison with `action` takes only the form `action == NAME`; `!=` and the swapped form are not in the syntax (§6.2).
 
 ### 12.4 Bool atoms and logical connectives
 
@@ -289,7 +289,7 @@ alt(L̄) is not the head of the chain
 
 #### Rules that depend on the host
 
-A host where the kernel moves the outer VLAN tag into skb metadata, such as tc, cgroup-skb or netfilter, sets `vlanInMetadata`. On such a host, a `vlan` / `qinq` layer at the position of the outer tag must be optional. The outer tag position is one where the root of the chain is `eth` and only tags lie between the root and that layer. The tags are `vlan` and `qinq`, and an alternation made only of tags also counts as a tag. The check looks only at the protocol names of the chain.
+A host where the kernel moves the outer VLAN tag into skb metadata, such as tc, cgroup-skb or netfilter, sets `vlanInMetadata`. On such a host, a `vlan` / `qinq` layer at the outer tag position must be optional. A layer is at the outer tag position when the root of the chain is `eth` and only tags lie between the root and that layer. The tags are `vlan` and `qinq`, and an alternation made only of tags also counts as a tag. The check looks only at the protocol names of the chain.
 
 ```
 [T-Layer-OuterTag]                              ; D-008
@@ -302,7 +302,7 @@ p ∈ {vlan, qinq}     lo(q) ≥ 1
 Γ ⊬ L_i : LayerOK
 ```
 
-`H` is the declaration of the host that receives the filter (`Caps` in Γ). `tag(L)` holds when L is `proto(p, …)` with p ∈ {vlan, qinq}, or when L is `alt(L̄')` and every member of L̄' is. `lo(q)` is the lower bound of the quantifier; members of an alternation have no quantifier, so it is 1 for them. [T-Layer] cannot be applied to a layer that this rule matches.
+`H` is the declaration of the host that receives the filter (`Caps` in Γ). `tag(L)` holds when L is `proto(p, …)` with p ∈ {vlan, qinq}, or when L is `alt(L̄')` and every member of L̄' is. `lo(q)` is the quantifier's lower bound; members of an alternation have no quantifier, so it is 1 for them. [T-Layer] cannot apply to a layer that this rule matches.
 
 In Lean, `outerTagPos` and `checkProtoShape` in `Check.lean` implement it, and Go returns `codegen.ErrVlanInMetadata`. The rule does not apply to tags inside a tunnel or to chains whose root is not `eth`. With `--tc-vlan-reinsert` on the bpf-ninja tc host, the specification's host is `tc_wire_entry` / `tc_wire_exit`. On that host `vlanInMetadata` is false, so the rule does not apply.
 
@@ -406,7 +406,7 @@ L̄ = L_1 · … · L_k
 ⟨alt(L̄), σ⟩ ⇓_P ✗
 ```
 
-`parent_dispatch(p, σ, P)` is first miss when the previous header is p itself and that header carries p's end mark (`<SELF>_CHAIN_END_<FIELD>`, such as the MPLS s-bit = 1). This check comes before the kind of constant is looked at. Otherwise, if the dispatch const of the parent layer is a Field, the value of that field of the parent decides. If it is NO_CHECK, the result is always ok. If there is no const and p is self-validating (its parser block has `default: reject`), p's own header check (such as `version == 4` for ipv4) decides (D-017). When a parent const exists and p's own header check then fails, the result is not miss but [E-Layer-Proto-1-Fail-Pred]. Putting `?` / `*` / `{0,m}` under NO_CHECK is a type error, because absence cannot be detected.
+`parent_dispatch(p, σ, P)` first returns miss when the previous header is p itself and carries p's end mark (`<SELF>_CHAIN_END_<FIELD>`, such as the MPLS s-bit = 1). This check runs before the dispatch constant kind is inspected. Otherwise, if the parent layer's dispatch const is a Field, that parent field's value decides; if it is NO_CHECK, the result is always ok; and if there is no const and p is self-validating (its parser block has `default: reject`), p's own header check (such as `version == 4` for ipv4) decides (D-017). If a parent const exists and p's own header check fails, the result is [E-Layer-Proto-1-Fail-Pred], not miss. Putting `?` / `*` / `{0,m}` under NO_CHECK is a type error, because absence cannot be detected.
 
 ### 13.5 Quantifiers
 
@@ -455,17 +455,17 @@ parent_dispatch(p, σ_i, P) = ok   and   ⟨L(1), σ_i⟩ ⇓_P ✗      ; out o
 [E-Quant-Open]    ≡  L({n, m_chain})            ; q = {n,}
 ```
 
-Here `m_chain` is the `<SELF>_MAX_DEPTH` that the protocol's vocabulary declares; for `mpls` it is 8. `evalProtoLayer` in Lean's `Eval/Layer.lean` uses `spec.maxDepth` and makes values above 32 (`chainCap`) illTyped. Go uses the same limit of 32 (`bpfLoopChainCap`).
+Here `m_chain` is the `<SELF>_MAX_DEPTH` declared by the protocol's vocabulary; for `mpls`, it is 8. `evalProtoLayer` in Lean's `Eval/Layer.lean` uses `spec.maxDepth` and treats values above 32 (`chainCap`) as illTyped. Go enforces the same limit of 32 (`bpfLoopChainCap`).
 
-`ended(p, σ)` holds, for a protocol p that has an end-of-stack mark such as the MPLS s-bit, when the last p header taken in σ carries that mark. The end mark is declared in the vocabulary with a `<SELF>_CHAIN_END_<FIELD>` const such as `MPLS_CHAIN_END_S`. For a protocol without a mark it is always true. If the iteration stops at the upper bound and the end mark is not there, the stack is deeper than the quantifier allows, and the result is ✗. When the iteration stops on a dispatch miss, the mark is not checked. As §13.4 says, parent_dispatch is miss right after a header that carries the end mark, so a stack that stopped on a miss has either ended already or is followed by a header that is not p. `?` has the same requirement as `{0,1}`. The basis is D-024 in `spec/lean/DECISIONS.md`; in Lean, `chainEnded` / `iterate` / `extractOpt` implement it.
+For a protocol p with an end-of-stack mark such as the MPLS s-bit, `ended(p, σ)` holds when the last p header taken in σ carries that mark. The end mark is declared in the vocabulary with a `<SELF>_CHAIN_END_<FIELD>` const such as `MPLS_CHAIN_END_S`. For a protocol without a mark, it is always true. If iteration stops at the upper bound without the end mark present, the stack is deeper than the quantifier allows, and the result is ✗. When iteration stops on a dispatch miss, the mark is not checked: as §13.4 notes, parent_dispatch returns miss right after a header carrying the end mark, so a stack that stopped on a miss has either ended already or is followed by a header other than p. `?` has the same requirement as `{0,1}`. This rule is based on D-024 in `spec/lean/DECISIONS.md`; in Lean, `chainEnded`, `iterate`, and `extractOpt` implement it.
 
-The iteration stops normally only on a parent_dispatch miss or on reaching the upper bound. When the dispatch matches and L(1) then fails (out of bounds, or a bracket predicate does not hold), the layer is not skipped as in case B of `?`; the whole layer is ✗ (`spec/lean/DECISIONS.md` D-001, D-005). So `L?` ≡ `L{0,1}` (`spec/lean/Kunai/Laws.lean: opt_eq_range`).
+Iteration stops normally only on a parent_dispatch miss or upon reaching the upper bound. When the dispatch matches and L(1) then fails (out of bounds, or a bracket predicate does not hold), the layer is not skipped as in case B of `?`; the whole layer is ✗ (`spec/lean/DECISIONS.md` D-001, D-005). So `L?` ≡ `L{0,1}` (`spec/lean/Kunai/Laws.lean: opt_eq_range`).
 
-In the implementation, `+` / `*` / `{n,m>4}` on a fixed-length layer are emitted by `pkg/kunai/codegen/bpfloop.go` as `bpf_loop` + a bpf2bpf callback, and `{n,m≤4}` is unrolled statically by `chain.go`. Both paths check the end mark when they reach the upper bound. A variable-length layer with a parser machine (ipv4, ipv6) expands the parser machine per instance for every quantifier (`genStaticMachineChain`), and an open bound becomes `<PROTO>_MAX_DEPTH` instances, the same value as the fuel of `iterate`.
+In the implementation, `+` / `*` / `{n,m>4}` on a fixed-length layer are emitted by `pkg/kunai/codegen/bpfloop.go` as `bpf_loop` plus a bpf2bpf callback, whereas `{n,m≤4}` is unrolled statically by `chain.go`. Both paths check the end mark when they reach the upper bound. A variable-length layer with a parser machine (ipv4, ipv6) expands the parser machine per instance for every quantifier (`genStaticMachineChain`), and an open bound becomes `<PROTO>_MAX_DEPTH` instances, matching the fuel of `iterate`.
 
 ### 13.6 Capture evaluation
 
-`eval-captures` resolves each capture clause into a byte range per clause, from the chain state ⟨π', α', Λ'⟩ after the layers are resolved.
+`eval-captures` resolves each capture clause into a byte range from the chain state ⟨π', α', Λ'⟩ after the layers are resolved.
 
 ```
 captures : list of (offset_start, offset_end, view)
@@ -493,7 +493,7 @@ eval-cap(cap(absolute(N), _), σ, P)     = (0, min(N, |P|), …)
 eval-cap(cap(layer-target,_), σ, P)     = byte range of the layer instance
 ```
 
-In the implementation, `pkg/kunai/codegen/capture.go` expands `eval-captures` into BPF instructions and puts the view on the perf event.
+In the implementation, `pkg/kunai/codegen/capture.go` expands `eval-captures` into BPF instructions and writes the view to the perf event.
 
 ### 13.7 Bracket predicates
 
@@ -524,9 +524,9 @@ inst = the instance of this layer (in σ')
 ⟨valid, σ'⟩ ⇓_P ok(inst)                     ; ok is the flag that aux-extract of §14.4 returns
 ```
 
-The layer of `in @name` must be at a position where it is always extracted. On a quantified layer (`?` `*` `+` `{n,m}`) or a member of an alternation it is ill-typed, because some paths would not write the key (D-036). The host keeps one key per set and does one lookup, so a filter that refers to the same set from two predicates is ill-typed too. A filter whose referenced keys (in chain order, each aligned to its width) do not fit in the host's key buffer (16 bytes) is also ill-typed. The specification covers only scalar sets, not sets with composite keys. A slice key must be 64 bits or less, or `[0:128]`, which covers a whole Int<128> field. A slice of 65 to 127 bits has no key type and is ill-typed.
+The layer of `in @name` must sit at a position where it is always extracted. On a quantified layer (`?`, `*`, `+`, `{n,m}`) or a member of an alternation, it is ill-typed because some paths would not write the key (D-036). The host keeps one key per set and performs one lookup, so a filter that refers to the same set from two predicates is ill-typed as well, as is a filter whose referenced keys (in chain order, each aligned to its width) do not fit in the host's 16-byte key buffer. The specification covers only scalar sets, not sets with composite keys. A slice key must be 64 bits or less, or `[0:128]`, which covers a whole Int<128> field. A slice of 65 to 127 bits has no key type and is ill-typed.
 
-Besides the layer's own primary fields, `f` can refer, by the same rules as where, to an aux header or to a stack element with a constant index (`srv6[segments[0].addr == …]`, `ipv6[exts[1].next_header == 6]`) (T-FieldAux / T-FieldStackStatic). The read is the same as `load(f, σ', P)`. The theorems that state this sharing are `bracket_eq_where` in `Laws.lean` of `spec/lean`, and `bracket_iff_where_eval`, which states that the whole filter accepts the same packets. Their assumptions and scope are in the docstrings of the theorems. An aux header that was not extracted or an element out of range makes the predicate false (D-027 / D-031), and the read sees the value after write-back (D-032). The iterator form without an index and dynamic indexes are ill-typed in a bracket (use `where`).
+Besides the layer's own primary fields, `f` can refer (by the same rules as `where`) to an aux header or to a stack element with a constant index (`srv6[segments[0].addr == …]`, `ipv6[exts[1].next_header == 6]`) (T-FieldAux / T-FieldStackStatic). The read behaves the same as `load(f, σ', P)`. The theorem that states this sharing is `bracket_eq_where` in `spec/lean/Laws.lean`, and `bracket_iff_where_eval` states that the whole filter accepts the same packets. Their docstrings give the assumptions and scope. An unextracted aux header or an out-of-range element makes the predicate false (D-027 / D-031), and the read sees the value after write-back (D-032). Unindexed iterators and dynamic indexes are ill-typed in a bracket (use `where`).
 
 ### 13.8 Where expressions
 
@@ -614,7 +614,7 @@ op_a ∉ {+, −}: ill-typed                                                 ; �
 ⟨binop(op_a, e₁, e₂), σ⟩ ⇓_P r
 ```
 
-Arithmetic up to 64 bits is done in Int<64> whatever the declared widths of the operands; `max(width(e₁), width(e₂))` is used only for literal narrowing (the fit check of §7.3). `ipv4.ttl + 1` is 256 when ttl = 255; it does not wrap to 0. Arithmetic involving a field wider than 64 bits (the ipv6 src / dst) defines only `+` and `-`, and wraps at 2^128 (D-035). A comparison compares the values, whatever their widths.
+Arithmetic up to 64 bits runs in Int<64> regardless of the operands' declared widths; `max(width(e₁), width(e₂))` is used only for literal narrowing (the fit check of §7.3). For example, `ipv4.ttl + 1` is 256 when ttl = 255 and does not wrap to 0. Arithmetic involving a field wider than 64 bits (such as ipv6 src / dst) defines only `+` and `-`, wrapping at 2^128 (D-035). Comparisons compare values regardless of their widths.
 
 ## 14. Semantics of the p4lite parser machine
 
@@ -697,7 +697,7 @@ eval-key(k, α) =
     return eval-key(field_name, α) AND const         ; bitwise AND
 ```
 
-`current_header` is bound to the header that the extract block extracted last with `extract()`. The p4lite parser enforces the order of extract and transition, so a select key always refers to a field of the header just extracted.
+`current_header` is bound to the header most recently extracted with `extract()`. Because the p4lite parser enforces the order of extract and transition, a select key always refers to a field of the header just extracted.
 
 In the implementation, `pkg/kunai/vocab/p4lite/parser.go` stores the select expression in the AST, and `pkg/kunai/codegen/parser_select.go` expands it into `R3 = mem[π + field_offset]`, plus `R3 &= const` when needed.
 
@@ -712,7 +712,7 @@ aux-extract(p, π, P, α) = ⟨α', true⟩   if ⟨start, 0, α⟩ →* ⟨acce
                         = ⊥            if →* ⟨reject⟩ (otherwise)
 ```
 
-In the second case the layer has no options (options extracted part of the way are dropped too), and the next layer starts at the declared length (the end of the region that the length field of the header sets). The flag (`ok(inst)`) is recorded on the instance and read by `[E-Pred-Valid]` / `[E-W-Valid]`. The `α'` of `[E-Layer-Proto-1]` is the first element of this pair. `⊥` (reject) is a failure of the layer itself and is handled like `[E-Layer-Proto-1-Fail-Pred]`: ⟨L, σ⟩ ⇓_P ✗, and a `?` layer does not skip. A layer without an option region, a layer that declares `on_fault=fail` (srv6 in the bundled vocabulary) and a reject before entering the region fall under the third case.
+In the second case, the layer has no options (partially extracted options are dropped as well), and the next layer starts at the declared length (the end of the region set by the header's length field). The flag `ok(inst)` is recorded on the instance and read by `[E-Pred-Valid]` and `[E-W-Valid]`. The `α'` of `[E-Layer-Proto-1]` is the first element of this pair. `⊥` (reject) is a failure of the layer itself and is handled like `[E-Layer-Proto-1-Fail-Pred]`: ⟨L, σ⟩ ⇓_P ✗, and a `?` layer does not skip. A layer without an option region, a layer declaring `on_fault=fail` (srv6 in the bundled vocabulary), and a reject before entering the region all fall under the third case.
 
 ### 14.5 Syntax §14 leaves out, and its meaning
 
@@ -721,20 +721,24 @@ The bundled `.p4` files use syntax that the rules of §14.2 do not cover. `spec/
 | Syntax | Meaning |
 |---|---|
 | `pkt.extract(h)` with `π + \|h\| > \|P\|` | ⊥ |
-| `pkt.advance(N)` / `advance((f − K) ≪ S)` / `advance(lookahead[hi:lo] ≪ S)` | advance π. ⊥ past the end of the packet. A lookahead-driven advance that does not move past the bytes it read is ⊥ (D-028) |
+| `pkt.advance(N)` / `advance((f − K) ≪ S)` / `advance(lookahead[hi:lo] ≪ S)` | advance π; ⊥ past the end of the packet. A lookahead-driven advance that fails to move past the bytes it read is ⊥ (D-028) |
 | `c.set(expr)` / `c.decrement(n)` / `c.is_zero()` | the counter is a natural number. ⊥ when a decrement exceeds what is left |
 | `pkt.lookahead<bit<M>>()` | read M bits from π. ⊥ past the end |
 | `@kunai_variable_tail` | right after the extract, consume `((byte & mask) ≫ shift) × scale − min_total + base` more bytes. ⊥ when the scaled value is below `min_total` |
-| `@kunai_writeback[source, parent]` | overlay bytes of the aux header on the instance as the values of the matching bytes of the primary header. Later dispatch, where and bracket predicates see these values (D-032). Go keeps the values in a stack slot per layer and does not rewrite the packet. Capture returns the bytes on the wire |
-| `extract(stack.next)` with `\|stack\| = capacity` | inside the declared region, skip the element without pushing it (the cursor and the counter advance) and mark the stack as truncated. `all` is false for that stack, and `any` and index references see only the elements that were kept. Outside the region, ⊥ (P-Extract-Stack-Full) |
+| `@kunai_writeback[source, parent]` | overlay bytes of the aux header onto the instance as the values of the matching bytes of the primary header. Later dispatch, where, and bracket predicates see these values (D-032). Go keeps the values in a per-layer stack slot without rewriting the packet, so capture returns the bytes on the wire |
+| `extract(stack.next)` with `\|stack\| = capacity` | inside the declared region, skip the element without pushing it (advancing the cursor and counter) and mark the stack as truncated. `all` is false for that stack, while `any` and index references see only the elements that were kept. Outside the region, ⊥ (P-Extract-Stack-Full) |
 | `MAX_DEPTH` | each transition to the same or an earlier state counts as one iteration; accept after `MAX_DEPTH` of them (D-026) |
-| a lookahead that reads the kind byte of an option | add to α a view of that option that starts at the cursor π, so that where can read the option although `parse_sack` / `parse_rr` do not extract it (D-030). For duplicates, the last one wins |
+| a lookahead that reads the kind byte of an option | add to α a view of that option that starts at the cursor π, so that where can read the option although `parse_sack` and `parse_rr` do not extract it (D-030). For duplicates, the last option wins |
 | length of the layer | `max(declared length, length the machine consumed)` (D-025) |
 | ⊥ inside a declared option region (the IHL of ipv4, the data_offset of tcp, the opt_len of geneve) | the layer is not rejected and has no options (as if the region were empty). The chain continues after the declared length (D-029). If the declared length itself is invalid (data_offset < 5 and so on) or the region does not fit in the packet, reject |
 
-On the where side, an atom that contains an option that was not extracted or a stack index out of range is false (D-027, D-031). `any`/`all` range over the number of extracted elements. For an owner-bound stack, that number is given by the owner's length byte.
+In a `where` expression, an atom that references an unextracted option or an out-of-range stack index evaluates to false (D-027, D-031). `any` and `all` range over the number of extracted elements. For an owner-bound stack, that number is given by the owner's length byte.
 
-Broken option regions (D-029): when the walk fails, on an unknown kind, a length of 0, an option that crosses the end of the region and so on, the packet is not rejected. The layer is treated as having no options, and an atom that reads an option is false, as for an option that was not extracted (`not (tcp.options.MSS.value == 1460)` is true). Options seen before the failure are dropped too. The verdict depends only on what the atom reads, not on whether the filter refers to options elsewhere. Go skips the walk entirely in a filter that does not refer to options, advancing by the declared length only. In a filter that does, a failed walk resets the option slots to absent and advances by the declared length. A layer with `on_fault=fail` runs the walk even when the filter does not read the region (and rejects if it is broken). Which layers get this treatment is decided by the P4 definition of the protocol: a layer whose header declares the length of a region (a walk bounded by a counter) and whose parser has no `@kunai_option_region[on_fault=fail]`. In the bundled vocabulary these are ipv4 / tcp / geneve; srv6 declares `fail`, so a broken segment list is rejected. The broken region itself can be read as `<layer>.options.valid` (Bool). It can be written only on a layer that gets this treatment, and is a type error elsewhere. It is false when the layer is absent. `where not tcp.options.valid` selects only broken packets, and `where tcp.options.valid and …` selects packets that are not broken. It can also be written as the bracket predicate `tcp[options.valid]`. Like other predicates, a false value after the layer is dispatched rejects the packet; on a `?` layer it does not become a skip, D-001; on a repeated layer such as `ipv4[options.valid]{1,2}` it is evaluated per instance. Writing this atom makes the layer run the walk even when no option is referred to. It can also be mixed into an expression that joins two or more equality comparisons on options of the same layer with `and` (the accumulator path). A flag of the same layer is checked together with the mask check, and a flag of another layer is checked after the mask check (vectors `tcp-opts-valid-with-two-options`, `tcp-opts-valid-with-two-options-other-layer`).
+Broken option regions (D-029): when the walk fails (on an unknown kind, a length of 0, an option that crosses the end of the region, and so on), the packet is not rejected. The layer is treated as having no options, and an atom that reads an option evaluates to false, just as for an unextracted option (`not (tcp.options.MSS.value == 1460)` is true). Options seen before the failure are dropped as well. The verdict depends only on what the atom reads, not on whether the filter refers to options elsewhere.
+
+In a filter that does not refer to options, Go skips the walk entirely and advances only by the declared length; in one that does, a failed walk resets the option slots to absent and advances by the declared length. A layer with `on_fault=fail` runs the walk even when the filter does not read the region, and rejects if the region is broken. Which layers get this treatment is decided by the P4 definition of the protocol: a layer whose header declares the length of a region (a walk bounded by a counter) and whose parser has no `@kunai_option_region[on_fault=fail]` (ipv4, tcp, and geneve in the bundled vocabulary; srv6 declares `fail`, so a broken segment list is rejected).
+
+The broken region itself can be read as `<layer>.options.valid` (Bool). It can be written only on a layer that gets this treatment (and is a type error elsewhere), and it evaluates to false when the layer is absent. `where not tcp.options.valid` selects only broken packets, while `where tcp.options.valid and …` selects packets that are not broken. It can also be written as the bracket predicate `tcp[options.valid]`: like other predicates, a false value after the layer is dispatched rejects the packet; on a `?` layer it does not become a skip (D-001); and on a repeated layer such as `ipv4[options.valid]{1,2}` it is evaluated per instance. Writing this atom forces the layer to run the walk even when no option is referred to. It can also be combined in an expression that joins two or more equality comparisons on options of the same layer with `and` (the accumulator path): a flag of the same layer is checked together with the mask check, and a flag of another layer afterward (vectors `tcp-opts-valid-with-two-options`, `tcp-opts-valid-with-two-options-other-layer`).
 
 ## 15. Correspondence with the implementation (soundness sketch)
 
@@ -757,27 +761,27 @@ The claim that a filter F that compiles returns, for any packet P, the same verd
        ⇒ run(insns, P) ↓ reject                  iff  ⟨F, P⟩ ⇓ reject
 ```
 
-Here `run(insns, P)` is the result of running `insns`, after the kernel BPF verifier accepted them, as XDP.
+Here `run(insns, P)` is the result of running `insns` as XDP after the kernel BPF verifier accepts them.
 
 The implementation guarantees these parts of it:
 
 1. Type soundness (resolver) is the guarantee that `Γ ⊢ F : FilterOK` ⇒ the resolver produces IR and returns no error. In the implementation, `resolve/typing.go` runs every §12 rule, including the fit check and div-zero. A missing case should be rejected as a type error; anything that slips through is a specification bug or an implementation bug.
-2. Codegen soundness (BPF instructions) is the guarantee that well-typed IR ⇒ an equivalent instruction sequence. The implementation is the table-driven emit under `codegen/`. As §9 says, well-typed forms that the code generator does not emit (such as arithmetic on a slice of 65 to 127 bits) give `ErrNotImplemented`. Multiplication, division and modulo on Int<128> are type errors. Soundness holds for the instruction sequences that are emitted.
-3. Verifier acceptance is the property that the emitted instruction sequence passes the kernel BPF verifier. There is no formal guarantee; a regression test that runs `internal/program/load_dsl_test.go` on the kernel matrix of `.github/workflows/bpf_load_test.yaml` checks it empirically.
+2. Codegen soundness (BPF instructions) is the guarantee that well-typed IR ⇒ an equivalent instruction sequence. The implementation is the table-driven emit under `codegen/`. As §9 explains, well-typed forms that the code generator does not emit (such as arithmetic on a slice of 65 to 127 bits) return `ErrNotImplemented`. Multiplication, division, and modulo on Int<128> are type errors. Soundness holds for the emitted instruction sequences.
+3. Verifier acceptance is the property that the emitted instruction sequence passes the kernel BPF verifier. There is no formal guarantee; a regression test running `internal/program/load_dsl_test.go` across the kernel matrix in `.github/workflows/bpf_load_test.yaml` checks it empirically.
 
 There is no complete lemma-style proof. The main purpose of this page is to fix, as a specification, the ground on which such a proof can be built.
 
 ### 15.3 Proof sketch (approach for each sub-claim)
 
-§11 and §13 are written again in `spec/lean/` as total functions that Lean 4 can run (§15.4). Codegen soundness and verifier acceptance have no machine proof; what follows is a sketch at the human level.
+§11 and §13 are reimplemented in `spec/lean/` as total functions that Lean 4 can run (§15.4). Neither codegen soundness nor verifier acceptance has a machine proof; what follows is a human-level sketch.
 
 #### Type soundness (resolver, structural induction)
 
-The resolver walks the AST recursively from the root. The resolver functions for each §12 rule are:
+The resolver walks the AST recursively from the root. Each §12 rule maps to a resolver function:
 
 | §12 rule | Resolver implementation |
 |---|---|
-| T-FieldPrim / T-FieldAux | `resolve/where.go::resolveQualifiedField`. A bare protocol name binds only when the chain has exactly one static instance of it; a quantifier whose upper bound is not 1 (`{n,m>1}`, `+`, `*`) counts as several and is ambiguous (D-013, `lookupByQualifier`). `@label` refers to the last matched instance (D-018) |
+| T-FieldPrim / T-FieldAux | `resolve/where.go::resolveQualifiedField`. A bare protocol name binds only when the chain has exactly one static instance of it; a quantifier whose upper bound is not 1 (`{n,m>1}`, `+`, `*`) counts as several instances and is therefore ambiguous (D-013, `lookupByQualifier`). `@label` refers to the last matched instance (D-018) |
 | T-IntLit + narrow | `resolve/typing.go::checkArithExpr` |
 | T-CmpEq-Int / T-CmpOrd-Int | `resolve/typing.go::checkArithCondition` (through `arithCmpTargetBits`) |
 | T-CmpCIDR4 / T-CmpCIDR6 | `resolve/typing.go::checkLiteralWidthShape` |
@@ -785,11 +789,11 @@ The resolver walks the AST recursively from the root. The resolver functions for
 | T-And / T-Or / T-Not | the `WAnd / WOr / WNot` branches of `resolve/where.go::resolveWhere` |
 | T-Quant | `resolve/where.go::findQuantTarget` |
 
-The induction hypothesis: if each subexpression is well-typed, the resolver returns the corresponding IR node without an error.
+The induction hypothesis is that if every subexpression is well-typed, the resolver returns the corresponding IR node without error.
 
-The induction step: for each rule, the typing premises hold ⇒ the resolver function expects the structure of the premises ⇒ it returns IR or enters a known error path.
+The induction step: for each rule, the typing premises hold ⇒ the resolver function expects the structure those premises describe ⇒ it returns IR or enters a known error path.
 
-Every §12 rule is checked on the resolver side (`resolve/typing.go`, `resolve/typing_errors.go`). The resolver does not check only the paths that never appear in the IR, because the parser rejects them first.
+Every §12 rule is checked on the resolver side (`resolve/typing.go`, `resolve/typing_errors.go`). Only paths that never appear in the IR go unchecked, because the parser rejects them first.
 
 #### Codegen soundness (operational simulation)
 
@@ -797,21 +801,21 @@ The code generator expands IR nodes into `asm.Instructions`. The sub-claim is:
 
 > For each IR node `n`, the reduction `⇓` defined in §13 agrees with the result of running the instruction sequence that `gen(n, ...)` emits.
 
-This is an operational simulation lemma, and can be written as:
+This is an operational simulation lemma, which can be written as:
 
 ```
 ∀ n, σ.  ⟨n, σ⟩ ⇓_P b   ⟹   ∃ σ_bpf'.  bpf-step*(insns(n), σ_bpf(σ)) = σ_bpf'(σ, b)
 ```
 
-Here `σ_bpf` encodes the packet σ as BPF registers and stack state. For details, see the ABI contract in the package doc of `pkg/kunai/codegen/codegen.go` (R0=data, R1=data_end, KunaiStackTop and so on).
+Here `σ_bpf` encodes the packet σ as BPF registers and stack state. See the ABI contract in the package doc of `pkg/kunai/codegen/codegen.go` for details (R0=data, R1=data_end, KunaiStackTop and so on).
 
 Typical sub-lemmas:
 
-- Arith binop simulation: `binop(+, e₁, e₂) ⇓ n₁ + n₂ mod 2^w` ⟺ the result of the `add R3, R5` (BPF 64-bit add) that `gen(...)` emits agrees.
+- Arith binop simulation: `binop(+, e₁, e₂) ⇓ n₁ + n₂ mod 2^w` ⟺ the `add R3, R5` (BPF 64-bit add) emitted by `gen(...)` produces the same result.
 - Cmp simulation: `cmp(e, ==, v) ⇓ b` ⟺ the routing of the emitted `JEq R3, imm, label` agrees; b=true when the jump target == fallthrough.
 - Chain step simulation: `π' = π + total_bytes` of `[E-Layer-Proto-1]` ⟺ the emitted `add R4, |hdr|`, where `R4` is the cursor.
 
-To prove all of this mechanically, one could encode BPF instructions as uninterpreted functions in SMT; this project relies instead on empirical checks: passing the verifier, and packet tests with dsltest.
+A mechanical proof could encode BPF instructions as uninterpreted functions in SMT; this project instead relies on empirical checks: passing the verifier, and packet tests with dsltest.
 
 #### Verifier acceptance (inductive structure)
 
@@ -819,22 +823,22 @@ Whether the BPF verifier accepts a program is up to the kernel, but kunai keeps 
 
 1. Stack use stays within KunaiStackTop, which the package doc of `pkg/kunai/codegen/codegen.go` fixes.
 2. Loop bounds: static unrolls are constant, and `bpf_loop` gets its upper bound as a constant argument.
-3. Pointer arithmetic: `R0 ≤ R4 ≤ R1` holds at every step; the chain emit inserts the bounds checks.
+3. Pointer arithmetic: `R0 ≤ R4 ≤ R1` holds at every step; the emitted chain inserts the bounds checks.
 4. Register lifetime: caller-saved registers (R1-R5) are kept only within the relevant block.
 
-If the instruction sequence passes the verifier while keeping these, the precondition of operational soundness, that the instructions can run, is met.
+If the instruction sequence keeps these constraints and passes the verifier, it meets the precondition of operational soundness: the instructions can run.
 
 ### 15.4 What is proved and what is checked
 
 | Item | Coverage |
 |---|---|
-| §12 rules for type soundness | the resolver checks every rule (resolve/typing.go and typing_errors.go; ordered comparisons on Bool and on network literals are rejected again on the resolver side) |
+| §12 rules for type soundness | the resolver checks every rule (resolve/typing.go and typing_errors.go; ordered comparisons on Bool and on network literals are also rejected by the resolver) |
 | Lemma-style proof of codegen soundness | none (only the sketch of §15.3) |
 | Formal property for verifier acceptance | none (empirical checks only) |
 | Mechanization framework | Lean 4 (`spec/lean/`). The §11 abstract syntax and the §13 semantics are implemented as the total function `Kunai.eval`, and golden vectors written to `pkg/kunai/dsltest/testdata/spec_vectors.json` are checked against BPF on real kernels. Only the syntax and the semantics are covered, not the BPF instruction sequence or the verifier. Behavior that §13 left undefined, and how disagreements with the implementation are settled, are recorded in `spec/lean/DECISIONS.md` |
 
 #### Known verifier corner cases
 
-Forms that are well-typed and compile but could be rejected by the kernel verifier, and how the code generator handles them:
+Some forms are well-typed and compile but could still be rejected by the kernel verifier. The code generator handles them as follows:
 
-- For a filter whose top-level where evaluates to a constant false (such as `where false`), Gen skips emitting the layer chain and returns only a minimal always-reject program (R2=0 → filter_result) (`codegen.go::isConstantFalseCondition`). Without this shortcut, `where false` jumps over the accept tail, and the state that the chain's bounds checks leave behind becomes dead; the verifier's liveness check would reject that program.
+- When a filter's top-level where evaluates to constant false (such as `where false`), Gen skips the layer chain and emits only a minimal always-reject program (R2=0 → filter_result) (`codegen.go::isConstantFalseCondition`). Without this shortcut, `where false` jumps over the accept tail, and the state that the chain's bounds checks leave behind becomes dead; the verifier's liveness check would reject that program.

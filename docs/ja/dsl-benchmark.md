@@ -1,12 +1,12 @@
 # DSL ベンチ方法論
 
 この資料は比較の方法論です。記載の出力例と過去の測定を、現在の性能値として扱わないでください。
-[実装の案内](architecture/README.md) · [ADR の台帳](adr/README.md)
+[実装の案内](architecture/README.md) · [ADR の一覧](adr/README.md)
 
-bpf-ninja の既定の DSL と legacy cbpfc（`--cbpf` の tcpdump 構文）を比較する測定手順です。
-本文の出力例は当時の参考値です。現在の環境で再測定した結果ではありません。
+bpf-ninja の既定の DSL と、従来の cbpfc（`--cbpf` の tcpdump 構文）を比較するための測定手順です。
+本文の出力例は当時の参考値であり、現在の環境で再測定した結果ではありません。
 
-cbpfc 側の測定には `enable_libpcap` 付きの build が必要です。既定の build は `--cbpf` をエラーにし、Go ベンチにも `cbpfc/` の行を出しません。バイナリは `make build-libpcap` で作り、Go ベンチには `-tags enable_libpcap` を付けます。どちらも C コンパイラと libpcap-dev を使います。
+cbpfc 側の測定には `enable_libpcap` 付きのビルドが必要です。既定のビルドは `--cbpf` をエラーにし、Go ベンチにも `cbpfc/` の行を出しません。バイナリは `make build-libpcap` で作り、Go ベンチには `-tags enable_libpcap` を付けます。どちらも C コンパイラと libpcap-dev を使います。
 
 ## 何を測るか
 
@@ -16,7 +16,7 @@ cbpfc 側の測定には `enable_libpcap` 付きの build が必要です。既�
 |---|---|---|
 | コンパイル時間 | `kunai.Compile` / cbpfc が 1 フィルタ式を eBPF 命令に変換するまでの μs | ホットパスではない起動レイテンシ |
 | 生成命令数 | main と bpf2bpf callbacks に分けた、フィルタの emit 命令数 | verifier 通過時間と pcap 取得開始までのウォーミング |
-| per-packet PPS | フィルタが kernel で動くときのパケット/秒スループット | 真のホットパスで、これが本命です。 |
+| per-packet PPS | フィルタが kernel で動くときのパケット/秒スループット | 真のホットパスであり、ここが本命です |
 
 表の上から順に、コンパイル時間を A 軸、生成命令数を B 軸、per-packet PPS を C 軸と呼びます。A 軸と B 軸は `go test -bench` (`internal/program/bench_test.go`) で取れます。C 軸は kernel + ネットワーク負荷生成器が必要なので別建てです。
 
@@ -41,7 +41,7 @@ BenchmarkCompile/dsl/TCP_443-64        49881    4615 ns/op   32.00 insns/op
 
 ### Per-pattern microbench (codegen path 単位)
 
-`BenchmarkCompile` 1 件は 7 codegen path を conflate するので、path 単位の regression 検出には向きません。`internal/program/bench_test.go` に 9 microbench を追加して、codegen path を次のように分離しました。
+`BenchmarkCompile` は 1 件で 7 つの codegen path をまとめてしまうため、path 単位の regression 検出には向きません。そこで `internal/program/bench_test.go` に 9 つの microbench を追加し、codegen path を次のように分離しました。
 
 | Bench | 計測対象 | 例 expression |
 |---|---|---|
@@ -55,17 +55,17 @@ BenchmarkCompile/dsl/TCP_443-64        49881    4615 ns/op   32.00 insns/op
 | `BenchmarkDynamicAuxLookup` | option slot allocation (`option_demand.go` + parser-machine TLV) | `eth/ipv4/tcp where tcp.options.MSS.value == 1460` |
 | `BenchmarkVocabLoad` | vocab init (`dslvocab.Bundled` cache miss) | (first compile baseline) |
 
-新 codegen path を 1 件追加するときは、対応する microbench を足すと regression 警告が早く出ます。`go test -bench=. -benchtime=1s ./internal/program/...` で全部 1 度に取れます。
+新しい codegen path を 1 件追加するときは、対応する microbench も足しておくと regression の警告が早く出ます。`go test -bench=. -benchtime=1s ./internal/program/...` ですべて一度に取得できます。
 
 傾向は次のとおりです。
 
-- コンパイル時間は DSL のほうが速いです。cbpfc は cBPF → eBPF の純粋トランスパイラです。libpcap 経由のパース → cBPF byte-code → eBPF 命令変換と段が多く、起動コストが見えてきます。DSL は AST → IR → codegen の 3 段ですが、各段が軽量です。
-- 生成命令数は式によって逆転します。L2 と L3 だけの簡単な `icmp` フィルタは cbpfc が短くなります。`tcp port 443` のように L2/L3/L4 の bounds と dispatch を全部展開する式では、cbpfc 側のほうが冗長になる傾向があります。cBPF の絶対オフセットアクセスを 1:1 で eBPF に展開するためです。
+- コンパイル時間は DSL のほうが短くなります。cbpfc は cBPF → eBPF の純粋なトランスパイラですが、libpcap 経由のパース → cBPF byte-code → eBPF 命令変換と段数が多いため、起動コストが表に出ます。DSL は AST → IR → codegen の 3 段ですが、各段が軽量です。
+- 生成命令数は式によって逆転します。L2 と L3 だけの簡単な `icmp` フィルタは cbpfc が短くなります。`tcp port 443` のように L2/L3/L4 の bounds と dispatch を全部展開する式では、cBPF の絶対オフセットアクセスを 1:1 で eBPF に展開するため、cbpfc 側のほうが冗長になる傾向があります。
 - これらは kernel ホットパスではない数値です。フィルタは load 時に 1 度しかコンパイルされないので、μs オーダーの差は実利用に影響しません。本命は C 軸 (per-packet PPS) です。
 
 cbpfc が読めない式 (MPLS+、VXLAN inner など) は DSL でしか測れません。逆に DSL が読めない式 (tcpdump の `dst host net 10.0.0.0/24`) は cbpfc でしか測れません。同じフィルタを両方で書けるケースだけ、A/B 比較に意味があります。
 
-揃えて比較できる代表的なペアを次に示します。
+両方で揃えて比較できる代表的なペアを次に示します。
 
 | 意図 | tcpdump (cbpfc) | DSL |
 |---|---|---|
@@ -125,7 +125,7 @@ sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
   timeout 30 bpf-ninja -i veth0 -c 0 "eth/ipv4/tcp[dport==443]" > /dev/null
 ```
 
-`bpf-ninja` の stderr に `N packets captured` が出ます。30 秒走らせて、N/30 が実効 pps になります。`perf stat` の `cycles` / `instructions` は kernel-side オーバーヘッドの目安です。
+`bpf-ninja` の stderr に `N packets captured` が出力されます。30 秒間走らせると、N/30 が実効 pps になります。`perf stat` の `cycles` / `instructions` は kernel 側のオーバーヘッドの目安です。
 
 ### 4. 解釈
 
@@ -133,16 +133,16 @@ sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
 
 | パターン | 想定 pps (相対) | コメント |
 |---|---|---|
-| Filter 無し (A) | 100% | ベースライン (XDP_PASS + ringbuf へのコピー) です。 |
+| フィルタ無し (A) | 100% | ベースライン (XDP_PASS + ringbuf へのコピー) です。 |
 | cbpfc (B) | 95-99% | フィルタ評価は線形で、十数命令です。 |
 | DSL (C, 単純チェーン) | 90-98% | layer ごとの bounds と dispatch があるので命令数は cbpfc より多いですが、verifier が同等の最適化を入れます。 |
-| DSL (C, bpf_loop chain) | 70-90% | bpf_loop callback 1 回あたり ~15 命令と、helper 呼出のオーバーヘッドがかかります。MPLS 4 段なら ~80 命令分のオーバーヘッドです。 |
+| DSL (C, bpf_loop chain) | 70-90% | bpf_loop callback 1 回あたり ~15 命令と、helper 呼び出しのオーバーヘッドがかかります。MPLS 4 段なら ~80 命令分のオーバーヘッドです。 |
 
 ベースラインに対する相対値を見てください。絶対 pps は CPU / NIC / kernel バージョン / XDP target の最適化レベルで簡単に倍違います。
 
 ### 5. fexit の相対オーバーヘッド
 
-`--mode exit` を加えると、trampoline で XDP の戻り値も観測します。fentry よりわずかに重いですが、filter 自体の比較性質は変わりません。
+`--mode exit` を加えると、trampoline で XDP の戻り値も観測します。fentry よりわずかに重いですが、フィルタ自体の比較結果は変わりません。
 
 ```bash
 sudo bpf-ninja -i veth0 --mode exit -c 0 \
@@ -153,15 +153,15 @@ sudo bpf-ninja -i veth0 --mode exit -c 0 \
 
 C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりです。
 
-1. Capture `headers+N` は、bpf-ninja の既定の capture 長 `DefaultCapLen` (1500) より小さい場合に、ringbuf の予約量とそこへのコピー量を抑えられるという利点があります。逆の場合はありません。
-2. Layered chain (`mpls+`、`vlan*`) では bpf_loop helper の呼び出しが 1 回追加されます。callback per iter は line-rate ベンチでは効きにくいですが、イテレーション数 × callback 命令数で線形に効きます。
-3. `where` 算術では、`ipv4.total_length > 100` のような算術比較は LDX + BSwap + 比較で済むので、cbpfc とほぼ同等です。
-4. alternation `(a|b)` は各 alt の dispatch を順に試すので、1 alt あたり線形コストになります。`(a|b|c|d)` で worst case 4 倍ですが、altCountCap=4 なので有界です。
+1. Capture `headers+N` は bpf-ninja の既定の capture 長 `DefaultCapLen` (1500) より小さい場合に、ringbuf の予約量とそこへのコピー量を抑えられる利点があります。逆はありません。
+2. Layered chain (`mpls+`、`vlan*`) では bpf_loop helper の呼び出しが 1 回追加されます。イテレーションあたりの callback は line-rate ベンチでは効きにくいですが、イテレーション数 × callback 命令数で線形に効きます。
+3. `where` 算術では `ipv4.total_length > 100` のような算術比較は LDX + BSwap + 比較で済むので、cbpfc とほぼ同等です。
+4. alternation `(a|b)` は各 alt の dispatch を順に試すため、1 alt あたり線形のコストになります。`(a|b|c|d)` では最悪の場合 4 倍ですが、altCountCap=4 なので有界です。
 
 ## ベンチで陥りがちな罠を避ける
 
 - uname -r が違う環境を混ぜてはいけません。bpf_loop は 5.17+ で、それより古いと bpf_loop を使う DSL の chain は load 自体が失敗します。
-- filter が読むのは packet の先頭 `ScratchBufSize` (512 byte) までです。host ごとの扱いは [`dsl-usage.md`](./dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。capture 量とフィルタ評価範囲が分離されている事実を忘れないでください。ringbuf の record ごとにコピーする byte 数は別です。`MaxCapLen` で制御します。
+- フィルタが読むのはパケットの先頭 `ScratchBufSize` (512 byte) までです。ホストごとの扱いは [`dsl-usage.md`](./dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。キャプチャ量とフィルタ評価範囲が分離されている事実を忘れないでください。ringbuf の record ごとにコピーする byte 数は別で、`MaxCapLen` で制御します。
 - veth 環境は GRO/GSO の影響を受けやすいので、`ethtool -K vethX gso off tso off gro off` で揃えてください。
 - 負荷源 (pktgen/iperf3) の上限が NIC でなく CPU になっていないか、`mpstat` で確認してください。
 - 同じ pcap ファイルへの書き込みで IO が律速していないか確認してください。`-w /dev/null` に向けるか、`-c 100` などで頭を切ります。
@@ -170,16 +170,16 @@ C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりで
 
 `docs/ja/` 配下に数値付きのレポートを書きたいときは、次のようにまとめます。
 
-- 環境 (kernel uname -r、CPU、NIC、bpf-ninja コミット) を冒頭に固定します。
-- 同じハードで cbpfc/DSL/baseline を、順番ではなくインターリーブで測定します。温度ドリフトを緩和するためです。
-- 標準偏差 / 95% CI を出します。1 回の計測で得た数値は当てになりません。
-- フィルタ式は同義のものだけを並べ、DSL でしか書けない式は別表にします。
+- 環境（kernel uname -r、CPU、NIC、bpf-ninja コミット）を冒頭に明記します。
+- 同じハードウェアで cbpfc/DSL/baseline を順番に測るのではなくインターリーブして測定します。温度ドリフトの影響を抑えるためです。
+- 標準偏差 / 95% CI を算出します。1 回だけの計測値は当てになりません。
+- フィルタ式は同義のものだけを並べ、DSL でしか書けない式は別表にまとめます。
 
-数値は環境特化なので、本ドキュメントには手順だけを残します。実測レポートは別ファイル (`docs/ja/benchmarks/<date>-<hwtag>.md`) に分けると保守しやすくなります。
+数値は環境に依存するため、本ドキュメントには手順だけを残し、実測レポートは別ファイル (`docs/ja/benchmarks/<date>-<hwtag>.md`) に分けると保守しやすくなります。
 
 ## 参考
 
-- [dsl-usage.md](./dsl-usage.md) は、フィルタの書き方を説明しています。
+- [dsl-usage.md](./dsl-usage.md) はフィルタの書き方を説明しています。
 - vocab を拡張するときは、[`pkg/kunai/protocols/`](../../pkg/kunai/protocols/) の既存の .p4 ファイルを参考にします。
-- `internal/program/bench_test.go` は、Go ベンチの実装です。
-- `scripts/test/setup.sh` は、veth 環境のセットアップの参考になります。
+- `internal/program/bench_test.go` は Go ベンチマークの実装です。
+- `scripts/test/setup.sh` は veth 環境をセットアップする際の参考になります。

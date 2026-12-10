@@ -10,12 +10,12 @@
 bpf-ninja captures packets at BPF hook points: XDP, tc, cgroup-skb and netfilter.
 tcpdump cannot show what an XDP or tc program did to a packet, and cBPF filters cannot read the inner headers of VXLAN, GTP, MPLS or SRv6.
 
-- It attaches fentry or fexit to a running program without changing it, so you see the packet the program received, or the packet and verdict it produced.
-- `--mode xdp` captures on a netdev that has no XDP program.
+- It attaches fentry or fexit to a running program without modifying it, so you see the packet the program received, or the packet and the verdict it produced.
+- `--mode xdp` captures on a netdev with no XDP program.
 - Filters use a built-in DSL that walks through encapsulations, such as `eth/ipv4/udp/vxlan/eth/ipv4/tcp`.
-- Output is pcap-ng, to stdout or to per-CPU files.
-- The tcpdump syntax (`--cbpf`, through [cbpfc](https://github.com/cloudflare/cbpfc)) is kept for compatibility in an optional libpcap build and is planned for removal.
-- The experimental [`inject-run`](docs/en/inject-run.md) adds hooks after map, helper and kernel-function calls in selected XDP, tc, cgroup_skb or netfilter programs as an unmodified loader loads them. It runs on Linux x86-64.
+- Output is pcap-ng, written to stdout or to per-CPU files.
+- The tcpdump syntax (`--cbpf`, through [cbpfc](https://github.com/cloudflare/cbpfc)) remains for compatibility in an optional libpcap build and is slated for removal.
+- The experimental [`inject-run`](docs/en/inject-run.md) adds hooks after map, helper and kernel-function calls in selected XDP, tc, cgroup_skb or netfilter programs while an unmodified loader loads them. It runs on Linux x86-64.
 
 [Documentation site](https://profile.takemio.net/bpf-ninja/) · [Documentation / ドキュメント](docs/README.md) · [日本語の導入](docs/ja/getting-started.md) · [Examples](docs/en/examples/capture-recipes.md)
 
@@ -37,8 +37,8 @@ cd bpf-ninja
 make build
 ```
 
-The default release archive, `bpf-ninja_<version>_linux_x86_64.tar.gz`, is statically linked, needs no libpcap, and is the one the installer selects.
-The legacy `--cbpf` filters need the `_enable_libpcap` archive from the same release, which needs the libpcap runtime.
+The default release archive, `bpf-ninja_<version>_linux_x86_64.tar.gz`, is statically linked, needs no libpcap, and is the archive the installer selects.
+The legacy `--cbpf` filters need the `_enable_libpcap` archive from the same release, which requires the libpcap runtime.
 [Quick start and requirements](docs/en/getting-started.md) has the build details.
 
 ## Quick start
@@ -94,7 +94,7 @@ The Japanese pages are listed in [docs/ja/README.md](docs/ja/README.md).
 - Linux kernel 5.8 or later with BTF (`/sys/kernel/btf/vmlinux`)
 - Root privileges
 - Go 1.25 or later to build. Release binaries do not need Go.
-- For the optional `enable_libpcap` build only: libpcap at run time, and a C compiler and libpcap-dev to build from source
+- For the optional `enable_libpcap` build only: libpcap at runtime, plus a C compiler and libpcap-dev to build from source
 
 Some features need a newer kernel or a program already loaded.
 [Requirements for capturing packets](docs/en/getting-started.md#requirements-for-capturing-packets) has the table for each feature.
@@ -113,7 +113,7 @@ Some features need a newer kernel or a program already loaded.
 bpf-ninja's design was inspired by the following projects:
 
 - [xdp-dump](https://github.com/xdp-project/xdp-tools/blob/main/xdp-dump/README.org) (xdp-tools): the fentry/fexit trampoline approach for tracing XDP programs
-- [xdpcap](https://github.com/cloudflare/xdpcap) (Cloudflare): tcpdump filter compilation via cBPF→eBPF ([cbpfc](https://github.com/cloudflare/cbpfc)), and the overall architecture of capturing XDP packets to pcap
+- [xdpcap](https://github.com/cloudflare/xdpcap) (Cloudflare): tcpdump filter compilation via cBPF→eBPF ([cbpfc](https://github.com/cloudflare/cbpfc)), and the overall architecture for capturing XDP packets into pcap
 
 ## License
 
