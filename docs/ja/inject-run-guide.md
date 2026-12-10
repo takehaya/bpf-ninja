@@ -268,7 +268,7 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 - 既製のルールは呼び出しのある名前付き map をすべて挙げます。プログラムが呼ぶ操作はそれぞれ `op:any` として挙げます。entry と、hook を付けられるすべての呼び出し先も挙げます。プログラムに tail call があれば、それも指定します。
 - 観測を減らすには `maps`、`ops`、`calls` から名前を消すか、`entry` や `tail_calls` を消します。
 - 個々の呼び出しまで絞るには [`sites`](#一覧から-site-を選ぶ) を使います。
-- 一致したロードのたびに、`inject-run` はまず試行ロードで各関数のスタック下限を求めます。詳細は [stack の床を知る](inject-reference.md#stack-の床を知る) を参照してください。
+- 一致したロードのたびに、`inject-run` はまず試行ロードで各関数のスタック下限を求めます。詳細は [スタック下限を知る](inject-reference.md#スタック下限を知る) を参照してください。
 - stderr には injection ごとに 1 行が出ます。たとえば `inject-run: program "xdp_ingress": injected hook "ninja_sessions" (lookup map "sessions", site pc 6), tracee fd 9` です。ルールがスキップした site があると、hook の並びの後ろ、`tracee fd` の前に、その site と理由が入ります。[hooks file](inject-reference.md#hooks-file-を読む) にも同じ内容が載ります。
 - `calls` に書いた名前がそのロードの helper でもカーネル関数でもない場合、たとえば綴りを誤った場合は、その名前に site はありません。injection の行に `; skipped call "NAME" (Calls name "NAME" is neither a helper nor a kernel function of this load)` が付き、hooks ファイルの `skipped_calls` に載ります。ほかに hook を付けるものが残らないときは、ロードを書き換えず、`no call site is instrumented (N skipped); Calls names that are neither a helper nor a kernel function of this load: "NAME"` を出します。
 - ロードを書き換えられないとき、`inject-run` は原因とともに `injection skipped` を出し、元のプログラムをロードさせます。詳細は [kernel が書き換えを拒否したときの動作を知る](#kernel-が書き換えを拒否したときの動作を知る) を参照してください。
@@ -369,7 +369,7 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 - `maps` に名前のない map の呼び出しをスキップします。理由は `map not selected by Maps` です。
 - hook のない種類の map の呼び出しをスキップします。
 - hook の名前が 127 byte を超える site をスキップします。
-- 退避用の slot が関数のスタック下限の下に収まらない site をスキップします。ただし [wrapper](inject-reference.md#stack-の床を知る) が slot を持てる場合は対象になります。
+- 退避用の slot が関数のスタック下限の下に収まらない site をスキップします。ただし [wrapper](inject-reference.md#スタック下限を知る) が slot を持てる場合は対象になります。
 - 書き換え後のプログラムがカーネルの call chain のスタック上限を超える原因になる site をスキップします。
 
 スタック上限を超えるときに外す順序は決まっています。

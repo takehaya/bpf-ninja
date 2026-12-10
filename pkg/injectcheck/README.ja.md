@@ -63,16 +63,16 @@ caller は `inject.BuildLookupTargets` を使うか、同じ情報を plan か�
 
 | 名前 | 形式 | 検査する内容 |
 | --- | --- | --- |
-| P1 | 入口の context spill、任意の entry/dispatch hook と R1 復元 | スロット、dispatch 引数、hook 宛先、復元の一致 |
-| P1b | site を持つ同期 callback の入口での context load | plan が指名した register を通る load と、entry 下限と `arg` から導いた offset、store の完全一致。関数辺はここに入り、分岐は飛ばす。元の参照から premise を導き直す |
-| P1c | map helper 前の callee-frame context 初期化と、context を受け渡す関数の入口での store、その関数への各 call 直前の load | 初期化では、plan が指名した R6-R9 からの store、または audit 済み slot から R0 を介した load と context store の完全一致。context を受け渡す関数では、premise の register を関数の context slot へ保存する store の完全一致。関数辺はここに入り、分岐は飛ばす。`saved` でなければ、元の各 call の直前に caller の context slot からその register へ読む load の完全一致。call への分岐はここに着地する。元命令から premise を導き直す |
-| P2 | lookup/per-CPU lookup の spill と条件付き observer postlude | 結果分岐 1 個、経路ごとに 1 回の call（分岐先を含め最大 2 個）、plan の結果経路別宛先、R1 context、generic/dispatch の R3-R5 の由来と順序、値コピー対、全経路での 64-bit R0 復元 |
-| P3 | map update/delete の spill と observer postlude | helper 引数 spill、任意の符号付き結果分岐、plan の結果別宛先、R1 context、generic/dispatch の R3-R5 の由来と順序、1 回の call、64-bit R0 復元 |
-| P4 | tail call 前の spill と失敗時の postlude | helper 引数と宛先の保存、plan の hook、R1 context、dispatch の R4/R5 の由来、local または入口 frame での context 初期化 |
-| P5 | queue/stack の push/pop/peek の spill と observer postlude | helper ごとの spill、plan の結果別宛先、R1 context、generic/dispatch の R3-R5 の由来と順序、1 回の hook、64-bit R0 復元 |
-| P6 | `ldxw R2, [R0+offset]` の後の u32 hook | 保存・call・復元の 6 命令、u32 hook 本体、元の継続位置での R1/R3–R5 の死 |
-| P8 | helper を wrapper 関数へ移した lookup site（`Certificate.Wrappers`） | 計画どおりの ctx を R4 へ読む 1 命令の prelude、wrapper と site の 1 対 1、結果経路ごとの計画した宛先と `Args` から組み立てた本体との完全一致（hit 先と miss 先のどちらの配置も可） |
-| P7 | observer 関数 | no-op return、u32 XOR return、または許可された context/pointer 読み出しとゼロ return です。store と call を拒否します |
+| P1 | 入口の context spill、任意の entry/dispatch hook と R1 復元 | スロット、dispatch 引数、hook 宛先、復元の一致を検査します。 |
+| P1b | site を持つ同期 callback の入口での context load | plan が指名した register を通る load と、entry 下限と `arg` から導いた offset、store の完全一致を検査します。関数辺はここに入り、分岐は飛ばします。元の参照から premise を導き直します。 |
+| P1c | map helper 前の callee-frame context 初期化と、context を受け渡す関数の入口での store、その関数への各 call 直前の load | 初期化では、plan が指名した R6-R9 からの store、または audit 済み slot から R0 を介した load と context store の完全一致を検査します。context を受け渡す関数では、premise の register を関数の context slot へ保存する store の完全一致を検査します。関数辺はここに入り、分岐は飛ばします。`saved` でなければ、元の各 call の直前に caller の context slot からその register へ読む load の完全一致を検査します。call への分岐はここに着地します。元命令から premise を導き直します。 |
+| P2 | lookup/per-CPU lookup の spill と条件付き observer postlude | 結果分岐 1 個、経路ごとに 1 回の call（分岐先を含め最大 2 個）、plan の結果経路別宛先、R1 context、generic/dispatch の R3-R5 の由来と順序、値コピー対、全経路での 64-bit R0 復元を検査します。 |
+| P3 | map update/delete の spill と observer postlude | helper 引数 spill、任意の符号付き結果分岐、plan の結果別宛先、R1 context、generic/dispatch の R3-R5 の由来と順序、1 回の call、64-bit R0 復元を検査します。 |
+| P4 | tail call 前の spill と失敗時の postlude | helper 引数と宛先の保存、plan の hook、R1 context、dispatch の R4/R5 の由来、local または入口 frame での context 初期化を検査します。 |
+| P5 | queue/stack の push/pop/peek の spill と observer postlude | helper ごとの spill、plan の結果別宛先、R1 context、generic/dispatch の R3-R5 の由来と順序、1 回の hook、64-bit R0 復元を検査します。 |
+| P6 | `ldxw R2, [R0+offset]` の後の u32 hook | 保存・call・復元の 6 命令、u32 hook 本体、元の継続位置での R1/R3–R5 の死を検査します。 |
+| P8 | helper を wrapper 関数へ移した lookup site（`Certificate.Wrappers`） | 計画どおりの ctx を R4 へ読む 1 命令の prelude、wrapper と site の 1 対 1、結果経路ごとの計画した宛先と `Args` から組み立てた本体との完全一致を検査します。hit 先と miss 先のどちらを先に置く配置も受け付けます。 |
+| P7 | observer 関数 | no-op return、u32 XOR return、または許可された context/pointer 読み出しとゼロ return です。store と call を拒否します。 |
 
 スタックスロットの定義は変換器の実装から独立しています。
 以下では、命令を所有する関数のスタック下限を 8 byte 単位で切り下げた値を `f` と書きます。

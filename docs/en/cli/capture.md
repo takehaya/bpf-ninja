@@ -55,7 +55,7 @@ Each hook kind has its own caveats.
 - Specify a tc target with `-p ID`. There is no option that looks up a tc program from an interface.
 - In tc, the kernel moves the outer VLAN tag into skb metadata before it runs the program. For how to write filters on the tag, and for `--tc-vlan-reinsert`, see [VLAN tags in tc](../dsl-usage.md#vlan-tags-in-tc).
 - At a cgroup-skb target, the packet starts at the network header (L3) and has no Ethernet header. Start the filter expression with `ipv4/...` or `ipv6/...`. An expression that starts with `eth/...` prints a warning and reads the wrong offsets. The pcap-ng link type is LINKTYPE_RAW, and Wireshark and tcpdump tell IPv4 from IPv6 by the leading version field.
-- netfilter targets need Linux 6.4 or later, and you specify them with `-p ID`. There is no option that looks up a netfilter program; check the ID with `bpftool prog show`. The target is a program that a bpf_link attached to an `NF_INET_*` hook. As with cgroup-skb, the packet starts at L3. You can filter the exit verdict with `where action == NF_DROP` or `where action == NF_ACCEPT`. The kernel limits the return value of a netfilter BPF program to these two, so they cover every verdict.
+- A netfilter target needs Linux 6.4 or later, and you specify it with `-p ID`. There is no option that looks up a netfilter program; check the ID with `bpftool prog show`. The target is a program that a bpf_link attached to an `NF_INET_*` hook. As with cgroup-skb, the packet starts at L3. You can filter the exit verdict with `where action == NF_DROP` or `where action == NF_ACCEPT`. The kernel limits the return value of a netfilter BPF program to these two, so they cover every verdict.
 
 ```bash
 # cgroup-skb: the packet starts at the IP header

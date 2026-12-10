@@ -55,7 +55,7 @@ quantifier     ::= '?' | '+' | '*' | '{' INT '}' | '{' INT ',' INT? '}'
 predicate は quantifier より前に書きます。`vlan[tci==100]+` は受け付けますが、`vlan+[tci==100]` は構文エラーです。1 つの layer に書ける `[...]` は 1 つだけで、複数の条件は `[a==1, b==2]` のようにカンマで並べます。
 
 resolver / codegen が強制する制約は次のとおりです。
-- Alternation の alt 数は 2-4 で、先頭 layer には置けず、quantifier も付けられません。各 alt には親からの Field dispatch が必須で、NoCheck は使えません。ネストした group は平坦化（flatten）され、ヘッダサイズは alt 間で異なっていても構いません。
+- Alternation の alt 数は 2-4 で、先頭 layer には置けず、quantifier も付けられません。各 alt には親からの Field dispatch が必須で、NoCheck は使えません。ネストした group は平坦化 (flatten) され、ヘッダサイズは alt 間で異なっていても構いません。
 - `?` / `*` は親 dispatch を peek できないため、最初の layer に置けません。
 - ラベルは 1 protocol あたり最大 2 個です。
 
@@ -230,7 +230,7 @@ capture-spec   ::= 'all'
 - `absolute N` は先頭から固定の N バイトをキャプチャします。chain shape に依存せず、quantifier の制約もありません。
 
 制約は次のとおりです。
-- 量化 layer（`?`/`+`/`*`/`{n,m}`）を含む filter の `headers (+N)?` / `<label_or_proto> (+N)?` は、量化 layer が最大数マッチしたときの長さを上限としてキャプチャします。layer が少ないパケットでは、その分だけ余分にキャプチャされます。詳しくは [`dsl-usage.md`](./dsl-usage.md) のキャプチャの節を参照してください。
+- 量化 layer (`?`/`+`/`*`/`{n,m}`) を含む filter の `headers (+N)?` / `<label_or_proto> (+N)?` は、量化 layer が最大数マッチしたときの長さを上限としてキャプチャします。layer が少ないパケットでは、その分だけ余分にキャプチャされます。詳しくは [`dsl-usage.md`](./dsl-usage.md) のキャプチャの節を参照してください。
 - キャプチャごとの `where` は filter 全体の `where` と AND で合成されます。
 - `absolute` はキャプチャ内の文脈依存キーワードです。label 名が `absolute` と衝突する稀なケースでは、`absolute+0` で label としての解釈を強制できます。
 
@@ -250,7 +250,7 @@ extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* body skipped; th
 |---|---|---|
 | `file` | `vocab/p4lite/parser.go::Parse` | (proto ファイル全体) |
 
-拒否キーワード（`vocab/p4lite/lexer.go::rejectedKeywords`）は `action`、`table`、`control`、`apply` です。`extern` はどの名前でも受理されますが、本体は opaque-skip され、vocab loader は宣言を読みません。parser block の中でインスタンス化できる extern は `ParserCounter` だけです。`ParserCounter` は mechanism 8 に対応します。
+拒否キーワード (`vocab/p4lite/lexer.go::rejectedKeywords`) は `action`、`table`、`control`、`apply` です。`extern` はどの名前でも受理されますが、本体は opaque-skip され、vocab loader は宣言を読みません。parser block の中でインスタンス化できる extern は `ParserCounter` だけです。`ParserCounter` は mechanism 8 に対応します。
 
 ### 2.2 Header
 
@@ -402,7 +402,7 @@ DSL の `layer-chain` は文法上 root を制約しませんが、動作上の�
 
 例外は次のとおりです。
 
-- cgroup-skb と netfilter のターゲットではパケットが network header（L3）から始まるため、`ipv4/...` / `ipv6/...` 起点が正しい chain です。`eth` 起点は逆に warning になり、誤った offset を読みます。
+- cgroup-skb と netfilter のターゲットではパケットが network header (L3) から始まるため、`ipv4/...` / `ipv6/...` 起点が正しい chain です。`eth` 起点は逆に warning になり、誤った offset を読みます。
 - vocab の学習目的で、独自の testing として特定の protocol だけ codegen を確認したいときは、短い chain も有効です。
 
 XDP と tc では、root が `eth` 以外の短い chain は resolver で warning が出ますが、compile は通ります。cgroup-skb と netfilter では、root が `ipv4` と `ipv6` 以外のときに warning が出ます。

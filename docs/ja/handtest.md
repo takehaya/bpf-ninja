@@ -16,8 +16,8 @@
 - bpf2bpf call と tail call の共存をサポートする Linux kernel 6.x 以上
 - root 権限
 - clang、bpftool、tcpdump、ip (iproute2)、ping (iputils)、awk、`-P` 対応の GNU grep
-- C コンパイラと libpcap の開発用ファイル、および実行時ライブラリ。cgo が既定で使うコンパイラは gcc で、Debian/Ubuntu での開発用ファイルは `libpcap-dev` です。
-- `enable_libpcap` を有効にしたビルド。1.5 節で legacy の `--cbpf` を使うために必要です。
+- C コンパイラ (cgo の既定は gcc)、libpcap の開発用ファイル (Debian/Ubuntu では `libpcap-dev`) とその実行時ライブラリ
+- 1.5 節で legacy の `--cbpf` を使うための、`enable_libpcap` を有効にしたビルド
 
 ## 0. ビルドする
 

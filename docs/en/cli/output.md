@@ -111,7 +111,7 @@ bpf-ninja merge --base out.pcap --fexit  # for shards captured with --mode exit
 
 ### When a write fails
 
-- If a write, flush, or close fails, the process exits with a non-zero exit code. It never writes a merged file from incomplete shards and reports success.
+- If a write, flush or close fails, the process exits with a non-zero exit code. It never writes a merged file from incomplete shards and reports success.
 - The original shards are kept for investigation and data recovery.
 - If the shards are intact and only creating the merged file failed, you can retry the merge with `bpf-ninja merge --base` after the capture stops. Under `--finalize-on-del`, the capture also retries a failed merge on the next sweep.
 - `merge` continues when a shard is missing, but it reports an error if an existing shard is corrupt or truncated.

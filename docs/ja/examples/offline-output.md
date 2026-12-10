@@ -17,7 +17,7 @@ tcpdump -n -r converted.pcapng
 ```
 
 - `convert` は処理した件数を stderr に表示します。
-- `convert` は入力のファイルを順に書き出します。複数の CPU のファイルを渡すと、出力の packet は CPU ごとにまとまり、全体では時刻順に並びません。
+- `convert` は入力のファイルを順に書き出します。複数の CPU のファイルを渡すと、出力のパケットは CPU ごとにまとまり、全体では時刻順に並びません。
 - raw ファイルの形式は、先頭 16 バイトの magic で判別できます。`--raw-dump` が書くのは `XNINJA-RAW-V3` で始まる V3 形式で、record ごとの 32 バイトの metadata に元のパケット長が入っています。
 - metadata が 28 バイトの V2 形式も読めます。V2 は元のパケット長を持たないため、元の長さは captured length と同じ値になります。
 - metadata が 20 バイトの V1 形式は読めません。`convert` は、`converting` と入力のパスの後に `raw dump is format V1 (20-byte record metadata); this build reads V2 and V3 — convert it with bpf-ninja 0.25 or earlier` を続けたエラーを出して失敗します。

@@ -185,7 +185,7 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も、同じ処�
 | `CopyReadOnly` | `BPF_F_RDONLY_PROG` の map の value を stack にコピーし、typed hook に渡します |
 | `StaticUntrusted` | untrusted になる hook を static にします |
 | `HookName` | hook の名前、または接頭辞です。127 byte までの C の識別子です |
-| `Stack` | `StackAudit` です。下の [stack の床と spill slot を決める](#stack-の床と-spill-slot-を決める) で説明します |
+| `Stack` | `StackAudit` です。下の [スタック下限と spill slot を決める](#スタック下限と-spill-slot-を決める) で説明します |
 | `Drop` | `SitePC` をキー、理由を値とする map です。指定した site を skip として記録します。`map` で明示した lookup は拒否します |
 
 ELF の経路では、`ELFSHA256` と `ProgramName` も必要です。
@@ -361,7 +361,7 @@ miss、update、delete、push、pop、peek の hook は、key と value が通�
 ルールで `static_untrusted` を指定すればその形を使い、指定しなければ global 関数の `arg:untrusted` を受け付けるかを probe で 1 回だけ確かめます。
 詳細は [pkg/syscallhook がロードを横取りする仕組み](syscallhook-supervisor.md#1-回の-bpf_prog_load-を処理する) にあります。
 
-## stack の床と spill slot を決める
+## スタック下限と spill slot を決める
 
 hook のために予約する stack の slot は、関数ごとのスタック下限より下に並びます。
 図[-@fig:inject-frame-layout]は、site を持つ関数の frame と、wrapper を使う場合の違いを示します。

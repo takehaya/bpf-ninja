@@ -81,7 +81,7 @@ The SIGINT handler is registered when the capture loop starts (right after the `
 No summary line is printed either, so from the outside it looks as if the program started and captured not a single packet.
 
 The cliff in the table above follows from this mechanism.
-The position of the cliff (between 1.14 Mpps and 1.42 Mpps in this configuration) is not a capture-capacity limit; it is the load threshold above which grace periods no longer let setup finish within the measurement window.
+The position of the cliff (between 1.14 Mpps and 1.42 Mpps in this configuration) is not a capture-capacity limit. It is the load threshold above which grace periods no longer let setup finish within the measurement window.
 In fact, moving the target XDP program onto fewer cores, easing the softirq saturation, pushed the cliff beyond 1.42 Mpps.
 And when attach completed without load and the same 1.70 Mpps was then applied, 21 million packets were captured in 15 seconds.
 The read path had been able to handle this rate all along.

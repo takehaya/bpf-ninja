@@ -168,7 +168,7 @@ The probe runs once per run, and later loads reuse its result.
 `rewriteLoad` does the following inside `guard`, which turns a panic into an error:
 
 1. `listing` lists the map calls and call sites and works out their labels and the fingerprint. The rule's `sites` builds `Drop` from this listing; a load whose listing fingerprint differs from the one the `sites` entries were copied from gets no hooks.
-2. `supplyMapTypes` fills in the types of maps without BTF from the `map_btf` ELF file. It changes only the hook metadata, never a live map: it refuses a live map that already has BTF, a map whose type, sizes, or flags differ from the ELF's, and, through `CheckSuppliedMapTypes`, a type that is not data or that contains a special field.
+2. `supplyMapTypes` fills in the types of maps without BTF from the `map_btf` ELF file. It changes only the hook metadata, never a live map. It refuses a live map that already has BTF, a map whose type, sizes, or flags differ from the ELF's, and, through `CheckSuppliedMapTypes`, a type that is not data or that contains a special field.
 3. It builds a `LookupRequestRaw` from the rule and sets the floors, the hook form, and `MissFirst`.
 4. `injectcheck.Label` labels the original instructions.
 5. `TransformLookupRawGuarded` rewrites. The tail call probe is also called from here.

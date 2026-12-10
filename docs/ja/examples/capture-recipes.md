@@ -37,7 +37,7 @@ sudo bash scripts/test/docs-capture.sh
 | DSL 不一致 | `eth/ipv4/tcp[dport==80]` | ping の後にスクリプトが SIGTERM で停止し、サマリーと pcap は 0 件です。 |
 | legacy 一致 | `--cbpf 'icmp'`、`-c 3` | ICMP が 3 件になります。 |
 | raw-dump | 同じ ICMP 式、`-c 3`、`--raw-dump` | `convert` の後に pcap が 3 件になります。 |
-| set 更新 | [runtime set](runtime-sets.md) | 同じキャプチャ中の del と add を反映して 6 件になります。 |
+| set 更新 | [実行中の set を更新する](runtime-sets.md) | 同じキャプチャ中の del と add を反映して 6 件になります。 |
 | tag finalize | `eth/ipv4/icmp[type in @types]`、`--set`、`--split-by-tag`、`--finalize-on-del`、同じ set の tag 7 | entry を削除した後に、合算された tag のファイル `tag.7.pcap` から 3 件を読み取れ、`merge --base` の後も同じ 3 件になります。 |
 
 起動が成功したかどうかは、経過時間ではなく `capturing (...)...` の表示で判定します。

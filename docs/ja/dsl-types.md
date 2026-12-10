@@ -2,7 +2,7 @@
 
 DSL filter 式の型、リテラル、暗黙変換、演算、値域チェック、型エラー、実装範囲を定める言語仕様です。resolver はこの規則に従って式を検査し、規則に反する式を型エラーとして拒否します。型としては正しくても、codegen が命令を生成しない形があり、その範囲は §9 にまとめています。
 
-`dsl-grammar.md` は parser が受理する表記（具象構文）を、本書は型と演算の規則を、[`dsl-semantics.md`](./dsl-semantics.md) は抽象構文、型付け規則、操作的意味論を扱います。関係は概ね EBNF (concrete) → AST (abstract syntax) → 型付け規則 → 操作的意味論という対応です。コンパイラの実装は `dsl-internals.md` に、vocab の書き方は `dsl-vocab-authoring.md` にあります。節の番号は 2 つの文書を通しで振っており、§11 以降は `dsl-semantics.md` にあります。
+`dsl-grammar.md` は parser が受理する表記 (具象構文) を、本書は型と演算の規則を、[`dsl-semantics.md`](./dsl-semantics.md) は抽象構文、型付け規則、操作的意味論を扱います。関係は概ね EBNF (concrete) → AST (abstract syntax) → 型付け規則 → 操作的意味論という対応です。コンパイラの実装は `dsl-internals.md` に、vocab の書き方は `dsl-vocab-authoring.md` にあります。節の番号は 2 つの文書を通しで振っており、§11 以降は `dsl-semantics.md` にあります。
 
 ## 目次
 
@@ -33,7 +33,7 @@ Part II は [`dsl-semantics.md`](./dsl-semantics.md) にあります。
 
 ### 1.1 動機
 
-DSL は parser / resolver / codegen の 3 段で構成されます。resolver は、フィールドが declare されているか、dispatch を解決できるかといった構造の検査に加えて、値の型と幅を検査します。本書はすべての式に明示的な型と型変換（coercion）ルールを与え、resolver はこの規則に反する式を `static reject` します。規則は次のような式を扱います。
+DSL は parser / resolver / codegen の 3 段で構成されます。resolver は、フィールドが declare されているか、dispatch を解決できるかといった構造の検査に加えて、値の型と幅を検査します。本書はすべての式に明示的な型と型変換 (coercion) ルールを与え、resolver はこの規則に反する式を `static reject` します。規則は次のような式を扱います。
 
 - bracket predicate `[dport == 99999]` と where 算術 `tcp.dport > 99999` は、99999 が 16bit の field に収まらないので、どちらも拒否します (§7)。
 - `tcp.dport == ipv4.ttl` (16bit と 8bit) のような異幅の比較は、短い方を zero-extend して広い方の幅で比べます (§5.2)。
@@ -382,7 +382,7 @@ DSL には明示的な cast 構文がありません。`(bit<32>) tcp.dport` の
 
 結果型は `Int<max(N, M)>` です。この幅はリテラルの fit check (§7.3) に使うだけで、値はこの幅では巻き戻りません。64 bit までの算術はオペランドの宣言幅にかかわらず 64 bit で計算し、巻き戻るのは 2^64 を超えたときだけです。64 bit を超える field を含む `+` `-` は 2^128 で巻き戻ります (§13.9)。
 
-具象構文における結合の強さ（precedence）は次のとおりです。
+具象構文における結合の強さ (precedence) は次のとおりです。
 
 | precedence | 演算子 |
 |---|---|
@@ -631,7 +631,7 @@ arith - on two field operands (LHS bit<16>, RHS bit<16>) likely underflows: RHS 
 ```
 
 検出パターンは偽陽性を避けるため保守的で、次のとおりです。
-- `field + field` / `field * field`（両オペランドが field の加算と乗算）
+- `field + field` / `field * field` (両オペランドが field の加算と乗算)
 - `field - field` で RHS の field 幅が LHS の field 幅以上のパターン
 
 `field + const` などの一般パターンは通過します。
@@ -649,14 +649,14 @@ eth/ipv6[traffic_class[0:6] == 46]/tcp              # compile できる
 eth/ipv4/udp/geneve[ovn.ingress_port == 7]          # compile できる
 ```
 
-bracket predicate の `has` にも codegen は対応していません。フラグはビット単位の `&` で検査します（§6.1）。
+bracket predicate の `has` にも codegen は対応していません。フラグはビット単位の `&` で検査します (§6.1)。
 
 ```
 eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
 eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compile できる
 ```
 
-codegen は 3 バイトと 6 バイトの field を整数として読みません。6 バイトの MAC は、MAC リテラルとの比較なら書けます。`where` では `==` / `!=`、bracket では順序比較も使えます。`where` で MAC の算術や、MAC と整数リテラルや別の field との比較を書くと `ErrNotImplemented` になります。3 バイトの field（`vxlan.vni`、`geneve.vni`、`nsh.spi`）は bracket でも `where` でもそのままでは読めないので、field 全体を指す bit-slice で書きます。
+codegen は 3 バイトと 6 バイトの field を整数として読みません。6 バイトの MAC は、MAC リテラルとの比較なら書けます。`where` では `==` / `!=`、bracket では順序比較も使えます。`where` で MAC の算術や、MAC と整数リテラルや別の field との比較を書くと `ErrNotImplemented` になります。3 バイトの field (`vxlan.vni`、`geneve.vni`、`nsh.spi`) は bracket でも `where` でもそのままでは読めないので、field 全体を指す bit-slice で書きます。
 
 ```
 eth where eth.src + 1 == eth.dst                    # ErrNotImplemented
@@ -677,15 +677,15 @@ bracket predicate の整数リテラルは 64 bit まで比べられます。`tc
 | 操作 | N ≤ 64 | 64 < N ≤ 128 |
 |---|---|---|
 | `==`, `!=` | ○ single load | ○ dual load |
-| `<`, `≤`, `>`, `≥` | ○ | ○ bracket と where-arith の両方で使えます（`emitOrderedWireCmp`、`genArithCompare128` の ordered branch）。レジスタペアを上位から辞書式に比べます。 |
+| `<`, `≤`, `>`, `≥` | ○ | ○ bracket と where-arith の両方で使えます (`emitOrderedWireCmp`、`genArithCompare128` の ordered branch)。レジスタペアを上位から辞書式に比べます。 |
 | `+`, `-` | ○ | ○ where 経路で、`field op const` と `field op field` の両方に対応します。キャリー / ボローはスタックを経由して渡します。 |
 | `*` | ○ | × D-035 のとおり、型エラーです。bit-slice で書きます。 |
 | `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | ○ | × D-035 のとおり、型エラーです。bit-slice か CIDR リテラルで書きます。 |
 | bit-slice `field[lo:hi]` | ○ 任意の bit 範囲を single LDX + bswap + shift+mask で読みます。9 バイトにまたがるときは LDX を 2 回使います。 | ○ 端点がバイト境界に揃っているときに限り cmp できます。resolver が AND/OR-chain に desugar します。 |
 
-上の表の × は型エラー（resolver が拒否）です。型としては well-typed でも、codegen が命令を生成していない形（65〜127 bit の slice）は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術（`srv6.segments[i].addr`）は primary field と同じに扱います。64 bit 以下の部分式（幅の狭い field、64 bit までの slice、`tcp.dport * 2`）は 64 bit で計算されます。zero-extend された値が 128 bit のオペランドに加わります。たとえば `ipv6.src + tcp.dport` です。
+上の表の × は型エラー (resolver が拒否) です。型としては well-typed でも、codegen が命令を生成していない形 (65〜127 bit の slice) は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術 (`srv6.segments[i].addr`) は primary field と同じに扱います。64 bit 以下の部分式 (幅の狭い field、64 bit までの slice、`tcp.dport * 2`) は 64 bit で計算されます。zero-extend された値が 128 bit のオペランドに加わります。たとえば `ipv6.src + tcp.dport` です。
 
-Literal narrow（§4.1 / §7.3）では、負数を 2 の補数で uint64 化したものを含む整数リテラルは、codegen が最終的に emit する直前に、対象 field の幅 N でマスクされます。`tcp.dport == -1` ⇒ 比較即値 = `0xffff`（Int<16> narrow）となります。比較には、こうして得た field 幅のビットパターンを使います。int32 の即値に収まる値は即値で比べ、収まらない値はレジスタに置いて比べます。実装は bracket predicate 用（`codegen/predicate.go::emitIntPredicate`）と where arith cmp 用（`codegen/where.go::genArithWithBits`、対象ビットは両オペランドの field 最大幅から計算）の 2 箇所です。二項演算のオペランドになっているリテラルは、比較全体の幅ではなく隣のオペランドの幅で fit-check され、その幅に narrow されます。隣もリテラルだけなら、D-009 のとおり 64 bit です。`ipv4.ttl + 300 == tcp.dport` は 300 が `Int<8>` に収まらないので型エラー、`tcp.seq == tcp.dport + -1` の `-1` は `0xffff` です。
+Literal narrow (§4.1 / §7.3) では、負数を 2 の補数で uint64 化したものを含む整数リテラルは、codegen が最終的に emit する直前に、対象 field の幅 N でマスクされます。`tcp.dport == -1` ⇒ 比較即値 = `0xffff` (Int<16> narrow) となります。比較には、こうして得た field 幅のビットパターンを使います。int32 の即値に収まる値は即値で比べ、収まらない値はレジスタに置いて比べます。実装は bracket predicate 用 (`codegen/predicate.go::emitIntPredicate`) と where arith cmp 用 (`codegen/where.go::genArithWithBits`、対象ビットは両オペランドの field 最大幅から計算) の 2 箇所です。二項演算のオペランドになっているリテラルは、比較全体の幅ではなく隣のオペランドの幅で fit-check され、その幅に narrow されます。隣もリテラルだけなら、D-009 のとおり 64 bit です。`ipv4.ttl + 300 == tcp.dport` は 300 が `Int<8>` に収まらないので型エラー、`tcp.seq == tcp.dport + -1` の `-1` は `0xffff` です。
 
 ## 10. 関連ドキュメント
 
