@@ -15,7 +15,7 @@ For adding hooks at load time with the experimental `inject-run`, see [Add hooks
 
 - Linux kernel 6.x or later (bpf2bpf call + tail call coexistence support)
 - Root privileges
-- clang, bpftool, tcpdump
+- clang, bpftool, tcpdump, ip (iproute2), ping (iputils), awk, and GNU grep with `-P` support
 - A C compiler (cgo uses gcc by default), libpcap development files (Debian/Ubuntu: `libpcap-dev`) and its runtime
 - An `enable_libpcap` build, because section 1.5 exercises legacy `--cbpf` filters
 
@@ -93,6 +93,8 @@ Expected: ICMP packets are captured.
 sudo ./bpf-ninja -i vtest0 --mode exit -v | tcpdump -n -r -
 ```
 
+After `capturing (...)...` appears, send ping from terminal 2 as in section 1.3.
+
 Expected: ICMP packets are captured.
 
 ### 1.5 With filters
@@ -152,8 +154,7 @@ cat > /tmp/xdp_subfunc.c << 'EOF'
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 
-#define ETH_P_IP     0x0800
-#define IPPROTO_ICMP 1
+#define ETH_P_IP 0x0800
 
 struct ethhdr {
     unsigned char h_dest[6];
@@ -197,9 +198,8 @@ int parse_headers(struct xdp_md *ctx) {
 /* global __noinline: verified independently by the verifier */
 __attribute__((noinline))
 int classify_packet(struct xdp_md *ctx) {
-    int proto = parse_headers(ctx);
-    if (proto == IPPROTO_ICMP)
-        return 2; /* XDP_PASS */
+    volatile int proto = parse_headers(ctx);
+    (void)proto;
     return 2; /* XDP_PASS */
 }
 
@@ -253,6 +253,8 @@ BTF functions in program (id=XXXX):
 ```
 
 ### 2.4 fentry on `classify_packet` (global)
+
+For sections 2.4 through 2.6, wait for `capturing (...)...`, send ping from terminal 2 as in section 1.3, then stop with Ctrl-C.
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func classify_packet -v | tcpdump -n -r -
@@ -313,8 +315,7 @@ cat > /tmp/xdp_tc_subfunc.c << 'EOF'
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 
-#define ETH_P_IP     0x0800
-#define IPPROTO_ICMP 1
+#define ETH_P_IP 0x0800
 
 struct ethhdr {
     unsigned char h_dest[6];
@@ -365,9 +366,8 @@ int parse_headers(struct xdp_md *ctx) {
 /* global __noinline */
 __attribute__((noinline))
 int classify_packet(struct xdp_md *ctx) {
-    int proto = parse_headers(ctx);
-    if (proto == IPPROTO_ICMP)
-        return 2;
+    volatile int proto = parse_headers(ctx);
+    (void)proto;
     return 2;
 }
 
@@ -446,11 +446,27 @@ sudo ./bpf-ninja -i vtest0 --list-progs --list-maps
 
 ### 3.4 List the leaf's subfunctions
 
+Run sections 3.4 through 3.7 in the same shell where you set `$LEAF_ID` in section 3.2, or replace `$LEAF_ID` with the printed ID.
+
 ```bash
 sudo ./bpf-ninja -p $LEAF_ID --list-funcs
 ```
 
+Expected output, with the function order depending on the compiler:
+
+```
+BTF functions in program (id=YYYY):
+  classify_packet                          [global] present
+  parse_headers                            [static] present
+  xdp_leaf                                 [global] present
+  xdp_dispatcher                           [global] absent_from_loaded_func_info
+```
+
+`xdp_dispatcher` appears as `absent_from_loaded_func_info` because both programs share the object's BTF.
+
 ### 3.5 fentry on a subfunction (does it fire through a tail call)
+
+For sections 3.5 and 3.6, wait for `capturing (...)...`, send ping from terminal 2 as in section 1.3, then stop with Ctrl-C.
 
 ```bash
 sudo ./bpf-ninja -p $LEAF_ID --func classify_packet -v | tcpdump -n -r -
@@ -494,7 +510,7 @@ sudo ip netns delete nstest 2>/dev/null
 ## Part 4: Argument filters with `--arg-filter`
 
 Filter based on the values of function arguments specified with `--func`.
-Only integer parameters (excluding the first xdp_md pointer) are supported.
+This part tests integer parameters, excluding the first `xdp_md` context pointer. For pointer arguments and struct members, see [Filter on arguments and members](arg-member-filter.md).
 Entry functions with filterable integer parameters also support these options without `--func`; this fixture's entry has only `ctx`.
 
 ### 4.1 Create the test program
@@ -573,6 +589,8 @@ Expected: An error containing `--list-params requires --func or an entry functio
 
 ### 4.5 Exact match filter (match)
 
+For sections 4.5 through 4.10, run each command separately, wait for `capturing (...)...`, send ping from terminal 2 as in section 1.3, then stop with Ctrl-C and inspect the shutdown summary.
+
 ```bash
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=42" -v | tcpdump -n -r -
 ```
@@ -586,7 +604,7 @@ sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=99" -v 
 ```
 
 Expected: `0 packets captured`.
-For this and the following argument-filter cases, run each command separately, send ping after capture starts, then stop with Ctrl-C and inspect the shutdown summary as in section 1.5.
+As in section 1.5, stop with Ctrl-C after sending ping and check the shutdown summary.
 
 ### 4.7 Range filter
 

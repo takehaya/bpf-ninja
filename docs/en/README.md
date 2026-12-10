@@ -5,7 +5,7 @@ It attaches fentry and fexit to XDP, tc, cgroup-skb and netfilter programs witho
 You select packets with Kunai, a filter DSL.
 Conditions can also refer to the headers inside a tunnel.
 On an interface that has no XDP program, bpf-ninja itself becomes the XDP program.
-The experimental `inject-run` feature adds hooks to programs as a loader loads them, so that you can observe their map, helper and kernel-function calls.
+The experimental `inject-run` feature, available on Linux x86-64 only, adds hooks to programs as a loader loads them, so that you can observe their map, helper and kernel-function calls.
 
 ## Choose where to start
 

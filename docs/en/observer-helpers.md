@@ -1,7 +1,7 @@
 # Helpers that generated observers may call
 
 bpf-ninja generates fentry and fexit programs for capture and for `--arg-echo`.
-Before it loads one, `checkObserverHelpers` in [observer_helpers.go](../../internal/program/observer_helpers.go) checks every call in its instructions against a list of allowed helpers.
+Before it loads one, `checkObserverHelpers` in [observer_helpers.go](../../internal/program/observer_helpers.go) checks every call in its instructions, other than a BPF-to-BPF call, against a list of allowed helpers.
 This page lists those helpers, says what the check rules out and what it does not, and shows what to change when a generator needs another helper.
 
 ## Where the check runs
@@ -9,7 +9,7 @@ This page lists those helpers, says what the check rules out and what it does no
 `tryAttachTracingProbe` runs the check before it loads a tracing program.
 Every tracing program that bpf-ninja attaches goes through it:
 
-- the capture programs of `--mode entry` and `--mode exit`, including gated capture, recording and the observers that capture attaches to reloaded programs
+- the capture programs of `--mode entry` and `--mode exit`, including gated capture, recording and the observers that capture attaches to [reloaded programs](inject-hook-capture.md#follow-a-hook-across-reloads)
 - the `--arg-echo` program
 
 The check covers the generated callback subprograms too, because they are part of the same instructions.
@@ -24,7 +24,7 @@ Native XDP capture with `--mode xdp` loads an XDP program, not a tracing observe
 |---|---|
 | `bpf_map_lookup_elem` | Read filters, gates, counters, scratch storage and ring shards from the observer's maps |
 | `bpf_probe_read_kernel` | Copy packet, context or argument bytes into memory the observer owns |
-| `bpf_ktime_get_ns`, `bpf_jiffies64`, `bpf_get_smp_processor_id` | Take timestamps, detect stale gated frames and select a shard |
+| `bpf_ktime_get_ns`, `bpf_jiffies64`, `bpf_get_smp_processor_id` | Take timestamps, detect stale gated frames and select a shard, in that order |
 | `bpf_get_func_arg`, `bpf_get_func_ret` | Read the arguments and the return value from the trampoline |
 | `bpf_loop` | Run the bounded callbacks that the DSL compiler generates |
 | `bpf_ringbuf_reserve`, `bpf_ringbuf_query`, `bpf_ringbuf_submit`, `bpf_ringbuf_discard` | Reserve output, compute the batched wake-up flag, and release records in the observer's rings |

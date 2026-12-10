@@ -46,22 +46,22 @@ Each layer is a lowercase protocol name defined in the vocabulary. The bundled v
 | Name | Use | Notes |
 |---|---|---|
 | `eth` | Ethernet II | DIX format, 14 bytes |
-| `ipv4`, `ipv6` | L3 |
-| `tcp`, `udp` | L4 |
-| `icmp`, `icmp6` | Usable for type/code filters |
-| `vlan`, `qinq` | 802.1Q / 802.1ad |
-| `cw` | EoMPLS control word |
-| `mpls` | Label stack (details below) |
-| `gre`, `vxlan`, `geneve` | Encapsulation |
+| `ipv4`, `ipv6` | L3 | |
+| `tcp`, `udp` | L4 | |
+| `icmp`, `icmp6` | Usable for type/code filters | |
+| `vlan`, `qinq` | 802.1Q / 802.1ad | |
+| `cw` | EoMPLS control word | |
+| `mpls` | Label stack (details below) | |
+| `gre`, `vxlan`, `geneve` | Encapsulation | |
 | `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). What follows is encrypted, so end the chain at `esp` |
-| `gtp` | GTP-U (fixed 8 B, plus an optional 4 B selected by the E/S/PN flags, plus a list of extension headers) |
-| `srv6` | SRH (fixed 8 B plus the segment list). The segment list is accessible as an aux header stack, `srv6.segments[N]` |
-| `pfcp` | PFCP (UDP 8805). After the fixed 4 B, the S flag selects an aux header in node form (`pfcp.node`, 4 B) or session form (`pfcp.sess`, 12 B with the SEID). IEs are not parsed |
-| `sctp` | SCTP. The 12 B common header and the header of the first chunk (`sctp.chunk`, 4 B). Later chunks are not read |
-| `arp` | ARP for IPv4 (28 B, ethertype 0x0806 after eth / vlan / qinq). Rejected unless hlen = 6 and plen = 4. htype and ptype are not checked |
-| `nsh` | NSH (8 B of base and service path header). For MD type 1, the 16 B context can be read as `nsh.md1`. For MD type 2, the TLVs are skipped by length. next_proto leads to ipv4 / ipv6 / eth / mpls |
-| `erspan` | ERSPAN type II (protocol type 0x88BE) and type III (0x22EB) over GRE. Type I is not covered, because the GRE sequence-number bit is required. After the common 4 B, the version selects `erspan.v2` (4 B) or `erspan.v3` (8 B; the O bit skips the 8 B platform subheader). Type III handles only Ethernet payloads with FT = 0 |
-| `igmp` | The common 8 B of IGMP v2 / v3 (`type`, `max_resp_code`, `checksum`, `group`). In a v3 report, `max_resp_code` is read as the Flags. The group records of a v3 report and the extension of a v3 query are not read |
+| `gtp` | GTP-U (fixed 8 B, plus an optional 4 B selected by the E/S/PN flags, plus a list of extension headers) | |
+| `srv6` | SRH (fixed 8 B plus the segment list). The segment list is accessible as an aux header stack, `srv6.segments[N]` | |
+| `pfcp` | PFCP (UDP 8805). After the fixed 4 B, the S flag selects an aux header in node form (`pfcp.node`, 4 B) or session form (`pfcp.sess`, 12 B with the SEID). IEs are not parsed | |
+| `sctp` | SCTP. The 12 B common header and the header of the first chunk (`sctp.chunk`, 4 B). Later chunks are not read | |
+| `arp` | ARP for IPv4 (28 B, ethertype 0x0806 after eth / vlan / qinq). Rejected unless hlen = 6 and plen = 4. htype and ptype are not checked | |
+| `nsh` | NSH (8 B of base and service path header). For MD type 1, the 16 B context can be read as `nsh.md1`. For MD type 2, the TLVs are skipped by length. next_proto leads to ipv4 / ipv6 / eth / mpls | |
+| `erspan` | ERSPAN type II (protocol type 0x88BE) and type III (0x22EB) over GRE. Type I is not covered, because the GRE sequence-number bit is required. After the common 4 B, the version selects `erspan.v2` (4 B) or `erspan.v3` (8 B; the O bit skips the 8 B platform subheader). Type III handles only Ethernet payloads with FT = 0 | |
+| `igmp` | The common 8 B of IGMP v2 / v3 (`type`, `max_resp_code`, `checksum`, `group`). In a v3 report, `max_resp_code` is read as the Flags. The group records of a v3 report and the extension of a v3 query are not read | |
 
 ### Quantifier
 
@@ -74,7 +74,7 @@ A quantifier follows a layer and expresses consecutive occurrences.
 | `+` | 1 or more times. A fixed-length layer is expanded with bpf_loop; a parser-machine layer with a self edge (ipv4, ipv6) expands its parser once per instance, up to `<PROTO>_MAX_DEPTH` instances (8 for ipv4, 4 for ipv6) |
 | `*` | 0 or more times (skipped by a peek at the start). The bound is the same as for `+` |
 | `{n}` | Exactly n times (static unroll, equivalent to `{n,n}`. `{1,1}` ≡ `1` is proved in Lean for protocols without a chain-end signal: `spec/lean/Kunai/Laws.lean: one_eq_range_layer`. For mpls, `{1,1}` also requires the end of the stack) |
-| `{n,m}` | n to m times. A fixed-length layer is statically unrolled for m≤4 and uses bpf_loop above that. A parser-machine layer with a self edge (ipv4, ipv6) accepts m≤8, and the parser runs once per instance. To refer to that layer in `where`, give it an `@label`, which points to the last header that matched |
+| `{n,m}` | n to m times. A fixed-length layer is statically unrolled for m≤4 and uses bpf_loop above that. A parser-machine layer with a self edge (ipv4, ipv6) accepts m≤8, and the parser runs once per instance. `<PROTO>_MAX_DEPTH` does not limit this explicit m; it bounds only `+`, `*` and `{n,}`. To refer to that layer in `where`, give it an `@label`, which points to the last header that matched |
 | `{n,}` | n or more times. The bound is the same as for `+`, and an expression whose n exceeds `<PROTO>_MAX_DEPTH` is a type error |
 
 Some examples:
@@ -169,7 +169,7 @@ eth/ipv6/srv6/tcp where srv6.segments[1].addr[64:128] == 2
 
 A 16-byte aux field such as a segment can be read as a 64-bit value with a `[0:64]` or `[64:128]` slice, like the primary `ipv6.dst[64:128]`. This works with static and dynamic indexes alike, and also inside a bracket predicate. You can compare it with a value of up to 64 bits, as in `srv6[segments[1].addr[0:64] == 0xfc00000000000000]`.
 
-IPv4 / IPv6 / MAC address literals and CIDRs are compared with the width after slicing. You can compare the lower 32 bits of an IPv6 address with an IPv4 literal, as in `ipv6.dst[96:128] == 10.0.0.1` or `ipv6.dst[96:128] == 10.0.0.0/8`. Conversely, `ipv6.dst[64:128] == fc00::2` compares a 64-bit slice with a 128-bit literal and is a type error. A slice compared with an address literal must start and end on byte boundaries.
+IPv4 / IPv6 / MAC address literals and CIDRs are compared with the width after slicing. You can compare the lower 32 bits of an IPv6 address with an IPv4 literal, as in `ipv6.dst[96:128] == 10.0.0.1` or `ipv6.dst[96:128] == 10.0.0.0/8`. Conversely, `ipv6.dst[64:128] == fc00::2` compares a 64-bit slice with a 128-bit literal and is a type error. A slice that does not start or end on a byte boundary can also be compared with an IPv4 or MAC literal or an IPv4 CIDR. It is read as a number, as in `ipv6.dst[92:124] == 10.0.0.1`.
 
 Arithmetic nesting is limited to 16 levels in the MVP. Beyond that, it is `ErrNotImplemented`. The limit is the constant `maxArithDepth`. When both sides of a comparison are 16 levels deep, it is also `ErrNotImplemented`, because there is no room to save one of the values. Inside `Bool == Bool`, saving the outer truth value takes one level each time, so the limit is lower by that much. `Bool == Bool` itself nests up to 11 levels.
 
@@ -236,7 +236,7 @@ The second term holds only when `gtp.exts[0]` is 4 bytes.
 
 The `gtp` parser (`pkg/kunai/protocols/gtp.p4`) reads the fourth byte of each extension as `next_ext`, whatever its length, and that value also decides whether it moves on to the next extension. In TS 29.281 the Next Extension Header Type is the last byte of the extension, so after an extension longer than 4 bytes the correspondence above no longer holds. The walk either stops before the real chain ends or reads into the inner packet as if it were an extension, so the layers after `gtp` are not read from the right position. A filter with layers after `gtp` may not match that packet whatever its conditions. `gtp.exts` holds at most 9 extensions. A filter with layers after `gtp` never matches, whatever its conditions, a packet with 10 or more extensions or a packet whose extension list goes past the first 512 bytes. In a filter that ends at `gtp`, the tenth and later extensions are not in `gtp.exts`.
 
-When one filter looks at two or more kinds of TCP option, write every condition that reads an option field in the form `<option>.<field> == <constant>`. Put these conditions in a bracket, or as terms of the outermost `and` of the `where` clause. Other terms of the `where` clause, such as `tcp.dport == 80`, `ipv4.ttl == 64` and `options.valid`, can be mixed in freely as long as they do not read options. If you write a constant that does not fit the field with `int<128>(n)`, the filter matches no packet. Mixing in a condition that reads an option with `!=`, an ordered comparison, `in` or `.exists`, or inside `or` or `not`, is `ErrNotImplemented`. An option `==` in the bracket of a layer that may be absent, such as `tcp?` or an alternation member, also compiles. In a packet where the layer is absent, the condition is not evaluated, as with any other bracket.
+When one filter looks at two or more kinds of TCP option, write every condition that reads an option field in the form `<option>.<field> == <constant>`. Put these conditions in a bracket, or as terms of the outermost `and` of the `where` clause. Other terms of the `where` clause, such as `tcp.dport == 80`, `ipv4.ttl == 64` and `options.valid`, can be mixed in freely as long as they do not read options. If you write a constant that does not fit the field with `int<128>(n)`, the filter compiles and matches no packet. The same constant written as a plain integer literal is a type error. Mixing in a condition that reads an option with `!=`, an ordered comparison, `in` or `.exists`, or inside `or` or `not`, is `ErrNotImplemented`. An option `==` in the bracket of a layer that may be absent, such as `tcp?` or an alternation member, also compiles. In a packet where the layer is absent, the condition is not evaluated, as with any other bracket.
 
 ```
 eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7                     # compiles
@@ -333,13 +333,13 @@ The MVP has these limits:
 
 #### The snaplen trade-off
 
-Without a `capture` clause, the filter is treated as sugar for `capture all` and captures the full packet by default. It falls back to the host's `DefaultCapLen=1500`, the equivalent of `-s 0` in libpcap / tcpdump. This design favors tcpdump-compatible behavior: writing `tcp where dport==443` captures the payload too.
+Without a `capture` clause, the filter is treated as sugar for `capture all`. It falls back to the host's `DefaultCapLen=1500`: a packet of up to 1500 bytes is captured in full, and a longer packet is cut at 1500 bytes. This design favors tcpdump-compatible behavior: writing `tcp where dport==443` captures the payload too.
 
 For high-rate captures (around 1 Mpps and above), where you want to shrink the ringbuf reservation to raise throughput, write `capture headers` or `headers+N` explicitly.
 
 | Expression | ringbuf reservation | Use |
 |---|---|---|
-| `tcp where dport==443` (implicit `capture all`) | 1500 B | Like tcpdump; keeps the full payload |
+| `tcp where dport==443` (implicit `capture all`) | 1500 B | Like tcpdump; keeps the payload within the first 1500 B |
 | `tcp where dport==443 capture headers` | 54 B | High rate; header analysis only |
 | `tcp where dport==443 capture headers+64` | 118 B | Headers plus the first 64 B of L7 |
 | `--snaplen N` (CLI override) | N B | Clamps all of the above to N |

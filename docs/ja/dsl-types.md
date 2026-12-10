@@ -127,7 +127,7 @@ field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusi
 |---|---|---|
 | `ipv6.src[0:32]` | `Int<32>` | IPv6 アドレスの先頭 4 octets (= `/32` prefix を数値化) |
 | `ipv6.src[96:128]` | `Int<32>` | 末尾 4 octets (IPv6 → IPv4 互換アドレス検査などに) |
-| `ipv6.src[64:128]` | `Int<64>` | 下位半分 (subnet identifier + interface ID) |
+| `ipv6.src[64:128]` | `Int<64>` | 下位半分です。prefix が /64 なら interface ID に当たります。 |
 | `ipv4.dst[0:8]` | `Int<8>` | IPv4 アドレスの最上位 octet (Class A の network 番号など) |
 | `ipv6.traffic_class[0:6]` | `Int<6>` | IPv6 の DSCP です。traffic_class は header の bit 4 から始まるので、header の bit 4..10 を読みます。 |
 
@@ -266,7 +266,7 @@ parser-time 制約は次のとおりです。
 
 - prefix は AF ごとの範囲内 (`/0`〜`/32` または `/0`〜`/128`) に収まる必要があります。
 - host bits 非ゼロは reject します。たとえば `10.0.0.5/24` は reject し、`10.0.0.0/24` を要求します。
-  - エラーメッセージでは `network would be 10.0.0.0/24` + `(suggestion: 10.0.0.5/32 for the single host)` のように誘導します。
+  - エラーメッセージは `network would be 10.0.0.0/24` と示し、`(suggestion: 10.0.0.0/24 for the subnet, or 10.0.0.5/32 for the single host)` のように 2 つの書き方を提案します。メッセージ全体は §8.5 にあります。
 - 全アドレスに match する `/0` と、host match の `/32` / `/128` は許容します。
 
 型は `CIDR4` / `CIDR6` です。
@@ -360,7 +360,7 @@ Bool 要求文脈は次のとおりです。
 | 式 | 解釈 |
 |---|---|
 | `where mpls.s` | `mpls.s != 0` (Int<1> → Bool) |
-| `where ipv4.ttl` | `ipv4.ttl != 0` (実質 always true、tautology だが型 OK) |
+| `where ipv4.ttl` | `ipv4.ttl != 0` です。ほぼ常に真ですが、型は正しいです。 |
 | `where tcp.dport - 80` | `(tcp.dport - 80) != 0` ≡ `tcp.dport != 80` |
 | `where 0` | `false` (literal-Bool fold) |
 | `where 1` | `true` (literal-Bool fold) |
@@ -656,7 +656,7 @@ eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
 eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compile できる
 ```
 
-codegen は 3 byte と 6 byte の field を整数として読みません。6 byte の MAC は、MAC リテラルとの比較なら書けます。`where` では `==` / `!=`、bracket では順序比較も使えます。MAC の算術と、整数リテラルや別の field との比較は `where` に書けません。3 byte の field (`vxlan.vni`、`geneve.vni`、`nsh.spi`) は bracket でも `where` でもそのままは読めないので、field 全体を指す bit-slice で書きます。
+codegen は 3 byte と 6 byte の field を整数として読みません。6 byte の MAC は、MAC リテラルとの比較なら書けます。`where` では `==` / `!=`、bracket では順序比較も使えます。`where` で MAC の算術や、MAC と整数リテラルや別の field との比較を書くと `ErrNotImplemented` になります。3 byte の field (`vxlan.vni`、`geneve.vni`、`nsh.spi`) は bracket でも `where` でもそのままは読めないので、field 全体を指す bit-slice で書きます。
 
 ```
 eth where eth.src + 1 == eth.dst                    # ErrNotImplemented
@@ -683,7 +683,7 @@ bracket predicate の整数リテラルは 64 bit まで比べられます。`tc
 | `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | ○ | × D-035 のとおり、型エラーです。bit slice か CIDR literal で書きます。 |
 | bit-slice `field[lo:hi]` | ○ 任意の bit 範囲を single LDX + bswap + shift+mask で読みます。9 byte にまたがるときは LDX を 2 回使います。 | ○ 端点が byte-aligned のときに限り cmp できます。resolver が AND/OR-chain に desugar します。 |
 
-表の × は型エラー (resolver が拒否) です。型としては well-typed でも codegen が配線していない形 (65〜127 bit の slice) は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術 (`srv6.segments[i].addr`) は primary field と同じに扱います。64 bit 以下の部分式 (幅の狭い field、64 bit までの slice、`tcp.dport * 2`) は 64 bit で計算されます。zero-extend された値が 128 bit の operand に加わります。たとえば `ipv6.src + tcp.dport` です。
+上の表の × は型エラー (resolver が拒否) です。型としては well-typed でも codegen が配線していない形 (65〜127 bit の slice) は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術 (`srv6.segments[i].addr`) は primary field と同じに扱います。64 bit 以下の部分式 (幅の狭い field、64 bit までの slice、`tcp.dport * 2`) は 64 bit で計算されます。zero-extend された値が 128 bit の operand に加わります。たとえば `ipv6.src + tcp.dport` です。
 
 Literal narrow (§4.1 / §7.3) では、負数を 2's complement で uint64 化したものを含む整数リテラルを、codegen の最終 emit 直前に対象 field の幅 N でマスクします。`tcp.dport == -1` ⇒ 比較 immediate = `0xffff` (Int<16> narrow) となります。比較に使うのは、こうして得た field 幅の bit パターンです。int32 の immediate に収まる値は immediate で比べます。収まらない値は register に置いて比べます。実装は 2 箇所です。bracket predicate 用は `codegen/predicate.go::emitIntPredicate` です。where arith cmp 用は `codegen/where.go::genArithWithBits` で、target bits は両 operand の field 最大幅から計算します。二項演算の operand になっているリテラルは、比較全体の幅ではなく隣の operand の幅で fit-check され、その幅に narrow されます。隣もリテラルだけなら、D-009 のとおり 64 bit です。`ipv4.ttl + 300 == tcp.dport` は 300 が `Int<8>` に収まらないので型エラーです。`tcp.seq == tcp.dport + -1` の `-1` は `0xffff` です。
 

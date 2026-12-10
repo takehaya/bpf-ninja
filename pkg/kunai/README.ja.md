@@ -11,9 +11,9 @@
 
 `kunai` は、一行のパケットフィルタ DSL を target-portable な eBPF 命令列にコンパイルする小さな Go ライブラリです。プロトコルヘッダの記述には P4 風の vocabulary ファイルを使います。
 
-[bpf-ninja](https://github.com/takehaya/bpf-ninja) から切り出されたライブラリで、bpf-ninja のデフォルト DSL フィルタモードの実体です。ただしパッケージ自体は自己完結しており、public surface に XDP 固有の依存はありません。連続したパケットバイト列のウィンドウを見せられるホストであれば、tracing、fentry/fexit、tc、userspace BPF のどれにでも組み込めます。
+[bpf-ninja](https://github.com/takehaya/bpf-ninja) から切り出されたライブラリで、bpf-ninja のデフォルト DSL フィルタモードの実体です。コアの `pkg/kunai` パッケージ自体は自己完結しており、XDP 固有の依存を持ちません。XDP 向けの adapter は別個のサブパッケージ `host/xdp` に分けてあります。連続したパケットバイト列のウィンドウを見せられるホストであれば、tracing、fentry/fexit、tc、userspace BPF のどれにでも組み込めます。
 
-> ステータスは pre-1.0 です。public API は `Compile` 1 つと小さいものの、surface が安定するまでは変わる可能性があります。1.0 までは minor バージョン間で breaking change が起こり得ます。
+> ステータスは pre-1.0 です。public API は `Compile` を中心に、ABI 型、help 関数、host adapter などの小さな範囲に収めています。一覧は後述のバージョニングと安定性にあります。surface が安定するまでは変わる可能性があり、1.0 までは minor バージョン間で breaking change が起こり得ます。
 
 ## 何をするか
 
@@ -31,7 +31,7 @@ eth/ipv4/tcp where tcp.options.MSS.value == 1460                        # TCP op
 すると以下が返ります。
 
 - main eBPF 命令列です。`R2` に accept なら `1`、reject なら `0` を書き込みます。
-- bpf2bpf callback subprogram です。chain quantifier の `+`/`*`/`{n,m}` が `bpf_loop` に lower されるときに内部で使われます。無ければ空です。
+- bpf2bpf callback subprogram です。固定長 layer に付けた `+`/`*`/`{n,m>4}` の quantifier、parser machine の self-loop、`staticAuxCap` を超える `any`/`all` の walk が `bpf_loop` に lower されるときに内部で使われます。無ければ空です。
 - `CaptureInfo` です。各パケットのうち何バイトを perf-buffer / ring-buffer 出力に渡すべきかを示します。
 - `Extractions` と `Warnings` です。前者は `field in @set` 述語のためにフィルタが stack slot へ書き出したフィールドの一覧です。後者は非致命的なコンパイル時の注意です。
 
@@ -88,13 +88,13 @@ XDP fentry/fexit attach と perf-event capture を含む完全な動作例は、
 
 ## アーキテクチャ
 
-パイプラインは `expr → AST → IR → asm.Instructions` です。AST は手書きの再帰下降パーサが構築します。IR は vocab 解決済みの layer instance を保持し、すべてのフィールド参照を具体的な `*vocab.ProtocolSpec` にバインドします。codegen は IR を [cilium/ebpf](https://github.com/cilium/ebpf) の `asm.Instructions` に lower します。各 layer 境界で verifier-safe な bounds check を emit します。固定長 layer の `+`、`*`、`{n,m>4}` と parser machine の self-loop は bpf2bpf subprogram への `bpf_loop` 呼び出しに落ちるため、Linux 5.17 以上が必要です。可変長 layer の繰り返し (`ipv4+`、`ipv6*`) は bpf_loop の chain ではなく `MAX_DEPTH` 個の parser machine に展開します。各 machine の option や拡張ヘッダの walk は引き続き bpf_loop を使うので、その部分の 5.17 要件は変わりません。predicate codegen は BPF_END 系の byte-swap を使うので、6.6 で入った BSWAP 命令 `0xd7` には依存しません。CI は `vimto` で 6.1 / 6.6 / 6.12 / 6.15 / 6.18 / 7.0 / 7.1 / 7.2 / 7.3-rc4 の matrix を検証します。quantifier も parser machine の self-loop も含まない chain なら、さらに古い kernel でも動きます。
+パイプラインは `expr → AST → IR → asm.Instructions` です。AST は手書きの再帰下降パーサが構築します。IR は vocab 解決済みの layer instance を保持し、すべてのフィールド参照を具体的な `*vocab.ProtocolSpec` にバインドします。codegen は IR を [cilium/ebpf](https://github.com/cilium/ebpf) の `asm.Instructions` に lower します。各 layer 境界で verifier-safe な bounds check を emit します。固定長 layer に付けた `+`、`*`、`{n,m>4}` の quantifier と parser machine の self-loop は bpf2bpf subprogram への `bpf_loop` 呼び出しに落ちるため、Linux 5.17 以上が必要です。可変長 layer の繰り返し (`ipv4+`、`ipv6*`) は bpf_loop の chain ではなく `MAX_DEPTH` 個の parser machine に展開します。各 machine の option や拡張ヘッダの walk は引き続き bpf_loop を使うので、その部分の 5.17 要件は変わりません。predicate codegen は BPF_END 系の byte-swap を使うので、6.6 で入った BSWAP 命令 `0xd7` には依存しません。CI は `vimto` で 6.1 / 6.6 / 6.12 / 6.15 / 6.18 / 7.0 / 7.1 / 7.2 / 7.3-rc4 の matrix を検証します。quantifier も parser machine の self-loop も含まない chain なら、さらに古い kernel でも動きます。
 
 formal な EBNF は [`docs/ja/dsl-grammar.md`](https://github.com/takehaya/bpf-ninja/blob/main/docs/ja/dsl-grammar.md) にあります。コード側のエントリポイントは、compile pipeline と ABI を記述した `pkg/kunai/codegen/codegen.go`、P4-16 strict subset パーサの `pkg/kunai/vocab/p4lite/`、そして可変長 header codegen を担う `pkg/kunai/codegen/` の `parser_state.go` / `parser_trail.go` / `parser_select.go` / `parser_loop.go` の 4 ファイルです。4 ファイルへの分割はレビューしやすさのためです。
 
 ## API
 
-public surface は意図的に最小です。サブパッケージは export されていますが semi-internal 扱いです。`Compile` の戻り値の型付けと、実行時に独自 vocabulary ファイルを与える用途のために公開しているだけで、プログラミングインタフェースとしての利用は想定していません。
+public surface は意図的に小さく保っています。公開 API に含めるのは `kunai` のコンパイル関数と help 関数、`codegen` / `lexer` / `resolve` の ABI 型とエラー型、`host/` 以下の adapter パッケージで、一覧は後述のバージョニングと安定性にあります。それ以外の `ast`、`ir`、`parser`、`vocab` などのサブパッケージは export されていますが semi-internal 扱いで、内部の段の型付けや実行時に独自 vocabulary ファイルを与える用途のために公開しており、一般のプログラミングインタフェースとしての利用は想定していません。
 
 ```go
 // kunai
@@ -153,9 +153,9 @@ type CaptureInfo struct {
 }
 ```
 
-`MaxCapLen` は、ホストが ringbuf に確保しパケットからコピーすべき payload バイト数です。非ゼロの値は明示的な `capture` 節に由来します。たとえば `capture headers` は 54 B、`capture headers+64` は 118 B、`capture absolute 96` は 96 B になります。DSL に `capture` 節が無い場合は 0 のままで、ホストは自身のデフォルトに fallback します。bpf-ninja は libpcap / tcpdump の全パケット挙動に合わせて `DefaultCapLen = 1500` を使います。節の省略は `capture all` の糖衣です。ringbuf 確保量を絞って throughput を稼ぎたい場合は、`capture headers` で明示的に opt-in するか、ホスト CLI の `--snaplen` で縮めます。
+`MaxCapLen` は、ホストが ringbuf に確保しパケットからコピーすべき payload バイト数です。非ゼロの値は明示的な `capture` 節に由来します。たとえば `eth/ipv4/tcp` では `capture headers` が 54 B、`capture headers+64` が 118 B、`capture absolute 96` が 96 B になります。DSL に `capture` 節が無い場合は 0 のままで、ホストは自身のデフォルトに fallback します。bpf-ninja は `DefaultCapLen = 1500` を使い、1500 byte までのフレームは全体を取得し、それより長いフレームは 1500 byte で切り詰めます。節の省略は `capture all` の糖衣です。ringbuf 確保量を絞って throughput を稼ぎたい場合は、`capture headers` で明示的に opt-in するか、ホスト CLI の `--snaplen` で縮めます。
 
-`FilterMinPrefix` は、コンパイル済みフィルタがパケットから読む最大バイトオフセットです。chain の自然なヘッダ prefix 長と、マージ済み where 節の最右フィールド末尾を合成した値になります。tracing ホストの LoadEntry / LoadExit はこれを使って per-CPU scratch map への `bpf_probe_read_kernel` の読み取り量を決めます。`eth/vlan[tci==100]` のようにすべての layer が固定長のフィルタは 18 B だけを読み、保守的な `ScratchBufSize` 分のコピーを避けられます。0 は解析を断念したことを意味し、ホストは scratch 全読みに fallback します。quantifier の付いた layer があるとき、値は 0 になります。実行時に位置が決まる layer や、parser machine か flag で決まる optional field を持つ layer があるときも 0 になります。同梱の `ipv4`、`ipv6`、`tcp` は parser machine を持つので、`eth/ipv4/tcp where tcp.dport == 443` の値は 0 です。`FilterMinPrefix` は `MaxCapLen` から独立です。scratch 読みの最適化は、ユーザーが `capture headers` で ringbuf 側の最適化に opt-in したかどうかに関わらず常に効きます。
+`FilterMinPrefix` は、コンパイル済みフィルタがパケットから読む最大バイトオフセットです。chain の自然なヘッダ prefix 長と、マージ済み where 節の最右フィールド末尾を合成した値になります。bpf-ninja の tracing ホスト (`internal/program/program.go` の `filterScanLen`) はこれを使って per-CPU scratch map への `bpf_probe_read_kernel` の読み取り量を決めます。`eth/vlan[tci==100]` のようにすべての layer が固定長のフィルタは 18 B だけを読み、保守的な `ScratchBufSize` 分のコピーを避けられます。0 は解析を断念したことを意味し、ホストは scratch 全読みに fallback します。quantifier の付いた layer があるとき、値は 0 になります。実行時に位置が決まる layer や、parser machine か flag で決まる optional field を持つ layer があるときも 0 になります。同梱の `ipv4`、`ipv6`、`tcp` は parser machine を持つので、`eth/ipv4/tcp where tcp.dport == 443` の値は 0 です。`FilterMinPrefix` は `MaxCapLen` から独立です。scratch 読みの最適化は、ユーザーが `capture headers` で ringbuf 側の最適化に opt-in したかどうかに関わらず常に効きます。
 
 ホストは `Capabilities` 値を構築して、kunai を自分の BPF attach point に接続します。kunai コアはホスト固有の helper を持たず、canonical adapter は [`host/`](./host/) 以下のサブパッケージにあります。現在は `host/xdp`、`host/tc`、`host/cgroupskb`、`host/netfilter` の 4 つです。XDP fexit の場合は次のように書きます。
 

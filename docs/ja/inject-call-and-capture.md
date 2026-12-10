@@ -38,7 +38,7 @@ rule file の基本と、hook 付きでロードする手順は [inject-run で�
   "hook": "obs"}]
 ```
 
-`calls` には、プログラムが結果を使っている helper と kernel 関数の名前を書きます。
+`calls` には、呼び出しを観測したい helper と kernel 関数の名前を書きます。
 kernel 関数は kfunc とも呼びます。
 プログラムが呼んでいる呼び出し先には、名前ごとに 1 つの hook `HOOK_<name>` が付き、その呼び出しのたびに直後で動きます。
 hook は呼び出しの結果を `ret` として受け取ります。
@@ -205,7 +205,7 @@ sudo bpf-ninja -p <ID> --func obs_bpf_xdp_metadata_rx_vlan_tag --arg-filter 'ret
 - これらの kernel 関数が buffer に書き込むのは、0 を返したときだけです。呼び出しが失敗して `ret` が 0 でないとき、`arg[0]` にあるのは呼び出し前にプログラムの buffer にあった値であり、kernel から得た値ではありません。`ret==0` の条件と一緒に読んでください。
 - プログラムは、device に bind してロードする必要があります。これらの kernel 関数は、`prog_ifindex` と `BPF_F_XDP_DEV_BOUND_ONLY` の指定を要求します。試行ロードも同じ device に bind します。
 - hardware offload 用にロードしたプログラムには hook が付きません。`prog_ifindex` を指定し、この flag を付けないロードがこれに当たります。
-- 値の buffer がプログラム自身の stack にないとき、`arg` は型のない `const void *` になり、`arg->bytes[N]` で読みます。
+- 値の buffer がプログラム自身の stack にないとき、`arg` は型のない `const void *` になり、`arg->bytes[i]` で読みます。
 
 ## pointer の結果の先にある field を読む
 
@@ -220,7 +220,7 @@ sudo bpf-ninja -p <ID> --func obs_bpf_xdp_ct_lookup --arg-filter 'ret->status==1
 
 - lookup が見つからなかった場合のように `ret` が NULL のとき、member の条件は不成立になります。
 - `ret_type` がないとき、`ret` は NULL との比較にだけ使えます。
-- 結果だけを受け取る call hook は引数を受け取りません。引数を取得できるのは、表に行のある呼び出し先だけです。
+- `ctx`、`site`、`ret` だけを受け取る call hook には `arg` がありません。`arg` を受け取るのは、このページの表で `arg` を持つ呼び出し先だけです。
 
 型が付く呼び出し先と、この読み取りの規則は [呼び出しフックが返すポインターの先を読む](arg-member-filter.md#呼び出しフックが返すポインターの先を読む) にあります。
 

@@ -31,7 +31,7 @@ Write the entry and exit expressions for the packet as it is at each point.
 - The entry expression is evaluated on the packet as the program received it.
 - The exit expression is evaluated on the packet after the program finished with it, and on the verdict (`where action == ...`).
   Write it for the layout after any decapsulation or rewriting.
-  In the example above the outer UDP is removed, so at exit the inner Ethernet header comes first.
+  In the example above the program removes the outer Ethernet, IPv4 and UDP headers together with the tunnel header after them, so at exit the inner Ethernet header comes first.
 
 ## Choose the records to emit
 
@@ -39,7 +39,7 @@ Write the entry and exit expressions for the packet as it is at each point.
 
 | Value | Records written |
 |---|---|
-| `both` (default) | The entry and exit images as one pair. They carry the same id and the same verdict |
+| `both` (default) | The entry and exit images as one pair. They carry the same id and the same verdict, because the entry record is written only after the verdict at exit is known |
 | `entry` | Only the entry image |
 | `exit` | Only the exit image. The entry stage only leaves a mark, so this is the lightest |
 
@@ -55,7 +55,7 @@ With the following combinations and environments, a gated capture cannot be used
 - The same `--mode` cannot be given twice.
 - On a PREEMPT_RT kernel, bpf-ninja prints a warning at startup. Records of a pair can be lost.
 - An empty entry expression holds every packet, so bpf-ninja prints a warning. With `--emit exit` there is no warning.
-- For a program that uses tail calls (such as the inline decapsulation of Cilium or Katran), kernels 7.0 to 7.2.5 reject the second attach.
+- For a program that uses tail calls (such as the inline decapsulation of Cilium or Katran), kernels 7.0 up to and including 7.2.5 reject the second attach.
   After the failed attach the trampoline can be corrupted and the machine can panic, so bpf-ninja does not try the attach; it prints an explanation and stops. The problem is CVE-2026-92485 and is fixed in 7.2.6 and 7.3-rc1.
   bpf-ninja also stops when it cannot read the kernel version.
   On an affected kernel, use one `--mode` at a time or use a fixed kernel.
@@ -71,6 +71,7 @@ Runs that could not be held are counted and show up in the capture status.
 - If the target program re-enters the same function, for example through `bpf_clone_redirect`, each nesting depth uses its own area.
   The outer and inner runs are each written as their own pair.
 - Each CPU has 10 levels of scratch area, which covers the transmit nesting limit the kernel allows.
+  Re-entry through `bpf_clone_redirect` goes through a transmit, and the kernel allows at most 9 nested runs below the outer one, so 10 levels hold them all.
   A deeper run is not held and is counted in `hold_depth_overflow`.
 - If another attach rewrites the trampoline and a probe is skipped, the run is counted in `hold_overwrite` or `hold_unpaired`.
   If the depth count goes wrong, the next run counts again from the start and is counted in `hold_depth_resync`.
@@ -93,6 +94,7 @@ To match entry records with exit records, use an output that keeps `epb_packetid
   It contains no kernel address.
 - The record metadata of raw-dump (`--raw-dump`) is 32 bytes, with the packet id at offset 20 and the original packet length at offset 28.
   For the raw-dump format and its conversion, see [Convert saved output](../examples/offline-output.md).
+  Every field of the metadata is listed in [Read the RawSample layout](../capture-datapath.md#read-the-rawsample-layout).
 - The `path.pcap` merged at stop, a pcap-ng produced by `merge`, and a pcap-ng produced from raw-dump by `convert` have no `epb_packetid`.
   When you need to match entry and exit, use the stream to standard output, the per-CPU shards or raw-dump.
 

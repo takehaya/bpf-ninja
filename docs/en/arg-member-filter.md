@@ -78,7 +78,7 @@ An example of the output is in [Try the smallest example](#try-the-smallest-exam
 To filter on a value behind a pointer argument, list the members first.
 Member filters and echo, `[0]` reads of scalar pointers, NULL comparisons of pointers and set keys built from members need the `bpf_get_func_arg` helper, available in upstream Linux 5.17 and later.
 These features are tested on 6.1 and later in the test matrix; on distribution kernels it depends on what has been backported.
-The common requirement of 5.8 or later does not by itself provide this helper.
+The common requirement of Linux 5.8 or later, listed in [Requirements for capturing packets](getting-started.md#requirements-for-capturing-packets), does not by itself provide this helper.
 
 Add `--members` to `--list-params` to print, for each pointer argument to a struct or union, a tree of the members it points to.
 For a supported scalar pointer, the `[0]` expression is also printed. A pointer to an array is shown through its first element.
@@ -142,7 +142,7 @@ jq '.. | objects | select(.filterable? == true) | .expression' params.json
 ```
 
 The top-level array, `func`, `id` and the fields of each argument keep their shape.
-The `status` entry of a generated hook always has a `fields` array, which holds `status.ret` and `status.flags` in the same shape as an argument. Both are parts of the one argument.
+The `status` entry of a generated hook always has a `fields` array, which holds `status.ret` and `status.flags` in the same shape as an argument. Both are parts of the one `status` argument, not separate arguments.
 A pointer argument always has `kind`, which is `ptr-struct`, `ptr-union` or `ptr`, and `type_name`, the name of the pointee type.
 Only with `--members` do pointer arguments get `type` and a `members` array.
 If the pointee has no members, the array is empty.
@@ -205,6 +205,7 @@ Set keys and `--record filter` accept the same expressions, and the comment name
 ## Select on a helper's result
 
 The `status` argument of an update, delete, push, pop or peek hook is `(u32)ret | flags << 32`.
+`ret` is the helper's return value, and `flags` is the flags argument the program passed to the helper, such as `BPF_NOEXIST`. `flags` is 0 for a delete, pop or peek.
 Comparing the whole of it therefore compares the flags too. A successful update with `BPF_NOEXIST` has the status `0x0000000100000000`, which `status==0` does not select.
 At these hooks, `status.ret` is the lower 32 bits as a signed integer, and `status.flags` is the upper 32 bits as an unsigned integer.
 
@@ -227,7 +228,7 @@ A [hook](inject-call-and-capture.md#read-fields-behind-a-pointer-result) on a he
 From this tag, the capture gives `ret` the type of a kernel struct or union. The type comes from the vmlinux BTF or from the module that defines it.
 You can use `ret->member` in the same way as a member of a pointer argument: integers and enums, with nested members and constant array indexes. Bitfields cannot be used, and `->` appears only once.
 bpf-ninja only reads the fields the condition names and does not interpret their values. It never copies the object, and `--record entry` does not record `ret`.
-Faults during the read are handled. When `ret` is NULL, for example because a lookup found nothing, every member condition fails and no value is written.
+Faults during the read are handled: a read that fails does not pass the condition, as described in [How reads work and their limits](#how-reads-work-and-their-limits). When `ret` is NULL, for example because a lookup found nothing, every member condition fails and no value is written.
 
 The status of a conntrack entry selects the packets of the connections that have that status.
 
@@ -248,7 +249,7 @@ These results are typed:
 - Results of socket helpers, typed as the kernel struct behind them: `sock`, or `sock_common` for `bpf_skc_lookup_tcp` and `tcp_sock` for `bpf_tcp_sock`.
 - Results of helpers whose prototype names a BTF type: the `bpf_skc_to_*` casts, `bpf_get_current_task_btf` and `bpf_task_pt_regs`.
 
-Map values, memory, dynptr data, kptrs and `void *` results are not typed. For them, `ret` accepts only `ret==null` and `ret!=null`.
+Map values, memory, dynptr data, kptrs and `void *` results are not typed. For them, `ret` accepts only `ret=null`, `ret==null` and `ret!=null`.
 Socket results belong to the kernel's `struct sock` family, which is not the `struct bpf_sock` that a program reads.
 
 ## Compare values in network byte order

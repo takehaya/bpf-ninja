@@ -1,7 +1,7 @@
 # Introduction to the Kunai filter DSL
 
 Kunai is the filter DSL that selects the packets bpf-ninja captures.
-It is the default filter syntax of bpf-ninja, and you pass the expression as the last positional argument of the command.
+It is the default filter syntax of bpf-ninja, and you pass the expression as the last positional argument of the `bpf-ninja` command.
 With the tcpdump syntax of `--cbpf`, multi-level encapsulations such as GTP-U, MPLS, VXLAN and SRv6 can only be written by computing byte offsets by hand.
 In Kunai, you write such packets in the order the protocols are stacked.
 You can also write conditions that walk variable-length structures, such as a chain of IPv6 extension headers, and conditions such as "any SRv6 segment matches".
@@ -79,14 +79,14 @@ The vocabulary is written in p4lite, a subset of P4-16.
 The generated instructions are cilium/ebpf `asm.Instructions`: an eBPF subprogram that assumes neither XDP nor tc.
 bpf-ninja embeds it in an fentry or fexit program for XDP, tc, cgroup-skb or netfilter, or in the XDP program of `--mode xdp`, and loads it into the kernel.
 Fixed chains work on Linux 5.8 and later.
-The quantifiers `+` and `*`, `{n,m}` with an upper bound above 4, variable-length headers and alternation use `bpf_loop` and bpf2bpf calls, so they need Linux 5.17 or later.
+The quantifiers `+` and `*` and `{n,m}` with an upper bound above 4 on a fixed-length layer, variable-length headers and alternation use `bpf_loop` and bpf2bpf calls, so they need Linux 5.17 or later.
 The requirements of each feature are in [Requirements for capturing packets](getting-started.md#requirements-for-capturing-packets).
 
 ## Limits
 
 Kunai expressions are limited in what they can read and in the kernels they run on.
 
-- At entry and exit, the filter can read only the first 512 bytes of the packet. For details, see [Only the first 512 bytes of a packet can be read](dsl-usage.md#only-the-first-512-bytes-of-a-packet-can-be-read).
+- At entry and exit, the filter can read only the first 512 bytes of the packet. In `--mode xdp`, only a chain of fixed-length layers can read past them. For details, see [Only the first 512 bytes of a packet can be read](dsl-usage.md#only-the-first-512-bytes-of-a-packet-can-be-read).
 - cgroup-skb and netfilter packets start at L3, so start the expression with `ipv4/...` or `ipv6/...`.
 - `action` works only at exit. Writing it in an entry expression is a compile error.
 - The tcpdump syntax of `--cbpf` works only in a build with libpcap.

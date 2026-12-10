@@ -31,7 +31,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 - 入口の式は、プログラムが受け取った時点の packet に対して評価されます。
 - 出口の式は、プログラムの処理が終わった後の packet と判定 (`where action == ...`) に対して評価されます。
   decap や書き換えが行われた後の layout に合わせて記述してください。
-  上の例では outer UDP が剥がれるため、出口では inner の Ethernet が先頭になります。
+  上の例ではプログラムが outer の Ethernet、IPv4、UDP と、その後ろの tunnel header をまとめて剥がすため、出口では inner の Ethernet が先頭になります。
 
 ## 出す record を選ぶ
 
@@ -39,7 +39,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 
 | 値 | 出す record |
 |---|---|
-| `both` (既定) | 入口と出口の姿を 1 組で出します。同じ id と同じ判定が付きます |
+| `both` (既定) | 入口と出口の姿を 1 組で出します。入口の record は出口の判定が出てから書き込まれるため、同じ id と同じ判定が付きます |
 | `entry` | 入口の姿だけを出します |
 | `exit` | 出口の姿だけを出します。入口では印だけを残すため、最も負荷が軽くなります |
 
@@ -55,7 +55,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 - 同じ `--mode` を 2 回指定することはできません。
 - PREEMPT_RT の kernel では起動時に警告が出ます。ペアの記録が欠落することがあります。
 - 入口の式を空にすると、すべての packet を一時保存するため警告が出ます。`--emit exit` では警告は出ません。
-- tail call を使うプログラム (Cilium や Katran の inline decap など) では、7.0 から 7.2.5 の kernel が 2 本目の attach を拒否します。
+- tail call を使うプログラム (Cilium や Katran の inline decap など) では、7.0 以上 7.2.5 以下の kernel が 2 本目の attach を拒否します。
   attach の失敗後に trampoline が壊れて machine が panic することがあるため、bpf-ninja は attach を試みずに説明を出して停止します。この問題は CVE-2026-92485 で、7.2.6 と 7.3-rc1 で修正されています。
   kernel のバージョンを読み取れないときも同様に停止します。
   該当する kernel では `--mode` を 1 つずつ使うか、修正済みの kernel を使ってください。
@@ -71,6 +71,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 - 対象プログラムが `bpf_clone_redirect` などで同じ関数に入り直しても、入れ子の深さごとに別の領域を使います。
   外側と内側の実行は、それぞれ組にして出力されます。
 - 一時領域は CPU ごとに 10 段あり、kernel が許容する送信の入れ子上限を満たしています。
+  `bpf_clone_redirect` による入り直しは送信を通り、kernel は外側の実行の下に 9 段までの入れ子しか許さないため、10 段ですべてを保持できます。
   それより深い実行は保持されず、`hold_depth_overflow` に計上されます。
 - 別の attach が trampoline を書き換えて probe が飛ばされると、`hold_overwrite` または `hold_unpaired` に計上されます。
   深さの数え方がずれた場合は、次の実行で数え直して `hold_depth_resync` に計上します。
@@ -93,6 +94,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
   kernel のアドレスは含まれません。
 - raw-dump (`--raw-dump`) の record metadata は 32 byte で、offset 20 に packet id、offset 28 に元のパケット長が入ります。
   raw-dump の形式と変換は [保存済み出力を変換する](../examples/offline-output.md) を参照してください。
+  metadata のすべての field は [RawSample の layout を読む](../capture-datapath.md#rawsample-の-layout-を読む) にあります。
 - 停止時に合算した `path.pcap`、`merge` した pcap-ng、`convert` で raw-dump から作成した pcap-ng には `epb_packetid` は入りません。
   入口と出口の対応づけが必要なときは、標準出力への stream、CPU ごとの shard、raw-dump のいずれかを使ってください。
 

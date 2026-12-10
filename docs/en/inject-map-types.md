@@ -53,8 +53,9 @@ The map type, key size, value size and flags must be equal, and the supplied key
 
 | Condition | Result |
 |---|---|
-| The ELF cannot be read or parsed, or has another byte order | The injection is refused |
-| The SHA-256 does not match, or the configured value is not 64 hexadecimal digits | The injection or the configuration is refused |
+| The ELF is not a regular file, is larger than 64 MiB, cannot be read or parsed, or has another byte order | The injection is refused |
+| The SHA-256 does not match | The injection is refused |
+| The configured `sha256` is not 64 hexadecimal digits | The configuration is refused |
 | The map is missing from the ELF or from the live program, or there is more than one candidate of that name | The injection is refused |
 | The map type, key or value size, or flags differ | The injection is refused |
 | A required BTF type is missing, a given name is ambiguous, or a BTF size differs | The injection is refused |

@@ -2,7 +2,7 @@
 
 This page explains what `inject-run` claims about a rewritten program, and which check establishes which part of that claim.
 There are three checks:
-`pkg/injectcheck`, which runs on every rewrite; `tools/regionval`, which runs with `--validate-regions`; and the kernel verifier at load time.
+`pkg/injectcheck`, which runs on every rewrite without an indirect call `callx`; `tools/regionval`, which runs with `--validate-regions`; and the kernel verifier at load time.
 The core of the `tools/regionval` decision is written in Dafny and proven sound.
 Use this page when you change the checks or read their results, to see where the boundaries lie between what is proven, the Go code that runs, and what is trusted without proof.
 The user-facing description is in [Diagnostics, checks and limits](../inject-operations.md).
@@ -23,7 +23,7 @@ Figure [-@fig:inject-verification-structure] shows the input and output of the r
 
 | Check | When it runs | What it reads | Proof | When it refuses |
 |---|---|---|---|---|
-| `pkg/injectcheck` | Right before the `BPF_PROG_LOAD` of every rewrite | The original instructions, the instructions read back from the tracee, the certificate, the floors, the plan's targets | None | The original program is loaded. With `--fail-closed`, `EPERM` |
+| `pkg/injectcheck` | Right before the `BPF_PROG_LOAD` of every rewrite without `callx` | The original instructions, the instructions read back from the tracee, the certificate, the floors, the plan's targets | None | The original program is loaded. With `--fail-closed`, `EPERM` |
 | `tools/regionval` | With `--validate-regions`, only for rewrites that are sent to the kernel | The capture file | `Soundness.Soundness` for the window verdict, `SegmentPreservation` for the whole execution | Same as a `pkg/injectcheck` refusal |
 | The kernel verifier | At the `BPF_PROG_LOAD` of the rewrite | The rewritten instructions and BTF | None | A retry with fewer sites; if nothing loads, the original program is loaded |
 
@@ -37,7 +37,7 @@ This section states the claim and its premises, from both the code and the proof
 The observation is `SimModel.Observation`, a tuple of four parts:
 
 - How the run ends: it returns a value `v`, or moves to a prog array and index with `bpf_tail_call`.
-- All memory local to the segment, including the packet, metadata and context.
+- All memory local to the segment, including the packet, metadata and context. A segment is one run of the program up to its return or its tail call.
 - The final state of the maps, computed from the history of the run.
 - The sequence of events caused by the original instructions, including helper calls and map loads and stores.
 
@@ -188,7 +188,8 @@ A postlude that changes these registers therefore does not change the original b
 A u32 site is not a helper call, so P6 requires, from liveness on the original CFG, that `r1` and `r3` to `r5` are not read.
 The safety of a call target's hook does not rely on the kernel refusing the load.
 It relies on the hook body doing nothing but loads, and on the postlude restoring `r0` and keeping `r6` to `r9` and the stack above the floor.
-The premise that a kernel function takes no callback, takes no lock, and returns exactly once is guaranteed by the deny-list in `pkg/inject`, because the check sees only the BTF id of a kernel function, not its name.
+The premise that a kernel function takes no callback, takes no lock, and returns exactly once is guaranteed by the deny-list in `pkg/inject`, which matches kernel functions by name.
+The check cannot enforce this premise itself, because it sees only the BTF id of a kernel function, not its name.
 
 ## What pkg/injectcheck shares with the transform
 
@@ -308,7 +309,7 @@ A boundary b is kept when:
 - At a lookup site, the hook call that `RB` binds stays inside the lookup's window.
 - The Dafny core validates both windows that the boundary changes.
 
-When three or more calls are adjacent, the runs between them form a chain: they are cut from the first run to the last, and if that fails, from the last to the first.
+When three or more calls are adjacent, the runs of inserted instructions between them form a chain: they are cut from the first run to the last, and if that fails, from the last to the first.
 When no boundary is kept, the `windows` stage fails.
 The choice of boundary is outside the proof, but the whole-execution theorem holds for any split that meets the conditions.
 
@@ -348,7 +349,7 @@ The Dafny core is in [dafny/src](../../../tools/regionval/dafny/src/).
 `Checker.Validate` takes the bytes of a window and a `Spec` for the window kind, and returns `Validated` or `NotValidated` with a reason.
 `SiteSpec`, `TailSiteSpec`, `WrapSiteSpec`, `EntryPrologueSpec`, `CallbackPrologueSpec`, `PassPrologueSpec`, `PassLoadSpec` and `HookBodySpec` in `Api.dfy` are the `Spec` for each kind.
 `Validate` in `dafny/contract` first checks the conditions that `Checker.Validate` does not look at, and picks the `Spec` that fits the kind.
-These conditions are the target of the hook call, that the center of `site-P4` is `bpf_tail_call`, the `P9` register and `S10` liveness, and the rules on register writes.
+These conditions are that every call in the window goes to a hook, to W, or to the helper at the center, that the center of `site-P4` is `bpf_tail_call`, the `P9` register and `S10` liveness, and the rules on register writes.
 The Dafny core limits a window to 10 branches, and requires that every instruction before `call W` writes only `r4`.
 A window that only the Go core validated is not validated, and its rule is `dafny`.
 
@@ -387,7 +388,7 @@ The proof files are in `dafny/src` and `dafny/sim`.
 When `sp` is a wrapper site, the run is `RunWrap`, which includes the body of W as a second frame.
 `Obligations.dfy` states the obligations:
 
-- `EventOk` says that stores fall in the range from `r10` below the floor, that helper arguments are the entry values, and that the wrapper's helper is the original call.
+- `EventOk` says that stores lie below the floor and no more than 512 bytes below `r10`, that helper arguments are the entry values, and that the wrapper's helper is the original call.
 - `FinalOk` says that the helper runs exactly once, that at most one hook runs, that `r6` to `r10`, the registers not declared otherwise, and the stack above the floor are preserved, and that `r0` is the helper's result.
 - `BindOk` says that the `RB` and `HS` bindings hold at the hook call.
 
@@ -417,7 +418,7 @@ This Go code is what actually runs:
 |---:|---|---|
 | 1 | The structural checks and window split in `layout.go` | Outside the proof. The theorem takes the split as a hypothesis |
 | 2 | The Go core, `core.Check` | Not used for the verdict. A bug in it cannot make a window validated |
-| 3 | `Validate` in `dafny/contract` | Outside the proof. It handles the conditions outside `Validate` and the choice of `Spec` |
+| 3 | `Validate` in `dafny/contract` | Outside the proof. It handles the conditions outside `Checker.Validate` and the choice of `Spec` |
 | 4 | `dafny/regionvaldafny` | Only converts between Go values and Dafny runtime values |
 | 5 | `Checker.Validate` in `dafny/gen-go` | Go produced from `dafny/src` by `dafny translate go`: the translation of the proven Dafny function |
 | 6 | `merge` in `result.go` | Outside the proof. It takes the verdict from the Dafny core |
@@ -427,7 +428,7 @@ What runs in Go is its translation, so the translation is trusted to preserve me
 `make dafny-check-gen` checks that the committed `gen-go` matches a fresh translation, but not that the translation is correct.
 The `dafny/sim` proofs are not translated to Go and do not run at run time.
 
-There are two symbolic interpreters and two concrete interpreters, and tests check them against each other:
+There are two symbolic interpreters, the Go core and the Dafny core, and two concrete interpreters, the Dafny concrete semantics and `interp`. Tests check them against each other:
 
 - `dafny/xcheck` requires the two cores to agree on hand-written windows and on every window in `testdata`, and compares the Dafny concrete semantics with `interp` on random inputs.
 - `interp` is a concrete interpreter written independently from RFC 9669. It runs random windows and the windows in `testdata` both symbolically and concretely, and requires the paths, registers, stack and number of unknown values to agree.
@@ -483,7 +484,7 @@ A load that `pkg/injectcheck` or the region validator refuses loads the original
 | The checked instructions are the loaded instructions | Read-back and re-read | Right before the load, and after the validator | Check refusal. Later changes are not detected |
 | If every window is validated, the whole run gives the same observation | `SegmentPreservation` | CI | CI fails when the theorem does not verify |
 | No call falls outside the premises | `PremiseCalls`, `NotReviewed` | After the transform | Not refused. The names are listed in `outside_premise` and `not_reviewed` in the hooks file |
-| The kernel's rules are met | The kernel verifier | At load | The investigation with the supervisor's own log, the miss-first layout, and the retry with fewer sites |
+| The kernel's rules are met | The kernel verifier | At load | Goes on to the miss-first layout, a trial with the supervisor's own log, or the retry with fewer sites |
 
 ## Related pages
 

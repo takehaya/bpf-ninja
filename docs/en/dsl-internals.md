@@ -189,7 +189,7 @@ The type rules themselves are in [`dsl-types.md`](dsl-types.md); this section sh
 ### 3.1 The resolver entry points and Options
 
 `resolve.Resolve(f, vocab, allowedActions)` calls `ResolveWithOptions` with empty `Options`.
-`Compile` calls `ResolveWithOptions` directly and passes `caps.Lang.Action` as `allowedActions`.
+`CompileWithVocab`, which `Compile` calls, calls `ResolveWithOptions` directly and passes `caps.Lang.Action` as `allowedActions`.
 
 | Argument | Meaning |
 |---|---|
@@ -418,7 +418,7 @@ The numbers count only within one `Gen` call, so the same expression always prod
 | No quantifier, no parser machine | `genStaticLayer` |
 | `?`, with a parser machine | `genOptionalMachineLayer` |
 | `?`, no parser machine | `genStaticChain`, as `{0,1}` |
-| `{n,1}`, with a parser machine | `genParserMachine` for `{1,1}`, `genOptionalMachineLayer` for `{0,1}` |
+| `{n,1}`, that is `{0,1}` or `{1,1}` written as a range, with a parser machine | `genParserMachine` for `{1,1}`, `genOptionalMachineLayer` for `{0,1}` |
 | Repeating quantifier, with a parser machine | `genStaticMachineChain` |
 | `{n,m}` with m at most `staticChainCap` | `genStaticChain` |
 | Any other `{n,m}`, `+`, `*` | `genBpfLoopChain` |
@@ -485,8 +485,9 @@ The offsets in the following table are from R10, and each slot uses 8 bytes from
 | -232 to -512 | `stackPlanTop`, `bpfStackBottom` | The stack plan, with 36 slots. |
 
 The use of the arithmetic slots is described with `arithStackBase` in `codegen/where.go`.
-The 128-bit path uses slots 0 to 4 as `arith128ReservedSlots`, and `Bool == Bool` puts the value of its left-hand side from slot 15 downward.
+The 128-bit path uses the five slots 0 to 4 as `arith128ReservedSlots`, and `Bool == Bool` puts the value of its left-hand side from slot 15 downward.
 A parser machine stashes select keys in `stashKeySlots` of `parser_select.go`, at offsets -56, -64 and -72.
+These offsets are also arithmetic slots 0 to 2, but the two uses do not overlap in time: the parser machines run inside the layer instructions, and the arithmetic belongs to the where clause, which `genCondition` emits after all layers.
 
 The layer-entry slot holds the start of a layer whose length is known only at run time.
 `emitStaticLayerTail` and the entry of a parser machine write the R4 of the start of that layer there.
@@ -911,7 +912,7 @@ With capture clauses, `captureLength` computes the length of each clause, and th
 The length counts only the fixed part of each header.
 For an alternation whose alternatives differ in length it counts the longest alternative, and for a layer with a quantifier it counts the largest number of instances that can match.
 Options and extension headers that the walk reads are not counted, so frames that have them are cut in the middle of the last header.
-`eth/ipv4/tcp capture headers` is 54 bytes, and `eth/vlan+/ipv4/udp capture headers` is 74 bytes, counting vlan as `MAX_DEPTH`, 8 instances.
+`eth/ipv4/tcp capture headers` is 54 bytes, and `eth/vlan+/ipv4/udp capture headers` is 74 bytes, counting vlan as `MAX_DEPTH`, 8 instances. vlan declares no `MAX_DEPTH`, so the default `DefaultMaxDepth`, 8, applies.
 
 The `where` of each capture clause is joined to the main where clause with `and` and becomes a filter condition.
 

@@ -51,6 +51,7 @@ The caller must use `inject.BuildLookupTargets` or derive the same data from the
 `BuildLookupTargets` returns `inject.ErrCheckerNotApplicable` for an indirect `callx`, whose target it cannot pair.
 `inject-run` loads that substituted stream without validation by default and refuses it only with `--fail-closed`.
 With `--validate-regions`, `inject-run` treats it as a checker rejection, because the rewrite would otherwise load unvalidated.
+The original program then loads, or with `--fail-closed` the load is refused.
 The checker checks its range and direct RFP accesses, but cannot establish the alias audit from the instruction projection.
 An indirect jump (`BPF_JA|BPF_X`) in either stream is rejected with `indirect_jump`, because its targets are in a map outside both streams.
 
@@ -63,8 +64,7 @@ They describe insertion shapes, while “original program” refers to the progr
 | --- | --- | --- |
 | P1 | Entry context spill, optionally an entry/dispatch hook and R1 restore | Exact slot, dispatch arguments, hook destination and restore |
 | P1b | Context load at the entry of a synchronous callback holding a site | Exact load through the plan-named register at the offset derived from the entry floor and `arg`, exact store, function edges enter it and branches skip it, and the premise re-derived from the original's references |
-| P1c | Context store at the entry of a function the context is passed through, and the load before each call to it | Exact store of the premise's register into the function's context slot, entered by function edges and skipped by branches; unless `saved`, an exact load of that register from the caller's context slot right before every original call to the function, which branches to the call land on, and the premise re-derived from the original |
-| P1c | Callee-frame context initialization before a map helper | Exact plan-named R6-R9 store, or exact audited-slot load through R0 and context store |
+| P1c | Callee-frame context initialization before a map helper; context store at the entry of a function the context is passed through, and the load before each call to it | For the initialization: exact plan-named R6-R9 store, or exact audited-slot load through R0 and context store. For a function the context is passed through: exact store of the premise's register into the function's context slot, entered by function edges and skipped by branches; unless `saved`, an exact load of that register from the caller's context slot right before every original call to the function, which branches to the call land on, and the premise re-derived from the original |
 | P2 | Lookup/per-CPU lookup spill and conditional observer postlude | One result guard, at most two alternative calls, planned result-arm targets, R1 context and generic/dispatch R3-R5 provenance/order, value-copy pairs, full-width R0 restoration on every path |
 | P3 | Map update/delete spill and observer postlude | Helper argument spills, optional signed result guard, planned result target, R1 context and generic/dispatch R3-R5 provenance/order, one call, full-width R0 restoration |
 | P4 | Tail-call prelude and failure postlude | Unchanged helper arguments and target, planned hook, R1 context, dispatch R4/R5 provenance, local or entry-frame context initialization |
@@ -148,7 +148,7 @@ go build -o inject-check ./cmd/inject-check
 ```
 
 The writer and reader share the tagged `injectcheck.Pair` type.
-Format 3 adds the optional callee context source to the decoded `asm.OpCode` representation of format 2.
+Format 3 keeps the decoded `asm.OpCode` representation of format 2 and adds the optional callee context source, the target field `ctx`.
 Format 4 adds per-function floors in `premises.frames`.
 Format 5 adds `param` and `arg` to `ctx`.
 Format 6 adds `certificate.wrappers` and the target fields `args` and `site_pc`.
@@ -158,7 +158,7 @@ Required, case-sensitive top-level keys are `format`, `original`, `transformed`,
 `certificate.original`, `premises.lowest_offset`, and `premises.targets` are also required; format 4 may additionally provide `premises.frames` entries with both `start` and `lowest_offset`, beginning at zero.
 `certificate.hooks` and `certificate.wrappers` may be empty or omitted, and `premises.targets` may be empty only when there are no inserted calls.
 Span fields are `start` and `end`; target fields are `site`, `when`, `hook`, and optional `ctx`, `args` and `site_pc`.
-`ctx` contains either `reg` (6 through 9) or `slot` (an aligned negative frame offset).
+`ctx` contains exactly one of `reg` (6 through 9), `slot` (an aligned negative frame offset), `param` (2 or 4) with `arg` (a negative offset in the entry frame), or `pass` (a list of `{start, reg, saved}`).
 Instruction fields are `opcode`, `dst`, `src`, `offset`, `constant`, `symbol` and `reference`.
 `PseudoMapValue` offsets remain in the upper 32 bits of `constant`, with its pseudo kind in `src`.
 Unknown fields and noncanonical case spellings are input errors.

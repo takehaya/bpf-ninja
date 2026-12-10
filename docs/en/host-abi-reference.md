@@ -37,7 +37,7 @@ The bpf-ninja tracing wrapper copies the start of the packet to a scratch buffer
 | Stack | The stack ranges the host and kunai use. | §7 |
 | Scratch window | The upper limit on the packet length the filter can read. | §8 |
 
-An adapter only returns `Capabilities`; it emits no instructions.
+An adapter only returns `Capabilities`; it builds no part of the wrapper. The only instructions it supplies are those of its `FexitFetcher`, which codegen places inside `Main`.
 The wrapper that copies the packet belongs to the host; in bpf-ninja, `internal/program` and `internal/hook` hold it.
 §9 shows where.
 
@@ -53,7 +53,7 @@ This section describes each item of `Capabilities` in `codegen/caps.go`.
 | `Host` | `HostLayout` | resolver and codegen |
 
 The zero value of `Capabilities` produces a filter that uses no action atoms and no sets, and assumes a packet that starts at Ethernet with the VLAN tags in its bytes.
-The compiler only reads the maps and the ActionFetcher, so one value can be shared by several goroutines as long as nothing modifies it.
+The compiler only reads the `Action` and `ReservedLabels` maps and calls the methods of `ActionFetcher` and `SetSlots`, so one value can be shared by several goroutines as long as nothing modifies the maps and those implementations are safe for concurrent calls.
 
 ### 2.1 Reserve labels with LexCaps
 
@@ -151,6 +151,7 @@ It does not wrap `ErrNotImplemented`, so you can tell it apart with `errors.Is`.
 
 An outer tag layer is a vlan or qinq layer that follows the root `eth` with only tag layers in between.
 A tag inside a tunnel is in the packet bytes, so the rule does not cover it.
+A chain whose root is not `eth`, such as an `ipv4/...` chain on cgroup-skb or netfilter, has no outer tag layer and never gets this error.
 
 | Expression | Result on a host where `VlanInMetadata` is true |
 |---|---|
@@ -176,7 +177,7 @@ This section describes each field of `codegen.Output` and how a host uses it.
 | `Warnings` | `[]string` | Warnings from the resolver and codegen. |
 | `WireFrame` | `bool` | Whether the filter assumes the bytes of the frame as on the wire. |
 
-`Output.Instructions` returns `Main` and `Callbacks` joined.
+The method `Output.Instructions()` returns `Main` and `Callbacks` joined.
 When you load without a wrapper, you can use this sequence as it is.
 
 ### 5.1 Join Main and Callbacks
@@ -188,7 +189,7 @@ bpf-ninja's `runFilter` puts `JEq R2, 0, exit` right after `Main` and attaches `
 `Callbacks` must be outside the control flow of main.
 The host places `Callbacks` after its own last `Return`.
 When `Callbacks` is not empty, the kernel requires BTF func_info for the outer program too, so the host attaches the `btf.Func` from `codegen.MainFilterFuncBTF(name)` to its own first instruction.
-bpf-ninja's `finishProgram` does both after it places the `exit` label and `Return`, using the name `bpf_ninja_filter`.
+bpf-ninja's `finishProgram` attaches that `btf.Func`, with the name `bpf_ninja_filter`, and appends `Callbacks` after it places the `exit` label and `Return`.
 Codegen has already attached each callback's own `btf.Func` to its first instruction.
 
 ### 5.2 Read CaptureInfo
@@ -202,7 +203,7 @@ How they are computed is in [the Kunai compiler pipeline, §8](dsl-internals.md)
 | `FilterMinPrefix` | The length of the start of the packet that the filter reads to decide. | The analysis gave up. The host copies the whole scratch window. |
 
 When `MaxCapLen` is 0, bpf-ninja uses `DefaultCapLen`, 1500 bytes, and `SnaplenOverride` from `--snaplen` takes precedence when set.
-`FilterMinPrefix` is used by `filterScanLen` on the tracing path, which copies that length when it is in the range 1 to 512.
+`FilterMinPrefix` is used by `filterScanLen` on the tracing path, which copies that length when it is in the range 1 to 512, and 512 bytes otherwise.
 When `ObserverPrefetch` is true (`--observer-prefetch`), it always copies 512 bytes.
 The XDP native path does not copy the packet, so it does not use `FilterMinPrefix`.
 
@@ -257,12 +258,12 @@ The authoritative source is the package doc of `codegen/codegen.go`.
 
 | Register | Entry | Inside `Main` | Exit |
 |---|---|---|---|
-| R0 | Start of the scratch buffer. | Used by kunai. | Undefined. |
+| R0 | Start of the packet window: the scratch buffer on a tracing host, the packet memory on XDP native. | Used by kunai. | Undefined. |
 | R1 | One past the last readable byte. | Upper limit for bounds checks. | Undefined. |
 | R2 | Not needed. | Also used to hold constants. | 1 for accept, 0 for reject. |
 | R3, R4, R5 | Not needed. | Used by kunai. | Undefined. |
 | R6, R7, R8 | Host values. | Not read or written. | Same as at entry. |
-| R9 | Packet length. | Not read or written. | Same as at entry. |
+| R9 | Readable packet length. | Not read or written. | Same as at entry. |
 | R10 | Stack. | Uses the ranges of §7. | Unchanged. |
 
 `Main` does not call bpf2bpf functions.

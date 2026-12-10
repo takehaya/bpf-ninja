@@ -9,6 +9,7 @@ When capture runs on the same host as a data path that spreads packets over ever
 In a profile (`--null-output`, live path only), `EpollWait` took 74.8%.
 This does not mean epoll is expensive: it is the cost a reader must pay to give its core up to the data path that shares it, and it cannot be cut on shared cores.
 Removing epoll with `--busy-poll` (a pure spin) made the readers occupy every core and starve the data path, and throughput dropped from 1.30 to 0.70 Mpps.
+Whether this run and the unsplit row of the table (about 1.35 Mpps) came from the same session was not recorded.
 
 The only way to end the contention is to give the readers dedicated cores.
 That requires narrowing the data path's cpumap width to free cores.
@@ -19,15 +20,15 @@ The means to narrow this width is a setting of the target data path (`PGWU_XDP_D
 ## Measurements
 
 The target data path was confined to the N cores `0..N-1`, RSS was narrowed to N queues, and the readers were pinned to `N..2N-1` with `--rx-cores N --busy-poll --no-wakeup`.
-Captured pps was measured while varying N. Each measurement ran at 128B under high load, with its own burst and an effective 11〜12-second window, on 64 logical CPUs and an Intel E810.
+Captured pps was measured while varying N. Each measurement ran with 128B packets under high load, with its own burst and an effective 11〜12-second window, on 64 logical CPUs and an Intel E810.
 
 | N | Readers | Idle cores | Captured |
 |---|---|---|---|
 | 8 | 8 | 48 | 1.46 Mpps |
 | **16** | 16 | 32 | **1.60 Mpps** |
-| 24 | 24 | 8 | 1.48 Mpps |
+| 24 | 24 | 16 | 1.48 Mpps |
 | 32 | 32 | 0 | 1.36 Mpps |
-| No split (64 shared) | — | 0 | about 1.35 Mpps |
+| No split (64 shared) | 64 (shared) | 0 | about 1.35 Mpps |
 
 The curve is a peak at N=16.
 

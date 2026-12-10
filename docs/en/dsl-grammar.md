@@ -88,7 +88,7 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* 6 colon-separated
 |---|---|---|
 | `predicate` (cmp) | `predicate.go::parsePredicate` | `[dport==443]`, `[src!=fe80::1]`, `[opt.next_ext == 0]` |
 | `predicate` (in) | `predicate.go::parsePredicate` (`PredIn` branch) | `[dport in [80, 443]]`, `[dport in [80, 1000..2000]]` |
-| `predicate` (in @set) | `predicate.go::parsePredicate` (`PredInSet` branch) | `gtp[teid in @teids]`; for a composite key, `gtp[teid in @f, msg_type in @f]` |
+| `predicate` (in @set) | `predicate.go::parsePredicate` (`PredInSet` branch) | `gtp[teid in @teids]`; for a composite key, `gtp[teid in @f, msg_type in @f]`, which names the same set once per key field and matches when the pair of values is one entry of `@f`. [Create and update set maps](cli/sets.md) describes composite keys |
 | `predicate` (has) | `predicate.go::parsePredicate` (`PredHas` branch) | `[flags has SYN]` *(codegen reject)* |
 | `field-path` (1-part) | `predicate.go::parseFieldPath` | `dport` / `src` |
 | `field-path` (2-part = aux) | `predicate.go::parseFieldPath` | `opt.next_ext` (a field of the GTP auxiliary header) |
@@ -156,7 +156,7 @@ The left and right operands are symmetric. `cmp-expr` allows an IPv4, IPv6, MAC 
 
 When a `field-ref` stands in the `bool-atom` position and the field has type `Int<N>`, it is coerced to Bool as `!= 0`, as in C. See [`dsl-types.md §5.4`](./dsl-types.md#54-intn--bool-coercion-bool-context).
 
-A `bool-atom` takes one of three forms:
+A `bool-atom` takes one of three forms, shown in the first three lines below. The fourth line joins a parenthesized comparison and a `bool-atom` with `==`, a form described after the next paragraph.
 
 ```
 where true                              # bool-literal
@@ -197,7 +197,7 @@ The `any` and `all` quantifiers:
 - `any(EXPR)` is ∃. It treats the aux header stack reference without an index in EXPR as the iteration variable, and is true when at least one entry of the stack satisfies EXPR.
 - `all(EXPR)` is ∀. It is true when every entry satisfies EXPR.
 - EXPR must contain exactly one stack reference without an index; that reference is the iteration variable. Zero or more than one is a parse-time error.
-- The loop is unrolled statically, once per entry of the stack capacity. For a stack whose length comes from the parent, such as SRv6 segments, each iteration has an `iter < parent.last_entry+1` guard, so a walk past the real number of entries cannot match by mistake.
+- The loop is unrolled statically, once per entry of the stack capacity, unless the expression meets the bpf_loop condition in [`dsl-internals.md` §5.5](./dsl-internals.md#55-expand-any-and-all). For a stack whose length comes from the parent, such as SRv6 segments, each iteration has an `iter < parent.last_entry+1` guard, so a walk past the real number of entries cannot match by mistake.
 - For example, `where any(srv6.segments.addr == fc00::1)` means that the path contains that segment. `any` and `all` range only over aux header stacks. The headers of a quantified layer such as `vlan+` are not covered, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a parse-time error.
 
 Limits:
@@ -243,14 +243,14 @@ This language describes the contents of `pkg/kunai/protocols/*.p4`. It is a stri
 ```ebnf
 file           ::= top-decl*
 top-decl       ::= header-decl | const-decl | extern-decl | parser-decl
-extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* body skipped; vocab loader currently consumes only ParserCounter *)
+extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* body skipped; the vocab loader does not read it *)
 ```
 
 | Production | Parser | Example |
 |---|---|---|
 | `file` | `vocab/p4lite/parser.go::Parse` | (a whole protocol file) |
 
-The rejected keywords (`vocab/p4lite/lexer.go::rejectedKeywords`) are `action`, `table`, `control` and `apply`. `extern` is accepted but its body is skipped as opaque, and the only extern the vocabulary loader recognizes is `ParserCounter` (mechanism 8).
+The rejected keywords (`vocab/p4lite/lexer.go::rejectedKeywords`) are `action`, `table`, `control` and `apply`. `extern` is accepted with any name, its body is skipped as opaque, and the vocabulary loader does not read the declaration. The only extern a parser block can instantiate is `ParserCounter`, which mechanism 8 uses.
 
 ### 2.2 Header
 
@@ -288,7 +288,7 @@ The loader classifies dispatch constants by name with the regexes in `vocab/load
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | Dispatch to this protocol when the parent's `field` has this value |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | Another accepted value for the same edge. It is merged into the `AltValues` of the base constant, and the dispatch fires on any of the values. `<NAME>` only says where the value comes from (for example `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472`). The numbered form `_ALT<n>` is an error. `_alt` is reserved as the end of a field name |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | Blind cast without a check |
-| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | Upper bound of the bpf_loop chain (default 8, at most 64) |
+| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | The number of instances an open quantifier (`+`, `*`, `{n,}`) stands for, and the iteration bound of the protocol's parser loops. The default is 8. The loader accepts at most 64, and the code generator sets lower limits for each use, listed in [`dsl-internals.md` §6.6](./dsl-internals.md#66-iteration-limits) |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | Condition that ends the chain (for example the MPLS s-bit) |
 
 A constant named `<SELF>_<PARENT>_SANITY_<TYPE>` cannot be used. Declare the value check as a self-validating dispatch in the parser block instead, in the form `transition select(field) { v: accept; default: reject; }`. When the loader finds a name of that form with the `reSanityName` regex, it rejects it with an explicit error.
@@ -402,10 +402,10 @@ The grammar does not restrict the root of a `layer-chain`, but in practice:
 
 Exceptions:
 
-- At cgroup-skb and netfilter targets the packet starts at the network header (L3), so the correct chain starts with `ipv4/...` or `ipv6/...`. An `eth` root gives a warning there.
+- At cgroup-skb and netfilter targets the packet starts at the network header (L3), so the correct chain starts with `ipv4/...` or `ipv6/...`. An `eth` root gives a warning there and reads the wrong offsets.
 - A short chain is valid when you want to check the generated code for one protocol, for example while you learn to write a vocabulary.
 
-A short chain whose root is not `eth` gives a resolver warning but still compiles.
+At XDP and tc, a short chain whose root is not `eth` gives a resolver warning but still compiles. At cgroup-skb and netfilter, the warning is for a root other than `ipv4` or `ipv6`.
 
 ## 4. References
 

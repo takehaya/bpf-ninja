@@ -15,7 +15,7 @@
 
 - bpf2bpf call と tail call の共存をサポートする Linux kernel 6.x 以上
 - root 権限
-- clang, bpftool, tcpdump
+- clang、bpftool、tcpdump、ip (iproute2)、ping (iputils)、awk、`-P` 対応の GNU grep が必要です。
 - C コンパイラと、libpcap の開発用ファイルおよび実行時ライブラリが必要です。cgo が既定で使うコンパイラは gcc で、Debian/Ubuntu での開発用ファイルは `libpcap-dev` です。
 - 1.5 節で legacy の `--cbpf` を使うには、`enable_libpcap` を有効にしたビルドが必要です。
 
@@ -91,6 +91,8 @@ ICMP パケットがキャプチャされることを確かめます。
 sudo ./bpf-ninja -i vtest0 --mode exit -v | tcpdump -n -r -
 ```
 
+`capturing (...)...` が出たら、1.3 節と同様にターミナル 2 から ping を送ります。
+
 ICMP パケットがキャプチャされることを確かめます。
 
 ### 1.5 フィルタを付けて取る
@@ -147,8 +149,7 @@ cat > /tmp/xdp_subfunc.c << 'EOF'
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 
-#define ETH_P_IP     0x0800
-#define IPPROTO_ICMP 1
+#define ETH_P_IP 0x0800
 
 struct ethhdr {
     unsigned char h_dest[6];
@@ -192,9 +193,8 @@ int parse_headers(struct xdp_md *ctx) {
 /* global __noinline は、verifier が独立して検証します */
 __attribute__((noinline))
 int classify_packet(struct xdp_md *ctx) {
-    int proto = parse_headers(ctx);
-    if (proto == IPPROTO_ICMP)
-        return 2; /* XDP_PASS */
+    volatile int proto = parse_headers(ctx);
+    (void)proto;
     return 2; /* XDP_PASS */
 }
 
@@ -248,6 +248,8 @@ BTF functions in program (id=XXXX):
 ```
 
 ### 2.4 global の `classify_packet` に fentry を付ける
+
+2.4 節から 2.6 節では、`capturing (...)...` が出てから 1.3 節と同様にターミナル 2 から ping を送り、Ctrl-C で停止します。
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --func classify_packet -v | tcpdump -n -r -
@@ -306,8 +308,7 @@ cat > /tmp/xdp_tc_subfunc.c << 'EOF'
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 
-#define ETH_P_IP     0x0800
-#define IPPROTO_ICMP 1
+#define ETH_P_IP 0x0800
 
 struct ethhdr {
     unsigned char h_dest[6];
@@ -358,9 +359,8 @@ int parse_headers(struct xdp_md *ctx) {
 /* global __noinline */
 __attribute__((noinline))
 int classify_packet(struct xdp_md *ctx) {
-    int proto = parse_headers(ctx);
-    if (proto == IPPROTO_ICMP)
-        return 2;
+    volatile int proto = parse_headers(ctx);
+    (void)proto;
     return 2;
 }
 
@@ -439,11 +439,27 @@ sudo ./bpf-ninja -i vtest0 --list-progs --list-maps
 
 ### 3.4 leaf のサブ関数を一覧する
 
+3.4 節から 3.7 節は、3.2 節で `$LEAF_ID` を設定した同じシェルで実行するか、表示された ID に置き換えて実行します。
+
 ```bash
 sudo ./bpf-ninja -p $LEAF_ID --list-funcs
 ```
 
+期待する出力は次のとおりです。関数の並び順はコンパイラによって変わります。
+
+```
+BTF functions in program (id=YYYY):
+  classify_packet                          [global] present
+  parse_headers                            [static] present
+  xdp_leaf                                 [global] present
+  xdp_dispatcher                           [global] absent_from_loaded_func_info
+```
+
+両方のプログラムがオブジェクトの BTF を共有するため、`xdp_dispatcher` は `absent_from_loaded_func_info` として表示されます。
+
 ### 3.5 tail call を経たサブ関数で fentry が発火するか試す
+
+3.5 節と 3.6 節では、`capturing (...)...` が出てから 1.3 節と同様にターミナル 2 から ping を送り、Ctrl-C で停止します。
 
 ```bash
 sudo ./bpf-ninja -p $LEAF_ID --func classify_packet -v | tcpdump -n -r -
@@ -484,7 +500,7 @@ sudo ip netns delete nstest 2>/dev/null
 ## Part 4 `--arg-filter` で引数を絞り込む
 
 `--func` で指定したサブ関数の引数の値で絞り込みます。
-対象は整数型の引数です。最初の xdp_md ポインタは除きます。
+この Part では整数型の引数 (先頭の `xdp_md` コンテキストポインタを除く) を試します。ポインター引数と構造体メンバーでの絞り込みは [関数の引数とメンバーで絞り込む](arg-member-filter.md) を参照してください。
 絞り込める整数の引数を持つエントリ関数では `--func` を省略できますが、この例のエントリ関数は `ctx` しか持ちません。
 
 ### 4.1 テスト用のプログラムを作る
@@ -564,6 +580,8 @@ sudo ./bpf-ninja -i vtest0 --list-params
 
 ### 4.5 完全一致のフィルタで一致させる
 
+4.5 節から 4.10 節の各コマンドは別々に実行し、`capturing (...)...` が出てから 1.3 節と同様にターミナル 2 から ping を送り、Ctrl-C で停止して終了 summary を確かめます。
+
 ```bash
 sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=42" -v | tcpdump -n -r -
 ```
@@ -577,8 +595,7 @@ sudo ./bpf-ninja -i vtest0 --func process_packet --arg-filter "tunnel_id=99" -v 
 ```
 
 `0 packets captured` になることを確かめます。
-この節から後の引数フィルタの各コマンドは別々に実行し、capture が始まってから ping を送ります。
-1.5 節と同様に Ctrl-C で停止し、終了 summary を確かめます。
+1.5 節と同様に ping を送ってから Ctrl-C で停止し、終了 summary を確かめます。
 
 ### 4.7 範囲で絞り込む
 

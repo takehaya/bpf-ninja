@@ -148,7 +148,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "macs=/sys/fs/bpf/macs" \
 
 ### Key width
 
-- A key built from the packet is at most 16 bytes in total.
+- While a set map itself allows a key of up to 64 bytes, keys built from the packet in a DSL filter are limited to 16 bytes in total.
   A TEID (4), an IMSI (8), a TEID and an IMSI (12) and an SRv6 SID (16) all fit.
 - Each numeric field is at most 8 bytes, and an `ipv6` field is 16 bytes. A 16-byte key uses up the limit by itself.
 - A bit slice can be a key if it is 64 bits or narrower, or if it covers a whole 128-bit field, as in `ipv6.dst[0:128]`. A slice of 65 to 127 bits is a type error.
@@ -211,7 +211,7 @@ The capacity of a BPF map cannot change after it is created.
 
 1. Stop the writers that update the map, and the capture. Entries added to the old map between the copy and the replacement are lost.
 2. Run `set resize PIN --max-entries N`.
-3. Attach the capture again. A running capture keeps using the old map it attached to, so the new capacity takes effect at the next attach.
+3. Attach the capture again. A capture keeps using the map it attached to, so the new capacity takes effect from this re-attach.
 
 - The capacity cannot be made smaller than the current number of entries.
 - If the temporary pin `${PIN}_resize_tmp` is left over, it is an error. Check whether a previous resize ended abnormally or another resize is running, then remove it.

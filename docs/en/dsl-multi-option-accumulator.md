@@ -6,7 +6,7 @@ This page explains a codegen implementation. For how the verifier problem was de
 This page covers how filters that query several options from the same TLV list (the TCP options) are lowered to eBPF, such as
 `eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7`
 and `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]`.
-It is a codegen technique built on top of Mechanism 7, the TLV option walk, which `dsl-internals.md` §6.5 describes.
+This lowering is a codegen technique built on top of Mechanism 7, the TLV option walk, which `dsl-internals.md` §6.5 describes.
 
 Several options are folded into one bit accumulator and evaluated in a single
 bpf_loop. The straightforward version is rejected by the verifier, so the loop makes the verifier
@@ -70,7 +70,7 @@ At the head of the next iteration, `x` is in exactly the same unknown state ever
 
 The width of the salt, `width`, must cover every bit that can change.
 
-- For the cursor, which fits in 9 bits (0..511), `byte` is enough.
+- For the cursor, which fits in 9 bits (0..511), `byte` is used in practice: wiping the low 8 bits collapses the creeping lower bound enough for convergence. On Linux 6.10 and later, knowledge of bit 8 survives, but switching to an 8-byte salt made multi-option filters heavier, as ADR 0003 records.
 - For the accumulator, which has one bit flag per atom, `u64` is required. With `byte`, only the low 8 bits
   are forgotten, and the 9th and later bits keep their history and branch into 2^(N-8) paths. This
   is what caps a `byte` salt at about 8 atoms.
@@ -129,7 +129,7 @@ succeeds. §7 lists them.
 - The structural limit is about 31, because `(acc & mask) == mask` after `where` is built with a 32-bit
   immediate, by `emitAccMaskCheck`. Going to 32 or more bits would need a change that puts the mask in a
   register.
-- The accumulator is used when there is exactly one layer that has a length-byte TLV walk and reads
+- The accumulator is used when there is exactly one layer, counting each alternation member as a layer, that has a length-byte TLV walk and reads
   two or more distinct options. `accCandidates` decides this. If there are two or more such layers, the filter is refused
   with the name and position of each. In the bundled vocabulary, only TCP qualifies,
   so two such layers occur only when tcp is written twice in an alternation.
@@ -146,7 +146,7 @@ succeeds. §7 lists them.
 - The remaining terms of `where` are collected in `accPlan.rest` and emitted after the mask check as an ordinary
   where condition. These are atoms that read no option, `options.valid` of another layer,
   and subtrees containing `or` or `not`. Terms on a layer that may be absent get the usual absence guard.
-  If `rest`, a capture condition or a capture field reads an option of the target layer,
+  If any of `rest`, a capture condition or a capture field reads an option of the target layer,
   a position slot is needed, so no plan is made. The same holds when a bracket predicate reads an
   option with `!=`, an ordered comparison, `in`, `.exists` or the like.
 - A bracket predicate is not evaluated when its layer is absent; this is rule D-003. A
@@ -154,7 +154,7 @@ succeeds. §7 lists them.
   and `where` has no atom of the same layer, the mask
   check is placed right after the layer's walk, at the done landing, instead of after the chain. `accPlan.inLayer` marks this.
   A layer may be absent when its min is 0 or when it is an alternation member. Paths without the layer do not go through this check. If `where` has an atom of the same layer,
-  the absence of the layer makes the verdict false, so the check is placed after the chain.
+  the absence of the layer must make the verdict false by D-003. Because the accumulator starts at 0 and stays 0 when the walk does not run, the mask check after the chain rejects an absent layer and gives the right verdict.
   When the layer is always present, the check is also placed after the chain. `accLayerAlwaysPresent` decides this.
 - A repeating layer would need the accumulator reset to 0 for each instance, so it is refused.
 - When the same option appears twice or more, the value of the last one decides. This matches the specification's `latestView` and the

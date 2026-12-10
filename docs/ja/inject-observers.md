@@ -147,7 +147,7 @@ pop  site=30 value=112 ret=0 flags=0
 - peek は、bloom filter がまだ見ていない長さのときだけ現れます。結果は `ret=-2` で、`ENOENT` です。rule が失敗した peek だけを観測するためです。
 - 3 つ目の packet の push は `E2BIG` で失敗し、`ret=-7` になります。queue には 64 と 80 が入っています。続く pop が 64 を取り出すので、queue には 80 が残り、96 は入りません。
 - それ以降、64 byte と 96 byte の packet はいつも queue が満杯の状態に当たります。push に失敗し、最も古い長さを pop するだけなので、queue に 64 と 96 が入ることはありません。
-- このプログラムは、queue が満杯のときに最も古い長さを pop して場所を空けますが、新しい長さを push し直していません。最近の 2 つの長さを保つつもりなら `BPF_EXIST` が必要です。`BPF_EXIST` は、満杯の queue で最も古い要素を捨てます。
+- このプログラムは、queue が満杯のときに最も古い長さを pop して場所を空けますが、新しい長さを push し直していません。最近の 2 つの長さを保つつもりなら、push の flag に `BPF_ANY` ではなく `BPF_EXIST` を渡す必要があります。`BPF_EXIST` を渡すと、満杯の queue への push は最も古い要素を捨てます。
 
 プログラムの action は変わりません。
 hook を付けたすべての実行が `XDP_PASS` を返し、`inject-run` なしで loader を実行したときと同じです。
@@ -331,9 +331,9 @@ static な hook の observer は、`ctx` を含むすべての引数を `u64` �
 `"copy_read_only": true` を書くと、`BPF_F_RDONLY_PROG` の map については型付きの hook を保てます。
 この hook は、value を stack にコピーしたものへの pointer を受け取ります。
 書き込み専用の map と generic hook は、引き続き global か static かの選択に従います。
-`copy_read_only` は `dispatch` と併用できず、コピーには slot の下の stack が必要です。
+`copy_read_only` は `dispatch` と併用できず、コピーには hook の stack の slot より下の stack が必要です。詳しくは [stack の床を知る](inject-reference.md#stack-の床を知る) を参照してください。
 
-[hooks file](inject-reference.md#hooks-file-を読む) は、選択を `hook_form` に、それぞれの hook の形を `untrusted`、`copied`、`static` に示します。
+[hooks file](inject-reference.md#hooks-file-を読む) は、選択を `hook_form` に、それぞれの hook の形を真偽値の field `untrusted`、`copied`、`static` に示します。
 これらの形の背景にある verifier の規則は [pkg/inject がプログラムを書き換える手順](internals/inject-pipeline-and-abi.md#typeduntrustedstatic-の-hook-を使い分ける) を参照してください。
 
 ## BTF のない map に型を補う

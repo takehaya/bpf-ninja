@@ -44,7 +44,7 @@ To make every matched load either carry its hooks or be refused, add `--fail-clo
 bpf-ninja inject-run --fail-closed --config rules.json --hooks-json hooks.json -- ./loader
 ```
 
-- When a program that a rule matches cannot be injected, its load gets `EPERM`. That covers a failed transformation, check or substituted kernel load, and a stream the checker cannot be applied to.
+- When a program that a rule matches cannot be injected, its load gets `EPERM`. That covers a failure of the transformation, the metadata, the BTF load, the substituted kernel load or the checker, and a stream the checker cannot be applied to.
 - A `BPF_BTF_LOAD` or `BPF_PROG_LOAD` call whose arguments `inject-run` cannot read gets `EPERM` too, because `inject-run` cannot tell whether the call matches a rule.
 - Programs that no rule matches load unchanged.
 - A load is refused only when no rewrite loads. Sites that the retry dropped are accepted, as skipped sites are.
@@ -119,7 +119,7 @@ When no rewrite loads, or the load cannot be rewritten at all, the original prog
 The loader's other programs are still matched against the rules.
 With `--fail-closed`, every such load is refused with `EPERM`.
 
-Even without `--fail-closed`, a rule that names its one site with `map` refuses a load with `EPERM` when the kernel cannot give the [stack audit](inject-reference.md#stack-floor).
+Even without `--fail-closed`, a rule that names its site with `map` refuses a load with `EPERM` when the kernel cannot give the [stack audit](inject-reference.md#stack-floor). This also holds when `all_matches` or `site_pcs` widens the rule to several sites.
 These are the cases:
 
 - The program is offloaded.
@@ -138,7 +138,7 @@ Without `--fail-closed`, these loads go through unchanged under every rule, `map
 
 The hooks file's `refused` lists each load that a rule matched and that ended without hooks, with `program`, `func`, `reason`, `cause` and `outcome`.
 `refused` is absent when there is no such load.
-Each `BPF_PROG_LOAD` appears once, so a loader that repeats a refused load appears twice.
+Each `BPF_PROG_LOAD` call has its own entry, so a load that the loader repeats after a refusal has two entries.
 
 | `cause` | Meaning |
 |---|---|
@@ -207,7 +207,7 @@ The kernel may have returned that errno in place of the verifier's refusal.
 - `inject-run` loads the rewrite once more with a log of its own. This load counts against the budget.
 - If that load is refused, the retry runs on its refusal.
 - If that load passes, the loader's log buffer is too small for the rewrite. The original program loads with the loader's log, and the `cause` in `refused` is `loader_log`. On kernel 6.4 and later, the kernel may refuse that load with `ENOSPC` as well.
-- A log that the loader asks for only in the common attribute of Linux 7.3 is not read.
+- A log that the loader asks for only in the common attribute, which the `BPF_COMMON_ATTRS` flag of Linux 7.3 adds to the call, is not read.
 
 ## Scope of the load-stream check
 
@@ -238,7 +238,7 @@ A program with an indirect jump (`BPF_JA|BPF_X`) is not rewritten.
 
 - Its jump table holds instruction indexes of the original program and is frozen before the load, so inserted instructions would send the jump to the wrong place.
 - A successful load binds the table for good, so `inject-run` skips the trial load too.
-- The original program loads, even under an explicit rule. Under `--fail-closed`, the load is refused with `EPERM`.
+- The original program loads, even under a rule that names its site with `map`. Under `--fail-closed`, the load is refused with `EPERM`.
 
 ## Check rewrites with the region validator
 
@@ -334,7 +334,7 @@ The premise in detail:
 - Kernel functions that return nothing, such as `bpf_ct_release`, are within the premise, although `calls` cannot hook them.
 - Seven helpers depend on the program's code or on counters only through how they are used: `bpf_probe_read_kernel`, `bpf_probe_read_kernel_str`, `bpf_snprintf`, `bpf_snprintf_btf`, `bpf_trace_printk`, `bpf_trace_vprintk` and `bpf_perf_event_output`. The program does not hand the first six an address of its own code or of the kernel stack. The records it sends with `bpf_perf_event_output`, `bpf_trace_printk` and `bpf_trace_vprintk` are compared without the stacks, counters and time that the consumer adds to them.
 - The program does not observe its stack or task memory through typed task or per-CPU pointers.
-- The program does not store pointers to its own code or stack into a map, the packet or an output record. That means the address of a subprogram (`ld_imm64` of a function), and, in a subprogram, the distance from its frame to a caller's frame, which the reserved slots change. Both need `CAP_PERFMON`.
+- The program does not store pointers to its own code or stack into a map, the packet or an output record. Such pointers are the address of a subprogram, obtained with `ld_imm64` of a function, and, in a subprogram, the distance from its frame to a caller's frame. The reserved slots change that distance. Both need `CAP_PERFMON`.
 - The stack slots the tool reserves lie below every access the original program makes. The stack audit checks this before every rewrite.
 - The same inputs and state include concurrent updates by other programs and by user space, and the random number stream. Time is not part of them: the clock helpers stay callable and may return other values.
 - The verifier treats both programs alike where it rewrites calls, that is fast-call patterns and hidden arguments.
@@ -420,6 +420,6 @@ This limit applies to packet capture:
 | fentry and kernel BTF | `--func` capture and observers at a hook | Kernel BTF at `/sys/kernel/btf/vmlinux` |
 | `bpf_get_func_arg` | `--arg-filter` on pointer members at a hook | 5.17 or newer |
 | `bpf_get_func_ret` | Exit and gated capture at a static hook whose ctx is read with `bpf_probe_read_kernel` | 5.17 or newer |
-| More than one tracing attach to a program that uses tail calls | Several observers or captures on such a program | Any kernel except 7.0 to 7.2.5. Use `dispatch` there |
+| More than one tracing attach to a program that uses tail calls | Several observers or captures on such a program | Any kernel except 7.0 up to and including 7.2.5. Use `dispatch` there |
 
 CI runs the `pkg/inject` hook tests on 6.1, 6.6, 6.12, 6.15, 6.18, 7.0, 7.1, 7.2 and 7.3-rc4.

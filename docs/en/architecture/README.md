@@ -25,14 +25,14 @@ For a program that matches a rule, `pkg/inject` adds the observation hooks, and 
 With `--validate-regions`, `tools/regionval`, whose core has a soundness proof in Dafny, checks them as well.
 Programs that match no rule are loaded unchanged.
 If the injection or a check fails, the original program is loaded unless `--fail-closed` is given.
-With `--hooks-json`, `cmd/bpf-ninja` writes the `prog_id` and the hook names to `hooks.json`; pass them to `-p` and `--func`.
+With `--hooks-json`, `cmd/bpf-ninja` writes the `prog_id` and the hook names to the file given to `--hooks-json`; pass them to `-p` and `--func`.
 
 When a capture starts, it attaches observers only to the programs the user named.
-After that, it follows new programs that have the same hook, using the notifications from inject-run and watching program IDs.
+After that, it follows new programs of the same kind (XDP, tc, cgroup-skb or netfilter) that have the same hook, using the notifications from inject-run and watching program IDs.
 It does not add a follower to a program that already has another tracing link.
 The capture holds `/run/bpf-ninja/follow.lock` until its attaches finish, and waits at most one second to acquire it.
 Captures in different mount namespaces do not share this lock.
-inject-run keeps the loader stopped until the captures it notified through `internal/follow` have finished. It holds that load for at most one second, so the observers can attach before the loader uses the new program.
+inject-run keeps the loader stopped until the captures it notified through `internal/follow` have finished. It holds that load for at most one second, counting all captures together, so the observers can attach before the loader uses the new program. After that the load continues, and the capture reports the attach as late.
 [Capturing packets at a generated hook](../inject-hook-capture.md) describes what the capture does.
 
 Three pages describe the internals of inject-run:

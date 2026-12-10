@@ -21,7 +21,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 | `discarded` | record を null 出力に送りました |
 | `incomplete` | 想定外の損失、不正な record、保存を確認できない record、capture または保存のエラー、follow gap のいずれかがありました。ほかの値より優先されます |
 
-- 計数を読み取れなかったときは、0 ではなく `unknown` を表示します。
+- kernel にある producer 側の計数を読み取れなかったときは、`selected` から `hold_depth_resync` までの 9 つの field に、0 ではなく `unknown` を表示します。
 - ring での損失は診断のための情報です。それだけでは終了コードは 0 以外になりません。I/O、metadata、同期のエラーは 0 以外の終了コードになります。
 - reader が起動しなかった場合は、`capture status=incomplete transport=unavailable (reader did not start)` だけを表示します。
 
@@ -29,7 +29,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 
 | Field | 単位と意味 |
 | --- | --- |
-| `selected` | filter、set の照合、tag の gate を通った後に export を試みた回数です。下にある 4 つの producer の結果を合計したものです。`hold_` で始まる 2 つは、出口の判定が分からないため含みません |
+| `selected` | filter、set の照合、tag の gate を通った後に export を試みた回数です。下にある 4 つの producer の結果を合計したものです。`hold_` で始まる 4 つは含みません。これらが数えるのは、保持されなかったか同じ実行の出口と組にならなかったために export を試みなかった入口の内容と、入れ子の深さを数え直した回数です |
 | `exported` | ring に submit した record の数です |
 | `ringbuf_reserve_fail` | reserve が NULL を返したために失われた record の数です |
 | `lookup_miss` | その CPU の ring map が見つからなかった record の数です |
@@ -44,10 +44,10 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 | `null_discard` | 意図して null 出力に送った record の数です |
 | `malformed` | 読み出した record のうち、metadata または caplen が不正だったものの数です。capture のエラーにもなります |
 | `persistence_unconfirmed` | 読み出した record のうち、成功した書き込み、上限、null 出力、不正な record のどれにも当たらないものの数です |
-| `drained_at_stop` | producer の barrier の後、最後の drain で読み出した record の数です。すでに書き込み中だった batch は含みません |
+| `drained_at_stop` | producer の barrier の後、最後の drain で読み出した record の数です。これらは `consumed` にも数えます。すでに書き込み中だった batch は含みません |
 | `affinity_failures` | この capture で reader の CPU への固定に失敗した回数です |
 | `filtered_or_parse_rejected` | 常に `unmeasured` です。filter と parse で落ちた分は数えていません |
-| `follow_attached` | 開始後にロードされたプログラムに、現在 attach している follower observer の数です。`follow_` で始まる 4 つは、[生成された hook を追う](inject-hook-capture.md#reload-後のプログラムを追う) capture だけが表示します |
+| `follow_attached` | capture の間に、開始後にロードされたプログラムへ attach した follower observer の数です。`follow_` で始まる 4 つは、[生成された hook を追う](inject-hook-capture.md#reload-後のプログラムを追う) capture だけが表示します |
 | `follow_held` | `inject-run` が loader を止めている間に、後からロードされたプログラムへ attach した observer の数です。この場合、プログラムが動く前に observer が付いています |
 | `follow_gaps` | `FOLLOW GAP` の報告の数です。開始後にロードされたプログラムの hook が、この capture の observer なしで動いた、または動いた可能性があることを表します |
 | `follow_gap_ms` | ロードから observer の attach までの時間を、gap について合計した値です。単位はミリ秒です。観測されないプログラムでは、ロードから報告までの時間を使います |
@@ -57,10 +57,10 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 - 集計は observer の event の数であり、ネットワーク上の packet の数ではありません。複数の関数に attach すると、1 つの packet から複数の event が出ます。
 - 対象は、attach した hook と、起動時に作った possible CPU ごとの shard だけです。
 - filter と parse で落ちた分は別に数えていません。そのことを `filtered_or_parse_rejected=unmeasured` で明示します。
-- snapshot と capture の上限はそのまま適用されます。tracing filter が読める 512 byte の scratch、protocol の loop の上限、DSL の capture 長または snaplen がこれに当たります。
+- snapshot と capture の上限はそのまま適用されます。tracing filter が読める 512 byte の scratch、各 protocol が [`<SELF>_MAX_DEPTH`](dsl-vocab-authoring.md#5-const-宣言の名前で意味を決める) で決める繰り返しの上限、DSL の capture 長または snaplen がこれに当たります。
 - `complete` は、回線上の payload 全体、すべてのネットワークトラフィック、fsync による永続性、kill されたプロセスからの回復を約束するものではありません。
 - tag の ack は、barrier までに commit された record が保存されたことを確認するものです。producer 側の損失は、capture 全体の集計に残ります。
-- `-c` は、並行する shard 全体での厳密な上限です。byte の上限は batch の境界で判定するため、並行する batch の分だけ超えることがあります。
+- `-c` (`--count`、packet 数の上限) は、並行する shard 全体での厳密な上限です。byte の上限は batch の境界で判定するため、並行する batch の分だけ超えることがあります。
 - 失敗した batch は一部が writer に届いている場合があるため、その byte を確認済みの record としては扱いません。状態が `incomplete` のとき、`written` の数だけでは保存できたことの根拠になりません。
 
 ## 停止の順序

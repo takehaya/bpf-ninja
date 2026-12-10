@@ -28,21 +28,21 @@ sudo bash scripts/test/docs-capture.sh
 
 ## Expected results
 
-The script assigns 192.0.2.1/30 and 192.0.2.2/30 in namespaces with unique names.
-It attaches to `doc0` on the receiving side, waits for `capturing (...)...`, and then sends pings from the sending side.
+The script creates two namespaces with unique names and assigns 192.0.2.1/30 to `doc0` on the receiving side and 192.0.2.2/30 to `doc1` on the sending side.
+It attaches to `doc0`, waits for `capturing (...)...`, and then sends pings to 192.0.2.1 from the sending side.
 
 | Case | Expression and flags | Result |
 |---|---|---|
 | DSL match | `eth/ipv4/icmp[type==8]`, `-c 3` | 3 packets in the summary and the pcap |
-| DSL non-match | `eth/ipv4/tcp[dport==80]` | Stopped with SIGTERM after the pings; 0 packets in the summary and the pcap |
+| DSL non-match | `eth/ipv4/tcp[dport==80]` | The script stops the capture with SIGTERM after the pings; 0 packets in the summary and the pcap |
 | Legacy match | `--cbpf 'icmp'`, `-c 3` | 3 ICMP packets |
-| raw-dump | The same ICMP expression with `--raw-dump` | 3 packets in the pcap after `convert` |
+| raw-dump | The same ICMP expression, `-c 3`, `--raw-dump` | 3 packets in the pcap after `convert` |
 | Set update | [runtime set](runtime-sets.md) | 6 packets, reflecting a del and an add during the same capture |
-| Tag finalize | tag=7 of the same set | 3 packets can be read from the merged file after the deletion |
+| Tag finalize | `eth/ipv4/icmp[type in @types]`, `--set`, `--split-by-tag`, `--finalize-on-del`, tag 7 of the same set | After deleting the entry, 3 packets can be read from the merged tag file `tag.7.pcap`, and again after `merge --base` |
 
 A successful start is judged by the `capturing (...)...` message, not by elapsed time.
 In the non-match case the count is never reached, so the capture is stopped with a signal.
-A timeout, a failed start, a missing summary or a pcap that cannot be read is not treated as a valid result of 0 packets.
+A timeout, a failed start, a missing summary or a pcap that cannot be read fails the script with a non-zero exit status instead of being treated as a valid result of 0 packets.
 At the end, the script prints `Documentation capture examples passed`.
 
 ## Stop and clean up

@@ -95,7 +95,7 @@ value の既定の型は `tag:u32,state:u8,max_bytes:u64` の struct です。
   `()` は bash のメタ文字のため、引用符が必要です。
 - `arg:` には `key->dport` のようなメンバー参照の式も書けます。
 - `@NAME` は、ほかの `--arg-filter` と AND 条件で組み合わさります。`--set` は複数定義できます。
-- u64 の引数を u32 のフィールドに入れる場合のように、引数がキーのフィールドより広いと、値が切り詰められるためエラーになります。
+- u64 の引数を u32 のフィールドに入れる場合のように、引数がキーのフィールドより広いと、切り詰めを防ぐためにエラーになります。
 - `--arg-filter @NAME` は `--mode entry` と `--mode exit` でのみ使えます。`--arg-echo` とは併用できません。
 
 ## packet のフィールドと照合する (DSL の `layer[field in @NAME]`)
@@ -148,7 +148,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "macs=/sys/fs/bpf/macs" \
 
 ### キーの幅
 
-- packet から作るキーは、合計 16 バイトまでです。
+- set map 自体のキーは最大 64 バイトですが、DSL フィルターで packet から作るキーは合計 16 バイトまでです。
   TEID (4)、IMSI (8)、TEID と IMSI (12)、SRv6 SID (16) はいずれも収まります。
 - 数値のフィールドは 1 つにつき 8 バイトまで、`ipv6` のフィールドは 16 バイトです。16 バイトのキーはそれだけで上限を使い切ります。
 - bit slice をキーにできるのは、64 bit 以下の slice と、`ipv6.dst[0:128]` のように 128 bit のフィールド全体を指す slice です。65 bit から 127 bit の slice は型エラーになります。
@@ -211,7 +211,7 @@ BPF の map は作成後に容量を変更できません。
 
 1. map を更新する writer と capture を停止します。コピーから差し替えまでの間に古い map へ追加した entry は失われます。
 2. `set resize PIN --max-entries N` を実行します。
-3. capture を attach し直します。実行中の capture は attach 時の古い map を使い続けるため、新しい容量は次の attach から有効になります。
+3. capture を attach し直します。capture は attach 時の map を使い続けるため、新しい容量はこの attach し直しから有効になります。
 
 - 現在の entry 数より少ない容量には変更できません。
 - 一時的な pin `${PIN}_resize_tmp` が残っているとエラーになります。前回の resize が異常終了したか、同時に実行していないかを確認してから削除してください。

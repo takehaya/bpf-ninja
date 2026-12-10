@@ -54,7 +54,7 @@ target は `exec.Command` で `SysProcAttr.Ptrace` を付けて起動するの�
 付ける option は `PTRACE_O_TRACESYSGOOD`、`PTRACE_O_TRACECLONE`、`PTRACE_O_TRACEEXEC`、`PTRACE_O_EXITKILL` です。
 supervisor が死ぬと、`PTRACE_O_EXITKILL` によって kernel が target を kill します。
 target と追跡する子プロセスは、`procSet` が pidfd で持ちます。
-中断のときは、pid を使い回された別のプロセスではなく、確実に同じプロセスを kill できます。
+中断のときは、この pidfd で `SIGKILL` を送るので、pid を使い回された別のプロセスではなく、確実に同じプロセスを kill できます。
 
 `tracing.loop` は、どの子プロセスに対しても `wait4` で停止を受け取り、`onStop` が停止の種類で処理を分けます。
 clone、fork、vfork、exec、seccomp の event と、syscall の停止を扱います。
@@ -189,7 +189,7 @@ probe は 1 回の実行で 1 回だけ動き、結果を以後のロードで�
 2. `substituteLoad` が、命令列、func_info、line_info を scratch の memory に書き、それを指す attr の複製を作ります。
 3. `checkSubstituted` が、attr の `insns` と `insn_cnt` が示す範囲を tracee から読み戻し、`checkLoad` で decode して `pkg/injectcheck` で検査します。
 4. `--validate-regions` のときは、`validateSubstituted` が region validator を実行し、終わった後で命令列をもう一度読みます。読んだ byte が変わっていれば拒否します。
-5. loader の command と Linux 7.3 の共通の attr を保ったまま、置き換えた attr で `BPF_PROG_LOAD` を発行します。
+5. loader の command と、Linux 7.3 の loader が `BPF_COMMON_ATTRS` の bit を付けて 4 番目と 5 番目の引数で渡す共通の attr を保ったまま、置き換えた attr で `BPF_PROG_LOAD` を発行します。
 6. `copyOutputFields` が、kernel が書いた `log_true_size` を loader の attr に写します。
 7. 書き換えの BTF の fd を閉じます。
 
@@ -201,7 +201,7 @@ region validator の実行については [region validator を inject-run か�
 
 kernel が書き換えを拒否すると、`rewriteRefusal` がまず理由を調べます。
 miss を先にする配置で結果が変わる書き換えなら、`hitJumpLimit` が自身の log でもう一度ロードし、log に `jumps is too complex` があるかを確かめます。
-この上限に当たったときは、`rewriteMatched` が `MissFirst` を付けて書き換え直し、手順 4 からやり直します。
+この上限に当たったときは、`rewriteMatched` が `MissFirst` を付けて書き換え直し、[全体の流れをつかむ](#全体の流れをつかむ) の表の手順 4 からやり直します。
 
 それでも拒否されたときは、`failedLoad` が次に進む先を決めます。
 
@@ -293,7 +293,7 @@ capture の側の処理は [capture datapath](../capture-datapath.md#reload-後�
 - supervisor は `follow.Listen` で、abstract namespace の unix socket `@bpf-ninja/inject-run/<slot>` のうち、空いている最初の slot を bind します。slot は 0 から 31 までです。
 - capture はすべての slot に接続し、追う hook の名前を `hello` で送ります。どちらの側も、相手が root で動いていることを `SO_PEERCRED` で確かめます。
 - `announceInjections` は、ロードごとに `Server.Announce` を呼びます。`Announce` は、そのプログラムの hook のどれかを追う capture に `load` を送り、すべての `ack` か、1 秒の `HoldDeadline` を待ちます。
-- capture は observer を attach してから `ack` を返します。capture どうしは、follower の受け入れと attach を lock file の `/run/bpf-ninja/follow.lock` で順に行い、lock は最大 1 秒待ちます。capture は、自身が持たない tracing link が既にあるプログラムを追いません。期限に間に合わなかった capture の接続は閉じ、ロードはそのまま続けます。
+- capture は observer を attach してから `ack` を返します。capture どうしは、follower の受け入れと attach を lock file の `/run/bpf-ninja/follow.lock` で順に行い、lock は最大 1 秒待ちます。capture は、自身が持たない tracing link が既にあるプログラムを追いません。`HoldDeadline` に間に合わなかった capture の接続は閉じ、ロードはそのまま続けます。
 
 observer の attach の失敗や遅れは、`--fail-closed` があってもロードを拒否しません。
 abstract socket は network namespace ごとにあるので、別の namespace の capture は通知を受け取りません。program ID の監視でプログラムを見つけます。

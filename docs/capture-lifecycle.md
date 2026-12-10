@@ -21,7 +21,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 | `discarded` | Records were sent to the null output |
 | `incomplete` | There was unexpected loss, a malformed record, a record whose saving could not be confirmed, a capture or saving error, or a follow gap. It takes precedence over the other values |
 
-- When a counter cannot be read, bpf-ninja prints `unknown`, not 0.
+- When the producer counters in the kernel cannot be read, bpf-ninja prints `unknown`, not 0, for the nine fields from `selected` to `hold_depth_resync`.
 - Loss in the ring is diagnostic information and does not by itself make the exit code non-zero. I/O, metadata and synchronization errors give a non-zero exit code.
 - When the reader did not start, bpf-ninja prints only `capture status=incomplete transport=unavailable (reader did not start)`.
 
@@ -29,7 +29,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 
 | Field | Unit and meaning |
 | --- | --- |
-| `selected` | Export attempts after the filter, the set lookup and the tag gate. It is the sum of the four producer outcomes below. The two fields that start with `hold_` are not included, because the exit verdict is unknown |
+| `selected` | Export attempts after the filter, the set lookup and the tag gate. It is the sum of the four producer outcomes below. The four fields that start with `hold_` are not included. They count entry images that were not held or did not pair with the exit of their own run, so no export was attempted for them, and resyncs of the nesting depth |
 | `exported` | Records submitted to the ring |
 | `ringbuf_reserve_fail` | Records lost because reserve returned NULL |
 | `lookup_miss` | Records for which the ring map of the CPU was not found |
@@ -44,10 +44,10 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 | `null_discard` | Records sent to the null output on purpose |
 | `malformed` | Records read with invalid metadata or caplen. They are also a capture error |
 | `persistence_unconfirmed` | Records read that are accounted for by none of a successful write, a limit, the null output or a malformed record |
-| `drained_at_stop` | Records read by the final drain after the producer barrier. Batches already being written are not included |
+| `drained_at_stop` | Records read by the final drain after the producer barrier. They are also counted in `consumed`. Batches already being written are not included |
 | `affinity_failures` | How many times pinning a reader to a CPU failed in this capture |
 | `filtered_or_parse_rejected` | Always `unmeasured`. Packets dropped by the filter or the parser are not counted |
-| `follow_attached` | Follower observers currently attached to programs loaded after the start. The four fields that start with `follow_` are printed only by a capture that [follows a generated hook](en/inject-hook-capture.md#follow-a-hook-across-reloads) |
+| `follow_attached` | Follower observers attached during the capture to programs loaded after the start. The four fields that start with `follow_` are printed only by a capture that [follows a generated hook](en/inject-hook-capture.md#follow-a-hook-across-reloads) |
 | `follow_held` | Observers attached to a later program while `inject-run` kept the loader stopped. In this case the observer was attached before the program ran |
 | `follow_gaps` | `FOLLOW GAP` reports. Each means that the hook of a program loaded after the start ran, or may have run, without this capture's observer |
 | `follow_gap_ms` | The time from load to observer attach, summed over the gaps, in milliseconds. For a program that is not observed, the time from load to the report is used |
@@ -57,10 +57,10 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 - The totals count observer events, not packets on the network. When you attach to several functions, one packet produces several events.
 - They cover only the attached hooks and the per-CPU shards created at startup for the possible CPUs.
 - Packets dropped by the filter or the parser are not counted separately. `filtered_or_parse_rejected=unmeasured` states this explicitly.
-- The snapshot and capture limits still apply: the 512-byte scratch the tracing filter can read, the loop limits of protocols, and the DSL capture length or snaplen.
+- The snapshot and capture limits still apply: the 512-byte scratch the tracing filter can read, the iteration limit each protocol sets with [`<SELF>_MAX_DEPTH`](en/dsl-vocab-authoring.md#5-const-declarations-whose-names-carry-meaning), and the DSL capture length or snaplen.
 - `complete` does not promise the whole payload on the wire, all network traffic, durability through fsync, or recovery from a killed process.
 - A tag ack confirms that the records committed up to the barrier were saved. Producer-side losses stay in the totals of the whole capture.
-- `-c` is an exact maximum across concurrent shards. A byte limit is checked at batch boundaries, so it can be exceeded by the concurrent batches.
+- `-c` (`--count`, the packet count limit) is an exact maximum across concurrent shards. A byte limit is checked at batch boundaries, so it can be exceeded by the concurrent batches.
 - A failed batch may have partly reached a writer, so its bytes are not treated as confirmed records. When the status is `incomplete`, the `written` count alone is no evidence that the records were saved.
 
 ## Order of the stop

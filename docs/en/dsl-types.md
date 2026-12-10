@@ -127,7 +127,7 @@ Examples:
 |---|---|---|
 | `ipv6.src[0:32]` | `Int<32>` | The first 4 octets of an IPv6 address (the `/32` prefix as a number) |
 | `ipv6.src[96:128]` | `Int<32>` | The last 4 octets (for example, to check IPv4-compatible IPv6 addresses) |
-| `ipv6.src[64:128]` | `Int<64>` | The lower half (subnet identifier + interface ID) |
+| `ipv6.src[64:128]` | `Int<64>` | The lower half (the interface ID when the prefix is /64) |
 | `ipv4.dst[0:8]` | `Int<8>` | The most significant octet of an IPv4 address (such as a Class A network number) |
 | `ipv6.traffic_class[0:6]` | `Int<6>` | The IPv6 DSCP. traffic_class starts at bit 4 of the header, so this reads header bits 4..10 |
 
@@ -266,7 +266,7 @@ Parse-time constraints:
 
 - The prefix must be in the range of its address family (`/0` to `/32`, or `/0` to `/128`).
 - Nonzero host bits are rejected. `10.0.0.5/24`, for example, is rejected; write `10.0.0.0/24`.
-  - The error message guides you with `network would be 10.0.0.0/24` + `(suggestion: 10.0.0.5/32 for the single host)`.
+  - The error message says `network would be 10.0.0.0/24` and suggests both forms: `(suggestion: 10.0.0.0/24 for the subnet, or 10.0.0.5/32 for the single host)`. The full message is in §8.5.
 - `/0`, which matches every address, is allowed, as are the host matches `/32` and `/128`.
 
 The type is `CIDR4` / `CIDR6`.
@@ -360,7 +360,7 @@ Examples:
 | Expression | Reading |
 |---|---|
 | `where mpls.s` | `mpls.s != 0` (Int<1> → Bool) |
-| `where ipv4.ttl` | `ipv4.ttl != 0` (almost always true; a tautology, but well-typed) |
+| `where ipv4.ttl` | `ipv4.ttl != 0` (almost always true, but well-typed) |
 | `where tcp.dport - 80` | `(tcp.dport - 80) != 0` ≡ `tcp.dport != 80` |
 | `where 0` | `false` (literal-Bool fold) |
 | `where 1` | `true` (literal-Bool fold) |
@@ -656,7 +656,7 @@ eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
 eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compiles
 ```
 
-The code generator does not read 3-byte and 6-byte fields as integers. A 6-byte MAC field can be compared with a MAC literal: with `==` / `!=` in `where`, and also with ordered comparisons in a bracket. Arithmetic on a MAC, and comparison of a MAC with an integer literal or another field, cannot be written in `where`. A 3-byte field (`vxlan.vni`, `geneve.vni`, `nsh.spi`) cannot be read as is in a bracket or in `where`; write it as a bit-slice that covers the whole field.
+The code generator does not read 3-byte and 6-byte fields as integers. A 6-byte MAC field can be compared with a MAC literal: with `==` / `!=` in `where`, and also with ordered comparisons in a bracket. In `where`, arithmetic on a MAC, and comparison of a MAC with an integer literal or another field, give `ErrNotImplemented`. A 3-byte field (`vxlan.vni`, `geneve.vni`, `nsh.spi`) cannot be read as is in a bracket or in `where`; write it as a bit-slice that covers the whole field.
 
 ```
 eth where eth.src + 1 == eth.dst                    # ErrNotImplemented
@@ -683,7 +683,7 @@ The type system uses the same rules for every width, but which operations the co
 | `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | Yes | No: type error (D-035; write a bit slice or a CIDR literal) |
 | bit-slice `field[lo:hi]` | Yes: any bit range (single LDX + bswap + shift+mask; two LDX when the range spans 9 bytes) | Yes: cmp only, with byte-aligned endpoints (the resolver desugars it into an AND/OR chain) |
 
-A cell that says No is a type error (the resolver rejects it). A well-typed form that the code generator does not wire up (a slice of 65 to 127 bits) returns `ErrNotImplemented`. `Int<128>` arithmetic on an aux field (`srv6.segments[i].addr`) is handled like a primary field. Subexpressions of 64 bits or less (narrow fields, slices up to 64 bits, `tcp.dport * 2`) are computed in 64 bits and zero-extended when they join a 128-bit operand (`ipv6.src + tcp.dport`).
+A cell that says No in the table above is a type error (the resolver rejects it). A well-typed form that the code generator does not wire up (a slice of 65 to 127 bits) returns `ErrNotImplemented`. `Int<128>` arithmetic on an aux field (`srv6.segments[i].addr`) is handled like a primary field. Subexpressions of 64 bits or less (narrow fields, slices up to 64 bits, `tcp.dport * 2`) are computed in 64 bits and zero-extended when they join a 128-bit operand (`ipv6.src + tcp.dport`).
 
 For literal narrowing (§4.1 / §7.3), an integer literal, including a negative number converted to uint64 in two's complement, is masked to the width N of the target field just before the code generator emits it. `tcp.dport == -1` ⇒ the comparison immediate is `0xffff` (Int<16> narrow). The comparison uses this field-width bit pattern. A value that fits in an int32 immediate is compared as an immediate; a larger value is put in a register first. The masking happens in two places: for bracket predicates (`codegen/predicate.go::emitIntPredicate`) and for where arith comparisons (`codegen/where.go::genArithWithBits`, with the target bits computed from the widest field of the two operands). A literal that is an operand of a binary operation is fit-checked against the width of the operand next to it, not the width of the whole comparison. It is narrowed to that width (64 bits when the other operand is also only literals, D-009). `ipv4.ttl + 300 == tcp.dport` is a type error because 300 does not fit in `Int<8>`, and the `-1` in `tcp.seq == tcp.dport + -1` is `0xffff`.
 

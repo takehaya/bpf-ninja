@@ -54,7 +54,7 @@ The target is started by `exec.Command` with `SysProcAttr.Ptrace` set, so `PTRAC
 The options are `PTRACE_O_TRACESYSGOOD`, `PTRACE_O_TRACECLONE`, `PTRACE_O_TRACEEXEC` and `PTRACE_O_EXITKILL`.
 If the supervisor dies, `PTRACE_O_EXITKILL` makes the kernel kill the target.
 `procSet` holds the target and the traced child processes as pidfds.
-On abort, this kills exactly the same process, never an unrelated process that reused the pid.
+On abort, the supervisor sends `SIGKILL` through these pidfds, so it kills exactly the same processes, never an unrelated process that reused the pid.
 
 `tracing.loop` receives stops with `wait4` on any child, and `onStop` dispatches on the kind of stop.
 It handles clone, fork, vfork, exec and seccomp events, and syscall stops.
@@ -188,7 +188,7 @@ With `--validate-regions` it cannot be validated, so it is treated like a checke
 2. `substituteLoad` writes the instructions, func_info and line_info to the scratch memory and builds a copy of the attr that points to them.
 3. `checkSubstituted` reads back from the tracee the range that `insns` and `insn_cnt` in the attr describe, and `checkLoad` decodes it and checks it with `pkg/injectcheck`.
 4. With `--validate-regions`, `validateSubstituted` runs the region validator and, when it finishes, reads the instructions once more. If the bytes changed, the load is refused.
-5. It issues `BPF_PROG_LOAD` with the replacement attr, keeping the loader's command and the Linux 7.3 common attrs.
+5. It issues `BPF_PROG_LOAD` with the replacement attr, keeping the loader's command and the common attr that a Linux 7.3 loader passes in the 4th and 5th arguments with the `BPF_COMMON_ATTRS` bit.
 6. `copyOutputFields` copies `log_true_size`, which the kernel wrote, to the loader's attr.
 7. It closes the fd of the rewrite's BTF.
 
@@ -200,7 +200,7 @@ How the region validator runs is described in [Run the region validator from inj
 
 When the kernel refuses the rewrite, `rewriteRefusal` first looks for the reason.
 If the miss-first layout would change the rewrite, `hitJumpLimit` loads it again with the supervisor's own log and looks for `jumps is too complex` in the log.
-When the rewrite hit this limit, `rewriteMatched` rewrites it again with `MissFirst` and starts over from step 4.
+When the rewrite hit this limit, `rewriteMatched` rewrites it again with `MissFirst` and starts over from step 4 of the table in [The sequence](#the-sequence).
 
 If the load is still refused, `failedLoad` decides where to go next:
 
@@ -292,7 +292,7 @@ The capture side is described in [Capture data path and ringbuf output](../captu
 - The supervisor binds, with `follow.Listen`, the first free slot among the abstract unix sockets `@bpf-ninja/inject-run/<slot>`. Slots run from 0 to 31.
 - The capture connects to every slot and sends the names of the hooks it follows in `hello`. Each side checks with `SO_PEERCRED` that the other runs as root.
 - `announceInjections` calls `Server.Announce` for each load. `Announce` sends `load` to the captures that follow any hook of that program, and waits for every `ack` or for `HoldDeadline`, which is 1 second.
-- The capture attaches its observers and then returns `ack`. Captures serialize follower admission and attach with the lock file `/run/bpf-ninja/follow.lock`, waiting at most 1 second for it. A capture refuses to follow a program that already has a tracing link it does not hold. The connection of a capture that misses the deadline is closed, and the load goes on.
+- The capture attaches its observers and then returns `ack`. Captures serialize follower admission and attach with the lock file `/run/bpf-ninja/follow.lock`, waiting at most 1 second for it. A capture refuses to follow a program that already has a tracing link it does not hold. The connection of a capture that misses `HoldDeadline` is closed, and the load goes on.
 
 A failed or late observer attach does not refuse the load, even with `--fail-closed`.
 Abstract sockets are per network namespace, so a capture in another namespace gets no notification and finds the program by watching program IDs.

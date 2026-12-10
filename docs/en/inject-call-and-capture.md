@@ -38,7 +38,7 @@ An entry hook sees those runs too.
   "hook": "obs"}]
 ```
 
-`calls` names the helpers and kernel functions whose results the program uses.
+`calls` names the helpers and kernel functions whose calls you want to observe.
 Kernel functions are also called kfuncs.
 Each named callee that the program calls gets one hook, `HOOK_<name>`, which runs right after every call of it.
 The hook receives the call's result as `ret`.
@@ -205,7 +205,7 @@ sudo bpf-ninja -p <ID> --func obs_bpf_xdp_metadata_rx_vlan_tag --arg-filter 'ret
 - These kernel functions write the buffer only when they return 0. After a failed call, where `ret` is not 0, `arg[0]` holds what the program's buffer held before the call, not a value from the kernel. Read it together with the condition `ret==0`.
 - The program must be loaded bound to its device. These kernel functions require `prog_ifindex` with `BPF_F_XDP_DEV_BOUND_ONLY`. The trial load stays bound to the same device.
 - A program loaded for hardware offload gets no hooks. Such a load sets `prog_ifindex` without that flag.
-- When the value buffer is not on the program's own stack, `arg` is an untyped `const void *`, read as `arg->bytes[N]`.
+- When the value buffer is not on the program's own stack, `arg` is an untyped `const void *`, read as `arg->bytes[i]`.
 
 ## Read fields behind a pointer result
 
@@ -220,7 +220,7 @@ sudo bpf-ninja -p <ID> --func obs_bpf_xdp_ct_lookup --arg-filter 'ret->status==1
 
 - A NULL `ret`, such as the result of a lookup that missed, makes a member condition false.
 - Without `ret_type`, `ret` can only be compared with NULL.
-- A result-only call hook receives no arguments. Arguments are captured only for the callees with a row in the table.
+- A call hook that takes only `ctx`, `site` and `ret` receives no `arg`. Only the callees with an `arg` in the tables on this page get one.
 
 [Filtering on arguments and struct members](arg-member-filter.md) lists the typed callees and the rules of these reads.
 

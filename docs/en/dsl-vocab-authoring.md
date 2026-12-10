@@ -1,6 +1,6 @@
 # Add a new protocol in P4: vocabulary authoring guide
 
-Add one protocol definition file in p4lite, a strict subset of P4-16, to `pkg/kunai/protocols/*.p4`, and the protocol becomes usable as a layer name in the DSL. This is a hands-on guide, based on the implementation in `pkg/kunai/vocab/loader.go` and `pkg/kunai/vocab/parser_machine.go`, that covers how to write the file, every convention for consts, parser blocks and annotations, what the loader rejects, and how to test.
+Add one protocol definition file in p4lite, a strict subset of P4-16, to `pkg/kunai/protocols/*.p4`, and the protocol becomes usable as a layer name in the DSL. This is a hands-on guide, based on the implementation in `pkg/kunai/vocab/loader.go` and `pkg/kunai/vocab/parser_machine.go`, that covers how to write the file, every convention for consts, parser blocks and annotations, what the loader, resolver and codegen reject, and how to test.
 
 For how the loader reads these forms, see [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md); for how the codegen handles the eight mechanisms for variable-length structures, see [`dsl-internals.md` §6](./dsl-internals.md); for the formal EBNF of p4lite, see [`dsl-grammar.md`](./dsl-grammar.md).
 
@@ -75,7 +75,7 @@ p4lite is a hand-written parser for a strict subset of P4-16, in `pkg/kunai/voca
 
 These constructs are rejected even though they are valid P4-16:
 
-- `action` / `table` / `control` / `apply`, and any `extern` other than ParserCounter
+- `action` / `table` / `control` / `apply`, and instantiating any `extern` other than `ParserCounter` inside a parser block. Top-level `extern` declarations are accepted with any name and their bodies are skipped
 - Positional annotations `@name(arg, arg)`. Only the structured key-value form is accepted
 - Arbitrary expressions, assignments and `verify()`. Statements are limited to the templates above
 
@@ -164,7 +164,7 @@ const bit<1> MPLS_CHAIN_END_S = 1;   // bottom-of-stack bit
 
 ### 5.4 Choose a dispatch type
 
-The order of preference is Field > NoCheck > SelfValidating. The resolver prefers the const-based forms over self-validation in the parser block.
+When more than one form applies under the same parent, the resolver picks them in the order Field > NoCheck > SelfValidating. It prefers the const-based forms over self-validation in the parser block. To choose which form to write for a new protocol, follow these steps.
 
 1. If the parent has a field that names the next protocol, use Field.
 2. If the parent has none but your own primary header has an identifying field, such as the version of IPv4 / IPv6, the routing_type of SRv6 or the msg_type of WireGuard, self-validate in the parser block (§6.2). No const is needed.
@@ -418,7 +418,7 @@ state parse_sack {                            // (3) advance only
 }
 ```
 
-(3) is the dispatched-but-not-extracted form. If you name the state `parse_<aux name>`, the loader associates the kind value of the dispatch case with an out parameter such as `out tcp_opt_sack_h sack`, and the DSL can refer to `tcp.options.SACK.kind` and the like even without an extract. A slot prelude records R3 on entry to the state as the option base. This form is easier on the verifier than an extract paired with a field-driven advance. For details, see the comment on `parse_sack` in tcp.p4.
+(3) is the dispatched-but-not-extracted form. If you name the state `parse_<aux>`, the loader associates the kind value of the dispatch case with an out parameter such as `out tcp_opt_sack_h sack`, and the DSL can refer to `tcp.options.SACK.kind` and the like even without an extract. Before the loop callback's kind dispatch, codegen emits a short sequence, the slot prelude, that checks the kind byte and records R3 in a stack slot as the option base. This form is easier on the verifier than an extract paired with a field-driven advance. For details, see the comment on `parse_sack` in tcp.p4.
 
 For an option followed by an array of fixed-length elements, such as SACK blocks or IPv4 RR addresses, declare a stack that is only declared, such as `out tcp_sack_block_h[4] blocks`. The loader's `resolveOwnedStacks` automatically binds it to its owner: a state with one extract and one advance driven by that aux, or an advance-only `parse_<aux>` state. The DSL reaches it with a five-part path such as `tcp.options.SACK.blocks[0].left`.
 
@@ -474,7 +474,7 @@ All annotations are written in the structured form `@name[k=v, ...]`. Unknown an
 | `@kunai_option_region` | parser | `on_fault` required (`skip` / `fail`) | What happens when parsing fails inside a region whose length the header declares (a walk bounded by a counter). A region without the annotation is treated as `skip`, except that a region not counted in bytes is a loader error, as described below. `skip`: the layer has no aux from that walk and moves past the declared length; `<proto>.<option segment>.valid` reads the failure. `fail`: the packet is rejected. A walk whose region is not declared in bytes (a counter of elements) cannot be `skip` in the current implementation and needs an explicit `fail` (spec D-029). A region is recognized as a multi-state loop whose select ends with `counter.is_zero()` and whose other branches all return to the loop (the counter is set from a header field in the entry state); a single-state counter loop is not a region. Putting the annotation on a parser without a region, writing it twice, or using an unknown key is a loader error. A `fail` region is walked even when the filter does not read it, which adds instructions |
 | `@kunai_layout` | parser parameter `out X[N]` | `after` required; the value is `primary` or the name of another stack | Anchors the base offset of a declare-only stack. Required for a top-level stack that is never pushed. Not used by the bundled vocabulary at present (SRv6 moved to the element-driven walk of §7.4, where the base follows from the push state), but the loader still supports it |
 | `@kunai_stack_count` | parser parameter `out X[N]` | `field` required, `offset` | Gives the run-time number of elements for `any` / `all` quantifiers as the value of the primary `field` plus `offset`. `field` is a byte-aligned 8-bit field. Not used by the bundled vocabulary at present (SRv6 moved to deriving the number of elements from the parser counter), but the loader still supports it, and an explicit declaration takes precedence over the count derived from a counter |
-| `@kunai_dispatch_require` | A base Field dispatch const | `field` required, `mask` required and non-zero | In addition to the dispatch value matching, requires every bit of `mask` to be set in the `field` of the parent's primary header (`field & mask == mask`). Use it to tell apart two formats that the value alone cannot distinguish, by a flag of the parent. The requirement applies to the `_ALT_` values too. `field` must be byte-aligned and 32 bits or less (the codegen can read 8, 16 and 32 bits), and `mask` must fit the width of the field. Putting it on an `_ALT_` const, a NO_CHECK or an unprefixed const is a loader error. It is defined by `dispatchRequiredMask` in `vocab/loader.go` |
+| `@kunai_dispatch_require` | A base Field dispatch const | `field` required, `mask` required and non-zero | In addition to the dispatch value matching, requires every bit of `mask` to be set in the `field` of the parent's primary header (`field & mask == mask`). Use it to tell apart two formats that the value alone cannot distinguish, by a flag of the parent. The requirement applies to the `_ALT_` values too. `field` must be byte-aligned and 32 bits or less, and `mask` must fit the width of the field. The loader accepts a 24-bit field, but the codegen reads only 8, 16 and 32 bits, so an expression that uses the dispatch then fails with `ErrNotImplemented`. Putting it on an `_ALT_` const, a NO_CHECK or an unprefixed const is a loader error. It is defined by `dispatchRequiredMask` in `vocab/loader.go` |
 
 For usage examples, see ipv6.p4, which uses `variable_tail` and `writeback`. An example of `@kunai_dispatch_require` is in erspan.p4: it requires `mask=0x1000` (the sequence-number bit) in the GRE `flags`; this excludes type I, which uses the same protocol type 0x88BE. `@kunai_layout` / `@kunai_stack_count` have no users in the bundled vocabulary at present, but the loader still interprets both annotations.
 
@@ -527,7 +527,7 @@ Finally, the errors from the resolver and the codegen when a DSL expression is c
 | `no dispatch constant for "foo" under "udp"` | Declare one of the forms of §5.4. As a const, `KUNAI_FOO_UDP_<FIELD\|NO_CHECK>` |
 | `repeated foo needs a dispatch constant under itself` | A quantifier that can repeat two or more times (`+`, `*`, `{n,m}` with an upper bound of 2 or more) needs a self-dispatch. Declare `KUNAI_FOO_FOO_*` as §5.3 and spec D-037 describe. A protocol without a self-dispatch can take at most `?` |
 | `alternation alts disagree on dispatch for "tcp"` | Dispatches that differ between alternatives are allowed in themselves. The error appears when an alternative that is not a Field dispatch is mixed in, so declare a Field const for every alternative |
-| `parser machine P self-loop depth N exceeds cap M` / `multi-state self-loop depth N exceeds cap M` | Lower `<SELF>_MAX_DEPTH`. The default is 8; a single-state self-loop allows up to 32, and a multi-state loop such as a TLV walk, which iterates `MAX_DEPTH` + 1 times, allows up to 63 |
+| `parser machine P self-loop depth N exceeds cap M` / `multi-state self-loop depth N exceeds cap M` | Lower `<SELF>_MAX_DEPTH`. The default is 8; a single-state self-loop allows up to 32, and a multi-state loop such as a TLV walk iterates `MAX_DEPTH` + 1 times against a cap of 64, so `MAX_DEPTH` can be at most 63 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` iterate `<SELF>_MAX_DEPTH` times, and the limit is 32. Lower `<SELF>_MAX_DEPTH`, or make the bound explicit with `foo{n,m}` |
 
 ## 10. Tests and checklist

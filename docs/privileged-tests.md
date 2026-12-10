@@ -21,8 +21,8 @@ the complete DSL suite, plus tracing read-window tests with variable headers.
 `python3 scripts/test/privileged.py --kernel 6.12` runs a matrix cell locally.
 The matrix also sets `KUNAI_VERIFIER_STRICT=1`, so `TestVerifierStats` fails
 when a probe's processed instruction count exceeds 1.5 times its per-kernel
-baseline or the kernel has no baseline; the host profile only logs the numbers
-(see docs/en/adr/0003-mask-bpf-loop-cursor.md).
+baseline or the kernel has no baseline; the host profile only logs the numbers.
+See `docs/en/adr/0003-mask-bpf-loop-cursor.md`.
 
 After the Go suites and their audit, both profiles build and run the
 [follow scenario](../scripts/test/follow/README.md). A loader under
@@ -39,8 +39,8 @@ including skipped children of passing parent tests. The only skip exceptions
 are exact TC corpus cases documenting mandatory VLAN matching the default tc
 host rejects (`TestBpfVlanTCWireLoads` loads them with `--tc-vlan-reinsert`),
 netfilter on kernel 6.1, and the tail-call and VLAN wire-frame veth fixtures in
-the matrix images without a veth driver. Each exception also checks the diagnostic reason. The
-host job must execute the veth and netfilter cases. Missing clang or BTF fixture
+the matrix images without a veth driver. Each exception also checks the diagnostic reason. Unlike the matrix cells, the
+host job has no skip exception for the veth and netfilter cases and must execute them. Missing clang or BTF fixture
 parameters are errors. The shell integration suite rejects all skips in CI.
 
 The JSON report defaults to `/tmp/bpf-ninja-privileged.jsonl`; use `--log` to

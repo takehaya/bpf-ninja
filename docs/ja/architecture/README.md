@@ -25,14 +25,14 @@ rule に一致したプログラムには `pkg/inject` で観測 hook を追加�
 `--validate-regions` を付けると、Dafny で健全性を証明した core を持つ `tools/regionval` も検査します。
 一致しないプログラムはそのままロードされます。
 注入や検査に失敗した場合も、`--fail-closed` がなければ元のプログラムをロードします。
-`--hooks-json` を指定すると、`cmd/bpf-ninja` が `prog_id` と hook 名を `hooks.json` に書くので、それを `-p` と `--func` に渡します。
+`--hooks-json` を指定すると、`cmd/bpf-ninja` が `prog_id` と hook 名を `--hooks-json` に渡したファイルに書くので、それを `-p` と `--func` に渡します。
 
 capture は開始時に、利用者が指定したプログラムだけに observer を attach します。
-開始後は、inject-run からの通知と program ID の監視によって、同じ hook を持つ新しいプログラムを追います。
+開始後は、inject-run からの通知と program ID の監視によって、同じ種類 (XDP、tc、cgroup-skb、netfilter) で同じ hook を持つ新しいプログラムを追います。
 ただし、別の tracing link があるプログラムには follower を付けません。
 capture は `/run/bpf-ninja/follow.lock` を attach の終了まで保持し、取得を最大 1 秒待ちます。
 異なる mount namespace ではこの lock を共有しません。
-`internal/follow` の通知を受けた capture が処理を終えるまで、inject-run は 1 回のロードにつき最大 1 秒間 loader を止めておくので、loader が新しいプログラムを使う前に observer を attach できます。
+`internal/follow` の通知を受けた capture が処理を終えるまで、inject-run は全 capture の合計で 1 回のロードにつき最大 1 秒間 loader を止めておくので、loader が新しいプログラムを使う前に observer を attach できます。1 秒を過ぎるとロードは続行し、capture はその attach を遅れとして報告します。
 capture の側の動作は [reload 後のプログラムを追う](../inject-hook-capture.md#reload-後のプログラムを追う) にあります。
 
 inject-run の内部は、次の 3 つのページで説明します。
@@ -51,7 +51,7 @@ inject-run の内部は、次の 3 つのページで説明します。
 | context の証明 | [internal/ctxflow](../../../internal/ctxflow/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md#context-の証明を-capture-と共有する) |
 | hook の BTF の decl tag | [internal/hookabi](../../../internal/hookabi/) | [hook の ABI と decl tag](../internals/inject-pipeline-and-abi.md#hook-の-abi-と-decl-tag-を知る) |
 | helper の表の生成 | [tools/helpergen](../../../tools/helpergen/) | [呼び出し先の表と tools/helpergen](../internals/inject-pipeline-and-abi.md#呼び出し先の表と-toolshelpergen-を更新する) |
-| 未変更 loader の起動と load 時注入 | [inject-run CLI](../../../cmd/bpf-ninja/inject_run.go)、[pkg/syscallhook](../../../pkg/syscallhook/) | [ロードの横取り](../internals/syscallhook-supervisor.md)、[診断、検査、制約](../inject-operations.md) |
+| 未変更 loader の起動と load 時注入 | [inject-run CLI](../../../cmd/bpf-ninja/inject_run.go)、[pkg/syscallhook](../../../pkg/syscallhook/) | [ロードの横取り](../internals/syscallhook-supervisor.md)、[診断、検査、制約](../inject-operations.md)、[inject-run リファレンス](../inject-reference.md) |
 | ロードと capture の連携 | [internal/follow](../../../internal/follow/) | [capture が attach するまでロードを止める](../internals/syscallhook-supervisor.md#capture-が-attach-するまでロードを止める) |
 | ロード直前の独立検査 | [pkg/injectcheck](../../../pkg/injectcheck/)、[cmd/inject-check](../../../cmd/inject-check/) | [書き換えの検査の構造](../internals/injection-verification.md)、[pkg/injectcheck の README](../../../pkg/injectcheck/README.ja.md) |
 | region validator と Dafny の証明 | [tools/regionval](../../../tools/regionval/)、[dafny](../../../tools/regionval/dafny/) | [書き換えの検査の構造](../internals/injection-verification.md#toolsregionval-が確かめることを知る)、[regionval README](../../../tools/regionval/README.md) |
@@ -79,7 +79,7 @@ ABI の定数、ライブラリ API、build 手順については、変更する
 | 記録 | 状態 | 読むときの条件 |
 |---|---|---|
 | [0001 zero-copy flush](../adr/0001-fast-reader-zero-copy-flush.md) | 却下 | 当時の reader ownership と測定条件に対する判断 |
-| [0002 split-core 幅](../adr/0002-split-core-capture-optimal-width.md) | 採用 | 64 論理 CPU、E810、128B、cpumap 負荷の記録です。すべての環境での最適値ではありません |
+| [0002 split-core 幅](../adr/0002-split-core-capture-optimal-width.md) | 採用 | 64 論理 CPU、E810、128B のパケット、cpumap 負荷の記録です。すべての環境での最適値ではありません |
 | [0003 callback cursor mask](../adr/0003-mask-bpf-loop-cursor.md) | 採用 | 記載された kernel と verifier の問題に対する判断 |
 
 [Lean Decisions](../../../spec/lean/DECISIONS.md)の `D-NNN` は、意味論の未確定点と Go/Lean の差を追う別の台帳です。

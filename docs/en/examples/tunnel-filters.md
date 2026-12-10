@@ -1,7 +1,7 @@
 # Check expressions for tunnel contents
 
 This example checks expressions with several levels of headers before loading them.
-Run it from the root of a repository built on Linux.
+After running `make build` on Linux, run these commands in the repository root.
 It needs no root privileges, no traffic generator and no interface.
 
 ```sh
@@ -27,7 +27,7 @@ Check the dispatches and fields in the protocol help. Also check that the three 
 The commands on this page tell you only that the expressions compile.
 Whether the header order, ports, TEID and presence of an SRH in real frames match the expression has to be checked with packet fixtures.
 Whether the packet starts at L2 or at L3 depends on the hook. Check this starting point and the kernel features you need, too.
-At entry and exit, the filter can read only the first 512 bytes of the packet. Even with `--mode xdp`, variable-length headers and the layers and fields read after them must fit within this range ([details](../dsl-usage.md#only-the-first-512-bytes-of-a-packet-can-be-read)).
+At entry and exit, the filter can read only the first 512 bytes of the packet. With `--mode xdp`, a chain of fixed-length layers only can read past 512 bytes, while variable-length headers and the layers and fields read after them must still fit within this range. For details, see [Only the first 512 bytes of a packet can be read](../dsl-usage.md#only-the-first-512-bytes-of-a-packet-can-be-read).
 The [DSL vectors](../../../pkg/kunai/dsltest/) and the [program tests](../../../internal/program/) check compilation, loading into the kernel and packet verdicts separately.
 
 Each command exits by itself and creates no files or kernel resources.

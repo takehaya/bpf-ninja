@@ -10,7 +10,7 @@ int HOOK(u32 site, u32 value);
 `HOOK` に attach した fentry プログラムは、site の slot の位置を示す `site` と、プログラムがその site で読んだ u32 の `value` を受け取ります。
 `inject-run` もほかのコマンドも `Transform` を呼びません。
 `inject-run` が使うのは同じ package の lookup の変換で、stack の床を試行ロードから求めます。その変換は [pkg/inject がプログラムを書き換える手順を追う](internals/inject-pipeline-and-abi.md) で説明しています。
-`Transform` は、stack の床と register の生存を、利用者が ELF の build を監査した結果から受け取ります。
+`Transform` は、利用者が ELF の build を監査した結果から、stack の床を `Request.Stack` で受け取ります。register の生存を渡す field はなく、その監査を前提にします。[利用者が保証することを知る](#利用者が保証することを知る) を参照してください。
 
 | 目的 | 節 |
 |---|---|
@@ -94,7 +94,7 @@ func Example_cooperativeLoader() {
 - `LowestOffset` は、プログラムが使う `R10` からの最も負の offset です。pointer の別名を通した access と、呼び出す subprogram の access も含めます。[-512, 0] の範囲でなければなりません。
 - `FrameRounding` は、実行中の kernel が Linux 6.9 以降の JIT で使う stack の規則に従うと分かっているときだけ 16 にします。0 と 32 は 32 byte の規則を選びます。ほかの値は拒否します。
 
-`Frames` と `Source` は、`inject-run` が lookup の変換のために埋める field です。
+`StackAudit` の残りの 2 つの field である `Frames` と `Source` は、`inject-run` が lookup の変換のために埋めます。
 
 ## site を選ぶ
 
@@ -147,7 +147,7 @@ r2 = *(u64 *)(r10 + spill1)        ; restore value
 
 - 生成した `HOOK` は、BTF の関数の metadata と生成した source の行を持つ global 関数として末尾に加えます。kernel はすべての関数に行の情報を求めるためです。本体は `w0 = w1`、`w0 ^= w2`、`exit` で、`bpf-ninja:hook` の tag は持ちません。
 - spill slot は、`LowestOffset` を 8 の倍数に切り下げた位置の下に置きます。offset はより広い整数型で計算するので、非常に負の `LowestOffset` が回り込んで正の offset になることはありません。-512 より下に出る slot は拒否します。
-- slot を置く frame は hook も呼びます。元のプログラムが守っていた verifier の stack の上限を、呼び出しの連鎖が超えることになるプログラムは拒否します。32 byte の規則では、合計 512 byte の上限により、使える最も深い `LowestOffset` は -464 です。16 byte の規則では、site の frame は 512 byte をすべて使えます。
+- slot を置く frame からは hook も呼び出すので、その frame を通る呼び出しの連鎖に hook の frame が加わります。元のプログラムが守っていた verifier の stack の上限を、呼び出しの連鎖が超えることになるプログラムは拒否します。32 byte の規則では、hook の空の frame を合計 512 byte の上限のうち 32 byte と数えるので、site の frame に使えるのは 480 byte です。床の下に 8 byte の退避用の slot を 2 つ置くので、使える最も深い `LowestOffset` は -464 になります。16 byte の規則では、site の frame は 512 byte をすべて使えます。
 - `pkg/injectcheck` は、この形を P6 として検査します。[独立チェッカ（pkg/injectcheck）](../../pkg/injectcheck/README.ja.md) を参照してください。
 
 site より後の命令は 6 slot ずれるので、変換はそれらへの参照を付け直します。

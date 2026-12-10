@@ -8,7 +8,7 @@ rule の書き方は [inject-run でロード時に hook を追加する](../inj
 ## 全体の流れをつかむ
 
 1 回の変換で呼ばれる関数を順に示します。
-`inject-run` は `TransformLookupRawGuarded` を、ELF を入力にするライブラリ API は `TransformLookup` を呼びます。
+`inject-run` は `TransformLookupRawGuarded` を呼び、ELF を入力にするライブラリの利用者は `TransformLookup` を呼びます。
 どちらも `lookupTransform.run` で次の段階を順に実行します。最初に拒否した段階で終わります。
 実装は [lookup_transform.go](../../../pkg/inject/lookup_transform.go) にあります。
 
@@ -422,7 +422,7 @@ wrapper は stack を使わないので、16 byte の規則では 0 byte に数�
 `stackLimitsBroken` は、変換後のプログラムで呼び出しの連鎖が kernel の `check_max_stack_depth` の上限を守るかを確かめます。
 上限は次の 3 つです。
 
-- tail call を行う entry 以外の関数は、呼び出し元の frame の合計が 256 byte 未満で入る必要があります。
+- tail call を行う entry 以外の関数は、呼び出された時点の呼び出し元の frame の合計が 256 byte 未満である必要があります。
 - 連鎖の frame の合計は 512 byte 以下です。
 - 連鎖の関数は entry を含めて 8 つまでです。
 
@@ -431,7 +431,7 @@ wrapper は stack を使わないので、16 byte の規則では 0 byte に数�
 
 1. `Calls` の site をすべて外します。
 2. `Auto` では、context を引き渡す関数の site を外し、次に callback の site を外します。
-3. `Auto` では、基本の 3 つより下の slot を使う group を外し、次にすべての map の group を外します。entry hook と tail-call hook は残します。
+3. `Auto` では、context、key、result の 3 つの slot より下の slot を使う group を外し、次にすべての map の group を外します。entry hook と tail-call hook は残します。
 
 それでも上限を超えるときは拒否します。
 関数の数が 256 を超えるときは、`RetryRank` の順の最後から group を外します。
@@ -536,7 +536,7 @@ probe が失敗したときは、call site を外し、`Auto` では引き渡し
 `Transform` はライブラリ API で、`inject-run` もほかのコマンドも呼びません。
 
 `Transform` は、ELF の XDP プログラムの 1 つの site に、`int HOOK(u32 site, u32 value)` の呼び出しを加えます。
-site は `R2 = *(u32 *)(R0 + Offset)` の load です。次の命令が `r1` を定義し直す必要があります。
+site は `R2 = *(u32 *)(R0 + Offset)` の load です。次の命令が `r1` を定義し直す必要があります。挿入する呼び出しは `r1` に site を入れます。この定義し直しは、site の後で `r1` の元の値が使われないことを示します。
 `r0` と `r2` を床の下の 2 つの slot に保存し、`r1` に site を入れて hook を呼び、2 つを戻します。
 呼び出し元は、`r1`、`r3`、`r4`、`r5` が site の後で読まれないことを保証する必要があります。
 生成する hook の本体は `w0 = w1`、`w0 ^= w2`、`exit` で、`bpf-ninja:hook` の tag を持ちません。

@@ -36,4 +36,4 @@ sudo bpf-ninja -p "$PROG_ID" --func "$FUNC" --list-params
 BTF に名前があるだけでは、attach できるとは限りません。
 `--list-funcs` は、関数ごとに availability の理由を示します。
 理由の読み方、`func_info` にない関数の原因、複数の関数や program を指定したときの扱いは、[ロード済みの program にない関数を調べる](attach-troubleshooting.md) にあります。
-bpf-ninja のエラーメッセージも、このページを案内します。
+bpf-ninja のエラーメッセージも、そのページを案内します。

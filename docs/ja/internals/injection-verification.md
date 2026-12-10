@@ -2,7 +2,7 @@
 
 このページは、`inject-run` が書き換えたプログラムについて何を主張し、どの検査がその主張のどの部分を確かめるかを説明します。
 検査は 3 つあります。
-すべての書き換えに対して動く `pkg/injectcheck`、`--validate-regions` のときに動く `tools/regionval`、ロードのときの kernel の verifier です。
+indirect call の `callx` を含まないすべての書き換えに対して動く `pkg/injectcheck`、`--validate-regions` のときに動く `tools/regionval`、ロードのときの kernel の verifier です。
 `tools/regionval` の判定の中心は Dafny で書かれ、健全であることが証明されています。
 検査を変更する開発者と、検査の結果を読む開発者が、証明された部分、実際に動く Go のコード、証明なしで信頼する部分の境界を確かめるために使います。
 利用者向けの説明は [ロード直前の検査の範囲を知る](../inject-operations.md#ロード直前の検査の範囲を知る) と [region validator で書き換えを検査する](../inject-operations.md#region-validator-で書き換えを検査する) にあります。
@@ -23,7 +23,7 @@
 
 | 検査 | 動くとき | 読むもの | 証明 | 拒否したとき |
 |---|---|---|---|---|
-| `pkg/injectcheck` | すべての書き換えの `BPF_PROG_LOAD` の直前 | 元の命令列、tracee から読み戻した命令列、certificate、床、plan の target | なし | 元のプログラムをロードします。`--fail-closed` では `EPERM` です |
+| `pkg/injectcheck` | `callx` を含まないすべての書き換えの `BPF_PROG_LOAD` の直前 | 元の命令列、tracee から読み戻した命令列、certificate、床、plan の target | なし | 元のプログラムをロードします。`--fail-closed` では `EPERM` です |
 | `tools/regionval` | `--validate-regions` のとき、kernel に送る書き換えだけ | capture file | window の判定は `Soundness.Soundness`、実行全体は `SegmentPreservation` | `pkg/injectcheck` の拒否と同じです |
 | kernel の verifier | 書き換えの `BPF_PROG_LOAD` | 書き換え後の命令列と BTF | なし | site を減らして再試行し、ロードできなければ元のプログラムをロードします |
 
@@ -37,7 +37,7 @@
 観測は `SimModel.Observation` で、次の 4 つの組です。
 
 - 実行の終わり方です。戻り値 `v` で終わるか、`bpf_tail_call` で prog array と index に移ります。
-- segment に局所的な memory のすべてです。packet、metadata、context などが含まれます。
+- segment に局所的な memory のすべてです。packet、metadata、context などが含まれます。segment は、プログラムが戻るか tail call するまでの 1 回の実行です。
 - 実行の履歴から求めた map の最終状態です。
 - 元の命令が起こした event の列で、helper の呼び出しと map の load や store を含みます。
 
@@ -188,8 +188,8 @@ helper の後で、元のプログラムは `r1` から `r5` を書き直す前�
 u32 の site は helper の呼び出しではないので、P6 は元の CFG の liveness で `r1` と `r3` から `r5` が読まれないことを要求します。
 call target の hook の安全性は、kernel がロードを拒否することには頼りません。
 hook の本体がロードしかしないこと、postlude が `r0` を戻し、`r6` から `r9` と床より上の stack を保つことに頼ります。
-kernel 関数が callback を取らない、lock を取らない、1 回だけ戻るという前提は、`pkg/inject` の deny-list が保証します。
-検査は kernel 関数の BTF id しか見ず、名前を見ないためです。
+kernel 関数が callback を取らない、lock を取らない、1 回だけ戻るという前提は、kernel 関数を名前で照合する `pkg/inject` の deny-list が保証します。
+検査は kernel 関数の BTF id しか見ず、名前を見ないので、この前提を自分では確かめられません。
 
 ## pkg/injectcheck が transform と共有するものを知る
 
@@ -309,7 +309,7 @@ b を残す条件は次のとおりです。
 - lookup の site で、`RB` が束縛する hook の呼び出しが lookup の window から外れません。
 - 境目で変わる 2 つの window を、Dafny の core が検証します。
 
-3 つ以上の呼び出しが隣り合う場合は、間の run が鎖になり、最初の run から最後へ切り、それで切れなければ最後から最初へ切ります。
+3 つ以上の呼び出しが隣り合う場合は、間にある挿入した命令の並びが鎖になり、最初の並びから最後へ切り、それで切れなければ最後から最初へ切ります。
 どの境目も残らなければ、段階 `windows` で失敗します。
 境目の選び方は証明の外ですが、実行全体の定理は、条件を満たすどの分け方にも成り立ちます。
 
@@ -349,7 +349,7 @@ Dafny の core は [dafny/src](../../../tools/regionval/dafny/src/) にありま
 `Checker.Validate` は、window の byte と、window の種類ごとの `Spec` を受け取り、`Validated` か理由付きの `NotValidated` を返します。
 `Api.dfy` の `SiteSpec`、`TailSiteSpec`、`WrapSiteSpec`、`EntryPrologueSpec`、`CallbackPrologueSpec`、`PassPrologueSpec`、`PassLoadSpec`、`HookBodySpec` が、種類ごとの `Spec` です。
 `dafny/contract` の `Validate` は、`Checker.Validate` が見ない条件を先に確かめ、種類に合う `Spec` を選びます。
-その条件は、hook の呼び出しの対象と、`site-P4` の中心が `bpf_tail_call` であることです。`P9` の register と `S10` の liveness、register の書き込みの規則も条件です。
+その条件は、window の中の呼び出しが hook、W、中心の helper のどれかに向かうことと、`site-P4` の中心が `bpf_tail_call` であることです。`P9` の register と `S10` の liveness、register の書き込みの規則も条件です。
 Dafny の core は、分岐を window ごとに 10 個までに制限し、`call W` の前の命令がすべて `r4` だけに書くことを要求します。
 Go の core だけが検証した window は検証されず、規則は `dafny` になります。
 
@@ -388,7 +388,7 @@ Dafny の 2 つの定理と、それが Go のコードとどう関係するか�
 `sp` が wrapper の site なら、実行は W の本体を 2 つ目の frame として含む `RunWrap` です。
 義務は `Obligations.dfy` が述べます。
 
-- `EventOk` は、store が `r10` からの範囲で床の下にあること、helper の引数が入口の値であること、wrapper の helper が元の呼び出しであることを述べます。
+- `EventOk` は、store が床の下にあり、`r10` から 512 byte の範囲に収まること、helper の引数が入口の値であること、wrapper の helper が元の呼び出しであることを述べます。
 - `FinalOk` は、helper を 1 回だけ実行し、hook を 1 回までにし、`r6` から `r10` と宣言した以外の register と床より上の stack を保ち、`r0` を helper の結果にすることを述べます。
 - `BindOk` は、`RB` と `HS` の束縛が hook の呼び出しで成り立つことを述べます。
 
@@ -418,7 +418,7 @@ kernel についての前提のうち、実行についての命題でないも�
 |---:|---|---|
 | 1 | `layout.go` の構造の検査と window の分割 | 証明の外です。定理は分け方を仮定として受け取ります |
 | 2 | `core.Check` の Go の core | 判定に使いません。誤りがあっても window を検証済みにはできません |
-| 3 | `dafny/contract` の `Validate` | 証明の外です。`Validate` の外の条件と `Spec` の選択を受け持ちます |
+| 3 | `dafny/contract` の `Validate` | 証明の外です。`Checker.Validate` の外の条件と `Spec` の選択を受け持ちます |
 | 4 | `dafny/regionvaldafny` | Go の値と Dafny の runtime の値を変換するだけです |
 | 5 | `dafny/gen-go` の `Checker.Validate` | `dafny translate go` が `dafny/src` から作った Go です。証明された Dafny の関数の翻訳です |
 | 6 | `result.go` の `merge` | 証明の外です。判定を Dafny の core から取ります |
@@ -428,7 +428,7 @@ Go で動くのはその翻訳なので、翻訳が意味を保つこと、Dafny
 `make dafny-check-gen` は、commit した `gen-go` が新しい翻訳と一致することを確かめますが、翻訳の正しさは確かめません。
 `dafny/sim` の証明は Go に翻訳せず、実行時には動きません。
 
-記号の解釈器が 2 つと、具体の解釈器が 2 つあり、test で互いを照合します。
+記号の解釈器が Go の core と Dafny の core の 2 つ、具体の解釈器が Dafny の具体の意味と `interp` の 2 つあり、test で互いを照合します。
 
 - `dafny/xcheck` は、手で書いた window と `testdata` のすべての window で 2 つの core の判定が一致することを要求し、Dafny の具体の意味と `interp` を乱数の入力で比べます。
 - `interp` は、RFC 9669 から独立に書いた具体の解釈器です。乱数の window と `testdata` の window を記号と具体の両方で実行し、経路、register、stack、未知の値の数が一致することを要求します。
@@ -484,7 +484,7 @@ Dafny の検証は、`smt.case_split=0` と `/normalizeDeclarationOrder:0` を Z
 | 検査した命令列とロードする命令列が同じ | 読み戻しと読み直し | ロードの直前と validator の後 | 検査の拒否です。その後の変更は検出しません |
 | すべての window が検証されれば実行全体で同じ観測 | `SegmentPreservation` | CI | 定理の検証が失敗すると CI が失敗します |
 | 前提の外の呼び出しがない | `PremiseCalls`、`NotReviewed` | 変換の後 | 拒否しません。hooks file の `outside_premise` と `not_reviewed` に名前を載せます |
-| kernel の規則を満たす | kernel の verifier | ロード | 自身の log での調査、miss を先にする配置、site を減らした再試行に進みます |
+| kernel の規則を満たす | kernel の verifier | ロード | miss を先にする配置、自身の log での試行、site を減らした再試行のどれかに進みます |
 
 ## 関連する文書を読む
 

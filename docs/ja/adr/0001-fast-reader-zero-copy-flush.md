@@ -28,7 +28,7 @@ consumer position を遅れてコミットする方法で、ゼロコピーに�
 
 - `fastrb.Reader` に、position を進めずに最大 N 件を走査する `ReadBatchPeek` と、position を publish する `Commit` を足しました。
 - `RunShardsFast` を、`ReadBatchPeek` でコピーせずに ring への参照のまま batch へ入れ、`flush` し、`Commit` するループに変えました。
-- N を既存のバッチ幅の 256 に固定しました。これで producer から見て未消費のスロットは常に 1 バッチぶんに収まり、flush の間に producer を枯渇させません。
+- N を既存のバッチ幅である 256 record に固定しました。これで producer から見て未消費のスロットは常に 1 バッチぶんに収まり、flush の間に producer を枯渇させません。
 - 遅い sink ではバーストへの耐性が下がるトレードオフがあるので、`--fast-reader` を前提とする `--zero-copy` を指定したときだけ使うようにしました。
 
 健全性は確認できました。
@@ -37,6 +37,9 @@ consumer position を遅れてコミットする方法で、ゼロコピーに�
 ## スループットを比べる
 
 同じ負荷で、arena にコピーする `--fast-reader` と `--fast-reader --zero-copy` を交互に測りました。実効の時間窓は 12 秒です。
+バーストの長さと、時間窓の切り出し方は記録に残っていません。
+表には、観測した値の幅か、1 つだけ観測した値を載せています。
+測った回数と各回の値は記録に残っていません。
 
 | パケット長 | fast-reader（arena copy） | fast-reader --zero-copy |
 |---|---|---|
@@ -62,9 +65,10 @@ per-record 処理が律速だという切り分けは正しかったものの、
 per-record のスループットをさらに上げるなら、コピーではなく次のものを測ります。
 
 - per-record の固定の処理そのものを軽くします。たとえば、`ParseRawSample` のフィールドの読み出しと `time.Unix` の変換をバッチ単位に寄せることや、`Packet` 値のコピーを減らすことです。
-- drain と parse/write をパイプラインに分けます。mmap の drain を producer のコアに、パースと書き込みを別のコアに置き、SPSC で受け渡します。reader を別のコアへ逃がす議論は、ここで生きてきます。
+- drain と parse/write をパイプラインに分けます。mmap の drain を producer のコアに、パースと書き込みを別のコアに置き、SPSC で受け渡します。[ADR 0002](0002-split-core-capture-optimal-width.md) の、reader を別のコアへ逃がす議論は、ここで生きてきます。
 
 ## 関連する資料を読む
 
-- 律速の切り分けと map-in-map の構成は、[../capture-datapath.md](../capture-datapath.md) にあります。
+- 律速を切り分けるための診断用の flag は、[../tuning.md](../tuning.md#診断用の-flag-で原因を分ける) にあります。
+- map-in-map の構成は、[../capture-datapath.md](../capture-datapath.md) にあります。
 - コピーを入れたコミットは、#43 の copy packet payload into a per-shard arena to stop batch aliasing です。

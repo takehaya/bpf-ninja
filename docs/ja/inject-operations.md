@@ -44,7 +44,7 @@ hint は常に `"static_untrusted": true` を勧めます。
 bpf-ninja inject-run --fail-closed --config rules.json --hooks-json hooks.json -- ./loader
 ```
 
-- rule に一致したプログラムに injection を行えないとき、そのロードは `EPERM` になります。変換、検査、置き換えた kernel のロードの失敗と、checker を適用できない場合がこれに当たります。
+- rule に一致したプログラムに injection を行えないとき、そのロードは `EPERM` になります。変換、metadata、BTF のロード、置き換えた kernel のロード、checker のいずれかが失敗した場合と、checker を適用できない場合がこれに当たります。
 - `inject-run` が引数を読めない `BPF_BTF_LOAD` と `BPF_PROG_LOAD` も `EPERM` になります。その呼び出しが rule に一致するかを判定できないためです。
 - rule に一致しないプログラムは、変更なしでロードされます。
 - ロードを拒否するのは、ロードできる書き換えが 1 つもないときだけです。再試行で外した site は、skip した site と同じように受け入れます。
@@ -119,7 +119,7 @@ capture の側の動作は [reload 後のプログラムを追う](inject-hook-c
 loader のほかのプログラムは、引き続き rule と照合されます。
 `--fail-closed` を付けていると、そのようなロードはすべて `EPERM` で拒否されます。
 
-`map` で site を 1 つ指定した rule では、`--fail-closed` がなくても、kernel から [stack の監査](inject-reference.md#stack-の床を知る) を得られないロードを `EPERM` で拒否します。
+`map` で site を指定した rule では、`--fail-closed` がなくても、kernel から [stack の監査](inject-reference.md#stack-の床を知る) を得られないロードを `EPERM` で拒否します。`all_matches` や `site_pcs` で rule を複数の site に広げた場合も同じです。
 該当するのは次の場合です。
 
 - プログラムが offload されている場合です。
@@ -138,7 +138,7 @@ loader のほかのプログラムは、引き続き rule と照合されます�
 
 hooks file の `refused` には、rule に一致して hook なしで終わったロードが、`program`、`func`、`reason`、`cause`、`outcome` とともに載ります。
 該当するロードがなければ `refused` はありません。
-`BPF_PROG_LOAD` 1 回につき 1 つ載るので、拒否されたロードを loader が繰り返すと 2 つ載ります。
+`BPF_PROG_LOAD` の呼び出し 1 回につき 1 つ載るので、拒否されたロードを loader が繰り返すと 2 つ載ります。
 
 | `cause` | 意味 |
 |---|---|
@@ -208,7 +208,7 @@ kernel が verifier の拒否の代わりにこの errno を返した可能性�
 - `inject-run` は、自身の log で書き換えをもう一度ロードします。このロードは予算に数えます。
 - そのロードが拒否されると、その拒否について再試行します。
 - そのロードが通ると、loader の log buffer が書き換えには小さすぎることが分かります。元のプログラムが loader の log でロードされ、`refused` の `cause` は `loader_log` になります。kernel 6.4 以降では、kernel がそのロードも `ENOSPC` で拒否することがあります。
-- loader が Linux 7.3 の共通の attribute だけで求めた log は読みません。
+- loader が共通の attribute だけで求めた log は読みません。共通の attribute は、Linux 7.3 の `BPF_COMMON_ATTRS` flag が呼び出しに加えるものです。
 
 ## ロード直前の検査の範囲を知る
 
@@ -239,7 +239,7 @@ indirect jump の `BPF_JA|BPF_X` を持つプログラムは書き換えませ�
 
 - jump table は元のプログラムの命令 index を持ち、ロードの前に freeze されます。命令を挿入すると、jump が誤った場所へ飛びます。
 - 成功したロードは table を恒久的に bind するので、`inject-run` は試行ロードも行いません。
-- 明示的な rule であっても元のプログラムをロードします。`--fail-closed` では `EPERM` で拒否します。
+- `map` で site を指定した rule であっても元のプログラムをロードします。`--fail-closed` では `EPERM` で拒否します。
 
 ## region validator で書き換えを検査する
 
@@ -422,6 +422,6 @@ packet の取得には、次の制約があります。
 | fentry と kernel の BTF | hook での `--func` の capture と observer | kernel の BTF として `/sys/kernel/btf/vmlinux` が必要です |
 | `bpf_get_func_arg` | hook での pointer の member に対する `--arg-filter` | 5.17 以降です |
 | `bpf_get_func_ret` | `bpf_probe_read_kernel` で ctx を読む static な hook での exit の capture と gated capture | 5.17 以降です |
-| tail call を使うプログラムへの複数の tracing の attach | そのプログラムへの複数の observer または capture | 7.0 から 7.2.5 を除く kernel です。その範囲では `dispatch` を使います |
+| tail call を使うプログラムへの複数の tracing の attach | そのプログラムへの複数の observer または capture | 7.0 以上 7.2.5 以下を除く kernel です。その範囲では `dispatch` を使います |
 
 CI は、`pkg/inject` の hook の test を 6.1、6.6、6.12、6.15、6.18、7.0、7.1、7.2、7.3-rc4 で実行します。

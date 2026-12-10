@@ -62,7 +62,7 @@ CI では、本物の P4 コンパイラによる検査と、Lean の仕様と�
 4. `buildParseStateMachine` が parser block を state machine にします。§2.5 で説明します。
 5. `buildFlagTriggers` が `OPT_TRIGGER_<NAME>` と `OPT_LEN_<NAME>` を組にします。
 6. `readHeaderAnnotations`、`readParserOptionSegment`、`readParserOptionRegion`、`readParserParamLayouts` が annotation を読みます。
-7. `loadStackCounts` が stack の要素の数の求め方を決めます。
+7. `loadStackCounts` が stack の要素の数の求め方を決めます。`@kunai_stack_count` は `readParserParamCounts` で読み、無ければ `deriveStackCountsFromCounters` で求めます。
 8. `ProtocolSpec` を組み立て、`resolveStackLayouts` が宣言だけの stack の位置を決めます。
 9. `validateLoadedSpec` が、組み立てた spec を検査します。
 10. `computeSelfValidating` と `computeRequires` が、自己検証の有無と、自己検証で調べる primary の field を計算して保持します。resolver は前者で `DispatchSelfValidating` を選びます。codegen は後者で optional な層の有無を調べます。
@@ -219,7 +219,7 @@ loader が意味を持たせる annotation は、`header_annotations.go` の定�
 各キーの意味は [`dsl-vocab-authoring.md` §8](../dsl-vocab-authoring.md#8-kunai_-アノテーション) にあります。
 
 stack の要素の数は、`loadStackCounts` が 2 つの方法で決めます。
-`@kunai_stack_count` があればそれを使い、無ければ `deriveStackCountsFromCounters` が parser machine の形から求めます。
+`@kunai_stack_count` があれば `readParserParamCounts` で読み、無ければ `deriveStackCountsFromCounters` が parser machine の形から求めます。
 後者は、同じ state で要素を push して counter を要素ごとに減らす walk を見つけ、counter を設定する field と足す値を要素の数にします。
 同梱の srv6.p4 は、この方法で `last_entry + 1` を要素の数にします。
 
@@ -232,7 +232,7 @@ stack の要素の数は、`loadStackCounts` が 2 つの方法で決めます�
 | `validateOptionRegion` | 失敗を読み飛ばす領域が byte で数えられ、入口の state で長さが決まることを確かめます。 |
 | `validateStackCapacity` | parser が push しうる要素の数を stack が持てることを確かめます。 |
 | `validateDeclareOnlyStacks` | push されない top level の stack に `@kunai_layout` があることを確かめます。 |
-| `CHAIN_END` の field の検査 | `<SELF>_CHAIN_END_<FIELD>` の field が primary にあることを確かめます。 |
+| `validateLoadedSpec` 内の検査 (`FindField`) | `<SELF>_CHAIN_END_<FIELD>` の field が primary にあることを確かめます。 |
 | `validateLayoutExclusivity` | flag trigger と自明でない parser block を同じ protocol で使っていないことを確かめます。 |
 
 `validateStackCapacity` は、stack ごとに `StackPushBound` を容量と比べます。

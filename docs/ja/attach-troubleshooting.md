@@ -28,8 +28,8 @@ bpf-ninja は、名前を推測したり、要求を別の program に向け直�
 `inject-run` で hook の呼び出しを加えると、この形ができることがあります。
 この形を持たない program に rewrite がこの形を持ち込む場合、`inject-run` は検査用の native program を attach せずに `BPF_PROG_TEST_RUN` で一度実行します。カーネルがこの検査に失敗した場合や、結果を判定できない場合は、該当する hook site を拒否します。ほかの site は使えるまま残ります。一つも残らない場合は、通常の失敗時の方針に従います。
 
-生成した static hook は `bpf-ninja:hook` の tag を持ち、変換後の命令列を調べる通常の context の証明はしません。
-最初の引数は、元の関数が持つ stack の床より下に確保した context の slot から来ます。そのため capture は、証明の代わりに `N generated hook(s): context check rests on the stack floor.` を表示します。
+`bpf-ninja:hook` の tag を持つ生成した static hook に対して、bpf-ninja は変換後の命令列を調べる通常の context の証明をしません。
+その hook の最初の引数は、元の関数が持つ stack の床より下に確保した context の slot から来ます。そのため capture は、通常の証明の代わりに `N generated hook(s): context check rests on the stack floor.` を表示します。
 tag のない static 関数には、通常の証明と拒否の扱いがそのまま適用されます。
 
 ## func_info にない関数の原因を分ける
@@ -45,20 +45,20 @@ tag のない static 関数には、通常の証明と拒否の扱いがその�
 - 共有 BTF が、本体が別の program にある関数を記述している場合です。
   その場合は、その program を対象にしてください。
 
-bpf-ninja が前者を証明できる、もっと狭い場合が一つあります。
+verifier が関数を除去したことを bpf-ninja が証明できる、限定された場合が一つあります。
 `inject-run` は hook を作った後、生成した hook を同じロードの `func_info` と照合します。hook が `func_info` になければ、`--hooks-json` に `dead_in_this_load` と `dead_cause` を書きます。
 site を dead とするのは、その site の生成 hook がすべてない場合だけです。
 照合を終えられない場合は `dead_check_error` を記録し、dead の印を推測で付けることはしません。
 
 ## 複数の関数や program を指定する
 
-- program と関数の組が一つだけの要求は、その関数が使えなければ、詳しい診断を出して失敗します。同じ `--func` の名前を繰り返しても同じです。
+- program と関数の組が一つだけの要求は、その関数が使えなければ、詳しい診断を出して失敗します。同じ `--func` の名前を繰り返しても、同様に失敗します。
 - 異なる `--func` の名前を複数指定した場合や、複数の program を指定した場合、bpf-ninja は使えない対象をスキップします。
   static context の証明が拒否した対象や、その対象の observer をカーネルが拒否した対象も個別にスキップします。すでにほかの対象へ attach した observer は残します。
-  対象ごとに短い理由を警告します。`func_info` にない関数、外部宣言、static context の拒否、observer のロード失敗に分けた件数を、`Skipped N target(s):` で始まる行で stderr に出します。
+  対象ごとに短い理由を警告します。`func_info` にない関数 (`absent_from_loaded_func_info`)、外部宣言 (`not_in_target_program`)、static context の拒否、observer のロード失敗に分けた件数を、`Skipped N target(s):` で始まる行で stderr に出します。
   load の時に対象をスキップした場合、つまり static context の証明かカーネルが対象を拒否した場合は、`warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N` も出します。スクリプトで読める coverage の状態を示す、安定した key/value の行です。続く `capturing (...)` の行には、attach した対象だけが並びます。
   `--record` では、拒否した対象も pcapng の interface slot を残し、後の対象の site ID が変わらないようにします。その interface 名は `SKIPPED:` で始まります。
-- 選んだ program の一部で BTF にない名前は、警告なしでスキップします。
+- 選んだ program の一部で BTF にない名前 (`missing_btf_func`) は、警告なしでスキップし、`Skipped N target(s):` の件数にも含めません。
   選んだどの program にもない名前はエラーになります。
 - どの対象も attach できない場合、コマンドは失敗します。observer の検査を弱めたり、拒否された context を安全だと推測したりはしません。
 - `--list-params --json` は、attach できる対象の配列を出します。各要素は `func`、`id`、`params` を持ちます。
@@ -73,4 +73,4 @@ site を dead とするのは、その site の生成 hook がすべてない場
 - テキストの行は短い理由を示します。
   JSON では `availability` の object が加わり、`reason`、`btf_func_present`、分かっている場合は `func_type_id`、判定できなかった場合は `detail` を持ちます。
 - availability が `unknown` の場合、テキストの表示では最初の詳細を program ごとに一度出します。
-- `--list-progs --list-funcs` でも同じ項目を出します。
+- `--list-progs --list-funcs` でも、program ごとに `--list-funcs` と同じ availability の項目を出します。

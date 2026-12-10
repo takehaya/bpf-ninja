@@ -117,14 +117,14 @@ in full against an empty file. The diff leaves out instruction
 indexes, so inserted instructions do not renumber the rest of the program;
 `GOLDEN_DIFF_INDEX=1` keeps them. To tell the outcomes apart in a script, run
 `./scripts/golden-diff.sh BASE` directly: it exits 0 when no filter moved, 1
-when one did, and 2 on an error such as a base without the golden test. make
+when one did, and 2 on an error such as a base without the golden test. `make`
 reports any failing recipe as status 2. Adding spec vectors with
 `make lean-gen` also needs `make golden-update`, because each new filter gets
 a manifest line.
 
 ## Command and protocol references
 
-Run `make docs-update` after changing command metadata or public protocol help, then review `docs/ja/cli/generated/`.
+Run `make docs-update` after changing command metadata or public protocol help, then review `docs/en/cli/generated/` and `docs/ja/cli/generated/`.
 Run `make docs-check` or the normal Go tests to compare the checked-in references without writing them or loading BPF.
 The generator uses urfave/cli v3 help and documentation interfaces.
 Generate and compare the command reference on Linux x86-64; other platforms skip that comparison and refuse updates because the `inject-run` command definition differs.

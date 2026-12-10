@@ -100,7 +100,7 @@ A static function that accepts direct reads keeps them.
 Before it takes that path, the capture checks that every call of the static function passes the program context as its first argument.
 [Check that the callers pass the context](cli/capture.md#check-that-the-callers-pass-the-context) lists what the check refuses.
 Hooks that `inject-run` generated carry the tag `bpf-ninja:hook` and skip that check. Their first argument is the saved program context.
-On this path, a tc, cgroup_skb or netfilter hook captures only the linear packet head. A tc hook refuses a filter with `--tc-vlan-reinsert`.
+On this path, a tc, cgroup_skb or netfilter hook captures only the linear packet head. At a tc hook, a filter expression together with `--tc-vlan-reinsert` is refused.
 
 ## Capture at one site
 
@@ -272,7 +272,7 @@ Use one capture to follow all hooks of one program.
 
 Polling cannot stop the loader, so a program found that way may run before its observer is attached.
 Polling also cannot see a program that is loaded and removed between two polls; only the supervisor's hold covers such a short-lived program.
-The capture reports each such program, and each program it cannot observe, on stderr, one line each, and its final `capture status` is `incomplete`.
+The capture reports each late attach, and each program it cannot observe for the reasons below, on stderr, one line each, and its final `capture status` is `incomplete`.
 
 ```
 warning: FOLLOW GAP: prog=412 func=ninja_sessions reason=late unobserved_ms=23
@@ -301,7 +301,7 @@ Maps referenced only by those programs stay loaded as well.
 Restart a long capture after many reloads, so that it detaches its old observers and lets the old programs and maps be freed.
 When following is active, filter recording has 1,024 snapshot keys for followers; `--no-follow` does not reserve them.
 Each key costs `8 × recorded fields × possible CPUs` bytes of per-CPU map value, plus the kernel's map overhead.
-With the maximum of 32 fields, the follower reserve costs 256 KiB per possible CPU, which is 4 MiB for 16 CPUs or 48 MiB for 192 CPUs. One field costs 8 KiB per possible CPU.
+With the maximum of 32 fields, the 1,024 keys of the follower reserve cost 256 KiB per possible CPU, which is 4 MiB for 16 CPUs or 48 MiB for 192 CPUs. One field costs 8 KiB per possible CPU.
 If the capture follows enough programs to use up the keys, the next attach fails, an `attach_failed` gap is reported, and the status is `incomplete`.
 
 [scripts/test/follow](../../scripts/test/follow/README.md) replaces a program during traffic. It checks the cases where the load is held, where the capture finds the program by polling, where the filter cannot be resolved, and where two captures contend.

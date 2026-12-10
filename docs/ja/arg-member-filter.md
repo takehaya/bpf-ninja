@@ -78,7 +78,7 @@ packet は取得しません。
 ポインター引数の参照先にある値で絞り込むときは、先にメンバーの一覧を確認します。
 メンバーのフィルターと echo、スカラーポインターの `[0]` 読み取り、ポインターの NULL 比較、メンバーからのセットキー生成には、`bpf_get_func_arg` ヘルパーが必要です。このヘルパーは upstream Linux 5.17 以降にあります。
 これらの機能の実測範囲はテストマトリクスの 6.1 以降であり、ディストリビューションのバックポート状況によって異なります。
-共通の前提である 5.8 以降という条件だけでは、このヘルパーは使えません。
+[パケットを取得するための条件](getting-started.md#パケットを取得するための条件を確認する) にある共通の前提、Linux 5.8 以降という条件だけでは、このヘルパーは使えません。
 
 `--list-params` に `--members` を追加すると、構造体または共用体へのポインター引数ごとに、参照先のメンバーがツリー表示されます。
 対応するスカラーポインターには `[0]` の式も表示されます。配列へのポインターは先頭要素で表示されます。
@@ -142,7 +142,7 @@ jq '.. | objects | select(.filterable? == true) | .expression' params.json
 ```
 
 既存の最上位の配列、`func`、`id`、引数の各フィールドは変わりません。
-生成されたフックの `status` の項目には常に `fields` 配列があり、引数と同じ形で `status.ret` と `status.flags` を持ちます。どちらも 1 つの引数の一部です。
+生成されたフックの `status` の項目には常に `fields` 配列があり、引数と同じ形で `status.ret` と `status.flags` を持ちます。この 2 つは別々の引数ではなく、どちらも 1 つの引数 `status` の一部です。
 ポインター引数には常に `kind` と `type_name` が付きます。`kind` は `ptr-struct`、`ptr-union`、`ptr` のいずれかで、`type_name` は指す先の型の名前です。
 `--members` を付けた場合だけ、ポインター引数に `type` と `members` 配列が追加されます。
 参照先にメンバーがなければ空配列になります。
@@ -205,6 +205,7 @@ sudo bpf-ninja -p <ID> --func lookup_hook --arg-echo 'value->rules[1].action'
 ## ヘルパーの結果で選ぶ
 
 update、delete、push、pop、peek のフックの引数 `status` は `(u32)ret | flags << 32` です。
+`ret` はヘルパーの戻り値で、`flags` は `BPF_NOEXIST` のようにプログラムがヘルパーに渡したフラグの引数です。delete、pop、peek では `flags` は 0 です。
 そのため全体を比較するとフラグも比較されます。`BPF_NOEXIST` の update が成功すると status は `0x0000000100000000` になり、`status==0` では選べません。
 これらのフックでは、`status.ret` が下位 32 ビットを符号付き整数として、`status.flags` が上位 32 ビットを符号なし整数として表します。
 
@@ -227,7 +228,7 @@ sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-echo 'status.ret' 'sta
 キャプチャはこのタグをもとに、`ret` にカーネルの構造体または共用体の型を与えます。型は vmlinux の BTF か、その型を定義するモジュールから取ります。
 `ret->member` はポインター引数のメンバーと同じように使えます。対象は整数と列挙型で、入れ子のメンバーと定数の配列添字を書けます。ビットフィールドは使えず、`->` は 1 回だけです。
 bpf-ninja は条件に書かれたフィールドを読むだけで、値の意味は解釈しません。オブジェクトをコピーすることはなく、`--record entry` は `ret` を記録しません。
-読み取り中のフォールトは処理されます。参照が見つからなかった場合のように `ret` が NULL のときは、メンバーの条件がすべて不成立になり、値は書かれません。
+読み取り中のフォールトは処理されます。読み取りに失敗した呼び出しは、[読み取りの仕組みと制限を知る](#読み取りの仕組みと制限を知る)で説明するとおり条件を通りません。参照が見つからなかった場合のように `ret` が NULL のときは、メンバーの条件がすべて不成立になり、値は書かれません。
 
 conntrack エントリーの status を使うと、その status を持つコネクションのパケットを選べます。
 
@@ -248,7 +249,7 @@ sudo bpf-ninja -p <ID> --func obs_bpf_skc_lookup_tcp --arg-filter 'ret->skc_fami
 - ソケットのヘルパーの結果です。背後にあるカーネルの構造体の型になります。`sock` のほか、`bpf_skc_lookup_tcp` では `sock_common`、`bpf_tcp_sock` では `tcp_sock` です。
 - プロトタイプが BTF の型を名指しするヘルパーの結果です。`bpf_skc_to_*` のキャスト、`bpf_get_current_task_btf`、`bpf_task_pt_regs` が該当します。
 
-マップの値、メモリ、dynptr のデータ、kptr、`void *` の結果には型が付きません。このとき `ret` に使えるのは `ret==null` と `ret!=null` だけです。
+マップの値、メモリ、dynptr のデータ、kptr、`void *` の結果には型が付きません。このとき `ret` に使えるのは `ret=null`、`ret==null`、`ret!=null` だけです。
 ソケットの結果はカーネルの `struct sock` の系統であり、プログラムが読む `struct bpf_sock` とは別のものです。
 
 ## ネットワークバイトオーダーの値を比較する

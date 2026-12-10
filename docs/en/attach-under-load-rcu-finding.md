@@ -57,7 +57,7 @@ It is waiting in `synchronize_rcu` inside `map_update_elem`.
 The hang is in a map update.
 ## Mechanism
 
-bpf-ninja's capture path creates one RingBuf per CPU and stores them all in one ARRAY_OF_MAPS (the outer map) (`createShardedRingbuf`).
+In bpf-ninja's capture path, `createShardedRingbuf` creates one ringbuf per CPU and stores them all in one `ARRAY_OF_MAPS` outer map.
 The BPF side looks up the outer map with its own CPU number and writes to that CPU's shard.
 
 Storing into the outer map was the problem.
@@ -69,7 +69,7 @@ Every update therefore waits for one grace period, unconditionally.
 
 Without load, a grace period ends in under a millisecond, and 64 of them go unnoticed.
 A grace period, however, does not close until every CPU has reached a quiescent state, so a single CPU where NAPI polling keeps softirqs running and leaves little room for a quiescent state stretches the whole wait.
-In this environment, under XDP load, each wait stretched to about 1.5 seconds. That figure was worked back from the setup time after the fix.
+In this environment, under XDP load, each wait stretched to about 1.5 seconds. That figure comes from the setup time after the fix, where the 64 waits collapse into about one grace period.
 The old implementation put the 64 inner maps one after another, so the setup as a whole waited for 64 grace periods in series.
 At 1.5 seconds each, that is about 96 seconds in total; in real use, where SIGINT arrives after a few seconds, the program looks hung forever.
 
@@ -78,7 +78,7 @@ The SIGINT handler is registered when the capture loop starts (right after the `
 No summary line is printed either, and from the outside it looks as if the program started and captured not a single packet.
 
 The cliff in the table above follows from this mechanism.
-The position of the cliff (between 1.1 Mpps and 1.42 Mpps in this configuration) is not the limit of the capture capacity. It is the load threshold above which the grace periods no longer let the setup finish within the measurement window.
+The position of the cliff (between 1.14 Mpps and 1.42 Mpps in this configuration) is not the limit of the capture capacity. It is the load threshold above which the grace periods no longer let the setup finish within the measurement window.
 Moving the target XDP program onto fewer cores, which eases the softirq saturation, moved the cliff beyond 1.42 Mpps.
 And when attach was completed without load and the same 1.70 Mpps was then applied, 21 million packets were captured in 15 seconds.
 The read path itself had been able to handle this rate all along.
@@ -106,6 +106,7 @@ for i, inner := range inners {
 ## Measurements after the fix
 
 With 1.70 Mpps flowing continuously, the fixed version was cold-started.
+This is a different run from the one above that attached before the load.
 
 | | Before the fix | After the fix |
 |---|---|---|
@@ -125,6 +126,7 @@ The cause has not been broken down: file system, page cache, serialization.
 For capture at high rates, `--raw-dump` (writing raw bytes and converting offline) is the practical workaround.
 
 Readers starved when the producer cores saturate: near line rate (78 Mpps in this environment), capture dropped to zero even when attached beforehand.
+The frame length and the link speed of that run were not recorded.
 The presumed mechanism is that the shard readers are pinned by default to the same CPUs as the producers, so when a CPU saturates with softirqs, the user-space reader on it cannot run.
 This is a different problem from the attach hang, and it is not fixed.
 It does not show in deployments where the cores that carry the target traffic have headroom. That is the intended use case: targeting a few flows.

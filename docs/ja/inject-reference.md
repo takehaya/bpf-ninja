@@ -29,7 +29,7 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
   target の status が 0 でないときは、`target exited with status N` も表示します。
 - 次のときは、`inject-run` が status 1 と `error: ...` の行で終了します。設定が不正なとき、`inject-run` 自身が失敗したとき、SIGINT か SIGTERM で止められたとき、target は成功したが hooks file か lookups file の書き込みに失敗したときです。
 - `BPF_BTF_LOAD` と、一致した `BPF_PROG_LOAD` 以外の `bpf(2)` の command は、変えずにそのまま通します。
-- `inject-run` には、ptrace、target の BPF 操作、supervisor が ID で BTF object を開く権限が必要です。
+- `inject-run` には、ptrace、target の BPF 操作、`inject-run` のプロセス自身が ID で BTF object を開く権限が必要です。
   試験は root で実行しています。
 
 ## rule の key を書く
@@ -43,7 +43,7 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | Key | 型 | 既定 | 意味 | 制約 |
 |---|---|---|---|---|
 | `program` | string | 必須 | 書き換えるプログラムです。kernel のプログラム名か、entry 関数の名前で指定します。 | kernel のプログラム名は 15 文字までです。関数名はそれより長くても構いません。1 つのプログラムに rule は 1 つです。2 回ロードされるプログラムの既製の rule のように、同じプログラムに対する内容の同じ rule は 1 つとして扱います。 |
-| `hook_prefix` | string | `hook_prefix` か `hook` が必須 | hook の名前の prefix です。`map` の rule が付ける lookup の hook と、`dispatch` の rule が付ける 1 つの hook には suffix が付きません。`hook_prefix` で書いた rule は、すべての種類を明示します。`maps`、`ops`、`calls` がないか空なら、その種類には hook を付けません。`map` の rule は site を自分で 1 つ指定し、`hook` のときと同じく `ops` なしでその lookup を観測します。 | `hook` と同じです。`hook` と両方書くときは同じ値にします。 |
+| `hook_prefix` | string | `hook_prefix` か `hook` が必須 | hook の名前の prefix です。`map` の rule が付ける lookup の hook と、`dispatch` の rule が付ける 1 つの hook には suffix が付きません。`map` の rule の miss の hook の名前は `_miss` で終わります。`hook_prefix` で書いた rule は、すべての種類を明示します。`maps`、`ops`、`calls` がないか空なら、その種類には hook を付けません。`map` の rule は site を自分で 1 つ指定し、`hook` のときと同じく `ops` なしでその lookup を観測します。 | `hook` と同じです。`hook` と両方書くときは同じ値にします。 |
 | `hook` | string | `hook_prefix` か `hook` が必須 | hook の名前です。`auto`、`entry`、`tail_calls`、`calls`、`ops` があるときは hook の名前の prefix になります。`dispatch` では 1 つの hook の名前です。`hook` で書いた rule では、`maps` と `ops` は下の既定を使います。 | C の識別子です。最も長い suffix を付けても 127 byte に収まる必要があります。[hook の名前と引数を知る](#hook-の名前と引数を知る) を参照してください。 |
 | `map` | string | なし | この map に対する lookup を観測します。kernel の map 名で正確に指定します。 | `auto` とは併用できません。rule には `map`、`auto`、`entry`、`tail_calls`、`calls` のうち 1 つが必要です。 |
 | `func` | string | なし | `map` と一緒に使い、この BTF 関数の中の lookup だけを選びます。 | `map` が必要です。 |
@@ -89,7 +89,7 @@ Linux 6.8 より前の kernel は、可変の offset のアクセスのすべて
 変換が失敗すると、`program "P": injection skipped: inject: refused: ...` が出ます。
 試行ロードか解析が失敗したときに、どの rule が元のプログラムをロードするか、どの rule がロードを拒否するかは、[kernel が書き換えを拒否したときの動作を知る](inject-run-guide.md#kernel-が書き換えを拒否したときの動作を知る) にあります。
 
-`--lookups-json` と `--hooks-json` の `stack` block には、kernel の release、すべての関数の verifier と直接の命令から求めた深さ、選んだ床、その出所、予約した slot が載ります。
+`--lookups-json` と `--hooks-json` の `stack` block には、kernel の release、すべての関数の verifier と直接の命令から求めた深さ、関数ごとに選んだ床とその床の出所、予約した slot が載ります。
 各 hook の site にも `frame` と `floor` が載ります。
 stderr には、変換の前に同じ床を短い 1 行で出します。
 手動で上書きする方法はありません。
@@ -114,20 +114,20 @@ rule で上書きする方法はありません。
 | `update` の操作と `dispatch` | 5 | -440 | -472 |
 
 残りはプログラムによって決まるので、変換が検査します。
-generic hook は 4 つ目の slot を使い、境界は -448 です。update では 5 つ目を使い、境界は -440 です。
-`copy_read_only` は value の写しを 4 つ目の slot の下に置きます。そのため、写した value には、-448 に value の大きさを 8 byte 単位に切り上げた値を足した境界が必要です。
+generic hook は 4 つ目の slot を使い、境界は -448 です。generic hook が update の site に付くときは 5 つ目を使い、境界は -440 です。
+`copy_read_only` は value の写しを 4 つ目の slot の下に置きます。そのため、写した value には、-448 に value の大きさを 8 byte 単位に切り上げた値を足した値以上の境界が必要です。
 `auto` は収まらない site を skip し、明示の `map` の rule は失敗します。
 拒否の理由には、関数と、収まらない slot か byte 数が出ます。
 
 収まらない lookup の site でも、それ自身が stack を必要としないときは、6.9 以降の JIT の規則では拒否しません。
 変換はその helper を小さな static 関数に移します。slot N の site では `HOOK__siteN` です。
 この関数は、ctx、key、結果、map を自分の R6 から R9 に持ち、helper と hook を呼び、helper の結果を返します。
-stack を使わないので 0 byte と数え、8 段の frame の上限に 1 段を加えます。
+stack を使わないので 0 byte と数え、kernel が 1 つの呼び出しの連なりに許す 8 段の frame の上限に 1 段を加えます。
 site は ctx を R4 に読みます。entry の frame にある退避用の slot から読むか、subprogram でそれを持つレジスタか slot から読みます。
 そのため entry の frame の site にはその 1 つの slot が必要で、entry の床は最も深くて `-504` になります。
 32 byte の規則ではこの関数を 32 byte と数えるので、この形は使いません。
 この形をとるのは `lookup` の site だけです。読み取り専用の value の写しには、引き続き stack が必要です。
-各 hook の site の `wrapper` に、その関数が載ります。
+この形をとる site の `wrapper` に、その関数が載ります。
 
 ## hook の名前と引数を知る
 
@@ -310,7 +310,7 @@ file は hooks file と同じように書きます。target の起動前に file
 | lookup か呼び出しの `ctx_source` | site の frame を初期化するのに使う、証明できた出所です。`entry`、`r6` から `r9`、または `fp-80` のような整列した slot です。出所を証明できなかったときはありません。 |
 | lookup か呼び出しの `frame`、`floor` | site を持つ関数の frame と、その退避用の slot を置くのに使った床です。 |
 | `stack` | 試行ロードでの verifier の計算です。`skip_reason` のある関数には hook を付けません。それが entry 関数のときは、プログラム全体に hook を付けません。[stack の床を知る](#stack-の床を知る) を参照してください。`dead` は、verifier がこのロードからその関数を省いたことを示します。`source` が `verifier` のとき、どちらかの印のある関数の中の lookup と呼び出し、および `functions` にない関数の中のものには、理由 `stack floor unavailable for this function` が付き、`generic` は付きません。generic hook が受け取れる場所でも、`auto` はそれを skip します。stack の監査が失敗したとき (offload したプログラム、間接 jump、試行ロードの失敗、解析のエラー) は、`source` が `unavailable` になり、`error` に原因が入ります。原因に関係なく、すべての lookup と呼び出しに理由 `stack audit unavailable` が付き、`generic` は付きません。そのロードは [kernel が書き換えを拒否したときの動作を知る](inject-run-guide.md#kernel-が書き換えを拒否したときの動作を知る) のとおりに終わり、hooks file の `refused` がその `cause` (`stack`、`analysis`、`verifier`) を示します。 |
-| `rule` | `hook_prefix` で書いた既製の rule で、`program` は entry 関数の名前です。この selector が一致しない場合は [制約を確かめる](inject-operations.md#制約を確かめる) を参照してください。何にも一致しない rule は何も出力しません。一覧にした操作の呼び出しのある名前付きの map をすべて、それぞれの操作を `op:any` として、`reason` のない呼び出し先を `calls` に、`entry` を、プログラムが `bpf_tail_call` を呼ぶときは `tail_calls` を挙げます。`dispatch` は設定しません。何も挙げるものがないときはありません。名前を消すと観測が減ります。一覧がないか空なら、その種類には hook を付けません。 |
+| `rule` | `hook_prefix` で書いた既製の rule で、`program` は entry 関数の名前です。`--lookups-kinds lookups` だけのときは、表の下に書いたとおり `hook` の rule になります。この selector が一致しない場合は [制約を確かめる](inject-operations.md#制約を確かめる) を参照してください。何にも一致しない rule は何も出力しません。一覧にした操作の呼び出しのある名前付きの map をすべて、それぞれの操作を `op:any` として、`reason` のない呼び出し先を `calls` に、`entry` を、プログラムが `bpf_tail_call` を呼ぶときは `tail_calls` を挙げます。`dispatch` は設定しません。何も挙げるものがないときはありません。名前を消すと観測が減ります。一覧がないか空なら、その種類には hook を付けません。 |
 
 `--lookups-kinds` は、`callees`、`call_sites`、`tail_calls`、`rule` が対象にする種類を選びます。種類は `lookups` (lookup の操作)、`map_calls` (ほかの map の操作)、`helpers`、`kfuncs`、`tail_calls`、`entry` です。
 `maps`、`lookups`、`calls` は常に書きます。
