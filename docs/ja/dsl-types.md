@@ -86,7 +86,7 @@ EBNF は `dsl-grammar.md` の表記をそのまま流用します。
 | `Bool` | 真偽値 | cmp 結果 / `<aux>.exists` / `<layer>.options.valid` / quantifier 結果 / Bool literal |
 | `Action` | XDP action 等の symbolic 値 | `XDP_DROP` 等の literal |
 
-### 3.2 IPv4 / IPv6 / MAC は型ではなく shaped Int<N>
+### 3.2 IPv4 / IPv6 / MAC を shaped Int<N> として扱う
 
 IPv4 / IPv6 / MAC は独立した型ではなく、Int<N> の特定 width として扱います。
 
@@ -135,9 +135,9 @@ field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusi
 
 | 範囲 | cmp (`==`/`!=`) | arith binop / bitwise | non-aligned 端点 |
 |---|---|---|---|
-| `≤ 64` | ✅ single LDX | ✅ single register | ✅ codegen は `pow2 ≥ cover` の LDX、bswap、shift+mask で読みます。9 byte にまたがる slice は、先頭 8 byte と 9 byte 目を別に load して合成します。byte の境界から始まらない field の slice も、header 上の bit 範囲を覆う窓で読みます。たとえば `traffic_class[0:6]` は bit 4..10 なので 2 byte です。slice しない field も、bit 1 から始まる 64 bit の field のように bit が 9 byte にまたがるときは、`[0:幅]` の slice と同じく読みます。 |
-| `(64, 128)` | ✅ 両辺が同じ幅の slice のとき、resolver が LDX-aligned chunks の AND/OR-chain に desugar します。たとえば `[0:96]` は `[0:64]` AND `[64:96]` になります。定数や幅の違う operand とは比べられません。 | ❌ single register に乗らないため対応していません。 | ❌ 端点が byte-aligned である必要があります。 |
-| `= 128` | ✅ 128 bit の field の `[0:128]` は field そのものと同じに扱い、定数、`int<128>`、field との比較や大小比較もできます。 | ✅ field と同じ 128 bit の `+` / `-` | 該当しません。 |
+| `≤ 64` | ○ single LDX | ○ single register | ○ codegen は `pow2 ≥ cover` の LDX、bswap、shift+mask で読みます。9 byte にまたがる slice は、先頭 8 byte と 9 byte 目を別に load して合成します。byte の境界から始まらない field の slice も、header 上の bit 範囲を覆う窓で読みます。たとえば `traffic_class[0:6]` は bit 4..10 なので 2 byte です。slice しない field も、bit 1 から始まる 64 bit の field のように bit が 9 byte にまたがるときは、`[0:幅]` の slice と同じく読みます。 |
+| `(64, 128)` | ○ 両辺が同じ幅の slice のとき、resolver が LDX-aligned chunks の AND/OR-chain に desugar します。たとえば `[0:96]` は `[0:64]` AND `[64:96]` になります。定数や幅の違う operand とは比べられません。 | × single register に乗らないため対応していません。 | × 端点が byte-aligned である必要があります。 |
+| `= 128` | ○ 128 bit の field の `[0:128]` は field そのものと同じに扱い、定数、`int<128>`、field との比較や大小比較もできます。 | ○ field と同じ 128 bit の `+` / `-` | 該当しません。 |
 
 `!=` の chain は OR で、`==` は AND でつなぎます。endpoint が 64bit 境界を跨ぐ場合は両端が byte-aligned であることが要件で、sub-byte 跨ぎ + 64+ bit は scope 外です。
 
@@ -244,7 +244,7 @@ parser-time 制約は次のとおりです。
 
 型は `Int<48>` です。
 
-### 4.4.1 MAC 表記の単一化に関する決定事項
+### 4.4.1 MAC の表記を 1 つに絞る
 
 実用上、MAC アドレスには 3 つの慣習表記が流通しています。IEEE / ifconfig / ip-link では colon (`aa:bb:cc:dd:ee:ff`) が使われます。Windows や一部 syslog では dash (`aa-bb-cc-dd-ee-ff`) が使われます。Cisco IOS では Cisco dot (`aabb.ccdd.eeff`) が使われます。本書はこのうち colon のみを受理します。理由は次のとおりです。
 
@@ -419,18 +419,18 @@ shift 量について、`<<` / `>>` の RHS は `[0, 64)` 以内の static liter
 
 | LHS | RHS | `==` `!=` | `<` `≤` `>` `≥` |
 |---|---|---|---|
-| `Int<N>` | `Int<M>` | ✅ widen to `Int<max(N,M)>`。codegen は 128 bit まで対応し、bracket は dual-LDX、where-arith は上位と下位の 64 bit を順に比べます。 | ✅ 同左 |
-| `Int<N>` | literal `v` | ✅ `v ⤳ Int<N>` (fit check, codegen ≤128) | ✅ 同左 |
-| literal `v` | `Int<N>` | ✅ 対称 | ✅ 対称 |
-| literal `v` | literal `w` | ✅ コンパイル時 fold | ✅ 同左 |
-| `Int<32>` | `CIDR4` | ✅ subnet membership | ❌ |
-| `Int<128>` | `CIDR6` | ✅ subnet membership | ❌ |
-| `Int<N>` (N≠32, ≠128) | `CIDR4` / `CIDR6` | ❌ width mismatch | ❌ |
-| `action` | `Action` literal | `==` だけ ✅ (`!=` は parse エラー) | ❌ |
-| `Action` literal | `action` | ❌ parse エラーです。`action` は左辺にだけ書けます。 | ❌ |
-| `Bool` | `Bool` | ✅ iff / xor | ❌ |
-| `CIDR4/6` | `CIDR4/6` | ❌ | ❌ |
-| 異 kind (`Int<32>` × `CIDR6`、`Int<N>` × `Action` 等) | | ❌ | ❌ |
+| `Int<N>` | `Int<M>` | ○ widen to `Int<max(N,M)>`。codegen は 128 bit まで対応し、bracket は dual-LDX、where-arith は上位と下位の 64 bit を順に比べます。 | ○ 同左 |
+| `Int<N>` | literal `v` | ○ `v ⤳ Int<N>` (fit check, codegen ≤128) | ○ 同左 |
+| literal `v` | `Int<N>` | ○ 対称 | ○ 対称 |
+| literal `v` | literal `w` | ○ コンパイル時 fold | ○ 同左 |
+| `Int<32>` | `CIDR4` | ○ subnet membership | × |
+| `Int<128>` | `CIDR6` | ○ subnet membership | × |
+| `Int<N>` (N≠32, ≠128) | `CIDR4` / `CIDR6` | × width mismatch | × |
+| `action` | `Action` literal | `==` だけ ○ (`!=` は parse エラー) | × |
+| `Action` literal | `action` | × parse エラーです。`action` は左辺にだけ書けます。 | × |
+| `Bool` | `Bool` | ○ iff / xor | × |
+| `CIDR4/6` | `CIDR4/6` | × | × |
+| 異 kind (`Int<32>` × `CIDR6`、`Int<N>` × `Action` 等) | | × | × |
 
 #### LHS / RHS 対称性
 
@@ -489,7 +489,7 @@ inner expression は stack reference を 1 つだけ含む Bool 式です。stac
 
 リテラル narrow が起きるすべての場面で、値が target 幅に収まるか確認します。
 
-### 7.2 fit check が発火する場面
+### 7.2 fit check が発火する場面を知る
 
 | 場面 | 例 |
 |---|---|
@@ -513,11 +513,11 @@ inner expression は stack reference を 1 つだけ含む Bool 式です。stac
 
 | literal | target | 結果 |
 |---|---|---|
-| `443` | `Int<16>` | ✅ (443 < 65536) |
-| `99999` | `Int<16>` | ❌ (99999 ≥ 65536) |
-| `-1` | `Int<8>` | ✅ (`-1 ⤳ 0xff`) |
-| `-129` | `Int<8>` | ❌ (`-129 < -128`) |
-| `-129` | `Int<16>` | ✅ (`-129 ⤳ 0xff7f`) |
+| `443` | `Int<16>` | ○ (443 < 65536) |
+| `99999` | `Int<16>` | × (99999 ≥ 65536) |
+| `-1` | `Int<8>` | ○ (`-1 ⤳ 0xff`) |
+| `-129` | `Int<8>` | × (`-129 < -128`) |
+| `-129` | `Int<16>` | ○ (`-129 ⤳ 0xff7f`) |
 
 ### 7.4 階層 (parse-time / resolve-time)
 
@@ -538,13 +538,13 @@ literal の暗黙幅と field の幅が異なるときに reject します。
 
 | 例 | 結果 |
 |---|---|
-| `tcp.dport == 10.0.0.1` | ❌ IPv4 literal は Int<32>、tcp.dport は Int<16> なので width mismatch です。 |
-| `ipv4.dst == fe80::1` | ❌ IPv6 literal は Int<128>、ipv4.dst は Int<32> なので width mismatch です。 |
-| `tcp.dport == aa:bb:cc:dd:ee:ff` | ❌ MAC literal は Int<48>、tcp.dport は Int<16> なので width mismatch です。 |
-| `ipv4.dst == fe80::/64` | ❌ CIDR6 は Int<128> 用で、ipv4.dst は Int<32> なので AF mismatch です。 |
-| `tcp.dport == XDP_DROP` | ❌ 値の位置の `XDP_DROP` は Action リテラルとして読まれず、parser が拒否します。 |
-| `ipv6.dst[64:128] == fc00::2` | ❌ IPv6 literal は Int<128>、slice 後の ipv6.dst[64:128] は Int<64> なので width mismatch です。 |
-| `ipv6.dst[96:128] == 10.0.0.1` | ✅ slice 後の幅 Int<32> が IPv4 literal と一致します。 |
+| `tcp.dport == 10.0.0.1` | × IPv4 literal は Int<32>、tcp.dport は Int<16> なので width mismatch です。 |
+| `ipv4.dst == fe80::1` | × IPv6 literal は Int<128>、ipv4.dst は Int<32> なので width mismatch です。 |
+| `tcp.dport == aa:bb:cc:dd:ee:ff` | × MAC literal は Int<48>、tcp.dport は Int<16> なので width mismatch です。 |
+| `ipv4.dst == fe80::/64` | × CIDR6 は Int<128> 用で、ipv4.dst は Int<32> なので AF mismatch です。 |
+| `tcp.dport == XDP_DROP` | × 値の位置の `XDP_DROP` は Action リテラルとして読まれず、parser が拒否します。 |
+| `ipv6.dst[64:128] == fc00::2` | × IPv6 literal は Int<128>、slice 後の ipv6.dst[64:128] は Int<64> なので width mismatch です。 |
+| `ipv6.dst[96:128] == 10.0.0.1` | ○ slice 後の幅 Int<32> が IPv4 literal と一致します。 |
 
 field の幅は §3.4 の slice を適用した後の幅 (T-FieldSlice) です。bracket predicate の `==` と `in [...]` の各要素も同じ規則で、`ipv6[dst[64:128] == fc00::2]` は reject、`ipv6[dst[96:128] == 10.0.0.1]` は通ります。
 
@@ -636,7 +636,7 @@ arith - on two field operands (LHS bit<16>, RHS bit<16>) likely underflows: RHS 
 
 `field + const` などの一般パターンは pass します。
 
-### 8.8 codegen が拒否する形 (resolver は OK、codegen で reject)
+### 8.8 resolver を通り codegen が拒否する形を知る
 
 `ErrNotImplemented` の wrapped reason として現れます。たとえば `ipv6.dst[0:72] + 1 == 1` のように 65 bit から 127 bit の slice を算術に使うと、メッセージに codegen が対応していない理由が書かれます。128 bit の field 全体を指す `[0:128]` は field と同じなので、`ErrNotImplemented` にはなりません。
 
@@ -676,14 +676,14 @@ bracket predicate の整数リテラルは 64 bit まで比べられます。`tc
 
 | 操作 | N ≤ 64 | 64 < N ≤ 128 |
 |---|---|---|
-| `==`, `!=` | ✅ single load | ✅ dual load |
-| `<`, `≤`, `>`, `≥` | ✅ | ✅ bracket と where-arith の両方で使えます (`emitOrderedWireCmp`、`genArithCompare128` の ordered branch)。register pair を上位から辞書式に比べます。 |
-| `+`, `-` | ✅ | ✅ where 経路で、`field op const` と `field op field` の両方に対応します。carry / borrow は stack を経由して渡します。 |
-| `*` | ✅ | ❌ D-035 のとおり、型エラーです。bit-slice で書きます。 |
-| `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | ✅ | ❌ D-035 のとおり、型エラーです。bit slice か CIDR literal で書きます。 |
-| bit-slice `field[lo:hi]` | ✅ 任意の bit 範囲を single LDX + bswap + shift+mask で読みます。9 byte にまたがるときは LDX を 2 回使います。 | ✅ 端点が byte-aligned のときに限り cmp できます。resolver が AND/OR-chain に desugar します。 |
+| `==`, `!=` | ○ single load | ○ dual load |
+| `<`, `≤`, `>`, `≥` | ○ | ○ bracket と where-arith の両方で使えます (`emitOrderedWireCmp`、`genArithCompare128` の ordered branch)。register pair を上位から辞書式に比べます。 |
+| `+`, `-` | ○ | ○ where 経路で、`field op const` と `field op field` の両方に対応します。carry / borrow は stack を経由して渡します。 |
+| `*` | ○ | × D-035 のとおり、型エラーです。bit-slice で書きます。 |
+| `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | ○ | × D-035 のとおり、型エラーです。bit slice か CIDR literal で書きます。 |
+| bit-slice `field[lo:hi]` | ○ 任意の bit 範囲を single LDX + bswap + shift+mask で読みます。9 byte にまたがるときは LDX を 2 回使います。 | ○ 端点が byte-aligned のときに限り cmp できます。resolver が AND/OR-chain に desugar します。 |
 
-表の ❌ は型エラー (resolver が拒否) です。型としては well-typed でも codegen が配線していない形 (65〜127 bit の slice) は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術 (`srv6.segments[i].addr`) は primary field と同じに扱います。64 bit 以下の部分式 (幅の狭い field、64 bit までの slice、`tcp.dport * 2`) は 64 bit で計算されます。zero-extend された値が 128 bit の operand に加わります。たとえば `ipv6.src + tcp.dport` です。
+表の × は型エラー (resolver が拒否) です。型としては well-typed でも codegen が配線していない形 (65〜127 bit の slice) は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術 (`srv6.segments[i].addr`) は primary field と同じに扱います。64 bit 以下の部分式 (幅の狭い field、64 bit までの slice、`tcp.dport * 2`) は 64 bit で計算されます。zero-extend された値が 128 bit の operand に加わります。たとえば `ipv6.src + tcp.dport` です。
 
 Literal narrow (§4.1 / §7.3) では、負数を 2's complement で uint64 化したものを含む整数リテラルを、codegen の最終 emit 直前に対象 field の幅 N でマスクします。`tcp.dport == -1` ⇒ 比較 immediate = `0xffff` (Int<16> narrow) となります。比較に使うのは、こうして得た field 幅の bit パターンです。int32 の immediate に収まる値は immediate で比べます。収まらない値は register に置いて比べます。実装は 2 箇所です。bracket predicate 用は `codegen/predicate.go::emitIntPredicate` です。where arith cmp 用は `codegen/where.go::genArithWithBits` で、target bits は両 operand の field 最大幅から計算します。二項演算の operand になっているリテラルは、比較全体の幅ではなく隣の operand の幅で fit-check され、その幅に narrow されます。隣もリテラルだけなら、D-009 のとおり 64 bit です。`ipv4.ttl + 300 == tcp.dport` は 300 が `Int<8>` に収まらないので型エラーです。`tcp.seq == tcp.dport + -1` の `-1` は `0xffff` です。
 

@@ -1,7 +1,7 @@
 # Capture の観測点と対象を選ぶ
 
 このページでは、packet を取得する場所 (観測点) と、対象にするプログラム (target) の選び方を説明します。
-必要な環境は [パケットを取得するための条件](../getting-started.md#パケットを取得するための条件) を参照してください。
+必要な環境は [パケットを取得するための条件を確認する](../getting-started.md#パケットを取得するための条件を確認する) を参照してください。
 準備から停止までを一通り試すには [隔離 capture recipe](../examples/capture-recipes.md) を使ってください。
 例にある `eth0`、program ID、関数名は説明用の値です。
 実際の値は `--list-progs` や `--list-funcs` で確認してください。
@@ -48,7 +48,7 @@ hook の種類 (XDP、tc、cgroup-skb、netfilter) は target から自動で判
 hook の種類ごとの注意点は次のとおりです。
 
 - tc の target は `-p ID` で指定します。interface から tc のプログラムを探す指定はありません。
-- tc では、kernel が外側の VLAN tag を skb metadata に移してからプログラムを動かします。tag を条件にするフィルタの書き方と `--tc-vlan-reinsert` は [tc での VLAN tag](../dsl-usage.md#tc-での-vlan-tag) を参照してください。
+- tc では、kernel が外側の VLAN tag を skb metadata に移してからプログラムを動かします。tag を条件にするフィルタの書き方と `--tc-vlan-reinsert` は [tc で VLAN tag を扱う](../dsl-usage.md#tc-で-vlan-tag-を扱う) を参照してください。
 - cgroup-skb の target では、packet は network header (L3) から始まり、Ethernet ヘッダを含みません。フィルタ式は `ipv4/...` または `ipv6/...` で始めます。`eth/...` で始めると警告が出て、誤った位置を読みます。pcap-ng の link type は LINKTYPE_RAW になり、Wireshark と tcpdump は先頭の version から IPv4 と IPv6 を判定します。
 - netfilter の target は Linux 6.4 以降で使え、`-p ID` で指定します。対象は、bpf_link で `NF_INET_*` の hook に attach されたプログラムです。cgroup-skb と同じく packet は L3 から始まります。exit の判定は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞れます。kernel が netfilter の BPF プログラムの戻り値をこの 2 つに限っているので、判定はこれですべてです。
 
@@ -88,7 +88,7 @@ sudo bpf-ninja -p <EXT_ID> --list-params
 起動後に `capturing (...)...` と表示されてから packet を送ります。
 Ctrl-C または `-c N` で停止すると、summary が表示されて最終的な pcap が出力されます。
 条件に一致しない packet は count に含まれないため、一致しないことを確認する試験では手動で停止してください。
-停止後の確認手順は [出力とキャプチャの完了](output.md#停止後に確認すること) を参照してください。
+停止後の確認手順は [出力とキャプチャの完了](output.md#停止後に確認する) を参照してください。
 
 ## `--mode xdp` で interface に直接 attach する
 

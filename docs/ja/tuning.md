@@ -100,7 +100,7 @@ reader の goroutine が止まらずに回り続けると、Go が goroutine を
 既定の `XDP_PASS` では kernel が packet ごとに skb を作るので、その処理を外して capture だけの上限を測れます。
 packet は捨てられるので、隔離したベンチマーク環境でだけ使ってください。
 
-## 関連する資料
+## 関連する資料を読む
 
 - [キャプチャデータパス](capture-datapath.md) は、ring、reader、writer の実装を説明します。
 - [ADR 0001](adr/0001-fast-reader-zero-copy-flush.md) は、fast reader の flush からコピーをなくす案を測って採用しなかった記録です。

@@ -1,4 +1,4 @@
-# P4 で新しいプロトコルを追加する Vocab 開発ガイド
+# P4 で新しいプロトコルを追加する
 
 `pkg/kunai/protocols/*.p4` に P4-16 の strict subset である p4lite でプロトコル定義を 1 ファイル追加すると、DSL のレイヤ名として使えるようになります。このドキュメントは hands-on ガイドです。対象は、ファイルの書き方、const / parser block / annotation の全規約、loader が reject するもの、テスト手順までです。内容は `pkg/kunai/vocab/loader.go` と `pkg/kunai/vocab/parser_machine.go` の実装に基づいています。
 
@@ -8,15 +8,15 @@ loader がこの形をどう読むかは [vocab loader と試験の仕組み](./
 
 1. [クイックスタート](#1-クイックスタート)
 2. [ファイル規約](#2-ファイル規約)
-3. [p4lite で書けるもの・書けないもの](#3-p4lite-で書けるもの書けないもの)
+3. [p4lite で書けるものと書けないものを知る](#3-p4lite-で書けるものと書けないものを知る)
 4. [Header 宣言](#4-header-宣言)
-5. [名前で意味が決まる Const 宣言](#5-名前で意味が決まる-const-宣言)
-6. [実行コードに落ちる Parser block](#6-実行コードに落ちる-parser-block)
+5. [Const 宣言の名前で意味を決める](#5-const-宣言の名前で意味を決める)
+6. [Parser block を実行コードに落とす](#6-parser-block-を実行コードに落とす)
 7. [可変長構造でどの機構を選ぶか](#7-可変長構造でどの機構を選ぶか)
 8. [@kunai_* アノテーション](#8-kunai_-アノテーション)
-9. [loader と codegen が reject するもの](#9-loader-と-codegen-が-reject-するもの)
+9. [loader と codegen が reject するものを知る](#9-loader-と-codegen-が-reject-するものを知る)
 10. [テストとチェックリスト](#10-テストとチェックリスト)
-11. [WireGuard を追加する実例](#11-wireguard-を追加する実例)
+11. [実例として WireGuard を追加する](#11-実例として-wireguard-を追加する)
 
 ## 1. クイックスタート
 
@@ -61,7 +61,7 @@ parser FooParser(packet_in pkt, out foo_h hdr) {
 | 取り込み | `protocols/embed.go` の `//go:embed *.p4` で自動的にビルドへ入ります。 |
 | P4-16 互換 | `p4c --parse-only` を通る必要があります。`make p4c-check` で検証でき、CI でもゲートされます。kunai 拡張は annotation と `extern ParserCounter` だけで、どちらも標準 P4-16 の範囲内にあります。 |
 
-## 3. p4lite で書けるもの・書けないもの
+## 3. p4lite で書けるものと書けないものを知る
 
 p4lite は `pkg/kunai/vocab/p4lite/` にある手書きの P4-16 strict subset parser です。次の構文を受け付けます。
 
@@ -98,7 +98,7 @@ header mpls_h {
 
 補助 header の用途は 3 種です。GTP の `gtp_opt_h` のような単発 aux、IPv6 の `ipv6_ext_h` や SRv6 の `srv6_seg_h` のようなスタック要素、TCP の `tcp_opt_mss_h` のような TLV option です。各形の使い方は §7 で説明します。
 
-## 5. 名前で意味が決まる Const 宣言
+## 5. Const 宣言の名前で意味を決める
 
 const は名前のパターンによって loader の `vocab/loader.go::classifyConsts` が分類します。`<SELF>` はファイル名の uppercase です。`<PARENT>` は親プロトコル名の uppercase で、underscore を含まない単一トークンです。`<FIELD>` は親 primary header のフィールド名の uppercase で、underscore を含められます。
 
@@ -172,11 +172,11 @@ const bit<1> MPLS_CHAIN_END_S = 1;   // bottom-of-stack ビット
 
 どの形も無いと、resolver が `no dispatch constant for ...` で reject します。
 
-## 6. 実行コードに落ちる Parser block
+## 6. Parser block を実行コードに落とす
 
 parser block は単なる宣言ではありません。loader の `vocab/parser_machine.go::buildParseStateMachine` が state machine に lower し、codegen が実際に実行される eBPF に落とします。例外は次の最小形だけです。
 
-### 6.1 固定長で検証なしの trivial 形
+### 6.1 固定長で検証なしの trivial 形を書く
 
 ```p4
 parser FooParser(packet_in pkt, out foo_h hdr) {
@@ -208,7 +208,7 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 
 なお、`transition select` に `default` を書かなかった場合も暗黙に reject になります。P4-16 spec はこのケースを未規定としていますが、codegen の決定性のため reject に固定しています。
 
-### 6.3 state 本体に書ける statement
+### 6.3 state 本体に statement を書く
 
 | statement | 意味 | 制約 |
 |---|---|---|
@@ -256,7 +256,7 @@ case 値は整数 literal、同一ファイルで宣言した named const、wild
 
 カーネル下限にも注意してください。§7.2 / §7.3 / §7.7 / §7.8 の self-loop と chain quantifier は `bpf_loop` に落ちるため、Linux 5.17 以降が必須です。trivial と §7.1 / §7.5 / §7.6 だけのチェインは、もっと古いカーネルでも動きます。
 
-### 7.1 variable trailer に使う `pkt.advance` の 3 テンプレート
+### 7.1 variable trailer に `pkt.advance` の 3 テンプレートを使う
 
 statement として書ける advance は次の 3 形のみで、任意の式は parse されません。
 
@@ -478,7 +478,7 @@ parser IPv4Parser(packet_in pkt, out ipv4_h hdr, ...) {
 
 使用例は、`variable_tail` と `writeback` を使う ipv6.p4 にあります。`@kunai_dispatch_require` の使用例は erspan.p4 にあります。GRE の `flags` に `mask=0x1000` (sequence-number bit) を要求し、同じ protocol type 0x88BE を使う type I を除いています。`@kunai_layout` / `@kunai_stack_count` は現在 bundled vocab には使用者がいませんが、loader は両 annotation を引き続き解釈します。
 
-## 9. loader と codegen が reject するもの
+## 9. loader と codegen が reject するものを知る
 
 vocab を書いたら、`go test ./pkg/kunai/vocab/...` が最初の関門です。典型エラーと対処を早見表として示します。まず `vocab/loader.go` の loader が出すエラーです。
 
@@ -573,7 +573,7 @@ make docs-update
 
 なお、`internal/program/filterset_test.go` の `WantInsns` は命令数の pin であり、codegen 本体を変えたときだけ更新します。vocab 追加だけで既存 pin が動いた場合は意図しない副作用なので、原因を調べてください。
 
-## 11. WireGuard を追加する実例
+## 11. 実例として WireGuard を追加する
 
 UDP 上のプロトコルで、msg_type が 1..4 のいずれかであるという自己検証も効かせる例です。
 

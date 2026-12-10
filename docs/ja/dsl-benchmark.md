@@ -107,7 +107,7 @@ sudo ip netns exec testns iperf3 -s &
 sudo iperf3 -c 10.0.0.2 -t 30 -P 4
 ```
 
-### 3. bpf-ninja を走らせて pps を測定
+### 3. bpf-ninja を走らせて pps を測定する
 
 3 パターンを同条件で比較します。
 
@@ -158,7 +158,7 @@ C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりで
 3. `where` 算術では、`ipv4.total_length > 100` のような算術比較は LDX + BSwap + 比較で済むので、cbpfc とほぼ同等です。
 4. alternation `(a|b)` は各 alt の dispatch を順に試すので、1 alt あたり線形コストになります。`(a|b|c|d)` で worst case 4 倍ですが、altCountCap=4 なので有界です。
 
-## ベンチで陥りがちな罠
+## ベンチで陥りがちな罠を避ける
 
 - uname -r が違う環境を混ぜてはいけません。bpf_loop は 5.17+ で、それより古いと DSL の chain は load 自体が失敗します。
 - filter が読むのは packet の先頭 `ScratchBufSize` (512 byte) までです。host ごとの扱いは [`dsl-usage.md`](./dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。capture 量とフィルタ評価範囲が分離されている事実を忘れないでください。per-CPU map にコピーする prefix 長は別です。`MaxCapLen` で制御します。
@@ -166,7 +166,7 @@ C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりで
 - 負荷源 (pktgen/iperf3) の上限が NIC でなく CPU になっていないか、`mpstat` で確認してください。
 - 同じ pcap ファイルへの書き込みで IO が律速していないか確認してください。`-w /dev/null` に向けるか、`-c 100` などで頭を切ります。
 
-## 公開用にまとめるとき
+## 公開用にまとめる
 
 `docs/ja/` 配下に数値付きのレポートを書きたいときは、次のようにまとめます。
 

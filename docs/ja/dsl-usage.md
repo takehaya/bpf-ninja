@@ -89,7 +89,7 @@ eth/vlan*/ipv4/tcp                  # VLAN 0〜N 段
 
 MPLS の s-bit のように、スタックの終端を示す印を持つ protocol では、quantifier の上限に達した header がその印を持っていないと、スタックが上限より深いとみなして packet を reject します。この規則は [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md) の D-024 で決めたものです。`eth/mpls{1,2}/ipv4/tcp` は 3 段以上のスタックに match せず、`mpls?` は MPLS が無いパケットと、1 段で終わるスタックにだけ match します。`mpls+` と `mpls*` の上限は `MPLS_MAX_DEPTH` の 8 段です。終端の印を持たない `vlan` などでは、上限に達したところで次の layer に進みます。quantifier は欲張りで後戻りしません。終端の印を持つ protocol で `mpls?/mpls` や `mpls{1,4}/mpls` のように quantifier の直後に同じ protocol を書くと、後ろの `mpls` は match しません。`vlan+/vlan` のように上限の無い quantifier の後ろに同じ protocol を書いた形も、上限の段数より深いスタックにしか match しません。resolver はこれらの形に warning を出し、`mpls{1,2}` や `mpls{2,5}` のように 1 つの quantifier にまとめた書き方を示します。
 
-#### tc での VLAN tag
+#### tc で VLAN tag を扱う
 
 tc では多くの場合、kernel が外側の VLAN tag を 1 枚 skb metadata に移してから program が動きます。そのため filter が見る byte 列にその tag はありません。既定では filter はこの byte 列に当たります。そのため `eth/ipv4/tcp` は tag 付きのフレームにも match します。外側の tag を必須にした形 (`eth/vlan/…`、`eth/vlan[tci==100]/…`) は tag 付きのフレームに match しえないので、compile 時の型エラーになります。optional にした `eth/vlan?/ipv4/tcp` は書けます。optional な外側の tag の field を bracket や `where` で読むこともできますが、読めるのは byte 列に残っている tag だけです。1 枚だけ tag の付いたフレームでは `vlan?` は不在になり、`vlan[tci==100]?` は評価されず、`where vlan.tci == 100` は false になります。`--tc-vlan-reinsert` を付けると、bpf-ninja は metadata の tag を filter に渡す byte 列の MAC アドレスの直後に戻します。filter は回線上のフレームどおりに書けます。たとえば `eth/vlan[tci==100]/ipv4/tcp` は 802.1Q のフレーム、`eth/qinq/vlan/ipv4/tcp` は QinQ のフレームに match し、`eth/ipv4/tcp` は tag 付きのフレームに match しなくなります。どちらでも capture される byte 列は kernel が持っているもので、metadata にある tag は含みません。option を付けたとき `capture vlan` のように layer で長さを決める capture は 4 byte 多めに取ります。`--cbpf` の pcap 形式のフィルタは常に kernel が持つ byte 列に当たるため、bpf-ninja はこの option と `--cbpf` の併用を拒否します。static な `--func` でコンテキストを `bpf_probe_read_kernel` で読む経路では、フィルターに option を付けると拒否します。cgroup-skb と netfilter は L3 から始まるので VLAN は関係しません。
 
@@ -267,7 +267,7 @@ SRv6 segments のような parent-count 系には自動 count guard が入り、
 
 stack の容量を超える要素は保持されません。srv6.segments の容量は 8 個です。9 個以上の segment を持つ SRH も正当なので reject はせず、最初の 8 個だけを保持して、次の header は `(last_entry+1) × 16` の先から読みます。このとき `any` と `srv6.segments[i]` は保持した 8 個だけを見ます。`all` は全部を確かめられないため false になります。
 
-#### SRH の無い SRv6
+#### SRH の無い SRv6 を選ぶ
 
 `srv6` layer は SRH (Segment Routing Header、routing type 4 の Routing Header) を表します。SRv6 でも SRH を付けない packet があります。
 - RFC 8986 の H.Encaps.Red (reduced encapsulation) では、segment が 1 つだけで flag / tag / TLV も不要なとき、SRH を省き、SID は外側 IPv6 の宛先アドレスにだけ置きます。
@@ -465,7 +465,7 @@ $ bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport / 0 == 1'
 
 書き間違いを防ぐため resolver が reject します。runtime に divisor が 0 の場合は BPF の既定で `0` が返ります。
 
-### Bool に対する ordered cmp
+### Bool を ordered cmp で比べる
 
 ```
 $ bpf-ninja -i eth0 'eth/ipv4/tcp where true < false'
@@ -519,7 +519,7 @@ bpf-ninja --dump-asm filter --dump-hook tc "eth/vlan?/ipv4/tcp"
 bpf-ninja --dump-asm filter --dump-hook cgroup-skb "ipv4/tcp"
 ```
 
-`--dump-asm` には target がないので、hook の種類は `--dump-hook xdp|tc|cgroup-skb|netfilter` で指定します。既定は `xdp` です。hook によって filter の扱いが変わる箇所を、手元で確かめられます。たとえば `--dump-hook tc "eth/vlan/ipv4/tcp"` は [tc での VLAN tag](#tc-での-vlan-tag) で説明した型エラーになり、`--dump-hook cgroup-skb "eth/ipv4/tcp"` は chain の起点についての warning を出します。
+`--dump-asm` には target がないので、hook の種類は `--dump-hook xdp|tc|cgroup-skb|netfilter` で指定します。既定は `xdp` です。hook によって filter の扱いが変わる箇所を、手元で確かめられます。たとえば `--dump-hook tc "eth/vlan/ipv4/tcp"` は [tc で VLAN tag を扱う](#tc-で-vlan-tag-を扱う) で説明した型エラーになり、`--dump-hook cgroup-skb "eth/ipv4/tcp"` は chain の起点についての warning を出します。
 
 `--dump-asm full` は対象の関数が決まっていないので、`--mode exit` の戻り値の位置として、引数が 1 個のときの offset `+8` を仮に表示します。実際の attach では対象ごとの BTF から位置を求めます。
 

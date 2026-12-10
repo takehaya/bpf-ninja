@@ -135,9 +135,9 @@ What each result width supports (§9):
 
 | Range | cmp (`==`/`!=`) | arith binop / bitwise | non-aligned endpoints |
 |---|---|---|---|
-| `≤ 64` | ✅ single LDX | ✅ single register | ✅ the code generator does a `pow2 ≥ cover` LDX → bswap → shift+mask. A slice that spans 9 bytes is assembled from a load of the first 8 bytes and a load of the 9th byte. A slice of a field that does not start on a byte boundary is read through a window that covers its bit range in the header (`traffic_class[0:6]` is bits 4..10, so 2 bytes). A field that is not sliced but whose bits span 9 bytes (such as a 64-bit field that starts at bit 1) is read like the slice `[0:width]` |
-| `(64, 128)` | ✅ when both sides are slices of the same width, the resolver desugars the comparison into an AND/OR chain of LDX-aligned chunks (for example `[0:96]` → `[0:64]` AND `[64:96]`). Cannot be compared with a constant or an operand of a different width | ❌ not supported, because the value does not fit in a single register | ❌ byte-aligned endpoints required |
-| `= 128` | ✅ `[0:128]` of a 128-bit field is the field itself, and compares with constants, `int<128>`, fields, and in ordered comparisons | ✅ the same 128-bit `+` / `-` as the field | does not apply |
+| `≤ 64` | Yes: single LDX | Yes: single register | Yes: the code generator does a `pow2 ≥ cover` LDX → bswap → shift+mask. A slice that spans 9 bytes is assembled from a load of the first 8 bytes and a load of the 9th byte. A slice of a field that does not start on a byte boundary is read through a window that covers its bit range in the header (`traffic_class[0:6]` is bits 4..10, so 2 bytes). A field that is not sliced but whose bits span 9 bytes (such as a 64-bit field that starts at bit 1) is read like the slice `[0:width]` |
+| `(64, 128)` | Yes: when both sides are slices of the same width, the resolver desugars the comparison into an AND/OR chain of LDX-aligned chunks (for example `[0:96]` → `[0:64]` AND `[64:96]`). Cannot be compared with a constant or an operand of a different width | No: not supported, because the value does not fit in a single register | No: byte-aligned endpoints required |
+| `= 128` | Yes: `[0:128]` of a 128-bit field is the field itself, and compares with constants, `int<128>`, fields, and in ordered comparisons | Yes: the same 128-bit `+` / `-` as the field | does not apply |
 
 A `!=` chain is joined with OR, and an `==` chain with AND. When an endpoint crosses a 64-bit boundary, both ends must be byte-aligned; slices wider than 64 bits with sub-byte endpoints are out of scope.
 
@@ -419,18 +419,18 @@ For the shift amount, a static literal in `[0, 64)` is recommended on the right 
 
 | LHS | RHS | `==` `!=` | `<` `≤` `>` `≥` |
 |---|---|---|---|
-| `Int<N>` | `Int<M>` | ✅ widen to `Int<max(N,M)>` (codegen ≤128; bracket uses dual LDX, where-arith compares the upper and then the lower 64 bits) | ✅ same |
-| `Int<N>` | literal `v` | ✅ `v ⤳ Int<N>` (fit check, codegen ≤128) | ✅ same |
-| literal `v` | `Int<N>` | ✅ symmetric | ✅ symmetric |
-| literal `v` | literal `w` | ✅ folded at compile time | ✅ same |
-| `Int<32>` | `CIDR4` | ✅ subnet membership | ❌ |
-| `Int<128>` | `CIDR6` | ✅ subnet membership | ❌ |
-| `Int<N>` (N≠32, ≠128) | `CIDR4` / `CIDR6` | ❌ width mismatch | ❌ |
-| `action` | `Action` literal | `==` only ✅ (`!=` is a parse error) | ❌ |
-| `Action` literal | `action` | ❌ parse error (`action` can only be on the left) | ❌ |
-| `Bool` | `Bool` | ✅ iff / xor | ❌ |
-| `CIDR4/6` | `CIDR4/6` | ❌ | ❌ |
-| different kinds (`Int<32>` × `CIDR6`, `Int<N>` × `Action`, ...) | | ❌ | ❌ |
+| `Int<N>` | `Int<M>` | Yes: widen to `Int<max(N,M)>` (codegen ≤128; bracket uses dual LDX, where-arith compares the upper and then the lower 64 bits) | Yes: same |
+| `Int<N>` | literal `v` | Yes: `v ⤳ Int<N>` (fit check, codegen ≤128) | Yes: same |
+| literal `v` | `Int<N>` | Yes: symmetric | Yes: symmetric |
+| literal `v` | literal `w` | Yes: folded at compile time | Yes: same |
+| `Int<32>` | `CIDR4` | Yes: subnet membership | No |
+| `Int<128>` | `CIDR6` | Yes: subnet membership | No |
+| `Int<N>` (N≠32, ≠128) | `CIDR4` / `CIDR6` | No: width mismatch | No |
+| `action` | `Action` literal | Yes, `==` only (`!=` is a parse error) | No |
+| `Action` literal | `action` | No: parse error (`action` can only be on the left) | No |
+| `Bool` | `Bool` | Yes: iff / xor | No |
+| `CIDR4/6` | `CIDR4/6` | No | No |
+| different kinds (`Int<32>` × `CIDR6`, `Int<N>` × `Action`, ...) | | No | No |
 
 #### LHS / RHS symmetry
 
@@ -513,11 +513,11 @@ Examples:
 
 | Literal | Target | Result |
 |---|---|---|
-| `443` | `Int<16>` | ✅ (443 < 65536) |
-| `99999` | `Int<16>` | ❌ (99999 ≥ 65536) |
-| `-1` | `Int<8>` | ✅ (`-1 ⤳ 0xff`) |
-| `-129` | `Int<8>` | ❌ (`-129 < -128`) |
-| `-129` | `Int<16>` | ✅ (`-129 ⤳ 0xff7f`) |
+| `443` | `Int<16>` | Yes (443 < 65536) |
+| `99999` | `Int<16>` | No (99999 ≥ 65536) |
+| `-1` | `Int<8>` | Yes (`-1 ⤳ 0xff`) |
+| `-129` | `Int<8>` | No (`-129 < -128`) |
+| `-129` | `Int<16>` | Yes (`-129 ⤳ 0xff7f`) |
 
 ### 7.4 Parse time and resolve time
 
@@ -538,13 +538,13 @@ A literal whose implicit width differs from the width of the field is rejected.
 
 | Example | Result |
 |---|---|
-| `tcp.dport == 10.0.0.1` | ❌ the IPv4 literal is Int<32>, tcp.dport is Int<16> → width mismatch |
-| `ipv4.dst == fe80::1` | ❌ the IPv6 literal is Int<128>, ipv4.dst is Int<32> → width mismatch |
-| `tcp.dport == aa:bb:cc:dd:ee:ff` | ❌ the MAC literal is Int<48>, tcp.dport is Int<16> → width mismatch |
-| `ipv4.dst == fe80::/64` | ❌ CIDR6 (for Int<128>), ipv4.dst is Int<32> → AF mismatch |
-| `tcp.dport == XDP_DROP` | ❌ `XDP_DROP` in a value position is not read as an Action literal; the parser rejects it |
-| `ipv6.dst[64:128] == fc00::2` | ❌ the IPv6 literal is Int<128>, the sliced ipv6.dst[64:128] is Int<64> → width mismatch |
-| `ipv6.dst[96:128] == 10.0.0.1` | ✅ the sliced width Int<32> matches the IPv4 literal |
+| `tcp.dport == 10.0.0.1` | No: the IPv4 literal is Int<32>, tcp.dport is Int<16> → width mismatch |
+| `ipv4.dst == fe80::1` | No: the IPv6 literal is Int<128>, ipv4.dst is Int<32> → width mismatch |
+| `tcp.dport == aa:bb:cc:dd:ee:ff` | No: the MAC literal is Int<48>, tcp.dport is Int<16> → width mismatch |
+| `ipv4.dst == fe80::/64` | No: CIDR6 (for Int<128>), ipv4.dst is Int<32> → AF mismatch |
+| `tcp.dport == XDP_DROP` | No: `XDP_DROP` in a value position is not read as an Action literal; the parser rejects it |
+| `ipv6.dst[64:128] == fc00::2` | No: the IPv6 literal is Int<128>, the sliced ipv6.dst[64:128] is Int<64> → width mismatch |
+| `ipv6.dst[96:128] == 10.0.0.1` | Yes: the sliced width Int<32> matches the IPv4 literal |
 
 The width of a field is its width after the slice of §3.4 is applied (T-FieldSlice). The `==` of a bracket predicate and each element of `in [...]` follow the same rule: `ipv6[dst[64:128] == fc00::2]` is rejected, and `ipv6[dst[96:128] == 10.0.0.1]` passes.
 
@@ -676,14 +676,14 @@ The type system uses the same rules for every width, but which operations the co
 
 | Operation | N ≤ 64 | 64 < N ≤ 128 |
 |---|---|---|
-| `==`, `!=` | ✅ single load | ✅ dual load |
-| `<`, `≤`, `>`, `≥` | ✅ | ✅ both bracket and where-arith (`emitOrderedWireCmp`, the ordered branch of `genArithCompare128`; a lexicographic compare of a register pair from the upper half down) |
-| `+`, `-` | ✅ | ✅ where path (both `field op const` and `field op field`; carry / borrow passed through the stack) |
-| `*` | ✅ | ❌ type error (D-035; write a bit-slice) |
-| `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | ✅ | ❌ type error (D-035; write a bit slice or a CIDR literal) |
-| bit-slice `field[lo:hi]` | ✅ any bit range (single LDX + bswap + shift+mask; two LDX when the range spans 9 bytes) | ✅ cmp only, with byte-aligned endpoints (the resolver desugars it into an AND/OR chain) |
+| `==`, `!=` | Yes: single load | Yes: dual load |
+| `<`, `≤`, `>`, `≥` | Yes | Yes: both bracket and where-arith (`emitOrderedWireCmp`, the ordered branch of `genArithCompare128`; a lexicographic compare of a register pair from the upper half down) |
+| `+`, `-` | Yes | Yes: where path (both `field op const` and `field op field`; carry / borrow passed through the stack) |
+| `*` | Yes | No: type error (D-035; write a bit-slice) |
+| `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | Yes | No: type error (D-035; write a bit slice or a CIDR literal) |
+| bit-slice `field[lo:hi]` | Yes: any bit range (single LDX + bswap + shift+mask; two LDX when the range spans 9 bytes) | Yes: cmp only, with byte-aligned endpoints (the resolver desugars it into an AND/OR chain) |
 
-A ❌ in the table is a type error (the resolver rejects it). A well-typed form that the code generator does not wire up (a slice of 65 to 127 bits) returns `ErrNotImplemented`. `Int<128>` arithmetic on an aux field (`srv6.segments[i].addr`) is handled like a primary field. Subexpressions of 64 bits or less (narrow fields, slices up to 64 bits, `tcp.dport * 2`) are computed in 64 bits and zero-extended when they join a 128-bit operand (`ipv6.src + tcp.dport`).
+A cell that says No is a type error (the resolver rejects it). A well-typed form that the code generator does not wire up (a slice of 65 to 127 bits) returns `ErrNotImplemented`. `Int<128>` arithmetic on an aux field (`srv6.segments[i].addr`) is handled like a primary field. Subexpressions of 64 bits or less (narrow fields, slices up to 64 bits, `tcp.dport * 2`) are computed in 64 bits and zero-extended when they join a 128-bit operand (`ipv6.src + tcp.dport`).
 
 For literal narrowing (§4.1 / §7.3), an integer literal, including a negative number converted to uint64 in two's complement, is masked to the width N of the target field just before the code generator emits it. `tcp.dport == -1` ⇒ the comparison immediate is `0xffff` (Int<16> narrow). The comparison uses this field-width bit pattern. A value that fits in an int32 immediate is compared as an immediate; a larger value is put in a register first. The masking happens in two places: for bracket predicates (`codegen/predicate.go::emitIntPredicate`) and for where arith comparisons (`codegen/where.go::genArithWithBits`, with the target bits computed from the widest field of the two operands). A literal that is an operand of a binary operation is fit-checked against the width of the operand next to it, not the width of the whole comparison. It is narrowed to that width (64 bits when the other operand is also only literals, D-009). `ipv4.ttl + 300 == tcp.dport` is a type error because 300 does not fit in `Int<8>`, and the `-1` in `tcp.seq == tcp.dport + -1` is `0xffff`.
 
