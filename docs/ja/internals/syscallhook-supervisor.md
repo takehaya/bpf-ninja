@@ -140,7 +140,7 @@ attr は 4096 byte までです。
 6. `FrameFloorsRaw` が関数ごとのスタック下限を求め、試行で得た fd を閉じます。
 
 `trialLoadError` は、試行が失敗した理由を 2 つに分けます。
-verifier がプログラムを拒否した場合は `errTrialVerifier` に、`ENOSPC` や `EBUSY` のようにプログラムについて何も示さない errno の場合は `errAuditUnavailable` に分けます。
+verifier がプログラムを拒否した場合は `errTrialVerifier` です。`ENOSPC` や `EBUSY` のようにプログラムについて何も示さない errno の場合は `errAuditUnavailable` です。
 `--lookups-json` を指定したときは、この後で `discover` がプログラムの呼び出しを一覧にして `OnDiscover` に渡します。
 
 ### hook の形を決める
@@ -169,7 +169,7 @@ probe は 1 回の実行で 1 回だけ動き、結果を以後のロードで�
 `rewriteLoad` は、panic をエラーに変える `guard` の中で次を行います。
 
 1. `listing` で map の呼び出しと call site を一覧にし、label と fingerprint を求めます。ルールの `sites` は、この一覧で `Drop` を作ります。一覧の fingerprint が、`sites` の項目をコピーした元の fingerprint と異なるロードには、hook を付けません。
-2. `supplyMapTypes` が、`map_btf` の ELF から BTF のない map の型を補います。変えるのは hook の metadata だけで、live の map は変えません。既に BTF を持つ live の map や、type、サイズ、flag が ELF と異なる map を拒否し、`CheckSuppliedMapTypes` を通して、data でない型と特殊な field を含む型も拒否します。
+2. `supplyMapTypes` が、`map_btf` の ELF から BTF のない map の型を補います。変えるのは hook の metadata だけで、live の map は変えません。既に BTF を持つ live の map や、type、サイズ、flag が ELF と異なる map を拒否します。`CheckSuppliedMapTypes` を通して、data でない型と特殊な field を含む型も拒否します。
 3. ルールから `LookupRequestRaw` を作り、スタック下限、hook の形、`MissFirst` を入れます。
 4. `injectcheck.Label` で元の命令に label を付けます。
 5. `TransformLookupRawGuarded` で書き換えます。tail call の probe もここから呼びます。
@@ -227,7 +227,7 @@ miss を先にする配置で結果が変わる書き換えなら、`hitJumpLimi
 ロードが成功すると、`reportInjection` が `info` で program ID と tag を読み、`OnInject` を呼びます。
 `inject-run` の `OnInject` は、capture への通知、hooks ファイルの書き直しの順に動きます。
 どちらも loader の thread を止めたまま実行し、終わった後で `finish` が thread を再開します。
-loader が新しい fd を受け取るのはこの後なので、loader がプログラムを attach したり実行したりする前に、capture は observer を attach でき、hooks ファイルにもそのプログラムが載っています。
+loader が新しい fd を受け取るのはこの後なので、loader がプログラムを attach したり実行したりする前に、capture は observer を attach できます。hooks ファイルにもそのプログラムが載っています。
 
 ## 失敗の種類と扱いを知る
 
@@ -296,7 +296,7 @@ capture 側の処理は [capture datapath](../capture-datapath.md#reload-後の�
 - capture は observer を attach してから `ack` を返します。capture 同士は、follower の受け入れと attach をロックファイル `/run/bpf-ninja/follow.lock` で順番に行い、ロックは最大 1 秒待ちます。capture は、自身が持たない tracing link が既に存在するプログラムは追いません。`HoldDeadline` に間に合わなかった capture の接続は閉じ、ロードはそのまま続けます。
 
 observer の attach の失敗や遅延は、`--fail-closed` を指定していてもロードを拒否しません。
-abstract ソケットは network namespace ごとに存在するので、別の namespace の capture は通知を受け取らず、プログラム ID の監視でプログラムを見つけます。
+abstract ソケットは network namespace ごとに存在するので、別の namespace の capture は通知を受け取りません。プログラム ID の監視でプログラムを見つけます。
 
 ## 制約を知る
 

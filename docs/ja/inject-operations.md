@@ -119,7 +119,7 @@ capture の側の動作は [reload 後のプログラムを追う](inject-hook-c
 loader のほかのプログラムは引き続き rule と照合されます。
 `--fail-closed` を付けていると、そのようなロードはすべて `EPERM` で拒否されます。
 
-`map` で site を指定した rule では、`--fail-closed` がなくても、kernel から [stack の監査](inject-reference.md#stack-の床を知る) を得られないロードを `EPERM` で拒否します。`all_matches` や `site_pcs` で rule を複数の site に広げた場合も同じです。
+`map` で site を指定した rule では、`--fail-closed` がなくても、kernel から [stack の監査](inject-reference.md#スタック下限を知る) を得られないロードを `EPERM` で拒否します。`all_matches` や `site_pcs` で rule を複数の site に広げた場合も同じです。
 該当するのは次の場合です。
 
 - プログラムが offload されている場合です。

@@ -13,7 +13,7 @@
 
 The library was extracted from [bpf-ninja](https://github.com/takehaya/bpf-ninja) and powers its default DSL filter mode, but the core `pkg/kunai` package is self-contained. It has no XDP-specific dependencies, because the optional XDP adapter lives in the separate `host/xdp` sub-package. You can wire it into any tracing, fentry, fexit, tc, or userspace BPF host that exposes a contiguous packet-bytes window.
 
-> **Status**: pre-1.0. The public API is centred on `Compile`, with supporting ABI, help and host-adapter symbols listed under Versioning & stability below, and it may shift as the surface stabilises. Expect breaking changes between minor versions until 1.0.
+> The status is pre-1.0. The public API is centred on `Compile`, with supporting ABI, help and host-adapter symbols listed under Versioning & stability below, and it may shift as the surface stabilises. Expect breaking changes between minor versions until 1.0.
 
 ## What it does
 

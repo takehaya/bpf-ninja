@@ -1,6 +1,6 @@
 # 実行中の set を更新する
 
-[隔離 capture recipe](capture-recipes.md) では、ICMP type を key にした専用の map を使い、一つの capture の途中で条件を変更します。
+[隔離レシピ](capture-recipes.md) では、ICMP type を key にした専用の map を使い、一つの capture の途中で条件を変更します。
 実行には root 権限、マウント済みの bpffs、pin の書き込み権限が必要です。
 以下の `$PIN` と `$BINARY` は、スクリプトが用意する pin とビルド済みのバイナリを表します。
 
@@ -49,5 +49,5 @@ make build-libpcap
 sudo bash scripts/test/docs-capture.sh
 ```
 
-複合 key、IPv6 key、cap については、[set guide](../cli/sets.md) と [output guide](../cli/output.md) を参照してください。
+複合 key、IPv6 key、cap については、[set ガイド](../cli/sets.md) と [出力ガイド](../cli/output.md) を参照してください。
 cap は tag 単位で共有され、各 entry の state は pin した map に残ります。pin した map や key を再利用する前に、`set list` で状態を確認してください。

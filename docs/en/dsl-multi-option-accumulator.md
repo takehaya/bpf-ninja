@@ -130,7 +130,7 @@ succeeds. §7 lists them.
   immediate. Reaching 32 bits or more would require putting the mask in a
   register.
 - The accumulator is used when exactly one layer, counting each alternation member as a layer, has a length-byte TLV walk and reads
-  two or more distinct options; `accCandidates` decides this. If two or more such layers exist, the filter is refused
+  two or more distinct options. `accCandidates` decides this. If two or more such layers exist, the filter is refused
   with the name and position of each. In the bundled vocabulary only TCP qualifies,
   so two such layers occur only when tcp appears twice in an alternation.
   An alternation takes the first member whose parent dispatch matched and does not try the rest,
@@ -155,7 +155,7 @@ succeeds. §7 lists them.
   check goes right after the layer's walk, at the done landing, instead of after the chain; `accPlan.inLayer` marks this.
   A layer may be absent when its min is 0 or when it is an alternation member. Paths without the layer do not go through this check. If `where` has an atom of the same layer,
   the absence of the layer must make the verdict false by D-003. Because the accumulator starts at 0 and stays 0 when the walk does not run, the mask check after the chain rejects an absent layer and gives the right verdict.
-  When the layer is always present, the check also goes after the chain; `accLayerAlwaysPresent` decides this.
+  When the layer is always present, the check also goes after the chain. `accLayerAlwaysPresent` decides this.
 - A repeating layer would need the accumulator reset to 0 for each instance, so it is refused.
 - When the same option appears twice or more, the last value decides. This matches the specification's `latestView` and the
   path that uses position slots. When the kind matches, the atom's bit is cleared before

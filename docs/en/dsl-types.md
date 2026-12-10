@@ -265,7 +265,7 @@ Parse-time constraints:
 - The prefix must be in the range of its address family (`/0` to `/32`, or `/0` to `/128`).
 - Nonzero host bits are rejected. `10.0.0.5/24`, for example, is rejected; write `10.0.0.0/24`.
   - The error message says `network would be 10.0.0.0/24` and suggests both forms: `(suggestion: 10.0.0.0/24 for the subnet, or 10.0.0.5/32 for the single host)`. The full message is in §8.5.
-- Both `/0` (which matches every address) and host matches (`/32` or `/128`) are allowed.
+- Both `/0`, which matches every address, and the host matches `/32` and `/128` are allowed.
 
 The type is `CIDR4` / `CIDR6`.
 

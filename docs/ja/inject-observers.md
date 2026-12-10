@@ -331,7 +331,7 @@ static な hook の observer は `ctx` を含むすべての引数を `u64` の�
 `"copy_read_only": true` を書くと、`BPF_F_RDONLY_PROG` の map については型付きの hook を保てます。
 この hook は value を stack にコピーしたものへの pointer を受け取ります。
 書き込み専用の map と generic hook は、引き続き global か static かの選択に従います。
-`copy_read_only` は `dispatch` と併用できず、コピーには hook の stack の slot より下の stack が必要です。詳しくは [stack の床を知る](inject-reference.md#stack-の床を知る) を参照してください。
+`copy_read_only` は `dispatch` と併用できず、コピーには hook の stack の slot より下の stack が必要です。詳しくは [スタック下限を知る](inject-reference.md#スタック下限を知る) を参照してください。
 
 [hooks ファイル](inject-reference.md#hooks-file-を読む) は選択を `hook_form` に、それぞれの hook の形を真偽値の field `untrusted`、`copied`、`static` に示します。
 これらの形の背景にある verifier の規則については [pkg/inject がプログラムを書き換える手順](internals/inject-pipeline-and-abi.md#typeduntrustedstatic-の-hook-を使い分ける) を参照してください。

@@ -62,9 +62,9 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `map_btf` | object | なし | BTF なしで作られた map の key と value の型です。 | [Loader の ELF から map の型を補う](inject-map-types.md) を参照してください。 |
 | `sites` | object | なし | `{"build": FINGERPRINT, "only": [...]}` か `{"build": FINGERPRINT, "except": [...]}` です。label か `pc` で site を残すか外すかを決め、一覧の `build` に結び付きます。[一覧から site を選ぶ](inject-run-guide.md#一覧から-site-を選ぶ) を参照してください。 | `hook_prefix` が必要です。`only` と `except` のどちらか一方だけを書きます。`map`、`func`、`line`、`all_matches`、`site_pcs` とは併用できません。 |
 
-## stack の床を知る
+## スタック下限を知る
 
-stack の床（スタック下限）とは、関数ごとのスタック使用量の下限、つまりその関数に割り当てられたスタックの最も深い位置を指します。
+スタック下限 (stack floor) とは、関数ごとのスタック使用量の下限、つまりその関数に割り当てられたスタックの最も深い位置を指します。
 `inject-run` は、各 hook の退避用の slot を、site を持つ関数に割り当てられたスタックの最も深い byte より下に置きます。
 関数ごとのこの下限は、verifier の統計を有効にして元のプログラムを 1 回ロードし、ロードされた関数の順序を読んだうえで、試行ロードの file descriptor をすぐに閉じて求めます。
 verifier の計算には、スタックの別名、helper の buffer、可変 offset、呼び出し元の frame pointer を経由した書き込みが含まれます。
@@ -116,7 +116,7 @@ Linux 6.9 以降で `net.core.bpf_jit_enable` が `1` か `2` のときは、`in
 
 残りはプログラムによって決まるので、変換時に検査します。
 generic hook は 4 つ目の slot を使い、境界は -448 です。generic hook が update の site に付くときは 5 つ目を使い、境界は -440 です。
-`copy_read_only` は value のコピーを 4 つ目の slot の下に置くので、コピーした value には、-448 に value の大きさを 8 byte 単位に切り上げた値を足した値以上の境界が必要です。
+`copy_read_only` は value のコピーを 4 つ目の slot の下に置きます。そのため、コピーした value には、-448 に value の大きさを 8 byte 単位に切り上げた値を足した値以上の境界が必要です。
 `auto` は収まらない site を skip し、明示の `map` のルールは失敗します。
 拒否の理由には、関数と、収まらない slot か byte 数が出ます。
 
@@ -210,7 +210,7 @@ verifier が到達できない hook を取り除いたときは、後で attach 
 |---|---|
 | `version` | 3 です。field の意味が変わるときか field を取り除くときだけ変わり、新しい field は加わることがあります。capture の `--site` は version 3 だけを読みます。version 2 のファイルには `site_param` がないので、書き直す必要があります。 |
 | `programs` | hook を加えたロードごとに 1 つの項目で、ロードの順に並びます。2 回ロードされたプログラムは 2 回載ります。元のプログラムに戻ったロードと拒否されたロードは載りません。 |
-| `refused` | ルールが一致したのに hook なしで終わったロードで、それぞれ `program`、`func`、`reason`、`cause`、`outcome` を持ちます。`cause` は、`sites` (ルールの [`sites`](inject-run-guide.md#一覧から-site-を選ぶ) がロードを拒否した)、`stack` ([stack の監査](#stack-の床を知る) を得られなかった)、`analysis` (スタックの解析がそのプログラムを扱えない)、`verifier` (verifier が元のプログラムの試行ロードを拒否した)、`checker` ([ロード直前の検査](inject-operations.md#ロード直前の検査の範囲を知る) が書き換えを拒否した)、`retry` (kernel が書き換えを拒否し、[再試行](inject-operations.md#拒否された書き換えを-site-を減らして再試行する) でもロードできる書き換えがなかった)、`loader_log` (書き換えは `inject-run` 自身のログでは通るが、loader のログバッファでは通らない)、`selector` (複数のルールがそのロードに一致する)、`transform` (ロードを書き換えられなかった) のいずれかです。`outcome` はそのロードがどうなったかを示し、`original_loaded`、`original_refused` (kernel が元のプログラムも拒否した)、`load_refused` (`--fail-closed` があるとき、または kernel がスタックの監査を出せない `map` のルールのときに、`inject-run` が拒否した) のいずれかです。そのような `BPF_PROG_LOAD` はそれぞれ 1 回ずつ載るので、拒否されたロードを繰り返す loader は 2 回載ります。該当するものがないときはありません。 |
+| `refused` | ルールが一致したのに hook なしで終わったロードで、それぞれ `program`、`func`、`reason`、`cause`、`outcome` を持ちます。`cause` は、`sites` (ルールの [`sites`](inject-run-guide.md#一覧から-site-を選ぶ) がロードを拒否した)、`stack` ([stack の監査](#スタック下限を知る) を得られなかった)、`analysis` (スタックの解析がそのプログラムを扱えない)、`verifier` (verifier が元のプログラムの試行ロードを拒否した)、`checker` ([ロード直前の検査](inject-operations.md#ロード直前の検査の範囲を知る) が書き換えを拒否した)、`retry` (kernel が書き換えを拒否し、[再試行](inject-operations.md#拒否された書き換えを-site-を減らして再試行する) でもロードできる書き換えがなかった)、`loader_log` (書き換えは `inject-run` 自身のログでは通るが、loader のログバッファでは通らない)、`selector` (複数のルールがそのロードに一致する)、`transform` (ロードを書き換えられなかった) のいずれかです。`outcome` はそのロードがどうなったかを示し、`original_loaded`、`original_refused` (kernel が元のプログラムも拒否した)、`load_refused` (`--fail-closed` があるとき、または kernel がスタックの監査を出せない `map` のルールのときに、`inject-run` が拒否した) のいずれかです。そのような `BPF_PROG_LOAD` はそれぞれ 1 回ずつ載るので、拒否されたロードを繰り返す loader は 2 回載ります。該当するものがないときはありません。 |
 | `program`、`func` | kernel のプログラム名と entry 関数です。 |
 | `type` | `XDP`、`SchedCLS`、`SchedACT`、`CGroupSKB`、`Netfilter` のいずれかです。 |
 | `prog_id` | ロードされたプログラムの kernel の ID で、`-p` か `BPF_PROG_GET_FD_BY_ID` に使います。`inject-run` が問い合わせられなかったときは 0 で、診断に理由が出ます。 |
@@ -231,7 +231,7 @@ verifier が到達できない hook を取り除いたときは、後で attach 
 | `hooks[].ret_size` | 整数の結果が 8 byte より狭い kernel 関数の `scalar` の call hook で、結果の幅の byte 数です。`ret` の下位 `ret_size` byte だけが結果です。 |
 | `hooks[].ret_signed` | その狭い結果が符号付きのとき `true` です。それ以外ではありません。 |
 | `stack` | 試行ロードでの verifier の計算と、この injection が使った関数ごとの正確な下限です。 |
-| `hooks[].sites` | hook を呼ぶ呼び出しで、命令の順に並びます。`kind` (`lookup`、`update`、`delete`、`push`、`pop`、`peek`、`tail_call`、`call`、`entry`)、`pc` (`site` 引数、または `info` の下位 32 bit)、分かっていれば `map`、`call` (`call` の site の呼び出し先)、`func`、`file`、`line`、`ctx_source`、`frame`、`floor`、[lookups file](#lookups-file-を読む) での site の label である `label`、`wrapper` ([stack の床を知る](#stack-の床を知る) を参照) を持ちます。`ctx_source` は `entry`、`r6` から `r9`、または `fp-80` のような整列した frame の slot です。`frame` はスタックの slot を持つ frame で、`floor` はその slot に使った値です。dispatch hook では、entry の呼び出しが最初に `pc` 4294967295 として載ります。 |
+| `hooks[].sites` | hook を呼ぶ呼び出しで、命令の順に並びます。`kind` (`lookup`、`update`、`delete`、`push`、`pop`、`peek`、`tail_call`、`call`、`entry`)、`pc` (`site` 引数、または `info` の下位 32 bit)、分かっていれば `map`、`call` (`call` の site の呼び出し先)、`func`、`file`、`line`、`ctx_source`、`frame`、`floor`、[lookups file](#lookups-file-を読む) での site の label である `label`、`wrapper` ([スタック下限を知る](#スタック下限を知る) を参照) を持ちます。`ctx_source` は `entry`、`r6` から `r9`、または `fp-80` のような整列した frame の slot です。`frame` はスタックの slot を持つ frame で、`floor` はその slot に使った値です。dispatch hook では、entry の呼び出しが最初に `pc` 4294967295 として載ります。 |
 | `hooks[].untrusted` | hook が `arg:untrusted` の pointer を取ります。key と value は `const void *` です。 |
 | `hooks[].copied` | value がスタック上のコピーです。 |
 | `hooks[].static` | hook が static です。すべての引数を `u64` として読みます。 |
@@ -310,7 +310,7 @@ hook を加えて実行するときのルールを書くのに使います。[�
 | lookup か呼び出しの `reason` | `auto` がその site を skip することを示します。`"generic": true` も付いているときは、`auto` がその site を generic hook に送ることを示します。reason のない site は探索を通過しており、使える frame の下限を持っています。その slot が収まるかどうかは、`auto` が選ぶときに初めて決まります ([ロード済みのプログラムの map の一覧を読む](#ロード済みのプログラムの-map-の一覧を読む) を参照)。 |
 | lookup か呼び出しの `ctx_source` | site の frame を初期化するのに使う、証明できた出所です。`entry`、`r6` から `r9`、または `fp-80` のような整列した slot です。出所を証明できなかったときはありません。 |
 | lookup か呼び出しの `frame`、`floor` | site を持つ関数の frame と、その退避用の slot を置くのに使った下限です。 |
-| `stack` | 試行ロードでの verifier の計算です。`skip_reason` のある関数には hook を付けません。それが entry 関数のときは、プログラム全体に hook を付けません。[stack の床を知る](#stack-の床を知る) を参照してください。`dead` は、verifier がこのロードからその関数を省いたことを示します。`source` が `verifier` のとき、どちらかの印のある関数の中の lookup と呼び出し、および `functions` にない関数の中のものには、理由 `stack floor unavailable for this function` が付き、`generic` は付きません。generic hook が受け取れる場所でも、`auto` はそれを skip します。スタックの監査が失敗したとき (offload したプログラム、間接 jump、試行ロードの失敗、解析のエラー) は、`source` が `unavailable` になり、`error` に原因が入ります。原因に関係なく、すべての lookup と呼び出しに理由 `stack audit unavailable` が付き、`generic` は付きません。そのロードは [kernel が書き換えを拒否したときの動作を知る](inject-run-guide.md#kernel-が書き換えを拒否したときの動作を知る) のとおりに終わり、hooks file の `refused` がその `cause` (`stack`、`analysis`、`verifier`) を示します。 |
+| `stack` | 試行ロードでの verifier の計算です。`skip_reason` のある関数には hook を付けません。それが entry 関数のときは、プログラム全体に hook を付けません。[スタック下限を知る](#スタック下限を知る) を参照してください。`dead` は、verifier がこのロードからその関数を省いたことを示します。`source` が `verifier` のとき、どちらかの印のある関数の中の lookup と呼び出し、および `functions` にない関数の中のものには、理由 `stack floor unavailable for this function` が付き、`generic` は付きません。generic hook が受け取れる場所でも、`auto` はそれを skip します。スタックの監査が失敗したとき (offload したプログラム、間接 jump、試行ロードの失敗、解析のエラー) は、`source` が `unavailable` になり、`error` に原因が入ります。原因に関係なく、すべての lookup と呼び出しに理由 `stack audit unavailable` が付き、`generic` は付きません。そのロードは [kernel が書き換えを拒否したときの動作を知る](inject-run-guide.md#kernel-が書き換えを拒否したときの動作を知る) のとおりに終わり、hooks file の `refused` がその `cause` (`stack`、`analysis`、`verifier`) を示します。 |
 | `rule` | `hook_prefix` で書いた既製のルールで、`program` は entry 関数の名前です。`--lookups-kinds lookups` だけのときは、表の下に書いたとおり `hook` のルールになります。この selector が一致しない場合は [制約を確かめる](inject-operations.md#制約を確かめる) を参照してください。何にも一致しないルールは何も出力しません。一覧にした操作の呼び出しのある名前付きの map をすべて、それぞれの操作を `op:any` として挙げ、`reason` のない呼び出し先を `calls` に、`entry` を、プログラムが `bpf_tail_call` を呼ぶときは `tail_calls` を挙げます。`dispatch` は設定しません。何も挙げるものがないときはありません。名前を消すと観測が減ります。一覧がないか空なら、その種類には hook を付けません。 |
 
 `--lookups-kinds` は、`callees`、`call_sites`、`tail_calls`、`rule` が対象にする種類を選びます。種類は `lookups` (lookup の操作)、`map_calls` (ほかの map の操作)、`helpers`、`kfuncs`、`tail_calls`、`entry` です。

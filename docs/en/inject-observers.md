@@ -147,7 +147,7 @@ pop  site=30 value=112 ret=0 flags=0
 - A peek appears only for a length the bloom filter has not seen, with `ret=-2`, which is `ENOENT`. The rule observes only failed peeks.
 - The third packet's push fails with `E2BIG`, as `ret=-7`: the queue holds 64 and 80. The pop that follows removes 64, so the queue keeps 80 and never receives 96.
 - From then on, the 64-byte and 96-byte packets always find the queue full. Each one fails to push and merely pops the oldest length, so the queue never holds 64 or 96 again.
-- When the queue is full, the program pops the oldest length to make room but never pushes the new length. To keep the two most recent lengths, its push needed the flag `BPF_EXIST` instead of `BPF_ANY`. With `BPF_EXIST`, a push to a full queue drops the oldest element.
+- When the queue is full, the program pops the oldest length to make room but never pushes the new length again. To keep the two most recent lengths, its push needed the flag `BPF_EXIST` instead of `BPF_ANY`. With `BPF_EXIST`, a push to a full queue drops the oldest element.
 
 The program's behavior does not change.
 Every run with the hooks returned `XDP_PASS`, just as it does when the loader runs without `inject-run`.
