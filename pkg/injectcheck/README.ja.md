@@ -65,8 +65,7 @@ caller は `inject.BuildLookupTargets` を使うか、同じ情報を plan か�
 | --- | --- | --- |
 | P1 | 入口の context spill、任意の entry/dispatch hook と R1 復元 | スロット、dispatch 引数、hook 宛先、復元の一致 |
 | P1b | site を持つ同期 callback の入口での context load | plan が指名した register を通る load と、entry 床と `arg` から導いた offset、store の完全一致です。関数辺はここに入り、分岐は飛ばします。元の参照から premise を導き直します |
-| P1c | context を受け渡す関数の入口での store と、その関数への各 call 直前の load | premise の register を関数の context slot へ保存する store の完全一致です。関数辺はここに入り、分岐は飛ばします。`saved` でなければ、元の各 call の直前に caller の context slot からその register へ読む load の完全一致です。call への分岐はここに着地します。元命令から premise を導き直します |
-| P1c | map helper 前の callee-frame context 初期化 | plan が指名した R6-R9 からの store、または audit 済み slot から R0 を介した load と context store の完全一致 |
+| P1c | map helper 前の callee-frame context 初期化と、context を受け渡す関数の入口での store、その関数への各 call 直前の load | 初期化では、plan が指名した R6-R9 からの store、または audit 済み slot から R0 を介した load と context store の完全一致です。context を受け渡す関数では、premise の register を関数の context slot へ保存する store の完全一致です。関数辺はここに入り、分岐は飛ばします。`saved` でなければ、元の各 call の直前に caller の context slot からその register へ読む load の完全一致です。call への分岐はここに着地します。元命令から premise を導き直します |
 | P2 | lookup/per-CPU lookup の spill と条件付き observer postlude | 結果分岐 1 個、経路ごとに 1 回の call（分岐先を含め最大 2 個）、plan の結果経路別宛先、R1 context、generic/dispatch の R3-R5 の由来と順序、値コピー対、全経路での 64-bit R0 復元 |
 | P3 | map update/delete の spill と observer postlude | helper 引数 spill、任意の符号付き結果分岐、plan の結果別宛先、R1 context、generic/dispatch の R3-R5 の由来と順序、1 回の call、64-bit R0 復元 |
 | P4 | tail call 前の spill と失敗時の postlude | helper 引数と宛先の保存、plan の hook、R1 context、dispatch の R4/R5 の由来、local または入口 frame での context 初期化 |
