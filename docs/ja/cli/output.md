@@ -121,7 +121,7 @@ sudo bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
 ## set del で tag の出力を完成させる (`--finalize-on-del`)
 
 1 つの常駐プロセスで複数のキャプチャジョブを扱う場合、entry の削除をその tag の終了合図にできます。
-`--finalize-on-del` を付けると、ある tag の entry がすべての set から削除され、ringbuf の残りを読み終えた時点で、その tag の live ファイルを flush して閉じます。
+`--finalize-on-del` を付けると、ある tag の entry がすべての set から削除され、ringbuf の残りを読み終えた時点でその tag の live ファイルを flush して閉じます。
 その後、プロセスを止めずに `out.<tag>.pcap` へ合算します。
 合算時は一時ファイルへ書き出してから rename するため、`out.<tag>.pcap` が現れた時点で完了と分かります。
 呼び出し側は、`set del` の実行、ファイル出現の待機 (inotify や stat)、ファイルの回収という手順で進められます。
@@ -192,7 +192,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - tag を変更する更新は新しいジョブとして扱われ、state と上限はその `set add` の指定値で初期化されます。
 - 上限に達した tag の live ファイルは閉じられ、ファイルディスクリプタが解放されます。
   到達を検知した CPU のファイルは即座に閉じられ、ほかの CPU のファイルは次にその tag の packet を処理したときに閉じられます。
-- キャプチャプロセスと `set add` は、map の value を同期なしで読み書きします (後から書いた方が優先されます)。
+- キャプチャプロセスと `set add` は、map の value を同期なしで読み書きします。後から書いた方が優先されます。
   競合によって state の書き込みが失われても、約 1 秒ごとの巡回処理で修復されます。
   まれに `set add` による上限の変更が競合で失われることがあります。反映されない場合はもう一度実行してください。
 
@@ -200,7 +200,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 
 - 上限付きの entry がすべて上限に達した時点で、プロセスが exit 0 します。
   上限なしの entry と tag 0 は判定から除外されます。
-- 終了前に通常どおり合算を行うため、呼び出し側は完成した `out.<tag>.pcap` を回収できます。
+- 終了前に通常どおり合算するため、呼び出し側は完成した `out.<tag>.pcap` を回収できます。
 - 起動時点で上限付きの entry がすべて capped または finalized の場合、取得対象がないためすぐに exit 0 します。
 - 上限付きの entry がまだないときは、警告を出して追加されるまで待機します。
   map の value が単一の整数であり上限を保持できない形式のときは、自動終了しない旨を警告します。

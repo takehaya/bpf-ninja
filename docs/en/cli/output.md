@@ -100,7 +100,7 @@ sudo bpf-ninja merge --base out.pcap --fexit  # for shards captured with --mode 
 ### Limits
 
 - `-w` is required. stdout is a single stream and cannot be split into files.
-- It cannot be combined with `--raw-dump`, `--null-output` or a gated capture (two `--mode` flags).
+- It cannot be combined with `--raw-dump`, `--null-output` or a gated capture, which uses two `--mode` flags.
 - Packets that match no set entry are not captured and go into no file.
 - With a filter that uses no set, every packet has tag 0 and goes to `out.0.pcap`.
 - With a filter that refers to several sets, the tag of the last matching set in the order of the expression is used.
@@ -139,7 +139,7 @@ timeout 30s sh -c 'until [ -f out.1.pcap ]; do sleep 0.1; done'
 
 ### How completion is decided
 
-Completion is based on the completion of BPF processing and output processing, not on a period of silence.
+Completion is based on BPF processing and output processing finishing, not on a period of silence.
 
 1. bpf-ninja stops the tag whose deletion it detected, through a map private to the capture.
 2. It waits for a kernel grace period, so that running BPF code finishes.
@@ -187,12 +187,12 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 ### Changes and state
 
 - You can change the limit during a capture by overwriting the entry with `set add`; the change takes effect in about one second.
-  A tag that has reached its limit does not resume, though, even if you raise the limit later.
+  A tag that has reached its limit does not resume, even if you raise the limit later.
 - When you update an existing entry with `set add` and omit `max-bytes=`, the current limit is kept. To remove the limit, give `max-bytes=0`.
 - An update that changes the tag is treated as a new job, and the state and the limit start from what that `set add` gives.
 - The live files of a tag that reached its limit are closed and their file descriptors released.
   The file of the CPU that detected the limit is closed at once; the files of other CPUs are closed the next time they handle a packet of that tag.
-- The capture process and `set add` read and write the map value without synchronization (the later write wins).
+- The capture process and `set add` read and write the map value without synchronization. The later write wins.
   If a race loses a state write, the sweep that runs about every second repairs it.
   In rare cases a race loses a limit change made by `set add`. If it does not take effect, run it again.
 

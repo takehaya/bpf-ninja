@@ -99,7 +99,7 @@ This relies on the tracing and XDP programs that bpf-ninja loads being non-sleep
 
 ## Reproduce the cost comparison
 
-You can reproduce the cost comparison of export accounting and of the read window locally with this command.
+You can reproduce the cost comparison of export accounting and the read window locally with this command.
 
 ```bash
 sudo go test ./internal/program -run '^$' \

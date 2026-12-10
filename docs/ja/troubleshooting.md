@@ -21,7 +21,7 @@ kernel へのロードや attach の問題は、実際の kernel と必要な権
 
 `inject-run` の stack frame の計算は、Linux 6.9 以降で `net.core.bpf_jit_enable` が `1` または `2` の場合に 16 byte の丸めを使います。
 それ以外の場合と、kernel release や sysctl を確認できない場合は、32 byte の丸めを使います。
-rule からこの検出結果を上書きすることはできません。
+rule からこの検出結果を上書きできません。
 廃止された `frame_rounding` を含む rule は、そのフィールドの削除を求めるエラーになります。
 
 ## fentry/fexit の Subprog エラーを調べる

@@ -3,7 +3,7 @@
 When you give both `--mode entry` and `--mode exit`, bpf-ninja attaches to the entry and the exit of the same program at once.
 Only packets that match both conditions are written.
 This is called a gated capture.
-Use it when you want to check the image at entry together with the verdict at exit, for example for a packet that the program dropped after decapsulating it.
+Use it when you want to check the image at entry together with the verdict at exit, for example a packet that the program dropped after decapsulating it.
 For how to choose the capture point and the target, see [Choose the capture point and the target](capture.md).
 
 ## Try the smallest example
@@ -35,11 +35,11 @@ Write the entry and exit expressions for the packet as it is at each point.
 
 ## Choose the records to emit
 
-`--emit` selects which images of a packet that matched both are written.
+`--emit` selects which images of a packet that matched both conditions are written.
 
 | Value | Records written |
 |---|---|
-| `both` (default) | The entry and exit images, as one pair (they carry the same id and the same verdict) |
+| `both` (default) | The entry and exit images as one pair. They carry the same id and the same verdict |
 | `entry` | Only the entry image |
 | `exit` | Only the exit image. The entry stage only leaves a mark, so this is the lightest |
 
@@ -48,7 +48,7 @@ Write the entry and exit expressions for the packet as it is at each point.
 
 ## Check the combinations that cannot be used
 
-With the following combinations and environments, a gated capture cannot be used or prints a warning.
+With the following combinations and environments, a gated capture cannot be used, or a warning is printed.
 
 - It can target only one function. It cannot be combined with several `--func` flags or with several programs.
 - It cannot be combined with `--mode xdp`, `--split-by-tag`, `--arg-echo`, `--record` or `--dump-asm`.

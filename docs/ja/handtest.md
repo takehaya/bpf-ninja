@@ -16,8 +16,8 @@
 - bpf2bpf call と tail call の共存をサポートする Linux kernel 6.x 以上
 - root 権限
 - clang, bpftool, tcpdump
-- C コンパイラと、libpcap の開発用ファイルおよび実行時ライブラリ。cgo が既定で使うコンパイラは gcc で、Debian/Ubuntu での開発用ファイルは `libpcap-dev` です。
-- `enable_libpcap` を有効にしたビルド。1.5 節で legacy の `--cbpf` を使うために必要です。
+- C コンパイラと、libpcap の開発用ファイルおよび実行時ライブラリが必要です。cgo が既定で使うコンパイラは gcc で、Debian/Ubuntu での開発用ファイルは `libpcap-dev` です。
+- 1.5 節で legacy の `--cbpf` を使うには、`enable_libpcap` を有効にしたビルドが必要です。
 
 ## 0. ビルドする
 
@@ -25,8 +25,6 @@
 cd /path/to/bpf-ninja
 CGO_ENABLED=1 go build -tags enable_libpcap -o bpf-ninja ./cmd/bpf-ninja/
 ```
-
----
 
 ## Part 1 エントリ関数に fentry と fexit を付ける
 
@@ -108,8 +106,8 @@ sudo ./bpf-ninja -i vtest0 --cbpf "tcp port 80" -v | tcpdump -n -r -
 各コマンドは別々に実行し、`capturing (...)...` が出てからターミナル 2 で ping を送ります。
 送ったらターミナル 1 で Ctrl-C を押し、終了 summary を確かめます。
 DSL の `eth/ipv4/icmp` では ICMP が記録され、legacy の `--cbpf "tcp port 80"` では `0 packets captured` になります。
-一致しない場合は件数が増えないので、`-c 3` を終了の条件にしないでください。
-起動の失敗や summary の欠落を、0 件の結果として扱わないでください。
+一致するパケットがない場合は件数が増えないので、`-c 3` を終了の条件にしないでください。
+起動の失敗や summary の欠落を 0 件の結果として扱わないでください。
 
 ### 1.6 pcap ファイルに書き出す
 
@@ -130,8 +128,6 @@ sudo ip link set dev vtest0 xdp off
 sudo ip link delete vtest0 2>/dev/null
 sudo ip netns delete nstest 2>/dev/null
 ```
-
----
 
 ## Part 2 `--func` でサブ関数をプローブする
 
@@ -291,8 +287,6 @@ sudo ip link delete vtest0 2>/dev/null
 sudo ip netns delete nstest 2>/dev/null
 ```
 
----
-
 ## Part 3 tail call の先でサブ関数をプローブする
 
 dispatcher が tail call で leaf を呼び出す構成で、
@@ -437,7 +431,7 @@ id=YYYY   xdp_leaf (tailcall[0])
 ```
 
 `--list-maps` を足すと、同じプログラムが関数の木として表示され、関数ごとに呼び出す関数と使う map が並びます。
-map の行には、map の名前と種類、`lookup`、`update`、`delete`、`tail_call` などの操作、ソースの行が出ます。dispatcher の program array は `tail_call` の行になり、`→` のあとに leaf のプログラム ID が出ます。
+map の行には、map の名前と種類、`lookup`、`update`、`delete`、`tail_call` などの操作とソースの行が出ます。dispatcher の program array は `tail_call` の行になり、`→` のあとに leaf のプログラム ID が出ます。
 
 ```bash
 sudo ./bpf-ninja -i vtest0 --list-progs --list-maps
@@ -456,7 +450,7 @@ sudo ./bpf-ninja -p $LEAF_ID --func classify_packet -v | tcpdump -n -r -
 ```
 
 ICMP パケットがキャプチャされることを確かめます。
-tail call 先のプログラムの中の bpf2bpf call では、トランポリンが正常に動作します。
+tail call 先のプログラムにある bpf2bpf call では、トランポリンが正常に動作します。
 
 ### 3.6 サブ関数に fexit を付ける
 
@@ -487,12 +481,10 @@ sudo ip link delete vtest0 2>/dev/null
 sudo ip netns delete nstest 2>/dev/null
 ```
 
----
-
 ## Part 4 `--arg-filter` で引数を絞り込む
 
 `--func` で指定したサブ関数の引数の値で絞り込みます。
-対象は整数型の引数で、最初の xdp_md ポインタは除きます。
+対象は整数型の引数です。最初の xdp_md ポインタは除きます。
 絞り込める整数の引数を持つエントリ関数では `--func` を省略できますが、この例のエントリ関数は `ctx` しか持ちません。
 
 ### 4.1 テスト用のプログラムを作る

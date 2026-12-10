@@ -8,7 +8,7 @@
 ## 全体の流れをつかむ
 
 1 回の `BPF_PROG_LOAD` で supervisor が行うことを順に示します。
-図[-@fig:inject-load-sequence]は、loader、supervisor、kernel、region validator、capture の間のやり取りを、失敗時の分岐を含めて示します。
+図[-@fig:inject-load-sequence]は、loader、supervisor、kernel、region validator、capture の間のやり取りを示します。失敗時の分岐も含みます。
 
 ![inject-run の下での 1 回の BPF_PROG_LOAD](../../figures/svg/inject-load-sequence.svg){#fig:inject-load-sequence width=150mm}
 
@@ -88,7 +88,7 @@ filter は子プロセスに引き継がれるので、子プロセスも追跡�
 - target が native の x86-64 のプロセスではありません。
 - 最初の syscall の時点で、target の thread が 1 つではありません。
 
-`seccomp(2)` が失敗したときも、すべての syscall で止める方法に残ります。
+`seccomp(2)` が失敗したときも、すべての syscall で止める方法のままです。
 `--stop-every-syscall` を付けたときは、filter を入れません。
 filter があるとき、`resume` は `PtraceCont` で再開し、出口の停止が要る `bpf(2)` だけを `PtraceSyscall` で再開します。
 出口の停止が要るのは、`BPF_BTF_LOAD` と、rule に一致したが書き換えずに通すロードです。
@@ -140,7 +140,7 @@ attr は 4096 byte までです。
 6. `FrameFloorsRaw` が関数ごとの床を求め、試行で得た fd を閉じます。
 
 `trialLoadError` は、試行が失敗した理由を 2 つに分けます。
-verifier がプログラムを拒否した場合は `errTrialVerifier` で、`ENOSPC` や `EBUSY` のようにプログラムについて何も言わない errno の場合は `errAuditUnavailable` です。
+verifier がプログラムを拒否した場合は `errTrialVerifier` です。`ENOSPC` や `EBUSY` のようにプログラムについて何も言わない errno の場合は `errAuditUnavailable` です。
 `--lookups-json` を指定したときは、この後で `discover` がプログラムの呼び出しを一覧にして `OnDiscover` に渡します。
 
 ### hook の形を決める
@@ -169,7 +169,7 @@ probe は 1 回の実行で 1 回だけ動き、結果を以後のロードで�
 `rewriteLoad` は、panic をエラーに変える `guard` の中で次を行います。
 
 1. `listing` で map の呼び出しと call site を一覧にし、label と fingerprint を求めます。rule の `sites` は、この一覧で `Drop` を作ります。一覧の fingerprint が、`sites` の項目を写した元の fingerprint と異なるロードには、hook を付けません。
-2. `supplyMapTypes` が、`map_btf` の ELF から BTF のない map の型を補います。変えるのは hook の metadata だけで、live の map は変えません。既に BTF を持つ live の map、type、大きさ、flag が ELF と異なる map を拒否し、`CheckSuppliedMapTypes` を通して、data でない型と特殊な field を含む型も拒否します。
+2. `supplyMapTypes` が、`map_btf` の ELF から BTF のない map の型を補います。変えるのは hook の metadata だけで、live の map は変えません。既に BTF を持つ live の map、type、大きさ、flag が ELF と異なる map を拒否します。`CheckSuppliedMapTypes` を通して、data でない型と特殊な field を含む型も拒否します。
 3. rule から `LookupRequestRaw` を作り、床、hook の形、`MissFirst` を入れます。
 4. `injectcheck.Label` で元の命令に label を付けます。
 5. `TransformLookupRawGuarded` で書き換えます。tail call の probe もここから呼びます。
@@ -200,7 +200,7 @@ region validator の実行については [region validator を inject-run か�
 ### 拒否されたロードをやり直す
 
 kernel が書き換えを拒否すると、`rewriteRefusal` がまず理由を調べます。
-miss を先にする配置で結果が変わる書き換えなら、`hitJumpLimit` が自身の log でもう一度ロードし、log に `jumps is too complex` があるかを見ます。
+miss を先にする配置で結果が変わる書き換えなら、`hitJumpLimit` が自身の log でもう一度ロードし、log に `jumps is too complex` があるかを確かめます。
 この上限に当たったときは、`rewriteMatched` が `MissFirst` を付けて書き換え直し、手順 4 からやり直します。
 
 それでも拒否されたときは、`failedLoad` が次に進む先を決めます。
@@ -213,7 +213,7 @@ miss を先にする配置で結果が変わる書き換えなら、`hitJumpLimi
 
 `retryLoad` は `degrade` で、ロードできる小さい書き換えを試行ロードで探します。
 候補の site は `RetryRank` と pc の順に並べ、`map` で明示した lookup と dispatch の entry の呼び出しは候補にしません。
-試行、jump の上限の調査のロード、自身の log での試行は、合わせて 24 回の `trialBudget` に数えます。
+試行、jump の上限を調べるロード、自身の log での試行は、合わせて 24 回の `trialBudget` に数えます。
 探索の手順と理由の文字列は [拒否された書き換えを site を減らして再試行する](../inject-operations.md#拒否された書き換えを-site-を減らして再試行する) にあります。
 試行が受け付けた最後の書き換えを、試したとおりの内容でロードします。
 
@@ -227,7 +227,7 @@ miss を先にする配置で結果が変わる書き換えなら、`hitJumpLimi
 ロードが成功すると、`reportInjection` が `info` で program ID と tag を読み、`OnInject` を呼びます。
 `inject-run` の `OnInject` は、capture への通知、hooks file の書き直しの順に動きます。
 どちらも loader の thread を止めたまま実行し、終わった後で `finish` が thread を再開します。
-loader が新しい fd を受け取るのはこの後なので、loader がプログラムを attach したり実行したりする前に、capture は observer を attach でき、hooks file にもそのプログラムが載っています。
+loader が新しい fd を受け取るのはこの後なので、loader がプログラムを attach したり実行したりする前に、capture は observer を attach できます。hooks file にもそのプログラムが載っています。
 
 ## 失敗の種類と扱いを知る
 
@@ -251,7 +251,7 @@ loader が新しい fd を受け取るのはこの後なので、loader がプ�
 `--fail-closed` のときと、`map` で site を明示した rule で kernel が stack の監査を出せないときに拒否します。
 それ以外は元のプログラムをロードします。
 analysis の段階の panic は `guard` がエラーに変えるので、supervisor は終わらずに、このロードだけが hook なしで終わります。
-一方、ptrace の停止の順序の崩れ、register の復元の失敗、scratch の片付けの失敗は致命的で、target を kill します。
+一方、ptrace の停止の順序が崩れたとき、register の復元に失敗したとき、scratch の片付けに失敗したときは致命的で、target を kill します。
 
 ## BPF_BTF_LOAD を覚えておく
 
@@ -273,7 +273,7 @@ fd を複製した BTF、引き継いだ BTF、外から渡された BTF、捨�
 file の形式は [hooks file](../inject-reference.md#hooks-file-を読む) と [lookups file](../inject-reference.md#lookups-file-を読む) の節にあります。
 
 どちらの file も、target の起動前に空の一覧で作ります。
-書き込みは `writeJSONFile` で行い、同じ directory の一時 file に書いてから rename します。
+`writeJSONFile` で、同じ directory の一時 file に書いてから rename します。
 読む側は、いつでも完全な版を読めます。
 一時 file は 0644 にするので、権限のない読み手も読めます。
 
@@ -296,7 +296,7 @@ capture の側の処理は [capture datapath](../capture-datapath.md#reload-後�
 - capture は observer を attach してから `ack` を返します。capture どうしは、follower の受け入れと attach を lock file の `/run/bpf-ninja/follow.lock` で順に行い、lock は最大 1 秒待ちます。capture は、自身が持たない tracing link が既にあるプログラムを追いません。期限に間に合わなかった capture の接続は閉じ、ロードはそのまま続けます。
 
 observer の attach の失敗や遅れは、`--fail-closed` があってもロードを拒否しません。
-abstract socket は network namespace ごとにあるので、別の namespace の capture は通知を受け取らず、program ID の監視でプログラムを見つけます。
+abstract socket は network namespace ごとにあるので、別の namespace の capture は通知を受け取りません。program ID の監視でプログラムを見つけます。
 
 ## 制約を知る
 

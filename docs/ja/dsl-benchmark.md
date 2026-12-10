@@ -4,7 +4,7 @@
 [実装の案内](architecture/README.md) · [ADR の台帳](adr/README.md)
 
 bpf-ninja の既定の DSL と legacy cbpfc（`--cbpf` の tcpdump 構文）を比較する測定手順です。
-本文の出力例は当時の参考値であり、現在の環境で再測定した結果ではありません。
+本文の出力例は当時の参考値です。現在の環境で再測定した結果ではありません。
 
 cbpfc 側の測定には `enable_libpcap` 付きの build が必要です。既定の build は `--cbpf` をエラーにし、Go ベンチにも `cbpfc/` の行を出しません。バイナリは `make build-libpcap` で作り、Go ベンチには `-tags enable_libpcap` を付けます。どちらも C コンパイラと libpcap-dev を使います。
 
@@ -18,7 +18,7 @@ cbpfc 側の測定には `enable_libpcap` 付きの build が必要です。既�
 | 生成命令数 | main と bpf2bpf callbacks に分けた、フィルタの emit 命令数 | verifier 通過時間と pcap 取得開始までのウォーミング |
 | per-packet PPS | フィルタが kernel で動くときのパケット/秒スループット | 真のホットパスで、これが本命です。 |
 
-A 軸 + B 軸は go test -bench (`internal/program/bench_test.go`) で取れます。C 軸は kernel + ネットワーク負荷生成器が必要なので別建てです。
+A 軸と B 軸は go test -bench (`internal/program/bench_test.go`) で取れます。C 軸は kernel + ネットワーク負荷生成器が必要なので別建てです。
 
 ## A/B 軸 (Go ベンチ)
 
@@ -59,13 +59,13 @@ BenchmarkCompile/dsl/TCP_443-64        49881    4615 ns/op   32.00 insns/op
 
 傾向は次のとおりです。
 
-- コンパイル時間は DSL のほうが速いです。cbpfc は cBPF → eBPF の純粋トランスパイラで、libpcap 経由のパース → cBPF byte-code → eBPF 命令変換と段が多く、起動コストが見えてきます。DSL は AST → IR → codegen の 3 段ですが、各段が軽量です。
-- 生成命令数は式によって逆転します。L2 と L3 だけの簡単な `icmp` フィルタは cbpfc が短くなります。`tcp port 443` のように L2/L3/L4 の bounds と dispatch を全部展開する式では、cBPF の絶対オフセットアクセスを 1:1 で eBPF に展開するため、cbpfc 側のほうが冗長になる傾向があります。
+- コンパイル時間は DSL のほうが速いです。cbpfc は cBPF → eBPF の純粋トランスパイラです。libpcap 経由のパース → cBPF byte-code → eBPF 命令変換と段が多く、起動コストが見えてきます。DSL は AST → IR → codegen の 3 段ですが、各段が軽量です。
+- 生成命令数は式によって逆転します。L2 と L3 だけの簡単な `icmp` フィルタは cbpfc が短くなります。`tcp port 443` のように L2/L3/L4 の bounds と dispatch を全部展開する式では、cbpfc 側のほうが冗長になる傾向があります。cBPF の絶対オフセットアクセスを 1:1 で eBPF に展開するためです。
 - これらは kernel ホットパスではない数値です。フィルタは load 時に 1 度しかコンパイルされないので、μs オーダーの差は実利用に影響しません。本命は C 軸 (per-packet PPS) です。
 
 cbpfc が読めない式 (MPLS+、VXLAN inner など) は DSL でしか測れません。逆に DSL が読めない式 (tcpdump の `dst host net 10.0.0.0/24`) は cbpfc でしか測れません。同じフィルタを両方で書けるケースだけ、A/B 比較に意味があります。
 
-代表的に揃えて比較できるペアを次に示します。
+揃えて比較できる代表的なペアを次に示します。
 
 | 意図 | tcpdump (cbpfc) | DSL |
 |---|---|---|
@@ -153,7 +153,7 @@ sudo bpf-ninja -i veth0 --mode exit -c 0 \
 
 C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりです。
 
-1. Capture `headers+N` は、既定の libpcap snaplen (1500) より小さい場合に `bpf_xdp_output` のコピー量を抑えられるメリット側です。逆はありません。
+1. Capture `headers+N` は、既定の libpcap snaplen (1500) より小さい場合に `bpf_xdp_output` のコピー量を抑えられるという利点があります。逆の場合はありません。
 2. Layered chain (`mpls+`、`vlan*`) では bpf_loop helper の呼び出しが 1 回追加されます。callback per iter は line-rate ベンチでは効きにくいですが、イテレーション数 × callback 命令数で線形に効きます。
 3. `where` 算術では、`ipv4.total_length > 100` のような算術比較は LDX + BSwap + 比較で済むので、cbpfc とほぼ同等です。
 4. alternation `(a|b)` は各 alt の dispatch を順に試すので、1 alt あたり線形コストになります。`(a|b|c|d)` で worst case 4 倍ですが、altCountCap=4 なので有界です。
@@ -161,7 +161,7 @@ C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりで
 ## ベンチで陥りがちな罠
 
 - uname -r が違う環境を混ぜてはいけません。bpf_loop は 5.17+ で、それより古いと DSL の chain は load 自体が失敗します。
-- filter が読むのは packet の先頭 `ScratchBufSize` (512 byte) までです。host ごとの扱いは [`dsl-usage.md`](./dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。capture 量とフィルタ評価範囲が分離されている事実を忘れないでください。per-CPU map にコピーする prefix 長は別で、`MaxCapLen` で制御します。
+- filter が読むのは packet の先頭 `ScratchBufSize` (512 byte) までです。host ごとの扱いは [`dsl-usage.md`](./dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。capture 量とフィルタ評価範囲が分離されている事実を忘れないでください。per-CPU map にコピーする prefix 長は別です。`MaxCapLen` で制御します。
 - veth 環境は GRO/GSO の影響を受けやすいので、`ethtool -K vethX gso off tso off gro off` で揃えてください。
 - 負荷源 (pktgen/iperf3) の上限が NIC でなく CPU になっていないか、`mpstat` で確認してください。
 - 同じ pcap ファイルへの書き込みで IO が律速していないか確認してください。`-w /dev/null` に向けるか、`-c 100` などで頭を切ります。
@@ -172,10 +172,10 @@ C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりで
 
 - 環境 (kernel uname -r、CPU、NIC、bpf-ninja コミット) を冒頭に固定します。
 - 同じハードで cbpfc/DSL/baseline を、順番ではなくインターリーブで測定します。温度ドリフトを緩和するためです。
-- 標準偏差 / 95% CI を出します。1 回計測の数値は当てになりません。
+- 標準偏差 / 95% CI を出します。1 回の計測で得た数値は当てになりません。
 - フィルタ式は同義のものだけを並べ、DSL でしか書けない式は別表にします。
 
-数値は環境特化なので、本ドキュメントには手順だけを残し、実測レポートは別ファイル (`docs/ja/benchmarks/<date>-<hwtag>.md`) に分けると保守しやすくなります。
+数値は環境特化なので、本ドキュメントには手順だけを残します。実測レポートは別ファイル (`docs/ja/benchmarks/<date>-<hwtag>.md`) に分けると保守しやすくなります。
 
 ## 参考
 

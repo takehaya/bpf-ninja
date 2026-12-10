@@ -11,9 +11,9 @@
 
 `kunai` is a small Go library that compiles a one-liner packet-filter DSL into target-portable eBPF instructions, using P4-flavoured vocabulary files to describe protocol headers.
 
-It was extracted from [bpf-ninja](https://github.com/takehaya/bpf-ninja) and is the engine behind its default DSL filter mode, but the package is self-contained: it has no XDP-specific dependencies in its public surface and can be wired into any tracing / fentry / fexit / tc / userspace BPF host that exposes a contiguous packet-bytes window.
+It was extracted from [bpf-ninja](https://github.com/takehaya/bpf-ninja) and is the engine behind its default DSL filter mode. The package is self-contained: it has no XDP-specific dependencies in its public surface and can be wired into any tracing / fentry / fexit / tc / userspace BPF host that exposes a contiguous packet-bytes window.
 
-> **Status**: pre-1.0. The public API is small (one `Compile` call) but may shift as the surface stabilises. Expect breaking changes between minor versions until 1.0.
+> Status: pre-1.0. The public API is small (one `Compile` call) but may shift as the surface stabilises. Expect breaking changes between minor versions until 1.0.
 
 ## What it does
 
@@ -31,11 +31,11 @@ eth/ipv4/tcp where tcp.options.MSS.value == 1460                        # TCP op
 `kunai.Compile` returns:
 
 - A main eBPF instruction stream that writes `1` (accept) or `0` (reject) into `R2`.
-- Optional bpf2bpf callback subprograms (used internally by the `+`/`*`/`{n,m}` chain quantifiers, which lower to `bpf_loop`).
+- Optional bpf2bpf callback subprograms, used internally by the `+`/`*`/`{n,m}` chain quantifiers, which lower to `bpf_loop`.
 - A `CaptureInfo` describing how many bytes of each packet the host should hand to perf-buffer / ring-buffer output.
 - An `Extractions` list naming the packet fields the filter staged into stack slots for `field in @set` predicates, and a `Warnings` list of non-fatal compile notices.
 
-The output is **target-agnostic**: it assumes only a contiguous packet window between two registers and a small set of working registers. Callers wrap it in a host-specific prologue (load packet pointers, copy into a scratch buffer, etc.). See the [`codegen/codegen.go`](./codegen/codegen.go) package doc for the exact ABI.
+The output is target-agnostic: it assumes only a contiguous packet window between two registers and a small set of working registers. Callers wrap it in a host-specific prologue (load packet pointers, copy into a scratch buffer, etc.). See the [`codegen/codegen.go`](./codegen/codegen.go) package doc for the exact ABI.
 
 ## Installation
 
@@ -88,9 +88,9 @@ For a complete worked example (XDP fentry/fexit attach + perf-event capture), se
 
 ## Architecture (one paragraph)
 
-The pipeline is `expr → AST → IR → asm.Instructions`. The AST is built by a hand-written recursive-descent parser; the IR holds vocabulary-resolved layer instances and binds every field reference to a concrete `*vocab.ProtocolSpec`; codegen lowers the IR to [cilium/ebpf](https://github.com/cilium/ebpf) `asm.Instructions` with verifier-safe bounds checks at every layer boundary. Quantifiers (`+`, `*`, `{n,m>4}`) on a fixed-length layer and parser-machine self-loops emit a `bpf_loop` helper call into a bpf2bpf subprogram, which lands in **Linux 5.17**; a repeated variable-length layer (`ipv4+`, `ipv6*`) unrolls to `MAX_DEPTH` parser machines instead of a bpf_loop chain, and each machine's own option or extension walk keeps the 5.17 requirement where it applies. Predicate codegen sticks to the BPF_END byte-swap family so it does not require BSWAP (`0xd7`, 6.6+). CI gates the matrix on 6.1 / 6.6 / 6.12 / 6.15 / 6.18 / 7.0 / 7.1 / 7.2 / 7.3-rc4 (`vimto`); chains without quantifiers or parser-machine self-loops can run on even older kernels.
+The pipeline is `expr → AST → IR → asm.Instructions`. The AST is built by a hand-written recursive-descent parser; the IR holds vocabulary-resolved layer instances and binds every field reference to a concrete `*vocab.ProtocolSpec`; codegen lowers the IR to [cilium/ebpf](https://github.com/cilium/ebpf) `asm.Instructions` with verifier-safe bounds checks at every layer boundary. Quantifiers (`+`, `*`, `{n,m>4}`) on a fixed-length layer and parser-machine self-loops emit a `bpf_loop` helper call into a bpf2bpf subprogram, which lands in Linux 5.17. A repeated variable-length layer (`ipv4+`, `ipv6*`) unrolls to `MAX_DEPTH` parser machines instead of a bpf_loop chain, and each machine's own option or extension walk keeps the 5.17 requirement where it applies. Predicate codegen sticks to the BPF_END byte-swap family so it does not require BSWAP (`0xd7`, 6.6+). CI gates the matrix on 6.1 / 6.6 / 6.12 / 6.15 / 6.18 / 7.0 / 7.1 / 7.2 / 7.3-rc4 (`vimto`); chains without quantifiers or parser-machine self-loops can run on even older kernels.
 
-The formal EBNF lives in [`docs/en/dsl-grammar.md`](https://github.com/takehaya/bpf-ninja/blob/main/docs/en/dsl-grammar.md). Code-level entry points: `pkg/kunai/codegen/codegen.go` (compile pipeline + ABI), `pkg/kunai/vocab/p4lite/` (P4-16 strict subset parser), and the `parser_state.go` / `parser_trail.go` / `parser_select.go` / `parser_loop.go` quartet under `pkg/kunai/codegen/` (variable-length header codegen, split for review readability).
+The formal EBNF lives in [`docs/en/dsl-grammar.md`](https://github.com/takehaya/bpf-ninja/blob/main/docs/en/dsl-grammar.md). Code-level entry points: `pkg/kunai/codegen/codegen.go` (compile pipeline + ABI), `pkg/kunai/vocab/p4lite/` (P4-16 strict subset parser), and the `parser_state.go` / `parser_trail.go` / `parser_select.go` / `parser_loop.go` quartet under `pkg/kunai/codegen/`: variable-length header codegen, split for review readability.
 
 ## API
 
@@ -162,7 +162,7 @@ the host is expected to fall back to its own default. `bpf-ninja`
 uses `DefaultCapLen = 1500` to match libpcap / tcpdump's full-packet
 behaviour. The no-clause case is sugar for `capture all`; users who
 want the ringbuf-reservation throughput win must opt in explicitly
-with `capture headers` (or shrink via the host's CLI `--snaplen`).
+with `capture headers`, or shrink via the host's CLI `--snaplen`.
 
 `FilterMinPrefix` is the maximum byte offset the compiled filter
 reads from the packet: the chain's natural header prefix sum combined
@@ -176,8 +176,8 @@ read. It does so when a layer is quantified, when a layer's offset is
 known only at run time, and when a layer has a parser machine or
 flag-gated optional fields. The bundled `ipv4`, `ipv6` and `tcp` have
 parser machines, so `eth/ipv4/tcp where tcp.dport == 443` gives 0.
-**`FilterMinPrefix` is
-independent of `MaxCapLen`**: the scratch-read optimisation always
+`FilterMinPrefix` is
+independent of `MaxCapLen`: the scratch-read optimisation always
 applies, whether or not the user opted into the ringbuf-reservation
 optimisation via `capture headers`.
 
@@ -197,8 +197,8 @@ Other hosts (userspace `BPF_PROG_TEST_RUN`, custom tracing) supply their own `Ac
 Errors are returned as-is from each phase. Recognise them with `errors.As`/`errors.Is`:
 
 - Lexer / parser errors are `*lexer.SyntaxError`.
-- Resolver errors are `*resolve.ResolveError` (an alias of `lexer.SyntaxError`, with file/line/col preserved).
-- Codegen errors include `codegen.ErrNotImplemented` for valid DSL that the MVP codegen has not yet emitted (use `errors.Is(err, codegen.ErrNotImplemented)` to distinguish from real bugs), and `codegen.ErrVlanInMetadata`, a type error for a mandatory `vlan` / `qinq` layer at a host that keeps the VLAN tag in skb metadata (tc, cgroup-skb, netfilter); it does not wrap `ErrNotImplemented`.
+- Resolver errors are `*resolve.ResolveError`, an alias of `lexer.SyntaxError` with file/line/col preserved.
+- Codegen errors include `codegen.ErrNotImplemented` for valid DSL that the MVP codegen has not yet emitted. Use `errors.Is(err, codegen.ErrNotImplemented)` to distinguish that error from real bugs. Codegen errors also include `codegen.ErrVlanInMetadata`, a type error for a mandatory `vlan` / `qinq` layer at a host that keeps the VLAN tag in skb metadata (tc, cgroup-skb, netfilter); it does not wrap `ErrNotImplemented`.
 
 ## Bundled vocabulary
 
@@ -214,7 +214,7 @@ Vocabulary parsing is memoised: `dslvocab.Bundled()` (in `pkg/kunai/dslvocab/`) 
 
 - Public API: `kunai.Compile`, `kunai.CompileWithVocab` (custom-vocab variant), `kunai.SyntaxHelp` / `kunai.ExamplesHelp` / `kunai.WriteProtocolCatalogue` / `kunai.WriteProtocolHelp` (used by bpf-ninja's `--dsl-help`), `codegen.Capabilities` with its `LexCaps` / `LangCaps` / `HostLayout` / `SetSlotResolver` components, `codegen.ActionFetcher`, `codegen.Output` with `CaptureInfo` / `ExtractSlot`, `codegen.MainFilterFuncBTF` (host wrapper helper), `codegen.PositionedError` (source-position-aware error type), the `host/xdp`, `host/tc`, `host/cgroupskb`, and `host/netfilter` adapter packages, and the error types listed above.
 - Everything else (AST nodes, IR types, vocab loader internals, parser internals, the `dslvocab.Bundled` cache) may change without notice.
-- `pkg/kunai/dsltest` (the gopacket-based packet-level harness) is **experimental** until 1.0: its `Runner` API and packet builders may change without notice. Pin a tagged version if downstream tests depend on it.
+- `pkg/kunai/dsltest` (the gopacket-based packet-level harness) is experimental until 1.0: its `Runner` API and packet builders may change without notice. Pin a tagged version if downstream tests depend on it.
 - The protocol vocabulary is treated as part of the public surface: adding new protocols is non-breaking, while renaming or removing one is a breaking change.
 
 ## Related projects

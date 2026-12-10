@@ -7,7 +7,7 @@ If the pcap payload contains sensitive data, do not attach it to a public issue 
 |---|---|---|
 | The expression fails to parse | The tcpdump syntax needs `--cbpf`, which works only in a build with libpcap. In the DSL, make the chain fit where the packet starts (L2/L3) | [DSL](dsl-usage.md) |
 | The target is not found | Give `-i` or `-p` for XDP, `-p` for tc and netfilter, and `--cgroup` or `-p` for cgroup-skb. Check BTF, privileges, the current ID and the function name | [Capture guide](cli/capture.md) |
-| xdp mode refuses an existing XDP program | Use entry/exit to observe an existing program. Do not detach it unconditionally just to observe | [Choosing a mode](cli/capture.md) |
+| xdp mode refuses an existing XDP program | Use entry/exit to observe an existing program. Do not detach it unconditionally for observation | [Choosing a mode](cli/capture.md) |
 | The capture stays at 0 and does not end | The count increases only with matching records. If nothing matches, stop with Ctrl-C | [Matches and non-matches](examples/capture-recipes.md) |
 | `capturing (...)...` does not appear | Tell a failed start from a wait in setup. Do not take the absence of a final summary as a successful result of 0 | [Earlier investigation of attach under heavy load](attach-under-load-rcu-finding.md) |
 | Set updates do not take effect | Check that the same pin/key is referred to. Attach again after a resize. Also check the capped/finalized state and tag reuse | [Set guide](cli/sets.md) |

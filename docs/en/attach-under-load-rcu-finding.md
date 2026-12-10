@@ -1,13 +1,12 @@
 # Why attach hangs under heavy traffic, and the fix
 
-What this page is: a record of a past investigation. It keeps the kernel, hardware and load conditions of the time, and is not a re-measurement on the current version.
+This page is a record of a past investigation. It keeps the kernel, hardware and load conditions of the time, and is not a re-measurement on the current version.
 [Overall structure and module map](architecture/README.md) · [ADR index](adr/README.md)
 
 Started against a heavily loaded XDP data path, bpf-ninja sometimes captured not a single packet.
 This record describes how the cause was found, the mechanism, the fix, and the measurements after the fix.
 
-The measurement environment was:
-a host with 64 logical CPUs (custom build of kernel 6.15.0-rc6, Intel E810), targeting an XDP program that spreads packets over every core with a cpumap, with high pps applied by a traffic generator.
+The measurement environment was a host with 64 logical CPUs (custom build of kernel 6.15.0-rc6, Intel E810), targeting an XDP program that spreads packets over every core with a cpumap, with high pps applied by a traffic generator.
 
 ## Symptom
 
@@ -54,8 +53,8 @@ bpf-ninja was then started under heavy load (1.7 Mpps), and the kernel stack at 
 ```
 
 It is waiting in `synchronize_rcu` inside `map_update_elem`.
-The hang is in a map update.
 
+The hang is in a map update.
 ## Mechanism
 
 bpf-ninja's capture path creates one RingBuf per CPU and stores them all in one ARRAY_OF_MAPS (the outer map) (`createShardedRingbuf`).
@@ -70,7 +69,7 @@ Every update therefore waits for one grace period, unconditionally.
 
 Without load, a grace period ends in under a millisecond, and 64 of them go unnoticed.
 A grace period, however, does not close until every CPU has reached a quiescent state, so a single CPU where NAPI polling keeps softirqs running and leaves little room for a quiescent state stretches the whole wait.
-In this environment, under XDP load, each wait stretched to about 1.5 seconds (worked back from the setup time after the fix).
+In this environment, under XDP load, each wait stretched to about 1.5 seconds. That figure was worked back from the setup time after the fix.
 The old implementation put the 64 inner maps one after another, so the setup as a whole waited for 64 grace periods in series.
 At 1.5 seconds each, that is about 96 seconds in total; in real use, where SIGINT arrives after a few seconds, the program looks hung forever.
 
@@ -79,14 +78,14 @@ The SIGINT handler is registered when the capture loop starts (right after the `
 No summary line is printed either, and from the outside it looks as if the program started and captured not a single packet.
 
 The cliff in the table above follows from this mechanism.
-The position of the cliff (between 1.1 Mpps and 1.42 Mpps in this configuration) is not the limit of the capture capacity; it is the load threshold above which the grace periods no longer let the setup finish within the measurement window.
-In fact, moving the target XDP program onto fewer cores, which eases the softirq saturation, moved the cliff beyond 1.42 Mpps.
+The position of the cliff (between 1.1 Mpps and 1.42 Mpps in this configuration) is not the limit of the capture capacity. It is the load threshold above which the grace periods no longer let the setup finish within the measurement window.
+Moving the target XDP program onto fewer cores, which eases the softirq saturation, moved the cliff beyond 1.42 Mpps.
 And when attach was completed without load and the same 1.70 Mpps was then applied, 21 million packets were captured in 15 seconds.
 The read path itself had been able to handle this rate all along.
 
 ## The fix
 
-Creating the inner maps was already parallel (to cut syscall cost).
+Creating the inner maps was already parallel, to cut syscall cost.
 Only the Put into the outer map was sequential.
 The fix makes the Put parallel too.
 
@@ -122,13 +121,13 @@ Two other limits found during the measurements are recorded here.
 
 The limit of the pcap write path: at 1.42 Mpps offered, `--null-output` read about 1.2 Mpps or more, but writing pcap-ng with `-w` levelled off at around 1.1 Mpps.
 The bottleneck is on the write side, not the read side.
-The cause has not been broken down (file system, page cache, serialization).
+The cause has not been broken down: file system, page cache, serialization.
 For capture at high rates, `--raw-dump` (writing raw bytes and converting offline) is the practical workaround.
 
 Readers starved when the producer cores saturate: near line rate (78 Mpps in this environment), capture dropped to zero even when attached beforehand.
 The presumed mechanism is that the shard readers are pinned by default to the same CPUs as the producers, so when a CPU saturates with softirqs, the user-space reader on it cannot run.
 This is a different problem from the attach hang, and it is not fixed.
-It does not show in deployments where the cores that carry the target traffic have headroom (the intended use case: targeting a few flows).
+It does not show in deployments where the cores that carry the target traffic have headroom. That is the intended use case: targeting a few flows.
 
 ## Reproduction and diagnosis
 

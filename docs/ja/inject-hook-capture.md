@@ -1,9 +1,9 @@
 # 生成した hook で packet を取る
 
 `inject-run` が加えた hook は、プログラムの `ctx` を第 1 引数に取ります。
-そのため bpf-ninja の capture は、プログラムのほかの関数と同じように hook に attach でき、hook が呼ばれるたびにその packet を pcap に書きます。
-このページでは、hook に capture を付ける手順、1 つの site だけで取る方法、判断材料を packet と一緒に記録する方法、reload 後のプログラムを追う動作を説明します。
-hook の作り方は [inject-run でロード時に hook を追加する](inject-run-guide.md) を、call hook の引数は [プログラムの入口と helper、kernel 関数の呼び出しを観測する](inject-call-and-capture.md) を参照してください。
+そのため bpf-ninja の capture は、プログラムのほかの関数と同じように hook に attach できます。hook が呼ばれるたびにその packet を pcap に書きます。
+このページでは、hook に capture を付ける手順と、1 つの site だけで取る方法を説明します。判断材料を packet と一緒に記録する方法と、reload 後のプログラムを追う動作も説明します。
+hook の作り方は [inject-run でロード時に hook を追加する](inject-run-guide.md) を参照してください。call hook の引数は [プログラムの入口と helper、kernel 関数の呼び出しを観測する](inject-call-and-capture.md) を参照してください。
 例にある `$PROG_ID` は、`inject-run --hooks-json` が書いた file の `prog_id` です。
 
 ## 最小の例を試す
@@ -25,7 +25,7 @@ hook を `--func` で指定すると、hook が呼ばれたときの packet だ�
 - `--list-params` は hook の整数引数と pointer 引数を一覧にし、`--members` は member と scalar の参照先の式を表示します。
 - `--arg-filter` では、key と value の member を選べます。hook が持っていれば `site` と `status` も選べます。call hook では `arg` と `ret` を選べ、型のある pointer の結果ではその先の field も選べます。読み方は [`ret` と `arg` の読み方を確かめる](inject-call-and-capture.md#ret-と-arg-の読み方を確かめる) にあります。
 - `status.ret` と `status.flags` は、`status` の半分ずつを選びます。`status` と書くと `(u32)ret | flags << 32` の全体を比較するため、`status=0` は `BPF_EXIST` 付きの push のような flag 付きの成功には一致しません。詳細は [ヘルパーの結果で選ぶ](arg-member-filter.md#ヘルパーの結果で選ぶ) を参照してください。
-- `--mode exit` を付けると、capture は hook から戻るときに動きます。記録される戻り値は hook のもので常に 0 であり、プログラムの action ではありません。記録を行う capture は、各コメントの先頭にこれを `return=0x00000000` と書きます。
+- `--mode exit` を付けると、capture は hook から戻るときに動きます。記録される戻り値は hook のもので常に 0 であり、プログラムの action ではありません。記録する capture は、各コメントの先頭にこれを `return=0x00000000` と書きます。
 - cgroup_skb と netfilter のプログラムでは packet が network header から始まるため、`--func` の record には Ethernet header がありません。
 
 [例で一通りの流れを確かめる](inject-run-guide.md#例で一通りの流れを確かめる) でロードしたプログラムでは、次のようになります。
@@ -66,7 +66,7 @@ kernel 7.0.13 では、引数の一覧に次の行が含まれます。
     value->port  __u16  off 4  size 2  unsigned  filterable
 ```
 
-capture は `3 packets captured` を報告し、tcpdump の 3 行はすべて宛先 port が 443 です。
+capture は `3 packets captured` を報告します。tcpdump の 3 行はすべて宛先 port が 443 です。
 最初の行は次のとおりです。
 
 ```text
@@ -94,7 +94,7 @@ lookup の miss を取るには、hook の形に注意します。
 
 ### static な hook での読み取りを確かめる
 
-static な XDP、tc、cgroup_skb、netfilter の hook では、kernel が context の直接の読み取りを拒否することがあります。
+XDP、tc、cgroup_skb、netfilter の static な hook では、kernel が context の直接の読み取りを拒否することがあります。
 そのとき capture は、[static 関数を対象にする](cli/capture.md#static-関数を対象にする) と同じ経路で、`bpf_probe_read_kernel` を使って context と packet を読みます。
 直接の読み取りが通る static 関数は、そのまま直接読みます。
 この経路を使う前に、capture は static 関数のすべての呼び出しが第 1 引数にプログラムの context を渡していることを確かめます。
@@ -143,7 +143,7 @@ inject した hook で取得するとき、その hook がどのような値で�
 | 値 | 記録する内容 |
 |---|---|
 | `filter` (既定) | `--arg-filter` と `--set` のキーが読む引数とメンバー |
-| `entry` | `site`、`status`、キー、値のうち hook にあるもの。キーと値はそれぞれ最大 `--record-max` バイトです。generic と dispatch の hook では `site` と `info` だけです |
+| `entry` | `site`、`status`、キー、値のうち hook にあるものです。キーと値はそれぞれ最大 `--record-max` バイトです。generic と dispatch の hook では `site` と `info` だけです |
 | `none` | 記録しません。通常の pcap の形のままになります |
 
 ### どこで記録するか
@@ -235,7 +235,7 @@ loader が datapath を reload すると新しいプログラムがロードさ�
 
 - 開始時には、利用者が指定したプログラムだけに observer を attach します。
   その時点ですでに存在し、同じ hook を持つほかのプログラムには attach せず、gap も報告しません。
-  開始後は、capture の target と同じ種類で同じ hook を持つすべての新しいプログラムを追い、`inject-run` のセッションや interface では区別しません。
+  開始後は、capture の target と同じ種類で同じ hook を持つすべての新しいプログラムを追います。`inject-run` のセッションや interface では区別しません。
   別の種類のプログラムが同じ名前の hook を持っていても、追跡も gap の報告も行いません。
 - 新しいプログラムは 2 つの方法で見つけます。
   - `inject-run` から通知を受けます。capture は、開始時とその後 2 秒ごとに、同じ network namespace にあるすべての `inject-run` に接続します。`inject-run` は hook の追加に成功したプログラムを capture へ通知し、capture が attach を終えるまで loader を止めます。このプログラムは、observer が付く前には動きません。
@@ -245,7 +245,7 @@ loader が datapath を reload すると新しいプログラムがロードさ�
     target のほかの thread は、supervisor が処理する停止点 (program または BTF のロード、signal、`--stop-every-syscall` での任意の system call) に達するまでは動き続け、その後は保持中のロードが解放されるまで待ちます。複数のロードが続くと、ロードごとの待機時間が累積します。
     timeout の後は接続を閉じ、capture は 2 秒ごとの走査で再接続します。
     再接続後の次のロードでは、その capture を再び 1 秒まで待ちます。
-  - 20 ms ごとの program ID の監視です。別の network namespace にある `inject-run` や、32 個の socket がすべて使われていた `inject-run` のプログラムは、この方法で見つけます。
+  - 20 ms ごとに program ID を監視します。別の network namespace にある `inject-run` や、32 個の socket がすべて使われていた `inject-run` のプログラムは、この方法で見つけます。
     開始時に接続できる `inject-run` がなければ、capture は `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...` を出力します。
 - 新しいプログラムの record は、その hook 名を持つ最初の `-p` target と同じ pcapng interface、counter、ring に入ります。
   `--arg-filter`、`--set`、`--record` は新しいプログラムの BTF に対して解決し直します。
@@ -259,7 +259,7 @@ follower を attach できるのは、プログラム上の tracing link がす�
 link の一覧を完全に読み取れない場合は、別の observer があるものとして扱います。
 capture は link を読む前に `/run/bpf-ninja/follow.lock` の排他 advisory lock を取り、そのプログラムに対する同じ capture の attach がすべて終わるまで保持します。
 following には書き込み可能な `/run/bpf-ninja` directory が必要です。
-lock の待機上限は 1 秒であり、取得できなければ何も attach せず、`observed_by_other` の gap を報告します。
+lock の待機上限は 1 秒です。取得できなければ何も attach せず、`observed_by_other` の gap を報告します。
 異なる mount namespace の capture はこの lock を共有しません。
 別のツールは advisory lock に従わない場合がありますが、すでに付いている tracing link は follower を拒否する理由になります。
 
@@ -291,19 +291,19 @@ gap があっても capture と loader は止まらず、終了コードは 0 �
 observer を attach できなくても、`--fail-closed` の有無にかかわらずロードは拒否されません。
 開始時の attach がすべて成功し、後からロードされたプログラムがすべて loader の停止中に attach できた capture は、`complete` かつ `follow_gaps=0` で終わります。
 hook を追う capture の `capture status` の行には、末尾に `follow_attached`、`follow_held`、`follow_gaps`、`follow_gap_ms` が付きます。各 field の意味は [キャプチャの完了と損失の指標](capture-lifecycle.md) を参照してください。
-`follow_attached` は現在 attach されている follower observer の数であり、reload に伴う増加を確認できます。
+`follow_attached` は現在 attach されている follower observer の数です。reload に伴う増加を確認できます。
 
 ### 長い capture で使う資源を見積もる
 
 observer は target program をロードされたままにします。
 そのため、target が置き換えたプログラムを含め、capture が観測したすべてのプログラムは capture の終了まで残ります。
 それらのプログラムだけが参照する map も残ります。
-多数の reload をまたぐ長時間の capture は再起動し、古い observer を detach してプログラムと map を解放できるようにする必要があります。
+多数の reload をまたぐ長時間の capture では、再起動して古い observer を detach し、プログラムと map を解放できるようにする必要があります。
 follow が有効な filter 記録では follower 用の snapshot key を 1,024 個使えます。`--no-follow` ではこの領域を予約しません。
-key 1 個の per-CPU map value は `8 × 記録する field 数 × possible CPU 数` byte であり、これに kernel の map 管理領域が加わります。
-field 数が上限の 32 個なら follower 用領域は possible CPU 当たり 256 KiB であり、16 CPU では 4 MiB、192 CPU では 48 MiB になります。field が 1 個なら possible CPU 当たり 8 KiB になります。
-追跡するプログラムが増えて key を使い切ると、次の attach は失敗し、`attach_failed` の gap が報告され、status は `incomplete` になります。
+key 1 個の per-CPU map value は `8 × 記録する field 数 × possible CPU 数` byte です。これに kernel の map 管理領域が加わります。
+field 数が上限の 32 個なら follower 用領域は possible CPU 当たり 256 KiB です。16 CPU では 4 MiB、192 CPU では 48 MiB になります。field が 1 個なら possible CPU 当たり 8 KiB になります。
+追跡するプログラムが増えて key を使い切ると、次の attach は失敗します。`attach_failed` の gap が報告され、status は `incomplete` になります。
 
-[scripts/test/follow](../../scripts/test/follow/README.md) は、traffic を流している間にプログラムを置き換え、ロードを止める場合、監視で見つける場合、filter を解決できない場合、2 つの capture が競合する場合を確かめます。
+[scripts/test/follow](../../scripts/test/follow/README.md) は、traffic を流している間にプログラムを置き換えます。ロードを止める場合、監視で見つける場合、filter を解決できない場合、2 つの capture が競合する場合を確かめます。
 
 ロードを止めて capture を待つ `inject-run` 側の診断は [stderr の診断を読む](inject-operations.md#stderr-の診断を読む) にあります。

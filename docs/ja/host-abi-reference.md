@@ -25,7 +25,7 @@ host は wrapper の命令列を、図の上から下の順に並べます。
 | `Callbacks` | kunai | host が最後の `Return` の後ろに置きます。 |
 
 `Capture`、`Extractions`、`Warnings`、`WireFrame` は命令列ではない値で、host が wrapper を組み立てるときに読みます。
-bpf-ninja の tracing の wrapper は packet の先頭を scratch に写してから R0 と R1 を置き、XDP native の wrapper は packet の memory をそのまま指します。
+bpf-ninja の tracing の wrapper は packet の先頭を scratch に写してから R0 と R1 を置きます。XDP native の wrapper は packet の memory をそのまま指します。
 
 | 約束 | 内容 | 節 |
 |---|---|---|
@@ -52,7 +52,7 @@ packet を写す wrapper は host の側にあり、bpf-ninja では `internal/p
 | `Lang` | `LangCaps` | resolver と codegen |
 | `Host` | `HostLayout` | resolver と codegen |
 
-zero 値の `Capabilities` は、action atom も set も使わず、VLAN tag が packet の byte にあり、Ethernet から始まる packet を前提にした filter を作ります。
+zero 値の `Capabilities` は、action atom も set も使わない filter を作ります。VLAN tag が packet の byte にあり、Ethernet から始まる packet を前提にします。
 コンパイラは map と ActionFetcher を読むだけなので、変更しない限り 1 つの値を複数の goroutine で共有できます。
 
 ### 2.1 LexCaps でラベルを予約する
@@ -86,7 +86,7 @@ codegen は `EmitFetch(asm.R3)` を呼び、続けて `JNE.Imm32` で `Action[NA
 | `SlotFor(setName, fieldName)` | key の field を書く R10 からの offset と、byte 数を返します。set か field が無ければ `ok` が偽です。 |
 
 `SlotFor` が返す offset は `KunaiStackTop` より 0 に近くなければなりません。
-filter の実行中に書き、filter のあとで host が読むためで、kunai の領域を返すと codegen がエラーにします。
+filter の実行中に書き、filter のあとで host が読むためです。kunai の領域を返すと codegen がエラーにします。
 返す大きさは packet の field の幅と一致しなければなりません。
 §5.3 で、codegen が slot に書く値を説明します。
 
@@ -160,7 +160,7 @@ bpf-ninja は adapter を直接選ばず、`internal/hook` の `Hook` が持つ 
 | `eth/vlan?/ipv4/tcp`、`eth/vlan*/ipv4` | コンパイルできます。1 つの tag の frame では vlan の層が無いものとして読みます。 |
 | `eth/ipv4/udp/vxlan/eth/vlan/ipv4` | コンパイルできます。 |
 
-エラーのメッセージは層の名前と、optional にするか tag を戻す host を使うという対処を含みます。
+エラーのメッセージには、層の名前と、optional にするか tag を戻す host を使うという対処が含まれます。
 bpf-ninja はこのエラーのとき、`--tc-vlan-reinsert` を案内する hint を付けます。
 
 ## 5. Output を受け取る
@@ -187,7 +187,7 @@ bpf-ninja の `runFilter` は、`Main` の直後に `JEq R2, 0, exit` を置き�
 
 `Callbacks` は main の制御の流れの外に置く必要があります。
 host は自分の最後の `Return` の後ろに `Callbacks` を並べます。
-`Callbacks` が空でなければ、kernel は外側のプログラムにも BTF の func_info を求めるので、host は自分の最初の命令に `codegen.MainFilterFuncBTF(name)` の `btf.Func` を付けます。
+`Callbacks` が空でなければ、kernel は外側のプログラムにも BTF の func_info を求めます。host は自分の最初の命令に `codegen.MainFilterFuncBTF(name)` の `btf.Func` を付けます。
 bpf-ninja の `finishProgram` は、`exit` の label と `Return` を置いたあとにこの 2 つを行い、名前に `bpf_ninja_filter` を使います。
 callback の最初の命令には、codegen が自分の `btf.Func` を付けています。
 
@@ -209,7 +209,7 @@ XDP native の経路は packet を写さないので、`FilterMinPrefix` を使�
 ### 5.3 Extractions で set の key を受け取る
 
 `field in @set` は、filter の中で map を引きません。
-codegen は field を `SetSlotResolver.SlotFor` が返した slot に書くだけで、判定は host が filter のあとに map を引いて行います。
+codegen は field を `SetSlotResolver.SlotFor` が返した slot に書くだけです。host が filter のあとに map を引いて判定します。
 そのため Kunai は map、FD、BTF を知りません。
 
 `ExtractSlot` は、書いた slot ごとに次の値を持ちます。
@@ -225,14 +225,14 @@ slot に書く値は field の幅で変わります。
 
 - 1、2、4、8 byte の field は、packet の network order の byte を読み、`asm.HostTo(asm.BE, ...)` で数値に直し、host の byte order で書きます。`setmap.BuildKey` が key を `binary.NativeEndian` で作るので、両者が一致します。
 - 3、5、6、7 byte の primary の field は、覆う幅で読んでから数値に直し、余分な byte を shift で落として書きます。
-- 16 byte の field は、wire 上の byte をそのまま 8 byte ずつ 2 回で書きます。
+- 16 byte の field は、wire 上の byte をそのまま 8 byte ずつ 2 回に分けて書きます。
 
 次の場合はエラーになります。
 
 - host が `SetSlots` を渡していません。`ErrNotImplemented` です。
 - `HasSet` が偽か、`SlotFor` の `ok` が偽です。
 - slot が kunai の領域にあるか、大きさが field の幅と違います。
-- 同じ set の同じ key の field を 2 回書いています。
+- 同じ set で同じ key の field を 2 回書いています。
 - alternation の選択肢の中に `in @set` があります。これは resolver のエラーです。
 
 bpf-ninja の `internal/program/setslots.go` の `pktSetSlots` は、key を -24 から -40 までの 16 byte に割り当てます。
@@ -266,14 +266,14 @@ bpf-ninja の tc の経路では、`buildFilterBody` が `WireFrame` を見て `
 | R10 | stack です。 | §7 の範囲を使います。 | 変わりません。 |
 
 `Main` は bpf2bpf の関数を呼びません。
-helper は `bpf_loop` だけを呼ぶことがあり、呼び出しのあとで R0 と R1 を、層の walk では R4 も、stack の ctx から読み直します。
+helper は `bpf_loop` だけを呼ぶことがあります。呼び出しのあとで R0 と R1 を、層の walk では R4 も、stack の ctx から読み直します。
 `pkg/kunai/dsltest` の `TestGolden` は、golden の全 filter について、`Main` が R6 から R9 を書かず、bpf2bpf の関数を呼ばないことを確かめます。
 `pkg/kunai` の `TestZeroCapsIsHostAgnostic` は、zero 値の `Capabilities` でコンパイルした filter が R6 から R9 を参照せず、`KunaiStackTop` より浅い slot に触れないことを確かめます。
 
 `Callbacks` は bpf_loop が別の frame で呼びます。
 callback は R6 と R7 を自分の中で使うことがありますが、BPF の呼び出し規約で呼び出し側の値は保たれます。
 
-bpf-ninja の tracing の wrapper は、R6 に context、R7 に packet の先頭、R8 に `orig_len`、R9 に読める packet の長さを置いてから filter を実行します。
+bpf-ninja の tracing の wrapper は、R6 に context、R7 に packet の先頭、R8 に `orig_len`、R9 に読める packet の長さを置きます。そのあとで filter を実行します。
 R8 の `orig_len` は filter をまたいで capture の metadata に書かれます。
 この約束は `internal/hook` の `Hook.PacketPrologue` の契約で、[capture datapath](capture-datapath.md#capture-を組み立てて-attach-する) にも表があります。
 
@@ -332,7 +332,7 @@ adapter は `Capabilities` を返すだけなので、次の処理はすべて h
 | `exit` を置き、`Callbacks` を後ろに並べ、BTF を付けます。 | `internal/program/program.go` の `finishProgram` |
 | packet の set の slot を割り当てて lookup します。 | `internal/program/setslots.go` の `pktSetSlots` |
 
-試験のための最小の wrapper は、`pkg/kunai/dsltest/runner.go` の `buildXDPWrapper` です。
+試験に使う最小の wrapper は、`pkg/kunai/dsltest/runner.go` の `buildXDPWrapper` です。
 XDP のプログラムとして `bpf_xdp_load_bytes` で packet を scratch に写し、同じレジスタの約束で filter を実行します。
 仕組みは [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md#32-dsltest-の-runner-で-packet-を流す) にあります。
 

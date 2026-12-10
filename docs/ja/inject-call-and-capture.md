@@ -59,7 +59,7 @@ memory の引数を持つ呼び出し先では、呼び出しが終わった時�
 
 `calls` は単独でも、`map`、`auto`、`entry`、`tail_calls` と一緒でも使えます。
 `dispatch` とは併用できません。
-`ops`、`maps`、`func`、`line`、`all_matches`、`site_pcs`、`copy_read_only` は map の呼び出しを選ぶ key であり、`calls` には作用しません。
+`ops`、`maps`、`func`、`line`、`all_matches`、`site_pcs`、`copy_read_only` は map の呼び出しを選ぶ key です。`calls` には作用しません。
 
 `calls` という語は、ほかの場所では別の意味で使われます。
 [lookups file](inject-reference.md#lookups-file-を読む) の `calls` は map helper の呼び出しの一覧です。
@@ -76,7 +76,7 @@ kernel 関数は、動作中の kernel のものと、プログラムが fd arra
 - iterator の kernel 関数 `bpf_iter_*_new`、`_next`、`_destroy` には付けられません。
 - verifier が lock を保持したままの実行を許す kernel 関数には付けられません。`bpf_list_*`、`bpf_rbtree_*` などです。
 - 割り当てを行う `bpf_obj_new_impl` とその仲間、cast の `bpf_cast_to_kern_ctx` と `bpf_rdonly_cast`、verifier が inline 展開または拒否する呼び出しには付けられません。
-- `bpf_get_stack`、`bpf_get_stackid`、`bpf_get_task_stack`、`bpf_get_branch_snapshot`、`bpf_get_func_ip`、`bpf_read_branch_records` には付けられません。これらは native code の address や branch record を読み、挿入した code がその内容を変える可能性があります。
+- `bpf_get_stack`、`bpf_get_stackid`、`bpf_get_task_stack`、`bpf_get_branch_snapshot`、`bpf_get_func_ip`、`bpf_read_branch_records` には付けられません。これらは native code の address や branch record を読みます。挿入した code がその内容を変える可能性があります。
 - `bpf_perf_event_read`、`bpf_perf_event_read_value`、`bpf_perf_prog_read_value` には付けられません。これらの counter は挿入した code も数えます。
 - map の helper と `bpf_tail_call` には付けられません。これらは `ops` と `tail_calls` で観測します。
 - 表にない pointer の結果を返す helper には付けられません。`bpf_get_local_storage`、`bpf_inode_storage_get`、`bpf_sock_from_file` です。helper の pointer の種類は、kernel での test があるものだけを有効にしています。
@@ -94,13 +94,13 @@ hook を付けられない呼び出し先には `reason` が付きます。
 ### hook が付かない呼び出しを確かめる
 
 hook を付けられない呼び出しの site は、そのまま動き、理由とともに `skipped` に載ります。
-プログラムのほかの呼び出しの site は hook を保ちます。
+プログラムにあるほかの呼び出しの site は hook を保ちます。
 次の site の理由は `call:` で始まります。
 
 - 別の呼び出しの直前または直後にある呼び出しです。
 - 関数の最初の命令である呼び出しです。
 - 名前を特定できない kernel 関数の呼び出しです。
-- hook の slot が関数の stack の床の下に収まらない呼び出しです。
+- hook の slot が、関数が使う stack の床の下に収まらない呼び出しです。
 - hook を加えるとプログラムが kernel の上限である 256 関数を超える呼び出しです。
 
 context を得られない関数にある呼び出しと、stack の床を得られない関数にある呼び出しも skip します。
@@ -115,8 +115,8 @@ context を得られない関数にある呼び出しと、stack の床を得ら
 そのほかに、次の場合があります。
 
 - hook の名前が 127 byte を超える呼び出し先は、`hook name "H" is longer than 127 bytes` として skip します。
-- kernel が hook を拒否する呼び出しは、`load:` で始まる理由とともに [再試行](inject-operations.md#拒否された書き換えを-site-を減らして再試行する) で外れます。kernel 6.10 から 6.14 での `bpf_preempt_disable` の区間の中の呼び出しがその例です。
-- spin lock を取るプログラムでも call hook は残ります。lock を保持している間に kernel が受け付けるのは `bpf_spin_unlock` と少数の kfunc だけであり、どれも hook を付けられないので、hook の付いた呼び出しが lock の区間に入ることはありません。
+- kernel が hook を拒否する呼び出しは、`load:` で始まる理由とともに [再試行](inject-operations.md#拒否された書き換えを-site-を減らして再試行する) で外れます。kernel 6.10 から 6.14 で `bpf_preempt_disable` の区間に入る呼び出しがその例です。
+- spin lock を取るプログラムでも call hook は残ります。lock を保持している間に kernel が受け付けるのは `bpf_spin_unlock` と少数の kfunc だけです。どれも hook を付けられないので、hook の付いた呼び出しが lock の区間に入ることはありません。
 - 呼び出しの site もほかの hook も残らないときは、変換が `no call site is instrumented (N skipped)` で失敗します。
 
 kernel は、ロードの時点で、呼び出し先への呼び出しを自分でプログラムに加えることがあります。
@@ -149,7 +149,7 @@ bpf-ninja -p "$PROG_ID" --func ninja_bpf_xdp_ct_lookup --arg-filter 'ret=null' -
 
 整数の `ret` は次のように扱います。
 
-- kernel 関数の整数の結果が 8 byte より狭いとき、結果は `ret` の下位の byte だけに入り、それより上の byte は結果の一部ではありません。hooks file はその幅を `ret_size` に示し、capture はその byte だけを記録します。
+- kernel 関数の整数の結果が 8 byte より狭いとき、結果は `ret` の下位の byte だけに入り、それより上の byte は結果の一部ではありません。hooks file はその幅を `ret_size` に示します。capture はその byte だけを記録します。
 - filter はその byte だけを比較し、結果が符号付きなら符号拡張します。失敗した `int` の結果は `--arg-filter 'ret==-22'` で選べます。符号なしの結果には、その幅の符号なしの数値を書きます。
 - 8 byte の結果は符号なしで比較します。helper の結果と、`long` を返す kernel 関数の結果がこれに当たります。そのため `ret<=-1` はすべての呼び出しに一致します。
 - capture は、狭い符号付きの結果を `ret=-22` のように符号付きの 10 進数で書きます。8 byte の結果も `ret=-1` のように符号付き 64 bit の 10 進数で書きますが、filter は符号なしで比較します。
@@ -163,7 +163,7 @@ pointer の `ret` は次のように扱います。
 
 - 型のある `arg` の member は `arg->member` で選びます。
 - `arg` に型を付けられないときと、`ret` が pointer であるすべての hook では、`arg` は `const void *` になります。
-- この `arg` の大きさは、すべての byte が単純な data であるときに decl tag `bpf-ninja:arg_size=N` に入り、capture は `arg->bytes[i]` で byte ごとに読みます。`arg` の型が `struct bpf_sock_tuple` になる socket の lookup では、この tag が付きません。
+- この `arg` の大きさは、すべての byte が単純な data であるときに decl tag `bpf-ninja:arg_size=N` に入ります。capture は `arg->bytes[i]` で byte ごとに読みます。`arg` の型が `struct bpf_sock_tuple` になる socket の lookup では、この tag が付きません。
 - `arg:untrusted` のない kernel と、`static_untrusted` を指定した rule では、そのような hook は static になり、型付きの prototype を保ちます。
 - conntrack の lookup では、`struct bpf_ct_opts` の `error` が byte 4 から 7 にある little-endian の `s32` です。`--arg-filter 'arg->bytes[4]==254'` は、`error` に -2 を設定した lookup を選びます。-2 は `-ENOENT` で、その最下位 byte が 0xfe です。
 - `--record entry` は、`site`、10 進数の `ret`、`arg` の member を書きます。たとえば `site=560 ret=0 arg->family=2 ... arg->ifindex=4` です。大きさの分かる `const void *arg` は `arg=0200...` のように 16 進数で書き、大きさの tag がない `arg` は省きます。
@@ -261,4 +261,4 @@ bpf-ninja -p "$PROG_ID" --hooks-json hooks.json --site 'bpf_ktime_get_ns@xdp_ing
 ## hook で packet を取る
 
 call hook も、map の hook と同じように capture の `--func` で指定でき、`ret` と `arg` で packet を選べます。
-hook への capture、`--site` で 1 つの呼び出しだけを取る方法、`--record` による記録、reload 後のプログラムの追跡は [生成した hook で packet を取る](inject-hook-capture.md) にあります。
+hook への capture の方法と、`--site` で 1 つの呼び出しだけを取る方法は [生成した hook で packet を取る](inject-hook-capture.md) にあります。`--record` による記録と reload 後のプログラムの追跡も、そのページにあります。

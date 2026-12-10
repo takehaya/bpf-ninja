@@ -2,7 +2,7 @@
 
 The [isolated capture recipe](capture-recipes.md) uses a dedicated map keyed by the ICMP type and changes the condition in the middle of one capture.
 It needs root privileges, a mounted bpffs and permission to write the pin.
-Below, `$PIN` and `$BINARY` stand for the pin the script prepares and the built binary.
+Below, `$PIN` is the pin the script prepares and `$BINARY` is the built binary.
 
 ## Create the set and capture
 
@@ -28,7 +28,7 @@ Check in the pcap whether packets matched the filter.
 
 ## Finish per tag
 
-Another case gives `--split-by-tag --finalize-on-del`, sends 3 packets and then runs `set del`.
+Another case uses `--split-by-tag --finalize-on-del`, sends 3 packets and then runs `set del`.
 The script waits, with a time limit, for the merged file of tag=7 to appear in a new output directory.
 The appearance of this file is the completion signal.
 Elapsed time or the presence of live shards alone does not count as completion.

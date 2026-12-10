@@ -2,14 +2,14 @@
 
 このページは、`pkg/inject` が BPF プログラムの命令列に観測 hook を加える手順を、site の発見から命令の配置まで順に説明します。
 `pkg/inject` を変更する開発者が、各段階のコードの場所と、変更が影響する範囲を調べるために使います。
-rule の書き方は [inject-run でロード時に hook を追加する](../inject-run-guide.md) に、hook での capture は [呼び出しの観測と hook での capture](../inject-call-and-capture.md) にあります。
-ロードの横取りは [pkg/syscallhook がロードを横取りする仕組み](syscallhook-supervisor.md) で、書き換えの検査は [書き換えの検査の構造](injection-verification.md) で説明します。
+rule の書き方は [inject-run でロード時に hook を追加する](../inject-run-guide.md) にあります。hook での capture は [呼び出しの観測と hook での capture](../inject-call-and-capture.md) にあります。
+ロードの横取りは [pkg/syscallhook がロードを横取りする仕組み](syscallhook-supervisor.md) で説明します。書き換えの検査は [書き換えの検査の構造](injection-verification.md) で説明します。
 
 ## 全体の流れをつかむ
 
 1 回の変換で呼ばれる関数を順に示します。
 `inject-run` は `TransformLookupRawGuarded` を、ELF を入力にするライブラリ API は `TransformLookup` を呼びます。
-どちらも `lookupTransform.run` で次の段階を順に実行し、最初に拒否した段階で終わります。
+どちらも `lookupTransform.run` で次の段階を順に実行します。最初に拒否した段階で終わります。
 実装は [lookup_transform.go](../../../pkg/inject/lookup_transform.go) にあります。
 
 | 順 | 段階 | 内容 |
@@ -104,7 +104,7 @@ ninja:
 ### map の呼び出しを列挙する
 
 `DiscoverMapCallsRaw` は、1 回の `BPF_PROG_LOAD` の入力を表す `RawProgram` から、map helper の呼び出しを命令の順に列挙します。
-対象は lookup、per-CPU lookup、update、delete、push、pop、peek で、`LookupSite.Op` がこれを区別します。
+対象は lookup、per-CPU lookup、update、delete、push、pop、peek です。`LookupSite.Op` がこれらを区別します。
 `DiscoverLookupsRaw` は lookup だけを返します。
 ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も、同じ処理を呼びます。
 
@@ -119,7 +119,7 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も、同じ処�
 | `Maps` | map の load の即値にある fd を key にした `RawMap` です。名前、種類、key と value の大きさ、flag、BTF の型を持ちます |
 | `Kernel`、`Modules` | kernel の BTF と、kfunc 呼び出しの fd_array の offset ごとの module の BTF です。kfunc の名前と引数の型を引くために使います |
 
-`prepareRawLookup` は、`FuncInfo` と `LineInfo` から命令に関数と行の metadata を付け直し、`r10` を超える register を持つ命令を拒否します。
+`prepareRawLookup` は、`FuncInfo` と `LineInfo` から命令に関数と行の metadata を付け直します。`r10` を超える register を持つ命令は拒否します。
 `discoverSites` は、次の順に site の性質を決めます。
 
 1. `discoverBlockStarts` が basic block の先頭を求めます。関数の先頭、分岐と呼び出しの対象、jump の次の命令が先頭になります。
@@ -143,7 +143,7 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も、同じ処�
 
 ### helper と kernel 関数の呼び出しを列挙する
 
-`DiscoverCallSitesRaw` は、map helper 以外の helper、kernel 関数、`bpf_tail_call` の呼び出しを列挙し、map の呼び出しと合わせて label と fingerprint を付けます。
+`DiscoverCallSitesRaw` は、map helper 以外の helper、kernel 関数、`bpf_tail_call` の呼び出しを列挙します。map の呼び出しと合わせて label と fingerprint を付けます。
 戻り値の `CallDiscovery` は次の field を持ちます。
 
 | field | 内容 |
@@ -190,8 +190,8 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も、同じ処�
 
 ELF の経路では、`ELFSHA256` と `ProgramName` も必要です。
 `TransformLookup` は、ELF の byte を複製して SHA-256 を照合してから parse します。
-`ValidateRaw` は、プログラムに依存しない検査だけを行います。
-hook の名前と接尾辞の長さ、option の組み合わせ、`CheckLookupStack` がその内容で、`inject-run` は設定を読む時点でこれを呼びます。
+`ValidateRaw` は、プログラムに依存しない検査だけをします。
+その内容は、hook の名前と接尾辞の長さ、option の組み合わせ、`CheckLookupStack` です。`inject-run` は設定を読む時点でこれを呼びます。
 
 ### auto で map と操作ごとに group を作る
 
@@ -260,7 +260,7 @@ site は 1 つずつ扱い、hook を付けられない site はほかの site �
 context slot を初期化する命令は、site の `CtxSource` で決まります。
 register の場合は `*(u64 *)(r10 + ctx) = rN` で、stack slot の場合は `r0` を通して写します。
 callback の site では、callback の先頭で entry の context slot を pointer 越しに読みます。
-引き渡しの場合は、関数の先頭で register を context slot に保存し、その関数を呼ぶ前に呼び出し元の context slot から register に読みます。
+引き渡しの場合は、関数の先頭で register を context slot に保存します。その関数を呼ぶ前に、呼び出し元の context slot から register に読みます。
 
 raw の経路の `TransformLookupRaw` は、変換後の命令列に加えて、hook の型を足した BTF を返します。
 `rawBTFBuilder` は元の型の ID を保ち、`btf.MarshalExtInfos` が新しい func_info と line_info を作ります。
@@ -342,7 +342,7 @@ verifier は global 関数の memory 引数を、`const` の pointer でも書�
 
 typed の lookup hook が受け取れる map は、`checkLookupMap` が決めます。
 map は hash、array、per-CPU hash、per-CPU array、LRU hash、LRU per-CPU hash、LPM trie、devmap、devmap hash のどれかである必要があります。ほかの種類は、map-in-map の内側の map のような特別な object を返すことがあるためです。
-`checkMapField` は、BTF を持つ key と value の型に、0 でなく map の key と value の大きさに等しい大きさを求めます。
+`checkMapField` は、BTF を持つ key と value の型に大きさを求めます。その大きさは 0 でなく、map の key と value の大きさに等しい必要があります。
 `struct xdp_md`、`struct __sk_buff`、`struct bpf_nf_ctx`、`struct bpf_dynptr` は、global 関数の引数として特別な pointer の ABI を持つので拒否します。
 LPM trie の hook が受け取る key は、一致した prefix ではなく、問い合わせの key です。
 
@@ -419,7 +419,7 @@ wrapper は stack を使わないので、16 byte の規則では 0 byte に数�
 
 ### 呼び出しの連鎖の上限と関数の数を守る
 
-`stackLimitsBroken` は、変換後のプログラムの呼び出しの連鎖が kernel の `check_max_stack_depth` の上限を守るかを確かめます。
+`stackLimitsBroken` は、変換後のプログラムで呼び出しの連鎖が kernel の `check_max_stack_depth` の上限を守るかを確かめます。
 上限は次の 3 つです。
 
 - tail call を行う entry 以外の関数は、呼び出し元の frame の合計が 256 byte 未満で入る必要があります。
@@ -471,11 +471,11 @@ verifier は fall through の経路を先に調べ、分岐の先の状態を保
 - pointer を返す helper のうち、`pointerResults` にないものです。
 
 kernel 関数は `kfuncRow` が行を作ります。
-`denyReason` が理由を返す関数、callback を取る関数、何も返さない関数、prototype を読めない関数は行を持ちません。
+`denyReason` が理由を返す関数、callback を取る関数、何も返さない関数、prototype を読めない関数には行を作りません。
 `RetryRank` は hook を信頼の度合いで並べ、ロードの再試行と関数の数の上限で外す順に使います。
 
 helper の id と名前と結果の種類の表 `helperTable` は、[tools/helpergen](../../../tools/helpergen/main.go) が Linux の source tree から生成します。
-`helpergen` は、`tools/regionval/core/helperargs_gen.go` の helper ごとの引数の数の表も生成します。
+`helpergen` は、`tools/regionval/core/helperargs_gen.go` にある、helper ごとの引数の数を並べた表も生成します。
 生成の規則は次のとおりです。
 
 - id と名前は `include/uapi/linux/bpf.h` の `___BPF_FUNC_MAPPER` から取ります。
@@ -495,11 +495,11 @@ hook が受け取る context がプログラムの context であることは、
 証明は [internal/ctxflow](../../../internal/ctxflow/) にあります。
 
 `ctxflow.Prove` は、BTF の関数ごとに `Proof` を返します。
-`Proven` は関数の入口で context が証明されていること、`States` は命令ごとの context の在りかです。
+`Proven` は、関数の入口で context が証明されていることを示します。`States` は命令ごとの context の在りかです。
 global 関数は BTF の context 引数から独立に始め、static 関数はすべての直接の呼び出し元が context を渡すときだけ証明します。
 `Callback` は、同期 callback が entry frame を通して context に届くことを示します。
 `Pass` は、context を entry から引き渡せる関数の連鎖です。
-証明は、stack の引数、indirect jump、不正な呼び出し、関数の外への制御の移動で失敗します。
+証明は、stack の引数、indirect jump、不正な呼び出し、関数の外に制御が移ることで失敗します。
 
 `ctxflow` を使うのは次の 3 か所です。
 
@@ -536,7 +536,7 @@ probe が失敗したときは、call site を外し、`Auto` では引き渡し
 `Transform` はライブラリ API で、`inject-run` もほかのコマンドも呼びません。
 
 `Transform` は、ELF の XDP プログラムの 1 つの site に、`int HOOK(u32 site, u32 value)` の呼び出しを加えます。
-site は `R2 = *(u32 *)(R0 + Offset)` の load で、次の命令が `r1` を定義し直す必要があります。
+site は `R2 = *(u32 *)(R0 + Offset)` の load です。次の命令が `r1` を定義し直す必要があります。
 `r0` と `r2` を床の下の 2 つの slot に保存し、`r1` に site を入れて hook を呼び、2 つを戻します。
 呼び出し元は、`r1`、`r3`、`r4`、`r5` が site の後で読まれないことを保証する必要があります。
 生成する hook の本体は `w0 = w1`、`w0 ^= w2`、`exit` で、`bpf-ninja:hook` の tag を持ちません。

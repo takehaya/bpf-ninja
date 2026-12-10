@@ -19,7 +19,7 @@ The copy is deliberate. It came in with commit #43, "copy packet payload into a 
 `fastrb.Reader.ReadBatch` in the fast reader advances the consumer position in one step at the end of the loop that walks the records.
 The caller, `RunShardsFast`, runs `flush` (the pcap write) after `ReadBatch` returns.
 The consumer position therefore advances before the flush; once it has advanced, the kernel sees the slot as free, and the producer (BPF) can overwrite it.
-If `add` kept `Packet.Data` as a reference into the ring instead of copying it, the data would already be overwritten at flush time.
+If `add` kept `Packet.Data` as a reference into the ring, the data would already be overwritten at flush time.
 That is why the payload is saved to the arena.
 
 ## What was implemented
@@ -29,7 +29,7 @@ Zero copy was achieved by committing the consumer position late:
 - `fastrb.Reader` gained `ReadBatchPeek`, which walks up to N records without advancing the position, and `Commit`, which publishes the position.
 - `RunShardsFast` became a loop of `ReadBatchPeek` (into the batch as ring references, without copying), then `flush`, then `Commit`.
 - N was fixed at the existing batch width (256). This keeps the slots the producer sees as unconsumed within one batch, so the producer is not starved during a flush.
-- Burst tolerance drops with a slow sink, so the mode was made opt-in as `--zero-copy` (which requires `--fast-reader`).
+- Burst tolerance drops with a slow sink, so the mode was made opt-in as `--zero-copy`, which requires `--fast-reader`.
 
 Correctness was confirmed.
 A pcap taken with `--zero-copy` read correctly with 0 corruption, and the existing aliasing regression test stayed green.

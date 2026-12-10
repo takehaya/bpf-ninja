@@ -17,9 +17,9 @@ tcpdump -n -r converted.pcapng
 ```
 
 - `convert` は処理した件数を stderr に表示します。
-- raw ファイルの形式は、先頭 16 byte の magic で分かります。`--raw-dump` が書くのは `XNINJA-RAW-V3` で始まる V3 形式で、record ごとの 32 byte の metadata に元のパケット長を持ちます。
+- raw ファイルの形式は、先頭 16 byte の magic で分かります。`--raw-dump` が書くのは `XNINJA-RAW-V3` で始まる V3 形式です。record ごとの 32 byte の metadata に元のパケット長を持ちます。
 - metadata が 28 byte の V2 形式も読めます。V2 は元のパケット長を持たないため、元の長さは captured length と同じ値になります。
-- metadata が 20 byte の V1 形式は読めません。`convert` は、`converting` と入力の path の後に `raw dump is format V1 (20-byte record metadata); this build reads V2 and V3 — convert it with bpf-ninja 0.25 or earlier` を続けたエラーで失敗します。
+- metadata が 20 byte の V1 形式は読めません。`convert` は、`converting` と入力の path の後に `raw dump is format V1 (20-byte record metadata); this build reads V2 and V3 — convert it with bpf-ninja 0.25 or earlier` が続くエラーで失敗します。
 - pcap-ng の `.cpuN` shard は raw ではないため、`convert` には渡せません。渡すと、`magic mismatch` を含むエラーになります。
 
 ## tag shard を合算する

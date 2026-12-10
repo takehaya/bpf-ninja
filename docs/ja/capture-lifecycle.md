@@ -16,20 +16,20 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 
 | 値 | 意味 |
 | --- | --- |
-| `complete` | export されたすべての record が読み出され、成功した writer に渡りました。計測された producer 側の損失はなく、最後の flush、close、合算も成功しています |
+| `complete` | export されたすべての record が読み出され、成功した writer に渡りました。計測された producer 側の損失はありません。最後の flush、close、合算も成功しています |
 | `limited` | count、byte、tag の上限によって、意図して record を省きました |
 | `discarded` | record を null 出力に送りました |
 | `incomplete` | 想定外の損失、不正な record、保存を確認できない record、capture または保存のエラー、follow gap のいずれかがありました。ほかの値より優先されます |
 
 - 計数を読み取れなかったときは、0 ではなく `unknown` を表示します。
-- ring での損失は診断のための情報であり、それだけでは終了コードは 0 以外になりません。I/O、metadata、同期のエラーは 0 以外の終了コードになります。
+- ring での損失は診断のための情報です。それだけでは終了コードは 0 以外になりません。I/O、metadata、同期のエラーは 0 以外の終了コードになります。
 - reader が起動しなかった場合は、`capture status=incomplete transport=unavailable (reader did not start)` だけを表示します。
 
 ## 各 field の意味
 
 | Field | 単位と意味 |
 | --- | --- |
-| `selected` | filter、set の照合、tag の gate を通った後に export を試みた回数です。下の 4 つの producer の結果の合計になります。`hold_` で始まる 2 つは、出口の判定が分からないため含みません |
+| `selected` | filter、set の照合、tag の gate を通った後に export を試みた回数です。下にある 4 つの producer の結果を合計したものです。`hold_` で始まる 2 つは、出口の判定が分からないため含みません |
 | `exported` | ring に submit した record の数です |
 | `ringbuf_reserve_fail` | reserve が NULL を返したために失われた record の数です |
 | `lookup_miss` | その CPU の ring map が見つからなかった record の数です |
@@ -81,7 +81,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 完了が意味するのは、write、flush、close、最終ファイルへの rename が成功したことです。
 電源断に耐える `fsync` の永続性は含みません。
 壊れた shard が残っている場合や出力に失敗した場合は、最終ファイルも ack も成功になりません。
-packet の選択、parse の上限、意図した出力の上限が capture の範囲を決めることは、完了しても変わりません。
+完了しても、packet の選択、parse の上限、意図した出力の上限が capture の範囲を決めることは変わりません。
 
 ## tag の出力を完成させるときの処理
 
@@ -107,4 +107,4 @@ sudo go test ./internal/program -run '^$' \
 ```
 
 結果には syscall の時間と、ならした ring の drain の時間が含まれます。
-これは比較のための測定であり、NIC の throughput の測定でも、性能の保証でもありません。
+これは比較のための測定です。NIC の throughput の測定でも、性能の保証でもありません。

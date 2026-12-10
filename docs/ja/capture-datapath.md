@@ -247,7 +247,7 @@ fexit では続けて `loadSavedReturn` が戻り値を `savedReturnSlot` に写
 5. `runFilter` が packet の先頭を scratch に写し、式の命令列を実行します。
 6. `emitPktSetLookups` が、式が key buffer に書いた値で set を lookup します。
 
-tracing プログラムは packet の memory を scalar として読めないため、`runFilter` は `bpf_probe_read_kernel` で packet の先頭を scratch map の value に写します。
+tracing プログラムは packet の memory を scalar として読めません。そのため `runFilter` は `bpf_probe_read_kernel` で packet の先頭を scratch map の value に写します。
 写す長さは R9 と `scanLen` の小さいほうです。
 `scanLen` は `filterScanLen` が決めます。
 `codegen.Output.Capture.FilterMinPrefix` が 1 から `scratchBufSize` の範囲にあればその値を使い、そうでなければ `scratchBufSize` を使います。
@@ -267,7 +267,7 @@ fexit の戻り値の位置は `fexitPrototypeOffset` が BTF の prototype か�
 位置は tracing の引数配列の、引数の個数に 8 を掛けた offset です。
 
 `--tc-vlan-reinsert` は `TCVlanReinsert` を立てます。
-このとき式は wire 上の frame に対してコンパイルされ、`wireFrameCopy` が MAC address のあとに 4 byte の VLAN tag を挟んだ写しを scratch に作ります。
+このとき式は wire 上の frame に対してコンパイルされます。`wireFrameCopy` が MAC address のあとに 4 byte の VLAN tag を挟んだ写しを scratch に作ります。
 書き出す packet の byte は変わりません。
 
 `--mode xdp` では `runFilterDirect` が R0 に R7、R1 に R8 を入れ、式を packet の memory の上で直接実行します。
@@ -322,7 +322,7 @@ tracing では `captureWithRecord` が、`--mode xdp` では `captureXDPNative` 
 
 epilogue は次の順で動きます。
 
-1. `bpf_ktime_get_ns` で時刻を取り、stack に退避します。XDP native では、`--rx-hwts` で `HWTimestampKfuncID` が解決済みなら `bpf_xdp_metadata_rx_timestamp` を先に呼び、0 以外が返ったときだけ `bpf_ktime_get_ns` に進みます。
+1. `bpf_ktime_get_ns` で時刻を取り、stack に退避します。XDP native では、`--rx-hwts` で `HWTimestampKfuncID` が解決済みなら `bpf_xdp_metadata_rx_timestamp` を先に呼びます。0 以外が返ったときだけ `bpf_ktime_get_ns` に進みます。
 2. `bpf_get_smp_processor_id` で CPU 番号を取り、`emitShardedRBReserve` がその番号で outer map から inner の ring を引きます。
 3. `emitWakeFlag` が submit に渡す flag を決めます。
 4. `bpf_ringbuf_reserve` で固定長の領域を予約します。長さは `metadataSize`、record block の大きさ、`maxCapLen` の和です。
@@ -982,13 +982,13 @@ skip された site には生成 hook の関数がないので、capture はそ�
 - `kernelHasTailCallAttachBug` が真です。kernel が 7.0 以上で 7.2.6 より前の場合と、release を読み取れない場合です。
 - `performsTailCall` が真です。target の translated instructions に `bpf_tail_call` の呼び出しがある場合です。instructions を読めないときは、`PROG_ARRAY` の map を持つかどうかで判定します。
 
-この範囲の kernel では、tail call を行うプログラムへの 2 本目の fentry または fexit の attach が `EBUSY` で失敗し、そのあと 1 本目の link を正しく外せません。
+この範囲の kernel では、tail call を行うプログラムへの 2 本目の fentry または fexit の attach が `EBUSY` で失敗します。そのあと 1 本目の link を正しく外せません。
 gated capture は必ず 2 本を attach するので、attach を試みる前に止めます。
 `--mode` が 1 つの capture はこの guard の対象になりません。
 
 ## 関係する flag を引く
 
-次の表は、datapath の動きを変える flag と、それが設定する変数を示します。
+次の表は、datapath の動きを変える flag と、その flag が設定する変数を示します。
 
 | flag | 設定する変数や型 | ステージ | 働き |
 |---|---|:--:|---|

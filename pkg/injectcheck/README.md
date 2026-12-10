@@ -26,18 +26,18 @@ counts, err := injectcheck.Check(original, transformed, injectcheck.Certificate{
 })
 ```
 
-The **certificate** supplies correspondence data.
+The certificate supplies correspondence data.
 `Original[i]` is original instruction i's decoded index in the transformed stream, and `Hooks` contains half-open ranges of inserted function bodies; both are untrusted hints whose contents `Check` verifies independently.
 An `LDIMM64` is one decoded instruction and two raw slots for relocation.
 `Label` before transformation and `FromLabels` afterwards extract hints from preserved metadata; `Check` verifies their contents independently.
-The separate **premises** are trusted caller inputs.
+The separate premises are trusted caller inputs.
 `Frames` gives each function start and its trusted stack floor.
 When present, entries must contain both fields, start at original instruction zero, and cover the whole original stream in increasing order.
 `inject-run` fills it from the verifier's per-subprogram accounting of a trial load, with deeper direct text accesses taking precedence.
 `LowestOffset` remains the library API's single-floor fallback when `Frames` is empty.
 `Targets` binds `{Site, When, Hook, Ctx}` in plan terms: the original instruction index, `hit`, `miss`, `any`, or `error`, the decoded index of the generated hook start, and an optional callee-frame context source.
 `Ctx` names R6-R9, an aligned slot within the audited frame, or for a site in a synchronous callback `{param, arg}`: the register the callback receives `callback_ctx` in (R2 or R4), and that pointer's offset in the entry frame.
-For a site whose context is passed down from the entry it names `pass`, a list of `{start, reg, saved}`: the site's function first, then every function above it that passes the context on, by decoded original start index and the register (R1-R5) it stores into its context slot on entry.
+For a site whose context is passed down from the entry it names `pass`, a list of `{start, reg, saved}`: the site's function first, then every function above it that passes the context on. Each entry gives the decoded original start index and the register (R1-R5) it stores into its context slot on entry.
 The checker verifies that the prelude copies the named source; it does not prove that source semantically contains context.
 For map calls, omission selects the existing entry-frame path; the older P4 tail-call shape may instead initialize a callee frame directly from helper R1.
 For a lookup, `any` requires the hook on both the hit and miss paths.
@@ -75,7 +75,7 @@ They describe insertion shapes, while “original program” refers to the progr
 
 The stack layout is independent of the transformer's implementation.
 For the function that owns an instruction, let `f` be its frame floor rounded down to 8 bytes.
-Slots are relative to `f`: context at `f-8`, key or tail index at `f-16`, helper result at `f-24`, map at `f-32`, and update value at `f-40` (or `f-32` without a map spill).
+Slots are relative to `f`: context at `f-8`, key or tail index at `f-16`, helper result at `f-24`, map at `f-32`, and update value at `f-40`, or at `f-32` without a map spill.
 The `f-24` slot intentionally holds update R4/push R3 flags before the postlude reloads them and overwrites it with R0.
 The u32 region instead saves R0 at `f-8` and R2 at `f-16`, overlapping the entry context and key slots.
 Helper hook calls require the saved context in R1. Generic and dispatch map calls additionally check their helper-specific R3-R5 roles, including constant zero for NULL roles; dispatch tail calls check R3-R5.
@@ -93,7 +93,7 @@ Inserted code preserves R6–R10 and the original stack; map-value copies use pa
 
 A wrapper is accepted because it is the original helper call in a callee.
 The prelude writes only R4, which a lookup does not read and which is unreadable after a helper.
-The wrapper is one exact body, built from the site's targets rather than matched against any allowed template: it copies R4, R2 and, when a planned hook takes the map, R1 to its own R6, R7 and R9, runs the original helper with its original arguments, copies R0 to R8, calls on each result arm the planned hook with exactly the planned `Args` from those registers and the planned site immediate, or nothing on an arm the plan does not name, and returns R8 in R0.
+The wrapper is one exact body, built from the site's targets rather than matched against any allowed template. It copies R4, R2 and, when a planned hook takes the map, R1 to its own R6, R7 and R9. It runs the original helper with its original arguments, copies R0 to R8, and calls on each result arm the planned hook with exactly the planned `Args` from those registers and the planned site immediate, or nothing on an arm the plan does not name. It returns R8 in R0.
 It never names R10, so the caller's stack is untouched, and the BPF calling convention keeps the caller's R6-R9.
 This is the one case in which an original instruction leaves its position: `Original[i]` then locates the call to the wrapper, and the checker compares the helper in the wrapper with original instruction i.
 `Certificate.Wrappers` is a hint like `Hooks`; a wrapper no site calls, or two sites call, is rejected.
@@ -113,16 +113,16 @@ Helper postludes have a 4096-step path budget; exhaustion rejects the pair.
 An entry context spill initializes only the entry frame, bounded by function-referenced subprogram/callback entries.
 A callee-frame site must initialize its context slot in the helper prelude from the register or slot named by its trusted target premise.
 A callback site's function must instead start with `ldx r0, [param + entry_floor - 8 - arg]; stx [floor - 8], r0`, with function references landing on the load and branches landing after the store.
-For such a function the checker re-derives the premise from the original stream: the site is reachable from the function's start without a call, the function is never called directly, and every reference to it is reachable from instruction 0, loaded into R2 with the same `bpf_loop` or `bpf_for_each_map_elem` call as its next call, with R3 formed as `arg` by straight-line code that nothing else writes R3 in, atomics and legacy packet loads included, and that no branch enters.
-The site and the start must have the same frame floor, no frame floor may start inside the entry or a callback after its start, `arg` may not be below the entry floor, entry sites may not name a context source, and the program must have no u32 region, which saves R0 in a context slot.
+For such a function the checker re-derives the premise from the original stream: the site is reachable from the function's start without a call, and the function is never called directly. Every reference to it is reachable from instruction 0, loaded into R2 with the same `bpf_loop` or `bpf_for_each_map_elem` call as its next call. R3 is formed as `arg` by straight-line code that nothing else writes R3 in, atomics and legacy packet loads included, and that no branch enters.
+The site and the start must have the same frame floor, and no frame floor may start inside the entry or a callback after its start. `arg` may not be below the entry floor. Entry sites may not name a context source, and the program must have no u32 region, which saves R0 in a context slot.
 That the function is static, and that the entry's slot holds the context, rest on the transformer's proof and on the stack floors, which must cover the callback's writes into the entry frame through `callback_ctx`.
 Unreferenced exception callbacks are outside this frame-identification premise.
 A site with a `pass` premise has no context initialization in its prelude; each function in the list must start with `stx [floor - 8], reg`.
-Unless the function is `saved`, every original call to it must be preceded by `ldx reg, [caller_floor - 8]`, where the caller is the entry or another function in a `pass` list, and the checker re-derives the premise: the site is reachable from the first function's start, each function is called directly and never referenced as a callback, and no path in it reads `reg` before writing it (by the checker's own liveness, not the transformer's analysis: a helper reads its argument registers, an unknown helper or a kfunc R1-R5, a legacy packet load every register, a subprogram call what the callee reads).
+Unless the function is `saved`, every original call to it must be preceded by `ldx reg, [caller_floor - 8]`. The caller is the entry or another function in a `pass` list. The checker re-derives the premise: the site is reachable from the first function's start, each function is called directly and never referenced as a callback, and no path in it reads `reg` before writing it. The liveness is the checker's own, not the transformer's analysis. A helper reads its argument registers, an unknown helper or a kfunc R1-R5, a legacy packet load every register, a subprogram call what the callee reads.
 A `saved` function's register is its own context parameter, which rests on the transformer's proof like `Reg` and `Slot`.
-The site, the call and its caller must have the same frame floor, no frame floor may start inside such a function after its start, nor inside the entry when the entry passes the context, and the program must have no u32 region.
+The site, the call and its caller must have the same frame floor. No frame floor may start inside such a function after its start, nor inside the entry when the entry passes the context. The program must have no u32 region.
 
-Acceptance covers the **compared projection**: decoded instruction fields, references, resolved edges and the checked insertion rules.
+Acceptance covers the compared projection: decoded instruction fields, references, resolved edges and the checked insertion rules.
 In-memory originals must also retain identical CO-RE, kconfig, kfunc and ksym metadata pointers at every correspondence; none is permitted in inserted regions, including hooks.
 This checks identity, not relocation meaning, and assumes the shared metadata objects are not mutated during checking or loading.
 The implementation reads the private metadata keys of the pinned cilium/ebpf version because that library has no public iterator for them; tests parse an ELF fixture for each kind.
@@ -134,7 +134,7 @@ Numeric FDs are identifiers in that namespace, not transferable live maps.
 A call target (a target whose `Args` is a call-hook list) is accepted only after a helper outside the map helpers, the tail call and the helpers that run or register a callback (ids 164, 170, 180, 181, 209), or after a kernel-function call.
 A call-hook list is `ctx, site, ret` or `ctx, site, arg, ret`. `ret` is the callee's R0. `arg` is the callee's argument register that the target names in `arg_reg`, one of R1 to R5, saved in the key slot before the call. `arg_reg` is set exactly when the list contains `arg`, and for a helper it must be a register the helper reads.
 For kernel functions the no-callback, no-lock and returns-once premises are enforced by the transformer's deny-list, because the checker sees a BTF id but not the kernel function's name.
-The safety of an accepted call hook rests on the hook-body check (P7: the body only loads) and on the postlude checks that restore R0 and keep R6-R9 and the stack above the floor, not on the kernel refusing the load.
+The safety of an accepted call hook rests on the hook-body check (P7: the body only loads) and on the postlude checks that restore R0 and keep R6-R9 and the stack above the floor. It does not rest on the kernel refusing the load.
 
 Acceptance is conditional on valid original and transformed BPF, the calling convention, trusted per-function floors, and trusted plan-derived targets.
 The checker does not establish kernel acceptance, BTF/CO-RE meaning, JIT correctness, observer noninterference, observation arguments beyond the listed checks, concurrency, time or randomness.

@@ -104,7 +104,7 @@ Op の仕様は次のとおりです。
 - 8 進は `0o` を付けて書きます。`010` のように先頭に 0 を付けた 10 進の数はエラーになります。10 と読む人と 8 と読む人がいるためです。
 - 範囲の両端は、`integer` の書き方に加えて、`0b` の 2 進と、数字の間の `_` も受け付けます。たとえば `[dport in [1_000..0x7d0]]` は 1000 から 2000 までです。
 
-`has` は parser が受け付けますが、codegen が対応していないので `ErrNotImplemented` になります。flag は where 節で `tcp.flags & 0x12 == 0x12` のように bitwise `&` で検査します ([`dsl-types.md §6.1`](./dsl-types.md#61-算術演算-----------))。
+`has` は parser が受け付けますが、codegen が対応していないので `ErrNotImplemented` になります。flag は where 節で `tcp.flags & 0x12 == 0x12` のように bitwise `&` で検査します。詳細は [`dsl-types.md §6.1`](./dsl-types.md#61-算術演算-----------) を参照してください。
 
 CIDR の特例は次のとおりです。
 - `/0 ==` は命令ゼロになり、常に match します。
@@ -150,7 +150,7 @@ index          ::= '[' (integer (':' integer)? | field-ref) ']'
 network-literal ::= ipv4 | ipv4-cidr | ipv6 | ipv6-cidr | mac
 ```
 
-`action` キーワードは DSL レベルで予約された atom で、host がパケット処理完了状態を保持する 1 register を登録すれば、それをフィルタ対象にできる機能です。XDP host (`--mode exit`) が XDP retval を、tc host adapter が TC verdict を、それぞれ completion-state register として `Capabilities.Lang.Action` 経由で expose します。右辺の `ident` は host が登録した name → int32 mapping を resolver が lookup する形なので、有効な名前集合は DSL レベルのキーワードではなく host が決めます。バンドルされた XDP host adapter は `XDP_ABORTED` / `XDP_DROP` / `XDP_PASS` / `XDP_TX` / `XDP_REDIRECT` を登録します。
+`action` キーワードは DSL レベルで予約された atom です。host がパケット処理完了状態を保持する 1 register を登録すれば、それをフィルタ対象にできます。XDP host (`--mode exit`) は XDP retval を completion-state register として expose します。tc host adapter は TC verdict を completion-state register として expose します。どちらも `Capabilities.Lang.Action` 経由です。右辺の `ident` は host が登録した name → int32 mapping を resolver が lookup する形です。そのため、有効な名前集合は DSL レベルのキーワードではなく host が決めます。バンドルされた XDP host adapter は `XDP_ABORTED` / `XDP_DROP` / `XDP_PASS` / `XDP_TX` / `XDP_REDIRECT` を登録します。
 
 LHS / RHS は対称です。`cmp-expr` は両 operand に IPv4/IPv6/MAC/CIDR の network literal を許します。例えば `443 == tcp.dport`、`10.0.0.0/24 == ipv4.dst`、`fe80::1 == ipv6.src` と書けます。network literal は各 operand の先頭を lexer 値モードで読み、比較時に相手が単一の field-ref であることを検査します。ordered cmp は仕様上 reject されます。型ルールは [`dsl-types.md §6.2`](./dsl-types.md#62-比較演算------) を参照してください。
 
@@ -167,7 +167,7 @@ where (tcp.dport == 443) == gtp.opt.exists   # parens 越しの bool-eq (iff)
 
 括弧は内側の式の型を保持します。`(tcp.dport) == 443` は `tcp.dport == 443` と同じ整数比較で、`(tcp.dport + 1) > 444` も整数の順序比較です。Bool への `!= 0` 変換は `where` 全体や論理演算などの Bool 文脈でだけ行います。`gtp.opt.exists == true` と `true == gtp.opt.exists` はどちらも Bool 同士の比較です。
 
-`bool-atom` を `==` / `!=` で組み合わせた form は `WAtomBoolEq` (= iff / xor) として扱われます ([`dsl-types.md §6.2`](./dsl-types.md#62-比較演算------))。
+`bool-atom` を `==` / `!=` で組み合わせた form は `WAtomBoolEq` (= iff / xor) として扱われます。詳細は [`dsl-types.md §6.2`](./dsl-types.md#62-比較演算------) を参照してください。
 
 field-ref の shape、つまり where 節で使えるフィールドアクセスは次のとおりです。
 
@@ -194,7 +194,7 @@ field-ref の shape、つまり where 節で使えるフィールドアクセス
 二項演算子は `parseWhereExpr` が precedence climbing で 1 つの関数にまとめて処理します。優先順位は弱い順に `or`、`and`、比較、add-class (`+` `-` `|` `^`)、mul-class (`*` `/` `%` `&` `<<` `>>`) の 5 段です。
 
 `any` / `all` の quantifier 仕様は次のとおりです。
-- `any(EXPR)` は ∃ にあたり、EXPR 内の index 無しの aux header stack 参照を iteration 変数として扱い、stack の少なくとも 1 entry が EXPR を満たすとき true になります。
+- `any(EXPR)` は ∃ にあたります。EXPR 内の index 無しの aux header stack 参照を iteration 変数として扱い、stack の少なくとも 1 entry が EXPR を満たすとき true になります。
 - `all(EXPR)` は ∀ にあたり、全 entry が EXPR を満たすとき true になります。
 - iteration 変数として、EXPR 内に index 無しの stack 参照を 1 個だけ要求します。複数または 0 個は parse-time error です。
 - 静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系は、per-iter `iter < parent.last_entry+1` の guard を入れて、実 entry 数を超えた walk が誤 match しないよう保護します。
@@ -226,7 +226,7 @@ capture-spec   ::= 'all'
 
 意味論は次のとおりです。
 - `headers (+N)?` は、chain 全 layer の固定 header 合計に、指定があれば任意の N bytes を加えた範囲を capture します。
-- `<label_or_proto> (+N)?` は、指定 layer の末尾までを、指定があれば任意の N bytes を加えて capture します。label が複数候補にマッチする protocol 名なら ambiguous error、chain 内に存在しなければ unknown error になります。
+- `<label_or_proto> (+N)?` は、指定 layer の末尾までを、指定があれば任意の N bytes を加えて capture します。label が複数候補にマッチする protocol 名なら ambiguous error になり、chain 内に存在しなければ unknown error になります。
 - `absolute N` は先頭固定の N bytes を capture します。chain shape に依存せず、quantifier 制約もありません。
 
 制約は次のとおりです。
@@ -250,7 +250,7 @@ extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* body skipped; vo
 |---|---|---|
 | `file` | `vocab/p4lite/parser.go::Parse` | (proto file 全体) |
 
-Reject keywords (`vocab/p4lite/lexer.go::rejectedKeywords`) は `action`, `table`, `control`, `apply` です。`extern` は受理されますが本体は opaque-skip され、vocab loader が認識する extern は `ParserCounter` のみです (mechanism 8)。
+Reject keywords (`vocab/p4lite/lexer.go::rejectedKeywords`) は `action`, `table`, `control`, `apply` です。`extern` は受理されますが本体は opaque-skip され、vocab loader が認識する extern は `ParserCounter` のみです。`ParserCounter` は mechanism 8 に対応します。
 
 ### 2.2 Header
 
@@ -289,7 +289,7 @@ Dispatch 命名規約は次のとおりです。loader が `vocab/loader.go` 内
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | 同じ edge の追加受理値です。base const の `AltValues` にマージされ、いずれかの値に一致すればディスパッチします。`<NAME>` は値の出自を示す説明で、たとえば `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` のように付けます。番号形式の `_ALT<n>` はエラーになります。`_alt` はフィールド名の末尾として予約されています。 |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | 検査せずに blind cast します。 |
 | `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | bpf_loop chain の上限です。既定は 8、最大は 64 です。 |
-| `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | MPLS の s-bit のような、chain の終了条件です。 |
+| `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | MPLS の s-bit のような chain の終了条件です。 |
 
 `<SELF>_<PARENT>_SANITY_<TYPE>` という名前の const は使えません。値の検査は、parser block 内で `transition select(field) { v: accept; default: reject; }` 形式の self-validating dispatch として declare します。loader は `reSanityName` regex でこの形の名前を見つけると、明示エラーで拒否します。
 
@@ -358,7 +358,7 @@ case-keyset    ::= integer | 'true' | 'false' | '_' | 'default'
 - `select` の key に書く `pkt.lookahead<bit<N>>()` には slice を付けられません。
 - `select` case は、整数、1-key bool match の場合の `true`/`false`、`_`、`default`、tuple のみです。同じファイルで宣言した整数の named const も case に書けます。mask の `val &&& mask` と range の `a..b` は未対応です。
 
-convention として、bundled vocab は vlan / udp / icmp などの固定 size protocol でも、常に `parser <Proto>Parser(...) { state start { pkt.extract(hdr); transition accept; } }` の trivial block を declare します。loader は `isTrivialMachine` で同 shape を検出し、legacy fixed-size codegen path である `ParseStateMachine = nil` に集約します。block の有無で生成 BPF は変わりませんが、全 vocab が同じ header + const + parser block の 3 段構成になり、`make p4c-check` も自然に通ります。
+convention として、bundled vocab は vlan / udp / icmp などの固定 size protocol でも、trivial block を declare します。block は常に `parser <Proto>Parser(...) { state start { pkt.extract(hdr); transition accept; } }` の形です。loader は `isTrivialMachine` で同 shape を検出し、legacy fixed-size codegen path である `ParseStateMachine = nil` に集約します。block の有無で生成 BPF は変わりませんが、全 vocab が同じ header + const + parser block の 3 段構成になります。`make p4c-check` も自然に通ります。
 
 ### 2.5 例文ファイル
 
@@ -385,10 +385,10 @@ parser EthParser(packet_in pkt, out eth_h hdr) {
 
 文法の変更を入れるときは、以下を同じ PR で行います。
 
-1. 本ファイルの該当 EBNF rule の更新
-2. `pkg/kunai/parser/` または `pkg/kunai/vocab/p4lite/` の parser 関数の修正
-3. 例文表、つまり本ファイルの例文列の更新
-4. 型に関わる変更なら [`dsl-types.md`](./dsl-types.md) も更新
+1. 本ファイルの該当 EBNF rule を更新します。
+2. `pkg/kunai/parser/` または `pkg/kunai/vocab/p4lite/` の parser 関数を修正します。
+3. 例文表、つまり本ファイルの例文列を更新します。
+4. 型に関わる変更なら [`dsl-types.md`](./dsl-types.md) も更新します。
 
 この文書と parser の食い違いを検出する自動テストはありません。同期は手動のレビューで保ちます。コードブロックの中で `# compile できる` または `# ErrNotImplemented` で終わる例文だけは、`TestDocMarkedDSLExamples` が実際に compile して確かめます。
 
@@ -402,14 +402,14 @@ DSL の `layer-chain` は grammar 上 root を制約しませんが、operationa
 
 例外は次のとおりです。
 
-- cgroup-skb と netfilter のターゲットでは packet が network header (L3) 始まりなので、`ipv4/...` / `ipv6/...` 起点が正しい chain で、`eth` 起点は逆に warning になります。
+- cgroup-skb と netfilter のターゲットでは packet が network header (L3) 始まりなので、`ipv4/...` / `ipv6/...` 起点が正しい chain です。`eth` 起点は逆に warning になります。
 - vocab 学習目的で、自前 testing として特定 protocol だけ codegen を確認したい時は、短 chain も valid です。
 
 root が `eth` 以外の短 chain は resolver で warning が出ますが、compile は通ります。
 
 ## 4. 参考
 
-- [P4-16 v1.2.5 公式仕様](https://p4.org/wp-content/uploads/sites/53/2024/10/P4-16-spec-v1.2.5.html)。BNF は Appendix G の P4 grammar にあります。
+- [P4-16 v1.2.5 公式仕様](https://p4.org/wp-content/uploads/sites/53/2024/10/P4-16-spec-v1.2.5.html) では、BNF は Appendix G の P4 grammar にあります。
 - [p4c parser grammar](https://github.com/p4lang/p4c/blob/main/frontends/parsers/p4/p4parser.ypp)
 - [`dsl-usage.md`](./dsl-usage.md) はエンドユーザー向けガイドで、本ドキュメントのカジュアル版です。
 - [`pkg/kunai/vocab/p4lite/conformance_test.go`](../../pkg/kunai/vocab/p4lite/conformance_test.go) は p4lite が拒否する P4-16 構文を pin する test で、subset boundary の正規定義です。

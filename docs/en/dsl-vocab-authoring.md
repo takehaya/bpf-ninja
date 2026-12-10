@@ -107,7 +107,7 @@ The loader's `vocab/loader.go::classifyConsts` classifies consts by the pattern 
 | Pattern | Type | Meaning |
 |---|---|---|
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `bit<N>` | Field dispatch. When the parent's `field` has this value, expand as this protocol |
-| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `bit<N>`, same width as the base | An additional accepted value for the same edge. It is merged into the base's `AltValues`, and matching any of them expands the layer. `<NAME>` describes where the value comes from; when there are several, tell them apart by name. A missing base, a different width, a duplicate value or the numbered form `_ALT<n>` is a load error. Example: `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` (the legacy Linux port used by Cilium / flannel) |
+| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `bit<N>`, same width as the base | An additional accepted value for the same edge. It is merged into the base's `AltValues`, and matching any of them expands the layer. `<NAME>` describes where the value comes from; when there are several, tell them apart by name. A missing base, a different width, a duplicate value or the numbered form `_ALT<n>` is a load error. Example: `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472`, the legacy Linux port used by Cilium / flannel |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `bool`, always true | NoCheck dispatch. A blind cast without a check |
 | `<SELF>_MAX_DEPTH` | `bit<N>`, 1..64 | The iteration limit of bpf_loop-based constructs such as chain quantifiers and parser self-loops. 8 if not declared |
 | `<SELF>_CHAIN_END_<FIELD>` | `bit<N>` | The chain end condition. At most one per protocol. `<FIELD>` must exist in the primary header |
@@ -174,7 +174,7 @@ Without any of these forms, the resolver rejects the expression with `no dispatc
 
 ## 6. Parser blocks become running code
 
-A parser block is not just a declaration. The loader's `vocab/parser_machine.go::buildParseStateMachine` lowers it to a state machine, and the codegen turns that into eBPF that actually runs. The only exception is the minimal form below.
+The loader's `vocab/parser_machine.go::buildParseStateMachine` lowers a parser block to a state machine, and the codegen turns that into eBPF that runs. The only exception is the minimal form below.
 
 ### 6.1 The trivial fixed-length form without validation
 
@@ -371,7 +371,7 @@ In the MVP, the loader's `computeAuxLayouts` and `computeAuxGating` recognize on
 1. The default→aux form. As in the GTP example above, there is exactly one explicit case, with all values 0, and default points to the aux state.
 2. The explicit form. The only explicit case points to the aux state, with a single key and a concrete value.
 
-The gating keys are fields of the primary header, and all keys must fit within the same byte. Any other form is an error, rather than being silently accepted as an aux that is always present.
+The gating keys are fields of the primary header, and all keys must fit within the same byte. Any other form is an error. The loader does not accept it silently as an aux that is always present.
 
 ### 7.6 GRE-style flag-triggered optional
 
@@ -476,7 +476,7 @@ All annotations are written in the structured form `@name[k=v, ...]`. Unknown an
 | `@kunai_stack_count` | parser parameter `out X[N]` | `field` required, `offset` | Gives the run-time number of elements for `any` / `all` quantifiers as the value of the primary `field` plus `offset`. `field` is a byte-aligned 8-bit field. Not used by the bundled vocabulary at present (SRv6 moved to deriving the number of elements from the parser counter), but the loader still supports it, and an explicit declaration takes precedence over the count derived from a counter |
 | `@kunai_dispatch_require` | A base Field dispatch const | `field` required, `mask` required and non-zero | In addition to the dispatch value matching, requires every bit of `mask` to be set in the `field` of the parent's primary header (`field & mask == mask`). Use it to tell apart two formats that the value alone cannot distinguish, by a flag of the parent. The requirement applies to the `_ALT_` values too. `field` must be byte-aligned and 32 bits or less (the codegen can read 8, 16 and 32 bits), and `mask` must fit the width of the field. Putting it on an `_ALT_` const, a NO_CHECK or an unprefixed const is a loader error. It is defined by `dispatchRequiredMask` in `vocab/loader.go` |
 
-For usage examples, see ipv6.p4, which uses `variable_tail` and `writeback`. An example of `@kunai_dispatch_require` is in erspan.p4: it requires `mask=0x1000` (the sequence-number bit) in the GRE `flags`, which excludes type I, which uses the same protocol type 0x88BE. `@kunai_layout` / `@kunai_stack_count` have no users in the bundled vocabulary at present, but the loader still interprets both annotations.
+For usage examples, see ipv6.p4, which uses `variable_tail` and `writeback`. An example of `@kunai_dispatch_require` is in erspan.p4: it requires `mask=0x1000` (the sequence-number bit) in the GRE `flags`; this excludes type I, which uses the same protocol type 0x88BE. `@kunai_layout` / `@kunai_stack_count` have no users in the bundled vocabulary at present, but the loader still interprets both annotations.
 
 ## 9. What the loader and the codegen reject
 

@@ -87,7 +87,7 @@ What happens to the program depends on where that function is:
 - Under any rule, `tail_calls` skips a tail call in a function without a floor.
 
 A failed transformation prints `program "P": injection skipped: inject: refused: ...`.
-When the trial load or the analysis fails, which rules load the original program and which refuse the load is described in [When the kernel refuses a rewrite](inject-run.md#when-the-kernel-refuses-a-rewrite).
+When the trial load or the analysis fails, [When the kernel refuses a rewrite](inject-run.md#when-the-kernel-refuses-a-rewrite) describes which rules load the original program and which refuse the load.
 
 The `stack` block in `--lookups-json` and `--hooks-json` records the kernel release, every function's verifier and direct-text depths, the selected floor and its source, and the reserved slots.
 Each hook site also records its `frame` and `floor`.
@@ -179,7 +179,7 @@ The file exists, with an empty `programs` list, before the target starts; a path
 After each load with hooks, `inject-run` rewrites the whole file through a temporary file and a rename.
 This happens before the target receives the new program fd, so every program the target can attach or run is already listed.
 `inject-run` also compares each generated hook with that load's `func_info`.
-If the verifier removed a hook as unreachable, the file marks the hook, instead of leaving a later attach refusal to look like an attach failure.
+If the verifier removed a hook as unreachable, the file marks the hook, so a later attach refusal does not look like an attach failure.
 If a rewrite fails, `inject-run` reports it on stderr and keeps running the target.
 
 ```json

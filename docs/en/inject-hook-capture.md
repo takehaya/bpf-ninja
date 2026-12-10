@@ -1,7 +1,7 @@
 # Capture packets at a generated hook
 
 A hook that `inject-run` adds takes the program's `ctx` as its first argument.
-bpf-ninja's capture therefore attaches to a hook like to any other function of the program, and writes the packet of every call of the hook to a pcap file.
+bpf-ninja's capture therefore attaches to a hook as it does to any other function of the program, and writes the packet of every call of the hook to a pcap file.
 This page explains how to attach a capture to a hook, how to capture at one site only, how to record the decision state with each packet, and how a capture follows reloaded programs.
 For how to create hooks, see [Add hooks at load time with inject-run](inject-run.md); for the arguments of call hooks, see [Observe program entry and helper and kernel-function calls](inject-call-and-capture.md).
 `$PROG_ID` in the examples is the `prog_id` from the file that `inject-run --hooks-json` wrote.
@@ -137,7 +137,7 @@ For how labels are made and how to choose sites, see [Choose sites from the list
 
 ## Record the decision state with each packet
 
-A capture at an injected hook writes, as each packet's pcapng comment, the values the hook's call was decided on.
+A capture at an injected hook writes the values that the hook's call was decided on as the pcapng comment of each packet.
 `--record` selects what it writes.
 
 | Value | What is recorded |
@@ -189,7 +189,7 @@ A capture at an injected hook writes, as each packet's pcapng comment, the value
 - Comparing the whole `status` compares the flags too, so `status==0` does not select a success with flags. To select only successes, use `status.ret==0` with an `:any` op. See [Filtering on arguments and struct members](arg-member-filter.md).
 - A field whose read failed is written as `name=?`.
 - A NULL check is written as `value=null` or `value!=null`.
-- A value cut by `--record-max` is marked like `value_bytes=4/8` (4 of its 8 bytes recorded).
+- A value cut by `--record-max` is marked like `value_bytes=4/8`: 4 of its 8 bytes are recorded.
 
 ### Check the pcapng interfaces
 

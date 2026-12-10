@@ -87,13 +87,13 @@ The spec vectors passed on all 9 kernels.
 ## Trade-offs
 
 C3 grows by about 400 instructions, about 29%, on 6.12 and later.
-The growth comes from the mask in the IPv6 extension header walk, and did not change with the copy form that keeps R3.
+The growth comes from the mask in the IPv6 extension header walk, and was the same with the copy form that keeps R3.
 Removing this mask also removes the 30 to 40% reduction in C1.
 C3 is a light filter to begin with, and the growth is about a tenth of what C1 saves, so it was accepted.
 
 Masking R3 directly after the write-back gives 0.3〜1.5% less processed than the copy form, but was not adopted.
 At places that read R3's lower bound right after the write-back, such as the chain callback, it causes the same kind of growth as in C2 and C3.
-The difference does not justify showing safety place by place.
+The difference does not justify showing safety separately at each place.
 
 ## How to measure again
 
@@ -127,7 +127,7 @@ The values in parentheses are the actual releases of the images; most tags point
 | C1 | 11112 | 18177 | 16952 | 16951 | 18176 | 19439 | 19439 | 9872 | 9872 |
 
 The 1.4 to 1.7 times growth of the TCP option filters from 6.8-rc4 to 6.8 is attributed to commit e9a8e5a587ca (bpf: check bpf_func_state->callback_depth when pruning states).
-Both the difference between 6.8-rc4 and 6.8 and the difference between 6.7.4 and 6.6.155 match whether this commit is present.
+The difference between 6.8-rc4 and 6.8, and the difference between 6.7.4 and 6.6.155, both match whether this commit is present.
 The commit fixes a safety bug that merged bpf_loop callback states with states that had a different number of remaining iterations.
 It was backported in 6.6.22 and 6.7.10, so 6.6.155 is close to 6.8, while the earlier 6.7.4 is lower.
 It is a safety fix, so this growth is accepted.
@@ -136,7 +136,7 @@ From 6.9 to 6.10, only the TCP option filters grew again, by 1.5 to 1.7 times, w
 Among the v6.10 commits that changed how the verifier tracks the instructions a callback runs, the candidate whose mechanism fits is 138cc42c05d1 (bpf/verifier: improve XOR and OR range computation).
 From this commit on, XOR with a non-constant register no longer gives an unknown result; the range is computed from the tnum.
 At the start of the callback the cursor is XORed twice with a 1-byte salt to erase its range history, but with a 1-byte salt the knowledge of bit 8 and above survives.
-So the salt was made 8 bytes, and the bound check 8 bytes too, and the filters were measured.
+So the salt and the bound check were both made 8 bytes, and the filters were measured.
 P2 went back from 2543 to 1572 on 6.12, about the same as on 6.9.
 P1 and S6, which read a single option kind, grew by about 1.7 times on 6.12 and shrank on 6.15 and later.
 S1 to S5, which read several options, grew by about 1.6 times on 6.12 to 6.18 and about 1.5 times on 7.1 and later.
@@ -144,9 +144,9 @@ Only on 7.0 did S1 fall, from 27916 to 23705.
 The filters that grew are heavier than those that shrank, so this change was not adopted.
 No bisect was done, so it is not established that 138cc42c05d1 is the cause.
 
-The roughly halved C1 from 6.10 to 6.11 is attributed to 98d7ca374ba4 (bpf: Track delta between "linked" registers), which tracks constant offsets between linked registers, but this has not been confirmed.
+C1 roughly halved from 6.10 to 6.11. This is attributed to 98d7ca374ba4 (bpf: Track delta between "linked" registers), which tracks constant offsets between linked registers, but this has not been confirmed.
 
-To measure an intermediate kernel in CI, add its tag to the bpf_load_test matrix and run `vimto -sudo -kernel :TAG -- go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest` without `KUNAI_VERIFIER_STRICT` instead of `privileged.py`.
+To measure an intermediate kernel in CI, add its tag to the bpf_load_test matrix and, instead of `privileged.py`, run `vimto -sudo -kernel :TAG -- go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest` without `KUNAI_VERIFIER_STRICT`.
 `privileged.py --kernel` accepts only known kernels and fails a kernel that has no baseline.
 
 ## Open questions

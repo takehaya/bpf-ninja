@@ -35,13 +35,13 @@ It cannot be combined with `--split-by-tag` or `--max-bytes`.
 
 ### Profile the CPU of bpf-ninja with `--cpuprofile`
 
-`--cpuprofile FILE` writes the Go CPU profile of bpf-ninja, from the start to the end of the capture, to FILE.
+`--cpuprofile FILE` writes the Go CPU profile of bpf-ninja to FILE, from the start to the end of the capture.
 With `go tool pprof` you can see whether the CPU goes to the reader, the formatting or the writer.
 It does not include the CPU of the probe in the kernel or of the target program.
 
 ### Measure the read delay with `--latency-sample-period`
 
-`--latency-sample-period N` records, for one record in N per shard, the delay from the time the probe stamped on the record to the time the reader read it.
+`--latency-sample-period N` records the delay from the time the probe stamped on the record to the time the reader read it, for one record in N per shard.
 It measures only when `--raw-dump` and `--fast-reader` are given together.
 With other combinations, no samples are reported.
 

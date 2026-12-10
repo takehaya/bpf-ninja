@@ -10,7 +10,7 @@ int HOOK(u32 site, u32 value);
 An fentry program attached to `HOOK` then sees `site`, the site's slot index, and `value`, the u32 that the program loaded at that site.
 Neither `inject-run` nor any other command calls `Transform`.
 `inject-run` uses the lookup transform of the same package, which finds its stack floors from a trial load; [How pkg/inject rewrites a program](internals/inject-pipeline-and-abi.md) describes it.
-`Transform` takes the stack floor and the liveness of registers from an audit that you do of the ELF build.
+`Transform` takes the stack floor and the liveness of registers from your audit of the ELF build.
 
 | Goal | Section |
 |---|---|
@@ -188,7 +188,8 @@ A parse error of the ELF is returned without `ErrRefused`.
 
 - an empty or malformed `ELFSHA256`, a hash that does not match the bytes, an empty `ProgramName`, an invalid `HookName`, a `PtrReg` other than `R0`, a `LowestOffset` outside [-512, 0], and a `FrameRounding` other than 0, 16 and 32
 - a missing program, a program type other than XDP, a program without instructions, without BTF function info on its first instruction, or with a function that has no source line
-- a `HookName` that collides with an existing name or that an instruction already refers to, a symbolic function reference that names no symbol or more than one, an unknown reference, and a map load that names no map of the collection
+- a `HookName` that collides with an existing name or that an instruction already refers to
+- a symbolic function reference that names no symbol or more than one, an unknown reference, and a map load that names no map of the collection
 - a direct stack access below `LowestOffset`, spill slots below -512, and call chains that would exceed a verifier stack limit
 - a `SitePC` that is not an instruction boundary or has no next instruction, and a site or next instruction of another shape
 - a symbolic branch, a long jump (`Ja` of the `Jump32` class), an indirect jump (`BPF_JA|BPF_X`) and an already resolved symbolic call

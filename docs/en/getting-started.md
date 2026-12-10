@@ -100,7 +100,7 @@ sudo ./bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
 - [Examples](examples/capture-recipes.md): check matches and non-matches in an isolated environment.
 - [Capture guide](cli/capture.md): choose a mode and a target.
 - [Introduction to the Kunai filter DSL](dsl-introduction.md): get an overview of the filter syntax and choose the page to read next.
-- [inject-run](inject-run.md), with a worked example: look up map operations with `--list-progs --list-maps` and add observation hooks at load time (an experimental feature for Linux x86-64).
+- [inject-run](inject-run.md), with a worked example: look up map operations with `--list-progs --list-maps` and add observation hooks at load time. This is an experimental feature for Linux x86-64.
 - [What a stop means](../capture-lifecycle.md): what to check after a capture stops.
 
 [Back to the documentation](README.md)
