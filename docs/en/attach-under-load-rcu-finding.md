@@ -106,6 +106,7 @@ for i, inner := range inners {
 ## Measurements after the fix
 
 With 1.70 Mpps flowing continuously, the fixed version was cold-started.
+This is a different run from the one above that attached before the load.
 
 | | Before the fix | After the fix |
 |---|---|---|
@@ -125,6 +126,7 @@ The cause has not been broken down: file system, page cache, serialization.
 For capture at high rates, `--raw-dump` (writing raw bytes and converting offline) is the practical workaround.
 
 Readers starved when the producer cores saturate: near line rate (78 Mpps in this environment), capture dropped to zero even when attached beforehand.
+The frame length and the link speed of that run were not recorded.
 The presumed mechanism is that the shard readers are pinned by default to the same CPUs as the producers, so when a CPU saturates with softirqs, the user-space reader on it cannot run.
 This is a different problem from the attach hang, and it is not fixed.
 It does not show in deployments where the cores that carry the target traffic have headroom. That is the intended use case: targeting a few flows.

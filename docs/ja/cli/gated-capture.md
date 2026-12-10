@@ -55,7 +55,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 - 同じ `--mode` を 2 回指定することはできません。
 - PREEMPT_RT の kernel では起動時に警告が出ます。ペアの記録が欠落することがあります。
 - 入口の式を空にすると、すべての packet を一時保存するため警告が出ます。`--emit exit` では警告は出ません。
-- tail call を使うプログラム (Cilium や Katran の inline decap など) では、7.0 から 7.2.5 の kernel が 2 本目の attach を拒否します。
+- tail call を使うプログラム (Cilium や Katran の inline decap など) では、7.0 以上 7.2.5 以下の kernel が 2 本目の attach を拒否します。
   attach の失敗後に trampoline が壊れて machine が panic することがあるため、bpf-ninja は attach を試みずに説明を出して停止します。この問題は CVE-2026-92485 で、7.2.6 と 7.3-rc1 で修正されています。
   kernel のバージョンを読み取れないときも同様に停止します。
   該当する kernel では `--mode` を 1 つずつ使うか、修正済みの kernel を使ってください。

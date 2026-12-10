@@ -55,7 +55,7 @@ With the following combinations and environments, a gated capture cannot be used
 - The same `--mode` cannot be given twice.
 - On a PREEMPT_RT kernel, bpf-ninja prints a warning at startup. Records of a pair can be lost.
 - An empty entry expression holds every packet, so bpf-ninja prints a warning. With `--emit exit` there is no warning.
-- For a program that uses tail calls (such as the inline decapsulation of Cilium or Katran), kernels 7.0 to 7.2.5 reject the second attach.
+- For a program that uses tail calls (such as the inline decapsulation of Cilium or Katran), kernels 7.0 up to and including 7.2.5 reject the second attach.
   After the failed attach the trampoline can be corrupted and the machine can panic, so bpf-ninja does not try the attach; it prints an explanation and stops. The problem is CVE-2026-92485 and is fixed in 7.2.6 and 7.3-rc1.
   bpf-ninja also stops when it cannot read the kernel version.
   On an affected kernel, use one `--mode` at a time or use a fixed kernel.

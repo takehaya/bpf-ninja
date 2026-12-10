@@ -37,6 +37,9 @@ A pcap taken with `--zero-copy` read correctly with 0 corruption, and the existi
 ## Measurements
 
 `--fast-reader` (arena copy) and `--fast-reader --zero-copy` were measured alternately under the same load, over an effective 12-second window.
+The burst length and how the window was cut were not recorded.
+The table gives the observed range, or the single observed value.
+The number of runs and the per-run values were not recorded.
 
 | Packet length | fast-reader (arena copy) | fast-reader --zero-copy |
 |---|---|---|

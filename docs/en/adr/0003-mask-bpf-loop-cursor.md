@@ -39,17 +39,17 @@ The main ones are:
 
 Before the mask, processed was as follows; 7.1, 7.2 and 7.3-rc4 gave the same values.
 
-| filter | 6.18 | 7.0 | 7.1 and later |
-|---|---|---|---|
-| S1 | 14141 | 55841 | 23520 |
-| S4 | 6825 | 27693 | 11212 |
-| P2 | 3819 | 6777 | 5252 |
-| C1 | 12350 | 12915 | 12350 |
-| C2 | 7424 | 7892 | 7424 |
-| C3 | 1428 | 1458 | 1394 |
+| filter | 6.12 | 6.15 | 6.18 | 7.0 | 7.1 and later |
+|---|---|---|---|---|---|
+| S1 | 14202 | 14189 | 14141 | 55841 | 23520 |
+| S4 | 6880 | 6864 | 6825 | 27693 | 11212 |
+| P2 | 3825 | 3847 | 3819 | 6777 | 5252 |
+| C1 | 14046 | 14041 | 12350 | 12915 | 12350 |
+| C2 | 9335 | 9312 | 7424 | 7892 | 7424 |
+| C3 | 1701 | 1738 | 1428 | 1458 | 1394 |
 
 The peak_states of S1 went from 409 on 6.18 to 6063 on 7.0 and 2257 on 7.1 and later.
-The comparison filters C1 to C3 hardly changed on any kernel.
+From 6.18 to 7.0 and later, the comparison filters C1 to C3 hardly changed.
 
 ## Decision and reasons
 
@@ -66,19 +66,20 @@ when a packet fills the scratch exactly, the cursor is legitimately 512, and `0x
 The mask is applied to a copy taken in R0, not to R3 itself, because at some places an instruction that reads the cursor's lower bound follows the write-back.
 For example, the IPv6 extension header walk has a minimum-length check right after the write-back, and the chain callback checks the cursor's lower bound right after it before folding in a negative offset.
 Masking R3 directly turns branches that could not be taken statically into live branches, which adds one state per iteration.
-With R3 masked directly, C2 went from 7424 to 8364 and C3 from 1394 to 1800.
+On 7.1 and later, the form that masks R3 itself at all 6 places raised C2 from 7424 to 8364 and C3 from 1394 to 1800.
+On 6.18 it gave the same 8364 and 1800, against 7424 and 1428.
 At all 6 places, R0 is always overwritten after the write-back before it is read.
 
 After the mask, processed is:
 
-| filter | 6.18 | 7.0 | 7.1 and later |
-|---|---|---|---|
-| S1 | 14141 → 9051 | 55841 → 27916 | 23520 → 11928 |
-| S4 | 6825 → 4303 | 27693 → 13705 | 11212 → 5554 |
-| P2 | 3819 → 2537 | 6777 → 3177 | 5252 → 2620 |
-| C1 | 12350 → 8383 | 12915 → 8483 | 12350 → 8323 |
-| C2 | 7424 → 7540 | 7892 → 7832 | 7424 → 7608 |
-| C3 | 1428 → 1794 | 1458 → 1814 | 1394 → 1794 |
+| filter | 6.12 | 6.15 | 6.18 | 7.0 | 7.1 and later |
+|---|---|---|---|---|---|
+| S1 | 14202 → 9066 | 14189 → 9089 | 14141 → 9051 | 55841 → 27916 | 23520 → 11928 |
+| S4 | 6880 → 4294 | 6864 → 4294 | 6825 → 4303 | 27693 → 13705 | 11212 → 5554 |
+| P2 | 3825 → 2543 | 3847 → 2557 | 3819 → 2537 | 6777 → 3177 | 5252 → 2620 |
+| C1 | 14046 → 9872 | 14041 → 9867 | 12350 → 8383 | 12915 → 8483 | 12350 → 8323 |
+| C2 | 9335 → 9175 | 9312 → 9152 | 7424 → 7540 | 7892 → 7832 | 7424 → 7608 |
+| C3 | 1701 → 2139 | 1738 → 2194 | 1428 → 1794 | 1458 → 1814 | 1394 → 1794 |
 
 The TCP option filters roughly halved on 7.0, and on 7.1 and later dropped below the original 6.18 values.
 The peak_states of S1 fell from 6063 to 3290 on 7.0, and from 2257 to 1286 on 7.1 and later.
@@ -87,14 +88,16 @@ The spec vectors passed on all 9 kernels of the CI matrix: 6.1, 6.6, 6.12, 6.15,
 
 ## Trade-offs
 
-C3 grows by about 400 instructions, about 29%, on 6.12 and later.
+C3 grows by 356 to 456 instructions, 24 to 29%, on 6.12 and later.
 The growth comes from the mask in the IPv6 extension header walk, and was the same with the copy form that keeps R3.
-Removing this mask also removes the 30 to 40% reduction in C1.
+Removing this mask also removes the reduction of about 30 to 34% in C1.
 C3 is a light filter to begin with, and the growth is about a tenth of what C1 saves, so it was accepted.
 
-Masking R3 directly after the write-back gives 0.3〜1.5% less processed than the copy form, but was not adopted.
-At places that read R3's lower bound right after the write-back, such as the chain callback, it causes the same kind of growth as in C2 and C3.
-The difference does not justify showing safety separately at each place.
+Another form masks R3 itself before the write-back at 3 of the 6 places, and writes a masked copy at the other 3. It was not adopted.
+On 6.12 to 6.18 and on 7.1 and later, it gave 0.3 to 1.5% less processed than the copy form on the option filters S1 to S6 and P1 to P3.
+C1 to C3 were the same as with the copy form.
+The growth that was measured is that of C2 with the form that masks R3 itself at all 6 places.
+The copy form was kept at all 6 places so that no place needs its own argument about what reads R3 after the write-back.
 
 ## How to measure again
 

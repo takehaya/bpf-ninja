@@ -9,6 +9,7 @@ When capture runs on the same host as a data path that spreads packets over ever
 In a profile (`--null-output`, live path only), `EpollWait` took 74.8%.
 This does not mean epoll is expensive: it is the cost a reader must pay to give its core up to the data path that shares it, and it cannot be cut on shared cores.
 Removing epoll with `--busy-poll` (a pure spin) made the readers occupy every core and starve the data path, and throughput dropped from 1.30 to 0.70 Mpps.
+Whether this run and the unsplit row of the table (about 1.35 Mpps) came from the same session was not recorded.
 
 The only way to end the contention is to give the readers dedicated cores.
 That requires narrowing the data path's cpumap width to free cores.
