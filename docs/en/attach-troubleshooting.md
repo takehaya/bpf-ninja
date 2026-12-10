@@ -8,7 +8,7 @@ sudo bpf-ninja -p "$PROG_ID" --func "$FUNC" --list-params
 ```
 
 A name in BTF does not make a function attachable.
-`--list-funcs` gives each function an availability reason.
+`--list-funcs` reports an availability reason for each function.
 
 ## Availability reasons
 
@@ -24,11 +24,11 @@ A `func_info` record count of zero means the loader did not supply `func_info`, 
 An `unknown` target still goes through kernel validation; a failed load keeps its verifier error and full log.
 bpf-ninja never guesses a name or redirects a request to another program.
 
-Some kernels lose tail-call reachability metadata when a static or global BPF subprogram contains `bpf_tail_call` and calls another BPF subprogram, which can make attached JIT code crash even though the program loaded successfully.
+Some kernels lose tail-call reachability metadata when a static or global BPF subprogram contains `bpf_tail_call` and calls another BPF subprogram, and the attached JIT code can then crash even though the program loaded successfully.
 Adding a hook call with `inject-run` can create that shape.
-When a rewrite would introduce the shape into a program that did not have it, `inject-run` runs a native `BPF_PROG_TEST_RUN` probe once without attaching it. It refuses the affected hook sites if the kernel fails the probe or the result is inconclusive. Other sites remain available, and the normal failure policy applies when none remain.
+When a rewrite would introduce that shape into a program that did not already have it, `inject-run` runs a native `BPF_PROG_TEST_RUN` probe once without attaching it, and refuses the affected hook sites if the kernel fails the probe or the result is inconclusive; other sites remain available, and the normal failure policy applies when none remain.
 
-For static generated hooks, which carry the `bpf-ninja:hook` tag, bpf-ninja does not run the ordinary translated-instruction context proof.
+For static generated hooks, which carry the `bpf-ninja:hook` tag, bpf-ninja skips the ordinary translated-instruction context proof.
 The hook's first argument comes from the context slot reserved below the original function's stack floor, so the capture prints `N generated hook(s): context check rests on the stack floor.` instead of running that proof.
 Untagged static functions keep the ordinary proof and refusal behavior.
 
@@ -38,7 +38,7 @@ The reason alone cannot tell these two causes apart:
 
 - The verifier removed the function as unreachable in this load, for example because the configuration disabled a feature.
   Nothing in that function can run now.
-  Load the program again with the feature enabled to observe it.
+  Reload the program with the feature enabled to observe it.
   Any kernel can remove an unreachable static function.
   Only kernels with lazy verification of global subprograms remove an unreachable global function.
   Linux 6.8 added that mechanism in [commit 2afae08c9dcb8ac648414277cec70c2fe6a34d9e](https://github.com/torvalds/linux/commit/2afae08c9dcb8ac648414277cec70c2fe6a34d9e); whether an older kernel has it depends on its backports.
@@ -46,17 +46,17 @@ The reason alone cannot tell these two causes apart:
   Target that program instead.
 
 There is one narrower case where bpf-ninja can prove that the verifier removed the function.
-After `inject-run` creates a hook, it checks that generated hook against the same load's `func_info` and writes `dead_in_this_load` and `dead_cause` to `--hooks-json` when the hook is absent.
+After `inject-run` creates a hook, it checks the generated hook against the same load's `func_info` and, when the hook is absent, writes `dead_in_this_load` and `dead_cause` to `--hooks-json`.
 A site is marked dead only when all generated hooks for that site are absent.
-If the check cannot be completed, `dead_check_error` is recorded and no dead mark is guessed.
+If the check cannot be completed, bpf-ninja records `dead_check_error` and does not guess a dead mark.
 
 ## Several functions or programs
 
 - A request for one distinct program and function fails with the full diagnostic when that function is unavailable, even if the same `--func` name is repeated.
 - With several distinct `--func` names or several programs, bpf-ninja skips unavailable targets.
   It also skips an individual target when the static-context proof refuses it or the kernel rejects that target's observer, while keeping observers that already attached to other targets.
-  It warns with a short reason for each, and prints separate counts for absent functions (`absent_from_loaded_func_info`), external declarations (`not_in_target_program`), static-context refusals and observer-load failures on stderr, in a line that starts with `Skipped N target(s):`.
-  When targets are skipped at load time, that is, refused by the static-context proof or by the kernel, it also prints `warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`. This stable key/value line is the script-readable coverage status, and the following `capturing (...)` line names only attached targets.
+  For each skipped target, it warns with a short reason, and on stderr it prints a line starting with `Skipped N target(s):` that gives separate counts for absent functions (`absent_from_loaded_func_info`), external declarations (`not_in_target_program`), static-context refusals and observer-load failures.
+  When targets are skipped at load time, that is, refused by the static-context proof or by the kernel, it also prints `warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`; this stable key/value line is the script-readable coverage status, and the following `capturing (...)` line names only attached targets.
   With `--record`, a refused target keeps its pcapng interface slot so that the site IDs of later targets do not change, but its interface name starts with `SKIPPED:`.
 - A name missing from the BTF of some selected programs (`missing_btf_func`) is skipped without a warning and is not counted in `Skipped N target(s):`.
   A name missing from every selected program is an error.
@@ -68,7 +68,7 @@ If the check cannot be completed, `dead_check_error` is recorded and no dead mar
 ## The --list-funcs listing
 
 - `--list-funcs` lists every BTF FUNC, including absent functions and external declarations.
-- Functions of other programs that share the object's BTF also show `absent_from_loaded_func_info`, so this reason alone does not mean the verifier removed the function.
+- Functions of other programs that share the object's BTF also show `absent_from_loaded_func_info`, so this reason alone does not prove the verifier removed the function.
 - Rows are matched by their exact BTF type IDs, so functions with the same name keep their own availability.
 - Text rows show a short reason.
   JSON adds an `availability` object with `reason`, `btf_func_present`, `func_type_id` when known, and `detail` when the availability could not be determined.

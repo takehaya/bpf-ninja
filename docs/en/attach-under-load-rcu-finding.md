@@ -1,16 +1,16 @@
 # Why attach hangs under heavy traffic, and the fix
 
-This page is a record of a past investigation. It keeps the kernel, hardware and load conditions of the time, and is not a re-measurement on the current version.
+What this page is: a record of a past investigation. It preserves the kernel, hardware, and load conditions of the time; it is not a re-measurement on the current version.
 [Overall structure and module map](architecture/README.md) · [ADR index](adr/README.md)
 
-Started against a heavily loaded XDP data path, bpf-ninja sometimes captured not a single packet.
+On a heavily loaded XDP data path, bpf-ninja sometimes captured not a single packet.
 This record describes how the cause was found, the mechanism, the fix, and the measurements after the fix.
 
 The measurement environment was a host with 64 logical CPUs (custom build of kernel 6.15.0-rc6, Intel E810), targeting an XDP program that spreads packets over every core with a cpumap, with high pps applied by a traffic generator.
 
 ## Symptom
 
-The traffic was raised step by step, and at each step bpf-ninja was started and captured pcap for a few seconds.
+Traffic was raised step by step; at each step bpf-ninja was started and captured pcap for a few seconds.
 The results were:
 
 | Offered (total traffic) | Captured |
@@ -26,7 +26,7 @@ The results were:
 Past a certain rate, capture did not lose part of the traffic; it dropped to exactly zero.
 It stayed at zero even when `--arg-filter` narrowed the target to 0.1% of the traffic, and when `--fast-reader` or `--rx-cores` moved the readers to other cores.
 
-This behavior does not fit the explanation that the capture throughput limit was exceeded.
+This behavior does not fit a capture-throughput limit.
 Exceeding the limit would lose the excess and still capture the rest.
 A cliff from 100% to 0 points to something breaking discretely, not to a continuous quantity saturating.
 
@@ -35,12 +35,12 @@ A cliff from 100% to 0 points to something breaking discretely, not to a continu
 There were two clues.
 
 First, `--arg-echo` (the argument diagnostic mode) worked under the same load.
-arg-echo does not use the per-CPU shard ringbufs of capture; it creates a single dedicated ringbuf.
-So the fentry attach itself and the filter evaluation were alive, and the fault had to be somewhere on the shard ringbuf path.
+arg-echo does not use capture's per-CPU shard ringbufs; it creates one dedicated ringbuf.
+So the fentry attach and the filter evaluation were alive, and the fault had to lie somewhere on the shard ringbuf path.
 
 Second, under heavy load the run sometimes did not even print the `capturing ...` line that should appear right after startup.
 The capture loop was never reached.
-So this was not a capture problem but a setup problem, somewhere between creating the maps and attaching.
+So this was a setup problem, not a capture problem, somewhere between creating the maps and attaching.
 
 bpf-ninja was then started under heavy load (1.7 Mpps), and the kernel stack at the time of the hang was taken from `/proc/<pid>/task/*/stack`.
 
@@ -52,7 +52,8 @@ bpf-ninja was then started under heavy load (1.7 Mpps), and the kernel stack at 
 [<0>] __sys_bpf+0xf5d/0x2710
 ```
 
-It is waiting in `synchronize_rcu` inside `map_update_elem`.
+It was waiting in `synchronize_rcu` inside `map_update_elem`.
+The hang was in a map update.
 
 The hang is in a map update.
 ## Mechanism
@@ -62,26 +63,28 @@ The BPF side looks up the outer map with its own CPU number and writes to that C
 
 Storing into the outer map was the problem.
 For element updates of ARRAY_OF_MAPS and HASH_OF_MAPS only, the kernel calls `synchronize_rcu()` before the syscall returns (`maybe_wait_bpf_programs()` in `kernel/bpf/syscall.c`).
-This does not protect the freeing of the inner map; that is protected separately by reference counts and RCU callbacks.
-It gives user space the guarantee that, once the update returns, no BPF program that uses the old inner map is still running. That makes the typical map-in-map use safe: swap in a new inner map, then collect the contents of the old one.
-BPF programs run inside an RCU read-side critical section, so the guarantee comes from waiting for one RCU grace period: the wait until every reader that was running at the time of the swap has left. In the implementation, that is until every CPU has passed through a quiescent state.
-Every update therefore waits for one grace period, unconditionally.
+This does not protect the freeing of the inner map; reference counts and RCU callbacks do that separately.
+It guarantees user space that, once the update returns, no BPF program using the old inner map is still running.
+That makes the typical map-in-map use safe: swap in a new inner map, then collect the contents of the old one.
+BPF programs run inside an RCU read-side critical section, so the guarantee comes from waiting for one RCU grace period, until every reader that was running at the time of the swap has left.
+In the implementation, that means until every CPU has passed through a quiescent state.
+Every update therefore waits one grace period, unconditionally.
 
 Without load, a grace period ends in under a millisecond, and 64 of them go unnoticed.
-A grace period, however, does not close until every CPU has reached a quiescent state, so a single CPU where NAPI polling keeps softirqs running and leaves little room for a quiescent state stretches the whole wait.
+A grace period, however, does not close until every CPU has reached a quiescent state, so a single CPU that keeps softirqs running under NAPI polling and leaves little room for a quiescent state stretches the whole wait.
 In this environment, under XDP load, each wait stretched to about 1.5 seconds. That figure comes from the setup time after the fix, where the 64 waits collapse into about one grace period.
-The old implementation put the 64 inner maps one after another, so the setup as a whole waited for 64 grace periods in series.
-At 1.5 seconds each, that is about 96 seconds in total; in real use, where SIGINT arrives after a few seconds, the program looks hung forever.
+The old implementation inserted the 64 inner maps one after another, so setup waited for 64 grace periods in series.
+At 1.5 seconds each, that is about 96 seconds in total; in real use, where SIGINT arrives after a few seconds, the program appears hung forever.
 
 This is also why capture looked like zero.
 The SIGINT handler is registered when the capture loop starts (right after the `capturing ...` line), so a SIGINT during setup ends the process with the default action.
-No summary line is printed either, and from the outside it looks as if the program started and captured not a single packet.
+No summary line is printed either, so from the outside it looks as if the program started and captured not a single packet.
 
 The cliff in the table above follows from this mechanism.
-The position of the cliff (between 1.14 Mpps and 1.42 Mpps in this configuration) is not the limit of the capture capacity. It is the load threshold above which the grace periods no longer let the setup finish within the measurement window.
-Moving the target XDP program onto fewer cores, which eases the softirq saturation, moved the cliff beyond 1.42 Mpps.
-And when attach was completed without load and the same 1.70 Mpps was then applied, 21 million packets were captured in 15 seconds.
-The read path itself had been able to handle this rate all along.
+The position of the cliff (between 1.14 Mpps and 1.42 Mpps in this configuration) is not a capture-capacity limit; it is the load threshold above which grace periods no longer let setup finish within the measurement window.
+In fact, moving the target XDP program onto fewer cores, easing the softirq saturation, pushed the cliff beyond 1.42 Mpps.
+And when attach completed without load and the same 1.70 Mpps was then applied, 21 million packets were captured in 15 seconds.
+The read path had been able to handle this rate all along.
 
 ## The fix
 
@@ -101,7 +104,7 @@ for i, inner := range inners {
 }
 ```
 
-`synchronize_rcu` calls issued in parallel can share the same grace period, so the 64 waits collapse into about one.
+`synchronize_rcu` calls issued in parallel can share the same grace period, so the 64 waits collapse into roughly one.
 
 ## Measurements after the fix
 
@@ -117,7 +120,7 @@ The cliff is gone, and even when started under load, capture begins within secon
 
 ## Remaining limits
 
-This fix repairs only the setup.
+This fix repairs setup only.
 Two other limits found during the measurements are recorded here.
 
 The limit of the pcap write path: at 1.42 Mpps offered, `--null-output` read about 1.2 Mpps or more, but writing pcap-ng with `-w` levelled off at around 1.1 Mpps.
@@ -125,11 +128,11 @@ The bottleneck is on the write side, not the read side.
 The cause has not been broken down: file system, page cache, serialization.
 For capture at high rates, `--raw-dump` (writing raw bytes and converting offline) is the practical workaround.
 
-Readers starved when the producer cores saturate: near line rate (78 Mpps in this environment), capture dropped to zero even when attached beforehand.
+Readers starved when the producer cores saturated: near line rate (78 Mpps in this environment), capture dropped to zero even when attached beforehand.
 The frame length and the link speed of that run were not recorded.
 The presumed mechanism is that the shard readers are pinned by default to the same CPUs as the producers, so when a CPU saturates with softirqs, the user-space reader on it cannot run.
-This is a different problem from the attach hang, and it is not fixed.
-It does not show in deployments where the cores that carry the target traffic have headroom. That is the intended use case: targeting a few flows.
+This is a different problem from the attach hang, and it remains unfixed.
+It does not appear in deployments where the cores carrying the target traffic have headroom. That is the intended use case: targeting a few flows.
 
 ## Reproduction and diagnosis
 

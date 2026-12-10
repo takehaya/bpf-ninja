@@ -5,19 +5,19 @@ The map key is the value to match, and the map value is a small tag.
 You can add and delete entries during a capture without re-attaching.
 
 - You need the privilege to operate BPF maps on Linux and a writable bpffs.
-- Use a new pin name and do not overwrite an existing map. Even when you use a pin name from the examples, check on a shared host that it does not exist yet.
+- Use a fresh pin name and do not overwrite an existing map. Even if you take a pin name from the examples, check on a shared host that it does not already exist.
 - To clean up, save the output of `set list` and `set schema`, then remove only the pins you created yourself with `rm -- "$PIN"`.
   `set del` deletes entries; it does not unpin the map.
-- The [runtime update recipe](../examples/runtime-sets.md) covers the full procedure, including the use of a dedicated namespace and the cleanup of pins.
+- The [runtime update recipe](../examples/runtime-sets.md) covers the full procedure, including using a dedicated namespace and cleaning up pins.
 
 ## Why use a set
 
-`--arg-filter "imsi=X"` embeds the value in the instructions, so every change of value needs a re-attach.
-A filter that refers to a set matches each packet against a list, such as a list of IMSIs, with an O(1) lookup.
-Adding and deleting entries takes effect at once in the running capture.
+`--arg-filter "imsi=X"` embeds the value in the instructions, so every change of value requires re-attaching.
+A filter that refers to a set matches each packet against a list, such as a list of IMSIs, in an O(1) lookup.
+Adding or deleting entries takes effect immediately in the running capture.
 
-- The fields of a composite key are matched as an AND condition, in one lookup.
-- An OR condition is expressed by inserting several entries.
+- The fields of a composite key are matched as an AND condition, in a single lookup.
+- To express an OR condition, insert several entries.
 - Partial keys cannot be matched. Give every field of the key.
 
 ## Basic flow
@@ -61,7 +61,7 @@ sudo bpf-ninja set resize /sys/fs/bpf/flows --max-entries 4096
 - Numeric fields are aligned to their own width, and `ipv6` fields to 8 bytes. The whole key is at most 64 bytes.
 - Put a 24-bit VNI in a `u32` field and a MAC address in a `u64` field.
 - `tag`, `max-bytes`, `max_bytes` and `state` cannot be used as key field names.
-- Values can be decimal or hexadecimal with `0x`. `set list` prints them in decimal.
+- Values can be decimal or hexadecimal with a `0x` prefix. `set list` prints them in decimal.
 - A `u64` field also accepts MAC notation (`aa:bb:cc:dd:ee:ff`). `0xaabbccddeeff` gives the same key.
 - Write an `ipv6` field in IPv6 notation; `set list` also prints it in IPv6 notation.
 - A value that does not fit the width of its field, a missing field, or an undefined field is an error.
@@ -77,9 +77,9 @@ By default, the value is a struct of type `tag:u32,state:u8,max_bytes:u64`.
 | `max_bytes` | The limit on output bytes for the entry. Set it with `set add ... max-bytes=N`. Omitted or 0 means no limit |
 
 - `set add` on an existing key overwrites it.
-- An update with the same tag keeps `state`, and keeps `max-bytes` if you do not give it.
-- How to use `max-bytes` is explained in [Per-entry output limit](output.md#per-entry-output-limit-set-add--max-bytesn).
-- A single integer of 1, 2, 4 or 8 bytes can also be the value, as with `--value "tag:u16"`.
+- An update with the same tag keeps `state`, and keeps `max-bytes` unless you specify a new one.
+- See [Per-entry output limit](output.md#per-entry-output-limit-set-add--max-bytesn) for how to use `max-bytes`.
+- A single integer of 1, 2, 4 or 8 bytes can also serve as the value, as with `--value "tag:u16"`.
   Such a map cannot hold a limit or a state, so `max-bytes=` is an error.
 - A tag must be a number that fits the width of the field. `ipv6` is a key-only type.
 - Tag 0 is the number for traffic that matches no set entry. An entry with tag 0 therefore cannot have a limit.
@@ -94,13 +94,13 @@ The key is built from the fentry arguments.
 - When the names differ, map them explicitly, as in `--set "flows=/sys/fs/bpf/flows,key(imsi=arg:subscriber,teid=arg:teid)"`.
   `()` are bash metacharacters, so quotes are required.
 - `arg:` also accepts a member expression such as `key->dport`.
-- `@NAME` is combined with the other `--arg-filter` conditions by AND. You can define several `--set` flags.
+- `@NAME` combines with the other `--arg-filter` conditions using AND. You can define several `--set` flags.
 - An argument wider than its key field, for example a u64 argument for a u32 field, is an error, because the value would be truncated.
 - `--arg-filter @NAME` works only with `--mode entry` and `--mode exit`. It cannot be combined with `--arg-echo`.
 
 ## Match packet fields (`layer[field in @NAME]` in the DSL)
 
-When the value to match is in the packet rather than in an argument, as with a GTP TEID or an SRv6 SID, use a bracket predicate of the DSL.
+When the value to match is in the packet rather than in an argument, as with a GTP TEID or an SRv6 SID, use a bracket predicate in the DSL.
 The packet field itself is the key.
 It works with `--mode entry`, `--mode exit` and `--mode xdp`.
 
@@ -137,20 +137,20 @@ sudo bpf-ninja -i eth0 --mode xdp --set "macs=/sys/fs/bpf/macs" \
 
 ### Names and types
 
-- The DSL field name is the field name of the set key. `gtp[teid in @teids]` refers to the key field `teid`.
-- For a key with a single field, the name is only a label. `ipv6[dst in @sids]` also works with a key `sid:ipv6`.
-- Numeric fields are in network order in the packet and in host order in `set add`. The tool converts them, so give plain numbers to `set add`.
+- The DSL field name is the name of the set key field. `gtp[teid in @teids]` refers to the key field `teid`.
+- For a single-field key, the name is only a label. `ipv6[dst in @sids]` also works with a key `sid:ipv6`.
+- Numeric fields are in network order in the packet and in host order in `set add`. The tool converts them, so pass plain numbers to `set add`.
 - An `ipv6` field is the raw bytes of the address. The packet and the value from `set add fc00::1` are matched in the same network order.
 - The key type follows the smallest read width that holds the packet field.
   The 24-bit `vxlan.vni` and `geneve.vni` are `u32`, and the 48-bit `eth.src` and `eth.dst` are `u64`.
-  The value is the numeric value of the field, so give a VNI as `set add vni=100` and a MAC as `set add src=aa:bb:cc:dd:ee:ff`.
+  The value is the field's numeric value, so give a VNI as `set add vni=100` and a MAC as `set add src=aa:bb:cc:dd:ee:ff`.
 - If the packet field and the set field differ in width, it is an error.
 
 ### Key width
 
 - While a set map itself allows a key of up to 64 bytes, keys built from the packet in a DSL filter are limited to 16 bytes in total.
-  A TEID (4), an IMSI (8), a TEID and an IMSI (12) and an SRv6 SID (16) all fit.
-- Each numeric field is at most 8 bytes, and an `ipv6` field is 16 bytes. A 16-byte key uses up the limit by itself.
+  A TEID (4), an IMSI (8), a TEID and an IMSI (12), and an SRv6 SID (16) all fit.
+- Each numeric field is at most 8 bytes, and an `ipv6` field is 16 bytes. A 16-byte key uses the entire limit on its own.
 - A bit slice can be a key if it is 64 bits or narrower, or if it covers a whole 128-bit field, as in `ipv6.dst[0:128]`. A slice of 65 to 127 bits is a type error.
 - For a slice that does not start on a byte boundary, the key width is the read width that holds the bit range in the header.
   `ipv6[traffic_class[0:4] in @tc]` gives a `u8` key, and the DSCP slice `ipv6[traffic_class[0:6] in @dscp]` gives a `u16` key.
@@ -161,11 +161,11 @@ sudo bpf-ninja -i eth0 --mode xdp --set "macs=/sys/fs/bpf/macs" \
 - On a stack whose entries vary in length, such as `ipv6[exts[1].next_header in @nh]`, a constant index still works: bpf-ninja walks the preceding entries to find the position. A packet without that entry does not match.
 - An option field whose position the parser finds by walking, such as `tcp[mss.value in @NAME]`, can also be a key. A packet without that option does not match.
 - A bracket accepts only a constant index `[N]`. For a dynamic index such as `segments[srv6.last_entry]`, or for `any()` and `all()` without an index, use a `where` clause.
-- `@NAME` is combined by AND with the other conditions in the bracket and with the conditions on other layers.
+- `@NAME` combines by AND with the other conditions in the bracket and with the conditions on other layers.
 - `in @NAME` can be used only inside a bracket predicate, not in a `where` clause.
 - `in @NAME` can be given only on a required layer without a quantifier.
   An optional or repeated layer such as `vlan[...]?`, or a branch of an alternation such as `(vlan[...]|qinq)`, is an error. The filter could succeed without that layer, and the key value would then be undefined.
-- Giving the same key field of the same set twice is an error, because a set is looked up once, with one key.
+- Giving the same key field of the same set twice is an error, because a set is looked up only once, with a single key.
 
 ### Several values and several sets
 
@@ -180,7 +180,7 @@ sudo bpf-ninja set add $PIN imsi=999990000000777 teid=0x2000 tag=1
 ```
 
 You can also combine several sets in one filter.
-Define several `--set` flags, and in the DSL list them with commas, as in `layer[a in @s1, b in @s2]`.
+Define several `--set` flags, and list them with commas in the DSL, as in `layer[a in @s1, b in @s2]`.
 A comma in a bracket means AND, so the packet passes only when both fields match their sets.
 
 ```bash
@@ -195,11 +195,11 @@ sudo bpf-ninja -i eth0 --mode xdp \
 
 ## Use a map created elsewhere
 
-- A hash map whose key has BTF can be used.
+- You can use a hash map whose key has BTF.
   The key is an integer of 1, 2, 4 or 8 bytes, a `__u8[16]`, or a struct that holds only these. The whole key is at most 64 bytes.
   Bitfields and unaligned fields cannot be used.
 - Recreate a map without BTF with `set create`.
-- `set schema PIN` prints the name, type and offset of each key field that bpf-ninja read from the BTF, the sizes of the key and the value, and `max_entries`. Use the field names it shows in `set add`, and its offsets when you write to the map directly with bpftool.
+- `set schema PIN` prints the name, type, and offset of each key field that bpf-ninja read from the BTF, the sizes of the key and the value, and `max_entries`. Use the field names it shows in `set add`, and its offsets when you write to the map directly with bpftool.
 - The value is a single integer or a struct that starts with `tag`. The only fields the struct can add are `state` (u8) and `max_bytes` (u64).
 - When you write directly with bpftool or another tool, fill the padding with zeros. The hash covers every byte of the key, so a key with non-zero padding does not match.
   `bpf-ninja set add` does this for you.
@@ -207,20 +207,20 @@ sudo bpf-ninja -i eth0 --mode xdp \
 ## Resize
 
 The capacity of a BPF map cannot change after it is created.
-`set resize` creates a new map with the same schema, copies every entry and then replaces the pin.
+`set resize` creates a new map with the same schema, copies every entry, and then replaces the pin.
 
-1. Stop the writers that update the map, and the capture. Entries added to the old map between the copy and the replacement are lost.
+1. Stop the writers that update the map, and stop the capture. Entries added to the old map between the copy and the replacement are lost.
 2. Run `set resize PIN --max-entries N`.
 3. Attach the capture again. A capture keeps using the map it attached to, so the new capacity takes effect from this re-attach.
 
 - The capacity cannot be made smaller than the current number of entries.
-- If the temporary pin `${PIN}_resize_tmp` is left over, it is an error. Check whether a previous resize ended abnormally or another resize is running, then remove it.
+- A leftover temporary pin `${PIN}_resize_tmp` is an error. Check whether a previous resize ended abnormally or another resize is running, then remove it.
 - If you give the same capacity, the command exits without doing anything.
 
 ## Try it locally
 
 The `set` subcommands work without a capture target.
-You can see how a set behaves by creating a map, adding and deleting entries, and checking the contents with `set list` and `set schema`.
+To see how a set behaves, create a map, add and delete entries, and check the contents with `set list` and `set schema`.
 This needs root and a mounted bpffs.
 
 ```bash
@@ -247,7 +247,7 @@ sudo bpf-ninja set list $PIN
 ```
 
 The output of step 3 looks like this.
-The order is the order of the hash map walk, so it varies between runs and kernels.
+The order follows the hash map walk, so it varies between runs and kernels.
 
 ```text
 $ sudo bpf-ninja set list $PIN

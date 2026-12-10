@@ -1,28 +1,28 @@
 # Kunai の vocabulary に P4-16 を使うのはなぜか
 
-Kunai は、protocol の知識を `pkg/kunai/protocols/*.p4` の vocabulary に集めています。
-IPv4 の header がどのような layout か、親の protocol のどの field がどの値のときに次の protocol に進むか、といった知識です。
-このページでは、その vocabulary の書き方に P4-16 の部分集合を選んだ理由を説明します。
+Kunai はプロトコルの知識を `pkg/kunai/protocols/*.p4` の vocabulary に集めています。
+IPv4 ヘッダーがどのようなレイアウトになっているか、親プロトコルのどのフィールドがどの値のときに次のプロトコルへ進むか、といった知識です。
+このページでは vocabulary の書き方として P4-16 の部分集合を選んだ理由を説明します。
 `.p4` の書き方は [P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md) を、読み込みの実装は [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) を参照してください。
 
 ## 3 つの書き方を比べる
 
-protocol の知識をどこかに集める方法には、次の 3 つがあります。
+プロトコルの知識をどこかに集める方法には、次の 3 つがあります。
 
-1. Go コードで hardcode する方法です。各 protocol を Go struct にして field offset を書きます。
-2. YAML / JSON で declarative に書く方法です。静的 declaration ファイルを使います。
-3. 既存の packet-description language を借りる方法です。
+1. Go コードにハードコードする方法です。各プロトコルを Go の struct にして、フィールドのオフセットを書きます。
+2. YAML / JSON で宣言的に書く方法です。静的な宣言ファイルを使います。
+3. 既存のパケット記述言語を借りる方法です。
 
-Kunai が選んだのは 3 番目の、P4-16 の strict subset です。
+Kunai が選んだのは 3 番目で、P4-16 の厳密な部分集合です。
 Kunai はこれを `p4lite` と呼びます。
 
 ## P4-16 を選んだ理由を知る
 
 P4-16 を選んだ理由は次のとおりです。
 
-- P4 はそのまま packet header 記述用に作られた言語です。`header` block で field layout を、`parser` block で extract / transition select / variable extension headers を表現できます。
-- 公式の P4 コンパイラが構文を検証できます。`make p4c-check` は、同梱のすべての `.p4` を `p4test --parse-only` に通します。CI も、`.p4` や vocab の実装が変わったときに同じ検査を実行します。Kunai 側で P4 の文法を拡張しないかぎり、vocab ファイルは P4-16 として valid なままです。
-- dispatch / variable-trailer / option-walk といった declarative metadata は、const family の命名規約と parser block で表現します。inter-layer dispatch の const には `KUNAI_` 接頭辞を付ける規約です。Field dispatch は `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>` です。NoCheck は `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` です。一方 routing_type や option kind のような value-only const と `<SELF>_MAX_DEPTH` などの構造 const は無印で、`KUNAI_` を dispatch edge 専用のマーカに保ちます。variable trailer は parser block の `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` template で書きます。これは [`dsl-internals.md` §6.5](dsl-internals.md#65-vocab-の-8-つの機構を生成側から見る) の Mechanism 1 に当たります。const と parser block は P4-16 の標準構文で、Kunai は命名規約や template 形状の方を解釈します。
+- P4 はパケットヘッダーを記述するために作られた言語です。`header` ブロックでフィールドのレイアウトを、`parser` ブロックで extract / transition select / 可変長拡張ヘッダーを表現できます。
+- 公式の P4 コンパイラで構文を検証できます。`make p4c-check` は、同梱されているすべての `.p4` を `p4test --parse-only` に通します。CI も `.p4` や vocab の実装が変わったときに同じ検査を実行します。Kunai 側で P4 の文法を拡張しないかぎり、vocab ファイルは P4-16 として有効なままです。
+- dispatch / variable-trailer / option-walk といった宣言的なメタデータは、const family の命名規約と parser ブロックで表現します。inter-layer dispatch の const には `KUNAI_` 接頭辞を付ける規約です。Field dispatch は `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>`、NoCheck は `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` とします。一方、routing_type や option kind のような value-only const と、`<SELF>_MAX_DEPTH` などの構造 const には接頭辞を付けません。接頭辞を付けないことで、`KUNAI_` を dispatch edge 専用のマーカーに保ちます。variable trailer は parser ブロックの `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` template で書きます。これは [`dsl-internals.md` §6.5](dsl-internals.md#65-vocab-の-8-つの機構を生成側から見る) の Mechanism 1 に当たります。const と parser ブロックは P4-16 の標準構文であり、Kunai は命名規約や template の形状を解釈します。
 
 例として、`pkg/kunai/protocols/ipv4.p4` から抜粋します。
 
@@ -72,8 +72,8 @@ parser IPv4Parser(packet_in pkt,
 }
 ```
 
-vocabulary をデータとして持つので、Kunai のコードを編集せずに、`.p4` のファイルを 1 つ置くだけで新しい protocol を追加できます。このリポジトリに protocol を追加するときは、[P4 で新しいプロトコルを追加する Vocab 開発ガイド](dsl-vocab-authoring.md#10-テストとチェックリスト) の手順に従って生成ファイルの更新とテストも実行します。
-同梱の protocol は eth、ipv4、ipv6、tcp、udp、icmp、icmp6、vlan、qinq、cw、mpls、gre、vxlan、geneve、gtp、srv6、esp、pfcp、sctp、arp、nsh、erspan、igmp の 23 個です。
+vocabulary をデータとして持つため、Kunai のコードを編集しなくても、`.p4` ファイルを 1 つ置くだけで新しいプロトコルを追加できます。このリポジトリにプロトコルを追加するときは、[P4 で新しいプロトコルを追加する Vocab 開発ガイド](dsl-vocab-authoring.md#10-テストとチェックリスト) の手順に従って生成ファイルの更新とテストも実行します。
+同梱されているプロトコルは eth、ipv4、ipv6、tcp、udp、icmp、icmp6、vlan、qinq、cw、mpls、gre、vxlan、geneve、gtp、srv6、esp、pfcp、sctp、arp、nsh、erspan、igmp の 23 個です。
 
-親の field を持たない場所では、子の protocol をどう識別するかを子の parser block の `transition select` が自分で検証します。
+親のフィールドを持たない箇所で子プロトコルをどう識別するかは、子の parser ブロックの `transition select` が自ら検証します。
 この仕組みは [層を vocab に束ねて dispatch を選ぶ](dsl-internals.md#33-層を-vocab-に束ねて-dispatch-を選ぶ) と [自己検証](dsl-vocab-authoring.md#62-自己検証) で説明しています。

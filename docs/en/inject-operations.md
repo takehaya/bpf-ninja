@@ -1,7 +1,7 @@
 # Diagnose failures and check the validation and limits
 
 By default, `inject-run` does not stop the loader when a rewrite fails.
-This page explains how to find out why a hook is missing, which flags choose the behavior on failure, how rewrites are checked, and what the limits are.
+This page explains how to find out why a hook is missing, which flags set the behavior on failure, how rewrites are checked, and what the limits are.
 
 | Goal | Section |
 |---|---|
@@ -27,8 +27,8 @@ That is failing open.
 
 - When no rewrite loads, `inject-run` retries the original syscall with its original arguments. It does the same when the checker cannot read, decode or validate the instructions.
 - It does not retry with another hook form. The only other rewrites it tries are the one after the [jump sequence limit](#retry-at-the-jump-sequence-limit) and those [with fewer sites](#retry-a-refused-rewrite-with-fewer-sites).
-- A stream the checker cannot be applied to loads without the check by default. See [Scope of the load-stream check](#scope-of-the-load-stream-check).
-- A rule that names its site with `map` has loads that are refused with `EPERM` even by default. [Fall back or refuse with EPERM](#fall-back-or-refuse-with-eperm) gives the conditions.
+- By default, a stream to which the checker cannot be applied loads without the check. See [Scope of the load-stream check](#scope-of-the-load-stream-check).
+- Under a rule that names its site with `map`, a load can be refused with `EPERM` even by default. [Fall back or refuse with EPERM](#fall-back-or-refuse-with-eperm) gives the conditions.
 - The loader's verifier log buffer can still hold the log of the attempted load.
 - A target that exits successfully has not necessarily been injected; check the diagnostic or the hooks file.
 
@@ -52,12 +52,12 @@ bpf-ninja inject-run --fail-closed --config rules.json --hooks-json hooks.json -
 ### Exit status and interruption
 
 - The exit status is the target's, or 128 plus the signal number if a signal killed the target. A nonzero status also prints `target exited with status N`.
-- `inject-run` itself exits with status 1 and an `error: ...` line when its configuration is invalid, when it fails, when SIGINT or SIGTERM stops it, or when writing the hooks or lookups file fails although the target succeeded.
+- `inject-run` itself exits with status 1 and an `error: ...` line when its configuration is invalid, when it fails, when SIGINT or SIGTERM stops it, or when writing the hooks or lookups file fails even though the target succeeded.
 - The target inherits stdin, stdout and stderr. `inject-run` writes its diagnostics to stderr, prefixed with `inject-run:`.
 - An invalid configuration fails before the target starts.
 - A broken ptrace stop sequence, a failed register restore or a failed cleanup of the scratch area is fatal, and `inject-run` kills and reaps the target.
 - SIGINT or SIGTERM sent to `inject-run` kills the target instead of being forwarded to it.
-- If the tracing thread dies, the kernel kills the target. This comes from `PTRACE_O_EXITKILL`.
+- If the tracing thread dies, the kernel kills the target. This is the effect of `PTRACE_O_EXITKILL`.
 
 ## Read the diagnostics on stderr
 
@@ -81,9 +81,9 @@ The checks and the retries print these lines:
 
 | Diagnostic | Meaning |
 |---|---|
-| `program "P": checker not applicable: REASON; load not validated` | The checker cannot pair this stream. By default the substituted load proceeds without the check. `--fail-closed` returns `EPERM`. With `--validate-regions`, the load ends as after a checker rejection |
+| `program "P": checker not applicable: REASON; load not validated` | The checker cannot pair this stream. By default the substituted load proceeds without the check. `--fail-closed` returns `EPERM`. With `--validate-regions`, the load ends as it does after a checker rejection |
 | `program "P": injection skipped: checker rejected the transform: ERR; probe was not installed; attempted ...` | The stream could not be read or decoded, or the checker rejected it. By default the original program is loaded instead. `--fail-closed` returns `EPERM` |
-| `program "P": injection skipped: region validator rejected the transform: ERR; probe was not installed; attempted ...` | The region validator did not validate the rewrite, failed or timed out, the checker could not be applied to the rewrite, or the instructions in the tracee changed while they were validated. ERR names the failed stage, or the window with its rule and reason, or the other cause. The load ends as after a checker rejection |
+| `program "P": injection skipped: region validator rejected the transform: ERR; probe was not installed; attempted ...` | The region validator did not validate the rewrite, failed or timed out, the checker could not be applied to the rewrite, or the instructions in the tracee changed while they were being validated. ERR names the failed stage, or the window with its rule and reason, or the other cause. The load ends as it does after a checker rejection |
 | `program "P": stack depth unavailable: ERR` | The stack audit failed. The load ends as [Fall back or refuse with EPERM](#fall-back-or-refuse-with-eperm) describes |
 | `program "P": ...: verifier jump sequence limit: ...; retrying with lookup misses first` | The verifier refused the rewritten program with `The sequence of N jumps is too complex`. See [Retry at the jump sequence limit](#retry-at-the-jump-sequence-limit) |
 | `program "P": ERR with the loader's verifier log; trying the rewrite with a log of its own` | The kernel answered `ENOSPC` to the rewritten program while it wrote the loader's verifier log, which it also does when only the log does not fit. `inject-run` loads the rewrite once more with a log of its own to tell the two apart |
@@ -119,7 +119,7 @@ When no rewrite loads, or the load cannot be rewritten at all, the original prog
 The loader's other programs are still matched against the rules.
 With `--fail-closed`, every such load is refused with `EPERM`.
 
-Even without `--fail-closed`, a rule that names its site with `map` refuses a load with `EPERM` when the kernel cannot give the [stack audit](inject-reference.md#stack-floor). This also holds when `all_matches` or `site_pcs` widens the rule to several sites.
+Under a rule that names its site with `map`, a load for which the kernel cannot give the [stack audit](inject-reference.md#stack-floor) is refused with `EPERM`, even without `--fail-closed`. This also holds when `all_matches` or `site_pcs` widens the rule to several sites.
 These are the cases:
 
 - The program is offloaded.
@@ -164,12 +164,12 @@ The verifier keeps at most 8192 branches pending on one path.
 The rewrite tests each lookup's result before its hooks.
 That test keeps one more branch pending until the verifier returns to it.
 
-- In the default layout, the hit follows the test and the miss waits. This costs nothing where the program goes on after a miss, but where the program goes on after a hit, it leaves one more pending branch per site and per loop iteration.
+- In the default layout, the hit follows the test and the miss waits. This costs nothing where the program continues after a miss, but where the program continues after a hit, it leaves one more pending branch per site and per loop iteration.
 - A program close to the limit then fails with `The sequence of 8193 jumps is too complex`. LoxiLB's `tc_packet_func_fw` is an example.
 
 When the rewritten load of a program with hit or `any` lookup hooks fails, `inject-run` retries like this:
 
-1. It loads the program once more with a verifier log of its own, without touching the loader's log, to read why.
+1. It loads the program once more with a verifier log of its own, without touching the loader's log, to find out why.
 2. If the reason is this limit, it rewrites the program with every lookup's miss following the test and the hit waiting, and loads that. The loader's log buffer then holds that load's log.
 3. If the second layout fails as well, the load is [retried with fewer sites](#retry-a-refused-rewrite-with-fewer-sites), as any refused rewrite is.
 
@@ -187,10 +187,10 @@ The steps are:
 
 1. The candidates for dropping are the sites that the refused rewrite hooked. A lookup that the rule selects explicitly with `map` is not a candidate, nor is the dispatch entry. The entry hook is never dropped.
 2. The candidates are ordered as lookups, then the other map calls, tail calls, callees with a typed row in the table, the result-only hooks of helpers, and the result-only hooks of kernel functions. Among result-only hooks, scalar ones come before pointer ones. Within each kind, the order is by pc.
-3. First the rewrite without any of the candidates is loaded. This is the base. If the kernel refuses the base, the original program loads, or under `--fail-closed` the load fails with `EPERM`.
+3. First, `inject-run` loads the rewrite without any of the candidates. This is the base. If the kernel refuses the base, the original program loads, or under `--fail-closed` the load fails with `EPERM`.
 4. When the base hooks nothing, the base is the original program itself. That is the case for a rule without `entry` and without a `map` lookup. Such a base is not loaded and does not count against the budget, and the search starts from it.
 5. By bisection, the search keeps the longest prefix of the candidates that loads together with the sites kept so far, and drops the next site. It then tries the other sites of that site's hook together, then each alone, and then the kept sites plus the rest. It repeats until no candidate is left.
-6. Finally, the last rewrite that a trial accepted is loaded exactly as it was tried: the same sites, instructions and metadata, never a combination that no trial loaded. If the kernel still refuses it, the original program loads, or under `--fail-closed` the load fails with `EPERM`.
+6. Finally, `inject-run` loads the last rewrite that a trial accepted, exactly as it was tried: the same sites, instructions and metadata, never a combination that no trial loaded. If the kernel still refuses it, the original program loads, or under `--fail-closed` the load fails with `EPERM`.
 
 Dropped sites and the budget work like this:
 
@@ -198,8 +198,8 @@ Dropped sites and the budget work like this:
 - A trial whose rewrite the transform itself refuses counts as refused. Passing the kernel's limit of 256 functions is an example.
 - Every trial, and the repeated load of the [jump sequence limit](#retry-at-the-jump-sequence-limit) section, count against a budget of 24 verifications per program load. The load of the miss-first rewrite and the final load of the kept rewrite do not, so a refused load takes at most 26 verifications after the first rewrite.
 - When the budget is used up, the sites not kept by then are dropped with `load: not kept: the budget of 24 trial loads was used up`.
-- A trial that fails other than by the kernel's refusal ends the retry, even when an earlier trial passed. The original program loads, or under `--fail-closed` the load fails with `EPERM`. The load-time checker refusing a trial's rewrite is an example.
-- stderr names the number of requested sites, the number of kept sites, and each dropped site with its reason. The hooks file lists the dropped sites in `skipped`.
+- A trial that fails for any reason other than the kernel's refusal ends the retry, even when an earlier trial passed. The original program loads, or under `--fail-closed` the load fails with `EPERM`. The load-time checker refusing a trial's rewrite is an example.
+- stderr reports the number of requested sites, the number of kept sites, and each dropped site with its reason. The hooks file lists the dropped sites in `skipped`.
 
 When the loader asked for a verifier log and the rewrite failed with `ENOSPC`, the handling changes.
 The kernel may have returned that errno in place of the verifier's refusal.
@@ -212,7 +212,7 @@ The kernel may have returned that errno in place of the verifier's refusal.
 ## Scope of the load-stream check
 
 `inject-run` checks the substituted instruction stream right before `BPF_PROG_LOAD`.
-No option is needed to enable this check.
+This check needs no option.
 
 - `inject-run` labels the original decoded instructions, derives the hook ranges and the plan-based site targets after the transformation, and marshals the result into instructions.
 - After it allocates the substituted `bpf_attr` and instruction buffer in the tracee, it reads back the exact byte range that `attr.insns` and `insn_cnt` name.
@@ -243,15 +243,15 @@ A program with an indirect jump (`BPF_JA|BPF_X`) is not rewritten.
 ## Check rewrites with the region validator
 
 `--validate-regions` adds a second check to each rewrite that the load-stream check accepted.
-The check is done by the region validator of [`tools/regionval`](../../tools/regionval/README.md), which the `bpf-ninja` binary contains as `bpf-ninja regionval`.
-For each window of inserted instructions, the validator decides whether it keeps the original program's behavior, and whether the hooks at map lookups get the lookup's key and value.
+The region validator of [`tools/regionval`](../../tools/regionval/README.md) runs this check, and the `bpf-ninja` binary contains it as `bpf-ninja regionval`.
+For each window of inserted instructions, the validator decides whether the window keeps the original program's behavior, and whether the hooks at map lookups get the lookup's key and value.
 
 A validation runs like this:
 
 - Right before the rewrite is loaded, `inject-run` writes a capture file into a new private temporary directory. The file holds the original and the rewritten instructions it checked, both programs' function records, the rewrite's BTF, the stack floors the rewrite used, and the instruction correspondence.
 - It runs the running `bpf-ninja` image, `/proc/self/exe`, with the arguments `regionval --no-async-preempt-off FILE`, and then removes the directory.
 - Only the user that `inject-run` runs as can read and write that directory.
-- A `bpf-ninja` file replaced during the run does not change the validator.
+- Replacing the `bpf-ninja` file during the run does not change the validator.
 - The validator shares no code with the rewriter or the checker.
 - After the validator returns, `inject-run` reads the instructions from the tracee again and rejects the rewrite if they changed. A thread of the loader can still change them after that read, and the function and line records are not read again.
 
@@ -259,9 +259,9 @@ The results are:
 
 - A validated rewrite loads, and stderr shows `region validator validated windows=N time=Tus` after the checker line.
 - A rewrite the validator does not validate ends the load as a checker rejection does: the original program loads, or under `--fail-closed` the load is refused with `EPERM`. The same holds when the validator exits with an error, prints something other than its result, or runs longer than 5 seconds. The hooks file lists the load in `refused` with the cause `checker`.
-- The validator is sound but not complete: it may not validate a correct rewrite, for example one whose inserted code it cannot split into windows. Such a load falls back to the original program as well.
-- Only the rewrite sent to the kernel is validated, also after the [jump sequence limit](#retry-at-the-jump-sequence-limit) retry and the [retry with fewer sites](#retry-a-refused-rewrite-with-fewer-sites). Trial loads are not validated.
-- A rewrite the checker cannot be applied to, that is one with `callx`, cannot be validated, so it ends as a checker rejection does.
+- The validator is sound but not complete: it can fail to validate a correct rewrite, for example one whose inserted code it cannot split into windows. Such a load falls back to the original program as well.
+- Only the rewrite sent to the kernel is validated, including after the [jump sequence limit](#retry-at-the-jump-sequence-limit) retry and the [retry with fewer sites](#retry-a-refused-rewrite-with-fewer-sites). Trial loads are not validated.
+- A rewrite to which the checker cannot be applied, that is, one with `callx`, cannot be validated, so it ends as a checker rejection does.
 
 Each validated load costs one validator run.
 The time grows with the number of windows.
@@ -271,9 +271,9 @@ On saved rewrites with up to 149 windows, the validation itself took at most abo
 ## Choose how the target stops on syscalls
 
 By default, `inject-run` installs a seccomp filter in the target.
-It installs it when the target's first syscall returns; `execve`, `execveat` and `rt_sigreturn` do not count as the first syscall.
+It installs the filter when the target's first syscall returns; `execve`, `execveat` and `rt_sigreturn` do not count as the first syscall.
 
-- With the filter, the target stops only on native `bpf(2)` calls with `BPF_PROG_LOAD` or `BPF_BTF_LOAD`, also when the command carries the `BPF_COMMON_ATTRS` flag of Linux 7.3.
+- With the filter, the target stops only on native `bpf(2)` calls with `BPF_PROG_LOAD` or `BPF_BTF_LOAD`, including when the command carries the `BPF_COMMON_ATTRS` flag of Linux 7.3.
 - Other `bpf(2)` commands, such as map operations, and every other syscall run without a stop.
 - With `--stop-every-syscall`, or where the filter cannot be used, every thread of the target stops at the entry and exit of every syscall instead.
 - Each of those stops costs the target about 12 to 14 µs. A target that makes many syscalls, such as one that updates maps in a loop, runs much slower.
@@ -283,7 +283,7 @@ When the filter is in place, `inject-run` logs `inject-run: stopping only on bpf
 In these cases it stops on every syscall instead, and logs `inject-run: stopping on every syscall: REASON`:
 
 - The target already runs under seccomp: `Seccomp` in `/proc/PID/status` is not 0. A filter inherited from a container runtime or a systemd unit could kill or refuse the call that adds the filter.
-- `seccomp(2)` refuses the filter, for example with `EACCES` because the target lacks `CAP_SYS_ADMIN` (`inject-run` never sets `no_new_privs`), or with `EINVAL` or `ENOSYS` on a kernel without seccomp filter support.
+- `seccomp(2)` refuses the filter, for example with `EACCES` because the target lacks `CAP_SYS_ADMIN` and `inject-run` never sets `no_new_privs`, or with `EINVAL` or `ENOSYS` on a kernel without seccomp filter support.
 - The target's seccomp mode cannot be read from `/proc/PID/status`.
 - The target's first syscall comes from a process that is not native x86-64, or from a process that has more than one thread.
 
@@ -291,13 +291,13 @@ The filter is never removed, and child processes inherit it.
 A `SECCOMP_RET_TRACE` with no tracer fails `bpf(2)` with `ENOSYS`.
 The filter mode therefore behaves like this:
 
-- `inject-run` traces every child process until it exits, without instrumenting it, also after the target has exited.
+- `inject-run` traces every child process until it exits, without instrumenting it, even after the target has exited.
 - `inject-run` returns when the last child process exits, with the target's status, as `strace -f` does.
 - If child processes are still running when the target exits, it logs `inject-run: target exited with status N; waiting for M child processes (PIDs ...); interrupt to kill them`.
 - A loader that leaves a daemon behind therefore keeps `inject-run` waiting. Use `--stop-every-syscall` to let the daemon outlive `inject-run`.
 - A child created with `clone(CLONE_UNTRACED)` is not traced. It carries the filter without a tracer, so its program and BTF loads fail with `ENOSYS`, and so do those of anything it executes.
 
-What differs for the target:
+The two modes differ for the target as follows:
 
 | | Filter (default) | Every syscall |
 |---|---|---|
@@ -337,11 +337,11 @@ The premise in detail:
 - The program does not store pointers to its own code or stack into a map, the packet or an output record. Such pointers are the address of a subprogram, obtained with `ld_imm64` of a function, and, in a subprogram, the distance from its frame to a caller's frame. The reserved slots change that distance. Both need `CAP_PERFMON`.
 - The stack slots the tool reserves lie below every access the original program makes. The stack audit checks this before every rewrite.
 - The same inputs and state include concurrent updates by other programs and by user space, and the random number stream. Time is not part of them: the clock helpers stay callable and may return other values.
-- The verifier treats both programs alike where it rewrites calls, that is fast-call patterns and hidden arguments.
+- The verifier treats both programs alike where it rewrites calls, that is, fast-call patterns and hidden arguments.
 - Every kernel function the program calls has been checked against the premise. The checked ones are `bpf_xdp_ct_lookup`, `bpf_skb_ct_lookup` and `bpf_ct_release`, in vmlinux and in the `nf_conntrack` module. A review record is keyed by the function's name and by the kernel BTF that defines it: vmlinux, or the module whose BTF the load passes, under the name the kernel gives that module. A call counts as checked only when both match. This establishes which BTF definition the call names, not which code runs: the kernel checks the call against that BTF, then finds the function's address by its global name among vmlinux and the loaded modules. So the premise also assumes that no other loaded module defines a symbol of that name.
 - The XDP receive-metadata functions are not checked, because the verifier substitutes the driver's own function for them, and a driver's function can run other code. `inject-run` does not name the driver.
 
-A load outside the premise shows up in two fields of the [hooks file](inject-reference.md#hooks-file), and in one log line each.
+A load outside the premise appears in two fields of the [hooks file](inject-reference.md#hooks-file), each with its own log line.
 
 | Field | Log line | Meaning |
 |---|---|---|
@@ -381,8 +381,8 @@ These limits apply to the programs that can be rewritten:
 
 These limits apply to rules and selectors:
 
-- A function-name selector uses the BTF that `inject-run` saw the loader load. It may not match when the BTF fd was duplicated, inherited, passed in from outside, or evicted from the 64 MiB cache. Use the kernel program name then.
-- A rule's `sites` is bound to one listing fingerprint. Narrow a program that is loaded in several builds under one name by names, not by sites.
+- A function-name selector uses the BTF that `inject-run` saw the loader load. It may not match when the BTF fd was duplicated, inherited, passed in from outside, or evicted from the 64 MiB cache. In that case, use the kernel program name.
+- A rule's `sites` is bound to one listing fingerprint. When a program is loaded in several builds under one name, narrow it by names, not by sites.
 - Source calls that the compiler merged into one instruction are one site.
 
 These limits apply to where hooks can go:
@@ -393,11 +393,11 @@ These limits apply to where hooks can go:
 - Other callbacks, and sites that cannot be proved, are skipped.
 - A static function that holds no context gets one passed down from the entry. On entry it stores the context into its own context slot. The value it stores is its own proved context parameter, or an argument register. In the second case, the function must never read that register before writing it. Every direct call to the function must first load that register from the caller's context slot, which is the entry's or that of another such function.
 - Such a site reports a `ctx_source` such as `pass:r5@120,saved-r1@40`: the register and decoded start index of the site's function and of each function above it. `saved-` marks a function that saves its own parameter.
-- The kernel does not check the context that a generated static hook receives. These proofs and the checker are what stand behind it.
+- The kernel does not check the context that a generated static hook receives. That context rests on these proofs and the checker.
 
 These limits apply to call hooks:
 
-- Some calls are never hooked, and each is listed with its reason. The callees of [Check which names you can use](inject-call-and-capture.md#check-which-names-you-can-use) are out because inserted code would change what they report or the verifier treats them specially. A call right before or after another call, and a call at the start of its function, are out because the validators could not tell inserted code from the original. A kernel-function call that cannot be named through the kernel or module BTF, and a tail call that succeeds, which does not return, are out as well.
+- Some calls are never hooked, and each is listed with its reason. The callees of [Check which names you can use](inject-call-and-capture.md#check-which-names-you-can-use) are excluded because inserted code would change what they report or the verifier treats them specially. A call right before or after another call, and a call at the start of its function, are excluded because the validators could not tell inserted code from the original. A kernel-function call that cannot be named through the kernel or module BTF, and a tail call that succeeds, which does not return, are excluded as well.
 - A result-only call hook sees no arguments. Arguments are captured only for the callees with a row in the table.
 - Its pointer result is seen only as NULL or not NULL. When the hook has a `ret_type`, a capture reads the fields its condition names through it. The pointer itself is never recorded.
 - A kernel function's result narrower than 8 bytes fills only the low `ret_size` bytes of `ret`. An 8-byte result compares unsigned.

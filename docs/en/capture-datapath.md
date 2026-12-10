@@ -1,13 +1,13 @@
 # Follow the capture data path from the kernel hook to the output file
 
-This page describes, stage by stage, the code that runs from the moment a kernel hook selects a packet until the packet is written to an output file.
-Developers who change the capture path use it to find what each stage does and where its code is.
+This page walks through the code that runs from the moment a kernel hook selects a packet until that packet is written to an output file, one stage at a time.
+It is for developers who change the capture path and need to find what each stage does and where its code lives.
 For the user-facing operation, see the [capture guide](cli/capture.md) and the [output guide](cli/output.md); for a map of the whole code base, see the [architecture overview](architecture/README.md).
 
 ## The overall flow
 
 A packet passes through five stages in order.
-Figure [-@fig:capture-datapath-stages] shows the path from the hook to the output, with the number of each stage.
+Figure [-@fig:capture-datapath-stages] shows the path from the hook to the output, with each stage numbered.
 
 ![The five stages a packet passes through from the hook to the output](../figures/svg/capture-datapath-stages.svg){#fig:capture-datapath-stages width=150mm}
 
@@ -24,14 +24,14 @@ On a function, fentry and fexit observers run; on a netdev, an XDP program runs.
 Stage 5 also has paths for `--split-by-tag` and `--null-output`; the table in [Write the output in stage 5](#write-the-output-in-stage-5) lists them.
 
 For a single-mode capture, stages 1 and 2 are a single BPF program that runs in the kernel.
-`pkg/kunai` generates only the instructions of the stage 1 expression.
+`pkg/kunai` generates only the instructions for the stage 1 expression.
 `internal/program` adds the context reads, the set lookups and the stage 2 writes around them.
 Stage 3 is a BPF map, and stages 4 and 5 run in user space.
 
 In the code, a capture that decides at both entry and exit is called a gated capture.
 A gated capture splits stages 1 and 2 into two programs, one for fentry and one for fexit.
 
-The following table lists, for each mechanism, where its code is and which section of this page covers it.
+The following table maps each mechanism to its code and to the section of this page that covers it.
 
 | Mechanism | Code | Section |
 |---|---|---|
@@ -61,8 +61,8 @@ This section shows the order of calls that turns the CLI arguments into BPF prog
 A tracing capture starts in `observerRun.capture`.
 This function builds one `program.Stage` per `--mode` with `captureStages` and calls the loader that `captureLoadProbe` selects.
 The loader is `program.LoadMultiPointRecord` or `program.LoadMultiPointRecordFollow`.
-The second one is selected for captures that follow reloaded programs, and reserves a snapshot key for followers.
-`--mode xdp` calls `program.LoadXDPNative` from `runXDPNative`.
+The second is selected for captures that follow reloaded programs and reserves a snapshot key for followers.
+With `--mode xdp`, `runXDPNative` calls `program.LoadXDPNative`.
 Every path passes the resulting `*program.Probe` to `runCaptureLoop`.
 
 Both loaders call `loadMultiPointRecord`, which works in this order:
@@ -74,7 +74,7 @@ Both loaders call `loadMultiPointRecord`, which works in this order:
 5. `createGatedHold`, `createScratch`, `createRecordSnapshot` and `createSetGate` create only the helper maps that are needed.
 6. `attachTargets` calls `attachTarget` for each target. For each stage, `attachTarget` builds the instructions with `attachPlan.observerInsns`, then loads and attaches them with `tryAttachTracingProbe`.
 
-`observerInsns` selects the builder as the following table shows.
+`observerInsns` selects the builder according to the following table.
 
 | Condition | Builder |
 |---|---|
@@ -85,11 +85,12 @@ Both loaders call `loadMultiPointRecord`, which works in this order:
 
 `buildTracingInsnsForHook` calls `buildRecordingInsns` with a nil record layout.
 Every single-stage instruction sequence therefore comes from `buildRecordingInsns`.
-The filter and the maps are shared by all targets; only the instructions are built per target.
-What changes per target is the argument offsets, the way the context of a static function is read, and the position of the fexit return value.
+All targets share the filter and the maps; only the instructions are built per target.
+The per-target differences are the argument offsets, the way the context of a static function is read, and the position of the fexit return value.
 
 Before loading, `tryAttachTracingProbe` checks the helper calls in the instructions with `checkObserverHelpers`.
-An observer may call only the helpers on that function's list, so a change that uses a new helper must also update the list. [Helpers that generated observers may call](observer-helpers.md) gives the list and what the check covers.
+An observer may call only the helpers on that function's list, so a change that uses a new helper must also update the list.
+[Helpers that generated observers may call](observer-helpers.md) gives the list and what the check covers.
 The program names are `bpf_ninja_entry` and `bpf_ninja_exit`.
 
 When `attachTarget` returns a target with a reason, that target is skipped and the capture continues with the others.
@@ -112,7 +113,7 @@ A capture creates the following maps.
 | `ninja_hold_stop` | `Array` | `createGatedHold` | A flag that tells fentry to stop writing holds. |
 
 All tracing instruction sequences share the following register convention.
-It is defined as the contract of `hook.Hook.PacketPrologue`.
+The contract of `hook.Hook.PacketPrologue` defines it.
 
 | Register | Content |
 |---|---|
@@ -121,7 +122,7 @@ It is defined as the contract of `hook.Hook.PacketPrologue`.
 | R8 | `orig_len`. In XDP native mode, `data_end`. |
 | R9 | Length of the readable packet. For hooks that see an `sk_buff`, the length of the linear head. |
 
-The named stack slots are listed below.
+The following table lists the named stack slots.
 Some slots reuse the same offset at different times; before you change one, check the live ranges in the eBPF program generation comment of `program.go`.
 
 | Constant | Offset | Purpose |
@@ -165,12 +166,12 @@ The following table shows how the four hooks differ.
 | `cgroup-skb` | `CGroupSKB` | `struct sk_buff *` | Same as tc | The `sk_buff` pointer | `LinkTypeRaw` |
 | `netfilter` | `Netfilter` | `struct bpf_nf_ctx *` | Reads `ctx->skb`, then the same as tc | The `ctx->skb` pointer | `LinkTypeRaw` |
 
-The `xdp_buff` offsets are written directly into the instructions.
+The instructions hard-code the `xdp_buff` offsets.
 The `sk_buff` and `bpf_nf_ctx` offsets change between kernel versions, so they are read from the kernel BTF at run time.
 `SkBuffPacketOffsets` in [skbuff_btf.go](../../internal/hook/skbuff_btf.go) returns `data`, `len` and `data_len`, and `NFCtxSkbOffset` in [netfilter.go](../../internal/hook/netfilter.go) returns `skb`.
-Both keep their results with `sync.Once`.
+Both cache their results with `sync.Once`.
 `skBuffVlanOffsets` finds the VLAN members.
-`findMember` walks anonymous unions and structs, and on kernels that have the `vlan_present` bit it records its position too.
+`findMember` walks anonymous unions and structs, and on kernels that have the `vlan_present` bit it also records that bit's position.
 
 For hooks that see an `sk_buff`, R9 is the length of the linear head, `len - data_len`.
 Bytes in frags are not captured, but they count toward the length because R8, `orig_len`, holds `len`.
@@ -187,20 +188,20 @@ A mix of different hooks fails with `mixed target hooks`.
 `attach.Target.EffectiveHookType` returns the hook type of a target.
 
 `--mode xdp` does not use the registry's prologue.
-`loadXDPPacketPointers` reads `data` and `data_end` from `xdp_md` and uses the values that the verifier treats as packet pointers as they are.
-For the output settings it uses the hook returned by `hook.ByName(hook.KindXDP)`.
+`loadXDPPacketPointers` reads `data` and `data_end` from `xdp_md` and uses those values, which the verifier treats as packet pointers, unchanged.
+For the output settings, it uses the hook that `hook.ByName(hook.KindXDP)` returns.
 
 ## Read the context of a static function with helpers
 
 When you attach to a static function, the kernel may discard the function's prototype and treat `args[0]` as a scalar.
-The mechanism in this section then reads the context with `bpf_probe_read_kernel` and separately checks that the value it reads is the context.
+The mechanism in this section then reads the context with `bpf_probe_read_kernel` and checks separately that the value it reads is the context.
 
 `Probe.staticTarget` checks whether the BTF linkage of the target function is `btf.StaticFunc`.
-If it is static, `staticNeedsProbeRead` loads, without attaching it, a small tracing program that contains only the hook's `PacketPrologue`.
+If it is, `staticNeedsProbeRead` loads a small tracing program that contains only the hook's `PacketPrologue`, without attaching it.
 If the verifier log contains `R6 invalid mem access 'scalar'`, direct reads are not possible.
 This decision is made per target, not per kernel version.
 
-For a target that cannot be read directly, `staticProbeReadHook` makes a copy of the hook and replaces its prologue and identity.
+For a target that cannot be read directly, `staticProbeReadHook` copies the hook and replaces its prologue and identity.
 
 | Hook | Replacement function | How it reads |
 |---|---|---|
@@ -225,16 +226,16 @@ Reading some other pointer as the context would write unrelated kernel memory ou
 It keeps a state for each of R0 to R9 and for each 8-byte stack slot from fp-8 to fp-512.
 For the entry function and global functions, it starts from the context argument in BTF.
 A static function is proven only if all its direct callers are proven and, at each call, the register of the context argument holds the context.
-Arguments passed on the stack, indirect jumps, calls that do not reach the start of a function, and control flow that leaves the function stop the proof.
+The proof stops at arguments passed on the stack, indirect jumps, calls that do not reach the start of a function, and control flow that leaves the function.
 
 For `Generated` targets, which are hooks that `inject-run` generated, `skipGeneratedCtxProof` skips this proof.
-It then leaves one diagnostic whose reason is `attach.TargetStaticCtxUnchecked`.
+It then leaves one diagnostic with the reason `attach.TargetStaticCtxUnchecked`.
 A target whose proof or check fails gets the reason `attach.TargetStaticCtxRefused`, and only that target is skipped.
 
 ## Evaluate the filter in stage 1
 
 Stage 1 decides whether to write the packet.
-For every condition, a mismatch jumps to the `exit` label and ends the program without writing anything.
+A mismatch on any condition jumps to the `exit` label and ends the program without writing anything.
 
 `buildFilterGate` places the hook's `PacketPrologue`.
 At fexit, `loadSavedReturn` then copies the return value to `savedReturnSlot`.
@@ -248,8 +249,8 @@ After that, `buildFilterBody` emits instructions in this order:
 6. `emitPktSetLookups` looks up the sets with the values that the expression wrote into the key buffer.
 
 A tracing program cannot read packet memory as a scalar, so `runFilter` copies the head of the packet into the value of the scratch map with `bpf_probe_read_kernel`.
-The length it copies is the smaller of R9 and `scanLen`.
-`filterScanLen` decides `scanLen`.
+The copy length is the smaller of R9 and `scanLen`.
+`filterScanLen` sets `scanLen`.
 It uses `codegen.Output.Capture.FilterMinPrefix` when that value is between 1 and `scratchBufSize`, and `scratchBufSize` otherwise.
 `--observer-prefetch` sets `ObserverPrefetch` and makes the program always read `scratchBufSize` bytes.
 
@@ -264,7 +265,7 @@ At fexit it puts `savedReturnFetcher` into `ActionFetcher`, so `action` in an ex
 
 `fexitPrototypeOffset` finds the position of the fexit return value from the BTF prototype.
 The function must take 1 to 5 integer or pointer arguments, the first of which is a pointer, and return a 32-bit integer.
-The return value sits in the tracing argument array at the offset of the number of arguments times 8.
+The return value sits in the tracing argument array at an offset of 8 times the number of arguments.
 
 `--tc-vlan-reinsert` sets `TCVlanReinsert`.
 The expression is then compiled against the frame as it is on the wire, and `wireFrameCopy` builds a copy in scratch with the 4-byte VLAN tag inserted after the MAC addresses.
@@ -281,14 +282,14 @@ There are two ways to build the key, depending on where the values come from.
 
 - The key buffer is 64 bytes starting at `setKeyBase`; its size is `setmap.MaxKeySize`. This area is used only before `runFilter`.
 - For a set where `keyHasGaps` is true, some padding is not covered by any field, so the buffer is cleared first.
-- Integer arguments are read with `emitIntArgLoad`, and members behind pointers with `emitArgMemberLoad`. The latter gets the pointer with `bpf_get_func_arg` and reads the member with `bpf_probe_read_kernel`.
+- `emitIntArgLoad` reads integer arguments, and `emitArgMemberLoad` reads members behind pointers. The latter gets the pointer with `bpf_get_func_arg` and reads the member with `bpf_probe_read_kernel`.
 - Each value is written to `setKeyBase + FieldOff` with a width of `FieldSize`.
 
 `pktSetSlots` in [setslots.go](../../internal/program/setslots.go) handles keys built from the packet.
 This type implements `codegen.SetSlotResolver` and gives kunai only stack offsets.
 
 - When kunai compiles `layer[field in @NAME]` in the DSL, it calls `SlotFor`.
-- `SlotFor` allocates a key buffer the first time it sees a set. It allocates downward from `pktSetKeyTop`, -24, aligned to the alignment that `keyAlign` returns.
+- `SlotFor` allocates a key buffer the first time it sees a set. It allocates downward from `pktSetKeyTop`, -24, at the alignment that `keyAlign` returns.
 - The lower bound of the area is `pktSetKeyFloor`, -40, so the keys of all sets together can take at most 16 bytes. Beyond that, `allocErr` returns an error.
 - A scalar set has a key of one field, so it matches even when the DSL field name differs from the key's field name.
 - The instructions of the expression write the extracted field at that offset. After the expression, `emitPktSetLookups` looks up each set in the order of `referencedSets`.
@@ -299,9 +300,9 @@ On both paths, `emitSetLookup` does the lookup itself:
 2. For a set whose value has a state field, an entry with a nonzero state counts as a mismatch. 0 is `setmap.StateActive`.
 3. It reads the tag from offset 0 of the value and writes it to `tagSlot`. It reads 1, 2, 4 or 8 bytes; for a value of any other width it writes 0.
 
-Several lookups are joined with AND.
+Multiple lookups are combined with AND.
 Every matching lookup overwrites `tagSlot`, so the tag of the last lookup that ran remains.
-The order is: the argument sets in the order of `TargetFilters.Sets`, then the packet sets in the order they appear in the expression.
+The argument sets run first, in the order of `TargetFilters.Sets`, then the packet sets in the order they appear in the expression.
 
 The tag reaches the metadata by this path:
 
@@ -318,13 +319,13 @@ In user space, `--split-by-tag` uses this value to choose the output file.
 
 Stage 2 writes a packet that passed the filter to the ring as one record.
 `captureWithRecord` builds this epilogue for tracing, and `captureXDPNative` for `--mode xdp`.
-`captureWithRingbuf` is a call to `captureWithRecord` without a record block.
+`captureWithRingbuf` calls `captureWithRecord` without a record block.
 
 The epilogue runs in this order:
 
 1. It takes the time with `bpf_ktime_get_ns` and saves it on the stack. In XDP native mode, when `--rx-hwts` has resolved `HWTimestampKfuncID`, it calls `bpf_xdp_metadata_rx_timestamp` first and goes on to `bpf_ktime_get_ns` only when that returns nonzero.
 2. It takes the CPU number with `bpf_get_smp_processor_id`, and `emitShardedRBReserve` looks up the inner ring in the outer map with that number.
-3. `emitWakeFlag` decides the flag to pass to submit.
+3. `emitWakeFlag` chooses the flag to pass to submit.
 4. `bpf_ringbuf_reserve` reserves space of a fixed length: the sum of `metadataSize`, the size of the record block, and `maxCapLen`.
 5. For a `--record` capture, `emitRecordBlock` writes the record block.
 6. It writes each field of the metadata.
@@ -333,7 +334,7 @@ The epilogue runs in this order:
 
 The reserve length is passed as an immediate.
 The `caplen` field of the metadata carries the length that was copied.
-Reserve and submit are used because they avoid the internal memcpy that `bpf_ringbuf_output` does.
+The epilogue uses reserve and submit instead of `bpf_ringbuf_output` to avoid the internal memcpy that `bpf_ringbuf_output` does.
 
 `maxCapLen` is `codegen.Output.Capture.MaxCapLen`.
 If the DSL has a `capture` clause, it is that length; otherwise it is 0 and `DefaultCapLen`, 1500, is used.
@@ -345,7 +346,7 @@ For the entry of a gated capture, `createGatedHold` takes the length from the en
 When this record makes the pending amount cross a multiple of a quarter of the ring, it puts `BPF_RB_FORCE_WAKEUP` in `wakeFlagSlot`; otherwise it puts `BPF_RB_NO_WAKEUP` there.
 `--no-wakeup` sets `capture.NoWakeup`, which skips the query and always passes `BPF_RB_NO_WAKEUP`.
 The flag is never 0.
-With 0, the kernel queues a wakeup every time the reader has caught up.
+With 0, the kernel would queue a wakeup every time the reader caught up.
 
 Failure paths jump to counter labels.
 A NULL from the outer map lookup goes to `rb_lookup_fail`, a NULL from reserve to `rb_fail`, and a failed packet copy to `rb_copy_fail`.
@@ -357,14 +358,14 @@ A `--mode xdp` program returns `XDP_PASS` after writing.
 
 ### Read the RawSample layout
 
-One record in the ring is called a `RawSample`.
+A record in the ring is called a `RawSample`.
 It is defined in [capture.go](../../internal/capture/capture.go), and `ParseRawSample` converts it to a `capture.Packet`.
 
 ```
 RawSample = [ metadata 32 byte ] [ record block ] [ packet (caplen byte) ] [ unused rest ]
 ```
 
-The metadata fields are listed below.
+The following table lists the metadata fields.
 All multi-byte fields are in host byte order, and the reader reads them with `binary.NativeEndian`.
 
 | offset | size | field | Content |
@@ -379,21 +380,21 @@ All multi-byte fields are in host byte order, and the reader reads them with `bi
 | 28 | 4 | `orig_len` | The length of the packet before the snaplen cut. |
 
 - `capture.MetadataSize` and `metadataSize` in `internal/program` are both 32. `TestMetadataSizeMatchesCapture` checks that they agree.
-- Of the reserved space, the producer writes only the metadata, the record block and `caplen` bytes of packet. `ParseRawSample` makes only the `caplen` range into `Packet.Data`.
+- Of the reserved space, the producer writes only the metadata, the record block and `caplen` bytes of packet. `ParseRawSample` turns only the `caplen` range into `Packet.Data`.
 - `ParseRawSample` returns an error for a record that is too short or whose `mode` is greater than 2. The reader counts these as `Malformed`.
 - The entry record of a gated capture is written after the exit decision, so its `action` holds the final return value.
 
 ### Write the decision data into the record block
 
-The record block is space for recording the values of hook arguments and members together with the packet.
+The record block holds the values of hook arguments and members, recorded together with the packet.
 Only records of targets with `--record` enabled have one, and the writer turns it into a pcap-ng comment.
 
 The layout is fixed per target when the probe is loaded.
 `recordRequest.layouts` calls `recordbuild.Build` for each target and builds a `record.Layout`.
 
-- The default of `--record` is `filter`. If you do not give it, only `Generated` targets, which are hooks that `inject-run` generated, record.
+- The default of `--record` is `filter`. Without the flag, only `Generated` targets, which are hooks that `inject-run` generated, record.
 - `buildFilter` lists the `--arg-filter` conditions and the fields of the set keys without duplicates. There can be at most `record.MaxFields`, 32 fields.
-- `buildEntry` records the hook arguments named `site`, `info`, `status`, `ret`, `key`, `arg` and `value`. Keys and values are cut to the number of bytes given by `--record-max`.
+- `buildEntry` records the hook arguments named `site`, `info`, `status`, `ret`, `key`, `arg` and `value`. Keys and values are truncated to the number of bytes given by `--record-max`.
 - A layout whose longest comment exceeds `record.MaxCommentBytes` is not used. With an explicit `--record`, this is an error.
 - Nothing is recorded with `--mode xdp`, `--arg-echo`, a gated capture, `--raw-dump` or `--dump-asm`. `recordRequest.unsupported` refuses an explicit `--record` in these cases.
 
@@ -420,7 +421,7 @@ On the kernel side, `emitRecordBlock` in [record.go](../../internal/program/reco
 - A filter block records exactly the values the filter compared. `emitSnapStore` copies each value to `ninja_<label>_rec` at the moment of the comparison, and `emitRecordBlock` copies it from there into the block. Each field is read once, and both the condition and the set key use that value.
 - An entry block reads the arguments after the reserve. It reads through pointers with `bpf_probe_read_kernel`, collects the bits of the fields it could read in `recordValidSlot`, and writes them to `valid`.
 
-The site id is a number that is meaningful only inside the capture.
+The site id is meaningful only inside the capture.
 It is the target index plus 1, and `checkCaptureShape` limits a capture to 255 targets.
 It is a different value from the pc that `--site` of `inject-run` uses.
 In a recording capture, targets without a layout also write their own site id.
@@ -433,7 +434,7 @@ User space processes the block in this order:
 4. `FastNgWriter.WriteHookPacket` writes that string as the `opt_comment` of the EPB.
 
 In an exit capture, `Config.RecordReturn` is set and the comment starts with `return=0x` followed by the return value in 8 hex digits.
-The comment format is described in [Capturing packets at a generated hook](inject-hook-capture.md).
+[Capturing packets at a generated hook](inject-hook-capture.md) describes the comment format.
 
 ## Decide at both entry and exit
 
@@ -506,18 +507,18 @@ There are four hold counters.
 | `hold_depth_resync` | `statHoldResync` | fentry restarted a stale depth from 0. |
 
 `Probe.residualHolds` counts the holds left after the stop.
-What they mean to the user is described in [Capturing packets that match at entry and exit](cli/gated-capture.md).
+[Capturing packets that match at entry and exit](cli/gated-capture.md) describes what they mean to the user.
 
 ## Split into per-CPU rings in stage 3
 
-There is one ring per CPU slot.
+Each CPU slot has its own ring.
 The BPF program writes only to the shard of the CPU it runs on, and one reader runs per shard.
 
 `createShardedRingbuf` builds the following:
 
 - The outer map is an `ArrayOfMaps` with as many entries as `possibleCPUSlots` returns.
 - `possibleCPUSlots` reads `/sys/devices/system/cpu/possible` and returns the highest CPU ID plus 1. This includes gaps in the IDs and offline CPUs, so a CPU that comes online during the capture also has a shard.
-- The inner maps are `RingBuf`s, one per slot. `shardRingbufSize` decides their size: `RingbufSize` divided by the number of slots, at least 64 KiB, rounded down to a power of two.
+- The inner maps are `RingBuf`s, one per slot. `shardRingbufSize` sets their size: `RingbufSize` divided by the number of slots, at least 64 KiB, rounded down to a power of two.
 - `RingbufSize` comes from `--ringbuf-size` in MiB; the default is 64 MiB.
 
 The BPF program looks up the outer map with the value of `bpf_get_smp_processor_id` as the key, and reserves and submits on the inner ring it gets.
@@ -529,9 +530,9 @@ Issuing the updates in parallel overlaps these waits and shortens the total.
 The measurements are in [Attach under heavy load and RCU findings](attach-under-load-rcu-finding.md).
 
 After setup, the BPF program only looks up the outer map and never changes it.
-The only place where user space updates the outer map is `Probe.Barrier`.
+User space updates the outer map only in `Probe.Barrier`.
 `Barrier` puts the same inner map into slot 0 again and uses the grace-period wait of that update as a wait for running BPF programs to finish.
-Neither the contents nor the path change.
+Neither the contents nor the path changes.
 
 `--arg-echo` does not use these rings.
 `LoadArgEcho` creates a single ring of its own.
@@ -552,7 +553,7 @@ There are two implementations, and `captureControl.startShardReader` chooses bet
 After each record, the default reader sets the deadline in the past and keeps reading without waiting.
 When the ring is empty or 256 records have been read, it hands the batch to the sink.
 
-`fastrb.Reader.ReadBatch` of the fast reader processes all records from the consumer position to the producer position at once.
+The fast reader's `fastrb.Reader.ReadBatch` processes all records from the consumer position to the producer position at once.
 It stops at a record whose busy bit is set, skips discarded records, and writes the consumer position once at the end.
 It waits in one of three ways:
 
@@ -560,10 +561,10 @@ It waits in one of three ways:
 - With `--no-wakeup` the producer never wakes it, so it checks the ring every `shardPollTimeoutMs`, 1 ms.
 - With `--busy-poll` it repeats `ReadBatch` without waiting.
 
-To stop, a write to an eventfd wakes all shards.
+On stop, a write to an eventfd wakes all shards.
 `--no-wakeup`, `--busy-poll` and `--rx-cores` require `--fast-reader`; `applyReaderFlags` checks this.
 
-`readerCPUs` and `planReaderCPUs` decide the CPUs of the readers.
+`readerCPUs` and `planReaderCPUs` choose the CPUs for the readers.
 
 - If the shard number is a CPU that the process is allowed to use, the reader is pinned to that CPU. Otherwise it is assigned to the allowed CPUs in turn.
 - `--rx-cores N` sets `SplitCoreRX` and uses only the allowed CPUs whose ID is N or higher. If there is no such CPU, startup fails with an error.
@@ -598,7 +599,7 @@ This keeps asynchronous preemption from taking time from the reader loops.
 The sink writes each batch to the output.
 `captureLoopSharded` chooses the output, and the pcap-ng writers are in [internal/output](../../internal/output/).
 
-`captureLoopSharded` chooses the path as the following table shows.
+`captureLoopSharded` chooses the path according to the following table.
 
 | Condition | Path | How it writes |
 |---|---|---|
@@ -614,7 +615,7 @@ The first write failure is recorded in `outputFailure` and stops the capture.
 
 ### Choose the pcap-ng layout and the writer
 
-`output.NewWriter` decides the layout from `output.Config` and creates a writer that fits it.
+`output.NewWriter` chooses the layout from `output.Config` and creates a writer that fits it.
 There are four layouts.
 
 | Layout | Condition in `Config` | Interfaces | EPB options | Initialized by |
@@ -635,7 +636,7 @@ The default writer depends on the layout.
 For a gated capture it sets `MultiPoint`, and if there is a `--record` layout, `recordOutput` switches to the hook layout.
 For an exit with `--func`, it sets `RawReturn`, and the interface name becomes `return:0x` followed by the value in 8 hex digits.
 
-Each layout sorts packets to interfaces as follows:
+Each layout assigns packets to interfaces as follows:
 
 - The per-verdict layout chooses the interface from `Packet.Action` with `ifaceIDForAction`. For a value that is not in `Actions`, it adds an interface named `<HookName>:UNKNOWN(<n>)` on the spot.
 - multi-point looks at `Packet.Mode` in `ifaceIDForPacket` and writes entry records to the entry interface. Everything else is chosen by verdict. Every EPB gets `Packet.PacketID` as `epb_packetid`.
@@ -644,7 +645,7 @@ Each layout sorts packets to interfaces as follows:
 `FastNgWriter` builds EPBs itself.
 `WritePacket` calls `Write` for the header, the packet, the padding and the trailer, in that order.
 A `-w` file has a 1 MiB `bufio.Writer` in front of it, so these `Write` calls are written together.
-`origLength` decides the Original Packet Length of the EPB: the larger of `orig_len` and the captured length.
+`origLength` sets the Original Packet Length of the EPB: the larger of `orig_len` and the captured length.
 
 The standard output writer has a goroutine that calls `Flush` every `stdoutFlushInterval`, 1 ms.
 A file writer flushes periodically only when `EnablePeriodicFlush` was called.
@@ -665,7 +666,7 @@ The implementation is `splitShards` in [split_shards.go](../../cmd/bpf-ninja/spl
 
 ### Limit the bytes of output
 
-A byte cap stops the output by the number of pcap-ng bytes written.
+A byte cap stops the output based on the number of pcap-ng bytes written.
 `byteCaps` in [bytecap.go](../../cmd/bpf-ninja/bytecap.go) holds the state.
 
 - The value counted is `Writer.LastBatchBytes`. The writer computes the size of a batch with `EPBSize`, `EPBSizeID` and `HookEPBSize`.
@@ -699,11 +700,10 @@ There are three merge paths.
 | Block-preserving merge | `mergeHookFiles` | Shards of the hook layout | Copies EPBs as whole blocks. |
 | Per-tag merge | `MergeTagShards`, `MergeOneTagShards` | Shards of `--split-by-tag` | Uses one of the two above for each tag. |
 
-All three go through `mergeFiles`.
-`mergeFiles` checks the first interface of the shard with `detectHookLayout`.
+All three go through `mergeFiles`, which checks the first interface of the shard with `detectHookLayout`.
 If its `if_description` starts with `hookDescriptionPrefix`, the shard is taken to be in the hook layout and the merge goes to `mergeHookFiles`.
 
-What they have in common:
+The three paths have the following in common:
 
 - Each shard is in time order, so a k-way merge with `mergeHeap` puts the whole output in time order.
 - `validatePcapBlocks` first checks the framing of the inputs. If a shard is broken, the merge fails. Shards that do not exist are skipped.
@@ -759,7 +759,7 @@ raw-dump has no record block, so the length of a record depends only on `caplen`
 There are two writers, and both implement `output.Sink`.
 
 - `RawDumpWriter` writes to the file through a 1 MiB `bufio.Writer`.
-- `InMemoryRawDumpWriter` is selected by `--in-memory-buffer`. It allocates an anonymous mmap of the given number of MiB per shard with `MAP_POPULATE` and copies the records into it. It writes to the file only when the buffer is full and on `Close`.
+- `--in-memory-buffer` selects `InMemoryRawDumpWriter`. It allocates an anonymous mmap of the given number of MiB per shard with `MAP_POPULATE` and copies the records into it. It writes to the file only when the buffer is full and on `Close`.
 - `InMemoryRawDumpWriter` counts write anomalies in `WriteAnomalies`. If there are any, `captureLoopShardedRaw` returns the error `raw output lost data`.
 
 `convertFile` of `convert` checks the magic in the header.
@@ -771,11 +771,10 @@ It does not reorder records across files.
 
 When a capture ends, it prints one line starting with `capture status=` to stderr.
 `captureReport` builds this line by reconciling the kernel counters with the user-space counters.
-The meaning of each field for the user is in the table of [Capture completion and loss counters](../capture-lifecycle.md).
+The table in [Capture completion and loss counters](../capture-lifecycle.md) explains what each field means to the user.
 This section shows only where each count is incremented.
 
-The kernel counters are in `ninja_stats`.
-It is a `PerCPUArray` whose keys are the constants starting with `stat` in [export_stats.go](../../internal/program/export_stats.go).
+The kernel counters are in `ninja_stats`, a `PerCPUArray` whose keys are the constants starting with `stat` in [export_stats.go](../../internal/program/export_stats.go).
 The BPF program adds 1 with `emitExportCounter` or `emitCounterInc`.
 The additions are atomic, so nested runs on the same CPU do not lose counts.
 
@@ -811,7 +810,7 @@ The user-space counters are in three places.
 - `persistence_unconfirmed` is what remains of `consumed` after subtracting `written`, `intentional_limit`, `null_discard` and `malformed`. A negative result becomes 0.
 - `filtered_or_parse_rejected` is always the string `unmeasured`. Packets dropped by the filter are not counted.
 
-`status` is decided in this order:
+`status` is determined in this order:
 
 1. It starts as `complete`.
 2. If `limited` is 1 or more, it becomes `limited`.
@@ -827,7 +826,7 @@ After the merge, it calls `Probe.Quiesce`, `Probe.ExportStats` and `Probe.Close`
 
 ## Keep the stop order
 
-To stop, the producers are stopped first, the readers then read what remains, and the writers are closed last.
+A capture stops in this order: the producers stop first, the readers then read what remains, and the writers close last.
 If this order breaks, records left in the ring are lost or the counters do not add up.
 
 A capture ends on a signal, on `-c` or a byte cap, on a reader failure, or on the first output failure.
@@ -948,7 +947,7 @@ On the capture side, `Client.serve` receives `load` and calls `followManager.ann
 - It first takes the exclusive lock on `/run/bpf-ninja/follow.lock` with `program.LockFollowers`. It tries `unix.Flock` without blocking, repeatedly, and gives up after `followerLockWait`, one second. It holds the lock until all attaches to that program are done.
 - `AttachFollower` counts the tracing links that target the program with `tracingLinksOn`. If there is any link other than its own, it returns `ErrObservedByOther`. It does the same when it cannot read the list of links.
 - A follower joins the site of the first target with the same function name. The maps and the site id are those of the original target, so the records go to the same ring, counters and interface.
-- `--arg-filter` and the record layout are resolved again against the BTF of the new program. The layout is compared with that of the joined site with `record.SameComment`, and if the comment shape changes, `ErrLayoutChanged` is returned.
+- `--arg-filter` and the record layout are resolved again against the BTF of the new program. `record.SameComment` compares the layout with that of the joined site, and if the comment shape changes, `ErrLayoutChanged` is returned.
 - A follower with a filter record takes its own snapshot key from `snapFree`. `LoadMultiPointRecordFollow` reserves `followerSnapKeys`, 1,024 keys.
 - `AttachFollower` rejects calls on the probe of a gated capture. A gated capture has two `--mode` values, so `observerRun.capture` already disables follow for it before any follower can attach.
 
@@ -966,14 +965,14 @@ A program that a capture observed therefore stays loaded until the capture ends.
 
 ## Check the tail call guard
 
-There are two guards related to tail calls, and both narrow where a capture can attach.
+Two guards concern tail calls, and both narrow where a capture can attach.
 
 The first is in the rewrite of `inject-run`.
-`introducesTailCallReachabilityLoss` in [tailcall_guard.go in pkg/inject](../../pkg/inject/tailcall_guard.go) decides whether adding a hook call produces a shape in which the information that shows a tail call is reachable is lost.
+`introducesTailCallReachabilityLoss` in [tailcall_guard.go in pkg/inject](../../pkg/inject/tailcall_guard.go) decides whether adding a hook call produces a shape that loses the information showing that a tail call is reachable.
 When the rewrite would create that shape and the original program did not have it, `lookupTransform.guardTailCallReachability` runs a kernel probe.
 If the probe cannot confirm that it is safe, the hook sites that create the shape are skipped.
 A skipped site has no generated hook function, so a capture cannot attach there.
-The hooks of the remaining sites can be attached.
+A capture can still attach to the hooks of the remaining sites.
 The implementation is in [lookup_transform.go](../../pkg/inject/lookup_transform.go), and the user-facing description is in [Troubleshooting](troubleshooting.md).
 
 The second is at the start of a gated capture.
@@ -996,7 +995,7 @@ The following table lists the flags that change the behavior of the data path an
 | `--tc-vlan-reinsert` | `program.TCVlanReinsert` | 1 | On tc, puts the VLAN tag back into the copy that the expression reads. |
 | `--observer-prefetch` | `program.ObserverPrefetch` | 1 | Always copies 512 bytes to scratch. |
 | `--emit` | `program.Emit` | 2 | Selects the records that a gated capture writes. |
-| `--record`, `--record-max` | `recordbuild.Options` | 2 | Decides the layout of the record block. |
+| `--record`, `--record-max` | `recordbuild.Options` | 2 | Determines the layout of the record block. |
 | `--rx-hwts` | `program.HWTimestampKfuncID` | 2 | Uses the NIC time with `--mode xdp`. |
 | `--ringbuf-size N` | `program.RingbufSize` | 3 | Sets the total size of the rings in MiB. |
 | `--fast-reader` | Reader selection | 4 | Uses `FastShardedReader`. |

@@ -1,0 +1,159 @@
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{fontspec}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{slate}{HTML}{64748B}
+\newcommand{\sub}{\footnotesize}
+\newcommand{\badge}[2]{\tikz[baseline=(b.base)]\node[circle, fill=#1, text=white, inner sep=1.2pt, minimum size=4.2mm, font=\sffamily\footnotesize\bfseries] (b) {#2};}
+\begin{document}
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  font=\sffamily\small,
+  text=ink,
+  hook/.style={
+    rectangle, rounded corners=3pt, draw=blue, fill=blue!7, line width=0.7pt,
+    align=center, inner sep=4pt, minimum width=49mm, minimum height=21mm, text width=46mm
+  },
+  ends/.style={
+    rectangle, rounded corners=3pt, draw=slate, fill=slate!8, line width=0.7pt,
+    align=center, inner sep=4pt, minimum width=17mm, minimum height=21mm
+  },
+  stage/.style={
+    rectangle, rounded corners=2.5pt, draw=ink!70, fill=white, line width=0.65pt,
+    align=center, inner sep=3pt, minimum width=27mm, minimum height=11mm, font=\sffamily\footnotesize
+  },
+  prog/.style={draw=slate, fill=slate!5, dashed, rounded corners=4pt, line width=0.65pt, inner sep=9pt},
+  flow/.style={-{Stealth[length=2.2mm]}, draw=ink, line width=0.75pt},
+  bracket/.style={draw=slate, line width=0.7pt},
+  guide/.style={draw=slate!45, densely dotted, line width=0.6pt},
+  note/.style={font=\sffamily\footnotesize, align=center, text width=31mm, anchor=north, inner sep=1.5pt},
+  lane/.style={rounded corners=4pt, line width=0.6pt},
+  lanetxt/.style={font=\sffamily\footnotesize, align=left, text width=36mm, anchor=west},
+  dot/.style={circle, fill=blue, draw=white, line width=0.8pt, minimum size=4.2mm, inner sep=0pt},
+  sq/.style={rectangle, fill=teal, draw=white, line width=0.8pt, minimum size=4mm, inner sep=0pt},
+  nodot/.style={circle, fill=white, draw=slate, line width=0.8pt, minimum size=4.2mm, inner sep=0pt,
+    path picture={\draw[slate, line width=0.8pt] (path picture bounding box.north west) -- (path picture bounding box.south east)
+                  (path picture bounding box.north east) -- (path picture bounding box.south west);}}
+]
+  % ------------------------------------------------------------------
+  % Top: packet path through the hook layers (ingress order)
+  % ------------------------------------------------------------------
+  \node[font=\sffamily\normalsize\bfseries, anchor=west] at (0.1,2.75)
+    {Where bpf-ninja can capture packets on a Linux host};
+
+  \node[ends] (nic) at (1.05,0) {\textbf{NIC}};
+  \node[hook] (xdp) at (5.05,0)
+    {\textbf{XDP}\\[2pt]
+     {\sub \texttt{-i IFACE}}\\[1pt]
+     {\sub no XDP attached: \texttt{--mode xdp}}\\
+     {\sub existing XDP: \texttt{--mode entry}/\texttt{exit}}};
+  \node[hook] (tc) at (10.65,0)
+    {\textbf{tc}\\[2pt]
+     {\sub \texttt{-p ID}}\\[1pt]
+     {\sub \texttt{--mode entry}/\texttt{exit}}\\
+     {\sub outer VLAN tag in skb metadata}};
+  \node[hook] (nf) at (16.25,0)
+    {\textbf{netfilter}\\[2pt]
+     {\sub \texttt{-p ID}}\\[1pt]
+     {\sub \texttt{--mode entry}/\texttt{exit}}\\
+     {\sub Linux 6.4 or later}};
+  \node[hook] (cg) at (21.85,0)
+    {\textbf{cgroup-skb}\\[2pt]
+     {\sub \texttt{--cgroup PATH}}\\[1pt]
+     {\sub \texttt{--mode entry}/\texttt{exit}}\\
+     {\sub ingress and egress programs}};
+  \node[ends, minimum width=20mm] (sock) at (26.35,0) {\textbf{socket}\\[1pt]{\sub application}};
+
+  \draw[flow] (nic) -- (xdp);
+  \draw[flow] (xdp) -- (tc);
+  \draw[flow] (tc) -- (nf);
+  \draw[flow] (nf) -- (cg);
+  \draw[flow] (cg) -- (sock);
+
+  % Layer brackets
+  \draw[bracket] ($(xdp.north west)+(0,0.3)$) -- ++(0,0.25) -| ($(tc.north east)+(0,0.3)$);
+  \node[anchor=base, font=\sffamily\footnotesize] at ($($(xdp.north west)!0.5!(tc.north east)$)+(0,0.72)$)
+    {\textbf{L2: Ethernet frame}\quad filters start with \texttt{eth/...}};
+  \draw[bracket] ($(nf.north west)+(0,0.3)$) -- ++(0,0.25) -| ($(cg.north east)+(0,0.3)$);
+  \node[anchor=base, font=\sffamily\footnotesize] at ($($(nf.north west)!0.5!(cg.north east)$)+(0,0.72)$)
+    {\textbf{L3: IP header, no Ethernet}\quad filters start with \texttt{ipv4/} or \texttt{ipv6/}};
+
+  % ------------------------------------------------------------------
+  % Bottom: inside an eBPF program at any of these hooks
+  % ------------------------------------------------------------------
+  \node[font=\sffamily\normalsize\bfseries, anchor=west] at (0.1,-2.25)
+    {Inside an eBPF program at one of these hooks: two observation depths};
+  \node[font=\sffamily\footnotesize, text=slate, anchor=west] at (0.1,-2.75)
+    {Example: program A hands the packet to program B with a tail call.};
+
+  \def\yS{-4.55}
+  \node[stage] (aent) at (5.75,\yS) {program\\entry};
+  \node[stage] (amap) at (9.1,\yS) {map lookup /\\update / delete};
+  \node[stage] (asub) at (12.45,\yS) {\texttt{\_\_noinline}\\subfunction};
+  \node[stage] (atc)  at (15.8,\yS) {\texttt{bpf\_tail\_call}};
+  \node[stage] (bent) at (19.55,\yS) {start of B\\(tail-called)};
+  \node[stage] (bhlp) at (22.9,\yS) {helper / kfunc\\call};
+  \node[stage] (bex)  at (26.25,\yS) {program exit\\(verdict)};
+
+  \draw[flow] ($(aent.west)+(-0.9,0)$) node[left, font=\sffamily\footnotesize] {packet} -- (aent);
+  \draw[flow] (aent) -- (amap);
+  \draw[flow] (amap) -- (asub);
+  \draw[flow] (asub) -- (atc);
+  \draw[flow] (atc) -- (bent);
+  \draw[flow] (bent) -- (bhlp);
+  \draw[flow] (bhlp) -- (bex);
+
+  \begin{pgfonlayer}{background}
+    \node[prog, fit=(aent)(amap)(asub)(atc), inner ysep=12pt, yshift=4pt,
+      label={[anchor=north west, font=\sffamily\footnotesize\bfseries, text=slate, inner sep=3pt]north west:program A}] (pa) {};
+    \node[prog, fit=(bent)(bhlp)(bex), inner ysep=12pt, yshift=4pt,
+      label={[anchor=north west, font=\sffamily\footnotesize\bfseries, text=slate, inner sep=3pt]north west:program B}] (pb) {};
+  \end{pgfonlayer}
+
+  % Lane 1: bpf-ninja alone
+  \def\yA{-6.55}
+  \def\yB{-9.45}
+  \begin{pgfonlayer}{background}
+    \fill[lane, blue!5] (0.1,-5.75) rectangle (pb.east |- 0,-8.05);
+    \fill[lane, teal!6] (0.1,-8.35) rectangle (pb.east |- 0,-10.95);
+    \foreach \n/\y in {aent/\yA,amap/\yB,asub/\yA,bent/\yB,bhlp/\yB,bex/\yA} {
+      \draw[guide] (\n.south) -- (\n.south |- 0,\y);
+    }
+  \end{pgfonlayer}
+
+  \node[lanetxt] at (0.3,-6.9)
+    {\badge{blue}{1}\ \textbf{bpf-ninja alone}\\[2pt]
+     {\color{slate}no rewrite; fentry / fexit\\on the loaded program}};
+  \node[lanetxt] at (0.3,-9.55)
+    {\badge{teal}{2}\ \textbf{inject-run + bpf-ninja}\\[2pt]
+     {\color{slate}hooks added at load time,\\captured with \texttt{--func}}};
+
+  \node[dot] (m1) at (aent |- 0,\yA) {};
+  \node[note, fill=blue!5, below=2pt of m1] {\texttt{--mode entry}\\packet as received};
+  \node[dot] (m2) at (asub |- 0,\yA) {};
+  \node[note, fill=blue!5, below=2pt of m2] {\texttt{--func NAME}\\function arguments,\\\texttt{--arg-filter}};
+  \node[nodot] (m3) at (bent |- 0,\yA) {};
+  \node[note, fill=blue!5, below=2pt of m3, text=slate] {fentry does not run:\\the tail call jumps\\past the entry};
+  \node[dot] (m4) at (bex |- 0,\yA) {};
+  \node[note, fill=blue!5, below=2pt of m4] {\texttt{--mode exit}\\rewritten packet\\+ verdict (\texttt{action})};
+
+  % Lane 2: inject-run hooks
+  \node[sq] (h1) at (amap |- 0,\yB) {};
+  \node[note, below=2pt of h1] {right after lookup,\\update or delete:\\key and value};
+  \node[sq] (h2) at (bent |- 0,\yB) {};
+  \node[note, below=2pt of h2] {entry hook: runs\\on tail-call entry too};
+  \node[sq] (h3) at (bhlp |- 0,\yB) {};
+  \node[note, below=2pt of h3] {right after the call:\\arguments and\\return value};
+
+  % Legend
+  \def\yL{-11.55}
+  \node[dot] (l1) at (0.45,\yL) {};
+  \node[anchor=west, font=\sffamily\footnotesize] at (0.75,\yL)
+    {bpf-ninja alone: fentry/fexit on an existing program, or its own XDP program (\texttt{--mode xdp})};
+  \node[sq] (l2) at (16.3,\yL) {};
+  \node[anchor=west, font=\sffamily\footnotesize] at (16.6,\yL)
+    {hook that \texttt{inject-run} adds inside the program};
+\end{tikzpicture}
+\end{document}

@@ -1,14 +1,14 @@
 # Read the Kunai vocabulary loader and test infrastructure
 
-This page describes the internals of the loader that turns a `.p4` vocabulary into `ProtocolSpec`s, and the test infrastructure that checks the Kunai compiler.
+This page covers the loader internals that turn a `.p4` vocabulary into `ProtocolSpec`s, and the test infrastructure that checks the Kunai compiler.
 It is for developers who change the loader, developers who add a new kind of declaration to the vocabulary, and anyone who checks a compiler change with tests.
-The conventions for people who write `.p4` files, and how to deal with their errors, are in [`dsl-vocab-authoring.md`](../dsl-vocab-authoring.md) and are not repeated here.
-How the compiler uses the `ProtocolSpec`s that the loader builds is in [Read the Kunai compiler pipeline](../dsl-internals.md).
+The conventions for writing `.p4` files, and how to handle their errors, live in [`dsl-vocab-authoring.md`](../dsl-vocab-authoring.md) and are not repeated here.
+How the compiler uses the `ProtocolSpec`s that the loader builds is covered in [Read the Kunai compiler pipeline](../dsl-internals.md).
 
 ## 1. Overview
 
-The vocabulary passes two stages of checks to become `ProtocolSpec`s, which the resolver and codegen read.
-CI also runs a check with a real P4 compiler and a comparison with the Lean specification.
+The vocabulary goes through two stages of checks before it becomes `ProtocolSpec`s, which the resolver and codegen read.
+CI also runs a check with a real P4 compiler and a comparison against the Lean specification.
 Figure [-@fig:kunai-vocab-load] shows the path from a `.p4` file to a `ProtocolSpec`, and what reads the result.
 
 ![The path that loads a .p4 vocabulary, and where the result is used](../../figures/svg/kunai-vocab-load.svg){#fig:kunai-vocab-load width=140mm}
@@ -16,13 +16,13 @@ Figure [-@fig:kunai-vocab-load] shows the path from a `.p4` file to a `ProtocolS
 | Part of the figure | Content |
 |---|---|
 | 1 `p4lite.Parse` | The first stage of checks. Checks the syntax as a subset of P4-16 and returns a `*p4lite.File`. |
-| 2 build and check the spec | The part of the second stage done per file. `loadFile` checks the naming conventions, the shape of the parser machine and the capacities, and builds the `ProtocolSpec`. |
-| 2 checks across files | The part of the second stage done after all files are read. `vocab.Load` looks for duplicate protocol names, the fields that annotations refer to, and dispatch collisions. |
-| `map[string]*vocab.ProtocolSpec` | The result of `vocab.Load`. `dslvocab.Bundled` keeps the result for the bundled vocabulary. |
-| `resolve`, `codegen` | Read the specs when compiling a filter. |
-| `WriteProtocolCatalogue`, `WriteProtocolHelp` | Produce the output of `--dsl-help` and `protocols.md`. |
-| `vocab2lean` | Produces `VocabData.lean` of the Lean specification, through `make lean-vocab`. |
-| `make p4c-check` | Reads the `.p4` files without the loader and checks with `p4test --parse-only` that they are valid P4-16. |
+| 2 build and check the spec | The per-file part of the second stage. `loadFile` checks the naming conventions, the shape of the parser machine, and the capacities, then builds the `ProtocolSpec`. |
+| 2 checks across files | The part of the second stage that runs after all files are read. `vocab.Load` looks for duplicate protocol names, the fields that annotations refer to, and dispatch collisions. |
+| `map[string]*vocab.ProtocolSpec` | The result of `vocab.Load`. `dslvocab.Bundled` holds the result for the bundled vocabulary. |
+| `resolve`, `codegen` | Read the specs while compiling a filter. |
+| `WriteProtocolCatalogue`, `WriteProtocolHelp` | Produce the output for `--dsl-help` and `protocols.md`. |
+| `vocab2lean` | Produces `VocabData.lean` for the Lean specification, through `make lean-vocab`. |
+| `make p4c-check` | Reads the `.p4` files without the loader and uses `p4test --parse-only` to check that they are valid P4-16. |
 
 | Mechanism | Location | Section |
 |---|---|---|
@@ -42,7 +42,7 @@ Figure [-@fig:kunai-vocab-load] shows the path from a `.p4` file to a `ProtocolS
 
 ## 2. Load the vocabulary
 
-This section describes how `vocab.Load` reads `.p4` files, checks them and builds `ProtocolSpec`s.
+This section describes how `vocab.Load` reads `.p4` files, checks them, and builds `ProtocolSpec`s.
 
 ### 2.1 The order of Load and loadFile
 
@@ -50,22 +50,22 @@ This section describes how `vocab.Load` reads `.p4` files, checks them and build
 It does not read subdirectories.
 `dslvocab.Bundled` reads the bundled vocabulary by passing `protocols.FS`.
 
-`Load` first collects into `knownProtos` the file names without their extension, lowercased.
-This set is used to decide whether the parent named in a const is a real protocol.
-It then calls `loadFile` for each file.
+`Load` first collects the file names, without their extension and lowercased, into `knownProtos`.
+This set decides whether the parent named in a const is a real protocol.
+`Load` then calls `loadFile` for each file.
 
 `loadFile` works in this order:
 
-1. `p4lite.Parse` reads the file as syntax.
-2. It takes the protocol name from the file name, and `findPrimaryHeader` looks for the primary header `<name>_h`. Duplicate header names are refused here too.
+1. `p4lite.Parse` parses the file.
+2. It takes the protocol name from the file name, and `findPrimaryHeader` looks for the primary header `<name>_h`. Duplicate header names are also refused here.
 3. `classifyConsts` classifies the consts. §2.4 describes this.
 4. `buildParseStateMachine` turns the parser block into a state machine. §2.5 describes this.
 5. `buildFlagTriggers` pairs `OPT_TRIGGER_<NAME>` with `OPT_LEN_<NAME>`.
-6. `readHeaderAnnotations`, `readParserOptionSegment`, `readParserOptionRegion` and `readParserParamLayouts` read the annotations.
-7. `loadStackCounts` decides how the number of elements of each stack is found, calling `readParserParamCounts` for `@kunai_stack_count` and `deriveStackCountsFromCounters` otherwise.
+6. `readHeaderAnnotations`, `readParserOptionSegment`, `readParserOptionRegion`, and `readParserParamLayouts` read the annotations.
+7. `loadStackCounts` decides how each stack's element count is found, calling `readParserParamCounts` for `@kunai_stack_count` and `deriveStackCountsFromCounters` otherwise.
 8. It assembles the `ProtocolSpec`, and `resolveStackLayouts` decides the positions of stacks that are only declared.
 9. `validateLoadedSpec` checks the assembled spec.
-10. `computeSelfValidating` and `computeRequires` compute and store whether the protocol validates itself and which primary fields that self-validation checks. The resolver uses the former to choose `DispatchSelfValidating`, and codegen uses the latter to check whether an optional layer is present.
+10. `computeSelfValidating` and `computeRequires` compute and store whether the protocol validates itself and which primary fields that self-validation checks. The resolver uses the first to choose `DispatchSelfValidating`, and codegen uses the second to check whether an optional layer is present.
 
 After reading all files, `Load` runs the checks across files:
 
@@ -96,15 +96,15 @@ The vocabulary is checked in two stages: the syntax check by p4lite, and the sha
 
 | Stage | Function | What it checks | Example errors |
 |---|---|---|---|
-| First | `p4lite.Parse` | Whether the file is written in the subset of P4-16: declarations, statements, how selects and integers are written, and the range of widths. | `p4lite does not support "action"`, `expected 'state' or 'ParserCounter' in parser body` |
-| Second | `vocab.Load` | Whether what is written has a shape that the loader and codegen can handle: naming conventions, the shape of the parser machine, capacities, and collisions across files. | `missing primary header`, `parser blocks declared; MVP supports at most one`, `the parser can push N entries onto X but it holds M` |
+| First | `p4lite.Parse` | Whether the file stays within the P4-16 subset: declarations, statements, how selects and integers are written, and the range of widths. | `p4lite does not support "action"`, `expected 'state' or 'ParserCounter' in parser body` |
+| Second | `vocab.Load` | Whether what is written has a shape the loader and codegen can handle: naming conventions, the shape of the parser machine, capacities, and collisions across files. | `missing primary header`, `parser blocks declared; MVP supports at most one`, `the parser can push N entries onto X but it holds M` |
 
-Some files pass the first stage and are refused in the second.
-A file with two parser blocks, or one that extracts a header not aligned to a byte boundary, can be read by p4lite but is refused by the loader.
+Some files pass the first stage but are refused in the second.
+A file with two parser blocks, or one that extracts a header not aligned to a byte boundary, can be read by p4lite yet refused by the loader.
 `vocab.Load` calls `p4lite.Parse` internally, so errors from the first stage are returned unchanged as well.
 
 p4lite is designed so that everything it accepts is also valid P4-16.
-For the bundled `.p4` files, `make p4c-check` in §2.9 checks this in CI.
+For the bundled `.p4` files, `make p4c-check` in §2.9 verifies this in CI.
 
 ### 2.3 The syntax that p4lite accepts
 
@@ -130,17 +130,17 @@ an integer literal; the field form `((bit<N>)(hdr.<F> - K)) << S` or `((bit<N>)(
 `set` accepts the field form and also `(bit<N>)(hdr.<F> + K)`.
 `decrement` accepts an integer, `<aux>.<field>`, and `(bit<N>)pkt.lookahead<bit<M>>()[hi:lo]`.
 
-Annotations must have the structured form `@name[k=v, ...]`, and each value is an integer, an identifier or `proto.field`.
+Annotations must use the structured form `@name[k=v, ...]`, and each value is an integer, an identifier, or `proto.field`.
 The positional form `@name(...)` is refused.
-extern declarations cannot have annotations.
+extern declarations cannot carry annotations.
 
 p4lite refuses the following:
 
-- `action`, `table`, `control` and `apply`: `rejectedKeywords` in the lexer reports `p4lite does not support`.
-- Declarations such as `struct`, `header_union`, `enum`, `typedef`, `type` and `package`: at top level they give the error `expected 'header', 'const', 'extern', 'parser', or '@annotation' at top level`.
+- `action`, `table`, `control`, and `apply`: `rejectedKeywords` in the lexer reports `p4lite does not support`.
+- Declarations such as `struct`, `header_union`, `enum`, `typedef`, `type`, and `package`: at top level they give the error `expected 'header', 'const', 'extern', 'parser', or '@annotation' at top level`.
 - `const` and variable declarations, assignments, and `verify` inside a parser.
 - Masks and ranges in select cases, `0b` and `0o` integers, and integers with a width.
-- Fields of type `bool`, `int<N>` or `varbit<N>`.
+- Fields of type `bool`, `int<N>`, or `varbit<N>`.
 
 `resolveConstMatches` replaces the const names in select cases with their values after the whole file has been read.
 A replaced arm is the same as an arm written with the integer directly.
@@ -148,12 +148,12 @@ A replaced arm is the same as an arm written with the integer directly.
 
 ### 2.4 Classify consts
 
-A const's name decides its meaning, and `classifyConsts` classifies the consts.
-It first refuses consts with the same name.
-It then calls `classifyConst` for each const, which splits them by whether the name starts with `KUNAI_`.
+A const's name decides its meaning, and `classifyConsts` sorts them out.
+It first refuses consts that share a name.
+It then calls `classifyConst` on each const, which splits them by whether the name starts with `KUNAI_`.
 
-A const starting with `KUNAI_` is a dispatch from layer to layer.
-`classifyKunaiConst` classifies it as follows.
+A const that starts with `KUNAI_` is a dispatch from one layer to the next.
+`classifyKunaiConst` sorts it as follows.
 
 | Name | Class | Condition |
 |---|---|---|
@@ -163,47 +163,47 @@ A const starting with `KUNAI_` is a dispatch from layer to layer.
 If `<PARENT>` is not a protocol, the error tells you to remove `KUNAI_`.
 A base Field dispatch const can have `@kunai_dispatch_require`.
 
-For a const not starting with `KUNAI_`, `classifyBareConst` checks, in this order:
+For a const that does not start with `KUNAI_`, `classifyBareConst` checks the following, in order:
 
-1. If the name does not start with `<SELF>_`, it is refused.
-2. `<SELF>_MAX_DEPTH` is recorded by `setMaxDepth`. It must be `bit<N>`, with a value from 1 to `maxDepthCap`, 64.
-3. `<SELF>_OPT_FLAGS_BYTE_OFFSET`, `<SELF>_OPT_TRIGGER_<NAME>` and `<SELF>_OPT_LEN_<NAME>` are recorded as flag trigger values.
-4. A name starting with `<SELF>_HDRLEN_` is an error that tells you to write it with `pkt.advance`.
-5. `<SELF>_CHAIN_END_<FIELD>` is recorded by `setChainEnd`. A protocol can have only one.
-6. `<SELF>_<PARENT>_NO_CHECK` is an error that tells you to add `KUNAI_`.
-7. A name containing `SANITY` is an error that tells you to write the check as self-validation in the parser block.
-8. `<SELF>_<PARENT>_<FIELD>` is checked by `checkValueOnlyConst`. If `<PARENT>` is a real protocol, it is an error that tells you to add `KUNAI_`; otherwise it is accepted as a select value.
+1. If the name does not start with `<SELF>_`, it refuses the const.
+2. `setMaxDepth` records `<SELF>_MAX_DEPTH`. It must be `bit<N>` with a value from 1 to `maxDepthCap`, 64.
+3. It records `<SELF>_OPT_FLAGS_BYTE_OFFSET`, `<SELF>_OPT_TRIGGER_<NAME>` and `<SELF>_OPT_LEN_<NAME>` as flag trigger values.
+4. A name that starts with `<SELF>_HDRLEN_` raises an error that tells you to write it with `pkt.advance`.
+5. `setChainEnd` records `<SELF>_CHAIN_END_<FIELD>`. A protocol can have only one.
+6. `<SELF>_<PARENT>_NO_CHECK` raises an error that tells you to add `KUNAI_`.
+7. A name that contains `SANITY` raises an error that tells you to write the check as self-validation in the parser block.
+8. `checkValueOnlyConst` checks `<SELF>_<PARENT>_<FIELD>`. If `<PARENT>` is a real protocol, it raises an error that tells you to add `KUNAI_`; otherwise it accepts the const as a select value.
 9. Anything else is a `does not match` error.
 
-`CHAIN_END` is checked before `<PARENT>_<FIELD>`, so `<SELF>_CHAIN_END_<X>` is not read as a Field dispatch.
-Consts accepted as select values do not go into `Consts`; p4lite folds them into the select arms.
+`CHAIN_END` is checked before `<PARENT>_<FIELD>`, so the loader does not read `<SELF>_CHAIN_END_<X>` as a Field dispatch.
+Consts that are accepted as select values do not go into `Consts`; p4lite folds them into the select arms.
 
-After classification, `mergeAltDispatchConsts` moves `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT` and `..._ALT_<NAME>` into `AltValues` of the base const.
+After classification, `mergeAltDispatchConsts` moves `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT` and `..._ALT_<NAME>` into the `AltValues` of the base const.
 Numbered forms such as `_ALT2` are refused.
 `checkOneFieldDispatchPerParent` checks that a child does not have two Field dispatches to the same parent.
 
 ### 2.5 Turn the parser block into a state machine
 
 `buildParseStateMachine` turns the parser block into a `vocab.ParseStateMachine`.
-For a file without a parser block it returns nil.
+For a file with no parser block, it returns nil.
 
 1. It refuses two or more parser blocks.
 2. `resolveParserParams` splits the out parameters into headers and stacks.
-3. `indexStates` numbers the states and makes `start` the entry. There can be at most `parserMachineMaxStates`, 16 states.
+3. `indexStates` numbers the states and makes `start` the entry. A machine can have at most `parserMachineMaxStates`, 16 states.
 4. `resolveCounters` collects the `ParserCounter` declarations.
-5. `buildState` turns the statements and transitions of each state into a `ParseState`. A select has at most `parserMachineMaxKeys`, 3 keys, and a lookahead key is 8, 16 or 24 bits. A state can push at most once.
+5. `buildState` turns the statements and transitions of each state into a `ParseState`. Each select has at most `parserMachineMaxKeys`, 3 keys, and each lookahead key is 8, 16 or 24 bits. A state can push at most once.
 6. `validateStateGraph` checks the shape of the transitions.
-7. If `isTrivialMachine` is true, it returns nil. That is the shape in which the only state, `start`, extracts the primary header and accepts; codegen handles it on the fixed-length path.
-8. `assignStateOffsets` decides the position of each state from the start of the layer. A state that can be reached at two different positions is refused.
-9. `computeAuxLayouts` decides the positions and gating of the aux headers, and `resolveOwnedStacks` decides the owners of stacks inside options.
+7. If `isTrivialMachine` is true, it returns nil. This is the shape where the only state, `start`, extracts the primary header and accepts; codegen handles it on the fixed-length path.
+8. `assignStateOffsets` decides each state's position from the start of the layer. It refuses a state that can be reached at two different positions.
+9. `computeAuxLayouts` decides the positions and gating of the aux headers, and `resolveOwnedStacks` decides who owns the stacks inside options.
 
 `vocab.IsMultiStateLoopEntry` and `vocab.MultiStateLoopAbsorbedStates` tell codegen the entry of a TLV walk and the states to absorb into its callback.
 The loader does not read extern declarations.
-The `ParserCounter` declaration is there so that p4c can resolve the name in `make p4c-check`.
+The `ParserCounter` declaration exists so that p4c can resolve the name in `make p4c-check`.
 
 ### 2.6 Read annotations
 
-The constants in `header_annotations.go` and `dispatchRequiredMask` in `loader.go` name the annotations that the loader gives meaning to.
+The constants in `header_annotations.go` and `dispatchRequiredMask` in `loader.go` name the annotations that carry meaning for the loader.
 
 | Annotation | Placed on | Read by |
 |---|---|---|
@@ -215,13 +215,13 @@ The constants in `header_annotations.go` and `dispatchRequiredMask` in `loader.g
 | `@kunai_stack_count` | parser parameter | `readParserParamCounts` |
 | `@kunai_dispatch_require` | base Field dispatch const | `dispatchRequiredMask` |
 
-Annotations with unknown names are skipped; unknown keys in a known annotation are refused by `requireKnownKeys`.
-The meaning of each key is in [`dsl-vocab-authoring.md` §8](../dsl-vocab-authoring.md).
+Annotations with unknown names are skipped; `requireKnownKeys` refuses unknown keys in a known annotation.
+Each key's meaning is documented in [`dsl-vocab-authoring.md` §8](../dsl-vocab-authoring.md).
 
-`loadStackCounts` finds the number of elements of a stack in one of two ways.
-It calls `readParserParamCounts` to read `@kunai_stack_count`, and otherwise `deriveStackCountsFromCounters` derives it from the shape of the parser machine.
-The latter finds a walk that pushes an element and decrements the counter once per element in the same state, and takes the field that sets the counter, plus the added value, as the number of elements.
-The bundled srv6.p4 gets `last_entry + 1` as its number of elements this way.
+`loadStackCounts` finds a stack's element count in one of two ways.
+It calls `readParserParamCounts` to read `@kunai_stack_count`, and otherwise `deriveStackCountsFromCounters` derives the count from the shape of the parser machine.
+The latter looks for a walk that pushes an element and decrements the counter once per element in the same state, then takes the field that sets the counter and the added value as the number of elements.
+The bundled srv6.p4 gets `last_entry + 1` as its element count this way.
 
 ### 2.7 Check stack capacities
 
@@ -229,17 +229,17 @@ The bundled srv6.p4 gets `last_entry + 1` as its number of elements this way.
 
 | Function | Check |
 |---|---|
-| `validateOptionRegion` | The region whose failures are skipped is counted in bytes, and its length is decided in the entry state. |
-| `validateStackCapacity` | Each stack can hold the number of elements that the parser can push. |
+| `validateOptionRegion` | The region whose failures are skipped is counted in bytes, and the entry state decides its length. |
+| `validateStackCapacity` | Each stack can hold as many elements as the parser can push. |
 | `validateDeclareOnlyStacks` | A top-level stack that is never pushed has `@kunai_layout`. |
 | Inline check in `validateLoadedSpec` (via `FindField`) | The field of `<SELF>_CHAIN_END_<FIELD>` is in the primary header. |
 | `validateLayoutExclusivity` | A protocol does not use both flag triggers and a non-trivial parser block. |
 
-`validateStackCapacity` compares `StackPushBound` with the capacity of each stack.
+`validateStackCapacity` compares `StackPushBound` with each stack's capacity.
 `StackPushBound` counts 1 for each state that pushes onto the stack, plus `MAX_DEPTH` if the machine has a transition that loops back.
 If the capacity is too small, the error is `the parser can push N entries onto X but it holds M`.
-With one pushing state, a transition that loops back, and no `MAX_DEPTH` declared, the default 8 is added, so a capacity of 9 is needed.
-Stacks inside a region whose length is declared, whose element count comes from a header field, are exempt from this check because elements beyond the capacity are truncated.
+With one pushing state, a transition that loops back, and no `MAX_DEPTH` declared, the check adds the default 8, so a capacity of 9 is needed.
+Stacks inside a region with a declared length, whose element count comes from a header field, are exempt from this check because elements beyond the capacity are truncated.
 
 ### 2.8 Keep the generated files in step
 
@@ -250,12 +250,12 @@ Two files are generated from the `.p4` files, and CI checks that both match them
 | `spec/lean/Kunai/VocabData.lean` | `make lean-vocab`, which runs `spec/lean/gen/vocab2lean`. | `.github/workflows/lean-spec.yml` |
 | `docs/{ja,en}/cli/generated/protocols.md` | `make docs-update` | `TestDocumentation` in `cmd/bpf-ninja`; `make docs-check` runs only this test. |
 
-`vocab2lean` writes the Lean vocabulary from the output of the loader, so the Lean specification cannot drift from the `.p4` files.
+`vocab2lean` writes the Lean vocabulary from the loader's output, so the Lean specification cannot drift from the `.p4` files.
 
 ### 2.9 Check the relation to P4-16
 
 p4lite is a strict subset of P4-16 that accepts only the declarations a vocabulary needs.
-The main differences:
+The main differences are:
 
 | Area | P4-16 | p4lite |
 |---|---|---|
@@ -269,34 +269,34 @@ The main differences:
 | Integers | Decimal, hexadecimal, octal, binary, with a width | Decimal and hexadecimal. |
 | Annotations | `@name` and `@name(...)` on any declaration | `@name[k=v, ...]` only. |
 
-`make p4c-check` checks that the bundled `.p4` files can be read by a real P4 compiler.
+`make p4c-check` checks that a real P4 compiler can read the bundled `.p4` files.
 `scripts/p4c-check.sh` builds the `docker/p4c-check` image and runs it.
-The image is based on `p4lang/p4c` with a pinned p4c version, and `check.sh` passes each file, copied with `#include <core.p4>` prepended, to `p4test --parse-only --Werror`.
-A file that passes leaves a mark in `.p4c-cache` keyed by the hash of its contents and is skipped the next time.
+The image is based on `p4lang/p4c` with a pinned p4c version, and `check.sh` copies each file, prepends `#include <core.p4>`, and passes it to `p4test --parse-only --Werror`.
+A file that passes leaves a mark in `.p4c-cache`, keyed by the hash of its contents, and is skipped the next time.
 
 In CI, `.github/workflows/p4c-check.yml` runs the same check when the `.p4` files, `pkg/kunai/vocab`, `docker/p4c-check`, `scripts/p4c-check.sh` or the workflow itself change.
-The docker layers and the `.p4c-cache` marks are kept in the GitHub Actions cache.
+The GitHub Actions cache keeps the docker layers and the `.p4c-cache` marks.
 
 ## 3. Use the test infrastructure
 
-This section describes the kinds of tests that check the Kunai compiler and how each one works.
+This section describes the kinds of tests that check the Kunai compiler and how each kind works.
 
 ### 3.1 Tests that run without root
 
 `go test ./pkg/kunai/...` runs without root.
-Tests that run packets need root and are skipped; tests that check only compilation run.
+Tests that run packets need root and are skipped; tests that check only compilation still run.
 
 | Test | Location | What it checks |
 |---|---|---|
 | Unit tests of each package | `lexer`, `parser`, `resolve`, `codegen`, `vocab`, `vocab/p4lite` | The behavior and errors of each stage. The `vocab` tests read the whole bundled vocabulary. |
 | `TestGolden` | `dsltest/golden_test.go` | That the generated instructions match the golden files. §3.3 describes this. |
-| `TestSpecVectors`, `TestSpecVectorsGenerated` | `dsltest/spec_vectors_test.go` | Without root, only the compile expectation and the capture length. |
+| `TestSpecVectors`, `TestSpecVectorsGenerated` | `dsltest/spec_vectors_test.go` | Without root, only the compile expectation and the capture length are checked. |
 | `TestSpecASTRoundTrip` | `dsltest/spec_ast_json_test.go` | That Lean's printer, the Go parser and the JSON encoding agree. |
-| `TestNotImplementedBoundaries`, `TestDocMarkedDSLExamples` | `pkg/kunai/notimpl_inventory_test.go` | The documented limits, and the verdicts of the documented examples. |
+| `TestNotImplementedBoundaries`, `TestDocMarkedDSLExamples` | `pkg/kunai/notimpl_inventory_test.go` | The documented limits and the verdicts of the documented examples. |
 | `TestZeroCapsIsHostAgnostic` | `pkg/kunai/compile_test.go` | That a filter compiled with zero-value `Capabilities` does not touch the host's registers and stack. |
 
 `TestDocMarkedDSLExamples` compiles the lines in code blocks of `docs/ja/dsl-*.md` that end in `# compile できる` or `# ErrNotImplemented`.
-It looks only at files whose names start with `dsl-`, so renaming a file drops its examples from the test.
+It looks only at files whose names start with `dsl-`, so renaming a file removes its examples from the test.
 
 ### 3.2 Run packets with the dsltest runner
 
@@ -308,44 +308,44 @@ It does not depend on bpf-ninja's internal packages, so it can be used on its ow
 |---|---|
 | `New(t, expr)` | Compiles with the bundled vocabulary and zero-value `Capabilities`, and loads the result. |
 | `NewOn(t, expr, Target)` | Compiles with `Target.Caps` and presents `Target.Action` as the observed return value. |
-| `NewWithVocab(t, expr, v)` | Compiles with a vocabulary that the test built. |
-| `NewFromOutput(t, expr, out, action)` | Loads an `Output` that is already compiled. |
+| `NewWithVocab(t, expr, v)` | Compiles with a vocabulary built by the test. |
+| `NewFromOutput(t, expr, out, action)` | Loads an already compiled `Output`. |
 | `NewFromOutputStackFilled` | Fills kunai's stack area with a given value before running the filter. |
-| `Runner.Match(t, pkt)` | Returns whether the filter accepted the packet. |
-| `Runner.MatchKey(t, pkt)` | Like `Match`, and also returns the 16 bytes that the filter wrote to the set key area. |
+| `Runner.Match(t, pkt)` | Reports whether the filter accepted the packet. |
+| `Runner.MatchKey(t, pkt)` | Like `Match`, but also returns the 16 bytes the filter wrote to the set key area. |
 
 `buildXDPWrapper` in `runner.go` builds the wrapper.
 It copies the head of the packet with `bpf_xdp_load_bytes` into a per-CPU map of `ScratchBufSize` bytes, sets up R0 and R1, and runs the filter.
-After the map value there is a 16-byte area that imitates the tracing arguments, and a pointer to it is stored at -48 on the stack.
-The host's `FexitFetcher` can therefore read the action the same way as in bpf-ninja's fexit.
-Before the filter, the 16 bytes of the set key area from -40 are cleared.
+After the map value comes a 16-byte area that imitates the tracing arguments, and a pointer to it is stored at -48 on the stack.
+The host's `FexitFetcher` can therefore read the action in the same way as in bpf-ninja's fexit.
+Before the filter runs, the wrapper clears the 16 bytes of the set key area starting at -40.
 The result is the XDP return value; `XDP_PASS` means accepted.
 
 The functions in `builders.go` build packets with gopacket.
-`Build` lays out Ethernet, VLAN, MPLS, IP, IPv4 and TCP options, L4 and payload according to `PacketOpts`, and `BuildGTPU`, `BuildSRv6`, `BuildGRE` and others build frames for each protocol.
+`Build` lays out Ethernet, VLAN, MPLS, IP, IPv4 and TCP options, L4 and payload according to `PacketOpts`; `BuildGTPU`, `BuildSRv6`, `BuildGRE` and others build frames for each protocol.
 
 ### 3.3 Watch instruction changes with golden files
 
-`TestGolden` compares the output of codegen with `dsltest/testdata/golden`.
-It covers every expression among the spec vectors that is expected to compile, plus the expressions listed in `goldenCurated`.
+`TestGolden` compares codegen output with `dsltest/testdata/golden`.
+It covers every expression in the spec vectors that is expected to compile, plus the expressions listed in `goldenCurated`.
 
 - `manifest.tsv` holds the hash of the output for each expression.
-- For the expressions in `goldenCurated`, the full instruction listing is also kept, in files such as `F01.asm`. Reviews mostly read these listings.
+- For the expressions in `goldenCurated`, it also keeps the full instruction listing in files such as `F01.asm`. Reviews mostly read these listings.
 - Each expression is compiled twice, and the test fails if the results differ. This also checks that label numbers depend only on the expression.
 - `hostRegsKept` checks that `Main` does not write R6 to R9 and calls no bpf2bpf functions.
 
-For a change that is meant to change the instructions, regenerate the golden files with `make golden-update` and check the list of expressions that changed.
+For a change meant to change the instructions, regenerate the golden files with `make golden-update` and check the list of expressions that changed.
 `make golden-diff GOLDEN_BASE=main` shows the instruction differences of all expressions against the given base.
-For a change that is not meant to change the instructions, check that the golden files stay the same.
+For a change not meant to change the instructions, check that the golden files stay the same.
 
 ### 3.4 Compare with the spec vectors generated from Lean
 
-`spec/lean` is a specification that states the syntax and semantics of Kunai as Lean 4 functions.
+`spec/lean` is a specification that defines the syntax and semantics of Kunai as Lean 4 functions.
 `make lean-gen` produces two JSON files from the Lean evaluator.
 
 | File | Content |
 |---|---|
-| `dsltest/testdata/spec_vectors.json` | Golden vectors whose expected verdicts are proven inside Lean. |
+| `dsltest/testdata/spec_vectors.json` | Golden vectors whose expected verdicts are proven in Lean. |
 | `dsltest/testdata/spec_vectors_gen.json` | Vectors made by truncating golden packets or flipping their bytes; the Lean evaluator computes their verdicts. |
 
 A vector has a host kind, an expression, a packet, an action, sets, the expected verdict and `goStatus`.
@@ -353,62 +353,62 @@ A vector has a host kind, an expression, a packet, an action, sets, the expected
 
 | `goStatus` and expectation | What is checked |
 |---|---|
-| `mismatch` | A documented difference; the result is only recorded, not judged. |
+| `mismatch` | A documented difference; the test records the result but does not judge it. |
 | `notImplemented` | That `Compile` returns `ErrNotImplemented`. |
 | Expectation `illTyped` | That `Compile` returns an error other than `ErrNotImplemented`. |
 | Anything else | That it compiles and, with root, that the verdict on the packet matches Lean. |
 
-`specHostCaps` maps the host kinds to `Capabilities`, in step with the hosts in `Kunai/Host.lean`.
-For vectors that declare sets, `specSetSlots` assigns the key slots with the same rules as bpf-ninja and checks the keys that the filter wrote against the elements of the vector.
+`specHostCaps` maps the host kinds to `Capabilities`, matching the hosts in `Kunai/Host.lean`.
+For vectors that declare sets, `specSetSlots` assigns the key slots by the same rules as bpf-ninja and checks the keys the filter wrote against the vector's elements.
 With root, each vector runs twice: once with kunai's stack filled with 0 and once with -1.
-A filter that reads a slot before writing it is caught because the two results differ.
-`checkCaptureBound` also checks, for vectors with only `headers`, `headers+N` or `absolute N`, that the smaller of `MaxCapLen` and the packet length matches what Lean expects.
+This catches a filter that reads a slot before writing it, because the two results differ.
+For vectors with only `headers`, `headers+N` or `absolute N`, `checkCaptureBound` also checks that the smaller of `MaxCapLen` and the packet length matches what Lean expects.
 
-In CI, `.github/workflows/lean-spec.yml` compares the output of `vocab2lean` with `VocabData.lean`, and the two JSON files regenerated from Lean with the committed ones.
-How to add vectors is in [`spec/lean/README.md`](../../../spec/lean/README.md), and the record of specification decisions is in [`spec/lean/DECISIONS.md`](../../../spec/lean/DECISIONS.md).
+In CI, `.github/workflows/lean-spec.yml` compares the output of `vocab2lean` with `VocabData.lean`, and compares the two JSON files regenerated from Lean with the committed ones.
+See [`spec/lean/README.md`](../../../spec/lean/README.md) for how to add vectors, and [`spec/lean/DECISIONS.md`](../../../spec/lean/DECISIONS.md) for the record of specification decisions.
 
 ### 3.5 What the Lean model does not cover
 
-The Lean specification covers the syntax and semantics of expressions, and the p4lite parser machine that reads aux headers.
+The Lean specification covers the syntax and semantics of expressions and the p4lite parser machine that reads aux headers.
 As `spec/lean/README.md` says, it does not cover the meaning of eBPF instructions, the correctness of codegen, or the verifier.
-Comparing against spec vectors therefore checks, for chosen packets, that the generated instructions reach the same verdict as Lean.
+A comparison against spec vectors therefore checks that, for chosen packets, the generated instructions reach the same verdict as Lean.
 It is not a proof that they agree on every packet.
 
-The implementation also has limits that the specification does not.
+The implementation also has limits that the specification does not have.
 The 512-byte `ScratchBufSize` cut-off is one; the vector `srv6-past-scratch-window` records it with `goStatus` `mismatch`.
-`notImplemented` vectors are forms that have a meaning in the specification but that Go does not generate.
+`notImplemented` vectors are forms that have meaning in the specification but that Go does not generate.
 
-Whether the verifier accepts a filter is checked separately from the Lean comparison, by tests that load it on a kernel.
+Tests that load a filter on a kernel check whether the verifier accepts it, separately from the Lean comparison.
 
 ### 3.6 Watch the verifier's work
 
 `TestVerifierStats` in `dsltest/verifier_stats_test.go` loads the filters of `verifierProbes` and records how many instructions the verifier processed.
-Without root it returns without doing anything.
+Without root, it returns without doing anything.
 
 - For each filter, it writes the number of processed instructions and the number of states in a `VSTAT` line.
-- At the end, it writes a `VSTAT-BASELINE` line in the same form as a line of `verifierBaseline`. To update the baseline, paste this line.
-- If the environment variable `KUNAI_VERIFIER_STRICT` is 1, it fails filters whose processed instruction count exceeds the baseline times `verifierHeadroom`, 1.5, and kernel and filter combinations without a baseline.
+- At the end, it writes a `VSTAT-BASELINE` line in the same form as a `verifierBaseline` line. To update the baseline, paste this line.
+- If the environment variable `KUNAI_VERIFIER_STRICT` is 1, it fails filters whose processed instruction count exceeds the baseline multiplied by `verifierHeadroom` (1.5), and it also fails kernel and filter combinations without a baseline.
 - Otherwise it records the same results without failing.
 
 `scripts/test/privileged.py` sets `KUNAI_VERIFIER_STRICT=1` when it runs the tests on a kernel image with `--kernel`.
-On the kernel of a developer's host, the test does not fail even if the numbers differ from the baseline.
+On a developer's host kernel, the test does not fail even if the numbers differ from the baseline.
 Only the processed instruction count decides failure.
 Verification time varies greatly with the kernel build, so comparisons across kernels also use the processed instruction count and the number of states.
 The baseline is kept per major and minor kernel version, and `kernelKey` builds that key from the version string.
 
 ### 3.7 Test loads on a kernel
 
-Load tests that include bpf-ninja's wrapper are in `internal/program`, and their names start with `TestBpf`.
+The load tests that include bpf-ninja's wrapper are in `internal/program`, and their names start with `TestBpf`.
 `dslEntryExprs` in `internal/program/load_dsl_test.go` is the list of expressions that must pass the verifier.
-`make test-bpf` runs `scripts/test/privileged.py` as root and runs the tests on the host kernel.
+`make test-bpf` invokes `scripts/test/privileged.py` as root, which runs the tests on the host kernel.
 `privileged.py --kernel <version>` runs the tests in a vimto VM.
-In that case, in `internal/program` and elsewhere, only tests whose names start with `TestBpf` are selected.
+In that case, the test run selects only tests whose names start with `TestBpf`, in `internal/program` and elsewhere.
 In CI, `.github/workflows/bpf_load_test.yaml` runs `privileged.py --kernel` for each kernel listed in `matrix.kernel`.
 
 ## Related documents
 
-- [`dsl-vocab-authoring.md`](../dsl-vocab-authoring.md) gives the conventions, error handling and test steps for people who write `.p4` files.
+- [`dsl-vocab-authoring.md`](../dsl-vocab-authoring.md) covers the conventions, error handling, and test steps for anyone writing `.p4` files.
 - [Read the Kunai compiler pipeline](../dsl-internals.md) describes the compiler that uses `ProtocolSpec`s.
-- [`dsl-grammar.md`](../dsl-grammar.md) gives the grammar of filter expressions and of p4lite.
-- [`spec/lean/README.md`](../../../spec/lean/README.md) describes the structure of the Lean specification and how to add vectors.
-- [privileged tests](../../privileged-tests.md) describes how to run the tests that need root.
+- [`dsl-grammar.md`](../dsl-grammar.md) documents the grammar of filter expressions and p4lite.
+- [`spec/lean/README.md`](../../../spec/lean/README.md) explains the structure of the Lean specification and how to add vectors.
+- [privileged tests](../../privileged-tests.md) explains how to run the tests that need root.

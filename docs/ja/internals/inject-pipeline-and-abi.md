@@ -1,9 +1,9 @@
 # pkg/inject がプログラムを書き換える手順を追う
 
-このページは、`pkg/inject` が BPF プログラムの命令列に観測 hook を加える手順を、site の発見から命令の配置まで順に説明します。
-`pkg/inject` を変更する開発者が、各段階のコードの場所と、変更が影響する範囲を調べるために使います。
-rule の書き方は [inject-run でロード時に hook を追加する](../inject-run-guide.md) にあります。hook での capture は [呼び出しの観測と hook での capture](../inject-call-and-capture.md) にあります。
-ロードの横取りは [pkg/syscallhook がロードを横取りする仕組み](syscallhook-supervisor.md) で説明します。書き換えの検査は [書き換えの検査の構造](injection-verification.md) で説明します。
+このページでは、`pkg/inject` が BPF プログラムの命令列に観測 hook を加える手順を、site の発見から命令の配置まで順に説明します。
+`pkg/inject` を変更する開発者が、各段階のコードの場所と、変更の影響が及ぶ範囲を調べるために使います。
+ルールの書き方は [inject-run でロード時に hook を追加する](../inject-run-guide.md) に、hook での capture は [呼び出しの観測と hook での capture](../inject-call-and-capture.md) にあります。
+ロードの横取りは [pkg/syscallhook がロードを横取りする仕組み](syscallhook-supervisor.md) で、書き換えの検査は [書き換えの検査の構造](injection-verification.md) で説明します。
 
 ## 全体の流れをつかむ
 
@@ -14,22 +14,22 @@ rule の書き方は [inject-run でロード時に hook を追加する](../inj
 
 | 順 | 段階 | 内容 |
 |---:|---|---|
-| 1 | `discover` | `checkExtInfo` で関数と行の metadata を確かめ、`discoverSites` で site を列挙し、site ごとに frame の床を付けます |
-| 2 | `checkRequest` | 組み合わせられない option と、entry 関数に床がない要求を拒否し、entry hook と tail-call hook の名前を決めます |
+| 1 | `discover` | `checkExtInfo` で関数と行の metadata を確かめ、`discoverSites` で site を列挙し、site ごとに frame のスタック下限を付けます |
+| 2 | `checkRequest` | 組み合わせられない option と、entry 関数にスタック下限がない要求を拒否し、entry hook と tail-call hook の名前を決めます |
 | 3 | `selectGroups` | site を hook ごとの group にまとめます。`Calls` の site は `selectCalls` が別にまとめます |
 | 4 | `fitSiteFrames` | spill slot が frame に収まらない group を、wrapper に移すか、skip するか、拒否します |
 | 5 | `selectTailCalls` | hook を付ける `bpf_tail_call` を選びます |
-| 6 | `checkHookNames` | 生成する名前の重複と、プログラムの名前との衝突を拒否し、`checkStackBounds` で直接の stack 参照が床より下にないことを確かめます |
+| 6 | `checkHookNames` | 生成する名前の重複や、プログラム名との衝突を拒否し、`checkStackBounds` で直接の stack 参照がスタック下限より下にないことを確かめます |
 | 7 | `prepareEmitter` | entry 関数の BTF から context の型を取ります |
 | 8 | `spliceWithinBranchRange` | 最初の splice を行います。分岐の offset が範囲を超えたときは、call site を外してやり直します |
 | 9 | `guardTailCallReachability` | tail call への到達を失う形を作るときに、kernel の probe を実行します |
-| 10 | `fitStackLimits` | 呼び出しの連鎖の stack 上限を超えないように site を外します |
-| 11 | `fitFuncLimit` | 関数の数が kernel の上限の 256 を超えないように group を外します |
+| 10 | `fitStackLimits` | 呼び出しの連鎖が stack 上限を超えないように site を外します |
+| 11 | `fitFuncLimit` | 関数の数が kernel の上限 256 を超えないように group を外します |
 | 12 | `finish` | 残った site と hook を plan にまとめます |
 
 splice は純粋な関数で、元の命令列を変えません。
 site を外す段階は、そのたびに元の命令列から splice をやり直します。
-拒否はすべて `ErrRefused` を包んだエラーで返り、入力は変わりません。
+拒否はすべて `ErrRefused` を包んだエラーとして返り、入力は変わりません。
 
 ## 1 つの lookup の書き換えを見る
 
@@ -88,8 +88,8 @@ ninja:
 
 挿入した命令は次のとおりです。
 
-- 0 は entry の context spill です。床 -4 を 8 の倍数に切り下げた -8 の下の -16 に、`r1` を保存します。
-- 7 は prelude で、helper の key の `r2` を key slot の -24 に保存します。
+- 0 は entry の context spill です。スタック下限 -4 を 8 の倍数に切り下げた -8 より下の -16 に、`r1` を保存します。
+- 7 は prelude で、helper の key が入った `r2` を key slot の -24 に保存します。
 - 9 から 15 は postlude です。`r0` を result slot の -32 に保存し、`r0` が 0 なら hook を飛ばし、hook を呼び、最後に `r0` を戻します。
 - 21 から 27 は生成した hook です。entry 関数の直後に置きます。
 
@@ -98,7 +98,7 @@ ninja:
 
 ## site を見つける
 
-変換の対象になる呼び出しは、次の関数が列挙します。
+次の関数が、変換の対象になる呼び出しを列挙します。
 発見は BPF をロードせず、stack の監査も要りません。
 
 ### map の呼び出しを列挙する
@@ -112,20 +112,20 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も、同じ処�
 
 | field | 内容 |
 |---|---|
-| `Instructions` | flatten 済みで CO-RE の relocation も済んだ命令列です |
+| `Instructions` | flatten 済みで、CO-RE の relocation も済んだ命令列です |
 | `Type` | プログラムの種類です。XDP、tc、cgroup_skb、netfilter だけを受け付けます |
 | `BTF` | `prog_btf_fd` が指す BTF です |
-| `FuncInfo`、`LineInfo` | kernel の wire 形式の 8 byte と 16 byte の record です。offset は raw slot で数えます |
-| `Maps` | map の load の即値にある fd を key にした `RawMap` です。名前、種類、key と value の大きさ、flag、BTF の型を持ちます |
-| `Kernel`、`Modules` | kernel の BTF と、kfunc 呼び出しの fd_array の offset ごとの module の BTF です。kfunc の名前と引数の型を引くために使います |
+| `FuncInfo`、`LineInfo` | kernel の wire 形式による 8 byte と 16 byte の record です。offset は raw slot で数えます |
+| `Maps` | map を load する命令の即値にある fd を key にした `RawMap` です。名前、種類、key と value の大きさ、フラグ、BTF の型を持ちます |
+| `Kernel`、`Modules` | kernel の BTF と、kfunc 呼び出しの fd_array の offset ごとに対応する module の BTF です。kfunc の名前と引数の型を引くために使います |
 
 `prepareRawLookup` は、`FuncInfo` と `LineInfo` から命令に関数と行の metadata を付け直します。`r10` を超える register を持つ命令は拒否します。
 `discoverSites` は、次の順に site の性質を決めます。
 
 1. `discoverBlockStarts` が basic block の先頭を求めます。関数の先頭、分岐と呼び出しの対象、jump の次の命令が先頭になります。
-2. `readOnlyPointers` が、`BPF_F_RDONLY_PROG` の map の value を指しうる register を entry 関数の中で追います。
+2. `readOnlyPointers` が、`BPF_F_RDONLY_PROG` の map の value を指しうる register を entry 関数内で追います。
 3. `ctxflow.Prove` が、関数ごとに context の在りかを証明します。
-4. 命令ごとに、同じ block の中で `r1` に入った `ld_imm64` の map 参照から map を決め、site の `CtxSource`、`Reason`、`Generic` を決めます。
+4. 命令ごとに、同じ block の中で `r1` に入った `ld_imm64` の map 参照から map を特定し、site の `CtxSource`、`Reason`、`Generic` を決めます。
 
 `CtxSource` は、hook が受け取る context の在りかです。
 
@@ -134,7 +134,7 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も、同じ処�
 | `entry` | entry 関数の site です。entry の context spill を読みます |
 | `r6` から `r9` | その site で context を保持している callee-saved register です |
 | `fp-N` | その site で context を保持している 8 byte の stack slot です |
-| `callback:r2:fp-104` の形 | `bpf_loop` または `bpf_for_each_map_elem` の callback の site です。callback が受け取る pointer の register と、その pointer の entry frame での offset を示します |
+| `callback:r2:fp-104` の形 | `bpf_loop` または `bpf_for_each_map_elem` の callback の site です。callback が受け取る pointer の register と、その pointer の entry frame における offset を示します |
 | `pass:r5@120,saved-r1@40` の形 | context を entry から引き渡す関数の site です。site の関数から entry に向かって、関数ごとの register と開始 index を並べます |
 
 `Reason` が空でない site は、hook を付けられない理由を持ちます。
@@ -156,13 +156,13 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も、同じ処�
 | `Fingerprint` | `ListingFingerprint` の値です。map の fd を 0 にした命令列、map の名前と種類、site、関数の範囲から SHA-256 を求めます |
 
 `callReason` は、前後の命令が呼び出しである call site と、関数の先頭にある call site に理由を付けます。
-検査の側で、挿入した命令と元の命令を区別できない位置だからです。
+検査側では、挿入した命令と元の命令を区別できない位置だからです。
 
 ## site を選ぶ
 
 変換の要求 `LookupRequest` が、どの site に hook を付けるかを決めます。
 ここでは、要求の field と、site を hook ごとの group にまとめる処理を説明します。
-`inject-run` は rule から `LookupRequestRaw` を作り、`Request` で `LookupRequest` に変換します。
+`inject-run` はルールから `LookupRequestRaw` を作り、`Request` で `LookupRequest` に変換します。
 
 ### LookupRequest の field を知る
 
@@ -172,38 +172,38 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も、同じ処�
 |---|---|
 | `Site` | `LookupSelector` です。`MapName`、`FuncName`、`Line` で lookup を絞り、既定では 1 つだけに一致する必要があります。`SitePCs` で raw slot を指定するか、`AllMatches` ですべての一致を選びます |
 | `Auto` | 対応するすべての site を選びます。`HookName` は接頭辞になります |
-| `Maps` | `Auto` の対象を、名前を指定した map に限ります。どの site にも一致しない名前は拒否します |
+| `Maps` | `Auto` の対象を、指定した名前の map に限ります。どの site にも一致しない名前は拒否します |
 | `SkipUnmatchedMaps` | 一致しない `Maps` の名前を、拒否せずに skip として記録します |
-| `Lookups` | lookup の結果のどれで hook を呼ぶかです。`hit`、`miss`、`any`、`none` のどれかで、空は `hit` です |
+| `Lookups` | lookup のどの結果で hook を呼ぶかの指定です。`hit`、`miss`、`any`、`none` のいずれかで、空の場合は `hit` になります |
 | `MissFirst` | lookup の guard を、miss が fall through する配置にします |
-| `Updates`、`Deletes`、`Pushes`、`Pops`、`Peeks` | lookup 以外の map の呼び出しで hook を呼ぶ結果です。`error` か `any` で、`Auto` が必要です |
+| `Updates`、`Deletes`、`Pushes`、`Pops`、`Peeks` | lookup 以外の map 呼び出しで hook を呼ぶ条件となる結果です。`error` か `any` を指定し、`Auto` が必要です |
 | `Entry` | プログラムの入口で `HOOK_entry` を呼びます |
 | `TailCalls` | 失敗した `bpf_tail_call` の後で `HOOK_tail_call` を呼びます |
 | `Calls` | hook を付ける helper と kernel 関数の名前です。`Dispatch` とは組み合わせられません |
-| `Kernel`、`Modules` | kfunc の名前と型を引く BTF です。raw の経路では `RawProgram` から写します |
+| `Kernel`、`Modules` | kfunc の名前と型を引く BTF です。raw の経路では `RawProgram` からコピーします |
 | `Dispatch` | すべての site を、`HookName` の 1 つの hook に送ります。`CopyReadOnly` とは組み合わせられません |
-| `CopyReadOnly` | `BPF_F_RDONLY_PROG` の map の value を stack に写し、typed hook に渡します |
+| `CopyReadOnly` | `BPF_F_RDONLY_PROG` の map の value を stack にコピーし、typed hook に渡します |
 | `StaticUntrusted` | untrusted になる hook を static にします |
 | `HookName` | hook の名前、または接頭辞です。127 byte までの C の識別子です |
 | `Stack` | `StackAudit` です。下の [stack の床と spill slot を決める](#stack-の床と-spill-slot-を決める) で説明します |
-| `Drop` | `SitePC` から理由への map です。指定した site を skip として記録します。`map` で明示した lookup は拒否になります |
+| `Drop` | `SitePC` をキー、理由を値とする map です。指定した site を skip として記録します。`map` で明示した lookup は拒否します |
 
 ELF の経路では、`ELFSHA256` と `ProgramName` も必要です。
-`TransformLookup` は、ELF の byte を複製して SHA-256 を照合してから parse します。
-`ValidateRaw` は、プログラムに依存しない検査だけをします。
-その内容は、hook の名前と接尾辞の長さ、option の組み合わせ、`CheckLookupStack` です。`inject-run` は設定を読む時点でこれを呼びます。
+`TransformLookup` は、ELF の byte をコピーして SHA-256 を照合してから parse します。
+`ValidateRaw` は、プログラムに依存しない検査だけを行います。
+検証内容は hook 名と接尾辞の長さ、option の組み合わせ、`CheckLookupStack` であり、`inject-run` は設定を読み込む時点でこれを呼び出します。
 
 ### auto で map と操作ごとに group を作る
 
-`selectAutoLookups` は、site を map の同一性と操作の組ごとに 1 つの group にまとめます。
+`selectAutoLookups` は、site を map の同一性と操作の組み合わせごとに 1 つの group にまとめます。
 generic hook に送る site は、操作ごとに 1 つの generic group になります。
-`Reason` を持つ site と、frame に床がない site は skip として記録します。
+`Reason` を持つ site と、frame にスタック下限がない site は skip として記録します。
 
 hook の名前は `autoHookName` が決めます。
-map の名前の `[A-Za-z0-9_]` 以外の文字を `_` にした `PREFIX_MAP` が基本の名前です。
-名前が空、識別子として不正、使用済みのときは、`PREFIX_<n>` を使います。
+基本の名前は `PREFIX_MAP` で、map 名にある `[A-Za-z0-9_]` 以外の文字を `_` に置き換えて作ります。
+名前が空、識別子として不正、または使用済みのときは、`PREFIX_<n>` を使います。
 n は、それまでに名前を付けた map の数です。
-lookup 以外の操作は `_update`、`_delete`、`_push`、`_pop`、`_peek` を付け、miss の hook は `_miss` を付けます。
+lookup 以外の操作には `_update`、`_delete`、`_push`、`_pop`、`_peek` を、miss の hook には `_miss` を付けます。
 名前が 127 byte を超える group は skip になります。
 
 `skipReadOnlyCallbacks` は、読み取り専用の memory を渡しうる callback の site を、typed hook を共有するほかの site から外します。
@@ -214,15 +214,15 @@ lookup 以外の操作は `_update`、`_delete`、`_push`、`_pop`、`_peek` を
 `Auto` を使わない要求は `selectSiteLookups` を通ります。
 `MapName` に一致する site のうち、`FuncName`、`Line`、`SitePCs` の条件をすべて満たすものを選びます。
 `SitePCs` も `AllMatches` もなければ、ちょうど 1 つが一致する必要があります。
-選んだ site が `Reason` を持つときと、map の同一性が site ごとに違うときは拒否します。
-group の hook の名前は `HookName` そのもので、miss を観測するときは `HookName_miss` も作ります。
+選んだ site が `Reason` を持つときや、site ごとに map の同一性が異なるときは拒否します。
+group の hook 名は `HookName` そのものになり、miss を観測するときは `HookName_miss` も作ります。
 
 ### calls の site を選ぶ
 
 `selectCalls` は、`Calls` の呼び出し先ごとに `PREFIX_<name>` の group を作ります。
 site は 1 つずつ扱い、hook を付けられない site はほかの site に影響せずに skip になります。
 呼び出し先の表の行が引数を持つときは、`fitCallArg` が引数の大きさと型を決めます。
-大きさを register で渡す呼び出し先では、すべての site が同じ block で設定した同じ定数を渡すときだけ、hook は `arg` を受け取ります。
+大きさを register で渡す呼び出し先では、すべての site が同じ block 内で設定された同じ定数を渡すときだけ、hook が `arg` を受け取ります。
 大きさを register で渡さない kernel 関数では、prototype の引数の型から大きさを取ります。
 大きさが決まらないときは結果だけを受け取る hook になり、理由が `ArgReason` に入ります。
 
@@ -235,14 +235,14 @@ site は 1 つずつ扱い、hook を付けられない site はほかの site �
 `spliceRewrite` は、次の順に出力を組み立てます。
 
 1. `planSiteCode` が、site ごとの postlude と、entry の context spill の後に続く entry hook の呼び出しを用意します。
-2. `planCtxPasses` が、callback の先頭で context を読む命令と、context を引き渡す関数の先頭の store と、その関数を呼ぶ前の load を用意します。
-3. `layout` が、元の命令ごとに出力での位置を決めます。
+2. `planCtxPasses` が、callback の先頭で context を読む命令と、context を引き渡す関数の先頭での store と、その関数を呼ぶ前の load を用意します。
+3. `layout` が、出力における元の命令ごとの位置を決めます。
 4. `emit` が、entry の context spill、entry hook の呼び出し、元の命令、挿入した命令の順に書き、2 つ目の関数の直前に hook を置きます。関数が 1 つなら、hook は最後に置きます。
 
 元の命令の分岐と呼び出しは `relocate` で付け直します。
 
 - helper への分岐は、その site の prelude に着地します。
-- 元の命令 0 への後ろ向きの分岐は、1 回だけ実行する entry の context spill を飛ばします。
+- 元の命令 0 への後方分岐は、1 回だけ実行する entry の context spill を飛ばします。
 - 関数の参照は、その関数の先頭に挿入した命令に着地します。
 - プログラムの entry を呼ぶ命令は拒否します。
 
@@ -251,16 +251,16 @@ site は 1 つずつ扱い、hook を付けられない site はほかの site �
 | site | prelude | postlude |
 |---|---|---|
 | lookup | key slot に `r2` を保存します。generic と dispatch では map slot に `r1` も保存します | `r0` を result slot に保存し、結果を検査し、結果ごとの hook を呼び、`r0` を戻します |
-| update | key slot に `r2`、result slot に flag の `r4`、value の pointer の `r3` を保存します | flag を読み、`r0` を保存し、status か `info` を作って hook を呼び、`r0` を戻します。`CallError` のときは `r0` ではなく `w0` の符号で分岐します。6.1 の kernel は helper を map 自身の `int` を返す操作に置き換えるので、error のときも `r0` の上位半分は 0 になるためです |
-| delete、push、pop、peek | key slot に `r2` を保存します。push は result slot に flag の `r3` も保存します | update と同じ形です。flag のない操作の status は結果だけです |
-| tail call | key slot に index の `r3` を保存します。dispatch では map slot に `r2`、entry 以外の関数では context slot に `r1` も保存します | context、site、index で hook を呼びます。`r0` から `r5` は読めないので戻しません |
+| update | key slot に `r2`、result slot に flag である `r4`、value の pointer である `r3` を保存します | flag を読み、`r0` を保存し、status か `info` を作って hook を呼び、`r0` を戻します。`CallError` のときは `r0` ではなく `w0` の符号で分岐します。6.1 の kernel では helper が map 自身の `int` を返す操作に置き換わり、error のときも `r0` の上位半分が 0 になるためです |
+| delete、push、pop、peek | key slot に `r2` を保存します。push は result slot に flag である `r3` も保存します | update と同じ形です。flag のない操作の status は結果だけです |
+| tail call | key slot に index である `r3` を保存します。dispatch では map slot に `r2`、entry 以外の関数では context slot に `r1` も保存します | context、site、index で hook を呼びます。`r0` から `r5` は読めないので戻しません |
 | call | 引数を持つ hook では key slot に引数の register を保存します | `r0` を保存し、context、site、引数、結果で hook を呼び、`r0` を戻します。分岐はありません |
 | entry | なし | entry の context spill の後に hook を呼び、`r1` を context slot から読み直します |
 
 context slot を初期化する命令は、site の `CtxSource` で決まります。
-register の場合は `*(u64 *)(r10 + ctx) = rN` で、stack slot の場合は `r0` を通して写します。
-callback の site では、callback の先頭で entry の context slot を pointer 越しに読みます。
-引き渡しの場合は、関数の先頭で register を context slot に保存します。その関数を呼ぶ前に、呼び出し元の context slot から register に読みます。
+register の場合は `*(u64 *)(r10 + ctx) = rN` で、stack slot の場合は `r0` を通してコピーします。
+callback の site では、callback の先頭で entry の context slot を pointer 経由で読みます。
+引き渡しの場合は、関数の先頭で register を context slot に保存し、その関数を呼ぶ前に呼び出し元の context slot から register に読みます。
 
 raw の経路の `TransformLookupRaw` は、変換後の命令列に加えて、hook の型を足した BTF を返します。
 `rawBTFBuilder` は元の型の ID を保ち、`btf.MarshalExtInfos` が新しい func_info と line_info を作ります。
@@ -270,12 +270,12 @@ BTF の文字列表を作り直すためです。
 ## hook の種類と引数を知る
 
 生成する hook の種類と prototype を一覧にします。
-prototype は XDP の形で、`ctx` は tc と cgroup_skb では `struct __sk_buff *`、netfilter では `struct bpf_nf_ctx *` です。
+表の prototype は XDP の場合のもので、`ctx` は tc と cgroup_skb では `struct __sk_buff *`、netfilter では `struct bpf_nf_ctx *` になります。
 
 | `HookKind` | 名前 | prototype | 呼ぶ場所 |
 |---|---|---|---|
-| `lookup` | `HOOK` | `int HOOK(struct xdp_md *ctx, const KEY *key, const VALUE *value)` | `map` の rule の lookup の hit |
-| `lookup` | `HOOK_miss` | `int HOOK_miss(struct xdp_md *ctx, const KEY *key)` | `map` の rule の lookup の miss |
+| `lookup` | `HOOK` | `int HOOK(struct xdp_md *ctx, const KEY *key, const VALUE *value)` | `map` ルールの lookup の hit |
+| `lookup` | `HOOK_miss` | `int HOOK_miss(struct xdp_md *ctx, const KEY *key)` | `map` ルールの lookup の miss |
 | `lookup` | `PREFIX_MAP` | `int PREFIX_MAP(struct xdp_md *ctx, u32 site, const KEY *key, const VALUE *value)` | `Auto` の lookup の hit |
 | `lookup` | `PREFIX_MAP_miss` | `int PREFIX_MAP_miss(struct xdp_md *ctx, u32 site, const KEY *key)` | `Auto` の lookup の miss |
 | `update` | `PREFIX_MAP_update` | `int PREFIX_MAP_update(struct xdp_md *ctx, u32 site, const KEY *key, const VALUE *value, u64 status)` | update の後 |
@@ -297,8 +297,8 @@ generic hook と dispatch hook の `info` は、次の bit を持ちます。
 | 36 から 43 | update と push の flag の下位 8 bit です |
 | 48 から 63 | helper の結果の下位 16 bit です。符号付きで読むと error の値になります |
 
-dispatch hook は、lookup では generic hook と同じ引数を受け取ります。site、key、value、map です。
-失敗した tail call の後では、`key` は退避した index の register を指します。これは `u64` で、helper が使ったのは下位 32 bit です。`value` は NULL で、`map` は prog array です。
+lookup 時の dispatch hook は、generic hook と同じく site、key、value、map を引数として受け取ります。
+失敗した tail call の後では、`key` は退避した index 用 register を指します。これは `u64` で、helper が使ったのは下位 32 bit です。`value` は NULL で、`map` は prog array です。
 entry の呼び出しでは、`info` が `DispatchEntrySite` で、pointer はすべて NULL です。
 
 `LookupHook` は hook ごとの plan で、`Kind`、`When`、`MapName`、`Sites` と、次の flag を持ちます。
@@ -322,7 +322,7 @@ call hook では、`Call`、`ArgReg`、`ArgType`、`ArgSize`、`RetPtr`、`RetSi
 大きさの tag を付けるのは、型のすべての byte が `hookabi.Plain` の意味で単純なデータのときだけです。
 整数、enum、それらの配列、struct、union が単純なデータで、pointer と `bpf_` で始まる struct は含みません。
 LPM trie の key の struct、`bpf_fib_lookup`、`bpf_ct_opts` は単純なデータとして扱います。
-map が BTF を持たない側は、その大きさの `struct { u8 bytes[N]; }` として渡し、大きさの tag も付けます。
+BTF を持たない側の型は、その大きさの `struct { u8 bytes[N]; }` として渡し、大きさの tag も付けます。
 
 これらの tag は verifier が解釈しない func の decl tag です。
 verifier が解釈するのは引数の `arg:untrusted` の tag だけです。
@@ -337,7 +337,7 @@ verifier は global 関数の memory 引数を、`const` の pointer でも書�
 | 形 | 関数 | 本体 | 条件 |
 |---|---|---|---|
 | typed | global、型付きの `const KEY *` と `const VALUE *` | context の先頭の field を `ctxRead` で読み、pointer ごとに NULL を検査して 1 byte を読み、0 を返します。`ctxRead` は、verifier が 8 byte の読み取りしか許さない `bpf_nf_ctx` では 8 byte、ほかの context では 4 byte を読みます | 既定の形です |
-| untrusted | global、`arg:untrusted` を付けた `const void *` | context を読み、pointer ごとに 1 byte を読み、0 を返します。untrusted の pointer は nullable ではないので、0 との比較は pointer の比較になり、`CAP_PERFMON` のない loader には許されません。そのため NULL の検査はなく、fault を処理する load が NULL の pointer から 0 を読みます | 下の条件に当たる lookup hook、generic hook、dispatch hook、型付きでない引数を持つ call hook、結果が pointer の call hook |
+| untrusted | global、`arg:untrusted` を付けた `const void *` | context を読み、pointer ごとに 1 byte を読み、0 を返します。untrusted の pointer は nullable ではないので、0 との比較は pointer の比較になり、`CAP_PERFMON` のない loader には許されません。そのため NULL 検査は行わず、fault を処理する load が NULL pointer から 0 を読みます | 下の条件に当たる lookup hook、generic hook、dispatch hook、型付きでない引数を持つ call hook、結果が pointer の call hook |
 | static | static、prototype は元の形 | `r0 = 0` と `exit` だけです | `StaticUntrusted` のとき、untrusted になる hook の代わりに使います |
 
 typed の lookup hook が受け取れる map は、`checkLookupMap` が決めます。
@@ -348,42 +348,42 @@ LPM trie の hook が受け取る key は、一致した prefix ではなく、�
 
 lookup hook が untrusted になる条件は次のとおりです。
 
-- map が `BPF_F_RDONLY_PROG` か `BPF_F_WRONLY_PROG` を持ちます。devmap と devmap hash は、kernel が作成時に `BPF_F_RDONLY_PROG` を付けるので、これに当たります。
-- value の BTF が、`bpf_spin_lock`、`bpf_timer`、kptr のように helper と kfunc からだけ触れる field を持ちます。`specialField` は、入れ子の struct、union、配列、typedef をたどって探します。
+- map が `BPF_F_RDONLY_PROG` か `BPF_F_WRONLY_PROG` を持ちます。devmap と devmap hash には kernel が作成時に `BPF_F_RDONLY_PROG` を付けるため、これに該当します。
+- value の BTF が、`bpf_spin_lock`、`bpf_timer`、kptr のように helper と kfunc からだけ操作できる field を持ちます。`specialField` は、入れ子の struct、union、配列、typedef をたどって探します。
   対象は `bpf_spin_lock`、`bpf_res_spin_lock`、`bpf_timer`、`bpf_wq`、`bpf_task_work`、`bpf_list_head`、`bpf_list_node`、`bpf_rb_root`、`bpf_rb_node`、`bpf_refcount` と、`kptr`、`kptr_untrusted`、`kptr_ref`、`percpu_kptr`、`uptr` の tag を付けた pointer です。
 - key か value が、読み取り専用の map の value を指す可能性があります。`readOnlyPointers` がこれを判定します。
 
 miss、update、delete、push、pop、peek の hook は、key と value が通常はプログラム自身の memory なので typed のままです。
 読み取り専用の map の value を指す可能性があるときだけ、untrusted か static になります。
-`CopyReadOnly` を指定すると、`BPF_F_RDONLY_PROG` の map の lookup hook は typed のままで、value の stack の写しを受け取ります。
+`CopyReadOnly` を指定すると、`BPF_F_RDONLY_PROG` の map の lookup hook は typed のままで、stack にコピーした value を受け取ります。
 
 `inject-run` は、ロードのたびに `chooseHookForm` で untrusted になる hook の形を決めます。
-rule が `static_untrusted` を指定すればその形を使い、指定しなければ global 関数の `arg:untrusted` を受け付けるかを probe で 1 回だけ確かめます。
+ルールで `static_untrusted` を指定すればその形を使い、指定しなければ global 関数の `arg:untrusted` を受け付けるかを probe で 1 回だけ確かめます。
 詳細は [pkg/syscallhook がロードを横取りする仕組み](syscallhook-supervisor.md#1-回の-bpf_prog_load-を処理する) にあります。
 
 ## stack の床と spill slot を決める
 
-hook のために予約する stack の slot は、関数ごとの床の下に並びます。
+hook のために予約する stack の slot は、関数ごとのスタック下限より下に並びます。
 図[-@fig:inject-frame-layout]は、site を持つ関数の frame と、wrapper を使う場合の違いを示します。
 
 ![site を持つ関数の stack frame と wrapper の場合](../../figures/svg/inject-frame-layout.svg){#fig:inject-frame-layout width=140mm}
 
-`StackAudit` は床を渡す型で、次の field を持ちます。
+`StackAudit` はスタック下限を渡す型で、次の field を持ちます。
 
 | field | 内容 |
 |---|---|
-| `LowestOffset` | ライブラリ API で使う、プログラム全体の床です。[-512, 0] の範囲です |
-| `Frames` | 関数の名前ごとの床です。`inject-run` は試行ロードで得た値を入れます |
-| `Source` | 床の出どころです。`inject-run` は `verifier` を入れます |
+| `LowestOffset` | ライブラリ API で使う、プログラム全体のスタック下限です。[-512, 0] の範囲です |
+| `Frames` | 関数名ごとのスタック下限です。`inject-run` は試行ロードで得た値を入れます |
+| `Source` | スタック下限の出どころです。`inject-run` は `verifier` を入れます |
 | `FrameRounding` | kernel が frame の大きさを丸める単位です。16 は Linux 6.9 以降の JIT の規則で、0 と 32 は 32 byte の規則です |
 
-`inject-run` の床は、`FrameFloors` が関数ごとに決めます。
+`inject-run` のスタック下限は、`FrameFloors` が関数ごとに決めます。
 verifier が報告した stack の深さと、命令が直接参照する最も深い offset のうち、深いほうを使います。
-こうすることで、verifier が fastcall の spill を取り除いても、床が元の命令より浅くなりません。
-Linux 6.8 より前の kernel では、命令の走査が正確でない関数に床を付けません。
+こうすることで、verifier が fastcall の spill を取り除いても、スタック下限が元の命令より浅くなりません。
+Linux 6.8 より前の kernel では、命令の走査が正確でない関数にスタック下限を付けません。
 その kernel は、可変の offset の access を深さに数えないためです。
 
-`lookupSlots` は、床を 8 の倍数に切り下げた値 f の下に slot を並べます。
+`lookupSlots` は、スタック下限を 8 の倍数に切り下げた値 f より下に slot を並べます。
 
 | slot | 位置 | 使う site |
 |---|---|---|
@@ -392,7 +392,7 @@ Linux 6.8 より前の kernel では、命令の走査が正確でない関数�
 | result | f-24 | hook の呼び出しをまたいで `r0` を保存します。update と push では、helper の前に flag を置きます |
 | map | f-32 | generic と dispatch の site の `r1` です。typed の update では value の pointer、dispatch の tail call では prog array を置きます |
 | 5 つ目 | f-40 | generic か dispatch の update の value の pointer です |
-| value の写し | f-32 の下 | `CopyReadOnly` の lookup の value です。大きさを 8 の倍数に切り上げます |
+| value のコピー | f-32 の下 | `CopyReadOnly` の lookup の value です。大きさを 8 の倍数に切り上げます |
 
 site は 1 つずつ実行されるので、同じ frame のすべての site が slot を共有します。
 slot を置く frame は hook も呼ぶので、slot は site の frame の上限に収まる必要があります。
@@ -407,13 +407,13 @@ wrapper の名前は `HOOK__siteN` で、N は site の `SitePC` です。
 次の条件をすべて満たす site だけを移します。
 
 - 操作が lookup で、`FrameRounding` が 16 です。32 byte の規則では wrapper も 32 byte に数えられるためです。
-- value の写しが要りません。
+- value のコピーが不要です。
 - callback の site でも、context を引き渡す関数の site でもありません。
 - entry frame の site では、context slot が frame の上限に収まります。
 
 site の helper 呼び出しは `call HOOK__siteN` に置き換わり、その直前に context を `r4` に読む 1 命令が入ります。
 wrapper は `lookupWrapper` が作る static 関数です。
-`r4` の context を `r6` に、key を `r7` に、hook が map を受け取るときは `r1` を `r9` に写し、元の helper を呼び、結果を `r8` に保存します。
+`r4` の context を `r6` に、key を `r7` に、hook が map を受け取るときは `r1` を `r9` にコピーし、元の helper を呼び、結果を `r8` に保存します。
 結果ごとの hook を呼んだ後、`r8` を `r0` に戻して返ります。
 wrapper は stack を使わないので、16 byte の規則では 0 byte に数えられ、呼び出しの連鎖に frame を 1 つ加えます。
 
@@ -431,7 +431,7 @@ wrapper は stack を使わないので、16 byte の規則では 0 byte に数�
 
 1. `Calls` の site をすべて外します。
 2. `Auto` では、context を引き渡す関数の site を外し、次に callback の site を外します。
-3. `Auto` では、context、key、result の 3 つの slot より下の slot を使う group を外し、次にすべての map の group を外します。entry hook と tail-call hook は残します。
+3. `Auto` では、context、key、result の 3 つの slot より下にある slot を使う group を外し、次にすべての map の group を外します。entry hook と tail-call hook は残します。
 
 それでも上限を超えるときは拒否します。
 関数の数が 256 を超えるときは、`RetryRank` の順の最後から group を外します。
@@ -446,11 +446,11 @@ lookup の結果を検査する分岐には、2 つの配置があります。
 `lookupRegion` が postlude を組み立てます。
 既定の配置では、`if r0 == 0` の後に hit の arm が続き、miss の arm は分岐の先にあります。
 `MissFirst` では、`if r0 != 0` の後に miss の arm が続き、hit の arm が分岐の先にあります。
-hit だけを観測する site を miss を先にして配置すると、`if r0 != 0 goto +1` の後に hit の arm を飛ばす `goto` が入ります。
-miss だけを観測する site は、`MissFirst` に関係なく miss を先にする配置になります。
+hit だけを観測する site を、miss を先にした配置にすると、`if r0 != 0 goto +1` の後に hit の arm を飛ばす `goto` が入ります。
+miss だけを観測する site は、`MissFirst` に関係なく miss を先に置く配置になります。
 
-verifier は fall through の経路を先に調べ、分岐の先の状態を保留にします。
-既定の配置では、hit の後にプログラムが続く場所で、site ごと、loop の反復ごとに保留の分岐が 1 つ増えます。
+verifier は fall through の経路を先に調べ、分岐の先の状態は保留します。
+既定の配置では、hit の後にプログラムが続く場所で、site ごとに、loop の反復ごとに保留の分岐が 1 つ増えます。
 `inject-run` は、書き換えのロードが `jumps is too complex` で拒否されたときだけ、`MissFirst` で書き換え直します。
 
 ## 呼び出し先の表と tools/helpergen を更新する
@@ -459,23 +459,23 @@ verifier は fall through の経路を先に調べ、分岐の先の状態を保
 ここでは、その表と、表を生成する道具を説明します。
 実装は [calltable.go](../../../pkg/inject/calltable.go)、[helpers_gen.go](../../../pkg/inject/helpers_gen.go)、[callees.go](../../../pkg/inject/callees.go) にあります。
 
-`callTable` は、kernel の test とともに加えた呼び出し先の行です。
+`callTable` は、kernel の test と合わせて加えた呼び出し先の行です。
 `bpf_ktime_get_ns` のように結果だけを受け取る helper、`bpf_skb_load_bytes` や `bpf_fib_lookup` のように引数も受け取る helper、`bpf_xdp_ct_lookup` や XDP の受信 metadata の kernel 関数があります。
-行を持たない helper は、`helperCall` が結果だけを受け取る hook の行を作ります。
+行を持たない helper については、`helperCall` が結果だけを受け取る hook の行を作ります。
 次の helper には行を作りません。
 
-- helper の表の範囲外の id と、id 0 です。
-- map helper と `bpf_tail_call` です。rule の `maps`、`ops`、`tail_calls` が観測します。
+- helper の表の範囲外の id、および id 0 です。
+- map helper と `bpf_tail_call` です。これらはルールの `maps`、`ops`、`tail_calls` が観測します。
 - `denyReason` が理由を返す helper です。
 - 何も返さない helper です。
 - pointer を返す helper のうち、`pointerResults` にないものです。
 
 kernel 関数は `kfuncRow` が行を作ります。
-`denyReason` が理由を返す関数、callback を取る関数、何も返さない関数、prototype を読めない関数には行を作りません。
-`RetryRank` は hook を信頼の度合いで並べ、ロードの再試行と関数の数の上限で外す順に使います。
+`denyReason` が理由を返す関数、callback を取る関数、何も返さない関数、prototype を読めない関数は行を持ちません。
+`RetryRank` は hook を信頼の度合いで並べ、ロードの再試行と関数の数の上限で外す順序に使います。
 
-helper の id と名前と結果の種類の表 `helperTable` は、[tools/helpergen](../../../tools/helpergen/main.go) が Linux の source tree から生成します。
-`helpergen` は、`tools/regionval/core/helperargs_gen.go` にある、helper ごとの引数の数を並べた表も生成します。
+helper の id、名前、結果の種類をまとめた表 `helperTable` は、[tools/helpergen](../../../tools/helpergen/main.go) が Linux の source tree から生成します。
+`helpergen` は、`tools/regionval/core/helperargs_gen.go` の helper ごとの引数の数をまとめた表も生成します。
 生成の規則は次のとおりです。
 
 - id と名前は `include/uapi/linux/bpf.h` の `___BPF_FUNC_MAPPER` から取ります。
@@ -495,11 +495,11 @@ hook が受け取る context がプログラムの context であることは、
 証明は [internal/ctxflow](../../../internal/ctxflow/) にあります。
 
 `ctxflow.Prove` は、BTF の関数ごとに `Proof` を返します。
-`Proven` は、関数の入口で context が証明されていることを示します。`States` は命令ごとの context の在りかです。
+`Proven` は関数の入口で context が証明されていることを、`States` は命令ごとの context の所在を表します。
 global 関数は BTF の context 引数から独立に始め、static 関数はすべての直接の呼び出し元が context を渡すときだけ証明します。
 `Callback` は、同期 callback が entry frame を通して context に届くことを示します。
 `Pass` は、context を entry から引き渡せる関数の連鎖です。
-証明は、stack の引数、indirect jump、不正な呼び出し、関数の外に制御が移ることで失敗します。
+証明は、stack の引数、indirect jump、不正な呼び出し、関数の外への制御の移動があると失敗します。
 
 `ctxflow` を使うのは次の 3 か所です。
 
@@ -510,7 +510,7 @@ global 関数は BTF の context 引数から独立に始め、static 関数は�
 | `internal/program` | `CallsRefusal` | capture が利用者の static 関数に attach するとき、すべての呼び出しが context を `r1` で渡すことを確かめます |
 
 capture は、`bpf-ninja:hook` の tag を持つ生成した hook には、この証明を繰り返しません。
-hook の最初の引数は、verifier の床の下に置いた context slot から来るためです。
+hook の最初の引数は、verifier のスタック下限より下に置いた context slot から来るためです。
 詳細は [capture datapath](../capture-datapath.md#static-関数の-context-を-helper-で読む) にあります。
 
 ## tail call への到達を失う書き換えを止める
@@ -521,7 +521,7 @@ hook の呼び出しを加えると、kernel が tail call への到達を見失
 
 `losesTailCallReachability` は、kernel の `check_max_stack_depth_subprog` の walk を模して、entry 関数が tail call に到達するという印が失われるかを判定します。
 この walk は、callee に入るときに局所の印を置き換え、戻るときに元に戻しません。
-`introducesTailCallReachabilityLoss` は、元のプログラムにはなかった印の喪失を、変換が作るときだけ真を返します。
+`introducesTailCallReachabilityLoss` は、変換が、元のプログラムにはなかった印の喪失を生むときだけ真を返します。
 
 `guardTailCallReachability` は、喪失を作るときに `TransformLookupRawGuarded` に渡された probe を呼びます。
 `inject-run` の probe は `pkg/syscallhook` の `probeTailCallReachability` です。
@@ -537,7 +537,7 @@ probe が失敗したときは、call site を外し、`Auto` では引き渡し
 
 `Transform` は、ELF の XDP プログラムの 1 つの site に、`int HOOK(u32 site, u32 value)` の呼び出しを加えます。
 site は `R2 = *(u32 *)(R0 + Offset)` の load です。次の命令が `r1` を定義し直す必要があります。挿入する呼び出しは `r1` に site を入れます。この定義し直しは、site の後で `r1` の元の値が使われないことを示します。
-`r0` と `r2` を床の下の 2 つの slot に保存し、`r1` に site を入れて hook を呼び、2 つを戻します。
+`r0` と `r2` をスタック下限より下の 2 つの slot に保存し、`r1` に site を入れて hook を呼び、2 つを戻します。
 呼び出し元は、`r1`、`r3`、`r4`、`r5` が site の後で読まれないことを保証する必要があります。
 生成する hook の本体は `w0 = w1`、`w0 ^= w2`、`exit` で、`bpf-ninja:hook` の tag を持ちません。
 `pkg/injectcheck` はこの形を P6 として検査します。
@@ -548,19 +548,19 @@ API の詳細は [ライブラリ API で u32 の値を観測する](../typed-in
 変換が拒否する主な入力をまとめます。
 どの拒否も `ErrRefused` を包み、入力を変えません。
 
-- entry 関数の先頭に BTF の関数の metadata がないプログラムと、行の情報がない関数を持つプログラムは拒否します。
+- entry 関数の先頭に BTF の関数 metadata がないプログラムと、行の情報を持たない関数を含むプログラムは拒否します。
 - XDP、tc、cgroup_skb、netfilter 以外のプログラムは拒否します。
-- entry 関数の BTF が、プログラムの種類の context を指す引数を 1 つだけ持つ必要があります。
-- 直接の stack 参照が床より下にあるプログラムは拒否します。
+- entry 関数の BTF は、プログラムの種類の context を指す引数を 1 つだけ持つ必要があります。
+- 直接の stack 参照がスタック下限より下にあるプログラムは拒否します。
 - 分岐の offset が int16 に収まらなくなるときは、call site を外してやり直し、それでも収まらなければ拒否します。
 - プログラムの entry を呼ぶ命令、未知の参照、すでに解決済みの関数の参照は拒否します。
 - `bpf_tail_call` のないプログラムへの `TailCalls` の要求は拒否します。生成する hook が 1 つも残らない変換も拒否します。
 - indirect jump の `BPF_JA|BPF_X` を持つプログラムは、`inject-run` が試行ロードの前に除外します。
-- `BuildLookupTargets` は、indirect call の `callx` を持つ命令列に `ErrCheckerNotApplicable` を返します。検査の側で対象を対応付けられないためです。
+- `BuildLookupTargets` は、indirect call の `callx` を持つ命令列に `ErrCheckerNotApplicable` を返します。検査側で対象を対応付けられないためです。
 
 ## 関連する文書を読む
 
-- [pkg/syscallhook がロードを横取りする仕組み](syscallhook-supervisor.md) は、この変換を呼ぶ supervisor を扱います。
+- [pkg/syscallhook がロードを横取りする仕組み](syscallhook-supervisor.md) は、この変換を呼び出す supervisor を扱います。
 - [書き換えの検査の構造](injection-verification.md) は、変換の結果を検査する仕組みを扱います。
 - [実装の案内](../architecture/README.md) は、inject-run 全体の構造とコードの対応を示します。
 - [inject-run でロード時に hook を追加する](../inject-run-guide.md) と [診断・検証・制約](../inject-operations.md) は、利用者向けの操作を扱います。

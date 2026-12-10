@@ -11,9 +11,9 @@
 
 | 増えた field | 失われた場所 | 最初に試す設定 |
 |---|---|---|
-| `ringbuf_reserve_fail` | ring が一杯で、kernel の側で record を置けませんでした | `--ringbuf-size`、`--snaplen`、reader の設定 |
+| `ringbuf_reserve_fail` | ring に空きがなく、kernel 側で record を置けませんでした | `--ringbuf-size`、`--snaplen`、reader の設定 |
 | `hold_` で始まる field | gated capture の取り置きで失われました | [取り置きと取りこぼしを知る](cli/gated-capture.md#取り置きと取りこぼしを知る) |
-| `persistence_unconfirmed` | 読み出した record の保存を確認できませんでした | stderr の出力のエラー、出力先の storage、`--raw-dump` |
+| `persistence_unconfirmed` | 読み出した record の保存を確認できませんでした | stderr のエラー出力、出力先の storage、`--raw-dump` |
 | `affinity_failures` | reader を CPU に固定できませんでした | `--rx-cores` と、許可された CPU の集合 |
 
 集計は filter で落ちた packet を数えず、NIC での drop も含みません。
@@ -23,21 +23,21 @@ bpf-ninja を付けていないときの対象の throughput も測っておき�
 
 ## 診断用の flag で原因を分ける
 
-次の flag は、出力の形を変えずに、どの段に時間がかかっているかを調べるためのものです。
+次の flag は、出力の形を変えずに、どの段階に時間がかかっているかを調べるためのものです。
 
 ### `--null-output` で出力の負担を外す
 
 `--null-output` は、ring から読んだ record を数えるだけで、pcap-ng を書きません。
 読んだ record は `capture status` の `null_discard` に入ります。
-`-w` に書いたときと比べると、writer と storage の負担が分かります。
+`-w` で書き出した場合と比べると、writer と storage の負荷が分かります。
 filter と reader の処理は残ります。
 `--split-by-tag` と `--max-bytes` とは併用できません。
 
 ### `--cpuprofile` で bpf-ninja の CPU を調べる
 
 `--cpuprofile FILE` は、capture の開始から終了までの bpf-ninja の Go の CPU profile を FILE に書きます。
-`go tool pprof` で、reader、整形、writer のどこに CPU を使っているかを読めます。
-kernel の中の probe と対象のプログラムの CPU は含みません。
+`go tool pprof` で、reader、整形、writer のどこに CPU を使っているかを調べられます。
+kernel 内の probe と対象プログラムの CPU は含みません。
 
 ### `--latency-sample-period` で読み出しの遅れを測る
 
@@ -53,12 +53,12 @@ kernel の中の probe と対象のプログラムの CPU は含みません。
 
 ### 保存する長さと ring の大きさを変える
 
-- `--snaplen N` は、packet ごとに保存する長さを N byte に固定します。0 のときは、DSL の `capture` 句の長さを使い、それもなければ 1500 byte です。短くすると、packet のコピーと ring の占有が減ります。後段の解析に要る header と payload が残る長さにしてください。
+- `--snaplen N` は、packet ごとに保存する長さを N byte に固定します。0 のときは、DSL の `capture` 句の長さを使い、それもなければ 1500 byte です。短くすると、packet のコピー量と ring の占有量が減ります。後段の解析に必要な header と payload が残る長さにしてください。
 - `--ringbuf-size N` は、ring 全体の容量を MiB で指定します。2 の累乗で 1 から 2048 までです。既定は 64 です。shard に分ける mode では、possible CPU ごとに均等に分けます。各 shard は最低 64 KiB で、割り当ては 2 の累乗に切り下げます。大きくすると瞬間的な burst を受け止められますが、reader が平均して追いつかない状態は解消しません。容量の分だけ kernel の memory を使います。
 
 ### reader を速くする
 
-- `--fast-reader` は、cilium/ebpf の record ごとの API の代わりに、mmap と atomic を使って batch で読む reader を使います。pcap-ng と `--raw-dump` のどちらでも使えます。
+- `--fast-reader` は、cilium/ebpf の record 単位の API の代わりに、mmap と atomic を使って batch で読む reader を使います。pcap-ng と `--raw-dump` のどちらでも使えます。
 - `--no-wakeup` は、すべての submit に `BPF_RB_NO_WAKEUP` を付け、kernel が reader を起こさないようにします。既定では、submit によって ring の未読量が ring 容量の 1/4 の倍数をまたいだときだけ reader を起こし、それ以外では reader は最大 50 ms 待ちます。`--no-wakeup` では、各 shard が何も来ない間も 1 ms ごとに起きて読みに行くので、一致の少ない capture では reader の CPU が増えます。`--fast-reader` が必要です。
 - `--busy-poll` は、reader が `epoll_wait` で待たずに読み続けるようにします。shard ごとに 1 つの core を使い切ります。`--fast-reader` が必要です。すでに回り続けている reader を kernel が起こさないよう、`--no-wakeup` と組み合わせて使います。
 - `--no-cpu-affinity` は、shard N の reader を CPU N に固定する既定の動作を止めます。既定の固定は、BPF の producer が書いた直後の cache line をその CPU で読むためのものです。`--rx-cores` による配置も止めます。固定の効果を比べるときに使います。
@@ -69,11 +69,11 @@ kernel の中の probe と対象のプログラムの CPU は含みません。
 `--fast-reader` が必要です。
 NIC の RX の affinity は、これとは別に設定します。
 
-[ADR 0002](adr/0002-split-core-capture-optimal-width.md) は、cpumap で全 core に packet を分ける XDP の datapath と同じ host で capture した測定です。
-datapath を `0..N-1` の core に、RSS を N 個の queue に絞り、reader を `--rx-cores N --busy-poll --no-wakeup` で `N..2N-1` に置きました。
-64 論理 CPU の host では N=16 が最も多く取れ、分離しないときより約 19% 多くなりました。
-reader に専用の core がない共有の構成で `--busy-poll` だけを使うと、reader がすべての core を使ってしまいました。取れる量は 1.30 Mpps から 0.70 Mpps に落ちました。
-datapath を絞ると datapath 自身の転送容量も減るので、N は、datapath が総流量を捌ける最小の core 数に取ります。
+[ADR 0002](adr/0002-split-core-capture-optimal-width.md) は、cpumap で全 core に packet を分ける XDP の datapath と同じ host で capture した測定の記録です。
+datapath を `0..N-1` の core に、RSS を N 個の queue に絞り、reader を `--rx-cores N --busy-poll --no-wakeup` で `N..2N-1` に配置しました。
+64 論理 CPU の host では N=16 のときに最も多く取得でき、分離しない場合より約 19% 多くなりました。
+reader に専用の core がない共有構成で `--busy-poll` だけを使うと、reader がすべての core を使ってしまい、取得量は 1.30 Mpps から 0.70 Mpps に落ちました。
+datapath を絞ると datapath 自身の転送容量も減るので、N は、datapath が総流量を捌ける最小の core 数にします。
 
 ### 出力の経路を軽くする
 
@@ -89,13 +89,13 @@ datapath を絞ると datapath 自身の転送容量も減るので、N は、da
 
 bpf-ninja は起動時に、環境変数 `GODEBUG` に `asyncpreemptoff=1` を加えて自分自身を実行し直します。
 reader の goroutine が止まらずに回り続けると、Go が goroutine を切り替えるための SIGURG の処理に CPU を取られるためです。
-`GODEBUG` にすでに `asyncpreemptoff=1` があるときは、実行し直しません。
-`--no-async-preempt-off` を付けると、この実行し直しを行わず、Go が既定で行う動作のままにします。
+`GODEBUG` にすでに `asyncpreemptoff=1` が含まれているときは、実行し直しません。
+`--no-async-preempt-off` を付けると、この実行し直しを行わず、Go の既定の動作のままにします。
 `asyncpreemptoff=1` を付けて実行し直す既定の動作と違いを比べるときに使います。
 
 ### ベンチマーク専用の設定を使う
 
-`--bench-drop` は `--mode xdp` でだけ使え、一致の有無にかかわらず、すべての packet に `XDP_DROP` を返します。
+`--bench-drop` は `--mode xdp` でのみ使え、一致の有無にかかわらず、すべての packet に `XDP_DROP` を返します。
 ほかの mode では、bpf-ninja はこの flag を無視します。
 既定の `XDP_PASS` では kernel が packet ごとに skb を作るので、その処理を外して capture だけの上限を測れます。
 packet は捨てられるので、隔離したベンチマーク環境でだけ使ってください。

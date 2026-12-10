@@ -1,6 +1,6 @@
 # DSL grammar
 
-The bpf-ninja DSL consists of two languages: the filter expression DSL and the p4lite vocabulary DSL. This page gives the formal EBNF of both, with the parser function and example expressions for each production rule.
+The bpf-ninja DSL has two languages: the filter expression DSL and the p4lite vocabulary DSL. This page gives the formal EBNF for both, with the parser function and example expressions for each production rule.
 
 When you change the grammar, update this page and the parser code together.
 
@@ -16,7 +16,7 @@ The notation follows W3C-style EBNF:
 
 ## 1. Filter expression DSL
 
-A filter expression is a one-line expression passed to the CLI as the positional argument `<expr>`. The DSL is the default; `--cbpf` switches to the legacy tcpdump syntax.
+A filter expression is a one-line expression that you pass to the CLI as the positional argument `<expr>`. The DSL is the default; `--cbpf` selects the legacy tcpdump syntax.
 
 ### 1.1 Top level
 
@@ -52,11 +52,11 @@ quantifier     ::= '?' | '+' | '*' | '{' INT '}' | '{' INT ',' INT? '}'
 | `layer-atom` (alt) | `layer.go::parseLayerAltGroup` | `(vlan\|qinq)` |
 | `quantifier` | `layer.go::parseQuantifier` / `parseQuantRange` | `?` / `+` / `{1,4}` |
 
-Write the predicate before the quantifier. `vlan[tci==100]+` is accepted; `vlan+[tci==100]` is a syntax error. A layer takes only one `[...]`; put several conditions in it separated by commas, as in `[a==1, b==2]`.
+Write the predicate before the quantifier. `vlan[tci==100]+` is accepted; `vlan+[tci==100]` is a syntax error. A layer accepts only one `[...]`; separate several conditions inside it with commas, as in `[a==1, b==2]`.
 
 The resolver and the code generator enforce these limits:
-- An alternation has 2 to 4 alternatives, cannot be the first layer and cannot take a quantifier, and each alternative needs a Field dispatch from the parent. NoCheck is not allowed. Nested groups are flattened, and the alternatives may have different header sizes.
-- `?` and `*` cannot be the first layer, because they need to peek at the parent's dispatch.
+- An alternation has 2 to 4 alternatives, cannot be the first layer, and cannot take a quantifier. Each alternative needs a Field dispatch from the parent. NoCheck is not allowed. Nested groups are flattened, and the alternatives may have different header sizes.
+- `?` and `*` cannot be the first layer, because they must peek at the parent's dispatch.
 - A protocol can have at most 2 labels.
 
 ### 1.3 Predicates
@@ -96,13 +96,13 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* 6 colon-separated
 
 Operators:
 - `==` and `!=` work on every value type.
-- `<`, `<=`, `>` and `>=` work on integers and on IPv4, IPv6 and MAC address literals. Addresses compare as the unsigned integer that their bytes on the wire form. CIDRs take only `==` and `!=`.
+- `<`, `<=`, `>`, and `>=` work on integers and on IPv4, IPv6, and MAC address literals. Addresses compare as the unsigned integer formed by their wire bytes. CIDRs take only `==` and `!=`.
 
 `in`:
 - `field in [...]` is true when the field matches any one of the alternatives. You can mix values (integers, IPv4, IPv6, MAC, CIDR) and ranges `lo..hi` in one list.
-- A range `lo..hi` includes both ends. Both ends are integers from 0 to below 2^64; negative numbers and addresses cannot be range ends. On a 128-bit field you therefore cannot write a range that contains values of 2^64 or more.
+- A range `lo..hi` includes both ends. Both ends are integers from 0 to below 2^64; negative numbers and addresses cannot be range ends. On a 128-bit field, you therefore cannot write a range that contains values of 2^64 or more.
 - Octal is written with the `0o` prefix. A decimal number with a leading zero, such as `010`, is an error, because it reads as 10 to some and as 8 to others.
-- Besides the `integer` spellings, the range ends accept binary with `0b` and `_` between digits. For example, `[dport in [1_000..0x7d0]]` covers 1000 to 2000.
+- Besides the `integer` spellings, range ends also accept binary with `0b` and `_` between digits. For example, `[dport in [1_000..0x7d0]]` covers 1000 to 2000.
 
 The parser accepts `has`, but the code generator does not support it and returns `ErrNotImplemented`. Test flags in the where clause with bitwise `&`, as in `tcp.flags & 0x12 == 0x12` ([`dsl-types.md §6.1`](./dsl-types.md#61-arithmetic-operators-----------)).
 
@@ -110,7 +110,7 @@ CIDR special cases:
 - `/0 ==` compiles to no instructions and always matches.
 - `/0 !=` compiles to `Ja dsl_reject` and never matches.
 - A v4 `/32` and a v6 `/128` collapse to a host match.
-- Nonzero host bits are rejected at parse time. `10.0.0.5/24` is rejected; write `10.0.0.0/24`. Every boundary mismatch such as `10.0.0.5/30` is rejected, and the error message suggests the network, as in `network would be 10.0.0.4/30`. For the type rules, see [`dsl-types.md §4.5`](./dsl-types.md#45-cidr-literals).
+- The parser rejects nonzero host bits. `10.0.0.5/24` is rejected; write `10.0.0.0/24`. It also rejects every boundary mismatch such as `10.0.0.5/30`, and the error message suggests the network: `network would be 10.0.0.4/30`. For the type rules, see [`dsl-types.md §4.5`](./dsl-types.md#45-cidr-literals).
 
 Bracket aux predicates:
 - `proto[<aux>.<field> op value]` reads a field of an auxiliary header.
@@ -150,9 +150,9 @@ index          ::= '[' (integer (':' integer)? | field-ref) ']'
 network-literal ::= ipv4 | ipv4-cidr | ipv6 | ipv6-cidr | mac
 ```
 
-The `action` keyword is an atom reserved at the DSL level. When a host registers one register that holds the packet's completion state, a filter can test it. The XDP host (`--mode exit`) exposes the XDP return value, and the tc host adapter the TC verdict, as the completion-state register through `Capabilities.Lang.Action`. The resolver looks up the `ident` on the right in the name → int32 mapping that the host registered, so the host, not the DSL, decides which names are valid. The bundled XDP host adapter registers `XDP_ABORTED`, `XDP_DROP`, `XDP_PASS`, `XDP_TX` and `XDP_REDIRECT`.
+The `action` keyword is an atom reserved at the DSL level. A host can register a single register that holds the packet's completion state, and a filter can test it. The XDP host (`--mode exit`) exposes the XDP return value, and the tc host adapter exposes the TC verdict, as the completion-state register through `Capabilities.Lang.Action`. The resolver looks up the `ident` on the right in the name → int32 mapping that the host registered, so the host, not the DSL, decides which names are valid. The bundled XDP host adapter registers `XDP_ABORTED`, `XDP_DROP`, `XDP_PASS`, `XDP_TX`, and `XDP_REDIRECT`.
 
-The left and right operands are symmetric. `cmp-expr` allows an IPv4, IPv6, MAC or CIDR network literal on either side, so you can write `443 == tcp.dport`, `10.0.0.0/24 == ipv4.dst` and `fe80::1 == ipv6.src`. The lexer reads the start of each operand in value mode to find a network literal, and the comparison checks that the other side is a single field-ref. Ordered comparisons with a network literal are rejected. For the type rules, see [`dsl-types.md §6.2`](./dsl-types.md#62-comparison-operators------).
+The left and right operands are symmetric. `cmp-expr` allows an IPv4, IPv6, MAC, or CIDR network literal on either side, so you can write `443 == tcp.dport`, `10.0.0.0/24 == ipv4.dst`, and `fe80::1 == ipv6.src`. The lexer reads the start of each operand in value mode to find a network literal, and the comparison checks that the other side is a single field-ref. Ordered comparisons with a network literal are rejected. For the type rules, see [`dsl-types.md §6.2`](./dsl-types.md#62-comparison-operators------).
 
 When a `field-ref` stands in the `bool-atom` position and the field has type `Int<N>`, it is coerced to Bool as `!= 0`, as in C. See [`dsl-types.md §5.4`](./dsl-types.md#54-intn--bool-coercion-bool-context).
 
@@ -191,12 +191,12 @@ The field-ref shapes, that is, the field accesses you can use in a where clause:
 | `quant-atom` | `where.go::parseWhereQuantifier` | `any(srv6.segments.addr == fc00::1)` |
 | `atom` | `where.go::parseWherePrimary` | `outer.dst` / `0xc0a80101` / `tcp.options.MSS.value` |
 
-`parseWhereExpr` handles all binary operators in one function by precedence climbing. From weakest to strongest there are five levels: `or`, `and`, comparison, the add class (`+` `-` `|` `^`) and the mul class (`*` `/` `%` `&` `<<` `>>`).
+`parseWhereExpr` handles all binary operators in one function by precedence climbing. From weakest to strongest, there are five levels: `or`, `and`, comparison, the add class (`+` `-` `|` `^`), and the mul class (`*` `/` `%` `&` `<<` `>>`).
 
 The `any` and `all` quantifiers:
 - `any(EXPR)` is ∃. It treats the aux header stack reference without an index in EXPR as the iteration variable, and is true when at least one entry of the stack satisfies EXPR.
 - `all(EXPR)` is ∀. It is true when every entry satisfies EXPR.
-- EXPR must contain exactly one stack reference without an index; that reference is the iteration variable. Zero or more than one is a parse-time error.
+- EXPR must contain exactly one stack reference without an index to serve as the iteration variable. Zero, or more than one, is a parse-time error.
 - The loop is unrolled statically, once per entry of the stack capacity, unless the expression meets the bpf_loop condition in [`dsl-internals.md` §5.5](./dsl-internals.md#55-expand-any-and-all). For a stack whose length comes from the parent, such as SRv6 segments, each iteration has an `iter < parent.last_entry+1` guard, so a walk past the real number of entries cannot match by mistake.
 - For example, `where any(srv6.segments.addr == fc00::1)` means that the path contains that segment. `any` and `all` range only over aux header stacks. The headers of a quantified layer such as `vlan+` are not covered, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a parse-time error.
 
@@ -204,7 +204,7 @@ Limits:
 - Arithmetic nests up to 16 levels (`maxArithDepth`); 17 or more is ErrNotImplemented. The cases where both sides of a comparison nest 16 levels, and where the limit drops inside `Bool == Bool`, are covered in [the operators section of `dsl-usage.md`](./dsl-usage.md).
 - `action == NAME` works only when the host provides the `Action` map and an `ActionFetcher` in `Capabilities.Lang`. For XDP it is enabled with fexit attach (`--mode exit`) through `pkg/kunai/host/xdp.FexitCapabilities()`.
 - When a protocol occurs at two or more levels, `proto.field` alone is ambiguous and `@label.field` is required.
-- Aux predicates, stack index access and options lookup look inside a wrapper protocol, so the protocol must declare an `out` parameter. See `dsl-internals.md §6`.
+- Aux predicates, stack index access, and options lookup look inside a wrapper protocol, so the protocol must declare an `out` parameter. See `dsl-internals.md §6`.
 - The aux helpers and stack walks work in both the bracket form (`proto[...]`) and the where form. Aux fields compare with integers and also with address and CIDR literals, for example `srv6[segments[0].addr == fc00::/16]` or `where any(srv6.segments.addr == fc00::/16)`.
 
 ### 1.5 Capture clause
@@ -225,12 +225,12 @@ capture-spec   ::= 'all'
 | (CapFields) | `capture.go::parseCaptureSpec` (`CapFields` branch) | `tcp.flags, ipv4.dst` *(codegen reject)* |
 
 Semantics:
-- `headers (+N)?` captures the sum of the fixed headers of every layer in the chain, plus N bytes if given.
-- `<label_or_proto> (+N)?` captures up to the end of the named layer, plus N bytes if given. A protocol name that matches more than one candidate is an ambiguous error, and a name that is not in the chain is an unknown error.
+- `headers (+N)?` captures the sum of the fixed header sizes of every layer in the chain, plus N bytes when given.
+- `<label_or_proto> (+N)?` captures up to the end of the named layer, plus N bytes when given. A protocol name that matches more than one candidate is an ambiguous error, and a name that is not in the chain is an unknown error.
 - `absolute N` captures a fixed N bytes from the start. It does not depend on the shape of the chain and has no quantifier limits.
 
 Limits:
-- In a filter with a quantified layer (`?`/`+`/`*`/`{n,m}`), `headers (+N)?` and `<label_or_proto> (+N)?` capture up to the length that applies when the quantified layer matches its maximum count. A packet with fewer layers gets that many extra bytes. See the capture section of [`dsl-usage.md`](./dsl-usage.md).
+- In a filter with a quantified layer (`?`/`+`/`*`/`{n,m}`), `headers (+N)?` and `<label_or_proto> (+N)?` capture up to the length reached when the quantified layer matches its maximum count. A packet with fewer layers gets that many extra bytes. See the capture section of [`dsl-usage.md`](./dsl-usage.md).
 - A per-capture `where` is ANDed with the `where` of the whole filter.
 - `absolute` is a contextual keyword inside capture. In the rare case where a label is named `absolute`, write `absolute+0` to force the label reading.
 
@@ -250,7 +250,7 @@ extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* body skipped; th
 |---|---|---|
 | `file` | `vocab/p4lite/parser.go::Parse` | (a whole protocol file) |
 
-The rejected keywords (`vocab/p4lite/lexer.go::rejectedKeywords`) are `action`, `table`, `control` and `apply`. `extern` is accepted with any name, its body is skipped as opaque, and the vocabulary loader does not read the declaration. The only extern a parser block can instantiate is `ParserCounter`, which mechanism 8 uses.
+The rejected keywords (`vocab/p4lite/lexer.go::rejectedKeywords`) are `action`, `table`, `control`, and `apply`. `extern` is accepted with any name, its body is skipped as opaque, and the vocabulary loader does not read the declaration. The only extern a parser block can instantiate is `ParserCounter`, which mechanism 8 uses.
 
 ### 2.2 Header
 
@@ -267,7 +267,7 @@ Limits:
 - N in `bit<N>` is 1..2048.
 - The bits of all fields add up to a whole number of bytes; the loader enforces this.
 - The primary header is named `<filename>_h`; for example, `mpls.p4` declares `mpls_h`.
-- The only field type is `bit<N>`. `int<N>`, `varbit<N>` and `bool` fields are valid P4 but p4lite leaves them out and does not support them.
+- The only field type is `bit<N>`. `int<N>`, `varbit<N>`, and `bool` fields are valid P4, but p4lite leaves them out and does not support them.
 
 ### 2.3 Const
 
@@ -281,21 +281,21 @@ literal        ::= integer | 'true' | 'false'
 |---|---|---|
 | `const-decl` | `vocab/p4lite/parser.go::parseConst` | `const bit<16> KUNAI_IPV4_ETH_ETHERTYPE = 0x0800;` |
 
-The loader classifies dispatch constants by name with the regexes in `vocab/loader.go`. A constant for an inter-layer dispatch must have the `KUNAI_` prefix; the loader strips the prefix before it applies the regexes. Value-only constants such as routing_type or option kind values, and structural constants such as `MAX_DEPTH` and `CHAIN_END`, have no prefix.
+The loader classifies dispatch constants by name, using the regexes in `vocab/loader.go`. A constant for an inter-layer dispatch must have the `KUNAI_` prefix; the loader strips the prefix before applying the regexes. Value-only constants such as routing_type or option kind values, and structural constants such as `MAX_DEPTH` and `CHAIN_END`, have no prefix.
 
 | Name pattern | Regex | Meaning |
 |---|---|---|
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | Dispatch to this protocol when the parent's `field` has this value |
-| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | Another accepted value for the same edge. It is merged into the `AltValues` of the base constant, and the dispatch fires on any of the values. `<NAME>` only says where the value comes from (for example `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472`). The numbered form `_ALT<n>` is an error. `_alt` is reserved as the end of a field name |
+| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | Another accepted value for the same edge. The loader merges it into the `AltValues` of the base constant, and the dispatch fires on any of the values. `<NAME>` only records where the value comes from (for example `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472`). The numbered form `_ALT<n>` is an error. `_alt` is reserved as the end of a field name |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | Blind cast without a check |
 | `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | The number of instances an open quantifier (`+`, `*`, `{n,}`) stands for, and the iteration bound of the protocol's parser loops. The default is 8. The loader accepts at most 64, and the code generator sets lower limits for each use, listed in [`dsl-internals.md` §6.6](./dsl-internals.md#66-iteration-limits) |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | Condition that ends the chain (for example the MPLS s-bit) |
 
-A constant named `<SELF>_<PARENT>_SANITY_<TYPE>` cannot be used. Declare the value check as a self-validating dispatch in the parser block instead, in the form `transition select(field) { v: accept; default: reject; }`. When the loader finds a name of that form with the `reSanityName` regex, it rejects it with an explicit error.
+A constant named `<SELF>_<PARENT>_SANITY_<TYPE>` cannot be used. Declare the value check as a self-validating dispatch in the parser block instead, in the form `transition select(field) { v: accept; default: reject; }`. When the `reSanityName` regex matches a name of that form, the loader rejects it with an explicit error.
 
 Limits:
 - The bit width is 1..64, and the value is held as a uint64.
-- Integer literals are decimal or `0x` hexadecimal only. `0b` binary, `0o` octal and sized literals such as `8w0xff` are not supported.
+- Integer literals are decimal or `0x` hexadecimal only. `0b` binary, `0o` octal, and sized literals such as `8w0xff` are not supported.
 - Expressions such as `A + 1` and references to other names are not allowed.
 
 ### 2.4 Parser fragment
@@ -347,18 +347,18 @@ case-keyset    ::= integer | 'true' | 'false' | '_' | 'default'
 
 Limits:
 - The only parameter directions are `packet_in` and `out`; `in` and `inout` are not supported.
-- The only statements are `obj.extract(target)`, `obj.extract(target.next)`, `pkt.advance(...)`, `pc.set(...)` and `pc.decrement(...)`. `verify`, assignments, `if`, `else` and the rest are not supported. See `vocab/p4lite/conformance_test.go::TestSubsetRejectsParserStatementsBeyondExtract`.
+- The only statements are `obj.extract(target)`, `obj.extract(target.next)`, `pkt.advance(...)`, `pc.set(...)`, and `pc.decrement(...)`. `verify`, assignments, `if`, `else`, and the rest are not supported. See `vocab/p4lite/conformance_test.go::TestSubsetRejectsParserStatementsBeyondExtract`.
 - `pkt.advance` has three templates:
-  - Template A, `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)`, sets the trailer length from a field of the primary header times a scale, like the IPv4 IHL or the TCP data_offset. A mask form, `pkt.advance(((bit<N>)(hdr.<F> & MASK)) << S)`, writes `& MASK` in place of `- K`. See mechanism 1 in internals §6.5.
-  - Template B, `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) << S)`, peeks at a length byte on the wire and advances by it, like TCP TLV options. The slice is required. Write it as `[hi:lo]`, where bit 0 is the least significant bit and both ends are included. The reversed order, such as `[0:7]`, is an error that says `use [hi:lo] convention`. See mechanism 7 in §6.5.
+  - Template A, `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)`, sets the trailer length from a primary-header field multiplied by a scale, as with the IPv4 IHL or the TCP data_offset. A mask form, `pkt.advance(((bit<N>)(hdr.<F> & MASK)) << S)`, writes `& MASK` in place of `- K`. See mechanism 1 in internals §6.5.
+  - Template B, `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) << S)`, peeks at a length byte on the wire and advances by that amount, as with TCP TLV options. The slice is required. Write it as `[hi:lo]`, where bit 0 is the least significant bit and both ends are included. The reversed order, such as `[0:7]`, fails with the error `use [hi:lo] convention`. See mechanism 7 in §6.5.
   - Template C, `pkt.advance(<INT>)`, skips a fixed number of bytes, as in `pkt.advance(8)`.
-- `pc.set(...)` can be called only in the start state of a parser block. The counter is set to 0 at each parser invocation and can be changed only once.
-- `pc.set` takes two forms. The shift form, which sets a byte count, is the same as template A, `pc.set(((bit<N>)(hdr.<F> - K)) << S)`, or its mask form. The bare-cast form, which sets an element count, is `pc.set((bit<N>)(hdr.<F> + K))`; it has no shift, and `+ K` is optional. There is no form that passes only a field name, such as `pc.set(hdr.<F>)`.
-- `pc.decrement(N)`, `pc.decrement(<aux>.<field>)` and `pc.decrement((bit<N>)pkt.lookahead<bit<M>>()[hi:lo])` are called on each iteration of a self-loop. When the counter reaches zero, the `true` case of `select(pc.is_zero())` fires.
+- `pc.set(...)` can be called only in the start state of a parser block. The counter resets to 0 at each parser invocation and can change only once.
+- `pc.set` takes two forms. The shift form, which sets a byte count, is the same as template A, `pc.set(((bit<N>)(hdr.<F> - K)) << S)`, or its mask form. The bare-cast form, which sets an element count, is `pc.set((bit<N>)(hdr.<F> + K))`; it has no shift, and `+ K` is optional. No form passes only a field name, such as `pc.set(hdr.<F>)`.
+- `pc.decrement(N)`, `pc.decrement(<aux>.<field>)`, and `pc.decrement((bit<N>)pkt.lookahead<bit<M>>()[hi:lo])` are called on each iteration of a self-loop. When the counter reaches zero, the `true` case of `select(pc.is_zero())` fires.
 - A `pkt.lookahead<bit<N>>()` used as a `select` key cannot take a slice.
-- A `select` case is an integer, `true`/`false` for a one-key bool match, `_`, `default` or a tuple. A named integer constant declared in the same file can also be a case. Masks (`val &&& mask`) and ranges (`a..b`) are not supported.
+- A `select` case is an integer, `true`/`false` for a one-key bool match, `_`, `default`, or a tuple. A named integer constant declared in the same file can also serve as a case. Masks (`val &&& mask`) and ranges (`a..b`) are not supported.
 
-By convention, the bundled vocabulary declares the trivial block `parser <Proto>Parser(...) { state start { pkt.extract(hdr); transition accept; } }` even for fixed-size protocols such as vlan, udp and icmp. The loader detects this shape with `isTrivialMachine` and folds it into the fixed-size code path, `ParseStateMachine = nil`. The block does not change the generated BPF, but every vocabulary file then has the same three parts (header, constants, parser block), and `make p4c-check` passes without special cases.
+By convention, the bundled vocabulary declares the trivial block `parser <Proto>Parser(...) { state start { pkt.extract(hdr); transition accept; } }` even for fixed-size protocols such as vlan, udp, and icmp. The loader detects this shape with `isTrivialMachine` and folds it into the fixed-size code path, `ParseStateMachine = nil`. The block does not change the generated BPF, but it gives every vocabulary file the same three parts (header, constants, parser block) and lets `make p4c-check` pass without special cases.
 
 ### 2.5 Example file
 
@@ -383,33 +383,33 @@ parser EthParser(packet_in pkt, out eth_h hdr) {
 
 ## 3. Maintenance rules
 
-A grammar change makes these updates in the same pull request:
+A grammar change requires these updates in the same pull request:
 
 1. The EBNF rule on this page
 2. The parser function in `pkg/kunai/parser/` or `pkg/kunai/vocab/p4lite/`
 3. The example columns of the tables on this page
 4. [`dsl-types.md`](./dsl-types.md), if the change affects types
 
-No automated test catches a mismatch between this page and the parser; review keeps them in step. Only the examples in code blocks marked `# compiles` or `# ErrNotImplemented` are compiled and checked, by `TestDocMarkedDSLExamples`, which reads the marked examples of the Japanese pages.
+No automated test catches a mismatch between this page and the parser; review keeps them in step. `TestDocMarkedDSLExamples` compiles and checks only the examples in code blocks marked `# compiles` or `# ErrNotImplemented`, reading the marked examples of the Japanese pages.
 
 ## Chain root convention
 
 The grammar does not restrict the root of a `layer-chain`, but in practice:
 
-- For packets that arrive over Ethernet at XDP or tc, start the chain with `eth/...`. At tc clsact, too, the packet the filter reads starts at the Ethernet header.
+- For packets that arrive over Ethernet at XDP or tc, start the chain with `eth/...`. At tc clsact the packet the filter reads also starts at the Ethernet header.
 - For VLAN/QinQ stacking, write `eth/(vlan|qinq)/...`.
-- For the inner packet of VXLAN, write outer and inner as `eth/ipv4/udp/vxlan/eth/...`.
+- For the inner packet of VXLAN, write the outer and inner chain as `eth/ipv4/udp/vxlan/eth/...`.
 
 Exceptions:
 
-- At cgroup-skb and netfilter targets the packet starts at the network header (L3), so the correct chain starts with `ipv4/...` or `ipv6/...`. An `eth` root gives a warning there and reads the wrong offsets.
+- At cgroup-skb and netfilter targets, the packet starts at the network header (L3), so the correct chain starts with `ipv4/...` or `ipv6/...`. An `eth` root gives a warning there and reads the wrong offsets.
 - A short chain is valid when you want to check the generated code for one protocol, for example while you learn to write a vocabulary.
 
 At XDP and tc, a short chain whose root is not `eth` gives a resolver warning but still compiles. At cgroup-skb and netfilter, the warning is for a root other than `ipv4` or `ipv6`.
 
 ## 4. References
 
-- [The official P4-16 v1.2.5 specification](https://p4.org/wp-content/uploads/sites/53/2024/10/P4-16-spec-v1.2.5.html). The BNF is the P4 grammar in Appendix G.
+- [The official P4-16 v1.2.5 specification](https://p4.org/wp-content/uploads/sites/53/2024/10/P4-16-spec-v1.2.5.html). Its BNF is the P4 grammar in Appendix G.
 - [p4c parser grammar](https://github.com/p4lang/p4c/blob/main/frontends/parsers/p4/p4parser.ypp)
-- [`dsl-usage.md`](./dsl-usage.md) is the guide for users, a less formal version of this page.
-- [`pkg/kunai/vocab/p4lite/conformance_test.go`](../../pkg/kunai/vocab/p4lite/conformance_test.go) pins the P4-16 syntax that p4lite rejects, and is the normative definition of the subset boundary.
+- [`dsl-usage.md`](./dsl-usage.md) is the user-facing guide and a less formal version of this page.
+- [`pkg/kunai/vocab/p4lite/conformance_test.go`](../../pkg/kunai/vocab/p4lite/conformance_test.go) pins the P4-16 syntax that p4lite rejects and is the normative definition of the subset boundary.

@@ -1,31 +1,31 @@
 # Kunai フィルタ DSL を知る
 
-Kunai は、bpf-ninja が capture する packet を選ぶためのフィルタ DSL です。
+Kunai は、bpf-ninja がキャプチャするパケットを選ぶためのフィルタ DSL です。
 bpf-ninja の既定のフィルタ構文で、式は `bpf-ninja` コマンドの最後の位置引数として渡します。
-GTP-U や MPLS、VXLAN、SRv6 のように多段にカプセル化された packet を選ぶ式は、tcpdump 構文の `--cbpf` では byte offset を手で計算しないと書けません。
-Kunai では、こうした packet をプロトコルが積み重なった順に書けます。
-IPv6 の拡張ヘッダの列のような可変長の構造をたどる条件や、SRv6 の segment のどれかが一致するといった条件も書けます。
+GTP-U、MPLS、VXLAN、SRv6 のような多段のカプセル化は、tcpdump 構文の `--cbpf` ではバイトオフセットを手で計算しないと書けません。
+Kunai ではこうしたパケットをプロトコルが積み重なった順に書けます。
+IPv6 の拡張ヘッダが連なる可変長構造をたどる条件や、SRv6 の segment のいずれかが一致する条件も書けます。
 
 関数の引数や構造体のメンバーで絞り込むときは、Kunai とは別の構文の `--arg-filter` を使います。
 書き方は [関数の引数とメンバーで絞り込む](arg-member-filter.md) を参照してください。
 
 ## 最小の例を試す
 
-式は、BPF をロードせずにコンパイルだけして確かめられます。
+式は BPF をロードせずにコンパイルだけして確かめられます。
 root 権限も対象のプログラムも要りません。
 
 ```sh
 ./bpf-ninja --dump-asm filter 'eth/ipv4/tcp[dport==443]'
 ```
 
-Ethernet、IPv4、TCP の順に積み重なり、TCP の宛先 port が 443 の packet に一致する式です。
+Ethernet、IPv4、TCP の順に積み重なり、TCP の宛先ポートが 443 のパケットに一致する式です。
 コンパイルできると、生成した eBPF の命令が標準出力に出ます。
 
 ## 構文をひととおり見る
 
-layer は `/` でつなぎ、各 layer の field は `[...]` の中で比べます。
-layer をまたぐ比較や算術は `where` の後ろに書き、保存する長さは `capture` で決めます。
-同じ protocol が 2 回出てくるときは、`@inner` のようなラベルで区別します。
+レイヤーは `/` でつなぎ、各レイヤーのフィールドは `[...]` の中で比べます。
+レイヤーをまたぐ比較や算術は `where` の後ろに書き、保存する長さは `capture` で決めます。
+同じプロトコルが 2 回出てくるときは、`@inner` のようなラベルで区別します。
 
 ```
 # 基本: encapsulation 階層を chain で表現
@@ -59,11 +59,11 @@ eth/ipv4/tcp where action == XDP_DROP
 ```
 
 最後の `action` は、プログラムが返した判定です。判定が出るのは出口なので、`--mode exit` でだけ使えます。
-使える protocol と field は `--dsl-help` と [同梱プロトコルの一覧](cli/generated/protocols.md) で調べられます。
+使えるプロトコルとフィールドは `--dsl-help` と [同梱プロトコルの一覧](cli/generated/protocols.md) で調べられます。
 
 ## 何にコンパイルされるかを知る
 
-図[-@fig:dsl-compile-overview]は、コンパイルの段を示します。
+図[-@fig:dsl-compile-overview]は、コンパイルの段階を示します。
 
 ![Kunai の式が命令列になるまでの段](../figures/svg/kunai-compile-pipeline.svg){#fig:dsl-compile-overview width=140mm}
 
@@ -72,24 +72,24 @@ eth/ipv4/tcp where action == XDP_DROP
 | `expr string` | 1 行の式です。 |
 | `*ast.Filter` | 式の構文木で、`pkg/kunai/parser` の `parser.Parse` が作ります。 |
 | `*ir.Program` | vocabulary を解決した IR で、`pkg/kunai/resolve` の `resolve.ResolveWithOptions` が作ります。 |
-| `codegen.Output` | `asm.Instructions` の命令列を持ちます。`pkg/kunai/codegen` の `codegen.Gen` が作り、host が cilium/ebpf で kernel にロードします。 |
+| `codegen.Output` | `asm.Instructions` の命令列を持ちます。`pkg/kunai/codegen` の `codegen.Gen` が作り、ホストが cilium/ebpf でカーネルにロードします。 |
 
-Kunai は式を構文木にします。`pkg/kunai/protocols/*.p4` の vocabulary に照らして protocol や field、親から子へ進む条件を解決します。型を検査してから eBPF の命令列にコンパイルします。
-vocabulary は、P4-16 の部分集合である p4lite で書かれています。
-生成する命令列は cilium/ebpf の `asm.Instructions` で、XDP や tc を前提にしない eBPF の subprogram です。
-bpf-ninja は、これを XDP、tc、cgroup-skb、netfilter を対象とする fentry や fexit プログラム、または `--mode xdp` の XDP プログラムに組み込んで kernel にロードします。
-固定の chain は Linux 5.8 以降で動きます。
-固定長の layer に付けた quantifier の `+` と `*` と上限が 4 を超える `{n,m}`、可変長ヘッダ、alternation は `bpf_loop` と bpf2bpf の呼び出しを使うので、Linux 5.17 以降が必要です。
+Kunai は式を構文木にします。`pkg/kunai/protocols/*.p4` の vocabulary に照らしてプロトコル、フィールド、親から子へ進む条件を解決します。型を検査してから eBPF の命令列にコンパイルします。
+vocabulary は P4-16 の部分集合である p4lite で書かれています。
+生成する命令列は cilium/ebpf の `asm.Instructions` で、XDP や tc を前提にしない eBPF のサブプログラムです。
+bpf-ninja はこれを XDP、tc、cgroup-skb、netfilter を対象とする fentry や fexit プログラム、または `--mode xdp` の XDP プログラムに組み込んでカーネルにロードします。
+固定のチェーンは Linux 5.8 以降で動きます。
+固定長の layer に付けた量化子の `+` と `*` と上限が 4 を超える `{n,m}`、可変長ヘッダ、alternation は `bpf_loop` と bpf2bpf の呼び出しを使うので、Linux 5.17 以降が必要です。
 機能ごとの要件は [パケットを取得するための条件を確認する](getting-started.md#パケットを取得するための条件を確認する) にあります。
 
 ## 制限を知る
 
-Kunai の式で読める範囲と、使える kernel には次の制限があります。
+Kunai の式が読める範囲と、使えるカーネルには次の制限があります。
 
-- entry と exit では、フィルタが読めるのは packet の先頭 512 byte までです。`--mode xdp` でも、512 byte より先を読めるのは固定長の layer だけの chain です。詳しくは [読めるのはパケットの先頭 512 byte まで](dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。
-- cgroup-skb と netfilter の packet は L3 から始まるので、式は `ipv4/...` か `ipv6/...` から書きます。
+- entry と exit では、フィルタが読めるのはパケットの先頭 512 byte までです。`--mode xdp` でも、512 byte より先を読めるのは固定長の layer だけの chain です。詳しくは [読めるのはパケットの先頭 512 byte まで](dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。
+- cgroup-skb と netfilter のパケットは L3 から始まるので、式は `ipv4/...` か `ipv6/...` から書きます。
 - `action` は exit でだけ使えます。entry の式に書くとコンパイルエラーになります。
-- tcpdump 構文の `--cbpf` は、libpcap 付きの build でだけ使えます。
+- tcpdump 構文の `--cbpf` は libpcap 付きのビルドでだけ使えます。
 
 ## 次に読むページを選ぶ
 
@@ -100,10 +100,10 @@ Kunai の式で読める範囲と、使える kernel には次の制限があり
 | 文法を正確に引く | [DSL 文法定義](dsl-grammar.md) |
 | 型、演算子、エラーの規則を引く | [Kunai DSL の型と演算の規則を引く](dsl-types.md) |
 | 抽象構文、型付け規則、操作的意味論を読む | [Kunai DSL の形式仕様を読む](dsl-semantics.md) |
-| 同梱の protocol と field を調べる | [同梱プロトコルの一覧](cli/generated/protocols.md) |
-| 新しい protocol を追加する | [P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md) |
+| 同梱のプロトコルとフィールドを調べる | [同梱プロトコルの一覧](cli/generated/protocols.md) |
+| 新しいプロトコルを追加する | [P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md) |
 | Go のライブラリとして使う | [Kunai Go ライブラリ API](../../pkg/kunai/README.ja.md) |
-| host から渡す値と受け取る出力を調べる | [Kunai の host ABI を引く](host-abi-reference.md) |
+| ホストから渡す値と受け取る出力を調べる | [Kunai の host ABI を引く](host-abi-reference.md) |
 | コンパイラの実装を読む | [Kunai コンパイラのパイプラインを読む](dsl-internals.md)、[vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) |
 | vocabulary に P4-16 を使う理由を読む | [Kunai の vocabulary に P4-16 を使うのはなぜか](kunai-overview-article.md) |
 | cbpfc と比べた性能を見る | [DSL ベンチ方法論](dsl-benchmark.md) |

@@ -1,8 +1,8 @@
 # Filter on arguments and members
 
-`--arg-filter` selects which calls to capture by the arguments with which the BPF function chosen by `--func` was called.
+`--arg-filter` selects which calls to capture by the arguments passed to the BPF function chosen by `--func`.
 Integer arguments are compared directly. For a pointer argument to a struct or union, the comparison can follow the pointer to a member of the object.
-The usual flow is to check the actual values with `--arg-echo` first and then write the condition.
+The usual flow is to check the actual values with `--arg-echo` first, then write the condition.
 Both work with `--mode entry` and `--mode exit`.
 Argument filters also work in a gated capture, where the conditions must hold at both entry and exit.
 
@@ -25,10 +25,10 @@ With `--arg-filter "imsi=999990000000001"`, bpf-ninja captures only the packets 
 
 ## Choose the target function
 
-The target is a BPF program that was loaded with BTF, which describes its functions and types.
-Select the program with `-p <ID>`, and with `--func classify` a subfunction that survived compilation.
+The target is a BPF program loaded with BTF, which describes its functions and types.
+Select the program with `-p <ID>`, and select a subfunction that survived compilation with `--func classify`.
 The leading context argument is not included in the parameter list.
-An entry function that has suitable arguments, such as the replacement function of an EXT, can omit `--func`.
+An entry function with suitable arguments, such as the replacement function of an EXT, can omit `--func`.
 If the entry function has only the context argument, select a subfunction with `--func`.
 For the requirements for attaching, see [Prepare a subfunction to attach to](cli/capture.md#prepare-a-subfunction-to-attach-to).
 The conditions for reading a static function are in [Target a static function](cli/capture.md#target-a-static-function).
@@ -107,7 +107,7 @@ Each member row starts with an expression you can type as it is.
 For a bitfield, the `:3` after the type name is the bit width, and `size` is still the storage size of the type.
 A member that is not on a byte boundary also shows the remaining bit offset.
 Typedef names such as `__u32` are kept, and integers and enums show whether they are signed.
-A struct or union itself cannot be used in a filter, but its integer children may be.
+A struct or union itself cannot be used in a filter, but its integer members can be.
 
 `filterable` means that the expression passed the same resolution that filters and echo use.
 It does not guarantee that the pointer can be read at run time, or that the member holds a meaningful value on every call.
@@ -163,13 +163,13 @@ A nested struct or union has its own `members` array.
 An expression that cannot be used has a `reason`, and integers and enums include `signed` even when it is false.
 `bitfield_size` is the bit width, and `bit_offset` is the remaining 1 to 7 bits to add to the byte `offset`.
 Both are omitted when they are zero.
-`size` is null for a type whose storage size BTF does not give.
-`members_truncated` on an argument or a member gives the reason why the entries below it were omitted.
+`size` is null when BTF does not give the storage size of a type.
+`members_truncated` on an argument or a member gives the reason the entries below it were omitted.
 
 ## Write member expressions
 
 Follow the argument pointer once with `->`, and step into embedded structs and unions with `.`.
-Comparison operators and numbers are written as for integer arguments.
+Write comparison operators and numbers as you would for integer arguments.
 Examples are `q->imsi=262010000000001` and `q->target.pdr_id=3..9`.
 Variable indexes and a second `->` are not supported.
 
@@ -181,7 +181,7 @@ sudo bpf-ninja -p <ID> --func classify --arg-echo -c 10 'q->imsi' 'q->target.pdr
 
 `--arg-echo` without expressions prints only the integer arguments and does not expand what pointers point to.
 Echo is limited to one function and one mode.
-You can add ordinary `--arg-filter` expressions so that it prints only the calls that meet them.
+Add ordinary `--arg-filter` expressions to print only the calls that meet them.
 
 ## Select an array element
 
@@ -195,10 +195,10 @@ sudo bpf-ninja -p <ID> --func lookup_hook --arg-filter 'value->grid[1][2]>=7'
 sudo bpf-ninja -p <ID> --func lookup_hook --arg-echo 'value->rules[1].action'
 ```
 
-The offset comes from BTF: the index times the element size, added to the offset of the member.
+The offset comes from BTF: the index times the element size, added to the member's offset.
 When `value` is a pointer to an array (for example at the hook of a map whose value type is `__u32[4]` or `struct rule[4]`), start with `[0]` and write `value[0][2]` or `value[0][1].action`.
 An index is a decimal constant without leading zeros.
-A negative index, a variable index, an index equal to or greater than the length of the array, an index on something that is not an array, and an index on a zero-length array are rejected when the filter is resolved.
+bpf-ninja rejects a negative index, a variable index, an index equal to or greater than the array length, an index on something that is not an array, and an index on a zero-length array when it resolves the filter.
 `--list-params --members` shows an array through its first element, as in `value->rules[0].action`, `value->counts[0]` and `value[0][0]`. Replace the `0` to select another element.
 Set keys and `--record filter` accept the same expressions, and the comment names the element, as in `value->rules[0].action=2`.
 
@@ -206,7 +206,7 @@ Set keys and `--record filter` accept the same expressions, and the comment name
 
 The `status` argument of an update, delete, push, pop or peek hook is `(u32)ret | flags << 32`.
 `ret` is the helper's return value, and `flags` is the flags argument the program passed to the helper, such as `BPF_NOEXIST`. `flags` is 0 for a delete, pop or peek.
-Comparing the whole of it therefore compares the flags too. A successful update with `BPF_NOEXIST` has the status `0x0000000100000000`, which `status==0` does not select.
+Comparing the whole value therefore compares the flags too. A successful update with `BPF_NOEXIST` has the status `0x0000000100000000`, which `status==0` does not select.
 At these hooks, `status.ret` is the lower 32 bits as a signed integer, and `status.flags` is the upper 32 bits as an unsigned integer.
 
 ```sh
@@ -216,19 +216,19 @@ sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-filter 'status.flags==
 sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-echo 'status.ret' 'status.flags'
 ```
 
-Only `:any` operations such as `update:any` give the hook the calls that succeeded. With plain `update` the hook is called only on failure, so `status.ret==0` needs `:any`. The operations are listed in [Choose the maps and operations to observe](inject-run.md#choose-the-maps-and-operations-to-observe).
-The probe does the shift and the sign extension before the comparison.
+Only `:any` operations such as `update:any` give the hook the calls that succeeded. With plain `update`, the hook is called only on failure, so `status.ret==0` needs `:any`. The operations are listed in [Choose the maps and operations to observe](inject-run.md#choose-the-maps-and-operations-to-observe).
+The probe performs the shift and the sign extension before the comparison.
 `status` alone means the whole value.
 `--list-params` shows the two fields under `status`.
-Both exist only at hooks that `inject-run` generated; `status.ret` on an argument of any other function is rejected, whatever the argument is called.
+Both fields exist only at hooks generated by `inject-run`; `status.ret` on an argument of any other function is rejected, whatever the argument is called.
 
 ## Read fields behind a call hook's pointer result
 
 A [hook](inject-call-and-capture.md#read-fields-behind-a-pointer-result) on a helper or kernel-function call whose callee returns a pointer of a known type carries that type in its `ret_type` decl tag.
 From this tag, the capture gives `ret` the type of a kernel struct or union. The type comes from the vmlinux BTF or from the module that defines it.
-You can use `ret->member` in the same way as a member of a pointer argument: integers and enums, with nested members and constant array indexes. Bitfields cannot be used, and `->` appears only once.
-bpf-ninja only reads the fields the condition names and does not interpret their values. It never copies the object, and `--record entry` does not record `ret`.
-Faults during the read are handled: a read that fails does not pass the condition, as described in [How reads work and their limits](#how-reads-work-and-their-limits). When `ret` is NULL, for example because a lookup found nothing, every member condition fails and no value is written.
+You can use `ret->member` the same way as a member of a pointer argument: integers and enums, with nested members and constant array indexes. Bitfields cannot be used, and `->` appears only once.
+bpf-ninja reads only the fields the condition names and does not interpret their values. It never copies the object, and `--record entry` does not record `ret`.
+Read faults are handled: a read that fails does not pass the condition, as described in [How reads work and their limits](#how-reads-work-and-their-limits). When `ret` is NULL, for example because a lookup found nothing, every member condition fails and no value is written.
 
 The status of a conntrack entry selects the packets of the connections that have that status.
 
@@ -246,10 +246,10 @@ sudo bpf-ninja -p <ID> --func obs_bpf_skc_lookup_tcp --arg-filter 'ret->skc_fami
 These results are typed:
 
 - Results of kernel functions that return a pointer to a struct or union. `bpf_xdp_ct_lookup` and `bpf_skb_ct_lookup` give `nf_conn`.
-- Results of socket helpers, typed as the kernel struct behind them: `sock`, or `sock_common` for `bpf_skc_lookup_tcp` and `tcp_sock` for `bpf_tcp_sock`.
+- Results of socket helpers, typed as the kernel struct behind them: `sock`, `sock_common` for `bpf_skc_lookup_tcp`, and `tcp_sock` for `bpf_tcp_sock`.
 - Results of helpers whose prototype names a BTF type: the `bpf_skc_to_*` casts, `bpf_get_current_task_btf` and `bpf_task_pt_regs`.
 
-Map values, memory, dynptr data, kptrs and `void *` results are not typed. For them, `ret` accepts only `ret=null`, `ret==null` and `ret!=null`.
+Map values, memory, dynptr data, kptrs and `void *` results are not typed. For these, `ret` accepts only `ret=null`, `ret==null` and `ret!=null`.
 Socket results belong to the kernel's `struct sock` family, which is not the `struct bpf_sock` that a program reads.
 
 ## Compare values in network byte order
@@ -265,12 +265,12 @@ The unsigned integer in the parentheses is converted to network byte order befor
 Its width must match the BTF argument or member, so `be32(443)` on a 16-bit port is an error.
 For a signed leaf, the stored bits are sign-extended before the comparison.
 Only `=`, `==` and `!=` are supported.
-Converting the byte order does not preserve numeric order, so ranges such as `be16(1000)..be16(2000)` and `1000..be16(2000)`, and `>=` and `<=` with `beNN`, are rejected.
+Byte-order conversion does not preserve numeric order, so bpf-ninja rejects ranges such as `be16(1000)..be16(2000)` and `1000..be16(2000)`, and `>=` and `<=` with `beNN`.
 A plain number means the value read from memory as a native integer.
 
 ## Test for NULL and read scalar pointers
 
-A pointer argument itself accepts `value=null`, `value==null` and `value!=null`.
+A pointer argument accepts `value=null`, `value==null` and `value!=null`.
 This works for pointers to structs, unions, scalars and `const void *`, and does not read the pointee.
 In a member comparison, including `value->action!=2`, a NULL pointer or a failed read never matches.
 A value that could not be read is never treated as zero.
@@ -303,13 +303,13 @@ sudo bpf-ninja -p <ID> --func lookup_hook \
 Every key field must be given a value, and a value wider than its field is rejected.
 A narrower signed value is sign-extended into a wider field.
 If the source is NULL or cannot be read, the set does not match.
-Several set references and ordinary argument comparisons are combined with AND, and tags and run-time entry updates work as they do with integer arguments.
-The bytes of a member go into the key as a native integer, so insert a matching key into the set.
+Several set references and ordinary argument comparisons combine with AND, and tags and run-time entry updates work as they do with integer arguments.
+A member's bytes go into the key as a native integer, so insert a matching key into the set.
 `beNN` is syntax for comparison values and adds no conversion to a set mapping.
 
 Without `key(...)`, bpf-ninja first uses an integer argument with the same name as the field.
 If there is none, it looks for a member with the same name in the pointer arguments and uses it if exactly one is found.
-For example, the set field `dport` is mapped to `key->dport` automatically.
+For example, bpf-ninja maps the set field `dport` to `key->dport` automatically.
 A scalar pointer with the same name as the field supplies its `[0]` value.
 If there are several candidates, it is an error; map the field explicitly.
 A nested member needs an explicit path, and `@NAME` always means the name of the set itself.
@@ -318,12 +318,12 @@ A nested member needs an explicit path, and `@NAME` always means the name of the
 
 When you capture at a generated hook, bpf-ninja writes the values these filters and set keys read into each packet's pcapng comment.
 An example is `value->action=2 key->dport=443`.
-`filter` reads each field once, evaluates every condition on the value it read and records that value, so the recorded value satisfies the condition.
+`filter` reads each field once, evaluates every condition on that value and records it, so the recorded value satisfies the condition.
 How to choose what is recorded, which members are not recorded, the comment format and example output are in [Record the decision state with each packet](inject-hook-capture.md#record-the-decision-state-with-each-packet).
 
 ## Check an IMSI before capturing
 
-Consider a classifier function like the ones in a UPF, with this simplified declaration.
+Consider a classifier function like those in a UPF, with this simplified declaration.
 
 ```c
 struct target { __u32 pdr_id; };
@@ -337,8 +337,8 @@ __attribute__((noinline))
 int classify(struct xdp_md *ctx, struct query *q);
 ```
 
-First find `q->imsi` in the list, and try echo in the same mode in which the filter will run.
-When you have confirmed that the observed value is the IMSI you expect, give the capture condition.
+First, find `q->imsi` in the list, and try echo in the same mode the filter will run in.
+Once the observed value matches the IMSI you expect, add the capture condition.
 
 ```sh
 sudo bpf-ninja -p <ID> --func classify --list-params --members
@@ -347,14 +347,14 @@ sudo bpf-ninja -p <ID> --func classify --mode entry \
   --arg-filter 'q->imsi=262010000000001' -w subscriber.pcap
 ```
 
-The `q->imsi` seen at entry is whatever the caller had stored in the object by then.
-If the query is reused, it may still hold the IMSI of the previous packet, and some paths may never set the value at all.
+At entry, `q->imsi` holds whatever the caller stored in the object by then.
+If the query is reused, it may still hold the IMSI from the previous packet, and some paths may never set the value at all.
 A member shown as `filterable` is not necessarily set by the caller on every call.
 Check the echo output against the real traffic and against the assignments in the caller.
 If echo prints nothing, the IMSI is not necessarily zero; the function may not be called, or the reads may fail.
 
-If `classify` writes `imsi` itself, use `--mode exit`, or choose another function that is called after the initialization.
-After you change the point, check with echo there again before you filter.
+If `classify` writes `imsi` itself, use `--mode exit`, or choose another function that runs after the initialization.
+After you change the capture point, check again with echo there before you filter.
 
 ```sh
 sudo bpf-ninja -p <ID> --func classify --mode exit --arg-echo -c 10 'q->imsi'
@@ -366,26 +366,26 @@ Exit reads the object as it is when the function returns.
 It is not a snapshot taken at entry.
 A gated capture evaluates the argument comparisons and set keys again at exit, and they must match at both points.
 If the function body or another CPU changes the value in between, the packet may not be captured.
-Check that the pointer can still be read at that point and that the member is initialized on the paths you want to examine.
+Check that the pointer can still be read at that point, and that the member is initialized on the paths you want to examine.
 
 ## Check that arguments stay in registers
 
 When you write your own capture point for `--func`, the function body must use its arguments.
-A compiler such as `clang -O2` may drop an argument that the body does not use from its register (r1 to r5).
-The BTF function signature remains, so `--list-params` shows it correctly and both attach and capture succeed.
-But the fentry/fexit trampoline saves the register contents, so bpf-ninja reads an unrelated value that the caller left there.
+A compiler such as `clang -O2` may drop an argument the body does not use from its register (r1 to r5).
+The BTF function signature remains, so `--list-params` shows it correctly, and both attach and capture succeed.
+But the fentry/fexit trampoline saves the register contents, so bpf-ninja reads an unrelated value the caller left there.
 
 The symptoms are:
 
 - A capture without a filter works normally, and `--list-params` shows the arguments correctly.
 - Exact matches such as `--arg-filter "imsi=<actual value>"` or `--arg-filter @SET` never match.
 - Range comparisons (`imsi>=...`) match or fail depending on values that only happen to have the right number of digits.
-  This is because the register holds a fragment of the computation of the intended value.
+  The register holds a fragment of the computation of the intended value.
 
 If you suspect this problem, first check the values the trampoline saved with `--arg-echo`.
 If they differ from the debug output of the datapath, the arguments have been dropped from the registers.
 
-The fix is to pin the arguments to registers in the target program.
+To fix it, pin the arguments to registers in the target program.
 Put `KEEP_ARGS()` from `include/keep_args.h` in the repository at the start of the function body.
 
 ```c
@@ -399,7 +399,7 @@ int upf_capture_point_ul(struct xdp_md *ctx, __u64 imsi, __u32 teid) {
 ```
 
 `KEEP_ARGS` only passes each argument through an empty asm statement with a register input, and adds no instructions.
-Where libbpf's `bpf_helpers.h` is available, you can instead write `barrier_var()`, which does the same, once per argument.
+Where libbpf's `bpf_helpers.h` is available, you can instead use `barrier_var()` once per argument, which does the same.
 
 Pinning the arguments with `KEEP_ARGS` does not initialize members such as `q->imsi`.
 Check that `--list-funcs` shows the function as `present`, and confirm the final observed values with echo.
@@ -408,23 +408,23 @@ Check that `--list-funcs` shows the function as `present`, and confirm the final
 
 bpf-ninja looks up the prototype of the selected function in the BTF of the target program.
 It finds the position of the argument, strips typedefs and qualifiers to find the pointee, and walks the members by name.
-The children of anonymous members are resolved in the enclosing scope.
+Children of anonymous members are resolved in the enclosing scope.
 Offsets accumulate from the original pointee, and the final integer or enum gives the width and signedness.
 For arguments, bpf-ninja uses the types of the loaded program. It does not guess a C layout or substitute a kernel type with the same name.
-The `ret` of a typed call hook is the exception. Its type is the kernel struct or union that the hook's `ret_type` tag names. bpf-ninja looks it up by name in the BTF of the running kernel and, if vmlinux does not have it, uses the one module that defines it. For details, see [Read fields behind a call hook's pointer result](#read-fields-behind-a-call-hooks-pointer-result).
+The `ret` of a typed call hook is the exception. Its type is the kernel struct or union named by the hook's `ret_type` tag. bpf-ninja looks it up by name in the BTF of the running kernel and, if vmlinux does not have it, uses the one module that defines it. For details, see [Read fields behind a call hook's pointer result](#read-fields-behind-a-call-hooks-pointer-result).
 
-The generated entry/exit probe gets the argument pointer, checks that it is not null, and then adds the offset.
+The generated entry/exit probe gets the argument pointer, checks that it is not null, then adds the offset.
 It reads the value with the kernel's `bpf_probe_read_kernel` helper.
-It reads 1, 2, 4 or 8 bytes and sign-extends signed values or zero-extends unsigned values for comparison and echo.
-No separate probe is added for member reads.
+It reads 1, 2, 4, or 8 bytes and sign-extends signed values or zero-extends unsigned values for comparison and echo.
+Member reads add no separate probe.
 If the argument cannot be retrieved, the pointer is null, or the kernel read fails, the call does not pass the argument filter.
 If a read for echo fails, the whole record is discarded rather than printed as zero.
 None of this changes the return value of the target program or drops its packet.
 
-The leaf types you can use are integers or enums of 1, 2, 4 or 8 bytes on a byte boundary.
+You can use integers or enums of 1, 2, 4, or 8 bytes on a byte boundary as leaf types.
 A path that contains a bitfield cannot be used.
 Whole arrays, whole structs or unions, and pointer values are not supported. Array elements are treated like any other member.
 Pointer members are shown, but bpf-ninja never follows them, even a pointer to the same struct.
-The list of a union shows its layout and does not tell which member the caller is currently using.
+A union's member list shows its layout and does not tell which member the caller is currently using.
 Ambiguous names from anonymous members, and accumulated offsets beyond the supported range, are also rejected.
 `--arg-echo` itself does not support sets.

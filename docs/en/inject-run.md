@@ -11,7 +11,7 @@ The rewritten program calls a hook function at the places the rule selects:
 | Right after a call of a selected helper or kernel function | `calls` |
 
 You then capture packets at a hook with bpf-ninja's `--func`, or attach your own fentry observer.
-Use it to see what a program does with its maps and calls, such as which key a lookup used, which update failed or what a route lookup returned.
+Use it to see what a program does with its maps and calls, such as which key a lookup used, which update failed, or what a route lookup returned.
 You do not change the loader, its source or its object files.
 The loader can be a Go program that calls `bpf(2)` directly or a C loader.
 
@@ -19,7 +19,7 @@ The loader can be a Go program that calls `bpf(2)` directly or a C loader.
 When the checker in `pkg/injectcheck` can pair every call of a substituted instruction stream with its target, it checks the stream before the `BPF_PROG_LOAD` that carries the stream runs.
 For the `callx` instructions it cannot pair, see [Scope of the load-stream check](inject-operations.md#scope-of-the-load-stream-check).
 
-This page takes you from the list of calls to a rule, and from the rule to a load with hooks.
+This page walks you from the list of calls to a rule, and from the rule to a load with hooks.
 The next steps are on these pages:
 
 | Goal | Page |
@@ -50,12 +50,12 @@ bpf-ninja -p "$PROG_ID" --func "$HOOK" -c 10 -w hook.pcap
 ```
 
 - Step 1 lists the programs the loader loads, with their map, helper, kernel-function and tail calls. It rewrites nothing.
-- Step 2 takes the ready rules from the listing and loads with hooks. Delete from the rules the names you do not want to observe.
-- Step 3 runs in another terminal while the loader runs, and captures the packets that reach a hook.
+- Step 2 takes the ready rules from the listing and loads with hooks. Delete the names you do not want to observe from the rules.
+- Step 3 runs in another terminal while the loader runs and captures the packets that reach a hook.
 
 A ready rule selects its program by the entry function's name.
-That name may not match in the cases [Limits](inject-operations.md#limits) names.
-A rule that matches no load hooks nothing and prints nothing, and the hooks file then lists no program.
+That name may not match in the cases that [Limits](inject-operations.md#limits) lists.
+A rule that matches no load hooks nothing, prints nothing, and leaves the hooks file with no program.
 
 ## Walk through an example
 
@@ -114,7 +114,7 @@ char LICENSE[] SEC("license") = "GPL";
 The loader is an ordinary cilium/ebpf program.
 It loads `prog.o`, prints the program's ID, then runs the program once a second on packets of 64, 80, 96 and 112 bytes in turn.
 With a second argument, it waits for a file of that name to appear before the workload starts.
-`inject-run` needs no change to the loader.
+`inject-run` needs no changes to the loader.
 
 ### 1. List the map calls
 
@@ -142,7 +142,7 @@ prog 464334  entry
    └─ map stats   PerCPUArray  lookup  prog.c:37  ✓ injectable  (pc 37)
 ```
 
-`lookups.json` has the same calls with their load-time `pc`, and a rule to start from.
+`lookups.json` has the same calls with their load-time `pc`, plus a rule to start from.
 
 ```json
 "calls": [
@@ -164,7 +164,7 @@ Deleting a name or `entry` hooks less, never more.
 
 ### 2. Write the rule
 
-This rule observes every push and pop and the failed peeks, and leaves the lookup alone.
+This rule observes every push and pop and the failed peeks, leaving the lookup alone.
 
 ```json
 [{"program": "entry", "auto": true, "ops": ["push:any", "pop:any", "peek"], "hook": "ninja"}]
@@ -172,7 +172,7 @@ This rule observes every push and pop and the failed peeks, and leaves the looku
 
 - `push:any` and `pop:any` call the hooks after every call. `peek` means `peek:error`, so its hook runs only when the peek fails. In this example a peek fails when the length is new.
 - `inject-run` performs one trial verifier load and places each hook's spill slots below the stack floor of the function that owns the site. The `stack` block in `lookups.json` records the floor and the reserved slots.
-- Without `maps`, `auto` takes every map. The lookup on `stats` gets no hook, because `lookup` is not in `ops`.
+- Without `maps`, `auto` takes every map. The lookup on `stats` gets no hook because `lookup` is not in `ops`.
 
 ### 3. Load with the hooks
 
@@ -219,7 +219,7 @@ To attach an observer and read its trace, see [Attach an observer to a hook](inj
 
 A rule file is a JSON array of rules.
 Pass it with `--config FILE`.
-Without `--config`, `inject-run` reads the JSON itself from the environment variable `BPF_NINJA_INJECT_CONFIG`.
+Without `--config`, `inject-run` reads the JSON from the environment variable `BPF_NINJA_INJECT_CONFIG`.
 When both are given, `--config` wins.
 When neither is given, `--lookups-json` is required.
 
@@ -227,7 +227,7 @@ Flags before `--` belong to `inject-run`; the command and arguments after it bel
 
 A rule needs these keys:
 
-- `program` names the program to rewrite, by its kernel program name or its entry function name. A kernel program name has at most 15 characters; a function name can be longer.
+- `program` names the program to rewrite, either by its kernel program name or by its entry function name. A kernel program name has at most 15 characters; a function name can be longer.
 - `hook_prefix` or `hook` sets the hook names.
 - At least one of `map`, `auto`, `entry`, `tail_calls` and `calls` selects where the hooks go.
 
@@ -239,8 +239,8 @@ A rule needs these keys:
 - a file with two different rules for the same `program`; identical rules count as one;
 - a file larger than 1 MiB.
 
-Most errors in combining keys are caught at that point too.
-The rest, such as a selector that matches no call, show up only when the program loads, and that load's injection fails.
+Most errors in combining keys are caught there too.
+The rest, such as a selector that matches no call, surface only when the program loads, and the injection for that load fails.
 A rule whose `program` never loads produces no diagnostic at all.
 
 `hook_prefix` and `hook` treat a missing key differently:
@@ -253,7 +253,7 @@ A rule whose `program` never loads produces no diagnostic at all.
 | A `maps` name has no call that the rule observes | The name gets no hook and is listed in `skipped_maps` with the reason | The injection fails with `Maps name "NAME" matches no lookup` or `Maps name "NAME" matches no map call` |
 
 - In a rule written with `hook_prefix`, deleting a name never adds a hook. The ready rules are written this way.
-- A rule with `map` names its one site itself. Such a rule observes that lookup without `ops`, even when it is written with `hook_prefix`.
+- A rule with `map` names its single site itself. Such a rule observes that lookup without `ops`, even when it is written with `hook_prefix`.
 - When a rule has both keys, they must be equal. An empty `hook_prefix` is refused.
 - The name must be a C identifier. A hook name has at most 127 bytes, so the name must leave room for the longest suffix the rule appends. For the suffixes and the hook arguments, see [Hook names and arguments](inject-reference.md#hook-names-and-arguments).
 
@@ -262,13 +262,13 @@ A rule whose `program` never loads produces no diagnostic at all.
 ## List the calls and load the ready rule
 
 `--lookups-json` lists every program the loader loads, with its calls and a ready rule.
-It does not change the load.
+It leaves the load unchanged.
 For the file format, see [Lookups file](inject-reference.md#lookups-file).
 
 - The ready rule uses `auto` with the hook prefix `ninja`. A lookup on the map `sessions` gets the hook `ninja_sessions`, and a miss goes to `ninja_sessions_miss`.
-- The ready rule names every named map with a call, and each op the program calls as `op:any`. It also names the entry and every callee that can be hooked, and the tail calls when the program has any.
+- The ready rule names every named map that has a call, and each op the program calls as `op:any`. It also names the entry, every callee that can be hooked, and the tail calls when the program has any.
 - To observe less, delete names from `maps`, `ops` or `calls`, or delete `entry` or `tail_calls`.
-- To narrow down to single calls, use [`sites`](#choose-sites-from-the-listing).
+- To narrow to individual calls, use [`sites`](#choose-sites-from-the-listing).
 - At each matched load, `inject-run` first takes each function's stack floor from a trial load. See [Stack floor](inject-reference.md#stack-floor).
 - stderr gets one line per injection, for example `inject-run: program "xdp_ingress": injected hook "ninja_sessions" (lookup map "sessions", site pc 6), tracee fd 9`. When the rule skipped a site, the line names that site and the reason after the hooks and before `tracee fd`. The [hooks file](inject-reference.md#hooks-file) lists the same.
 - A `calls` name that is neither a helper nor a kernel function of the load, such as a misspelt one, has no site. The injection line then includes `; skipped call "NAME" (Calls name "NAME" is neither a helper nor a kernel function of this load)`, and the hooks file lists the name in `skipped_calls`. When nothing else is left to hook, the load is not rewritten, and `inject-run` prints `no call site is instrumented (N skipped); Calls names that are neither a helper nor a kernel function of this load: "NAME"`.
@@ -280,7 +280,7 @@ Deleting names narrows a rule per map or per callee.
 To keep only some calls of one callee, copy their labels or `pc` values from the [lookups file](inject-reference.md#lookups-file) into `sites`.
 
 In this example, `route()` is an inlined function that calls `bpf_fib_lookup` on line 41 of `fwd.c`.
-The program calls `route()` twice, and it also reads the clock twice.
+The program calls `route()` twice, and it reads the clock twice as well.
 
 ```json
 "build": "sha256:5d0c9e0f41aa...",
@@ -334,9 +334,10 @@ To capture packets at one site only, see [Capture at one site](inject-hook-captu
 ```
 
 `auto` hooks every supported call of the observed ops, with one hook per map and op.
-The observed ops are exactly those that `ops` lists. In a rule written with `hook`, like this one, leaving out `ops` observes lookups.
+The observed ops are exactly those that `ops` lists.
+In a rule written with `hook`, like this one, leaving out `ops` observes lookups.
 `maps` limits the rule to the named maps; calls on other maps run unchanged.
-`ops` picks the calls, and the results of those calls, that call a hook.
+`ops` selects the calls that get a hook and the results that trigger it.
 
 | Op | The hook runs |
 |---|---|
@@ -347,7 +348,7 @@ The observed ops are exactly those that `ops` lists. In a rule written with `hoo
 | `update:any` | After every update |
 | `delete`, `push`, `pop`, `peek` | As for `update`: `:error` is the default, and `:any` is accepted |
 
-An entry in `ops` names an op and, after the colon, the results that call its hook.
+An entry in `ops` names an op and, after the colon, the results that trigger its hook.
 
 - Each op appears once. Use `lookup:any`, not `lookup:hit` together with `lookup:miss`.
 - A rule with `ops` observes only the ops it lists, so `"ops": ["update"]` leaves the lookups alone.
@@ -359,13 +360,13 @@ An entry in `ops` names an op and, after the colon, the results that call its ho
 ### Check which sites `auto` skips
 
 `auto` skips a site it cannot hook and leaves it unchanged.
-It lists each skipped site with the reason in the diagnostic and in the `skipped` list of the [hooks file](inject-reference.md#hooks-file).
+It lists each skipped site with its reason in the diagnostic and in the `skipped` list of the [hooks file](inject-reference.md#hooks-file).
 `auto` skips these sites:
 
-- A site in a function without a context parameter, in a function whose caller does not pass the context, or at a point where no callee-saved register or aligned stack slot still holds the context. The site is taken when the context can be passed down to its function. When it cannot, the reason ends with `; ctx pass:`. The cause is, for example, a function that is not static, a function used as a callback, a function that reads every argument register before writing it, or a caller that cannot pass the context either.
+- A site in a function without a context parameter, in a function whose caller does not pass the context, or at a point where no callee-saved register or aligned stack slot still holds the context. `auto` takes the site when the context can be passed down to its function. When it cannot, the reason ends with `; ctx pass:` followed by the cause, for example a function that is not static, a function used as a callback, a function that reads every argument register before writing it, or a caller that cannot pass the context either.
 - A site in a function that has no stack floor. The reason is `stack floor unavailable for this function`.
 - A site whose context would be passed through a function without an audited stack floor, and a site whose context slot does not fit below that floor.
-- A site in a callback, unless its context can be proved through its caller. Cases that cannot be proved include a timer callback, a callback passed to another helper or a kfunc, a callback that is not static, a callback passed by a function other than the entry, and a callback that is also called directly. A `callback_ctx` that is NULL, that does not point to the stack, that lies below the entry's stack floor, or that differs between calls cannot be proved either. The same holds when an atomic instruction, a legacy packet load or a branch lies between the function pointer or `callback_ctx` and the helper call.
+- A site in a callback, unless its context can be proved through its caller. Cases that cannot be proved include a timer callback, a callback passed to another helper or a kfunc, a callback that is not static, a callback passed by a function other than the entry, and a callback that is also called directly. A `callback_ctx` that is NULL, does not point to the stack, lies below the entry's stack floor, or differs between calls cannot be proved either. The same holds when an atomic instruction, a legacy packet load or a branch lies between the function pointer or `callback_ctx` and the helper call.
 - A site in a callback whose key or value may point to read-only memory, when it shares a hook with sites outside callbacks that could otherwise stay typed.
 - A call on a map that `maps` does not name. The reason is `map not selected by Maps`.
 - A call on a map kind that has no hook.
@@ -373,11 +374,11 @@ It lists each skipped site with the reason in the diagnostic and in the `skipped
 - A site whose spill slots do not fit below its function's stack floor, unless a [wrapper](inject-reference.md#stack-floor) can hold them.
 - A site that would make the rewritten program break a kernel call-chain stack limit.
 
-When the stack limit is broken, the sites are dropped in a fixed order.
-Under every rule, the call hooks go first.
+When the rewritten program breaks the stack limit, `auto` drops sites in a fixed order.
+In every rule, the call hooks go first.
 `auto` then drops the sites whose context is passed down from a caller, then the sites in callbacks, then the sites that need slots below the three base ones.
 The last group covers the generic hook, the update hooks and the copies of read-only values.
-If the program still breaks the limit, every map-call site is dropped.
+If the program still breaks the limit, `auto` drops every map-call site.
 In a rule with `dispatch`, every map-call site needs a slot below the three base ones, so that step drops them all at once.
 
 `auto` keeps the `entry` and `tail_calls` hooks.
@@ -394,7 +395,7 @@ If nothing is left to hook, the injection fails.
 The rule must match exactly one supported lookup.
 If it matches several, the injection fails.
 
-- The compiler can inline one lookup into several places with the same source line. To take them all, add `"all_matches": true`.
+- The compiler can inline one lookup into several places that share a source line. To take them all, add `"all_matches": true`.
 - To take some of them, list their load-time instruction indexes, as in `"site_pcs": [293, 1942]`. The [lookups file](inject-reference.md#lookups-file) and [`--list-maps --lookups-json`](inject-reference.md#map-listing-of-a-running-program) show those indexes.
 - `func` and `line` limit the lookup to that BTF function and that line. Both need `map`.
 - This hook has no `site` argument: `lookup_hook(ctx, key, value)`.
@@ -403,7 +404,7 @@ If it matches several, the injection fails.
 
 `"dispatch": true` sends every hooked site to one hook, named by `hook`.
 The entry call and the failed tail calls reach this hook too.
-One observer attach then sees them all.
+A single observer attach then sees them all.
 
 - On kernels 7.0 up to and including 7.2.5, a program that uses tail calls accepts only one tracing attach. `dispatch` helps on those kernels.
 - The hook has the generic signature `hook(ctx, u64 info, const void *key, const void *value, const void *map)`.
@@ -414,7 +415,7 @@ One observer attach then sees them all.
 ## When the kernel refuses a rewrite
 
 When the kernel refuses the rewritten program, `inject-run` drops sites with trial loads until a rewrite loads.
-A dropped site is listed in `skipped` with a reason that starts with `load:`, and the program's other sites keep their hooks.
+Each dropped site appears in `skipped` with a reason that starts with `load:`, and the program's other sites keep their hooks.
 
 When no rewrite loads, or the load cannot be rewritten at all, the original program loads without hooks.
 The loader's other programs are still matched against the rules.
@@ -423,7 +424,7 @@ These loads are refused with `EPERM` instead of falling back to the original:
 - every such load under `--fail-closed`;
 - a load of a rule that names its site with `map`, also one that `all_matches` or `site_pcs` widens to several sites, when the kernel cannot give the stack audit.
 
-The hooks file lists each matched load that ended without hooks in `refused`, with its `cause` and `outcome`.
-A target that exits successfully has not necessarily been injected; check the diagnostic or the hooks file.
+In `refused`, the hooks file lists each matched load that ended without hooks, along with its `cause` and `outcome`.
+A successful exit does not mean the target was injected; check the diagnostic or the hooks file.
 
 [Retry a refused rewrite with fewer sites](inject-operations.md#retry-a-refused-rewrite-with-fewer-sites) describes the retry, and [Fall back or refuse with EPERM](inject-operations.md#fall-back-or-refuse-with-eperm) gives the exact conditions for `EPERM`.

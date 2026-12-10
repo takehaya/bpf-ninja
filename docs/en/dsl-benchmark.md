@@ -1,16 +1,16 @@
 # DSL benchmark methodology
 
-This page is a comparison methodology. Do not read the example output and past measurements here as current performance figures.
+This page describes a comparison methodology. The example output and past measurements here are not current performance figures.
 [Overall structure and module map](architecture/README.md) · [ADR index](adr/README.md)
 
-This is the procedure for comparing bpf-ninja's default DSL with legacy cbpfc, the tcpdump syntax of `--cbpf`.
-The example output on this page is reference data from the time it was taken, not a measurement on the current environment.
+This is the procedure for comparing bpf-ninja's default DSL with legacy cbpfc, the tcpdump syntax behind `--cbpf`.
+The example output on this page is reference data from when it was taken, not a measurement of the current environment.
 
-Measuring the cbpfc side needs a build with `enable_libpcap`. The default build turns `--cbpf` into an error and prints no `cbpfc/` lines in the Go benchmarks. Build the binary with `make build-libpcap`, and pass `-tags enable_libpcap` to the Go benchmarks. Both need a C compiler and libpcap-dev.
+Measuring the cbpfc side requires a build with `enable_libpcap`. The default build rejects `--cbpf` with an error and prints no `cbpfc/` lines in the Go benchmarks. Build the binary with `make build-libpcap` and pass `-tags enable_libpcap` to the Go benchmarks. Both require a C compiler and libpcap-dev.
 
 ## What to measure
 
-Measure the three axes separately. Mixing them makes it hard to tell where a cost comes from.
+Measure the three axes separately. Mixing them makes it hard to see where a cost comes from.
 
 | Axis | What it gives | What it is for |
 |---|---|---|
@@ -18,7 +18,7 @@ Measure the three axes separately. Mixing them makes it hard to tell where a cos
 | Emitted instructions | The number of instructions the filter emits (broken down into main + bpf2bpf callbacks) | Verifier time and the warm-up before pcap capture starts |
 | Per-packet PPS | Packets per second while the filter runs in the kernel | The hot path, and the figure that matters |
 
-Axes A and B, compile time and emitted instructions, come from `go test -bench` (`internal/program/bench_test.go`). Axis C, per-packet PPS, needs a kernel and a network load generator, so it is set up separately.
+Axes A and B, compile time and emitted instructions, come from `go test -bench` (`internal/program/bench_test.go`). Axis C, per-packet PPS, needs a kernel and a network load generator, so set it up separately.
 
 ## Axes A and B (Go benchmarks)
 
@@ -28,7 +28,7 @@ go test -tags enable_libpcap -bench=BenchmarkCompile -benchmem -benchtime=1s ./i
 
 Without `-tags enable_libpcap`, only the `dsl/` lines appear.
 
-For reference, this is example output on a Xeon 8362 with Linux 6.x:
+For reference, here is example output from a Xeon 8362 running Linux 6.x:
 
 ```
 BenchmarkCompile/cbpfc/ICMP-64         17140   13939 ns/op   14.00 insns/op
@@ -37,11 +37,11 @@ BenchmarkCompile/cbpfc/TCP_443-64       4726   48349 ns/op   60.00 insns/op
 BenchmarkCompile/dsl/TCP_443-64        49881    4615 ns/op   32.00 insns/op
 ```
 
-The instruction count is reported as `insns/op` through `b.ReportMetric`, so each line of `go test -bench` shows both the time and the emitted size.
+The instruction count is reported as `insns/op` through `b.ReportMetric`, so each `go test -bench` line shows both the time and the emitted size.
 
 ### Per-pattern microbenchmarks (one codegen path each)
 
-One `BenchmarkCompile` case conflates 7 codegen paths, so it does not catch a regression in a single path. `internal/program/bench_test.go` has 9 microbenchmarks that separate the codegen paths:
+One `BenchmarkCompile` case conflates 7 codegen paths, so it cannot catch a regression in a single path. `internal/program/bench_test.go` has 9 microbenchmarks that isolate each codegen path:
 
 | Bench | What it measures | Example expression |
 |---|---|---|
@@ -55,17 +55,17 @@ One `BenchmarkCompile` case conflates 7 codegen paths, so it does not catch a re
 | `BenchmarkDynamicAuxLookup` | option slot allocation (`option_demand.go` + parser-machine TLV) | `eth/ipv4/tcp where tcp.options.MSS.value == 1460` |
 | `BenchmarkVocabLoad` | vocab init (`dslvocab.Bundled` cache miss) | (first compile baseline) |
 
-When you add a codegen path, add a matching microbenchmark so that regressions show up early. `go test -bench=. -benchtime=1s ./internal/program/...` runs them all at once.
+When you add a codegen path, add a matching microbenchmark so regressions show up early. `go test -bench=. -benchtime=1s ./internal/program/...` runs them all at once.
 
 The trends are:
 
-- The DSL compiles faster. cbpfc is a pure cBPF-to-eBPF transpiler with more stages: parsing through libpcap, cBPF byte code, then conversion to eBPF instructions, so its startup cost shows. The DSL has three stages, AST, IR and codegen, and each is light.
-- Which side emits fewer instructions depends on the expression. For a simple `icmp` filter that only touches L2 and L3, cbpfc is shorter. For an expression such as `tcp port 443`, which expands every L2/L3/L4 bounds check and dispatch, cbpfc tends to be more verbose, because it expands cBPF's absolute-offset accesses 1:1 into eBPF.
+- The DSL compiles faster. cbpfc is a pure cBPF-to-eBPF transpiler with more stages: libpcap parsing, cBPF bytecode, then conversion to eBPF instructions, so its startup cost shows. The DSL has three lightweight stages: AST, IR, and codegen.
+- Which side emits fewer instructions depends on the expression. For a simple `icmp` filter that touches only L2 and L3, cbpfc is shorter. For an expression such as `tcp port 443`, which expands every L2/L3/L4 bounds check and dispatch, cbpfc tends to be more verbose, because it maps cBPF's absolute-offset accesses 1:1 into eBPF.
 - None of these figures are on the kernel hot path. A filter is compiled only once, at load time, so differences in μs do not matter in practice. Axis C (per-packet PPS) is the one that matters.
 
-Expressions that cbpfc cannot read (MPLS+, VXLAN inner and so on) can be measured only with the DSL. Conversely, expressions the DSL cannot read (tcpdump's `dst host net 10.0.0.0/24`) can be measured only with cbpfc. An A/B comparison means something only when the same filter can be written in both.
+Expressions that cbpfc cannot read (MPLS+, VXLAN inner and so on) can be measured only with the DSL. Conversely, expressions the DSL cannot read (tcpdump's `dst host net 10.0.0.0/24`) can be measured only with cbpfc. An A/B comparison means something only when both can express the same filter.
 
-These are representative pairs that compare like with like:
+These representative pairs compare like with like:
 
 | Intent | tcpdump (cbpfc) | DSL |
 |---|---|---|
@@ -125,7 +125,7 @@ sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
   timeout 30 bpf-ninja -i veth0 -c 0 "eth/ipv4/tcp[dport==443]" > /dev/null
 ```
 
-`bpf-ninja` prints `N packets captured` on stderr. Run for 30 seconds; N/30 is the effective pps. The `cycles` / `instructions` of `perf stat` give a rough idea of the kernel-side overhead.
+`bpf-ninja` prints `N packets captured` on stderr. Run for 30 seconds; N/30 is the effective pps. The `cycles` / `instructions` counters from `perf stat` give a rough idea of kernel-side overhead.
 
 ### 4. Interpretation
 
@@ -138,7 +138,7 @@ The expected trends are:
 | DSL (C, simple chain) | 90-98% | Bounds checks and dispatch for each layer mean more instructions than cbpfc, but the verifier applies comparable optimizations |
 | DSL (C, bpf_loop chain) | 70-90% | ~15 instructions per bpf_loop callback plus the helper call overhead, about 80 instructions of overhead in total for 4 MPLS labels |
 
-Look at the values relative to the baseline. Absolute pps easily differs by a factor of two with the CPU, NIC, kernel version and the optimization level of the XDP target.
+Look at the values relative to the baseline. Absolute pps can easily differ by a factor of two with the CPU, NIC, kernel version and the optimization level of the XDP target.
 
 ### 5. Relative overhead of fexit
 
@@ -151,31 +151,31 @@ sudo bpf-ninja -i veth0 --mode exit -c 0 \
 
 ## Known DSL cost factors
 
-These are the typical cases in which the DSL looks heavier than cbpfc on axis C:
+These are the typical cases where the DSL looks heavier than cbpfc on axis C:
 
-1. Capture `headers+N` is a benefit when it is smaller than bpf-ninja's default capture length `DefaultCapLen` (1500): it reduces the ringbuf reservation and the bytes copied into it. It never costs more.
-2. A layered chain (`mpls+`, `vlan*`) adds one call of the bpf_loop helper. The per-iteration callback hardly shows in a line-rate benchmark, but its cost grows linearly with the number of iterations times the callback's instructions.
-3. `where` arithmetic: an arithmetic comparison such as `ipv4.total_length > 100` takes only an LDX, a BSwap and a compare, about the same as cbpfc.
-4. An alternation `(a|b)` tries the dispatch of each alternative in turn, so the cost is linear in the number of alternatives. `(a|b|c|d)` is 4 times as much in the worst case, but altCountCap=4 bounds it.
+1. Capture `headers+N` helps when it is smaller than bpf-ninja's default capture length `DefaultCapLen` (1500): it reduces the ringbuf reservation and the bytes copied into it. It never costs more.
+2. A layered chain (`mpls+`, `vlan*`) adds one bpf_loop helper call. The per-iteration callback barely shows in a line-rate benchmark, but its cost grows linearly with iterations multiplied by the callback's instruction count.
+3. `where` arithmetic: a comparison such as `ipv4.total_length > 100` costs only an LDX, a BSwap, and a compare, about the same as cbpfc.
+4. An alternation `(a|b)` tries each alternative's dispatch in turn, so the cost is linear in the number of alternatives. `(a|b|c|d)` costs 4 times as much in the worst case, but altCountCap=4 bounds it.
 
 ## Common benchmark pitfalls
 
 - Do not mix environments with different uname -r. bpf_loop needs 5.17+; on older kernels, loading a DSL chain that uses bpf_loop fails outright.
 - A filter reads only the first `ScratchBufSize` (512 bytes) of the packet. See [`dsl-usage.md`](./dsl-usage.md) for how each host handles this. The capture size and the range the filter evaluates are separate. The number of bytes copied into each ringbuf record is another setting, controlled by `MaxCapLen`.
 - veth environments are sensitive to GRO/GSO, so make them uniform with `ethtool -K vethX gso off tso off gro off`.
-- Check with `mpstat` that the load source (pktgen/iperf3) is limited by the NIC and not by the CPU.
-- Check that writing to the same pcap file is not limiting on IO. Point it at `-w /dev/null`, or cut it short with `-c 100` or similar.
+- Use `mpstat` to check that the load source (pktgen/iperf3) is limited by the NIC, not the CPU.
+- Check that writing to the same pcap file is not the IO bottleneck. Point it at `-w /dev/null`, or cut it short with `-c 100` or similar.
 
 ## Writing results up for publication
 
-When you want to write a report with numbers under `docs/ja/`, put it together like this:
+When writing a report with numbers under `docs/ja/`, follow these guidelines:
 
-- Fix the environment (kernel uname -r, CPU, NIC, bpf-ninja commit) at the top.
-- On the same hardware, interleave the cbpfc/DSL/baseline measurements instead of running them in sequence. This reduces thermal drift.
-- Give the standard deviation / 95% CI. A number from a single run is not reliable.
-- List only equivalent filter expressions side by side. Expressions only the DSL can write go in a separate table.
+- Record the environment (kernel uname -r, CPU, NIC, bpf-ninja commit) at the top.
+- On the same hardware, interleave the cbpfc, DSL, and baseline measurements rather than running them in sequence. This reduces thermal drift.
+- Report the standard deviation and 95% CI. A single run is not reliable.
+- List only equivalent filter expressions side by side; expressions that only the DSL can write go in a separate table.
 
-The numbers are specific to the environment, so this document keeps only the procedure; measured reports are easier to maintain in separate files (`docs/ja/benchmarks/<date>-<hwtag>.md`).
+The numbers depend on the environment, so this document covers only the procedure; measured reports are easier to maintain in separate files (`docs/ja/benchmarks/<date>-<hwtag>.md`).
 
 ## References
 

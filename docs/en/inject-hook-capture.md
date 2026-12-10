@@ -1,7 +1,7 @@
 # Capture packets at a generated hook
 
 A hook that `inject-run` adds takes the program's `ctx` as its first argument.
-bpf-ninja's capture therefore attaches to a hook as it does to any other function of the program, and writes the packet of every call of the hook to a pcap file.
+bpf-ninja's capture therefore attaches to a hook as it would to any other function of the program, and writes the packet of every call of the hook to a pcap file.
 This page explains how to attach a capture to a hook, how to capture at one site only, how to record the decision state with each packet, and how a capture follows reloaded programs.
 For how to create hooks, see [Add hooks at load time with inject-run](inject-run.md); for the arguments of call hooks, see [Observe program entry and helper and kernel-function calls](inject-call-and-capture.md).
 `$PROG_ID` in the examples is the `prog_id` from the file that `inject-run --hooks-json` wrote.
@@ -19,14 +19,14 @@ The second lists the hook's arguments, and the third selects packets by a member
 
 ## Attach a capture to a hook
 
-With a hook as `--func`, the capture takes only the packets of the runs that call the hook.
+With a hook as `--func`, the capture takes only packets from runs that call the hook.
 
-- The capture sees a packet only when the program calls the hook, so your rule decides what gets captured.
+- The capture sees a packet only when the program calls the hook, so your rule decides what is captured.
 - `--list-params` lists the hook's integer and pointer arguments, and `--members` shows the member and scalar-pointee expressions.
 - `--arg-filter` can select members of the key and value, and `site` and `status` where the hook has them. At a call hook it can select `arg` and `ret`, and the fields behind a typed pointer result. [Read `ret` and `arg`](inject-call-and-capture.md#read-ret-and-arg) explains how they are read.
 - `status.ret` and `status.flags` select one half of `status` each. `status` alone compares the whole word, `(u32)ret | flags << 32`, so `status=0` misses a success with flags, such as a push with `BPF_EXIST`. See [Filtering on arguments and struct members](arg-member-filter.md).
 - With `--mode exit`, the capture runs when the hook returns. The recorded return value is the hook's, always 0, not the program's action. A recording capture writes it as `return=0x00000000` at the start of each comment.
-- In cgroup_skb and netfilter programs the packet starts at the network header, so the `--func` records have no Ethernet header.
+- In cgroup_skb and netfilter programs the packet starts at the network header, so `--func` records have no Ethernet header.
 
 With the program loaded in [Walk through an example](inject-run.md#walk-through-an-example), a capture looks like this:
 
@@ -41,7 +41,7 @@ capturing (prog "ninja_recent_push" id=2, mode=entry, sharded, 2 shards via ring
 3 packets captured
 ```
 
-- The example rule has `peek`, so `ninja_seen_peek` captures only the packets whose length the bloom filter has not seen. Once all four lengths are in it, it captures nothing. Use `peek:any` to capture every peek.
+- The example rule has `peek`, so `ninja_seen_peek` captures only packets whose length the bloom filter has not seen. Once all four lengths are in it, it captures nothing. Use `peek:any` to capture every peek.
 - `--arg-filter site=24` keeps the pushes at pc 24, and `--arg-filter status.ret==0` keeps the calls that succeeded.
 - The loader's packets are zero-filled, so `tcpdump` prints them as truncated frames.
 
@@ -81,11 +81,11 @@ The first row is:
 A hook that takes a pointer to a scalar is read at index 0.
 
 - The bloom-filter and queue hooks take pointers to scalars. At `ninja_seen_peek` or `ninja_recent_push`, use `--arg-filter 'value[0]==64'`.
-- To keep testing values after every length is in the bloom filter, use `peek:any`.
+- To keep testing values once every length is in the bloom filter, use `peek:any`.
 - The example loader gives the queue a zero-sized BTF key. This keeps the queue's value type `__u64` after the map is created.
 - Without that key, the loader retries the queue creation without BTF. The hook then describes the value as untyped bytes, and `[0]` cannot be used.
 
-To capture lookup misses, mind the shape of the hook:
+To capture lookup misses, check the shape of the hook:
 
 - A typed lookup hook is called only on a hit. Its `_miss` hook has no `value` argument.
 - To capture misses with `--arg-filter 'value==null'`, use a dispatch hook with `lookup:any`, whose `const void *value` can be NULL.
@@ -105,7 +105,7 @@ On this path, a tc, cgroup_skb or netfilter hook captures only the linear packet
 ## Capture at one site
 
 A hook that `inject-run` generated can be called from several sites (call locations).
-`--site` captures only the packets of calls from one of them.
+`--site` captures only the packets from calls at one of them.
 
 ```sh
 sudo bpf-ninja -p "$PROG_ID" --hooks-json hooks.json \
@@ -114,8 +114,8 @@ sudo bpf-ninja -p "$PROG_ID" --hooks-json hooks.json \
 
 - `--hooks-json` takes the file that `inject-run --hooks-json` wrote. `--site` takes the label or the `pc` of a site in that file.
 - Give one `-p` and no `--func`. bpf-ninja picks the hooks that report the site and adds `--arg-filter site==PC`, ANDed with your own `--arg-filter`.
-- bpf-ninja checks that the `tag` of the `-p` program in the file is the loaded program's tag. If it is not, the file is from another load, and the capture stops with an error.
-- The `pc` names the site in this load only. So a `--site` capture does not follow the hook to reloaded programs, as with `--no-follow`.
+- bpf-ninja checks that the `tag` of the `-p` program in the file is the loaded program's tag. If it is not, the file comes from another load and the capture stops with an error.
+- The `pc` names the site in this load only, so a `--site` capture does not follow the hook to reloaded programs, as with `--no-follow`.
 - A label without its `#N` suffix that names several sites is refused, and the error lists the candidates. Argument filters are ANDed, so one capture cannot select several sites.
 - A hook without a `site` parameter is refused. Capture it with `--func`.
 - `--dump-asm` and `--mode xdp` refuse `--site`.
@@ -148,13 +148,13 @@ A capture at an injected hook writes the values that the hook's call was decided
 
 ### Where recording is on
 
-- By default only the hooks that `inject-run` generated record.
+- By default, recording happens only at hooks that `inject-run` generated.
   Generated hooks carry the BTF decl tag `bpf-ninja:hook`, so an ordinary function keeps the plain layout even when its parameters have the same names.
 - An explicit `--record filter` or `--record entry` records at every `--func` target.
-- `-v` logs where recording is on.
+- `-v` logs where recording is enabled.
 - `--record` cannot be used with gated capture, `--raw-dump`, `--arg-echo`, `--mode xdp` or `--dump-asm`.
-  An explicit `--record` is refused there, and the default turns itself off.
-- At most 255 targets record. Beyond that, an explicit `--record` is refused and the default turns itself off.
+  An explicit `--record` is refused in those cases, and the default turns itself off.
+- At most 255 targets can record. Beyond that, an explicit `--record` is refused and the default turns itself off.
 
 ### Record with `filter`
 
@@ -168,7 +168,7 @@ A capture at an injected hook writes the values that the hook's call was decided
 - The key and the value are decoded with the map's BTF. Members of anonymous structs and unions are written under their `--arg-filter` names.
 - Arrays and named unions are written in hex.
 - When the map has no BTF, the key and value are written as raw bytes in hex in `key=` and `value=`, except at generic and dispatch hooks.
-- `--record-max N` (default 256, from 0 to 4096) caps the recorded bytes of the key and of the value each.
+- `--record-max N` (default 256, from 0 to 4096) caps the recorded bytes of the key and of the value separately.
   It is accepted only with `--record entry`.
 - An integer passed by value is recorded whole or not at all.
 - Pointers, `bpf_*` structs (timers, locks, kptr holders and the like), and arrays or unions holding either are not recorded.
@@ -204,7 +204,7 @@ A capture at an injected hook writes the values that the hook's call was decided
 
 This example uses the [record fixture](../../internal/program/record_kernel_test.go).
 The fixture's program looks up and updates `pols`, and looks up a read-only map `ro`.
-The hook of `ro` is static.
+The hook on `ro` is static.
 The output is from kernel 7.0.13.
 
 ```sh
@@ -242,7 +242,7 @@ A capture at a hook that `inject-run` generated (a function with the decl tag `b
     Without `--fail-closed`, a matched load that falls back to the original program has no generated hook and is not announced. Use `--fail-closed` when every matched load must either carry the hook or be refused.
     `inject-run` holds that load for at most one second, counting all captures together. After that the load continues, and the capture reports the attach as late.
     The wait runs on `inject-run`'s single tracing thread.
-    Another target thread keeps running until it reaches a stop the supervisor handles (a program or BTF load, a signal, or any system call under `--stop-every-syscall`), and then waits until the held load is released. A wave of loads can therefore add up one hold per load.
+    Another target thread keeps running until it reaches a stop the supervisor handles (a program or BTF load, a signal, or any system call under `--stop-every-syscall`), then waits until the held load is released. A wave of loads can therefore add up one hold per load.
     After a timeout, `inject-run` closes the connection, and the capture reconnects on its two-second scan.
     The next load after the reconnection waits up to one second for the capture again.
   - By polling program IDs every 20 ms. This finds the programs of an `inject-run` that the capture cannot reach: one in another network namespace, or one whose 32 sockets were all taken.
@@ -296,12 +296,12 @@ The `capture status` line of a capture that follows a hook ends with `follow_att
 ### Estimate what a long capture holds
 
 An observer keeps its target program loaded.
-The capture therefore keeps every program it has observed, including programs the target replaced, until the capture exits.
-Maps referenced only by those programs stay loaded as well.
-Restart a long capture after many reloads, so that it detaches its old observers and lets the old programs and maps be freed.
+The capture therefore retains every program it has observed, including programs the target replaced, until the capture exits.
+Maps that only those programs reference also stay loaded.
+After many reloads, restart a long capture so it detaches its old observers and lets the old programs and maps be freed.
 When following is active, filter recording has 1,024 snapshot keys for followers; `--no-follow` does not reserve them.
-Each key costs `8 × recorded fields × possible CPUs` bytes of per-CPU map value, plus the kernel's map overhead.
-With the maximum of 32 fields, the 1,024 keys of the follower reserve cost 256 KiB per possible CPU, which is 4 MiB for 16 CPUs or 48 MiB for 192 CPUs. One field costs 8 KiB per possible CPU.
+Each key costs `8 × recorded fields × possible CPUs` bytes in the per-CPU map value, plus the kernel's map overhead.
+At the maximum of 32 fields, the 1,024 keys of the follower reserve cost 256 KiB per possible CPU, which is 4 MiB for 16 CPUs or 48 MiB for 192 CPUs. One field costs 8 KiB per possible CPU.
 If the capture follows enough programs to use up the keys, the next attach fails, an `attach_failed` gap is reported, and the status is `incomplete`.
 
 [scripts/test/follow](../../scripts/test/follow/README.md) replaces a program during traffic. It checks the cases where the load is held, where the capture finds the program by polling, where the filter cannot be resolved, and where two captures contend.

@@ -2,30 +2,30 @@
 
 Kunai is the filter DSL that selects the packets bpf-ninja captures.
 It is the default filter syntax of bpf-ninja, and you pass the expression as the last positional argument of the `bpf-ninja` command.
-With the tcpdump syntax of `--cbpf`, multi-level encapsulations such as GTP-U, MPLS, VXLAN and SRv6 can only be written by computing byte offsets by hand.
-In Kunai, you write such packets in the order the protocols are stacked.
-You can also write conditions that walk variable-length structures, such as a chain of IPv6 extension headers, and conditions such as "any SRv6 segment matches".
+With the tcpdump syntax of `--cbpf`, you can write multi-level encapsulations such as GTP-U, MPLS, VXLAN and SRv6 only by computing byte offsets by hand.
+In Kunai, you write such packets in the order the protocols stack.
+You can also write conditions that walk variable-length structures, such as a chain of IPv6 extension headers, or conditions such as "any SRv6 segment matches".
 
-To filter on function arguments or struct members, use `--arg-filter`, which has its own syntax separate from Kunai.
+To filter on function arguments or struct members, use `--arg-filter`, which has its own syntax, separate from Kunai.
 See [Filter on arguments and members](arg-member-filter.md) for how to write it.
 
 ## Try the smallest example
 
-You can check an expression by compiling it, without loading any BPF.
+You can check an expression by compiling it without loading any BPF.
 This needs neither root nor a target program.
 
 ```sh
 ./bpf-ninja --dump-asm filter 'eth/ipv4/tcp[dport==443]'
 ```
 
-The expression matches packets stacked as Ethernet, IPv4 and TCP, in that order, whose TCP destination port is 443.
+The expression matches packets stacked as Ethernet, IPv4 and TCP, in that order, with TCP destination port 443.
 If it compiles, the generated eBPF instructions are printed to standard output.
 
 ## A short tour of the syntax
 
-Layers are joined with `/`, and the fields of each layer are compared inside `[...]`.
+Layers are joined with `/`, and each layer's fields are compared inside `[...]`.
 Comparisons and arithmetic across layers go after `where`, and `capture` sets the length to save.
-When the same protocol appears twice, labels such as `@inner` tell them apart.
+When the same protocol appears twice, labels such as `@inner` tell the two apart.
 
 ```
 # Basics: a chain follows the encapsulation layers
@@ -58,7 +58,7 @@ eth/ipv4/tcp where tcp.options.MSS.value == 1460                # TCP option loo
 eth/ipv4/tcp where action == XDP_DROP
 ```
 
-The `action` at the end is the verdict the program returned. The verdict is known only at exit, so it works only with `--mode exit`.
+The `action` at the end is the verdict the program returned. The verdict is known only at exit, so `action` works only with `--mode exit`.
 To find the protocols and fields you can use, see `--dsl-help` and [All bundled protocols](cli/generated/protocols.md).
 
 ## What it compiles to
@@ -74,7 +74,7 @@ Figure [-@fig:dsl-compile-overview] shows the stages of compilation.
 | `*ir.Program` | The IR with the vocabulary resolved. `resolve.ResolveWithOptions` in `pkg/kunai/resolve` builds it. |
 | `codegen.Output` | Holds the `asm.Instructions`. `codegen.Gen` in `pkg/kunai/codegen` builds it, and the host loads it into the kernel with cilium/ebpf. |
 
-Kunai parses the expression into a syntax tree and resolves the protocols, the fields and the conditions for moving from a parent to a child against the vocabulary in `pkg/kunai/protocols/*.p4`. It then checks the types and compiles the expression into eBPF instructions.
+Kunai parses the expression into a syntax tree, resolves its protocols, fields and parent-to-child conditions against the vocabulary in `pkg/kunai/protocols/*.p4`, checks the types, and compiles the result into eBPF instructions.
 The vocabulary is written in p4lite, a subset of P4-16.
 The generated instructions are cilium/ebpf `asm.Instructions`: an eBPF subprogram that assumes neither XDP nor tc.
 bpf-ninja embeds it in an fentry or fexit program for XDP, tc, cgroup-skb or netfilter, or in the XDP program of `--mode xdp`, and loads it into the kernel.
@@ -84,7 +84,7 @@ The requirements of each feature are in [Requirements for capturing packets](get
 
 ## Limits
 
-Kunai expressions are limited in what they can read and in the kernels they run on.
+Kunai expressions have limits on what they can read and on which kernels they run.
 
 - At entry and exit, the filter can read only the first 512 bytes of the packet. In `--mode xdp`, only a chain of fixed-length layers can read past them. For details, see [Only the first 512 bytes of a packet can be read](dsl-usage.md#only-the-first-512-bytes-of-a-packet-can-be-read).
 - cgroup-skb and netfilter packets start at L3, so start the expression with `ipv4/...` or `ipv6/...`.
