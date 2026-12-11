@@ -394,6 +394,20 @@ def format_report(violations: list[Violation], summary: bool) -> list[str]:
     return lines
 
 
+def run(src_root: Path, strict: bool, label: str = "") -> None:
+    """Print the prose-density report for src_root; raise with strict when non-empty."""
+    targets = collect_outline_pages(src_root)
+    if not targets:
+        return
+    violations: list[Violation] = []
+    for full, rel, lang in targets:
+        violations.extend(check_text(full.read_text(encoding="utf-8"), rel, lang))
+    head = f"Prose density{f' ({label})' if label else ''}:"
+    print("\n".join([head] + format_report(violations, summary=False)), flush=True)
+    if strict and violations:
+        raise ValueError("prose density violations (--strict)")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(

@@ -7,10 +7,10 @@ outlines correspond by position; an entry whose file does not exist yet gets
 a stub page that links to the other language. The version root holds a page
 that picks a language, and pages.json, the map of corresponding pages.
 
-The build prints two reports: the language parity of the outlines
+The build prints three reports: the language parity of the outlines
 (parity.py) and, for the current tree, the commands and flags that no
-Japanese guide mentions (coverage.py). With --strict, either report
-failing stops the build.
+Japanese guide mentions (coverage.py) and the prose-density and house-style
+check (density.py). With --strict, any report failing stops the build.
 
 By default only the current tree is built into build/site/. With
 --all-versions, the newest release tags that contain docs/OUTLINE.md are
@@ -33,6 +33,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 import coverage
+import density
 import parity
 import sitepages
 from outline import LANGS, Outline, PageEntry, check_files, has_outline, parse_outline
@@ -735,6 +736,7 @@ def build_version(
     if src.ref == "main":
         # Release trees are fixed; only the tree being edited is checked.
         coverage.run(src.root, strict, src.ref)
+        density.run(src.root, strict, src.ref)
     check_files(outlines)
 
     page_map = sitepages.page_map(outlines)
@@ -770,8 +772,8 @@ def main() -> None:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="fail when the language parity report lists any difference or "
-        "the command coverage report lists anything",
+        help="fail when the language parity, command coverage, or prose density "
+        "report lists any issue",
     )
     args = parser.parse_args()
 

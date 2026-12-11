@@ -246,6 +246,10 @@ A program with an indirect jump (`BPF_JA|BPF_X`) is not rewritten.
 The region validator of [`tools/regionval`](../../tools/regionval/README.md) runs this check, and the `bpf-ninja` binary contains it as `bpf-ninja regionval`.
 For each window of inserted instructions, the validator decides whether the window keeps the original program's behavior, and whether the hooks at map lookups get the lookup's key and value.
 
+Figure [-@fig:inject-ops-symbolic-window] shows how symbolic execution checks a lookup `site` window on every path. It verifies that inserted writes stay below the stack floor and that the hook receives the lookup key and result. It also verifies that original arguments, return values, callee-saved registers, and the original stack frame remain intact. See [How a rewrite is checked](internals/injection-verification.md#run-each-window-symbolically) for the rules and proofs in full.
+
+![Non-interference obligations and hook argument bindings checked by symbolic execution on a lookup site window](../figures/svg/regionval-symbolic-window.svg){#fig:inject-ops-symbolic-window width=155mm}
+
 A validation runs like this:
 
 - Right before the rewrite is loaded, `inject-run` writes a capture file into a new private temporary directory. The file holds the original and the rewritten instructions it checked, both programs' function records, the rewrite's BTF, the stack floors the rewrite used, and the instruction correspondence.
@@ -317,6 +321,11 @@ In the filter mode it kills the child processes too, including those still runni
 A rewritten program that the kernel accepts gives the same return value, packet effects, and map effects as the original for the same inputs and state.
 This assumes the original program does not depend on its own compiled code or on counters advanced by inserted instructions.
 It also assumes no dependence on code run or registered by a callee, or on time.
+
+Figure [-@fig:inject-ops-segment-preservation] shows how each validated window preserves the correspondence `Corr` between synchronization points. Both programs therefore end with the same observation: termination, packet and context memory, final map state, and the trace of original events. See [How a rewrite is checked](internals/injection-verification.md#from-windows-to-the-whole-execution) for the theorem in detail.
+
+![How the original program O and the rewritten program T stay aligned across windows to produce the same observation](../figures/svg/regionval-segment-preservation.svg){#fig:inject-ops-segment-preservation width=155mm}
+
 The premise in detail:
 
 - The original calls no helper that returns code addresses, a call stack, or branch records (`bpf_get_stack`, `bpf_get_stackid`, `bpf_get_task_stack`, `bpf_get_branch_snapshot`, `bpf_get_func_ip`, `bpf_read_branch_records`). It also calls no helper that returns a perf counter (`bpf_perf_event_read`, `bpf_perf_event_read_value`, `bpf_perf_prog_read_value`).

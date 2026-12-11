@@ -51,7 +51,7 @@ jobs:
       - name: Build and verify static site
         env:
           MDBOOK_SITE_URL: /bpf-ninja/
-          SITE_BUILD_FLAGS: ${{ github.event_name != 'pull_request' && '--all-versions' || '' }}
+          SITE_BUILD_FLAGS: ${{ github.event_name == 'pull_request' && '--strict' || '--all-versions' }}
         run: python3 docs/website/build.py $SITE_BUILD_FLAGS
 
       - name: Setup Pages

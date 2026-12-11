@@ -1,0 +1,125 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{slate}{HTML}{64748B}
+\definecolor{green}{HTML}{15803D}
+\definecolor{violet}{HTML}{6D28D9}
+\begin{document}
+\begin{tikzpicture}[
+  x=1mm, y=1mm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\footnotesize,
+  text=ink,
+  ostate/.style={rectangle, rounded corners=2.5pt, draw=teal, fill=teal!10, line width=0.7pt, align=center, inner sep=2.5pt, minimum height=7.5mm, minimum width=15mm},
+  tstate/.style={rectangle, rounded corners=2.5pt, draw=blue, fill=blue!8, line width=0.7pt, align=center, inner sep=2.5pt, minimum height=7.5mm, minimum width=15mm},
+  winbox/.style={rectangle, rounded corners=2.5pt, draw=blue, fill=blue!10, line width=0.8pt, align=center, inner sep=2.5pt},
+  oracle/.style={rectangle, rounded corners=2.5pt, draw=teal, fill=white, line width=0.65pt, align=center, inner sep=2pt},
+  obsv/.style={rectangle, rounded corners=2.5pt, draw=amber, fill=amber!8, line width=0.65pt, dashed, align=center, inner sep=2pt},
+  invbox/.style={rectangle, rounded corners=3pt, draw=green, fill=green!5, line width=0.7pt, align=left, inner sep=3pt},
+  proved/.style={rectangle, rounded corners=3pt, draw=green, fill=green!8, line width=0.9pt, double, double distance=0.6pt, align=left, inner sep=3pt},
+  flow/.style={-{Stealth[length=2mm]}, draw=ink, line width=0.7pt},
+  corr/.style={{Stealth[length=1.8mm]}-{Stealth[length=1.8mm]}, draw=green, line width=0.75pt, dashed},
+  olnk/.style={{Stealth[length=1.8mm]}-{Stealth[length=1.8mm]}, draw=teal, line width=0.6pt},
+  lbl/.style={font=\sffamily\scriptsize, text=ink, align=center},
+  slbl/.style={font=\sffamily\scriptsize, text=slate, align=center},
+  glbl/.style={font=\sffamily\scriptsize\bfseries, text=green, fill=white, inner sep=1pt}
+]
+  % Title
+  \node[font=\sffamily\normalsize\bfseries, anchor=west] at (0,7)
+    {From validated windows to whole-run equivalence (\texttt{SimMain.SegmentPreservation})};
+
+  % Lane labels
+  \node[font=\sffamily\footnotesize\bfseries, text=teal, anchor=east, align=right] at (13,-6)
+    {\textbf{O} (\texttt{P})\\{\scriptsize original}};
+  \node[font=\sffamily\footnotesize\bfseries, text=blue, anchor=east, align=right] at (13,-48)
+    {\textbf{T} (\texttt{P'})\\{\scriptsize rewritten}};
+
+  % ---------------- Top lane: Original O (P) ----------------
+  \node[ostate] (o_init) at (22,-6) {\texttt{InitP(L)}};
+  \node[ostate] (o_0)    at (53,-6) {\texttt{pc = 0}};
+  \node[ostate] (o_i)    at (84,-6) {\texttt{pc = i}};
+  \node[ostate] (o_i1)   at (140,-6) {\texttt{pc = i+1}};
+  \node[ostate, draw=green, fill=green!8] (o_done) at (166,-6) {\textbf{\texttt{Done}}};
+
+  % ---------------- Bottom lane: Rewritten T (P') ----------------
+  \node[tstate] (t_init) at (22,-48) {\texttt{InitR(L,hv)}};
+  \node[tstate] (t_0)    at (53,-48) {\texttt{e(0)}};
+  \node[tstate] (t_i)    at (84,-48) {\texttt{e(i)}};
+  \node[tstate] (t_i1)   at (140,-48) {\texttt{e(i+1)}};
+  \node[tstate, draw=green, fill=green!8] (t_done) at (166,-48) {\textbf{\texttt{Fin}}};
+
+  % ---------------- Horizontal transitions ----------------
+  % Init -> 0 / e(0)
+  \draw[flow, dashed, draw=slate] (o_init) -- node[above, slbl] {0 steps} (o_0);
+  \draw[flow, draw=blue] (t_init) -- node[below=1mm, lbl, text=blue] {\texttt{prologue-P1}\\{\scriptsize $k_0$ steps}} (t_0);
+
+  % 0 -> i (uninstrumented original code)
+  \draw[flow, draw=teal] (o_0) -- node[above, lbl, text=teal] {original \texttt{O[k]}\\{\scriptsize 1 step}} (o_i);
+  \draw[flow, draw=blue] (t_0) -- node[below=1mm, lbl] {\texttt{$\kappa$(k)}, \texttt{edges}\\{\scriptsize (+ \texttt{P9} pass)}} (t_i);
+
+  % i -> i+1 (original helper call vs validated window)
+  \draw[flow, draw=teal] (o_i) -- node[above, lbl, text=teal] {\texttt{O[i]}: \texttt{call} helper/kfunc\\{\scriptsize 1 step}} (o_i1);
+
+  % Validated window box on bottom lane between t_i and t_i1
+  \node[winbox, text width=31mm] (win) at (112,-48) {
+    \textbf{validated window}\\
+    {\scriptsize\texttt{prelude} $\to$ \texttt{O[i]} $\to$ \texttt{postlude}}\\
+    {\scriptsize + \texttt{hook-P7} ($k_i$ steps)}
+  };
+  \draw[flow, draw=blue] (t_i) -- (win.west);
+  \draw[flow, draw=blue] (win.east) -- (t_i1);
+
+  % i+1 -> Done / Fin
+  \draw[flow, dashed] (o_i1) -- node[above, slbl] {$\cdots$} (o_done);
+  \draw[flow, dashed] (t_i1) -- node[below, slbl] {$\cdots$} (t_done);
+
+  % ---------------- Shared Oracle & Observer ----------------
+  \node[oracle, text width=31mm] (ora) at (112,-28) {
+    \textbf{Shared \texttt{Oracle(h)}}\\
+    {\scriptsize same \texttt{r1..r5} (\texttt{R15}) \& \texttt{[f,0)} (\texttt{C3})}\\
+    {\scriptsize $\Rightarrow$ same $V_{\mathrm{ret}}$, $L$, history $h'$}
+  };
+  \draw[olnk] (112,-6.4) -- (ora.north);
+  \draw[olnk] (ora.south) -- (win.north);
+
+  \node[obsv, text width=44mm] (obs) at (112,-63.5) {
+    \textbf{Observer} {\scriptsize(fentry on \texttt{hook-P7}):}\\
+    {\scriptsize\texttt{A5}: mutates only private \texttt{obsv} state (never $L$, maps, or $h$)}
+  };
+  \draw[flow, draw=amber, dashed] (win.south) -- (obs.north);
+
+  % ---------------- Vertical simulation links (Corr) ----------------
+  \draw[corr] (o_0.south) -- node[glbl] {\texttt{Corr}} (t_0.north);
+  \draw[corr] (o_i.south) -- node[glbl] {\texttt{Corr}} (t_i.north);
+  \draw[corr] (o_i1.south) -- node[glbl] {\texttt{Corr}} (t_i1.north);
+  \draw[corr, solid, line width=0.9pt] (o_done.south) -- node[glbl, align=center] {same\\\texttt{Observation}} (t_done.north);
+
+  % Phase labels between vertical Corr links
+  \node[slbl, font=\sffamily\scriptsize\bfseries, text=ink] at (37.5,-27) {\texttt{SimInit}\\{\scriptsize\normalfont\color{slate}\texttt{prologue-P1}}};
+  \node[slbl, font=\sffamily\scriptsize\bfseries, text=ink] at (68.5,-27) {\texttt{SimStep}\\{\scriptsize\normalfont\color{slate}1-to-1 (\texttt{Structure})}};
+  \node[font=\sffamily\scriptsize\bfseries, text=green, fill=white, inner sep=1pt, align=center] at (112,-14.5) {\texttt{SimStep} + \texttt{Soundness}\\{\scriptsize(\texttt{AllValidated})}};
+
+  % ---------------- Bottom-left: Corr invariant ----------------
+  \node[invbox, anchor=north west, text width=83mm] (corrbox) at (0,-73) {
+    \textbf{Synchronization invariant \texttt{SimTheorem.Corr} at \texttt{(j, e(j))}}\\[2pt]
+    \textbf{R1--R2 (Frames \& PCs):} identical call-frame stack (no hook/wrapper frame open); top PC at \texttt{e(j)}, waiting callers at \texttt{$\kappa$}.\\[1.5pt]
+    \textbf{R3 (Registers):} all live registers agree (\texttt{r1..r5} may differ only in \texttt{er}, registers dead in $O$ at $j$; \texttt{r6..r10} agree in every frame).\\[1.5pt]
+    \textbf{R4 (Stack \texttt{[f, 0)}):} bytes at/above each frame's floor $f$ agree (\texttt{[-512, f)} scratch is never read by $O$ under \texttt{A1a}).\\[1.5pt]
+    \textbf{R5--R6 (Memory \& History):} identical segment-local memory $L$ and original event history $h$.
+  };
+
+  % ---------------- Bottom-right: Identical Observation ----------------
+  \node[proved, anchor=north west, text width=82mm] (obsbox) at (89,-73) {
+    \textbf{Theorem conclusion: identical \texttt{SimModel.Observation}}\\[2pt]
+    1.\ \textbf{Termination:} same \texttt{exit v}, or same \texttt{bpf\_tail\_call} (prog array \& index).\\[1.5pt]
+    2.\ \textbf{Local memory $L$:} identical packet bytes, metadata, and context.\\[1.5pt]
+    3.\ \textbf{Final map state:} identical map contents derived from history.\\[1.5pt]
+    4.\ \textbf{Event trace $h$:} identical sequence of original helper \& map events.\\[2.5pt]
+    {\scriptsize\color{slate}Holds under \texttt{Structure}, \texttt{AllValidated}, and premises \texttt{E0Shape}, \texttt{E0}, \texttt{A1a}, \texttt{A1b}, \texttt{A3b}, \texttt{A5}, \texttt{A8}, \texttt{S0}, \texttt{Loadable}.}
+  };
+\end{tikzpicture}
+\end{document}

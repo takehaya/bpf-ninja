@@ -1,0 +1,92 @@
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\renewcommand{\kanjifamilydefault}{\gtdefault}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  font=\sffamily\small,
+  text=ink,
+  box/.style={
+    rectangle, rounded corners=3pt, draw=blue!75, fill=blue!6, line width=0.7pt,
+    minimum height=12mm, align=center, inner sep=4pt, font=\sffamily\footnotesize
+  },
+  hit/.style={
+    rectangle, draw=teal, fill=teal!12, line width=0.85pt,
+    minimum height=12mm, align=center, inner sep=3pt, font=\sffamily\footnotesize
+  },
+  cell/.style={
+    rectangle, draw=blue!70, fill=blue!6, line width=0.7pt,
+    minimum height=12mm, align=center, inner sep=3pt, font=\sffamily\footnotesize
+  },
+  no/.style={
+    rectangle, draw=slate, fill=slate!7, dashed, line width=0.7pt,
+    minimum height=12mm, align=center, inner sep=3pt, font=\sffamily\footnotesize, text=slate!90!black
+  },
+  note/.style={
+    rectangle, rounded corners=3pt, draw=slate!70, fill=slate!5, line width=0.6pt,
+    align=left, inner sep=5pt, font=\sffamily\scriptsize
+  },
+  flow/.style={-{Stealth[length=2.2mm]}, draw=teal, line width=0.85pt},
+  slabel/.style={font=\sffamily\footnotesize\bfseries, anchor=west, text=ink}
+]
+  % Title
+  \node[font=\sffamily\normalsize\bfseries, anchor=west] at (0.2, 8.35)
+    {ポインター引数のメンバー読み取りと生成フックの \texttt{status} 構造};
+
+  % ------------------------------------------------------------------
+  % Panel 1: Pointer member dereference
+  % ------------------------------------------------------------------
+  \node[slabel] at (0.2, 7.60) {1. ポインター引数と BTF 累積オフセットの読み取り（例: \texttt{q->target.pdr\_id}）};
+
+  \node[box, minimum width=3.9cm, anchor=west] (arg) at (0.3, 6.45)
+    {\textbf{引数ポインター \texttt{q}}\\{\scriptsize \texttt{bpf\_get\_func\_arg} + NULL 検査}};
+
+  % Struct memory bar
+  \node[font=\sffamily\scriptsize\bfseries, text=slate, anchor=south west]
+    at (7.6, 7.08) {カーネルメモリー上の \texttt{struct query}（BTF レイアウト）};
+  \node[cell, minimum width=2.7cm, anchor=west] (f0) at (7.6, 6.45)
+    {\textbf{\texttt{imsi}}\\{\scriptsize \texttt{off 0}, 8 B (\texttt{u64})}};
+  \node[hit, minimum width=3.5cm, anchor=west] (f1) at (f0.east)
+    {\textbf{\texttt{target.pdr\_id}}\\{\scriptsize \texttt{off 8}, 4 B (\texttt{\_\_u32})}};
+  \node[no, minimum width=2.5cm, anchor=west] (f2) at (f1.east)
+    {\textbf{\texttt{flags}} (\texttt{:3})\\{\scriptsize bitfield は不可}};
+
+  % Arrow from arg to f1
+  \draw[flow] (arg.east) -- (6.0, 6.45) |- (6.0, 5.45) -| (f1.south);
+  \node[font=\sffamily\scriptsize\bfseries, text=teal!90!black, fill=white, inner sep=1.5pt]
+    at (5.9, 6.72) {\texttt{->} は 1 回だけ};
+  \node[font=\sffamily\scriptsize, text=teal!90!black, fill=white, inner sep=1.5pt]
+    at (8.6, 5.45) {\texttt{bpf\_probe\_read\_kernel(q + 8, 4 B)}};
+
+  \node[note, anchor=west, text width=15.6cm] at (0.3, 4.65)
+    {• 埋め込み構造体（\texttt{.}）や定数添字（\texttt{[i]}）は BTF の単一オフセットに合算して読む。2 回目の \texttt{->} はたどらない。\\
+     • ポインターが NULL または読み取り失敗のとき、フィルターは不一致になり、echo はゼロを表示せずレコードを破棄する。};
+
+  % ------------------------------------------------------------------
+  % Panel 2: 64-bit status layout
+  % ------------------------------------------------------------------
+  \node[slabel] at (0.2, 3.60) {2. 生成マップフックの 64 bit \texttt{status} 引数（\texttt{(u32)ret | flags << 32}）};
+
+  % 64-bit bar
+  \node[cell, minimum width=4.8cm, anchor=west] (st_hi) at (0.3, 2.35)
+    {\textbf{上位 32 bit: \texttt{status.flags}}\\{\scriptsize 符号なし \texttt{u32}（例: \texttt{BPF\_NOEXIST = 1}）}};
+  \node[hit, minimum width=4.8cm, anchor=west] (st_lo) at (st_hi.east)
+    {\textbf{下位 32 bit: \texttt{status.ret}}\\{\scriptsize 符号拡張 \texttt{s32}（例: 成功 \texttt{0} / \texttt{-17}）}};
+
+  \node[font=\sffamily\scriptsize, text=slate, anchor=south west] at (0.3, 2.98) {bit 63};
+  \node[font=\sffamily\scriptsize, text=slate, anchor=south]      at (5.1, 2.98) {bit 32 | bit 31};
+  \node[font=\sffamily\scriptsize, text=slate, anchor=south east] at (9.9, 2.98) {bit 0};
+
+  % Explanation card on the right
+  \node[note, draw=teal, fill=teal!5, anchor=west, text width=5.6cm] at (10.35, 2.35)
+    {\textbf{なぜ \texttt{status.ret} と \texttt{:any} を使うか}\\[2pt]
+     • \texttt{BPF\_NOEXIST} の成功は \texttt{0x00000001\_00000000}\\
+     • \texttt{status==0} では一致しない → \texttt{status.ret==0}\\
+     • 成功呼出しを受けるには \texttt{update:any} が必要};
+\end{tikzpicture}
+\end{document}

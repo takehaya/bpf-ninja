@@ -96,6 +96,23 @@ class TestDocDensity(unittest.TestCase):
             )
             self.assertEqual(fail.returncode, 1, fail.stdout + fail.stderr)
 
+    def test_run_helper_strict_behavior(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs" / "ja").mkdir(parents=True)
+            (root / "docs" / "ja" / "README.md").write_text("# Intro\n\n概要です。\n", encoding="utf-8")
+            (root / "docs" / "OUTLINE.md").write_text(
+                "# Book\n\n[Intro](docs/ja/README.md)\n\n## Part 1: Guide\n\n- [Sample](docs/ja/sample.md) | summary\n",
+                encoding="utf-8",
+            )
+            page = root / "docs" / "ja" / "sample.md"
+            page.write_text("# Sample\n\n短い文です。\n", encoding="utf-8")
+            density.run(root, strict=True, label="test")
+
+            page.write_text("# Sample\n\n**太字**: 短い文です。\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                density.run(root, strict=True, label="test")
+
 
 if __name__ == "__main__":
     unittest.main()
