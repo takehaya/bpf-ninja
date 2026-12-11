@@ -42,7 +42,8 @@ It attaches to `doc0`, waits for `capturing (...)...`, and then sends pings to 1
 
 A successful start is judged by the `capturing (...)...` message, not by elapsed time.
 In the non-match case the count is never reached, so the script stops the capture with a signal.
-A timeout, a failed start, a missing summary, or an unreadable pcap fails the script with a non-zero exit status instead of being treated as a valid result of 0 packets.
+A timeout, failed start, missing summary, or unreadable pcap makes the script exit with a non-zero status.
+It is not treated as a valid 0-packet result.
 At the end, the script prints `Documentation capture examples passed`.
 
 ## Stop and clean up

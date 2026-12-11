@@ -29,7 +29,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 
 | Field | Unit and meaning |
 | --- | --- |
-| `selected` | Export attempts after the filter, the set lookup and the tag gate. It is the sum of the four producer outcomes below. The four fields that start with `hold_` are not included. They count entry images that were not held or did not pair with the exit of their own run, so no export was attempted for them, and resyncs of the nesting depth |
+| `selected` | Export attempts after the filter, the set lookup and the tag gate. It is the sum of the four producer outcomes below. The four fields that start with `hold_` are not included. They count nesting-depth resyncs and entry images that were not held or failed to pair with their own exit, so no export was attempted |
 | `exported` | Records submitted to the ring |
 | `ringbuf_reserve_fail` | Records lost because reserve returned NULL |
 | `lookup_miss` | Records whose CPU ring map was not found |
@@ -95,6 +95,7 @@ When [`--finalize-on-del`](en/cli/output.md#finish-the-output-of-a-tag-with-set-
 The kernel barrier updates an existing slot of a map-in-map with the same inner map.
 Linux's `maybe_wait_bpf_programs` waits for an RCU grace period on map-in-map updates, so when the syscall returns, the BPF invocations that started before it have finished.
 The code is in the [Linux implementation](https://github.com/torvalds/linux/blob/v6.1/kernel/bpf/syscall.c#L156-L165).
+
 This relies on the tracing and XDP programs that bpf-ninja loads being non-sleepable. Before adding a sleepable observer, this method must be reviewed.
 
 ## Reproduce the cost comparison

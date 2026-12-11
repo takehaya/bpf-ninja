@@ -318,8 +318,8 @@ How `sites` works:
 
 `build` is the listing's fingerprint, and `sites` is bound to that listing.
 
-- The fingerprint is a SHA-256 over the instructions as the loader passed them, the names and types of the map references, every site with its label, and the BTF functions with their instruction ranges.
-- A rebuilt program has another fingerprint. A load on another kernel, a loader whose relocations differ per load, or a listing by another version of bpf-ninja also changes the fingerprint when it changes any of those inputs. In a load with another fingerprint, the same selection may not name the same calls.
+- The fingerprint is a SHA-256 over the loader's instructions, the names and types of map references, every labeled site, and the BTF functions with their instruction ranges.
+- A rebuilt program has another fingerprint. Loading on another kernel, using a loader with per-load relocations, or listing with another bpf-ninja version also changes it if those inputs change. In a load with another fingerprint, the same selection may not name the same calls.
 - When the fingerprints differ, `inject-run` loads the program without hooks and prints `program "xdp_fwd_main": injection skipped: rule sites were listed from build sha256:5d0c... but this load is build sha256:9b77...; list again with --lookups-json and copy the sites from the new file`. The hooks file lists the load in `refused` too.
 - With `--fail-closed`, the load is refused.
 - An entry that names no site of the program, such as a label of another program, is refused the same way, with `rule sites: "L" names no site of this program`.
@@ -363,10 +363,11 @@ An entry in `ops` names an op and, after the colon, the results that trigger its
 It lists each skipped site with its reason in the diagnostic and in the `skipped` list of the [hooks file](inject-reference.md#hooks-file).
 `auto` skips these sites:
 
-- A site in a function without a context parameter, in a function whose caller does not pass the context, or at a point where no callee-saved register or aligned stack slot still holds the context. `auto` takes the site when the context can be passed down to its function. When it cannot, the reason ends with `; ctx pass:` followed by the cause, for example a function that is not static, a function used as a callback, a function that reads every argument register before writing it, or a caller that cannot pass the context either.
+- A site in a function without a context parameter or caller-passed context, or where no callee-saved register or aligned stack slot holds the context. `auto` takes the site if it can pass the context down. Otherwise, the reason ends with `; ctx pass:` and the cause: a non-static function, a callback, reading every argument register before writing it, or a caller that cannot pass it.
 - A site in a function that has no stack floor. The reason is `stack floor unavailable for this function`.
 - A site whose context would be passed through a function without an audited stack floor, and a site whose context slot does not fit below that floor.
-- A site in a callback, unless its context can be proved through its caller. Cases that cannot be proved include a timer callback, a callback passed to another helper or a kfunc, a callback that is not static, a callback passed by a function other than the entry, and a callback that is also called directly. A `callback_ctx` that is NULL, does not point to the stack, lies below the entry's stack floor, or differs between calls cannot be proved either. The same holds when an atomic instruction, a legacy packet load or a branch lies between the function pointer or `callback_ctx` and the helper call.
+- A site in a callback whose context cannot be proved through its caller. Unprovable cases include a timer callback, a callback passed to another helper or kfunc, a non-static callback, a callback passed outside the entry, and a callback also called directly.
+- A callback site where `callback_ctx` is NULL, does not point to the stack, lies below the entry's stack floor, or differs between calls. The same holds when an atomic instruction, a legacy packet load, or a branch sits between the function pointer or `callback_ctx` and the helper call.
 - A site in a callback whose key or value may point to read-only memory, when it shares a hook with sites outside callbacks that could otherwise stay typed.
 - A call on a map that `maps` does not name. The reason is `map not selected by Maps`.
 - A call on a map kind that has no hook.
@@ -378,6 +379,7 @@ When the rewritten program breaks the stack limit, `auto` drops sites in a fixed
 In every rule, the call hooks go first.
 `auto` then drops the sites whose context is passed down from a caller, then the sites in callbacks, then the sites that need slots below the three base ones.
 The last group covers the generic hook, the update hooks and the copies of read-only values.
+
 If the program still breaks the limit, `auto` drops every map-call site.
 In a rule with `dispatch`, every map-call site needs a slot below the three base ones, so that step drops them all at once.
 

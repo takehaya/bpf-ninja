@@ -55,10 +55,12 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 - 同じ `--mode` を 2 回指定することはできません。
 - PREEMPT_RT のカーネルでは起動時に警告が出ます。ペアの記録が欠落することがあります。
 - 入口の式を空にすると、すべてのパケットを一時保存するため警告が出ます。`--emit exit` では警告は出ません。
-- tail call を使うプログラム (Cilium や Katran の inline decap など) では、7.0 以上 7.2.5 以下のカーネルが 2 本目の attach を拒否します。
-  attach の失敗後に trampoline が壊れてマシンがパニックすることがあるため、bpf-ninja は attach を試みずに説明を表示して停止します。この問題は CVE-2026-92485 で、7.2.6 と 7.3-rc1 で修正されています。
-  カーネルのバージョンを読み取れないときも同様に停止します。
-  該当するカーネルでは `--mode` を 1 つずつ使うか、修正済みのカーネルを使ってください。
+
+tail call を使うプログラム (Cilium や Katran の inline decap など) では、7.0 以上 7.2.5 以下のカーネルが 2 本目の attach を拒否します。
+attach の失敗後に trampoline が壊れてマシンがパニックすることがあるため、bpf-ninja は attach を試みずに説明を表示して停止します。
+この問題は CVE-2026-92485 で、7.2.6 と 7.3-rc1 で修正されています。
+カーネルのバージョンを読み取れないときも同様に停止します。
+該当するカーネルでは `--mode` を 1 つずつ使うか、修正済みのカーネルを使ってください。
 
 ## 取り置きと取りこぼしを知る
 
@@ -90,8 +92,8 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 
 - pcap-ng のインターフェースは exit モードと同じ判定ごとのインターフェース (`xdp:DROP`、`xdp:PASS` など) に、入口のレコード用の `<hook>:entry` (`xdp:entry` や `tc:entry` など) を加えたものです。
 - 標準出力へのストリームと、CPU ごとのシャード (`-w path.pcap` の `path.pcap.cpuN`) では、各レコードに `epb_packetid` オプションが付きます。
-  値は `cpu << 48 | seq` です。`cpu` は CPU 番号で、`seq` はその CPU で入口の条件に一致したパケットの通し番号です。同じ実行の入口と出口のレコードには同じ値が入ります。
-  カーネルのアドレスは含まれません。
+  値は `cpu << 48 | seq` で、`cpu` は CPU 番号、`seq` はその CPU で入口の条件に一致したパケットの通し番号です。
+  同じ実行の入口と出口のレコードには同じ値が入り、カーネルのアドレスは含まれません。
 - raw-dump (`--raw-dump`) のレコードメタデータは 32 バイトで、オフセット 20 にパケット ID、オフセット 28 に元のパケット長が入ります。
   raw-dump の形式と変換は [保存済み出力を変換する](../examples/offline-output.md) を参照してください。
   metadata のすべての field は [RawSample の layout を読む](../capture-datapath.md#rawsample-の-layout-を読む) にあります。

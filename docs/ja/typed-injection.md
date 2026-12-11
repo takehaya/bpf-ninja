@@ -10,6 +10,7 @@ int HOOK(u32 site, u32 value);
 `HOOK` にアタッチした fentry プログラムは、site の slot 位置を示す `site` と、プログラムがその site で読んだ u32 の `value` を受け取ります。
 `inject-run` もほかのコマンドも `Transform` を呼びません。
 `inject-run` が使うのは同じパッケージの lookup 変換で、スタック下限を試行ロードから求めます。その変換は [pkg/inject がプログラムを書き換える手順を追う](internals/inject-pipeline-and-abi.md) で説明しています。
+
 `Transform` は、利用者が ELF のビルドを監査した結果から、スタック下限を `Request.Stack` で受け取ります。レジスタの生存を渡すフィールドはなく、その監査を前提にします。[利用者が保証することを知る](#利用者が保証することを知る) を参照してください。
 
 | 目的 | 節 |
@@ -147,7 +148,8 @@ r2 = *(u64 *)(r10 + spill1)        ; restore value
 
 - 生成した `HOOK` は BTF の関数メタデータと生成したソース行を持つ global 関数として末尾に追加します。カーネルがすべての関数に行情報を求めるためです。本体は `w0 = w1`、`w0 ^= w2`、`exit` で、`bpf-ninja:hook` のタグは持ちません。
 - spill slot は `LowestOffset` を 8 の倍数に切り下げた位置の下に置きます。オフセットはより広い整数型で計算するため、非常に負の `LowestOffset` が回り込んで正のオフセットになることはありません。-512 より下に出る slot は拒否します。
-- slot を置くフレームからは hook も呼び出すので、そのフレームを通る呼び出しの連鎖に hook のフレームが加わります。元のプログラムが守っていた verifier のスタック上限を、呼び出しの連鎖が超えることになるプログラムは拒否します。32 byte の規則では、hook の空のフレームを合計 512 byte の上限のうち 32 byte と数えるので、site のフレームに使えるのは 480 byte です。下限より下に 8 byte の退避用の slot を 2 つ置くので、使える最も深い `LowestOffset` は -464 になります。16 byte の規則では site のフレームで 512 byte をすべて使えます。
+- slot を置くフレームからは hook も呼び出すので、そのフレームを通る呼び出しの連鎖に hook のフレームが加わります。元のプログラムが守っていた verifier のスタック上限を、呼び出しの連鎖が超えることになるプログラムは拒否します。
+- 32 byte の規則では、hook の空のフレームを合計 512 byte の上限のうち 32 byte と数えるので、site のフレームに使えるのは 480 byte です。下限より下に 8 byte の退避用の slot を 2 つ置くので、使える最も深い `LowestOffset` は -464 になります。16 byte の規則では site のフレームで 512 byte をすべて使えます。
 - `pkg/injectcheck` はこの形を P6 として検査します。[独立チェッカ（pkg/injectcheck）](../../pkg/injectcheck/README.ja.md) を参照してください。
 
 site より後の命令は 6 slot ずれるため、変換はそれらへの参照を付け直します。
@@ -186,14 +188,17 @@ checksum は命令の変化に気づくために記録します。それ以外�
 ELF の解析エラーは `ErrRefused` を包まずに返します。
 `Transform` は次のものを拒否します。
 
-- 空または不正な `ELFSHA256`、バイト列と一致しないハッシュ、空の `ProgramName`、不正な `HookName`、`R0` 以外の `PtrReg`、[-512, 0] の範囲外の `LowestOffset`、0、16、32 以外の `FrameRounding`
+- 空または不正な `ELFSHA256`、バイト列と一致しないハッシュ、空の `ProgramName`、不正な `HookName`
+- `R0` 以外の `PtrReg`、[-512, 0] の範囲外の `LowestOffset`、0、16、32 以外の `FrameRounding`
 - 存在しないプログラム、XDP 以外の種類のプログラム、命令を持たないプログラム、最初の命令に BTF の関数情報がないプログラム、ソース行のない関数を持つプログラム
-- 既存の名前と重なる `HookName`、命令がすでに参照している `HookName`、シンボルを指さないか複数のシンボルを指す symbolic な関数参照、未知の参照、コレクションにない map を指す map の load
+- 既存の名前と重なる `HookName`、命令がすでに参照している `HookName`
+- シンボルを指さないか複数のシンボルを指す symbolic な関数参照、未知の参照、コレクションにない map を指す map の load
 - `LowestOffset` より下のスタックへの直接アクセス、-512 より下に出る spill slot、verifier のスタック上限を超える呼び出しの連鎖
 - 命令の境界にない `SitePC`、次の命令がない `SitePC`、site の命令と次の命令で形が異なるもの
 - symbolic な分岐、`Jump32` の class が `Ja` である長い jump、`BPF_JA|BPF_X` の indirect jump、解決済みの symbolic な呼び出し
 - 命令の境界にない分岐、呼び出し、callback の行き先、`int16` を超える分岐、`int32` を超える呼び出しと callback のオフセット
-- 形が不正な callback の load、解決済みの symbolic な callback の load、存在しないか 2 回定義された callback のシンボル、サブプログラムの先頭でない callback の行き先
+- 形が不正な callback の load、解決済みの symbolic な callback の load
+- 存在しないか 2 回定義された callback のシンボル、サブプログラムの先頭でない callback の行き先
 
 ## テストで確かめる
 

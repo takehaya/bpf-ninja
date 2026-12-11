@@ -3,6 +3,7 @@
 `inject-run` が加えた hook はプログラムの `ctx` を第 1 引数に取ります。
 そのため bpf-ninja の capture はプログラムのほかの関数と同じように hook に attach でき、hook が呼ばれるたびにそのパケットを pcap に書きます。
 このページでは hook に capture を付ける手順、1 つの site だけで取る方法、判断材料をパケットと一緒に記録する方法、reload 後のプログラムを追う動作を説明します。
+
 hook の作り方は [inject-run でロード時に hook を追加する](inject-run-guide.md) を、call hook の引数は [プログラムの入口と helper、kernel 関数の呼び出しを観測する](inject-call-and-capture.md) を参照してください。
 例にある `$PROG_ID` は `inject-run --hooks-json` が書いたファイルの `prog_id` です。
 
@@ -97,9 +98,10 @@ lookup の miss を取るには、hook の形に注意します。
 static な XDP、tc、cgroup_skb、netfilter の hook では、カーネルが context の直接の読み取りを拒否することがあります。
 そのとき capture は [static 関数を対象にする](cli/capture.md#static-関数を対象にする) と同じ経路で、`bpf_probe_read_kernel` を使って context とパケットを読みます。
 直接の読み取りが通る static 関数はそのまま直接読みます。
+
 この経路を使う前に、capture は static 関数のすべての呼び出しが第 1 引数にプログラムの context を渡していることを確かめます。
 検査が拒否する場合は [呼び出し元が context を渡しているかを確かめる](cli/capture.md#呼び出し元が-context-を渡しているかを確かめる) にあります。
-`inject-run` が生成し、`bpf-ninja:hook` のタグが付いた hook では、この検査を省きます。第 1 引数は保存済みのプログラムの context です。
+`inject-run` が生成し、`bpf-ninja:hook` のタグが付いた hook では、第 1 引数が保存済みのプログラムの context であるためこの検査を省きます。
 この経路では、tc、cgroup_skb、netfilter の hook はパケットの線形ヘッドだけを取ります。tc の hook では、フィルタの式と `--tc-vlan-reinsert` を一緒に指定すると拒否されます。
 
 ## site を 1 つ選んで取る
@@ -160,8 +162,7 @@ inject した hook で取得するとき、その hook がどのような値で�
 
 - 各フィールドは 1 回だけ読み取り、その値ですべての条件を判定して記録します。記録された値は必ず条件を満たしています。
 - 読み取るフィールドがなければ記録せず、通常の pcap の形のままになります。
-- `bpf_*` 構造体に含まれるメンバーは、絞り込みには使えますが記録されません。`struct bpf_sock_tuple` の `tuple->ipv4.dport` がその例です。LPM trie のキー構造体と、引数の構造体の `bpf_fib_lookup` と `bpf_ct_opts` は例外で、記録されます。
-  既定ではそのフィールドを記録対象から外し、`-v` で名前を表示します。`--record filter` を明示した場合はエラーになります。
+- `struct bpf_sock_tuple` の `tuple->ipv4.dport` のように `bpf_*` 構造体に含まれるメンバーは、絞り込みには使えますが記録されません。LPM trie のキー構造体と、引数の構造体の `bpf_fib_lookup` と `bpf_ct_opts` は例外で、記録されます。既定ではそのフィールドを記録対象から外し、`-v` で名前を表示します。`--record filter` を明示した場合はエラーになります。
 
 ### `entry` で記録する
 
@@ -231,20 +232,11 @@ rec_pols_update	site=30 status=0x00000002fffffffe key->policy_index=5 value->pol
 ## reload 後のプログラムを追う
 
 loader が datapath を reload すると新しいプログラムがロードされますが、capture の observer は古いプログラムに付いたままです。
-そこで、`inject-run` が生成した hook (`bpf-ninja:hook` の decl tag が付いた関数) への capture は、開始後にロードされた同じ種類 (XDP、tc、cgroup-skb、netfilter) のプログラムを追います。
+そのため、`inject-run` が生成した `bpf-ninja:hook` 付き hook への capture は、開始後にロードされた同じ種類 (XDP、tc、cgroup-skb、netfilter) のプログラムを追います。
 
-- 開始時には、利用者が指定したプログラムだけに observer を attach します。
-  その時点ですでに存在し、同じ hook を持つほかのプログラムには attach せず、gap も報告しません。
-  開始後は、capture の target と同じ種類で同じ hook を持つすべての新しいプログラムを追います。`inject-run` のセッションや interface では区別しません。
-  別の種類のプログラムが同じ名前の hook を持っていても、追跡も gap の報告も行いません。
+- 開始時は利用者が指定したプログラムだけに observer を attach し、同じ hook を持つ既存の他プログラムには attach せず gap も報告しません。開始後は、`inject-run` のセッションや interface に関係なく、target と同じ種類で同じ hook を持つすべての新しいプログラムを追います。別の種類のプログラムが同じ名前の hook を持っていても、追跡も gap の報告も行いません。
 - 新しいプログラムは 2 つの方法で見つけます。
-  - `inject-run` から通知を受けます。capture は、開始時とその後 2 秒ごとに、同じ network namespace にあるすべての `inject-run` に接続します。`inject-run` は hook の追加に成功したプログラムを capture へ通知し、capture が attach を終えるまで loader を止めます。このプログラムは、observer が付く前には動きません。
-    `--fail-closed` を付けない場合、変換に失敗して元のプログラムへ戻したロードには生成 hook がなく、通知も行われません。一致したすべてのロードへ hook を加えるかロードを拒否する必要がある場合は、`--fail-closed` を付けます。
-    `inject-run` が待つのは、1 回のロードにつき全 capture の合計で 1 秒までです。1 秒を過ぎるとロードを先に進め、capture はその attach を遅れとして報告します。
-    この待機は `inject-run` の単一の tracing スレッド上で直列に実行されます。
-    target のほかのスレッドは、supervisor が処理する停止点 (program または BTF のロード、signal、`--stop-every-syscall` での任意のシステムコール) に達するまでは動き続け、その後は保持中のロードが解放されるまで待ちます。複数のロードが続くと、ロードごとの待機時間が累積します。
-    タイムアウトの後は接続を閉じ、capture は 2 秒ごとの走査で再接続します。
-    再接続後の次のロードでは、その capture を再び 1 秒まで待ちます。
+  - `inject-run` から通知を受けます。capture は開始時とその後 2 秒ごとに、同じ network namespace のすべての `inject-run` に接続します。`inject-run` は hook を追加したプログラムを通知し、attach が終わるまで loader を止めるため、observer が付く前には動きません。`--fail-closed` なしで元のプログラムへ戻したロードは通知されないため、拒否が必要なら `--fail-closed` を付けます。
   - 20 ms ごとのプログラム ID の監視です。別の network namespace にある `inject-run` や、32 個のソケットがすべて使われていた `inject-run` のプログラムは、この方法で見つけます。
     開始時に接続できる `inject-run` がなければ、capture は `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...` を出力します。
 - 新しいプログラムのレコードは、その hook 名を持つ最初の `-p` target と同じ pcapng interface、カウンタ、ring に入ります。
@@ -253,11 +245,16 @@ loader が datapath を reload すると新しいプログラムがロードさ�
 - `--no-follow` を付けると、開始時に指定したプログラムだけに観測範囲を制限します。
 - `--site` を付けた capture も、reload 後のプログラムを追いません。
 
+`inject-run` がロードを保持するのは、1 回のロードにつき全 capture の合計で 1 秒までです。1 秒を過ぎるとロードを先に進め、capture はその attach を遅れとして報告します。タイムアウトの後は接続を閉じ、capture は 2 秒ごとの走査で再接続します。再接続後の次のロードでは、その capture を再び 1 秒まで待ちます。
+
+この待機は `inject-run` の単一の tracing スレッド上で直列に実行されます。target の他スレッドは、停止点 (program または BTF のロード、signal、`--stop-every-syscall` でのシステムコール) まで動き続けます。そこに達すると、保持中のロードが解放されるまで待ちます。複数のロードが続くと、ロードごとの待機時間が累積します。
+
 ### 別の observer と排他にする
 
 follower を attach できるのは、プログラム上の tracing link がすべて同じ capture の所有物である場合だけです。
 link の一覧を完全に読み取れない場合は、別の observer があるものとして扱います。
 capture は link を読む前に `/run/bpf-ninja/follow.lock` の排他 advisory lock を取り、そのプログラムに対する同じ capture の attach がすべて終わるまで保持します。
+
 following には書き込み可能な `/run/bpf-ninja` ディレクトリが必要です。
 ロックの待機上限は 1 秒であり、取得できなければ何も attach せず、`observed_by_other` の gap を報告します。
 異なる mount namespace の capture はこのロックを共有しません。
@@ -281,7 +278,7 @@ warning: FOLLOW GAP: prog=412 func=ninja_sessions reason=late unobserved_ms=23
 | `reason` | 意味 |
 |---|---|
 | `late` | ロードから `unobserved_ms` ミリ秒後に observer が付き、その間 loader は止まっていませんでした。ID の監視で見つけた場合と、`inject-run` が待つのをやめた場合です。その間の hook の呼び出しは capture に入りません。 |
-| `attach_failed` | プログラムを読み取れない、observer をロードまたは attach できない、または follower lock を準備できませんでした。直前の行にエラーが出ます。読み取れないプログラムは、後続 ID の走査を止めずに再試行します。再試行で observer を attach できた場合は、ロードからの時間を含む `late` gap を報告します。先にプログラムが消えた場合と、capture の終了時にも読み取れない場合は、`func=unknown` として 1 回だけ報告します。 |
+| `attach_failed` | プログラムの読み取り、observer のロードまたは attach、あるいは follower lock の準備に失敗し、直前の行にエラーが出ます。読み取れないプログラムは後続 ID の走査を止めずに再試行します。再試行で observer を attach できた場合は、ロードからの時間を含む `late` gap を報告します。先に消えた場合や終了時にも読み取れない場合は `func=unknown` として 1 回だけ報告します。 |
 | `filter_unresolved` | `--arg-filter` や `--set` のキーが指す引数やメンバーが、新しいプログラムの hook にありません。このプログラムは観測されません。 |
 | `layout_changed` | 新しいプログラムの hook の `--record` の内容が、合流先の interface を持つ最初の target と異なる形に復号されます。このプログラムは観測されません。 |
 | `observed_by_other` | 別の capture またはツールの tracing link がある、link の一覧を完全に読み取れない、または follower lock を 1 秒以内に取得できませんでした。この capture はプログラムへ何も attach しません。 |
@@ -289,6 +286,7 @@ warning: FOLLOW GAP: prog=412 func=ninja_sessions reason=late unobserved_ms=23
 観測されないプログラムの `unobserved_ms` は、ロードから報告までの時間になります。ロード時刻も読み取れない場合は、最初の読み取り失敗から報告までの時間になります。
 gap があっても capture と loader は止まらず、終了コードは 0 のままです。
 observer を attach できなくても、`--fail-closed` の有無にかかわらずロードは拒否されません。
+
 開始時の attach がすべて成功し、後からロードされたプログラムがすべて loader の停止中に attach できた capture は、`complete` かつ `follow_gaps=0` で終わります。
 hook を追う capture の `capture status` の行には、末尾に `follow_attached`、`follow_held`、`follow_gaps`、`follow_gap_ms` が付きます。各フィールドの意味は [キャプチャの完了と損失の指標](capture-lifecycle.md) を参照してください。
 `follow_attached` は現在 attach されている follower observer の数であり、reload に伴う増加を確認できます。
@@ -299,10 +297,11 @@ observer は対象プログラムをロード済みの状態に保ちます。
 そのため、対象プログラムが置き換えたプログラムを含め、capture が観測したすべてのプログラムは、capture が終了するまで残ります。
 それらのプログラムだけが参照しているマップも残ります。
 多数の reload をまたぐ長時間の capture では、再起動して古い observer を detach し、プログラムとマップを解放できるようにする必要があります。
-follow が有効な filter の記録では、follower 用の snapshot key を 1,024 個使用できます。`--no-follow` ではこの領域を予約しません。
-key 1 個当たりの per-CPU map value は `8 × 記録する field 数 × possible CPU 数` バイトであり、これにカーネルのマップ管理領域が加わります。
-フィールド数が上限の 32 個であれば、1,024 個の key を合わせた follower 用の領域は possible CPU 当たり 256 KiB です。16 CPU では 4 MiB、192 CPU では 48 MiB になります。フィールドが 1 個の場合は、possible CPU 当たり 8 KiB になります。
-追跡対象のプログラムが増えて key を使い切ると、次の attach は失敗し、`attach_failed` の gap が報告され、status は `incomplete` になります。
+
+follow が有効な filter 記録では follower 用に 1,024 個の snapshot key を予約し、`--no-follow` では予約しません。
+key 1 個当たりの per-CPU map value は `8 × 記録する field 数 × possible CPU 数` バイトで、カーネルのマップ管理領域が加わります。
+上限の 32 フィールドでは 1,024 個で possible CPU 当たり 256 KiB (16 CPU で 4 MiB、192 CPU で 48 MiB)、1 フィールドでは 8 KiB です。
+追跡対象が増えて key を使い切ると次の attach は失敗し、`attach_failed` の gap が報告されて status は `incomplete` になります。
 
 [scripts/test/follow](../../scripts/test/follow/README.md) は、トラフィックを流している間にプログラムを置き換え、ロードを止める場合、監視で検出する場合、filter を解決できない場合、2 つの capture が競合する場合を確かめます。
 

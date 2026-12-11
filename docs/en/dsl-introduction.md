@@ -74,12 +74,15 @@ Figure [-@fig:dsl-compile-overview] shows the stages of compilation.
 | `*ir.Program` | The IR with the vocabulary resolved. `resolve.ResolveWithOptions` in `pkg/kunai/resolve` builds it. |
 | `codegen.Output` | Holds the `asm.Instructions`. `codegen.Gen` in `pkg/kunai/codegen` builds it, and the host loads it into the kernel with cilium/ebpf. |
 
-Kunai parses the expression into a syntax tree, resolves its protocols, fields and parent-to-child conditions against the vocabulary in `pkg/kunai/protocols/*.p4`, checks the types, and compiles the result into eBPF instructions.
+Kunai parses the expression into a syntax tree and resolves its protocols, fields, and parent-to-child conditions against the vocabulary in `pkg/kunai/protocols/*.p4`.
+It then checks the types and compiles the result into eBPF instructions.
 The vocabulary is written in p4lite, a subset of P4-16.
+
 The generated instructions are cilium/ebpf `asm.Instructions`: an eBPF subprogram that assumes neither XDP nor tc.
 bpf-ninja embeds it in an fentry or fexit program for XDP, tc, cgroup-skb or netfilter, or in the XDP program of `--mode xdp`, and loads it into the kernel.
+
 Fixed chains work on Linux 5.8 and later.
-The quantifiers `+` and `*` and `{n,m}` with an upper bound above 4 on a fixed-length layer, variable-length headers and alternation use `bpf_loop` and bpf2bpf calls, so they need Linux 5.17 or later.
+Fixed-layer quantifiers (`+`, `*`, and `{n,m}` above 4), variable-length headers, and alternation use `bpf_loop` and bpf2bpf calls, so they need Linux 5.17 or later.
 The requirements of each feature are in [Requirements for capturing packets](getting-started.md#requirements-for-capturing-packets).
 
 ## Limits

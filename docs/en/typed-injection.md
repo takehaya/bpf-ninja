@@ -10,7 +10,8 @@ int HOOK(u32 site, u32 value);
 An fentry program attached to `HOOK` then sees `site`, the site's slot index, and `value`, the u32 the program loaded at that site.
 Neither `inject-run` nor any other command calls `Transform`.
 `inject-run` uses the lookup transform of the same package, which finds its stack floors from a trial load; [How pkg/inject rewrites a program](internals/inject-pipeline-and-abi.md) describes it.
-`Transform` takes the stack floor from your audit of the ELF build in `Request.Stack`, and relies on that audit for register liveness, which no field carries; see [Know what you certify](#know-what-you-certify).
+
+`Transform` takes the stack floor from your audit of the ELF build in `Request.Stack`. It relies on that audit for register liveness, which no field carries; see [Know what you certify](#know-what-you-certify).
 
 | Goal | Section |
 |---|---|
@@ -147,7 +148,8 @@ r2 = *(u64 *)(r10 + spill1)        ; restore value
 
 - The generated `HOOK` is appended as a global function with BTF function metadata and a generated source line, because the kernel needs line info for every function. Its body is `w0 = w1`, `w0 ^= w2`, and `exit`. It carries no `bpf-ninja:hook` tag.
 - The spill slots go below `LowestOffset` rounded down to a multiple of 8. The offsets are computed in a wider integer type, so a very negative `LowestOffset` cannot wrap around into a positive offset. Slots that would go below -512 are refused.
-- The frame that holds the slots also calls the hook, so the hook's frame adds to the call chains through that frame. The transform refuses a program whose call chains would then exceed a verifier stack limit that the original program stayed within. Under the 32-byte rule, the hook's empty frame counts as 32 bytes of the 512-byte combined limit, which leaves 480 bytes for the site frame. With the two 8-byte spill slots below the floor, -464 is then the deepest usable `LowestOffset`. Under the 16-byte rule, the site frame can use all 512 bytes.
+- The frame that holds the slots also calls the hook, so the hook's frame adds to the call chains through that frame. The transform refuses a program whose call chains would then exceed a verifier stack limit that the original program stayed within.
+- Under the 32-byte rule, the hook's empty frame counts as 32 bytes of the 512-byte combined limit, leaving 480 bytes for the site frame. With the two 8-byte spill slots below the floor, -464 is the deepest usable `LowestOffset`. Under the 16-byte rule, the site frame can use all 512 bytes.
 - `pkg/injectcheck` checks this shape as P6. See [Independent checker (pkg/injectcheck)](../../pkg/injectcheck/README.md).
 
 Instructions after the site shift by six slots, and the transform fixes up references to them:
@@ -186,14 +188,17 @@ Every refusal returns a nil `Result` and an error that wraps `inject.ErrRefused`
 An ELF parse error is returned without `ErrRefused`.
 `Transform` refuses:
 
-- an empty or malformed `ELFSHA256`, a hash that does not match the bytes, an empty `ProgramName`, an invalid `HookName`, a `PtrReg` other than `R0`, a `LowestOffset` outside [-512, 0], and a `FrameRounding` that is not 0, 16, or 32
+- an empty or malformed `ELFSHA256`, a hash that does not match the bytes, an empty `ProgramName`, and an invalid `HookName`
+- a `PtrReg` other than `R0`, a `LowestOffset` outside [-512, 0], and a `FrameRounding` that is not 0, 16, or 32
 - a missing program, a program type other than XDP, a program with no instructions, no BTF function info on its first instruction, or a function with no source line
-- a `HookName` that collides with an existing name or is already referenced by an instruction, a symbolic function reference that names no symbol or more than one, an unknown reference, and a map load that names no map in the collection
+- a `HookName` that collides with an existing name or is already referenced by an instruction
+- a symbolic function reference that names no symbol or more than one, an unknown reference, and a map load that names no map in the collection
 - a direct stack access below `LowestOffset`, a spill slot below -512, and call chains that would exceed a verifier stack limit
 - a `SitePC` that falls on no instruction boundary or has no next instruction, and a site or next instruction of any other shape
 - a symbolic branch, a long jump (`Ja` of the `Jump32` class), an indirect jump (`BPF_JA|BPF_X`), and an already resolved symbolic call
 - a branch, call, or callback target that is not an instruction boundary, a branch that overflows `int16`, and a call or callback offset that overflows `int32`
-- a malformed callback load, an already resolved symbolic callback load, a callback symbol that is missing or defined twice, and a callback target that is not the start of a subprogram
+- a malformed callback load and an already resolved symbolic callback load
+- a callback symbol that is missing or defined twice, and a callback target that is not the start of a subprogram
 
 ## Tests
 

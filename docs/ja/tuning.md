@@ -54,12 +54,12 @@ kernel 内の probe と対象プログラムの CPU は含みません。
 ### 保存する長さと ring の大きさを変える
 
 - `--snaplen N` は、packet ごとに保存する長さを N byte に固定します。0 のときは、DSL の `capture` 句の長さを使い、それもなければ 1500 byte です。短くすると、packet のコピー量と ring の占有量が減ります。後段の解析に必要な header と payload が残る長さにしてください。
-- `--ringbuf-size N` は、ring 全体の容量を MiB で指定します。2 の累乗で 1 から 2048 までです。既定は 64 です。shard に分ける mode では、possible CPU ごとに均等に分けます。各 shard は最低 64 KiB で、割り当ては 2 の累乗に切り下げます。大きくすると瞬間的な burst を受け止められますが、reader が平均して追いつかない状態は解消しません。容量の分だけ kernel の memory を使います。
+- `--ringbuf-size N` は、ring 全体の容量を 1 から 2048 までの 2 の累乗の MiB で指定し、既定は 64 です。shard に分ける mode では possible CPU ごとに均等に割り当て、各 shard は最低 64 KiB で 2 の累乗に切り下げます。大きくすると瞬間的な burst を受け止められますが、reader が平均して追いつかない状態は解消しません。容量の分だけ kernel の memory を使います。
 
 ### reader を速くする
 
 - `--fast-reader` は、cilium/ebpf の record 単位の API の代わりに、mmap と atomic を使って batch で読む reader を使います。pcap-ng と `--raw-dump` のどちらでも使えます。
-- `--no-wakeup` は、すべての submit に `BPF_RB_NO_WAKEUP` を付け、kernel が reader を起こさないようにします。既定では、submit によって ring の未読量が ring 容量の 1/4 の倍数をまたいだときだけ reader を起こし、それ以外では reader は最大 50 ms 待ちます。`--no-wakeup` では、各 shard が何も来ない間も 1 ms ごとに起きて読みに行くので、一致の少ない capture では reader の CPU が増えます。`--fast-reader` が必要です。
+- `--no-wakeup` は、すべての submit に `BPF_RB_NO_WAKEUP` を付け、kernel が reader を起こさないようにします。既定では、未読量が ring 容量の 1/4 の倍数をまたぐときだけ起こし、それ以外は最大 50 ms 待ちます。この指定では各 shard が 1 ms ごとに起きて読むため、一致が少ないと reader の CPU が増えます。`--fast-reader` が必要です。
 - `--busy-poll` は、reader が `epoll_wait` で待たずに読み続けるようにします。shard ごとに 1 つの core を使い切ります。`--fast-reader` が必要です。すでに回り続けている reader を kernel が起こさないよう、`--no-wakeup` と組み合わせて使います。
 - `--no-cpu-affinity` は、shard N の reader を CPU N に固定する既定の動作を止めます。既定の固定は、BPF の producer が書いた直後の cache line をその CPU で読むためのものです。`--rx-cores` による配置も止めます。固定の効果を比べるときに使います。
 
@@ -72,13 +72,14 @@ NIC の RX の affinity は、これとは別に設定します。
 [ADR 0002](adr/0002-split-core-capture-optimal-width.md) は、cpumap で全 core に packet を分ける XDP の datapath と同じ host で capture した測定の記録です。
 datapath を `0..N-1` の core に、RSS を N 個の queue に絞り、reader を `--rx-cores N --busy-poll --no-wakeup` で `N..2N-1` に配置しました。
 64 論理 CPU の host では N=16 のときに最も多く取得でき、分離しない場合より約 19% 多くなりました。
+
 reader に専用の core がない共有構成で `--busy-poll` だけを使うと、reader がすべての core を使ってしまいました。取得量は 1.30 Mpps から 0.70 Mpps に落ちました。
 datapath を絞ると datapath 自身の転送容量も減るので、N は、datapath が総流量を捌ける最小の core 数にします。
 
 ### 出力の経路を軽くする
 
 - `--raw-dump` は、ring の record をそのまま CPU ごとの `.raw` file に書き、pcap-ng への整形を後の `bpf-ninja convert` に回します。手順は [保存済み出力を変換する](examples/offline-output.md) にあります。reader か対象のプログラムが律速のときは、効果が小さくなります。
-- `--in-memory-buffer N` は、`--raw-dump` の shard ごとに N MiB の memory を起動時に確保し、record をそこにためて終了時に書き出します。capture 中の `write(2)` と page fault を避けられます。buffer が一杯になるとその時点で 1 回 disk へ書き出して buffer を空にし、capture を続けます。遅くなるのはその書き出しのときだけです。使う memory は N MiB に shard の数を掛けた値です。`--raw-dump` が必要です。
+- `--in-memory-buffer N` は、`--raw-dump` の shard ごとに起動時に N MiB の memory を確保し、終了時までためることで capture 中の `write(2)` と page fault を避けます。buffer が一杯になると 1 回 disk へ書き出して空にして続け、遅くなるのはそのときだけです。使う memory は N MiB に shard 数を掛けた値です。`--raw-dump` が必要です。
 
 ### probe の読み方を変える
 

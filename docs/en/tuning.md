@@ -54,12 +54,12 @@ When there are no samples, it prints `latency-sample: no samples collected`.
 ### Change the saved length and the ring size
 
 - `--snaplen N` sets the saved length per packet to N bytes. When set to 0, it uses the length from the DSL `capture` clause, or 1500 bytes if there is none. A shorter length means less packet copying and lower ring occupancy. Keep it long enough for the headers and payload that later analysis needs.
-- `--ringbuf-size N` sets the capacity of the whole ring in MiB, as a power of 2 from 1 to 2048. The default is 64. In modes that split the ring into shards, it is divided evenly across the possible CPUs. Each shard gets at least 64 KiB, and its share is rounded down to a power of 2. A larger ring absorbs short bursts but does not help when the reader cannot keep up on average. It uses kernel memory equal to its capacity.
+- `--ringbuf-size N` sets the total ring capacity in MiB as a power of 2 from 1 to 2048, defaulting to 64. In sharded modes, the capacity is split evenly across possible CPUs, with each shard rounded down to a power of 2 of at least 64 KiB. A larger ring absorbs short bursts, but it cannot fix a reader that falls behind on average. The ring allocates kernel memory equal to its capacity.
 
 ### Make the reader faster
 
 - `--fast-reader` uses a reader that reads in batches with mmap and atomics, instead of the per-record API of cilium/ebpf. It works with both pcap-ng and `--raw-dump`.
-- `--no-wakeup` puts `BPF_RB_NO_WAKEUP` on every submit, so the kernel never wakes the reader. By default, a submit wakes the reader only when it takes the unread backlog across a multiple of a quarter of the ring, and otherwise the reader waits at most 50 ms. With `--no-wakeup`, each shard wakes every 1 ms to read, even when nothing arrives, so in a capture with few matches the reader uses more CPU. It needs `--fast-reader`.
+- `--no-wakeup` puts `BPF_RB_NO_WAKEUP` on every submit, so the kernel never wakes the reader. By default, a submit wakes the reader only when unread data crosses a quarter-ring multiple; otherwise the reader waits up to 50 ms before polling. With `--no-wakeup`, each shard polls every 1 ms even when idle, so low-match captures use more reader CPU. It requires `--fast-reader`.
 - `--busy-poll` makes the reader keep reading instead of waiting in `epoll_wait`. It uses one core per shard. It needs `--fast-reader`; pair it with `--no-wakeup` so the kernel does not wake a reader that is already spinning.
 - `--no-cpu-affinity` disables the default pinning of the reader for shard N to CPU N. That pinning lets the CPU read the cache lines the BPF producer has just written. It also turns off the placement that `--rx-cores` sets. Use it to compare the effect of pinning.
 
@@ -72,13 +72,14 @@ Set the NIC's RX affinity separately.
 [ADR 0002](adr/0002-split-core-capture-optimal-width.md) reports a measurement from a capture on the same host as an XDP datapath that spreads packets over all cores with cpumap.
 The datapath was limited to cores `0..N-1` and RSS to N queues, and the readers were placed on `N..2N-1` with `--rx-cores N --busy-poll --no-wakeup`.
 On a host with 64 logical CPUs, N=16 captured the most, about 19% more than without the separation.
+
 In a shared setup without dedicated cores for the readers, `--busy-poll` alone made the readers use every core, and the captured rate fell from 1.30 Mpps to 0.70 Mpps.
 Limiting the datapath also reduces its own forwarding capacity, so choose the smallest N with which the datapath can handle the total traffic.
 
 ### Lighten the output path
 
 - `--raw-dump` writes ring records unchanged to per-CPU `.raw` files and leaves formatting into pcap-ng to a later `bpf-ninja convert`. The steps are in [Convert saved output](examples/offline-output.md). When the reader or the target program is the bottleneck, the effect is small.
-- `--in-memory-buffer N` allocates N MiB of memory per `--raw-dump` shard at startup, accumulates records there, and writes them out at the end. This avoids `write(2)` calls and page faults during the capture. When the buffer fills, it flushes once to disk, resets the buffer and continues capturing, so only that flush is slower. The memory used is N MiB times the number of shards. It needs `--raw-dump`.
+- `--in-memory-buffer N` allocates N MiB per `--raw-dump` shard at startup, buffering records until exit to avoid `write(2)` calls and page faults during capture. When a buffer fills, it flushes once to disk, resets, and continues capturing, so only that flush is slower. Total memory is N MiB times the shard count. It requires `--raw-dump`.
 
 ### Change how the probe reads
 

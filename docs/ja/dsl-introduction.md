@@ -74,12 +74,16 @@ eth/ipv4/tcp where action == XDP_DROP
 | `*ir.Program` | vocabulary を解決した IR で、`pkg/kunai/resolve` の `resolve.ResolveWithOptions` が作ります。 |
 | `codegen.Output` | `asm.Instructions` の命令列を持ちます。`pkg/kunai/codegen` の `codegen.Gen` が作り、ホストが cilium/ebpf でカーネルにロードします。 |
 
-Kunai は式を構文木にします。`pkg/kunai/protocols/*.p4` の vocabulary に照らしてプロトコル、フィールド、親から子へ進む条件を解決します。型を検査してから eBPF の命令列にコンパイルします。
+Kunai は式を構文木にします。
+`pkg/kunai/protocols/*.p4` の vocabulary に照らしてプロトコル、フィールド、親から子へ進む条件を解決します。
+型を検査してから eBPF の命令列にコンパイルします。
 vocabulary は P4-16 の部分集合である p4lite で書かれています。
+
 生成する命令列は cilium/ebpf の `asm.Instructions` で、XDP や tc を前提にしない eBPF のサブプログラムです。
 bpf-ninja はこれを XDP、tc、cgroup-skb、netfilter を対象とする fentry や fexit プログラム、または `--mode xdp` の XDP プログラムに組み込んでカーネルにロードします。
+
 固定のチェーンは Linux 5.8 以降で動きます。
-固定長の layer に付けた量化子の `+` と `*` と上限が 4 を超える `{n,m}`、可変長ヘッダ、alternation は `bpf_loop` と bpf2bpf の呼び出しを使うので、Linux 5.17 以降が必要です。
+固定長 layer の量化子 (`+`、`*`、上限が 4 を超える `{n,m}`)、可変長ヘッダ、alternation は `bpf_loop` と bpf2bpf 呼び出しを使うため、Linux 5.17 以降が必要です。
 機能ごとの要件は [パケットを取得するための条件を確認する](getting-started.md#パケットを取得するための条件を確認する) にあります。
 
 ## 制限を知る

@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Unit tests for docs/website/density.py."""
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+WEBSITE_DIR = ROOT / "docs" / "website"
+if str(WEBSITE_DIR) not in sys.path:
+    sys.path.insert(0, str(WEBSITE_DIR))
+
+import density  # noqa: E402
+
+
+class TestDocDensity(unittest.TestCase):
+    def test_fenced_code_and_long_inline_code_ignored(self) -> None:
+        md = (
+            "# Title\n\n"
+            "Use `CGO_ENABLED=1 go build -tags enable_libpcap ./cmd/bpf-ninja --very-long-flag-example` "
+            "and see [the guide](https://example.com/a/very/long/url/that/should/not/count).\n\n"
+            "```bash\n"
+            "one. two. three. four. five. six. seven. eight. nine. ten.\n"
+            "```\n"
+        )
+        self.assertEqual(density.check_text(md, "docs/en/sample.md", "en"), [])
+
+    def test_seven_sentence_paragraph_fails(self) -> None:
+        md = "One. Two. Three. Four. Five. Six. Seven.\n"
+        violations = density.check_text(md, "docs/en/sample.md", "en")
+        self.assertEqual(len(violations), 1)
+        self.assertEqual(violations[0].kind, "para")
+        self.assertTrue(any("7 sentences > 6" in r for r in violations[0].reasons))
+
+    def test_long_english_sentence_fails(self) -> None:
+        words = " ".join(["word"] * 31) + "."
+        violations = density.check_text(words + "\n", "docs/en/sample.md", "en")
+        self.assertEqual(len(violations), 1)
+        self.assertTrue(any("longest sentence 31 words > 30" in r for r in violations[0].reasons))
+
+    def test_long_japanese_sentence_fails(self) -> None:
+        sent = "あ" * 111 + "。"
+        violations = density.check_text(sent + "\n", "docs/ja/sample.md", "ja")
+        self.assertEqual(len(violations), 1)
+        self.assertTrue(any("longest sentence 111 chars > 110" in r for r in violations[0].reasons))
+
+    def test_abbreviations_and_decimals_do_not_split_sentences(self) -> None:
+        md = "For e.g. Linux 6.8 and v3.1, see Sec. 2.1 for details.\n"
+        self.assertEqual(density.check_text(md, "docs/en/sample.md", "en"), [])
+
+    def test_list_item_and_table_cell_limits(self) -> None:
+        md = (
+            "- One. Two. Three. Four. Five.\n\n"
+            "| Col |\n"
+            "|---|\n"
+            "| One. Two. Three. Four. Five. |\n"
+        )
+        violations = density.check_text(md, "docs/en/sample.md", "en")
+        self.assertEqual([v.kind for v in violations], ["item", "cell"])
+
+    def test_bold_and_disallowed_symbols_flagged_outside_code(self) -> None:
+        md = (
+            "- **Label**: Plain explanation.\n\n"
+            "Use `**bold**` and `—` inside code spans safely.\n\n"
+            "Do not use em dash — here.\n\n"
+            "かぎ括弧の「例」です。\n"
+        )
+        violations = density.check_text(md, "docs/ja/sample.md", "ja")
+        self.assertEqual(len(violations), 3)
+        self.assertTrue(any("bold emphasis" in r for r in violations[0].reasons))
+        self.assertTrue(any("disallowed symbol (—)" in r for r in violations[1].reasons))
+        self.assertTrue(any("disallowed symbol (「)" in r for r in violations[2].reasons))
+
+    def test_cli_strict_exit_codes(self) -> None:
+        script = WEBSITE_DIR / "density.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            clean = Path(tmp) / "clean.md"
+            clean.write_text("# Clean\n\nShort sentence. Second sentence.\n", encoding="utf-8")
+            bad = Path(tmp) / "bad.md"
+            bad.write_text("One. Two. Three. Four. Five. Six. Seven.\n", encoding="utf-8")
+
+            ok = subprocess.run(
+                [sys.executable, str(script), "--strict", str(clean)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+            fail = subprocess.run(
+                [sys.executable, str(script), "--strict", str(bad)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(fail.returncode, 1, fail.stdout + fail.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -192,7 +192,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - tag を変更する更新は新しいジョブとして扱われ、state と上限はその `set add` の指定値で初期化されます。
 - 上限に達した tag の live ファイルは閉じられ、ファイルディスクリプタが解放されます。
   上限到達を検知した CPU のファイルは即座に閉じられ、ほかの CPU のファイルは次にその tag の packet を処理したときに閉じられます。
-- キャプチャプロセスと `set add` は、map の value を同期なしで読み書きします。後から書いた方が優先されます。
+- キャプチャプロセスと `set add` は map の value を同期なしで読み書きするため、後から書いた方が優先されます。
   競合によって state の書き込みが失われても、約 1 秒ごとの巡回処理で修復されます。
   まれに `set add` による上限の変更が競合で失われることがあります。反映されない場合はもう一度実行してください。
 
@@ -219,7 +219,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - state は pinned map に保存され、プロセスをまたいで維持されます。
 - capped や finalized になった entry は次回の capture でも一致しないため、同じコマンドを再実行してもその tag の packet は取得されません。
 - 同じキーを新しいジョブで再利用するには、`set add ... tag=<新しい番号>` で別の tag を割り当てます。同じ tag を再び有効にする方法はありません。
-- 外部ツールで作成した pinned map の value が struct の場合、先頭が `tag` で、ほかに `state` (u8) と `max_bytes` (u64) だけを持つ構造になっていなければ、開くときにエラーになります。value が単一の整数の map はそのまま開けます。
+- 外部ツールで作成した pinned map の value が struct の場合、先頭は `tag` で、ほかに持てるのは `state` (u8) と `max_bytes` (u64) だけです。この構造に合わない map は開くときにエラーになります。value が単一の整数の map はそのまま開けます。
 
 ## プロセス全体の上限 (`--max-bytes`)
 

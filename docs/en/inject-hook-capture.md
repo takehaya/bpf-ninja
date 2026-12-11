@@ -1,9 +1,10 @@
 # Capture packets at a generated hook
 
 A hook that `inject-run` adds takes the program's `ctx` as its first argument.
-bpf-ninja's capture therefore attaches to a hook as it would to any other function of the program, and writes the packet of every call of the hook to a pcap file.
-This page explains how to attach a capture to a hook, how to capture at one site only, how to record the decision state with each packet, and how a capture follows reloaded programs.
-For how to create hooks, see [Add hooks at load time with inject-run](inject-run.md); for the arguments of call hooks, see [Observe program entry and helper and kernel-function calls](inject-call-and-capture.md).
+bpf-ninja's capture attaches to a hook just like any other function of the program. Each time the hook runs, it writes the packet to a pcap file.
+This page explains how to attach a capture to a hook and capture at one site only. It also covers recording decision state with each packet and following reloaded programs.
+
+For how to create hooks, see [Add hooks at load time with inject-run](inject-run.md). For the arguments of call hooks, see [Observe program entry and helper and kernel-function calls](inject-call-and-capture.md).
 `$PROG_ID` in the examples is the `prog_id` from the file that `inject-run --hooks-json` wrote.
 
 ## Try the smallest example
@@ -97,9 +98,10 @@ To capture lookup misses, check the shape of the hook:
 At a static XDP, tc, cgroup_skb or netfilter hook, the kernel may refuse direct reads of the context.
 The capture then reads the context and the packet with `bpf_probe_read_kernel`, on the same path as for any static function.
 A static function that accepts direct reads keeps them.
-Before it takes that path, the capture checks that every call of the static function passes the program context as its first argument.
+
+Before taking that path, the capture checks that every call of the static function passes the program context as its first argument.
 [Check that the callers pass the context](cli/capture.md#check-that-the-callers-pass-the-context) lists what the check refuses.
-Hooks that `inject-run` generated carry the tag `bpf-ninja:hook` and skip that check. Their first argument is the saved program context.
+Hooks that `inject-run` generated carry the tag `bpf-ninja:hook` and skip that check because their first argument is the saved program context.
 On this path, a tc, cgroup_skb or netfilter hook captures only the linear packet head. At a tc hook, a filter expression together with `--tc-vlan-reinsert` is refused.
 
 ## Capture at one site
@@ -172,11 +174,11 @@ A capture at an injected hook writes the values that the hook's call was decided
   It is accepted only with `--record entry`.
 - An integer passed by value is recorded whole or not at all.
 - Pointers, `bpf_*` structs (timers, locks, kptr holders and the like), and arrays or unions holding either are not recorded.
-  The uapi LPM trie key structs `bpf_lpm_trie_key`, `bpf_lpm_trie_key_hdr` and `bpf_lpm_trie_key_u8` are recorded, and so are the argument structs `bpf_fib_lookup` and `bpf_ct_opts`, also under a name with a `___` suffix such as `bpf_ct_opts___local`.
+  The uapi LPM trie key structs `bpf_lpm_trie_key`, `bpf_lpm_trie_key_hdr` and `bpf_lpm_trie_key_u8` are recorded. The argument structs `bpf_fib_lookup` and `bpf_ct_opts` are recorded too, including names with a `___` suffix such as `bpf_ct_opts___local`.
   An address that a program keeps in a plain integer field is recorded as an integer.
 - On the `const void *` key and value of an untrusted per-map hook, `inject-run` puts the decl tags `bpf-ninja:key_size` and `bpf-ninja:value_size` from the map.
   `entry` reads them and records the raw bytes in hex.
-  A size tag is attached only when every byte is plain data or the map has no BTF for that side; a key or value that holds a pointer or a `bpf_*` field is not recorded.
+  A size tag is attached only when every byte is plain data or the map has no BTF for that side. A key or value that holds a pointer or a `bpf_*` field is not recorded.
 - A generic or dispatch hook serves several maps and has no size tags.
   `entry` records only `site` (the low 32 bits of `info`) and the whole `info`, as `site=N info=0x...`.
 
@@ -231,33 +233,32 @@ rec_pols_update	site=30 status=0x00000002fffffffe key->policy_index=5 value->pol
 ## Follow a hook across reloads
 
 A loader that reloads its datapath loads new programs, while the capture's observers stay attached to the old ones.
-A capture at a hook that `inject-run` generated (a function with the decl tag `bpf-ninja:hook`) therefore follows the hook to programs of the same kind (XDP, tc, cgroup-skb or netfilter) loaded after it started.
+A capture at an `inject-run` hook (`bpf-ninja:hook`) therefore follows the hook to programs of the same kind (XDP, tc, cgroup-skb or netfilter) loaded after it started.
 
 - At start, the capture attaches observers only to the programs the user named.
   Other programs that already exist and carry the same hook are neither attached nor reported as gaps.
   After start, it follows every new program of the same kind as the capture's targets that carries the hook, from any `inject-run` session and for any interface.
   A program of another kind with a hook of that name is neither followed nor reported.
 - The capture learns of a new program in two ways.
-  - From `inject-run`. The capture subscribes to every `inject-run` in its network namespace, at start and every two seconds after. `inject-run` announces each program it rewrote with hooks and keeps the loader stopped until the subscribed captures have attached, so that program cannot run before it is observed.
-    Without `--fail-closed`, a matched load that falls back to the original program has no generated hook and is not announced. Use `--fail-closed` when every matched load must either carry the hook or be refused.
-    `inject-run` holds that load for at most one second, counting all captures together. After that the load continues, and the capture reports the attach as late.
-    The wait runs on `inject-run`'s single tracing thread.
-    Another target thread keeps running until it reaches a stop the supervisor handles (a program or BTF load, a signal, or any system call under `--stop-every-syscall`), then waits until the held load is released. A wave of loads can therefore add up one hold per load.
-    After a timeout, `inject-run` closes the connection, and the capture reconnects on its two-second scan.
-    The next load after the reconnection waits up to one second for the capture again.
-  - By polling program IDs every 20 ms. This finds the programs of an `inject-run` that the capture cannot reach: one in another network namespace, or one whose 32 sockets were all taken.
-    When no `inject-run` is reachable at start, the capture prints `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...`.
+  - From `inject-run`. The capture subscribes to every `inject-run` in its network namespace, at start and every two seconds after. `inject-run` announces each rewritten program and holds the loader until subscribed captures attach, so it cannot run unobserved. Without `--fail-closed`, a fallback to the original program is not announced; use `--fail-closed` to require hooks or refusal.
+  - By polling program IDs every 20 ms. This finds programs of an unreachable `inject-run`, such as one in another network namespace or one with all 32 sockets taken.
+    If none is reachable at start, the capture prints `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...`.
 - A new program's records go to the pcapng interface, counters and rings of the first `-p` target with that hook name.
   `--arg-filter`, `--set` and `--record` are resolved again against the new program's BTF.
 - Following applies to a capture with a single `--mode`. A gated capture, which matches both entry and exit, is not followed, and neither is a function that only has the hook's name.
 - `--no-follow` restricts the capture to the programs named at start.
 - A capture with `--site` does not follow reloaded programs either.
 
+`inject-run` holds that load for at most one second, counting all captures together. After that, the load continues and the capture reports the attach as late. After a timeout, `inject-run` closes the connection, and the capture reconnects on its two-second scan. The next load after reconnection waits up to one second for the capture again.
+
+The wait runs on `inject-run`'s single tracing thread. Another target thread keeps running until it reaches a stop that the supervisor handles: a program or BTF load, a signal, or any syscall under `--stop-every-syscall`. It then waits until the held load is released, so a wave of loads can add up one hold per load.
+
 ### Exclude other observers
 
 A follower is attached only when every tracing link already on the program belongs to the same capture.
 A link list that cannot be read completely counts as another observer.
 Before reading the links, the capture takes an exclusive advisory lock on `/run/bpf-ninja/follow.lock`, and holds it through all of that capture's attaches to the program.
+
 Following requires a writable `/run/bpf-ninja` directory.
 The capture waits at most one second for the lock; if it cannot take the lock, it attaches nothing and reports an `observed_by_other` gap.
 Captures in different mount namespaces do not share this lock.
@@ -281,14 +282,15 @@ warning: FOLLOW GAP: prog=412 func=ninja_sessions reason=late unobserved_ms=23
 | `reason` | Meaning |
 |---|---|
 | `late` | The observer was attached `unobserved_ms` milliseconds after the program was loaded, and the loader was not held for it. The program was found by polling, or `inject-run` stopped waiting. Calls of the hook in that time are not in the capture. |
-| `attach_failed` | The program could not be read, its observer could not be loaded or attached, or the follower lock could not be set up. The line before it gives the error. An unreadable program is retried without stopping the scan of later IDs. If a retry attaches the observer, the capture reports a `late` gap with the time since the load. If the program vanishes first, or is still unreadable when the capture exits, it is reported once with `func=unknown`. |
+| `attach_failed` | The program could not be read, its observer could not be loaded or attached, or the follower lock failed; the line before gives the error. An unreadable program is retried without stopping the scan of later IDs. If a retry attaches the observer, the capture reports a `late` gap with the time since the load. If the program vanishes first or stays unreadable at exit, it is reported once with `func=unknown`. |
 | `filter_unresolved` | An `--arg-filter` or `--set` key names a parameter or member that the new program's hook does not have. The program is not observed. |
 | `layout_changed` | The `--record` layout of the new program's hook decodes differently from that of the first target, whose interface it would join. The program is not observed. |
 | `observed_by_other` | Another capture or tool has a tracing link on the program, the link list could not be read completely, or the follower lock could not be taken within one second. This capture attaches nothing to the program. |
 
-For a program that is not observed, `unobserved_ms` is the time from its load to the report, or from the first failed read when its load time could not be read either.
+For an unobserved program, `unobserved_ms` is the time from its load to the report. If its load time cannot be read, it starts from the first failed read.
 A gap never stops the capture or the loader, and the exit code stays 0.
 An observer that cannot be attached never refuses a load either, with or without `--fail-closed`.
+
 A capture whose startup attaches all succeeded, and whose later programs were all attached while the loader was held, ends with `complete` and `follow_gaps=0`.
 The `capture status` line of a capture that follows a hook ends with `follow_attached`, `follow_held`, `follow_gaps` and `follow_gap_ms`. For the meaning of each field, see [Capture completion and loss counters](../capture-lifecycle.md).
 `follow_attached` is the number of follower observers currently attached, so it shows their growth across reloads.
@@ -299,9 +301,10 @@ An observer keeps its target program loaded.
 The capture therefore retains every program it has observed, including programs the target replaced, until the capture exits.
 Maps that only those programs reference also stay loaded.
 After many reloads, restart a long capture so it detaches its old observers and lets the old programs and maps be freed.
-When following is active, filter recording has 1,024 snapshot keys for followers; `--no-follow` does not reserve them.
+
+When following is active, filter recording reserves 1,024 snapshot keys for followers; `--no-follow` does not reserve them.
 Each key costs `8 × recorded fields × possible CPUs` bytes in the per-CPU map value, plus the kernel's map overhead.
-At the maximum of 32 fields, the 1,024 keys of the follower reserve cost 256 KiB per possible CPU, which is 4 MiB for 16 CPUs or 48 MiB for 192 CPUs. One field costs 8 KiB per possible CPU.
+At the maximum of 32 fields, the 1,024 keys cost 256 KiB per possible CPU: 4 MiB for 16 CPUs or 48 MiB for 192 CPUs. One field costs 8 KiB per possible CPU.
 If the capture follows enough programs to use up the keys, the next attach fails, an `attach_failed` gap is reported, and the status is `incomplete`.
 
 [scripts/test/follow](../../scripts/test/follow/README.md) replaces a program during traffic. It checks the cases where the load is held, where the capture finds the program by polling, where the filter cannot be resolved, and where two captures contend.

@@ -31,7 +31,8 @@ bpf-ninja が attach する tracing のプログラムはすべてここを通�
 
 ## 検査が防ぐことを知る
 
-この一覧があるため、生成する側の変更が map を更新する helper、ユーザーのメモリに書き込む helper、パケットを redirect する helper、戻り値を上書きする helper、別のプログラムへ tail call する helper を気づかれないまま追加することはありません。
+この一覧があるため、生成する側の変更が一覧外の helper を気づかれないまま追加することはありません。
+たとえば、map の更新、ユーザーメモリへの書き込み、パケットの redirect、戻り値の上書き、別のプログラムへの tail call を行う helper を防げます。
 `TestObserverHelpersRejectStateChangingAndUnknownCalls` は、`bpf_map_update_elem`、`bpf_map_delete_elem`、`bpf_tail_call`、`bpf_redirect`、`bpf_override_return`、`bpf_probe_write_user`、`bpf_get_prandom_u32`、未知の helper の番号、kfunc の呼び出しが拒否されることを検証します。
 
 検査は次のことを示しません。

@@ -24,8 +24,9 @@ A `func_info` record count of zero means the loader did not supply `func_info`, 
 An `unknown` target still goes through kernel validation; a failed load keeps its verifier error and full log.
 bpf-ninja never guesses a name or redirects a request to another program.
 
-Some kernels lose tail-call reachability metadata when a static or global BPF subprogram contains `bpf_tail_call` and calls another BPF subprogram, and the attached JIT code can then crash even though the program loaded successfully.
+Some kernels lose tail-call reachability metadata when a static or global BPF subprogram contains `bpf_tail_call` and calls another BPF subprogram. The attached JIT code can then crash even though the program loaded successfully.
 Adding a hook call with `inject-run` can create that shape.
+
 When a rewrite would introduce that shape into a program that did not already have it, `inject-run` runs a native `BPF_PROG_TEST_RUN` probe once without attaching it. It refuses the affected hook sites if the kernel fails the probe or the result is inconclusive. Other sites remain available, and the normal failure policy applies when none remain.
 
 For static generated hooks, which carry the `bpf-ninja:hook` tag, bpf-ninja skips the ordinary translated-instruction context proof.
@@ -36,14 +37,13 @@ Untagged static functions keep the ordinary proof and refusal behavior.
 
 The reason alone cannot tell these two causes apart:
 
-- The verifier removed the function as unreachable in this load, for example because the configuration disabled a feature.
-  Nothing in that function can run now.
-  Reload the program with the feature enabled to observe it.
-  Any kernel can remove an unreachable static function.
-  Only kernels with lazy verification of global subprograms remove an unreachable global function.
-  Linux 6.8 added that mechanism in [commit 2afae08c9dcb8ac648414277cec70c2fe6a34d9e](https://github.com/torvalds/linux/commit/2afae08c9dcb8ac648414277cec70c2fe6a34d9e); whether an older kernel has it depends on its backports.
+- The verifier removed the function as unreachable in this load, for example because the configuration disabled a feature. Nothing in that function can run now. Reload the program with the feature enabled to observe it.
 - Shared BTF describes a function whose body belongs to another program.
   Target that program instead.
+
+Any kernel can remove an unreachable static function.
+Only kernels with lazy verification of global subprograms remove an unreachable global function.
+Linux 6.8 added that mechanism in [commit 2afae08c9dcb8ac648414277cec70c2fe6a34d9e](https://github.com/torvalds/linux/commit/2afae08c9dcb8ac648414277cec70c2fe6a34d9e). Whether an older kernel has it depends on its backports.
 
 There is one narrower case where bpf-ninja can prove that the verifier removed the function.
 After `inject-run` creates a hook, it checks the generated hook against the same load's `func_info` and, when the hook is absent, writes `dead_in_this_load` and `dead_cause` to `--hooks-json`.
@@ -53,11 +53,10 @@ If the check cannot be completed, bpf-ninja records `dead_check_error` and does 
 ## Several functions or programs
 
 - A request for one distinct program and function fails with the full diagnostic when that function is unavailable, even if the same `--func` name is repeated.
-- With several distinct `--func` names or several programs, bpf-ninja skips unavailable targets.
-  It also skips an individual target when the static-context proof refuses it or the kernel rejects that target's observer, while keeping observers that already attached to other targets.
-  For each skipped target, it warns with a short reason, and on stderr it prints a line starting with `Skipped N target(s):` that gives separate counts for absent functions (`absent_from_loaded_func_info`), external declarations (`not_in_target_program`), static-context refusals and observer-load failures.
-  When targets are skipped at load time, that is, refused by the static-context proof or by the kernel, it also prints `warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`. This stable key/value line is the script-readable coverage status, and the following `capturing (...)` line names only attached targets.
-  With `--record`, a refused target keeps its pcapng interface slot so that the site IDs of later targets do not change, but its interface name starts with `SKIPPED:`.
+- With several distinct `--func` names or several programs, bpf-ninja skips unavailable targets. It also skips an individual target when the static-context proof refuses it or the kernel rejects its observer, while keeping observers already attached to other targets.
+- For each skipped target, bpf-ninja warns with a short reason. On stderr it also prints a line starting with `Skipped N target(s):`. That line gives separate counts for absent functions (`absent_from_loaded_func_info`), external declarations (`not_in_target_program`), static-context refusals, and observer-load failures.
+- When targets are skipped at load time by the static-context proof or the kernel, it also prints `warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`. This stable key/value line gives the script-readable coverage status. The following `capturing (...)` line names only attached targets.
+- With `--record`, a refused target keeps its pcapng interface slot so that the site IDs of later targets do not change. Its interface name starts with `SKIPPED:`.
 - A name missing from the BTF of some selected programs (`missing_btf_func`) is skipped without a warning and is not counted in `Skipped N target(s):`.
   A name missing from every selected program is an error.
 - If no target attaches, the command fails; it never weakens an observer or guesses that a refused context is safe.

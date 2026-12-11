@@ -171,7 +171,7 @@ A pointer `ret` works like this:
 
 A callee with a row in the table may still get no `arg`:
 
-- That happens when its `arg` would need more than one size in a single program, when the size is not a constant set in the call's basic block, or when the size falls outside 1 to 512.
+- That happens when its `arg` needs more than one size in a single program, or when the size is not a constant set in the call's basic block. It also happens when the size falls outside 1 to 512.
 - Such a callee is not skipped. All its sites fall back to the hook that a callee without a row gets, under the same name: `(ctx, u32 site, u64 ret)` or `(ctx, u32 site, const void *ret)`, depending on its result.
 - The hooks file then gives no `arg_reg`, `arg_type` or `arg_size` for the hook, and `arg_reason` explains why, as in `bpf_xdp_load_bytes is called with more than one argument size in this program (14 and 20)`. stderr reports the same reason once per program and hook.
 

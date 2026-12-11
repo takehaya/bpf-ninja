@@ -13,8 +13,15 @@ If the pcap payload contains sensitive data, do not attach it to a public issue 
 | Set updates do not take effect | Check that you refer to the same pin/key. Attach again after a resize. Also check the capped/finalized state and tag reuse | [Set guide](cli/sets.md) |
 | The finished file of a tag is missing | Distinguish live shards from an ack. Check that every entry was deleted, and check stderr, the drain, and output errors. Do not treat a fixed number of seconds as success | [Output guide](cli/output.md) |
 | convert refuses the input | Check whether the input is raw V3 or V2. Check that you did not pass a pcap-ng shard or raw V1 | [Offline output](examples/offline-output.md) |
-| `FOLLOW GAP` appears and `capture status=incomplete` | A capture at a generated hook follows programs after a reload. `reason=late` means a new program may have run before the observer attached. Even in the same network namespace, three things can all produce `late`: the one-second deadline expiring, the interval before a reconnect, and a load from another `inject-run` that has not connected yet. `reason=observed_by_other` means another capture or tool is already observing the program, or the follower lock could not be acquired within one second. If `reason=attach_failed` appears with a follower lock error, check that `/run/bpf-ninja` is writable. Any other `reason` also means the program is not observed | [Follow a program after a reload](inject-hook-capture.md) |
+| `FOLLOW GAP` appears and `capture status=incomplete` | A capture at a generated hook follows reloaded programs and logs this when a reload goes unobserved. Check the `reason` list below | [Follow a program after a reload](inject-hook-capture.md) |
 | Fewer packets than expected | Check the filter, NIC, ring, hold, and writer counters separately. Do not conclude from the exit code alone that nothing was lost | [Lifecycle](../capture-lifecycle.md), [tuning](tuning.md) |
+
+Each `FOLLOW GAP` `reason` indicates a specific cause.
+
+- `reason=late` means a new program may have run before the observer attached. Even in the same network namespace, this can happen from the one-second deadline expiring, a reconnect gap, or a load from another `inject-run` that has not connected yet.
+- `reason=observed_by_other` means another capture or tool is already observing the program, or the follower lock could not be acquired within one second.
+- `reason=attach_failed` with a follower lock error means you should check that `/run/bpf-ninja` is writable.
+- Any other `reason` also means the program is not observed.
 
 To reproduce kernel-loading or attach problems, run on a real kernel with the required privileges.
 A successful `--dump-asm` shows only that compilation succeeded.

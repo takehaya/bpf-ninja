@@ -27,7 +27,8 @@ Check the dispatches and fields in the protocol help. Also check that all three 
 The commands on this page tell you only that the expressions compile.
 Use packet fixtures to verify whether the header order, ports, TEID, and presence of an SRH in real frames match the expression.
 The hook determines whether the packet starts at L2 or L3. Check this starting point and the kernel features you need as well.
-At entry and exit, the filter can read only the first 512 bytes of the packet. With `--mode xdp`, a chain of fixed-length layers only can read past 512 bytes, while variable-length headers and the layers and fields read after them must still fit within this range. For details, see [Only the first 512 bytes of a packet can be read](../dsl-usage.md#only-the-first-512-bytes-of-a-packet-can-be-read).
+
+At entry and exit, the filter can read only the first 512 bytes of the packet. With `--mode xdp`, a chain of fixed-length layers only can read past 512 bytes. Variable-length headers, along with any layers and fields read after them, must still fit within this range. For details, see [Only the first 512 bytes of a packet can be read](../dsl-usage.md#only-the-first-512-bytes-of-a-packet-can-be-read).
 The [DSL vectors](../../../pkg/kunai/dsltest/) and the [program tests](../../../internal/program/) check compilation, loading into the kernel, and packet verdicts separately.
 
 Each command exits on its own and creates no files or kernel resources.

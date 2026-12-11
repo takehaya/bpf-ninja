@@ -115,7 +115,7 @@ CIDR special cases:
 Bracket aux predicates:
 - `proto[<aux>.<field> op value]` reads a field of an auxiliary header.
 - For example, `gtp[opt.next_ext == 0]` means that next_ext is 0 in the opt block of GTP-U.
-- For a gated aux header such as the GTP opt block, the resolver works out the extraction condition from the state graph of the parser machine, and the code generator emits the gate.
+- For a gated aux header such as the GTP opt block, the resolver derives the extraction condition from the parser machine's state graph. The code generator then emits the gate.
 - When the gate fails, that is, when the aux header was not extracted, the predicate is false and the packet is rejected.
 - An aux header stack such as `gtp.exts` or `srv6.segments` needs an index inside brackets, or a quantifier `where any/all(...)`.
 
@@ -150,7 +150,9 @@ index          ::= '[' (integer (':' integer)? | field-ref) ']'
 network-literal ::= ipv4 | ipv4-cidr | ipv6 | ipv6-cidr | mac
 ```
 
-The `action` keyword is an atom reserved at the DSL level. A host can register a single register that holds the packet's completion state, and a filter can test it. The XDP host (`--mode exit`) exposes the XDP return value, and the tc host adapter exposes the TC verdict, as the completion-state register through `Capabilities.Lang.Action`. The resolver looks up the `ident` on the right in the name → int32 mapping that the host registered, so the host, not the DSL, decides which names are valid. The bundled XDP host adapter registers `XDP_ABORTED`, `XDP_DROP`, `XDP_PASS`, `XDP_TX`, and `XDP_REDIRECT`.
+The `action` keyword is an atom reserved at the DSL level. A host can register a single register that holds the packet's completion state, and a filter can test it. The XDP host (`--mode exit`) exposes the XDP return value, and the tc host adapter exposes the TC verdict, as the completion-state register through `Capabilities.Lang.Action`.
+
+The resolver looks up the `ident` on the right in the name → int32 mapping that the host registered, so the host, not the DSL, decides which names are valid. The bundled XDP host adapter registers `XDP_ABORTED`, `XDP_DROP`, `XDP_PASS`, `XDP_TX`, and `XDP_REDIRECT`.
 
 The left and right operands are symmetric. `cmp-expr` allows an IPv4, IPv6, MAC, or CIDR network literal on either side, so you can write `443 == tcp.dport`, `10.0.0.0/24 == ipv4.dst`, and `fe80::1 == ipv6.src`. The lexer reads the start of each operand in value mode to find a network literal, and the comparison checks that the other side is a single field-ref. Ordered comparisons with a network literal are rejected. For the type rules, see [`dsl-types.md §6.2`](./dsl-types.md#62-comparison-operators------).
 
@@ -197,7 +199,7 @@ The `any` and `all` quantifiers:
 - `any(EXPR)` is ∃. It treats the aux header stack reference without an index in EXPR as the iteration variable, and is true when at least one entry of the stack satisfies EXPR.
 - `all(EXPR)` is ∀. It is true when every entry satisfies EXPR.
 - EXPR must contain exactly one stack reference without an index to serve as the iteration variable. Zero, or more than one, is a parse-time error.
-- The loop is unrolled statically, once per entry of the stack capacity, unless the expression meets the bpf_loop condition in [`dsl-internals.md` §5.5](./dsl-internals.md#55-expand-any-and-all). For a stack whose length comes from the parent, such as SRv6 segments, each iteration has an `iter < parent.last_entry+1` guard, so a walk past the real number of entries cannot match by mistake.
+- The loop is unrolled statically, once per entry of the stack capacity, unless the expression meets the bpf_loop condition in [`dsl-internals.md` §5.5](./dsl-internals.md#55-expand-any-and-all). For a stack whose length comes from the parent, such as SRv6 segments, each iteration adds an `iter < parent.last_entry+1` guard. This keeps a walk past the real entry count from matching by mistake.
 - For example, `where any(srv6.segments.addr == fc00::1)` means that the path contains that segment. `any` and `all` range only over aux header stacks. The headers of a quantified layer such as `vlan+` are not covered, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a parse-time error.
 
 Limits:
@@ -286,7 +288,7 @@ The loader classifies dispatch constants by name, using the regexes in `vocab/lo
 | Name pattern | Regex | Meaning |
 |---|---|---|
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | Dispatch to this protocol when the parent's `field` has this value |
-| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | Another accepted value for the same edge. The loader merges it into the `AltValues` of the base constant, and the dispatch fires on any of the values. `<NAME>` only records where the value comes from (for example `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472`). The numbered form `_ALT<n>` is an error. `_alt` is reserved as the end of a field name |
+| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | Another accepted value for the same edge. The loader merges it into the `AltValues` of the base constant, and the dispatch fires on any of the values. `<NAME>` records where the value comes from, such as `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472`. The numbered form `_ALT<n>` is an error, and `_alt` is reserved at the end of a field name |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | Blind cast without a check |
 | `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | The number of instances an open quantifier (`+`, `*`, `{n,}`) stands for, and the iteration bound of the protocol's parser loops. The default is 8. The loader accepts at most 64, and the code generator sets lower limits for each use, listed in [`dsl-internals.md` §6.6](./dsl-internals.md#66-iteration-limits) |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | Condition that ends the chain (for example the MPLS s-bit) |
@@ -350,7 +352,7 @@ Limits:
 - The only statements are `obj.extract(target)`, `obj.extract(target.next)`, `pkt.advance(...)`, `pc.set(...)`, and `pc.decrement(...)`. `verify`, assignments, `if`, `else`, and the rest are not supported. See `vocab/p4lite/conformance_test.go::TestSubsetRejectsParserStatementsBeyondExtract`.
 - `pkt.advance` has three templates:
   - Template A, `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)`, sets the trailer length from a primary-header field multiplied by a scale, as with the IPv4 IHL or the TCP data_offset. A mask form, `pkt.advance(((bit<N>)(hdr.<F> & MASK)) << S)`, writes `& MASK` in place of `- K`. See mechanism 1 in internals §6.5.
-  - Template B, `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) << S)`, peeks at a length byte on the wire and advances by that amount, as with TCP TLV options. The slice is required. Write it as `[hi:lo]`, where bit 0 is the least significant bit and both ends are included. The reversed order, such as `[0:7]`, fails with the error `use [hi:lo] convention`. See mechanism 7 in §6.5.
+  - Template B, `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) << S)`, peeks at a length byte on the wire and advances by that amount, as with TCP TLV options. The slice is required and uses inclusive `[hi:lo]` order with bit 0 as the least significant bit. A reversed order such as `[0:7]` fails with `use [hi:lo] convention`. See mechanism 7 in §6.5.
   - Template C, `pkt.advance(<INT>)`, skips a fixed number of bytes, as in `pkt.advance(8)`.
 - `pc.set(...)` can be called only in the start state of a parser block. The counter resets to 0 at each parser invocation and can change only once.
 - `pc.set` takes two forms. The shift form, which sets a byte count, is the same as template A, `pc.set(((bit<N>)(hdr.<F> - K)) << S)`, or its mask form. The bare-cast form, which sets an element count, is `pc.set((bit<N>)(hdr.<F> + K))`; it has no shift, and `+ K` is optional. No form passes only a field name, such as `pc.set(hdr.<F>)`.

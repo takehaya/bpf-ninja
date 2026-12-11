@@ -122,60 +122,31 @@ codegen には別に、callback の分岐命令の数を静的に数える tripw
 
 ## 6. 制限とパラメータ
 
-- `acc.go` の `accMaxAtoms = 16` は、accumulator が畳む atom の数の上限です。技術的な制約
-  ではなく、方針として決めた値です。TCP で作れる atom は、全 option の全フィールドを合わせて最大 14 個
-  なので、TCP で書けるものは実質すべて通ります。同じ field の `==` を繰り返すと
-  上限を超えることがあります。その場合は、等式の数を挙げたエラーで拒否します。
-- 構造上の上限は約 31 です。`where` の後の `(acc & mask) == mask` を 32 bit の即値で組み立てて
-  いるためで、生成しているのは `emitAccMaskCheck` です。32 個以上の bit を使うには、mask をレジスタに
-  載せる変更が必要です。
-- accumulator を使うのは、alternation の各 member も 1 つの layer として数えたうえで、length-byte の TLV walk を持ち、異なる option を
-  2 種類以上読む layer がちょうど 1 つあるときです。この判定は `accCandidates` が行います。そうした layer が
-  2 つ以上あると、それぞれの名前と位置を挙げて拒否します。同梱の語彙で該当するのは
-  TCP だけなので、2 つになるのは alternation に tcp を 2 回書いたときに限られます。
-  alternation は親の dispatch が一致した最初の member を採用し、残りを試さないため、
-  2 つ目以降の tcp は一致しません。拒否の理由には resolver の warning と同じ説明である
-  `ir.AlternationShadowText` を使います。option を 1 種類しか読まない先頭の tcp も含めて
-  同じ protocol の member をすべて挙げ、1 つだけ残すよう勧めます。warning が勧める
-  `where` の `or` は、ここでは使えません。`or` の下で option を読む項は walk が畳めない
-  ためです。
-- さらに、その layer の option の読み出しがすべて `<option>.<field> == <const>`
-  の形である必要があります。この判定は `buildAccPlan` が行います。読み出しは bracket の predicate を変換する `predToAtom` の経路でも、
-  `where` の一番外側の AND の項を変換する `eqLeafToAtom` の経路でも構いません。畳んだ bracket の
-  predicate は `accPlan.folded` に入り、`splitPredicates` はそれを飛ばします。
-  同じ layer の `<layer>.options.valid` は、`emitAccMaskCheck` が mask の後で確かめます。
-- `where` の残りの項は `accPlan.rest` にまとめ、mask check の後に通常の
-  where の条件として出力します。option を読まない atom、別の layer の `options.valid`、
-  `or` や `not` を含む部分木がこれに当たります。不在になりうる layer の項には、通常どおり不在のガードが付きます。
-  `rest`、capture の条件、capture の field のどれかが対象の layer の option を読む場合は、
-  位置の slot が必要になるので plan を作りません。`!=`、大小比較、`in`、`.exists` などで
-  option を読む bracket の predicate があるときも同じです。
-- bracket の predicate は layer が不在なら評価されません。これは D-003 の規則です。一方、chain の後の
-  mask check は畳んだ条件を偽として扱います。そこで、layer が不在になりうるうえに
-  `where` に同じ layer の atom がないときは、mask
-  check を chain の後ではなく layer の walk の直後にある done landing に置きます。これを示すのが `accPlan.inLayer` です。
-  不在になりうる layer とは、min が 0 の layer と alternation の member です。layer がない経路はこの check を通りません。`where` に同じ layer
-  の atom があるときは、D-003 により layer が不在なら verdict を偽にする必要があります。walk が走らなければ accumulator は初期値の 0 のままなので、chain の後の mask check が不在の layer を拒否し、正しい verdict になります。
-  layer が必ず存在する場合も chain の後で check します。この判定は `accLayerAlwaysPresent` が行います。
+`acc.go` の `accMaxAtoms = 16` は、accumulator が畳む atom の数の上限です。これは方針として決めた値であり、技術的な制約ではありません。TCP で作れる atom は、全 option の全フィールドを合わせて最大 14 個なので、TCP で書けるものは実質すべて通ります。同じ field の `==` を繰り返すと上限を超えることがあり、その場合は等式の数を挙げたエラーで拒否します。
+
+構造上の上限は約 31 です。`where` の後の `(acc & mask) == mask` を `emitAccMaskCheck` が 32 bit の即値で組み立てているためです。32 個以上の bit を使うには、mask をレジスタに載せる変更が必要です。
+
+accumulator を使うのは、length-byte の TLV walk を持ち、異なる option を 2 種類以上読む layer がちょうど 1 つあるときです。このとき alternation の各 member も 1 つの layer として数え、判定は `accCandidates` が行います。そうした layer が 2 つ以上あると、それぞれの名前と位置を挙げて拒否します。同梱の語彙で該当するのは TCP だけなので、2 つになるのは alternation に tcp を 2 回書いたときに限られます。
+
+alternation は親の dispatch が一致した最初の member を採用し、残りを試さないため、2 つ目以降の tcp は一致しません。拒否の理由には resolver の warning と同じ説明である `ir.AlternationShadowText` を使います。option を 1 種類しか読まない先頭の tcp も含めて同じ protocol の member をすべて挙げ、1 つだけ残すよう勧めます。warning が勧める `where` の `or` は、ここでは使えません。`or` の下で option を読む項は walk が畳めないためです。
+
+さらに、その layer の option の読み出しがすべて `<option>.<field> == <const>` の形である必要があります。この判定は `buildAccPlan` が行います。読み出しは bracket の predicate を変換する `predToAtom` の経路でも、`where` の一番外側の AND の項を変換する `eqLeafToAtom` の経路でも構いません。畳んだ bracket の predicate は `accPlan.folded` に入り、`splitPredicates` はそれを飛ばします。同じ layer の `<layer>.options.valid` は、`emitAccMaskCheck` が mask の後で確かめます。
+
+`where` の残りの項は `accPlan.rest` にまとめ、mask check の後に通常の where の条件として出力します。option を読まない atom、別の layer の `options.valid`、`or` や `not` を含む部分木がこれに当たります。不在になりうる layer の項には、通常どおり不在のガードが付きます。
+
+`rest`、capture の条件、capture の field のどれかが対象の layer の option を読む場合は、位置の slot が必要になるので plan を作りません。`!=`、大小比較、`in`、`.exists` などで option を読む bracket の predicate があるときも同じです。
+
+bracket の predicate は layer が不在なら評価されません。これは D-003 の規則です。一方、chain の後の mask check は畳んだ条件を偽として扱います。そこで、layer が不在になりうるうえに `where` に同じ layer の atom がないときは、mask check を chain の後ではなく done landing に置きます。done landing は layer の walk の直後にあります。これを示すのが `accPlan.inLayer` です。
+
+不在になりうる layer とは、min が 0 の layer と alternation の member です。layer がない経路はこの check を通りません。`where` に同じ layer の atom があるときは、D-003 により layer が不在なら verdict を偽にする必要があります。walk が実行されなければ accumulator は初期値の 0 のままなので、chain の後の mask check が不在の layer を拒否し、正しい verdict になります。layer が必ず存在する場合も chain の後で check します。この判定は `accLayerAlwaysPresent` が行います。
+
 - 繰り返す layer は instance ごとに accumulator を 0 に戻す必要があるので拒否します。
-- 同じ option が 2 回以上現れたときは、最後のものの値で判定します。仕様の `latestView` と、位置の slot を使う経路に
-  合わせるためです。kind が一致した時点で atom の bit を消してから
-  比べ直します。
-- 定数は field の幅に収まる値として比べます。`int<128>(n)` で field に収まらない値を
-  書いた葉はどの packet でも偽になるため、plan を `never` にし、mask check が
-  必ず拒否するようにします。32 bit の field の上位 bit が立った定数は、レジスタを経由して比べます。
-- option を 1 種類だけ読むフィルタは別の経路をたどります。plan を作れないときは、
-  `emitStateBody` が 2 種類以上の option を拒否する `ErrNotImplemented` に、`buildAccPlan` が返した理由である
-  `predCtx.accWhy` を付けます。理由がないときだけ、
-  畳める形の一般的な説明を出します。
-- 対象の layer は length-byte で進む TLV walk である TCP options です。TCP の領域 counter は対象に含みます。それ以外の counter で進む
-  walk である Geneve と IPv4 の options は native の経路のままです。この振り分けは `buildAccPlan` が行います。
-- alternation の中の TCP の複数 option にも対応しています。
-  `eth/ipv4/(tcp|udp) where tcp.options.MSS.value == .. and ..` がその例です。plan を
-  該当する alternation の member に渡し、acc の slot を alternation の前で 0 に初期化します。
-  これは `genAlternation` が行います。`where` に tcp の atom があるとき、一致しない枝である udp では walk が
-  走らず acc が 0 のままなので、mask check で拒否されます。bracket だけを畳むときは
-  check が tcp の member の中で走るため、udp の経路は check を通りません。
+- 同じ option が 2 回以上現れたときは、最後のものの値で判定します。仕様の `latestView` と、位置の slot を使う経路に合わせるためです。kind が一致した時点で atom の bit を消してから比べ直します。
+- 定数は field の幅に収まる値として比べます。`int<128>(n)` で field に収まらない値を書いた葉はどの packet でも偽になるため、plan を `never` にし、mask check が必ず拒否するようにします。32 bit の field の上位 bit が立った定数は、レジスタを経由して比べます。
+- option を 1 種類だけ読むフィルタは別の経路をたどります。plan を作れないときは、`emitStateBody` が 2 種類以上の option を拒否する `ErrNotImplemented` に、`buildAccPlan` が返した理由である `predCtx.accWhy` を付けます。理由がないときだけ、畳める形の一般的な説明を出します。
+- 対象の layer は length-byte で進む TLV walk である TCP options です。TCP の領域 counter は対象に含みます。それ以外の counter で進む walk である Geneve と IPv4 の options は native の経路のままです。この振り分けは `buildAccPlan` が行います。
+
+alternation の中の TCP の複数 option にも対応しています。`eth/ipv4/(tcp|udp) where tcp.options.MSS.value == .. and ..` がその例です。`genAlternation` が plan を該当する alternation の member に渡し、acc の slot を alternation の前で 0 に初期化します。`where` に tcp の atom があるとき、一致しない枝である udp では walk が実行されず acc が 0 のままなので、mask check で拒否されます。bracket だけを畳むときは check が tcp の member の中で実行されるため、udp の経路は check を通りません。
 
 ## 7. 関連するファイルとテストを見る
 

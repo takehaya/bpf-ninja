@@ -107,7 +107,7 @@ bpf-ninja merge --base out.pcap --fexit  # for shards captured with --mode exit
 - If you make the tag 8 bytes, for example with `--value "tag:u64"`, the lower 32 bits decide the file.
 - bpf-ninja opens a live file for each combination of CPU and tag, so many distinct tags use many file descriptors.
   With many tags, raise `ulimit -n`.
-  bpf-ninja opens a file when the first packet of its tag arrives, so if you reach the limit, it reports an error at that moment with a message telling you to raise `ulimit -n` or use fewer tags.
+  bpf-ninja opens each file when the first packet of its tag arrives. If you reach the limit, it reports an error and suggests raising `ulimit -n` or using fewer tags.
 
 ### When a write fails
 
@@ -121,7 +121,7 @@ bpf-ninja merge --base out.pcap --fexit  # for shards captured with --mode exit
 ## Finish the output of a tag with set del (`--finalize-on-del`)
 
 When one long-running process handles several capture jobs, deleting an entry can signal the end of its tag.
-With `--finalize-on-del`, once the entries for a tag have been deleted from every set and the rest of the ringbuf has been read, bpf-ninja flushes and closes that tag's live files.
+With `--finalize-on-del`, after a tag's entries are deleted from every set and the remaining ringbuf is read, bpf-ninja flushes and closes that tag's live files.
 It then merges them into `out.<tag>.pcap` without stopping the process.
 The merge writes to a temporary file and then renames it, so when `out.<tag>.pcap` appears, you know it is complete.
 The caller runs `set del`, waits for the file to appear (with inotify or stat), and collects it.
@@ -201,7 +201,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - When every limited entry has reached its limit, the process exits with 0.
   Entries without a limit and tag 0 do not count.
 - The usual merge runs before exit, so the caller can collect the finished `out.<tag>.pcap`.
-- If every limited entry is already capped or finalized at startup, all limited entries are already settled and the process exits with 0 immediately, even if entries without a limit remain.
+- If every limited entry is already capped or finalized at startup, all limited entries are settled. The process exits with 0 immediately, even if entries without a limit remain.
 - If no entry has a limit yet, bpf-ninja warns and waits until one is added.
   If the map value is a single integer, which cannot hold a limit, it warns that it will not exit automatically.
 - This requires `--split-by-tag` and `--set`.
@@ -219,7 +219,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - The state lives in the pinned map and persists across processes.
 - A capped or finalized entry does not match in the next capture either, so running the same command again captures nothing for that tag.
 - To reuse the same key for a new job, assign a different tag with `set add ... tag=<new number>`. The same tag cannot be reactivated.
-- If the value of a pinned map created by an external tool is a struct, it must begin with `tag` and may contain only `state` (u8) and `max_bytes` (u64) as additional fields; otherwise opening it fails with an error. A map whose value is a single integer opens as-is.
+- If an external tool creates a pinned map with a struct value, it must begin with `tag` and contain only `state` (u8) and `max_bytes` (u64) as additional fields. Otherwise opening it fails with an error. A map whose value is a single integer opens as-is.
 
 ## Process-wide limit (`--max-bytes`)
 

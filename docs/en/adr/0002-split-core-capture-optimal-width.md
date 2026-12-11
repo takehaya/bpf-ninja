@@ -5,11 +5,13 @@
 
 ## Background
 
-When capture runs on the same host as a data path that spreads packets over every core with a cpumap (the target XDP program), capture throughput levels off because the readers and the data path compete for CPU.
-In a profile (`--null-output`, live path only), `EpollWait` accounted for 74.8%.
-This does not mean epoll is expensive: it is the price a reader pays to yield its core to the data path sharing it, and it cannot be cut on shared cores.
-Removing epoll with `--busy-poll` (a pure spin) made the readers occupy every core and starve the data path, and throughput dropped from 1.30 to 0.70 Mpps.
-Whether this run and the unsplit row of the table (about 1.35 Mpps) came from the same session was not recorded.
+The target XDP program spreads packets over every core with a cpumap.
+When capture runs on the same host, the readers and the data path compete for CPU, so capture throughput levels off.
+In a `--null-output` profile of the live path only, `EpollWait` accounted for 74.8%.
+This is the price a reader pays to yield its core to the data path sharing it, and it cannot be cut on shared cores.
+
+Removing epoll with `--busy-poll`, a pure spin, made the readers occupy every core and starve the data path, dropping throughput from 1.30 to 0.70 Mpps.
+Whether this run and the unsplit row of the table, about 1.35 Mpps, came from the same session was not recorded.
 
 The only way to end the contention is to give the readers dedicated cores.
 That means narrowing the data path's cpumap width to free up cores.
@@ -25,7 +27,7 @@ Captured pps was measured while varying N. Each measurement ran with 128B packet
 | N | Readers | Idle cores | Captured |
 |---|---|---|---|
 | 8 | 8 | 48 | 1.46 Mpps |
-| **16** | 16 | 32 | **1.60 Mpps** |
+| 16 | 16 | 32 | 1.60 Mpps |
 | 24 | 24 | 16 | 1.48 Mpps |
 | 32 | 32 | 0 | 1.36 Mpps |
 | No split (64 shared) | 64 (shared) | 0 | about 1.35 Mpps |
@@ -34,12 +36,15 @@ The curve peaks at N=16.
 
 ## Decision and reasons
 
-The default practice is to set N to about 1/4 of the target host's cores (16 on this 64-core machine) and to put the same number of readers on dedicated cores.
+The default practice is to set N to about 1/4 of the target host's cores and put the same number of readers on dedicated cores.
+On this 64-core machine, N is 16.
 
 Throughput falls at both ends for different reasons.
-With a small N (=8), there are only 8 readers, which cannot drain the shards, so the readers become the limit.
-In this case the target data path drops nothing (no NIC drops) even on 8 cores, so the number of readers is the bottleneck.
-With a large N (=32), the readers spread over 32 cores, but no core is left idle; the busy-poll spin takes away the room softirqs and the scheduler need, so the contention returns.
+With a small N of 8, there are only 8 readers, which cannot drain the shards, so the readers become the limit.
+In this case the target data path drops nothing, with no NIC drops, even on 8 cores, so the number of readers is the bottleneck.
+
+With a large N of 32, the readers spread over 32 cores and no core is left idle.
+The busy-poll spin then takes away the room softirqs and the scheduler need, so the contention returns.
 N=16 is the balance point: enough readers to drain the shards, and 32 idle cores that leave the system some slack.
 
 Compared with about 1.35 Mpps without a split, N=16 gives 1.60 Mpps, an improvement of about 19%.
@@ -49,8 +54,9 @@ Compared with about 1.35 Mpps without a split, N=16 gives 1.60 Mpps, an improvem
 Confining the data path reduces its own forwarding capacity.
 This measurement holds at an offered load of 3 to 4 Mpps, assuming the target data path handles it on 16 cores without drops.
 If the total traffic exceeds what N host cores can handle, tighter confinement makes the target data path drop packets.
-The larger the total traffic, the larger N must be, which leaves fewer dedicated reader cores and less idle slack, and the capture limit moves toward the roughly 1.35 Mpps of no split.
-The optimal N is therefore not fixed: set it to the smallest number of cores on which the target data path handles the total traffic, and give the rest to the readers and to idle slack.
+
+Larger total traffic requires a larger N, leaving fewer dedicated reader cores and less idle slack, so the capture limit moves toward the roughly 1.35 Mpps of no split.
+The optimal N is therefore not fixed. Set it to the smallest number of cores on which the target data path handles the total traffic, and give the rest to the readers and idle slack.
 
 ## References
 

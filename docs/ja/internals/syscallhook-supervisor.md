@@ -123,8 +123,13 @@ attr は 4096 byte までです。
 
 1. `loadNames` が、attr のプログラム名と、覚えている BTF から entry 関数の名前を読みます。
 2. `selectRule` がルールを選びます。2 つのルールが一致すると、`selector` の理由で書き換えません。
-3. `loadAttrError` が、`parseProgAttr` で attr を検査します。BTF と func_info を持たないロード、record の大きさが 8 と 16 byte でないロード、未知の拡張を持つロード、fd_array の index で map を参照する命令を持つロードは書き換えません。`checkProgExtensions` は、命令の offset を含む拡張の field を拒否します。kernel 側の CO-RE の record、token、元の命令列に対する署名がその例です。`fd_array` は変えずに通します。書き換えは map も kfunc の呼び出しも加えないので、fd_array 内の index の意味は変わりません。ルールが一致していれば、元のまま通すか、`--fail-closed` で `EPERM` を返します。
+3. `loadAttrError` が、`parseProgAttr` で attr を検査します。対象外の attr であっても、ルールが一致していれば元のまま通すか、`--fail-closed` で `EPERM` を返します。
 4. `beginRemote` で元の syscall を飛ばし、以後の処理はすべて tracee の中から行います。
+
+`parseProgAttr` は、BTF と func_info を持たないロードや record の大きさが 8 と 16 byte でないロードを書き換えません。
+未知の拡張を持つロードと、fd_array の index で map を参照する命令を持つロードも書き換えません。
+`checkProgExtensions` は、kernel 側の CO-RE の record、token、元の命令列に対する署名など、命令の offset を含む拡張の field を拒否します。
+`fd_array` は変えずに通します。書き換えは map も kfunc の呼び出しも加えないので、fd_array 内の index の意味は変わりません。
 
 一致するルールがなく、`--lookups-json` も指定していないロードは、何もせずに通します。
 
@@ -189,7 +194,7 @@ probe は 1 回の実行で 1 回だけ動き、結果を以後のロードで�
 2. `substituteLoad` が、命令列、func_info、line_info を scratch の memory に書き、それを指す attr の複製を作ります。
 3. `checkSubstituted` が、attr の `insns` と `insn_cnt` が示す範囲を tracee から読み戻し、`checkLoad` で decode して `pkg/injectcheck` で検査します。
 4. `--validate-regions` のときは、`validateSubstituted` が region validator を実行し、終わった後で命令列をもう一度読みます。読んだ byte が変わっていれば拒否します。
-5. loader の command と、Linux 7.3 の loader が `BPF_COMMON_ATTRS` の bit を付けて 4 番目と 5 番目の引数で渡す共通の attr を保ったまま、置き換えた attr で `BPF_PROG_LOAD` を発行します。
+5. 置き換えた attr で `BPF_PROG_LOAD` を発行します。loader の command と、Linux 7.3 の loader が `BPF_COMMON_ATTRS` の bit を付けて 4 番目と 5 番目の引数で渡す共通の attr はそのまま保ちます。
 6. `copyOutputFields` が、kernel が書いた `log_true_size` を loader の attr にコピーします。
 7. 書き換えの BTF の fd を閉じます。
 

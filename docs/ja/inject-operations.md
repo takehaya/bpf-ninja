@@ -339,7 +339,8 @@ kernel が受け付けた書き換え後のプログラムは、同じ入力と�
 - ツールが予約する stack の slot は元のプログラムのどの access よりも下にあります。これは書き換えのたびに stack の監査が確かめます。
 - 同じ入力と状態には、ほかのプログラムと user space による並行した更新と、乱数の列が含まれます。時刻は含まれません。時計の helper は呼べますが、別の値を返すことがあります。
 - verifier は呼び出しを書き換える箇所で両方のプログラムを同じように扱います。fast-call の pattern と隠れた引数がこれに当たります。
-- プログラムが呼ぶすべての kernel 関数が、前提に照らして確認済みです。確認済みのものは、vmlinux と `nf_conntrack` module にある `bpf_xdp_ct_lookup`、`bpf_skb_ct_lookup`、`bpf_ct_release` です。確認の記録は、関数の名前と、それを定義する kernel の BTF の組で照合します。BTF は vmlinux か、ロードが渡す BTF の module で、module は kernel が付けた名前で照合します。両方が一致した呼び出しだけを確認済みとして数えます。この照合が決めるのは、呼び出しが指す BTF の定義であり、実行される code ではありません。kernel は呼び出しをその BTF で検査した後、関数の address を vmlinux とロード済みの module から global な名前で探します。そのため前提には、ロード済みのほかの module が同じ名前の symbol を定義していないことも含まれます。
+- プログラムが呼ぶすべての kernel 関数が、前提に照らして確認済みです。確認済みのものは、vmlinux と `nf_conntrack` module にある `bpf_xdp_ct_lookup`、`bpf_skb_ct_lookup`、`bpf_ct_release` です。確認の記録は関数名とそれを定義する kernel の BTF (vmlinux またはロードが渡す module の kernel 名) の組で照合し、両方が一致した呼び出しだけを確認済みとします。
+- 上記の照合が決めるのは呼び出しが指す BTF の定義であり、実行される code ではありません。kernel は呼び出しをその BTF で検査した後、関数の address を vmlinux とロード済みの module から global な名前で探します。そのため前提には、ロード済みのほかの module が同じ名前の symbol を定義していないことも含まれます。
 - XDP の受信 metadata の関数は確認済みではありません。verifier がそれらを driver 自身の関数に置き換え、driver の関数はほかの code を実行できるためです。`inject-run` は driver の名前を示しません。
 
 前提の外にあるロードは、[hooks file](inject-reference.md#hooks-file-を読む) の 2 つの field と、それぞれの log の行で分かります。
@@ -362,7 +363,7 @@ kernel が受け付けた書き換え後のプログラムは、同じ入力と�
 - `inject-run` が instrument するのは、起動したプロセスとその thread だけです。子プロセスの扱いは [syscall での止め方を選ぶ](#syscall-での止め方を選ぶ) のとおりです。
 - 動作中のプロセスには attach できません。
 - ロードする thread が止まっている間も、兄弟 thread は動き続けます。checker は、ロードする thread を再開する直前に置き換え後の命令列を読みますが、その後に兄弟 thread が buffer を変えることは止めません。
-- 別の thread がプログラムをロードしている間に、ロード用の buffer を変える loader、参照中の fd を差し替える loader、fd table を unshare する loader、exec する loader には使わないでください。
+- 別の thread がプログラムをロードしている間に、ロード用の buffer を変える loader や参照中の fd を差し替える loader には使わないでください。fd table を unshare する loader や exec する loader も対象外です。
 - `inject-run` は、syscall の replay の外では通常の signal を転送します。target と、追っている子プロセスは、`SIGSTOP` で `SIGCONT` まで止まったままになり、`State` は tracing stop の `t` を示します。syscall の replay の途中の thread は例外で、replay を終えて動き続けます。
 - seccomp の tracing と notification、および replay の途中の捕捉できない signal には、完全には対応していません。replay の途中に別の予期しない停止があると、監督を終了します。
 - 扱うのは、native の x86-64 の `bpf(2)` の呼び出しだけです。compat と x32 の呼び出しは、injection なしで通します。
@@ -390,16 +391,17 @@ rule と selector には、次の制約があります。
 hook を置ける場所には、次の制約があります。
 
 - map の呼び出しに hook を付けられるのは、entry 関数の中と、呼び出される subprogram の中です。subprogram では、BTF の引数、呼び出し元、保持されている context の値をすべて証明できる必要があります。
-- `bpf_loop` と `bpf_for_each_map_elem` の callback の中にも付けられます。条件は、entry 関数が自分の frame の中を指す pointer をどの呼び出しでも同じ offset で渡していることです。その callback は入口でその pointer を通して entry の context 用 slot から context を読みます。その site の `ctx_source` は `callback:r2:fp-104` のようになります。これは callback が pointer を受け取る register と entry の frame の中の pointer の offset です。
+- `bpf_loop` と `bpf_for_each_map_elem` の callback の中にも付けられます。条件は、entry 関数が自身の frame 内を指す pointer を毎回同じ offset で渡すことです。callback は入口でその pointer を通して entry の slot から context を読みます。site の `ctx_source` は `callback:r2:fp-104` のように、受け取り register と entry frame 内の offset を示します。
 - callback の site の hook は untrusted な pointer を取ります。key が callback 自身の stack にあり、update では value も callback 自身の stack にあるときは例外です。詳細は [arg:untrusted のない kernel でロードする](inject-observers.md#arguntrusted-のない-kernel-でロードする) を参照してください。
 - そのほかの callback と証明できない site は skip されます。
-- context を保持していない static 関数には entry から context を渡します。その関数は入口で context を自身の context 用 slot に保存します。保存する値は、証明された自身の context 引数か、引数 register の値です。後者では、関数がその register を書き込む前に読まないことと、その関数へのすべての直接の呼び出しが先に呼び出し元の context 用 slot からその register へ読み込むことが条件です。呼び出し元の slot は、entry のものか、同じ条件を満たす別の関数のものです。
+- context を保持していない static 関数には entry から context を渡し、入口で自身の context 用 slot に保存します。値は証明済みの context 引数か引数 register です。後者では、その register を書く前に読まないことと、全直接呼び出しが先に呼び出し元の slot からその register へ読むことが条件です。呼び出し元の slot は entry か同条件の他関数のものです。
 - その site の `ctx_source` は `pass:r5@120,saved-r1@40` のようになります。これは、site の関数とその上のそれぞれの関数について、register と decode 後の開始 index を示します。`saved-` は、自分の引数を保存する関数を表します。
 - 生成された static な hook が受け取る context を、kernel は検査しません。その正しさを支えるのは、これらの証明と checker です。
 
 呼び出しの hook には、次の制約があります。
 
-- hook が付かない呼び出しはそれぞれ理由とともに一覧に載ります。[指定できる名前を確かめる](inject-call-and-capture.md#指定できる名前を確かめる) にある呼び出し先は、挿入した code が報告内容を変えるか、verifier が特別に扱うため対象になりません。別の呼び出しの直前または直後の呼び出しと、関数の先頭の呼び出しは、validator が挿入した code と元の code を区別できないため対象になりません。kernel または module の BTF で名前を特定できない kernel 関数の呼び出しと、成功して戻らない tail call も対象になりません。
+- hook が付かない呼び出しはそれぞれ理由とともに一覧に載ります。[指定できる名前を確かめる](inject-call-and-capture.md#指定できる名前を確かめる) にある呼び出し先は、挿入した code が報告内容を変えるか、verifier が特別に扱うため対象になりません。
+- 別の呼び出しの直前または直後の呼び出しと、関数の先頭の呼び出しは、validator が挿入した code と元の code を区別できないため対象になりません。kernel または module の BTF で名前を特定できない kernel 関数の呼び出しと、成功して戻らない tail call も対象になりません。
 - 結果だけの call hook は引数を受け取りません。引数を取得できるのは、表に行のある呼び出し先だけです。
 - その pointer の結果は NULL かどうかだけが分かります。hook に `ret_type` があるときは、capture が条件に書かれた field をその先から読みます。pointer そのものは記録しません。
 - kernel 関数の 8 byte より狭い結果は `ret` の下位 `ret_size` byte だけを埋めます。8 byte の結果は符号なしで比較します。

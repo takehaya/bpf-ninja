@@ -22,7 +22,11 @@ Kunai chose P4-16 for these reasons:
 
 - P4 is a language designed to describe packet headers. A `header` block describes the field layout, and a `parser` block describes extraction, `transition select` and variable extension headers.
 - The official P4 compiler can check the syntax. `make p4c-check` passes every bundled `.p4` file through `p4test --parse-only`, and CI runs the same check when the `.p4` files or the vocabulary implementation change. As long as Kunai does not extend the P4 grammar, the vocabulary files stay valid P4-16.
-- Kunai expresses declarative metadata, such as dispatch, variable trailers and option walks, through naming conventions for families of consts and through parser blocks. Consts for dispatch between layers carry the `KUNAI_` prefix: a Field dispatch is `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>`, and a NoCheck dispatch is `KUNAI_<SELF>_<PARENT>_NO_CHECK = true`. Value-only consts, such as a routing_type or an option kind, and structural consts such as `<SELF>_MAX_DEPTH` have no prefix, which keeps `KUNAI_` as a marker for dispatch edges only. For example, you write a variable trailer with the template `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` in a parser block, which is Mechanism 1 in [`dsl-internals.md` §6.5](dsl-internals.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side). The consts and parser blocks are standard P4-16 syntax; Kunai gives meaning to the naming conventions and the shapes of the templates.
+- Kunai expresses declarative metadata, such as dispatch, variable trailers and option walks, through naming conventions for families of consts and through parser blocks. The consts and parser blocks are standard P4-16 syntax; Kunai gives meaning to the naming conventions and the shapes of the templates.
+
+Consts for dispatch between layers carry the `KUNAI_` prefix: a Field dispatch is `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>`, and a NoCheck dispatch is `KUNAI_<SELF>_<PARENT>_NO_CHECK = true`. Value-only consts, such as a routing_type or an option kind, and structural consts such as `<SELF>_MAX_DEPTH` have no prefix. Leaving them unprefixed keeps `KUNAI_` as a marker for dispatch edges only.
+
+For example, you write a variable trailer with the template `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` in a parser block. This corresponds to Mechanism 1 in [`dsl-internals.md` §6.5](dsl-internals.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side).
 
 For example, here is an excerpt from `pkg/kunai/protocols/ipv4.p4`:
 

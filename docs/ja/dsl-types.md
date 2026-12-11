@@ -135,9 +135,11 @@ field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusi
 
 | 範囲 | cmp (`==`/`!=`) | 算術二項演算 / ビット演算 | non-aligned 端点 |
 |---|---|---|---|
-| `≤ 64` | ○ 単一の LDX | ○ 単一のレジスタ | ○ codegen は `pow2 ≥ cover` の LDX、bswap、shift+mask で読み取ります。9 byte にまたがる slice は、先頭 8 byte と 9 byte 目を別々にロードして合成します。byte 境界から始まらない field の slice も、ヘッダー上の bit 範囲を覆う窓で読み取ります。たとえば `traffic_class[0:6]` は bit 4..10 なので 2 byte です。slice しない field も、bit 1 から始まる 64 bit の field のように bit が 9 byte にまたがる場合は、`[0:幅]` の slice と同様に読み取ります。 |
+| `≤ 64` | ○ 単一の LDX | ○ 単一のレジスタ | ○ codegen は `pow2 ≥ cover` の LDX、bswap、shift+mask で読み取ります。9 byte にまたがる場合や byte 境界から始まらない field の扱いは表の下に書きます。 |
 | `(64, 128)` | ○ 両辺が同じ幅の slice であれば、resolver が LDX-aligned chunks の AND/OR-chain に desugar します。たとえば `[0:96]` は `[0:64]` AND `[64:96]` になります。定数や幅の異なるオペランドとは比較できません。 | × 単一のレジスタに収まらないため対応していません。 | × 端点が byte-aligned である必要があります。 |
 | `= 128` | ○ 128 bit の field の `[0:128]` は field 自体と同じように扱い、定数、`int<128>`、field との比較や大小比較もできます。 | ○ field と同じ 128 bit の `+` / `-` | 該当しません。 |
+
+幅が 64 bit 以下の slice が 9 byte にまたがる場合は、先頭 8 byte と 9 byte 目を別々にロードして合成します。byte 境界から始まらない field の slice も、ヘッダー上の bit 範囲を覆う窓で読み取ります。たとえば `traffic_class[0:6]` は bit 4..10 なので 2 byte です。slice しない field でも、bit 1 から始まる 64 bit の field のように bit が 9 byte にまたがる場合は、`[0:幅]` の slice と同様に読み取ります。
 
 `!=` の chain は OR で、`==` は AND でつなぎます。端点が 64 bit 境界を跨ぐ場合、両端が byte-aligned であることが要件です。sub-byte 境界を跨ぐ 64+ bit の slice は対象外です。
 
@@ -246,9 +248,9 @@ mac := octet ':' octet ':' octet ':' octet ':' octet ':' octet   (hex)
 
 ### 4.4.1 MAC の表記を 1 つに絞る
 
-実用上、MAC アドレスには 3 つの慣習的な表記が流通しています。IEEE / ifconfig / ip-link で使われるコロン表記 (`aa:bb:cc:dd:ee:ff`)、Windows や一部の syslog で使われるダッシュ表記 (`aa-bb-cc-dd-ee-ff`)、Cisco IOS で使われる Cisco dot 形式 (`aabb.ccdd.eeff`) です。本書はこのうちコロン表記のみを受理します。理由は次のとおりです。
+実用上、MAC アドレスには 3 つの慣習的な表記が流通しています。IEEE / ifconfig / ip-link のコロン表記 (`aa:bb:cc:dd:ee:ff`)、Windows や一部の syslog のダッシュ表記 (`aa-bb-cc-dd-ee-ff`)、Cisco IOS の Cisco dot 形式 (`aabb.ccdd.eeff`) です。本書はこのうちコロン表記のみを受理します。理由は次のとおりです。
 
-1. lexer の値モードにおける曖昧性を避けるためです。Cisco dot 形式は `aabb.ccdd.eeff` のように `.` を区切り文字に使います。一方、IPv4 リテラルも `.` 区切り (`10.0.0.1`) です。同一トークン内で `.` を 2 通りの用途に使うと、classifier は `aabb.ccdd.eeff` と `10.0.0.1.5` (= 5 oct なので即座に拒否されますが、先読みのコストがかかります) を区別できず、正規表現ベースで解いてもエッジケースが残ります。
+1. lexer の値モードにおける曖昧性を避けるためです。Cisco dot 形式 (`aabb.ccdd.eeff`) と IPv4 リテラル (`10.0.0.1`) は、どちらも `.` を区切り文字に使います。同一トークン内で `.` を 2 通りの用途に使うと、classifier は `aabb.ccdd.eeff` と 5 oct で即座に拒否すべき `10.0.0.1.5` を区別するのに先読みのコストがかかります。正規表現ベースで解いてもエッジケースが残ります。
 2. ダッシュ形式は構造上 value-byte を使うためです。§4.1 のとおり、`-` は値モードで負数リテラルの接頭辞としてすでに役割を持っています。`-aa-bb-..` のように先頭が `-` で始まるトークンを MAC として扱おうとすると、負数の判定と衝突します。
 3. 正規形 (canonical form) を統一するためです。1 つの形式に絞ることで、フィルタ文字列を比較・キャッシュ・diff する処理が単純になります。
 4. 必要なら IDE / wrapper レイヤで変換できるためです。ダッシュ / dot 表記をコロンに正規化するのは 1 行の置換なので、ライブラリ利用者の責務として外側に任せます。
@@ -685,7 +687,9 @@ bracket predicate の整数リテラルは 64 bit まで比べられます。`tc
 
 上の表の × は型エラー (resolver が拒否) です。型としては well-typed でも、codegen が命令を生成していない形 (65〜127 bit の slice) は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術 (`srv6.segments[i].addr`) は primary field と同じに扱います。64 bit 以下の部分式 (幅の狭い field、64 bit までの slice、`tcp.dport * 2`) は 64 bit で計算されます。zero-extend された値が 128 bit のオペランドに加わります。たとえば `ipv6.src + tcp.dport` です。
 
-Literal narrow (§4.1 / §7.3) では、負数を 2 の補数で uint64 化したものを含む整数リテラルは、codegen が最終的に emit する直前に、対象 field の幅 N でマスクされます。`tcp.dport == -1` ⇒ 比較即値 = `0xffff` (Int<16> narrow) となります。比較には、こうして得た field 幅のビットパターンを使います。int32 の即値に収まる値は即値で比べ、収まらない値はレジスタに置いて比べます。実装は bracket predicate 用 (`codegen/predicate.go::emitIntPredicate`) と where arith cmp 用 (`codegen/where.go::genArithWithBits`、対象ビットは両オペランドの field 最大幅から計算) の 2 箇所です。二項演算のオペランドになっているリテラルは、比較全体の幅ではなく隣のオペランドの幅で fit-check され、その幅に narrow されます。隣もリテラルだけなら、D-009 のとおり 64 bit です。`ipv4.ttl + 300 == tcp.dport` は 300 が `Int<8>` に収まらないので型エラー、`tcp.seq == tcp.dport + -1` の `-1` は `0xffff` です。
+Literal narrow (§4.1 / §7.3) では、負数を 2 の補数で uint64 化したものを含む整数リテラルは、codegen が emit する直前に、対象 field の幅 N でマスクされます。`tcp.dport == -1` ⇒ 比較即値 = `0xffff` (Int<16> narrow) となり、比較にはこの field 幅のビットパターンを使います。int32 の即値に収まる値は即値で比べ、収まらない値はレジスタに置いて比べます。実装は bracket predicate 用 (`codegen/predicate.go::emitIntPredicate`) と where arith cmp 用 (`codegen/where.go::genArithWithBits`、対象ビットは両オペランドの field 最大幅から計算) の 2 箇所です。
+
+二項演算のオペランドになっているリテラルは、比較全体の幅ではなく隣のオペランドの幅で fit-check され、その幅に narrow されます。隣もリテラルだけなら、D-009 のとおり 64 bit です。`ipv4.ttl + 300 == tcp.dport` は 300 が `Int<8>` に収まらないので型エラーになります。`tcp.seq == tcp.dport + -1` の `-1` は `0xffff` です。
 
 ## 10. 関連ドキュメント
 
