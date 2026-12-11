@@ -19,8 +19,8 @@ indirect call の `callx` を含まないすべての書き換えに対して動
 2. `pkg/injectcheck` は、元の命令が順序どおりに変わらず残ること、分岐が正しく付け直されていること、挿入した命令が既知の形に当てはまり、どの経路でも元の状態を壊さないことを確かめます。Go のコードで、証明はありません。
 3. `tools/regionval` は、挿入した命令を window に分け、window ごとに元の動作を保つ条件を記号実行で検証します。判定は Dafny の `Checker.Validate` から Go に翻訳したコードが行い、`Soundness.Soundness` がその判定の健全性を証明しています。
 4. window から実行全体への一歩は、`dafny/sim` の `SegmentPreservation` が証明しています。この証明は実行時には動かず、CI で検証します。
-5. kernel の verifier は、kernel 自身の規則で書き換え後のプログラムを検査します。
-6. 主張は、ここに挙げた証明と検査に加えて、前提、検査の入力、証明の外のコードを信頼して成り立ちます。
+5. kernel の verifier は kernel 自身の規則で書き換え後のプログラムを検査します。
+6. 主張はここに挙げた証明と検査に加えて、前提、検査の入力、証明の外のコードを信頼して成り立ちます。
 
 | 検査 | 動くとき | 読むもの | 証明 | 拒否したとき |
 |---|---|---|---|---|
@@ -51,7 +51,7 @@ hook に attach した observer の状態は観測に含めません。
 
 1. 定理の仮定です。`SimPremises` が名前を付け、`SimTheorem.Hyp` がまとめます。
 2. 定理の外で、`pkg/inject` の [premise.go](../../../pkg/inject/premise.go) と `denyReason` が述べる前提です。
-3. 検査の入力として信頼するものです。下の [証明なしで信頼するもの](#証明なしで信頼するものを知る) で扱います。
+3. 検査の入力として信頼する前提です。下の [証明なしで信頼するもの](#証明なしで信頼するものを知る) で扱います。
 
 定理の仮定は次のとおりです。
 
@@ -82,7 +82,7 @@ hook に attach した observer の状態は観測に含めません。
 
 ## pkg/injectcheck の入力を知る
 
-`pkg/injectcheck` の `Check` は、2 つの命令列、信頼しないヒント、信頼する入力を受け取ります。
+`pkg/injectcheck` の `Check` は 2 つの命令列、信頼しないヒント、信頼する入力を受け取ります。
 実装は [pkg/injectcheck](../../../pkg/injectcheck/) にあり、英語と日本語の [README](../../../pkg/injectcheck/README.ja.md) が形式の詳細を示します。
 
 ```go
@@ -115,7 +115,7 @@ func Check(in, out asm.Instructions, c Certificate, premises Premises) (Counts, 
 
 1. 変換の前に `injectcheck.Label` で元の命令に label を付け、変換の後に `injectcheck.FromLabels` で `Original` を取り出します。label は metadata として命令とともに移動します。
 2. 書き換え後の命令の関数の metadata から、hook と wrapper の範囲を求めます。
-3. `inject.BuildLookupTargets` が、変換後の呼び出しの対象ではなく、plan の hook と site から `Targets` を作ります。
+3. `inject.BuildLookupTargets` が変換後の呼び出しの対象ではなく plan の hook と site から `Targets` を作ります。
 4. 試行ロードで得たスタック下限から `Frames` を作ります。
 
 `checkLoad` は、tracee から読み戻したバイト列を `asm.AppendInstructions` でデコードし、format 7 の `Pair` にして `Validate` を呼びます。
@@ -164,7 +164,7 @@ func Check(in, out asm.Instructions, c Certificate, premises Premises) (Counts, 
 `Calls` の hook は呼び出し対象として扱います。
 `checkCallTarget` は、呼び出し対象が map helper と `bpf_tail_call` 以外の helper か kernel 関数の直後にあることを検証します。
 さらに、callback を取る helper の直後ではないこと、前後に呼び出しがないこと、関数の先頭でもないことを検証します。
-P6 は、`inject-run` が使わないライブラリ API である `Transform` の形です。
+P6 は `inject-run` が使わないライブラリ API である `Transform` の形です。
 
 ### 経路ごとに挿入した命令の作用を追う
 
@@ -180,7 +180,7 @@ P6 は、`inject-run` が使わないライブラリ API である `Transform` �
 - 分岐は前方へ向かい postlude の中で着地し、guard は `r0` と 0 の比較だけです。lookup は 64 bit の `==` か `!=`、ほかの helper は 32 bit の `s>=` です。
 - 経路ごとに hook の呼び出しは 1 つまでで、`r1` は保存した context です。`Args` があれば、引数の register が plan の役割と一致し、最後の引数より後の register は未設定です。
 - 各経路の終わりでは、plan がその結果の arm に hook を置いていれば hook が呼ばれており、`r0` は helper の結果に戻っています。
-- たどる段数は、すべての経路を合わせて 4096 までとし、超えると拒否します。
+- たどる段数はすべての経路を合わせて 4096 までとし、超えると拒否します。
 
 ### 呼び出し規約に頼る部分を知る
 
@@ -198,7 +198,7 @@ kernel 関数が callback を取らない、lock を取らない、1 回だけ�
 
 `pkg/injectcheck` は変換から独立していますが、共有するものもあります。
 `pkg/injectcheck` は `pkg/inject` を import しません。
-依存関係のテストが、checker と `cmd/inject-check` から `pkg/inject` への直接・間接の依存を拒否します。
+依存関係のテストが checker と `cmd/inject-check` から `pkg/inject` への直接・間接の依存を拒否します。
 
 共有するものは次のとおりです。
 
@@ -212,11 +212,11 @@ kernel 関数が callback を取らない、lock を取らない、1 回だけ�
 
 - 分岐と参照を付け直す計算です。`Check` は元と書き換え後の両方の対象を独自に解決します。
 - slot の配置です。[constants.go](../../../pkg/injectcheck/constants.go) が独自に定めます。
-- liveness と、helper ごとの引数の数の表 `helperReads` です。引き渡しの前提も、自身の liveness で導き直します。
+- liveness と、helper ごとの引数の数の表 `helperReads` です。引き渡しの前提も自身の liveness で導き直します。
 
 ## 証明書と JSON の形式を知る
 
-`pkg/injectcheck` の入力は、JSON ファイルに保存できます。
+`pkg/injectcheck` の入力は JSON ファイルに保存できます。
 ここでは、その形式と、開発用の CLI を説明します。
 
 `Pair` は、`format`、`original`、`transformed`、`certificate`、`premises` の 5 つのフィールドを必須とする JSON です。
@@ -224,7 +224,7 @@ kernel 関数が callback を取らない、lock を取らない、1 回だけ�
 命令は `injectcheck.Instructions` で、`opcode`、`dst`、`src`、`offset`、`constant`、`symbol`、`reference` のフィールドを持ちます。
 未知のフィールドと、大文字と小文字だけが違う重複したキーは入力エラーです。
 
-書き出し側は、関連付け済みの map とロード時のメタデータを持つ命令を書き出しません。
+書き出し側は関連付け済みの map とロード時のメタデータを持つ命令を書き出しません。
 JSON はメタデータを持たないので、JSON からメタデータの同一性を検査することは再現できません。
 `cmd/inject-check` は `pkg/inject` を含めずにビルドする CLI で、`Pair` を読んで判定を出力します。
 
@@ -357,16 +357,16 @@ Dafny の core は [dafny/src](../../../tools/regionval/dafny/src/) にありま
 `Checker.Validate` は、window のバイト列と、window の種類ごとの `Spec` を受け取り、`Validated` か理由付きの `NotValidated` を返します。
 `Api.dfy` の `SiteSpec`、`TailSiteSpec`、`WrapSiteSpec`、`EntryPrologueSpec`、`CallbackPrologueSpec`、`PassPrologueSpec`、`PassLoadSpec`、`HookBodySpec` が、種類ごとの `Spec` です。
 
-`dafny/contract` の `Validate` は、`Checker.Validate` が見ない条件を先に検証し、種類に合う `Spec` を選びます。
-その条件は、window の中の呼び出しが hook、W、中心の helper のどれかに向かうことと、`site-P4` の中心が `bpf_tail_call` であることです。
+`dafny/contract` の `Validate` は `Checker.Validate` が見ない条件を先に検証し、種類に合う `Spec` を選びます。
+その条件は window の中の呼び出しが hook、W、中心の helper のどれかに向かうことと、`site-P4` の中心が `bpf_tail_call` であることです。
 `P9` の register と `S10` の liveness、register の書き込みの規則も条件です。
-Dafny の core は、分岐を window ごとに 10 個までに制限し、`call W` の前の命令がすべて `r4` だけに書くことを要求します。
+Dafny の core は分岐を window ごとに 10 個までに制限し、`call W` の前の命令がすべて `r4` だけに書くことを要求します。
 Go の core だけが検証した window は検証されず、規則は `dafny` になります。
 
-`result.go` の `merge` は、2 つの core の判定を 1 つの結果にまとめます。
+`result.go` の `merge` は 2 つの core の判定を 1 つの結果にまとめます。
 window の `validated` は Dafny の core の判定で、`go_validated` は Go の core の判定、`disagree` は 2 つが違うことを示します。
-ロードの `validated` は、構造の検査が通り、すべての window が検証されたときだけ真です。
-`xsk_def_prog` の capture では、次の結果になります。
+ロードの `validated` は構造の検査が通り、すべての window が検証されたときだけ真です。
+`xsk_def_prog` の capture では次の結果になります。
 
 ```json
 {"load":"xdp-tools--xdp-tools--xsk_def_xdp_prog_5.3.o--xsk_def_prog.json","validated":true,"structure":{"kappa_ok":true,"edges_ok":true,"ok":true},"windows":[{"kind":"prologue","core_kind":"prologue-P1","func":"xsk_def_prog","start":0,"end":1,"validated":true,"reason":"","paths":1,"go_validated":true,"disagree":false},{"kind":"site","core_kind":"site","func":"xsk_def_prog","start":10,"end":29,"validated":true,"reason":"","paths":2,"go_validated":true,"disagree":false},{"kind":"hook","core_kind":"hook-P7","func":"ninja_any","start":39,"end":41,"validated":true,"reason":"","paths":1,"go_validated":true,"disagree":false}],"counts":{"windows":3,"validated":3,"not_validated":0,"disagree":0,"by_kind":{"hook":1,"prologue":1,"site":1}},"time_ms":1,"time_us":1438}
@@ -410,18 +410,18 @@ decode できない命令に着いた実行は window の外に出たことに�
 
 `SimMain.SegmentPreservation` は、次の仮定の下で P' が P と同じ観測で終わることを示します。
 
-- すべての window が、種類に合う `Spec` で検証されています。これが `SimRewrite.AllValidated` です。
-- P' が、P に分け方 D の挿入命令を置いたものです。これが `SimPremises.Structure` で、構造の検査の段階に対応します。
+- すべての window が種類に合う `Spec` で検証されています。これが `SimRewrite.AllValidated` です。
+- P' が P に分け方 D の挿入命令を置いたものです。これが `SimPremises.Structure` で、構造の検査の段階に対応します。
 - 上の [前提](#前提を確かめる) の表の仮定が成り立ちます。
 
-証明は、P の 1 歩を P' の有限の歩みで追う関係 `SimTheorem.Corr` を、`SimInit` と `SimStep` で保ちます。
-window の部分では、`Soundness.Soundness` の結論を使います。
+証明は P の 1 歩を P' の有限の歩みで追う関係 `SimTheorem.Corr` を、`SimInit` と `SimStep` で保ちます。
+window の部分では `Soundness.Soundness` の結論を使います。
 
 図[-@fig:regionval-segment-preservation] は、各同期点で成り立つ関係 `Corr` と、検証済みの window を `Soundness.Soundness` でまたいで実行全体の同じ `Observation` に至る対応を示します。
 
 ![検証済みの window から双模倣関係 Corr を経て実行全体の観測等価性を導く構造](../../figures/svg/regionval-segment-preservation.svg){#fig:regionval-segment-preservation width=155mm}
 
-`Witness.dfy` から `Witness5.dfy` は、仮定をすべて満たす小さな例を作り、定理の仮定が矛盾していないことを示します。
+`Witness.dfy` から `Witness5.dfy` は仮定をすべて満たす小さな例を作り、定理の仮定が矛盾していないことを示します。
 P と P' の実行の意味は `Model.dfy` が定め、これは証明なしで信頼する仕様です。
 kernel についての前提のうち、実行についての命題でないものは、`Model.dfy` の意味そのものに入っています。
 
@@ -471,7 +471,7 @@ CI では、`regionval` の workflow が `tools/regionval`、`go.mod`、また�
 | 実行環境 | 検査したバイト列が kernel の読むバイト列と同じであることです。`inject-run` は validator の実行後に読み直しますが、その後の兄弟スレッドによる書き込みと、関数の record は確かめません |
 | kernel | verifier と JIT の正しさです。fast-call の pattern と隠れた引数で、verifier が両方のプログラムを同じように扱うことも含みます |
 
-Dafny の検証は、`smt.case_split=0` と `/normalizeDeclarationOrder:0` を Z3 と Boogie に渡します。
+Dafny の検証は `smt.case_split=0` と `/normalizeDeclarationOrder:0` を Z3 と Boogie に渡します。
 どちらも探索の仕方を変えるだけで、何を証明と認めるかは変えません。
 
 ## 性質と検査の対応を引く
@@ -503,8 +503,8 @@ Dafny の検証は、`smt.case_split=0` と `/normalizeDeclarationOrder:0` を Z
 
 ## 関連する文書を読む
 
-- [pkg/inject がプログラムを書き換える手順](inject-pipeline-and-abi.md) は、検査される書き換えを扱います。
-- [pkg/syscallhook がロードを横取りする仕組み](syscallhook-supervisor.md) は、検査を呼ぶ順を扱います。
-- [pkg/injectcheck の README](../../../pkg/injectcheck/README.ja.md) は、検査の形と JSON の形式の詳細を示します。
-- [tools/regionval の README](../../../tools/regionval/README.md) は、region validator の規則、許可された命令、信頼するものの一覧を英語で示します。
-- [診断・検証・制約](../inject-operations.md) は、検査の結果を利用者の側から扱います。
+- [pkg/inject がプログラムを書き換える手順](inject-pipeline-and-abi.md) は検査される書き換えを扱います。
+- [pkg/syscallhook がロードを横取りする仕組み](syscallhook-supervisor.md) は検査を呼ぶ順を扱います。
+- [pkg/injectcheck の README](../../../pkg/injectcheck/README.ja.md) は検査の形と JSON の形式の詳細を示します。
+- [tools/regionval の README](../../../tools/regionval/README.md) は region validator の規則、許可された命令、信頼するものの一覧を英語で示します。
+- [診断・検証・制約](../inject-operations.md) は検査の結果を利用者の側から扱います。

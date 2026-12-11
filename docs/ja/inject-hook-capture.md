@@ -57,7 +57,7 @@ bpf-ninja -p "$PROG_ID" --func ninja_policies \
   --arg-filter 'value->action==2' -c 3 -w action2.pcap
 ```
 
-[test fixture](../../scripts/test/argmember/) は、このようなマップを `inject-run` の下でロードし、`BPF_PROG_TEST_RUN` でポート 443、80、22 宛ての TCP パケットを送ります。
+[test fixture](../../scripts/test/argmember/) はこのようなマップを `inject-run` の下でロードし、`BPF_PROG_TEST_RUN` でポート 443、80、22 宛ての TCP パケットを送ります。
 ポート 443 と 80 には action が 2 と 1 のエントリがあり、ポート 22 は見つかりません。
 カーネル 7.0.13 では、引数の一覧に次の行が含まれます。
 
@@ -75,7 +75,7 @@ capture は `3 packets captured` を報告し、tcpdump の 3 行はすべて宛
 ```
 
 - `value->action!=2` はポート 80 を選びます。
-- `value->port==be16(443)` はポート 443 を選びます。`port` には network byte order のバイト列が入っているためです。記録された `value->port` は、格納されたバイト列を host byte order の整数として表示し、`be16` のリテラルの形にはなりません。
+- `value->port==be16(443)` はポート 443 を選びます。`port` には network byte order のバイト列が入っているためです。記録された `value->port` は格納されたバイト列を host byte order の整数として表示し、`be16` のリテラルの形にはなりません。
 - set も使えます。`--set 'ports=/sys/fs/bpf/ports,key(dport=arg:key->dport)' --arg-filter '@ports'` のように書きます。
 - 比較、set の対応付け、読み取りの失敗については [関数の引数とメンバーで絞り込む](arg-member-filter.md) を参照してください。
 
@@ -114,7 +114,7 @@ sudo bpf-ninja -p "$PROG_ID" --hooks-json hooks.json \
   --site 'bpf_fib_lookup@xdp_fwd_main:41#2' -w fib.pcap
 ```
 
-- `--hooks-json` には `inject-run --hooks-json` が書いたファイルを指定します。`--site` には、そのファイルにある site のラベルか `pc` を指定します。
+- `--hooks-json` には `inject-run --hooks-json` が書いたファイルを指定します。`--site` にはそのファイルにある site のラベルか `pc` を指定します。
 - `-p` は 1 つだけ指定し、`--func` は指定しません。bpf-ninja はその site を報告する hook を選び、`--arg-filter site==PC` を加えます。自分で指定した `--arg-filter` とは AND になります。
 - ファイルにある `-p` のプログラムの `tag` が、ロード済みのプログラムの tag と一致するかを確かめます。一致しないときは、別のロードで書かれたファイルとしてエラーにします。
 - `pc` はそのロードの中でだけ site を指します。そのため `--site` の capture は `--no-follow` と同じく reload 後のプログラムを追いません。
@@ -133,7 +133,7 @@ sudo bpf-ninja -p "$PROG_ID" --hooks-json hooks.json \
 | `--site: no site "L" in program N` | そのラベルまたは `pc` の site がプログラムにありません |
 | `--site: "L" names N sites; give one of L#1 L#2 ...` | suffix のないラベルが複数の site を指しています。引数のフィルタは AND でつながり、`site==A \|\| site==B` を表せません |
 | `--site: "L" names one site; give L#N` | suffix のないラベルが、hook の付いた 1 つの site だけを指しています。[一覧から site を選ぶ](inject-run-guide.md#一覧から-site-を選ぶ) の rule での `bpf_fib_lookup@xdp_fwd_main:41` がその例です |
-| `--site: hook "H" is a KIND hook, which has no site parameter; capture it with --func H` | hook に `site` 引数がありません。hooks ファイルにその hook の `site_param` がない場合です |
+| `--site: hook "H" is a KIND hook, which has no site parameter; capture it with --func H` | hook に `site` 引数がありません。hooks ファイルにその hook の `site_param` が含まれていません |
 | `--site: FILE is a version N hooks file, written by an older build without site_param; write it again with this build's inject-run --hooks-json` | hooks ファイルのバージョンが 2 か 1 であるか、`version` がなく 0 として読まれました |
 | `--site: FILE: unsupported version N` | hooks ファイルのバージョンが対応しているものより新しいです |
 
@@ -169,12 +169,12 @@ inject した hook で取得するとき、その hook がどのような値で�
 - キーと値はマップの BTF を使って復号します。無名の構造体や共用体のメンバーは `--arg-filter` と同じ名前で出力します。
 - 配列と名前付きの共用体は 16 進数で出力します。
 - マップに BTF がないときは、generic hook と dispatch hook を除き、`key=` と `value=` に生のバイト列を 16 進数で出力します。
-- `--record-max N` (既定 256、0 から 4096) は、キーと値それぞれの記録バイト数の上限です。
+- `--record-max N` (既定 256、0 から 4096) はキーと値それぞれの記録バイト数の上限です。
   `--record entry` のときだけ指定できます。
 - 値渡しの整数は、全体を記録するか、まったく記録しないかのどちらかになります。
 - ポインター、`bpf_*` 構造体 (`bpf_timer`、ロック、kptr を持つ構造体など)、およびそれらを含む配列や共用体は記録されません。
   uapi の LPM trie キー構造体である `bpf_lpm_trie_key`、`bpf_lpm_trie_key_hdr`、`bpf_lpm_trie_key_u8` と、引数の構造体の `bpf_fib_lookup` と `bpf_ct_opts` は記録されます。`bpf_ct_opts___local` のように `___` の付いた名前も同じです。
-  プログラムが通常の整数フィールドに入れたアドレスは、整数として記録されます。
+  プログラムが通常の整数フィールドに入れたアドレスは整数として記録されます。
 - untrusted な per-map hook の `const void *` のキーと値には、`inject-run` がマップから `bpf-ninja:key_size` と `bpf-ninja:value_size` の decl tag を付けます。
   `entry` はこれを読んで生のバイト列を 16 進数で記録します。
   タグが付くのは、全バイトが単純なデータであるか、その側にマップの BTF がないときだけです。ポインターや `bpf_*` フィールドを含むキーや値は記録されません。
@@ -237,11 +237,11 @@ loader が datapath を reload すると新しいプログラムがロードさ�
 - 開始時は利用者が指定したプログラムだけに observer を attach し、同じ hook を持つ既存の他プログラムには attach せず gap も報告しません。開始後は、`inject-run` のセッションや interface に関係なく、target と同じ種類で同じ hook を持つすべての新しいプログラムを追います。別の種類のプログラムが同じ名前の hook を持っていても、追跡も gap の報告も行いません。
 - 新しいプログラムは 2 つの方法で見つけます。
   - `inject-run` から通知を受けます。capture は開始時とその後 2 秒ごとに、同じ network namespace のすべての `inject-run` に接続します。`inject-run` は hook を追加したプログラムを通知し、attach が終わるまで loader を止めるため、observer が付く前には動きません。`--fail-closed` なしで元のプログラムへ戻したロードは通知されないため、拒否が必要なら `--fail-closed` を付けます。
-  - 20 ms ごとのプログラム ID の監視です。別の network namespace にある `inject-run` や、32 個のソケットがすべて使われていた `inject-run` のプログラムは、この方法で見つけます。
+  - 20 ms ごとにプログラム ID を監視します。別の network namespace にある `inject-run` や、32 個のソケットがすべて使われていた `inject-run` のプログラムはこの方法で見つけます。
     開始時に接続できる `inject-run` がなければ、capture は `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...` を出力します。
 - 新しいプログラムのレコードは、その hook 名を持つ最初の `-p` target と同じ pcapng interface、カウンタ、ring に入ります。
   `--arg-filter`、`--set`、`--record` は新しいプログラムの BTF に対して解決し直します。
-- 対象は、`--mode` を 1 つだけ使う capture です。入口と出口の両方に一致させる capture と、hook と同じ名前を持つだけの関数は追いません。
+- 対象は `--mode` を 1 つだけ使う capture です。入口と出口の両方に一致させる capture と、hook と同じ名前を持つだけの関数は追いません。
 - `--no-follow` を付けると、開始時に指定したプログラムだけに観測範囲を制限します。
 - `--site` を付けた capture も、reload 後のプログラムを追いません。
 
@@ -263,7 +263,7 @@ following には書き込み可能な `/run/bpf-ninja` ディレクトリが必�
 同じプログラムの hook を追う 2 つの capture は、同じ hook でも異なる hook でも、reload 後の新しいプログラムでは互いに排他となります。
 先に到着した capture だけが attach し、もう一方は `observed_by_other` を報告して `incomplete` で終わります。
 先着した capture が終了しても、後着の capture はそのプログラムを引き継ぎません。
-1 つのプログラムの全 hook は、1 つの capture でまとめて追います。
+1 つのプログラムの全 hook は 1 つの capture でまとめて追います。
 
 ### 追えなかったプログラムを知る
 
@@ -277,7 +277,7 @@ warning: FOLLOW GAP: prog=412 func=ninja_sessions reason=late unobserved_ms=23
 
 | `reason` | 意味 |
 |---|---|
-| `late` | ロードから `unobserved_ms` ミリ秒後に observer が付き、その間 loader は止まっていませんでした。ID の監視で見つけた場合と、`inject-run` が待つのをやめた場合です。その間の hook の呼び出しは capture に入りません。 |
+| `late` | ロードから `unobserved_ms` ミリ秒後に observer が付き、その間 loader は止まっていませんでした。ID の監視で見つけたときや、`inject-run` が待つのをやめたときに起きます。その間の hook の呼び出しは capture に入りません。 |
 | `attach_failed` | プログラムの読み取り、observer のロードまたは attach、あるいは follower lock の準備に失敗し、直前の行にエラーが出ます。読み取れないプログラムは後続 ID の走査を止めずに再試行します。再試行で observer を attach できた場合は、ロードからの時間を含む `late` gap を報告します。先に消えた場合や終了時にも読み取れない場合は `func=unknown` として 1 回だけ報告します。 |
 | `filter_unresolved` | `--arg-filter` や `--set` のキーが指す引数やメンバーが、新しいプログラムの hook にありません。このプログラムは観測されません。 |
 | `layout_changed` | 新しいプログラムの hook の `--record` の内容が、合流先の interface を持つ最初の target と異なる形に復号されます。このプログラムは観測されません。 |
@@ -288,13 +288,13 @@ gap があっても capture と loader は止まらず、終了コードは 0 �
 observer を attach できなくても、`--fail-closed` の有無にかかわらずロードは拒否されません。
 
 開始時の attach がすべて成功し、後からロードされたプログラムがすべて loader の停止中に attach できた capture は、`complete` かつ `follow_gaps=0` で終わります。
-hook を追う capture の `capture status` の行には、末尾に `follow_attached`、`follow_held`、`follow_gaps`、`follow_gap_ms` が付きます。各フィールドの意味は [キャプチャの完了と損失の指標](capture-lifecycle.md) を参照してください。
+hook を追う capture の `capture status` の行には末尾に `follow_attached`、`follow_held`、`follow_gaps`、`follow_gap_ms` が付きます。各フィールドの意味は [キャプチャの完了と損失の指標](capture-lifecycle.md) を参照してください。
 `follow_attached` は現在 attach されている follower observer の数であり、reload に伴う増加を確認できます。
 
 ### 長い capture で使う資源を見積もる
 
 observer は対象プログラムをロード済みの状態に保ちます。
-そのため、対象プログラムが置き換えたプログラムを含め、capture が観測したすべてのプログラムは、capture が終了するまで残ります。
+そのため、対象プログラムが置き換えたプログラムを含め、capture が観測したすべてのプログラムは capture が終了するまで残ります。
 それらのプログラムだけが参照しているマップも残ります。
 多数の reload をまたぐ長時間の capture では、再起動して古い observer を detach し、プログラムとマップを解放できるようにする必要があります。
 
@@ -303,6 +303,6 @@ key 1 個当たりの per-CPU map value は `8 × 記録する field 数 × poss
 上限の 32 フィールドでは 1,024 個で possible CPU 当たり 256 KiB (16 CPU で 4 MiB、192 CPU で 48 MiB)、1 フィールドでは 8 KiB です。
 追跡対象が増えて key を使い切ると次の attach は失敗し、`attach_failed` の gap が報告されて status は `incomplete` になります。
 
-[scripts/test/follow](../../scripts/test/follow/README.md) は、トラフィックを流している間にプログラムを置き換え、ロードを止める場合、監視で検出する場合、filter を解決できない場合、2 つの capture が競合する場合を確かめます。
+[scripts/test/follow](../../scripts/test/follow/README.md) はトラフィックを流している間にプログラムを置き換え、ロードを止める場合、監視で検出する場合、filter を解決できない場合、2 つの capture が競合する場合を確かめます。
 
-ロードを止めて capture を待つ場合の `inject-run` 側の診断は、[stderr の診断を読む](inject-operations.md#stderr-の診断を読む) にあります。
+ロードを止めて capture を待つ場合の `inject-run` 側の診断は [stderr の診断を読む](inject-operations.md#stderr-の診断を読む) にあります。

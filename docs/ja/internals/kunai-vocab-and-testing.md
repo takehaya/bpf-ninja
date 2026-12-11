@@ -1,6 +1,6 @@
 # Kunai の vocab loader と試験の仕組みを読む
 
-このページは、`.p4` の vocab を `ProtocolSpec` にする loader の内部と、Kunai のコンパイラを確かめる試験の仕組みを説明します。
+このページは `.p4` の vocab を `ProtocolSpec` にする loader の内部と、Kunai のコンパイラを確かめる試験の仕組みを説明します。
 loader を変更する開発者、新しい種類の宣言を vocab に足す開発者、コンパイラの変更を試験で確かめる人が使います。
 `.p4` を書く人向けの規約とエラーの対処は [`dsl-vocab-authoring.md`](../dsl-vocab-authoring.md) にあり、このページでは繰り返しません。
 loader が作った `ProtocolSpec` をコンパイラがどう使うかは [Kunai コンパイラのパイプラインを読む](../dsl-internals.md) にあります。
@@ -8,7 +8,7 @@ loader が作った `ProtocolSpec` をコンパイラがどう使うかは [Kuna
 ## 1. 全体を見渡す
 
 vocab は 2 段の検査を通って `ProtocolSpec` になり、resolver と codegen が読みます。
-CI では、本物の P4 コンパイラによる検査と、Lean の仕様との照合も実行されます。
+CI では本物の P4 コンパイラによる検査と、Lean の仕様との照合も実行されます。
 図[-@fig:kunai-vocab-load]は、`.p4` が `ProtocolSpec` になる経路と、結果を読む側を示します。
 
 ![.p4 の vocab を読み込む経路と、結果の使い道](../../figures/svg/kunai-vocab-load.svg){#fig:kunai-vocab-load width=140mm}
@@ -143,7 +143,7 @@ p4lite が拒むものは次のとおりです。
 - `bool` や `int<N>` や `varbit<N>` の field は書けません。
 
 select の case に書いた const の名前は、`resolveConstMatches` がファイル全体を読んだあとで値に置き換えます。
-置き換えた arm は、整数を直接書いた arm と同じになります。
+置き換えた arm は整数を直接書いた arm と同じになります。
 p4lite の受け付ける範囲は `p4lite/conformance_test.go` が、P4-16 で書けても p4lite が拒む形を並べて固定しています。
 
 ### 2.4 const を分類する
@@ -152,7 +152,7 @@ const は名前で意味が決まり、`classifyConsts` が分類します。
 まず、同じ名前の const があれば拒みます。
 続けて const ごとに `classifyConst` を呼び、名前が `KUNAI_` で始まるかどうかで振り分けます。
 
-`KUNAI_` で始まる const は、層から層への dispatch です。
+`KUNAI_` で始まる const は層から層への dispatch です。
 `classifyKunaiConst` が次のように分類します。
 
 | 名前 | 分類 | 条件 |
@@ -168,10 +168,10 @@ base の Field dispatch 用 const には、`@kunai_dispatch_require` を付け�
 1. `<SELF>_` で始まらなければ拒みます。
 2. `<SELF>_MAX_DEPTH` は `setMaxDepth` が記録します。`bit<N>` 型で、値の範囲は 1 から `maxDepthCap` である 64 までです。
 3. `<SELF>_OPT_FLAGS_BYTE_OFFSET`、`<SELF>_OPT_TRIGGER_<NAME>`、`<SELF>_OPT_LEN_<NAME>` は flag trigger の値として記録します。
-4. `<SELF>_HDRLEN_` で始まる名前は、`pkt.advance` で書くよう促すエラーにします。
+4. `<SELF>_HDRLEN_` で始まる名前は `pkt.advance` で書くよう促すエラーにします。
 5. `<SELF>_CHAIN_END_<FIELD>` は `setChainEnd` が記録します。1 つの protocol につき 1 つだけです。
 6. `<SELF>_<PARENT>_NO_CHECK` は、`KUNAI_` を付けるよう促すエラーにします。
-7. `SANITY` を含む名前は、parser block の自己検証で書くよう促すエラーにします。
+7. `SANITY` を含む名前は parser block の自己検証で書くよう促すエラーにします。
 8. `<SELF>_<PARENT>_<FIELD>` は `checkValueOnlyConst` が調べます。`<PARENT>` が実際の protocol なら `KUNAI_` を付けるよう促すエラーにし、そうでなければ select の値として受け付けます。
 9. どれにも当たらなければ `does not match` というエラーにします。
 
@@ -221,7 +221,7 @@ loader が意味を持たせる annotation は、`header_annotations.go` の定�
 stack の要素数は、`loadStackCounts` が 2 つの方法で決めます。
 `@kunai_stack_count` があれば `readParserParamCounts` で読み、無ければ `deriveStackCountsFromCounters` が parser machine の形から求めます。
 後者は、同じ state で要素を push し、要素ごとに counter を減らす walk を見つけて、counter を設定する field とそこに足す値から要素数を求めます。
-同梱の srv6.p4 は、この方法で `last_entry + 1` を要素数にします。
+同梱の srv6.p4 はこの方法で `last_entry + 1` を要素数にします。
 
 ### 2.7 stack の容量を検査する
 
@@ -271,12 +271,12 @@ p4lite は P4-16 の厳密な部分集合であり、vocab に必要な宣言だ
 
 `make p4c-check` は、同梱の `.p4` が本物の P4 コンパイラで読めることを検証します。
 `scripts/p4c-check.sh` が `docker/p4c-check` の image を作成して実行します。
-image は、p4c の版を固定した `p4lang/p4c` を土台にしています。
+image は p4c のバージョンを固定した `p4lang/p4c` を基にしています。
 `check.sh` は、ファイルごとに `#include <core.p4>` を先頭に追加したコピーを `p4test --parse-only --Werror` に渡します。
-検査に通ったファイルは内容の hash を基に `.p4c-cache` に印を残し、次回は読み飛ばします。
+検査に通ったファイルは内容の hash を基に `.p4c-cache` に記録を残し、次回は読み飛ばします。
 
 CI の `.github/workflows/p4c-check.yml` は、`.p4`、`pkg/kunai/vocab`、`docker/p4c-check`、`scripts/p4c-check.sh`、workflow 自身のいずれかが変わったときに同じ検査を実行します。
-Docker の layer と `.p4c-cache` の印は、GitHub Actions の cache に残します。
+Docker の layer と `.p4c-cache` の記録は GitHub Actions の cache に残します。
 
 ## 3. 試験の仕組みを使う
 
@@ -319,7 +319,7 @@ wrapper は `runner.go` の `buildXDPWrapper` が作ります。
 `bpf_xdp_load_bytes` で packet の先頭を `ScratchBufSize` の大きさの per-CPU map にコピーし、R0 と R1 を用意して filter を実行します。
 map の後ろには 16 byte の tracing の引数を模した領域があり、stack の -48 にその pointer を置きます。
 そのため、host の `FexitFetcher` は bpf-ninja の fexit と同じ形で action を読めます。
-filter の前には、set の key の領域の -40 から 16 byte を 0 にします。
+filter の前には set の key の領域の -40 から 16 byte を 0 にします。
 結果は XDP の戻り値で、受理なら `XDP_PASS` です。
 
 packet は `builders.go` の関数が gopacket で組み立てます。
@@ -331,7 +331,7 @@ packet は `builders.go` の関数が gopacket で組み立てます。
 対象は spec vector のうちコンパイルできるはずのすべての式と、`goldenCurated` に並べた式です。
 
 - `manifest.tsv` は、対象の式ごとに出力の hash を持ちます。
-- `goldenCurated` の式は、命令列の全文も `F01.asm` のようなファイルに持ちます。レビューでは主にこの全文を読みます。
+- `goldenCurated` の式は命令列の全文も `F01.asm` のようなファイルに持ちます。レビューでは主にこの全文を読みます。
 - 各式を 2 回コンパイルし、結果が違えば失敗します。label の番号が式だけで決まることも確かめます。
 - `hostRegsKept` が、`Main` が R6 から R9 を書き換えず、bpf2bpf の関数を呼ばないことを確かめます。
 
@@ -350,7 +350,7 @@ packet は `builders.go` の関数が gopacket で組み立てます。
 | `dsltest/testdata/spec_vectors_gen.json` | golden の packet を切り詰めたり byte を反転したりした vector で、判定は Lean の評価器が計算したものです。 |
 
 vector は host の種類、式、packet、action、set、期待する判定、`goStatus` を持ちます。
-`TestSpecVectors` と `TestSpecVectorsGenerated` は、vector ごとに次のように確かめます。
+`TestSpecVectors` と `TestSpecVectorsGenerated` は vector ごとに次のように確かめます。
 
 | `goStatus` と期待 | 確かめること |
 |---|---|
@@ -376,8 +376,8 @@ Lean の仕様は、式の構文と意味論、aux header を読む p4lite の p
 そのため、spec vector の照合は、生成した命令が Lean の判定と同じ判定をすることを、選んだ packet について確かめるものです。
 すべての packet で一致することの証明ではありません。
 
-実装には、仕様に無い制限もあります。
-`ScratchBufSize` の 512 byte の打ち切りがその例で、vector `srv6-past-scratch-window` は、`goStatus` に `mismatch` として記録しています。
+実装には仕様に無い制限もあります。
+`ScratchBufSize` の 512 byte の打ち切りがその例で、vector `srv6-past-scratch-window` は `goStatus` に `mismatch` として記録しています。
 `notImplemented` の vector は、仕様では意味があるが Go が生成しない形です。
 
 verifier が受け付けるかどうかは、Lean の照合とは別に、kernel 上で load する試験が確かめます。
@@ -396,12 +396,12 @@ root でなければ何もせずに戻ります。
 開発者の host の kernel では、数が基準値と違っても試験は失敗しません。
 失敗の判定に使うのは処理した命令数だけです。
 検証にかかる時間は kernel の build で大きく変わるので、kernel をまたいで比べるときも処理した命令数と状態の数を使います。
-基準値は kernel の版の major と minor ごとに持ち、`kernelKey` が版の文字列からその鍵を作ります。
+基準値は kernel のバージョンの major と minor ごとに持ち、`kernelKey` がバージョンの文字列からその鍵を作ります。
 
 ### 3.7 kernel 上で load を試す
 
 bpf-ninja の wrapper を含めた load の試験は `internal/program` にあり、名前が `TestBpf` で始まります。
-`internal/program/load_dsl_test.go` の `dslEntryExprs` は、verifier を通るべき式の一覧です。
+`internal/program/load_dsl_test.go` の `dslEntryExprs` は verifier を通るべき式の一覧です。
 `make test-bpf` は `scripts/test/privileged.py` を root で実行し、host の kernel で試験を実行します。
 `privileged.py --kernel <版>` は、vimto の VM の中で試験を実行します。
 このとき `internal/program` などでは、名前が `TestBpf` で始まる試験だけを選びます。

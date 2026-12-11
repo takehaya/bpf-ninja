@@ -89,7 +89,7 @@ eth/mpls{2,8}/ipv4/tcp              # MPLS 2〜8 段 (9 段以上のスタック
 eth/vlan*/ipv4/tcp                  # VLAN 0〜N 段
 ```
 
-MPLS の s-bit のようにスタックの終端を示す印を持つ protocol では、quantifier の上限に達した header にその印がなければ packet を reject します。この規則は [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md) の D-024 で定めました。`eth/mpls{1,2}/ipv4/tcp` は 3 段以上のスタックに match せず、`mpls?` は MPLS が無いパケットか 1 段のスタックにだけ match します。`mpls+` と `mpls*` の上限は `MPLS_MAX_DEPTH` の 8 段です。終端の印を持たない `vlan` などでは、上限に達したところで次の layer に進みます。
+MPLS の s-bit のようにスタックの終端を示す印を持つ protocol では、quantifier の上限に達した header にその印がなければ packet を reject します。この規則は [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md) の D-024 で定めました。`eth/mpls{1,2}/ipv4/tcp` は 3 段以上のスタックに match せず、`mpls?` は MPLS が無いパケットか 1 段のスタックにだけ match します。`mpls+` と `mpls*` の上限は `MPLS_MAX_DEPTH` の 8 段です。終端の印を持たない `vlan` などでは上限に達したところで次の layer に進みます。
 
 quantifier は欲張りで後戻りしません。終端の印を持つ protocol で `mpls?/mpls` や `mpls{1,4}/mpls` のように quantifier の直後に同じ protocol を書くと、後ろの `mpls` は match しません。`vlan+/vlan` のように上限の無い quantifier の後ろに同じ protocol を書いた形も、上限の段数より深いスタックにしか match しません。resolver はこれらの形に warning を出し、`mpls{1,2}` や `mpls{2,5}` のように 1 つの quantifier にまとめた書き方を示します。
 
@@ -149,6 +149,8 @@ eth[dst==de:ad:be:ef:00:01]/ipv4/tcp               # MAC アドレス
 
 すべてのリテラルで `==` / `!=` が使えます。ordered な比較 (`<`、`<=`、`>`、`>=`) は整数リテラルと、IPv4 / IPv6 / MAC のアドレスリテラルで使えます。アドレスはワイヤ上のバイト列を符号なし整数として読んだ値で比べるので、`ipv4[src >= 128.0.0.0]` は最上位ビットが立つアドレスに一致します。CIDR は `==` / `!=` だけです。`where` 句のアドレスリテラルは `==` / `!=` だけで、順序比較は `int<128>(n)` のような整数リテラルで書きます。
 
+#### in と bit slice を使う
+
 `field in [...]` は候補のどれかに一致すれば真になる OR 条件です。候補には整数、範囲 `lo..hi`、アドレス、CIDR を書けます。アドレスと CIDR は `==` と同じ比較で、CIDR は prefix の一致です。
 
 ```
@@ -163,8 +165,10 @@ eth/ipv6/srv6[segments[1].addr in [fc00::1, fc00::2]]/tcp
 `in [...]` と比較演算は bit-slice した field にも使えます。たとえば `ipv6[dst[96:128] in [10.0.0.1, 10.0.0.2]]` は下位 32 bit を IPv4 アドレスの列と比べます。
 
 - 48 bit や 128 bit の field では、整数はその整数を値とするアドレスとして比べます。`eth[src in [11:22:33:44:55:66, 5]]` や `eth[src == 5]` の `5` は `00:00:00:00:00:05` と同じです。範囲の候補も field のバイト列を big endian の数として比べ、`eth[src in [0x667788990000..0x66778899ffff]]` は `66:77:88:99:00:00` から `66:77:88:99:ff:ff` までに一致します。範囲の端は 2^64-1 までの整数なので、128 bit の field では上位 64 bit が 0 のアドレスだけが範囲に入ります。
-- byte 境界に揃わない slice は数として読み、アドレスの値と比べます。`ipv6[dst[92:124] == 10.0.0.1]` は `dst` の 92 bit 目から 32 bit を `10.0.0.1` と比べます。64 bit 以下の slice は、`ipv6[dst[60:124] == 0xa00000]` のように 9 byte にまたがっていても読めます。
+- byte 境界に揃わない slice は数として読み、アドレスの値と比べます。`ipv6[dst[92:124] == 10.0.0.1]` は `dst` の 92 bit 目から 32 bit を `10.0.0.1` と比べます。64 bit 以下の slice は `ipv6[dst[60:124] == 0xa00000]` のように 9 byte にまたがっていても読めます。
 - byte 境界で始まらない field や option の field もそのまま slice できます。IPv6 の DSCP は `ipv6[traffic_class[0:6] == 46]` や `ipv6[traffic_class[0:6] in [40..47]]` と書けます。Geneve の OVN option の 15 bit の `ingress_port` も、`geneve[ovn.ingress_port == 7]` や `geneve[ovn.ingress_port in [1, 7]]` と書けます。
+
+#### aux header と option を参照する
 
 Aux header field にも bracket 内でアクセスできます。GTP-U の opt block を例に示します。
 
@@ -212,7 +216,7 @@ segment のような 16 byte の aux field も、primary の `ipv6.dst[64:128]` 
 
 IPv4 / IPv6 / MAC のアドレスリテラルと CIDR は slice 後の幅と比べます。`ipv6.dst[96:128] == 10.0.0.1` や `ipv6.dst[96:128] == 10.0.0.0/8` のように、IPv6 アドレスの下位 32 bit を IPv4 のリテラルと比較できます。逆に `ipv6.dst[64:128] == fc00::2` は 64 bit の slice と 128 bit のリテラルなので型エラーになります。byte 境界で始まらない、または終わらない slice も、IPv4 や MAC のリテラル、IPv4 の CIDR と比べられます。`ipv6.dst[92:124] == 10.0.0.1` のように、slice は数として読みます。
 
-算術ネストは MVP では 16 段までです。それを超えると `ErrNotImplemented` になります。上限は `maxArithDepth` 定数で管理されています。比較の両辺がともに 16 段のときも、片方の値を退避する場所が無いので `ErrNotImplemented` です。`Bool == Bool` の内側では、外側の真偽値の退避に 1 段ずつ使うので、その分だけ浅くなります。`Bool == Bool` 自体の入れ子は 11 段までです。
+算術ネストは MVP では 16 段までです。それを超えると `ErrNotImplemented` になります。上限は `maxArithDepth` 定数で管理されています。比較の両辺がともに 16 段のときも、片方の値を退避する場所が無いので `ErrNotImplemented` です。`Bool == Bool` の内側では外側の真偽値の退避に 1 段ずつ使うので、その分だけ浅くなります。`Bool == Bool` 自体の入れ子は 11 段までです。
 
 #### 読めるのはパケットの先頭 512 byte まで
 
@@ -231,7 +235,7 @@ filter が読めるのはパケットの先頭 512 byte (`codegen.ScratchBufSize
 | `proto.stack[expr].field` | `srv6.segments[srv6.last_entry].addr` | 動的 index (parent header field 由来) |
 | `proto.options.NAME.field` | `tcp.options.MSS.value` | TCP/IPv4 option lookup |
 
-stack の index は静的でも動的でも、抽出された要素数以上を指すとその要素は不在として扱われ、それを含む atom は `!=` でも false になります。要素数は、srv6 なら `last_entry + 1` のように protocol が宣言した count field です。option の中の配列 (`tcp.options.SACK.blocks[i]` など) なら、その option の length byte です。それ以外は parser が push した数です。bracket predicate の静的 index も同じ規則です。
+stack の index は静的でも動的でも、抽出された要素数以上を指すとその要素は不在として扱われ、それを含む atom は `!=` でも false になります。要素数は srv6 なら `last_entry + 1` のように protocol が宣言した count field です。option の中の配列 (`tcp.options.SACK.blocks[i]` など) なら、その option の length byte です。それ以外は parser が push した数です。bracket predicate の静的 index も同じ規則です。
 
 量化された layer の field も参照できます。
 
@@ -347,7 +351,7 @@ eth/ipv6/tcp where ipv6.dst == fc00:0:1::/48
 eth/ipv6/tcp where ipv6.dst[0:32] == 0xfc000000 and ipv6.dst[32:48] == 0x0100
 ```
 
-`srv6` layer があるときは SRH が実在し、RFC 8754 により segment list は 1 個以上あります。srv6.p4 が `@kunai_option_region[on_fault=fail]` を宣言しているので、segment list が壊れた SRH は packet ごと reject されます。この扱いは D-029 で決めたものです。
+`srv6` layer があるときは SRH が実在し、RFC 8754 により segment list は 1 個以上あります。srv6.p4 が `@kunai_option_region[on_fault=fail]` を宣言しているので、segment list が壊れた SRH は packet ごと reject されます。この扱いは D-029 で定めました。
 
 #### action atom
 
@@ -427,9 +431,9 @@ codegen が enforce する MVP 制約は次のとおりです。
 - 各 alt には親からの Field dispatch const が必要で、NoCheck dispatch の alt は置けません。
 - ネストした alt group は flatten され、`(a|b|c|d)` と等価に扱われます。
 - header size は alt 間で異なっていても構いません。サイズが異なる場合、後続 layer の field 参照は実行時 offset 経由になります。
-- alt 後の layer は、各 alt に対する dispatch const を持っている必要があります。VLAN/QinQ → IPv4 のように全 alt で揃っていれば単一チェックになります。IPv4/IPv6 → TCP のように field が異なる場合も、alt ごとの dispatch (diverged dispatch) として動きます。
+- alt 後の layer は各 alt に対する dispatch const を持っている必要があります。VLAN/QinQ → IPv4 のように全 alt で揃っていれば単一チェックになります。IPv4/IPv6 → TCP のように field が異なる場合も、alt ごとの dispatch (diverged dispatch) として動きます。
 
-alternation は、親の dispatch が一致した最初の alt を採用します。その alt の predicate や bounds が失敗しても、次の alt を試しません。この規則は [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md) の D-004 で定めたもので、`dsl-types.md` の [E-Layer-Alt-First] にあたります。
+alternation は親の dispatch が一致した最初の alt を採用します。その alt の predicate や bounds が失敗しても、次の alt を試しません。この規則は [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md) の D-004 で定めたもので、`dsl-types.md` の [E-Layer-Alt-First] にあたります。
 
 同じ protocol の alt はどの親の下でも同じ dispatch を使います。そのため、`eth/ipv4/(tcp[dport == 80]|tcp[sport == 22])` のように同じ protocol を 2 つの alt に書くと、後ろの alt はどのパケットにも match しません。`eth/(ipv4@a|ipv4@b)/tcp where b.ttl == 64` のように後ろの alt の label を読む比較も、常に false になります。resolver はこの形に warning を出します。alt を 1 つにまとめ、条件は `eth/ipv4/tcp where tcp.dport == 80 or tcp.sport == 22` のように `where` の `or` でつなぎます。同じ field の値を並べるだけなら、`tcp[dport in [80, 443]]` とも書けます。
 
@@ -501,7 +505,7 @@ $ bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport > 99999'
 1:32: value 99999 does not fit in bit<16> (in arithmetic context)
 ```
 
-`tcp.dport` は `bit<16>` の field なので、99999 を narrow することはできません。`> 65535` に書き直すか、より広い field を使います。
+`tcp.dport` は `bit<16>` の field なので、99999 を narrow できません。`> 65535` に書き直すか、より広い field を使います。
 
 ### 整数リテラルが 64 bit を超える
 

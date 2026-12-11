@@ -161,7 +161,7 @@ site より後の命令は 6 slot ずれるため、変換はそれらへの参�
 
 callback の load は `BPF_PSEUDO_FUNC` の `LdImm64` です。
 symbolic な callback の load は、定数が -1 で、一致するシンボルが 1 つだけである必要があります。
-数値の callback の load は、最初の raw slot の次から数えた符号付き `int32` のオフセットを持ちます。
+数値の callback の load は最初の raw slot の次から数えた符号付き `int32` のオフセットを持ちます。
 どちらも entry 以外の、BTF の関数メタデータを持つ命令を指す必要があります。
 
 ## 出力を確かめる

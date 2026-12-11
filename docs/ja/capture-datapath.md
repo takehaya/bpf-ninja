@@ -19,7 +19,7 @@ capture の経路を変更する開発者が、各段階の処理とコードの
 | 4 | reader | shard ごとの goroutine が読み、batch にして sink へ渡します。 |
 | 5 | writer | pcap-ng の shard ファイル、標準出力、raw-dump のファイルのいずれかに書きます。 |
 
-経路は、target プログラムの関数か `--mode xdp` の netdev から始まります。
+経路は target プログラムの関数か `--mode xdp` の netdev から始まります。
 関数では fentry と fexit の observer が動き、netdev では XDP プログラムが動きます。
 ステージ 5 には `--split-by-tag` と `--null-output` の経路もあり、[ステージ 5 で出力を書く](#ステージ-5-で出力を書く) の表に並べています。
 
@@ -31,7 +31,7 @@ context の読み出し、set の lookup、ステージ 2 の書き込みは、`
 target の関数の入口と出口の両方で判定する capture を、コードでは gated capture と呼びます。
 gated capture はステージ 1 と 2 を fentry と fexit の 2 本のプログラムに分けます。
 
-次の表は、仕組みごとのコードの場所とこのページの節を示します。
+次の表は仕組みごとのコードの場所とこのページの節を示します。
 
 | 仕組み | コード | 節 |
 |---|---|---|
@@ -56,14 +56,16 @@ gated capture はステージ 1 と 2 を fentry と fexit の 2 本のプログ
 
 ## capture を組み立てて attach する
 
-この節は、CLI の引数から BPF プログラムと map ができるまでの呼び出し順を示します。
+この節は CLI の引数から BPF プログラムと map ができるまでの呼び出し順を示します。
 
 tracing の capture は `observerRun.capture` から始まります。
 この関数は `captureStages` で `--mode` ごとの `program.Stage` を作り、`captureLoadProbe` が選んだ loader を呼びます。
 loader は `program.LoadMultiPointRecord` か `program.LoadMultiPointRecordFollow` です。
 後者は follow が有効な capture で選ばれ、follower 用の snapshot key を予約します。
 `--mode xdp` では、`runXDPNative` が `program.LoadXDPNative` を呼びます。
-どの経路も、得られた `*program.Probe` を `runCaptureLoop` に渡します。
+どの経路も得られた `*program.Probe` を `runCaptureLoop` に渡します。
+
+### loader の呼び出し順と builder を選ぶ
 
 2 つの loader は `loadMultiPointRecord` を呼び、この関数が次の順で処理します。
 
@@ -88,7 +90,7 @@ loader は `program.LoadMultiPointRecord` か `program.LoadMultiPointRecordFollo
 フィルターと map は全 target で共有し、命令列だけを target ごとに作ります。
 target ごとに変わるのは、引数の offset、static 関数の context の読み方、fexit の戻り値の位置です。
 
-`tryAttachTracingProbe` は、ロードの前に `checkObserverHelpers` で命令列の helper 呼び出しを検査します。
+`tryAttachTracingProbe` はロードの前に `checkObserverHelpers` で命令列の helper 呼び出しを検査します。
 observer が呼べる helper はこの関数の一覧にあるものだけなので、新しい helper を使う変更では一覧も更新します。一覧と検査の範囲は [生成する observer が呼べる helper を知る](observer-helpers.md) にあります。
 プログラム名は `bpf_ninja_entry` と `bpf_ninja_exit` です。
 
@@ -96,6 +98,8 @@ observer が呼べる helper はこの関数の一覧にあるものだけなの
 reason のない error が返ると、ロード全体が失敗します。
 1 つも attach できなければ、`no target attached` で失敗します。
 結果は `Probe.TargetDiagnostics` と `Probe.AttachedTargetIndices` に入ります。
+
+### 作成する map とレジスタ、stack の規約を知る
 
 capture が作る map は次のとおりです。
 `<label>` は `entry`、`exit`、`gated`、`xdp` のいずれかです。
@@ -111,7 +115,7 @@ capture が作る map は次のとおりです。
 | `ninja_gated_hold` | `PerCPUArray` | `createGatedHold` | gated capture の hold slot です。 |
 | `ninja_hold_stop` | `Array` | `createGatedHold` | fentry に hold の書き込みをやめさせるフラグです。 |
 
-tracing の命令列は、次のレジスタの規約を共有します。
+tracing の命令列は次のレジスタの規約を共有します。
 この規約は `hook.Hook.PacketPrologue` の契約として定義されています。
 
 | レジスタ | 内容 |
@@ -141,7 +145,7 @@ tracing の引数配列への pointer は -48 に退避します。
 
 ## hook の種類ごとに packet を読む
 
-hook registry は、target プログラムの種類ごとの違いを 1 つの `hook.Hook` にまとめます。
+hook registry は target プログラムの種類ごとの違いを 1 つの `hook.Hook` にまとめます。
 呼び出し側は `hook.ByProgramType` か `hook.ByName` で hook を取得し、プログラムの種類による分岐を各所に書きません。
 
 `Hook` は次の項目を持ちます。
@@ -177,6 +181,8 @@ frag にある byte は capture に入りませんが、R8 の `orig_len` には
 XDP の tracing hook では R8 は `data_end - data` で、multi-buffer の frag を数えません。
 cgroup-skb と netfilter では `skb->data` が L3 header を指すため、link type は raw IP です。
 
+### verdict と hook の一致を扱う
+
 `Actions` は exit の出力で verdict ごとの interface 名になります。
 符号付きの verdict は u32 の bit pattern で持つので、`TC_ACT_UNSPEC` は `0xffffffff` です。
 
@@ -187,7 +193,7 @@ cgroup-skb と netfilter では `skb->data` が L3 header を指すため、link
 | cgroup-skb | 0 は `cgroup-skb:SK_DROP`、1 は `cgroup-skb:SK_PASS` です。 |
 | netfilter | 0 は `netfilter:NF_DROP`、1 は `netfilter:NF_ACCEPT` です。 |
 
-`sharedTargetHook` は、全 target が同じ `*Hook` に属することを求めます。
+`sharedTargetHook` は全 target が同じ `*Hook` に属することを求めます。
 `SchedCLS` と `SchedACT` は同じ tc の hook なので混在できます。
 異なる hook が混じると `mixed target hooks` で失敗します。
 target の hook の種類は `attach.Target.EffectiveHookType` が返します。
@@ -201,7 +207,7 @@ target の hook の種類は `attach.Target.EffectiveHookType` が返します�
 static 関数に attach すると、kernel がその関数の prototype を捨て、`args[0]` が scalar として扱われる場合があります。
 この節の仕組みは、その場合に context を `bpf_probe_read_kernel` で読み、読んでいる値が本当に context であることを別に確かめます。
 
-`Probe.staticTarget` は、target の関数について BTF linkage が `btf.StaticFunc` かどうかを調べます。
+`Probe.staticTarget` は target の関数について BTF linkage が `btf.StaticFunc` かどうかを調べます。
 static であれば、`staticNeedsProbeRead` が hook の `PacketPrologue` だけを持つ小さな tracing プログラムを attach せずにロードします。
 verifier の log に `R6 invalid mem access 'scalar'` があれば、直接の読み出しはできないと判定します。
 この判定は kernel のバージョンごとではなく target ごとに行います。
@@ -217,7 +223,7 @@ verifier の log に `R6 invalid mem access 'scalar'` があれば、直接の�
 helper が失敗した呼び出しは `exit` へジャンプし、何も書きません。
 この経路の fexit は戻り値の位置を BTF から決められないため、`stageReturnOffset` が `fexitReturnViaHelper` を返し、`loadSavedReturn` が `bpf_get_func_ret` で戻り値を読みます。
 `staticTCHook` の `OuterVlanTag` は error を返すので、この経路で `--tc-vlan-reinsert` のフィルターは使えません。
-gated capture の出口は、失敗しうる prologue より先に深さを戻して hold を消費します。
+gated capture の出口は失敗しうる prologue より先に深さを戻して hold を消費します。
 `buildGatedExitInsns` の `deferPrologue` がこの順序を選びます。
 
 kernel が prototype を捨てたあとは、`args[0]` の中身を verifier が検査しません。
@@ -227,9 +233,9 @@ kernel が prototype を捨てたあとは、`args[0]` の中身を verifier が
 - `hidesHelperIDs` は、amd64 以外の host で helper の ID が 0 に隠されている dump を拒否します。
 - `ctxflow.CallsRefusal` は、target の関数へのすべての呼び出しが第 1 引数に context を渡すことを確かめ、示せない理由を文字列で返します。
 
-`internal/ctxflow` の `Prove` は、BTF の関数ごとに context の所在を追います。
+`internal/ctxflow` の `Prove` は BTF の関数ごとに context の所在を追います。
 状態は R0 から R9 と、fp-8 から fp-512 までの 8 byte の stack slot ごとに持ちます。
-entry 関数と global 関数は、BTF の context 引数から追い始めます。
+entry 関数と global 関数は BTF の context 引数から追い始めます。
 static 関数は、直接の呼び出し元がすべて証明済みで、呼び出しの時点で context 引数のレジスタに context がある場合だけ証明されます。
 stack 渡しの引数、間接 jump、関数の先頭に届かない call、関数の外へ出る制御があれば、証明を打ち切ります。
 
@@ -259,9 +265,11 @@ tracing プログラムはパケットの memory を scalar として読めな�
 `codegen.Output.Capture.FilterMinPrefix` が 1 から `scratchBufSize` の範囲にあればその値を使い、そうでなければ `scratchBufSize` を使います。
 `--observer-prefetch` は `ObserverPrefetch` を立て、常に `scratchBufSize` を読むようにします。
 
-式の命令列は、R0 に scratch の先頭、R1 に scratch の末尾を受け取り、R2 に結果を置いて `filter_result` label に到達します。
+式の命令列は R0 に scratch の先頭、R1 に scratch の末尾を受け取り、R2 に結果を置いて `filter_result` label に到達します。
 R2 が 0 なら `exit` へジャンプします。
 式が空の stage では `runFilter` は命令を生成せず、どの stage にも式がなければ scratch map も作りません。
+
+### 式のコンパイルと hook ごとの差分
 
 式のコンパイルは `compileFilterWithSlots` が行います。
 DSL では hook の `EntryCaps` か `FexitCaps` を `kunai.Compile` に渡します。
@@ -270,7 +278,7 @@ fexit では `savedReturnFetcher` を `ActionFetcher` に入れるので、式�
 
 fexit の戻り値の位置は `fexitPrototypeOffset` が BTF の prototype から求めます。
 引数は 1 個から 5 個の整数か pointer で、先頭は pointer、戻り値は 32 bit の整数である必要があります。
-位置は、tracing の引数配列の中で、引数の個数に 8 を掛けた offset です。
+位置は tracing の引数配列の中で、引数の個数に 8 を掛けた offset です。
 
 `--tc-vlan-reinsert` は `TCVlanReinsert` を立てます。
 このとき式は wire 上の frame に対してコンパイルされ、`wireFrameCopy` が MAC address のあとに 4 byte の VLAN tag を挟んだコピーを scratch に作ります。
@@ -455,6 +463,8 @@ gated capture は、入口の式と出口の式の両方に一致したパケッ
 `attachTarget` は fexit を先に attach します。
 hold を消費するプログラムがないうちに fentry が hold を書かないようにするためです。
 
+### hold map の構造と fentry、fexit の手順
+
 hold は `ninja_gated_hold` という `PerCPUArray` です。
 entry は `holdSlots` 個です。`holdSlots` は定数 `maxHoldSlots` (10) で初期化する変数で、テストから上限を下げられます。
 index は、その CPU で入れ子になった呼び出しの深さです。
@@ -501,6 +511,8 @@ kernel の中の照合だけに使い、record には書きません。
 
 入口の record と出口の record は、同じ `packet_id` と同じ `action` を持ち、同じ shard に入口、出口の順で入ります。
 `--emit` は `ParseEmit` が `EmitBoth`、`EmitEntry`、`EmitExit` に変換します。
+
+### hold の計数を確認する
 
 hold に関する計数は 4 つあります。
 
@@ -568,6 +580,8 @@ busy bit が立った record で止まり、discard の record は skip し、�
 
 停止するときは、eventfd への書き込みで全 shard を起こします。
 `--no-wakeup`、`--busy-poll`、`--rx-cores` は `--fast-reader` を必要とし、`applyReaderFlags` が検査します。
+
+### CPU の割り当て、時刻、buffer を管理する
 
 reader の CPU は `readerCPUs` と `planReaderCPUs` が決めます。
 
@@ -720,7 +734,7 @@ gopacket による合算は、パケットを `shardMerge` で読み直して `W
 
 - `NgReader` は EPB の option を返さないので、合算したファイルは `epb_packetid` を持ちません。`mergeFiles` は `MultiPoint` を false にします。
 - verdict ごとの layout では、interface を番号ではなく名前で対応させます。shard ごとに追加した interface の番号が異なりうるためです。対応は `ifaceIDByName` が行います。
-- `Actions` が空の exit の合算では、`seedExitLayout` が先頭の shard の interface 表を使います。`bpf-ninja merge --fexit` がこの場合です。
+- `Actions` が空の exit の合算では、`seedExitLayout` が先頭の shard の interface 表を使います。`bpf-ninja merge --fexit` がこれに当たります。
 
 block を保つ合算は、hook layout の `opt_comment` と `epb_packetid` を残します。
 
@@ -793,7 +807,7 @@ BPF プログラムは `emitExportCounter` か `emitCounterInc` で 1 を足し�
 | `CopyFail` | `statCopyFail` | discard のあとの `rb_copy_count` です。gated capture で入口のコピーが失敗していた場合も、ここに数えます。 |
 | `HoldOverwrite`、`HoldUnpaired`、`HoldOverflow`、`HoldResync` | `statHoldOverwrite` ほか | [入口と出口の両方で判定する](#入口と出口の両方で判定する) の表の場面です。 |
 
-`Probe.ExportStats` は、key ごとに全 CPU の値を足します。
+`Probe.ExportStats` は key ごとに全 CPU の値を足します。
 gated capture では、link を外したあとに `residualHolds` の数を `HoldUnpaired` に加えます。
 
 user space の計数は 3 か所にあります。
@@ -808,7 +822,9 @@ user space の計数は 3 か所にあります。
 | `captureControl` | `nullRecords` | `--null-output` で捨てた record の数です。 |
 | `followStats` | `attached`、`held`、`gaps`、`gapMs` | [reload 後のプログラムへ observer を付ける](#reload-後のプログラムへ-observer-を付ける) の処理です。 |
 
-`captureReport` は、これらを次の式で status の行にします。
+### captureReport で status を決める
+
+`captureReport` はこれらを次の式で status の行にします。
 
 - `selected` は `Submitted + ReserveFail + LookupMiss + CopyFail` です。hold の 4 つは含みません。
 - `exported` は `Submitted` です。
@@ -898,7 +914,7 @@ writer の close に失敗した tag は `failed` に入り、合算したファ
 この処理を follow と呼び、付けた observer を follower と呼びます。
 利用者向けの説明は [hook での capture の follow の節](inject-hook-capture.md#reload-後のプログラムを追う) にあります。
 
-follow は、`--no-follow` がなく、`--mode` が 1 つの capture で有効です。
+follow は `--no-follow` がなく、`--mode` が 1 つの capture で有効です。
 `observerRun.follower` が `followManager` を作ります。
 `newFollowManager` は、attach できた target に `Generated` のものがなければ nil を返します。
 開始の基準は `followBoundaryID` が返す program ID で、起動時にいちばん新しかったプログラムの ID です。
@@ -986,8 +1002,8 @@ skip された site には生成 hook の関数がないので、capture はそ�
 2 つ目は gated capture の開始時にあります。
 [internal/program の tailcall_guard.go](../../internal/program/tailcall_guard.go) の `checkGatedTailCallTarget` は、次の 2 つがともに真のとき gated capture を拒否します。
 
-- `kernelHasTailCallAttachBug` が真です。kernel が 7.0 以上で 7.2.6 より前の場合と、release を読み取れない場合です。
-- `performsTailCall` が真です。target の translated instructions に `bpf_tail_call` の呼び出しがある場合です。instructions を読めないときは、`PROG_ARRAY` の map を持つかどうかで判定します。
+- `kernelHasTailCallAttachBug` が真です。kernel が 7.0 以上 7.2.6 未満のとき、または release を読み取れないときに真になります。
+- `performsTailCall` が真です。target の translated instructions に `bpf_tail_call` の呼び出しがあるときに真になります。instructions を読めないときは、`PROG_ARRAY` の map を持つかどうかで判定します。
 
 この範囲の kernel では、tail call を行うプログラムへの 2 本目の fentry または fexit の attach が `EBUSY` で失敗します。そのあと 1 本目の link を正しく外せません。
 gated capture は必ず 2 本を attach するので、attach を試みる前に止めます。

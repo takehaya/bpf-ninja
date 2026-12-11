@@ -183,7 +183,7 @@ It searches with trial loads.
 A trial load carries a verifier log of its own and closes the program it loaded right away.
 The search is a bounded heuristic, not a search for the one site at fault: a kernel may refuse two sites together and accept each alone.
 
-The steps are:
+### Search steps
 
 1. The candidates for dropping are the sites that the refused rewrite hooked. A lookup that the rule selects explicitly with `map` is not a candidate, nor is the dispatch entry. The entry hook is never dropped.
 2. The candidates are ordered as lookups, other map calls, tail calls, and callees with a typed table row. Result-only hooks of helpers and then kernel functions follow. Among result-only hooks, scalar ones come before pointer ones; within each kind, the order is by pc.
@@ -192,7 +192,7 @@ The steps are:
 5. By bisection, the search keeps the longest prefix of the candidates that loads together with the sites kept so far, and drops the next site. It then tries the other sites of that site's hook together, then each alone, and then the kept sites plus the rest. It repeats until no candidate is left.
 6. Finally, `inject-run` loads the last rewrite that a trial accepted, exactly as it was tried: the same sites, instructions and metadata, never a combination that no trial loaded. If the kernel still refuses it, the original program loads, or under `--fail-closed` the load fails with `EPERM`.
 
-Dropped sites and the budget work like this:
+### Dropped sites and the trial budget
 
 - A site is dropped only after a trial in which it was the one site added to sites that loaded. Its reason is `load: refused in this combination (the kept sites plus this one): MESSAGE`, where MESSAGE is the verifier's last message, or the errno when no log was read. The reason says nothing about the site on its own.
 - A trial whose rewrite the transform itself refuses counts as refused. Passing the kernel's limit of 256 functions is an example.
@@ -200,6 +200,8 @@ Dropped sites and the budget work like this:
 - When the budget is used up, the sites not kept by then are dropped with `load: not kept: the budget of 24 trial loads was used up`.
 - A trial that fails for any reason other than the kernel's refusal ends the retry, even when an earlier trial passed. The original program loads, or under `--fail-closed` the load fails with `EPERM`. The load-time checker refusing a trial's rewrite is an example.
 - stderr reports the number of requested sites, the number of kept sites, and each dropped site with its reason. The hooks file lists the dropped sites in `skipped`.
+
+### Handling ENOSPC with the loader's verifier log
 
 When the loader asked for a verifier log and the rewrite failed with `ENOSPC`, the handling changes.
 The kernel may have returned that errno in place of the verifier's refusal.
@@ -326,7 +328,7 @@ Figure [-@fig:inject-ops-segment-preservation] shows how each validated window p
 
 ![How the original program O and the rewritten program T stay aligned across windows to produce the same observation](../figures/svg/regionval-segment-preservation.svg){#fig:inject-ops-segment-preservation width=155mm}
 
-The premise in detail:
+### Call and memory premises
 
 - The original calls no helper that returns code addresses, a call stack, or branch records (`bpf_get_stack`, `bpf_get_stackid`, `bpf_get_task_stack`, `bpf_get_branch_snapshot`, `bpf_get_func_ip`, `bpf_read_branch_records`). It also calls no helper that returns a perf counter (`bpf_perf_event_read`, `bpf_perf_event_read_value`, `bpf_perf_prog_read_value`).
 - The original calls no helper that calls back into, or registers, a subprogram of the same program (`bpf_for_each_map_elem`, `bpf_loop`, `bpf_find_vma`, `bpf_user_ringbuf_drain`, `bpf_timer_set_callback`). It also does not take or release a lock the verifier tracks with `bpf_spin_lock` and `bpf_spin_unlock`.
@@ -344,12 +346,17 @@ The premise in detail:
 - Seven helpers depend on the program's code or on counters only through how they are used: `bpf_probe_read_kernel`, `bpf_probe_read_kernel_str`, `bpf_snprintf`, `bpf_snprintf_btf`, `bpf_trace_printk`, `bpf_trace_vprintk` and `bpf_perf_event_output`. The program does not hand the first six an address of its own code or of the kernel stack. The records it sends with `bpf_perf_event_output`, `bpf_trace_printk` and `bpf_trace_vprintk` are compared without the stacks, counters and time that the consumer adds to them.
 - The program does not observe its stack or task memory through typed task or per-CPU pointers.
 - The program does not store pointers to its own code or stack into a map, the packet or an output record. Such pointers are the address of a subprogram, obtained with `ld_imm64` of a function, and, in a subprogram, the distance from its frame to a caller's frame. The reserved slots change that distance. Both need `CAP_PERFMON`.
+
+### Runtime environment and reviewed kernel functions
+
 - The stack slots the tool reserves lie below every access the original program makes. The stack audit checks this before every rewrite.
 - The same inputs and state include concurrent updates by other programs and by user space, and the random number stream. Time is not part of them: the clock helpers stay callable and may return other values.
 - The verifier treats both programs alike where it rewrites calls, that is, fast-call patterns and hidden arguments.
 - Every kernel function the program calls has been checked against the premise. The checked ones are `bpf_xdp_ct_lookup`, `bpf_skb_ct_lookup`, and `bpf_ct_release` in vmlinux and in the `nf_conntrack` module. A review record matches both the function name and the defining kernel BTF (vmlinux or the module's kernel name passed by the load).
 - That match establishes only the BTF definition, not which code runs. After checking the call against that BTF, the kernel resolves the function's address by global name across vmlinux and loaded modules. The premise therefore also assumes no other loaded module defines a symbol of that name.
 - The XDP receive-metadata functions are not checked, because the verifier substitutes the driver's own function for them, and a driver's function can run other code. `inject-run` does not name the driver.
+
+### Recording loads outside the premise
 
 A load outside the premise appears in two fields of the [hooks file](inject-reference.md#hooks-file), each with its own log line.
 
@@ -365,7 +372,7 @@ A load outside the premise appears in two fields of the [hooks file](inject-refe
 
 ## Limits
 
-These limits apply to the processes and loaders:
+### Processes and loaders
 
 - `inject-run` instruments only the launched process and its threads. [Choose how the target stops on syscalls](#choose-how-the-target-stops-on-syscalls) describes what happens to child processes.
 - It cannot attach to a running process.
@@ -376,7 +383,7 @@ These limits apply to the processes and loaders:
 - It handles only native x86-64 `bpf(2)` calls. Compat and x32 calls pass through without injection.
 - The integration tests use a Go loader built on cilium/ebpf. C and libbpf loaders go through the same syscall path but have no integration test.
 
-These limits apply to the programs that can be rewritten:
+### Programs that can be rewritten
 
 - `inject-run` can rewrite only XDP, tc, cgroup_skb and netfilter programs loaded with BTF and `func_info`. The program types are `SchedCLS` and `SchedACT` for tc, `CGroupSKB` for cgroup_skb, and `Netfilter` for netfilter.
 - A loader without `CAP_BPF` cannot load BTF, so `inject-run` skips its cgroup_skb programs. They load unchanged, or are refused when a rule matches the load and `--fail-closed` is set.
@@ -389,13 +396,13 @@ These limits apply to the programs that can be rewritten:
 - A program with an indirect jump (`BPF_JA|BPF_X`) is not rewritten. Its sites are not observed, and it does not appear in `--lookups-json`.
 - A program that references a `BPF_MAP_TYPE_INSN_ARRAY` map and has no indirect jump fails to load under `inject-run` when a rule matches it or `--lookups-json` discovers it, even when failing open. A successful trial load binds the array, so the loads that follow get `EBUSY`. The loader may report a different final error after retrying.
 
-These limits apply to rules and selectors:
+### Rules and selectors
 
 - A function-name selector uses the BTF that `inject-run` saw the loader load. It may not match when the BTF fd was duplicated, inherited, passed in from outside, or evicted from the 64 MiB cache. In that case, use the kernel program name.
 - A rule's `sites` is bound to one listing fingerprint. When a program is loaded in several builds under one name, narrow it by names, not by sites.
 - Source calls that the compiler merged into one instruction are one site.
 
-These limits apply to where hooks can go:
+### Where hooks can go
 
 - Map calls can be hooked in the entry function and in called subprograms. In a subprogram, its BTF parameter, its callers and the context value it holds must all be proved.
 - Map calls can also be hooked in `bpf_loop` and `bpf_for_each_map_elem` callbacks, when the entry function passes them a pointer into its own frame, at the same offset at every call. Such a callback loads the context from the entry's context slot through that pointer on entry. Its sites report a `ctx_source` such as `callback:r2:fp-104`: the register the callback receives the pointer in, and the pointer's offset in the entry frame.
@@ -405,7 +412,7 @@ These limits apply to where hooks can go:
 - Such a site reports a `ctx_source` such as `pass:r5@120,saved-r1@40`: the register and decoded start index of the site's function and of each function above it. `saved-` marks a function that saves its own parameter.
 - The kernel does not check the context that a generated static hook receives. That context rests on these proofs and the checker.
 
-These limits apply to call hooks:
+### Call hooks
 
 - Some calls are never hooked, and each is listed with its reason. The callees of [Check which names you can use](inject-call-and-capture.md#check-which-names-you-can-use) are excluded because inserted code would change what they report or the verifier treats them specially.
 - A call right before or after another call, and a call at the start of its function, are excluded because the validators could not tell inserted code from the original. A kernel-function call unnamed in kernel or module BTF, and a succeeding tail call that does not return, are excluded too.
@@ -415,7 +422,7 @@ These limits apply to call hooks:
 - The region validator treats a kernel-function call as reading r1 to r5, and the load-time checker does not see kernel-function names. The deny list for kernel functions is enforced by the transformer alone.
 - The rewrite is equivalent to the original program under the premise of [Equivalence claim and its premise](#equivalence-claim-and-its-premise).
 
-This limit applies to packet capture:
+### Packet capture
 
 - In cgroup_skb and netfilter programs the packet starts at the network header, so the `--func` records have no Ethernet header.
 

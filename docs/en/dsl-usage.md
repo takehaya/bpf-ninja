@@ -149,6 +149,8 @@ Values are integer literals (decimal / hexadecimal with `0x` / octal with `0o`),
 
 Every literal supports `==` / `!=`. Ordered comparisons (`<`, `<=`, `>`, `>=`) work with integer literals and with IPv4 / IPv6 / MAC address literals. An address is compared as the unsigned integer read from its bytes on the wire, so `ipv4[src >= 128.0.0.0]` matches addresses with the top bit set. CIDRs support only `==` / `!=`. Address literals in a `where` clause support only `==` / `!=`; write ordered comparisons there with an integer literal such as `int<128>(n)`.
 
+#### Using in and bit slices
+
 `field in [...]` is an OR: it is true if the field matches any of the candidates. Candidates can be integers, ranges `lo..hi`, addresses and CIDRs. Addresses and CIDRs are compared as with `==`, and a CIDR matches by prefix.
 
 ```
@@ -165,6 +167,8 @@ eth/ipv6/srv6[segments[1].addr in [fc00::1, fc00::2]]/tcp
 - On a 48-bit or 128-bit field, an integer is compared as the address with that value. The `5` in `eth[src in [11:22:33:44:55:66, 5]]` or `eth[src == 5]` equals `00:00:00:00:00:05`. Range candidates compare field bytes as a big-endian number, so `eth[src in [0x667788990000..0x66778899ffff]]` matches `66:77:88:99:00:00` through `66:77:88:99:ff:ff`. Range endpoints are integers up to 2^64-1, so on a 128-bit field only addresses with zero upper 64 bits fall in a range.
 - A slice that does not start or end on a byte boundary is read as a number and compared with the address value. `ipv6[dst[92:124] == 10.0.0.1]` compares the 32 bits starting at bit 92 with `10.0.0.1`. A slice of 64 bits or less can be read even across 9 bytes, as in `ipv6[dst[60:124] == 0xa00000]`.
 - A field that does not start on a byte boundary can also be sliced, and option fields work the same way. Write the IPv6 DSCP as `ipv6[traffic_class[0:6] == 46]` or `ipv6[traffic_class[0:6] in [40..47]]`. Write the 15-bit `ingress_port` of the Geneve OVN option as `geneve[ovn.ingress_port == 7]` or `geneve[ovn.ingress_port in [1, 7]]`.
+
+#### Referring to aux headers and options
 
 Aux header fields can also be accessed inside a bracket. The GTP-U opt block is an example.
 

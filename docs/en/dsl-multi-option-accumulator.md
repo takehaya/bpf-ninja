@@ -123,6 +123,8 @@ succeeds. §7 lists them.
 
 The structural limit is about 31, because `emitAccMaskCheck` builds the `(acc & mask) == mask` check after `where` with a 32-bit immediate. Reaching 32 bits or more would require putting the mask in a register.
 
+### Eligibility and plan construction
+
 The accumulator is used when one layer has a length-byte TLV walk and reads two or more distinct options. `accCandidates` counts each alternation member as a layer when deciding this. If two or more such layers exist, the filter is refused with the name and position of each. In the bundled vocabulary only TCP qualifies, so two such layers occur only when tcp appears twice in an alternation.
 
 An alternation takes the first member whose parent dispatch matched and does not try the rest, so the second and later tcp never match. The refusal gives the same explanation as the resolver's warning, `ir.AlternationShadowText`. It lists every member of the same protocol, including a leading tcp that reads only one kind of option, and recommends keeping only one. The `or` in `where` that the warning recommends cannot be used here, because the walk cannot fold terms that read options under an `or`.
@@ -132,6 +134,8 @@ On top of that, every option read in that layer must have the form `<option>.<fi
 The remaining terms of `where` are collected in `accPlan.rest` and emitted after the mask check as an ordinary where condition. These are atoms that read no option, `options.valid` of another layer, and subtrees containing `or` or `not`. Terms on a layer that may be absent get the usual absence guard.
 
 If any of `rest`, a capture condition, or a capture field reads an option of the target layer, a position slot is needed, so no plan is made. The same holds when a bracket predicate reads an option with `!=`, an ordered comparison, `in`, `.exists`, or the like.
+
+### Absent layers and edge cases
 
 A bracket predicate is not evaluated when its layer is absent; this is rule D-003. A mask check after the chain, however, treats the folded conditions as false. When the layer may be absent and `where` has no atom for it, the mask check moves to the done landing right after the walk. `accPlan.inLayer` marks this placement.
 

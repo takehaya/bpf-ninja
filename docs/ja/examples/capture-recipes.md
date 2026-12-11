@@ -49,11 +49,11 @@ sudo bash scripts/test/docs-capture.sh
 
 各キャプチャには時間制限があります。
 終了時や中断時には、スクリプトが実行中の子プロセスを停止し、作成した名前空間と pin を削除します。
-pcap と stderr は、表示された `/tmp/bpf-ninja-docs.*` ディレクトリに残ります。
+pcap と stderr は表示された `/tmp/bpf-ninja-docs.*` ディレクトリに残ります。
 内容を確認した後、このディレクトリだけを手動で削除してください。
 不具合を報告する際は、コミット、`uname -r`、終了時のサマリーも添えてください。
 
-このスクリプトは、小規模な ICMP の取得と出力を確認します。
+このスクリプトは小規模な ICMP の取得と出力を確認します。
 CI でも実行されます。
 より広範囲な回帰試験は `make test-bpf` と `make test-integration` で実行できます。必要な環境については [特権テスト](../../privileged-tests.md) を参照してください。
 

@@ -113,6 +113,18 @@ class TestDocDensity(unittest.TestCase):
             with self.assertRaises(ValueError):
                 density.run(root, strict=True, label="test")
 
+    def test_heavy_leaf_section_and_baai_desu_flagged(self) -> None:
+        paras = "\n\n".join(f"Paragraph {i}." for i in range(1, 9))
+        md_en = f"# Title\n\n## Big section\n\n{paras}\n"
+        vs_en = density.check_text(md_en, "docs/en/sample.md", "en")
+        self.assertEqual([v.kind for v in vs_en], ["section"])
+        self.assertTrue(any("8 paragraphs > 7" in r for r in vs_en[0].reasons))
+
+        md_ja = "# 見出し\n\n- 対象関数が関数ポインターとして使われている場合です。\n"
+        vs_ja = density.check_text(md_ja, "docs/ja/sample.md", "ja")
+        self.assertEqual([v.kind for v in vs_ja], ["item"])
+        self.assertTrue(any("場合です。" in r for r in vs_ja[0].reasons))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ make build
 ./bpf-ninja --help
 ```
 
-`--version` と `-V` は、バージョン、コミット、ビルド日時を表示します。
+`--version` と `-V` はバージョン、コミット、ビルド日時を表示します。
 `--help` と `-h` はフラグの一覧を表示します。`bpf-ninja set create --help` のように、各サブコマンドにも使えます。
 ソースからビルドした場合、バージョンは通常 `dev` になります。
 不具合を報告する際は、`git rev-parse HEAD` のコミットと `uname -r` の出力も添えてください。
@@ -34,7 +34,7 @@ CGO_ENABLED=1 go build -tags enable_libpcap ./cmd/bpf-ninja
 
 ## 配布バイナリをインストールする
 
-GitHub の各リリースには、Linux x86-64 用のアーカイブが 2 つあります。
+GitHub の各リリースには Linux x86-64 用のアーカイブが 2 つあります。
 リリースの `checksums.txt` は両方のアーカイブを対象にしています。
 
 | アーカイブ | 内容 |
@@ -42,7 +42,7 @@ GitHub の各リリースには、Linux x86-64 用のアーカイブが 2 つあ
 | `bpf-ninja_<version>_linux_x86_64.tar.gz` | 既定のビルドです。静的にリンクされており、libpcap は不要です。DSL のフィルタ、pcap-ng の出力、`convert` と `merge` が動作します |
 | `bpf-ninja_<version>_linux_x86_64_enable_libpcap.tar.gz` | 従来の `--cbpf` フィルタ用に libpcap を有効にしたビルドです。実行時に libpcap が必要です |
 
-インストール用のスクリプトは、既定のアーカイブを GitHub Releases からダウンロードし、`bpf-ninja` を `/usr/local/bin` にインストールします。
+インストール用のスクリプトは既定のアーカイブを GitHub Releases からダウンロードし、`bpf-ninja` を `/usr/local/bin` にインストールします。
 このスクリプトには `jq` が必要です。
 `go install` は既定のビルドを作ります。Go が必要ですが、libpcap は不要です。
 配布バイナリを使う場合は Go は不要です。
@@ -85,7 +85,7 @@ CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
 ## 最初のキャプチャ
 
 初めてパケットを取得するときは、使い捨ての Linux VM を使ってください。
-[隔離キャプチャのレシピ](examples/capture-recipes.md)では、namespace と veth を作成してフィルタが期待どおりに一致することと一致しないことを確認します。
+[隔離キャプチャのレシピ](examples/capture-recipes.md)では namespace と veth を作成してフィルタが期待どおりに一致することと一致しないことを確認します。
 既存の対象を観測する手順は[手動試験](handtest.md)にあります。
 試験のために、運用中のインターフェースや既存の XDP を変更しないでください。
 

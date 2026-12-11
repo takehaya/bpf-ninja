@@ -102,6 +102,8 @@ Filterable parameters for classify (id=42):
     q->flags  __u32:3  off 12  size 4  unsigned  (not filterable: bitfield member "flags" is not supported)
 ```
 
+### Read the output
+
 Each member row starts with an expression you can type as it is.
 `off` is the byte offset from the original pointer `q`, not from the parent row.
 `size` is the storage size in bytes of the type in BTF.
@@ -117,6 +119,8 @@ Members of anonymous structs and unions are shown under the names they expose in
 You do not need to add a name for the anonymous part to the expression.
 When the same name refers to several members, each of those rows is marked `ambiguous` and cannot be used as an expression.
 The type and offset of each are still shown, so you can see where the names collide.
+
+### Check the depth and limits
 
 The tree is 3 levels deep by default.
 `q->target.pdr_id` is on the second level; anonymous containers do not count as a level.

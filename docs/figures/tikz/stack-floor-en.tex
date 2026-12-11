@@ -1,0 +1,99 @@
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{fontspec}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\small,
+  text=ink,
+  box/.style={
+    rectangle, draw=blue!75, fill=blue!7, line width=0.7pt,
+    align=center, inner sep=3pt, font=\sffamily\footnotesize
+  },
+  slot/.style={
+    rectangle, draw=teal, fill=teal!12, line width=0.8pt,
+    align=center, inner sep=3pt, font=\sffamily\footnotesize
+  },
+  pad/.style={
+    rectangle, draw=slate, fill=slate!8, dashed, line width=0.7pt,
+    align=center, inner sep=3pt, font=\sffamily\footnotesize, text=slate!90!black
+  },
+  card/.style={
+    rectangle, rounded corners=3.5pt, line width=0.75pt,
+    align=left, inner sep=6pt, anchor=north west
+  },
+  slabel/.style={font=\sffamily\footnotesize\bfseries, anchor=west, text=ink}
+]
+  % Title
+  \node[font=\sffamily\normalsize\bfseries, anchor=west] at (0.2, 8.75)
+    {Stack floor, reserved hook slots, rounding rules, and \texttt{HOOK\_\_siteN}};
+
+  % ------------------------------------------------------------------
+  % Left column: 512 B BPF stack layout
+  % ------------------------------------------------------------------
+  \node[slabel] at (0.2, 8.0) {1. 512 B stack frame of one function};
+
+  \node[box, minimum width=4.3cm, minimum height=2.15cm, anchor=north west] (orig) at (1.1, 7.45)
+    {\textbf{Original function stack}\\{\scriptsize \texttt{[floor .. 0]}}\\[2pt]{\scriptsize Deeper of trial-load verifier}\\{\scriptsize stats and direct \texttt{R10} scan}\\{\scriptsize (rounded down to 8 B)}};
+
+  \node[slot, minimum width=4.3cm, minimum height=1.85cm, anchor=north west] (slots) at (orig.south west)
+    {\textbf{Reserved hook save slots}\\{\scriptsize \texttt{[floor - 8k .. floor)}}\\[2pt]{\scriptsize 1--5 slots (8--40 B) by rule}\\{\scriptsize + optional \texttt{copy\_read\_only} copy}};
+
+  \node[pad, minimum width=4.3cm, minimum height=1.35cm, anchor=north west] (hookf) at (slots.south west)
+    {\textbf{Hook frame / headroom}\\{\scriptsize 32 B rounding: \texttt{-480 .. -512} (32 B)}\\{\scriptsize Linux 6.9+ JIT: 0 B (full \texttt{-512})}};
+
+  % Offset axis labels
+  \node[font=\ttfamily\scriptsize, text=slate, anchor=east] at (1.0, 7.45) {0 (R10)};
+  \node[font=\ttfamily\scriptsize\bfseries, text=teal!90!black, anchor=east] at (1.0, 5.30) {floor};
+  \node[font=\ttfamily\scriptsize, text=slate, anchor=east] at (1.0, 3.45) {-480};
+  \node[font=\ttfamily\scriptsize, text=slate, anchor=east] at (1.0, 2.10) {-512};
+
+  % ------------------------------------------------------------------
+  % Middle column: Rounding comparison
+  % ------------------------------------------------------------------
+  \node[slabel] at (6.0, 8.0) {2. Kernel bounds (example: 3 slots)};
+
+  \node[card, draw=slate, fill=slate!6, minimum width=4.8cm, minimum height=2.45cm, text width=4.4cm]
+    (m1) at (6.0, 7.45) {%
+      {\footnotesize\textbf{32 B rounding (6.1 / interpreter)}}\\[3pt]
+      {\scriptsize $\bullet$ Hook call counts as 32 B}\\
+      {\scriptsize $\bullet$ Slots must fit within \texttt{-480}}\\
+      {\scriptsize $\bullet$ 3 slots (24 B) limit: \texttt{-456}}\\
+      {\scriptsize $\bullet$ Fallback when JIT state is unknown}
+    };
+
+  \node[card, draw=teal, fill=teal!6, minimum width=4.8cm, minimum height=2.45cm, text width=4.4cm]
+    (m2) at (6.0, 4.60) {%
+      {\footnotesize\textbf{Linux 6.9+ JIT (\texttt{bpf\_jit\_enable} 1/2)}}\\[3pt]
+      {\scriptsize $\bullet$ 16 B rounding + 0 B empty hook frame}\\
+      {\scriptsize $\bullet$ Site frame can use all 512 B}\\
+      {\scriptsize $\bullet$ 3 slots (24 B) limit: \texttt{-488}}\\
+      {\scriptsize $\bullet$ 1--5 slots: \texttt{-504 .. -472}}
+    };
+
+  % ------------------------------------------------------------------
+  % Right column: Overflow lookup wrapper HOOK__siteN
+  % ------------------------------------------------------------------
+  \node[slabel] at (11.3, 8.0) {3. Overflow lookup site (6.9+ JIT)};
+
+  \node[card, draw=blue, fill=blue!5, minimum width=5.0cm, minimum height=5.35cm, text width=4.6cm]
+    (r1) at (11.3, 7.45) {%
+      \textbf{Static wrapper \texttt{HOOK\_\_siteN}}\\[4pt]
+      {\scriptsize $\bullet$ Used when the site needs no stack}\\
+      {\scriptsize $\bullet$ Keeps \texttt{ctx}, \texttt{key}, result, \texttt{map} in \texttt{R6..R9}}\\
+      {\scriptsize $\bullet$ Calls helper and hook, returns result}\\
+      {\scriptsize $\bullet$ 0 B stack (unused under 32 B rule)}\\[5pt]
+      \textbf{Constraints}\\[2pt]
+      {\scriptsize $\bullet$ Adds 1 frame to the 8-frame call limit}\\
+      {\scriptsize $\bullet$ Entry still needs 1 slot (\texttt{-504} max)}\\
+      {\scriptsize $\bullet$ Lookup sites only}\\
+      {\scriptsize $\bullet$ \texttt{copy\_read\_only} still needs stack}\\
+      {\scriptsize $\bullet$ Recorded in the site's \texttt{wrapper} field}
+    };
+\end{tikzpicture}
+\end{document}

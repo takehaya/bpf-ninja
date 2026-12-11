@@ -63,7 +63,7 @@ eth/ipv4/tcp where action == XDP_DROP
 
 ## 何にコンパイルされるかを知る
 
-図[-@fig:dsl-compile-overview]は、コンパイルの段階を示します。
+図[-@fig:dsl-compile-overview]はコンパイルの段階を示します。
 
 ![Kunai の式が命令列になるまでの段](../figures/svg/kunai-compile-pipeline.svg){#fig:dsl-compile-overview width=140mm}
 

@@ -1,0 +1,100 @@
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\renewcommand{\kanjifamilydefault}{\gtdefault}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\small,
+  text=ink,
+  box/.style={
+    rectangle, draw=blue!75, fill=blue!7, line width=0.7pt,
+    align=center, inner sep=3pt, font=\sffamily\footnotesize
+  },
+  slot/.style={
+    rectangle, draw=teal, fill=teal!12, line width=0.8pt,
+    align=center, inner sep=3pt, font=\sffamily\footnotesize
+  },
+  pad/.style={
+    rectangle, draw=slate, fill=slate!8, dashed, line width=0.7pt,
+    align=center, inner sep=3pt, font=\sffamily\footnotesize, text=slate!90!black
+  },
+  card/.style={
+    rectangle, rounded corners=3.5pt, line width=0.75pt,
+    align=left, inner sep=6pt, anchor=north west
+  },
+  slabel/.style={font=\sffamily\footnotesize\bfseries, anchor=west, text=ink}
+]
+  % Title
+  \node[font=\sffamily\normalsize\bfseries, anchor=west] at (0.2, 8.75)
+    {スタック下限（stack floor）と退避 slot・丸め規則・\texttt{HOOK\_\_siteN} の関係};
+
+  % ------------------------------------------------------------------
+  % Left column: 512 B BPF stack layout
+  % ------------------------------------------------------------------
+  \node[slabel] at (0.2, 8.0) {1. 1 関数の 512 B スタック配置};
+
+  \node[box, minimum width=4.3cm, minimum height=2.15cm, anchor=north west] (orig) at (1.1, 7.45)
+    {\textbf{元の関数のスタック使用量}\\{\scriptsize \texttt{[floor .. 0]}}\\[2pt]{\scriptsize 試行ロードの verifier 統計と}\\{\scriptsize 直接の \texttt{R10} 命令走査の深い方}\\{\scriptsize （8 B 単位に切り下げ）}};
+
+  \node[slot, minimum width=4.3cm, minimum height=1.85cm, anchor=north west] (slots) at (orig.south west)
+    {\textbf{hook の退避用 slot}\\{\scriptsize \texttt{[floor - 8k .. floor)}}\\[2pt]{\scriptsize ルール別に 1〜5 slot（8〜40 B）}\\{\scriptsize + \texttt{copy\_read\_only} の value コピー}};
+
+  \node[pad, minimum width=4.3cm, minimum height=1.35cm, anchor=north west] (hookf) at (slots.south west)
+    {\textbf{hook 呼び出し分 / 余裕}\\{\scriptsize 32 B 丸め: \texttt{-480 .. -512}（32 B）}\\{\scriptsize Linux 6.9+ JIT: 0 B（\texttt{-512} まで使用可）}};
+
+  % Offset axis labels
+  \node[font=\ttfamily\scriptsize, text=slate, anchor=east] at (1.0, 7.45) {0 (R10)};
+  \node[font=\ttfamily\scriptsize\bfseries, text=teal!90!black, anchor=east] at (1.0, 5.30) {floor};
+  \node[font=\ttfamily\scriptsize, text=slate, anchor=east] at (1.0, 3.45) {-480};
+  \node[font=\ttfamily\scriptsize, text=slate, anchor=east] at (1.0, 2.10) {-512};
+
+  % ------------------------------------------------------------------
+  % Middle column: Rounding comparison
+  % ------------------------------------------------------------------
+  \node[slabel] at (6.0, 8.0) {2. kernel ごとの境界（例: 3 slot）};
+
+  \node[card, draw=slate, fill=slate!6, minimum width=4.8cm, minimum height=2.45cm, text width=4.4cm]
+    (m1) at (6.0, 7.45) {%
+      {\footnotesize\textbf{32 B 丸め（6.1 / interpreter）}}\\[3pt]
+      {\scriptsize • hook 呼び出しを 32 B と数える}\\
+      {\scriptsize • slot は \texttt{-480} 以内に収める}\\
+      {\scriptsize • 3 slot（24 B）の上限は \texttt{-456}}\\
+      {\scriptsize • 状態不明時もこの安全側を使う}
+    };
+
+  \node[card, draw=teal, fill=teal!6, minimum width=4.8cm, minimum height=2.45cm, text width=4.4cm]
+    (m2) at (6.0, 4.60) {%
+      {\footnotesize\textbf{Linux 6.9+ JIT（\texttt{bpf\_jit\_enable} 1/2）}}\\[3pt]
+      {\scriptsize • 16 B 丸め + 空の hook frame 0 B}\\
+      {\scriptsize • site の frame が 512 B すべて使える}\\
+      {\scriptsize • 3 slot（24 B）の上限は \texttt{-488}}\\
+      {\scriptsize • 1〜5 slot で \texttt{-504 .. -472}}
+    };
+
+  % ------------------------------------------------------------------
+  % Right column: Overflow lookup wrapper HOOK__siteN
+  % ------------------------------------------------------------------
+  \node[slabel] at (11.3, 8.0) {3. 収まらない lookup site（6.9+ JIT）};
+
+  \node[card, draw=blue, fill=blue!5, minimum width=5.0cm, minimum height=5.35cm, text width=4.6cm]
+    (r1) at (11.3, 7.45) {%
+      \textbf{static ラッパー \texttt{HOOK\_\_siteN} へ逃がす}\\[4pt]
+      {\scriptsize • site 自身がスタック不要なら拒否しない}\\
+      {\scriptsize • \texttt{ctx}・\texttt{key}・結果・\texttt{map} を \texttt{R6..R9} に保持}\\
+      {\scriptsize • helper と hook を呼び、結果を返す}\\
+      {\scriptsize • スタック消費 0 B（32 B 規則では不使用）}\\[5pt]
+      \textbf{注意点}\\[2pt]
+      {\scriptsize • 呼び出し深さ上限（8 段）に 1 段加算}\\
+      {\scriptsize • \texttt{entry} の退避 slot 1 個は必要（\texttt{-504}）}\\
+      {\scriptsize • 対象は \texttt{lookup} site のみ}\\
+      {\scriptsize • \texttt{copy\_read\_only} は引き続きスタック必須}\\
+      {\scriptsize • 該当 site は \texttt{wrapper} に記録}
+    };
+\end{tikzpicture}
+\end{document}

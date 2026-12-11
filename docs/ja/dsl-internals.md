@@ -1,6 +1,6 @@
 # Kunai コンパイラのパイプラインを読む
 
-このページでは、Kunai のフィルタ式が BPF の命令列になるまでの処理を、`pkg/kunai` のコードに沿って説明します。
+このページでは Kunai のフィルタ式が BPF の命令列になるまでの処理を、`pkg/kunai` のコードに沿って説明します。
 コンパイラを変更する開発者と、その変更をレビューする人が、各段の処理とコードの場所を確認するために使います。
 ホストが渡すものと受け取るものは [host ABI リファレンス](host-abi-reference.md) に、vocab loader と試験の仕組みは [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) にあります。
 式の書き方は [`dsl-usage.md`](dsl-usage.md)、文法は [`dsl-grammar.md`](dsl-grammar.md)、型と意味は [`dsl-types.md`](dsl-types.md)、`.p4` の書き方は [`dsl-vocab-authoring.md`](dsl-vocab-authoring.md) を参照してください。
@@ -38,7 +38,7 @@ nil なら `caps.Lang.Action` のキーから集合を作り、`Action` も nil 
 
 ### 1.2 パッケージの役割を知る
 
-`pkg/kunai` 配下のパッケージは、次の表のとおりに分かれています。
+`pkg/kunai` 配下のパッケージは次の表のとおりに分かれています。
 
 | パッケージ | 主な入口 | 役割 |
 |---|---|---|
@@ -58,7 +58,7 @@ vocab loader の内部、`make p4c-check`、`dsltest` と試験の仕組みは [
 
 ## 2. 字句解析と構文解析を読む
 
-この節では、式を AST にする `lexer` と `parser` の仕組みを説明します。
+この節では式を AST にする `lexer` と `parser` の仕組みを説明します。
 parser はプロトコル名やフィールド名を文字列のまま残し、それが存在するかどうかは resolver が調べます。
 
 ### 2.1 トークンの種類を知る
@@ -75,7 +75,7 @@ parser はプロトコル名やフィールド名を文字列のまま残し、�
 
 キーワードは `keywords` の表で決まり、識別子として読んだ綴りが表にあればその種類になります。
 `absolute` は表に無く、`TokIdent` として読まれます。
-capture 節の parser だけが、続く整数を見て `absolute` を特別に扱います。
+capture 節の parser だけが続く整数を見て `absolute` を特別に扱います。
 
 `TokInt` は 10 進、`0x` の 16 進、`0o` の 8 進のいずれかで、64 ビットに収まらない値はエラーになります。
 `010` のように先頭に 0 を付けた 10 進の数も、`parseUint` がエラーにします。
@@ -84,7 +84,7 @@ capture 節の parser だけが、続く整数を見て `absolute` を特別に�
 
 ### 2.2 2 つの読み取りモードを使い分ける
 
-lexer には、構造を読む `Lexer.Next` と値を読む `Lexer.NextValue` の 2 つのモードがあります。
+lexer には構造を読む `Lexer.Next` と値を読む `Lexer.NextValue` の 2 つのモードがあります。
 `10.0.0.0/8` の `/` や IPv6 の `:` を、層の区切りやビットスライスの区切りと混同しないためです。
 
 `NextValue` は空白、`]`、`,`、`)`、`}` の手前までを 1 つの値として読みます。
@@ -101,7 +101,7 @@ parser は、角括弧の中で比較演算子の右辺を読むときと、`in 
 値を読み終えると、`Next` に戻って次のトークンを読みます。
 
 where 節のネットワークリテラルは、`parseWherePrimary` の中で別の方法で読みます。
-parser は、直前のトークンを読み始めた位置の `Snapshot` を `preCurSnap` に保持しています。
+parser は直前のトークンを読み始めた位置の `Snapshot` を `preCurSnap` に保持しています。
 `tryNetworkLiteral` はこの位置に `Restore` で戻って `NextValue` で読み直し、結果が IPv4、IPv6、MAC、CIDR のいずれかならリテラルとして採用します。
 
 読み直す前に、`Next` はリテラルの先頭の数字を `readInt` で読んでいます。`08:00:27:00:00:01` の `08` のように整数として読めない数字でも、`atNetworkLiteral` がその位置の値をネットワークリテラルと判定すれば、`readInt` はエラーにしません。
@@ -220,7 +220,7 @@ capture 節は `parser/capture.go` が読み、複数書くとすべて `Filter.
 `resolveLayer` は `r.vocab[al.ProtoName]` で `ProtocolSpec` を引き、無ければ `unknown protocol` のエラーにします。
 続けて角括弧の述語を `resolveBracketPredicate` で解決し、親があれば dispatch を選びます。
 
-dispatch は、親の層から子の層へ移るときの検査です。
+dispatch は親の層から子の層へ移るときの検査です。
 `selectDispatch` は子の `SelectDispatchConst(parentName)` を呼び、親の名前を持つ const を探します。
 `SelectDispatchConst` は Field dispatch を NoCheck dispatch より優先します。
 const が無く、子の `IsSelfValidating` が真なら、`DispatchSelfValidating` を合成します。
@@ -246,7 +246,7 @@ alternation の選択肢に `in @set` があると、`resolveAlternation` がエ
 `resolveLayer` は、同じ protocol の中で何番目の層かに `Index` を振ります。
 `@label` が付いていれば、その名前で `labels` に登録します。
 protocol 名と同じ label と、同じ label の重複はエラーです。
-すべての層は、label の有無にかかわらず `autoKey` の `<proto>#<Index>` でも登録されます。
+すべての層は label の有無にかかわらず `autoKey` の `<proto>#<Index>` でも登録されます。
 この表が `Program.LabelTable` になります。
 
 lexer は `#` を受け付けないので、式から `<proto>#<Index>` は書けません。
@@ -281,7 +281,7 @@ path は `.` で区切られた 2 個から 5 個の部分からなり、その�
 `lintArithCondition` は、`Options.StrictArithLint` のときに桁あふれの疑いをエラーにします。
 型のエラーの文面は `resolve/typing_errors.go` に集めてあり、`typing_errors_test.go` が [`dsl-types.md` §8](dsl-types.md#8-型エラー一覧) の一覧と照合します。
 
-parser と resolver は、文法としては正しいものの生成できない形に対して `Unsupported` を立てます。
+parser と resolver は文法としては正しいものの生成できない形に対して `Unsupported` を立てます。
 `has` 述語の文面は `resolveBracketPredicate` が、field の列を取る capture の文面は `resolveCapture` が入れます。
 codegen の `checkUnsupported`、`genPredicate`、`computeCapture` がその文面を `ErrNotImplemented` で包んで返します。
 
@@ -432,7 +432,7 @@ label は `labeler` が `dsl_<prefix>_<n>` の形で付けます。
 4. `emitPredicates` が角括弧の述語を順に生成します。
 5. `emitStaticLayerTail` が、層の位置の保存、`Add R4, hs`、flag で決まる optional field の advance を生成します。
 
-dispatch の命令は、親の層をすでに通り過ぎた位置で親の field を読みます。
+dispatch の命令は親の層をすでに通り過ぎた位置で親の field を読みます。
 R4 は子の層の先頭を指しているので、親の field は `fieldOff - parentHS` の負の offset で読みます。
 親の長さが実行時に決まる場合は、親が保存した layer-entry slot から親の先頭を読みます。
 alternation は、選択肢ごとに自分の dispatch をガードとして置き、外れたら次の選択肢へ進みます。
@@ -491,11 +491,11 @@ parser machine は select の鍵を `parser_select.go` の `stashKeySlots` に�
 これらの offset は算術の slot 0 から 2 と同じ場所ですが、使う時期が重なりません。parser machine は層の命令列の中で動き、算術は where 節に属します。where 節は `genCondition` がすべての層の後に出します。
 
 layer-entry slot は、長さが実行時に決まる層の先頭位置を保持します。
-`emitStaticLayerTail` と parser machine の入口は、その層の先頭の R4 をここに書き込みます。
+`emitStaticLayerTail` と parser machine の入口はその層の先頭の R4 をここに書き込みます。
 次の層の dispatch はここから親の先頭を読み出し、そのあとで自分の先頭を書き込みます。
 読む前に上書きしないよう、`parser_state.go` の `emitState` は dispatch のあとに slot へ書き込みます。
 
-stack plan は、式によって数の変わる slot を `stackPlanTop` から下へ順に詰めます。
+stack plan は式によって数の変わる slot を `stackPlanTop` から下へ順に詰めます。
 `planStack` は次の 5 種類を、この順に置きます。
 
 1. `NeedsRuntimeOffset` の立った層の entry slot です。`LayerPos` ごとに 1 つで、alternation の選択肢は同じ slot を共有します。
@@ -516,7 +516,7 @@ codegen は、verifier が範囲を証明できる形で命令を生成します
 - 順序の比較では `asm.HostTo(asm.BE, ...)` で値を数値に直してから比較します。
 - 負の offset は `foldOffsetIntoScalar` で負でない scalar に畳んでから pointer に足します。定数の負の offset で進めた pointer からの load を verifier が拒否するためです。
 - `boundedScalarLoad` は、pointer の比較の前に scalar を `ScratchBufSize - size` と比較します。scratch が map value のとき、verifier は pointer の比較から scalar の上限を狭めないためです。
-- 動的な添字は、load の直後に `JGE R3, Capacity` で stack の容量と比較します。
+- 動的な添字は load の直後に `JGE R3, Capacity` で stack の容量と比較します。
 - label だけを置く命令には `Mov R3, R3` を使います。bpf_loop の呼び出し後に合流する label では、helper が R3 を上書きするため `Mov R0, R0` を使います。
 - bpf_loop の callback が ctx に書き戻す cursor は mask します。§6.3 で説明します。
 - callback の分岐の数は `assertCallbackComplexity` が数え、`callbackBranchThreshold` を超えるとコンパイルを中止します。
@@ -571,7 +571,7 @@ absent になりうる層の field を読む atom は、層の存在を先に確
 
 ### 5.4 実行時の位置から field を読む
 
-where 節は、層の先頭を `layerAnchorFor` で求めてから field を読みます。
+where 節は層の先頭を `layerAnchorFor` で求めてから field を読みます。
 
 | anchor | 使う場面 | 読み方 |
 |---|---|---|
@@ -588,7 +588,7 @@ slot は parser machine の入口で `emitDynamicAuxSentinelInit` が -1 にし�
 
 ### 5.5 any と all を展開する
 
-`any(...)` と `all(...)` は、aux header の stack の要素ごとに中の条件を評価します。
+`any(...)` と `all(...)` は aux header の stack の要素ごとに中の条件を評価します。
 対象の stack は resolver の `findQuantTarget` が決め、`Condition.QuantTarget` に入ります。
 生成の方法は 2 つあり、`where_auxloop.go` の `useBpfLoopAuxWalk` が条件の形に応じて選びます。
 
@@ -597,12 +597,12 @@ slot は parser machine の入口で `emitDynamicAuxSentinelInit` が -1 にし�
 | 静的な展開 | `genQuantUnroll` | 下の bpf_loop の条件に当てはまらないすべての形です。 |
 | bpf_loop | `genQuantBpfLoop` | stack の容量が `staticAuxCap` の 2 を超え、中の条件が反復の要素の field と network literal の `==` 1 つだけの形です。さらに、その field が byte の境界にあり、要素の数を実行時に読めて、push の数で数える stack ではないことが条件です。 |
 
-静的な展開は、容量の数だけ中の条件を複製し、各回の要素の添字を `rebindIterator` で固定します。
+静的な展開は容量の数だけ中の条件を複製し、各回の要素の添字を `rebindIterator` で固定します。
 要素の数を実行時に読める stack では、各回の前に `emitCountGuard` が添字と要素の数を比較し、範囲外の回を飛ばします。
 push の数で数える stack では、複製の数を `StackPushBound` までに減らします。
 `any` は中の条件が真になった回で成功の label へ跳び、`all` は偽になった回で失敗の label へ跳びます。
 
-bpf_loop の方法は、callback を容量の回数だけ呼びます。
+bpf_loop の方法は callback を容量の回数だけ呼びます。
 ctx の `offset` を結果の flag に使い、main の命令列が 0 にしてから呼びます。
 callback は、`any` では一致した要素で、`all` では一致しない要素で flag を 1 にします。
 呼び出しのあと、`any` は flag が 0 なら、`all` は flag が 0 でなければ失敗の label へ跳びます。
@@ -614,7 +614,7 @@ option の中の stack では、option の位置を main の命令列で確認�
 `truncatedStackGuard` がこの比較を生成します。
 absent になりうる層の stack では、`withQuantLayerGuard` が層の存在を 1 回確認し、無ければ `any` も `all` も偽にします。
 
-次の 2 つの式は、それぞれ bpf_loop と静的な展開になります。
+次の 2 つの式はそれぞれ bpf_loop と静的な展開になります。
 
 ```
 eth/ipv6/srv6/ipv6 where any(srv6.segments.addr == fc00::1)  # compile できる
@@ -684,7 +684,7 @@ CI の各 kernel では、`pkg/kunai/dsltest` の `TestVerifierStats` が処理�
 ### 6.4 parser machine を命令に下ろす
 
 parser block が 1 つの state で primary を取り出して accept するだけではない場合、loader は `vocab.ParseStateMachine` を作ります。
-`parser_state.go` の `genParserMachine` は、state ごとに基本ブロックを生成します。
+`parser_state.go` の `genParserMachine` は state ごとに基本ブロックを生成します。
 
 | 遷移 | 命令 |
 |---|---|
@@ -695,7 +695,7 @@ parser block が 1 つの state で primary を取り出して accept するだ�
 | 自分自身に戻る遷移 | `emitSelfLoop` が bpf_loop の callback に変換します。 |
 | 複数の state を回って戻る loop | `emitMultiStateSelfLoop` が bpf_loop の callback に変換します。 |
 
-入口の state は、次の順に命令を生成します。
+入口の state は次の順に命令を生成します。
 
 1. 親からの dispatch を `emitEntryDispatch` で生成します。
 2. layer-entry slot に R4 を書き込みます。
@@ -707,7 +707,7 @@ parser block が 1 つの state で primary を取り出して accept するだ�
 optional な層では、手順 4 の初期化と write-back slot への 0 の書き込みを dispatch より前に生成します。
 層が無かった経路でも、slot を読む命令が定義済みの値を見るためです。
 
-自分自身に戻る state は、1 回目の反復を main の命令列で state の本体として実行します。
+自分自身に戻る state は 1 回目の反復を main の命令列で state の本体として実行します。
 遷移が自分自身を指すときは loop の入口へ進み、`emitSelfLoop` が残りの反復を callback にして bpf_loop を呼びます。
 反復の上限は protocol の `MAX_DEPTH` で、`bpfLoopChainCap` を超えると `ErrNotImplemented` になります。
 IPv6 の拡張ヘッダや GTP の拡張ヘッダがこの形です。
@@ -789,7 +789,7 @@ entry の state が lookahead の kind で分岐し、各 sibling の state が 
 inline の 1 回目が無いので、反復の上限は `MAX_DEPTH + 1` で、`parserTLVLoopCap` の 64 を超えると `ErrNotImplemented` になります。
 同梱の tcp.p4 の entry は `pc.is_zero()` と lookahead の組で分岐するので、Mechanism 8 の counter の扱いも当てはまります。
 
-callback は、kind で分岐する前に `emitDynamicAuxSlotPrelude` を置きます。
+callback は kind で分岐する前に `emitDynamicAuxSlotPrelude` を置きます。
 この prelude は kind のバイトを読み、読まれる option の kind と一致すれば、その option の dynamic aux slot に現在の cursor を書き込みます。
 slot に書く値が kind のバイトだけで決まるので、verifier はどの case を通ったかと、どの slot を書いたかの組み合わせを反復ごとに追いません。
 2 つ以上の option を等値で比べる形では、prelude の代わりに `emitAccPrelude` が結果のビットを 1 つの slot に集めます。
@@ -828,7 +828,7 @@ eth/ipv4/tcp where tcp.options.MSS.value == 1460  # compile できる
 
 ### 6.6 反復の上限を一覧する
 
-walk と展開の上限は、次の定数で決まります。
+walk と展開の上限は次の定数で決まります。
 
 | 定数 | 値 | 場所 | 意味 |
 |---|---|---|---|
@@ -873,7 +873,7 @@ loader は `MAX_DEPTH` を 64 まで受け付けますが、codegen は使う場
 `ScratchBufSize` の打ち切りは仕様にはない制限で、spec の vector `srv6-past-scratch-window` が既知の差として記録しています。
 利用者向けの説明は [`dsl-usage.md`](dsl-usage.md) にあります。
 
-次の式は、上記の表にある境界の例です。
+次の式は上記の表にある境界の例です。
 
 ```
 eth/ipv4{1,8}/tcp  # compile できる
@@ -898,7 +898,7 @@ eth/ipv4/tcp capture tcp.flags, ipv4.dst  # ErrNotImplemented
 
 ## 8. capture の長さを推定する
 
-この節は、`CaptureInfo` の 2 つの値をコンパイル時に求める方法を説明します。
+この節は `CaptureInfo` の 2 つの値をコンパイル時に求める方法を説明します。
 どちらも `codegen/capture.go` の `computeCapture` が求めます。
 host が値をどう使うかは [host ABI リファレンス](host-abi-reference.md#52-captureinfo-を読む) にあります。
 
@@ -925,13 +925,13 @@ walk が読む option や拡張ヘッダは数えないので、それらを持�
 ### 8.2 FilterMinPrefix を求める
 
 `FilterMinPrefix` は、フィルタが判定のために読むパケットの先頭部分の長さです。
-tracing の host は、この長さだけパケットを scratch にコピーします。
+tracing の host はこの長さだけパケットを scratch にコピーします。
 `inferFilterMinPrefix` が求め、0 は解析を断念したことを意味します。
 
 次の層が 1 つでもあれば 0 を返します。
 
-- `NeedsRuntimeOffset` が立った層、または量化子の付いた層です。
-- parser machine か flag trigger を持つ層です。alternation では選択肢のどれかがこれに当たる場合です。
+- `NeedsRuntimeOffset` が立った層、または量化子の付いた層
+- parser machine か flag trigger を持つ層、または選択肢のどれかがそれに当たる alternation
 
 それ以外の場合は、alternation の最も長い選択肢で数えた全層の header の長さと、`inferMinCapLenFromWhere` が求めた where 節と角括弧の述語が読むフィールドの末尾を比べ、大きいほうを返します。
 `eth/vlan[tci==100]` は 18 byte になり、parser machine を持つ ipv4 を含む `eth/ipv4/tcp` は 0 になります。

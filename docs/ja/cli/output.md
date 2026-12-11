@@ -67,7 +67,7 @@ set の value (tag) を使い、一致した packet を tag ごとのファイ�
 `-w out.pcap` に `--split-by-tag` を追加すると、tag=1 の packet は `out.1.pcap` に、tag=2 は `out.2.pcap` に出力されます。
 ファイル名の拡張子の手前に tag が入ります。
 
-以下は、GTP-U の TEID ごとに tag を分ける例です。
+以下は GTP-U の TEID ごとに tag を分ける例です。
 
 ```bash
 PIN=/sys/fs/bpf/tunnels
@@ -82,7 +82,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 
 ### 取得中と停止後のファイル
 
-- 取得中は、shard と tag の組み合わせごとに `out.cpu0.1.pcap` や `out.cpu1.2.pcap` のような live ファイルが作られます。
+- 取得中は shard と tag の組み合わせごとに `out.cpu0.1.pcap` や `out.cpu1.2.pcap` のような live ファイルが作られます。
 - live ファイルは 1 秒ごとに flush されるため、取得中でも `cp`、tcpdump、Wireshark で読み取れます。
   ただし、周期的な flush は完了の合図ではありません。確定した結果が必要なときは、正常終了または finalize による合算ファイルを待ってください。
 - 正常に終了すると、tag ごとに時刻順で合算して `out.1.pcap` や `out.2.pcap` を作ります。live ファイルも残ります。
@@ -112,7 +112,7 @@ bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
 ### 書き込みに失敗したときの動作を知る
 
 - write、flush、close のいずれかに失敗すると、非ゼロの終了コードで終了します。不完全な shard から合算ファイルを出力して成功扱いにすることはありません。
-- 元の shard は、原因調査やデータ救出のために残されます。
+- 元の shard は原因調査やデータ救出のために残されます。
 - shard が正常で合算ファイルの作成だけに失敗した場合は、capture 停止後に `bpf-ninja merge --base` で合算を再試行できます。`--finalize-on-del` では、合算に失敗しても次の巡回で自動的に再試行します。
 - `merge` は存在しない shard があっても処理を続けますが、既存の shard に破損や切り詰めがある場合はエラーにします。
 - `--finalize-on-del` で write、flush、close に失敗した tag は、再試行しても完了通知や `state=finalized` にはなりません。
@@ -124,7 +124,7 @@ bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
 `--finalize-on-del` を付けると、ある tag の entry がすべての set から削除され、ringbuf の残りを読み終えた時点でその tag の live ファイルを flush して閉じます。
 その後、プロセスを止めずに `out.<tag>.pcap` へ合算します。
 合算時は一時ファイルへ書き出してから rename するため、`out.<tag>.pcap` が現れた時点で完了と分かります。
-呼び出し側は、`set del` の実行、ファイル出現の待機 (inotify や stat)、ファイルの回収という手順で進められます。
+呼び出し側は `set del` の実行、ファイル出現の待機 (inotify や stat)、ファイルの回収という手順で進められます。
 
 ```bash
 sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
@@ -139,7 +139,7 @@ timeout 30s sh -c 'until [ -f out.1.pcap ]; do sleep 0.1; done'
 
 ### 完了の判定
 
-完了の判定は、無通信の経過時間ではなく、BPF 処理と出力処理の完了に基づきます。
+完了の判定は無通信の経過時間ではなく BPF 処理と出力処理の完了に基づきます。
 
 1. 削除を検出した tag を capture 専用の map で停止させます。
 2. kernel の grace period を待ち、実行中の BPF 処理を完了させます。
@@ -161,10 +161,10 @@ timeout 30s sh -c 'until [ -f out.1.pcap ]; do sleep 0.1; done'
 
 ## entry ごとの出力上限 (`set add ... max-bytes=N`)
 
-出力バイト数の上限は、entry（tag）ごとに set map で管理します。
+出力バイト数の上限は entry（tag）ごとに set map で管理します。
 `set add` に `max-bytes=N` を指定すると、その tag の出力（全 shard の合計）が N バイトに達した時点で、その tag への書き込みだけが止まります。
 ほかの tag は取得を続けます。
-新規の entry では、`max-bytes` を省略するか 0 にすると上限なしになります。既存の entry を同じ tag で更新するときに省略すると、現在の上限を維持します。
+新規の entry では `max-bytes` を省略するか 0 にすると上限なしになります。既存の entry を同じ tag で更新するときに省略すると、現在の上限を維持します。
 
 ```bash
 sudo bpf-ninja set add $PIN teid=0x1000 tag=1 max-bytes=104857600
@@ -187,7 +187,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 ### 変更と状態
 
 - 取得中でも `set add` で上書きすれば上限を変更でき、約 1 秒で反映されます。
-  ただし、一度上限に達した tag は、後から上限を引き上げても再開しません。
+  ただし、一度上限に達した tag は後から上限を引き上げても再開しません。
 - 既存の entry を `set add` で更新するとき、`max-bytes=` を省略すると現在の上限が維持されます。上限を解除するには `max-bytes=0` を指定します。
 - tag を変更する更新は新しいジョブとして扱われ、state と上限はその `set add` の指定値で初期化されます。
 - 上限に達した tag の live ファイルは閉じられ、ファイルディスクリプタが解放されます。

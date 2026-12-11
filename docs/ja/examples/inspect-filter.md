@@ -13,10 +13,10 @@ Linux で `make build` を実行したあと、リポジトリのルートで次
 ./bpf-ninja --dump-asm full --dump-hook xdp --mode exit 'eth/ipv4/tcp where action == XDP_DROP'
 ```
 
-- `--dsl-help` は、簡易構文と同梱プロトコルの一覧を表示します。
-  `--dsl-help ipv4` は、1 つのプロトコルについて、フィールド、aux header と option、dispatch 元と dispatch 先のプロトコル、可変長 layout などの注記を表示します。
+- `--dsl-help` は簡易構文と同梱プロトコルの一覧を表示します。
+  `--dsl-help ipv4` は 1 つのプロトコルについて、フィールド、aux header と option、dispatch 元と dispatch 先のプロトコル、可変長 layout などの注記を表示します。
 - `filter` はフィルタ本体の命令を表示します。`full` は、entry と exit では tracing プログラムとして、`--mode xdp` では XDP プログラムとして組み立てた命令を表示します。
-- `--dump-hook` は、対象を探さないオフライン処理で hook (`xdp`、`tc`、`cgroup-skb`、`netfilter`、既定は `xdp`) を指定します。capture mode は `--mode` で `entry`、`exit`、`xdp` から選びます。
+- `--dump-hook` は対象を探さないオフライン処理で hook (`xdp`、`tc`、`cgroup-skb`、`netfilter`、既定は `xdp`) を指定します。capture mode は `--mode` で `entry`、`exit`、`xdp` から選びます。
 - 警告は stderr に出力されます。stdout には命令だけが出力されます。
 
 ## legacy 構文
