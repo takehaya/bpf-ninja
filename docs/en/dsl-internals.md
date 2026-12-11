@@ -103,6 +103,7 @@ After that value, the parser reads the next token with `Next` again.
 The parser reads network literals in the where clause differently, inside `parseWherePrimary`.
 The parser stores in `preCurSnap` a `Snapshot` of the position where it began reading the previous token.
 `tryNetworkLiteral` returns to that position with `Restore`, reads again with `NextValue`, and accepts the result as a literal if it is IPv4, IPv6, MAC or CIDR.
+
 Before that re-read, `Next` has already read the first digits of the literal with `readInt`. Digits that do not form an integer, such as the `08` of `08:00:27:00:00:01`, do not cause an error there when `atNetworkLiteral` finds a network literal at that position.
 Otherwise, the parser goes back, reads again with `Next`, and continues with an integer, `int<128>(n)` or a field path.
 
@@ -250,7 +251,7 @@ This table becomes `Program.LabelTable`.
 
 The lexer does not accept `#`, so an expression cannot use `<proto>#<Index>`.
 `lookupByQualifier` resolves the head of a field path in the where clause.
-If the name is in `labels`, it returns that layer; if it is a protocol name, it returns the layer only when the chain has exactly one layer of that protocol and that layer's quantifier does not repeat.
+If the name is in `labels`, it returns that layer. If it is a protocol name, it returns the layer only when the chain has exactly one layer of that protocol and its quantifier does not repeat.
 If there are two or more, or the layer may repeat, the error tells you to add a label.
 
 ### 3.5 Resolve field references and check types
@@ -272,11 +273,11 @@ The default `<option segment>` is `options`; `@kunai_option_segment` overrides i
 `<NAME>` is lowercased and matched against the out parameters of the parser block.
 
 A `FieldRef` has `Layer`, the primary `Field`, `Aux` for an aux field, and the bit-slice `Slice`.
-An `AuxRef` has the name of the out parameter, the name of the header, the position from the start of the layer, the size, the gating, the bit positions of the fields, the stack index `StackIndex`, and `OwnerOption` for a stack inside an option.
+An `AuxRef` holds the out parameter name, header name, position from the layer start, size, gating, and field bit positions. It also holds `StackIndex` for the stack index and `OwnerOption` for a stack inside an option.
 
 The type checks are in `resolve/typing.go`.
 `checkLiteralWidthShape` checks that a network literal fits the width of the field, and `checkBracketIntFit` checks that an integer value fits that width.
-`checkArithCondition` checks the widths of arithmetic expressions, and `tryDesugarMultiLDXSliceCmp` rewrites a comparison of a slice that is too wide for a single load into an `and` or `or` chain of comparisons, one per load width.
+`checkArithCondition` checks the widths of arithmetic expressions. `tryDesugarMultiLDXSliceCmp` rewrites a comparison of a slice too wide for one load into an `and` or `or` chain of comparisons, one per load width.
 `lintArithCondition` turns suspected overflows into errors when `Options.StrictArithLint` is set.
 The type error messages are collected in `resolve/typing_errors.go`, and `typing_errors_test.go` checks them against the list in [`dsl-types.md` §8](dsl-types.md).
 
@@ -487,7 +488,7 @@ The offsets in the table below are relative to R10, and each slot occupies 8 byt
 `arithStackBase` in `codegen/where.go` describes how the arithmetic slots are used.
 The 128-bit path uses the five slots 0 to 4 as `arith128ReservedSlots`, and `Bool == Bool` stores the value of its left-hand side starting at slot 15 and moving downward.
 A parser machine stashes select keys in `stashKeySlots` in `parser_select.go`, at offsets -56, -64, and -72.
-These offsets are also arithmetic slots 0 to 2, but the two uses do not overlap in time: the parser machines run inside the layer instructions, and the arithmetic belongs to the where clause, which `genCondition` emits after all layers.
+These offsets are also arithmetic slots 0 to 2, but the two uses do not overlap in time. The parser machines run inside the layer instructions, while arithmetic belongs to the where clause that `genCondition` emits after all layers.
 
 The layer-entry slot holds the start of a layer whose length is known only at run time.
 `emitStaticLayerTail` and a parser machine's entry code write R4, which holds the start of that layer, into the slot.
@@ -594,7 +595,7 @@ There are two ways to generate this code, and `useBpfLoopAuxWalk` in `where_auxl
 | Method | Function | Shapes it is chosen for |
 |---|---|---|
 | Static expansion | `genQuantUnroll` | Every shape that does not meet the bpf_loop condition below. |
-| bpf_loop | `genQuantBpfLoop` | The stack capacity exceeds `staticAuxCap`, 2; the inner condition is a single `==` between a field of the iterated element and a network literal; the field is byte-aligned; the number of elements can be read at run time; and the stack is not counted by pushes. |
+| bpf_loop | `genQuantBpfLoop` | The stack capacity exceeds `staticAuxCap`, 2, and the inner condition is a single `==` between an iterated element's field and a network literal. The field is byte-aligned, the element count is readable at run time, and the stack is not counted by pushes. |
 
 Static expansion copies the inner condition once per capacity slot and sets the element index of each copy with `rebindIterator`.
 For a stack whose number of elements can be read at run time, `emitCountGuard` compares the index with that number before each copy and skips any copy out of range.
@@ -605,6 +606,7 @@ The bpf_loop method calls the callback once per capacity slot.
 It uses the ctx `offset` field as the result flag, which the main instructions set to 0 before the call.
 The callback sets the flag to 1 on a matching element for `any`, and on a non-matching element for `all`.
 After the call, `any` jumps to the failure label if the flag is 0, and `all` jumps to it if the flag is not 0.
+
 A capacity above `bpfLoopChainCap`, 32, is `ErrNotImplemented`.
 For a stack inside an option, the main instructions check the option's position; if the option is absent, they leave the flag at 0 and skip the loop.
 
@@ -661,6 +663,7 @@ On entry it reads R3, R4 and R5 from ctx, peeks at the dispatch to itself, and r
 A bounds check or predicate that fails after the dispatch passes is not the end of the chain but a rejection of the packet.
 To reject, the callback writes -1 to `offset` in ctx and then returns 1.
 `JGT R4, ScratchBufSize` in the main instructions is an unsigned comparison, so it treats -1 as a reject.
+
 The first instruction of the callback carries the BTF of `chainCallbackFunc` through `btf.WithFuncMetadata`.
 The host places the callbacks after its own last `Return` and puts `MainFilterFuncBTF` on the first instruction of main.
 
@@ -674,6 +677,7 @@ The function ANDs a copy of the cursor with `callbackCursorMask`, `0x3ff`, then 
 Everywhere the cursor is written back, it has already been checked to be at most `ScratchBufSize`, so the value does not change.
 To the verifier, the ANDed value has no register ID, no constant difference from other registers, and no lower bound.
 States that differ only in the kind of option or the number of iterations therefore merge, and the verifier's work does not grow.
+
 The reasoning behind the decision and the measurements are in [ADR 0003](adr/0003-mask-bpf-loop-cursor.md).
 On every kernel in CI, `TestVerifierStats` in `pkg/kunai/dsltest` tracks the verifier's work.
 
@@ -710,6 +714,7 @@ IPv6 extension headers and GTP extension headers follow this shape.
 
 To repeat a layer with a parser machine, `genStaticMachineChain` lays out one machine per instance.
 An open upper bound is replaced by `MAX_DEPTH` instances, and the limit is `staticMachineChainCap`, 8.
+
 Each instance after the first checks the dispatch to itself from the start position the previous instance left in the layer-entry slot.
 If the check fails, the chain ends, and the slot keeps the value of the last instance that matched.
 Each instance's option walk has its own bpf_loop, so bpf_loop calls are never nested.
@@ -780,6 +785,7 @@ The loader's `validateLayoutExclusivity` does not allow a protocol to use both t
 The entry state branches on the lookahead kind, and each sibling state extracts an option and returns to the entry.
 `vocab.IsMultiStateLoopEntry` finds this shape, and `vocab.MultiStateLoopAbsorbedStates` absorbs the siblings into the callback of the entry.
 `emitMultiStateSelfLoop` calls bpf_loop, and `emitMultiStateCallback` builds the callback.
+
 There is no inline first iteration, so the iteration limit is `MAX_DEPTH + 1`; above `parserTLVLoopCap`, 64, it is `ErrNotImplemented`.
 The entry of the bundled tcp.p4 branches on the pair of `pc.is_zero()` and the lookahead, so the counter handling of Mechanism 8 applies as well.
 
@@ -848,7 +854,7 @@ This section lists the forms that are well typed but that the generator does not
 | Predicates | `has` predicates are not generated. You can write them with bit operations, such as `flags & 0x12 == 0x12`. |
 | Predicates | Bracket predicates that read options found by the walk, or elements of a stack counted by pushes, are not generated where they would be evaluated before the recording. Move them to the where clause to have them evaluated. |
 | Predicates | `in @set` is generated only when the host passes `Lang.SetSlots`. |
-| Options | An expression that reads two or more options of one TLV layer is generated only when every read is an equality `<option>.<field> == <const>` inside brackets or in a top-level `and` of the where clause. At most `accMaxAtoms`, 16, equalities can be folded. |
+| Options | An expression that reads two or more options of one TLV layer is generated only when every read is `<option>.<field> == <const>`. Each read must be inside brackets or in a top-level `and` of the where clause. At most `accMaxAtoms`, 16, equalities can be folded. |
 | where | Arithmetic nests at most `maxArithDepth`, 16 levels. `Bool == Bool` uses one level per nesting, and `Bool == Bool` itself nests at most 11 levels. |
 | where | `in` can be used only inside brackets. In the where clause, write a chain of `or`. |
 | capture | Captures that take a list of fields are not generated. |
@@ -927,7 +933,7 @@ It returns 0 if any layer is one of these kinds:
 - A layer with `NeedsRuntimeOffset` set, or one with a quantifier.
 - A layer with a parser machine or flag triggers. For an alternation, this includes the case where any of its alternatives is one.
 
-Otherwise it returns the larger of two values: the header length across all layers, counting the longest alternative of each alternation, and the end of the fields read by the where clause and the bracket predicates, which `inferMinCapLenFromWhere` computes.
+Otherwise it returns the larger of two values. One is the header length across all layers, counting the longest alternative of each alternation. The other is the end of the fields read by the where clause and bracket predicates, computed by `inferMinCapLenFromWhere`.
 `eth/vlan[tci==100]` gives 18 bytes, and `eth/ipv4/tcp`, which includes ipv4 with its parser machine, gives 0.
 `inferFilterMinPrefix` recovers from a panic during the analysis, returns 0, and writes the reason to standard error.
 

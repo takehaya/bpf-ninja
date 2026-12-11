@@ -95,6 +95,7 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 kernel の barrier には map-in-map の既存の slot を同じ inner map で更新する方法を使います。
 Linux の `maybe_wait_bpf_programs` は map-in-map の更新で RCU の grace period を待ちます。そのため syscall が返った時点で、それ以前に始まっていた BPF の呼び出しは終わっています。
 該当する処理は [Linux の実装](https://github.com/torvalds/linux/blob/v6.1/kernel/bpf/syscall.c#L156-L165) にあります。
+
 この方法は、bpf-ninja がロードする tracing と XDP のプログラムが non-sleepable であることに依存しています。sleepable な observer を追加するときは、先にこの方法を見直す必要があります。
 
 ## コストの比較を再現する

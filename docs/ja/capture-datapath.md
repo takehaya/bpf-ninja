@@ -178,8 +178,14 @@ XDP の tracing hook では R8 は `data_end - data` で、multi-buffer の frag
 cgroup-skb と netfilter では `skb->data` が L3 header を指すため、link type は raw IP です。
 
 `Actions` は exit の出力で verdict ごとの interface 名になります。
-xdp は 0 から 4 を順に `xdp:ABORTED`、`xdp:DROP`、`xdp:PASS`、`xdp:TX`、`xdp:REDIRECT` に、tc は -1 を `tc:TC_ACT_UNSPEC` に、0 から 8 を順に `tc:TC_ACT_OK`、`tc:TC_ACT_RECLASSIFY`、`tc:TC_ACT_SHOT`、`tc:TC_ACT_PIPE`、`tc:TC_ACT_STOLEN`、`tc:TC_ACT_QUEUED`、`tc:TC_ACT_REPEAT`、`tc:TC_ACT_REDIRECT`、`tc:TC_ACT_TRAP` に、cgroup-skb は 0 と 1 を `cgroup-skb:SK_DROP` と `cgroup-skb:SK_PASS` に、netfilter は 0 と 1 を `netfilter:NF_DROP` と `netfilter:NF_ACCEPT` に対応させます。
 符号付きの verdict は u32 の bit pattern で持つので、`TC_ACT_UNSPEC` は `0xffffffff` です。
+
+| hook | verdict の値と interface 名 |
+|---|---|
+| xdp | 0 から 4 は順に `xdp:ABORTED`、`xdp:DROP`、`xdp:PASS`、`xdp:TX`、`xdp:REDIRECT` です。 |
+| tc | -1 は `tc:TC_ACT_UNSPEC` です。0 から 4 は順に `tc:TC_ACT_OK`、`tc:TC_ACT_RECLASSIFY`、`tc:TC_ACT_SHOT`、`tc:TC_ACT_PIPE`、`tc:TC_ACT_STOLEN` です。5 から 8 は順に `tc:TC_ACT_QUEUED`、`tc:TC_ACT_REPEAT`、`tc:TC_ACT_REDIRECT`、`tc:TC_ACT_TRAP` です。 |
+| cgroup-skb | 0 は `cgroup-skb:SK_DROP`、1 は `cgroup-skb:SK_PASS` です。 |
+| netfilter | 0 は `netfilter:NF_DROP`、1 は `netfilter:NF_ACCEPT` です。 |
 
 `sharedTargetHook` は、全 target が同じ `*Hook` に属することを求めます。
 `SchedCLS` と `SchedACT` は同じ tc の hook なので混在できます。
@@ -816,7 +822,7 @@ user space の計数は 3 か所にあります。
 1. 初めは `complete` です。
 2. `limited` が 1 以上なら `limited` にします。
 3. `nullRecords` が 1 以上なら `discarded` にします。
-4. 次のどれかに当たれば `incomplete` にします。計数の読み出しか capture が error を返した場合、`malformed` か `persistence_unconfirmed` が 1 以上の場合、書いた数の合計が `consumed` を超える場合、kernel の失敗と hold の計数のどれかが 1 以上の場合、`Submitted` が `consumed` と一致しない場合です。
+4. 計数の読み出しか capture が error を返した場合、または `malformed` か `persistence_unconfirmed` が 1 以上なら `incomplete` にします。書いた数の合計が `consumed` を超える場合、kernel の失敗と hold の計数のどれかが 1 以上の場合、`Submitted` が `consumed` と一致しない場合も同様です。
 5. follow の `gaps` が 1 以上なら `incomplete` にします。
 
 reader が始まらなかった capture は `captureControl.stats` が nil なので、`transport=unavailable` の行を出します。
@@ -972,6 +978,7 @@ tail call に関する guard は 2 つあり、どちらも capture が attach �
 [pkg/inject の tailcall_guard.go](../../pkg/inject/tailcall_guard.go) の `introducesTailCallReachabilityLoss` は、hook の呼び出しを加えた結果、tail call への到達を示す情報が失われる形になるかを判定します。
 元のプログラムになかったその形を書き換えが作る場合、`lookupTransform.guardTailCallReachability` が kernel の probe を実行します。
 probe が安全を確認できなければ、その形を作る hook site を skip します。
+
 skip された site には生成 hook の関数がないので、capture はそこに attach できません。
 残った site の hook には attach できます。
 実装は [lookup_transform.go](../../pkg/inject/lookup_transform.go) にあり、利用者向けの説明は [troubleshooting](troubleshooting.md) にあります。

@@ -50,7 +50,7 @@ When a generator starts to call a helper that is not on the list, every capture 
 Make these changes together:
 
 1. Add the helper to the `switch` in `checkObserverHelpers`.
-2. Add it to the list at the end of `TestObserverFormsUseAllowedHelpers`. That test builds each observer form (entry, exit, gated entry, gated exit, static exit, recording, and `--arg-echo`), checks each against the allow-list, and fails when none of them emits a listed helper.
+2. Add it to the list at the end of `TestObserverFormsUseAllowedHelpers`. That test builds the entry, exit, gated entry, gated exit, static exit, recording, and `--arg-echo` observer forms and checks each against the allow-list. It fails when none of those forms emits a listed helper.
 3. Add a row to the table on this page.
 
 ## Related pages

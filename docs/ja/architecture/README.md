@@ -21,6 +21,7 @@ inject-run では、loader 自身がロードするプログラムに観測 hook
 `pkg/syscallhook` は loader を ptrace の下で起動し、seccomp filter を使って `bpf(2)` の `BPF_PROG_LOAD` と `BPF_BTF_LOAD` のときだけ止めます。
 rule に一致したプログラムには `pkg/inject` で観測 hook を追加し、loader のプロセス内でロードします。
 `pkg/inject` は、context の証明に `internal/ctxflow` を使います。hook の BTF の decl tag には `internal/hookabi` を、呼び出し先の表には `tools/helpergen` の生成物を使います。
+
 置き換える命令列は、ロードの直前に `pkg/injectcheck` が検査します。
 `--validate-regions` を付けると、Dafny で健全性を証明した core を持つ `tools/regionval` も検査を行います。
 rule に一致しないプログラムはそのままロードされます。
@@ -30,10 +31,13 @@ rule に一致しないプログラムはそのままロードされます。
 capture は開始時に、利用者が指定したプログラムだけに observer を attach します。
 開始後は、inject-run からの通知と program ID の監視によって、同じ種類 (XDP、tc、cgroup-skb、netfilter) で同じ hook を持つ新しいプログラムを追います。
 ただし、別の tracing link があるプログラムには follower を付けません。
+capture 側の動作は [reload 後のプログラムを追う](../inject-hook-capture.md#reload-後のプログラムを追う) にあります。
+
 capture は `/run/bpf-ninja/follow.lock` を attach の終了まで保持し、取得を最大 1 秒待ちます。
 異なる mount namespace ではこの lock を共有しません。
-`internal/follow` の通知を受けた capture が処理を終えるまで、inject-run は全 capture の合計で 1 回のロードにつき最大 1 秒間 loader を止めておくので、loader が新しいプログラムを使う前に observer を attach できます。1 秒を過ぎるとロードは続行し、capture はその attach を遅れとして報告します。
-capture 側の動作は [reload 後のプログラムを追う](../inject-hook-capture.md#reload-後のプログラムを追う) にあります。
+inject-run は、`internal/follow` で通知した capture が処理を終えるまで、全 capture 合計で 1 回のロードにつき最大 1 秒間 loader を止めておく仕組みです。
+これにより、loader が新しいプログラムを使う前に observer を attach できます。
+1 秒を過ぎるとロードは続行し、capture はその attach を遅れとして報告します。
 
 inject-run の内部は、次の 3 つのページで説明します。
 

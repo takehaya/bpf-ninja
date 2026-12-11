@@ -25,7 +25,7 @@
 | `Callbacks` | kunai | ホストが最後の `Return` の後ろに置きます。 |
 
 `Capture`、`Extractions`、`Warnings`、`WireFrame` は命令列ではない値で、ホストがラッパーを組み立てるときに読みます。
-bpf-ninja の tracing 用ラッパーはパケットの先頭を scratch にコピーしてから R0 と R1 を置き、XDP native のラッパーはパケットのメモリをそのまま指します。
+bpf-ninja の tracing 用ラッパーは、パケットの先頭を scratch にコピーしてから R0 と R1 を置きます。XDP native のラッパーはパケットのメモリをそのまま指します。
 
 | 規約 | 内容 | 節 |
 |---|---|---|
@@ -53,7 +53,8 @@ bpf-ninja の tracing 用ラッパーはパケットの先頭を scratch にコ�
 | `Host` | `HostLayout` | resolver と codegen |
 
 ゼロ値の `Capabilities` は、action atom も set も使わず、VLAN タグがパケットのバイト列にあり、Ethernet から始まるパケットを前提にしたフィルタを作ります。
-コンパイラは `Action` と `ReservedLabels` の map を読み、`ActionFetcher` と `SetSlots` の method を呼ぶだけなので、map を変更せず、これらの実装が並行呼び出しに対して安全であれば、1 つの値を複数の goroutine で共有できます。
+コンパイラは `Action` と `ReservedLabels` の map を読み、`ActionFetcher` と `SetSlots` の method を呼ぶだけです。
+そのため、map を変更せず、これらの実装が並行呼び出しに対して安全であれば、1 つの値を複数の goroutine で共有できます。
 
 ### 2.1 LexCaps でラベルを予約する
 

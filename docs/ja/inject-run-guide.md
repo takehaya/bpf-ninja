@@ -361,10 +361,11 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 スキップした site は、理由とともに診断と [hooks file](inject-reference.md#hooks-file-を読む) の `skipped` に載ります。
 スキップするのは次の site です。
 
-- context 引数を持たない関数にある site、呼び出し元が context を渡さない関数にある site、callee-saved レジスタにも整列したスタック slot にも context が残っていない site をスキップします。ただし、その関数まで context を渡せる場合は対象になります。渡せないときは理由の末尾に `; ctx pass:` とその原因が付きます。原因には、関数が static でない、callback として使われている、どの引数レジスタも書き込む前に読んでいる、呼び出し元も context を渡せない、などがあります。
+- context 引数や呼び出し元からの context がない関数の site、または callee-saved レジスタにも整列したスタック slot にも context が残っていない site をスキップします。関数まで context を渡せる場合は対象です。渡せないときは理由の末尾に `; ctx pass:` と原因が付きます。原因は非 static 関数、callback 利用、引数レジスタの全読み込み、呼び出し元が渡せないなどです。
 - スタック下限を得られない関数にある site をスキップします。理由は `stack floor unavailable for this function` です。
 - スタック下限を確かめられていない関数を通して context を渡すことになる site と、context の slot がその下限の下に収まらない site をスキップします。
-- callback の中の site をスキップします。ただし、呼び出し元をたどって context を証明できる callback は対象になります。証明できない例には、timer の callback、ほかの helper や kfunc に渡した callback、static でない callback、entry 以外の関数が渡した callback、直接呼び出しもされる callback があります。`callback_ctx` が NULL である場合、スタック以外を指す場合、entry のスタック下限より下にある場合、呼び出しごとに値が違う場合も証明できません。関数ポインタまたは `callback_ctx` と helper の呼び出しとの間に、atomic 命令、legacy のパケットロード、分岐がある場合も同じです。
+- callback の中の site をスキップします。ただし、呼び出し元をたどって context を証明できる callback は対象になります。timer やほかの helper・kfunc に渡した callback、非 static の callback、entry 以外が渡した callback、直接呼び出しもされる callback は証明できません。
+- `callback_ctx` が NULL である場合、スタック以外を指す場合、entry のスタック下限より下にある場合、呼び出しごとに値が違う場合も callback の context を証明できずスキップします。関数ポインタまたは `callback_ctx` と helper の呼び出しとの間に、atomic 命令、legacy のパケットロード、分岐がある場合も同様です。
 - key または value が読み取り専用のメモリを指す可能性のある callback 内の site をスキップします。これは、callback の外にあって型付きのままにできる site と hook を共有する場合に限ります。
 - `maps` に名前のない map の呼び出しをスキップします。理由は `map not selected by Maps` です。
 - hook のない種類の map の呼び出しをスキップします。
@@ -376,6 +377,7 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 どのルールでも、最初に call hook を外します。
 `auto` はその後、呼び出し元から context を渡される site、callback の中の site、基本の 3 つより下の slot を必要とする site の順に外します。
 最後の種類には、generic hook、update の hook、読み取り専用の value のコピーが当たります。
+
 それでも上限を超えるときは、map の呼び出しの site をすべて外します。
 `dispatch` を使うルールでは、map の呼び出しの site がどれも基本の 3 つより下の slot を必要とするため、その段階で一度にすべて外れます。
 

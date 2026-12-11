@@ -30,10 +30,10 @@ eth/ipv4/tcp where tcp.options.MSS.value == 1460                        # TCP op
 
 すると次の値が返ります。
 
-- main eBPF 命令列。`R2` に accept なら `1`、reject なら `0` を書き込みます。
-- bpf2bpf callback subprogram。固定長 layer に付けた `+`/`*`/`{n,m>4}` の quantifier、parser machine の self-loop、`staticAuxCap` を超える `any`/`all` の walk が `bpf_loop` に変換されるときに内部で使われます。無ければ空です。
-- `CaptureInfo`。各パケットのうち何バイトを perf-buffer / ring-buffer 出力に渡すべきかを示します。
-- `Extractions` と `Warnings`。前者は `field in @set` 述語のためにフィルタが stack slot へ書き出したフィールドの一覧、後者は非致命的なコンパイル時の注意です。
+- main eBPF 命令列は、`R2` に accept なら `1`、reject なら `0` を書き込みます。
+- bpf2bpf callback subprogram は、`bpf_loop` に変換される処理で内部的に使われます。対象は、固定長 layer に付けた `+`/`*`/`{n,m>4}` の quantifier、parser machine の self-loop、`staticAuxCap` を超える `any`/`all` の walk で、無ければ空です。
+- `CaptureInfo` は、各パケットのうち何バイトを perf-buffer / ring-buffer 出力に渡すべきかを示します。
+- `Extractions` と `Warnings` は、それぞれ `field in @set` 述語のためにフィルタが stack slot へ書き出したフィールドの一覧と、非致命的なコンパイル時の注意です。
 
 出力は target-agnostic です。2 つのレジスタで挟まれた連続パケットウィンドウと、少数のワーキングレジスタだけを仮定します。呼び出し側はパケットポインタのロードや scratch buffer へのコピーといったホスト固有の prologue で出力をラップします。正確な ABI は [`codegen/codegen.go`](./codegen/codegen.go) のパッケージ doc を参照してください。
 
@@ -88,13 +88,31 @@ XDP fentry/fexit attach と perf-event capture を含む完全な動作例は、
 
 ## アーキテクチャ
 
-パイプラインは `expr → AST → IR → asm.Instructions` です。AST は手書きの再帰下降パーサが構築します。IR は vocab 解決済みの layer instance を保持し、すべてのフィールド参照を具体的な `*vocab.ProtocolSpec` にバインドします。codegen は IR を [cilium/ebpf](https://github.com/cilium/ebpf) の `asm.Instructions` に変換し、各 layer 境界で verifier-safe な bounds check を生成します。固定長 layer に付けた `+`、`*`、`{n,m>4}` の quantifier と parser machine の self-loop は bpf2bpf subprogram への `bpf_loop` 呼び出しに変換されるため、Linux 5.17 以上が必要です。可変長 layer の繰り返し (`ipv4+`、`ipv6*`) は bpf_loop の chain ではなく `MAX_DEPTH` 個の parser machine に展開しますが、各 machine の option や拡張ヘッダの walk は引き続き bpf_loop を使うので、その部分の 5.17 要件は変わりません。predicate codegen は BPF_END 系の byte-swap を使うため、Linux 6.6 で追加された BSWAP 命令 `0xd7` には依存しません。CI は `vimto` で 6.1 / 6.6 / 6.12 / 6.15 / 6.18 / 7.0 / 7.1 / 7.2 / 7.3-rc4 のテストマトリクスを検証します。quantifier も parser machine の self-loop も含まない chain なら、さらに古い kernel でも動きます。
+パイプラインは `expr → AST → IR → asm.Instructions` です。
+AST は手書きの再帰下降パーサが構築します。
+IR は vocab 解決済みの layer instance を保持し、すべてのフィールド参照を具体的な `*vocab.ProtocolSpec` にバインドします。
+codegen は IR を [cilium/ebpf](https://github.com/cilium/ebpf) の `asm.Instructions` に変換し、各 layer 境界で verifier-safe な bounds check を生成します。
 
-正式な EBNF は [`docs/ja/dsl-grammar.md`](https://github.com/takehaya/bpf-ninja/blob/main/docs/ja/dsl-grammar.md) にあります。コード側のエントリポイントは compile pipeline と ABI を記述した `pkg/kunai/codegen/codegen.go`、P4-16 strict subset パーサの `pkg/kunai/vocab/p4lite/`、および可変長ヘッダ codegen を担う `pkg/kunai/codegen/` の `parser_state.go` / `parser_trail.go` / `parser_select.go` / `parser_loop.go` の 4 ファイルです。4 ファイルへの分割はレビューしやすさのためです。
+固定長 layer の `+`、`*`、`{n,m>4}` の quantifier と parser machine の self-loop は、bpf2bpf subprogram を呼ぶ `bpf_loop` に変換されます。
+そのため Linux 5.17 以上が必要です。
+可変長 layer の繰り返し (`ipv4+`、`ipv6*`) は bpf_loop の chain ではなく `MAX_DEPTH` 個の parser machine に展開します。
+ただし各 machine の option や拡張ヘッダの walk は引き続き bpf_loop を使うため、該当箇所の 5.17 要件は変わりません。
+
+predicate codegen は BPF_END 系の byte-swap を使うため、Linux 6.6 で追加された BSWAP 命令 `0xd7` には依存しません。
+CI は `vimto` で 6.1 / 6.6 / 6.12 / 6.15 / 6.18 / 7.0 / 7.1 / 7.2 / 7.3-rc4 のテストマトリクスを検証します。
+quantifier も parser machine の self-loop も含まない chain なら、さらに古い kernel でも動きます。
+
+正式な EBNF は [`docs/ja/dsl-grammar.md`](https://github.com/takehaya/bpf-ninja/blob/main/docs/ja/dsl-grammar.md) にあります。
+コード側のエントリポイントは、compile pipeline と ABI を記述した `pkg/kunai/codegen/codegen.go` と、P4-16 strict subset パーサの `pkg/kunai/vocab/p4lite/` です。
+可変長ヘッダ codegen は、レビューしやすさのため `pkg/kunai/codegen/` の `parser_state.go`、`parser_trail.go`、`parser_select.go`、`parser_loop.go` の 4 ファイルに分けています。
 
 ## API
 
-public surface は意図的に小さく保っています。公開 API に含めるのは `kunai` のコンパイル関数と help 関数、`codegen` / `lexer` / `resolve` の ABI 型とエラー型、`host/` 以下の adapter パッケージで、一覧は後述のバージョニングと安定性にあります。それ以外の `ast`、`ir`、`parser`、`vocab` などのサブパッケージは export されていますが semi-internal 扱いで、内部の段の型付けや実行時に独自 vocabulary ファイルを与える用途のために公開しており、一般のプログラミングインタフェースとしての利用は想定していません。
+public surface は意図的に小さく保っています。
+公開 API に含めるのは `kunai` のコンパイル関数と help 関数、`codegen` / `lexer` / `resolve` の ABI 型とエラー型、`host/` 以下の adapter パッケージです。
+一覧は後述のバージョニングと安定性にあります。
+それ以外の `ast`、`ir`、`parser`、`vocab` などのサブパッケージは export されていますが semi-internal 扱いです。
+これらは内部の段の型付けや実行時に独自 vocabulary ファイルを与える用途のために公開しており、一般のプログラミングインタフェースとしての利用は想定していません。
 
 ```go
 // kunai
@@ -153,9 +171,25 @@ type CaptureInfo struct {
 }
 ```
 
-`MaxCapLen` は、ホストが ringbuf に確保しパケットからコピーすべき payload バイト数です。非ゼロの値は明示的な `capture` 節に由来します。たとえば `eth/ipv4/tcp` では `capture headers` が 54 B、`capture headers+64` が 118 B、`capture absolute 96` が 96 B です。DSL に `capture` 節が無い場合は 0 のままで、ホストはデフォルト値にフォールバックします。bpf-ninja は `DefaultCapLen = 1500` を使い、1500 byte までのフレームは全体を取得し、それより長いフレームは 1500 byte で切り詰めます。節の省略は `capture all` の糖衣構文です。ringbuf 確保量を絞ってスループットを高めたい場合は、`capture headers` で明示的にオプトインするか、ホスト CLI の `--snaplen` でサイズを小さくします。
+`MaxCapLen` は、ホストが ringbuf に確保しパケットからコピーすべき payload バイト数です。
+非ゼロの値は明示的な `capture` 節に由来します。
+たとえば `eth/ipv4/tcp` では `capture headers` が 54 B、`capture headers+64` が 118 B、`capture absolute 96` が 96 B です。
 
-`FilterMinPrefix` は、コンパイル済みフィルタがパケットから読む最大バイトオフセットです。chain 本来のヘッダ prefix 長と、マージ済み where 節の最右フィールド末尾を合成した値です。bpf-ninja の tracing ホスト (`internal/program/program.go` の `filterScanLen`) はこれを使って per-CPU scratch map への `bpf_probe_read_kernel` の読み取り量を決めるため、`eth/vlan[tci==100]` のようにすべての layer が固定長のフィルタは 18 B だけを読み、保守的な `ScratchBufSize` 分のコピーを避けられます。0 は解析できなかったことを意味し、ホストは scratch 全体の読み取りにフォールバックします。quantifier の付いた layer、実行時に位置が決まる layer、parser machine か flag で決まる optional field を持つ layer があるとき、値は 0 になります。同梱の `ipv4`、`ipv6`、`tcp` は parser machine を持つので、`eth/ipv4/tcp where tcp.dport == 443` の値は 0 です。`FilterMinPrefix` は `MaxCapLen` とは独立しています。scratch 読み取りの最適化は、ユーザーが `capture headers` で ringbuf 側の最適化にオプトインしたかどうかに関わらず常に有効になります。
+DSL に `capture` 節が無い場合は 0 のままで、ホストはデフォルト値にフォールバックします。
+bpf-ninja は `DefaultCapLen = 1500` を使い、1500 byte までのフレームは全体を取得し、それより長いフレームは 1500 byte で切り詰めます。
+節の省略は `capture all` の糖衣構文です。
+ringbuf 確保量を絞ってスループットを高めたい場合は、`capture headers` で明示的にオプトインするか、ホスト CLI の `--snaplen` でサイズを小さくします。
+
+`FilterMinPrefix` は、コンパイル済みフィルタがパケットから読む最大バイトオフセットです。
+chain 本来のヘッダ prefix 長と、マージ済み where 節の最右フィールド末尾を合成した値です。
+bpf-ninja の tracing ホスト (`internal/program/program.go` の `filterScanLen`) は、per-CPU scratch map への `bpf_probe_read_kernel` の読み取り量を決めるのにこの値を使います。
+そのため、`eth/vlan[tci==100]` のようにすべての layer が固定長のフィルタは 18 B だけを読み、保守的な `ScratchBufSize` 分のコピーを避けられます。
+
+0 は解析できなかったことを意味し、ホストは scratch 全体の読み取りにフォールバックします。
+quantifier の付いた layer、実行時に位置が決まる layer、parser machine か flag で決まる optional field を持つ layer があるとき、値は 0 になります。
+同梱の `ipv4`、`ipv6`、`tcp` は parser machine を持つので、`eth/ipv4/tcp where tcp.dport == 443` の値は 0 です。
+`FilterMinPrefix` は `MaxCapLen` とは独立しています。
+scratch 読み取りの最適化は、ユーザーが `capture headers` で ringbuf 側の最適化にオプトインしたかどうかに関わらず常に有効になります。
 
 ホストは `Capabilities` 値を構築して、kunai をそれぞれの BPF attach point に接続します。kunai コアはホスト固有の helper を持たず、標準のアダプタは [`host/`](./host/) 以下のサブパッケージにあります。現在は `host/xdp`、`host/tc`、`host/cgroupskb`、`host/netfilter` の 4 つです。XDP fexit の場合は次のように書きます。
 
@@ -174,11 +208,14 @@ userspace の `BPF_PROG_TEST_RUN` や独自 tracing のような他のホスト�
 
 - lexer / parser のエラーは `*lexer.SyntaxError` です。
 - resolver のエラーは `*resolve.ResolveError` です。`lexer.SyntaxError` のエイリアスで、file / line / col を保持します。
-- codegen のエラーには `codegen.ErrNotImplemented` が含まれます。これは MVP codegen がまだコード生成に対応していない有効な DSL に対するエラーで、バグと区別するには `errors.Is(err, codegen.ErrNotImplemented)` を使います。`codegen.ErrVlanInMetadata` は、VLAN tag を skb metadata に持つ host (tc, cgroup-skb, netfilter) で必須の `vlan` / `qinq` layer を書いたときの型エラーで、`ErrNotImplemented` を wrap しません。
+- codegen のエラーには `codegen.ErrNotImplemented` が含まれます。これは MVP codegen がまだ対応していない有効な DSL に対するエラーで、バグとの区別には `errors.Is(err, codegen.ErrNotImplemented)` を使います。`codegen.ErrVlanInMetadata` は、VLAN tag を skb metadata に持つ host (tc, cgroup-skb, netfilter) で必須の `vlan` / `qinq` layer を書いたときの型エラーです。`ErrNotImplemented` は wrap しません。
 
 ## 同梱 vocabulary
 
-ライブラリは `eth`, `vlan`, `qinq`, `cw`, `mpls`, `ipv4`, `ipv6`, `tcp`, `udp`, `icmp`, `icmp6`, `gre`, `esp`, `vxlan`, `geneve`, `gtp`, `srv6`, `pfcp`, `sctp`, `arp`, `nsh`, `erspan`, `igmp` の 23 プロトコル定義を同梱しています。[`protocols/`](./protocols/) 以下に `.p4` ファイルとして置かれ、ビルド時に `//go:embed` で埋め込まれます。
+ライブラリは 23 のプロトコル定義を同梱しています。
+`eth`, `vlan`, `qinq`, `cw`, `mpls`, `ipv4`, `ipv6`, `tcp`, `udp`, `icmp`, `icmp6`, `gre` が含まれます。
+さらに `esp`, `vxlan`, `geneve`, `gtp`, `srv6`, `pfcp`, `sctp`, `arp`, `nsh`, `erspan`, `igmp` を含みます。
+これらは [`protocols/`](./protocols/) 以下に `.p4` ファイルとして置かれ、ビルド時に `//go:embed` で埋め込まれます。
 
 新しいプロトコルを追加するには、`<name>.p4` を `protocols/` に置き、dispatch 定数の命名規約に従います。命名規約の正規定義は [`pkg/kunai/vocab/loader.go`](./vocab/loader.go) の `classifyConsts` 周辺の正規表現群です。loader は不正な形式の名前を起動時に拒否します。
 
@@ -188,7 +225,14 @@ vocabulary のパース結果は、`pkg/kunai/dslvocab/` の `dslvocab.Bundled()
 
 ## バージョニングと安定性
 
-- public API は次のとおりです。`kunai.Compile`、カスタム vocab を受け入れる `kunai.CompileWithVocab`、bpf-ninja の `--dsl-help` が使う `kunai.SyntaxHelp` / `kunai.ExamplesHelp` / `kunai.WriteProtocolCatalogue` / `kunai.WriteProtocolHelp`、`codegen.Capabilities` とその構成要素 `LexCaps` / `LangCaps` / `HostLayout` / `SetSlotResolver`、`codegen.ActionFetcher`、`codegen.Output` と `CaptureInfo` / `ExtractSlot`、host wrapper 用の `codegen.MainFilterFuncBTF`、位置情報付きエラー型の `codegen.PositionedError`、`host/xdp` / `host/tc` / `host/cgroupskb` / `host/netfilter` の adapter パッケージ、上記のエラー型です。
+public API は次の範囲です。
+
+- `kunai` の関数は、`kunai.Compile` とカスタム vocab 用の `kunai.CompileWithVocab` です。さらに bpf-ninja の `--dsl-help` が使う `kunai.SyntaxHelp`、`kunai.ExamplesHelp`、`kunai.WriteProtocolCatalogue`、`kunai.WriteProtocolHelp` を含みます。
+- `codegen` の型は、`codegen.Capabilities` とその構成要素 (`LexCaps`、`LangCaps`、`HostLayout`、`SetSlotResolver`)、`codegen.ActionFetcher` です。加えて `codegen.Output`、`CaptureInfo`、`ExtractSlot`、`codegen.MainFilterFuncBTF`、`codegen.PositionedError` を含みます。
+- `host/xdp`、`host/tc`、`host/cgroupskb`、`host/netfilter` の各 adapter パッケージと、上述のエラー型も public API です。
+
+安定性の扱いは次のとおりです。
+
 - それ以外の AST node、IR 型、vocab loader 内部、parser 内部、`dslvocab.Bundled` キャッシュは予告なく変わる可能性があります。
 - gopacket ベースのパケットレベルハーネス `pkg/kunai/dsltest` は experimental です。1.0 までは `Runner` API と packet builder を予告なく変更する可能性があるので、下流のテストが依存する場合は tag を固定してください。
 - プロトコル vocabulary は public surface の一部として扱います。新プロトコルの追加は非破壊変更です。リネームや削除は破壊変更です。

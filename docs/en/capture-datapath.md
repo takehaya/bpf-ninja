@@ -1,6 +1,6 @@
 # Follow the capture data path from the kernel hook to the output file
 
-This page walks through the code that runs from the moment a kernel hook selects a packet until that packet is written to an output file, one stage at a time.
+This page walks through the code from the moment a kernel hook selects a packet until it is written to an output file, one stage at a time.
 It is for developers who change the capture path and need to find what each stage does and where its code lives.
 For the user-facing operation, see the [capture guide](cli/capture.md) and the [output guide](cli/output.md); for a map of the whole code base, see the [architecture overview](architecture/README.md).
 
@@ -179,8 +179,14 @@ For an XDP tracing hook, R8 is `data_end - data` and does not count multi-buffer
 In cgroup-skb and netfilter, `skb->data` points at the L3 header, so the link type is raw IP.
 
 At exit, `Actions` gives the interface name of each verdict in the output.
-xdp maps 0 to 4 to `xdp:ABORTED`, `xdp:DROP`, `xdp:PASS`, `xdp:TX` and `xdp:REDIRECT`; tc maps -1 to `tc:TC_ACT_UNSPEC` and 0 to 8 to `tc:TC_ACT_OK`, `tc:TC_ACT_RECLASSIFY`, `tc:TC_ACT_SHOT`, `tc:TC_ACT_PIPE`, `tc:TC_ACT_STOLEN`, `tc:TC_ACT_QUEUED`, `tc:TC_ACT_REPEAT`, `tc:TC_ACT_REDIRECT` and `tc:TC_ACT_TRAP`; cgroup-skb maps 0 and 1 to `cgroup-skb:SK_DROP` and `cgroup-skb:SK_PASS`; and netfilter maps 0 and 1 to `netfilter:NF_DROP` and `netfilter:NF_ACCEPT`.
 Signed verdicts are kept as u32 bit patterns, so `TC_ACT_UNSPEC` is `0xffffffff`.
+
+| Hook | Verdict values and interface names |
+|---|---|
+| xdp | 0 to 4 map to `xdp:ABORTED`, `xdp:DROP`, `xdp:PASS`, `xdp:TX`, and `xdp:REDIRECT`. |
+| tc | -1 maps to `tc:TC_ACT_UNSPEC`. 0 to 4 map to `tc:TC_ACT_OK`, `tc:TC_ACT_RECLASSIFY`, `tc:TC_ACT_SHOT`, `tc:TC_ACT_PIPE`, and `tc:TC_ACT_STOLEN`. 5 to 8 map to `tc:TC_ACT_QUEUED`, `tc:TC_ACT_REPEAT`, `tc:TC_ACT_REDIRECT`, and `tc:TC_ACT_TRAP`. |
+| cgroup-skb | 0 and 1 map to `cgroup-skb:SK_DROP` and `cgroup-skb:SK_PASS`. |
+| netfilter | 0 and 1 map to `netfilter:NF_DROP` and `netfilter:NF_ACCEPT`. |
 
 `sharedTargetHook` requires all targets to belong to the same `*Hook`.
 `SchedCLS` and `SchedACT` belong to the same tc hook, so they can be mixed.
@@ -268,7 +274,8 @@ The function must take 1 to 5 integer or pointer arguments, the first of which i
 The return value sits in the tracing argument array at an offset of 8 times the number of arguments.
 
 `--tc-vlan-reinsert` sets `TCVlanReinsert`.
-The expression is then compiled against the frame as it is on the wire, and `wireFrameCopy` builds a copy in scratch with the 4-byte VLAN tag inserted after the MAC addresses.
+The expression is then compiled against the wire frame.
+`wireFrameCopy` builds a copy in scratch with the 4-byte VLAN tag inserted after the MAC addresses.
 The bytes of the packet that is written out do not change.
 
 With `--mode xdp`, `runFilterDirect` puts R7 in R0 and R8 in R1, and the expression runs directly on packet memory.
@@ -557,7 +564,7 @@ The fast reader's `fastrb.Reader.ReadBatch` processes all records from the consu
 It stops at a record whose busy bit is set, skips discarded records, and writes the consumer position once at the end.
 It waits in one of three ways:
 
-- Normally it waits in `epoll_wait` for at most `shardWaitMs`, 50 ms. The producer wakes it only every quarter of the ring, so fewer records than that are read within this limit.
+- Normally it waits in `epoll_wait` for at most 50 milliseconds, `shardWaitMs`. Because the producer wakes it only every quarter of the ring, fewer records are read within this limit.
 - With `--no-wakeup` the producer never wakes it, so it checks the ring every `shardPollTimeoutMs`, 1 ms.
 - With `--busy-poll` it repeats `ReadBatch` without waiting.
 
@@ -815,7 +822,7 @@ The user-space counters are in three places.
 1. It starts as `complete`.
 2. If `limited` is 1 or more, it becomes `limited`.
 3. If `nullRecords` is 1 or more, it becomes `discarded`.
-4. It becomes `incomplete` in any of these cases: reading the counters or the capture returned an error; `malformed` or `persistence_unconfirmed` is 1 or more; the total written exceeds `consumed`; any of the kernel failure counters or the hold counters is 1 or more; `Submitted` does not equal `consumed`.
+4. It becomes `incomplete` if reading the counters or the capture returned an error, or if `malformed` or `persistence_unconfirmed` is 1 or more. The same applies if the total written exceeds `consumed`, any kernel failure or hold counter is 1 or more, or `Submitted` differs from `consumed`.
 5. If follow `gaps` is 1 or more, it becomes `incomplete`.
 
 For a capture whose reader never started, `captureControl.stats` is nil, and the line says `transport=unavailable`.
@@ -971,6 +978,7 @@ The first is in the rewrite of `inject-run`.
 `introducesTailCallReachabilityLoss` in [tailcall_guard.go in pkg/inject](../../pkg/inject/tailcall_guard.go) decides whether adding a hook call produces a shape that loses the information showing that a tail call is reachable.
 When the rewrite would create that shape and the original program did not have it, `lookupTransform.guardTailCallReachability` runs a kernel probe.
 If the probe cannot confirm that it is safe, the hook sites that create the shape are skipped.
+
 A skipped site has no generated hook function, so a capture cannot attach there.
 A capture can still attach to the hooks of the remaining sites.
 The implementation is in [lookup_transform.go](../../pkg/inject/lookup_transform.go), and the user-facing description is in [Troubleshooting](troubleshooting.md).
@@ -981,7 +989,7 @@ The second is at the start of a gated capture.
 - `kernelHasTailCallAttachBug` is true. This is the case for kernels from 7.0 up to, but not including, 7.2.6, and when the release cannot be read.
 - `performsTailCall` is true. This is the case when the translated instructions of the target contain a call to `bpf_tail_call`. When the instructions cannot be read, it decides by whether the program has a `PROG_ARRAY` map.
 
-On kernels in this range, attaching a second fentry or fexit to a program that does tail calls fails with `EBUSY`, and the first link can no longer be detached correctly afterwards.
+On kernels in this range, attaching a second fentry or fexit to a program that does tail calls fails with `EBUSY`. After that, the first link can no longer be detached correctly.
 A gated capture always attaches two, so it stops before trying.
 A capture with one `--mode` is not subject to this guard.
 

@@ -52,7 +52,7 @@ bpf-ninja inject-run --fail-closed --config rules.json --hooks-json hooks.json -
 ### Exit status and interruption
 
 - The exit status is the target's, or 128 plus the signal number if a signal killed the target. A nonzero status also prints `target exited with status N`.
-- `inject-run` itself exits with status 1 and an `error: ...` line when its configuration is invalid, when it fails, when SIGINT or SIGTERM stops it, or when writing the hooks or lookups file fails even though the target succeeded.
+- `inject-run` exits with status 1 and an `error: ...` line when its configuration is invalid, when it fails, or when SIGINT or SIGTERM stops it. It also does so if writing the hooks or lookups file fails, even when the target succeeded.
 - The target inherits stdin, stdout and stderr. `inject-run` writes its diagnostics to stderr, prefixed with `inject-run:`.
 - An invalid configuration fails before the target starts.
 - A broken ptrace stop sequence, a failed register restore or a failed cleanup of the scratch area is fatal, and `inject-run` kills and reaps the target.
@@ -83,7 +83,7 @@ The checks and the retries print these lines:
 |---|---|
 | `program "P": checker not applicable: REASON; load not validated` | The checker cannot pair this stream. By default the substituted load proceeds without the check. `--fail-closed` returns `EPERM`. With `--validate-regions`, the load ends as it does after a checker rejection |
 | `program "P": injection skipped: checker rejected the transform: ERR; probe was not installed; attempted ...` | The stream could not be read or decoded, or the checker rejected it. By default the original program is loaded instead. `--fail-closed` returns `EPERM` |
-| `program "P": injection skipped: region validator rejected the transform: ERR; probe was not installed; attempted ...` | The region validator did not validate the rewrite, failed or timed out, the checker could not be applied to the rewrite, or the instructions in the tracee changed while they were being validated. ERR names the failed stage, or the window with its rule and reason, or the other cause. The load ends as it does after a checker rejection |
+| `program "P": injection skipped: region validator rejected the transform: ERR; probe was not installed; attempted ...` | The region validator rejected the rewrite, failed, or timed out, the checker could not be applied, or the tracee's instructions changed during validation. ERR names the failed stage, the window with its rule and reason, or the other cause. The load ends as it does after a checker rejection |
 | `program "P": stack depth unavailable: ERR` | The stack audit failed. The load ends as [Fall back or refuse with EPERM](#fall-back-or-refuse-with-eperm) describes |
 | `program "P": ...: verifier jump sequence limit: ...; retrying with lookup misses first` | The verifier refused the rewritten program with `The sequence of N jumps is too complex`. See [Retry at the jump sequence limit](#retry-at-the-jump-sequence-limit) |
 | `program "P": ERR with the loader's verifier log; trying the rewrite with a log of its own` | The kernel answered `ENOSPC` to the rewritten program while it wrote the loader's verifier log, which it also does when only the log does not fit. `inject-run` loads the rewrite once more with a log of its own to tell the two apart |
@@ -123,7 +123,7 @@ Under a rule that names its site with `map`, a load for which the kernel cannot 
 These are the cases:
 
 - The program is offloaded.
-- The trial load of the original program failed with no verdict on the program. That is the case with `ENOSPC`, `EFAULT`, `ENOMEM`, `EAGAIN` or `EBUSY` whatever the log says, with a log that holds only the statistics, and with an empty log and an errno other than `EACCES` or `EINVAL`. The `stack depth unavailable` line then says `trial PROG_LOAD ended without a verdict on the program with ERRNO`.
+- The trial load of the original program failed with no verdict on the program. This applies to `ENOSPC`, `EFAULT`, `ENOMEM`, `EAGAIN`, or `EBUSY` regardless of the log. It also applies to a statistics-only log, or an empty log with an errno other than `EACCES` or `EINVAL`. The `stack depth unavailable` line then says `trial PROG_LOAD ended without a verdict on the program with ERRNO`.
 - The kernel gave no functions for a trial that loaded. The kernel gives no `func_info` to a loader that has neither `CAP_BPF` nor `CAP_SYS_ADMIN`.
 
 Under every other rule, the original program loads in the same cases.
@@ -131,7 +131,7 @@ That covers rules with `auto`, and rules with `calls`, `entry` or `tail_calls` w
 
 Without `--fail-closed`, these loads go through unchanged under every rule, `map` rules included, and the loader sees the kernel's own error and log:
 
-- A program the verifier refuses: the trial's log gives a reason and the errno is not one of the five above, or the log is empty and the errno is `EACCES` or `EINVAL`.
+- A program the verifier refuses. Its trial log gives a reason and the errno is not one of the five above, or the log is empty with `EACCES` or `EINVAL`.
 - A program the stack analysis cannot take.
 - A program with an [indirect jump](#scope-of-the-load-stream-check).
 - A load whose audit failed on the loader's side, because the loader's memory or one of its descriptors could not be read or written. Its `cause` is `stack`. A query that the kernel answers is not such a failure.
@@ -186,7 +186,7 @@ The search is a bounded heuristic, not a search for the one site at fault: a ker
 The steps are:
 
 1. The candidates for dropping are the sites that the refused rewrite hooked. A lookup that the rule selects explicitly with `map` is not a candidate, nor is the dispatch entry. The entry hook is never dropped.
-2. The candidates are ordered as lookups, then the other map calls, tail calls, callees with a typed row in the table, the result-only hooks of helpers, and the result-only hooks of kernel functions. Among result-only hooks, scalar ones come before pointer ones. Within each kind, the order is by pc.
+2. The candidates are ordered as lookups, other map calls, tail calls, and callees with a typed table row. Result-only hooks of helpers and then kernel functions follow. Among result-only hooks, scalar ones come before pointer ones; within each kind, the order is by pc.
 3. First, `inject-run` loads the rewrite without any of the candidates. This is the base. If the kernel refuses the base, the original program loads, or under `--fail-closed` the load fails with `EPERM`.
 4. When the base hooks nothing, the base is the original program itself. That is the case for a rule without `entry` and without a `map` lookup. Such a base is not loaded and does not count against the budget, and the search starts from it.
 5. By bisection, the search keeps the longest prefix of the candidates that loads together with the sites kept so far, and drops the next site. It then tries the other sites of that site's hook together, then each alone, and then the kept sites plus the rest. It repeats until no candidate is left.
@@ -263,10 +263,9 @@ The results are:
 - Only the rewrite sent to the kernel is validated, including after the [jump sequence limit](#retry-at-the-jump-sequence-limit) retry and the [retry with fewer sites](#retry-a-refused-rewrite-with-fewer-sites). Trial loads are not validated.
 - A rewrite to which the checker cannot be applied, that is, one with `callx`, cannot be validated, so it ends as a checker rejection does.
 
-Each validated load costs one validator run.
-The time grows with the number of windows.
-In load-only tests of 20 rewrites of XDP and tc programs with 4 to 9 windows each, a load took a median of 9 to 10 ms and at most 20 ms.
-On saved rewrites with up to 149 windows, the validation itself took at most about 130 ms.
+Each validated load costs one validator run, and the time grows with the number of windows.
+In load-only tests of 20 XDP and tc rewrites (4 to 9 windows each), a load took a median of 9 to 10 milliseconds and at most 20 milliseconds.
+On saved rewrites with up to 149 windows, validation alone took at most about 130 ms.
 
 ## Choose how the target stops on syscalls
 
@@ -315,11 +314,12 @@ In the filter mode it kills the child processes too, including those still runni
 
 ## Equivalence claim and its premise
 
-A rewritten program that the kernel accepts gives the same return value, the same packet effects and the same map effects as the original program, for the same inputs and state.
-The claim assumes that the original program's behavior does not depend on its own compiled code, on counters that inserted instructions advance, on program code that a callee runs or registers, or on time.
+A rewritten program that the kernel accepts gives the same return value, packet effects, and map effects as the original for the same inputs and state.
+This assumes the original program does not depend on its own compiled code or on counters advanced by inserted instructions.
+It also assumes no dependence on code run or registered by a callee, or on time.
 The premise in detail:
 
-- The original calls no helper that returns code addresses, a call stack or branch records to the program (`bpf_get_stack`, `bpf_get_stackid`, `bpf_get_task_stack`, `bpf_get_branch_snapshot`, `bpf_get_func_ip`, `bpf_read_branch_records`), and no helper that returns a perf counter to it (`bpf_perf_event_read`, `bpf_perf_event_read_value`, `bpf_perf_prog_read_value`).
+- The original calls no helper that returns code addresses, a call stack, or branch records (`bpf_get_stack`, `bpf_get_stackid`, `bpf_get_task_stack`, `bpf_get_branch_snapshot`, `bpf_get_func_ip`, `bpf_read_branch_records`). It also calls no helper that returns a perf counter (`bpf_perf_event_read`, `bpf_perf_event_read_value`, `bpf_perf_prog_read_value`).
 - The original calls no helper that calls back into, or registers, a subprogram of the same program (`bpf_for_each_map_elem`, `bpf_loop`, `bpf_find_vma`, `bpf_user_ringbuf_drain`, `bpf_timer_set_callback`). It also does not take or release a lock the verifier tracks with `bpf_spin_lock` and `bpf_spin_unlock`.
 - Helpers that only cause other programs to run, such as `bpf_tail_call` or a sockmap update, and helpers that take and release a lock inside the call, are within the premise.
 - The original calls no kernel function that takes a callback, that is, one with a parameter that points to a function prototype. It also calls none of these kernel functions:
@@ -338,7 +338,8 @@ The premise in detail:
 - The stack slots the tool reserves lie below every access the original program makes. The stack audit checks this before every rewrite.
 - The same inputs and state include concurrent updates by other programs and by user space, and the random number stream. Time is not part of them: the clock helpers stay callable and may return other values.
 - The verifier treats both programs alike where it rewrites calls, that is, fast-call patterns and hidden arguments.
-- Every kernel function the program calls has been checked against the premise. The checked ones are `bpf_xdp_ct_lookup`, `bpf_skb_ct_lookup` and `bpf_ct_release`, in vmlinux and in the `nf_conntrack` module. A review record is keyed by the function's name and by the kernel BTF that defines it: vmlinux, or the module whose BTF the load passes, under the name the kernel gives that module. A call counts as checked only when both match. This establishes which BTF definition the call names, not which code runs: the kernel checks the call against that BTF, then finds the function's address by its global name among vmlinux and the loaded modules. So the premise also assumes that no other loaded module defines a symbol of that name.
+- Every kernel function the program calls has been checked against the premise. The checked ones are `bpf_xdp_ct_lookup`, `bpf_skb_ct_lookup`, and `bpf_ct_release` in vmlinux and in the `nf_conntrack` module. A review record matches both the function name and the defining kernel BTF (vmlinux or the module's kernel name passed by the load).
+- That match establishes only the BTF definition, not which code runs. After checking the call against that BTF, the kernel resolves the function's address by global name across vmlinux and loaded modules. The premise therefore also assumes no other loaded module defines a symbol of that name.
 - The XDP receive-metadata functions are not checked, because the verifier substitutes the driver's own function for them, and a driver's function can run other code. `inject-run` does not name the driver.
 
 A load outside the premise appears in two fields of the [hooks file](inject-reference.md#hooks-file), each with its own log line.
@@ -371,9 +372,9 @@ These limits apply to the programs that can be rewritten:
 - `inject-run` can rewrite only XDP, tc, cgroup_skb and netfilter programs loaded with BTF and `func_info`. The program types are `SchedCLS` and `SchedACT` for tc, `CGroupSKB` for cgroup_skb, and `Netfilter` for netfilter.
 - A loader without `CAP_BPF` cannot load BTF, so `inject-run` skips its cgroup_skb programs. They load unchanged, or are refused when a rule matches the load and `--fail-closed` is set.
 - One rule applies per program.
-- A rewrite needs a load that uses 8-byte `func_info` records and 16-byte `line_info` records, with input buffers of at most 16 MiB each and an attr of at most 4096 bytes.
+- A rewrite needs a load with 8-byte `func_info` records and 16-byte `line_info` records. Input buffers can be at most 16 MiB each, and attr at most 4096 bytes.
 - Loads with kernel-side CO-RE records, map references by fd-array index, tokens, signatures or other unknown extensions are not rewritten.
-- When a rule matches a load that does not meet these conditions, the original program loads, or the load is refused under `--fail-closed`, as with any other load that cannot be rewritten. A load that no rule matches loads unchanged; with `--lookups-json` it is logged as `lookup discovery skipped` and left out of the listing.
+- If a rule matches a load that fails these conditions, the original program loads, or `--fail-closed` refuses it, just like any other unrewritable load. An unmatched load passes unchanged; `--lookups-json` logs it as `lookup discovery skipped` and omits it from the listing.
 - An fd array of module BTF for kernel-function calls passes through unchanged.
 - An offloaded XDP program gets no hooks. Such a load sets `prog_ifindex` without `BPF_F_XDP_DEV_BOUND_ONLY`. Its trial load reports no stack depth, so every site has the reason `stack audit unavailable`. A device-bound program that the host runs is hooked like any other.
 - A program with an indirect jump (`BPF_JA|BPF_X`) is not rewritten. Its sites are not observed, and it does not appear in `--lookups-json`.
@@ -391,13 +392,14 @@ These limits apply to where hooks can go:
 - Map calls can also be hooked in `bpf_loop` and `bpf_for_each_map_elem` callbacks, when the entry function passes them a pointer into its own frame, at the same offset at every call. Such a callback loads the context from the entry's context slot through that pointer on entry. Its sites report a `ctx_source` such as `callback:r2:fp-104`: the register the callback receives the pointer in, and the pointer's offset in the entry frame.
 - A callback site's hook takes untrusted pointers, unless its key, and an update's value, are on the callback's own stack. See [Load on kernels without `arg:untrusted`](inject-observers.md#load-on-kernels-without-arguntrusted).
 - Other callbacks, and sites that cannot be proved, are skipped.
-- A static function that holds no context gets one passed down from the entry. On entry it stores the context into its own context slot. The value it stores is its own proved context parameter, or an argument register. In the second case, the function must never read that register before writing it. Every direct call to the function must first load that register from the caller's context slot, which is the entry's or that of another such function.
+- A static function holding no context gets one passed from the entry and stores it in its own context slot on entry. It stores either its proved context parameter or an argument register. In the latter case, the function must never read that register before writing it. Every direct call must first load that register from the caller's context slot, belonging to the entry or another such function.
 - Such a site reports a `ctx_source` such as `pass:r5@120,saved-r1@40`: the register and decoded start index of the site's function and of each function above it. `saved-` marks a function that saves its own parameter.
 - The kernel does not check the context that a generated static hook receives. That context rests on these proofs and the checker.
 
 These limits apply to call hooks:
 
-- Some calls are never hooked, and each is listed with its reason. The callees of [Check which names you can use](inject-call-and-capture.md#check-which-names-you-can-use) are excluded because inserted code would change what they report or the verifier treats them specially. A call right before or after another call, and a call at the start of its function, are excluded because the validators could not tell inserted code from the original. A kernel-function call that cannot be named through the kernel or module BTF, and a tail call that succeeds, which does not return, are excluded as well.
+- Some calls are never hooked, and each is listed with its reason. The callees of [Check which names you can use](inject-call-and-capture.md#check-which-names-you-can-use) are excluded because inserted code would change what they report or the verifier treats them specially.
+- A call right before or after another call, and a call at the start of its function, are excluded because the validators could not tell inserted code from the original. A kernel-function call unnamed in kernel or module BTF, and a succeeding tail call that does not return, are excluded too.
 - A result-only call hook sees no arguments. Arguments are captured only for the callees with a row in the table.
 - Its pointer result is seen only as NULL or not NULL. When the hook has a `ret_type`, a capture reads the fields its condition names through it. The pointer itself is never recorded.
 - A kernel function's result narrower than 8 bytes fills only the low `ret_size` bytes of `ret`. An 8-byte result compares unsigned.

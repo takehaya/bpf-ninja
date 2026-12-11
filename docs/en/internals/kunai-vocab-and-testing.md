@@ -220,7 +220,7 @@ Each key's meaning is documented in [`dsl-vocab-authoring.md` §8](../dsl-vocab-
 
 `loadStackCounts` finds a stack's element count in one of two ways.
 It calls `readParserParamCounts` to read `@kunai_stack_count`, and otherwise `deriveStackCountsFromCounters` derives the count from the shape of the parser machine.
-The latter looks for a walk that pushes an element and decrements the counter once per element in the same state, then takes the field that sets the counter and the added value as the number of elements.
+The latter looks for a walk that pushes an element and decrements the counter once per element in the same state. It then takes the field that sets the counter and the added value as the number of elements.
 The bundled srv6.p4 gets `last_entry + 1` as its element count this way.
 
 ### 2.7 Check stack capacities
@@ -360,6 +360,7 @@ A vector has a host kind, an expression, a packet, an action, sets, the expected
 
 `specHostCaps` maps the host kinds to `Capabilities`, matching the hosts in `Kunai/Host.lean`.
 For vectors that declare sets, `specSetSlots` assigns the key slots by the same rules as bpf-ninja and checks the keys the filter wrote against the vector's elements.
+
 With root, each vector runs twice: once with kunai's stack filled with 0 and once with -1.
 This catches a filter that reads a slot before writing it, because the two results differ.
 For vectors with only `headers`, `headers+N` or `absolute N`, `checkCaptureBound` also checks that the smaller of `MaxCapLen` and the packet length matches what Lean expects.
@@ -387,7 +388,7 @@ Without root, it returns without doing anything.
 
 - For each filter, it writes the number of processed instructions and the number of states in a `VSTAT` line.
 - At the end, it writes a `VSTAT-BASELINE` line in the same form as a `verifierBaseline` line. To update the baseline, paste this line.
-- If the environment variable `KUNAI_VERIFIER_STRICT` is 1, it fails filters whose processed instruction count exceeds the baseline multiplied by `verifierHeadroom` (1.5), and it also fails kernel and filter combinations without a baseline.
+- If the environment variable `KUNAI_VERIFIER_STRICT` is 1, it fails filters whose processed instruction count exceeds the baseline multiplied by `verifierHeadroom`, 1.5. It also fails kernel and filter combinations without a baseline.
 - Otherwise it records the same results without failing.
 
 `scripts/test/privileged.py` sets `KUNAI_VERIFIER_STRICT=1` when it runs the tests on a kernel image with `--kernel`.

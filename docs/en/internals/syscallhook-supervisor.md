@@ -98,7 +98,8 @@ For the latter, the kernel's result is recorded in `refused` at the exit stop.
 
 The supervisor issues its own syscalls from inside the stopped thread.
 This mechanism is called `remote`.
-The trial load, the BTF load, map info queries and the replacement load are all issued from inside the tracee in this way, because fd numbers mean something only inside the tracee and the load must run with the target's privileges and limits.
+The trial load, the BTF load, map info queries and the replacement load are all issued from inside the tracee in this way.
+This is needed because fd numbers mean something only inside the tracee, and the load must run with the target's privileges and limits.
 
 - `beginRemote` checks that the 2 bytes before the stop address are an x86-64 `SYSCALL` instruction, and blocks every catchable signal. At an entry stop it sets `orig_rax` to -1 to skip the original syscall, and runs to the exit stop.
 - `call` moves `rip` in the saved registers back by 2, sets the syscall number and arguments, and runs through the entry and exit stops. It writes neither to executable memory nor to the target's stack.
@@ -122,8 +123,13 @@ A call with a larger attr, or whose attr cannot be read, is let through without 
 
 1. `loadNames` reads the program name from the attr and the entry function name from the remembered BTF.
 2. `selectRule` selects a rule. When two rules match, the load is not rewritten, with the reason `selector`.
-3. `loadAttrError` checks the attr with `parseProgAttr`. A load without BTF and func_info, a load whose record sizes are not 8 and 16 bytes, a load with unknown extensions, and a load with instructions that reference a map by fd_array index are not rewritten. `checkProgExtensions` refuses the extension fields that hold instruction offsets, such as kernel-side CO-RE records, a token, or a signature over the original instructions. `fd_array` passes through unchanged: the rewrite adds no map or kfunc call, so every index into it keeps its meaning. If a rule matched, the load goes through unchanged, or gets `EPERM` with `--fail-closed`.
+3. `loadAttrError` checks the attr with `parseProgAttr`. If a rule matched an unsupported attr, the load goes through unchanged, or gets `EPERM` with `--fail-closed`.
 4. `beginRemote` skips the original syscall; everything after this runs from inside the tracee.
+
+`parseProgAttr` leaves a load unchanged if it lacks BTF and func_info or if its record sizes are not 8 and 16 bytes.
+It also leaves unchanged loads with unknown extensions or instructions that reference a map by fd_array index.
+`checkProgExtensions` refuses extension fields that hold instruction offsets, such as kernel-side CO-RE records, a token, or a signature over the original instructions.
+`fd_array` passes through unchanged: the rewrite adds no map or kfunc call, so every index into it keeps its meaning.
 
 Without `--lookups-json`, a load that matches no rule goes through untouched.
 
@@ -168,7 +174,7 @@ The probe runs once per run, and later loads reuse its result.
 `rewriteLoad` does the following inside `guard`, which turns a panic into an error:
 
 1. `listing` lists the map calls and call sites and works out their labels and the fingerprint. The rule's `sites` builds `Drop` from this listing; a load whose listing fingerprint differs from the one the `sites` entries were copied from gets no hooks.
-2. `supplyMapTypes` fills in the types of maps without BTF from the `map_btf` ELF file. It changes only the hook metadata, never a live map. It refuses a live map that already has BTF, a map whose type, sizes, or flags differ from the ELF's, and, through `CheckSuppliedMapTypes`, a type that is not data or that contains a special field.
+2. `supplyMapTypes` fills in the types of maps without BTF from the `map_btf` ELF file. It changes only the hook metadata, never a live map. It refuses a live map that already has BTF, or whose type, sizes, or flags differ from the ELF's. Through `CheckSuppliedMapTypes`, it also refuses types that are not data or that contain a special field.
 3. It builds a `LookupRequestRaw` from the rule and sets the floors, the hook form, and `MissFirst`.
 4. `injectcheck.Label` labels the original instructions.
 5. `TransformLookupRawGuarded` rewrites. The tail call probe is also called from here.
@@ -188,7 +194,7 @@ With `--validate-regions` it cannot be validated, so it is treated as a checker 
 2. `substituteLoad` writes the instructions, func_info, and line_info to the scratch memory and builds a copy of the attr that points to them.
 3. `checkSubstituted` reads back from the tracee the range that `insns` and `insn_cnt` in the attr describe, and `checkLoad` decodes it and checks it with `pkg/injectcheck`.
 4. With `--validate-regions`, `validateSubstituted` runs the region validator and, when it finishes, reads the instructions once more. If the bytes changed, the load is refused.
-5. It issues `BPF_PROG_LOAD` with the replacement attr, keeping the loader's command and the common attr that a Linux 7.3 loader passes in the 4th and 5th arguments with the `BPF_COMMON_ATTRS` bit.
+5. It issues `BPF_PROG_LOAD` with the replacement attr. It keeps the loader's command and the common attr passed in the 4th and 5th arguments with the `BPF_COMMON_ATTRS` bit by a Linux 7.3 loader.
 6. `copyOutputFields` copies `log_true_size`, which the kernel wrote, to the loader's attr.
 7. It closes the fd of the rewrite's BTF.
 
@@ -226,7 +232,8 @@ The replacement attr and buffers live in the scratch memory, so the original att
 When the load succeeds, `reportInjection` reads the program ID and tag with `info` and calls `OnInject`.
 The `OnInject` of `inject-run` notifies the capture and then rewrites the hooks file.
 Both run while the loader's thread is still stopped; `finish` resumes the thread afterwards.
-The loader receives the new fd only after this, so the capture can attach its observers, and the hooks file already lists the program, before the loader attaches or runs the program.
+The loader receives the new fd only after this.
+As a result, the capture can attach its observers before the loader attaches or runs the program, and the hooks file already lists the program.
 
 ## Failure kinds and handling
 

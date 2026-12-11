@@ -16,7 +16,8 @@ Each record starts with a `Status:` line. Its value is one of:
 - Rejected: considered but not adopted.
 - Superseded: adopted once, then replaced by a later decision. Note the number of the record that replaced it.
 
-The body describes the change that was considered and why, the numbers that were actually measured and under what conditions, the decision and its reasons, and the trade-offs and other directions that may matter later.
+The body describes the change that was considered, its motivation, and the measured numbers with their conditions.
+It also records the decision, its reasons, the trade-offs, and other directions that may matter later.
 Decide by measurement, not by guesswork.
 
 ## Record measurements
@@ -42,7 +43,7 @@ Numbers follow the order in which records are added; gaps are allowed.
 
 - [0001 Zero-copy flush in the fast reader](./0001-fast-reader-zero-copy-flush.md) (rejected): we tried removing the per-record payload copy, and throughput did not improve.
 - [0002 Optimal core width for split-core capture](./0002-split-core-capture-optimal-width.md) (adopted): moving the readers onto dedicated cores removes contention, and capture peaks at about 1/4 of the cores.
-- [0003 Masking the bpf_loop callback cursor](./0003-mask-bpf-loop-cursor.md) (adopted): from kernel 7.0, `TestSpecVectorsGenerated`, which loads filters with the TCP option walk, took about 4 times as long, so we mask a copy of the cursor and write it back to let the states merge.
+- [0003 Masking the bpf_loop callback cursor](./0003-mask-bpf-loop-cursor.md) (adopted): from kernel 7.0, `TestSpecVectorsGenerated`, which loads filters with the TCP option walk, took about 4 times as long. We mask a copy of the cursor and write it back to let the states merge.
 
 ## Other decision records
 

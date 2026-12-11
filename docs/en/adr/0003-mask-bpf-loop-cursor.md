@@ -6,13 +6,15 @@
 ## Background
 
 On Linux 7.0 and later, loading a filter that reads TCP options became slow.
-In a kernel 6.18 guest, dsltest's `TestSpecVectorsGenerated` took 46 seconds; in 7.0 to 7.3-rc4 guests it took 170 to 200 seconds, and on an Ubuntu 26.04 host it exceeded the 5-minute timeout.
+In a kernel 6.18 guest, dsltest's `TestSpecVectorsGenerated` took 46 seconds, and in 7.0 to 7.3-rc4 guests it took 170 to 200 seconds.
+On an Ubuntu 26.04 host, it exceeded the 5-minute timeout.
 The slowest vector went from about 30 ms to about 340 ms per load.
 Only filters with an option walk slowed down; simple filters loaded in the same time.
 
-The cause is commit f597664454bd (bpf: bpf_scc_visit instance and backedges accumulation for bpf_loop()), which arrived with kernel 7.0.
+The cause is commit `f597664454bd`, `bpf: bpf_scc_visit instance and backedges accumulation for bpf_loop()`, which arrived with kernel 7.0.
 The commit first appeared in v7.0 and is not in 6.19.
 It is a safety fix; its `Fixes:` tag lists 96c6aa4c63af and c9e31900b54c.
+
 Before this commit, the verifier held incomplete precision information for checkpoints inside a bpf_loop callback and could accept unsafe programs.
 From 7.0 on, it treats the callback as a loop and propagates precision along the back edges of the state graph.
 
@@ -62,9 +64,11 @@ To the verifier, the AND result has no register id, no constant-offset relation,
 The written-back slot therefore has the same shape regardless of option kind or iteration, and the states merge.
 `0x1ff` cannot be used: when a packet fills the scratch exactly, the cursor is legitimately 512, and `0x1ff` would wrap it to 0.
 
-The mask applies to a copy taken in R0, not to R3 itself, because at some sites, an instruction that reads the cursor's lower bound follows the write-back.
-For example, the IPv6 extension header walk has a minimum-length check right after the write-back, and the chain callback checks the cursor's lower bound immediately after the write-back, before folding in a negative offset.
+The mask applies to a copy taken in R0, not to R3 itself, because at some sites an instruction that reads the cursor's lower bound follows the write-back.
+For example, the IPv6 extension header walk has a minimum-length check right after the write-back.
+The chain callback also checks the cursor's lower bound immediately after the write-back, before folding in a negative offset.
 Masking R3 directly turns branches that could not be taken statically into live branches, which adds one state per iteration.
+
 On 7.1 and later, the form that masks R3 itself at all 6 sites raised C2 from 7424 to 8364 and C3 from 1394 to 1800.
 On 6.18 it gave the same 8364 and 1800, against 7424 and 1428.
 At all 6 sites, R0 is always overwritten after the write-back and before it is read.
@@ -82,6 +86,7 @@ After the mask, processed is:
 
 The TCP option filters roughly halved on 7.0, and on 7.1 and later they dropped below their original 6.18 values.
 S1's peak_states fell from 6063 to 3290 on 7.0 and from 2257 to 1286 on 7.1 and later.
+
 6.1 and 6.6 do not have commit f597664454bd and barely change: filters that grow do so by at most 3.5%, and on 6.6 S2 fell from 7599 to 3085.
 The spec vectors passed on all 9 kernels of the CI matrix: 6.1, 6.6, 6.12, 6.15, 6.18, 7.0, 7.1, 7.2 and 7.3-rc4.
 
@@ -93,7 +98,7 @@ Removing this mask also eliminates the reduction of about 30 to 34% in C1.
 C3 is a light filter to begin with, and the growth is about a tenth of what C1 saves, so it was accepted.
 
 Another form masks R3 itself before the write-back at 3 of the 6 sites, and writes a masked copy at the other 3. It was not adopted.
-On 6.12 to 6.18 and on 7.1 and later, it gave 0.3 to 1.5% less processed than the copy form on the option filters S1 to S6 and P1 to P3.
+On 6.12 to 6.18 and 7.1+, it cut processed by 0.3 to 1.5% over the copy form on option filters S1 to S6 and P1 to P3.
 C1 to C3 were the same as with the copy form.
 The growth that was measured is that of C2 with the form that masks R3 itself at all 6 sites.
 The copy form was kept at all 6 sites so that no site needs its own argument about what reads R3 after the write-back.
@@ -129,25 +134,29 @@ The values in parentheses are the actual image releases; most tags point to stab
 | P3 | 962 | 1634 | 1262 | 1261 | 1633 | 1562 | 1543 | 1543 | 1543 |
 | C1 | 11112 | 18177 | 16952 | 16951 | 18176 | 19439 | 19439 | 9872 | 9872 |
 
-The TCP option filters grew by a factor of 1.4 to 1.7 from 6.8-rc4 to 6.8, a change attributed to commit e9a8e5a587ca (bpf: check bpf_func_state->callback_depth when pruning states).
+The TCP option filters grew by a factor of 1.4 to 1.7 from 6.8-rc4 to 6.8, attributed to commit `e9a8e5a587ca`, `bpf: check bpf_func_state->callback_depth when pruning states`.
 Both the 6.8-rc4 to 6.8 difference and the 6.7.4 to 6.6.155 difference match the presence or absence of this commit.
+
 The commit fixes a safety bug that merged bpf_loop callback states with states that had a different number of remaining iterations.
 It was backported to 6.6.22 and 6.7.10, so 6.6.155 is close to 6.8, while the earlier 6.7.4 is lower.
 It is a safety fix, so this growth is accepted.
 
-From 6.9 to 6.10, only the TCP option filters grew again, by a factor of 1.5 to 1.7, while the IPv4 option filter P3 and the comparison filter C1 did not change.
-Among the v6.10 commits that changed how the verifier tracks the instructions a callback runs, the candidate whose mechanism fits is 138cc42c05d1 (bpf/verifier: improve XOR and OR range computation).
+From 6.9 to 6.10, only the TCP option filters grew again, by a factor of 1.5 to 1.7. The IPv4 option filter P3 and comparison filter C1 did not change.
+Among v6.10 commits changing callback instruction tracking, the candidate whose mechanism fits is `138cc42c05d1`, `bpf/verifier: improve XOR and OR range computation`.
 From this commit on, XOR with a non-constant register no longer yields an unknown result; the verifier computes the range from the tnum.
-At the start of the callback, the cursor is XORed twice with a 1-byte salt to erase its range history, but a 1-byte salt leaves the verifier's knowledge of bit 8 and above intact.
+At callback entry, the cursor is XORed twice with a 1-byte salt to erase its range history, leaving knowledge of bit 8 and above intact.
+
 So the salt and bound check were both set to 8 bytes, and the filters were measured.
 P2 fell back from 2543 to 1572 on 6.12, about the same as on 6.9.
 P1 and S6, which read a single option kind, grew by a factor of about 1.7 on 6.12 and shrank on 6.15 and later.
 S1 to S5, which read several options, grew by a factor of about 1.6 from 6.12 to 6.18 and about 1.5 on 7.1 and later.
 S1 fell only on 7.0, from 27916 to 23705.
+
 The filters that grew are heavier than those that shrank, so the change was not adopted.
 No bisect was done, so 138cc42c05d1 is not established as the cause.
 
-C1 roughly halved from 6.10 to 6.11; this is attributed to 98d7ca374ba4 (bpf: Track delta between "linked" registers), which tracks constant offsets between linked registers, but the attribution has not been confirmed.
+C1 roughly halved from 6.10 to 6.11.
+This is attributed to `98d7ca374ba4`, `bpf: Track delta between "linked" registers`, which tracks constant offsets between linked registers, though not yet confirmed.
 
 To measure an intermediate kernel in CI, add its tag to the bpf_load_test matrix, then run `vimto -sudo -kernel :TAG -- go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest` without `KUNAI_VERIFIER_STRICT` instead of `privileged.py`.
 `privileged.py --kernel` accepts only known kernels and fails any kernel without a baseline.
@@ -164,9 +173,10 @@ Each was confirmed present, but no bisect was done.
 - f1606dd0ac49, b254c6d816e5: prune statically dead branches
 
 On 2026-10-08, a patch that fixes the pruning regression in bpf_loop callbacks was posted upstream.
-Its subject is bpf: Fix state pruning regression in bpf_loop() callbacks, and it is #14273 in kernel-patches/bpf and series 1181930 in patchwork.
+Its subject is `bpf: Fix state pruning regression in bpf_loop() callbacks`, and it is #14273 in kernel-patches/bpf and series 1181930 in patchwork.
 The patch lists f597664454bd in Fixes and removes the code in `clean_live_states()` that skips states whose read marks are not complete.
 The patch description says it fixes a bug where callback states waiting for an SCC back edge do not clean dead stack slots, so pruning stops working.
+
 The commit in Fixes, f597664454bd, landed in 7.0, so the patch cannot explain the growth on 6.x.
 As of 2026-10-16, it is not in torvalds/linux.
 On a kernel with this patch, we will measure the effect of the mask again.

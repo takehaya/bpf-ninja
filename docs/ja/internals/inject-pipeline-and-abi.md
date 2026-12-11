@@ -139,7 +139,7 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も、同じ処�
 
 `Reason` が空でない site は、hook を付けられない理由を持ちます。
 `Generic` は、`Reason` を持っていても `auto` が generic hook に送る site を示します。
-`r1` が同じ block の直接の map 参照でない呼び出し、map-in-map の lookup、XSK map と sockmap と sockhash の lookup、sockmap と sockhash の update と delete がこれに当たります。
+`r1` が同じ block の直接の map 参照でない呼び出しと、map-in-map の lookup がこれに当たります。ほかに、XSK map、sockmap、sockhash の lookup と、sockmap、sockhash の update と delete も含まれます。
 
 ### helper と kernel 関数の呼び出しを列挙する
 
@@ -222,6 +222,7 @@ group の hook 名は `HookName` そのものになり、miss を観測すると
 `selectCalls` は、`Calls` の呼び出し先ごとに `PREFIX_<name>` の group を作ります。
 site は 1 つずつ扱い、hook を付けられない site はほかの site に影響せずに skip になります。
 呼び出し先の表の行が引数を持つときは、`fitCallArg` が引数の大きさと型を決めます。
+
 大きさを register で渡す呼び出し先では、すべての site が同じ block 内で設定された同じ定数を渡すときだけ、hook が `arg` を受け取ります。
 大きさを register で渡さない kernel 関数では、prototype の引数の型から大きさを取ります。
 大きさが決まらないときは結果だけを受け取る hook になり、理由が `ArgReason` に入ります。
@@ -341,7 +342,8 @@ verifier は global 関数の memory 引数を、`const` の pointer でも書�
 | static | static、prototype は元の形 | `r0 = 0` と `exit` だけです | `StaticUntrusted` のとき、untrusted になる hook の代わりに使います |
 
 typed の lookup hook が受け取れる map は、`checkLookupMap` が決めます。
-map は hash、array、per-CPU hash、per-CPU array、LRU hash、LRU per-CPU hash、LPM trie、devmap、devmap hash のどれかである必要があります。ほかの種類は、map-in-map の内側の map のような特別な object を返すことがあるためです。
+対象は hash、array、per-CPU hash、per-CPU array、LRU hash、LRU per-CPU hash、LPM trie、devmap、devmap hash です。ほかの種類は、map-in-map の内側の map のような特別な object を返すことがあるため除外します。
+
 `checkMapField` は、BTF を持つ key と value の型に大きさを求めます。その大きさは 0 でなく、map の key と value の大きさに等しい必要があります。
 `struct xdp_md`、`struct __sk_buff`、`struct bpf_nf_ctx`、`struct bpf_dynptr` は、global 関数の引数として特別な pointer の ABI を持つので拒否します。
 LPM trie の hook が受け取る key は、一致した prefix ではなく、問い合わせの key です。
@@ -413,6 +415,7 @@ wrapper の名前は `HOOK__siteN` で、N は site の `SitePC` です。
 
 site の helper 呼び出しは `call HOOK__siteN` に置き換わり、その直前に context を `r4` に読む 1 命令が入ります。
 wrapper は `lookupWrapper` が作る static 関数です。
+
 `r4` の context を `r6` に、key を `r7` に、hook が map を受け取るときは `r1` を `r9` にコピーし、元の helper を呼び、結果を `r8` に保存します。
 結果ごとの hook を呼んだ後、`r8` を `r0` に戻して返ります。
 wrapper は stack を使わないので、16 byte の規則では 0 byte に数えられ、呼び出しの連鎖に frame を 1 つ加えます。
@@ -497,6 +500,7 @@ hook が受け取る context がプログラムの context であることは、
 `ctxflow.Prove` は、BTF の関数ごとに `Proof` を返します。
 `Proven` は関数の入口で context が証明されていることを、`States` は命令ごとの context の所在を表します。
 global 関数は BTF の context 引数から独立に始め、static 関数はすべての直接の呼び出し元が context を渡すときだけ証明します。
+
 `Callback` は、同期 callback が entry frame を通して context に届くことを示します。
 `Pass` は、context を entry から引き渡せる関数の連鎖です。
 証明は、stack の引数、indirect jump、不正な呼び出し、関数の外への制御の移動があると失敗します。
@@ -537,6 +541,7 @@ probe が失敗したときは、call site を外し、`Auto` では引き渡し
 
 `Transform` は、ELF の XDP プログラムの 1 つの site に、`int HOOK(u32 site, u32 value)` の呼び出しを加えます。
 site は `R2 = *(u32 *)(R0 + Offset)` の load です。次の命令が `r1` を定義し直す必要があります。挿入する呼び出しは `r1` に site を入れます。この定義し直しは、site の後で `r1` の元の値が使われないことを示します。
+
 `r0` と `r2` をスタック下限より下の 2 つの slot に保存し、`r1` に site を入れて hook を呼び、2 つを戻します。
 呼び出し元は、`r1`、`r3`、`r4`、`r5` が site の後で読まれないことを保証する必要があります。
 生成する hook の本体は `w0 = w1`、`w0 ^= w2`、`exit` で、`bpf-ninja:hook` の tag を持ちません。

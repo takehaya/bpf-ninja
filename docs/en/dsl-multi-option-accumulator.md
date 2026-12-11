@@ -45,13 +45,10 @@ a separate atom.
 
 ## 3. Why the loop does not converge, and forget
 
-The accumulator alone is not enough. `bpf_loop` stops exploring once it can determine that the state at
-the head of the current iteration is contained in the state at the head of the previous one, the RANGE_WITHIN relation. That is convergence.
+The accumulator alone is not enough. `bpf_loop` stops exploring once the state at the head of the current iteration is contained in the previous iteration's head state, the RANGE_WITHIN relation. That is convergence.
 Live variable scalars at the head prevent it.
 
-- The cursor, the byte offset within the options area, advances by a run-time length on every iteration,
-  so the lower bound (smin) of the range the verifier tracks creeps upward and is no longer contained in the previous
-  state. The loop does not converge, and the verifier explores the callback again for every state.
+- The cursor is the byte offset within the options area and advances by a run-time length on every iteration. As a result, the lower bound smin that the verifier tracks creeps upward and is no longer contained in the previous state. The loop does not converge, and the verifier explores the callback again for every state.
 - The accumulator ORs in bits inside the loop, so the verifier tracks the exact history of
   bit combinations. With D kinds of option, it branches into 2^D paths.
 
@@ -122,59 +119,31 @@ succeeds. §7 lists them.
 
 ## 6. Limits and parameters
 
-- `accMaxAtoms = 16` in `acc.go` is the maximum number of atoms the accumulator folds. This is a policy value,
-  not a technical wall. TCP allows at most 14 atoms, counting every field of every option,
-  so in practice everything you can write for TCP passes. Repeating `==` on the same field can
-  exceed the limit; the filter is then refused with an error that reports the number of equalities.
-- The structural limit is about 31, because `emitAccMaskCheck` builds the `(acc & mask) == mask` check after `where` with a 32-bit
-  immediate. Reaching 32 bits or more would require putting the mask in a
-  register.
-- The accumulator is used when exactly one layer, counting each alternation member as a layer, has a length-byte TLV walk and reads
-  two or more distinct options. `accCandidates` decides this. If two or more such layers exist, the filter is refused
-  with the name and position of each. In the bundled vocabulary only TCP qualifies,
-  so two such layers occur only when tcp appears twice in an alternation.
-  An alternation takes the first member whose parent dispatch matched and does not try the rest,
-  so the second and later tcp never match. The refusal gives the same explanation as the resolver's warning,
-  `ir.AlternationShadowText`: it lists every member of the same protocol, including a leading tcp
-  that reads only one kind of option, and recommends keeping only one. The `or` in `where` that the warning
-  recommends cannot be used here, because the walk cannot fold terms that read options under an `or`.
-- On top of that, every option read in that layer must have the form `<option>.<field> == <const>`;
-  `buildAccPlan` decides this. A read may come through `predToAtom`, which converts a bracket predicate, or through
-  `eqLeafToAtom`, which converts a term of the outermost AND of `where`. Folded bracket
-  predicates go into `accPlan.folded`, and `splitPredicates` skips them.
-  `emitAccMaskCheck` checks `<layer>.options.valid` for the same layer after the mask.
-- The remaining terms of `where` are collected in `accPlan.rest` and emitted after the mask check as an ordinary
-  where condition. These are atoms that read no option, `options.valid` of another layer,
-  and subtrees containing `or` or `not`. Terms on a layer that may be absent get the usual absence guard.
-  If any of `rest`, a capture condition, or a capture field reads an option of the target layer,
-  a position slot is needed, so no plan is made. The same holds when a bracket predicate reads an
-  option with `!=`, an ordered comparison, `in`, `.exists`, or the like.
-- A bracket predicate is not evaluated when its layer is absent; this is rule D-003. A
-  mask check after the chain, however, treats the folded conditions as false. So when the layer may be absent
-  and `where` has no atom of the same layer, the mask
-  check goes right after the layer's walk, at the done landing, instead of after the chain; `accPlan.inLayer` marks this.
-  A layer may be absent when its min is 0 or when it is an alternation member. Paths without the layer do not go through this check. If `where` has an atom of the same layer,
-  the absence of the layer must make the verdict false by D-003. Because the accumulator starts at 0 and stays 0 when the walk does not run, the mask check after the chain rejects an absent layer and gives the right verdict.
-  When the layer is always present, the check also goes after the chain. `accLayerAlwaysPresent` decides this.
+`accMaxAtoms = 16` in `acc.go` is the maximum number of atoms the accumulator folds. This is a policy value, not a technical wall. TCP allows at most 14 atoms, counting every field of every option, so in practice everything you can write for TCP passes. Repeating `==` on the same field can exceed the limit; the filter is then refused with an error that reports the number of equalities.
+
+The structural limit is about 31, because `emitAccMaskCheck` builds the `(acc & mask) == mask` check after `where` with a 32-bit immediate. Reaching 32 bits or more would require putting the mask in a register.
+
+The accumulator is used when one layer has a length-byte TLV walk and reads two or more distinct options. `accCandidates` counts each alternation member as a layer when deciding this. If two or more such layers exist, the filter is refused with the name and position of each. In the bundled vocabulary only TCP qualifies, so two such layers occur only when tcp appears twice in an alternation.
+
+An alternation takes the first member whose parent dispatch matched and does not try the rest, so the second and later tcp never match. The refusal gives the same explanation as the resolver's warning, `ir.AlternationShadowText`. It lists every member of the same protocol, including a leading tcp that reads only one kind of option, and recommends keeping only one. The `or` in `where` that the warning recommends cannot be used here, because the walk cannot fold terms that read options under an `or`.
+
+On top of that, every option read in that layer must have the form `<option>.<field> == <const>`; `buildAccPlan` decides this. A read may come through `predToAtom`, which converts a bracket predicate, or through `eqLeafToAtom`, which converts a term of the outermost AND of `where`. Folded bracket predicates go into `accPlan.folded`, and `splitPredicates` skips them. `emitAccMaskCheck` checks `<layer>.options.valid` for the same layer after the mask.
+
+The remaining terms of `where` are collected in `accPlan.rest` and emitted after the mask check as an ordinary where condition. These are atoms that read no option, `options.valid` of another layer, and subtrees containing `or` or `not`. Terms on a layer that may be absent get the usual absence guard.
+
+If any of `rest`, a capture condition, or a capture field reads an option of the target layer, a position slot is needed, so no plan is made. The same holds when a bracket predicate reads an option with `!=`, an ordered comparison, `in`, `.exists`, or the like.
+
+A bracket predicate is not evaluated when its layer is absent; this is rule D-003. A mask check after the chain, however, treats the folded conditions as false. When the layer may be absent and `where` has no atom for it, the mask check moves to the done landing right after the walk. `accPlan.inLayer` marks this placement.
+
+A layer may be absent when its min is 0 or when it is an alternation member. Paths without the layer do not go through this check. If `where` has an atom of the same layer, D-003 requires the verdict to be false when the layer is absent. Because the accumulator stays at 0 when the walk does not run, the mask check after the chain rejects an absent layer and gives the right verdict. When the layer is always present, the check also goes after the chain, as `accLayerAlwaysPresent` decides.
+
 - A repeating layer would need the accumulator reset to 0 for each instance, so it is refused.
-- When the same option appears twice or more, the last value decides. This matches the specification's `latestView` and the
-  path that uses position slots. When the kind matches, the atom's bit is cleared before
-  the next comparison.
-- A constant is compared as a value that fits the field's width. A leaf that uses `int<128>(n)` to write a value
-  that does not fit the field is false for every packet, so the plan becomes `never` and the mask check
-  always rejects. A constant with the high bit of a 32-bit field set is compared through a register.
-- Filters that read a single kind of option take a separate path. When no plan can be made,
-  `emitStateBody` refuses two or more options with `ErrNotImplemented` and appends the reason
-  `buildAccPlan` returned, `predCtx.accWhy`. Only when there is no reason
-  does it print a general description of the forms that can be folded.
-- The target layer must be a TLV walk with a length-byte advance, that is, the TCP options. The TCP region counter is included. Other counter-driven
-  walks, the Geneve and IPv4 options, stay on the native path; `buildAccPlan` makes this choice.
-- Several TCP options inside an alternation are supported as well, for example
-  `eth/ipv4/(tcp|udp) where tcp.options.MSS.value == .. and ..`. The plan is passed to
-  the matching alternation member, and the acc slot is zero-initialized before the alternation;
-  `genAlternation` does this. When `where` has a tcp atom, the walk does not run on the non-matching branch, udp,
-  acc stays 0, and the mask check rejects. When only brackets are folded, the
-  check runs inside the tcp member, so the udp path does not go through it.
+- When the same option appears twice or more, the last value decides. This matches the specification's `latestView` and the path that uses position slots. When the kind matches, the atom's bit is cleared before the next comparison.
+- A constant is compared as a value that fits the field's width. If a leaf uses `int<128>(n)` to write a value outside that width, it is false for every packet. The plan then becomes `never`, and the mask check always rejects. A constant with the high bit of a 32-bit field set is compared through a register.
+- Filters that read a single kind of option take a separate path. When no plan can be made, `emitStateBody` refuses two or more options with `ErrNotImplemented` and appends the reason `buildAccPlan` returned, `predCtx.accWhy`. Only when there is no reason does it print a general description of the forms that can be folded.
+- The target layer must be a TLV walk with a length-byte advance, that is, the TCP options. The TCP region counter is included. Other counter-driven walks, the Geneve and IPv4 options, stay on the native path; `buildAccPlan` makes this choice.
+
+Several TCP options inside an alternation are supported as well, for example `eth/ipv4/(tcp|udp) where tcp.options.MSS.value == .. and ..`. `genAlternation` passes the plan to the matching alternation member and zero-initializes the acc slot before the alternation. When `where` has a tcp atom, the walk does not run on the non-matching udp branch, so acc stays 0 and the mask check rejects. When only brackets are folded, the check runs inside the tcp member, so the udp path does not go through it.
 
 ## 7. Related files and tests
 

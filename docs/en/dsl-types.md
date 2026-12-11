@@ -133,9 +133,11 @@ What each result width supports (§9):
 
 | Range | cmp (`==`/`!=`) | arith binop / bitwise | non-aligned endpoints |
 |---|---|---|---|
-| `≤ 64` | Yes: a single LDX | Yes: a single register | Yes: the code generator does a `pow2 ≥ cover` LDX → bswap → shift+mask. A slice that spans 9 bytes is assembled from a load of the first 8 bytes and a load of the 9th byte. A slice of a field that does not start on a byte boundary is read through a window that covers its bit range in the header (`traffic_class[0:6]` is bits 4..10, so 2 bytes). A field that is not sliced but whose bits span 9 bytes (such as a 64-bit field that starts at bit 1) is read like the slice `[0:width]` |
+| `≤ 64` | Yes: a single LDX | Yes: a single register | Yes: the code generator uses a `pow2 ≥ cover` LDX, bswap, and shift+mask. See below the table for 9-byte spans and non-byte-aligned fields |
 | `(64, 128)` | Yes: when both sides are slices of the same width, the resolver desugars the comparison into an AND/OR chain of LDX-aligned chunks (for example `[0:96]` → `[0:64]` AND `[64:96]`). It cannot be compared with a constant or an operand of a different width | No: not supported, because the value does not fit in a single register | No: requires byte-aligned endpoints |
 | `= 128` | Yes: `[0:128]` of a 128-bit field is the field itself; it compares with constants, `int<128>`, and fields, and it supports ordered comparisons | Yes: the same 128-bit `+` / `-` as the field | Does not apply |
+
+A slice of 64 bits or less that spans 9 bytes is assembled from a load of the first 8 bytes and a load of the 9th byte. A slice of a field that does not start on a byte boundary is read through a window covering its bit range in the header. For example, `traffic_class[0:6]` is bits 4..10, so it reads 2 bytes. An unsliced field whose bits span 9 bytes, such as a 64-bit field starting at bit 1, is read like the slice `[0:width]`.
 
 A `!=` chain uses OR and an `==` chain uses AND. When an endpoint crosses a 64-bit boundary, both ends must be byte-aligned; slices wider than 64 bits with sub-byte endpoints are out of scope.
 
@@ -244,9 +246,9 @@ The type is `Int<48>`.
 
 ### 4.4.1 Why MAC addresses have one notation
 
-Three notations for MAC addresses are in common use: colon (`aa:bb:cc:dd:ee:ff`), used by IEEE, ifconfig, and ip-link; dash (`aa-bb-cc-dd-ee-ff`), used by Windows and some syslog formats; and Cisco dot (`aabb.ccdd.eeff`), used by Cisco IOS. The DSL accepts only the colon form, for these reasons:
+Three notations for MAC addresses are in common use. IEEE, ifconfig, and ip-link use the colon form (`aa:bb:cc:dd:ee:ff`). Windows and some syslog formats use dashes (`aa-bb-cc-dd-ee-ff`), and Cisco IOS uses Cisco dot (`aabb.ccdd.eeff`). The DSL accepts only the colon form, for these reasons:
 
-1. It avoids an ambiguity in the lexer's value mode. The Cisco dot form uses `.` as its separator, as in `aabb.ccdd.eeff`, and so does an IPv4 literal (`10.0.0.1`). If `.` served two purposes inside one token, the classifier could not distinguish `aabb.ccdd.eeff` from `10.0.0.1.5` (which has 5 octets and is rejected immediately, but only after a costly lookahead), and even a regular-expression approach leaves edge cases.
+1. It avoids an ambiguity in the lexer's value mode. Both the Cisco dot form (`aabb.ccdd.eeff`) and IPv4 literals (`10.0.0.1`) use `.` as a separator. If `.` served two purposes in one token, distinguishing `aabb.ccdd.eeff` from the invalid 5-octet `10.0.0.1.5` would require costly lookahead. Even a regular-expression approach leaves edge cases.
 2. The dash form collides with value bytes. As §4.1 says, `-` already prefixes a negative literal in value mode. Treating a token that starts with `-`, such as `-aa-bb-..`, as a MAC address would conflict with negative number detection.
 3. It gives one canonical form. With a single notation, comparing, caching, and diffing filter strings stays simple.
 4. An IDE or wrapper layer can convert when needed. Normalizing the dash or dot form to colons is a one-line substitution, so it is left to library users.
@@ -683,7 +685,9 @@ The type system applies the same rules at every width, but which operations the 
 
 A cell that says No in the table above is a type error (the resolver rejects it). A well-typed form that the code generator does not wire up (a slice of 65 to 127 bits) returns `ErrNotImplemented`. `Int<128>` arithmetic on an aux field (`srv6.segments[i].addr`) is handled like a primary field. Subexpressions of 64 bits or less (narrow fields, slices up to 64 bits, `tcp.dport * 2`) are computed in 64 bits and zero-extended when they join a 128-bit operand (`ipv6.src + tcp.dport`).
 
-For literal narrowing (§4.1 / §7.3), the code generator masks an integer literal to the width N of the target field just before it emits the literal. This includes a negative number converted to uint64 in two's complement. `tcp.dport == -1` ⇒ the comparison immediate is `0xffff` (Int<16> narrow). The comparison uses this field-width bit pattern. A value that fits in an int32 immediate is compared as an immediate; a larger value goes into a register first. Masking happens in two places: for bracket predicates (`codegen/predicate.go::emitIntPredicate`) and for where arith comparisons (`codegen/where.go::genArithWithBits`, with the target bits computed from the widest field of the two operands). A literal that is an operand of a binary operation is fit-checked against the width of the operand next to it, not the width of the whole comparison, and is narrowed to that width (64 bits when the other operand is also only literals, D-009). `ipv4.ttl + 300 == tcp.dport` is a type error because 300 does not fit in `Int<8>`, and the `-1` in `tcp.seq == tcp.dport + -1` is `0xffff`.
+For literal narrowing (§4.1 / §7.3), the code generator masks an integer literal to the target field's width N just before emitting it. This includes a negative number converted to uint64 in two's complement. For `tcp.dport == -1`, the comparison immediate is `0xffff` (Int<16> narrow), and the comparison uses this field-width bit pattern. A value that fits in an int32 immediate is compared as an immediate; a larger value goes into a register first. Masking happens in two places: bracket predicates (`codegen/predicate.go::emitIntPredicate`) and where arith comparisons (`codegen/where.go::genArithWithBits`). In where arith comparisons, the target width comes from the widest field of both operands.
+
+A literal in a binary operation is fit-checked against its neighboring operand's width, not the whole comparison's width, and narrowed to that width. When the neighbor consists only of literals, the width is 64 bits per D-009. `ipv4.ttl + 300 == tcp.dport` is a type error because 300 does not fit in `Int<8>`. The `-1` in `tcp.seq == tcp.dport + -1` narrows to `0xffff`.
 
 ## 10. Related documents
 

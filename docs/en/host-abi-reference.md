@@ -25,7 +25,7 @@ The host lays out the wrapper's instructions in the order shown in the figure, f
 | `Callbacks` | kunai | The host puts them after its last `Return`. |
 
 `Capture`, `Extractions`, `Warnings`, and `WireFrame` are values, not instructions; the host reads them while building the wrapper.
-The bpf-ninja tracing wrapper copies the start of the packet to a scratch buffer before it sets R0 and R1, while the XDP native wrapper points them directly at the packet memory.
+The bpf-ninja tracing wrapper copies the start of the packet to a scratch buffer before setting R0 and R1. The XDP native wrapper points them directly at packet memory.
 
 | Contract | Content | Section |
 |---|---|---|
@@ -52,8 +52,9 @@ This section describes each item of `Capabilities` in `codegen/caps.go`.
 | `Lang` | `LangCaps` | resolver and codegen |
 | `Host` | `HostLayout` | resolver and codegen |
 
-The zero value of `Capabilities` produces a filter that uses no action atoms and no sets, and assumes a packet that starts at Ethernet with the VLAN tags in its bytes.
-The compiler only reads the `Action` and `ReservedLabels` maps and calls the methods of `ActionFetcher` and `SetSlots`, so several goroutines can share one value as long as nothing modifies the maps and those implementations are safe for concurrent calls.
+The zero value of `Capabilities` produces a filter with no action atoms or sets, assuming a packet that starts at Ethernet with VLAN tags in its bytes.
+The compiler only reads the `Action` and `ReservedLabels` maps and calls the methods of `ActionFetcher` and `SetSlots`.
+Several goroutines can share one value as long as nothing modifies the maps and those implementations are safe for concurrent calls.
 
 ### 2.1 Reserve labels with LexCaps
 
@@ -224,7 +225,7 @@ For each slot it wrote, an `ExtractSlot` holds:
 
 The value written to the slot depends on the width of the field:
 
-- For a 1-, 2-, 4-, or 8-byte field, codegen reads the bytes from the packet in network order, converts them to a number with `asm.HostTo(asm.BE, ...)`, and writes the number in host byte order. `setmap.BuildKey` builds keys with `binary.NativeEndian`, so the two match.
+- For a 1-, 2-, 4-, or 8-byte field, codegen reads network-order bytes from the packet, converts them with `asm.HostTo(asm.BE, ...)`, and stores the result in host byte order. `setmap.BuildKey` builds keys with `binary.NativeEndian`, so the two match.
 - For a 3-, 5-, 6-, or 7-byte primary field, codegen reads the covering width, converts it to a number, drops the extra bytes with a shift, and writes it.
 - For a 16-byte field, codegen writes the bytes as they are on the wire, in two stores of 8 bytes each.
 

@@ -22,7 +22,11 @@ P4-16 を選んだ理由は次のとおりです。
 
 - P4 はパケットヘッダーを記述するために作られた言語です。`header` ブロックでフィールドのレイアウトを、`parser` ブロックで extract / transition select / 可変長拡張ヘッダーを表現できます。
 - 公式の P4 コンパイラで構文を検証できます。`make p4c-check` は、同梱されているすべての `.p4` を `p4test --parse-only` に通します。CI も `.p4` や vocab の実装が変わったときに同じ検査を実行します。Kunai 側で P4 の文法を拡張しないかぎり、vocab ファイルは P4-16 として有効なままです。
-- dispatch / variable-trailer / option-walk といった宣言的なメタデータは、const family の命名規約と parser ブロックで表現します。inter-layer dispatch の const には `KUNAI_` 接頭辞を付ける規約です。Field dispatch は `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>`、NoCheck は `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` とします。一方、routing_type や option kind のような value-only const と、`<SELF>_MAX_DEPTH` などの構造 const には接頭辞を付けません。接頭辞を付けないことで、`KUNAI_` を dispatch edge 専用のマーカーに保ちます。variable trailer は parser ブロックの `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` template で書きます。これは [`dsl-internals.md` §6.5](dsl-internals.md#65-vocab-の-8-つの機構を生成側から見る) の Mechanism 1 に当たります。const と parser ブロックは P4-16 の標準構文であり、Kunai は命名規約や template の形状を解釈します。
+- dispatch / variable-trailer / option-walk といった宣言的なメタデータは、const family の命名規約と parser ブロックで表現します。const と parser ブロックは P4-16 の標準構文であり、Kunai は命名規約や template の形状を解釈します。
+
+inter-layer dispatch の const には `KUNAI_` 接頭辞を付ける規約です。Field dispatch は `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>`、NoCheck は `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` とします。一方、routing_type や option kind のような value-only const と、`<SELF>_MAX_DEPTH` などの構造 const には接頭辞を付けません。接頭辞を付けないことで、`KUNAI_` を dispatch edge 専用のマーカーに保ちます。
+
+variable trailer は parser ブロックの `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` template で書きます。これは [`dsl-internals.md` §6.5](dsl-internals.md#65-vocab-の-8-つの機構を生成側から見る) の Mechanism 1 に当たります。
 
 例として、`pkg/kunai/protocols/ipv4.p4` から抜粋します。
 
@@ -73,7 +77,7 @@ parser IPv4Parser(packet_in pkt,
 ```
 
 vocabulary をデータとして持つため、Kunai のコードを編集しなくても、`.p4` ファイルを 1 つ置くだけで新しいプロトコルを追加できます。このリポジトリにプロトコルを追加するときは、[P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md#10-テストとチェックリスト) の手順に従って生成ファイルの更新とテストも実行します。
-同梱されているプロトコルは eth、ipv4、ipv6、tcp、udp、icmp、icmp6、vlan、qinq、cw、mpls、gre、vxlan、geneve、gtp、srv6、esp、pfcp、sctp、arp、nsh、erspan、igmp の 23 個です。
+同梱されているプロトコルは 23 個です。eth、ipv4、ipv6、tcp、udp、icmp、icmp6、vlan、qinq、cw、mpls、gre を含みます。さらに vxlan、geneve、gtp、srv6、esp、pfcp、sctp、arp、nsh、erspan、igmp も同梱しています。
 
 親のフィールドを持たない箇所で子プロトコルをどう識別するかは、子の parser ブロックの `transition select` が自ら検証します。
 この仕組みは [層を vocab に束ねて dispatch を選ぶ](dsl-internals.md#33-層を-vocab-に束ねて-dispatch-を選ぶ) と [自己検証](dsl-vocab-authoring.md#62-自己検証) で説明しています。

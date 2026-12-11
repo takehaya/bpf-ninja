@@ -103,6 +103,7 @@ parser は、角括弧の中で比較演算子の右辺を読むときと、`in 
 where 節のネットワークリテラルは、`parseWherePrimary` の中で別の方法で読みます。
 parser は、直前のトークンを読み始めた位置の `Snapshot` を `preCurSnap` に保持しています。
 `tryNetworkLiteral` はこの位置に `Restore` で戻って `NextValue` で読み直し、結果が IPv4、IPv6、MAC、CIDR のいずれかならリテラルとして採用します。
+
 読み直す前に、`Next` はリテラルの先頭の数字を `readInt` で読んでいます。`08:00:27:00:00:01` の `08` のように整数として読めない数字でも、`atNetworkLiteral` がその位置の値をネットワークリテラルと判定すれば、`readInt` はエラーにしません。
 それ以外なら位置を戻して `Next` で読み直し、整数、`int<128>(n)`、フィールドパスのいずれかとして続けます。
 
@@ -272,7 +273,7 @@ path は `.` で区切られた 2 個から 5 個の部分からなり、その�
 `<NAME>` は小文字に変換して parser block の out parameter と照合します。
 
 `FieldRef` は `Layer`、primary の `Field`、aux の場合の `Aux`、bit-slice の `Slice` を持ちます。
-`AuxRef` は、out parameter の名前、header の名前、層の先頭からの位置、大きさ、gating、field の bit 位置、stack の添字を表す `StackIndex`、option の中の stack の場合の `OwnerOption` を持ちます。
+`AuxRef` は、out parameter の名前、header の名前、層の先頭からの位置、大きさ、gating、field の bit 位置を持ちます。stack の添字を表す `StackIndex` と、option の中の stack の場合の `OwnerOption` も持ちます。
 
 型の検査は `resolve/typing.go` にあります。
 `checkLiteralWidthShape` は network literal と field の幅が一致することを、`checkBracketIntFit` は整数の値が field の幅に収まることを検証します。
@@ -511,7 +512,7 @@ stack plan は、式によって数の変わる slot を `stackPlanTop` から�
 codegen は、verifier が範囲を証明できる形で命令を生成します。
 次の書き方が繰り返し現れます。
 
-- 定数を byte 反転して埋め込みます。LDX はパケットの network order の byte を little-endian として読むので、`byteSwap` で定数の byte を逆にしておけば、`==` と `!=` は実行時の byte swap なしで比較できます。`tcp[dport==443]` は `JNE R3, 0xBB01` になります。
+- 定数を byte 反転して埋め込みます。LDX はパケットの network order の byte を little-endian として読みます。`byteSwap` で定数の byte を逆にしておけば、`==` と `!=` は実行時の byte swap なしで比較できます。`tcp[dport==443]` は `JNE R3, 0xBB01` になります。
 - 順序の比較では `asm.HostTo(asm.BE, ...)` で値を数値に直してから比較します。
 - 負の offset は `foldOffsetIntoScalar` で負でない scalar に畳んでから pointer に足します。定数の負の offset で進めた pointer からの load を verifier が拒否するためです。
 - `boundedScalarLoad` は、pointer の比較の前に scalar を `ScratchBufSize - size` と比較します。scratch が map value のとき、verifier は pointer の比較から scalar の上限を狭めないためです。
@@ -594,7 +595,7 @@ slot は parser machine の入口で `emitDynamicAuxSentinelInit` が -1 にし�
 | 方法 | 関数 | 選ばれる形 |
 |---|---|---|
 | 静的な展開 | `genQuantUnroll` | 下の bpf_loop の条件に当てはまらないすべての形です。 |
-| bpf_loop | `genQuantBpfLoop` | stack の容量が `staticAuxCap` の 2 を超え、中の条件が反復の要素の field と network literal の `==` 1 つだけで、その field が byte の境界にあり、要素の数を実行時に読めて、push の数で数える stack ではない形です。 |
+| bpf_loop | `genQuantBpfLoop` | stack の容量が `staticAuxCap` の 2 を超え、中の条件が反復の要素の field と network literal の `==` 1 つだけの形です。さらに、その field が byte の境界にあり、要素の数を実行時に読めて、push の数で数える stack ではないことが条件です。 |
 
 静的な展開は、容量の数だけ中の条件を複製し、各回の要素の添字を `rebindIterator` で固定します。
 要素の数を実行時に読める stack では、各回の前に `emitCountGuard` が添字と要素の数を比較し、範囲外の回を飛ばします。
@@ -605,6 +606,7 @@ bpf_loop の方法は、callback を容量の回数だけ呼びます。
 ctx の `offset` を結果の flag に使い、main の命令列が 0 にしてから呼びます。
 callback は、`any` では一致した要素で、`all` では一致しない要素で flag を 1 にします。
 呼び出しのあと、`any` は flag が 0 なら、`all` は flag が 0 でなければ失敗の label へ跳びます。
+
 容量が `bpfLoopChainCap` の 32 を超えると `ErrNotImplemented` になります。
 option の中の stack では、option の位置を main の命令列で確認し、option が無ければ loop を呼ばずに flag を 0 のままにします。
 
@@ -661,6 +663,7 @@ callback は `genBpfLoopCallback` が作ります。
 dispatch が通ったあとの bounds 検査や述語の失敗は、chain の終わりではなくパケットの拒否です。
 callback は拒否のとき ctx の `offset` に -1 を書いてから 1 を返します。
 main の命令列の `JGT R4, ScratchBufSize` は符号なしの比較なので、-1 を拒否として扱います。
+
 callback の先頭の命令には `btf.WithFuncMetadata` で `chainCallbackFunc` の BTF を付けます。
 host は callback を自分の最後の `Return` の後ろに置き、main の先頭に `MainFilterFuncBTF` を付けます。
 
@@ -674,6 +677,7 @@ callback が cursor を ctx に書き戻すときは、`bpfloop.go` の `storeCa
 書き戻す前の cursor はどの場所でも `ScratchBufSize` 以下であることを確認してあるので、値は変わりません。
 verifier から見ると、AND した値は register の id、他の register との定数差、下限を持ちません。
 そのため、option の種類や反復の回数だけが違う状態が合流し、verifier の処理量が増えません。
+
 判断の背景と測定は [ADR 0003](adr/0003-mask-bpf-loop-cursor.md) にあります。
 CI の各 kernel では、`pkg/kunai/dsltest` の `TestVerifierStats` が処理量を見張ります。
 
@@ -710,6 +714,7 @@ IPv6 の拡張ヘッダや GTP の拡張ヘッダがこの形です。
 
 parser machine を持つ層の繰り返しでは、`genStaticMachineChain` が instance ごとに 1 つの machine を並べます。
 上限の無い量化子は `MAX_DEPTH` の数の instance に置き換え、上限は `staticMachineChainCap` の 8 です。
+
 2 個目以降の instance は、前の instance が layer-entry slot に残した先頭から、自分自身への dispatch を確認します。
 外れた場合は chain の終わりとなり、slot は最後に一致した instance の値のまま残ります。
 各 instance の option の walk は自分の bpf_loop を持つので、bpf_loop は入れ子になりません。
@@ -780,6 +785,7 @@ trigger ごとにビットを調べ、立っていれば bounds を確認して 
 entry の state が lookahead の kind で分岐し、各 sibling の state が option を取り出して entry に戻る形です。
 `vocab.IsMultiStateLoopEntry` がこの形を見つけ、`vocab.MultiStateLoopAbsorbedStates` が sibling を entry の callback に取り込みます。
 `emitMultiStateSelfLoop` は bpf_loop を呼び、`emitMultiStateCallback` が callback を作ります。
+
 inline の 1 回目が無いので、反復の上限は `MAX_DEPTH + 1` で、`parserTLVLoopCap` の 64 を超えると `ErrNotImplemented` になります。
 同梱の tcp.p4 の entry は `pc.is_zero()` と lookahead の組で分岐するので、Mechanism 8 の counter の扱いも当てはまります。
 

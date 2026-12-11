@@ -13,8 +13,15 @@ pcap のペイロードに機密情報が含まれる場合は、そのまま公
 | set の更新が反映されない | 同じ pin/key を参照しているか確認します。リサイズの後はアタッチし直します。capped/finalized の状態と tag の再利用も確認します | [set ガイド](cli/sets.md) |
 | tag の完成ファイルがない | live shard と ack を区別します。全エントリの削除、stderr、drain、出力エラーを確認します。決まった秒数が過ぎたことだけで成功とみなさないでください | [出力ガイド](cli/output.md) |
 | convert が拒否する | 入力が raw V3 か V2 かを確認します。pcap-ng shard や raw V1 を渡していないかも確認します | [オフライン出力](examples/offline-output.md) |
-| `FOLLOW GAP` が出て `capture status=incomplete` になる | 生成フックへのキャプチャは、リロード後のプログラムを追います。`reason=late` は、observer が付く前に新しいプログラムが動いた可能性を示します。同じネットワーク名前空間でも、1 秒の期限切れ、再接続までの間、まだ接続していない別の `inject-run` からのロードでは `late` になることがあります。`reason=observed_by_other` は、別のキャプチャまたはツールがすでに観測しているか、follower lock を 1 秒以内に取得できなかったことを示します。`reason=attach_failed` と follower lock のエラーが出た場合は、`/run/bpf-ninja` に書き込めるか確認します。それ以外の `reason` でも、そのプログラムは観測されていません | [reload 後のプログラムを追う](inject-hook-capture.md#reload-後のプログラムを追う) |
+| `FOLLOW GAP` が出て `capture status=incomplete` になる | 生成フックへのキャプチャはリロード後のプログラムを追いますが、観測できない期間があると表示されます。下の `reason` の一覧を確認します | [reload 後のプログラムを追う](inject-hook-capture.md#reload-後のプログラムを追う) |
 | 件数が少ない | フィルタ、NIC、ring、hold、writer の計数を分けて確認します。終了コードだけで損失がないと判断しないでください | [ライフサイクル](capture-lifecycle.md)、[チューニング](tuning.md) |
+
+`FOLLOW GAP` の `reason` はそれぞれ次の状態です。
+
+- `reason=late` は、observer が付く前に新しいプログラムが動いた可能性を示します。同じネットワーク名前空間でも、1 秒の期限切れ、再接続までの間、まだ接続していない別の `inject-run` からのロードで起きます。
+- `reason=observed_by_other` は、別のキャプチャまたはツールがすでに観測しているか、follower lock を 1 秒以内に取得できなかったことを示します。
+- `reason=attach_failed` と follower lock のエラーが出た場合は、`/run/bpf-ninja` に書き込めるか確認します。
+- それ以外の `reason` でも、そのプログラムは観測されていません。
 
 カーネルへのロードやアタッチの問題は、実際のカーネルと必要な権限がある環境で再現します。
 `--dump-asm` が成功しても、分かるのはコンパイルが通ったことだけです。

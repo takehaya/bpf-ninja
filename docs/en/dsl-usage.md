@@ -1,6 +1,6 @@
 # bpf-ninja DSL usage guide
 
-Filter expressions compile as the bpf-ninja DSL by default. The DSL lets you write multi-level encapsulations that are hard to express in tcpdump/cbpfc (GTP-U over UDP, MPLS label stacks, VXLAN inner Ethernet and so on) in the shape of the protocol stack.
+Filter expressions compile as the bpf-ninja DSL by default. The DSL lets you write multi-level encapsulations in the shape of the protocol stack. This covers cases that are hard to write in tcpdump/cbpfc, such as GTP-U over UDP, MPLS label stacks, and VXLAN inner Ethernet.
 
 This document is for users. The formal EBNF and a table of examples are in [dsl-grammar.md](./dsl-grammar.md). To write a new protocol vocabulary, see the [vocabulary authoring guide](./dsl-vocab-authoring.md).
 
@@ -15,10 +15,9 @@ sudo bpf-ninja -i veth0 "eth/ipv4/tcp[dport==443]"
 ```
 
 - The DSL is the default, and the default static build needs no libpcap.
-- The tcpdump/cBPF syntax behind `--cbpf` requires the `enable_libpcap` release binary, or a binary built with `CGO_ENABLED=1 go build -tags enable_libpcap ./cmd/bpf-ninja`.
-  Building from source needs the libpcap development package, and running needs libpcap.
-  This path is legacy. Each run prints `warning: --cbpf selects the legacy cBPF path; prefer the default DSL.` to stderr.
-  In the default build, `--cbpf` is an error that tells you to use the DSL or rebuild.
+- The tcpdump/cBPF syntax behind `--cbpf` requires the `enable_libpcap` release binary, or a binary built with `CGO_ENABLED=1 go build -tags enable_libpcap ./cmd/bpf-ninja`. In the default build, `--cbpf` is an error that tells you to use the DSL or rebuild.
+  - Building from source needs the libpcap development package, and running needs libpcap.
+  - This path is legacy. Each run prints `warning: --cbpf selects the legacy cBPF path; prefer the default DSL.` to stderr.
 - Pass the filter expression as the last positional argument.
 - Existing flags such as `-w pcap`, `-c count` and `--mode entry/exit/xdp` all work with the DSL.
 
@@ -71,11 +70,14 @@ A quantifier follows a layer and expresses consecutive occurrences.
 |---|---|
 | (none) | Exactly once |
 | `?` | 0 or 1 times (optional) |
-| `+` | 1 or more times. bpf-ninja expands a fixed-length layer with bpf_loop; for a parser-machine layer with a self edge (ipv4, ipv6), it expands the parser once per instance, up to `<PROTO>_MAX_DEPTH` instances (8 for ipv4, 4 for ipv6) |
+| `+` | 1 or more times. Fixed-length layers expand with bpf_loop. Parser-machine layers with a self edge (ipv4, ipv6) expand once per instance up to `<PROTO>_MAX_DEPTH` (8 for ipv4, 4 for ipv6) |
 | `*` | 0 or more times (skipped by a peek at the start). The bound is the same as for `+` |
 | `{n}` | Exactly n times (static unroll, equivalent to `{n,n}`). `{1,1}` ≡ `1` is proved in Lean for protocols without a chain-end signal: `spec/lean/Kunai/Laws.lean: one_eq_range_layer`. For mpls, `{1,1}` also requires the end of the stack |
-| `{n,m}` | n to m times. A fixed-length layer is statically unrolled for m≤4 and uses bpf_loop above that. A parser-machine layer with a self edge (ipv4, ipv6) accepts m≤8, and the parser runs once per instance. `<PROTO>_MAX_DEPTH` does not limit this explicit m; it bounds only `+`, `*` and `{n,}`. To refer to that layer in `where`, give it an `@label`, which points to the last header that matched |
+| `{n,m}` | n to m times. Fixed-length layers unroll statically for m≤4 and use bpf_loop above that. Parser-machine layers with a self edge (ipv4, ipv6) accept m≤8, running the parser once per instance |
 | `{n,}` | n or more times. The bound is the same as for `+`, and an expression whose n exceeds `<PROTO>_MAX_DEPTH` is a type error |
+
+- An explicit `m` in `{n,m}` is not limited by `<PROTO>_MAX_DEPTH`. That bound applies only to `+`, `*`, and `{n,}`.
+- To refer to a `{n,m}` layer in `where`, give it an `@label`. The label points to the last header that matched.
 
 Some examples:
 
@@ -87,13 +89,44 @@ eth/mpls{2,8}/ipv4/tcp              # 2 to 8 MPLS labels (a stack of 9 or more d
 eth/vlan*/ipv4/tcp                  # 0 to N VLAN tags
 ```
 
-Some protocols mark the end of the stack, such as the MPLS s-bit. If the header at the upper bound of the quantifier lacks that mark, the stack is deeper than the bound and the packet is rejected. D-024 in [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md) records this rule. `eth/mpls{1,2}/ipv4/tcp` does not match a stack of 3 or more, and `mpls?` matches only packets without MPLS and stacks that end after one label. The bound of `mpls+` and `mpls*` is `MPLS_MAX_DEPTH`, 8 labels. For protocols without an end mark, such as `vlan`, the chain moves on to the next layer when the bound is reached. Quantifiers are greedy and never backtrack. For a protocol with an end mark, writing the same protocol right after the quantifier, as in `mpls?/mpls` or `mpls{1,4}/mpls`, means the trailing `mpls` never matches. The same protocol after an unbounded quantifier, as in `vlan+/vlan`, matches only stacks deeper than the bound. The resolver prints a warning for these forms and suggests a single quantifier such as `mpls{1,2}` or `mpls{2,5}`.
+Some protocols mark the end of the stack, such as the MPLS s-bit. If the header at the upper bound of a quantifier lacks that mark, the packet is rejected (D-024 in [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md)). `eth/mpls{1,2}/ipv4/tcp` does not match a stack of 3 or more, and `mpls?` matches only packets without MPLS or with a single label. The bound of `mpls+` and `mpls*` is `MPLS_MAX_DEPTH` (8 labels). For protocols without an end mark, such as `vlan`, the chain moves to the next layer at the bound.
+
+Quantifiers are greedy and never backtrack. For a protocol with an end mark, writing the same protocol right after a quantifier (`mpls?/mpls`, `mpls{1,4}/mpls`) means the trailing `mpls` never matches. The same protocol after an unbounded quantifier (`vlan+/vlan`) matches only stacks deeper than the bound. The resolver warns on these forms and suggests a single quantifier such as `mpls{1,2}` or `mpls{2,5}`.
 
 #### VLAN tags in tc
 
-In tc, the kernel usually moves one outer VLAN tag into skb metadata before the program runs, so the filter does not see that tag in the bytes. By default the filter runs on these bytes: `eth/ipv4/tcp` also matches tagged frames, and forms that require the outer tag (`eth/vlan/…`, `eth/vlan[tci==100]/…`) can never match a tagged frame, so they are a type error at compile time. The optional form `eth/vlan?/ipv4/tcp` is accepted. You can also read the fields of an optional outer tag in a bracket or in `where`, but only a tag that remains in the bytes can be read. In a frame with a single tag, `vlan?` is absent, `vlan[tci==100]?` is not evaluated, and `where vlan.tci == 100` is false. With `--tc-vlan-reinsert`, bpf-ninja puts the tag from the metadata back right after the MAC addresses in the bytes passed to the filter, so you can write the filter for the frame as it is on the wire: `eth/vlan[tci==100]/ipv4/tcp` matches an 802.1Q frame, `eth/qinq/vlan/ipv4/tcp` matches a QinQ frame, and `eth/ipv4/tcp` no longer matches tagged frames. Either way, the captured bytes are the ones the kernel holds, without the tag from the metadata. With the option, a capture whose length is set by a layer, such as `capture vlan`, takes 4 more bytes. A pcap-syntax filter given with `--cbpf` always runs on the bytes the kernel holds, so bpf-ninja refuses the option together with `--cbpf`. On the path where a static `--func` reads the context with `bpf_probe_read_kernel`, bpf-ninja rejects a filter with the option. cgroup-skb and netfilter start at L3, so VLAN tags do not concern them.
+In tc, the kernel usually moves one outer VLAN tag into skb metadata before the program runs. The filter therefore does not see that tag in the packet bytes. [-@fig:tc-vlan-reinsert] shows how the bytes flow in each mode.
 
-On ingress the tag is always moved into the metadata. On egress, frames sent from a VLAN device with the default `reorder_hdr on` have the tag in the metadata, but frames written with a tag to a packet socket keep the tag in the bytes. With `--tc-vlan-reinsert`, those frames use the bytes as they are, so the filter sees both cases as the same frame. Only one outer tag moves into the metadata. The restriction applies only to a `vlan` / `qinq` right after the root `eth`; the filter can read tags inside a tunnel from the bytes even by default. For example, `eth/ipv4/udp/vxlan/eth/vlan[tci==100]/ipv4/tcp` works as written. In a QinQ frame only the outer S-tag moves into the metadata, and the inner C-tag stays in the bytes. So by default the `vlan` of `eth/vlan?/ipv4/tcp` matches the C-tag, and `eth/ipv4/tcp` does not match QinQ frames. `eth/vlan[tci==100]?/ipv4/tcp` and `where vlan.tci == 100` also read this C-tag. To decide on the frame as it is on the wire, including the S-tag, add `--tc-vlan-reinsert`. To match regardless of whether a tag is present and of its kind, note that in default tc a required `(vlan|qinq)` is a compile-time error and an alternation cannot take `?`, so write `eth/qinq?/vlan?/ipv4/tcp`.
+![Outer VLAN tag handling in tc and `--tc-vlan-reinsert`](../figures/svg/tc-vlan-reinsert-en.svg){#fig:tc-vlan-reinsert width=145mm}
+
+##### Default behavior vs `--tc-vlan-reinsert`
+
+By default, the filter runs on the bytes the kernel holds. With `--tc-vlan-reinsert`, bpf-ninja puts the tag from metadata back right after the MAC addresses in the bytes passed to the filter. You can then write the filter for the frame as it appears on the wire.
+
+| Frame | Default tc | `--tc-vlan-reinsert` |
+|---|---|---|
+| Untagged | `eth/ipv4/tcp` matches. | `eth/ipv4/tcp` matches. |
+| Single 802.1Q tag | The outer tag moves into metadata. `eth/ipv4/tcp` matches, while required outer-tag forms (`eth/vlan/…`, `eth/vlan[tci==100]/…`) are a compile-time type error. | The outer tag is put back into the filter bytes. `eth/vlan[tci==100]/ipv4/tcp` matches, and `eth/ipv4/tcp` no longer matches. |
+| QinQ (S-tag + C-tag) | Only the outer S-tag moves into metadata; the inner C-tag stays in the bytes. The `vlan` of `eth/vlan?/ipv4/tcp` matches the C-tag, and `eth/ipv4/tcp` does not match. | The S-tag is put back into the filter bytes. `eth/qinq/vlan/ipv4/tcp` checks both S-tag and C-tag as on the wire. |
+| VLAN inside a tunnel | Unaffected. For example, `eth/ipv4/udp/vxlan/eth/vlan[tci==100]/ipv4/tcp` works as written. | Works as written. |
+
+In default tc, the optional form `eth/vlan?/ipv4/tcp` is accepted. You can read fields of an optional outer tag in a bracket or in `where`, but only when a tag remains in the bytes. On a single-tagged frame, `vlan?` is absent, `vlan[tci==100]?` is not evaluated, and `where vlan.tci == 100` is false. On a QinQ frame, `eth/vlan[tci==100]?/ipv4/tcp` and `where vlan.tci == 100` read the inner C-tag.
+
+To match regardless of tag presence or kind, write `eth/qinq?/vlan?/ipv4/tcp`. In default tc, a required `(vlan|qinq)` is a compile-time error, and an alternation cannot take `?`.
+
+##### Ingress, egress, and other hooks
+
+- On ingress, the outer tag always moves into metadata.
+- On egress, frames from a VLAN device (`reorder_hdr on` by default) keep the tag in metadata, whereas tagged frames written to a packet socket keep the tag in the bytes. With `--tc-vlan-reinsert`, the latter uses the bytes as-is, so both look identical to the filter.
+- Only one outer tag right after the root `eth` moves into metadata. The filter can read tags inside a tunnel from the bytes even by default.
+- In cgroup-skb and netfilter, packets start at L3, so VLAN tags do not apply.
+
+##### Captured bytes and incompatible options
+
+- In both modes, captured bytes are the ones the kernel holds, without the tag from metadata.
+- With `--tc-vlan-reinsert`, a capture whose length is set by a layer, such as `capture vlan`, takes 4 more bytes.
+- A pcap-syntax filter given with `--cbpf` always runs on the bytes the kernel holds. bpf-ninja therefore refuses `--tc-vlan-reinsert` together with `--cbpf`.
+- On the path where a static `--func` reads the context with `bpf_probe_read_kernel`, bpf-ninja rejects a filter with `--tc-vlan-reinsert`.
 
 ### Predicate
 
@@ -127,7 +160,11 @@ eth[src in [aa:bb:cc:dd:ee:01, 11:22:33:44:55:66]]/ipv4/tcp
 eth/ipv6/srv6[segments[1].addr in [fc00::1, fc00::2]]/tcp
 ```
 
-It also works on bit-sliced fields. `ipv6[dst[96:128] in [10.0.0.1, 10.0.0.2]]` compares the lower 32 bits with a list of IPv4 addresses. An integer for a 128-bit or 48-bit field is compared as the address whose value is that integer: the `5` in `eth[src in [11:22:33:44:55:66, 5]]` or `eth[src == 5]` is the same as 00:00:00:00:00:05. Range candidates likewise compare the bytes of the field as a big-endian number: `eth[src in [0x667788990000..0x66778899ffff]]` matches 66:77:88:99:00:00 through 66:77:88:99:ff:ff. The ends of a range are integers up to 2^64-1, so for a 128-bit field only addresses whose upper 64 bits are 0 fall in a range. A slice that does not start or end on a byte boundary is read as a number and compared with the value of the address: `ipv6[dst[92:124] == 10.0.0.1]` compares the 32 bits from bit 92 of dst with 10.0.0.1. A slice of 64 bits or less can be read even when it spans 9 bytes, as in `ipv6[dst[60:124] == 0xa00000]`. A field that does not start on a byte boundary can also be sliced, so the IPv6 DSCP can be written as `ipv6[traffic_class[0:6] == 46]` or `ipv6[traffic_class[0:6] in [40..47]]`. Option fields work the same way: the 15-bit `ingress_port` of the Geneve OVN option can be written as `geneve[ovn.ingress_port == 7]` or `geneve[ovn.ingress_port in [1, 7]]`.
+`in [...]` and comparisons also work on bit-sliced fields. For example, `ipv6[dst[96:128] in [10.0.0.1, 10.0.0.2]]` compares the lower 32 bits with a list of IPv4 addresses.
+
+- On a 48-bit or 128-bit field, an integer is compared as the address with that value. The `5` in `eth[src in [11:22:33:44:55:66, 5]]` or `eth[src == 5]` equals `00:00:00:00:00:05`. Range candidates compare field bytes as a big-endian number, so `eth[src in [0x667788990000..0x66778899ffff]]` matches `66:77:88:99:00:00` through `66:77:88:99:ff:ff`. Range endpoints are integers up to 2^64-1, so on a 128-bit field only addresses with zero upper 64 bits fall in a range.
+- A slice that does not start or end on a byte boundary is read as a number and compared with the address value. `ipv6[dst[92:124] == 10.0.0.1]` compares the 32 bits starting at bit 92 with `10.0.0.1`. A slice of 64 bits or less can be read even across 9 bytes, as in `ipv6[dst[60:124] == 0xa00000]`.
+- A field that does not start on a byte boundary can also be sliced, and option fields work the same way. Write the IPv6 DSCP as `ipv6[traffic_class[0:6] == 46]` or `ipv6[traffic_class[0:6] in [40..47]]`. Write the 15-bit `ingress_port` of the Geneve OVN option as `geneve[ovn.ingress_port == 7]` or `geneve[ovn.ingress_port in [1, 7]]`.
 
 Aux header fields can also be accessed inside a bracket. The GTP-U opt block is an example.
 
@@ -137,7 +174,11 @@ eth/ipv4/udp/gtp[opt.next_ext == 0]/ipv4/tcp     # next_ext field of the GTP aux
 
 Aux header stacks such as `gtp.exts` and `srv6.segments` need an index or `where any/all(...)`, though. See [Where clause](#where-clause) for details.
 
-TCP / IPv4 / Geneve options (`tcp[mss.value == 1460]`, `ipv4[rr.pointer == 4]` and so on) can also be referred to in a bracket. The parser walks the option area to find their position, so these bracket conditions are evaluated after the walk. In a packet without the option the condition is false, and `!=` does not hold either. A filter that refers to two or more kinds of TCP option is accepted only when every option condition is written with `==`. The conditions can be in a bracket or in the `where` clause. The exact conditions are explained in the TCP option part below. IPv4 and Geneve options have no such restriction. Inside a bracket you can also write `tcp[options.MSS.value == 1460]`, as in a `where` clause, and it is the same condition as `tcp[mss.value == 1460]`. A stack inside an option, such as the SACK blocks, is written through the option, as in `tcp[options.SACK.blocks[0].left == 5]`; `tcp[blocks[0].left == 5]` is a type error. An entry whose index does not fit in the option length is treated as absent.
+TCP / IPv4 / Geneve options (`tcp[mss.value == 1460]`, `ipv4[rr.pointer == 4]`, and so on) can also be referred to in a bracket. The parser walks the option area to find their position, so these bracket conditions are evaluated after the walk. In a packet without the option, the condition is false, and `!=` does not hold either.
+
+Inside a bracket, `tcp[options.MSS.value == 1460]` is equivalent to `tcp[mss.value == 1460]`. A stack inside an option, such as SACK blocks, must be written through the option: `tcp[options.SACK.blocks[0].left == 5]` works, while `tcp[blocks[0].left == 5]` is a type error. An entry whose index exceeds the option length is treated as absent.
+
+A filter that refers to two or more kinds of TCP option is accepted only when every option condition uses `==`. The conditions can appear in a bracket or in `where`; see [Conditions that read multiple TCP options](#conditions-that-read-multiple-tcp-options) below for the exact rules. IPv4 and Geneve options have no such restriction.
 
 ### Where clause
 
@@ -175,7 +216,9 @@ Arithmetic nesting is limited to 16 levels in the MVP. Beyond that, the result i
 
 #### Only the first 512 bytes of a packet can be read
 
-A filter can read only the first 512 bytes of the packet (`codegen.ScratchBufSize`). fentry / fexit / tc copy only this much into scratch and read from there, so layers and fields beyond the limit do not match. `--mode xdp` reads the packet directly, but the positions of variable-length walks (IPv4 / TCP option areas, IPv6 extension headers, the SRv6 segment list, GTP-U extension headers) are cut off at 512 bytes on every host. A packet whose walk goes past 512 bytes, or whose layers or fields after the walk lie past 512 bytes, is therefore rejected. A chain of only fixed-length layers can read past 512 bytes in XDP. The Lean specification has no such limit, and this is the only known case where the two give different results. The case is vector `srv6-past-scratch-window` in DECISIONS D-029 addendum 2.
+A filter can read only the first 512 bytes of the packet (`codegen.ScratchBufSize`). fentry / fexit / tc copy only this much into scratch and read from there, so layers and fields past the limit do not match. `--mode xdp` reads the packet directly, so a chain of only fixed-length layers can read past 512 bytes in XDP.
+
+However, variable-length walks (IPv4 / TCP option areas, IPv6 extension headers, the SRv6 segment list, and GTP-U extension headers) are cut off at 512 bytes on every host. A packet whose walk goes past 512 bytes, or whose layers or fields after the walk lie past 512 bytes, is rejected. The Lean specification has no such limit. The only known case where the two differ is vector `srv6-past-scratch-window` in DECISIONS D-029 addendum 2.
 
 #### Field references
 
@@ -188,18 +231,20 @@ A filter can read only the first 512 bytes of the packet (`codegen.ScratchBufSiz
 | `proto.stack[expr].field` | `srv6.segments[srv6.last_entry].addr` | Dynamic index (from a field of the parent header) |
 | `proto.options.NAME.field` | `tcp.options.MSS.value` | TCP/IPv4 option lookup |
 
-A stack index, whether static or dynamic, that points at or past the number of extracted entries marks that entry as absent; an atom that contains it is false, even with `!=`. The entry count comes from the count field the protocol declares (`last_entry + 1` for srv6); for an array inside an option (such as `tcp.options.SACK.blocks[i]`), it comes from that option's length byte; otherwise it is the number of entries the parser pushed. Static indexes in a bracket predicate follow the same rule.
+If a static or dynamic stack index points at or past the number of extracted entries, that entry is absent. Any atom containing it is false, even with `!=`. The entry count comes from the protocol's declared count field (`last_entry + 1` for srv6) or, for an array inside an option (`tcp.options.SACK.blocks[i]`), from that option's length byte. Otherwise it is the number of entries pushed by the parser. Static indexes in a bracket predicate follow the same rule.
 
 You can also refer to fields of quantified layers.
 
 - A layer with `?` / `{0,1}` (`eth/vlan?/ipv4/tcp where vlan.tci == 100`): in a packet without the layer, an atom containing its field is false for both `==` and `!=`. Write "absent, or not 100" as `not (vlan.tci == 100)`.
 - A layer with `{n,m>1}` / `+` / `*` can match several headers, so the bare protocol name is an ambiguity error. With an `@label`, it points to the last header that matched (`eth/mpls@m{1,8}/ipv4/tcp where m.label == 7`).
-- A layer with `{0,0}` takes no header. Its bracket predicate is not evaluated and its label is not bound, so an atom that reads that `@label` is false. Reading it by the bare protocol name, without an `@label`, is an error. The next layer treats the layer before the `{0,0}` as its parent for dispatch (`eth/mpls{0,0}/mpls/ipv4/tcp` is the same as `eth/mpls/ipv4/tcp`). As a `capture` target, it captures up to the layer before it.
-- Layers after a quantified layer (`eth/vlan?/ipv4/tcp where ipv4.ttl == 64`) can be referred to normally. Their offsets are resolved at run time. There is no fixed limit on layers with run-time offsets. However, the stack area that holds run-time offsets, aux positions, alternation member numbers, and `options.valid` results has 36 slots for the whole filter, and a filter that does not fit is `ErrNotImplemented`.
-- A member of an alternation (`eth/(ipv4|ipv6)/tcp where ipv4.ttl == 64`, or with a label, `(ipv4@a|ipv6) where a.ttl == 64`): in a packet where another member matched, an atom containing its field is false, as when a `?` layer is absent. Combine per-member conditions with `or` (`where ipv4.ttl == 64 or ipv6.hop_limit == 64`).
+- A layer with `{0,0}` takes no header. Its bracket predicate is not evaluated and its label is not bound, so an atom reading that `@label` is false. Reading it by the bare protocol name, without an `@label`, is an error.
+  - The next layer dispatches from the layer before `{0,0}`, so `eth/mpls{0,0}/mpls/ipv4/tcp` equals `eth/mpls/ipv4/tcp`. As a `capture` target, it captures up to the layer before it.
+- Layers after a quantified layer (`eth/vlan?/ipv4/tcp where ipv4.ttl == 64`) can be referred to normally. Their offsets are resolved at run time, with no fixed limit on how many layers can use run-time offsets.
+  - The stack area holding run-time offsets, aux positions, alternation member numbers, and `options.valid` results has 36 slots for the whole filter. A filter that exceeds 36 slots fails with `ErrNotImplemented`.
+- A member of an alternation (`eth/(ipv4|ipv6)/tcp where ipv4.ttl == 64`, or `(ipv4@a|ipv6) where a.ttl == 64`): when another member matches, an atom reading its field is false, just like an absent `?` layer. Combine per-member conditions with `or` (`where ipv4.ttl == 64 or ipv6.hop_limit == 64`).
 - When the layer holding an `any` / `all` stack is absent, both are false, unlike an empty stack.
 
-To see which aux headers, stacks, and options a protocol exposes, print its full reference with `bpf-ninja --dsl-help <proto>`. For example, `--dsl-help srv6` lists the fields and access patterns of the `segments[0..7]` stack, `--dsl-help gtp` lists the `opt` aux header and the `exts[0..8]` stack, and `--dsl-help tcp` lists the named entries of the options walk.
+To see which aux headers, stacks, and options a protocol exposes, run `bpf-ninja --dsl-help <proto>`. For example, `--dsl-help srv6` lists the `segments[0..7]` stack fields and access patterns. `--dsl-help gtp` lists the `opt` aux header and `exts[0..8]` stack, and `--dsl-help tcp` lists the named entries of the options walk.
 
 #### Examples of aux header, stack and option access
 
@@ -224,7 +269,11 @@ eth/ipv4/tcp where tcp.options.WS.shift > 5
 eth/ipv4/tcp where tcp.options.TS.tsval > 0
 ```
 
-A GTP-U extension header's type is not stored in the extension itself. It comes from the Next Extension Header Type of the preceding extension (TS 29.281 §5.2.1). The type of `gtp.exts[0]` sits in `gtp.opt.next_ext`. When `gtp.exts[0]` through `gtp.exts[i]` are all 4 bytes (`ext_length == 1`), the type of `gtp.exts[i+1]` sits in `gtp.exts[i].next_ext`. Despite its name, `gtp.exts[i].ext_type` is the first 2 bytes of the content of `gtp.exts[i]`; in a PDU Session Container, it holds the PDU type and the QFI. To check a type together with its content, list the indexes one by one, because `any(...)` cannot refer to the previous entry. For example, here is how to write a packet whose PDU Session Container has PDU type 1 and QFI 9, with the container as the first or the second extension.
+##### Reading GTP-U extension headers and parser limits
+
+In TS 29.281 §5.2.1, a GTP-U extension header's type is stored in the preceding Next Extension Header Type field, not in the extension itself. The type of `gtp.exts[0]` sits in `gtp.opt.next_ext`. When `gtp.exts[0]` through `gtp.exts[i]` are all 4 bytes (`ext_length == 1`), the type of `gtp.exts[i+1]` sits in `gtp.exts[i].next_ext`. Despite its name, `gtp.exts[i].ext_type` is the first 2 bytes of the content of `gtp.exts[i]`, which holds the PDU type and QFI in a PDU Session Container.
+
+Because `any(...)` cannot refer to the previous entry, list the indexes one by one to check a type together with its content. The following example matches a PDU Session Container with PDU type 1 and QFI 9 in the first or second extension.
 
 ```
 eth/ipv4/udp/gtp/ipv4/udp where
@@ -232,11 +281,19 @@ eth/ipv4/udp/gtp/ipv4/udp where
   (gtp.exts[0].next_ext == 0x85 and gtp.exts[1].ext_type[0:4] == 1 and gtp.exts[1].ext_type[10:16] == 9)
 ```
 
-The second term holds only when `gtp.exts[0]` is 4 bytes.
+The second term holds only when `gtp.exts[0]` is 4 bytes. The `gtp` parser (`pkg/kunai/protocols/gtp.p4`) has the following limits:
 
-The `gtp` parser (`pkg/kunai/protocols/gtp.p4`) reads the fourth byte of each extension as `next_ext`, whatever its length, and that value also decides whether it moves on to the next extension. In TS 29.281, the Next Extension Header Type is the last byte of the extension, so after an extension longer than 4 bytes this correspondence no longer holds. The walk either stops before the real chain ends or reads into the inner packet as if it were an extension. The layers after `gtp` are then not read from the right position, and a filter with layers after `gtp` may not match that packet whatever its conditions. `gtp.exts` holds at most 9 extensions. A filter with layers after `gtp` never matches, whatever its conditions, a packet with 10 or more extensions or a packet whose extension list runs past the first 512 bytes. In a filter that ends at `gtp`, the tenth and later extensions are not in `gtp.exts`.
+- The parser always reads the fourth byte of each extension as `next_ext` and uses it to decide whether to continue. In TS 29.281, Next Extension Header Type is the last byte, so after an extension longer than 4 bytes this mapping breaks. The walk may stop early or read into the inner packet, causing a filter with layers after `gtp` not to match.
+- `gtp.exts` holds at most 9 extensions. A filter with layers after `gtp` never matches a packet with 10 or more extensions. In a filter that ends at `gtp`, the tenth and later extensions are omitted from `gtp.exts`.
+- A filter with layers after `gtp` also never matches a packet whose extension list runs past the first 512 bytes.
 
-When one filter looks at two or more kinds of TCP option, write every condition that reads an option field as `<option>.<field> == <constant>`. Put these conditions in a bracket, or as terms of the outermost `and` of the `where` clause. Other terms of the `where` clause, such as `tcp.dport == 80`, `ipv4.ttl == 64` and `options.valid`, can be mixed in freely as long as they do not read options. If you write a constant that does not fit the field with `int<128>(n)`, the filter compiles and matches no packet. The same constant written as a plain integer literal is a type error. Mixing in a condition that reads an option with `!=`, an ordered comparison, `in` or `.exists`, or inside `or` or `not`, is `ErrNotImplemented`. An option `==` in the bracket of a layer that may be absent, such as `tcp?` or an alternation member, also compiles. In a packet where the layer is absent, the condition is not evaluated, as with any other bracket.
+##### Conditions that read multiple TCP options
+
+When one filter looks at two or more kinds of TCP option, write every option-field condition as `<option>.<field> == <constant>`. Place these conditions in a bracket or as terms of the outermost `and` of `where`. This restriction does not apply to a single kind of TCP option, or to IPv4 and Geneve options.
+
+- Non-option terms such as `tcp.dport == 80`, `ipv4.ttl == 64`, and `options.valid` can be mixed into `where` freely. Option `==` conditions in the bracket of an optional layer (`tcp?` or an alternation member) also compile and are skipped when the layer is absent.
+- If you write a constant that does not fit the field with `int<128>(n)`, the filter compiles and matches no packet. Writing the same constant as a plain integer literal is a type error.
+- Mixing in an option condition using `!=`, an ordered comparison, `in`, or `.exists`, or placing one inside `or` or `not`, fails with `ErrNotImplemented`.
 
 ```
 eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7                     # compiles
@@ -247,7 +304,7 @@ eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]?                                 
 eth/ipv4/(tcp[mss.value == 1460, ws.shift == 7]|udp)                                               # compiles
 ```
 
-When the filter looks at only one kind of TCP option, and for IPv4 and Geneve options, this restriction does not apply. For how it works, see [`dsl-multi-option-accumulator.md`](./dsl-multi-option-accumulator.md).
+For how it works, see [`dsl-multi-option-accumulator.md`](./dsl-multi-option-accumulator.md).
 
 #### Quantifiers (`any` / `all`)
 
@@ -327,7 +384,10 @@ The MVP has these limits:
 
 - Field lists such as `capture tcp.flags, ipv4.dst` are not supported.
 - The length of `capture headers` is the sum of the fixed header lengths of the layers. It does not include variable-length parts the parser traversed, such as IPv4 options, TCP options or IPv6 extension headers. For a frame with an 8-byte Hop-by-Hop extension header, `eth/ipv6/tcp capture headers` cuts off at 74 bytes, so use `headers+N` or `capture all` if you want the extension headers as well.
-- The capture length is a bound fixed at compile time. In a filter with quantified layers (`?`/`+`/`*`/`{n,m}`), it uses the length for the maximum number of matches of those layers (`eth/vlan?/ipv4/tcp capture headers` is 58 bytes, `eth/mpls+/ipv4/tcp capture headers` includes 32 bytes for MPLS_MAX_DEPTH, and `eth/ipv4+/tcp capture headers` is 194 bytes for 8 IPv4 headers). When a layer is absent or shorter, the capture includes that much extra (the length is capped at `min(pkt_len, bound)`). For a target layer that may be absent, such as `capture vlan`, the same bound applies even when the layer is absent. With several capture clauses, the implementation also uses one value, the largest bound among the clauses, so it cannot make run-time choices such as "vlan+8 if there is a vlan, otherwise ipv4+8", although the specification can express them by dropping clauses.
+- The capture length is a bound fixed at compile time. In a filter with quantified layers (`?`/`+`/`*`/`{n,m}`), it uses the length for the maximum number of matches of those layers.
+  - For example, `eth/vlan?/ipv4/tcp capture headers` is 58 bytes. `eth/mpls+/ipv4/tcp capture headers` includes 32 bytes for `MPLS_MAX_DEPTH`, and `eth/ipv4+/tcp capture headers` is 194 bytes for 8 IPv4 headers.
+  - When a layer is absent or shorter, the capture includes that much extra, capped at `min(pkt_len, bound)`. For an optional target layer such as `capture vlan`, the same bound applies even when the layer is absent.
+  - With several capture clauses, the implementation uses one value: the largest bound among the clauses. It cannot choose at run time between `vlan+8` and `ipv4+8`, although the specification can express that by dropping clauses.
 - Naming a layer by protocol when the chain has several instances is an ambiguity error. Use an `@label` to make it unique.
 - `absolute` is a contextual keyword inside capture. In the rare case of a label named `absolute`, `absolute+0` forces the label reading.
 
@@ -363,9 +423,11 @@ The codegen enforces these MVP restrictions:
 - Each alternative needs a Field dispatch const from the parent; an alternative with a NoCheck dispatch is not allowed
 - Nested alternation groups are flattened and treated as equivalent to `(a|b|c|d)`
 - Header sizes may differ between alternatives. When they do, field references in later layers use run-time offsets
-- The layer after the alternation must have a dispatch const for each alternative. If all alternatives share it, as with VLAN/QinQ → IPv4, it is a single check; if the field differs, as with IPv4/IPv6 → TCP, it works as a per-alternative dispatch (diverged dispatch).
+- The layer after the alternation must have a dispatch const for each alternative. When all alternatives share it (VLAN/QinQ → IPv4), it uses a single check. When the field differs (IPv4/IPv6 → TCP), it uses a per-alternative dispatch (diverged dispatch).
 
-An alternation takes the first alternative whose parent dispatch matches. It does not try the next one, even if that alternative's predicate or bounds check fails. This rule comes from D-004 in [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md) and corresponds to [E-Layer-Alt-First] in `dsl-types.md`. Alternatives of the same protocol use the same dispatch under any parent, so if you write the same protocol in two alternatives, as in `eth/ipv4/(tcp[dport == 80]|tcp[sport == 22])`, the later alternative never matches any packet. A comparison that reads a later alternative's label, as in `eth/(ipv4@a|ipv4@b)/tcp where b.ttl == 64`, is also always false. The resolver prints a warning for these forms. Merge the alternatives into one and join the conditions with `or` in `where`, as in `eth/ipv4/tcp where tcp.dport == 80 or tcp.sport == 22`. If you are only listing values of the same field, you can also write `tcp[dport in [80, 443]]`.
+An alternation takes the first alternative whose parent dispatch matches. It does not try the next one, even if that alternative's predicate or bounds check fails. This rule comes from D-004 in [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md) and corresponds to [E-Layer-Alt-First] in `dsl-types.md`.
+
+Alternatives of the same protocol use the same dispatch under any parent. If you write the same protocol twice, as in `eth/ipv4/(tcp[dport == 80]|tcp[sport == 22])`, the later alternative never matches. A comparison reading a later alternative's label (`eth/(ipv4@a|ipv4@b)/tcp where b.ttl == 64`) is also always false. The resolver warns on these forms. Merge the alternatives into one and join the conditions with `or` in `where` (`eth/ipv4/tcp where tcp.dport == 80 or tcp.sport == 22`), or use `tcp[dport in [80, 443]]` for one field.
 
 ### Label
 

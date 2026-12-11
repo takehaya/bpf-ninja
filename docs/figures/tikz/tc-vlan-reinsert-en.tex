@@ -1,0 +1,114 @@
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{fontspec}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{slate}{HTML}{64748B}
+\newcommand{\sub}{\footnotesize}
+\begin{document}
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  font=\sffamily\small,
+  text=ink,
+  pkt/.style={
+    rectangle, draw=blue!75, fill=blue!7, line width=0.7pt,
+    minimum height=10mm, align=center, inner sep=3pt, font=\sffamily\footnotesize
+  },
+  tag/.style={
+    rectangle, draw=teal, fill=teal!14, line width=0.85pt,
+    minimum height=10mm, align=center, inner sep=3pt, font=\sffamily\footnotesize\bfseries, text=teal!90!black
+  },
+  opt/.style={
+    rectangle, draw=slate, fill=slate!7, dashed, line width=0.7pt,
+    minimum height=10mm, align=center, inner sep=3pt, font=\sffamily\footnotesize, text=slate!90!black
+  },
+  card/.style={
+    rectangle, rounded corners=3.5pt, line width=0.75pt,
+    align=left, inner sep=6pt, anchor=north
+  },
+  flow/.style={-{Stealth[length=2.2mm]}, draw=ink, line width=0.75pt},
+  tflow/.style={-{Stealth[length=2.2mm]}, draw=teal, line width=0.8pt},
+  slabel/.style={font=\sffamily\footnotesize\bfseries, anchor=west, text=ink}
+]
+  % Title
+  \node[font=\sffamily\normalsize\bfseries, anchor=west] at (0.2, 9.65)
+    {Outer VLAN tag handling in tc and \texttt{--tc-vlan-reinsert}};
+
+  % ------------------------------------------------------------------
+  % Stage 1: Wire frame
+  % ------------------------------------------------------------------
+  \node[slabel] at (0.2, 8.85) {1. Frame on the wire};
+
+  \node[pkt, minimum width=2.8cm, anchor=west] (w_mac)  at (1.2, 7.95) {\textbf{MAC}\\{\scriptsize 12 B}};
+  \node[tag, minimum width=3.5cm, anchor=west] (w_otag) at (w_mac.east) {Outer VLAN tag\\{\scriptsize 4 B (802.1Q / S-tag)}};
+  \node[opt, minimum width=3.3cm, anchor=west] (w_itag) at (w_otag.east) {Inner C-tag\\{\scriptsize 4 B (QinQ only)}};
+  \node[pkt, minimum width=4.6cm, anchor=west] (w_l3)   at (w_itag.east) {\textbf{EtherType + L3 / L4 ...}};
+
+  % Transition 1 -> 2
+  \draw[tflow] (w_otag.south) -- ++(0,-0.45) -| (4.4, 5.80);
+  \draw[flow]  (10.6, 7.45) -- (10.6, 5.80);
+  \node[font=\sffamily\footnotesize, fill=white, inner sep=2pt, text=teal!90!black]
+    at (7.1, 6.72) {Kernel moves 1 outer tag into \texttt{skb} metadata};
+
+  % ------------------------------------------------------------------
+  % Stage 2: Kernel sk_buff at tc
+  % ------------------------------------------------------------------
+  \node[slabel] at (0.2, 6.18) {2. Kernel \texttt{sk\_buff} at tc};
+
+  % Metadata box
+  \node[tag, rounded corners=3pt, minimum width=4.4cm, minimum height=11.5mm, anchor=west]
+    (meta) at (0.8, 5.2) {\texttt{skb} metadata\\{\scriptsize Outer VLAN tag (\texttt{vlan\_tci}/\texttt{vlan\_proto})}};
+
+  % skb data bytes
+  \node[font=\sffamily\scriptsize\bfseries, text=slate, anchor=south west]
+    at (6.0, 5.80) {\texttt{skb} data bytes (no outer tag)};
+  \node[pkt, minimum width=2.5cm, anchor=west] (k_mac)  at (6.0, 5.2) {\textbf{MAC}\\{\scriptsize 12 B}};
+  \node[opt, minimum width=3.1cm, anchor=west] (k_itag) at (k_mac.east) {Inner C-tag\\{\scriptsize stays in QinQ}};
+  \node[pkt, minimum width=4.2cm, anchor=west] (k_l3)   at (k_itag.east) {\textbf{EtherType + L3 / L4 ...}};
+
+  % ------------------------------------------------------------------
+  % Stage 3: Consumers in bpf-ninja
+  % ------------------------------------------------------------------
+  \node[slabel] at (0.2, 3.60) {3. Bytes seen by \texttt{bpf-ninja}};
+
+  % Arrows from Stage 2 to Stage 3 (clear of label 3)
+  \draw[flow]  (k_mac.south)  -- ++(0,-0.42) -| (4.85, 3.2);
+  \draw[flow]  (k_itag.south) -- ++(0,-0.52) -| (8.9, 3.2);
+  \draw[tflow] (meta.south)   -- ++(0,-0.62) -| (7.6, 3.2);
+  \draw[flow]  (k_l3.south)   -- (k_l3.south |- 0, 3.2);
+
+  % Card A: Default filter
+  \node[card, draw=blue, fill=blue!5, minimum width=5.1cm, minimum height=3.15cm, text width=4.7cm]
+    (c_def) at (2.8, 3.2) {%
+      \textbf{Default filter}\\[3pt]
+      {\scriptsize Reads \texttt{skb} data bytes as-is:}\\[2pt]
+      {\scriptsize \texttt{[MAC | (C-tag) | L3/L4]}}\\[4pt]
+      {\scriptsize $\bullet$ \texttt{eth/ipv4/tcp} matches 802.1Q}\\
+      {\scriptsize $\bullet$ Required \texttt{eth/vlan/...} is a type error}\\
+      {\scriptsize $\bullet$ In QinQ, \texttt{vlan?} reads the C-tag}
+    };
+
+  % Card B: --tc-vlan-reinsert filter
+  \node[card, draw=teal, fill=teal!6, minimum width=5.4cm, minimum height=3.15cm, text width=5.0cm]
+    (c_re) at (8.3, 3.2) {%
+      \textbf{\texttt{--tc-vlan-reinsert} filter}\\[3pt]
+      {\scriptsize Reinserts metadata tag after MAC:}\\[2pt]
+      {\scriptsize \texttt{[MAC | }\textcolor{teal!90!black}{\textbf{Outer tag}}\texttt{ | (C-tag) | L3/L4]}}\\[4pt]
+      {\scriptsize $\bullet$ Matches the frame as on the wire}\\
+      {\scriptsize $\bullet$ \texttt{eth/vlan[tci==100]/...} works}\\
+      {\scriptsize $\bullet$ \texttt{eth/qinq/vlan/...} checks S and C tags}
+    };
+
+  % Card C: Captured output
+  \node[card, draw=slate, fill=slate!7, minimum width=4.8cm, minimum height=3.15cm, text width=4.4cm]
+    (c_cap) at (13.7, 3.2) {%
+      \textbf{Captured output (both modes)}\\[3pt]
+      {\scriptsize Always records \texttt{skb} data bytes:}\\[2pt]
+      {\scriptsize \texttt{[MAC | (C-tag) | L3/L4]}}\\[4pt]
+      {\scriptsize $\bullet$ Never includes the metadata tag}\\
+      {\scriptsize $\bullet$ \texttt{capture vlan} etc. take +4 B}\\
+      {\scriptsize \quad when reinsert is enabled}
+    };
+\end{tikzpicture}
+\end{document}

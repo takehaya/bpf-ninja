@@ -150,7 +150,9 @@ index          ::= '[' (integer (':' integer)? | field-ref) ']'
 network-literal ::= ipv4 | ipv4-cidr | ipv6 | ipv6-cidr | mac
 ```
 
-`action` キーワードは DSL レベルで予約された atom で、host がパケット処理完了状態を保持する 1 register を登録すれば、それをフィルタ対象にできる機能です。XDP host (`--mode exit`) が XDP retval を、tc host adapter が TC verdict を、それぞれ completion-state register として `Capabilities.Lang.Action` 経由で公開します。右辺の `ident` は host が登録した name → int32 mapping を resolver が lookup するため、有効な名前集合は DSL レベルのキーワードではなく host が決めます。同梱の XDP host adapter は `XDP_ABORTED` / `XDP_DROP` / `XDP_PASS` / `XDP_TX` / `XDP_REDIRECT` を登録します。
+`action` キーワードは DSL レベルで予約された atom で、host がパケット処理完了状態を保持する 1 register を登録すれば、それをフィルタ対象にできる機能です。XDP host (`--mode exit`) が XDP retval を、tc host adapter が TC verdict を、それぞれ completion-state register として `Capabilities.Lang.Action` 経由で公開します。
+
+右辺の `ident` は host が登録した name → int32 mapping を resolver が lookup するため、有効な名前集合は DSL レベルのキーワードではなく host が決めます。同梱の XDP host adapter は `XDP_ABORTED` / `XDP_DROP` / `XDP_PASS` / `XDP_TX` / `XDP_REDIRECT` を登録します。
 
 LHS / RHS は対称です。`cmp-expr` は両 operand に IPv4/IPv6/MAC/CIDR の network literal を許容します。例えば `443 == tcp.dport`、`10.0.0.0/24 == ipv4.dst`、`fe80::1 == ipv6.src` と書けます。network literal は各 operand の先頭を lexer 値モードで読み、比較時に相手が単一の field-ref であることを検査します。順序比較は仕様上拒否されます。型ルールは [`dsl-types.md §6.2`](./dsl-types.md#62-比較演算------) を参照してください。
 
@@ -204,7 +206,7 @@ field-ref の shape、つまり where 節で使えるフィールドアクセス
 - 算術ネストは 16 段 (`maxArithDepth`) までで、17 段以上は ErrNotImplemented になります。比較の両辺がともに 16 段の場合と、`Bool == Bool` の内側で上限が下がる場合は [`dsl-usage.md` の演算子の節](./dsl-usage.md#演算子) にまとめています。
 - `action == NAME` は、host 側で `Capabilities.Lang` の `Action` map と `ActionFetcher` を提供しているときのみ使えます。XDP の場合は fexit attach (`--mode exit`) で `pkg/kunai/host/xdp.FexitCapabilities()` 経由で有効化されます。
 - 同 protocol が 2 段以上ある場合、`proto.field` だけでは曖昧になるため `@label.field` が必須です。
-- aux predicate、stack の index 参照、options lookup は wrapper protocol の中身を見るため、protocol 側の `out` parameter declaration が必要です。詳細は `dsl-internals.md §6` を参照してください。
+- aux predicate、stack の index 参照、options lookup は wrapper protocol の中身を見ます。そのため、protocol 側の `out` parameter declaration が必要です。詳細は `dsl-internals.md §6` を参照してください。
 - Aux 系の補助関数 / stack walk は bracket form (`proto[...]`) と where form の両方で動きます。aux field に対しても整数比較に加えてアドレスや CIDR のリテラルとの比較が書けます。例えば `srv6[segments[0].addr == fc00::/16]` や `where any(srv6.segments.addr == fc00::/16)` と書けます。
 
 ### 1.5 Capture 節
@@ -286,7 +288,7 @@ Dispatch の命名規約は次のとおりです。loader が `vocab/loader.go` 
 | 名前パターン | regex | 意味 |
 |---|---|---|
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | 親の `field` がこの値のとき、自分にディスパッチします。 |
-| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | 同じ edge の追加の受理値です。base const の `AltValues` にマージされ、いずれかの値に一致すればディスパッチします。`<NAME>` は値の出自を示す説明で、たとえば `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` のように付けます。番号形式の `_ALT<n>` はエラーになります。`_alt` はフィールド名の末尾として予約されています。 |
+| `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | 同じ edge の追加の受理値です。base const の `AltValues` にマージされ、いずれかの値に一致すればディスパッチします。`<NAME>` は値の出自を示す説明で、たとえば `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` のように付けます。番号形式の `_ALT<n>` はエラーになり、`_alt` はフィールド名の末尾として予約されています。 |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | 検査せずに blind cast します。 |
 | `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | open な quantifier (`+`、`*`、`{n,}`) が表す instance の数と、その protocol の parser loop の反復の上限です。既定は 8 です。loader が受け付ける最大は 64 で、codegen は用途ごとにそれより低い上限を設けます。上限の一覧は [`dsl-internals.md` §6.6](./dsl-internals.md#66-反復の上限を一覧する) にあります。 |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | MPLS の s-bit のような chain の終了条件です。 |
@@ -350,7 +352,7 @@ case-keyset    ::= integer | 'true' | 'false' | '_' | 'default'
 - statement は `obj.extract(target)` / `obj.extract(target.next)` / `pkt.advance(...)` / `pc.set(...)` / `pc.decrement(...)` のみです。`verify` / 代入文 / `if` / `else` などは未対応です。詳細は `vocab/p4lite/conformance_test.go::TestSubsetRejectsParserStatementsBeyondExtract` を参照してください。
 - `pkt.advance` の template は次の 3 種です。
   - template A の `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` は IPv4 IHL や TCP data_offset のように、primary header の field と scale の積で trailer 長を決めます。`- K` の代わりに `& MASK` と書くマスク形 `pkt.advance(((bit<N>)(hdr.<F> & MASK)) << S)` もあります。詳細は internals §6.5 mechanism 1 を参照してください。
-  - template B の `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) << S)` は TCP TLV options のように、wire 上の length バイトを peek して advance します。slice は省略できません。`[hi:lo]` の順に書き、bit 0 が最下位ビットで両端を含みます。`[0:7]` のような逆順は `use [hi:lo] convention` のエラーになります。詳細は §6.5 mechanism 7 を参照してください。
+  - template B の `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) << S)` は TCP TLV options のように、wire 上の length バイトを peek して advance します。slice は必須で、bit 0 を最下位ビットとする両端包含の `[hi:lo]` 順に書きます。`[0:7]` のような逆順は `use [hi:lo] convention` のエラーになります。詳細は §6.5 mechanism 7 を参照してください。
   - template C の `pkt.advance(<INT>)` は固定のバイト数で、`pkt.advance(8)` などと書きます。
 - `pc.set(...)` は parser block の start state でのみ呼べます。counter は parser の呼び出しごとに 0 に初期化され、変更できるのは 1 回だけです。
 - `pc.set` の引数は 2 つの形です。バイト数を入れるシフト形は template A と同じ `pc.set(((bit<N>)(hdr.<F> - K)) << S)` か、そのマスク形です。要素数を入れる bare-cast 形は `pc.set((bit<N>)(hdr.<F> + K))` で、シフトがなく、`+ K` は省略できます。`pc.set(hdr.<F>)` のように field 名だけを渡す形はありません。
@@ -409,7 +411,7 @@ XDP と tc では、root が `eth` 以外の短い chain は resolver で warnin
 
 ## 4. 参考
 
-- [P4-16 v1.2.5 公式仕様](https://p4.org/wp-content/uploads/sites/53/2024/10/P4-16-spec-v1.2.5.html)。BNF は Appendix G の P4 grammar に記載されています。
+- [P4-16 v1.2.5 公式仕様](https://p4.org/wp-content/uploads/sites/53/2024/10/P4-16-spec-v1.2.5.html)の Appendix G に P4 grammar の BNF が記載されています。
 - [p4c parser grammar](https://github.com/p4lang/p4c/blob/main/frontends/parsers/p4/p4parser.ypp)
 - [`dsl-usage.md`](./dsl-usage.md) はエンドユーザー向けのガイドで、本ドキュメントのカジュアル版です。
 - [`pkg/kunai/vocab/p4lite/conformance_test.go`](../../pkg/kunai/vocab/p4lite/conformance_test.go) は、p4lite が拒否する P4-16 構文を固定するテストであり、サブセット境界の正規定義です。

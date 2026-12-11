@@ -139,7 +139,7 @@ The fields of `RawProgram` are:
 
 A site with a non-empty `Reason` records why it cannot get a hook.
 `Generic` marks a site that `auto` sends to a generic hook even though it has a `Reason`.
-Such sites are calls whose `r1` is not a direct map reference in the same block, map-in-map lookups, lookups in XSK maps, sockmaps and sockhashes, and updates and deletes in sockmaps and sockhashes.
+Such sites include calls whose `r1` is not a direct map reference in the same block and map-in-map lookups. They also include lookups in XSK maps, sockmaps, and sockhashes, plus updates and deletes in sockmaps and sockhashes.
 
 ### List helper and kernel function calls
 
@@ -220,6 +220,7 @@ The group's hook name is `HookName` itself, and when misses are observed, `HookN
 `selectCalls` makes one `PREFIX_<name>` group for each callee in `Calls`.
 It handles each site on its own: a site that cannot get a hook is skipped without affecting the others.
 When the callee's row in the callee table has an argument, `fitCallArg` decides the size and type of the argument.
+
 For a callee that takes the size in a register, the hook gets `arg` only when every site passes the same constant, set in the same block.
 For a kernel function that does not take the size in a register, the size comes from the argument type in the prototype.
 When no size can be decided, the hook gets only the result, and the reason goes into `ArgReason`.
@@ -233,7 +234,7 @@ The code is in [lookup_splice.go](../../../pkg/inject/lookup_splice.go) and [loo
 `spliceRewrite` then builds the output in this order:
 
 1. `planSiteCode` prepares each site's postlude and the entry hook call that follows the entry context spill.
-2. `planCtxPasses` prepares the instructions that read the context at the start of a callback, the stores at the start of a function that receives the context, and the loads before each call to such a function.
+2. `planCtxPasses` prepares context reads at the start of a callback. It also prepares stores at the start of a function that receives the context, and loads before each call to it.
 3. `layout` decides where each original instruction goes in the output.
 4. `emit` writes the entry context spill, the entry hook call, the original instructions, and the inserted instructions in that order, and puts the hooks right before the second function. When there is only one function, the hooks go at the end.
 
@@ -249,7 +250,7 @@ The shape of the inserted instructions depends on the kind of site:
 | Site | Prelude | Postlude |
 |---|---|---|
 | lookup | Saves `r2` to the key slot. Generic and dispatch sites also save `r1` to the map slot | Saves `r0` to the result slot, tests the result, calls the hook for that result, and restores `r0` |
-| update | Saves `r2` to the key slot, the flags in `r4` to the result slot, and the value pointer in `r3` | Reads the flags, saves `r0`, builds the status or `info`, calls the hook, and restores `r0`. For `CallError` it branches on the sign of `w0`, not `r0`: on 6.1 the kernel replaces the helper with the map's own operation, which returns `int`, so an error leaves the upper half of `r0` zero |
+| update | Saves `r2` to the key slot, the flags in `r4` to the result slot, and the value pointer in `r3` | Reads the flags, saves `r0`, builds the status or `info`, calls the hook, and restores `r0`. For `CallError` it branches on the sign of `w0`, not `r0`. On 6.1 the kernel replaces the helper with the map's own `int`-returning operation, leaving the upper half of `r0` zero on error |
 | delete, push, pop, peek | Saves `r2` to the key slot. Push also saves the flags in `r3` to the result slot | Same shape as update. For operations without flags, the status is just the result |
 | tail call | Saves the index in `r3` to the key slot. Dispatch also saves `r2` to the map slot, and functions other than the entry also save `r1` to the context slot | Calls the hook with the context, site, and index. `r0` to `r5` cannot be read, so nothing is restored |
 | call | For a hook with an argument, saves the argument register to the key slot | Saves `r0`, calls the hook with the context, site, argument, and result, and restores `r0`. There is no branch |
@@ -258,7 +259,7 @@ The shape of the inserted instructions depends on the kind of site:
 The instructions that initialize the context slot depend on the site's `CtxSource`.
 For a register it is `*(u64 *)(r10 + ctx) = rN`; for a stack slot the value is copied through `r0`.
 At a callback site, the start of the callback reads the entry's context slot through the pointer.
-When the context is passed down, the start of the function saves the register to the context slot, and the caller loads the register from its own context slot before each call.
+When the context is passed down, the start of the function saves the register to the context slot. Before each call, the caller loads the register from its own context slot.
 
 On the raw path, `TransformLookupRaw` returns the transformed instructions together with a BTF that has the hook types added.
 `rawBTFBuilder` keeps the original type IDs, and `btf.MarshalExtInfos` builds the new func_info and line_info.
@@ -298,7 +299,7 @@ At a lookup, a dispatch hook gets the same arguments as the generic hook: the si
 After a failed tail call, `key` points to the spilled index register, a `u64` whose low 32 bits the helper used, `value` is NULL, and `map` is the prog array.
 At the entry call, `info` is `DispatchEntrySite` and every pointer is NULL.
 
-`LookupHook` is the plan for a single hook. It holds `Kind`, `When`, `MapName` and `Sites`, plus these flags:
+`LookupHook` is the plan for a single hook. It holds `Kind`, `When`, `MapName`, `Sites`, and several flags.
 `SiteArg` means the hook takes a `site` argument, `Generic` means it is a generic hook, and `Dispatch` means the request was a dispatch request.
 `Untrusted`, `Static`, `Copied` and `ReadOnly` record the hook's form, described in the next sections.
 For a call hook, `Call`, `ArgReg`, `ArgType`, `ArgSize`, `RetPtr`, `RetSize`, `RetSigned`, `RetType` and `ArgReason` describe the callee and the argument.
@@ -334,18 +335,19 @@ A value the program cannot write, or cannot read, therefore cannot reach a typed
 | Form | Function | Body | When |
 |---|---|---|---|
 | typed | Global, with typed `const KEY *` and `const VALUE *` | Reads the first field of the context with `ctxRead`, tests each pointer for NULL, reads one byte through it, and returns 0. `ctxRead` reads 8 bytes of `bpf_nf_ctx`, for which the verifier allows only 8-byte reads, and 4 bytes of the other contexts | The default |
-| untrusted | Global, with `const void *` tagged `arg:untrusted` | Reads the context, reads one byte through each pointer, and returns 0. An untrusted pointer is not nullable, so a comparison with zero would be a pointer comparison that loaders without `CAP_PERFMON` may not make; the loads handle faults and read zero from a NULL pointer | Lookup hooks that meet the conditions below, generic hooks, dispatch hooks, call hooks with an untyped argument, and call hooks whose result is a pointer |
+| untrusted | Global, with `const void *` tagged `arg:untrusted` | Reads the context, reads one byte through each pointer, and returns 0. An untrusted pointer is not nullable, so comparing it with zero is a pointer comparison forbidden to loaders without `CAP_PERFMON`. Instead, the loads handle faults and read zero from a NULL pointer | Lookup hooks that meet the conditions below, generic hooks, dispatch hooks, call hooks with an untyped argument, and call hooks whose result is a pointer |
 | static | Static, with the original prototype | Only `r0 = 0` and `exit` | Used instead of a hook that would be untrusted, with `StaticUntrusted` |
 
 `checkLookupMap` decides which maps a typed lookup hook can take.
-The map must be a hash, array, per-CPU hash, per-CPU array, LRU hash, LRU per-CPU hash, LPM trie, devmap or devmap hash; other kinds can return special objects, such as the inner map of a map-in-map.
+The map must be a hash, array, per-CPU hash, per-CPU array, LRU hash, LRU per-CPU hash, LPM trie, devmap, or devmap hash. Other kinds can return special objects, such as the inner map of a map-in-map.
+
 `checkMapField` requires a key or value type with BTF to have a nonzero size equal to the map's key or value size. It refuses `struct xdp_md`, `struct __sk_buff`, `struct bpf_nf_ctx` and `struct bpf_dynptr`, which have a special pointer ABI as arguments of a global function.
 An LPM trie hook receives the key of the query, not the matched prefix.
 
 A lookup hook becomes untrusted when:
 
 - The map has `BPF_F_RDONLY_PROG` or `BPF_F_WRONLY_PROG`. Devmaps and devmap hashes fall here, because the kernel sets `BPF_F_RDONLY_PROG` on them at creation.
-- The value's BTF has a field that only helpers and kfuncs may touch, such as `bpf_spin_lock`, `bpf_timer` or a kptr. `specialField` walks the type, through nested structs, unions, arrays and typedefs, to find one: `bpf_spin_lock`, `bpf_res_spin_lock`, `bpf_timer`, `bpf_wq`, `bpf_task_work`, `bpf_list_head`, `bpf_list_node`, `bpf_rb_root`, `bpf_rb_node`, `bpf_refcount`, or a pointer tagged `kptr`, `kptr_untrusted`, `kptr_ref`, `percpu_kptr` or `uptr`.
+- The value's BTF has a field that only helpers and kfuncs may touch, such as `bpf_spin_lock`, `bpf_timer` or a kptr. `specialField` walks nested structs, unions, arrays, and typedefs to find one. It matches `bpf_spin_lock`, `bpf_res_spin_lock`, `bpf_timer`, `bpf_wq`, `bpf_task_work`, `bpf_list_head`, `bpf_list_node`, `bpf_rb_root`, `bpf_rb_node`, `bpf_refcount`, and pointers tagged `kptr`, `kptr_untrusted`, `kptr_ref`, `percpu_kptr` or `uptr`.
 - The key or value may point to a value of a read-only map. `readOnlyPointers` decides this.
 
 Miss, update, delete, push, pop and peek hooks stay typed, because their key and value normally point to the program's own memory.
@@ -373,8 +375,8 @@ Figure [-@fig:inject-frame-layout] shows the frame of a function with sites, and
 | `FrameRounding` | The unit the kernel rounds frame sizes to. 16 is the JIT rule on Linux 6.9 and later; 0 and 32 mean the 32-byte rule |
 
 For `inject-run`, `FrameFloors` decides the floor for each function.
-It takes the deeper of the stack depth the verifier reported and the deepest offset that an instruction accesses directly, so the verifier's removal of fastcall spills cannot make a floor shallower than the original instructions.
-On kernels older than Linux 6.8, a function whose instruction scan is not exact gets no floor, because those kernels do not count accesses at variable offsets toward the depth.
+It takes the deeper of the verifier's reported stack depth and the deepest offset an instruction accesses directly. This keeps the verifier's removal of fastcall spills from making a floor shallower than the original instructions.
+On kernels older than Linux 6.8, a function with an inexact instruction scan gets no floor, because those kernels omit variable-offset accesses from the depth.
 
 `lookupSlots` places the slots below f, the floor rounded down to a multiple of 8:
 
@@ -406,6 +408,7 @@ A site moves only when all of the following hold:
 
 The transform replaces the site's helper call with `call HOOK__siteN`, preceded by one instruction that loads the context into `r4`.
 `lookupWrapper` builds the wrapper as a static function.
+
 It copies the context from `r4` to `r6` and the key to `r7`.
 When the hook takes the map, it also copies `r1` to `r9`.
 It then calls the original helper and saves the result in `r8`.
@@ -455,7 +458,7 @@ This section describes that table and the tool that generates it.
 The code is in [calltable.go](../../../pkg/inject/calltable.go), [helpers_gen.go](../../../pkg/inject/helpers_gen.go) and [callees.go](../../../pkg/inject/callees.go).
 
 `callTable` holds the callee rows added alongside kernel tests.
-It holds helpers that take only the result, such as `bpf_ktime_get_ns`, helpers that also take an argument, such as `bpf_skb_load_bytes` and `bpf_fib_lookup`, and kernel functions such as `bpf_xdp_ct_lookup` and the XDP receive metadata functions.
+It holds helpers that take only the result, such as `bpf_ktime_get_ns`, and helpers that also take an argument, such as `bpf_skb_load_bytes` and `bpf_fib_lookup`. It also holds kernel functions such as `bpf_xdp_ct_lookup` and the XDP receive metadata functions.
 For a helper without a row, `helperCall` builds a row for a hook that takes only the result.
 It builds no row for:
 
@@ -492,6 +495,7 @@ The proof is in [internal/ctxflow](../../../internal/ctxflow/).
 `ctxflow.Prove` returns a `Proof` for each BTF function.
 `Proven` records that the context is proven at the function's entry, and `States` records where the context is held at each instruction.
 A global function is proven on its own, from the context argument in its BTF; a static function is proven only when every direct caller passes the context.
+
 `Callback` records that a synchronous callback reaches the context through the entry frame.
 `Pass` is the chain of functions through which the context can be passed down from the entry.
 The proof fails on stack arguments, indirect jumps, invalid calls, and control transfers out of a function.
@@ -504,7 +508,7 @@ Three places use `ctxflow`:
 | `pkg/injectcheck` | `CallbackCall` | Derives the premises of a callback site again from the original instructions |
 | `internal/program` | `CallsRefusal` | When the capture attaches to a user's static function, checks that every call passes the context in `r1` |
 
-The capture does not repeat this proof for a generated hook that carries the `bpf-ninja:hook` tag, because the hook's first argument comes from the context slot placed below the verifier's floor.
+The capture does not repeat this proof for a generated hook with the `bpf-ninja:hook` tag. Its first argument comes from the context slot placed below the verifier's floor.
 The details are in [Capture data path and ringbuf output](../capture-datapath.md).
 
 ## Keep the transform from losing tail call reachability
@@ -531,6 +535,7 @@ When nothing is left, the transform is refused.
 
 `Transform` inserts a call to `int HOOK(u32 site, u32 value)` at one site in an XDP program taken from an ELF file.
 The site is a load, `R2 = *(u32 *)(R0 + Offset)`, and the next instruction must redefine `r1`. The inserted call puts the site in `r1`, and that redefinition shows that the old value of `r1` is not used after the site.
+
 The transform saves `r0` and `r2` to two slots below the floor, passes the site in `r1`, calls the hook, and restores both registers.
 The caller must ensure that nothing reads `r1`, `r3`, `r4` or `r5` after the site.
 The generated hook body is `w0 = w1`, `w0 ^= w2`, `exit`, and it carries no `bpf-ninja:hook` tag.

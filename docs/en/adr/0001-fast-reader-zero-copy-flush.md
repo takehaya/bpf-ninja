@@ -5,7 +5,8 @@
 
 ## Background
 
-When we isolated the capture throughput limit at high rates (about 1.6 to 1.8 Mpps, 64 logical CPUs, Intel E810), the bottleneck turned out to be neither storage, nor serialization, nor `write(2)`.
+When we isolated the capture throughput limit at high rates, the bottleneck turned out to be neither storage, nor serialization, nor `write(2)`.
+The test ran at about 1.6 to 1.8 Mpps on 64 logical CPUs with an Intel E810.
 Throughput did not change with `--null-output`, and matched writing pcap-ng to disk with `-w`.
 The bottleneck was the per-record processing in the user-space reader.
 
@@ -18,6 +19,7 @@ The hypothesis was that removing this copy and writing pcap directly from the mm
 The copy is deliberate. It came in with commit #43, "copy packet payload into a per-shard arena to stop batch aliasing".
 `fastrb.Reader.ReadBatch` in the fast reader advances the consumer position in a single step at the end of the loop that walks the records.
 The caller, `RunShardsFast`, runs `flush` (the pcap write) after `ReadBatch` returns.
+
 The consumer position therefore advances before the flush; once it advances, the kernel treats the slot as free, and the producer (BPF) can overwrite it.
 If `add` kept `Packet.Data` as a reference into the ring instead of copying it, the data would already be overwritten at flush time.
 That is why the payload is saved to the arena.
@@ -54,7 +56,8 @@ At 64B, throughput was slightly lower.
 Zero copy is not adopted.
 
 The per-record payload copy was not the bottleneck.
-Copying 128B stays within the L1 cache and takes only a few ns, which disappears among the other fixed per-record work: reading each field in `ParseRawSample`, calling `time.Unix`, appending the `Packet` value, and running the batch and flush loops.
+Copying 128B stays within the L1 cache and takes only a few ns, disappearing among the other fixed per-record work.
+That work includes reading each field in `ParseRawSample`, calling `time.Unix`, appending the `Packet` value, and running the batch and flush loops.
 Per-record processing was correctly identified as the bottleneck, but the copy was a small share of it.
 Smaller packets mean less to copy, and the change helped no more at 64B than at 128B.
 

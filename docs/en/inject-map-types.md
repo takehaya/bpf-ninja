@@ -30,7 +30,8 @@ It parses as ELF the same bytes it hashed.
 
 What is supplied is the BTF of the generated hook.
 A supplied type must be plain data; typedefs and qualifiers are looked through.
-A type with a special field, such as a spin lock, a timer, or a kptr, is refused, as are `xdp_md`, `__sk_buff`, `bpf_nf_ctx`, and `bpf_dynptr`, which have a special pointer ABI.
+Types with a special field such as a spin lock, a timer, or a kptr are refused. `xdp_md`, `__sk_buff`, `bpf_nf_ctx`, and `bpf_dynptr` are also refused because they have a special pointer ABI.
+
 Because of these limits, the supplied types change only the hook metadata: the generated instructions, the trust in pointers, and the decision to copy a value stay the same.
 `inject-run` never loads the ELF's instructions or maps, and leaves the live map, its contents, and its BTF alone.
 With the types added to the BTF of the generated program, `--list-params --members` and `--arg-filter` can use the members.
@@ -42,13 +43,11 @@ A missing or wrong file therefore shows up as a failed injection, not as a confi
 
 ## Matching rules and refusals
 
-This section describes when an ELF map matches the live map, and what happens when it does not.
-`map` must give a kernel map name of at most 15 bytes.
-Such a rule cannot use `auto` or `dispatch`.
-Types are supplied only for the plain-memory map kinds that typed lookup hooks handle.
-These are Hash, Array, PerCPUHash, PerCPUArray, LRUHash, LRUCPUHash, and LPMTrie.
+`map` must give a kernel map name of at most 15 bytes, and the rule cannot use `auto` or `dispatch`.
+Types are supplied only for the plain-memory map kinds that typed lookup hooks handle: Hash, Array, PerCPUHash, PerCPUArray, LRUHash, LRUCPUHash, and LPMTrie.
 Other map kinds, and the update, delete, push, pop, and peek ops, are refused.
-A hook with `ops: ["lookup:miss"]` passes only the key, but the value type is still required, because the whole map definition is checked.
+
+A hook with `ops: ["lookup:miss"]` passes only the key, but the value type is still required because the whole map definition is checked.
 Exactly one ELF map definition must match the name after truncation to 15 bytes, and the target program must reference exactly one live map of that name.
 The map type, key size, value size, and flags must be equal, and the supplied key and value BTF types must have matching sizes.
 
@@ -68,21 +67,15 @@ Without `--fail-closed`, the original program may load unchanged, so pass that f
 
 ## Name types for a legacy map
 
-A legacy map definition declares sizes instead of types.
-For such a map, the optional `map_btf.key_type` and `map_btf.value_type` name BTF types in the same ELF.
-For example, `"key_type": "u32", "value_type": "record"` inside `map_btf` works when each name selects exactly one layout of the right size.
-A name fills only a side that is declared by size.
-Where the ELF map definition already has a type, only a name of that same type is accepted.
-A name of another type is refused, even when its size matches.
-Names match in full.
-So a unique `record` is selected even when `record___old` or `record___other` also exist; if only those flavors exist, `record` is refused.
-Give a struct name without the C `struct ` prefix.
-Forward declarations and other candidates without a size are ignored, and typedefs of the same underlying type count as one layout.
-Different layouts with the same name, and a struct and a union with the same name, are ambiguous and refused.
-A side without a name uses the type from the ELF map definition, so a definition without key and value types needs both names.
-Nothing is guessed from the source, and no missing type is created.
+A legacy map definition declares sizes instead of types. For such a map, the optional `map_btf.key_type` and `map_btf.value_type` name BTF types in the same ELF. For example, `"key_type": "u32", "value_type": "record"` inside `map_btf` works when each name selects exactly one layout of the right size.
 
-A matching size does not prove that the chosen type means the right thing, that each member has the right byte order, or that the layout still matches after the loader's relocations.
+- A name fills only a side declared by size. Where the ELF map definition already has a type, only a name of that same type is accepted; another type is refused even if its size matches.
+- Names match in full. A unique `record` is selected even when `record___old` or `record___other` also exist; if only those flavors exist, `record` is refused.
+- Give a struct name without the C `struct ` prefix. Candidates without a size such as forward declarations are ignored, and typedefs of the same underlying type count as one layout.
+- Different layouts with the same name, and a struct and a union with the same name, are ambiguous and refused.
+- A side without a name uses the type from the ELF map definition, so a definition without key and value types needs both names. Nothing is guessed from the source, and no missing type is created.
+
+A matching size does not prove that the chosen type has the right meaning or member byte order, or that its layout still matches after loader relocations.
 Two types of the same size with their members in another order pass these checks.
 Choosing an ELF and types that describe the live map, including CO-RE and other loader adjustments, is up to you.
 The hash pins the artifact you chose; it does not prove that the artifact is where the live map came from.
@@ -103,8 +96,8 @@ Without supplied types, the hook arguments of a map without BTF stay opaque byte
 The [CLI integration test](../../scripts/test/map-types.py) runs a loader that creates a map without BTF and compares the hooks with and without supplied types.
 It also checks the selected packet bytes and the refusal of a map that already has BTF.
 
-When a rule omits `static_untrusted` or sets it to false, `inject-run` tests on the running kernel whether global functions accept `arg:untrusted` arguments, and makes the affected hooks static if they do not.
-`true` forces the static form.
-The `copy_read_only` copy and the type supplementation are decided the same way, and only the hooks that still need untrusted arguments after the copy take part in the automatic choice.
+When a rule omits `static_untrusted` or sets it to false, `inject-run` tests whether global functions accept `arg:untrusted` arguments on the running kernel. If they do not, it makes the affected hooks static. Setting it to `true` forces the static form.
+The `copy_read_only` copy and type supplementation are decided the same way. Only hooks that still need untrusted arguments after the copy take part in the automatic choice.
+
 `hook_form.form` and `hook_form.reason` in `--hooks-json` record the choice and its reason, while `static`, `untrusted`, and `copied` on each hook give its actual form.
 [Load on kernels without `arg:untrusted`](inject-observers.md#load-on-kernels-without-arguntrusted) describes the hook forms in detail.

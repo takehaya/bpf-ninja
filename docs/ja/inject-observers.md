@@ -305,7 +305,7 @@ observer は次のように読みます。
 よくある選択は CLI で行えます。
 `ret` と `arg` の比較と記録に関する規則は [`ret` と `arg` の読み方を確かめる](inject-call-and-capture.md#ret-と-arg-の読み方を確かめる) にあります。
 
-## arg:untrusted のない kernel でロードする
+## `arg:untrusted` のない kernel でロードする
 
 次の hook は `arg:untrusted` の pointer を取ります。
 

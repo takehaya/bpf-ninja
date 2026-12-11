@@ -30,6 +30,7 @@ supervisor は、対象のプログラムがロードされるたびに、自身
 補うのは、生成した hook の BTF です。
 補う型は、typedef や修飾子の内側まで含めたデータ型に限ります。
 スピンロック、タイマー、kptr などの特殊なフィールドを持つ型と、特殊なポインタの ABI を持つ `xdp_md`、`__sk_buff`、`bpf_nf_ctx`、`bpf_dynptr` は拒否します。
+
 この制約により、補った型が変えるのは hook のメタデータだけです。生成する命令、ポインタの信頼、value をコピーするかどうかの判断は変わりません。
 `inject-run` は ELF の命令や map をロードせず、live の map も、その内容と BTF も変更しません。
 生成したプログラムの BTF に型が加わるので、`--list-params --members` と `--arg-filter` でメンバーを使えます。
@@ -41,11 +42,11 @@ ELF は 64 MiB 以下の通常のファイルに限り、読み込む量にも�
 
 ## 照合の条件と拒否を確かめる
 
-ELF の map と live の map を照合する条件と、条件を満たさないときの結果を示します。
-`map` には 15 バイト以下のカーネル側の map 名を書きます。このルールでは `auto` と `dispatch` を使えません。
+`map` には 15 バイト以下のカーネル側の map 名を書き、このルールでは `auto` と `dispatch` を使えません。
 型を補えるのは、型付き lookup の hook が扱える通常のメモリの map kind に限ります。
 対象は Hash、Array、PerCPUHash、PerCPUArray、LRUHash、LRUCPUHash、LPMTrie です。
 ほかの map kind と、update、delete、push、pop、peek の操作は拒否します。
+
 `ops: ["lookup:miss"]` の hook が渡すのは key だけですが、map の定義全体を検査するため、value の型も必要です。
 ELF の map 名を 15 バイトに切り詰めたうえで一致する定義が 1 つだけあり、対象のプログラムが参照する同じ名前の live の map も 1 つだけである必要があります。
 map type、key のサイズ、value のサイズ、flags は完全に一致する必要があり、補う key と value の BTF の型も、それぞれ対応するサイズでなければなりません。
@@ -66,18 +67,13 @@ live の map が BTF を持っていれば、既存の value が匿名のバイ�
 
 ## Legacy map の型名を指定する
 
-型ではなくサイズだけを宣言するレガシーな map の定義では、任意の `map_btf.key_type` と `map_btf.value_type` に、同じ ELF の BTF にある型の名前を指定できます。
-たとえば `map_btf` の中の `"key_type": "u32", "value_type": "record"` は、それぞれの名前が正しいサイズのレイアウトを 1 つだけ指す場合に使えます。
-型名の指定は、サイズだけを宣言した側を埋めるだけです。
-ELF の map の定義が既に型を持つ側では、その型と同じ型を指す名前だけを受け付けます。
-別の型の名前は、サイズが同じでも拒否します。
-名前は完全一致で照合します。
-そのため、一意な `record` は `record___old` や `record___other` があっても選ばれますが、これらのフレーバーしかない場合は `record` を拒否します。
-struct の名前には C の `struct ` 接頭辞を付けません。
-前方宣言のようなサイズのない候補は除外し、同じ基底型を指す typedef は 1 つのレイアウトとして扱います。
-同じ名前でレイアウトが異なるもの、同じ名前の struct と union は曖昧として拒否します。
-名前を省いた側は ELF の map 定義の型を使うため、key と value の型を持たない定義には両方の名前が必要です。
-ソースから型を推測することも、存在しない型を作ることもしません。
+型ではなくサイズだけを宣言するレガシーな map の定義では、任意の `map_btf.key_type` と `map_btf.value_type` に、同じ ELF の BTF にある型の名前を指定できます。たとえば `map_btf` の中の `"key_type": "u32", "value_type": "record"` は、それぞれの名前が正しいサイズのレイアウトを 1 つだけ指す場合に使えます。
+
+- 型名の指定は、サイズだけを宣言した側を埋めるだけです。ELF の map 定義が既に型を持つ側では同じ型を指す名前だけを受け付け、別の型はサイズが同じでも拒否します。
+- 名前は完全一致で照合します。一意な `record` は `record___old` や `record___other` があっても選ばれますが、これらのフレーバーしかない場合は `record` を拒否します。
+- struct の名前には C の `struct ` 接頭辞を付けません。前方宣言のようなサイズのない候補は除外し、同じ基底型を指す typedef は 1 つのレイアウトとして扱います。
+- 同じ名前でレイアウトが異なるもの、同じ名前の struct と union は曖昧として拒否します。
+- 名前を省いた側は ELF の map 定義の型を使うため、key と value の型を持たない定義には両方の名前が必要です。ソースから型を推測することも、存在しない型を作ることもしません。
 
 サイズが一致しても、選んだ型の意味、各メンバーのバイトオーダー、loader のリロケーション後のレイアウトが正しいとは限りません。
 メンバーの順序だけが異なる同じサイズの型は、これらの検査を通ります。
@@ -100,8 +96,8 @@ loader を動かしたまま、別のターミナルでメンバーの表示と�
 [CLI の統合テスト](../../scripts/test/map-types.py)は、BTF のない map を作る loader を動かし、型を補った場合と補わない場合の hook を比べます。
 選ばれたパケットのバイトと、既に BTF を持つ map の拒否も確かめます。
 
-ルールで `static_untrusted` を省くか false にした場合、`inject-run` は実行中のカーネルでグローバル関数が `arg:untrusted` の引数を受け付けるかを確かめ、受け付けなければ該当する hook を static にします。
-`true` は static の形式を強制します。
+ルールで `static_untrusted` を省くか false にした場合、`inject-run` は実行中のカーネルでグローバル関数が `arg:untrusted` の引数を受け付けるかを確かめます。受け付けなければ該当する hook を static にします。`true` は static の形式を強制します。
 `copy_read_only` のコピーと型の補完の判断は変わらず、コピーの後も untrusted の引数を必要とする hook だけが自動選択の対象になります。
+
 `--hooks-json` の `hook_form.form` と `hook_form.reason` が選択とその理由を記録し、hook ごとの `static`、`untrusted`、`copied` が実際の形式を示します。
-hook の形式の詳細は [arg:untrusted のない kernel でロードする](inject-observers.md#arguntrusted-のない-kernel-でロードする)を参照してください。
+hook の形式の詳細は [arg:untrusted のない kernel でロードする](inject-observers.md#arguntrusted-のない-kernel-でロードする) を参照してください。

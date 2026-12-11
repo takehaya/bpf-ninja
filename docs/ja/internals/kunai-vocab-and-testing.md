@@ -259,7 +259,7 @@ p4lite は P4-16 の厳密な部分集合であり、vocab に必要な宣言だ
 
 | 領域 | P4-16 | p4lite |
 |---|---|---|
-| top level の宣言 | header、struct、header_union、enum、error、match_kind、typedef、type、extern、action、table、control、parser、package、instantiation、const | header、const、extern、parser |
+| top level の宣言 | header、struct、header_union、enum、error、match_kind、typedef、type があります。ほかに extern、action、table、control、parser、package、instantiation、const もあります。 | header、const、extern、parser |
 | header の field の型 | `bool`、`bit<N>`、`int<N>`、`varbit<N>`、型の別名、header stack など | `bit<N>` だけです。 |
 | const の型と値 | 任意の型と式 | `bit<N>` と `bool`、整数の literal だけです。 |
 | parser の引数 | `in`、`out`、`inout`、方向なし | `packet_in` と `out` だけです。 |
@@ -361,6 +361,7 @@ vector は host の種類、式、packet、action、set、期待する判定、`
 
 host の種類は `specHostCaps` が `Capabilities` に対応させ、`Kunai/Host.lean` の host と揃えています。
 set を宣言した vector では、`specSetSlots` が bpf-ninja と同じ規則で key の slot を割り当て、filter が書いた key を vector の要素と照合します。
+
 root があるときは、kunai の stack を 0 で埋めた場合と -1 で埋めた場合の 2 回、同じ vector を流します。
 書く前の slot を読む filter は、2 回の結果が食い違うので見つかります。
 `checkCaptureBound` は、`headers`、`headers+N`、`absolute N` だけの vector で、`MaxCapLen` と packet の長さの小さいほうが Lean の期待と一致することも確かめます。
