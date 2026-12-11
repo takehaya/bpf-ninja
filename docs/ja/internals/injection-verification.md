@@ -322,6 +322,10 @@ b を残す条件は次のとおりです。
 window ごとに、2 つの core が判定を下します。
 判定は Dafny の core によるもので、Go の core は規則の名前と理由を出力します。
 
+図[-@fig:regionval-symbolic-window] は、lookup の `site` window を例に記号実行の流れを示します。記号状態が入口から全構文経路を通って出口に至るまでにどの規則を確かめ、なぜ後続の元の命令に影響しないかが分かります。
+
+![lookup の site window を記号実行し、元の状態を壊さず hook の引数を束縛することを確かめる流れ](../../figures/svg/regionval-symbolic-window.svg){#fig:regionval-symbolic-window width=155mm}
+
 Go の core は [core](../../../tools/regionval/core/) にあります。
 `Explore` は、window のすべての構文上の経路を、分岐の条件が成り立つかどうかに関係なくたどります。
 値は記号的な項で、項の比較は構造の一致で行います。
@@ -412,6 +416,11 @@ decode できない命令に着いた実行は window の外に出たことに�
 
 証明は、P の 1 歩を P' の有限の歩みで追う関係 `SimTheorem.Corr` を、`SimInit` と `SimStep` で保ちます。
 window の部分では、`Soundness.Soundness` の結論を使います。
+
+図[-@fig:regionval-segment-preservation] は、各同期点で成り立つ関係 `Corr` と、検証済みの window を `Soundness.Soundness` でまたいで実行全体の同じ `Observation` に至る対応を示します。
+
+![検証済みの window から双模倣関係 Corr を経て実行全体の観測等価性を導く構造](../../figures/svg/regionval-segment-preservation.svg){#fig:regionval-segment-preservation width=155mm}
+
 `Witness.dfy` から `Witness5.dfy` は、仮定をすべて満たす小さな例を作り、定理の仮定が矛盾していないことを示します。
 P と P' の実行の意味は `Model.dfy` が定め、これは証明なしで信頼する仕様です。
 kernel についての前提のうち、実行についての命題でないものは、`Model.dfy` の意味そのものに入っています。

@@ -271,7 +271,11 @@ eth/ipv4/tcp where tcp.options.TS.tsval > 0
 
 ##### GTP-U extension header の読み方と制限を知る
 
-TS 29.281 §5.2.1 では、GTP-U の extension header の type はその extension 自身ではなく、一つ前の Next Extension Header Type に入ります。`gtp.exts[0]` の type は `gtp.opt.next_ext` にあります。`gtp.exts[0]` から `gtp.exts[i]` までがすべて 4 byte (`ext_length == 1`) のとき、`gtp.exts[i+1]` の type は `gtp.exts[i].next_ext` にあります。`gtp.exts[i].ext_type` は名前に反して `gtp.exts[i]` の中身の先頭 2 byte で、PDU Session Container では PDU type と QFI を含みます。
+TS 29.281 §5.2.1 では、GTP-U の extension header の type はその extension 自身ではなく、一つ前の Next Extension Header Type に入ります。全体の対応関係は図[-@fig:gtp-ext-chain] のとおりです。
+
+![GTP-U extension header の `next_ext` 連鎖と `gtp.p4` の制限](../figures/svg/gtp-ext-chain-ja.svg){#fig:gtp-ext-chain width=145mm}
+
+`gtp.exts[0]` の type は `gtp.opt.next_ext` にあります。`gtp.exts[0]` から `gtp.exts[i]` までがすべて 4 byte (`ext_length == 1`) のとき、`gtp.exts[i+1]` の type は `gtp.exts[i].next_ext` にあります。`gtp.exts[i].ext_type` は名前に反して `gtp.exts[i]` の中身の先頭 2 byte で、PDU Session Container では PDU type と QFI を含みます。
 
 `any(...)` では一つ前の entry を参照できないため、type と中身を対にして確かめるには index ごとに並べます。たとえば PDU Session Container の PDU type が 1、QFI が 9 の packet で、container が 1 個目か 2 個目にある場合は次のように書きます。
 

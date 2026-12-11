@@ -1,0 +1,82 @@
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{fontspec}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  font=\sffamily\small,
+  text=ink,
+  pkt/.style={
+    rectangle, draw=blue!75, fill=blue!7, line width=0.7pt,
+    minimum height=12mm, align=center, inner sep=3pt, font=\sffamily\footnotesize
+  },
+  ext/.style={
+    rectangle, draw=teal, fill=teal!11, line width=0.8pt,
+    minimum height=12mm, align=center, inner sep=3pt, font=\sffamily\footnotesize
+  },
+  opt/.style={
+    rectangle, draw=slate, fill=slate!7, dashed, line width=0.7pt,
+    minimum height=12mm, align=center, inner sep=3pt, font=\sffamily\footnotesize, text=slate!90!black
+  },
+  card/.style={
+    rectangle, rounded corners=3.5pt, line width=0.75pt,
+    align=left, inner sep=6pt, anchor=north
+  },
+  tflow/.style={-{Stealth[length=2.1mm]}, draw=teal, line width=0.8pt},
+  bflow/.style={-{Stealth[length=2.1mm]}, draw=blue, line width=0.75pt}
+]
+  % Title
+  \node[font=\sffamily\normalsize\bfseries, anchor=west] at (0.2, 8.35)
+    {GTP-U extension header \texttt{next\_ext} chaining and \texttt{gtp.p4} limits};
+
+  % Packet bar (y = 5.65)
+  \node[pkt, minimum width=2.6cm, anchor=west] (fix)   at (0.2, 5.65) {\textbf{GTP-U fixed}\\{\scriptsize 8 B (\texttt{E=1})}};
+  \node[pkt, minimum width=3.2cm, anchor=west] (opt)   at (fix.east) {\textbf{\texttt{gtp.opt}} (4 B)\\{\scriptsize \texttt{seq} | \texttt{n\_pdu} | \textcolor{teal!90!black}{\textbf{\texttt{next\_ext}}}}};
+  \node[ext, minimum width=4.5cm, anchor=west] (ext0)  at (opt.east) {\textbf{\texttt{gtp.exts[0]}} (4 B)\\{\scriptsize \texttt{len=1} | \textcolor{blue}{\textbf{\texttt{ext\_type}} (2 B)} | \textcolor{teal!90!black}{\textbf{\texttt{next\_ext}}}}};
+  \node[ext, minimum width=3.4cm, anchor=west] (ext1)  at (ext0.east) {\textbf{\texttt{gtp.exts[1]}}\\{\scriptsize \texttt{len} | \texttt{ext\_type} | \texttt{0x00}}};
+  \node[opt, minimum width=2.5cm, anchor=west] (inner) at (ext1.east) {\textbf{Inner IP}\\{\scriptsize IPv4 / IPv6}};
+
+  % Top arrows showing previous next_ext -> next extension type
+  \draw[tflow] (5.45, 6.25) -- (5.45, 7.05) -| (8.25, 6.25);
+  \node[font=\sffamily\scriptsize\bfseries, text=teal!90!black, fill=white, inner sep=1.5pt]
+    at (6.75, 7.32) {\texttt{gtp.opt.next\_ext == 0x85} gives \texttt{exts[0]} type};
+
+  \draw[tflow] (9.95, 6.25) -- (9.95, 6.80) -| (12.2, 6.25);
+  \node[font=\sffamily\scriptsize\bfseries, text=teal!90!black, fill=white, inner sep=1.5pt]
+    at (12.2, 7.08) {gives \texttt{exts[1]} type when \texttt{exts[0]} is 4 B};
+
+  % Bottom callout for ext_type content bytes
+  \draw[bflow] (8.15, 4.45) -- (8.15, 5.05);
+  \node[font=\sffamily\scriptsize, text=blue!90!black, fill=blue!5, draw=blue!50, rounded corners=2.5pt, inner sep=3.5pt]
+    at (8.15, 4.18) {\texttt{ext\_type} holds the first 2 content bytes (PDU Session Container: PDU type \texttt{[0:4]}, QFI \texttt{[10:16]})};
+
+  % Three summary cards (y = 3.35)
+  \node[card, draw=blue, fill=blue!5, minimum width=5.2cm, minimum height=3.15cm, text width=4.8cm]
+    (c1) at (2.8, 3.35) {%
+      \textbf{Pair type and content per index}\\[3pt]
+      {\scriptsize $\bullet$ \texttt{any(...)} cannot read the previous entry}\\
+      {\scriptsize $\bullet$ 1st: \texttt{gtp.opt.next\_ext} + \texttt{exts[0]}}\\
+      {\scriptsize $\bullet$ 2nd: \texttt{exts[0].next\_ext} + \texttt{exts[1]}}
+    };
+
+  \node[card, draw=teal, fill=teal!6, minimum width=5.3cm, minimum height=3.15cm, text width=4.9cm]
+    (c2) at (8.3, 3.35) {%
+      \textbf{4-byte read limit (\texttt{gtp.p4})}\\[3pt]
+      {\scriptsize $\bullet$ Always reads byte 4 as \texttt{next\_ext}}\\
+      {\scriptsize $\bullet$ TS 29.281 places \texttt{next\_ext} at the last byte}\\
+      {\scriptsize $\bullet$ Extensions > 4 B misalign later layers}
+    };
+
+  \node[card, draw=slate, fill=slate!7, minimum width=5.1cm, minimum height=3.15cm, text width=4.7cm]
+    (c3) at (13.75, 3.35) {%
+      \textbf{Count and window bounds}\\[3pt]
+      {\scriptsize $\bullet$ \texttt{gtp.exts} keeps at most 9 entries (\texttt{0..8})}\\
+      {\scriptsize $\bullet$ 10+ extensions: layers after \texttt{gtp} never match}\\
+      {\scriptsize $\bullet$ Extension list past 512 B never matches}
+    };
+\end{tikzpicture}
+\end{document}

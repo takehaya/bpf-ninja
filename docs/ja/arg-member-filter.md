@@ -175,6 +175,9 @@ BTF から格納サイズを求められない型の `size` は null になり�
 比較演算子と数値の書き方は、整数の引数と同じです。
 `q->imsi=262010000000001` や `q->target.pdr_id=3..9` のように書きます。
 変数の添字と 2 回目の `->` には対応していません。
+ポインターの読み取りと生成フックの `status` 構造は図[-@fig:arg-member-filter] のとおりです。
+
+![ポインター引数のメンバー読み取りと生成フックの `status` 構造](../figures/svg/arg-member-filter-ja.svg){#fig:arg-member-filter width=145mm}
 
 Echo では比較演算子を付けず、メンバー式を位置引数として渡します。
 
@@ -208,8 +211,9 @@ sudo bpf-ninja -p <ID> --func lookup_hook --arg-echo 'value->rules[1].action'
 
 ## ヘルパーの結果で選ぶ
 
-update、delete、push、pop、peek の各フックでは、引数 `status` は `(u32)ret | flags << 32` です。
+update、delete、push、pop、peek の各フックでは、引数 `status` は `(u32)ret | flags << 32` です。ビット配置は図[-@fig:arg-member-filter] の下段に示しています。
 `ret` はヘルパーの戻り値で、`flags` は `BPF_NOEXIST` のようにプログラムがヘルパーに渡したフラグの引数です。delete、pop、peek では `flags` は 0 です。
+
 そのため、全体を比較するとフラグも比較されます。`BPF_NOEXIST` を指定した update が成功すると status は `0x0000000100000000` になり、`status==0` では選べません。
 これらのフックでは、`status.ret` は下位 32 ビットを符号付き整数として表し、`status.flags` は上位 32 ビットを符号なし整数として表します。
 

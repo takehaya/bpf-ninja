@@ -1,0 +1,199 @@
+\documentclass[tikz,border=5pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,decorations.pathreplacing}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{amber}{HTML}{B45309}
+\definecolor{slate}{HTML}{64748B}
+\definecolor{green}{HTML}{15803D}
+\definecolor{violet}{HTML}{6D28D9}
+\begin{document}
+\begin{tikzpicture}[
+  x=1mm, y=1mm,
+  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
+  font=\sffamily\footnotesize,
+  text=ink,
+  colhead/.style={font=\sffamily\small\bfseries, anchor=north west, text=ink},
+  panel/.style={rectangle, rounded corners=3pt, draw=slate!55, fill=slate!4, line width=0.5pt},
+  ins/.style={rectangle, rounded corners=2.5pt, draw=blue, fill=blue!7, line width=0.65pt, align=left, inner sep=2.5pt},
+  orig/.style={rectangle, rounded corners=2.5pt, draw=teal, fill=teal!10, line width=0.85pt, align=left, inner sep=2.5pt},
+  miss/.style={rectangle, rounded corners=2.5pt, draw=amber, fill=amber!9, line width=0.65pt, align=left, inner sep=2.5pt},
+  proved/.style={rectangle, rounded corners=2.5pt, draw=green, fill=green!7, line width=0.8pt, double, double distance=0.55pt, align=left, inner sep=2.5pt},
+  harmless/.style={rectangle, rounded corners=2.5pt, draw=slate, fill=white, line width=0.6pt, dashed, align=left, inner sep=2.5pt},
+  note/.style={rectangle, rounded corners=2pt, draw=slate!70, fill=slate!6, line width=0.5pt, align=left, inner sep=2.5pt},
+  stackown/.style={draw=teal, fill=teal!10, line width=0.65pt},
+  stackscr/.style={draw=blue, fill=blue!7, line width=0.65pt},
+  flow/.style={-{Stealth[length=2mm]}, draw=ink, line width=0.7pt},
+  lbl/.style={font=\sffamily\scriptsize, text=slate},
+  off/.style={font=\ttfamily\scriptsize, text=slate, anchor=east}
+]
+  % Title
+  \node[font=\sffamily\normalsize\bfseries, anchor=west] at (0,6.5)
+    {Symbolic execution of a lookup \texttt{site} window (\texttt{Checker.Validate} / \texttt{core.Explore})};
+
+  % ================================================================
+  % Column 1: Entry symbolic state (SInit) & stack partition
+  % ================================================================
+  \node[colhead] at (0,1) {1. Entry state (\texttt{SInit})};
+
+  % Registers at entry
+  \node[note, anchor=north west, text width=38.5mm] (entryregs) at (0,-5.5) {
+    \textbf{Registers at entry}\\[1.5pt]
+    \texttt{r0} $= R_0$\\
+    \texttt{r1..r5} $= R_1..R_5$ {\scriptsize\color{slate}($R_2$=key)}\\
+    \texttt{r6..r9} $= R_6..R_9$ {\scriptsize\color{slate}(callee)}\\
+    \texttt{r10} $= \mathrm{FP}$ {\scriptsize\color{slate}(frame base)}
+  };
+
+  % Stack frame partition
+  \node[font=\sffamily\footnotesize\bfseries, anchor=north west] at (0,-32.5) {Stack \texttt{[-512, 0)} at floor $f$};
+  \def\SX{9.5}
+  \def\SW{29.5}
+  % [f, 0) original stack
+  \fill[stackown] (\SX,-38.5) rectangle (\SX+\SW,-56.5);
+  \node[align=center, text width=27mm, font=\sffamily\scriptsize] at (\SX+\SW/2,-47.5)
+    {\textbf{original frame \texttt{[f, 0)}}\\
+     \texttt{snap = BEntry}\\
+     {\color{slate}$O$ accesses only $\ge f$ (\texttt{A1a})}};
+
+  % [-512, f) reserved scratch
+  \fill[stackscr] (\SX,-56.5) rectangle (\SX+\SW,-95.5);
+  \draw[blue!60, densely dotted] (\SX,-64.5) -- (\SX+\SW,-64.5);
+  \draw[blue!60, densely dotted] (\SX,-72.5) -- (\SX+\SW,-72.5);
+  \draw[blue!60, densely dotted] (\SX,-80.5) -- (\SX+\SW,-80.5);
+  \node[font=\ttfamily\scriptsize] at (\SX+\SW/2,-60.5) {ctx \normalfont\scriptsize\color{slate}(f-8)};
+  \node[font=\ttfamily\scriptsize] at (\SX+\SW/2,-68.5) {key \normalfont\scriptsize\color{slate}(f-16)};
+  \node[font=\ttfamily\scriptsize] at (\SX+\SW/2,-76.5) {result \normalfont\scriptsize\color{slate}(f-24)};
+  \node[align=center, text width=27mm, font=\sffamily\scriptsize, text=blue] at (\SX+\SW/2,-88)
+    {\textbf{scratch \texttt{[-512, f)}}\\
+     \texttt{C1}: inserted stores\\
+     only at \texttt{r10 + c} $< f$};
+
+  % Stack offsets
+  \node[off] at (\SX-0.8,-38.5) {0};
+  \node[off] at (\SX-0.8,-56.5) {$f$};
+  \node[off] at (\SX-0.8,-95.5) {-512};
+  \draw[amber, line width=0.9pt, dashed] (\SX-2,-56.5) -- (\SX+\SW+1,-56.5);
+
+  \node[font=\sffamily\scriptsize, text=slate, align=left, anchor=north west, text width=39mm] at (0,-97.5)
+    {$f$: audited floor rounded down to a multiple of 8 (\texttt{Floor8}).};
+
+  % ================================================================
+  % Column 2: All-path symbolic execution
+  % ================================================================
+  \def\CX{45}
+  \node[colhead] at (\CX,1) {2. All-path symbolic execution (\texttt{C6} allowlist)};
+
+  % Prelude
+  \node[ins, anchor=north west, text width=72mm] (pre) at (\CX,-5.5) {
+    \textbf{Prelude}\hfill{\scriptsize\color{blue}\texttt{C1}: store $< f$; \texttt{r1..r5} untouched}\\[1pt]
+    \texttt{*(u64 *)(r10 + key) = r2} \quad{\scriptsize\color{slate}$\Rightarrow$ \texttt{stack[key] := $R_2$}}
+  };
+
+  % Original helper call (centre)
+  \node[orig, anchor=north west, text width=72mm] (helper) at (\CX,-20) {
+    \textbf{Original call \texttt{O[i]}}\hfill{\scriptsize\color{teal}\texttt{R15}: \texttt{r1..r5==$R_1..R_5$} \textbar{} \texttt{site}: 1/path}\\[1.5pt]
+    \texttt{call bpf\_map\_lookup\_elem}\\[1pt]
+    {\scriptsize\color{ink}Effect: \texttt{r0 := $V_{\mathrm{ret}}$}, \texttt{r1..r5 := ?}, \texttt{r6..r10} kept; \texttt{[f,0)} \& \texttt{snap} updated (helper write); \texttt{[-512,f)} spills kept.}
+  };
+
+  % Postlude save & guard
+  \node[ins, anchor=north west, text width=72mm] (guard) at (\CX,-40) {
+    \textbf{Postlude: save \& guard}\hfill{\scriptsize\color{blue}\texttt{C1}: store $< f$ \textbar{} \texttt{C4}: forward jump}\\[1pt]
+    \texttt{*(u64 *)(r10 + result) = r0} \quad{\scriptsize\color{slate}$\Rightarrow$ \texttt{stack[result] := $V_{\mathrm{ret}}$}}\\
+    \texttt{if r0 == 0 goto miss}
+  };
+
+  % Hit arm (left)
+  \node[ins, anchor=north west, text width=34.5mm] (hit) at (\CX,-61.5) {
+    \textbf{Hit path} {\scriptsize\color{blue}(\texttt{NonZero})}\\[1pt]
+    \texttt{r1=ctx, w2=SITE}\\
+    \texttt{r3=key ($R_2$), r4=$V_{\mathrm{ret}}$}\\
+    \texttt{call HOOK\_MAP}\\[1.5pt]
+    {\scriptsize\color{green}\textbf{\texttt{C5}}} {\scriptsize $\le 1$ hook, allowed target}\\
+    {\scriptsize\color{green}\textbf{\texttt{HS}}} {\scriptsize hit hook only on \texttt{NonZero}}\\
+    {\scriptsize\color{green}\textbf{\texttt{RB}}} {\scriptsize \texttt{key==$R_2$}, \texttt{value==$V_{\mathrm{ret}}$}}
+  };
+
+  % Miss arm (right)
+  \node[miss, anchor=north west, text width=34.5mm] (miss) at (\CX+37.5,-61.5) {
+    \textbf{Miss path} {\scriptsize\color{amber}(\texttt{IsZero})}\\[1pt]
+    \texttt{r1=ctx, w2=SITE}\\
+    \texttt{r3=key ($R_2$)}\\
+    \texttt{call HOOK\_MAP\_miss}\\[1.5pt]
+    {\scriptsize\color{green}\textbf{\texttt{C5}}} {\scriptsize $\le 1$ hook, allowed target}\\
+    {\scriptsize\color{green}\textbf{\texttt{HS}}} {\scriptsize miss hook only on \texttt{IsZero}}\\
+    {\scriptsize\color{green}\textbf{\texttt{RB}}} {\scriptsize \texttt{key==$R_2$}}
+  };
+
+  % Join & restore
+  \node[ins, anchor=north west, text width=72mm] (restore) at (\CX,-91.5) {
+    \textbf{Join \& restore}\hfill{\scriptsize\color{blue}both paths converge before exit}\\[1pt]
+    \texttt{r0 = *(u64 *)(r10 + result)} \quad{\scriptsize\color{slate}$\Rightarrow$ \texttt{r0 == $V_{\mathrm{ret}}$} on all paths}
+  };
+
+  % Hook body P7 note (below restore, no crossing arrows)
+  \node[note, anchor=north west, text width=72mm, draw=amber!80, fill=amber!4] (p7note) at (\CX,-104.5) {
+    \textbf{\texttt{hook-P7}} {\scriptsize(checked on hook body): no store, no call, loads only \texttt{r0..r5}, returns \texttt{0} $\Rightarrow$ caller \texttt{r6..r10} and stack preserved.}
+  };
+
+  % Flow arrows inside Column 2
+  \draw[flow] (pre.south) -- (helper.north);
+  \draw[flow] (helper.south) -- (guard.north);
+  \draw[flow] (guard.south) -- ++(0,-6.5) -| (hit.north);
+  \draw[flow] (guard.south) -- ++(0,-6.5) -| (miss.north);
+  \node[font=\sffamily\scriptsize\itshape, text=slate, fill=white, inner sep=1pt, align=center] at (\CX+37,-55.8)
+    {Syntactic fork: all paths explored (no path-cond pruning)};
+  \draw[flow] (hit.south) -- (hit.south |- restore.north);
+  \draw[flow] (miss.south) -- (miss.south |- restore.north);
+
+  % Arrow from Column 1 to Column 2
+  \draw[flow] (entryregs.east) -- (entryregs.east -| pre.west);
+
+  % ================================================================
+  % Column 3: Exit obligations & non-interference
+  % ================================================================
+  \def\RX{124}
+  \node[colhead] at (\RX,1) {3. Exit state \& non-interference};
+
+  \node[proved, anchor=north west, text width=44mm] (ex1) at (\RX,-5.5) {
+    \textbf{\texttt{r0 == $V_{\mathrm{ret}}$}} \hfill{\scriptsize\color{green}\textbf{\texttt{R0}} proved}\\[1pt]
+    {\scriptsize Helper return value restored on every syntactic path.}
+  };
+  \node[proved, anchor=north west, text width=44mm] (ex2) at (\RX,-23) {
+    \textbf{\texttt{r6..r10 == $R_6..R_9$, FP}} \hfill{\scriptsize\color{green}\textbf{\texttt{C2}} proved}\\[1pt]
+    {\scriptsize Callee-saved registers and frame pointer structurally equal to entry.}
+  };
+  \node[proved, anchor=north west, text width=44mm] (ex3) at (\RX,-43) {
+    \textbf{\texttt{stack [f, 0) == snap}} \hfill{\scriptsize\color{green}\textbf{\texttt{C3}} proved}\\[1pt]
+    {\scriptsize Original stack frame above floor matches post-helper state byte-for-byte.}
+  };
+  \node[harmless, anchor=north west, text width=44mm] (ex4) at (\RX,-65) {
+    \textbf{\texttt{r1..r5} clobbered (\texttt{?})} \hfill{\scriptsize\color{slate}harmless}\\[1pt]
+    {\scriptsize Caller-saved: verifier-accepted $O$ never reads \texttt{r1..r5} after a call before writing them.}
+  };
+  \node[harmless, anchor=north west, text width=44mm] (ex5) at (\RX,-89) {
+    \textbf{\texttt{stack [-512, f)} written} \hfill{\scriptsize\color{slate}harmless}\\[1pt]
+    {\scriptsize \texttt{C1} keeps all inserted writes below $f$; $O$ accesses only \texttt{[f, 0)} (\texttt{A1a}).}
+  };
+
+  % Arrow from Column 2 restore to Column 3
+  \draw[flow] (restore.east) -- ++(2.5,0) |- (ex1.west);
+  \draw[flow] (restore.east) -- ++(2.5,0) |- (ex2.west);
+  \draw[flow] (restore.east) -- ++(2.5,0) |- (ex3.west);
+
+  % ================================================================
+  % Bottom strip: other window kinds in the same framework
+  % ================================================================
+  \node[note, anchor=north west, text width=167mm] (others) at (0,-118) {
+    \textbf{Other window kinds (\texttt{Api.dfy}):}
+    \texttt{site-P8} (wrapper \texttt{W} run as 2nd frame; \texttt{r4} unused by lookup) \;$\cdot$\;
+    \texttt{site-P4} (\texttt{bpf\_tail\_call}, no \texttt{R0}) \;$\cdot$\;
+    \texttt{prologue-P1} (\texttt{r1} kept) \;$\cdot$\;
+    \texttt{prologue-P1b} (writes only \texttt{r0}) \;$\cdot$\;
+    \texttt{prologue-P9} / \texttt{passload-P9} (spills/loads dead $r_G$, liveness \texttt{S10}) \;$\cdot$\;
+    \texttt{hook-P7} (read-only body returning \texttt{0}).
+  };
+\end{tikzpicture}
+\end{document}

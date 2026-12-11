@@ -247,6 +247,10 @@ indirect jump の `BPF_JA|BPF_X` を持つプログラムは書き換えませ�
 検査を行うのは [`tools/regionval`](../../tools/regionval/README.md) の region validator で、`bpf-ninja` の binary に `bpf-ninja regionval` として含まれています。
 validator は挿入した命令の window ごとに、元のプログラムの動作を保つか、map の lookup の hook が lookup の key と value を受け取るかを判定します。
 
+図[-@fig:inject-ops-symbolic-window] は、lookup の `site` window を記号実行で検証する流れを示します。挿入した命令がスタック下限より下だけを使い、元の呼び出しの引数・戻り値・callee-saved レジスタ・元のスタック領域をすべての経路で保つことを確かめます。規則と証明の詳細は [書き換えの検査の構造](internals/injection-verification.md#window-を記号的に実行する) を参照してください。
+
+![lookup の site window で記号実行が確かめる非干渉条件と hook 引数の束縛](../figures/svg/regionval-symbolic-window.svg){#fig:inject-ops-symbolic-window width=155mm}
+
 実行の流れは次のとおりです。
 
 - 書き換えをロードする直前に、`inject-run` は capture file を新しい専用の一時 directory に書きます。内容は、検査した元の命令列と書き換え後の命令列、両方のプログラムの関数の record、書き換えの BTF、書き換えが使ったスタック下限、命令の対応です。
@@ -318,6 +322,11 @@ filter を使う方法では、子プロセスも kill されます。target の
 
 kernel が受け付けた書き換え後のプログラムは、同じ入力と状態に対して元のプログラムと同じ戻り値を返し、packet と map にも同じ作用を及ぼします。
 この主張は、元のプログラムの動作が、自身のコンパイル後の code、挿入した命令が進める counter、呼び出し先が実行または登録するプログラムの code、時刻のどれにも依存しないことを前提にします。
+
+図[-@fig:inject-ops-segment-preservation] は、検証済みの各 window が同期点ごとの対応関係 `Corr` を保つ仕組みを示します。これにより元のプログラムと書き換え後のプログラムは、戻り値や tail call、packet と context の memory、map の最終状態、元のイベント列まで同じ観測で終わります。定理の詳細は [書き換えの検査の構造](internals/injection-verification.md#window-から実行全体への定理を読む) にあります。
+
+![元のプログラム O と書き換え後のプログラム T が window をまたいで同じ観測に至る対応](../figures/svg/regionval-segment-preservation.svg){#fig:inject-ops-segment-preservation width=155mm}
+
 前提の内容は次のとおりです。
 
 - 元のプログラムは、code の address、call stack、branch record をプログラムに返す helper を呼びません。該当するのは `bpf_get_stack`、`bpf_get_stackid`、`bpf_get_task_stack`、`bpf_get_branch_snapshot`、`bpf_get_func_ip`、`bpf_read_branch_records` です。perf counter を返す `bpf_perf_event_read`、`bpf_perf_event_read_value`、`bpf_perf_prog_read_value` も呼びません。

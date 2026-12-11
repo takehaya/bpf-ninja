@@ -271,7 +271,11 @@ eth/ipv4/tcp where tcp.options.TS.tsval > 0
 
 ##### Reading GTP-U extension headers and parser limits
 
-In TS 29.281 §5.2.1, a GTP-U extension header's type is stored in the preceding Next Extension Header Type field, not in the extension itself. The type of `gtp.exts[0]` sits in `gtp.opt.next_ext`. When `gtp.exts[0]` through `gtp.exts[i]` are all 4 bytes (`ext_length == 1`), the type of `gtp.exts[i+1]` sits in `gtp.exts[i].next_ext`. Despite its name, `gtp.exts[i].ext_type` is the first 2 bytes of the content of `gtp.exts[i]`, which holds the PDU type and QFI in a PDU Session Container.
+In TS 29.281 §5.2.1, a GTP-U extension header's type is stored in the preceding Next Extension Header Type field, not in the extension itself. Figure [-@fig:gtp-ext-chain] shows how these fields line up.
+
+![GTP-U extension header `next_ext` chaining and `gtp.p4` limits](../figures/svg/gtp-ext-chain-en.svg){#fig:gtp-ext-chain width=145mm}
+
+The type of `gtp.exts[0]` sits in `gtp.opt.next_ext`. When `gtp.exts[0]` through `gtp.exts[i]` are all 4 bytes (`ext_length == 1`), the type of `gtp.exts[i+1]` sits in `gtp.exts[i].next_ext`. Despite its name, `gtp.exts[i].ext_type` is the first 2 bytes of the content of `gtp.exts[i]`, which holds the PDU type and QFI in a PDU Session Container.
 
 Because `any(...)` cannot refer to the previous entry, list the indexes one by one to check a type together with its content. The following example matches a PDU Session Container with PDU type 1 and QFI 9 in the first or second extension.
 

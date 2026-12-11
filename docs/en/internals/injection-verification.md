@@ -324,6 +324,10 @@ The choice of boundary lies outside the proof, but the whole-execution theorem h
 Two cores judge each window.
 The Dafny core decides the verdict; the Go core supplies the rule names and reasons.
 
+Figure [-@fig:regionval-symbolic-window] uses a lookup `site` window to trace the symbolic state from entry through every syntactic path to exit. It shows which rules are checked along the way and why later original instructions see no difference.
+
+![Symbolic execution of a lookup site window, checking non-interference with the original state and hook argument bindings](../../figures/svg/regionval-symbolic-window.svg){#fig:regionval-symbolic-window width=155mm}
+
 The Go core is in [core](../../../tools/regionval/core/).
 `Explore` walks every syntactic path through the window, regardless of whether the branch conditions can hold.
 Values are symbolic terms, and terms are compared by structure.
@@ -415,6 +419,11 @@ A run that reaches an undecodable instruction counts as leaving the window and f
 
 The proof maintains `SimTheorem.Corr`, the relation in which a finite number of steps of P' follow one step of P, using `SimInit` and `SimStep`.
 For the windows it uses the conclusion of `Soundness.Soundness`.
+
+Figure [-@fig:regionval-segment-preservation] shows how `Corr` aligns the original and rewritten runs at each synchronization point. It also shows how `Soundness.Soundness` carries that relation across each validated window to reach the same `Observation`.
+
+![How validated windows preserve the simulation relation Corr across steps to yield the same whole-run observation](../../figures/svg/regionval-segment-preservation.svg){#fig:regionval-segment-preservation width=155mm}
+
 `Witness.dfy` through `Witness5.dfy` provide small examples that satisfy every hypothesis, showing that the theorem's hypotheses are not contradictory.
 `Model.dfy` defines what the runs of P and P' mean; it is a specification trusted without proof.
 `Model.dfy` incorporates the kernel premises that are not propositions about runs into the meaning it defines.

@@ -1,0 +1,91 @@
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{fontspec}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  font=\sffamily\small,
+  text=ink,
+  box/.style={
+    rectangle, rounded corners=3pt, draw=blue!75, fill=blue!6, line width=0.7pt,
+    minimum height=12mm, align=center, inner sep=4pt, font=\sffamily\footnotesize
+  },
+  hit/.style={
+    rectangle, draw=teal, fill=teal!12, line width=0.85pt,
+    minimum height=12mm, align=center, inner sep=3pt, font=\sffamily\footnotesize
+  },
+  cell/.style={
+    rectangle, draw=blue!70, fill=blue!6, line width=0.7pt,
+    minimum height=12mm, align=center, inner sep=3pt, font=\sffamily\footnotesize
+  },
+  no/.style={
+    rectangle, draw=slate, fill=slate!7, dashed, line width=0.7pt,
+    minimum height=12mm, align=center, inner sep=3pt, font=\sffamily\footnotesize, text=slate!90!black
+  },
+  note/.style={
+    rectangle, rounded corners=3pt, draw=slate!70, fill=slate!5, line width=0.6pt,
+    align=left, inner sep=5pt, font=\sffamily\scriptsize
+  },
+  flow/.style={-{Stealth[length=2.2mm]}, draw=teal, line width=0.85pt},
+  slabel/.style={font=\sffamily\footnotesize\bfseries, anchor=west, text=ink}
+]
+  % Title
+  \node[font=\sffamily\normalsize\bfseries, anchor=west] at (0.2, 8.35)
+    {Pointer member reads and the generated hook \texttt{status} layout};
+
+  % ------------------------------------------------------------------
+  % Panel 1: Pointer member dereference
+  % ------------------------------------------------------------------
+  \node[slabel] at (0.2, 7.60) {1. Pointer argument and cumulative BTF offset read (example: \texttt{q->target.pdr\_id})};
+
+  \node[box, minimum width=3.9cm, anchor=west] (arg) at (0.3, 6.45)
+    {\textbf{Pointer arg \texttt{q}}\\{\scriptsize \texttt{bpf\_get\_func\_arg} + NULL check}};
+
+  % Struct memory bar
+  \node[font=\sffamily\scriptsize\bfseries, text=slate, anchor=south west]
+    at (7.6, 7.08) {\texttt{struct query} in kernel memory (BTF layout)};
+  \node[cell, minimum width=2.7cm, anchor=west] (f0) at (7.6, 6.45)
+    {\textbf{\texttt{imsi}}\\{\scriptsize \texttt{off 0}, 8 B (\texttt{u64})}};
+  \node[hit, minimum width=3.5cm, anchor=west] (f1) at (f0.east)
+    {\textbf{\texttt{target.pdr\_id}}\\{\scriptsize \texttt{off 8}, 4 B (\texttt{\_\_u32})}};
+  \node[no, minimum width=2.5cm, anchor=west] (f2) at (f1.east)
+    {\textbf{\texttt{flags}} (\texttt{:3})\\{\scriptsize bitfield rejected}};
+
+  % Arrow from arg to f1
+  \draw[flow] (arg.east) -- (6.0, 6.45) |- (6.0, 5.45) -| (f1.south);
+  \node[font=\sffamily\scriptsize\bfseries, text=teal!90!black, fill=white, inner sep=1.5pt]
+    at (5.9, 6.72) {single \texttt{->} only};
+  \node[font=\sffamily\scriptsize, text=teal!90!black, fill=white, inner sep=1.5pt]
+    at (8.6, 5.45) {\texttt{bpf\_probe\_read\_kernel(q + 8, 4 B)}};
+
+  \node[note, anchor=west, text width=15.6cm] at (0.3, 4.65)
+    {$\bullet$ Embedded structs (\texttt{.}) and constant indexes (\texttt{[i]}) fold into one BTF offset; a second \texttt{->} is not followed.\\
+     $\bullet$ If the pointer is NULL or the read fails, the filter rejects the call and echo drops the record instead of printing zero.};
+
+  % ------------------------------------------------------------------
+  % Panel 2: 64-bit status layout
+  % ------------------------------------------------------------------
+  \node[slabel] at (0.2, 3.60) {2. 64-bit \texttt{status} argument at generated map hooks (\texttt{(u32)ret | flags << 32})};
+
+  % 64-bit bar
+  \node[cell, minimum width=4.8cm, anchor=west] (st_hi) at (0.3, 2.35)
+    {\textbf{Upper 32 bits: \texttt{status.flags}}\\{\scriptsize unsigned \texttt{u32} (e.g. \texttt{BPF\_NOEXIST = 1})}};
+  \node[hit, minimum width=4.8cm, anchor=west] (st_lo) at (st_hi.east)
+    {\textbf{Lower 32 bits: \texttt{status.ret}}\\{\scriptsize sign-extended \texttt{s32} (e.g. \texttt{0} or \texttt{-17})}};
+
+  \node[font=\sffamily\scriptsize, text=slate, anchor=south west] at (0.3, 2.98) {bit 63};
+  \node[font=\sffamily\scriptsize, text=slate, anchor=south]      at (5.1, 2.98) {bit 32 | bit 31};
+  \node[font=\sffamily\scriptsize, text=slate, anchor=south east] at (9.9, 2.98) {bit 0};
+
+  % Explanation card on the right
+  \node[note, draw=teal, fill=teal!5, anchor=west, text width=5.6cm] at (10.35, 2.35)
+    {\textbf{Why \texttt{status.ret} and \texttt{:any} matter}\\[2pt]
+     $\bullet$ \texttt{BPF\_NOEXIST} success: \texttt{0x00000001\_00000000}\\
+     $\bullet$ \texttt{status==0} misses it $\to$ use \texttt{status.ret==0}\\
+     $\bullet$ Observing \texttt{ret==0} requires \texttt{update:any}};
+\end{tikzpicture}
+\end{document}

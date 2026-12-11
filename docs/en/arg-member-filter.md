@@ -175,6 +175,9 @@ Follow the argument pointer once with `->`, and step into embedded structs and u
 Write comparison operators and numbers as you would for integer arguments.
 Examples are `q->imsi=262010000000001` and `q->target.pdr_id=3..9`.
 Variable indexes and a second `->` are not supported.
+Figure [-@fig:arg-member-filter] shows both the pointer read and the generated hook `status` layout.
+
+![Pointer member reads and the generated hook `status` layout](../figures/svg/arg-member-filter-en.svg){#fig:arg-member-filter width=145mm}
 
 For echo, pass member expressions as positional arguments, without comparison operators.
 
@@ -209,7 +212,7 @@ Set keys and `--record filter` accept the same expressions, and the comment name
 
 ## Select on a helper's result
 
-The `status` argument of an update, delete, push, pop or peek hook is `(u32)ret | flags << 32`.
+The `status` argument of an update, delete, push, pop or peek hook is `(u32)ret | flags << 32`, as shown in the lower panel of Figure [-@fig:arg-member-filter].
 `ret` is the helper's return value, and `flags` is the flags argument the program passed to the helper, such as `BPF_NOEXIST`. `flags` is 0 for a delete, pop or peek.
 Comparing the whole value therefore compares the flags too. A successful update with `BPF_NOEXIST` has the status `0x0000000100000000`, which `status==0` does not select.
 At these hooks, `status.ret` is the lower 32 bits as a signed integer, and `status.flags` is the upper 32 bits as an unsigned integer.
