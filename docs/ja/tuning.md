@@ -99,7 +99,7 @@ reader の goroutine が止まらずに回り続けると、Go が goroutine を
 `--bench-drop` は `--mode xdp` でのみ使え、一致の有無にかかわらず、すべての packet に `XDP_DROP` を返します。
 ほかの mode では、bpf-ninja はこの flag を無視します。
 既定の `XDP_PASS` では kernel が packet ごとに skb を作るので、その処理を外して capture だけの上限を測れます。
-packet は捨てられるので、隔離したベンチマーク環境でだけ使ってください。
+packet はすべて破棄されるため、本番通信のないベンチマーク専用環境でだけ使ってください。
 
 ## 関連する資料を読む
 

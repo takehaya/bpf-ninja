@@ -172,15 +172,17 @@ P6 は `inject-run` が使わないライブラリ API である `Transform` の
 実装は [effects.go](../../../pkg/injectcheck/effects.go) にあります。
 状態は、register と stack の slot が持つ値に付けた名前で表し、helper の結果、context、entry の値を区別します。
 
-- postlude の最初で `r0` を result slot に保存し、最後に戻す形を `checkSaveRestore` が検証します。tail call は例外で、`RET_VOID` の規約により `r0` は読めません。
-- 分岐と呼び出しの数を `checkStructure` が検証します。lookup は結果の分岐が 1 つで、hook の呼び出しが 1 つか 2 つです。ほかの helper は呼び出しが 1 つで、分岐は 1 つまでです。tail call と呼び出し対象の postlude は分岐を持ちません。
-- store は result slot への保存か、lookup の値のコピーの組だけで、スタック下限より下に収まる必要があります。
-- load の宛先は `r0` から `r5` までで、`r0` への load は最後の復元だけです。
-- ALU は `r1` から `r5` にだけ書き、mov、and、lsh、or、スタック下限より下を指す frame pointer の加算だけを許します。
-- 分岐は前方へ向かい postlude の中で着地し、guard は `r0` と 0 の比較だけです。lookup は 64 bit の `==` か `!=`、ほかの helper は 32 bit の `s>=` です。
-- 経路ごとに hook の呼び出しは 1 つまでで、`r1` は保存した context です。`Args` があれば、引数の register が plan の役割と一致し、最後の引数より後の register は未設定です。
-- 各経路の終わりでは、plan がその結果の arm に hook を置いていれば hook が呼ばれており、`r0` は helper の結果に戻っています。
-- たどる段数はすべての経路を合わせて 4096 までとし、超えると拒否します。
+| 対象 | 検証する内容 |
+|---|---|
+| `r0` の保存と復元 | `checkSaveRestore` が postlude の最初で `r0` を result slot に保存し、最後に戻す形を検証します。tail call は例外で、`RET_VOID` の規約により `r0` は読めません。 |
+| 分岐と呼び出しの数 | `checkStructure` が検証します。lookup は結果の分岐が 1 つで、hook の呼び出しが 1 つか 2 つです。ほかの helper は呼び出しが 1 つで、分岐は 1 つまでです。tail call と呼び出し対象の postlude は分岐を持ちません。 |
+| store | result slot への保存か、lookup の値のコピーの組だけで、スタック下限より下に収まる必要があります。 |
+| load | 宛先は `r0` から `r5` までで、`r0` への load は最後の復元だけです。 |
+| ALU | `r1` から `r5` にだけ書き、mov、and、lsh、or、スタック下限より下を指す frame pointer の加算だけを許します。 |
+| 分岐 | 前方へ向かい postlude の中で着地し、guard は `r0` と 0 の比較だけです。lookup は 64 bit の `==` か `!=`、ほかの helper は 32 bit の `s>=` です。 |
+| hook の呼び出し | 経路ごとに 1 つまでで、`r1` は保存した context です。`Args` があれば、引数の register が plan の役割と一致し、最後の引数より後の register は未設定です。 |
+| 経路の終わり | plan がその結果の arm に hook を置いていれば hook が呼ばれており、`r0` は helper の結果に戻っています。 |
+| 探索の段数 | すべての経路を合わせて 4096 段までとし、超えると拒否します。 |
 
 ### 呼び出し規約に頼る部分を知る
 

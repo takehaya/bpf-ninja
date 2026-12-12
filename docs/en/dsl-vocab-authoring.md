@@ -348,11 +348,11 @@ parser SRv6Parser(packet_in pkt,
 }
 ```
 
-- The bare-cast add form `pc.set((bit<8>)(hdr.<F> + K))` (scale=1) makes the walk element-driven. The counter drops by 1 for each pushed segment, so the loader derives the number of elements for `any` / `all` from the seed field `last_entry` and the addend `+1`. `@kunai_stack_count` is not needed.
-- The same count also determines where the next header starts. After the walk converges, the codegen re-anchors R4 at `layer_entry + 8 + (last_entry+1)*16`. This uses the property that, in an SRH without TLVs, the end of the segment list is the start of the next header (RFC 8754).
-- `consume_seg` pushes onto the stack, so `@kunai_layout` is not needed either. The base of the stack follows from the layer-entry offset of the push state (= `sizeof(srv6_h)` = 8).
-- Chaining past an SRH with TLVs is not supported. R4 stops at the end of the segment list, so chaining another layer such as `eth/ipv6/srv6/tcp` past trailing TLVs like Padding or HMAC misses the next header. TLV support is optional in RFC 8754 Section 2, so this limit conforms to the standard. Segment references such as `srv6.segments[N]` and `any` / `all` work with or without trailing TLVs.
-- `routing_type 4` is named by the value-only const `SRV6_ROUTING_TYPE`. Its parent, `ROUTING`, is a phantom parent, so it has no `KUNAI_`. See §5 for details. The loader only folds it into the select arm and does not treat it as a dispatch edge.
+The bare-cast add form `pc.set((bit<8>)(hdr.<F> + K))` (scale=1) makes the walk element-driven. Because the counter drops by 1 for each pushed segment, the loader derives the element count for `any` / `all` from `last_entry` and `+1`, so `@kunai_stack_count` is not needed. Because `consume_seg` pushes onto the stack, `@kunai_layout` is not needed either; the stack base follows from the push state's layer-entry offset (`sizeof(srv6_h)` = 8).
+
+The same count determines where the next header starts. After the walk converges, codegen re-anchors R4 at `layer_entry + 8 + (last_entry+1)*16`, using the RFC 8754 property that in an SRH without TLVs the end of the segment list is the next header. Chaining past an SRH with trailing TLVs such as Padding or HMAC is unsupported because R4 stops at the end of the segment list, so `eth/ipv6/srv6/tcp` misses the next header. Because TLVs are optional in RFC 8754 Section 2, this limit conforms to the standard, and `srv6.segments[N]` and `any` / `all` work regardless of trailing TLVs.
+
+`routing_type 4` is named by the value-only const `SRV6_ROUTING_TYPE`. Because its parent `ROUTING` is a phantom parent, it has no `KUNAI_` prefix (see §5). The loader folds it into the select arm and does not treat it as a dispatch edge.
 
 ### 7.5 GTP-style gated single aux
 

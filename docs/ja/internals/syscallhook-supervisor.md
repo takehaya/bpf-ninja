@@ -164,12 +164,16 @@ probe は 1 回の実行で 1 回だけ動き、結果を以後のロードで�
 
 ### 書き換える
 
-`transform` は、変換の入力を tracee から読み直してから `rewriteLoad` を呼びます。
+`transform` は変換の入力を tracee から読み直してから `rewriteLoad` を呼びます。
+
+#### tracee から入力を読み直す
 
 1. `programBTF` が BTF を読みます。覚えている BTF の ID が live の fd の ID と一致すればそれを使い、そうでなければ kernel から ID で読みます。
 2. `readEntryName` で entry 関数の名前を読み直し、ルールがまだ一致することを確かめます。
 3. `extractRaw` が命令列、func_info、line_info を読み、map ごとに tracee の中で `BPF_OBJ_GET_INFO_BY_FD` を発行し、map の BTF を kernel から ID で開きます。kernel は inner map の template の flag を報告しないので、inner map はすべて `BPF_F_RDONLY_PROG` として扱います。
 4. `programModules` が、kfunc の呼び出しの fd_array から module の BTF を開きます。
+
+#### rewriteLoad で命令列を書き換える
 
 `rewriteLoad` は、panic をエラーに変える `guard` の中で次を行います。
 

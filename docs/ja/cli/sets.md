@@ -152,7 +152,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "macs=/sys/fs/bpf/macs" \
   TEID (4)、IMSI (8)、TEID と IMSI (12)、SRv6 SID (16) はいずれも収まります。
 - 数値のフィールドは 1 つにつき 8 バイトまで、`ipv6` のフィールドは 16 バイトです。16 バイトのキーはそれだけで上限を使い切ります。
 - bit slice をキーにできるのは、64 bit 以下の slice と、`ipv6.dst[0:128]` のように 128 bit のフィールド全体を指す slice です。65 bit から 127 bit の slice は型エラーになります。
-- byte 境界から始まらない slice では、ヘッダ上の bit 範囲が収まる読み出し幅がキーの幅になります。
+- byte 境界から始まらない slice ではヘッダ上の bit 範囲が収まる読み出し幅がキーの幅になります。
   `ipv6[traffic_class[0:4] in @tc]` は `u8`、DSCP の `ipv6[traffic_class[0:6] in @dscp]` は `u16` のキーになります。
 
 ### 書ける場所を知る
@@ -169,7 +169,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "macs=/sys/fs/bpf/macs" \
 
 ### 複数の値と複数の set
 
-OR 条件を表すには、同じ set に複数の entry を追加します。
+OR 条件を表すには同じ set に複数の entry を追加します。
 各 entry は独立した 1 つのキーであり、どれかに該当すれば一致します。
 
 ```bash

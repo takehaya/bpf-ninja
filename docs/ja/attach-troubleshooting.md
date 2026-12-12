@@ -37,7 +37,7 @@ tag のない static 関数には通常の証明と拒否の扱いがそのま�
 
 理由だけでは次の二つの原因を区別できません。
 
-- verifier が今回のロードで到達できない関数として除去しました。設定で機能を無効にした場合などに起き、その関数の処理は今は実行されません。観測するには、その機能を有効にして program をロードし直します。
+- verifier が今回のロードで到達できない関数として除去しました。設定で機能を無効にした場合などに起き、その関数の処理は今は実行されません。観測するにはその機能を有効にして program をロードし直します。
 - 共有 BTF が、本体が別の program にある関数を記述しています。
   その場合はその program を対象にしてください。
 
@@ -52,17 +52,19 @@ site を dead とするのは、その site の生成 hook がすべてない場
 
 ## 複数の関数や program を指定する
 
-- program と関数の組を一つだけ指定した要求は、その関数が使えなければ、詳しい診断を出して失敗します。同じ `--func` の名前を繰り返しても、同様に失敗します。
-- 異なる複数の `--func` の名前を指定した場合や、複数の program を指定した場合、bpf-ninja は使えない対象をスキップします。static context の証明が拒否した対象や、その対象の observer をカーネルが拒否した対象も個別にスキップします。すでにほかの対象へ attach した observer は残します。
-- スキップした対象ごとに短い理由を警告として表示します。stderr には `Skipped N target(s):` で始まる行も出します。その行は `func_info` にない関数 (`absent_from_loaded_func_info`)、外部宣言 (`not_in_target_program`)、static context の拒否、observer のロード失敗に分けた件数を示します。
-- ロード時に対象をスキップした場合、つまり static context の証明かカーネルが対象を拒否した場合は、`warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N` も出します。スクリプトで読める coverage の状態を示す、安定した key/value の行です。続く `capturing (...)` の行には attach した対象だけが並びます。
-- `--record` では、拒否した対象も pcapng の interface slot を残し、後の対象の site ID が変わらないようにします。その interface 名は `SKIPPED:` で始まります。
-- 選んだ program の一部で BTF にない名前 (`missing_btf_func`) は、警告なしでスキップし、`Skipped N target(s):` の件数にも含めません。
-  選んだどの program にもない名前はエラーになります。
-- どの対象も attach できない場合、コマンドは失敗します。observer の検査を弱めたり、拒否された context を安全だと推測したりはしません。
-- `--list-params --json` は、attach できる対象の配列を出します。各要素は `func`、`id`、`params` を持ちます。
-  スキップした対象は stderr の警告にだけ出ます。
-- `--json` は一覧の表示だけに効きます。capture の出力はパケットデータのままです。
+program と関数の組を一つだけ指定した要求は、その関数が使えなければ詳しい診断を出して失敗します。同じ `--func` の名前を繰り返しても同様に失敗します。異なる複数の `--func` の名前や複数の program を指定した場合、bpf-ninja は使えない対象をスキップします。static context の証明やカーネルが拒否した対象も個別にスキップし、ほかの対象へすでに attach した observer は残します。
+
+選んだ program の一部で BTF にない名前 (`missing_btf_func`) は警告なしでスキップし、後述の stderr の集計行にも含めません。選んだどの program にもない名前はエラーになります。どの対象も attach できない場合もコマンドは失敗し、observer の検査を弱めたり、拒否された context を安全だと推測したりはしません。
+
+対象をスキップしたときは、対象ごとに短い理由を stderr に警告として出したうえで、次の出力で結果を知らせます。
+
+| 出力先と表示 | 内容 |
+|---|---|
+| stderr の集計行 (`Skipped N target(s): ...`) | `func_info` にない関数 (`absent_from_loaded_func_info`)、外部宣言 (`not_in_target_program`)、static context の拒否、observer のロード失敗に分けた件数を示します。 |
+| stderr の coverage 警告 (`warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`) | static context の証明かカーネルがロード時に対象を拒否したときに出します。スクリプトで読める安定した key/value の行で、続く `capturing (...)` の行には attach した対象だけが並びます。 |
+| `--record` の pcapng interface 名 (`SKIPPED:` で始まる名前) | 拒否した対象も pcapng の interface slot を残し、後の対象の site ID が変わらないようにします。 |
+
+`--list-params --json` は attach できる対象の配列を出力し、各要素は `func`、`id`、`params` を持ちます。スキップした対象は stderr の警告にだけ出ます。`--json` は一覧の表示だけに適用され、capture の出力はパケットデータのままです。
 
 ## --list-funcs の一覧を読む
 

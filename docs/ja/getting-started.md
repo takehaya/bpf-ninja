@@ -58,14 +58,14 @@ curl -fsSL https://raw.githubusercontent.com/takehaya/bpf-ninja/main/scripts/ins
 CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
 ```
 
-`--cbpf` を使う場合は、同じリリースから `enable_libpcap` のアーカイブをダウンロードし、中の `bpf-ninja` バイナリをインストールしてください。
+`--cbpf` を使う場合は同じリリースから `enable_libpcap` のアーカイブをダウンロードし、中の `bpf-ninja` バイナリをインストールしてください。
 
 ## パケットを取得するための条件を確認する
 
 - Linux 5.8 以降と `/sys/kernel/btf/vmlinux`
 - root 権限
-- entry モードと exit モードでは、BTF 付きの対象 BPF プログラムがロード済みであることが必要です
-- xdp モードでは、対象のインターフェースに XDP がアタッチされていないことが必要です
+- entry モードと exit モードでは BTF 付きの対象 BPF プログラムがロード済みであることが必要です
+- xdp モードでは対象のインターフェースに XDP がアタッチされていないことが必要です
 
 使用する機能によっては、追加の要件があります。
 
@@ -84,8 +84,8 @@ CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
 
 ## 最初のキャプチャ
 
-初めてパケットを取得するときは、使い捨ての Linux VM を使ってください。
-[隔離キャプチャのレシピ](examples/capture-recipes.md)では namespace と veth を作成してフィルタが期待どおりに一致することと一致しないことを確認します。
+初めてパケットを取得するときは検証用の Linux VM を使ってください。
+[キャプチャレシピ](examples/capture-recipes.md)では namespace と veth を作成してフィルタが期待どおりに一致することと一致しないことを確認します。
 既存の対象を観測する手順は[手動試験](handtest.md)にあります。
 試験のために、運用中のインターフェースや既存の XDP を変更しないでください。
 
@@ -97,7 +97,7 @@ sudo ./bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
 
 ## 次に読む資料を選ぶ
 
-- [Examples](examples/capture-recipes.md)：隔離した環境で一致と不一致を確かめます。
+- [Examples](examples/capture-recipes.md)：専用の netns 環境で一致と不一致を確かめます。
 - [capture guide](cli/capture.md)：モードと対象を選びます。
 - [Kunai フィルタ DSL を知る](dsl-introduction.md)：フィルタ式の構文を概観し、次に読むページを選びます。
 - [inject-run](inject-run-guide.md)と[実行例](inject-run-guide.md#例で一通りの流れを確かめる)：`--list-progs --list-maps` でマップ操作を調べ、ロード時に観測用のフックを追加します。Linux x86-64 の実験的機能です。

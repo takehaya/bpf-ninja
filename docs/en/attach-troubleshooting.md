@@ -52,17 +52,19 @@ If the check cannot be completed, bpf-ninja records `dead_check_error` and does 
 
 ## Several functions or programs
 
-- A request for one distinct program and function fails with the full diagnostic when that function is unavailable, even if the same `--func` name is repeated.
-- With several distinct `--func` names or several programs, bpf-ninja skips unavailable targets. It also skips an individual target when the static-context proof refuses it or the kernel rejects its observer, while keeping observers already attached to other targets.
-- For each skipped target, bpf-ninja warns with a short reason. On stderr it also prints a line starting with `Skipped N target(s):`. That line gives separate counts for absent functions (`absent_from_loaded_func_info`), external declarations (`not_in_target_program`), static-context refusals, and observer-load failures.
-- When targets are skipped at load time by the static-context proof or the kernel, it also prints `warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`. This stable key/value line gives the script-readable coverage status. The following `capturing (...)` line names only attached targets.
-- With `--record`, a refused target keeps its pcapng interface slot so that the site IDs of later targets do not change. Its interface name starts with `SKIPPED:`.
-- A name missing from the BTF of some selected programs (`missing_btf_func`) is skipped without a warning and is not counted in `Skipped N target(s):`.
-  A name missing from every selected program is an error.
-- If no target attaches, the command fails; it never weakens an observer or guesses that a refused context is safe.
-- `--list-params --json` prints an array of the attachable entries, each with `func`, `id` and `params`.
-  Skipped targets appear only in the stderr warnings.
-- `--json` applies only to listings; capture output stays packet data.
+A request for one distinct program and function fails with the full diagnostic when that function is unavailable, even if the same `--func` name is repeated. With several distinct `--func` names or several programs, bpf-ninja skips unavailable targets. It also skips an individual target when the static-context proof refuses it or the kernel rejects its observer, while keeping observers already attached to other targets.
+
+A name missing from the BTF of some selected programs (`missing_btf_func`) is skipped without a warning and is not counted in the stderr summary line below. A name missing from every selected program is an error. If no target attaches, the command fails; it never weakens an observer or guesses that a refused context is safe.
+
+When targets are skipped, bpf-ninja warns with a short reason on stderr for each target and reports the result with the following outputs.
+
+| Output and marker | Meaning |
+|---|---|
+| stderr summary line (`Skipped N target(s): ...`) | Gives separate counts for absent functions (`absent_from_loaded_func_info`), external declarations (`not_in_target_program`), static-context refusals, and observer-load failures. |
+| stderr coverage warning (`warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`) | Printed when targets are skipped at load time by the static-context proof or the kernel. This stable key/value line gives the script-readable coverage status, and the following `capturing (...)` line names only attached targets. |
+| pcapng interface name with `--record` (prefixed with `SKIPPED:`) | Keeps the pcapng interface slot of a refused target so that the site IDs of later targets do not change. |
+
+`--list-params --json` prints an array of the attachable entries, each with `func`, `id` and `params`. Skipped targets appear only in the stderr warnings. `--json` applies only to listings; capture output stays packet data.
 
 ## The --list-funcs listing
 

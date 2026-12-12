@@ -125,6 +125,25 @@ class TestDocDensity(unittest.TestCase):
         self.assertEqual([v.kind for v in vs_ja], ["item"])
         self.assertTrue(any("場合です。" in r for r in vs_ja[0].reasons))
 
+    def test_section_list_volume_flagged_and_short_toc_allowed(self) -> None:
+        # 10 short TOC bullets stay well below the list volume cap.
+        toc_ja = "# 目次\n\n" + "\n".join(f"- 項目 {i} の案内" for i in range(1, 11)) + "\n"
+        self.assertEqual(density.check_text(toc_ja, "docs/ja/sample.md", "ja"), [])
+
+        # Dense multi-sentence bullet wall exceeding 700 JA chars is flagged.
+        ja_item = "- " + "あ" * 90 + "。" + "い" * 90 + "。"
+        wall_ja = "# 題\n\n## 長い箇条書き\n\n" + "\n".join([ja_item] * 4) + "\n"
+        vs_ja = density.check_text(wall_ja, "docs/ja/sample.md", "ja")
+        self.assertEqual([v.kind for v in vs_ja], ["section"])
+        self.assertTrue(any("list volume" in r and "> 700" in r for r in vs_ja[0].reasons))
+
+        # Dense English bullet wall exceeding 280 words is flagged.
+        en_item = "- " + " ".join(["word"] * 25) + ". " + " ".join(["term"] * 25) + "."
+        wall_en = "# Title\n\n## Long bullets\n\n" + "\n".join([en_item] * 6) + "\n"
+        vs_en = density.check_text(wall_en, "docs/en/sample.md", "en")
+        self.assertEqual([v.kind for v in vs_en], ["section"])
+        self.assertTrue(any("list volume" in r and "> 280" in r for r in vs_en[0].reasons))
+
 
 if __name__ == "__main__":
     unittest.main()

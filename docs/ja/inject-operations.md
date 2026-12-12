@@ -186,12 +186,16 @@ kernel は 2 つの site を一緒では拒否し、それぞれ単独では受�
 
 ### 探索の手順
 
-1. 外す候補は、拒否された書き換えが hook を付けた site です。rule が `map` で明示した lookup と dispatch の入口は候補になりません。entry hook は外しません。
-2. 候補は lookup、ほかの map の呼び出し、tail call、表に型付きの行がある呼び出し先、helper の結果だけの hook、kernel 関数の結果だけの hook の順に並びます。結果だけの hook では scalar が pointer より先です。それぞれの種類の中では pc の順です。
-3. 最初に、候補を 1 つも含まない書き換えをロードします。これを base と呼びます。kernel が base を拒否すると、元のプログラムがロードされ、`--fail-closed` では `EPERM` で失敗します。
-4. base が何にも hook を付けない場合、base は元のプログラムそのものです。`entry` も `map` の lookup もない rule がこれに当たります。この base はロードせず、回数にも数えず、そこから探索を始めます。
-5. 残した site と一緒にロードできる、候補の最も長い先頭部分を二分探索で求めて残し、その次の site を外します。続いて、外した site と同じ hook のほかの site をまとめて試し、次に 1 つずつ試します。その後、残した site に残りの候補を加えて試します。これを候補がなくなるまで繰り返します。
-6. 最後に、試行が受け付けた最後の書き換えを、試したとおりの内容でロードします。site、命令列、metadata は同じで、どの試行もロードしていない組み合わせは使いません。kernel がそれでも拒否すると、元のプログラムがロードされ、`--fail-closed` では `EPERM` で失敗します。
+外す候補は拒否された書き換えが hook を付けた site です。rule が `map` で明示した lookup と dispatch の入口は候補になりません。entry hook は外しません。
+
+候補は lookup、ほかの map の呼び出し、tail call、表に型付きの行がある呼び出し先、helper の結果だけの hook、kernel 関数の結果だけの hook の順に並びます。結果だけの hook では scalar が pointer より先で、それぞれの種類の中では pc の順です。
+
+探索は次の手順で進みます。
+
+1. 最初に、候補を 1 つも含まない書き換えをロードします。これを base と呼びます。kernel が base を拒否すると元のプログラムがロードされ、`--fail-closed` では `EPERM` で失敗します。
+2. base が何にも hook を付けない場合、base は元のプログラムそのものです。`entry` も `map` の lookup もない rule がこれに当たります。この base はロードせず、回数にも数えず、そこから探索を始めます。
+3. 残した site と一緒にロードできる候補の最も長い先頭部分を二分探索で求めて残し、その次の site を外します。続いて、外した site と同じ hook のほかの site をまとめて試し、次に 1 つずつ試します。その後、残した site に残りの候補を加えて試します。これを候補がなくなるまで繰り返します。
+4. 最後に、試行が受け付けた最後の書き換えを、試したとおりの内容でロードします。site、命令列、metadata は同じで、どの試行もロードしていない組み合わせは使いません。kernel がそれでも拒否すると元のプログラムがロードされ、`--fail-closed` では `EPERM` で失敗します。
 
 ### 外した site と試行回数の予算を確かめる
 
@@ -245,15 +249,17 @@ indirect jump の `BPF_JA|BPF_X` を持つプログラムは書き換えませ�
 
 ## region validator で書き換えを検査する
 
-`--validate-regions` は、ロード直前の検査が受け付けた書き換えに、2 つ目の検査を加えます。
+`--validate-regions` はロード直前の検査が受け付けた書き換えに、2 つ目の検査を加えます。
 検査を行うのは [`tools/regionval`](../../tools/regionval/README.md) の region validator で、`bpf-ninja` の binary に `bpf-ninja regionval` として含まれています。
-validator は挿入した命令の window ごとに、元のプログラムの動作を保つか、map の lookup の hook が lookup の key と value を受け取るかを判定します。
+validator は挿入した命令の window ごとに、元のプログラムの動作を保つかを判定します。map の lookup の hook については、lookup の key と value を受け取るかも確かめます。
 
-図[-@fig:inject-ops-symbolic-window] は、lookup の `site` window を記号実行で検証する流れを示します。挿入した命令がスタック下限より下だけを使い、元の呼び出しの引数・戻り値・callee-saved レジスタ・元のスタック領域をすべての経路で保つことを確かめます。規則と証明の詳細は [書き換えの検査の構造](internals/injection-verification.md#window-を記号的に実行する) を参照してください。
+図[-@fig:inject-ops-symbolic-window] は lookup の `site` window を記号実行で検証する流れを示します。挿入した命令がスタック下限より下だけを使い、元の呼び出しの引数・戻り値・callee-saved レジスタ・元のスタック領域をすべての経路で保つことを確かめます。規則と証明の詳細は [書き換えの検査の構造](internals/injection-verification.md#window-を記号的に実行する) を参照してください。
 
 ![lookup の site window で記号実行が確かめる非干渉条件と hook 引数の束縛](../figures/svg/regionval-symbolic-window.svg){#fig:inject-ops-symbolic-window width=155mm}
 
-実行の流れは次のとおりです。
+### 検証の実行手順
+
+検証は次の手順で進みます。
 
 - 書き換えをロードする直前に、`inject-run` は capture file を新しい専用の一時 directory に書きます。内容は検査した元の命令列と書き換え後の命令列、両方のプログラムの関数の record、書き換えの BTF、書き換えが使ったスタック下限、命令の対応です。
 - 実行中の `bpf-ninja` の image である `/proc/self/exe` を、`regionval --no-async-preempt-off FILE` の引数で実行し、その後 directory を削除します。
@@ -262,7 +268,9 @@ validator は挿入した命令の window ごとに、元のプログラムの�
 - validator は書き換えを行う code とも checker とも code を共有しません。
 - validator が戻った後、`inject-run` は tracee から命令列を読み直し、変わっていれば書き換えを拒否します。その読み取りの後に loader の thread が命令列を変えることは防げません。関数と行の record は読み直しません。
 
-結果は次のとおりです。
+### 検証の結果と所要時間
+
+検証の結果は次のように扱われます。
 
 - 検証された書き換えはロードされ、stderr の checker の行の後に `region validator validated windows=N time=Tus` が出ます。
 - validator が検証しなかった書き換えは、checker が拒否したときと同じ結果になります。元のプログラムがロードされ、`--fail-closed` ではロードが `EPERM` で拒否されます。validator がエラーで終了したとき、結果以外のものを出力したとき、5 秒を超えて動いたときも同じです。hooks file はそのロードを `cause` が `checker` の `refused` に載せます。
@@ -272,35 +280,39 @@ validator は挿入した命令の window ごとに、元のプログラムの�
 
 検証するロード 1 回につき、validator を 1 回実行します。
 時間は window の数とともに増えます。
-4 から 9 個の window を持つ XDP と tc のプログラムの書き換え 20 個をロードだけで試すと、ロード 1 回の中央値は 9 から 10 ms です。最大は 20 ms です。
+4 から 9 個の window を持つ XDP と tc のプログラムの書き換え 20 個をロードだけで試すと、ロード 1 回の中央値は 9 から 10 ms、最大は 20 ms です。
 保存した書き換えで window が最大 149 個のものでは、検証そのものの時間は最大で約 130 ms です。
 
 ## syscall での止め方を選ぶ
 
 既定では `inject-run` は target に seccomp filter を入れます。
-入れるのは、target が最初の syscall を終えたときです。`execve`、`execveat`、`rt_sigreturn` は最初の syscall に数えません。
+入れるのは target が最初の syscall を終えたときで、`execve`、`execveat`、`rt_sigreturn` は最初の syscall に数えません。
 
-- filter があると、target が止まるのは、native の `bpf(2)` の `BPF_PROG_LOAD` と `BPF_BTF_LOAD` だけです。command に Linux 7.3 の `BPF_COMMON_ATTRS` flag が付いていても止まります。
-- map の操作などほかの `bpf(2)` の command と、ほかのすべての syscall は、止まらずに動きます。
+- filter があると target が止まるのは、native の `bpf(2)` の `BPF_PROG_LOAD` と `BPF_BTF_LOAD` だけです。command に Linux 7.3 の `BPF_COMMON_ATTRS` flag が付いていても止まります。
+- map の操作などほかの `bpf(2)` の command と、ほかのすべての syscall は止まらずに動きます。
 - `--stop-every-syscall` を付けたときと、filter を使えないときは、target のすべての thread がすべての syscall の入口と出口で止まります。
-- その停止 1 回につき、target は約 12 から 14 µs を費やします。map を loop で更新する target のように syscall の多い target は、大きく遅くなります。
-- どちらの方法でも、injection の内容は同じです。
+- その停止 1 回につき、target は約 12 から 14 µs を費やします。map を loop で更新する target のように syscall の多い target は大きく遅くなります。
+- どちらの方法でも injection の内容は同じです。
 
-filter を入れたとき、`inject-run` は `inject-run: stopping only on bpf()` を出します。
-次の状況ではすべての syscall で止める方法に切り替え、`inject-run: stopping on every syscall: REASON` を出します。
+### すべての syscall で止める条件を知る
+
+filter を入れたとき、`inject-run` は stderr に `inject-run: stopping only on bpf()` を出します。
+次の状況ではすべての syscall で止める方法に切り替え、stderr に `inject-run: stopping on every syscall: REASON` を出します。
 
 - target がすでに seccomp の下で動いています。`/proc/PID/status` の `Seccomp` が 0 でないときが該当します。container runtime や systemd unit から引き継いだ filter は、filter を加える呼び出しを kill または拒否する可能性があります。
 - `seccomp(2)` が filter を拒否します。target が `CAP_SYS_ADMIN` を持たないときの `EACCES` がその例です。`inject-run` は `no_new_privs` を設定しません。seccomp filter に対応していない kernel での `EINVAL` と `ENOSYS` も該当します。
 - target の seccomp の mode を `/proc/PID/status` から読めません。
 - target の最初の syscall が native の x86-64 でないプロセスから来るか、thread が 1 つだけでないプロセスから来ます。
 
+### 子プロセスの扱いと 2 つの方式の違い
+
 filter は取り外されず、子プロセスが引き継ぎます。
 tracer のいない `SECCOMP_RET_TRACE` は `bpf(2)` を `ENOSYS` で失敗させます。
 そのため、filter を使う方法には次の動作があります。
 
-- `inject-run` は、すべての子プロセスを、終了するまで trace します。instrument は行いません。target が終了した後も trace を続けます。
-- `inject-run` は、最後の子プロセスが終了したときに、target の status で戻ります。これは `strace -f` と同じです。
-- target の終了時に動いている子プロセスがあると、`inject-run: target exited with status N; waiting for M child processes (PIDs ...); interrupt to kill them` を出します。
+- `inject-run` はすべての子プロセスを終了するまで trace します。instrument は行いません。target が終了した後も trace を続けます。
+- `inject-run` は最後の子プロセスが終了したときに target の status で戻ります。これは `strace -f` と同じです。
+- target の終了時に動いている子プロセスがあると、stderr に `inject-run: target exited with status N; waiting for M child processes (PIDs ...); interrupt to kill them` を出します。
 - daemon を残す loader では `inject-run` が待ち続けます。daemon を `inject-run` より長く動かすには、`--stop-every-syscall` を使います。
 - `clone(CLONE_UNTRACED)` で作った子プロセスは trace されません。その子は tracer なしで filter を持つため、そのプログラムと BTF のロードは `ENOSYS` で失敗します。その子が exec したものも同じです。
 
@@ -331,31 +343,30 @@ kernel が受け付けた書き換え後のプログラムは、同じ入力と�
 
 ### 呼び出しとメモリ参照の前提
 
-- 元のプログラムは code の address、call stack、branch record をプログラムに返す helper を呼びません。該当するのは `bpf_get_stack`、`bpf_get_stackid`、`bpf_get_task_stack`、`bpf_get_branch_snapshot`、`bpf_get_func_ip`、`bpf_read_branch_records` です。perf counter を返す `bpf_perf_event_read`、`bpf_perf_event_read_value`、`bpf_perf_prog_read_value` も呼びません。
-- 元のプログラムは同じプログラムの subprogram を callback として呼ぶ helper、または登録する helper を呼びません。該当するのは `bpf_for_each_map_elem`、`bpf_loop`、`bpf_find_vma`、`bpf_user_ringbuf_drain`、`bpf_timer_set_callback` です。verifier が追跡する lock を取得または解放する `bpf_spin_lock` と `bpf_spin_unlock` も呼びません。
-- `bpf_tail_call` や sockmap の update のように、ほかのプログラムを動かすだけの helper と、呼び出しの中で lock を取って放す helper は、前提の範囲内です。
-- 元のプログラムは callback を取る kernel 関数を呼びません。関数の prototype を指す引数を持つものがこれに当たります。次の kernel 関数も呼びません。
-  - lock と critical section の関数の `bpf_res_spin_lock*`、`bpf_res_spin_unlock*`、`bpf_preempt_disable`、`bpf_preempt_enable`、`bpf_rcu_read_lock`、`bpf_rcu_read_unlock`、`bpf_local_irq_save`、`bpf_local_irq_restore`
-  - callback を登録する `bpf_rbtree_add_impl`、`bpf_wq_set_callback`、`bpf_wq_set_callback_impl`、`bpf_task_work_schedule_signal`、`bpf_task_work_schedule_resume` と、後の 2 つの `_impl`
-  - `bpf_throw`
-  - iterator の `bpf_iter_*_new`、`_next`、`_destroy`
-  - verifier が lock を保持したままの実行を許す `bpf_list_*`、`bpf_rbtree_*`、`bpf_refcount_acquire_impl`、`bpf_stream_*`、`bpf_arena_*_pages`
-  - 割り当ての `bpf_obj_new_impl`、`bpf_percpu_obj_new_impl`、`bpf_obj_drop_impl`、`bpf_percpu_obj_drop_impl`
-  - cast の `bpf_cast_to_kern_ctx` と `bpf_rdonly_cast`
-  - `bpf_session_cookie`、`bpf_session_is_return`、`__bpf_trap`
-- `bpf_ct_release` のように何も返さない kernel 関数は `calls` で hook を付けられませんが、前提の範囲内です。
-- `bpf_probe_read_kernel`、`bpf_probe_read_kernel_str`、`bpf_snprintf`、`bpf_snprintf_btf`、`bpf_trace_printk`、`bpf_trace_vprintk`、`bpf_perf_event_output` の 7 つの helper は使い方によってだけ code や counter に依存します。プログラムは最初の 6 つに自身の code や kernel の stack の address を渡しません。`bpf_perf_event_output`、`bpf_trace_printk`、`bpf_trace_vprintk` で送る record は、consumer が加える stack、counter、時刻の field を除いて比較します。
-- プログラムは型付きの task の pointer や per-CPU の pointer を通して、自身の stack や task の memory を観測しません。
-- プログラムは自身の code や stack への pointer を、map、packet、出力の record に格納しません。関数を指す `ld_imm64` で得る subprogram の address と、subprogram の中での自身の frame から呼び出し元の frame までの距離がこれに当たります。予約した slot はこの距離を変えます。どちらにも `CAP_PERFMON` が必要です。
+元のプログラムは、次の表にある helper と kernel 関数を呼ばないことを前提にします。
+
+| 区分 | 対象外の呼び出し |
+|---|---|
+| code・stack・branch・perf を返す helper | `bpf_get_stack`、`bpf_get_stackid`、`bpf_get_task_stack`、`bpf_get_branch_snapshot`、`bpf_get_func_ip`、`bpf_read_branch_records`、perf counter を返す `bpf_perf_event_read`、`bpf_perf_event_read_value`、`bpf_perf_prog_read_value` |
+| subprogram の callback と lock の helper | 同じプログラムの subprogram を callback として呼ぶか登録する `bpf_for_each_map_elem`、`bpf_loop`、`bpf_find_vma`、`bpf_user_ringbuf_drain`、`bpf_timer_set_callback`、verifier が追跡する lock を取得・解放する `bpf_spin_lock`、`bpf_spin_unlock` |
+| callback と例外の kernel 関数 | 関数の prototype を指す引数を持つ kernel 関数、`bpf_rbtree_add_impl`、`bpf_wq_set_callback`、`bpf_wq_set_callback_impl`、`bpf_task_work_schedule_signal`、`bpf_task_work_schedule_resume` と後の 2 つの `_impl`、`bpf_throw` |
+| lock と critical section の kernel 関数 | `bpf_res_spin_lock*`、`bpf_res_spin_unlock*`、`bpf_preempt_disable`、`bpf_preempt_enable`、`bpf_rcu_read_lock`、`bpf_rcu_read_unlock`、`bpf_local_irq_save`、`bpf_local_irq_restore` |
+| iterator と lock 保持下で動く kernel 関数 | `bpf_iter_*_new`、`_next`、`_destroy`、verifier が lock を保持したままの実行を許す `bpf_list_*`、`bpf_rbtree_*`、`bpf_refcount_acquire_impl`、`bpf_stream_*`、`bpf_arena_*_pages` |
+| 割り当て・cast・その他の kernel 関数 | `bpf_obj_new_impl`、`bpf_percpu_obj_new_impl`、`bpf_obj_drop_impl`、`bpf_percpu_obj_drop_impl`、`bpf_cast_to_kern_ctx`、`bpf_rdonly_cast`、`bpf_session_cookie`、`bpf_session_is_return`、`__bpf_trap` |
+
+`bpf_tail_call` や sockmap の update のようにほかのプログラムを動かすだけの helper と、呼び出しの中で lock を取って放す helper は前提の範囲内です。`bpf_ct_release` のように何も返さない kernel 関数も、`calls` で hook を付けられませんが前提の範囲内です。
+
+`bpf_probe_read_kernel`、`bpf_probe_read_kernel_str`、`bpf_snprintf`、`bpf_snprintf_btf`、`bpf_trace_printk`、`bpf_trace_vprintk`、`bpf_perf_event_output` の 7 つの helper は使い方によってだけ code や counter に依存します。プログラムは最初の 6 つに自身の code や kernel の stack の address を渡しません。`bpf_perf_event_output`、`bpf_trace_printk`、`bpf_trace_vprintk` で送る record は、consumer が加える stack、counter、時刻の field を除いて比較します。
+
+プログラムは型付きの task の pointer や per-CPU の pointer を通して自身の stack や task の memory を観測しません。また自身の code や stack への pointer を map、packet、出力の record に格納しません。関数を指す `ld_imm64` で得る subprogram の address と、subprogram の中での自身の frame から呼び出し元の frame までの距離がこれに当たります。予約した slot はこの距離を変え、どちらにも `CAP_PERFMON` が必要です。
 
 ### 実行環境と確認済み kernel 関数の前提
 
-- ツールが予約する stack の slot は元のプログラムのどの access よりも下にあります。これは書き換えのたびに stack の監査が確かめます。
-- 同じ入力と状態には、ほかのプログラムと user space による並行した更新と、乱数の列が含まれます。時刻は含まれません。時計の helper は呼べますが、別の値を返すことがあります。
-- verifier は呼び出しを書き換える箇所で両方のプログラムを同じように扱います。fast-call の pattern と隠れた引数がこれに当たります。
-- プログラムが呼ぶすべての kernel 関数が、前提に照らして確認済みです。確認済みのものは vmlinux と `nf_conntrack` module にある `bpf_xdp_ct_lookup`、`bpf_skb_ct_lookup`、`bpf_ct_release` です。確認の記録は関数名とそれを定義する kernel の BTF (vmlinux またはロードが渡す module の kernel 名) の組で照合し、両方が一致した呼び出しだけを確認済みとします。
-- 上記の照合が決めるのは呼び出しが指す BTF の定義であり、実行される code ではありません。kernel は呼び出しをその BTF で検査した後、関数の address を vmlinux とロード済みの module から global な名前で探します。そのため前提にはロード済みのほかの module が同じ名前の symbol を定義していないことも含まれます。
-- XDP の受信 metadata の関数は確認済みではありません。verifier がそれらを driver 自身の関数に置き換え、driver の関数はほかの code を実行できるためです。`inject-run` は driver の名前を示しません。
+ツールが予約する stack の slot は元のプログラムのどの access よりも下にあり、書き換えのたびに stack の監査がこれを確かめます。同じ入力と状態にはほかのプログラムと user space による並行した更新と乱数の列が含まれますが、時刻は含まれません。時計の helper は呼べますが別の値を返すことがあります。また verifier は fast-call の pattern や隠れた引数のように呼び出しを書き換える箇所で、両方のプログラムを同じように扱います。
+
+プログラムが呼ぶすべての kernel 関数は前提に照らして確認済みである必要があります。確認済みのものは vmlinux と `nf_conntrack` module にある `bpf_xdp_ct_lookup`、`bpf_skb_ct_lookup`、`bpf_ct_release` です。確認の記録は関数名とそれを定義する kernel の BTF (vmlinux またはロードが渡す module の kernel 名) の組で照合し、両方が一致した呼び出しだけを確認済みとします。
+
+上記の照合が決めるのは呼び出しが指す BTF の定義であり、実行される code ではありません。kernel は呼び出しをその BTF で検査した後、関数の address を vmlinux とロード済みの module から global な名前で探します。そのため前提には、ロード済みのほかの module が同じ名前の symbol を定義していないことも含まれます。なお XDP の受信 metadata の関数は、verifier がそれらを driver 自身の関数に置き換えてほかの code を実行できるため確認済みではありません。`inject-run` は driver の名前を示しません。
 
 ### 前提から外れたロードの記録を読む
 
@@ -375,27 +386,24 @@ kernel が受け付けた書き換え後のプログラムは、同じ入力と�
 
 ### プロセスと loader の制約
 
-- `inject-run` が instrument するのは、起動したプロセスとその thread だけです。子プロセスの扱いは [syscall での止め方を選ぶ](#syscall-での止め方を選ぶ) のとおりです。
-- 動作中のプロセスには attach できません。
-- ロードする thread が止まっている間も、兄弟 thread は動き続けます。checker はロードする thread を再開する直前に置き換え後の命令列を読みますが、その後に兄弟 thread が buffer を変えることは止めません。
-- 別の thread がプログラムをロードしている間に、ロード用の buffer を変える loader や参照中の fd を差し替える loader には使わないでください。fd table を unshare する loader や exec する loader も対象外です。
-- `inject-run` は、syscall の replay の外では通常の signal を転送します。target と、追っている子プロセスは、`SIGSTOP` で `SIGCONT` まで止まったままになり、`State` は tracing stop の `t` を示します。syscall の replay の途中の thread は例外で、replay を終えて動き続けます。
-- seccomp の tracing と notification、および replay の途中の捕捉できない signal には、完全には対応していません。replay の途中に別の予期しない停止があると、監督を終了します。
-- 扱うのは、native の x86-64 の `bpf(2)` の呼び出しだけです。compat と x32 の呼び出しは injection なしで通します。
-- 結合テストは cilium/ebpf を使う Go の loader で行っています。C と libbpf の loader は同じ syscall の経路を通りますが、結合テストはありません。
+| 項目 | 制約 |
+|---|---|
+| 対象プロセスと attach | `inject-run` が instrument するのは起動したプロセスとその thread だけです。動作中のプロセスには attach できません。子プロセスの扱いは [syscall での止め方を選ぶ](#syscall-での止め方を選ぶ) のとおりです。 |
+| 兄弟 thread と並行操作 | ロードする thread が止まっている間も兄弟 thread は動き続けます。checker は再開直前に命令列を読みますが、その後に兄弟 thread が buffer を変えることは止めません。別の thread がロード中に buffer の変更、参照中 fd の差し替え、fd table の unshare、exec を行う loader には使わないでください。 |
+| 通常の signal | syscall の replay の外では通常の signal を転送します。target と追っている子プロセスは `SIGSTOP` で `SIGCONT` まで止まったままになり、`State` は tracing stop の `t` を示します。syscall の replay の途中の thread は例外で、replay を終えて動き続けます。 |
+| seccomp と replay 中の停止 | seccomp の tracing と notification、および replay の途中の捕捉できない signal には完全には対応していません。replay の途中に別の予期しない停止があると監督を終了します。 |
+| ABI と loader のテスト | 扱うのは native の x86-64 の `bpf(2)` の呼び出しだけで、compat と x32 の呼び出しは injection なしで通します。結合テストは cilium/ebpf を使う Go の loader で行っています。C と libbpf の loader は同じ syscall の経路を通りますが結合テストはありません。 |
 
 ### プログラムの制約
 
-- 書き換えられるのは、BTF と `func_info` とともにロードされる XDP、tc、cgroup_skb、netfilter のプログラムだけです。プログラムの型は、tc が `SchedCLS` と `SchedACT`、cgroup_skb が `CGroupSKB`、netfilter が `Netfilter` です。
-- `CAP_BPF` を持たない loader は BTF をロードできないので、`inject-run` はその cgroup_skb プログラムを skip します。プログラムは変更なしでロードされます。rule がそのロードに一致していて `--fail-closed` を付けているときは、拒否されます。
-- 1 つのプログラムに適用される rule は 1 つです。
-- 書き換えるには、ロードが 8 byte の `func_info` の record と 16 byte の `line_info` の record を使っている必要があります。入力の buffer はそれぞれ 16 MiB まで、attr は 4096 byte までです。
-- kernel 側の CO-RE の record、fd array の index による map の参照、token、signature、そのほかの未知の拡張を持つロードは書き換えません。
-- これらの条件に合わないロードが rule に一致したときは、ほかの書き換えられないロードと同じように、元のプログラムがロードされるか、`--fail-closed` で拒否されます。
-- kernel 関数の呼び出しのための module BTF の fd array は、変更なしで通します。
-- offload された XDP プログラムには hook が付きません。`prog_ifindex` を指定し、`BPF_F_XDP_DEV_BOUND_ONLY` を付けないロードがこれに当たります。その試行ロードは stack の深さを報告しないので、すべての site の理由が `stack audit unavailable` になります。host が実行する device-bound のプログラムには、ほかのプログラムと同じように hook が付きます。
-- indirect jump の `BPF_JA|BPF_X` を持つプログラムは書き換えません。その site は観測できず、`--lookups-json` にも載りません。
-- `BPF_MAP_TYPE_INSN_ARRAY` の map を参照し、indirect jump を持たないプログラムは、rule に一致するか `--lookups-json` が検出すると、`inject-run` の下ではロードに失敗します。fail open のときも失敗します。成功した試行ロードが array を bind するので、後に続くロードが `EBUSY` になります。loader はやり直しの後に別の最終エラーを報告することがあります。
+| 項目 | 制約と動作 |
+|---|---|
+| プログラムの型と BTF | 書き換えられるのは BTF と `func_info` とともにロードされる XDP、tc (`SchedCLS`、`SchedACT`)、cgroup_skb (`CGroupSKB`)、netfilter (`Netfilter`) だけです。`CAP_BPF` のない loader は BTF をロードできないため cgroup_skb を skip し、変更なしでロードするか一致時に `--fail-closed` で拒否します。1 プログラムに適用される rule は 1 つです。 |
+| record と buffer の大きさ | ロードが 8 byte の `func_info` の record と 16 byte の `line_info` の record を使っている必要があります。入力の buffer はそれぞれ 16 MiB まで、attr は 4096 byte までです。 |
+| 非対応の拡張機能 | kernel 側の CO-RE の record、fd array の index による map の参照、token、signature、未知の拡張を持つロードは書き換えません。rule に一致したときは元のプログラムをロードするか `--fail-closed` で拒否します。kernel 関数の呼び出しのための module BTF の fd array は変更なしで通します。 |
+| offload された XDP | `prog_ifindex` を指定し `BPF_F_XDP_DEV_BOUND_ONLY` を付けないロードには hook が付きません。試行ロードが stack の深さを報告しないため全 site の理由が `stack audit unavailable` になります。host が実行する device-bound のプログラムには通常どおり hook が付きます。 |
+| indirect jump | `BPF_JA|BPF_X` を持つプログラムは書き換えません。その site は観測できず、`--lookups-json` にも載りません。 |
+| `BPF_MAP_TYPE_INSN_ARRAY` | この map を参照し indirect jump を持たないプログラムは、rule に一致するか `--lookups-json` が検出すると fail open でもロードに失敗します。成功した試行ロードが array を bind するため後続のロードが `EBUSY` になり、loader はやり直し後に別の最終エラーを報告することがあります。 |
 
 ### rule と selector の制約
 
@@ -405,13 +413,17 @@ kernel が受け付けた書き換え後のプログラムは、同じ入力と�
 
 ### hook の配置場所の制約
 
-- map の呼び出しに hook を付けられるのは、entry 関数の中と、呼び出される subprogram の中です。subprogram では BTF の引数、呼び出し元、保持されている context の値をすべて証明できる必要があります。
-- `bpf_loop` と `bpf_for_each_map_elem` の callback の中にも付けられます。条件は、entry 関数が自身の frame 内を指す pointer を毎回同じ offset で渡すことです。callback は入口でその pointer を通して entry の slot から context を読みます。site の `ctx_source` は `callback:r2:fp-104` のように、受け取り register と entry frame 内の offset を示します。
-- callback の site の hook は untrusted な pointer を取ります。key が callback 自身の stack にあり、update では value も callback 自身の stack にあるときは例外です。詳細は [arg:untrusted のない kernel でロードする](inject-observers.md#arguntrusted-のない-kernel-でロードする) を参照してください。
-- そのほかの callback と証明できない site は skip されます。
-- context を保持していない static 関数には entry から context を渡し、先頭で自身の context 用 slot に保存します。値は証明済みの context 引数か引数 register です。後者ではその register を書く前に読まないことと、全直接呼び出しが先に呼び出し元の slot からその register へ読むことが条件です。呼び出し元の slot は entry か同条件の他関数のものです。
-- その site の `ctx_source` は `pass:r5@120,saved-r1@40` のようになります。これは、site の関数とその上のそれぞれの関数について、register と decode 後の開始 index を示します。`saved-` は、自分の引数を保存する関数を表します。
-- 生成された static な hook が受け取る context を、kernel は検査しません。その正しさを支えるのは、これらの証明と checker です。
+map の呼び出しに hook を付けられる場所と、hooks file・lookups file の `ctx_source` に記録される形は次のとおりです。
+
+| 配置先 | 条件と `ctx_source` |
+|---|---|
+| entry 関数と呼び出される subprogram | entry 関数の中と呼び出される subprogram の中に付けられます。subprogram では BTF の引数、呼び出し元、保持されている context の値をすべて証明できる必要があります。 |
+| `bpf_loop` と `bpf_for_each_map_elem` の callback | entry 関数が自身の frame 内を指す pointer を毎回同じ offset で渡すときに付けられます。callback は入口でその pointer から entry の slot の context を読みます。`ctx_source` は `callback:r2:fp-104` のように受け取り register と entry frame 内の offset を示します。 |
+| context を保持していない static 関数 | entry から context を渡し、先頭で自身の slot に保存します。値は証明済みの context 引数か引数 register です。後者は書く前に読まず、全直接呼び出しが先に呼び出し元 (entry か同条件の関数) の slot から読むことが条件です。`ctx_source` は `pass:r5@120,saved-r1@40` のように各関数の register と開始 index を示します (`saved-` は引数を保存する関数です)。 |
+
+callback の site の hook は untrusted な pointer を取ります。key が callback 自身の stack にあり、update では value も callback 自身の stack にあるときは例外です。詳細は [arg:untrusted のない kernel でロードする](inject-observers.md#arguntrusted-のない-kernel-でロードする) を参照してください。
+
+そのほかの callback と証明できない site は skip されます。生成された static な hook が受け取る context を kernel は検査しないため、その正しさを支えるのはこれらの証明と checker です。
 
 ### 呼び出しの hook の制約
 

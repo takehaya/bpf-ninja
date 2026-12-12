@@ -348,11 +348,11 @@ parser SRv6Parser(packet_in pkt,
 }
 ```
 
-- `pc.set((bit<8>)(hdr.<F> + K))` の bare-cast add 形 (scale=1) が、walk を element-driven にします。1 セグメントを push するごとに counter が 1 減るので、`any` / `all` の要素数を loader が seed フィールドの `last_entry` と addend の `+1` から導出します。`@kunai_stack_count` は不要です。
-- 同じ count から next-header 位置も決まります。walk が収束した後、codegen は R4 を `layer_entry + 8 + (last_entry+1)*16` へ再アンカーします。これは TLV を持たない SRH では segment list の末尾がそのまま next header になる (RFC 8754) という性質を使っています。
-- `consume_seg` がスタックを push するので、`@kunai_layout` も不要です。スタックの base は push state の layer-entry offset、つまり `sizeof(srv6_h)` の 8 から自然に決まります。
-- TLV 付き SRH を chain で越えるのは非対応です。R4 が segment list の末尾で止まるため、Padding や HMAC などの末尾 TLV を持つ SRH の後ろに `eth/ipv6/srv6/tcp` のように別レイヤを繋ぐと next header に届きません。RFC 8754 Section 2 で TLV は optional のため規約準拠の制限です。`srv6.segments[N]` や `any` / `all` は末尾 TLV の有無に関わらず動きます。
-- `routing_type 4` は `SRV6_ROUTING_TYPE` という value-only const で名付けます。phantom parent の `ROUTING` なので `KUNAI_` は付けません。詳しくは §5 を参照してください。loader は select arm に畳み込むだけで dispatch edge とは扱いません。
+`pc.set((bit<8>)(hdr.<F> + K))` の bare-cast add 形 (scale=1) が walk を element-driven にします。1 セグメントを push するごとに counter が 1 減るため、loader は `any` / `all` の要素数を seed フィールド `last_entry` と addend `+1` から導出し、`@kunai_stack_count` は不要です。`consume_seg` がスタックへ push するため `@kunai_layout` も不要で、スタックの base は push state の layer-entry offset (`sizeof(srv6_h)` = 8) から決まります。
+
+同じ count から next-header 位置も決まります。walk の収束後、codegen は R4 を `layer_entry + 8 + (last_entry+1)*16` へ再アンカーします。これは TLV を持たない SRH では segment list の末尾がそのまま next header になるという RFC 8754 の性質を使っています。そのため Padding や HMAC などの末尾 TLV を持つ SRH を越えて `eth/ipv6/srv6/tcp` のように別レイヤを繋ぐのは非対応です。RFC 8754 Section 2 で TLV は optional のため規約準拠の制限であり、`srv6.segments[N]` や `any` / `all` は末尾 TLV の有無に関わらず動きます。
+
+`routing_type 4` は `SRV6_ROUTING_TYPE` という value-only const で名付けます。phantom parent の `ROUTING` なので `KUNAI_` は付けません。詳しくは §5 を参照してください。loader は select arm に畳み込むだけで dispatch edge とは扱いません。
 
 ### 7.5 GTP 型の gated single aux
 

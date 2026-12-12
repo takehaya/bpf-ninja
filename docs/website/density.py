@@ -65,6 +65,7 @@ class Limits:
     sent_size: int
     section_paras: int
     section_size: int
+    section_item_size: int
     unit: str
 
 
@@ -79,6 +80,7 @@ LIMITS: dict[str, Limits] = {
         sent_size=110,
         section_paras=7,
         section_size=1800,
+        section_item_size=700,
         unit="chars",
     ),
     "en": Limits(
@@ -91,6 +93,7 @@ LIMITS: dict[str, Limits] = {
         sent_size=30,
         section_paras=7,
         section_size=700,
+        section_item_size=280,
         unit="words",
     ),
 }
@@ -379,11 +382,20 @@ def check_text(text: str, path: str, lang: str | None = None) -> list[Violation]
         sec_blocks = [b for b in prose_blocks if h_line <= b.line < next_line]
         para_count = sum(1 for b in sec_blocks if b.kind == "para")
         sec_size = sum(measure(normalize_text(b.text, lang), lang) for b in sec_blocks)
+        item_size = sum(
+            measure(normalize_text(b.text, lang), lang)
+            for b in sec_blocks
+            if b.kind == "item"
+        )
         sec_reasons: list[str] = []
         if para_count > limits.section_paras:
             sec_reasons.append(f"{para_count} paragraphs > {limits.section_paras}")
         if sec_size > limits.section_size:
             sec_reasons.append(f"{sec_size} {limits.unit} > {limits.section_size}")
+        if item_size > limits.section_item_size:
+            sec_reasons.append(
+                f"list volume {item_size} {limits.unit} > {limits.section_item_size}"
+            )
         if sec_reasons:
             preview = h_text[:72] + ("..." if len(h_text) > 72 else "")
             violations.append(

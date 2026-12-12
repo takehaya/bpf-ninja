@@ -50,10 +50,10 @@ bpf-ninja -p "$PROG_ID" --func "$HOOK" -c 10 -w hook.pcap
 ```
 
 - 手順 1 はローダーがロードするプログラムと、その map、helper、カーネル関数、tail call の呼び出しを一覧にします。何も書き換えません。
-- 手順 2 は一覧に含まれる既製のルールを取り出し、hook を付けてロードします。観測しない名前はルールから消します。
+- 手順 2 は一覧に含まれる生成されたルールを取り出し、hook を付けてロードします。観測しない名前はルールから消します。
 - 手順 3 はローダーの実行中に別のターミナルから、hook に届いたパケットを取得します。
 
-既製のルールは entry 関数の名前でプログラムを選びます。
+生成されたルールは entry 関数の名前でプログラムを選びます。
 この名前は [制約](inject-operations.md#制約を確かめる) に挙げる場合に一致しないことがあります。
 どのロードにも一致しないルールは hook を追加せず、何も出力しません。そのとき hooks ファイルにはプログラムが 1 つも載りません。
 
@@ -156,7 +156,7 @@ prog 464334  entry
          "ops": ["lookup:any", "push:any", "pop:any", "peek:any"], "hook_prefix": "ninja"}
 ```
 
-既製のルールは呼び出しのある名前付き map をすべて挙げ、それぞれの操作を `op:any` として挙げ、entry も指定します。
+生成されたルールは呼び出しのある名前付き map をすべて挙げ、それぞれの操作を `op:any` として挙げ、entry も指定します。
 そのままロードすると、これらすべてに hook が付きます。
 名前や `entry` を消すと hook は減り、増えることはありません。
 
@@ -164,7 +164,7 @@ prog 464334  entry
 
 ### 2. rule を書く
 
-すべての push と pop、そして失敗した peek を観測し、lookup には手を付けないルールを書きます。
+すべての push と pop、そして失敗した peek を観測し、lookup は対象にしないルールを書きます。
 
 ```json
 [{"program": "entry", "auto": true, "ops": ["push:any", "pop:any", "peek"], "hook": "ninja"}]
@@ -252,7 +252,7 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 | `calls` がない、または空 | 呼び出し先に hook を付けません | 呼び出し先に hook を付けません |
 | `maps` の名前に、ルールが観測する呼び出しがない | その名前に hook を付けず、理由とともに `skipped_maps` に載せます | injection が `Maps name "NAME" matches no lookup` または `Maps name "NAME" matches no map call` で失敗します |
 
-- `hook_prefix` で書いたルールでは名前を消しても hook が増えることはありません。既製のルールはこの書き方です。
+- `hook_prefix` で書いたルールでは名前を消しても hook が増えることはありません。生成されたルールはこの書き方です。
 - `map` を使うルールは site を自分で 1 つ指定します。このルールは `hook_prefix` で書いても `ops` なしでその lookup を観測します。
 - 両方を書くときは同じ値にする必要があります。空の `hook_prefix` は拒否します。
 - 名前は C の識別子にします。hook の名前は 127 byte までで、ルールが付ける最も長い suffix の分を残す必要があります。suffix の一覧と hook の引数は [hook の名前と引数を知る](inject-reference.md#hook-の名前と引数を知る) を参照してください。
@@ -261,23 +261,34 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 
 ## 呼び出しを一覧して既製の rule でロードする
 
-`--lookups-json` は、ローダーがロードするすべてのプログラムを、その呼び出しと既製のルールとともに一覧にします。
+`--lookups-json` は、ローダーがロードするすべてのプログラムを、その呼び出しと生成されたルールとともに一覧にします。
 ロードの内容は変えません。
 ファイルの形式は [lookups file を読む](inject-reference.md#lookups-file-を読む) を参照してください。
 
-- 既製のルールは `auto` を使い、hook のプレフィックスは `ninja` です。map `sessions` の lookup には hook `ninja_sessions` が付き、miss は `ninja_sessions_miss` に届きます。
-- 既製のルールは呼び出しのある名前付き map をすべて挙げます。プログラムが呼ぶ操作はそれぞれ `op:any` として挙げます。entry と、hook を付けられるすべての呼び出し先も挙げます。プログラムに tail call があれば、それも指定します。
-- 観測を減らすには `maps`、`ops`、`calls` から名前を消すか、`entry` や `tail_calls` を消します。
-- 個々の呼び出しまで絞るには [`sites`](#一覧から-site-を選ぶ) を使います。
-- 一致したロードのたびに、`inject-run` はまず試行ロードで各関数のスタック下限を求めます。詳細は [スタック下限を知る](inject-reference.md#スタック下限を知る) を参照してください。
-- stderr には injection ごとに 1 行が出ます。たとえば `inject-run: program "xdp_ingress": injected hook "ninja_sessions" (lookup map "sessions", site pc 6), tracee fd 9` です。ルールがスキップした site があると、hook の並びの後ろ、`tracee fd` の前に、その site と理由が入ります。[hooks file](inject-reference.md#hooks-file-を読む) にも同じ内容が載ります。
-- `calls` に書いた名前がそのロードの helper でもカーネル関数でもない場合、たとえば綴りを誤った場合は、その名前に site はありません。injection の行に `; skipped call "NAME" (Calls name "NAME" is neither a helper nor a kernel function of this load)` が付き、hooks ファイルの `skipped_calls` に載ります。ほかに hook を付けるものが残らないときは、ロードを書き換えず、`no call site is instrumented (N skipped); Calls names that are neither a helper nor a kernel function of this load: "NAME"` を出します。
-- ロードを書き換えられないとき、`inject-run` は原因とともに `injection skipped` を出し、元のプログラムをロードさせます。詳細は [kernel が書き換えを拒否したときの動作を知る](#kernel-が書き換えを拒否したときの動作を知る) を参照してください。
+生成されたルールは `auto` を使い、hook のプレフィックスを `ninja` にします。
+たとえば map `sessions` の lookup には hook `ninja_sessions` が付き、miss は `ninja_sessions_miss` に届きます。
+ルールには呼び出しのある名前付き map、プログラムが呼ぶ各操作の `op:any`、entry、hook を付けられるすべての呼び出し先が含まれ、tail call があればそれも指定されます。
+観測を減らすには `maps`、`ops`、`calls` から名前を消すか、`entry` や `tail_calls` を消します。
+個々の呼び出しまで絞るには [`sites`](#一覧から-site-を選ぶ) を使います。
+
+一致したロードのたびに、`inject-run` はまず試行ロードで各関数のスタック下限を求めます。
+詳細は [スタック下限を知る](inject-reference.md#スタック下限を知る) を参照してください。
+
+ロード時の結果は stderr の診断と [hooks file](inject-reference.md#hooks-file-を読む) に記録されます。
+stderr には injection ごとに 1 行が出ます。
+たとえば `inject-run: program "xdp_ingress": injected hook "ninja_sessions" (lookup map "sessions", site pc 6), tracee fd 9` です。
+ルールがスキップした site があると、hook の並びの後ろ、`tracee fd` の前にその site と理由が入り、hooks ファイルの `skipped` にも同じ内容が載ります。
+
+`calls` に書いた名前がそのロードの helper でもカーネル関数でもない場合 (綴りの誤りなど) は、その名前に site はありません。
+その名前は hooks ファイルの `skipped_calls` に載り、stderr の injection 行に `; skipped call "NAME" (Calls name "NAME" is neither a helper nor a kernel function of this load)` が付きます。
+ほかに hook を付けるものが残らないときは、ロードを書き換えず、`no call site is instrumented (N skipped); Calls names that are neither a helper nor a kernel function of this load: "NAME"` を出します。
+ロード自体を書き換えられないとき、`inject-run` は原因とともに `injection skipped` を出し、元のプログラムをロードさせます。
+詳細は [kernel が書き換えを拒否したときの動作を知る](#kernel-が書き換えを拒否したときの動作を知る) を参照してください。
 
 ## 一覧から site を選ぶ
 
 名前を消す方法では map ごと、または呼び出し先ごとにルールを絞ります。
-1 つの呼び出し先の呼び出しのうち一部だけを残すには、[lookups file](inject-reference.md#lookups-file-を読む) にあるラベルか `pc` の値を `sites` にコピーします。
+1 つの呼び出し先について、一部の呼び出しだけに hook を残すには、[lookups file](inject-reference.md#lookups-file-を読む) にあるラベルか `pc` の値を `sites` にコピーします。
 
 次の例では、`route()` がインライン展開される関数で、`fwd.c` の 41 行目で `bpf_fib_lookup` を呼びます。
 プログラムは `route()` を 2 回呼び、時計も 2 回読みます。
@@ -293,21 +304,25 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 ```
 
 インライン展開された 2 つの呼び出しは同じラベル `bpf_fib_lookup@xdp_fwd_main:41` を持つため、それぞれに suffix が付きます。
-2 回目の lookup と 2 回目の時計の読み出しだけに hook を付けるには、既製のルールに次の key を加えます。
+2 回目の lookup と 2 回目の時計の読み出しだけに hook を付けるには、生成されたルールに次の key を加えます。
 
 ```json
 "sites": {"build": "sha256:5d0c9e0f41aa...", "only": ["bpf_fib_lookup@xdp_fwd_main:41#2", 130]}
 ```
 
-`sites` の書き方は次のとおりです。
+`sites` の各項目には、一覧にあるラベルか site の `pc` を JSON の数値で書きます。
+`#N` の suffix を除いたラベルはそのラベルを持つすべての site を指します。
+たとえば `"except": ["bpf_fib_lookup@xdp_fwd_main:41"]` は両方の lookup を外します。
 
-- 項目には一覧にあるラベルか、site の `pc` を JSON の数値で書きます。
-- `#N` の suffix を除いたラベルはそのラベルを持つすべての site を指します。`"except": ["bpf_fib_lookup@xdp_fwd_main:41"]` は両方の lookup を外します。
-- `only` は hook ごとに絞り込みます。hook の単位は 1 つの呼び出し先、1 つの map の 1 つの操作、tail call のいずれかです。選んだ site を持つ hook は選んだ site だけを残し、それ以外の hook はすべての site を残します。そのため、ある map の update を選んでも、その map の lookup はそのまま残ります。
-- 上の例では、map、entry、ほかの呼び出し先の hook は残ります。`bpf_fib_lookup` は pc 97 だけに、`bpf_ktime_get_ns` は pc 130 だけに hook が付きます。
-- ある hook について `only` の項目をすべて消すと、その hook の site はすべて元に戻ります。
-- `except` は指定した site を外し、残りを保ちます。
-- `sites` はそれがないルールで付かない hook を加えることはありません。外された site は理由 `not selected by the rule's sites` とともに `skipped` に載ります。
+| key | 動作 |
+|---|---|
+| `only` | hook ごとに絞り込みます。hook の単位は 1 つの呼び出し先、1 つの map の 1 つの操作、tail call のいずれかです。選んだ site を持つ hook は選んだ site だけを残し、それ以外の hook はすべての site を残します。 |
+| `except` | 指定した site を外し、残りを保ちます。 |
+
+上の例では、map、entry、ほかの呼び出し先の hook はそのまま残ります。
+`bpf_fib_lookup` は pc 97 だけに、`bpf_ktime_get_ns` は pc 130 だけに hook が付きます。
+ある map の update を選んでも、その map の lookup はそのまま残り、ある hook の `only` の項目をすべて消すとその hook の site はすべて元に戻ります。
+`sites` はそれがないルールで付かない hook を加えることはなく、外された site は hooks ファイルの `skipped` に理由 `not selected by the rule's sites` とともに載ります。
 
 `sites` には次の制約があります。
 
@@ -316,13 +331,23 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 - `map`、`func`、`line`、`all_matches`、`site_pcs` とは併用できません。
 - コンパイラが複数の行の呼び出しを 1 つの命令にまとめた場合、それらは 1 つのラベルを持つ 1 つの site になり、別々には選べません。
 
-`build` は一覧の fingerprint であり、`sites` はその一覧に結び付きます。
+### `build` の fingerprint を確かめる
 
-- fingerprint は、ローダーが渡した命令列、map 参照の名前と型、ラベル付きのすべての site、BTF 関数とその命令の範囲から計算した SHA-256 です。
-- プログラムをビルドし直すと fingerprint が変わります。別のカーネルでのロード、ロードごとにリロケーションが変わるローダー、別のバージョンの bpf-ninja での一覧でも、これらの内容が変われば fingerprint が変わります。fingerprint が違うロードでは、同じ指定が同じ呼び出しを指すとは限りません。
-- fingerprint が一致しないとき、`inject-run` は hook なしでプログラムをロードし、`program "xdp_fwd_main": injection skipped: rule sites were listed from build sha256:5d0c... but this load is build sha256:9b77...; list again with --lookups-json and copy the sites from the new file` を出します。hooks ファイルの `refused` にもそのロードが載ります。
-- `--fail-closed` を付けていると、そのロードは拒否されます。
-- 別のプログラムのラベルのように、そのプログラムのどの site も指さない項目も、同じ扱いで拒否します。診断は `rule sites: "L" names no site of this program` です。
+`build` は一覧の fingerprint であり、`sites` はその一覧に結び付きます。
+fingerprint は、ローダーが渡した命令列、map 参照の名前と型、ラベル付きのすべての site、BTF 関数とその命令の範囲から計算した SHA-256 です。
+
+プログラムをビルドし直すと fingerprint が変わります。
+別のカーネルでのロード、ロードごとにリロケーションが変わるローダー、別のバージョンの bpf-ninja での一覧でも、これらの内容が変われば fingerprint が変わります。
+fingerprint が違うロードでは、同じ指定が同じ呼び出しを指すとは限りません。
+
+fingerprint が一致しないとき、`inject-run` は hook なしでプログラムをロードし、hooks ファイルの `refused` にそのロードを記録します。
+別のプログラムのラベルのように、そのプログラムのどの site も指さない項目も同じ扱いです。
+`--fail-closed` を付けていると、これらのロードは拒否されます。
+
+| 原因 | stderr の診断 |
+|---|---|
+| fingerprint の不一致 | `program "xdp_fwd_main": injection skipped: rule sites were listed from build sha256:5d0c... but this load is build sha256:9b77...; list again with --lookups-json and copy the sites from the new file` |
+| どの site も指さない項目 | `rule sites: "L" names no site of this program` |
 
 1 つの site だけでパケットを取る方法は [site を 1 つ選んで取る](inject-hook-capture.md#site-を-1-つ選んで取る) を参照してください。
 
@@ -350,7 +375,7 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 `ops` の項目は操作の名前で、コロンの後ろに hook を呼ぶ結果を書きます。
 
 - それぞれの操作は 1 回だけ書けます。`lookup:hit` と `lookup:miss` を並べる代わりに `lookup:any` を使います。
-- `ops` のあるルールはそこに書いた操作だけを観測します。`"ops": ["update"]` は lookup に手を付けません。
+- `ops` のあるルールはそこに書いた操作だけを観測します。`"ops": ["update"]` は lookup を対象にしません。
 - `bpf_map_lookup_percpu_elem` は lookup として数えます。
 - `lookup` 以外の操作には `auto` が必要です。
 - `push`、`pop`、`peek` は queue、stack、bloom filter で使えます。queue と stack では、pop と peek の hook は helper が書き込んだ値を受け取ります。bloom filter の peek の hook は検査した値を受け取ります。
@@ -359,20 +384,21 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 ### `auto` が skip する site を確かめる
 
 `auto` は hook を付けられない site をスキップしてそのまま残します。
-スキップした site は理由とともに診断と [hooks file](inject-reference.md#hooks-file-を読む) の `skipped` に載ります。
-スキップするのは次の site です。
+スキップした site は理由とともに stderr の診断と [hooks file](inject-reference.md#hooks-file-を読む) の `skipped` に載ります。
 
-- context 引数や呼び出し元からの context がない関数の site、または callee-saved レジスタにも整列したスタック slot にも context が残っていない site をスキップします。関数まで context を渡せる場合は対象です。渡せないときは理由の末尾に `; ctx pass:` と原因が付きます。原因は非 static 関数、callback 利用、引数レジスタの全読み込み、呼び出し元が渡せないなどです。
-- スタック下限を得られない関数にある site をスキップします。理由は `stack floor unavailable for this function` です。
-- スタック下限を確かめられていない関数を通して context を渡すことになる site と、context の slot がその下限の下に収まらない site をスキップします。
-- callback の中の site をスキップします。ただし、呼び出し元をたどって context を証明できる callback は対象になります。timer やほかの helper・kfunc に渡した callback、非 static の callback、entry 以外が渡した callback、直接呼び出しもされる callback は証明できません。
-- `callback_ctx` が NULL である場合、スタック以外を指す場合、entry のスタック下限より下にある場合、呼び出しごとに値が違う場合も callback の context を証明できずスキップします。関数ポインタまたは `callback_ctx` と helper の呼び出しとの間に、atomic 命令、legacy のパケットロード、分岐がある場合も同様です。
-- key または value が読み取り専用のメモリを指す可能性のある callback 内の site をスキップします。これは、callback の外にあって型付きのままにできる site と hook を共有する場合に限ります。
-- `maps` に名前のない map の呼び出しをスキップします。理由は `map not selected by Maps` です。
-- hook のない種類の map の呼び出しをスキップします。
-- hook の名前が 127 byte を超える site をスキップします。
-- 退避用の slot が関数のスタック下限の下に収まらない site をスキップします。ただし [wrapper](inject-reference.md#スタック下限を知る) が slot を持てる場合は対象になります。
-- 書き換え後のプログラムがカーネルの call chain のスタック上限を超える原因になる site をスキップします。
+| スキップする site | 理由と詳細 |
+|---|---|
+| context のない関数や context が残っていない site | context 引数や呼び出し元からの context がない関数、または callee-saved レジスタにも整列したスタック slot にも context が残っていない site です。関数まで context を渡せる場合は対象になります。渡せないときは理由の末尾に `; ctx pass:` と原因 (非 static 関数、callback 利用、引数レジスタの全読み込み、呼び出し元が渡せないなど) が付きます。 |
+| スタック下限のない関数の site | 理由は `stack floor unavailable for this function` です。 |
+| 下限未確認の関数を通る context 引き継ぎ | スタック下限を確かめられていない関数を通して context を渡す site と、context の slot がその下限の下に収まらない site です。 |
+| context を証明できない callback 内の site | 呼び出し元をたどって context を証明できる callback は対象になります。timer やほかの helper・kfunc に渡した callback、非 static の callback、entry 以外が渡した callback、直接呼び出しもされる callback は証明できません。 |
+| `callback_ctx` や命令列の条件を満たさない callback 内の site | `callback_ctx` が NULL、スタック以外を指す、entry のスタック下限より下にある、呼び出しごとに値が違う場合です。関数ポインタまたは `callback_ctx` と helper 呼び出しの間に atomic 命令、legacy のパケットロード、分岐がある場合も同様です。 |
+| 読み取り専用の可能性がある callback 内の site | key または value が読み取り専用のメモリを指す可能性があり、callback の外にあって型付きのままにできる site と hook を共有する場合に限ります。 |
+| `maps` に名前のない map の呼び出し | 理由は `map not selected by Maps` です。 |
+| hook のない種類の map の呼び出し | その種類の map は hook に対応していません。 |
+| hook 名が 127 byte を超える site | 生成される hook の名前が上限を超えます。 |
+| 退避用の slot が収まらない site | 退避用の slot が関数のスタック下限の下に収まらない site です。ただし [wrapper](inject-reference.md#スタック下限を知る) が slot を持てる場合は対象になります。 |
+| call chain のスタック上限を超える site | 書き換え後のプログラムがカーネルの call chain のスタック上限を超える原因になる site です。 |
 
 スタック上限を超えるときに外す順序は決まっています。
 どのルールでも最初に call hook を外します。

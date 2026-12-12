@@ -94,30 +94,24 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* 6 colon-separated
 | `field-path` (2-part = aux) | `predicate.go::parseFieldPath` | `opt.next_ext` (a field of the GTP auxiliary header) |
 | `field-path` (3/4-part = option) | `predicate.go::parseFieldPath` | `options.MSS.value`, `options.SACK.blocks[0].left`; a stack inside an option is reached through the option |
 
-Operators:
-- `==` and `!=` work on every value type.
-- `<`, `<=`, `>`, and `>=` work on integers and on IPv4, IPv6, and MAC address literals. Addresses compare as the unsigned integer formed by their wire bytes. CIDRs take only `==` and `!=`.
+`==` and `!=` work on every value type. `<`, `<=`, `>`, and `>=` work on integers and on IPv4, IPv6, and MAC address literals, comparing wire bytes as unsigned integers. CIDRs accept only `==` and `!=`.
 
-`in`:
-- `field in [...]` is true when the field matches any one of the alternatives. You can mix values (integers, IPv4, IPv6, MAC, CIDR) and ranges `lo..hi` in one list.
-- A range `lo..hi` includes both ends. Both ends are integers from 0 to below 2^64; negative numbers and addresses cannot be range ends. On a 128-bit field, you therefore cannot write a range that contains values of 2^64 or more.
-- Octal is written with the `0o` prefix. A decimal number with a leading zero, such as `010`, is an error, because it reads as 10 to some and as 8 to others.
-- Besides the `integer` spellings, range ends also accept binary with `0b` and `_` between digits. For example, `[dport in [1_000..0x7d0]]` covers 1000 to 2000.
+`field in [...]` is true when the field matches any alternative. Alternatives can mix values (integers, IPv4, IPv6, MAC, CIDR) and inclusive ranges `lo..hi`. Both range ends must be integers from 0 to below 2^64, and negative numbers and addresses are rejected. A 128-bit field therefore cannot use a range containing values of 2^64 or more.
+
+Octal uses the `0o` prefix, and a decimal with a leading zero such as `010` is an error because readers disagree on 10 versus 8. Besides the `integer` spellings, range ends also accept `0b` binary and `_` between digits, as in `[dport in [1_000..0x7d0]]` for 1000 to 2000.
 
 The parser accepts `has`, but the code generator does not support it and returns `ErrNotImplemented`. Test flags in the where clause with bitwise `&`, as in `tcp.flags & 0x12 == 0x12` ([`dsl-types.md §6.1`](./dsl-types.md#61-arithmetic-operators-----------)).
 
-CIDR special cases:
-- `/0 ==` compiles to no instructions and always matches.
-- `/0 !=` compiles to `Ja dsl_reject` and never matches.
-- A v4 `/32` and a v6 `/128` collapse to a host match.
-- The parser rejects nonzero host bits. `10.0.0.5/24` is rejected; write `10.0.0.0/24`. It also rejects every boundary mismatch such as `10.0.0.5/30`, and the error message suggests the network: `network would be 10.0.0.4/30`. For the type rules, see [`dsl-types.md §4.5`](./dsl-types.md#45-cidr-literals).
+CIDR special cases are listed below (see [`dsl-types.md §4.5`](./dsl-types.md#45-cidr-literals) for the type rules).
 
-Bracket aux predicates:
-- `proto[<aux>.<field> op value]` reads a field of an auxiliary header.
-- For example, `gtp[opt.next_ext == 0]` means that next_ext is 0 in the opt block of GTP-U.
-- For a gated aux header such as the GTP opt block, the resolver derives the extraction condition from the parser machine's state graph. The code generator then emits the gate.
-- When the gate fails, that is, when the aux header was not extracted, the predicate is false and the packet is rejected.
-- An aux header stack such as `gtp.exts` or `srv6.segments` needs an index inside brackets, or a quantifier `where any/all(...)`.
+| CIDR form | Behavior |
+|---|---|
+| `/0 ==` | Compiles to no instructions and always matches |
+| `/0 !=` | Compiles to `Ja dsl_reject` and never matches |
+| v4 `/32`, v6 `/128` | Collapses to a host match |
+| Nonzero host bits | Rejected at parse time; `10.0.0.5/24` requires `10.0.0.0/24`, and boundary mismatches like `10.0.0.5/30` fail with `network would be 10.0.0.4/30` |
+
+A bracket aux predicate `proto[<aux>.<field> op value]` reads an auxiliary header field, such as `gtp[opt.next_ext == 0]` for `next_ext == 0` in the GTP-U opt block. For a gated aux header like GTP's `opt`, the resolver derives the extraction condition from the parser machine's state graph and codegen emits the gate. When the gate fails (aux not extracted), the predicate is false and the packet is rejected. Aux header stacks such as `gtp.exts` or `srv6.segments` require an index inside brackets, or `where any/all(...)`.
 
 ### 1.4 Where clause
 
@@ -203,19 +197,19 @@ The field-ref shapes, that is, the field accesses you can use in a where clause:
 
 #### Quantifiers and limits
 
-The `any` and `all` quantifiers:
-- `any(EXPR)` is ∃. It treats the aux header stack reference without an index in EXPR as the iteration variable, and is true when at least one entry of the stack satisfies EXPR.
-- `all(EXPR)` is ∀. It is true when every entry satisfies EXPR.
-- EXPR must contain exactly one stack reference without an index to serve as the iteration variable. Zero, or more than one, is a parse-time error.
-- The loop is unrolled statically, once per entry of the stack capacity, unless the expression meets the bpf_loop condition in [`dsl-internals.md` §5.5](./dsl-internals.md#55-expand-any-and-all). For a stack whose length comes from the parent, such as SRv6 segments, each iteration adds an `iter < parent.last_entry+1` guard. This keeps a walk past the real entry count from matching by mistake.
-- For example, `where any(srv6.segments.addr == fc00::1)` means that the path contains that segment. `any` and `all` range only over aux header stacks. The headers of a quantified layer such as `vlan+` are not covered, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a parse-time error.
+`any(EXPR)` (∃) treats the unindexed aux header stack reference in EXPR as the iteration variable and is true when at least one entry satisfies EXPR. `all(EXPR)` (∀) is true when every entry satisfies EXPR. EXPR must contain exactly one unindexed stack reference; zero or more than one is a parse-time error.
 
-Limits:
-- Arithmetic nests up to 16 levels (`maxArithDepth`); 17 or more is ErrNotImplemented. The cases where both sides of a comparison nest 16 levels, and where the limit drops inside `Bool == Bool`, are covered in [the operators section of `dsl-usage.md`](./dsl-usage.md).
-- `action == NAME` works only when the host provides the `Action` map and an `ActionFetcher` in `Capabilities.Lang`. For XDP it is enabled with fexit attach (`--mode exit`) through `pkg/kunai/host/xdp.FexitCapabilities()`.
-- When a protocol occurs at two or more levels, `proto.field` alone is ambiguous and `@label.field` is required.
-- Aux predicates, stack index access, and options lookup look inside a wrapper protocol, so the protocol must declare an `out` parameter. See `dsl-internals.md §6`.
-- The aux helpers and stack walks work in both the bracket form (`proto[...]`) and the where form. Aux fields compare with integers and also with address and CIDR literals, for example `srv6[segments[0].addr == fc00::/16]` or `where any(srv6.segments.addr == fc00::/16)`.
+The loop is unrolled statically for the stack capacity unless the expression meets the `bpf_loop` condition in [`dsl-internals.md` §5.5](./dsl-internals.md#55-expand-any-and-all). Parent-counted stacks such as SRv6 segments add an `iter < parent.last_entry+1` guard per iteration so entries past the real count do not match. For example, `where any(srv6.segments.addr == fc00::1)` checks whether the path contains that segment. `any` and `all` range only over aux header stacks, not quantified layers such as `vlan+`, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a parse-time error.
+
+Key limits of the where clause:
+
+| Item | Limit |
+|---|---|
+| Arithmetic nesting | Up to 16 levels (`maxArithDepth`); 17 or more is `ErrNotImplemented`. Cases where both sides nest 16 levels or where the limit drops inside `Bool == Bool` are covered in [the operators section of `dsl-usage.md`](./dsl-usage.md). |
+| `action == NAME` | Works only when the host provides `Action` and `ActionFetcher` in `Capabilities.Lang`. For XDP, fexit attach (`--mode exit`) enables it via `pkg/kunai/host/xdp.FexitCapabilities()`. |
+| Repeated protocols | When a protocol occurs at two or more levels, `proto.field` is ambiguous and `@label.field` is required. |
+| Aux / stack / options | Look inside a wrapper protocol, so the protocol must declare an `out` parameter (`dsl-internals.md §6`). |
+| Bracket and where forms | Aux helpers and stack walks work in both `proto[...]` and `where`. Aux fields compare with integers, addresses, and CIDRs, as in `srv6[segments[0].addr == fc00::/16]` or `where any(srv6.segments.addr == fc00::/16)`. |
 
 ### 1.5 Capture clause
 
@@ -355,18 +349,19 @@ case-keyset    ::= integer | 'true' | 'false' | '_' | 'default'
 | `state` | `vocab/p4lite/parser.go::parseState` | `state start { pkt.extract(hdr); transition accept; }` |
 | `transition` | `vocab/p4lite/parser.go::parseTransition` | `transition select(eth.ethertype) { 0x0800: ipv4; default: reject; }` |
 
-Limits:
-- The only parameter directions are `packet_in` and `out`; `in` and `inout` are not supported.
-- The only statements are `obj.extract(target)`, `obj.extract(target.next)`, `pkt.advance(...)`, `pc.set(...)`, and `pc.decrement(...)`. `verify`, assignments, `if`, `else`, and the rest are not supported. See `vocab/p4lite/conformance_test.go::TestSubsetRejectsParserStatementsBeyondExtract`.
-- `pkt.advance` has three templates:
-  - Template A, `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)`, sets the trailer length from a primary-header field multiplied by a scale, as with the IPv4 IHL or the TCP data_offset. A mask form, `pkt.advance(((bit<N>)(hdr.<F> & MASK)) << S)`, writes `& MASK` in place of `- K`. See mechanism 1 in internals §6.5.
-  - Template B, `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) << S)`, peeks at a length byte on the wire and advances by that amount, as with TCP TLV options. The slice is required and uses inclusive `[hi:lo]` order with bit 0 as the least significant bit. A reversed order such as `[0:7]` fails with `use [hi:lo] convention`. See mechanism 7 in §6.5.
-  - Template C, `pkt.advance(<INT>)`, skips a fixed number of bytes, as in `pkt.advance(8)`.
-- `pc.set(...)` can be called only in the start state of a parser block. The counter resets to 0 at each parser invocation and can change only once.
-- `pc.set` takes two forms. The shift form, which sets a byte count, is the same as template A, `pc.set(((bit<N>)(hdr.<F> - K)) << S)`, or its mask form. The bare-cast form, which sets an element count, is `pc.set((bit<N>)(hdr.<F> + K))`; it has no shift, and `+ K` is optional. No form passes only a field name, such as `pc.set(hdr.<F>)`.
-- `pc.decrement(N)`, `pc.decrement(<aux>.<field>)`, and `pc.decrement((bit<N>)pkt.lookahead<bit<M>>()[hi:lo])` are called on each iteration of a self-loop. When the counter reaches zero, the `true` case of `select(pc.is_zero())` fires.
-- A `pkt.lookahead<bit<N>>()` used as a `select` key cannot take a slice.
-- A `select` case is an integer, `true`/`false` for a one-key bool match, `_`, `default`, or a tuple. A named integer constant declared in the same file can also serve as a case. Masks (`val &&& mask`) and ranges (`a..b`) are not supported.
+Parameter directions are `packet_in` and `out` only; `in` and `inout` are not supported. Statements are limited to `obj.extract(target)`, `obj.extract(target.next)`, `pkt.advance(...)`, `pc.set(...)`, and `pc.decrement(...)`. `verify`, assignments, `if`, and `else` are not supported (see `vocab/p4lite/conformance_test.go::TestSubsetRejectsParserStatementsBeyondExtract`).
+
+`pkt.advance` accepts three templates:
+
+| Template | Form and use |
+|---|---|
+| A | `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` sets trailer length from a primary-header field times a scale (IPv4 IHL, TCP `data_offset`). A mask form uses `& MASK` instead of `- K` (internals §6.5 mechanism 1). |
+| B | `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) << S)` peeks at a wire length byte (TCP TLV options). The slice is required in inclusive `[hi:lo]` order (bit 0 = LSB); reversed `[0:7]` fails with `use [hi:lo] convention` (§6.5 mechanism 7). |
+| C | `pkt.advance(<INT>)` skips a fixed number of bytes, as in `pkt.advance(8)`. |
+
+`pc.set(...)` can be called only in the start state of a parser block. The counter resets to 0 at each parser invocation and can change only once. Its shift form sets byte counts using `pc.set(((bit<N>)(hdr.<F> - K)) << S)` or its mask form, as in template A. Its bare-cast form sets element counts with `pc.set((bit<N>)(hdr.<F> + K))`, with no shift and an optional `+ K`. Passing only a field name such as `pc.set(hdr.<F>)` is not supported.
+
+`pc.decrement(N)`, `pc.decrement(<aux>.<field>)`, and `pc.decrement((bit<N>)pkt.lookahead<bit<M>>()[hi:lo])` run on each self-loop iteration, and reaching zero fires the `true` case of `select(pc.is_zero())`. A `pkt.lookahead<bit<N>>()` used as a `select` key cannot take a slice. `select` cases accept integers, `true`/`false` for a one-key bool match, `_`, `default`, tuples, and named integer constants declared in the same file; masks (`val &&& mask`) and ranges (`a..b`) are not supported.
 
 By convention, the bundled vocabulary declares the trivial block `parser <Proto>Parser(...) { state start { pkt.extract(hdr); transition accept; } }` even for fixed-size protocols such as vlan, udp, and icmp. The loader detects this shape with `isTrivialMachine` and folds it into the fixed-size code path, `ParseStateMachine = nil`. The block does not change the generated BPF, but it gives every vocabulary file the same three parts (header, constants, parser block) and lets `make p4c-check` pass without special cases.
 

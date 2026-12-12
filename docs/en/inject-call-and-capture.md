@@ -71,17 +71,19 @@ Beyond the callees listed in the table, `calls` accepts every helper and every k
 The kernel functions are those of the running kernel and those of a module whose BTF the program passes in its fd array.
 These callees cannot be hooked:
 
-- Callees that run or register a callback. For a kernel function, this means any function with a parameter that points to a function prototype.
-- Callees that take or release a lock or a critical section, that do not return, or that return nothing.
-- The iterator kernel functions `bpf_iter_*_new`, `_next` and `_destroy`.
-- The kernel functions the verifier lets run with a lock held, such as `bpf_list_*` and `bpf_rbtree_*`.
-- Allocation (`bpf_obj_new_impl` and its relatives), the casts `bpf_cast_to_kern_ctx` and `bpf_rdonly_cast`, and the calls the verifier inlines or refuses.
-- `bpf_get_stack`, `bpf_get_stackid`, `bpf_get_task_stack`, `bpf_get_branch_snapshot`, `bpf_get_func_ip` and `bpf_read_branch_records`. These read native code addresses or branch records, which the inserted code may change.
-- `bpf_perf_event_read`, `bpf_perf_event_read_value` and `bpf_perf_prog_read_value`. Their counters count the inserted code too.
-- The map helpers and `bpf_tail_call`, which `ops` and `tail_calls` observe.
-- The helpers with a pointer result that are not in the table: `bpf_get_local_storage`, `bpf_inode_storage_get` and `bpf_sock_from_file`. A helper's pointer kind is enabled only when a kernel test covers it.
+| Callee that cannot be hooked | Examples or reason |
+|---|---|
+| Callees that run or register a callback | For a kernel function, any function with a parameter that points to a function prototype. |
+| Locks, critical sections, non-returning, or void callees | Callees that take or release a lock or critical section, do not return, or return nothing. |
+| Iterator kernel functions | `bpf_iter_*_new`, `_next` and `_destroy`. |
+| Kernel functions allowed while a lock is held | Verifier-allowed functions such as `bpf_list_*` and `bpf_rbtree_*`. |
+| Allocation, cast, inlined, or refused calls | Allocation functions such as `bpf_obj_new_impl`, the casts `bpf_cast_to_kern_ctx` and `bpf_rdonly_cast`, and calls the verifier inlines or refuses. |
+| Stack and branch readers | `bpf_get_stack`, `bpf_get_stackid`, `bpf_get_task_stack`, `bpf_get_branch_snapshot`, `bpf_get_func_ip` and `bpf_read_branch_records`. These read native code addresses or branch records, which the inserted code may change. |
+| Perf event counter readers | `bpf_perf_event_read`, `bpf_perf_event_read_value` and `bpf_perf_prog_read_value`. Their counters count the inserted code too. |
+| Map helpers and `bpf_tail_call` | Observed through `ops` and `tail_calls` instead. |
+| Pointer-returning helpers not in the table | `bpf_get_local_storage`, `bpf_inode_storage_get` and `bpf_sock_from_file`. A helper's pointer kind is enabled only when a kernel test covers it. |
 
-Wrong names are handled as follows:
+Wrong or unresolved names are handled as follows:
 
 - A name that cannot be hooked is refused with `Calls name "NAME" cannot be hooked: REASON`.
 - An empty name, or a name given twice, is a configuration error.
@@ -93,7 +95,7 @@ A callee that cannot be hooked has a `reason`.
 
 ### Check which calls get no hook
 
-A call site that cannot be hooked runs unchanged and is listed in `skipped` with the reason.
+A call site that cannot be hooked runs unchanged and is listed in `skipped` in the hooks file with the reason.
 The program's other call sites keep their hooks.
 The reason starts with `call:` for these sites:
 
@@ -106,26 +108,27 @@ The reason starts with `call:` for these sites:
 Calls in a function with no context or no stack floor are skipped too.
 Their reason is the one a map call receives there, without the `call:` prefix.
 
-When a limit is reached, hooks are dropped in this order:
+When a limit is reached, hooks are dropped in a fixed order.
+When the rewrite would break a kernel call-chain stack limit, every call hook is dropped first, under every rule.
+At the limit of 256 functions, call hooks are dropped one callee at a time until the program fits.
+They are dropped from the end of the order in [Retry a refused rewrite with fewer sites](inject-operations.md#retry-a-refused-rewrite-with-fewer-sites).
+When no call hook is left and the program is still too large, `auto` skips map sites the same way.
+The reason is `the program would have N functions, more than the kernel's 256`, and a rule without `auto` is refused.
 
-- When the rewrite would break a kernel call-chain stack limit, every call hook is dropped first, under every rule.
-- At the limit of 256 functions, the call hooks are dropped one callee at a time until the program fits. They go from the end of the order in [Retry a refused rewrite with fewer sites](inject-operations.md#retry-a-refused-rewrite-with-fewer-sites).
-- When no call hook is left and the program is still too large, `auto` skips map sites the same way, with the reason `the program would have N functions, more than the kernel's 256`. A rule without `auto` is refused.
+Several other cases also skip or fail:
 
-There are a few more cases:
-
-- A callee whose hook name would be longer than 127 bytes is skipped with `hook name "H" is longer than 127 bytes`.
-- A call that the kernel refuses to hook is dropped by the [retry](inject-operations.md#retry-a-refused-rewrite-with-fewer-sites), with a reason that starts with `load:`. A call inside a `bpf_preempt_disable` region on kernels 6.10 to 6.14 is an example.
-- A program that takes a spin lock keeps its call hooks. While a lock is held, the kernel accepts only `bpf_spin_unlock` and a few kfuncs, none of which can be hooked, so no hooked call lies inside a locked region.
-- When no call site and no other hook is left, the transformation fails with `no call site is instrumented (N skipped)`.
+| Case | Behavior and reason |
+|---|---|
+| Callee whose hook name exceeds 127 bytes | Skipped with `hook name "H" is longer than 127 bytes`. |
+| Call that the kernel refuses to hook | Dropped by the [retry](inject-operations.md#retry-a-refused-rewrite-with-fewer-sites) with a reason starting with `load:`. A call inside a `bpf_preempt_disable` region on kernels 6.10 to 6.14 is an example. |
+| Program that takes a spin lock | Keeps its call hooks. While a lock is held, the kernel accepts only `bpf_spin_unlock` and a few kfuncs, none of which can be hooked, so no hooked call lies inside a locked region. |
+| No call site and no other hook left | The transformation fails with `no call site is instrumented (N skipped)`. |
 
 The kernel may add its own call to a callee to the program at load time.
-No hook can follow that call.
-The one such call is `bpf_skb_pull_data` in a tc program that may write packet data directly.
-
-- The injection line includes `; call "bpf_skb_pull_data" (not hookable, added by the kernel at load: ...)`, and the hooks file lists the call in [`kernel_added_calls`](inject-reference.md#hooks-file).
-- The program's own calls to `bpf_skb_pull_data` get hooks.
-- When nothing else is left to hook, the load is refused and no `kernel_added_calls` entry is written. The refusal `no call site is instrumented` names the added call.
+The one such call is `bpf_skb_pull_data` in a tc program that may write packet data directly, and no hook can follow it.
+The stderr injection line includes `; call "bpf_skb_pull_data" (not hookable, added by the kernel at load: ...)`, and the hooks file lists the call in [`kernel_added_calls`](inject-reference.md#hooks-file).
+The program's own calls to `bpf_skb_pull_data` get hooks.
+When nothing else is left to hook, the load is refused, no `kernel_added_calls` entry is written, and the refusal `no call site is instrumented` names the added call.
 
 `inject-run` reads the running kernel's BTF once to name kfunc calls, label their sites and type their arguments.
 It reads it when there are rules or when `--lookups-json` is given.
@@ -147,33 +150,49 @@ bpf-ninja -p "$PROG_ID" --func ninja_bpf_fib_lookup --arg-filter 'arg->ifindex=4
 bpf-ninja -p "$PROG_ID" --func ninja_bpf_xdp_ct_lookup --arg-filter 'ret=null' -w miss.pcapng
 ```
 
-An integer `ret` works like this:
+#### Integer and pointer `ret`
 
-- When a kernel function's integer result is narrower than 8 bytes, it fills only the low bytes of `ret`; the bytes above are not part of the result. The hooks file reports the width as `ret_size`, and a capture records only those bytes.
-- A filter compares only those bytes, sign-extended when the result is signed. To select a failing `int` result, use `--arg-filter 'ret==-22'`. For an unsigned result, write an unsigned number of the same width.
-- An 8-byte result compares as unsigned. Helper results and the results of kernel functions that return `long` are 8 bytes, so `ret<=-1` matches every call.
-- A capture writes a narrow signed result as a signed decimal, such as `ret=-22`. It also writes every 8-byte result as a signed 64-bit decimal, such as `ret=-1`, even though a filter compares it as unsigned.
+When a kernel function's integer result is narrower than 8 bytes, it fills only the low bytes of `ret`; the bytes above are not part of the result.
+The hooks file reports the width as `ret_size`, and a capture records only those bytes.
+A filter compares only those bytes, sign-extended when the result is signed.
+To select a failing `int` result, use `--arg-filter 'ret==-22'`; for an unsigned result, write an unsigned number of the same width.
 
-A pointer `ret` works like this:
+An 8-byte result compares as unsigned.
+Helper results and the results of kernel functions that return `long` are 8 bytes, so `ret<=-1` matches every call.
+A capture writes a narrow signed result as a signed decimal, such as `ret=-22`.
+It also writes every 8-byte result as a signed 64-bit decimal, such as `ret=-1`, even though a filter compares it as unsigned.
 
-- A pointer `ret` compares with `null`. A typed `ret` also compares through `ret->FIELD`.
-- The address a pointer holds is never recorded. `--record entry` leaves `ret` out, and `--record filter` writes `ret=null` or `ret!=null` and the fields that the condition names.
+A pointer `ret` compares with `null`, and a typed `ret` also compares through `ret->FIELD`.
+The address a pointer holds is never recorded.
+`--record entry` leaves `ret` out, while `--record filter` writes `ret=null` or `ret!=null` and the fields that the condition names.
 
-`arg` works like this:
+#### `arg` types and recording
 
-- `arg->member` selects a member of a typed `arg`.
-- When `arg` cannot be typed, and on every hook whose `ret` is a pointer, `arg` is `const void *`.
-- Such an `arg` carries its size in the decl tag `bpf-ninja:arg_size=N` when all its bytes are plain data, and a capture reads it byte by byte as `arg->bytes[i]`. The socket lookups, whose `arg` is a `struct bpf_sock_tuple`, get no tag.
-- On kernels without `arg:untrusted`, and in a rule with `static_untrusted`, such a hook is static and keeps the typed prototype.
-- For the conntrack lookups, `struct bpf_ct_opts` holds `error`, a little-endian `s32`, in bytes 4 to 7. `--arg-filter 'arg->bytes[4]==254'` selects the lookups that set `error` to -2, which is `-ENOENT`, whose low byte is 0xfe.
-- `--record entry` writes `site`, `ret` as a decimal, and the members of `arg`, as in `site=560 ret=0 arg->family=2 ... arg->ifindex=4`. A sized `const void *arg` is written in hex, as in `arg=0200...`, and an `arg` without a size tag is left out.
-- `--record filter` also writes an integer `ret` as a decimal.
+`arg->member` selects a member of a typed `arg`.
+When `arg` cannot be typed, and on every hook whose `ret` is a pointer, `arg` is `const void *`.
+When all its bytes are plain data, such an `arg` carries its size in the BTF decl tag `bpf-ninja:arg_size=N`, and a capture reads it byte by byte as `arg->bytes[i]`.
+The socket lookups, whose `arg` is a `struct bpf_sock_tuple`, get no tag.
+On kernels without `arg:untrusted`, and in a rule with `static_untrusted`, such a hook is static and keeps the typed prototype.
 
-A callee with a row in the table may still get no `arg`:
+For the conntrack lookups, `struct bpf_ct_opts` holds `error`, a little-endian `s32`, in bytes 4 to 7.
+`--arg-filter 'arg->bytes[4]==254'` selects the lookups that set `error` to -2.
+That value is `-ENOENT`, whose low byte is 0xfe.
 
-- That happens when its `arg` needs more than one size in a single program, or when the size is not a constant set in the call's basic block. It also happens when the size falls outside 1 to 512.
-- Such a callee is not skipped. All its sites fall back to the hook that a callee without a row gets, under the same name: `(ctx, u32 site, u64 ret)` or `(ctx, u32 site, const void *ret)`, depending on its result.
-- The hooks file then gives no `arg_reg`, `arg_type` or `arg_size` for the hook, and `arg_reason` explains why, as in `bpf_xdp_load_bytes is called with more than one argument size in this program (14 and 20)`. stderr reports the same reason once per program and hook.
+`--record entry` writes `site`, `ret` as a decimal, and the members of `arg`, as in `site=560 ret=0 arg->family=2 ... arg->ifindex=4`.
+A sized `const void *arg` is written in hex, as in `arg=0200...`, and an `arg` without a size tag is left out.
+`--record filter` also writes an integer `ret` as a decimal.
+
+#### When a callee gets no `arg`
+
+A callee with a row in the table may still get no `arg`.
+This happens when `arg` needs more than one size in a single program, or when the size is not a constant set in the call's basic block.
+It also happens when the size falls outside 1 to 512.
+Such a callee is not skipped; all its sites fall back to the hook that a callee without a row gets, under the same name.
+The hook takes `(ctx, u32 site, u64 ret)` or `(ctx, u32 site, const void *ret)`, depending on its result.
+
+The hooks file then gives no `arg_reg`, `arg_type` or `arg_size` for the hook, and `arg_reason` explains why.
+For example, `bpf_xdp_load_bytes is called with more than one argument size in this program (14 and 20)`.
+stderr reports the same reason once per program and hook.
 
 ## Read XDP receive metadata
 

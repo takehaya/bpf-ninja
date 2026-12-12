@@ -289,7 +289,9 @@ fexit の戻り値の位置は `fexitPrototypeOffset` が BTF の prototype か�
 ### set の key を組み立てて tag を運ぶ
 
 set の lookup では、key を stack に組み立ててから、その key で pinned map を調べます。
-key の作り方は、値の出どころによって 2 つあります。
+key の作り方は値の出どころによって 2 つあります。
+
+#### 引数から key を組み立てる
 
 引数から作る key は `emitSetFilters` が扱います。
 
@@ -297,6 +299,8 @@ key の作り方は、値の出どころによって 2 つあります。
 - `keyHasGaps` が真の set では、field が覆わない padding があるので、先に buffer を 0 にします。
 - 整数の引数は `emitIntArgLoad` で読み、pointer の先の member は `emitArgMemberLoad` で読みます。後者は `bpf_get_func_arg` で pointer を得て、`bpf_probe_read_kernel` で member を読みます。
 - 読んだ値は `setKeyBase + FieldOff` に `FieldSize` の幅で書きます。
+
+#### パケットから key を組み立てる
 
 パケットから作る key は [setslots.go](../../internal/program/setslots.go) の `pktSetSlots` が扱います。
 この型は `codegen.SetSlotResolver` を実装し、kunai に stack の offset だけを渡します。
@@ -306,6 +310,8 @@ key の作り方は、値の出どころによって 2 つあります。
 - 領域の下限は `pktSetKeyFloor` の -40 なので、全 set の key の合計は 16 byte までです。超えると `allocErr` が error を返します。
 - scalar の set は key が 1 field なので、DSL の field 名と key の field 名が違っていても一致させます。
 - 式の命令列は、取り出した field をその offset に書きます。式のあとで `emitPktSetLookups` が `referencedSets` の順に各 set を lookup します。
+
+#### lookup を実行して tag を運ぶ
 
 どちらの経路も、lookup の本体は `emitSetLookup` です。
 
@@ -402,6 +408,8 @@ metadata の field は次のとおりです。
 record block は、パケットと一緒に hook の引数や member の値を記録する領域です。
 `--record` が有効な target の record だけが持ち、writer が pcap-ng のコメントに変換します。
 
+#### layout を決めて block の形を定める
+
 layout は probe のロード時に target ごとに決まります。
 `recordRequest.layouts` が target ごとに `recordbuild.Build` を呼び、`record.Layout` を作ります。
 
@@ -428,6 +436,8 @@ KindEntry    8  u32  site
             24  key の byte、続けて value の byte
 ```
 
+#### kernel 側で block を書く
+
 kernel 側では、[record.go](../../internal/program/record.go) の `emitRecordBlock` が block を書きます。
 
 - `captureWithRecord` は、block の大きさを reserve の長さに加え、`recordMode` で `mode` に `capture.ModeRecordFlag` を立てます。
@@ -438,6 +448,8 @@ site id は capture の中だけで通用する番号です。
 target の index に 1 を足した値で、`checkCaptureShape` が target を 255 個までに制限します。
 `inject-run` の `--site` が扱う pc とは別の値です。
 記録する capture では、layout を持たない target も自分の site id を書きます。
+
+#### user space でコメントに変換する
 
 user space では次の順で処理します。
 
@@ -485,6 +497,8 @@ slot の主な field は次のとおりです。
 | `holdExitLen` | 出口でのパケットの長さです。 |
 | `holdDepth`、`holdNextSeq`、`holdNextInv`、`holdEnterJ`、`holdEnterI` | slot 0 だけが使う、深さ、通し番号、深さごとの入口の jiffies と呼び出し番号です。 |
 
+#### fentry で hold に保存する
+
 fentry の `buildGatedEntryInsns` は次の順で動きます。
 
 1. いちばん内側の開いた深さで、入口の jiffies が 1 jiffy より前なら、深さを 0 に戻して `statHoldResync` を数えます。fexit が skip されて深さが戻らなかった場合に備える処理です。
@@ -494,6 +508,8 @@ fentry の `buildGatedEntryInsns` は次の順で動きます。
 5. 深さが `holdSlots` を超えていれば、`statHoldOverflow` を数えて終わります。
 6. slot がまだ valid なら `statHoldOverwrite` を数え、そのうえで上書きします。
 7. 時刻、identity、長さ、tag、番号を書き、`--emit exit` でなければパケットを `bpf_probe_read_kernel` でコピーします。
+
+#### fexit で照合して record を書く
 
 fexit の `buildGatedExitInsns` は次の順で動きます。
 
@@ -730,6 +746,8 @@ byte cap は、書いた pcap-ng の byte 数で出力を止めます。
 - 出力は `<出力先>.merging` に書き、成功したら rename します。失敗したときに途中までのファイルを残しません。
 - shard ファイルは残します。
 
+#### 経路ごとの合算処理
+
 gopacket による合算は、パケットを `shardMerge` で読み直して `Writer.writePacketIface` で書きます。
 
 - `NgReader` は EPB の option を返さないので、合算したファイルは `epb_packetid` を持ちません。`mergeFiles` は `MultiPoint` を false にします。
@@ -888,12 +906,16 @@ ring に残る量はこの時点で有限になるので、各 shard は consume
 `--finalize-on-del` は、set から消えた tag の出力を capture の実行中に完成させます。
 その tag の record がこれ以上増えないことを、tag barrier で保証します。
 
+#### tag barrier で新しい record を止める
+
 tag barrier は [tag_barrier.go](../../internal/program/tag_barrier.go) にあります。
 
 - `initTagBarrier` が `ninja_closed` を作ります。`Hash` で、entry は 65,536 個までです。`createSetGate` は、capture か target のフィルターが set を使うときだけこれを呼びます。
 - `emitTagBarrier` は、フィルターと set の lookup のあと、ring への書き込みの前に置かれます。`tagSlot` の値で `ninja_closed` を lookup し、entry があれば `exit` へジャンプします。
 - `Probe.BlockTag` は tag の tombstone を入れ、続けて `Probe.Barrier` を待ちます。戻った時点で、その tag を通過させた実行は reserve から submit までを終えています。
 - tombstone は capture の終了まで残ります。set に同じ tag の entry を入れ直しても、その tag の record は書かれません。
+
+#### tagFinalizer で出力を閉じて合算する
 
 finalizer は [finalize.go](../../cmd/bpf-ninja/finalize.go) の `tagFinalizer` です。
 `capLifecycle.tick` が約 1 秒ごとに `step` を呼びます。

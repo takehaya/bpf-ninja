@@ -1,4 +1,4 @@
-# 隔離環境で ICMP を取得する
+# 専用の netns 環境で ICMP を取得する
 
 専用のネットワーク名前空間二つと veth を作成し、xdp モードでの一致と不一致、legacy 構文、raw-dump、set の更新を確認します。
 既存のインターフェースや XDP プログラムは操作しません。
@@ -6,7 +6,7 @@
 
 ## 必要条件
 
-- 使い捨ての Linux VM と root 権限
+- 検証用の Linux VM と root 権限
 - カーネル BTF（`/sys/kernel/btf/vmlinux`）とマウント済みの bpffs
 - iproute2、ping、tcpdump、GNU timeout、nsenter
 - C コンパイラ（cgo の既定は gcc）と libpcap の開発用パッケージ（Ubuntu では `libpcap-dev`）
@@ -55,6 +55,6 @@ pcap と stderr は表示された `/tmp/bpf-ninja-docs.*` ディレクトリに
 
 このスクリプトは小規模な ICMP の取得と出力を確認します。
 CI でも実行されます。
-より広範囲な回帰試験は `make test-bpf` と `make test-integration` で実行できます。必要な環境については [特権テスト](../../privileged-tests.md) を参照してください。
+より広範囲な回帰試験は `make test-bpf` と `make test-integration` で実行できます。必要な環境については [root 権限でのテスト](../../privileged-tests.md) を参照してください。
 
 [キャプチャガイド](../cli/capture.md) · [出力ガイド](../cli/output.md)

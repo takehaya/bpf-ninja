@@ -2,7 +2,7 @@
 
 このページではパケットを取得する場所 (観測点) と、対象にするプログラム (target) の選び方を説明します。
 必要な環境は [パケットを取得するための条件を確認する](../getting-started.md#パケットを取得するための条件を確認する) を参照してください。
-準備から停止までを一通り試すには [隔離 capture recipe](../examples/capture-recipes.md) を使ってください。
+準備から停止までを一通り試すには [キャプチャレシピ](../examples/capture-recipes.md) を使ってください。
 例に出てくる `eth0`、program ID、関数名は説明用の値です。
 実際の値は `--list-progs` や `--list-funcs` で確認してください。
 
@@ -52,7 +52,7 @@ hook の種類 (XDP、tc、cgroup-skb、netfilter) は target から自動で判
 | `--func NAME` | entry 関数の代わりに `__noinline` のサブ関数を対象にします。複数指定できます |
 
 `-i`、`-p`、`--cgroup` はいずれか 1 つだけを指定します。
-`-p`、`--prog-name`、`--func` のように複数指定できるフラグでは、値をカンマで区切りません。`-p 1610 -p 1611` のように、値ごとにフラグを繰り返します。
+`-p`、`--prog-name`、`--func` のように複数指定できるフラグでは値をカンマで区切りません。`-p 1610 -p 1611` のように、値ごとにフラグを繰り返します。
 
 hook の種類ごとの注意点は次のとおりです。
 
@@ -103,7 +103,7 @@ Ctrl-C または `-c N` で停止すると、summary が表示され、最終的
 ## `--mode xdp` で interface に直接 attach する
 
 通常、bpf-ninja は既存のプログラム (XDP や tc のプログラムなど) に fentry/fexit で attach して観測するツールです。
-一方 `--mode xdp` では、bpf-ninja 自体が XDP プログラムとしてインターフェースに attach されます。
+一方 `--mode xdp` では bpf-ninja 自体が XDP プログラムとしてインターフェースに attach されます。
 
 ```bash
 # TCP/443 だけを取り、ほかは素通しする (XDP_PASS)
@@ -118,7 +118,7 @@ sudo bpf-ninja --cbpf --mode xdp -i eth0 "tcp port 443"
 
 - 条件に一致したパケットは per-CPU の ringbuf に書き込まれます。
 - 戻り値は既定で `XDP_PASS` です。
-  `--bench-drop` を指定すると、一致したかどうかにかかわらず、すべてのパケットに `XDP_DROP` を返します。これは隔離したベンチマーク環境専用のオプションです。
+  `--bench-drop` を指定すると、一致したかどうかにかかわらず、すべてのパケットに `XDP_DROP` を返します。本番通信のないベンチマーク専用環境でだけ使ってください。
 - XDP プログラムがすでに付いているインターフェースでは起動しません。
   `error: interface eth0 already has XDP program (id=42, mode=driver); use --mode entry to observe it via fentry, or detach the existing program first` というエラーを出して停止します。
 - `-i` の指定が必須です。
@@ -156,7 +156,7 @@ IPv6 拡張ヘッダの値はスタックに保持するため、`--mode xdp` �
   指定した param を持たない関数が含まれているとエラーになります。
 - hook の種類が異なる target (XDP と tc など) は混在させられません。hook の種類ごとに bpf-ninja を起動してください。
 
-たとえばモバイルコアの UPF では、上り (UL) と下り (DL) の capture point が別のプログラムにあります。
+たとえばモバイルコアの UPF では上り (UL) と下り (DL) の capture point が別のプログラムにあります。
 これらのプログラムには多段の dispatcher (cpu_dispatch → CPUMAP → 方向別ハンドラ) を通って到達します。
 `__noinline` のサブ関数は呼び出し元のプログラムごとにコピーされるため、DL の関数は IPv4 ハンドラ (id 1610) と IPv6 ハンドラ (id 1611) の両方に存在します。
 この場合も関数名 1 つで両方に attach でき、UL と合わせて 1 回の起動で済みます。
@@ -279,21 +279,21 @@ int parse_headers(struct xdp_md *ctx) {
 - スタック引数を r11 経由で格納しています。r11 は Linux 7.2 以降が 6 番目以降の引数に使うレジスターです。
 - x86-64 以外のホストで、変換後の命令列がヘルパー ID を隠しています。CAP_SYSLOG を与え、`kernel.kptr_restrict` を 2 未満に保てば避けられます。
 
-拒否されたときは、呼び出し元か global 関数でキャプチャしてください。
+拒否されたときは呼び出し元か global 関数でキャプチャしてください。
 複数 target のキャプチャでは拒否された target を警告付きでスキップし、ほかの target への attach は維持します。1 つも attach できなければ失敗します。
 エントリが呼ぶ関数を後から extension で置き換える場合は考慮しません。そのためには、プログラム自体を置き換えるのと同じ権限が必要だからです。
 
-`inject-run` が `bpf-ninja:hook` タグを付けたフックでは、この検査を省略します。
+`inject-run` が `bpf-ninja:hook` タグを付けたフックではこの検査を省略します。
 第 1 引数は保存済みのプログラムコンテキストであり、その整合性は注入時に決めた [スタック下限 (stack floor)](../inject-reference.md#スタック下限を知る) に依存します。
 このタグはその関数を生成したことをローダー側が表明するものです。別のローダーが付けたタグを bpf-ninja は検証しません。
 
 ### この経路で packet を読む
 
-static tc と cgroup-skb では、カーネル BTF から求めた `sk_buff` のオフセットを使い、`data`、`len`、`data_len` を `bpf_probe_read_kernel` で読みます。static netfilter では、まず `bpf_nf_ctx.skb` を同じく BTF から求めたオフセットを使って `bpf_probe_read_kernel` で読み、その `sk_buff` から同じ 3 つを読みます。
+static tc と cgroup-skb ではカーネル BTF から求めた `sk_buff` のオフセットを使い、`data`、`len`、`data_len` を `bpf_probe_read_kernel` で読みます。static netfilter ではまず `bpf_nf_ctx.skb` を同じく BTF から求めたオフセットを使って `bpf_probe_read_kernel` で読み、その `sk_buff` から同じ 3 つを読みます。
 キャプチャする範囲は線形ヘッドの `len - data_len` bytes に限られ、fragment は含みません。
 読み取りに失敗した場合はキャプチャしません。
 
-tc では、この経路で `--tc-vlan-reinsert` を指定してフィルターを使うと、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。cgroup-skb と netfilter では、このフラグは効果がありません。
+tc ではこの経路で `--tc-vlan-reinsert` を指定してフィルターを使うと、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。cgroup-skb と netfilter では、このフラグは効果がありません。
 
 これらの経路で exit と gated キャプチャを使うには、action を取得するために、upstream Linux 5.17 以降にある `bpf_get_func_ret` も必要です。
 カーネルが BTF プロトタイプを破棄している可能性があるため、引数の数から戻り値の位置を推測しません。
