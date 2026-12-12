@@ -24,21 +24,21 @@ bpf-ninja が attach する tracing のプログラムはすべてここを通�
 |---|---|
 | `bpf_map_lookup_elem` | observer の map から、filter、gate、counter、作業用の領域、ring の shard を読み出します |
 | `bpf_probe_read_kernel` | パケット、コンテキスト、引数のバイトを、observer が持つメモリにコピーします |
-| `bpf_ktime_get_ns`、`bpf_jiffies64`、`bpf_get_smp_processor_id` | この順に、時刻を取得し、古くなった gated のフレームを見つけ、shard を選びます |
+| `bpf_ktime_get_ns`、`bpf_jiffies64`、`bpf_get_smp_processor_id` | それぞれ、時刻の取得、古くなった gated フレームの検出、shard の選択に使います |
 | `bpf_get_func_arg`、`bpf_get_func_ret` | trampoline から引数と戻り値を読み取ります |
 | `bpf_loop` | DSL のコンパイラが生成する、回数に上限のあるコールバックを実行します |
 | `bpf_ringbuf_reserve`、`bpf_ringbuf_query`、`bpf_ringbuf_submit`、`bpf_ringbuf_discard` | 出力の領域を確保し、まとめて起こすためのフラグを取得し、observer の ring のレコードを確定または破棄します |
 
 ## 検査が防ぐことを知る
 
-この一覧があるため、生成する側の変更が一覧外の helper を気づかれないまま追加することはありません。
+この一覧があるため、生成処理の変更で一覧外の helper が誤って紛れ込むのを防げます。
 たとえば、map の更新、ユーザーメモリへの書き込み、パケットの redirect、戻り値の上書き、別のプログラムへの tail call を行う helper を防げます。
 `TestObserverHelpersRejectStateChangingAndUnknownCalls` は、`bpf_map_update_elem`、`bpf_map_delete_elem`、`bpf_tail_call`、`bpf_redirect`、`bpf_override_return`、`bpf_probe_write_user`、`bpf_get_prandom_u32`、未知の helper の番号、kfunc の呼び出しが拒否されることを検証します。
 
 検査は次のことを示しません。
 
 - プログラムが読める map が observer のものであること
-- プログラムが書き込む先に、対象の中の別名がないこと
+- observer が書き込む先が対象プログラムのメモリと重ならないこと
 - コールバックが終了すること
 - 観測が時間、スケジューリング、メモリの逼迫、キャッシュに影響しないこと
 

@@ -86,7 +86,7 @@ func main() {
 
 For a complete worked example that attaches to XDP fentry/fexit and captures perf events, see [`internal/program/program.go`](https://github.com/takehaya/bpf-ninja/blob/main/internal/program/program.go) in the parent bpf-ninja repo.
 
-## Architecture (one paragraph)
+## Architecture
 
 The pipeline is `expr → AST → IR → asm.Instructions`.
 A hand-written recursive-descent parser builds the AST.
@@ -101,7 +101,7 @@ Predicate codegen stays within the BPF_END byte-swap family, so it does not requ
 CI gates the matrix on 6.1, 6.6, 6.12, 6.15, 6.18, 7.0, 7.1, 7.2, and 7.3-rc4 (`vimto`).
 Chains without quantifiers or parser-machine self-loops can run on even older kernels.
 
-The formal EBNF lives in [`docs/en/dsl-grammar.md`](https://github.com/takehaya/bpf-ninja/blob/main/docs/en/dsl-grammar.md).
+The formal EBNF lives in [Kunai DSL and p4lite grammar reference](../../docs/en/dsl-grammar.md), and the register, stack, and `Capabilities` contract lives in [Kunai host ABI reference](../../docs/en/host-abi-reference.md).
 Code-level entry points are `pkg/kunai/codegen/codegen.go` for the compile pipeline and ABI, and `pkg/kunai/vocab/p4lite/` for the strict P4-16 subset parser.
 Variable-length header codegen is split for review readability across `parser_state.go`, `parser_trail.go`, `parser_select.go`, and `parser_loop.go` under `pkg/kunai/codegen/`.
 

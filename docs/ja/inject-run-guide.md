@@ -36,17 +36,17 @@ lookup が使った key、失敗した update、route lookup の結果など、�
 root で実行します。
 
 ```sh
-# 1. List the programs the loader loads, with every map, helper, kernel-function and tail call. Nothing is rewritten.
-bpf-ninja inject-run --lookups-json lookups.json -- ./loader
+# 1. ローダーがロードするプログラムと、すべての map、helper、カーネル関数、tail call の呼び出しを一覧にする。何も書き換えない。
+sudo bpf-ninja inject-run --lookups-json lookups.json -- ./loader
 
-# 2. Take the ready rules, delete the names you do not want, and load with hooks.
+# 2. 生成されたルールを取り出し、不要な名前を消してから hook 付きでロードする。
 jq '[.programs[].rule | values]' lookups.json > rules.json
-bpf-ninja inject-run --config rules.json --hooks-json hooks.json -- ./loader
+sudo bpf-ninja inject-run --config rules.json --hooks-json hooks.json -- ./loader
 
-# 3. In another terminal, while the loader runs, capture the packets that reach a hook.
+# 3. ローダーの実行中に別のターミナルから、hook に届いたパケットを取得する。
 PROG_ID=$(jq '.programs[0].prog_id' hooks.json)
 HOOK=$(jq -r '.programs[0].hooks[0].name' hooks.json)
-bpf-ninja -p "$PROG_ID" --func "$HOOK" -c 10 -w hook.pcap
+sudo bpf-ninja -p "$PROG_ID" --func "$HOOK" -c 10 -w hook.pcap
 ```
 
 - 手順 1 はローダーがロードするプログラムと、その map、helper、カーネル関数、tail call の呼び出しを一覧にします。何も書き換えません。
@@ -122,14 +122,15 @@ char LICENSE[] SEC("license") = "GPL";
 何も変換せず、ローダーがロードするものをファイルに書き出します。
 
 ```sh
-bpf-ninja inject-run --lookups-json lookups.json -- ./loader prog.o
+sudo bpf-ninja inject-run --lookups-json lookups.json -- ./loader prog.o
 ```
 
-ローダーの実行中に `--list-maps` を使うと、ロード済みのプログラムの map 呼び出しを表示できます。
+別のターミナルで `./loader` が表示したプログラム ID を `PROG_ID` に設定し、ローダーの実行中に `--list-maps` を使うと、ロード済みのプログラムの map 呼び出しを表示できます。
 同じファイルを渡すと、それぞれの呼び出しに `auto` が hook を付けられるかも表示します。
 
 ```sh
-bpf-ninja -p "$PROG_ID" --list-progs --list-maps --lookups-json lookups.json
+PROG_ID=<loader が表示したプログラム ID>
+sudo bpf-ninja -p "$PROG_ID" --list-progs --list-maps --lookups-json lookups.json
 ```
 
 ```
@@ -177,7 +178,7 @@ prog 464334  entry
 ### 3. hook を付けてロードする
 
 ```sh
-bpf-ninja inject-run --config rules.json --hooks-json hooks.json -- ./loader prog.o
+sudo bpf-ninja inject-run --config rules.json --hooks-json hooks.json -- ./loader prog.o
 ```
 
 診断にはそれぞれの hook と、その操作、map、site が出ます。
@@ -274,7 +275,7 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 一致したロードのたびに、`inject-run` はまず試行ロードで各関数のスタック下限を求めます。
 詳細は [スタック下限を知る](inject-reference.md#スタック下限を知る) を参照してください。
 
-ロード時の結果は stderr の診断と [hooks file](inject-reference.md#hooks-file-を読む) に記録されます。
+ロード時の結果は stderr の診断と [hooks ファイル](inject-reference.md#hooks-file-を読む) に記録されます。
 stderr には injection ごとに 1 行が出ます。
 たとえば `inject-run: program "xdp_ingress": injected hook "ninja_sessions" (lookup map "sessions", site pc 6), tracee fd 9` です。
 ルールがスキップした site があると、hook の並びの後ろ、`tracee fd` の前にその site と理由が入り、hooks ファイルの `skipped` にも同じ内容が載ります。
@@ -288,7 +289,7 @@ stderr には injection ごとに 1 行が出ます。
 ## 一覧から site を選ぶ
 
 名前を消す方法では map ごと、または呼び出し先ごとにルールを絞ります。
-1 つの呼び出し先について、一部の呼び出しだけに hook を残すには、[lookups file](inject-reference.md#lookups-file-を読む) にあるラベルか `pc` の値を `sites` にコピーします。
+1 つの呼び出し先について、一部の呼び出しだけに hook を残すには、[lookups ファイル](inject-reference.md#lookups-file-を読む) にあるラベルか `pc` の値を `sites` にコピーします。
 
 次の例では、`route()` がインライン展開される関数で、`fwd.c` の 41 行目で `bpf_fib_lookup` を呼びます。
 プログラムは `route()` を 2 回呼び、時計も 2 回読みます。
@@ -384,7 +385,7 @@ fingerprint が一致しないとき、`inject-run` は hook なしでプログ�
 ### `auto` が skip する site を確かめる
 
 `auto` は hook を付けられない site をスキップしてそのまま残します。
-スキップした site は理由とともに stderr の診断と [hooks file](inject-reference.md#hooks-file-を読む) の `skipped` に載ります。
+スキップした site は理由とともに stderr の診断と [hooks ファイル](inject-reference.md#hooks-file-を読む) の `skipped` に載ります。
 
 | スキップする site | 理由と詳細 |
 |---|---|
@@ -392,7 +393,7 @@ fingerprint が一致しないとき、`inject-run` は hook なしでプログ�
 | スタック下限のない関数の site | 理由は `stack floor unavailable for this function` です。 |
 | 下限未確認の関数を通る context 引き継ぎ | スタック下限を確かめられていない関数を通して context を渡す site と、context の slot がその下限の下に収まらない site です。 |
 | context を証明できない callback 内の site | 呼び出し元をたどって context を証明できる callback は対象になります。timer やほかの helper・kfunc に渡した callback、非 static の callback、entry 以外が渡した callback、直接呼び出しもされる callback は証明できません。 |
-| `callback_ctx` や命令列の条件を満たさない callback 内の site | `callback_ctx` が NULL、スタック以外を指す、entry のスタック下限より下にある、呼び出しごとに値が違う場合です。関数ポインタまたは `callback_ctx` と helper 呼び出しの間に atomic 命令、legacy のパケットロード、分岐がある場合も同様です。 |
+| `callback_ctx` や命令列の条件を満たさない callback 内の site | `callback_ctx` が NULL、スタック以外を指す、entry のスタック下限より下にある、呼び出しごとに値が違う場合です。関数ポインターまたは `callback_ctx` と helper 呼び出しの間に atomic 命令、legacy のパケットロード、分岐がある場合も同様です。 |
 | 読み取り専用の可能性がある callback 内の site | key または value が読み取り専用のメモリを指す可能性があり、callback の外にあって型付きのままにできる site と hook を共有する場合に限ります。 |
 | `maps` に名前のない map の呼び出し | 理由は `map not selected by Maps` です。 |
 | hook のない種類の map の呼び出し | その種類の map は hook に対応していません。 |
@@ -423,7 +424,7 @@ context を渡せる条件と callback の条件は [制約](inject-operations.m
 複数に一致すると、injection は失敗します。
 
 - コンパイラは 1 つの lookup を同じ行番号のまま複数の場所へインライン展開することがあります。そのすべてを対象にするには `"all_matches": true` を加えます。
-- 一部だけを対象にするには、ロード時の命令インデックスを `"site_pcs": [293, 1942]` のように並べます。インデックスは [lookups file](inject-reference.md#lookups-file-を読む) と [`--list-maps --lookups-json`](inject-reference.md#ロード済みのプログラムの-map-の一覧を読む) で確認できます。
+- 一部だけを対象にするには、ロード時の命令インデックスを `"site_pcs": [293, 1942]` のように並べます。インデックスは [lookups ファイル](inject-reference.md#lookups-file-を読む) と [`--list-maps --lookups-json`](inject-reference.md#ロード済みのプログラムの-map-の一覧を読む) で確認できます。
 - `func` と `line` は lookup をその BTF 関数とその行に限ります。どちらも `map` が必要です。
 - この hook には `site` 引数がなく、形は `lookup_hook(ctx, key, value)` です。
 

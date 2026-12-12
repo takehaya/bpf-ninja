@@ -57,5 +57,5 @@ confine すると、データパス自体の転送容量が減ります。
 
 ## 関連する資料を読む
 
-- 競合と EpollWait のプロファイル、律速の切り分けは [../capture-datapath.md](../capture-datapath.md) にあります。
-- この測定の前提となる、高負荷時の attach のハングの修正については [../attach-under-load-rcu-finding.md](../attach-under-load-rcu-finding.md) にあります。
+- 律速の切り分けは [性能チューニング](../tuning.md) と [ADR 0001](0001-fast-reader-zero-copy-flush.md)、ring と reader の構造は [キャプチャデータパス](../capture-datapath.md) にあります。
+- この測定の前提となる、高負荷時の attach のハングの修正については [高負荷のトラフィック中の attach のハングを調べて直す](../attach-under-load-rcu-finding.md) にあります。

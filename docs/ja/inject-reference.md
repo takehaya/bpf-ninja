@@ -169,7 +169,7 @@ hook の名前の `MAP` は map の名前で、`[A-Za-z0-9_]` 以外の文字を
 | `calls` | `HOOK_<name>`。たとえば `HOOK_bpf_fib_lookup` | `(ctx, u32 site, u64 ret)` か `(ctx, u32 site, const void *ret)` です。一部の呼び出し先では `ret` の前に `arg` が入ります。[helper と kernel 関数の呼び出しを観測する](inject-call-and-capture.md#helper-と-kernel-関数の呼び出しを観測する) を参照してください |
 | `dispatch` | `HOOK` | すべての site について `HOOK_any` と同じです |
 
-- [hooks file](#hooks-file-を読む) で `untrusted: true` の型付きの hook は、型付きの pointer の代わりに `const void *key` と `const void *value` を取ります。byte が単純なデータのときは、その大きさが BTF の decl tag に入ります。`value->action` のような member の filter には `untrusted: false` が必要です。大きさの分かる pointer は `struct { u8 bytes[N]; }` として読めるので、BTF のない map の static な hook と同じく、`value->bytes[0]` で先頭の byte を選べます。
+- [hooks ファイル](#hooks-file-を読む) で `untrusted: true` の型付きの hook は、型付きの pointer の代わりに `const void *key` と `const void *value` を取ります。byte が単純なデータのときは、その大きさが BTF の decl tag に入ります。`value->action` のような member の filter には `untrusted: false` が必要です。大きさの分かる pointer は `struct { u8 bytes[N]; }` として読めるので、BTF のない map の static な hook と同じく、`value->bytes[0]` で先頭の byte を選べます。
 - devmap と devmap hash の lookup には、`BPF_F_RDONLY_PROG` の map と同じ型付きの hook が付きます。kernel がこれらの map をプログラムから読み取り専用にするためです。hook は untrusted になるか、`static_untrusted` で static になるか、`copy_read_only` でコピーを受け取ります。value は転送先の ifindex で、value が 8 byte のときは、その後に attach されたプログラムの ID が続きます。
 - sockmap と sockhash に対する update と delete は、value が socket なので `HOOK_any_update` と `HOOK_any_delete` に届きます。
 - `HOOK_any` の hook では lookup の miss と delete のときに `value` が NULL になり、push、pop、peek のときに `key` が NULL になります。
@@ -234,7 +234,7 @@ verifier が到達できない hook を取り除いたときは、後で attach 
 | `type` | `XDP`、`SchedCLS`、`SchedACT`、`CGroupSKB`、`Netfilter` のいずれかです。 |
 | `prog_id` | ロードされたプログラムの kernel の ID で、`-p` か `BPF_PROG_GET_FD_BY_ID` に使います。`inject-run` が問い合わせられなかったときは 0 で、診断に理由が出ます。 |
 | `tag` | ロードされたプログラムの kernel の tag を、`bpftool prog` と同じ 16 進数で示します。capture の `--site` は、これを attach 先のプログラムと照合します。`prog_id` が 0 のときはありません。 |
-| `build` | 元のプログラムの一覧の fingerprint で、同じロードの [lookups file](#lookups-file-を読む) が示す値と同じです。一覧の作成に失敗したときはありません。 |
+| `build` | 元のプログラムの一覧の fingerprint で、同じロードの [lookups ファイル](#lookups-file-を読む) が示す値と同じです。一覧の作成に失敗したときはありません。 |
 | `ctx_type` | hook の `ctx` が指す構造体で、`xdp_md`、`__sk_buff`、`bpf_nf_ctx` のいずれかです。 |
 | `hook_form.form` | `global` か `static` です。untrusted な pointer を取ることになる hook に対する選択で、プログラムにそのような hook がなくても載ります。 |
 | `hook_form.reason` | `probe_arg_untrusted_supported`、`probe_arg_untrusted_unsupported`、`probe_inconclusive`、`config_static_untrusted_true` のいずれかです。 |
@@ -286,11 +286,11 @@ hooks file の `hooks[].sites`、`kernel_added_calls`、`not_reviewed` の詳細
 
 | フィールド | 詳細 |
 |---|---|
-| `hooks[].sites` の基本項目 | `kind` は `lookup`、`update`、`delete`、`push`、`pop`、`peek`、`tail_call`、`call`、`entry` のいずれかです。`pc` は `site` 引数または `info` の下位 32 bit、`call` は `call` の site の呼び出し先、`label` は [lookups file](#lookups-file-を読む) の label、`wrapper` は [スタック下限を知る](#スタック下限を知る) の関数です。 |
+| `hooks[].sites` の基本項目 | `kind` は `lookup`、`update`、`delete`、`push`、`pop`、`peek`、`tail_call`、`call`、`entry` のいずれかです。`pc` は `site` 引数または `info` の下位 32 bit、`call` は `call` の site の呼び出し先、`label` は [lookups ファイル](#lookups-file-を読む) の label、`wrapper` は [スタック下限を知る](#スタック下限を知る) の関数です。 |
 | `hooks[].sites` の frame と位置 | `ctx_source` は `entry`、`r6` から `r9`、または `fp-80` のような整列した frame の slot です。`frame` はスタックの slot を持つ frame で、`floor` はその slot に使った値です。`map` などは分かっているときに入ります。 |
 | `kernel_added_calls` | 該当するのはパケットデータを直接書き込む可能性のある tc プログラムでの `bpf_skb_pull_data` だけです。verifier は先頭に `bpf_skb_pull_data(skb, 0)` を置き、送信元が再送用に保持する TCP の segment のように skb が clone されているときに動きます。プログラム自身の呼び出しには hook が付いたままですが、call hook は kernel 追加分までは捉えません。 |
 | `not_reviewed` | 名前を特定できない呼び出しは `a kernel function that could not be named`、受信 metadata 関数は `bpf_xdp_metadata_rx_hash (the device's driver supplies the implementation)` のように載ります。確認場所と異なる場所で定義された確認済み関数は `NAME (in MODULE)`、module 名を読めないときは `NAME (in a module not named)` です。 |
-| `outside_premise` と `not_reviewed` の重複 | `bpf_rcu_read_lock` や名前を特定できない呼び出しのように、1 つの kernel 関数が両方に載ることがあります。どちらの field もロード前には読めず、[lookups file](#lookups-file-を読む) にはありません。 |
+| `outside_premise` と `not_reviewed` の重複 | `bpf_rcu_read_lock` や名前を特定できない呼び出しのように、1 つの kernel 関数が両方に載ることがあります。どちらの field もロード前には読めず、[lookups ファイル](#lookups-file-を読む) にはありません。 |
 
 ## lookups file を読む
 
@@ -385,8 +385,12 @@ lookups file の `callees`、`stack`、`rule` の詳細は次のとおりです�
 `--lookups-json` を付けると、同じロードについて `inject-run` が書いたファイルも読み、スタックの容量を確かめる前の段階で `auto` がそれぞれの呼び出しを skip するかどうかを示します。
 
 ```sh
-bpf-ninja inject-run --lookups-json lookups.json -- ./loader &
-bpf-ninja -p "$PROG_ID" --list-progs --list-maps --lookups-json lookups.json
+# ターミナル 1: 呼び出し一覧を書き出しながら loader を動かす
+sudo bpf-ninja inject-run --lookups-json lookups.json -- ./loader
+
+# ターミナル 2: loader が表示したプログラム ID で map の一覧を表示する
+PROG_ID=<loader が表示したプログラム ID>
+sudo bpf-ninja -p "$PROG_ID" --list-progs --list-maps --lookups-json lookups.json
 ```
 
 ```text
@@ -425,3 +429,7 @@ kernel のアドレスを読めないとき (`kptr_restrict`) は、操作が `r
 プログラムは entry 関数で探します。2 回以上ロードされたプログラムでは、最後のロードを使います。
 `--json` を付けると、各プログラムに、関数の一覧と、それぞれ `calls`、`callbacks`、`uses` を持つ `maps` の一覧が付きます。
 そこでの使用の `pc` は変換後の命令の index で、`site` と `reason` は lookups file から取ります。
+
+```sh
+sudo bpf-ninja -p "$PROG_ID" --list-progs --list-maps --json
+```

@@ -223,8 +223,8 @@ def rewrite_link_target(
 
     if resolved.is_dir():
         readme_rel = f"{rel_repo}/README.md" if rel_repo != "." else "README.md"
-        rel_staged = links.resolve(readme_rel, current_staged)
-        if rel_staged is not None:
+        if rel_repo.startswith("docs/") and readme_rel in links.own:
+            rel_staged = posix_relpath(links.own[readme_rel], current_staged)
             return f"{rel_staged}{frag_suffix}{title_suffix}"
         if rel_repo == ".":
             return f"{REPO_URL}{title_suffix}"
@@ -277,6 +277,11 @@ def transform_inline_line(
     return INLINE_TOKEN_RE.sub(repl_token, line)
 
 
+LANG_TOGGLE_LINE_RE = re.compile(
+    r"^\[(?:English[^\]]*|日本語[^\]]*)\]\((?:\./)?README(?:\.ja)?\.md\)\.?\s*$"
+)
+
+
 def transform_markdown(
     md_text: str,
     orig_repo_path: str,
@@ -287,8 +292,20 @@ def transform_markdown(
 ) -> str:
     out_lines: list[str] = []
     fence: str | None = None
+    seen_heading = False
+    skip_blank_after_toggle = False
 
     for line in md_text.splitlines():
+        if not seen_heading and fence is None:
+            if LANG_TOGGLE_LINE_RE.match(line.strip()):
+                skip_blank_after_toggle = True
+                continue
+            if skip_blank_after_toggle and not line.strip():
+                skip_blank_after_toggle = False
+                continue
+            skip_blank_after_toggle = False
+            if line.lstrip().startswith("# "):
+                seen_heading = True
         m_fence = FENCE_RE.match(line)
         if m_fence:
             marker = m_fence.group(1)

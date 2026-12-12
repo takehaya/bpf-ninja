@@ -34,7 +34,7 @@ The measured filters are defined in `verifierProbes` in `pkg/kunai/dsltest/verif
 The main ones are:
 
 - S1 is `eth/ipv4/tcp where ipv4.options.valid and (tcp.options.valid and ((tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7)))`, which walks both the IPv4 and TCP options.
-- S4 is `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7] where tcp.dport == 80`, which uses the TCP option accumulator.
+- S4 is `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7] where tcp.dport == 80`, which uses the [TCP option bit accumulator](../dsl-multi-option-accumulator.md).
 - P2 is `eth/ipv4/tcp where tcp.options.valid`, which has only the TCP option walk.
 - C1 is `eth/ipv6{1,5}/tcp`, C2 is `eth/vlan?/ipv6/tcp where ipv6.exts[ipv6.hop_limit].next_header == 6`, and C3 is `eth/(ipv4|ipv6)/tcp`: comparison filters that do not read TCP options.
 - The others are S2 `eth/ipv4/tcp[options.valid] where (tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7)`, S3 `eth/ipv4/tcp[options.valid, mss.value == 1460, ws.shift == 7]`, S5 `eth/ipv4/(tcp[mss.value == 1460, ws.shift == 7]|udp) where tcp.options.valid`, S6 `eth/vlan?/ipv4/tcp where all((tcp.options.SACK.blocks.right == 200) or (vlan.tci == 5))`, P1 `eth/ipv4/tcp[mss.value == 1460]` and P3 `eth/ipv4/tcp where ipv4.options.valid`.
@@ -162,7 +162,12 @@ No bisect was done, so 138cc42c05d1 is not established as the cause.
 C1 roughly halved from 6.10 to 6.11.
 This is attributed to `98d7ca374ba4`, `bpf: Track delta between "linked" registers`, which tracks constant offsets between linked registers, though not yet confirmed.
 
-To measure an intermediate kernel in CI, add its tag to the bpf_load_test matrix, then run `vimto -sudo -kernel :TAG -- go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest` without `KUNAI_VERIFIER_STRICT` instead of `privileged.py`.
+To measure an intermediate kernel in CI, add its tag to the bpf_load_test matrix, then run the following command without `KUNAI_VERIFIER_STRICT` instead of `privileged.py`:
+
+```sh
+vimto -sudo -kernel :TAG -- go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest
+```
+
 `privileged.py --kernel` accepts only known kernels and fails any kernel without a baseline.
 
 ## Open questions

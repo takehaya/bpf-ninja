@@ -39,7 +39,7 @@ capture-clause ::= 'capture' capture-spec ('where' or-expr)?
 ```ebnf
 layer          ::= layer-atom quantifier?
 layer-atom     ::= proto-name ('@' label)? predicate-list?
-                 | '(' layer ('|' layer)+ ')'        (* alternation *)
+                 | '(' layer ('|' layer)+ ')'        (* 選択 (alternation) *)
 proto-name     ::= [a-z] [a-z0-9_]*
 label          ::= [a-zA-Z_] [a-zA-Z0-9_]*
 quantifier     ::= '?' | '+' | '*' | '{' INT '}' | '{' INT ',' INT? '}'
@@ -100,9 +100,9 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* colon 区切り 6
 
 8 進は `0o` を付けて書き、`010` のように先頭に 0 を付けた 10 進は 10 と 8 で解釈が割れるためエラーになります。範囲の両端は `integer` の書き方に加え、`0b` の 2 進と数字の間の `_` も受け付けます。たとえば `[dport in [1_000..0x7d0]]` は 1000 から 2000 までです。
 
-`has` は parser が受け付けますが、codegen が対応していないので `ErrNotImplemented` になります。flag は where 節で `tcp.flags & 0x12 == 0x12` のように bitwise `&` で検査します。詳細は [`dsl-types.md §6.1`](./dsl-types.md#61-算術演算-----------) を参照してください。
+`has` は parser が受け付けますが、codegen が対応していないので `ErrNotImplemented` になります。flag は where 節で `tcp.flags & 0x12 == 0x12` のように bitwise `&` で検査します。詳細は [Kunai DSL の型と演算の規則 (§6.1)](./dsl-types.md#61-算術演算-----------) を参照してください。
 
-CIDR の特例は次のとおりです。型仕様は [`dsl-types.md §4.5`](./dsl-types.md#45-cidr-リテラル) を参照してください。
+CIDR の特例は次のとおりです。型仕様は [Kunai DSL の型と演算の規則 (§4.5)](./dsl-types.md#45-cidr-リテラル) を参照してください。
 
 | CIDR の形 | 扱い |
 |---|---|
@@ -120,15 +120,15 @@ or-expr        ::= and-expr (('or' | '||') and-expr)*
 and-expr       ::= not-expr (('and' | '&&') not-expr)*
 not-expr       ::= ('not' | '!') not-expr | atom
 atom           ::= '(' or-expr ')'
-                 | bool-atom                                  (* bare Bool: tcp.syn / gtp.opt.exists / tcp.options.valid / true *)
+                 | bool-atom                                  (* 裸の Bool: tcp.syn / gtp.opt.exists / tcp.options.valid / true *)
                  | action-atom
                  | quant-atom
-                 | cmp-expr                                   (* literal allowed on either side *)
-bool-atom      ::= bool-literal | aux-exists | field-ref      (* Int<N> field also coerces to Bool here *)
+                 | cmp-expr                                   (* リテラルは左右どちらにも書ける *)
+bool-atom      ::= bool-literal | aux-exists | field-ref      (* Int<N> field もここでは Bool に暗黙変換される *)
 bool-literal   ::= 'true' | 'false'
 aux-exists     ::= field-ref '.' 'exists'
-action-atom    ::= 'action' '==' action-value                 (* only this form: no '!=', no swapped operands *)
-action-value   ::= ident                                      (* host-registered action name; see below *)
+action-atom    ::= 'action' '==' action-value                 (* この形のみ: '!=' や左右入替は不可 *)
+action-value   ::= ident                                      (* host 登録済みの action 名。後述 *)
 quant-atom     ::= ('any' | 'all') '(' or-expr ')'
 cmp-expr       ::= cmp-operand op cmp-operand
 cmp-operand    ::= arith-expr | network-literal
@@ -136,11 +136,11 @@ arith-expr     ::= arith-term (('+' | '-' | '|' | '^') arith-term)*
 arith-term     ::= arith-factor (('*' | '/' | '%' | '&' | '<<' | '>>') arith-factor)*
 arith-factor   ::= ('-')? integer | wide-integer | field-ref | '(' arith-expr ')'
 wide-integer   ::= 'int<128>(' [0-9]+ ')'                    (* 空白なし、値域 [0, 2^128)、型は Int<128> (D-038) *)
-field-ref      ::= ident index? ('.' ident index?)*           (* see field-ref shapes below *)
+field-ref      ::= ident index? ('.' ident index?)*           (* field-ref の形は後述 *)
 index          ::= '[' (integer (':' integer)? | field-ref) ']'
-                                                                (* `[N]` = aux stack static index *)
-                                                                (* `[lo:hi]` = bit-slice; half-open, bit 0 = MSB; see dsl-types.md §3.4 *)
-                                                                (* `[<field-ref>]` = aux stack dynamic index *)
+                                                                (* `[N]` = aux stack の静的 index *)
+                                                                (* `[lo:hi]` = bit-slice。半開区間、bit 0 = MSB。dsl-types.md §3.4 を参照 *)
+                                                                (* `[<field-ref>]` = aux stack の動的 index *)
 network-literal ::= ipv4 | ipv4-cidr | ipv6 | ipv6-cidr | mac
 ```
 
@@ -150,11 +150,11 @@ network-literal ::= ipv4 | ipv4-cidr | ipv6 | ipv6-cidr | mac
 
 右辺の `ident` は host が登録した name → int32 mapping を resolver が lookup するため、有効な名前集合は DSL レベルのキーワードではなく host が決めます。同梱の XDP host adapter は `XDP_ABORTED` / `XDP_DROP` / `XDP_PASS` / `XDP_TX` / `XDP_REDIRECT` を登録します。
 
-LHS / RHS は対称です。`cmp-expr` は両 operand に IPv4/IPv6/MAC/CIDR の network literal を許容します。例えば `443 == tcp.dport`、`10.0.0.0/24 == ipv4.dst`、`fe80::1 == ipv6.src` と書けます。network literal は各 operand の先頭を lexer 値モードで読み、比較時に相手が単一の field-ref であることを検査します。順序比較は仕様上拒否されます。型ルールは [`dsl-types.md §6.2`](./dsl-types.md#62-比較演算------) を参照してください。
+LHS / RHS は対称です。`cmp-expr` は両 operand に IPv4/IPv6/MAC/CIDR の network literal を許容します。例えば `443 == tcp.dport`、`10.0.0.0/24 == ipv4.dst`、`fe80::1 == ipv6.src` と書けます。network literal は各 operand の先頭を lexer 値モードで読み、比較時に相手が単一の field-ref であることを検査します。順序比較は仕様上拒否されます。型ルールは [Kunai DSL の型と演算の規則 (§6.2)](./dsl-types.md#62-比較演算------) を参照してください。
 
 #### Bool 文脈と括弧
 
-`bool-atom` 位置に `field-ref` が来た場合、その field の型が `Int<N>` であれば、C 風に Bool 文脈で `!= 0` として coerce されます。詳細は [`dsl-types.md §5.4`](./dsl-types.md#54-intn--bool-coercion-bool-文脈) を参照してください。
+`bool-atom` 位置に `field-ref` が来た場合、その field の型が `Int<N>` であれば、C 風に Bool 文脈で `!= 0` として coerce されます。詳細は [Kunai DSL の型と演算の規則 (§5.4)](./dsl-types.md#54-intn--bool-coercion-bool-文脈) を参照してください。
 
 `bool-atom` は次の三つの形を取り得ます。下の例の 1 行目から 3 行目がその三つです。4 行目は括弧で囲んだ比較と `bool-atom` を `==` で組み合わせた形で、次の段落の後で説明します。
 
@@ -167,7 +167,7 @@ where (tcp.dport == 443) == gtp.opt.exists   # parens 越しの bool-eq (iff)
 
 括弧は内側の式の型を保持します。`(tcp.dport) == 443` は `tcp.dport == 443` と同じ整数比較で、`(tcp.dport + 1) > 444` も整数の順序比較です。Bool への `!= 0` 変換は `where` 全体や論理演算などの Bool 文脈でだけ行います。`gtp.opt.exists == true` と `true == gtp.opt.exists` はどちらも Bool 同士の比較です。
 
-`bool-atom` を `==` / `!=` で組み合わせた形式は `WAtomBoolEq` (= iff / xor) として扱われます。詳細は [`dsl-types.md §6.2`](./dsl-types.md#62-比較演算------) を参照してください。
+`bool-atom` を `==` / `!=` で組み合わせた形式は `WAtomBoolEq` (= iff / xor) として扱われます。詳細は [Kunai DSL の型と演算の規則 (§6.2)](./dsl-types.md#62-比較演算------) を参照してください。
 
 #### field-ref と演算子の優先順位
 
@@ -199,13 +199,13 @@ field-ref の shape、つまり where 節で使えるフィールドアクセス
 
 `any(EXPR)` (∃) は EXPR 内の index 無しの aux header stack 参照を iteration 変数とし、少なくとも 1 entry が EXPR を満たすとき true です。`all(EXPR)` (∀) は全 entry が EXPR を満たすとき true です。EXPR 内に index 無しの stack 参照は 1 個だけ必須で、0 個や複数はパース時エラーになります。
 
-[`dsl-internals.md` §5.5](./dsl-internals.md#55-any-と-all-を展開する) の `bpf_loop` 条件に当てはまる式を除き、静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系では、反復ごとに `iter < parent.last_entry+1` の guard を入れて実 entry 数を超えた誤 match を防ぎます。たとえば `where any(srv6.segments.addr == fc00::1)` は経路に該当 segment が含まれることを表します。`any` / `all` の対象は aux header stack だけで、`vlan+` のような量化 layer の各 header には使えないため、`eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` はパース時エラーです。
+[Kunai コンパイラのパイプラインを読む (§5.5)](./dsl-internals.md#55-any-と-all-を展開する) の `bpf_loop` 条件に当てはまる式を除き、静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系では、反復ごとに `iter < parent.last_entry+1` の guard を入れて実 entry 数を超えた誤 match を防ぎます。たとえば `where any(srv6.segments.addr == fc00::1)` は経路に該当 segment が含まれることを表します。`any` / `all` の対象は aux header stack だけで、`vlan+` のような量化 layer の各 header には使えないため、`eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` はパース時エラーです。
 
 where 節の主な制約は次のとおりです。
 
 | 項目 | 制約 |
 |---|---|
-| 算術ネスト | 16 段 (`maxArithDepth`) までで、17 段以上は `ErrNotImplemented` です。比較の両辺がともに 16 段のときと `Bool == Bool` の内側で上限が下がる件は [`dsl-usage.md` の演算子の節](./dsl-usage.md#演算子) にまとめています。 |
+| 算術ネスト | 16 段 (`maxArithDepth`) までで、17 段以上は `ErrNotImplemented` です。比較の両辺がともに 16 段のときと `Bool == Bool` の内側で上限が下がる件は [bpf-ninja DSL 利用ガイドの演算子の節](./dsl-usage.md#演算子) にまとめています。 |
 | `action == NAME` | host 側が `Capabilities.Lang` の `Action` map と `ActionFetcher` を提供するときのみ使えます。XDP は fexit attach (`--mode exit`) で `pkg/kunai/host/xdp.FexitCapabilities()` 経由で有効になります。 |
 | 同 protocol の複数段 | `proto.field` だけでは曖昧になるため `@label.field` が必須です。 |
 | aux / stack / options | wrapper protocol の中身を見るため、protocol 側の `out` parameter declaration が必要です (`dsl-internals.md §6`)。 |
@@ -217,8 +217,8 @@ where 節の主な制約は次のとおりです。
 capture-spec   ::= 'all'
                  | 'headers' ('+' INT)?
                  | 'absolute' INT
-                 | IDENT ('+' INT)?                 (* layer label or protocol name *)
-                 | field-ref (',' field-ref)*       (* parser only, codegen reject *)
+                 | IDENT ('+' INT)?                 (* layer ラベルまたはプロトコル名 *)
+                 | field-ref (',' field-ref)*       (* parser のみ受理、codegen は拒否 *)
 ```
 
 | Production | parser | 例文 |
@@ -234,7 +234,7 @@ capture-spec   ::= 'all'
 - `absolute N` は先頭から固定の N バイトをキャプチャします。chain shape に依存せず、quantifier の制約もありません。
 
 制約は次のとおりです。
-- 量化 layer (`?`/`+`/`*`/`{n,m}`) を含む filter の `headers (+N)?` / `<label_or_proto> (+N)?` は、量化 layer が最大数マッチしたときの長さを上限としてキャプチャします。layer が少ないパケットでは、その分だけ余分にキャプチャされます。詳しくは [`dsl-usage.md`](./dsl-usage.md) のキャプチャの節を参照してください。
+- 量化 layer (`?`/`+`/`*`/`{n,m}`) を含む filter の `headers (+N)?` / `<label_or_proto> (+N)?` は、量化 layer が最大数マッチしたときの長さを上限としてキャプチャします。layer が少ないパケットでは、その分だけ余分にキャプチャされます。詳しくは [bpf-ninja DSL 利用ガイド](./dsl-usage.md) のキャプチャの節を参照してください。
 - キャプチャごとの `where` は filter 全体の `where` と AND で合成されます。
 - `absolute` はキャプチャ内の文脈依存キーワードです。label 名が `absolute` と衝突する稀なケースでは、`absolute+0` で label としての解釈を強制できます。
 
@@ -247,7 +247,7 @@ capture-spec   ::= 'all'
 ```ebnf
 file           ::= top-decl*
 top-decl       ::= header-decl | const-decl | extern-decl | parser-decl
-extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* body skipped; the vocab loader does not read it *)
+extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* 本体は読み飛ばされ、vocab loader は読まない *)
 ```
 
 | Production | parser | 例文 |
@@ -292,7 +292,7 @@ Dispatch の命名規約は次のとおりです。loader が `vocab/loader.go` 
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | 親の `field` がこの値のとき、自分にディスパッチします。 |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | 同じ edge の追加の受理値です。base const の `AltValues` にマージされ、いずれかの値に一致すればディスパッチします。`<NAME>` は値の出自を示す説明で、たとえば `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` のように付けます。番号形式の `_ALT<n>` はエラーになり、`_alt` はフィールド名の末尾として予約されています。 |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | 検査せずに blind cast します。 |
-| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | open な quantifier (`+`、`*`、`{n,}`) が表す instance の数と、その protocol の parser loop の反復の上限です。既定は 8 です。loader が受け付ける最大は 64 で、codegen は用途ごとにそれより低い上限を設けます。上限の一覧は [`dsl-internals.md` §6.6](./dsl-internals.md#66-反復の上限を一覧する) にあります。 |
+| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | open な quantifier (`+`、`*`、`{n,}`) が表す instance の数と、その protocol の parser loop の反復の上限です。既定は 8 です。loader が受け付ける最大は 64 で、codegen は用途ごとにそれより低い上限を設けます。上限の一覧は [Kunai コンパイラのパイプラインを読む (§6.6)](./dsl-internals.md#66-反復の上限を一覧する) にあります。 |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | MPLS の s-bit のような chain の終了条件です。 |
 
 `<SELF>_<PARENT>_SANITY_<TYPE>` という名前の const は使えません。値の検査は parser block 内で `transition select(field) { v: accept; default: reject; }` 形式の self-validating dispatch として宣言します。loader は `reSanityName` regex でこの形の名前を見つけると、明示的なエラーで拒否します。
@@ -309,25 +309,25 @@ parser-decl    ::= 'parser' ident '(' params ')' '{' counter-decl? state+ '}'
 params         ::= param (',' param)*
 param          ::= 'packet_in' ident
                  | 'out' type-ref ident
-type-ref       ::= ident ('[' INT ']')?              (* header stack *)
-counter-decl   ::= 'ParserCounter' '(' ')' ident ';'  (* mechanism 8: pc; declared once, scoped to the parser block *)
+type-ref       ::= ident ('[' INT ']')?              (* ヘッダスタック *)
+counter-decl   ::= 'ParserCounter' '(' ')' ident ';'  (* mechanism 8: pc。1 回だけ宣言し、parser block 内で有効 *)
 state          ::= 'state' ident '{' stmt* transition '}'
-stmt           ::= ident '.' 'extract' '(' arg ')' ';'                                   (* primary / aux header extract *)
-                 | 'pkt' '.' 'advance' '(' advance-arg ')' ';'                           (* mechanism 1 / 8 trailer skip *)
-                 | ident '.' counter-op ';'                                              (* mechanism 8 ParserCounter ops: pc.set / pc.decrement *)
-arg            ::= ident ('.' ident)?                (* ident or ident.next *)
-advance-arg    ::= integer                                                               (* template C: literal byte count *)
+stmt           ::= ident '.' 'extract' '(' arg ')' ';'                                   (* primary / aux ヘッダの抽出 *)
+                 | 'pkt' '.' 'advance' '(' advance-arg ')' ';'                           (* mechanism 1 / 8 の trailer スキップ *)
+                 | ident '.' counter-op ';'                                              (* mechanism 8 の ParserCounter 操作: pc.set / pc.decrement *)
+arg            ::= ident ('.' ident)?                (* ident または ident.next *)
+advance-arg    ::= integer                                                               (* template C: リテラルのバイト数 *)
                  | '(' '(' 'bit' '<' INT '>' ')' field-operand ')' '<<' integer
-                                                                                          (* template A: ((bit<N>)(hdr.<F> - K)) << S or ((bit<N>)(hdr.<F> & MASK)) << S *)
+                                                                                          (* template A: ((bit<N>)(hdr.<F> - K)) << S または ((bit<N>)(hdr.<F> & MASK)) << S *)
                  | '(' '(' 'bit' '<' INT '>' ')' lookahead-slice ')' '<<' integer
-                                                                                          (* template B: lookahead-driven trailer (TCP TLV options length byte) *)
-field-operand  ::= '(' ident '.' ident ('-' integer | '&' integer) ')'                   (* subtract form (IPv4 IHL / TCP data_offset) or mask form (IPv6 / SRH hdr_ext_len) *)
+                                                                                          (* template B: lookahead 駆動の trailer (TCP TLV options の長さバイト) *)
+field-operand  ::= '(' ident '.' ident ('-' integer | '&' integer) ')'                   (* 減算形 (IPv4 IHL / TCP data_offset) またはマスク形 (IPv6 / SRH hdr_ext_len) *)
 lookahead-expr ::= 'pkt' '.' 'lookahead' '<' 'bit' '<' INT '>' '>' '(' ')'
-lookahead-slice ::= lookahead-expr '[' INT ':' INT ']'                                   (* required slice, written [hi:lo]: inclusive, bit 0 = LSB, hi >= lo *)
+lookahead-slice ::= lookahead-expr '[' INT ':' INT ']'                                   (* 必須の slice。[hi:lo] 順、両端包含、bit 0 = LSB、hi >= lo *)
 counter-op     ::= 'set' '(' counter-set-arg ')'
                  | 'decrement' '(' counter-decrement-arg ')'
-counter-set-arg ::= '(' '(' 'bit' '<' INT '>' ')' field-operand ')' '<<' integer         (* shifted form, same shape as template A: pc.set(((bit<N>)(hdr.<F> - K)) << S) *)
-                 | '(' 'bit' '<' INT '>' ')' '(' ident '.' ident ('+' integer)? ')'       (* bare-cast form, an element count without a shift: pc.set((bit<N>)(hdr.<F> + K)) *)
+counter-set-arg ::= '(' '(' 'bit' '<' INT '>' ')' field-operand ')' '<<' integer         (* シフト形、template A と同じ形: pc.set(((bit<N>)(hdr.<F> - K)) << S) *)
+                 | '(' 'bit' '<' INT '>' ')' '(' ident '.' ident ('+' integer)? ')'       (* bare-cast 形、シフト無しの要素数: pc.set((bit<N>)(hdr.<F> + K)) *)
 counter-decrement-arg ::= integer                                                         (* pc.decrement(<INT>) *)
                  | ident '.' ident                                                        (* pc.decrement(<aux>.<field>) *)
                  | '(' 'bit' '<' INT '>' ')' lookahead-slice                              (* pc.decrement((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) *)
@@ -335,9 +335,9 @@ transition     ::= 'transition' transition-target ';'
 transition-target ::= 'accept' | 'reject' | ident
                  | 'select' '(' key-list ')' '{' case+ '}'
 key-list       ::= key (',' key)*
-key            ::= ident ('.' ident)*                                                    (* dotted field path *)
-                 | lookahead-expr                                                         (* pkt.lookahead<bit<N>>() as a select key; a bit-slice is not accepted here *)
-                 | ident '.' 'is_zero' '(' ')'                                            (* pc.is_zero() — bool match-key, paired with `true` / `false` cases *)
+key            ::= ident ('.' ident)*                                                    (* ドット区切りのフィールドパス *)
+                 | lookahead-expr                                                         (* select キーとしての pkt.lookahead<bit<N>>()。bit-slice は不可 *)
+                 | ident '.' 'is_zero' '(' ')'                                            (* pc.is_zero() — bool 一致キー。`true` / `false` の case と組で使う *)
 case           ::= case-keyset ':' transition-target ';'
 case-keyset    ::= integer | 'true' | 'false' | '_' | 'default'
                  | '(' case-keyset (',' case-keyset)* ')'
@@ -393,11 +393,11 @@ parser EthParser(packet_in pkt, out eth_h hdr) {
 1. 本ファイルの該当する EBNF ルールの更新
 2. `pkg/kunai/parser/` または `pkg/kunai/vocab/p4lite/` の parser 関数の修正
 3. 例文表、つまり本ファイルの例文列の更新
-4. 型に関わる変更であれば [`dsl-types.md`](./dsl-types.md) も更新
+4. 型に関わる変更であれば [Kunai DSL の型と演算の規則](./dsl-types.md) も更新
 
 この文書と parser の食い違いを検出する自動テストはありません。同期は手動のレビューで保ちます。コードブロックの中で `# compile できる` または `# ErrNotImplemented` で終わる例文だけは、`TestDocMarkedDSLExamples` が実際にコンパイルして確かめます。
 
-## Chain root convention
+## 4. Chain root の規約
 
 DSL の `layer-chain` は文法上 root を制約しませんが、動作上の意味論としては次のとおりです。
 
@@ -412,9 +412,9 @@ DSL の `layer-chain` は文法上 root を制約しませんが、動作上の�
 
 XDP と tc では、root が `eth` 以外の短い chain は resolver で warning が出ますが、compile は通ります。cgroup-skb と netfilter では、root が `ipv4` と `ipv6` 以外のときに warning が出ます。
 
-## 4. 参考
+## 5. 参考
 
 - [P4-16 v1.2.5 公式仕様](https://p4.org/wp-content/uploads/sites/53/2024/10/P4-16-spec-v1.2.5.html)の Appendix G に P4 grammar の BNF が記載されています。
 - [p4c parser grammar](https://github.com/p4lang/p4c/blob/main/frontends/parsers/p4/p4parser.ypp)
-- [`dsl-usage.md`](./dsl-usage.md) はエンドユーザー向けのガイドで、本ドキュメントのカジュアル版です。
+- [bpf-ninja DSL 利用ガイド](./dsl-usage.md) はエンドユーザー向けのガイドで、本ドキュメントのカジュアル版です。
 - [`pkg/kunai/vocab/p4lite/conformance_test.go`](../../pkg/kunai/vocab/p4lite/conformance_test.go) は、p4lite が拒否する P4-16 構文を固定するテストであり、サブセット境界の正規定義です。

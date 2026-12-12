@@ -32,7 +32,7 @@ filter ごとに、verifier が処理した命令数 (processed) と、同時に
 主なものは次のとおりです。
 
 - S1 は `eth/ipv4/tcp where ipv4.options.valid and (tcp.options.valid and ((tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7)))` で、IPv4 と TCP の両方の option を walk します。
-- S4 は `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7] where tcp.dport == 80` で、TCP option の accumulator を使います。
+- S4 は `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7] where tcp.dport == 80` で、[複数の TCP option を読むフィルタの accumulator](../dsl-multi-option-accumulator.md) を使います。
 - P2 は `eth/ipv4/tcp where tcp.options.valid` で、TCP option の walk だけを含みます。
 - C1 は `eth/ipv6{1,5}/tcp`、C2 は `eth/vlan?/ipv6/tcp where ipv6.exts[ipv6.hop_limit].next_header == 6`、C3 は `eth/(ipv4|ipv6)/tcp` で、TCP option を読まない比較用の filter です。
 - 残りは、S2 の `eth/ipv4/tcp[options.valid] where (tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7)`、S3 の `eth/ipv4/tcp[options.valid, mss.value == 1460, ws.shift == 7]`、S5 の `eth/ipv4/(tcp[mss.value == 1460, ws.shift == 7]|udp) where tcp.options.valid`、S6 の `eth/vlan?/ipv4/tcp where all((tcp.options.SACK.blocks.right == 200) or (vlan.tci == 5))`、P1 の `eth/ipv4/tcp[mss.value == 1460]`、P3 の `eth/ipv4/tcp where ipv4.options.valid` です。
@@ -162,7 +162,12 @@ bisect はしていないので、138cc42c05d1 が原因だとは確定してい
 6.10 から 6.11 で C1 が約半分になりました。
 linked register の定数差を追う `98d7ca374ba4` の `bpf: Track delta between "linked" registers` によると考えていますが、確認してはいません。
 
-中間の kernel を CI で計測するには、bpf_load_test のマトリクスにタグを追加し、`privileged.py` の代わりに、`KUNAI_VERIFIER_STRICT` を付けずに `vimto -sudo -kernel :TAG -- go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest` を実行します。
+中間の kernel を CI で計測するには、bpf_load_test のマトリクスにタグを追加し、`privileged.py` の代わりに `KUNAI_VERIFIER_STRICT` を付けずに次のコマンドを実行します。
+
+```sh
+vimto -sudo -kernel :TAG -- go test -count=1 -v -run TestVerifierStats ./pkg/kunai/dsltest
+```
+
 `privileged.py --kernel` は既知の kernel しか受け付けず、基準値のない kernel を失敗にするからです。
 
 ## 未解決の点を挙げる

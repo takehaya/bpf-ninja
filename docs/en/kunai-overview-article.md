@@ -26,7 +26,7 @@ Kunai chose P4-16 for these reasons:
 
 Consts for dispatch between layers carry the `KUNAI_` prefix: a Field dispatch is `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>`, and a NoCheck dispatch is `KUNAI_<SELF>_<PARENT>_NO_CHECK = true`. Value-only consts, such as a routing_type or an option kind, and structural consts such as `<SELF>_MAX_DEPTH` have no prefix. Leaving them unprefixed keeps `KUNAI_` as a marker for dispatch edges only.
 
-For example, you write a variable trailer with the template `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` in a parser block. This corresponds to Mechanism 1 in [`dsl-internals.md` §6.5](dsl-internals.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side).
+A variable trailer is written with the template `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` in a parser block. This corresponds to Mechanism 1 in [Read the Kunai compiler pipeline §6.5](dsl-internals.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side).
 
 For example, here is an excerpt from `pkg/kunai/protocols/ipv4.p4`:
 
@@ -80,4 +80,4 @@ Because the vocabulary is data, you can add a new protocol by dropping in one `.
 Kunai bundles 23 protocols: eth, ipv4, ipv6, tcp, udp, icmp, icmp6, vlan, qinq, cw, mpls, gre, vxlan, geneve, gtp, srv6, esp, pfcp, sctp, arp, nsh, erspan and igmp.
 
 When the parent has no field that identifies the child protocol, the `transition select` in the child's parser block validates the child itself.
-See [Bind layers to the vocabulary and select the dispatch](dsl-internals.md#33-bind-layers-to-the-vocabulary-and-select-the-dispatch) and the self-validation section of [Writing a custom protocol](dsl-vocab-authoring.md).
+See [Bind layers to the vocabulary and select the dispatch](dsl-internals.md#33-bind-layers-to-the-vocabulary-and-select-the-dispatch) and [Self-validation](dsl-vocab-authoring.md#62-self-validation).

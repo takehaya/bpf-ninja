@@ -196,7 +196,7 @@ Codegen has already attached each callback's own `btf.Func` to its first instruc
 ### 5.2 Read CaptureInfo
 
 `CaptureInfo` has two values.
-[The Kunai compiler pipeline, §8](dsl-internals.md) explains how they are computed.
+[The Kunai compiler pipeline, §8](dsl-internals.md#8-estimate-the-capture-length) explains how they are computed.
 
 | Field | Meaning | When 0 |
 |---|---|---|
@@ -277,7 +277,7 @@ A callback may use R6 and R7 internally, but the BPF calling convention preserve
 
 bpf-ninja's tracing wrapper puts the context in R6, the start of the packet in R7, `orig_len` in R8, and the readable packet length in R9 before it runs the filter.
 R8 keeps `orig_len` across the filter, and the wrapper then writes it to the capture metadata.
-This contract matches `Hook.PacketPrologue` in `internal/hook`, and [the capture data path](capture-datapath.md) has a table of it too.
+This contract matches `Hook.PacketPrologue` in `internal/hook`, and [the capture data path](capture-datapath.md#build-and-attach-a-capture) has a table of it too.
 
 ## 7. Share the stack
 
@@ -287,7 +287,7 @@ The boundary is `codegen.KunaiStackTop`, -56.
 | Range | Owner | Use |
 |---|---|---|
 | Slots closer to 0 than -56 | host | Host values stay live while the filter runs. Kunai reaches them only through the instructions of the host-supplied `ActionFetcher` and the slots returned by `SetSlotResolver`. |
-| -56 to -512 | kunai | Kunai uses this range while the filter runs. The layout is described in [the Kunai compiler pipeline, §4.4](dsl-internals.md). |
+| -56 to -512 | kunai | Kunai uses this range while the filter runs. The layout is described in [the Kunai compiler pipeline, §4.4](dsl-internals.md#44-check-the-stack-layout). |
 
 The host may use slots deeper than -56 temporarily, but only before the filter runs.
 Once the filter starts, those values are overwritten.
@@ -295,7 +295,7 @@ bpf-ninja builds the keys for argument-based sets in a region starting at -120 a
 
 bpf-ninja keeps the tag at -8, the fexit return value at -12, and the pointer to the argument array at -48 live across the filter.
 Packet set keys go in the range -24 to -40.
-The full table is in [the capture data path](capture-datapath.md) and in the eBPF program generation comment in `internal/program/program.go`.
+The full table is in [the capture data path](capture-datapath.md#build-and-attach-a-capture) and in the eBPF program generation comment in `internal/program/program.go`.
 
 A cBPF filter from `--cbpf` follows the same boundary.
 `internal/program/filter_pcap.go` sets the cbpfc `StackOffset` from `KunaiStackTop`, which puts the scratch memory deeper than -56.
@@ -336,7 +336,7 @@ An adapter returns only `Capabilities`, so all of this lives on the host side.
 
 The smallest wrapper, used by the tests, is `buildXDPWrapper` in `pkg/kunai/dsltest/runner.go`.
 As an XDP program, it copies the packet to the scratch buffer with `bpf_xdp_load_bytes` and runs the filter under the same register contract.
-The details are in [the vocabulary loader and the test infrastructure](internals/kunai-vocab-and-testing.md).
+The details are in [the vocabulary loader and the test infrastructure](internals/kunai-vocab-and-testing.md#32-run-packets-with-the-dsltest-runner).
 
 ## Related documents
 

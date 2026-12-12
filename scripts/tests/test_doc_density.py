@@ -144,6 +144,26 @@ class TestDocDensity(unittest.TestCase):
         self.assertEqual([v.kind for v in vs_en], ["section"])
         self.assertTrue(any("list volume" in r and "> 280" in r for r in vs_en[0].reasons))
 
+    def test_dangerous_devnull_raw_md_labels_and_cross_lang_decisions_flagged(self) -> None:
+        md_devnull = "# Bench\n\n```sh\nsudo bpf-ninja -i eth0 -w /dev/null\n```\n"
+        vs_dn = density.check_text(md_devnull, "docs/en/sample.md", "en")
+        self.assertEqual([v.kind for v in vs_dn], ["line"])
+        self.assertTrue(any("-w /dev/null" in r for r in vs_dn[0].reasons))
+
+        md_raw = "# Ref\n\nSee [`dsl-types.md` §5.4](./dsl-types.md#54-coercion).\n"
+        vs_raw = density.check_text(md_raw, "docs/en/sample.md", "en")
+        self.assertEqual(len(vs_raw), 1)
+        self.assertTrue(any("raw .md filename" in r for r in vs_raw[0].reasons))
+
+        md_en_ja = "# Ref\n\nSee [Lean decisions](../../spec/lean/DECISIONS.md).\n"
+        vs_ej = density.check_text(md_en_ja, "docs/en/sample.md", "en")
+        self.assertEqual(len(vs_ej), 1)
+        self.assertTrue(any("spec/lean/DECISIONS.md" in r for r in vs_ej[0].reasons))
+
+        # Japanese pages linking to spec/lean/DECISIONS.md with a title label are valid.
+        md_ja_ok = "# 参照\n\n[Kunai 意味論の決定台帳](../../spec/lean/DECISIONS.md) を参照してください。\n"
+        self.assertEqual(density.check_text(md_ja_ok, "docs/ja/sample.md", "ja"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

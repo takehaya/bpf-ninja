@@ -100,9 +100,9 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* 6 colon-separated
 
 Octal uses the `0o` prefix, and a decimal with a leading zero such as `010` is an error because readers disagree on 10 versus 8. Besides the `integer` spellings, range ends also accept `0b` binary and `_` between digits, as in `[dport in [1_000..0x7d0]]` for 1000 to 2000.
 
-The parser accepts `has`, but the code generator does not support it and returns `ErrNotImplemented`. Test flags in the where clause with bitwise `&`, as in `tcp.flags & 0x12 == 0x12` ([`dsl-types.md §6.1`](./dsl-types.md#61-arithmetic-operators-----------)).
+The parser accepts `has`, but the code generator does not support it and returns `ErrNotImplemented`. Test flags in the where clause with bitwise `&`, as in `tcp.flags & 0x12 == 0x12` ([Kunai DSL types and operations (§6.1)](./dsl-types.md#61-arithmetic-operators-----------)).
 
-CIDR special cases are listed below (see [`dsl-types.md §4.5`](./dsl-types.md#45-cidr-literals) for the type rules).
+CIDR special cases are listed below (see [Kunai DSL types and operations (§4.5)](./dsl-types.md#45-cidr-literals) for the type rules).
 
 | CIDR form | Behavior |
 |---|---|
@@ -150,11 +150,11 @@ The `action` keyword is an atom reserved at the DSL level. A host can register a
 
 The resolver looks up the `ident` on the right in the name → int32 mapping that the host registered, so the host, not the DSL, decides which names are valid. The bundled XDP host adapter registers `XDP_ABORTED`, `XDP_DROP`, `XDP_PASS`, `XDP_TX`, and `XDP_REDIRECT`.
 
-The left and right operands are symmetric. `cmp-expr` allows an IPv4, IPv6, MAC, or CIDR network literal on either side, so you can write `443 == tcp.dport`, `10.0.0.0/24 == ipv4.dst`, and `fe80::1 == ipv6.src`. The lexer reads the start of each operand in value mode to find a network literal, and the comparison checks that the other side is a single field-ref. Ordered comparisons with a network literal are rejected. For the type rules, see [`dsl-types.md §6.2`](./dsl-types.md#62-comparison-operators------).
+The left and right operands are symmetric. `cmp-expr` allows an IPv4, IPv6, MAC, or CIDR network literal on either side, so you can write `443 == tcp.dport`, `10.0.0.0/24 == ipv4.dst`, and `fe80::1 == ipv6.src`. The lexer reads the start of each operand in value mode to find a network literal, and the comparison checks that the other side is a single field-ref. Ordered comparisons with a network literal are rejected. For the type rules, see [Kunai DSL types and operations (§6.2)](./dsl-types.md#62-comparison-operators------).
 
 #### Bool context and parentheses
 
-When a `field-ref` stands in the `bool-atom` position and the field has type `Int<N>`, it is coerced to Bool as `!= 0`, as in C. See [`dsl-types.md §5.4`](./dsl-types.md#54-intn--bool-coercion-bool-context).
+When a `field-ref` stands in the `bool-atom` position and the field has type `Int<N>`, it is coerced to Bool as `!= 0`, as in C. See [Kunai DSL types and operations (§5.4)](./dsl-types.md#54-intn--bool-coercion-bool-context).
 
 A `bool-atom` takes one of three forms, shown in the first three lines below. The fourth line joins a parenthesized comparison and a `bool-atom` with `==`, a form described after the next paragraph.
 
@@ -167,7 +167,7 @@ where (tcp.dport == 443) == gtp.opt.exists   # bool-eq (iff) through parentheses
 
 Parentheses keep the type of the expression inside them. `(tcp.dport) == 443` is the same integer comparison as `tcp.dport == 443`, and `(tcp.dport + 1) > 444` is an ordered integer comparison too. The `!= 0` conversion to Bool happens only in a Bool context, such as a whole `where` or the operand of a logical operator. `gtp.opt.exists == true` and `true == gtp.opt.exists` both compare two Bools.
 
-A form that joins `bool-atom`s with `==` or `!=` is handled as `WAtomBoolEq` (iff / xor) ([`dsl-types.md §6.2`](./dsl-types.md#62-comparison-operators------)).
+A form that joins `bool-atom`s with `==` or `!=` is handled as `WAtomBoolEq` (iff / xor) ([Kunai DSL types and operations (§6.2)](./dsl-types.md#62-comparison-operators------)).
 
 #### field-ref shapes and precedence
 
@@ -199,13 +199,13 @@ The field-ref shapes, that is, the field accesses you can use in a where clause:
 
 `any(EXPR)` (∃) treats the unindexed aux header stack reference in EXPR as the iteration variable and is true when at least one entry satisfies EXPR. `all(EXPR)` (∀) is true when every entry satisfies EXPR. EXPR must contain exactly one unindexed stack reference; zero or more than one is a parse-time error.
 
-The loop is unrolled statically for the stack capacity unless the expression meets the `bpf_loop` condition in [`dsl-internals.md` §5.5](./dsl-internals.md#55-expand-any-and-all). Parent-counted stacks such as SRv6 segments add an `iter < parent.last_entry+1` guard per iteration so entries past the real count do not match. For example, `where any(srv6.segments.addr == fc00::1)` checks whether the path contains that segment. `any` and `all` range only over aux header stacks, not quantified layers such as `vlan+`, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a parse-time error.
+The loop is unrolled statically for the stack capacity unless the expression meets the `bpf_loop` condition in [Read the Kunai compiler pipeline (§5.5)](./dsl-internals.md#55-expand-any-and-all). Parent-counted stacks such as SRv6 segments add an `iter < parent.last_entry+1` guard per iteration so entries past the real count do not match. For example, `where any(srv6.segments.addr == fc00::1)` checks whether the path contains that segment. `any` and `all` range only over aux header stacks, not quantified layers such as `vlan+`, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a parse-time error.
 
 Key limits of the where clause:
 
 | Item | Limit |
 |---|---|
-| Arithmetic nesting | Up to 16 levels (`maxArithDepth`); 17 or more is `ErrNotImplemented`. Cases where both sides nest 16 levels or where the limit drops inside `Bool == Bool` are covered in [the operators section of `dsl-usage.md`](./dsl-usage.md). |
+| Arithmetic nesting | Up to 16 levels (`maxArithDepth`); 17 or more is `ErrNotImplemented`. Cases where both sides nest 16 levels or where the limit drops inside `Bool == Bool` are covered in [the operators section of the bpf-ninja DSL usage guide](./dsl-usage.md#operators). |
 | `action == NAME` | Works only when the host provides `Action` and `ActionFetcher` in `Capabilities.Lang`. For XDP, fexit attach (`--mode exit`) enables it via `pkg/kunai/host/xdp.FexitCapabilities()`. |
 | Repeated protocols | When a protocol occurs at two or more levels, `proto.field` is ambiguous and `@label.field` is required. |
 | Aux / stack / options | Look inside a wrapper protocol, so the protocol must declare an `out` parameter (`dsl-internals.md §6`). |
@@ -234,7 +234,7 @@ Semantics:
 - `absolute N` captures a fixed N bytes from the start. It does not depend on the shape of the chain and has no quantifier limits.
 
 Limits:
-- In a filter with a quantified layer (`?`/`+`/`*`/`{n,m}`), `headers (+N)?` and `<label_or_proto> (+N)?` capture up to the length reached when the quantified layer matches its maximum count. A packet with fewer layers gets that many extra bytes. See the capture section of [`dsl-usage.md`](./dsl-usage.md).
+- In a filter with a quantified layer (`?`/`+`/`*`/`{n,m}`), `headers (+N)?` and `<label_or_proto> (+N)?` capture up to the length reached when the quantified layer matches its maximum count. A packet with fewer layers gets that many extra bytes. See the capture section of [bpf-ninja DSL usage guide](./dsl-usage.md).
 - A per-capture `where` is ANDed with the `where` of the whole filter.
 - `absolute` is a contextual keyword inside capture. In the rare case where a label is named `absolute`, write `absolute+0` to force the label reading.
 
@@ -292,7 +292,7 @@ The loader classifies dispatch constants by name, using the regexes in `vocab/lo
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | Dispatch to this protocol when the parent's `field` has this value |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | Another accepted value for the same edge. The loader merges it into the `AltValues` of the base constant, and the dispatch fires on any of the values. `<NAME>` records where the value comes from, such as `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472`. The numbered form `_ALT<n>` is an error, and `_alt` is reserved at the end of a field name |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | Blind cast without a check |
-| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | The number of instances an open quantifier (`+`, `*`, `{n,}`) stands for, and the iteration bound of the protocol's parser loops. The default is 8. The loader accepts at most 64, and the code generator sets lower limits for each use, listed in [`dsl-internals.md` §6.6](./dsl-internals.md#66-iteration-limits) |
+| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | The number of instances an open quantifier (`+`, `*`, `{n,}`) stands for, and the iteration bound of the protocol's parser loops. The default is 8. The loader accepts at most 64, and the code generator sets lower limits for each use, listed in [Read the Kunai compiler pipeline (§6.6)](./dsl-internals.md#66-iteration-limits) |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | Condition that ends the chain (for example the MPLS s-bit) |
 
 A constant named `<SELF>_<PARENT>_SANITY_<TYPE>` cannot be used. Declare the value check as a self-validating dispatch in the parser block instead, in the form `transition select(field) { v: accept; default: reject; }`. When the `reSanityName` regex matches a name of that form, the loader rejects it with an explicit error.
@@ -393,11 +393,11 @@ A grammar change requires these updates in the same pull request:
 1. The EBNF rule on this page
 2. The parser function in `pkg/kunai/parser/` or `pkg/kunai/vocab/p4lite/`
 3. The example columns of the tables on this page
-4. [`dsl-types.md`](./dsl-types.md), if the change affects types
+4. [Kunai DSL types and operations](./dsl-types.md), if the change affects types
 
 No automated test catches a mismatch between this page and the parser; review keeps them in step. `TestDocMarkedDSLExamples` compiles and checks only the examples in code blocks marked `# compiles` or `# ErrNotImplemented`, reading the marked examples of the Japanese pages.
 
-## Chain root convention
+## 4. Chain root convention
 
 The grammar does not restrict the root of a `layer-chain`, but in practice:
 
@@ -412,9 +412,9 @@ Exceptions:
 
 At XDP and tc, a short chain whose root is not `eth` gives a resolver warning but still compiles. At cgroup-skb and netfilter, the warning is for a root other than `ipv4` or `ipv6`.
 
-## 4. References
+## 5. References
 
 - [The official P4-16 v1.2.5 specification](https://p4.org/wp-content/uploads/sites/53/2024/10/P4-16-spec-v1.2.5.html). Its BNF is the P4 grammar in Appendix G.
 - [p4c parser grammar](https://github.com/p4lang/p4c/blob/main/frontends/parsers/p4/p4parser.ypp)
-- [`dsl-usage.md`](./dsl-usage.md) is the user-facing guide and a less formal version of this page.
+- [bpf-ninja DSL usage guide](./dsl-usage.md) is the user-facing guide and a less formal version of this page.
 - [`pkg/kunai/vocab/p4lite/conformance_test.go`](../../pkg/kunai/vocab/p4lite/conformance_test.go) pins the P4-16 syntax that p4lite rejects and is the normative definition of the subset boundary.

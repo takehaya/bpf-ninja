@@ -11,6 +11,7 @@ This page explains how to find out why a hook is missing, which flags set the be
 | Understand the retry after the kernel refuses a rewrite | [Retry a refused rewrite with fewer sites](#retry-a-refused-rewrite-with-fewer-sites) |
 | Check rewrites, and use `--validate-regions` | [Scope of the load-stream check](#scope-of-the-load-stream-check), [Check rewrites with the region validator](#check-rewrites-with-the-region-validator) |
 | Choose how the target stops, and know what happens to child processes | [Choose how the target stops on syscalls](#choose-how-the-target-stops-on-syscalls) |
+| Check the equivalence claim and its premise | [Equivalence claim and its premise](#equivalence-claim-and-its-premise) |
 | Check which programs and loaders are out of reach | [Limits](#limits), [Kernel requirements](#kernel-requirements) |
 
 For how to write rules, see [Add hooks at load time with inject-run](inject-run.md).
@@ -41,7 +42,7 @@ For a read-only map's lookup hook, it also offers `"copy_read_only": true` as an
 To make every matched load either carry its hooks or be refused, add `--fail-closed`.
 
 ```sh
-bpf-ninja inject-run --fail-closed --config rules.json --hooks-json hooks.json -- ./loader
+sudo bpf-ninja inject-run --fail-closed --config rules.json --hooks-json hooks.json -- ./loader
 ```
 
 - When a program that a rule matches cannot be injected, its load gets `EPERM`. That covers a failure of the transformation, the metadata, the BTF load, the substituted kernel load or the checker, and a stream the checker cannot be applied to.
@@ -252,6 +253,10 @@ A program with an indirect jump (`BPF_JA|BPF_X`) is not rewritten.
 The region validator of [`tools/regionval`](../../tools/regionval/README.md) runs this check, and the `bpf-ninja` binary contains it as `bpf-ninja regionval`.
 For each window of inserted instructions, the validator decides whether the window keeps the original program's behavior, and whether the hooks at map lookups get the lookup's key and value.
 
+```sh
+sudo bpf-ninja inject-run --validate-regions --config rules.json --hooks-json hooks.json -- ./loader
+```
+
 Figure [-@fig:inject-ops-symbolic-window] shows how symbolic execution checks a lookup `site` window on every path. It verifies that inserted writes stay below the stack floor and that the hook receives the lookup key and result. It also verifies that original arguments, return values, callee-saved registers, and the original stack frame remain intact. See [How a rewrite is checked](internals/injection-verification.md#run-each-window-symbolically) for the rules and proofs in full.
 
 ![Non-interference obligations and hook argument bindings checked by symbolic execution on a lookup site window](../figures/svg/regionval-symbolic-window.svg){#fig:inject-ops-symbolic-window width=155mm}
@@ -291,6 +296,10 @@ It installs the filter when the target's first syscall returns; `execve`, `execv
 - With `--stop-every-syscall`, or where the filter cannot be used, every thread of the target stops at the entry and exit of every syscall instead.
 - Each of those stops costs the target about 12 to 14 µs. A target that makes many syscalls, such as one that updates maps in a loop, runs much slower.
 - What is injected is the same in both modes.
+
+```sh
+sudo bpf-ninja inject-run --stop-every-syscall --config rules.json --hooks-json hooks.json -- ./loader
+```
 
 ### When inject-run falls back to every syscall
 

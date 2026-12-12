@@ -294,5 +294,3 @@ sudo bpf-ninja set add    /sys/fs/bpf/sids dst=fc00::1
 sudo bpf-ninja set list   /sys/fs/bpf/sids     # dst=fc00::1 tag=1 state=active max-bytes=unlimited
 sudo bpf-ninja set schema /sys/fs/bpf/sids     # dst  ipv6  offset 0
 ```
-
-[Back to the DSL usage guide](../dsl-usage.md)

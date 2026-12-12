@@ -148,7 +148,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "macs=/sys/fs/bpf/macs" \
 
 ### キーの幅
 
-- set map 自体のキーは最大 64 バイトですが、DSL フィルターでパケットから作るキーは合計 16 バイトまでです。
+- set map 自体のキーは最大 64 バイトですが、DSL フィルタでパケットから作るキーは合計 16 バイトまでです。
   TEID (4)、IMSI (8)、TEID と IMSI (12)、SRv6 SID (16) はいずれも収まります。
 - 数値のフィールドは 1 つにつき 8 バイトまで、`ipv6` のフィールドは 16 バイトです。16 バイトのキーはそれだけで上限を使い切ります。
 - bit slice をキーにできるのは、64 bit 以下の slice と、`ipv6.dst[0:128]` のように 128 bit のフィールド全体を指す slice です。65 bit から 127 bit の slice は型エラーになります。
@@ -294,5 +294,3 @@ sudo bpf-ninja set add    /sys/fs/bpf/sids dst=fc00::1
 sudo bpf-ninja set list   /sys/fs/bpf/sids     # dst=fc00::1 tag=1 state=active max-bytes=unlimited
 sudo bpf-ninja set schema /sys/fs/bpf/sids     # dst  ipv6  offset 0
 ```
-
-[DSL 利用ガイドに戻る](../dsl-usage.md)

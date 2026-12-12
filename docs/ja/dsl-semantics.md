@@ -1,7 +1,7 @@
 # Kunai DSL の形式仕様を読む
 
 このページは Kunai DSL の言語仕様の Part II です。
-型、リテラル、演算、値域チェック、型エラーの一覧、実装範囲を定める Part I は [`dsl-types.md`](./dsl-types.md) にあります。
+型、リテラル、演算、値域チェック、型エラーの一覧、実装範囲を定める Part I は [Kunai DSL の型と演算の規則](./dsl-types.md) にあります。
 節番号は 2 つの文書で通しになっているので、本文の §1 から §10 は `dsl-types.md` の節を指します。
 
 ## 目次
@@ -18,7 +18,7 @@ Part I はどこに何のチェックを入れるかという実装者向けの�
 
 ## 11. 抽象構文
 
-`dsl-grammar.md` は parser が受理する EBNF、すなわち具象構文を扱います。本節では AST node の inductive な定義である抽象構文を示します。具象から抽象への対応は parser (`pkg/kunai/parser/`) の責務です。
+[DSL 文法定義](./dsl-grammar.md) は parser が受理する EBNF、すなわち具象構文を扱います。本節では AST node の inductive な定義である抽象構文を示します。具象から抽象への対応は parser (`pkg/kunai/parser/`) の責務です。
 
 ### 11.1 表記
 
@@ -310,7 +310,7 @@ p ∈ {vlan, qinq}     lo(q) ≥ 1
 
 Lean では `Check.lean` の `outerTagPos` と `checkProtoShape` が対応し、Go は `codegen.ErrVlanInMetadata` を返します。トンネルの内側の tag と、root が `eth` でない chain には適用されません。bpf-ninja の tc host に `--tc-vlan-reinsert` を付けると、spec の host は `tc_wire_entry` / `tc_wire_exit` になります。この host では `vlanInMetadata` が偽なので、この規則は適用されません。
 
-省略可能な外側の tag はこの規則に該当せず、bracket predicate や where / capture での読み取りを含めて compile できます。filter は kernel が持つ byte 列を参照するため、tag が 1 枚のフレームではこの layer は存在せず、QinQ のフレームでは C-tag を読みます。判断の根拠は `spec/lean/DECISIONS.md` の D-008 と追記 1〜6 にあります。
+省略可能な外側の tag はこの規則に該当せず、bracket predicate や where / capture での読み取りを含めて compile できます。filter は kernel が持つ byte 列を参照するため、tag が 1 枚のフレームではこの layer は存在せず、QinQ のフレームでは C-tag を読みます。判断の根拠は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-008 と追記 1〜6 にあります。
 
 ## 13. 操作的意味論 (Operational Semantics)
 
@@ -478,9 +478,9 @@ parent_dispatch(p, σ_i, P) = ok   かつ   ⟨L(1), σ_i⟩ ⇓_P ✗      ; bo
 dispatch の miss で止まった場合は検査しません。
 §13.4 のとおり、終端の印を持つ header の次では parent_dispatch が miss になります。そのため、miss で止まったスタックはすでに終端しているか、次の header が p ではありません。
 `?` は `{0,1}` と同じ要件を持ちます。
-根拠は `spec/lean/DECISIONS.md` の D-024 で、Lean では `chainEnded` / `iterate` / `extractOpt` が対応します。
+根拠は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-024 で、Lean では `chainEnded` / `iterate` / `extractOpt` が対応します。
 
-反復が正常に止まるのは parent_dispatch の miss か上限への到達だけです。dispatch が一致したうえで L(1) が失敗した場合 (bounds 越え、bracket predicate の不成立) は、`?` の case B のような skip にはなりません。layer 全体が ✗ になります。根拠は `spec/lean/DECISIONS.md` の D-001 と D-005 です。したがって `L?` ≡ `L{0,1}` です。`spec/lean/Kunai/Laws.lean` の `opt_eq_range` がこれを示しています。
+反復が正常に止まるのは parent_dispatch の miss か上限への到達だけです。dispatch が一致したうえで L(1) が失敗した場合 (bounds 越え、bracket predicate の不成立) は、`?` の case B のような skip にはなりません。layer 全体が ✗ になります。根拠は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-001 と D-005 です。したがって `L?` ≡ `L{0,1}` です。`spec/lean/Kunai/Laws.lean` の `opt_eq_range` がこれを示しています。
 
 実装対応としては、固定長 layer の `+` / `*` / `{n,m>4}` は `pkg/kunai/codegen/bpfloop.go` で `bpf_loop` + bpf2bpf callback として出力します。
 `{n,m≤4}` は `chain.go` で静的にアンロールします。
@@ -665,7 +665,7 @@ aux header の extract semantics を定義します。`pkg/kunai/protocols/*.p4`
 
 ```
 ψ = ⟨s, π, α⟩
-  s : StateName        現在の parser state (`start`、ユーザ定義状態、`accept`、`reject`)
+  s : StateName        現在の parser state (`start`、ユーザー定義状態、`accept`、`reject`)
   π : ℕ                cursor (proto layer 内の相対 offset)
   α : AuxView record   抽出済 aux の蓄積
 ```
@@ -895,7 +895,7 @@ BPF verifier の通過性はカーネルに委ねられますが、kunai は次�
 
 1. スタック使用量は KunaiStackTop 以下に収めます。これは `pkg/kunai/codegen/codegen.go` のパッケージドキュメントで固定しています。
 2. ループ上限について、静的アンロールは定数で、`bpf_loop` には引数の上限を定数として渡します。
-3. ポインタ演算については `R0 ≤ R4 ≤ R1` を各ステップで維持します。チェーンの出力が境界チェックを入れます。
+3. ポインター演算については `R0 ≤ R4 ≤ R1` を各ステップで維持します。チェーンの出力が境界チェックを入れます。
 4. レジスタの寿命については、caller-saved (R1-R5) の保持は該当ブロック内のみです。
 
 これらを保ちつつ insns 列が verifier に通れば、insns が実行できるという operational soundness の前提条件は満たされます。
@@ -907,10 +907,10 @@ BPF verifier の通過性はカーネルに委ねられますが、kunai は次�
 | Type soundness の §12 ルール | resolver が resolve/typing.go と typing_errors.go ですべてのルールを検査します。Bool とネットワークリテラルの ordered cmp も、resolver 側で重ねて拒否します。 |
 | Codegen soundness の補題形式の証明 | ありません。§15.3 の概略だけです。 |
 | Verifier acceptance の形式的な性質 | ありません。経験的に検証しているだけです。 |
-| 機械化の枠組み | Lean 4 (`spec/lean/`) です。§11 抽象構文と §13 意味論を全域関数 `Kunai.eval` として実装し、golden vector を `pkg/kunai/dsltest/testdata/spec_vectors.json` に書き出して実機 BPF と照合します。対象は構文論と意味論だけで、BPF 命令列と verifier は対象外です。§13 で決まっていなかった挙動と、実装との食い違いの扱いは `spec/lean/DECISIONS.md` に記録します。 |
+| 機械化の枠組み | Lean 4 (`spec/lean/`) です。§11 抽象構文と §13 意味論を全域関数 `Kunai.eval` として実装し、golden vector を `pkg/kunai/dsltest/testdata/spec_vectors.json` に書き出して実機 BPF と照合します。対象は構文論と意味論だけで、BPF 命令列と verifier は対象外です。§13 で決まっていなかった挙動と、実装との食い違いの扱いは [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) に記録します。 |
 
 #### 既知の verifier corner case
 
 型が OK で Compile も成功するのに、カーネルの verifier が拒否しうる形と、codegen の対処は次のとおりです。
 
-- トップレベルの where が定数 false に評価されるフィルタ (`where false` など) では、Gen はレイヤーチェーンを省き、常に拒否する最小プログラム (R2=0 → filter_result) を返します。判定は `codegen.go::isConstantFalseCondition` にあります。この省略が無いと、`where false` が accept テールを飛び越え、チェーンの境界チェックが残した状態が使われないまま残ります。verifier の liveness 検査はそのプログラムを reject します。
+- トップレベルの where が定数 false に評価されるフィルタ (`where false` など) では、Gen はレイヤチェーンを省き、常に拒否する最小プログラム (R2=0 → filter_result) を返します。判定は `codegen.go::isConstantFalseCondition` にあります。この省略が無いと、`where false` が accept テールを飛び越え、チェーンの境界チェックが残した状態が使われないまま残ります。verifier の liveness 検査はそのプログラムを reject します。

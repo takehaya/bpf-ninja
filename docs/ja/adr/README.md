@@ -48,4 +48,4 @@
 
 [Lean の D-NNN](../../../spec/lean/DECISIONS.md)は意味論の未確定点を扱う別の記録です。
 番号と状態の意味は統合しません。
-[Architecture](../architecture/README.md)から実装との関係を辿れます。
+[全体構造とモジュール対応表](../architecture/README.md)から実装との関係を辿れます。

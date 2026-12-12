@@ -1,12 +1,12 @@
 # Generate filters on several TCP options with a bit accumulator and forget
 
-This page describes a codegen implementation. For how the verifier problem was resolved, read this page together with ADR 0003.
+This page describes a codegen implementation. For how the verifier problem was resolved, read this page together with [ADR 0003](adr/0003-mask-bpf-loop-cursor.md).
 [Architecture overview](architecture/README.md) · [ADR index](adr/README.md)
 
 This page covers how filters that query several options from the same TLV list (the TCP options) are lowered to eBPF, such as
 `eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7`
 and `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]`.
-This lowering is a codegen technique built on Mechanism 7, the TLV option walk described in `dsl-internals.md` §6.5.
+This lowering is a codegen technique built on Mechanism 7, the TLV option walk described in [Read the Kunai compiler pipeline §6.5](dsl-internals.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side).
 
 In short, several options are folded into one bit accumulator and evaluated in a single
 bpf_loop. The verifier rejects the straightforward version, so the loop forces the verifier to
@@ -67,7 +67,7 @@ At the head of the next iteration, `x` is always in the same unknown state, so t
 
 The width of the salt, `width`, must cover every bit that can change.
 
-- For the cursor, which fits in 9 bits (0..511), `byte` is used in practice: wiping the low 8 bits collapses the creeping lower bound enough for convergence. On Linux 6.10 and later, knowledge of bit 8 survives, but switching to an 8-byte salt made multi-option filters heavier, as ADR 0003 records.
+- For the cursor, which fits in 9 bits (0..511), `byte` is used in practice: wiping the low 8 bits collapses the creeping lower bound enough for convergence. On Linux 6.10 and later, knowledge of bit 8 survives, but switching to an 8-byte salt made multi-option filters heavier, as [ADR 0003](adr/0003-mask-bpf-loop-cursor.md) records.
 - For the accumulator, which has one bit flag per atom, `u64` is required. With `byte`, only the low 8 bits
   are forgotten, and the 9th and higher bits keep their history and branch into 2^(N-8) paths. This
   is what caps a `byte` salt at about 8 atoms.
@@ -137,9 +137,9 @@ If any of `rest`, a capture condition, or a capture field reads an option of the
 
 ### Absent layers and edge cases
 
-A bracket predicate is not evaluated when its layer is absent; this is rule D-003. A mask check after the chain, however, treats the folded conditions as false. When the layer may be absent and `where` has no atom for it, the mask check moves to the done landing right after the walk. `accPlan.inLayer` marks this placement.
+A bracket predicate is not evaluated when its layer is absent; this is rule [D-003](spec/lean-decisions.md). A mask check after the chain, however, treats the folded conditions as false. When the layer may be absent and `where` has no atom for it, the mask check moves to the done landing right after the walk. `accPlan.inLayer` marks this placement.
 
-A layer may be absent when its min is 0 or when it is an alternation member. Paths without the layer do not go through this check. If `where` has an atom of the same layer, D-003 requires the verdict to be false when the layer is absent. Because the accumulator stays at 0 when the walk does not run, the mask check after the chain rejects an absent layer and gives the right verdict. When the layer is always present, the check also goes after the chain, as `accLayerAlwaysPresent` decides.
+A layer may be absent when its min is 0 or when it is an alternation member. Paths without the layer do not go through this check. If `where` has an atom of the same layer, [D-003](spec/lean-decisions.md) requires the verdict to be false when the layer is absent. Because the accumulator stays at 0 when the walk does not run, the mask check after the chain rejects an absent layer and gives the right verdict. When the layer is always present, the check also goes after the chain, as `accLayerAlwaysPresent` decides.
 
 - A repeating layer would need the accumulator reset to 0 for each instance, so it is refused.
 - When the same option appears twice or more, the last value decides. This matches the specification's `latestView` and the path that uses position slots. When the kind matches, the atom's bit is cleared before the next comparison.

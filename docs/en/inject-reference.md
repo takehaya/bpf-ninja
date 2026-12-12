@@ -385,8 +385,12 @@ A program loaded twice is listed twice.
 With `--lookups-json`, it also reads the file `inject-run` wrote for the same load and marks, for each call, whether `auto` skips it before checking stack capacity.
 
 ```sh
-bpf-ninja inject-run --lookups-json lookups.json -- ./loader &
-bpf-ninja -p "$PROG_ID" --list-progs --list-maps --lookups-json lookups.json
+# Terminal 1: run the loader while writing the call listing
+sudo bpf-ninja inject-run --lookups-json lookups.json -- ./loader
+
+# Terminal 2: list the loaded program's maps using the program ID printed by loader
+PROG_ID=<program ID printed by loader>
+sudo bpf-ninja -p "$PROG_ID" --list-progs --list-maps --lookups-json lookups.json
 ```
 
 ```text
@@ -425,3 +429,7 @@ Each use is matched, in order, to the load-time call with the same op, map, func
 The program is found by its entry function; for a program loaded more than once, the last load is used.
 With `--json`, each program gets a `maps` list of functions with their `calls`, `callbacks` and `uses`.
 A use's `pc` there indexes the translated instructions, and its `site` and `reason` come from the lookups file.
+
+```sh
+sudo bpf-ninja -p "$PROG_ID" --list-progs --list-maps --json
+```

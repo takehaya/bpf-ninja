@@ -50,7 +50,7 @@ When present, entries must contain both fields, start at original instruction ze
 - For a site with context passed down from the entry, `pass`, a list of `{start, reg, saved}`. The site's function comes first, followed by each caller passing the context, identified by decoded original start index and the entry register R1-R5 stored into its context slot.
 
 The checker verifies that the prelude copies the named source; it does not prove that the source semantically contains the context.
-For map calls, omission selects the existing entry-frame path; the older P4 tail-call shape may instead initialize a callee frame directly from helper R1.
+For map calls, omission selects the existing entry-frame path; the older P4 tail-call insertion shape (see the table below) may instead initialize a callee frame directly from helper R1.
 For a lookup, `any` requires the hook on both the hit and miss paths.
 
 ## Lookup arguments and applicability
@@ -253,7 +253,12 @@ The kinds distinguish an empty original, an empty mapping, a length mismatch and
 
 ## Tests and local corpus evidence
 
-Run `go test ./pkg/injectcheck ./pkg/inject ./cmd/inject-check`.
+Run the unit tests with:
+
+```sh
+go test ./pkg/injectcheck ./pkg/inject ./cmd/inject-check
+```
+
 `TestPairCorpus` builds the CLI and compares its full verdict against the API and expected `{accepted, kind}` for the committed format 2 corpus.
 That corpus covers seven accepted configurations and eleven mutations, which is the scope of the committed CLI/API agreement evidence.
 
@@ -263,12 +268,17 @@ It rejects a different register, a different slot, and a missing matching initia
 The dependency test rejects a direct or transitive dependency on `pkg/inject` from the checker or CLI.
 
 Privileged `TestBpf*` fixtures use only load and `BPF_PROG_TEST_RUN` and are registered in `scripts/test/privileged.py`.
-Run them as root in a suitable test VM with `go test ./pkg/injectcheck -run '^TestBpf' -v`.
+Run them as root in a suitable test VM with:
+
+```sh
+go test ./pkg/injectcheck -run '^TestBpf' -v
+```
+
 They cover map identity and the verifier premise for lookup, delete and tail-call postludes.
 
 The local-only census requires `BPF_NINJA_VALIDATE_OBJECTS`, `BPF_NINJA_VALIDATE_CENSUS` and `BPF_NINJA_VALIDATE_OUTPUT`.
 The census results must contain `<object>--<program>/plain/load.json` with a `Bound` from the external stack-audit tool; this repository does not produce that audit.
 
-Missing bounds produce `INPUT_REFUSED` rows for all four forms and are excluded from acceptance counts.
+Missing bounds produce `INPUT_REFUSED` rows for all four forms (`typed`, `static`, `raw-typed`, and `raw-static`) and are excluded from acceptance counts.
 Raw-form counts and plans are computed independently; a typed refusal produces an explicit `RAW_NOT_RUN` row.
 Four forms repeat each program, so rows are not independent samples.

@@ -4,6 +4,39 @@
 既存のインターフェースや XDP プログラムは操作しません。
 一連の手順は [docs-capture.sh](../../../scripts/test/docs-capture.sh) にまとまっています。
 
+## 定番のキャプチャ例
+
+以下の 6 つが代表的な実行手順です。対象インターフェース `eth0` は環境に合わせて置き換えてください。
+
+```sh
+# 1) DSL 一致: 3 件取得して終了する
+sudo bpf-ninja --mode xdp -i eth0 -c 3 -w match.pcapng 'eth/ipv4/icmp[type==8]'
+
+# 2) DSL 不一致: 件数に達しないため Ctrl-C で停止する
+sudo bpf-ninja --mode xdp -i eth0 -w nomatch.pcapng 'eth/ipv4/tcp[dport==80]'
+
+# 3) legacy 構文 (--cbpf には libpcap 付きビルドが必要)
+sudo bpf-ninja --cbpf --mode xdp -i eth0 -c 3 -w legacy.pcapng 'icmp'
+
+# 4) raw-dump で保存し、停止後に pcap-ng へ変換する
+sudo bpf-ninja --mode xdp -i eth0 -c 3 --raw-dump -w raw 'eth/ipv4/icmp[type==8]'
+bpf-ninja convert -r 'raw.W*.cpu*.raw' -o raw.pcapng
+```
+
+set を使った実行中の絞り込みと tag ごとの分割は次のように実行します。実行中の `set del` や `set add` の手順は [実行中の set を更新する](runtime-sets.md) を参照してください。
+
+```sh
+# 5) set を使った live フィルタリング
+PIN=/sys/fs/bpf/types
+sudo bpf-ninja set create "$PIN" --key 'type:u8'
+sudo bpf-ninja set add "$PIN" type=8 tag=7
+sudo bpf-ninja --mode xdp -i eth0 --set "types=$PIN" -w set.pcapng 'eth/ipv4/icmp[type in @types]'
+
+# 6) tag ごとに分割し、entry 削除時に合算する (残った shard は merge --base で合算できる)
+sudo bpf-ninja --mode xdp -i eth0 --set "types=$PIN" --split-by-tag --finalize-on-del -w tag.pcap 'eth/ipv4/icmp[type in @types]'
+bpf-ninja merge --base tag.pcap
+```
+
 ## 必要条件
 
 - 検証用の Linux VM と root 権限
@@ -56,5 +89,3 @@ pcap と stderr は表示された `/tmp/bpf-ninja-docs.*` ディレクトリに
 このスクリプトは小規模な ICMP の取得と出力を確認します。
 CI でも実行されます。
 より広範囲な回帰試験は `make test-bpf` と `make test-integration` で実行できます。必要な環境については [root 権限でのテスト](../../privileged-tests.md) を参照してください。
-
-[キャプチャガイド](../cli/capture.md) · [出力ガイド](../cli/output.md)

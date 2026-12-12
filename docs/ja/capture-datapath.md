@@ -2,7 +2,7 @@
 
 このページは、パケットが kernel の hook で選ばれてから出力ファイルに書かれるまでの実装を段階ごとに説明します。
 capture の経路を変更する開発者が、各段階の処理とコードの場所を調べるために使います。
-利用者向けの操作は [capture guide](cli/capture.md) と [出力の説明](cli/output.md) に、コード全体の案内は [実装の案内](architecture/README.md) にあります。
+利用者向けの操作は [Capture の観測点と対象を選ぶ](cli/capture.md) と [出力の説明](cli/output.md) に、コード全体の案内は [実装の案内](architecture/README.md) にあります。
 
 ## 全体の流れをつかむ
 
@@ -13,7 +13,7 @@ capture の経路を変更する開発者が、各段階の処理とコードの
 
 | ステージ | 名前 | 処理 |
 |---:|---|---|
-| 1 | フィルター | 引数の条件、set の lookup、kunai または cBPF の式を評価します。 |
+| 1 | フィルタ | 引数の条件、set の lookup、kunai または cBPF の式を評価します。 |
 | 2 | ring への書き込み | reserve、metadata と record block とパケットの書き込み、submit を行います。 |
 | 3 | CPU ごとの ring | `ARRAY_OF_MAPS` から CPU の枠ごとの `RingBuf` を lookup します。 |
 | 4 | reader | shard ごとの goroutine が読み、batch にして sink へ渡します。 |
@@ -38,7 +38,7 @@ gated capture はステージ 1 と 2 を fentry と fexit の 2 本のプログ
 | CLI から probe のロードまで | [observer.go](../../cmd/bpf-ninja/observer.go)、[program.go](../../internal/program/program.go) | [capture を組み立てて attach する](#capture-を組み立てて-attach-する) |
 | hook の種類ごとの context と verdict | [internal/hook](../../internal/hook/) | [hook の種類ごとに packet を読む](#hook-の種類ごとに-packet-を読む) |
 | static 関数の context と証明 | [static_ctx.go](../../internal/program/static_ctx.go)、[static_xdp.go](../../internal/program/static_xdp.go)、[internal/ctxflow](../../internal/ctxflow/) | [static 関数の context を helper で読む](#static-関数の-context-を-helper-で読む) |
-| フィルターの gate | [program.go](../../internal/program/program.go)、[program_xdp.go](../../internal/program/program_xdp.go) | [ステージ 1 でフィルターを評価する](#ステージ-1-でフィルターを評価する) |
+| フィルタの gate | [program.go](../../internal/program/program.go)、[program_xdp.go](../../internal/program/program_xdp.go) | [ステージ 1 でフィルターを評価する](#ステージ-1-でフィルターを評価する) |
 | set の key と tag | [setslots.go](../../internal/program/setslots.go)、[program.go](../../internal/program/program.go) | [set の key を組み立てて tag を運ぶ](#set-の-key-を組み立てて-tag-を運ぶ) |
 | ring への書き込みと `RawSample` | [program.go](../../internal/program/program.go)、[capture.go](../../internal/capture/capture.go) | [ステージ 2 で record を ring に書く](#ステージ-2-で-record-を-ring-に書く) |
 | record block | [internal/record](../../internal/record/)、[internal/recordbuild](../../internal/recordbuild/)、[record.go](../../internal/program/record.go) | [record block に判断材料を書く](#record-block-に判断材料を書く) |
@@ -69,9 +69,9 @@ loader は `program.LoadMultiPointRecord` か `program.LoadMultiPointRecordFollo
 
 2 つの loader は `loadMultiPointRecord` を呼び、この関数が次の順で処理します。
 
-1. `checkCaptureShape` が target、stage、フィルター、record layout の組み合わせを検査します。stage が 2 つあれば gated capture とし、`gatedStages` が入口、出口の順に並べます。
+1. `checkCaptureShape` が target、stage、フィルタ、record layout の組み合わせを検査します。stage が 2 つあれば gated capture とし、`gatedStages` が入口、出口の順に並べます。
 2. `sharedTargetHook` が全 target に共通の `*hook.Hook` を求めます。
-3. `compileStages` が stage ごとに 1 回フィルターをコンパイルします。結果は全 target で共有します。
+3. `compileStages` が stage ごとに 1 回フィルタをコンパイルします。結果は全 target で共有します。
 4. `createShardedRingbuf` が ring を作り、`initExportStats` が計数の map を作ります。
 5. `createGatedHold`、`createScratch`、`createRecordSnapshot`、`createSetGate` が、必要な補助 map だけを作ります。
 6. `attachTargets` が target ごとに `attachTarget` を呼びます。`attachTarget` は stage ごとに `attachPlan.observerInsns` で命令列を作り、`tryAttachTracingProbe` でロードして attach します。
@@ -87,7 +87,7 @@ loader は `program.LoadMultiPointRecord` か `program.LoadMultiPointRecordFollo
 
 `buildTracingInsnsForHook` は record layout を nil にして `buildRecordingInsns` を呼びます。
 そのため、単一 stage の命令列はすべて `buildRecordingInsns` が作ります。
-フィルターと map は全 target で共有し、命令列だけを target ごとに作ります。
+フィルタと map は全 target で共有し、命令列だけを target ごとに作ります。
 target ごとに変わるのは、引数の offset、static 関数の context の読み方、fexit の戻り値の位置です。
 
 `tryAttachTracingProbe` はロードの前に `checkObserverHelpers` で命令列の helper 呼び出しを検査します。
@@ -109,7 +109,7 @@ capture が作る map は次のとおりです。
 | `ninja_<label>_rb_outer` | `ArrayOfMaps` | `createShardedRingbuf` | CPU 番号から inner の ring を lookup します。 |
 | `ninja_<label>_rb_in` | `RingBuf` | `createShardedRingbuf` | shard ごとの ring です。 |
 | `ninja_stats` | `PerCPUArray` | `initExportStats` | export の計数を持ちます。 |
-| `ninja_<label>_sc` | `PerCPUArray` | `createScratch` | フィルターが読むパケット先頭のコピーを置きます。value は `scratchBufSize` の 512 byte です。 |
+| `ninja_<label>_sc` | `PerCPUArray` | `createScratch` | フィルタが読むパケット先頭のコピーを置きます。value は `scratchBufSize` の 512 byte です。 |
 | `ninja_<label>_rec` | `PerCPUArray` | `createRecordSnapshot` | `--record filter` が比較した値の snapshot を置きます。 |
 | `ninja_closed` | `Hash` | `initTagBarrier` | 閉じた tag の tombstone を持ちます。 |
 | `ninja_gated_hold` | `PerCPUArray` | `createGatedHold` | gated capture の hold slot です。 |
@@ -222,7 +222,7 @@ verifier の log に `R6 invalid mem access 'scalar'` があれば、直接の�
 
 helper が失敗した呼び出しは `exit` へジャンプし、何も書きません。
 この経路の fexit は戻り値の位置を BTF から決められないため、`stageReturnOffset` が `fexitReturnViaHelper` を返し、`loadSavedReturn` が `bpf_get_func_ret` で戻り値を読みます。
-`staticTCHook` の `OuterVlanTag` は error を返すので、この経路で `--tc-vlan-reinsert` のフィルターは使えません。
+`staticTCHook` の `OuterVlanTag` は error を返すので、この経路で `--tc-vlan-reinsert` のフィルタは使えません。
 gated capture の出口は失敗しうる prologue より先に深さを戻して hold を消費します。
 `buildGatedExitInsns` の `deferPrologue` がこの順序を選びます。
 
@@ -336,7 +336,7 @@ user space では `--split-by-tag` がこの値で出力先を分けます。
 
 ## ステージ 2 で record を ring に書く
 
-ステージ 2 は、フィルターを通過したパケットを 1 件の record として ring に書きます。
+ステージ 2 は、フィルタを通過したパケットを 1 件の record として ring に書きます。
 tracing では `captureWithRecord` が、`--mode xdp` では `captureXDPNative` がこの epilogue を作ります。
 `captureWithRingbuf` は、record block なしで `captureWithRecord` を呼びます。
 
@@ -441,7 +441,7 @@ KindEntry    8  u32  site
 kernel 側では、[record.go](../../internal/program/record.go) の `emitRecordBlock` が block を書きます。
 
 - `captureWithRecord` は、block の大きさを reserve の長さに加え、`recordMode` で `mode` に `capture.ModeRecordFlag` を立てます。
-- filter の block は、フィルターが比較した値そのものを記録します。`emitSnapStore` が比較の時点で値を `ninja_<label>_rec` に保存し、`emitRecordBlock` がそこから block にコピーします。同じ field は 1 回だけ読み、条件と set の key の両方がその値を使います。
+- filter の block は、フィルタが比較した値そのものを記録します。`emitSnapStore` が比較の時点で値を `ninja_<label>_rec` に保存し、`emitRecordBlock` がそこから block にコピーします。同じ field は 1 回だけ読み、条件と set の key の両方がその値を使います。
 - entry の block は、reserve のあとに引数を読みます。pointer の先は `bpf_probe_read_kernel` で読み、読めた field の bit を `recordValidSlot` に集めて `valid` に書きます。
 
 site id は capture の中だけで通用する番号です。
@@ -502,7 +502,7 @@ slot の主な field は次のとおりです。
 fentry の `buildGatedEntryInsns` は次の順で動きます。
 
 1. いちばん内側の開いた深さで、入口の jiffies が 1 jiffy より前なら、深さを 0 に戻して `statHoldResync` を数えます。fexit が skip されて深さが戻らなかった場合に備える処理です。
-2. 一致するかどうかにかかわらず、フィルターの前に深さを 1 つ進めます。呼び出しに番号を振り、入口の jiffies と番号を `holdEnterJ` と `holdEnterI` に記録します。
+2. 一致するかどうかにかかわらず、フィルタの前に深さを 1 つ進めます。呼び出しに番号を振り、入口の jiffies と番号を `holdEnterJ` と `holdEnterI` に記録します。
 3. `buildFilterGate` と `emitTagBarrier` を実行します。
 4. `ninja_hold_stop` のフラグが立っていれば、何も書かずに終わります。
 5. 深さが `holdSlots` を超えていれば、`statHoldOverflow` を数えて終わります。
@@ -849,7 +849,7 @@ user space の計数は 3 か所にあります。
 - `hold_depth_overflow` は `HoldOverflow`、`hold_depth_resync` は `HoldResync` です。
 - `consumed` は `Consumed`、`intentional_limit` は `limited`、`null_discard` は `nullRecords` です。
 - `persistence_unconfirmed` は、`consumed` から `written`、`intentional_limit`、`null_discard`、`malformed` を引いた残りです。負になる場合は 0 にします。
-- `filtered_or_parse_rejected` は常に `unmeasured` という文字列です。フィルターで除外したパケットは数えていません。
+- `filtered_or_parse_rejected` は常に `unmeasured` という文字列です。フィルタで除外したパケットは数えていません。
 
 `status` は次の順で決まります。
 
@@ -910,8 +910,8 @@ ring に残る量はこの時点で有限になるので、各 shard は consume
 
 tag barrier は [tag_barrier.go](../../internal/program/tag_barrier.go) にあります。
 
-- `initTagBarrier` が `ninja_closed` を作ります。`Hash` で、entry は 65,536 個までです。`createSetGate` は、capture か target のフィルターが set を使うときだけこれを呼びます。
-- `emitTagBarrier` は、フィルターと set の lookup のあと、ring への書き込みの前に置かれます。`tagSlot` の値で `ninja_closed` を lookup し、entry があれば `exit` へジャンプします。
+- `initTagBarrier` が `ninja_closed` を作ります。`Hash` で、entry は 65,536 個までです。`createSetGate` は、capture か target のフィルタが set を使うときだけこれを呼びます。
+- `emitTagBarrier` は、フィルタと set の lookup のあと、ring への書き込みの前に置かれます。`tagSlot` の値で `ninja_closed` を lookup し、entry があれば `exit` へジャンプします。
 - `Probe.BlockTag` は tag の tombstone を入れ、続けて `Probe.Barrier` を待ちます。戻った時点で、その tag を通過させた実行は reserve から submit までを終えています。
 - tombstone は capture の終了まで残ります。set に同じ tag の entry を入れ直しても、その tag の record は書かれません。
 
@@ -1019,7 +1019,7 @@ probe が安全を確認できなければ、その形を作る hook site を sk
 
 skip された site には生成 hook の関数がないので、capture はそこに attach できません。
 残った site の hook には attach できます。
-実装は [lookup_transform.go](../../pkg/inject/lookup_transform.go) にあり、利用者向けの説明は [troubleshooting](troubleshooting.md) にあります。
+実装は [lookup_transform.go](../../pkg/inject/lookup_transform.go) にあり、利用者向けの説明は [ロード済みの program にない関数を調べる](attach-troubleshooting.md) にあります。
 
 2 つ目は gated capture の開始時にあります。
 [internal/program の tailcall_guard.go](../../internal/program/tailcall_guard.go) の `checkGatedTailCallTarget` は、次の 2 つがともに真のとき gated capture を拒否します。
@@ -1065,7 +1065,7 @@ gated capture は必ず 2 本を attach するので、attach を試みる前に
 - [実装の案内](architecture/README.md) は、コード全体の構造と文書の対応を示します。
 - [Kunai コンパイラのパイプラインを読む](dsl-internals.md) は、ステージ 1 の式について命令列の生成を扱います。
 - [Kunai の host ABI を引く](host-abi-reference.md) は、式の命令列と wrapper の間で守るレジスタと stack の規約を扱います。
-- [capture guide](cli/capture.md) は観測点と target の選び方を、[gated capture](cli/gated-capture.md) は入口と出口の組を、[生成した hook での capture](inject-hook-capture.md) は `--site`、`--record`、follow の使い方を扱います。
+- [Capture の観測点と対象を選ぶ](cli/capture.md) は観測点と target の選び方を扱います。[入口と出口の両方に一致した packet を取る](cli/gated-capture.md) は入口と出口の組を、[生成した hook での capture](inject-hook-capture.md) は `--site`、`--record`、follow の使い方を扱います。
 - [出力の説明](cli/output.md) は、shard、合算、`--split-by-tag`、byte cap の使い方を扱います。
 - [set の説明](cli/sets.md) は、set の key と value の作り方を扱います。
 - [キャプチャの完了と損失の指標](capture-lifecycle.md) は、停止の契約と `capture status` の field の意味を扱います。

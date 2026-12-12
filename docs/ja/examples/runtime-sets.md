@@ -2,25 +2,31 @@
 
 [キャプチャレシピ](capture-recipes.md) では ICMP type を key にした専用の map を使い、一つの capture の途中で条件を変更します。
 実行には root 権限、マウント済みの bpffs、pin の書き込み権限が必要です。
-以下の `$PIN` と `$BINARY` は、スクリプトが用意する pin とビルド済みのバイナリを表します。
 
 ## set を作って capture する
 
+Terminal 1 で set を作成して entry を入れ、capture を開始します。
+
 ```sh
-"$BINARY" set create "$PIN" --key 'type:u8'
-"$BINARY" set add "$PIN" type=8 tag=7
-"$BINARY" set schema "$PIN"
-"$BINARY" set list "$PIN"
+# Terminal 1: set を作って capture を開始する
+PIN=/sys/fs/bpf/types
+sudo bpf-ninja set create "$PIN" --key 'type:u8'
+sudo bpf-ninja set add "$PIN" type=8 tag=7
+sudo bpf-ninja set schema "$PIN"
+sudo bpf-ninja set list "$PIN"
+
+sudo bpf-ninja --mode xdp -i eth0 --set "types=$PIN" -w set.pcapng 'eth/ipv4/icmp[type in @types]'
 ```
 
-capture は `--set "types=$PIN" 'eth/ipv4/icmp[type in @types]'` で開始します。
-起動時の表示を待ってから、echo request を 3 件送ります。
-次に entry を削除して 3 件送り、同じ key を再度追加してさらに 3 件送ります。
+`capturing (...)...` が表示されてから、echo request を 3 件送ります。
+次に Terminal 2 で entry を削除して 3 件送り、同じ key を再度追加してさらに 3 件送ります。
 最終的な pcap と summary の件数は 6 件になります。
 
 ```sh
-"$BINARY" set del "$PIN" type=8
-"$BINARY" set add "$PIN" type=8 tag=7
+# Terminal 2: パケットを流しながら entry を削除して再度追加する
+PIN=/sys/fs/bpf/types
+sudo bpf-ninja set del "$PIN" type=8
+sudo bpf-ninja set add "$PIN" type=8 tag=7
 ```
 
 `set list` は現在の map の内容を表示します。
@@ -28,8 +34,25 @@ capture は `--set "types=$PIN" 'eth/ipv4/icmp[type in @types]'` で開始しま
 
 ## tag ごとに完成させる
 
-別のケースでは `--split-by-tag --finalize-on-del` を指定し、3 件送ってから `set del` を実行します。
-スクリプトは新しい出力先に tag=7 の合算ファイルが作られるまで、時間制限付きで待ちます。
+`--split-by-tag --finalize-on-del` を指定すると、entry の削除を合図に tag ごとの合算ファイルを完成させられます。
+Terminal 1 で capture を開始し、echo request を 3 件送ります。
+
+```sh
+# Terminal 1: tag ごとの分割と削除時の合算を有効にして capture する
+PIN=/sys/fs/bpf/types
+sudo bpf-ninja --mode xdp -i eth0 --set "types=$PIN" --split-by-tag --finalize-on-del -w tag.pcap 'eth/ipv4/icmp[type in @types]'
+```
+
+次に Terminal 2 で entry を削除し、tag=7 の合算ファイル `tag.7.pcap` が作られるまで時間制限付きで待ってから中身を読みます。
+
+```sh
+# Terminal 2: entry を削除し、tag.7.pcap の出現を待ってから読む
+PIN=/sys/fs/bpf/types
+sudo bpf-ninja set del "$PIN" type=8
+timeout 15s sh -c 'until [ -f tag.7.pcap ]; do sleep 0.1; done'
+tcpdump -n -r tag.7.pcap
+```
+
 このファイルの出現が完成の合図です。
 一定時間の経過や live shard の存在だけでは、完成と判断しません。
 一度 finalize した tag は同じ capture の中では再利用しません。
@@ -39,9 +62,9 @@ capture は `--set "types=$PIN" 'eth/ipv4/icmp[type in @types]'` で開始しま
 - `set resize` を実行する前に、capture と更新中の writer を止めます。
 - pin を置き換えても、既存の capture は古い map を参照し続けます。新しい map を使うには attach し直します。
 - entry の削除と unpin は別の操作です。
-- スクリプトは capture を止めた後、自分で作った pin だけを外します。共有の map は削除しません。
+- capture を止めた後、自分で作った pin だけを `rm -- "$PIN"` で外します。共有の map は削除しません。
 
-一連の実行、期待件数、停止、後片付けは次のコマンドで確認できます。
+`scripts/test/docs-capture.sh` は、一時的なネットワーク名前空間の中で上の 2 つのシナリオ（実行中の更新と tag ごとの完成）を自動で実行し、期待件数、停止、後片付けを確認します。
 スクリプトは tcpdump 構文のコンパイルに libpcap を使う `--cbpf` も試すため、libpcap 付きでビルドします。C コンパイラと libpcap の開発用パッケージが必要です。
 
 ```sh

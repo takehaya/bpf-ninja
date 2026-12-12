@@ -67,7 +67,7 @@
 - [コンパイルパイプラインとコード生成](docs/ja/dsl-internals.md) | lexer・parser・resolver・codegen の処理、レジスタと stack、可変長の walk
 - [vocab loader と試験の仕組み](docs/ja/internals/kunai-vocab-and-testing.md) | `.p4` の読み込み、p4lite と p4c-check、dsltest と spec vector
 - [vocabulary に P4-16 を使う理由](docs/ja/kunai-overview-article.md) | protocol の知識の書き方として P4-16 の部分集合を選んだ理由
-- [TCP オプション多段アキュムレータ設計](docs/ja/dsl-multi-option-accumulator.md) | 複数 TCP オプション条件の単一パス評価設計
+- [TCP オプション bit アキュムレータ設計](docs/ja/dsl-multi-option-accumulator.md) | 複数 TCP オプション条件の単一パス評価設計
 
 ### 3. Bytecode Injection・検証・テスト
 
@@ -90,7 +90,7 @@
 ### 2. 仕様の決定と測定の記録
 
 - [Kunai 意味論の決定台帳（D-NNN）](spec/lean/DECISIONS.md) | Lean 仕様と Go 実装の意味論決定・差分台帳
-- [Kunai フィルタ性能ベンチマーク](docs/ja/dsl-benchmark.md) | フィルタ評価コストの測定方法と結果
+- [Kunai フィルタ性能ベンチマーク](docs/ja/dsl-benchmark.md) | フィルタ評価コストの測定方法と再現手順
 - [高負荷下 attach と RCU 調査記録](docs/ja/attach-under-load-rcu-finding.md) | 高負荷下での attach 挙動と RCU の調査メモ
 
 ### 3. 研究資料と発表

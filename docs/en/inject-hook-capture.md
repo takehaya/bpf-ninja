@@ -10,13 +10,13 @@ For how to create hooks, see [Add hooks at load time with inject-run](inject-run
 ## Try the smallest example
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_sessions -w sessions.pcap
-bpf-ninja -p "$PROG_ID" --func ninja_sessions --list-params --members
-bpf-ninja -p "$PROG_ID" --func ninja_sessions --arg-filter 'value->action==2' -w action2.pcap
+sudo bpf-ninja -p "$PROG_ID" --func ninja_sessions -w sessions.pcap
+sudo bpf-ninja -p "$PROG_ID" --func ninja_sessions --list-params --members
+sudo bpf-ninja -p "$PROG_ID" --func ninja_sessions --arg-filter 'value->action==2' -w action2.pcap
 ```
 
-The first command captures every packet that reaches the hook `ninja_sessions`.
-The second lists the hook's arguments, and the third selects packets by a member of the value.
+`ninja_sessions` is an example hook generated for a `sessions` map (see the walkthrough's `ninja_recent_push` in the section below).
+The first command captures every packet that reaches `ninja_sessions`, the second lists the hook's arguments, and the third selects packets by a member of the value.
 
 ## Attach a capture to a hook
 
@@ -35,7 +35,7 @@ The main capture options work as follows:
 With the program loaded in [Walk through an example](inject-run.md#walk-through-an-example), a capture looks like this:
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_recent_push -v -c 3 -w push.pcap
+sudo bpf-ninja -p "$PROG_ID" --func ninja_recent_push -v -c 3 -w push.pcap
 ```
 
 ```
@@ -55,12 +55,12 @@ Take a hash map whose value is `struct pol { __u32 action; __u16 port; }`.
 List the arguments of the generated typed hook, then filter on its value.
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_policies --list-params --members
-bpf-ninja -p "$PROG_ID" --func ninja_policies \
+sudo bpf-ninja -p "$PROG_ID" --func ninja_policies --list-params --members
+sudo bpf-ninja -p "$PROG_ID" --func ninja_policies \
   --arg-filter 'value->action==2' -c 3 -w action2.pcap
 ```
 
-The [test fixture](../../scripts/test/argmember/) loads such a map under `inject-run` and sends TCP packets to ports 443, 80 and 22 with `BPF_PROG_TEST_RUN`.
+The [argument-member test fixture](../../scripts/test/argmember/) in the repository loads such a map under `inject-run` and sends TCP packets to ports 443, 80 and 22 with `BPF_PROG_TEST_RUN`.
 Ports 443 and 80 have entries with actions 2 and 1; port 22 misses.
 On kernel 7.0.13, the parameter list includes these lines:
 
@@ -79,8 +79,13 @@ The first row is:
 
 - `value->action!=2` selects port 80.
 - `value->port==be16(443)` selects port 443, because `port` holds network-order bytes. A recorded `value->port` shows the stored bytes as a host-order integer, not as the `be16` literal.
-- A set works too, as in `--set 'ports=/sys/fs/bpf/ports,key(dport=arg:key->dport)' --arg-filter '@ports'`.
+- You can also filter against a pinned BPF map using `--set`, as shown below.
 - For comparisons, set bindings and read failures, see [Filtering on arguments and struct members](arg-member-filter.md).
+
+```sh
+sudo bpf-ninja -p "$PROG_ID" --func ninja_policies \
+  --set 'ports=/sys/fs/bpf/ports,key(dport=arg:key->dport)' --arg-filter '@ports' -w ports.pcap
+```
 
 A hook that takes a pointer to a scalar, such as a bloom-filter or queue hook, is read at index 0.
 At `ninja_seen_peek` or `ninja_recent_push`, use `--arg-filter 'value[0]==64'`, and use `peek:any` to keep testing values once every length is in the bloom filter.
@@ -208,15 +213,15 @@ A generic or dispatch hook serves several maps and has no size tags.
 
 ### See a recording example
 
-This example uses the [record fixture](../../internal/program/record_kernel_test.go).
+This example uses the [recording test fixture](../../internal/program/record_kernel_test.go) in the repository.
 The fixture's program looks up and updates `pols`, and looks up a read-only map `ro`.
 The hook on `ro` is static.
 The output is from kernel 7.0.13.
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func rec_pols --arg-filter 'value->pol_rc>=3' \
+sudo bpf-ninja -p "$PROG_ID" --func rec_pols --arg-filter 'value->pol_rc>=3' \
   --arg-filter 'key->policy_index<=9' -c 2 -w filter.pcapng
-bpf-ninja -p "$PROG_ID" --func rec_pols --func rec_pols_update --func rec_ro \
+sudo bpf-ninja -p "$PROG_ID" --func rec_pols --func rec_pols_update --func rec_ro \
   --record entry -c 10 -w entry.pcapng
 tshark -r entry.pcapng -T fields -e frame.interface_name -e frame.comment
 ```
@@ -315,6 +320,6 @@ Each key costs `8 × recorded fields × possible CPUs` bytes in the per-CPU map 
 At the maximum of 32 fields, the 1,024 keys cost 256 KiB per possible CPU: 4 MiB for 16 CPUs or 48 MiB for 192 CPUs. One field costs 8 KiB per possible CPU.
 If the capture follows enough programs to use up the keys, the next attach fails, an `attach_failed` gap is reported, and the status is `incomplete`.
 
-[scripts/test/follow](../../scripts/test/follow/README.md) replaces a program during traffic. It checks the cases where the load is held, where the capture finds the program by polling, where the filter cannot be resolved, and where two captures contend.
+The [reload-following test fixture](../../scripts/test/follow/README.md) in the repository replaces a program during traffic. It checks the cases where the load is held, where the capture finds the program by polling, where the filter cannot be resolved, and where two captures contend.
 
 For the diagnostics `inject-run` prints when it holds a load for a capture, see [Read the diagnostics on stderr](inject-operations.md#read-the-diagnostics-on-stderr).

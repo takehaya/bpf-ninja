@@ -29,9 +29,9 @@ supervisor は、対象のプログラムがロードされるたびに、自身
 
 補うのは生成した hook の BTF です。
 補う型は typedef や修飾子の内側まで含めたデータ型に限ります。
-スピンロック、タイマー、kptr などの特殊なフィールドを持つ型と、特殊なポインタの ABI を持つ `xdp_md`、`__sk_buff`、`bpf_nf_ctx`、`bpf_dynptr` は拒否します。
+スピンロック、タイマー、kptr などの特殊なフィールドを持つ型と、特殊なポインターの ABI を持つ `xdp_md`、`__sk_buff`、`bpf_nf_ctx`、`bpf_dynptr` は拒否します。
 
-この制約により、補った型が変えるのは hook のメタデータだけです。生成する命令、ポインタの信頼、value をコピーするかどうかの判断は変わりません。
+この制約により、補った型が変えるのは hook のメタデータだけです。生成する命令、ポインターの信頼、value をコピーするかどうかの判断は変わりません。
 `inject-run` は ELF の命令や map をロードせず、live の map も、その内容と BTF も変更しません。
 生成したプログラムの BTF に型が加わるので、`--list-params --members` と `--arg-filter` でメンバーを使えます。
 
@@ -85,9 +85,13 @@ CO-RE を含む loader 側の調整も踏まえ、live の map に合う ELF と
 型を補った hook のメンバーを確認し、そのメンバーでパケットを選ぶ手順です。
 
 ```sh
-bpf-ninja inject-run --fail-closed --config rules.json --hooks-json hooks.json -- ./loader
-bpf-ninja -p "$PROG_ID" --func observe --list-params --members
-bpf-ninja -p "$PROG_ID" --func observe --arg-filter 'value->identity==7' -w selected.pcapng
+# ターミナル 1: 型を補ってロードする
+sudo bpf-ninja inject-run --fail-closed --config rules.json --hooks-json hooks.json -- ./loader
+
+# ターミナル 2: ロードしたプログラムの hook メンバーを確認してキャプチャする
+PROG_ID=$(jq '.programs[0].prog_id' hooks.json)
+sudo bpf-ninja -p "$PROG_ID" --func observe --list-params --members
+sudo bpf-ninja -p "$PROG_ID" --func observe --arg-filter 'value->identity==7' -w selected.pcapng
 ```
 
 `PROG_ID` には `hooks.json` に記録されたプログラムの ID を使います。

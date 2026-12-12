@@ -143,11 +143,12 @@ A kernel function from a module, such as conntrack, is named through the module'
 ### Read `ret` and `arg`
 
 A capture can use `ret` and `arg` in `--arg-filter`, `--arg-echo` and `--record`.
+In `--arg-filter`, `=` and `==` are equivalent.
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_bpf_fib_lookup --arg-filter 'ret!=0' -w fib.pcapng
-bpf-ninja -p "$PROG_ID" --func ninja_bpf_fib_lookup --arg-filter 'arg->ifindex=4' --arg-echo
-bpf-ninja -p "$PROG_ID" --func ninja_bpf_xdp_ct_lookup --arg-filter 'ret=null' -w miss.pcapng
+sudo bpf-ninja -p "$PROG_ID" --func ninja_bpf_fib_lookup --arg-filter 'ret!=0' -w fib.pcapng
+sudo bpf-ninja -p "$PROG_ID" --func ninja_bpf_fib_lookup --arg-filter 'arg->ifindex=4' --arg-echo
+sudo bpf-ninja -p "$PROG_ID" --func ninja_bpf_xdp_ct_lookup --arg-filter 'ret=null' -w miss.pcapng
 ```
 
 #### Integer and pointer `ret`
@@ -208,8 +209,11 @@ Their hooks therefore take `(ctx, u32 site, const T *arg, u64 ret)`.
 | `bpf_xdp_metadata_rx_vlan_tag` | R3 | `u16` | The VLAN tag control information in host byte order; the low 12 bits are the VLAN ID |
 
 A capture reads the value as `arg[0]` in `--arg-filter`, `--arg-echo` and `--record`.
-For example, write `--arg-filter 'ret==0' --arg-echo 'arg[0]'`.
 The hash's `rss_type` and the VLAN protocol are not captured.
+
+```sh
+sudo bpf-ninja -p "$PROG_ID" --func ninja_bpf_xdp_metadata_rx_timestamp --arg-filter 'ret==0' --arg-echo 'arg[0]'
+```
 
 `--arg-filter` compares all 16 bits and has no mask.
 `arg[0]==100` matches VLAN 100 only with priority 0 and DEI 0.
@@ -217,7 +221,7 @@ With priority 3, the TCI is 0x6064, which is 24676 in decimal.
 To select a VLAN ID at any priority, print the TCI and take the ID out of it:
 
 ```sh
-sudo bpf-ninja -p <ID> --func obs_bpf_xdp_metadata_rx_vlan_tag --arg-filter 'ret==0' --arg-echo 'arg[0]' 2>&1 |
+sudo bpf-ninja -p "$PROG_ID" --func ninja_bpf_xdp_metadata_rx_vlan_tag --arg-filter 'ret==0' --arg-echo 'arg[0]' 2>&1 |
   awk 'match($0, /arg\[0\]=[0-9]+/) { tci = substr($0, RSTART + 7, RLENGTH - 7); if (tci % 4096 == 100) print }'
 ```
 
@@ -233,8 +237,8 @@ For `bpf_xdp_ct_lookup`, that is `nf_conn`.
 A capture at the hook then reads the fields behind the pointer with `ret->FIELD`.
 
 ```sh
-sudo bpf-ninja -p <ID> --func obs_bpf_xdp_ct_lookup --list-params --members
-sudo bpf-ninja -p <ID> --func obs_bpf_xdp_ct_lookup --arg-filter 'ret->status==14' --record filter -w ct.pcapng
+sudo bpf-ninja -p "$PROG_ID" --func ninja_bpf_xdp_ct_lookup --list-params --members
+sudo bpf-ninja -p "$PROG_ID" --func ninja_bpf_xdp_ct_lookup --arg-filter 'ret->status==14' --record filter -w ct.pcapng
 ```
 
 - A NULL `ret`, such as the result of a lookup that missed, makes a member condition false.
@@ -249,7 +253,7 @@ sudo bpf-ninja -p <ID> --func obs_bpf_xdp_ct_lookup --arg-filter 'ret->status==1
 So its listing has no `callees`, and its ready rule has no `calls`.
 For a program that does call them, the same three steps apply.
 
-The listing below is for a test program, `xdp_ingress`.
+The listing below shows example `--lookups-json` output for a sample target program, `xdp_ingress`.
 The program looks up `sessions`, reads the clock twice, reads the NUMA node and takes a spin lock.
 It has no line info, so the labels give instruction slots.
 
@@ -273,8 +277,8 @@ It has no line info, so the labels give instruction slots.
 - A capture at this hook works as at a map hook. With `--site`, it captures at one call only.
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_bpf_ktime_get_ns --arg-echo -c 5 'site' 'ret'
-bpf-ninja -p "$PROG_ID" --hooks-json hooks.json --site 'bpf_ktime_get_ns@xdp_ingress+12' -w clock.pcap
+sudo bpf-ninja -p "$PROG_ID" --func ninja_bpf_ktime_get_ns --arg-echo -c 5 'site' 'ret'
+sudo bpf-ninja -p "$PROG_ID" --hooks-json hooks.json --site 'bpf_ktime_get_ns@xdp_ingress+12' -w clock.pcap
 ```
 
 ## Capture packets at the hook

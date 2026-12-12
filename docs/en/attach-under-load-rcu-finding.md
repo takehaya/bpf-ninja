@@ -1,6 +1,6 @@
 # Why attach hangs under heavy traffic, and the fix
 
-What this page is: a record of a past investigation. It preserves the kernel, hardware, and load conditions of the time; it is not a re-measurement on the current version.
+This page records a past investigation. It preserves the kernel, hardware, and load conditions of the time; it is not a re-measurement on the current version.
 [Overall structure and module map](architecture/README.md) · [ADR index](adr/README.md)
 
 On a heavily loaded XDP data path, bpf-ninja sometimes captured not a single packet.
@@ -58,7 +58,7 @@ The hang was in a map update.
 
 ## Mechanism
 
-In bpf-ninja's capture path, `createShardedRingbuf` creates one ringbuf per CPU and stores them all in one `ARRAY_OF_MAPS` outer map.
+In bpf-ninja's [capture data path](capture-datapath.md), `createShardedRingbuf` creates one ringbuf per CPU and stores them all in one `ARRAY_OF_MAPS` outer map.
 The BPF side looks up the outer map with its own CPU number and writes to that CPU's shard.
 
 Storing into the outer map was the problem.
@@ -137,7 +137,7 @@ For capture at high rates, `--raw-dump` (writing raw bytes and converting offlin
 Readers starved when the producer cores saturated: near line rate (78 Mpps in this environment), capture dropped to zero even when attached beforehand.
 The frame length and the link speed of that run were not recorded.
 By default, shard readers are pinned to the same CPUs as the producers.
-When a CPU saturates with softirqs, the user-space reader on it cannot run.
+When a CPU saturates with softirqs, the user-space reader on it cannot run (see [ADR 0002](adr/0002-split-core-capture-optimal-width.md) for moving readers onto dedicated cores).
 
 This is a different problem from the attach hang, and it remains unfixed.
 It does not appear in deployments where the cores carrying the target traffic have headroom. That is the intended use case: targeting a few flows.
@@ -147,5 +147,10 @@ It does not appear in deployments where the cores carrying the target traffic ha
 When you suspect the same kind of symptom (zero capture only under heavy load, or a start that never returns), check in this order:
 
 1. See whether the `capturing ...` line appears. If it does not, the program is stuck in setup.
-2. While it hangs, take `sudo cat /proc/<pid>/task/*/stack` and look for a stack that contains `synchronize_rcu`.
+2. While it hangs, inspect the kernel stacks and look for one that contains `synchronize_rcu`:
+
+```sh
+sudo cat /proc/<pid>/task/*/stack
+```
+
 3. Attach without load, then apply the load, and compare whether capture works. If it does, the mechanism is the one in this record.

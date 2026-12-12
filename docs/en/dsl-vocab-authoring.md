@@ -2,7 +2,7 @@
 
 Add a single protocol definition file in p4lite, a strict subset of P4-16, to `pkg/kunai/protocols/*.p4`. The protocol then becomes available as a layer name in the DSL. This hands-on guide is based on the implementation in `pkg/kunai/vocab/loader.go` and `pkg/kunai/vocab/parser_machine.go`. It covers how to write the file, all the conventions for consts, parser blocks, and annotations, what the loader, resolver, and codegen reject, and how to test.
 
-For how the loader reads these forms, see [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md). For how the codegen handles the eight mechanisms for variable-length structures, see [`dsl-internals.md` §6](./dsl-internals.md). For p4lite's formal EBNF, see [`dsl-grammar.md`](./dsl-grammar.md).
+For how the loader reads these forms, see [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md). For how the codegen handles the eight mechanisms for variable-length structures, see [Read the Kunai compiler pipeline (§6)](./dsl-internals.md#6-walk-variable-length-layers). For p4lite's formal EBNF, see [DSL grammar](./dsl-grammar.md).
 
 ## Contents
 
@@ -79,7 +79,7 @@ These constructs are rejected even though they are valid P4-16:
 - Positional annotations `@name(arg, arg)`; only the structured key-value form is accepted
 - Arbitrary expressions, assignments and `verify()`. Statements are limited to the templates above
 
-For the full list of differences from P4-16, see [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md).
+For the full list of differences from P4-16, see [The vocabulary loader and the test infrastructure (§2.9)](./internals/kunai-vocab-and-testing.md#29-check-the-relation-to-p4-16).
 
 ## 4. Header declarations
 
@@ -243,7 +243,7 @@ A case value is an integer literal, a named const declared in the same file, the
 
 ## 7. Choose a mechanism for a variable-length structure
 
-For a variable-length or polymorphic protocol, choose a mechanism from the table below. The codegen handles them as described under Mechanisms 1 to 8 in [`dsl-internals.md` §6.5](./dsl-internals.md). This section shows only what to write in the vocabulary.
+For a variable-length or polymorphic protocol, choose a mechanism from the table below. The codegen handles them as described under Mechanisms 1 to 8 in [Read the Kunai compiler pipeline (§6.5)](./dsl-internals.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side). This section shows only what to write in the vocabulary.
 
 | Structure | Mechanism | Example |
 |---|---|---|
@@ -572,6 +572,8 @@ make lean-vocab
 make docs-update
 ```
 
+In step 4, `vimto` is the VM test runner documented in [privileged tests](../privileged-tests.md).
+
 Use this checklist before release:
 
 - [ ] The primary header is named `<file name>_h`, and every header is byte-aligned
@@ -638,11 +640,15 @@ Add the following to `dslEntryExprs` in `internal/program/load_dsl_test.go`.
 "eth/ipv4/udp/wg where wg.msg_type == 4",
 ```
 
-Pass the verifier with `make test-bpf`, and add accept/reject tests that build frames with gopacket to `pkg/kunai/dsltest/`. Follow the pattern in the existing `runner_test.go`. You can then write `bpf-ninja -i eth0 'eth/ipv4/udp/wg where wg.msg_type == 1'`.
+Pass the verifier with `make test-bpf`, and add accept/reject tests that build frames with gopacket to `pkg/kunai/dsltest/`. Follow the pattern in the existing `runner_test.go`. You can then filter WireGuard packets as follows:
+
+```sh
+sudo bpf-ninja -i eth0 'eth/ipv4/udp/wg where wg.msg_type == 1'
+```
 
 ## Related documents
 
 - [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md): the loader's processing order, how consts are classified, how p4lite and P4-16 differ, and `make p4c-check`
-- [`dsl-internals.md` §6](./dsl-internals.md): how the codegen handles the eight mechanisms for variable-length structures
-- [`dsl-grammar.md`](./dsl-grammar.md): the formal EBNF of filter expressions and p4lite
-- [`dsl-usage.md`](./dsl-usage.md): the user-facing CLI guide, including the supported protocols
+- [Read the Kunai compiler pipeline (§6)](./dsl-internals.md#6-walk-variable-length-layers): how the codegen handles the eight mechanisms for variable-length structures
+- [DSL grammar](./dsl-grammar.md): the formal EBNF of filter expressions and p4lite
+- [bpf-ninja DSL usage guide](./dsl-usage.md): the user-facing CLI guide, including the supported protocols

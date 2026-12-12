@@ -129,8 +129,8 @@ sudo bpf-ninja --cbpf --mode xdp -i eth0 "tcp port 443"
 - [`--record`](../inject-hook-capture.md#判断材料を-packet-と一緒に記録する) は使用できません。
 - `--raw-dump` が書く各 record の metadata では、`mode` field の値は 2 になります。entry は 0、exit は 1 です。field の一覧は [RawSample の layout を読む](../capture-datapath.md#rawsample-の-layout-を読む) にあります。
 
-`--mode xdp` では、DSL と `--cbpf` のどちらのフィルターもロードできます。
-フィルターはパケット上で直接動作するため、可変オフセットで読み出すときはパケット末尾との境界を比較します。
+`--mode xdp` では、DSL と `--cbpf` のどちらのフィルタもロードできます。
+フィルタはパケット上で直接動作するため、可変オフセットで読み出すときはパケット末尾との境界を比較します。
 IPv4 と IPv6 の chain、IPv6 を親にした dispatch (`eth/ipv6/ipv6/tcp`、`eth/ipv4/ipv6/tcp`)、`ipv4{1,2}` や `ipv6{1,2}` の繰り返しを使えます。
 gre の optional word、alternation、quantifier、capture 句、where 句も使用できます。
 IPv6 拡張ヘッダの値はスタックに保持するため、`--mode xdp` は受け取ったフレームを書き換えずにそのまま通します。
@@ -293,7 +293,7 @@ static tc と cgroup-skb ではカーネル BTF から求めた `sk_buff` のオ
 キャプチャする範囲は線形ヘッドの `len - data_len` bytes に限られ、fragment は含みません。
 読み取りに失敗した場合はキャプチャしません。
 
-tc ではこの経路で `--tc-vlan-reinsert` を指定してフィルターを使うと、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。cgroup-skb と netfilter では、このフラグは効果がありません。
+tc ではこの経路で `--tc-vlan-reinsert` を指定してフィルタを使うと、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。cgroup-skb と netfilter では、このフラグは効果がありません。
 
 これらの経路で exit と gated キャプチャを使うには、action を取得するために、upstream Linux 5.17 以降にある `bpf_get_func_ret` も必要です。
 カーネルが BTF プロトタイプを破棄している可能性があるため、引数の数から戻り値の位置を推測しません。

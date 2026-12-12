@@ -2,7 +2,7 @@
 
 DSL filter 式の型、リテラル、暗黙変換、演算、値域チェック、型エラー、実装範囲を定める言語仕様です。resolver はこの規則に従って式を検査し、規則に反する式を型エラーとして拒否します。型としては正しくても、codegen が命令を生成しない形があり、その範囲は §9 にまとめています。
 
-`dsl-grammar.md` は parser が受理する表記 (具象構文) を、本書は型と演算の規則を、[`dsl-semantics.md`](./dsl-semantics.md) は抽象構文、型付け規則、操作的意味論を扱います。関係は概ね EBNF (concrete) → AST (abstract syntax) → 型付け規則 → 操作的意味論という対応です。コンパイラの実装は `dsl-internals.md` に、vocab の書き方は `dsl-vocab-authoring.md` にあります。節の番号は 2 つの文書を通しで振っており、§11 以降は `dsl-semantics.md` にあります。
+`dsl-grammar.md` は parser が受理する表記 (具象構文) を、本書は型と演算の規則を、[Kunai DSL の形式仕様を読む](./dsl-semantics.md) は抽象構文、型付け規則、操作的意味論を扱います。関係は概ね EBNF (concrete) → AST (abstract syntax) → 型付け規則 → 操作的意味論という対応です。コンパイラの実装は `dsl-internals.md` に、vocab の書き方は `dsl-vocab-authoring.md` にあります。節の番号は 2 つの文書を通しで振っており、§11 以降は `dsl-semantics.md` にあります。
 
 ## 目次
 
@@ -21,7 +21,7 @@ DSL filter 式の型、リテラル、暗黙変換、演算、値域チェック
 
 ### Part II. 形式仕様 (構文論 + 操作的意味論)
 
-Part II は [`dsl-semantics.md`](./dsl-semantics.md) にあります。
+Part II は [Kunai DSL の形式仕様を読む](./dsl-semantics.md) にあります。
 
 11. [抽象構文](./dsl-semantics.md#11-抽象構文)
 12. [型付け規則 (Typing Judgments)](./dsl-semantics.md#12-型付け規則-typing-judgments)
@@ -33,7 +33,7 @@ Part II は [`dsl-semantics.md`](./dsl-semantics.md) にあります。
 
 ### 1.1 動機
 
-DSL は parser / resolver / codegen の 3 段で構成されます。resolver は、フィールドが declare されているか、dispatch を解決できるかといった構造の検査に加えて、値の型と幅を検査します。本書はすべての式に明示的な型と型変換 (coercion) ルールを与え、resolver はこの規則に反する式を `static reject` します。規則は次のような式を扱います。
+DSL は parser / resolver / codegen の 3 段で構成されます。resolver は、フィールドが declare されているか、dispatch を解決できるかといった構造の検査に加えて、値の型と幅を検査します。本書はすべての式に明示的な型と型変換 (coercion) ルールを与え、resolver はこの規則に反する式を静的に拒否します。規則は次のような式を扱います。
 
 - bracket predicate `[dport == 99999]` と where 算術 `tcp.dport > 99999` は、99999 が 16bit の field に収まらないので、どちらも拒否します (§7)。
 - `tcp.dport == ipv4.ttl` (16bit と 8bit) のような異幅の比較は、短い方を zero-extend して広い方の幅で比べます (§5.2)。
@@ -43,7 +43,7 @@ DSL は parser / resolver / codegen の 3 段で構成されます。resolver �
 
 - 対象は DSL filter 式の全体構造で、layer chain / predicate / where / capture を含みます。
 - p4lite vocab 言語 (`.p4` ファイル) は別の型体系のため対象外です。本書は vocab で declare された field の bit 幅を入力として使います。
-- reduction やパケット上の評価規則といった操作的意味論は、[`dsl-semantics.md`](./dsl-semantics.md) の §13 と §14 で形式化しています。
+- reduction やパケット上の評価規則といった操作的意味論は、[Kunai DSL の形式仕様を読む](./dsl-semantics.md) の §13 と §14 で形式化しています。
 
 ### 1.3 目的の優先順位
 
@@ -129,7 +129,7 @@ field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusi
 | `ipv6.src[96:128]` | `Int<32>` | 末尾 4 オクテット (IPv6 → IPv4 互換アドレスの検査などに) |
 | `ipv6.src[64:128]` | `Int<64>` | 下位半分です。prefix が /64 なら interface ID に当たります。 |
 | `ipv4.dst[0:8]` | `Int<8>` | IPv4 アドレスの最上位オクテット (Class A のネットワーク番号など) |
-| `ipv6.traffic_class[0:6]` | `Int<6>` | IPv6 の DSCP です。traffic_class はヘッダーの bit 4 から始まるため、ヘッダーの bit 4..10 を読みます。 |
+| `ipv6.traffic_class[0:6]` | `Int<6>` | IPv6 の DSCP です。traffic_class はヘッダの bit 4 から始まるため、ヘッダの bit 4..10 を読みます。 |
 
 #### 結果幅ごとの対応
 
@@ -141,7 +141,7 @@ field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusi
 | `(64, 128)` | ○ 両辺が同じ幅の slice であれば、resolver が LDX-aligned chunks の AND/OR-chain に desugar します。たとえば `[0:96]` は `[0:64]` AND `[64:96]` になります。定数や幅の異なるオペランドとは比較できません。 | × 単一のレジスタに収まらないため対応していません。 | × 端点が byte-aligned である必要があります。 |
 | `= 128` | ○ 128 bit の field の `[0:128]` は field 自体と同じように扱い、定数、`int<128>`、field との比較や大小比較もできます。 | ○ field と同じ 128 bit の `+` / `-` | 該当しません。 |
 
-幅が 64 bit 以下の slice が 9 byte にまたがる場合は、先頭 8 byte と 9 byte 目を別々にロードして合成します。byte 境界から始まらない field の slice も、ヘッダー上の bit 範囲を覆う窓で読み取ります。たとえば `traffic_class[0:6]` は bit 4..10 なので 2 byte です。slice しない field でも、bit 1 から始まる 64 bit の field のように bit が 9 byte にまたがる場合は、`[0:幅]` の slice と同様に読み取ります。
+幅が 64 bit 以下の slice が 9 byte にまたがる場合は、先頭 8 byte と 9 byte 目を別々にロードして合成します。byte 境界から始まらない field の slice も、ヘッダ上の bit 範囲を覆う窓で読み取ります。たとえば `traffic_class[0:6]` は bit 4..10 なので 2 byte です。slice しない field でも、bit 1 から始まる 64 bit の field のように bit が 9 byte にまたがる場合は、`[0:幅]` の slice と同様に読み取ります。
 
 `!=` の chain は OR で、`==` は AND でつなぎます。端点が 64 bit 境界を跨ぐ場合、両端が byte-aligned であることが要件です。sub-byte 境界を跨ぐ 64+ bit の slice は対象外です。
 
@@ -699,11 +699,11 @@ Literal narrow (§4.1 / §7.3) では、負数を 2 の補数で uint64 化し�
 
 ## 10. 関連ドキュメント
 
-- [`dsl-introduction.md`](./dsl-introduction.md) は Kunai の概要と各ページへの案内です。
-- [`dsl-grammar.md`](./dsl-grammar.md) は形式的な EBNF と例文で、本書の具象構文側にあたります。
-- [`dsl-semantics.md`](./dsl-semantics.md) は Part II で、抽象構文、型付け規則、操作的意味論を扱います。
-- [`dsl-internals.md`](./dsl-internals.md) はコンパイラの実装を説明しています。
-- [`dsl-vocab-authoring.md`](./dsl-vocab-authoring.md) は vocab の書き方を説明しています。
-- [`dsl-usage.md`](./dsl-usage.md) はエンドユーザー向けの CLI ガイドです。
+- [Kunai フィルタ DSL を知る](./dsl-introduction.md) は Kunai の概要と各ページへの案内です。
+- [DSL 文法定義](./dsl-grammar.md) は形式的な EBNF と例文で、本書の具象構文側にあたります。
+- [Kunai DSL の形式仕様を読む](./dsl-semantics.md) は Part II で、抽象構文、型付け規則、操作的意味論を扱います。
+- [Kunai コンパイラのパイプラインを読む](./dsl-internals.md) はコンパイラの実装を説明しています。
+- [P4 で新しいプロトコルを追加する](./dsl-vocab-authoring.md) は vocab の書き方を説明しています。
+- [bpf-ninja DSL 利用ガイド](./dsl-usage.md) はエンドユーザー向けの CLI ガイドです。
 
-§11 以降の形式仕様は [`dsl-semantics.md`](./dsl-semantics.md) にあります。
+§11 以降の形式仕様は [Kunai DSL の形式仕様を読む](./dsl-semantics.md) にあります。

@@ -7,8 +7,8 @@
 この手順は検証用の Linux 環境向けです。
 固定名の `nstest`、`vtest0`、`vtest1` が既に存在する場合は、実行を中止してください。
 各キャプチャを Ctrl-C で停止してから、この手順で作成したリソースだけを削除してください。
-[Docs の入口](README.md)も参照してください。
-関数が見つからない場合や `Subprog` エラーが発生したときは、[Subprog エラーの切り分け](troubleshooting.md#fentryfexit-の-subprog-エラーを調べる)を参照してください。
+[ドキュメントの入口](README.md)も参照してください。
+関数が見つからない場合や `Subprog` エラーが発生したときは、[Subprog エラーの切り分け](troubleshooting.md#fentryfexit-の-subprog-エラーを調べる)と[ロード済みの program にない関数を調べる](attach-troubleshooting.md)を参照してください。
 ロード時に hook を追加する実験的な `inject-run` については、[inject-run の利用手順](inject-run-guide.md)を参照してください。
 
 ## 前提条件を確かめる
@@ -121,7 +121,7 @@ sudo ./bpf-ninja -i vtest0 "eth/ipv4/icmp" -w /tmp/capture.pcap -c 5
 tcpdump -n -r /tmp/capture.pcap
 ```
 
-pcap ファイルが生成され、tcpdump で読み取れることを確認します。
+pcap-ng 形式のファイルが生成され、tcpdump で読み取れることを確認します。`-w` は拡張子にかかわらず pcap-ng 形式で書き出します。
 
 ### 1.7 後片付けをする
 
@@ -500,7 +500,7 @@ sudo ip netns delete nstest 2>/dev/null
 ## Part 4 `--arg-filter` で引数を絞り込む
 
 `--func` で指定したサブ関数の引数の値で絞り込みます。
-この Part では整数型の引数 (先頭の `xdp_md` コンテキストポインタを除く) を試します。ポインター引数と構造体メンバーでの絞り込みは [関数の引数とメンバーで絞り込む](arg-member-filter.md) を参照してください。
+この Part では整数型の引数 (先頭の `xdp_md` コンテキストポインターを除く) を試します。ポインター引数と構造体メンバーでの絞り込みは [関数の引数とメンバーで絞り込む](arg-member-filter.md) を参照してください。
 絞り込みに使える整数の引数を持つエントリ関数では `--func` を省略できますが、この例のエントリ関数は `ctx` しか持ちません。
 
 ### 4.1 テスト用のプログラムを作る

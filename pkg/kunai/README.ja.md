@@ -35,7 +35,7 @@ eth/ipv4/tcp where tcp.options.MSS.value == 1460                        # TCP op
 - `CaptureInfo` は各パケットのうち何バイトを perf-buffer / ring-buffer 出力に渡すべきかを示します。
 - `Extractions` と `Warnings` はそれぞれ `field in @set` 述語のためにフィルタが stack slot へ書き出したフィールドの一覧と、非致命的なコンパイル時の注意です。
 
-出力は target-agnostic です。2 つのレジスタで挟まれた連続パケットウィンドウと、少数のワーキングレジスタだけを仮定します。呼び出し側はパケットポインタのロードや scratch buffer へのコピーといったホスト固有の prologue で出力をラップします。正確な ABI は [`codegen/codegen.go`](./codegen/codegen.go) のパッケージ doc を参照してください。
+出力は target-agnostic です。2 つのレジスタで挟まれた連続パケットウィンドウと、少数のワーキングレジスタだけを仮定します。呼び出し側はパケットポインターのロードや scratch buffer へのコピーといったホスト固有の prologue で出力をラップします。正確な ABI は [`codegen/codegen.go`](./codegen/codegen.go) のパッケージ doc を参照してください。
 
 ## インストール
 
@@ -102,7 +102,7 @@ predicate codegen は BPF_END 系の byte-swap を使うため、Linux 6.6 で�
 CI は `vimto` で 6.1 / 6.6 / 6.12 / 6.15 / 6.18 / 7.0 / 7.1 / 7.2 / 7.3-rc4 のテストマトリクスを検証します。
 quantifier も parser machine の self-loop も含まない chain なら、さらに古い kernel でも動きます。
 
-正式な EBNF は [`docs/ja/dsl-grammar.md`](https://github.com/takehaya/bpf-ninja/blob/main/docs/ja/dsl-grammar.md) にあります。
+正式な EBNF は [Kunai DSL / p4lite 文法リファレンス](../../docs/ja/dsl-grammar.md) に、レジスタ・スタック・`Capabilities` の契約は [Kunai の host ABI を引く](../../docs/ja/host-abi-reference.md) にあります。
 コード側のエントリポイントは compile pipeline と ABI を記述した `pkg/kunai/codegen/codegen.go` と、P4-16 strict subset パーサの `pkg/kunai/vocab/p4lite/` です。
 可変長ヘッダ codegen はレビューしやすさのため `pkg/kunai/codegen/` の `parser_state.go`、`parser_trail.go`、`parser_select.go`、`parser_loop.go` の 4 ファイルに分けています。
 
@@ -246,7 +246,7 @@ public API は次の範囲です。
 ## 関連プロジェクト
 
 - [bpf-ninja](https://github.com/takehaya/bpf-ninja) は本パッケージのメイン consumer である非侵襲 BPF 観測ツールです。XDP / tc / cgroup-skb / netfilter のフックポイントを扱います。
-- [cilium/ebpf](https://github.com/cilium/ebpf) は codegen がターゲットにする BPF アセンブラ / ローダです。
+- [cilium/ebpf](https://github.com/cilium/ebpf) は codegen がターゲットにする BPF アセンブラ / ローダーです。
 - [cloudflare/cbpfc](https://github.com/cloudflare/cbpfc) は tcpdump 構文の classical BPF を変換する代替コンパイラです。bpf-ninja は `--cbpf` 指定時の legacy 経路で使います。
 - [p4lang/p4c](https://github.com/p4lang/p4c) は公式の P4 コンパイラです。`.p4` vocab ファイルが P4-16 に収まっていることを CI で検証するのに使います。
 

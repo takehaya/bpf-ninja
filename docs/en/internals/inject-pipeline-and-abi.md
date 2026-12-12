@@ -509,7 +509,7 @@ Three places use `ctxflow`:
 | `internal/program` | `CallsRefusal` | When the capture attaches to a user's static function, checks that every call passes the context in `r1` |
 
 The capture does not repeat this proof for a generated hook with the `bpf-ninja:hook` tag. Its first argument comes from the context slot placed below the verifier's floor.
-The details are in [Capture data path and ringbuf output](../capture-datapath.md).
+The details are in [Capture data path and ringbuf output](../capture-datapath.md#read-the-context-of-a-static-function-with-helpers).
 
 ## Keep the transform from losing tail call reachability
 
@@ -539,7 +539,7 @@ The site is a load, `R2 = *(u32 *)(R0 + Offset)`, and the next instruction must 
 The transform saves `r0` and `r2` to two slots below the floor, passes the site in `r1`, calls the hook, and restores both registers.
 The caller must ensure that nothing reads `r1`, `r3`, `r4` or `r5` after the site.
 The generated hook body is `w0 = w1`, `w0 ^= w2`, `exit`, and it carries no `bpf-ninja:hook` tag.
-`pkg/injectcheck` checks this shape as P6.
+`pkg/injectcheck` checks this shape as [P6](injection-verification.md#named-insertion-shapes).
 The API is described in [Observe a u32 value with the library API](../typed-injection.md).
 
 ## Refusals and limits

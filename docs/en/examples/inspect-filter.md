@@ -47,5 +47,3 @@ At hooks that start at L3, start with the IP header.
 Each command exits on its own and creates no files or kernel resources.
 The printed instructions show only that compilation succeeded.
 Whether the verifier accepts the program and whether it matches real packets are checked with the [isolated recipe](capture-recipes.md) or the [privileged tests](../../privileged-tests.md).
-
-[Capture ICMP in an isolated environment](capture-recipes.md)
