@@ -4,6 +4,39 @@ This recipe creates two dedicated network namespaces and a veth pair, then check
 It leaves existing interfaces and XDP programs untouched.
 The full procedure is in [docs-capture.sh](../../../scripts/test/docs-capture.sh).
 
+## Common capture recipes
+
+The six workflows below cover the main capture patterns. Replace `eth0` with the interface in your environment.
+
+```sh
+# 1) DSL match: capture 3 packets and exit
+sudo bpf-ninja --mode xdp -i eth0 -c 3 -w match.pcapng 'eth/ipv4/icmp[type==8]'
+
+# 2) DSL non-match: stop with Ctrl-C because the count is never reached
+sudo bpf-ninja --mode xdp -i eth0 -w nomatch.pcapng 'eth/ipv4/tcp[dport==80]'
+
+# 3) Legacy syntax (--cbpf requires a build with libpcap)
+sudo bpf-ninja --cbpf --mode xdp -i eth0 -c 3 -w legacy.pcapng 'icmp'
+
+# 4) Save with raw-dump and convert to pcap-ng after stopping
+sudo bpf-ninja --mode xdp -i eth0 -c 3 --raw-dump -w raw 'eth/ipv4/icmp[type==8]'
+bpf-ninja convert -r 'raw.W*.cpu*.raw' -o raw.pcapng
+```
+
+Live filtering with a set and splitting output per tag work as follows. For running `set del` and `set add` during a capture, see [Update a set during a capture](runtime-sets.md).
+
+```sh
+# 5) Live filtering with a set
+PIN=/sys/fs/bpf/types
+sudo bpf-ninja set create "$PIN" --key 'type:u8'
+sudo bpf-ninja set add "$PIN" type=8 tag=7
+sudo bpf-ninja --mode xdp -i eth0 --set "types=$PIN" -w set.pcapng 'eth/ipv4/icmp[type in @types]'
+
+# 6) Split per tag and finalize on entry deletion (remaining shards can be merged with merge --base)
+sudo bpf-ninja --mode xdp -i eth0 --set "types=$PIN" --split-by-tag --finalize-on-del -w tag.pcap 'eth/ipv4/icmp[type in @types]'
+bpf-ninja merge --base tag.pcap
+```
+
 ## Requirements
 
 - A disposable Linux VM and root privileges
@@ -58,5 +91,3 @@ This script checks a small ICMP capture and its output.
 CI runs it too.
 Broader regression tests run with `make test-bpf` and `make test-integration`.
 For the environment they need, see [privileged tests](../../privileged-tests.md).
-
-[Capture guide](../cli/capture.md) · [Output guide](../cli/output.md)

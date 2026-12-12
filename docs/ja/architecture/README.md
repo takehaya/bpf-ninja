@@ -6,12 +6,12 @@
 
 ### capture の処理経路
 
-capture では、`cmd/bpf-ninja` が target を探します。続いて `internal/program` がフィルターをコンパイルし、プログラムを attach します。
+capture では、`cmd/bpf-ninja` が target を探します。続いて `internal/program` がフィルタをコンパイルし、プログラムを attach します。
 図[-@fig:arch-capture-overview]では、矢印が呼び出しや生成を、ラベル付きの矢印がデータの流れを表します。
 
 ![capture 経路の全体構造](../../figures/svg/arch-capture-overview.svg){#fig:arch-capture-overview width=150mm}
 
-`internal/program` は hook 種別ごとの能力に合わせて `pkg/kunai` でフィルターをコンパイルします。生成した tracing プログラムは target プログラムの関数に fentry または fexit で attach します。
+`internal/program` は hook 種別ごとの能力に合わせて `pkg/kunai` でフィルタをコンパイルします。生成した tracing プログラムは target プログラムの関数に fentry または fexit で attach します。
 `--mode xdp` では bpf-ninja のプログラムを XDP として netdev に attach します。
 `internal/capture` は、プログラムが ringbuf に書いた記録を読み取ります。`internal/output` は、`-w` を付けた場合はファイルに、付けない場合は標準出力に pcapng を書き出します。
 
@@ -55,7 +55,7 @@ inject-run の内部は次の 3 つのページで説明します。
 
 | 調べる対象 | 実装 | 説明と契約 |
 |---|---|---|
-| 引数と target の探索 | [cmd/bpf-ninja](../../../cmd/bpf-ninja/)、[internal/attach](../../../internal/attach/) | [capture guide](../cli/capture.md)、[対応 hook](../cli/capture.md#target-を指定する) |
+| 引数と target の探索 | [cmd/bpf-ninja](../../../cmd/bpf-ninja/)、[internal/attach](../../../internal/attach/) | [Capture の観測点と対象を選ぶ](../cli/capture.md)、[対応 hook](../cli/capture.md#target-を指定する) |
 | 関数ごとの map 利用と注入可否の表示 | [listmaps.go](../../../cmd/bpf-ninja/listmaps.go)、[mapuse.go](../../../internal/attach/mapuse.go) | [inject-run で hook を加える手順](../inject-run-guide.md) |
 | load 前の観測 hook 注入 | [pkg/inject](../../../pkg/inject/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md)、[map の操作の観測](../inject-run-guide.md)、[hook の種類と hooks file](../inject-reference.md)、[u32 の値を観測するライブラリ API](../typed-injection.md) |
 | context の証明 | [internal/ctxflow](../../../internal/ctxflow/) | [書き換えの手順と hook の ABI](../internals/inject-pipeline-and-abi.md#context-の証明を-capture-と共有する) |
@@ -70,8 +70,8 @@ inject-run の内部は次の 3 つのページで説明します。
 | protocol の定義とロード | [protocols](../../../pkg/kunai/protocols/)、[vocab](../../../pkg/kunai/vocab/) | [vocab 作成](../dsl-vocab-authoring.md)、[vocab loader と試験](../internals/kunai-vocab-and-testing.md) |
 | eBPF 命令と host ABI | [codegen](../../../pkg/kunai/codegen/)、[internal/program](../../../internal/program/) | [コンパイラのパイプライン](../dsl-internals.md)、[host ABI](../host-abi-reference.md)、[option accumulator](../dsl-multi-option-accumulator.md) |
 | ringbuf と reader | [internal/capture](../../../internal/capture/) | [capture datapath](../capture-datapath.md) |
-| writer、合算、完了 | [internal/output](../../../internal/output/)、[CLI lifecycle](../../../cmd/bpf-ninja/) | [capture lifecycle](../capture-lifecycle.md) |
-| 回帰試験と形式モデル | [dsltest](../../../pkg/kunai/dsltest/)、[Lean](../../../spec/lean/) | [vocab loader と試験](../internals/kunai-vocab-and-testing.md#3-試験の仕組みを使う)、[privileged tests](../../privileged-tests.md)、[Lean README](../../../spec/lean/README.md) |
+| writer、合算、完了 | [internal/output](../../../internal/output/)、[CLI lifecycle](../../../cmd/bpf-ninja/) | [キャプチャの完了と損失の指標](../capture-lifecycle.md) |
+| 回帰試験と形式モデル | [dsltest](../../../pkg/kunai/dsltest/)、[Lean](../../../spec/lean/) | [vocab loader と試験](../internals/kunai-vocab-and-testing.md#3-試験の仕組みを使う)、[root 権限でのテスト（英語）](../../privileged-tests.md)、[Lean 形式仕様の README（英語）](../../../spec/lean/README.md) |
 
 ## 解説記事と仕様を使い分ける
 
@@ -92,7 +92,7 @@ ABI の定数、ライブラリ API、build 手順は、対応するコードの
 | [0002 split-core 幅](../adr/0002-split-core-capture-optimal-width.md) | 採用 | 64 論理 CPU、E810、128B のパケット、cpumap 負荷の記録です。すべての環境での最適値ではありません |
 | [0003 callback cursor mask](../adr/0003-mask-bpf-loop-cursor.md) | 採用 | 記載された kernel と verifier の問題に対する判断 |
 
-[Lean Decisions](../../../spec/lean/DECISIONS.md)の `D-NNN` は、意味論の未確定点と Go/Lean の差を追う別の記録です。
+[Lean 仕様の設計判断](../../../spec/lean/DECISIONS.md)の `D-NNN` は、意味論の未確定点と Go/Lean の差を追う別の記録です。
 Lean の記録にある提案中や承認済みという状態は、その記録での意味を保ちます。
 ADR の状態へ変換したり、番号を統合したりしません。
 Lean は DSL と parser-machine のモデルです。eBPF 命令意味論、codegen correctness、verifier 全体の証明は含みません。
@@ -104,4 +104,4 @@ Lean は DSL と parser-machine のモデルです。eBPF 命令意味論、code
 - 設計の理由を変えたら、既存 ADR との関係を記録します。
 - 測定を根拠にする場合は、[測定の記録項目](../adr/README.md#測定を記録する)を満たします。
 
-[Kunai フィルタ DSL を知る](../dsl-introduction.md) · [Repository README](../../../README.md)
+[Kunai フィルタ DSL を知る](../dsl-introduction.md) · [リポジトリの README](../../../README.md)

@@ -72,6 +72,6 @@ To raise per-record throughput further, measure these instead of the copy:
 
 ## References
 
-- The diagnostic flags for isolating the bottleneck: [../tuning.md](../tuning.md#find-the-cause-with-diagnostic-flags)
-- The map-in-map setup: [../capture-datapath.md](../capture-datapath.md)
+- The diagnostic flags for isolating the bottleneck: [Performance tuning](../tuning.md#find-the-cause-with-diagnostic-flags)
+- The map-in-map setup: [Capture data path](../capture-datapath.md)
 - The commit that added the copy: #43 "copy packet payload into a per-shard arena to stop batch aliasing"

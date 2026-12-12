@@ -6,8 +6,8 @@ It starts with fentry and fexit on a simple XDP program, then moves on to subfun
 Run this procedure in a disposable Linux environment.
 If `nstest`, `vtest0` or `vtest1` already exists, stop.
 Stop each capture with Ctrl-C, then remove only the resources this procedure created.
-See also the [documentation entry point](../README.md).
-If a function is not found or you get a `Subprog` error, see [Troubleshooting](troubleshooting.md).
+See also the [documentation home](README.md).
+If a function is not found or you get a `Subprog` error, see [Investigate fentry/fexit subprog errors](troubleshooting.md#investigate-fentryfexit-subprog-errors) and [Functions missing from a loaded program](attach-troubleshooting.md).
 To add hooks at load time with the experimental `inject-run`, see [Add hooks at load time with inject-run](inject-run.md).
 
 ## Prerequisites
@@ -123,7 +123,7 @@ sudo ./bpf-ninja -i vtest0 "eth/ipv4/icmp" -w /tmp/capture.pcap -c 5
 tcpdump -n -r /tmp/capture.pcap
 ```
 
-Expected: A pcap file is generated and tcpdump can read it.
+Expected: A pcap-ng file is generated and tcpdump can read it (`-w` always writes pcap-ng regardless of the filename extension).
 
 ### 1.7 Clean up
 

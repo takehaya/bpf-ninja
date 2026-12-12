@@ -3,7 +3,7 @@
 This page follows the code in `pkg/kunai` to describe how a Kunai filter expression becomes BPF instructions.
 Developers who change the compiler, and the people who review those changes, use it to find what each stage does and where its code lives.
 The [host ABI reference](host-abi-reference.md) covers what a host passes in and gets back; [The vocabulary loader and the test infrastructure](internals/kunai-vocab-and-testing.md) covers the vocabulary loader and the test infrastructure.
-For how to write expressions, see [`dsl-usage.md`](dsl-usage.md); for the grammar, [`dsl-grammar.md`](dsl-grammar.md); for types and meaning, [`dsl-types.md`](dsl-types.md); and for writing `.p4` files, [`dsl-vocab-authoring.md`](dsl-vocab-authoring.md).
+For how to write expressions, see the [bpf-ninja DSL usage guide](dsl-usage.md), and for the grammar, see [DSL grammar](dsl-grammar.md). For types and meaning, see [Kunai DSL types and operations](dsl-types.md); for writing `.p4` files, see [Add a new protocol in P4: vocabulary authoring guide](dsl-vocab-authoring.md).
 
 ## 1. The overall flow
 
@@ -185,7 +185,7 @@ For `CapFields`, the parser sets `Unsupported`, and codegen refuses it with `Err
 ## 3. Resolve names and build the IR
 
 This section describes how `resolve` binds the AST to the vocabulary and builds an IR that codegen can use directly.
-The type rules themselves live in [`dsl-types.md`](dsl-types.md); this section shows which function does what.
+The type rules themselves live in [Kunai DSL types and operations](dsl-types.md); this section shows which function does what.
 
 ### 3.1 The resolver entry points and Options
 
@@ -279,7 +279,7 @@ The type checks are in `resolve/typing.go`.
 `checkLiteralWidthShape` checks that a network literal fits the width of the field, and `checkBracketIntFit` checks that an integer value fits that width.
 `checkArithCondition` checks the widths of arithmetic expressions. `tryDesugarMultiLDXSliceCmp` rewrites a comparison of a slice too wide for one load into an `and` or `or` chain of comparisons, one per load width.
 `lintArithCondition` turns suspected overflows into errors when `Options.StrictArithLint` is set.
-The type error messages are collected in `resolve/typing_errors.go`, and `typing_errors_test.go` checks them against the list in [`dsl-types.md` §8](dsl-types.md).
+The type error messages are collected in `resolve/typing_errors.go`, and `typing_errors_test.go` checks them against the list in [Kunai DSL types and operations §8](dsl-types.md#8-type-errors).
 
 The parser and the resolver set `Unsupported` on forms that are grammatically correct but cannot be generated.
 `resolveBracketPredicate` fills in the message for `has` predicates, and `resolveCapture` for captures that take a list of fields.
@@ -324,7 +324,7 @@ The position of the outer ipv4 is known statically, so it is not marked.
 ### 3.7 Error types and typical messages
 
 This section lists the error types each stage returns, how positions are attached, and the messages users see most often.
-Errors from loading `.p4` files are in [`dsl-vocab-authoring.md` §9](dsl-vocab-authoring.md).
+Errors from loading `.p4` files are in [vocabulary authoring guide §9](dsl-vocab-authoring.md#9-what-the-loader-and-the-codegen-reject).
 
 | Type | Returned by | Position |
 |---|---|---|
@@ -382,7 +382,7 @@ The limit values are in the table in §7.1.
 | `field-list capture is not yet implemented`, `'has' predicate not yet implemented` | A form with `Unsupported` set. |
 | `` `in @x` needs a host that supports set matching `` | The host does not pass `Lang.SetSlots`. |
 
-The list of type errors is in [`dsl-types.md` §8](dsl-types.md).
+The list of type errors is in [Kunai DSL types and operations §8](dsl-types.md#8-type-errors).
 
 ## 4. The skeleton of code generation
 
@@ -398,7 +398,7 @@ This section describes the order of work in `codegen.Gen`, the instructions gene
 4. `foldBooleanConstants` folds constants in the where clause. If the result is constant false, it returns only `R2 = 0` and `Ja filter_result`.
 5. `Mov R4, 0` sets the layer position to 0.
 6. `collectQueriedOptions` collects the options and stack elements that the where clause, the captures, and the bracket predicates read. Inside it, `planStack` builds the stack plan. §4.4 describes this.
-7. `buildAccPlan` decides whether equality comparisons of two or more options in one TLV layer can be folded into a single accumulation of bits. [`dsl-multi-option-accumulator.md`](dsl-multi-option-accumulator.md) describes how.
+7. `buildAccPlan` decides whether equality comparisons of two or more options in one TLV layer can be folded into a single accumulation of bits. [Generate filters on several TCP options with a bit accumulator and forget](dsl-multi-option-accumulator.md) describes how.
 8. For each layer, it calls `genLayer` and collects the instructions and callbacks.
 9. If there is an accumulation plan, it emits `emitAccMaskCheck` and then the rest of the where clause with `genCondition`.
 10. At the end, it places the accept path, `Mov R2, 1` followed by `Ja filter_result`, and the reject path, `Mov R2, 0` at `dsl_reject`.
@@ -441,7 +441,7 @@ If a layer reads the number of the matched alternative, each alternative writes 
 ### 4.3 Keep the register roles
 
 The package doc of `codegen/codegen.go` describes the register conventions.
-The [host ABI reference](host-abi-reference.md) lists the conventions as the host sees them; this section shows how the generator applies them.
+The [host ABI reference](host-abi-reference.md#6-keep-registers-intact-at-the-filter-boundary) lists the conventions as the host sees them; this section shows how the generator applies them.
 
 | Register | Role in the main instructions |
 |---|---|
@@ -540,7 +540,7 @@ A predicate is part of a layer's check; if the predicate fails, the generated co
 | IPv6 CIDR | `emitIPv6CIDRPredicate` | Emits a mask and a comparison for each 8-byte half. |
 | MAC | `emitMACPredicate` | Compares in two parts, 4 bytes and 2 bytes. Ordered comparisons use the same split. |
 | `in [...]` | `emitInPredicate` | The generated code reads integers, ranges, IPv4, and CIDRs once, then follows with a list of comparisons. For IPv6 and MAC, `emitInAddrList` reads once per element. |
-| `in @set` | `emitInSetPredicate` | Only writes the field to the host's slot and does not affect the decision. See the [host ABI reference](host-abi-reference.md). |
+| `in @set` | `emitInSetPredicate` | Only writes the field to the host's slot and does not affect the decision. See the [host ABI reference](host-abi-reference.md#53-receive-set-keys-through-extractions). |
 | `options.valid` | Inside `genPredicate` | Rejects if the option-validity slot is 0. |
 
 The comparison for `ipv4[src==10.0.0.0/8]` is `And R3, 0xff`, followed by a comparison with a register holding 10.
@@ -626,7 +626,7 @@ eth/ipv6/srv6/ipv6 where any(srv6.segments.addr[0:16] == 0xfc00)  # compiles
 `genActionAtom` generates `action == NAME`.
 It reads the action value into R3 with the instructions that the host's `ActionFetcher.EmitFetch(R3)` emits, then compares it with `Lang.Action[NAME]` using `JNE.Imm32`.
 The comparison is 32 bits wide, so negative values such as `TC_ACT_UNSPEC`, -1, also match the low 32 bits of R3.
-The [host ABI reference](host-abi-reference.md) describes which instructions a host returns.
+The [host ABI reference](host-abi-reference.md#22-pass-actions-and-sets-with-langcaps) describes which instructions a host returns.
 
 ## 6. Walk variable-length layers
 
@@ -726,7 +726,7 @@ For walks that count elements, as in SRv6, `emitAuxWalkTailReanchor` resets R4 t
 
 The vocabulary provides eight mechanisms for declaring variable-length structures.
 The table below gives the declaration for each mechanism and the function that generates it.
-For how to write the declarations, see [`dsl-vocab-authoring.md` §7](dsl-vocab-authoring.md).
+For how to write the declarations, see [vocabulary authoring guide §7](dsl-vocab-authoring.md#7-choose-a-mechanism-for-a-variable-length-structure).
 
 | Mechanism | Declaration | Bundled example | Generator entry point |
 |---|---|---|---|
@@ -871,7 +871,7 @@ This section lists the forms that are well typed but that the generator does not
 | scratch | Variable-length walks, and reads after them, stop at `ScratchBufSize`, 512 bytes. Packets that go beyond it are rejected. |
 
 The `ScratchBufSize` cut-off has no counterpart in the specification; the spec vector `srv6-past-scratch-window` records it as a known difference.
-The user-facing description is in [`dsl-usage.md`](dsl-usage.md).
+The user-facing description is in the [bpf-ninja DSL usage guide](dsl-usage.md).
 
 The expressions below sit at the boundaries of the table above.
 
@@ -891,7 +891,7 @@ eth/ipv4/tcp capture tcp.flags, ipv4.dst  # ErrNotImplemented
 Several tests pin down the boundaries of `ErrNotImplemented`.
 
 - `TestNotImplementedBoundaries` in `pkg/kunai/notimpl_inventory_test.go` checks each documented limit with an expression just beyond it next to one just inside it.
-- `TestDocMarkedDSLExamples` in the same file compiles the expressions in code blocks of `docs/ja/dsl-*.md` whose lines end in `# compile できる` or `# ErrNotImplemented`, and checks that each behaves as marked.
+- `TestDocMarkedDSLExamples` in the same file compiles the expressions in code blocks of `docs/ja/dsl-*.md` whose lines end in `# compile できる` ("# compiles") or `# ErrNotImplemented`, and checks that each behaves as marked.
 - For the vectors that the Lean spec generates, any whose `goStatus` is `notImplemented` checks that Go returns `ErrNotImplemented`.
 
 For the test infrastructure, see [The vocabulary loader and the test infrastructure](internals/kunai-vocab-and-testing.md#3-use-the-test-infrastructure).
@@ -900,7 +900,7 @@ For the test infrastructure, see [The vocabulary loader and the test infrastruct
 
 This section describes how the two values of `CaptureInfo` are computed at compile time.
 `computeCapture` in `codegen/capture.go` computes both.
-For how a host uses them, see the [host ABI reference](host-abi-reference.md).
+For how a host uses them, see the [host ABI reference](host-abi-reference.md#52-read-captureinfo).
 
 ### 8.1 Compute MaxCapLen
 
@@ -944,8 +944,8 @@ The length derived from the where clause does not feed into `MaxCapLen`, so an e
 
 - The [host ABI reference](host-abi-reference.md) describes `Capabilities`, `Output`, and the register and stack conventions from the host side.
 - [The vocabulary loader and the test infrastructure](internals/kunai-vocab-and-testing.md) describes loading `.p4` files, p4lite, `make p4c-check` and `dsltest`.
-- [`dsl-vocab-authoring.md`](dsl-vocab-authoring.md) gives the conventions for people who write `.p4` files.
-- [`dsl-types.md`](dsl-types.md) gives the type rules and the semantics.
-- [`dsl-multi-option-accumulator.md`](dsl-multi-option-accumulator.md) describes how several TCP options are evaluated in one walk.
+- [Add a new protocol in P4: vocabulary authoring guide](dsl-vocab-authoring.md) gives the conventions for people who write `.p4` files.
+- [Kunai DSL types and operations](dsl-types.md) gives the type rules and the semantics.
+- [Generate filters on several TCP options with a bit accumulator and forget](dsl-multi-option-accumulator.md) describes how several TCP options are evaluated in one walk.
 - [Why the vocabulary uses P4-16](kunai-overview-article.md) explains how the project chose to write protocol knowledge.
 - The package doc of [`codegen.go`](../../pkg/kunai/codegen/codegen.go) is the authoritative source for the register and label conventions.

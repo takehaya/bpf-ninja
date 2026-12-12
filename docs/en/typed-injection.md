@@ -73,7 +73,11 @@ func Example_cooperativeLoader() {
 - `res.Spec` goes to `ebpf.NewCollectionWithOptions`. The kernel's verifier decides whether to accept the transformed program only at that point.
 - The path and the hash in the example are placeholders, so the example compiles but does not run.
 
-To print `value` from the command line, run `bpf-ninja -p PROG_ID --func HOOK --arg-echo`.
+To print `value` from the command line, run:
+
+```sh
+sudo bpf-ninja -p "$PROG_ID" --func HOOK --arg-echo
+```
 `--arg-echo` skips the function's first parameter, so it does not print `site`.
 The first argument is a site number, not a packet context, so bpf-ninja cannot capture packets at this hook.
 

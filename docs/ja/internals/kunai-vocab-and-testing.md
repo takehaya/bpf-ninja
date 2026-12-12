@@ -2,7 +2,7 @@
 
 このページは `.p4` の vocab を `ProtocolSpec` にする loader の内部と、Kunai のコンパイラを確かめる試験の仕組みを説明します。
 loader を変更する開発者、新しい種類の宣言を vocab に足す開発者、コンパイラの変更を試験で確かめる人が使います。
-`.p4` を書く人向けの規約とエラーの対処は [`dsl-vocab-authoring.md`](../dsl-vocab-authoring.md) にあり、このページでは繰り返しません。
+`.p4` を書く人向けの規約とエラーの対処は [P4 で新しいプロトコルを追加する](../dsl-vocab-authoring.md) にあり、このページでは繰り返しません。
 loader が作った `ProtocolSpec` をコンパイラがどう使うかは [Kunai コンパイラのパイプラインを読む](../dsl-internals.md) にあります。
 
 ## 1. 全体を見渡す
@@ -34,7 +34,7 @@ CI では本物の P4 コンパイラによる検査と、Lean の仕様との�
 | `.p4` から作るファイル | `spec/lean/gen/vocab2lean`、`cmd/bpf-ninja` の `TestDocumentation` | §2.8 |
 | P4-16 との関係と `make p4c-check` | `scripts/p4c-check.sh`、`docker/p4c-check`、`.github/workflows/p4c-check.yml` | §2.9 |
 | root なしで走る試験 | `pkg/kunai/...` | §3.1 |
-| packet を流す試験 | `pkg/kunai/dsltest` | §3.2 |
+| パケットを流す試験 | `pkg/kunai/dsltest` | §3.2 |
 | 命令列の golden | `pkg/kunai/dsltest/golden_test.go` | §3.3 |
 | Lean の spec vector | `spec/lean`、`pkg/kunai/dsltest/spec_vectors_test.go` | §3.4、§3.5 |
 | verifier の処理量 | `pkg/kunai/dsltest/verifier_stats_test.go` | §3.6 |
@@ -121,7 +121,7 @@ p4lite は `pkg/kunai/vocab/p4lite` の手書きの再帰下降 parser です。
 | parser の本体 | `state` と、`ParserCounter() name;` による counter の宣言です。 |
 | state の statement | `obj.extract(x)`、`obj.extract(x.next)`、`obj.advance(...)`、`counter.set(...)`、`counter.decrement(...)` |
 | transition | `accept`、`reject`、state 名、`select(...) { ... }` |
-| select の鍵 | field の path、`pkt.lookahead<bit<N>>()`、`counter.is_zero()` |
+| select のキー | field の path、`pkt.lookahead<bit<N>>()`、`counter.is_zero()` |
 | select の case | 整数、同じファイルの const の名前、`_`、`true` と `false`、それらの組、`default` |
 | 整数 | 10 進と `0x` の 16 進です。`010` は 10 進の 10 です。 |
 
@@ -216,7 +216,7 @@ loader が意味を持たせる annotation は、`header_annotations.go` の定�
 | `@kunai_dispatch_require` | base の Field dispatch の const | `dispatchRequiredMask` |
 
 知らない名前の annotation は読み飛ばします。知っている annotation に知らないキーがあれば、`requireKnownKeys` が拒否します。
-各キーの意味は [`dsl-vocab-authoring.md` §8](../dsl-vocab-authoring.md#8-kunai_-アノテーション) にあります。
+各キーの意味は [P4 で新しいプロトコルを追加する §8](../dsl-vocab-authoring.md#8-kunai_-アノテーション) にあります。
 
 stack の要素数は、`loadStackCounts` が 2 つの方法で決めます。
 `@kunai_stack_count` があれば `readParserParamCounts` で読み、無ければ `deriveStackCountsFromCounters` が parser machine の形から求めます。
@@ -285,7 +285,13 @@ Docker の layer と `.p4c-cache` の記録は GitHub Actions の cache に残�
 ### 3.1 root なしで走る試験を知る
 
 `go test ./pkg/kunai/...` は root 権限なしで実行できます。
-packet を流す試験は root が要るので飛ばされ、コンパイルだけを確かめる試験が実行されます。
+パケットを流す試験は root が要るので飛ばされ、コンパイルだけを確かめる試験が実行されます。
+`.p4` の構文検証も合わせて実行できます。
+
+```sh
+go test ./pkg/kunai/...
+make p4c-check
+```
 
 | 試験 | 場所 | 確かめること |
 |---|---|---|
@@ -301,7 +307,7 @@ packet を流す試験は root が要るので飛ばされ、コンパイルだ�
 
 ### 3.2 dsltest の runner で packet を流す
 
-`pkg/kunai/dsltest` は、コンパイルした filter を XDP の試験プログラムに包み、`BPF_PROG_TEST_RUN` で packet を流します。
+`pkg/kunai/dsltest` は、コンパイルした filter を XDP の試験プログラムに包み、`BPF_PROG_TEST_RUN` でパケットを流します。
 root が要り、root でなければ試験を飛ばします。
 bpf-ninja の内部の package に依存しないので、Kunai の試験の helper として単独で使えます。
 
@@ -312,17 +318,17 @@ bpf-ninja の内部の package に依存しないので、Kunai の試験の hel
 | `NewWithVocab(t, expr, v)` | 試験が作った vocab でコンパイルします。 |
 | `NewFromOutput(t, expr, out, action)` | コンパイル済みの `Output` を読み込みます。 |
 | `NewFromOutputStackFilled` | kunai の stack の領域を指定の値で埋めてから filter を実行します。 |
-| `Runner.Match(t, pkt)` | filter が packet を受理したかを返します。 |
+| `Runner.Match(t, pkt)` | filter がパケットを受理したかを返します。 |
 | `Runner.MatchKey(t, pkt)` | `Match` に加えて、set の key の領域に filter が書いた 16 byte を返します。 |
 
 wrapper は `runner.go` の `buildXDPWrapper` が作ります。
-`bpf_xdp_load_bytes` で packet の先頭を `ScratchBufSize` の大きさの per-CPU map にコピーし、R0 と R1 を用意して filter を実行します。
+`bpf_xdp_load_bytes` でパケットの先頭を `ScratchBufSize` の大きさの per-CPU map にコピーし、R0 と R1 を用意して filter を実行します。
 map の後ろには 16 byte の tracing の引数を模した領域があり、stack の -48 にその pointer を置きます。
 そのため、host の `FexitFetcher` は bpf-ninja の fexit と同じ形で action を読めます。
 filter の前には set の key の領域の -40 から 16 byte を 0 にします。
 結果は XDP の戻り値で、受理なら `XDP_PASS` です。
 
-packet は `builders.go` の関数が gopacket で組み立てます。
+パケットは `builders.go` の関数が gopacket で組み立てます。
 `Build` は `PacketOpts` に従って Ethernet、VLAN、MPLS、IP、IPv4 と TCP の option、L4、payload を並べます。`BuildGTPU`、`BuildSRv6`、`BuildGRE` などが各 protocol の frame を作ります。
 
 ### 3.3 golden で命令列の変化を見る
@@ -339,17 +345,26 @@ packet は `builders.go` の関数が gopacket で組み立てます。
 `make golden-diff GOLDEN_BASE=main` は、指定した base との間で全式の命令列の差分を表示します。
 命令列を変えないつもりの変更では、golden が変わらないことを確かめます。
 
+```sh
+make golden-update
+make golden-diff GOLDEN_BASE=main
+```
+
 ### 3.4 Lean から作る spec vector を照合する
 
 `spec/lean` は、Kunai の構文と意味論を Lean 4 の関数として書いた仕様です。
 `make lean-gen` が Lean の評価器から 2 つの JSON を作ります。
 
+```sh
+make lean-gen
+```
+
 | ファイル | 内容 |
 |---|---|
 | `dsltest/testdata/spec_vectors.json` | Lean の中で期待する判定を証明した golden の vector です。 |
-| `dsltest/testdata/spec_vectors_gen.json` | golden の packet を切り詰めたり byte を反転したりした vector で、判定は Lean の評価器が計算したものです。 |
+| `dsltest/testdata/spec_vectors_gen.json` | golden のパケットを切り詰めたり byte を反転したりした vector で、判定は Lean の評価器が計算したものです。 |
 
-vector は host の種類、式、packet、action、set、期待する判定、`goStatus` を持ちます。
+vector は host の種類、式、パケット、action、set、期待する判定、`goStatus` を持ちます。
 `TestSpecVectors` と `TestSpecVectorsGenerated` は vector ごとに次のように確かめます。
 
 | `goStatus` と期待 | 確かめること |
@@ -357,24 +372,24 @@ vector は host の種類、式、packet、action、set、期待する判定、`
 | `mismatch` | 文書化した差であり、結果を記録するだけで合否は判定しません。 |
 | `notImplemented` | `Compile` が `ErrNotImplemented` を返すことです。 |
 | 期待が `illTyped` | `Compile` が `ErrNotImplemented` 以外のエラーを返すことです。 |
-| それ以外 | コンパイルでき、root があれば packet の判定が Lean と一致することです。 |
+| それ以外 | コンパイルでき、root があればパケットの判定が Lean と一致することです。 |
 
 host の種類は `specHostCaps` が `Capabilities` に対応させ、`Kunai/Host.lean` の host と揃えています。
 set を宣言した vector では、`specSetSlots` が bpf-ninja と同じ規則で key の slot を割り当て、filter が書いた key を vector の要素と照合します。
 
 root があるときは、kunai の stack を 0 で埋めた場合と -1 で埋めた場合の 2 回、同じ vector を流します。
 書く前の slot を読む filter は、2 回の結果が食い違うので見つかります。
-`checkCaptureBound` は、`headers`、`headers+N`、`absolute N` だけの vector で、`MaxCapLen` と packet の長さの小さいほうが Lean の期待と一致することも確かめます。
+`checkCaptureBound` は、`headers`、`headers+N`、`absolute N` だけの vector で、`MaxCapLen` とパケットの長さの小さいほうが Lean の期待と一致することも確かめます。
 
 CI の `.github/workflows/lean-spec.yml` は、`vocab2lean` の出力と `VocabData.lean`、Lean から作り直した 2 つの JSON と commit された JSON をそれぞれ比べます。
-vector の足し方は [`spec/lean/README.md`](../../../spec/lean/README.md) にあり、仕様の判断の記録は [`spec/lean/DECISIONS.md`](../../../spec/lean/DECISIONS.md) にあります。
+vector の足し方は [Lean 形式仕様の README（英語）](../../../spec/lean/README.md) にあり、仕様の判断の記録は [Lean 仕様の設計判断](../../../spec/lean/DECISIONS.md) にあります。
 
 ### 3.5 Lean のモデルが扱わない範囲を知る
 
 Lean の仕様は、式の構文と意味論、aux header を読む p4lite の parser machine を扱います。
 `spec/lean/README.md` のとおり、eBPF の命令の意味、codegen の正しさ、verifier は扱いません。
-そのため、spec vector の照合は、生成した命令が Lean の判定と同じ判定をすることを、選んだ packet について確かめるものです。
-すべての packet で一致することの証明ではありません。
+そのため、spec vector の照合は、生成した命令が Lean の判定と同じ判定をすることを、選んだパケットについて確かめるものです。
+すべてのパケットで一致することの証明ではありません。
 
 実装には仕様に無い制限もあります。
 `ScratchBufSize` の 512 byte の打ち切りがその例で、vector `srv6-past-scratch-window` は `goStatus` に `mismatch` として記録しています。
@@ -396,7 +411,7 @@ root でなければ何もせずに戻ります。
 開発者の host の kernel では、数が基準値と違っても試験は失敗しません。
 失敗の判定に使うのは処理した命令数だけです。
 検証にかかる時間は kernel の build で大きく変わるので、kernel をまたいで比べるときも処理した命令数と状態の数を使います。
-基準値は kernel のバージョンの major と minor ごとに持ち、`kernelKey` がバージョンの文字列からその鍵を作ります。
+基準値は kernel のバージョンの major と minor ごとに持ち、`kernelKey` がバージョンの文字列からそのキーを作ります。
 
 ### 3.7 kernel 上で load を試す
 
@@ -407,10 +422,15 @@ bpf-ninja の wrapper を含めた load の試験は `internal/program` にあ�
 このとき `internal/program` などでは、名前が `TestBpf` で始まる試験だけを選びます。
 CI の `.github/workflows/bpf_load_test.yaml` は、`matrix.kernel` に並べた kernel ごとに `privileged.py --kernel` を実行します。
 
+```sh
+make test-bpf
+python3 scripts/test/privileged.py --kernel <version>
+```
+
 ## 関連する文書を読む
 
-- [`dsl-vocab-authoring.md`](../dsl-vocab-authoring.md) は、`.p4` を書く人向けの規約、エラーの対処、試験の手順を解説しています。
+- [P4 で新しいプロトコルを追加する](../dsl-vocab-authoring.md) は、`.p4` を書く人向けの規約、エラーの対処、試験の手順を解説しています。
 - [Kunai コンパイラのパイプラインを読む](../dsl-internals.md) は、`ProtocolSpec` を使うコンパイラの処理を解説しています。
-- [`dsl-grammar.md`](../dsl-grammar.md) は、フィルタ式と p4lite の文法を解説しています。
-- [`spec/lean/README.md`](../../../spec/lean/README.md) は、Lean の仕様の構成と vector の足し方を解説しています。
-- [privileged tests](../../privileged-tests.md) は、root が必要な試験の実行手順を解説しています。
+- [DSL 文法定義](../dsl-grammar.md) は、フィルタ式と p4lite の文法を解説しています。
+- [Lean 形式仕様の README（英語）](../../../spec/lean/README.md) は、Lean の仕様の構成と vector の足し方を解説しています。
+- [root 権限でのテスト（英語）](../../privileged-tests.md) は、root が必要な試験の実行手順を解説しています。

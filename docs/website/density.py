@@ -44,6 +44,10 @@ CODE_SPAN_RE = re.compile(r"(`+)(.+?)\1")
 BOLD_RE = re.compile(r"\*\*[^*\n]+\*\*")
 DISALLOWED_SYMBOL_RE = re.compile(r"[—―…“”‘’「」『』]")
 JA_BAAI_DESU_RE = re.compile(r"場合です。(?:\s|$)")
+DANGEROUS_DEVNULL_RE = re.compile(r"(?:^|[\s`\"'])(?:-w|--write)(?:=|\s+)/dev/null\b")
+RAW_MD_LINK_RE = re.compile(r"(?<!\!)\[((?:[^\]`]|`+[^`]*?`+)*)\]\(([^)\s]+(?:\s+\"[^\"]*\")?)\)")
+RAW_MD_LABEL_RE = re.compile(r"\.md(?:\s*§[\d.]+)?$")
+EN_JA_DECISIONS_TARGET_RE = re.compile(r"(?:^|/)spec/lean/DECISIONS\.md(?:#|$)")
 
 # Protect abbreviations and decimal/version numbers before splitting English sentences.
 EN_ABBREV_RE = re.compile(
@@ -327,6 +331,18 @@ def check_text(text: str, path: str, lang: str | None = None) -> list[Violation]
     lang = lang or infer_lang(path)
     limits = LIMITS[lang]
     violations: list[Violation] = []
+    for lineno, raw_line in enumerate(text.splitlines(), 1):
+        if DANGEROUS_DEVNULL_RE.search(raw_line):
+            preview = raw_line.strip()[:72] + ("..." if len(raw_line.strip()) > 72 else "")
+            violations.append(
+                Violation(
+                    path=path,
+                    line=lineno,
+                    kind="line",
+                    reasons=("dangerous -w /dev/null (use --null-output)",),
+                    preview=preview,
+                )
+            )
     blocks = extract_blocks(text)
 
     for block in blocks:
@@ -353,6 +369,16 @@ def check_text(text: str, path: str, lang: str | None = None) -> list[Violation]
             reasons.append(f"disallowed symbol ({m_sym.group(0)})")
         if lang == "ja" and block.kind == "item" and JA_BAAI_DESU_RE.search(norm):
             reasons.append("unnatural list-item copula (場合です。)")
+        for m_link in RAW_MD_LINK_RE.finditer(block.text):
+            raw_label = m_link.group(1).strip()
+            clean_label = CODE_SPAN_RE.sub(r"\2", raw_label).strip()
+            raw_target = m_link.group(2).split()[0]
+            if RAW_MD_LABEL_RE.search(clean_label):
+                reasons.append(f"raw .md filename in link label ({clean_label})")
+                break
+            if lang == "en" and EN_JA_DECISIONS_TARGET_RE.search(raw_target):
+                reasons.append("English page links to JA spec/lean/DECISIONS.md (use lean-decisions.md)")
+                break
         if sent_count > max_sents:
             reasons.append(f"{sent_count} sentences > {max_sents}")
         if block_size > max_size:

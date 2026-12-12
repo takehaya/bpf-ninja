@@ -312,7 +312,7 @@ T の中にはその境目を示す情報がないので、`splitShared` が境�
 b を残す条件は次のとおりです。
 
 - 元の命令 i への分岐が、すべて b に着地します。そのような分岐がある場合は、その位置だけを試します。
-- lookup の site で、`RB` が束縛する hook の呼び出しが lookup の window から外れません。
+- lookup の site で、hook の引数 `key` / `value` を束縛する規則 `RB`（role binding）の対象となる呼び出しが lookup の window から外れません。
 - 境目で変わる 2 つの window を、Dafny の core が検証します。
 
 3 つ以上の呼び出しが隣り合う場合は、間にある挿入した命令の並びが鎖になり、最初の並びから最後へ切り、それで切れなければ最後から最初へ切ります。
@@ -352,17 +352,17 @@ Go の core は [core](../../../tools/regionval/core/) にあります。
 | `P7` | hook の本体は store も呼び出しも含まず、`r0` から `r5` にだけ load し、0 を返します |
 | `P8` | `call W` の前の命令は `r4` だけに書き、store を含みません。W は store を含まず、`r10` を使わず、元の helper 呼び出しを 1 回だけ実行してその結果を返します |
 | `RB` | lookup の site で、`key` という名前の hook の引数が helper の key で、`value` が helper の結果です |
-| `HS` | hit の hook は結果が NULL でない経路でだけ、miss の hook は NULL の経路でだけ呼ばれます |
+| `HS` | hit/miss の分岐規則（hit/miss split）です。hit の hook は結果が NULL でない経路でだけ、miss の hook は NULL の経路でだけ呼ばれます |
 | `model`、`limit` | 記号的な機械が扱えない経路と、経路数と段数の上限です |
 
 Dafny の core は [dafny/src](../../../tools/regionval/dafny/src/) にあります。
 `Checker.Validate` は、window のバイト列と、window の種類ごとの `Spec` を受け取り、`Validated` か理由付きの `NotValidated` を返します。
 `Api.dfy` の `SiteSpec`、`TailSiteSpec`、`WrapSiteSpec`、`EntryPrologueSpec`、`CallbackPrologueSpec`、`PassPrologueSpec`、`PassLoadSpec`、`HookBodySpec` が、種類ごとの `Spec` です。
 
-`dafny/contract` の `Validate` は `Checker.Validate` が見ない条件を先に検証し、種類に合う `Spec` を選びます。
-その条件は window の中の呼び出しが hook、W、中心の helper のどれかに向かうことと、`site-P4` の中心が `bpf_tail_call` であることです。
-`P9` の register と `S10` の liveness、register の書き込みの規則も条件です。
-Dafny の core は分岐を window ごとに 10 個までに制限し、`call W` の前の命令がすべて `r4` だけに書くことを要求します。
+`dafny/contract` の `Validate` は `Checker.Validate` 外の条件を先に検証し、種類に合う `Spec` を選びます。
+条件は、window 内の呼び出し先が hook、W、中心 helper のいずれかであることと、`site-P4` の中心が `bpf_tail_call` であることです。
+`P9` の register と `S10`（callee 入口での非 live 条件）、register の書き込み規則も確認します。
+Dafny の core は window ごとに 10 分岐までとし、`call W` 前の書き込みを `r4` に限ります。
 Go の core だけが検証した window は検証されず、規則は `dafny` になります。
 
 `result.go` の `merge` は 2 つの core の判定を 1 つの結果にまとめます。
@@ -466,9 +466,9 @@ CI では、`regionval` の workflow が `tools/regionval`、`go.mod`、また�
 | 元のプログラム | verifier を通る BPF で、helper の後で `r1` から `r5` を書き直す前に読みません。定理の前提を満たします |
 | 仕様 | `Semantics.dfy` と `Bits.dfy` の命令の意味と decoder、`Obligations.dfy` の条件、`Model.dfy` の実行の意味、`Api.dfy` の種類ごとの `Spec` です。`Spec` が種類にとって十分かは証明の外です |
 | 呼び出し規約 | helper は `r0` に結果を入れ、`r1` から `r5` を未定義にし、`r6` から `r10` を保ち、スタック下限より上の stack だけに書きます。lookup は `r4` を読みません。hook と wrapper の呼び出しは呼び出し元の `r6` から `r10` と stack を保ちます |
-| kfunc の中心 | site の中心の kfunc 呼び出しは helper 呼び出しのように振る舞い、元と同じ kernel 関数に解決されます |
+| site の中心にある kfunc | site の中心の kfunc 呼び出しは helper 呼び出しのように振る舞い、元と同じ kernel 関数に解決されます |
 | helper の引数の表 | `core/helperargs_gen.go` の表です。`tools/helpergen` が Linux 7.0.13 から生成し、`pkg/injectcheck` の `helperReads` と test で比べます |
-| 証明の外のコード | wire の decoder、命令の分類、func_info と BTF の parser、window の分割と種類の決定がここに当たります。`dafny/contract`、値のコピーの形を確かめる `copyBlock`、`rbKept`、`result.go` の判定のまとめ、`regionvaldafny` の変換、および `pkg/injectcheck` 全体も含みます |
+| 証明の外のコード | wire の decoder、命令の分類、func_info と BTF の parser、window の分割と種類の決定がここに当たります。`dafny/contract`、値のコピーの形を確かめる `copyBlock`、境目が `RB` の hook 呼び出しを window 外へ出さないことを確かめる `rbKept`、`result.go` の判定のまとめ、`regionvaldafny` の変換、および `pkg/injectcheck` 全体も含みます |
 | 翻訳とツール | `dafny translate go` の翻訳、`DafnyRuntimeGo` v4.11.0、Dafny 4.11.0 と同梱の Z3 4.12.1、Go の toolchain です |
 | 実行環境 | 検査したバイト列が kernel の読むバイト列と同じであることです。`inject-run` は validator の実行後に読み直しますが、その後の兄弟スレッドによる書き込みと、関数の record は確かめません |
 | kernel | verifier と JIT の正しさです。fast-call の pattern と隠れた引数で、verifier が両方のプログラムを同じように扱うことも含みます |

@@ -2,7 +2,7 @@
 
 `pkg/kunai/protocols/*.p4` に、P4-16 の厳密なサブセットである p4lite でプロトコル定義を 1 ファイル追加すると、DSL のレイヤ名として使えるようになります。本書は `pkg/kunai/vocab/loader.go` と `pkg/kunai/vocab/parser_machine.go` の実装に基づいたハンズオンガイドです。ファイルの書き方、const / parser block / annotation の全規約、loader や resolver、codegen が reject するもの、テスト手順までをまとめます。
 
-loader がこの形式をどう読むかは [vocab loader と試験の仕組み](./internals/kunai-vocab-and-testing.md) を参照してください。可変長構造 8 機構を codegen がどう扱うかは [`dsl-internals.md` §6](./dsl-internals.md#6-可変長の層を-walk-する) で説明しています。p4lite の形式的な EBNF は [`dsl-grammar.md`](./dsl-grammar.md) にあります。
+loader がこの形式をどう読むかは [vocab loader と試験の仕組み](./internals/kunai-vocab-and-testing.md) を参照してください。可変長構造 8 機構を codegen がどう扱うかは [Kunai コンパイラのパイプラインを読む (§6)](./dsl-internals.md#6-可変長の層を-walk-する) で説明しています。p4lite の形式的な EBNF は [DSL 文法定義](./dsl-grammar.md) にあります。
 
 ## 目次
 
@@ -243,7 +243,7 @@ case 値は整数 literal、同一ファイルで宣言した named const、wild
 
 ## 7. 可変長構造でどの機構を選ぶか
 
-可変長や多態のプロトコルは、下表から機構を選びます。codegen 上の扱いは [`dsl-internals.md` §6.5](./dsl-internals.md#65-vocab-の-8-つの機構を生成側から見る) の Mechanism 1 から 8 にあります。ここでは vocab に何を書くかだけを示します。
+可変長や多態のプロトコルは、下表から機構を選びます。codegen 上の扱いは [Kunai コンパイラのパイプラインを読む (§6.5)](./dsl-internals.md#65-vocab-の-8-つの機構を生成側から見る) の Mechanism 1 から 8 にあります。ここでは vocab に何を書くかだけを示します。
 
 | 構造 | 機構 | 実例 |
 |---|---|---|
@@ -572,6 +572,8 @@ make lean-vocab
 make docs-update
 ```
 
+手順 4 の `vimto` は VM 上でテストを動かすランナーです。導入と使い方は [root 権限でのテスト](../privileged-tests.md) を参照してください。
+
 リリース前のチェックリストを示します。
 
 - [ ] primary header 名が `<ファイル名>_h` で、全 header が byte-aligned です。
@@ -638,11 +640,15 @@ make p4c-check                                          # P4-16 互換
 "eth/ipv4/udp/wg where wg.msg_type == 4",
 ```
 
-`make test-bpf` で verifier を通過させ、`pkg/kunai/dsltest/` に gopacket でフレームを組み立てる accept / reject テストを追加します。既存の `runner_test.go` のパターンを踏襲してください。これで `bpf-ninja -i eth0 'eth/ipv4/udp/wg where wg.msg_type == 1'` と書けるようになります。
+`make test-bpf` で verifier を通過させ、`pkg/kunai/dsltest/` に gopacket でフレームを組み立てる accept / reject テストを追加します。既存の `runner_test.go` のパターンを踏襲してください。これで次のように WireGuard パケットを絞り込めます。
+
+```sh
+sudo bpf-ninja -i eth0 'eth/ipv4/udp/wg where wg.msg_type == 1'
+```
 
 ## 関連ドキュメント
 
 - [vocab loader と試験の仕組み](./internals/kunai-vocab-and-testing.md) では、loader の処理順、const の分類、p4lite と P4-16 の違い、`make p4c-check` を説明しています。
-- [`dsl-internals.md` §6](./dsl-internals.md#6-可変長の層を-walk-する) では、可変長 8 機構が codegen 上でどう扱われるかを説明しています。
-- [`dsl-grammar.md`](./dsl-grammar.md) では、filter 式と p4lite の formal EBNF を定義しています。
-- [`dsl-usage.md`](./dsl-usage.md) は対応プロトコル一覧を含むユーザー向けの CLI ガイドです。
+- [Kunai コンパイラのパイプラインを読む (§6)](./dsl-internals.md#6-可変長の層を-walk-する) では、可変長 8 機構が codegen 上でどう扱われるかを説明しています。
+- [DSL 文法定義](./dsl-grammar.md) では、filter 式と p4lite の formal EBNF を定義しています。
+- [bpf-ninja DSL 利用ガイド](./dsl-usage.md) は対応プロトコル一覧を含むユーザー向けの CLI ガイドです。

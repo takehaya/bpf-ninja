@@ -2,7 +2,7 @@
 
 This page covers the loader internals that turn a `.p4` vocabulary into `ProtocolSpec`s, and the test infrastructure that checks the Kunai compiler.
 It is for developers who change the loader, developers who add a new kind of declaration to the vocabulary, and anyone who checks a compiler change with tests.
-The conventions for writing `.p4` files, and how to handle their errors, live in [`dsl-vocab-authoring.md`](../dsl-vocab-authoring.md) and are not repeated here.
+The conventions for writing `.p4` files, and how to handle their errors, live in [Add a new protocol in P4: vocabulary authoring guide](../dsl-vocab-authoring.md) and are not repeated here.
 How the compiler uses the `ProtocolSpec`s that the loader builds is covered in [Read the Kunai compiler pipeline](../dsl-internals.md).
 
 ## 1. Overview
@@ -216,7 +216,7 @@ The constants in `header_annotations.go` and `dispatchRequiredMask` in `loader.g
 | `@kunai_dispatch_require` | base Field dispatch const | `dispatchRequiredMask` |
 
 Annotations with unknown names are skipped; `requireKnownKeys` refuses unknown keys in a known annotation.
-Each key's meaning is documented in [`dsl-vocab-authoring.md` §8](../dsl-vocab-authoring.md).
+Each key's meaning is documented in [vocabulary authoring guide §8](../dsl-vocab-authoring.md#8-kunai_-annotations).
 
 `loadStackCounts` finds a stack's element count in one of two ways.
 It calls `readParserParamCounts` to read `@kunai_stack_count`, and otherwise `deriveStackCountsFromCounters` derives the count from the shape of the parser machine.
@@ -285,6 +285,12 @@ This section describes the kinds of tests that check the Kunai compiler and how 
 
 `go test ./pkg/kunai/...` runs without root.
 Tests that run packets need root and are skipped; tests that check only compilation still run.
+You can also run the `.p4` syntax check alongside them.
+
+```sh
+go test ./pkg/kunai/...
+make p4c-check
+```
 
 | Test | Location | What it checks |
 |---|---|---|
@@ -338,10 +344,19 @@ For a change meant to change the instructions, regenerate the golden files with 
 `make golden-diff GOLDEN_BASE=main` shows the instruction differences of all expressions against the given base.
 For a change not meant to change the instructions, check that the golden files stay the same.
 
+```sh
+make golden-update
+make golden-diff GOLDEN_BASE=main
+```
+
 ### 3.4 Compare with the spec vectors generated from Lean
 
 `spec/lean` is a specification that defines the syntax and semantics of Kunai as Lean 4 functions.
 `make lean-gen` produces two JSON files from the Lean evaluator.
+
+```sh
+make lean-gen
+```
 
 | File | Content |
 |---|---|
@@ -366,7 +381,7 @@ This catches a filter that reads a slot before writing it, because the two resul
 For vectors with only `headers`, `headers+N` or `absolute N`, `checkCaptureBound` also checks that the smaller of `MaxCapLen` and the packet length matches what Lean expects.
 
 In CI, `.github/workflows/lean-spec.yml` compares the output of `vocab2lean` with `VocabData.lean`, and compares the two JSON files regenerated from Lean with the committed ones.
-See [`spec/lean/README.md`](../../../spec/lean/README.md) for how to add vectors, and [`spec/lean/DECISIONS.md`](../../../spec/lean/DECISIONS.md) for the record of specification decisions.
+See [Lean formal specification README](../../../spec/lean/README.md) for how to add vectors, and [Lean Decisions](../spec/lean-decisions.md) for the record of specification decisions.
 
 ### 3.5 What the Lean model does not cover
 
@@ -406,10 +421,15 @@ The load tests that include bpf-ninja's wrapper are in `internal/program`, and t
 In that case, the test run selects only tests whose names start with `TestBpf`, in `internal/program` and elsewhere.
 In CI, `.github/workflows/bpf_load_test.yaml` runs `privileged.py --kernel` for each kernel listed in `matrix.kernel`.
 
+```sh
+make test-bpf
+python3 scripts/test/privileged.py --kernel <version>
+```
+
 ## Related documents
 
-- [`dsl-vocab-authoring.md`](../dsl-vocab-authoring.md) covers the conventions, error handling, and test steps for anyone writing `.p4` files.
+- [Add a new protocol in P4: vocabulary authoring guide](../dsl-vocab-authoring.md) covers the conventions, error handling, and test steps for anyone writing `.p4` files.
 - [Read the Kunai compiler pipeline](../dsl-internals.md) describes the compiler that uses `ProtocolSpec`s.
-- [`dsl-grammar.md`](../dsl-grammar.md) documents the grammar of filter expressions and p4lite.
-- [`spec/lean/README.md`](../../../spec/lean/README.md) explains the structure of the Lean specification and how to add vectors.
+- [DSL grammar](../dsl-grammar.md) documents the grammar of filter expressions and p4lite.
+- [Lean formal specification README](../../../spec/lean/README.md) explains the structure of the Lean specification and how to add vectors.
 - [privileged tests](../../privileged-tests.md) explains how to run the tests that need root.

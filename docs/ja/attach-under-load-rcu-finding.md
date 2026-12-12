@@ -58,7 +58,7 @@ arg-echo は捕捉用の per-CPU シャード ringbuf を使わず、専用の r
 
 ## ハングの機序を知る
 
-bpf-ninja の捕捉経路では、`createShardedRingbuf` が CPU ごとに ringbuf を 1 個用意し、それらを outer map である 1 個の `ARRAY_OF_MAPS` に格納する構造になっています。
+bpf-ninja の[キャプチャデータパス](capture-datapath.md)では、`createShardedRingbuf` が CPU ごとに ringbuf を 1 個用意し、それらを outer map である 1 個の `ARRAY_OF_MAPS` に格納する構造になっています。
 BPF 側は自身の CPU 番号で outer を引き、自分の CPU のシャードに書き込みます。
 
 この outer への格納が問題でした。
@@ -135,7 +135,7 @@ for i, inner := range inners {
 
 2 つ目は producer のコアが飽和したときにリーダーが枯渇する問題です。ラインレート近く、この環境では 78 Mpps まで印加すると、事前に attach してあっても捕捉はゼロになりました。
 その測定のフレーム長とリンク速度は記録に残っていません。
-シャードのリーダーは既定で producer と同じ CPU に pin されます。その CPU が softirq で飽和するとユーザ空間のリーダーが走れなくなる、という仕組みだと考えています。
+シャードのリーダーは既定で producer と同じ CPU に pin されます。その CPU が softirq で飽和するとユーザ空間のリーダーが走れなくなる、という仕組みだと考えています。リーダーを専用コアへ分ける構成については [ADR 0002](adr/0002-split-core-capture-optimal-width.md) を参照してください。
 
 これは attach のハングとは別の問題で、まだ修正していません。
 本来のユースケースである少数のフローの狙い撃ちのように、対象のトラフィックが通るコアに余裕がある運用では表面化しません。
@@ -145,5 +145,10 @@ for i, inner := range inners {
 高負荷の中だけで捕捉がゼロになる、あるいは起動が返ってこないといった、同じ種類の症状を疑うときは、次の順で確認してください。
 
 1. `capturing ...` 行が出ているかを確認します。出ていなければ、セットアップで止まっています。
-2. ハングしている間に `sudo cat /proc/<pid>/task/*/stack` を取得し、`synchronize_rcu` を含むスタックを探します。
+2. ハングしている間に次のコマンドでカーネルスタックを取得し、`synchronize_rcu` を含むスタックを探します。
+
+```sh
+sudo cat /proc/<pid>/task/*/stack
+```
+
 3. 負荷のないときに attach してから負荷を印加し、捕捉できるかを比べます。捕捉できるなら、この記録と同じ機序です。

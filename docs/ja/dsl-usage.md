@@ -2,11 +2,11 @@
 
 フィルタ式は default で bpf-ninja DSL としてコンパイルされます。tcpdump/cbpfc では書きにくい多段カプセル化を、プロトコルスタックの形のまま記述できます。対象には GTP-U over UDP、MPLS label stack、VXLAN inner Ethernet などが含まれます。
 
-このドキュメントは利用者向けです。formal な EBNF と例文表は [dsl-grammar.md](./dsl-grammar.md) にあります。新しいプロトコル vocab を書きたい場合は [vocab 作成ガイド](./dsl-vocab-authoring.md) を参照してください。
+このドキュメントは利用者向けです。formal な EBNF と例文表は [DSL 文法定義](./dsl-grammar.md) にあります。新しいプロトコル vocab を書きたい場合は [vocab 作成ガイド](./dsl-vocab-authoring.md) を参照してください。
 
-[capture の選択](cli/capture.md)、[出力と完了](cli/output.md)、[set の操作](cli/sets.md)、[capture recipes](examples/capture-recipes.md) は別のガイドです。
+[capture の選択](cli/capture.md)、[出力と完了](cli/output.md)、[set の操作](cli/sets.md)、[キャプチャのレシピ](examples/capture-recipes.md) は別のガイドです。
 このページはフィルタ式の構文と意味を説明します。
-問題の切り分けは [Troubleshooting](troubleshooting.md)、トンネル式の確認は [tunnel recipe](examples/tunnel-filters.md) を参照してください。
+問題の切り分けは [トラブルシューティング](troubleshooting.md)、トンネル式の確認は [トンネル式の確認](examples/tunnel-filters.md) を参照してください。
 
 ## クイックスタート
 
@@ -21,7 +21,7 @@ sudo bpf-ninja -i veth0 "eth/ipv4/tcp[dport==443]"
 - フィルタ式は位置引数として末尾に渡します。
 - 既存の `-w pcap`、`-c count`、`--mode entry/exit/xdp` などはすべて DSL でも使えます。
 
-観測点 (`--mode`) と target の選び方は [capture guide](cli/capture.md) で説明しています。
+観測点 (`--mode`) と target の選び方は [capture の選択](cli/capture.md) で説明しています。
 フィルタ式を書くときに target の種類が関係するのは、chain の起点です。
 
 - XDP と tc の target では、packet は Ethernet ヘッダから始まります。chain は `eth/...` で始めます。
@@ -89,7 +89,7 @@ eth/mpls{2,8}/ipv4/tcp              # MPLS 2〜8 段 (9 段以上のスタック
 eth/vlan*/ipv4/tcp                  # VLAN 0〜N 段
 ```
 
-MPLS の s-bit のようにスタックの終端を示す印を持つ protocol では、quantifier の上限に達した header にその印がなければ packet を reject します。この規則は [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md) の D-024 で定めました。`eth/mpls{1,2}/ipv4/tcp` は 3 段以上のスタックに match せず、`mpls?` は MPLS が無いパケットか 1 段のスタックにだけ match します。`mpls+` と `mpls*` の上限は `MPLS_MAX_DEPTH` の 8 段です。終端の印を持たない `vlan` などでは上限に達したところで次の layer に進みます。
+MPLS の s-bit のようにスタックの終端を示す印を持つ protocol では、quantifier の上限に達した header にその印がなければ packet を reject します。この規則は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-024 で定めました。`eth/mpls{1,2}/ipv4/tcp` は 3 段以上のスタックに match せず、`mpls?` は MPLS が無いパケットか 1 段のスタックにだけ match します。`mpls+` と `mpls*` の上限は `MPLS_MAX_DEPTH` の 8 段です。終端の印を持たない `vlan` などでは上限に達したところで次の layer に進みます。
 
 quantifier は欲張りで後戻りしません。終端の印を持つ protocol で `mpls?/mpls` や `mpls{1,4}/mpls` のように quantifier の直後に同じ protocol を書くと、後ろの `mpls` は match しません。`vlan+/vlan` のように上限の無い quantifier の後ろに同じ protocol を書いた形も、上限の段数より深いスタックにしか match しません。resolver はこれらの形に warning を出し、`mpls{1,2}` や `mpls{2,5}` のように 1 つの quantifier にまとめた書き方を示します。
 
@@ -102,6 +102,10 @@ tc では多くの場合、kernel が外側の VLAN tag を 1 枚 skb metadata �
 ##### 既定の動作と `--tc-vlan-reinsert` を比べる
 
 既定では filter は kernel が持つ byte 列をそのまま見ます。`--tc-vlan-reinsert` を付けると、bpf-ninja は metadata の tag を filter に渡す byte 列の MAC アドレスの直後に戻します。これにより、filter を回線上のフレームどおりに書けます。
+
+```sh
+sudo bpf-ninja -p "$TC_PROG_ID" --tc-vlan-reinsert 'eth/vlan[tci==100]/ipv4/tcp[dport==443]' -w vlan100.pcapng
+```
 
 | フレーム | 既定の tc | `--tc-vlan-reinsert` |
 |---|---|---|
@@ -250,6 +254,11 @@ stack の index は静的でも動的でも、抽出された要素数以上を�
 
 あるプロトコルで使える aux / stack / options を調べたいときは、`bpf-ninja --dsl-help <proto>` で full reference を出せます。たとえば `--dsl-help srv6` は `segments[0..7]` stack の field と access pattern を一覧します。`--dsl-help gtp` は `opt` aux と `exts[0..8]` stack、`--dsl-help tcp` は options walk の named entries を一覧します。
 
+```sh
+bpf-ninja --dsl-help
+bpf-ninja --dsl-help srv6
+```
+
 #### Aux header / stack / options アクセスの実例
 
 ```
@@ -258,8 +267,8 @@ eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.next_ext == 0
 
 # SRv6 segment list の特定位置
 eth/ipv6/srv6/tcp where srv6.segments[0].addr == fc00::1            # 最終 dest (wire 先頭)
-eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr == X    # 最後の hop
-eth/ipv6/srv6/tcp where srv6.segments[srv6.segments_left].addr == X # 現 active hop
+eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr == fc00::1    # 最後の hop
+eth/ipv6/srv6/tcp where srv6.segments[srv6.segments_left].addr == fc00::1 # 現 active hop
 
 # IPv6 / GTP-U extension headers
 eth/ipv6/tcp where ipv6.exts[0].next_header == 44                    # exts[1] の type
@@ -312,7 +321,7 @@ eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]?                                 
 eth/ipv4/(tcp[mss.value == 1460, ws.shift == 7]|udp)                                               # compile できる
 ```
 
-仕組みは [`dsl-multi-option-accumulator.md`](./dsl-multi-option-accumulator.md) を参照してください。
+仕組みは [複数 TCP option の bit accumulator と forget](./dsl-multi-option-accumulator.md) を参照してください。
 
 #### Quantifier (`any` / `all`)
 
@@ -430,7 +439,7 @@ codegen が enforce する MVP 制約は次のとおりです。
 - header size は alt 間で異なっていても構いません。サイズが異なる場合、後続 layer の field 参照は実行時 offset 経由になります。
 - alt 後の layer は各 alt に対する dispatch const を持っている必要があります。VLAN/QinQ → IPv4 のように全 alt で揃っていれば単一チェックになります。IPv4/IPv6 → TCP のように field が異なる場合も、alt ごとの dispatch (diverged dispatch) として動きます。
 
-alternation は親の dispatch が一致した最初の alt を採用します。その alt の predicate や bounds が失敗しても、次の alt を試しません。この規則は [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md) の D-004 で定めたもので、`dsl-types.md` の [E-Layer-Alt-First] にあたります。
+alternation は親の dispatch が一致した最初の alt を採用します。その alt の predicate や bounds が失敗しても、次の alt を試しません。この規則は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-004 で定めたもので、`dsl-types.md` の [E-Layer-Alt-First] にあたります。
 
 同じ protocol の alt はどの親の下でも同じ dispatch を使います。そのため、`eth/ipv4/(tcp[dport == 80]|tcp[sport == 22])` のように同じ protocol を 2 つの alt に書くと、後ろの alt はどのパケットにも match しません。`eth/(ipv4@a|ipv4@b)/tcp where b.ttl == 64` のように後ろの alt の label を読む比較も、常に false になります。resolver はこの形に warning を出します。alt を 1 つにまとめ、条件は `eth/ipv4/tcp where tcp.dport == 80 or tcp.sport == 22` のように `where` の `or` でつなぎます。同じ field の値を並べるだけなら、`tcp[dport in [80, 443]]` とも書けます。
 
@@ -493,12 +502,12 @@ sudo bpf-ninja -i veth0 \
 
 ## 型エラーの例
 
-resolver と parser が出力する主なエラーパターンを示します。詳しくは [`dsl-types.md`](./dsl-types.md) を参照してください。
+resolver と parser が出力する主なエラーパターンを示します。詳しくは [Kunai DSL の型と演算の規則](./dsl-types.md) を参照してください。
 
 ### 値が field 幅に収まらない
 
 ```
-$ bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport > 99999'
+sudo bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport > 99999'
 1:32: value 99999 does not fit in bit<16> (in arithmetic context)
 ```
 
@@ -507,7 +516,7 @@ $ bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport > 99999'
 ### 整数リテラルが 64 bit を超える
 
 ```
-$ bpf-ninja -i eth0 'eth/ipv6/tcp where ipv6.src == 18446744073709551616'
+sudo bpf-ninja -i eth0 'eth/ipv6/tcp where ipv6.src == 18446744073709551616'
 1:32: integer literal 18446744073709551616 exceeds 64 bits; write int<128>(18446744073709551616) for a wider value
 ```
 
@@ -516,7 +525,7 @@ $ bpf-ninja -i eth0 'eth/ipv6/tcp where ipv6.src == 18446744073709551616'
 ### CIDR の host bits が立っている
 
 ```
-$ bpf-ninja -i eth0 'eth/ipv4[src==10.0.0.5/24]/tcp'
+sudo bpf-ninja -i eth0 'eth/ipv4[src==10.0.0.5/24]/tcp'
 1:15: CIDR "10.0.0.5/24" has host bits set; network would be 10.0.0.0/24
   (suggestion: 10.0.0.0/24 for the subnet, or 10.0.0.5/32 for the single host)
 ```
@@ -526,7 +535,7 @@ CIDR は boundary に整列した network address を要求します。`10.0.0.0
 ### division / modulo by zero (静的)
 
 ```
-$ bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport / 0 == 1'
+sudo bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport / 0 == 1'
 1:30: division by zero
 ```
 
@@ -535,7 +544,7 @@ $ bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport / 0 == 1'
 ### Bool を ordered cmp で比べる
 
 ```
-$ bpf-ninja -i eth0 'eth/ipv4/tcp where true < false'
+sudo bpf-ninja -i eth0 'eth/ipv4/tcp where true < false'
 1:25: ordered comparison < not allowed for Bool (Bool supports only == and !=)
 ```
 
@@ -543,7 +552,7 @@ Bool には自然な順序がないため、`<` や `>` などは禁止です。
 
 ## Bool atom の使い方
 
-[`dsl-types.md` §5.4](./dsl-types.md#54-intn--bool-coercion-bool-文脈) にあるとおり、`where` の直下には bool atom を書けます。
+[Kunai DSL の型と演算の規則 (§5.4)](./dsl-types.md#54-intn--bool-coercion-bool-文脈) にあるとおり、`where` の直下には bool atom を書けます。
 
 ```
 where true                              # 常に match (where 省略と等価)
@@ -600,8 +609,8 @@ resolver が出力する warning も、通常のキャプチャと同じく `war
 
 ## 参考
 
-- [dsl-introduction.md](./dsl-introduction.md) は Kunai の概要と、ほかのページへの案内です。
-- [dsl-grammar.md](./dsl-grammar.md) は formal EBNF と例文を載せています。
-- [dsl-types.md](./dsl-types.md) は型システム（型、暗黙変換、widening、fit check、エラーカタログ）を説明しています。
+- [Kunai フィルタ DSL を知る](./dsl-introduction.md) は Kunai の概要と、ほかのページへの案内です。
+- [DSL 文法定義](./dsl-grammar.md) は formal EBNF と例文を載せています。
+- [Kunai DSL の型と演算の規則](./dsl-types.md) は型システム（型、暗黙変換、widening、fit check、エラーカタログ）を説明しています。
 - [同梱プロトコル全一覧](cli/generated/protocols.md) は vocab と field の一覧です。定義は `pkg/kunai/protocols/*.p4` にあります。
 - [vocab 作成ガイド](./dsl-vocab-authoring.md) は新しいプロトコルの追加手順を説明しています。

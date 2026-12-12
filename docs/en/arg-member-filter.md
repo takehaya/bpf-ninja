@@ -19,6 +19,9 @@ sudo bpf-ninja -p 1661 --func upf_capture_point_ul --list-params
 # Print once and exit
 sudo bpf-ninja -p 1661 --func upf_capture_point_ul --arg-echo -c 1
 #   upf_capture_point_ul: imsi=999990000000001 (0x38d7c50ba9c01) teid=12345 (0x3039)
+
+# Capture only the packets of calls made with this IMSI
+sudo bpf-ninja -p 1661 --func upf_capture_point_ul --arg-filter "imsi=999990000000001" -w subscriber.pcapng
 ```
 
 With `--arg-filter "imsi=999990000000001"`, bpf-ninja captures only the packets of calls made with this IMSI.

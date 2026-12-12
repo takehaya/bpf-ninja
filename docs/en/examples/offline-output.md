@@ -43,5 +43,3 @@ tcpdump -n -r out.7.pcap
 Both commands exit on their own and do not delete the original data.
 After you check the result, clean up only the output this work created.
 The [isolated recipe](capture-recipes.md) also checks the conversion with 3 ICMP packets.
-
-[Output guide](../cli/output.md)

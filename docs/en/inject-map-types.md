@@ -85,9 +85,13 @@ The hash pins the artifact you chose; it does not prove that the artifact is whe
 These steps show the members of a hook with supplied types, then select packets by one of them.
 
 ```sh
-bpf-ninja inject-run --fail-closed --config rules.json --hooks-json hooks.json -- ./loader
-bpf-ninja -p "$PROG_ID" --func observe --list-params --members
-bpf-ninja -p "$PROG_ID" --func observe --arg-filter 'value->identity==7' -w selected.pcapng
+# Terminal 1: load with supplied types
+sudo bpf-ninja inject-run --fail-closed --config rules.json --hooks-json hooks.json -- ./loader
+
+# Terminal 2: inspect the hook members and capture from the loaded program
+PROG_ID=$(jq '.programs[0].prog_id' hooks.json)
+sudo bpf-ninja -p "$PROG_ID" --func observe --list-params --members
+sudo bpf-ninja -p "$PROG_ID" --func observe --arg-filter 'value->identity==7' -w selected.pcapng
 ```
 
 Use the program ID recorded in `hooks.json` as `PROG_ID`.

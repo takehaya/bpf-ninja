@@ -2,7 +2,7 @@
 
 Filter expressions compile as the bpf-ninja DSL by default. The DSL lets you write multi-level encapsulations in the shape of the protocol stack. This covers cases that are hard to write in tcpdump/cbpfc, such as GTP-U over UDP, MPLS label stacks, and VXLAN inner Ethernet.
 
-This document is for users. The formal EBNF and a table of examples are in [dsl-grammar.md](./dsl-grammar.md). To write a new protocol vocabulary, see the [vocabulary authoring guide](./dsl-vocab-authoring.md).
+This document is for users. The formal EBNF and a table of examples are in [DSL grammar](./dsl-grammar.md). To write a new protocol vocabulary, see the [vocabulary authoring guide](./dsl-vocab-authoring.md).
 
 The guides on [choosing what to capture](cli/capture.md), [output and completion](cli/output.md), [set operations](cli/sets.md) and [capture recipes](examples/capture-recipes.md) cover those topics separately.
 This page explains the syntax and meaning of filter expressions.
@@ -89,7 +89,7 @@ eth/mpls{2,8}/ipv4/tcp              # 2 to 8 MPLS labels (a stack of 9 or more d
 eth/vlan*/ipv4/tcp                  # 0 to N VLAN tags
 ```
 
-Some protocols mark the end of the stack, such as the MPLS s-bit. If the header at the upper bound of a quantifier lacks that mark, the packet is rejected (D-024 in [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md)). `eth/mpls{1,2}/ipv4/tcp` does not match a stack of 3 or more, and `mpls?` matches only packets without MPLS or with a single label. The bound of `mpls+` and `mpls*` is `MPLS_MAX_DEPTH` (8 labels). For protocols without an end mark, such as `vlan`, the chain moves to the next layer at the bound.
+Some protocols mark the end of the stack, such as the MPLS s-bit. If the header at the upper bound of a quantifier lacks that mark, the packet is rejected (D-024 in [Kunai semantics decision log](spec/lean-decisions.md)). `eth/mpls{1,2}/ipv4/tcp` does not match a stack of 3 or more, and `mpls?` matches only packets without MPLS or with a single label. The bound of `mpls+` and `mpls*` is `MPLS_MAX_DEPTH` (8 labels). For protocols without an end mark, such as `vlan`, the chain moves to the next layer at the bound.
 
 Quantifiers are greedy and never backtrack. For a protocol with an end mark, writing the same protocol right after a quantifier (`mpls?/mpls`, `mpls{1,4}/mpls`) means the trailing `mpls` never matches. The same protocol after an unbounded quantifier (`vlan+/vlan`) matches only stacks deeper than the bound. The resolver warns on these forms and suggests a single quantifier such as `mpls{1,2}` or `mpls{2,5}`.
 
@@ -102,6 +102,10 @@ In tc, the kernel usually moves one outer VLAN tag into skb metadata before the 
 ##### Default behavior vs `--tc-vlan-reinsert`
 
 By default, the filter runs on the bytes the kernel holds. With `--tc-vlan-reinsert`, bpf-ninja puts the tag from metadata back right after the MAC addresses in the bytes passed to the filter. You can then write the filter for the frame as it appears on the wire.
+
+```sh
+sudo bpf-ninja -p "$TC_PROG_ID" --tc-vlan-reinsert 'eth/vlan[tci==100]/ipv4/tcp[dport==443]' -w vlan100.pcapng
+```
 
 | Frame | Default tc | `--tc-vlan-reinsert` |
 |---|---|---|
@@ -250,6 +254,11 @@ Layers after a quantified layer (`eth/vlan?/ipv4/tcp where ipv4.ttl == 64`) can 
 
 To see which aux headers, stacks, and options a protocol exposes, run `bpf-ninja --dsl-help <proto>`. For example, `--dsl-help srv6` lists the `segments[0..7]` stack fields and access patterns. `--dsl-help gtp` lists the `opt` aux header and `exts[0..8]` stack, and `--dsl-help tcp` lists the named entries of the options walk.
 
+```sh
+bpf-ninja --dsl-help
+bpf-ninja --dsl-help srv6
+```
+
 #### Examples of aux header, stack and option access
 
 ```
@@ -258,8 +267,8 @@ eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.next_ext == 0
 
 # Specific positions in the SRv6 segment list
 eth/ipv6/srv6/tcp where srv6.segments[0].addr == fc00::1            # final destination (first on the wire)
-eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr == X    # last hop
-eth/ipv6/srv6/tcp where srv6.segments[srv6.segments_left].addr == X # currently active hop
+eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr == fc00::1    # last hop
+eth/ipv6/srv6/tcp where srv6.segments[srv6.segments_left].addr == fc00::1 # currently active hop
 
 # IPv6 / GTP-U extension headers
 eth/ipv6/tcp where ipv6.exts[0].next_header == 44                    # type of exts[1]
@@ -312,7 +321,7 @@ eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]?                                 
 eth/ipv4/(tcp[mss.value == 1460, ws.shift == 7]|udp)                                               # compiles
 ```
 
-For how it works, see [`dsl-multi-option-accumulator.md`](./dsl-multi-option-accumulator.md).
+For how it works, see [Generate filters on several TCP options with a bit accumulator and forget](./dsl-multi-option-accumulator.md).
 
 #### Quantifiers (`any` / `all`)
 
@@ -430,7 +439,7 @@ The codegen enforces these MVP restrictions:
 - Header sizes may differ between alternatives. When they do, field references in later layers use run-time offsets
 - The layer after the alternation must have a dispatch const for each alternative. When all alternatives share it (VLAN/QinQ → IPv4), it uses a single check. When the field differs (IPv4/IPv6 → TCP), it uses a per-alternative dispatch (diverged dispatch).
 
-An alternation takes the first alternative whose parent dispatch matches. It does not try the next one, even if that alternative's predicate or bounds check fails. This rule comes from D-004 in [`spec/lean/DECISIONS.md`](../../spec/lean/DECISIONS.md) and corresponds to [E-Layer-Alt-First] in `dsl-types.md`.
+An alternation takes the first alternative whose parent dispatch matches. It does not try the next one, even if that alternative's predicate or bounds check fails. This rule comes from D-004 in [Kunai semantics decision log](spec/lean-decisions.md) and corresponds to [E-Layer-Alt-First] in `dsl-types.md`.
 
 Alternatives of the same protocol use the same dispatch under any parent. If you write the same protocol twice, as in `eth/ipv4/(tcp[dport == 80]|tcp[sport == 22])`, the later alternative never matches. A comparison reading a later alternative's label (`eth/(ipv4@a|ipv4@b)/tcp where b.ttl == 64`) is also always false. The resolver warns on these forms. Merge the alternatives into one and join the conditions with `or` in `where` (`eth/ipv4/tcp where tcp.dport == 80 or tcp.sport == 22`), or use `tcp[dport in [80, 443]]` for one field.
 
@@ -493,12 +502,12 @@ sudo bpf-ninja -i veth0 \
 
 ## Examples of type errors
 
-These are the main error patterns the resolver and parser produce. For details, see [`dsl-types.md`](./dsl-types.md).
+These are the main error patterns the resolver and parser produce. For details, see [Kunai DSL types and operations](./dsl-types.md).
 
 ### A value does not fit the field width
 
 ```
-$ bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport > 99999'
+sudo bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport > 99999'
 1:32: value 99999 does not fit in bit<16> (in arithmetic context)
 ```
 
@@ -507,7 +516,7 @@ $ bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport > 99999'
 ### An integer literal exceeds 64 bits
 
 ```
-$ bpf-ninja -i eth0 'eth/ipv6/tcp where ipv6.src == 18446744073709551616'
+sudo bpf-ninja -i eth0 'eth/ipv6/tcp where ipv6.src == 18446744073709551616'
 1:32: integer literal 18446744073709551616 exceeds 64 bits; write int<128>(18446744073709551616) for a wider value
 ```
 
@@ -516,7 +525,7 @@ A plain integer literal holds at most 64 bits. Write `int<128>(…)` or use an I
 ### A CIDR has host bits set
 
 ```
-$ bpf-ninja -i eth0 'eth/ipv4[src==10.0.0.5/24]/tcp'
+sudo bpf-ninja -i eth0 'eth/ipv4[src==10.0.0.5/24]/tcp'
 1:15: CIDR "10.0.0.5/24" has host bits set; network would be 10.0.0.0/24
   (suggestion: 10.0.0.0/24 for the subnet, or 10.0.0.5/32 for the single host)
 ```
@@ -526,7 +535,7 @@ A CIDR must be a network address aligned to its boundary. Say which one you mean
 ### Division or modulo by zero (static)
 
 ```
-$ bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport / 0 == 1'
+sudo bpf-ninja -i eth0 'eth/ipv4/tcp where tcp.dport / 0 == 1'
 1:30: division by zero
 ```
 
@@ -535,7 +544,7 @@ The resolver rejects it to catch mistakes. At run time, when the divisor is 0, B
 ### An ordered comparison on Bool
 
 ```
-$ bpf-ninja -i eth0 'eth/ipv4/tcp where true < false'
+sudo bpf-ninja -i eth0 'eth/ipv4/tcp where true < false'
 1:25: ordered comparison < not allowed for Bool (Bool supports only == and !=)
 ```
 
@@ -543,7 +552,7 @@ Bool has no natural order, so `<`, `>` and the like are not allowed. Use `==` (i
 
 ## Bool atoms
 
-You can write a bool atom directly under `where` ([`dsl-types.md` §5.4](./dsl-types.md)).
+You can write a bool atom directly under `where` ([Kunai DSL types and operations (§5.4)](./dsl-types.md#54-intn--bool-coercion-bool-context)).
 
 ```
 where true                              # always matches (same as omitting where)
@@ -600,8 +609,8 @@ See [What it compiles to](dsl-introduction.md#what-it-compiles-to) for what an e
 
 ## References
 
-- [dsl-introduction.md](./dsl-introduction.md): an overview of Kunai and a guide to the other pages
-- [dsl-grammar.md](./dsl-grammar.md): the formal EBNF and examples
-- [dsl-types.md](./dsl-types.md): the type system, covering types, implicit conversions, widening, fit checks, the error catalogue
+- [Introduction to the Kunai filter DSL](./dsl-introduction.md): an overview of Kunai and a guide to the other pages
+- [DSL grammar](./dsl-grammar.md): the formal EBNF and examples
+- [Kunai DSL types and operations](./dsl-types.md): the type system, covering types, implicit conversions, widening, fit checks, the error catalogue
 - [All bundled protocols](cli/generated/protocols.md): the list of vocabularies and fields. The definitions are in `pkg/kunai/protocols/*.p4`
 - [Vocabulary authoring guide](./dsl-vocab-authoring.md): how to add a new protocol

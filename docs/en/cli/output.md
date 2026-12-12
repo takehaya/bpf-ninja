@@ -228,5 +228,3 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 - When the capture stops at the limit, it merges the shards and exits with 0, as with `-c`.
 - Give a value of 0 or more. 0 (the default) means no limit.
 - It cannot be combined with `--raw-dump` or `--null-output`.
-
-[Back to the DSL usage guide](../dsl-usage.md)
