@@ -3,7 +3,7 @@
 このページでは Kunai のフィルタ式が BPF の命令列になるまでの処理を、`pkg/kunai` のコードに沿って説明します。
 コンパイラを変更する開発者と、その変更をレビューする人が、各段の処理とコードの場所を確認するために使います。
 ホストが渡すものと受け取るものは [host ABI リファレンス](host-abi-reference.md) に、vocab loader と試験の仕組みは [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) にあります。
-式の書き方は [`dsl-usage.md`](dsl-usage.md)、文法は [`dsl-grammar.md`](dsl-grammar.md)、型と意味は [`dsl-types.md`](dsl-types.md)、`.p4` の書き方は [`dsl-vocab-authoring.md`](dsl-vocab-authoring.md) を参照してください。
+式の書き方は [bpf-ninja DSL 利用ガイド](dsl-usage.md)、文法は [DSL 文法定義](dsl-grammar.md)、型と意味は [Kunai DSL の型と演算の規則を引く](dsl-types.md)、`.p4` の書き方は [P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md) を参照してください。
 
 ## 1. 全体の流れをつかむ
 
@@ -185,7 +185,7 @@ capture 節は `parser/capture.go` が読み、複数書くとすべて `Filter.
 ## 3. 名前を解決して IR を作る
 
 ここでは、`resolve` が AST を vocab に束ね、codegen がそのまま使える IR を作る流れを説明します。
-型の規則そのものは [`dsl-types.md`](dsl-types.md) にあり、ここでは関数の分担を示します。
+型の規則そのものは [Kunai DSL の型と演算の規則を引く](dsl-types.md) にあり、ここでは関数の分担を示します。
 
 ### 3.1 resolver の入口と Options を知る
 
@@ -279,7 +279,7 @@ path は `.` で区切られた 2 個から 5 個の部分からなり、その�
 `checkLiteralWidthShape` は network literal と field の幅が一致することを、`checkBracketIntFit` は整数の値が field の幅に収まることを検証します。
 `checkArithCondition` は算術式の幅を検査します。`tryDesugarMultiLDXSliceCmp` は、1 回の load では読めない幅の slice の比較を、load の幅ごとの比較の `and` と `or` に書き換えます。
 `lintArithCondition` は、`Options.StrictArithLint` のときに桁あふれの疑いをエラーにします。
-型のエラーの文面は `resolve/typing_errors.go` に集めてあり、`typing_errors_test.go` が [`dsl-types.md` §8](dsl-types.md#8-型エラー一覧) の一覧と照合します。
+型のエラーの文面は `resolve/typing_errors.go` に集めてあり、`typing_errors_test.go` が [Kunai DSL の型と演算の規則 §8](dsl-types.md#8-型エラー一覧) の一覧と照合します。
 
 parser と resolver は文法としては正しいものの生成できない形に対して `Unsupported` を立てます。
 `has` 述語の文面は `resolveBracketPredicate` が、field の列を取る capture の文面は `resolveCapture` が入れます。
@@ -324,7 +324,7 @@ gtp は ipv4 を指す const を持たないので、内側の ipv4 は parser b
 ### 3.7 エラーの型と典型的なメッセージを知る
 
 ここでは、各段が返すエラーの型、位置の付け方、利用者がよく見るメッセージをまとめます。
-`.p4` の読み込みで出るエラーは [`dsl-vocab-authoring.md` §9](dsl-vocab-authoring.md#9-loader-と-codegen-が-reject-するものを知る) にあります。
+`.p4` の読み込みで出るエラーは [P4 で新しいプロトコルを追加する §9](dsl-vocab-authoring.md#9-loader-と-codegen-が-reject-するものを知る) にあります。
 
 | 型 | 返す段 | 位置 |
 |---|---|---|
@@ -375,14 +375,14 @@ codegen が `ErrNotImplemented` で返す典型的なメッセージは次のと
 | `chain "vlan" max iterations N exceeds verifier-safe cap 32` | 固定長の層の繰り返しが `bpfLoopChainCap` を超えました。 |
 | `parser machine P self-loop depth N exceeds cap M`、`multi-state self-loop depth N exceeds cap M` | parser machine の loop の反復が上限を超えました。 |
 | `callback "..." has N branch instructions (threshold 64)` | bpf_loop の callback の分岐が `callbackBranchThreshold` を超えました。 |
-| `select key ... is N bits; MVP supports up to 8` | parser machine の select の field の鍵が 8 bit を超えます。 |
-| `variable-trail select with N keys exceeds stash slots` | 退避する select の鍵が `stashKeySlots` の 3 つを超えます。 |
+| `select key ... is N bits; MVP supports up to 8` | parser machine の select の field のキーが 8 bit を超えます。 |
+| `variable-trail select with N keys exceeds stash slots` | 退避する select のキーが `stashKeySlots` の 3 つを超えます。 |
 | `variable-trail scale N is not a power of two` | 可変長の tail の倍率が 2 の冪ではありません。 |
 | `... end N bytes past the 512-byte BPF stack` | stack plan の slot が BPF stack に収まりません。 |
 | `field-list capture is not yet implemented`、`'has' predicate not yet implemented` | `Unsupported` が立った形です。 |
 | `` `in @x` needs a host that supports set matching `` | host が `Lang.SetSlots` を渡していません。 |
 
-型のエラーの一覧は [`dsl-types.md` §8](dsl-types.md#8-型エラー一覧) にあります。
+型のエラーの一覧は [Kunai DSL の型と演算の規則 §8](dsl-types.md#8-型エラー一覧) にあります。
 
 ## 4. コード生成の骨格を読む
 
@@ -398,7 +398,7 @@ codegen が `ErrNotImplemented` で返す典型的なメッセージは次のと
 4. `foldBooleanConstants` が where 節の定数を畳みます。結果が定数の偽なら、`R2 = 0` と `Ja filter_result` だけの命令列を返します。
 5. `Mov R4, 0` で層の位置を 0 にします。
 6. `collectQueriedOptions` が、where 節、capture、角括弧の述語が読む option と stack の要素を集めます。続いて `planStack` が stack plan を作ります。§4.4 で説明します。
-7. `buildAccPlan` が、1 つの TLV の層で 2 つ以上の option を等値比較する形を、1 bit の累積に畳めるかどうかを決めます。仕組みは [`dsl-multi-option-accumulator.md`](dsl-multi-option-accumulator.md) にあります。
+7. `buildAccPlan` が、1 つの TLV の層で 2 つ以上の option を等値比較する形を、1 bit の累積に畳めるかどうかを決めます。仕組みは [複数の TCP option を読むフィルタを bit accumulator と forget で生成する](dsl-multi-option-accumulator.md) にあります。
 8. 層ごとに `genLayer` を呼び、命令列と callback を集めます。
 9. 累積の計画があれば `emitAccMaskCheck` を出力し、残った where 節は `genCondition` で出力します。
 10. 受理の `Mov R2, 1` と `Ja filter_result`、拒否の `dsl_reject` の `Mov R2, 0` を末尾に置きます。
@@ -487,7 +487,7 @@ kunai がその領域にアクセスするのは、host が渡した `ActionFetc
 
 算術の slot の使い方は `codegen/where.go` の `arithStackBase` の説明にあります。
 128 bit の経路は slot 0 から 4 の 5 個を `arith128ReservedSlots` として使い、`Bool == Bool` は左辺の値を slot 15 から下へ順に置きます。
-parser machine は select の鍵を `parser_select.go` の `stashKeySlots` に退避し、その offset は -56、-64、-72 です。
+parser machine は select のキーを `parser_select.go` の `stashKeySlots` に退避し、その offset は -56、-64、-72 です。
 これらの offset は算術の slot 0 から 2 と同じ場所ですが、使う時期が重なりません。parser machine は層の命令列の中で動き、算術は where 節に属します。where 節は `genCondition` がすべての層の後に出します。
 
 layer-entry slot は、長さが実行時に決まる層の先頭位置を保持します。
@@ -691,7 +691,7 @@ parser block が 1 つの state で primary を取り出して accept するだ�
 | `accept` | 層の done landing へ飛ぶ `Ja` です。 |
 | `reject` | `dsl_reject` へ飛ぶ `Ja` です。 |
 | 別の state への直接の遷移 | その state の label へ飛ぶ `Ja` です。 |
-| `transition select` | 鍵を読み、case ごとに比較して分岐する命令列です。鍵の読み方は `parser_select.go` の `selectAddr` が決めます。 |
+| `transition select` | キーを読み、case ごとに比較して分岐する命令列です。キーの読み方は `parser_select.go` の `selectAddr` が決めます。 |
 | 自分自身に戻る遷移 | `emitSelfLoop` が bpf_loop の callback に変換します。 |
 | 複数の state を回って戻る loop | `emitMultiStateSelfLoop` が bpf_loop の callback に変換します。 |
 
@@ -726,7 +726,7 @@ SRv6 のように要素の数を数える walk では、`emitAuxWalkTailReanchor
 
 vocab が可変長の構造を宣言する機構は 8 つあります。
 次の表は、各機構の宣言と、それが生成する関数を示します。
-宣言の書き方は [`dsl-vocab-authoring.md` §7](dsl-vocab-authoring.md#7-可変長構造でどの機構を選ぶか) にあります。
+宣言の書き方は [P4 で新しいプロトコルを追加する §7](dsl-vocab-authoring.md#7-可変長構造でどの機構を選ぶか) にあります。
 
 | 機構 | 宣言 | 同梱の例 | 生成の入口 |
 |---|---|---|---|
@@ -811,10 +811,10 @@ header が長さを宣言する領域の walk では、拒否を `<layer>_malfor
 | `pc.decrement(N)` | slot を読み、N を下回れば失敗し、N を引いて書き戻します。aux の field や lookahead のバイトを引く形もあります。 |
 | `select(pc.is_zero())` | slot が 0 かどうかで分岐します。 |
 
-entry の select の鍵は、`pc.is_zero()` だけか、`pc.is_zero()` と lookahead の組です。
+entry の select のキーは、`pc.is_zero()` だけか、`pc.is_zero()` と lookahead の組です。
 `emitMultiStateDispatch` は、前者を `emitMultiStateCounterDispatch` に、後者を `emitMultiStateCounterKindDispatch` に振り分けます。
 
-counter を鍵に持つ walk で、その層の option を読む式が 1 つもなければ、`canFallbackToBulkAdvance` が真になります。
+counter をキーに持つ walk で、その層の option を読む式が 1 つもなければ、`canFallbackToBulkAdvance` が真になります。
 このとき `emitCounterDrivenBulkAdvance` は bpf_loop を呼ばずに、`pc.set` と同じ式で計算した長さだけ R4 を進めます。
 `.options.valid` を読む層と、失敗を拒否にする領域を持つ層では、walk の結果が必要なのでこの置き換えをしません。
 要素の数を数える SRv6 の walk は例外で、置き換えたうえで `emitAuxWalkTailReanchor` が R4 を決めます。
@@ -863,7 +863,7 @@ loader は `MAX_DEPTH` を 64 まで受け付けますが、codegen は使う場
 | 繰り返し | 固定長の層の繰り返しは `bpfLoopChainCap` の 32 回までです。parser machine の層の繰り返しは `staticMachineChainCap` の 8 instance までです。 |
 | 繰り返し | parser machine を持たない可変長の層は繰り返せません。chain-end のルールを持つ parser machine の層も繰り返せません。 |
 | parser machine | 1 つの state の self-loop の深さは 32、multi-state loop の反復回数は 64 までです。 |
-| parser machine | select のフィールドの鍵は 8 bit まで、退避する鍵は 3 つまでです。可変長の tail の倍率は 2 の冪に限ります。 |
+| parser machine | select のフィールドのキーは 8 bit まで、退避するキーは 3 つまでです。可変長の tail の倍率は 2 の冪に限ります。 |
 | callback | bpf_loop の callback の分岐は `callbackBranchThreshold` の 64 までです。 |
 | stack | 実行時の位置、option の位置、選択肢の番号などの slot は、合計 36 個までです。 |
 | 層の位置 | 長さの変わる層の後ろで、終わりの位置が分からない層は生成しません。 |
@@ -871,7 +871,7 @@ loader は `MAX_DEPTH` を 64 まで受け付けますが、codegen は使う場
 | scratch | 可変長の walk と、その直後の読み出しは `ScratchBufSize` の 512 byte で打ち切ります。上限を越えたパケットは拒否します。 |
 
 `ScratchBufSize` の打ち切りは仕様にはない制限で、spec の vector `srv6-past-scratch-window` が既知の差として記録しています。
-利用者向けの説明は [`dsl-usage.md`](dsl-usage.md) にあります。
+利用者向けの説明は [bpf-ninja DSL 利用ガイド](dsl-usage.md) にあります。
 
 次の式は上記の表にある境界の例です。
 
@@ -944,8 +944,8 @@ where 節から求めた長さは `MaxCapLen` には使わないので、capture
 
 - [host ABI リファレンス](host-abi-reference.md) は、`Capabilities`、`Output`、レジスタと stack の規約を host の側から説明します。
 - [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) は、`.p4` の読み込み、p4lite、`make p4c-check`、`dsltest` を説明します。
-- [`dsl-vocab-authoring.md`](dsl-vocab-authoring.md) は、`.p4` を書く人向けの規約です。
-- [`dsl-types.md`](dsl-types.md) は、型のルールと意味論です。
-- [`dsl-multi-option-accumulator.md`](dsl-multi-option-accumulator.md) は、複数の TCP option を 1 回の walk で評価する仕組みです。
+- [P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md) は、`.p4` を書く人向けの規約です。
+- [Kunai DSL の型と演算の規則を引く](dsl-types.md) は、型のルールと意味論です。
+- [複数の TCP option を読むフィルタを bit accumulator と forget で生成する](dsl-multi-option-accumulator.md) は、複数の TCP option を 1 回の walk で評価する仕組みです。
 - [vocabulary に P4-16 を使う理由](kunai-overview-article.md) は、protocol の知識の書き方を選んだ理由を説明します。
 - [`codegen.go`](../../pkg/kunai/codegen/codegen.go) のパッケージ doc は、レジスタと label の規約の原典です。

@@ -37,16 +37,16 @@ Run as root.
 
 ```sh
 # 1. List the programs the loader loads, with every map, helper, kernel-function and tail call. Nothing is rewritten.
-bpf-ninja inject-run --lookups-json lookups.json -- ./loader
+sudo bpf-ninja inject-run --lookups-json lookups.json -- ./loader
 
 # 2. Take the ready rules, delete the names you do not want, and load with hooks.
 jq '[.programs[].rule | values]' lookups.json > rules.json
-bpf-ninja inject-run --config rules.json --hooks-json hooks.json -- ./loader
+sudo bpf-ninja inject-run --config rules.json --hooks-json hooks.json -- ./loader
 
 # 3. In another terminal, while the loader runs, capture the packets that reach a hook.
 PROG_ID=$(jq '.programs[0].prog_id' hooks.json)
 HOOK=$(jq -r '.programs[0].hooks[0].name' hooks.json)
-bpf-ninja -p "$PROG_ID" --func "$HOOK" -c 10 -w hook.pcap
+sudo bpf-ninja -p "$PROG_ID" --func "$HOOK" -c 10 -w hook.pcap
 ```
 
 - Step 1 lists the programs the loader loads, with their map, helper, kernel-function and tail calls. It rewrites nothing.
@@ -122,14 +122,15 @@ Run the loader under `inject-run` with only `--lookups-json`.
 Nothing is transformed; the file lists what the loader loads.
 
 ```sh
-bpf-ninja inject-run --lookups-json lookups.json -- ./loader prog.o
+sudo bpf-ninja inject-run --lookups-json lookups.json -- ./loader prog.o
 ```
 
-While the loader runs, `--list-maps` shows the map calls of the loaded program.
+In another terminal, set `PROG_ID` to the program ID printed by `./loader` and run `--list-maps` while the loader is running to show the map calls of the loaded program.
 With the same file, it also shows whether `auto` can hook each call.
 
 ```sh
-bpf-ninja -p "$PROG_ID" --list-progs --list-maps --lookups-json lookups.json
+PROG_ID=<program ID printed by loader>
+sudo bpf-ninja -p "$PROG_ID" --list-progs --list-maps --lookups-json lookups.json
 ```
 
 ```
@@ -177,7 +178,7 @@ This rule observes every push and pop and the failed peeks, leaving the lookup a
 ### 3. Load with the hooks
 
 ```sh
-bpf-ninja inject-run --config rules.json --hooks-json hooks.json -- ./loader prog.o
+sudo bpf-ninja inject-run --config rules.json --hooks-json hooks.json -- ./loader prog.o
 ```
 
 The diagnostic names each hook, its op, its map and its site.

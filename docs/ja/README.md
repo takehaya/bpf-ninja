@@ -22,7 +22,7 @@ Linux x86-64 でのみ使える実験的な機能である `inject-run` は、�
 | map、helper、kernel 関数の呼び出しを観測する | [inject-run でロード時にフックを追加する](inject-run-guide.md) | [プログラムの入口と helper、kernel 関数の呼び出しを観測する](inject-call-and-capture.md)、[自作の observer を付ける](inject-observers.md) |
 | フラグ、式、プロトコルの正確な定義を参照する | [CLI コマンドとフラグの一覧](cli/generated/commands.md) | [inject-run のリファレンス](inject-reference.md)、[文法](dsl-grammar.md)、[型規則](dsl-types.md)、[同梱プロトコルの一覧](cli/generated/protocols.md) |
 | 動作しない、件数が少ないなどの問題を調べる | [キャプチャの問題を切り分ける](troubleshooting.md) | [性能チューニング](tuning.md) |
-| 実機で動作を確認する | [手動試験](handtest.md) | 英語の [privileged tests](../privileged-tests.md) |
+| 実機で動作を確認する | [手動試験](handtest.md) | [root 権限でのテスト（英語）](../privileged-tests.md) |
 | 実装を読む | [実装を読むための案内](architecture/README.md) | [キャプチャデータパス](capture-datapath.md)、[コンパイルパイプライン](dsl-internals.md) |
 | 設計判断と測定の記録を読む | [ADR の台帳](adr/README.md) | [eBPF Workshop 2026 公開資料](../publications/ebpf_workshop_2026/README.md) |
 

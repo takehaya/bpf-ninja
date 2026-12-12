@@ -65,7 +65,7 @@ Because the wait loop can consume the status of any child, `Run` must not be cal
 
 By default, the target stops only on `bpf(2)` loads.
 This section explains how, and how it differs from stopping on every syscall.
-For the difference as users see it, see [Diagnostics, checks and limits](../inject-operations.md).
+For the difference as users see it, see [Choose how the target stops on syscalls](../inject-operations.md#choose-how-the-target-stops-on-syscalls).
 
 At first the target stops at the entry and exit of every syscall.
 At the exit of the target's first syscall, `installFilter` issues `seccomp(2)` inside the target and installs `bpfStopFilter`.
@@ -223,7 +223,7 @@ If the load is still refused, `failedLoad` decides where to go next:
 `retryLoad` uses `degrade` to search, with trial loads, for a smaller rewrite that loads.
 Candidate sites are ordered by `RetryRank` and then by pc; lookups named explicitly with `map` and the entry call of a dispatch hook are never candidates.
 The trials, the loads that probe the jump limit, and the trial with the supervisor's own log together count against `trialBudget`, which is 24.
-The search steps and the reason strings are in [Diagnostics, checks and limits](../inject-operations.md).
+The search steps and the reason strings are in [Retry a refused rewrite with fewer sites](../inject-operations.md#retry-a-refused-rewrite-with-fewer-sites).
 The last rewrite that a trial accepted is loaded exactly as it was tried.
 
 When no rewrite loads, `loadWithoutHooks` replays the original syscall with the original registers, or returns `EPERM` with `--fail-closed`.
@@ -280,7 +280,7 @@ In that case, write the rule with the kernel program name.
 ## Write the hooks file and the lookups file
 
 `cmd/bpf-ninja` writes the `--hooks-json` and `--lookups-json` files.
-Their formats are in the [inject-run reference](../inject-reference.md).
+Their formats are in the [Hooks file](../inject-reference.md#hooks-file) and [Lookups file](../inject-reference.md#lookups-file) sections.
 
 Both files are created with an empty list before the target starts.
 `writeJSONFile` does this by writing a temporary file in the same directory and renaming it.
@@ -298,7 +298,7 @@ The error goes to stderr, and when the target succeeds, `inject-run` exits with 
 
 `inject-run` tells the capture about each successful load and holds the loader until the capture has attached its observers.
 The protocol is in [internal/follow](../../../internal/follow/follow.go).
-The capture side is described in [Capture data path and ringbuf output](../capture-datapath.md).
+The capture side is described in [Attach observers to reloaded programs](../capture-datapath.md#attach-observers-to-reloaded-programs).
 
 - Using `follow.Listen`, the supervisor binds the first free slot among the abstract unix sockets `@bpf-ninja/inject-run/<slot>`. Slots run from 0 to 31.
 - The capture connects to every slot and sends the names of the hooks it follows in `hello`. Each side checks with `SO_PEERCRED` that the other runs as root.
@@ -311,7 +311,7 @@ Abstract sockets are per network namespace, so a capture in another namespace ge
 ## Limits
 
 This section lists the limits imposed by the supervisor's design.
-The user-facing list is in [Diagnostics, checks and limits](../inject-operations.md).
+The user-facing list is in [Limits](../inject-operations.md#limits).
 
 - Only the started process and its threads are instrumented. Child processes are traced but not rewritten.
 - Only the loading thread is stopped; sibling threads keep running. A loader that changes the buffer after the read-back and the check is not supported.

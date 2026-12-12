@@ -1,7 +1,7 @@
 # Kunai の vocabulary に P4-16 を使うのはなぜか
 
 Kunai はプロトコルの知識を `pkg/kunai/protocols/*.p4` の vocabulary に集めています。
-IPv4 ヘッダーがどのようなレイアウトになっているか、親プロトコルのどのフィールドがどの値のときに次のプロトコルへ進むか、といった知識です。
+IPv4 ヘッダがどのようなレイアウトになっているか、親プロトコルのどのフィールドがどの値のときに次のプロトコルへ進むか、といった知識です。
 このページでは vocabulary の書き方として P4-16 の部分集合を選んだ理由を説明します。
 `.p4` の書き方は [P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md) を、読み込みの実装は [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) を参照してください。
 
@@ -20,13 +20,13 @@ Kunai はこれを `p4lite` と呼びます。
 
 P4-16 を選んだ理由は次のとおりです。
 
-- P4 はパケットヘッダーを記述するために作られた言語です。`header` ブロックでフィールドのレイアウトを、`parser` ブロックで extract / transition select / 可変長拡張ヘッダーを表現できます。
+- P4 はパケットヘッダを記述するために作られた言語です。`header` ブロックでフィールドのレイアウトを、`parser` ブロックで extract / transition select / 可変長拡張ヘッダを表現できます。
 - 公式の P4 コンパイラで構文を検証できます。`make p4c-check` は同梱されているすべての `.p4` を `p4test --parse-only` に通します。CI も `.p4` や vocab の実装が変わったときに同じ検査を実行します。Kunai 側で P4 の文法を拡張しないかぎり、vocab ファイルは P4-16 として有効なままです。
 - dispatch / variable-trailer / option-walk といった宣言的なメタデータは、const family の命名規約と parser ブロックで表現します。const と parser ブロックは P4-16 の標準構文であり、Kunai は命名規約や template の形状を解釈します。
 
 inter-layer dispatch の const には `KUNAI_` 接頭辞を付ける規約です。Field dispatch は `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>`、NoCheck は `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` とします。一方、routing_type や option kind のような value-only const と、`<SELF>_MAX_DEPTH` などの構造 const には接頭辞を付けません。接頭辞を付けないことで、`KUNAI_` を dispatch edge 専用のマーカーに保ちます。
 
-variable trailer は parser ブロックの `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` template で書きます。これは [`dsl-internals.md` §6.5](dsl-internals.md#65-vocab-の-8-つの機構を生成側から見る) の Mechanism 1 に当たります。
+variable trailer は parser ブロックの `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` template で書きます。これは [Kunai コンパイラのパイプラインを読む §6.5](dsl-internals.md#65-vocab-の-8-つの機構を生成側から見る) の Mechanism 1 に当たります。
 
 例として、`pkg/kunai/protocols/ipv4.p4` から抜粋します。
 

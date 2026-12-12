@@ -6,7 +6,11 @@
 bpf-ninja の既定の DSL と、従来の cbpfc（`--cbpf` の tcpdump 構文）を比較するための測定手順です。
 本文の出力例は当時の参考値であり、現在の環境で再測定した結果ではありません。
 
-cbpfc 側の測定には `enable_libpcap` 付きのビルドが必要です。既定のビルドは `--cbpf` をエラーにし、Go ベンチにも `cbpfc/` の行を出しません。バイナリは `make build-libpcap` で作り、Go ベンチには `-tags enable_libpcap` を付けます。どちらも C コンパイラと libpcap-dev を使います。
+cbpfc 側の測定には `enable_libpcap` 付きのビルドが必要です。既定のビルドは `--cbpf` をエラーにし、Go ベンチにも `cbpfc/` の行を出しません。どちらも C コンパイラと libpcap-dev を使います。バイナリは次のコマンドで作り、Go ベンチには `-tags enable_libpcap` を付けます。
+
+```sh
+make build-libpcap
+```
 
 ## 何を測るか
 
@@ -55,7 +59,11 @@ BenchmarkCompile/dsl/TCP_443-64        49881    4615 ns/op   32.00 insns/op
 | `BenchmarkDynamicAuxLookup` | option slot allocation (`option_demand.go` + parser-machine TLV) | `eth/ipv4/tcp where tcp.options.MSS.value == 1460` |
 | `BenchmarkVocabLoad` | vocab init (`dslvocab.Bundled` cache miss) | (first compile baseline) |
 
-新しい codegen path を 1 件追加するときは、対応する microbench も足しておくと regression の警告が早く出ます。`go test -bench=. -benchtime=1s ./internal/program/...` ですべて一度に取得できます。
+新しい codegen path を 1 件追加するときは、対応する microbench も足しておくと regression の警告が早く出ます。次のコマンドですべて一度に取得できます。
+
+```sh
+go test -bench=. -benchtime=1s ./internal/program/...
+```
 
 傾向は次のとおりです。
 
@@ -114,15 +122,15 @@ sudo iperf3 -c 10.0.0.2 -t 30 -P 4
 ```bash
 # (A) Filter 無し (すべての packet を capture)
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
-  timeout 30 bpf-ninja -i veth0 -c 0 > /dev/null
+  timeout 30 ./bpf-ninja -i veth0 --null-output
 
 # (B) cbpfc filter 経由 (--cbpf で legacy 構文に切替。make build-libpcap で作ったバイナリが必要)
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
-  timeout 30 bpf-ninja --cbpf -i veth0 -c 0 "tcp port 443" > /dev/null
+  timeout 30 ./bpf-ninja --cbpf -i veth0 --null-output "tcp port 443"
 
 # (C) DSL filter 経由
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
-  timeout 30 bpf-ninja -i veth0 -c 0 "eth/ipv4/tcp[dport==443]" > /dev/null
+  timeout 30 ./bpf-ninja -i veth0 --null-output "eth/ipv4/tcp[dport==443]"
 ```
 
 `bpf-ninja` の stderr に `N packets captured` が出力されます。30 秒間走らせると、N/30 が実効 pps になります。`perf stat` の `cycles` / `instructions` は kernel 側のオーバーヘッドの目安です。
@@ -145,8 +153,8 @@ sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
 `--mode exit` を加えると、trampoline で XDP の戻り値も観測します。fentry よりわずかに重いですが、フィルタ自体の比較結果は変わりません。
 
 ```bash
-sudo bpf-ninja -i veth0 --mode exit -c 0 \
-  "eth/ipv4/tcp where action == XDP_DROP" > /dev/null
+sudo ./bpf-ninja -i veth0 --mode exit --null-output \
+  "eth/ipv4/tcp where action == XDP_DROP"
 ```
 
 ## 既知の DSL コスト要因
@@ -161,10 +169,15 @@ C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりで
 ## ベンチで陥りがちな罠を避ける
 
 - uname -r が違う環境を混ぜてはいけません。bpf_loop は 5.17+ で、それより古いと bpf_loop を使う DSL の chain は load 自体が失敗します。
-- フィルタが読むのはパケットの先頭 `ScratchBufSize` (512 byte) までです。ホストごとの扱いは [`dsl-usage.md`](./dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。キャプチャ量とフィルタ評価範囲が分離されている事実を忘れないでください。ringbuf の record ごとにコピーする byte 数は別で、`MaxCapLen` で制御します。
-- veth 環境は GRO/GSO の影響を受けやすいので、`ethtool -K vethX gso off tso off gro off` で揃えてください。
+- フィルタが読むのはパケットの先頭 `ScratchBufSize` (512 byte) までです。ホストごとの扱いは [bpf-ninja DSL 利用ガイド](./dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。キャプチャ量とフィルタ評価範囲が分離されている事実を忘れないでください。ringbuf の record ごとにコピーする byte 数は別で、`MaxCapLen` で制御します。
+- veth 環境は GRO/GSO の影響を受けやすいので、次のコマンドでオフロード設定を揃えてください。
+
+```sh
+sudo ethtool -K vethX gso off tso off gro off
+```
+
 - 負荷源 (pktgen/iperf3) の上限が NIC でなく CPU になっていないか、`mpstat` で確認してください。
-- 同じ pcap ファイルへの書き込みで IO が律速していないか確認してください。`-w /dev/null` に向けるか、`-c 100` などで頭を切ります。
+- 同じ pcap ファイルへの書き込みで IO が律速していないか確認してください。`--null-output` を使うか、`-c 100` などで頭を切ります。`-w` は指定パスへ rename で上書きマージするため、`sudo` 下で `-w` の出力先に `/dev/null` を渡してはいけません。
 
 ## 公開用にまとめる
 
@@ -179,7 +192,7 @@ C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりで
 
 ## 参考
 
-- [dsl-usage.md](./dsl-usage.md) はフィルタの書き方を説明しています。
+- [bpf-ninja DSL 利用ガイド](./dsl-usage.md) はフィルタの書き方を説明しています。
 - vocab を拡張するときは、[`pkg/kunai/protocols/`](../../pkg/kunai/protocols/) の既存の .p4 ファイルを参考にします。
 - `internal/program/bench_test.go` は Go ベンチマークの実装です。
 - `scripts/test/setup.sh` は veth 環境をセットアップする際の参考になります。

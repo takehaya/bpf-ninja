@@ -70,6 +70,6 @@ per-record のスループットをさらに上げるなら、コピーではな
 
 ## 関連する資料を読む
 
-- 律速を切り分けるための診断用の flag は [../tuning.md](../tuning.md#診断用の-flag-で原因を分ける) にあります。
-- map-in-map の構成は [../capture-datapath.md](../capture-datapath.md) にあります。
+- 律速を切り分けるための診断用の flag は [性能チューニング](../tuning.md#診断用の-flag-で原因を分ける) にあります。
+- map-in-map の構成は [キャプチャデータパス](../capture-datapath.md) にあります。
 - コピーを入れたコミットは #43 の copy packet payload into a per-shard arena to stop batch aliasing です。

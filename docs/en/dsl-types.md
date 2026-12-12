@@ -2,7 +2,7 @@
 
 This language specification defines the types, literals, implicit conversions, operations, fit checks, type errors, and implementation coverage of DSL filter expressions. The resolver checks expressions against these rules and rejects any violation as a type error. The code generator cannot yet emit some well-typed forms; §9 lists them.
 
-`dsl-grammar.md` covers the concrete syntax, the notation the parser accepts. This page covers the type and operation rules, and [`dsl-semantics.md`](./dsl-semantics.md) covers the abstract syntax, typing rules, and operational semantics. Roughly, the relationship is EBNF (concrete) → AST (abstract syntax) → typing rules → operational semantics. `dsl-internals.md` describes the compiler implementation, and `dsl-vocab-authoring.md` explains how to write a vocabulary. Section numbers continue across the two specification pages; §11 and later are in `dsl-semantics.md`.
+`dsl-grammar.md` covers the concrete syntax, the notation the parser accepts. This page covers the type and operation rules, and [Formal semantics of the Kunai DSL](./dsl-semantics.md) covers the abstract syntax, typing rules, and operational semantics. Roughly, the relationship is EBNF (concrete) → AST (abstract syntax) → typing rules → operational semantics. `dsl-internals.md` describes the compiler implementation, and `dsl-vocab-authoring.md` explains how to write a vocabulary. Section numbers continue across the two specification pages; §11 and later are in `dsl-semantics.md`.
 
 ## Contents
 
@@ -21,7 +21,7 @@ This language specification defines the types, literals, implicit conversions, o
 
 ### Part II. Formal specification (syntax and operational semantics)
 
-Part II is in [`dsl-semantics.md`](./dsl-semantics.md).
+Part II is in [Formal semantics of the Kunai DSL](./dsl-semantics.md).
 
 11. [Abstract syntax](./dsl-semantics.md#11-abstract-syntax)
 12. [Typing judgments](./dsl-semantics.md#12-typing-judgments)
@@ -43,7 +43,7 @@ The DSL compiler has three stages: parser, resolver, and code generator. Besides
 
 - The rules cover the entire structure of a DSL filter expression: layer chain, predicates, where, and capture.
 - The p4lite vocabulary language (`.p4` files) has its own type system and is out of scope. This page takes as input the bit widths that a vocabulary declares for its fields.
-- The operational semantics, including reduction and packet evaluation rules, are formalized in §13 and §14 of [`dsl-semantics.md`](./dsl-semantics.md).
+- The operational semantics, including reduction and packet evaluation rules, are formalized in §13 and §14 of [Formal semantics of the Kunai DSL](./dsl-semantics.md).
 
 ### 1.3 Priorities
 
@@ -697,11 +697,11 @@ A literal in a binary operation is fit-checked against its neighboring operand's
 
 ## 10. Related documents
 
-- [`dsl-introduction.md`](./dsl-introduction.md) (an overview of Kunai and a guide to the other pages)
-- [`dsl-grammar.md`](./dsl-grammar.md) (formal EBNF and examples; the concrete syntax side of this page)
-- [`dsl-semantics.md`](./dsl-semantics.md) (Part II: abstract syntax, typing rules, operational semantics)
-- [`dsl-internals.md`](./dsl-internals.md) (the compiler implementation)
-- [`dsl-vocab-authoring.md`](./dsl-vocab-authoring.md) (how to write a vocabulary)
-- [`dsl-usage.md`](./dsl-usage.md) (the CLI guide for users)
+- [Introduction to the Kunai filter DSL](./dsl-introduction.md) (an overview of Kunai and a guide to the other pages)
+- [DSL grammar](./dsl-grammar.md) (formal EBNF and examples; the concrete syntax side of this page)
+- [Formal semantics of the Kunai DSL](./dsl-semantics.md) (Part II: abstract syntax, typing rules, operational semantics)
+- [Read the Kunai compiler pipeline](./dsl-internals.md) (the compiler implementation)
+- [Add a new protocol in P4: vocabulary authoring guide](./dsl-vocab-authoring.md) (how to write a vocabulary)
+- [bpf-ninja DSL usage guide](./dsl-usage.md) (the CLI guide for users)
 
-The formal specification from §11 on is in [`dsl-semantics.md`](./dsl-semantics.md).
+The formal specification from §11 on is in [Formal semantics of the Kunai DSL](./dsl-semantics.md).

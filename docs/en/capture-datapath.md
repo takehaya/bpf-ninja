@@ -461,7 +461,7 @@ User space processes the block in this order:
 4. `FastNgWriter.WriteHookPacket` writes that string as the `opt_comment` of the EPB.
 
 In an exit capture, `Config.RecordReturn` is set and the comment starts with `return=0x` followed by the return value in 8 hex digits.
-[Capturing packets at a generated hook](inject-hook-capture.md) describes the comment format.
+[Record the decision state with each packet](inject-hook-capture.md#record-the-decision-state-with-each-packet) describes the comment format.
 
 ## Decide at both entry and exit
 
@@ -542,7 +542,7 @@ There are four hold counters.
 | `hold_depth_resync` | `statHoldResync` | fentry restarted a stale depth from 0. |
 
 `Probe.residualHolds` counts the holds left after the stop.
-[Capturing packets that match at entry and exit](cli/gated-capture.md) describes what they mean to the user.
+[How images are held and lost](cli/gated-capture.md#how-images-are-held-and-lost) describes what they mean to the user.
 
 ## Split into per-CPU rings in stage 3
 
@@ -592,7 +592,7 @@ The fast reader's `fastrb.Reader.ReadBatch` processes all records from the consu
 It stops at a record whose busy bit is set, skips discarded records, and writes the consumer position once at the end.
 It waits in one of three ways:
 
-- Normally it waits in `epoll_wait` for at most 50 milliseconds, `shardWaitMs`. Because the producer wakes it only every quarter of the ring, fewer records are read within this limit.
+- Normally it waits in `epoll_wait` for at most 50 milliseconds, `shardWaitMs`. Because the producer wakes the reader only at each quarter of the ring, batches smaller than a quarter of the ring are drained within this 50 ms limit.
 - With `--no-wakeup` the producer never wakes it, so it checks the ring every `shardPollTimeoutMs`, 1 ms.
 - With `--busy-poll` it repeats `ReadBatch` without waiting.
 
@@ -928,13 +928,13 @@ The finalizer is `tagFinalizer` in [finalize.go](../../cmd/bpf-ninja/finalize.go
 
 A tag whose writer fails to close goes into `failed`, and no merged file is made for it.
 A failed merge is retried at the next `tick`.
-The contract for the user is in [Capture completion and loss counters](../capture-lifecycle.md) and in the finalize section of the [output guide](cli/output.md).
+The contract for the user is in [Capture completion and loss counters](../capture-lifecycle.md) and in the finalize section of the [output guide](cli/output.md#finish-the-output-of-a-tag-with-set-del---finalize-on-del).
 
 ## Attach observers to reloaded programs
 
 A capture on a hook that `inject-run` generated also attaches observers to programs with the same hook that are loaded after it starts.
 This is called follow, and the observers it attaches are called followers.
-The user-facing description is in [Capturing packets at a generated hook](inject-hook-capture.md).
+The user-facing description is in [Follow a hook across reloads](inject-hook-capture.md#follow-a-hook-across-reloads).
 
 Follow is enabled for captures without `--no-follow` and with one `--mode`.
 `observerRun.follower` creates the `followManager`.
@@ -1019,7 +1019,7 @@ If the probe cannot confirm that it is safe, the hook sites that create the shap
 
 A skipped site has no generated hook function, so a capture cannot attach there.
 A capture can still attach to the hooks of the remaining sites.
-The implementation is in [lookup_transform.go](../../pkg/inject/lookup_transform.go), and the user-facing description is in [Troubleshooting](troubleshooting.md).
+The implementation is in [lookup_transform.go](../../pkg/inject/lookup_transform.go), and the user-facing description is in [Functions missing from a loaded program](attach-troubleshooting.md).
 
 The second is at the start of a gated capture.
 `checkGatedTailCallTarget` in [tailcall_guard.go in internal/program](../../internal/program/tailcall_guard.go) refuses a gated capture when both of these are true:

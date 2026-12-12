@@ -97,7 +97,7 @@ a page that links to the Japanese page.
 ### 2. Specification decisions and measurement records
 
 - [Kunai semantics decision log (D-NNN)](docs/en/spec/lean-decisions.md) | Decisions on semantics, and differences between the Lean spec and the Go implementation
-- [Kunai filter performance benchmark](docs/en/dsl-benchmark.md) | How the cost of filter evaluation is measured, and the results
+- [Kunai filter performance benchmark](docs/en/dsl-benchmark.md) | How the cost of filter evaluation is measured and reproduced
 - [Attach under heavy load and RCU findings](docs/en/attach-under-load-rcu-finding.md) | Notes on attach behavior under heavy load and on RCU
 
 ### 3. Research material and talks

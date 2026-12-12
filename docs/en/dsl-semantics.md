@@ -1,7 +1,7 @@
 # Formal semantics of the Kunai DSL
 
 This page is Part II of the Kunai DSL language specification.
-Part I defines types, literals, operations, fit checks, the list of type errors and the implementation coverage; it lives in [`dsl-types.md`](./dsl-types.md).
+Part I defines types, literals, operations, fit checks, the list of type errors and the implementation coverage; it lives in [Kunai DSL types and operations](./dsl-types.md).
 Section numbers run across the two pages, so §1 to §10 refer to sections of `dsl-types.md`.
 
 ## Contents
@@ -18,7 +18,7 @@ When the implementation and Part II disagree, either the code or Part II is wron
 
 ## 11. Abstract syntax
 
-`dsl-grammar.md` covers the concrete syntax: the EBNF that the parser accepts. This section gives the abstract syntax, an inductive definition of the AST nodes. Mapping concrete syntax to abstract syntax is the parser's job (`pkg/kunai/parser/`).
+[DSL grammar](./dsl-grammar.md) covers the concrete syntax: the EBNF that the parser accepts. This section gives the abstract syntax, an inductive definition of the AST nodes. Mapping concrete syntax to abstract syntax is the parser's job (`pkg/kunai/parser/`).
 
 ### 11.1 Notation
 
@@ -309,7 +309,7 @@ p ∈ {vlan, qinq}     lo(q) ≥ 1
 
 In Lean, `outerTagPos` and `checkProtoShape` in `Check.lean` implement it, and Go returns `codegen.ErrVlanInMetadata`. The rule does not apply to tags inside a tunnel or to chains whose root is not `eth`. With `--tc-vlan-reinsert` on the bpf-ninja tc host, the specification's host is `tc_wire_entry` / `tc_wire_exit`. On that host `vlanInMetadata` is false, so the rule does not apply.
 
-An optional outer tag does not match this rule and compiles, including reads in bracket predicates, where and capture. The filter sees the bytes the kernel holds, so on a frame with one tag the layer is absent, and on a QinQ frame it reads the C-tag. The reasoning is in D-008 of `spec/lean/DECISIONS.md` and its addenda 1 to 6.
+An optional outer tag does not match this rule and compiles, including reads in bracket predicates, where and capture. The filter sees the bytes the kernel holds, so on a frame with one tag the layer is absent, and on a QinQ frame it reads the C-tag. The reasoning is in D-008 of [Kunai semantics decision log](./spec/lean-decisions.md) and its addenda 1 to 6.
 
 ## 13. Operational semantics
 
@@ -478,11 +478,11 @@ When iteration stops on a dispatch miss, the mark is not checked.
 As §13.4 notes, parent_dispatch returns miss right after a header carrying the end mark.
 A stack that stopped on a miss has therefore either ended already or is followed by a header other than p.
 `?` has the same requirement as `{0,1}`.
-This rule is based on D-024 in `spec/lean/DECISIONS.md`; in Lean, `chainEnded`, `iterate`, and `extractOpt` implement it.
+This rule is based on D-024 in [Kunai semantics decision log](./spec/lean-decisions.md); in Lean, `chainEnded`, `iterate`, and `extractOpt` implement it.
 
 Iteration stops normally only on a parent_dispatch miss or upon reaching the upper bound.
 When the dispatch matches and L(1) then fails (out of bounds, or a bracket predicate does not hold), the layer is not skipped as in case B of `?`.
-The whole layer is ✗ (`spec/lean/DECISIONS.md` D-001, D-005).
+The whole layer is ✗ ([Kunai semantics decision log](./spec/lean-decisions.md) D-001, D-005).
 So `L?` ≡ `L{0,1}` (`spec/lean/Kunai/Laws.lean: opt_eq_range`).
 
 In the implementation, `+` / `*` / `{n,m>4}` on a fixed-length layer are emitted by `pkg/kunai/codegen/bpfloop.go` as `bpf_loop` plus a bpf2bpf callback.
@@ -910,7 +910,7 @@ If the instruction sequence keeps these constraints and passes the verifier, it 
 | §12 rules for type soundness | the resolver checks every rule (resolve/typing.go and typing_errors.go; ordered comparisons on Bool and on network literals are also rejected by the resolver) |
 | Lemma-style proof of codegen soundness | none (only the sketch of §15.3) |
 | Formal property for verifier acceptance | none (empirical checks only) |
-| Mechanization framework | Lean 4 (`spec/lean/`). The §11 abstract syntax and the §13 semantics are implemented as the total function `Kunai.eval`, and golden vectors written to `pkg/kunai/dsltest/testdata/spec_vectors.json` are checked against BPF on real kernels. Only the syntax and the semantics are covered, not the BPF instruction sequence or the verifier. Behavior that §13 left undefined, and how disagreements with the implementation are settled, are recorded in `spec/lean/DECISIONS.md` |
+| Mechanization framework | Lean 4 (`spec/lean/`). The §11 abstract syntax and the §13 semantics are implemented as the total function `Kunai.eval`, and golden vectors written to `pkg/kunai/dsltest/testdata/spec_vectors.json` are checked against BPF on real kernels. Only the syntax and the semantics are covered, not the BPF instruction sequence or the verifier. Behavior that §13 left undefined, and how disagreements with the implementation are settled, are recorded in [Kunai semantics decision log](./spec/lean-decisions.md) |
 
 #### Known verifier corner cases
 

@@ -16,6 +16,7 @@ Reach for an observer when the CLI cannot give you the result.
 
 For packet bytes and lengths, use bpf-ninja's capture.
 The examples use the program and rule from [Walk through an example](inject-run.md#walk-through-an-example).
+`$PROG_ID` in the examples is the `prog_id` from `hooks.json` written by `inject-run --hooks-json`.
 
 ## Check whether the CLI is enough
 
@@ -24,14 +25,14 @@ Try the CLI first.
 To save only the failed pushes, add an argument filter to the capture:
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
+sudo bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
   --arg-filter 'status.ret!=0' -w push.pcap
 ```
 
 To print the arguments instead of the packets, run a separate command:
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
+sudo bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
   --arg-filter 'status.ret!=0' --arg-echo
 ```
 

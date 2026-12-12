@@ -92,7 +92,7 @@ Do not modify a production interface or an existing XDP program just to run a te
 On an interface that already has an XDP program attached, the following command captures packets at entry.
 
 ```sh
-sudo ./bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
+sudo bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
 ```
 
 ## What to read next
@@ -102,5 +102,3 @@ sudo ./bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
 - [Introduction to the Kunai filter DSL](dsl-introduction.md): get an overview of the filter syntax and decide which page to read next.
 - [inject-run](inject-run.md), with a worked example: use `--list-progs --list-maps` to look up map operations and add observation hooks at load time. This is an experimental feature for Linux x86-64.
 - [What a stop means](../capture-lifecycle.md): what to check after a capture stops.
-
-[Back to the documentation](README.md)

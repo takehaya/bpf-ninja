@@ -6,7 +6,7 @@ The core of the `tools/regionval` decision is written in Dafny and proven sound.
 
 Use this page when you change the checks or interpret their results.
 It shows the boundaries among what is proven, the Go code that runs, and what is trusted without proof.
-The user-facing description is in [Diagnostics, checks and limits](../inject-operations.md).
+The user-facing description is in [Scope of the load-stream check](../inject-operations.md#scope-of-the-load-stream-check) and [Check rewrites with the region validator](../inject-operations.md#check-rewrites-with-the-region-validator).
 
 ## The structure of the checks
 
@@ -79,7 +79,7 @@ Neither field affects where hooks are placed.
 Some premises cannot be detected from the instruction shape, such as whether a program outputs its own code addresses.
 The theorem's `S0` allows callbacks from `bpf_loop` and `bpf_for_each_map_elem`, but `helperPremise` excludes those two as well.
 As a result, `inject-run` states the claim over a narrower range than the theorem covers.
-The list of premises appears in [Diagnostics, checks and limits](../inject-operations.md).
+The list of premises appears in [Equivalence claim and its premise](../inject-operations.md#equivalence-claim-and-its-premise).
 
 ## Inputs of pkg/injectcheck
 
@@ -313,7 +313,7 @@ Nothing in T marks the boundary, so `splitShared` tries boundaries b from back t
 A boundary b is kept when:
 
 - Every branch to original instruction i lands on b. If such a branch exists, only that position is tried.
-- At a lookup site, the hook call that `RB` binds stays inside the lookup's window.
+- At a lookup site, the hook call bound by `RB` (role binding) stays inside the lookup's window. `RB` ties hook arguments `key` and `value` to the helper's key and result.
 - The Dafny core validates both windows affected by the boundary.
 
 When three or more calls are adjacent, the runs of inserted instructions between them form a chain.
@@ -354,7 +354,7 @@ At the end of each path, [oblig.go](../../../tools/regionval/core/oblig.go) chec
 | `P7` | A hook body has no store and no call, loads only into `r0` to `r5`, and returns 0 |
 | `P8` | The instructions before `call W` write only `r4` and have no store. W has no store, does not use `r10`, runs the original helper call exactly once and returns its result |
 | `RB` | At a lookup site, the hook argument named `key` is the helper's key and `value` is the helper's result |
-| `HS` | The hit hook is called only on paths where the result is not NULL, and the miss hook only on paths where it is NULL |
+| `HS` | Hit/miss split: the hit hook is called only on paths where the result is not NULL, and the miss hook only on paths where it is NULL |
 | `model`, `limit` | Paths the symbolic machine cannot handle, and the limits on paths and steps |
 
 The Dafny core is in [dafny/src](../../../tools/regionval/dafny/src/).
@@ -363,7 +363,7 @@ The Dafny core is in [dafny/src](../../../tools/regionval/dafny/src/).
 
 `Validate` in `dafny/contract` first checks the conditions `Checker.Validate` does not look at, then picks the `Spec` that fits the kind.
 It checks that every call in the window goes to a hook, W, or the center helper, and that `site-P4` has `bpf_tail_call` at its center.
-It also checks the `P9` register, `S10` liveness, and register write rules.
+It also checks the `P9` register, `S10` liveness (ensuring the pass-down register is not live at the callee's entry in the original program), and register write rules.
 The Dafny core limits a window to 10 branches and requires every instruction before `call W` to write only `r4`.
 A window validated only by the Go core is not validated, and its rule is `dafny`.
 
@@ -471,7 +471,7 @@ If any of these is wrong, a validated or accepted verdict may be wrong.
 | The calling convention | A helper puts its result in `r0`, leaves `r1` to `r5` undefined, keeps `r6` to `r10`, and writes only to the stack above the floor. A lookup does not read `r4`. Calls of hooks and wrappers keep the caller's `r6` to `r10` and stack |
 | The kfunc at a site's center | A kfunc call at the center of a site behaves like a helper call and resolves to the same kernel function as in the original |
 | The helper argument table | The table in `core/helperargs_gen.go`. `tools/helpergen` generates it from Linux 7.0.13, and tests compare it with `helperReads` in `pkg/injectcheck` |
-| Code outside the proofs | The wire decoder, instruction classification, func_info and BTF parsers, and window splitting and kind selection. It also includes `dafny/contract`, `copyBlock` for value copy shapes, `rbKept`, verdict combination in `result.go`, and `regionvaldafny` conversion. All of `pkg/injectcheck` falls in this category |
+| Code outside the proofs | The wire decoder, instruction classification, func_info and BTF parsers, and window splitting and kind selection. It also includes `dafny/contract`, `copyBlock` for value copy shapes, `rbKept` (checking that a boundary keeps `RB`-bound hook calls inside their lookup window), verdict combination in `result.go`, and `regionvaldafny` conversion. All of `pkg/injectcheck` falls in this category |
 | Translation and tools | The `dafny translate go` translation, `DafnyRuntimeGo` v4.11.0, Dafny 4.11.0 with its bundled Z3 4.12.1, and the Go toolchain |
 | Run-time environment | That the checked bytes are the bytes the kernel reads. `inject-run` reads them again after the validator, but does not check later writes by sibling threads, or the function records |
 | The kernel | That the verifier and the JIT are correct. This includes the verifier treating both programs the same way with respect to fast-call patterns and hidden arguments |

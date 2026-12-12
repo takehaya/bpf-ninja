@@ -22,7 +22,7 @@ Narrowing this width requires a setting on the target data path (`PGWU_XDP_DISPA
 ## Measurements
 
 The target data path was confined to the N cores `0..N-1`, RSS was narrowed to N queues, and the readers were pinned to `N..2N-1` with `--rx-cores N --busy-poll --no-wakeup`.
-Captured pps was measured while varying N. Each measurement ran with 128B packets under high load, with its own burst and an effective 11〜12-second window, on 64 logical CPUs and an Intel E810.
+Captured pps was measured while varying N. Each measurement ran with 128B packets under high load, with its own burst and an effective 11 to 12-second window, on 64 logical CPUs and an Intel E810.
 
 | N | Readers | Idle cores | Captured |
 |---|---|---|---|
@@ -60,5 +60,5 @@ The optimal N is therefore not fixed. Set it to the smallest number of cores on 
 
 ## References
 
-- The contention, the `EpollWait` profile, and isolating the bottleneck: [../capture-datapath.md](../capture-datapath.md)
-- The fix for the attach hang under high load (a premise of this measurement): [../attach-under-load-rcu-finding.md](../attach-under-load-rcu-finding.md)
+- Isolating the bottleneck: [Performance tuning](../tuning.md) and [ADR 0001](0001-fast-reader-zero-copy-flush.md); the ring and reader architecture: [Capture data path](../capture-datapath.md)
+- The fix for the attach hang under high load (a premise of this measurement): [Why attach hangs under heavy traffic, and the fix](../attach-under-load-rcu-finding.md)

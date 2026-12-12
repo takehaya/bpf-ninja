@@ -125,7 +125,7 @@ fentry では観測した action がまだ無いので、`EntryCapabilities` は
 `host/xdp` は `EntryCapabilities` を持たず、bpf-ninja の `internal/hook` は XDP の fentry にゼロ値の `Capabilities` を使います。
 
 4 つの `FexitFetcher` は同じ命令列を返します。
-スタックの -48 から tracing の引数配列へのポインタを読み、そのオフセット 8 から u32 を読みます。
+スタックの -48 から tracing の引数配列へのポインターを読み、そのオフセット 8 から u32 を読みます。
 これは引数が 1 つの関数の fexit で、戻り値が引数配列の 2 番目にあるという前提です。
 引数の数が違う関数に attach するホストは、自身の `ActionFetcher` を渡します。
 
@@ -277,7 +277,7 @@ helper は `bpf_loop` だけを呼ぶことがあり、呼び出しのあとで 
 
 bpf-ninja の tracing 用ラッパーは、R6 に context、R7 にパケットの先頭、R8 に `orig_len`、R9 に読めるパケットの長さを置いてからフィルタを実行します。
 R8 の `orig_len` はフィルタをまたいで capture のメタデータに書き込まれます。
-この規約は `internal/hook` の `Hook.PacketPrologue` の規約と一致し、[capture datapath](capture-datapath.md#capture-を組み立てて-attach-する) にも表があります。
+この規約は `internal/hook` の `Hook.PacketPrologue` の規約と一致し、[キャプチャの datapath](capture-datapath.md#capture-を組み立てて-attach-する) にも表があります。
 
 ## 7. stack を分け合う
 
@@ -293,9 +293,9 @@ R8 の `orig_len` はフィルタをまたいで capture のメタデータに�
 フィルタが始まると、その値は上書きされます。
 bpf-ninja は引数から作る set の key を -120 から始まる領域に組み立て、フィルタの前に lookup を終えます。
 
-bpf-ninja がフィルタをまたいで使うホストの slot は、-8 のタグ、-12 の fexit の戻り値、-48 の引数配列へのポインタです。
+bpf-ninja がフィルタをまたいで使うホストの slot は、-8 のタグ、-12 の fexit の戻り値、-48 の引数配列へのポインターです。
 パケットの set の key は -24 から -40 の範囲に置きます。
-表全体は [capture datapath](capture-datapath.md#capture-を組み立てて-attach-する) と、`internal/program/program.go` の eBPF program generation のコメントにあります。
+表全体は [キャプチャの datapath](capture-datapath.md#capture-を組み立てて-attach-する) と、`internal/program/program.go` の eBPF program generation のコメントにあります。
 
 `--cbpf` の cBPF フィルタも同じ境界に従います。
 `internal/program/filter_pcap.go` は、cbpfc の `StackOffset` を `KunaiStackTop` から決め、scratch メモリを -56 より深い位置に置きます。
@@ -342,5 +342,5 @@ XDP のプログラムとして `bpf_xdp_load_bytes` でパケットを scratch 
 
 - [Kunai コンパイラのパイプラインを読む](dsl-internals.md) は、`Output` を作るまでの処理を説明します。
 - [Kunai Go ライブラリ API](../../pkg/kunai/README.ja.md) は、`Compile` の使い方を説明します。
-- [capture datapath](capture-datapath.md) は、bpf-ninja のラッパーがフィルタの前後で行う処理を説明します。
+- [キャプチャの datapath](capture-datapath.md) は、bpf-ninja のラッパーがフィルタの前後で行う処理を説明します。
 - [`codegen/caps.go`](../../pkg/kunai/codegen/caps.go) と [`codegen/codegen.go`](../../pkg/kunai/codegen/codegen.go) は、規約の原典です。

@@ -6,7 +6,11 @@ This page describes a comparison methodology. The example output and past measur
 This is the procedure for comparing bpf-ninja's default DSL with legacy cbpfc, the tcpdump syntax behind `--cbpf`.
 The example output on this page is reference data from when it was taken, not a measurement of the current environment.
 
-Measuring the cbpfc side requires a build with `enable_libpcap`. The default build rejects `--cbpf` with an error and prints no `cbpfc/` lines in the Go benchmarks. Build the binary with `make build-libpcap` and pass `-tags enable_libpcap` to the Go benchmarks. Both require a C compiler and libpcap-dev.
+Measuring the cbpfc side requires a build with `enable_libpcap`. The default build rejects `--cbpf` with an error and prints no `cbpfc/` lines in the Go benchmarks. Both require a C compiler and libpcap-dev. Build the binary with the following command and pass `-tags enable_libpcap` to the Go benchmarks:
+
+```sh
+make build-libpcap
+```
 
 ## What to measure
 
@@ -55,7 +59,11 @@ One `BenchmarkCompile` case conflates 7 codegen paths, so it cannot catch a regr
 | `BenchmarkDynamicAuxLookup` | option slot allocation (`option_demand.go` + parser-machine TLV) | `eth/ipv4/tcp where tcp.options.MSS.value == 1460` |
 | `BenchmarkVocabLoad` | vocab init (`dslvocab.Bundled` cache miss) | (first compile baseline) |
 
-When you add a codegen path, add a matching microbenchmark so regressions show up early. `go test -bench=. -benchtime=1s ./internal/program/...` runs them all at once.
+When you add a codegen path, add a matching microbenchmark so regressions show up early. Run them all at once with:
+
+```sh
+go test -bench=. -benchtime=1s ./internal/program/...
+```
 
 The trends are:
 
@@ -114,15 +122,15 @@ Compare three patterns under the same conditions.
 ```bash
 # (A) no filter (every packet is captured)
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
-  timeout 30 bpf-ninja -i veth0 -c 0 > /dev/null
+  timeout 30 ./bpf-ninja -i veth0 --null-output
 
 # (B) through a cbpfc filter (--cbpf switches to the legacy syntax; needs the binary built with make build-libpcap)
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
-  timeout 30 bpf-ninja --cbpf -i veth0 -c 0 "tcp port 443" > /dev/null
+  timeout 30 ./bpf-ninja --cbpf -i veth0 --null-output "tcp port 443"
 
 # (C) through a DSL filter
 sudo perf stat -e cycles,instructions,cache-misses,task-clock -- \
-  timeout 30 bpf-ninja -i veth0 -c 0 "eth/ipv4/tcp[dport==443]" > /dev/null
+  timeout 30 ./bpf-ninja -i veth0 --null-output "eth/ipv4/tcp[dport==443]"
 ```
 
 `bpf-ninja` prints `N packets captured` on stderr. Run for 30 seconds; N/30 is the effective pps. The `cycles` / `instructions` counters from `perf stat` give a rough idea of kernel-side overhead.
@@ -145,8 +153,8 @@ Look at the values relative to the baseline. Absolute pps can easily differ by a
 Adding `--mode exit` also observes the XDP return value through the trampoline. It is slightly heavier than fentry, but it does not change how the filters compare.
 
 ```bash
-sudo bpf-ninja -i veth0 --mode exit -c 0 \
-  "eth/ipv4/tcp where action == XDP_DROP" > /dev/null
+sudo ./bpf-ninja -i veth0 --mode exit --null-output \
+  "eth/ipv4/tcp where action == XDP_DROP"
 ```
 
 ## Known DSL cost factors
@@ -161,25 +169,30 @@ These are the typical cases where the DSL looks heavier than cbpfc on axis C:
 ## Common benchmark pitfalls
 
 - Do not mix environments with different uname -r. bpf_loop needs 5.17+; on older kernels, loading a DSL chain that uses bpf_loop fails outright.
-- A filter reads only the first `ScratchBufSize` (512 bytes) of the packet. See [`dsl-usage.md`](./dsl-usage.md) for how each host handles this. The capture size and the range the filter evaluates are separate. The number of bytes copied into each ringbuf record is another setting, controlled by `MaxCapLen`.
-- veth environments are sensitive to GRO/GSO, so make them uniform with `ethtool -K vethX gso off tso off gro off`.
+- A filter reads only the first `ScratchBufSize` (512 bytes) of the packet. See the [bpf-ninja DSL usage guide](./dsl-usage.md#only-the-first-512-bytes-of-a-packet-can-be-read) for how each host handles this. The capture size and the range the filter evaluates are separate. The number of bytes copied into each ringbuf record is another setting, controlled by `MaxCapLen`.
+- veth environments are sensitive to GRO/GSO, so make their offload settings uniform:
+
+```sh
+sudo ethtool -K vethX gso off tso off gro off
+```
+
 - Use `mpstat` to check that the load source (pktgen/iperf3) is limited by the NIC, not the CPU.
-- Check that writing to the same pcap file is not the IO bottleneck. Point it at `-w /dev/null`, or cut it short with `-c 100` or similar.
+- Check that writing to the same pcap file is not the IO bottleneck. Use `--null-output`, or cut it short with `-c 100` or similar. Never pass `/dev/null` to `-w` under `sudo`, because `-w` merges into the target path by renaming over it.
 
 ## Writing results up for publication
 
-When writing a report with numbers under `docs/ja/`, follow these guidelines:
+When writing a report with numbers under `docs/benchmarks/`, follow these guidelines:
 
 - Record the environment (kernel uname -r, CPU, NIC, bpf-ninja commit) at the top.
 - On the same hardware, interleave the cbpfc, DSL, and baseline measurements rather than running them in sequence. This reduces thermal drift.
 - Report the standard deviation and 95% CI. A single run is not reliable.
 - List only equivalent filter expressions side by side; expressions that only the DSL can write go in a separate table.
 
-The numbers depend on the environment, so this document covers only the procedure; measured reports are easier to maintain in separate files (`docs/ja/benchmarks/<date>-<hwtag>.md`).
+The numbers depend on the environment, so this document covers only the procedure; measured reports are easier to maintain in separate files (`docs/benchmarks/<date>-<hwtag>.md`).
 
 ## References
 
-- [dsl-usage.md](./dsl-usage.md): how to write filters
+- [bpf-ninja DSL usage guide](./dsl-usage.md): how to write filters
 - [`pkg/kunai/protocols/`](../../pkg/kunai/protocols/): use the existing .p4 files as a model when extending the vocabulary
 - `internal/program/bench_test.go`: the Go benchmark implementation
 - `scripts/test/setup.sh`: a reference for setting up the veth environment

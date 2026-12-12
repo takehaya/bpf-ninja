@@ -16,7 +16,7 @@
 plannedSiteTargets, err := inject.BuildLookupTargets(transformed, result.Hooks)
 if err != nil {
     if errors.Is(err, inject.ErrCheckerNotApplicable) {
-        // checker が対応づけられない場合の方針を caller 側で適用します。
+        // チェッカ が対応づけられない場合の方針を caller 側で適用します。
     }
     return err
 }
@@ -48,11 +48,11 @@ certificate は対応の情報を渡します。
 `Ctx` は次のいずれかを指します。
 
 - R6-R9、または audit 済みの frame 内の整列した slot です。
-- 同期 callback 内の site では `{param, arg}` です。`param` は callback が `callback_ctx` を受け取る register で R2 か R4 であり、`arg` は entry frame 内でのそのポインタの offset です。
-- entry から context を受け渡される site では、`{start, reg, saved}` の列である `pass` です。列の先頭は site の関数で、その後に上位で context を受け渡す各関数が続きます。各要素は元命令での decoded 開始 index と、入口で context slot に保存する R1-R5 の register を持ちます。
+- 同期 callback 内の site では `{param, arg}` です。`param` は callback が `callback_ctx` を受け取る レジスタ で R2 か R4 であり、`arg` は entry frame 内でのそのポインターの offset です。
+- entry から context を受け渡される site では、`{start, reg, saved}` の列である `pass` です。列の先頭は site の関数で、その後に上位で context を受け渡す各関数が続きます。各要素は元命令での decoded 開始 index と、入口で context slot に保存する R1-R5 の レジスタ を持ちます。
 
-チェッカーは prelude が指定された由来をコピーすることを検査します。その由来が意味のうえで context を保持していることまでは証明しません。
-map call で `Ctx` を省略すると既存の entry-frame 経路を使います。従来の P4 の tail-call の形では helper の R1 から callee frame を直接初期化することもあります。
+チェッカは prelude が指定された由来をコピーすることを検査します。その由来が意味のうえで context を保持していることまでは証明しません。
+map call で `Ctx` を省略すると既存の entry-frame 経路を使います。従来の tail-call 用挿入パターン P4（下の表を参照）では helper の R1 から callee frame を直接初期化することもあります。
 lookup の `any` は hit と miss の両方の経路で hook を呼ぶことを要求します。
 
 ## lookup の引数と適用外を扱う
@@ -65,7 +65,7 @@ lookup site の `Args` は、計画した hook が R1 から順に受け取る�
 - `value` を持たず `site` の有無で分かれる typed miss の 2 通りです。
 - generic の `ctx, site, key, value, map` です。
 
-lookup hook の各 call はこれらの役割をこの順で渡し、最後の引数より後の引数 register を設定してはいけません。`inject.BuildLookupTargets` は plan からこれらを埋めます。
+lookup hook の各 call はこれらの役割をこの順で渡し、最後の引数より後の引数 レジスタ を設定してはいけません。`inject.BuildLookupTargets` は plan からこれらを埋めます。
 
 wrapper ではすべての役割を厳密に束縛し、`value` は helper の R0 に束縛します。
 wrapper を使わない site では `value` の束縛が緩く、helper の R0 か、site の map slot より下を指す任意の stack pointer であれば受理します。plan が作ったコピーそのものとは限りません。
@@ -75,9 +75,9 @@ caller は `inject.BuildLookupTargets` を使うか、同じ情報を plan か�
 
 `BuildLookupTargets` は宛先を対応づけられない indirect `callx` に `inject.ErrCheckerNotApplicable` を返します。
 この場合、`inject-run` は既定では置換後の stream を検査しないままロードし、`--fail-closed` を指定したときだけ拒否します。
-`--validate-regions` を指定した場合は検証しないままロードすることになるため、checker の拒否と同じに扱います。このときは元のプログラムをロードし、`--fail-closed` も指定していればロードを拒否します。
+`--validate-regions` を指定した場合は検証しないままロードすることになるため、チェッカ の拒否と同じに扱います。このときは元のプログラムをロードし、`--fail-closed` も指定していればロードを拒否します。
 
-チェッカーは値の範囲と RFP への直接のアクセスを検査しますが、命令の projection からは alias audit の正しさを確かめられません。
+チェッカは値の範囲と RFP への直接のアクセスを検査しますが、命令の projection からは alias audit の正しさを確かめられません。
 どちらかの stream に indirect jump の `BPF_JA|BPF_X` があれば `indirect_jump` で拒否します。その宛先は両方の stream の外にある map に入っているからです。
 
 ## 挿入の形ごとに検査する
@@ -88,7 +88,7 @@ caller は `inject.BuildLookupTargets` を使うか、同じ情報を plan か�
 | 名前 | 形式 | 検査する内容 |
 | --- | --- | --- |
 | P1 | 入口の context spill、任意の entry/dispatch hook と R1 復元 | スロット、dispatch 引数、hook 宛先、復元の一致を検査します。 |
-| P1b | site を持つ同期 callback の入口での context load | plan が指名した register を通る load と、entry 下限と `arg` から導いた offset、store の完全一致を検査します。関数辺はここに入り、分岐は飛ばします。元の参照から premise を導き直します。 |
+| P1b | site を持つ同期 callback の入口での context load | plan が指名した レジスタ を通る load と、entry 下限と `arg` から導いた offset、store の完全一致を検査します。関数辺はここに入り、分岐は飛ばします。元の参照から premise を導き直します。 |
 | P1c | map helper 前の callee-frame context 初期化と、context を受け渡す関数の入口での store、その関数への各 call 直前の load | 初期化では R6-R9 からの store、または audit 済み slot から R0 経由の load と store を検査します。受渡し関数では context slot への store を検査し、関数辺が入り分岐は飛ばします。`saved` 以外は各 call 直前の load を検査し、分岐はここに着地します。元命令から premise を導き直します。 |
 | P2 | lookup/per-CPU lookup の spill と条件付き observer postlude | 結果分岐 1 個、経路ごとに 1 回の call（分岐先を含め最大 2 個）、plan の結果経路別宛先を検査します。R1 context、generic/dispatch の R3-R5 の由来と順序、値コピー対、全経路での 64-bit R0 復元も検査します。 |
 | P3 | map update/delete の spill と observer postlude | helper 引数 spill、任意の符号付き結果分岐、plan の結果別宛先、R1 context を検査します。generic/dispatch の R3-R5 の由来と順序、1 回の call、64-bit R0 復元も検査します。 |
@@ -120,7 +120,7 @@ P1c が読めるのは、premise が指名した整列 slot のうち、その�
 
 ### 元命令と wrapper を照合する
 
-各元命令は順序を保って 1 回ずつ現れ、opcode、register、offset、constant、辺以外の reference が一致する必要があります。
+各元命令は順序を保って 1 回ずつ現れ、opcode、レジスタ、offset、constant、辺以外の reference が一致する必要があります。
 不一致の診断は異なるフィールドの名前を示します。
 分岐、BPF call、callback の宛先は、対応する元命令か、その helper prelude の先頭へ再配置されている必要があります。
 元の入口への後退辺は一度だけ実行する入口の spill を飛ばします。
@@ -137,7 +137,7 @@ wrapper の本体は許容するテンプレートとの照合では検査しま
 結果経路ごとに、計画した hook を計画した `Args` と site の即値で呼びます。計画にない経路では何も呼びません。最後に R8 を R0 に戻して返ります。
 
 R10 を使わないので caller の stack は変わらず、caller の R6-R9 も BPF の呼び出し規約によって保たれます。
-元命令が元の位置を離れるのは、この場合だけです。このとき `Original[i]` は wrapper への call を指し、チェッカーは wrapper 内の helper と元命令 i を比べます。
+元命令が元の位置を離れるのは、この場合だけです。このとき `Original[i]` は wrapper への call を指し、チェッカは wrapper 内の helper と元命令 i を比べます。
 `Certificate.Wrappers` も `Hooks` と同じくヒントです。どの site からも呼ばれない wrapper と、2 つの site から呼ばれる wrapper は拒否します。
 
 ## 呼び出し規約と保証の範囲を知る
@@ -147,24 +147,24 @@ helper の後の処理を検査するときは、元の BPF が verifier-valid �
 tail call が失敗したときは、`RET_VOID` の規約により R0 も読めません。
 
 挿入命令は通常の helper の R0 をすべての経路で 64-bit のまま復元し、元命令が読める値と分岐の条件を保存します。
-そのため、読めない scratch register を変えても、元の実行不能な経路が実行可能になることはありません。
+そのため、読めない scratch レジスタ を変えても、元の実行不能な経路が実行可能になることはありません。
 構文上の liveness は実行不能な経路も含むので、helper の後の拒否の条件には使いません。
 tail call が成功したときは、保存された helper の引数によって、postlude より前に制御が移ります。
 
-u32 load の後では caller-saved register を読めるので、元の CFG の固定点解析で R1/R3–R5 が死んでいることを要求します。
-解析では、既知の helper は引数の数を、元の BPF の callee は live-in の register を使います。未知の helper、kfunc、可変引数の helper は R1–R5 をすべて読むものとして扱います。
+u32 load の後では caller-saved レジスタ を読めるので、元の CFG の固定点解析で R1/R3–R5 が死んでいることを要求します。
+解析では、既知の helper は引数の数を、元の BPF の callee は live-in の レジスタ を使います。未知の helper、kfunc、可変引数の helper は R1–R5 をすべて読むものとして扱います。
 この解析は保守的なので、安全な u32 site を拒否することがあります。
 helper の後の経路の検査は最大 4096 ステップまでで、超えると拒否します。
 
 ### callback の context を検証する
 
 入口の context spill が初期化するのは入口 frame だけです。入口 frame の範囲は function-reference の subprogram/callback の宛先で区切ります。
-callee-frame の site では helper prelude の中で context slot を初期化する必要があります。コピー元は信頼済みの target premise が指名した register または slot です。
+callee-frame の site では helper prelude の中で context slot を初期化する必要があります。コピー元は信頼済みの target premise が指名した レジスタ または slot です。
 
 callback の site では、その関数の先頭が `ldx r0, [param + entry_floor - 8 - arg]; stx [floor - 8], r0` である必要があります。関数の参照は load に、分岐は store の次に着地する必要があります。
-この関数について、チェッカーは元の命令列から premise を導き直します。
+この関数について、チェッカは元の命令列から premise を導き直します。
 
-チェッカーは、site に関数の先頭から call を経ずに到達できること、direct call がないこと、すべての参照に命令 0 から到達できることを確かめます。
+チェッカは、site に関数の先頭から call を経ずに到達できること、direct call がないこと、すべての参照に命令 0 から到達できることを確かめます。
 さらに、参照が R2 に load され、次の call が同じ `bpf_loop` または `bpf_for_each_map_elem` であることを確かめます。
 R3 が直線のコードで `arg` として作られ、その間に atomic や legacy packet load を含めて R3 を書く命令がなく、分岐も入ってこないことも確かめます。
 
@@ -180,13 +180,13 @@ entry の site は context の由来を指定できません。program に u32 r
 
 `pass` の premise を持つ site の prelude は context を初期化しません。列の各関数の先頭は `stx [floor - 8], reg` である必要があります。
 `saved` でない関数では、元の各 call の直前が `ldx reg, [caller_floor - 8]` である必要があります。caller は entry か、`pass` の列にある別の関数です。
-チェッカーは premise を導き直し、site に先頭の関数の開始から到達できること、各関数が直接 call され callback として参照されないこと、どの経路も `reg` を書く前に読まないことを確かめます。
+チェッカは premise を導き直し、site に先頭の関数の開始から到達できること、各関数が直接 call され callback として参照されないこと、どの経路も `reg` を書く前に読まないことを確かめます。
 
-最後の判定には transformer の解析を使わず、チェッカー自身の liveness を使います。
-この liveness では、helper は引数の register を、未知の helper と kfunc は R1-R5 を読むとみなします。
-legacy packet load はすべての register を、subprogram call は callee が読むものを読むとみなします。
+最後の判定には transformer の解析を使わず、チェッカ自身の liveness を使います。
+この liveness では、helper は引数の レジスタ を、未知の helper と kfunc は R1-R5 を読むとみなします。
+legacy packet load はすべての レジスタ を、subprogram call は callee が読むものを読むとみなします。
 
-`saved` の関数の register はその関数自身の context 引数です。これは `Reg` や `Slot` と同じく、変換側の証明に依存します。
+`saved` の関数の レジスタ はその関数自身の context 引数です。これは `Reg` や `Slot` と同じく、変換側の証明に依存します。
 site、call、その caller は同じフレーム下限を持つ必要があります。フレーム下限がそうした関数の先頭より後で始まってはいけません。entry が context を渡すときは、entry の途中で始まってもいけません。program に u32 region があってもいけません。
 
 ### metadata と call target の範囲を定める
@@ -197,7 +197,7 @@ site、call、その caller は同じフレーム下限を持つ必要があり�
 これは同一性の検査で、relocation の意味は検査しません。共有する metadata object が検査中やロード中に変更されないことを前提とします。
 固定したバージョンの cilium/ebpf にはこれらの public iterator がないので、private な metadata key を読みます。この読み方は種類ごとの ELF fixture で検査しています。
 
-nil の metadata key はロード時の意味を持たないので、checker と命令の encoder の両方で無視します。想定外の metadata layout は型付きの `MetadataUnsupported` の拒否として返します。
+nil の metadata key はロード時の意味を持たないので、チェッカ と命令の encoder の両方で無視します。想定外の metadata layout は型付きの `MetadataUnsupported` の拒否として返します。
 関連付け済みの map は、両方の命令列が同じ関連付けを持っていても拒否します。
 検査は map を関連付ける前に、両方の命令列で共有する、変化しない外部の symbol/FD 対応表のもとで行います。
 数値の FD はその名前空間での識別子です。プロセスをまたいで実際の map を受け渡す形式にはなりません。
@@ -207,10 +207,10 @@ call target は、`Args` が call hook の引数列である target です。
 callback を実行または登録する helper の id は 164、170、180、181、209 です。
 
 call hook の引数列は `ctx, site, ret` か `ctx, site, arg, ret` です。`ret` は callee の R0 です。
-`arg` は、target の `arg_reg` が示す R1 から R5 のいずれかの引数 register で、call の前に key slot へ保存した値を渡します。
-`arg_reg` は引数列が `arg` を含むときにだけ指定し、helper の場合はその helper が読む register でなければなりません。
+`arg` は、target の `arg_reg` が示す R1 から R5 のいずれかの引数 レジスタ で、call の前に key slot へ保存した値を渡します。
+`arg_reg` は引数列が `arg` を含むときにだけ指定し、helper の場合はその helper が読む レジスタ でなければなりません。
 
-kernel function が callback を取らないこと、lock を取らないこと、一度だけ戻ることは、transformer の deny-list が保証します。checker は BTF id を見ますが、kernel function の名前は見ないからです。
+kernel function が callback を取らないこと、lock を取らないこと、一度だけ戻ることは、transformer の deny-list が保証します。チェッカ は BTF id を見ますが、kernel function の名前は見ないからです。
 受理した call hook の安全性は、kernel がロードを拒否することには依存しません。hook の本体の検査と postlude の検査に依存します。
 本体の検査は P7 で、本体がロードだけを行うことを確かめます。postlude の検査は R0 を戻し、R6-R9 と下限より上の stack を保つことを確かめます。
 
@@ -265,29 +265,39 @@ API のエラーは `errors.As` で次の表のように区別できます。ど
 | 結果 | 型 | CLI 終了コード | 例 |
 | --- | --- | --- | --- |
 | 受理 | nil | 0 | 検査規則をすべて満たす |
-| 入力エラー | `*InputError` | 2 | JSON 不正、必須フィールドの欠落・null、元命令列や対応表の空値・長さ・順序不正、hook 範囲の不正・重なり、target plan の欠落・不正・重複。計画外の call target（callback や受渡し関数の先頭、call の前後、callback helper、未読 register）。[-512,0] 外の下限、不正な register・CFG、未対応 format |
-| 変換の拒否 | `*Rejection` | 1 | 命令・reference・辺の変更、計画外の call または計画済み call の欠落、挿入 store・分岐・register effect・hook の違反、metadata の変更、関連付け済み map |
+| 入力エラー | `*InputError` | 2 | JSON 不正、必須フィールドの欠落・null、元命令列や対応表の空値・長さ・順序不正、hook 範囲の不正・重なり、target plan の欠落・不正・重複。計画外の call target（callback や受渡し関数の先頭、call の前後、callback helper、未読 レジスタ）。[-512,0] 外の下限、不正な レジスタ・CFG、未対応 format |
+| 変換の拒否 | `*Rejection` | 1 | 命令・reference・辺の変更、計画外の call または計画済み call の欠落、挿入 store・分岐・レジスタ effect・hook の違反、metadata の変更、関連付け済み map |
 
 decode、file、usage のエラーは stderr に出します。validation が見つけた構造上の入力エラーには JSON の verdict も返します。
 元命令列の空値、対応表の空値、長さの不一致、下限の不正には、それぞれ別の kind があります。
 
 ## テストと local corpus で確かめる
 
-通常のテストは `go test ./pkg/injectcheck ./pkg/inject ./cmd/inject-check` で実行します。
+通常のテストは次のコマンドで実行します。
+
+```sh
+go test ./pkg/injectcheck ./pkg/inject ./cmd/inject-check
+```
+
 `TestPairCorpus` は CLI をビルドし、コミット済みの format 2 の命令対について、期待値 `{accepted, kind}`、API、CLI の verdict 全体を比べます。
 対象は受理される 7 つの設定と 11 の変異です。コミット済みのテストで CLI と API の一致を示せるのは、この範囲だけです。
 
-`TestTranslationValidationSubprogramContextPairCorpus` は、受理される register と slot の premise を現行の `injectcheck.FormatVersion` の format で round-trip します。別の register、別の slot、対応する初期化の欠落は拒否します。
+`TestTranslationValidationSubprogramContextPairCorpus` は、受理される レジスタ と slot の premise を現行の `injectcheck.FormatVersion` の format で round-trip します。別の レジスタ、別の slot、対応する初期化の欠落は拒否します。
 `TestTranslationValidationEquivalence` は、検査した site の数と certificate の hook の名前を計画と照合します。site を持たない entry hook も対象に含め、site がある fixture とゼロの fixture を分けて記録します。
-依存のテストは checker と CLI から `pkg/inject` への直接または間接の依存を拒否します。
+依存のテストは チェッカ と CLI から `pkg/inject` への直接または間接の依存を拒否します。
 
 privileged な `TestBpf*` の fixture はロードと `BPF_PROG_TEST_RUN` だけを使います。これらは `scripts/test/privileged.py` に登録しています。
-適切なテスト VM で、root として `go test ./pkg/injectcheck -run '^TestBpf' -v` を実行します。
+適切なテスト VM で、root として次のコマンドを実行します。
+
+```sh
+go test ./pkg/injectcheck -run '^TestBpf' -v
+```
+
 これらは map identity と、lookup、delete、tail call の postlude が前提とする verifier の挙動を検査します。
 
 local だけで動かす census には `BPF_NINJA_VALIDATE_OBJECTS`、`BPF_NINJA_VALIDATE_CENSUS`、`BPF_NINJA_VALIDATE_OUTPUT` を指定します。
 census の結果の `<object>--<program>/plain/load.json` には外部の stack-audit ツールが出す `Bound` が必要です。このリポジトリはその audit を生成しません。
 
-下限のファイルがない program は、4 つの形式すべてを `INPUT_REFUSED` として記録し、受理の数に含めません。
+下限のファイルがない program は、4 つの形式（`typed`、`static`、`raw-typed`、`raw-static`）すべてを `INPUT_REFUSED` として記録し、受理の数に含めません。
 raw 形式の数と plan は独立に計算します。typed 形式の変換が拒否されて raw を実行しなかった場合は、`RAW_NOT_RUN` と明記します。
 4 つの形式は同じ program の繰り返しなので、独立な標本ではありません。

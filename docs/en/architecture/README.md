@@ -37,7 +37,7 @@ With `--hooks-json`, `cmd/bpf-ninja` writes the `prog_id` and the hook names to 
 When a capture starts, it attaches observers only to the programs the user named.
 After that, it follows new programs of the same kind (XDP, tc, cgroup-skb or netfilter) that have the same hook, using notifications from inject-run and watching program IDs.
 It does not add a follower to a program that already has another tracing link.
-[Capturing packets at a generated hook](../inject-hook-capture.md) describes what the capture does.
+[Follow a hook across reloads](../inject-hook-capture.md#follow-a-hook-across-reloads) describes what the capture does.
 
 The capture holds `/run/bpf-ninja/follow.lock` until its attaches finish, and waits at most one second to acquire it.
 Captures in different mount namespaces do not share this lock.
@@ -56,13 +56,13 @@ Three pages describe the internals of inject-run:
 | Arguments and target discovery | [cmd/bpf-ninja](../../../cmd/bpf-ninja/), [internal/attach](../../../internal/attach/) | [capture guide](../cli/capture.md), [supported hooks](../cli/capture.md#specify-the-target) |
 | Map use per function and whether a site can be injected | [listmaps.go](../../../cmd/bpf-ninja/listmaps.go), [mapuse.go](../../../internal/attach/mapuse.go) | [from listing the map calls to capturing](../inject-run.md) |
 | Observation hook injection before the load | [pkg/inject](../../../pkg/inject/) | [rewrite steps and hook ABI](../internals/inject-pipeline-and-abi.md), [observing map operations](../inject-run.md), [hook kinds and the hooks file](../inject-reference.md), [library API that observes a u32 value](../typed-injection.md) |
-| Proof of the context | [internal/ctxflow](../../../internal/ctxflow/) | [rewrite steps and hook ABI](../internals/inject-pipeline-and-abi.md) |
-| BTF decl tags of the hooks | [internal/hookabi](../../../internal/hookabi/) | [hook ABI and decl tags](../internals/inject-pipeline-and-abi.md) |
-| Generating the helper table | [tools/helpergen](../../../tools/helpergen/) | [callee table and tools/helpergen](../internals/inject-pipeline-and-abi.md) |
+| Proof of the context | [internal/ctxflow](../../../internal/ctxflow/) | [rewrite steps and hook ABI](../internals/inject-pipeline-and-abi.md#share-the-context-proof-with-the-capture) |
+| BTF decl tags of the hooks | [internal/hookabi](../../../internal/hookabi/) | [hook ABI and decl tags](../internals/inject-pipeline-and-abi.md#hook-abi-and-decl-tags) |
+| Generating the helper table | [tools/helpergen](../../../tools/helpergen/) | [callee table and tools/helpergen](../internals/inject-pipeline-and-abi.md#update-the-callee-table-and-toolshelpergen) |
 | Starting an unmodified loader and injecting at load time | [inject-run CLI](../../../cmd/bpf-ninja/inject_run.go), [pkg/syscallhook](../../../pkg/syscallhook/) | [intercepting a load](../internals/syscallhook-supervisor.md), [syscall stops, checks and limits](../inject-operations.md), [inject-run reference](../inject-reference.md) |
-| Coordinating loads with captures | [internal/follow](../../../internal/follow/) | [holding a load until the capture attaches](../internals/syscallhook-supervisor.md) |
+| Coordinating loads with captures | [internal/follow](../../../internal/follow/) | [holding a load until the capture attaches](../internals/syscallhook-supervisor.md#hold-the-load-until-the-capture-attaches) |
 | Independent check just before the load | [pkg/injectcheck](../../../pkg/injectcheck/), [cmd/inject-check](../../../cmd/inject-check/) | [how a rewrite is checked](../internals/injection-verification.md), [pkg/injectcheck README](../../../pkg/injectcheck/README.md) |
-| Region validator and Dafny proof | [tools/regionval](../../../tools/regionval/), [dafny](../../../tools/regionval/dafny/) | [how a rewrite is checked](../internals/injection-verification.md), [regionval README](../../../tools/regionval/README.md) |
+| Region validator and Dafny proof | [tools/regionval](../../../tools/regionval/), [dafny](../../../tools/regionval/dafny/) | [how a rewrite is checked](../internals/injection-verification.md#what-toolsregionval-checks), [regionval README](../../../tools/regionval/README.md) |
 | What each hook kind can do, and the packet layout | [internal/hook](../../../internal/hook/), [host adapters](../../../pkg/kunai/host/) | [host ABI](../host-abi-reference.md) |
 | From syntax to typed IR | [parser](../../../pkg/kunai/parser/), [resolve](../../../pkg/kunai/resolve/), [ir](../../../pkg/kunai/ir/) | [grammar](../dsl-grammar.md), [type rules](../dsl-types.md) |
 | Protocol definitions and loading them | [protocols](../../../pkg/kunai/protocols/), [vocab](../../../pkg/kunai/vocab/) | [writing a vocabulary](../dsl-vocab-authoring.md), [vocabulary loader and tests](../internals/kunai-vocab-and-testing.md) |
@@ -81,16 +81,16 @@ Cross-cutting documents do not copy them elsewhere.
 
 ## Design decisions
 
-The [ADR index](../adr/README.md) records decisions that were accepted, rejected or superseded.
+The [ADR index](../adr/README.md) records decisions that were adopted, rejected or superseded.
 Numbers and locations stay fixed. When a decision is superseded, its conclusion is left unchanged and a reference to the decision that replaces it is added.
 
 | Record | Status | Read it with this in mind |
 |---|---|---|
 | [0001 zero-copy flush](../adr/0001-fast-reader-zero-copy-flush.md) | Rejected | A decision for the reader ownership and the measurement conditions of its time |
-| [0002 split-core width](../adr/0002-split-core-capture-optimal-width.md) | Accepted | Measured with 64 logical CPUs, an E810, 128B packets and cpumap load; not the best value for every environment |
-| [0003 callback cursor mask](../adr/0003-mask-bpf-loop-cursor.md) | Accepted | A decision for the kernel and the verifier problem it describes |
+| [0002 split-core width](../adr/0002-split-core-capture-optimal-width.md) | Adopted | Measured with 64 logical CPUs, an E810, 128B packets and cpumap load; not the best value for every environment |
+| [0003 callback cursor mask](../adr/0003-mask-bpf-loop-cursor.md) | Adopted | A decision for the kernel and the verifier problem it describes |
 
-The `D-NNN` entries of [Lean Decisions](../../../spec/lean/DECISIONS.md) form a separate log that tracks open points in the semantics and differences between Go and Lean.
+The `D-NNN` entries of [Lean Decisions](../spec/lean-decisions.md) form a separate log that tracks open points in the semantics and differences between Go and Lean.
 Statuses in the Lean log, such as proposed or approved, keep their meaning there.
 They are not converted to ADR statuses, and the numbers are not merged.
 Lean models the DSL and the parser machine; it does not prove eBPF instruction semantics, codegen correctness or the verifier as a whole.
@@ -100,6 +100,6 @@ Lean models the DSL and the parser machine; it does not prove eBPF instruction s
 - When you change CLI behavior, update the usage pages and the regression tests that cover it.
 - When you change an ABI or an output contract, check the definition next to the code and the matching parts of the cross-cutting documents.
 - When you change the reason behind a design, record how it relates to the existing ADRs.
-- When a measurement supports a decision, record the items that [the ADR index](../adr/README.md) asks for.
+- When a measurement supports a decision, record the items that [the ADR index](../adr/README.md#record-measurements) asks for.
 
 [Introduction to the Kunai filter DSL](../dsl-introduction.md) · [Repository README](../../../README.md)

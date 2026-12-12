@@ -10,13 +10,13 @@ hook の作り方は [inject-run でロード時に hook を追加する](inject
 ## 最小の例を試す
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_sessions -w sessions.pcap
-bpf-ninja -p "$PROG_ID" --func ninja_sessions --list-params --members
-bpf-ninja -p "$PROG_ID" --func ninja_sessions --arg-filter 'value->action==2' -w action2.pcap
+sudo bpf-ninja -p "$PROG_ID" --func ninja_sessions -w sessions.pcap
+sudo bpf-ninja -p "$PROG_ID" --func ninja_sessions --list-params --members
+sudo bpf-ninja -p "$PROG_ID" --func ninja_sessions --arg-filter 'value->action==2' -w action2.pcap
 ```
 
-1 行目は hook `ninja_sessions` に届いたパケットをすべて取ります。
-2 行目は hook の引数を一覧にし、3 行目は value のメンバーで絞り込みます。
+`ninja_sessions` は `sessions` マップに対して生成された hook の例です。チュートリアルの例で生成される `ninja_recent_push` を使うコマンドは下の節にあります。
+1 行目は hook `ninja_sessions` に届いたパケットをすべて取り、2 行目は引数を一覧にし、3 行目は value のメンバーで絞り込みます。
 
 ## hook に capture を付ける
 
@@ -36,7 +36,7 @@ capture で使う主なオプションと指定は次のとおりです。
 [例で一通りの流れを確かめる](inject-run-guide.md#例で一通りの流れを確かめる) でロードしたプログラムでは、次のようになります。
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_recent_push -v -c 3 -w push.pcap
+sudo bpf-ninja -p "$PROG_ID" --func ninja_recent_push -v -c 3 -w push.pcap
 ```
 
 ```
@@ -56,12 +56,12 @@ value が `struct pol { __u32 action; __u16 port; }` である hash map を例�
 生成された型付きの hook の引数を調べてから、value で絞り込みます。
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_policies --list-params --members
-bpf-ninja -p "$PROG_ID" --func ninja_policies \
+sudo bpf-ninja -p "$PROG_ID" --func ninja_policies --list-params --members
+sudo bpf-ninja -p "$PROG_ID" --func ninja_policies \
   --arg-filter 'value->action==2' -c 3 -w action2.pcap
 ```
 
-[test fixture](../../scripts/test/argmember/) はこのようなマップを `inject-run` の下でロードし、`BPF_PROG_TEST_RUN` でポート 443、80、22 宛ての TCP パケットを送ります。
+リポジトリ内の [引数メンバー絞り込み用テストフィクスチャ](../../scripts/test/argmember/) はこのようなマップを `inject-run` の下でロードし、`BPF_PROG_TEST_RUN` でポート 443、80、22 宛ての TCP パケットを送ります。
 ポート 443 と 80 には action が 2 と 1 のエントリがあり、ポート 22 は見つかりません。
 カーネル 7.0.13 では、引数の一覧に次の行が含まれます。
 
@@ -80,8 +80,13 @@ capture は `3 packets captured` を報告し、tcpdump の 3 行はすべて宛
 
 - `value->action!=2` はポート 80 を選びます。
 - `value->port==be16(443)` はポート 443 を選びます。`port` には network byte order のバイト列が入っているためです。記録された `value->port` は格納されたバイト列を host byte order の整数として表示し、`be16` のリテラルの形にはなりません。
-- set も使えます。`--set 'ports=/sys/fs/bpf/ports,key(dport=arg:key->dport)' --arg-filter '@ports'` のように書きます。
+- pin 済みの BPF マップを `--set` で参照して絞り込むこともできます。
 - 比較、set の対応付け、読み取りの失敗については [関数の引数とメンバーで絞り込む](arg-member-filter.md) を参照してください。
+
+```sh
+sudo bpf-ninja -p "$PROG_ID" --func ninja_policies \
+  --set 'ports=/sys/fs/bpf/ports,key(dport=arg:key->dport)' --arg-filter '@ports' -w ports.pcap
+```
 
 bloom filter と queue のように scalar へのポインターを取る hook では、添字 0 で値を読みます。
 `ninja_seen_peek` や `ninja_recent_push` では `--arg-filter 'value[0]==64'` を使い、すべての長さが bloom filter に入った後も値の検査を続けるには `peek:any` を使います。
@@ -205,15 +210,15 @@ generic hook と dispatch hook は複数のマップを扱うためサイズの�
 
 ### 記録の例を見る
 
-次は [record fixture](../../internal/program/record_kernel_test.go) での例です。
+次はリポジトリ内の [記録機能テストフィクスチャ](../../internal/program/record_kernel_test.go) での例です。
 この fixture のプログラムは `pols` を lookup して update し、読み取り専用のマップ `ro` を lookup します。
 `ro` の hook は static です。
 出力はカーネル 7.0.13 のものです。
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func rec_pols --arg-filter 'value->pol_rc>=3' \
+sudo bpf-ninja -p "$PROG_ID" --func rec_pols --arg-filter 'value->pol_rc>=3' \
   --arg-filter 'key->policy_index<=9' -c 2 -w filter.pcapng
-bpf-ninja -p "$PROG_ID" --func rec_pols --func rec_pols_update --func rec_ro \
+sudo bpf-ninja -p "$PROG_ID" --func rec_pols --func rec_pols_update --func rec_ro \
   --record entry -c 10 -w entry.pcapng
 tshark -r entry.pcapng -T fields -e frame.interface_name -e frame.comment
 ```
@@ -312,6 +317,6 @@ key 1 個当たりの per-CPU map value は `8 × 記録する field 数 × poss
 上限の 32 フィールドでは 1,024 個で possible CPU 当たり 256 KiB (16 CPU で 4 MiB、192 CPU で 48 MiB)、1 フィールドでは 8 KiB です。
 追跡対象が増えて key を使い切ると次の attach は失敗し、`attach_failed` の gap が報告されて status は `incomplete` になります。
 
-[scripts/test/follow](../../scripts/test/follow/README.md) はトラフィックを流している間にプログラムを置き換え、ロードを止める場合、監視で検出する場合、filter を解決できない場合、2 つの capture が競合する場合を確かめます。
+リポジトリ内の [reload 追跡テストフィクスチャ](../../scripts/test/follow/README.md) は、トラフィックを流している間にプログラムを置き換えます。ロードを止める場合、監視で検出する場合、filter を解決できない場合、2 つの capture が競合する場合を確かめます。
 
 ロードを止めて capture を待つ場合の `inject-run` 側の診断は [stderr の診断を読む](inject-operations.md#stderr-の診断を読む) にあります。

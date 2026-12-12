@@ -16,6 +16,7 @@ observer を書くのは CLI では結果が得られないときです。
 
 パケットのバイト列と長さを取るには、bpf-ninja の capture を使ってください。
 例のプログラムとルールは [例で一通りの流れを確かめる](inject-run-guide.md#例で一通りの流れを確かめる) のものを使います。
+例にある `$PROG_ID` は、`inject-run --hooks-json` が書いた `hooks.json` の `prog_id` です。
 
 ## CLI で足りるかを先に確かめる
 
@@ -24,14 +25,14 @@ observer を書くのは CLI では結果が得られないときです。
 失敗した push だけを保存するには、capture に引数のフィルタを加えます。
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
+sudo bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
   --arg-filter 'status.ret!=0' -w push.pcap
 ```
 
 パケットの代わりに引数を表示するには、別のコマンドを実行します。
 
 ```sh
-bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
+sudo bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
   --arg-filter 'status.ret!=0' --arg-echo
 ```
 
@@ -48,11 +49,11 @@ observer 側では次の手順を行います。
 
 1. [hooks ファイル](inject-reference.md#hooks-file-を読む) の `prog_id` でプログラムを開きます。
 2. fentry プログラムを、hook の名前を指定して attach します。
-3. 引数を `bpf_get_func_arg` で読み、ポインタの先のメモリを `bpf_probe_read_kernel` で読みます。
+3. 引数を `bpf_get_func_arg` で読み、ポインターの先のメモリを `bpf_probe_read_kernel` で読みます。
 
 `prog_id` が指すプログラムの hook に attach した fentry プログラムは、その hook の呼び出しをすべて受け取ります。
 次の observer は例の `bpf/observer.c` です。
-引数を `bpf_get_func_arg` で読み、ring buffer でユーザ空間へ送ります。
+引数を `bpf_get_func_arg` で読み、ring buffer でユーザー空間へ送ります。
 
 ```c
 struct event {
@@ -79,7 +80,7 @@ static int report(void *ctx, __u32 op) {
   e->op = op;
   e->site = site;
   e->value = 0;
-  /* The bloom filter holds __u32 values, the queue __u64 ones. */
+  /* ブルームフィルタは __u32 の値を、キューは __u64 の値を持つ。 */
   bpf_probe_read_kernel(&e->value, op == 2 ? sizeof(__u32) : sizeof(__u64),
                         (void *)value);
   e->status = status;
@@ -111,14 +112,14 @@ for _, name := range []string{"on_push", "on_pop", "on_peek"} {
 	l, _ := link.AttachTracing(link.TracingOptions{Program: coll.Programs[name]})
 	defer func() { _ = l.Close() }()
 }
-// read coll.Maps["events"] with ringbuf.NewReader and print each record
+// ringbuf.NewReader で coll.Maps["events"] を読み、各レコードを表示する
 ```
 
 引数の読み方には次の注意があります。
 
 - observer は引数を `bpf_get_func_arg` で生の `u64` として受け取ります。
 - `status` の下位 32 ビットを符号付き整数にキャストした値が helper の戻り値です。上位のビットには push のフラグが入ります。
-- hook のポインタ引数を fentry のコンテキストから直接読む書き方は、kernel 7.0 で `invalid bpf_context access` として拒否されました。`BPF_PROG` で `const __u64 *value` を受ける書き方がこれに当たります。
+- hook のポインター引数を fentry のコンテキストから直接読む書き方は、kernel 7.0 で `invalid bpf_context access` として拒否されました。`BPF_PROG` で `const __u64 *value` を受ける書き方がこれに当たります。
 - bpftrace 0.25 は hook を `fentry:bpf:ID:ninja_recent_push` のように一覧に出しますが、引数を解釈できませんでした。
 - ring buffer を使う observer は領域の予約に失敗したイベントを捨てます。
 
@@ -178,13 +179,13 @@ hook を付けたすべての実行が `XDP_PASS` を返し、`inject-run` な�
   }
   if (c) {
     c->calls++;
-    /* The upper half holds push flags, not the helper's return value. */
+    /* 上位 32 ビットには helper の戻り値ではなく push のフラグが入る。 */
     c->failures += (__s32)status != 0;
   }
 ```
 
 - Go のコマンドは CPU ごとの値を合計し、累積の合計を 1 秒ごとに表示します。
-- BPF の observer は呼び出しごとのイベントを送りません。ユーザ空間では、数えるために呼び出しを 1 つずつ受け取る必要がありません。
+- BPF の observer は呼び出しごとのイベントを送りません。ユーザー空間では、数えるために呼び出しを 1 つずつ受け取る必要がありません。
 - 回数は observer を attach した時点から始まります。読み出した値は CPU 全体で同じ瞬間のスナップショットにはなりません。
 - 使うルールには `push:any` と `pop:any` がありますが、peek は `peek:error` だけです。そのため、数えた peek はすべて失敗です。成功した peek も数えるには、walkthrough のルールをコピーして `peek:any` に変えます。
 
@@ -214,7 +215,7 @@ ring buffer の領域を予約する前に、kernel の中で `status` の符号
   struct event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
   if (!e)
     return 0;
-  /* ... copy op, site, value and status into e ... */
+  /* ... op、site、value、status を e にコピーする ... */
   e->cpu = bpf_get_smp_processor_id();
   e->pad = 0;
   bpf_ringbuf_submit(e, 0);
@@ -258,7 +259,7 @@ static int report(void *ctx, __u32 op) {
   if (!t || !*t)
     return 0;
   __u64 elapsed = now - *t;
-  /* ... emit op, site, status and elapsed through the ring buffer ... */
+  /* ... op、site、status、elapsed を ring buffer 経由で送る ... */
 ```
 
 - Go のコマンドは `on_entry` を最初に attach し、link を逆の順序で閉じます。push の observer を両方とも detach するまで、entry の observer は付いたままです。これにより、終了処理の途中で残っている push の observer が、前の実行の timestamp を使うのを防ぎます。

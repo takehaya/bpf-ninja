@@ -119,11 +119,11 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も同じ処理�
 | `Maps` | map を load する命令の即値にある fd を key にした `RawMap` です。名前、種類、key と value の大きさ、フラグ、BTF の型を持ちます |
 | `Kernel`、`Modules` | kernel の BTF と、kfunc 呼び出しの fd_array の offset ごとに対応する module の BTF です。kfunc の名前と引数の型を引くために使います |
 
-`prepareRawLookup` は、`FuncInfo` と `LineInfo` から命令に関数と行の metadata を付け直します。`r10` を超える register を持つ命令は拒否します。
+`prepareRawLookup` は、`FuncInfo` と `LineInfo` から命令に関数と行の metadata を付け直します。`r10` を超える レジスタ を持つ命令は拒否します。
 `discoverSites` は、次の順に site の性質を決めます。
 
 1. `discoverBlockStarts` が basic block の先頭を求めます。関数の先頭、分岐と呼び出しの対象、jump の次の命令が先頭になります。
-2. `readOnlyPointers` が、`BPF_F_RDONLY_PROG` の map の value を指しうる register を entry 関数内で追います。
+2. `readOnlyPointers` が、`BPF_F_RDONLY_PROG` の map の value を指しうる レジスタ を entry 関数内で追います。
 3. `ctxflow.Prove` が、関数ごとに context の在りかを証明します。
 4. 命令ごとに、同じ block の中で `r1` に入った `ld_imm64` の map 参照から map を特定し、site の `CtxSource`、`Reason`、`Generic` を決めます。
 
@@ -132,10 +132,10 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も同じ処理�
 | 値 | 意味 |
 |---|---|
 | `entry` | entry 関数の site です。entry の context spill を読みます |
-| `r6` から `r9` | その site で context を保持している callee-saved register です |
+| `r6` から `r9` | その site で context を保持している callee-saved レジスタ です |
 | `fp-N` | その site で context を保持している 8 byte の stack slot です |
-| `callback:r2:fp-104` の形 | `bpf_loop` または `bpf_for_each_map_elem` の callback の site です。callback が受け取る pointer の register と、その pointer の entry frame における offset を示します |
-| `pass:r5@120,saved-r1@40` の形 | context を entry から引き渡す関数の site です。site の関数から entry に向かって、関数ごとの register と開始 index を並べます |
+| `callback:r2:fp-104` の形 | `bpf_loop` または `bpf_for_each_map_elem` の callback の site です。callback が受け取る pointer の レジスタ と、その pointer の entry frame における offset を示します |
+| `pass:r5@120,saved-r1@40` の形 | context を entry から引き渡す関数の site です。site の関数から entry に向かって、関数ごとの レジスタ と開始 index を並べます |
 
 `Reason` が空でない site は hook を付けられない理由を持ちます。
 `Generic` は、`Reason` を持っていても `auto` が generic hook に送る site を示します。
@@ -223,8 +223,8 @@ group の hook 名は `HookName` そのものになり、miss を観測すると
 site は 1 つずつ扱い、hook を付けられない site はほかの site に影響せずに skip になります。
 呼び出し先の表の行が引数を持つときは、`fitCallArg` が引数の大きさと型を決めます。
 
-大きさを register で渡す呼び出し先では、すべての site が同じ block 内で設定された同じ定数を渡すときだけ、hook が `arg` を受け取ります。
-大きさを register で渡さない kernel 関数では、prototype の引数の型から大きさを取ります。
+大きさを レジスタ で渡す呼び出し先では、すべての site が同じ block 内で設定された同じ定数を渡すときだけ、hook が `arg` を受け取ります。
+大きさを レジスタ で渡さない kernel 関数では、prototype の引数の型から大きさを取ります。
 大きさが決まらないときは結果だけを受け取る hook になり、理由が `ArgReason` に入ります。
 
 ## 命令を挿入する
@@ -255,13 +255,13 @@ site は 1 つずつ扱い、hook を付けられない site はほかの site �
 | update | key slot に `r2`、result slot に flag である `r4`、value の pointer である `r3` を保存します | flag を読み、`r0` を保存し、status か `info` を作って hook を呼び、`r0` を戻します。`CallError` のときは `r0` ではなく `w0` の符号で分岐します。6.1 の kernel では helper が map 自身の `int` を返す操作に置き換わり、error のときも `r0` の上位半分が 0 になるためです |
 | delete、push、pop、peek | key slot に `r2` を保存します。push は result slot に flag である `r3` も保存します | update と同じ形です。flag のない操作の status は結果だけです |
 | tail call | key slot に index である `r3` を保存します。dispatch では map slot に `r2`、entry 以外の関数では context slot に `r1` も保存します | context、site、index で hook を呼びます。`r0` から `r5` は読めないので戻しません |
-| call | 引数を持つ hook では key slot に引数の register を保存します | `r0` を保存し、context、site、引数、結果で hook を呼び、`r0` を戻します。分岐はありません |
+| call | 引数を持つ hook では key slot に引数の レジスタ を保存します | `r0` を保存し、context、site、引数、結果で hook を呼び、`r0` を戻します。分岐はありません |
 | entry | なし | entry の context spill の後に hook を呼び、`r1` を context slot から読み直します |
 
 context slot を初期化する命令は、site の `CtxSource` で決まります。
-register の場合は `*(u64 *)(r10 + ctx) = rN` で、stack slot の場合は `r0` を通してコピーします。
+レジスタ の場合は `*(u64 *)(r10 + ctx) = rN` で、stack slot の場合は `r0` を通してコピーします。
 callback の site では callback の先頭で entry の context slot を pointer 経由で読みます。
-引き渡しの場合は、関数の先頭で register を context slot に保存し、その関数を呼ぶ前に呼び出し元の context slot から register に読みます。
+引き渡しの場合は、関数の先頭で レジスタ を context slot に保存し、その関数を呼ぶ前に呼び出し元の context slot から レジスタ に読みます。
 
 raw の経路の `TransformLookupRaw` は、変換後の命令列に加えて、hook の型を足した BTF を返します。
 `rawBTFBuilder` は元の型の ID を保ち、`btf.MarshalExtInfos` が新しい func_info と line_info を作ります。
@@ -299,7 +299,7 @@ generic hook と dispatch hook の `info` は、次の bit を持ちます。
 | 48 から 63 | helper の結果の下位 16 bit です。符号付きで読むと error の値になります |
 
 lookup 時の dispatch hook は generic hook と同じく site、key、value、map を引数として受け取ります。
-失敗した tail call の後では、`key` は退避した index 用 register を指します。これは `u64` で、helper が使ったのは下位 32 bit です。`value` は NULL で、`map` は prog array です。
+失敗した tail call の後では、`key` は退避した index 用 レジスタ を指します。これは `u64` で、helper が使ったのは下位 32 bit です。`value` は NULL で、`map` は prog array です。
 entry の呼び出しでは、`info` が `DispatchEntrySite` で、pointer はすべて NULL です。
 
 `LookupHook` は hook ごとの plan で、`Kind`、`When`、`MapName`、`Sites` と、次の flag を持ちます。
@@ -483,7 +483,7 @@ helper の id、名前、結果の種類をまとめた表 `helperTable` は、[
 
 - id と名前は `include/uapi/linux/bpf.h` の `___BPF_FUNC_MAPPER` から取ります。
 - 結果の種類と引数の数は、すべての `struct bpf_func_proto` の初期化子から取り、`case BPF_FUNC_x: return &proto;` で id と結び付けます。
-- 結び付かない id と、prototype の宣言より多くの register を読む helper は、`overrides.txt` と `argoverrides.txt` で補います。
+- 結び付かない id と、prototype の宣言より多くの レジスタ を読む helper は、`overrides.txt` と `argoverrides.txt` で補います。
 
 表を kernel の tree と比べるには、次を実行します。
 
@@ -545,7 +545,7 @@ site は `R2 = *(u32 *)(R0 + Offset)` の load です。次の命令が `r1` を
 `r0` と `r2` をスタック下限より下の 2 つの slot に保存し、`r1` に site を入れて hook を呼び、2 つを戻します。
 呼び出し元は、`r1`、`r3`、`r4`、`r5` が site の後で読まれないことを保証する必要があります。
 生成する hook の本体は `w0 = w1`、`w0 ^= w2`、`exit` で、`bpf-ninja:hook` の tag を持ちません。
-`pkg/injectcheck` はこの形を P6 として検査します。
+`pkg/injectcheck` はこの形を [P6](injection-verification.md#挿入の形を名前で知る) として検査します。
 API の詳細は [ライブラリ API で u32 の値を観測する](../typed-injection.md) にあります。
 
 ## 拒否と制約を知る
