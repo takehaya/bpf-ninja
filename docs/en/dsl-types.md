@@ -129,6 +129,8 @@ field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusi
 | `ipv4.dst[0:8]` | `Int<8>` | The most significant octet of an IPv4 address (such as a Class A network number) |
 | `ipv6.traffic_class[0:6]` | `Int<6>` | The IPv6 DSCP. `traffic_class` starts at bit 4 of the header, so this reads header bits 4..10 |
 
+#### Support by result width
+
 What each result width supports (§9):
 
 | Range | cmp (`==`/`!=`) | arith binop / bitwise | non-aligned endpoints |
@@ -140,6 +142,8 @@ What each result width supports (§9):
 A slice of 64 bits or less that spans 9 bytes is assembled from a load of the first 8 bytes and a load of the 9th byte. A slice of a field that does not start on a byte boundary is read through a window covering its bit range in the header. For example, `traffic_class[0:6]` is bits 4..10, so it reads 2 bytes. An unsliced field whose bits span 9 bytes, such as a 64-bit field starting at bit 1, is read like the slice `[0:width]`.
 
 A `!=` chain uses OR and an `==` chain uses AND. When an endpoint crosses a 64-bit boundary, both ends must be byte-aligned; slices wider than 64 bits with sub-byte endpoints are out of scope.
+
+#### Type rule and semantics
 
 The type rule:
 
@@ -392,6 +396,8 @@ Precedence (binding strength in the concrete syntax):
 As in C, bitwise `&` belongs to the mul class, while `|` and `^` belong to the add class. `tcp.flags & 0x12 == 0x12` therefore parses as `(tcp.flags & 0x12) == 0x12`.
 
 Use this bitwise `&` to test flags. The parser accepts the bracket predicate `field has FLAG`, but the code generator does not support it and returns `ErrNotImplemented` (§8.8).
+
+#### Examples and edge cases
 
 Examples:
 

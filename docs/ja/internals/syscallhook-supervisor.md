@@ -1,7 +1,7 @@
 # pkg/syscallhook がロードを横取りする仕組みを追う
 
 このページは、`inject-run` の supervisor が loader の `BPF_PROG_LOAD` を止め、書き換えたプログラムを loader の代わりにロードするまでを、段階ごとに説明します。
-`pkg/syscallhook` を変更する開発者が、各段階のコードの場所と、失敗したときにどの経路へ進むかを調べるために使います。
+`pkg/syscallhook` を変更する開発者が各段階のコードの場所と、失敗したときにどの経路へ進むかを調べるために使います。
 利用者向けの操作は [inject-run でロード時に hook を追加する](../inject-run-guide.md) に、診断と失敗時の動作は [診断・検証・制約](../inject-operations.md) にあります。
 命令列の書き換えそのものは [pkg/inject がプログラムを書き換える手順](inject-pipeline-and-abi.md) で、書き換えの検査は [書き換えの検査の構造](injection-verification.md) で説明します。
 
@@ -49,16 +49,16 @@ target は `exec.Command` で `SysProcAttr.Ptrace` を付けて起動するの�
 
 1. `PTRACE_DETACH` に `SIGSTOP` を付けて切り離し、group stop で止まるのを待ちます。
 2. `PTRACE_SEIZE` で付け直し、`SIGCONT` を送ります。
-3. `SIGCONT` の signal 配送の停止まで target を進め、その signal を渡さずに再開します。途中で届いたほかの signal は、後で送り直します。
+3. `SIGCONT` の signal 配送の停止まで target を進め、その signal を渡さずに再開します。途中で届いたほかの signal は後で送り直します。
 
 付ける option は `PTRACE_O_TRACESYSGOOD`、`PTRACE_O_TRACECLONE`、`PTRACE_O_TRACEEXEC`、`PTRACE_O_EXITKILL` です。
 supervisor が死ぬと、`PTRACE_O_EXITKILL` によって kernel が target を kill します。
 target と追跡する子プロセスは、`procSet` が pidfd として保持します。
-中断時は、この pidfd で `SIGKILL` を送るので、pid が再利用された別のプロセスではなく、確実に同じプロセスを kill できます。
+中断時はこの pidfd で `SIGKILL` を送るので、pid が再利用された別のプロセスではなく確実に同じプロセスを kill できます。
 
 `tracing.loop` は、どの子プロセスに対しても `wait4` で停止を受け取り、`onStop` が停止の種類で処理を分けます。
 clone、fork、vfork、exec、seccomp の event と、syscall の停止を扱います。
-group stop は、停止を保つ `PTRACE_LISTEN` で再開し、syscall の入口と出口は `PTRACE_GET_SYSCALL_INFO` で見分けます。
+group stop は停止を保つ `PTRACE_LISTEN` で再開し、syscall の入口と出口は `PTRACE_GET_SYSCALL_INFO` で見分けます。
 wait の loop はどの子プロセスの status も受け取ってしまうので、自身が wait するほかの子プロセスを持つプロセスから `Run` を呼んではいけません。
 
 ## seccomp filter で `bpf()` だけを止める
@@ -67,7 +67,7 @@ wait の loop はどの子プロセスの status も受け取ってしまうの�
 ここでは、この方法と、すべての syscall で止める方法の違いを説明します。
 利用者から見た違いは [syscall での止め方を選ぶ](../inject-operations.md#syscall-での止め方を選ぶ) にあります。
 
-最初は、target のすべての syscall の入口と出口で止まります。
+最初は target のすべての syscall の入口と出口で止まります。
 target の最初の syscall の出口で、`installFilter` が target の中で `seccomp(2)` を発行し、`bpfStopFilter` を入れます。
 `execve`、`execveat`、`rt_sigreturn` は、`SYSCALL` 命令の直後に戻らないので、最初の syscall に数えません。
 filter は次の条件の呼び出しだけを `SECCOMP_RET_TRACE` で止め、ほかを通します。
@@ -82,29 +82,29 @@ filter を入れると、`PTRACE_O_TRACESECCOMP`、`PTRACE_O_TRACEFORK`、`PTRAC
 filter は子プロセスに引き継がれるので、子プロセスも追跡します。
 子プロセスの `bpf(2)` は書き換えずに通します。target が先に終了したときは、残りの子プロセスの終了を待ちます。
 
-`filterUnusable` は、次の場合に filter を使わず、すべての syscall で止め続けます。
+`filterUnusable` は次のいずれかに当たるとき filter を使わず、すべての syscall で止め続けます。
 
-- `/proc/PID/status` の `Seccomp` を読めないか、0 でない場合です。
-- target がネイティブの x86-64 プロセスでない場合です。
-- 最初の syscall の時点で、target の thread が 1 つでない場合です。
+- `/proc/PID/status` の `Seccomp` を読めない、または値が 0 でないとき
+- target がネイティブの x86-64 プロセスでないとき
+- 最初の syscall の時点で、target の thread が 1 つでないとき
 
-`seccomp(2)` が失敗したときも、すべての syscall で止める方式のままにします。
-`--stop-every-syscall` を付けたときは、filter を入れません。
+`seccomp(2)` が失敗したときもすべての syscall で止める方式のままにします。
+`--stop-every-syscall` を付けたときは filter を入れません。
 filter があるとき、`resume` は `PtraceCont` で再開し、出口の停止が要る `bpf(2)` だけを `PtraceSyscall` で再開します。
 出口の停止が要るのは、`BPF_BTF_LOAD` と、ルールに一致したが書き換えずに通すロードです。
-後者は、出口で kernel の結果を `refused` に記録します。
+後者は出口で kernel の結果を `refused` に記録します。
 
 ## tracee の中で syscall を発行する
 
-supervisor は、止まった thread の中から自分の syscall を発行します。
+supervisor は止まった thread の中から自分の syscall を発行します。
 この仕組みが `remote` です。
 試行ロード、BTF のロード、map の情報の照会、置き換えたロードは、すべてこの仕組みで tracee の中から発行します。
 fd の番号は tracee の中でしか意味を持たず、ロードは target の権限と制限の下で行う必要があるためです。
 
-- `beginRemote` は、停止した位置の 2 byte 前が x86-64 の `SYSCALL` 命令であることを確かめ、catch できる signal をすべて block します。入口の停止では、`orig_rax` を -1 にして元の syscall を飛ばし、出口の停止まで進めます。
+- `beginRemote` は、停止した位置の 2 byte 前が x86-64 の `SYSCALL` 命令であることを確かめ、catch できる signal をすべて block します。入口の停止では `orig_rax` を -1 にして元の syscall を飛ばし、出口の停止まで進めます。
 - `call` は、保存した register の `rip` を 2 戻し、syscall の番号と引数を入れて、入口と出口の停止まで進めます。実行可能な memory と target の stack には書き込みません。
 - `alloc` は、最初の呼び出しで tracee の中に 64 MiB の匿名 memory を `mmap` し、buffer をそこに書きます。
-- `bpf` と `info` は、その memory に attr を置いて `bpf(2)` を発行します。`info` は `BPF_OBJ_GET_INFO_BY_FD` です。
+- `bpf` と `info` はその memory に attr を置いて `bpf(2)` を発行します。`info` は `BPF_OBJ_GET_INFO_BY_FD` です。
 - `finish` は、memory を `munmap` し、戻り値を `rax` に入れて register を復元し、元の signal mask も戻します。
 
 ptrace の操作が途中で失敗すると、`remote.broken` に記録し、以後の呼び出しをすべて失敗させます。
@@ -138,7 +138,7 @@ attr は 4096 byte までです。
 `preloadDepths` は、元のプログラムをそのまま試行ロードし、関数ごとの stack の深さを読みます。
 
 1. `offloadAudit` は、device に offload するロードを除きます。offload するプログラムでは、host の verifier が stack の深さを報告しないためです。
-2. `programBTF` と `extractRaw` が、命令列、func_info、line_info、map の情報を tracee から読みます。
+2. `programBTF` と `extractRaw` が命令列、func_info、line_info、map の情報を tracee から読みます。
 3. indirect jump の `BPF_JA|BPF_X` があれば、試行ロードをせずに終わります。成功したロードは命令の表を恒久的に bind し、元のロードが失敗するようになるためです。
 4. attr を複製し、log を `BPF_LOG_STATS` の 64 KiB の buffer に向けて `BPF_PROG_LOAD` を発行します。
 5. `ParseStackDepths` が log の深さを読み、`loadedFunctions` が読み込まれた関数の順を func_info の照会で求めます。
@@ -173,7 +173,7 @@ probe は 1 回の実行で 1 回だけ動き、結果を以後のロードで�
 
 `rewriteLoad` は、panic をエラーに変える `guard` の中で次を行います。
 
-1. `listing` で map の呼び出しと call site を一覧にし、label と fingerprint を求めます。ルールの `sites` は、この一覧で `Drop` を作ります。一覧の fingerprint が、`sites` の項目をコピーした元の fingerprint と異なるロードには、hook を付けません。
+1. `listing` で map の呼び出しと call site を一覧にし、label と fingerprint を求めます。ルールの `sites` はこの一覧で `Drop` を作ります。一覧の fingerprint が `sites` の項目をコピーした元の fingerprint と異なるロードには hook を付けません。
 2. `supplyMapTypes` が、`map_btf` の ELF から BTF のない map の型を補います。変えるのは hook の metadata だけで、live の map は変えません。既に BTF を持つ live の map や、type、サイズ、flag が ELF と異なる map を拒否します。`CheckSuppliedMapTypes` を通して、data でない型と特殊な field を含む型も拒否します。
 3. ルールから `LookupRequestRaw` を作り、スタック下限、hook の形、`MissFirst` を入れます。
 4. `injectcheck.Label` で元の命令に label を付けます。
@@ -183,7 +183,7 @@ probe は 1 回の実行で 1 回だけ動き、結果を以後のロードで�
 8. 命令列を wire 形式に marshal します。
 
 `loadCheckPolicy` は、checker を適用できない書き換えの扱いを決めます。
-`callx` を含む書き換えは、既定では検査せずにロードし、`--fail-closed` では拒否します。
+`callx` を含む書き換えは既定では検査せずにロードし、`--fail-closed` では拒否します。
 `--validate-regions` では検証できないので、checker の拒否と同様に扱います。
 
 ### 置き換えた命令列を検査してロードする
@@ -230,7 +230,7 @@ miss を先にする配置で結果が変わる書き換えなら、`hitJumpLimi
 ### ロードを報告して再開する
 
 ロードが成功すると、`reportInjection` が `info` で program ID と tag を読み、`OnInject` を呼びます。
-`inject-run` の `OnInject` は、capture への通知、hooks ファイルの書き直しの順に動きます。
+`inject-run` の `OnInject` は capture への通知、hooks ファイルの書き直しの順に動きます。
 どちらも loader の thread を止めたまま実行し、終わった後で `finish` が thread を再開します。
 loader が新しい fd を受け取るのはこの後なので、loader がプログラムを attach したり実行したりする前に、capture は observer を attach できます。hooks ファイルにもそのプログラムが載っています。
 
@@ -277,9 +277,9 @@ fd を複製した BTF、引き継いだ BTF、外部から渡された BTF、�
 `--hooks-json` と `--lookups-json` のファイルは、`cmd/bpf-ninja` が書きます。
 ファイルの形式は [hooks ファイル](../inject-reference.md#hooks-file-を読む) と [lookups ファイル](../inject-reference.md#lookups-file-を読む) の節にあります。
 
-どちらのファイルも、target の起動前に空の一覧として作ります。
+どちらのファイルも target の起動前に空の一覧として作ります。
 書き込みは `writeJSONFile` で行い、同じディレクトリの一時ファイルに書き込んでから rename します。
-読む側は、いつでも完全な版を読めます。
+読む側はいつでも完全な版を読めます。
 一時ファイルは 0644 にするので、権限のない読み手も読めます。
 
 - hooks ファイルは [inject_run_json.go](../../../cmd/bpf-ninja/inject_run_json.go) の `hooksWriter` が書きます。`add` は成功したロードを、`refuse` は hook なしで終わったロードを追加し、そのたびに全体を書き直します。
@@ -291,7 +291,7 @@ fd を複製した BTF、引き継いだ BTF、外部から渡された BTF、�
 
 ## capture が attach するまでロードを止める
 
-`inject-run` は、成功したロードを capture に知らせ、capture が observer を attach するまで loader を止めます。
+`inject-run` は成功したロードを capture に知らせ、capture が observer を attach するまで loader を止めます。
 プロトコルは [internal/follow](../../../internal/follow/follow.go) にあります。
 capture 側の処理は [capture datapath](../capture-datapath.md#reload-後のプログラムへ-observer-を付ける) で説明します。
 
@@ -308,14 +308,14 @@ abstract ソケットは network namespace ごとに存在するので、別の 
 supervisor の設計に由来する制約をまとめます。
 利用者向けの一覧は [制約を確かめる](../inject-operations.md#制約を確かめる) にあります。
 
-- instrument する対象は、起動したプロセスとその thread だけです。子プロセスは追跡しますが、書き換えません。
-- 停止するのは、ロードを行う thread だけです。兄弟の thread は動き続けます。読み戻しと検査の後に buffer を変更する loader には対応しません。
+- instrument する対象は起動したプロセスとその thread だけです。子プロセスは追跡しますが、書き換えません。
+- 停止するのはロードを行う thread だけです。兄弟の thread は動き続けます。読み戻しと検査の後に buffer を変更する loader には対応しません。
 - x86-64 ネイティブの `bpf(2)` だけを扱います。compat と x32 の呼び出しは書き換えずに通します。
 - syscall の replay の途中で予期しない停止が起きると、supervisor は終了します。
 
 ## 関連する文書を読む
 
-- [pkg/inject がプログラムを書き換える手順](inject-pipeline-and-abi.md) は、手順 4 の変換を扱います。
-- [書き換えの検査の構造](injection-verification.md) は、手順 6 と 7 の検査を扱います。
-- [実装の案内](../architecture/README.md) は、inject-run 全体の構造を示します。
-- [診断・検証・制約](../inject-operations.md) は、stderr の診断と失敗時の動作を利用者側から扱います。
+- [pkg/inject がプログラムを書き換える手順](inject-pipeline-and-abi.md) は手順 4 の変換を扱います。
+- [書き換えの検査の構造](injection-verification.md) は手順 6 と 7 の検査を扱います。
+- [実装の案内](../architecture/README.md) は inject-run 全体の構造を示します。
+- [診断・検証・制約](../inject-operations.md) は stderr の診断と失敗時の動作を利用者側から扱います。

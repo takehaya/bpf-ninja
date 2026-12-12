@@ -1,6 +1,6 @@
 # Kunai DSL の形式仕様を読む
 
-このページは、Kunai DSL の言語仕様の Part II です。
+このページは Kunai DSL の言語仕様の Part II です。
 型、リテラル、演算、値域チェック、型エラーの一覧、実装範囲を定める Part I は [`dsl-types.md`](./dsl-types.md) にあります。
 節番号は 2 つの文書で通しになっているので、本文の §1 から §10 は `dsl-types.md` の節を指します。
 
@@ -12,13 +12,13 @@
 14. [p4lite parser machine の意味論](#14-p4lite-parser-machine-の意味論)
 15. [実装との対応 (Soundness sketch)](#15-実装との対応-soundness-sketch)
 
-Part I は、どこに何のチェックを入れるかという、実装者向けの実用仕様です。Part II は言語仕様としての形式定義であり、抽象構文・型付け規則・操作的意味論を judgment 形式で書き下します。verifier を通過すれば spec 通りに動く、という codegen の正当性を lemma として証明する際の土台になります。
+Part I はどこに何のチェックを入れるかという実装者向けの実用仕様です。Part II は言語仕様としての形式定義であり、抽象構文・型付け規則・操作的意味論を judgment 形式で書き下します。verifier を通過すれば spec 通りに動く、という codegen の正当性を lemma として証明する際の基礎になります。
 
-実装が Part II と乖離した場合は、コードか Part II のどちらかが間違っています。両者の対応は、Part I の §9（codegen の対応範囲）と §15 にまとめています。
+実装が Part II と乖離した場合は、コードか Part II のどちらかが間違っています。両者の対応は Part I の §9（codegen の対応範囲）と §15 にまとめています。
 
 ## 11. 抽象構文
 
-`dsl-grammar.md` は、parser が受理する EBNF、すなわち具象構文を扱います。本節では、AST node の inductive な定義である抽象構文を示します。具象から抽象への対応は parser (`pkg/kunai/parser/`) の責務です。
+`dsl-grammar.md` は parser が受理する EBNF、すなわち具象構文を扱います。本節では AST node の inductive な定義である抽象構文を示します。具象から抽象への対応は parser (`pkg/kunai/parser/`) の責務です。
 
 ### 11.1 表記
 
@@ -290,7 +290,7 @@ alt(L̄) は chain の先頭ではない
 #### host によって規則が変わる
 
 tc / cgroup-skb / netfilter のように、kernel が外側の VLAN tag を skb metadata に移す host では、`vlanInMetadata` を真にします。
-この host では、外側の tag の位置にある `vlan` / `qinq` layer を省略可能にしなければなりません。
+この host では外側の tag の位置にある `vlan` / `qinq` layer を省略可能にしなければなりません。
 外側の tag の位置とは、chain の root が `eth` であり、root からその layer までの間に tag しかない位置です。
 tag は `vlan` と `qinq` を指し、tag だけの alternation も含みます。
 この判定は chain の protocol 名だけを見ます。
@@ -412,7 +412,7 @@ L̄ = L_1 · … · L_k
 
 `parent_dispatch(p, σ, P)` は、まず直前の header が p 自身で、その header が p の終端の印 (`<SELF>_CHAIN_END_<FIELD>`、MPLS の s-bit = 1) を持つなら miss です。
 この判定は const の種類より先に行います。
-それ以外の場合は、D-017 に従い次の規則で判定します。
+それ以外の場合は D-017 に従い次の規則で判定します。
 
 - 親 layer の dispatch const が Field なら、親の該当 field の値で判定します。
 - 親 layer の dispatch const が NO_CHECK なら、常に ok です。
@@ -566,7 +566,7 @@ slice の key は 64 bit 以下か、Int<128> の field 全体を指す `[0:128]
 仮定と範囲は定理の docstring にあります。
 
 D-027 / D-031 のとおり、抽出されなかった aux や範囲外の要素は predicate を false にします。
-読み出しは、D-032 のとおり write-back 後の値を参照します。
+読み出しは D-032 のとおり write-back 後の値を参照します。
 index なしの iterator 形と動的 index は bracket では ill-typed なので、`where` を使います。
 
 ### 13.8 Where 式
@@ -744,7 +744,7 @@ eval-key(k, α) =
 
 ### 14.4 layer 全体で aux を抽出する
 
-`[E-Layer-Proto-1]` における `aux-extract(p, π, P, α)` は、`start → accept` (または `reject`) までの transitive closure として次のように定義されます。
+`[E-Layer-Proto-1]` における `aux-extract(p, π, P, α)` は `start → accept` (または `reject`) までの transitive closure として次のように定義されます。
 
 ```
 aux-extract(p, π, P, α) = ⟨α', true⟩   if ⟨start, 0, α⟩ →* ⟨accept, π_final, α'⟩       (proto bytes 内 relative)
@@ -782,6 +782,8 @@ bundled の `.p4` は §14.2 の規則に無い構文を使います。`spec/lea
 
 where 側では、D-027 / D-031 のとおり、抽出されなかった option や範囲外の stack index を含む atom は false です。`any`/`all` は抽出した要素数を範囲とし、owner-bound stack の要素数は owner の length byte から決めます。
 
+#### 壊れた option 領域を扱う
+
 壊れた option 領域の扱いは D-029 で決めています。kind 不明、長さ 0、領域の末尾をまたぐ option などで walk が失敗しても、packet は reject されません。その layer は option を持たないものとして扱われ、option を読む atom は抽出されなかった option と同じく false になります。たとえば `not (tcp.options.MSS.value == 1460)` は true です。途中までに見つかった option も含めて、すべてないものとして扱われます。verdict はその atom が読むものだけで決まり、filter の他の場所で option を参照しているかどうかには依存しません。
 
 Go 実装では、option を参照しない filter で walk 自体を省き、宣言長だけ進みます。
@@ -793,6 +795,8 @@ header が長さを宣言する領域、つまり counter で区切られた wal
 bundled vocab では ipv4 / tcp / geneve が該当します。
 srv6 は `fail` を宣言しているので、segment list が壊れていれば reject します。
 
+#### options.valid で検査する
+
 壊れた領域そのものは Bool 型の `<layer>.options.valid` で読めます。
 これはこの扱いになる layer だけに書け、それ以外では型エラーになります。
 layer がなければ false です。
@@ -801,7 +805,7 @@ layer がなければ false です。
 
 bracket predicate としても `tcp[options.valid]` と書けます。
 他の predicate と同じく、layer が dispatch された後に false なら reject し、`?` の layer でも D-001 のとおり skip にはなりません。
-`ipv4[options.valid]{1,2}` のように繰り返す layer では、instance ごとに評価されます。
+`ipv4[options.valid]{1,2}` のように繰り返す layer では instance ごとに評価されます。
 
 同じ layer の option の等値比較を 2 つ以上 `and` で並べた式 (accumulator 経路) にも組み合わせられます。
 同じ layer の flag は mask check と一緒に、別の layer の flag は mask check の後で確かめます。
@@ -828,7 +832,7 @@ Compile が成功した filter F は任意の packet P に対して spec の意�
        ⇒ run(insns, P) ↓ reject                  iff  ⟨F, P⟩ ⇓ reject
 ```
 
-ここで `run(insns, P)` は、kernel BPF verifier に通った `insns` を XDP として実行した結果です。
+ここで `run(insns, P)` は kernel BPF verifier に通った `insns` を XDP として実行した結果です。
 
 このうち実装が保証する範囲は次のとおりです。
 
@@ -836,7 +840,7 @@ Compile が成功した filter F は任意の packet P に対して spec の意�
 2. Codegen soundness (BPF instructions) は、well-typed IR ⇒ 等価な命令列、という保証で、実装は `codegen/` 配下のテーブル駆動 emit です。§9 のとおり、型は OK でも codegen が命令を生成しない形 (65〜127 bit の slice を使う算術など) は `ErrNotImplemented` になります。Int<128> の乗算、除算、剰余は型エラーです。Soundness は emit に成功した命令列について成立します。
 3. Verifier 通過性は、emit された命令列が kernel BPF verifier に通る、という性質です。形式的保証はありませんが、`internal/program/load_dsl_test.go` を `.github/workflows/bpf_load_test.yaml` の kernel matrix で実行する回帰 test で経験的に検証しています。
 
-lemma-style の完全な証明はありません。本書の主目的は、証明できる土台を spec として固定することです。
+lemma-style の完全な証明はありません。本書の主目的は証明の基礎を spec として固定することです。
 
 ### 15.3 Proof sketch (各 sub-claim の方針)
 
@@ -883,7 +887,7 @@ codegen は IR ノードを `asm.Instructions` に展開します。サブクレ
 - chain step simulation では、`[E-Layer-Proto-1]` の `π' = π + total_bytes` ⟺ 出力される `add R4, |hdr|` (`R4` がカーソル) が対応します。
 
 これら全部を機械的に証明したい場合は、BPF 命令を非解釈関数でエンコードする SMT を使う手があります。
-しかし本プロジェクトでは、verifier 通過と dsltest によるパケットテストという経験的検証に依存します。
+しかし本プロジェクトでは verifier 通過と dsltest によるパケットテストという経験的検証に依存します。
 
 #### Verifier acceptance (帰納的構造)
 
@@ -891,7 +895,7 @@ BPF verifier の通過性はカーネルに委ねられますが、kunai は次�
 
 1. スタック使用量は KunaiStackTop 以下に収めます。これは `pkg/kunai/codegen/codegen.go` のパッケージドキュメントで固定しています。
 2. ループ上限について、静的アンロールは定数で、`bpf_loop` には引数の上限を定数として渡します。
-3. ポインタ演算については、`R0 ≤ R4 ≤ R1` を各ステップで維持します。チェーンの出力が境界チェックを入れます。
+3. ポインタ演算については `R0 ≤ R4 ≤ R1` を各ステップで維持します。チェーンの出力が境界チェックを入れます。
 4. レジスタの寿命については、caller-saved (R1-R5) の保持は該当ブロック内のみです。
 
 これらを保ちつつ insns 列が verifier に通れば、insns が実行できるという operational soundness の前提条件は満たされます。

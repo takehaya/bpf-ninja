@@ -1,6 +1,6 @@
 # P4 で新しいプロトコルを追加する
 
-`pkg/kunai/protocols/*.p4` に、P4-16 の厳密なサブセットである p4lite でプロトコル定義を 1 ファイル追加すると、DSL のレイヤ名として使えるようになります。本書は、`pkg/kunai/vocab/loader.go` と `pkg/kunai/vocab/parser_machine.go` の実装に基づいたハンズオンガイドです。ファイルの書き方、const / parser block / annotation の全規約、loader や resolver、codegen が reject するもの、テスト手順までをまとめます。
+`pkg/kunai/protocols/*.p4` に、P4-16 の厳密なサブセットである p4lite でプロトコル定義を 1 ファイル追加すると、DSL のレイヤ名として使えるようになります。本書は `pkg/kunai/vocab/loader.go` と `pkg/kunai/vocab/parser_machine.go` の実装に基づいたハンズオンガイドです。ファイルの書き方、const / parser block / annotation の全規約、loader や resolver、codegen が reject するもの、テスト手順までをまとめます。
 
 loader がこの形式をどう読むかは [vocab loader と試験の仕組み](./internals/kunai-vocab-and-testing.md) を参照してください。可変長構造 8 機構を codegen がどう扱うかは [`dsl-internals.md` §6](./dsl-internals.md#6-可変長の層を-walk-する) で説明しています。p4lite の形式的な EBNF は [`dsl-grammar.md`](./dsl-grammar.md) にあります。
 
@@ -96,7 +96,7 @@ header mpls_h {
 - 全フィールドのビット数の合計は 8 の倍数、つまりバイト境界に整列していなければなりません。primary header だけでなく、extract やスタック要素になる補助 header も同様です。
 - `mpls[label==100]` や `where ipv4.ttl < 5` のような DSL の predicate は、ここで宣言したフィールド名をそのまま使います。`bit<20> label` のような sub-byte フィールドのマスクとシフトは codegen が処理するため、wire layout どおりに素直に書いてください。
 
-補助 header の用途は、GTP の `gtp_opt_h` のような単発 aux、IPv6 の `ipv6_ext_h` や SRv6 の `srv6_seg_h` のようなスタック要素、TCP の `tcp_opt_mss_h` のような TLV option の 3 種類です。それぞれの形の使い方は §7 で説明します。
+補助 header の用途は GTP の `gtp_opt_h` のような単発 aux、IPv6 の `ipv6_ext_h` や SRv6 の `srv6_seg_h` のようなスタック要素、TCP の `tcp_opt_mss_h` のような TLV option の 3 種類です。それぞれの形の使い方は §7 で説明します。
 
 ## 5. Const 宣言の名前で意味を決める
 
@@ -121,12 +121,12 @@ loader はこの規約を強制します。実在する親への Field / NO_CHEC
 
 1 つの子が 1 つの親に宣言できる Field dispatch は 1 つだけです。同じ field の別の値は `_ALT_<NAME>` に書きます。
 
-別の子が同じ親の同じ field に同じ値を宣言すると、ロードエラーになります。その値のパケットは両方の子に match するため、alternation や optional layer では先に書いた子だけが採用され、後ろの子は黙って隠れてしまうからです。値は `_ALT_` の値も含め、宣言した幅に関係なく比較します。親自身への self edge も比較の対象になりますが、値を持たない NO_CHECK の dispatch は対象になりません。同じ値で区別したい 2 つの protocol は、1 つの protocol にまとめて predicate で見分けます。
+別の子が同じ親の同じ field に同じ値を宣言すると、ロードエラーになります。その値のパケットは両方の子に match するため、alternation や optional layer では先に書いた子だけが採用され、後ろの子は気づかないうちに隠れてしまうからです。値は `_ALT_` の値も含め、宣言した幅に関係なく比較します。親自身への self edge も比較の対象になりますが、値を持たない NO_CHECK の dispatch は対象になりません。同じ値で区別したい 2 つの protocol は 1 つの protocol にまとめて predicate で見分けます。
 
 次の family は撤廃済みで、宣言すると loader がエラーで reject します。
 
-- `*_SANITY_*` family は、parser block の自己検証 `transition select(<field>) { ...; default: reject; }` に置き換えます (§6.2)。
-- `<SELF>_HDRLEN_*` family は、parser block の `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` に置き換えます (§7.1)。
+- `*_SANITY_*` family は parser block の自己検証 `transition select(<field>) { ...; default: reject; }` に置き換えます (§6.2)。
+- `<SELF>_HDRLEN_*` family は parser block の `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` に置き換えます (§7.1)。
 
 ### 5.1 Field dispatch
 
@@ -216,12 +216,12 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 
 | statement | 意味 | 制約 |
 |---|---|---|
-| `pkt.extract(<out>)` | aux や primary を取り込み、R4 を進めます。 | 対象の header は byte-aligned である必要があります。同じ aux を複数の state で extract することはできません。 |
+| `pkt.extract(<out>)` | aux や primary を取り込み、R4 を進めます。 | 対象の header は byte-aligned である必要があります。同じ aux を複数の state で extract できません。 |
 | `pkt.extract(<stack>.next)` | スタックに 1 要素を push します。 | push は 1 つの state につき 1 回までです。 |
 | `pkt.advance(...)` | byte 単位でスキップします。テンプレートは §7.1 の 3 種です。 | primary フィールドで駆動する advance は extract と同じ state に置けないため、専用の state に分けます。aux 駆動、lookahead、literal の advance は同じ state に置けます。 |
 | `pc.set(...)` / `pc.decrement(...)` | ParserCounter の操作 (§7.8) | set の対象にできるフィールドは primary の中に限ります。 |
 
-1 つの state の中では、`extract`、counter 操作、`advance` の順に書くのが基本です。
+1 つの state の中では `extract`、counter 操作、`advance` の順に書くのが基本です。
 
 - 定数の `decrement` は順序に依存しないので、`advance` の後にも書けます。
 - `lookahead` や header のフィールドを読む counter 操作は、cursor が動く前に評価されます。この扱いは inline の state でも loop の callback でも変わりません。
@@ -317,7 +317,7 @@ parser IPv6Parser(packet_in pkt, out ipv6_h hdr, out ipv6_ext_h[8] exts) {
 
 ### 7.4 SRv6 型の element-driven stack walk
 
-SRv6 の segment list は、ParserCounter をセグメント数で seed し、1 要素ずつ push する element-driven walk で表現します。bundled srv6.p4 は `@kunai_layout` / `@kunai_stack_count` / `@kunai_variable_tail` を一切使いません。要素数も next-header 位置も、この walk の形から loader と codegen が導出します。
+SRv6 の segment list は ParserCounter をセグメント数で seed し、1 要素ずつ push する element-driven walk で表現します。bundled srv6.p4 は `@kunai_layout` / `@kunai_stack_count` / `@kunai_variable_tail` を一切使いません。要素数も next-header 位置もこの walk の形から loader と codegen が導出します。
 
 ```p4
 parser SRv6Parser(packet_in pkt,
@@ -372,10 +372,10 @@ state parse_opt {
 
 loader の `computeAuxLayouts` と `computeAuxGating` が認識する gating は、MVP では次の 2 形だけです。
 
-1. default→aux 形は、上記 GTP のように明示 case がちょうど 1 個でその値がすべて 0 になり、default が aux state を指す形です。
-2. explicit 形は、aux state を指す唯一の明示 case があり、鍵が 1 本で具体値である形です。
+1. default→aux 形は上記 GTP のように明示 case がちょうど 1 個でその値がすべて 0 になり、default が aux state を指す形です。
+2. explicit 形は aux state を指す唯一の明示 case があり、鍵が 1 本で具体値である形です。
 
-gating の鍵は primary header のフィールドで、全鍵が同一 byte 内に収まる必要があります。これ以外の形は、常に存在する aux として黙って通さず、error にします。
+gating の鍵は primary header のフィールドで、全鍵が同一 byte 内に収まる必要があります。これ以外の形は常に存在する aux としてそのまま通さず、error にします。
 
 ### 7.6 GRE 型の flag-triggered optional
 
@@ -396,7 +396,7 @@ const bit<8> GRE_OPT_LEN_K             = 4;
 kind byte で dispatch する TLV 列です。形状の要件は `IsMultiStateLoopEntry` が定義しており、次のとおりです。
 
 - `parse_options` のような entry state は本体が空で、`transition select` だけを持ちます。
-- select の鍵は、`pkt.lookahead<bit<N>>()` 単独、`<counter>.is_zero()` 単独、その 2 本のタプルのいずれかです。N は 8、16、24 のいずれかです。
+- select の鍵は `pkt.lookahead<bit<N>>()` 単独、`<counter>.is_zero()` 単独、その 2 本のタプルのいずれかです。N は 8、16、24 のいずれかです。
 - 各 case の遷移先は accept / reject か、entry に戻る sibling state です。sibling は直接戻るほかに、extract したヘッダのフィールドを `select` で検証し、正常なら entry、不正なら `default: reject;` に遷移できます。
 
 sibling の書き方には次の 3 パターンがあります。以下は `tcp.p4` からの抜粋で、`pc` は TCP options の残り byte 数を管理する ParserCounter です (§7.8)。`pkt.extract(mss)` は宣言されたヘッダ長の 4 byte を読み進めますが、パケット中の `mss.length` が 4 であることまでは保証しないため、続く `select` で検証します。
@@ -490,11 +490,11 @@ annotation はすべて structured 形式 `@name[k=v, ...]` で書きます。�
 
 `@kunai_dispatch_require` は `vocab/loader.go` の `dispatchRequiredMask` で定義しています。`field` は byte-aligned で 32 bit 以下、`mask` は field の幅に収める必要があります。loader は 24 bit の field も受け付けますが、codegen が読める幅は 8、16、32 bit のため、その dispatch を使う式は `ErrNotImplemented` で失敗します。`_ALT_` の const、NO_CHECK、無印の const に書くと loader エラーになります。
 
-使用例は、`variable_tail` と `writeback` を使う ipv6.p4 にあります。`@kunai_dispatch_require` の使用例は erspan.p4 にあります。GRE の `flags` に `mask=0x1000` (sequence-number bit) を要求し、同じ protocol type 0x88BE を使う type I を除外しています。`@kunai_layout` / `@kunai_stack_count` は現在 bundled vocab に使用者はいませんが、loader は両方の annotation を引き続き解釈します。
+使用例は `variable_tail` と `writeback` を使う ipv6.p4 にあります。`@kunai_dispatch_require` の使用例は erspan.p4 にあります。GRE の `flags` に `mask=0x1000` (sequence-number bit) を要求し、同じ protocol type 0x88BE を使う type I を除外しています。`@kunai_layout` / `@kunai_stack_count` は現在 bundled vocab に使用者はいませんが、loader は両方の annotation を引き続き解釈します。
 
 ## 9. loader と codegen が reject するものを知る
 
-vocab を書いたら、`go test ./pkg/kunai/vocab/...` が最初の関門です。典型的なエラーとその対処を早見表として示します。まずは `vocab/loader.go` の loader が出すエラーです。
+vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認します。典型的なエラーとその対処を早見表として示します。まずは `vocab/loader.go` の loader が出すエラーです。
 
 | エラーの要旨 | 原因と対処 |
 |---|---|
@@ -645,4 +645,4 @@ make p4c-check                                          # P4-16 互換
 - [vocab loader と試験の仕組み](./internals/kunai-vocab-and-testing.md) では、loader の処理順、const の分類、p4lite と P4-16 の違い、`make p4c-check` を説明しています。
 - [`dsl-internals.md` §6](./dsl-internals.md#6-可変長の層を-walk-する) では、可変長 8 機構が codegen 上でどう扱われるかを説明しています。
 - [`dsl-grammar.md`](./dsl-grammar.md) では、filter 式と p4lite の formal EBNF を定義しています。
-- [`dsl-usage.md`](./dsl-usage.md) は、対応プロトコル一覧を含むユーザー向けの CLI ガイドです。
+- [`dsl-usage.md`](./dsl-usage.md) は対応プロトコル一覧を含むユーザー向けの CLI ガイドです。

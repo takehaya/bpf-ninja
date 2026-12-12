@@ -30,10 +30,10 @@ eth/ipv4/tcp where tcp.options.MSS.value == 1460                        # TCP op
 
 すると次の値が返ります。
 
-- main eBPF 命令列は、`R2` に accept なら `1`、reject なら `0` を書き込みます。
-- bpf2bpf callback subprogram は、`bpf_loop` に変換される処理で内部的に使われます。対象は、固定長 layer に付けた `+`/`*`/`{n,m>4}` の quantifier、parser machine の self-loop、`staticAuxCap` を超える `any`/`all` の walk で、無ければ空です。
-- `CaptureInfo` は、各パケットのうち何バイトを perf-buffer / ring-buffer 出力に渡すべきかを示します。
-- `Extractions` と `Warnings` は、それぞれ `field in @set` 述語のためにフィルタが stack slot へ書き出したフィールドの一覧と、非致命的なコンパイル時の注意です。
+- main eBPF 命令列は `R2` に accept なら `1`、reject なら `0` を書き込みます。
+- bpf2bpf callback subprogram は `bpf_loop` に変換される処理で内部的に使われます。対象は固定長 layer に付けた `+`/`*`/`{n,m>4}` の quantifier、parser machine の self-loop、`staticAuxCap` を超える `any`/`all` の walk で、無ければ空です。
+- `CaptureInfo` は各パケットのうち何バイトを perf-buffer / ring-buffer 出力に渡すべきかを示します。
+- `Extractions` と `Warnings` はそれぞれ `field in @set` 述語のためにフィルタが stack slot へ書き出したフィールドの一覧と、非致命的なコンパイル時の注意です。
 
 出力は target-agnostic です。2 つのレジスタで挟まれた連続パケットウィンドウと、少数のワーキングレジスタだけを仮定します。呼び出し側はパケットポインタのロードや scratch buffer へのコピーといったホスト固有の prologue で出力をラップします。正確な ABI は [`codegen/codegen.go`](./codegen/codegen.go) のパッケージ doc を参照してください。
 
@@ -103,8 +103,8 @@ CI は `vimto` で 6.1 / 6.6 / 6.12 / 6.15 / 6.18 / 7.0 / 7.1 / 7.2 / 7.3-rc4 �
 quantifier も parser machine の self-loop も含まない chain なら、さらに古い kernel でも動きます。
 
 正式な EBNF は [`docs/ja/dsl-grammar.md`](https://github.com/takehaya/bpf-ninja/blob/main/docs/ja/dsl-grammar.md) にあります。
-コード側のエントリポイントは、compile pipeline と ABI を記述した `pkg/kunai/codegen/codegen.go` と、P4-16 strict subset パーサの `pkg/kunai/vocab/p4lite/` です。
-可変長ヘッダ codegen は、レビューしやすさのため `pkg/kunai/codegen/` の `parser_state.go`、`parser_trail.go`、`parser_select.go`、`parser_loop.go` の 4 ファイルに分けています。
+コード側のエントリポイントは compile pipeline と ABI を記述した `pkg/kunai/codegen/codegen.go` と、P4-16 strict subset パーサの `pkg/kunai/vocab/p4lite/` です。
+可変長ヘッダ codegen はレビューしやすさのため `pkg/kunai/codegen/` の `parser_state.go`、`parser_trail.go`、`parser_select.go`、`parser_loop.go` の 4 ファイルに分けています。
 
 ## API
 
@@ -171,6 +171,8 @@ type CaptureInfo struct {
 }
 ```
 
+### CaptureInfo のフィールド
+
 `MaxCapLen` は、ホストが ringbuf に確保しパケットからコピーすべき payload バイト数です。
 非ゼロの値は明示的な `capture` 節に由来します。
 たとえば `eth/ipv4/tcp` では `capture headers` が 54 B、`capture headers+64` が 118 B、`capture absolute 96` が 96 B です。
@@ -191,6 +193,8 @@ quantifier の付いた layer、実行時に位置が決まる layer、parser ma
 `FilterMinPrefix` は `MaxCapLen` とは独立しています。
 scratch 読み取りの最適化は、ユーザーが `capture headers` で ringbuf 側の最適化にオプトインしたかどうかに関わらず常に有効になります。
 
+### ホスト別の Capabilities
+
 ホストは `Capabilities` 値を構築して、kunai をそれぞれの BPF attach point に接続します。kunai コアはホスト固有の helper を持たず、標準のアダプタは [`host/`](./host/) 以下のサブパッケージにあります。現在は `host/xdp`、`host/tc`、`host/cgroupskb`、`host/netfilter` の 4 つです。XDP fexit の場合は次のように書きます。
 
 ```go
@@ -203,6 +207,8 @@ out, err := kunai.Compile(expr, caps)
 tc の attach point では、kernel が外側の VLAN tag をすでに skb metadata に移しています。`tc.EntryCapabilities` / `tc.FexitCapabilities` は `HostLayout.VlanInMetadata` を宣言するため、filter は kernel が持つ byte 列を読み、外側の `vlan` / `qinq` を必須とした layer は `ErrVlanInMetadata` になります。filter に渡す byte 列の MAC アドレスの直後へ tag を戻すホストは、代わりに `tc.WireEntryCapabilities` / `tc.WireFexitCapabilities` を使います。このときコンパイル結果の `Output.WireFrame` が真になり、ホストに tag を戻すよう伝えます。bpf-ninja では `--tc-vlan-reinsert` がこれにあたります。
 
 userspace の `BPF_PROG_TEST_RUN` や独自 tracing のような他のホストは、`host/xdp/` と並ぶ形で `host/<name>/` パッケージを追加し、独自の `ActionFetcher` と symbol map を提供します。`Capabilities` / `ActionFetcher` の規約は [`codegen/caps.go`](./codegen/caps.go) を、ホストがラップすべき runFilter ABI は [`codegen/codegen.go`](./codegen/codegen.go) のパッケージ doc を参照してください。
+
+### エラー型
 
 エラーは各フェーズからそのまま返ります。`errors.As` / `errors.Is` で識別します。
 
@@ -227,8 +233,8 @@ vocabulary のパース結果は、`pkg/kunai/dslvocab/` の `dslvocab.Bundled()
 
 public API は次の範囲です。
 
-- `kunai` の関数は、`kunai.Compile` とカスタム vocab 用の `kunai.CompileWithVocab` です。さらに bpf-ninja の `--dsl-help` が使う `kunai.SyntaxHelp`、`kunai.ExamplesHelp`、`kunai.WriteProtocolCatalogue`、`kunai.WriteProtocolHelp` を含みます。
-- `codegen` の型は、`codegen.Capabilities` とその構成要素 (`LexCaps`、`LangCaps`、`HostLayout`、`SetSlotResolver`)、`codegen.ActionFetcher` です。加えて `codegen.Output`、`CaptureInfo`、`ExtractSlot`、`codegen.MainFilterFuncBTF`、`codegen.PositionedError` を含みます。
+- `kunai` の関数は `kunai.Compile` とカスタム vocab 用の `kunai.CompileWithVocab` です。さらに bpf-ninja の `--dsl-help` が使う `kunai.SyntaxHelp`、`kunai.ExamplesHelp`、`kunai.WriteProtocolCatalogue`、`kunai.WriteProtocolHelp` を含みます。
+- `codegen` の型は `codegen.Capabilities` とその構成要素 (`LexCaps`、`LangCaps`、`HostLayout`、`SetSlotResolver`)、`codegen.ActionFetcher` です。加えて `codegen.Output`、`CaptureInfo`、`ExtractSlot`、`codegen.MainFilterFuncBTF`、`codegen.PositionedError` を含みます。
 - `host/xdp`、`host/tc`、`host/cgroupskb`、`host/netfilter` の各 adapter パッケージと、上述のエラー型も public API です。
 
 安定性の扱いは次のとおりです。

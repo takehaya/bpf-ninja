@@ -154,7 +154,7 @@ sudo bpf-ninja -i veth0 --mode exit -c 0 \
 C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりです。
 
 1. Capture `headers+N` は bpf-ninja の既定の capture 長 `DefaultCapLen` (1500) より小さい場合に、ringbuf の予約量とそこへのコピー量を抑えられる利点があります。逆はありません。
-2. Layered chain (`mpls+`、`vlan*`) では bpf_loop helper の呼び出しが 1 回追加されます。イテレーションあたりの callback は line-rate ベンチでは効きにくいですが、イテレーション数 × callback 命令数で線形に効きます。
+2. Layered chain (`mpls+`、`vlan*`) では bpf_loop helper の呼び出しが 1 回追加されます。イテレーションあたりの callback は line-rate ベンチでは目立ちにくいですが、イテレーション数 × callback 命令数に比例して負荷が増えます。
 3. `where` 算術では `ipv4.total_length > 100` のような算術比較は LDX + BSwap + 比較で済むので、cbpfc とほぼ同等です。
 4. alternation `(a|b)` は各 alt の dispatch を順に試すため、1 alt あたり線形のコストになります。`(a|b|c|d)` では最悪の場合 4 倍ですが、altCountCap=4 なので有界です。
 

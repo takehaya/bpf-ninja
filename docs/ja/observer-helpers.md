@@ -1,6 +1,6 @@
 # 生成する observer が呼べる helper を知る
 
-bpf-ninja は、capture と `--arg-echo` のために fentry と fexit のプログラムを生成します。
+bpf-ninja は capture と `--arg-echo` のために fentry と fexit のプログラムを生成します。
 ロードの前に、[observer_helpers.go](../../internal/program/observer_helpers.go) の `checkObserverHelpers` が、命令列に含まれる BPF-to-BPF 以外のすべての呼び出しを、許可した helper の一覧と照合します。
 このページでは、許可した helper の一覧、この検査が防ぐことと防がないこと、生成する側で新しい helper が必要になったときに変更する箇所を説明します。
 
@@ -9,7 +9,7 @@ bpf-ninja は、capture と `--arg-echo` のために fentry と fexit のプロ
 検査は、`tryAttachTracingProbe` が tracing のプログラムをロードする前に行います。
 bpf-ninja が attach する tracing のプログラムはすべてここを通ります。
 
-- `--mode entry` と `--mode exit` の capture のプログラムです。gated capture、記録、[reload 後のプログラム](inject-hook-capture.md#reload-後のプログラムを追う) に capture が付ける observer も含みます
+- `--mode entry` と `--mode exit` の capture のプログラムと、gated capture、記録、[reload 後のプログラム](inject-hook-capture.md#reload-後のプログラムを追う) に capture が付ける observer
 - `--arg-echo` のプログラム
 
 生成したコールバックの subprogram も同じ命令列の一部であるため、検査の対象になります。

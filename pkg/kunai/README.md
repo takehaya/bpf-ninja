@@ -170,6 +170,8 @@ type CaptureInfo struct {
 }
 ```
 
+### CaptureInfo fields
+
 `MaxCapLen` is the number of payload bytes the host should reserve in the ringbuf and copy from the packet.
 A non-zero value comes from an explicit `capture` clause; for `eth/ipv4/tcp`, `capture headers` gives 54 B, `capture headers+64` gives 118 B, and `capture absolute 96` gives 96 B.
 
@@ -188,6 +190,8 @@ It does so when a layer is quantified, when a layer's offset is known only at ru
 The bundled `ipv4`, `ipv6`, and `tcp` have parser machines, so `eth/ipv4/tcp where tcp.dport == 443` gives 0.
 `FilterMinPrefix` is independent of `MaxCapLen`: the scratch-read optimisation always applies, whether or not the user opted into the ringbuf-reservation optimisation via `capture headers`.
 
+### Host capabilities
+
 The host wires kunai to its BPF attach point by constructing a `Capabilities` value. The kunai core ships no host-specific helpers; canonical adapters live under [`host/`](./host/): `host/xdp`, `host/tc`, `host/cgroupskb`, and `host/netfilter`. For an XDP fexit attach point:
 
 ```go
@@ -204,6 +208,8 @@ A host that puts the tag back after the MAC addresses, as on the wire, uses `tc.
 The compiled `Output.WireFrame` then tells the host to do so, as bpf-ninja does with `--tc-vlan-reinsert`.
 
 Other hosts (userspace `BPF_PROG_TEST_RUN`, custom tracing) supply their own `ActionFetcher` and symbolic-name map by adding a `host/<name>/` package alongside `host/xdp/`. See [`codegen/caps.go`](./codegen/caps.go) for the `Capabilities` / `ActionFetcher` contract and the [`codegen/codegen.go`](./codegen/codegen.go) package doc for the runFilter ABI the host wraps.
+
+### Error types
 
 Each phase returns its errors as-is. Recognise them with `errors.As`/`errors.Is`:
 

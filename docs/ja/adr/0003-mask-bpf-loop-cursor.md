@@ -133,27 +133,31 @@ ghcr.io/cilium/ci-kernels の中間のイメージで `TestVerifierStats` を動
 | P3 | 962 | 1634 | 1262 | 1261 | 1633 | 1562 | 1543 | 1543 | 1543 |
 | C1 | 11112 | 18177 | 16952 | 16951 | 18176 | 19439 | 19439 | 9872 | 9872 |
 
-6.8-rc4 から 6.8 で TCP option の filter が 1.4 倍から 1.7 倍になりました。原因は、commit `e9a8e5a587ca` の `bpf: check bpf_func_state->callback_depth when pruning states` だと考えています。
-6.8-rc4 と 6.8 の差、6.7.4 と 6.6.155 の差が、どちらもこの commit の有無と一致するからです。
+### 6.8 と 6.10 での増加を追う
 
-この commit は、bpf_loop の callback の状態を、残りの反復数が異なる状態と合流させていた安全性の不具合を修正します。
+6.8-rc4 から 6.8 で TCP option の filter が 1.4 倍から 1.7 倍になりました。原因は、commit `e9a8e5a587ca` の `bpf: check bpf_func_state->callback_depth when pruning states` だと考えています。
+6.8-rc4 と 6.8 の差、6.7.4 と 6.6.155 の差がどちらもこの commit の有無と一致するからです。
+
+この commit は bpf_loop の callback の状態を、残りの反復数が異なる状態と合流させていた安全性の不具合を修正します。
 バックポートは 6.6.22 と 6.7.10 で入ったので、6.6.155 の値は 6.8 とほぼ同じになり、それより前の 6.7.4 は低くなっています。
 安全性の修正なので、この増加は受け入れます。
 
 6.9 から 6.10 では、TCP option の filter だけがさらに 1.5 倍から 1.7 倍になりました。IPv4 option の P3 と比較用の C1 は変わりませんでした。
 v6.10 で callback が実行する命令の追跡を変えた commit のうち、仕組みが合う候補は `138cc42c05d1` の `bpf/verifier: improve XOR and OR range computation` です。
 
-この commit からは、定数でない register との XOR の結果は unknown にならず、tnum から値域を計算します。
-callback の先頭では、cursor を 1 バイトの salt と 2 回 XOR して値域の履歴を消していますが、salt が 1 バイトなので 8 ビット目以上の知識が残ります。
+この commit からは定数でない register との XOR の結果は unknown にならず、tnum から値域を計算します。
+callback の先頭では cursor を 1 バイトの salt と 2 回 XOR して値域の履歴を消していますが、salt が 1 バイトなので 8 ビット目以上の知識が残ります。
 
 そこで salt を 8 バイトにし、境界チェックも 8 バイトにして測りました。
 P2 は 6.12 で 2543 から 1572 に戻り、6.9 とほぼ同じ値になりました。
-option を 1 種類だけ読む P1 と S6 は、6.12 では約 1.7 倍に増え、6.15 以降では減りました。
-複数の option を読む S1 から S5 は、6.12 から 6.18 で約 1.6 倍、7.1 以降で約 1.5 倍に増えました。
+option を 1 種類だけ読む P1 と S6 は 6.12 では約 1.7 倍に増え、6.15 以降では減りました。
+複数の option を読む S1 から S5 は 6.12 から 6.18 で約 1.6 倍、7.1 以降で約 1.5 倍に増えました。
 7.0 だけは、S1 が 27916 から 23705 に減りました。
 
 増える filter のほうが減る filter より重いので、この変更は採りませんでした。
 bisect はしていないので、138cc42c05d1 が原因だとは確定していません。
+
+### 6.11 での減少と中間 kernel の測り方を知る
 
 6.10 から 6.11 で C1 が約半分になりました。
 linked register の定数差を追う `98d7ca374ba4` の `bpf: Track delta between "linked" registers` によると考えていますが、確認してはいません。
@@ -167,10 +171,10 @@ linked register の定数差を追う `98d7ca374ba4` の `bpf: Track delta betwe
 v7.1 に入っていて v7.0 に入っていない commit のうち、仕組みが一致する候補は次のとおりです。
 いずれも含まれていることは確認しましたが、bisect はしていません。
 
-- 2cb27158adb3 は、dead な stack slot を poison します。
-- 7ca5f68cda07 と be23266b4a08 は、stack の liveness を 4 バイト単位で追跡します。
-- 6762e3a0bce5 は、(callsite, depth) ごとに func_instances を持ちます。
-- f1606dd0ac49 と b254c6d816e5 は、静的に死んだ分岐を pruning します。
+- 2cb27158adb3 は dead な stack slot を poison します。
+- 7ca5f68cda07 と be23266b4a08 は stack の liveness を 4 バイト単位で追跡します。
+- 6762e3a0bce5 は (callsite, depth) ごとに func_instances を持ちます。
+- f1606dd0ac49 と b254c6d816e5 は静的に死んだ分岐を pruning します。
 
 2026-10-08 に、bpf_loop の callback の pruning リグレッションを修正するパッチがアップストリームに投稿されました。
 件名は `bpf: Fix state pruning regression in bpf_loop() callbacks` で、kernel-patches/bpf の #14273、patchwork の series 1181930 にあります。
@@ -178,5 +182,5 @@ v7.1 に入っていて v7.0 に入っていない commit のうち、仕組み�
 パッチの説明によると、SCC の戻り辺を待つ callback の状態で死んだ stack slot が掃除されず、pruning が効かなくなる不具合を修正します。
 
 Fixes の f597664454bd は 7.0 で入った commit なので、6.x の増加とは関係しません。
-2026-10-16 の時点では、torvalds/linux に入っていません。
+2026-10-16 の時点では torvalds/linux に入っていません。
 このパッチが入った kernel では、mask の効果を測り直します。

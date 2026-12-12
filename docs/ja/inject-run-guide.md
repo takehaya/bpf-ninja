@@ -16,7 +16,7 @@ lookup が使った key、失敗した update、route lookup の結果など、�
 ローダーは `bpf(2)` を直接呼ぶ Go プログラムでも、C のローダーでも構いません。
 
 `inject-run` は実験的な機能であり、Linux x86-64 でのみ動作します。
-`pkg/injectcheck` のチェッカは、置き換える命令列のすべての呼び出しをその対象と対応付けできる場合、その命令列を、それを渡す `BPF_PROG_LOAD` の実行前に検査します。
+置き換える命令列のすべての呼び出しをその対象と対応付けできる場合、`pkg/injectcheck` のチェッカはその命令列を渡す `BPF_PROG_LOAD` の実行前に命令列を検査します。
 対応付けできない `callx` の扱いは [ロード直前の検査の範囲を知る](inject-operations.md#ロード直前の検査の範囲を知る) を参照してください。
 
 このページでは呼び出しの一覧からルールを作り、hook を付けてロードするまでを説明します。
@@ -64,7 +64,7 @@ bpf-ninja -p "$PROG_ID" --func "$HOOK" -c 10 -w hook.pcap
 インターフェースには何もアタッチしません。ローダーは `BPF_PROG_TEST_RUN` でプログラムを実行します。
 この節の出力はカーネル 7.0 のホストで記録したもので、長いファイルパスは `prog.c` に縮めています。
 
-`prog.c` は、最近のパケット長を 2 要素のキューに覚え、新しい長さをブルームフィルタに記録し、per-CPU カウンタを読みます。
+`prog.c` は最近のパケット長を 2 要素のキューに覚え、新しい長さをブルームフィルタに記録し、per-CPU カウンタを読みます。
 
 ```c
 #include <linux/bpf.h>
@@ -224,20 +224,21 @@ pop の hook は helper の後に動くので、helper が書き込んだ値を�
 
 `--` より前のフラグは `inject-run` のもので、`--` より後のコマンドと引数は対象のものです。
 
-1 つのルールには、次の key が必要です。
+1 つのルールには次の key が必要です。
 
 - `program` で、書き換えるプログラムをカーネルのプログラム名か entry 関数名で指定します。カーネルのプログラム名は 15 文字までで、関数名はそれより長くても構いません。
 - `hook_prefix` または `hook` で、hook の名前を決めます。
 - `map`、`auto`、`entry`、`tail_calls`、`calls` のうち少なくとも 1 つで、hook を置く場所を選びます。
 
-`inject-run` は、次のルールファイルを対象の起動前に拒否します。
+`inject-run` は次のルールファイルを対象の起動前に拒否します。
 
-- 未知の key を含むものを拒否します。
-- 配列の後ろに余分なデータが続くものを拒否します。
-- 配列が空のものを拒否します。
-- 同じ `program` に内容の違うルールが 2 つあるものを拒否します。内容が同じルールは 1 つとして扱います。
-- 1 MiB を超えるものを拒否します。
+- 未知の key を含むファイル
+- 配列の後ろに余分なデータが続くファイル
+- 空の配列
+- 同じ `program` に内容の違うルールが 2 つあるファイル
+- 1 MiB を超えるファイル
 
+同じ `program` に対して内容が同じルールが複数ある場合は 1 つとして扱います。
 key の組み合わせの誤りも、ほとんどはこの時点で見つかります。
 どの呼び出しにも一致しない指定などの残りの誤りは、プログラムがロードされるときに初めて分かり、そのロードの injection が失敗します。
 `program` が一度もロードされないルールについては、診断は何も出ません。
@@ -301,12 +302,12 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 `sites` の書き方は次のとおりです。
 
 - 項目には一覧にあるラベルか、site の `pc` を JSON の数値で書きます。
-- `#N` の suffix を除いたラベルは、そのラベルを持つすべての site を指します。`"except": ["bpf_fib_lookup@xdp_fwd_main:41"]` は、両方の lookup を外します。
-- `only` は hook ごとに絞り込みます。hook の単位は、1 つの呼び出し先、1 つの map の 1 つの操作、tail call のいずれかです。選んだ site を持つ hook は選んだ site だけを残し、それ以外の hook はすべての site を残します。そのため、ある map の update を選んでも、その map の lookup はそのまま残ります。
+- `#N` の suffix を除いたラベルはそのラベルを持つすべての site を指します。`"except": ["bpf_fib_lookup@xdp_fwd_main:41"]` は両方の lookup を外します。
+- `only` は hook ごとに絞り込みます。hook の単位は 1 つの呼び出し先、1 つの map の 1 つの操作、tail call のいずれかです。選んだ site を持つ hook は選んだ site だけを残し、それ以外の hook はすべての site を残します。そのため、ある map の update を選んでも、その map の lookup はそのまま残ります。
 - 上の例では、map、entry、ほかの呼び出し先の hook は残ります。`bpf_fib_lookup` は pc 97 だけに、`bpf_ktime_get_ns` は pc 130 だけに hook が付きます。
 - ある hook について `only` の項目をすべて消すと、その hook の site はすべて元に戻ります。
 - `except` は指定した site を外し、残りを保ちます。
-- `sites` は、それがないルールで付かない hook を加えることはありません。外された site は、理由 `not selected by the rule's sites` とともに `skipped` に載ります。
+- `sites` はそれがないルールで付かない hook を加えることはありません。外された site は理由 `not selected by the rule's sites` とともに `skipped` に載ります。
 
 `sites` には次の制約があります。
 
@@ -332,7 +333,7 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
   "hook": "obs"}]
 ```
 
-`auto` は、観測する操作の呼び出しのうち対応しているものすべてに hook を付け、map と操作の組ごとに 1 つの hook を作ります。
+`auto` は観測する操作の呼び出しのうち対応しているものすべてに hook を付け、map と操作の組ごとに 1 つの hook を作ります。
 観測する操作は `ops` に書いたものだけです。この例のように `hook` で書いたルールでは、`ops` がなければ lookup を観測します。
 `maps` は対象を指定した map に限り、ほかの map の呼び出しはそのまま動きます。
 `ops` はどの呼び出しのどの結果で hook を呼ぶかを選びます。
@@ -349,16 +350,16 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 `ops` の項目は操作の名前で、コロンの後ろに hook を呼ぶ結果を書きます。
 
 - それぞれの操作は 1 回だけ書けます。`lookup:hit` と `lookup:miss` を並べる代わりに `lookup:any` を使います。
-- `ops` のあるルールは、そこに書いた操作だけを観測します。`"ops": ["update"]` は lookup に手を付けません。
+- `ops` のあるルールはそこに書いた操作だけを観測します。`"ops": ["update"]` は lookup に手を付けません。
 - `bpf_map_lookup_percpu_elem` は lookup として数えます。
 - `lookup` 以外の操作には `auto` が必要です。
-- `push`、`pop`、`peek` は、queue、stack、bloom filter で使えます。queue と stack では、pop と peek の hook は helper が書き込んだ値を受け取ります。bloom filter の peek の hook は検査した値を受け取ります。
+- `push`、`pop`、`peek` は queue、stack、bloom filter で使えます。queue と stack では、pop と peek の hook は helper が書き込んだ値を受け取ります。bloom filter の peek の hook は検査した値を受け取ります。
 - ルールが観測しない操作の map の呼び出しはそのまま残り、`skipped` にも載りません。
 
 ### `auto` が skip する site を確かめる
 
 `auto` は hook を付けられない site をスキップしてそのまま残します。
-スキップした site は、理由とともに診断と [hooks file](inject-reference.md#hooks-file-を読む) の `skipped` に載ります。
+スキップした site は理由とともに診断と [hooks file](inject-reference.md#hooks-file-を読む) の `skipped` に載ります。
 スキップするのは次の site です。
 
 - context 引数や呼び出し元からの context がない関数の site、または callee-saved レジスタにも整列したスタック slot にも context が残っていない site をスキップします。関数まで context を渡せる場合は対象です。渡せないときは理由の末尾に `; ctx pass:` と原因が付きます。原因は非 static 関数、callback 利用、引数レジスタの全読み込み、呼び出し元が渡せないなどです。
@@ -374,9 +375,9 @@ key の組み合わせの誤りも、ほとんどはこの時点で見つかり�
 - 書き換え後のプログラムがカーネルの call chain のスタック上限を超える原因になる site をスキップします。
 
 スタック上限を超えるときに外す順序は決まっています。
-どのルールでも、最初に call hook を外します。
+どのルールでも最初に call hook を外します。
 `auto` はその後、呼び出し元から context を渡される site、callback の中の site、基本の 3 つより下の slot を必要とする site の順に外します。
-最後の種類には、generic hook、update の hook、読み取り専用の value のコピーが当たります。
+最後の種類には generic hook、update の hook、読み取り専用の value のコピーが当たります。
 
 それでも上限を超えるときは、map の呼び出しの site をすべて外します。
 `dispatch` を使うルールでは、map の呼び出しの site がどれも基本の 3 つより下の slot を必要とするため、その段階で一度にすべて外れます。
@@ -402,7 +403,7 @@ context を渡せる条件と callback の条件は [制約](inject-operations.m
 
 ## すべての site を 1 つの hook で見る
 
-`"dispatch": true` は、hook を付けたすべての site を、`hook` に書いた名前の 1 つの hook に送ります。
+`"dispatch": true` は hook を付けたすべての site を、`hook` に書いた名前の 1 つの hook に送ります。
 entry の呼び出しと失敗した tail call もこの hook に届きます。
 observer を 1 回アタッチするだけで、すべてを観測できます。
 
@@ -424,7 +425,7 @@ observer を 1 回アタッチするだけで、すべてを観測できます�
 - `--fail-closed` を付けているときは、そのようなロードをすべて拒否します。
 - `map` で site を指定したルールについて、カーネルからスタックの監査を得られないロードを拒否します。`all_matches` や `site_pcs` で複数の site に広げたルールも同じです。
 
-ルールに一致して hook なしで終わったロードは、hooks ファイルの `refused` に `cause` と `outcome` とともに記録されます。
+ルールに一致して hook なしで終わったロードは hooks ファイルの `refused` に `cause` と `outcome` とともに記録されます。
 対象が正常に終了しても、injection が行われたとは限りません。診断か hooks ファイルで確認してください。
 
 再試行の手順は [拒否された書き換えを site を減らして再試行する](inject-operations.md#拒否された書き換えを-site-を減らして再試行する) にあります。`EPERM` になる条件の詳細は [元のプログラムに戻る場合と EPERM になる場合を見分ける](inject-operations.md#元のプログラムに戻る場合と-eperm-になる場合を見分ける) にあります。

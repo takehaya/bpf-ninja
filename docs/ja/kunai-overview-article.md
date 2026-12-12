@@ -21,7 +21,7 @@ Kunai はこれを `p4lite` と呼びます。
 P4-16 を選んだ理由は次のとおりです。
 
 - P4 はパケットヘッダーを記述するために作られた言語です。`header` ブロックでフィールドのレイアウトを、`parser` ブロックで extract / transition select / 可変長拡張ヘッダーを表現できます。
-- 公式の P4 コンパイラで構文を検証できます。`make p4c-check` は、同梱されているすべての `.p4` を `p4test --parse-only` に通します。CI も `.p4` や vocab の実装が変わったときに同じ検査を実行します。Kunai 側で P4 の文法を拡張しないかぎり、vocab ファイルは P4-16 として有効なままです。
+- 公式の P4 コンパイラで構文を検証できます。`make p4c-check` は同梱されているすべての `.p4` を `p4test --parse-only` に通します。CI も `.p4` や vocab の実装が変わったときに同じ検査を実行します。Kunai 側で P4 の文法を拡張しないかぎり、vocab ファイルは P4-16 として有効なままです。
 - dispatch / variable-trailer / option-walk といった宣言的なメタデータは、const family の命名規約と parser ブロックで表現します。const と parser ブロックは P4-16 の標準構文であり、Kunai は命名規約や template の形状を解釈します。
 
 inter-layer dispatch の const には `KUNAI_` 接頭辞を付ける規約です。Field dispatch は `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>`、NoCheck は `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` とします。一方、routing_type や option kind のような value-only const と、`<SELF>_MAX_DEPTH` などの構造 const には接頭辞を付けません。接頭辞を付けないことで、`KUNAI_` を dispatch edge 専用のマーカーに保ちます。

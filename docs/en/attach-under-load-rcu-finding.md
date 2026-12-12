@@ -72,6 +72,8 @@ The guarantee therefore comes from waiting for one RCU grace period, until every
 In the implementation, that means until every CPU has passed through a quiescent state.
 Every update therefore waits one grace period, unconditionally.
 
+### How sequential Puts accumulate the wait
+
 Without load, a grace period ends in under a millisecond, and 64 of them go unnoticed.
 However, a grace period does not close until every CPU reaches a quiescent state.
 A single CPU that keeps softirqs running under NAPI polling leaves little room for a quiescent state and stretches the whole wait.

@@ -9,7 +9,7 @@ pcap のペイロードに機密情報が含まれる場合は、そのまま公
 | ターゲットが見つからない | XDP は `-i` か `-p`、tc と netfilter は `-p`、cgroup-skb は `--cgroup` か `-p` を指定します。BTF、権限、現在の ID、関数名を確認します | [キャプチャガイド](cli/capture.md) |
 | xdp モードが既存の XDP を拒否する | 既存のプログラムを観測するには entry/exit を使います。観測のために無条件でデタッチしないでください | [モード選択](cli/capture.md) |
 | 0 件のまま終わらない | カウントは一致した記録でのみ増えます。一致しない場合は Ctrl-C で止めます | [一致と不一致](examples/capture-recipes.md) |
-| `capturing (...)...` が出ない | 起動の失敗とセットアップ待ちを区別します。終了サマリーが出ていない状態を、0 件で成功したとみなさないでください | [高負荷アタッチの過去の調査](attach-under-load-rcu-finding.md) |
+| `capturing (...)...` が出ない | 起動の失敗とセットアップ待ちを区別します。終了サマリーが出ていない状態を 0 件で成功したとみなさないでください | [高負荷アタッチの過去の調査](attach-under-load-rcu-finding.md) |
 | set の更新が反映されない | 同じ pin/key を参照しているか確認します。リサイズの後はアタッチし直します。capped/finalized の状態と tag の再利用も確認します | [set ガイド](cli/sets.md) |
 | tag の完成ファイルがない | live shard と ack を区別します。全エントリの削除、stderr、drain、出力エラーを確認します。決まった秒数が過ぎたことだけで成功とみなさないでください | [出力ガイド](cli/output.md) |
 | convert が拒否する | 入力が raw V3 か V2 かを確認します。pcap-ng shard や raw V1 を渡していないかも確認します | [オフライン出力](examples/offline-output.md) |
@@ -29,7 +29,7 @@ pcap のペイロードに機密情報が含まれる場合は、そのまま公
 `inject-run` のスタックフレームの計算は、Linux 6.9 以降で `net.core.bpf_jit_enable` が `1` または `2` の場合に 16 バイトの丸めを使います。
 それ以外の場合と、カーネルリリースや sysctl を確認できない場合は、32 バイトの丸めを使います。
 ルールからこの検出結果を上書きすることはできません。
-廃止された `frame_rounding` を含むルールは、そのフィールドの削除を求めるエラーになります。
+廃止された `frame_rounding` を含むルールはそのフィールドの削除を求めるエラーになります。
 
 ## fentry/fexit の Subprog エラーを調べる
 
@@ -41,6 +41,6 @@ sudo bpf-ninja -p "$PROG_ID" --func "$FUNC" --list-params
 ```
 
 BTF に名前があるだけでは、アタッチできるとは限りません。
-`--list-funcs` は、関数ごとに利用可否の理由を示します。
+`--list-funcs` は関数ごとに利用可否の理由を示します。
 理由の読み方、`func_info` にない関数の原因、複数の関数やプログラムを指定したときの扱いは、[ロード済みの program にない関数を調べる](attach-troubleshooting.md) にあります。
-bpf-ninja のエラーメッセージも、そのページを案内します。
+bpf-ninja のエラーメッセージもそのページを案内します。

@@ -150,11 +150,15 @@ index          ::= '[' (integer (':' integer)? | field-ref) ']'
 network-literal ::= ipv4 | ipv4-cidr | ipv6 | ipv6-cidr | mac
 ```
 
+#### action and comparisons
+
 The `action` keyword is an atom reserved at the DSL level. A host can register a single register that holds the packet's completion state, and a filter can test it. The XDP host (`--mode exit`) exposes the XDP return value, and the tc host adapter exposes the TC verdict, as the completion-state register through `Capabilities.Lang.Action`.
 
 The resolver looks up the `ident` on the right in the name → int32 mapping that the host registered, so the host, not the DSL, decides which names are valid. The bundled XDP host adapter registers `XDP_ABORTED`, `XDP_DROP`, `XDP_PASS`, `XDP_TX`, and `XDP_REDIRECT`.
 
 The left and right operands are symmetric. `cmp-expr` allows an IPv4, IPv6, MAC, or CIDR network literal on either side, so you can write `443 == tcp.dport`, `10.0.0.0/24 == ipv4.dst`, and `fe80::1 == ipv6.src`. The lexer reads the start of each operand in value mode to find a network literal, and the comparison checks that the other side is a single field-ref. Ordered comparisons with a network literal are rejected. For the type rules, see [`dsl-types.md §6.2`](./dsl-types.md#62-comparison-operators------).
+
+#### Bool context and parentheses
 
 When a `field-ref` stands in the `bool-atom` position and the field has type `Int<N>`, it is coerced to Bool as `!= 0`, as in C. See [`dsl-types.md §5.4`](./dsl-types.md#54-intn--bool-coercion-bool-context).
 
@@ -170,6 +174,8 @@ where (tcp.dport == 443) == gtp.opt.exists   # bool-eq (iff) through parentheses
 Parentheses keep the type of the expression inside them. `(tcp.dport) == 443` is the same integer comparison as `tcp.dport == 443`, and `(tcp.dport + 1) > 444` is an ordered integer comparison too. The `!= 0` conversion to Bool happens only in a Bool context, such as a whole `where` or the operand of a logical operator. `gtp.opt.exists == true` and `true == gtp.opt.exists` both compare two Bools.
 
 A form that joins `bool-atom`s with `==` or `!=` is handled as `WAtomBoolEq` (iff / xor) ([`dsl-types.md §6.2`](./dsl-types.md#62-comparison-operators------)).
+
+#### field-ref shapes and precedence
 
 The field-ref shapes, that is, the field accesses you can use in a where clause:
 
@@ -194,6 +200,8 @@ The field-ref shapes, that is, the field accesses you can use in a where clause:
 | `atom` | `where.go::parseWherePrimary` | `outer.dst` / `0xc0a80101` / `tcp.options.MSS.value` |
 
 `parseWhereExpr` handles all binary operators in one function by precedence climbing. From weakest to strongest, there are five levels: `or`, `and`, comparison, the add class (`+` `-` `|` `^`), and the mul class (`*` `/` `%` `&` `<<` `>>`).
+
+#### Quantifiers and limits
 
 The `any` and `all` quantifiers:
 - `any(EXPR)` is ∃. It treats the aux header stack reference without an index in EXPR as the iteration variable, and is true when at least one entry of the stack satisfies EXPR.

@@ -1,12 +1,12 @@
 # 複数の TCP option を読むフィルタを bit accumulator と forget で生成する
 
 このページは codegen の実装を説明します。verifier への対処をどう決めたかは、ADR 0003 と併せて読んでください。
-[実装の案内](architecture/README.md) · [ADR の台帳](adr/README.md)
+[実装の案内](architecture/README.md) · [ADR 一覧](adr/README.md)
 
 `eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7`
 や `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]` のように、同じ TLV リストである
 TCP options から複数の option を問い合わせるフィルタを eBPF 命令へどう変換するかを扱います。
-この変換は、TLV options walk の Mechanism 7 に基づく codegen の技法です。Mechanism 7 は `dsl-internals.md` §6.5 で説明しています。
+この変換は TLV options walk の Mechanism 7 に基づく codegen の技法です。Mechanism 7 は `dsl-internals.md` §6.5 で説明しています。
 
 複数の option を 1 個の bit accumulator に畳み、1 本の
 bpf_loop で評価します。素直に書くと verifier に拒否されるため、ループの中で
@@ -68,7 +68,7 @@ forget(x, width):
 `s ^ s == 0` を畳まないため、`x` の bit が unknown になり、範囲の履歴が消えます。
 次のループ先頭で `x` は毎周まったく同じ不定の状態になり、ループが収束します。
 
-salt の幅 `width` は、変わりうる bit をすべて覆う幅にします。
+salt の幅 `width` は変わりうる bit をすべて覆う幅にします。
 
 - 0 から 511 の 9 bit に収まる cursor には、実運用上 `byte` を使います。下位 8 bit を消せば下限の上昇が十分に畳まれて収束するためです。Linux 6.10 以降では bit 8 の情報が残りますが、8 byte の salt にすると複数 option のフィルタがかえって重くなるため採用していません。経緯は ADR 0003 にあります。
 - atom の数だけ bit フラグを持つ accumulator には、`u64` が必要です。`byte` では下位 8 bit
@@ -122,9 +122,11 @@ codegen には別に、callback の分岐命令の数を静的に数える tripw
 
 ## 6. 制限とパラメータ
 
-`acc.go` の `accMaxAtoms = 16` は、accumulator が畳む atom の数の上限です。これは方針として決めた値であり、技術的な制約ではありません。TCP で作れる atom は、全 option の全フィールドを合わせて最大 14 個なので、TCP で書けるものは実質すべて通ります。同じ field の `==` を繰り返すと上限を超えることがあり、その場合は等式の数を挙げたエラーで拒否します。
+`acc.go` の `accMaxAtoms = 16` は、accumulator が畳む atom の数の上限です。これは方針として決めた値であり、技術的な制約ではありません。TCP で作れる atom は全 option の全フィールドを合わせて最大 14 個なので、TCP で書けるものは実質すべて通ります。同じ field の `==` を繰り返すと上限を超えることがあり、その場合は等式の数を挙げたエラーで拒否します。
 
 構造上の上限は約 31 です。`where` の後の `(acc & mask) == mask` を `emitAccMaskCheck` が 32 bit の即値で組み立てているためです。32 個以上の bit を使うには、mask をレジスタに載せる変更が必要です。
+
+### 適用条件と計画の組み立て
 
 accumulator を使うのは、length-byte の TLV walk を持ち、異なる option を 2 種類以上読む layer がちょうど 1 つあるときです。このとき alternation の各 member も 1 つの layer として数え、判定は `accCandidates` が行います。そうした layer が 2 つ以上あると、それぞれの名前と位置を挙げて拒否します。同梱の語彙で該当するのは TCP だけなので、2 つになるのは alternation に tcp を 2 回書いたときに限られます。
 
@@ -135,6 +137,8 @@ alternation は親の dispatch が一致した最初の member を採用し、�
 `where` の残りの項は `accPlan.rest` にまとめ、mask check の後に通常の where の条件として出力します。option を読まない atom、別の layer の `options.valid`、`or` や `not` を含む部分木がこれに当たります。不在になりうる layer の項には、通常どおり不在のガードが付きます。
 
 `rest`、capture の条件、capture の field のどれかが対象の layer の option を読む場合は、位置の slot が必要になるので plan を作りません。`!=`、大小比較、`in`、`.exists` などで option を読む bracket の predicate があるときも同じです。
+
+### 不在の layer と細部の挙動
 
 bracket の predicate は layer が不在なら評価されません。これは D-003 の規則です。一方、chain の後の mask check は畳んだ条件を偽として扱います。そこで、layer が不在になりうるうえに `where` に同じ layer の atom がないときは、mask check を chain の後ではなく done landing に置きます。done landing は layer の walk の直後にあります。これを示すのが `accPlan.inLayer` です。
 

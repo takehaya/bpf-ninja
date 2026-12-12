@@ -56,7 +56,7 @@ sudo bpf-ninja set resize /sys/fs/bpf/flows --max-entries 4096
 
 ## キー
 
-- `--key` には、`"imsi:u64,teid:u32"` のように `name:type` をカンマ区切りで指定します。
+- `--key` には `"imsi:u64,teid:u32"` のように `name:type` をカンマ区切りで指定します。
 - 型は `u8`、`u16`、`u32`、`u64`、`ipv6` (16 バイトのアドレスや SRv6 SID) です。
 - 数値のフィールドはそれぞれの幅に、`ipv6` は 8 バイト境界に揃えて配置されます。キー全体は最大 64 バイトです。
 - 24 bit の VNI は `u32` のフィールドに、MAC は `u64` のフィールドに入れます。
@@ -90,7 +90,7 @@ value の既定の型は `tag:u32,state:u8,max_bytes:u64` の struct です。
 `--set "NAME=/sys/fs/bpf/path"` で set に名前を付け、`--arg-filter "@NAME"` で参照します。
 キーは fentry の引数から作ります。
 
-- 既定では、キーの BTF フィールド名と同じ名前の引数を対応させます。
+- 既定ではキーの BTF フィールド名と同じ名前の引数を対応させます。
 - 名前が異なる場合は `--set "flows=/sys/fs/bpf/flows,key(imsi=arg:subscriber,teid=arg:teid)"` のように明示します。
   `()` は bash のメタ文字のため、引用符が必要です。
 - `arg:` には `key->dport` のようなメンバー参照の式も書けます。
@@ -137,7 +137,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "macs=/sys/fs/bpf/macs" \
 
 ### 名前と型
 
-- DSL のフィールド名が、そのまま set のキーのフィールド名になります。`gtp[teid in @teids]` はキーの `teid` を参照します。
+- DSL のフィールド名がそのまま set のキーのフィールド名になります。`gtp[teid in @teids]` はキーの `teid` を参照します。
 - フィールドが 1 つだけのキーでは、名前はラベルにすぎません。`ipv6[dst in @sids]` は `sid:ipv6` のキーにも当てられます。
 - 数値のフィールドは、パケットでは network order、`set add` では host order です。変換はツールが行うため、通常の数値で `set add` を実行してください。
 - `ipv6` のフィールドはアドレスのバイト列そのものです。パケットと `set add fc00::1` の値を同じ network order のまま照合します。
@@ -196,7 +196,7 @@ sudo bpf-ninja -i eth0 --mode xdp \
 ## 外部で作った map を使う
 
 - hash 型の場合、キーに BTF があれば参照できます。
-  キーには、1、2、4、8 バイトの整数、`__u8[16]`、またはこれらのみを持つ struct を使います。キー全体は最大 64 バイトです。
+  キーには 1、2、4、8 バイトの整数、`__u8[16]`、またはこれらのみを持つ struct を使います。キー全体は最大 64 バイトです。
   bitfield や、境界に揃っていないフィールドは使えません。
 - BTF を持たない map は `set create` で作り直してください。
 - `set schema PIN` は、bpf-ninja が BTF から読み取ったキーの各フィールドについて、名前、型、offset を表示します。キーと value のサイズ、`max_entries` も表示します。`set add` に書くフィールド名と、bpftool で直接書き込むときの offset は、この表示に合わせてください。
@@ -284,7 +284,7 @@ sudo bpftool map dump pinned $PIN
 ```
 
 上の形式は libbpf を使う bpftool の既定の出力です。
-古い bpftool では、フィールドを並べただけのテキストになることがあります。
+古い bpftool ではフィールドを並べただけのテキストになることがあります。
 
 ### 16 バイトの SID キー
 

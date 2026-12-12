@@ -5,9 +5,9 @@
 
 ## 競合の原因を知る
 
-対象の XDP プログラムは、cpumap を使って全コアへパケットを分散するデータパスです。これと同じホストで捕捉すると、reader とデータパスが CPU を取り合い、捕捉スループットが頭打ちになります。
+対象の XDP プログラムは cpumap を使って全コアへパケットを分散するデータパスです。これと同じホストで捕捉すると、reader とデータパスが CPU を取り合い、捕捉スループットが頭打ちになります。
 ライブの経路だけを `--null-output` で測ったプロファイルでは、`EpollWait` が 74.8% を占めました。
-これは epoll が重いからではありません。reader が同居するデータパスにコアを譲るために必要なコストであり、コアを共有する限り削れません。
+これは epoll が重いからではなく reader が同居するデータパスにコアを譲るために必要なコストであり、コアを共有する限り削れません。
 
 純粋な spin である `--busy-poll` で epoll を消すと、reader が全コアを占有してデータパスを枯渇させ、1.30 → 0.70 Mpps へ悪化しました。
 この測定と、表の分離なしの行（約 1.35 Mpps）が、同じ一連の測定で得たものかどうかは記録に残っていません。
@@ -57,5 +57,5 @@ confine すると、データパス自体の転送容量が減ります。
 
 ## 関連する資料を読む
 
-- 競合と EpollWait のプロファイル、律速の切り分けは、[../capture-datapath.md](../capture-datapath.md) にあります。
-- この測定の前提となる、高負荷時の attach のハングの修正については、[../attach-under-load-rcu-finding.md](../attach-under-load-rcu-finding.md) にあります。
+- 競合と EpollWait のプロファイル、律速の切り分けは [../capture-datapath.md](../capture-datapath.md) にあります。
+- この測定の前提となる、高負荷時の attach のハングの修正については [../attach-under-load-rcu-finding.md](../attach-under-load-rcu-finding.md) にあります。

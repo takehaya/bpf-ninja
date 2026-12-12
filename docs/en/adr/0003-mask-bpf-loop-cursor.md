@@ -134,6 +134,8 @@ The values in parentheses are the actual image releases; most tags point to stab
 | P3 | 962 | 1634 | 1262 | 1261 | 1633 | 1562 | 1543 | 1543 | 1543 |
 | C1 | 11112 | 18177 | 16952 | 16951 | 18176 | 19439 | 19439 | 9872 | 9872 |
 
+### Increases in 6.8 and 6.10
+
 The TCP option filters grew by a factor of 1.4 to 1.7 from 6.8-rc4 to 6.8, attributed to commit `e9a8e5a587ca`, `bpf: check bpf_func_state->callback_depth when pruning states`.
 Both the 6.8-rc4 to 6.8 difference and the 6.7.4 to 6.6.155 difference match the presence or absence of this commit.
 
@@ -154,6 +156,8 @@ S1 fell only on 7.0, from 27916 to 23705.
 
 The filters that grew are heavier than those that shrank, so the change was not adopted.
 No bisect was done, so 138cc42c05d1 is not established as the cause.
+
+### Reduction in 6.11 and measuring intermediate kernels
 
 C1 roughly halved from 6.10 to 6.11.
 This is attributed to `98d7ca374ba4`, `bpf: Track delta between "linked" registers`, which tracks constant offsets between linked registers, though not yet confirmed.

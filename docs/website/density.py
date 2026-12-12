@@ -43,6 +43,7 @@ MD_LINK_RE = re.compile(r"!?\[((?:[^\]`]|`+[^`]*?`+)*)\]\([^)\s]+(?:\s+\"[^\"]*\
 CODE_SPAN_RE = re.compile(r"(`+)(.+?)\1")
 BOLD_RE = re.compile(r"\*\*[^*\n]+\*\*")
 DISALLOWED_SYMBOL_RE = re.compile(r"[—―…“”‘’「」『』]")
+JA_BAAI_DESU_RE = re.compile(r"場合です。(?:\s|$)")
 
 # Protect abbreviations and decimal/version numbers before splitting English sentences.
 EN_ABBREV_RE = re.compile(
@@ -62,6 +63,8 @@ class Limits:
     cell_sents: int
     cell_size: int
     sent_size: int
+    section_paras: int
+    section_size: int
     unit: str
 
 
@@ -74,6 +77,8 @@ LIMITS: dict[str, Limits] = {
         cell_sents=4,
         cell_size=220,
         sent_size=110,
+        section_paras=7,
+        section_size=1800,
         unit="chars",
     ),
     "en": Limits(
@@ -84,6 +89,8 @@ LIMITS: dict[str, Limits] = {
         cell_sents=4,
         cell_size=80,
         sent_size=30,
+        section_paras=7,
+        section_size=700,
         unit="words",
     ),
 }
@@ -289,12 +296,37 @@ def measure(norm_text: str, lang: str) -> int:
     return len(norm_text.split())
 
 
+def extract_headings(text: str) -> list[tuple[int, str]]:
+    """Extract (1-based line number, heading text) for ATX headings outside fenced code blocks."""
+    headings: list[tuple[int, str]] = []
+    fence: str | None = None
+    for lineno, raw_line in enumerate(text.splitlines(), 1):
+        m_fence = FENCE_RE.match(raw_line)
+        if fence is None:
+            if m_fence:
+                fence = m_fence.group(1)
+                continue
+            stripped = raw_line.strip()
+            if HEADING_RE.match(stripped):
+                headings.append((lineno, stripped))
+        else:
+            if (
+                m_fence
+                and m_fence.group(1)[0] == fence[0]
+                and len(m_fence.group(1)) >= len(fence)
+                and not raw_line.strip()[len(m_fence.group(1)):]
+            ):
+                fence = None
+    return headings
+
+
 def check_text(text: str, path: str, lang: str | None = None) -> list[Violation]:
     lang = lang or infer_lang(path)
     limits = LIMITS[lang]
     violations: list[Violation] = []
+    blocks = extract_blocks(text)
 
-    for block in extract_blocks(text):
+    for block in blocks:
         norm = normalize_text(block.text, lang)
         if not norm:
             continue
@@ -316,6 +348,8 @@ def check_text(text: str, path: str, lang: str | None = None) -> list[Violation]
         m_sym = DISALLOWED_SYMBOL_RE.search(norm)
         if m_sym:
             reasons.append(f"disallowed symbol ({m_sym.group(0)})")
+        if lang == "ja" and block.kind == "item" and JA_BAAI_DESU_RE.search(norm):
+            reasons.append("unnatural list-item copula (場合です。)")
         if sent_count > max_sents:
             reasons.append(f"{sent_count} sentences > {max_sents}")
         if block_size > max_size:
@@ -334,6 +368,34 @@ def check_text(text: str, path: str, lang: str | None = None) -> list[Violation]
                     preview=preview,
                 )
             )
+
+    # Leaf-section density check: prose/list volume between consecutive ATX headings.
+    headings = extract_headings(text)
+    if not headings or headings[0][0] > 1:
+        headings = [(1, "(document start)")] + headings
+    prose_blocks = [b for b in blocks if b.kind in ("para", "item")]
+    for idx, (h_line, h_text) in enumerate(headings):
+        next_line = headings[idx + 1][0] if idx + 1 < len(headings) else 10**9
+        sec_blocks = [b for b in prose_blocks if h_line <= b.line < next_line]
+        para_count = sum(1 for b in sec_blocks if b.kind == "para")
+        sec_size = sum(measure(normalize_text(b.text, lang), lang) for b in sec_blocks)
+        sec_reasons: list[str] = []
+        if para_count > limits.section_paras:
+            sec_reasons.append(f"{para_count} paragraphs > {limits.section_paras}")
+        if sec_size > limits.section_size:
+            sec_reasons.append(f"{sec_size} {limits.unit} > {limits.section_size}")
+        if sec_reasons:
+            preview = h_text[:72] + ("..." if len(h_text) > 72 else "")
+            violations.append(
+                Violation(
+                    path=path,
+                    line=h_line,
+                    kind="section",
+                    reasons=tuple(sec_reasons),
+                    preview=preview,
+                )
+            )
+
     return violations
 
 

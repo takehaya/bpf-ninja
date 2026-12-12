@@ -782,6 +782,8 @@ The bundled `.p4` files use syntax that the rules of §14.2 do not cover. `spec/
 
 In a `where` expression, an atom that references an unextracted option or an out-of-range stack index evaluates to false (D-027, D-031). `any` and `all` range over the number of extracted elements. For an owner-bound stack, that number is given by the owner's length byte.
 
+#### Broken option regions
+
 For broken option regions (D-029), the packet is not rejected when the walk fails on an unknown kind, a zero length, or an option crossing the region end.
 The layer is treated as having no options.
 An atom that reads an option evaluates to false, just as for an unextracted option, so `not (tcp.options.MSS.value == 1460)` is true.
@@ -796,6 +798,8 @@ Which layers get this treatment is decided by the P4 definition of the protocol.
 It applies to any layer whose header declares the length of a counter-bounded walk and whose parser has no `@kunai_option_region[on_fault=fail]`.
 In the bundled vocabulary, this covers ipv4, tcp, and geneve.
 Because srv6 declares `fail`, a broken segment list is rejected.
+
+#### Checking with options.valid
 
 The broken region itself can be read as `<layer>.options.valid` (Bool).
 It can be written only on a layer that gets this treatment, and is a type error elsewhere.

@@ -28,6 +28,8 @@ counts, err := injectcheck.Check(original, transformed, injectcheck.Certificate{
 })
 ```
 
+## Certificate and premises
+
 The certificate supplies correspondence data.
 `Original[i]` is the decoded index of original instruction i in the transformed stream, and `Hooks` holds half-open ranges of inserted function bodies.
 Both are untrusted hints, and `Check` verifies their contents independently.
@@ -50,6 +52,8 @@ When present, entries must contain both fields, start at original instruction ze
 The checker verifies that the prelude copies the named source; it does not prove that the source semantically contains the context.
 For map calls, omission selects the existing entry-frame path; the older P4 tail-call shape may instead initialize a callee frame directly from helper R1.
 For a lookup, `any` requires the hook on both the hit and miss paths.
+
+## Lookup arguments and applicability
 
 For a lookup site, `Args` lists what the planned hook takes starting from R1: `ctx`, then `site`, `key`, `value`, and `map` as present. `SitePC` gives the immediate of `site`.
 Only five lists are valid: two typed lists with or without `site`, two typed miss lists without `value` with or without `site`, and generic `ctx, site, key, value, map`.
@@ -84,6 +88,8 @@ They describe insertion shapes, while "original program" refers to the program b
 | P8 | A lookup site whose helper moved into a wrapper function (`Certificate.Wrappers`) | Exact prelude loading planned ctx into R4, and one site per wrapper. Wrapper body equals the one built from each result arm's planned target and `Args`, hit or miss first |
 | P7 | Observer function | No-op return, u32 XOR return, or permitted context/pointer reads followed by zero return; no stores or calls |
 
+### Stack slots and arguments
+
 The stack layout is independent of the transformer's implementation.
 For the function that owns an instruction, let `f` be its frame floor rounded down to 8 bytes.
 Relative to `f`, context is at `f-8`, key or tail index at `f-16`, helper result at `f-24`, and map at `f-32`. Update value is at `f-40`, or `f-32` without a map spill.
@@ -100,6 +106,8 @@ Mixed u32/helper streams do not establish that a later observer receives the ori
 A u32 region stores R0 in the same slot from which a later helper hook may reload R1.
 All inserted stores must fit below `f` and within the 512-byte frame.
 P1c may read only the premise-named aligned slot at or above its owning frame's floor.
+
+### Original instructions and wrappers
 
 Each original instruction must occur exactly once and in order, with the same opcode, registers, offset, constant, and non-edge reference.
 Diagnostics name differing fields.
@@ -136,6 +144,8 @@ Known helpers use their argument counts, original BPF callees use their live-in 
 This conservative analysis can reject safe u32 sites.
 Helper postludes have a 4096-step path budget; exhaustion rejects the pair.
 
+### Callback context
+
 An entry context spill initializes only the entry frame, bounded by function-referenced subprogram/callback entries.
 A callee-frame site must initialize its context slot in the helper prelude from the register or slot named by its trusted target premise.
 
@@ -152,6 +162,8 @@ That the function is static and that the entry slot holds the context rest on th
 Those floors must cover the callback's writes into the entry frame through `callback_ctx`.
 Unreferenced exception callbacks are outside this frame-identification premise.
 
+### Pass-through context
+
 A site with a `pass` premise has no context initialization in its prelude; each function in the list must start with `stx [floor - 8], reg`.
 Unless the function is `saved`, every original call to it must be preceded by `ldx reg, [caller_floor - 8]`, where the caller is the entry or another function in a `pass` list.
 The checker re-derives the premise: the site is reachable from the first function's start, and each function is called directly and never referenced as a callback.
@@ -161,6 +173,8 @@ This last check uses the checker's own liveness, not the transformer's analysis.
 A helper reads its argument registers, an unknown helper or kfunc reads R1-R5, a legacy packet load reads every register, and a subprogram call reads what the callee reads.
 A `saved` function's register is its own context parameter, which rests on the transformer's proof like `Reg` and `Slot`.
 The site, call, and caller must share the same frame floor; no floor may start after such a function's start or inside the entry when it passes context. The program must have no u32 region.
+
+### Metadata, call targets, and scope limits
 
 Acceptance covers the compared projection: decoded instruction fields, references, resolved edges and the checked insertion rules.
 In-memory originals must also retain identical CO-RE, kconfig, kfunc and ksym metadata pointers at every correspondence; none is permitted in inserted regions, including hooks.
@@ -216,6 +230,8 @@ Instruction fields are `opcode`, `dst`, `src`, `offset`, `constant`, `symbol` an
 Unknown fields and noncanonical case spellings are input errors.
 Duplicate keys, including case variants, are rejected at every nesting level, even inside optional evidence objects.
 The optional top-level artefact keys `request`, `result` and `reason` are explicitly allowed and do not affect validation.
+
+### Serialization limits and error classification
 
 Marshal `Pair` with `injectcheck.Instructions` fields, never plain `asm.Instructions`, which silently drops metadata.
 The instruction encoder refuses associated maps and all four load-time metadata kinds instead of discarding their identity.

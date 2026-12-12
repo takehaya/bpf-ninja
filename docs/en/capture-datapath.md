@@ -65,6 +65,8 @@ The second is selected for captures that follow reloaded programs and reserves a
 With `--mode xdp`, `runXDPNative` calls `program.LoadXDPNative`.
 Every path passes the resulting `*program.Probe` to `runCaptureLoop`.
 
+### Loader call order and builder selection
+
 Both loaders call `loadMultiPointRecord`, which works in this order:
 
 1. `checkCaptureShape` checks the combination of targets, stages, filters and record layouts. With two stages the capture is a gated capture, and `gatedStages` orders them entry first, exit second.
@@ -97,6 +99,8 @@ When `attachTarget` returns a target with a reason, that target is skipped and t
 An error without a reason fails the whole load.
 If no target can be attached, the load fails with `no target attached`.
 The results go into `Probe.TargetDiagnostics` and `Probe.AttachedTargetIndices`.
+
+### Created maps, registers, and stack slots
 
 A capture creates the following maps.
 `<label>` is one of `entry`, `exit`, `gated` and `xdp`.
@@ -177,6 +181,8 @@ For hooks that see an `sk_buff`, R9 is the length of the linear head, `len - dat
 Bytes in frags are not captured, but they count toward the length because R8, `orig_len`, holds `len`.
 For an XDP tracing hook, R8 is `data_end - data` and does not count multi-buffer frags.
 In cgroup-skb and netfilter, `skb->data` points at the L3 header, so the link type is raw IP.
+
+### Verdicts and hook matching
 
 At exit, `Actions` gives the interface name of each verdict in the output.
 Signed verdicts are kept as u32 bit patterns, so `TC_ACT_UNSPEC` is `0xffffffff`.
@@ -263,6 +269,8 @@ It uses `codegen.Output.Capture.FilterMinPrefix` when that value is between 1 an
 The instructions of the expression receive the start of scratch in R0 and its end in R1, put the result in R2, and arrive at the `filter_result` label.
 If R2 is 0, they jump to `exit`.
 For a stage with an empty expression, `runFilter` emits no instructions, and if no stage has an expression, the scratch map is not created either.
+
+### Expression compilation and hook differences
 
 `compileFilterWithSlots` compiles the expression.
 For the DSL it passes the hook's `EntryCaps` or `FexitCaps` to `kunai.Compile`.
@@ -457,6 +465,8 @@ The entry packet cannot go to the ring before the decision, so fentry keeps it i
 `attachTarget` attaches fexit first.
 This keeps fentry from writing holds while no program consumes them.
 
+### Hold map layout and fentry and fexit steps
+
 The hold is a `PerCPUArray` named `ninja_gated_hold`.
 It has `holdSlots` entries; `holdSlots` is a variable initialized to the constant `maxHoldSlots`, 10, so tests can lower the limit.
 The index is the depth of nested calls on that CPU.
@@ -503,6 +513,8 @@ It is used only for matching inside the kernel and is not written to the record.
 
 The entry record and the exit record have the same `packet_id` and the same `action`, and go into the same shard, entry first.
 `ParseEmit` turns `--emit` into `EmitBoth`, `EmitEntry` or `EmitExit`.
+
+### Hold counters
 
 There are four hold counters.
 
@@ -570,6 +582,8 @@ It waits in one of three ways:
 
 On stop, a write to an eventfd wakes all shards.
 `--no-wakeup`, `--busy-poll` and `--rx-cores` require `--fast-reader`; `applyReaderFlags` checks this.
+
+### CPU assignment, timestamps, and buffers
 
 `readerCPUs` and `planReaderCPUs` choose the CPUs for the readers.
 
@@ -807,6 +821,8 @@ The user-space counters are in three places.
 | `captureControl` | `limited` | The number of records not written because of `-c`, `--max-bytes`, a tag cap or a finalized tag. |
 | `captureControl` | `nullRecords` | The number of records discarded by `--null-output`. |
 | `followStats` | `attached`, `held`, `gaps`, `gapMs` | The work described in [Attach observers to reloaded programs](#attach-observers-to-reloaded-programs). |
+
+### Computing status in captureReport
 
 `captureReport` turns these into the status line with the following formulas:
 

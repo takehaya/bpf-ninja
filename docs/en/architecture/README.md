@@ -4,6 +4,8 @@ This page follows the current implementation in data-flow order. For each subjec
 
 ## The overall structure
 
+### Capture path
+
 During a capture, `cmd/bpf-ninja` finds the target. `internal/program` then compiles the filter and attaches the program.
 In Figure [-@fig:arch-capture-overview], arrows show calls and generation, and labeled arrows show data flow.
 
@@ -12,6 +14,8 @@ In Figure [-@fig:arch-capture-overview], arrows show calls and generation, and l
 `internal/program` compiles the filter with `pkg/kunai` so that it matches what the hook kind can do. It attaches the generated tracing program to a function of the target program with fentry or fexit.
 With `--mode xdp`, bpf-ninja attaches its program to the netdev as an XDP program.
 `internal/capture` reads the records the program writes to the ringbuf. `internal/output` writes pcapng to a file when you pass `-w`, and to standard output otherwise.
+
+### Injection path in inject-run
 
 In inject-run, observation hooks are added to the programs the loader itself loads. The capture described above then attaches to those hooks.
 In Figure [-@fig:arch-inject-overview], arrows show calls, generation and attaches, labeled arrows show data flow, and dotted lines show what the user does.
@@ -27,6 +31,8 @@ With `--validate-regions`, `tools/regionval`, whose core has a soundness proof i
 Programs that match no rule are loaded unchanged.
 If the injection or a check fails, the original program is loaded unless you pass `--fail-closed`.
 With `--hooks-json`, `cmd/bpf-ninja` writes the `prog_id` and the hook names to the file given to `--hooks-json`; pass them to `-p` and `--func`.
+
+### Following reloads
 
 When a capture starts, it attaches observers only to the programs the user named.
 After that, it follows new programs of the same kind (XDP, tc, cgroup-skb or netfilter) that have the same hook, using notifications from inject-run and watching program IDs.

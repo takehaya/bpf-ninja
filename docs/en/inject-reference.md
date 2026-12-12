@@ -68,9 +68,15 @@ A rule whose `program` never loads produces no diagnostic at all.
 `inject-run` places each hook's spill slots below the deepest stack byte accounted to the function that owns the site.
 It obtains that per-function floor by loading the original program once with verifier statistics enabled, reading the loaded function order, and closing the trial file descriptor immediately.
 
+Figure [-@fig:stack-floor] shows how the stack floor, reserved slots, rounding rules, and static wrappers fit together.
+
+![Stack floor, reserved hook slots, rounding rules, and HOOK__siteN](../figures/svg/stack-floor-en.svg){#fig:stack-floor width=155mm}
+
 The verifier's accounting includes stack aliases, helper buffers, variable offsets, and writes through a caller's frame pointer.
 If a direct instruction reaches deeper than the verifier reported, as can happen after fast-call spill removal, the direct access wins.
 The trial uses the original load attributes and adds one verification pass, which can take seconds for a large program.
+
+### Functions without a stack floor before Linux 6.8
 
 Linux before 6.8 does not include every variable-offset access in the depth it reports.
 On those kernels, a function gets no floor when its instruction scan is not exact.
@@ -92,12 +98,16 @@ What happens to the program depends on where that function is:
 A failed transformation prints `program "P": injection skipped: inject: refused: ...`.
 [When the kernel refuses a rewrite](inject-run.md#when-the-kernel-refuses-a-rewrite) describes which rules load the original program and which refuse the load when the trial load or the analysis fails.
 
+### Where stack floors are recorded
+
 The `stack` block in `--lookups-json` and `--hooks-json` records the kernel release and every function's verifier and direct-text depths.
 It also records the selected floor, its source, and the reserved slots for each function.
 Each hook site also records its `frame` and `floor`.
 The same floors appear on stderr in a compact line before the transformation.
 There is no manual override.
 Rules containing `stack_lowest_offset` are refused with an error that tells you to remove it.
+
+### Frame rounding and slot boundaries
 
 The transform rounds each floor down to 8 bytes and puts that frame's spill slots below it.
 The frame that holds them also calls the hook.
@@ -124,6 +134,8 @@ A generic hook takes a fourth slot, with the bound -448, or a fifth at an update
 `copy_read_only` puts the value copy below the fourth slot, so a copied value needs a bound of at least -448 plus its size rounded up to 8 bytes.
 `auto` skips a site that does not fit, and an explicit `map` rule fails.
 The refusal names the function and the slots or bytes that do not fit.
+
+### Moving lookup sites that do not fit into a static wrapper
 
 Under the 6.9+ JIT rule, a lookup site that does not fit is not refused when it needs no stack of its own.
 The transform moves its helper into a small static function, `HOOK__siteN` for the site at slot N.
@@ -213,6 +225,8 @@ If a rewrite fails, `inject-run` reports it on stderr and keeps running the targ
 }
 ```
 
+### Main fields
+
 | Field | Meaning |
 |---|---|
 | `version` | 3. It changes only when a field changes meaning or is removed; new fields can appear. Capture `--site` reads only version 3. A version 2 file has no `site_param` and must be written again. |
@@ -258,7 +272,7 @@ If a rewrite fails, `inject-run` reports it on stderr and keeps running the targ
 Treat a marked site as having no live observation point in this load, not as an attach failure.
 The marks describe this program load only; a configuration change can make the same generated hook live on the next load.
 
-Values of `cause` and `outcome` in `refused`:
+### Cause and outcome in refused
 
 - `sites` means the rule's [`sites`](inject-run.md#choose-sites-from-the-listing) refused the load, and `selector` means more than one rule matched the load.
 - `stack` means the [stack audit](#stack-floor) was unavailable, `analysis` means the stack analysis cannot handle the program, and `verifier` means the verifier refused the trial load of the original program.
@@ -266,7 +280,7 @@ Values of `cause` and `outcome` in `refused`:
 - `loader_log` means the rewrite passes with `inject-run`'s own log but not with the loader's log buffer, and `transform` means the load could not be rewritten.
 - `outcome` is `original_loaded`, `original_refused` (the kernel refused the original program too), or `load_refused` (`inject-run` refused it under `--fail-closed` or for a `map` rule without a stack audit).
 
-Details for `hooks[].sites`, `kernel_added_calls`, and `not_reviewed`:
+### Site and auxiliary field details
 
 - In `hooks[].sites`, `kind` is `lookup`, `update`, `delete`, `push`, `pop`, `peek`, `tail_call`, `call`, or `entry`. `pc` is the `site` argument or the low 32 bits of `info`, and `call` is the callee of a `call` site. `label` is the site's [lookups file](#lookups-file) label, and `wrapper` is the function from [Stack floor](#stack-floor).
 - `ctx_source` is `entry`, `r6` through `r9`, or an aligned frame slot such as `fp-80`. `frame` owns the stack slots, and `floor` is the value used for them; `map` and other location fields appear where known.
@@ -320,6 +334,8 @@ This program looks up `sessions`, reads the clock twice, reads the NUMA node and
 
 Under `inject-run`, each program also has a `stack` block, as in the hooks file, and each site its `frame` and `floor`.
 
+### Main fields
+
 | Field | Meaning |
 |---|---|
 | `version` | 4. It changes only when a field changes meaning or is removed; new fields can appear. `--list-maps --lookups-json` reads versions 1 to 4. |
@@ -337,7 +353,7 @@ Under `inject-run`, each program also has a `stack` block, as in the hooks file,
 | `stack` | The trial load's verifier accounting. A function with `skip_reason` gets no hooks, and if it is the entry function, the whole program gets none (see [Stack floor](#stack-floor)). See below the table for `dead` and audit failure behavior. |
 | `rule` | A ready rule written with `hook_prefix`, whose `program` is the entry function name. With `--lookups-kinds lookups` alone, it is a `hook` rule instead. See below the table for its contents and unmatched selectors. |
 
-Details for `callees`, `stack`, and `rule`:
+### Detailed field behavior
 
 - In `callees`, `kind` is `helper` or `kfunc`, and `module` is the fd-array offset of a module's kernel function. `ret` is `scalar`, `pointer`, or `void`, `ret_type` is the target struct or union when known, and `sites` holds each call's `pc`.
 - `typed` is true when the callee's hook takes a typed `arg` in this program. That holds when the callee has an `arg` row with an integer result and all sites agree on one constant size. It is computed over all sites before `sites` or stack limits; other callees get a result-only hook or a `const void *arg` with a pointer result.
@@ -346,6 +362,8 @@ Details for `callees`, `stack`, and `rule`:
 - When the stack audit fails (offloaded program, indirect jump, failed trial load, or analysis error), `source` is `unavailable` and `error` names the cause. Every lookup and call then gets `stack audit unavailable` with no `generic`. The load ends per [When the kernel refuses a rewrite](inject-run.md#when-the-kernel-refuses-a-rewrite), and `refused` records `cause` as `stack`, `analysis`, or `verifier`.
 - `rule` lists every named map with a listed op, each op as `op:any`, callees without `reason` in `calls`, `entry`, and `tail_calls` if the program calls `bpf_tail_call`. It never sets `dispatch` and is omitted when it would name nothing.
 - For unmatched `rule` selectors, see [Limits](inject-operations.md#limits); a rule matching nothing prints nothing. Delete names to observe less; a missing or empty list hooks nothing of its kind.
+
+### Filtering output kinds
 
 `--lookups-kinds` picks the kinds that `callees`, `call_sites`, `tail_calls` and `rule` cover: `lookups` (lookup ops), `map_calls` (the other map ops), `helpers`, `kfuncs`, `tail_calls` and `entry`.
 `maps`, `lookups` and `calls` are always written.

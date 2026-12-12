@@ -1,6 +1,6 @@
 # bpf-ninja ドキュメント
 
-bpf-ninja は、動作中の BPF プログラムが扱うパケットを pcap-ng で取り出すツールです。
+bpf-ninja は動作中の BPF プログラムが扱うパケットを pcap-ng で取り出すツールです。
 XDP、tc、cgroup-skb、netfilter のプログラムに fentry と fexit でアタッチします。
 対象のプログラムを変更せずに、プログラムが受け取ったパケットと、処理を終えたパケット、およびその判定を記録します。
 

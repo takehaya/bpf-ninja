@@ -18,7 +18,7 @@ tcpdump -n -r converted.pcapng
 
 - `convert` は処理した件数を stderr に表示します。
 - `convert` は入力のファイルを順に書き出します。複数の CPU のファイルを渡すと、出力のパケットは CPU ごとにまとまり、全体では時刻順に並びません。
-- raw ファイルの形式は、先頭 16 バイトの magic で判別できます。`--raw-dump` が書くのは `XNINJA-RAW-V3` で始まる V3 形式で、record ごとの 32 バイトの metadata に元のパケット長が入っています。
+- raw ファイルの形式は先頭 16 バイトの magic で判別できます。`--raw-dump` が書くのは `XNINJA-RAW-V3` で始まる V3 形式で、record ごとの 32 バイトの metadata に元のパケット長が入っています。
 - metadata が 28 バイトの V2 形式も読めます。V2 は元のパケット長を持たないため、元の長さは captured length と同じ値になります。
 - metadata が 20 バイトの V1 形式は読めません。`convert` は、`converting` と入力のパスの後に `raw dump is format V1 (20-byte record metadata); this build reads V2 and V3 — convert it with bpf-ninja 0.25 or earlier` を続けたエラーを出して失敗します。
 - pcap-ng の `.cpuN` shard は raw ではないため、`convert` には渡せません。渡すと、`magic mismatch` を含むエラーになります。
@@ -38,7 +38,7 @@ tcpdump -n -r out.7.pcap
 - `out.7.pcap` は tag=7 の出力例です。
 - 壊れた shard や切り詰められた shard はエラーになります。
 - 一部の shard が欠けていても merge は成功することがあります。終了コードだけでは、全パケットが揃ったかどうかは判断できません。
-- merge や convert の出力、および停止時に自動合算したファイルには `epb_packetid` が残りません。entry と exit の対応づけには、元の shard か raw を残してください。
+- merge や convert の出力、および停止時に自動合算したファイルには `epb_packetid` が残りません。entry と exit の対応づけには元の shard か raw を残してください。
 
 どちらのコマンドも自動で終了し、元のデータは削除しません。
 結果を確認してから、この作業で作った出力だけを片付けます。

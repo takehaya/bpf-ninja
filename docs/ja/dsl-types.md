@@ -113,7 +113,7 @@ subtype 関係はありません。`Int<8> ⊑ Int<16>` のような暗黙のワ
 
 ### 3.4 Bit-slice
 
-field の特定の bit 範囲は、次の bit-slice 構文で取り出します。
+field の特定の bit 範囲は次の bit-slice 構文で取り出します。
 
 ```
 field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusive
@@ -131,6 +131,8 @@ field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusi
 | `ipv4.dst[0:8]` | `Int<8>` | IPv4 アドレスの最上位オクテット (Class A のネットワーク番号など) |
 | `ipv6.traffic_class[0:6]` | `Int<6>` | IPv6 の DSCP です。traffic_class はヘッダーの bit 4 から始まるため、ヘッダーの bit 4..10 を読みます。 |
 
+#### 結果幅ごとの対応
+
 結果幅と用途のマトリクス (§9) は次のとおりです。
 
 | 範囲 | cmp (`==`/`!=`) | 算術二項演算 / ビット演算 | non-aligned 端点 |
@@ -142,6 +144,8 @@ field[lo:hi]                    ; half-open bit range, lo inclusive / hi exclusi
 幅が 64 bit 以下の slice が 9 byte にまたがる場合は、先頭 8 byte と 9 byte 目を別々にロードして合成します。byte 境界から始まらない field の slice も、ヘッダー上の bit 範囲を覆う窓で読み取ります。たとえば `traffic_class[0:6]` は bit 4..10 なので 2 byte です。slice しない field でも、bit 1 から始まる 64 bit の field のように bit が 9 byte にまたがる場合は、`[0:幅]` の slice と同様に読み取ります。
 
 `!=` の chain は OR で、`==` は AND でつなぎます。端点が 64 bit 境界を跨ぐ場合、両端が byte-aligned であることが要件です。sub-byte 境界を跨ぐ 64+ bit の slice は対象外です。
+
+#### 型規則と意味論
 
 型ルールは次のとおりです。
 
@@ -184,7 +188,7 @@ where (ipv6.src[0:32] & 0xff000000) != 0                    # arith / bitwise �
 
 パース時点の値域は `[-2⁶³, 2⁶⁴)` です。これを超える数値リテラルは parser でエラーになります。`Int<128>` が要求される文脈 (`ipv6.src` など) でも同じです。
 
-2⁶⁴ 以上の値は、D-038 のとおり型付きリテラル `int<128>(n)` で書きます。`n` は 10 進で `[0, 2¹²⁸)` の範囲とし、空白を挟まずに書きます。
+2⁶⁴ 以上の値は D-038 のとおり型付きリテラル `int<128>(n)` で書きます。`n` は 10 進で `[0, 2¹²⁸)` の範囲とし、空白を挟まずに書きます。
 
 ```
 eth/ipv6/tcp where ipv6.src + int<128>(18446744073709551616) == ipv6.dst   # 2⁶⁴ を足す
@@ -193,7 +197,7 @@ eth/ipv6/tcp where ipv6.dst - ipv6.src == int<128>(1)                      # 小
 
 `int<128>(n)` は文脈から幅を取らず、常に `Int<128>` です。そのため、これを含む算術は 128 bit で計算され (§13.9、`+` `-` のみ)、`tcp.dport - int<128>(100)` は 64 bit ではなく 2¹²⁸ を法として折り返します。書けるのは where 式の中だけで、bracket predicate の値には書けません。`ipv6[src == …]` は IPv6 リテラルか CIDR で書きます。
 
-`-1` のような負数は、2 の補数で文脈型 `Int<N>` に narrow されます。たとえば `Int<16>` の文脈では `-1` ⤳ `0xffff` となります。
+`-1` のような負数は 2 の補数で文脈型 `Int<N>` に narrow されます。たとえば `Int<16>` の文脈では `-1` ⤳ `0xffff` となります。
 
 ### 4.2 IPv4 リテラル
 
@@ -306,7 +310,7 @@ resolver 時の制約は次のとおりです。
 
 ### 5.1 リテラルの principal-typing
 
-整数リテラル `v` は、パース直後には型を持たない値として扱います。利用される文脈で必要な型が決まったときに、その型へ narrow されます。この narrow が値域チェックに相当します。
+整数リテラル `v` はパース直後には型を持たない値として扱います。利用される文脈で必要な型が決まったときに、その型へ narrow されます。この narrow が値域チェックに相当します。
 
 具体的には次のとおりです。
 
@@ -395,6 +399,8 @@ DSL には明示的な cast 構文がありません。`(bit<32>) tcp.dport` の
 
 flag の検査はこのビット単位の `&` で書きます。bracket predicate の `field has FLAG` は parser が受け付けますが、codegen が対応しておらず `ErrNotImplemented` になります (§8.8)。
 
+#### 例と境界動作
+
 例を示します。
 
 | 式 | 結果型 | 値 (例) |
@@ -477,9 +483,9 @@ any : Bool → Bool         (∃ over aux header stack)
 all : Bool → Bool         (∀ over aux header stack)
 ```
 
-inner expression は、stack reference を 1 つだけ含む Bool 式です。stack reference の数が 0 または 2 以上の場合、parser-time error になります。
+inner expression は stack reference を 1 つだけ含む Bool 式です。stack reference の数が 0 または 2 以上の場合、parser-time error になります。
 
-stack が空の場合は、次のようになります。
+stack が空の場合は次のようになります。
 - `any({}) = false`
 - `all({}) = true`
 
@@ -504,7 +510,7 @@ stack が空の場合は、次のようになります。
 
 ### 7.3 fit の判定基準
 
-`Int<N>` への narrow は、値域 `[-2^(N-1), 2^N)` に収まる必要があります。
+`Int<N>` への narrow は値域 `[-2^(N-1), 2^N)` に収まる必要があります。
 
 - 非負側の上限は `2^N` (= unsigned max + 1) です。
 - 負側の下限は `-2^(N-1)` (= signed min) です。
@@ -548,7 +554,7 @@ stack が空の場合は、次のようになります。
 | `ipv6.dst[64:128] == fc00::2` | × IPv6 リテラルは Int<128>、slice 後の ipv6.dst[64:128] は Int<64> なので、width mismatch です。 |
 | `ipv6.dst[96:128] == 10.0.0.1` | ○ slice 後の幅 Int<32> が IPv4 リテラルと一致します。 |
 
-field の幅は、§3.4 の slice を適用した後の幅 (T-FieldSlice) です。bracket predicate の `==` と `in [...]` の各要素にも同じ規則が適用され、`ipv6[dst[64:128] == fc00::2]` は reject、`ipv6[dst[96:128] == 10.0.0.1]` は通ります。
+field の幅は §3.4 の slice を適用した後の幅 (T-FieldSlice) です。bracket predicate の `==` と `in [...]` の各要素にも同じ規則が適用され、`ipv6[dst[64:128] == fc00::2]` は reject、`ipv6[dst[96:128] == 10.0.0.1]` は通ります。
 
 Action リテラルを書けるのは `action == NAME` の形だけです。where 節で `tcp.dport == XDP_DROP` と書くと `field path "XDP_DROP" must be qualified (e.g. 'ipv4.src' or '<label>.<field>')` というエラーになり、bracket predicate の `tcp[dport == XDP_DROP]` は `predicate value cannot be a bare identifier "XDP_DROP"` で始まるエラーになります。
 
@@ -658,7 +664,7 @@ eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
 eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compile できる
 ```
 
-codegen は 3 バイトと 6 バイトの field を整数として読みません。6 バイトの MAC は、MAC リテラルとの比較なら書けます。`where` では `==` / `!=`、bracket では順序比較も使えます。`where` で MAC の算術や、MAC と整数リテラルや別の field との比較を書くと `ErrNotImplemented` になります。3 バイトの field (`vxlan.vni`、`geneve.vni`、`nsh.spi`) は bracket でも `where` でもそのままでは読めないので、field 全体を指す bit-slice で書きます。
+codegen は 3 バイトと 6 バイトの field を整数として読みません。6 バイトの MAC は MAC リテラルとの比較なら書けます。`where` では `==` / `!=`、bracket では順序比較も使えます。`where` で MAC の算術や、MAC と整数リテラルや別の field との比較を書くと `ErrNotImplemented` になります。3 バイトの field (`vxlan.vni`、`geneve.vni`、`nsh.spi`) は bracket でも `where` でもそのままでは読めないので、field 全体を指す bit-slice で書きます。
 
 ```
 eth where eth.src + 1 == eth.dst                    # ErrNotImplemented
@@ -693,7 +699,7 @@ Literal narrow (§4.1 / §7.3) では、負数を 2 の補数で uint64 化し�
 
 ## 10. 関連ドキュメント
 
-- [`dsl-introduction.md`](./dsl-introduction.md) は、Kunai の概要と各ページへの案内です。
+- [`dsl-introduction.md`](./dsl-introduction.md) は Kunai の概要と各ページへの案内です。
 - [`dsl-grammar.md`](./dsl-grammar.md) は形式的な EBNF と例文で、本書の具象構文側にあたります。
 - [`dsl-semantics.md`](./dsl-semantics.md) は Part II で、抽象構文、型付け規則、操作的意味論を扱います。
 - [`dsl-internals.md`](./dsl-internals.md) はコンパイラの実装を説明しています。

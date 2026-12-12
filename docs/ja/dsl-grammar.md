@@ -150,11 +150,15 @@ index          ::= '[' (integer (':' integer)? | field-ref) ']'
 network-literal ::= ipv4 | ipv4-cidr | ipv6 | ipv6-cidr | mac
 ```
 
+#### action と比較式
+
 `action` キーワードは DSL レベルで予約された atom で、host がパケット処理完了状態を保持する 1 register を登録すれば、それをフィルタ対象にできる機能です。XDP host (`--mode exit`) が XDP retval を、tc host adapter が TC verdict を、それぞれ completion-state register として `Capabilities.Lang.Action` 経由で公開します。
 
 右辺の `ident` は host が登録した name → int32 mapping を resolver が lookup するため、有効な名前集合は DSL レベルのキーワードではなく host が決めます。同梱の XDP host adapter は `XDP_ABORTED` / `XDP_DROP` / `XDP_PASS` / `XDP_TX` / `XDP_REDIRECT` を登録します。
 
 LHS / RHS は対称です。`cmp-expr` は両 operand に IPv4/IPv6/MAC/CIDR の network literal を許容します。例えば `443 == tcp.dport`、`10.0.0.0/24 == ipv4.dst`、`fe80::1 == ipv6.src` と書けます。network literal は各 operand の先頭を lexer 値モードで読み、比較時に相手が単一の field-ref であることを検査します。順序比較は仕様上拒否されます。型ルールは [`dsl-types.md §6.2`](./dsl-types.md#62-比較演算------) を参照してください。
+
+#### Bool 文脈と括弧
 
 `bool-atom` 位置に `field-ref` が来た場合、その field の型が `Int<N>` であれば、C 風に Bool 文脈で `!= 0` として coerce されます。詳細は [`dsl-types.md §5.4`](./dsl-types.md#54-intn--bool-coercion-bool-文脈) を参照してください。
 
@@ -171,12 +175,14 @@ where (tcp.dport == 443) == gtp.opt.exists   # parens 越しの bool-eq (iff)
 
 `bool-atom` を `==` / `!=` で組み合わせた形式は `WAtomBoolEq` (= iff / xor) として扱われます。詳細は [`dsl-types.md §6.2`](./dsl-types.md#62-比較演算------) を参照してください。
 
+#### field-ref と演算子の優先順位
+
 field-ref の shape、つまり where 節で使えるフィールドアクセスは次のとおりです。
 
 | Shape | 例 | 意味 |
 |---|---|---|
 | `proto.field` | `tcp.dport` | primary header の field |
-| `@label.field` | `outer.src` | 同じ protocol が複数あるときの、ラベルによる識別 |
+| `@label.field` | `outer.src` | 同じ protocol が複数あるときのラベルによる識別 |
 | `proto.aux.field` | `gtp.opt.next_ext` | 単発 aux header の field (auto gating) |
 | `proto.aux.exists` | `gtp.opt.exists` | aux が抽出されたかを表す bool です。`where gtp.opt.exists` のように bare bool atom として書けます。 |
 | `proto.options.valid` / `proto[options.valid]` | `tcp.options.valid`, `tcp[options.valid]` | 宣言された option 領域 (ipv4 の IHL、tcp の data_offset、geneve の opt_len) が壊れずに読めたかを表す bool です。領域が壊れていても packet は reject されず、option が無い扱いになるので (D-029)、壊れた packet を弾くにはこれを使います。layer が無ければ false です。 |
@@ -194,6 +200,8 @@ field-ref の shape、つまり where 節で使えるフィールドアクセス
 | `atom` | `where.go::parseWherePrimary` | `outer.dst` / `0xc0a80101` / `tcp.options.MSS.value` |
 
 二項演算子は `parseWhereExpr` が precedence climbing で 1 つの関数にまとめて処理します。優先順位は弱い順に `or`、`and`、比較、add-class (`+` `-` `|` `^`)、mul-class (`*` `/` `%` `&` `<<` `>>`) の 5 段です。
+
+#### 量化子と制約
 
 `any` / `all` の quantifier 仕様は次のとおりです。
 - `any(EXPR)` は ∃ にあたります。EXPR 内の index 無しの aux header stack 参照を iteration 変数として扱い、stack の少なくとも 1 entry が EXPR を満たすとき true になります。
