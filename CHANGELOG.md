@@ -1,5 +1,54 @@
 # Changelog
 
+## [0.34.3](https://github.com/takehaya/bpf-ninja/compare/v0.34.2...v0.34.3) (2026-12-12)
+
+
+### 🐛 Bug Fixes
+
+* **kunai:** write octal integers with 0o and refuse a bare leading zero ([#394](https://github.com/takehaya/bpf-ninja/issues/394)) ([ebfc76e](https://github.com/takehaya/bpf-ninja/commit/ebfc76ef2aa7a3447f4e32f8dc8e351a9e7139cd))
+
+
+### 📝 Documentation
+
+* add internal pages and figures for inject-run's rewrite, supervisor and checks ([#383](https://github.com/takehaya/bpf-ninja/issues/383)) ([566b2bd](https://github.com/takehaya/bpf-ninja/commit/566b2bd6726221ae889ad3456777e884126e95d9))
+* add Japanese pages for capture completion and inject-run ([#375](https://github.com/takehaya/bpf-ninja/issues/375)) ([c0a3162](https://github.com/takehaya/bpf-ninja/commit/c0a3162d5285aed6be0865aace6660626d349f09))
+* add the English DSL and CLI references, and correct three flag help texts ([#389](https://github.com/takehaya/bpf-ninja/issues/389)) ([ada2c29](https://github.com/takehaya/bpf-ninja/commit/ada2c291a49ea1d7f7e245c0cf39da0cafef7996))
+* add the English guides for capture, the Kunai DSL, recipes and operation ([#386](https://github.com/takehaya/bpf-ninja/issues/386)) ([17b5318](https://github.com/takehaya/bpf-ninja/commit/17b5318dfc4a7e2285ee19161ab7f28f5d13d3d7))
+* add the English injection internals and decision records, and retire two old design documents ([#387](https://github.com/takehaya/bpf-ninja/issues/387)) ([f063f46](https://github.com/takehaya/bpf-ninja/commit/f063f460ea82fc6f4302306021370625257e6910))
+* add the English internal pages for the capture path and the Kunai compiler ([#388](https://github.com/takehaya/bpf-ninja/issues/388)) ([7adb893](https://github.com/takehaya/bpf-ninja/commit/7adb89397341ba9b09d4dd9114e5728175f78158))
+* add the logos and the mascot, and drop the note about the old name ([#378](https://github.com/takehaya/bpf-ninja/issues/378)) ([7a5d042](https://github.com/takehaya/bpf-ninja/commit/7a5d04201e6d3da531fded81e3428f8b23a3865d))
+* bring the Japanese inject-run pages level with the English ones and add two reference pages to both books ([#390](https://github.com/takehaya/bpf-ninja/issues/390)) ([cf5bea8](https://github.com/takehaya/bpf-ninja/commit/cf5bea85789b5972d9f2b48a818f662eca90fdb2))
+* clarify gated capture hold/counters, cap section list volume, and clean up JA translationese ([#407](https://github.com/takehaya/bpf-ninja/issues/407)) ([b1364c1](https://github.com/takehaya/bpf-ninja/commit/b1364c149163855f8643a96402953ce432dc600c))
+* correct and clarify the places a first read found wrong or unclear ([#400](https://github.com/takehaya/bpf-ninja/issues/400)) ([aea66bf](https://github.com/takehaya/bpf-ninja/commit/aea66bf642ef7c15cc98b6933bca972297e2f0f2))
+* correct descriptions that disagree with the implementation ([#368](https://github.com/takehaya/bpf-ninja/issues/368)) ([d89d110](https://github.com/takehaya/bpf-ninja/commit/d89d11011108704852b196ebb554513b5714d14d))
+* correct stale facts in the Kunai reference pages ([#374](https://github.com/takehaya/bpf-ninja/issues/374)) ([6e89d43](https://github.com/takehaya/bpf-ninja/commit/6e89d43f0acfbf9ab1d0756e0ed0f5513c1b181b))
+* describe the 0o prefix and the address re-read in the Kunai lexer internals ([#395](https://github.com/takehaya/bpf-ninja/issues/395)) ([e924a75](https://github.com/takehaya/bpf-ninja/commit/e924a7536e3fec0830ca33580bce56d960b2457e))
+* end Japanese headings on a predicate and drop emoji marks from the type tables ([#402](https://github.com/takehaya/bpf-ninja/issues/402)) ([0b2d52c](https://github.com/takehaya/bpf-ninja/commit/0b2d52c05d7867193ad58f2f09cc3e32a7440753))
+* enforce prose density in site build and add protocol, arg-filter, and regionval figures ([#405](https://github.com/takehaya/bpf-ninja/issues/405)) ([0a63a06](https://github.com/takehaya/bpf-ninja/commit/0a63a0618cb8e4a3781e8fb091e637d0f3fe4e6b))
+* even out sentence splits, link texts and table style left over from the prose polish ([#403](https://github.com/takehaya/bpf-ninja/issues/403)) ([7fa1582](https://github.com/takehaya/bpf-ninja/commit/7fa1582963b5f998b6a78c971b77b9063136641a))
+* finish the polite form in the Japanese DSL and usage pages ([#393](https://github.com/takehaya/bpf-ninja/issues/393)) ([1b9d1b5](https://github.com/takehaya/bpf-ninja/commit/1b9d1b5e2baca3e447f033991d88e74b1b7ff2a6))
+* fix the Japanese usage and DSL pages where they disagreed with the code, and add the Japanese attach troubleshooting page ([#391](https://github.com/takehaya/bpf-ninja/issues/391)) ([e99b64b](https://github.com/takehaya/bpf-ninja/commit/e99b64bf2e447c463b771b67c85fbdae18c416fc))
+* **inject-run:** correct statements that are broader or narrower than the code ([#376](https://github.com/takehaya/bpf-ninja/issues/376)) ([1efbff6](https://github.com/takehaya/bpf-ninja/commit/1efbff6ca15d6e818b744dc89849ac4e2cc6aa5c))
+* make the root README a short entry page ([#397](https://github.com/takehaya/bpf-ninja/issues/397)) ([3cb9158](https://github.com/takehaya/bpf-ninja/commit/3cb9158757008284befe86a23f30ca6157796bc3))
+* polish Japanese and English prose and add capture-points figure ([#401](https://github.com/takehaya/bpf-ninja/issues/401)) ([8578be1](https://github.com/takehaya/bpf-ninja/commit/8578be1e2a293b366575573dd6c1c03b113d8bee))
+* put the remaining plain-form Japanese pages into polite form ([#392](https://github.com/takehaya/bpf-ninja/issues/392)) ([433e124](https://github.com/takehaya/bpf-ninja/commit/433e1248edcc8d64e3c9e21f25a60adb1e6bfcd8))
+* remove moved-section stubs from the DSL guide and sync the Japanese guides ([#369](https://github.com/takehaya/bpf-ninja/issues/369)) ([c8bd412](https://github.com/takehaya/bpf-ninja/commit/c8bd41205e6685706952145fd6f09cae1edcec25))
+* reorganise the Japanese guides and reference by subject ([#382](https://github.com/takehaya/bpf-ninja/issues/382)) ([d8ff586](https://github.com/takehaya/bpf-ninja/commit/d8ff5864f971521bec6fe74de3add61bec87fe53))
+* replace the ASCII diagrams in the Japanese internal pages with figures ([#385](https://github.com/takehaya/bpf-ninja/issues/385)) ([241e31f](https://github.com/takehaya/bpf-ninja/commit/241e31f068197777d5d63f28f9cd9df8a8555998))
+* restructure dense prose to STE-100 limits and add tc VLAN figure ([#404](https://github.com/takehaya/bpf-ninja/issues/404)) ([513681b](https://github.com/takehaya/bpf-ninja/commit/513681bb3f55e141a96e705677e4a7076412cf69))
+* rewrite the Japanese capture datapath page against the current code ([#377](https://github.com/takehaya/bpf-ninja/issues/377)) ([f021f28](https://github.com/takehaya/bpf-ninja/commit/f021f288f0d6e5f1a5463ae3c010f9f40757bb76))
+* rewrite the Kunai compiler internals from the current code ([#381](https://github.com/takehaya/bpf-ninja/issues/381)) ([322e35e](https://github.com/takehaya/bpf-ninja/commit/322e35e32271c9e1c203c978898086fc7257334c))
+* split dense leaf sections, add stack-floor figure, and polish Japanese prose with yomiyasu ([#406](https://github.com/takehaya/bpf-ninja/issues/406)) ([fe66d73](https://github.com/takehaya/bpf-ninja/commit/fe66d73053460ab072abb77ad468f327c1a1fcc0))
+* split long sentences and drop end-of-sentence parentheses ([#398](https://github.com/takehaya/bpf-ninja/issues/398)) ([991d227](https://github.com/takehaya/bpf-ninja/commit/991d227ea301a4f97444373d8ee09a274f232a45))
+* split the English inject-run page into the seven pages of the Japanese book ([#384](https://github.com/takehaya/bpf-ninja/issues/384)) ([36e6508](https://github.com/takehaya/bpf-ninja/commit/36e65085b08492697b018c93b78018c734a295d7))
+* use the wordmark logos and move the logo files to docs/icons ([#396](https://github.com/takehaya/bpf-ninja/issues/396)) ([bbdec0e](https://github.com/takehaya/bpf-ninja/commit/bbdec0efbb6f52df3bb46f9a9bb1204ea31cf71f))
+* **website:** add mdBook + TikZ figure pipeline and GitHub Pages workflow ([#366](https://github.com/takehaya/bpf-ninja/issues/366)) ([a4d0b36](https://github.com/takehaya/bpf-ninja/commit/a4d0b36d7d4d311e9e0dd98f588c96383a363ad1))
+* **website:** build a Japanese and an English book for each version ([#379](https://github.com/takehaya/bpf-ninja/issues/379)) ([aaab2cd](https://github.com/takehaya/bpf-ninja/commit/aaab2cd70a742303e00708ce0de62332f68431a9))
+* **website:** build each release tag as its own version with a selector ([#371](https://github.com/takehaya/bpf-ninja/issues/371)) ([068aa0a](https://github.com/takehaya/bpf-ninja/commit/068aa0a01e0df3e112d406ce0ad2a1ad3ad7543c))
+* **website:** group Part 4 into three chapters ([#373](https://github.com/takehaya/bpf-ninja/issues/373)) ([3b91f8a](https://github.com/takehaya/bpf-ninja/commit/3b91f8a44dd92fd7b68a8f82b3cf027f3cc779d2))
+* **website:** make sidebar parts and chapters collapsible ([#370](https://github.com/takehaya/bpf-ninja/issues/370)) ([59aaf0e](https://github.com/takehaya/bpf-ninja/commit/59aaf0e3c04df56c26e13ff6821023216eddda03))
+* **website:** open the sidebar by default and remember collapsed sections ([#380](https://github.com/takehaya/bpf-ninja/issues/380)) ([b91cd86](https://github.com/takehaya/bpf-ninja/commit/b91cd86f04bb9c454e257b67760463c49a04af19))
+
 ## [0.34.2](https://github.com/takehaya/bpf-ninja/compare/v0.34.1...v0.34.2) (2026-12-08)
 
 
