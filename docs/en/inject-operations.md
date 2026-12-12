@@ -185,12 +185,16 @@ The search is a bounded heuristic, not a search for the one site at fault: a ker
 
 ### Search steps
 
-1. The candidates for dropping are the sites that the refused rewrite hooked. A lookup that the rule selects explicitly with `map` is not a candidate, nor is the dispatch entry. The entry hook is never dropped.
-2. The candidates are ordered as lookups, other map calls, tail calls, and callees with a typed table row. Result-only hooks of helpers and then kernel functions follow. Among result-only hooks, scalar ones come before pointer ones; within each kind, the order is by pc.
-3. First, `inject-run` loads the rewrite without any of the candidates. This is the base. If the kernel refuses the base, the original program loads, or under `--fail-closed` the load fails with `EPERM`.
-4. When the base hooks nothing, the base is the original program itself. That is the case for a rule without `entry` and without a `map` lookup. Such a base is not loaded and does not count against the budget, and the search starts from it.
-5. By bisection, the search keeps the longest prefix of the candidates that loads together with the sites kept so far, and drops the next site. It then tries the other sites of that site's hook together, then each alone, and then the kept sites plus the rest. It repeats until no candidate is left.
-6. Finally, `inject-run` loads the last rewrite that a trial accepted, exactly as it was tried: the same sites, instructions and metadata, never a combination that no trial loaded. If the kernel still refuses it, the original program loads, or under `--fail-closed` the load fails with `EPERM`.
+The candidates for dropping are the sites that the refused rewrite hooked. A lookup that the rule selects explicitly with `map` is not a candidate, nor is the dispatch entry. The entry hook is never dropped.
+
+The candidates are ordered as lookups, other map calls, tail calls, and callees with a typed table row. Result-only hooks of helpers and then kernel functions follow. Among result-only hooks, scalar ones come before pointer ones; within each kind, the order is by pc.
+
+The search proceeds in four steps:
+
+1. First, `inject-run` loads the rewrite without any of the candidates. This is the base. If the kernel refuses the base, the original program loads, or under `--fail-closed` the load fails with `EPERM`.
+2. When the base hooks nothing, the base is the original program itself. That is the case for a rule without `entry` and without a `map` lookup. Such a base is not loaded and does not count against the budget, and the search starts from it.
+3. By bisection, the search keeps the longest prefix of the candidates that loads together with the sites kept so far, and drops the next site. It then tries the other sites of that site's hook together, then each alone, and then the kept sites plus the rest. It repeats until no candidate is left.
+4. Finally, `inject-run` loads the last rewrite that a trial accepted, exactly as it was tried: the same sites, instructions and metadata, never a combination that no trial loaded. If the kernel still refuses it, the original program loads, or under `--fail-closed` the load fails with `EPERM`.
 
 ### Dropped sites and the trial budget
 
@@ -252,6 +256,8 @@ Figure [-@fig:inject-ops-symbolic-window] shows how symbolic execution checks a 
 
 ![Non-interference obligations and hook argument bindings checked by symbolic execution on a lookup site window](../figures/svg/regionval-symbolic-window.svg){#fig:inject-ops-symbolic-window width=155mm}
 
+### How validation runs
+
 A validation runs like this:
 
 - Right before the rewrite is loaded, `inject-run` writes a capture file into a new private temporary directory. The file holds the original and the rewritten instructions it checked, both programs' function records, the rewrite's BTF, the stack floors the rewrite used, and the instruction correspondence.
@@ -260,6 +266,8 @@ A validation runs like this:
 - Replacing the `bpf-ninja` file during the run does not change the validator.
 - The validator shares no code with the rewriter or the checker.
 - After the validator returns, `inject-run` reads the instructions from the tracee again and rejects the rewrite if they changed. A thread of the loader can still change them after that read, and the function and line records are not read again.
+
+### Validation results and cost
 
 The results are:
 
@@ -284,13 +292,17 @@ It installs the filter when the target's first syscall returns; `execve`, `execv
 - Each of those stops costs the target about 12 to 14 µs. A target that makes many syscalls, such as one that updates maps in a loop, runs much slower.
 - What is injected is the same in both modes.
 
-When the filter is in place, `inject-run` logs `inject-run: stopping only on bpf()`.
-In these cases it stops on every syscall instead, and logs `inject-run: stopping on every syscall: REASON`:
+### When inject-run falls back to every syscall
+
+When the filter is in place, `inject-run` logs `inject-run: stopping only on bpf()` to stderr.
+In these cases it stops on every syscall instead, and logs `inject-run: stopping on every syscall: REASON` to stderr:
 
 - The target already runs under seccomp: `Seccomp` in `/proc/PID/status` is not 0. A filter inherited from a container runtime or a systemd unit could kill or refuse the call that adds the filter.
 - `seccomp(2)` refuses the filter, for example with `EACCES` because the target lacks `CAP_SYS_ADMIN` and `inject-run` never sets `no_new_privs`, or with `EINVAL` or `ENOSYS` on a kernel without seccomp filter support.
 - The target's seccomp mode cannot be read from `/proc/PID/status`.
 - The target's first syscall comes from a process that is not native x86-64, or from a process that has more than one thread.
+
+### Child processes and mode differences
 
 The filter is never removed, and child processes inherit it.
 A `SECCOMP_RET_TRACE` with no tracer fails `bpf(2)` with `ENOSYS`.
@@ -298,7 +310,7 @@ The filter mode therefore behaves like this:
 
 - `inject-run` traces every child process until it exits, without instrumenting it, even after the target has exited.
 - `inject-run` returns when the last child process exits, with the target's status, as `strace -f` does.
-- If child processes are still running when the target exits, it logs `inject-run: target exited with status N; waiting for M child processes (PIDs ...); interrupt to kill them`.
+- If child processes are still running when the target exits, it logs `inject-run: target exited with status N; waiting for M child processes (PIDs ...); interrupt to kill them` to stderr.
 - A loader that leaves a daemon behind therefore keeps `inject-run` waiting. Use `--stop-every-syscall` to let the daemon outlive `inject-run`.
 - A child created with `clone(CLONE_UNTRACED)` is not traced. It carries the filter without a tracer, so its program and BTF loads fail with `ENOSYS`, and so do those of anything it executes.
 
@@ -330,31 +342,30 @@ Figure [-@fig:inject-ops-segment-preservation] shows how each validated window p
 
 ### Call and memory premises
 
-- The original calls no helper that returns code addresses, a call stack, or branch records (`bpf_get_stack`, `bpf_get_stackid`, `bpf_get_task_stack`, `bpf_get_branch_snapshot`, `bpf_get_func_ip`, `bpf_read_branch_records`). It also calls no helper that returns a perf counter (`bpf_perf_event_read`, `bpf_perf_event_read_value`, `bpf_perf_prog_read_value`).
-- The original calls no helper that calls back into, or registers, a subprogram of the same program (`bpf_for_each_map_elem`, `bpf_loop`, `bpf_find_vma`, `bpf_user_ringbuf_drain`, `bpf_timer_set_callback`). It also does not take or release a lock the verifier tracks with `bpf_spin_lock` and `bpf_spin_unlock`.
-- Helpers that only cause other programs to run, such as `bpf_tail_call` or a sockmap update, and helpers that take and release a lock inside the call, are within the premise.
-- The original calls no kernel function that takes a callback, that is, one with a parameter that points to a function prototype. It also calls none of these kernel functions:
-  - the lock and critical-section functions `bpf_res_spin_lock*`, `bpf_res_spin_unlock*`, `bpf_preempt_disable`, `bpf_preempt_enable`, `bpf_rcu_read_lock`, `bpf_rcu_read_unlock`, `bpf_local_irq_save` and `bpf_local_irq_restore`
-  - the callback registrations `bpf_rbtree_add_impl`, `bpf_wq_set_callback`, `bpf_wq_set_callback_impl`, `bpf_task_work_schedule_signal` and `bpf_task_work_schedule_resume`, and the `_impl` forms of the last two
-  - `bpf_throw`
-  - the iterators `bpf_iter_*_new`, `_next` and `_destroy`
-  - the functions the verifier lets run with a lock held: `bpf_list_*`, `bpf_rbtree_*`, `bpf_refcount_acquire_impl`, `bpf_stream_*` and `bpf_arena_*_pages`
-  - the allocation functions `bpf_obj_new_impl`, `bpf_percpu_obj_new_impl`, `bpf_obj_drop_impl` and `bpf_percpu_obj_drop_impl`
-  - the casts `bpf_cast_to_kern_ctx` and `bpf_rdonly_cast`
-  - `bpf_session_cookie`, `bpf_session_is_return` and `__bpf_trap`
-- Kernel functions that return nothing, such as `bpf_ct_release`, are within the premise, although `calls` cannot hook them.
-- Seven helpers depend on the program's code or on counters only through how they are used: `bpf_probe_read_kernel`, `bpf_probe_read_kernel_str`, `bpf_snprintf`, `bpf_snprintf_btf`, `bpf_trace_printk`, `bpf_trace_vprintk` and `bpf_perf_event_output`. The program does not hand the first six an address of its own code or of the kernel stack. The records it sends with `bpf_perf_event_output`, `bpf_trace_printk` and `bpf_trace_vprintk` are compared without the stacks, counters and time that the consumer adds to them.
-- The program does not observe its stack or task memory through typed task or per-CPU pointers.
-- The program does not store pointers to its own code or stack into a map, the packet or an output record. Such pointers are the address of a subprogram, obtained with `ld_imm64` of a function, and, in a subprogram, the distance from its frame to a caller's frame. The reserved slots change that distance. Both need `CAP_PERFMON`.
+The premise assumes the original program calls none of the helpers or kernel functions listed below.
+
+| Category | Excluded calls |
+|---|---|
+| Code, stack, branch, and perf helpers | Helpers returning code addresses, a call stack, or branch records: `bpf_get_stack`, `bpf_get_stackid`, `bpf_get_task_stack`, `bpf_get_branch_snapshot`, `bpf_get_func_ip`, `bpf_read_branch_records`. Perf-counter helpers: `bpf_perf_event_read`, `bpf_perf_event_read_value`, `bpf_perf_prog_read_value`. |
+| Subprogram callback and lock helpers | Helpers that call back into or register a subprogram of the same program: `bpf_for_each_map_elem`, `bpf_loop`, `bpf_find_vma`, `bpf_user_ringbuf_drain`, `bpf_timer_set_callback`. Verifier-tracked locks: `bpf_spin_lock`, `bpf_spin_unlock`. |
+| Callback and exception kernel functions | Any kernel function with a parameter pointing to a function prototype. Also `bpf_rbtree_add_impl`, `bpf_wq_set_callback`, `bpf_wq_set_callback_impl`, `bpf_task_work_schedule_signal`, `bpf_task_work_schedule_resume`, the `_impl` forms of the last two, and `bpf_throw`. |
+| Lock and critical-section kernel functions | `bpf_res_spin_lock*`, `bpf_res_spin_unlock*`, `bpf_preempt_disable`, `bpf_preempt_enable`, `bpf_rcu_read_lock`, `bpf_rcu_read_unlock`, `bpf_local_irq_save`, `bpf_local_irq_restore`. |
+| Iterators and lock-held kernel functions | Iterators `bpf_iter_*_new`, `_next`, `_destroy`. Functions the verifier lets run with a lock held: `bpf_list_*`, `bpf_rbtree_*`, `bpf_refcount_acquire_impl`, `bpf_stream_*`, `bpf_arena_*_pages`. |
+| Allocation, cast, and other kernel functions | `bpf_obj_new_impl`, `bpf_percpu_obj_new_impl`, `bpf_obj_drop_impl`, `bpf_percpu_obj_drop_impl`, `bpf_cast_to_kern_ctx`, `bpf_rdonly_cast`, `bpf_session_cookie`, `bpf_session_is_return`, `__bpf_trap`. |
+
+Helpers that only cause other programs to run, such as `bpf_tail_call` or a sockmap update, and helpers that take and release a lock inside the call, are within the premise. Kernel functions that return nothing, such as `bpf_ct_release`, are also within the premise, although `calls` cannot hook them.
+
+Seven helpers depend on the program's code or on counters only through how they are used: `bpf_probe_read_kernel`, `bpf_probe_read_kernel_str`, `bpf_snprintf`, `bpf_snprintf_btf`, `bpf_trace_printk`, `bpf_trace_vprintk` and `bpf_perf_event_output`. The program does not hand the first six an address of its own code or of the kernel stack. The records it sends with `bpf_perf_event_output`, `bpf_trace_printk` and `bpf_trace_vprintk` are compared without the stacks, counters and time that the consumer adds to them.
+
+The program does not observe its stack or task memory through typed task or per-CPU pointers. It also does not store pointers to its own code or stack into a map, the packet or an output record. Such pointers are the address of a subprogram, obtained with `ld_imm64` of a function, and, in a subprogram, the distance from its frame to a caller's frame. The reserved slots change that distance, and both need `CAP_PERFMON`.
 
 ### Runtime environment and reviewed kernel functions
 
-- The stack slots the tool reserves lie below every access the original program makes. The stack audit checks this before every rewrite.
-- The same inputs and state include concurrent updates by other programs and by user space, and the random number stream. Time is not part of them: the clock helpers stay callable and may return other values.
-- The verifier treats both programs alike where it rewrites calls, that is, fast-call patterns and hidden arguments.
-- Every kernel function the program calls has been checked against the premise. The checked ones are `bpf_xdp_ct_lookup`, `bpf_skb_ct_lookup`, and `bpf_ct_release` in vmlinux and in the `nf_conntrack` module. A review record matches both the function name and the defining kernel BTF (vmlinux or the module's kernel name passed by the load).
-- That match establishes only the BTF definition, not which code runs. After checking the call against that BTF, the kernel resolves the function's address by global name across vmlinux and loaded modules. The premise therefore also assumes no other loaded module defines a symbol of that name.
-- The XDP receive-metadata functions are not checked, because the verifier substitutes the driver's own function for them, and a driver's function can run other code. `inject-run` does not name the driver.
+The stack slots the tool reserves lie below every access the original program makes, and the stack audit checks this before every rewrite. The same inputs and state include concurrent updates by other programs and by user space, and the random number stream. Time is not part of them: the clock helpers stay callable and may return other values. Where the verifier rewrites calls, such as fast-call patterns and hidden arguments, it treats both programs alike.
+
+Every kernel function the program calls has been checked against the premise. The checked ones are `bpf_xdp_ct_lookup`, `bpf_skb_ct_lookup`, and `bpf_ct_release` in vmlinux and in the `nf_conntrack` module. A review record matches both the function name and the defining kernel BTF (vmlinux or the module's kernel name passed by the load).
+
+That match establishes only the BTF definition, not which code runs. After checking the call against that BTF, the kernel resolves the function's address by global name across vmlinux and loaded modules. The premise therefore also assumes no other loaded module defines a symbol of that name. The XDP receive-metadata functions are not checked, because the verifier substitutes the driver's own function for them, and a driver's function can run other code. `inject-run` does not name the driver.
 
 ### Recording loads outside the premise
 
@@ -374,27 +385,24 @@ A load outside the premise appears in two fields of the [hooks file](inject-refe
 
 ### Processes and loaders
 
-- `inject-run` instruments only the launched process and its threads. [Choose how the target stops on syscalls](#choose-how-the-target-stops-on-syscalls) describes what happens to child processes.
-- It cannot attach to a running process.
-- Sibling threads keep running while the loading thread is stopped. The checker reads the substituted stream immediately before it resumes the loading thread, but it does not stop a sibling from changing that buffer afterward.
-- Do not use `inject-run` with loaders that change load buffers, replace referenced fds, unshare fd tables or exec while another thread loads a program.
-- `inject-run` forwards ordinary signals outside syscall replay. The target and the child processes it follows stay stopped on `SIGSTOP` until `SIGCONT`, and `State` shows `t` (tracing stop). A thread in syscall replay is the exception: it finishes the replay and runs on.
-- It does not fully support seccomp tracing and notification, or uncatchable signals during replay. Another unexpected stop during replay ends supervision.
-- It handles only native x86-64 `bpf(2)` calls. Compat and x32 calls pass through without injection.
-- The integration tests use a Go loader built on cilium/ebpf. C and libbpf loaders go through the same syscall path but have no integration test.
+| Area | Limit |
+|---|---|
+| Target processes and attach | `inject-run` instruments only the launched process and its threads, and cannot attach to a running process. [Choose how the target stops on syscalls](#choose-how-the-target-stops-on-syscalls) describes what happens to child processes. |
+| Sibling threads and concurrent changes | Sibling threads keep running while the loading thread is stopped. The checker reads the substituted stream right before resuming, but cannot stop a sibling from changing that buffer afterward. Do not use `inject-run` with loaders that change load buffers, replace referenced fds, unshare fd tables, or exec during another thread's load. |
+| Ordinary signals | `inject-run` forwards ordinary signals outside syscall replay. The target and followed child processes stay stopped on `SIGSTOP` until `SIGCONT`, with `State` `t` (tracing stop). A thread in syscall replay is the exception: it finishes the replay and runs on. |
+| Seccomp and replay stops | It does not fully support seccomp tracing and notification, or uncatchable signals during replay. Another unexpected stop during replay ends supervision. |
+| ABI and tested loaders | It handles only native x86-64 `bpf(2)` calls; compat and x32 calls pass through without injection. The integration tests use a Go loader built on cilium/ebpf. C and libbpf loaders use the same syscall path but have no integration test. |
 
 ### Programs that can be rewritten
 
-- `inject-run` can rewrite only XDP, tc, cgroup_skb and netfilter programs loaded with BTF and `func_info`. The program types are `SchedCLS` and `SchedACT` for tc, `CGroupSKB` for cgroup_skb, and `Netfilter` for netfilter.
-- A loader without `CAP_BPF` cannot load BTF, so `inject-run` skips its cgroup_skb programs. They load unchanged, or are refused when a rule matches the load and `--fail-closed` is set.
-- One rule applies per program.
-- A rewrite needs a load with 8-byte `func_info` records and 16-byte `line_info` records. Input buffers can be at most 16 MiB each, and attr at most 4096 bytes.
-- Loads with kernel-side CO-RE records, map references by fd-array index, tokens, signatures or other unknown extensions are not rewritten.
-- If a rule matches a load that fails these conditions, the original program loads, or `--fail-closed` refuses it, just like any other unrewritable load. An unmatched load passes unchanged; `--lookups-json` logs it as `lookup discovery skipped` and omits it from the listing.
-- An fd array of module BTF for kernel-function calls passes through unchanged.
-- An offloaded XDP program gets no hooks. Such a load sets `prog_ifindex` without `BPF_F_XDP_DEV_BOUND_ONLY`. Its trial load reports no stack depth, so every site has the reason `stack audit unavailable`. A device-bound program that the host runs is hooked like any other.
-- A program with an indirect jump (`BPF_JA|BPF_X`) is not rewritten. Its sites are not observed, and it does not appear in `--lookups-json`.
-- A program that references a `BPF_MAP_TYPE_INSN_ARRAY` map and has no indirect jump fails to load under `inject-run` when a rule matches it or `--lookups-json` discovers it, even when failing open. A successful trial load binds the array, so the loads that follow get `EBUSY`. The loader may report a different final error after retrying.
+| Aspect | Limit and behavior |
+|---|---|
+| Program types and BTF | `inject-run` rewrites only XDP, tc (`SchedCLS`, `SchedACT`), cgroup_skb (`CGroupSKB`), and netfilter (`Netfilter`) programs loaded with BTF and `func_info`. A loader without `CAP_BPF` cannot load BTF, so its cgroup_skb programs load unchanged or are refused under `--fail-closed`. One rule applies per program. |
+| Record and buffer sizes | A rewrite needs 8-byte `func_info` records and 16-byte `line_info` records. Input buffers can be at most 16 MiB each, and attr at most 4096 bytes. |
+| Unsupported extensions | Loads with kernel-side CO-RE records, map references by fd-array index, tokens, signatures, or unknown extensions are not rewritten. A matched load loads unchanged or is refused under `--fail-closed`; an unmatched load passes unchanged and `--lookups-json` logs `lookup discovery skipped`. A module BTF fd array for kernel-function calls passes through unchanged. |
+| Offloaded XDP | An offloaded XDP load sets `prog_ifindex` without `BPF_F_XDP_DEV_BOUND_ONLY` and gets no hooks. Its trial load reports no stack depth, so every site has reason `stack audit unavailable`. A host-run device-bound program is hooked as usual. |
+| Indirect jump | A program with an indirect jump (`BPF_JA|BPF_X`) is not rewritten. Its sites are not observed, and it does not appear in `--lookups-json`. |
+| `BPF_MAP_TYPE_INSN_ARRAY` | A program referencing this map without an indirect jump fails to load when matched or discovered by `--lookups-json`, even when failing open. A successful trial load binds the array, so later loads get `EBUSY`, though the loader may report a different final error after retrying. |
 
 ### Rules and selectors
 
@@ -404,13 +412,17 @@ A load outside the premise appears in two fields of the [hooks file](inject-refe
 
 ### Where hooks can go
 
-- Map calls can be hooked in the entry function and in called subprograms. In a subprogram, its BTF parameter, its callers and the context value it holds must all be proved.
-- Map calls can also be hooked in `bpf_loop` and `bpf_for_each_map_elem` callbacks, when the entry function passes them a pointer into its own frame, at the same offset at every call. Such a callback loads the context from the entry's context slot through that pointer on entry. Its sites report a `ctx_source` such as `callback:r2:fp-104`: the register the callback receives the pointer in, and the pointer's offset in the entry frame.
-- A callback site's hook takes untrusted pointers, unless its key, and an update's value, are on the callback's own stack. See [Load on kernels without `arg:untrusted`](inject-observers.md#load-on-kernels-without-arguntrusted).
-- Other callbacks, and sites that cannot be proved, are skipped.
-- A static function holding no context gets one passed from the entry and stores it in its own context slot on entry. It stores either its proved context parameter or an argument register. In the latter case, the function must never read that register before writing it. Every direct call must first load that register from the caller's context slot, belonging to the entry or another such function.
-- Such a site reports a `ctx_source` such as `pass:r5@120,saved-r1@40`: the register and decoded start index of the site's function and of each function above it. `saved-` marks a function that saves its own parameter.
-- The kernel does not check the context that a generated static hook receives. That context rests on these proofs and the checker.
+Where map calls can be hooked, and how the hooks and lookups files record `ctx_source`, depend on the enclosing function:
+
+| Placement | Conditions and `ctx_source` |
+|---|---|
+| Entry function and called subprograms | Map calls can be hooked in the entry function and in called subprograms. In a subprogram, its BTF parameter, its callers, and the context value it holds must all be proved. |
+| `bpf_loop` and `bpf_for_each_map_elem` callbacks | Hooked when the entry function passes a pointer into its own frame at the same offset at every call. The callback loads context from the entry slot on entry, and `ctx_source` reports the register and offset, such as `callback:r2:fp-104`. |
+| Static functions holding no context | The entry passes context and the function saves it on entry from a proved parameter or an argument register never read before write. Every direct call must load that register from its caller's context slot. `ctx_source` lists each function's register and start index, such as `pass:r5@120,saved-r1@40` (`saved-` marks saving its own parameter). |
+
+A callback site's hook takes untrusted pointers, unless its key, and an update's value, are on the callback's own stack. See [Load on kernels without `arg:untrusted`](inject-observers.md#load-on-kernels-without-arguntrusted).
+
+Other callbacks, and sites that cannot be proved, are skipped. The kernel does not check the context that a generated static hook receives; that context rests on these proofs and the checker.
 
 ### Call hooks
 

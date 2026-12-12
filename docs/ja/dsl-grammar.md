@@ -94,30 +94,24 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* colon 区切り 6
 | `field-path` (2-part = aux) | `predicate.go::parseFieldPath` | `opt.next_ext` (gtp の auxiliary header field) |
 | `field-path` (3/4-part = option) | `predicate.go::parseFieldPath` | `options.MSS.value`、`options.SACK.blocks[0].left`。option の中の stack は option を経由して書きます。 |
 
-Op の仕様は次のとおりです。
-- `==` / `!=` はすべての value 型で使えます。
-- `<`, `<=`, `>`, `>=` は整数と IPv4 / IPv6 / MAC のアドレスリテラルで使えます。アドレスはワイヤ上のバイト列を符号なし整数として読んだ値で比べます。CIDR は `==` / `!=` だけです。
+演算子 `==` と `!=` はすべての value 型で使えます。`<`、`<=`、`>`、`>=` は整数と IPv4 / IPv6 / MAC のアドレスリテラルで使え、アドレスはワイヤ上のバイト列を符号なし整数として比べます。CIDR は `==` と `!=` だけです。
 
-`in` の仕様は次のとおりです。
-- `field in [...]` は alternative のどれか 1 つに一致すれば true です。alternative には値 (整数、IPv4 / IPv6 / MAC、CIDR) と範囲 `lo..hi` を混ぜて書けます。
-- 範囲 `lo..hi` は両端を含みます。両端は 0 以上 2^64 未満の整数で、負数とアドレスは範囲の端に書けません。そのため 128 bit の field では 2^64 以上の値を含む範囲は書けません。
-- 8 進は `0o` を付けて書きます。`010` のように先頭に 0 を付けた 10 進の数はエラーになります。10 と読む人と 8 と読む人がいるためです。
-- 範囲の両端は `integer` の書き方に加えて、`0b` の 2 進と数字の間の `_` も受け付けます。たとえば `[dport in [1_000..0x7d0]]` は 1000 から 2000 までです。
+`field in [...]` は alternative のどれか 1 つに一致すれば true です。alternative には値 (整数、IPv4 / IPv6 / MAC、CIDR) と範囲 `lo..hi` を混ぜて書けます。範囲は両端を含み、両端は 0 以上 2^64 未満の整数に限ります。負数とアドレスは範囲の端に書けないため、128 bit の field では 2^64 以上の値を含む範囲は書けません。
+
+8 進は `0o` を付けて書き、`010` のように先頭に 0 を付けた 10 進は 10 と 8 で解釈が割れるためエラーになります。範囲の両端は `integer` の書き方に加え、`0b` の 2 進と数字の間の `_` も受け付けます。たとえば `[dport in [1_000..0x7d0]]` は 1000 から 2000 までです。
 
 `has` は parser が受け付けますが、codegen が対応していないので `ErrNotImplemented` になります。flag は where 節で `tcp.flags & 0x12 == 0x12` のように bitwise `&` で検査します。詳細は [`dsl-types.md §6.1`](./dsl-types.md#61-算術演算-----------) を参照してください。
 
-CIDR の特例は次のとおりです。
-- `/0 ==` は命令ゼロになり、常に一致します。
-- `/0 !=` は `Ja dsl_reject` になり、常に不一致になります。
-- v4 の `/32` と v6 の `/128` は host match に畳み込まれます。
-- host bits が非ゼロの場合はパース時に拒否します。`10.0.0.5/24` は不可で、`10.0.0.0/24` を要求します。`10.0.0.5/30` のような境界不一致もすべて拒否し、エラーメッセージで `network would be 10.0.0.4/30` の形に誘導します。型仕様は [`dsl-types.md §4.5`](./dsl-types.md#45-cidr-リテラル) を参照してください。
+CIDR の特例は次のとおりです。型仕様は [`dsl-types.md §4.5`](./dsl-types.md#45-cidr-リテラル) を参照してください。
 
-Bracket aux predicate の仕様は次のとおりです。
-- `proto[<aux>.<field> op value]` で auxiliary header の field を読みます。
-- 例えば `gtp[opt.next_ext == 0]` は GTP-U の opt block で next_ext == 0 であることを表します。
-- GTP の opt のような gating 付き aux では、parser machine の state graph から抽出される条件を resolver が逆算し、codegen が gate を生成します。
-- gate に失敗した場合、つまり aux が未抽出の場合は predicate が false になり、パケットは拒否されます。
-- `gtp.exts` や `srv6.segments` のような aux header stack は bracket 内では index を必須とするか、`where any/all(...)` で量化します。
+| CIDR の形 | 扱い |
+|---|---|
+| `/0 ==` | 命令ゼロになり、常に一致します。 |
+| `/0 !=` | `Ja dsl_reject` になり、常に不一致になります。 |
+| v4 の `/32`、v6 の `/128` | host match に畳み込まれます。 |
+| host bits が非ゼロ | パース時に拒否します。`10.0.0.5/24` ではなく `10.0.0.0/24` を要求し、`10.0.0.5/30` のような境界不一致も `network would be 10.0.0.4/30` と案内して拒否します。 |
+
+bracket aux predicate の `proto[<aux>.<field> op value]` は auxiliary header の field を読み、`gtp[opt.next_ext == 0]` は GTP-U opt block の `next_ext == 0` を表します。GTP の `opt` のような gating 付き aux では resolver が state graph から抽出条件を逆算し、codegen が gate を生成します。gate に失敗して aux が未抽出のときは predicate が false になり、パケットは拒否されます。`gtp.exts` や `srv6.segments` のような aux header stack は bracket 内で index を付けるか、`where any/all(...)` で量化します。
 
 ### 1.4 Where 節
 
@@ -203,19 +197,19 @@ field-ref の shape、つまり where 節で使えるフィールドアクセス
 
 #### 量化子と制約
 
-`any` / `all` の quantifier 仕様は次のとおりです。
-- `any(EXPR)` は ∃ にあたります。EXPR 内の index 無しの aux header stack 参照を iteration 変数として扱い、stack の少なくとも 1 entry が EXPR を満たすとき true になります。
-- `all(EXPR)` は ∀ にあたり、全 entry が EXPR を満たすとき true になります。
-- iteration 変数として、EXPR 内に index 無しの stack 参照を 1 個だけ要求します。複数または 0 個はパース時エラーです。
-- [`dsl-internals.md` §5.5](./dsl-internals.md#55-any-と-all-を展開する) の bpf_loop の条件に当てはまる式を除き、静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系は、per-iter `iter < parent.last_entry+1` の guard を入れて、実 entry 数を超えた walk が誤 match しないよう保護します。
-- 例えば `where any(srv6.segments.addr == fc00::1)` は経路に該当 segment が含まれることを表します。`any` / `all` の対象は aux header stack だけです。`vlan+` のような量化 layer の各 header は対象にならないので、`eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` はパース時エラーになります。
+`any(EXPR)` (∃) は EXPR 内の index 無しの aux header stack 参照を iteration 変数とし、少なくとも 1 entry が EXPR を満たすとき true です。`all(EXPR)` (∀) は全 entry が EXPR を満たすとき true です。EXPR 内に index 無しの stack 参照は 1 個だけ必須で、0 個や複数はパース時エラーになります。
 
-制約は次のとおりです。
-- 算術ネストは 16 段 (`maxArithDepth`) までで、17 段以上は ErrNotImplemented になります。比較の両辺がともに 16 段の場合と、`Bool == Bool` の内側で上限が下がる場合は [`dsl-usage.md` の演算子の節](./dsl-usage.md#演算子) にまとめています。
-- `action == NAME` は、host 側で `Capabilities.Lang` の `Action` map と `ActionFetcher` を提供しているときのみ使えます。XDP の場合は fexit attach (`--mode exit`) で `pkg/kunai/host/xdp.FexitCapabilities()` 経由で有効化されます。
-- 同 protocol が 2 段以上ある場合、`proto.field` だけでは曖昧になるため `@label.field` が必須です。
-- aux predicate、stack の index 参照、options lookup は wrapper protocol の中身を見ます。そのため、protocol 側の `out` parameter declaration が必要です。詳細は `dsl-internals.md §6` を参照してください。
-- Aux 系の補助関数 / stack walk は bracket form (`proto[...]`) と where form の両方で動きます。aux field に対しても整数比較に加えてアドレスや CIDR のリテラルとの比較が書けます。例えば `srv6[segments[0].addr == fc00::/16]` や `where any(srv6.segments.addr == fc00::/16)` と書けます。
+[`dsl-internals.md` §5.5](./dsl-internals.md#55-any-と-all-を展開する) の `bpf_loop` 条件に当てはまる式を除き、静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系では、反復ごとに `iter < parent.last_entry+1` の guard を入れて実 entry 数を超えた誤 match を防ぎます。たとえば `where any(srv6.segments.addr == fc00::1)` は経路に該当 segment が含まれることを表します。`any` / `all` の対象は aux header stack だけで、`vlan+` のような量化 layer の各 header には使えないため、`eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` はパース時エラーです。
+
+where 節の主な制約は次のとおりです。
+
+| 項目 | 制約 |
+|---|---|
+| 算術ネスト | 16 段 (`maxArithDepth`) までで、17 段以上は `ErrNotImplemented` です。比較の両辺がともに 16 段のときと `Bool == Bool` の内側で上限が下がる件は [`dsl-usage.md` の演算子の節](./dsl-usage.md#演算子) にまとめています。 |
+| `action == NAME` | host 側が `Capabilities.Lang` の `Action` map と `ActionFetcher` を提供するときのみ使えます。XDP は fexit attach (`--mode exit`) で `pkg/kunai/host/xdp.FexitCapabilities()` 経由で有効になります。 |
+| 同 protocol の複数段 | `proto.field` だけでは曖昧になるため `@label.field` が必須です。 |
+| aux / stack / options | wrapper protocol の中身を見るため、protocol 側の `out` parameter declaration が必要です (`dsl-internals.md §6`)。 |
+| bracket と where の対応 | aux の補助関数と stack walk は bracket (`proto[...]`) と where の両方で動きます。aux field には整数比較に加え、`srv6[segments[0].addr == fc00::/16]` や `where any(srv6.segments.addr == fc00::/16)` のようにアドレスや CIDR も書けます。 |
 
 ### 1.5 Capture 節
 
@@ -355,18 +349,19 @@ case-keyset    ::= integer | 'true' | 'false' | '_' | 'default'
 | `state` | `vocab/p4lite/parser.go::parseState` | `state start { pkt.extract(hdr); transition accept; }` |
 | `transition` | `vocab/p4lite/parser.go::parseTransition` | `transition select(eth.ethertype) { 0x0800: ipv4; default: reject; }` |
 
-制約は次のとおりです。
-- 引数の direction は `packet_in` / `out` のみで、`in` / `inout` は未対応です。
-- statement は `obj.extract(target)` / `obj.extract(target.next)` / `pkt.advance(...)` / `pc.set(...)` / `pc.decrement(...)` のみです。`verify` / 代入文 / `if` / `else` などは未対応です。詳細は `vocab/p4lite/conformance_test.go::TestSubsetRejectsParserStatementsBeyondExtract` を参照してください。
-- `pkt.advance` の template は次の 3 種です。
-  - template A の `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` は IPv4 IHL や TCP data_offset のように、primary header の field と scale の積で trailer 長を決めます。`- K` の代わりに `& MASK` と書くマスク形 `pkt.advance(((bit<N>)(hdr.<F> & MASK)) << S)` もあります。詳細は internals §6.5 mechanism 1 を参照してください。
-  - template B の `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) << S)` は TCP TLV options のように、wire 上の length バイトを peek して advance します。slice は必須で、bit 0 を最下位ビットとする両端包含の `[hi:lo]` 順に書きます。`[0:7]` のような逆順は `use [hi:lo] convention` のエラーになります。詳細は §6.5 mechanism 7 を参照してください。
-  - template C の `pkt.advance(<INT>)` は固定のバイト数で、`pkt.advance(8)` などと書きます。
-- `pc.set(...)` は parser block の start state でのみ呼べます。counter は parser の呼び出しごとに 0 に初期化され、変更できるのは 1 回だけです。
-- `pc.set` の引数は 2 つの形です。バイト数を入れるシフト形は template A と同じ `pc.set(((bit<N>)(hdr.<F> - K)) << S)` か、そのマスク形です。要素数を入れる bare-cast 形は `pc.set((bit<N>)(hdr.<F> + K))` で、シフトがなく、`+ K` は省略できます。`pc.set(hdr.<F>)` のように field 名だけを渡す形はありません。
-- `pc.decrement(N)` / `pc.decrement(<aux>.<field>)` / `pc.decrement((bit<N>)pkt.lookahead<bit<M>>()[hi:lo])` は self-loop の反復ごとに呼びます。ゼロに到達した時点で `select(pc.is_zero())` の `true` ケースが発火します。
-- `select` のキーに書く `pkt.lookahead<bit<N>>()` には slice を付けられません。
-- `select` の case は整数、1 キーの bool match の場合の `true`/`false`、`_`、`default`、tuple のみです。同じファイルで宣言した整数の named const も case に書けます。マスクの `val &&& mask` と range の `a..b` は未対応です。
+引数の direction は `packet_in` と `out` のみで、`in` / `inout` は未対応です。statement は `obj.extract(target)`、`obj.extract(target.next)`、`pkt.advance(...)`、`pc.set(...)`、`pc.decrement(...)` に限られ、`verify` や代入文、`if` / `else` は未対応です。詳細は `vocab/p4lite/conformance_test.go::TestSubsetRejectsParserStatementsBeyondExtract` を参照してください。
+
+`pkt.advance` は次の 3 種の template を受け付けます。
+
+| Template | 形と用途 |
+|---|---|
+| A | `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` で、IPv4 IHL や TCP `data_offset` のように primary header の field と scale の積で trailer 長を決めます。`- K` の代わりに `& MASK` を使うマスク形もあり、詳細は internals §6.5 mechanism 1 です。 |
+| B | `pkt.advance(((bit<N>)pkt.lookahead<bit<M>>()[hi:lo]) << S)` で、TCP TLV options のように wire 上の length バイトを peek して進みます。slice は bit 0 を最下位ビットとする両端包含の `[hi:lo]` 順が必須で、`[0:7]` は `use [hi:lo] convention` エラーです (§6.5 mechanism 7)。 |
+| C | `pkt.advance(<INT>)` で、`pkt.advance(8)` のように固定のバイト数を進みます。 |
+
+`pc.set(...)` は parser block の start state でのみ呼べます。counter は parser 呼び出しごとに 0 に初期化され、変更できるのは 1 回だけです。引数は 2 形で、バイト数を入れるシフト形は template A と同じ `pc.set(((bit<N>)(hdr.<F> - K)) << S)` またはそのマスク形、要素数を入れる bare-cast 形はシフト無しで `+ K` を省略できる `pc.set((bit<N>)(hdr.<F> + K))` です。`pc.set(hdr.<F>)` のように field 名だけを渡す形はありません。
+
+`pc.decrement(N)`、`pc.decrement(<aux>.<field>)`、`pc.decrement((bit<N>)pkt.lookahead<bit<M>>()[hi:lo])` は self-loop の反復ごとに呼び、ゼロになると `select(pc.is_zero())` の `true` ケースが発火します。`select` のキーに書く `pkt.lookahead<bit<N>>()` には slice を付けられません。`select` の case は整数、1 キーの bool match の `true`/`false`、`_`、`default`、tuple、同ファイルの整数 named const に限ります。マスク (`val &&& mask`) と範囲 (`a..b`) は未対応です。
 
 規約として、同梱の vocab は vlan / udp / icmp などの固定サイズの protocol であっても、常に `parser <Proto>Parser(...) { state start { pkt.extract(hdr); transition accept; } }` の trivial block を宣言します。loader は `isTrivialMachine` で同じ shape を検出し、legacy の固定サイズ codegen path である `ParseStateMachine = nil` に集約します。block の有無で生成される BPF は変わりませんが、すべての vocab が同じ header + const + parser block の 3 段構成になり、`make p4c-check` も自然に通ります。
 

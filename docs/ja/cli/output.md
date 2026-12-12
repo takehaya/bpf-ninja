@@ -59,7 +59,7 @@ stdout は対話的な確認向けです。高 rate の環境では `-w` を使�
 - `convert` は入力のファイルを 1 つずつ順に書き出します。複数の CPU のファイルを渡すと、出力の packet は CPU ごとにまとまり、全体では時刻順に並びません。
 - `convert` に渡せるのは `.raw` ファイルだけです。`.cpuN` の pcap-ng shard は入力にできません。
 
-変換とデータ救出の手順は [オフライン出力処理](../examples/offline-output.md) にあります。
+変換と残った shard の回収手順は [オフライン出力処理](../examples/offline-output.md) にあります。
 
 ## tag ごとに pcap を分ける (`--split-by-tag`)
 
@@ -102,8 +102,8 @@ bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
 - `-w` が必要です。stdout は 1 本のストリームなのでファイルを分けられません。
 - `--raw-dump`、`--null-output`、[gated capture](gated-capture.md) (`--mode` を 2 つ指定) とは併用できません。
 - set に一致しなかった packet は取得されず、どのファイルにも入りません。
-- set を使わない filter では、全 packet の tag が 0 になり、`out.0.pcap` に出力されます。
-- 複数の set を参照する filter では、記述順で最後に一致した set の tag が使われます。
+- set を使わない filter では全 packet の tag が 0 になり、`out.0.pcap` に出力されます。
+- 複数の set を参照する filter では記述順で最後に一致した set の tag が使われます。
 - `--value "tag:u64"` などで tag を 8 バイトにした場合、ファイルの振り分けには下位 32 ビットが使われます。
 - live ファイルは CPU と tag の組み合わせごとに 1 つ開くため、tag の種類が多いとファイルディスクリプタを多く消費します。
   tag が多いときは `ulimit -n` を引き上げてください。
@@ -112,10 +112,10 @@ bpf-ninja merge --base out.pcap --fexit  # --mode exit で取った場合
 ### 書き込みに失敗したときの動作を知る
 
 - write、flush、close のいずれかに失敗すると、非ゼロの終了コードで終了します。不完全な shard から合算ファイルを出力して成功扱いにすることはありません。
-- 元の shard は原因調査やデータ救出のために残されます。
+- 元の shard は原因調査やデータ回収のために残されます。
 - shard が正常で合算ファイルの作成だけに失敗した場合は、capture 停止後に `bpf-ninja merge --base` で合算を再試行できます。`--finalize-on-del` では、合算に失敗しても次の巡回で自動的に再試行します。
 - `merge` は存在しない shard があっても処理を続けますが、既存の shard に破損や切り詰めがある場合はエラーにします。
-- `--finalize-on-del` で write、flush、close に失敗した tag は、再試行しても完了通知や `state=finalized` にはなりません。
+- `--finalize-on-del` で write、flush、close に失敗した tag は再試行しても完了通知や `state=finalized` にはなりません。
 - ここでいう完了とは、バッファの flush と close、および合算ファイルの rename までを指します。電源断に備える fsync は含みません。
 
 ## set del で tag の出力を完成させる (`--finalize-on-del`)
@@ -208,7 +208,7 @@ sudo bpf-ninja -i eth0 --mode xdp --set "tunnels=$PIN" \
 
 ### `--finalize-on-del` と組み合わせる
 
-- 上限に達した tag では、entry の `state` が `capped` に書き換わり、kernel 側での一致判定も止まります。
+- 上限に達した tag では entry の `state` が `capped` に書き換わり、kernel 側での一致判定も止まります。
 - 続けて完了処理に進み、`out.<tag>.pcap` を合算してから、最後に `state=finalized` へ更新します。
 - `--exit-when-capped` による終了はこの完了処理を待ちます。そのため、exit 0 した時点ですべての上限付き tag の合算ファイルと `state=finalized` がそろっています。上限到達から exit までは数秒かかります。
 - entry 自体は削除されないため、`set list` で各キーのジョブの進行状況を確認できます。

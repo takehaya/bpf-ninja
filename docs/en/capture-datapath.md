@@ -293,12 +293,16 @@ With `--mode xdp`, `runFilterDirect` puts R7 in R0 and R8 in R1, and the express
 A set lookup builds the key on the stack and then looks up the pinned map.
 There are two ways to build the key, depending on where the values come from.
 
+#### Build keys from arguments
+
 `emitSetFilters` handles keys built from arguments.
 
 - The key buffer is 64 bytes starting at `setKeyBase`; its size is `setmap.MaxKeySize`. This area is used only before `runFilter`.
 - For a set where `keyHasGaps` is true, some padding is not covered by any field, so the buffer is cleared first.
 - `emitIntArgLoad` reads integer arguments, and `emitArgMemberLoad` reads members behind pointers. The latter gets the pointer with `bpf_get_func_arg` and reads the member with `bpf_probe_read_kernel`.
 - Each value is written to `setKeyBase + FieldOff` with a width of `FieldSize`.
+
+#### Build keys from the packet
 
 `pktSetSlots` in [setslots.go](../../internal/program/setslots.go) handles keys built from the packet.
 This type implements `codegen.SetSlotResolver` and gives kunai only stack offsets.
@@ -308,6 +312,8 @@ This type implements `codegen.SetSlotResolver` and gives kunai only stack offset
 - The lower bound of the area is `pktSetKeyFloor`, -40, so the keys of all sets together can take at most 16 bytes. Beyond that, `allocErr` returns an error.
 - A scalar set has a key of one field, so it matches even when the DSL field name differs from the key's field name.
 - The instructions of the expression write the extracted field at that offset. After the expression, `emitPktSetLookups` looks up each set in the order of `referencedSets`.
+
+#### Run the lookup and carry the tag
 
 On both paths, `emitSetLookup` does the lookup itself:
 
@@ -404,6 +410,8 @@ All multi-byte fields are in host byte order, and the reader reads them with `bi
 The record block holds the values of hook arguments and members, recorded together with the packet.
 Only records of targets with `--record` enabled have one, and the writer turns it into a pcap-ng comment.
 
+#### Fix the layout and block format
+
 The layout is fixed per target when the probe is loaded.
 `recordRequest.layouts` calls `recordbuild.Build` for each target and builds a `record.Layout`.
 
@@ -430,6 +438,8 @@ KindEntry    8  u32  site
             24  key bytes, then value bytes
 ```
 
+#### Write the block in the kernel
+
 On the kernel side, `emitRecordBlock` in [record.go](../../internal/program/record.go) writes it.
 
 - `captureWithRecord` adds the size of the block to the reserve length, and `recordMode` sets `capture.ModeRecordFlag` in `mode`.
@@ -440,6 +450,8 @@ The site id is meaningful only inside the capture.
 It is the target index plus 1, and `checkCaptureShape` limits a capture to 255 targets.
 It is a different value from the pc that `--site` of `inject-run` uses.
 In a recording capture, targets without a layout also write their own site id.
+
+#### Turn the block into a comment in user space
 
 User space processes the block in this order:
 
@@ -487,6 +499,8 @@ The main fields of a slot are:
 | `holdExitLen` | The packet length at exit. |
 | `holdDepth`, `holdNextSeq`, `holdNextInv`, `holdEnterJ`, `holdEnterI` | Used only in slot 0: the depth, the sequence numbers, and the entry jiffies and call number for each depth. |
 
+#### Save the entry in the hold in fentry
+
 `buildGatedEntryInsns` for fentry runs in this order:
 
 1. If the entry of the innermost open depth is more than 1 jiffy old, it resets the depth to 0 and counts `statHoldResync`. This handles an fexit that was skipped and never restored the depth.
@@ -496,6 +510,8 @@ The main fields of a slot are:
 5. If the depth exceeds `holdSlots`, it counts `statHoldOverflow` and ends.
 6. If the slot is still valid, it counts `statHoldOverwrite` and then overwrites it.
 7. It writes the time, the identity, the lengths, the tag and the numbers, and, unless `--emit exit` is given, copies the packet with `bpf_probe_read_kernel`.
+
+#### Match and write records in fexit
 
 `buildGatedExitInsns` for fexit runs in this order:
 
@@ -731,6 +747,8 @@ The three paths have the following in common:
 - The output is written to `<output>.merging` and renamed on success. A failure leaves no partial file.
 - The shard files are kept.
 
+#### Merge behavior per path
+
 The merge with gopacket reads the packets again with `shardMerge` and writes them with `Writer.writePacketIface`.
 
 - `NgReader` does not return EPB options, so the merged file has no `epb_packetid`. `mergeFiles` sets `MultiPoint` to false.
@@ -888,12 +906,16 @@ From that point the amount left in each ring is finite, so each shard finishes w
 `--finalize-on-del` completes the output of a tag that was removed from the set while the capture runs.
 A tag barrier guarantees that no more records arrive for that tag.
 
+#### Stop new records with the tag barrier
+
 The tag barrier is in [tag_barrier.go](../../internal/program/tag_barrier.go).
 
 - `initTagBarrier` creates `ninja_closed`, a `Hash` with at most 65,536 entries. `createSetGate` calls it only when the capture or a target filter uses a set.
 - `emitTagBarrier` is placed after the filter and the set lookups and before the ring write. It looks up `ninja_closed` with the value of `tagSlot` and jumps to `exit` if an entry exists.
 - `Probe.BlockTag` inserts the tombstone of the tag and then waits for `Probe.Barrier`. When it returns, every run that let the tag through has finished everything from reserve to submit.
 - Tombstones stay until the capture ends. Even if the set gets an entry with the same tag again, no records for that tag are written.
+
+#### Close and merge the output in tagFinalizer
 
 The finalizer is `tagFinalizer` in [finalize.go](../../cmd/bpf-ninja/finalize.go).
 `capLifecycle.tick` calls `step` about once a second.

@@ -20,14 +20,18 @@ bpf-ninja -p "$PROG_ID" --func ninja_sessions --arg-filter 'value->action==2' -w
 
 ## hook に capture を付ける
 
-hook を `--func` で指定すると、hook が呼ばれたときのパケットだけを取れます。
+hook を `--func` で指定すると、プログラムが hook を呼んだときのパケットだけを取れます。
+何が取れるかは rule で決まります。
+cgroup_skb と netfilter のプログラムではパケットがネットワークヘッダから始まるため、`--func` のレコードには Ethernet ヘッダがありません。
 
-- capture がパケットを受け取るのは、プログラムが hook を呼んだときだけです。何が取れるかは rule で決まります。
-- `--list-params` は hook の整数引数とポインター引数を一覧にし、`--members` はメンバーと scalar の参照先の式を表示します。
-- `--arg-filter` では、key と value のメンバーを選べます。hook が持っていれば `site` と `status` も選べます。call hook では `arg` と `ret` を選べ、型のあるポインターの結果ではその先のフィールドも選べます。読み方は [`ret` と `arg` の読み方を確かめる](inject-call-and-capture.md#ret-と-arg-の読み方を確かめる) にあります。
-- `status.ret` と `status.flags` は `status` の半分ずつを選びます。`status` と書くと `(u32)ret | flags << 32` の全体を比較するため、`status=0` は `BPF_EXIST` 付きの push のようなフラグ付きの成功には一致しません。詳細は [ヘルパーの結果で選ぶ](arg-member-filter.md#ヘルパーの結果で選ぶ) を参照してください。
-- `--mode exit` を付けると、capture は hook から戻るときに動きます。記録される戻り値は hook のもので常に 0 であり、プログラムの action ではありません。記録を行う capture は各コメントの先頭に `return=0x00000000` と書きます。
-- cgroup_skb と netfilter のプログラムではパケットがネットワークヘッダから始まるため、`--func` のレコードには Ethernet ヘッダがありません。
+capture で使う主なオプションと指定は次のとおりです。
+
+| 指定 | 動作 |
+|---|---|
+| `--list-params`、`--members` | `--list-params` は hook の整数引数とポインター引数を一覧にし、`--members` はメンバーと scalar の参照先の式を表示します。 |
+| `--arg-filter` | key と value のメンバー、hook が持っていれば `site` と `status` を選べます。call hook では `arg` と `ret`、型のあるポインターの結果ではその先のフィールドも選べます。読み方は [`ret` と `arg` の読み方を確かめる](inject-call-and-capture.md#ret-と-arg-の読み方を確かめる) にあります。 |
+| `status.ret`、`status.flags` | `status` の半分ずつを選びます。`status` と書くと `(u32)ret \| flags << 32` の全体を比較するため、`status=0` は `BPF_EXIST` 付きの push のようなフラグ付きの成功には一致しません。詳細は [ヘルパーの結果で選ぶ](arg-member-filter.md#ヘルパーの結果で選ぶ) を参照してください。 |
+| `--mode exit` | hook から戻るときに動きます。記録される戻り値は hook のもので常に 0 であり、プログラムの action ではありません。記録を行う capture は各コメントの先頭に `return=0x00000000` と書きます。 |
 
 [例で一通りの流れを確かめる](inject-run-guide.md#例で一通りの流れを確かめる) でロードしたプログラムでは、次のようになります。
 
@@ -79,19 +83,17 @@ capture は `3 packets captured` を報告し、tcpdump の 3 行はすべて宛
 - set も使えます。`--set 'ports=/sys/fs/bpf/ports,key(dport=arg:key->dport)' --arg-filter '@ports'` のように書きます。
 - 比較、set の対応付け、読み取りの失敗については [関数の引数とメンバーで絞り込む](arg-member-filter.md) を参照してください。
 
-scalar へのポインターを取る hook では、添字 0 で値を読みます。
+bloom filter と queue のように scalar へのポインターを取る hook では、添字 0 で値を読みます。
+`ninja_seen_peek` や `ninja_recent_push` では `--arg-filter 'value[0]==64'` を使い、すべての長さが bloom filter に入った後も値の検査を続けるには `peek:any` を使います。
+例の loader は queue に大きさ 0 の BTF の key を与えているため、queue の value の型 `__u64` がマップの作成後も残ります。
+この key がないと loader は BTF なしで queue の作成をやり直し、hook は value を型のないバイト列として表すため `[0]` を使えません。
 
-- bloom filter と queue の hook は scalar へのポインターを取ります。`ninja_seen_peek` や `ninja_recent_push` では `--arg-filter 'value[0]==64'` を使います。
-- すべての長さが bloom filter に入った後も値の検査を続けるには、`peek:any` を使います。
-- 例の loader は queue に大きさ 0 の BTF の key を与えています。これにより queue の value の型 `__u64` がマップの作成後も残ります。
-- この key がないと、loader は BTF なしで queue の作成をやり直します。そのとき hook は value を型のないバイト列として表し、`[0]` を使えません。
+lookup の miss を取るには hook の形に注意します。
+型付きの lookup hook は hit のときだけ呼ばれ、`_miss` の hook には `value` 引数がありません。
+`--arg-filter 'value==null'` で miss を取るには `lookup:any` を指定した dispatch hook を使い、hit だけを value を参照せずに選ぶには `value!=null` を使います。
 
-lookup の miss を取るには、hook の形に注意します。
-
-- 型付きの lookup hook は hit のときだけ呼ばれます。`_miss` の hook には `value` 引数がありません。
-- `--arg-filter 'value==null'` で miss を取るには、`lookup:any` を指定した dispatch hook を使います。この hook の `const void *value` は NULL になることがあります。
-- `value!=null` は value を参照せずに hit を選びます。
-- global な hook の `arg:untrusted` のポインターを拒否するカーネルでは、`inject-run` がその hook を自動で static にします。test matrix の中では 6.1、6.6、6.12、6.15 がこれに当たります。`"static_untrusted": true` を書くと常に static になります。
+global な hook の `arg:untrusted` のポインターを拒否するカーネルでは、`inject-run` がその hook を自動で static にします。
+test matrix の中では 6.1、6.6、6.12、6.15 がこれに当たり、`"static_untrusted": true` を書くと常に static になります。
 
 ### static な hook での読み取りを確かめる
 
@@ -166,20 +168,20 @@ inject した hook で取得するとき、その hook がどのような値で�
 
 ### `entry` で記録する
 
-- キーと値はマップの BTF を使って復号します。無名の構造体や共用体のメンバーは `--arg-filter` と同じ名前で出力します。
-- 配列と名前付きの共用体は 16 進数で出力します。
-- マップに BTF がないときは、generic hook と dispatch hook を除き、`key=` と `value=` に生のバイト列を 16 進数で出力します。
-- `--record-max N` (既定 256、0 から 4096) はキーと値それぞれの記録バイト数の上限です。
-  `--record entry` のときだけ指定できます。
-- 値渡しの整数は、全体を記録するか、まったく記録しないかのどちらかになります。
-- ポインター、`bpf_*` 構造体 (`bpf_timer`、ロック、kptr を持つ構造体など)、およびそれらを含む配列や共用体は記録されません。
-  uapi の LPM trie キー構造体である `bpf_lpm_trie_key`、`bpf_lpm_trie_key_hdr`、`bpf_lpm_trie_key_u8` と、引数の構造体の `bpf_fib_lookup` と `bpf_ct_opts` は記録されます。`bpf_ct_opts___local` のように `___` の付いた名前も同じです。
-  プログラムが通常の整数フィールドに入れたアドレスは整数として記録されます。
-- untrusted な per-map hook の `const void *` のキーと値には、`inject-run` がマップから `bpf-ninja:key_size` と `bpf-ninja:value_size` の decl tag を付けます。
-  `entry` はこれを読んで生のバイト列を 16 進数で記録します。
-  タグが付くのは、全バイトが単純なデータであるか、その側にマップの BTF がないときだけです。ポインターや `bpf_*` フィールドを含むキーや値は記録されません。
-- generic hook と dispatch hook は複数のマップを扱うため、サイズのタグがありません。
-  `entry` は `site` (`info` の下位 32 ビット) と `info` 全体だけを `site=N info=0x...` として記録します。
+キーと値はマップの BTF を使って復号します。
+無名の構造体や共用体のメンバーは `--arg-filter` と同じ名前で出力し、配列と名前付きの共用体は 16 進数で出力します。
+マップに BTF がないときは、generic hook と dispatch hook を除き、`key=` と `value=` に生のバイト列を 16 進数で出力します。
+`--record-max N` (既定 256、0 から 4096) はキーと値それぞれの記録バイト数の上限であり、`--record entry` のときだけ指定できます。
+値渡しの整数は、全体を記録するか、まったく記録しないかのどちらかになります。
+
+ポインター、`bpf_*` 構造体 (`bpf_timer`、ロック、kptr を持つ構造体など)、およびそれらを含む配列や共用体は記録されません。
+ただし、uapi の LPM trie キー構造体である `bpf_lpm_trie_key`、`bpf_lpm_trie_key_hdr`、`bpf_lpm_trie_key_u8` と、引数の構造体の `bpf_fib_lookup` と `bpf_ct_opts` は記録されます。
+`bpf_ct_opts___local` のように `___` の付いた名前も同じです。
+プログラムが通常の整数フィールドに入れたアドレスは整数として記録されます。
+
+untrusted な per-map hook の `const void *` のキーと値には、`inject-run` がマップから `bpf-ninja:key_size` と `bpf-ninja:value_size` の decl tag を付け、`entry` はこれを読んで生のバイト列を 16 進数で記録します。
+これらのタグが付くのは全バイトが単純なデータであるか、その側にマップの BTF がないときだけであり、ポインターや `bpf_*` フィールドを含むキーや値は記録されません。
+generic hook と dispatch hook は複数のマップを扱うためサイズのタグがなく、`entry` は `site` (`info` の下位 32 ビット) と `info` 全体だけを `site=N info=0x...` として記録します。
 
 ### コメントの書式を読む
 
@@ -234,13 +236,20 @@ rec_pols_update	site=30 status=0x00000002fffffffe key->policy_index=5 value->pol
 loader が datapath を reload すると新しいプログラムがロードされますが、capture の observer は古いプログラムに付いたままです。
 そのため、`inject-run` が生成した `bpf-ninja:hook` 付き hook への capture は、開始後にロードされた同じ種類 (XDP、tc、cgroup-skb、netfilter) のプログラムを追います。
 
-- 開始時は利用者が指定したプログラムだけに observer を attach し、同じ hook を持つ既存の他プログラムには attach せず gap も報告しません。開始後は、`inject-run` のセッションや interface に関係なく、target と同じ種類で同じ hook を持つすべての新しいプログラムを追います。別の種類のプログラムが同じ名前の hook を持っていても、追跡も gap の報告も行いません。
-- 新しいプログラムは 2 つの方法で見つけます。
-  - `inject-run` から通知を受けます。capture は開始時とその後 2 秒ごとに、同じ network namespace のすべての `inject-run` に接続します。`inject-run` は hook を追加したプログラムを通知し、attach が終わるまで loader を止めるため、observer が付く前には動きません。`--fail-closed` なしで元のプログラムへ戻したロードは通知されないため、拒否が必要なら `--fail-closed` を付けます。
-  - 20 ms ごとにプログラム ID を監視します。別の network namespace にある `inject-run` や、32 個のソケットがすべて使われていた `inject-run` のプログラムはこの方法で見つけます。
-    開始時に接続できる `inject-run` がなければ、capture は `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...` を出力します。
-- 新しいプログラムのレコードは、その hook 名を持つ最初の `-p` target と同じ pcapng interface、カウンタ、ring に入ります。
-  `--arg-filter`、`--set`、`--record` は新しいプログラムの BTF に対して解決し直します。
+開始時は利用者が指定したプログラムだけに observer を attach し、同じ hook を持つ既存の他プログラムには attach せず gap も報告しません。
+開始後は、`inject-run` のセッションや interface に関係なく、target と同じ種類で同じ hook を持つすべての新しいプログラムを追います。
+別の種類のプログラムが同じ名前の hook を持っていても、追跡も gap の報告も行いません。
+
+新しいプログラムは次の 2 つの方法で見つけます。
+
+| 見つけ方 | 動作 |
+|---|---|
+| `inject-run` からの通知 | capture は開始時とその後 2 秒ごとに、同じ network namespace のすべての `inject-run` に接続します。`inject-run` は hook を追加したプログラムを通知し、attach が終わるまで loader を止めるため、observer が付く前には動きません。`--fail-closed` なしで元のプログラムへ戻したロードは通知されないため、拒否が必要なら `--fail-closed` を付けます。 |
+| 20 ms ごとのプログラム ID の監視 | 別の network namespace にある `inject-run` や、32 個のソケットがすべて使われていた `inject-run` のプログラムはこの方法で見つけます。開始時に接続できる `inject-run` がなければ、capture は `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...` を出力します。 |
+
+追跡の動作と対象範囲には次の決まりがあります。
+
+- 新しいプログラムのレコードは、その hook 名を持つ最初の `-p` target と同じ pcapng interface、カウンタ、ring に入ります。`--arg-filter`、`--set`、`--record` は新しいプログラムの BTF に対して解決し直します。
 - 対象は `--mode` を 1 つだけ使う capture です。入口と出口の両方に一致させる capture と、hook と同じ名前を持つだけの関数は追いません。
 - `--no-follow` を付けると、開始時に指定したプログラムだけに観測範囲を制限します。
 - `--site` を付けた capture も、reload 後のプログラムを追いません。

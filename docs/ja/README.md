@@ -15,7 +15,7 @@ Linux x86-64 でのみ使える実験的な機能である `inject-run` は、�
 
 | 目的 | 最初に読むページ | 次に読むページ |
 |---|---|---|
-| 必要条件を確認して最初のパケットを取得する | [導入と最初の確認](getting-started.md) | [隔離環境で ICMP を取得する](examples/capture-recipes.md) |
+| 必要条件を確認して最初のパケットを取得する | [導入と最初の確認](getting-started.md) | [専用の netns 環境で ICMP を取得する](examples/capture-recipes.md) |
 | 動作中のプログラムのパケットを取得する | [Capture の観測点と対象を選ぶ](cli/capture.md) | [出力とキャプチャの完了](cli/output.md)、[キャプチャの完了と損失の指標](capture-lifecycle.md) |
 | フィルタ式を書く | [Kunai フィルタ DSL を知る](dsl-introduction.md) | [bpf-ninja DSL 利用ガイド](dsl-usage.md)、[フィルタをロードせず確認する](examples/inspect-filter.md) |
 | 関数の引数や構造体のメンバーで絞り込む | [関数の引数とメンバーで絞り込む](arg-member-filter.md) | [Set map の作成と更新](cli/sets.md) |

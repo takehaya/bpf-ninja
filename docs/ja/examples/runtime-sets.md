@@ -1,6 +1,6 @@
 # 実行中の set を更新する
 
-[隔離レシピ](capture-recipes.md) では ICMP type を key にした専用の map を使い、一つの capture の途中で条件を変更します。
+[キャプチャレシピ](capture-recipes.md) では ICMP type を key にした専用の map を使い、一つの capture の途中で条件を変更します。
 実行には root 権限、マウント済みの bpffs、pin の書き込み権限が必要です。
 以下の `$PIN` と `$BINARY` は、スクリプトが用意する pin とビルド済みのバイナリを表します。
 

@@ -54,14 +54,11 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 
 ## What the totals cover
 
-- The totals count observer events, not packets on the network. When you attach to several functions, one packet produces several events.
-- They cover only the attached hooks and the per-CPU shards created at startup for the possible CPUs.
-- Packets dropped by the filter or the parser are not counted separately. `filtered_or_parse_rejected=unmeasured` states this explicitly.
-- The snapshot and capture limits still apply: the 512-byte scratch the tracing filter can read, the iteration limit each protocol sets with [`<SELF>_MAX_DEPTH`](en/dsl-vocab-authoring.md#5-const-declarations-whose-names-carry-meaning), and the DSL capture length or snaplen.
-- `complete` does not promise the whole payload on the wire, all network traffic, durability through fsync, or recovery from a killed process.
-- A tag ack confirms that the records committed up to the barrier were saved. Producer-side losses stay in the totals of the whole capture.
-- `-c` (`--count`, the packet count limit) is an exact maximum across concurrent shards. A byte limit is checked at batch boundaries, so concurrent batches can exceed it.
-- A failed batch may have partly reached a writer, so its bytes are not treated as confirmed records. When the status is `incomplete`, the `written` count alone is no evidence that the records were saved.
+The totals count observer events, not packets on the network. When you attach to several functions, one packet produces several events. They cover only the attached hooks and the per-CPU shards created at startup for the possible CPUs. Packets dropped by the filter or the parser are not counted separately, which the `capture status` line states with `filtered_or_parse_rejected=unmeasured`.
+
+The snapshot and capture limits still apply. They are the 512-byte scratch the tracing filter can read, the iteration limit each protocol sets with [`<SELF>_MAX_DEPTH`](en/dsl-vocab-authoring.md#5-const-declarations-whose-names-carry-meaning), and the DSL capture length or snaplen. `complete` does not promise the whole payload on the wire, all network traffic, durability through fsync, or recovery from a killed process. A tag ack confirms that the records committed up to the barrier were saved, while producer-side losses stay in the totals of the whole capture.
+
+`-c` (`--count`, the packet count limit) is an exact maximum across concurrent shards. A byte limit is checked at batch boundaries, so concurrent batches can exceed it. A failed batch may have partly reached a writer, so its bytes are not treated as confirmed records. When the status is `incomplete`, the `written` count alone is no evidence that the records were saved.
 
 ## Order of the stop
 

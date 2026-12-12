@@ -173,15 +173,17 @@ P6 is the shape used by `Transform`, the library API that `inject-run` does not 
 The code is in [effects.go](../../../pkg/injectcheck/effects.go).
 The state names the value held by each register and stack slot and distinguishes the helper result, the context, and the entry values.
 
-- `checkSaveRestore` checks the shape that saves `r0` to the result slot at the start of the postlude and restores it at the end. Tail calls are the exception: under the `RET_VOID` convention, `r0` cannot be read.
-- `checkStructure` checks the number of branches and calls. A lookup has one branch on the result and one or two hook calls. Other helpers have one call and at most one branch. The postludes of tail calls and call targets have no branch.
-- A store is either the save to the result slot or one of the pair that copies a lookup value, and it must fit below the floor.
-- A load targets `r0` to `r5`, and a load into `r0` is allowed only as the final restore.
-- ALU instructions may write only `r1` to `r5`, and the allowed operations are mov, and, lsh, or, and adding to the frame pointer so that it points below the floor.
-- Branches go forward and land inside the postlude, and a guard compares only `r0` with 0: a lookup uses 64-bit `==` or `!=`; other helpers use 32-bit `s>=`.
-- Each path makes at most one hook call, with `r1` holding the saved context. When there are `Args`, the argument registers match the roles in the plan, and the registers after the last argument are unset.
-- At the end of each path, if the plan places a hook on the arm for that result, the hook has been called and `r0` holds the helper result again.
-- The walk takes at most 4096 steps over all paths together; beyond that, the check refuses.
+| Subject | What is checked |
+|---|---|
+| Save and restore of `r0` | `checkSaveRestore` checks the shape that saves `r0` to the result slot at the start of the postlude and restores it at the end. Tail calls are the exception: under the `RET_VOID` convention, `r0` cannot be read. |
+| Branch and call counts | `checkStructure` checks the counts. A lookup has one branch on the result and one or two hook calls. Other helpers have one call and at most one branch. Tail call and call target postludes have no branch. |
+| Stores | A store is either the save to the result slot or one of the pair that copies a lookup value, and it must fit below the floor. |
+| Loads | A load targets `r0` to `r5`, and a load into `r0` is allowed only as the final restore. |
+| ALU | ALU instructions may write only `r1` to `r5`, and the allowed operations are mov, and, lsh, or, and adding to the frame pointer so that it points below the floor. |
+| Branches | Branches go forward and land inside the postlude, and a guard compares only `r0` with 0: a lookup uses 64-bit `==` or `!=`; other helpers use 32-bit `s>=`. |
+| Hook calls | Each path makes at most one hook call, with `r1` holding the saved context. When there are `Args`, the argument registers match the roles in the plan, and registers after the last argument are unset. |
+| End of each path | If the plan places a hook on the arm for that result, the hook has been called and `r0` holds the helper result again. |
+| Walk limit | The walk takes at most 4096 steps over all paths together; beyond that, the check refuses. |
 
 ### What relies on the calling convention
 

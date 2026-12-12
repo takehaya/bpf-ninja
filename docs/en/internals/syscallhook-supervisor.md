@@ -164,12 +164,16 @@ The probe runs once per run, and later loads reuse its result.
 
 ### Rewrite
 
-`transform` reads the transform's input from the tracee again, then calls `rewriteLoad`:
+`transform` reads the transform's input from the tracee again, then calls `rewriteLoad`.
+
+#### Read the inputs back from the tracee
 
 1. `programBTF` reads the BTF. If the ID of the remembered BTF matches the ID of the live fd, it uses that BTF; otherwise it reads the BTF from the kernel by ID.
 2. `readEntryName` reads the entry function name again and confirms that the rule still matches.
 3. `extractRaw` reads the instructions, func_info, and line_info, issues `BPF_OBJ_GET_INFO_BY_FD` inside the tracee for each map, and opens each map's BTF from the kernel by ID. The kernel does not report the flags of an inner-map template, so every inner map counts as `BPF_F_RDONLY_PROG`.
 4. `programModules` opens the module BTF from the fd_array of kfunc calls.
+
+#### Rewrite the instructions in rewriteLoad
 
 `rewriteLoad` does the following inside `guard`, which turns a panic into an error:
 

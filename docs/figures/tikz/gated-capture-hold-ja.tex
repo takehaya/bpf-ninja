@@ -1,0 +1,112 @@
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage[ipaex]{luatexja-preset}
+\renewcommand{\kanjifamilydefault}{\gtdefault}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{ink}{HTML}{25354A}
+\definecolor{blue}{HTML}{2C5D9E}
+\definecolor{teal}{HTML}{0E766E}
+\definecolor{slate}{HTML}{64748B}
+\begin{document}
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  font=\sffamily\small,
+  text=ink,
+  stage/.style={
+    rectangle, rounded corners=3.5pt, draw=blue, fill=blue!5, line width=0.8pt,
+    align=left, inner sep=6pt, anchor=north west, minimum height=2.95cm
+  },
+  prog/.style={
+    rectangle, rounded corners=3.5pt, draw=slate, fill=slate!7, line width=0.8pt,
+    align=left, inner sep=6pt, anchor=north west, minimum height=2.95cm
+  },
+  card/.style={
+    rectangle, rounded corners=3.5pt, line width=0.8pt,
+    align=left, inner sep=6pt, anchor=north west
+  },
+  flow/.style={-{Stealth[length=2.2mm]}, draw=ink, line width=0.8pt},
+  tflow/.style={-{Stealth[length=2.2mm]}, draw=teal, line width=0.85pt},
+  bflow/.style={-{Stealth[length=2.2mm]}, draw=blue, line width=0.85pt}
+]
+  % Title
+  \node[font=\sffamily\normalsize\bfseries, anchor=west] at (0.0, 10.35)
+    {gated capture における入口パケットの一時保持（hold）と出口での組付け};
+
+  % ------------------------------------------------------------------
+  % Top Row: 3 stages (y = 9.85 down to 6.90)
+  % ------------------------------------------------------------------
+  \node[stage, text width=4.55cm] (s1) at (0.0, 9.85) {%
+    \textbf{1. 入口プローブ (\texttt{fentry})}\\[3pt]
+    {\scriptsize • 入口の式を評価する}\\
+    {\scriptsize • 一致したら深さ \texttt{depth} の}\\
+    {\scriptsize \quad スロットへ保存する}\\
+    {\scriptsize \quad (\texttt{--emit exit} はヘッダのみ)}\\
+    {\scriptsize • 10 段超過 → \texttt{hold\_depth\_overflow}}
+  };
+
+  \node[prog, text width=4.05cm] (s2) at (5.40, 9.85) {%
+    \textbf{2. 対象 BPF プログラム}\\[3pt]
+    {\scriptsize • パケットを処理する}\\
+    {\scriptsize \quad (decap・書換え・判定)}\\
+    {\scriptsize • \texttt{bpf\_clone\_redirect} 等で}\\
+    {\scriptsize \quad 同一関数へ再入すると}\\
+    {\scriptsize \quad \texttt{depth + 1} で入れ子実行}
+  };
+
+  \node[stage, text width=4.85cm] (s3) at (10.35, 9.85) {%
+    \textbf{3. 出口プローブ (\texttt{fexit})}\\[3pt]
+    {\scriptsize • 現在の \texttt{depth} のスロットを回収}\\
+    {\scriptsize • 呼出し番号とパケット識別子を照合}\\
+    {\scriptsize \quad (不一致・未回収 → \texttt{hold\_unpaired})}\\
+    {\scriptsize • 出口の式と \texttt{action} を評価する}\\
+    {\scriptsize • 一致時に \texttt{epb\_packetid} を付与}
+  };
+
+  \draw[flow] (s1.east) -- (s2.west);
+  \draw[flow] (s2.east) -- (s3.west);
+
+  % ------------------------------------------------------------------
+  % Middle Row: Per-CPU hold stack (left) & Per-CPU ringbuf (right)
+  % ------------------------------------------------------------------
+  \node[card, draw=teal, fill=teal!6, minimum width=7.35cm, minimum height=4.20cm, text width=6.95cm]
+    (holdbox) at (0.0, 5.70) {%
+      \textbf{\textcolor{teal!90!black}{CPU ごとの一時領域 (\texttt{ninja\_gated\_hold}, 10 段)}}\\[3pt]
+      {\scriptsize カーネル内部で保持（パケット識別子は外部へ出さない）}\\[4pt]
+      {\scriptsize \texttt{depth 0}: 外側の実行（時刻・識別子・入口パケット）}\\
+      {\scriptsize \texttt{depth 1}: 再入 1 段目（\texttt{bpf\_clone\_redirect} 等）}\\
+      {\scriptsize \quad \vdots \quad （送信経路の入れ子上限 9 段まで収容）}\\
+      {\scriptsize \texttt{depth 9}: 再入 9 段目（10 段目）}\\[4pt]
+      {\scriptsize 照合に使う識別子: XDP=\texttt{data\_hard\_start} /}\\
+      {\scriptsize \quad tc・cgroup=\texttt{sk\_buff} / netfilter=\texttt{skb}}
+    };
+
+  \node[card, draw=blue, fill=blue!5, minimum width=7.55cm, minimum height=4.20cm, text width=7.15cm]
+    (ringbox) at (8.05, 5.70) {%
+      \textbf{\textcolor{blue}{CPU ごとの ringbuf 出力 (\texttt{--emit} で選択)}}\\[3pt]
+      {\scriptsize 両方の条件に一致した実行だけ \texttt{epb\_packetid} 付きで出力}\\
+      {\scriptsize (\texttt{epb\_packetid = cpu << 48 | seq})}\\[4pt]
+      {\scriptsize • \texttt{both} (既定): 入口と出口の 2 レコードを同一 ID・同一判定で出力}\\
+      {\scriptsize • \texttt{entry}: 入口時点のパケットだけ出力}\\
+      {\scriptsize • \texttt{exit}: 出口時点のパケットだけ出力（入口コピーなし）}\\[4pt]
+      {\scriptsize ※ ringbuf が満杯だと入口レコードだけ書かれ出口が確保できない}\\
+      {\scriptsize \quad ことがある（\texttt{ringbuf\_reserve\_fail} が増加）}
+    };
+
+  % Arrows between Top Row and Middle Row (anchored to node edges)
+  \draw[tflow] (s1.south) -- (s1.south |- holdbox.north)
+    node[midway, right=2pt, font=\sffamily\scriptsize, text=teal!90!black] {保持 (push)};
+  \draw[tflow] ($(holdbox.north east)+(-1.1,0)$) -- ++(0,0.58) -| ($(s3.south)+(-1.1,0)$);
+  \node[font=\sffamily\scriptsize, fill=white, inner sep=1.5pt, text=teal!90!black]
+    at (8.9, 6.28) {回収・照合 (pop)};
+  \draw[bflow] ($(s3.south)+(1.0,0)$) -- ($(s3.south |- ringbox.north)+(1.0,0)$)
+    node[midway, left=2pt, font=\sffamily\scriptsize, text=blue] {出力};
+
+  % ------------------------------------------------------------------
+  % Bottom Summary Bar: stderr capture status (clear below middle row)
+  % ------------------------------------------------------------------
+  \node[card, draw=slate, fill=slate!7, minimum width=15.6cm, text width=15.1cm]
+    (statbox) at (0.0, 1.05) {%
+      \textbf{終了時の stderr 集計行 (\texttt{capture status=...})}:
+      {\scriptsize \texttt{hold\_depth\_overflow}・\texttt{hold\_overwrite}・\texttt{hold\_unpaired}・\texttt{hold\_depth\_resync} のいずれかが 1 以上になると \texttt{capture status=incomplete} になります（誤った組み合わせのレコードは出力されません）。}
+    };
+\end{tikzpicture}
+\end{document}

@@ -54,14 +54,11 @@ capture status=complete selected=120 exported=120 ringbuf_reserve_fail=0 lookup_
 
 ## 集計が表す範囲を知る
 
-- 集計は observer の event の数であり、ネットワーク上のパケットの数ではありません。複数の関数に attach すると、1 つのパケットから複数の event が発生します。
-- 対象は attach した hook と、起動時に作成した possible CPU ごとの shard だけです。
-- filter と parse で落ちた分は別に数えていません。そのことを `filtered_or_parse_rejected=unmeasured` で明示します。
-- snapshot と capture の上限はそのまま適用されます。tracing filter が読める 512 byte の scratch、各 protocol が [`<SELF>_MAX_DEPTH`](dsl-vocab-authoring.md#5-const-宣言の名前で意味を決める) で決める繰り返しの上限、DSL の capture 長または snaplen が該当します。
-- `complete` は、回線上の payload 全体、すべてのネットワークトラフィック、fsync による永続性、kill されたプロセスからの回復を保証するものではありません。
-- tag の ack は barrier までに commit された record が保存されたことを確認するものです。producer 側の損失は capture 全体の集計に残ります。
-- `-c` (`--count`、packet 数の上限) は、並行する shard 全体での厳密な上限です。byte の上限は batch の境界で判定するため、並行する batch の分だけ超えることがあります。
-- 失敗した batch は一部が writer に届いている場合があるため、その byte を確認済みの record としては扱いません。状態が `incomplete` のとき、`written` の数だけでは保存できた根拠になりません。
+集計は observer の event の数であり、ネットワーク上のパケットの数ではありません。複数の関数に attach すると、1 つのパケットから複数の event が発生します。対象は attach した hook と、起動時に作成した possible CPU ごとの shard だけです。filter や parse で落ちた分は別に数えておらず、そのことは `capture status` 行の `filtered_or_parse_rejected=unmeasured` で明示します。
+
+snapshot と capture の上限はそのまま適用されます。tracing filter が読める 512 byte の scratch、各 protocol が [`<SELF>_MAX_DEPTH`](dsl-vocab-authoring.md#5-const-宣言の名前で意味を決める) で決める繰り返しの上限、DSL の capture 長または snaplen が該当します。`complete` は、回線上の payload 全体、すべてのネットワークトラフィック、fsync による永続性、kill されたプロセスからの回復を保証するものではありません。tag の ack は barrier までに commit された record の保存を確認するものであり、producer 側の損失は capture 全体の集計に残ります。
+
+`-c` (`--count`、packet 数の上限) は並行する shard 全体での厳密な上限です。byte の上限は batch の境界で判定するため、並行する batch の分だけ超えることがあります。失敗した batch は一部が writer に届いている場合があるため、その byte を確認済みの record としては扱いません。状態が `incomplete` のとき、`written` の数だけでは保存できた根拠になりません。
 
 ## 停止の順序
 

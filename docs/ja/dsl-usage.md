@@ -237,16 +237,16 @@ filter が読めるのはパケットの先頭 512 byte (`codegen.ScratchBufSize
 
 stack の index は静的でも動的でも、抽出された要素数以上を指すとその要素は不在として扱われ、それを含む atom は `!=` でも false になります。要素数は srv6 なら `last_entry + 1` のように protocol が宣言した count field です。option の中の配列 (`tcp.options.SACK.blocks[i]` など) なら、その option の length byte です。それ以外は parser が push した数です。bracket predicate の静的 index も同じ規則です。
 
-量化された layer の field も参照できます。
+量化された layer や alternation の field は次の規則で参照できます。
 
-- `?` / `{0,1}` の layer、たとえば `eth/vlan?/ipv4/tcp where vlan.tci == 100` の `vlan` では、layer が無いパケットで、その field を含む atom は `==` でも `!=` でも false になります。layer が無いか 100 でないパケットを選ぶには、`not (vlan.tci == 100)` と書きます。
-- `{n,m>1}` / `+` / `*` の layer は複数 header にマッチしうるので、素の proto 名では ambiguous エラーになります。`@label` を付けると最後にマッチした header を指し、`eth/mpls@m{1,8}/ipv4/tcp where m.label == 7` のように書けます。
-- `{0,0}` の layer は header を 1 つも取りません。bracket の predicate は評価されず、label も束縛されないため、その `@label` を読む atom は false になります。`@label` を付けずに素の proto 名で読むとエラーになります。
-  - 次の layer は `{0,0}` の手前の layer を親として dispatch するため、`eth/mpls{0,0}/mpls/ipv4/tcp` は `eth/mpls/ipv4/tcp` と同じです。`capture` の対象にすると、手前の layer までを capture します。
-- `eth/vlan?/ipv4/tcp where ipv4.ttl == 64` の `ipv4` のように、量化 layer の後ろの layer は普通に参照できます。offset は実行時に解決され、実行時 offset を持てる layer の数に固定の上限はありません。
-  - ただし実行時 offset、aux の位置、alternation の member 番号、`options.valid` の結果を置く stack 領域は filter 全体で 36 slot です。これに収まらない filter は `ErrNotImplemented` になります。
-- alternation の member の field (`eth/(ipv4|ipv6)/tcp where ipv4.ttl == 64` や `(ipv4@a|ipv6) where a.ttl == 64`) は、別の member がマッチしたパケットで atom が false になります。`?` の layer が無い場合と同じ扱いです。member ごとの条件は `where ipv4.ttl == 64 or ipv6.hop_limit == 64` のように `or` で並べます。
-- `any` / `all` の対象 stack を持つ layer が無いときは、どちらも false です。空 stack の場合とは結果が違います。
+| 形 | 振る舞い |
+|---|---|
+| `?` / `{0,1}` | layer が無いパケットでは、その field を含む atom は `==` でも `!=` でも false になります。不在か 100 以外を選ぶには `not (vlan.tci == 100)` と書きます。 |
+| `{n,m>1}` / `+` / `*` | 複数 header にマッチしうるため、素の proto 名は ambiguous エラーになります。`@label` を付けると最後にマッチした header を指し、`eth/mpls@m{1,8}/ipv4/tcp where m.label == 7` のように書けます。 |
+| `{0,0}` | header を 1 つも取らず、bracket の predicate も評価されません。label は束縛されないため `@label` を読む atom は false、素の proto 名はエラーです。次の layer は手前の layer から dispatch されるため `eth/mpls{0,0}/mpls/ipv4/tcp` は `eth/mpls/ipv4/tcp` と同じで、`capture` の対象にすると手前の layer までを取ります。 |
+| alternation の member | `eth/(ipv4\|ipv6)/tcp where ipv4.ttl == 64` や `(ipv4@a\|ipv6) where a.ttl == 64` は、別の member がマッチしたパケットで atom が false になります。`?` の layer が不在のときと同じ扱いで、member ごとの条件は `where ipv4.ttl == 64 or ipv6.hop_limit == 64` のように `or` で並べます。 |
+
+`eth/vlan?/ipv4/tcp where ipv4.ttl == 64` の `ipv4` のように、量化 layer の後ろの layer は普通に参照できます。offset は実行時に解決され、実行時 offset を持てる layer 数に固定の上限はありません。ただし実行時 offset、aux の位置、alternation の member 番号、`options.valid` の結果を置く stack 領域は filter 全体で 36 slot です。これに収まらない filter は `ErrNotImplemented` になります。また `any` / `all` の対象 stack を持つ layer が無いときは、空 stack のときと違い、どちらも false です。
 
 あるプロトコルで使える aux / stack / options を調べたいときは、`bpf-ninja --dsl-help <proto>` で full reference を出せます。たとえば `--dsl-help srv6` は `segments[0..7]` stack の field と access pattern を一覧します。`--dsl-help gtp` は `opt` aux と `exts[0..8]` stack、`--dsl-help tcp` は options walk の named entries を一覧します。
 
@@ -388,16 +388,13 @@ eth/ipv4/tcp capture absolute 96
 
 per-capture の `where` はトップレベルの `where` と AND で合成されます。
 
-MVP では次の制限があります。
+MVP ではフィールド列指定 (`capture tcp.flags, ipv4.dst`) に未対応です。proto 名で指定するとき chain 内に複数 instance があると ambiguous error になるため、`@label` で一意化します。`absolute` は capture 内の contextual keyword で、label 名が `absolute` と衝突する稀なケースでは `absolute+0` で label 解釈を強制できます。
 
-- フィールド列指定 (`capture tcp.flags, ipv4.dst`) は未対応です。
-- `capture headers` の長さは各 layer の固定ヘッダ長の合計で、IPv4 option や TCP option、IPv6 の拡張ヘッダのように parser が歩いた可変部分は含みません。`eth/ipv6/tcp capture headers` に Hop-by-Hop 拡張ヘッダ 8 byte が付いたフレームでは 74 byte で切れるので、拡張ヘッダまで欲しいときは `headers+N` か `capture all` を使います。
-- capture の長さは compile 時に決まる上限です。量化 layer (`?`/`+`/`*`/`{n,m}`) を含むフィルタでは、その layer が最大数マッチした場合の長さを取ります。
-  - たとえば `eth/vlan?/ipv4/tcp capture headers` は 58 byte です。`eth/mpls+/ipv4/tcp capture headers` は MPLS_MAX_DEPTH 分の 32 byte を含み、`eth/ipv4+/tcp capture headers` は 8 個の IPv4 ヘッダ分の 194 byte です。
-  - layer が無いか短いパケットでは、その分だけ余分に capture され、`min(pkt_len, 上限)` で切られます。`capture vlan` のように無いかもしれない layer を対象にしても、無いとき同じ上限が使われます。
-  - 複数の capture 句を書いた場合も、実装は句ごとの上限の最大値を 1 つ使います。vlan があれば `vlan+8`、無ければ `ipv4+8` のような実行時の使い分けは、仕様上は句を落として表現できますが、実装ではできません。
-- proto 名で指定するとき chain 内に複数 instance があると ambiguous error になります。`@label` で一意化します。
-- `absolute` は capture 内の contextual keyword です。label が `absolute` という名前と衝突する稀なケースでは `absolute+0` で label 解釈を強制できます。
+`capture headers` の長さは各 layer の固定ヘッダ長の合計で、IPv4 option や TCP option、IPv6 拡張ヘッダのように parser が歩いた可変部分は含みません。`eth/ipv6/tcp capture headers` に 8 byte の Hop-by-Hop 拡張ヘッダが付いたフレームでは 74 byte で切れるため、拡張ヘッダまで欲しいときは `headers+N` か `capture all` を使います。
+
+capture の長さは compile 時に決まる上限です。量化 layer (`?`/`+`/`*`/`{n,m}`) を含むフィルタでは、その layer が最大数マッチしたときの長さを取ります。たとえば `eth/vlan?/ipv4/tcp capture headers` は 58 byte、`eth/mpls+/ipv4/tcp capture headers` は `MPLS_MAX_DEPTH` 分の 32 byte を含み、`eth/ipv4+/tcp capture headers` は 8 個の IPv4 ヘッダ分の 194 byte です。
+
+layer が無いか短いパケットでは、その分だけ余分に capture され、`min(pkt_len, 上限)` で切られます。`capture vlan` のように無いかもしれない layer を対象にしても、不在時に同じ上限が使われます。複数の capture 句を書いた場合も、実装は句ごとの上限の最大値を 1 つ使います。vlan があれば `vlan+8`、無ければ `ipv4+8` のような実行時の使い分けは、仕様上は句を落として表現できますが、実装ではできません。
 
 #### snaplen トレードオフ (重要)
 

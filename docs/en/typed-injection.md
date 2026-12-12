@@ -146,11 +146,15 @@ r0 = *(u64 *)(r10 + spill0)        ; restore r0
 r2 = *(u64 *)(r10 + spill1)        ; restore value
 ```
 
+### Generated hook and stack constraints
+
 - The generated `HOOK` is appended as a global function with BTF function metadata and a generated source line, because the kernel needs line info for every function. Its body is `w0 = w1`, `w0 ^= w2`, and `exit`. It carries no `bpf-ninja:hook` tag.
 - The spill slots go below `LowestOffset` rounded down to a multiple of 8. The offsets are computed in a wider integer type, so a very negative `LowestOffset` cannot wrap around into a positive offset. Slots that would go below -512 are refused.
 - The frame that holds the slots also calls the hook, so the hook's frame adds to the call chains through that frame. The transform refuses a program whose call chains would then exceed a verifier stack limit that the original program stayed within.
 - Under the 32-byte rule, the hook's empty frame counts as 32 bytes of the 512-byte combined limit, leaving 480 bytes for the site frame. With the two 8-byte spill slots below the floor, -464 is the deepest usable `LowestOffset`. Under the 16-byte rule, the site frame can use all 512 bytes.
 - `pkg/injectcheck` checks this shape as P6. See [Independent checker (pkg/injectcheck)](../../pkg/injectcheck/README.md).
+
+### Relocate references after the site
 
 Instructions after the site shift by six slots, and the transform fixes up references to them:
 

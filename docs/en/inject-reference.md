@@ -282,11 +282,15 @@ The marks describe this program load only; a configuration change can make the s
 
 ### Site and auxiliary field details
 
-- In `hooks[].sites`, `kind` is `lookup`, `update`, `delete`, `push`, `pop`, `peek`, `tail_call`, `call`, or `entry`. `pc` is the `site` argument or the low 32 bits of `info`, and `call` is the callee of a `call` site. `label` is the site's [lookups file](#lookups-file) label, and `wrapper` is the function from [Stack floor](#stack-floor).
-- `ctx_source` is `entry`, `r6` through `r9`, or an aligned frame slot such as `fp-80`. `frame` owns the stack slots, and `floor` is the value used for them; `map` and other location fields appear where known.
-- The only `kernel_added_calls` case is `bpf_skb_pull_data` in a tc program that may write packet data directly. The verifier prepends `bpf_skb_pull_data(skb, 0)`, which runs on cloned skbs such as a TCP segment kept by the local sender for retransmission. The program's own calls keep their hooks, but the call hook does not see the kernel-added call.
-- In `not_reviewed`, an unnamed call appears as `a kernel function that could not be named`, and a receive-metadata function appears as `bpf_xdp_metadata_rx_hash (the device's driver supplies the implementation)`. A reviewed function defined elsewhere appears as `NAME (in MODULE)`, or `NAME (in a module not named)` when the module name could not be read.
-- A kernel function such as `bpf_rcu_read_lock` or an unnamed call can appear in both `outside_premise` and `not_reviewed`. Neither field can be read before a load, so the [lookups file](#lookups-file) omits both.
+Details of `hooks[].sites`, `kernel_added_calls`, and `not_reviewed` in the hooks file:
+
+| Field | Details |
+|---|---|
+| `hooks[].sites` basics | `kind` is `lookup`, `update`, `delete`, `push`, `pop`, `peek`, `tail_call`, `call`, or `entry`. `pc` is the `site` argument or the low 32 bits of `info`, and `call` is the callee of a `call` site. `label` is the site's [lookups file](#lookups-file) label, and `wrapper` is the function from [Stack floor](#stack-floor). |
+| `hooks[].sites` frame and location | `ctx_source` is `entry`, `r6` through `r9`, or an aligned frame slot such as `fp-80`. `frame` owns the stack slots, and `floor` is the value used for them; `map` and other location fields appear where known. |
+| `kernel_added_calls` | The only case is `bpf_skb_pull_data` in a tc program that may write packet data directly. The verifier prepends `bpf_skb_pull_data(skb, 0)`, which runs on cloned skbs such as a TCP segment kept for retransmission. The program's own calls keep their hooks, but the call hook misses the kernel-added call. |
+| `not_reviewed` | An unnamed call appears as `a kernel function that could not be named`, and a receive-metadata function as `bpf_xdp_metadata_rx_hash (the device's driver supplies the implementation)`. A reviewed function defined elsewhere appears as `NAME (in MODULE)`, or `NAME (in a module not named)` when the module name could not be read. |
+| Overlap of `outside_premise` and `not_reviewed` | A kernel function such as `bpf_rcu_read_lock` or an unnamed call can appear in both `outside_premise` and `not_reviewed`. Neither field can be read before a load, so the [lookups file](#lookups-file) omits both. |
 
 ## Lookups file
 
@@ -355,13 +359,17 @@ Under `inject-run`, each program also has a `stack` block, as in the hooks file,
 
 ### Detailed field behavior
 
-- In `callees`, `kind` is `helper` or `kfunc`, and `module` is the fd-array offset of a module's kernel function. `ret` is `scalar`, `pointer`, or `void`, `ret_type` is the target struct or union when known, and `sites` holds each call's `pc`.
-- `typed` is true when the callee's hook takes a typed `arg` in this program. That holds when the callee has an `arg` row with an integer result and all sites agree on one constant size. It is computed over all sites before `sites` or stack limits; other callees get a result-only hook or a `const void *arg` with a pointer result.
-- Unhooked callees carry a `reason`, such as a callback, a lock, or a call that does not return or returns nothing. Other reasons are a verifier-rewritten call, an untested pointer kind, or a kernel function missing from kernel BTF.
-- In `stack`, `dead` marks a function omitted by the verifier. When `source` is `verifier`, lookups or calls in a `skip_reason` or `dead` function, or in a function absent from `functions`, get `stack floor unavailable for this function` with no `generic`. `auto` skips them even where the generic hook could take them.
-- When the stack audit fails (offloaded program, indirect jump, failed trial load, or analysis error), `source` is `unavailable` and `error` names the cause. Every lookup and call then gets `stack audit unavailable` with no `generic`. The load ends per [When the kernel refuses a rewrite](inject-run.md#when-the-kernel-refuses-a-rewrite), and `refused` records `cause` as `stack`, `analysis`, or `verifier`.
-- `rule` lists every named map with a listed op, each op as `op:any`, callees without `reason` in `calls`, `entry`, and `tail_calls` if the program calls `bpf_tail_call`. It never sets `dispatch` and is omitted when it would name nothing.
-- For unmatched `rule` selectors, see [Limits](inject-operations.md#limits); a rule matching nothing prints nothing. Delete names to observe less; a missing or empty list hooks nothing of its kind.
+Details of `callees`, `stack`, and `rule` in the lookups file:
+
+| Field | Details |
+|---|---|
+| `callees` basics | `kind` is `helper` or `kfunc`, and `module` is the fd-array offset of a module's kernel function. `ret` is `scalar`, `pointer`, or `void`, `ret_type` is the target struct or union when known, and `sites` holds each call's `pc`. |
+| `callees[].typed` | True when the callee has an `arg` row with an integer result and all sites agree on one constant size. Computed over all sites before `sites` or stack limits; other callees get a result-only hook or a `const void *arg` with a pointer result. |
+| `callees[].reason` | Present on unhooked callees, such as a callback, a lock, or a call that does not return or returns nothing. Other reasons are a verifier-rewritten call, an untested pointer kind, or a kernel function missing from kernel BTF. |
+| `stack` `dead` and missing functions | `dead` marks a function omitted by the verifier. When `source` is `verifier`, lookups or calls in a `skip_reason`, `dead`, or absent function get `stack floor unavailable for this function` with no `generic`. `auto` skips them even where the generic hook could take them. |
+| `stack` audit failure | On an offloaded program, indirect jump, failed trial load, or analysis error, `source` is `unavailable`, `error` names the cause, and every lookup and call gets `stack audit unavailable` with no `generic`. The load ends per [When the kernel refuses a rewrite](inject-run.md#when-the-kernel-refuses-a-rewrite), and `refused` records `cause` as `stack`, `analysis`, or `verifier`. |
+| `rule` contents | Lists every named map with a listed op, each op as `op:any`, callees without `reason` in `calls`, `entry`, and `tail_calls` if the program calls `bpf_tail_call`. It never sets `dispatch` and is omitted when it would name nothing. |
+| `rule` unmatched selectors and edits | For unmatched selectors, see [Limits](inject-operations.md#limits); a rule matching nothing prints nothing. Delete names to observe less; a missing or empty list hooks nothing of its kind. |
 
 ### Filtering output kinds
 
@@ -397,14 +405,17 @@ prog 2  entry
       └─ map flows  Hash  update  prog.c:45  ✓ injectable  (pc 11)
 ```
 
-- Each `map` line gives the map's name and type, the op, and the source line of the call, or of the map load when the op is unknown.
-- `✓ injectable` marks a call that `auto` does not skip at discovery or for a missing floor. It adds `(generic hook)` when the call goes to the generic hook. Without `--lookups-json`, there is no status column and no `pc`.
-- `✗` gives the reason `auto` skips a call. For example, `✗ stack floor unavailable for this function` marks a function with no usable floor from the trial load, and `✗ stack audit unavailable` means the trial load failed. `? not in the lookups file` means no load-time call matched.
-- The status reports discovery and the frame floors of the trial load. It does not check stack capacity, such as whether a site's spill slots or the entry's context slot fit below the floor, so `✓ injectable` is not a promise.
-  The final selection is `auto`'s, which can still skip a site for stack capacity and list it in the hooks file's `skipped`, or refuse the whole program and log `injection skipped`.
-- In parentheses, `inlined` marks an array lookup the verifier inlined, and `pc` is the load-time index that the lookups and hooks files use.
-- A tail call or redirect shows the program it reaches (`→ prog 3`), with or without `--lookups-json`.
-  A reached program's line names the maps and keys that reach it, such as `(tail call: jmp[0-1], alt[7])`.
+The lines and markers mean:
+
+| Output | Meaning |
+|---|---|
+| `map` line | Gives the map's name and type, the op, and the source line of the call, or of the map load when the op is unknown. |
+| `✓ injectable` | Marks a call that `auto` does not skip at discovery or for a missing floor, adding `(generic hook)` when it goes to the generic hook. Without `--lookups-json`, there is no status column and no `pc`. |
+| `✗` and `?` | `✗` gives the reason `auto` skips a call, such as `✗ stack floor unavailable for this function` or `✗ stack audit unavailable` when the trial load failed. `? not in the lookups file` means no load-time call matched. |
+| `(inlined, pc N)` | `inlined` marks an array lookup the verifier inlined, and `pc` is the load-time index used by the lookups and hooks files. |
+| `→ prog N` | Shows the program reached by a tail call or redirect, with or without `--lookups-json`. A reached program's line names the maps and keys that reach it, such as `(tail call: jmp[0-1], alt[7])`. |
+
+The status reports discovery and the frame floors of the trial load only. It does not check stack capacity, such as whether a site's spill slots or the entry's context slot fit below the floor, so `✓ injectable` is not a promise. The final selection is `auto`'s, which can still skip a site for stack capacity in the hooks file's `skipped`, or refuse the whole program and log `injection skipped` on stderr.
 
 The listing reads the translated instructions the kernel keeps, so it needs root.
 In those instructions the verifier has replaced the map helpers with calls to the map's own functions, and the kernel symbols of those functions give the op.

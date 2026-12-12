@@ -237,16 +237,16 @@ However, variable-length walks (IPv4 / TCP option areas, IPv6 extension headers,
 
 If a static or dynamic stack index points at or past the number of extracted entries, that entry is absent. Any atom containing it is false, even with `!=`. The entry count comes from the protocol's declared count field (`last_entry + 1` for srv6) or, for an array inside an option (`tcp.options.SACK.blocks[i]`), from that option's length byte. Otherwise it is the number of entries pushed by the parser. Static indexes in a bracket predicate follow the same rule.
 
-You can also refer to fields of quantified layers.
+Fields of quantified layers and alternation members follow these rules.
 
-- A layer with `?` / `{0,1}` (`eth/vlan?/ipv4/tcp where vlan.tci == 100`): in a packet without the layer, an atom containing its field is false for both `==` and `!=`. Write "absent, or not 100" as `not (vlan.tci == 100)`.
-- A layer with `{n,m>1}` / `+` / `*` can match several headers, so the bare protocol name is an ambiguity error. With an `@label`, it points to the last header that matched (`eth/mpls@m{1,8}/ipv4/tcp where m.label == 7`).
-- A layer with `{0,0}` takes no header. Its bracket predicate is not evaluated and its label is not bound, so an atom reading that `@label` is false. Reading it by the bare protocol name, without an `@label`, is an error.
-  - The next layer dispatches from the layer before `{0,0}`, so `eth/mpls{0,0}/mpls/ipv4/tcp` equals `eth/mpls/ipv4/tcp`. As a `capture` target, it captures up to the layer before it.
-- Layers after a quantified layer (`eth/vlan?/ipv4/tcp where ipv4.ttl == 64`) can be referred to normally. Their offsets are resolved at run time, with no fixed limit on how many layers can use run-time offsets.
-  - The stack area holding run-time offsets, aux positions, alternation member numbers, and `options.valid` results has 36 slots for the whole filter. A filter that exceeds 36 slots fails with `ErrNotImplemented`.
-- A member of an alternation (`eth/(ipv4|ipv6)/tcp where ipv4.ttl == 64`, or `(ipv4@a|ipv6) where a.ttl == 64`): when another member matches, an atom reading its field is false, just like an absent `?` layer. Combine per-member conditions with `or` (`where ipv4.ttl == 64 or ipv6.hop_limit == 64`).
-- When the layer holding an `any` / `all` stack is absent, both are false, unlike an empty stack.
+| Form | Behavior |
+|---|---|
+| `?` / `{0,1}` | In a packet without the layer (as in `eth/vlan?/ipv4/tcp where vlan.tci == 100`), an atom containing its field is false for both `==` and `!=`. Write absent-or-not-100 as `not (vlan.tci == 100)`. |
+| `{n,m>1}` / `+` / `*` | Because the layer can match several headers, the bare protocol name is an ambiguity error. With an `@label`, it points to the last matched header (`eth/mpls@m{1,8}/ipv4/tcp where m.label == 7`). |
+| `{0,0}` | Takes no header, evaluates no bracket predicate, and binds no label, so an atom reading `@label` is false and the bare protocol name is an error. The next layer dispatches from the preceding layer, so `eth/mpls{0,0}/mpls/ipv4/tcp` equals `eth/mpls/ipv4/tcp`, and `capture` stops at the preceding layer. |
+| Alternation member | In `eth/(ipv4\|ipv6)/tcp where ipv4.ttl == 64` or `(ipv4@a\|ipv6) where a.ttl == 64`, an atom reading a member's field is false when another member matches, as with an absent `?` layer. Combine per-member conditions with `or` (`where ipv4.ttl == 64 or ipv6.hop_limit == 64`). |
+
+Layers after a quantified layer (`eth/vlan?/ipv4/tcp where ipv4.ttl == 64`) can be referred to normally. Their offsets are resolved at run time, with no fixed limit on how many layers can use run-time offsets. However, the stack area holding run-time offsets, aux positions, alternation member numbers, and `options.valid` results has 36 slots for the whole filter, and exceeding it fails with `ErrNotImplemented`. When the layer holding an `any` / `all` stack is absent, both are false, unlike an empty stack.
 
 To see which aux headers, stacks, and options a protocol exposes, run `bpf-ninja --dsl-help <proto>`. For example, `--dsl-help srv6` lists the `segments[0..7]` stack fields and access patterns. `--dsl-help gtp` lists the `opt` aux header and `exts[0..8]` stack, and `--dsl-help tcp` lists the named entries of the options walk.
 
@@ -388,16 +388,13 @@ eth/ipv4/tcp capture absolute 96
 
 A per-capture `where` is ANDed with the top-level `where`.
 
-The MVP has these limits:
+In the MVP, field lists such as `capture tcp.flags, ipv4.dst` are not supported. Naming a layer by protocol when the chain has several instances is an ambiguity error; use an `@label` to make it unique. `absolute` is a contextual keyword inside capture, so in the rare case of a label named `absolute`, write `absolute+0` to force the label reading.
 
-- Field lists such as `capture tcp.flags, ipv4.dst` are not supported.
-- The length of `capture headers` is the sum of the fixed header lengths of the layers. It does not include variable-length parts the parser traversed, such as IPv4 options, TCP options or IPv6 extension headers. For a frame with an 8-byte Hop-by-Hop extension header, `eth/ipv6/tcp capture headers` cuts off at 74 bytes, so use `headers+N` or `capture all` if you want the extension headers as well.
-- The capture length is a bound fixed at compile time. In a filter with quantified layers (`?`/`+`/`*`/`{n,m}`), it uses the length for the maximum number of matches of those layers.
-  - For example, `eth/vlan?/ipv4/tcp capture headers` is 58 bytes. `eth/mpls+/ipv4/tcp capture headers` includes 32 bytes for `MPLS_MAX_DEPTH`, and `eth/ipv4+/tcp capture headers` is 194 bytes for 8 IPv4 headers.
-  - When a layer is absent or shorter, the capture includes that much extra, capped at `min(pkt_len, bound)`. For an optional target layer such as `capture vlan`, the same bound applies even when the layer is absent.
-  - With several capture clauses, the implementation uses one value: the largest bound among the clauses. It cannot choose at run time between `vlan+8` and `ipv4+8`, although the specification can express that by dropping clauses.
-- Naming a layer by protocol when the chain has several instances is an ambiguity error. Use an `@label` to make it unique.
-- `absolute` is a contextual keyword inside capture. In the rare case of a label named `absolute`, `absolute+0` forces the label reading.
+The length of `capture headers` is the sum of the fixed header lengths of the layers. It excludes variable-length parts the parser traversed, such as IPv4 options, TCP options, or IPv6 extension headers. For a frame with an 8-byte Hop-by-Hop extension header, `eth/ipv6/tcp capture headers` cuts off at 74 bytes, so use `headers+N` or `capture all` to include the extension headers.
+
+The capture length is a bound fixed at compile time. In a filter with quantified layers (`?`/`+`/`*`/`{n,m}`), it uses the length for the maximum number of matches. For example, `eth/vlan?/ipv4/tcp capture headers` is 58 bytes, `eth/mpls+/ipv4/tcp capture headers` includes 32 bytes for `MPLS_MAX_DEPTH`, and `eth/ipv4+/tcp capture headers` is 194 bytes for 8 IPv4 headers.
+
+When a layer is absent or shorter, the capture includes that much extra, capped at `min(pkt_len, bound)`. For an optional target layer such as `capture vlan`, the same bound applies when the layer is absent. With several capture clauses, the implementation uses one value: the largest bound among the clauses. It cannot choose at run time between `vlan+8` and `ipv4+8`, although the specification can express that by dropping clauses.
 
 #### The snaplen trade-off
 

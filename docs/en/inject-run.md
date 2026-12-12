@@ -265,14 +265,24 @@ A rule whose `program` never loads produces no diagnostic at all.
 It leaves the load unchanged.
 For the file format, see [Lookups file](inject-reference.md#lookups-file).
 
-- The ready rule uses `auto` with the hook prefix `ninja`. A lookup on the map `sessions` gets the hook `ninja_sessions`, and a miss goes to `ninja_sessions_miss`.
-- The ready rule names every named map that has a call, and each op the program calls as `op:any`. It also names the entry, every callee that can be hooked, and the tail calls when the program has any.
-- To observe less, delete names from `maps`, `ops` or `calls`, or delete `entry` or `tail_calls`.
-- To narrow to individual calls, use [`sites`](#choose-sites-from-the-listing).
-- At each matched load, `inject-run` first takes each function's stack floor from a trial load. See [Stack floor](inject-reference.md#stack-floor).
-- stderr gets one line per injection, for example `inject-run: program "xdp_ingress": injected hook "ninja_sessions" (lookup map "sessions", site pc 6), tracee fd 9`. When the rule skipped a site, the line names that site and the reason after the hooks and before `tracee fd`. The [hooks file](inject-reference.md#hooks-file) lists the same.
-- A `calls` name that is neither a helper nor a kernel function of the load, such as a misspelt one, has no site. The injection line then includes `; skipped call "NAME" (Calls name "NAME" is neither a helper nor a kernel function of this load)`, and the hooks file lists the name in `skipped_calls`. When nothing else is left to hook, the load is not rewritten, and `inject-run` prints `no call site is instrumented (N skipped); Calls names that are neither a helper nor a kernel function of this load: "NAME"`.
-- When `inject-run` cannot rewrite a load, it prints `injection skipped` with the cause and lets the original program load. See [When the kernel refuses a rewrite](#when-the-kernel-refuses-a-rewrite).
+The ready rule uses `auto` with the hook prefix `ninja`.
+For example, a lookup on the map `sessions` gets the hook `ninja_sessions`, and a miss goes to `ninja_sessions_miss`.
+The rule names every named map with a call, each op the program calls as `op:any`, the entry, every hookable callee, and the tail calls if the program has any.
+To observe less, delete names from `maps`, `ops` or `calls`, or delete `entry` or `tail_calls`.
+To narrow to individual calls, use [`sites`](#choose-sites-from-the-listing).
+
+At each matched load, `inject-run` first takes each function's stack floor from a trial load.
+See [Stack floor](inject-reference.md#stack-floor).
+
+Load results are reported on stderr and in the [hooks file](inject-reference.md#hooks-file).
+stderr gets one line per injection, for example `inject-run: program "xdp_ingress": injected hook "ninja_sessions" (lookup map "sessions", site pc 6), tracee fd 9`.
+When the rule skipped a site, the line names that site and the reason after the hooks and before `tracee fd`, and the hooks file records the same in `skipped`.
+
+A `calls` name that is neither a helper nor a kernel function of the load, such as a misspelt one, has no site.
+It is recorded in `skipped_calls` in the hooks file, and the injection line includes `; skipped call "NAME" (Calls name "NAME" is neither a helper nor a kernel function of this load)`.
+When nothing else is left to hook, the load is not rewritten, and `inject-run` prints `no call site is instrumented (N skipped); Calls names that are neither a helper nor a kernel function of this load: "NAME"`.
+When `inject-run` cannot rewrite a load, it prints `injection skipped` with the cause and lets the original program load.
+See [When the kernel refuses a rewrite](#when-the-kernel-refuses-a-rewrite).
 
 ## Choose sites from the listing
 
@@ -299,15 +309,19 @@ To hook only the second lookup and only the second clock read, add this key to t
 "sites": {"build": "sha256:5d0c9e0f41aa...", "only": ["bpf_fib_lookup@xdp_fwd_main:41#2", 130]}
 ```
 
-How `sites` works:
+Each entry in `sites` is a label as listed, or the site's `pc` as a JSON number.
+A label without its `#N` suffix names every site with that label.
+For example, `"except": ["bpf_fib_lookup@xdp_fwd_main:41"]` removes both lookups.
 
-- An entry is a label as listed, or the site's `pc` as a JSON number.
-- A label without its `#N` suffix names every site with that label: `"except": ["bpf_fib_lookup@xdp_fwd_main:41"]` removes both lookups.
-- `only` narrows per hook. A hook is one callee, one op of one map, or the tail call. A hook with a selected site keeps only its selected sites, and every other hook keeps all its sites. So selecting an update of a map leaves that map's lookups alone.
-- In the example above, the maps, the entry and the other callees keep their hooks. `bpf_fib_lookup` is hooked at pc 97 only, and `bpf_ktime_get_ns` at pc 130 only.
-- Deleting every `only` entry of a hook restores all its sites.
-- `except` removes the sites it names and keeps the rest.
-- `sites` never adds a hook that the rule would not place without it. A site left out is listed in `skipped` with the reason `not selected by the rule's sites`.
+| Key | Behavior |
+|---|---|
+| `only` | Narrows per hook. A hook is one callee, one op of one map, or the tail call. A hook with a selected site keeps only its selected sites, and every other hook keeps all its sites. |
+| `except` | Removes the sites it names and keeps the rest. |
+
+In the example above, the maps, the entry and the other callees keep their hooks.
+`bpf_fib_lookup` is hooked at pc 97 only, and `bpf_ktime_get_ns` at pc 130 only.
+Selecting an update of a map leaves that map's lookups alone, and deleting every `only` entry of a hook restores all its sites.
+`sites` never adds a hook that the rule would not place without it, and any site left out appears in `skipped` with the reason `not selected by the rule's sites`.
 
 `sites` has these constraints:
 
@@ -316,13 +330,23 @@ How `sites` works:
 - It does not combine with `map`, `func`, `line`, `all_matches` or `site_pcs`.
 - When the compiler merges calls from several source lines into one instruction, they are one site with one label, and you cannot select them apart.
 
-`build` is the listing's fingerprint, and `sites` is bound to that listing.
+### Check the `build` fingerprint
 
-- The fingerprint is a SHA-256 over the loader's instructions, the names and types of map references, every labeled site, and the BTF functions with their instruction ranges.
-- A rebuilt program has another fingerprint. Loading on another kernel, using a loader with per-load relocations, or listing with another bpf-ninja version also changes it if those inputs change. In a load with another fingerprint, the same selection may not name the same calls.
-- When the fingerprints differ, `inject-run` loads the program without hooks and prints `program "xdp_fwd_main": injection skipped: rule sites were listed from build sha256:5d0c... but this load is build sha256:9b77...; list again with --lookups-json and copy the sites from the new file`. The hooks file lists the load in `refused` too.
-- With `--fail-closed`, the load is refused.
-- An entry that names no site of the program, such as a label of another program, is refused the same way, with `rule sites: "L" names no site of this program`.
+`build` is the listing's fingerprint, and `sites` is bound to that listing.
+The fingerprint is a SHA-256 over the loader's instructions, the names and types of map references, every labeled site, and the BTF functions with their instruction ranges.
+
+A rebuilt program has another fingerprint.
+Loading on another kernel, using a loader with per-load relocations, or listing with another bpf-ninja version also changes it if those inputs change.
+In a load with another fingerprint, the same selection may not name the same calls.
+
+When the fingerprints differ, `inject-run` loads the program without hooks and records the load in `refused` in the hooks file.
+An entry that names no site of the program, such as a label of another program, is handled the same way.
+With `--fail-closed`, these loads are refused.
+
+| Cause | Diagnostic on stderr |
+|---|---|
+| Fingerprint mismatch | `program "xdp_fwd_main": injection skipped: rule sites were listed from build sha256:5d0c... but this load is build sha256:9b77...; list again with --lookups-json and copy the sites from the new file` |
+| Entry names no site | `rule sites: "L" names no site of this program` |
 
 To capture packets at one site only, see [Capture at one site](inject-hook-capture.md#capture-at-one-site).
 
@@ -360,20 +384,21 @@ An entry in `ops` names an op and, after the colon, the results that trigger its
 ### Check which sites `auto` skips
 
 `auto` skips a site it cannot hook and leaves it unchanged.
-It lists each skipped site with its reason in the diagnostic and in the `skipped` list of the [hooks file](inject-reference.md#hooks-file).
-`auto` skips these sites:
+It lists each skipped site with its reason in the stderr diagnostic and in the `skipped` list of the [hooks file](inject-reference.md#hooks-file).
 
-- A site in a function without a context parameter or caller-passed context, or where no callee-saved register or aligned stack slot holds the context. `auto` takes the site if it can pass the context down. Otherwise, the reason ends with `; ctx pass:` and the cause: a non-static function, a callback, reading every argument register before writing it, or a caller that cannot pass it.
-- A site in a function that has no stack floor. The reason is `stack floor unavailable for this function`.
-- A site whose context would be passed through a function without an audited stack floor, and a site whose context slot does not fit below that floor.
-- A site in a callback whose context cannot be proved through its caller. Unprovable cases include a timer callback, a callback passed to another helper or kfunc, a non-static callback, a callback passed outside the entry, and a callback also called directly.
-- A callback site where `callback_ctx` is NULL, does not point to the stack, lies below the entry's stack floor, or differs between calls. The same holds when an atomic instruction, a legacy packet load, or a branch sits between the function pointer or `callback_ctx` and the helper call.
-- A site in a callback whose key or value may point to read-only memory, when it shares a hook with sites outside callbacks that could otherwise stay typed.
-- A call on a map that `maps` does not name. The reason is `map not selected by Maps`.
-- A call on a map kind that has no hook.
-- A site whose hook name would be longer than 127 bytes.
-- A site whose spill slots do not fit below its function's stack floor, unless a [wrapper](inject-reference.md#stack-floor) can hold them.
-- A site that would make the rewritten program break a kernel call-chain stack limit.
+| Skipped site | Reason and detail |
+|---|---|
+| Site in a function without context, or where context is lost | A function with no context parameter or caller-passed context, or no callee-saved register or aligned stack slot holding it. `auto` takes the site if it can pass context down. Otherwise the reason ends with `; ctx pass:` and the cause: non-static function, callback, reading every argument register before writing it, or a caller that cannot pass it. |
+| Site in a function with no stack floor | The reason is `stack floor unavailable for this function`. |
+| Context passed through an unaudited function | A site whose context would pass through a function without an audited stack floor, or whose context slot does not fit below that floor. |
+| Callback site with unprovable context | Unprovable cases include a timer callback, a callback passed to another helper or kfunc, a non-static callback, a callback passed outside the entry, and a callback also called directly. |
+| Callback site with invalid `callback_ctx` or instructions | `callback_ctx` is NULL, does not point to the stack, lies below the entry's stack floor, or differs between calls. The same holds when an atomic instruction, legacy packet load, or branch sits between the function pointer or `callback_ctx` and the helper call. |
+| Callback site with possibly read-only key or value | Skipped only when it shares a hook with sites outside callbacks that could otherwise stay typed. |
+| Call on a map not named in `maps` | The reason is `map not selected by Maps`. |
+| Call on a map kind with no hook | That map kind has no hook support. |
+| Site whose hook name exceeds 127 bytes | The generated hook name exceeds the length limit. |
+| Site whose spill slots do not fit below the stack floor | Skipped unless a [wrapper](inject-reference.md#stack-floor) can hold them. |
+| Site that breaks a kernel call-chain stack limit | Rewriting the site would exceed the kernel stack limit. |
 
 When the rewritten program breaks the stack limit, `auto` drops sites in a fixed order.
 In every rule, the call hooks go first.

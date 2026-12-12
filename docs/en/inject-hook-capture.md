@@ -20,14 +20,17 @@ The second lists the hook's arguments, and the third selects packets by a member
 
 ## Attach a capture to a hook
 
-With a hook as `--func`, the capture takes only packets from runs that call the hook.
+With a hook as `--func`, the capture takes only packets from runs where the program calls the hook, so your rule decides what is captured.
+In cgroup_skb and netfilter programs the packet starts at the network header, so `--func` records have no Ethernet header.
 
-- The capture sees a packet only when the program calls the hook, so your rule decides what is captured.
-- `--list-params` lists the hook's integer and pointer arguments, and `--members` shows the member and scalar-pointee expressions.
-- `--arg-filter` can select members of the key and value, and `site` and `status` where the hook has them. At a call hook it can select `arg` and `ret`, and the fields behind a typed pointer result. [Read `ret` and `arg`](inject-call-and-capture.md#read-ret-and-arg) explains how they are read.
-- `status.ret` and `status.flags` select one half of `status` each. `status` alone compares the whole word, `(u32)ret | flags << 32`, so `status=0` misses a success with flags, such as a push with `BPF_EXIST`. See [Filtering on arguments and struct members](arg-member-filter.md).
-- With `--mode exit`, the capture runs when the hook returns. The recorded return value is the hook's, always 0, not the program's action. A recording capture writes it as `return=0x00000000` at the start of each comment.
-- In cgroup_skb and netfilter programs the packet starts at the network header, so `--func` records have no Ethernet header.
+The main capture options work as follows:
+
+| Option | Behavior |
+|---|---|
+| `--list-params`, `--members` | `--list-params` lists the hook's integer and pointer arguments, and `--members` shows the member and scalar-pointee expressions. |
+| `--arg-filter` | Selects members of the key and value, and `site` and `status` where the hook has them. At a call hook it selects `arg`, `ret`, and fields behind a typed pointer result. [Read `ret` and `arg`](inject-call-and-capture.md#read-ret-and-arg) explains how they are read. |
+| `status.ret`, `status.flags` | Select one half of `status` each. `status` alone compares the whole word, `(u32)ret \| flags << 32`, so `status=0` misses a success with flags, such as a push with `BPF_EXIST`. See [Filtering on arguments and struct members](arg-member-filter.md). |
+| `--mode exit` | Runs when the hook returns. The recorded return value is the hook's, always 0, not the program's action. A recording capture writes it as `return=0x00000000` at the start of each comment. |
 
 With the program loaded in [Walk through an example](inject-run.md#walk-through-an-example), a capture looks like this:
 
@@ -79,19 +82,17 @@ The first row is:
 - A set works too, as in `--set 'ports=/sys/fs/bpf/ports,key(dport=arg:key->dport)' --arg-filter '@ports'`.
 - For comparisons, set bindings and read failures, see [Filtering on arguments and struct members](arg-member-filter.md).
 
-A hook that takes a pointer to a scalar is read at index 0.
+A hook that takes a pointer to a scalar, such as a bloom-filter or queue hook, is read at index 0.
+At `ninja_seen_peek` or `ninja_recent_push`, use `--arg-filter 'value[0]==64'`, and use `peek:any` to keep testing values once every length is in the bloom filter.
+The example loader gives the queue a zero-sized BTF key so the queue's value type `__u64` stays after map creation.
+Without that key, the loader retries queue creation without BTF, the hook describes the value as untyped bytes, and `[0]` cannot be used.
 
-- The bloom-filter and queue hooks take pointers to scalars. At `ninja_seen_peek` or `ninja_recent_push`, use `--arg-filter 'value[0]==64'`.
-- To keep testing values once every length is in the bloom filter, use `peek:any`.
-- The example loader gives the queue a zero-sized BTF key. This keeps the queue's value type `__u64` after the map is created.
-- Without that key, the loader retries the queue creation without BTF. The hook then describes the value as untyped bytes, and `[0]` cannot be used.
+To capture lookup misses, check the shape of the hook.
+A typed lookup hook is called only on a hit, and its `_miss` hook has no `value` argument.
+To capture misses with `--arg-filter 'value==null'`, use a dispatch hook with `lookup:any` (whose `const void *value` can be NULL); `value!=null` selects hits without reading the value.
 
-To capture lookup misses, check the shape of the hook:
-
-- A typed lookup hook is called only on a hit. Its `_miss` hook has no `value` argument.
-- To capture misses with `--arg-filter 'value==null'`, use a dispatch hook with `lookup:any`, whose `const void *value` can be NULL.
-- `value!=null` selects the hits without reading the value.
-- On kernels that reject the `arg:untrusted` pointers of a global hook, `inject-run` makes that hook static automatically. In the test matrix, these are 6.1, 6.6, 6.12 and 6.15. `"static_untrusted": true` always makes it static.
+On kernels that reject the `arg:untrusted` pointers of a global hook, `inject-run` makes that hook static automatically.
+In the test matrix, these are 6.1, 6.6, 6.12 and 6.15, and `"static_untrusted": true` always makes it static.
 
 ### Check how a static hook is read
 
@@ -167,20 +168,23 @@ A capture at an injected hook writes the values that the hook's call was decided
 
 ### Record with `entry`
 
-- The key and the value are decoded with the map's BTF. Members of anonymous structs and unions are written under their `--arg-filter` names.
-- Arrays and named unions are written in hex.
-- When the map has no BTF, the key and value are written as raw bytes in hex in `key=` and `value=`, except at generic and dispatch hooks.
-- `--record-max N` (default 256, from 0 to 4096) caps the recorded bytes of the key and of the value separately.
-  It is accepted only with `--record entry`.
-- An integer passed by value is recorded whole or not at all.
-- Pointers, `bpf_*` structs (timers, locks, kptr holders and the like), and arrays or unions holding either are not recorded.
-  The uapi LPM trie key structs `bpf_lpm_trie_key`, `bpf_lpm_trie_key_hdr` and `bpf_lpm_trie_key_u8` are recorded. The argument structs `bpf_fib_lookup` and `bpf_ct_opts` are recorded too, including names with a `___` suffix such as `bpf_ct_opts___local`.
-  An address that a program keeps in a plain integer field is recorded as an integer.
-- On the `const void *` key and value of an untrusted per-map hook, `inject-run` puts the decl tags `bpf-ninja:key_size` and `bpf-ninja:value_size` from the map.
-  `entry` reads them and records the raw bytes in hex.
-  A size tag is attached only when every byte is plain data or the map has no BTF for that side. A key or value that holds a pointer or a `bpf_*` field is not recorded.
-- A generic or dispatch hook serves several maps and has no size tags.
-  `entry` records only `site` (the low 32 bits of `info`) and the whole `info`, as `site=N info=0x...`.
+The key and value are decoded with the map's BTF.
+Members of anonymous structs and unions are written under their `--arg-filter` names, and arrays and named unions are written in hex.
+When the map has no BTF, the key and value are written as raw bytes in hex in `key=` and `value=`, except at generic and dispatch hooks.
+`--record-max N` (default 256, from 0 to 4096) caps the recorded bytes of the key and of the value separately, and is accepted only with `--record entry`.
+An integer passed by value is recorded whole or not at all.
+
+Pointers, `bpf_*` structs (timers, locks, kptr holders and the like), and arrays or unions holding either are not recorded.
+The uapi LPM trie key structs `bpf_lpm_trie_key`, `bpf_lpm_trie_key_hdr` and `bpf_lpm_trie_key_u8` are exceptions and are recorded.
+The argument structs `bpf_fib_lookup` and `bpf_ct_opts` are recorded too, including names with a `___` suffix such as `bpf_ct_opts___local`.
+An address that a program keeps in a plain integer field is recorded as an integer.
+
+On the `const void *` key and value of an untrusted per-map hook, `inject-run` attaches the decl tags `bpf-ninja:key_size` and `bpf-ninja:value_size` from the map.
+`entry` reads those tags and records the raw bytes in hex.
+A size tag is attached only when every byte is plain data or the map has no BTF for that side.
+A key or value holding a pointer or a `bpf_*` field is not recorded.
+A generic or dispatch hook serves several maps and has no size tags.
+`entry` therefore records only `site` (the low 32 bits of `info`) and the whole `info` as `site=N info=0x...`.
 
 ### Read the comment format
 
@@ -235,16 +239,20 @@ rec_pols_update	site=30 status=0x00000002fffffffe key->policy_index=5 value->pol
 A loader that reloads its datapath loads new programs, while the capture's observers stay attached to the old ones.
 A capture at an `inject-run` hook (`bpf-ninja:hook`) therefore follows the hook to programs of the same kind (XDP, tc, cgroup-skb or netfilter) loaded after it started.
 
-- At start, the capture attaches observers only to the programs the user named.
-  Other programs that already exist and carry the same hook are neither attached nor reported as gaps.
-  After start, it follows every new program of the same kind as the capture's targets that carries the hook, from any `inject-run` session and for any interface.
-  A program of another kind with a hook of that name is neither followed nor reported.
-- The capture learns of a new program in two ways.
-  - From `inject-run`. The capture subscribes to every `inject-run` in its network namespace, at start and every two seconds after. `inject-run` announces each rewritten program and holds the loader until subscribed captures attach, so it cannot run unobserved. Without `--fail-closed`, a fallback to the original program is not announced; use `--fail-closed` to require hooks or refusal.
-  - By polling program IDs every 20 ms. This finds programs of an unreachable `inject-run`, such as one in another network namespace or one with all 32 sockets taken.
-    If none is reachable at start, the capture prints `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...`.
-- A new program's records go to the pcapng interface, counters and rings of the first `-p` target with that hook name.
-  `--arg-filter`, `--set` and `--record` are resolved again against the new program's BTF.
+At start, the capture attaches observers only to the programs the user named; other existing programs carrying the same hook are neither attached nor reported as gaps.
+After start, it follows every new program of the same kind as the capture's targets that carries the hook, from any `inject-run` session and for any interface.
+A program of another kind with a hook of that name is neither followed nor reported.
+
+The capture learns of a new program in two ways:
+
+| Discovery method | How it works |
+|---|---|
+| Notification from `inject-run` | The capture subscribes to every `inject-run` in its network namespace at start and every two seconds after. `inject-run` announces each rewritten program and holds the loader until subscribed captures attach, so it cannot run unobserved. Without `--fail-closed`, a fallback to the original program is not announced; use `--fail-closed` to require hooks or refusal. |
+| Polling program IDs every 20 ms | Finds programs of an unreachable `inject-run`, such as one in another network namespace or one with all 32 sockets taken. If none is reachable at start, the capture prints `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...`. |
+
+Following behavior and scope:
+
+- A new program's records go to the pcapng interface, counters and rings of the first `-p` target with that hook name. `--arg-filter`, `--set` and `--record` are resolved again against the new program's BTF.
 - Following applies to a capture with a single `--mode`. A gated capture, which matches both entry and exit, is not followed, and neither is a function that only has the hook's name.
 - `--no-follow` restricts the capture to the programs named at start.
 - A capture with `--site` does not follow reloaded programs either.

@@ -42,6 +42,6 @@ tcpdump -n -r out.7.pcap
 
 どちらのコマンドも自動で終了し、元のデータは削除しません。
 結果を確認してから、この作業で作った出力だけを片付けます。
-[隔離レシピ](capture-recipes.md)でも、3 件の ICMP で変換を確認します。
+[キャプチャレシピ](capture-recipes.md)でも、3 件の ICMP で変換を確認します。
 
 [出力ガイド](../cli/output.md)
