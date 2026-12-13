@@ -1,9 +1,10 @@
 # Capture の観測点と対象を選ぶ
 
-このページではパケットを取得する場所 (観測点) と、対象にするプログラム (target) の選び方を説明します。
-必要な環境は [パケットを取得するための条件を確認する](../getting-started.md#パケットを取得するための条件を確認する) を参照してください。
-準備から停止までを一通り試すには [キャプチャレシピ](../examples/capture-recipes.md) を使ってください。
-例に出てくる `eth0`、program ID、関数名は説明用の値です。
+パケットを取得する場所を観測点、観測するプログラムを対象（target）と呼びます。
+まず[必要な環境](../getting-started.md#パケットを取得するための条件を確認する)を確認してください。
+準備から停止までを通して試すには[キャプチャレシピ](../examples/capture-recipes.md)を参照してください。
+
+例に出てくる `eth0`、プログラム ID、関数名は説明用の値です。
 実際の値は `--list-progs` や `--list-funcs` で確認してください。
 
 ## 最小の例を試す
@@ -17,11 +18,15 @@ sudo bpf-ninja -i eth0 -c 10 -w first.pcap 'eth/ipv4/tcp[dport==443]'
 
 ## 観測点を選ぶ
 
-図[-@fig:capture-points] に、Linux ホスト上で bpf-ninja がパケットを取得できる場所の全体像を示します。
-bpf-ninja 単体では既存プログラムの入口 (`entry`) や出口 (`exit`)、`__noinline` サブ関数 (`--func`) で観測できます。
-プログラム内部の map 操作や helper/kfunc 呼び出し、tail call 先の開始地点まで観測したい場合は、[inject-run](../inject-run-guide.md) でロード時に hook を追加します。
+図[-@fig:capture-points] の上段は受信パケットの経路の一例です。
+XDP と tc では Ethernet ヘッダーから、netfilter と cgroup-skb では IP ヘッダーからフィルタ式を書き始めます。
 
-![bpf-ninja が観測できる場所：境界の entry/exit と inject-run が追加するプログラム内部の hook](../../figures/svg/capture-points-ja.svg){#fig:capture-points width=155mm}
+下段は、プログラム A が tail call で B に処理を渡す例です。
+bpf-ninja 単体で観測できるのは、プログラムの入口（`entry`）、出口（`exit`）、`__noinline` サブ関数（`--func`）です。
+tail call では B の入口の fentry が動きません。
+B の開始時点や map 操作、helper や kfunc の呼び出しを観測するには、[inject-run](../inject-run-guide.md) でロード時にフックを追加します。
+
+![受信パケットの経路とプログラム内の観測点。丸は既存の関数に付けるプローブ、四角は inject-run で追加するフック](../../figures/svg/capture-points-ja.svg){#fig:capture-points width=155mm}
 
 | 指定 | 付く場所 | 使う場面 |
 |---|---|---|

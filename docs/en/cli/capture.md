@@ -3,6 +3,7 @@
 This page covers where bpf-ninja captures packets (the capture point) and which program it observes (the target).
 For the required environment, see [Requirements for capturing packets](../getting-started.md#requirements-for-capturing-packets).
 For a walkthrough from setup to stop, use the [isolated capture recipe](../examples/capture-recipes.md).
+
 In the examples, `eth0`, the program IDs and the function names are placeholders.
 Look up the real values with `--list-progs` and `--list-funcs`.
 
@@ -17,11 +18,15 @@ Without `-w`, bpf-ninja writes pcap-ng to standard output.
 
 ## Choose the capture point
 
-[-@fig:capture-points] shows where bpf-ninja can capture packets on a Linux host.
-On its own, bpf-ninja observes the entry and exit of a loaded program or a `__noinline` subfunction (`--func`).
-To capture at internal map operations, helper or kfunc calls, or the start of a tail-called program, add load-time hooks with [inject-run](../inject-run.md).
+The top of Figure [-@fig:capture-points] shows one path an incoming packet can take.
+Start the filter at the Ethernet header for XDP and tc, or at the IP header for netfilter and cgroup-skb.
 
-![Where bpf-ninja can capture: boundary entry/exit probes and in-program hooks added by inject-run](../../figures/svg/capture-points-en.svg){#fig:capture-points width=155mm}
+In the lower half, program A passes control to B with a tail call.
+On its own, bpf-ninja observes program entry (`entry`), program exit (`exit`) or a `__noinline` subfunction (`--func`).
+A tail call skips B's fentry probe.
+Use [inject-run](../inject-run.md) at load time to observe the start of B, map operations or calls to helpers and kfuncs.
+
+![Incoming packet path and observation points. Circles mark probes on existing functions and squares mark hooks added by inject-run.](../../figures/svg/capture-points-en.svg){#fig:capture-points width=155mm}
 
 | Flag | Where it attaches | When to use it |
 |---|---|---|

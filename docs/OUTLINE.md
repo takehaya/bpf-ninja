@@ -11,10 +11,10 @@
 ### 2. パケットキャプチャと観測点
 
 - [観測モードと対象の指定](docs/ja/cli/capture.md) | mode の選び方、hook の種類ごとの target、複数のプログラムと関数への attach
-- [入口と出口の両方に一致した packet を取る](docs/ja/cli/gated-capture.md) | `--mode` を 2 つ使う gated capture、`--emit`、取り置きと取りこぼし
+- [入口と出口の両方で絞り込む](docs/ja/cli/gated-capture.md) | `--mode` を 2 つ使う gated capture、`--emit`、取り置きと取りこぼし
 - [関数の引数とメンバーで絞り込む](docs/ja/arg-member-filter.md) | `--arg-filter` と `--arg-echo` で、整数の引数とポインター引数のメンバーを比べる
 - [動的 @set の作成と運用](docs/ja/cli/sets.md) | 実行時に更新できる `@set` の管理方法
-- [出力形式・shard・merge・上限管理](docs/ja/cli/output.md) | pcapng / raw 出力、分割 shard、merge、byte cap
+- [出力形式と分割、結合、上限](docs/ja/cli/output.md) | pcapng / raw 出力、分割 shard、merge、byte cap
 - [キャプチャの完了と損失の指標](docs/ja/capture-lifecycle.md) | `capture status` の読み方と停止時の処理
 
 ### 3. Kunai フィルタ DSL
@@ -23,16 +23,16 @@
 - [フィルタ式の書き方と実例](docs/ja/dsl-usage.md) | パケットフィルタ式の構文と実例
 - [カスタムプロトコル（p4lite vocab）の作成](docs/ja/dsl-vocab-authoring.md) | `.p4` プロトコル定義を追加する手順
 
-### 4. Bytecode Injection（inject-run）
+### 4. inject-run によるフックの追加
 
 - [inject-run の基本とルールの書き方](docs/ja/inject-run-guide.md) | 呼び出しの一覧から rule を作り、hook を付けてロードする手順
 - [プログラムの入口と呼び出しの観測](docs/ja/inject-call-and-capture.md) | entry、tail call、call hook の指定と、`ret` と `arg` の読み方
-- [生成した hook で packet を取る](docs/ja/inject-hook-capture.md) | hook への capture、`--site`、`--record`、reload 後のプログラムの追跡
+- [生成したフックでパケットを取得する](docs/ja/inject-hook-capture.md) | hook への capture、`--site`、`--record`、reload 後のプログラムの追跡
 - [自作の observer を付ける](docs/ja/inject-observers.md) | fentry observer による集計、CPU ID、経過時間の取得
 - [Loader ELF からの map 型補完](docs/ja/inject-map-types.md) | BTF のない map に対する型補完手順
 - [診断・検証・制約](docs/ja/inject-operations.md) | stderr の診断、失敗時の動作、検査、syscall の停止、制約、kernel の要件
 
-### 5. 実例レシピ・運用・切り分け
+### 5. 使用例とトラブル対応
 
 - [定番キャプチャレシピ](docs/ja/examples/capture-recipes.md) | よく使うキャプチャコマンドのレシピ集
 - [トンネル・多段ヘッダのフィルタ例](docs/ja/examples/tunnel-filters.md) | VLAN・VXLAN・MPLS・SRv6 等のフィルタ例
@@ -41,12 +41,12 @@
 - [raw-dump・convert・merge のオフライン処理](docs/ja/examples/offline-output.md) | 高速ダンプ後のオフライン変換・結合手順
 - [性能チューニング](docs/ja/tuning.md) | 損失の場所の測り方と、性能と診断の flag ごとの効果と代償
 - [トラブルシューティング](docs/ja/troubleshooting.md) | 起動・0 件・未完成出力などの切り分け
-- [ロード済みの program にない関数](docs/ja/attach-troubleshooting.md) | `Subprog <name> doesn't exist` などで関数に attach できないときの、availability の理由と複数対象の扱い
+- [ロード済みのプログラムにない関数](docs/ja/attach-troubleshooting.md) | `Subprog <name> doesn't exist` などで関数に attach できないときの、availability の理由と複数対象の扱い
 
 ## Part 2: CLI・DSL リファレンス
 
-- [CLI コマンド・フラグ全一覧](docs/ja/cli/generated/commands.md) | コマンドとフラグの自動生成リファレンス
-- [同梱プロトコル全一覧](docs/ja/cli/generated/protocols.md) | 同梱 `.p4` プロトコル定義の自動生成一覧
+- [CLI コマンドとフラグの一覧](docs/ja/cli/generated/commands.md) | コマンドとフラグの自動生成リファレンス
+- [同梱プロトコルの一覧](docs/ja/cli/generated/protocols.md) | 同梱 `.p4` プロトコル定義の自動生成一覧
 - [inject-run リファレンス](docs/ja/inject-reference.md) | コマンドライン、rule の key、スタック下限、hook の名前、hooks file、lookups file、map の一覧
 - [Kunai DSL / p4lite 文法リファレンス](docs/ja/dsl-grammar.md) | フィルタ式と p4lite 語彙の文法定義
 - [型規則・演算・エラー仕様](docs/ja/dsl-types.md) | 型システム、リテラル、演算規則、値域チェック、型エラー、実装範囲
@@ -54,7 +54,7 @@
 - [Kunai Go ライブラリ API](pkg/kunai/README.ja.md) | `pkg/kunai` を Go ライブラリとして利用する API
 - [Kunai host ABI リファレンス](docs/ja/host-abi-reference.md) | host が渡す capability と受け取る出力、レジスタと stack の約束
 
-## Part 3: Internal Docs
+## Part 3: 内部設計
 
 ### 1. アーキテクチャとデータパス
 

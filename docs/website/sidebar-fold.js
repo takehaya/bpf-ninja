@@ -1,50 +1,95 @@
-// The sidebar starts fully expanded. This remembers which sections the
-// reader collapsed, so that they stay collapsed on the next page. The
-// sections that hold the current page are always shown.
+// Parts start open and chapters start closed. Remember a reader's changes,
+// but always reveal the current page, including URLs with a fragment.
 (function () {
     'use strict';
-    const KEY = 'bpf-ninja-docs-collapsed';
-    let collapsed;
-    try {
-        collapsed = new Set(JSON.parse(localStorage.getItem(KEY) || '[]'));
-    } catch (e) {
-        return;
-    }
-    function label(item) {
-        return item.firstElementChild.textContent.trim();
-    }
-    // mdBook renders a section as <li class="chapter-item"> followed by a
-    // sibling <li> that holds the nested list.
-    function holdsCurrentPage(item) {
-        const children = item.nextElementSibling;
-        return !!(children && children.querySelector('a.active'));
-    }
-    function init() {
-        const sidebar = document.getElementById('sidebar');
-        if (!sidebar) {
-            return;
+    function preferences(key) {
+        try {
+            return new Set(JSON.parse(localStorage.getItem(key) || '[]'));
+        } catch (e) {
+            return new Set();
         }
+    }
+
+    // Make long chapters navigable on small screens as well as on desktop.
+    function pageContents() {
+        const title = document.querySelector('main > h1');
+        const headings = document.querySelectorAll('main > h2[id]');
+        if (!title || headings.length < 4 || location.pathname.endsWith('/print.html')) return;
+
+        const contents = document.createElement('details');
+        contents.className = 'page-contents';
+        const summary = document.createElement('summary');
+        summary.textContent = document.documentElement.lang === 'ja' ? 'このページの目次' : 'On this page';
+        const list = document.createElement('ul');
+        for (const heading of headings) {
+            const item = document.createElement('li');
+            const link = document.createElement('a');
+            link.href = '#' + heading.id;
+            link.textContent = heading.textContent;
+            item.append(link);
+            list.append(item);
+        }
+        contents.append(summary, list);
+        title.after(contents);
+    }
+
+    function init() {
+        pageContents();
+        const sidebar = document.getElementById('sidebar');
+        if (!sidebar) return;
+
+        const home = document.createElement('a');
+        home.className = 'book-home';
+        home.href = path_to_root + 'index.html';
+        home.setAttribute('aria-label', document.querySelector('.menu-title').textContent);
+        sidebar.prepend(home);
+
+        const closedKey = 'bpf-ninja-docs-collapsed';
+        const openKey = 'bpf-ninja-docs-expanded';
+        const closed = preferences(closedKey);
+        const open = preferences(openKey);
+        const active = sidebar.querySelector('a.active') ||
+            [...sidebar.querySelectorAll('.chapter a[href]')].find(a => a.pathname === location.pathname);
+        if (active) {
+            active.classList.add('active');
+            active.setAttribute('aria-current', 'page');
+        }
+
         for (const toggle of sidebar.querySelectorAll('li.chapter-item > a.toggle')) {
             const item = toggle.parentElement;
-            if (collapsed.has(label(item)) && !holdsCurrentPage(item)) {
-                item.classList.remove('expanded');
-            }
+            const label = item.firstElementChild.textContent.trim();
+            const part = item.parentElement.classList.contains('chapter');
+            const stored = part ? closed : open;
+            const defaultExpanded = part;
+            // The nested list is in the next sibling, not inside the item.
+            const current = item.contains(active) || item.nextElementSibling?.contains(active);
+            item.classList.toggle('expanded', current || (part ? !closed.has(label) : open.has(label)));
+            toggle.setAttribute('role', 'button');
+            toggle.setAttribute('aria-label', label);
+            toggle.setAttribute('aria-expanded', item.classList.contains('expanded'));
+            toggle.addEventListener('keydown', function (event) {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    toggle.click();
+                }
+            });
             toggle.addEventListener('click', function () {
-                // Read the state after mdBook's own handler has toggled it.
-                setTimeout(function () {
-                    if (item.classList.contains('expanded')) {
-                        collapsed.delete(label(item));
-                    } else {
-                        collapsed.add(label(item));
-                    }
-                    try {
-                        localStorage.setItem(KEY, JSON.stringify([...collapsed]));
-                    } catch (e) {
-                        // Without storage the choice lasts for this page only.
-                    }
-                }, 0);
+                // mdBook's own handler has already toggled the class.
+                const expanded = item.classList.contains('expanded');
+                toggle.setAttribute('aria-expanded', expanded);
+                if (expanded === defaultExpanded) {
+                    stored.delete(label);
+                } else {
+                    stored.add(label);
+                }
+                try {
+                    localStorage.setItem(part ? closedKey : openKey, JSON.stringify([...stored]));
+                } catch (e) {
+                    // Without storage the choice lasts for this page only.
+                }
             });
         }
+        active?.scrollIntoView({ block: 'nearest' });
     }
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);
