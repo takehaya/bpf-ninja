@@ -16,6 +16,25 @@ import build  # noqa: E402
 
 
 class TestWebsiteBuild(unittest.TestCase):
+    def test_figure_links_to_full_size_svg_from_nested_chapter(self) -> None:
+        for lang, label in (("ja", "拡大"), ("en", "Enlarge")):
+            with self.subTest(lang=lang):
+                rendered = build.transform_markdown(
+                    '![A & `B`](../../figures/svg/path.svg){#fig:path width=155mm}',
+                    f"docs/{lang}/cli/capture.md",
+                    "cli/capture.md",
+                    {"path": ("1.1", "cli/capture.md")},
+                    build.Links(lang=lang, own={}),
+                    build.Source(root=ROOT, ref="main"),
+                )
+                self.assertIn('id="fig-path"', rendered)
+                self.assertIn('href="../figures/svg/path.svg"', rendered)
+                self.assertIn('src="../figures/svg/path.svg"', rendered)
+                self.assertIn('alt="A &amp; `B`"', rendered)
+                self.assertIn("A &amp; <code>B</code>", rendered)
+                self.assertIn(label, rendered)
+                self.assertNotIn("max-width", rendered)
+
     def test_package_dir_links_go_to_github_tree_not_other_language_book(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

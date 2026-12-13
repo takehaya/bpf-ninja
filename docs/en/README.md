@@ -1,29 +1,76 @@
-# bpf-ninja documentation
+<div class="docs-home">
+<div class="docs-hero">
 
-bpf-ninja extracts the packets a running BPF program handles and writes them as pcap-ng.
-It attaches fentry and fexit hooks to XDP, tc, cgroup-skb, and netfilter programs.
-Without changing the target program, it records the packets the program received and the packets it finished processing, along with its verdict.
+<img src="../../docs/icons/mascot/bpf-ninja-mascot-transparent-512.png" width="240" alt="">
 
-You select packets with Kunai, a filter DSL.
-Conditions can also refer to headers inside a tunnel.
-On an interface with no XDP program, bpf-ninja itself becomes the XDP program.
-The experimental `inject-run` feature, available on Linux x86-64 only, adds hooks to programs while a loader loads them, so you can observe their map, helper, and kernel-function calls.
+# bpf-ninja <span>documentation</span>
+
+Capture packets before and after a running BPF program processes them, and save its verdict in pcap-ng.
+Works with XDP, tc, cgroup-skb and netfilter without changing the program.
+
+[Quick start](getting-started.md)
+[CLI reference](cli/generated/commands.md)
+
+</div>
 
 ## Choose where to start
 
-For each goal, the table lists the page to read first and the pages to read next.
+<div class="guide-grid">
 
-| Goal | Read first | Read next |
-|---|---|---|
-| Check the requirements and capture your first packets | [Quick start and requirements](getting-started.md) | [Capture ICMP in an isolated environment](examples/capture-recipes.md) |
-| Capture the packets of a running program | [Choose the capture point and the target](cli/capture.md) | [Output and capture completion](cli/output.md), [Capture completion and loss counters](../capture-lifecycle.md) |
-| Write filter expressions | [Introduction to the Kunai filter DSL](dsl-introduction.md) | [bpf-ninja DSL usage guide](dsl-usage.md), [Check a filter without loading it](examples/inspect-filter.md) |
-| Filter on function arguments and struct members | [Filter on arguments and members](arg-member-filter.md) | [Create and update set maps](cli/sets.md) |
-| Observe map, helper, and kernel-function calls | [Add hooks at load time with inject-run](inject-run.md) | [Observe program entry and helper and kernel-function calls](inject-call-and-capture.md), [Attach your own observer](inject-observers.md) |
-| Look up the exact definition of a flag, an expression, or a protocol | [All CLI commands and flags](cli/generated/commands.md) | [inject-run reference](inject-reference.md), [grammar](dsl-grammar.md), [type rules](dsl-types.md), [all bundled protocols](cli/generated/protocols.md) |
-| Investigate a capture that does not start or records too few packets | [Narrow down capture problems](troubleshooting.md) | [Performance tuning](tuning.md) |
-| Check the behavior on a real machine | [Manual tests](handtest.md) | [Privileged tests](../privileged-tests.md) |
-| Read the implementation | [A guide to reading the implementation](architecture/README.md) | [Capture data path](capture-datapath.md), [compilation pipeline](dsl-internals.md) |
-| Read the records of design decisions and measurements | [ADR index](adr/README.md) | [eBPF Workshop 2026 publication](../publications/ebpf_workshop_2026/README.md) |
+- <i class="fa fa-exchange" aria-hidden="true"></i> [Capture packets](cli/capture.md)\
+  Choose a program and capture packets at entry, at exit or at both points.
+- <i class="fa fa-filter" aria-hidden="true"></i> [Write a filter](dsl-introduction.md)\
+  Use Kunai to match ports or headers inside a tunnel.
+- <i class="fa fa-code-fork" aria-hidden="true"></i> [Trace calls](inject-run.md)\
+  Observe map operations and function calls with inject-run, an experimental feature for Linux x86-64.
+- <i class="fa fa-wrench" aria-hidden="true"></i> [Troubleshoot a capture](troubleshooting.md)\
+  Find out why a capture fails to start or records fewer packets than expected.
 
-The Japanese documentation starts at [bpf-ninja ドキュメント](../ja/README.md).
+</div>
+
+## Examples and reference
+
+### Packet capture
+
+- [Capture ICMP in an isolated network namespace](examples/capture-recipes.md)
+- [Output formats and shutdown](cli/output.md)
+- [Capture completion and loss counters](../capture-lifecycle.md)
+- [Performance tuning](tuning.md)
+
+### Filters
+
+- [Filter syntax and examples](dsl-usage.md)
+- [Check a filter without loading it](examples/inspect-filter.md)
+- [Filter on arguments and struct members](arg-member-filter.md)
+- [Create and update set maps](cli/sets.md)
+
+### Kunai specification
+
+- [Grammar](dsl-grammar.md)
+- [Type rules](dsl-types.md)
+- [Bundled protocols](cli/generated/protocols.md)
+
+### inject-run
+
+- [Observe program entry and function calls](inject-call-and-capture.md)
+- [Attach your own observer](inject-observers.md)
+- [Command and rule reference](inject-reference.md)
+
+## Implementation and testing
+
+### Architecture
+
+- [Guide to the implementation](architecture/README.md)
+- [Capture data path](capture-datapath.md)
+- [Compilation pipeline](dsl-internals.md)
+
+### Tests and design decisions
+
+- [Manual tests](handtest.md)
+- [Privileged tests](../privileged-tests.md)
+- [Architecture decision records](adr/README.md)
+- [eBPF Workshop 2026 publication](../publications/ebpf_workshop_2026/README.md)
+
+</div>
+
+[日本語ドキュメント](../ja/README.md)

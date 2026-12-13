@@ -47,6 +47,7 @@ MAIN_LABEL = "main（開発版）"
 STRINGS = {
     "ja": {
         "figure": "図",
+        "enlarge": "拡大",
         "chapter_contents": "この章の構成",
         "page": "ページ",
         "summary": "概要",
@@ -56,6 +57,7 @@ STRINGS = {
     },
     "en": {
         "figure": "Figure",
+        "enlarge": "Enlarge",
         "chapter_contents": "In this chapter",
         "page": "Page",
         "summary": "Summary",
@@ -143,20 +145,18 @@ def format_caption_html(caption: str) -> str:
 
 
 def render_figure_html(
-    caption: str, rel_src: str, attrs: str, fig_num: str, fig_id: str, lang: str
+    caption: str, rel_src: str, fig_num: str, fig_id: str, lang: str
 ) -> str:
-    style_attr = ""
-    m_width = re.search(r'width=([0-9.]+)mm', attrs)
-    if m_width:
-        mm_val = float(m_width.group(1))
-        px_val = int(round(mm_val * 4.4))
-        style_attr = f' style="max-width: min(100%, {px_val}px);"'
     alt_escaped = html.escape(caption, quote=True)
     cap_html = format_caption_html(caption)
     return (
         f'<figure id="fig-{fig_id}" class="book-figure">\n'
-        f'  <img src="{rel_src}" alt="{alt_escaped}" loading="lazy"{style_attr}>\n'
-        f'  <figcaption><span class="fig-num">{STRINGS[lang]["figure"]} {fig_num}</span>{cap_html}</figcaption>\n'
+        f'  <a class="figure-link" href="{rel_src}">'
+        f'<img src="{rel_src}" alt="{alt_escaped}" loading="lazy"></a>\n'
+        f'  <figcaption><span class="fig-num">{STRINGS[lang]["figure"]} {fig_num}</span>'
+        f'<span>{cap_html}</span>'
+        f'<a href="{rel_src}" class="figure-zoom"><i class="fa fa-search-plus" aria-hidden="true"></i> '
+        f'{STRINGS[lang]["enlarge"]}</a></figcaption>\n'
         f'</figure>'
     )
 
@@ -332,7 +332,7 @@ def transform_markdown(
             fig_num, _ = fig_index[fig_id]
             rel_src = posix_relpath(f"figures/svg/{svg_name}", current_staged)
             out_lines.append(
-                render_figure_html(caption, rel_src, attrs, fig_num, fig_id, links.lang)
+                render_figure_html(caption, rel_src, fig_num, fig_id, links.lang)
             )
             continue
 
@@ -666,14 +666,17 @@ def build_book(
         dest.write_text("\n".join(ch_lines), encoding="utf-8")
 
     # Copy custom CSS, and the menu-bar switches with this book's settings
-    shutil.copy2(WEBSITE_DIR / "custom.css", work_dir / "custom.css")
+    for asset in ("custom.css", "home.css", "sidebar-fold.js", "figures.js"):
+        shutil.copy2(WEBSITE_DIR / asset, work_dir / asset)
+    # Like the theme, the site branding comes from the current tree for all releases.
+    icons = ROOT / "docs" / "icons" / "bpf-ninja"
+    for variant in ("b", "w"):
+        shutil.copy2(icons / f"logo-{variant}.svg", src_dir / f"brand-{variant}.svg")
     (work_dir / "version-switcher.js").write_text(
         f"const docsBook = {json.dumps(switcher_config, ensure_ascii=False)};\n"
         + (WEBSITE_DIR / "version-switcher.js").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-
-    shutil.copy2(WEBSITE_DIR / "sidebar-fold.js", work_dir / "sidebar-fold.js")
 
     # Write SUMMARY.md. Each part is a draft chapter (it has no page of its
     # own) so that mdBook renders a fold toggle for it; `# Part` headings
@@ -710,14 +713,14 @@ create-missing = false
 no-section-label = true
 site-url = "{site_url}"
 git-repository-url = "{REPO_URL}"
-additional-css = ["custom.css"]
-additional-js = ["version-switcher.js", "sidebar-fold.js"]
+additional-css = ["custom.css", "home.css"]
+additional-js = ["version-switcher.js", "sidebar-fold.js", "figures.js"]
 default-theme = "light"
 preferred-dark-theme = "navy"
 
 [output.html.fold]
 enable = true
-level = 9
+level = 1
 
 [output.html.search]
 enable = true
@@ -726,6 +729,9 @@ limit-results = 30
     (work_dir / "book.toml").write_text(book_toml, encoding="utf-8")
 
     subprocess.run(["mdbook", "build", str(work_dir)], check=True)
+
+    shutil.copy2(icons / "icon-b.svg", book_dir / "favicon.svg")
+    shutil.copy2(icons / "icon-b.png", book_dir / "favicon.png")
 
     stubs = len(all_pages) - len(real_pages)
     print(
