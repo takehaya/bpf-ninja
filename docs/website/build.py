@@ -20,6 +20,7 @@ uses the build script, CSS and JavaScript of this checkout.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import os
@@ -43,6 +44,8 @@ REPO_URL = "https://github.com/takehaya/bpf-ninja"
 WEBSITE_DIR = ROOT / "docs" / "website"
 RELEASE_TAG_RE = re.compile(r'^v(\d+)\.(\d+)\.(\d+)$')
 MAX_VERSIONS = 20
+THEME_FILES = ("custom.css", "home.css", "sidebar-fold.js", "figures.js")
+VERSIONED_ASSETS = (*THEME_FILES, "toc.js", "version-switcher.js", "favicon.svg", "favicon.png")
 MAIN_LABEL = "main（開発版）"
 STRINGS = {
     "ja": {
@@ -370,6 +373,32 @@ def stage_icons(text: str, page: PageEntry, src: Source, src_dir: Path) -> str:
     return ICON_ATTR_RE.sub(repl, text)
 
 
+def version_asset_urls(book_dir: Path, referenced_svgs: set[str]) -> None:
+    """Keep a newly deployed book from loading an older cached theme or diagram.
+
+    Run after link verification so the original paths are still checked. Keep
+    mdBook's highlight stylesheet URLs intact because book.js selects by suffix.
+    """
+    assets = [*VERSIONED_ASSETS, *(f"figures/svg/{name}" for name in referenced_svgs)]
+    versions = {
+        path: hashlib.sha256((book_dir / path).read_bytes()).hexdigest()[:12]
+        for path in assets
+    }
+    attr = re.compile(r'\b(?:href|src)="([^"?#:]+)"')
+    for page in book_dir.rglob("*.html"):
+        parent = page.parent.relative_to(book_dir).as_posix()
+
+        def version(match: re.Match[str]) -> str:
+            # print.html can contain paths like cli/../figures/svg/example.svg.
+            path = posixpath.normpath(posixpath.join(parent, match.group(1)))
+            if path not in versions:
+                return match.group(0)
+            return f'{match.group(0)[:-1]}?v={versions[path]}"'
+
+        content = page.read_text(encoding="utf-8")
+        page.write_text(attr.sub(version, content), encoding="utf-8")
+
+
 def normalize_and_verify_built_site(
     site_dir: Path,
     books: dict[str, tuple[dict[str, tuple[str, str]], set[str]]],
@@ -666,7 +695,7 @@ def build_book(
         dest.write_text("\n".join(ch_lines), encoding="utf-8")
 
     # Copy custom CSS, and the menu-bar switches with this book's settings
-    for asset in ("custom.css", "home.css", "sidebar-fold.js", "figures.js"):
+    for asset in THEME_FILES:
         shutil.copy2(WEBSITE_DIR / asset, work_dir / asset)
     # Like the theme, the site branding comes from the current tree for all releases.
     icons = ROOT / "docs" / "icons" / "bpf-ninja"
@@ -780,6 +809,8 @@ def build_version(
             f"{site_url}{lang}/", config,
         )
     normalize_and_verify_built_site(version_dir, books)
+    for lang, (_, svgs) in books.items():
+        version_asset_urls(version_dir / lang, svgs)
     sitepages.write_version_files(version_dir, src.ref, list(outlines), page_map)
     return list(outlines)
 

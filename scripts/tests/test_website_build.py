@@ -16,6 +16,38 @@ import build  # noqa: E402
 
 
 class TestWebsiteBuild(unittest.TestCase):
+    def test_asset_urls_follow_content_in_nested_and_print_pages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            book = Path(tmp)
+            (book / "cli").mkdir()
+            (book / "figures/svg").mkdir(parents=True)
+            for asset in build.VERSIONED_ASSETS:
+                (book / asset).write_text(asset, encoding="utf-8")
+            diagram = book / "figures/svg/path.svg"
+            page = book / "cli/capture.html"
+            printer = book / "print.html"
+            urls = []
+            for data in (b"first", b"second"):
+                diagram.write_bytes(data)
+                page.write_text(
+                    '<link href="../custom.css"><script src="../toc.js"></script>'
+                    '<a href="../figures/svg/path.svg"><img src="../figures/svg/path.svg"></a>'
+                    '<a href="capture.html#figure">link</a><link href="../highlight.css">',
+                    encoding="utf-8",
+                )
+                printer.write_text('<img src="cli/../figures/svg/path.svg">', encoding="utf-8")
+                build.version_asset_urls(book, {"path.svg"})
+                rendered = page.read_text(encoding="utf-8")
+                self.assertIn('href="../custom.css?v=', rendered)
+                self.assertIn('src="../toc.js?v=', rendered)
+                self.assertIn('href="capture.html#figure"', rendered)
+                self.assertIn('href="../highlight.css"', rendered)
+                url = printer.read_text(encoding="utf-8").split('"')[1].removeprefix("cli/")
+                self.assertIn("path.svg?v=", url)
+                self.assertEqual(rendered.count(url), 2)
+                urls.append(url)
+            self.assertNotEqual(urls[0], urls[1])
+
     def test_figure_links_to_full_size_svg_from_nested_chapter(self) -> None:
         for lang, label in (("ja", "拡大"), ("en", "Enlarge")):
             with self.subTest(lang=lang):
