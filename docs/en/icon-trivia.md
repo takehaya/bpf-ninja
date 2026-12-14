@@ -2,9 +2,9 @@
 
 <div class="icon-story" id="what-is-aubergine-fishing-for">
 <img src="../../docs/icons/mascot/bpf-ninja-mascot-transparent-512.png" width="208" alt="Aubergine, an eggplant holding a fishing rod">
-<div>
+<div id="aubergines-fishing-rod">
 
-## Aubergine's fishing rod
+## The mascot and the fishing rod
 
 The eggplant on the [home page](README.md) is called Aubergine.
 The purple body and green stem make the eggplant easy to recognize even on a small sticker.
@@ -13,6 +13,9 @@ Look at the end of the fishing line and you'll find two hooks.
 The white hook catches a packet.
 The blue hook catches the program state at that instant, such as the value the program read from an eBPF Map while processing the packet.
 One line with two hooks shows how bpf-ninja observes both at the same point.
+
+Japanese anglers use an [eggplant-shaped sinker](https://www.jaftma.or.jp/sp/images/all_251215.pdf#page=11) called *nasu-gata*.
+That eggplant hangs from the line. Ours holds the rod.
 
 </div>
 </div>
