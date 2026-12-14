@@ -96,14 +96,14 @@ These flags set the output, the packet count at which to stop, and the amount of
 
 | Flag | Meaning |
 |---|---|
-| `-w PATH`, `--write PATH` | Write pcap-ng to PATH. Without it, bpf-ninja writes one pcap-ng stream to standard output. Shards and the merged file are explained in [Output and capture completion](output.md) |
+| `-w PATH`, `--write PATH` | Write pcap-ng to PATH. Without it, bpf-ninja writes one pcap-ng stream to standard output. Shards and the merged file are explained in [Output formats, shards, merge and size limits](output.md) |
 | `-c N`, `--count N` | Stop after capturing N packets. 0 means no limit and is the default |
 | `-v`, `--verbose` | Print more detail, such as the attached targets, to stderr |
 
 Send packets after bpf-ninja prints `capturing (...)...`.
 When you stop with Ctrl-C or `-c N`, bpf-ninja prints a summary and writes the final pcap.
 Packets that do not match the filter do not count, so a test that checks for non-matches has to be stopped by hand.
-For what to check after a stop, see [Output and capture completion](output.md#what-to-check-after-a-stop).
+For what to check after a stop, see [Output formats, shards, merge and size limits](output.md#what-to-check-after-a-stop).
 
 ## Attach directly to an interface with `--mode xdp`
 
@@ -306,5 +306,5 @@ The kernel may have discarded the BTF prototype, so bpf-ninja does not guess the
 - [Capture packets that match at entry and exit](gated-capture.md)
 - [Capture packets at a generated hook](../inject-hook-capture.md)
 - [Filter on arguments and members](../arg-member-filter.md)
-- [Output and capture completion](output.md)
+- [Output formats, shards, merge and size limits](output.md)
 - [All CLI commands and flags](generated/commands.md)

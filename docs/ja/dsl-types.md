@@ -704,6 +704,6 @@ Literal narrow (§4.1 / §7.3) では、負数を 2 の補数で uint64 化し�
 - [Kunai DSL の形式仕様を読む](./dsl-semantics.md) は Part II で、抽象構文、型付け規則、操作的意味論を扱います。
 - [Kunai コンパイラのパイプラインを読む](./dsl-internals.md) はコンパイラの実装を説明しています。
 - [P4 で新しいプロトコルを追加する](./dsl-vocab-authoring.md) は vocab の書き方を説明しています。
-- [bpf-ninja DSL 利用ガイド](./dsl-usage.md) はエンドユーザー向けの CLI ガイドです。
+- [フィルタ式の書き方と実例](./dsl-usage.md) はエンドユーザー向けの CLI ガイドです。
 
 §11 以降の形式仕様は [Kunai DSL の形式仕様を読む](./dsl-semantics.md) にあります。

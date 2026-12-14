@@ -1,10 +1,10 @@
-# 入口と出口の両方に一致した packet を取る
+# 入口と出口の両方で絞り込む
 
-`--mode entry` と `--mode exit` を両方指定すると、同じプログラムの入口と出口に同時に attach します。
+<a id="入口と出口の両方に一致した-packet-を取る"></a>`--mode entry` と `--mode exit` を両方指定すると、同じプログラムの入口と出口を同時に観測します。
 両方の条件に一致したパケットだけが出力されます。
 この動作を gated capture と呼びます。
-decap した後に捨てたパケットのように、処理前のパケットと処理後の判定を組にして確かめたいときに使います。
-観測点と対象の選び方は [Capture の観測点と対象を選ぶ](capture.md) を参照してください。
+たとえば、トンネルのヘッダーを外した後に破棄したパケットを、ヘッダーが付いていた時点と比べられます。
+観測点と対象の選び方は [観測点と対象を選ぶ](capture.md) を参照してください。
 
 ## 最小の例を試す
 
@@ -119,5 +119,5 @@ pcap-ng のインターフェースは exit モードと同じ判定ごとのイ
 | 停止時の合算 `path.pcap`、`merge`、`convert` の pcap-ng | `epb_packetid` は入らない |
 
 入口と出口の対応づけが必要なときは、標準出力へのストリーム、CPU ごとのシャード、raw-dump のいずれかを使ってください。
-raw-dump の変換は [保存済み出力を変換する](../examples/offline-output.md) を、メタデータの全フィールドは [RawSample の layout を読む](../capture-datapath.md#rawsample-の-layout-を読む) を参照してください。
+raw-dump の変換は [保存した出力の変換と結合](../examples/offline-output.md) を、メタデータの全フィールドは [RawSample の layout を読む](../capture-datapath.md#rawsample-の-layout-を読む) を参照してください。
 実装の詳細は [入口と出口の両方で判定する](../capture-datapath.md#入口と出口の両方で判定する) にあります。

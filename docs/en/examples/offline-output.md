@@ -1,6 +1,7 @@
-# Convert saved output
+# Convert and merge saved output
 
-Run these commands after the capture has exited normally.
+<a id="convert-saved-output"></a>Use `convert` to turn raw dumps into pcap-ng files and `merge` to combine shards by tag.
+Wait for the capture to exit normally before running either command.
 You can also copy the shards from an exited process to a working directory and run them there.
 Use different paths for input and output, and do not overwrite earlier output.
 You do not need root privileges, only permission to read the input and write to the output location.

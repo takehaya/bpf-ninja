@@ -234,7 +234,7 @@ Semantics:
 - `absolute N` captures a fixed N bytes from the start. It does not depend on the shape of the chain and has no quantifier limits.
 
 Limits:
-- In a filter with a quantified layer (`?`/`+`/`*`/`{n,m}`), `headers (+N)?` and `<label_or_proto> (+N)?` capture up to the length reached when the quantified layer matches its maximum count. A packet with fewer layers gets that many extra bytes. See the capture section of [bpf-ninja DSL usage guide](./dsl-usage.md).
+- In a filter with a quantified layer (`?`/`+`/`*`/`{n,m}`), `headers (+N)?` and `<label_or_proto> (+N)?` capture up to the length reached when the quantified layer matches its maximum count. A packet with fewer layers gets that many extra bytes. See the capture section of [Writing filter expressions with examples](./dsl-usage.md).
 - A per-capture `where` is ANDed with the `where` of the whole filter.
 - `absolute` is a contextual keyword inside capture. In the rare case where a label is named `absolute`, write `absolute+0` to force the label reading.
 
@@ -416,5 +416,5 @@ At XDP and tc, a short chain whose root is not `eth` gives a resolver warning bu
 
 - [The official P4-16 v1.2.5 specification](https://p4.org/wp-content/uploads/sites/53/2024/10/P4-16-spec-v1.2.5.html). Its BNF is the P4 grammar in Appendix G.
 - [p4c parser grammar](https://github.com/p4lang/p4c/blob/main/frontends/parsers/p4/p4parser.ypp)
-- [bpf-ninja DSL usage guide](./dsl-usage.md) is the user-facing guide and a less formal version of this page.
+- [Writing filter expressions with examples](./dsl-usage.md) is the user-facing guide and a less formal version of this page.
 - [`pkg/kunai/vocab/p4lite/conformance_test.go`](../../pkg/kunai/vocab/p4lite/conformance_test.go) pins the P4-16 syntax that p4lite rejects and is the normative definition of the subset boundary.

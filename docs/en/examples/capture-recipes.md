@@ -63,7 +63,7 @@ sudo bpf-ninja -i eth0 --func classify_packet -c 10 -w function.pcapng
 ```
 
 The file `function.pcapng` contains packets captured at subprogram entry.
-Part 2 of the [manual walkthrough](../handtest.md) builds a program with this function.
+[Part 2 of the manual walkthrough](../handtest.md#part-2-subfunction-probes-with---func) builds a program with this function.
 
 ## Filter on TCP inside VXLAN or GTP-U
 

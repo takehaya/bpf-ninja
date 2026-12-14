@@ -2,7 +2,7 @@
 
 このページは、パケットが kernel の hook で選ばれてから出力ファイルに書かれるまでの実装を段階ごとに説明します。
 capture の経路を変更する開発者が、各段階の処理とコードの場所を調べるために使います。
-利用者向けの操作は [Capture の観測点と対象を選ぶ](cli/capture.md) と [出力の説明](cli/output.md) に、コード全体の案内は [実装の案内](architecture/README.md) にあります。
+利用者向けの操作は [観測点と対象を選ぶ](cli/capture.md) と [出力の説明](cli/output.md) に、コード全体の案内は [実装の案内](architecture/README.md) にあります。
 
 ## 全体の流れをつかむ
 
@@ -1019,7 +1019,7 @@ probe が安全を確認できなければ、その形を作る hook site を sk
 
 skip された site には生成 hook の関数がないので、capture はそこに attach できません。
 残った site の hook には attach できます。
-実装は [lookup_transform.go](../../pkg/inject/lookup_transform.go) にあり、利用者向けの説明は [ロード済みの program にない関数を調べる](attach-troubleshooting.md) にあります。
+実装は [lookup_transform.go](../../pkg/inject/lookup_transform.go) にあり、利用者向けの説明は [関数が見つからない原因を調べる](attach-troubleshooting.md) にあります。
 
 2 つ目は gated capture の開始時にあります。
 [internal/program の tailcall_guard.go](../../internal/program/tailcall_guard.go) の `checkGatedTailCallTarget` は、次の 2 つがともに真のとき gated capture を拒否します。
@@ -1065,7 +1065,7 @@ gated capture は必ず 2 本を attach するので、attach を試みる前に
 - [実装の案内](architecture/README.md) は、コード全体の構造と文書の対応を示します。
 - [Kunai コンパイラのパイプラインを読む](dsl-internals.md) は、ステージ 1 の式について命令列の生成を扱います。
 - [Kunai の host ABI を引く](host-abi-reference.md) は、式の命令列と wrapper の間で守るレジスタと stack の規約を扱います。
-- [Capture の観測点と対象を選ぶ](cli/capture.md) は観測点と target の選び方を扱います。[入口と出口の両方に一致した packet を取る](cli/gated-capture.md) は入口と出口の組を、[生成した hook での capture](inject-hook-capture.md) は `--site`、`--record`、follow の使い方を扱います。
+- [観測点と対象を選ぶ](cli/capture.md) は観測点と target の選び方を扱います。[入口と出口の両方で絞り込む](cli/gated-capture.md) は入口と出口の組を、[生成した hook での capture](inject-hook-capture.md) は `--site`、`--record`、follow の使い方を扱います。
 - [出力の説明](cli/output.md) は、shard、合算、`--split-by-tag`、byte cap の使い方を扱います。
 - [set の説明](cli/sets.md) は、set の key と value の作り方を扱います。
 - [キャプチャの完了と損失の指標](capture-lifecycle.md) は、停止の契約と `capture status` の field の意味を扱います。

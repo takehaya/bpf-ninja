@@ -98,8 +98,8 @@ Kunai expressions have limits on what they can read and on which kernels they ru
 
 | Goal | Page |
 |---|---|
-| Write filter expressions for the CLI | [bpf-ninja DSL usage guide](dsl-usage.md) |
-| Check tunnel expressions before loading | [Check expressions for tunnel contents](examples/tunnel-filters.md) |
+| Write filter expressions for the CLI | [Writing filter expressions with examples](dsl-usage.md) |
+| Check tunnel expressions before loading | [Filters for tunnels and stacked headers](examples/tunnel-filters.md) |
 | Look up the exact grammar | [Kunai DSL and p4lite grammar reference](dsl-grammar.md) |
 | Look up the rules for types, operators and errors | [Type rules, operations and errors](dsl-types.md) |
 | Read the abstract syntax, typing rules and operational semantics | [Formal semantics of the Kunai DSL](dsl-semantics.md) |

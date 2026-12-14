@@ -1,6 +1,6 @@
-# 専用の netns でキャプチャを自動検証する
+# netns でキャプチャを自動検証する
 
-[docs-capture.sh](../../../scripts/test/docs-capture.sh) は、検証用の Linux VM で 6 通りのキャプチャを自動で試します。
+<a id="専用の-netns-でキャプチャを自動検証する"></a>[docs-capture.sh](../../../scripts/test/docs-capture.sh) は、検証用の Linux VM で 6 通りのキャプチャを自動で試します。
 ネットワーク名前空間（netns）を二つ作り、veth でつないで ICMP パケットを送ります。
 既存のインターフェースや XDP プログラムは操作しません。
 

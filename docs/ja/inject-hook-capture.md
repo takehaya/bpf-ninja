@@ -1,6 +1,6 @@
-# 生成した hook で packet を取る
+# 生成したフックでパケットを取得する
 
-`inject-run` が加えた hook はプログラムの `ctx` を第 1 引数に取ります。
+<a id="生成した-hook-で-packet-を取る"></a>`inject-run` が加えた hook はプログラムの `ctx` を第 1 引数に取ります。
 そのため bpf-ninja の capture はプログラムのほかの関数と同じように hook に attach でき、hook が呼ばれるたびにそのパケットを pcap に書きます。
 このページでは hook に capture を付ける手順、1 つの site だけで取る方法、判断材料をパケットと一緒に記録する方法、reload 後のプログラムを追う動作を説明します。
 

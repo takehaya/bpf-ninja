@@ -6,16 +6,17 @@
 
 ### 1. 導入と基本操作
 
-- [クイックスタートと前提条件](docs/ja/getting-started.md) | 必要条件の確認と最初のキャプチャ手順
-- [専用の netns でキャプチャを自動検証する](docs/ja/examples/netns-capture.md) | 検証用 VM で ICMP を送信し、フィルタと出力を 6 通りの条件で確認
+- [クイックスタートと前提条件](docs/ja/getting-started.md) | ビルド、ロード前のフィルタ確認、キャプチャに必要な環境
+- [netns でキャプチャを自動検証する](docs/ja/examples/netns-capture.md) | 検証用 VM で ICMP を送信し、フィルタと出力を 6 通りの条件で確認
+- [XDP キャプチャを手動で試す](docs/ja/handtest.md) | テスト用の XDP プログラムで入口と出口、サブ関数、tail call、引数の絞り込みを確認
 
 ### 2. パケットキャプチャと観測点
 
-- [観測モードと対象の指定](docs/ja/cli/capture.md) | mode の選び方、hook の種類ごとの target、複数のプログラムと関数への attach
-- [入口と出口の両方で絞り込む](docs/ja/cli/gated-capture.md) | `--mode` を 2 つ使う gated capture、`--emit`、取り置きと取りこぼし
+- [観測点と対象を選ぶ](docs/ja/cli/capture.md) | 観測モードの選び方と、プログラムや関数を指定する方法
+- [入口と出口の両方で絞り込む](docs/ja/cli/gated-capture.md) | 二つの `--mode` で同じパケットの処理前後を比較し、`--emit` で出力を選択
 - [関数の引数とメンバーで絞り込む](docs/ja/arg-member-filter.md) | `--arg-filter` と `--arg-echo` で、整数の引数とポインター引数のメンバーを比べる
-- [動的 @set の作成と運用](docs/ja/cli/sets.md) | 実行時に更新できる `@set` の管理方法
-- [出力形式と分割、結合、上限](docs/ja/cli/output.md) | pcapng / raw 出力、分割 shard、merge、byte cap
+- [フィルタ用の set を作成して更新する](docs/ja/cli/sets.md) | `@set` で参照する map の作成、キーの追加と削除、容量の変更
+- [出力の分割、結合とサイズ制限](docs/ja/cli/output.md) | pcap-ng と raw の使い分け、tag ごとの分割と出力サイズの上限
 - [キャプチャの完了と損失の指標](docs/ja/capture-lifecycle.md) | `capture status` の読み方と停止時の処理
 
 ### 3. Kunai フィルタ DSL
@@ -36,13 +37,13 @@
 ### 5. 使用例とトラブル対応
 
 - [定番キャプチャレシピ](docs/ja/examples/capture-recipes.md) | ポートや送信元、XDP の判定による絞り込みと、出力の保存方法
-- [トンネル・多段ヘッダのフィルタ例](docs/ja/examples/tunnel-filters.md) | VLAN・VXLAN・MPLS・SRv6 等のフィルタ例
-- [実行時 @set 更新レシピ](docs/ja/examples/runtime-sets.md) | 稼働中フィルタの `@set` を動的更新する例
-- [--dump-asm によるフィルタ検査](docs/ja/examples/inspect-filter.md) | ロード前に生成バイトコードを検査する手順
-- [raw-dump・convert・merge のオフライン処理](docs/ja/examples/offline-output.md) | 高速ダンプ後のオフライン変換・結合手順
-- [性能チューニング](docs/ja/tuning.md) | 損失の場所の測り方と、性能と診断の flag ごとの効果と代償
-- [トラブルシューティング](docs/ja/troubleshooting.md) | 起動・0 件・未完成出力などの切り分け
-- [ロード済みのプログラムにない関数](docs/ja/attach-troubleshooting.md) | `Subprog <name> doesn't exist` などで関数に attach できないときの、availability の理由と複数対象の扱い
+- [トンネルと多段ヘッダーのフィルタ例](docs/ja/examples/tunnel-filters.md) | VXLAN や GTP-U の内側の条件、VLAN や MPLS の式と取得例
+- [実行中の set を更新する](docs/ja/examples/runtime-sets.md) | ICMP の取得条件を途中で変え、tag ごとにファイルを完成させる
+- [フィルタをロードせず確認する](docs/ja/examples/inspect-filter.md) | `--dsl-help` と `--dump-asm` で構文と生成された命令を確認
+- [保存した出力の変換と結合](docs/ja/examples/offline-output.md) | `convert` で raw を pcap-ng に変換し、`merge` で tag ごとの分割ファイルを結合
+- [取りこぼしを減らして性能を調整する](docs/ja/tuning.md) | 損失が生じる場所を調べ、読み出しや出力の設定を選択
+- [キャプチャの問題を切り分ける](docs/ja/troubleshooting.md) | 起動できない、0 件のまま終わらない、出力が完成しない場合の確認事項
+- [関数が見つからない原因を調べる](docs/ja/attach-troubleshooting.md) | `Subprog` エラーが出たときにロード済みのプログラムの関数名とアタッチできない理由を確認
 
 ## Part 2: CLI・DSL リファレンス
 
@@ -77,7 +78,6 @@
 - [ロードの横取りと再試行](docs/ja/internals/syscallhook-supervisor.md) | ptrace と seccomp、1 回の BPF_PROG_LOAD の手順、失敗時の経路、hooks file、follow の保留
 - [書き換えの検査の構造](docs/ja/internals/injection-verification.md) | 等価性の主張、pkg/injectcheck、region validator、Dafny の証明、信頼するもの
 - [独立チェッカ（pkg/injectcheck）](pkg/injectcheck/README.ja.md) | 変換結果の独立検査アーキテクチャと証明書形式
-- [手動実機検証チェックリスト](docs/ja/handtest.md) | 実機カーネルでの手動検証手順
 
 ## Part 4: ADR・ベンチマーク・研究資料
 
@@ -91,8 +91,8 @@
 ### 2. 仕様の決定と測定の記録
 
 - [Kunai 意味論の決定台帳（D-NNN）](spec/lean/DECISIONS.md) | Lean 仕様と Go 実装の意味論決定・差分台帳
-- [Kunai フィルタ性能ベンチマーク](docs/ja/dsl-benchmark.md) | フィルタ評価コストの測定方法と再現手順
-- [高負荷下 attach と RCU 調査記録](docs/ja/attach-under-load-rcu-finding.md) | 高負荷下での attach 挙動と RCU の調査メモ
+- [Kunai フィルタの性能測定手順](docs/ja/dsl-benchmark.md) | フィルタ評価コストの測定方法と再現手順
+- [高負荷時に attach が停止する原因と修正](docs/ja/attach-under-load-rcu-finding.md) | 高負荷下での attach 挙動と RCU の調査メモ
 
 ### 3. 研究資料と発表
 

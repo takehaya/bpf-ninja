@@ -1,6 +1,6 @@
-# 導入と最初の確認
+# クイックスタートと前提条件
 
-フィルタの確認だけなら、BPF のロードも root 権限も不要です。
+<a id="導入と最初の確認"></a>フィルタの確認だけなら、BPF のロードも root 権限も不要です。
 まずは Linux 上でビルドし、[オフラインの例](examples/inspect-filter.md)を実行してください。
 
 ## ビルド
@@ -80,13 +80,13 @@ CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
 | netfilter の対象 | Linux 6.4 以降が必要です |
 | `--rx-hwts` | Linux 6.8 以降とドライバの対応が必要です |
 
-モードと対象の選び方は [Capture の観測点と対象を選ぶ](cli/capture.md) で説明します。
+モードと対象の選び方は [観測点と対象を選ぶ](cli/capture.md) で説明します。
 
 ## 最初のキャプチャ
 
 初めてパケットを取得するときは検証用の Linux VM を使ってください。
 [netns での自動検証](examples/netns-capture.md)では、スクリプトが veth でつないだ二つの名前空間を作成し、フィルタの一致と不一致を確認します。
-[XDP のキャプチャを手動で試す](handtest.md)では、テスト用のプログラムを作って入口と出口を観測します。
+[XDP キャプチャを手動で試す](handtest.md)では、テスト用のプログラムを作って入口と出口を観測します。
 試験のために、運用中のインターフェースや既存の XDP を変更しないでください。
 
 XDP プログラムがアタッチされたインターフェースでは、次のコマンドで entry のパケットを取得できます。

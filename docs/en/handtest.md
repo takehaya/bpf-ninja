@@ -1,20 +1,31 @@
-# Manual test: bpf-ninja packet capture
+# Test XDP capture manually
 
-This procedure checks bpf-ninja's features by hand.
-It starts with fentry and fexit on a simple XDP program, then moves on to subfunction probes with `--func` and tail call behavior, step by step.
+<a id="manual-test-bpf-ninja-packet-capture"></a>Build a small XDP program in a disposable Linux VM and send pings to compare packets before and after processing.
+For a first run, build bpf-ninja and complete [Part 1](#part-1-fentry-and-fexit-on-the-entry-function).
+You will check matching and non-matching filters, read a pcap file and clean up the test environment.
 
-Run this procedure in a disposable Linux environment.
-If `nstest`, `vtest0` or `vtest1` already exists, stop.
-Stop each capture with Ctrl-C, then remove only the resources this procedure created.
-See also the [documentation home](README.md).
-If a function is not found or you get a `Subprog` error, see [Investigate fentry/fexit subprog errors](troubleshooting.md#investigate-fentryfexit-subprog-errors) and [Functions missing from a loaded program](attach-troubleshooting.md).
-To add hooks at load time with the experimental `inject-run`, see [Add hooks at load time with inject-run](inject-run.md).
+- [Part 2](#part-2-subfunction-probes-with---func) selects a subprogram with `--func`.
+- [Part 3](#part-3-subfunction-probes-with-tail-calls) observes the target of a tail call.
+- [Part 4](#part-4-argument-filters-with---arg-filter) filters on argument values with `--arg-filter`.
+
+To look up a command, see [Common capture recipes](examples/capture-recipes.md).
+To run a script instead, use the [automated checks in isolated namespaces](examples/netns-capture.md).
 
 ## Prerequisites
 
+Open two terminals.
+Set up the environment and start the capture in terminal 1.
+Once `capturing (...)...` appears, send pings from terminal 2.
+Stop each capture with Ctrl-C.
+At the end of each part, remove only the resources you created.
+
+Each part uses the same names.
+Stop if `nstest`, `vtest0` or `vtest1` already exists.
+Part 3 also requires bpffs mounted at `/sys/fs/bpf`.
+
 - Linux kernel 6.x or later (bpf2bpf call + tail call coexistence support)
 - Root privileges
-- clang, bpftool, tcpdump, ip (iproute2), ping (iputils), awk, and GNU grep with `-P` support
+- clang, Linux and libbpf development headers, bpftool, tcpdump, ip (iproute2), ping (iputils), awk, and GNU grep with `-P` support
 - A C compiler (cgo uses gcc by default), libpcap development files (Debian/Ubuntu: `libpcap-dev`) and its runtime
 - An `enable_libpcap` build, because section 1.5 exercises legacy `--cbpf` filters
 
@@ -387,6 +398,9 @@ clang -O2 -g -target bpf -c /tmp/xdp_tc_subfunc.c -o /tmp/xdp_tc_subfunc.o
 
 ### 3.2 Set up the environment
 
+Create a fresh directory for the pins.
+Use the same terminal through cleanup in section 3.8 so that `PIN_DIR` stays set.
+
 ```bash
 sudo ip netns add nstest
 sudo ip link add vtest0 type veth peer name vtest1
@@ -398,13 +412,12 @@ sudo ip netns exec nstest ip link set vtest1 up
 sudo ip netns exec nstest ip link set lo up
 
 # Load with bpftool (dispatcher and leaf as separate programs)
-sudo rm -rf /sys/fs/bpf/tctest
-sudo mkdir -p /sys/fs/bpf/tctest
-sudo bpftool prog loadall /tmp/xdp_tc_subfunc.o /sys/fs/bpf/tctest
+PIN_DIR=$(sudo mktemp -d /sys/fs/bpf/tctest-XXXXXX)
+sudo bpftool prog loadall /tmp/xdp_tc_subfunc.o "${PIN_DIR:?}"
 
 # Get program IDs
-DISP_ID=$(sudo bpftool prog show pinned /sys/fs/bpf/tctest/xdp_dispatcher | head -1 | awk '{print $1}' | tr -d ':')
-LEAF_ID=$(sudo bpftool prog show pinned /sys/fs/bpf/tctest/xdp_leaf | head -1 | awk '{print $1}' | tr -d ':')
+DISP_ID=$(sudo bpftool prog show pinned "$PIN_DIR/xdp_dispatcher" | head -1 | awk '{print $1}' | tr -d ':')
+LEAF_ID=$(sudo bpftool prog show pinned "$PIN_DIR/xdp_leaf" | head -1 | awk '{print $1}' | tr -d ':')
 echo "DISP_ID=$DISP_ID LEAF_ID=$LEAF_ID"
 
 # Attach dispatcher to interface
@@ -412,8 +425,8 @@ sudo bpftool net attach xdp id "$DISP_ID" dev vtest0
 
 # Pin prog_array and set up the tail call
 MAP_ID=$(sudo bpftool prog show id "$DISP_ID" | grep -oP 'map_ids \K\d+')
-sudo bpftool map pin id "$MAP_ID" /sys/fs/bpf/tctest/prog_array
-sudo bpftool map update pinned /sys/fs/bpf/tctest/prog_array key 0 0 0 0 value id "$LEAF_ID"
+sudo bpftool map pin id "$MAP_ID" "$PIN_DIR/prog_array"
+sudo bpftool map update pinned "$PIN_DIR/prog_array" key 0 0 0 0 value id "$LEAF_ID"
 ```
 
 Verify connectivity:
@@ -497,7 +510,8 @@ However, internal bpf2bpf calls are regular function calls, and their trampoline
 
 ```bash
 sudo bpftool net detach xdp dev vtest0
-sudo rm -rf /sys/fs/bpf/tctest
+sudo rm -- "${PIN_DIR:?}/prog_array" "$PIN_DIR/xdp_dispatcher" "$PIN_DIR/xdp_leaf"
+sudo rmdir -- "$PIN_DIR"
 sudo ip link delete vtest0 2>/dev/null
 sudo ip netns delete nstest 2>/dev/null
 ```
@@ -665,3 +679,9 @@ sudo ip link set dev vtest0 xdp off
 sudo ip link delete vtest0 2>/dev/null
 sudo ip netns delete nstest 2>/dev/null
 ```
+
+## Related guides
+
+If a function is not found or you get a `Subprog` error, see [Subprog errors](troubleshooting.md#investigate-fentryfexit-subprog-errors) and [missing functions](attach-troubleshooting.md).
+To add hooks at load time with the experimental `inject-run`, see [Add hooks at load time with inject-run](inject-run.md).
+Return to the [documentation home](README.md).

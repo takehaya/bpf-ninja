@@ -1,6 +1,6 @@
-# bpf-ninja DSL 利用ガイド
+# フィルタ式の書き方と実例
 
-フィルタ式は default で bpf-ninja DSL としてコンパイルされます。tcpdump/cbpfc では書きにくい多段カプセル化を、プロトコルスタックの形のまま記述できます。対象には GTP-U over UDP、MPLS label stack、VXLAN inner Ethernet などが含まれます。
+<a id="bpf-ninja-dsl-利用ガイド"></a>bpf-ninja は既定でフィルタ式を Kunai DSL としてコンパイルします。tcpdump/cbpfc では書きにくい多段カプセル化を、プロトコルスタックの形のまま記述できます。対象には GTP-U over UDP、MPLS label stack、VXLAN inner Ethernet などが含まれます。
 
 このドキュメントは利用者向けです。formal な EBNF と例文表は [DSL 文法定義](./dsl-grammar.md) にあります。新しいプロトコル vocab を書きたい場合は [vocab 作成ガイド](./dsl-vocab-authoring.md) を参照してください。
 

@@ -1,6 +1,6 @@
-# Output and capture completion
+# Output formats, shards, merge and size limits
 
-`-w` sets where bpf-ninja saves the pcap-ng output.
+<a id="output-and-capture-completion"></a>`-w` sets where bpf-ninja saves the pcap-ng output.
 During the capture, bpf-ninja writes to per-CPU shards and, after the stop, merges them into one file.
 `--split-by-tag` writes a separate file for each tag, and with `--finalize-on-del`, when a file appears, you know its tag is complete.
 Use a new output directory for each run so you do not mistake an old file for a new one.

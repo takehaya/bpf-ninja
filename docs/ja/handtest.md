@@ -1,21 +1,29 @@
-# bpf-ninja のパケットキャプチャを手で試す
+# XDP キャプチャを手動で試す
 
-このページでは bpf-ninja の各機能を手作業で検証する手順をまとめています。
-単純な XDP プログラムに対する fentry/fexit から始め、
-`--func` によるサブ関数のプローブ、tail call を含む環境での動作まで、段階的に確かめます。
+<a id="bpf-ninja-のパケットキャプチャを手で試す"></a>検証用の Linux VM に小さな XDP プログラムを用意し、ping を送って処理前後のパケットを比べます。
+初めて試す場合は、ビルド後に [Part 1](#part-1-エントリ関数に-fentry-と-fexit-を付ける) を最後まで進めてください。
+フィルタの一致と不一致を確かめ、pcap を読み、作成した環境を片付けるところまで試せます。
 
-この手順は検証用の Linux 環境向けです。
-固定名の `nstest`、`vtest0`、`vtest1` が既に存在する場合は、実行を中止してください。
-各キャプチャを Ctrl-C で停止してから、この手順で作成したリソースだけを削除してください。
-[ドキュメントの入口](README.md)も参照してください。
-関数が見つからない場合や `Subprog` エラーが発生したときは、[Subprog エラーの切り分け](troubleshooting.md#fentryfexit-の-subprog-エラーを調べる)と[ロード済みの program にない関数を調べる](attach-troubleshooting.md)を参照してください。
-ロード時に hook を追加する実験的な `inject-run` については、[inject-run の利用手順](inject-run-guide.md)を参照してください。
+- [Part 2](#part-2---func-でサブ関数をプローブする) では `--func` でサブ関数を選びます。
+- [Part 3](#part-3-tail-call-の先でサブ関数をプローブする) では tail call の呼び出し先を観測します。
+- [Part 4](#part-4---arg-filter-で引数を絞り込む) では `--arg-filter` で引数の値を絞り込みます。
+
+コマンドを探すときは[定番キャプチャレシピ](examples/capture-recipes.md)、スクリプトで動作を確かめるときは [netns での自動検証](examples/netns-capture.md)を参照してください。
 
 ## 前提条件を確かめる
 
+端末を二つ開きます。
+端末 1 で環境の作成とキャプチャを行い、`capturing (...)...` が表示されたら端末 2 から ping を送ります。
+キャプチャは Ctrl-C で止めます。
+各 Part の最後に、その手順で作ったリソースだけを削除してください。
+
+各 Part は同じ名前を使います。
+`nstest`、`vtest0`、`vtest1` が既に存在する場合は実行を中止してください。
+Part 3 では bpffs を `/sys/fs/bpf` にマウントしておきます。
+
 - bpf2bpf call と tail call の共存をサポートする Linux kernel 6.x 以上
 - root 権限
-- clang、bpftool、tcpdump、ip (iproute2)、ping (iputils)、awk、`-P` 対応の GNU grep
+- clang、Linux と libbpf の開発用ヘッダー、bpftool、tcpdump、ip (iproute2)、ping (iputils)、awk、`-P` 対応の GNU grep
 - C コンパイラ (cgo の既定は gcc)、libpcap の開発用ファイル (Debian/Ubuntu では `libpcap-dev`) とその実行時ライブラリ
 - 1.5 節で legacy の `--cbpf` を使うための、`enable_libpcap` を有効にしたビルド
 
@@ -382,6 +390,9 @@ clang -O2 -g -target bpf -c /tmp/xdp_tc_subfunc.c -o /tmp/xdp_tc_subfunc.o
 
 ### 3.2 環境を作る
 
+pin は今回の実行専用のディレクトリに置きます。
+3.8 節の後片付けまで、`PIN_DIR` を設定した端末を使ってください。
+
 ```bash
 sudo ip netns add nstest
 sudo ip link add vtest0 type veth peer name vtest1
@@ -393,13 +404,12 @@ sudo ip netns exec nstest ip link set vtest1 up
 sudo ip netns exec nstest ip link set lo up
 
 # bpftool で dispatcher と leaf を別のプログラムとしてロードします
-sudo rm -rf /sys/fs/bpf/tctest
-sudo mkdir -p /sys/fs/bpf/tctest
-sudo bpftool prog loadall /tmp/xdp_tc_subfunc.o /sys/fs/bpf/tctest
+PIN_DIR=$(sudo mktemp -d /sys/fs/bpf/tctest-XXXXXX)
+sudo bpftool prog loadall /tmp/xdp_tc_subfunc.o "${PIN_DIR:?}"
 
 # プログラム ID を取得します
-DISP_ID=$(sudo bpftool prog show pinned /sys/fs/bpf/tctest/xdp_dispatcher | head -1 | awk '{print $1}' | tr -d ':')
-LEAF_ID=$(sudo bpftool prog show pinned /sys/fs/bpf/tctest/xdp_leaf | head -1 | awk '{print $1}' | tr -d ':')
+DISP_ID=$(sudo bpftool prog show pinned "$PIN_DIR/xdp_dispatcher" | head -1 | awk '{print $1}' | tr -d ':')
+LEAF_ID=$(sudo bpftool prog show pinned "$PIN_DIR/xdp_leaf" | head -1 | awk '{print $1}' | tr -d ':')
 echo "DISP_ID=$DISP_ID LEAF_ID=$LEAF_ID"
 
 # dispatcher をインターフェースにアタッチします
@@ -407,8 +417,8 @@ sudo bpftool net attach xdp id "$DISP_ID" dev vtest0
 
 # prog_array を pin して tail call を設定します
 MAP_ID=$(sudo bpftool prog show id "$DISP_ID" | grep -oP 'map_ids \K\d+')
-sudo bpftool map pin id "$MAP_ID" /sys/fs/bpf/tctest/prog_array
-sudo bpftool map update pinned /sys/fs/bpf/tctest/prog_array key 0 0 0 0 value id "$LEAF_ID"
+sudo bpftool map pin id "$MAP_ID" "$PIN_DIR/prog_array"
+sudo bpftool map update pinned "$PIN_DIR/prog_array" key 0 0 0 0 value id "$LEAF_ID"
 ```
 
 疎通を確認します。
@@ -492,7 +502,8 @@ tail call は `jmp` でエントリのトランポリンをバイパスするの
 
 ```bash
 sudo bpftool net detach xdp dev vtest0
-sudo rm -rf /sys/fs/bpf/tctest
+sudo rm -- "${PIN_DIR:?}/prog_array" "$PIN_DIR/xdp_dispatcher" "$PIN_DIR/xdp_leaf"
+sudo rmdir -- "$PIN_DIR"
 sudo ip link delete vtest0 2>/dev/null
 sudo ip netns delete nstest 2>/dev/null
 ```
@@ -660,3 +671,9 @@ sudo ip link set dev vtest0 xdp off
 sudo ip link delete vtest0 2>/dev/null
 sudo ip netns delete nstest 2>/dev/null
 ```
+
+## 関連資料
+
+関数が見つからない場合や `Subprog` エラーが発生したときは、[Subprog エラーの切り分け](troubleshooting.md#fentryfexit-の-subprog-エラーを調べる)と[関数が見つからない原因を調べる](attach-troubleshooting.md)を参照してください。
+ロード時に hook を追加する実験的な `inject-run` については、[inject-run の利用手順](inject-run-guide.md)を参照してください。
+[ドキュメントの入口](README.md)に戻ります。

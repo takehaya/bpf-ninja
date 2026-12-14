@@ -88,7 +88,7 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* colon 区切り 6
 |---|---|---|
 | `predicate` (cmp) | `predicate.go::parsePredicate` | `[dport==443]`, `[src!=fe80::1]`, `[opt.next_ext == 0]` |
 | `predicate` (in) | `predicate.go::parsePredicate` (`PredIn` branch) | `[dport in [80, 443]]`、`[dport in [80, 1000..2000]]` |
-| `predicate` (in @set) | `predicate.go::parsePredicate` (`PredInSet` branch) | `gtp[teid in @teids]`、複合キーは `gtp[teid in @f, msg_type in @f]` のようにキーのフィールドごとに同じ set を書きます。値の組が `@f` の 1 つの entry に一致すると match します。複合キーの説明は [Set map の作成と更新](cli/sets.md) にあります。 |
+| `predicate` (in @set) | `predicate.go::parsePredicate` (`PredInSet` branch) | `gtp[teid in @teids]`、複合キーは `gtp[teid in @f, msg_type in @f]` のようにキーのフィールドごとに同じ set を書きます。値の組が `@f` の 1 つの entry に一致すると match します。複合キーの説明は [フィルタ用の set を作成して更新する](cli/sets.md) にあります。 |
 | `predicate` (has) | `predicate.go::parsePredicate` (`PredHas` branch) | `[flags has SYN]` *(codegen reject)* |
 | `field-path` (1-part) | `predicate.go::parseFieldPath` | `dport` / `src` |
 | `field-path` (2-part = aux) | `predicate.go::parseFieldPath` | `opt.next_ext` (gtp の auxiliary header field) |
@@ -234,7 +234,7 @@ capture-spec   ::= 'all'
 - `absolute N` は先頭から固定の N バイトをキャプチャします。chain shape に依存せず、quantifier の制約もありません。
 
 制約は次のとおりです。
-- 量化 layer (`?`/`+`/`*`/`{n,m}`) を含む filter の `headers (+N)?` / `<label_or_proto> (+N)?` は、量化 layer が最大数マッチしたときの長さを上限としてキャプチャします。layer が少ないパケットでは、その分だけ余分にキャプチャされます。詳しくは [bpf-ninja DSL 利用ガイド](./dsl-usage.md) のキャプチャの節を参照してください。
+- 量化 layer (`?`/`+`/`*`/`{n,m}`) を含む filter の `headers (+N)?` / `<label_or_proto> (+N)?` は、量化 layer が最大数マッチしたときの長さを上限としてキャプチャします。layer が少ないパケットでは、その分だけ余分にキャプチャされます。詳しくは [フィルタ式の書き方と実例](./dsl-usage.md) のキャプチャの節を参照してください。
 - キャプチャごとの `where` は filter 全体の `where` と AND で合成されます。
 - `absolute` はキャプチャ内の文脈依存キーワードです。label 名が `absolute` と衝突する稀なケースでは、`absolute+0` で label としての解釈を強制できます。
 
@@ -416,5 +416,5 @@ XDP と tc では、root が `eth` 以外の短い chain は resolver で warnin
 
 - [P4-16 v1.2.5 公式仕様](https://p4.org/wp-content/uploads/sites/53/2024/10/P4-16-spec-v1.2.5.html)の Appendix G に P4 grammar の BNF が記載されています。
 - [p4c parser grammar](https://github.com/p4lang/p4c/blob/main/frontends/parsers/p4/p4parser.ypp)
-- [bpf-ninja DSL 利用ガイド](./dsl-usage.md) はエンドユーザー向けのガイドで、本ドキュメントのカジュアル版です。
+- [フィルタ式の書き方と実例](./dsl-usage.md) はエンドユーザー向けのガイドで、本ドキュメントのカジュアル版です。
 - [`pkg/kunai/vocab/p4lite/conformance_test.go`](../../pkg/kunai/vocab/p4lite/conformance_test.go) は、p4lite が拒否する P4-16 構文を固定するテストであり、サブセット境界の正規定義です。

@@ -702,6 +702,6 @@ A literal in a binary operation is fit-checked against its neighboring operand's
 - [Formal semantics of the Kunai DSL](./dsl-semantics.md) (Part II: abstract syntax, typing rules, operational semantics)
 - [Read the Kunai compiler pipeline](./dsl-internals.md) (the compiler implementation)
 - [Add a new protocol in P4: vocabulary authoring guide](./dsl-vocab-authoring.md) (how to write a vocabulary)
-- [bpf-ninja DSL usage guide](./dsl-usage.md) (the CLI guide for users)
+- [Writing filter expressions with examples](./dsl-usage.md) (the CLI guide for users)
 
 The formal specification from §11 on is in [Formal semantics of the Kunai DSL](./dsl-semantics.md).

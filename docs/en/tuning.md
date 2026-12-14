@@ -78,7 +78,7 @@ Limiting the datapath also reduces its own forwarding capacity, so choose the sm
 
 ### Lighten the output path
 
-- `--raw-dump` writes ring records unchanged to per-CPU `.raw` files and leaves formatting into pcap-ng to a later `bpf-ninja convert`. The steps are in [Convert saved output](examples/offline-output.md). When the reader or the target program is the bottleneck, the effect is small.
+- `--raw-dump` writes ring records unchanged to per-CPU `.raw` files and leaves formatting into pcap-ng to a later `bpf-ninja convert`. The steps are in [Convert and merge saved output](examples/offline-output.md). When the reader or the target program is the bottleneck, the effect is small.
 - `--in-memory-buffer N` allocates N MiB per `--raw-dump` shard at startup, buffering records until exit to avoid `write(2)` calls and page faults during capture. When a buffer fills, it flushes once to disk, resets, and continues capturing, so only that flush is slower. Total memory is N MiB times the shard count. It requires `--raw-dump`.
 
 ### Change how the probe reads

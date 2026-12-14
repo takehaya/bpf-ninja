@@ -25,7 +25,7 @@ lookup が使った key、失敗した update、route lookup の結果など、�
 | 目的 | ページ |
 |---|---|
 | プログラムの入口、失敗した tail call、helper と kernel 関数の呼び出しを観測する | [プログラムの入口と helper、kernel 関数の呼び出しを観測する](inject-call-and-capture.md) |
-| hook に届いた packet を取り、判断材料を記録し、reload 後も追う | [生成した hook で packet を取る](inject-hook-capture.md) |
+| hook に届いた packet を取り、判断材料を記録し、reload 後も追う | [生成したフックでパケットを取得する](inject-hook-capture.md) |
 | 集計、CPU ID、経過時間を自作の observer で取る | [自作の observer を付ける](inject-observers.md) |
 | 診断を読み、失敗時の動作、検証、制約、kernel の要件を確かめる | [失敗を診断し、検証と制約を確かめる](inject-operations.md) |
 | BTF のない map の hook 引数に型を補う | [Loader の ELF から map の型を補う](inject-map-types.md) |
@@ -213,7 +213,7 @@ int ninja_seen_peek(struct xdp_md *ctx, u32 site, const __u32 *value, u64 status
 `status` の下位 32 bit には helper の結果が入り、push ではその上にフラグが入ります。pop と peek では上位 32 bit は 0 です。
 pop の hook は helper の後に動くので、helper が書き込んだ値を受け取ります。
 
-この hook でパケットを取る手順は [生成した hook で packet を取る](inject-hook-capture.md) に、observer を付けてトレースを読む手順は [observer を hook に attach する](inject-observers.md#observer-を-hook-に-attach-する) にあります。
+この hook でパケットを取る手順は [生成したフックでパケットを取得する](inject-hook-capture.md) に、observer を付けてトレースを読む手順は [observer を hook に attach する](inject-observers.md#observer-を-hook-に-attach-する) にあります。
 
 ## rule file の基本を押さえる
 

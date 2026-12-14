@@ -1,6 +1,6 @@
-# Capture の観測点と対象を選ぶ
+# 観測点と対象を選ぶ
 
-パケットを取得する場所を観測点、観測するプログラムを対象（target）と呼びます。
+<a id="capture-の観測点と対象を選ぶ"></a>パケットを取得する場所を観測点、観測するプログラムを対象（target）と呼びます。
 まず[必要な環境](../getting-started.md#パケットを取得するための条件を確認する)を確認してください。
 準備から停止までを通して試すには[netns での自動検証](../examples/netns-capture.md)を参照してください。
 
@@ -32,7 +32,7 @@ B の開始時点や map 操作、helper や kfunc の呼び出しを観測す�
 |---|---|---|
 | `--mode entry` (既定) | 既存プログラムの入口 (fentry) | プログラムが受け取った直後のパケットを確認するときに使います。 |
 | `--mode exit` | 既存プログラムの出口 (fexit) | 戻り値 (`where action == ...`) や書き換え後のパケットを確認するときに使います。 |
-| `--mode entry EXPR --mode exit EXPR` | 入口と出口の両方 | 両方の条件に一致したパケットだけを取得するときに使います。[入口と出口の両方に一致した packet を取る](gated-capture.md) で説明します。 |
+| `--mode entry EXPR --mode exit EXPR` | 入口と出口の両方 | 両方の条件に一致したパケットだけを取得するときに使います。[入口と出口の両方で絞り込む](gated-capture.md) で説明します。 |
 | `--mode xdp` | bpf-ninja 自体がインターフェースの XDP プログラムになります。 | XDP プログラムが付いていないインターフェースで取得するときに使います。 |
 
 entry と exit を使うには、BTF 付きの target プログラムがあらかじめ動いている必要があります。
@@ -96,14 +96,14 @@ sudo bpf-ninja -p <EXT_ID> --list-params
 
 | 指定 | 意味 |
 |---|---|
-| `-w PATH`、`--write PATH` | pcap-ng を PATH に書きます。指定しないと、1 本の pcap-ng ストリームを標準出力に書きます。shard と合算は [出力とキャプチャの完了](output.md) で説明します |
+| `-w PATH`、`--write PATH` | pcap-ng を PATH に書きます。指定しないと、1 本の pcap-ng ストリームを標準出力に書きます。shard と合算は [出力の分割、結合とサイズ制限](output.md) で説明します |
 | `-c N`、`--count N` | N 個のパケットを取得したら停止します。0 は上限なしを意味し、既定値です |
 | `-v`、`--verbose` | attach した target などの詳しい情報を stderr に出します |
 
 起動後に `capturing (...)...` と表示されてから、パケットを送ります。
 Ctrl-C または `-c N` で停止すると、summary が表示され、最終的な pcap が出力されます。
 条件に一致しないパケットは count に含まれません。そのため、一致しないことを確かめる試験では手動で停止してください。
-停止後の確認手順は [出力とキャプチャの完了](output.md#停止後に確認する) を参照してください。
+停止後の確認手順は [出力の分割、結合とサイズ制限](output.md#停止後に確認する) を参照してください。
 
 ## `--mode xdp` で interface に直接 attach する
 
@@ -303,8 +303,8 @@ tc ではこの経路で `--tc-vlan-reinsert` を指定してフィルタを使�
 これらの経路で exit と gated キャプチャを使うには、action を取得するために、upstream Linux 5.17 以降にある `bpf_get_func_ret` も必要です。
 カーネルが BTF プロトタイプを破棄している可能性があるため、引数の数から戻り値の位置を推測しません。
 
-- [入口と出口の両方に一致した packet を取る](gated-capture.md)
-- [生成した hook で packet を取る](../inject-hook-capture.md)
+- [入口と出口の両方で絞り込む](gated-capture.md)
+- [生成したフックでパケットを取得する](../inject-hook-capture.md)
 - [関数の引数とメンバーで絞り込む](../arg-member-filter.md)
-- [出力とキャプチャの完了](output.md)
+- [出力の分割、結合とサイズ制限](output.md)
 - [CLI コマンドとフラグの一覧](generated/commands.md)

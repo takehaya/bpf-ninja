@@ -3,7 +3,7 @@
 This page follows the code in `pkg/kunai` to describe how a Kunai filter expression becomes BPF instructions.
 Developers who change the compiler, and the people who review those changes, use it to find what each stage does and where its code lives.
 The [host ABI reference](host-abi-reference.md) covers what a host passes in and gets back; [The vocabulary loader and the test infrastructure](internals/kunai-vocab-and-testing.md) covers the vocabulary loader and the test infrastructure.
-For how to write expressions, see the [bpf-ninja DSL usage guide](dsl-usage.md), and for the grammar, see [DSL grammar](dsl-grammar.md). For types and meaning, see [Kunai DSL types and operations](dsl-types.md); for writing `.p4` files, see [Add a new protocol in P4: vocabulary authoring guide](dsl-vocab-authoring.md).
+For how to write expressions, see the [Writing filter expressions with examples](dsl-usage.md), and for the grammar, see [DSL grammar](dsl-grammar.md). For types and meaning, see [Kunai DSL types and operations](dsl-types.md); for writing `.p4` files, see [Add a new protocol in P4: vocabulary authoring guide](dsl-vocab-authoring.md).
 
 ## 1. The overall flow
 
@@ -871,7 +871,7 @@ This section lists the forms that are well typed but that the generator does not
 | scratch | Variable-length walks, and reads after them, stop at `ScratchBufSize`, 512 bytes. Packets that go beyond it are rejected. |
 
 The `ScratchBufSize` cut-off has no counterpart in the specification; the spec vector `srv6-past-scratch-window` records it as a known difference.
-The user-facing description is in the [bpf-ninja DSL usage guide](dsl-usage.md).
+The user-facing description is in the [Writing filter expressions with examples](dsl-usage.md).
 
 The expressions below sit at the boundaries of the table above.
 
