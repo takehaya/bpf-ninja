@@ -9,6 +9,7 @@ on:
       - "docs/**"
       - "pkg/*/README*.md"
       - "spec/lean/DECISIONS.md"
+      - "spec/lean/Kunai/Laws.lean"
       - ".github/workflows/pages.yml"
       - "scripts/tests/test_website_build.py"
   workflow_dispatch:

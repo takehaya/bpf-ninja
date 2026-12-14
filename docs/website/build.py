@@ -237,7 +237,12 @@ def rewrite_link_target(
         return f"{REPO_URL}/tree/{src.ref}/{rel_repo}{frag_suffix}{title_suffix}"
 
     if resolved.is_file():
-        return f"{REPO_URL}/blob/{src.ref}/{rel_repo}{frag_suffix}{title_suffix}"
+        # Line links to proofs and their test data must describe the book's
+        # snapshot even after the branch or tag moves.
+        ref = src.ref
+        if src.commit and rel_repo.startswith(("spec/lean/", "pkg/kunai/dsltest/")):
+            ref = src.commit
+        return f"{REPO_URL}/blob/{ref}/{rel_repo}{frag_suffix}{title_suffix}"
 
     raise FileNotFoundError(
         f"{orig_repo_path}: broken relative link target {raw_target!r} (resolved to {rel_repo})"

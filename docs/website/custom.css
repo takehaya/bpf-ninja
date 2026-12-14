@@ -176,6 +176,37 @@ main .formal-spec table td:first-child > code { color: var(--inline-code-color);
 .formal-spec .inference th:nth-child(2) { width: 39%; }
 .formal-spec .inference td:first-child code { font-weight: 600; }
 .formal-spec tr { break-inside: avoid; }
+.formal-spec .lean-source p {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35em 1.15em;
+    font-size: 1.45rem;
+}
+.lean-source span {
+    font-weight: 650;
+    color: var(--muted);
+}
+.formal-spec .lean-proof {
+    margin-block: 1.5em;
+    padding: 1em 1.25em;
+    border-inline-start: 4px solid var(--links);
+    background: var(--tint);
+    border-radius: 0 8px 8px 0;
+    break-inside: avoid;
+}
+.formal-spec .lean-proof p:first-child {
+    margin: 0;
+    color: var(--heading);
+    font-weight: 700;
+}
+.formal-spec .lean-proof p:last-child { margin-bottom: 0; }
+.formal-spec .lean-proof ul { list-style: none; padding: 0; }
+.formal-spec .lean-proof code {
+    padding: 0;
+    background: transparent;
+}
+.formal-spec .lean-proof a code { color: inherit; }
 .formal-spec .spec-nav p {
     display: flex;
     flex-wrap: wrap;

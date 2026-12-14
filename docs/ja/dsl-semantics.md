@@ -25,6 +25,13 @@ Kunai DSL の形式仕様では、コンパイル時の型検査と、パケッ�
 [DSL の文法](./dsl-grammar.md) は入力できる文字列を定めます。
 パーサー（`pkg/kunai/parser/`）は、その文字列を抽象構文木（AST）に変換します。
 
+<div class="lean-source">
+
+<span>Lean 4</span>
+[抽象構文木の定義](../../spec/lean/Kunai/Syntax.lean)
+
+</div>
+
 ### 11.1 表記
 
 フィルタ `F = ⟨L̄, w?, c̄⟩` は、レイヤーの列 `L̄`、省略可能な `where` 式 `w?`、キャプチャ句の列 `c̄` からなります。
@@ -130,6 +137,13 @@ IR は抽象構文の一部からなります。
 `Γ ⊢ e : τ` は、環境 `Γ` のもとで式 `e` が型 `τ` を持つという判断です。
 各規則の前提がすべて成り立つとき、その結論を導けます。
 たとえば、`ipv4.ttl` は 8 ビットのフィールドなので、`T-FieldPrim` から `Γ ⊢ field(ipv4.ttl) : Int<8>` を導けます。
+
+<div class="lean-source">
+
+<span>Lean 4</span>
+[型検査](../../spec/lean/Kunai/Eval/Check.lean)
+
+</div>
 
 <span id="121-値式"></span>
 
@@ -289,6 +303,15 @@ tc で `--tc-vlan-reinsert` を指定すると、仕様上のホストは `tc_wi
 フィルタはパケットごとに `accept`（受理）か `reject`（拒否）を返します。
 `⇓` は、式やフィルタを最後まで評価した結果を表します（ビッグステップ意味論）。
 
+<div class="lean-source">
+
+<span>Lean 4</span>
+[フィルタの評価](../../spec/lean/Kunai/Eval.lean)
+[レイヤーと反復](../../spec/lean/Kunai/Eval/Layer.lean)
+[where 式と取得範囲](../../spec/lean/Kunai/Eval/Where.lean)
+
+</div>
+
 <div class="spec-index">
 
 - [13.1 状態と判断](#131-状態と判断)
@@ -438,12 +461,26 @@ MPLS なら `s-bit = 1` です。
 上限に達して反復を止めた時点で終端の印がなければ、スタックは quantifier が許すより深いので ✗ になります。
 dispatch の miss で止まった場合は検査しません。
 §13.4 のとおり、終端の印を持つ header の次では parent_dispatch が miss になります。そのため、miss で止まったスタックはすでに終端しているか、次の header が p ではありません。
-`?` は `{0,1}` と同じ要件を持ちます。
 根拠は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-024 で、Lean では `chainEnded` / `iterate` / `extractOpt` が対応します。
 
-反復が正常に止まるのは parent_dispatch の miss か上限への到達だけです。dispatch が一致したうえで L(1) が失敗した場合 (bounds 越え、bracket predicate の不成立) は、`?` の case B のような skip にはなりません。layer 全体が ✗ になります。根拠は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-001 と D-005 です。したがって `L?` ≡ `L{0,1}` です。`spec/lean/Kunai/Laws.lean` の `opt_eq_range` がこれを示しています。
+反復が正常に止まるのは `parent_dispatch` が `miss` を返したときか、上限に達したときです。
+分岐条件が一致した後にパケットの末尾を越えたり、角括弧内の条件が成立しなかったりすると、レイヤー全体が失敗します。
+この場合、`?` を指定してもレイヤーは読み飛ばせません（[設計判断](../../spec/lean/DECISIONS.md) D-001、D-005）。
 
-固定長レイヤー の `+` / `*` / `{n,m>4}` は `pkg/kunai/codegen/bpfloop.go` で `bpf_loop` + bpf2bpf callback として出力します。
+#### 省略可能なレイヤーと反復回数
+
+<div class="lean-proof">
+
+Lean 4 で証明済み
+
+同じプロトコルのレイヤーに `?` と `{0,1}` のどちらを指定しても、評価結果は同じです。
+どちらも親の分岐条件が一致しないときだけレイヤーを読み飛ばします。
+
+[定理 `opt_eq_range` と証明を見る](../../spec/lean/Kunai/Laws.lean#L82-L90)
+
+</div>
+
+固定長レイヤーの `+` / `*` / `{n,m>4}` は `pkg/kunai/codegen/bpfloop.go` で `bpf_loop` + bpf2bpf callback として出力します。
 `{n,m≤4}` は `chain.go` で静的にアンロールします。
 どちらの経路も上限に達したところで終端の印を確かめます。
 parser machine を持つ可変長 layer (ipv4、ipv6) は、どの quantifier でも `genStaticMachineChain` で instance ごとに parser machine を展開します。
@@ -533,12 +570,31 @@ slice の key は 64 bit 以下か、Int<128> の field 全体を指す `[0:128]
 規則は where と同じ T-FieldAux / T-FieldStackStatic です。
 たとえば `srv6[segments[0].addr == …]` や `ipv6[exts[1].next_header == 6]` です。
 読み出しは `load(f, σ', P)` と同じです。
-この共有を述べた定理が `spec/lean` の `Laws.lean` の `bracket_eq_where` で、filter 全体について accept が一致することを述べた定理が `bracket_iff_where_eval` です。
-仮定と範囲は定理の docstring にあります。
+角括弧と `where` で比較結果がどう対応するかは、[定理 `bracket_eq_where`](../../spec/lean/Kunai/Laws.lean#L226-L245) で確認できます。
 
 D-027 / D-031 のとおり、抽出されなかった aux や範囲外の要素は predicate を false にします。
 読み出しは D-032 のとおり write-back 後の値を参照します。
 index なしの iterator 形と動的 index は bracket では ill-typed なので、`where` を使います。
+
+#### 角括弧の比較を where に移せる条件
+
+<div class="lean-proof">
+
+Lean 4 で証明済み
+
+次の 2 つのフィルタが受理するパケットは同じです。
+
+- `eth/ipv4/tcp[dport < 1024]`
+- `eth/ipv4/tcp where tcp.dport < 1024`
+
+[この例の証明を見る](../../spec/lean/Kunai/Laws.lean#L677-L682)
+
+[一般の定理 `bracket_iff_where_eval`](../../spec/lean/Kunai/Laws.lean#L612-L671) では、対象のレイヤーは必ず 1 回現れ、プロトコル名から一意に特定できると仮定します。
+角括弧には型検査を通る比較を 1 つだけ置きます。
+その比較を `where` に移す以外に `where` 条件やキャプチャ句はありません。
+両方が受理しない場合、失敗の理由は異なることがあります。
+
+</div>
 
 ### 13.8 Where 式
 
@@ -621,6 +677,13 @@ IPv6 の `src` や `dst` では `2^128` で折り返します。
 
 補助ヘッダーを抽出する過程を、パーサーの状態遷移として定義します。
 `pkg/kunai/protocols/*.p4` の `parser` ブロックが、各状態の処理と遷移先を定めます。
+
+<div class="lean-source">
+
+<span>Lean 4</span>
+[パーサーの状態遷移](../../spec/lean/Kunai/Eval/Machine.lean)
+
+</div>
 
 ### 14.1 状態
 
@@ -766,6 +829,14 @@ vector は `tcp-opts-valid-with-two-options` と `tcp-opts-valid-with-two-option
 
 ## 15. 実装との対応 (Soundness sketch)
 
+<div class="lean-source">
+
+<span>Lean 4</span>
+[証明した定理](../../spec/lean/Kunai/Laws.lean)
+[証明とテストの範囲](#154-証明と検証の範囲)
+
+</div>
+
 ### 15.1 各実装ステージ ↔ 形式仕様
 
 | 実装ステージ | パッケージと対応する節 |
@@ -852,12 +923,18 @@ BPF verifier の通過性はカーネルに委ねられますが、kunai は次�
 
 ### 15.4 証明と検証の範囲
 
-| 項目 | 範囲 |
-|---|---|
-| Type soundness の §12 ルール | resolver が resolve/typing.go と typing_errors.go ですべてのルールを検査します。Bool とネットワークリテラルの ordered cmp も、resolver 側で重ねて拒否します。 |
-| Codegen soundness の補題形式の証明 | ありません。§15.3 の概略だけです。 |
-| Verifier acceptance の形式的な性質 | ありません。経験的に検証しているだけです。 |
-| 機械化の枠組み | Lean 4 (`spec/lean/`) です。§11 抽象構文と §13 意味論を全域関数 `Kunai.eval` として実装し、golden vector を `pkg/kunai/dsltest/testdata/spec_vectors.json` に書き出して実機 BPF と照合します。対象は構文論と意味論だけで、BPF 命令列と verifier は対象外です。§13 で決まっていなかった挙動と、実装との食い違いの扱いは [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) に記録します。 |
+| 検証方法 | 確かめられること |
+| --- | --- |
+| 実行可能な形式仕様 | [`Kunai.eval`](../../spec/lean/Kunai/Eval.lean) はホスト、語彙、フィルタ、パケットを受け取り、型エラー、拒否、受理のいずれかを返します。 |
+| Lean 4 による機械証明 | [定理集](../../spec/lean/Kunai/Laws.lean) には、[量指定子の等価性](#省略可能なレイヤーと反復回数) や [比較を `where` に移せる条件](#角括弧の比較を-where-に移せる条件) など、Lean の評価器について証明した性質があります。 |
+| 実機での照合 | Lean が出力した[テストベクトル](../../pkg/kunai/dsltest/testdata/spec_vectors.json)を [`TestSpecVectors`](../../pkg/kunai/dsltest/spec_vectors_test.go) で読み込みます。root 権限で実行すると、コンパイルに成功する想定のケースで実際の BPF プログラムの判定と照合します。 |
+
+Go のリゾルバーは §12 の規則を `resolve/typing.go` と `resolve/typing_errors.go` で検査します。
+真偽値やネットワークリテラルの順序比較も拒否します。
+[Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) には、仕様の補足と Go 実装との差異を記録しています。
+
+既知の差異（`goStatus = mismatch`）はログに記録し、一致判定からは除外します。
+§15.3 で述べたコード生成の正当性と、生成した命令列をカーネルの verifier が受理することは、どちらも機械証明の対象外です。
 
 #### 既知の verifier corner case
 

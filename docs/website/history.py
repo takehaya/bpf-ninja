@@ -29,6 +29,16 @@ LEGACY = (
 )
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 
+# Only expose links to files present at this revision. The Lean sources
+# themselves are neither rendered as articles nor copied into the archive.
+LEAN_SOURCES = {
+    "11": "spec/lean/Kunai/Syntax.lean",
+    "12": "spec/lean/Kunai/Eval/Check.lean",
+    "13": "spec/lean/Kunai/Eval.lean",
+    "14": "spec/lean/Kunai/Eval/Machine.lean",
+    "15": "spec/lean/Kunai/Laws.lean",
+}
+
 # Apply mdBook's palette before the first paint, including while the reader
 # fetches the article. book.js expects the selected theme to be the only one
 # already present on <html> when it takes over.
@@ -204,6 +214,7 @@ def build_archive(root: Path, site: Path, work: Path, head: str,
     store.mkdir()
     public = public_pages(root)
     allowed = set(OUTLINE_FILES.values()).union(*public.values())
+    tracked = allowed.union(LEAN_SOURCES.values())
     articles = {}
     rendered = {}
     commits = {}
@@ -229,7 +240,7 @@ def build_archive(root: Path, site: Path, work: Path, head: str,
         return parse_text(text(oid), lang, allowed.__contains__)
 
     for sha in revisions:
-        files = snapshot(root, sha, allowed)
+        files = snapshot(root, sha, tracked)
         books = {}
         figures = {}
         counterparts = {}
@@ -310,6 +321,9 @@ def build_archive(root: Path, site: Path, work: Path, head: str,
                     counterparts.setdefault("ja", {})[a] = b
                     counterparts.setdefault("en", {})[b] = a
         data = {"books": books, "diagrams": diagrams, "figures": figures, "translations": counterparts}
+        lean = {section: path for section, path in LEAN_SOURCES.items() if path in files}
+        if lean:
+            data["lean"] = lean
         write_reader(site, f"commit/{sha}", sha, sha, data, asset, prefixes[sha[:8]] == 1)
         commits[sha] = list(books)
         if sha in tag_commits:
