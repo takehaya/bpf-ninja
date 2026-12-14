@@ -1,7 +1,9 @@
 # 実行中の set を更新する
 
-[キャプチャレシピ](capture-recipes.md) では ICMP type を key にした専用の map を使い、一つの capture の途中で条件を変更します。
-実行には root 権限、マウント済みの bpffs、pin の書き込み権限が必要です。
+ICMP の type をキーにした map を更新し、キャプチャを続けながら取得条件を変えます。
+root 権限と、マウント済みの bpffs 上に書き込める未使用の pin パスが必要です。
+`eth0` は XDP プログラムが付いていない検証用インターフェースに置き換えてください。
+このページの二つの例は [netns での自動検証](netns-capture.md)でも試せます。
 
 ## set を作って capture する
 

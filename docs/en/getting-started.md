@@ -85,8 +85,8 @@ For help choosing a mode and a target, see [Choose the capture point and the tar
 ## First capture
 
 Use a disposable Linux VM for your first capture.
-The [isolated capture recipe](examples/capture-recipes.md) creates a namespace and a veth pair, then checks that the filter matches and does not match as expected.
-To observe an existing target, follow the steps in the [manual tests](handtest.md).
+The [automated checks](examples/netns-capture.md) create two namespaces connected by a veth pair and test matching and non-matching filters.
+In the [manual walkthrough](handtest.md), you build a test XDP program and observe its entry and exit.
 Do not modify a production interface or an existing XDP program just to run a test.
 
 On an interface that already has an XDP program attached, the following command captures packets at entry.
@@ -97,7 +97,7 @@ sudo bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
 
 ## What to read next
 
-- [Examples](examples/capture-recipes.md): check matches and non-matches in an isolated environment.
+- Choose a command from [Common capture recipes](examples/capture-recipes.md).
 - [Capture guide](cli/capture.md): choose a mode and a target.
 - [Introduction to the Kunai filter DSL](dsl-introduction.md): get an overview of the filter syntax and decide which page to read next.
 - [inject-run](inject-run.md), with a worked example: use `--list-progs --list-maps` to look up map operations and add observation hooks at load time. This is an experimental feature for Linux x86-64.

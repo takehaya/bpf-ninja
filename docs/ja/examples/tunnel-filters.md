@@ -52,4 +52,4 @@ entry と exit では、フィルタが読めるのはパケットの先頭 512 
 [DSL のテストベクタ](../../../pkg/kunai/dsltest/) と [プログラムのテスト](../../../internal/program/) では、コンパイル、カーネルへのロード、パケットの判定をそれぞれ検証します。
 
 冒頭の `--dsl-help` と `--dump-asm` の各コマンドは自動で終了し、ファイルやカーネルのリソースを作成しません。
-キャプチャの開始や停止、pcap の確認は [キャプチャレシピ](capture-recipes.md) を参照してください。既存の対象の entry と exit は [手動試験](../handtest.md) を参照してください。
+キャプチャの開始や停止、pcap の確認は [netns での自動検証](netns-capture.md) を参照してください。既存の対象の entry と exit は [手動試験](../handtest.md) を参照してください。

@@ -1,7 +1,9 @@
 # Update a set during a capture
 
-The [isolated capture recipe](capture-recipes.md) uses a dedicated map keyed by ICMP type and changes the condition in the middle of a single capture.
-It requires root privileges, a mounted bpffs, and write permission on the pin.
+Use a map keyed by ICMP type to change which packets match while the capture runs.
+You need root privileges, a mounted bpffs and an unused pin path.
+Replace `eth0` with a test interface that has no XDP program attached.
+The [automated checks](netns-capture.md) run both examples in isolated namespaces.
 
 ## Create the set and capture
 

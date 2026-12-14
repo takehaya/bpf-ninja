@@ -8,7 +8,7 @@ If the pcap payload contains sensitive data, do not attach it to a public issue 
 | The expression fails to parse | The tcpdump syntax needs `--cbpf`, which works only in a build with libpcap. In the DSL, align the chain with where the packet starts (L2/L3) | [DSL](dsl-usage.md) |
 | The target is not found | Pass `-i` or `-p` for XDP, `-p` for tc and netfilter, and `--cgroup` or `-p` for cgroup-skb. Check BTF, privileges, the current ID, and the function name | [Capture guide](cli/capture.md) |
 | xdp mode refuses an existing XDP program | Use entry/exit to observe an existing program. Do not detach it unconditionally just to observe it | [Choosing a mode](cli/capture.md) |
-| The capture stays at 0 and does not end | The count increases only for matching records. If nothing matches, stop with Ctrl-C | [Matches and non-matches](examples/capture-recipes.md) |
+| The capture stays at 0 and does not end | The count increases only for matching records. If nothing matches, stop with Ctrl-C | [Matches and non-matches](examples/netns-capture.md) |
 | `capturing (...)...` does not appear | Distinguish a failed start from a wait during setup. Do not mistake the absence of a final summary for a successful capture of 0 records | [Earlier investigation of attach under heavy load](attach-under-load-rcu-finding.md) |
 | Set updates do not take effect | Check that you refer to the same pin/key. Attach again after a resize. Also check the capped/finalized state and tag reuse | [Set guide](cli/sets.md) |
 | The finished file of a tag is missing | Distinguish live shards from an ack. Check that every entry was deleted, and check stderr, the drain, and output errors. Do not treat a fixed number of seconds as success | [Output guide](cli/output.md) |
