@@ -3,7 +3,12 @@ name: Lint
 on:
   push:
     branches: [main]
+    paths-ignore: &docs-and-release-notes
+      - 'docs/**'
+      - '**/*.md'
+      - '.release-please-manifest.json'
   pull_request:
+    paths-ignore: *docs-and-release-notes
 
 jobs:
   lint:

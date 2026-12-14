@@ -1,0 +1,31 @@
+name: Documentation checks
+
+# These files are inputs to cmd/bpf-ninja/docs_test.go and
+# pkg/kunai/notimpl_inventory_test.go even when no Go code changes.
+on:
+  push:
+    branches: [main]
+    paths: &inputs
+      - 'docs/*/cli/generated/*.md'
+      - 'docs/*/inject-hook-capture.md'
+      - 'docs/*/architecture/README.md'
+      - 'docs/ja/dsl-*.md'
+      - '.github/workflows/docs-check.yml'
+  pull_request:
+    paths: *inputs
+
+permissions:
+  contents: read
+
+jobs:
+  docs-check:
+    name: Check CLI references and guide examples
+    runs-on: ubuntu-26.04
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test -run '^Test(Documentation|FollowDocumentation.*|DocMarkedDSLExamples)$' ./cmd/bpf-ninja ./pkg/kunai

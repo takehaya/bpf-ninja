@@ -6,12 +6,14 @@ on:
     branches: [main]
     paths:
       - "tools/regionval/**"
+      - "!tools/regionval/**/*.md"
       - "go.mod"
       - "go.sum"
       - ".github/workflows/regionval.yml"
   pull_request:
     paths:
       - "tools/regionval/**"
+      - "!tools/regionval/**/*.md"
       - "go.mod"
       - "go.sum"
       - ".github/workflows/regionval.yml"
