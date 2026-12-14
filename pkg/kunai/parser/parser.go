@@ -99,15 +99,19 @@ func (p *parser) errorf(pos ast.Position, format string, args ...any) error {
 }
 
 // parseFilter is the top-level grammar entry.
-// filter := layer_chain where_clause? capture_clause*
+// filter := (layer_chain where_clause? | where_clause) capture_clause*
 func (p *parser) parseFilter() (*ast.Filter, error) {
 	startPos := p.cur.Pos
 	if p.cur.Kind == lexer.TokEOF {
 		return nil, p.errorf(startPos, "empty filter expression")
 	}
-	layers, err := p.parseLayerChain()
-	if err != nil {
-		return nil, err
+	var layers []*ast.Layer
+	if p.cur.Kind != lexer.TokWhere {
+		var err error
+		layers, err = p.parseLayerChain()
+		if err != nil {
+			return nil, err
+		}
 	}
 	f := &ast.Filter{Layers: layers, Pos: startPos}
 	if p.cur.Kind == lexer.TokWhere {

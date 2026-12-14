@@ -10,7 +10,7 @@ ASSERT_PCAP="$PROJECT_DIR/scripts/test/assert_pcap.py"
 
 source "$PROJECT_DIR/scripts/test/capture_helpers.sh"
 
-ALL_HOOKS=(lwt flow-dissector sk-reuseport socket-filter sock-ops)
+ALL_HOOKS=(lwt flow-dissector sk-reuseport socket-filter sock-ops sk-skb sk-msg)
 SELECTED=()
 if [[ $# -eq 0 ]]; then
     SELECTED=("${ALL_HOOKS[@]}")
@@ -530,6 +530,128 @@ PY
     echo "sock-ops: PASS (id=$so_id)"
 }
 
+assert_dlt_user0_payload() {
+    local pcap="$1" want_payload="$2" min_count="$3"
+    python3 - "$pcap" "$want_payload" "$min_count" <<'PY'
+import struct, sys
+
+pcap_path, want_payload, min_count = sys.argv[1], sys.argv[2].encode("utf-8"), int(sys.argv[3])
+data = open(pcap_path, "rb").read()
+off, checked = 0, 0
+while off + 8 <= len(data):
+    btype, blen = struct.unpack_from("<II", data, off)
+    if blen < 12 or off + blen > len(data):
+        break
+    if btype == 0x00000006:  # Enhanced Packet Block
+        caplen, origlen = struct.unpack_from("<II", data, off + 20)
+        pkt = data[off + 28 : off + 28 + caplen]
+        if pkt != want_payload or origlen != len(want_payload):
+            raise SystemExit(
+                f"payload mismatch: got {pkt!r} (origlen={origlen}), want {want_payload!r} ({len(want_payload)})"
+            )
+        checked += 1
+    off += blen
+if checked < min_count:
+    raise SystemExit(f"expected >= {min_count} payload packets, got {checked}")
+PY
+}
+
+verify_sk_skb() {
+    local obj="$HOOKS_DIR/build/sk_skb.o"
+    local trigger="$HOOKS_DIR/sk-skb/trigger.py"
+    if [[ ! -f "$obj" ]]; then
+        echo "missing $obj; run ./examples/hooks/build.sh first" >&2
+        return 1
+    fi
+
+    local suffix="$$"
+    local pindir="/sys/fs/bpf/bpfninja-skskb-${suffix}"
+    local pcap_verdict pcap_parser err_verdict err_parser
+    local payload=$'GET /health HTTP/1.1\r\n\r\n'
+
+    pcap_verdict=$(mktemp --suffix=.pcapng)
+    pcap_parser=$(mktemp --suffix=.pcapng)
+    err_verdict=$(mktemp)
+    err_parser=$(mktemp)
+    CLEANUP_CMDS+=(
+        "rm -f '$pcap_verdict' '$pcap_verdict'.cpu* '$pcap_parser' '$pcap_parser'.cpu* '$err_verdict' '$err_parser'"
+        "rm -rf '$pindir'"
+    )
+
+    bpftool prog loadall "$obj" "$pindir" type sk_skb
+
+    local parser_id verdict_id
+    parser_id=$(bpftool prog show pinned "$pindir/sk_skb_parser" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    verdict_id=$(bpftool prog show pinned "$pindir/sk_skb_verdict" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    if [[ -z "$parser_id" || -z "$verdict_id" ]]; then
+        echo "failed to resolve sk-skb program IDs (parser=$parser_id verdict=$verdict_id)" >&2
+        return 1
+    fi
+
+    send_sk_skb() {
+        python3 "$trigger" send "$pindir/sk_skb_parser" "$pindir/sk_skb_verdict" "$1"
+    }
+
+    # Exit capture on sk_skb_verdict (DLT_USER0 = 147, interface sk-skb:SK_PASS).
+    capture_run "$err_verdict" count send_sk_skb 5 --mode exit -p "$verdict_id" -c 3 -w "$pcap_verdict" \
+        "where action == SK_PASS"
+    python3 "$ASSERT_PCAP" "$pcap_verdict" \
+        --count "$(capture_count "$err_verdict")" --min-count 3 --linktype 147 --interface sk-skb:SK_PASS
+    assert_dlt_user0_payload "$pcap_verdict" "$payload" 3
+
+    # Exit capture on sk_skb_parser (returns skb->len, collapsed to sk-skb:SK_PASS).
+    capture_run "$err_parser" count send_sk_skb 5 --mode exit -p "$parser_id" -c 3 -w "$pcap_parser" \
+        "where action == SK_PASS"
+    python3 "$ASSERT_PCAP" "$pcap_parser" \
+        --count "$(capture_count "$err_parser")" --min-count 3 --linktype 147 --interface sk-skb:SK_PASS
+    assert_dlt_user0_payload "$pcap_parser" "$payload" 3
+
+    echo "sk-skb: PASS (parser=$parser_id verdict=$verdict_id)"
+}
+
+verify_sk_msg() {
+    local obj="$HOOKS_DIR/build/sk_msg.o"
+    local trigger="$HOOKS_DIR/sk-msg/trigger.py"
+    if [[ ! -f "$obj" ]]; then
+        echo "missing $obj; run ./examples/hooks/build.sh first" >&2
+        return 1
+    fi
+
+    local suffix="$$"
+    local pindir="/sys/fs/bpf/bpfninja-skmsg-${suffix}"
+    local pcap_exit err_exit
+    local payload=$'GET /health HTTP/1.1\r\n\r\n'
+
+    pcap_exit=$(mktemp --suffix=.pcapng)
+    err_exit=$(mktemp)
+    CLEANUP_CMDS+=(
+        "rm -f '$pcap_exit' '$pcap_exit'.cpu* '$err_exit'"
+        "rm -rf '$pindir'"
+    )
+
+    bpftool prog loadall "$obj" "$pindir" type sk_msg
+
+    local msg_id
+    msg_id=$(bpftool prog show pinned "$pindir/sk_msg_pass" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    if [[ -z "$msg_id" ]]; then
+        echo "failed to resolve sk-msg program ID" >&2
+        return 1
+    fi
+
+    send_sk_msg() {
+        python3 "$trigger" send "$pindir/sk_msg_pass" "$1"
+    }
+
+    # Exit capture on sk_msg_pass after bpf_msg_pull_data (DLT_USER0 = 147, interface sk-msg:SK_PASS).
+    capture_run "$err_exit" count send_sk_msg 5 --mode exit -p "$msg_id" -c 3 -w "$pcap_exit" \
+        "where action == SK_PASS"
+    python3 "$ASSERT_PCAP" "$pcap_exit" \
+        --count "$(capture_count "$err_exit")" --min-count 3 --linktype 147 --interface sk-msg:SK_PASS
+    assert_dlt_user0_payload "$pcap_exit" "$payload" 3
+
+    echo "sk-msg: PASS (id=$msg_id)"
+}
+
 for hook in "${SELECTED[@]}"; do
     case "$hook" in
         lwt) verify_lwt ;;
@@ -537,6 +659,8 @@ for hook in "${SELECTED[@]}"; do
         sk-reuseport) verify_sk_reuseport ;;
         socket-filter) verify_socket_filter ;;
         sock-ops) verify_sock_ops ;;
+        sk-skb) verify_sk_skb ;;
+        sk-msg) verify_sk_msg ;;
         *)
             echo "unknown hook: $hook (supported: ${ALL_HOOKS[*]})" >&2
             exit 2

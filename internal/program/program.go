@@ -819,6 +819,8 @@ func staticProbeReadHook(h *hook.Hook, funcName string, isFexit bool) *hook.Hook
 		return staticSkReuseportHook(h, isFexit)
 	case hook.KindSockOps:
 		return staticSockOpsHook(h)
+	case hook.KindSkMsg:
+		return staticSkMsgHook(h)
 	default:
 		return staticTCHook(h, funcName)
 	}

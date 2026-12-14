@@ -53,6 +53,11 @@ type Options struct {
 	// chain-root advice flips — an `eth/...` root would misparse and
 	// draw the warning, while ipv4/ipv6 roots are the expected entry.
 	PacketStartsAtL3 bool
+
+	// PacketStartsAtPayload mirrors codegen.HostLayout.PacketStartsAtPayload:
+	// the host's packet window begins at L7 payload bytes (no L2/L3 header),
+	// so the L2 `'eth'` chain-root warning is suppressed.
+	PacketStartsAtPayload bool
 }
 
 // Resolve walks an AST filter, binds every symbolic reference to the
@@ -475,6 +480,9 @@ func addChainRootWarning(p *ir.Program, f *ast.Filter, opts Options) {
 		return
 	}
 	if root.ProtoName == "" {
+		return
+	}
+	if opts.PacketStartsAtPayload {
 		return
 	}
 	if opts.PacketStartsAtL3 {

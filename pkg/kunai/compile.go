@@ -59,7 +59,8 @@ func CompileWithVocab(expr string, v map[string]*vocab.ProtocolSpec, caps codege
 		return codegen.Output{}, err
 	}
 	prog, err := resolve.ResolveWithOptions(f, v, caps.Lang.Action, resolve.Options{
-		PacketStartsAtL3: caps.Host.PacketStartsAtL3,
+		PacketStartsAtL3:      caps.Host.PacketStartsAtL3,
+		PacketStartsAtPayload: caps.Host.PacketStartsAtPayload,
 	})
 	if err != nil {
 		return codegen.Output{}, err

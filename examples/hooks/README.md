@@ -15,6 +15,8 @@ default static binary (`make build`) and the libpcap build (`make build-libpcap`
 | `sk-reuseport` | `sk-reuseport/` | `sk_reuseport` | `LINKTYPE_RAW` (101) |
 | `socket-filter` | `socket-filter/` | `socket` | `LINKTYPE_ETHERNET` (1) |
 | `sock-ops` | `sock-ops/` | `sockops` | `LINKTYPE_RAW` (101) |
+| `sk-skb` | `sk-skb/` | `sk_skb` | `LINKTYPE_USER0` (147) |
+| `sk-msg` | `sk-msg/` | `sk_msg` | `LINKTYPE_USER0` (147) |
 
 ## Quick Start
 
@@ -87,3 +89,24 @@ directory.
 - `--cgroup <path>` discovers `sock-ops` programs alongside `cgroup-skb`
   programs (returning an error suggesting `-p <id>` if both are attached to the
   same cgroup).
+
+## SK_SKB Notes
+
+- `SK_SKB` (`stream_parser` / `stream_verdict`) programs operate on L7 stream
+  payload bytes at `skb->data` (no L2/L3 header), so pcap-ng output uses
+  `LINKTYPE_USER0` (`DLT_USER0`, 147) and Kunai filters omit packet-layer chains
+  (e.g. `where action == SK_PASS`). `--cbpf` is rejected on `DLT_USER0` hooks.
+- Stream parser programs return a byte length (`skb->len`), which `bpf-ninja`
+  collapses to `SK_PASS` (`1`) alongside `SK_DROP` (`0`) so pcap-ng output uses
+  at most two verdict interfaces (`sk-skb:SK_DROP`, `sk-skb:SK_PASS`).
+- On loopback TCP, payloads may arrive in paged skb fragments until the program
+  calls `bpf_skb_pull_data(skb, skb->len)`.
+
+## SK_MSG Notes
+
+- `SK_MSG` programs receive `struct sk_msg *` at `fentry`/`fexit` with L7
+  payload bytes in `[msg->data, msg->data_end)` and total length in
+  `msg->sg.size`. Pcap-ng output uses `LINKTYPE_USER0` (`DLT_USER0`, 147).
+- Before `bpf_msg_pull_data`, `msg->data == msg->data_end` (`caplen == 0` with
+  `orig_len == msg->sg.size`); `fentry` still emits the record, and `fexit`
+  after `bpf_msg_pull_data` captures the full pulled payload bytes.

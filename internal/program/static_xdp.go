@@ -335,6 +335,49 @@ func staticSockOpsHook(h *hook.Hook) *hook.Hook {
 	return &clone
 }
 
+// staticSkMsgHook reads struct sk_msg's data, data_end, and sg.size fields
+// via bpf_probe_read_kernel for static subprograms whose R6 is a scalar.
+// Identity stays the R6 ctx pointer (Mov.Reg(dst, R6)).
+func staticSkMsgHook(h *hook.Hook) *hook.Hook {
+	clone := *h
+	clone.PacketPrologue = func() (asm.Instructions, error) {
+		dataOff, dataEndOff, sgSizeOff, err := hook.SkMsgOffsets()
+		if err != nil {
+			return nil, fmt.Errorf("resolving struct sk_msg offsets via BTF: %w", err)
+		}
+		insns := asm.Instructions{
+			asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord),
+			asm.LoadMem(asm.R6, asm.R1, 0, asm.DWord),
+		}
+		for _, field := range []struct {
+			offset uint32
+			slot   int32
+			size   int32
+		}{
+			{dataOff, -160, 8},
+			{dataEndOff, -152, 8},
+			{sgSizeOff, -144, 4},
+		} {
+			insns = append(insns,
+				asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(field.offset)),
+				asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, field.slot),
+				asm.Mov.Imm(asm.R2, field.size), asm.FnProbeReadKernel.Call(),
+				asm.JNE.Imm(asm.R0, 0, "exit"),
+			)
+		}
+		insns = append(insns,
+			asm.LoadMem(asm.R7, asm.R10, -160, asm.DWord), // R7 = ctx->data
+			asm.LoadMem(asm.R2, asm.R10, -152, asm.DWord), // R2 = ctx->data_end
+			asm.JGT.Reg(asm.R7, asm.R2, "exit"),           // guard data > data_end
+			asm.Mov.Reg(asm.R9, asm.R2),
+			asm.Sub.Reg(asm.R9, asm.R7),                   // R9 = caplen (may be 0)
+			asm.LoadMem(asm.R8, asm.R10, -144, asm.Word),  // R8 = orig_len = ctx->sg.size
+		)
+		return insns, nil
+	}
+	return &clone
+}
+
 // staticFlowDissectorHook reads [ctx->data, ctx->data_end), nullable
 // ctx->skb, and flow_keys->nhoff from struct bpf_flow_dissector through
 // bpf_probe_read_kernel, matching hook.FlowDissectorStageHook.
