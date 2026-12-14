@@ -1,0 +1,56 @@
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{fontspec}
+\input{docs/figures/tikz/guide-style.inc}
+
+% Both panels show the same four permitted CPUs, two busy shards and all
+% four readers. CPU boundaries move around the same two paths through memory.
+\begin{document}
+\begin{tikzpicture}[guide,
+    cpu/.style={font=\sffamily\bfseries\Large},
+    task/.style={font=\sffamily\bfseries\large,minimum width=2.86cm,
+                 minimum height=.87cm,rounded corners=3pt},
+    rx/.style={task,fill=blue,text=white},
+    active/.style={task,fill=teal,text=white},
+    other/.style={task,fill=white,text=teal,draw=teal!70,line width=.85pt}]
+  % CPU package. The header for the second row sits at the bottom edge.
+  \newcommand{\chip}[5]{
+    \foreach \side in {-1,1}
+      \foreach \dy in {-.43,-.14,.14,.43}
+        \draw[#5!65,line width=2.3pt] (1.73*\side,#4+\dy) -- ++(.16*\side,0);
+    \filldraw[draw=#5!72,fill=#5!5,rounded corners=6pt,line width=1.0pt]
+        (-1.73,#2) rectangle (1.73,#3);
+    \node[cpu] at (0,#4) {CPU #1};
+  }
+  \newcommand{\pathway}[2]{
+    \node[rx] at (0,-2.23) {XDP};
+    \draw[flow] (0,-2.77) -- (0,-3.43);
+    \foreach \k in {0,...,6} {
+      \filldraw[rounded corners=.9pt,draw=muted!62,fill=white]
+        (-1.16+.34*\k,-3.59) rectangle ++(.28,-.45);
+    }
+    \foreach \k in {0,...,3}
+      \fill[rounded corners=.9pt,blue!88] (-1.16+.34*\k,-3.59) rectangle ++(.28,-.45);
+    \draw[flow] (0,-4.19) -- (0,#2+.55);
+    \node[active] at (0,#2) {Reader #1};
+  }
+  \draw[rulecolor,line width=1pt] (8.5,.18) -- (8.5,-9.16);
+  \foreach \offset/\titletext/\flag in {0/Shared/default,8.98/Split/--rx-cores 2}{
+    \node[cpu,anchor=west] at (\offset+.20,-.10) {\titletext};
+    \node[font=\ttfamily\large,anchor=east,text=muted] at (\offset+7.82,-.10) {\flag};
+    \foreach \i/\j/\x in {0/2/1.98,1/3/6.04}{
+      \begin{scope}[xshift={(\x+\offset)*1cm}]
+        \ifdim\offset pt=0pt
+          \chip{\i}{-.80}{-5.91}{-1.33}{amber}
+          \chip{\j}{-6.75}{-9.16}{-8.58}{muted}
+          \pathway{\i}{-5.16}
+        \else
+          \chip{\i}{-.80}{-3.00}{-1.33}{blue}
+          \chip{\j}{-4.70}{-9.16}{-8.58}{teal}
+          \pathway{\i}{-6.12}
+        \fi
+        \node[other] at (0,-7.49) {Reader \j};
+      \end{scope}
+    }
+  }
+\end{tikzpicture}
+\end{document}

@@ -6,7 +6,7 @@
 図[-@fig:tuning-load]のように、集中したあとに未読量が減るなら、リングを大きくすると取りこぼしを減らせます。
 入力が読み出しを上回り続けると、容量を増やしても満杯になる時刻が遅くなるだけです。
 
-![読み出しに余裕があるとき、一時的に集中したとき、過負荷が続くときの未読量](../figures/svg/tuning-load-ja.svg){#fig:tuning-load width=140mm}
+![軽い負荷、一時的な集中、継続的な過負荷でリングの未読量がどう変わるかを示す模式図。破線はリングの容量](../figures/svg/tuning-load-ja.svg){#fig:tuning-load width=140mm}
 
 `capture status` は終了時の集計です。
 これだけでは、図のどの波形だったかは分かりません。
@@ -32,7 +32,8 @@ bpf-ninja を付けていないときの対象の throughput も測っておき�
 ## 診断用の flag で原因を分ける
 
 `ringbuf_reserve_fail` が増えたら、まず同じ負荷で出力を止めて比較します。
-保存処理が読み出しを遅らせているかを切り分けられます。
+`--null-output` で失敗が減れば、保存処理や出力先を調べます。
+減らなければ、reader の配置やパケットごとの保存長を見直します。
 
 ### `--null-output` で出力の負担を外す
 
@@ -72,18 +73,32 @@ kernel 内の probe と対象プログラムの CPU は含みません。
 - `--busy-poll` は、reader が `epoll_wait` で待たずに読み続けるようにします。shard ごとに 1 つの core を使い切ります。`--fast-reader` が必要です。すでに回り続けている reader を kernel が起こさないよう、`--no-wakeup` と組み合わせて使います。
 - `--no-cpu-affinity` は shard N の reader を CPU N に固定する既定の動作を止めます。既定の固定は、BPF の producer が書いた直後の cache line をその CPU で読むためのものです。`--rx-cores` による配置も止めます。固定の効果を比べるときに使います。
 
-### reader に専用の core を与える
+### XDP と reader で CPU を分ける
 
-`--rx-cores N` はすべての shard の reader を、許可された CPU のうち ID が N 以上のものに順に割り当てます。CPU `N..2N-1` が許可されている場合、shard `0..N-1` の reader は `N..2N-1` に置かれます。すべての shard を読む点は変わりません。
-`--fast-reader` が必要です。
-NIC の RX の affinity はこれとは別に設定します。
+<a id="reader-に専用の-core-を与える"></a>XDP と reader が同じ CPU を取り合うときは、別々の CPU に割り当てます。
+図[-@fig:tuning-split-core]では、4 つの論理 CPU のうち CPU 0 と 1 で XDP が動いています。
+左は既定の配置、右は `--fast-reader --rx-cores 2` を指定した配置です。
 
-[ADR 0002](adr/0002-split-core-capture-optimal-width.md) は、cpumap で全 core に packet を分ける XDP の datapath と同じ host で capture した測定の記録です。
-datapath を `0..N-1` の core に、RSS を N 個の queue に絞り、reader を `--rx-cores N --busy-poll --no-wakeup` で `N..2N-1` に配置しました。
-64 論理 CPU の host では N=16 のときに最も多く取得でき、分離しない場合より約 19% 多くなりました。
+![XDP と CPU を共有する配置（左）と、reader 0 と 1 を CPU 2 と 3 に移した配置（右）](../figures/svg/tuning-split-core.svg){#fig:tuning-split-core width=140mm}
 
-reader に専用の core がない共有構成で `--busy-poll` だけを使うと、reader がすべての core を使ってしまいました。取得量は 1.30 Mpps から 0.70 Mpps に落ちました。
-datapath を絞ると datapath 自身の転送容量も減るので、N は、datapath が総流量を捌ける最小の core 数にします。
+青い小さなマスはリングに残っているレコードです。
+CPU 0 のリングを読む reader 0 は、左では CPU 0、右では CPU 2 で動きます。
+右では reader 0 と 2 が CPU 2 を、reader 1 と 3 が CPU 3 を使います。
+どちらの配置でも 4 つのシャードをすべて読みます。
+
+`--rx-cores N` の N は reader を配置できる CPU ID の下限です。
+`--fast-reader` と併用します。
+bpf-ninja は許可された CPU のうち ID が N 以上のものに reader を順番に割り当て、最後まで行くと先頭に戻ります。
+NIC の受信先や XDP の実行先は別に設定します。
+XDP が `cpumap` でパケットを振り分ける場合は、振り分け先から reader 用の CPU を外します。
+
+[ADR 0002](adr/0002-split-core-capture-optimal-width.md) では、64 論理 CPU のホストで XDP の実行先を CPU `0..N-1` に、RSS を N 個のキューに絞りました。
+`--rx-cores N --busy-poll --no-wakeup` を使うと、シャード `0..N-1` の reader は CPU `N..2N-1` で動きます。
+この測定では N=16 のときに最も多く取得でき、分離しない場合より約 19% 多くなりました。
+
+CPU を共有したまま `--busy-poll` を使った測定では、reader が全 CPU を占有し、取得量は 1.30 Mpps から 0.70 Mpps に落ちました。
+一方、XDP に割り当てる CPU を減らすと転送能力も下がります。
+N を決めるときは、XDP が総流量を処理できるかも確認してください。
 
 ### 出力の経路を軽くする
 

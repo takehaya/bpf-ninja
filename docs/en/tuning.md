@@ -6,7 +6,7 @@ A short burst and sustained overload call for different settings.
 If the reader catches up after a burst, a larger ring can absorb the peak, as shown in Figure [-@fig:tuning-load].
 If input keeps outpacing the reader, extra space only delays the moment the ring fills.
 
-![Ring backlog under light load, a short burst and sustained overload](../figures/svg/tuning-load-en.svg){#fig:tuning-load width=140mm}
+![Ring backlog under light load, a burst and sustained overload. The dashed line marks capacity in each schematic plot.](../figures/svg/tuning-load-en.svg){#fig:tuning-load width=140mm}
 
 The final `capture status` line reports totals, so it cannot tell you which curve describes the run.
 Measure a baseline with the same traffic pattern and output destination, then change one setting at a time.
@@ -31,7 +31,8 @@ Also measure the throughput of the target without bpf-ninja attached.
 ## Find the cause with diagnostic flags
 
 If `ringbuf_reserve_fail` rises, compare against a run with output disabled under the same load.
-This helps identify whether writing the results slows the reader down.
+If fewer reservations fail with `--null-output`, check the writer and storage.
+Otherwise, check reader placement and the capture length per packet.
 
 ### Remove the output cost with `--null-output`
 
@@ -71,18 +72,29 @@ When there are no samples, it prints `latency-sample: no samples collected`.
 - `--busy-poll` makes the reader keep reading instead of waiting in `epoll_wait`. It uses one core per shard. It needs `--fast-reader`; pair it with `--no-wakeup` so the kernel does not wake a reader that is already spinning.
 - `--no-cpu-affinity` disables the default pinning of the reader for shard N to CPU N. That pinning lets the CPU read the cache lines the BPF producer has just written. It also turns off the placement that `--rx-cores` sets. Use it to compare the effect of pinning.
 
-### Give the readers dedicated cores
+### Run XDP and readers on separate CPUs
 
-`--rx-cores N` assigns the readers of all shards in order across permitted CPUs with an ID of N or greater. When CPUs `N..2N-1` are permitted, shards `0..N-1` land on `N..2N-1`. All shards are still read.
-It needs `--fast-reader`.
-Set the NIC's RX affinity separately.
+<a id="give-the-readers-dedicated-cores"></a>If XDP and the readers compete for CPU time, move the readers to other CPUs.
+In Figure [-@fig:tuning-split-core], XDP runs on CPUs 0 and 1 of a host with four logical CPUs.
+The left side shows the default placement. The right side shows `--fast-reader --rx-cores 2`.
 
-[ADR 0002](adr/0002-split-core-capture-optimal-width.md) reports a measurement from a capture on the same host as an XDP datapath that spreads packets over all cores with cpumap.
-The datapath was limited to cores `0..N-1` and RSS to N queues, and the readers were placed on `N..2N-1` with `--rx-cores N --busy-poll --no-wakeup`.
-On a host with 64 logical CPUs, N=16 captured the most, about 19% more than without the separation.
+![XDP and readers sharing CPUs (left) and readers 0 and 1 moving to CPUs 2 and 3 (right)](../figures/svg/tuning-split-core.svg){#fig:tuning-split-core width=140mm}
+
+The small blue blocks represent unread records in the ring.
+Reader 0 drains the ring for CPU 0 in both layouts.
+On the right, readers 0 and 2 share CPU 2, and readers 1 and 3 share CPU 3. All four shards are still read.
+
+In `--rx-cores N`, N is the lowest CPU ID eligible for readers.
+This flag requires `--fast-reader`. It assigns readers in turn to permitted CPUs with IDs of N or greater, wrapping back to the first eligible CPU.
+Configure NIC RX affinity and XDP placement separately.
+If XDP distributes packets through a `cpumap`, exclude the reader CPUs from its destinations.
+
+[ADR 0002](adr/0002-split-core-capture-optimal-width.md) describes a test on a host with 64 logical CPUs. It restricted XDP to CPUs `0..N-1` and RSS to N queues.
+With `--rx-cores N --busy-poll --no-wakeup`, the readers for shards `0..N-1` ran on CPUs `N..2N-1`.
+In this test, N=16 captured the most, about 19% more than without the separation.
 
 In a shared setup without dedicated cores for the readers, `--busy-poll` alone made the readers use every core, and the captured rate fell from 1.30 Mpps to 0.70 Mpps.
-Limiting the datapath also reduces its own forwarding capacity, so choose the smallest N with which the datapath can handle the total traffic.
+Reducing the number of CPUs available to XDP also reduces forwarding capacity. When choosing N, check that XDP can still handle the full traffic load.
 
 ### Lighten the output path
 

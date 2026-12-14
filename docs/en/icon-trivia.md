@@ -1,10 +1,10 @@
 # The stories behind the icons and mascot
 
-<div class="icon-story">
+<div class="icon-story" id="what-is-aubergine-fishing-for">
 <img src="../../docs/icons/mascot/bpf-ninja-mascot-transparent-512.png" width="208" alt="Aubergine, an eggplant holding a fishing rod">
 <div>
 
-## What is Aubergine fishing for?
+## Aubergine's fishing rod
 
 The eggplant on the [home page](README.md) is called Aubergine.
 The purple body and green stem make the eggplant easy to recognize even on a small sticker.
@@ -17,11 +17,11 @@ One line with two hooks shows how bpf-ninja observes both at the same point.
 </div>
 </div>
 
-<div class="icon-story">
+<div class="icon-story" id="two-more-hooks-in-the-bpf-ninja-logo">
 <span class="ninja-mark" aria-hidden="true"></span>
 <div>
 
-## Two more hooks in the bpf-ninja logo
+## The two hooks in the bpf-ninja logo
 
 When we capture a packet, we also want to see the state of the program at the moment it processes that packet.
 The two hooks in the bpf-ninja logo express that idea.
@@ -38,9 +38,9 @@ Rotate the hook 180 degrees and it fits over the teal one on the right.
 
 <div class="icon-story" id="a-japanese-sweet-inspired-kunais-colors">
 <span class="kunai-mark" aria-hidden="true"></span>
-<div>
+<div id="what-does-kunai-pierce">
 
-## What does Kunai pierce?
+## Kunai's blade and three layers of headers
 
 The three layers in the [Kunai](dsl-introduction.md) icon represent packet headers.
 In `eth/ipv4/tcp`, for example, those headers are Ethernet, IPv4 and TCP, from the outside in.
