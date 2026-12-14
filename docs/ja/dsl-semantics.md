@@ -1,291 +1,255 @@
 # Kunai DSL の形式仕様を読む
 
-このページは Kunai DSL の言語仕様の Part II です。
-型、リテラル、演算、値域チェック、型エラーの一覧、実装範囲を定める Part I は [Kunai DSL の型と演算の規則](./dsl-types.md) にあります。
-節番号は 2 つの文書で通しになっているので、本文の §1 から §10 は `dsl-types.md` の節を指します。
+<div class="formal-spec">
 
-## 目次
+`ipv4.ttl` は 8 ビットのフィールドです。
+値が 255 のとき、`ipv4.ttl + 1` は 256 になります。
+[型付け規則](#122-算術)では、リテラル `1` が 8 ビットに収まるかを調べます。
+[評価規則](#139-算術評価)では、64 ビットで足し算をします。
 
-11. [抽象構文](#11-抽象構文)
-12. [型付け規則 (Typing Judgments)](#12-型付け規則-typing-judgments)
-13. [操作的意味論 (Operational Semantics)](#13-操作的意味論-operational-semantics)
-14. [p4lite parser machine の意味論](#14-p4lite-parser-machine-の意味論)
-15. [実装との対応 (Soundness sketch)](#15-実装との対応-soundness-sketch)
+Kunai DSL の形式仕様では、コンパイル時の型検査と、パケットごとの評価を分けて定義します。
+型やエラーの一覧は [Part I（§1〜§10）](./dsl-types.md) にあります。
 
-Part I はどこに何のチェックを入れるかという実装者向けの実用仕様です。Part II は言語仕様としての形式定義であり、抽象構文・型付け規則・操作的意味論を judgment 形式で書き下します。verifier を通過すれば spec 通りに動く、という codegen の正当性を lemma として証明する際の基礎になります。
+<div class="spec-nav" id="目次">
 
-実装が Part II と乖離した場合は、コードか Part II のどちらかが間違っています。両者の対応は Part I の §9（codegen の対応範囲）と §15 にまとめています。
+[§11 構文](#11-抽象構文)
+[§12 型付け](#12-型付け規則-typing-judgments)
+[§13 評価](#13-操作的意味論-operational-semantics)
+[§14 パーサー](#14-p4lite-parser-machine-の意味論)
+[§15 実装](#15-実装との対応-soundness-sketch)
+
+</div>
 
 ## 11. 抽象構文
 
-[DSL 文法定義](./dsl-grammar.md) は parser が受理する EBNF、すなわち具象構文を扱います。本節では AST node の inductive な定義である抽象構文を示します。具象から抽象への対応は parser (`pkg/kunai/parser/`) の責務です。
+[DSL の文法](./dsl-grammar.md) は入力できる文字列を定めます。
+パーサー（`pkg/kunai/parser/`）は、その文字列を抽象構文木（AST）に変換します。
 
 ### 11.1 表記
 
-メタ変数は次のとおりです。
+フィルタ `F = ⟨L̄, w?, c̄⟩` は、レイヤーの列 `L̄`、省略可能な `where` 式 `w?`、キャプチャ句の列 `c̄` からなります。
+上線は 0 個以上の並びを、末尾の `?` は省略できる要素を表します。
 
 | 記号 | 意味 |
-|---|---|
-| `F` | filter（フィルタ式の根） |
-| `L` | layer（chain の 1 要素） |
-| `q` | quantifier |
-| `π` | bracket predicate |
-| `w` | where 式（Bool 値） |
-| `e` | arith 式（Int 値） |
-| `c` | capture clause |
-| `f` | field reference |
-| `v` | リテラル値 |
-| `op_c` | 比較演算子 |
-| `op_a` | 算術演算子 |
-| `p` | protocol 名（vocab で宣言） |
-| `ℓ` | label |
+| --- | --- |
+| `F, L, q` | フィルタ、レイヤー、量指定子 |
+| `p, ℓ` | 語彙で宣言したプロトコル名とラベル |
+| `π, w, e` | 角括弧内の述語、`where` 式（`Bool`）、算術式（`Int`） |
+| `c, f, v` | キャプチャ句、フィールド参照、リテラル |
+| `op_c, op_a, op_eq` | 比較、算術、等値判定の演算子 |
 
-### 11.2 inductive 定義
+<span id="112-inductive-定義"></span>
 
-```
-F  ::= ⟨L̄, w?, c̄⟩                                         filter
+### 11.2 抽象構文木の定義
 
-L  ::= proto(p, ℓ?, q, π̄)                                  単一 protocol layer
-     | alt(L̄)                                              alternation (2〜4 枝、各枝は proto、サイズは異なってよい)
+#### レイヤーと角括弧内の述語
 
-q  ::= 1 | ? | + | * | {n,m} | {n,}                        quantifier (n,m ∈ ℕ)
+| 構文 | 意味と制約 |
+| --- | --- |
+| `L ::= proto(p, ℓ?, q, π̄)` | 1 つのプロトコルを表すレイヤー |
+| `L ::= alt(L̄)` | 2〜4 個の `proto` から選択。各枝のサイズは異なってもよい |
+| `q ::= 1 \| ? \| + \| * \| {n,m} \| {n,}` | 繰り返し回数。`n,m ∈ ℕ` |
+| `π ::= cmp(f, op_c, v)` | フィールドとリテラルの比較 |
+| `π ::= in(f, v̄)` | 整数または範囲 `lo..hi` の列。両端とも `f` の幅に収まること |
+| `π ::= valid` | `[options.valid]` でオプション領域が正常かを判定（D-029） |
 
-π  ::= cmp(f, op_c, v)                                     bracket cmp predicate
-     | in(f, v̄)                                            v̄ ∈ (Int_lit | Int_lit..Int_lit)* (整数と範囲、両端は f の幅に収まる)
-     | valid                                               `[options.valid]`: この layer の option 領域が壊れていない (D-029)
-     (`has` は codegen が対応しないので π に含めない。§6.1 の bitwise `&` で書く)
+コード生成器が対応していない `has` は `π` に含めません。
+ビットを検査するには §6.1 の `&` を使います。
 
-w  ::= or(w, w) | and(w, w) | not(w)
-     | atom_arith(e, op_c, e)                              算術 cmp
-     | atom_lit_cmp(f, op_c, v_net)                        ⨯ 順序対称: literal は LHS / RHS どちら可
-     | atom_action(a)                                      action == XDP_*
-     | atom_quant(κ, w)                                    κ ∈ {any, all}
-     | atom_bool_lit(b)                                    b ∈ {true, false}
-     | atom_bool_exists(f_aux)                             aux 抽出済みか
-     | atom_valid(r)                                       `r.options.valid`、r は protocol 名か label (D-029)
-     | atom_bool_eq(w, op_eq, w)                           Bool == Bool / != Bool
+#### where 式と算術式
 
-e  ::= const(n)                                            n ∈ [−2⁶³, 2⁶⁴), untyped (narrow in context)
-     | wide(n)                                             `int<128>(n)`、n ∈ [0, 2¹²⁸)、Int<128> (D-038)
-     | field(f)                                            FieldRef
-     | binop(op_a, e, e)
+| 構文 | 意味と制約 |
+| --- | --- |
+| `w ::= or(w, w) \| and(w, w) \| not(w)` | 論理和、論理積、否定 |
+| `w ::= atom_arith(e, op_c, e)` | 算術式の比較 |
+| `w ::= atom_lit_cmp(f, op_c, v_net)` | ネットワークリテラルは左右どちらにも置ける |
+| `w ::= atom_action(a)` | `action == XDP_*` |
+| `w ::= atom_quant(κ, w)` | `κ ∈ {any, all}` |
+| `w ::= atom_bool_lit(b)` | `b ∈ {true, false}` |
+| `w ::= atom_bool_exists(f_aux)` | 補助ヘッダーを抽出したか |
+| `w ::= atom_valid(r)` | `r.options.valid` の `r` はプロトコル名かラベル（D-029） |
+| `w ::= atom_bool_eq(w, op_eq, w)` | `Bool == Bool` / `Bool != Bool` |
+| `e ::= const(n)` | `n ∈ [−2⁶³, 2⁶⁴)`。幅は文脈で決まる |
+| `e ::= wide(n)` | `int<128>(n)`, `n ∈ [0, 2¹²⁸)`, `Int<128>` (D-038) |
+| `e ::= field(f)` | フィールド参照 |
+| `e ::= binop(op_a, e, e)` | 二項演算 |
+| `op_c` | `==`, `!=`, `<`, `≤`, `>`, `≥` |
+| `op_a` | `+`, `−`, `*`, `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` |
+| `op_eq` | `==`, `!=` |
 
-c  ::= cap(spec, w?)                                       spec ::= all | headers | headers+N | label+N | proto+N | absolute(N) | layer-target | fields(f̄)
+#### フィールド参照とリテラル
 
-op_c ::= == | != | < | ≤ | > | ≥
-op_a ::= + | − | * | / | % | & | \| | ^ | << | >>
-op_eq ::= == | !=
+| 構文 | 意味と制約 |
+| --- | --- |
+| `f ::= ident` | 主ヘッダーのフィールド |
+| `f ::= ident.ident` | `<aux>.<field>` / `@<label>.<field>` |
+| `f ::= ident[idx].ident` | 補助ヘッダーのスタックを定数で参照 |
+| `f ::= ident[f].ident` | 親のフィールドを添字に使う |
+| `f ::= ident.options.IDENT.ident` | オプションの参照 |
+| `f ::= ident.exists` | 補助ヘッダーの有無（`Bool`） |
+| `v ::= int_lit(n)` | `n ∈ [−2⁶³, 2⁶⁴)` |
+| `v ::= range_lit(lo, hi)` | `in` で使う範囲 `N..M` |
+| `v ::= ipv4_lit \| ipv6_lit \| mac_lit` | `Int<32>` / `Int<128>` / `Int<48>` |
+| `v ::= cidr_lit(af, prefix)` | `af ∈ {4, 6}` |
+| `v ::= bool_lit(b)` | `b ∈ {true, false}` |
+| `v ::= action_lit(a)` | `a ∈ caps.Lang.Action ∪ XDP_*` |
+| `v ::= ident_lit(name)` | アクションを表す識別子。リゾルバーが候補を絞る |
+| `v ::= string_lit(s)` | パーサーだけが受理し、コード生成は未対応 |
+| `a` | ホストが提供する `XDP_PASS`、`XDP_DROP`、`XDP_TX`、`XDP_REDIRECT`、`XDP_ABORTED` |
 
-f  ::= ident                                               primary field
-     | ident.ident                                         <aux>.<field> or @<label>.<field>
-     | ident[idx].ident                                    aux stack static index
-     | ident[f].ident                                      aux stack dynamic index (parent field)
-     | ident.options.IDENT.ident                           option lookup
-     | ident.exists                                        aux extract bool
+#### キャプチャ句
 
-v  ::= int_lit(n)                                          n ∈ [−2⁶³, 2⁶⁴)
-     | range_lit(lo, hi)                                   N..M, `in` predicate only
-     | ipv4_lit | ipv6_lit | mac_lit                       fixed-width Int<32> / Int<128> / Int<48>
-     | cidr_lit(af, prefix)                                af ∈ {4, 6}
-     | bool_lit(b)
-     | action_lit(a)                                       a ∈ caps.Lang.Action ∪ XDP_*
-     | ident_lit(name)                                     bare identifier (action keyword carrier; resolver narrows)
-     | string_lit(s)                                       parser-only, unsupported by codegen
+`c ::= cap(spec, w?)` の `spec` は取得範囲を指定します。
+パーサーは各指定を AST の `CaptureKind` に変換します。
 
-a  ::= XDP_PASS | XDP_DROP | XDP_TX | XDP_REDIRECT | XDP_ABORTED  (host-supplied)
-```
-
-`L̄` などの overline は 0 回以上の繰り返しを表します。`?` は省略可能であることを表します。
-
-capture spec の対応表（concrete syntax → AST `CaptureKind`）は次のとおりです。
-
-| spec 形 | AST kind | 備考 |
-|---|---|---|
-| `all` | `CapAll` | scratch buffer 全体 |
-| `headers` | `CapHeaders` | chain 末尾までの header 累積 |
-| `headers+N` | `CapHeadersPlus` | 上記 + N byte |
-| `label+N` / `proto+N` / `layer-target` | `CapToLayer` (`Extra=N`) | 対象 layer まで + N byte |
-| `absolute(N)` | `CapAbsolute` | chain 構造に依存しない静的 N byte |
-| `fields(f̄)` | `CapFields` | 個別の field 列挙、codegen 非対応 |
+| spec 形 | AST と取得範囲 |
+| --- | --- |
+| `all` | `CapAll`<br>作業用バッファ全体 |
+| `headers` | `CapHeaders`<br>チェーン末尾までのヘッダーの合計長 |
+| `headers+N` | `CapHeadersPlus`<br>ヘッダーの合計長に N バイトを追加 |
+| `label+N` / `proto+N` / `layer-target` | `CapToLayer` (`Extra=N`)<br>対象レイヤーまでの長さに N バイトを追加 |
+| `absolute(N)` | `CapAbsolute`<br>チェーンの構造によらず固定で N バイト |
+| `fields(f̄)` | `CapFields`<br>フィールドを個別に列挙。コード生成は未対応 |
 
 ### 11.3 環境 Γ
 
-型付けと意味論で参照する環境は次のとおりです。
+型検査と評価に使う情報を環境 `Γ` にまとめます。
 
-```
-Γ = ⟨V, Λ, Σ, Caps⟩
+| `Γ = ⟨V, Λ, Σ, Caps⟩` の要素 | 役割 |
+| --- | --- |
+| `V : Vocabulary` | プロトコル名を `ProtocolSpec` に対応付け、フィールド幅や補助ヘッダーの構造を定める |
+| `Λ : Label → LayerInst` | ラベルとレイヤーのインスタンスの対応 |
+| `Σ : Stack → AuxSpec` | 容量など、スタックの宣言内容 |
+| `Caps : Action → Int<32>` | ホストが許可するアクションとその値 |
 
-V    : Vocabulary           — proto 名 → ProtocolSpec (vocab で declare された field 幅・aux header 構造)
-Λ    : Label  → LayerInst   — 解決済 label-to-layer binding
-Σ    : Stack  → AuxSpec     — aux header stack の declared 形 (capacity 等)
-Caps : Action → Int<32>     — host が許容する action keyset
-```
-
-resolver は構文木と Γ を入力として受け取り、抽象構文の subset である IR と型情報を出力します。
+リゾルバーは構文木と `Γ` を受け取り、型情報と中間表現（IR）を返します。
+IR は抽象構文の一部からなります。
 
 ## 12. 型付け規則 (Typing Judgments)
 
-判断の形式は `Γ ⊢ e : τ` であり、環境 Γ のもとで e の型が τ であることを表します。
+`Γ ⊢ e : τ` は、環境 `Γ` のもとで式 `e` が型 `τ` を持つという判断です。
+各規則の前提がすべて成り立つとき、その結論を導けます。
+たとえば、`ipv4.ttl` は 8 ビットのフィールドなので、`T-FieldPrim` から `Γ ⊢ field(ipv4.ttl) : Int<8>` を導けます。
 
-### 12.1 値・式
+<span id="121-値式"></span>
 
-```
-[T-IntLit]                                  [T-FieldPrim]
-v ∈ [−2⁶³, 2⁶⁴)                            f は protocol p の N-bit primary field
-─────────────────                          ─────────────────────────────────────
-Γ ⊢ const(v) : Int<·>                      Γ ⊢ field(f) : Int<N>
+### 12.1 値と式
 
-(untyped — context 文脈で N を決定)
+<div class="inference">
 
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `T-IntLit` | `v ∈ [−2⁶³, 2⁶⁴)` | `Γ ⊢ const(v) : Int<·>` |
+| `T-WideLit` | `n ∈ [0, 2¹²⁸)` | `Γ ⊢ wide(n) : Int<128>` |
+| `T-FieldPrim` | `f` は `p` の主ヘッダーの `N` ビットフィールド | `Γ ⊢ field(f) : Int<N>` |
+| `T-FieldAux` | `f` は補助ヘッダー `h` の `N` ビットフィールド。チェーン内の `p` が `h` を抽出する | `Γ ⊢ field(p.h.f) : Int<N>` |
+| `T-FieldStackStatic` | `f` は `s[i]` の `N` ビットフィールド<br>`i ∈ [0, capacity(s))` | `Γ ⊢ field(p.s[i].f) : Int<N>` |
+| `T-BoolLit` | `b ∈ {true, false}` | `Γ ⊢ bool_lit(b) : Bool` |
+| `T-ActionLit` | `a ∈ Caps` | `Γ ⊢ action_lit(a) : Action` |
 
-[T-WideLit]
-n ∈ [0, 2¹²⁸)
-─────────────────────
-Γ ⊢ wide(n) : Int<128>
+</div>
 
+`Int<·>` の点は、文脈から幅を決めることを表します。
+次のリテラルは種類ごとに型が決まっています。
 
-[T-FieldAux]                                [T-FieldStackStatic]
-f は aux header h の N-bit field           f は stack s の i番目 entry の N-bit field
-h ∈ p の aux extract、p ∈ chain            i ∈ [0, capacity(s))
-────────────────────────────────────       ─────────────────────────────────────
-Γ ⊢ field(p.h.f) : Int<N>                  Γ ⊢ field(p.s[i].f) : Int<N>
+<div class="inference">
 
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `T-IPv4Lit` | `ipv4_lit` | `ipv4_lit : Int<32>` |
+| `T-IPv6Lit` | `ipv6_lit` | `ipv6_lit : Int<128>` |
+| `T-MACLit` | `mac_lit` | `mac_lit : Int<48>` |
+| `T-CIDR4Lit` | `cidr_lit(4, k)` | `cidr_lit(4, k) : CIDR4` |
+| `T-CIDR6Lit` | `cidr_lit(6, k)` | `cidr_lit(6, k) : CIDR6` |
 
-[T-IPv4Lit]   [T-IPv6Lit]   [T-MACLit]    [T-CIDR4Lit]               [T-CIDR6Lit]
-ipv4_lit       ipv6_lit       mac_lit      cidr_lit(4, k)             cidr_lit(6, k)
-─────────────  ─────────────  ──────────   ─────────────────          ─────────────────
-: Int<32>      : Int<128>     : Int<48>    : CIDR4                    : CIDR6
+</div>
 
-
-[T-BoolLit]                       [T-ActionLit]
-b ∈ {true, false}                 a ∈ Caps
-─────────────────                ──────────────
-Γ ⊢ bool_lit(b) : Bool           Γ ⊢ action_lit(a) : Action
-```
-
-network literal と field の比較（§7.5、§12.3 の T-CmpCIDR4 / T-CmpCIDR6）では、§3.4 の T-FieldSlice 適用後の幅を使います。`ipv6.dst[96:128]` は Int<32> なので IPv4 literal と比較できます。`ipv6.dst[64:128]` は Int<64> なので IPv6 literal とは比較できません。
+ネットワークリテラルとフィールドを比べるときは、§3.4 の `T-FieldSlice` で切り出した後の幅を使います（§7.5、§12.3）。
+`ipv6.dst[96:128]` は `Int<32>` なので IPv4 リテラルと比較できます。
+`ipv6.dst[64:128]` は `Int<64>` なので IPv6 リテラルとは比較できません。
 
 ### 12.2 算術
 
-```
-[T-ArithBin]
-Γ ⊢ e₁ : Int<N>     Γ ⊢ e₂ : Int<M>
-op_a ∈ {+, −, *, /, %, &, |, ^, <<, >>}
-op_a = / または % のとき e₂ ≠ const(0)             ; 静的 div-zero reject (§6.1)
-──────────────────────────────────────────────
-Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>           ; 幅は literal narrow 用。値は 64 bit で計算 (§13.9)。bitwise / shift も同じ結果型
-```
+`ipv4.ttl + 1` では、`ttl` の幅から `1` を `Int<8>` として検査し、式の型を `Int<8>` と決めます。
+実行時の計算幅は [§13.9](#139-算術評価) で決まります。
 
-bitwise / shift 演算 (`&`, `|`, `^`, `<<`, `>>`) も、算術と同じ widening 規則に従います。`<<` / `>>` の RHS は概念上スカラーの shift 量であり、型計算上は他の二項演算と同じに扱いますが、§6.1 の末尾にあるとおり、実用上は static literal を推奨します。
+<div class="inference">
 
-literal narrow では、`Γ ⊢ e₁ : Int<·>` のとき、周囲の文脈から N を決定し、fit-check（§7）を通します。N に使うのは、比較相手の field の幅、あるいは算術 binop のもう一方の幅です。
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `T-ArithBin` | `Γ ⊢ e₁ : Int<N>`<br>`Γ ⊢ e₂ : Int<M>`<br>`op_a ∈ {+, −, *, /, %, &, \|, ^, <<, >>}`<br>`op_a ∈ {/, %} ⇒ e₂ ≠ const(0)` | `Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>` |
+
+</div>
+
+ビット演算とシフトにも、算術演算と同じ幅の規則を使います。
+`<<` と `>>` の右辺はシフト量です。
+§6.1 では、シフト量を定数で指定することを勧めています。
+
+`Int<·>` のリテラルは、比較相手のフィールドか二項演算のもう一方のオペランドに幅を合わせ、値が収まるかを検査します（§7）。
 
 ### 12.3 比較
 
-```
-[T-CmpEq-Int]
-Γ ⊢ e₁ : Int<N>     Γ ⊢ e₂ : Int<M>     op_c ∈ {==, !=}
-─────────────────────────────────────────────────────
-Γ ⊢ cmp(e₁, op_c, e₂) : Bool                                   ; widening to Int<max(N,M)>
+<div class="inference">
 
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `T-CmpEq-Int` | `Γ ⊢ e₁ : Int<N>`<br>`Γ ⊢ e₂ : Int<M>`<br>`op_c ∈ {==, !=}` | `Γ ⊢ cmp(e₁, op_c, e₂) : Bool` |
+| `T-CmpOrd-Int` | `Γ ⊢ e₁ : Int<N>`<br>`Γ ⊢ e₂ : Int<M>`<br>`op_c ∈ {<, ≤, >, ≥}` | `Γ ⊢ cmp(e₁, op_c, e₂) : Bool` |
+| `T-CmpCIDR4` | `Γ ⊢ e : Int<32>`<br>`op_c ∈ {==, !=}` | `Γ ⊢ cmp(e, op_c, cidr_lit(4,k)) : Bool` |
+| `T-CmpCIDR6` | `Γ ⊢ e : Int<128>`<br>`op_c ∈ {==, !=}` | `Γ ⊢ cmp(e, op_c, cidr_lit(6,k)) : Bool` |
+| `T-CmpAction` | `Γ ⊢ a : Action` | `Γ ⊢ cmp(action_keyword, ==, a) : Bool` |
 
-[T-CmpOrd-Int]
-Γ ⊢ e₁ : Int<N>     Γ ⊢ e₂ : Int<M>     op_c ∈ {<, ≤, >, ≥}
-─────────────────────────────────────────────────────
-Γ ⊢ cmp(e₁, op_c, e₂) : Bool                                   ; codegen max(N,M) ≤ 128 (bracket と where-arith の両方)
+</div>
 
-
-[T-CmpCIDR4]                                  [T-CmpCIDR6]
-Γ ⊢ e : Int<32>    op_c ∈ {==, !=}            Γ ⊢ e : Int<128>    op_c ∈ {==, !=}
-──────────────────────────────────             ──────────────────────────────────
-Γ ⊢ cmp(e, op_c, cidr_lit(4,k)) : Bool        Γ ⊢ cmp(e, op_c, cidr_lit(6,k)) : Bool
-
-(対称: literal が LHS でも RHS でも同 type、§6.2)
-
-
-[T-CmpAction]
-Γ ⊢ a : Action
-─────────────────────────────────
-Γ ⊢ cmp(action_keyword, ==, a) : Bool
-```
+整数同士の等値比較では両辺を `Int<max(N,M)>` に広げます。
+角括弧と `where` のどちらでも、順序比較のコードを生成できるのは `max(N,M) ≤ 128` のときです。
+CIDR リテラルは左右どちらに書いても同じ型規則を使います（§6.2）。
 
 `CIDR4`、`CIDR6`、`Action`、`Bool` に対する順序付き cmp には規則が存在しないため、型エラーになります。`action` の比較は `action == NAME` の形のみで、§6.2 のとおり、`!=` や左右を入れ替えた形は構文にありません。
 
 ### 12.4 Bool atom と論理結合
 
-```
-[T-Where-Bool-Decay]
-Γ ⊢ e : Int<N>
-─────────────────────────────────                  ; "Bool 文脈" で Int<N> が現れたら != 0 として coerce
-Γ ⊢ atom_arith(e, !=, const(0)) : Bool
+真偽値を求める位置に整数式 `e` があれば、`e != 0` として扱います。
 
+<div class="inference">
 
-[T-Where-BoolLit]                  [T-Where-Exists]
-b ∈ {true, false}                  f_aux は aux ref (`<proto>.<aux>` shape)
-──────────────────                ─────────────────────────────────────
-Γ ⊢ atom_bool_lit(b) : Bool       Γ ⊢ atom_bool_exists(f_aux) : Bool
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `T-Where-Bool-Decay` | `Γ ⊢ e : Int<N>` | `Γ ⊢ atom_arith(e, !=, const(0)) : Bool` |
+| `T-Where-BoolLit` | `b ∈ {true, false}` | `Γ ⊢ atom_bool_lit(b) : Bool` |
+| `T-Where-Exists` | `f_aux` は `<proto>.<aux>` 形式の参照 | `Γ ⊢ atom_bool_exists(f_aux) : Bool` |
+| `T-Where-BoolEq` | `Γ ⊢ w₁ : Bool`<br>`Γ ⊢ w₂ : Bool`<br>`op_eq ∈ {==, !=}` | `Γ ⊢ atom_bool_eq(w₁, op_eq, w₂) : Bool` |
+| `T-And` | `Γ ⊢ w₁ : Bool`<br>`Γ ⊢ w₂ : Bool` | `Γ ⊢ and(w₁, w₂) : Bool` |
+| `T-Or` | `Γ ⊢ w₁ : Bool`<br>`Γ ⊢ w₂ : Bool` | `Γ ⊢ or(w₁, w₂) : Bool` |
+| `T-Not` | `Γ ⊢ w : Bool` | `Γ ⊢ not(w) : Bool` |
+| `T-Quant` | `Γ, x : aux-stack(s) ⊢ w : Bool`<br>`κ ∈ {any, all}`<br>`w` に添字なしの `s` への参照が 1 個だけあり、反復変数 `x` を表す | `Γ ⊢ atom_quant(κ, w) : Bool` |
 
+</div>
 
-[T-Where-Valid]                                     [T-Pred-Valid]
-r が静的に layer p に解決する                       π̄ は layer p の bracket
-skip-region(V(p))                                  skip-region(V(p))
-────────────────────────────                      ──────────────────────
-Γ ⊢ atom_valid(r) : Bool                           Γ ⊢_p valid : Bool
+`skip-region(spec)` は、パーサーがバイト数のカウンターでオプション領域を区切り、`@kunai_option_region[on_fault=fail]` を宣言していないことを表します。
+この条件を満たさないレイヤーで `options.valid` を使うと型エラーになります。
+どちらの形式でも `options` は `p` のオプション領域の名前と一致する必要があります。
 
-skip-region(spec): spec の parser が長さを宣言する option 領域 (byte で数える counter で区切られた walk) を持ち、
-`@kunai_option_region[on_fault=fail]` を宣言していない。満たさない layer に書くと ill-typed。
-`r.options.valid` と `[options.valid]` のどちらでも、`options` は p の option segment の名前と一致しなければならない。
+<div class="inference">
 
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `T-Where-Valid` | `r` は静的にレイヤー `p` に解決する<br>`skip-region(V(p))` | `Γ ⊢ atom_valid(r) : Bool` |
+| `T-Pred-Valid` | `π̄` は `p` の角括弧内の述語列<br>`skip-region(V(p))` | `Γ ⊢_p valid : Bool` |
 
-[T-Where-BoolEq]
-Γ ⊢ w₁ : Bool     Γ ⊢ w₂ : Bool     op_eq ∈ {==, !=}
-─────────────────────────────────────────────────
-Γ ⊢ atom_bool_eq(w₁, op_eq, w₂) : Bool
-
-
-[T-And] [T-Or]                          [T-Not]
-Γ ⊢ w₁ : Bool    Γ ⊢ w₂ : Bool          Γ ⊢ w : Bool
-────────────────────────────────       ─────────────────
-Γ ⊢ and(w₁, w₂) : Bool                 Γ ⊢ not(w) : Bool
-Γ ⊢ or(w₁, w₂) : Bool
-
-
-[T-Quant]
-Γ, x : aux-stack(s) ⊢ w : Bool         w 内で stack s への index-less 参照が exactly 1 個
-κ ∈ {any, all}                         (= iteration variable)
-──────────────────────────────────
-Γ ⊢ atom_quant(κ, w) : Bool
-```
+</div>
 
 ### 12.5 Filter 全体
 
-```
-[T-Layer]
-proto(p, ℓ?, q, π̄):
-  p ∈ V
-  q が許容される文脈 (chain の頭 + parser machine による extract 可能性)
-  ∀ π ∈ π̄. Γ ⊢ π : Predicate-of-p
-─────────────────────────────────────────
-Γ ⊢ proto(p, ℓ?, q, π̄) : LayerOK
+<div class="inference">
 
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `T-Layer` | `p ∈ V`<br>チェーン内の位置とパーサーの抽出能力が `q` を許す<br>`∀ π ∈ π̄. Γ ⊢ π : Predicate-of-p` | `Γ ⊢ proto(p, ℓ?, q, π̄) : LayerOK` |
+| `T-LayerAlt` | `∀ L ∈ L̄. Γ ⊢ L : LayerOK`<br>`∀ L ∈ L̄. L = proto(p, ℓ?, 1, π̄)`<br>チェーンの先頭以外で、各枝に親からの Field dispatch 定数がある。枝のサイズは異なってもよい（D-004） | `Γ ⊢ alt(L̄) : LayerOK` |
+| `T-Filter` | `Γ ⊢ L̄ : LayerOK*`<br>`w` があれば `Γ ⊢ w : Bool`<br>`∀ c ∈ c̄. Γ ⊢ c : CaptureOK` | `Γ ⊢ ⟨L̄, w?, c̄⟩ : FilterOK` |
 
-[T-LayerAlt]
-∀ L ∈ L̄. Γ ⊢ L : LayerOK
-∀ L ∈ L̄. L = proto(p, ℓ?, 1, π̄)  かつ  親から p への Field dispatch const が存在
-alt(L̄) は chain の先頭ではない
-────────────────────────────────────────────────
-Γ ⊢ alt(L̄) : LayerOK
-
-(枝のサイズは異なってよい、D-004)
-
-
-[T-Filter]
-Γ ⊢ L̄ : LayerOK*
-Γ ⊢ w? : Bool     (w が在る場合)
-∀ c ∈ c̄. Γ ⊢ c : CaptureOK
-─────────────────────────────────────────
-Γ ⊢ ⟨L̄, w?, c̄⟩ : FilterOK
-```
+</div>
 
 #### host によって規則が変わる
 
@@ -295,180 +259,177 @@ tc / cgroup-skb / netfilter のように、kernel が外側の VLAN tag を skb 
 tag は `vlan` と `qinq` を指し、tag だけの alternation も含みます。
 この判定は chain の protocol 名だけを見ます。
 
-```
-[T-Layer-OuterTag]                              ; D-008
-H.vlanInMetadata
-L̄ = L_0 · L_1 · … · L_k,   L_0 = proto(eth, ℓ?, 1, π̄)
-∀ j ∈ (0, i).  tag(L_j)
-L_i = proto(p, ℓ?, q, π̄)  または  L_i = alt(L̄')  かつ  proto(p, ℓ?, q, π̄) ∈ L̄'
-p ∈ {vlan, qinq}     lo(q) ≥ 1
-─────────────────────────────────────────────
-Γ ⊬ L_i : LayerOK
-```
+<div class="inference">
 
-`H` は filter を受け取る host の宣言（Γ の `Caps`）です。`tag(L)` は、L が `proto(p, …)` で p ∈ {vlan, qinq} である場合、または L が `alt(L̄')` で L̄' のすべての member がこれに該当する場合を表します。`lo(q)` は quantifier の下限であり、alternation の member は quantifier を持たないため 1 です。この規則に該当する layer には [T-Layer] を適用できません。
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `T-Layer-OuterTag` | `H.vlanInMetadata`<br>`L̄ = L_0 · L_1 · … · L_k`<br>`L_0 = proto(eth, ℓ?, 1, π̄)`<br>`∀ j ∈ (0, i). tag(L_j)`<br>`L_i = proto(p, ℓ?, q, π̄) ∨ (L_i = alt(L̄′) ∧ proto(p, ℓ?, q, π̄) ∈ L̄′)`<br>`p ∈ {vlan, qinq} ∧ lo(q) ≥ 1` | `Γ ⊬ L_i : LayerOK` |
 
-Lean では `Check.lean` の `outerTagPos` と `checkProtoShape` が対応し、Go は `codegen.ErrVlanInMetadata` を返します。トンネルの内側の tag と、root が `eth` でない chain には適用されません。bpf-ninja の tc host に `--tc-vlan-reinsert` を付けると、spec の host は `tc_wire_entry` / `tc_wire_exit` になります。この host では `vlanInMetadata` が偽なので、この規則は適用されません。
+</div>
 
-省略可能な外側の tag はこの規則に該当せず、bracket predicate や where / capture での読み取りを含めて compile できます。filter は kernel が持つ byte 列を参照するため、tag が 1 枚のフレームではこの layer は存在せず、QinQ のフレームでは C-tag を読みます。判断の根拠は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-008 と追記 1〜6 にあります。
+`H` はホストの宣言（環境 `Γ` の `Caps`）です。
+`tag(L)` は、レイヤー `L` が `vlan` か `qinq` の場合と、選択肢の全ての枝がこの条件を満たす場合に成り立ちます。
+`lo(q)` は反復回数の下限です。
+選択肢の各枝には量指定子がないので、下限は 1 です。
+
+この規則に該当するレイヤーには `T-Layer` を適用できません。
+Lean では `Check.lean` の `outerTagPos` と `checkProtoShape` がこの条件を調べ、Go では `codegen.ErrVlanInMetadata` を返します。
+トンネルの内側のタグと、先頭が `eth` でないチェーンは対象外です。
+
+tc で `--tc-vlan-reinsert` を指定すると、仕様上のホストは `tc_wire_entry` または `tc_wire_exit` になります。
+このとき `vlanInMetadata` は偽なので、この規則は適用されません。
+
+省略可能な外側のタグは、角括弧内の条件、`where` 式、キャプチャ句から参照できます。
+フィルタが読むのはカーネルが保持するバイト列です。
+カーネルが外側のタグを取り除くと、タグが 1 枚のフレームではこのレイヤーは存在せず、QinQ のフレームでは C-tag を読みます。
+詳しくは [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-008 と追記 1〜6 を参照してください。
 
 ## 13. 操作的意味論 (Operational Semantics)
 
-big-step (`⇓`) 形式で filter 評価を定義します。1 パケットごとに `accept` / `reject` を判定します。
+フィルタはパケットごとに `accept`（受理）か `reject`（拒否）を返します。
+`⇓` は、式やフィルタを最後まで評価した結果を表します（ビッグステップ意味論）。
+
+<div class="spec-index">
+
+- [13.1 状態と判断](#131-状態と判断)
+- [13.2 フィルタ全体](#132-filter-全体)
+- [13.3 チェーン](#133-layer-chain)
+- [13.4 単一レイヤー](#134-単一-layer-proto-q--1)
+- [13.5 繰り返し](#135-quantifier)
+- [13.6 取得範囲](#136-capture-評価)
+- [13.7 角括弧の条件](#137-bracket-predicate)
+- [13.8 where 式](#138-where-式)
+- [13.9 算術評価](#139-算術評価)
+
+</div>
 
 ### 13.1 状態と判断
 
-```
-σ = ⟨π, α, Λ⟩
-  π : ℕ                                       cursor (バイト offset、初期 0)
-  α : (LayerInst × AuxName) ⇀ AuxView         aux 抽出記録 (extract 済 aux のオフセット + bytes)
-  Λ : Label → LayerInst                       label-to-instance binding (chain 解決中に拡張)
+パケット `P` のバイト列は変化しません。
+各レイヤーを読み終えるたびに、状態 `σ = ⟨π, α, Λ⟩` が更新されます。
+ここで `π` は読み取り位置を表します。§11 の述語とは区別してください。
 
-P : Packet                                    bytes (immutable)
+| 状態 | 意味 |
+| --- | --- |
+| `π : ℕ` | 先頭からのバイト数。初期値は 0 |
+| `α : (LayerInst × AuxName) ⇀ AuxView` | 抽出した補助ヘッダーの位置とバイト列 |
+| `Λ : Label → LayerInst` | 読み取ったレイヤーに付けたラベル |
 
-判断:
-  ⟨L̄, σ⟩ ⇓_P σ' ✓                            chain 全体が成功、終状態 σ'
-  ⟨L̄, σ⟩ ⇓_P ✗                                 chain どこかで失敗
-  ⟨w, σ⟩ ⇓_P b                                where 式は b ∈ Bool に評価
-  ⟨e, σ⟩ ⇓_P n                                arith 式は n ∈ Int に評価
-  ⟨F, P⟩ ⇓ accept(α, Λ, captures) | reject     filter 全体の最終判断
-```
+| 判断 | 読み方 |
+| --- | --- |
+| `⟨L̄, σ⟩ ⇓_P σ' ✓` | チェーン全体が成功し、状態 `σ'` に到達 |
+| `⟨L̄, σ⟩ ⇓_P ✗` | チェーンの途中で失敗 |
+| `⟨w, σ⟩ ⇓_P b` | `where` 式の値は `b ∈ Bool` |
+| `⟨e, σ⟩ ⇓_P n` | 算術式の値は `n ∈ Int` |
+| `⟨F, P⟩ ⇓ accept(α, Λ, captures) \| reject` | フィルタ全体の判定 |
 
 ### 13.2 Filter 全体
 
-```
-[E-Filter-Accept]
-⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓
-w が空、または ⟨w, ⟨π', α', Λ'⟩⟩ ⇓_P true
-captures = eval-captures(c̄, ⟨π', α', Λ'⟩, P)
-─────────────────────────────────────────────
-⟨⟨L̄, w?, c̄⟩, P⟩ ⇓ accept(α', Λ', captures)
+チェーンが成功し、`where` と各キャプチャ句の条件がすべて成立したとき、フィルタはパケットを受理します。
 
+<div class="inference">
 
-[E-Filter-Reject-Chain]                        [E-Filter-Reject-Where]
-⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ✗                          chain は ✓ だが ⟨w, σ⟩ ⇓_P false
-─────────────────                              ────────────────────────────
-⟨F, P⟩ ⇓ reject                                ⟨F, P⟩ ⇓ reject
-```
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `E-Filter-Accept` | `⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓`<br>`w` がないか `⟨w, ⟨π', α', Λ'⟩⟩ ⇓_P true`<br>`captures = eval-captures(c̄, ⟨π', α', Λ'⟩, P)` | `⟨⟨L̄, w?, c̄⟩, P⟩ ⇓ accept(α', Λ', captures)` |
+| `E-Filter-Reject-Chain` | `⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ✗` | `⟨F, P⟩ ⇓ reject` |
+| `E-Filter-Reject-Where` | チェーンは成功し、`⟨w, σ⟩ ⇓_P false` | `⟨F, P⟩ ⇓ reject` |
+
+</div>
 
 ### 13.3 Layer chain
 
-```
-[E-Chain-Empty]
-─────────────────
-⟨ε, σ⟩ ⇓_P σ ✓
+<div class="inference">
 
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `E-Chain-Empty` | なし | `⟨ε, σ⟩ ⇓_P σ ✓` |
+| `E-Chain-Cons` | `⟨L, σ⟩ ⇓_P σ' ✓`<br>`⟨L̄, σ'⟩ ⇓_P σ'' ✓` | `⟨L · L̄, σ⟩ ⇓_P σ'' ✓` |
+| `E-Chain-Fail` | `⟨L, σ⟩ ⇓_P ✗` | `⟨L · L̄, σ⟩ ⇓_P ✗` |
 
-[E-Chain-Cons]
-⟨L, σ⟩ ⇓_P σ' ✓        ⟨L̄, σ'⟩ ⇓_P σ'' ✓
-────────────────────────────────────────────
-⟨L · L̄, σ⟩ ⇓_P σ'' ✓
-
-
-[E-Chain-Fail]
-⟨L, σ⟩ ⇓_P ✗
-─────────────────
-⟨L · L̄, σ⟩ ⇓_P ✗
-```
+</div>
 
 ### 13.4 単一 layer (proto, q = 1)
 
-```
-[E-Layer-Proto-1]
-L = proto(p, ℓ?, 1, π̄)
-π + |p_header| ≤ |P|
-parent_dispatch(p, ⟨π, α, Λ⟩, P) = ok          ; 親 layer の dispatch const から p を導出可
-⟨α', ok⟩ = aux-extract(p, π, P, α)            ; §14 parser machine で aux 抽出
-inst = layer-instance-of(p, π, ok)             ; ok は [E-Pred-Valid] / [E-W-Valid] が読む
-π' = π + total_bytes(p, P, π)                 ; primary header + extracted aux のサイズ合計。ok = false (D-029) なら header の宣言長
-Λ' = Λ ⊕ {ℓ ↦ inst}                           ; label が在れば bind
-∀ ρ ∈ π̄. ⟨ρ, ⟨π', α', Λ'⟩⟩ ⇓_P true           ; bracket predicate がすべて成立
-─────────────────────────────────────────────
-⟨L, ⟨π, α, Λ⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓
+`L = proto(p, ℓ?, 1, π̄)` では、ヘッダーが収まることと親からの分岐を確かめ、§14 のパーサーで補助ヘッダーを抽出します。
+ラベル `ℓ` があればインスタンスに結び付け、更新後の状態で角括弧内の述語を評価します。
 
+<div class="inference">
 
-[E-Layer-Proto-1-Fail-Bounds]                 [E-Layer-Proto-1-Fail-Disp]
-π + |p_header| > |P|                          parent_dispatch(p, σ, P) = mismatch
-─────────────────                             ─────────────────────────────────
-⟨L, σ⟩ ⇓_P ✗                                  ⟨L, σ⟩ ⇓_P ✗
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `E-Layer-Proto-1` | `π + \|p_header\| ≤ \|P\|`<br>`parent_dispatch(p, ⟨π, α, Λ⟩, P) = ok`<br>`⟨α', ok⟩ = aux-extract(p, π, P, α)`<br>`inst = layer-instance-of(p, π, ok)`<br>`π' = π + total_bytes(p, P, π)`<br>`Λ' = Λ ⊕ {ℓ ↦ inst}`<br>`∀ ρ ∈ π̄. ⟨ρ, ⟨π', α', Λ'⟩⟩ ⇓_P true` | `⟨L, ⟨π, α, Λ⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓` |
+| `E-Layer-Proto-1-Fail-Bounds` | `π + \|p_header\| > \|P\|` | `⟨L, σ⟩ ⇓_P ✗` |
+| `E-Layer-Proto-1-Fail-Disp` | `parent_dispatch(p, σ, P) = mismatch` | `⟨L, σ⟩ ⇓_P ✗` |
+| `E-Layer-Proto-1-Fail-Pred` | `∃ ρ ∈ π̄. ⟨ρ, σ'⟩ ⇓_P false` | `⟨L, σ⟩ ⇓_P ✗` |
 
-[E-Layer-Proto-1-Fail-Pred]
-∃ ρ ∈ π̄. ⟨ρ, σ'⟩ ⇓_P false
-─────────────────────────────
-⟨L, σ⟩ ⇓_P ✗
+</div>
 
-[E-Layer-Alt-First]                           ; D-004 / D-010
-L̄ = L_1 · … · L_k
-∃ i. parent_dispatch(p_i, σ, P) = ok  かつ  ∀ j < i. parent_dispatch(p_j, σ, P) = miss
-⟨L_i, σ⟩ ⇓_P r                                ; 採用した枝の結果がそのまま alt の結果 (後続の枝は試さない)
-─────────────────────────────────────────────
-⟨alt(L̄), σ⟩ ⇓_P r
+`total_bytes` は主ヘッダーと抽出した補助ヘッダーの合計長です。
+`ok = false` なら宣言長を使います（D-029）。
+`E-Pred-Valid` と `E-W-Valid` はこの `ok` を参照します。
 
-[E-Layer-Alt-None]
-∀ i. parent_dispatch(p_i, σ, P) = miss
-─────────────────────────────────────────────
-⟨alt(L̄), σ⟩ ⇓_P ✗
-```
+選択肢 `L̄ = L_1 · … · L_k` のうち、最初に分岐条件が一致した枝の結果を採用します。
+その枝が失敗しても次の枝は試しません（D-004、D-010）。
 
-`parent_dispatch(p, σ, P)` は、まず直前の header が p 自身で、その header が p の終端の印 (`<SELF>_CHAIN_END_<FIELD>`、MPLS の s-bit = 1) を持つなら miss です。
-この判定は const の種類より先に行います。
-それ以外の場合は D-017 に従い次の規則で判定します。
+<div class="inference">
 
-- 親 layer の dispatch const が Field なら、親の該当 field の値で判定します。
-- 親 layer の dispatch const が NO_CHECK なら、常に ok です。
-- const がなく p が self-validating (parser block が `default: reject` を持つ) なら、ipv4 の `version == 4` のように p のヘッダ自身の検査で判定します。
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `E-Layer-Alt-First` | `∃ i. parent_dispatch(p_i, σ, P) = ok`<br>`∀ j < i. parent_dispatch(p_j, σ, P) = miss`<br>`⟨L_i, σ⟩ ⇓_P r` | `⟨alt(L̄), σ⟩ ⇓_P r` |
+| `E-Layer-Alt-None` | `∀ i. parent_dispatch(p_i, σ, P) = miss` | `⟨alt(L̄), σ⟩ ⇓_P ✗` |
 
-親 const があるうえでヘッダ自身の検査に失敗した場合は、miss ではなく [E-Layer-Proto-1-Fail-Pred] です。
-NO_CHECK の下に `?` / `*` / `{0,m}` を置くと、不在を検出できないため型エラーになります。
+</div>
+
+`parent_dispatch(p, σ, P)` は、直前のヘッダーも `p` で、そこに終端の印があれば `miss` を返します。
+この印は `<SELF>_CHAIN_END_<FIELD>` で定義します。
+MPLS なら `s-bit = 1` です。
+
+終端に達していないときは、親の分岐定数に応じて判定します（D-017）。
+
+- `Field` なら、親の該当フィールドを調べます。
+- `NO_CHECK` なら、常に `ok` です。
+- 分岐定数がなく、`p` のパーサーに `default: reject` があるときは、`p` 自身のヘッダーを調べます。IPv4 の `version == 4` が一例です。
+
+親に分岐定数があり、ヘッダー自身の検査に失敗した場合は `E-Layer-Proto-1-Fail-Pred` を適用します。
+`NO_CHECK` ではレイヤーの不在を検出できないため、その直下の `?`、`*`、`{0,m}` は型エラーになります。
 
 ### 13.5 Quantifier
 
-quantifier `q` に対して、`L(q)` の reduction を q-iteration が成功したかどうかで定義します。`L(1)` は §13.4 のとおりです。それ以外は反復 + 上下限の制約で定義します。
+量指定子 `q` は、§13.4 の `L(1)` を何回繰り返せるかを決めます。
+たとえば `?` は 0 回か 1 回、`{n,m}` は `n` 回以上 `m` 回以下です。
 
-```
-[E-Quant-Optional]                            ; q = ?
-proto(p, ?, π̄) は最大 1 回:
-  case A:  ⟨L(1), σ⟩ ⇓_P σ' ✓  かつ  ended(p, σ')   ⇒  ⟨L(?), σ⟩ ⇓_P σ' ✓
-  case B:  parent_dispatch(p, σ, P) = miss          ⇒  ⟨L(?), σ⟩ ⇓_P σ ✓        ; skip
-  case C:  ⟨L(1), σ⟩ ⇓_P σ' ✓  かつ  ¬ended(p, σ')  ⇒  ⟨L(?), σ⟩ ⇓_P ✗        ; D-024
+`E-Quant-Optional` では、レイヤーの有無と終端の印から `L(?)` の結果を決めます。
 
+| 場合 | 条件と結果 |
+| --- | --- |
+| `A` | `⟨L(1), σ⟩ ⇓_P σ' ✓ ∧ ended(p, σ')`<br>`⇒ ⟨L(?), σ⟩ ⇓_P σ' ✓` |
+| `B` | `parent_dispatch(p, σ, P) = miss`<br>`⇒ ⟨L(?), σ⟩ ⇓_P σ ✓` |
+| `C` | `⟨L(1), σ⟩ ⇓_P σ' ✓ ∧ ¬ended(p, σ')`<br>`⇒ ⟨L(?), σ⟩ ⇓_P ✗` (D-024) |
 
-[E-Quant-Range-Step {n,m}]                    ; q = {n,m},  n ≤ m
-σ_0 = σ
-∀ i ∈ [0, k).  ⟨L(1), σ_i⟩ ⇓_P σ_{i+1} ✓
-i = k で parent_dispatch(p, σ_k, P) = miss、または k = m で停止
-n ≤ k ≤ m
-k = m ≥ 1 なら ended(p, σ_m)
-─────────────────────────────────────────────
-⟨L({n,m}), σ⟩ ⇓_P σ_k ✓
+`L({n,m})` では `n ≤ m` とし、初期状態を `σ_0 = σ` とします。
+`k` は `L(1)` の読み取りに成功した回数です。
 
+<div class="inference">
 
-[E-Quant-Range-Fail {n,m}]
-上記の k < n
-─────────────────
-⟨L({n,m}), σ⟩ ⇓_P ✗
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `E-Quant-Range-Step` | `∀ i ∈ [0, k). ⟨L(1), σ_i⟩ ⇓_P σ_{i+1} ✓`<br>`parent_dispatch(p, σ_k, P) = miss ∨ k = m`<br>`n ≤ k ≤ m`<br>`k = m ≥ 1 ⇒ ended(p, σ_m)` | `⟨L({n,m}), σ⟩ ⇓_P σ_k ✓` |
+| `E-Quant-Range-Fail` | 停止時に `k < n` | `⟨L({n,m}), σ⟩ ⇓_P ✗` |
+| `E-Quant-Range-Fail-Overrun` | `k = m ≥ 1` で Range-Step の最後の前提だけが成立しない<br>`¬ended(p, σ_m)` (D-024) | `⟨L({n,m}), σ⟩ ⇓_P ✗` |
+| `E-Quant-Range-Fail-Extract` | `∃ i < m. ∀ j < i. ⟨L(1), σ_j⟩ ⇓_P σ_{j+1} ✓`<br>`parent_dispatch(p, σ_i, P) = ok`<br>`⟨L(1), σ_i⟩ ⇓_P ✗` | `⟨L({n,m}), σ⟩ ⇓_P ✗` |
 
+</div>
 
-[E-Quant-Range-Fail-Overrun {n,m}]            ; D-024
-Range-Step の最後の前提以外が k = m ≥ 1 で成り立つ
-¬ended(p, σ_m)
-─────────────────
-⟨L({n,m}), σ⟩ ⇓_P ✗
+| 規則 | 上限を補った形 |
+| --- | --- |
+| `E-Quant-Plus` | `L(+) ≡ L({1, m_chain})` |
+| `E-Quant-Star` | `L(*) ≡ L({0, m_chain})` |
+| `E-Quant-Open` | `L({n,}) ≡ L({n, m_chain})` |
 
+#### 反復が止まる条件
 
-[E-Quant-Range-Fail-Extract {n,m}]
-∃ i < m.  ∀ j < i. ⟨L(1), σ_j⟩ ⇓_P σ_{j+1} ✓
-parent_dispatch(p, σ_i, P) = ok   かつ   ⟨L(1), σ_i⟩ ⇓_P ✗      ; bounds 越え、または predicate 失敗
-─────────────────────────────────────────────
-⟨L({n,m}), σ⟩ ⇓_P ✗
-
-
-[E-Quant-Plus]    ≡  L({1, m_chain})            ; m_chain は vocab の <SELF>_MAX_DEPTH
-[E-Quant-Star]    ≡  L({0, m_chain})
-[E-Quant-Open]    ≡  L({n, m_chain})            ; q = {n,}
-```
-
-ここで `m_chain` は protocol の vocab が宣言する `<SELF>_MAX_DEPTH` です。`mpls` では 8 です。Lean の `Eval/Layer.lean` の `evalProtoLayer` は `spec.maxDepth` を使い、32 (`chainCap`) を超える値を illTyped にします。Go も同じ 32 (`bpfLoopChainCap`) を上限にします。
+ここで `m_chain` はプロトコルの語彙で宣言する `<SELF>_MAX_DEPTH` です。`mpls` では 8 です。Lean の `Eval/Layer.lean` の `evalProtoLayer` は `spec.maxDepth` を使い、32 (`chainCap`) を超える値を illTyped にします。Go も同じ 32 (`bpfLoopChainCap`) を上限にします。
 
 `ended(p, σ)` は、p が MPLS の s-bit のようなスタックの終端を示す印を持つ protocol のとき、σ で最後に取り出した p の header にその印があることを表します。
 終端の印は vocab の `MPLS_CHAIN_END_S` のような `<SELF>_CHAIN_END_<FIELD>` const で宣言します。
@@ -482,7 +443,7 @@ dispatch の miss で止まった場合は検査しません。
 
 反復が正常に止まるのは parent_dispatch の miss か上限への到達だけです。dispatch が一致したうえで L(1) が失敗した場合 (bounds 越え、bracket predicate の不成立) は、`?` の case B のような skip にはなりません。layer 全体が ✗ になります。根拠は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-001 と D-005 です。したがって `L?` ≡ `L{0,1}` です。`spec/lean/Kunai/Laws.lean` の `opt_eq_range` がこれを示しています。
 
-実装対応としては、固定長 layer の `+` / `*` / `{n,m>4}` は `pkg/kunai/codegen/bpfloop.go` で `bpf_loop` + bpf2bpf callback として出力します。
+固定長レイヤー の `+` / `*` / `{n,m>4}` は `pkg/kunai/codegen/bpfloop.go` で `bpf_loop` + bpf2bpf callback として出力します。
 `{n,m≤4}` は `chain.go` で静的にアンロールします。
 どちらの経路も上限に達したところで終端の印を確かめます。
 parser machine を持つ可変長 layer (ipv4、ipv6) は、どの quantifier でも `genStaticMachineChain` で instance ごとに parser machine を展開します。
@@ -490,64 +451,74 @@ open bound は `iterate` の fuel と同じ値である `<PROTO>_MAX_DEPTH` 個�
 
 ### 13.6 Capture 評価
 
-`eval-captures` は層解決後の chain 状態 ⟨π', α', Λ'⟩ から、各 capture clause を clause ごとのバイト範囲に解決します。
+`eval-captures` はチェーンを読み終えた時点の状態 `⟨π', α', Λ'⟩` を使って、各キャプチャ句のバイト範囲を決めます。
 
-```
-captures : list of (offset_start, offset_end, view)
-  view ⊆ P[offset_start..offset_end]
+各句の `gate` がすべて真なら、`eval-captures(c̄, σ, P) = [eval-cap(c, σ, P) | c ∈ c̄]` です。
+1 つでも偽なら `⟨F, P⟩ ⇓ reject` です。
+句ごとの `where` とフィルタ全体の `where` は論理積で結びます（D-021）。
 
-eval-captures(c̄, σ, P) = [eval-cap(c, σ, P) | c ∈ c̄]          ; ∀ c ∈ c̄. gate(c, σ) = true のときのみ
-                                                                 ; いずれかの gate が false なら ⟨F, P⟩ ⇓ reject
+| 条件 | 評価 |
+| --- | --- |
+| `gate(cap(spec, ε), σ)` | `true` |
+| `gate(cap(spec, w), σ)` | `⟨w, σ⟩ ⇓_P true` |
 
-gate(cap(spec, ε),  σ)         = true
-gate(cap(spec, w),  σ)         = ⟨w, σ⟩ ⇓_P true             ; per-capture where 句。filter 全体の where と AND 合成 (D-021)
+各句の結果は `(offset_start, offset_end, view)` で、`view ⊆ P[offset_start..offset_end]` です。
+表では `view` の値を `…` で省略しています。
 
-eval-cap(cap(all, _), σ, P)             = (0, |P|, P)
-eval-cap(cap(headers, _), σ, P)         = (0, min(hdrs(L̄), |P|), …)          ; hdrs は chain の形から決まる定数 (D-039)
-eval-cap(cap(headers+N, _), σ, P)       = (0, min(hdrs(L̄) + N, |P|), …)
-eval-cap(cap(label+N, _), σ, P)         = (off(Λ[label]), min(off(...) + |label_layer| + N, |P|), …)
-                                                                 ; Λ[label] が無い (layer が skip された) ときはこの句を省く (D-020)。
-                                                                 ; 実装の capture 長は compile 時の上限 (全 instance がある場合) で、無いときは余分に capture する
+| `spec` | `eval-cap(cap(spec, _), σ, P)` |
+| --- | --- |
+| `all` | `(0, \|P\|, P)` |
+| `headers` | `(0, min(hdrs(L̄), \|P\|), …)` |
+| `headers+N` | `(0, min(hdrs(L̄) + N, \|P\|), …)` |
+| `label+N` | `(off(Λ[label]), min(off(Λ[label]) + \|label_layer\| + N, \|P\|), …)` |
+| `proto+N` | `(off(layer_of(proto)), …)` |
+| `absolute(N)` | `(0, min(N, \|P\|), …)` |
+| `layer-target` | 対象のレイヤーが占めるバイト範囲 |
 
-hdrs(L̄)                 = Σ_{L ∈ L̄} hdrs(L)
-hdrs(proto(p, _, q, _)) = fixed(p) × inst(q)                     ; fixed(p) = p の固定ヘッダ長 (option / 拡張ヘッダは含まない)
-hdrs(alt(L̄))            = max_{L ∈ L̄} hdrs(L)
-inst(1) = inst(?) = 1,  inst({n,m}) = m,  inst(+) = inst(*) = inst({n,}) = m_chain(p)   ; §13.5 の m_chain (32 を超えると illTyped)
-eval-cap(cap(proto+N, _), σ, P)         = (off(layer_of(proto)), …)
-eval-cap(cap(absolute(N), _), σ, P)     = (0, min(N, |P|), …)
-eval-cap(cap(layer-target,_), σ, P)     = layer-instance のバイト範囲
-```
+対象レイヤーを読み飛ばして `Λ[label]` が存在しない場合、この句を省きます（D-020）。
+実装では、全インスタンスが存在するときの上限をコンパイル時に求めるため、実際に取得する範囲が広くなることがあります。
 
-実装対応としては、`pkg/kunai/codegen/capture.go` が `eval-captures` を BPF instruction に展開し、perf event に view を載せます。
+`hdrs` はチェーンの形で決まる定数です（D-039）。
+`fixed(p)` はオプションや拡張ヘッダーを除いた固定長、`m_chain(p)` は §13.5 の上限です。
+
+| 式 | 値 |
+| --- | --- |
+| `hdrs(L̄)` | `Σ_{L ∈ L̄} hdrs(L)` |
+| `hdrs(proto(p, _, q, _))` | `fixed(p) × inst(q)` |
+| `hdrs(alt(L̄))` | `max_{L ∈ L̄} hdrs(L)` |
+| `inst(1), inst(?)` | `1` |
+| `inst({n,m})` | `m` |
+| `inst(+), inst(*), inst({n,})` | `m_chain(p)` |
+
+`pkg/kunai/codegen/capture.go` は `eval-captures` を BPF 命令に変換し、取得したバイト列を perf イベントに載せます。
 
 ### 13.7 Bracket predicate
 
-```
-[E-Pred-Cmp]
-⟨field(f), σ⟩ ⇓_P n_f
-v_n = lift(v) : Int<N>                       ; v が int_lit / ipv4_lit / ... の場合の数値化
-op_c(n_f, v_n) = b
-─────────────────────────────────────────────
-⟨cmp(f, op_c, v), σ⟩ ⇓_P b
-```
+`lift(v)` は整数や IP アドレスなどのリテラルを数値に変換します。
+`in` の各要素 `a` は整数、IPv4、IPv6、MAC、CIDR のリテラルか、両端を含む範囲です。
+`op_=` は `E-Pred-Cmp` の `==` と同じ比較で、CIDR ではプレフィックスの一致を調べます。
 
-```
-[E-Pred-In]                                            [E-Pred-InSet]
-⟨field(f), σ⟩ ⇓_P n_f                                  ⟨field(f), σ⟩ ⇓_P n_f
-b = ∃ a ∈ ā. (a = v ∧ op_=(n_f, v) )                   S = sets_H(name)                 ; host が宣言した set、無ければ ill-typed
-        ∨ (a = lo..hi ∧ lo ≤ n_f ≤ hi)                 width(S) = 8·ldx(f)              ; key 幅は f の bit 範囲を覆う最小の load 窓 1/2/4/8 byte で、3 byte や 6 byte の field も 4 / 8 byte。slice は header 上の bit 範囲で数え、`traffic_class[0:4]` は 1 byte、`[0:6]` は 2 byte。Int<128> の field 全体は `[0:128]` を含めて 16 (D-036)
-        ; v は int / ipv4 / ipv6 / mac / cidr の literal。op_= は [E-Pred-Cmp] の `==` と同じで、cidr は prefix の一致
-─────────────────────────────────                      b = (n_f ∈ members(S))           ; lookup は host が filter の後に行い verdict に AND
-⟨in(f, ā), σ⟩ ⇓_P b                                    ─────────────────────────────────
-                                                       ⟨in(f, @name), σ⟩ ⇓_P b
-```
+<div class="inference">
 
-```
-[E-Pred-Valid]
-inst = この layer の instance (σ' 内)
-─────────────────────────────
-⟨valid, σ'⟩ ⇓_P ok(inst)                     ; ok は §14.4 の aux-extract が返す flag
-```
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `E-Pred-Cmp` | `⟨field(f), σ⟩ ⇓_P n_f`<br>`v_n = lift(v) : Int<N>`<br>`op_c(n_f, v_n) = b` | `⟨cmp(f, op_c, v), σ⟩ ⇓_P b` |
+| `E-Pred-In` | `⟨field(f), σ⟩ ⇓_P n_f`<br>`b = ∃ a ∈ ā. ((a = v ∧ op_=(n_f, v)) ∨ (a = lo..hi ∧ lo ≤ n_f ≤ hi))` | `⟨in(f, ā), σ⟩ ⇓_P b` |
+| `E-Pred-InSet` | `⟨field(f), σ⟩ ⇓_P n_f`<br>`S = sets_H(name)`<br>`width(S) = 8·ldx(f)`<br>`b = (n_f ∈ members(S))` | `⟨in(f, @name), σ⟩ ⇓_P b` |
+| `E-Pred-Valid` | `inst` は `σ'` にあるこのレイヤーのインスタンス。`ok` は §14.4 の戻り値 | `⟨valid, σ'⟩ ⇓_P ok(inst)` |
+
+</div>
+
+#### 名前付き集合のキー幅
+
+ホストが宣言した集合を `sets_H(name)` で参照します。
+未宣言の名前は型エラーです。
+ホストはフィルタの評価後に集合を検索し、その結果と判定の論理積を取ります。
+
+`ldx(f)` は、ヘッダー内で `f` のビット範囲を覆う最小の読み出し幅です（1、2、4、8 バイト）。
+3 バイトのフィールドは 4 バイト、6 バイトなら 8 バイトを使います。
+`traffic_class[0:4]` は 1 バイト、`traffic_class[0:6]` は 2 バイトです。
+`Int<128>` 全体を指す参照は `[0:128]` も含めて 16 バイトになります（D-036）。
 
 `in @name` の layer は必ず抽出される位置になければなりません。
 量化された layer (`?` `*` `+` `{n,m}`) と alternation の member では、key が書かれない経路があるため、D-036 のとおり ill-typed です。
@@ -571,187 +542,159 @@ index なしの iterator 形と動的 index は bracket では ill-typed なの�
 
 ### 13.8 Where 式
 
-```
-[E-W-And]                                     [E-W-Or]
-⟨w₁, σ⟩ ⇓_P b₁    ⟨w₂, σ⟩ ⇓_P b₂              ⟨w₁, σ⟩ ⇓_P b₁    ⟨w₂, σ⟩ ⇓_P b₂
-b = b₁ ∧ b₂                                   b = b₁ ∨ b₂
-─────────────────────────                     ─────────────────────────
-⟨and(w₁, w₂), σ⟩ ⇓_P b                       ⟨or(w₁, w₂), σ⟩ ⇓_P b
+<div class="inference">
 
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `E-W-And` | `⟨w₁, σ⟩ ⇓_P b₁`<br>`⟨w₂, σ⟩ ⇓_P b₂`<br>`b = b₁ ∧ b₂` | `⟨and(w₁, w₂), σ⟩ ⇓_P b` |
+| `E-W-Or` | `⟨w₁, σ⟩ ⇓_P b₁`<br>`⟨w₂, σ⟩ ⇓_P b₂`<br>`b = b₁ ∨ b₂` | `⟨or(w₁, w₂), σ⟩ ⇓_P b` |
+| `E-W-Not` | `⟨w, σ⟩ ⇓_P b` | `⟨not(w), σ⟩ ⇓_P ¬b` |
+| `E-W-BoolLit` | なし | `⟨atom_bool_lit(b), σ⟩ ⇓_P b` |
+| `E-W-BoolEq-iff` | `⟨w₁, σ⟩ ⇓_P b₁`<br>`⟨w₂, σ⟩ ⇓_P b₂` | `⟨atom_bool_eq(w₁, ==, w₂), σ⟩ ⇓_P (b₁ ↔ b₂)` |
+| `E-W-BoolEq-xor` | `⟨w₁, σ⟩ ⇓_P b₁`<br>`⟨w₂, σ⟩ ⇓_P b₂` | `⟨atom_bool_eq(w₁, !=, w₂), σ⟩ ⇓_P (b₁ ⊕ b₂)` |
 
-[E-W-Not]                                     [E-W-Arith]
-⟨w, σ⟩ ⇓_P b                                  ⟨e₁, σ⟩ ⇓_P n₁    ⟨e₂, σ⟩ ⇓_P n₂
-─────────────────                             op_c(n₁, n₂) = b
-⟨not(w), σ⟩ ⇓_P ¬b                            ────────────────────────────────
-                                              ⟨atom_arith(e₁, op_c, e₂), σ⟩ ⇓_P b
+</div>
 
+#### 比較とレイヤーの有無
 
-[E-W-LitCmp]                                  [E-W-Action]
-⟨field(f), σ⟩ ⇓_P n                          a_actual = host-action-of(σ)        ; fexit のみ
-v_n = lift(v_net)                            op_c(a_actual, a) = b
-op_c(n, v_n) = b                             ────────────────────────────────
-─────────────────────────                    ⟨atom_action(action == a), σ⟩ ⇓_P b
-⟨atom_lit_cmp(f, op_c, v_net), σ⟩ ⇓_P b
+<div class="inference">
 
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `E-W-Arith` | `⟨e₁, σ⟩ ⇓_P n₁`<br>`⟨e₂, σ⟩ ⇓_P n₂`<br>`op_c(n₁, n₂) = b` | `⟨atom_arith(e₁, op_c, e₂), σ⟩ ⇓_P b` |
+| `E-W-LitCmp` | `⟨field(f), σ⟩ ⇓_P n`<br>`v_n = lift(v_net)`<br>`op_c(n, v_n) = b` | `⟨atom_lit_cmp(f, op_c, v_net), σ⟩ ⇓_P b` |
+| `E-W-Action` | fexit のみ<br>`a_actual = host-action-of(σ)`<br>`op_c(a_actual, a) = b` | `⟨atom_action(action == a), σ⟩ ⇓_P b` |
+| `E-W-Exists` | `(LayerInst × AuxName) ∈ dom(α)` | `⟨atom_bool_exists(f_aux), σ⟩ ⇓_P true` |
+| `E-W-Exists` | `(LayerInst × AuxName) ∉ dom(α)` | `⟨atom_bool_exists(f_aux), σ⟩ ⇓_P false` |
+| `E-W-Valid` | `r` が `σ` 内の `inst` を指す | `⟨atom_valid(r), σ⟩ ⇓_P ok(inst)` |
+| `E-W-Valid-Absent` | `?` で読み飛ばした場合など、`σ` に `r` の参照先がない | `⟨atom_valid(r), σ⟩ ⇓_P false` |
 
-[E-W-BoolLit]                                 [E-W-Exists]
-                                              (LayerInst × AuxName) ∈ dom(α)
-─────────────────────────────                 ─────────────────────────
-⟨atom_bool_lit(b), σ⟩ ⇓_P b                   ⟨atom_bool_exists(f_aux), σ⟩ ⇓_P true
+</div>
 
-                                              (LayerInst × AuxName) ∉ dom(α)
-                                              ─────────────────────────
-                                              ⟨atom_bool_exists(f_aux), σ⟩ ⇓_P false
+#### スタックに対する any と all
 
+<div class="inference">
 
-[E-W-Valid]                                   [E-W-Valid-Absent]
-r が σ の instance inst に解決する            r が σ のどの instance にも解決しない   ; skip された `?` など
-─────────────────────────────                 ─────────────────────────────
-⟨atom_valid(r), σ⟩ ⇓_P ok(inst)               ⟨atom_valid(r), σ⟩ ⇓_P false
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `E-W-Any` | `∃ i ∈ [0, count(stack(σ))). ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true` | `⟨any(w), σ⟩ ⇓_P true` |
+| `E-W-All` | `∀ i ∈ [0, count(stack(σ))). ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true` | `⟨all(w), σ⟩ ⇓_P true` |
 
+</div>
 
-[E-W-BoolEq-iff]                              [E-W-BoolEq-xor]
-⟨w₁, σ⟩ ⇓_P b₁    ⟨w₂, σ⟩ ⇓_P b₂              ⟨w₁, σ⟩ ⇓_P b₁    ⟨w₂, σ⟩ ⇓_P b₂
-─────────────────────────────                 ─────────────────────────────
-⟨atom_bool_eq(w₁, ==, w₂), σ⟩ ⇓_P (b₁ ↔ b₂)   ⟨atom_bool_eq(w₁, !=, w₂), σ⟩ ⇓_P (b₁ ⊕ b₂)
-
-
-[E-W-Any]                                     [E-W-All]
-∃ i ∈ [0, count(stack(σ))).                  ∀ i ∈ [0, count(stack(σ))).
-  ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true                ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true
-─────────────────────────────                ─────────────────────────────
-⟨any(w), σ⟩ ⇓_P true                         ⟨all(w), σ⟩ ⇓_P true
-
-(空 stack のとき: any ⇓ false, all ⇓ true。stack を持つ layer 自体が σ に無いとき (skip された `?` / `*`): any ⇓ false, all ⇓ false — D-003 / D-007)
-```
+スタックが空なら `any` は偽、`all` は真です。
+一方、`?` や `*` でスタックを持つレイヤー自体を読み飛ばした場合は、どちらも偽です（D-003、D-007）。
 
 ### 13.9 算術評価
 
-```
-[E-A-Const]                          [E-A-Field]
-                                     load(f, σ, P) = n                   ; aux 抽出済を含む field load
-                                                                         ; f の layer が σ に無い (? / * で skip) とき、
-                                                                         ; f を含む atom は false (D-003)
-─────────────────────                ───────────────────────
-⟨const(n), σ⟩ ⇓_P n                  ⟨field(f), σ⟩ ⇓_P n
+`load` は抽出済みの補助ヘッダーも読み取ります。
+`?` や `*` で `f` のレイヤーを読み飛ばした場合、`f` を含む条件は偽になります（D-003）。
 
+<div class="inference">
 
-[E-A-Wide]
-─────────────────────
-⟨wide(n), σ⟩ ⇓_P n
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `E-A-Const` | なし | `⟨const(n), σ⟩ ⇓_P n` |
+| `E-A-Wide` | なし | `⟨wide(n), σ⟩ ⇓_P n` |
+| `E-A-Field` | `load(f, σ, P) = n` | `⟨field(f), σ⟩ ⇓_P n` |
+| `E-A-BinOp` | `⟨e₁, σ⟩ ⇓_P n₁`<br>`⟨e₂, σ⟩ ⇓_P n₂`<br>`w = max(width(e₁), width(e₂))`<br>次の表で `r` を求める | `⟨binop(op_a, e₁, e₂), σ⟩ ⇓_P r` |
 
+</div>
 
-[E-A-BinOp]
-⟨e₁, σ⟩ ⇓_P n₁    ⟨e₂, σ⟩ ⇓_P n₂
-w = max(width(e₁), width(e₂)) ≤ 64:
-op_a ∈ {+, −, *, &, |, ^}: r = (n₁ op_a n₂) mod 2^64                      ; Int<64> で計算 (D-015)
-op_a = /:  r = n₂ ≠ 0 ? ⌊n₁ / n₂⌋ : 0                                    ; 動的 0 → 0 (BPF 既定)
-op_a = %:  r = n₂ ≠ 0 ? n₁ mod n₂ : n₁                                   ; 動的 0 → 被除数 (BPF 既定、D-022)
-op_a ∈ {<<, >>}: shift 量は n₂ mod 64                                    ; BPF の masked shift (D-014)
-w > 64:
-op_a ∈ {+, −}: r = (n₁ op_a n₂) mod 2^w                                  ; Int<128> は 2 word で計算 (D-035)
-op_a ∉ {+, −}: ill-typed                                                 ; §9、bit slice か CIDR literal で書く
-──────────────────────────────────────────────
-⟨binop(op_a, e₁, e₂), σ⟩ ⇓_P r
-```
+| `w ≤ 64` の演算子 | 計算結果 `r` |
+| --- | --- |
+| `+, −, *, &, \|, ^` | `(n₁ op_a n₂) mod 2^64` (D-015) |
+| `/` | `⌊n₁ / n₂⌋`。実行時に `n₂ = 0` なら `0` |
+| `%` | `n₁ mod n₂`。実行時に `n₂ = 0` なら `n₁`（D-022） |
+| `<<, >>` | `n₁` を `n₂ mod 64` ビット移動（D-014） |
 
-64 bit までの算術は operand の宣言幅にかかわらず Int<64> で行い、`max(width(e₁), width(e₂))` は literal narrow (§7.3 の fit check) にだけ使います。`ipv4.ttl + 1` は ttl = 255 のとき 256 であり、0 には巻き戻りません。64 bit を超える field (ipv6 の src / dst) を含む算術は `+` と `-` だけが定義され、D-035 のとおり 2^128 で巻き戻ります。比較は幅に関係なく値同士の比較です。
+`w > 64` では `+` と `−` の結果は `(n₁ op_a n₂) mod 2^w` です。
+`Int<128>` は 2 ワードで計算します（D-035）。
+他の演算子は型エラーになるため、ビットスライスや CIDR リテラルを使います（§9）。
+
+`w ≤ 64` のとき、`w` はリテラルの値域検査（§7.3）に使い、演算には `Int<64>` を使います。
+そのため、`ipv4.ttl` が 255 のとき `ipv4.ttl + 1` は 256 になります。
+IPv6 の `src` や `dst` では `2^128` で折り返します。
+比較は幅にかかわらず値同士を比べます。
 
 ## 14. p4lite parser machine の意味論
 
-aux header の extract semantics を定義します。`pkg/kunai/protocols/*.p4` の `parser` block を small-step machine として解釈します。
+補助ヘッダーを抽出する過程を、パーサーの状態遷移として定義します。
+`pkg/kunai/protocols/*.p4` の `parser` ブロックが、各状態の処理と遷移先を定めます。
 
 ### 14.1 状態
 
-```
-ψ = ⟨s, π, α⟩
-  s : StateName        現在の parser state (`start`、ユーザー定義状態、`accept`、`reject`)
-  π : ℕ                cursor (proto layer 内の相対 offset)
-  α : AuxView record   抽出済 aux の蓄積
-```
+| `ψ = ⟨s, π, α⟩` の要素 | 意味 |
+| --- | --- |
+| `s : StateName` | 現在の状態。`start`、ユーザー定義の状態、`accept`、`reject` のいずれか |
+| `π : ℕ` | 現在のレイヤーの先頭からのバイト数 |
+| `α : AuxView record` | 抽出した補助ヘッダーの記録 |
 
-`accept` / `reject` は terminal です。
+`accept` と `reject` に到達すると、パーサーは停止します。
 
 ### 14.2 step 規則
 
-```
-[P-Extract]
-state s の statement: extract(h)
-π + |h| ≤ |proto bytes|
-view = ⟨π, P[π..π+|h|]⟩
-α' = α ⊕ {h ↦ view}
-π' = π + |h|
-─────────────────────────────────────
-⟨s_extract, π, α⟩ → ⟨s_next, π', α'⟩
+`→` はパーサーの 1 回の処理を表します。
+`extract` はヘッダーの位置とバイト列を `α` に記録し、その長さだけ `π` を進めます。
+スタックへの追加位置 `k` は、追加前の要素数です。
 
+<div class="inference">
 
-[P-Extract-Stack]
-state s の statement: extract(stack.next)
-|stack| < capacity(stack)
-view = ⟨π, P[π..π+|h|]⟩
-α' = α ⊕ {stack[k] ↦ view}        ; k = current count
-π' = π + |h|
-─────────────────────────────────────
-⟨s, π, α⟩ → ⟨s_loop_or_next, π', α'⟩
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `P-Extract` | `extract(h)`<br>`π + \|h\| ≤ \|proto bytes\|`<br>`view = ⟨π, P[π..π+\|h\|]⟩`<br>`α' = α ⊕ {h ↦ view}`<br>`π' = π + \|h\|` | `⟨s_extract, π, α⟩ → ⟨s_next, π', α'⟩` |
+| `P-Extract-Stack` | `extract(stack.next)`<br>`\|stack\| < capacity(stack)`<br>`view = ⟨π, P[π..π+\|h\|]⟩`<br>`α' = α ⊕ {stack[k] ↦ view}`<br>`π' = π + \|h\|` | `⟨s, π, α⟩ → ⟨s_loop_or_next, π', α'⟩` |
+| `P-Extract-Stack-Full` | `\|stack\| = capacity(stack)` | `⟨s, π, α⟩ → ⟨reject⟩` |
 
-[P-Extract-Stack-Full]
-|stack| = capacity(stack)
-─────────────────────────
-⟨s, π, α⟩ → ⟨reject⟩
+</div>
 
+宣言されたオプション領域内でスタックが満杯になったときの例外は §14.5 にあります。
+状態 `s` の `transition` は次の状態だけを変更します。
 
-[P-Trans-Direct]
-state s の transition: transition s'
-─────────────────────
-⟨s, π, α⟩ → ⟨s', π, α⟩
+<div class="inference">
 
+| 規則 | 前提 | 結論 |
+| --- | --- | --- |
+| `P-Trans-Direct` | `transition s'` | `⟨s, π, α⟩ → ⟨s', π, α⟩` |
+| `P-Trans-Select` | `transition select(k) { v_i: s_i; default: s_d }`<br>`k_value = eval-key(k, α)`<br>`∃ i. v_i = k_value` | `⟨s, π, α⟩ → ⟨s_i, π, α⟩` |
+| `P-Trans-Accept` | `accept` | `⟨s, π, α⟩ → ⟨accept, π, α⟩` |
+| `P-Trans-Reject` | `reject` | `⟨s, π, α⟩ → ⟨reject⟩` |
 
-[P-Trans-Select]
-state s の transition: transition select(k) { v_i: s_i; default: s_d }
-k_value = eval-key(k, α)                ; §14.3
-∃ i. v_i = k_value
-─────────────────────────
-⟨s, π, α⟩ → ⟨s_i, π, α⟩
+</div>
 
-(マッチしないとき: ⟨s_d, π, α⟩;  default 句が不在で全 v_i miss なら → ⟨reject⟩)
-
-
-[P-Trans-Accept]                       [P-Trans-Reject]
-state s の transition: accept           state s の transition: reject
-─────────────────────                   ─────────────────────
-⟨s, π, α⟩ → ⟨accept, π, α⟩              ⟨s, π, α⟩ → ⟨reject⟩
-```
+一致する `v_i` がなければ `⟨s_d, π, α⟩` に進みます。
+`default` もなければ `⟨reject⟩` になります。
 
 ### 14.3 select-key 評価
 
-`transition select(k) { ... }` のキー `k` は p4lite の制限された式で、次の最大 2 種です。
+`transition select(k)` のキーには、直前に抽出したヘッダーのフィールドをそのまま使うか、マスクをかけて使います。
 
-```
-k ::= field_name                      ; 直前に extract した primary header の field
-    | field_name & const              ; bit-mask 適用 (例: gtp.flags & 0xE0)
+`α[current_header] = ⟨_, bytes⟩` とします。
+`interpret_field` はネットワークバイト順の符号なし整数を読み取ります。
+`gtp.flags & 0xE0` のようにマスクを指定した場合はビットごとの論理積を取ります。
 
-eval-key(k, α) =
-  case field_name:
-    α[current_header] = ⟨_, bytes⟩
-    return interpret_field(bytes, field_name)        ; ネットワークバイトオーダで unsigned int
-  case field_name & const:
-    return eval-key(field_name, α) AND const         ; ビット単位 AND
-```
+| `k` | `eval-key(k, α)` |
+| --- | --- |
+| `field_name` | `interpret_field(bytes, field_name)` |
+| `field_name & const` | `eval-key(field_name, α) AND const` |
 
-`current_header` は extract block 内で直前に `extract()` した header に bound されています。p4lite parser は extract と transition の順序を強制するため、select-key は常に直前に抽出された header の field を指します。
+p4lite では `extract` と `transition` の順序が決まっているため、`current_header` は直前の `extract()` で読み取ったヘッダーを指します。
 
-実装対応としては、`pkg/kunai/vocab/p4lite/parser.go` が select expression を AST に格納し、`pkg/kunai/codegen/parser_select.go` がこれを `R3 = mem[π + field_offset]` + 必要なら `R3 &= const` に展開します。
+`pkg/kunai/vocab/p4lite/parser.go` は選択式を AST に保存します。
+`pkg/kunai/codegen/parser_select.go` は `R3 = mem[π + field_offset]` を出力し、マスクがあれば `R3 &= const` を続けます。
 
 ### 14.4 layer 全体で aux を抽出する
 
-`[E-Layer-Proto-1]` における `aux-extract(p, π, P, α)` は `start → accept` (または `reject`) までの transitive closure として次のように定義されます。
+`E-Layer-Proto-1` の `aux-extract(p, π, P, α)` は、パーサーが `accept` か `reject` に到達したときに結果を返します。
 
-```
-aux-extract(p, π, P, α) = ⟨α', true⟩   if ⟨start, 0, α⟩ →* ⟨accept, π_final, α'⟩       (proto bytes 内 relative)
-                        = ⟨α, false⟩   if →* ⟨reject⟩ が option 領域の loop に入った後で、
-                                          skip-region(V(p))                              ; D-029
-                        = ⊥            if →* ⟨reject⟩ (それ以外)
-```
+`⟨start, 0, α⟩` から遷移を繰り返します（`→*`）。
+カーソルはレイヤーの先頭を 0 とします。
+
+| 停止条件 | `aux-extract(p, π, P, α)` |
+| --- | --- |
+| `→* ⟨accept, π_final, α'⟩` | `⟨α', true⟩` |
+| 領域に入った後で `→* ⟨reject⟩` となり、`skip-region(V(p))` が成立する（D-029） | `⟨α, false⟩` |
+| それ以外の `→* ⟨reject⟩` | `⊥` |
 
 2 番目の場合、その layer は途中まで抽出した option も含めて option を 1 つも持たないものとして扱われます。
 次の layer は宣言長、すなわち header の長さ field から決まる領域の終わりから始まります。
@@ -762,9 +705,13 @@ flag (`ok(inst)`) は instance に記録され、`[E-Pred-Valid]` / `[E-W-Valid]
 `?` の layer でも skip にはなりません。
 option 領域を持たない layer、`on_fault=fail` を宣言した layer (bundled vocab では srv6)、領域に入る前の reject は 3 番目の場合です。
 
-### 14.5 §14 が省略している構文とその意味を補う
+<span id="145-14-が省略している構文とその意味を補う"></span>
 
-bundled の `.p4` は §14.2 の規則に無い構文を使います。`spec/lean/Kunai/Eval/Machine.lean` は、DECISIONS D-025〜D-032 のとおり次のように解釈します。
+### 14.5 同梱プロトコルで使う追加の構文
+
+同梱の `.p4` ファイルには、§14.2 で扱っていない構文もあります。
+この表は `spec/lean/Kunai/Eval/Machine.lean` による解釈を示します（D-025〜D-032）。
+`⊥` は処理の失敗を表し、失敗した位置によって §14.4 の結果が決まります。
 
 | 構文 | 意味 |
 |---|---|
@@ -784,24 +731,30 @@ where 側では、D-027 / D-031 のとおり、抽出されなかった option �
 
 #### 壊れた option 領域を扱う
 
-壊れた option 領域の扱いは D-029 で決めています。kind 不明、長さ 0、領域の末尾をまたぐ option などで walk が失敗しても、packet は reject されません。その layer は option を持たないものとして扱われ、option を読む atom は抽出されなかった option と同じく false になります。たとえば `not (tcp.options.MSS.value == 1460)` は true です。途中までに見つかった option も含めて、すべてないものとして扱われます。verdict はその atom が読むものだけで決まり、filter の他の場所で option を参照しているかどうかには依存しません。
+IPv4、TCP、Geneve では、宣言された領域の中でオプションの解析に失敗すると、そのレイヤーのオプションをすべて破棄します（D-029）。
+種類が不明な場合、長さが 0 の場合、領域の末尾をまたぐ場合が該当します。
+失敗する前に読み取ったオプションも残りません。
 
-Go 実装では、option を参照しない filter で walk 自体を省き、宣言長だけ進みます。
-option を参照する filter では、walk が失敗したとき option の slot を不在に戻して宣言長だけ進みます。
-`on_fault=fail` の layer は、filter がその領域を読まなくても walk を実行し、壊れていれば reject します。
+このとき、オプションを参照する個々の条件は偽になります。
+たとえば `not (tcp.options.MSS.value == 1460)` は、内側の比較が偽なので真になります。
+フィルタ内の別の箇所でオプションを参照しても、この結果は変わりません。
 
-どの layer がこの扱いになるかは、protocol の P4 定義で決まります。
-header が長さを宣言する領域、つまり counter で区切られた walk を持ち、parser に `@kunai_option_region[on_fault=fail]` がない layer です。
-bundled vocab では ipv4 / tcp / geneve が該当します。
-srv6 は `fail` を宣言しているので、segment list が壊れていれば reject します。
+Go 実装では、オプションを参照しないフィルタは解析を省いて宣言長だけ進みます。
+参照するフィルタは、解析に失敗するとオプションの格納先を未抽出の状態に戻し、同じく宣言長だけ進みます。
+
+この動作は、ヘッダーが長さを宣言し、カウンターで区切った領域を持つレイヤーに適用します。
+P4 定義に `@kunai_option_region[on_fault=fail]` があると、参照の有無にかかわらず領域を解析し、失敗すればパケットを拒否します。
+同梱の srv6 はこの設定を使うので、セグメントリストが壊れていれば拒否します。
 
 #### options.valid で検査する
 
-壊れた領域そのものは Bool 型の `<layer>.options.valid` で読めます。
-これはこの扱いになる layer だけに書け、それ以外では型エラーになります。
-layer がなければ false です。
-`where not tcp.options.valid` で壊れた packet だけを、`where tcp.options.valid and …` で壊れた packet を除いて選べます。
-この atom を書くと、その layer は option を参照しなくても walk を実行します。
+オプション領域を正常に解析できたかは、`<layer>.options.valid`（Bool 型）で調べます。
+§12.4 の条件を満たさないレイヤーに指定すると型エラーになります。
+レイヤー自体が存在しない場合も値は偽です。
+
+たとえば TCP が必須のチェーンでは、`where not tcp.options.valid` でオプションの解析に失敗したパケットを選べます。
+正常に解析できたパケットに条件を追加するには `where tcp.options.valid and …` と書きます。
+この指定があれば、個別のオプションを参照しなくてもパーサーが領域を検査します。
 
 bracket predicate としても `tcp[options.valid]` と書けます。
 他の predicate と同じく、layer が dispatch された後に false なら reject し、`?` の layer でも D-001 のとおり skip にはなりません。
@@ -815,36 +768,36 @@ vector は `tcp-opts-valid-with-two-options` と `tcp-opts-valid-with-two-option
 
 ### 15.1 各実装ステージ ↔ 形式仕様
 
-| 実装ステージ | パッケージ | 対応する formal section |
-|---|---|---|
-| 具象構文 → AST | `pkg/kunai/parser/`、`pkg/kunai/lexer/` | §11 抽象構文 |
-| AST → IR + 型検査 | `pkg/kunai/resolve/` | §12 型付け規則 |
-| IR → eBPF instructions | `pkg/kunai/codegen/` | §13、§14 操作的意味論 |
-| vocab parser block 解釈 | `pkg/kunai/vocab/p4lite/` | §14 parser machine |
+| 実装ステージ | パッケージと対応する節 |
+| --- | --- |
+| 具象構文 → AST | `pkg/kunai/parser/`、`pkg/kunai/lexer/`<br>§11 抽象構文 |
+| AST → IR + 型検査 | `pkg/kunai/resolve/`<br>§12 型付け規則 |
+| IR → eBPF instructions | `pkg/kunai/codegen/`<br>§13、§14 操作的意味論 |
+| vocab parser block 解釈 | `pkg/kunai/vocab/p4lite/`<br>§14 parser machine |
 
 ### 15.2 Soundness conjecture (codegen の正当性)
 
-Compile が成功した filter F は任意の packet P に対して spec の意味論と同じ判断を返す、という主張を次のように定式化します。
+任意の `F, P` について `Γ ⊢ F : FilterOK` かつ `kunai.Compile(F) = (insns, _, nil)` とします。
+このとき、次の表の各行で実行結果と仕様上の判断が同値になると予想します。
 
-```
-∀ F, P.  Γ ⊢ F : FilterOK   ∧   kunai.Compile(F) = (insns, _, nil)
-       ⇒ run(insns, P) ↓ accept(α, Λ, captures)  iff  ⟨F, P⟩ ⇓ accept(α, Λ, captures)
-       ⇒ run(insns, P) ↓ reject                  iff  ⟨F, P⟩ ⇓ reject
-```
+| 実行結果 | 仕様上の判断 |
+| --- | --- |
+| `run(insns, P) ↓ accept(α, Λ, captures)` | `⟨F, P⟩ ⇓ accept(α, Λ, captures)` |
+| `run(insns, P) ↓ reject` | `⟨F, P⟩ ⇓ reject` |
 
 ここで `run(insns, P)` は kernel BPF verifier に通った `insns` を XDP として実行した結果です。
 
-このうち実装が保証する範囲は次のとおりです。
+この予想には、次の 3 つの検証課題があります。
+すべてを補題として証明したわけではありません。
 
-1. Type soundness (resolver) は、`Γ ⊢ F : FilterOK` ⇒ resolver は IR を生成してエラーを返さない、という保証です。実装としては `resolve/typing.go` で fit-check / div-zero を含むすべての §12 rule を網羅的に検査します。不足ケースは型エラーとして reject されるべきで、見逃しがあれば spec バグまたは実装バグです。
-2. Codegen soundness (BPF instructions) は、well-typed IR ⇒ 等価な命令列、という保証で、実装は `codegen/` 配下のテーブル駆動 emit です。§9 のとおり、型は OK でも codegen が命令を生成しない形 (65〜127 bit の slice を使う算術など) は `ErrNotImplemented` になります。Int<128> の乗算、除算、剰余は型エラーです。Soundness は emit に成功した命令列について成立します。
-3. Verifier 通過性は、emit された命令列が kernel BPF verifier に通る、という性質です。形式的保証はありませんが、`internal/program/load_dsl_test.go` を `.github/workflows/bpf_load_test.yaml` の kernel matrix で実行する回帰 test で経験的に検証しています。
-
-lemma-style の完全な証明はありません。本書の主目的は証明の基礎を spec として固定することです。
+1. 型検査では、`Γ ⊢ F : FilterOK` ならリゾルバーがエラーを返さずに IR を生成することを確かめます。`resolve/typing.go` は、値域検査や定数のゼロ除算を含む §12 の規則を検査します。
+2. コード生成では、`codegen/` が表に従って生成した命令列と IR の意味が一致することを確かめます。§9 の 65〜127 ビットのスライスを使う算術など、型検査を通っても未実装の式には `ErrNotImplemented` を返します。`Int<128>` の乗算、除算、剰余は型エラーです。
+3. 生成した命令列をカーネルの BPF verifier が受理するかは、`.github/workflows/bpf_load_test.yaml` が複数のカーネルで `internal/program/load_dsl_test.go` を実行して検査します。これは回帰テストによる検証です。
 
 ### 15.3 Proof sketch (各 sub-claim の方針)
 
-§11 と §13 は、§15.4 のとおり、Lean 4 で実行可能な全域関数として `spec/lean/` に書き直してあります。Codegen soundness と verifier 通過性には機械証明がなく、以下は人間レベルの概略です。
+§11 の構文と §13 の評価規則は `spec/lean/` に Lean 4 の全域関数として実装しています。
+命令列が仕様どおりに動作することと、verifier が命令列を受理することについては、まだ機械証明がありません。
 
 #### Type soundness (resolver、構造帰納)
 
@@ -860,25 +813,22 @@ resolver は AST をルートから再帰的に走査します。§12 の各ル�
 | T-And / T-Or / T-Not | `resolve/where.go::resolveWhere` の `WAnd / WOr / WNot` 分岐 |
 | T-Quant | `resolve/where.go::findQuantTarget` |
 
-帰納仮説は、各部分式が well-typed なら resolver は対応する IR ノードを返し、エラーを出さない、というものです。
+構造帰納法では、型の正しい各部分式に対してリゾルバーが対応する IR ノードを返すと仮定します。
+親の式については、§12 の各規則の前提が成立するとき、対応する関数が IR を返すか、どの条件でエラーを返すかを調べます。
 
-帰納ステップは、各ルールで前提の typing が成立する ⇒ resolver の関数は前提の構造を想定し ⇒ IR を返すか既知のエラーパスに入る、という流れです。
-
-§12 のルールはすべて resolver 側 (`resolve/typing.go`、`resolve/typing_errors.go`) で検査します。resolver が検査しないのは、parser が先に reject するため IR に現れない経路だけです。
+パーサーが先に拒否した式は IR に現れません。
+それ以外の式は `resolve/typing.go` と `resolve/typing_errors.go` で検査します。
 
 #### Codegen soundness (operational simulation)
 
-codegen は IR ノードを `asm.Instructions` に展開します。サブクレームは次のとおりです。
+コード生成器は IR ノード `n` を `asm.Instructions` に変換します。
+各ノードについて、§13 の規則で評価した結果と `gen(n, ...)` が生成した命令列を実行した結果が一致することを示すのが目標です。
+この対応を次の補題で表します。
 
-> 各 IR ノード `n` について、§13 で定義された `⇓` の reduction が `gen(n, ...)` の出力する命令列を実行した場合の結果と一致します。
+> `∀ n, σ. ⟨n, σ⟩ ⇓_P b`
+> `⟹ ∃ σ_bpf'. bpf-step*(insns(n), σ_bpf(σ)) = σ_bpf'(σ, b)`
 
-これは operational simulation lemma と呼ぶ形で、次のように表せます。
-
-```
-∀ n, σ.  ⟨n, σ⟩ ⇓_P b   ⟹   ∃ σ_bpf'.  bpf-step*(insns(n), σ_bpf(σ)) = σ_bpf'(σ, b)
-```
-
-ここで `σ_bpf` はパケット σ を BPF レジスタ + スタック状態にエンコードする操作です。詳細は `pkg/kunai/codegen/codegen.go` のパッケージドキュメントに書かれた ABI 契約 (R0=data, R1=data_end, KunaiStackTop など) を参照してください。
+ここで `σ_bpf` は状態 `σ` を BPF のレジスタとスタックの状態に変換する操作です。詳細は `pkg/kunai/codegen/codegen.go` のパッケージドキュメントに書かれた ABI 契約 (R0=data, R1=data_end, KunaiStackTop など) を参照してください。
 
 代表的なサブ lemma は次のとおりです。
 
@@ -914,3 +864,5 @@ BPF verifier の通過性はカーネルに委ねられますが、kunai は次�
 型が OK で Compile も成功するのに、カーネルの verifier が拒否しうる形と、codegen の対処は次のとおりです。
 
 - トップレベルの where が定数 false に評価されるフィルタ (`where false` など) では、Gen はレイヤチェーンを省き、常に拒否する最小プログラム (R2=0 → filter_result) を返します。判定は `codegen.go::isConstantFalseCondition` にあります。この省略が無いと、`where false` が accept テールを飛び越え、チェーンの境界チェックが残した状態が使われないまま残ります。verifier の liveness 検査はそのプログラムを reject します。
+
+</div>
