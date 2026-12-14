@@ -13,6 +13,7 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/capture"
 	"github.com/takehaya/bpf-ninja/internal/hook"
 	"github.com/takehaya/bpf-ninja/internal/testutil"
+	"golang.org/x/sys/unix"
 )
 
 const sockmapPayload = "GET /health HTTP/1.1\r\n\r\n"
@@ -195,9 +196,27 @@ func TestBpfSkSKBCapture(t *testing.T) {
 	dropProg := coll.Programs["skskb_verdict_drop"]
 	payload := []byte(sockmapPayload)
 
-	// Attach stream_parser + stream_verdict (SK_PASS) to passMap.
+	// Attach stream_verdict (SK_PASS) to passMap. Attach stream_parser too when
+	// the kernel is built with CONFIG_BPF_STREAM_PARSER; kernels without it
+	// return EINVAL and exercise skskb_parser_len via BPF_PROG_TEST_RUN below.
 	passMap := newSockMap(t)
-	attachSockMapProg(t, passMap, parserProg, ebpf.AttachSkSKBStreamParser)
+	hasStreamParser := false
+	if err := link.RawAttachProgram(link.RawAttachProgramOptions{
+		Target:  passMap.FD(),
+		Program: parserProg,
+		Attach:  ebpf.AttachSkSKBStreamParser,
+	}); err == nil {
+		hasStreamParser = true
+		t.Cleanup(func() {
+			_ = link.RawDetachProgram(link.RawDetachProgramOptions{
+				Target:  passMap.FD(),
+				Program: parserProg,
+				Attach:  ebpf.AttachSkSKBStreamParser,
+			})
+		})
+	} else if !errors.Is(err, unix.EINVAL) {
+		t.Fatalf("RawAttachProgram(SkSKBStreamParser): %v", err)
+	}
 	attachSockMapProg(t, passMap, passProg, ebpf.AttachSkSKBStreamVerdict)
 	cliPass, srvPass := newLoopbackTCPPair(t)
 	putTCPConnInSockMap(t, passMap, 0, srvPass)
@@ -294,7 +313,13 @@ func TestBpfSkSKBCapture(t *testing.T) {
 		}
 		defer func() { _ = probe.Close() }()
 
-		sendPass(t)
+		if hasStreamParser {
+			sendPass(t)
+		} else {
+			if _, err := parserProg.Run(&ebpf.RunOptions{Data: payload, Repeat: 1}); err != nil {
+				t.Fatalf("BPF_PROG_TEST_RUN(skskb_parser_len): %v", err)
+			}
+		}
 		if err := probe.Quiesce(); err != nil {
 			t.Fatal(err)
 		}
