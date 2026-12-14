@@ -46,9 +46,9 @@ func TestFindNetnsPrograms(t *testing.T) {
 	if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
 		t.Fatalf("unshare(CLONE_NEWNET): %v", err)
 	}
-	t.Cleanup(func() {
+	defer func() {
 		_ = unix.Setns(int(origNS.Fd()), unix.CLONE_NEWNET)
-	})
+	}()
 
 	const threadNSPath = "/proc/thread-self/ns/net"
 
