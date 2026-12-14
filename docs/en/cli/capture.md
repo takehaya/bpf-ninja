@@ -79,7 +79,7 @@ Flags that take several values, such as `-p`, `--prog-name` and `--func`, do not
 | `sk-skb` | `SkSKB` | `--sockmap`, `-p` | `LINKTYPE_USER0` (147) | `where ...` (payload only) |
 | `sk-msg` | `SkMsg` | `--sockmap`, `-p` | `LINKTYPE_USER0` (147) | `where ...` (payload only) |
 
-For runnable minimal examples of all 11 hook kinds, see [examples/hooks/README.md](../../../examples/hooks/README.md).
+For runnable minimal examples of all 11 hook kinds, see [hook capture examples](../../../examples/hooks/README.md).
 
 Each hook kind has its own caveats.
 
@@ -87,7 +87,7 @@ Each hook kind has its own caveats.
 - In tc, the kernel moves the outer VLAN tag into skb metadata before it runs the program. For how to write filters on the tag, and for `--tc-vlan-reinsert`, see [VLAN tags in tc](../dsl-usage.md#vlan-tags-in-tc).
 - At L3-start targets (`cgroup-skb`, `netfilter`, `lwt`, `flow-dissector`, `sk-reuseport`, `sock-ops`), the packet starts at the network header (L3) and has no Ethernet header. Start the filter expression with `ipv4/...` or `ipv6/...`. An expression that starts with `eth/...` prints a warning and reads the wrong offsets. The pcap-ng link type is `LINKTYPE_RAW` (101), and Wireshark and tcpdump tell IPv4 from IPv6 by the leading version field.
 - A netfilter target needs Linux 6.4 or later. For netfilter exit verdicts, filter with `where action == NF_DROP` or `where action == NF_ACCEPT`.
-- For hooks whose entry programs return byte lengths or callback-specific non-zero integers (`socket-filter`, `sock-ops`, and `sk-skb` stream parsers), `bpf-ninja` normalizes non-zero return values to `1` (`SKF_PASS`, `SOCK_OPS_NONZERO`, `SK_PASS`) in both `where action == ...` filters and pcap-ng verdict interfaces (`CollapseNonZeroAction`), so exit captures emit at most two verdict interfaces. When `--func` targets a subfunction, raw return values are preserved without collapsing.
+- Entry programs for `socket-filter`, `sock-ops`, and `sk-skb` stream parsers return byte lengths or callback-specific non-zero integers. `bpf-ninja` collapses non-zero returns to `1` (`SKF_PASS`, `SOCK_OPS_NONZERO`, `SK_PASS`) in `where action == ...` filters and pcap-ng verdict interfaces (`CollapseNonZeroAction`). Exit captures therefore emit at most two verdict interfaces. When `--func` targets a subfunction, raw return values are preserved without collapsing.
 - `sk-skb` and `sk-msg` operate on L7 stream payload bytes with no L2/L3 header. Pcap-ng uses `LINKTYPE_USER0` (`DLT_USER0`, 147), DSL filters omit packet-layer chains (e.g. `where action == SK_PASS`), and `--cbpf` is rejected.
 
 ```bash

@@ -127,11 +127,23 @@ codegen は `EmitFetch(asm.R3)` を呼び、続けて `JNE.Imm32` で `Action[NA
 
 ### 3.1 hook の対象範囲と注意点
 
-- **対象外のパケットなしプログラム型**: `SK_LOOKUP`、`CGROUP_SOCK`、`CGROUP_SOCK_ADDR`、`CGROUP_SOCKOPT` はソケットやタプルのメタデータのみを扱いパケットバッファを持たないため、パケットキャプチャ hook には登録していません。
-- **`socket-filter` のフレーミング**: `skb->data` が L2 から始まる `AF_PACKET`/`SOCK_RAW` ソケットを前提に既定で `LINKTYPE_ETHERNET` (1) を使います。`AF_PACKET`/`SOCK_DGRAM` や `AF_INET` ソケットでは `skb->data` が L3/L4 から始まるため、Ethernet ヘッダは含まれません。
-- **`sock-ops` のパケット有無**: パケットを伴う受信/確立後のコールバック (`PARSE_HDR_OPT_CB` など) は有効な `skb` と `network_header` を持ち、L3 (`skb->head + skb->network_header`) からキャプチャされます。パケットを持たないコールバック (`STATE_CB`、`RTT_CB` など) および IP ヘッダ構築前の送信コールバック (`HDR_OPT_LEN_CB`、`WRITE_HDR_OPT_CB`) は prologue (`PrologueCanExit`) で安全にスキップされます。
-- **`sk-msg` の pull 前後**: 対象プログラムが `bpf_msg_pull_data` を呼ぶ前は `msg->data == msg->data_end` (`caplen == 0`、`orig_len == msg->sg.size`) になります。`fentry` は長さ 0 のレコードをそのまま出力し、`bpf_msg_pull_data` 後の `fexit` で pull 済みのペイロード全体を取得します。
-- **戻り値の正規化 (`CollapseNonZeroAction`)**: `socket-filter`、`sock-ops`、`sk-skb` では entry の非 0 戻り値を `1` (`SKF_PASS`、`SOCK_OPS_NONZERO`、`SK_PASS`) にまとめて pcap-ng インターフェースを最大 2 つに抑えます。`--func` でサブ関数を対象にした場合は正規化を無効化し、生の戻り値を保持します。
+`SK_LOOKUP`、`CGROUP_SOCK`、`CGROUP_SOCK_ADDR`、`CGROUP_SOCKOPT` はパケットバッファを持たず、ソケットやタプルのメタデータのみを扱います。
+そのため、パケットキャプチャ hook には登録していません。
+
+`socket-filter` は、`skb->data` が L2 から始まる `AF_PACKET`/`SOCK_RAW` ソケットを前提に既定で `LINKTYPE_ETHERNET` (1) を使います。
+`AF_PACKET`/`SOCK_DGRAM` や `AF_INET` ソケットでは `skb->data` が L3/L4 から始まるため、Ethernet ヘッダは含まれません。
+
+`sock-ops` では、パケットを伴う受信・確立後のコールバック (`PARSE_HDR_OPT_CB` など) が有効な `skb` と `network_header` を持ち、L3 (`skb->head + skb->network_header`) からキャプチャされます。
+パケットを持たないコールバック (`STATE_CB`、`RTT_CB` など) や IP ヘッダ構築前の送信コールバック (`HDR_OPT_LEN_CB`、`WRITE_HDR_OPT_CB`) は prologue (`PrologueCanExit`) でスキップされます。
+
+`sk-msg` では、対象プログラムが `bpf_msg_pull_data` を呼ぶ前は `msg->data == msg->data_end` (`caplen == 0`、`orig_len == msg->sg.size`) になります。
+`fentry` は長さ 0 のレコードをそのまま出力し、`bpf_msg_pull_data` 後の `fexit` で pull 済みのペイロード全体を取得します。
+
+`socket-filter`、`sock-ops`、`sk-skb` では `CollapseNonZeroAction` により entry の非 0 戻り値を `1` (`SKF_PASS`、`SOCK_OPS_NONZERO`、`SK_PASS`) にまとめます。
+これにより pcap-ng インターフェースを最大 2 つに抑えます。
+`--func` でサブ関数を対象にした場合は正規化を無効化し、生の戻り値を保持します。
+
+### 3.2 Capabilities と ActionFetcher の扱い
 
 fentry では観測した action がまだ無いので、`EntryCapabilities` は `Lang` を空にします。
 `host/xdp` は `EntryCapabilities` を持たず、bpf-ninja の `internal/hook` は XDP の fentry にゼロ値の `Capabilities` を使います。

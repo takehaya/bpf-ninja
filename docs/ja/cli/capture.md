@@ -45,7 +45,8 @@ exit では `XDP_PASS`、`TC_ACT_OK`、`SK_PASS` などの判定も見えます�
 hook ごとの判定の名前は [action atom](../dsl-usage.md#action-atom) に載っています。
 
 `--mode xdp` には BTF は不要です。
-hook の種類は target のプログラム型から自動で判定され、11 種類の hook (15 の `ebpf.ProgramType`: `xdp`、`tc`、`cgroup-skb`、`netfilter`、`lwt`、`flow-dissector`、`sk-reuseport`、`socket-filter`、`sock-ops`、`sk-skb`、`sk-msg`) に対応します。
+hook の種類は target のプログラム型から自動で判定されます。
+11 種類の hook (15 の `ebpf.ProgramType`) に対応しており、一覧は [対応する hook の種類と link type](#対応する-hook-の種類と-link-type) にあります。
 `--mode tc-entry` と `--mode tc-exit` は非推奨の別名です。
 指定すると警告を表示し、それぞれ `entry`、`exit` として動作します。
 
@@ -80,16 +81,27 @@ hook の種類は target のプログラム型から自動で判定され、11 �
 | `sk-skb` | `SkSKB` | `--sockmap`、`-p` | `LINKTYPE_USER0` (147) | `where ...` (ペイロードのみ) |
 | `sk-msg` | `SkMsg` | `--sockmap`、`-p` | `LINKTYPE_USER0` (147) | `where ...` (ペイロードのみ) |
 
-全 11 種類の hook について実行可能な最小例と検証手順を [examples/hooks/README.md](../../../examples/hooks/README.md) にまとめています。
+全 11 種類の hook について実行可能な最小例と検証手順を [hook キャプチャのサンプル集](../../../examples/hooks/README.md) にまとめています。
 
-hook の種類ごとの注意点は次のとおりです。
+tc、netfilter、lwt、sk-reuseport、socket-filter の target は `-p ID` で指定します (ID は `bpftool prog show` などで確認します)。
+tc では、カーネルが外側の VLAN tag を skb metadata に移してからプログラムを実行します。
+tag を条件にするフィルタの書き方と `--tc-vlan-reinsert` は [tc で VLAN tag を扱う](../dsl-usage.md#tc-で-vlan-tag-を扱う) を参照してください。
 
-- tc、netfilter、lwt、sk-reuseport、socket-filter の target は `-p ID` で指定します (ID は `bpftool prog show` などで確認します)。
-- tc では、カーネルが外側の VLAN tag を skb metadata に移してからプログラムを実行します。tag を条件にするフィルタの書き方と `--tc-vlan-reinsert` は [tc で VLAN tag を扱う](../dsl-usage.md#tc-で-vlan-tag-を扱う) を参照してください。
-- L3 開始の target (`cgroup-skb`、`netfilter`、`lwt`、`flow-dissector`、`sk-reuseport`、`sock-ops`) では、パケットは network header (L3) から始まり、Ethernet ヘッダを含みません。フィルタ式は `ipv4/...` または `ipv6/...` で始めます。`eth/...` で始めると警告が出て、誤った位置を読みます。pcap-ng の link type は `LINKTYPE_RAW` (101) になり、Wireshark と tcpdump は先頭の version から IPv4 か IPv6 かを判定します。
-- netfilter の target は Linux 6.4 以降で使えます。exit 判定は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞り込めます。
-- バイト長やコールバック固有の非 0 整数を返す hook (`socket-filter`、`sock-ops`、`sk-skb` の stream parser) では、`bpf-ninja` が `where action == ...` と pcap-ng インターフェースの両方で非 0 の戻り値を `1` (`SKF_PASS`、`SOCK_OPS_NONZERO`、`SK_PASS`) に正規化します (`CollapseNonZeroAction`)。`--func` でサブ関数を対象にした場合は生の戻り値をそのまま保持します。
-- `sk-skb` と `sk-msg` は L2/L3 ヘッダを持たない L7 ストリームのペイロードを扱います。pcap-ng の link type は `LINKTYPE_USER0` (`DLT_USER0`, 147) となり、DSL ではパケット層のチェインを省略します (例: `where action == SK_PASS`)。`--cbpf` は拒否されます。
+L3 開始の target (`cgroup-skb`、`netfilter`、`lwt`、`flow-dissector`、`sk-reuseport`、`sock-ops`) は network header (L3) から始まり、Ethernet ヘッダを含みません。
+フィルタ式は `ipv4/...` または `ipv6/...` で始めます。
+`eth/...` で始めると警告が出て、誤った位置を読みます。
+pcap-ng の link type は `LINKTYPE_RAW` (101) になり、Wireshark と tcpdump は先頭の version から IPv4 か IPv6 かを判定します。
+
+netfilter の target は Linux 6.4 以降で使えます。
+exit 判定は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞り込めます。
+
+`socket-filter`、`sock-ops`、`sk-skb` の stream parser はバイト長やコールバック固有の非 0 整数を返します。
+これらでは `where action == ...` と pcap-ng インターフェースの両方で、非 0 の戻り値を `1` (`SKF_PASS`、`SOCK_OPS_NONZERO`、`SK_PASS`) に正規化します (`CollapseNonZeroAction`)。
+`--func` でサブ関数を対象にした場合は生の戻り値をそのまま保持します。
+
+`sk-skb` と `sk-msg` は L2/L3 ヘッダを持たない L7 ストリームのペイロードを扱います。
+pcap-ng の link type は `LINKTYPE_USER0` (`DLT_USER0`, 147) です。
+DSL ではパケット層のチェインを省略します (例: `where action == SK_PASS`)。`--cbpf` は拒否されます。
 
 ```bash
 # cgroup-skb / sock-ops では packet が IP ヘッダから始まる

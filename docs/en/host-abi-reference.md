@@ -127,11 +127,24 @@ Each adapter provides `Actions`, `FexitFetcher`, and functions that return `Capa
 
 ### 3.1 Hook scope and caveats
 
-- **Excluded packetless program types**: `SK_LOOKUP`, `CGROUP_SOCK`, `CGROUP_SOCK_ADDR`, and `CGROUP_SOCKOPT` carry socket or tuple metadata without a packet buffer and are intentionally not registered as packet-capture hooks.
-- **`socket-filter` framing**: Defaults to `LINKTYPE_ETHERNET` (1) matching `AF_PACKET`/`SOCK_RAW` sockets where `skb->data` starts at L2. On `AF_PACKET`/`SOCK_DGRAM` or `AF_INET` sockets where `skb->data` starts at L3/L4, the captured bytes do not carry an Ethernet header.
-- **`sock-ops` packet availability**: Packet-carrying RX/established callbacks (such as `PARSE_HDR_OPT_CB`) have a valid `skb` with `network_header` set and are captured starting at L3 (`skb->head + skb->network_header`). Packetless callbacks (`STATE_CB`, `RTT_CB`, etc.) and pre-IP TX callbacks (`HDR_OPT_LEN_CB`, `WRITE_HDR_OPT_CB`, where `network_header` is not yet populated) are skipped cleanly by the prologue (`PrologueCanExit`).
-- **`sk-msg` payload pulling**: Before the target program calls `bpf_msg_pull_data`, `msg->data == msg->data_end` (`caplen == 0` while `orig_len == msg->sg.size`); `fentry` still emits the zero-payload record, and `fexit` after `bpf_msg_pull_data` captures the full pulled payload bytes.
-- **Verdict normalization (`CollapseNonZeroAction`)**: `socket-filter`, `sock-ops`, and `sk-skb` collapse non-zero entry returns to `1` (`SKF_PASS`, `SOCK_OPS_NONZERO`, `SK_PASS`) so exit captures emit at most two pcap-ng verdict interfaces. When `--func` targets a subfunction, collapsing is disabled and raw return values are preserved.
+`SK_LOOKUP`, `CGROUP_SOCK`, `CGROUP_SOCK_ADDR`, and `CGROUP_SOCKOPT` carry only socket or tuple metadata without a packet buffer.
+They are intentionally not registered as packet-capture hooks.
+
+`socket-filter` defaults to `LINKTYPE_ETHERNET` (1), matching `AF_PACKET`/`SOCK_RAW` sockets where `skb->data` starts at L2.
+On `AF_PACKET`/`SOCK_DGRAM` or `AF_INET` sockets where `skb->data` starts at L3/L4, the captured bytes do not carry an Ethernet header.
+
+In `sock-ops`, packet-carrying RX or established callbacks (such as `PARSE_HDR_OPT_CB`) have a valid `skb` with `network_header` set.
+Those callbacks are captured starting at L3 (`skb->head + skb->network_header`).
+Packetless callbacks (`STATE_CB`, `RTT_CB`, and similar) and pre-IP TX callbacks (`HDR_OPT_LEN_CB`, `WRITE_HDR_OPT_CB`, where `network_header` is not yet populated) are skipped cleanly by the prologue (`PrologueCanExit`).
+
+In `sk-msg`, before the target program calls `bpf_msg_pull_data`, `msg->data == msg->data_end` (`caplen == 0`, `orig_len == msg->sg.size`).
+`fentry` still emits the zero-payload record, and `fexit` after `bpf_msg_pull_data` captures the full pulled payload bytes.
+
+For `socket-filter`, `sock-ops`, and `sk-skb`, `CollapseNonZeroAction` collapses non-zero entry returns to `1` (`SKF_PASS`, `SOCK_OPS_NONZERO`, `SK_PASS`).
+Exit captures therefore emit at most two pcap-ng verdict interfaces.
+When `--func` targets a subfunction, collapsing is disabled and raw return values are preserved.
+
+### 3.2 Capabilities and ActionFetcher
 
 At fentry no action has been observed yet, so `EntryCapabilities` leaves `Lang` empty.
 `host/xdp` has no `EntryCapabilities`; bpf-ninja's `internal/hook` uses the zero value of `Capabilities` for XDP fentry.
