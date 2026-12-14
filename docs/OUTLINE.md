@@ -113,4 +113,4 @@
 
 ### 4. トリビア
 
-- [アイコンとマスコットの秘密](docs/ja/icon-trivia.md) | オーベルジーヌの釣り針、bpf-ninja のロゴ、Kunai と菱餅の関係
+- [ロゴとマスコットの由来](docs/ja/icon-trivia.md) | オーベルジーヌの釣り針、bpf-ninja のロゴ、Kunai と菱餅の関係
