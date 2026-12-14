@@ -92,13 +92,15 @@ CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
 XDP プログラムがアタッチされたインターフェースでは、次のコマンドで entry のパケットを取得できます。
 
 ```sh
-sudo bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
+sudo bpf-ninja -i eth0 -c 10 \
+  'eth/ipv4/tcp[dport==443]' \
+  | tcpdump -n -r -
 ```
 
 ## 次に読む資料を選ぶ
 
 - [定番キャプチャレシピ](examples/capture-recipes.md)で、目的に合うコマンドを選びます。
-- [観測モードと対象の指定](cli/capture.md)：モードと対象を選びます。
+- [観測点と対象を選ぶ](cli/capture.md)で、プログラムや関数の指定方法を確認します。
 - [Kunai フィルタ DSL を知る](dsl-introduction.md)：フィルタ式の構文を概観し、次に読むページを選びます。
 - [inject-run](inject-run-guide.md)と[実行例](inject-run-guide.md#例で一通りの流れを確かめる)：`--list-progs --list-maps` でマップ操作を調べ、ロード時に観測用のフックを追加します。Linux x86-64 の実験的機能です。
 - [終了の意味](capture-lifecycle.md)：停止した後に何を確認するかを説明します。

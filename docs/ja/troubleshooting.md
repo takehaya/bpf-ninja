@@ -8,7 +8,7 @@ pcap のペイロードに機密情報が含まれる場合は、そのまま公
 | 式の解析に失敗する | tcpdump 構文には `--cbpf` が必要で、libpcap 付きのビルドでのみ使えます。DSL では、パケットの開始位置である L2 か L3 に合うチェーンを書きます | [DSL](dsl-usage.md) |
 | ターゲットが見つからない | XDP は `-i` か `-p`、tc と netfilter は `-p`、cgroup-skb は `--cgroup` か `-p` を指定します。BTF、権限、現在の ID、関数名を確認します | [キャプチャガイド](cli/capture.md) |
 | xdp モードが既存の XDP を拒否する | 既存のプログラムを観測するには entry/exit を使います。観測のために無条件でデタッチしないでください | [モード選択](cli/capture.md) |
-| 0 件のまま終わらない | カウントは一致した記録でのみ増えます。一致しない場合は Ctrl-C で止めます | [一致と不一致](examples/netns-capture.md) |
+| 0 件のまま終わらない | カウントは一致した記録でのみ増えます。一致しない場合は Ctrl-C で止めます | [自動検証の期待結果](examples/netns-capture.md#期待結果) |
 | `capturing (...)...` が出ない | 起動の失敗とセットアップ待ちを区別します。終了サマリーが出ていない状態を 0 件で成功したとみなさないでください | [高負荷アタッチの過去の調査](attach-under-load-rcu-finding.md) |
 | set の更新が反映されない | 同じ pin/key を参照しているか確認します。リサイズの後はアタッチし直します。capped/finalized の状態と tag の再利用も確認します | [set ガイド](cli/sets.md) |
 | tag の完成ファイルがない | live shard と ack を区別します。全エントリの削除、stderr、drain、出力エラーを確認します。決まった秒数が過ぎたことだけで成功とみなさないでください | [出力ガイド](cli/output.md) |

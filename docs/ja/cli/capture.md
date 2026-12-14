@@ -2,7 +2,10 @@
 
 <a id="capture-の観測点と対象を選ぶ"></a>パケットを取得する場所を観測点、観測するプログラムを対象（target）と呼びます。
 まず[必要な環境](../getting-started.md#パケットを取得するための条件を確認する)を確認してください。
-準備から停止までを通して試すには[netns での自動検証](../examples/netns-capture.md)を参照してください。
+
+- 条件に合うコマンドは[定番キャプチャレシピ](../examples/capture-recipes.md)で探せます。
+- スクリプトで取得と出力を確認するには [netns での自動検証](../examples/netns-capture.md)を使います。
+- [手動の手順](../handtest.md)ではテスト用の XDP プログラムを作り、入口と出口を観測します。
 
 例に出てくる `eth0`、プログラム ID、関数名は説明用の値です。
 実際の値は `--list-progs` や `--list-funcs` で確認してください。

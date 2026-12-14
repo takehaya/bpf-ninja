@@ -2,7 +2,10 @@
 
 This page covers where bpf-ninja captures packets (the capture point) and which program it observes (the target).
 For the required environment, see [Requirements for capturing packets](../getting-started.md#requirements-for-capturing-packets).
-For a walkthrough from setup to stop, use the [automated checks in isolated namespaces](../examples/netns-capture.md).
+
+- Find a command in [Common capture recipes](../examples/capture-recipes.md).
+- Run the [automated checks in isolated namespaces](../examples/netns-capture.md) to verify captures and output.
+- Follow the [manual walkthrough](../handtest.md) to build a test XDP program and observe entry and exit.
 
 In the examples, `eth0`, the program IDs and the function names are placeholders.
 Look up the real values with `--list-progs` and `--list-funcs`.
