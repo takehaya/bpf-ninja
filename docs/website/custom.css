@@ -225,12 +225,25 @@ main .dsl-help pre + pre > code {
     color: var(--fg);
 }
 
+/* Keep shell examples readable in the guide column at any viewport width. */
+main .wrap-commands pre > code:is(.language-sh, .language-bash) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 @media screen and (max-width: 760px) {
     main .tunnel-examples pre > code {
         white-space: pre-wrap;
         overflow-wrap: anywhere;
+    }
+    main .tunnel-examples pre > code,
+    main .wrap-commands pre > code:is(.language-sh, .language-bash) {
         padding: 0.9em;
         font-size: 1.3rem;
+    }
+    main .wrap-commands p > code {
+        display: inline-block;
+        max-width: 100%;
     }
 }
 

@@ -1,5 +1,7 @@
 # Filter on arguments and members
 
+<div class="guide-body wrap-commands">
+
 `--arg-filter` selects which calls to capture by the arguments passed to the BPF function chosen by `--func`.
 Integer arguments are compared directly. For a pointer argument to a struct or union, the comparison can follow the pointer to a member of the object.
 The usual flow is to check the actual values with `--arg-echo` first, then write the condition.
@@ -48,7 +50,7 @@ The argument filter has its own syntax, separate from the packet DSL.
 
 | Expression | Condition |
 |---|---|
-| `imsi=262010000000001` | Equal to the number. `==` means the same |
+| `teid=3` | Equal to 3. `==` means the same |
 | `teid!=3` | Not equal to 3 |
 | `teid>=3` | 3 or greater |
 | `teid<=9` | 9 or less |
@@ -178,23 +180,34 @@ Both are omitted when they are zero.
 
 ## Write member expressions
 
-Follow the argument pointer once with `->`, and step into embedded structs and unions with `.`.
-Write comparison operators and numbers as you would for integer arguments.
-Examples are `q->imsi=262010000000001` and `q->target.pdr_id=3..9`.
-Variable indexes and a second `->` are not supported.
-Figure [-@fig:arg-member-filter] shows both the pointer read and the generated hook `status` layout.
-
-![Pointer member reads and the generated hook `status` layout](../figures/svg/arg-member-filter-en.svg){#fig:arg-member-filter width=145mm}
-
-For echo, pass member expressions as positional arguments, without comparison operators.
+Use `q->target.pdr_id=3..9` to select calls where `pdr_id` is between 3 and 9, inclusive.
+The `->` follows the pointer `q` once. The dot selects `pdr_id` inside the embedded struct `target`.
 
 ```sh
-sudo bpf-ninja -p <ID> --func classify --arg-echo -c 10 'q->imsi' 'q->target.pdr_id'
+sudo bpf-ninja -p <ID> --func classify \
+  --arg-filter 'q->target.pdr_id=3..9'
 ```
 
-`--arg-echo` without expressions prints only the integer arguments and does not expand what pointers point to.
-Echo is limited to one function and one mode.
-Add ordinary `--arg-filter` expressions to print only the calls that meet them.
+In the [member listing](#discover-the-members-of-pointer-arguments), both `target` and `pdr_id` have `off 8`.
+Both offsets start at the address in `q`, so you count those 8 bytes only once.
+The probe reads 4 bytes at the offset supplied by BTF. In Figure [-@fig:arg-member-filter], the value is 5, which falls within the range.
+
+![Reading `pdr_id` at byte offset 8 and checking it against the range 3–9](../figures/svg/arg-member-filter-en.svg){#fig:arg-member-filter width=145mm}
+
+Use `.` to step through embedded structs and unions. Variable indexes and a second `->` are unsupported.
+The [integer comparison operators](#filter-on-integer-arguments) also work on members. For example, `q->imsi=262010000000001` selects a single IMSI.
+
+To check the values, pass the member expressions to `--arg-echo` without comparison operators.
+
+```sh
+sudo bpf-ninja -p <ID> --func classify \
+  --arg-echo -c 10 \
+  'q->imsi' 'q->target.pdr_id'
+```
+
+Without expressions, `--arg-echo` prints only integer arguments.
+Echo covers one function and one mode. Add `--arg-filter` to print only matching calls.
+If `q` is NULL or the [read fails](#how-reads-work-and-their-limits), the filter rejects the call and echo skips the record.
 
 ## Select an array element
 
@@ -219,24 +232,44 @@ Set keys and `--record filter` accept the same expressions, and the comment name
 
 ## Select on a helper's result
 
-The `status` argument of an update, delete, push, pop or peek hook is `(u32)ret | flags << 32`, as shown in the lower panel of Figure [-@fig:arg-member-filter].
-`ret` is the helper's return value, and `flags` is the flags argument the program passed to the helper, such as `BPF_NOEXIST`. `flags` is 0 for a delete, pop or peek.
-Comparing the whole value therefore compares the flags too. A successful update with `BPF_NOEXIST` has the status `0x0000000100000000`, which `status==0` does not select.
-At these hooks, `status.ret` is the lower 32 bits as a signed integer, and `status.flags` is the upper 32 bits as an unsigned integer.
+To capture successful eBPF map updates, choose `update:any` in the [operations to observe](inject-run.md#choose-the-maps-and-operations-to-observe) when running `inject-run`.
+Then filter on `status.ret==0`. Plain `update` runs the hook only on failure.
 
 ```sh
-sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-filter 'status.ret==0'
-sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-filter 'status.ret==-17'
-sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-filter 'status.flags==1'
-sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-echo 'status.ret' 'status.flags'
+sudo bpf-ninja -p <ID> \
+  --func ninja_sessions_update \
+  --arg-filter 'status.ret==0'
 ```
 
-Only `:any` operations such as `update:any` give the hook the calls that succeeded. With plain `update`, the hook is called only on failure, so `status.ret==0` needs `:any`. The operations are listed in [Choose the maps and operations to observe](inject-run.md#choose-the-maps-and-operations-to-observe).
+### Why a successful update can have a nonzero `status`
 
-The probe performs the shift and the sign extension before the comparison.
-`status` alone means the whole value.
-`--list-params` shows the two fields under `status`.
-Both fields exist only at hooks generated by `inject-run`; `status.ret` on an argument of any other function is rejected, whatever the argument is called.
+The 64-bit argument `status` combines the flags passed to the helper and its return value.
+For example, a successful update with `BPF_NOEXIST` has flags set to 1 and a return value of 0.
+In Figure [-@fig:arg-hook-status], the low 32 bits match `status.ret==0`.
+The full value is `0x0000000100000000`, so `status==0` misses this update.
+
+![`status.flags` and `status.ret` after a successful update with `BPF_NOEXIST`](../figures/svg/arg-hook-status.svg){#fig:arg-hook-status width=145mm}
+
+The full value of `status` is `(u32)ret | flags << 32`.
+`--list-params` shows two fields under `status`.
+
+- `status.ret` holds the signed return value. The probe sign-extends it before comparison, so you can match negative values such as `-17`.
+- `status.flags` holds the unsigned flags. The probe shifts the high 32 bits to the right before comparison. For `delete`, `pop` and `peek`, the flags are always 0.
+
+```sh
+sudo bpf-ninja -p <ID> \
+  --func ninja_sessions_update \
+  --arg-filter 'status.ret==-17'
+sudo bpf-ninja -p <ID> \
+  --func ninja_sessions_update \
+  --arg-filter 'status.flags==1'
+sudo bpf-ninja -p <ID> \
+  --func ninja_sessions_update \
+  --arg-echo 'status.ret' 'status.flags'
+```
+
+These two fields are available only on `update`, `delete`, `push`, `pop` and `peek` hooks that `inject-run` generates.
+Other functions cannot use `status.ret` or `status.flags`, even if they have an argument named `status`.
 
 ## Read fields behind a call hook's pointer result
 
@@ -448,3 +481,5 @@ Pointer members are shown, but bpf-ninja never follows them, even a pointer to t
 A union's member list shows its layout and does not tell which member the caller is currently using.
 Ambiguous names from anonymous members, and accumulated offsets beyond the supported range, are also rejected.
 `--arg-echo` itself does not support sets.
+
+</div>

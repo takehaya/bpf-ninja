@@ -1,10 +1,6 @@
 % Both languages use the same coordinates. \figlang{Japanese}{English}
 \usetikzlibrary{arrows.meta}
-\definecolor{ink}{HTML}{152744}
-\definecolor{blue}{HTML}{1559CD}
-\definecolor{teal}{HTML}{007565}
-\definecolor{muted}{HTML}{465B76}
-\definecolor{rulecolor}{HTML}{CDDAEC}
+\input{docs/figures/tikz/ninja-palette.inc}
 \begin{document}
 \begin{tikzpicture}[
   font=\sffamily, text=ink, every node/.style={inner sep=0pt},

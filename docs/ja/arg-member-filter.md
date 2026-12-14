@@ -1,5 +1,7 @@
 # 関数の引数とメンバーで絞り込む
 
+<div class="guide-body wrap-commands">
+
 `--arg-filter` は、`--func` で選んだ BPF 関数がどのような引数で呼ばれたかで、キャプチャする呼び出しを選びます。
 整数の引数はそのまま比べられます。構造体や共用体へのポインター引数は、参照先のメンバーまでたどって比べられます。
 先に `--arg-echo` で実際の値を確認してから、条件を書く流れが基本です。
@@ -48,7 +50,7 @@ static 関数を選んだときの読み取りの条件は [static 関数を対�
 
 | 式 | 条件 |
 |---|---|
-| `imsi=262010000000001` | 指定した数値と等しいことを表します。`==` も同じ意味です |
+| `teid=3` | 3 と等しい。`==` も同じ意味です |
 | `teid!=3` | 3 と等しくない |
 | `teid>=3` | 3 以上 |
 | `teid<=9` | 9 以下 |
@@ -93,7 +95,7 @@ sudo bpf-ninja -p <ID> --func classify --list-params
 sudo bpf-ninja -p <ID> --func classify --list-params --members
 ```
 
-query の中に target を埋め込んだ構造体では、次のように表示されます。
+次は、`struct query` に `struct target` を埋め込んだ例です。
 型名やオフセットは対象プログラムの BTF によって変わります。
 
 ```text
@@ -178,23 +180,34 @@ BTF から格納サイズを求められない型の `size` は null になり�
 
 ## メンバーの式を書く
 
-引数のポインターは `->` で 1 回だけたどり、その中に埋め込まれた構造体や共用体へは `.` で進みます。
-比較演算子と数値の書き方は、整数の引数と同じです。
-`q->imsi=262010000000001` や `q->target.pdr_id=3..9` のように書きます。
-変数の添字と 2 回目の `->` には対応していません。
-ポインターの読み取りと生成フックの `status` 構造は図[-@fig:arg-member-filter] のとおりです。
-
-![ポインター引数のメンバー読み取りと生成フックの `status` 構造](../figures/svg/arg-member-filter-ja.svg){#fig:arg-member-filter width=145mm}
-
-Echo では比較演算子を付けず、メンバー式を位置引数として渡します。
+`pdr_id` が 3 以上 9 以下の呼び出しを選ぶには、`q->target.pdr_id=3..9` と書きます。
+`q->target` でポインターを 1 回たどり、`.pdr_id` で `target` の中のメンバーを指定します。
 
 ```sh
-sudo bpf-ninja -p <ID> --func classify --arg-echo -c 10 'q->imsi' 'q->target.pdr_id'
+sudo bpf-ninja -p <ID> --func classify \
+  --arg-filter 'q->target.pdr_id=3..9'
 ```
 
-式を指定しない `--arg-echo` は整数引数だけを表示し、ポインターの参照先は自動では展開しません。
-Echo の対象は 1 つの関数と 1 つのモードに限られます。
-通常の `--arg-filter` 式を組み合わせれば、条件を満たした呼び出しだけを表示することもできます。
+[メンバーの一覧](#ポインター引数のメンバーを調べる)では、`target` も `pdr_id` も `off 8` です。
+どちらも `q` が指す先頭から数えた位置なので、8 を 2 回足す必要はありません。
+プローブは BTF から求めた位置（8 バイト先）から 4 バイトを読みます。図[-@fig:arg-member-filter] のように値が 5 なら、条件に一致します。
+
+![`q` の 8 バイト先にある `pdr_id` を読み、3〜9 の範囲と比べる](../figures/svg/arg-member-filter-ja.svg){#fig:arg-member-filter width=145mm}
+
+入れ子の構造体や共用体には `.` を使います。2 回目の `->` や変数の添字は使えません。
+比較の書き方は[整数の引数](#整数の引数で絞り込む)と同じです。たとえば、IMSI を 1 つ指定するなら `q->imsi=262010000000001` と書けます。
+
+実際の値を確かめるには、比較演算子を省いてメンバーの式を `--arg-echo` に渡します。
+
+```sh
+sudo bpf-ninja -p <ID> --func classify \
+  --arg-echo -c 10 \
+  'q->imsi' 'q->target.pdr_id'
+```
+
+式を省くと、`--arg-echo` は整数の引数だけを表示します。
+対象は 1 つの関数と 1 つのモードに限られます。`--arg-filter` を併用すると、条件に一致した呼び出しだけを表示できます。
+`q` が NULL のときや[読み取りに失敗したとき](#読み取りの仕組みと制限を知る)は条件に一致せず、echo もその呼び出しを表示しません。
 
 ## 配列の要素を選ぶ
 
@@ -218,25 +231,45 @@ sudo bpf-ninja -p <ID> --func lookup_hook --arg-echo 'value->rules[1].action'
 
 ## ヘルパーの結果で選ぶ
 
-update、delete、push、pop、peek の各フックでは、引数 `status` は `(u32)ret | flags << 32` です。ビット配置は図[-@fig:arg-member-filter] の下段に示しています。
-`ret` はヘルパーの戻り値で、`flags` は `BPF_NOEXIST` のようにプログラムがヘルパーに渡したフラグの引数です。delete、pop、peek では `flags` は 0 です。
-
-そのため、全体を比較するとフラグも比較されます。`BPF_NOEXIST` を指定した update が成功すると status は `0x0000000100000000` になり、`status==0` では選べません。
-これらのフックでは、`status.ret` は下位 32 ビットを符号付き整数として表し、`status.flags` は上位 32 ビットを符号なし整数として表します。
+eBPF Map の更新に成功した呼び出しだけを選ぶには、まず `inject-run` の[操作一覧](inject-run-guide.md#観測する-map-と操作を選ぶ)（`ops`）に `update:any` を指定します。
+そのうえで `status.ret==0` を条件にします。
+`update` だけを指定すると、失敗したときにしかフックが呼ばれません。
 
 ```sh
-sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-filter 'status.ret==0'
-sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-filter 'status.ret==-17'
-sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-filter 'status.flags==1'
-sudo bpf-ninja -p <ID> --func ninja_sessions_update --arg-echo 'status.ret' 'status.flags'
+sudo bpf-ninja -p <ID> \
+  --func ninja_sessions_update \
+  --arg-filter 'status.ret==0'
 ```
 
-フックが成功した呼び出しを受け取るのは、`update:any` のような `:any` 付きの操作だけです。`update` だけでは失敗時にしか呼ばれないため、`status.ret==0` には `:any` が必要です。操作の一覧は [観測する map と操作を選ぶ](inject-run-guide.md#観測する-map-と操作を選ぶ) にあります。
+### 成功しても `status` が 0 にならない理由
 
-シフトと符号拡張は、プローブが比較の前に行います。
-`status` だけを書くと、全体を表します。
-`--list-params` は `status` の下にこの 2 つを表示します。
-どちらも `inject-run` が生成したフックにだけあり、ほかの関数の引数に `status.ret` を指定すると、引数名によらず拒否します。
+`status` はヘルパーに渡したフラグと戻り値をまとめた 64 ビットの引数です。
+たとえば `BPF_NOEXIST` を指定して更新に成功すると、フラグは 1、戻り値は 0 です。
+`status.ret==0` は図[-@fig:arg-hook-status] の右半分にある戻り値だけを比べるので、この更新に一致します。
+全体は `0x0000000100000000` なので、`status==0` には一致しません。
+
+![`BPF_NOEXIST` で更新に成功したときの `status.flags` と `status.ret`](../figures/svg/arg-hook-status.svg){#fig:arg-hook-status width=145mm}
+
+`status` 全体を式で表すと `(u32)ret | flags << 32` です。
+`--list-params` では、`status` の下に 2 つのフィールドが並びます。
+
+- `status.ret` は符号付きの戻り値です。プローブが符号を拡張してから比較するので、`-17` のような負の値も指定できます。
+- `status.flags` は符号なしのフラグです。プローブが上位 32 ビットを右にシフトして比較します。`delete`、`pop`、`peek` では常に 0 です。
+
+```sh
+sudo bpf-ninja -p <ID> \
+  --func ninja_sessions_update \
+  --arg-filter 'status.ret==-17'
+sudo bpf-ninja -p <ID> \
+  --func ninja_sessions_update \
+  --arg-filter 'status.flags==1'
+sudo bpf-ninja -p <ID> \
+  --func ninja_sessions_update \
+  --arg-echo 'status.ret' 'status.flags'
+```
+
+この 2 つのフィールドを使えるのは、`inject-run` が生成した `update`、`delete`、`push`、`pop`、`peek` のフックだけです。
+ほかの関数に `status` という引数があっても、`status.ret` や `status.flags` は使えません。
 
 ## 呼び出しフックが返すポインターの先を読む
 
@@ -448,3 +481,5 @@ Echo の読み取りに失敗した場合は、ゼロを表示するのではな
 共用体の一覧はレイアウトを示すもので、呼び出し側が現在どのメンバーを使っているかは判定しません。
 無名メンバー由来の名前が曖昧な場合や、累積オフセットが対応範囲を超えた場合も拒否します。
 `--arg-echo` 自体はセットに対応していません。
+
+</div>
