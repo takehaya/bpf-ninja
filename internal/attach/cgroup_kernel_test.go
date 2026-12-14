@@ -1,8 +1,6 @@
 package attach
 
 import (
-	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -26,11 +24,7 @@ char _license[] __attribute__((section("license"), used)) = "GPL";
 func TestFindCgroupProgramsSockOps(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 
-	cgPath := fmt.Sprintf("/sys/fs/cgroup/bpfninja-attach-cg-%d", os.Getpid())
-	if err := os.Mkdir(cgPath, 0o755); err != nil {
-		t.Skipf("cgroup v2 root not writable: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Remove(cgPath) })
+	cgPath, _ := testutil.ScratchCgroup2(t, "bpfninja-attach-cg")
 
 	// 1. Empty cgroup returns an error.
 	if _, err := FindCgroupSKBPrograms(cgPath); err == nil {

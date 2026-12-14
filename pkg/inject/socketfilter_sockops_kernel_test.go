@@ -1,11 +1,9 @@
 package inject
 
 import (
-	"fmt"
 	"io"
 	"net"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -222,11 +220,7 @@ func TestBpfLookupHooksSocketFilter(t *testing.T) {
 func TestBpfLookupHooksSockOps(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 
-	cgPath := fmt.Sprintf("/sys/fs/cgroup/bpfninja-inject-so-%d", os.Getpid())
-	if err := os.Mkdir(cgPath, 0o755); err != nil {
-		t.Skipf("cgroup v2 root not writable: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Remove(cgPath) })
+	cgPath, enterSelf := testutil.ScratchCgroup2(t, "bpfninja-inject-so")
 
 	obj := testutil.CompileBPFSource(t, sockOpsInjectSource)
 	elfBytes, err := os.ReadFile(obj)
@@ -287,18 +281,7 @@ func TestBpfLookupHooksSockOps(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = lnk.Close() })
 
-	raw, err := os.ReadFile("/proc/self/cgroup")
-	if err != nil {
-		t.Fatalf("read /proc/self/cgroup: %v", err)
-	}
-	orig := strings.TrimPrefix(strings.TrimSpace(string(raw)), "0::")
-	pid := fmt.Appendf(nil, "%d", os.Getpid())
-	if err := os.WriteFile(cgPath+"/cgroup.procs", pid, 0); err != nil {
-		t.Fatalf("move self into %s: %v", cgPath, err)
-	}
-	t.Cleanup(func() {
-		_ = os.WriteFile("/sys/fs/cgroup"+orig+"/cgroup.procs", pid, 0)
-	})
+	enterSelf()
 
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

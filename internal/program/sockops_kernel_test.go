@@ -2,10 +2,8 @@ package program
 
 import (
 	"encoding/binary"
-	"fmt"
 	"io"
 	"net"
-	"os"
 	"testing"
 	"time"
 
@@ -99,16 +97,6 @@ int sockops_static_entry(struct bpf_sock_ops *skops) {
 char _license[] SEC("license") = "GPL";
 `
 
-func createScratchCgroup(t *testing.T, prefix string) string {
-	t.Helper()
-	cgPath := fmt.Sprintf("/sys/fs/cgroup/%s-%d", prefix, os.Getpid())
-	if err := os.Mkdir(cgPath, 0o755); err != nil {
-		t.Skipf("cgroup v2 root not writable: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Remove(cgPath) })
-	return cgPath
-}
-
 func runLoopbackTCPExchange(t *testing.T) (serverPort uint16) {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -188,7 +176,7 @@ func assertRawIPv4TCP(t *testing.T, data []byte, origLen uint32, wantPort uint16
 func TestBpfSockOpsCapture(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 
-	cgPath := createScratchCgroup(t, "bpfninja-sockops")
+	cgPath, enterSelf := testutil.ScratchCgroup2(t, "bpfninja-sockops")
 	obj := testutil.CompileBPFSource(t, sockOpsTestSource)
 	spec, err := ebpf.LoadCollectionSpec(obj)
 	if err != nil {
@@ -211,8 +199,7 @@ func TestBpfSockOpsCapture(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = lnk.Close() })
 
-	restore := moveSelfToCgroup(t, cgPath)
-	t.Cleanup(restore)
+	enterSelf()
 
 	for _, mode := range []string{"entry", "exit", "exit-miss", "gated"} {
 		t.Run(mode, func(t *testing.T) {
@@ -314,7 +301,7 @@ func TestBpfSockOpsCapture(t *testing.T) {
 func TestBpfStaticSockOpsCapture(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 
-	cgPath := createScratchCgroup(t, "bpfninja-static-sockops")
+	cgPath, enterSelf := testutil.ScratchCgroup2(t, "bpfninja-static-sockops")
 	obj := testutil.CompileBPFSource(t, staticSockOpsSource)
 	spec, err := ebpf.LoadCollectionSpec(obj)
 	if err != nil {
@@ -341,8 +328,7 @@ func TestBpfStaticSockOpsCapture(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = lnk.Close() })
 
-	restore := moveSelfToCgroup(t, cgPath)
-	t.Cleanup(restore)
+	enterSelf()
 
 	for _, mode := range []string{"entry", "exit", "gated"} {
 		t.Run(mode, func(t *testing.T) {

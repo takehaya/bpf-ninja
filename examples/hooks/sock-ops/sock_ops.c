@@ -1,7 +1,11 @@
 // Minimal BTF-enabled SOCK_OPS BPF program for bpf-ninja
 // capture examples and end-to-end verification.
-#include <bpf/bpf_helpers.h>
 #include <linux/bpf.h>
+
+#define SEC(NAME) __attribute__((section(NAME), used))
+
+static long (*bpf_sock_ops_cb_flags_set)(void *bpf_sock, int argval) = (void *)
+    BPF_FUNC_sock_ops_cb_flags_set;
 
 SEC("sockops")
 int sock_ops_pass(struct bpf_sock_ops *skops) {
