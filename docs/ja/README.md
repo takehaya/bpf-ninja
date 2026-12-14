@@ -17,8 +17,8 @@ XDP、tc、cgroup-skb、netfilter に対応しています。
 
 <div class="guide-grid">
 
-- <i class="fa fa-exchange" aria-hidden="true"></i> [パケットを取得する](cli/capture.md)\
-  観測するプログラムと、入口や出口などの観測点を選びます。
+- <i class="fa fa-exchange" aria-hidden="true"></i> [定番キャプチャレシピ](examples/capture-recipes.md)\
+  送信元、ポート番号、XDP の判定など、目的に合うコマンドを選びます。
 - <i class="fa fa-filter" aria-hidden="true"></i> [フィルタを書く](dsl-introduction.md)\
   Kunai でポート番号やトンネル内のヘッダーを条件に指定します。
 - <i class="fa fa-code-fork" aria-hidden="true"></i> [呼び出しを観測する](inject-run-guide.md)\
@@ -32,17 +32,29 @@ XDP、tc、cgroup-skb、netfilter に対応しています。
 
 ### キャプチャ
 
-- [専用の netns で ICMP を取得する](examples/netns-capture.md)
-- [出力形式と停止の手順](cli/output.md)
+- [netns でキャプチャを自動検証する](examples/netns-capture.md)
+- [XDP キャプチャを手動で試す](handtest.md)
+- [観測点と対象を選ぶ](cli/capture.md)
+- [入口と出口の両方で絞り込む](cli/gated-capture.md)
+
+### 出力と性能
+
+- [出力の分割、結合とサイズ制限](cli/output.md)
+- [保存した出力の変換と結合](examples/offline-output.md)
 - [キャプチャの完了と損失の指標](capture-lifecycle.md)
-- [性能チューニング](tuning.md)
+- [取りこぼしを減らして性能を調整する](tuning.md)
 
 ### フィルタ
 
 - [フィルタ式の書き方と実例](dsl-usage.md)
-- [ロードせずに式を確認する](examples/inspect-filter.md)
+- [フィルタをロードせず確認する](examples/inspect-filter.md)
+- [トンネルと多段ヘッダーのフィルタ例](examples/tunnel-filters.md)
+
+### 関数の引数と set
+
 - [関数の引数とメンバーで絞り込む](arg-member-filter.md)
 - [フィルタ用の set を作成して更新する](cli/sets.md)
+- [実行中の set を更新する](examples/runtime-sets.md)
 
 ### Kunai の仕様
 
@@ -66,7 +78,6 @@ XDP、tc、cgroup-skb、netfilter に対応しています。
 
 ### テストと設計資料
 
-- [手動試験](handtest.md)
 - [root 権限でのテスト（英語）](../privileged-tests.md)
 - [設計判断の記録](adr/README.md)
 - [eBPF Workshop 2026 公開資料](../publications/ebpf_workshop_2026/README.md)

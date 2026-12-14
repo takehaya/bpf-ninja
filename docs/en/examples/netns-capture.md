@@ -4,7 +4,8 @@ Run [docs-capture.sh](../../../scripts/test/docs-capture.sh) in a disposable Lin
 The script connects two temporary network namespaces with a veth pair and sends ICMP packets between them.
 It leaves existing interfaces and XDP programs untouched.
 
-For commands to use on your own interfaces, see [Common capture recipes](capture-recipes.md).
+To compare packets at entry and exit yourself, [test XDP capture manually](../handtest.md).
+For individual commands, see [Common capture recipes](capture-recipes.md).
 
 ## Requirements
 

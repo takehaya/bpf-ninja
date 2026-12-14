@@ -17,7 +17,7 @@ tcpdump cannot show what an XDP or tc program did to a packet, and cBPF filters 
 - The tcpdump syntax (`--cbpf`, through [cbpfc](https://github.com/cloudflare/cbpfc)) remains for compatibility in an optional libpcap build and is slated for removal.
 - The experimental [`inject-run`](docs/en/inject-run.md) adds hooks after map, helper and kernel-function calls in selected XDP, tc, cgroup_skb or netfilter programs while an unmodified loader loads them. It runs on Linux x86-64.
 
-[Documentation site](https://profile.takemio.net/bpf-ninja/) · [Documentation / ドキュメント](docs/README.md) · [日本語の導入](docs/ja/getting-started.md) · [Examples](docs/en/examples/capture-recipes.md)
+[Documentation site](https://profile.takemio.net/bpf-ninja/) · [Documentation / ドキュメント](docs/README.md) · [日本語の導入](docs/ja/getting-started.md) · [Common capture recipes](docs/en/examples/capture-recipes.md)
 
 ## Install
 
@@ -42,6 +42,11 @@ The legacy `--cbpf` filters need the `_enable_libpcap` archive from the same rel
 [Quick start and requirements](docs/en/getting-started.md) has the build details.
 
 ## Quick start
+
+Run one example at a time on a test interface.
+Replace `eth0` with an interface running an XDP program with BTF.
+For the `--mode xdp` example only, use an interface with no XDP program attached.
+If you need a test setup, [run the automated checks](docs/en/examples/netns-capture.md) or [build a test XDP program](docs/en/handtest.md).
 
 ```bash
 # Observe the XDP program attached to eth0 (fentry on its entry)
@@ -70,18 +75,20 @@ sudo bpf-ninja --cbpf -i eth0 "host 10.0.0.1 and tcp port 80" | tcpdump -n -r -
 
 | What you want to do | Page |
 |---|---|
+| Find a command for a port, source address or XDP verdict | [Common capture recipes](docs/en/examples/capture-recipes.md) |
+| Run six automated checks with ICMP in a disposable VM | [Test captures in isolated network namespaces](docs/en/examples/netns-capture.md) |
+| Compare packets before and after a test XDP program runs | [Test XDP capture manually](docs/en/handtest.md) |
 | Choose the capture point (`--mode`) and the target (`-i`, `-p`, `--cgroup`, `--func`) | [Choose the capture point and the target](docs/en/cli/capture.md) |
 | Capture on entry and exit together, and keep only the packets that match both | [Capture packets that match at entry and exit](docs/en/cli/gated-capture.md) |
 | Learn what the filter DSL can express | [Introduction to the Kunai filter DSL](docs/en/dsl-introduction.md) |
-| Write filter expressions | [bpf-ninja DSL usage guide](docs/en/dsl-usage.md) |
+| Write filter expressions | [Writing filter expressions with examples](docs/en/dsl-usage.md) |
 | Add a custom protocol | [Add a new protocol in P4](docs/en/dsl-vocab-authoring.md) |
 | Filter on function arguments and struct members | [Filter on arguments and members](docs/en/arg-member-filter.md) |
 | Match against sets that you update during a capture | [Create and update set maps](docs/en/cli/sets.md) |
-| Choose the output: shards, raw dump, files per tag and size limits | [Output and capture completion](docs/en/cli/output.md) |
+| Choose an output format, split by tag or set size limits | [Output formats, shards, merge and size limits](docs/en/cli/output.md) |
 | Read `capture status` and check that a capture completed | [Capture completion and loss counters](docs/capture-lifecycle.md) |
 | Reduce losses and tune throughput | [Reduce losses and tune throughput](docs/en/tuning.md) |
 | Add hooks at load time with `inject-run` | [Add hooks at load time with inject-run](docs/en/inject-run.md) |
-| Start from a working recipe | [Common capture recipes](docs/en/examples/capture-recipes.md) |
 | Check a filter without loading it | [Check a filter without loading it](docs/en/examples/inspect-filter.md) |
 | Find out why a capture fails or captures nothing | [Narrow down capture problems](docs/en/troubleshooting.md) |
 | Look up a flag | [All CLI commands and flags](docs/en/cli/generated/commands.md) |

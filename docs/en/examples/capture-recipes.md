@@ -2,6 +2,7 @@
 
 Replace `eth0` with a test interface running an XDP program with BTF.
 By default, bpf-ninja captures packets at program entry.
+To observe another program or function, [choose the capture point and the target](../cli/capture.md).
 If you have no program to observe yet, [run the automated checks in isolated namespaces](netns-capture.md).
 
 The `-c` flag counts matching records.
@@ -13,7 +14,8 @@ Use a fresh output directory for each run.
 On an interface receiving IPv4 traffic to TCP port 443, pipe the capture to `tcpdump`.
 
 ```sh
-sudo bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' \
+sudo bpf-ninja -i eth0 -c 10 \
+  'eth/ipv4/tcp[dport==443]' \
   | tcpdump -n -r -
 ```
 
@@ -24,7 +26,8 @@ The command exits after printing 10 packets with destinations ending in `.443`.
 Replace `192.0.2.2` with the IPv4 address of the sender you want to inspect.
 
 ```sh
-sudo bpf-ninja -i eth0 -c 10 -w source.pcapng 'eth/ipv4[src==192.0.2.2]'
+sudo bpf-ninja -i eth0 -c 10 -w source.pcapng \
+  'eth/ipv4[src==192.0.2.2]'
 tcpdump -n -r source.pcapng
 ```
 
@@ -46,8 +49,10 @@ Only TCP packets for which the program returned `XDP_DROP` appear in `drops.pcap
 Select a single target function. Capture packets destined for TCP port 443 at entry that the function drops at exit.
 
 ```sh
-sudo bpf-ninja -i eth0 --mode entry 'eth/ipv4/tcp[dport==443]' \
-  --mode exit 'eth where action == XDP_DROP' --emit both -c 10 -w both.pcapng
+sudo bpf-ninja -i eth0 \
+  --mode entry 'eth/ipv4/tcp[dport==443]' \
+  --mode exit 'eth where action == XDP_DROP' \
+  --emit both -c 10 -w both.pcapng
 ```
 
 With `--emit both`, each packet produces two records, so `-c 10` captures five pairs.
@@ -88,7 +93,8 @@ See the [tunnel filter examples](tunnel-filters.md) for header order and capture
 Capture three ICMP echo requests. Once the capture exits, convert the raw files from that run.
 
 ```sh
-sudo bpf-ninja -i eth0 -c 3 --raw-dump -w raw 'eth/ipv4/icmp[type==8]'
+sudo bpf-ninja -i eth0 -c 3 --raw-dump -w raw \
+  'eth/ipv4/icmp[type==8]'
 bpf-ninja convert -r 'raw.W*.cpu*.raw' -o raw.pcapng
 tcpdump -n -r raw.pcapng
 ```
@@ -102,14 +108,16 @@ The following commands use `--mode xdp` to attach bpf-ninja itself.
 Replace `eth0` with a dedicated test interface that has no XDP program attached.
 
 ```sh
-sudo bpf-ninja --mode xdp -i eth0 -c 3 -w match.pcapng 'eth/ipv4/icmp[type==8]'
+sudo bpf-ninja --mode xdp -i eth0 -c 3 -w match.pcapng \
+  'eth/ipv4/icmp[type==8]'
 ```
 
 Send pings to the interface from another host. Capture stops after three echo requests.
 Next, send only the same pings and stop the following command with Ctrl-C.
 
 ```sh
-sudo bpf-ninja --mode xdp -i eth0 -w nomatch.pcapng 'eth/ipv4/tcp[dport==80]'
+sudo bpf-ninja --mode xdp -i eth0 -w nomatch.pcapng \
+  'eth/ipv4/tcp[dport==80]'
 ```
 
 Expect zero matches if no packets arrive for TCP port 80.
@@ -159,9 +167,9 @@ If shards remain after capture exits, merge them by tag.
 bpf-ninja merge --base tag.pcap
 ```
 
-## Capture ICMP in an isolated environment
+## Run the automated checks
 
-To run all six checks in a disposable VM, see [Test captures in isolated network namespaces](netns-capture.md).
+<a id="capture-icmp-in-an-isolated-environment"></a>To run six ICMP checks in a disposable VM, see [Test captures in isolated network namespaces](netns-capture.md).
 
 - <a id="requirements"></a>[Requirements](netns-capture.md#requirements)
 - <a id="run"></a>[Run](netns-capture.md#run)

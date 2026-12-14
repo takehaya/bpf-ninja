@@ -17,8 +17,8 @@ Works with XDP, tc, cgroup-skb and netfilter without changing the program.
 
 <div class="guide-grid">
 
-- <i class="fa fa-exchange" aria-hidden="true"></i> [Capture packets](cli/capture.md)\
-  Choose a program and capture packets at entry, at exit or at both points.
+- <i class="fa fa-exchange" aria-hidden="true"></i> [Common capture recipes](examples/capture-recipes.md)\
+  Find a command to filter by source address, port or XDP verdict.
 - <i class="fa fa-filter" aria-hidden="true"></i> [Write a filter](dsl-introduction.md)\
   Use Kunai to match ports or headers inside a tunnel.
 - <i class="fa fa-code-fork" aria-hidden="true"></i> [Trace calls](inject-run.md)\
@@ -32,17 +32,29 @@ Works with XDP, tc, cgroup-skb and netfilter without changing the program.
 
 ### Packet capture
 
-- [Capture ICMP in an isolated network namespace](examples/netns-capture.md)
-- [Output formats and shutdown](cli/output.md)
+- [Test captures in isolated network namespaces](examples/netns-capture.md)
+- [Test XDP capture manually](handtest.md)
+- [Choose the capture point and the target](cli/capture.md)
+- [Capture packets that match at entry and exit](cli/gated-capture.md)
+
+### Output and performance
+
+- [Output formats, shards, merge and size limits](cli/output.md)
+- [Convert and merge saved output](examples/offline-output.md)
 - [Capture completion and loss counters](../capture-lifecycle.md)
-- [Performance tuning](tuning.md)
+- [Reduce losses and tune throughput](tuning.md)
 
 ### Filters
 
 - [Filter syntax and examples](dsl-usage.md)
 - [Check a filter without loading it](examples/inspect-filter.md)
+- [Filters for tunnels and stacked headers](examples/tunnel-filters.md)
+
+### Function arguments and sets
+
 - [Filter on arguments and struct members](arg-member-filter.md)
 - [Create and update set maps](cli/sets.md)
+- [Update a set during a capture](examples/runtime-sets.md)
 
 ### Kunai specification
 
@@ -66,7 +78,6 @@ Works with XDP, tc, cgroup-skb and netfilter without changing the program.
 
 ### Tests and design decisions
 
-- [Manual tests](handtest.md)
 - [Privileged tests](../privileged-tests.md)
 - [Architecture decision records](adr/README.md)
 - [eBPF Workshop 2026 publication](../publications/ebpf_workshop_2026/README.md)

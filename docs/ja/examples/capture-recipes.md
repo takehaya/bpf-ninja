@@ -2,6 +2,7 @@
 
 <a id="定番のキャプチャ例"></a>`eth0` は BTF 付きの XDP プログラムが動いている検証用インターフェースに置き換えてください。
 既定ではプログラムの入口でパケットを取得します。
+別のプログラムや関数を指定するには、[観測点と対象を選ぶ](../cli/capture.md)を参照してください。
 対象がまだない場合は、[専用の netns で自動検証する手順](netns-capture.md)から始められます。
 
 `-c` は条件に一致したレコードを数えます。
@@ -13,7 +14,8 @@
 TCP 443 番宛ての IPv4 パケットが届く環境で、出力を `tcpdump` に渡します。
 
 ```sh
-sudo bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' \
+sudo bpf-ninja -i eth0 -c 10 \
+  'eth/ipv4/tcp[dport==443]' \
   | tcpdump -n -r -
 ```
 
@@ -24,7 +26,8 @@ sudo bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' \
 `192.0.2.2` を調べたい送信元の IPv4 アドレスに置き換えます。
 
 ```sh
-sudo bpf-ninja -i eth0 -c 10 -w source.pcapng 'eth/ipv4[src==192.0.2.2]'
+sudo bpf-ninja -i eth0 -c 10 -w source.pcapng \
+  'eth/ipv4[src==192.0.2.2]'
 tcpdump -n -r source.pcapng
 ```
 
@@ -46,8 +49,10 @@ sudo bpf-ninja -i eth0 --mode exit -c 10 -w drops.pcapng \
 対象を 1 つの関数に絞り、入口で TCP 443 番宛て、出口で `XDP_DROP` になったパケットを取得します。
 
 ```sh
-sudo bpf-ninja -i eth0 --mode entry 'eth/ipv4/tcp[dport==443]' \
-  --mode exit 'eth where action == XDP_DROP' --emit both -c 10 -w both.pcapng
+sudo bpf-ninja -i eth0 \
+  --mode entry 'eth/ipv4/tcp[dport==443]' \
+  --mode exit 'eth where action == XDP_DROP' \
+  --emit both -c 10 -w both.pcapng
 ```
 
 `--emit both` では 1 パケットが 2 レコードになるため、`-c 10` で 5 組を取得します。
@@ -88,7 +93,8 @@ sudo bpf-ninja -i eth0 -c 10 -w gtpu.pcapng \
 ICMP Echo Request を 3 件取得し、キャプチャの終了後に同じ実行の raw ファイルを変換します。
 
 ```sh
-sudo bpf-ninja -i eth0 -c 3 --raw-dump -w raw 'eth/ipv4/icmp[type==8]'
+sudo bpf-ninja -i eth0 -c 3 --raw-dump -w raw \
+  'eth/ipv4/icmp[type==8]'
 bpf-ninja convert -r 'raw.W*.cpu*.raw' -o raw.pcapng
 tcpdump -n -r raw.pcapng
 ```
@@ -102,14 +108,16 @@ tcpdump -n -r raw.pcapng
 `eth0` を XDP プログラムが付いていない検証用インターフェースに置き換えてください。
 
 ```sh
-sudo bpf-ninja --mode xdp -i eth0 -c 3 -w match.pcapng 'eth/ipv4/icmp[type==8]'
+sudo bpf-ninja --mode xdp -i eth0 -c 3 -w match.pcapng \
+  'eth/ipv4/icmp[type==8]'
 ```
 
 別のホストから対象に ping を送り、受信した Echo Request が 3 件で終了することを確認します。
 次は同じ ping だけを送り、Ctrl-C で停止します。
 
 ```sh
-sudo bpf-ninja --mode xdp -i eth0 -w nomatch.pcapng 'eth/ipv4/tcp[dport==80]'
+sudo bpf-ninja --mode xdp -i eth0 -w nomatch.pcapng \
+  'eth/ipv4/tcp[dport==80]'
 ```
 
 TCP 80 番宛ての通信がなければ 0 件です。
@@ -159,9 +167,9 @@ sudo bpf-ninja --mode xdp -i eth0 --set "types=$PIN" \
 bpf-ninja merge --base tag.pcap
 ```
 
-## 専用の netns 環境で ICMP を取得する
+## 検証用 VM でまとめて試す
 
-検証用 VM で 6 通りの結果をまとめて確認するには、[netns でキャプチャを自動検証する](netns-capture.md)を参照してください。
+<a id="専用の-netns-環境で-icmp-を取得する"></a>[netns での自動検証](netns-capture.md)では、ICMP を使って 6 通りのキャプチャ結果を確認できます。
 
 - <a id="必要条件"></a>[必要条件](netns-capture.md#必要条件)
 - <a id="実行"></a>[実行](netns-capture.md#実行)
