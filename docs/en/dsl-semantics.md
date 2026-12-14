@@ -1,180 +1,177 @@
 # Formal semantics of the Kunai DSL
 
-This page is Part II of the Kunai DSL language specification.
-Part I defines types, literals, operations, fit checks, the list of type errors and the implementation coverage; it lives in [Kunai DSL types and operations](./dsl-types.md).
-Section numbers run across the two pages, so §1 to §10 refer to sections of `dsl-types.md`.
+<div class="formal-spec">
 
-## Contents
+The `ipv4.ttl` field is 8 bits wide. When its value is 255, `ipv4.ttl + 1` evaluates to 256.
+The [typing rule](#122-arithmetic) checks that the literal `1` fits in 8 bits.
+The [evaluation rule](#139-arithmetic-evaluation) adds the values in 64 bits.
 
-11. [Abstract syntax](#11-abstract-syntax)
-12. [Typing judgments](#12-typing-judgments)
-13. [Operational semantics](#13-operational-semantics)
-14. [Semantics of the p4lite parser machine](#14-semantics-of-the-p4lite-parser-machine)
-15. [Correspondence with the implementation (soundness sketch)](#15-correspondence-with-the-implementation-soundness-sketch)
+The rules below describe how Kunai assigns types at compile time and evaluates expressions on each packet.
+For a list of types and errors, see [Part I (§1 to §10)](./dsl-types.md).
 
-Part I is a practical specification for implementers: which check goes where. Part II gives the formal definition of the language, writing out the abstract syntax, typing rules and operational semantics as judgments. It is the basis for a correctness lemma for the code generator: passing the verifier implies behaving as the specification says.
+<div class="spec-nav" id="contents">
 
-When the implementation and Part II disagree, either the code or Part II is wrong. §9 of Part I (code generator coverage) and §15 set out how the two correspond.
+[§11 Syntax](#11-abstract-syntax)
+[§12 Types](#12-typing-judgments)
+[§13 Evaluation](#13-operational-semantics)
+[§14 Parser](#14-semantics-of-the-p4lite-parser-machine)
+[§15 Code](#15-correspondence-with-the-implementation-soundness-sketch)
+
+</div>
 
 ## 11. Abstract syntax
 
-[DSL grammar](./dsl-grammar.md) covers the concrete syntax: the EBNF that the parser accepts. This section gives the abstract syntax, an inductive definition of the AST nodes. Mapping concrete syntax to abstract syntax is the parser's job (`pkg/kunai/parser/`).
+The [DSL grammar](./dsl-grammar.md) defines the input syntax.
+The parser (`pkg/kunai/parser/`) turns the input into an abstract syntax tree (AST).
 
 ### 11.1 Notation
 
-The metavariables are:
+A filter `F = ⟨L̄, w?, c̄⟩` has a sequence of layers `L̄`, an optional `where` expression `w?` and a sequence of capture clauses `c̄`.
+An overbar denotes zero or more elements. A trailing `?` marks an optional element.
 
 | Symbol | Meaning |
-|---|---|
-| `F` | filter (the root of a filter expression) |
-| `L` | layer (one element of the chain) |
-| `q` | quantifier |
-| `π` | bracket predicate |
-| `w` | where expression (Bool value) |
-| `e` | arith expression (Int value) |
-| `c` | capture clause |
-| `f` | field reference |
-| `v` | literal value |
-| `op_c` | comparison operator |
-| `op_a` | arithmetic operator |
-| `p` | protocol name (declared in the vocabulary) |
-| `ℓ` | label |
+| --- | --- |
+| `F, L, q` | Filter, layer and quantifier |
+| `p, ℓ` | Protocol name declared in the vocabulary and label |
+| `π, w, e` | Bracket predicate, `where` expression (`Bool`) and arithmetic expression (`Int`) |
+| `c, f, v` | Capture clause, field reference and literal |
+| `op_c, op_a, op_eq` | Comparison, arithmetic and equality operators |
 
 ### 11.2 Inductive definition
 
-```
-F  ::= ⟨L̄, w?, c̄⟩                                         filter
+#### Layers and bracket predicates
 
-L  ::= proto(p, ℓ?, q, π̄)                                  single protocol layer
-     | alt(L̄)                                              alternation (2 to 4 alternatives, each a proto; sizes may differ)
+| Form | Meaning and constraints |
+| --- | --- |
+| `L ::= proto(p, ℓ?, q, π̄)` | A single protocol layer |
+| `L ::= alt(L̄)` | Choice of 2 to 4 `proto` branches. Sizes may differ. |
+| `q ::= 1 \| ? \| + \| * \| {n,m} \| {n,}` | Repetition count with `n,m ∈ ℕ` |
+| `π ::= cmp(f, op_c, v)` | Compare a field with a literal |
+| `π ::= in(f, v̄)` | List of integers or ranges `lo..hi`. Both endpoints must fit the width of `f`. |
+| `π ::= valid` | `[options.valid]` checks the option region for errors (D-029) |
 
-q  ::= 1 | ? | + | * | {n,m} | {n,}                        quantifier (n,m ∈ ℕ)
+The code generator does not support `has`, so `π` excludes it.
+Use the bitwise `&` operator in §6.1 to test bits.
 
-π  ::= cmp(f, op_c, v)                                     bracket cmp predicate
-     | in(f, v̄)                                            v̄ ∈ (Int_lit | Int_lit..Int_lit)* (integers and ranges; both ends fit the width of f)
-     | valid                                               `[options.valid]`: the option region of this layer is intact (D-029)
-     (`has` is not in π because codegen does not support it; write the bitwise `&` of §6.1)
+#### Where expressions and arithmetic
 
-w  ::= or(w, w) | and(w, w) | not(w)
-     | atom_arith(e, op_c, e)                              arithmetic cmp
-     | atom_lit_cmp(f, op_c, v_net)                        ⨯ order-symmetric: the literal may be the LHS or the RHS
-     | atom_action(a)                                      action == XDP_*
-     | atom_quant(κ, w)                                    κ ∈ {any, all}
-     | atom_bool_lit(b)                                    b ∈ {true, false}
-     | atom_bool_exists(f_aux)                             whether the aux header was extracted
-     | atom_valid(r)                                       `r.options.valid`; r is a protocol name or a label (D-029)
-     | atom_bool_eq(w, op_eq, w)                           Bool == Bool / != Bool
+| Form | Meaning and constraints |
+| --- | --- |
+| `w ::= or(w, w) \| and(w, w) \| not(w)` | Disjunction, conjunction and negation |
+| `w ::= atom_arith(e, op_c, e)` | Compare arithmetic expressions |
+| `w ::= atom_lit_cmp(f, op_c, v_net)` | The network literal can appear on either side |
+| `w ::= atom_action(a)` | `action == XDP_*` |
+| `w ::= atom_quant(κ, w)` | `κ ∈ {any, all}` |
+| `w ::= atom_bool_lit(b)` | `b ∈ {true, false}` |
+| `w ::= atom_bool_exists(f_aux)` | Whether the parser extracted the auxiliary header |
+| `w ::= atom_valid(r)` | `r.options.valid` takes a protocol name or label `r` (D-029) |
+| `w ::= atom_bool_eq(w, op_eq, w)` | `Bool == Bool` / `Bool != Bool` |
+| `e ::= const(n)` | `n ∈ [−2⁶³, 2⁶⁴)`. The context determines the width. |
+| `e ::= wide(n)` | `int<128>(n)`, `n ∈ [0, 2¹²⁸)`, `Int<128>` (D-038) |
+| `e ::= field(f)` | Field reference |
+| `e ::= binop(op_a, e, e)` | Binary operation |
+| `op_c` | `==`, `!=`, `<`, `≤`, `>`, `≥` |
+| `op_a` | `+`, `−`, `*`, `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` |
+| `op_eq` | `==`, `!=` |
 
-e  ::= const(n)                                            n ∈ [−2⁶³, 2⁶⁴), untyped (narrow in context)
-     | wide(n)                                             `int<128>(n)`, n ∈ [0, 2¹²⁸), Int<128> (D-038)
-     | field(f)                                            FieldRef
-     | binop(op_a, e, e)
+#### Field references and literals
 
-c  ::= cap(spec, w?)                                       spec ::= all | headers | headers+N | label+N | proto+N | absolute(N) | layer-target | fields(f̄)
+| Form | Meaning and constraints |
+| --- | --- |
+| `f ::= ident` | Primary field |
+| `f ::= ident.ident` | `<aux>.<field>` / `@<label>.<field>` |
+| `f ::= ident[idx].ident` | Static index into an auxiliary header stack |
+| `f ::= ident[f].ident` | Dynamic index from a parent field |
+| `f ::= ident.options.IDENT.ident` | Option lookup |
+| `f ::= ident.exists` | Presence of an auxiliary header (`Bool`) |
+| `v ::= int_lit(n)` | `n ∈ [−2⁶³, 2⁶⁴)` |
+| `v ::= range_lit(lo, hi)` | Range `N..M` for `in` only |
+| `v ::= ipv4_lit \| ipv6_lit \| mac_lit` | `Int<32>` / `Int<128>` / `Int<48>` |
+| `v ::= cidr_lit(af, prefix)` | `af ∈ {4, 6}` |
+| `v ::= bool_lit(b)` | `b ∈ {true, false}` |
+| `v ::= action_lit(a)` | `a ∈ caps.Lang.Action ∪ XDP_*` |
+| `v ::= ident_lit(name)` | Bare action identifier narrowed by the resolver |
+| `v ::= string_lit(s)` | Parser only. The code generator does not support strings. |
+| `a` | Host actions `XDP_PASS`, `XDP_DROP`, `XDP_TX`, `XDP_REDIRECT` and `XDP_ABORTED` |
 
-op_c ::= == | != | < | ≤ | > | ≥
-op_a ::= + | − | * | / | % | & | \| | ^ | << | >>
-op_eq ::= == | !=
+#### Capture clauses
 
-f  ::= ident                                               primary field
-     | ident.ident                                         <aux>.<field> or @<label>.<field>
-     | ident[idx].ident                                    aux stack static index
-     | ident[f].ident                                      aux stack dynamic index (parent field)
-     | ident.options.IDENT.ident                           option lookup
-     | ident.exists                                        aux extract bool
+In `c ::= cap(spec, w?)`, `spec` selects the capture range.
+The parser maps each form to a `CaptureKind` in the AST.
 
-v  ::= int_lit(n)                                          n ∈ [−2⁶³, 2⁶⁴)
-     | range_lit(lo, hi)                                   N..M, `in` predicate only
-     | ipv4_lit | ipv6_lit | mac_lit                       fixed-width Int<32> / Int<128> / Int<48>
-     | cidr_lit(af, prefix)                                af ∈ {4, 6}
-     | bool_lit(b)
-     | action_lit(a)                                       a ∈ caps.Lang.Action ∪ XDP_*
-     | ident_lit(name)                                     bare identifier (action keyword carrier; resolver narrows)
-     | string_lit(s)                                       parser-only, unsupported by codegen
-
-a  ::= XDP_PASS | XDP_DROP | XDP_TX | XDP_REDIRECT | XDP_ABORTED  (host-supplied)
-```
-
-An overline, as in `L̄`, means zero or more repetitions. `?` means optional.
-
-How capture specs map from concrete syntax to the AST `CaptureKind`:
-
-| Spec form | AST kind | Notes |
-|---|---|---|
-| `all` | `CapAll` | the whole scratch buffer |
-| `headers` | `CapHeaders` | headers accumulated up to the end of the chain |
-| `headers+N` | `CapHeadersPlus` | the above + N bytes |
-| `label+N` / `proto+N` / `layer-target` | `CapToLayer` (`Extra=N`) | up to the target layer + N bytes |
-| `absolute(N)` | `CapAbsolute` | a static N bytes, independent of the chain structure |
-| `fields(f̄)` | `CapFields` | a list of individual fields; not supported by codegen |
+| Spec form | AST and range |
+| --- | --- |
+| `all` | `CapAll`<br>the whole scratch buffer |
+| `headers` | `CapHeaders`<br>headers accumulated up to the end of the chain |
+| `headers+N` | `CapHeadersPlus`<br>the above + N bytes |
+| `label+N` / `proto+N` / `layer-target` | `CapToLayer` (`Extra=N`)<br>up to the target layer + N bytes |
+| `absolute(N)` | `CapAbsolute`<br>a static N bytes, independent of the chain structure |
+| `fields(f̄)` | `CapFields`<br>a list of individual fields; not supported by codegen |
 
 ### 11.3 The environment Γ
 
-Typing and the semantics use this environment:
+Type checking and evaluation share the environment `Γ`.
 
-```
-Γ = ⟨V, Λ, Σ, Caps⟩
-
-V    : Vocabulary           — proto name → ProtocolSpec (field widths and aux header structure declared in the vocabulary)
-Λ    : Label  → LayerInst   — resolved label-to-layer binding
-Σ    : Stack  → AuxSpec     — declared shape of each aux header stack (capacity and so on)
-Caps : Action → Int<32>     — the action key set the host accepts
-```
+| Component of `Γ = ⟨V, Λ, Σ, Caps⟩` | Role |
+| --- | --- |
+| `V : Vocabulary` | Maps each protocol name to its `ProtocolSpec`, including field widths and auxiliary header structure |
+| `Λ : Label → LayerInst` | Resolved label bindings |
+| `Σ : Stack → AuxSpec` | Declared stack shape, including capacity |
+| `Caps : Action → Int<32>` | Actions accepted by the host and their values |
 
 The resolver takes the syntax tree and Γ as input and outputs the IR, a subset of the abstract syntax, with type information.
 
 ## 12. Typing judgments
 
-A judgment has the form `Γ ⊢ e : τ`: under environment Γ, e has type τ.
+Read `Γ ⊢ e : τ` as expression `e` has type `τ` in environment `Γ`.
+If all the premises of a rule hold, its conclusion follows.
+For example, `ipv4.ttl` is an 8-bit field, so `T-FieldPrim` gives `Γ ⊢ field(ipv4.ttl) : Int<8>`.
 
 ### 12.1 Values and expressions
 
-```
-[T-IntLit]                                  [T-FieldPrim]
-v ∈ [−2⁶³, 2⁶⁴)                            f is an N-bit primary field of protocol p
-─────────────────                          ─────────────────────────────────────
-Γ ⊢ const(v) : Int<·>                      Γ ⊢ field(f) : Int<N>
+<div class="inference">
 
-(untyped — N is decided by the context)
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `T-IntLit` | `v ∈ [−2⁶³, 2⁶⁴)` | `Γ ⊢ const(v) : Int<·>` |
+| `T-WideLit` | `n ∈ [0, 2¹²⁸)` | `Γ ⊢ wide(n) : Int<128>` |
+| `T-FieldPrim` | `f` is an `N`-bit primary field of `p` | `Γ ⊢ field(f) : Int<N>` |
+| `T-FieldAux` | `f` is an `N`-bit field of auxiliary header `h` extracted by `p` in the chain | `Γ ⊢ field(p.h.f) : Int<N>` |
+| `T-FieldStackStatic` | `f` is an `N`-bit field of `s[i]`<br>`i ∈ [0, capacity(s))` | `Γ ⊢ field(p.s[i].f) : Int<N>` |
+| `T-BoolLit` | `b ∈ {true, false}` | `Γ ⊢ bool_lit(b) : Bool` |
+| `T-ActionLit` | `a ∈ Caps` | `Γ ⊢ action_lit(a) : Action` |
 
+</div>
 
-[T-WideLit]
-n ∈ [0, 2¹²⁸)
-─────────────────────
-Γ ⊢ wide(n) : Int<128>
+The dot in `Int<·>` means the context determines the width.
+The following literals have fixed types.
 
+<div class="inference">
 
-[T-FieldAux]                                [T-FieldStackStatic]
-f is an N-bit field of aux header h         f is an N-bit field of entry i of stack s
-h ∈ aux extract of p, p ∈ chain             i ∈ [0, capacity(s))
-────────────────────────────────────       ─────────────────────────────────────
-Γ ⊢ field(p.h.f) : Int<N>                  Γ ⊢ field(p.s[i].f) : Int<N>
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `T-IPv4Lit` | `ipv4_lit` | `ipv4_lit : Int<32>` |
+| `T-IPv6Lit` | `ipv6_lit` | `ipv6_lit : Int<128>` |
+| `T-MACLit` | `mac_lit` | `mac_lit : Int<48>` |
+| `T-CIDR4Lit` | `cidr_lit(4, k)` | `cidr_lit(4, k) : CIDR4` |
+| `T-CIDR6Lit` | `cidr_lit(6, k)` | `cidr_lit(6, k) : CIDR6` |
 
-
-[T-IPv4Lit]   [T-IPv6Lit]   [T-MACLit]    [T-CIDR4Lit]               [T-CIDR6Lit]
-ipv4_lit       ipv6_lit       mac_lit      cidr_lit(4, k)             cidr_lit(6, k)
-─────────────  ─────────────  ──────────   ─────────────────          ─────────────────
-: Int<32>      : Int<128>     : Int<48>    : CIDR4                    : CIDR6
-
-
-[T-BoolLit]                       [T-ActionLit]
-b ∈ {true, false}                 a ∈ Caps
-─────────────────                ──────────────
-Γ ⊢ bool_lit(b) : Bool           Γ ⊢ action_lit(a) : Action
-```
+</div>
 
 When a network literal is compared with a field (§7.5, T-CmpCIDR4 / T-CmpCIDR6 in §12.3), the field's width is its width after T-FieldSlice of §3.4. `ipv6.dst[96:128]` is Int<32>, so it can be compared with an IPv4 literal; `ipv6.dst[64:128]` is Int<64>, so it cannot be compared with an IPv6 literal.
 
 ### 12.2 Arithmetic
 
-```
-[T-ArithBin]
-Γ ⊢ e₁ : Int<N>     Γ ⊢ e₂ : Int<M>
-op_a ∈ {+, −, *, /, %, &, |, ^, <<, >>}
-e₂ ≠ const(0) when op_a = / or %                   ; static div-zero reject (§6.1)
-──────────────────────────────────────────────
-Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>           ; the width is for literal narrowing; the value is computed in 64 bits (§13.9); bitwise / shift have the same result type
-```
+In `ipv4.ttl + 1`, the width of `ttl` sets the type of `1` to `Int<8>`. The expression also has type `Int<8>`.
+[§13.9](#139-arithmetic-evaluation) defines the runtime width.
+
+<div class="inference">
+
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `T-ArithBin` | `Γ ⊢ e₁ : Int<N>`<br>`Γ ⊢ e₂ : Int<M>`<br>`op_a ∈ {+, −, *, /, %, &, \|, ^, <<, >>}`<br>`op_a ∈ {/, %} ⇒ e₂ ≠ const(0)` | `Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>` |
+
+</div>
 
 The bitwise and shift operators (`&`, `|`, `^`, `<<`, `>>`) follow the same widening rule as arithmetic.
 The right operand of `<<` / `>>` is conceptually a scalar shift amount.
@@ -185,125 +182,79 @@ That context is either the width of the field it is compared with, or the width 
 
 ### 12.3 Comparison
 
-```
-[T-CmpEq-Int]
-Γ ⊢ e₁ : Int<N>     Γ ⊢ e₂ : Int<M>     op_c ∈ {==, !=}
-─────────────────────────────────────────────────────
-Γ ⊢ cmp(e₁, op_c, e₂) : Bool                                   ; widening to Int<max(N,M)>
+<div class="inference">
 
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `T-CmpEq-Int` | `Γ ⊢ e₁ : Int<N>`<br>`Γ ⊢ e₂ : Int<M>`<br>`op_c ∈ {==, !=}` | `Γ ⊢ cmp(e₁, op_c, e₂) : Bool` |
+| `T-CmpOrd-Int` | `Γ ⊢ e₁ : Int<N>`<br>`Γ ⊢ e₂ : Int<M>`<br>`op_c ∈ {<, ≤, >, ≥}` | `Γ ⊢ cmp(e₁, op_c, e₂) : Bool` |
+| `T-CmpCIDR4` | `Γ ⊢ e : Int<32>`<br>`op_c ∈ {==, !=}` | `Γ ⊢ cmp(e, op_c, cidr_lit(4,k)) : Bool` |
+| `T-CmpCIDR6` | `Γ ⊢ e : Int<128>`<br>`op_c ∈ {==, !=}` | `Γ ⊢ cmp(e, op_c, cidr_lit(6,k)) : Bool` |
+| `T-CmpAction` | `Γ ⊢ a : Action` | `Γ ⊢ cmp(action_keyword, ==, a) : Bool` |
 
-[T-CmpOrd-Int]
-Γ ⊢ e₁ : Int<N>     Γ ⊢ e₂ : Int<M>     op_c ∈ {<, ≤, >, ≥}
-─────────────────────────────────────────────────────
-Γ ⊢ cmp(e₁, op_c, e₂) : Bool                                   ; codegen max(N,M) ≤ 128 (both bracket and where-arith)
+</div>
 
-
-[T-CmpCIDR4]                                  [T-CmpCIDR6]
-Γ ⊢ e : Int<32>    op_c ∈ {==, !=}            Γ ⊢ e : Int<128>    op_c ∈ {==, !=}
-──────────────────────────────────             ──────────────────────────────────
-Γ ⊢ cmp(e, op_c, cidr_lit(4,k)) : Bool        Γ ⊢ cmp(e, op_c, cidr_lit(6,k)) : Bool
-
-(symmetric: the same type whether the literal is the LHS or the RHS, §6.2)
-
-
-[T-CmpAction]
-Γ ⊢ a : Action
-─────────────────────────────────
-Γ ⊢ cmp(action_keyword, ==, a) : Bool
-```
+Integer equality widens both operands to `Int<max(N,M)>`.
+For ordered comparisons in brackets and `where`, code generation requires `max(N,M) ≤ 128`.
+The CIDR rules apply with the literal on either side (§6.2).
 
 No rule covers an ordered comparison on `CIDR4`, `CIDR6`, `Action` or `Bool`, so such a comparison is a type error. A comparison with `action` takes only the form `action == NAME`; `!=` and the swapped form are not in the syntax (§6.2).
 
 ### 12.4 Bool atoms and logical connectives
 
-```
-[T-Where-Bool-Decay]
-Γ ⊢ e : Int<N>
-─────────────────────────────────                  ; an Int<N> in a "Bool context" is coerced as != 0
-Γ ⊢ atom_arith(e, !=, const(0)) : Bool
+In a Boolean context, an integer expression `e` means `e != 0`.
 
+<div class="inference">
 
-[T-Where-BoolLit]                  [T-Where-Exists]
-b ∈ {true, false}                  f_aux is an aux ref (`<proto>.<aux>` shape)
-──────────────────                ─────────────────────────────────────
-Γ ⊢ atom_bool_lit(b) : Bool       Γ ⊢ atom_bool_exists(f_aux) : Bool
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `T-Where-Bool-Decay` | `Γ ⊢ e : Int<N>` | `Γ ⊢ atom_arith(e, !=, const(0)) : Bool` |
+| `T-Where-BoolLit` | `b ∈ {true, false}` | `Γ ⊢ atom_bool_lit(b) : Bool` |
+| `T-Where-Exists` | `f_aux` has the form `<proto>.<aux>` | `Γ ⊢ atom_bool_exists(f_aux) : Bool` |
+| `T-Where-BoolEq` | `Γ ⊢ w₁ : Bool`<br>`Γ ⊢ w₂ : Bool`<br>`op_eq ∈ {==, !=}` | `Γ ⊢ atom_bool_eq(w₁, op_eq, w₂) : Bool` |
+| `T-And` | `Γ ⊢ w₁ : Bool`<br>`Γ ⊢ w₂ : Bool` | `Γ ⊢ and(w₁, w₂) : Bool` |
+| `T-Or` | `Γ ⊢ w₁ : Bool`<br>`Γ ⊢ w₂ : Bool` | `Γ ⊢ or(w₁, w₂) : Bool` |
+| `T-Not` | `Γ ⊢ w : Bool` | `Γ ⊢ not(w) : Bool` |
+| `T-Quant` | `Γ, x : aux-stack(s) ⊢ w : Bool`<br>`κ ∈ {any, all}`<br>Exactly one unindexed reference to `s` in `w` denotes the iteration variable `x` | `Γ ⊢ atom_quant(κ, w) : Bool` |
 
+</div>
 
-[T-Where-Valid]                                     [T-Pred-Valid]
-r resolves statically to layer p                    π̄ is the bracket of layer p
-skip-region(V(p))                                  skip-region(V(p))
-────────────────────────────                      ──────────────────────
-Γ ⊢ atom_valid(r) : Bool                           Γ ⊢_p valid : Bool
+The predicate `skip-region(spec)` requires a byte counter delimiting the option region and no `@kunai_option_region[on_fault=fail]` declaration.
+Using `options.valid` on any other layer is a type error.
+In both forms, `options` must match the option segment name of `p`.
 
-skip-region(spec): the parser of spec has an option region whose length the header declares (a walk bounded by a counter that counts bytes),
-and does not declare `@kunai_option_region[on_fault=fail]`. Writing it on a layer that does not satisfy this is ill-typed.
-In both `r.options.valid` and `[options.valid]`, `options` must match the name of the option segment of p.
+<div class="inference">
 
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `T-Where-Valid` | `r` resolves statically to layer `p`<br>`skip-region(V(p))` | `Γ ⊢ atom_valid(r) : Bool` |
+| `T-Pred-Valid` | `π̄` is the bracket predicate list of `p`<br>`skip-region(V(p))` | `Γ ⊢_p valid : Bool` |
 
-[T-Where-BoolEq]
-Γ ⊢ w₁ : Bool     Γ ⊢ w₂ : Bool     op_eq ∈ {==, !=}
-─────────────────────────────────────────────────
-Γ ⊢ atom_bool_eq(w₁, op_eq, w₂) : Bool
-
-
-[T-And] [T-Or]                          [T-Not]
-Γ ⊢ w₁ : Bool    Γ ⊢ w₂ : Bool          Γ ⊢ w : Bool
-────────────────────────────────       ─────────────────
-Γ ⊢ and(w₁, w₂) : Bool                 Γ ⊢ not(w) : Bool
-Γ ⊢ or(w₁, w₂) : Bool
-
-
-[T-Quant]
-Γ, x : aux-stack(s) ⊢ w : Bool         exactly 1 index-less reference to stack s in w
-κ ∈ {any, all}                         (= iteration variable)
-──────────────────────────────────
-Γ ⊢ atom_quant(κ, w) : Bool
-```
+</div>
 
 ### 12.5 The whole filter
 
-```
-[T-Layer]
-proto(p, ℓ?, q, π̄):
-  p ∈ V
-  q is in a context that allows it (head of the chain + extractability by the parser machine)
-  ∀ π ∈ π̄. Γ ⊢ π : Predicate-of-p
-─────────────────────────────────────────
-Γ ⊢ proto(p, ℓ?, q, π̄) : LayerOK
+<div class="inference">
 
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `T-Layer` | `p ∈ V`<br>The chain position and parser permit `q`<br>`∀ π ∈ π̄. Γ ⊢ π : Predicate-of-p` | `Γ ⊢ proto(p, ℓ?, q, π̄) : LayerOK` |
+| `T-LayerAlt` | `∀ L ∈ L̄. Γ ⊢ L : LayerOK`<br>`∀ L ∈ L̄. L = proto(p, ℓ?, 1, π̄)`<br>The choice follows a parent with a Field dispatch constant for each branch. Sizes may differ (D-004). | `Γ ⊢ alt(L̄) : LayerOK` |
+| `T-Filter` | `Γ ⊢ L̄ : LayerOK*`<br>`Γ ⊢ w : Bool` when present<br>`∀ c ∈ c̄. Γ ⊢ c : CaptureOK` | `Γ ⊢ ⟨L̄, w?, c̄⟩ : FilterOK` |
 
-[T-LayerAlt]
-∀ L ∈ L̄. Γ ⊢ L : LayerOK
-∀ L ∈ L̄. L = proto(p, ℓ?, 1, π̄)  and  a Field dispatch const from the parent to p exists
-alt(L̄) is not the head of the chain
-────────────────────────────────────────────────
-Γ ⊢ alt(L̄) : LayerOK
-
-(the alternatives may differ in size, D-004)
-
-
-[T-Filter]
-Γ ⊢ L̄ : LayerOK*
-Γ ⊢ w? : Bool     (when w is present)
-∀ c ∈ c̄. Γ ⊢ c : CaptureOK
-─────────────────────────────────────────
-Γ ⊢ ⟨L̄, w?, c̄⟩ : FilterOK
-```
+</div>
 
 #### Rules that depend on the host
 
 A host where the kernel moves the outer VLAN tag into skb metadata, such as tc, cgroup-skb or netfilter, sets `vlanInMetadata`. On such a host, a `vlan` / `qinq` layer at the outer tag position must be optional. A layer is at the outer tag position when the root of the chain is `eth` and only tags lie between the root and that layer. The tags are `vlan` and `qinq`, and an alternation made only of tags also counts as a tag. The check looks only at the protocol names of the chain.
 
-```
-[T-Layer-OuterTag]                              ; D-008
-H.vlanInMetadata
-L̄ = L_0 · L_1 · … · L_k,   L_0 = proto(eth, ℓ?, 1, π̄)
-∀ j ∈ (0, i).  tag(L_j)
-L_i = proto(p, ℓ?, q, π̄)  or  L_i = alt(L̄')  and  proto(p, ℓ?, q, π̄) ∈ L̄'
-p ∈ {vlan, qinq}     lo(q) ≥ 1
-─────────────────────────────────────────────
-Γ ⊬ L_i : LayerOK
-```
+<div class="inference">
+
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `T-Layer-OuterTag` | `H.vlanInMetadata`<br>`L̄ = L_0 · L_1 · … · L_k`<br>`L_0 = proto(eth, ℓ?, 1, π̄)`<br>`∀ j ∈ (0, i). tag(L_j)`<br>`L_i = proto(p, ℓ?, q, π̄) ∨ (L_i = alt(L̄′) ∧ proto(p, ℓ?, q, π̄) ∈ L̄′)`<br>`p ∈ {vlan, qinq} ∧ lo(q) ≥ 1` | `Γ ⊬ L_i : LayerOK` |
+
+</div>
 
 `H` is the declaration of the host that receives the filter (`Caps` in Γ). `tag(L)` holds when L is `proto(p, …)` with p ∈ {vlan, qinq}, or when L is `alt(L̄')` and every member of L̄' is. `lo(q)` is the quantifier's lower bound; members of an alternation have no quantifier, so it is 1 for them. [T-Layer] cannot apply to a layer that this rule matches.
 
@@ -313,101 +264,100 @@ An optional outer tag does not match this rule and compiles, including reads in 
 
 ## 13. Operational semantics
 
-Filter evaluation is defined in big-step (`⇓`) form. Each packet is judged `accept` or `reject`.
+Each packet receives a verdict of `accept` or `reject`.
+The arrow `⇓` relates an expression or filter to its final result (big-step semantics).
+
+<div class="spec-index">
+
+- [13.1 State](#131-states-and-judgments)
+- [13.2 Filter](#132-the-whole-filter)
+- [13.3 Chain](#133-layer-chain)
+- [13.4 Single layer](#134-single-layer-proto-q--1)
+- [13.5 Quantifiers](#135-quantifiers)
+- [13.6 Capture range](#136-capture-evaluation)
+- [13.7 Predicates](#137-bracket-predicates)
+- [13.8 Where](#138-where-expressions)
+- [13.9 Arithmetic](#139-arithmetic-evaluation)
+
+</div>
 
 ### 13.1 States and judgments
 
-```
-σ = ⟨π, α, Λ⟩
-  π : ℕ                                       cursor (byte offset, initially 0)
-  α : (LayerInst × AuxName) ⇀ AuxView         aux extraction record (offset + bytes of each extracted aux header)
-  Λ : Label → LayerInst                       label-to-instance binding (extended while the chain is resolved)
+The packet `P` is an immutable byte sequence.
+Reading each layer updates the state `σ = ⟨π, α, Λ⟩`.
+Here `π` denotes the cursor. In §11 it denotes a predicate.
 
-P : Packet                                    bytes (immutable)
+| State | Meaning |
+| --- | --- |
+| `π : ℕ` | Byte offset, initially 0 |
+| `α : (LayerInst × AuxName) ⇀ AuxView` | Offset and bytes of each extracted auxiliary header |
+| `Λ : Label → LayerInst` | Label bindings built as the chain advances |
 
-Judgments:
-  ⟨L̄, σ⟩ ⇓_P σ' ✓                            the whole chain succeeds, with final state σ'
-  ⟨L̄, σ⟩ ⇓_P ✗                                 the chain fails somewhere
-  ⟨w, σ⟩ ⇓_P b                                a where expression evaluates to b ∈ Bool
-  ⟨e, σ⟩ ⇓_P n                                an arith expression evaluates to n ∈ Int
-  ⟨F, P⟩ ⇓ accept(α, Λ, captures) | reject     final verdict of the whole filter
-```
+| Judgment | Meaning |
+| --- | --- |
+| `⟨L̄, σ⟩ ⇓_P σ' ✓` | The chain succeeds with final state `σ'` |
+| `⟨L̄, σ⟩ ⇓_P ✗` | The chain fails |
+| `⟨w, σ⟩ ⇓_P b` | The `where` expression yields `b ∈ Bool` |
+| `⟨e, σ⟩ ⇓_P n` | Arithmetic yields `n ∈ Int` |
+| `⟨F, P⟩ ⇓ accept(α, Λ, captures) \| reject` | Final filter verdict |
 
 ### 13.2 The whole filter
 
-```
-[E-Filter-Accept]
-⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓
-w is empty, or ⟨w, ⟨π', α', Λ'⟩⟩ ⇓_P true
-captures = eval-captures(c̄, ⟨π', α', Λ'⟩, P)
-─────────────────────────────────────────────
-⟨⟨L̄, w?, c̄⟩, P⟩ ⇓ accept(α', Λ', captures)
+The filter accepts a packet when the chain succeeds and both the filter and capture conditions hold.
 
+<div class="inference">
 
-[E-Filter-Reject-Chain]                        [E-Filter-Reject-Where]
-⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ✗                          the chain is ✓ but ⟨w, σ⟩ ⇓_P false
-─────────────────                              ────────────────────────────
-⟨F, P⟩ ⇓ reject                                ⟨F, P⟩ ⇓ reject
-```
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `E-Filter-Accept` | `⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓`<br>`w` absent or `⟨w, ⟨π', α', Λ'⟩⟩ ⇓_P true`<br>`captures = eval-captures(c̄, ⟨π', α', Λ'⟩, P)` | `⟨⟨L̄, w?, c̄⟩, P⟩ ⇓ accept(α', Λ', captures)` |
+| `E-Filter-Reject-Chain` | `⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ✗` | `⟨F, P⟩ ⇓ reject` |
+| `E-Filter-Reject-Where` | Chain succeeds and `⟨w, σ⟩ ⇓_P false` | `⟨F, P⟩ ⇓ reject` |
+
+</div>
 
 ### 13.3 Layer chain
 
-```
-[E-Chain-Empty]
-─────────────────
-⟨ε, σ⟩ ⇓_P σ ✓
+<div class="inference">
 
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `E-Chain-Empty` | None | `⟨ε, σ⟩ ⇓_P σ ✓` |
+| `E-Chain-Cons` | `⟨L, σ⟩ ⇓_P σ' ✓`<br>`⟨L̄, σ'⟩ ⇓_P σ'' ✓` | `⟨L · L̄, σ⟩ ⇓_P σ'' ✓` |
+| `E-Chain-Fail` | `⟨L, σ⟩ ⇓_P ✗` | `⟨L · L̄, σ⟩ ⇓_P ✗` |
 
-[E-Chain-Cons]
-⟨L, σ⟩ ⇓_P σ' ✓        ⟨L̄, σ'⟩ ⇓_P σ'' ✓
-────────────────────────────────────────────
-⟨L · L̄, σ⟩ ⇓_P σ'' ✓
-
-
-[E-Chain-Fail]
-⟨L, σ⟩ ⇓_P ✗
-─────────────────
-⟨L · L̄, σ⟩ ⇓_P ✗
-```
+</div>
 
 ### 13.4 Single layer (proto, q = 1)
 
-```
-[E-Layer-Proto-1]
-L = proto(p, ℓ?, 1, π̄)
-π + |p_header| ≤ |P|
-parent_dispatch(p, ⟨π, α, Λ⟩, P) = ok          ; p can be derived from the dispatch const of the parent layer
-⟨α', ok⟩ = aux-extract(p, π, P, α)            ; aux extraction by the §14 parser machine
-inst = layer-instance-of(p, π, ok)             ; ok is read by [E-Pred-Valid] / [E-W-Valid]
-π' = π + total_bytes(p, P, π)                 ; total size of the primary header + extracted aux headers; the declared header length if ok = false (D-029)
-Λ' = Λ ⊕ {ℓ ↦ inst}                           ; bind the label if there is one
-∀ ρ ∈ π̄. ⟨ρ, ⟨π', α', Λ'⟩⟩ ⇓_P true           ; every bracket predicate holds
-─────────────────────────────────────────────
-⟨L, ⟨π, α, Λ⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓
+For `L = proto(p, ℓ?, 1, π̄)`, check the bounds and parent dispatch, then extract auxiliary headers with the parser in §14.
+Bind the label `ℓ` if present and test the bracket predicates in the updated state.
 
+<div class="inference">
 
-[E-Layer-Proto-1-Fail-Bounds]                 [E-Layer-Proto-1-Fail-Disp]
-π + |p_header| > |P|                          parent_dispatch(p, σ, P) = mismatch
-─────────────────                             ─────────────────────────────────
-⟨L, σ⟩ ⇓_P ✗                                  ⟨L, σ⟩ ⇓_P ✗
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `E-Layer-Proto-1` | `π + \|p_header\| ≤ \|P\|`<br>`parent_dispatch(p, ⟨π, α, Λ⟩, P) = ok`<br>`⟨α', ok⟩ = aux-extract(p, π, P, α)`<br>`inst = layer-instance-of(p, π, ok)`<br>`π' = π + total_bytes(p, P, π)`<br>`Λ' = Λ ⊕ {ℓ ↦ inst}`<br>`∀ ρ ∈ π̄. ⟨ρ, ⟨π', α', Λ'⟩⟩ ⇓_P true` | `⟨L, ⟨π, α, Λ⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓` |
+| `E-Layer-Proto-1-Fail-Bounds` | `π + \|p_header\| > \|P\|` | `⟨L, σ⟩ ⇓_P ✗` |
+| `E-Layer-Proto-1-Fail-Disp` | `parent_dispatch(p, σ, P) = mismatch` | `⟨L, σ⟩ ⇓_P ✗` |
+| `E-Layer-Proto-1-Fail-Pred` | `∃ ρ ∈ π̄. ⟨ρ, σ'⟩ ⇓_P false` | `⟨L, σ⟩ ⇓_P ✗` |
 
-[E-Layer-Proto-1-Fail-Pred]
-∃ ρ ∈ π̄. ⟨ρ, σ'⟩ ⇓_P false
-─────────────────────────────
-⟨L, σ⟩ ⇓_P ✗
+</div>
 
-[E-Layer-Alt-First]                           ; D-004 / D-010
-L̄ = L_1 · … · L_k
-∃ i. parent_dispatch(p_i, σ, P) = ok  and  ∀ j < i. parent_dispatch(p_j, σ, P) = miss
-⟨L_i, σ⟩ ⇓_P r                                ; the result of the chosen alternative is the result of alt (later alternatives are not tried)
-─────────────────────────────────────────────
-⟨alt(L̄), σ⟩ ⇓_P r
+The value of `total_bytes` includes the primary header and extracted auxiliary headers.
+If `ok = false`, use the declared length (D-029).
+Both `E-Pred-Valid` and `E-W-Valid` read this flag.
 
-[E-Layer-Alt-None]
-∀ i. parent_dispatch(p_i, σ, P) = miss
-─────────────────────────────────────────────
-⟨alt(L̄), σ⟩ ⇓_P ✗
-```
+For `L̄ = L_1 · … · L_k`, the first branch matching the dispatch determines the result.
+Even if that branch fails, evaluation stops (D-004, D-010).
+
+<div class="inference">
+
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `E-Layer-Alt-First` | `∃ i. parent_dispatch(p_i, σ, P) = ok`<br>`∀ j < i. parent_dispatch(p_j, σ, P) = miss`<br>`⟨L_i, σ⟩ ⇓_P r` | `⟨alt(L̄), σ⟩ ⇓_P r` |
+| `E-Layer-Alt-None` | `∀ i. parent_dispatch(p_i, σ, P) = miss` | `⟨alt(L̄), σ⟩ ⇓_P ✗` |
+
+</div>
 
 `parent_dispatch(p, σ, P)` first returns miss when the previous header is p itself and carries p's end mark (`<SELF>_CHAIN_END_<FIELD>`, such as the MPLS s-bit = 1).
 This check runs before the dispatch constant kind is inspected.
@@ -422,50 +372,38 @@ Putting `?` / `*` / `{0,m}` under NO_CHECK is a type error, because absence cann
 
 ### 13.5 Quantifiers
 
-For a quantifier `q`, the reduction of `L(q)` is defined by whether the q-iteration succeeds. `L(1)` is as in §13.4. The others are defined by iteration plus constraints on the lower and upper bounds.
+The quantifier `q` sets the bounds on repetitions of `L(1)` from §13.4.
+For example, `?` permits zero or one occurrence and `{n,m}` permits `n` through `m` occurrences.
 
-```
-[E-Quant-Optional]                            ; q = ?
-proto(p, ?, π̄) at most once:
-  case A:  ⟨L(1), σ⟩ ⇓_P σ' ✓  and  ended(p, σ')   ⇒  ⟨L(?), σ⟩ ⇓_P σ' ✓
-  case B:  parent_dispatch(p, σ, P) = miss          ⇒  ⟨L(?), σ⟩ ⇓_P σ ✓        ; skip
-  case C:  ⟨L(1), σ⟩ ⇓_P σ' ✓  and  ¬ended(p, σ')  ⇒  ⟨L(?), σ⟩ ⇓_P ✗        ; D-024
+`E-Quant-Optional` uses the presence of a layer and its end mark to evaluate `L(?)`.
 
+| Case | Condition and result |
+| --- | --- |
+| `A` | `⟨L(1), σ⟩ ⇓_P σ' ✓ ∧ ended(p, σ')`<br>`⇒ ⟨L(?), σ⟩ ⇓_P σ' ✓` |
+| `B` | `parent_dispatch(p, σ, P) = miss`<br>`⇒ ⟨L(?), σ⟩ ⇓_P σ ✓` |
+| `C` | `⟨L(1), σ⟩ ⇓_P σ' ✓ ∧ ¬ended(p, σ')`<br>`⇒ ⟨L(?), σ⟩ ⇓_P ✗` (D-024) |
 
-[E-Quant-Range-Step {n,m}]                    ; q = {n,m},  n ≤ m
-σ_0 = σ
-∀ i ∈ [0, k).  ⟨L(1), σ_i⟩ ⇓_P σ_{i+1} ✓
-stop at i = k with parent_dispatch(p, σ_k, P) = miss, or at k = m
-n ≤ k ≤ m
-if k = m ≥ 1, then ended(p, σ_m)
-─────────────────────────────────────────────
-⟨L({n,m}), σ⟩ ⇓_P σ_k ✓
+For `L({n,m})`, assume `n ≤ m` and start from `σ_0 = σ`.
+Let `k` count successful reads of `L(1)`.
 
+<div class="inference">
 
-[E-Quant-Range-Fail {n,m}]
-k < n in the above
-─────────────────
-⟨L({n,m}), σ⟩ ⇓_P ✗
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `E-Quant-Range-Step` | `∀ i ∈ [0, k). ⟨L(1), σ_i⟩ ⇓_P σ_{i+1} ✓`<br>`parent_dispatch(p, σ_k, P) = miss ∨ k = m`<br>`n ≤ k ≤ m`<br>`k = m ≥ 1 ⇒ ended(p, σ_m)` | `⟨L({n,m}), σ⟩ ⇓_P σ_k ✓` |
+| `E-Quant-Range-Fail` | At the stopping point, `k < n` | `⟨L({n,m}), σ⟩ ⇓_P ✗` |
+| `E-Quant-Range-Fail-Overrun` | At `k = m ≥ 1`, only the last premise of Range-Step fails<br>`¬ended(p, σ_m)` (D-024) | `⟨L({n,m}), σ⟩ ⇓_P ✗` |
+| `E-Quant-Range-Fail-Extract` | `∃ i < m. ∀ j < i. ⟨L(1), σ_j⟩ ⇓_P σ_{j+1} ✓`<br>`parent_dispatch(p, σ_i, P) = ok`<br>`⟨L(1), σ_i⟩ ⇓_P ✗` | `⟨L({n,m}), σ⟩ ⇓_P ✗` |
 
+</div>
 
-[E-Quant-Range-Fail-Overrun {n,m}]            ; D-024
-all premises of Range-Step but the last hold with k = m ≥ 1
-¬ended(p, σ_m)
-─────────────────
-⟨L({n,m}), σ⟩ ⇓_P ✗
+| Rule | Equivalent bounded form |
+| --- | --- |
+| `E-Quant-Plus` | `L(+) ≡ L({1, m_chain})` |
+| `E-Quant-Star` | `L(*) ≡ L({0, m_chain})` |
+| `E-Quant-Open` | `L({n,}) ≡ L({n, m_chain})` |
 
-
-[E-Quant-Range-Fail-Extract {n,m}]
-∃ i < m.  ∀ j < i. ⟨L(1), σ_j⟩ ⇓_P σ_{j+1} ✓
-parent_dispatch(p, σ_i, P) = ok   and   ⟨L(1), σ_i⟩ ⇓_P ✗      ; out of bounds, or a predicate fails
-─────────────────────────────────────────────
-⟨L({n,m}), σ⟩ ⇓_P ✗
-
-
-[E-Quant-Plus]    ≡  L({1, m_chain})            ; m_chain is <SELF>_MAX_DEPTH of the vocabulary
-[E-Quant-Star]    ≡  L({0, m_chain})
-[E-Quant-Open]    ≡  L({n, m_chain})            ; q = {n,}
-```
+#### When iteration stops
 
 Here `m_chain` is the `<SELF>_MAX_DEPTH` declared by the protocol's vocabulary; for `mpls`, it is 8. `evalProtoLayer` in Lean's `Eval/Layer.lean` uses `spec.maxDepth` and treats values above 32 (`chainCap`) as illTyped. Go enforces the same limit of 32 (`bpfLoopChainCap`).
 
@@ -495,62 +433,71 @@ An open bound becomes `<PROTO>_MAX_DEPTH` instances, matching the fuel of `itera
 
 `eval-captures` resolves each capture clause into a byte range from the chain state ⟨π', α', Λ'⟩ after the layers are resolved.
 
-```
-captures : list of (offset_start, offset_end, view)
-  view ⊆ P[offset_start..offset_end]
+When every gate is true, `eval-captures(c̄, σ, P) = [eval-cap(c, σ, P) | c ∈ c̄]`.
+If any gate is false, `⟨F, P⟩ ⇓ reject`.
+Each capture condition combines with the filter condition by logical AND (D-021).
 
-eval-captures(c̄, σ, P) = [eval-cap(c, σ, P) | c ∈ c̄]          ; only when ∀ c ∈ c̄. gate(c, σ) = true
-                                                                 ; if any gate is false, ⟨F, P⟩ ⇓ reject
+| Gate | Value |
+| --- | --- |
+| `gate(cap(spec, ε), σ)` | `true` |
+| `gate(cap(spec, w), σ)` | `⟨w, σ⟩ ⇓_P true` |
 
-gate(cap(spec, ε),  σ)         = true
-gate(cap(spec, w),  σ)         = ⟨w, σ⟩ ⇓_P true             ; per-capture where clause, ANDed with the where of the whole filter (D-021)
+Each result is a triple `(offset_start, offset_end, view)` with `view ⊆ P[offset_start..offset_end]`.
+The table abbreviates the view as `…`.
 
-eval-cap(cap(all, _), σ, P)             = (0, |P|, P)
-eval-cap(cap(headers, _), σ, P)         = (0, min(hdrs(L̄), |P|), …)          ; hdrs is a constant fixed by the shape of the chain (D-039)
-eval-cap(cap(headers+N, _), σ, P)       = (0, min(hdrs(L̄) + N, |P|), …)
-eval-cap(cap(label+N, _), σ, P)         = (off(Λ[label]), min(off(...) + |label_layer| + N, |P|), …)
-                                                                 ; when Λ[label] is missing (the layer was skipped), this clause is left out (D-020).
-                                                                 ; the implementation's capture length is the compile-time maximum (all instances present), so it captures extra bytes when they are missing
+| `spec` | `eval-cap(cap(spec, _), σ, P)` |
+| --- | --- |
+| `all` | `(0, \|P\|, P)` |
+| `headers` | `(0, min(hdrs(L̄), \|P\|), …)` |
+| `headers+N` | `(0, min(hdrs(L̄) + N, \|P\|), …)` |
+| `label+N` | `(off(Λ[label]), min(off(Λ[label]) + \|label_layer\| + N, \|P\|), …)` |
+| `proto+N` | `(off(layer_of(proto)), …)` |
+| `absolute(N)` | `(0, min(N, \|P\|), …)` |
+| `layer-target` | Byte range of the layer instance |
 
-hdrs(L̄)                 = Σ_{L ∈ L̄} hdrs(L)
-hdrs(proto(p, _, q, _)) = fixed(p) × inst(q)                     ; fixed(p) = the fixed header length of p (options / extension headers not included)
-hdrs(alt(L̄))            = max_{L ∈ L̄} hdrs(L)
-inst(1) = inst(?) = 1,  inst({n,m}) = m,  inst(+) = inst(*) = inst({n,}) = m_chain(p)   ; m_chain of §13.5 (illTyped above 32)
-eval-cap(cap(proto+N, _), σ, P)         = (off(layer_of(proto)), …)
-eval-cap(cap(absolute(N), _), σ, P)     = (0, min(N, |P|), …)
-eval-cap(cap(layer-target,_), σ, P)     = byte range of the layer instance
-```
+If a layer was skipped and `Λ[label]` is absent, omit that clause (D-020).
+The implementation uses the compile-time upper bound with every instance present, so it can capture extra bytes when some are missing.
+
+The chain structure determines the constant `hdrs` (D-039).
+The fixed length `fixed(p)` excludes options and extension headers. The bound `m_chain(p)` comes from §13.5.
+
+| Expression | Value |
+| --- | --- |
+| `hdrs(L̄)` | `Σ_{L ∈ L̄} hdrs(L)` |
+| `hdrs(proto(p, _, q, _))` | `fixed(p) × inst(q)` |
+| `hdrs(alt(L̄))` | `max_{L ∈ L̄} hdrs(L)` |
+| `inst(1), inst(?)` | `1` |
+| `inst({n,m})` | `m` |
+| `inst(+), inst(*), inst({n,})` | `m_chain(p)` |
 
 In the implementation, `pkg/kunai/codegen/capture.go` expands `eval-captures` into BPF instructions and writes the view to the perf event.
 
 ### 13.7 Bracket predicates
 
-```
-[E-Pred-Cmp]
-⟨field(f), σ⟩ ⇓_P n_f
-v_n = lift(v) : Int<N>                       ; numeric value of v when it is int_lit / ipv4_lit / ...
-op_c(n_f, v_n) = b
-─────────────────────────────────────────────
-⟨cmp(f, op_c, v), σ⟩ ⇓_P b
-```
+The function `lift(v)` converts a literal to a number.
+Each element `a` in an `in` list is an integer, IPv4, IPv6, MAC or CIDR literal, or an inclusive range.
+The comparison `op_=` uses `==` from `E-Pred-Cmp`, which tests prefix membership for CIDR.
 
-```
-[E-Pred-In]                                            [E-Pred-InSet]
-⟨field(f), σ⟩ ⇓_P n_f                                  ⟨field(f), σ⟩ ⇓_P n_f
-b = ∃ a ∈ ā. (a = v ∧ op_=(n_f, v) )                   S = sets_H(name)                 ; a set the host declared; ill-typed if there is none
-        ∨ (a = lo..hi ∧ lo ≤ n_f ≤ hi)                 width(S) = 8·ldx(f)              ; the key width is the smallest load window of 1/2/4/8 bytes that covers the bit range of f, so 3-byte and 6-byte fields take 4 / 8 bytes. A slice is counted by its bit range in the header: `traffic_class[0:4]` is 1 byte, `[0:6]` is 2 bytes. A whole Int<128> field, including `[0:128]`, is 16 (D-036)
-        ; v is an int / ipv4 / ipv6 / mac / cidr literal. op_= is the `==` of [E-Pred-Cmp]; for a cidr it is a prefix match
-─────────────────────────────────                      b = (n_f ∈ members(S))           ; the host does the lookup after the filter and ANDs it into the verdict
-⟨in(f, ā), σ⟩ ⇓_P b                                    ─────────────────────────────────
-                                                       ⟨in(f, @name), σ⟩ ⇓_P b
-```
+<div class="inference">
 
-```
-[E-Pred-Valid]
-inst = the instance of this layer (in σ')
-─────────────────────────────
-⟨valid, σ'⟩ ⇓_P ok(inst)                     ; ok is the flag that aux-extract of §14.4 returns
-```
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `E-Pred-Cmp` | `⟨field(f), σ⟩ ⇓_P n_f`<br>`v_n = lift(v) : Int<N>`<br>`op_c(n_f, v_n) = b` | `⟨cmp(f, op_c, v), σ⟩ ⇓_P b` |
+| `E-Pred-In` | `⟨field(f), σ⟩ ⇓_P n_f`<br>`b = ∃ a ∈ ā. ((a = v ∧ op_=(n_f, v)) ∨ (a = lo..hi ∧ lo ≤ n_f ≤ hi))` | `⟨in(f, ā), σ⟩ ⇓_P b` |
+| `E-Pred-InSet` | `⟨field(f), σ⟩ ⇓_P n_f`<br>`S = sets_H(name)`<br>`width(S) = 8·ldx(f)`<br>`b = (n_f ∈ members(S))` | `⟨in(f, @name), σ⟩ ⇓_P b` |
+| `E-Pred-Valid` | `inst` is the layer instance in `σ'`. See §14.4 for `ok`. | `⟨valid, σ'⟩ ⇓_P ok(inst)` |
+
+</div>
+
+#### Key width for named sets
+
+The host declares `sets_H(name)`. An undeclared name is a type error.
+The host looks up the key after evaluating the filter and combines the result with its verdict using logical AND.
+
+The load width `ldx(f)` is the smallest window of 1, 2, 4 or 8 bytes covering the field bits in the header.
+Fields of 3 and 6 bytes use 4 and 8 bytes respectively.
+The slices `traffic_class[0:4]` and `traffic_class[0:6]` use 1 and 2 bytes respectively.
+A whole `Int<128>` field, including `[0:128]`, uses 16 bytes (D-036).
 
 The layer of `in @name` must sit at a position where it is always extracted.
 On a quantified layer (`?`, `*`, `+`, `{n,m}`) or a member of an alternation, it is ill-typed because some paths would not write the key (D-036).
@@ -572,91 +519,80 @@ Unindexed iterators and dynamic indexes are ill-typed in a bracket; use `where` 
 
 ### 13.8 Where expressions
 
-```
-[E-W-And]                                     [E-W-Or]
-⟨w₁, σ⟩ ⇓_P b₁    ⟨w₂, σ⟩ ⇓_P b₂              ⟨w₁, σ⟩ ⇓_P b₁    ⟨w₂, σ⟩ ⇓_P b₂
-b = b₁ ∧ b₂                                   b = b₁ ∨ b₂
-─────────────────────────                     ─────────────────────────
-⟨and(w₁, w₂), σ⟩ ⇓_P b                       ⟨or(w₁, w₂), σ⟩ ⇓_P b
+<div class="inference">
 
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `E-W-And` | `⟨w₁, σ⟩ ⇓_P b₁`<br>`⟨w₂, σ⟩ ⇓_P b₂`<br>`b = b₁ ∧ b₂` | `⟨and(w₁, w₂), σ⟩ ⇓_P b` |
+| `E-W-Or` | `⟨w₁, σ⟩ ⇓_P b₁`<br>`⟨w₂, σ⟩ ⇓_P b₂`<br>`b = b₁ ∨ b₂` | `⟨or(w₁, w₂), σ⟩ ⇓_P b` |
+| `E-W-Not` | `⟨w, σ⟩ ⇓_P b` | `⟨not(w), σ⟩ ⇓_P ¬b` |
+| `E-W-BoolLit` | None | `⟨atom_bool_lit(b), σ⟩ ⇓_P b` |
+| `E-W-BoolEq-iff` | `⟨w₁, σ⟩ ⇓_P b₁`<br>`⟨w₂, σ⟩ ⇓_P b₂` | `⟨atom_bool_eq(w₁, ==, w₂), σ⟩ ⇓_P (b₁ ↔ b₂)` |
+| `E-W-BoolEq-xor` | `⟨w₁, σ⟩ ⇓_P b₁`<br>`⟨w₂, σ⟩ ⇓_P b₂` | `⟨atom_bool_eq(w₁, !=, w₂), σ⟩ ⇓_P (b₁ ⊕ b₂)` |
 
-[E-W-Not]                                     [E-W-Arith]
-⟨w, σ⟩ ⇓_P b                                  ⟨e₁, σ⟩ ⇓_P n₁    ⟨e₂, σ⟩ ⇓_P n₂
-─────────────────                             op_c(n₁, n₂) = b
-⟨not(w), σ⟩ ⇓_P ¬b                            ────────────────────────────────
-                                              ⟨atom_arith(e₁, op_c, e₂), σ⟩ ⇓_P b
+</div>
 
+#### Comparisons and layer presence
 
-[E-W-LitCmp]                                  [E-W-Action]
-⟨field(f), σ⟩ ⇓_P n                          a_actual = host-action-of(σ)        ; fexit only
-v_n = lift(v_net)                            op_c(a_actual, a) = b
-op_c(n, v_n) = b                             ────────────────────────────────
-─────────────────────────                    ⟨atom_action(action == a), σ⟩ ⇓_P b
-⟨atom_lit_cmp(f, op_c, v_net), σ⟩ ⇓_P b
+<div class="inference">
 
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `E-W-Arith` | `⟨e₁, σ⟩ ⇓_P n₁`<br>`⟨e₂, σ⟩ ⇓_P n₂`<br>`op_c(n₁, n₂) = b` | `⟨atom_arith(e₁, op_c, e₂), σ⟩ ⇓_P b` |
+| `E-W-LitCmp` | `⟨field(f), σ⟩ ⇓_P n`<br>`v_n = lift(v_net)`<br>`op_c(n, v_n) = b` | `⟨atom_lit_cmp(f, op_c, v_net), σ⟩ ⇓_P b` |
+| `E-W-Action` | fexit only<br>`a_actual = host-action-of(σ)`<br>`op_c(a_actual, a) = b` | `⟨atom_action(action == a), σ⟩ ⇓_P b` |
+| `E-W-Exists` | `(LayerInst × AuxName) ∈ dom(α)` | `⟨atom_bool_exists(f_aux), σ⟩ ⇓_P true` |
+| `E-W-Exists` | `(LayerInst × AuxName) ∉ dom(α)` | `⟨atom_bool_exists(f_aux), σ⟩ ⇓_P false` |
+| `E-W-Valid` | `r` resolves to `inst` in `σ` | `⟨atom_valid(r), σ⟩ ⇓_P ok(inst)` |
+| `E-W-Valid-Absent` | `r` has no instance in `σ`, as with a skipped `?` layer | `⟨atom_valid(r), σ⟩ ⇓_P false` |
 
-[E-W-BoolLit]                                 [E-W-Exists]
-                                              (LayerInst × AuxName) ∈ dom(α)
-─────────────────────────────                 ─────────────────────────
-⟨atom_bool_lit(b), σ⟩ ⇓_P b                   ⟨atom_bool_exists(f_aux), σ⟩ ⇓_P true
+</div>
 
-                                              (LayerInst × AuxName) ∉ dom(α)
-                                              ─────────────────────────
-                                              ⟨atom_bool_exists(f_aux), σ⟩ ⇓_P false
+#### Quantifying over stacks
 
+<div class="inference">
 
-[E-W-Valid]                                   [E-W-Valid-Absent]
-r resolves to instance inst of σ              r resolves to no instance of σ          ; a skipped `?` and so on
-─────────────────────────────                 ─────────────────────────────
-⟨atom_valid(r), σ⟩ ⇓_P ok(inst)               ⟨atom_valid(r), σ⟩ ⇓_P false
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `E-W-Any` | `∃ i ∈ [0, count(stack(σ))). ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true` | `⟨any(w), σ⟩ ⇓_P true` |
+| `E-W-All` | `∀ i ∈ [0, count(stack(σ))). ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true` | `⟨all(w), σ⟩ ⇓_P true` |
 
+</div>
 
-[E-W-BoolEq-iff]                              [E-W-BoolEq-xor]
-⟨w₁, σ⟩ ⇓_P b₁    ⟨w₂, σ⟩ ⇓_P b₂              ⟨w₁, σ⟩ ⇓_P b₁    ⟨w₂, σ⟩ ⇓_P b₂
-─────────────────────────────                 ─────────────────────────────
-⟨atom_bool_eq(w₁, ==, w₂), σ⟩ ⇓_P (b₁ ↔ b₂)   ⟨atom_bool_eq(w₁, !=, w₂), σ⟩ ⇓_P (b₁ ⊕ b₂)
-
-
-[E-W-Any]                                     [E-W-All]
-∃ i ∈ [0, count(stack(σ))).                  ∀ i ∈ [0, count(stack(σ))).
-  ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true                ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true
-─────────────────────────────                ─────────────────────────────
-⟨any(w), σ⟩ ⇓_P true                         ⟨all(w), σ⟩ ⇓_P true
-
-(empty stack: any ⇓ false, all ⇓ true. When the layer that holds the stack is not in σ (a skipped `?` / `*`): any ⇓ false, all ⇓ false; D-003 / D-007)
-```
+On an empty stack, `any` is false and `all` is true.
+If `?` or `*` skipped the entire layer that owns the stack, both are false (D-003, D-007).
 
 ### 13.9 Arithmetic evaluation
 
-```
-[E-A-Const]                          [E-A-Field]
-                                     load(f, σ, P) = n                   ; field load, including extracted aux headers
-                                                                         ; when the layer of f is not in σ (skipped by ? / *),
-                                                                         ; any atom that contains f is false (D-003)
-─────────────────────                ───────────────────────
-⟨const(n), σ⟩ ⇓_P n                  ⟨field(f), σ⟩ ⇓_P n
+The operation `load` also reads extracted auxiliary headers.
+If `?` or `*` skipped the layer of `f`, the atom containing `f` evaluates to false (D-003).
 
+<div class="inference">
 
-[E-A-Wide]
-─────────────────────
-⟨wide(n), σ⟩ ⇓_P n
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `E-A-Const` | None | `⟨const(n), σ⟩ ⇓_P n` |
+| `E-A-Wide` | None | `⟨wide(n), σ⟩ ⇓_P n` |
+| `E-A-Field` | `load(f, σ, P) = n` | `⟨field(f), σ⟩ ⇓_P n` |
+| `E-A-BinOp` | `⟨e₁, σ⟩ ⇓_P n₁`<br>`⟨e₂, σ⟩ ⇓_P n₂`<br>`w = max(width(e₁), width(e₂))`<br>Compute `r` using the table below | `⟨binop(op_a, e₁, e₂), σ⟩ ⇓_P r` |
 
+</div>
 
-[E-A-BinOp]
-⟨e₁, σ⟩ ⇓_P n₁    ⟨e₂, σ⟩ ⇓_P n₂
-w = max(width(e₁), width(e₂)) ≤ 64:
-op_a ∈ {+, −, *, &, |, ^}: r = (n₁ op_a n₂) mod 2^64                      ; computed in Int<64> (D-015)
-op_a = /:  r = n₂ ≠ 0 ? ⌊n₁ / n₂⌋ : 0                                    ; dynamic 0 → 0 (BPF default)
-op_a = %:  r = n₂ ≠ 0 ? n₁ mod n₂ : n₁                                   ; dynamic 0 → dividend (BPF default, D-022)
-op_a ∈ {<<, >>}: shift amount is n₂ mod 64                               ; BPF masked shift (D-014)
-w > 64:
-op_a ∈ {+, −}: r = (n₁ op_a n₂) mod 2^w                                  ; Int<128> is computed in 2 words (D-035)
-op_a ∉ {+, −}: ill-typed                                                 ; §9; write a bit slice or a CIDR literal
-──────────────────────────────────────────────
-⟨binop(op_a, e₁, e₂), σ⟩ ⇓_P r
-```
+| Operator for `w ≤ 64` | Result `r` |
+| --- | --- |
+| `+, −, *, &, \|, ^` | `(n₁ op_a n₂) mod 2^64` (D-015) |
+| `/` | `⌊n₁ / n₂⌋`. A runtime divisor of zero yields `0`. |
+| `%` | `n₁ mod n₂`. A runtime divisor of zero yields `n₁` (D-022). |
+| `<<, >>` | Shift `n₁` by `n₂ mod 64` bits (D-014) |
 
-Arithmetic up to 64 bits runs in Int<64> regardless of the operands' declared widths; `max(width(e₁), width(e₂))` is used only for literal narrowing (the fit check of §7.3). For example, `ipv4.ttl + 1` is 256 when ttl = 255 and does not wrap to 0. Arithmetic involving a field wider than 64 bits (such as ipv6 src / dst) defines only `+` and `-`, wrapping at 2^128 (D-035). Comparisons compare values regardless of their widths.
+For `w > 64`, addition and subtraction yield `(n₁ op_a n₂) mod 2^w`.
+The implementation uses two words for `Int<128>` (D-035).
+Other operators cause a type error. Use a bit slice or a CIDR literal (§9).
+
+For `w ≤ 64`, the literal fit check (§7.3) uses `w` and arithmetic uses `Int<64>`.
+This explains why `ipv4.ttl + 1` yields 256 when the TTL is 255.
+For IPv6 `src` and `dst`, addition and subtraction wrap modulo `2^128`.
+Comparisons use the values regardless of width.
 
 ## 14. Semantics of the p4lite parser machine
 
@@ -664,80 +600,59 @@ The extraction semantics of aux headers come from interpreting the `parser` bloc
 
 ### 14.1 State
 
-```
-ψ = ⟨s, π, α⟩
-  s : StateName        the current parser state (`start`, a user-defined state, `accept`, `reject`)
-  π : ℕ                cursor (offset relative to the proto layer)
-  α : AuxView record   the extracted aux headers so far
-```
+| Component of `ψ = ⟨s, π, α⟩` | Meaning |
+| --- | --- |
+| `s : StateName` | Current state, one of `start`, a user-defined state, `accept` or `reject` |
+| `π : ℕ` | Byte offset relative to the current layer |
+| `α : AuxView record` | Record of extracted auxiliary headers |
 
 `accept` and `reject` are terminal.
 
 ### 14.2 Step rules
 
-```
-[P-Extract]
-statement of state s: extract(h)
-π + |h| ≤ |proto bytes|
-view = ⟨π, P[π..π+|h|]⟩
-α' = α ⊕ {h ↦ view}
-π' = π + |h|
-─────────────────────────────────────
-⟨s_extract, π, α⟩ → ⟨s_next, π', α'⟩
+The arrow `→` denotes one parser step.
+An `extract` records the position and bytes of a header in `α` and advances `π` by its length.
+The next stack index `k` is the number of entries before extraction.
 
+<div class="inference">
 
-[P-Extract-Stack]
-statement of state s: extract(stack.next)
-|stack| < capacity(stack)
-view = ⟨π, P[π..π+|h|]⟩
-α' = α ⊕ {stack[k] ↦ view}        ; k = current count
-π' = π + |h|
-─────────────────────────────────────
-⟨s, π, α⟩ → ⟨s_loop_or_next, π', α'⟩
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `P-Extract` | `extract(h)`<br>`π + \|h\| ≤ \|proto bytes\|`<br>`view = ⟨π, P[π..π+\|h\|]⟩`<br>`α' = α ⊕ {h ↦ view}`<br>`π' = π + \|h\|` | `⟨s_extract, π, α⟩ → ⟨s_next, π', α'⟩` |
+| `P-Extract-Stack` | `extract(stack.next)`<br>`\|stack\| < capacity(stack)`<br>`view = ⟨π, P[π..π+\|h\|]⟩`<br>`α' = α ⊕ {stack[k] ↦ view}`<br>`π' = π + \|h\|` | `⟨s, π, α⟩ → ⟨s_loop_or_next, π', α'⟩` |
+| `P-Extract-Stack-Full` | `\|stack\| = capacity(stack)` | `⟨s, π, α⟩ → ⟨reject⟩` |
 
-[P-Extract-Stack-Full]
-|stack| = capacity(stack)
-─────────────────────────
-⟨s, π, α⟩ → ⟨reject⟩
+</div>
 
+See §14.5 for the exception when a stack fills inside a declared option region.
+A `transition` in state `s` changes only the parser state.
 
-[P-Trans-Direct]
-transition of state s: transition s'
-─────────────────────
-⟨s, π, α⟩ → ⟨s', π, α⟩
+<div class="inference">
 
+| Rule | Premises | Conclusion |
+| --- | --- | --- |
+| `P-Trans-Direct` | `transition s'` | `⟨s, π, α⟩ → ⟨s', π, α⟩` |
+| `P-Trans-Select` | `transition select(k) { v_i: s_i; default: s_d }`<br>`k_value = eval-key(k, α)`<br>`∃ i. v_i = k_value` | `⟨s, π, α⟩ → ⟨s_i, π, α⟩` |
+| `P-Trans-Accept` | `accept` | `⟨s, π, α⟩ → ⟨accept, π, α⟩` |
+| `P-Trans-Reject` | `reject` | `⟨s, π, α⟩ → ⟨reject⟩` |
 
-[P-Trans-Select]
-transition of state s: transition select(k) { v_i: s_i; default: s_d }
-k_value = eval-key(k, α)                ; §14.3
-∃ i. v_i = k_value
-─────────────────────────
-⟨s, π, α⟩ → ⟨s_i, π, α⟩
+</div>
 
-(no match: ⟨s_d, π, α⟩; with no default clause and every v_i a miss → ⟨reject⟩)
-
-
-[P-Trans-Accept]                       [P-Trans-Reject]
-transition of state s: accept           transition of state s: reject
-─────────────────────                   ─────────────────────
-⟨s, π, α⟩ → ⟨accept, π, α⟩              ⟨s, π, α⟩ → ⟨reject⟩
-```
+If no `v_i` matches, the next state is `⟨s_d, π, α⟩`.
+Without a `default` branch, the result is `⟨reject⟩`.
 
 ### 14.3 Select-key evaluation
 
-The key `k` of `transition select(k) { ... }` is a restricted p4lite expression of at most these two kinds:
+The key in `transition select(k)` is a field of the last extracted header, optionally masked.
 
-```
-k ::= field_name                      ; a field of the primary header extracted just before
-    | field_name & const              ; with a bit mask applied (e.g. gtp.flags & 0xE0)
+`α[current_header] = ⟨_, bytes⟩`.
+The function `interpret_field` reads an unsigned integer in network byte order.
+A masked key such as `gtp.flags & 0xE0` applies bitwise AND.
 
-eval-key(k, α) =
-  case field_name:
-    α[current_header] = ⟨_, bytes⟩
-    return interpret_field(bytes, field_name)        ; unsigned int in network byte order
-  case field_name & const:
-    return eval-key(field_name, α) AND const         ; bitwise AND
-```
+| `k` | `eval-key(k, α)` |
+| --- | --- |
+| `field_name` | `interpret_field(bytes, field_name)` |
+| `field_name & const` | `eval-key(field_name, α) AND const` |
 
 `current_header` is bound to the header most recently extracted with `extract()`. Because the p4lite parser enforces the order of extract and transition, a select key always refers to a field of the header just extracted.
 
@@ -747,12 +662,14 @@ In the implementation, `pkg/kunai/vocab/p4lite/parser.go` stores the select expr
 
 `aux-extract(p, π, P, α)` in `[E-Layer-Proto-1]` is defined as the transitive closure from `start` to `accept` (or `reject`):
 
-```
-aux-extract(p, π, P, α) = ⟨α', true⟩   if ⟨start, 0, α⟩ →* ⟨accept, π_final, α'⟩       (relative to the proto bytes)
-                        = ⟨α, false⟩   if →* ⟨reject⟩ after entering the loop of the option region, and
-                                          skip-region(V(p))                              ; D-029
-                        = ⊥            if →* ⟨reject⟩ (otherwise)
-```
+Start at `⟨start, 0, α⟩` and follow transitions (`→*`).
+The cursor is relative to the start of the layer.
+
+| Stopping condition | `aux-extract(p, π, P, α)` |
+| --- | --- |
+| `→* ⟨accept, π_final, α'⟩` | `⟨α', true⟩` |
+| `→* ⟨reject⟩` inside the option loop and `skip-region(V(p))` holds (D-029) | `⟨α, false⟩` |
+| All other paths to `⟨reject⟩` | `⊥` |
 
 In the second case, the layer has no options, and partially extracted options are dropped as well.
 The next layer starts at the declared length, which is the end of the region set by the header's length field.
@@ -764,7 +681,9 @@ A layer without an option region, a layer declaring `on_fault=fail` (srv6 in the
 
 ### 14.5 Syntax §14 leaves out, and its meaning
 
-The bundled `.p4` files use syntax that the rules of §14.2 do not cover. `spec/lean/Kunai/Eval/Machine.lean` interprets it as follows (DECISIONS D-025 to D-032).
+The bundled `.p4` files use additional syntax beyond §14.2.
+The table shows how `spec/lean/Kunai/Eval/Machine.lean` interprets it (D-025 to D-032).
+The symbol `⊥` denotes failure. See §14.4 for how its location affects the result.
 
 | Syntax | Meaning |
 |---|---|
@@ -801,11 +720,13 @@ Because srv6 declares `fail`, a broken segment list is rejected.
 
 #### Checking with options.valid
 
-The broken region itself can be read as `<layer>.options.valid` (Bool).
-It can be written only on a layer that gets this treatment, and is a type error elsewhere.
+The Boolean expression `<layer>.options.valid` checks whether the parser completed the option region without errors.
+Using it on a layer that fails the requirements in §12.4 is a type error.
 It evaluates to false when the layer is absent.
-`where not tcp.options.valid` selects only broken packets, while `where tcp.options.valid and …` selects packets that are not broken.
-Writing this atom forces the layer to run the walk even when no option is referred to.
+
+On a chain that requires TCP, `where not tcp.options.valid` selects packets whose TCP options failed to parse.
+Use `where tcp.options.valid and …` to apply another condition to packets with a valid option region.
+This check forces the parser to inspect the region even if the filter refers to no individual option.
 
 It can also be written as the bracket predicate `tcp[options.valid]`.
 Like other predicates, a false value after the layer is dispatched rejects the packet, and on a `?` layer it does not become a skip (D-001).
@@ -819,32 +740,30 @@ The test vectors are `tcp-opts-valid-with-two-options` and `tcp-opts-valid-with-
 
 ### 15.1 Implementation stages and formal sections
 
-| Implementation stage | Package | Formal section |
-|---|---|---|
-| Concrete syntax → AST | `pkg/kunai/parser/`, `pkg/kunai/lexer/` | §11 Abstract syntax |
-| AST → IR + type check | `pkg/kunai/resolve/` | §12 Typing judgments |
-| IR → eBPF instructions | `pkg/kunai/codegen/` | §13, §14 Operational semantics |
-| Interpreting the vocabulary parser block | `pkg/kunai/vocab/p4lite/` | §14 Parser machine |
+| Implementation stage | Package and section |
+| --- | --- |
+| Concrete syntax → AST | `pkg/kunai/parser/`, `pkg/kunai/lexer/`<br>§11 Abstract syntax |
+| AST → IR + type check | `pkg/kunai/resolve/`<br>§12 Typing judgments |
+| IR → eBPF instructions | `pkg/kunai/codegen/`<br>§13, §14 Operational semantics |
+| Interpreting the vocabulary parser block | `pkg/kunai/vocab/p4lite/`<br>§14 Parser machine |
 
 ### 15.2 Soundness conjecture (correctness of the code generator)
 
-The claim that a filter F that compiles returns, for any packet P, the same verdict as the semantics of the specification is formalized as:
+For any `F, P`, assume `Γ ⊢ F : FilterOK` and `kunai.Compile(F) = (insns, _, nil)`.
+The conjecture is that the two judgments in each row are equivalent.
 
-```
-∀ F, P.  Γ ⊢ F : FilterOK   ∧   kunai.Compile(F) = (insns, _, nil)
-       ⇒ run(insns, P) ↓ accept(α, Λ, captures)  iff  ⟨F, P⟩ ⇓ accept(α, Λ, captures)
-       ⇒ run(insns, P) ↓ reject                  iff  ⟨F, P⟩ ⇓ reject
-```
+| Execution | Specification |
+| --- | --- |
+| `run(insns, P) ↓ accept(α, Λ, captures)` | `⟨F, P⟩ ⇓ accept(α, Λ, captures)` |
+| `run(insns, P) ↓ reject` | `⟨F, P⟩ ⇓ reject` |
 
 Here `run(insns, P)` is the result of running `insns` as XDP after the kernel BPF verifier accepts them.
 
-The implementation guarantees these parts of it:
+The conjecture raises three proof obligations. A complete proof remains open.
 
-1. Type soundness (resolver) is the guarantee that `Γ ⊢ F : FilterOK` ⇒ the resolver produces IR and returns no error. In the implementation, `resolve/typing.go` runs every §12 rule, including the fit check and div-zero. A missing case should be rejected as a type error; anything that slips through is a specification bug or an implementation bug.
-2. Codegen soundness (BPF instructions) is the guarantee that well-typed IR yields an equivalent instruction sequence, implemented by the table-driven emit under `codegen/`. As §9 explains, well-typed forms that the code generator does not emit (such as arithmetic on a slice of 65 to 127 bits) return `ErrNotImplemented`. Multiplication, division, and modulo on Int<128> are type errors. Soundness holds for the emitted instruction sequences.
-3. Verifier acceptance is the property that the emitted instruction sequence passes the kernel BPF verifier. There is no formal guarantee; a regression test running `internal/program/load_dsl_test.go` across the kernel matrix in `.github/workflows/bpf_load_test.yaml` checks it empirically.
-
-There is no complete lemma-style proof. The main purpose of this page is to fix, as a specification, the ground on which such a proof can be built.
+1. Type soundness requires the resolver to produce IR without error when `Γ ⊢ F : FilterOK`. The checks in `resolve/typing.go` include literal widths and division by a constant zero (§12).
+2. Code generation must preserve the meaning of the IR for instructions emitted by the tables in `codegen/`. Unsupported well-typed cases such as arithmetic on 65 to 127-bit slices return `ErrNotImplemented` (§9). Multiplication, division and modulo on `Int<128>` are type errors.
+3. Verifier acceptance requires the kernel BPF verifier to accept the emitted instructions. The regression workflow `.github/workflows/bpf_load_test.yaml` runs `internal/program/load_dsl_test.go` across a kernel matrix to test this property empirically.
 
 ### 15.3 Proof sketch (approach for each sub-claim)
 
@@ -878,11 +797,10 @@ The code generator expands IR nodes into `asm.Instructions`. The sub-claim is:
 
 This is an operational simulation lemma, which can be written as:
 
-```
-∀ n, σ.  ⟨n, σ⟩ ⇓_P b   ⟹   ∃ σ_bpf'.  bpf-step*(insns(n), σ_bpf(σ)) = σ_bpf'(σ, b)
-```
+> `∀ n, σ. ⟨n, σ⟩ ⇓_P b`
+> `⟹ ∃ σ_bpf'. bpf-step*(insns(n), σ_bpf(σ)) = σ_bpf'(σ, b)`
 
-Here `σ_bpf` encodes the packet σ as BPF registers and stack state. See the ABI contract in the package doc of `pkg/kunai/codegen/codegen.go` for details (R0=data, R1=data_end, KunaiStackTop and so on).
+Here `σ_bpf` encodes the evaluation state `σ` as BPF registers and stack state. See the ABI contract in the package doc of `pkg/kunai/codegen/codegen.go` for details (R0=data, R1=data_end, KunaiStackTop and so on).
 
 Typical sub-lemmas:
 
@@ -917,3 +835,5 @@ If the instruction sequence keeps these constraints and passes the verifier, it 
 Some forms are well-typed and compile but could still be rejected by the kernel verifier. The code generator handles them as follows:
 
 - When a filter's top-level where evaluates to constant false (such as `where false`), Gen skips the layer chain and emits only a minimal always-reject program (R2=0 → filter_result) (`codegen.go::isConstantFalseCondition`). Without this shortcut, `where false` jumps over the accept tail, and the state that the chain's bounds checks leave behind becomes dead; the verifier's liveness check would reject that program.
+
+</div>

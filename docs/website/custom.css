@@ -158,6 +158,103 @@ main table code { font-size: 0.94em; }
     main table td:last-child { min-width: 11em; }
 }
 
+/* Keep each formal rule and its conditions together at narrow widths. */
+.formal-spec { container-type: inline-size; }
+.formal-spec :is(th, td) { min-width: 0; overflow-wrap: anywhere; }
+.formal-spec table { table-layout: fixed; }
+.formal-spec th { box-sizing: border-box; }
+.formal-spec th:first-child { width: 37%; }
+main .formal-spec table :is(td, th) > code {
+    background: transparent;
+    padding: 0;
+    font-size: 0.96em;
+    color: var(--fg);
+    white-space: normal;
+}
+main .formal-spec table td:first-child > code { color: var(--inline-code-color); }
+.formal-spec .inference th:first-child { width: 24%; }
+.formal-spec .inference th:nth-child(2) { width: 39%; }
+.formal-spec .inference td:first-child code { font-weight: 600; }
+.formal-spec tr { break-inside: avoid; }
+.formal-spec .spec-nav p {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-around;
+    margin: 0;
+    padding: 4px;
+    background: var(--tint);
+    border-radius: 8px;
+}
+.content .spec-nav a {
+    padding: 6px 10px;
+    font-weight: 600;
+    font-size: 1.45rem;
+    text-decoration: none;
+    border-radius: 5px;
+}
+.spec-nav a:hover { background: var(--bg); }
+.formal-spec .spec-index ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0.5em 1em;
+    list-style: none;
+    padding: 0;
+    font-size: 1.5rem;
+}
+.spec-index li + li { margin-top: 0; }
+@media screen and (min-width: 1080px) {
+    .content:has(.formal-spec) { overflow: visible; }
+    .formal-spec .spec-nav {
+        position: sticky;
+        top: var(--menu-bar-height);
+        z-index: 1;
+        background: var(--bg);
+        padding-block: 6px;
+    }
+    .formal-spec :is(h2, h3, h4, span[id]) { scroll-margin-top: calc(var(--menu-bar-height) + 76px); }
+}
+@container (max-width: 680px) {
+    .formal-spec .inference :is(table, tbody, tr, td) { display: block; }
+    .formal-spec .inference thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+    .formal-spec .inference tbody tr { background: var(--bg); }
+    .formal-spec .inference td { border: 0; padding: 8px 12px; }
+    .formal-spec .inference td:first-child { background: var(--tint); }
+    .formal-spec .inference td + td {
+        position: relative;
+        padding-left: 6.4em;
+    }
+    .formal-spec .inference td + td::before {
+        content: "Premises";
+        position: absolute;
+        left: 12px;
+        color: var(--muted);
+        font-size: 1.35rem;
+    }
+    .formal-spec .inference td:last-child::before { content: "Conclusion"; }
+    .formal-spec:lang(ja) .inference td + td { padding-left: 3.6em; }
+    .formal-spec:lang(ja) .inference td + td::before { content: "前提"; }
+    .formal-spec:lang(ja) .inference td:last-child::before { content: "結論"; }
+}
+@container (max-width: 520px) {
+    /* Let long syntax and its explanation use the same full line width. */
+    .formal-spec > .table-wrapper :is(table, thead, tbody, tr, th, td) { display: block; }
+    .formal-spec > .table-wrapper th { display: inline; padding: 0; }
+    .formal-spec > .table-wrapper th + th::before { content: " / "; }
+    .formal-spec > .table-wrapper thead tr { padding: 8px 12px; }
+    .formal-spec > .table-wrapper td:first-child {
+        padding-bottom: 0;
+        border: 0;
+        font-weight: 600;
+    }
+    .formal-spec > .table-wrapper td + td { padding-top: 3px; }
+}
+
 .page-contents {
     background: var(--tint);
     border-radius: 8px;
