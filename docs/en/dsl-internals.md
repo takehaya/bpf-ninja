@@ -870,7 +870,7 @@ This section lists the forms that are well typed but that the generator does not
 | Labels | One protocol has at most `MaxLabelInstancesPerProto`, 2, labels. This is a resolver error. |
 | scratch | Variable-length walks, and reads after them, stop at `ScratchBufSize`, 512 bytes. Packets that go beyond it are rejected. |
 
-The `ScratchBufSize` cut-off has no counterpart in the specification; the spec vector `srv6-past-scratch-window` records it as a known difference.
+The [BPF comparison tests](dsl-semantics.md#testing-the-read-limit-with-srv6) set Lean's `Host.filterBytes` to `codegen.ScratchBufSize`.
 The user-facing description is in the [Writing filter expressions with examples](dsl-usage.md).
 
 The expressions below sit at the boundaries of the table above.

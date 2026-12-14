@@ -368,10 +368,13 @@ A vector has a host kind, an expression, a packet, an action, sets, the expected
 
 | `goStatus` and expectation | What is checked |
 |---|---|
-| `mismatch` | A documented difference; the test records the result but does not judge it. |
 | `notImplemented` | That `Compile` returns `ErrNotImplemented`. |
-| Expectation `illTyped` | That `Compile` returns an error other than `ErrNotImplemented`. |
-| Anything else | That it compiles and, with root, that the verdict on the packet matches Lean. |
+| `ok` with `illTyped` | That `Compile` returns an error other than `ErrNotImplemented`. |
+| `ok` with `accept` or `reject` | The filter compiles and, with root, the packet verdict matches Lean. |
+
+The test fails on any `goStatus` other than `ok` or `notImplemented`.
+The `srv6-past-scratch-window` vector checks the [SRv6 read limit](../dsl-semantics.md#testing-the-read-limit-with-srv6).
+Both Lean and BPF reject the read past byte 512.
 
 `specHostCaps` maps the host kinds to `Capabilities`, matching the hosts in `Kunai/Host.lean`.
 For vectors that declare sets, `specSetSlots` assigns the key slots by the same rules as bpf-ninja and checks the keys the filter wrote against the vector's elements.
@@ -390,8 +393,6 @@ As `spec/lean/README.md` says, it does not cover the meaning of eBPF instruction
 A comparison against spec vectors therefore checks that, for chosen packets, the generated instructions reach the same verdict as Lean.
 It is not a proof that they agree on every packet.
 
-The implementation also has limits that the specification does not have.
-The 512-byte `ScratchBufSize` cut-off is one; the vector `srv6-past-scratch-window` records it with `goStatus` `mismatch`.
 `notImplemented` vectors are forms that have meaning in the specification but that Go does not generate.
 
 Tests that load a filter on a kernel check whether the verifier accepts it, separately from the Lean comparison.

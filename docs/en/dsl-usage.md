@@ -226,7 +226,9 @@ Arithmetic nesting is limited to 16 levels in the MVP. Beyond that, the result i
 
 A filter can read only the first 512 bytes of the packet (`codegen.ScratchBufSize`). fentry / fexit / tc copy only this much into scratch and read from there, so layers and fields past the limit do not match. `--mode xdp` reads the packet directly, so a chain of only fixed-length layers can read past 512 bytes in XDP.
 
-However, variable-length walks (IPv4 / TCP option areas, IPv6 extension headers, the SRv6 segment list, and GTP-U extension headers) are cut off at 512 bytes on every host. A packet whose walk goes past 512 bytes, or whose layers or fields after the walk lie past 512 bytes, is rejected. The Lean specification has no such limit. The only known case where the two differ is vector `srv6-past-scratch-window` in DECISIONS D-029 addendum 2.
+However, variable-length walks (IPv4 / TCP option areas, IPv6 extension headers, the SRv6 segment list, and GTP-U extension headers) are cut off at 512 bytes on every host. A packet whose walk goes past 512 bytes, or whose layers or fields after the walk lie past 512 bytes, is rejected.
+
+The [SRv6 examples](dsl-semantics.md#testing-the-read-limit-with-srv6) compare Lean and BPF verdicts when the TCP header ends before or after the 512-byte limit.
 
 #### Field references
 

@@ -870,7 +870,7 @@ loader は `MAX_DEPTH` を 64 まで受け付けますが、codegen は使う場
 | label | 1 つの protocol の label は `MaxLabelInstancesPerProto` の 2 つまでです。これは resolver のエラーです。 |
 | scratch | 可変長の walk と、その直後の読み出しは `ScratchBufSize` の 512 byte で打ち切ります。上限を越えたパケットは拒否します。 |
 
-`ScratchBufSize` の打ち切りは仕様にはない制限で、spec の vector `srv6-past-scratch-window` が既知の差として記録しています。
+[BPF と照合するテスト](dsl-semantics.md#srv6-で読み取り上限を確かめる)では、Lean の `Host.filterBytes` に `codegen.ScratchBufSize` を設定します。
 利用者向けの説明は [フィルタ式の書き方と実例](dsl-usage.md) にあります。
 
 次の式は上記の表にある境界の例です。
