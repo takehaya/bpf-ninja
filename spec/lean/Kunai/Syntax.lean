@@ -105,8 +105,9 @@ inductive Arith
   | bin (op : ArithOp) (l r : Arith)
   deriving Repr, BEq, DecidableEq
 
-/-- `w` (`ast.WhereExpr`). `litCmp` only ever carries `eq`/`ne`; `boolEq`
-likewise (the parser rejects ordered comparison on those). -/
+/-- `w` (`ast.WhereExpr`). The parser uses `arith` for integer comparisons.
+It restricts `litCmp` (network literals) and `boolEq` to equality and
+inequality. The bracket proof also uses `litCmp` as an intermediate form. -/
 inductive Where
   | or (l r : Where)
   | and (l r : Where)

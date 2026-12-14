@@ -348,11 +348,10 @@ def sideWidths (wl wr : Option Nat) : Nat × Nat :=
   (wl.getD w, wr.getD w)
 
 /-- E-A-BinOp in `w` bits: 64 for every field up to 64 bits wide (D-015: the
-Go implementation does not wrap at `max(width(e₁), width(e₂))` as §13.9 says;
-it computes in 64-bit registers), 128 when an Int<128> field takes part
+Go implementation computes in 64-bit registers), 128 when an Int<128> field takes part
 (D-035; only `+` and `-` reach here at that width). Division by zero gives 0
-and modulo by zero leaves the dividend, as BPF does (D-022; §13.9 says 0 for
-both); shifts use the BPF masked amount (D-014). -/
+and modulo by zero leaves the dividend (D-022). Shifts use the BPF masked
+amount (D-014). -/
 def binop (op : ArithOp) (a b : Nat) (w : Nat := 64) : Nat :=
   let m := 2 ^ w
   match op with
@@ -518,10 +517,11 @@ def headersBound (c : Ctx) : Nat :=
 /-- §13.6 `eval-cap`. The per-capture `where` is ANDed into the verdict
 (D-021), so a false one rejects. `none` = the target layer is absent (D-020).
 `headers` keeps `headersBound` bytes (D-039), clamped to the packet. -/
-def evalCapture (c : Ctx) (st : State) (cap : Capture) : Except Stop (Option (Nat × Nat)) := do
+def evalCapture (c : Ctx) (st : State) (packetLen : Nat) (cap : Capture) : Except Stop (Option (Nat × Nat)) := do
   let gate ← match cap.cond with | some w => evalWhere c st [] w | none => pure true
   if !gate then throw .reject
-  let n := c.P.length
+  -- The gate reads the host's prefix, but capture ranges refer to the wire packet.
+  let n := packetLen
   match cap.spec with
   | .all => pure (some (0, n))
   | .headers => pure (some (0, min (headersBound c) n))

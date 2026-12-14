@@ -97,9 +97,7 @@ func (s *specSetSlots) SlotFor(set, _ string) (int16, int, bool) {
 // vector's host; on an exit host the wrapper presents the vector's action
 // as the traced program's return value. A vector that declares sets is
 // accepted when the filter accepts and every set it extracts a key for
-// holds that key, as the host's lookup after the filter decides. A vector
-// with goStatus "mismatch" is a documented
-// divergence (see spec/lean/DECISIONS.md): it is logged, not asserted.
+// holds that key, as the host's lookup after the filter decides.
 func TestSpecVectors(t *testing.T) { runSpecVectors(t, loadSpecVectors(t)) }
 
 // TestSpecVectorsGenerated runs the mutated vectors (truncations and byte
@@ -129,10 +127,8 @@ func runSpecVectors(t *testing.T, vectors []specVector) {
 			}
 			caps, action := hostCaps(), int32(uint32(v.Action))
 			caps.Lang.SetSlots = newSpecSetSlots(v.Sets)
-			if v.GoStatus == "mismatch" {
-				_, err := kunai.Compile(v.Expr, caps)
-				t.Logf("documented divergence (not asserted): %s; compile err=%v", v.Note, err)
-				return
+			if v.GoStatus != "ok" && v.GoStatus != "notImplemented" {
+				t.Fatalf("unknown goStatus %q", v.GoStatus)
 			}
 			parsed, err := parser.Parse(v.Expr, "", nil)
 			if err != nil && v.Expected.Kind != "illTyped" {

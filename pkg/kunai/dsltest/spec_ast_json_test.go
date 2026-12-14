@@ -28,7 +28,7 @@ type specVector struct {
 	Sets     []specSet       `json:"sets"`
 	Packet   string          `json:"packet"` // hex
 	Expected specResult      `json:"expected"`
-	GoStatus string          `json:"goStatus"` // ok | notImplemented | mismatch
+	GoStatus string          `json:"goStatus"` // ok | notImplemented
 	Note     string          `json:"note"`
 }
 

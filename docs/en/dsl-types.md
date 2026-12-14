@@ -481,13 +481,16 @@ any : Bool → Bool         (∃ over aux header stack)
 all : Bool → Bool         (∀ over aux header stack)
 ```
 
-The inner expression is a Bool expression that contains exactly one stack reference. Zero or two or more stack references are a parse-time error.
+`any` and `all` infer one stack to iterate from unindexed references.
+The body can refer to that stack more than once. Each reference denotes the same entry.
+The resolver rejects expressions that have no iteration target or iterate more than one stack at once.
 
 On an empty stack:
 - `any({}) = false`
 - `all({}) = true`
 
-See `dsl-grammar.md §1.4`.
+Both return false when the layer is absent. If the parser drops entries because the stack is full, `all` returns false and `any` checks only the retained entries.
+See [the evaluation rules in §13.8](./dsl-semantics.md#138-where-expressions).
 
 ## 7. Fit check
 

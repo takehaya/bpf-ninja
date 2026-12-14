@@ -670,16 +670,57 @@ theorem bracket_iff_where_eval
       cases hdrop
     | error e' => cases e <;> cases e' <;> simp
 
-/-- The hypotheses of `bracket_iff_where_eval` are static and are
-discharged by evaluation: `eth/ipv4/tcp[dport < 1024]` and
-`eth/ipv4/tcp where tcp.dport < 1024` accept the same packets, for every
-packet. -/
-theorem tcp_dport_bracket_iff_where (pkt : Packet) :
-    eval {} vocab { layers := [P "eth", P "ipv4", .proto { name := "tcp", preds := [.cmp (f "dport") .lt (.int 1024)] }] } pkt = .accept []
-      ↔ eval {} vocab { layers := chain3, cond := some (.litCmp (ff "tcp" "dport") .lt (.int 1024)) } pkt = .accept [] :=
-  bracket_iff_where_eval {} vocab pkt [P "eth", P "ipv4"] [] { name := "tcp" }
-    ((vocab.proto? "tcp").get (by decide)) (f "dport") .lt (.int 1024)
-    rfl rfl (by decide) rfl rfl
+/-- The Go parser represents `field op integer` as an arithmetic comparison.
+The general bracket law uses a literal comparison internally. Once the field
+resolves, both forms read the same value and narrow the integer identically. -/
+theorem litCmp_int_eq_arith (c : Ctx) (st : State) (f : FieldPath) (op : CmpOp) (n : Int)
+    {r : Ref} (hr : resolvePath c f = .ok r) :
+    evalWhere c st [] (.litCmp f op (.int n)) =
+      evalWhere c st [] (.arith (.field f) op (.const n)) := by
+  simp only [evalWhere, arithWidth, evalArith, loadField, hr, bind, Except.bind, pure, Except.pure]
+  cases hload : loadRef c st [] r with
+  | error e => rfl
+  | ok x =>
+    cases x with
+    | none => rfl
+    | some v =>
+      have hw : sideWidths (some r.width) none = (r.width, r.width) := by
+        simp [sideWidths]
+      simp only [hw, cmpValue, liftValue, Stop.ofExcept, bind, Except.bind]
+      cases narrowInt r.width n <;> rfl
+
+/-- The printed example in §13.7, with the parser's actual integer AST.
+This holds both on full packets and with any host input limit. -/
+theorem tcp_dport_bracket_iff_where (pkt : Packet) (limit : Option Nat := none) :
+    eval { filterBytes := limit } vocab (tcpPred (.cmp (f "dport") .lt (.int 1024))) pkt = .accept []
+      ↔ eval { filterBytes := limit } vocab (W (.arith dport .lt (.const 1024))) pkt = .accept [] := by
+  let H : Host := { filterBytes := limit }
+  let lit := Where.litCmp (ff "tcp" "dport") .lt (.int 1024)
+  let parsed := Where.arith dport .lt (.const 1024)
+  let ctx := Filter.ctx { layers := chain3 } H vocab pkt
+  have he : ∀ st, evalWhere ctx st [] lit = evalWhere ctx st [] parsed := by
+    intro st
+    exact litCmp_int_eq_arith ctx st (ff "tcp" "dport") .lt 1024 (r := _) rfl
+  have hb : eval H vocab (tcpPred (.cmp (f "dport") .lt (.int 1024))) pkt = .accept []
+      ↔ eval H vocab (W lit) pkt = .accept [] :=
+    bracket_iff_where_eval H vocab pkt [P "eth", P "ipv4"] [] { name := "tcp" }
+      ((vocab.proto? "tcp").get (by decide)) (f "dport") .lt (.int 1024)
+      rfl rfl (by decide) rfl rfl
+  refine hb.trans ?_
+  change eval H vocab (W lit) pkt = .accept [] ↔ eval H vocab (W parsed) pkt = .accept []
+  unfold W
+  rw [eval_chain_where H vocab pkt chain3 lit (by rfl),
+      eval_chain_where H vocab pkt chain3 parsed (by rfl)]
+  have hc (w : Where) : Filter.ctx { layers := chain3, cond := some w } H vocab pkt = ctx := rfl
+  rw [hc, hc]
+  cases evalChain ctx chain3 {} with
+  | ok st => simp only [he]
+  | error e => rfl
+
+-- These are the vectors checked against the Go parser and BPF runner.
+example (pkt : Packet) :
+    predCmp.evalOn pkt = .accept [] ↔ whereDportLt.evalOn pkt = .accept [] :=
+  tcp_dport_bracket_iff_where pkt (some scratchBufSize)
 
 /-- Alternation order matters when dispatch overlaps (D-004): the first
 matching alternative commits. Vector `alt-first-pred-fails`. -/

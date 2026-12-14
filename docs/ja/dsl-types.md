@@ -483,13 +483,16 @@ any : Bool → Bool         (∃ over aux header stack)
 all : Bool → Bool         (∀ over aux header stack)
 ```
 
-inner expression は stack reference を 1 つだけ含む Bool 式です。stack reference の数が 0 または 2 以上の場合、parser-time error になります。
+`any` と `all` は、添字を省略した参照から反復対象のスタックを 1 つ決めます。
+同じスタックは式の中で何度参照してもかまいません。各参照は同じ要素を指します。
+対象がない場合や異なるスタックを同時に反復する場合は、リゾルバーが型エラーを返します。
 
 stack が空の場合は次のようになります。
 - `any({}) = false`
 - `all({}) = true`
 
-詳細は `dsl-grammar.md §1.4` を参照してください。
+レイヤー自体がない場合はどちらも偽です。容量を超えて一部しか保持できなかった場合は、`all` は偽になり、`any` は保持した要素だけを調べます。
+詳しくは [§13.8 の評価規則](./dsl-semantics.md#138-where-式) を参照してください。
 
 ## 7. 値域チェック (fit check)
 

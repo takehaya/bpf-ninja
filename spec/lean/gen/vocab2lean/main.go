@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/dslvocab"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab/p4lite"
@@ -29,6 +30,8 @@ func main() {
 	var b strings.Builder
 	b.WriteString("import Kunai.Vocab\n\n")
 	b.WriteString("/-!\n# Vocabulary data (generated)\n\nGenerated from `pkg/kunai/protocols/*.p4` by `go run ./spec/lean/gen/vocab2lean`.\nDo not edit; regenerate with `make lean-vocab`.\n-/\nnamespace Kunai\n\n")
+
+	fmt.Fprintf(&b, "/-- BPF filter input limit from codegen.ScratchBufSize. -/\ndef scratchBufSize : Nat := %d\n\n", codegen.ScratchBufSize)
 
 	var protos, edges []string
 	for _, n := range names {

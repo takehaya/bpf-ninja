@@ -57,7 +57,8 @@ Kunai DSL の形式仕様では、コンパイル時の型検査と、パケッ�
 | `L ::= alt(L̄)` | 2〜4 個の `proto` から選択。各枝のサイズは異なってもよい |
 | `q ::= 1 \| ? \| + \| * \| {n,m} \| {n,}` | 繰り返し回数。`n,m ∈ ℕ` |
 | `π ::= cmp(f, op_c, v)` | フィールドとリテラルの比較 |
-| `π ::= in(f, v̄)` | 整数または範囲 `lo..hi` の列。両端とも `f` の幅に収まること |
+| `π ::= in(f, v̄)` | 整数、ネットワークリテラル、範囲 `lo..hi` の列（§13.7） |
+| `π ::= in(f, @name)` | ホストが宣言した集合への所属判定（§13.7） |
 | `π ::= valid` | `[options.valid]` でオプション領域が正常かを判定（D-029） |
 
 コード生成器が対応していない `has` は `π` に含めません。
@@ -69,7 +70,7 @@ Kunai DSL の形式仕様では、コンパイル時の型検査と、パケッ�
 | --- | --- |
 | `w ::= or(w, w) \| and(w, w) \| not(w)` | 論理和、論理積、否定 |
 | `w ::= atom_arith(e, op_c, e)` | 算術式の比較 |
-| `w ::= atom_lit_cmp(f, op_c, v_net)` | ネットワークリテラルは左右どちらにも置ける |
+| `w ::= atom_lit_cmp(f, op_eq, v_net)` | ネットワークリテラルは左右どちらにも置ける |
 | `w ::= atom_action(a)` | `action == XDP_*` |
 | `w ::= atom_quant(κ, w)` | `κ ∈ {any, all}` |
 | `w ::= atom_bool_lit(b)` | `b ∈ {true, false}` |
@@ -111,7 +112,7 @@ Kunai DSL の形式仕様では、コンパイル時の型検査と、パケッ�
 
 | spec 形 | AST と取得範囲 |
 | --- | --- |
-| `all` | `CapAll`<br>作業用バッファ全体 |
+| `all` | `CapAll`<br>仕様上はパケット全体。実装ではホストの既定の取得長が上限 |
 | `headers` | `CapHeaders`<br>チェーン末尾までのヘッダーの合計長 |
 | `headers+N` | `CapHeadersPlus`<br>ヘッダーの合計長に N バイトを追加 |
 | `label+N` / `proto+N` / `layer-target` | `CapToLayer` (`Extra=N`)<br>対象レイヤーまでの長さに N バイトを追加 |
@@ -191,7 +192,7 @@ IR は抽象構文の一部からなります。
 
 | 規則 | 前提 | 結論 |
 | --- | --- | --- |
-| `T-ArithBin` | `Γ ⊢ e₁ : Int<N>`<br>`Γ ⊢ e₂ : Int<M>`<br>`op_a ∈ {+, −, *, /, %, &, \|, ^, <<, >>}`<br>`op_a ∈ {/, %} ⇒ e₂ ≠ const(0)` | `Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>` |
+| `T-ArithBin` | `Γ ⊢ e₁ : Int<N>`<br>`Γ ⊢ e₂ : Int<M>`<br>`op_a ∈ {+, −, *, /, %, &, \|, ^, <<, >>}`<br>`op_a ∈ {/, %} ⇒ e₂ ∉ {const(0), wide(0)}`<br>`max(N, M) > 64 ⇒ op_a ∈ {+, −}` | `Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>` |
 
 </div>
 
@@ -200,6 +201,19 @@ IR は抽象構文の一部からなります。
 §6.1 では、シフト量を定数で指定することを勧めています。
 
 `Int<·>` のリテラルは、比較相手のフィールドか二項演算のもう一方のオペランドに幅を合わせ、値が収まるかを検査します（§7）。
+
+#### ゼロで割るとどうなるか
+
+除数に `0` を直接書くと型エラーになります。
+フィールドの値が実行時にゼロになる場合は、§13.9 の規則で計算します。
+次の表では `tcp.dport = 80`、`ipv4.ttl = 0` とします。
+
+| フィルタ | 結果 |
+| --- | --- |
+| `eth/ipv4/tcp where (tcp.dport / 0) == 0` | 型エラー |
+| `eth/ipv4/tcp where (tcp.dport % 0) == 80` | 型エラー |
+| `eth/ipv4/tcp where (tcp.dport / ipv4.ttl) == 0` | 商が 0 なので受理 |
+| `eth/ipv4/tcp where (tcp.dport % ipv4.ttl) == 80` | 剰余が 80 なので受理 |
 
 ### 12.3 比較
 
@@ -236,7 +250,7 @@ CIDR リテラルは左右どちらに書いても同じ型規則を使います
 | `T-And` | `Γ ⊢ w₁ : Bool`<br>`Γ ⊢ w₂ : Bool` | `Γ ⊢ and(w₁, w₂) : Bool` |
 | `T-Or` | `Γ ⊢ w₁ : Bool`<br>`Γ ⊢ w₂ : Bool` | `Γ ⊢ or(w₁, w₂) : Bool` |
 | `T-Not` | `Γ ⊢ w : Bool` | `Γ ⊢ not(w) : Bool` |
-| `T-Quant` | `Γ, x : aux-stack(s) ⊢ w : Bool`<br>`κ ∈ {any, all}`<br>`w` に添字なしの `s` への参照が 1 個だけあり、反復変数 `x` を表す | `Γ ⊢ atom_quant(κ, w) : Bool` |
+| `T-Quant` | `Γ, x : aux-stack(s) ⊢ w : Bool`<br>`κ ∈ {any, all}`<br>`w` が反復するスタックは `s` だけ。添字なしの参照は何度書いても同じ要素 `x` を指す | `Γ ⊢ atom_quant(κ, w) : Bool` |
 
 </div>
 
@@ -329,6 +343,9 @@ tc で `--tc-vlan-reinsert` を指定すると、仕様上のホストは `tc_wi
 ### 13.1 状態と判断
 
 パケット `P` のバイト列は変化しません。
+ホストが読み取り上限 `B` を指定すると、チェーン、`where`、キャプチャ条件は先頭の `min(B, |P|)` バイトだけを読みます。
+上限がなければパケット全体を読めます。§13.6 の取得範囲は元のパケットに対する範囲です。
+
 各レイヤーを読み終えるたびに、状態 `σ = ⟨π, α, Λ⟩` が更新されます。
 ここで `π` は読み取り位置を表します。§11 の述語とは区別してください。
 
@@ -344,7 +361,7 @@ tc で `--tc-vlan-reinsert` を指定すると、仕様上のホストは `tc_wi
 | `⟨L̄, σ⟩ ⇓_P ✗` | チェーンの途中で失敗 |
 | `⟨w, σ⟩ ⇓_P b` | `where` 式の値は `b ∈ Bool` |
 | `⟨e, σ⟩ ⇓_P n` | 算術式の値は `n ∈ Int` |
-| `⟨F, P⟩ ⇓ accept(α, Λ, captures) \| reject` | フィルタ全体の判定 |
+| `⟨F, P⟩ ⇓ accept(captures) \| reject` | フィルタ全体の判定 |
 
 ### 13.2 Filter 全体
 
@@ -354,7 +371,7 @@ tc で `--tc-vlan-reinsert` を指定すると、仕様上のホストは `tc_wi
 
 | 規則 | 前提 | 結論 |
 | --- | --- | --- |
-| `E-Filter-Accept` | `⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓`<br>`w` がないか `⟨w, ⟨π', α', Λ'⟩⟩ ⇓_P true`<br>`captures = eval-captures(c̄, ⟨π', α', Λ'⟩, P)` | `⟨⟨L̄, w?, c̄⟩, P⟩ ⇓ accept(α', Λ', captures)` |
+| `E-Filter-Accept` | `⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓`<br>`w` がないか `⟨w, ⟨π', α', Λ'⟩⟩ ⇓_P true`<br>`captures = eval-captures(c̄, ⟨π', α', Λ'⟩, P)` | `⟨⟨L̄, w?, c̄⟩, P⟩ ⇓ accept(captures)` |
 | `E-Filter-Reject-Chain` | `⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ✗` | `⟨F, P⟩ ⇓ reject` |
 | `E-Filter-Reject-Where` | チェーンは成功し、`⟨w, σ⟩ ⇓_P false` | `⟨F, P⟩ ⇓ reject` |
 
@@ -383,7 +400,7 @@ tc で `--tc-vlan-reinsert` を指定すると、仕様上のホストは `tc_wi
 | --- | --- | --- |
 | `E-Layer-Proto-1` | `π + \|p_header\| ≤ \|P\|`<br>`parent_dispatch(p, ⟨π, α, Λ⟩, P) = ok`<br>`⟨α', ok⟩ = aux-extract(p, π, P, α)`<br>`inst = layer-instance-of(p, π, ok)`<br>`π' = π + total_bytes(p, P, π)`<br>`Λ' = Λ ⊕ {ℓ ↦ inst}`<br>`∀ ρ ∈ π̄. ⟨ρ, ⟨π', α', Λ'⟩⟩ ⇓_P true` | `⟨L, ⟨π, α, Λ⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓` |
 | `E-Layer-Proto-1-Fail-Bounds` | `π + \|p_header\| > \|P\|` | `⟨L, σ⟩ ⇓_P ✗` |
-| `E-Layer-Proto-1-Fail-Disp` | `parent_dispatch(p, σ, P) = mismatch` | `⟨L, σ⟩ ⇓_P ✗` |
+| `E-Layer-Proto-1-Fail-Disp` | `parent_dispatch(p, σ, P) = miss` | `⟨L, σ⟩ ⇓_P ✗` |
 | `E-Layer-Proto-1-Fail-Pred` | `∃ ρ ∈ π̄. ⟨ρ, σ'⟩ ⇓_P false` | `⟨L, σ⟩ ⇓_P ✗` |
 
 </div>
@@ -411,11 +428,13 @@ MPLS なら `s-bit = 1` です。
 終端に達していないときは、親の分岐定数に応じて判定します（D-017）。
 
 - `Field` なら、親の該当フィールドを調べます。
-- `NO_CHECK` なら、常に `ok` です。
+- `NO_CHECK` なら、先に終端の印で `miss` と判定した場合を除き、`ok` です。
 - 分岐定数がなく、`p` のパーサーに `default: reject` があるときは、`p` 自身のヘッダーを調べます。IPv4 の `version == 4` が一例です。
 
 親に分岐定数があり、ヘッダー自身の検査に失敗した場合は `E-Layer-Proto-1-Fail-Pred` を適用します。
-`NO_CHECK` ではレイヤーの不在を検出できないため、その直下の `?`、`*`、`{0,m}` は型エラーになります。
+通常、`NO_CHECK` ではレイヤーの不在を判定できないため、`?`、`*`、`{0,m}` は型エラーになります。
+同じプロトコルが続き、直前のヘッダーで終端を判定できる場合は例外です。
+たとえば MPLS の最初のラベルで `s = 1` なら、次の `mpls?` を読み飛ばします。
 
 ### 13.5 Quantifier
 
@@ -476,6 +495,9 @@ Lean 4 で証明済み
 同じプロトコルのレイヤーに `?` と `{0,1}` のどちらを指定しても、評価結果は同じです。
 どちらも親の分岐条件が一致しないときだけレイヤーを読み飛ばします。
 
+- `eth/mpls/mpls?/ipv4/tcp`
+- `eth/mpls/mpls{0,1}/ipv4/tcp`
+
 [定理 `opt_eq_range` と証明を見る](../../spec/lean/Kunai/Laws.lean#L82-L90)
 
 </div>
@@ -499,6 +521,7 @@ open bound は `iterate` の fuel と同じ値である `<PROTO>_MAX_DEPTH` 個�
 | `gate(cap(spec, ε), σ)` | `true` |
 | `gate(cap(spec, w), σ)` | `⟨w, σ⟩ ⇓_P true` |
 
+Lean は各句について開始位置と終了位置を返します。以下では、対応するバイト列も併記します。
 各句の結果は `(offset_start, offset_end, view)` で、`view ⊆ P[offset_start..offset_end]` です。
 表では `view` の値を `…` で省略しています。
 
@@ -587,7 +610,7 @@ Lean 4 で証明済み
 - `eth/ipv4/tcp[dport < 1024]`
 - `eth/ipv4/tcp where tcp.dport < 1024`
 
-[この例の証明を見る](../../spec/lean/Kunai/Laws.lean#L677-L682)
+[この例の証明を見る](../../spec/lean/Kunai/Laws.lean#L694-L718)
 
 [一般の定理 `bracket_iff_where_eval`](../../spec/lean/Kunai/Laws.lean#L612-L671) では、対象のレイヤーは必ず 1 回現れ、プロトコル名から一意に特定できると仮定します。
 角括弧には型検査を通る比較を 1 つだけ置きます。
@@ -618,7 +641,7 @@ Lean 4 で証明済み
 | 規則 | 前提 | 結論 |
 | --- | --- | --- |
 | `E-W-Arith` | `⟨e₁, σ⟩ ⇓_P n₁`<br>`⟨e₂, σ⟩ ⇓_P n₂`<br>`op_c(n₁, n₂) = b` | `⟨atom_arith(e₁, op_c, e₂), σ⟩ ⇓_P b` |
-| `E-W-LitCmp` | `⟨field(f), σ⟩ ⇓_P n`<br>`v_n = lift(v_net)`<br>`op_c(n, v_n) = b` | `⟨atom_lit_cmp(f, op_c, v_net), σ⟩ ⇓_P b` |
+| `E-W-LitCmp` | `⟨field(f), σ⟩ ⇓_P n`<br>`v_n = lift(v_net)`<br>`op_eq(n, v_n) = b` | `⟨atom_lit_cmp(f, op_eq, v_net), σ⟩ ⇓_P b` |
 | `E-W-Action` | fexit のみ<br>`a_actual = host-action-of(σ)`<br>`op_c(a_actual, a) = b` | `⟨atom_action(action == a), σ⟩ ⇓_P b` |
 | `E-W-Exists` | `(LayerInst × AuxName) ∈ dom(α)` | `⟨atom_bool_exists(f_aux), σ⟩ ⇓_P true` |
 | `E-W-Exists` | `(LayerInst × AuxName) ∉ dom(α)` | `⟨atom_bool_exists(f_aux), σ⟩ ⇓_P false` |
@@ -634,9 +657,12 @@ Lean 4 で証明済み
 | 規則 | 前提 | 結論 |
 | --- | --- | --- |
 | `E-W-Any` | `∃ i ∈ [0, count(stack(σ))). ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true` | `⟨any(w), σ⟩ ⇓_P true` |
-| `E-W-All` | `∀ i ∈ [0, count(stack(σ))). ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true` | `⟨all(w), σ⟩ ⇓_P true` |
+| `E-W-All` | `present(stack(σ)) ∧ ¬truncated(stack(σ))`<br>`∀ i ∈ [0, count(stack(σ))). ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true` | `⟨all(w), σ⟩ ⇓_P true` |
 
 </div>
+
+スタックの容量を超えた要素を読み飛ばすと、全要素を確認できないので `all` は偽になります。
+`any` は保持した要素だけを調べます（§14.5）。
 
 スタックが空なら `any` は偽、`all` は真です。
 一方、`?` や `*` でスタックを持つレイヤー自体を読み飛ばした場合は、どちらも偽です（D-003、D-007）。
@@ -650,7 +676,7 @@ Lean 4 で証明済み
 
 | 規則 | 前提 | 結論 |
 | --- | --- | --- |
-| `E-A-Const` | なし | `⟨const(n), σ⟩ ⇓_P n` |
+| `E-A-Const` | `N` は §7.3 で決まる幅 | `⟨const(n), σ⟩ ⇓_P n mod 2^N` |
 | `E-A-Wide` | なし | `⟨wide(n), σ⟩ ⇓_P n` |
 | `E-A-Field` | `load(f, σ, P) = n` | `⟨field(f), σ⟩ ⇓_P n` |
 | `E-A-BinOp` | `⟨e₁, σ⟩ ⇓_P n₁`<br>`⟨e₂, σ⟩ ⇓_P n₂`<br>`w = max(width(e₁), width(e₂))`<br>次の表で `r` を求める | `⟨binop(op_a, e₁, e₂), σ⟩ ⇓_P r` |
@@ -848,15 +874,18 @@ vector は `tcp-opts-valid-with-two-options` と `tcp-opts-valid-with-two-option
 
 ### 15.2 Soundness conjecture (codegen の正当性)
 
-任意の `F, P` について `Γ ⊢ F : FilterOK` かつ `kunai.Compile(F) = (insns, _, nil)` とします。
+`Γ ⊢ F : FilterOK` が成立し、`kunai.Compile` が成功したとします。
+Lean と実行環境には同じホスト設定 `H`、語彙 `V`、パケット `P` を与えます。
+`H.filterBytes` はフィルタが読めるバイト数の上限です。
 このとき、次の表の各行で実行結果と仕様上の判断が同値になると予想します。
 
 | 実行結果 | 仕様上の判断 |
 | --- | --- |
-| `run(insns, P) ↓ accept(α, Λ, captures)` | `⟨F, P⟩ ⇓ accept(α, Λ, captures)` |
-| `run(insns, P) ↓ reject` | `⟨F, P⟩ ⇓ reject` |
+| `run(insns, P) ↓ accept` | `∃ cs. eval H V F P = accept(cs)` |
+| `run(insns, P) ↓ reject` | `eval H V F P = reject` |
 
-ここで `run(insns, P)` は kernel BPF verifier に通った `insns` を XDP として実行した結果です。
+`run` は検証器を通った命令列を XDP で実行し、ホスト側の集合検索まで含めた判定です。
+表で比べるのは受理と拒否です。取得範囲 `cs` の検査は §15.4 に示します。
 
 この予想には、次の 3 つの検証課題があります。
 すべてを補題として証明したわけではありません。
@@ -880,7 +909,7 @@ resolver は AST をルートから再帰的に走査します。§12 の各ル�
 | T-IntLit + narrow | `resolve/typing.go::checkArithExpr` |
 | T-CmpEq-Int / T-CmpOrd-Int | `resolve/typing.go::checkArithCondition` (経由で `arithCmpTargetBits`) |
 | T-CmpCIDR4 / T-CmpCIDR6 | `resolve/typing.go::checkLiteralWidthShape` |
-| T-Where-Bool-Decay | parser の parseCmpOrBoolAtom が WAtomArith に書き換えます。 |
+| T-Where-Bool-Decay | parser の whereBool が WAtomArith に書き換えます。 |
 | T-And / T-Or / T-Not | `resolve/where.go::resolveWhere` の `WAnd / WOr / WNot` 分岐 |
 | T-Quant | `resolve/where.go::findQuantTarget` |
 
@@ -903,8 +932,8 @@ resolver は AST をルートから再帰的に走査します。§12 の各ル�
 
 代表的なサブ lemma は次のとおりです。
 
-- arith binop の simulation では、`binop(+, e₁, e₂) ⇓ n₁ + n₂ mod 2^w` ⟺ `gen(...)` が出力する `add R3, R5` (BPF 64bit add) の結果が一致します。
-- cmp simulation では、`cmp(e, ==, v) ⇓ b` ⟺ 出力された `JEq R3, imm, label` の分岐 (jump 先 == fallthrough のとき b=true) が一致します。
+- 加算では、オペランドがどちらも 64 ビット以下なら、`add R3, R5` の結果と `(n₁ + n₂) mod 2^64` が一致します（§13.9）。
+- 等値比較では、`JEq R3, imm, label` は値が等しいときに `label` へ分岐し、異なるときに次の命令へ進みます。
 - chain step simulation では、`[E-Layer-Proto-1]` の `π' = π + total_bytes` ⟺ 出力される `add R4, |hdr|` (`R4` がカーソル) が対応します。
 
 これら全部を機械的に証明したい場合は、BPF 命令を非解釈関数でエンコードする SMT を使う手があります。
@@ -933,8 +962,24 @@ Go のリゾルバーは §12 の規則を `resolve/typing.go` と `resolve/typi
 真偽値やネットワークリテラルの順序比較も拒否します。
 [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) には、仕様の補足と Go 実装との差異を記録しています。
 
-既知の差異（`goStatus = mismatch`）はログに記録し、一致判定からは除外します。
+CI はこのページの `eth/` で始まるフィルタを Lean の出力と照合し、Go のパーサーが同じ構文木を作るかを検査します。
+未実装の式（`goStatus = notImplemented`）では、Go が `ErrNotImplemented` を返すことを確認します。
+`headers`、`headers+N`、`absolute N` だけを使った受理例では、取得範囲の最大終端も比較します。
 §15.3 で述べたコード生成の正当性と、生成した命令列をカーネルの verifier が受理することは、どちらも機械証明の対象外です。
+
+#### SRv6 で読み取り上限を確かめる
+
+`eth/ipv6/srv6/tcp where tcp.dport == 80` を、宛先ポートが 80 のパケットに適用します。
+BPF のテストでは `codegen.ScratchBufSize` から生成した上限（512 バイト）を Lean にも設定します。
+オプションや TLV がない場合、セグメント数を `n` とすると、TCP ヘッダーの末尾までに `14 + 40 + 8 + 16n + 20` バイトが必要です。
+
+| セグメント数 | BPF と Lean の判定 |
+| --- | --- |
+| 26 | 498 バイトでヘッダーを読み終えるので受理。ペイロードが 512 バイト目より後に続いても受理 |
+| 27 | TCP ヘッダーの末尾まで 514 バイト必要なので拒否 |
+| 30 | SRv6 ヘッダーの末尾まで 542 バイト必要なので拒否 |
+
+読み取り上限のないホストでは、同じ 27 セグメントの例を受理します。
 
 #### 既知の verifier corner case
 
