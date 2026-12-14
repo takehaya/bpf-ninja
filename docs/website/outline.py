@@ -8,6 +8,7 @@ same position of the other outline exists; the build then writes a stub page.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -112,7 +113,14 @@ def parse_outline(src_root: Path, lang: str) -> Outline:
     """Parse one outline. Missing files are recorded, not rejected: see
     check_files for the rules that apply to them."""
     name = OUTLINE_FILES[lang]
-    lines = (src_root / name).read_text(encoding="utf-8").splitlines()
+    return parse_text((src_root / name).read_text(encoding="utf-8"), lang,
+                      lambda path: (src_root / path).is_file())
+
+
+def parse_text(text: str, lang: str, exists: Callable[[str], bool]) -> Outline:
+    """Read a book outline from either the checkout or an archived Git blob."""
+    name = OUTLINE_FILES[lang]
+    lines = text.splitlines()
     book_title = DEFAULT_TITLES[lang]
     if lines and lines[0].startswith("# "):
         raw_title = lines[0][2:].strip()
@@ -136,7 +144,7 @@ def parse_outline(src_root: Path, lang: str) -> Outline:
             part_num=part_num,
             # The front page is intro.html in every book.
             staged_path="intro.md" if part_num == 0 else derive_staged_path(repo_path.strip()),
-            exists=(src_root / repo_path.strip()).is_file(),
+            exists=exists(repo_path.strip()),
             see=see,
         )
 

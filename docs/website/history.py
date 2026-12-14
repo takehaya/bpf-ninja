@@ -1,0 +1,310 @@
+"""Share rendered articles between revisions on a static Pages deployment.
+
+Use only objects reachable from the published commit. No checkout, execution
+of historical build scripts, API credentials, or client-side Markdown parser.
+A permalink loads its revision's catalogue and the requested article only.
+"""
+from __future__ import annotations
+
+from collections import Counter
+import hashlib
+import html
+import json
+import re
+import subprocess
+from functools import lru_cache
+from pathlib import Path
+
+from outline import LANGS, OUTLINE_FILES, derive_staged_path, parse_outline, parse_text
+from sitepages import redirect_page, root_page
+
+# Retired guides that predate the current outlines. Never glob old docs trees:
+# some contained project notes alongside the public guides.
+LEGACY = (
+    "ja/cli/README.md", "ja/dsl-overview.md", "ja/dsl-walkthrough.md",
+    "ja/examples/README.md", "ja/kunai-codegen-deepdive.md",
+    "ja/kunai-dsl-deepdive.md", "ja/research/README.md",
+    "en/bpf-syscall-hook-design.md", "en/inject-walkthrough.md",
+    "en/lookup-site-injection.md",
+)
+TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+
+def releases(root: Path) -> dict[str, str]:
+    """Resolve both annotated and lightweight tags. Ignore non-release refs."""
+    names = git(root, "tag", "--list", "v*", "--sort=-version:refname").splitlines()
+    return {name: git(root, "rev-parse", f"refs/tags/{name}^{{commit}}")
+            for name in names if TAG.fullmatch(name)}
+
+
+def public_pages(root: Path) -> dict[str, dict[str, str]]:
+    """Map source names to stable public paths, in book order."""
+    pages = {}
+    for lang in LANGS:
+        pages[lang] = {page.repo_path: page.staged_path[:-3] + ".html"
+                       for page in parse_outline(root, lang).pages()}
+    for rel in LEGACY:
+        path = "docs/" + rel
+        pages[rel[:2]][path] = derive_staged_path(path)[:-3] + ".html"
+    policy = json.loads((root / ".public-content-policy.json").read_text())
+    for paths in pages.values():
+        for path in paths:
+            if any(path == p or p.endswith("/") and path.startswith(p)
+                   for p in policy["forbidden_paths"]):
+                raise ValueError(f"Non-public archive path: {path}")
+    return pages
+
+
+def snapshot(root: Path, sha: str, approved: set[str]) -> dict[str, str]:
+    """Return only allowed regular files. A symlink is not a document."""
+    rows = git(root, "ls-tree", "-r", sha, "--", "docs", "pkg", "spec/lean")
+    result = {}
+    for row in rows.splitlines():
+        entry, path = row.split("\t", 1)
+        mode, _, oid = entry.split()
+        if mode not in ("100644", "100755"):
+            continue
+        if path in approved or re.fullmatch(
+                r"docs/(?:figures/svg/[\w.-]+\.svg|icons/kunai/logo-[bw]\.svg|"
+                r"icons/mascot/bpf-ninja-mascot-transparent-512\.png|"
+                r"images/256px/kunai-logo-dark-256\.png)", path):
+            result[path] = oid
+    return result
+
+
+def write_json(path: Path, obj: object) -> None:
+    path.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+def content_id(content: str) -> str:
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
+def render_articles(articles: dict[str, str], work: Path, store: Path) -> None:
+    """Render each distinct text once with the site's pinned Markdown engine.
+
+    The temporary theme emits just an article. Disable includes, search,
+    printing, and the normal book chrome for this intermediate build.
+    """
+    src = work / "src"
+    src.mkdir(parents=True)
+    (work / "theme").mkdir()
+    (work / "theme/index.hbs").write_text("{{{ content }}}")
+    (work / "book.toml").write_text("""
+[build]
+use-default-preprocessors = false
+[output.html]
+[output.html.search]
+enable = false
+[output.html.print]
+enable = false
+""")
+    summary = ["# Articles"]
+    for key, markdown in articles.items():
+        (src / f"{key}.md").write_text(markdown)
+        summary.append(f"- [Article]({key}.md)")
+    (src / "SUMMARY.md").write_text("\n".join(summary) + "\n")
+    subprocess.run(["mdbook", "build", str(work)], check=True)
+    for key in articles:
+        body = (work / "book" / f"{key}.html").read_text()
+        if "<!DOCTYPE" in body[:50]:
+            raise ValueError("Expected an article fragment, got a full book")
+        body = re.sub(r'<a href="\./dsl-followups.html">(.+?)</a>', r'\1', body)
+        write_json(store / f"{key}.json", body)
+
+
+def reader_layout(index: Path) -> dict:
+    """Reuse the current book's toolbar, theme and fingerprinted assets."""
+    page = index.read_text()
+    body = page[page.index('<input type="checkbox" id="sidebar-toggle-anchor"'):page.index("<main>")]
+    body = re.sub(r"<(script|noscript)\b.*?</\1>", "", body, flags=re.S)
+    body = re.sub(r'<div id="search-wrapper".*', '', body, flags=re.S)
+    if "<script" in body or "search-wrapper" in body:
+        raise ValueError("Cannot extract archive toolbar")
+    return {
+        "body": body + '<div id="content" class="content"><main></main></div></div></div>',
+        "styles": re.findall(r'<link rel="stylesheet" href="([^"]+)"', page),
+        "scripts": re.findall(r'<script src="((?:clipboard.min|highlight|book|version-switcher|sidebar-fold|figures)\.js[^"]*)"', page),
+    }
+
+
+def entry(lang: str, url: str, label: str, sha: str, title: str, source: str,
+          site_root: str, script: str) -> str:
+    """Small static entry point, including a pinned fallback without JS."""
+    depth = url.count("/")
+    prefix = "../" * (depth + 1) + site_root
+    repo = f"https://github.com/takehaya/bpf-ninja/blob/{sha}/{source}"
+    msg = "この版を GitHub で読む" if lang == "ja" else "Read this revision on GitHub"
+    return f"""<!doctype html>
+<html lang="{lang}" class="js light sidebar-hidden archived"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><meta name="theme-color" content="#ffffff">
+<link rel="icon" href="{prefix}{lang}/favicon.svg">
+<title>{html.escape(title)} · {label[:12]} · bpf-ninja</title>
+<script defer src="{prefix}{script}" data-version="{label}" data-commit="{sha}"
+ data-root="{prefix}" data-page="{url}"></script></head>
+<body><p id="fallback"><a href="{repo}">{msg}</a></p></body></html>"""
+
+
+def write_reader(site: Path, folder: str, label: str, sha: str, data: dict,
+                 script: str, short: bool = False) -> None:
+    books = data["books"]
+    version_dir = site / folder
+    version_dir.mkdir(parents=True)
+    (version_dir / "index.html").write_text(root_page(list(books)))
+    write_json(version_dir / "archive.json", data)
+    for lang, pages in books.items():
+        book = version_dir / lang
+        for url, (title, source, _) in pages.items():
+            dest = book / url
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(entry(lang, url, label, sha, title, source,
+                                  "../" * len(Path(folder).parts), script))
+        (book / "index.html").write_text((book / "intro.html").read_text())
+    if short:
+        # Keep user-facing short routes separate from permanent full-SHA links.
+        alias = version_dir.with_name(sha[:8])
+        for page in version_dir.rglob("*.html"):
+            rel = page.relative_to(version_dir)
+            dest = alias / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            target = "../" * len(rel.parts) + sha + "/" + rel.as_posix()
+            dest.write_text(redirect_page(target))
+
+
+def build_archive(root: Path, site: Path, work: Path, head: str,
+                  tags: dict[str, str], built: set[str], full_history: bool,
+                  prepare, scan_figures) -> list[dict]:
+    store = site / "history"
+    store.mkdir()
+    public = public_pages(root)
+    allowed = set(OUTLINE_FILES.values()).union(*public.values())
+    articles = {}
+    rendered = {}
+    commits = {}
+    script = (root / "docs/website/archive.js").read_text()
+    for lang in LANGS:
+        if (site / lang / "index.html").exists():
+            write_json(store / f"{lang}.json", reader_layout(site / lang / "index.html"))
+    asset = f"history/reader-{content_id(script)[:12]}.js"
+    (site / asset).write_text(script)
+    # Only commits in this build's ancestry can be selected. Never publish
+    # local branches, PR-only refs, or objects named by a visitor.
+    revisions = git(root, "rev-list", head).splitlines() if full_history else [head]
+    prefixes = Counter(sha[:8] for sha in revisions)
+    tag_commits = set(tags.values())
+    tagged_books = {}
+
+    @lru_cache(maxsize=None)
+    def text(oid: str) -> str:
+        return subprocess.check_output(["git", "-C", root, "cat-file", "blob", oid]).decode()
+
+    @lru_cache(maxsize=None)
+    def outline(oid: str, lang: str):
+        return parse_text(text(oid), lang, allowed.__contains__)
+
+    for sha in revisions:
+        files = snapshot(root, sha, allowed)
+        books = {}
+        figures = {}
+        counterparts = {}
+        outlines = {lang: outline(files[path], lang) for lang, path in OUTLINE_FILES.items()
+                    if path in files}
+        for lang, paths in public.items():
+            pages = {}
+            book = outlines.get(lang)
+            ordered = book.pages() if book else []
+            numbers = {page.repo_path: page.part_num for page in ordered}
+            counts = Counter()
+            for path in dict.fromkeys([*numbers, *paths]):
+                if path not in paths:
+                    continue
+                url = paths[path]
+                oid = files.get(path)
+                if not oid:
+                    continue
+                key = (lang, oid)
+                if key not in rendered:
+                    raw = text(oid)
+                    heading = re.search(r"^# (.+)", raw, re.M)
+                    title = re.sub(r"<[^>]+>|`", "", heading[1]) if heading else url[:-5]
+                    markdown = prepare(raw, lang)
+                    digest = content_id(markdown)
+                    articles[digest] = markdown
+                    rendered[key] = (title.strip(), digest, scan_figures(raw))
+                title, digest, labels = rendered[key]
+                pages[url] = (title, path, digest)
+                part = numbers.get(path, 0)
+                for fig, _ in labels:
+                    counts[part] += 1
+                    figures.setdefault(lang, {})[fig] = [url, f"{part}.{counts[part]}"]
+            if not pages:
+                continue
+            if "intro.html" not in pages:
+                title = "この版のドキュメント" if lang == "ja" else "Documentation in this version"
+                pages = {"intro.html": (title, "README.md", ""), **pages}
+            if book:
+                chapters = {}
+                for chapter in book.chapters():
+                    rows = [f"# {chapter.title}", ""]
+                    for item in chapter.pages:
+                        if item.repo_path in paths and item.repo_path in files:
+                            rows.append(f"- [{item.title}](../{item.repo_path})  \n  {item.summary}")
+                    md = "\n".join(rows) + "\n"
+                    key = content_id(md)
+                    articles[key] = md
+                    chapter_url = chapter.staged_path[:-3] + ".html"
+                    first = next((i.repo_path for i in chapter.pages if i.repo_path in paths and i.repo_path in files), None)
+                    if first:
+                        chapters[first] = (chapter_url, (chapter.title, OUTLINE_FILES[lang], key))
+                sequence = {}
+                for url, info in pages.items():
+                    if info[1] in chapters:
+                        chapter_url, chapter_row = chapters[info[1]]
+                        sequence[chapter_url] = chapter_row
+                    sequence[url] = info
+                pages = sequence
+            print_title = "印刷用ページ" if lang == "ja" else "Print this book"
+            pages["print.html"] = (print_title, "README.md", "")
+            books[lang] = pages
+        if not books:
+            continue
+        diagrams = {}
+        for path, oid in files.items():
+            if not path.endswith((".svg", ".png")):
+                continue
+            dest = store / (oid + Path(path).suffix)
+            if not dest.exists():
+                dest.write_bytes(subprocess.check_output(["git", "-C", root, "cat-file", "blob", oid]))
+            diagrams[Path(path).name] = dest.name
+        if len(outlines) == 2 and outlines["ja"].shape() == outlines["en"].shape():
+            for ja, en in zip(outlines["ja"].pages(), outlines["en"].pages()):
+                a = public["ja"].get(ja.repo_path)
+                b = public["en"].get(en.repo_path)
+                if a != b and a in books.get("ja", {}) and b in books.get("en", {}):
+                    counterparts.setdefault("ja", {})[a] = b
+                    counterparts.setdefault("en", {})[b] = a
+        data = {"books": books, "diagrams": diagrams, "figures": figures, "translations": counterparts}
+        write_reader(site, f"commit/{sha}", sha, sha, data, asset, prefixes[sha[:8]] == 1)
+        commits[sha] = list(books)
+        if sha in tag_commits:
+            tagged_books[sha] = data
+    if head not in commits:
+        raise ValueError("No published articles for HEAD")
+    render_articles(articles, work, store)
+    write_json(site / "commits.json", commits)
+    legacy = []
+    for tag, sha in tags.items():
+        if tag in built or sha not in tagged_books:
+            continue
+        data = tagged_books[sha]
+        write_reader(site, tag, tag, sha, data, asset)
+        legacy.append({"version": tag, "label": tag, "commit": sha, "path": tag + "/",
+                       "archive": True, "languages": list(data["books"])})
+    print(f"Archive: {len(commits)} commits, {len(articles)} unique articles, "
+          f"{len(legacy)} additional releases")
+    return legacy
