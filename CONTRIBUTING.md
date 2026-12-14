@@ -41,6 +41,13 @@ python3 -m unittest discover -s scripts/tests -p 'test_public_content.py'
 
 ## Build and test
 
+For pull requests and pushes to `main`, changes confined to `docs/` and
+Markdown files skip the full Test and Lint workflows. Public content checks
+still run. Pages builds the site for changes to the book. The Documentation
+checks workflow runs the Go tests that read specific guides and generated references.
+If a new Go test reads a guide, include that path in
+[`docs-check.yml`](.github/workflows/docs-check.yml).
+
 Use Go 1.25 or later on Linux.
 The default build is static and needs no libpcap:
 

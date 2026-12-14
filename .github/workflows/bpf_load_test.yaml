@@ -11,6 +11,7 @@ on:
       - 'pkg/kunai/dsltest/testdata/spec_vectors*.json'
       - '.github/workflows/bpf_load_test.yaml'
       - 'scripts/test/**'
+      - '!scripts/test/**/*.md'
       - 'Makefile'
   pull_request:
     paths:
@@ -20,6 +21,7 @@ on:
       - 'pkg/kunai/dsltest/testdata/spec_vectors*.json'
       - '.github/workflows/bpf_load_test.yaml'
       - 'scripts/test/**'
+      - '!scripts/test/**/*.md'
       - 'Makefile'
 
 jobs:

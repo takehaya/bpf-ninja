@@ -3,7 +3,11 @@ name: Lint
 on:
   push:
     branches: [main]
+    paths-ignore: &docs
+      - 'docs/**'
+      - '**/*.md'
   pull_request:
+    paths-ignore: *docs
 
 jobs:
   lint:
