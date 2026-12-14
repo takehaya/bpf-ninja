@@ -814,6 +814,8 @@ func staticProbeReadHook(h *hook.Hook, funcName string, isFexit bool) *hook.Hook
 		return staticNFHook(h, funcName, isFexit)
 	case hook.KindFlowDissector:
 		return staticFlowDissectorHook(h, isFexit, 0, 0)
+	case hook.KindSkReuseport:
+		return staticSkReuseportHook(h, isFexit)
 	default:
 		return staticTCHook(h, funcName)
 	}

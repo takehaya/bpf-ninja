@@ -28,6 +28,7 @@ const (
 	KindNetfilter     Kind = "netfilter"
 	KindLWT           Kind = "lwt"
 	KindFlowDissector Kind = "flow-dissector"
+	KindSkReuseport   Kind = "sk-reuseport"
 )
 
 // Hook describes one attach-target kind.
@@ -94,7 +95,7 @@ type ActionName struct {
 
 // registry lists all supported hooks. Order defines the wording of
 // SupportedLabel (and therefore user-facing error messages).
-var registry = []*Hook{xdpHook, tcHook, cgroupSKBHook, netfilterHook, lwtHook, flowDissectorHook}
+var registry = []*Hook{xdpHook, tcHook, cgroupSKBHook, netfilterHook, lwtHook, flowDissectorHook, skReuseportHook}
 
 // ByProgramType finds the hook covering pt. The single lookup replaces
 // the per-site `pt == XDP || pt == SchedCLS || ...` supported-type checks.

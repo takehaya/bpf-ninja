@@ -143,9 +143,10 @@ func packetLength(t *testing.T, kernel *btf.Spec, target *ebpf.Program, raw bool
 	t.Helper()
 	name, fields := "xdp_buff", []string{"data", "data_end"}
 	nf := target.Type() == ebpf.Netfilter
+	sr := target.Type() == ebpf.SkReuseport
 	if target.Type() == ebpf.FlowDissector {
 		name, fields = "bpf_flow_dissector", []string{"data", "data_end"}
-	} else if lookupContext(target.Type()) == "__sk_buff" || nf {
+	} else if lookupContext(target.Type()) == "__sk_buff" || nf || sr {
 		name, fields = "sk_buff", []string{"len"}
 	}
 	var ctx *btf.Struct
@@ -181,6 +182,19 @@ func packetLength(t *testing.T, kernel *btf.Spec, target *ebpf.Program, raw bool
 			t.Fatal("packetLength has no raw read for netfilter")
 		}
 		return nil, asm.Instructions{asm.LoadMem(asm.R2, asm.R6, 8, asm.DWord), asm.LoadMem(asm.R2, asm.R2, at(0), size)}
+	}
+	if sr { // sk_reuseport_kern->skb (offset 0, nullable)->len
+		if raw {
+			t.Fatal("packetLength has no raw read for sk_reuseport")
+		}
+		return asm.Instructions{
+			asm.LoadMem(asm.R1, asm.R6, 0, asm.DWord),
+			asm.JEq.Imm(asm.R1, 0, "done"),
+		}, asm.Instructions{
+			asm.LoadMem(asm.R2, asm.R6, 0, asm.DWord),
+			asm.JEq.Imm(asm.R2, 0, "done"),
+			asm.LoadMem(asm.R2, asm.R2, at(0), size),
+		}
 	}
 	if name == "sk_buff" {
 		return read, asm.Instructions{asm.LoadMem(asm.R2, base, at(0), size)}
