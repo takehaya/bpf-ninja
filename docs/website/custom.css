@@ -47,9 +47,12 @@
     --inline-code-color: #584537;
 }
 
-body {
-    font-family: system-ui, "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", Meiryo, sans-serif;
+/* mdBook bundles Open Sans. Use a local Gothic face for Japanese glyphs. */
+html {
+    font-family: "Open Sans", "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic", Meiryo, sans-serif;
 }
+
+button, input, select, textarea { font-family: inherit; }
 
 main {
     line-height: 1.75;

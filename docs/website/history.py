@@ -42,7 +42,7 @@ LEAN_SOURCES = {
 # Apply mdBook's palette before the first paint, including while the reader
 # fetches the article. book.js expects the selected theme to be the only one
 # already present on <html> when it takes over.
-EARLY_STYLES = ("css/variables.css", "css/general.css")
+EARLY_STYLES = ("css/variables.css", "css/general.css", "fonts/fonts.css")
 THEME_INIT = """<script>
 window.default_theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'navy' : 'light';
 (() => {
@@ -172,7 +172,7 @@ def entry(lang: str, url: str, label: str, sha: str, title: str, source: str,
 <meta name="theme-color" content="">
 {THEME_INIT}
 {styles}
-<style>#fallback{{max-width:820px;margin:4em auto;padding:0 20px;font-family:system-ui,sans-serif}}
+<style>#fallback{{max-width:820px;margin:4em auto;padding:0 20px}}
 #fallback a{{color:inherit;text-decoration:underline}}</style>
 <link rel="icon" href="{prefix}{lang}/favicon.svg">
 <title>{html.escape(title)} · {label[:12]} · bpf-ninja</title>
