@@ -289,7 +289,7 @@ html:not(.js) .sidebar::before, .book-home {
     border: 1px solid var(--line);
     border-radius: 7px;
     background: var(--sidebar-bg);
-    color: var(--heading);
+    color: var(--sidebar-fg);
     font-size: 1.35rem;
     font-weight: 600;
     white-space: nowrap;

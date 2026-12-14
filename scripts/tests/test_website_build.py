@@ -2,6 +2,8 @@
 """Unit tests for docs/website/build.py link rewriting and markdown staging."""
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -193,6 +195,7 @@ class TestVersionHistory(unittest.TestCase):
             url = f"commit/{sha}/ja/cli/capture.html"
             page = (site / url).read_text()
             self.assertIn('src="../../../../history/reader.js"', page)
+            self.assertIn('href="../../../../ja/css/variables.css"', page)
             self.assertIn(f'data-commit="{sha}"', page)
             self.assertIn('&lt;Capture&gt;', page)
             self.assertIn(f"/blob/{sha}/docs/ja/cli/capture.md", page)
@@ -200,6 +203,31 @@ class TestVersionHistory(unittest.TestCase):
             self.assertIn(f"../../../{sha}/ja/cli/capture.html", alias)
             self.assertIn("location.hash", alias)
             self.assertTrue((site / f"commit/{sha}/ja/index.html").is_file())
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_archive_applies_one_theme_before_loading_the_reader(self):
+        page = build.history.entry("ja", "handtest.html", "v0.34.2", "a" * 40, "Test",
+                                   "docs/ja/handtest.md", "../", "history/reader.js")
+        subprocess.run(["node", "-e", r"""
+const assert = require('assert').strict;
+const head = require('fs').readFileSync(0, 'utf8').split('<script defer')[0];
+const init = head.match(/<script>([\s\S]*?)<\/script>/)[1];
+function check(dark, saved, expected) {
+    const classes = new Set(head.match(/<html [^>]*class="([^"]*)"/)[1].split(' '));
+    const classList = {add: (...names) => names.forEach(name => classes.add(name))};
+    require('vm').runInNewContext(init, {
+        document: {documentElement: {classList}}, window: {},
+        matchMedia: () => ({matches: dark}),
+        localStorage: {getItem: key => key === 'mdbook-theme' ? saved : null},
+    });
+    const themes = ['light', 'rust', 'coal', 'navy', 'ayu'];
+    assert.deepEqual(themes.filter(name => classes.has(name)), [expected]);
+}
+check(true, null, 'navy');
+check(false, null, 'light');
+check(true, 'unknown', 'navy');
+for (const theme of ['light', 'rust', 'coal', 'navy', 'ayu']) check(theme === 'light', theme, theme);
+"""], input=page, text=True, check=True)
 
     def test_figure_markers_in_examples_remain_literal(self):
         line = "![Example](../../figures/svg/test.svg){#fig:example}"
