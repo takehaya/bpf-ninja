@@ -79,7 +79,7 @@ The first row is:
 
 - `value->action!=2` selects port 80.
 - `value->port==be16(443)` selects port 443, because `port` holds network-order bytes. A recorded `value->port` shows the stored bytes as a host-order integer, not as the `be16` literal.
-- You can also filter against a pinned BPF map using `--set`, as shown below.
+- You can also filter against a pinned eBPF Map using `--set`, as shown below.
 - For comparisons, set bindings and read failures, see [Filtering on arguments and struct members](arg-member-filter.md).
 
 ```sh

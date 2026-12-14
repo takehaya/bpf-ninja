@@ -4,7 +4,7 @@
 map のキーは照合する値そのもので、value は小さな tag です。
 キャプチャ中でも entry の追加や削除ができ、re-attach は不要です。
 
-- Linux で BPF map を操作する権限と、書き込み可能な bpffs が必要です。
+- Linux で eBPF Map を操作する権限と、書き込み可能な bpffs が必要です。
 - 新しい pin 名を使い、既存の map を上書きしないでください。例にある pin 名を使う場合も、共有ホストでは事前に存在しないことを確認してください。
 - 片付けるときは `set list` と `set schema` の結果を保存してから、自分で作成した pin だけを `rm -- "$PIN"` で削除します。
   `set del` は entry を削除するコマンドであり、map の unpin ではありません。

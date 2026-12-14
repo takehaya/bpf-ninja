@@ -26,7 +26,7 @@ Stage 5 also has paths for `--split-by-tag` and `--null-output`; the table in [W
 For a single-mode capture, stages 1 and 2 are a single BPF program that runs in the kernel.
 `pkg/kunai` generates only the instructions for the stage 1 expression.
 `internal/program` adds the context reads, the set lookups and the stage 2 writes around them.
-Stage 3 is a BPF map, and stages 4 and 5 run in user space.
+Stage 3 is an eBPF Map, and stages 4 and 5 run in user space.
 
 In the code, a capture that decides at both entry and exit is called a gated capture.
 A gated capture splits stages 1 and 2 into two programs, one for fentry and one for fexit.
