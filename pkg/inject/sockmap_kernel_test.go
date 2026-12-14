@@ -2,6 +2,7 @@ package inject
 
 import (
 	"bytes"
+	"io"
 	"net"
 	"os"
 	"testing"
@@ -203,12 +204,11 @@ func TestBpfLookupHooksSkSKB(t *testing.T) {
 	}
 	buf := make([]byte, len(payload))
 	_ = srv.SetReadDeadline(time.Now().Add(2 * time.Second))
-	n, err := srv.Read(buf)
-	if err != nil {
-		t.Fatalf("srv.Read: %v", err)
+	if _, err := io.ReadFull(srv, buf); err != nil {
+		t.Fatalf("io.ReadFull(srv): %v", err)
 	}
-	if !bytes.Equal(buf[:n], payload) {
-		t.Fatalf("srv received %q, want %q", buf[:n], payload)
+	if !bytes.Equal(buf, payload) {
+		t.Fatalf("srv received %q, want %q", buf, payload)
 	}
 
 	var hits uint64
@@ -310,12 +310,11 @@ func TestBpfLookupHooksSkMsg(t *testing.T) {
 	}
 	buf := make([]byte, len(payload))
 	_ = srv.SetReadDeadline(time.Now().Add(2 * time.Second))
-	n, err := srv.Read(buf)
-	if err != nil {
-		t.Fatalf("srv.Read: %v", err)
+	if _, err := io.ReadFull(srv, buf); err != nil {
+		t.Fatalf("io.ReadFull(srv): %v", err)
 	}
-	if !bytes.Equal(buf[:n], payload) {
-		t.Fatalf("srv received %q, want %q", buf[:n], payload)
+	if !bytes.Equal(buf, payload) {
+		t.Fatalf("srv received %q, want %q", buf, payload)
 	}
 
 	var hits uint64

@@ -3,6 +3,7 @@ package program
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -228,12 +229,11 @@ func TestBpfSkSKBCapture(t *testing.T) {
 		}
 		buf := make([]byte, len(payload))
 		_ = srvPass.SetReadDeadline(time.Now().Add(2 * time.Second))
-		n, err := srvPass.Read(buf)
-		if err != nil {
-			t.Fatalf("srvPass.Read: %v", err)
+		if _, err := io.ReadFull(srvPass, buf); err != nil {
+			t.Fatalf("io.ReadFull(srvPass): %v", err)
 		}
-		if !bytes.Equal(buf[:n], payload) {
-			t.Fatalf("srvPass received %q, want %q", buf[:n], payload)
+		if !bytes.Equal(buf, payload) {
+			t.Fatalf("srvPass received %q, want %q", buf, payload)
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
@@ -442,12 +442,11 @@ func TestBpfSkMsgCapture(t *testing.T) {
 		}
 		buf := make([]byte, len(payload))
 		_ = srvPass.SetReadDeadline(time.Now().Add(2 * time.Second))
-		n, err := srvPass.Read(buf)
-		if err != nil {
-			t.Fatalf("srvPass.Read: %v", err)
+		if _, err := io.ReadFull(srvPass, buf); err != nil {
+			t.Fatalf("io.ReadFull(srvPass): %v", err)
 		}
-		if !bytes.Equal(buf[:n], payload) {
-			t.Fatalf("srvPass received %q, want %q", buf[:n], payload)
+		if !bytes.Equal(buf, payload) {
+			t.Fatalf("srvPass received %q, want %q", buf, payload)
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
@@ -650,12 +649,11 @@ func TestBpfStaticSkMsgCapture(t *testing.T) {
 		}
 		buf := make([]byte, len(payload))
 		_ = srv.SetReadDeadline(time.Now().Add(2 * time.Second))
-		n, err := srv.Read(buf)
-		if err != nil {
-			t.Fatalf("srv.Read: %v", err)
+		if _, err := io.ReadFull(srv, buf); err != nil {
+			t.Fatalf("io.ReadFull(srv): %v", err)
 		}
-		if !bytes.Equal(buf[:n], payload) {
-			t.Fatalf("srv received %q, want %q", buf[:n], payload)
+		if !bytes.Equal(buf, payload) {
+			t.Fatalf("srv received %q, want %q", buf, payload)
 		}
 		time.Sleep(30 * time.Millisecond)
 	}

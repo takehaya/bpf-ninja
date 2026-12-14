@@ -88,6 +88,16 @@ def bpf_sockmap_put(map_fd: int, key: int, sock_fd: int) -> None:
     _bpf(BPF_MAP_UPDATE_ELEM, attr)
 
 
+def recv_exact(sock: socket.socket, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
 def cmd_send(parser_pin: str, verdict_pin: str, count: int) -> None:
     parser_fd = bpf_obj_get(parser_pin)
     verdict_fd = bpf_obj_get(verdict_pin)
@@ -111,7 +121,7 @@ def cmd_send(parser_pin: str, verdict_pin: str, count: int) -> None:
 
         for _ in range(count):
             cli.sendall(PAYLOAD)
-            got = srv.recv(len(PAYLOAD))
+            got = recv_exact(srv, len(PAYLOAD))
             if got != PAYLOAD:
                 raise RuntimeError(f"server received {got!r}, want {PAYLOAD!r}")
             time.sleep(0.05)
