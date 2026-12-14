@@ -606,7 +606,7 @@ func lookupContext(typ ebpf.ProgramType) string {
 	switch typ {
 	case ebpf.XDP:
 		return "xdp_md"
-	case ebpf.SchedCLS, ebpf.SchedACT, ebpf.CGroupSKB, ebpf.LWTIn, ebpf.LWTOut, ebpf.LWTXmit, ebpf.LWTSeg6Local:
+	case ebpf.SchedCLS, ebpf.SchedACT, ebpf.CGroupSKB, ebpf.LWTIn, ebpf.LWTOut, ebpf.LWTXmit, ebpf.LWTSeg6Local, ebpf.FlowDissector:
 		return "__sk_buff"
 	case ebpf.Netfilter:
 		return "bpf_nf_ctx"
@@ -614,10 +614,14 @@ func lookupContext(typ ebpf.ProgramType) string {
 	return ""
 }
 
-// ctxRead is a hook's first instruction, a read of its context's first field:
-// 8 bytes from struct bpf_nf_ctx, whose verifier allows only 8-byte reads, and
-// 4 bytes from the other contexts.
-func ctxRead(ctx btf.Type) asm.Instruction {
+// ctxRead is a hook's first instruction, a read of its context's allowed field:
+// 8 bytes from struct bpf_nf_ctx (whose verifier allows only 8-byte reads),
+// 4 bytes at offset 76 (__sk_buff.data) for flow dissector (flow_dissector_is_valid_access
+// forbids offset 0 __sk_buff.len), and 4 bytes at offset 0 for the other contexts.
+func ctxRead(typ ebpf.ProgramType, ctx btf.Type) asm.Instruction {
+	if typ == ebpf.FlowDissector {
+		return asm.LoadMem(asm.R0, asm.R1, 76, asm.Word)
+	}
 	if p, ok := btf.UnderlyingType(ctx).(*btf.Pointer); ok {
 		if s, ok := btf.UnderlyingType(p.Target).(*btf.Struct); ok && s.Name == "bpf_nf_ctx" {
 			return asm.LoadMem(asm.R0, asm.R1, 0, asm.DWord)
@@ -1295,6 +1299,7 @@ func skipGroup(skipped []LookupSite, group lookupGroup, reason string) []LookupS
 type lookupEmitter struct {
 	insns               asm.Instructions
 	req                 LookupRequest
+	progType            ebpf.ProgramType
 	ctxType             btf.Type
 	tails               []tailCallSite
 	entryName, tailName string
@@ -1680,7 +1685,7 @@ func taggedSize(typ btf.Type, size uint32) uint32 {
 // helper's R1 at run time: the map itself, or for an inner lookup the inner
 // map an outer lookup returned. For an outer map-in-map lookup, value is that
 // inner map rather than value memory.
-func genericHook(name string, ctx btf.Type) asm.Instructions {
+func genericHook(name string, typ ebpf.ProgramType, ctx btf.Type) asm.Instructions {
 	void := func() btf.Type { return &btf.Pointer{Target: &btf.Const{Type: &btf.Void{}}} }
 	params := []btf.FuncParam{{Name: "ctx", Type: ctx}, {Name: "info", Type: &btf.Int{Name: "u64", Size: 8}},
 		{Name: "key", Type: void()}, {Name: "value", Type: void()}, {Name: "map", Type: void()}}
@@ -1688,7 +1693,7 @@ func genericHook(name string, ctx btf.Type) asm.Instructions {
 	fn := &btf.Func{Name: name, Linkage: btf.GlobalFunc, Type: &btf.FuncProto{
 		Return: &btf.Int{Name: "int", Size: 4, Encoding: btf.Signed}, Params: params,
 	}, Tags: []string{HookTag}, ParamTags: [][]string{nil, nil, untrusted, untrusted, untrusted}}
-	head := btf.WithFuncMetadata(ctxRead(ctx).WithSymbol(name).
+	head := btf.WithFuncMetadata(ctxRead(typ, ctx).WithSymbol(name).
 		WithSource(asm.Comment("generated generic lookup observation hook "+name)), fn)
 	return append(asm.Instructions{head}, untrustedReads(asm.R3, asm.R4, asm.R5)...)
 }
@@ -1719,7 +1724,7 @@ func untrustedReads(regs ...asm.Register) asm.Instructions {
 
 // scalarHook is int NAME(struct xdp_md *ctx, u32 scalars...): it reads ctx
 // like lookupHook and returns zero.
-func scalarHook(name string, ctx btf.Type, scalars ...string) asm.Instructions {
+func scalarHook(name string, typ ebpf.ProgramType, ctx btf.Type, scalars ...string) asm.Instructions {
 	params := []btf.FuncParam{{Name: "ctx", Type: ctx}}
 	for _, scalar := range scalars {
 		params = append(params, btf.FuncParam{Name: scalar, Type: &btf.Int{Name: "u32", Size: 4}})
@@ -1727,15 +1732,15 @@ func scalarHook(name string, ctx btf.Type, scalars ...string) asm.Instructions {
 	fn := &btf.Func{Name: name, Linkage: btf.GlobalFunc, Type: &btf.FuncProto{
 		Return: &btf.Int{Name: "int", Size: 4, Encoding: btf.Signed}, Params: params,
 	}, Tags: []string{HookTag}}
-	head := btf.WithFuncMetadata(ctxRead(ctx).WithSymbol(name).
+	head := btf.WithFuncMetadata(ctxRead(typ, ctx).WithSymbol(name).
 		WithSource(asm.Comment("generated observation hook "+name)), fn)
 	return asm.Instructions{head, asm.Mov.Imm(asm.R0, 0), asm.Return()}
 }
 
 // valueHook is a push, pop or peek hook, int NAME(ctx, u32 site, const VALUE
 // *value, u64 status): lookupHook's miss hook with the pointer named value.
-func valueHook(name string, ctx, value btf.Type, untrusted bool) asm.Instructions {
-	return pointerHook(name, ctx, []btf.FuncParam{{Name: "value", Type: value}}, true, untrusted, "status")
+func valueHook(name string, typ ebpf.ProgramType, ctx, value btf.Type, untrusted bool) asm.Instructions {
+	return pointerHook(name, typ, ctx, []btf.FuncParam{{Name: "value", Type: value}}, true, untrusted, "status")
 }
 
 // lookupHook generates a hook taking const KEY * and const VALUE *. With
@@ -1745,17 +1750,17 @@ func valueHook(name string, ctx, value btf.Type, untrusted bool) asm.Instruction
 // not checked at the call and is read with fault-handled loads. A nil value
 // makes a miss hook, which takes only the key. scalars are u64 parameters
 // after the pointers, such as an update hook's status.
-func lookupHook(name string, ctx, key, value btf.Type, withSite, untrusted bool, scalars ...string) asm.Instructions {
+func lookupHook(name string, typ ebpf.ProgramType, ctx, key, value btf.Type, withSite, untrusted bool, scalars ...string) asm.Instructions {
 	ptrs := []btf.FuncParam{{Name: "key", Type: key}}
 	if value != nil {
 		ptrs = append(ptrs, btf.FuncParam{Name: "value", Type: value})
 	}
-	return pointerHook(name, ctx, ptrs, withSite, untrusted, scalars...)
+	return pointerHook(name, typ, ctx, ptrs, withSite, untrusted, scalars...)
 }
 
 // pointerHook generates lookupHook's hooks with one const pointer parameter
 // per ptrs entry, each a pointer to that entry's type.
-func pointerHook(name string, ctx btf.Type, ptrs []btf.FuncParam, withSite, untrusted bool, scalars ...string) asm.Instructions {
+func pointerHook(name string, typ ebpf.ProgramType, ctx btf.Type, ptrs []btf.FuncParam, withSite, untrusted bool, scalars ...string) asm.Instructions {
 	params := []btf.FuncParam{{Name: "ctx", Type: ctx}}
 	regs := []asm.Register{asm.R2, asm.R3}
 	if withSite {
@@ -1765,11 +1770,11 @@ func pointerHook(name string, ctx btf.Type, ptrs []btf.FuncParam, withSite, untr
 	regs = regs[:len(ptrs)]
 	pointers := len(params)
 	for _, ptr := range ptrs {
-		typ := ptr.Type
+		t := ptr.Type
 		if untrusted {
-			typ = &btf.Void{}
+			t = &btf.Void{}
 		}
-		params = append(params, btf.FuncParam{Name: ptr.Name, Type: &btf.Pointer{Target: &btf.Const{Type: typ}}})
+		params = append(params, btf.FuncParam{Name: ptr.Name, Type: &btf.Pointer{Target: &btf.Const{Type: t}}})
 	}
 	for _, scalar := range scalars {
 		params = append(params, btf.FuncParam{Name: scalar, Type: &btf.Int{Name: "u64", Size: 8}})
@@ -1785,7 +1790,7 @@ func pointerHook(name string, ctx btf.Type, ptrs []btf.FuncParam, withSite, untr
 	}
 	// Global functions are verified independently with nullable memory args.
 	// Actual reads keep every argument live, even after dead-register pruning.
-	head := btf.WithFuncMetadata(ctxRead(ctx).WithSymbol(name).
+	head := btf.WithFuncMetadata(ctxRead(typ, ctx).WithSymbol(name).
 		WithSource(asm.Comment("generated lookup observation hook "+name)), fn)
 	if untrusted {
 		return append(asm.Instructions{head}, untrustedReads(regs...)...)

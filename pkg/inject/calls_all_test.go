@@ -59,7 +59,7 @@ func TestCallResultOnlyPointerForm(t *testing.T) {
 	ctx := xdpFunc("p").Type.(*btf.FuncProto).Params[0].Type
 	group := lookupGroup{name: "obs_bpf_x", call: &CallRow{Name: "bpf_x", Helper: 1, RetPtr: true}}
 	for _, static := range []bool{false, true} {
-		hook, plan := callHook(group, ctx, LookupRequest{StaticUntrusted: static})
+		hook, plan := callHook(group, ebpf.XDP, ctx, LookupRequest{StaticUntrusted: static})
 		fn := btf.FuncMetadata(&hook[0])
 		params := fn.Type.(*btf.FuncProto).Params
 		if len(params) != 3 || params[2].Name != "ret" || !plan.RetPtr || plan.Static != static || plan.Untrusted == static || plan.ArgReg != 0 {

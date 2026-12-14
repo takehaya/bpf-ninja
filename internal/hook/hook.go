@@ -22,11 +22,12 @@ import (
 type Kind string
 
 const (
-	KindXDP       Kind = "xdp"
-	KindTC        Kind = "tc"
-	KindCgroupSKB Kind = "cgroup-skb"
-	KindNetfilter Kind = "netfilter"
-	KindLWT       Kind = "lwt"
+	KindXDP           Kind = "xdp"
+	KindTC            Kind = "tc"
+	KindCgroupSKB     Kind = "cgroup-skb"
+	KindNetfilter     Kind = "netfilter"
+	KindLWT           Kind = "lwt"
+	KindFlowDissector Kind = "flow-dissector"
 )
 
 // Hook describes one attach-target kind.
@@ -93,7 +94,7 @@ type ActionName struct {
 
 // registry lists all supported hooks. Order defines the wording of
 // SupportedLabel (and therefore user-facing error messages).
-var registry = []*Hook{xdpHook, tcHook, cgroupSKBHook, netfilterHook, lwtHook}
+var registry = []*Hook{xdpHook, tcHook, cgroupSKBHook, netfilterHook, lwtHook, flowDissectorHook}
 
 // ByProgramType finds the hook covering pt. The single lookup replaces
 // the per-site `pt == XDP || pt == SchedCLS || ...` supported-type checks.

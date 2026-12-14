@@ -737,6 +737,8 @@ func staticProbeReadHook(h *hook.Hook, funcName string, isFexit bool) *hook.Hook
 		return staticXDPHook(h, isFexit)
 	case hook.KindNetfilter:
 		return staticNFHook(h, funcName, isFexit)
+	case hook.KindFlowDissector:
+		return staticFlowDissectorHook(h, isFexit)
 	default:
 		return staticTCHook(h, funcName)
 	}

@@ -170,3 +170,64 @@ func staticSkbPrologue(ctxSkb *uint32) (asm.Instructions, error) {
 		asm.Add.Reg(asm.R8, asm.R9), // R8 = orig_len = skb->len
 	), nil
 }
+
+// staticFlowDissectorHook reads [ctx->data, ctx->data_end) and nullable
+// ctx->skb->len from struct bpf_flow_dissector through bpf_probe_read_kernel,
+// matching hook.flowDissectorPacketPrologue.
+func staticFlowDissectorHook(h *hook.Hook, isFexit bool) *hook.Hook {
+	clone := *h
+	clone.PacketPrologue = func() (asm.Instructions, error) {
+		dataOff, dataEndOff, skbOff, err := hook.FlowDissectorOffsets()
+		if err != nil {
+			return nil, fmt.Errorf("resolving struct bpf_flow_dissector offsets via BTF: %w", err)
+		}
+		_, lenOff, _, err := hook.SkBuffPacketOffsets()
+		if err != nil {
+			return nil, fmt.Errorf("resolving struct sk_buff offsets via BTF: %w", err)
+		}
+		insns := asm.Instructions{
+			asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord),
+			asm.LoadMem(asm.R6, asm.R1, 0, asm.DWord),
+		}
+		for _, field := range []struct {
+			offset uint32
+			slot   int32
+		}{{dataOff, -160}, {dataEndOff, -152}} {
+			insns = append(insns,
+				asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(field.offset)),
+				asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, field.slot),
+				asm.Mov.Imm(asm.R2, 8), asm.FnProbeReadKernel.Call(),
+				asm.JNE.Imm(asm.R0, 0, "exit"),
+			)
+		}
+		insns = append(insns,
+			asm.LoadMem(asm.R7, asm.R10, -160, asm.DWord),
+			asm.LoadMem(asm.R8, asm.R10, -152, asm.DWord),
+			asm.Mov.Reg(asm.R9, asm.R8), asm.Sub.Reg(asm.R9, asm.R7),
+			asm.Mov.Reg(asm.R8, asm.R9), // R8 = orig_len (skb == NULL default)
+			asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(skbOff)),
+			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -160),
+			asm.Mov.Imm(asm.R2, 8), asm.FnProbeReadKernel.Call(),
+			asm.JNE.Imm(asm.R0, 0, "exit"),
+			asm.LoadMem(asm.R3, asm.R10, -160, asm.DWord),
+		)
+		skipSkb := asm.JEq.Imm(asm.R3, 0, "")
+		skipSkb.Offset = 7
+		return append(insns,
+			skipSkb,
+			asm.Add.Imm(asm.R3, int32(lenOff)),
+			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -160),
+			asm.Mov.Imm(asm.R2, 4), asm.FnProbeReadKernel.Call(),
+			asm.JNE.Imm(asm.R0, 0, "exit"),
+			asm.LoadMem(asm.R8, asm.R10, -160, asm.Word),
+		), nil
+	}
+	clone.Identity = func(dst asm.Register) (asm.Instructions, error) {
+		dataOff, _, _, err := hook.FlowDissectorOffsets()
+		if err != nil {
+			return nil, fmt.Errorf("resolving struct bpf_flow_dissector offsets via BTF: %w", err)
+		}
+		return probeReadIdentity(isFexit, int32(dataOff))(dst)
+	}
+	return &clone
+}

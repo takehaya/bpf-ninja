@@ -143,7 +143,9 @@ func packetLength(t *testing.T, kernel *btf.Spec, target *ebpf.Program, raw bool
 	t.Helper()
 	name, fields := "xdp_buff", []string{"data", "data_end"}
 	nf := target.Type() == ebpf.Netfilter
-	if lookupContext(target.Type()) == "__sk_buff" || nf {
+	if target.Type() == ebpf.FlowDissector {
+		name, fields = "bpf_flow_dissector", []string{"data", "data_end"}
+	} else if lookupContext(target.Type()) == "__sk_buff" || nf {
 		name, fields = "sk_buff", []string{"len"}
 	}
 	var ctx *btf.Struct

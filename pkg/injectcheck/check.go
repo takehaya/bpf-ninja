@@ -1201,10 +1201,13 @@ func checkHook(is asm.Instructions) error {
 	if isU32Hook(is) || equal(is, asm.Instructions{asm.Mov.Imm(asm.R0, 0), asm.Return()}) {
 		return nil
 	}
-	// A 4- or 8-byte read of ctx at 0, whatever the ctx type: of the supported
-	// contexts the verifier allows the 8-byte read only for bpf_nf_ctx, and
-	// neither read has a side effect.
-	if len(is) < 3 || (!same(is[0], asm.LoadMem(asm.R0, asm.R1, 0, asm.Word)) && !same(is[0], asm.LoadMem(asm.R0, asm.R1, 0, asm.DWord))) || !equal(is[len(is)-2:], asm.Instructions{asm.Mov.Imm(asm.R0, 0), asm.Return()}) {
+	// A 4- or 8-byte read of ctx at 0 (or 4-byte read at 76 for flow_dissector,
+	// whose verifier forbids __sk_buff.len at 0 and allows __sk_buff.data at 76).
+	// None of these reads has a side effect.
+	validCtxRead := same(is[0], asm.LoadMem(asm.R0, asm.R1, 0, asm.Word)) ||
+		same(is[0], asm.LoadMem(asm.R0, asm.R1, 0, asm.DWord)) ||
+		same(is[0], asm.LoadMem(asm.R0, asm.R1, 76, asm.Word))
+	if len(is) < 3 || !validCtxRead || !equal(is[len(is)-2:], asm.Instructions{asm.Mov.Imm(asm.R0, 0), asm.Return()}) {
 		return reject(HookShape, "not an observer hook")
 	}
 	body := is[1 : len(is)-2]

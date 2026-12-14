@@ -464,7 +464,7 @@ func (t *lookupTransform) prepareEmitter() error {
 	if !ok || ctxStruct.Name != ctxName {
 		return refuse("entry BTF context is not struct %s", ctxName)
 	}
-	t.emit = lookupEmitter{insns: t.insns, req: t.req, ctxType: proto.Params[0].Type, tails: t.tails, entryName: t.entryName, tailName: t.tailName}
+	t.emit = lookupEmitter{insns: t.insns, req: t.req, progType: t.typ, ctxType: proto.Params[0].Type, tails: t.tails, entryName: t.entryName, tailName: t.tailName}
 	return nil
 }
 

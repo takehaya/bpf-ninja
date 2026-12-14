@@ -1,6 +1,7 @@
 package inject
 
 import (
+	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
 	"github.com/takehaya/bpf-ninja/internal/ctxflow"
@@ -21,7 +22,7 @@ type spliceHookSet struct {
 // untrustedABI is a hook with the generic signature: the generic group's, or
 // with Dispatch the one hook every site calls.
 func (g *spliceHookSet) untrustedABI(name string) asm.Instructions {
-	hook := genericHook(name, g.emit.ctxType)
+	hook := genericHook(name, g.emit.progType, g.emit.ctxType)
 	if g.emit.req.StaticUntrusted {
 		hook = staticHook(hook)
 	}
@@ -52,7 +53,7 @@ func (g *spliceHookSet) addGroup(group lookupGroup) error {
 // addCallGroup adds a call group's hook.
 func (g *spliceHookSet) addCallGroup(group lookupGroup) {
 	req := g.emit.req
-	hook, entry := callHook(group, g.emit.ctxType, req)
+	hook, entry := callHook(group, g.emit.progType, g.emit.ctxType, req)
 	g.hooks, g.plan = append(g.hooks, hook...), append(g.plan, entry)
 	for _, site := range group.sites {
 		g.calls[site.SitePC] = siteCall{hook: group.name, op: HookCall, withSite: true, ctxFrom: siteCtxSource(site),
@@ -120,7 +121,7 @@ func (g *spliceHookSet) addMapCallGroup(group lookupGroup, readOnlyArg bool) {
 	// map's, so the hook is typed even on a write-only map.
 	static := readOnlyArg && req.StaticUntrusted
 	untrusted := readOnlyArg && !static
-	hook := spliceMapCallHook(group, g.emit.ctxType, untrusted)
+	hook := spliceMapCallHook(group, g.emit.progType, g.emit.ctxType, untrusted)
 	if static {
 		hook = staticHook(hook)
 	}
@@ -134,23 +135,23 @@ func (g *spliceHookSet) addMapCallGroup(group lookupGroup, readOnlyArg bool) {
 
 // spliceMapCallHook generates the typed hook of an update, delete, push, pop
 // or peek group: it takes the pointers the helper takes, and its status.
-func spliceMapCallHook(group lookupGroup, ctx btf.Type, untrusted bool) asm.Instructions {
+func spliceMapCallHook(group lookupGroup, typ ebpf.ProgramType, ctx btf.Type, untrusted bool) asm.Instructions {
 	m := group.sites[0].mapInfo
 	key, value := lookupABI(m)
 	var hook asm.Instructions
 	switch {
 	case group.op.keyless():
-		hook = valueHook(group.name, ctx, value, untrusted)
+		hook = valueHook(group.name, typ, ctx, value, untrusted)
 		if untrusted {
 			setHookSizeTags(hook, 0, taggedSize(m.Value, m.ValueSize))
 		}
 	case group.op == HookDelete:
-		hook = lookupHook(group.name, ctx, key, nil, true, untrusted, "status")
+		hook = lookupHook(group.name, typ, ctx, key, nil, true, untrusted, "status")
 		if untrusted {
 			setHookSizeTags(hook, taggedSize(m.Key, m.KeySize), 0)
 		}
 	default:
-		hook = lookupHook(group.name, ctx, key, value, true, untrusted, "status")
+		hook = lookupHook(group.name, typ, ctx, key, value, true, untrusted, "status")
 		if untrusted {
 			setHookSizeTags(hook, taggedSize(m.Key, m.KeySize), taggedSize(m.Value, m.ValueSize))
 		}
@@ -218,7 +219,7 @@ func (g *spliceHookSet) addHitHook(group lookupGroup, access spliceValueAccess) 
 	req := g.emit.req
 	m := group.sites[0].mapInfo
 	key, value := lookupABI(m)
-	body := lookupHook(group.name, g.emit.ctxType, key, value, req.Auto, access.untrusted)
+	body := lookupHook(group.name, g.emit.progType, g.emit.ctxType, key, value, req.Auto, access.untrusted)
 	if access.untrusted {
 		setHookSizeTags(body, taggedSize(m.Key, m.KeySize), taggedSize(m.Value, m.ValueSize))
 	}
@@ -240,7 +241,7 @@ func (g *spliceHookSet) addMissHook(group lookupGroup, readOnlyArg, readOnly boo
 	// miss hook needs no untrusted arguments even on a restricted map.
 	missStatic := readOnlyArg && req.StaticUntrusted
 	missUntrusted := readOnlyArg && !missStatic
-	miss := lookupHook(group.missName, g.emit.ctxType, key, nil, req.Auto, missUntrusted)
+	miss := lookupHook(group.missName, g.emit.progType, g.emit.ctxType, key, nil, req.Auto, missUntrusted)
 	if missUntrusted {
 		setHookSizeTags(miss, taggedSize(m.Key, m.KeySize), 0)
 	}
@@ -260,7 +261,7 @@ func (g *spliceHookSet) kindHook(name string, kind HookKind, scalars ...string) 
 		hook.Name, hook.Kind = name, kind
 		return hook
 	}
-	g.hooks = append(g.hooks, scalarHook(name, g.emit.ctxType, scalars...)...)
+	g.hooks = append(g.hooks, scalarHook(name, g.emit.progType, g.emit.ctxType, scalars...)...)
 	return LookupHook{Name: name, Kind: kind}
 }
 
