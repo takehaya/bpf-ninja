@@ -49,6 +49,7 @@ Works with XDP, tc, cgroup-skb and netfilter without changing the program.
 - [Filter syntax and examples](dsl-usage.md)
 - [Check a filter without loading it](examples/inspect-filter.md)
 - [Filters for tunnels and stacked headers](examples/tunnel-filters.md)
+- [Bundled protocols](cli/generated/protocols.md)
 
 ### Function arguments and sets
 
@@ -60,7 +61,7 @@ Works with XDP, tc, cgroup-skb and netfilter without changing the program.
 
 - [Grammar](dsl-grammar.md)
 - [Type rules](dsl-types.md)
-- [Bundled protocols](cli/generated/protocols.md)
+- [Formal semantics and Lean proofs](dsl-semantics.md)
 
 ### inject-run
 
@@ -74,6 +75,7 @@ Works with XDP, tc, cgroup-skb and netfilter without changing the program.
 
 - [Guide to the implementation](architecture/README.md)
 - [Capture data path](capture-datapath.md)
+- [Kunai Go library API](../../pkg/kunai/README.md)
 - [Compilation pipeline](dsl-internals.md)
 
 ### Tests and design decisions

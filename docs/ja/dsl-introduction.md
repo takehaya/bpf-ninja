@@ -1,13 +1,24 @@
-# Kunai フィルタ DSL を知る
+# <span class="kunai-mark" aria-hidden="true"></span>Kunai フィルタ DSL を知る
 
-Kunai は、bpf-ninja がキャプチャするパケットを選ぶためのフィルタ DSL です。
-bpf-ninja の既定のフィルタ構文で、式は `bpf-ninja` コマンドの最後の位置引数として渡します。
-GTP-U、MPLS、VXLAN、SRv6 のような多段のカプセル化は、tcpdump 構文の `--cbpf` ではバイトオフセットを手で計算しないと書けません。
-Kunai ではこうしたパケットをプロトコルが積み重なった順に書けます。
-IPv6 の拡張ヘッダが連なる可変長構造をたどる条件や、SRv6 の segment のいずれかが一致する条件も書けます。
+Kunai は bpf-ninja のパケットフィルタ言語です。
+プロトコルを外側から順に並べ、調べたいフィールドの条件を角括弧で囲みます。
+たとえば `eth/ipv4/tcp[dport==443]` は、Ethernet と IPv4 の内側にある TCP の宛先ポートが 443 のパケットを選びます。
 
-関数の引数や構造体のメンバーで絞り込むときは、Kunai とは別の構文の `--arg-filter` を使います。
-書き方は [関数の引数とメンバーで絞り込む](arg-member-filter.md) を参照してください。
+<div class="kunai-paths">
+
+<span>フィルタを書く</span>
+[実例](dsl-usage.md) [文法](dsl-grammar.md) [型とエラー](dsl-types.md)
+
+<span>Go から使う</span>
+[ライブラリ API](../../pkg/kunai/README.ja.md) [ホスト ABI](host-abi-reference.md)
+
+</div>
+
+式は `bpf-ninja` コマンドの最後の引数に指定します。
+VXLAN や GTP-U の内側の条件も、各ヘッダーのバイト位置を計算せずに書けます。
+IPv6 の拡張ヘッダーをたどったり、SRv6 のセグメントを検索したりすることもできます。
+
+関数の引数や構造体のメンバーで絞り込むときは [`--arg-filter` の使い方](arg-member-filter.md) を参照してください。
 
 ## 最小の例を試す
 

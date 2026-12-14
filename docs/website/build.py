@@ -723,6 +723,7 @@ def build_book(
     icons = ROOT / "docs" / "icons" / "bpf-ninja"
     for variant in ("b", "w"):
         shutil.copy2(icons / f"logo-{variant}.svg", src_dir / f"brand-{variant}.svg")
+        shutil.copy2(icons.parent / "kunai" / f"icon-{variant}.svg", src_dir / f"kunai-{variant}.svg")
     (work_dir / "version-switcher.js").write_text(
         f"const docsBook = window.archiveBook || {json.dumps(switcher_config, ensure_ascii=False)};\n"
         + (WEBSITE_DIR / "version-switcher.js").read_text(encoding="utf-8"),

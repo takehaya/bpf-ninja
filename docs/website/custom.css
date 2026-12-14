@@ -7,6 +7,7 @@
     --tint: color-mix(in srgb, var(--links) 8%, var(--bg));
     --heading: var(--fg);
     --brand: url("brand-b.svg");
+    --kunai-mark: url("kunai-b.svg");
 }
 
 .light, html:not(.js) {
@@ -26,6 +27,7 @@
 }
 
 .navy, .coal, .ayu {
+    --kunai-mark: url("kunai-w.svg");
     --heading: #f2f6ff;
     --sidebar-active: #94c6ff;
     --links: #8ec3ff;
@@ -73,6 +75,46 @@ main h1 {
     font-size: clamp(2.6rem, 4vw, 3.4rem);
     margin-top: 0.6em;
     letter-spacing: -0.025em;
+}
+
+/* Keep the mark with the title even when mdBook inserts a page outline. */
+main h1 .header:has(.kunai-mark) {
+    display: flex;
+    align-items: center;
+    gap: 0.32em;
+    text-wrap: balance;
+}
+.kunai-mark {
+    flex: none;
+    width: 2em;
+    height: 2em;
+    background: var(--kunai-mark) center / contain no-repeat;
+}
+
+.kunai-paths {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.8em 2em;
+    padding-block: 0.85em;
+    margin-block: 1.4em;
+    border-block: 1px solid var(--line);
+}
+.content main .kunai-paths p {
+    display: flex;
+    flex-wrap: wrap;
+    flex: 1 1 auto;
+    gap: 0.3em 1em;
+    margin: 0;
+    font-size: 0.95em;
+}
+.kunai-paths span {
+    font-weight: 650;
+    width: 100%;
+    color: var(--heading);
+}
+@media screen and (max-width: 480px) {
+    main h1:has(.kunai-mark) { font-size: clamp(2rem, 5.5vw, 2.6rem); }
+    main:has(.kunai-paths) table td code { white-space: normal; overflow-wrap: anywhere; }
 }
 
 main h2 {
@@ -482,7 +524,7 @@ html:not(.js) .sidebar::before, .book-home {
 .article-filter { margin: 12px 0; }
 .archive-toc .chapter li[hidden] { display: none; }
 .archive-toc .chapter .archive-chapter { margin-top: 12px; border-top: 1px solid var(--line); font-weight: 650; }
-.archive-toc li.archive-chapter ~ li:not(.archive-chapter) { padding-left: 12px; }
+.archive-toc li.archive-chapter ~ li.affix:not(.archive-chapter) { padding-left: 12px; }
 .version-lookup button {
     background: var(--links);
     color: var(--bg);

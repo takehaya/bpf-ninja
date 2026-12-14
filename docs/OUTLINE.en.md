@@ -16,6 +16,7 @@ a page that links to the Japanese page.
 - [Quick start and requirements](docs/en/getting-started.md) | Build the binary, check a filter offline and find capture requirements
 - [Test captures in isolated network namespaces](docs/en/examples/netns-capture.md) | Run six checks on ICMP traffic, filters and output in a disposable VM
 - [Test XDP capture manually](docs/en/handtest.md) | Build a test program to check entry and exit, subprograms, tail calls and argument filters
+- [All CLI commands and flags](docs/en/cli/generated/commands.md) | Generated reference of commands and flags
 
 ### 2. Packet capture and observation points
 
@@ -26,13 +27,7 @@ a page that links to the Japanese page.
 - [Output formats, shards, merge and size limits](docs/en/cli/output.md) | Choose pcap-ng or raw output, split by tag and limit output size
 - [Capture completion and loss counters](docs/capture-lifecycle.md) | Reading `capture status` and what happens when a capture stops
 
-### 3. Kunai filter DSL
-
-- [Introduction to the Kunai filter DSL](docs/en/dsl-introduction.md) | What the DSL is for, a short tour of the syntax, what it compiles to, and what to read next
-- [Writing filter expressions with examples](docs/en/dsl-usage.md) | Syntax of packet filter expressions, with examples
-- [Writing a custom protocol (p4lite vocabulary)](docs/en/dsl-vocab-authoring.md) | How to add a `.p4` protocol definition
-
-### 4. Bytecode injection (inject-run)
+### 3. Bytecode injection (inject-run) <!-- page: part1-ch4 -->
 
 - [Add hooks at load time with inject-run](docs/en/inject-run.md) | Listing the calls, writing rules, adding hooks and loading
 - [Observing program entry and calls](docs/en/inject-call-and-capture.md) | Program entry, tail calls, call hooks, and how to read `ret` and `arg`
@@ -40,8 +35,9 @@ a page that links to the Japanese page.
 - [Attaching your own observer](docs/en/inject-observers.md) | Counting with fentry observers, adding CPU IDs and measuring elapsed time
 - [Map types from a loader ELF](docs/en/inject-map-types.md) | Supplying types for maps that have no BTF
 - [Diagnostics, checks and limits](docs/en/inject-operations.md) | Diagnostics on stderr, behavior on failure, checks, syscall stops, limits and kernel requirements
+- [inject-run reference](docs/en/inject-reference.md) | Command line, rule keys, stack floor, hook names, hooks file, lookups file and map listing
 
-### 5. Example recipes, operation and troubleshooting
+### 4. Example recipes, operation and troubleshooting <!-- page: part1-ch5 -->
 
 - [Common capture recipes](docs/en/examples/capture-recipes.md) | Filter by port, source address or XDP verdict, then display or save the results
 - [Filters for tunnels and stacked headers](docs/en/examples/tunnel-filters.md) | Check inner VXLAN and GTP-U headers and capture traffic with VLAN or MPLS headers
@@ -52,16 +48,35 @@ a page that links to the Japanese page.
 - [Narrow down capture problems](docs/en/troubleshooting.md) | Diagnose startup failures, empty captures and incomplete output
 - [Functions missing from a loaded program](docs/en/attach-troubleshooting.md) | Diagnose `Subprog` errors and check availability across several targets
 
-## Part 2: CLI and DSL reference
+## Part 2: Kunai
 
-- [All CLI commands and flags](docs/en/cli/generated/commands.md) | Generated reference of commands and flags
+- [Introduction to the Kunai filter DSL](docs/en/dsl-introduction.md) | What the DSL is for, a short tour of the syntax, what it compiles to, and what to read next
+
+### 1. Writing filters <!-- page: part1-ch3 -->
+
+- [Writing filter expressions with examples](docs/en/dsl-usage.md) | Syntax of packet filter expressions, with examples
 - [All bundled protocols](docs/en/cli/generated/protocols.md) | Generated list of the bundled `.p4` protocol definitions
-- [inject-run reference](docs/en/inject-reference.md) | Command line, rule keys, stack floor, hook names, hooks file, lookups file and map listing
-- [Kunai DSL and p4lite grammar reference](docs/en/dsl-grammar.md) | Grammar of filter expressions and of the p4lite vocabulary
+- [Writing a custom protocol (p4lite vocabulary)](docs/en/dsl-vocab-authoring.md) | How to add a `.p4` protocol definition
+
+### 2. Grammar and semantics
+
+- [Filter and p4lite grammar](docs/en/dsl-grammar.md) | Grammar of filter expressions and of the p4lite vocabulary
 - [Type rules, operations and errors](docs/en/dsl-types.md) | The type system, literals, operation rules, fit checks, type errors and implementation coverage
 - [Formal semantics of the Kunai DSL](docs/en/dsl-semantics.md) | Abstract syntax, typing rules, operational semantics, the parser machine semantics and the link to the implementation
+- [Kunai semantics decision log (D-NNN)](docs/en/spec/lean-decisions.md) | Decisions on semantics, and differences between the Lean spec and the Go implementation
+
+### 3. Using Kunai from Go
+
 - [Kunai Go library API](pkg/kunai/README.md) | The API for using `pkg/kunai` as a Go library
 - [Kunai host ABI reference](docs/en/host-abi-reference.md) | What a host passes to the compiler and gets back, and the register and stack contract
+
+### 4. Compiler internals and testing <!-- page: part3-ch2 -->
+
+- [Compilation pipeline and code generation](docs/en/dsl-internals.md) | The lexer, parser, resolver and code generator, registers and stack, and walking variable-length layers
+- [The vocabulary loader and the test infrastructure](docs/en/internals/kunai-vocab-and-testing.md) | Loading `.p4` files, p4lite and p4c-check, dsltest and the spec vectors
+- [Why the vocabulary uses P4-16](docs/en/kunai-overview-article.md) | Why a subset of P4-16 was chosen to describe protocols
+- [Accumulator for several TCP options](docs/en/dsl-multi-option-accumulator.md) | Evaluating conditions on several TCP options in a single pass
+- [Kunai filter benchmark methodology](docs/en/dsl-benchmark.md) | How the cost of filter evaluation is measured and reproduced
 
 ## Part 3: Internal docs
 
@@ -71,14 +86,7 @@ a page that links to the Japanese page.
 - [Capture data path and ringbuf output](docs/en/capture-datapath.md) | Implementation details from the kernel through the ringbuf to the writers
 - [Helpers that generated observers may call](docs/en/observer-helpers.md) | The helpers allowed in the tracing programs of capture and `--arg-echo`, and what the check covers
 
-### 2. Kunai compiler internals
-
-- [Compilation pipeline and code generation](docs/en/dsl-internals.md) | The lexer, parser, resolver and code generator, registers and stack, and walking variable-length layers
-- [The vocabulary loader and the test infrastructure](docs/en/internals/kunai-vocab-and-testing.md) | Loading `.p4` files, p4lite and p4c-check, dsltest and the spec vectors
-- [Why the vocabulary uses P4-16](docs/en/kunai-overview-article.md) | Why a subset of P4-16 was chosen to describe protocols
-- [Accumulator for several TCP options](docs/en/dsl-multi-option-accumulator.md) | Evaluating conditions on several TCP options in a single pass
-
-### 3. Bytecode injection, validation and tests
+### 2. Bytecode injection, validation and tests <!-- page: part3-ch3 -->
 
 - [How pkg/inject rewrites a program](docs/en/internals/inject-pipeline-and-abi.md) | Finding and selecting sites, inserting instructions, hook kinds and ABI, stack slots and the call table
 - [Library API that observes a u32 value](docs/en/typed-injection.md) | The request of `inject.Transform`, what the caller certifies, the inserted instructions, the output and the refusals
@@ -86,7 +94,7 @@ a page that links to the Japanese page.
 - [How a rewrite is checked](docs/en/internals/injection-verification.md) | The equivalence claim, pkg/injectcheck, the region validator, the Dafny proof and what is trusted
 - [Independent checker (pkg/injectcheck)](pkg/injectcheck/README.md) | How transformed programs are checked independently, and the certificate format
 
-## Part 4: ADRs, benchmarks and research material
+## Part 4: ADRs, investigations and research
 
 ### 1. ADRs (records of design decisions)
 
@@ -95,10 +103,8 @@ a page that links to the Japanese page.
 - [ADR 0002: optimal split-core width](docs/en/adr/0002-split-core-capture-optimal-width.md) | The decision on the parallel width of split-core capture
 - [ADR 0003: masking the bpf_loop cursor](docs/en/adr/0003-mask-bpf-loop-cursor.md) | Masking the `bpf_loop` cursor to satisfy the verifier
 
-### 2. Specification decisions and measurement records
+### 2. Investigating high load
 
-- [Kunai semantics decision log (D-NNN)](docs/en/spec/lean-decisions.md) | Decisions on semantics, and differences between the Lean spec and the Go implementation
-- [Kunai filter benchmark methodology](docs/en/dsl-benchmark.md) | How the cost of filter evaluation is measured and reproduced
 - [Why attach hangs under heavy traffic, and the fix](docs/en/attach-under-load-rcu-finding.md) | Notes on attach behavior under heavy load and on RCU
 
 ### 3. Research material and talks
