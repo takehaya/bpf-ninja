@@ -62,6 +62,7 @@ func skReuseportPacketPrologue() (asm.Instructions, error) {
 		asm.LoadMem(asm.R1, asm.R6, int16(skbOff), asm.DWord),    // R1 = ctx->skb
 		asm.JEq.Imm(asm.R1, 0, "exit"),                           // NULL during reuseport_migrate_sock
 		asm.LoadMem(asm.R9, asm.R1, int16(lenOff), asm.Word),     // R9 = skb->len
+		asm.JEq.Imm(asm.R9, 0, "exit"),                           // alloc_skb(0) placeholder during packetless migration
 		asm.LoadMem(asm.R8, asm.R1, int16(dataLenOff), asm.Word), // R8 = skb->data_len
 		asm.Sub.Reg(asm.R9, asm.R8),                              // R9 = linear head length
 		asm.LoadMem(asm.R7, asm.R1, int16(dataOff), asm.DWord),   // R7 = skb->data

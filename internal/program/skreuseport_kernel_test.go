@@ -366,11 +366,12 @@ char _license[] SEC("license") = "GPL";
 			t.Fatal("neither SO_REUSEPORT listener has a queued connection")
 		}
 
-		// Attach bpf-ninja in gated mode (entry + exit) before closing the
-		// listener so migration invokes sr_migrate with ctx->skb == NULL.
+		// Attach bpf-ninja in gated mode (entry + exit) with an empty filter
+		// before closing the listener so packetless migration (NULL or
+		// alloc_skb(0) placeholder skb) is rejected by the prologue itself.
 		stages := []Stage{
-			{Expr: "ipv4/tcp"},
-			{Expr: "ipv4/tcp where action == SK_PASS", IsFexit: true},
+			{Expr: ""},
+			{Expr: "", IsFexit: true},
 		}
 		probe, err := LoadMultiPoint([]attach.Target{{Program: prog, FuncName: "sr_migrate", Type: ebpf.SkReuseport}}, stages, nil, true, nil, EmitBoth)
 		if err != nil {

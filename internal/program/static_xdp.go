@@ -220,6 +220,7 @@ func staticSkReuseportHook(h *hook.Hook, isFexit bool) *hook.Hook {
 		insns = append(insns,
 			asm.LoadMem(asm.R7, asm.R10, -160, asm.DWord), // R7 = skb->data
 			asm.LoadMem(asm.R9, asm.R10, -152, asm.Word),  // R9 = skb->len
+			asm.JEq.Imm(asm.R9, 0, "exit"),                // alloc_skb(0) placeholder during packetless migration
 			asm.LoadMem(asm.R8, asm.R10, -148, asm.Word),  // R8 = skb->data_len
 			asm.Sub.Reg(asm.R9, asm.R8),                   // R9 = linear head length
 			asm.Add.Reg(asm.R8, asm.R9),                   // R8 = orig_len = skb->len
