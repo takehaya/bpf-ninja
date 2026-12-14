@@ -11,6 +11,7 @@
     }
     const LANG_KEY = 'bpf-ninja-docs-lang';
     const NAMES = { ja: '日本語', en: 'English' };
+    const ja = docsBook.lang === 'ja';
     const TEXT = {
         ja: {
             language: '表示する言語を選びます',
@@ -56,7 +57,9 @@
         } else if (docsBook.languages.includes(lang)) {
             item = document.createElement('a');
             const target = docsBook.pages[pagePath] || '';
-            item.href = new URL(lang + '/' + target, versionRoot).href;
+            const translated = new URL(lang + '/' + target, versionRoot);
+            if (pagePath && !target && pagePath !== 'index.html') translated.searchParams.set('missing', 'page');
+            item.href = translated.href;
             item.hreflang = lang;
             item.addEventListener('click', function () {
                 try {
@@ -76,54 +79,206 @@
     }
     controls.append(switcher);
 
-    if (!window.fetch) {
-        return;
+    const {commit, version} = docsBook;
+    const isCommit = version === commit;
+    const slug = isCommit ? commit.slice(0, 8) : version;
+    const repo = 'https://github.com/takehaya/bpf-ninja/commit/';
+    const current = pagePath === 'index.html' || pagePath === '404.html' ? '' : pagePath;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'version-select';
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-label', TEXT.version + ' (' + slug + ')');
+    button.title = TEXT.version;
+    button.textContent = slug;
+    const hash = document.createElement('a');
+    hash.href = repo + commit;
+    hash.textContent = commit.slice(0, 8);
+    hash.className = 'commit-hash';
+    hash.title = (ja ? 'GitHub でコミットを開く ' : 'Open commit on GitHub ') + commit;
+    if (!isCommit) controls.prepend(hash);
+    controls.prepend(button);
+
+    const dialog = document.createElement('dialog');
+    dialog.className = 'versions-dialog';
+    dialog.setAttribute('aria-labelledby', 'versions-title');
+    dialog.innerHTML = `
+      <div class="versions-heading"><h2 id="versions-title"></h2>
+        <button type="button" class="close-versions">×</button></div>
+      <div class="current-version"></div>
+      <form class="version-lookup">
+        <label for="version-ref"></label>
+        <div><input id="version-ref" type="text" spellcheck="false" autocomplete="off" autocapitalize="none">
+          <button type="submit"></button></div>
+        <p role="status"></p>
+      </form>
+      <div class="version-list"></div>`;
+    const find = selector => dialog.querySelector(selector);
+    find('h2').textContent = ja ? 'バージョンを選ぶ' : 'Choose a version';
+    find('.close-versions').ariaLabel = ja ? '閉じる' : 'Close';
+    find('.close-versions').onclick = () => dialog.close();
+    const status = find('[role=status]');
+    const list = find('.version-list');
+    const input = find('input');
+    find('label').textContent = ja ? 'タグまたはコミットハッシュ' : 'Tag or commit hash';
+    find('button[type=submit]').textContent = ja ? '開く' : 'Open';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'copy-permalink';
+    copy.textContent = ja ? '固定URLをコピー' : 'Copy permalink';
+    const pinned = hash.cloneNode(true);
+    pinned.textContent = (isCommit ? '' : version + ' · ') + commit.slice(0, 8);
+    find('.current-version').append(pinned, copy);
+    document.body.append(dialog);
+    dialog.addEventListener('keydown', event => event.stopPropagation());
+    dialog.addEventListener('click', event => {
+        if (event.target !== dialog) return;
+        const box = dialog.getBoundingClientRect();
+        if (event.clientX < box.left || event.clientX > box.right ||
+            event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+    });
+
+    const json = async url => {
+        const response = await fetch(url, {cache: 'no-cache'});
+        if (!response.ok) throw new Error('Missing version data');
+        return response.json();
+    };
+    const unavailable = ja ? '版の情報を取得できません。再度お試しください。' :
+        'Could not load version information. Please try again.';
+    function commitURL(sha, language, path) {
+        return new URL('commit/' + sha + '/' + language + '/' + path, siteRoot);
     }
-    fetch(new URL('versions.json', siteRoot)).then(function (res) {
-        if (!res.ok) {
-            throw new Error('versions.json: ' + res.status);
+    copy.onclick = async () => {
+        const url = commitURL(commit, docsBook.lang, current);
+        url.hash = location.hash;
+        try {
+            await navigator.clipboard.writeText(url.href);
+            status.textContent = ja ? '固定URLをコピーしました。' : 'Permalink copied.';
+        } catch {
+            // Clipboard API requires a secure context and browser permission.
+            const field = document.createElement('input');
+            field.readOnly = true;
+            field.value = url.href;
+            field.ariaLabel = ja ? '固定URL' : 'Permalink';
+            status.replaceChildren(field);
+            field.select();
         }
-        return res.json();
-    }).then(function (versions) {
-        if (versions.length < 2) {
+    };
+
+    async function change(v) {
+        try {
+            const lang = v.languages.includes(docsBook.lang) ? docsBook.lang : v.languages[0];
+            const root = new URL(v.path, siteRoot);
+            let dest = new URL(lang + '/' + current, root);
+            let exists = true;
+            if (current) {
+                if (v.archive) {
+                    const index = await json(new URL('archive.json', root));
+                    exists = Object.hasOwn(index.books[lang], current);
+                } else {
+                    const index = await json(new URL('pages.json', root));
+                    exists = index.pages.some(row => row[lang] === lang + '/' + current);
+                }
+            }
+            if (exists) dest.hash = location.hash;
+            else dest = new URL(lang + '/?missing=page', root);
+            if (lang !== docsBook.lang) dest.searchParams.set('missing', 'language');
+            dialog.close();
+            location.assign(dest.href);
+        } catch {
+            status.textContent = unavailable;
+            if (!dialog.open) dialog.showModal();
+        }
+    }
+    const versions = json(new URL('versions.json', siteRoot)).catch(() => []);
+    const missing = new URL(location.href).searchParams.get('missing');
+    if (version !== 'main' || missing) {
+        const note = document.createElement('aside');
+        note.className = 'version-note';
+        if (missing === 'page') {
+            note.textContent = ja ? 'この版に同じ記事がないため、トップを表示しています。' :
+                'This article is unavailable in this version. Showing its home page.';
+        } else if (missing === 'language') {
+            note.textContent = ja ? 'この版は日本語でのみ読めます。' : 'Only English is available in this version.';
+        } else {
+            note.textContent = ja ? slug + ' のドキュメントです。' : 'Documentation for ' + slug + '.';
+        }
+        if (version !== 'main') {
+            const latest = document.createElement('a');
+            latest.href = new URL(docsBook.lang + '/', siteRoot);
+            latest.textContent = ja ? '最新版を開く' : 'View latest';
+            latest.onclick = event => {
+                event.preventDefault();
+                change({path: '', languages: ['ja', 'en']});
+            };
+            note.append(latest);
+        }
+        document.querySelector('main')?.before(note);
+    }
+
+    function show(rows, value) {
+        list.replaceChildren();
+        for (const row of rows) {
+            if (!row.version.toLowerCase().includes(value)) continue;
+            const option = document.createElement('button');
+            option.type = 'button';
+            option.dataset.version = row.version;
+            option.textContent = row.version === 'main' ? TEXT.main : row.label;
+            if (row.version === version) option.setAttribute('aria-current', 'true');
+            if (row === rows[1]) {
+                const badge = document.createElement('span');
+                badge.textContent = ja ? '最新リリース' : 'Latest release';
+                option.append(badge);
+            }
+            const id = document.createElement('code');
+            id.textContent = row.commit?.slice(0, 8);
+            option.append(id);
+            option.onclick = () => change(row);
+            list.append(option);
+        }
+    }
+    button.onclick = async () => {
+        input.value = '';
+        status.textContent = '';
+        dialog.showModal();
+        input.focus();
+        const rows = await versions;
+        input.placeholder = (rows[1]?.version || 'main') + ' / ' + commit.slice(0, 8);
+        show(rows, '');
+        list.scrollTop = 0;
+        if (!rows.length) status.textContent = unavailable;
+    };
+    const value = () => input.value.trim().toLowerCase();
+    input.oninput = async () => {
+        status.textContent = '';
+        show(await versions, value());
+    };
+    find('form').onsubmit = async event => {
+        event.preventDefault();
+        const ref = value();
+        const exact = (await versions).find(row => row.version === ref);
+        if (exact) return change(exact);
+        if (!/^[0-9a-f]{7,40}$/.test(ref)) {
+            status.textContent = ja ? 'タグ名か、7〜40桁のコミットハッシュを入力してください。' :
+                'Enter a tag or a 7–40 digit hexadecimal commit hash.';
             return;
         }
-        const select = document.createElement('select');
-        select.className = 'version-select';
-        select.title = TEXT.version;
-        select.setAttribute('aria-label', select.title);
-        versions.forEach(function (v, i) {
-            const option = new Option(v.version === 'main' ? TEXT.main : v.label, String(i));
-            option.selected = v.version === docsBook.version;
-            select.add(option);
-        });
-        // Keep book.js from turning arrow keys into page navigation.
-        select.addEventListener('keydown', function (e) {
-            e.stopPropagation();
-        });
-        select.addEventListener('change', function () {
-            const v = versions[Number(select.value)];
-            const root = new URL(v.path, siteRoot);
-            // Releases built before the English book have Japanese only.
-            const languages = v.languages || ['ja'];
-            if (!languages.includes(docsBook.lang)) {
-                location.href = new URL(languages[0] + '/', root).href;
-                return;
+        try {
+            const commits = await json(new URL('commits.json', siteRoot));
+            const matches = Object.keys(commits).filter(sha => sha.startsWith(ref));
+            if (!dialog.open || ref !== value()) return;
+            if (matches.length === 0) {
+                status.textContent = ja ? 'このコミットに公開済みのドキュメントが見つかりません。' :
+                    'No published documentation was found for this commit.';
+            } else if (matches.length > 1) {
+                status.textContent = ja ? '複数のコミットが一致します。桁数を増やしてください。' :
+                    'Several commits match. Enter more digits.';
+            } else {
+                const sha = matches[0];
+                await change({languages: commits[sha], path: 'commit/' + sha + '/', archive: true});
             }
-            const front = new URL(docsBook.lang + '/', root);
-            const page = new URL(pagePath, front);
-            // Open the same page in the chosen version if it exists there,
-            // otherwise that version's front page in this language.
-            fetch(page, { method: 'HEAD' }).then(function (res) {
-                return res.ok ? page : front;
-            }, function () {
-                return front;
-            }).then(function (dest) {
-                location.href = dest.href;
-            });
-        });
-        controls.prepend(select);
-    }).catch(function () {
-        // Without versions.json (for example over file://) show no selector.
-    });
+        } catch {
+            status.textContent = unavailable;
+        }
+    };
 })();

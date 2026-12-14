@@ -274,15 +274,124 @@ html:not(.js) .sidebar::before, .book-home {
 .lang-switch a { color: var(--links); }
 .lang-switch a:hover { text-decoration: underline; }
 .lang-switch .unavailable { cursor: not-allowed; }
-.version-select {
+.version-select, .versions-dialog button {
     font: inherit;
-    font-size: 1.4rem;
-    padding: 5px;
+    cursor: pointer;
+    color: var(--fg);
+    border: 0;
+    background: none;
+}
+#menu-bar .version-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 10px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--sidebar-bg);
+    color: var(--heading);
+    font-size: 1.35rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.version-select::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-2px) rotate(45deg);
+}
+#menu-bar .version-select:hover { border-color: var(--links); }
+.commit-hash {
+    color: var(--links);
+    font: 1.35rem var(--mono-font);
+}
+.commit-hash:hover { text-decoration: underline; }
+
+.versions-dialog {
+    width: min(43rem, 94vw);
+    max-width: 94vw;
+    max-height: 90dvh;
+    box-sizing: border-box;
+    padding: 0;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    color: var(--fg);
+    background: var(--bg);
+    box-shadow: 0 18px 64px #08193338;
+    font-size: 1.5rem;
+}
+.versions-dialog::backdrop { background: #06153066; }
+.versions-dialog[open] { display: flex; flex-direction: column; }
+.versions-heading, .current-version, .version-lookup > div, .version-list button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.versions-heading { padding: 14px 18px 0 22px; }
+.versions-heading h2 { font-size: 1.9rem; color: var(--heading); margin: 0; }
+.versions-dialog .close-versions { font-size: 2.4rem; padding: 0 8px; }
+.current-version, .version-lookup { padding: 10px 22px; }
+.current-version { flex-wrap: wrap; }
+.current-version .copy-permalink { color: var(--links); font-size: 1.35rem; padding: 5px 0; }
+.copy-permalink::before { content: "\f0c1"; font-family: FontAwesome; margin-right: 5px; }
+.copy-permalink:hover { text-decoration: underline; }
+.version-lookup { padding-bottom: 18px; }
+.version-lookup label { display: block; font-size: 1.4rem; margin-bottom: 6px; }
+.version-lookup input, .article-filter {
+    font: inherit;
+    min-width: 0;
+    padding: 9px;
     background: var(--bg);
     color: var(--fg);
     border: 1px solid var(--line);
     border-radius: 6px;
+    box-sizing: border-box;
+    width: 100%;
 }
+.article-filter { margin: 12px 0; }
+.archive-toc .chapter li[hidden] { display: none; }
+.archive-toc .chapter .archive-chapter { margin-top: 12px; border-top: 1px solid var(--line); font-weight: 650; }
+.archive-toc li.archive-chapter ~ li:not(.archive-chapter) { padding-left: 12px; }
+.version-lookup button {
+    background: var(--links);
+    color: var(--bg);
+    font-weight: 600;
+    padding: 9px 16px;
+    white-space: nowrap;
+    border-radius: 6px;
+}
+.version-lookup p { margin: 8px 0 0; font-size: 1.35rem; }
+.version-lookup p:empty { display: none; }
+.version-list {
+    border-top: 1px solid var(--line);
+    overflow-y: auto;
+    max-height: 35rem;
+    overscroll-behavior: contain;
+}
+.version-list:empty { border: 0; }
+.version-list button { width: 100%; padding: 13px 22px; }
+.version-list button + button { border-top: 1px solid var(--line); }
+.version-list button:is(:hover, :focus-visible, [aria-current]) { background: var(--tint); }
+.version-list button[aria-current] { font-weight: 650; color: var(--links); }
+.version-list span { font-size: 1.15rem; color: var(--links); }
+.version-list code { font-size: 1.3rem; margin-left: auto; color: var(--muted); }
+.version-note {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 12px;
+    font-size: 1.45rem;
+    margin: 2rem auto 0;
+    box-sizing: border-box;
+    max-width: var(--content-max-width);
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--tint);
+}
+.version-note a { margin-left: auto; }
+@media print { .version-note, .versions-dialog { display: none !important; } }
 
 .menu-title { font-size: 1.6rem; font-weight: 600; }
 #sidebar-toggle-anchor:checked ~ .page-wrapper .menu-title { display: none; }
@@ -320,16 +429,19 @@ html:not(.js) .sidebar::before, .book-home {
 
 @media (max-width: 800px) {
     .menu-title, .lang-switch .current { display: none; }
+    /* Leave room for hanging punctuation in older Japanese articles. */
+    .archived main:lang(ja) :is(h2, h3, li) { padding-inline-end: 0.6em; }
+    #version-ref { font-size: 16px; }
     .left-buttons, .right-buttons { margin: 0 4px; }
     .docs-switches { gap: 6px; margin-right: 4px; }
-    .version-select { max-width: 8rem; }
+    .docs-switches .commit-hash { display: none; }
     #menu-bar i { padding: 0 6px; }
     #menu-bar .icon-button { padding: 0 2px; }
 }
 
 @media (max-width: 370px) {
     #menu-bar i { padding: 0 4px; }
-    .version-select { max-width: 6rem; }
+    #menu-bar .right-buttons > a { display: none; }
 }
 
 /* TikZ diagrams use dark ink on a transparent canvas in every theme. */

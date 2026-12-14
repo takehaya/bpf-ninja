@@ -14,7 +14,8 @@ check (density.py). With --strict, any report failing stops the build.
 
 By default only the current tree is built into build/site/. With
 --all-versions, the newest release tags that contain docs/OUTLINE.md are
-also built, each from its own tree, into build/site/vX.Y.Z/. Every version
+also built, each from its own tree, into build/site/vX.Y.Z/. Older releases
+and commit permalinks share an on-demand article archive. Every version
 uses the build script, CSS and JavaScript of this checkout.
 """
 from __future__ import annotations
@@ -35,6 +36,7 @@ from urllib.parse import quote, unquote
 
 import coverage
 import density
+import history
 import parity
 import sitepages
 from outline import LANGS, Outline, PageEntry, check_files, has_outline, parse_outline
@@ -42,8 +44,8 @@ from outline import LANGS, Outline, PageEntry, check_files, has_outline, parse_o
 ROOT = Path(__file__).resolve().parents[2]
 REPO_URL = "https://github.com/takehaya/bpf-ninja"
 WEBSITE_DIR = ROOT / "docs" / "website"
-RELEASE_TAG_RE = re.compile(r'^v(\d+)\.(\d+)\.(\d+)$')
-MAX_VERSIONS = 20
+# Keep space for the shared archive as indexed release books accumulate.
+MAX_VERSIONS = 8
 THEME_FILES = ("custom.css", "home.css", "sidebar-fold.js", "figures.js")
 VERSIONED_ASSETS = (*THEME_FILES, "toc.js", "version-switcher.js", "favicon.svg", "favicon.png")
 MAIN_LABEL = "main（開発版）"
@@ -88,6 +90,7 @@ class Source:
     """The tree a book is built from and the git ref its repository links use."""
     root: Path
     ref: str
+    commit: str = ""
 
 
 @dataclass(frozen=True)
@@ -522,28 +525,42 @@ def normalize_and_verify_built_site(
         sys.exit("\n".join([f"{site_dir.relative_to(ROOT)}:"] + errors))
 
 
-def release_tags() -> list[str]:
-    """Return the newest release tags that contain docs/OUTLINE.md, newest first."""
-    listed = subprocess.run(
-        ["git", "-C", str(ROOT), "tag", "--list", "v*"],
-        check=True, capture_output=True, text=True,
-    ).stdout.split()
-    tags = sorted(
-        (tag for tag in listed if RELEASE_TAG_RE.match(tag)),
-        key=lambda tag: tuple(int(n) for n in RELEASE_TAG_RE.match(tag).groups()),
-        reverse=True,
-    )
-    eligible: list[str] = []
-    for tag in tags:
-        has_outline = subprocess.run(
-            ["git", "-C", str(ROOT), "cat-file", "-e", f"{tag}:docs/OUTLINE.md"],
-            capture_output=True,
-        ).returncode == 0
-        if has_outline:
+def release_tags(tags: dict[str, str]) -> list[str]:
+    """Build full books when the release contains a documentation outline."""
+    eligible = []
+    for tag, commit in tags.items():
+        if subprocess.run(["git", "-C", ROOT, "cat-file", "-e",
+                           f"{commit}:docs/OUTLINE.md"], capture_output=True).returncode == 0:
             eligible.append(tag)
             if len(eligible) == MAX_VERSIONS:
                 break
     return eligible
+
+
+def archive_markdown(text: str, lang: str) -> str:
+    """Keep original links for resolution against the selected Git tree.
+
+    The browser restores the correct paths and numbers for that revision.
+    Avoid touching code blocks, including snippets that contain Markdown.
+    """
+    output = []
+    fence = None
+    for line in text.splitlines():
+        marker = FENCE_RE.match(line)
+        if marker:
+            token = marker[1]
+            if not fence:
+                fence = token
+            elif token[0] == fence[0] and len(token) >= len(fence):
+                fence = None
+        if not fence and not marker:
+            figure = FIG_DEF_RE.match(line)
+            if figure and (label := re.search(r'#fig:([\w-]+)', figure[4])):
+                line = render_figure_html(figure[1], figure[2], label[1], label[1], lang)
+            else:
+                line = re.sub(r'\[-@fig:([\w-]+)\]', r'[\1](#fig-\1)', line)
+        output.append(line)
+    return "\n".join(output) + "\n"
 
 
 def extract_tree(tag: str, dest: Path) -> None:
@@ -702,7 +719,7 @@ def build_book(
     for variant in ("b", "w"):
         shutil.copy2(icons / f"logo-{variant}.svg", src_dir / f"brand-{variant}.svg")
     (work_dir / "version-switcher.js").write_text(
-        f"const docsBook = {json.dumps(switcher_config, ensure_ascii=False)};\n"
+        f"const docsBook = window.archiveBook || {json.dumps(switcher_config, ensure_ascii=False)};\n"
         + (WEBSITE_DIR / "version-switcher.js").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
@@ -799,6 +816,7 @@ def build_version(
         other = next((o for o in outlines.values() if o is not outline), None)
         config = {
             "version": src.ref,
+            "commit": src.commit,
             "lang": lang,
             "languages": list(outlines),
             "siteRoot": site_root_rel,
@@ -820,8 +838,7 @@ def main() -> None:
     parser.add_argument(
         "--all-versions",
         action="store_true",
-        help=f"also build the newest {MAX_VERSIONS} release tags that contain "
-        "docs/OUTLINE.md into build/site/vX.Y.Z/",
+        help="include release tags and commit permalinks from the published history",
     )
     parser.add_argument(
         "--strict",
@@ -834,6 +851,8 @@ def main() -> None:
     site_url = os.environ.get("MDBOOK_SITE_URL", "/")
     if not site_url.endswith("/"):
         site_url += "/"
+    head = history.git(ROOT, "rev-parse", "HEAD")
+    tags = history.releases(ROOT) if args.all_versions else {}
     site_dir = ROOT / "build" / "site"
     versions_dir = ROOT / "build" / "versions"
 
@@ -841,24 +860,24 @@ def main() -> None:
         shutil.rmtree(site_dir)
     try:
         languages = build_version(
-            Source(ROOT, "main"), site_dir, ROOT / "build" / "mdbook-work", site_url, "",
+            Source(ROOT, "main", head), site_dir, ROOT / "build" / "mdbook-work", site_url, "",
             args.strict,
         )
     except (ValueError, FileNotFoundError) as exc:
         sys.exit(str(exc))
-    versions = [{"version": "main", "label": MAIN_LABEL, "path": "", "languages": languages}]
+    versions = [{"version": "main", "commit": head, "label": MAIN_LABEL, "path": "", "languages": languages}]
     sitepages.write_legacy_redirects(site_dir, WEBSITE_DIR / "legacy-root-pages.txt")
     # GitHub Pages serves the root 404.html for every missing path.
     shutil.copy2(site_dir / "ja" / "404.html", site_dir / "404.html")
 
     if versions_dir.exists():
         shutil.rmtree(versions_dir)
-    for tag in release_tags() if args.all_versions else []:
+    for tag in release_tags(tags):
         tree = versions_dir / tag / "tree"
-        extract_tree(tag, tree)
+        extract_tree(tags[tag], tree)
         try:
             languages = build_version(
-                Source(tree.resolve(), tag), site_dir / tag, versions_dir / tag / "mdbook-work",
+                Source(tree.resolve(), tag, tags[tag]), site_dir / tag, versions_dir / tag / "mdbook-work",
                 f"{site_url}{tag}/", "../", args.strict,
             )
         except (Exception, SystemExit) as exc:
@@ -869,8 +888,14 @@ def main() -> None:
             continue
         finally:
             shutil.rmtree(tree, ignore_errors=True)
-        versions.append({"version": tag, "label": tag, "path": f"{tag}/", "languages": languages})
+        versions.append({"version": tag, "commit": tags[tag], "label": tag, "path": f"{tag}/", "languages": languages})
 
+    versions.extend(history.build_archive(
+        ROOT, site_dir, versions_dir / "history", head, tags,
+        {v["version"] for v in versions}, args.all_versions, archive_markdown, scan_figures_in_markdown,
+    ))
+    order = {name: i for i, name in enumerate(tags)}
+    versions.sort(key=lambda row: order.get(row["version"], -1))
     (site_dir / "versions.json").write_text(
         json.dumps(versions, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )

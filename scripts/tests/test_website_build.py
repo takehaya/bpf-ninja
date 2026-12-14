@@ -142,5 +142,77 @@ class TestWebsiteBuild(unittest.TestCase):
             self.assertTrue(rendered_en.startswith("# pkg/injectcheck\n"), rendered_en)
 
 
+class TestVersionHistory(unittest.TestCase):
+    def test_tags_resolve_to_commits_in_release_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args):
+                return build.history.git(root, *args)
+
+            git("init", "-q")
+            git("config", "user.email", "docs@example.org")
+            git("config", "user.name", "Docs test")
+            git("commit", "--allow-empty", "-qm", "first")
+            first = git("rev-parse", "HEAD")
+            git("tag", "v0.9.0")
+            git("commit", "--allow-empty", "-qm", "second")
+            second = git("rev-parse", "HEAD")
+            git("tag", "-a", "v0.10.0", "-m", "annotated release")
+            git("tag", "v0.11.0-rc1")
+            tags = build.history.releases(root)
+            self.assertEqual(list(tags.items()), [("v0.10.0", second), ("v0.9.0", first)])
+
+    def test_snapshot_reads_only_regular_approved_articles_at_requested_sha(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = root / "docs/ja"
+            docs.mkdir(parents=True)
+            guide = docs / "handtest.md"
+            guide.write_text("first")
+            (docs / "extra.md").write_text("unlisted")
+            (docs / "alias.md").symlink_to("extra.md")
+            build.history.git(root, "init", "-q")
+            build.history.git(root, "add", "docs")
+            build.history.git(root, "-c", "user.name=Test", "-c", "user.email=docs@example.org",
+                              "commit", "-qm", "initial")
+            guide.write_text("second")
+            self.assertEqual(build.history.snapshot(root, "HEAD", {"docs/ja/handtest.md", "docs/ja/alias.md"}),
+                             {"docs/ja/handtest.md": build.history.git(root, "rev-parse", "HEAD:docs/ja/handtest.md")})
+
+    def test_nested_permalink_and_short_redirect(self):
+        sha = "0123456789" * 4
+        pages = {
+            "intro.html": ("Home", "docs/ja/README.md", "intro"),
+            "cli/capture.html": ("<Capture>", "docs/ja/cli/capture.md", "article"),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            build.history.write_reader(site, f"commit/{sha}", sha, sha, {"books": {"ja": pages}},
+                                       "history/reader.js", True)
+            url = f"commit/{sha}/ja/cli/capture.html"
+            page = (site / url).read_text()
+            self.assertIn('src="../../../../history/reader.js"', page)
+            self.assertIn(f'data-commit="{sha}"', page)
+            self.assertIn('&lt;Capture&gt;', page)
+            self.assertIn(f"/blob/{sha}/docs/ja/cli/capture.md", page)
+            alias = (site / f"commit/{sha[:8]}/ja/cli/capture.html").read_text()
+            self.assertIn(f"../../../{sha}/ja/cli/capture.html", alias)
+            self.assertIn("location.hash", alias)
+            self.assertTrue((site / f"commit/{sha}/ja/index.html").is_file())
+
+    def test_figure_markers_in_examples_remain_literal(self):
+        line = "![Example](../../figures/svg/test.svg){#fig:example}"
+        result = build.archive_markdown(f"{line}\n```sh\n{line}\n```\n", "ja")
+        self.assertEqual(result.count('<figure id="fig-example"'), 1)
+        self.assertIn(f"```sh\n{line}\n```", result)
+
+    def test_public_pages_follow_the_source_of_the_language(self):
+        paths = build.history.public_pages(ROOT)
+        self.assertEqual(paths["ja"]["docs/ja/README.md"], "intro.html")
+        self.assertEqual(paths["en"]["docs/capture-lifecycle.md"], "capture-lifecycle.html")
+        self.assertEqual(paths["ja"]["docs/ja/handtest.md"], paths["en"]["docs/en/handtest.md"])
+
+
 if __name__ == "__main__":
     unittest.main()
