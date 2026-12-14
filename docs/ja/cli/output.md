@@ -15,7 +15,7 @@
 すべての wire packet を取得できたことや、fsync による耐久性を保証するものではありません。
 損失の指標が出ているときは、終了コードだけで成功と判断しないでください。
 この仕様の詳細は [capture lifecycle](../capture-lifecycle.md) にあります。
-停止から pcap の検査までの手順は [実行レシピ](../examples/capture-recipes.md) で試せます。
+停止から pcap の検査までの手順は [netns での自動検証](../examples/netns-capture.md) で試せます。
 
 ## CPU ごとの shard と合算ファイル
 

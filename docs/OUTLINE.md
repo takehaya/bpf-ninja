@@ -7,6 +7,7 @@
 ### 1. 導入と基本操作
 
 - [クイックスタートと前提条件](docs/ja/getting-started.md) | 必要条件の確認と最初のキャプチャ手順
+- [専用の netns でキャプチャを自動検証する](docs/ja/examples/netns-capture.md) | 検証用 VM で ICMP を送信し、フィルタと出力を 6 通りの条件で確認
 
 ### 2. パケットキャプチャと観測点
 
@@ -34,7 +35,7 @@
 
 ### 5. 使用例とトラブル対応
 
-- [定番キャプチャレシピ](docs/ja/examples/capture-recipes.md) | よく使うキャプチャコマンドのレシピ集
+- [定番キャプチャレシピ](docs/ja/examples/capture-recipes.md) | ポートや送信元、XDP の判定による絞り込みと、出力の保存方法
 - [トンネル・多段ヘッダのフィルタ例](docs/ja/examples/tunnel-filters.md) | VLAN・VXLAN・MPLS・SRv6 等のフィルタ例
 - [実行時 @set 更新レシピ](docs/ja/examples/runtime-sets.md) | 稼働中フィルタの `@set` を動的更新する例
 - [--dump-asm によるフィルタ検査](docs/ja/examples/inspect-filter.md) | ロード前に生成バイトコードを検査する手順

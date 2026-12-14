@@ -46,4 +46,4 @@ L3 から始まる hook では IP ヘッダから記述します。
 
 各コマンドは自動で終了し、ファイルやカーネルリソースを作成しません。
 命令の表示から分かるのは、コンパイルが成功したことまでです。
-verifier による受理と実パケットとの一致は [キャプチャレシピ](capture-recipes.md) または [root 権限でのテスト](../../privileged-tests.md) で確認します。
+verifier による受理と実パケットとの一致は [netns での自動検証](netns-capture.md) または [root 権限でのテスト](../../privileged-tests.md) で確認します。

@@ -2,7 +2,7 @@
 
 This page covers where bpf-ninja captures packets (the capture point) and which program it observes (the target).
 For the required environment, see [Requirements for capturing packets](../getting-started.md#requirements-for-capturing-packets).
-For a walkthrough from setup to stop, use the [isolated capture recipe](../examples/capture-recipes.md).
+For a walkthrough from setup to stop, use the [automated checks in isolated namespaces](../examples/netns-capture.md).
 
 In the examples, `eth0`, the program IDs and the function names are placeholders.
 Look up the real values with `--list-progs` and `--list-funcs`.

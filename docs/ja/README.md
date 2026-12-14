@@ -32,7 +32,7 @@ XDP、tc、cgroup-skb、netfilter に対応しています。
 
 ### キャプチャ
 
-- [専用の netns で ICMP を取得する](examples/capture-recipes.md)
+- [専用の netns で ICMP を取得する](examples/netns-capture.md)
 - [出力形式と停止の手順](cli/output.md)
 - [キャプチャの完了と損失の指標](capture-lifecycle.md)
 - [性能チューニング](tuning.md)

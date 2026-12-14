@@ -85,8 +85,8 @@ CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
 ## 最初のキャプチャ
 
 初めてパケットを取得するときは検証用の Linux VM を使ってください。
-[キャプチャレシピ](examples/capture-recipes.md)では namespace と veth を作成してフィルタが期待どおりに一致することと一致しないことを確認します。
-既存の対象を観測する手順は[手動試験](handtest.md)にあります。
+[netns での自動検証](examples/netns-capture.md)では、スクリプトが veth でつないだ二つの名前空間を作成し、フィルタの一致と不一致を確認します。
+[XDP のキャプチャを手動で試す](handtest.md)では、テスト用のプログラムを作って入口と出口を観測します。
 試験のために、運用中のインターフェースや既存の XDP を変更しないでください。
 
 XDP プログラムがアタッチされたインターフェースでは、次のコマンドで entry のパケットを取得できます。
@@ -97,7 +97,7 @@ sudo bpf-ninja -i eth0 -c 10 'eth/ipv4/tcp[dport==443]' | tcpdump -n -r -
 
 ## 次に読む資料を選ぶ
 
-- [キャプチャレシピ](examples/capture-recipes.md)：専用の netns 環境で一致と不一致を確かめます。
+- [定番キャプチャレシピ](examples/capture-recipes.md)で、目的に合うコマンドを選びます。
 - [観測モードと対象の指定](cli/capture.md)：モードと対象を選びます。
 - [Kunai フィルタ DSL を知る](dsl-introduction.md)：フィルタ式の構文を概観し、次に読むページを選びます。
 - [inject-run](inject-run-guide.md)と[実行例](inject-run-guide.md#例で一通りの流れを確かめる)：`--list-progs --list-maps` でマップ操作を調べ、ロード時に観測用のフックを追加します。Linux x86-64 の実験的機能です。

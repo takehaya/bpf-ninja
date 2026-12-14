@@ -15,7 +15,7 @@ Use a new output directory for each run so you do not mistake an old file for a 
 It does not guarantee that every packet on the wire was captured or that fsync makes the file durable.
 When loss counters are reported, do not judge success by the exit code alone.
 The details of this contract are in [capture lifecycle](../../capture-lifecycle.md).
-The [capture recipe](../examples/capture-recipes.md) covers the steps from stopping the capture to checking the pcap.
+The [automated checks](../examples/netns-capture.md) stop the capture and verify the resulting pcap.
 
 ## Per-CPU shards and the merged file
 

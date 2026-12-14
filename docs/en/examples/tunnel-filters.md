@@ -52,4 +52,4 @@ At entry and exit, the filter can read only the first 512 bytes of the packet. W
 The [DSL vectors](../../../pkg/kunai/dsltest/) and the [program tests](../../../internal/program/) check compilation, loading into the kernel, and packet verdicts separately.
 
 The `--dsl-help` and `--dump-asm` commands above exit on their own and create no files or kernel resources.
-To start and stop a capture and check the pcap, see the [isolated recipe](capture-recipes.md). For entry and exit on an existing target, see the [manual tests](../handtest.md).
+To start and stop a capture and check the pcap, see the [automated checks](netns-capture.md). For entry and exit on an existing target, see the [manual tests](../handtest.md).

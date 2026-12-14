@@ -32,7 +32,7 @@ Works with XDP, tc, cgroup-skb and netfilter without changing the program.
 
 ### Packet capture
 
-- [Capture ICMP in an isolated network namespace](examples/capture-recipes.md)
+- [Capture ICMP in an isolated network namespace](examples/netns-capture.md)
 - [Output formats and shutdown](cli/output.md)
 - [Capture completion and loss counters](../capture-lifecycle.md)
 - [Performance tuning](tuning.md)

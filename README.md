@@ -81,7 +81,7 @@ sudo bpf-ninja --cbpf -i eth0 "host 10.0.0.1 and tcp port 80" | tcpdump -n -r -
 | Read `capture status` and check that a capture completed | [Capture completion and loss counters](docs/capture-lifecycle.md) |
 | Reduce losses and tune throughput | [Reduce losses and tune throughput](docs/en/tuning.md) |
 | Add hooks at load time with `inject-run` | [Add hooks at load time with inject-run](docs/en/inject-run.md) |
-| Start from a working recipe | [Capture ICMP in an isolated environment](docs/en/examples/capture-recipes.md) and the other examples |
+| Start from a working recipe | [Common capture recipes](docs/en/examples/capture-recipes.md) |
 | Check a filter without loading it | [Check a filter without loading it](docs/en/examples/inspect-filter.md) |
 | Find out why a capture fails or captures nothing | [Narrow down capture problems](docs/en/troubleshooting.md) |
 | Look up a flag | [All CLI commands and flags](docs/en/cli/generated/commands.md) |
