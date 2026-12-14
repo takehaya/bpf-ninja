@@ -1,18 +1,26 @@
 # 取りこぼしを減らして性能を調整する
 
-<a id="取りこぼしを減らし-throughput-を調整する"></a>このページでは、capture がどこで packet を落としているかを測り、その場所に合わせて設定を変える手順を説明します。
-設定を変える前に、同じ負荷と同じ出力先で、変更前の値を測ってください。
-1 回に変える設定は 1 つにします。
+<div class="guide-body">
+
+<a id="取りこぼしを減らし-throughput-を調整する"></a>入力が一時的に集中する場合と、読み出しが追いつかない状態が続く場合では、効く設定が違います。
+図[-@fig:tuning-load]のように、集中したあとに未読量が減るなら、リングを大きくすると取りこぼしを減らせます。
+入力が読み出しを上回り続けると、容量を増やしても満杯になる時刻が遅くなるだけです。
+
+![読み出しに余裕があるとき、一時的に集中したとき、過負荷が続くときの未読量](../figures/svg/tuning-load-ja.svg){#fig:tuning-load width=140mm}
+
+`capture status` は終了時の集計です。
+これだけでは、図のどの波形だったかは分かりません。
+負荷のかけ方と出力先をそろえて基準値を測り、設定は 1 回に 1 つずつ変えます。
 
 ## 最初に測る
 
-終了時の `capture status` の行を見ると、record が失われた場所が分かります。
+`capture status` のどのカウンターが増えたかを調べます。
 各 field の意味は [キャプチャの完了と損失の指標](capture-lifecycle.md) にあります。
 
-| 増えた field | 失われた場所 | 最初に試す設定 |
+| 増えた項目 | 分かること | 最初に試す設定 |
 |---|---|---|
 | `ringbuf_reserve_fail` | ring に空きがなく、kernel 側で record を置けませんでした | `--ringbuf-size`、`--snaplen`、reader の設定 |
-| `hold_` で始まる field | gated capture の取り置きで失われました | [取り置きと取りこぼしを知る](cli/gated-capture.md#取り置きと取りこぼしを知る) |
+| `hold_` で始まる field | gated capture の取り置きや入れ子の深さの管理で問題が起きました | [取り置きと取りこぼしを知る](cli/gated-capture.md#取り置きと取りこぼしを知る) |
 | `persistence_unconfirmed` | 読み出した record の保存を確認できませんでした | stderr のエラー出力、出力先の storage、`--raw-dump` |
 | `affinity_failures` | reader を CPU に固定できませんでした | `--rx-cores` と、許可された CPU の集合 |
 
@@ -23,7 +31,8 @@ bpf-ninja を付けていないときの対象の throughput も測っておき�
 
 ## 診断用の flag で原因を分ける
 
-次の flag は出力の形を変えずに、どの段階に時間がかかっているかを調べるためのものです。
+`ringbuf_reserve_fail` が増えたら、まず同じ負荷で出力を止めて比較します。
+保存処理が読み出しを遅らせているかを切り分けられます。
 
 ### `--null-output` で出力の負担を外す
 
@@ -106,3 +115,5 @@ packet はすべて破棄されるため、本番通信のないベンチマー�
 - [キャプチャデータパス](capture-datapath.md) は ring、reader、writer の実装を説明します。
 - [ADR 0001](adr/0001-fast-reader-zero-copy-flush.md) は fast reader の flush からコピーをなくす案を測って採用しなかった記録です。
 - [CLI コマンドとフラグの一覧](cli/generated/commands.md) にすべての flag の既定値があります。
+
+</div>

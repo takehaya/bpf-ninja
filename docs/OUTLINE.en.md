@@ -60,10 +60,10 @@ a page that links to the Japanese page.
 
 ### 2. Grammar and semantics
 
+- [Kunai capabilities and limits](docs/en/dsl-support.md) | Headers, operators, capture limits and the scope of Lean verification
 - [Filter and p4lite grammar](docs/en/dsl-grammar.md) | Grammar of filter expressions and of the p4lite vocabulary
 - [Type rules, operations and errors](docs/en/dsl-types.md) | The type system, literals, operation rules, fit checks, type errors and implementation coverage
 - [Formal semantics of the Kunai DSL](docs/en/dsl-semantics.md) | Abstract syntax, typing rules, operational semantics, the parser machine semantics and the link to the implementation
-- [Kunai semantics decision log (D-NNN)](docs/en/spec/lean-decisions.md) | Decisions on semantics, and differences between the Lean spec and the Go implementation
 
 ### 3. Using Kunai from Go
 
@@ -72,7 +72,13 @@ a page that links to the Japanese page.
 
 ### 4. Compiler internals and testing <!-- page: part3-ch2 -->
 
-- [Compilation pipeline and code generation](docs/en/dsl-internals.md) | The lexer, parser, resolver and code generator, registers and stack, and walking variable-length layers
+- [Compiler overview](docs/en/dsl-internals.md) | From a filter expression to BPF instructions, with links to each stage
+- [Lexing and parsing](docs/en/dsl-parser.md) | Tokens, operator precedence and the syntax tree
+- [Name resolution and IR](docs/en/dsl-resolver.md) | Labels, type checks and field references
+- [Code generation](docs/en/dsl-codegen.md) | Registers, stack layout and bounds checks
+- [Conditions and short-circuit evaluation](docs/en/dsl-conditions.md) | Brackets, `where`, `any` and `all`
+- [Variable-length headers](docs/en/dsl-walk.md) | Repetition, `bpf_loop` and parser states
+- [Code generation limits and capture length](docs/en/dsl-limits.md) | Supported forms and resource limits, `MaxCapLen` and `FilterMinPrefix`
 - [The vocabulary loader and the test infrastructure](docs/en/internals/kunai-vocab-and-testing.md) | Loading `.p4` files, p4lite and p4c-check, dsltest and the spec vectors
 - [Why the vocabulary uses P4-16](docs/en/kunai-overview-article.md) | Why a subset of P4-16 was chosen to describe protocols
 - [Accumulator for several TCP options](docs/en/dsl-multi-option-accumulator.md) | Evaluating conditions on several TCP options in a single pass
@@ -102,6 +108,7 @@ a page that links to the Japanese page.
 - [ADR 0001: zero-copy flush in the fast reader](docs/en/adr/0001-fast-reader-zero-copy-flush.md) | A zero-copy flush for the reader, and why it was rejected
 - [ADR 0002: optimal split-core width](docs/en/adr/0002-split-core-capture-optimal-width.md) | The decision on the parallel width of split-core capture
 - [ADR 0003: masking the bpf_loop cursor](docs/en/adr/0003-mask-bpf-loop-cursor.md) | Masking the `bpf_loop` cursor to satisfy the verifier
+- [Kunai semantics decision log (D-NNN)](docs/en/spec/lean-decisions.md) | Decisions on semantics, and differences between the Lean spec and the Go implementation
 
 ### 2. Investigating high load
 

@@ -196,7 +196,7 @@ bpf-ninja の `finishProgram` は `exit` のラベルと `Return` を置いた�
 ### 5.2 CaptureInfo を読む
 
 `CaptureInfo` は次の 2 つの値を持ちます。
-求め方は [Kunai コンパイラのパイプラインを読む §8](dsl-internals.md#8-capture-の長さを推定する) にあります。
+求め方は [Kunai コンパイラのパイプラインを読む §8](dsl-limits.md#8-capture-の長さを推定する) にあります。
 
 | フィールド | 意味 | 0 のとき |
 |---|---|---|
@@ -287,7 +287,7 @@ R8 の `orig_len` はフィルタをまたいで capture のメタデータに�
 | 範囲 | 持ち主 | 使い方 |
 |---|---|---|
 | -56 より 0 に近い slot | ホスト | フィルタの実行中もホストの値が残ります。kunai が触れるのは、ホストが渡した `ActionFetcher` の命令と、`SetSlotResolver` が返した slot だけです。 |
-| -56 から -512 | kunai | フィルタの実行中は kunai が使います。配置は [Kunai コンパイラのパイプラインを読む §4.4](dsl-internals.md#44-stack-の配置を確かめる) にあります。 |
+| -56 から -512 | kunai | フィルタの実行中は kunai が使います。配置は [Kunai コンパイラのパイプラインを読む §4.4](dsl-codegen.md#44-stack-の配置を確かめる) にあります。 |
 
 ホストはフィルタを実行する前に限り、-56 より深い slot を一時的に使えます。
 フィルタが始まると、その値は上書きされます。

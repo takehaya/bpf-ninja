@@ -63,6 +63,7 @@ Works with XDP, tc, cgroup-skb and netfilter without changing the program.
 
 ### Kunai specification
 
+- [Kunai capabilities and limits](dsl-support.md)
 - [Grammar](dsl-grammar.md)
 - [Type rules](dsl-types.md)
 - [Formal semantics and Lean proofs](dsl-semantics.md)

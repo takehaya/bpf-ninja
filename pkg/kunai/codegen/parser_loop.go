@@ -682,7 +682,7 @@ func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cb
 	// inside the case bodies — the per-iter slot value has to be a
 	// function of the kind byte alone so the verifier doesn't track
 	// "which case ran × which slot was written" across iters. See
-	// docs/ja/dsl-internals.md §6.5 Mechanism 7.
+	// docs/ja/dsl-walk.md §6.5 Mechanism 7.
 	prelude, err := c.emitDynamicAuxSlotPrelude(entry.Trans.Select, rejectLabel)
 	if err != nil {
 		return nil, err

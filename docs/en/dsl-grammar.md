@@ -201,7 +201,7 @@ The field-ref shapes, that is, the field accesses you can use in a where clause:
 `all(EXPR)` is true if the parser retained every entry and each satisfies `EXPR`.
 The body may refer to the same stack several times without an index. The resolver requires exactly one stack to iterate.
 
-The loop is unrolled statically for the stack capacity unless the expression meets the `bpf_loop` condition in [Read the Kunai compiler pipeline (§5.5)](./dsl-internals.md#55-expand-any-and-all). Parent-counted stacks such as SRv6 segments add an `iter < parent.last_entry+1` guard per iteration so entries past the real count do not match. For example, `where any(srv6.segments.addr == fc00::1)` checks whether the path contains that segment. `any` and `all` range only over aux header stacks, not quantified layers such as `vlan+`, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a type error.
+The loop is unrolled statically for the stack capacity unless the expression meets the `bpf_loop` condition in [Read the Kunai compiler pipeline (§5.5)](./dsl-conditions.md#55-expand-any-and-all). Parent-counted stacks such as SRv6 segments add an `iter < parent.last_entry+1` guard per iteration so entries past the real count do not match. For example, `where any(srv6.segments.addr == fc00::1)` checks whether the path contains that segment. `any` and `all` range only over aux header stacks, not quantified layers such as `vlan+`, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a type error.
 
 Key limits of the where clause:
 
@@ -210,7 +210,7 @@ Key limits of the where clause:
 | Arithmetic nesting | Up to 16 levels (`maxArithDepth`); 17 or more is `ErrNotImplemented`. Cases where both sides nest 16 levels or where the limit drops inside `Bool == Bool` are covered in [the operators section of the bpf-ninja DSL usage guide](./dsl-usage.md#operators). |
 | `action == NAME` | Works only when the host provides `Action` and `ActionFetcher` in `Capabilities.Lang`. For XDP, fexit attach (`--mode exit`) enables it via `pkg/kunai/host/xdp.FexitCapabilities()`. |
 | Repeated protocols | When a protocol occurs at two or more levels, `proto.field` is ambiguous and `@label.field` is required. |
-| Aux / stack / options | Look inside a wrapper protocol, so the protocol must declare an `out` parameter (`dsl-internals.md §6`). |
+| Aux / stack / options | Look inside a wrapper protocol, so the protocol must declare an `out` parameter ([§6 Variable-length headers](dsl-walk.md)). |
 | Bracket and where forms | Aux helpers and stack walks work in both `proto[...]` and `where`. Aux fields compare with integers, addresses, and CIDRs, as in `srv6[segments[0].addr == fc00::/16]` or `where any(srv6.segments.addr == fc00::/16)`. |
 
 ### 1.5 Capture clause
@@ -294,7 +294,7 @@ The loader classifies dispatch constants by name, using the regexes in `vocab/lo
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | Dispatch to this protocol when the parent's `field` has this value |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | Another accepted value for the same edge. The loader merges it into the `AltValues` of the base constant, and the dispatch fires on any of the values. `<NAME>` records where the value comes from, such as `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472`. The numbered form `_ALT<n>` is an error, and `_alt` is reserved at the end of a field name |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | Blind cast without a check |
-| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | The number of instances an open quantifier (`+`, `*`, `{n,}`) stands for, and the iteration bound of the protocol's parser loops. The default is 8. The loader accepts at most 64, and the code generator sets lower limits for each use, listed in [Read the Kunai compiler pipeline (§6.6)](./dsl-internals.md#66-iteration-limits) |
+| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | The number of instances an open quantifier (`+`, `*`, `{n,}`) stands for, and the iteration bound of the protocol's parser loops. The default is 8. The loader accepts at most 64, and the code generator sets lower limits for each use, listed in [Read the Kunai compiler pipeline (§6.6)](./dsl-walk.md#66-iteration-limits) |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | Condition that ends the chain (for example the MPLS s-bit) |
 
 A constant named `<SELF>_<PARENT>_SANITY_<TYPE>` cannot be used. Declare the value check as a self-validating dispatch in the parser block instead, in the form `transition select(field) { v: accept; default: reject; }`. When the `reSanityName` regex matches a name of that form, the loader rejects it with an explicit error.

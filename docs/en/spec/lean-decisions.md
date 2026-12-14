@@ -1,6 +1,11 @@
-# Decisions
+# Kunai semantics decision log
 
-This file records behaviors that `docs/ja/dsl-types.md` §13 leaves undefined, and how the Lean spec resolves them. "Current Go behavior" was measured on 2026-10-01 with `kunai.Compile` / `dsltest.Runner` as root (XDP, zero `Capabilities`), on the commit that added this file. Vector ids refer to `Kunai/Vectors/*.lean`.
+<a id="decisions"></a>See [Kunai capabilities and limits](../dsl-support.md) for current support.
+This log records the alternatives considered and the reasons for the rules in the [formal semantics](../dsl-semantics.md).
+
+"Current Go behavior" describes observations at the time of each decision.
+The initial measurements used `kunai.Compile` and `dsltest.Runner` as root on 2026-10-01, on the commit that added this file (XDP, zero `Capabilities`).
+Vector IDs refer to `Kunai/Vectors/*.lean`.
 
 Status values: Proposed (implemented as recommended, awaiting sign-off) / Approved (date).
 

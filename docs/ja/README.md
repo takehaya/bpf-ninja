@@ -63,6 +63,7 @@ XDP、tc、cgroup-skb、netfilter に対応しています。
 
 ### Kunai の仕様
 
+- [Kunai でできることと制限](dsl-support.md)
 - [文法](dsl-grammar.md)
 - [型規則](dsl-types.md)
 - [形式仕様と Lean の証明](dsl-semantics.md)

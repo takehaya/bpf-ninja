@@ -59,7 +59,7 @@ extern ParserCounter {
     bool is_zero();
 }
 
-// Options walk shape (Mechanism 8 in dsl-internals.md §6.5, mirrors
+// Options walk shape (Mechanism 8 in dsl-walk.md §6.5, mirrors
 // ipv4.p4's IHL-driven walk): ParserCounter pc records the remaining
 // option bytes after the fixed 8-byte header (opt_len * 4). The walk
 // state's 2-key tuple-select dispatches on (pc.is_zero(), 24-bit

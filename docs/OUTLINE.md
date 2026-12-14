@@ -53,10 +53,10 @@
 
 ### 2. 文法と形式仕様
 
+- [Kunai でできることと制限](docs/ja/dsl-support.md) | ヘッダー、演算、取得範囲の制限と Lean の検証範囲
 - [フィルタ式と p4lite の文法](docs/ja/dsl-grammar.md) | フィルタ式と p4lite 語彙の文法定義
 - [型規則・演算・エラー仕様](docs/ja/dsl-types.md) | 型システム、リテラル、演算規則、値域チェック、型エラー、実装範囲
 - [Kunai DSL の形式仕様](docs/ja/dsl-semantics.md) | 抽象構文、型付け規則、操作的意味論、parser machine の意味論、実装との対応
-- [Kunai 意味論の決定台帳（D-NNN）](spec/lean/DECISIONS.md) | Lean 仕様と Go 実装の意味論決定・差分台帳
 
 ### 3. Go ライブラリを組み込む
 
@@ -65,7 +65,13 @@
 
 ### 4. コンパイラの実装とテスト <!-- page: part3-ch2 -->
 
-- [コンパイルパイプラインとコード生成](docs/ja/dsl-internals.md) | lexer・parser・resolver・codegen の処理、レジスタと stack、可変長の walk
+- [コンパイラの全体図](docs/ja/dsl-internals.md) | 式から BPF 命令までの流れと各段の実装への案内
+- [字句解析と構文解析](docs/ja/dsl-parser.md) | トークン、演算子の優先順位、構文木
+- [名前解決と中間表現](docs/ja/dsl-resolver.md) | ラベル、型検査、フィールド参照
+- [コード生成の流れ](docs/ja/dsl-codegen.md) | レジスタ、スタック、境界検査
+- [条件式と短絡評価](docs/ja/dsl-conditions.md) | 角括弧、`where`、`any` と `all`
+- [可変長ヘッダーの走査](docs/ja/dsl-walk.md) | 反復、`bpf_loop`、パーサーの状態遷移
+- [コード生成の制限と取得長](docs/ja/dsl-limits.md) | 対応する式の形と上限値、`MaxCapLen` と `FilterMinPrefix`
 - [vocab loader と試験の仕組み](docs/ja/internals/kunai-vocab-and-testing.md) | `.p4` の読み込み、p4lite と p4c-check、dsltest と spec vector
 - [vocabulary に P4-16 を使う理由](docs/ja/kunai-overview-article.md) | protocol の知識の書き方として P4-16 の部分集合を選んだ理由
 - [TCP オプション bit アキュムレータ設計](docs/ja/dsl-multi-option-accumulator.md) | 複数 TCP オプション条件の単一パス評価設計
@@ -95,6 +101,7 @@
 - [ADR 0001: fast-reader ゼロコピーフラッシュ](docs/ja/adr/0001-fast-reader-zero-copy-flush.md) | reader ゼロコピーフラッシュの検討と却下記録
 - [ADR 0002: split-core 最適幅](docs/ja/adr/0002-split-core-capture-optimal-width.md) | split-core キャプチャの並列幅に関する決定
 - [ADR 0003: bpf_loop カーソルマスク](docs/ja/adr/0003-mask-bpf-loop-cursor.md) | verifier 対策としての `bpf_loop` カーソルマスク
+- [Kunai 意味論の決定台帳（D-NNN）](spec/lean/DECISIONS.md) | Lean 仕様と Go 実装の意味論決定・差分台帳
 
 ### 2. 高負荷時の調査
 

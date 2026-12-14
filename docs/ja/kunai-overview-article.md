@@ -26,7 +26,7 @@ P4-16 を選んだ理由は次のとおりです。
 
 inter-layer dispatch の const には `KUNAI_` 接頭辞を付ける規約です。Field dispatch は `KUNAI_<SELF>_<PARENT>_<FIELD> = <value>`、NoCheck は `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` とします。一方、routing_type や option kind のような value-only const と、`<SELF>_MAX_DEPTH` などの構造 const には接頭辞を付けません。接頭辞を付けないことで、`KUNAI_` を dispatch edge 専用のマーカーに保ちます。
 
-variable trailer は parser ブロックの `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` template で書きます。これは [Kunai コンパイラのパイプラインを読む §6.5](dsl-internals.md#65-vocab-の-8-つの機構を生成側から見る) の Mechanism 1 に当たります。
+variable trailer は parser ブロックの `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` template で書きます。これは [Kunai コンパイラのパイプラインを読む §6.5](dsl-walk.md#65-vocab-の-8-つの機構を生成側から見る) の Mechanism 1 に当たります。
 
 例として、`pkg/kunai/protocols/ipv4.p4` から抜粋します。
 
@@ -80,4 +80,4 @@ vocabulary をデータとして持つため、Kunai のコードを編集しな
 同梱されているプロトコルは 23 個です。eth、ipv4、ipv6、tcp、udp、icmp、icmp6、vlan、qinq、cw、mpls、gre を含みます。さらに vxlan、geneve、gtp、srv6、esp、pfcp、sctp、arp、nsh、erspan、igmp も同梱しています。
 
 親のフィールドを持たない箇所で子プロトコルをどう識別するかは、子の parser ブロックの `transition select` が自ら検証します。
-この仕組みは [層を vocab に束ねて dispatch を選ぶ](dsl-internals.md#33-層を-vocab-に束ねて-dispatch-を選ぶ) と [自己検証](dsl-vocab-authoring.md#62-自己検証) で説明しています。
+この仕組みは [層を vocab に束ねて dispatch を選ぶ](dsl-resolver.md#33-層を-vocab-に束ねて-dispatch-を選ぶ) と [自己検証](dsl-vocab-authoring.md#62-自己検証) で説明しています。

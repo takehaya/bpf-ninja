@@ -326,6 +326,41 @@ for (const theme of ['light', 'rust', 'coal', 'navy', 'ayu']) check(theme === 'l
                 self.assertEqual(chapters["packages/kunai.md"], kunai.chapters[2].staged_path)
                 self.assertFalse(any("<!--" in ch.title for ch in book.chapters()))
 
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_compiler_bookmarks_follow_the_selected_book(self):
+        # The section links are relative on main and absolute in the archive.
+        script = (WEBSITE_DIR / "sidebar-fold.js").read_text()
+        subprocess.run(["node", "-e", r"""
+const assert = require('node:assert/strict');
+const script = require('node:fs').readFileSync(0, 'utf8');
+function check(root, hash, expected, split = true) {
+    const page = new URL(root + 'dsl-internals.html?test=1#' + hash);
+    const links = {5: 'dsl-conditions', 6: 'dsl-walk', 8: 'dsl-limits'};
+    const index = {querySelector(selector) {
+        const section = selector.match(/#([2-8])-/)[1];
+        return {href: root + links[section] + '.html#' + section + '-title'};
+    }};
+    const document = {
+        querySelector: selector => split && selector === 'main .compiler-index' ? index : null,
+        querySelectorAll: () => [], getElementById: () => null,
+    };
+    let target;
+    page.replace = url => { target = url.href; };
+    require('node:vm').runInNewContext(script, {
+        URL, document, location: page, window: {addEventListener() {}},
+    });
+    assert.equal(target, expected ? root + expected + '.html?test=1' + page.hash : undefined);
+}
+const ja = 'https://example.org/bpf-ninja/ja/';
+const en = 'https://example.org/bpf-ninja/commit/12345678/en/';
+check(ja, '55-any-と-all-を展開する', 'dsl-conditions');
+check(en, '55-expand-any-and-all', 'dsl-conditions');
+check(en, 'mechanism-8-a-region-counted-by-parsercounter', 'dsl-walk');
+check(ja, '82-filterminprefix-を求める', 'dsl-limits');
+check(ja, '12-パッケージの役割を知る');
+check(en, '55-expand-any-and-all', null, false);
+"""], input=script, text=True, check=True)
+
     def test_moved_chapter_cannot_overwrite_another_chapter(self):
         text = """# Book outline
 [Home](docs/en/README.md)

@@ -2,7 +2,7 @@
 
 Add a single protocol definition file in p4lite, a strict subset of P4-16, to `pkg/kunai/protocols/*.p4`. The protocol then becomes available as a layer name in the DSL. This hands-on guide is based on the implementation in `pkg/kunai/vocab/loader.go` and `pkg/kunai/vocab/parser_machine.go`. It covers how to write the file, all the conventions for consts, parser blocks, and annotations, what the loader, resolver, and codegen reject, and how to test.
 
-For how the loader reads these forms, see [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md). For how the codegen handles the eight mechanisms for variable-length structures, see [Read the Kunai compiler pipeline (§6)](./dsl-internals.md#6-walk-variable-length-layers). For p4lite's formal EBNF, see [DSL grammar](./dsl-grammar.md).
+For how the loader reads these forms, see [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md). For how the codegen handles the eight mechanisms for variable-length structures, see [Read the Kunai compiler pipeline (§6)](./dsl-walk.md#6-walk-variable-length-layers). For p4lite's formal EBNF, see [DSL grammar](./dsl-grammar.md).
 
 ## Contents
 
@@ -243,7 +243,7 @@ A case value is an integer literal, a named const declared in the same file, the
 
 ## 7. Choose a mechanism for a variable-length structure
 
-For a variable-length or polymorphic protocol, choose a mechanism from the table below. The codegen handles them as described under Mechanisms 1 to 8 in [Read the Kunai compiler pipeline (§6.5)](./dsl-internals.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side). This section shows only what to write in the vocabulary.
+For a variable-length or polymorphic protocol, choose a mechanism from the table below. The codegen handles them as described under Mechanisms 1 to 8 in [Read the Kunai compiler pipeline (§6.5)](./dsl-walk.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side). This section shows only what to write in the vocabulary.
 
 | Structure | Mechanism | Example |
 |---|---|---|
@@ -649,6 +649,6 @@ sudo bpf-ninja -i eth0 'eth/ipv4/udp/wg where wg.msg_type == 1'
 ## Related documents
 
 - [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md): the loader's processing order, how consts are classified, how p4lite and P4-16 differ, and `make p4c-check`
-- [Read the Kunai compiler pipeline (§6)](./dsl-internals.md#6-walk-variable-length-layers): how the codegen handles the eight mechanisms for variable-length structures
+- [Read the Kunai compiler pipeline (§6)](./dsl-walk.md#6-walk-variable-length-layers): how the codegen handles the eight mechanisms for variable-length structures
 - [DSL grammar](./dsl-grammar.md): the formal EBNF of filter expressions and p4lite
 - [Writing filter expressions with examples](./dsl-usage.md): the user-facing CLI guide, including the supported protocols

@@ -162,7 +162,7 @@ func withPos(err error, pos ast.Position) error {
 //
 // A few sites guard internal invariants ("resolver bug", "unknown ...
 // kind") and should be unreachable. The user-facing lists are
-// docs/ja/dsl-internals.md §7.1 (the limits table) and §3.7, and
+// docs/ja/dsl-limits.md §7.1, docs/ja/dsl-resolver.md §3.7, and
 // docs/ja/dsl-types.md §8.8 and §9.
 var ErrNotImplemented = errors.New("dsl codegen is not yet fully implemented")
 

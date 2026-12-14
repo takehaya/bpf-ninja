@@ -6,7 +6,7 @@ This page describes a codegen implementation. For how the verifier problem was r
 This page covers how filters that query several options from the same TLV list (the TCP options) are lowered to eBPF, such as
 `eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7`
 and `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]`.
-This lowering is a codegen technique built on Mechanism 7, the TLV option walk described in [Read the Kunai compiler pipeline §6.5](dsl-internals.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side).
+This lowering is a codegen technique built on Mechanism 7, the TLV option walk described in [Read the Kunai compiler pipeline §6.5](dsl-walk.md#65-the-eight-vocabulary-mechanisms-from-the-generators-side).
 
 In short, several options are folded into one bit accumulator and evaluated in a single
 bpf_loop. The verifier rejects the straightforward version, so the loop forces the verifier to
