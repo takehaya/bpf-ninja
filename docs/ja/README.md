@@ -1,7 +1,11 @@
 <div class="docs-home">
 <div class="docs-hero">
 
-<img src="../../docs/icons/mascot/bpf-ninja-mascot-transparent-512.png" width="240" alt="">
+<div class="mascot-story">
+
+[<img src="../../docs/icons/mascot/bpf-ninja-mascot-transparent-512.png" width="240" alt="">アイコンの裏話](icon-trivia.md)
+
+</div>
 
 # bpf-ninja <span>ドキュメント</span>
 

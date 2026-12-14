@@ -103,3 +103,7 @@
 ### 3. 研究資料と発表
 
 - [eBPF Workshop 2026 公開資料](docs/publications/ebpf_workshop_2026/README.md) | 固定版の公開論文・再現アーティファクト
+
+### 4. トリビア
+
+- [アイコンとマスコットの秘密](docs/ja/icon-trivia.md) | オーベルジーヌの釣り針、bpf-ninja のロゴ、Kunai と菱餅の関係
