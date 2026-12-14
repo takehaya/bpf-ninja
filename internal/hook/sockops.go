@@ -28,11 +28,18 @@ var sockOpsHook = &Hook{
 	// Mirrors sohost.Actions; consistency is asserted by
 	// TestHookActionsMatchHostVocab.
 	Actions: []ActionName{
-		{Value: 0, Name: "sock-ops:SOCK_OPS_DROP"},
-		{Value: 1, Name: "sock-ops:SOCK_OPS_PASS"},
+		{Value: 0, Name: "sock-ops:SOCK_OPS_ZERO"},
+		{Value: 1, Name: "sock-ops:SOCK_OPS_NONZERO"},
 	},
 	LinkType: layers.LinkTypeRaw,
 }
+
+const (
+	// SockOpsHdrOptLenCB and SockOpsWriteHdrOptCB are pre-IP TX callbacks
+	// invoked from tcp_transmit_skb before the IP layer sets skb->network_header.
+	SockOpsHdrOptLenCB   = 14 // BPF_SOCK_OPS_HDR_OPT_LEN_CB
+	SockOpsWriteHdrOptCB = 15 // BPF_SOCK_OPS_WRITE_HDR_OPT_CB
+)
 
 // sockOpsIdentity uses the bpf_sock_ops_kern pointer itself (R6 = ctx),
 // which is invariant across entry and exit of a single callback invocation.
@@ -40,11 +47,12 @@ func sockOpsIdentity(dst asm.Register) (asm.Instructions, error) {
 	return asm.Instructions{asm.Mov.Reg(dst, asm.R6)}, nil
 }
 
-// sockOpsPacketPrologue reads ctx->skb (falling back to ctx->syn_skb) from
+// sockOpsPacketPrologue skips pre-IP TX callbacks (HDR_OPT_LEN_CB and
+// WRITE_HDR_OPT_CB), reads ctx->skb (falling back to ctx->syn_skb) from
 // struct bpf_sock_ops_kern (R6), skips NULL or zero-length skbs, loads the
 // linear sk_buff window, and shifts R7/R8/R9 back to the L3 network header.
 func sockOpsPacketPrologue() (asm.Instructions, error) {
-	skbOff, synSkbOff, err := SockOpsSkbOffsets()
+	opOff, skbOff, synSkbOff, err := SockOpsOffsets()
 	if err != nil {
 		return nil, fmt.Errorf("resolving struct bpf_sock_ops_kern offsets via BTF: %w", err)
 	}
@@ -59,6 +67,9 @@ func sockOpsPacketPrologue() (asm.Instructions, error) {
 	haveSkb := asm.JNE.Imm(asm.R1, 0, "")
 	haveSkb.Offset = 2 // skip syn_skb fallback load + NULL check
 	insns := append(tracingPrelude(),
+		asm.LoadMem(asm.R2, asm.R6, int16(opOff), asm.Byte), // R2 = ctx->op (u8)
+		asm.JEq.Imm(asm.R2, SockOpsHdrOptLenCB, "exit"),
+		asm.JEq.Imm(asm.R2, SockOpsWriteHdrOptCB, "exit"),
 		asm.LoadMem(asm.R1, asm.R6, int16(skbOff), asm.DWord), // R1 = ctx->skb
 		haveSkb,
 		asm.LoadMem(asm.R1, asm.R6, int16(synSkbOff), asm.DWord), // R1 = ctx->syn_skb
@@ -73,10 +84,10 @@ func sockOpsPacketPrologue() (asm.Instructions, error) {
 	return append(insns, l3Insns...), nil
 }
 
-// SockOpsSkbOffsets returns the kernel BTF byte offsets of
-// `struct bpf_sock_ops_kern`'s `skb` and `syn_skb` members. Cached at first
-// call, same rationale as SkBuffPacketOffsets.
-func SockOpsSkbOffsets() (skb uint32, synSkb uint32, err error) {
+// SockOpsOffsets returns the kernel BTF byte offsets of
+// `struct bpf_sock_ops_kern`'s `op`, `skb`, and `syn_skb` members. Cached at
+// first call, same rationale as SkBuffPacketOffsets.
+func SockOpsOffsets() (op uint32, skb uint32, synSkb uint32, err error) {
 	sockOpsOnce.Do(func() {
 		spec, loadErr := btf.LoadKernelSpec()
 		if loadErr != nil {
@@ -88,20 +99,23 @@ func SockOpsSkbOffsets() (skb uint32, synSkb uint32, err error) {
 			sockOpsErr = fmt.Errorf("BTF type bpf_sock_ops_kern not found: %w", typeErr)
 			return
 		}
+		opM, okOp := findMember(ctx, "op", 0)
 		skbM, okSkb := findMember(ctx, "skb", 0)
 		synM, okSyn := findMember(ctx, "syn_skb", 0)
-		if !okSkb || !okSyn {
-			sockOpsErr = fmt.Errorf("BTF struct bpf_sock_ops_kern missing skb or syn_skb member (skb=%v syn_skb=%v)", okSkb, okSyn)
+		if !okOp || !okSkb || !okSyn {
+			sockOpsErr = fmt.Errorf("BTF struct bpf_sock_ops_kern missing op, skb, or syn_skb member (op=%v skb=%v syn_skb=%v)", okOp, okSkb, okSyn)
 			return
 		}
+		sockOpsOpOff = opM.Offset.Bytes()
 		sockOpsSkbOff = skbM.Offset.Bytes()
 		sockOpsSynSkbOff = synM.Offset.Bytes()
 	})
-	return sockOpsSkbOff, sockOpsSynSkbOff, sockOpsErr
+	return sockOpsOpOff, sockOpsSkbOff, sockOpsSynSkbOff, sockOpsErr
 }
 
 var (
 	sockOpsOnce      sync.Once
+	sockOpsOpOff     uint32
 	sockOpsSkbOff    uint32
 	sockOpsSynSkbOff uint32
 	sockOpsErr       error

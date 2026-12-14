@@ -9,8 +9,8 @@ import (
 
 func TestActions(t *testing.T) {
 	want := map[string]int32{
-		"SOCK_OPS_DROP": 0,
-		"SOCK_OPS_PASS": 1,
+		"SOCK_OPS_ZERO":    0,
+		"SOCK_OPS_NONZERO": 1,
 	}
 	if len(Actions) != len(want) {
 		t.Fatalf("len(Actions) = %d, want %d", len(Actions), len(want))

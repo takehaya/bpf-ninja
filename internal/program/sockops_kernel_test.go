@@ -56,13 +56,17 @@ int sockops_test(struct bpf_sock_ops *skops) {
 	case BPF_SOCK_OPS_TCP_LISTEN_CB:
 		bpf_sock_ops_cb_flags_set(skops,
 			BPF_SOCK_OPS_STATE_CB_FLAG |
-			BPF_SOCK_OPS_PARSE_ALL_HDR_OPT_CB_FLAG);
+			BPF_SOCK_OPS_PARSE_ALL_HDR_OPT_CB_FLAG |
+			BPF_SOCK_OPS_WRITE_HDR_OPT_CB_FLAG);
 		break;
 	case BPF_SOCK_OPS_STATE_CB:
 		bump(1);
 		break;
 	case BPF_SOCK_OPS_PARSE_HDR_OPT_CB:
 		bump(2);
+		break;
+	case BPF_SOCK_OPS_HDR_OPT_LEN_CB:
+		bump(3);
 		break;
 	}
 	return 1;
@@ -88,7 +92,8 @@ int sockops_static_entry(struct bpf_sock_ops *skops) {
 	    skops->op == BPF_SOCK_OPS_TCP_LISTEN_CB) {
 		bpf_sock_ops_cb_flags_set(skops,
 			BPF_SOCK_OPS_STATE_CB_FLAG |
-			BPF_SOCK_OPS_PARSE_ALL_HDR_OPT_CB_FLAG);
+			BPF_SOCK_OPS_PARSE_ALL_HDR_OPT_CB_FLAG |
+			BPF_SOCK_OPS_WRITE_HDR_OPT_CB_FLAG);
 	}
 	int v = 1;
 	return static_sockops_hook(skops, &v);
@@ -208,13 +213,13 @@ func TestBpfSockOpsCapture(t *testing.T) {
 			case "entry":
 				stages = []Stage{{Expr: "ipv4/tcp"}}
 			case "exit":
-				stages = []Stage{{Expr: "ipv4/tcp where action == SOCK_OPS_PASS", IsFexit: true}}
+				stages = []Stage{{Expr: "ipv4/tcp where action == SOCK_OPS_NONZERO", IsFexit: true}}
 			case "exit-miss":
-				stages = []Stage{{Expr: "ipv4/tcp where action == SOCK_OPS_DROP", IsFexit: true}}
+				stages = []Stage{{Expr: "ipv4/tcp where action == SOCK_OPS_ZERO", IsFexit: true}}
 			case "gated":
 				stages = []Stage{
 					{Expr: "ipv4/tcp"},
-					{Expr: "ipv4/tcp where action == SOCK_OPS_PASS", IsFexit: true},
+					{Expr: "ipv4/tcp where action == SOCK_OPS_NONZERO", IsFexit: true},
 				}
 			}
 			probe, err := LoadMultiPoint(
@@ -282,16 +287,20 @@ func TestBpfSockOpsCapture(t *testing.T) {
 		})
 	}
 
-	// Confirm both packetless STATE_CB and packet-carrying PARSE_HDR_OPT_CB actually fired.
-	var stateCBs, parseCBs uint64
+	// Confirm packetless STATE_CB, packet-carrying PARSE_HDR_OPT_CB, and
+	// pre-IP TX HDR_OPT_LEN_CB all fired.
+	var stateCBs, parseCBs, hdrOptLenCBs uint64
 	if err := coll.Maps["stats"].Lookup(uint32(1), &stateCBs); err != nil {
 		t.Fatalf("lookup stats[1]: %v", err)
 	}
 	if err := coll.Maps["stats"].Lookup(uint32(2), &parseCBs); err != nil {
 		t.Fatalf("lookup stats[2]: %v", err)
 	}
-	if stateCBs == 0 || parseCBs == 0 {
-		t.Fatalf("expected both STATE_CB (%d) and PARSE_HDR_OPT_CB (%d) to fire", stateCBs, parseCBs)
+	if err := coll.Maps["stats"].Lookup(uint32(3), &hdrOptLenCBs); err != nil {
+		t.Fatalf("lookup stats[3]: %v", err)
+	}
+	if stateCBs == 0 || parseCBs == 0 || hdrOptLenCBs == 0 {
+		t.Fatalf("expected STATE_CB (%d), PARSE_HDR_OPT_CB (%d), and HDR_OPT_LEN_CB (%d) to fire", stateCBs, parseCBs, hdrOptLenCBs)
 	}
 }
 
@@ -337,11 +346,11 @@ func TestBpfStaticSockOpsCapture(t *testing.T) {
 			case "entry":
 				stages = []Stage{{Expr: "ipv4/tcp"}}
 			case "exit":
-				stages = []Stage{{Expr: "ipv4/tcp where action == SOCK_OPS_PASS", IsFexit: true}}
+				stages = []Stage{{Expr: "ipv4/tcp where action == SOCK_OPS_NONZERO", IsFexit: true}}
 			case "gated":
 				stages = []Stage{
 					{Expr: "ipv4/tcp"},
-					{Expr: "ipv4/tcp where action == SOCK_OPS_PASS", IsFexit: true},
+					{Expr: "ipv4/tcp where action == SOCK_OPS_NONZERO", IsFexit: true},
 				}
 			}
 			probe, err := LoadMultiPoint(

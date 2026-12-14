@@ -520,11 +520,11 @@ PY
         --count "$(capture_count "$err_entry")" --min-count 2 --linktype 101
     assert_l3_ipv4_tcp "$pcap_entry"
 
-    # Exit capture on sock_ops_pass with normalized verdict filter (sock-ops:SOCK_OPS_PASS).
+    # Exit capture on sock_ops_pass with normalized return filter (sock-ops:SOCK_OPS_NONZERO).
     capture_run "$err_exit" count run_so_tcp 3 --mode exit -p "$so_id" -c 2 -w "$pcap_exit" \
-        "ipv4/tcp where action == SOCK_OPS_PASS"
+        "ipv4/tcp where action == SOCK_OPS_NONZERO"
     python3 "$ASSERT_PCAP" "$pcap_exit" \
-        --count "$(capture_count "$err_exit")" --min-count 2 --linktype 101 --interface sock-ops:SOCK_OPS_PASS
+        --count "$(capture_count "$err_exit")" --min-count 2 --linktype 101 --interface sock-ops:SOCK_OPS_NONZERO
     assert_l3_ipv4_tcp "$pcap_exit"
 
     echo "sock-ops: PASS (id=$so_id)"

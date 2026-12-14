@@ -248,14 +248,15 @@ func staticSkReuseportHook(h *hook.Hook, isFexit bool) *hook.Hook {
 	return &clone
 }
 
-// staticSockOpsHook reads struct bpf_sock_ops_kern.skb (falling back to
+// staticSockOpsHook skips pre-IP TX callbacks (HDR_OPT_LEN_CB and
+// WRITE_HDR_OPT_CB), reads struct bpf_sock_ops_kern.skb (falling back to
 // syn_skb), guards NULL and zero-length skbs, reads sk_buff fields, and applies
 // the backward L3 window shift via bpf_probe_read_kernel for static subprograms
 // whose R6 is a scalar. Identity stays the R6 ctx pointer (Mov.Reg(dst, R6)).
 func staticSockOpsHook(h *hook.Hook) *hook.Hook {
 	clone := *h
 	clone.PacketPrologue = func() (asm.Instructions, error) {
-		skbOff, synSkbOff, err := hook.SockOpsSkbOffsets()
+		opOff, skbOff, synSkbOff, err := hook.SockOpsOffsets()
 		if err != nil {
 			return nil, fmt.Errorf("resolving struct bpf_sock_ops_kern offsets via BTF: %w", err)
 		}
@@ -272,6 +273,13 @@ func staticSockOpsHook(h *hook.Hook) *hook.Hook {
 		insns := asm.Instructions{
 			asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord),
 			asm.LoadMem(asm.R6, asm.R1, 0, asm.DWord),
+			asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(opOff)),
+			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -168),
+			asm.Mov.Imm(asm.R2, 1), asm.FnProbeReadKernel.Call(),
+			asm.JNE.Imm(asm.R0, 0, "exit"),
+			asm.LoadMem(asm.R2, asm.R10, -168, asm.Byte), // R2 = ctx->op (u8)
+			asm.JEq.Imm(asm.R2, hook.SockOpsHdrOptLenCB, "exit"),
+			asm.JEq.Imm(asm.R2, hook.SockOpsWriteHdrOptCB, "exit"),
 			asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(skbOff)),
 			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -168),
 			asm.Mov.Imm(asm.R2, 8), asm.FnProbeReadKernel.Call(),

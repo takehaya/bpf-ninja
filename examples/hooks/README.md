@@ -73,12 +73,17 @@ directory.
 
 - `SOCK_OPS` programs receive `struct bpf_sock_ops_kern *` at `fentry`/`fexit`.
   Packetless callbacks (`STATE_CB`, `RTT_CB`, etc.) have `ctx->skb == NULL` and
-  `ctx->syn_skb == NULL` and are skipped cleanly without leaking gated hold
-  depth.
+  `ctx->syn_skb == NULL`, and pre-IP TX callbacks (`HDR_OPT_LEN_CB`,
+  `WRITE_HDR_OPT_CB`) run before `skb->network_header` is set; both are skipped
+  cleanly without leaking gated hold depth.
 - Packet-carrying callbacks (`PARSE_HDR_OPT_CB`, etc.) expose `skb->data` at
   the TCP (L4) header; `bpf-ninja` shifts the packet window back to
   `skb->head + skb->network_header` so Kunai filters root at `ipv4/...` or
   `ipv6/...` and pcap-ng uses `LINKTYPE_RAW` (101).
+- `SOCK_OPS` return values are callback-specific rather than packet pass/drop
+  verdicts. `bpf-ninja` normalizes returns to `SOCK_OPS_ZERO` (`0`) and
+  `SOCK_OPS_NONZERO` (`1`) in Kunai filters (`where action == SOCK_OPS_NONZERO`)
+  and pcap-ng interfaces (`sock-ops:SOCK_OPS_ZERO`, `sock-ops:SOCK_OPS_NONZERO`).
 - `--cgroup <path>` discovers `sock-ops` programs alongside `cgroup-skb`
   programs (returning an error suggesting `-p <id>` if both are attached to the
   same cgroup).

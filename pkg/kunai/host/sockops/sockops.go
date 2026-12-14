@@ -1,7 +1,7 @@
 // Package sockops provides kunai host adapters for hosts attached as
 // fentry / fexit on a SOCK_OPS BPF program (BPF_PROG_TYPE_SOCK_OPS).
 // Importing this package is the canonical way to enable sock-ops-specific
-// DSL atoms (`where action == SOCK_OPS_PASS/SOCK_OPS_DROP`) in a kunai filter;
+// DSL atoms (`where action == SOCK_OPS_NONZERO/SOCK_OPS_ZERO`) in a kunai filter;
 // the kunai core itself holds no sock-ops knowledge — see
 // pkg/kunai/codegen/caps.go for the Capabilities contract this package conforms to.
 //
@@ -17,17 +17,18 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 )
 
-// Actions defines the normalized verdicts for BPF_PROG_TYPE_SOCK_OPS:
-// 0 maps to SOCK_OPS_DROP and any non-zero return (1, option length, or
-// negative error code) collapses to 1 (SOCK_OPS_PASS).
+// Actions defines the normalized return-value labels for BPF_PROG_TYPE_SOCK_OPS:
+// 0 maps to SOCK_OPS_ZERO and any non-zero return (1, option length, or
+// negative error code) collapses to 1 (SOCK_OPS_NONZERO). SOCK_OPS return
+// values are callback-specific rather than packet pass/drop verdicts.
 var Actions = map[string]int32{
-	"SOCK_OPS_DROP": 0,
-	"SOCK_OPS_PASS": 1,
+	"SOCK_OPS_ZERO":    0,
+	"SOCK_OPS_NONZERO": 1,
 }
 
 // FexitFetcher is the default adapter for a single-context-parameter entry
 // function: the wrapper saves args at fp-48 and the return sits at args+8,
-// collapsing any non-zero return to 1 (SOCK_OPS_PASS).
+// collapsing any non-zero return to 1 (SOCK_OPS_NONZERO).
 // bpf-ninja overrides this with its canonical saved-return slot fetcher.
 func FexitFetcher() codegen.ActionFetcher { return fexitFetcher{} }
 
