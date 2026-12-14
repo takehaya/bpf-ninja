@@ -30,7 +30,7 @@ The bpf-ninja tracing wrapper copies the start of the packet to a scratch buffer
 | Contract | Content | Section |
 |---|---|---|
 | `codegen.Capabilities` | Tells the compiler which atoms the host supports and the shape of the packet. | §2 |
-| Adapters in `pkg/kunai/host` | Return `Capabilities` for four kinds of hook. | §3 |
+| Adapters in `pkg/kunai/host` | Return `Capabilities` for 11 hook kinds. | §3 |
 | `codegen.ErrVlanInMetadata` | A type error on a host that keeps the VLAN tag in metadata. | §4 |
 | `codegen.Output` | Returns the instructions and the values the host uses at run time. | §5 |
 | Registers | What the registers mean at the entry and exit of the filter. | §6 |
@@ -99,32 +99,44 @@ The size it returns must match the width of the packet field.
 |---|---|
 | `VlanInMetadata` | The kernel moved the outer VLAN tag into skb metadata, so the bytes the filter reads contain no tag. When true, an expression that requires an outer vlan or qinq layer gives `ErrVlanInMetadata`. |
 | `PacketStartsAtL3` | The packet bytes start at the L3 header. The generated offsets do not change; only the direction of the resolver's warning does. |
+| `PacketStartsAtPayload` | The captured bytes are L7 stream payload with no L2/L3 header (`DLT_USER0`). Packet-layer chains are rejected; only layer-less `where` / `capture` clauses are accepted. |
 
 When `PacketStartsAtL3` is false, a chain that does not start with `eth` triggers a warning.
 When it is true, a chain that starts with `eth` triggers a warning.
 Warnings go to `Output.Warnings`, and compilation does not fail.
 
-## 3. Compare the four adapters
+## 3. Compare the 11 host adapters
 
-This section compares the four adapters under `pkg/kunai/host`.
+This section compares all 11 adapters under `pkg/kunai/host` (covering 15 `ebpf.ProgramType`s).
 Each adapter provides `Actions`, `FexitFetcher`, and functions that return `Capabilities`.
 
-| Package | Hook | `Actions` | Function | `Lang` | `HostLayout` |
+| Package | Hook (Context struct / Link type) | `Actions` | Function | `Lang` | `HostLayout` |
 |---|---|---|---|---|---|
-| `host/xdp` | XDP fentry and fexit | `XDP_ABORTED` 0, `XDP_DROP` 1, `XDP_PASS` 2, `XDP_TX` 3, `XDP_REDIRECT` 4 | `FexitCapabilities` | `Actions` and `FexitFetcher` | zero value |
-| `host/tc` | tc clsact fentry and fexit | `TC_ACT_UNSPEC` -1, `TC_ACT_OK` 0 to `TC_ACT_TRAP` 8 | `FexitCapabilities` | `Actions` and `FexitFetcher` | `VlanInMetadata` |
-| | | | `EntryCapabilities` | empty | `VlanInMetadata` |
-| | | | `WireFexitCapabilities` | `Actions` and `FexitFetcher` | zero value |
-| | | | `WireEntryCapabilities` | empty | zero value |
-| `host/cgroupskb` | cgroup-skb fentry and fexit | `SK_DROP` 0, `SK_PASS` 1 | `FexitCapabilities` | `Actions` and `FexitFetcher` | `VlanInMetadata`, `PacketStartsAtL3` |
-| | | | `EntryCapabilities` | empty | `VlanInMetadata`, `PacketStartsAtL3` |
-| `host/netfilter` | netfilter fentry and fexit | `NF_DROP` 0, `NF_ACCEPT` 1 | `FexitCapabilities` | `Actions` and `FexitFetcher` | `VlanInMetadata`, `PacketStartsAtL3` |
-| | | | `EntryCapabilities` | empty | `VlanInMetadata`, `PacketStartsAtL3` |
+| `host/xdp` | `xdp` (`struct xdp_buff *` / `LINKTYPE_ETHERNET` 1) | `XDP_ABORTED` 0, `XDP_DROP` 1, `XDP_PASS` 2, `XDP_TX` 3, `XDP_REDIRECT` 4 | `FexitCapabilities` | `Actions` and `FexitFetcher` | zero value |
+| `host/tc` | `tc` (`struct sk_buff *` / `LINKTYPE_ETHERNET` 1) | `TC_ACT_UNSPEC` -1, `TC_ACT_OK` 0 to `TC_ACT_TRAP` 8 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / empty | `VlanInMetadata` |
+| | | | `WireFexitCapabilities` / `WireEntryCapabilities` | `Actions`+`FexitFetcher` / empty | zero value |
+| `host/cgroupskb` | `cgroup-skb` (`struct sk_buff *` / `LINKTYPE_RAW` 101) | `SK_DROP` 0, `SK_PASS` 1 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / empty | `VlanInMetadata`, `PacketStartsAtL3` |
+| `host/netfilter` | `netfilter` (`struct bpf_nf_ctx *` / `LINKTYPE_RAW` 101) | `NF_DROP` 0, `NF_ACCEPT` 1 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / empty | `VlanInMetadata`, `PacketStartsAtL3` |
+| `host/lwt` | `lwt` (`struct sk_buff *` / `LINKTYPE_RAW` 101; `LWTIn`, `LWTOut`, `LWTXmit`, `LWTSeg6Local`) | `BPF_OK` 0, `BPF_DROP` 2, `BPF_REDIRECT` 7, `BPF_LWT_REROUTE` 128 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / empty | `VlanInMetadata`, `PacketStartsAtL3` |
+| `host/flowdissector` | `flow-dissector` (`struct bpf_flow_dissector *` / `LINKTYPE_RAW` 101) | `BPF_OK` 0, `BPF_DROP` 2, `BPF_FLOW_DISSECTOR_CONTINUE` 129 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / empty | `VlanInMetadata`, `PacketStartsAtL3` |
+| `host/skreuseport` | `sk-reuseport` (`struct sk_reuseport_kern *` / `LINKTYPE_RAW` 101) | `SK_DROP` 0, `SK_PASS` 1 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / empty | `VlanInMetadata`, `PacketStartsAtL3` |
+| `host/socketfilter` | `socket-filter` (`struct sk_buff *` / `LINKTYPE_ETHERNET` 1) | `SKF_DROP` 0, `SKF_PASS` 1 (non-zero collapsed) | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / empty | `VlanInMetadata` |
+| `host/sockops` | `sock-ops` (`struct bpf_sock_ops_kern *` / `LINKTYPE_RAW` 101) | `SOCK_OPS_ZERO` 0, `SOCK_OPS_NONZERO` 1 (non-zero collapsed) | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / empty | `VlanInMetadata`, `PacketStartsAtL3` |
+| `host/skskb` | `sk-skb` (`struct sk_buff *` / `DLT_USER0` 147) | `SK_DROP` 0, `SK_PASS` 1 (non-zero collapsed) | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / empty | `PacketStartsAtPayload` |
+| `host/skmsg` | `sk-msg` (`struct sk_msg *` / `DLT_USER0` 147) | `SK_DROP` 0, `SK_PASS` 1 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / empty | `PacketStartsAtPayload` |
+
+### 3.1 Hook scope and caveats
+
+- **Excluded packetless program types**: `SK_LOOKUP`, `CGROUP_SOCK`, `CGROUP_SOCK_ADDR`, and `CGROUP_SOCKOPT` carry socket or tuple metadata without a packet buffer and are intentionally not registered as packet-capture hooks.
+- **`socket-filter` framing**: Defaults to `LINKTYPE_ETHERNET` (1) matching `AF_PACKET`/`SOCK_RAW` sockets where `skb->data` starts at L2. On `AF_PACKET`/`SOCK_DGRAM` or `AF_INET` sockets where `skb->data` starts at L3/L4, the captured bytes do not carry an Ethernet header.
+- **`sock-ops` packet availability**: Packet-carrying RX/established callbacks (such as `PARSE_HDR_OPT_CB`) have a valid `skb` with `network_header` set and are captured starting at L3 (`skb->head + skb->network_header`). Packetless callbacks (`STATE_CB`, `RTT_CB`, etc.) and pre-IP TX callbacks (`HDR_OPT_LEN_CB`, `WRITE_HDR_OPT_CB`, where `network_header` is not yet populated) are skipped cleanly by the prologue (`PrologueCanExit`).
+- **`sk-msg` payload pulling**: Before the target program calls `bpf_msg_pull_data`, `msg->data == msg->data_end` (`caplen == 0` while `orig_len == msg->sg.size`); `fentry` still emits the zero-payload record, and `fexit` after `bpf_msg_pull_data` captures the full pulled payload bytes.
+- **Verdict normalization (`CollapseNonZeroAction`)**: `socket-filter`, `sock-ops`, and `sk-skb` collapse non-zero entry returns to `1` (`SKF_PASS`, `SOCK_OPS_NONZERO`, `SK_PASS`) so exit captures emit at most two pcap-ng verdict interfaces. When `--func` targets a subfunction, collapsing is disabled and raw return values are preserved.
 
 At fentry no action has been observed yet, so `EntryCapabilities` leaves `Lang` empty.
 `host/xdp` has no `EntryCapabilities`; bpf-ninja's `internal/hook` uses the zero value of `Capabilities` for XDP fentry.
 
-All four `FexitFetcher`s return the same instructions.
+All 11 `FexitFetcher`s return the same instructions.
 They read the pointer to the tracing argument array from stack offset -48, then a u32 at offset 8 of that array.
 This assumes the fexit of a function with one argument, whose return value is the second entry of the argument array.
 A host that attaches to functions with a different number of arguments must pass its own `ActionFetcher`.

@@ -1,6 +1,7 @@
 # inject-run でロード時に hook を追加する
 
-`bpf-ninja inject-run` は BPF ローダーを ptrace の下で起動し、ローダーがロードする XDP、tc、cgroup_skb、netfilter のプログラムのうちルールで選んだものを、ロードの時点で書き換えます。
+`bpf-ninja inject-run` は BPF ローダーを ptrace の下で起動し、ローダーがロードするネットワーク BPF プログラムのうちルールで選んだものを、ロードの時点で書き換えます。
+対応するプログラム型は全 11 種類の hook (15 の `ebpf.ProgramType`: `XDP`、`SCHED_CLS`/`SCHED_ACT` (tc)、`CGROUP_SKB`、`NETFILTER`、`LWT_IN`/`LWT_OUT`/`LWT_XMIT`/`LWT_SEG6LOCAL`、`FLOW_DISSECTOR`、`SK_REUSEPORT`、`SOCKET_FILTER`、`SOCK_OPS`、`SK_SKB`、`SK_MSG`) です。
 書き換えたプログラムは、ルールが選んだ場所で hook 関数を呼び出します。
 
 | hook を置く場所 | rule の key |

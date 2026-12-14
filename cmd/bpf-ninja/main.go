@@ -58,7 +58,15 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:  "cgroup",
-			Usage: "capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p",
+			Usage: "capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap",
+		},
+		&cli.StringFlag{
+			Name:  "netns",
+			Usage: "capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap",
+		},
+		&cli.StringFlag{
+			Name:  "sockmap",
+			Usage: "capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns",
 		},
 		&cli.StringFlag{
 			Name: "write", Aliases: []string{"w"},
@@ -150,7 +158,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:  "dump-hook",
-			Usage: "hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)",
+			Usage: "hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)",
 		},
 		&cli.BoolFlag{
 			Name: "verbose", Aliases: []string{"v"},
@@ -1357,6 +1365,12 @@ func validateXDPNativeFlags(cmd *cli.Command) error {
 	if cmd.String("cgroup") != "" {
 		return fmt.Errorf("--mode xdp does not accept --cgroup (it attaches to a netdev, not a cgroup)")
 	}
+	if cmd.String("netns") != "" {
+		return fmt.Errorf("--mode xdp does not accept --netns (it attaches to a netdev, not a netns)")
+	}
+	if cmd.String("sockmap") != "" {
+		return fmt.Errorf("--mode xdp does not accept --sockmap (it attaches to a netdev, not a sockmap)")
+	}
 	if len(cmd.StringSlice("func")) > 0 {
 		return fmt.Errorf("--func is only valid with --mode entry/exit (no BTF subfunction concept in xdp-native)")
 	}
@@ -1389,18 +1403,20 @@ func findTargets(cmd *cli.Command) ([]*attach.ProgInfo, error) {
 	progIDs := cmd.IntSlice("prog-id")
 	progNames := cmd.StringSlice("prog-name")
 	cgroupPath := cmd.String("cgroup")
+	netnsPath := cmd.String("netns")
+	sockmapRef := cmd.String("sockmap")
 
 	selectors := 0
-	for _, set := range []bool{ifaceName != "", len(progIDs) > 0, cgroupPath != ""} {
+	for _, set := range []bool{ifaceName != "", len(progIDs) > 0, cgroupPath != "", netnsPath != "", sockmapRef != ""} {
 		if set {
 			selectors++
 		}
 	}
 	if selectors > 1 {
-		return nil, fmt.Errorf("specify only one of -i, -p, or --cgroup")
+		return nil, fmt.Errorf("specify only one of -i, -p, --cgroup, --netns, or --sockmap")
 	}
 	if selectors == 0 {
-		return nil, fmt.Errorf("specify -i <interface>, -p <prog-id>, or --cgroup <path>")
+		return nil, fmt.Errorf("specify -i <interface>, -p <prog-id>, --cgroup <path>, --netns <path>, or --sockmap <id|path>")
 	}
 	if len(progNames) > 0 && ifaceName == "" {
 		return nil, fmt.Errorf("--prog-name requires -i <interface> (names resolve against the interface's reachable program tree)")
@@ -1408,6 +1424,12 @@ func findTargets(cmd *cli.Command) ([]*attach.ProgInfo, error) {
 
 	if cgroupPath != "" {
 		return attach.FindCgroupSKBPrograms(cgroupPath)
+	}
+	if netnsPath != "" {
+		return attach.FindNetnsPrograms(netnsPath)
+	}
+	if sockmapRef != "" {
+		return attach.FindSockmapPrograms(sockmapRef)
 	}
 
 	if ifaceName != "" {

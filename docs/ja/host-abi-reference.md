@@ -30,7 +30,7 @@ bpf-ninja の tracing 用ラッパーは、パケットの先頭を scratch に�
 | 規約 | 内容 | 節 |
 |---|---|---|
 | `codegen.Capabilities` | ホストが使える atom と、パケットの形を伝えます。 | §2 |
-| `pkg/kunai/host` のアダプタ | 4 種類の hook 向けの `Capabilities` を返します。 | §3 |
+| `pkg/kunai/host` のアダプタ | 11 種類の hook 向けの `Capabilities` を返します。 | §3 |
 | `codegen.ErrVlanInMetadata` | VLAN タグをメタデータに持つホストでの型エラーです。 | §4 |
 | `codegen.Output` | 命令列と、ホストが実行時に使う値を返します。 | §5 |
 | レジスタ | フィルタの入口と出口でのレジスタの意味です。 | §6 |
@@ -99,32 +99,44 @@ codegen は `EmitFetch(asm.R3)` を呼び、続けて `JNE.Imm32` で `Action[NA
 |---|---|
 | `VlanInMetadata` | カーネルが外側の VLAN タグを skb のメタデータに移し、フィルタが読むバイト列にタグが無いことを示します。真なら、外側の vlan か qinq の層を必須にした式が `ErrVlanInMetadata` になります。 |
 | `PacketStartsAtL3` | パケットのバイト列が L3 のヘッダから始まることを示します。生成するオフセットは変わらず、resolver の警告の向きだけが変わります。 |
+| `PacketStartsAtPayload` | キャプチャ対象が L2/L3 ヘッダを持たない L7 ストリームペイロード (`DLT_USER0`) であることを示します。パケット層のチェインは拒否され、層を持たない `where` / `capture` 句のみ受理されます。 |
 
 `PacketStartsAtL3` が偽なら、`eth` 以外で始まる chain に警告が付きます。
 真なら、`eth` で始まる chain に警告が付きます。
 警告は `Output.Warnings` に入り、コンパイルは失敗しません。
 
-## 3. 4 つの adapter を比べる
+## 3. 11 個の adapter を比べる
 
-この節では `pkg/kunai/host` の下にある 4 つのアダプタを比べます。
+この節では `pkg/kunai/host` の下にある 11 個のアダプタ (15 の `ebpf.ProgramType` に対応) を比べます。
 どのアダプタも `Actions`、`FexitFetcher`、`Capabilities` を返す関数を持ちます。
 
-| package | hook | `Actions` | 関数 | `Lang` | `HostLayout` |
+| package | hook (コンテキスト構造体 / Link type) | `Actions` | 関数 | `Lang` | `HostLayout` |
 |---|---|---|---|---|---|
-| `host/xdp` | XDP の fentry と fexit | `XDP_ABORTED` 0、`XDP_DROP` 1、`XDP_PASS` 2、`XDP_TX` 3、`XDP_REDIRECT` 4 | `FexitCapabilities` | `Actions` と `FexitFetcher` | ゼロ値 |
-| `host/tc` | tc clsact の fentry と fexit | `TC_ACT_UNSPEC` -1、`TC_ACT_OK` 0 から `TC_ACT_TRAP` 8 | `FexitCapabilities` | `Actions` と `FexitFetcher` | `VlanInMetadata` |
-| | | | `EntryCapabilities` | 空 | `VlanInMetadata` |
-| | | | `WireFexitCapabilities` | `Actions` と `FexitFetcher` | ゼロ値 |
-| | | | `WireEntryCapabilities` | 空 | ゼロ値 |
-| `host/cgroupskb` | cgroup-skb の fentry と fexit | `SK_DROP` 0、`SK_PASS` 1 | `FexitCapabilities` | `Actions` と `FexitFetcher` | `VlanInMetadata`、`PacketStartsAtL3` |
-| | | | `EntryCapabilities` | 空 | `VlanInMetadata`、`PacketStartsAtL3` |
-| `host/netfilter` | netfilter の fentry と fexit | `NF_DROP` 0、`NF_ACCEPT` 1 | `FexitCapabilities` | `Actions` と `FexitFetcher` | `VlanInMetadata`、`PacketStartsAtL3` |
-| | | | `EntryCapabilities` | 空 | `VlanInMetadata`、`PacketStartsAtL3` |
+| `host/xdp` | `xdp` (`struct xdp_buff *` / `LINKTYPE_ETHERNET` 1) | `XDP_ABORTED` 0、`XDP_DROP` 1、`XDP_PASS` 2、`XDP_TX` 3、`XDP_REDIRECT` 4 | `FexitCapabilities` | `Actions` と `FexitFetcher` | ゼロ値 |
+| `host/tc` | `tc` (`struct sk_buff *` / `LINKTYPE_ETHERNET` 1) | `TC_ACT_UNSPEC` -1、`TC_ACT_OK` 0 から `TC_ACT_TRAP` 8 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / 空 | `VlanInMetadata` |
+| | | | `WireFexitCapabilities` / `WireEntryCapabilities` | `Actions`+`FexitFetcher` / 空 | ゼロ値 |
+| `host/cgroupskb` | `cgroup-skb` (`struct sk_buff *` / `LINKTYPE_RAW` 101) | `SK_DROP` 0、`SK_PASS` 1 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / 空 | `VlanInMetadata`、`PacketStartsAtL3` |
+| `host/netfilter` | `netfilter` (`struct bpf_nf_ctx *` / `LINKTYPE_RAW` 101) | `NF_DROP` 0、`NF_ACCEPT` 1 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / 空 | `VlanInMetadata`、`PacketStartsAtL3` |
+| `host/lwt` | `lwt` (`struct sk_buff *` / `LINKTYPE_RAW` 101; `LWTIn`、`LWTOut`、`LWTXmit`、`LWTSeg6Local`) | `BPF_OK` 0、`BPF_DROP` 2、`BPF_REDIRECT` 7、`BPF_LWT_REROUTE` 128 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / 空 | `VlanInMetadata`、`PacketStartsAtL3` |
+| `host/flowdissector` | `flow-dissector` (`struct bpf_flow_dissector *` / `LINKTYPE_RAW` 101) | `BPF_OK` 0、`BPF_DROP` 2、`BPF_FLOW_DISSECTOR_CONTINUE` 129 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / 空 | `VlanInMetadata`、`PacketStartsAtL3` |
+| `host/skreuseport` | `sk-reuseport` (`struct sk_reuseport_kern *` / `LINKTYPE_RAW` 101) | `SK_DROP` 0、`SK_PASS` 1 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / 空 | `VlanInMetadata`、`PacketStartsAtL3` |
+| `host/socketfilter` | `socket-filter` (`struct sk_buff *` / `LINKTYPE_ETHERNET` 1) | `SKF_DROP` 0、`SKF_PASS` 1 (非 0 を正規化) | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / 空 | `VlanInMetadata` |
+| `host/sockops` | `sock-ops` (`struct bpf_sock_ops_kern *` / `LINKTYPE_RAW` 101) | `SOCK_OPS_ZERO` 0、`SOCK_OPS_NONZERO` 1 (非 0 を正規化) | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / 空 | `VlanInMetadata`、`PacketStartsAtL3` |
+| `host/skskb` | `sk-skb` (`struct sk_buff *` / `DLT_USER0` 147) | `SK_DROP` 0、`SK_PASS` 1 (非 0 を正規化) | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / 空 | `PacketStartsAtPayload` |
+| `host/skmsg` | `sk-msg` (`struct sk_msg *` / `DLT_USER0` 147) | `SK_DROP` 0、`SK_PASS` 1 | `FexitCapabilities` / `EntryCapabilities` | `Actions`+`FexitFetcher` / 空 | `PacketStartsAtPayload` |
+
+### 3.1 hook の対象範囲と注意点
+
+- **対象外のパケットなしプログラム型**: `SK_LOOKUP`、`CGROUP_SOCK`、`CGROUP_SOCK_ADDR`、`CGROUP_SOCKOPT` はソケットやタプルのメタデータのみを扱いパケットバッファを持たないため、パケットキャプチャ hook には登録していません。
+- **`socket-filter` のフレーミング**: `skb->data` が L2 から始まる `AF_PACKET`/`SOCK_RAW` ソケットを前提に既定で `LINKTYPE_ETHERNET` (1) を使います。`AF_PACKET`/`SOCK_DGRAM` や `AF_INET` ソケットでは `skb->data` が L3/L4 から始まるため、Ethernet ヘッダは含まれません。
+- **`sock-ops` のパケット有無**: パケットを伴う受信/確立後のコールバック (`PARSE_HDR_OPT_CB` など) は有効な `skb` と `network_header` を持ち、L3 (`skb->head + skb->network_header`) からキャプチャされます。パケットを持たないコールバック (`STATE_CB`、`RTT_CB` など) および IP ヘッダ構築前の送信コールバック (`HDR_OPT_LEN_CB`、`WRITE_HDR_OPT_CB`) は prologue (`PrologueCanExit`) で安全にスキップされます。
+- **`sk-msg` の pull 前後**: 対象プログラムが `bpf_msg_pull_data` を呼ぶ前は `msg->data == msg->data_end` (`caplen == 0`、`orig_len == msg->sg.size`) になります。`fentry` は長さ 0 のレコードをそのまま出力し、`bpf_msg_pull_data` 後の `fexit` で pull 済みのペイロード全体を取得します。
+- **戻り値の正規化 (`CollapseNonZeroAction`)**: `socket-filter`、`sock-ops`、`sk-skb` では entry の非 0 戻り値を `1` (`SKF_PASS`、`SOCK_OPS_NONZERO`、`SK_PASS`) にまとめて pcap-ng インターフェースを最大 2 つに抑えます。`--func` でサブ関数を対象にした場合は正規化を無効化し、生の戻り値を保持します。
 
 fentry では観測した action がまだ無いので、`EntryCapabilities` は `Lang` を空にします。
 `host/xdp` は `EntryCapabilities` を持たず、bpf-ninja の `internal/hook` は XDP の fentry にゼロ値の `Capabilities` を使います。
 
-4 つの `FexitFetcher` は同じ命令列を返します。
+11 個の `FexitFetcher` は同じ命令列を返します。
 スタックの -48 から tracing の引数配列へのポインターを読み、そのオフセット 8 から u32 を読みます。
 これは引数が 1 つの関数の fexit で、戻り値が引数配列の 2 番目にあるという前提です。
 引数の数が違う関数に attach するホストは、自身の `ActionFetcher` を渡します。

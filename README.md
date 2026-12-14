@@ -7,15 +7,16 @@
   </picture>
 </p>
 
-bpf-ninja captures packets at BPF hook points: XDP, tc, cgroup-skb and netfilter.
+bpf-ninja captures packets at 11 BPF network hook kinds (15 `ebpf.ProgramType`s): `xdp`, `tc` (`sched_cls`/`sched_act`), `cgroup-skb`, `netfilter`, `lwt` (`lwt_in`/`lwt_out`/`lwt_xmit`/`lwt_seg6local`), `flow-dissector`, `sk-reuseport`, `socket-filter`, `sock-ops`, `sk-skb`, and `sk-msg`.
 tcpdump cannot show what an XDP or tc program did to a packet, and cBPF filters cannot read the inner headers of VXLAN, GTP, MPLS or SRv6.
 
 - It attaches fentry or fexit to a running program without modifying it, so you see the packet the program received, or the packet and the verdict it produced.
 - `--mode xdp` captures on a netdev with no XDP program.
+- Target selectors cover `-i` (XDP netdev), `-p` (any supported program ID), `--cgroup` (`cgroup-skb` and `sock-ops`), `--netns` (`flow-dissector`), and `--sockmap` (`sk-skb` and `sk-msg`).
 - Filters use a built-in DSL that walks through encapsulations, such as `eth/ipv4/udp/vxlan/eth/ipv4/tcp`.
 - Output is pcap-ng, written to stdout or to per-CPU files.
 - The tcpdump syntax (`--cbpf`, through [cbpfc](https://github.com/cloudflare/cbpfc)) remains for compatibility in an optional libpcap build and is slated for removal.
-- The experimental [`inject-run`](docs/en/inject-run.md) adds hooks after map, helper and kernel-function calls in selected XDP, tc, cgroup_skb or netfilter programs while an unmodified loader loads them. It runs on Linux x86-64.
+- The experimental [`inject-run`](docs/en/inject-run.md) adds hooks after map, helper and kernel-function calls in selected network BPF programs while an unmodified loader loads them. It runs on Linux x86-64.
 
 [Documentation site](https://profile.takemio.net/bpf-ninja/) · [Documentation / ドキュメント](docs/README.md) · [日本語の導入](docs/ja/getting-started.md) · [Common capture recipes](docs/en/examples/capture-recipes.md)
 
@@ -61,8 +62,13 @@ sudo bpf-ninja -i eth0 --mode exit "eth/ipv4/tcp where action == XDP_DROP" | tcp
 # Capture on a netdev with no XDP program
 sudo bpf-ninja --mode xdp -i eth0 "eth/ipv4/tcp[dport==443]" | tcpdump -n -r -
 
-# Attach by program ID: XDP, tc, cgroup-skb or netfilter, detected from the program type
+# Attach by program ID: any supported hook kind, detected from the program type
 sudo bpf-ninja -p 42 | tcpdump -n -r -
+
+# Attach by cgroup v2 path (cgroup-skb / sock-ops), netns path (flow-dissector), or sockmap (sk-skb / sk-msg)
+sudo bpf-ninja --cgroup /sys/fs/cgroup/my-service "ipv4/tcp[dport==443]" | tcpdump -n -r -
+sudo bpf-ninja --netns /var/run/netns/ns1 "ipv4/icmp" | tcpdump -n -r -
+sudo bpf-ninja --sockmap /sys/fs/bpf/my_sockmap --mode exit "where action == SK_PASS" -w payload.pcapng
 
 # Write to files and stop after 100 packets
 sudo bpf-ninja -i eth0 -w capture.pcap -c 100
@@ -78,7 +84,8 @@ sudo bpf-ninja --cbpf -i eth0 "host 10.0.0.1 and tcp port 80" | tcpdump -n -r -
 | Find a command for a port, source address or XDP verdict | [Common capture recipes](docs/en/examples/capture-recipes.md) |
 | Run six automated checks with ICMP in a disposable VM | [Test captures in isolated network namespaces](docs/en/examples/netns-capture.md) |
 | Compare packets before and after a test XDP program runs | [Test XDP capture manually](docs/en/handtest.md) |
-| Choose the capture point (`--mode`) and the target (`-i`, `-p`, `--cgroup`, `--func`) | [Choose the capture point and the target](docs/en/cli/capture.md) |
+| Choose the capture point (`--mode`) and the target (`-i`, `-p`, `--cgroup`, `--netns`, `--sockmap`, `--func`) | [Choose the capture point and the target](docs/en/cli/capture.md) |
+| Run minimal end-to-end examples for all 11 hook kinds | [Hook capture examples](examples/hooks/README.md) |
 | Capture on entry and exit together, and keep only the packets that match both | [Capture packets that match at entry and exit](docs/en/cli/gated-capture.md) |
 | Learn what the filter DSL can express | [Introduction to the Kunai filter DSL](docs/en/dsl-introduction.md) |
 | Write filter expressions | [Writing filter expressions with examples](docs/en/dsl-usage.md) |

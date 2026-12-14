@@ -139,11 +139,49 @@ func TestRunFlagCheckOrder(t *testing.T) {
 
 	// The target lookup comes after all of the above and before the
 	// --json / --list-maps / --lookups-json checks.
-	const noSelector = "specify -i <interface>, -p <prog-id>, or --cgroup <path>"
+	const noSelector = "specify -i <interface>, -p <prog-id>, --cgroup <path>, --netns <path>, or --sockmap <id|path>"
 	for _, args := range [][]string{nil, {"--json"}, {"--list-maps"}, {"--lookups-json", "l.json"}, {"--arg-echo", "--set", "s=/x"}} {
 		if _, _, err := runRoot(t, args...); err == nil || err.Error() != noSelector {
 			t.Errorf("run %v: got %v, want %s", args, err, noSelector)
 		}
+	}
+}
+
+// TestRunTargetSelectorMutualExclusion verifies -i, -p, --cgroup, --netns,
+// and --sockmap are mutually exclusive, rejected on --mode xdp, and accepted
+// individually up to target lookup.
+func TestRunTargetSelectorMutualExclusion(t *testing.T) {
+	restoreRunGlobals(t)
+	const multiErr = "specify only one of -i, -p, --cgroup, --netns, or --sockmap"
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"netns with iface", []string{"-i", "eth0", "--netns", "/nonexist/netns"}, multiErr},
+		{"sockmap with iface", []string{"-i", "eth0", "--sockmap", "/nonexist/sockmap"}, multiErr},
+		{"netns with sockmap", []string{"--netns", "/nonexist/netns", "--sockmap", "999999"}, multiErr},
+		{"netns with cgroup", []string{"--cgroup", "/nonexist/cg", "--netns", "/nonexist/netns"}, multiErr},
+		{"sockmap with prog-id", []string{"-p", "1", "--sockmap", "999999"}, multiErr},
+		{"xdp rejects netns", []string{"--mode", "xdp", "-i", "eth0", "--netns", "/nonexist/netns"},
+			"--mode xdp does not accept --netns (it attaches to a netdev, not a netns)"},
+		{"xdp rejects sockmap", []string{"--mode", "xdp", "-i", "eth0", "--sockmap", "999999"},
+			"--mode xdp does not accept --sockmap (it attaches to a netdev, not a sockmap)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := runRoot(t, tc.args...)
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("run %v:\n got %v\nwant %s", tc.args, err, tc.want)
+			}
+		})
+	}
+
+	// Each new selector passes flag validation and reaches its lookup path.
+	if _, _, err := runRoot(t, "--netns", "/nonexist/netns"); err == nil || !strings.Contains(err.Error(), "opening netns /nonexist/netns") {
+		t.Fatalf("--netns lookup: got %v, want opening netns error", err)
+	}
+	if _, _, err := runRoot(t, "--sockmap", "/nonexist/sockmap"); err == nil || !strings.Contains(err.Error(), "opening pinned sockmap /nonexist/sockmap") {
+		t.Fatalf("--sockmap lookup: got %v, want opening pinned sockmap error", err)
 	}
 }
 
