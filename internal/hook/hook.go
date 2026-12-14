@@ -29,6 +29,8 @@ const (
 	KindLWT           Kind = "lwt"
 	KindFlowDissector Kind = "flow-dissector"
 	KindSkReuseport   Kind = "sk-reuseport"
+	KindSocketFilter  Kind = "socket-filter"
+	KindSockOps       Kind = "sock-ops"
 )
 
 // Hook describes one attach-target kind.
@@ -88,6 +90,13 @@ type Hook struct {
 	// pattern (TC_ACT_UNSPEC = 0xffffffff).
 	Actions []ActionName
 
+	// CollapseNonZeroAction normalizes non-zero return values to 1 (PASS)
+	// in Kunai `where action == ...` filters and pcap-ng verdict interfaces
+	// (unless RawReturn is set). Used by hooks whose programs return packet
+	// byte lengths or option lengths (e.g. socket-filter, sock-ops) so exit
+	// captures produce at most two verdict interfaces (DROP=0, PASS=1).
+	CollapseNonZeroAction bool
+
 	// LinkType is the pcap-ng link type of the packet bytes this hook
 	// observes (Ethernet for xdp/tc; raw IP for L3-start hooks).
 	LinkType layers.LinkType
@@ -101,7 +110,7 @@ type ActionName struct {
 
 // registry lists all supported hooks. Order defines the wording of
 // SupportedLabel (and therefore user-facing error messages).
-var registry = []*Hook{xdpHook, tcHook, cgroupSKBHook, netfilterHook, lwtHook, flowDissectorHook, skReuseportHook}
+var registry = []*Hook{xdpHook, tcHook, cgroupSKBHook, netfilterHook, lwtHook, flowDissectorHook, skReuseportHook, socketFilterHook, sockOpsHook}
 
 // ByProgramType finds the hook covering pt. The single lookup replaces
 // the per-site `pt == XDP || pt == SchedCLS || ...` supported-type checks.

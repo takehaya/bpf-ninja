@@ -816,6 +816,8 @@ func staticProbeReadHook(h *hook.Hook, funcName string, isFexit bool) *hook.Hook
 		return staticFlowDissectorHook(h, isFexit, 0, 0)
 	case hook.KindSkReuseport:
 		return staticSkReuseportHook(h, isFexit)
+	case hook.KindSockOps:
+		return staticSockOpsHook(h)
 	default:
 		return staticTCHook(h, funcName)
 	}
@@ -987,7 +989,7 @@ func compileFilterWithSlots(expr string, useDSL, isFexit bool, progType ebpf.Pro
 		if h, ok := hook.ByProgramType(progType); ok {
 			if isFexit {
 				caps = h.FexitCaps()
-				caps.Lang.ActionFetcher = savedReturnFetcher{}
+				caps.Lang.ActionFetcher = savedReturnFetcher{collapseNonZero: h.CollapseNonZeroAction}
 			} else {
 				caps = h.EntryCaps()
 			}

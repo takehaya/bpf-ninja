@@ -60,6 +60,11 @@ type Config struct {
 	// without interpreting them as enclosing-hook verdicts.
 	RawReturn bool
 
+	// CollapseNonZeroAction maps any non-zero action to 1 when resolving
+	// verdict interfaces (unless RawReturn is set). Used by hooks whose
+	// BPF programs return byte lengths (e.g. socket-filter, sock-ops).
+	CollapseNonZeroAction bool
+
 	// LinkType is the pcap-ng link type; the zero value means Ethernet.
 	LinkType layers.LinkType
 
@@ -318,6 +323,9 @@ func (w *Writer) ngInterface(name string) pcapgo.NgInterface {
 // packet is ever silently attributed to the wrong verdict. A failed interface
 // write is retained as a terminal error and prevents further packet writes.
 func (w *Writer) ifaceIDForAction(action uint32) int {
+	if w.cfg.CollapseNonZeroAction && action != 0 && !w.cfg.RawReturn {
+		action = 1
+	}
 	if id, ok := w.actionToID[action]; ok {
 		return id
 	}

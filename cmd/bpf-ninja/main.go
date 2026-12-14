@@ -565,9 +565,10 @@ func resolveTargetFilters(cmd *cli.Command, plainExprs, setRefs []string, sets [
 // one capture run (per-verdict interfaces in exit mode, link type).
 func outputConfigFor(h *hook.Hook, isFexit bool) output.Config {
 	cfg := output.Config{
-		IsFexit:  isFexit,
-		LinkType: h.LinkType,
-		HookName: string(h.Kind),
+		IsFexit:               isFexit,
+		CollapseNonZeroAction: h.CollapseNonZeroAction,
+		LinkType:              h.LinkType,
+		HookName:              string(h.Kind),
 	}
 	if isFexit {
 		cfg.Actions = make([]output.ActionName, len(h.Actions))

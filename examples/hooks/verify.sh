@@ -10,7 +10,7 @@ ASSERT_PCAP="$PROJECT_DIR/scripts/test/assert_pcap.py"
 
 source "$PROJECT_DIR/scripts/test/capture_helpers.sh"
 
-ALL_HOOKS=(lwt flow-dissector sk-reuseport)
+ALL_HOOKS=(lwt flow-dissector sk-reuseport socket-filter sock-ops)
 SELECTED=()
 if [[ $# -eq 0 ]]; then
     SELECTED=("${ALL_HOOKS[@]}")
@@ -343,11 +343,200 @@ PY
     echo "sk-reuseport: PASS (pass=$pass_id drop=$drop_id)"
 }
 
+verify_socket_filter() {
+    local obj="$HOOKS_DIR/build/socket_filter.o"
+    local trigger="$HOOKS_DIR/socket-filter/trigger.py"
+    if [[ ! -f "$obj" ]]; then
+        echo "missing $obj; run ./examples/hooks/build.sh first" >&2
+        return 1
+    fi
+
+    local suffix="$$"
+    local pindir="/sys/fs/bpf/bpfninja-sf-${suffix}"
+    local ready_pass ready_drop pcap_entry pcap_exit pcap_drop err_entry err_exit err_drop
+    local pid_pass="" pid_drop=""
+    local udp_port=$(( 45000 + (suffix % 10000) ))
+
+    ready_pass=$(mktemp)
+    ready_drop=$(mktemp)
+    pcap_entry=$(mktemp --suffix=.pcapng)
+    pcap_exit=$(mktemp --suffix=.pcapng)
+    pcap_drop=$(mktemp --suffix=.pcapng)
+    err_entry=$(mktemp)
+    err_exit=$(mktemp)
+    err_drop=$(mktemp)
+    CLEANUP_CMDS+=(
+        "rm -f '$ready_pass' '$ready_drop' '$pcap_entry' '$pcap_entry'.cpu* '$pcap_exit' '$pcap_exit'.cpu* '$pcap_drop' '$pcap_drop'.cpu* '$err_entry' '$err_exit' '$err_drop'"
+        "rm -rf '$pindir'"
+    )
+
+    bpftool prog loadall "$obj" "$pindir" type socket
+
+    local pass_id drop_id
+    pass_id=$(bpftool prog show pinned "$pindir/sf_pass_len" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    drop_id=$(bpftool prog show pinned "$pindir/sf_drop_zero" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    if [[ -z "$pass_id" || -z "$drop_id" ]]; then
+        echo "failed to resolve socket-filter program IDs (pass=$pass_id drop=$drop_id)" >&2
+        return 1
+    fi
+
+    python3 "$trigger" hold "$pindir/sf_pass_len" "$ready_pass" &
+    pid_pass=$!
+    CLEANUP_CMDS+=("kill '$pid_pass' 2>/dev/null || true; wait '$pid_pass' 2>/dev/null || true")
+
+    python3 "$trigger" hold "$pindir/sf_drop_zero" "$ready_drop" &
+    pid_drop=$!
+    CLEANUP_CMDS+=("kill '$pid_drop' 2>/dev/null || true; wait '$pid_drop' 2>/dev/null || true")
+
+    local i
+    for ((i=0; i<50; i++)); do
+        [[ -s "$ready_pass" && -s "$ready_drop" ]] && break
+        sleep 0.05
+    done
+    if [[ ! -s "$ready_pass" || ! -s "$ready_drop" ]]; then
+        echo "timed out waiting for socket-filter trigger sockets" >&2
+        return 1
+    fi
+
+    send_sf_frames() {
+        python3 "$trigger" send "$udp_port" "$1"
+    }
+
+    assert_idb_limit() {
+        local pcap="$1" max_idbs="$2"
+        python3 - "$pcap" "$max_idbs" <<'PY'
+import struct, sys
+
+pcap_path, max_idbs = sys.argv[1], int(sys.argv[2])
+data = open(pcap_path, "rb").read()
+off, idbs = 0, 0
+while off + 8 <= len(data):
+    btype, blen = struct.unpack_from("<II", data, off)
+    if blen < 12 or off + blen > len(data):
+        break
+    if btype == 0x00000001:  # Interface Description Block
+        idbs += 1
+    off += blen
+if idbs == 0 or idbs > max_idbs:
+    raise SystemExit(f"expected 1..{max_idbs} IDBs, got {idbs}")
+PY
+    }
+
+    # Entry capture on sf_pass_len (L2 Ethernet IPv4/UDP).
+    capture_run "$err_entry" count send_sf_frames 6 -p "$pass_id" -c 4 -w "$pcap_entry" \
+        "eth/ipv4/udp where udp.dport == $udp_port"
+    python3 "$ASSERT_PCAP" "$pcap_entry" \
+        --count "$(capture_count "$err_entry")" --min-count 4 --linktype 1
+
+    # Exit capture on sf_pass_len returning alternating 60B / 128B byte lengths:
+    # must collapse to <= 2 IDBs (SKF_DROP, SKF_PASS).
+    capture_run "$err_exit" count send_sf_frames 6 --mode exit -p "$pass_id" -c 4 -w "$pcap_exit" \
+        "eth/ipv4/udp where udp.dport == $udp_port and action == SKF_PASS"
+    python3 "$ASSERT_PCAP" "$pcap_exit" \
+        --count "$(capture_count "$err_exit")" --min-count 4 --linktype 1 --interface socket-filter:SKF_PASS
+    assert_idb_limit "$pcap_exit" 2
+
+    # Exit capture on sf_drop_zero returning 0 (SKF_DROP).
+    capture_run "$err_drop" count send_sf_frames 6 --mode exit -p "$drop_id" -c 4 -w "$pcap_drop" \
+        "eth/ipv4/udp where udp.dport == $udp_port and action == SKF_DROP"
+    python3 "$ASSERT_PCAP" "$pcap_drop" \
+        --count "$(capture_count "$err_drop")" --min-count 4 --linktype 1 --interface socket-filter:SKF_DROP
+    assert_idb_limit "$pcap_drop" 2
+
+    echo "socket-filter: PASS (pass=$pass_id drop=$drop_id)"
+}
+
+verify_sock_ops() {
+    local obj="$HOOKS_DIR/build/sock_ops.o"
+    local trigger="$HOOKS_DIR/sock-ops/trigger.py"
+    if [[ ! -f "$obj" ]]; then
+        echo "missing $obj; run ./examples/hooks/build.sh first" >&2
+        return 1
+    fi
+
+    local suffix="$$"
+    local pindir="/sys/fs/bpf/bpfninja-so-${suffix}"
+    local cgdir="/sys/fs/cgroup/bpfninja-example-so-${suffix}"
+    local pcap_entry pcap_exit err_entry err_exit
+
+    pcap_entry=$(mktemp --suffix=.pcapng)
+    pcap_exit=$(mktemp --suffix=.pcapng)
+    err_entry=$(mktemp)
+    err_exit=$(mktemp)
+    CLEANUP_CMDS+=(
+        "rm -f '$pcap_entry' '$pcap_entry'.cpu* '$pcap_exit' '$pcap_exit'.cpu* '$err_entry' '$err_exit'"
+        "bpftool cgroup detach '$cgdir' sock_ops pinned '$pindir/sock_ops_pass'"
+        "rmdir '$cgdir'"
+        "rm -rf '$pindir'"
+    )
+
+    mkdir "$cgdir"
+    bpftool prog loadall "$obj" "$pindir" type sockops
+    bpftool cgroup attach "$cgdir" sock_ops pinned "$pindir/sock_ops_pass"
+
+    local so_id
+    so_id=$(bpftool prog show pinned "$pindir/sock_ops_pass" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    if [[ -z "$so_id" ]]; then
+        echo "failed to resolve sock-ops program ID" >&2
+        return 1
+    fi
+
+    run_so_tcp() {
+        python3 "$trigger" exchange "$cgdir" "$1"
+    }
+
+    assert_l3_ipv4_tcp() {
+        local pcap="$1"
+        python3 - "$pcap" <<'PY'
+import struct, sys
+
+pcap_path = sys.argv[1]
+data = open(pcap_path, "rb").read()
+off, checked = 0, 0
+while off + 8 <= len(data):
+    btype, blen = struct.unpack_from("<II", data, off)
+    if blen < 12 or off + blen > len(data):
+        break
+    if btype == 0x00000006:  # Enhanced Packet Block
+        caplen = struct.unpack_from("<I", data, off + 20)[0]
+        pkt = data[off + 28 : off + 28 + caplen]
+        if len(pkt) < 40:
+            raise SystemExit(f"packet too short for IPv4+TCP: {len(pkt)}")
+        ver = pkt[0] >> 4
+        ihl = (pkt[0] & 0x0F) * 4
+        proto = pkt[9]
+        if ver != 4 or ihl < 20 or proto != 6:
+            raise SystemExit(f"expected IPv4/TCP L3 header, got ver={ver} ihl={ihl} proto={proto}")
+        checked += 1
+    off += blen
+if checked < 2:
+    raise SystemExit(f"expected >= 2 decoded IPv4/TCP packets, got {checked}")
+PY
+    }
+
+    # Entry capture via --cgroup on sock_ops_pass (L3 raw IPv4/TCP).
+    capture_run "$err_entry" count run_so_tcp 3 --cgroup "$cgdir" -c 2 -w "$pcap_entry" "ipv4/tcp"
+    python3 "$ASSERT_PCAP" "$pcap_entry" \
+        --count "$(capture_count "$err_entry")" --min-count 2 --linktype 101
+    assert_l3_ipv4_tcp "$pcap_entry"
+
+    # Exit capture on sock_ops_pass with normalized verdict filter (sock-ops:SOCK_OPS_PASS).
+    capture_run "$err_exit" count run_so_tcp 3 --mode exit -p "$so_id" -c 2 -w "$pcap_exit" \
+        "ipv4/tcp where action == SOCK_OPS_PASS"
+    python3 "$ASSERT_PCAP" "$pcap_exit" \
+        --count "$(capture_count "$err_exit")" --min-count 2 --linktype 101 --interface sock-ops:SOCK_OPS_PASS
+    assert_l3_ipv4_tcp "$pcap_exit"
+
+    echo "sock-ops: PASS (id=$so_id)"
+}
+
 for hook in "${SELECTED[@]}"; do
     case "$hook" in
         lwt) verify_lwt ;;
         flow-dissector) verify_flow_dissector ;;
         sk-reuseport) verify_sk_reuseport ;;
+        socket-filter) verify_socket_filter ;;
+        sock-ops) verify_sock_ops ;;
         *)
             echo "unknown hook: $hook (supported: ${ALL_HOOKS[*]})" >&2
             exit 2

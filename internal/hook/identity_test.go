@@ -20,9 +20,10 @@ func TestIdentityXDP(t *testing.T) {
 	}
 }
 
-// TestIdentitySkb pins tc, cgroup-skb, and lwt to the sk_buff pointer itself.
+// TestIdentitySkb pins tc, cgroup-skb, lwt, socket-filter, and sock-ops to the
+// ctx pointer in R6 itself.
 func TestIdentitySkb(t *testing.T) {
-	for _, h := range []*Hook{tcHook, cgroupSKBHook, lwtHook} {
+	for _, h := range []*Hook{tcHook, cgroupSKBHook, lwtHook, socketFilterHook, sockOpsHook} {
 		insns, err := h.Identity(asm.R1)
 		if err != nil {
 			t.Fatal(err)
