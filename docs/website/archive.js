@@ -15,7 +15,7 @@
         if (!response.ok) throw new Error('Missing archive data: ' + url);
         return response.json();
     };
-    const [layout, {books, diagrams, figures, translations, lean}] = await Promise.all([
+    const [layout, {books, parts, diagrams, figures, translations, lean}] = await Promise.all([
         get(new URL('history/' + lang + '.json', site)),
         get(new URL('archive.json', versionRoot)),
     ]);
@@ -58,6 +58,15 @@
     for (const [name, [label]] of Object.entries(pages)) {
         if (Object.hasOwn(other, name)) matches[name] = name;
         if (name === 'print.html') continue;
+        const part = parts?.[lang]?.[name];
+        if (part) {
+            const heading = document.createElement('li');
+            heading.className = 'chapter-item';
+            const title = document.createElement('div');
+            title.textContent = part;
+            heading.append(title);
+            list.append(heading);
+        }
         const item = document.createElement('li');
         item.className = 'chapter-item affix';
         if (/^part\d+-ch\d+\.html$/.test(name)) item.classList.add('archive-chapter');

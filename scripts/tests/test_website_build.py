@@ -295,6 +295,33 @@ for (const theme of ['light', 'rust', 'coal', 'navy', 'ayu']) check(theme === 'l
         self.assertEqual(paths["en"]["docs/capture-lifecycle.md"], "capture-lifecycle.html")
         self.assertEqual(paths["ja"]["docs/ja/handtest.md"], paths["en"]["docs/en/handtest.md"])
 
+    def test_kunai_chapters_keep_published_paths_in_both_books(self):
+        for lang in ("ja", "en"):
+            with self.subTest(lang=lang):
+                book = build.parse_outline(ROOT, lang)
+                kunai = next(part for part in book.parts if part.title == "Part 2: Kunai")
+                self.assertEqual(kunai.pages[0].staged_path, "dsl-introduction.md")
+                chapters = {page.staged_path: chapter.staged_path
+                            for chapter in book.chapters() for page in chapter.pages}
+                self.assertEqual(chapters["dsl-usage.md"], "part1-ch3.md")
+                self.assertEqual(chapters["dsl-internals.md"], "part3-ch2.md")
+                self.assertEqual(chapters["inject-call-and-capture.md"], "part1-ch4.md")
+                self.assertEqual(chapters["examples/capture-recipes.md"], "part1-ch5.md")
+                self.assertEqual(chapters["typed-injection.md"], "part3-ch3.md")
+                self.assertEqual(chapters["dsl-grammar.md"], kunai.chapters[1].staged_path)
+                self.assertEqual(chapters["packages/kunai.md"], kunai.chapters[2].staged_path)
+                self.assertFalse(any("<!--" in ch.title for ch in book.chapters()))
+
+    def test_moved_chapter_cannot_overwrite_another_chapter(self):
+        text = """# Book outline
+[Home](docs/en/README.md)
+## Part 1: Usage
+### First
+### Second <!-- page: part1-ch1 -->
+"""
+        with self.assertRaisesRegex(ValueError, "Duplicate chapter path.*part1-ch1"):
+            build.history.parse_text(text, "en", lambda path: True)
+
 
 if __name__ == "__main__":
     unittest.main()

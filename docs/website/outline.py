@@ -21,6 +21,8 @@ TITLE_SUFFIX_RE = {"ja": re.compile(r"構成$"), "en": re.compile(r"\s+outline$"
 # "| see: path" naming another page of the same outline that covers the
 # subject until this page exists.
 ITEM_RE = re.compile(r'^-\s+\[([^\]]+)\]\(([^)]+)\)(?:\s*\|\s*(.*))?$')
+# Keep a chapter's published URL when it moves to another part or position.
+CHAPTER_RE = re.compile(r'^###\s+(.+?)(?:\s+<!-- page: (part[0-9]+-ch[0-9]+) -->)?$')
 SEE_RE = re.compile(r'^(.*?)\s*\|\s*see:\s*(\S+)$')
 
 
@@ -170,12 +172,12 @@ def parse_text(text: str, lang: str, exists: Callable[[str], bool]) -> Outline:
             chapter_counter = 0
             continue
 
-        m_ch = re.match(r'^###\s+(.+)$', stripped)
+        m_ch = CHAPTER_RE.match(stripped)
         if m_ch and current_part is not None:
             chapter_counter += 1
             current_chapter = ChapterGroup(
                 title=m_ch.group(1).strip(),
-                staged_path=f"part{current_part.number}-ch{chapter_counter}.md",
+                staged_path=(m_ch.group(2) or f"part{current_part.number}-ch{chapter_counter}") + ".md",
             )
             current_part.chapters.append(current_chapter)
             continue
@@ -197,6 +199,10 @@ def parse_text(text: str, lang: str, exists: Callable[[str], bool]) -> Outline:
     outline = Outline(lang, book_title, intro, parts)
     seen_repo: set[str] = set()
     seen_staged: set[str] = set()
+    for chapter in outline.chapters():
+        if chapter.staged_path in seen_staged:
+            raise ValueError(f"Duplicate chapter path in {name}: {chapter.staged_path}")
+        seen_staged.add(chapter.staged_path)
     for page in outline.pages():
         if page.repo_path in seen_repo:
             raise ValueError(f"Duplicate repo path in {name}: {page.repo_path}")

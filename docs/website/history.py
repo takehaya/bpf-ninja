@@ -242,6 +242,7 @@ def build_archive(root: Path, site: Path, work: Path, head: str,
     for sha in revisions:
         files = snapshot(root, sha, tracked)
         books = {}
+        parts = {}
         figures = {}
         counterparts = {}
         outlines = {lang: outline(files[path], lang) for lang, path in OUTLINE_FILES.items()
@@ -293,8 +294,15 @@ def build_archive(root: Path, site: Path, work: Path, head: str,
                     first = next((i.repo_path for i in chapter.pages if i.repo_path in paths and i.repo_path in files), None)
                     if first:
                         chapters[first] = (chapter_url, (chapter.title, OUTLINE_FILES[lang], key))
+                # Put the part title above its first published page or chapter.
+                # The outline and the available translations depend on the revision.
+                remaining = {part.number: part.title for part in book.parts}
                 sequence = {}
                 for url, info in pages.items():
+                    part = numbers.get(info[1])
+                    if part in remaining:
+                        first_url = chapters[info[1]][0] if info[1] in chapters else url
+                        parts.setdefault(lang, {})[first_url] = remaining.pop(part)
                     if info[1] in chapters:
                         chapter_url, chapter_row = chapters[info[1]]
                         sequence[chapter_url] = chapter_row
@@ -320,7 +328,7 @@ def build_archive(root: Path, site: Path, work: Path, head: str,
                 if a != b and a in books.get("ja", {}) and b in books.get("en", {}):
                     counterparts.setdefault("ja", {})[a] = b
                     counterparts.setdefault("en", {})[b] = a
-        data = {"books": books, "diagrams": diagrams, "figures": figures, "translations": counterparts}
+        data = {"books": books, "parts": parts, "diagrams": diagrams, "figures": figures, "translations": counterparts}
         lean = {section: path for section, path in LEAN_SOURCES.items() if path in files}
         if lean:
             data["lean"] = lean

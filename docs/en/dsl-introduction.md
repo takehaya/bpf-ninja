@@ -1,13 +1,24 @@
-# Introduction to the Kunai filter DSL
+# <span class="kunai-mark" aria-hidden="true"></span>Introduction to the Kunai filter DSL
 
-Kunai is the filter DSL that selects the packets bpf-ninja captures.
-It is the default filter syntax of bpf-ninja, and you pass the expression as the last positional argument of the `bpf-ninja` command.
-With the tcpdump syntax of `--cbpf`, you can write multi-level encapsulations such as GTP-U, MPLS, VXLAN and SRv6 only by computing byte offsets by hand.
-In Kunai, you write such packets in the order the protocols stack.
-You can also write conditions that walk variable-length structures, such as a chain of IPv6 extension headers, or conditions such as "any SRv6 segment matches".
+Kunai is the default packet filter language in bpf-ninja.
+List protocols from the outermost header inward and put each condition on the header it checks.
+For example, `eth/ipv4/tcp[dport==443]` selects TCP packets with destination port 443 inside Ethernet and IPv4.
 
-To filter on function arguments or struct members, use `--arg-filter`, which has its own syntax, separate from Kunai.
-See [Filter on arguments and members](arg-member-filter.md) for how to write it.
+<div class="kunai-paths">
+
+<span>Write filters</span>
+[Examples](dsl-usage.md) [Grammar](dsl-grammar.md) [Types and errors](dsl-types.md)
+
+<span>Use Go</span>
+[Library API](../../pkg/kunai/README.md) [Host ABI](host-abi-reference.md)
+
+</div>
+
+Pass the filter as the last argument to `bpf-ninja`.
+Kunai computes the offsets for headers inside VXLAN or GTP-U tunnels.
+It can also follow IPv6 extension headers and search the segment list in SRv6.
+
+To filter on function arguments or struct members, see [how to use `--arg-filter`](arg-member-filter.md).
 
 ## Try the smallest example
 

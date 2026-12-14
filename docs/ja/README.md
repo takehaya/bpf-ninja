@@ -49,6 +49,7 @@ XDP、tc、cgroup-skb、netfilter に対応しています。
 - [フィルタ式の書き方と実例](dsl-usage.md)
 - [フィルタをロードせず確認する](examples/inspect-filter.md)
 - [トンネルと多段ヘッダーのフィルタ例](examples/tunnel-filters.md)
+- [同梱プロトコルの一覧](cli/generated/protocols.md)
 
 ### 関数の引数と set
 
@@ -60,7 +61,7 @@ XDP、tc、cgroup-skb、netfilter に対応しています。
 
 - [文法](dsl-grammar.md)
 - [型規則](dsl-types.md)
-- [同梱プロトコルの一覧](cli/generated/protocols.md)
+- [形式仕様と Lean の証明](dsl-semantics.md)
 
 ### inject-run
 
@@ -74,6 +75,7 @@ XDP、tc、cgroup-skb、netfilter に対応しています。
 
 - [実装を読むための案内](architecture/README.md)
 - [キャプチャデータパス](capture-datapath.md)
+- [Kunai Go ライブラリ API](../../pkg/kunai/README.ja.md)
 - [コンパイルパイプライン](dsl-internals.md)
 
 ### テストと設計資料
