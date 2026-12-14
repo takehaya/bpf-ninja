@@ -2,6 +2,7 @@
 """Unit tests for docs/website/build.py link rewriting and markdown staging."""
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,34 @@ import build  # noqa: E402
 
 
 class TestWebsiteBuild(unittest.TestCase):
+    def test_lean_and_vector_links_use_the_selected_commit(self):
+        sha = "0123456789" * 4
+        targets = ("spec/lean/Kunai/Laws.lean#L82-L90",
+                   "pkg/kunai/dsltest/spec_vectors_test.go")
+        for ref in ("main", "v1.2.3"):
+            for target in targets:
+                link = build.rewrite_link_target(
+                    "../../" + target, "docs/ja/dsl-semantics.md", "dsl-semantics.md",
+                    build.Links(lang="ja", own={}), build.Source(ROOT, ref, sha))
+                self.assertEqual(link, f"{build.REPO_URL}/blob/{sha}/{target}")
+
+    def test_proof_links_highlight_the_named_theorems(self):
+        # A file can still exist after edits have moved the proof to another line.
+        laws = (ROOT / "spec/lean/Kunai/Laws.lean").read_text().splitlines()
+        for lang in ("ja", "en"):
+            page = (ROOT / f"docs/{lang}/dsl-semantics.md").read_text()
+            spans = re.findall(r"Kunai/Laws\.lean#L(\d+)-L(\d+)", page)
+            names = []
+            for first, last in spans:
+                start, end = int(first) - 1, int(last)
+                self.assertLess(start, end)
+                self.assertRegex(laws[start], r"^theorem \w+", f"{lang}: L{first}")
+                self.assertTrue(laws[end - 1].strip())
+                self.assertFalse(laws[end].strip(), f"{lang}: incomplete proof at L{last}")
+                names.append(laws[start].split()[1])
+            self.assertEqual(names, ["opt_eq_range", "bracket_eq_where",
+                                     "tcp_dport_bracket_iff_where", "bracket_iff_where_eval"])
+
     def test_asset_urls_follow_content_in_nested_and_print_pages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             book = Path(tmp)

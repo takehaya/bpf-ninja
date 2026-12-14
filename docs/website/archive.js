@@ -15,7 +15,7 @@
         if (!response.ok) throw new Error('Missing archive data: ' + url);
         return response.json();
     };
-    const [layout, {books, diagrams, figures, translations}] = await Promise.all([
+    const [layout, {books, diagrams, figures, translations, lean}] = await Promise.all([
         get(new URL('history/' + lang + '.json', site)),
         get(new URL('archive.json', versionRoot)),
     ]);
@@ -38,7 +38,7 @@
     const load = async name => {
         const [, source, id] = pages[name];
         const body = await get(new URL('history/' + id + '.json', site));
-        return {body, source};
+        return {name, body, source};
     };
     const printing = page === 'print.html';
     const articles = printing ? Object.keys(pages).filter(name => pages[name][2]) : digest ? [page] : [];
@@ -77,7 +77,7 @@
         links.className = '';
         main.append(heading, links);
     }
-    for (const {body, source} of contents) {
+    for (const {name, body, source} of contents) {
         // Parse inertly. Only known presentation elements and attributes
         // from the generated fragments enter the live book.
         const template = document.createElement('template');
@@ -128,6 +128,19 @@
             else {
                 if (el.textContent === key) el.textContent = number;
                 if (page !== name && !printing) el.href = new URL(name + '#fig-' + key, bookRoot);
+            }
+        }
+        // Older books kept Part II in dsl-types. Add source links to the
+        // reader without attributing today's proofs to historical articles.
+        if (lean && ['dsl-types.html', 'dsl-semantics.html'].includes(name)
+            && !template.content.querySelector('.lean-source')) {
+            for (const [number, path] of Object.entries(lean)) {
+                const heading = template.content.querySelector('h2[id^="' + number + '-"]');
+                if (!heading) continue;
+                const link = document.createElement('a');
+                link.href = github + 'blob/' + commit + '/' + path;
+                link.textContent = 'Lean 4 · ' + path.split('/').pop();
+                heading.after(link);
             }
         }
         main.append(template.content);

@@ -24,6 +24,13 @@ For a list of types and errors, see [Part I (§1 to §10)](./dsl-types.md).
 The [DSL grammar](./dsl-grammar.md) defines the input syntax.
 The parser (`pkg/kunai/parser/`) turns the input into an abstract syntax tree (AST).
 
+<div class="lean-source">
+
+<span>Lean 4</span>
+[AST definitions](../../spec/lean/Kunai/Syntax.lean)
+
+</div>
+
 ### 11.1 Notation
 
 A filter `F = ⟨L̄, w?, c̄⟩` has a sequence of layers `L̄`, an optional `where` expression `w?` and a sequence of capture clauses `c̄`.
@@ -126,6 +133,13 @@ The resolver takes the syntax tree and Γ as input and outputs the IR, a subset 
 Read `Γ ⊢ e : τ` as expression `e` has type `τ` in environment `Γ`.
 If all the premises of a rule hold, its conclusion follows.
 For example, `ipv4.ttl` is an 8-bit field, so `T-FieldPrim` gives `Γ ⊢ field(ipv4.ttl) : Int<8>`.
+
+<div class="lean-source">
+
+<span>Lean 4</span>
+[Static checks](../../spec/lean/Kunai/Eval/Check.lean)
+
+</div>
 
 ### 12.1 Values and expressions
 
@@ -266,6 +280,15 @@ An optional outer tag does not match this rule and compiles, including reads in 
 
 Each packet receives a verdict of `accept` or `reject`.
 The arrow `⇓` relates an expression or filter to its final result (big-step semantics).
+
+<div class="lean-source">
+
+<span>Lean 4</span>
+[Filter evaluation](../../spec/lean/Kunai/Eval.lean)
+[Layers and repetition](../../spec/lean/Kunai/Eval/Layer.lean)
+[Where and capture](../../spec/lean/Kunai/Eval/Where.lean)
+
+</div>
 
 <div class="spec-index">
 
@@ -415,13 +438,24 @@ If iteration stops at the upper bound without the end mark present, the stack is
 When iteration stops on a dispatch miss, the mark is not checked.
 As §13.4 notes, parent_dispatch returns miss right after a header carrying the end mark.
 A stack that stopped on a miss has therefore either ended already or is followed by a header other than p.
-`?` has the same requirement as `{0,1}`.
 This rule is based on D-024 in [Kunai semantics decision log](./spec/lean-decisions.md); in Lean, `chainEnded`, `iterate`, and `extractOpt` implement it.
 
 Iteration stops normally only on a parent_dispatch miss or upon reaching the upper bound.
 When the dispatch matches and L(1) then fails (out of bounds, or a bracket predicate does not hold), the layer is not skipped as in case B of `?`.
 The whole layer is ✗ ([Kunai semantics decision log](./spec/lean-decisions.md) D-001, D-005).
-So `L?` ≡ `L{0,1}` (`spec/lean/Kunai/Laws.lean: opt_eq_range`).
+
+#### Optional layers and repetition bounds
+
+<div class="lean-proof">
+
+Proved in Lean 4
+
+For the same protocol layer, `?` and `{0,1}` produce identical evaluation results.
+Both skip the layer only on a dispatch miss.
+
+[Read the theorem and proof of `opt_eq_range`](../../spec/lean/Kunai/Laws.lean#L82-L90)
+
+</div>
 
 In the implementation, `+` / `*` / `{n,m>4}` on a fixed-length layer are emitted by `pkg/kunai/codegen/bpfloop.go` as `bpf_loop` plus a bpf2bpf callback.
 `{n,m≤4}` is unrolled statically by `chain.go`.
@@ -511,11 +545,30 @@ A slice of 65 to 127 bits has no key type and is ill-typed.
 Besides the layer's primary fields, `f` can refer to an aux header or a constant-index stack element under the same T-FieldAux / T-FieldStackStatic rules as `where`.
 Examples are `srv6[segments[0].addr == …]` and `ipv6[exts[1].next_header == 6]`.
 The read behaves the same as `load(f, σ', P)`.
-The theorem that states this sharing is `bracket_eq_where` in `spec/lean/Laws.lean`, and `bracket_iff_where_eval` states that the whole filter accepts the same packets.
-Their docstrings give the assumptions and scope.
+[Theorem `bracket_eq_where`](../../spec/lean/Kunai/Laws.lean#L226-L245) relates the comparison in brackets to the corresponding `where` expression.
 
 An unextracted aux header or an out-of-range element makes the predicate false (D-027 / D-031), and the read sees the value after write-back (D-032).
 Unindexed iterators and dynamic indexes are ill-typed in a bracket; use `where` instead.
+
+#### When a bracket comparison can move to where
+
+<div class="lean-proof">
+
+Proved in Lean 4
+
+These filters accept exactly the same packets.
+
+- `eth/ipv4/tcp[dport < 1024]`
+- `eth/ipv4/tcp where tcp.dport < 1024`
+
+[Read the proof for this example](../../spec/lean/Kunai/Laws.lean#L677-L682)
+
+[The general theorem `bracket_iff_where_eval`](../../spec/lean/Kunai/Laws.lean#L612-L671) requires a mandatory, unquantified layer that its protocol name identifies uniquely.
+The bracket form must type-check and have a single comparison on that layer.
+Moving this comparison supplies the only `where` condition. Neither filter has a capture clause.
+If neither accepts, the reasons for failure can differ.
+
+</div>
 
 ### 13.8 Where expressions
 
@@ -597,6 +650,13 @@ Comparisons use the values regardless of width.
 ## 14. Semantics of the p4lite parser machine
 
 The extraction semantics of aux headers come from interpreting the `parser` block of `pkg/kunai/protocols/*.p4` as a small-step machine.
+
+<div class="lean-source">
+
+<span>Lean 4</span>
+[Parser transitions](../../spec/lean/Kunai/Eval/Machine.lean)
+
+</div>
 
 ### 14.1 State
 
@@ -738,6 +798,14 @@ The test vectors are `tcp-opts-valid-with-two-options` and `tcp-opts-valid-with-
 
 ## 15. Correspondence with the implementation (soundness sketch)
 
+<div class="lean-source">
+
+<span>Lean 4</span>
+[Proved theorems](../../spec/lean/Kunai/Laws.lean)
+[Proof and test coverage](#154-what-is-proved-and-what-is-checked)
+
+</div>
+
 ### 15.1 Implementation stages and formal sections
 
 | Implementation stage | Package and section |
@@ -823,12 +891,18 @@ If the instruction sequence keeps these constraints and passes the verifier, it 
 
 ### 15.4 What is proved and what is checked
 
-| Item | Coverage |
-|---|---|
-| §12 rules for type soundness | the resolver checks every rule (resolve/typing.go and typing_errors.go; ordered comparisons on Bool and on network literals are also rejected by the resolver) |
-| Lemma-style proof of codegen soundness | none (only the sketch of §15.3) |
-| Formal property for verifier acceptance | none (empirical checks only) |
-| Mechanization framework | Lean 4 (`spec/lean/`). The §11 abstract syntax and the §13 semantics are implemented as the total function `Kunai.eval`, and golden vectors written to `pkg/kunai/dsltest/testdata/spec_vectors.json` are checked against BPF on real kernels. Only the syntax and the semantics are covered, not the BPF instruction sequence or the verifier. Behavior that §13 left undefined, and how disagreements with the implementation are settled, are recorded in [Kunai semantics decision log](./spec/lean-decisions.md) |
+| Method | Coverage |
+| --- | --- |
+| Executable specification | [`Kunai.eval`](../../spec/lean/Kunai/Eval.lean) takes a host, vocabulary, filter and packet. It reports a type error, rejection or acceptance. |
+| Machine-checked proofs | [The theorems](../../spec/lean/Kunai/Laws.lean) establish properties of the Lean evaluator, including [quantifier equivalence](#optional-layers-and-repetition-bounds) and [when a comparison can move to `where`](#when-a-bracket-comparison-can-move-to-where). |
+| Tests on real kernels | [`TestSpecVectors`](../../pkg/kunai/dsltest/spec_vectors_test.go) reads [test vectors](../../pkg/kunai/dsltest/testdata/spec_vectors.json) exported by Lean. When run as root, it compares verdicts with actual BPF execution for cases expected to compile. |
+
+The Go resolver checks the §12 rules in `resolve/typing.go` and `resolve/typing_errors.go`.
+It also rejects ordered comparisons on Booleans and network literals.
+The [Kunai semantics decision log](./spec/lean-decisions.md) records clarifications and differences from the Go implementation.
+
+The tests log documented differences (`goStatus = mismatch`) without asserting equality for those cases.
+The machine proofs do not cover code generation correctness or acceptance by the kernel verifier (§15.3).
 
 #### Known verifier corner cases
 
