@@ -25,15 +25,25 @@
     padding: 3.4rem 0;
 }
 
-.docs-hero img {
+.docs-hero > img, .mascot-story {
     grid-column: 2;
     grid-row: 1 / 4;
     justify-self: center;
     width: 78%;
     height: auto;
-    aspect-ratio: 1;
     z-index: 1;
 }
+
+.content .mascot-story p { margin: 0; }
+.mascot-story a {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4em;
+    font-size: 1.4rem;
+    text-underline-offset: 0.22em;
+}
+.mascot-story img { width: 100%; height: auto; }
 
 .docs-hero::before {
     content: "";
@@ -61,19 +71,19 @@
 }
 .docs-hero h1:lang(en) span { text-transform: uppercase; font-size: 1.3rem; }
 
-.content .docs-hero p {
+.content .docs-hero > p {
     font-size: 1.7rem;
     margin: 1.2em 0 1.4em;
 }
 
-.content .docs-hero p:last-child {
+.content .docs-hero > p:last-child {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
     margin: 0;
 }
 
-.content .docs-hero p a {
+.content .docs-hero > p a {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -87,18 +97,18 @@
     color: var(--heading);
 }
 
-.content .docs-hero p a:first-child {
+.content .docs-hero > p a:first-child {
     background: var(--links);
     color: var(--bg);
     border-color: transparent;
 }
 
-.docs-hero p a:first-child::after {
+.docs-hero > p a:first-child::after {
     content: "→";
     margin-left: 0.6em;
 }
 
-.content .docs-hero p a:hover {
+.content .docs-hero > p a:hover {
     box-shadow: 0 2px 8px #143f8421;
     border-color: var(--links);
 }
@@ -171,18 +181,19 @@
 @media (max-width: 760px) {
     .docs-home { display: block; }
     .content .guide-grid ul { grid-template-columns: 1fr; gap: 12px; }
-    .docs-hero { padding: 1rem 0 2rem; grid-template-columns: 1fr 30%; }
-    .docs-hero img { grid-row: 1; width: min(100%, 145px); }
+    .docs-hero { padding: 1rem 0 2rem; grid-template-columns: 1fr 32%; }
+    .docs-hero > img, .mascot-story { grid-row: 1; width: min(100%, 145px); }
+    .mascot-story a { font-size: 1.25rem; }
     .docs-hero::before { bottom: 60%; }
-    .docs-hero p { grid-column: 1 / -1; }
-    .content .docs-hero p { font-size: 1.6rem; margin: 0.9em 0 1.2em; }
-    .content .docs-hero p:last-child { gap: 8px; }
-    .content .docs-hero p a { padding: 0.7em; font-size: 1.4rem; }
+    .docs-hero > p { grid-column: 1 / -1; }
+    .content .docs-hero > p { font-size: 1.6rem; margin: 0.9em 0 1.2em; }
+    .content .docs-hero > p:last-child { gap: 8px; }
+    .content .docs-hero > p a { padding: 0.7em; font-size: 1.4rem; }
     .guide-grid li { padding: 16px 16px 16px 62px; }
     .guide-grid i { top: 16px; left: 14px; width: 34px; line-height: 34px; }
     .guide-grid a::after { padding: 16px; }
 }
 
 @media (max-width: 360px) {
-    .docs-hero p a { flex: 1 0 90%; }
+    .docs-hero > p a { flex: 1 0 90%; }
 }

@@ -7,6 +7,7 @@
     --tint: color-mix(in srgb, var(--links) 8%, var(--bg));
     --heading: var(--fg);
     --brand: url("brand-b.svg");
+    --ninja-mark: url("ninja-b.svg");
     --kunai-mark: url("kunai-b.svg");
 }
 
@@ -27,6 +28,7 @@
 }
 
 .navy, .coal, .ayu {
+    --ninja-mark: url("ninja-w.svg");
     --kunai-mark: url("kunai-w.svg");
     --heading: #f2f6ff;
     --sidebar-active: #94c6ff;
@@ -117,6 +119,38 @@ main h1 .header:has(.kunai-mark) {
     main:has(.kunai-paths) table td code { white-space: normal; overflow-wrap: anywhere; }
 }
 
+/* Keep each detail of the artwork next to its explanation. */
+.icon-story {
+    display: grid;
+    grid-template-columns: 25% 1fr;
+    align-items: center;
+    gap: 2em;
+    padding-block: 1.6em;
+    border-bottom: 1px solid var(--line);
+    break-inside: avoid;
+}
+.icon-story > :first-child {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+}
+.ninja-mark { background: var(--ninja-mark) center / contain no-repeat; }
+main .icon-story h2 {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    text-wrap: balance;
+}
+.content main .icon-story p:last-child { margin-bottom: 0; }
+@media screen and (max-width: 640px) {
+    .icon-story {
+        grid-template-columns: 1fr;
+        gap: 0.8em;
+    }
+    .icon-story > :first-child { width: 135px; justify-self: center; }
+    main .icon-story h2 { text-align: center; }
+}
+
 main h2 {
     font-size: clamp(2.1rem, 3vw, 2.5rem);
     padding-bottom: 0.4em;
@@ -155,6 +189,30 @@ main pre {
 main pre > code.hljs {
     padding: 1em 1.2em;
     border-radius: inherit;
+}
+
+/* Group a copyable --dsl-help command with its output. */
+.dsl-help pre:first-child {
+    margin-bottom: 0;
+    border-radius: 8px 8px 0 0;
+}
+.dsl-help pre + pre {
+    margin-top: 0;
+    border-top: 0;
+    border-radius: 0 0 8px 8px;
+}
+main .dsl-help pre + pre > code {
+    background: var(--tint);
+    color: var(--fg);
+}
+
+@media screen and (max-width: 760px) {
+    main .tunnel-examples pre > code {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        padding: 0.9em;
+        font-size: 1.3rem;
+    }
 }
 
 main blockquote, .chapter-opening {

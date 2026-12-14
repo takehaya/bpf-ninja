@@ -311,7 +311,7 @@ The scan length is `FilterMinPrefix` when that value falls in the range 1 to 512
 On every host, a variable-length walk stops its cursor at this value.
 A packet is rejected when its walk, or a read after it, goes past 512 bytes.
 A fixed-length layer that goes past 512 bytes also fails the bounds check against R1 on a host that copies to scratch.
-The specification has no such limit, so the spec vector `srv6-past-scratch-window` records this as a known difference.
+The [BPF comparison tests](dsl-semantics.md#testing-the-read-limit-with-srv6) set Lean's `Host.filterBytes` to `codegen.ScratchBufSize`.
 
 bpf-ninja's scratch buffer is a PerCPUArray map named `ninja_<label>_sc`, created by `createScratch`, with a 512-byte value.
 The tests in `pkg/kunai/dsltest` also use a map of the same `ScratchBufSize`.

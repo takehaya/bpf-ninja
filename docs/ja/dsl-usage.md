@@ -226,7 +226,9 @@ IPv4 / IPv6 / MAC のアドレスリテラルと CIDR は slice 後の幅と比�
 
 filter が読めるのはパケットの先頭 512 byte (`codegen.ScratchBufSize`) までです。fentry / fexit / tc ではこの分だけを scratch にコピーして読むため、そこから先の layer や field は match しません。`--mode xdp` はパケットを直接読むため、固定長の layer だけの chain なら 512 byte より先も読めます。
 
-一方、可変長の walk は host に関係なく 512 byte で打ち切られます。対象は IPv4 / TCP の option 領域、IPv6 拡張ヘッダ、SRv6 の segment list、GTP-U の extension header です。walk が 512 byte を越えるパケットや、walk より後ろの layer / field が 512 byte を越えるパケットは reject されます。Lean の仕様にはこの上限がありません。両者で結果が違う唯一の既知の例は、DECISIONS の D-029 追記 2 にある vector `srv6-past-scratch-window` です。
+一方、可変長の walk は host に関係なく 512 byte で打ち切られます。対象は IPv4 / TCP の option 領域、IPv6 拡張ヘッダ、SRv6 の segment list、GTP-U の extension header です。walk が 512 byte を越えるパケットや、walk より後ろの layer / field が 512 byte を越えるパケットは reject されます。
+
+[SRv6 の検証例](dsl-semantics.md#srv6-で読み取り上限を確かめる)では、TCP ヘッダーの末尾が 512 バイトに収まる場合と超える場合で、Lean と BPF の判定を比べています。
 
 #### フィールド参照
 

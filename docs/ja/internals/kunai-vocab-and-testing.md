@@ -369,10 +369,13 @@ vector は host の種類、式、パケット、action、set、期待する判�
 
 | `goStatus` と期待 | 確かめること |
 |---|---|
-| `mismatch` | 文書化した差であり、結果を記録するだけで合否は判定しません。 |
 | `notImplemented` | `Compile` が `ErrNotImplemented` を返すことです。 |
-| 期待が `illTyped` | `Compile` が `ErrNotImplemented` 以外のエラーを返すことです。 |
-| それ以外 | コンパイルでき、root があればパケットの判定が Lean と一致することです。 |
+| `ok` で期待が `illTyped` | `Compile` が `ErrNotImplemented` 以外のエラーを返すことです。 |
+| `ok` で期待が `accept` または `reject` | コンパイルでき、root があればパケットの判定が Lean と一致することです。 |
+
+`goStatus` が `ok` と `notImplemented` 以外ならテストは失敗します。
+[SRv6 の読み取り上限](../dsl-semantics.md#srv6-で読み取り上限を確かめる)を検査する `srv6-past-scratch-window` も照合対象です。
+Lean と BPF はどちらも 512 バイトを超える読み出しを拒否します。
 
 host の種類は `specHostCaps` が `Capabilities` に対応させ、`Kunai/Host.lean` の host と揃えています。
 set を宣言した vector では、`specSetSlots` が bpf-ninja と同じ規則で key の slot を割り当て、filter が書いた key を vector の要素と照合します。
@@ -391,8 +394,6 @@ Lean の仕様は、式の構文と意味論、aux header を読む p4lite の p
 そのため、spec vector の照合は、生成した命令が Lean の判定と同じ判定をすることを、選んだパケットについて確かめるものです。
 すべてのパケットで一致することの証明ではありません。
 
-実装には仕様に無い制限もあります。
-`ScratchBufSize` の 512 byte の打ち切りがその例で、vector `srv6-past-scratch-window` は `goStatus` に `mismatch` として記録しています。
 `notImplemented` の vector は、仕様では意味があるが Go が生成しない形です。
 
 verifier が受け付けるかどうかは、Lean の照合とは別に、kernel 上で load する試験が確かめます。

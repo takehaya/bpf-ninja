@@ -311,7 +311,7 @@ scan の長さは `FilterMinPrefix` が 1 から 512 の範囲にあればその
 可変長の walk はどのホストでもカーソルをこの値で打ち切ります。
 walk や、その後ろの読み出しが 512 バイトを越えるパケットは拒否されます。
 scratch にコピーするホストでは、512 バイトを越える固定長の層も R1 との bounds 検査で失敗します。
-仕様にはこの上限が無いため、spec の vector `srv6-past-scratch-window` が既知の差として記録しています。
+[BPF と照合するテスト](dsl-semantics.md#srv6-で読み取り上限を確かめる)では、Lean の `Host.filterBytes` に `codegen.ScratchBufSize` を設定します。
 
 bpf-ninja の scratch バッファは、`createScratch` が作る `ninja_<label>_sc` という PerCPUArray の map で、value の大きさは 512 バイトです。
 試験の `pkg/kunai/dsltest` も同じ `ScratchBufSize` の大きさの map を使います。

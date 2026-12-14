@@ -110,3 +110,7 @@ a page that links to the Japanese page.
 ### 3. Research material and talks
 
 - [eBPF Workshop 2026 publication](docs/publications/ebpf_workshop_2026/README.md) | The fixed version of the published paper and its reproduction artifacts
+
+### 4. Trivia
+
+- [The stories behind the icons and mascot](docs/en/icon-trivia.md) | Aubergine's fishing line, the two hooks in the bpf-ninja logo and the sweet that inspired Kunai's colors
