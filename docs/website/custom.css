@@ -191,6 +191,30 @@ main pre > code.hljs {
     border-radius: inherit;
 }
 
+/* Group a copyable --dsl-help command with its output. */
+.dsl-help pre:first-child {
+    margin-bottom: 0;
+    border-radius: 8px 8px 0 0;
+}
+.dsl-help pre + pre {
+    margin-top: 0;
+    border-top: 0;
+    border-radius: 0 0 8px 8px;
+}
+main .dsl-help pre + pre > code {
+    background: var(--tint);
+    color: var(--fg);
+}
+
+@media screen and (max-width: 760px) {
+    main .tunnel-examples pre > code {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        padding: 0.9em;
+        font-size: 1.3rem;
+    }
+}
+
 main blockquote, .chapter-opening {
     margin: 1.4em 0;
     padding: 0.1em 1.1em;

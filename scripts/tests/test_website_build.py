@@ -72,6 +72,20 @@ class TestWebsiteBuild(unittest.TestCase):
             filters = re.findall(r"`(eth/[^`\n]+)`", page)
             self.assertCountEqual(filters, [vectors[name]["expr"] for name in examples], lang)
 
+    def test_tunnel_help_excerpts_match_generated_protocol_reference(self):
+        example = re.compile(r"^```sh\n\./bpf-ninja --dsl-help (\w+)\n```\n\n```text\n(.+?)\n```",
+                             re.MULTILINE | re.DOTALL)
+        for lang in ("ja", "en"):
+            book = ROOT / "docs" / lang
+            page = (book / "examples/tunnel-filters.md").read_text()
+            reference = (book / "cli/generated/protocols.md").read_text()
+            excerpts = example.findall(page)
+            self.assertCountEqual([name for name, _ in excerpts], ["vxlan", "gtp", "srv6"], lang)
+            for name, lines in excerpts:
+                with self.subTest(lang=lang, protocol=name):
+                    output = reference.split(f"## {name}\n\n```text\n", 1)[1].split("```", 1)[0]
+                    self.assertIn(f"\n{lines}\n", "\n" + output)
+
     def test_asset_urls_follow_content_in_nested_and_print_pages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             book = Path(tmp)
