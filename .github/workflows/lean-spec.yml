@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths:
       - "spec/lean/**"
+      - "docs/*/dsl-semantics.md"
+      - "scripts/tests/test_website_build.py"
+      - "pkg/kunai/codegen/codegen.go"
       - "pkg/kunai/dsltest/testdata/spec_vectors*.json"
       - "pkg/kunai/protocols/**"
       - "pkg/kunai/vocab/**"
@@ -15,6 +18,9 @@ on:
   pull_request:
     paths:
       - "spec/lean/**"
+      - "docs/*/dsl-semantics.md"
+      - "scripts/tests/test_website_build.py"
+      - "pkg/kunai/codegen/codegen.go"
       - "pkg/kunai/dsltest/testdata/spec_vectors*.json"
       - "pkg/kunai/protocols/**"
       - "pkg/kunai/vocab/**"
@@ -49,3 +55,7 @@ jobs:
           diff -u pkg/kunai/dsltest/testdata/spec_vectors.json /tmp/spec_vectors.json
           spec/lean/.lake/build/bin/gen --generated > /tmp/spec_vectors_gen.json
           diff -u pkg/kunai/dsltest/testdata/spec_vectors_gen.json /tmp/spec_vectors_gen.json
+      - name: Check published filter examples against Lean and the Go parser
+        run: |
+          python3 -m unittest scripts.tests.test_website_build.TestWebsiteBuild.test_semantics_examples
+          go test ./pkg/kunai/dsltest -run '^TestSpec(ASTRoundTrip|Vectors)$'

@@ -197,9 +197,11 @@ The field-ref shapes, that is, the field accesses you can use in a where clause:
 
 #### Quantifiers and limits
 
-`any(EXPR)` (∃) treats the unindexed aux header stack reference in EXPR as the iteration variable and is true when at least one entry satisfies EXPR. `all(EXPR)` (∀) is true when every entry satisfies EXPR. EXPR must contain exactly one unindexed stack reference; zero or more than one is a parse-time error.
+`any(EXPR)` is true if an entry in the auxiliary header stack satisfies `EXPR`.
+`all(EXPR)` is true if the parser retained every entry and each satisfies `EXPR`.
+The body may refer to the same stack several times without an index. The resolver requires exactly one stack to iterate.
 
-The loop is unrolled statically for the stack capacity unless the expression meets the `bpf_loop` condition in [Read the Kunai compiler pipeline (§5.5)](./dsl-internals.md#55-expand-any-and-all). Parent-counted stacks such as SRv6 segments add an `iter < parent.last_entry+1` guard per iteration so entries past the real count do not match. For example, `where any(srv6.segments.addr == fc00::1)` checks whether the path contains that segment. `any` and `all` range only over aux header stacks, not quantified layers such as `vlan+`, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a parse-time error.
+The loop is unrolled statically for the stack capacity unless the expression meets the `bpf_loop` condition in [Read the Kunai compiler pipeline (§5.5)](./dsl-internals.md#55-expand-any-and-all). Parent-counted stacks such as SRv6 segments add an `iter < parent.last_entry+1` guard per iteration so entries past the real count do not match. For example, `where any(srv6.segments.addr == fc00::1)` checks whether the path contains that segment. `any` and `all` range only over aux header stacks, not quantified layers such as `vlan+`, so `eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` is a type error.
 
 Key limits of the where clause:
 

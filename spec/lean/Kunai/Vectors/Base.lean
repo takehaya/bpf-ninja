@@ -19,12 +19,10 @@ inductive GoStatus
   | ok
   /-- `Compile` returns `codegen.ErrNotImplemented`; the verdict is not checked. -/
   | notImplemented
-  /-- `Compile` succeeds but the BPF program disagrees or fails to load; logged, not asserted. -/
-  | mismatch
   deriving Repr, BEq, DecidableEq
 
 def GoStatus.text : GoStatus → String
-  | .ok => "ok" | .notImplemented => "notImplemented" | .mismatch => "mismatch"
+  | .ok => "ok" | .notImplemented => "notImplemented"
 
 structure Vector where
   id : String
@@ -37,8 +35,14 @@ structure Vector where
   goStatus : GoStatus := .ok
   note : String := ""
 
+/-- The same filter input limit applies to golden packets and mutations.
+Keep the entire packet in the JSON so the BPF wrapper performs its own copy. -/
+def Vector.evalOn (v : Vector) (packet : Packet) : Result :=
+  let host := v.host.host v.action v.sets
+  eval { host with filterBytes := some scratchBufSize } vocab v.ast packet
+
 def Vector.check (v : Vector) : Bool :=
-  eval (v.host.host v.action v.sets) vocab v.ast v.packet == v.expected
+  v.evalOn v.packet == v.expected
 
 /-- `vector name := { … }` defines the vector and its `decide` proof. -/
 macro "vector " n:ident " := " v:term : command =>

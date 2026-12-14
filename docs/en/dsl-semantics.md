@@ -54,7 +54,8 @@ An overbar denotes zero or more elements. A trailing `?` marks an optional eleme
 | `L ::= alt(L̄)` | Choice of 2 to 4 `proto` branches. Sizes may differ. |
 | `q ::= 1 \| ? \| + \| * \| {n,m} \| {n,}` | Repetition count with `n,m ∈ ℕ` |
 | `π ::= cmp(f, op_c, v)` | Compare a field with a literal |
-| `π ::= in(f, v̄)` | List of integers or ranges `lo..hi`. Both endpoints must fit the width of `f`. |
+| `π ::= in(f, v̄)` | Integers, network literals or ranges `lo..hi` (§13.7) |
+| `π ::= in(f, @name)` | Membership in a set declared by the host (§13.7) |
 | `π ::= valid` | `[options.valid]` checks the option region for errors (D-029) |
 
 The code generator does not support `has`, so `π` excludes it.
@@ -66,7 +67,7 @@ Use the bitwise `&` operator in §6.1 to test bits.
 | --- | --- |
 | `w ::= or(w, w) \| and(w, w) \| not(w)` | Disjunction, conjunction and negation |
 | `w ::= atom_arith(e, op_c, e)` | Compare arithmetic expressions |
-| `w ::= atom_lit_cmp(f, op_c, v_net)` | The network literal can appear on either side |
+| `w ::= atom_lit_cmp(f, op_eq, v_net)` | The network literal can appear on either side |
 | `w ::= atom_action(a)` | `action == XDP_*` |
 | `w ::= atom_quant(κ, w)` | `κ ∈ {any, all}` |
 | `w ::= atom_bool_lit(b)` | `b ∈ {true, false}` |
@@ -108,7 +109,7 @@ The parser maps each form to a `CaptureKind` in the AST.
 
 | Spec form | AST and range |
 | --- | --- |
-| `all` | `CapAll`<br>the whole scratch buffer |
+| `all` | `CapAll`<br>The whole packet in the model. The host applies its default capture limit. |
 | `headers` | `CapHeaders`<br>headers accumulated up to the end of the chain |
 | `headers+N` | `CapHeadersPlus`<br>the above + N bytes |
 | `label+N` / `proto+N` / `layer-target` | `CapToLayer` (`Extra=N`)<br>up to the target layer + N bytes |
@@ -183,7 +184,7 @@ In `ipv4.ttl + 1`, the width of `ttl` sets the type of `1` to `Int<8>`. The expr
 
 | Rule | Premises | Conclusion |
 | --- | --- | --- |
-| `T-ArithBin` | `Γ ⊢ e₁ : Int<N>`<br>`Γ ⊢ e₂ : Int<M>`<br>`op_a ∈ {+, −, *, /, %, &, \|, ^, <<, >>}`<br>`op_a ∈ {/, %} ⇒ e₂ ≠ const(0)` | `Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>` |
+| `T-ArithBin` | `Γ ⊢ e₁ : Int<N>`<br>`Γ ⊢ e₂ : Int<M>`<br>`op_a ∈ {+, −, *, /, %, &, \|, ^, <<, >>}`<br>`op_a ∈ {/, %} ⇒ e₂ ∉ {const(0), wide(0)}`<br>`max(N, M) > 64 ⇒ op_a ∈ {+, −}` | `Γ ⊢ binop(op_a, e₁, e₂) : Int<max(N, M)>` |
 
 </div>
 
@@ -193,6 +194,19 @@ Type computation treats it like any other binary operand, but in practice a stat
 
 For literal narrowing, when `Γ ⊢ e₁ : Int<·>`, N is decided by the surrounding context, and the literal goes through the fit check (§7).
 That context is either the width of the field it is compared with, or the width of the other operand of an arithmetic binop.
+
+#### Division and remainder by zero
+
+A literal zero divisor is a type error.
+If a field evaluates to zero at runtime, the rules in §13.9 apply.
+These examples use `tcp.dport = 80` and `ipv4.ttl = 0`.
+
+| Filter | Result |
+| --- | --- |
+| `eth/ipv4/tcp where (tcp.dport / 0) == 0` | Type error |
+| `eth/ipv4/tcp where (tcp.dport % 0) == 80` | Type error |
+| `eth/ipv4/tcp where (tcp.dport / ipv4.ttl) == 0` | Accept because the quotient is 0 |
+| `eth/ipv4/tcp where (tcp.dport % ipv4.ttl) == 80` | Accept because the remainder is 80 |
 
 ### 12.3 Comparison
 
@@ -229,7 +243,7 @@ In a Boolean context, an integer expression `e` means `e != 0`.
 | `T-And` | `Γ ⊢ w₁ : Bool`<br>`Γ ⊢ w₂ : Bool` | `Γ ⊢ and(w₁, w₂) : Bool` |
 | `T-Or` | `Γ ⊢ w₁ : Bool`<br>`Γ ⊢ w₂ : Bool` | `Γ ⊢ or(w₁, w₂) : Bool` |
 | `T-Not` | `Γ ⊢ w : Bool` | `Γ ⊢ not(w) : Bool` |
-| `T-Quant` | `Γ, x : aux-stack(s) ⊢ w : Bool`<br>`κ ∈ {any, all}`<br>Exactly one unindexed reference to `s` in `w` denotes the iteration variable `x` | `Γ ⊢ atom_quant(κ, w) : Bool` |
+| `T-Quant` | `Γ, x : aux-stack(s) ⊢ w : Bool`<br>`κ ∈ {any, all}`<br>`w` iterates one stack `s`. All unindexed references to it denote the same element `x`. | `Γ ⊢ atom_quant(κ, w) : Bool` |
 
 </div>
 
@@ -307,6 +321,9 @@ The arrow `⇓` relates an expression or filter to its final result (big-step se
 ### 13.1 States and judgments
 
 The packet `P` is an immutable byte sequence.
+When the host sets a read limit `B`, the chain, `where` and capture conditions see only the first `min(B, |P|)` bytes.
+Without a limit they see the whole packet. Capture ranges in §13.6 refer to the original packet.
+
 Reading each layer updates the state `σ = ⟨π, α, Λ⟩`.
 Here `π` denotes the cursor. In §11 it denotes a predicate.
 
@@ -322,7 +339,7 @@ Here `π` denotes the cursor. In §11 it denotes a predicate.
 | `⟨L̄, σ⟩ ⇓_P ✗` | The chain fails |
 | `⟨w, σ⟩ ⇓_P b` | The `where` expression yields `b ∈ Bool` |
 | `⟨e, σ⟩ ⇓_P n` | Arithmetic yields `n ∈ Int` |
-| `⟨F, P⟩ ⇓ accept(α, Λ, captures) \| reject` | Final filter verdict |
+| `⟨F, P⟩ ⇓ accept(captures) \| reject` | Final filter verdict |
 
 ### 13.2 The whole filter
 
@@ -332,7 +349,7 @@ The filter accepts a packet when the chain succeeds and both the filter and capt
 
 | Rule | Premises | Conclusion |
 | --- | --- | --- |
-| `E-Filter-Accept` | `⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓`<br>`w` absent or `⟨w, ⟨π', α', Λ'⟩⟩ ⇓_P true`<br>`captures = eval-captures(c̄, ⟨π', α', Λ'⟩, P)` | `⟨⟨L̄, w?, c̄⟩, P⟩ ⇓ accept(α', Λ', captures)` |
+| `E-Filter-Accept` | `⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓`<br>`w` absent or `⟨w, ⟨π', α', Λ'⟩⟩ ⇓_P true`<br>`captures = eval-captures(c̄, ⟨π', α', Λ'⟩, P)` | `⟨⟨L̄, w?, c̄⟩, P⟩ ⇓ accept(captures)` |
 | `E-Filter-Reject-Chain` | `⟨L̄, ⟨0, ∅, ∅⟩⟩ ⇓_P ✗` | `⟨F, P⟩ ⇓ reject` |
 | `E-Filter-Reject-Where` | Chain succeeds and `⟨w, σ⟩ ⇓_P false` | `⟨F, P⟩ ⇓ reject` |
 
@@ -361,7 +378,7 @@ Bind the label `ℓ` if present and test the bracket predicates in the updated s
 | --- | --- | --- |
 | `E-Layer-Proto-1` | `π + \|p_header\| ≤ \|P\|`<br>`parent_dispatch(p, ⟨π, α, Λ⟩, P) = ok`<br>`⟨α', ok⟩ = aux-extract(p, π, P, α)`<br>`inst = layer-instance-of(p, π, ok)`<br>`π' = π + total_bytes(p, P, π)`<br>`Λ' = Λ ⊕ {ℓ ↦ inst}`<br>`∀ ρ ∈ π̄. ⟨ρ, ⟨π', α', Λ'⟩⟩ ⇓_P true` | `⟨L, ⟨π, α, Λ⟩⟩ ⇓_P ⟨π', α', Λ'⟩ ✓` |
 | `E-Layer-Proto-1-Fail-Bounds` | `π + \|p_header\| > \|P\|` | `⟨L, σ⟩ ⇓_P ✗` |
-| `E-Layer-Proto-1-Fail-Disp` | `parent_dispatch(p, σ, P) = mismatch` | `⟨L, σ⟩ ⇓_P ✗` |
+| `E-Layer-Proto-1-Fail-Disp` | `parent_dispatch(p, σ, P) = miss` | `⟨L, σ⟩ ⇓_P ✗` |
 | `E-Layer-Proto-1-Fail-Pred` | `∃ ρ ∈ π̄. ⟨ρ, σ'⟩ ⇓_P false` | `⟨L, σ⟩ ⇓_P ✗` |
 
 </div>
@@ -387,11 +404,13 @@ This check runs before the dispatch constant kind is inspected.
 Otherwise, it decides as follows (D-017):
 
 - If the parent layer's dispatch const is a Field, that parent field's value decides.
-- If the dispatch const is NO_CHECK, the result is always ok.
+- `NO_CHECK` returns `ok` unless the end mark has already caused a `miss`.
 - If there is no const and p is self-validating (its parser block has `default: reject`), p's own header check (such as `version == 4` for ipv4) decides.
 
 If a parent const exists and p's own header check fails, the result is [E-Layer-Proto-1-Fail-Pred], not miss.
-Putting `?` / `*` / `{0,m}` under NO_CHECK is a type error, because absence cannot be detected.
+A `NO_CHECK` edge usually cannot detect absence, so `?`, `*` and `{0,m}` are type errors.
+An edge back to the same protocol is an exception when its header carries an end mark.
+For example, `s = 1` on the first MPLS label causes the next `mpls?` to be skipped.
 
 ### 13.5 Quantifiers
 
@@ -453,6 +472,9 @@ Proved in Lean 4
 For the same protocol layer, `?` and `{0,1}` produce identical evaluation results.
 Both skip the layer only on a dispatch miss.
 
+- `eth/mpls/mpls?/ipv4/tcp`
+- `eth/mpls/mpls{0,1}/ipv4/tcp`
+
 [Read the theorem and proof of `opt_eq_range`](../../spec/lean/Kunai/Laws.lean#L82-L90)
 
 </div>
@@ -476,6 +498,7 @@ Each capture condition combines with the filter condition by logical AND (D-021)
 | `gate(cap(spec, ε), σ)` | `true` |
 | `gate(cap(spec, w), σ)` | `⟨w, σ⟩ ⇓_P true` |
 
+Lean returns a pair of offsets for each clause. The notation below also shows the corresponding bytes.
 Each result is a triple `(offset_start, offset_end, view)` with `view ⊆ P[offset_start..offset_end]`.
 The table abbreviates the view as `…`.
 
@@ -561,7 +584,7 @@ These filters accept exactly the same packets.
 - `eth/ipv4/tcp[dport < 1024]`
 - `eth/ipv4/tcp where tcp.dport < 1024`
 
-[Read the proof for this example](../../spec/lean/Kunai/Laws.lean#L677-L682)
+[Read the proof for this example](../../spec/lean/Kunai/Laws.lean#L694-L718)
 
 [The general theorem `bracket_iff_where_eval`](../../spec/lean/Kunai/Laws.lean#L612-L671) requires a mandatory, unquantified layer that its protocol name identifies uniquely.
 The bracket form must type-check and have a single comparison on that layer.
@@ -592,7 +615,7 @@ If neither accepts, the reasons for failure can differ.
 | Rule | Premises | Conclusion |
 | --- | --- | --- |
 | `E-W-Arith` | `⟨e₁, σ⟩ ⇓_P n₁`<br>`⟨e₂, σ⟩ ⇓_P n₂`<br>`op_c(n₁, n₂) = b` | `⟨atom_arith(e₁, op_c, e₂), σ⟩ ⇓_P b` |
-| `E-W-LitCmp` | `⟨field(f), σ⟩ ⇓_P n`<br>`v_n = lift(v_net)`<br>`op_c(n, v_n) = b` | `⟨atom_lit_cmp(f, op_c, v_net), σ⟩ ⇓_P b` |
+| `E-W-LitCmp` | `⟨field(f), σ⟩ ⇓_P n`<br>`v_n = lift(v_net)`<br>`op_eq(n, v_n) = b` | `⟨atom_lit_cmp(f, op_eq, v_net), σ⟩ ⇓_P b` |
 | `E-W-Action` | fexit only<br>`a_actual = host-action-of(σ)`<br>`op_c(a_actual, a) = b` | `⟨atom_action(action == a), σ⟩ ⇓_P b` |
 | `E-W-Exists` | `(LayerInst × AuxName) ∈ dom(α)` | `⟨atom_bool_exists(f_aux), σ⟩ ⇓_P true` |
 | `E-W-Exists` | `(LayerInst × AuxName) ∉ dom(α)` | `⟨atom_bool_exists(f_aux), σ⟩ ⇓_P false` |
@@ -608,9 +631,12 @@ If neither accepts, the reasons for failure can differ.
 | Rule | Premises | Conclusion |
 | --- | --- | --- |
 | `E-W-Any` | `∃ i ∈ [0, count(stack(σ))). ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true` | `⟨any(w), σ⟩ ⇓_P true` |
-| `E-W-All` | `∀ i ∈ [0, count(stack(σ))). ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true` | `⟨all(w), σ⟩ ⇓_P true` |
+| `E-W-All` | `present(stack(σ)) ∧ ¬truncated(stack(σ))`<br>`∀ i ∈ [0, count(stack(σ))). ⟨w[x ↦ stack[i]], σ⟩ ⇓_P true` | `⟨all(w), σ⟩ ⇓_P true` |
 
 </div>
+
+If the parser dropped entries because the stack filled up, `all` is false because it cannot check every entry.
+`any` checks the retained entries (§14.5).
 
 On an empty stack, `any` is false and `all` is true.
 If `?` or `*` skipped the entire layer that owns the stack, both are false (D-003, D-007).
@@ -624,7 +650,7 @@ If `?` or `*` skipped the layer of `f`, the atom containing `f` evaluates to fal
 
 | Rule | Premises | Conclusion |
 | --- | --- | --- |
-| `E-A-Const` | None | `⟨const(n), σ⟩ ⇓_P n` |
+| `E-A-Const` | §7.3 determines the width `N` | `⟨const(n), σ⟩ ⇓_P n mod 2^N` |
 | `E-A-Wide` | None | `⟨wide(n), σ⟩ ⇓_P n` |
 | `E-A-Field` | `load(f, σ, P) = n` | `⟨field(f), σ⟩ ⇓_P n` |
 | `E-A-BinOp` | `⟨e₁, σ⟩ ⇓_P n₁`<br>`⟨e₂, σ⟩ ⇓_P n₂`<br>`w = max(width(e₁), width(e₂))`<br>Compute `r` using the table below | `⟨binop(op_a, e₁, e₂), σ⟩ ⇓_P r` |
@@ -817,15 +843,18 @@ The test vectors are `tcp-opts-valid-with-two-options` and `tcp-opts-valid-with-
 
 ### 15.2 Soundness conjecture (correctness of the code generator)
 
-For any `F, P`, assume `Γ ⊢ F : FilterOK` and `kunai.Compile(F) = (insns, _, nil)`.
+Assume `Γ ⊢ F : FilterOK` and that `kunai.Compile` succeeds.
+Give Lean and the runtime the same host settings `H`, vocabulary `V` and packet `P`.
+`H.filterBytes` bounds how many bytes the filter can read.
 The conjecture is that the two judgments in each row are equivalent.
 
 | Execution | Specification |
 | --- | --- |
-| `run(insns, P) ↓ accept(α, Λ, captures)` | `⟨F, P⟩ ⇓ accept(α, Λ, captures)` |
-| `run(insns, P) ↓ reject` | `⟨F, P⟩ ⇓ reject` |
+| `run(insns, P) ↓ accept` | `∃ cs. eval H V F P = accept(cs)` |
+| `run(insns, P) ↓ reject` | `eval H V F P = reject` |
 
-Here `run(insns, P)` is the result of running `insns` as XDP after the kernel BPF verifier accepts them.
+`run` executes the verified instructions in XDP and includes the host's set lookups in its verdict.
+The table compares acceptance and rejection. Section 15.4 describes the separate checks on capture ranges `cs`.
 
 The conjecture raises three proof obligations. A complete proof remains open.
 
@@ -847,7 +876,7 @@ The resolver walks the AST recursively from the root. Each §12 rule maps to a r
 | T-IntLit + narrow | `resolve/typing.go::checkArithExpr` |
 | T-CmpEq-Int / T-CmpOrd-Int | `resolve/typing.go::checkArithCondition` (through `arithCmpTargetBits`) |
 | T-CmpCIDR4 / T-CmpCIDR6 | `resolve/typing.go::checkLiteralWidthShape` |
-| T-Where-Bool-Decay | rewritten to WAtomArith by the parser (parseCmpOrBoolAtom) |
+| T-Where-Bool-Decay | rewritten to WAtomArith by the parser (whereBool) |
 | T-And / T-Or / T-Not | the `WAnd / WOr / WNot` branches of `resolve/where.go::resolveWhere` |
 | T-Quant | `resolve/where.go::findQuantTarget` |
 
@@ -872,8 +901,8 @@ Here `σ_bpf` encodes the evaluation state `σ` as BPF registers and stack state
 
 Typical sub-lemmas:
 
-- Arith binop simulation: `binop(+, e₁, e₂) ⇓ n₁ + n₂ mod 2^w` ⟺ the `add R3, R5` (BPF 64-bit add) emitted by `gen(...)` produces the same result.
-- Cmp simulation: `cmp(e, ==, v) ⇓ b` ⟺ the routing of the emitted `JEq R3, imm, label` agrees; b=true when the jump target == fallthrough.
+- For operands up to 64 bits, `add R3, R5` must produce `(n₁ + n₂) mod 2^64` (§13.9).
+- For equality, `JEq R3, imm, label` must branch to `label` when the operands are equal and fall through otherwise.
 - Chain step simulation: `π' = π + total_bytes` of `[E-Layer-Proto-1]` ⟺ the emitted `add R4, |hdr|`, where `R4` is the cursor.
 
 A mechanical proof could encode BPF instructions as uninterpreted functions in SMT; this project instead relies on empirical checks: passing the verifier, and packet tests with dsltest.
@@ -901,8 +930,24 @@ The Go resolver checks the §12 rules in `resolve/typing.go` and `resolve/typing
 It also rejects ordered comparisons on Booleans and network literals.
 The [Kunai semantics decision log](./spec/lean-decisions.md) records clarifications and differences from the Go implementation.
 
-The tests log documented differences (`goStatus = mismatch`) without asserting equality for those cases.
+CI matches the filters starting with `eth/` on this page to Lean's output and checks that the Go parser builds the same syntax trees.
+For unsupported expressions (`goStatus = notImplemented`), Go must return `ErrNotImplemented`.
+For accepted examples using only `headers`, `headers+N` or `absolute N`, the tests also compare the largest capture end offset.
 The machine proofs do not cover code generation correctness or acceptance by the kernel verifier (§15.3).
+
+#### Testing the read limit with SRv6
+
+Apply `eth/ipv6/srv6/tcp where tcp.dport == 80` to packets with destination port 80.
+The BPF tests give Lean the same limit generated from `codegen.ScratchBufSize` (512 bytes).
+With `n` segments and no options or TLVs, reading the complete TCP header requires `14 + 40 + 8 + 16n + 20` bytes.
+
+| Segments | BPF and Lean verdict |
+| --- | --- |
+| 26 | Accept. The headers fit in 498 bytes even when the payload extends past byte 512. |
+| 27 | Reject. The TCP header ends at byte 514. |
+| 30 | Reject. The SRv6 header ends at byte 542. |
+
+With no host read limit, Lean accepts the same 27-segment packet.
 
 #### Known verifier corner cases
 

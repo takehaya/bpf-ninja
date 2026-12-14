@@ -22,6 +22,9 @@ structure SetDecl where
   deriving Repr, BEq, DecidableEq
 
 structure Host where
+  /-- Number of bytes visible to the filter. The abstract host sees the
+  full packet. The BPF wrapper supplies its scratch buffer capacity. -/
+  filterBytes : Option Nat := none
   packetStartsAtL3 : Bool := false
   /-- The kernel moved the outer VLAN tag (802.1Q or 802.1ad) into skb
   metadata before the program ran, and the host hands the filter the

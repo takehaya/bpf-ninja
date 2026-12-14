@@ -184,6 +184,11 @@ private def checkArith (c : Ctx) (bound : List (String × String)) (ctx : Nat) :
   | .wide n => discard <| wideLit n
   | .field f => discard <| checkRef c bound f
   | .bin op l r => do
+    -- T-ArithBin only excludes a literal zero. A field that evaluates to
+    -- zero still uses the run-time division and remainder rules (D-022).
+    if r == .const 0 || r == .wide 0 then
+      if op == .div then throw "division by zero"
+      if op == .mod then throw "modulo by zero"
     let (cl, cr) := sideWidths (← stop (arithWidth c l)) (← stop (arithWidth c r))
     discard <| stop (wideArithWidth (max cl cr) op)
     checkArith c bound cl l

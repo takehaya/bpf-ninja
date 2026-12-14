@@ -25,19 +25,12 @@ def mutations (P : Packet) : List (String × Packet) :=
   (truncLengths n).map (fun k => (s!"trunc{k}", P.take k))
     ++ (flipPositions n).map fun i => (s!"flip{i}", P.set i ((P.getD i 0) ^^^ 0xff))
 
-/-- Mutations known to hit a documented Go divergence (DECISIONS.md); the
-generated vector inherits its base vector's `goStatus` otherwise. -/
-def goOverrides : List (String × GoStatus × String) := []
-
 def Vector.mutate (v : Vector) : List Vector :=
   match v.expected with
   | .illTyped _ => []
   | _ => (mutations v.packet).map fun (tag, P) =>
     let id := v.id ++ "/" ++ tag
-    let (goStatus, note) := match goOverrides.find? (·.1 == id) with
-      | some (_, g, n) => (g, n)
-      | none => (v.goStatus, "generated from " ++ v.id)
-    { v with id, packet := P, expected := eval (v.host.host v.action v.sets) vocab v.ast P, goStatus, note }
+    { v with id, packet := P, expected := v.evalOn P, note := "generated from " ++ v.id }
 
 def generatedVectors : List Vector := vectors.flatMap Vector.mutate
 

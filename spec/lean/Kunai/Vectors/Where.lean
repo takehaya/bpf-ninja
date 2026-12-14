@@ -73,14 +73,24 @@ vector whereShiftMasked := {
 vector whereNoWrap := {
   id := "where-arith-no-wrap", ast := W (cmp (.bin .add ttl (k 1)) .gt (k 200)),
   packet := eth 0x0800 ++ ipv4 6 (ttl := 255) ++ tcp 12345 80 ++ payload 5, expected := .accept [],
-  note := "D-015: 255 + 1 = 256 in Int<64>; §13.9 as written would give 0" }
+  note := "D-015: 255 + 1 = 256 in Int<64>" }
+vector whereDivLiteralZero := {
+  id := "where-div-by-zero-literal", ast := W (cmp (.bin .div dport (k 0)) .eq (k 0)),
+  expected := .illTyped "division by zero" }
+vector whereModLiteralZero := {
+  id := "where-mod-by-zero-literal", ast := W (cmp (.bin .mod dport (k 0)) .eq (k 80)),
+  expected := .illTyped "modulo by zero" }
+vector whereNestedDivZero := {
+  id := "where-div-by-zero-nested", ast := W (.or (.boolLit true)
+    (cmp (.bin .add ttl (.bin .div dport (k 0))) .eq (k 0))),
+  expected := .illTyped "division by zero" }
 vector whereDivZero := {
   id := "where-div-by-zero-dynamic", ast := W (cmp (.bin .div dport ttl) .eq (k 0)),
   packet := eth 0x0800 ++ ipv4 6 (ttl := 0) ++ tcp 12345 80 ++ payload 5, expected := .accept [], note := "§13.9: n₂ = 0 ⇒ 0" }
 vector whereModZero := {
   id := "where-mod-by-zero-dynamic", ast := W (cmp (.bin .mod dport ttl) .eq (k 80)),
   packet := eth 0x0800 ++ ipv4 6 (ttl := 0) ++ tcp 12345 80 ++ payload 5, expected := .accept [],
-  note := "D-022: BPF MOD by zero leaves the dividend; §13.9 says 0" }
+  note := "D-022: BPF MOD by zero leaves the dividend" }
 vector whereMixedWidth := {
   id := "where-mixed-width", ast := W (cmp (.bin .add ttl dport) .eq (k 144)),
   expected := .accept [], note := "Int<8> + Int<16>: 64 + 80" }
@@ -167,6 +177,12 @@ def tcpPred (p : Predicate) : Filter := { layers := [P "eth", P "ipv4", .proto {
 
 vector predCmp := {
   id := "pred-cmp", ast := tcpPred (.cmp (f "dport") .lt (.int 1024)), expected := .accept [] }
+vector whereDportLt := {
+  id := "where-dport-lt", ast := W (cmp dport .lt (k 1024)), expected := .accept [] }
+vector predCmpBoundary := {
+  id := "pred-cmp-boundary", ast := predCmp.ast, packet := ethIPv4TCP (dport := 1024), expected := .reject }
+vector whereDportBoundary := {
+  id := "where-dport-boundary", ast := whereDportLt.ast, packet := ethIPv4TCP (dport := 1024), expected := .reject }
 vector predCmpMiss := {
   id := "pred-cmp-miss", ast := tcpPred (.cmp (f "dport") .gt (.int 1024)), expected := .reject }
 vector predInList := {
@@ -343,6 +359,11 @@ vector capAll := {
   ast := { layers := chain3, captures := [{ spec := .all }, { spec := .headers }, { spec := .headersPlus 16 },
     { spec := .absolute 32 }, { spec := .toLayer "ipv4" 4 }, { spec := .toLayer "tcp" 0 }] },
   expected := .accept [(0, 59), (0, 54), (0, 59), (0, 32), (14, 38), (34, 54)] }
+set_option maxRecDepth 16384 in
+vector capPastFilterWindow := {
+  id := "capture-past-filter-window", ast := { layers := chain3, captures := [{ spec := .absolute 530 }] },
+  packet := ethIPv4TCP ++ payload 500, expected := .accept [(0, 530)],
+  note := "The filter only needs 54 bytes. The capture bound refers to the full packet." }
 vector capWhereFalse := {
   id := "cap-where-false-rejects",
   ast := { layers := chain3, captures := [{ spec := .all, cond := some (cmp dport .eq (k 80)) }, { spec := .headers, cond := some (cmp dport .eq (k 1)) }] },
@@ -1399,18 +1420,19 @@ def whereVectors : List Vector := [
   whereAltL3AfterOpt, whereAltL3AfterOptOther,
   whereCmpOps, whereLitIPv4, whereCIDRIn, whereCIDRNe, whereCIDR0, whereCIDR0Ne, whereCIDR0NeOr, whereCIDR0NeNot, predCIDR0Ne, whereMAC, whereIPv6CIDR, whereIPv6Eq,
   whereNegLitMiss, whereNegLitHit, whereConstFold,
-  whereArithOps, whereBitwise, whereShiftMasked, whereNoWrap, whereDivZero, whereModZero, whereMixedWidth,
+  whereArithOps, whereBitwise, whereShiftMasked, whereNoWrap, whereDivLiteralZero, whereModLiteralZero, whereNestedDivZero,
+  whereDivZero, whereModZero, whereMixedWidth,
   whereTrue, whereFalse, whereDecay, whereNot, whereOr, whereBoolEqIff, whereBoolEqXor,
   whereAbsentFalse, whereAbsentNot, whereAbsentNe, whereOptPresent, whereAfterOptional, whereAfterOptionalAbsent,
   whereLabelRepeatedLast, whereLabelRepeatedFirstMiss, whereRepeatedUnlabelled, wherePastQuantified, whereLabels, whereAmbiguous,
   actionEntry, actionHit, actionMiss, actionUnknown,
-  predCmp, predCmpMiss, predInList, predInListMiss, predInRange, typPredInRangeWide, typPredCmpRange, predInRangeMiss, predNegative, predIPv4,
+  predCmp, whereDportLt, predCmpBoundary, whereDportBoundary, predCmpMiss, predInList, predInListMiss, predInRange, typPredInRangeWide, typPredCmpRange, predInRangeMiss, predNegative, predIPv4,
   predInListIPv4, predInListIPv4Miss, predInListCidr4, predInListCidr4Zero, predInListIPv4IntMixed, predInListIPv4RangeMixed, predInListMac, predInListMacMiss,
   predInListMacFirst, predInListCidr4ThenHost, predInListCidr4Miss, predInListCidr4RangeMixed, predInListMacIntMixed, predInListMacIntMixedHit, predInListMacIntNegative, predInListMacIntOnly, predInListMacRangeMixed, predInListMacRangeLoHit, predInListMacRangeHiHitFirst, predInListMacRangeLoMiss, predInListMacRangeHiMiss, predInListMacRangeWordDecides, predInListMacRangeWordBetween, predInListMacRangeCarryMiss, predInListMacRangeCarryHit, predInListMacRangeFull, predInListMacRangeLoZeroHit, predInListMacRangeLoZeroMiss, predMacIntNegativeEq, predMacIntEq, predMacIntEqMiss, predMacIntGt, predMacIntLeMiss, predMacEq, predMacEqMiss,
   predInListIPv6, predInListCidr6, predInListCidr6LowHalf, predInListIPv6First, predInListCidr6Zero, predInListIPv6Miss, predInListIPv6IntMixed, predInListIPv6IntMixedHit, predInListIPv6IntNegative, predInListIPv6IntNegativeMiss, predInListIPv6RangeMixed, predInListIPv6RangeFirst, predInListIPv6RangeBelow, predInListIPv6RangeAbove, predInListIPv6RangeSingle, predInListIPv6RangeLow64, predInListIPv6RangeHighHalf, predInListIPv6RangeToMax, predInListIPv6RangeMiss, predIPv6Slice48InListMacInt, predIPv6Slice48InListIntRange, predIPv6Slice48InListMacRange, predIPv6Slice48InListMacRangeMiss, predIPv6IntEq, predIPv6IntEqMiss, predIPv6IntNe, predIPv6IntLt, predIPv6IntLtMiss, ipv6DstLow32InListIPv4, ipv6DstLow48InListMac,
   predCmpIPv4Gt, predCmpIPv4LeMiss, predCmpIPv4GeBoundary, predCmpIPv4LtBoundary, predCmpMacLt, predCmpMacLtBoundary, predCmpMacGtWord, predCmpIPv4GtByteOrder, predCmpIPv4Lt, predCmpIPv4GtBoundary, predCmpIPv4Le, predCmpIPv4GeMiss, predCmpMacGe, predCmpMacLeMiss, predCmpMacGtMiss, predCidr4Ne, typPredCidrOrdered,
   predCmpIPv6Lt, predCmpIPv6LtBoundary, predCmpIPv6GeHigh, predCmpIPv6LtHighDecides, predCmpIPv6Le, predCmpIPv6Gt, predCmpIPv6GeMiss, predCmpIPv6GtSignLow, predCmpIPv6LtSignHigh, typPredCidr6Ordered, ipv6DstLow32Gt,
-  capAll, capWhereFalse, capWhereTrue, capLabel, capAbsent, capPresent, capAltMemberPresent, capAltMemberAbsent, capAltMemberByName,
+  capAll, capPastFilterWindow, capWhereFalse, capWhereTrue, capLabel, capAbsent, capPresent, capAltMemberPresent, capAltMemberAbsent, capAltMemberByName,
   capHeadersIPv4Options, capHeadersTCPOptions, capHeadersQuantOpt, capHeadersQuantRange, capHeadersQuantPlusClamped, capHeadersQuantPlus, capHeadersQuantOpen,
   capHeadersAltIPv6, capHeadersAltIPv4, capHeadersVxlan, capHeadersPlusOptions,
   typUnknownProto, typNoDispatch, typNotInChain, typUnknownField, typFit, typLabelCollides, typLabelCollidesAlt, typLabelDuplicate, typFitArith, whereArithRight, whereArithRightMiss, typFitArithSibling, whereNegLitSibling, typWidthIPv6, typCIDRWidth,

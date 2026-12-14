@@ -8,6 +8,9 @@ Do not edit; regenerate with `make lean-vocab`.
 -/
 namespace Kunai
 
+/-- BPF filter input limit from codegen.ScratchBufSize. -/
+def scratchBufSize : Nat := 512
+
 def vocab : Vocab :=
   { protos := [
       { name := "arp",

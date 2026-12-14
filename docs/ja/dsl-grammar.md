@@ -197,9 +197,11 @@ field-ref の shape、つまり where 節で使えるフィールドアクセス
 
 #### 量化子と制約
 
-`any(EXPR)` (∃) は EXPR 内の index 無しの aux header stack 参照を iteration 変数とし、少なくとも 1 entry が EXPR を満たすとき true です。`all(EXPR)` (∀) は全 entry が EXPR を満たすとき true です。EXPR 内に index 無しの stack 参照は 1 個だけ必須で、0 個や複数はパース時エラーになります。
+`any(EXPR)` は補助ヘッダーのスタックに `EXPR` を満たす要素があれば真になります。
+`all(EXPR)` は全要素を保持でき、すべてが `EXPR` を満たすときに真になります。
+同じスタックへの添字なしの参照は複数書けます。反復するスタックが 1 つに決まらなければ、リゾルバーが型エラーを返します。
 
-[Kunai コンパイラのパイプラインを読む (§5.5)](./dsl-internals.md#55-any-と-all-を展開する) の `bpf_loop` 条件に当てはまる式を除き、静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系では、反復ごとに `iter < parent.last_entry+1` の guard を入れて実 entry 数を超えた誤 match を防ぎます。たとえば `where any(srv6.segments.addr == fc00::1)` は経路に該当 segment が含まれることを表します。`any` / `all` の対象は aux header stack だけで、`vlan+` のような量化 layer の各 header には使えないため、`eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` はパース時エラーです。
+[Kunai コンパイラのパイプラインを読む (§5.5)](./dsl-internals.md#55-any-と-all-を展開する) の `bpf_loop` 条件に当てはまる式を除き、静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系では、反復ごとに `iter < parent.last_entry+1` の guard を入れて実 entry 数を超えた誤 match を防ぎます。たとえば `where any(srv6.segments.addr == fc00::1)` は経路に該当 segment が含まれることを表します。`any` / `all` の対象は aux header stack だけで、`vlan+` のような量化 layer の各 header には使えないため、`eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` は型エラーです。
 
 where 節の主な制約は次のとおりです。
 

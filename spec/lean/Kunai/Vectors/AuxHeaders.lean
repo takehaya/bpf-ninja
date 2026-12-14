@@ -992,11 +992,29 @@ vector srv6OverCapAll := {
 vector srv6OverCapNotAll := {
   id := "srv6-over-capacity-not-all", ast := { layers := srv6L, cond := some (.not (.all (.litCmp segIter .eq (.ipv6 s1)))) },
   packet := srv6Pkt 8 (List.replicate 9 s1), expected := .accept [] }
+-- 14 + 40 + 8 + 16*n + 20 bytes through the end of the TCP header.
+-- The 512-byte BPF input fits the complete header at n = 26 but not 27.
+def srv6Port80 : Filter := { layers := srv6L, cond := some (cmp (fld "tcp" "dport") .eq (k 80)) }
+set_option maxRecDepth 65536 in
+vector srv6WithinScratch := {
+  id := "srv6-within-scratch-window", ast := srv6Port80,
+  packet := srv6Pkt 25 (List.replicate 26 s1) ++ payload 32, expected := .accept [],
+  note := "TCP ends at byte 498. Payload beyond the filter window does not affect acceptance." }
+set_option maxRecDepth 65536 in
+vector srv6TcpPastScratch := {
+  id := "srv6-tcp-past-scratch-window", ast := srv6Port80,
+  packet := srv6Pkt 26 (List.replicate 27 s1), expected := .reject,
+  note := "TCP ends at byte 514, beyond the BPF filter window." }
 set_option maxRecDepth 65536 in
 vector srv6PastScratch := {
-  id := "srv6-past-scratch-window", ast := { layers := srv6L, cond := some (cmp (fld "tcp" "dport") .eq (k 80)) },
-  packet := srv6Pkt 29 (List.replicate 30 s1), expected := .accept [], goStatus := .mismatch,
-  note := "Go copies at most 512 bytes into its scratch window; the 30-segment SRH ends past it, so Go rejects (D-029 addendum 2)" }
+  id := "srv6-past-scratch-window", ast := srv6Port80,
+  packet := srv6Pkt 29 (List.replicate 30 s1), expected := .reject,
+  note := "The SRH itself extends past the BPF filter window." }
+
+-- Without the host limit the same filter can read the entire TCP header.
+set_option maxRecDepth 65536 in
+example : eval {} vocab srv6Port80 srv6TcpPastScratch.packet = .accept [] := by decide
+
 set_option maxRecDepth 16384 in
 vector srv6TenSegs := {
   id := "srv6-ten-segments", ast := { layers := srv6L, cond := some (cmp (fld "tcp" "dport") .eq (k 80)) },
@@ -1203,7 +1221,7 @@ def auxVectors : List Vector := [
   ipv6ExtsBracket, ipv6ExtsBracketAbsent, ipv6ExtsBracketLong, ipv6ExtsBracketDynamic, ipv6ExtsBracketIter, ipv6ExtsBracketInAbsent, ipv6ExtsBracketInLong, predInSetExtsWalked, predInSetExtsAbsent, typPredInSetExtsWidth, ipv6ExtsSliceLong, ipv6ExtsBracketSliceLong, gtpExtsBracket, gtpExtsBracketAbsent, gtpExtsBracketNone, gtpExtsBracketMixed, gtpExtsBracketMixedMiss, predInSetGtpExtsWalked, predInSetGeneveVni, ipv6ExtsIndexAbsent,
   ipv6NextHeaderWhere, ipv6NextHeaderBracket, altIPv6MemberWriteBack, altIPv6MemberWriteBackWhere, altIPv6MemberWriteBackMiss, ipv6FiveExts, ipv6SixExts, ipv6AnyExts, ipv6AllExts,
   srv6TruncatedFails, typSrv6NoValid, geneveVersionOne, srv6SegWideLit, srv6Chain, srv6Static, srv6Dynamic, srv6Any, srv6AnyEmptyLabel, srv6AnyEmptyLabelMiss, srv6AnySliceIPv4, srv6AnySliceIPv4Miss, srv6AnySliceMac, srv6AnySliceUnalignedMac, srv6AllSliceIPv4, srv6AllSliceMiddle, srv6AllSliceIPv4Miss, srv6All, srv6AllCidr, srv6IndexAbsent, srv6DynamicAtCount, srv6DynamicLast, srv6OptDynamicAtCount, srv6OptDynamicLast, srv6BracketIndexAbsent, srv6BracketIndex, srv6StaticSlice, srv6StaticSliceAbsent, srv6StaticSliceHigh, srv6StaticSliceArith, srv6StaticSliceNibble, srv6BracketSlice, srv6BracketSliceAbsent, srv6BracketInList, srv6BracketInListCidr, srv6BracketInListAbsent, srv6BracketInListRange, srv6BracketInListRangeMiss, srv6BracketUnalignedSliceMac, srv6BracketUnalignedSliceMacMiss, srv6BracketUnalignedSliceMacAbsent, srv6WhereUnalignedSliceMacNeAbsent, srv6WhereUnalignedSliceMacNotAbsent, srv6WhereUnalignedSliceMacDynamic, srv6WhereUnalignedSliceMacDynamicMiss, srv6WhereUnalignedSliceMac, srv6BracketSliceInListIPv4, srv6BracketSliceWide, srv6NineByteStatic, srv6NineByteDynamic, srv6NineByteDynamicMiss, srv6NineByteBracket, srv6BracketOrdered, srv6BracketOrderedBoundary, srv6BracketOrderedAbsent, typSrv6SliceIPv6Lit, typSrv6BracketSliceIPv6Lit, srv6SliceIPv4Lit, srv6SliceIPv4LitMiss, srv6SliceIPv4LitAbsent, srv6DynSliceIPv4Lit, srv6DynSliceIPv4LitNe, srv6DynSliceIPv4LitNeOther, srv6DynSliceMacLit, srv6BracketFullSliceIPv6Lit, srv6BracketSliceIPv4Lit, srv6OverCap, srv6OverCapAnyKept, srv6OverCapAnyDropped, srv6OverCapAll, srv6OverCapNotAll,
-  srv6OverCapIndex, srv6OverCapLastEntry, srv6AtCapAll, srv6PastScratch, srv6TenSegs, srv6TwelveSegs, srv6OverstatedLastEntry,
+  srv6OverCapIndex, srv6OverCapLastEntry, srv6AtCapAll, srv6WithinScratch, srv6TcpPastScratch, srv6PastScratch, srv6TenSegs, srv6TwelveSegs, srv6OverstatedLastEntry,
   srv6OverCapAllOrTrue, srv6AbsentAllTrue, srv6AtCap,
   gtpEightExts, gtpNineExts, gtpTenExts, gtpPlain, gtpOptExists, gtpOptAbsent, gtpOptField, gtpOptFieldAbsent, gtpExtDynamicIndex, gtpExtLongFirst, gtpExtLengthZero, gtpExtStack,
   ipv4RrStatic, ipv4RrAny, ipv4RrArith]

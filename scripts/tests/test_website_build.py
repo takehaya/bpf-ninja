@@ -2,6 +2,7 @@
 """Unit tests for docs/website/build.py link rewriting and markdown staging."""
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -46,6 +47,30 @@ class TestWebsiteBuild(unittest.TestCase):
                 names.append(laws[start].split()[1])
             self.assertEqual(names, ["opt_eq_range", "bracket_eq_where",
                                      "tcp_dport_bracket_iff_where", "bracket_iff_where_eval"])
+
+    def test_semantics_examples(self):
+        # Full filters on the two pages must be the exact DSL printed by Lean.
+        # TestSpecASTRoundTrip checks the corresponding ASTs with the Go parser.
+        path = ROOT / "pkg/kunai/dsltest/testdata/spec_vectors.json"
+        vectors = {v["id"]: v for v in json.loads(path.read_text())}
+        examples = {
+            "where-div-by-zero-literal": "illTyped",
+            "where-mod-by-zero-literal": "illTyped",
+            "where-div-by-zero-dynamic": "accept",
+            "where-mod-by-zero-dynamic": "accept",
+            "quant-self-edge-opt": "accept",
+            "quant-self-edge-range": "accept",
+            "pred-cmp": "accept",
+            "where-dport-lt": "accept",
+            "srv6-within-scratch-window": "accept",
+        }
+        for name, kind in examples.items():
+            self.assertEqual(vectors[name]["goStatus"], "ok", name)
+            self.assertEqual(vectors[name]["expected"]["kind"], kind, name)
+        for lang in ("ja", "en"):
+            page = (ROOT / f"docs/{lang}/dsl-semantics.md").read_text()
+            filters = re.findall(r"`(eth/[^`\n]+)`", page)
+            self.assertCountEqual(filters, [vectors[name]["expr"] for name in examples], lang)
 
     def test_asset_urls_follow_content_in_nested_and_print_pages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
