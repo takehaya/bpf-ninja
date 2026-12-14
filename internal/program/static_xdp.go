@@ -29,7 +29,7 @@ func staticNeedsProbeRead(h *hook.Hook, target *ebpf.Program, name string, attac
 	if err != nil {
 		return false, err
 	}
-	insns = append(insns, asm.Mov.Imm(asm.R0, 0), asm.Return())
+	insns = append(insns, asm.Mov.Imm(asm.R0, 0).WithSymbol("exit"), asm.Return())
 	p, err := ebpf.NewProgram(&ebpf.ProgramSpec{
 		Type: ebpf.Tracing, AttachType: attachType, AttachTo: name,
 		AttachTarget: target, Instructions: insns, License: "GPL",
@@ -171,63 +171,196 @@ func staticSkbPrologue(ctxSkb *uint32) (asm.Instructions, error) {
 	), nil
 }
 
-// staticFlowDissectorHook reads [ctx->data, ctx->data_end) and nullable
-// ctx->skb->len from struct bpf_flow_dissector through bpf_probe_read_kernel,
-// matching hook.flowDissectorPacketPrologue.
-func staticFlowDissectorHook(h *hook.Hook, isFexit bool) *hook.Hook {
+// staticFlowDissectorHook reads [ctx->data, ctx->data_end), nullable
+// ctx->skb, and flow_keys->nhoff from struct bpf_flow_dissector through
+// bpf_probe_read_kernel, matching hook.FlowDissectorStageHook.
+func staticFlowDissectorHook(h *hook.Hook, isFexit bool, nhoffFD int, slot uint32) *hook.Hook {
 	clone := *h
 	clone.PacketPrologue = func() (asm.Instructions, error) {
-		dataOff, dataEndOff, skbOff, err := hook.FlowDissectorOffsets()
+		return staticFlowDissectorPrologue(isFexit, nhoffFD, slot)
+	}
+	clone.Identity = func(dst asm.Register) (asm.Instructions, error) {
+		fd, err := hook.FlowDissectorOffsets()
 		if err != nil {
 			return nil, fmt.Errorf("resolving struct bpf_flow_dissector offsets via BTF: %w", err)
 		}
-		_, lenOff, _, err := hook.SkBuffPacketOffsets()
-		if err != nil {
-			return nil, fmt.Errorf("resolving struct sk_buff offsets via BTF: %w", err)
-		}
-		insns := asm.Instructions{
-			asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord),
-			asm.LoadMem(asm.R6, asm.R1, 0, asm.DWord),
-		}
-		for _, field := range []struct {
-			offset uint32
-			slot   int32
-		}{{dataOff, -160}, {dataEndOff, -152}} {
-			insns = append(insns,
-				asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(field.offset)),
-				asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, field.slot),
-				asm.Mov.Imm(asm.R2, 8), asm.FnProbeReadKernel.Call(),
-				asm.JNE.Imm(asm.R0, 0, "exit"),
-			)
-		}
+		return probeReadIdentity(isFexit, int32(fd.Data))(dst)
+	}
+	return &clone
+}
+
+// staticFlowDissectorPrologue mirrors hook.FlowDissectorStageHook using
+// bpf_probe_read_kernel for static subprograms whose R6 is a scalar.
+// Scratch stack slots (dead after PacketPrologue):
+//
+//	-152: data_end (8B)
+//	-160: general probe_read / map key temp (8B)
+//	-168: ctx->skb (8B)
+//	-176: nhoff slot pointer (8B, fentry with nhoffFD > 0)
+//	-184: skb->network_header (2B)
+func staticFlowDissectorPrologue(isFexit bool, nhoffFD int, slot uint32) (asm.Instructions, error) {
+	fd, err := hook.FlowDissectorOffsets()
+	if err != nil {
+		return nil, fmt.Errorf("resolving struct bpf_flow_dissector offsets via BTF: %w", err)
+	}
+	_, lenOff, _, err := hook.SkBuffPacketOffsets()
+	if err != nil {
+		return nil, fmt.Errorf("resolving struct sk_buff offsets via BTF: %w", err)
+	}
+	headOff, netHdrOff, err := hook.SkBuffL3Offsets()
+	if err != nil {
+		return nil, fmt.Errorf("resolving struct sk_buff L3 offsets via BTF: %w", err)
+	}
+
+	insns := asm.Instructions{
+		asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord),
+		asm.LoadMem(asm.R6, asm.R1, 0, asm.DWord),
+	}
+	for _, field := range []struct {
+		offset uint32
+		slot   int32
+	}{{fd.Data, -160}, {fd.DataEnd, -152}, {fd.Skb, -168}} {
 		insns = append(insns,
-			asm.LoadMem(asm.R7, asm.R10, -160, asm.DWord),
-			asm.LoadMem(asm.R8, asm.R10, -152, asm.DWord),
-			asm.Mov.Reg(asm.R9, asm.R8), asm.Sub.Reg(asm.R9, asm.R7),
-			asm.Mov.Reg(asm.R8, asm.R9), // R8 = orig_len (skb == NULL default)
-			asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(skbOff)),
+			asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(field.offset)),
+			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, field.slot),
+			asm.Mov.Imm(asm.R2, 8), asm.FnProbeReadKernel.Call(),
+			asm.JNE.Imm(asm.R0, 0, "exit"),
+		)
+	}
+	insns = append(insns,
+		asm.LoadMem(asm.R7, asm.R10, -160, asm.DWord), // R7 = data
+		asm.LoadMem(asm.R2, asm.R10, -152, asm.DWord), // R2 = data_end
+		asm.JGT.Reg(asm.R7, asm.R2, "exit"),           // if data > data_end: exit
+		asm.Mov.Reg(asm.R9, asm.R2), asm.Sub.Reg(asm.R9, asm.R7),
+		asm.Mov.Reg(asm.R8, asm.R9), // R8 = orig_len (skb == NULL default)
+		asm.LoadMem(asm.R3, asm.R10, -168, asm.DWord),
+		asm.JEq.Imm(asm.R3, 0, "__skip_skb_len"),
+		asm.Add.Imm(asm.R3, int32(lenOff)),
+		asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -160),
+		asm.Mov.Imm(asm.R2, 4), asm.FnProbeReadKernel.Call(),
+		asm.JNE.Imm(asm.R0, 0, "exit"),
+		asm.LoadMem(asm.R8, asm.R10, -160, asm.Word), // R8 = skb->len
+	)
+	patchStaticRelJumps(insns, "__skip_skb_len", len(insns))
+
+	emitSkbL3 := func(failLabel string) asm.Instructions {
+		return asm.Instructions{
+			asm.LoadMem(asm.R3, asm.R10, -168, asm.DWord),
+			asm.JEq.Imm(asm.R3, 0, failLabel),
+			asm.Add.Imm(asm.R3, int32(netHdrOff)),
+			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -184),
+			asm.Mov.Imm(asm.R2, 2), asm.FnProbeReadKernel.Call(),
+			asm.JNE.Imm(asm.R0, 0, failLabel),
+			asm.LoadMem(asm.R2, asm.R10, -184, asm.Half),
+			asm.JEq.Imm(asm.R2, 0xffff, failLabel),
+			asm.LoadMem(asm.R3, asm.R10, -168, asm.DWord),
+			asm.Add.Imm(asm.R3, int32(headOff)),
+			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -160),
+			asm.Mov.Imm(asm.R2, 8), asm.FnProbeReadKernel.Call(),
+			asm.JNE.Imm(asm.R0, 0, failLabel),
+			asm.LoadMem(asm.R3, asm.R10, -160, asm.DWord),
+			asm.LoadMem(asm.R2, asm.R10, -184, asm.Half),
+			asm.Add.Reg(asm.R3, asm.R2),
+			asm.JLT.Reg(asm.R3, asm.R7, failLabel),
+			asm.LoadMem(asm.R4, asm.R10, -152, asm.DWord),
+			asm.JGT.Reg(asm.R3, asm.R4, failLabel),
+			asm.Mov.Reg(asm.R1, asm.R3),
+			asm.Sub.Reg(asm.R1, asm.R7),
+		}
+	}
+
+	if !isFexit {
+		if nhoffFD > 0 {
+			insns = append(insns,
+				asm.StoreImm(asm.R10, -160, int64(slot), asm.Word),
+				asm.LoadMapPtr(asm.R1, nhoffFD),
+				asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, -160),
+				asm.FnMapLookupElem.Call(),
+				asm.StoreMem(asm.R10, -176, asm.R0, asm.DWord), // save slotPtr across probe_read calls
+				asm.JEq.Imm(asm.R0, 0, "__skip_clear"),
+				asm.StoreImm(asm.R0, 12, 0, asm.Word), // clear valid before any early exit
+			)
+			patchStaticRelJumps(insns, "__skip_clear", len(insns))
+		}
+		insns = append(insns, emitSkbL3("__fk_fallback")...)
+		insns = append(insns, asm.Ja.Label("__validate"))
+		patchStaticRelJumps(insns, "__fk_fallback", len(insns))
+		insns = append(insns,
+			asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(fd.FlowKeys)),
 			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -160),
 			asm.Mov.Imm(asm.R2, 8), asm.FnProbeReadKernel.Call(),
 			asm.JNE.Imm(asm.R0, 0, "exit"),
 			asm.LoadMem(asm.R3, asm.R10, -160, asm.DWord),
-		)
-		skipSkb := asm.JEq.Imm(asm.R3, 0, "")
-		skipSkb.Offset = 7
-		return append(insns,
-			skipSkb,
-			asm.Add.Imm(asm.R3, int32(lenOff)),
+			asm.JEq.Imm(asm.R3, 0, "exit"),
+			asm.Add.Imm(asm.R3, int32(fd.Nhoff)),
 			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -160),
-			asm.Mov.Imm(asm.R2, 4), asm.FnProbeReadKernel.Call(),
+			asm.Mov.Imm(asm.R2, 2), asm.FnProbeReadKernel.Call(),
 			asm.JNE.Imm(asm.R0, 0, "exit"),
-			asm.LoadMem(asm.R8, asm.R10, -160, asm.Word),
-		), nil
-	}
-	clone.Identity = func(dst asm.Register) (asm.Instructions, error) {
-		dataOff, _, _, err := hook.FlowDissectorOffsets()
-		if err != nil {
-			return nil, fmt.Errorf("resolving struct bpf_flow_dissector offsets via BTF: %w", err)
+			asm.LoadMem(asm.R1, asm.R10, -160, asm.Half),
+		)
+		patchStaticRelJumps(insns, "__validate", len(insns))
+		insns = append(insns, asm.JGT.Reg(asm.R1, asm.R9, "exit"))
+		if nhoffFD > 0 {
+			insns = append(insns,
+				asm.LoadMem(asm.R5, asm.R10, -176, asm.DWord),
+				asm.JEq.Imm(asm.R5, 0, "__skip_stash"),
+				asm.StoreMem(asm.R5, 0, asm.R6, asm.DWord),
+				asm.StoreMem(asm.R5, 8, asm.R1, asm.Word),
+				asm.StoreImm(asm.R5, 12, 1, asm.Word),
+			)
+			patchStaticRelJumps(insns, "__skip_stash", len(insns))
 		}
-		return probeReadIdentity(isFexit, int32(dataOff))(dst)
+	} else {
+		if nhoffFD > 0 {
+			insns = append(insns,
+				asm.StoreImm(asm.R10, -160, int64(slot), asm.Word),
+				asm.LoadMapPtr(asm.R1, nhoffFD),
+				asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, -160),
+				asm.FnMapLookupElem.Call(),
+				asm.JEq.Imm(asm.R0, 0, "__fexit_fallback"),
+				asm.LoadMem(asm.R1, asm.R0, 0, asm.DWord),
+				asm.JNE.Reg(asm.R1, asm.R6, "__fexit_fallback"),
+				asm.LoadMem(asm.R2, asm.R0, 12, asm.Word),
+				asm.StoreImm(asm.R0, 12, 0, asm.Word),
+				asm.JNE.Imm(asm.R2, 1, "__fexit_fallback"),
+				asm.LoadMem(asm.R1, asm.R0, 8, asm.Word),
+				asm.JGT.Reg(asm.R1, asm.R9, "exit"),
+				asm.Ja.Label("__apply"),
+			)
+			patchStaticRelJumps(insns, "__fexit_fallback", len(insns))
+		}
+		insns = append(insns, emitSkbL3("exit")...)
+		insns = append(insns, asm.JGT.Reg(asm.R1, asm.R9, "exit"))
+		patchStaticRelJumps(insns, "__apply", len(insns))
 	}
-	return &clone
+
+	// Shared apply tail: R1 = validated l3_off <= R9.
+	insns = append(insns,
+		asm.Add.Reg(asm.R7, asm.R1),
+		asm.Sub.Reg(asm.R9, asm.R1),
+		asm.JLT.Reg(asm.R8, asm.R1, "__clamp_orig"),
+		asm.Sub.Reg(asm.R8, asm.R1),
+		asm.Ja.Label("__apply_done"),
+	)
+	patchStaticRelJumps(insns, "__clamp_orig", len(insns))
+	insns = append(insns, asm.Mov.Reg(asm.R8, asm.R9))
+	patchStaticRelJumps(insns, "__apply_done", len(insns))
+	return insns, nil
+}
+
+func patchStaticRelJumps(insns asm.Instructions, label string, targetIdx int) {
+	slots := make([]int, len(insns)+1)
+	for i, ins := range insns {
+		w := 1
+		if ins.OpCode == asm.LoadImmOp(asm.DWord) {
+			w = 2
+		}
+		slots[i+1] = slots[i] + w
+	}
+	for i := range insns {
+		if insns[i].Reference() == label {
+			insns[i] = insns[i].WithReference("")
+			insns[i].Offset = int16(slots[targetIdx] - slots[i+1])
+		}
+	}
 }

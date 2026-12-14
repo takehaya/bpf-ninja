@@ -38,7 +38,7 @@ func TestIdentitySkb(t *testing.T) {
 // at the BTF-resolved offset, invariant across entry and exit even when
 // ctx->skb is NULL).
 func TestIdentityFlowDissector(t *testing.T) {
-	dataOff, _, _, err := FlowDissectorOffsets()
+	fd, err := FlowDissectorOffsets()
 	if err != nil {
 		t.Skipf("kernel BTF unavailable: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestIdentityFlowDissector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := asm.LoadMem(asm.R1, asm.R6, int16(dataOff), asm.DWord)
+	want := asm.LoadMem(asm.R1, asm.R6, int16(fd.Data), asm.DWord)
 	if len(insns) != 1 || fmt.Sprint(insns[0]) != fmt.Sprint(want) {
 		t.Fatalf("flow-dissector identity = %v, want %v", insns, want)
 	}
