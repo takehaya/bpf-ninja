@@ -63,7 +63,7 @@ sudo bpf-ninja -i eth0 --func classify_packet -c 10 -w function.pcapng
 ```
 
 `function.pcapng` にサブ関数の入口で取得したパケットが入ります。
-[手動で試す手順](../handtest.md)の Part 2 では、この関数を持つプログラムを作成できます。
+手動手順の [Part 2](../handtest.md#part-2---func-でサブ関数をプローブする) では、この関数を持つプログラムを作成できます。
 
 ## VXLAN や GTP-U の内側の TCP で絞り込む
 
@@ -161,7 +161,7 @@ bpf-ninja merge --base tag.pcap
 
 ## 専用の netns 環境で ICMP を取得する
 
-検証用 VM で 6 通りの結果をまとめて確認するには、[専用の netns でキャプチャを自動検証する](netns-capture.md)を参照してください。
+検証用 VM で 6 通りの結果をまとめて確認するには、[netns でキャプチャを自動検証する](netns-capture.md)を参照してください。
 
 - <a id="必要条件"></a>[必要条件](netns-capture.md#必要条件)
 - <a id="実行"></a>[実行](netns-capture.md#実行)

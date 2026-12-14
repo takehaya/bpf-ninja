@@ -42,7 +42,7 @@ XDP、tc、cgroup-skb、netfilter に対応しています。
 - [フィルタ式の書き方と実例](dsl-usage.md)
 - [ロードせずに式を確認する](examples/inspect-filter.md)
 - [関数の引数とメンバーで絞り込む](arg-member-filter.md)
-- [Set map の作成と更新](cli/sets.md)
+- [フィルタ用の set を作成して更新する](cli/sets.md)
 
 ### Kunai の仕様
 

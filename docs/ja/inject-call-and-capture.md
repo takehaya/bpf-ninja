@@ -1,7 +1,7 @@
 # プログラムの入口と helper、kernel 関数の呼び出しを観測する
 
 `inject-run` のルールに `entry`、`tail_calls`、`calls` を書くと、map の呼び出し以外の場所にも hook を置けます。
-置いた hook には bpf-ninja の capture を付けられ、hook の引数でパケットを選べます。capture の手順は [生成した hook で packet を取る](inject-hook-capture.md) にあります。
+置いた hook には bpf-ninja の capture を付けられ、hook の引数でパケットを選べます。capture の手順は [生成したフックでパケットを取得する](inject-hook-capture.md) にあります。
 このページでできることは次のとおりです。
 
 | 目的 | 節 |
@@ -10,7 +10,7 @@
 | route lookup の結果や時計の値など、helper と kernel 関数の結果を見る | [helper と kernel 関数の呼び出しを観測する](#helper-と-kernel-関数の呼び出しを観測する) |
 | XDP の受信 metadata の値を読む | [XDP の受信 metadata を読む](#xdp-の受信-metadata-を読む) |
 | conntrack の entry など、返された pointer の先を読む | [pointer の結果の先にある field を読む](#pointer-の結果の先にある-field-を読む) |
-| hook に届いた packet を保存し、hook の引数で絞り込む | [生成した hook で packet を取る](inject-hook-capture.md) |
+| hook に届いた packet を保存し、hook の引数で絞り込む | [生成したフックでパケットを取得する](inject-hook-capture.md) |
 
 ルールファイルの基本と、hook 付きでロードする手順は [inject-run でロード時に hook を追加する](inject-run-guide.md) を参照してください。
 例にある `$PROG_ID` は、`inject-run --hooks-json` が書いたファイルの `prog_id` です。
@@ -283,4 +283,4 @@ sudo bpf-ninja -p "$PROG_ID" --hooks-json hooks.json --site 'bpf_ktime_get_ns@xd
 ## hook で packet を取る
 
 call hook も map の hook と同じように capture の `--func` で指定でき、`ret` と `arg` でパケットを選べます。
-hook への capture、`--site` で 1 つの呼び出しだけを取る方法、`--record` による記録、reload 後のプログラムの追跡は [生成した hook で packet を取る](inject-hook-capture.md) にあります。
+hook への capture、`--site` で 1 つの呼び出しだけを取る方法、`--record` による記録、reload 後のプログラムの追跡は [生成したフックでパケットを取得する](inject-hook-capture.md) にあります。

@@ -651,4 +651,4 @@ sudo bpf-ninja -i eth0 'eth/ipv4/udp/wg where wg.msg_type == 1'
 - [vocab loader と試験の仕組み](./internals/kunai-vocab-and-testing.md) では、loader の処理順、const の分類、p4lite と P4-16 の違い、`make p4c-check` を説明しています。
 - [Kunai コンパイラのパイプラインを読む (§6)](./dsl-internals.md#6-可変長の層を-walk-する) では、可変長 8 機構が codegen 上でどう扱われるかを説明しています。
 - [DSL 文法定義](./dsl-grammar.md) では、filter 式と p4lite の formal EBNF を定義しています。
-- [bpf-ninja DSL 利用ガイド](./dsl-usage.md) は対応プロトコル一覧を含むユーザー向けの CLI ガイドです。
+- [フィルタ式の書き方と実例](./dsl-usage.md) は対応プロトコル一覧を含むユーザー向けの CLI ガイドです。

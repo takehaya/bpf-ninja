@@ -651,4 +651,4 @@ sudo bpf-ninja -i eth0 'eth/ipv4/udp/wg where wg.msg_type == 1'
 - [The vocabulary loader and the test infrastructure](./internals/kunai-vocab-and-testing.md): the loader's processing order, how consts are classified, how p4lite and P4-16 differ, and `make p4c-check`
 - [Read the Kunai compiler pipeline (§6)](./dsl-internals.md#6-walk-variable-length-layers): how the codegen handles the eight mechanisms for variable-length structures
 - [DSL grammar](./dsl-grammar.md): the formal EBNF of filter expressions and p4lite
-- [bpf-ninja DSL usage guide](./dsl-usage.md): the user-facing CLI guide, including the supported protocols
+- [Writing filter expressions with examples](./dsl-usage.md): the user-facing CLI guide, including the supported protocols

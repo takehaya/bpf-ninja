@@ -1,6 +1,6 @@
-# 取りこぼしを減らし throughput を調整する
+# 取りこぼしを減らして性能を調整する
 
-このページでは、capture がどこで packet を落としているかを測り、その場所に合わせて設定を変える手順を説明します。
+<a id="取りこぼしを減らし-throughput-を調整する"></a>このページでは、capture がどこで packet を落としているかを測り、その場所に合わせて設定を変える手順を説明します。
 設定を変える前に、同じ負荷と同じ出力先で、変更前の値を測ってください。
 1 回に変える設定は 1 つにします。
 
@@ -78,7 +78,7 @@ datapath を絞ると datapath 自身の転送容量も減るので、N は、da
 
 ### 出力の経路を軽くする
 
-- `--raw-dump` は ring の record をそのまま CPU ごとの `.raw` file に書き、pcap-ng への整形を後の `bpf-ninja convert` に回します。手順は [保存済み出力を変換する](examples/offline-output.md) にあります。reader か対象のプログラムが律速のときは、効果が小さくなります。
+- `--raw-dump` は ring の record をそのまま CPU ごとの `.raw` file に書き、pcap-ng への整形を後の `bpf-ninja convert` に回します。手順は [保存した出力の変換と結合](examples/offline-output.md) にあります。reader か対象のプログラムが律速のときは、効果が小さくなります。
 - `--in-memory-buffer N` は `--raw-dump` の shard ごとに起動時に N MiB の memory を確保し、終了時までためることで capture 中の `write(2)` と page fault を避けます。buffer が一杯になると 1 回 disk へ書き出して空にして続け、遅くなるのはそのときだけです。使う memory は N MiB に shard 数を掛けた値です。`--raw-dump` が必要です。
 
 ### probe の読み方を変える

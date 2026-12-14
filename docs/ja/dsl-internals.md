@@ -3,7 +3,7 @@
 このページでは Kunai のフィルタ式が BPF の命令列になるまでの処理を、`pkg/kunai` のコードに沿って説明します。
 コンパイラを変更する開発者と、その変更をレビューする人が、各段の処理とコードの場所を確認するために使います。
 ホストが渡すものと受け取るものは [host ABI リファレンス](host-abi-reference.md) に、vocab loader と試験の仕組みは [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) にあります。
-式の書き方は [bpf-ninja DSL 利用ガイド](dsl-usage.md)、文法は [DSL 文法定義](dsl-grammar.md)、型と意味は [Kunai DSL の型と演算の規則を引く](dsl-types.md)、`.p4` の書き方は [P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md) を参照してください。
+式の書き方は [フィルタ式の書き方と実例](dsl-usage.md)、文法は [DSL 文法定義](dsl-grammar.md)、型と意味は [Kunai DSL の型と演算の規則を引く](dsl-types.md)、`.p4` の書き方は [P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md) を参照してください。
 
 ## 1. 全体の流れをつかむ
 
@@ -871,7 +871,7 @@ loader は `MAX_DEPTH` を 64 まで受け付けますが、codegen は使う場
 | scratch | 可変長の walk と、その直後の読み出しは `ScratchBufSize` の 512 byte で打ち切ります。上限を越えたパケットは拒否します。 |
 
 `ScratchBufSize` の打ち切りは仕様にはない制限で、spec の vector `srv6-past-scratch-window` が既知の差として記録しています。
-利用者向けの説明は [bpf-ninja DSL 利用ガイド](dsl-usage.md) にあります。
+利用者向けの説明は [フィルタ式の書き方と実例](dsl-usage.md) にあります。
 
 次の式は上記の表にある境界の例です。
 

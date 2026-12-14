@@ -40,7 +40,7 @@ sudo bpf-ninja -p "$PROG_ID" --func ninja_recent_push \
 - `status.ret` は helper の結果を符号付き整数として表します。そのため、この条件はフラグの値によらず、失敗した push を選びます。
 - CLI が生成する observer が呼べる helper は、[生成する observer が呼べる helper を知る](observer-helpers.md) の一覧に限られます。自作の observer はこの一覧に基づく検査を受けません。
 
-capture の使い方は [生成した hook で packet を取る](inject-hook-capture.md) を参照してください。
+capture の使い方は [生成したフックでパケットを取得する](inject-hook-capture.md) を参照してください。
 
 ## observer を hook に attach する
 

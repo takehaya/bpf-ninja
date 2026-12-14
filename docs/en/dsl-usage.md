@@ -1,6 +1,6 @@
-# bpf-ninja DSL usage guide
+# Writing filter expressions with examples
 
-Filter expressions compile as the bpf-ninja DSL by default. The DSL lets you write multi-level encapsulations in the shape of the protocol stack. This covers cases that are hard to write in tcpdump/cbpfc, such as GTP-U over UDP, MPLS label stacks, and VXLAN inner Ethernet.
+<a id="bpf-ninja-dsl-usage-guide"></a>Filter expressions compile as the bpf-ninja DSL by default. The DSL lets you write multi-level encapsulations in the shape of the protocol stack. This covers cases that are hard to write in tcpdump/cbpfc, such as GTP-U over UDP, MPLS label stacks, and VXLAN inner Ethernet.
 
 This document is for users. The formal EBNF and a table of examples are in [DSL grammar](./dsl-grammar.md). To write a new protocol vocabulary, see the [vocabulary authoring guide](./dsl-vocab-authoring.md).
 

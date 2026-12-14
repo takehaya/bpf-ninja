@@ -169,7 +169,7 @@ These are the typical cases where the DSL looks heavier than cbpfc on axis C:
 ## Common benchmark pitfalls
 
 - Do not mix environments with different uname -r. bpf_loop needs 5.17+; on older kernels, loading a DSL chain that uses bpf_loop fails outright.
-- A filter reads only the first `ScratchBufSize` (512 bytes) of the packet. See the [bpf-ninja DSL usage guide](./dsl-usage.md#only-the-first-512-bytes-of-a-packet-can-be-read) for how each host handles this. The capture size and the range the filter evaluates are separate. The number of bytes copied into each ringbuf record is another setting, controlled by `MaxCapLen`.
+- A filter reads only the first `ScratchBufSize` (512 bytes) of the packet. See the [Writing filter expressions with examples](./dsl-usage.md#only-the-first-512-bytes-of-a-packet-can-be-read) for how each host handles this. The capture size and the range the filter evaluates are separate. The number of bytes copied into each ringbuf record is another setting, controlled by `MaxCapLen`.
 - veth environments are sensitive to GRO/GSO, so make their offload settings uniform:
 
 ```sh
@@ -192,7 +192,7 @@ The numbers depend on the environment, so this document covers only the procedur
 
 ## References
 
-- [bpf-ninja DSL usage guide](./dsl-usage.md): how to write filters
+- [Writing filter expressions with examples](./dsl-usage.md): how to write filters
 - [`pkg/kunai/protocols/`](../../pkg/kunai/protocols/): use the existing .p4 files as a model when extending the vocabulary
 - `internal/program/bench_test.go`: the Go benchmark implementation
 - `scripts/test/setup.sh`: a reference for setting up the veth environment

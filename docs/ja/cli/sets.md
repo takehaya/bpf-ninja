@@ -1,6 +1,6 @@
-# Set map の作成と更新
+# フィルタ用の set を作成して更新する
 
-set は bpffs に pin された BTF 付きの hash map です。
+<a id="set-map-の作成と更新"></a>set は bpffs に pin された BTF 付きの hash map です。
 map のキーは照合する値そのもので、value は小さな tag です。
 キャプチャ中でも entry の追加や削除ができ、re-attach は不要です。
 

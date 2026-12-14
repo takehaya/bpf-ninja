@@ -1,6 +1,6 @@
-# ロード済みの program にない関数を調べる
+# 関数が見つからない原因を調べる
 
-fentry や fexit が `Subprog <name> doesn't exist` を報告した場合は、program ID と、完全に一致する BTF 関数名を確認します。
+<a id="ロード済みの-program-にない関数を調べる"></a>fentry や fexit が `Subprog <name> doesn't exist` を報告した場合は、program ID と、完全に一致する BTF 関数名を確認します。
 
 ```sh
 sudo bpf-ninja -p "$PROG_ID" --list-funcs --json

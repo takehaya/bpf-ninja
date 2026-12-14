@@ -118,5 +118,5 @@ Entry and exit records of the same run carry the same value, and it contains no 
 | Merged `path.pcap` at stop, `merge`, or `convert` pcap-ng | `epb_packetid` is not included |
 
 When you need to match entry and exit, use the stream to standard output, the per-CPU shards or raw-dump.
-For raw-dump conversion, see [Convert saved output](../examples/offline-output.md); for every metadata field, see [Read the RawSample layout](../capture-datapath.md#read-the-rawsample-layout).
+For raw-dump conversion, see [Convert and merge saved output](../examples/offline-output.md); for every metadata field, see [Read the RawSample layout](../capture-datapath.md#read-the-rawsample-layout).
 The implementation details are in [Capture data path](../capture-datapath.md).

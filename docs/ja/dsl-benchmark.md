@@ -169,7 +169,7 @@ C 軸で DSL が cbpfc より重く見える典型ケースは次のとおりで
 ## ベンチで陥りがちな罠を避ける
 
 - uname -r が違う環境を混ぜてはいけません。bpf_loop は 5.17+ で、それより古いと bpf_loop を使う DSL の chain は load 自体が失敗します。
-- フィルタが読むのはパケットの先頭 `ScratchBufSize` (512 byte) までです。ホストごとの扱いは [bpf-ninja DSL 利用ガイド](./dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。キャプチャ量とフィルタ評価範囲が分離されている事実を忘れないでください。ringbuf の record ごとにコピーする byte 数は別で、`MaxCapLen` で制御します。
+- フィルタが読むのはパケットの先頭 `ScratchBufSize` (512 byte) までです。ホストごとの扱いは [フィルタ式の書き方と実例](./dsl-usage.md#読めるのはパケットの先頭-512-byte-まで) を参照してください。キャプチャ量とフィルタ評価範囲が分離されている事実を忘れないでください。ringbuf の record ごとにコピーする byte 数は別で、`MaxCapLen` で制御します。
 - veth 環境は GRO/GSO の影響を受けやすいので、次のコマンドでオフロード設定を揃えてください。
 
 ```sh
@@ -192,7 +192,7 @@ sudo ethtool -K vethX gso off tso off gro off
 
 ## 参考
 
-- [bpf-ninja DSL 利用ガイド](./dsl-usage.md) はフィルタの書き方を説明しています。
+- [フィルタ式の書き方と実例](./dsl-usage.md) はフィルタの書き方を説明しています。
 - vocab を拡張するときは、[`pkg/kunai/protocols/`](../../pkg/kunai/protocols/) の既存の .p4 ファイルを参考にします。
 - `internal/program/bench_test.go` は Go ベンチマークの実装です。
 - `scripts/test/setup.sh` は veth 環境をセットアップする際の参考になります。
