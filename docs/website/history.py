@@ -29,6 +29,20 @@ LEGACY = (
 )
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 
+# Apply mdBook's palette before the first paint, including while the reader
+# fetches the article. book.js expects the selected theme to be the only one
+# already present on <html> when it takes over.
+EARLY_STYLES = ("css/variables.css", "css/general.css")
+THEME_INIT = """<script>
+window.default_theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'navy' : 'light';
+(() => {
+    let saved;
+    try { saved = localStorage.getItem('mdbook-theme'); } catch {}
+    const themes = ['light', 'rust', 'coal', 'navy', 'ayu'];
+    document.documentElement.classList.add('js', themes.includes(saved) ? saved : window.default_theme);
+})();
+</script>"""
+
 
 def git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
@@ -127,7 +141,8 @@ def reader_layout(index: Path) -> dict:
         raise ValueError("Cannot extract archive toolbar")
     return {
         "body": body + '<div id="content" class="content"><main></main></div></div></div>',
-        "styles": re.findall(r'<link rel="stylesheet" href="([^"]+)"', page),
+        "styles": [url for url in re.findall(r'<link rel="stylesheet" href="([^"]+)"', page)
+                   if url not in EARLY_STYLES],
         "scripts": re.findall(r'<script src="((?:clipboard.min|highlight|book|version-switcher|sidebar-fold|figures)\.js[^"]*)"', page),
     }
 
@@ -137,17 +152,23 @@ def entry(lang: str, url: str, label: str, sha: str, title: str, source: str,
     """Small static entry point, including a pinned fallback without JS."""
     depth = url.count("/")
     prefix = "../" * (depth + 1) + site_root
+    styles = "".join(f'<link rel="stylesheet" href="{prefix}{lang}/{name}">' for name in EARLY_STYLES)
     repo = f"https://github.com/takehaya/bpf-ninja/blob/{sha}/{source}"
     msg = "この版を GitHub で読む" if lang == "ja" else "Read this revision on GitHub"
     return f"""<!doctype html>
-<html lang="{lang}" class="js light sidebar-hidden archived"><head>
+<html lang="{lang}" class="sidebar-hidden archived"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><meta name="theme-color" content="#ffffff">
+<meta name="robots" content="noindex"><meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="">
+{THEME_INIT}
+{styles}
+<style>#fallback{{max-width:820px;margin:4em auto;padding:0 20px;font-family:system-ui,sans-serif}}
+#fallback a{{color:inherit;text-decoration:underline}}</style>
 <link rel="icon" href="{prefix}{lang}/favicon.svg">
 <title>{html.escape(title)} · {label[:12]} · bpf-ninja</title>
 <script defer src="{prefix}{script}" data-version="{label}" data-commit="{sha}"
  data-root="{prefix}" data-page="{url}"></script></head>
-<body><p id="fallback"><a href="{repo}">{msg}</a></p></body></html>"""
+<body><div id="fallback"><p>{html.escape(title)}</p><a href="{repo}">{msg}</a></div></body></html>"""
 
 
 def write_reader(site: Path, folder: str, label: str, sha: str, data: dict,

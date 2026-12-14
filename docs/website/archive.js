@@ -169,7 +169,6 @@
     toggle.setAttribute('aria-expanded', String(visible));
     shell.querySelector('#git-repository-button').parentElement.href = github + 'tree/' + commit;
     window.path_to_root = bookRoot.href;
-    window.default_theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'navy' : 'light';
     window.playground_copyable = true;
     window.archiveBook = {version, commit, lang, languages: Object.keys(books),
         siteRoot: site.href, pages: matches};
