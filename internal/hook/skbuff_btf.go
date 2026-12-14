@@ -104,10 +104,11 @@ var (
 // the linear packet window (R7=data, R8=orig_len, R9=caplen) backward to
 // `skb->head + skb->network_header` when `skb->network_header` is set
 // (!= 0xffff), points at or before R7, and is within 512 bytes of R7.
+// If any of those checks fails, it jumps to "exit" so L4-positioned hooks
+// skip capture rather than emitting transport bytes under LINKTYPE_RAW.
 // Used by L4-positioned sk_buff hooks (sk_reuseport, RX sock_ops) to expose
-// the L3 IP header to filters and pcap-ng without changing non-L3 or unset
-// skbs. Clobbers two scratch registers outside skbReg and R6..R9; emits no
-// internal named symbols.
+// the L3 IP header to filters and pcap-ng. Clobbers two scratch registers
+// outside skbReg and R6..R9; emits no internal named symbols.
 func skbL3WindowInsns(skbReg asm.Register) (asm.Instructions, error) {
 	headOff, netHdrOff, err := SkBuffL3Offsets()
 	if err != nil {
@@ -122,18 +123,17 @@ func skbL3WindowInsns(skbReg asm.Register) (asm.Instructions, error) {
 	}
 	insns := asm.Instructions{
 		asm.LoadMem(rNet, skbReg, int16(netHdrOff), asm.Half), // rNet = skb->network_header
-		asm.JEq.Imm(rNet, 0xffff, "__l3_done"),                // unset network_header
+		asm.JEq.Imm(rNet, 0xffff, "exit"),                     // unset network_header
 		asm.LoadMem(rHead, skbReg, int16(headOff), asm.DWord), // rHead = skb->head
 		asm.Add.Reg(rHead, rNet),                              // rHead = net_ptr = head + network_header
-		asm.JGT.Reg(rHead, asm.R7, "__l3_done"),               // only shift backward (net_ptr <= R7)
+		asm.JGT.Reg(rHead, asm.R7, "exit"),                    // only shift backward (net_ptr <= R7)
 		asm.Mov.Reg(rNet, asm.R7),                             // rNet = R7
 		asm.Sub.Reg(rNet, rHead),                              // rNet = delta = R7 - net_ptr
-		asm.JGT.Imm(rNet, 512, "__l3_done"),                   // bounded sanity guard
+		asm.JGT.Imm(rNet, 512, "exit"),                        // bounded sanity guard
 		asm.Mov.Reg(asm.R7, rHead),                            // R7 = net_ptr
 		asm.Add.Reg(asm.R9, rNet),                             // R9 += delta
 		asm.Add.Reg(asm.R8, rNet),                             // R8 += delta
 	}
-	patchRelJumps(insns, "__l3_done", len(insns))
 	return insns, nil
 }
 

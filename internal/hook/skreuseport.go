@@ -19,8 +19,9 @@ var skReuseportHook = &Hook{
 	// (reuseport_migrate_sock), so the prologue skips cleanly to "exit".
 	// Otherwise skb->data points at the L4 header and skbL3WindowInsns shifts
 	// R7 back to skb->head + skb->network_header so filters and pcap-ng see L3.
-	PacketPrologue: skReuseportPacketPrologue,
-	Identity:       skReuseportIdentity,
+	PacketPrologue:  skReuseportPacketPrologue,
+	PrologueCanExit: true,
+	Identity:        skReuseportIdentity,
 	EntryCaps:      srhost.EntryCapabilities,
 	FexitCaps:      srhost.FexitCapabilities,
 	// Mirrors srhost.Actions; consistency is asserted by

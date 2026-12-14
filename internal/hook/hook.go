@@ -50,6 +50,12 @@ type Hook struct {
 	// internal/program also use stack -160..-145.
 	PacketPrologue func() (asm.Instructions, error)
 
+	// PrologueCanExit reports whether PacketPrologue can jump to "exit"
+	// (e.g. NULL ctx->skb during socket migration or failed L3 reconstruction).
+	// Gated fexit defers running such prologues until after holdDepth is
+	// returned so an early exit cannot leak depth.
+	PrologueCanExit bool
+
 	// OuterVlanTag, when set, emits instructions that load the outer VLAN
 	// tag the kernel keeps in the ctx's metadata (R6 = ctx): R2 = the
 	// tag's TPID as it sits in memory (network order, 0 when there is no

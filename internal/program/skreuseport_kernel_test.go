@@ -400,6 +400,26 @@ char _license[] SEC("license") = "GPL";
 		if len(got[0]) != 0 || len(got[1]) != 0 {
 			t.Fatalf("expected 0 captured packets on skb==NULL migration, got entry=%d exit=%d", len(got[0]), len(got[1]))
 		}
+
+		var holdValues [][]byte
+		if err := probe.holdMap.Lookup(uint32(0), &holdValues); err != nil {
+			t.Fatalf("lookup holdMap[0]: %v", err)
+		}
+		for cpu, value := range holdValues {
+			if depth := binary.NativeEndian.Uint32(value[holdDepth:]); depth != 0 {
+				t.Fatalf("CPU %d leaked holdDepth=%d after skb==NULL migration", cpu, depth)
+			}
+			if valid := binary.NativeEndian.Uint16(value[holdValid:]); valid != 0 {
+				t.Fatalf("CPU %d retained holdValid=%d after skb==NULL migration", cpu, valid)
+			}
+		}
+		stats, err := probe.ExportStats()
+		if err != nil {
+			t.Fatalf("ExportStats: %v", err)
+		}
+		if stats.HoldOverflow != 0 || stats.HoldResync != 0 || stats.HoldUnpaired != 0 {
+			t.Fatalf("unexpected gated hold stats after skb==NULL migration: %+v", stats)
+		}
 	})
 }
 

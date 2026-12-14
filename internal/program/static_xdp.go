@@ -224,18 +224,17 @@ func staticSkReuseportHook(h *hook.Hook, isFexit bool) *hook.Hook {
 			asm.Sub.Reg(asm.R9, asm.R8),                   // R9 = linear head length
 			asm.Add.Reg(asm.R8, asm.R9),                   // R8 = orig_len = skb->len
 			asm.LoadMem(asm.R2, asm.R10, -184, asm.Half),  // R2 = skb->network_header
-			asm.JEq.Imm(asm.R2, 0xffff, "__l3_done"),
+			asm.JEq.Imm(asm.R2, 0xffff, "exit"),
 			asm.LoadMem(asm.R3, asm.R10, -176, asm.DWord), // R3 = skb->head
 			asm.Add.Reg(asm.R3, asm.R2),                   // R3 = net_ptr = head + network_header
-			asm.JGT.Reg(asm.R3, asm.R7, "__l3_done"),
+			asm.JGT.Reg(asm.R3, asm.R7, "exit"),
 			asm.Mov.Reg(asm.R2, asm.R7),
 			asm.Sub.Reg(asm.R2, asm.R3), // R2 = delta = data - net_ptr
-			asm.JGT.Imm(asm.R2, 512, "__l3_done"),
+			asm.JGT.Imm(asm.R2, 512, "exit"),
 			asm.Mov.Reg(asm.R7, asm.R3),
 			asm.Add.Reg(asm.R9, asm.R2),
 			asm.Add.Reg(asm.R8, asm.R2),
 		)
-		patchStaticRelJumps(insns, "__l3_done", len(insns))
 		return insns, nil
 	}
 	clone.Identity = func(dst asm.Register) (asm.Instructions, error) {

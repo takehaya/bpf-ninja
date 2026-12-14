@@ -18,6 +18,7 @@ import signal
 import socket
 import struct
 import sys
+import tempfile
 import time
 
 BPF_OBJ_GET = 7
@@ -64,10 +65,25 @@ def cmd_hold(pin_path: str, port_file: str) -> None:
         )
         bound_port = socks[0].getsockname()[1]
 
-        tmp = f"{port_file}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(f"{bound_port}\n")
-        os.replace(tmp, port_file)
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=os.path.dirname(os.path.abspath(port_file)),
+                prefix=".sk-reuseport-",
+                mode="w",
+                encoding="utf-8",
+                delete=False,
+            ) as f:
+                tmp_path = f.name
+                f.write(f"{bound_port}\n")
+            os.replace(tmp_path, port_file)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
 
         stop = False
 
