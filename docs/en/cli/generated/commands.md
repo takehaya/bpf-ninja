@@ -688,7 +688,7 @@ USAGE:
    bpf-ninja set resize [options] <pin-path>
 
 DESCRIPTION:
-   BPF maps cannot change max_entries in place, so resize creates a new
+   An eBPF Map has a fixed value for max_entries, so resize creates a new
    map with the same key/value BTF, copies every entry, and atomically
    replaces the pin. A running capture keeps the old map from attach time;
    the new capacity takes effect from the next attach. Entries added

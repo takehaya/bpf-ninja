@@ -80,7 +80,7 @@ capture は `3 packets captured` を報告し、tcpdump の 3 行はすべて宛
 
 - `value->action!=2` はポート 80 を選びます。
 - `value->port==be16(443)` はポート 443 を選びます。`port` には network byte order のバイト列が入っているためです。記録された `value->port` は格納されたバイト列を host byte order の整数として表示し、`be16` のリテラルの形にはなりません。
-- pin 済みの BPF マップを `--set` で参照して絞り込むこともできます。
+- pin 済みの eBPF Map を `--set` で参照して絞り込むこともできます。
 - 比較、set の対応付け、読み取りの失敗については [関数の引数とメンバーで絞り込む](arg-member-filter.md) を参照してください。
 
 ```sh

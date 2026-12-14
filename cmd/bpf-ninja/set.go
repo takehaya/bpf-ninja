@@ -86,7 +86,7 @@ func newSetResizeCommand() *cli.Command {
 		Name:      "resize",
 		Usage:     "change a set's capacity (copies entries into a new map, swaps the pin)",
 		ArgsUsage: "<pin-path>",
-		Description: `BPF maps cannot change max_entries in place, so resize creates a new
+		Description: `An eBPF Map has a fixed value for max_entries, so resize creates a new
 map with the same key/value BTF, copies every entry, and atomically
 replaces the pin. A running capture keeps the old map from attach time;
 the new capacity takes effect from the next attach. Entries added

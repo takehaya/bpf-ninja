@@ -26,7 +26,7 @@ capture の経路を変更する開発者が、各段階の処理とコードの
 単一モードの capture では、ステージ 1 と 2 は kernel の中で動く 1 本の BPF プログラムです。
 `pkg/kunai` が生成するのは、ステージ 1 の式の命令列だけです。
 context の読み出し、set の lookup、ステージ 2 の書き込みは、`internal/program` がその前後に付けます。
-ステージ 3 は BPF map で、ステージ 4 と 5 は user space の処理です。
+ステージ 3 は eBPF Map で、ステージ 4 と 5 は user space の処理です。
 
 target の関数の入口と出口の両方で判定する capture を、コードでは gated capture と呼びます。
 gated capture はステージ 1 と 2 を fentry と fexit の 2 本のプログラムに分けます。

@@ -4,7 +4,7 @@ A set is a hash map with BTF, pinned in bpffs.
 The map key is the value to match, and the map value is a small tag.
 You can add and delete entries during a capture without re-attaching.
 
-- You need the privilege to operate BPF maps on Linux and a writable bpffs.
+- You need permission to manage eBPF Maps on Linux and a writable bpffs.
 - Use a fresh pin name and do not overwrite an existing map. Even if you take a pin name from the examples, check on a shared host that it does not already exist.
 - To clean up, save the output of `set list` and `set schema`, then remove only the pins you created yourself with `rm -- "$PIN"`.
   `set del` deletes entries; it does not unpin the map.
@@ -206,7 +206,7 @@ sudo bpf-ninja -i eth0 --mode xdp \
 
 ## Resize
 
-The capacity of a BPF map cannot change after it is created.
+Once you create an eBPF Map, its capacity is fixed.
 `set resize` creates a new map with the same schema, copies every entry, and then replaces the pin.
 
 1. Stop the writers that update the map, and stop the capture. Entries added to the old map between the copy and the replacement are lost.

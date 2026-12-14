@@ -38,7 +38,7 @@ P4 がロゴとマスコットを、Go がロゴと Gopher を使い分けてい
 ### 技術的な背景
 
 XDP や tc の eBPF データパスの障害を診断するとき、pwru、Retis、xdpdump などの既存の kernel トレーサーには構造的な課題があります。
-verifier がインライン展開した BPF map の lookup、probe を拒否される trie の lookup、tail call 先のプログラムでは、packet と実行時の state を正確に組にできません。
+verifier がインライン展開した eBPF Map の lookup、probe を拒否される trie の lookup、tail call 先のプログラムでは、packet と実行時の state を正確に組にできません。
 
 bpf-ninja は、ロード時にバイトコードを書き換えて、空の hook 関数を挿入します。
 実行時には、後から fentry で attach する読み取り専用の observer が、データパスの振る舞いを変えずに packet と state を同時に捕捉します。
@@ -48,7 +48,7 @@ bpf-ninja は、ロード時にバイトコードを書き換えて、空の hoo
 ロゴは、180 度の点対称でかみ合う 2 本の hook と、中央のひし形でできています。
 
 - 左の白い hook は、packet、つまり `ctx` を表します。外から入ってくる生の packet です。色を付けない白は、hook を通ってもデータパス本来の処理や verdict が変わらないことを表します。この性質は Dafny による形式検証で保証しています。
-- 右のティールグリーンの hook は、実行時の state を表します。kernel の中にある BPF map の entry や、helper と kfunc の戻り値のような、構造を持った key、value、result です。
+- 右のティールグリーンの hook は、実行時の state を表します。kernel の中にある eBPF Map の entry や、helper と kfunc の戻り値のような、構造を持った key、value、result です。
 - hook には、糸を通す穴と内向きのかえしがあります。単なる山形の記号ではなく、釣り針としての細部を 45 度のグリッドの図形で表しています。2 本を 180 度の回転対称に置くことで、packet と state が切り離せない組として固定される様子を表します。
 - 中央の透けた青いひし形は、読み取り専用の observer を表します。observer は普段は休眠していて、オーバーヘッドは約 1% です。必要なときだけ fentry で attach し、kernel の中で state の条件と packet の条件を判定します。白とティールの 2 本の hook がこのひし形の中で交わることで、kernel の中で必要なときに両者を組にして絞り込むことを表します。
 
