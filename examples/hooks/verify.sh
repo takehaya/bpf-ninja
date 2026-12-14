@@ -40,7 +40,11 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 prog_id_by_name() {
-    bpftool prog show name "$1" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':'
+    bpftool prog show name "$1" 2>/dev/null | awk '/^[0-9]+:/ {id=$1} END {gsub(":", "", id); print id}'
+}
+
+tc_ingress_prog_id() {
+    tc filter show dev "$1" ingress 2>/dev/null | sed -n 's/.* id \([0-9][0-9]*\).*/\1/p' | head -1
 }
 
 verify_xdp() {
@@ -144,7 +148,7 @@ verify_tc() {
     tc filter add dev "$veth_b" ingress bpf da obj "$obj" sec tc
 
     local pass_id drop_id
-    pass_id=$(prog_id_by_name tc_pass)
+    pass_id=$(tc_ingress_prog_id "$veth_b")
     if [[ -z "$pass_id" ]]; then
         echo "failed to resolve tc_pass program ID" >&2
         return 1
@@ -167,7 +171,7 @@ verify_tc() {
 
     tc filter del dev "$veth_b" ingress
     tc filter add dev "$veth_b" ingress bpf da obj "$obj" sec tc/drop
-    drop_id=$(prog_id_by_name tc_drop)
+    drop_id=$(tc_ingress_prog_id "$veth_b")
     if [[ -z "$drop_id" ]]; then
         echo "failed to resolve tc_drop program ID" >&2
         return 1
