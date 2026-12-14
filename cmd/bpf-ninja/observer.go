@@ -175,13 +175,14 @@ func captureStages(cmd *cli.Command, o *runOptions) []program.Stage {
 	// One capture stage per --mode. A single mode takes the positional
 	// words joined as its filter (unquoted `tcp port 80` still works);
 	// two modes take one filter each (validated above).
+	rawReturn := len(cmd.StringSlice("func")) > 0
 	var stages []program.Stage
 	if len(o.modes) == 1 {
 		filterExpr := strings.Join(o.args, " ")
 		if filterExpr != "" {
 			logVerbose(cmd, "filter: %s", filterExpr)
 		}
-		stages = []program.Stage{{IsFexit: o.isFexit, Expr: filterExpr}}
+		stages = []program.Stage{{IsFexit: o.isFexit, RawReturn: o.isFexit && rawReturn, Expr: filterExpr}}
 	} else {
 		for i, m := range o.modes {
 			expr := ""
@@ -189,7 +190,8 @@ func captureStages(cmd *cli.Command, o *runOptions) []program.Stage {
 				expr = o.args[i]
 			}
 			logVerbose(cmd, "%s filter: %s", m, expr)
-			stages = append(stages, program.Stage{IsFexit: m == "exit", Expr: expr})
+			isFexit := m == "exit"
+			stages = append(stages, program.Stage{IsFexit: isFexit, RawReturn: isFexit && rawReturn, Expr: expr})
 		}
 	}
 	return stages

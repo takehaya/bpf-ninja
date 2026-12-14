@@ -192,8 +192,9 @@ func (p *Probe) Close() error {
 // packet as the program left it (after adjust_head, encap, decap, …)
 // plus the verdict (`where action == …`).
 type Stage struct {
-	IsFexit bool
-	Expr    string
+	IsFexit   bool
+	RawReturn bool // explicit --func capture: keep raw return bits instead of collapsing non-zero actions
+	Expr      string
 }
 
 // LoadMultiExit observes the exit of each target with a shared filter.
@@ -417,7 +418,7 @@ func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets 
 		if len(sets) > 0 {
 			slots = newPktSetSlots(sets)
 		}
-		out, err := compileFilterWithSlots(st.Expr, useDSL, st.IsFexit, progType, slots)
+		out, err := compileFilterWithSlotsRaw(st.Expr, useDSL, st.IsFexit, st.RawReturn, progType, slots)
 		if slots != nil && slots.allocErr() != nil {
 			return nil, false, false, slots.allocErr() // clearer than the downstream codegen error
 		}
@@ -975,6 +976,10 @@ func compileFilter(expr string, useDSL, isFexit bool, progType ebpf.ProgramType)
 // when non-nil it lets `field in @set` predicates extract packet fields
 // into host stack slots (the host does the map lookup afterward).
 func compileFilterWithSlots(expr string, useDSL, isFexit bool, progType ebpf.ProgramType, slots *pktSetSlots) (codegen.Output, error) {
+	return compileFilterWithSlotsRaw(expr, useDSL, isFexit, false, progType, slots)
+}
+
+func compileFilterWithSlotsRaw(expr string, useDSL, isFexit, rawReturn bool, progType ebpf.ProgramType, slots *pktSetSlots) (codegen.Output, error) {
 	// Empty expression == capture everything: no filter to compile,
 	// callers wrap the zero Output with their own prologue/epilogue.
 	// Centralised here so attach modes (entry/exit/xdp) don't
@@ -989,7 +994,7 @@ func compileFilterWithSlots(expr string, useDSL, isFexit bool, progType ebpf.Pro
 		if h, ok := hook.ByProgramType(progType); ok {
 			if isFexit {
 				caps = h.FexitCaps()
-				caps.Lang.ActionFetcher = savedReturnFetcher{collapseNonZero: h.CollapseNonZeroAction}
+				caps.Lang.ActionFetcher = savedReturnFetcher{collapseNonZero: h.CollapseNonZeroAction && !rawReturn}
 			} else {
 				caps = h.EntryCaps()
 			}
