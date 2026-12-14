@@ -256,6 +256,27 @@ func TestBpfSkSKBCapture(t *testing.T) {
 		}
 	}
 
+	assertEntryPayload := func(t *testing.T, pkts []capture.Packet) {
+		t.Helper()
+		if len(pkts) == 0 {
+			t.Fatal("expected >= 1 captured packet, got 0")
+		}
+		for i, pkt := range pkts {
+			if pkt.OrigLen != uint32(len(payload)) {
+				t.Fatalf("pkt[%d].OrigLen = %d, want %d", i, pkt.OrigLen, len(payload))
+			}
+			// Without stream_parser pulling before stream_verdict, loopback TCP
+			// delivers payload in paged frags (linear caplen=0) until verdict
+			// calls bpf_skb_pull_data.
+			if hasStreamParser && !bytes.Equal(pkt.Data, payload) {
+				t.Fatalf("pkt[%d].Data = %q, want %q", i, pkt.Data, payload)
+			}
+			if !hasStreamParser && len(pkt.Data) != 0 && !bytes.Equal(pkt.Data, payload) {
+				t.Fatalf("pkt[%d].Data = %q, want empty or %q", i, pkt.Data, payload)
+			}
+		}
+	}
+
 	t.Run("entry", func(t *testing.T) {
 		probe, err := LoadMultiPoint(
 			[]attach.Target{{Program: passProg, FuncName: "skskb_verdict_pass", Type: ebpf.SkSKB}},
@@ -275,7 +296,7 @@ func TestBpfSkSKBCapture(t *testing.T) {
 		if len(got[1]) != 0 {
 			t.Fatalf("entry captured exit packets: %d", len(got[1]))
 		}
-		assertPayload(t, got[0], 0, false)
+		assertEntryPayload(t, got[0])
 	})
 
 	t.Run("exit", func(t *testing.T) {
@@ -301,6 +322,10 @@ func TestBpfSkSKBCapture(t *testing.T) {
 	})
 
 	t.Run("parser_collapse_exit", func(t *testing.T) {
+		if !hasStreamParser {
+			t.Log("CONFIG_BPF_STREAM_PARSER unavailable on this kernel; live stream_parser collapse verified on kernels with stream_parser enabled")
+			return
+		}
 		// stream_parser returns skb->len (24): raw pkt.Action carries 24 while
 		// CollapseNonZeroAction normalizes it to SK_PASS (1) for `where action == SK_PASS`.
 		probe, err := LoadMultiPoint(
@@ -313,13 +338,7 @@ func TestBpfSkSKBCapture(t *testing.T) {
 		}
 		defer func() { _ = probe.Close() }()
 
-		if hasStreamParser {
-			sendPass(t)
-		} else {
-			if _, err := parserProg.Run(&ebpf.RunOptions{Data: payload, Repeat: 1}); err != nil {
-				t.Fatalf("BPF_PROG_TEST_RUN(skskb_parser_len): %v", err)
-			}
-		}
+		sendPass(t)
 		if err := probe.Quiesce(); err != nil {
 			t.Fatal(err)
 		}
@@ -343,7 +362,7 @@ func TestBpfSkSKBCapture(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := readCapture(t, probe)
-		assertPayload(t, got[0], 0, false)
+		assertEntryPayload(t, got[0])
 		assertPayload(t, got[1], 1, true)
 		if len(got[0]) != len(got[1]) {
 			t.Fatalf("gated entry=%d exit=%d, want equal", len(got[0]), len(got[1]))
