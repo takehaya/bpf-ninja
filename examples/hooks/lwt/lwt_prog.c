@@ -6,20 +6,20 @@
 
 SEC("lwt_in")
 int lwt_in_ok(struct __sk_buff *skb) {
-    (void)skb;
-    return BPF_OK;
+  (void)skb;
+  return BPF_OK;
 }
 
 SEC("lwt_in/drop")
 int lwt_in_drop(struct __sk_buff *skb) {
-    (void)skb;
-    return BPF_DROP;
+  (void)skb;
+  return BPF_DROP;
 }
 
 SEC("lwt_xmit")
 int lwt_xmit_ok(struct __sk_buff *skb) {
-    (void)skb;
-    return BPF_OK;
+  (void)skb;
+  return BPF_OK;
 }
 
 char _license[] SEC("license") = "GPL";
