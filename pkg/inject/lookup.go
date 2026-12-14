@@ -606,7 +606,7 @@ func lookupContext(typ ebpf.ProgramType) string {
 	switch typ {
 	case ebpf.XDP:
 		return "xdp_md"
-	case ebpf.SchedCLS, ebpf.SchedACT, ebpf.CGroupSKB:
+	case ebpf.SchedCLS, ebpf.SchedACT, ebpf.CGroupSKB, ebpf.LWTIn, ebpf.LWTOut, ebpf.LWTXmit, ebpf.LWTSeg6Local:
 		return "__sk_buff"
 	case ebpf.Netfilter:
 		return "bpf_nf_ctx"
@@ -647,7 +647,7 @@ func discoverMapCalls(insns asm.Instructions, typ ebpf.ProgramType, resolve look
 // their HookCall sites.
 func discoverSites(insns asm.Instructions, typ ebpf.ProgramType, resolve lookupMapResolver, req LookupRequest) ([]discoveredLookup, error) {
 	if lookupContext(typ) == "" {
-		return nil, refuse("only XDP, tc, cgroup_skb and netfilter programs are supported")
+		return nil, refuse("program type %s is not supported", typ)
 	}
 	indices := make(map[int]int)
 	it := insns.Iterate()

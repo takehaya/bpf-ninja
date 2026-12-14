@@ -693,7 +693,7 @@ func (p *Probe) settleTarget(t attach.Target, startProgs, startLinks int, err er
 // longer types (staticCtxProbeRead).
 func (p *Probe) staticTarget(h *hook.Hook, t attach.Target) (bool, error) {
 	static := false
-	if (h.Kind == hook.KindXDP || h.Kind == hook.KindTC || h.Kind == hook.KindCgroupSKB || h.Kind == hook.KindNetfilter) && t.FuncName != "" {
+	if h != nil && t.FuncName != "" {
 		spec, specErr := p.extensionGuard.Spec(t.Program)
 		if specErr != nil {
 			return false, specErr

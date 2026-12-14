@@ -26,6 +26,7 @@ const (
 	KindTC        Kind = "tc"
 	KindCgroupSKB Kind = "cgroup-skb"
 	KindNetfilter Kind = "netfilter"
+	KindLWT       Kind = "lwt"
 )
 
 // Hook describes one attach-target kind.
@@ -92,7 +93,7 @@ type ActionName struct {
 
 // registry lists all supported hooks. Order defines the wording of
 // SupportedLabel (and therefore user-facing error messages).
-var registry = []*Hook{xdpHook, tcHook, cgroupSKBHook, netfilterHook}
+var registry = []*Hook{xdpHook, tcHook, cgroupSKBHook, netfilterHook, lwtHook}
 
 // ByProgramType finds the hook covering pt. The single lookup replaces
 // the per-site `pt == XDP || pt == SchedCLS || ...` supported-type checks.

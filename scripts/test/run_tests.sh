@@ -713,6 +713,12 @@ test_multipoint_pairs() {
     [[ $rc -eq 0 ]]
 }
 
+test_hook_examples() {
+    require_bpftool || return $?
+    "$PROJECT_DIR/examples/hooks/build.sh" || return 1
+    BINARY="$BINARY" "$PROJECT_DIR/examples/hooks/verify.sh"
+}
+
 "$SCRIPT_DIR/cleanup.sh" 2>/dev/null || true
 "$SCRIPT_DIR/setup.sh" || { red "Setup failed"; exit 1; }
 if ! send_packets 3; then
@@ -752,6 +758,7 @@ run_test "finalize_on_del"         test_finalize_on_del
 run_test "max_bytes_total"         test_max_bytes_total
 run_test "graceful_shutdown"       test_graceful_shutdown
 run_test "multipoint_pairs"        test_multipoint_pairs
+run_test "hook_examples"           test_hook_examples
 
 echo ""
 echo "Cleaning up..."

@@ -46,6 +46,9 @@ func TestKernelAddedPull(t *testing.T) {
 	}{
 		{"tc writes", pullFixture(ebpf.SchedCLS, write), true},
 		{"sched_act writes", pullFixture(ebpf.SchedACT, write), true},
+		{"lwt_xmit writes", pullFixture(ebpf.LWTXmit, write), true},
+		{"lwt_xmit reads", pullFixture(ebpf.LWTXmit, read...), false},
+		{"lwt_in writes", pullFixture(ebpf.LWTIn, write), false},
 		{"tc reads", pullFixture(ebpf.SchedCLS, read...), false},
 		{"xdp writes", pullFixture(ebpf.XDP, write), false},
 	} {

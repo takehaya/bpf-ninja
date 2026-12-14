@@ -118,7 +118,7 @@ func TestDiscoverCallSitesRawRefusals(t *testing.T) {
 	raw := calleesSubprogRaw(t)
 	raw.Type = ebpf.Kprobe
 	d, err := DiscoverCallSitesRaw(raw, nil)
-	if !errors.Is(err, ErrRefused) || err.Error() != "inject: refused: only XDP, tc, cgroup_skb and netfilter programs are supported" {
+	if !errors.Is(err, ErrRefused) || err.Error() != "inject: refused: program type Kprobe is not supported" {
 		t.Errorf("kprobe: %v", err)
 	}
 	if d.Sites != nil || d.Funcs != nil || d.Labels != nil || d.Fingerprint != "" {
