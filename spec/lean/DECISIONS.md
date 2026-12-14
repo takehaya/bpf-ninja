@@ -1,6 +1,11 @@
-# Decisions
+# Kunai の意味論に関する設計判断
 
-`docs/ja/dsl-types.md` §13 が未定義のままにしている挙動と、Lean 仕様がそれをどう解決するかをまとめる。「現行 Go 実装の挙動」は 2026-10-01 に、本ファイルを追加したコミット上で、root 権限 (XDP、`Capabilities` はゼロ) の下で `kunai.Compile` / `dsltest.Runner` を用いて計測した。vector id は `Kunai/Vectors/*.lean` を指す。
+<a id="decisions"></a>現在の対応範囲と制限は [Kunai でできることと制限](../../docs/ja/dsl-support.md) にまとめています。
+この台帳には、[形式仕様](../../docs/ja/dsl-semantics.md)の規則を決めた理由と、検討した選択肢を残しています。
+
+各項目の「現行 Go 実装の挙動」は決定当時の観測です。
+初回の測定は 2026-10-01 に、このファイルを追加したコミットで、root 権限で `kunai.Compile` / `dsltest.Runner` を用いて行いました（XDP、`Capabilities` はゼロ）。
+vector id は `Kunai/Vectors/*.lean` を指します。
 
 状態の値: 提案中 (推奨どおり実装済み、承認待ち) / 承認済 (日付)。
 

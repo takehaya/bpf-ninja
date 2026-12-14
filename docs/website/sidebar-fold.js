@@ -13,7 +13,7 @@
     // Make long chapters navigable on small screens as well as on desktop.
     function pageContents() {
         const title = document.querySelector('main > h1');
-        const headings = document.querySelectorAll('main > h2[id]');
+        const headings = document.querySelectorAll('main > h2[id], main > .guide-body > h2[id]');
         if (!title || headings.length < 4 || location.pathname.endsWith('/print.html')) return;
 
         const contents = document.createElement('details');
@@ -34,6 +34,33 @@
     }
 
     function init() {
+        // The old compiler guide kept sections 2–8 on this page. Use the
+        // current book's links so a bookmark stays in its language and revision.
+        const index = document.querySelector('main .compiler-index');
+        if (index && location.pathname.endsWith('/dsl-internals.html')) {
+            function followSection() {
+                const section = location.hash.match(/^#([2-8])\d*-/)?.[1]
+                    || (location.hash.startsWith('#mechanism-') ? '6' : null);
+                if (!section) return;
+                const link = index.querySelector('a[href*="#' + section + '-"]');
+                if (!link) return;
+                const target = new URL(link.href);
+                target.hash = location.hash;
+                target.search = location.search;
+                location.replace(target);
+            }
+            window.addEventListener('hashchange', followSection);
+            followSection();
+        }
+        // Retain the column names when a wide row stacks on a narrow screen.
+        for (const table of document.querySelectorAll('main .guide-body table')) {
+            const headings = table.tHead?.rows[0]?.cells;
+            if (!headings || headings.length < 3) continue;
+            for (const cell of table.querySelectorAll('tbody td')) {
+                cell.dataset.label = headings[cell.cellIndex].textContent;
+            }
+            table.classList.add('stack-columns');
+        }
         pageContents();
         const sidebar = document.getElementById('sidebar');
         if (!sidebar) return;

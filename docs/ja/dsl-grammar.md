@@ -201,7 +201,7 @@ field-ref の shape、つまり where 節で使えるフィールドアクセス
 `all(EXPR)` は全要素を保持でき、すべてが `EXPR` を満たすときに真になります。
 同じスタックへの添字なしの参照は複数書けます。反復するスタックが 1 つに決まらなければ、リゾルバーが型エラーを返します。
 
-[Kunai コンパイラのパイプラインを読む (§5.5)](./dsl-internals.md#55-any-と-all-を展開する) の `bpf_loop` 条件に当てはまる式を除き、静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系では、反復ごとに `iter < parent.last_entry+1` の guard を入れて実 entry 数を超えた誤 match を防ぎます。たとえば `where any(srv6.segments.addr == fc00::1)` は経路に該当 segment が含まれることを表します。`any` / `all` の対象は aux header stack だけで、`vlan+` のような量化 layer の各 header には使えないため、`eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` は型エラーです。
+[Kunai コンパイラのパイプラインを読む (§5.5)](./dsl-conditions.md#55-any-と-all-を展開する) の `bpf_loop` 条件に当てはまる式を除き、静的 unroll で stack capacity 回反復します。SRv6 segments のような parent-count 系では、反復ごとに `iter < parent.last_entry+1` の guard を入れて実 entry 数を超えた誤 match を防ぎます。たとえば `where any(srv6.segments.addr == fc00::1)` は経路に該当 segment が含まれることを表します。`any` / `all` の対象は aux header stack だけで、`vlan+` のような量化 layer の各 header には使えないため、`eth/vlan@v+/ipv4/tcp where all(v.tci < 4096)` は型エラーです。
 
 where 節の主な制約は次のとおりです。
 
@@ -210,7 +210,7 @@ where 節の主な制約は次のとおりです。
 | 算術ネスト | 16 段 (`maxArithDepth`) までで、17 段以上は `ErrNotImplemented` です。比較の両辺がともに 16 段のときと `Bool == Bool` の内側で上限が下がる件は [bpf-ninja DSL 利用ガイドの演算子の節](./dsl-usage.md#演算子) にまとめています。 |
 | `action == NAME` | host 側が `Capabilities.Lang` の `Action` map と `ActionFetcher` を提供するときのみ使えます。XDP は fexit attach (`--mode exit`) で `pkg/kunai/host/xdp.FexitCapabilities()` 経由で有効になります。 |
 | 同 protocol の複数段 | `proto.field` だけでは曖昧になるため `@label.field` が必須です。 |
-| aux / stack / options | wrapper protocol の中身を見るため、protocol 側の `out` parameter declaration が必要です (`dsl-internals.md §6`)。 |
+| aux / stack / options | wrapper protocol の中身を見るため、protocol 側の `out` parameter declaration が必要です ([§6 可変長ヘッダーの走査](dsl-walk.md))。 |
 | bracket と where の対応 | aux の補助関数と stack walk は bracket (`proto[...]`) と where の両方で動きます。aux field には整数比較に加え、`srv6[segments[0].addr == fc00::/16]` や `where any(srv6.segments.addr == fc00::/16)` のようにアドレスや CIDR も書けます。 |
 
 ### 1.5 Capture 節
@@ -294,7 +294,7 @@ Dispatch の命名規約は次のとおりです。loader が `vocab/loader.go` 
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | 親の `field` がこの値のとき、自分にディスパッチします。 |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | 同じ edge の追加の受理値です。base const の `AltValues` にマージされ、いずれかの値に一致すればディスパッチします。`<NAME>` は値の出自を示す説明で、たとえば `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` のように付けます。番号形式の `_ALT<n>` はエラーになり、`_alt` はフィールド名の末尾として予約されています。 |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | 検査せずに blind cast します。 |
-| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | open な quantifier (`+`、`*`、`{n,}`) が表す instance の数と、その protocol の parser loop の反復の上限です。既定は 8 です。loader が受け付ける最大は 64 で、codegen は用途ごとにそれより低い上限を設けます。上限の一覧は [Kunai コンパイラのパイプラインを読む (§6.6)](./dsl-internals.md#66-反復の上限を一覧する) にあります。 |
+| `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | open な quantifier (`+`、`*`、`{n,}`) が表す instance の数と、その protocol の parser loop の反復の上限です。既定は 8 です。loader が受け付ける最大は 64 で、codegen は用途ごとにそれより低い上限を設けます。上限の一覧は [Kunai コンパイラのパイプラインを読む (§6.6)](./dsl-walk.md#66-反復の上限を一覧する) にあります。 |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | MPLS の s-bit のような chain の終了条件です。 |
 
 `<SELF>_<PARENT>_SANITY_<TYPE>` という名前の const は使えません。値の検査は parser block 内で `transition select(field) { v: accept; default: reject; }` 形式の self-validating dispatch として宣言します。loader は `reSanityName` regex でこの形の名前を見つけると、明示的なエラーで拒否します。

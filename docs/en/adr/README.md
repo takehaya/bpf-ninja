@@ -8,6 +8,8 @@ We record rejected options because they leave no trace in the code or in the com
 Without a record, someone (your future self included) would later walk the same path, take the same measurements, and reach the same conclusion.
 The records prevent that repeated exploration.
 
+For Kunai, see the [semantics decision log (D-NNN)](../spec/lean-decisions.md) for the rationale and [capabilities and limits](../dsl-support.md) for current behavior.
+
 ## What to write
 
 Each record starts with a `Status:` line. Its value is one of:

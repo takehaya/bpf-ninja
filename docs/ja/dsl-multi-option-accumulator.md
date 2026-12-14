@@ -4,7 +4,7 @@
 [実装の案内](architecture/README.md) · [ADR 一覧](adr/README.md)
 
 `eth/ipv4/tcp where tcp.options.MSS.value == 1460 and tcp.options.WS.shift == 7` や `eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]` のように、同じ TLV リストである TCP options から複数の option を問い合わせるフィルタを eBPF 命令へどう変換するかを扱います。
-この変換は TLV options walk の Mechanism 7 に基づく codegen の技法です。Mechanism 7 は [Kunai コンパイラのパイプラインを読む §6.5](dsl-internals.md#65-vocab-の-8-つの機構を生成側から見る) で説明しています。
+この変換は TLV options walk の Mechanism 7 に基づく codegen の技法です。Mechanism 7 は [Kunai コンパイラのパイプラインを読む §6.5](dsl-walk.md#65-vocab-の-8-つの機構を生成側から見る) で説明しています。
 
 複数の option を 1 個の bit accumulator に畳み、1 本の bpf_loop で評価します。素直に書くと verifier に拒否されるため、ループの中で cursor と accumulator の状態を毎周 verifier に忘れさせます。この forget によってループが収束します。
 

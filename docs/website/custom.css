@@ -119,6 +119,22 @@ main h1 .header:has(.kunai-mark) {
     main:has(.kunai-paths) table td code { white-space: normal; overflow-wrap: anywhere; }
 }
 
+.content main .compiler-index ul {
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 31rem), 1fr));
+    gap: 0 2em;
+    padding: 0;
+}
+.compiler-index li {
+    margin: 0;
+    padding-block: 0.8em;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+    font-size: 1.5rem;
+}
+.compiler-index a { font-size: 1.7rem; font-weight: 650; }
+
 /* Keep each detail of the artwork next to its explanation. */
 .icon-story {
     display: grid;
@@ -256,6 +272,33 @@ main table code { font-size: 0.94em; }
         padding: 0.6em 0.7em;
     }
     main table td:last-child { min-width: 11em; }
+}
+
+.guide-body :is(td, th) { min-width: 0; overflow-wrap: anywhere; }
+.guide-body table td:last-child { min-width: 0; }
+.guide-body table code { white-space: normal; }
+@media screen and (max-width: 700px) {
+    .guide-body .stack-columns, .stack-columns :is(tbody, tr, td) { display: block; }
+    .stack-columns thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+    .stack-columns td:first-child {
+        background: var(--tint);
+        font-weight: 650;
+        color: var(--heading);
+    }
+    .stack-columns td + td::before {
+        content: attr(data-label);
+        display: block;
+        font-size: 1.3rem;
+        font-weight: 650;
+        color: var(--muted);
+    }
+    .stack-columns tbody tr { background: var(--bg); }
 }
 
 /* Keep each formal rule and its conditions together at narrow widths. */

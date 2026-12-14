@@ -14,6 +14,8 @@ For example, `eth/ipv4/tcp[dport==443]` selects TCP packets with destination por
 
 </div>
 
+See [Kunai capabilities and limits](dsl-support.md) for examples of supported and unsupported expressions.
+
 Pass the filter as the last argument to `bpf-ninja`.
 Kunai computes the offsets for headers inside VXLAN or GTP-U tunnels.
 It can also follow IPv6 extension headers and search the segment list in SRv6.

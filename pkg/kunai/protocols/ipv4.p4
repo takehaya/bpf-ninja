@@ -91,7 +91,7 @@ const bit<8>  KUNAI_IPV4_NSH_NEXT_PROTO = 1;
 // bpf_loop walk — which happens only when the program queries an
 // IPv4 option.
 // Programs that don't reach into ipv4.options.<X> route through
-// the demand-driven bulk-advance fallback (see dsl-internals.md
+// the demand-driven bulk-advance fallback (see dsl-walk.md
 // §6.5 Mechanism 8 / canFallbackToBulkAdvance) and skip the
 // loop entirely.
 
@@ -119,7 +119,7 @@ extern ParserCounter {
 // VXLAN inner Ethernet, ...) via DispatchSelfValidating; the runtime
 // version reject happens here.
 //
-// Options walk shape — Mechanism 8 in dsl-internals.md §6.5:
+// Options walk shape — Mechanism 8 in dsl-walk.md §6.5:
 // ParserCounter pc records remaining-trailer-bytes after the fixed
 // 20-byte primary. The `walk` state's 2-key tuple-select dispatches
 // on (pc.is_zero(), kind byte): when the counter exhausts or EOL

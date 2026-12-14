@@ -1,18 +1,25 @@
 # Reduce losses and tune throughput
 
-This page explains how to measure where a capture drops packets and how to change the settings to match.
-Before you change a setting, measure the current values under the same load and with the same output.
-Change one setting at a time.
+<div class="guide-body">
+
+A short burst and sustained overload call for different settings.
+If the reader catches up after a burst, a larger ring can absorb the peak, as shown in Figure [-@fig:tuning-load].
+If input keeps outpacing the reader, extra space only delays the moment the ring fills.
+
+![Ring backlog under light load, a short burst and sustained overload](../figures/svg/tuning-load-en.svg){#fig:tuning-load width=140mm}
+
+The final `capture status` line reports totals, so it cannot tell you which curve describes the run.
+Measure a baseline with the same traffic pattern and output destination, then change one setting at a time.
 
 ## Measure first
 
-The `capture status` line printed at the end shows where records were lost.
+Check which counters increased in the final `capture status` line.
 The meaning of each field is in [Capture completion and loss counters](../capture-lifecycle.md).
 
-| Field that grew | Where records were lost | What to try first |
+| Field that grew | What it indicates | What to try first |
 |---|---|---|
 | `ringbuf_reserve_fail` | The ring was full and the kernel could not place the record | `--ringbuf-size`, `--snaplen`, the reader settings |
-| Fields that start with `hold_` | Lost while held in a gated capture | [How images are held and lost](cli/gated-capture.md#how-images-are-held-and-lost) |
+| Fields that start with `hold_` | Trouble holding records or tracking nesting depth during gated capture | [How images are held and lost](cli/gated-capture.md#how-images-are-held-and-lost) |
 | `persistence_unconfirmed` | Saving of the records that were read could not be confirmed | Output errors on stderr, the output storage, `--raw-dump` |
 | `affinity_failures` | A reader could not be pinned to a CPU | `--rx-cores` and the set of permitted CPUs |
 
@@ -23,7 +30,8 @@ Also measure the throughput of the target without bpf-ninja attached.
 
 ## Find the cause with diagnostic flags
 
-The following flags show which stage takes the time, without changing the form of the output.
+If `ringbuf_reserve_fail` rises, compare against a run with output disabled under the same load.
+This helps identify whether writing the results slows the reader down.
 
 ### Remove the output cost with `--null-output`
 
@@ -106,3 +114,5 @@ Packets are dropped, so use it only in an isolated benchmark environment.
 - [Capture data path](capture-datapath.md) explains how the ring, the reader, and the writer are implemented.
 - [ADR 0001](adr/0001-fast-reader-zero-copy-flush.md) records the measurement behind a proposal to remove copies from the fast reader's flush, and why it was not adopted.
 - [All CLI commands and flags](cli/generated/commands.md) lists the default value of every flag.
+
+</div>

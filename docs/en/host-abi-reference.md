@@ -196,7 +196,7 @@ Codegen has already attached each callback's own `btf.Func` to its first instruc
 ### 5.2 Read CaptureInfo
 
 `CaptureInfo` has two values.
-[The Kunai compiler pipeline, §8](dsl-internals.md#8-estimate-the-capture-length) explains how they are computed.
+[The Kunai compiler pipeline, §8](dsl-limits.md#8-estimate-the-capture-length) explains how they are computed.
 
 | Field | Meaning | When 0 |
 |---|---|---|
@@ -287,7 +287,7 @@ The boundary is `codegen.KunaiStackTop`, -56.
 | Range | Owner | Use |
 |---|---|---|
 | Slots closer to 0 than -56 | host | Host values stay live while the filter runs. Kunai reaches them only through the instructions of the host-supplied `ActionFetcher` and the slots returned by `SetSlotResolver`. |
-| -56 to -512 | kunai | Kunai uses this range while the filter runs. The layout is described in [the Kunai compiler pipeline, §4.4](dsl-internals.md#44-check-the-stack-layout). |
+| -56 to -512 | kunai | Kunai uses this range while the filter runs. The layout is described in [the Kunai compiler pipeline, §4.4](dsl-codegen.md#44-check-the-stack-layout). |
 
 The host may use slots deeper than -56 temporarily, but only before the filter runs.
 Once the filter starts, those values are overwritten.
