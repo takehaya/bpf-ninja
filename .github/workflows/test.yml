@@ -100,6 +100,9 @@ jobs:
       - name: Build inject observer examples
         run: ./examples/inject-observers/build.sh
 
+      - name: Build hook capture examples
+        run: ./examples/hooks/build.sh
+
       - name: Mount bpffs for privileged tests
         run: mountpoint -q /sys/fs/bpf || sudo mount -t bpf bpf /sys/fs/bpf
 
@@ -122,6 +125,9 @@ jobs:
 
       - name: Load inject observer examples
         run: sudo ./examples/inject-observers/verify.sh --load-only
+
+      - name: Verify hook capture examples
+        run: sudo env CI=true ./examples/hooks/verify.sh
 
       - name: Integration Tests
         run: sudo env CI=true scripts/test/run_tests.sh

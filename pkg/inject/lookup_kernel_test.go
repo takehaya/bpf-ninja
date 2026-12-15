@@ -143,7 +143,7 @@ func packetLength(t *testing.T, kernel *btf.Spec, target *ebpf.Program, raw bool
 	t.Helper()
 	name, fields := "xdp_buff", []string{"data", "data_end"}
 	nf := target.Type() == ebpf.Netfilter
-	if target.Type() == ebpf.SchedCLS || target.Type() == ebpf.SchedACT || target.Type() == ebpf.CGroupSKB || nf {
+	if lookupContext(target.Type()) == "__sk_buff" || nf {
 		name, fields = "sk_buff", []string{"len"}
 	}
 	var ctx *btf.Struct

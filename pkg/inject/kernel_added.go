@@ -15,12 +15,12 @@ const uncloneReason = "not hookable, added by the kernel at load: the verifier p
 
 // kernelAddedCalls lists, without a site, each Calls name that the kernel
 // may also call from instructions it adds to this program at load, after the
-// rewrite: no hook can follow such a call. For sched_cls and sched_act, the
-// verifier adds bpf_unclone_prologue (net/core/filter.c) for direct packet
-// writes; it calls bpf_skb_pull_data only for a cloned skb. Checked on 6.12
-// and 7.0.
+// rewrite: no hook can follow such a call. For sched_cls, sched_act, and
+// lwt_xmit, the verifier adds bpf_unclone_prologue (net/core/filter.c) for
+// direct packet writes; it calls bpf_skb_pull_data only for a cloned skb.
+// Checked on 6.12 and 7.0.
 func kernelAddedCalls(insns asm.Instructions, typ ebpf.ProgramType, req LookupRequest) ([]LookupSite, error) {
-	if typ != ebpf.SchedCLS && typ != ebpf.SchedACT || !slices.Contains(req.Calls, "bpf_skb_pull_data") {
+	if typ != ebpf.SchedCLS && typ != ebpf.SchedACT && typ != ebpf.LWTXmit || !slices.Contains(req.Calls, "bpf_skb_pull_data") {
 		return nil, nil
 	}
 	if writes, err := writesPacket(insns, req.Kernel, req.Modules); !writes || err != nil {

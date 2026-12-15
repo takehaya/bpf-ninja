@@ -6,6 +6,7 @@ import (
 
 	"github.com/cilium/ebpf"
 	cgskbhost "github.com/takehaya/bpf-ninja/pkg/kunai/host/cgroupskb"
+	lwthost "github.com/takehaya/bpf-ninja/pkg/kunai/host/lwt"
 	nfhost "github.com/takehaya/bpf-ninja/pkg/kunai/host/netfilter"
 	tchost "github.com/takehaya/bpf-ninja/pkg/kunai/host/tc"
 	xdphost "github.com/takehaya/bpf-ninja/pkg/kunai/host/xdp"
@@ -21,6 +22,11 @@ func TestByProgramType(t *testing.T) {
 		{ebpf.SchedCLS, KindTC, true},
 		{ebpf.SchedACT, KindTC, true},
 		{ebpf.CGroupSKB, KindCgroupSKB, true},
+		{ebpf.Netfilter, KindNetfilter, true},
+		{ebpf.LWTIn, KindLWT, true},
+		{ebpf.LWTOut, KindLWT, true},
+		{ebpf.LWTXmit, KindLWT, true},
+		{ebpf.LWTSeg6Local, KindLWT, true},
 		{ebpf.SocketFilter, "", false},
 	}
 	for _, c := range cases {
@@ -36,7 +42,7 @@ func TestByProgramType(t *testing.T) {
 }
 
 func TestByName(t *testing.T) {
-	for _, k := range []Kind{KindXDP, KindTC, KindCgroupSKB} {
+	for _, k := range []Kind{KindXDP, KindTC, KindCgroupSKB, KindNetfilter, KindLWT} {
 		h, ok := ByName(k)
 		if !ok || h.Kind != k {
 			t.Errorf("ByName(%s) = %v, %v", k, h, ok)
@@ -63,6 +69,7 @@ func TestHookActionsMatchHostVocab(t *testing.T) {
 		{KindTC, tchost.Actions, func(k string) string { return "tc:" + k }},
 		{KindCgroupSKB, cgskbhost.Actions, func(k string) string { return "cgroup-skb:" + k }},
 		{KindNetfilter, nfhost.Actions, func(k string) string { return "netfilter:" + k }},
+		{KindLWT, lwthost.Actions, func(k string) string { return "lwt:" + k }},
 	}
 	for _, c := range cases {
 		h, ok := ByName(c.hook)
