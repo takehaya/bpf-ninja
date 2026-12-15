@@ -34,6 +34,24 @@ func TestIdentitySkb(t *testing.T) {
 	}
 }
 
+// TestIdentityFlowDissector pins flow-dissector to ctx->data (loaded from R6
+// at the BTF-resolved offset, invariant across entry and exit even when
+// ctx->skb is NULL).
+func TestIdentityFlowDissector(t *testing.T) {
+	fd, err := FlowDissectorOffsets()
+	if err != nil {
+		t.Skipf("kernel BTF unavailable: %v", err)
+	}
+	insns, err := flowDissectorHook.Identity(asm.R1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := asm.LoadMem(asm.R1, asm.R6, int16(fd.Data), asm.DWord)
+	if len(insns) != 1 || fmt.Sprint(insns[0]) != fmt.Sprint(want) {
+		t.Fatalf("flow-dissector identity = %v, want %v", insns, want)
+	}
+}
+
 // TestIdentityEveryHook makes sure no registered hook is left without
 // an identity loader (a nil func would panic at capture build time).
 func TestIdentityEveryHook(t *testing.T) {

@@ -337,9 +337,9 @@ func TestCallRetTypeTag(t *testing.T) {
 		{"untyped", lookupGroup{name: "obs_r", call: &CallRow{Name: "bpf_ringbuf_reserve", Helper: asm.FnRingbufReserve, RetPtr: true}}},
 	} {
 		for _, static := range []bool{false, true} {
-			hook, plan := callHook(tc.group, ctx, LookupRequest{StaticUntrusted: static})
+			hook, plan := callHook(tc.group, ebpf.XDP, ctx, LookupRequest{StaticUntrusted: static})
 			fn := btf.FuncMetadata(&hook[0])
-			bare, _ := callHookBody(tc.group, ctx, LookupRequest{StaticUntrusted: static})
+			bare, _ := callHookBody(tc.group, ebpf.XDP, ctx, LookupRequest{StaticUntrusted: static})
 			params := fn.Type.(*btf.FuncProto).Params
 			ret := params[len(params)-1]
 			if _, ok := btf.UnderlyingType(ret.Type).(*btf.Pointer); !ok || ret.Name != "ret" {

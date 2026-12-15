@@ -76,38 +76,79 @@ func (p *Probe) AttachFollower(slot int, t attach.Target, tf filter.TargetFilter
 	}
 	p.extensionGuard = guard
 
-	snapKey := slot
-	ownKey := rec != nil && rec.Mode == record.ModeFilter
-	if ownKey {
-		if len(rec.Fields) > plan.maxFields {
-			return nil, fmt.Errorf("the record has %d fields, the capture's sites at most %d", len(rec.Fields), plan.maxFields)
-		}
-		if len(p.snapFree) == 0 {
-			return nil, fmt.Errorf("%d followed programs already record filter fields", followerSnapKeys)
-		}
-		snapKey = p.snapFree[len(p.snapFree)-1]
-		p.snapFree = p.snapFree[:len(p.snapFree)-1]
+	snapKey, ownKey, nhoffSlot, ownNhoff, err := p.allocFollowerSlots(plan, slot, rec)
+	if err != nil {
+		return nil, err
 	}
 	startProgs := len(p.progs)
-	notes, reason, err := p.attachTarget(plan, slot, snapKey, t, tf, rec)
+	notes, reason, err := p.attachTarget(plan, slot, snapKey, nhoffSlot, t, tf, rec)
 	if err != nil {
-		if ownKey {
-			p.snapFree = append(p.snapFree, snapKey)
-		}
+		p.releaseFollowerSlots(snapKey, ownKey, nhoffSlot, ownNhoff)
 		if reason != "" {
 			err = fmt.Errorf("%s: %w", reason, err)
 		}
 		return notes, err
 	}
+	p.bindFollowerSlots(startProgs, snapKey, ownKey, nhoffSlot, ownNhoff)
+	return notes, nil
+}
+
+func (p *Probe) allocFollowerSlots(plan *attachPlan, slot int, rec *record.Layout) (snapKey int, ownKey bool, nhoffSlot int, ownNhoff bool, err error) {
+	snapKey, nhoffSlot = slot, slot
+	ownKey = rec != nil && rec.Mode == record.ModeFilter
+	if ownKey {
+		if len(rec.Fields) > plan.maxFields {
+			return 0, false, 0, false, fmt.Errorf("the record has %d fields, the capture's sites at most %d", len(rec.Fields), plan.maxFields)
+		}
+		if len(p.snapFree) == 0 {
+			return 0, false, 0, false, fmt.Errorf("%d followed programs already record filter fields", followerSnapKeys)
+		}
+		snapKey = p.snapFree[len(p.snapFree)-1]
+		p.snapFree = p.snapFree[:len(p.snapFree)-1]
+	}
+	ownNhoff = plan.nhoffFD > 0
+	if ownNhoff {
+		if len(p.nhoffFree) == 0 {
+			if ownKey {
+				p.snapFree = append(p.snapFree, snapKey)
+			}
+			return 0, false, 0, false, fmt.Errorf("no free flow-dissector nhoff slots for followed program")
+		}
+		nhoffSlot = p.nhoffFree[len(p.nhoffFree)-1]
+		p.nhoffFree = p.nhoffFree[:len(p.nhoffFree)-1]
+	}
+	return snapKey, ownKey, nhoffSlot, ownNhoff, nil
+}
+
+func (p *Probe) releaseFollowerSlots(snapKey int, ownKey bool, nhoffSlot int, ownNhoff bool) {
+	if ownKey {
+		p.snapFree = append(p.snapFree, snapKey)
+	}
+	if ownNhoff {
+		p.nhoffFree = append(p.nhoffFree, nhoffSlot)
+	}
+}
+
+// bindFollowerSlots attaches per-target follower keys to the first observer
+// only so DetachFollowers never double-frees when a target attaches multiple
+// observers (e.g. flow-dissector exit + companion nhoff fentry).
+func (p *Probe) bindFollowerSlots(startProgs, snapKey int, ownKey bool, nhoffSlot int, ownNhoff bool) {
+	if len(p.progs) <= startProgs {
+		return
+	}
+	first := p.progs[startProgs]
 	if ownKey {
 		if p.followerSnap == nil {
 			p.followerSnap = map[*ebpf.Program]int{}
 		}
-		for _, pr := range p.progs[startProgs:] {
-			p.followerSnap[pr] = snapKey
-		}
+		p.followerSnap[first] = snapKey
 	}
-	return notes, nil
+	if ownNhoff {
+		if p.followerNhoff == nil {
+			p.followerNhoff = map[*ebpf.Program]int{}
+		}
+		p.followerNhoff[first] = nhoffSlot
+	}
 }
 
 // DetachFollowers rolls back this capture's observers on one follower program.
@@ -128,6 +169,10 @@ func (p *Probe) DetachFollowers(progID uint32) {
 		if snapKey, ok := p.followerSnap[pr]; ok {
 			p.snapFree = append(p.snapFree, snapKey)
 			delete(p.followerSnap, pr)
+		}
+		if nhoffSlot, ok := p.followerNhoff[pr]; ok {
+			p.nhoffFree = append(p.nhoffFree, nhoffSlot)
+			delete(p.followerNhoff, pr)
 		}
 		p.links = append(p.links[:i], p.links[i+1:]...)
 		p.progs = append(p.progs[:i], p.progs[i+1:]...)

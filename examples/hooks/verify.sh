@@ -10,7 +10,7 @@ ASSERT_PCAP="$PROJECT_DIR/scripts/test/assert_pcap.py"
 
 source "$PROJECT_DIR/scripts/test/capture_helpers.sh"
 
-ALL_HOOKS=(lwt)
+ALL_HOOKS=(lwt flow-dissector)
 SELECTED=()
 if [[ $# -eq 0 ]]; then
     SELECTED=("${ALL_HOOKS[@]}")
@@ -130,9 +130,100 @@ verify_lwt() {
     echo "lwt: PASS (lwt_in=$in_id lwt_in_drop=$drop_id lwt_xmit=$xmit_id)"
 }
 
+verify_flow_dissector() {
+    local obj="$HOOKS_DIR/build/flow_dissector.o"
+    if [[ ! -f "$obj" ]]; then
+        echo "missing $obj; run ./examples/hooks/build.sh first" >&2
+        return 1
+    fi
+
+    local suffix="$$"
+    local ns_a="bpfninja-fda-${suffix}"
+    local ns_b="bpfninja-fdb-${suffix}"
+    local veth_a="fda${suffix}"
+    local veth_b="fdb${suffix}"
+    local pindir="/sys/fs/bpf/bpfninja-fd-${suffix}"
+    local pcap_entry pcap_exit pcap_cont err_entry err_exit err_cont
+
+    pcap_entry=$(mktemp --suffix=.pcapng)
+    pcap_exit=$(mktemp --suffix=.pcapng)
+    pcap_cont=$(mktemp --suffix=.pcapng)
+    err_entry=$(mktemp)
+    err_exit=$(mktemp)
+    err_cont=$(mktemp)
+    CLEANUP_CMDS+=(
+        "rm -f '$pcap_entry' '$pcap_entry'.cpu* '$pcap_exit' '$pcap_exit'.cpu* '$pcap_cont' '$pcap_cont'.cpu* '$err_entry' '$err_exit' '$err_cont'"
+        "rm -rf '$pindir'"
+        "ip netns del '$ns_a'"
+        "ip netns del '$ns_b'"
+    )
+
+    ip netns add "$ns_a"
+    ip netns add "$ns_b"
+    ip link add "$veth_a" type veth peer name "$veth_b"
+    ip link set "$veth_a" netns "$ns_a"
+    ip link set "$veth_b" netns "$ns_b"
+
+    ip netns exec "$ns_a" ip link set lo up
+    ip netns exec "$ns_b" ip link set lo up
+    ip netns exec "$ns_a" ip link set "$veth_a" up
+    ip netns exec "$ns_b" ip link set "$veth_b" up
+    ip netns exec "$ns_a" ip addr add 198.19.30.1/24 dev "$veth_a"
+    ip netns exec "$ns_b" ip addr add 198.19.30.2/24 dev "$veth_b"
+
+    # tc flower on ingress invokes __skb_flow_dissect on every incoming IPv4 packet.
+    ip netns exec "$ns_b" tc qdisc add dev "$veth_b" clsact
+    ip netns exec "$ns_b" tc filter add dev "$veth_b" ingress protocol ip flower action ok
+
+    bpftool prog loadall "$obj" "$pindir" type flow_dissector
+
+    local ok_id cont_id
+    ok_id=$(bpftool prog show pinned "$pindir/flow_dissect_ok" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    cont_id=$(bpftool prog show pinned "$pindir/flow_dissect_continue" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    if [[ -z "$ok_id" || -z "$cont_id" ]]; then
+        echo "failed to resolve flow-dissector program IDs (ok=$ok_id cont=$cont_id)" >&2
+        return 1
+    fi
+
+    CLEANUP_CMDS+=(
+        "ip netns exec '$ns_b' bpftool prog detach id '$ok_id' flow_dissector"
+        "ip netns exec '$ns_b' bpftool prog detach id '$cont_id' flow_dissector"
+    )
+
+    send_fd_icmp() {
+        ip netns exec "$ns_a" ping -c "$1" -i 0.1 -W 1 198.19.30.2 >/dev/null 2>&1
+    }
+
+    ip netns exec "$ns_b" bpftool prog attach id "$ok_id" flow_dissector
+
+    # Entry capture on flow_dissect_ok (L3 raw IPv4/ICMP).
+    capture_run "$err_entry" count send_fd_icmp 5 -p "$ok_id" -c 3 -w "$pcap_entry" "ipv4/icmp"
+    python3 "$ASSERT_PCAP" "$pcap_entry" \
+        --count "$(capture_count "$err_entry")" --min-count 3 --linktype 101
+
+    # Exit capture on flow_dissect_ok with verdict filter (flow-dissector:BPF_OK).
+    capture_run "$err_exit" count send_fd_icmp 5 --mode exit -p "$ok_id" -c 3 -w "$pcap_exit" \
+        "ipv4/icmp where action == BPF_OK"
+    python3 "$ASSERT_PCAP" "$pcap_exit" \
+        --count "$(capture_count "$err_exit")" --min-count 3 --linktype 101 --interface flow-dissector:BPF_OK
+
+    ip netns exec "$ns_b" bpftool prog detach id "$ok_id" flow_dissector
+    ip netns exec "$ns_b" bpftool prog attach id "$cont_id" flow_dissector
+
+    # Exit capture on flow_dissect_continue with verdict filter (flow-dissector:BPF_FLOW_DISSECTOR_CONTINUE).
+    capture_run "$err_cont" count send_fd_icmp 5 --mode exit -p "$cont_id" -c 3 -w "$pcap_cont" \
+        "ipv4/icmp where action == BPF_FLOW_DISSECTOR_CONTINUE"
+    python3 "$ASSERT_PCAP" "$pcap_cont" \
+        --count "$(capture_count "$err_cont")" --min-count 3 --linktype 101 \
+        --interface flow-dissector:BPF_FLOW_DISSECTOR_CONTINUE
+
+    echo "flow-dissector: PASS (ok=$ok_id continue=$cont_id)"
+}
+
 for hook in "${SELECTED[@]}"; do
     case "$hook" in
         lwt) verify_lwt ;;
+        flow-dissector) verify_flow_dissector ;;
         *)
             echo "unknown hook: $hook (supported: ${ALL_HOOKS[*]})" >&2
             exit 2

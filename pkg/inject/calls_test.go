@@ -728,7 +728,7 @@ func TestCallEmptyPreludeAtFunctionStart(t *testing.T) {
 		pc += uint32(insns[i].Size() / asm.InstructionSize)
 	}
 	out, err := spliceLookupCalls(insns, map[uint32]siteCall{pc: {hook: "h", op: HookCall, withSite: true, frameFloor: -64}},
-		StackAudit{LowestOffset: -64}, scalarHook("h", &btf.Int{Name: "u64", Size: 8}), entryCall{frameFloor: -64})
+		StackAudit{LowestOffset: -64}, scalarHook("h", ebpf.XDP, &btf.Int{Name: "u64", Size: 8}), entryCall{frameFloor: -64})
 	if err != nil {
 		t.Fatal(err)
 	}

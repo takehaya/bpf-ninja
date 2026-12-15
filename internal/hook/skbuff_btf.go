@@ -64,6 +64,41 @@ var (
 	skBuffErr        error
 )
 
+// SkBuffL3Offsets returns the kernel BTF byte offsets of `struct sk_buff`'s
+// `head` (8B pointer) and `network_header` (2B __u16) members. Both are
+// resolved recursively because `network_header` sits inside an anonymous
+// struct/union group.
+func SkBuffL3Offsets() (head uint32, networkHeader uint32, err error) {
+	skBuffL3Once.Do(func() {
+		spec, loadErr := btf.LoadKernelSpec()
+		if loadErr != nil {
+			skBuffL3Err = fmt.Errorf("loading kernel BTF: %w", loadErr)
+			return
+		}
+		var skb *btf.Struct
+		if typeErr := spec.TypeByName("sk_buff", &skb); typeErr != nil {
+			skBuffL3Err = fmt.Errorf("BTF type sk_buff not found: %w", typeErr)
+			return
+		}
+		headM, okHead := findMember(skb, "head", 0)
+		nhM, okNH := findMember(skb, "network_header", 0)
+		if !okHead || !okNH {
+			skBuffL3Err = fmt.Errorf("BTF struct sk_buff missing head or network_header member (head=%v network_header=%v)", okHead, okNH)
+			return
+		}
+		skBuffHeadOff = headM.Offset.Bytes()
+		skBuffNetworkHeaderOff = nhM.Offset.Bytes()
+	})
+	return skBuffHeadOff, skBuffNetworkHeaderOff, skBuffL3Err
+}
+
+var (
+	skBuffL3Once           sync.Once
+	skBuffHeadOff          uint32
+	skBuffNetworkHeaderOff uint32
+	skBuffL3Err            error
+)
+
 // skBuffVlan locates the outer VLAN tag kept in `struct sk_buff`
 // metadata (skb_vlan_untag on receive, the hwaccel tag on transmit).
 // The members sit inside anonymous unions and struct groups, so the walk

@@ -11,6 +11,7 @@ default static binary (`make build`) and the libpcap build (`make build-libpcap`
 | Hook | Directory | Program Types | Link Type |
 |---|---|---|---|
 | `lwt` | `lwt/` | `lwt_in`, `lwt_out`, `lwt_xmit`, `lwt_seg6local` | `LINKTYPE_RAW` (101) |
+| `flow-dissector` | `flow-dissector/` | `flow_dissector` | `LINKTYPE_RAW` (101) |
 
 ## Quick Start
 
@@ -33,3 +34,13 @@ directory.
 - `lwt_xmit` programs that call `bpf_lwt_push_encap(..., BPF_LWT_ENCAP_ETH, ...)`
   prepend an Ethernet header before exit; `fexit` observers still default to L3
   framing.
+
+## Flow Dissector Notes
+
+- Flow dissector programs receive `struct bpf_flow_dissector *` at `fentry`/`fexit`,
+  where `ctx->skb` can be `NULL` in skb-less dissection (`eth_get_headlen`, XDP,
+  `BPF_PROG_TEST_RUN`). `bpf-ninja` reads `[ctx->data, ctx->data_end)` directly
+  and falls back to `data_end - data` for `orig_len` when `ctx->skb == NULL`.
+- Live netns `skb_flow_dissect` invocations pass L3 (IP) headers at `ctx->data`,
+  so Kunai filters root at `ipv4/...` or `ipv6/...` and pcap-ng output uses
+  `LINKTYPE_RAW` (101).

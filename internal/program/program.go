@@ -65,10 +65,12 @@ type Probe struct {
 	// plan is kept so a later target gets observers built like the initial
 	// ones (see follow.go). owner maps each observer to its target program
 	// ID; snapFree hands followers their own snapshot keys.
-	plan         *attachPlan
-	owner        map[*ebpf.Program]uint32
-	followerSnap map[*ebpf.Program]int
-	snapFree     []int
+	plan          *attachPlan
+	owner         map[*ebpf.Program]uint32
+	followerSnap  map[*ebpf.Program]int
+	snapFree      []int
+	followerNhoff map[*ebpf.Program]int
+	nhoffFree     []int
 }
 
 type targetAttachResults struct {
@@ -306,6 +308,15 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 		return nil, err
 	}
 
+	nhoffFD := 0
+	if h.Kind == hook.KindFlowDissector && anyFexit {
+		nhoffFD, err = probe.createFlowDissectorNhoff(len(targets))
+		if err != nil {
+			_ = probe.Close()
+			return nil, err
+		}
+	}
+
 	// Instructions are built per target: the packet-filter part depends
 	// only on progType and the shared maps, but arg-filter offsets are
 	// resolved against each target func's own BTF param layout.
@@ -317,7 +328,7 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 	plan := &attachPlan{
 		hook: h, stages: stages, comp: comp, gated: gated, emit: emit, entryCapLen: entryCapLen,
 		eventsFD: outerMap.FD(), holdFD: holdFD, holdStopFD: holdStopFD, statsFD: statsFD,
-		scratchFD: scratchFD, gateFD: gateFD, snapFD: snapFD, recording: records != nil,
+		scratchFD: scratchFD, gateFD: gateFD, snapFD: snapFD, nhoffFD: nhoffFD, recording: records != nil,
 		slots: len(targets), maxFields: maxFields, records: records,
 	}
 	probe.plan = plan
@@ -518,6 +529,28 @@ func (p *Probe) createSetGate(sets []*setmap.Set, filters []filter.TargetFilters
 	return p.initTagBarrier()
 }
 
+// createFlowDissectorNhoff creates the per-CPU array that carries each target's
+// validated entry L3 offset (nhoff) across fentry and fexit so fexit never
+// reads flow_keys->nhoff after the target mutates it.
+func (p *Probe) createFlowDissectorNhoff(initialTargets int) (int, error) {
+	maxEntries := max(16, initialTargets+followerSnapKeys)
+	for k := maxEntries - 1; k >= initialTargets; k-- {
+		p.nhoffFree = append(p.nhoffFree, k)
+	}
+	nhoffMap, err := ebpf.NewMap(&ebpf.MapSpec{
+		Name:       "ninja_fd_nhoff",
+		Type:       ebpf.PerCPUArray,
+		KeySize:    4,
+		ValueSize:  16,
+		MaxEntries: uint32(maxEntries),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("creating flow-dissector nhoff map: %w", err)
+	}
+	p.maps = append(p.maps, nhoffMap)
+	return nhoffMap.FD(), nil
+}
+
 // attachTargets attaches the plan's observers to every target, in order, and
 // records which targets attached and which were refused. It fails when a
 // target fails the whole load or when no target attached.
@@ -532,7 +565,7 @@ func (p *Probe) attachTargets(plan *attachPlan, targets []attach.Target, filters
 		if records != nil {
 			rec = records[i]
 		}
-		notes, reason, err := p.attachTarget(plan, i, i, t, tf, rec)
+		notes, reason, err := p.attachTarget(plan, i, i, i, t, tf, rec)
 		results.diagnostics = append(results.diagnostics, notes...)
 		if err != nil && reason == "" {
 			return err
@@ -583,9 +616,12 @@ type attachPlan struct {
 
 	eventsFD, holdFD, holdStopFD, statsFD, scratchFD, gateFD int
 	// snapFD is the filter-record snapshot map, 0 when no site records in
-	// filter mode. recording selects the record program layout, in which a
-	// site writes its id even when it has no layout of its own.
+	// filter mode. nhoffFD is the flow-dissector per-CPU L3 offset stash
+	// map, 0 when not a flow-dissector capture with fexit. recording selects
+	// the record program layout, in which a site writes its id even when it
+	// has no layout of its own.
 	snapFD    int
+	nhoffFD   int
 	recording bool
 	// slots is the number of initial targets, so of site ids; records is
 	// their layouts (nil when the capture records nothing) and maxFields
@@ -622,7 +658,7 @@ func (plan *attachPlan) targetSite(slot, snapKey int, tf filter.TargetFilters, r
 // on without it; an error with an empty reason fails the whole load. Either
 // way the observers this call attached are closed again. notes are
 // diagnostics that do not refuse the target.
-func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) (notes []attach.TargetDiagnostic, reason string, err error) {
+func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) (notes []attach.TargetDiagnostic, reason string, err error) {
 	h := plan.hook
 	startProgs, startLinks := len(p.progs), len(p.links)
 	defer func() { p.settleTarget(t, startProgs, startLinks, err) }()
@@ -654,6 +690,9 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey int, t attach.Targe
 				targetHook = staticProbeReadHook(h, t.FuncName, st.IsFexit)
 			}
 		}
+		if h.Kind == hook.KindFlowDissector {
+			targetHook = flowDissectorStageHook(h, probeRead, st.IsFexit, plan.nhoffFD, uint32(nhoffSlot))
+		}
 		var returnOffset int16
 		returnOffset, err = p.stageReturnOffset(st, t, probeRead)
 		if err != nil {
@@ -668,7 +707,43 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey int, t attach.Targe
 			return notes, attach.TargetObserverLoadFailed, err
 		}
 	}
+	if h.Kind == hook.KindFlowDissector && !plan.gated && len(plan.stages) == 1 && plan.stages[0].IsFexit {
+		if reason, err = p.attachFlowDissectorNhoffEntry(plan, nhoffSlot, t, static); err != nil {
+			return notes, reason, err
+		}
+	}
 	return notes, "", nil
+}
+
+func flowDissectorStageHook(h *hook.Hook, probeRead, isFexit bool, nhoffFD int, slot uint32) *hook.Hook {
+	if probeRead {
+		return staticFlowDissectorHook(h, isFexit, nhoffFD, slot)
+	}
+	return hook.FlowDissectorStageHook(h, isFexit, nhoffFD, slot)
+}
+
+// attachFlowDissectorNhoffEntry attaches a companion fentry probe for a
+// standalone flow-dissector fexit capture so the validated entry L3 offset is
+// stashed before the target mutates flow_keys->nhoff.
+func (p *Probe) attachFlowDissectorNhoffEntry(plan *attachPlan, nhoffSlot int, t attach.Target, static bool) (string, error) {
+	entryProbeRead := false
+	if static {
+		var err error
+		entryProbeRead, err = staticCtxProbeRead(plan.hook, t, ebpf.AttachTraceFEntry)
+		if err != nil {
+			return attach.TargetStaticCtxRefused, err
+		}
+	}
+	entryHook := flowDissectorStageHook(plan.hook, entryProbeRead, false, plan.nhoffFD, uint32(nhoffSlot))
+	entryInsns, err := entryHook.PacketPrologue()
+	if err != nil {
+		return "", err
+	}
+	entryInsns = finishProgram(entryInsns, codegen.Output{}, 0)
+	if err := tryAttachTracingProbe(p, t.Program, "bpf_ninja_nhoff", t.FuncName, ebpf.AttachTraceFEntry, entryInsns, t.AllowDispatcherSlot, t.Availability); err != nil {
+		return attach.TargetObserverLoadFailed, err
+	}
+	return "", nil
 }
 
 // settleTarget ends an attachTarget call that started with startProgs
@@ -737,6 +812,8 @@ func staticProbeReadHook(h *hook.Hook, funcName string, isFexit bool) *hook.Hook
 		return staticXDPHook(h, isFexit)
 	case hook.KindNetfilter:
 		return staticNFHook(h, funcName, isFexit)
+	case hook.KindFlowDissector:
+		return staticFlowDissectorHook(h, isFexit, 0, 0)
 	default:
 		return staticTCHook(h, funcName)
 	}

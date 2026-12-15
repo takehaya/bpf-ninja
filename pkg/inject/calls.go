@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
 	"github.com/takehaya/bpf-ninja/internal/hookabi"
@@ -156,8 +157,8 @@ func callSiteArgSizes(group lookupGroup, row *CallRow) (sizes []uint32, typed bo
 // when retTypeOf knows the struct behind it, a ret_type decl tag names it
 // (the verifier does not interpret func decl tags). A narrow scalar result
 // carries its size and sign tags on every path, with or without an arg.
-func callHook(group lookupGroup, ctx btf.Type, req LookupRequest) (asm.Instructions, LookupHook) {
-	hook, plan := callHookBody(group, ctx, req)
+func callHook(group lookupGroup, typ ebpf.ProgramType, ctx btf.Type, req LookupRequest) (asm.Instructions, LookupHook) {
+	hook, plan := callHookBody(group, typ, ctx, req)
 	if row := group.call; !row.RetPtr && row.RetSize != 0 {
 		fn := btf.FuncMetadata(&hook[0])
 		fn.Tags = append(fn.Tags, hookabi.SizeTag("ret", row.RetSize))
@@ -173,21 +174,21 @@ func callHook(group lookupGroup, ctx btf.Type, req LookupRequest) (asm.Instructi
 	return hook, plan
 }
 
-func callHookBody(group lookupGroup, ctx btf.Type, req LookupRequest) (asm.Instructions, LookupHook) {
+func callHookBody(group lookupGroup, typ ebpf.ProgramType, ctx btf.Type, req LookupRequest) (asm.Instructions, LookupHook) {
 	row := group.call
 	plan := LookupHook{Name: group.name, Kind: HookCall, When: string(CallAny), SiteArg: true, Sites: publicLookupSites(group.sites),
 		Call: row.Name, RetPtr: row.RetPtr, RetSize: row.RetSize, RetSigned: row.RetSigned, ArgReason: group.argReason}
 	if row.ArgReg == 0 && !row.RetPtr {
-		return pointerHook(group.name, ctx, nil, true, false, "ret"), plan
+		return pointerHook(group.name, typ, ctx, nil, true, false, "ret"), plan
 	}
 	if row.ArgReg == 0 {
 		ret := []btf.FuncParam{{Name: "ret", Type: &btf.Void{}}}
 		if req.StaticUntrusted {
 			plan.Static = true
-			return staticHook(pointerHook(group.name, ctx, ret, true, false)), plan
+			return staticHook(pointerHook(group.name, typ, ctx, ret, true, false)), plan
 		}
 		plan.Untrusted = true
-		return pointerHook(group.name, ctx, ret, true, true), plan
+		return pointerHook(group.name, typ, ctx, ret, true, true), plan
 	}
 	plan.ArgReg, plan.ArgType, plan.ArgSize = int(row.ArgReg), group.argName, group.argSize
 	ptrs := []btf.FuncParam{{Name: "arg", Type: group.argType}}
@@ -198,14 +199,14 @@ func callHookBody(group lookupGroup, ctx btf.Type, req LookupRequest) (asm.Instr
 		scalars = []string{"ret"}
 	}
 	if group.typed {
-		return pointerHook(group.name, ctx, ptrs, true, false, scalars...), plan
+		return pointerHook(group.name, typ, ctx, ptrs, true, false, scalars...), plan
 	}
 	if req.StaticUntrusted {
 		plan.Static = true
-		return staticHook(pointerHook(group.name, ctx, ptrs, true, false, scalars...)), plan
+		return staticHook(pointerHook(group.name, typ, ctx, ptrs, true, false, scalars...)), plan
 	}
 	plan.Untrusted = true
-	hook := pointerHook(group.name, ctx, ptrs, true, true, scalars...)
+	hook := pointerHook(group.name, typ, ctx, ptrs, true, true, scalars...)
 	if size := taggedSize(group.argType, group.argSize); size > 0 {
 		fn := btf.FuncMetadata(&hook[0])
 		fn.Tags = append(fn.Tags, hookabi.SizeTag("arg", size))
