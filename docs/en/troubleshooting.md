@@ -5,8 +5,8 @@ If the pcap payload contains sensitive data, do not attach it to a public issue 
 
 | Symptom | Check first | Read next |
 |---|---|---|
-| The expression fails to parse | The tcpdump syntax needs `--cbpf`, which works only in a build with libpcap. In the DSL, align the chain with where the packet starts (L2/L3) | [DSL](dsl-usage.md) |
-| The target is not found | Pass `-i` or `-p` for XDP, `-p` for tc and netfilter, and `--cgroup` or `-p` for cgroup-skb. Check BTF, privileges, the current ID, and the function name | [Capture guide](cli/capture.md) |
+| The expression fails to parse | The tcpdump syntax needs `--cbpf`, which works only in a build with libpcap and rejects `DLT_USER0` hooks. In the DSL, align the chain with where the packet starts (L2, L3, or L7 `where ...`) | [DSL](dsl-usage.md) |
+| The target is not found | Pass `-i` for XDP, `--cgroup` for `cgroup-skb`/`sock-ops`, `--netns` for `flow-dissector`, `--sockmap` for `sk-skb`/`sk-msg`, or `-p` for any hook. Check BTF, privileges, the current ID, and the function name | [Capture guide](cli/capture.md) |
 | xdp mode refuses an existing XDP program | Use entry/exit to observe an existing program. Do not detach it unconditionally just to observe it | [Choosing a mode](cli/capture.md) |
 | The capture stays at 0 and does not end | The count increases only for matching records. If nothing matches, stop with Ctrl-C | [Expected results of the automated checks](examples/netns-capture.md#expected-results) |
 | `capturing (...)...` does not appear | Distinguish a failed start from a wait during setup. Do not mistake the absence of a final summary for a successful capture of 0 records | [Earlier investigation of attach under heavy load](attach-under-load-rcu-finding.md) |

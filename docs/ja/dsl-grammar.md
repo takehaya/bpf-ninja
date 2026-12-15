@@ -409,10 +409,11 @@ DSL の `layer-chain` は文法上 root を制約しませんが、動作上の�
 
 例外は次のとおりです。
 
-- cgroup-skb と netfilter のターゲットではパケットが network header (L3) から始まるため、`ipv4/...` / `ipv6/...` 起点が正しい chain です。`eth` 起点は逆に warning になり、誤った offset を読みます。
+- L3 開始のターゲット (`cgroup-skb`、`netfilter`、`lwt`、`flow-dissector`、`sk-reuseport`、`sock-ops`) では `ipv4/...` / `ipv6/...` 起点が正しい chain です。`eth` 起点は warning になり誤った offset を読みます。
+- L7 ペイロードのターゲット (`sk-skb`、`sk-msg`、`PacketStartsAtPayload`) では `where action == SK_PASS` のように layer chain を省けます。layer 無し式では `capture headers` と `capture headers+N` はエラーになります。
 - vocab の学習目的で、独自の testing として特定の protocol だけ codegen を確認したいときは、短い chain も有効です。
 
-XDP と tc では、root が `eth` 以外の短い chain は resolver で warning が出ますが、compile は通ります。cgroup-skb と netfilter では、root が `ipv4` と `ipv6` 以外のときに warning が出ます。
+L2 ターゲット (`xdp`、`tc`、`socket-filter`) では root が `eth` 以外のとき、L3 ターゲットでは `ipv4`/`ipv6` 以外のときに resolver が warning を出します。
 
 ## 5. 参考
 

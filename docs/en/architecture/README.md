@@ -35,7 +35,7 @@ With `--hooks-json`, `cmd/bpf-ninja` writes the `prog_id` and the hook names to 
 ### Following reloads
 
 When a capture starts, it attaches observers only to the programs the user named.
-After that, it follows new programs of the same kind (XDP, tc, cgroup-skb or netfilter) that have the same hook, using notifications from inject-run and watching program IDs.
+After that, it follows new programs of the same hook kind that have the same hook, using notifications from inject-run and watching program IDs.
 It does not add a follower to a program that already has another tracing link.
 [Follow a hook across reloads](../inject-hook-capture.md#follow-a-hook-across-reloads) describes what the capture does.
 

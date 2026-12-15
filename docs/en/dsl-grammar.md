@@ -409,10 +409,11 @@ The grammar does not restrict the root of a `layer-chain`, but in practice:
 
 Exceptions:
 
-- At cgroup-skb and netfilter targets, the packet starts at the network header (L3), so the correct chain starts with `ipv4/...` or `ipv6/...`. An `eth` root gives a warning there and reads the wrong offsets.
+- At L3-start targets (`cgroup-skb`, `netfilter`, `lwt`, `flow-dissector`, `sk-reuseport`, `sock-ops`), the packet starts at L3, so start with `ipv4/...` or `ipv6/...`. An `eth` root gives a warning and reads the wrong offsets.
+- At L7 payload targets (`sk-skb`, `sk-msg`, `PacketStartsAtPayload`), omit the layer chain (for example `where action == SK_PASS`). Layer-less filters reject `capture headers` and `capture headers+N`.
 - A short chain is valid when you want to check the generated code for one protocol, for example while you learn to write a vocabulary.
 
-At XDP and tc, a short chain whose root is not `eth` gives a resolver warning but still compiles. At cgroup-skb and netfilter, the warning is for a root other than `ipv4` or `ipv6`.
+At L2 targets (`xdp`, `tc`, `socket-filter`), a root other than `eth` gives a resolver warning. At L3 targets, the warning is for a root other than `ipv4` or `ipv6`.
 
 ## 5. References
 

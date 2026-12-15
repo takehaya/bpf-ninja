@@ -22,7 +22,8 @@ Without `-w`, bpf-ninja writes pcap-ng to standard output.
 ## Choose the capture point
 
 The top of Figure [-@fig:capture-points] shows one path an incoming packet can take.
-Start the filter at the Ethernet header for XDP and tc, or at the IP header for netfilter and cgroup-skb.
+In that path, start the filter at Ethernet for XDP and tc, or at IP for netfilter and cgroup-skb.
+The next section lists all 11 supported hook kinds.
 
 In the lower half, program A passes control to B with a tail call.
 On its own, bpf-ninja observes program entry (`entry`), program exit (`exit`) or a `__noinline` subfunction (`--func`).
@@ -294,7 +295,7 @@ Even when you give several functions with different numbers of arguments, the DS
 ## Target a static function
 
 When you select a static function with `--func`, the kernel may reject direct reads of the context.
-For static XDP, tc, cgroup-skb, and netfilter functions, if the kernel rejects the direct-read probe as a scalar context, bpf-ninja uses a read helper that tolerates failures.
+For static functions in any of the 11 supported hook kinds, if the kernel rejects the direct-read probe as a scalar context, bpf-ninja uses a read helper that tolerates failures.
 A static function that accepts direct reads is read directly.
 
 ### Check that the callers pass the context
@@ -324,11 +325,13 @@ The tag is the loader's claim that the function is generated; bpf-ninja does not
 
 ### How this path reads the packet
 
-For static tc and cgroup-skb, bpf-ninja reads `data`, `len` and `data_len` with `bpf_probe_read_kernel` at the `sk_buff` offsets it finds in the kernel BTF. For static netfilter, it first reads `bpf_nf_ctx.skb` with `bpf_probe_read_kernel` at its BTF offset in the same way, then reads the same three fields from that `sk_buff`.
-The captured range is limited to the `len - data_len` bytes of the linear head and does not include fragments.
-If a read fails, the packet is not captured.
+For static `sk_buff`-based hooks (`tc`, `cgroup-skb`, `lwt`, `socket-filter`, `sk-skb`), bpf-ninja reads `data`, `len`, and `data_len` with `bpf_probe_read_kernel` at BTF offsets.
+For static wrapper hooks (`netfilter`, `sk-reuseport`, `sock-ops`, `flow-dissector`, `sk-msg`), it reads the wrapper context fields with `bpf_probe_read_kernel` at BTF offsets first.
+For `sk_buff` hooks, the captured range is limited to the `len - data_len` bytes of the linear head and excludes fragments.
+If a read fails, or if L3 reconstruction fails on `sk-reuseport` or `sock-ops`, the packet is not captured.
 
-In tc, a filter with `--tc-vlan-reinsert` on this path is rejected with `--tc-vlan-reinsert is not supported at static tc function "NAME"`. For cgroup-skb and netfilter, the flag has no effect.
+In `tc` and `socket-filter`, a filter with `--tc-vlan-reinsert` on this path is rejected with `--tc-vlan-reinsert is not supported at static tc function "NAME"`.
+For the other hooks, that flag has no effect.
 
 Exit and gated captures on these paths also need `bpf_get_func_ret`, available in upstream Linux 5.17 and later, to get the action.
 The kernel may have discarded the BTF prototype, so bpf-ninja does not guess the position of the return value from the number of arguments.

@@ -148,8 +148,13 @@ type HostLayout struct {
     // error; an optional one compiles and reads whatever tag is left.
     VlanInMetadata bool
     // PacketStartsAtL3: the packet window begins at the network header
-    // (cgroup-skb), so the resolver warns on an `eth/...` chain root.
+    // (cgroup-skb, netfilter, lwt, flow-dissector, sk-reuseport, sock-ops),
+    // so the resolver warns on an `eth/...` chain root.
     PacketStartsAtL3 bool
+    // PacketStartsAtPayload: the buffer holds L7 stream payload bytes
+    // (sk-skb, sk-msg), so layer-less `where ...` filters are allowed and
+    // L2 chain-root warnings are suppressed.
+    PacketStartsAtPayload bool
 }
 
 type ActionFetcher interface {
@@ -192,7 +197,7 @@ The bundled `ipv4`, `ipv6`, and `tcp` have parser machines, so `eth/ipv4/tcp whe
 
 ### Host capabilities
 
-The host wires kunai to its BPF attach point by constructing a `Capabilities` value. The kunai core ships no host-specific helpers; canonical adapters live under [`host/`](./host/): `host/xdp`, `host/tc`, `host/cgroupskb`, and `host/netfilter`. For an XDP fexit attach point:
+The host wires kunai to its BPF attach point by constructing a `Capabilities` value. The kunai core ships no host-specific helpers; canonical adapters live under [`host/`](./host/) for all 11 hook kinds: `host/xdp`, `host/tc`, `host/cgroupskb`, `host/netfilter`, `host/lwt`, `host/flowdissector`, `host/skreuseport`, `host/socketfilter`, `host/sockops`, `host/skskb`, and `host/skmsg`. For an XDP fexit attach point:
 
 ```go
 import xdphost "github.com/takehaya/bpf-ninja/pkg/kunai/host/xdp"
@@ -215,7 +220,7 @@ Each phase returns its errors as-is. Recognise them with `errors.As`/`errors.Is`
 
 - Lexer / parser errors are `*lexer.SyntaxError`.
 - Resolver errors are `*resolve.ResolveError`, an alias of `lexer.SyntaxError` with file/line/col preserved.
-- Codegen errors include `codegen.ErrNotImplemented` for valid DSL that the MVP codegen does not yet emit. Use `errors.Is(err, codegen.ErrNotImplemented)` to distinguish it from a bug. `codegen.ErrVlanInMetadata` is a type error for a mandatory `vlan` or `qinq` layer on tc, cgroup-skb, or netfilter hosts that keep the VLAN tag in skb metadata. It does not wrap `ErrNotImplemented`.
+- Codegen errors include `codegen.ErrNotImplemented` for valid DSL that the MVP codegen does not yet emit. Use `errors.Is(err, codegen.ErrNotImplemented)` to distinguish it from a bug. `codegen.ErrVlanInMetadata` is a type error for a mandatory `vlan` or `qinq` layer on hosts that keep the VLAN tag in skb metadata (`HostLayout.VlanInMetadata`). It does not wrap `ErrNotImplemented`.
 
 ## Bundled vocabulary
 
@@ -238,7 +243,7 @@ The public API covers these symbols:
 
 - `kunai` functions: `kunai.Compile`, the custom-vocab variant `kunai.CompileWithVocab`, and the `--dsl-help` helpers `kunai.SyntaxHelp`, `kunai.ExamplesHelp`, `kunai.WriteProtocolCatalogue`, and `kunai.WriteProtocolHelp`.
 - `codegen` types: `codegen.Capabilities` with `LexCaps`, `LangCaps`, `HostLayout`, and `SetSlotResolver`, plus `codegen.ActionFetcher`. It also includes `codegen.Output`, `CaptureInfo`, `ExtractSlot`, the host wrapper helper `codegen.MainFilterFuncBTF`, and the source-position-aware `codegen.PositionedError`.
-- Adapters and errors: the `host/xdp`, `host/tc`, `host/cgroupskb`, and `host/netfilter` adapter packages, and the error types listed above.
+- Adapters and errors: the 11 `host/*` adapter packages under [`host/`](./host/), and the error types listed above.
 
 Stability rules:
 
@@ -248,7 +253,7 @@ Stability rules:
 
 ## Related projects
 
-- [bpf-ninja](https://github.com/takehaya/bpf-ninja): non-invasive BPF observability tool (XDP, tc, cgroup-skb, and netfilter hook points) that is the primary consumer of this package.
+- [bpf-ninja](https://github.com/takehaya/bpf-ninja): non-invasive BPF observability tool across 11 network and tunnel hook kinds that is the primary consumer of this package.
 - [cilium/ebpf](https://github.com/cilium/ebpf): the BPF assembler / loader the codegen targets.
 - [cloudflare/cbpfc](https://github.com/cloudflare/cbpfc): alternative classical-BPF (tcpdump syntax) compiler, used by bpf-ninja when `--cbpf` is set (legacy fallback).
 - [p4lang/p4c](https://github.com/p4lang/p4c): official P4 compiler, used in CI to verify our `.p4` vocab files stay within P4-16.

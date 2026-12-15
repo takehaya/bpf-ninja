@@ -17,7 +17,7 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `--config FILE` | The rule file (JSON). Without it, the environment variable `BPF_NINJA_INJECT_CONFIG` holds the JSON itself. |
 | `--fail-closed` | Refuse a matched load with `EPERM` when its transformation, its check or the substituted kernel load fails, or when the checker cannot be applied. Without it, a load that fails the check loads the original program instead, and a transformed program that the checker cannot be applied to loads unchecked. |
 | `--hooks-json FILE` | Write the programs that got hooks, and their hooks, to FILE. See [Hooks file](#hooks-file). |
-| `--lookups-json FILE` | Write every XDP, tc, cgroup_skb and netfilter program the target loads, with its map, helper, kernel-function and tail calls and a ready rule. Rules are then optional. See [Lookups file](#lookups-file). |
+| `--lookups-json FILE` | Write every supported network or tunnel program (15 `ebpf.ProgramType`s across 11 hook kinds) the target loads, with its calls and a ready rule. Rules are then optional. See [Lookups file](#lookups-file). |
 | `--lookups-kinds KINDS` | With `--lookups-json`: the comma-separated kinds to list and to name in each rule, from `lookups`, `map_calls`, `helpers`, `kfuncs`, `tail_calls` and `entry`. The default is all of them. `lookups` alone writes a `hook` rule for the maps with lookups. |
 | `--stop-every-syscall` | Stop the target at the entry and exit of every syscall, not only at program and BTF loads. See [Choose how the target stops on syscalls](inject-operations.md#choose-how-the-target-stops-on-syscalls). |
 | `--validate-regions` | Check each rewrite that the checker accepted with the region validator before it loads. See [Check rewrites with the region validator](inject-operations.md#check-rewrites-with-the-region-validator). |
@@ -154,7 +154,7 @@ Each site that takes this form records the function in its `wrapper` field.
 If that name is empty, invalid, taken or too long, `inject-run` names the hook `HOOK_<index>` instead.
 `site` is the call's load-time instruction index.
 `status` holds the helper's result in the low 32 bits and the update or push flags above them; `--arg-filter` reads them as `status.ret` and `status.flags`.
-`ctx` is `struct xdp_md *` in XDP, `struct __sk_buff *` in tc and cgroup_skb, and `struct bpf_nf_ctx *` in netfilter.
+`ctx` is `struct xdp_md *` in XDP, `struct __sk_buff *` in tc, cgroup_skb, LWT, flow_dissector, socket_filter, and sk_skb, `struct bpf_nf_ctx *` in netfilter, `struct sk_reuseport_md *` in sk_reuseport, `struct bpf_sock_ops *` in sock_ops, and `struct sk_msg_md *` in sk_msg.
 
 | Rule | Hook | Arguments |
 |---|---|---|
@@ -233,11 +233,11 @@ If a rewrite fails, `inject-run` reports it on stderr and keeps running the targ
 | `programs` | One entry per load with hooks, in load order. A program loaded twice appears twice. Loads that fell back to the original program or were refused are not listed. |
 | `refused` | Loads a rule matched that ended without hooks, each with `program`, `func`, `reason`, `cause`, and `outcome`. Each such `BPF_PROG_LOAD` appears once, so repeated refused loads appear twice; absent when there is none. See below the table for `cause` and `outcome` values. |
 | `program`, `func` | The kernel program name and the entry function. |
-| `type` | `XDP`, `SchedCLS`, `SchedACT`, `CGroupSKB` or `Netfilter`. |
+| `type` | Any of the 15 supported `ebpf.ProgramType`s (`XDP`, `SchedCLS`, `SchedACT`, `CGroupSKB`, `Netfilter`, `LWTIn`, `LWTOut`, `LWTXmit`, `LWTSeg6Local`, `FlowDissector`, `SkReuseport`, `SocketFilter`, `SockOps`, `SkSKB`, `SkMsg`). |
 | `prog_id` | The loaded program's kernel ID, for `-p` or `BPF_PROG_GET_FD_BY_ID`. 0 if `inject-run` could not query it; the diagnostic says why. |
 | `tag` | The loaded program's kernel tag in hex, as `bpftool prog` shows it. Capture `--site` compares it with the program it attaches to. Absent when `prog_id` is 0. |
 | `build` | The listing fingerprint of the original program, as the [lookups file](#lookups-file) gives it for the same load. Absent if the listing failed. |
-| `ctx_type` | The struct the hooks' `ctx` points to: `xdp_md`, `__sk_buff` or `bpf_nf_ctx`. |
+| `ctx_type` | The struct the hooks' `ctx` points to: `xdp_md`, `__sk_buff`, `bpf_nf_ctx`, `sk_reuseport_md`, `bpf_sock_ops`, or `sk_msg_md`. |
 | `hook_form.form` | `global` or `static`: the choice for hooks that would take untrusted pointers, given even if the program has none. |
 | `hook_form.reason` | `probe_arg_untrusted_supported`, `probe_arg_untrusted_unsupported`, `probe_inconclusive` or `config_static_untrusted_true`. |
 | `hooks[].name` | The function to attach to. |
@@ -288,13 +288,13 @@ Details of `hooks[].sites`, `kernel_added_calls`, and `not_reviewed` in the hook
 |---|---|
 | `hooks[].sites` basics | `kind` is `lookup`, `update`, `delete`, `push`, `pop`, `peek`, `tail_call`, `call`, or `entry`. `pc` is the `site` argument or the low 32 bits of `info`, and `call` is the callee of a `call` site. `label` is the site's [lookups file](#lookups-file) label, and `wrapper` is the function from [Stack floor](#stack-floor). |
 | `hooks[].sites` frame and location | `ctx_source` is `entry`, `r6` through `r9`, or an aligned frame slot such as `fp-80`. `frame` owns the stack slots, and `floor` is the value used for them; `map` and other location fields appear where known. |
-| `kernel_added_calls` | The only case is `bpf_skb_pull_data` in a tc program that may write packet data directly. The verifier prepends `bpf_skb_pull_data(skb, 0)`, which runs on cloned skbs such as a TCP segment kept for retransmission. The program's own calls keep their hooks, but the call hook misses the kernel-added call. |
+| `kernel_added_calls` | The only case is `bpf_skb_pull_data` in a tc, `lwt_xmit`, or `sk_skb` program that may write packet data directly. The verifier prepends `bpf_skb_pull_data(skb, 0)`, which runs on cloned skbs such as a TCP segment kept for retransmission. The program's own calls keep their hooks, but the call hook misses the kernel-added call. |
 | `not_reviewed` | An unnamed call appears as `a kernel function that could not be named`, and a receive-metadata function as `bpf_xdp_metadata_rx_hash (the device's driver supplies the implementation)`. A reviewed function defined elsewhere appears as `NAME (in MODULE)`, or `NAME (in a module not named)` when the module name could not be read. |
 | Overlap of `outside_premise` and `not_reviewed` | A kernel function such as `bpf_rcu_read_lock` or an unnamed call can appear in both `outside_premise` and `not_reviewed`. Neither field can be read before a load, so the [lookups file](#lookups-file) omits both. |
 
 ## Lookups file
 
-`--lookups-json FILE` lists every XDP, tc, cgroup_skb and netfilter program the target loads with BTF, whether or not a rule selects it.
+`--lookups-json FILE` lists every supported network or tunnel program (15 `ebpf.ProgramType`s across 11 hook kinds) the target loads with BTF, whether or not a rule selects it.
 Use it to write the rules for a run that injects; see [List the calls and load the ready rule](inject-run.md#list-the-calls-and-load-the-ready-rule).
 The listing runs before any transformation and does not change the load.
 

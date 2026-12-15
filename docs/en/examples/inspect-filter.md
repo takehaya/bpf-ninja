@@ -16,7 +16,7 @@ After running `make build` on Linux, run the following commands from the reposit
 - `--dsl-help` shows the short syntax reference and the list of bundled protocols.
   `--dsl-help ipv4` shows the fields of one protocol, its aux headers and options, the protocols it is dispatched from and to, and notes such as a variable layout.
 - `filter` shows the filter's own instructions. `full` shows the instructions assembled into a complete program: a tracing program for entry and exit, or an XDP program for `--mode xdp`.
-- `--dump-hook` gives the hook (`xdp`, `tc`, `cgroup-skb` or `netfilter`; default `xdp`) for offline work, where no target is looked up. `--mode` selects `entry`, `exit` or `xdp`.
+- `--dump-hook` selects one of the 11 hook kinds (`xdp`, `tc`, `cgroup-skb`, `netfilter`, `lwt`, `flow-dissector`, `sk-reuseport`, `socket-filter`, `sock-ops`, `sk-skb`, `sk-msg`; default `xdp`) for offline work. `--mode` selects `entry`, `exit` or `xdp`.
 - Warnings go to stderr. Only the instructions go to stdout.
 
 ## Legacy syntax

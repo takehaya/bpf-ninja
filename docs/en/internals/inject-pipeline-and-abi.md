@@ -113,7 +113,7 @@ The fields of `RawProgram` are:
 | Field | Contents |
 |---|---|
 | `Instructions` | The instructions, flattened and with CO-RE relocations applied |
-| `Type` | The program type. Only XDP, tc, cgroup_skb and netfilter are accepted |
+| `Type` | The program type. The 15 network and tunnel types in `lookupContext` (`pkg/inject/lookup.go`) are accepted |
 | `BTF` | The BTF that `prog_btf_fd` refers to |
 | `FuncInfo`, `LineInfo` | The kernel's wire-format records of 8 and 16 bytes. Offsets count raw slots |
 | `Maps` | A `RawMap` for each fd in the immediate of a map load, keyed by that fd. It holds the name, type, key and value sizes, flags and BTF types |
@@ -268,7 +268,7 @@ On the raw path, `TransformLookupRaw` returns the transformed instructions toget
 ## Hook kinds and arguments
 
 This table lists the kinds of generated hook and their prototypes.
-The prototypes use the XDP form; `ctx` is `struct __sk_buff *` for tc and cgroup_skb, and `struct bpf_nf_ctx *` for netfilter.
+The prototypes use the XDP form. `ctx` is `struct __sk_buff *` for tc, cgroup_skb, LWT, flow_dissector, socket_filter, and sk_skb, `struct bpf_nf_ctx *` for netfilter, `struct sk_reuseport_md *` for sk_reuseport, `struct bpf_sock_ops *` for sock_ops, and `struct sk_msg_md *` for sk_msg.
 
 | `HookKind` | Name | Prototype | Called |
 |---|---|---|---|
@@ -548,7 +548,7 @@ This section lists the main inputs the transform refuses.
 Every refusal wraps `ErrRefused` and leaves the input unchanged.
 
 - The transform refuses a program with no BTF function metadata at the start of the entry function, or with a function that has no line information.
-- It refuses programs other than XDP, tc, cgroup_skb and netfilter.
+- It refuses program types outside the 15 supported network and tunnel types in `lookupContext`.
 - The BTF of the entry function must have exactly one argument, and that argument must point to the context of the program type.
 - It refuses a program with a direct stack access below the floor.
 - When a branch offset no longer fits in an int16, the transform drops call sites and tries again, then refuses if it still does not fit.

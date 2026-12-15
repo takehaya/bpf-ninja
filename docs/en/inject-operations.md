@@ -406,7 +406,7 @@ A load outside the premise appears in two fields of the [hooks file](inject-refe
 
 | Aspect | Limit and behavior |
 |---|---|
-| Program types and BTF | `inject-run` rewrites only XDP, tc (`SchedCLS`, `SchedACT`), cgroup_skb (`CGroupSKB`), and netfilter (`Netfilter`) programs loaded with BTF and `func_info`. A loader without `CAP_BPF` cannot load BTF, so its cgroup_skb programs load unchanged or are refused under `--fail-closed`. One rule applies per program. |
+| Program types and BTF | `inject-run` rewrites the 15 supported network and tunnel program types across all 11 hook kinds when loaded with BTF and `func_info`. A loader without `CAP_BPF` cannot load BTF, so its cgroup_skb programs load unchanged or are refused under `--fail-closed`. One rule applies per program. |
 | Record and buffer sizes | A rewrite needs 8-byte `func_info` records and 16-byte `line_info` records. Input buffers can be at most 16 MiB each, and attr at most 4096 bytes. |
 | Unsupported extensions | Loads with kernel-side CO-RE records, map references by fd-array index, tokens, signatures, or unknown extensions are not rewritten. A matched load loads unchanged or is refused under `--fail-closed`; an unmatched load passes unchanged and `--lookups-json` logs `lookup discovery skipped`. A module BTF fd array for kernel-function calls passes through unchanged. |
 | Offloaded XDP | An offloaded XDP load sets `prog_ifindex` without `BPF_F_XDP_DEV_BOUND_ONLY` and gets no hooks. Its trial load reports no stack depth, so every site has reason `stack audit unavailable`. A host-run device-bound program is hooked as usual. |
@@ -445,7 +445,7 @@ Other callbacks, and sites that cannot be proved, are skipped. The kernel does n
 
 ### Packet capture
 
-- In cgroup_skb and netfilter programs the packet starts at the network header, so the `--func` records have no Ethernet header.
+- In L3-start programs (`cgroup-skb`, `netfilter`, `lwt`, `flow-dissector`, `sk-reuseport`, `sock-ops`), `--func` records start at the IP header with no Ethernet header. In `sk-skb` and `sk-msg`, records contain L7 stream payload bytes under `DLT_USER0` (147).
 
 ## Kernel requirements
 

@@ -160,7 +160,7 @@ hook registry は target プログラムの種類ごとの違いを 1 つの `ho
 | `Actions` | verdict の値と pcap-ng の interface 名の対応です。 |
 | `LinkType` | pcap-ng の link type です。 |
 
-4 つの hook の違いを次の表に示します。
+11 種の hook の違いを次の表に示します。
 
 | `Kind` | `ProgTypes` | `args[0]` | パケットの範囲 | identity | `LinkType` |
 |---|---|---|---|---|---|
@@ -168,18 +168,24 @@ hook registry は target プログラムの種類ごとの違いを 1 つの `ho
 | `tc` | `SchedCLS`、`SchedACT` | `struct sk_buff *` | BTF で求めた `data`、`len`、`data_len` | `sk_buff` の pointer | `LinkTypeEthernet` |
 | `cgroup-skb` | `CGroupSKB` | `struct sk_buff *` | tc と同じ | `sk_buff` の pointer | `LinkTypeRaw` |
 | `netfilter` | `Netfilter` | `struct bpf_nf_ctx *` | `ctx->skb` を読み、あとは tc と同じ | `ctx->skb` の pointer | `LinkTypeRaw` |
+| `lwt` | `LWTIn`、`LWTOut`、`LWTXmit`、`LWTSeg6Local` | `struct sk_buff *` | tc と同じ | `sk_buff` の pointer | `LinkTypeRaw` |
+| `flow-dissector` | `FlowDissector` | `struct bpf_flow_dissector *` | `skb` または `[data + nhoff, data_end)` の L3 窓 | `ctx->data` | `LinkTypeRaw` |
+| `sk-reuseport` | `SkReuseport` | `struct sk_reuseport_kern *` | `ctx->skb` を読み (NULL/空を skip)、L3 復元 | `ctx->skb` の pointer | `LinkTypeRaw` |
+| `socket-filter` | `SocketFilter` | `struct sk_buff *` | tc と同じ | `sk_buff` の pointer | `LinkTypeEthernet` |
+| `sock-ops` | `SockOps` | `struct bpf_sock_ops_kern *` | `skb`/`syn_skb` を読み (TX/空を skip)、L3 復元 | context の pointer | `LinkTypeRaw` |
+| `sk-skb` | `SkSKB` | `struct sk_buff *` | tc と同じ | `sk_buff` の pointer | `LinkType(147)` |
+| `sk-msg` | `SkMsg` | `struct sk_msg *` | BTF で求めた `data`、`data_end`、`sg.size` | context の pointer | `LinkType(147)` |
 
 `xdp_buff` の offset は命令列に直接書いてあります。
-`sk_buff` と `bpf_nf_ctx` の offset は kernel のバージョンで変わるため、実行時に kernel BTF から求めます。
-[skbuff_btf.go](../../internal/hook/skbuff_btf.go) の `SkBuffPacketOffsets` が `data`、`len`、`data_len` の offset を返し、[netfilter.go](../../internal/hook/netfilter.go) の `NFCtxSkbOffset` が `skb` の offset を返します。
-どちらも結果を `sync.Once` で保持します。
+`sk_buff` や各ラッパー構造体 (`bpf_nf_ctx`、`bpf_flow_dissector`、`sk_reuseport_kern`、`bpf_sock_ops_kern`、`sk_msg`) の offset は kernel バージョンで変わるため、実行時に kernel BTF から求めます。
+[skbuff_btf.go](../../internal/hook/skbuff_btf.go) の `SkBuffPacketOffsets` と `SkBuffL3Offsets`、および各 hook の BTF 解決関数は結果を `sync.Once` で保持します。
 VLAN の member は `skBuffVlanOffsets` が求めます。
 `findMember` が無名の union と struct をたどり、`vlan_present` の bit がある kernel ではその位置も記録します。
 
 `sk_buff` を見る hook では、R9 は linear head の長さ `len - data_len` になります。
 frag にある byte は capture に入りませんが、R8 の `orig_len` には `len` が入るので長さには数えられます。
 XDP の tracing hook では R8 は `data_end - data` で、multi-buffer の frag を数えません。
-cgroup-skb と netfilter では `skb->data` が L3 header を指すため、link type は raw IP です。
+L3 開始の hook (`cgroup-skb`、`netfilter`、`lwt`、`flow-dissector`、`sk-reuseport`、`sock-ops`) は `LinkTypeRaw` (101)、L7 sockmap 系 (`sk-skb`、`sk-msg`) は `DLT_USER0` (147) です。
 
 ### verdict と hook の一致を扱う
 
@@ -192,6 +198,12 @@ cgroup-skb と netfilter では `skb->data` が L3 header を指すため、link
 | tc | -1 は `tc:TC_ACT_UNSPEC` です。0 から 4 は順に `tc:TC_ACT_OK`、`tc:TC_ACT_RECLASSIFY`、`tc:TC_ACT_SHOT`、`tc:TC_ACT_PIPE`、`tc:TC_ACT_STOLEN` です。5 から 8 は順に `tc:TC_ACT_QUEUED`、`tc:TC_ACT_REPEAT`、`tc:TC_ACT_REDIRECT`、`tc:TC_ACT_TRAP` です。 |
 | cgroup-skb | 0 は `cgroup-skb:SK_DROP`、1 は `cgroup-skb:SK_PASS` です。 |
 | netfilter | 0 は `netfilter:NF_DROP`、1 は `netfilter:NF_ACCEPT` です。 |
+| lwt | 0、2、7、128 は順に `lwt:BPF_OK`、`lwt:BPF_DROP`、`lwt:BPF_REDIRECT`、`lwt:BPF_LWT_REROUTE` です。 |
+| flow-dissector | 0、2、129 は順に `flow-dissector:BPF_OK`、`flow-dissector:BPF_DROP`、`flow-dissector:BPF_FLOW_DISSECTOR_CONTINUE` です。 |
+| sk-reuseport | 0 は `sk-reuseport:SK_DROP`、1 は `sk-reuseport:SK_PASS` です。 |
+| socket-filter | 0 は `socket-filter:SKF_DROP`、非ゼロは `socket-filter:SKF_PASS` に集約されます (`--func` の生 return を除く)。 |
+| sock-ops | 0 は `sock-ops:SOCK_OPS_ZERO`、非ゼロは `sock-ops:SOCK_OPS_NONZERO` に集約されます (`--func` の生 return を除く)。 |
+| sk-skb、sk-msg | 0/1 は `SK_DROP`/`SK_PASS` に対応し、`sk-skb` では `stream_parser` の非ゼロ返却も 1 に集約します。 |
 
 `sharedTargetHook` は全 target が同じ `*Hook` に属することを求めます。
 `SchedCLS` と `SchedACT` は同じ tc の hook なので混在できます。
@@ -217,8 +229,12 @@ verifier の log に `R6 invalid mem access 'scalar'` があれば、直接の�
 | hook | 差し替える関数 | 読み方 |
 |---|---|---|
 | xdp | `staticXDPHook` | `xdp_buff` の先頭 16 byte を stack にコピーし、`data` と `data_end` を取り出します。identity は `probeReadIdentity` で offset 24 を読みます。 |
-| tc、cgroup-skb | `staticTCHook` | `staticSkbPrologue` が `data`、`len`、`data_len` を 1 つずつ読みます。identity は `sk_buff` の pointer のままです。 |
+| tc、cgroup-skb、lwt、socket-filter、sk-skb | `staticTCHook` | `staticSkbPrologue` が `data`、`len`、`data_len` を 1 つずつ読みます。identity は `sk_buff` の pointer のままです。 |
 | netfilter | `staticNFHook` | 先に `bpf_nf_ctx` の `skb` を読み、あとは tc と同じです。identity も helper で読みます。 |
+| flow-dissector | `staticFlowDissectorHook` | `data`、`data_end`、`skb`、`flow_keys->nhoff` を helper で読み、L3 先頭へ正規化します。 |
+| sk-reuseport | `staticSkReuseportHook` | `ctx->skb` (NULL や空 skb は skip) を読み、`head + network_header` で L3 を復元します。 |
+| sock-ops | `staticSockOpsHook` | pre-IP TX コールバックを skip し、`skb`/`syn_skb` から `head + network_header` で L3 を復元します。 |
+| sk-msg | `staticSkMsgHook` | `sk_msg` から `data`、`data_end`、`sg.size` を helper で読みます。 |
 
 helper が失敗した呼び出しは `exit` へジャンプし、何も書きません。
 この経路の fexit は戻り値の位置を BTF から決められないため、`stageReturnOffset` が `fexitReturnViaHelper` を返し、`loadSavedReturn` が `bpf_get_func_ret` で戻り値を読みます。

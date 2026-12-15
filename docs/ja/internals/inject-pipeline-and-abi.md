@@ -113,7 +113,7 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も同じ処理�
 | field | 内容 |
 |---|---|
 | `Instructions` | flatten 済みで、CO-RE の relocation も済んだ命令列です |
-| `Type` | プログラムの種類です。XDP、tc、cgroup_skb、netfilter だけを受け付けます |
+| `Type` | プログラムの種類です。`lookupContext` (`pkg/inject/lookup.go`) が定義する 15 種のネットワーク・トンネル型を受け付けます |
 | `BTF` | `prog_btf_fd` が指す BTF です |
 | `FuncInfo`、`LineInfo` | kernel の wire 形式による 8 byte と 16 byte の record です。offset は raw slot で数えます |
 | `Maps` | map を load する命令の即値にある fd を key にした `RawMap` です。名前、種類、key と value の大きさ、フラグ、BTF の型を持ちます |
@@ -271,7 +271,7 @@ BTF の文字列表を作り直すためです。
 ## hook の種類と引数を知る
 
 生成する hook の種類と prototype を一覧にします。
-表の prototype は XDP の場合のもので、`ctx` は tc と cgroup_skb では `struct __sk_buff *`、netfilter では `struct bpf_nf_ctx *` になります。
+表の prototype は XDP の場合です。`ctx` は tc・cgroup_skb・LWT・flow_dissector・socket_filter・sk_skb で `struct __sk_buff *` です。netfilter は `struct bpf_nf_ctx *`、sk_reuseport は `struct sk_reuseport_md *`、sock_ops は `struct bpf_sock_ops *`、sk_msg は `struct sk_msg_md *` になります。
 
 | `HookKind` | 名前 | prototype | 呼ぶ場所 |
 |---|---|---|---|
@@ -554,7 +554,7 @@ API の詳細は [ライブラリ API で u32 の値を観測する](../typed-in
 どの拒否も `ErrRefused` を包み、入力を変えません。
 
 - entry 関数の先頭に BTF の関数 metadata がないプログラムと、行の情報を持たない関数を含むプログラムは拒否します。
-- XDP、tc、cgroup_skb、netfilter 以外のプログラムは拒否します。
+- `lookupContext` が対応する 15 種のネットワーク・トンネル型以外のプログラムは拒否します。
 - entry 関数の BTF はプログラムの種類の context を指す引数を 1 つだけ持つ必要があります。
 - 直接の stack 参照がスタック下限より下にあるプログラムは拒否します。
 - 分岐の offset が int16 に収まらなくなるときは、call site を外してやり直し、それでも収まらなければ拒否します。

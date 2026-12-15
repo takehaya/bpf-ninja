@@ -161,7 +161,7 @@ A `Hook` has the following fields.
 | `Actions` | Maps verdict values to pcap-ng interface names. |
 | `LinkType` | The pcap-ng link type. |
 
-The following table shows how the four hooks differ.
+The following table shows how the 11 hook kinds differ.
 
 | `Kind` | `ProgTypes` | `args[0]` | Packet range | Identity | `LinkType` |
 |---|---|---|---|---|---|
@@ -169,18 +169,24 @@ The following table shows how the four hooks differ.
 | `tc` | `SchedCLS`, `SchedACT` | `struct sk_buff *` | `data`, `len` and `data_len`, found through BTF | The `sk_buff` pointer | `LinkTypeEthernet` |
 | `cgroup-skb` | `CGroupSKB` | `struct sk_buff *` | Same as tc | The `sk_buff` pointer | `LinkTypeRaw` |
 | `netfilter` | `Netfilter` | `struct bpf_nf_ctx *` | Reads `ctx->skb`, then the same as tc | The `ctx->skb` pointer | `LinkTypeRaw` |
+| `lwt` | `LWTIn`, `LWTOut`, `LWTXmit`, `LWTSeg6Local` | `struct sk_buff *` | Same as tc | The `sk_buff` pointer | `LinkTypeRaw` |
+| `flow-dissector` | `FlowDissector` | `struct bpf_flow_dissector *` | L3 window from `skb` or `[data + nhoff, data_end)` | `ctx->data` | `LinkTypeRaw` |
+| `sk-reuseport` | `SkReuseport` | `struct sk_reuseport_kern *` | Reads `ctx->skb` (skip NULL/empty), reconstructs L3 | The `ctx->skb` pointer | `LinkTypeRaw` |
+| `socket-filter` | `SocketFilter` | `struct sk_buff *` | Same as tc | The `sk_buff` pointer | `LinkTypeEthernet` |
+| `sock-ops` | `SockOps` | `struct bpf_sock_ops_kern *` | Reads `skb`/`syn_skb` (skip TX/empty), reconstructs L3 | The context pointer | `LinkTypeRaw` |
+| `sk-skb` | `SkSKB` | `struct sk_buff *` | Same as tc | The `sk_buff` pointer | `LinkType(147)` |
+| `sk-msg` | `SkMsg` | `struct sk_msg *` | `data`, `data_end`, and `sg.size`, found through BTF | The context pointer | `LinkType(147)` |
 
 The instructions hard-code the `xdp_buff` offsets.
-The `sk_buff` and `bpf_nf_ctx` offsets change between kernel versions, so they are read from the kernel BTF at run time.
-`SkBuffPacketOffsets` in [skbuff_btf.go](../../internal/hook/skbuff_btf.go) returns `data`, `len` and `data_len`, and `NFCtxSkbOffset` in [netfilter.go](../../internal/hook/netfilter.go) returns `skb`.
-Both cache their results with `sync.Once`.
+Kernel struct offsets (`sk_buff`, `bpf_nf_ctx`, `bpf_flow_dissector`, `sk_reuseport_kern`, `bpf_sock_ops_kern`, `sk_msg`) change between kernel versions, so they are read from kernel BTF at run time.
+`SkBuffPacketOffsets` and `SkBuffL3Offsets` in [skbuff_btf.go](../../internal/hook/skbuff_btf.go) cache `sk_buff` offsets with `sync.Once`, and each wrapper hook caches its own BTF offsets the same way.
 `skBuffVlanOffsets` finds the VLAN members.
 `findMember` walks anonymous unions and structs, and on kernels that have the `vlan_present` bit it also records that bit's position.
 
 For hooks that see an `sk_buff`, R9 is the length of the linear head, `len - data_len`.
 Bytes in frags are not captured, but they count toward the length because R8, `orig_len`, holds `len`.
 For an XDP tracing hook, R8 is `data_end - data` and does not count multi-buffer frags.
-In cgroup-skb and netfilter, `skb->data` points at the L3 header, so the link type is raw IP.
+L3-start hooks (`cgroup-skb`, `netfilter`, `lwt`, `flow-dissector`, `sk-reuseport`, `sock-ops`) use `LinkTypeRaw` (101), while L7 sockmap hooks (`sk-skb`, `sk-msg`) use `DLT_USER0` (147).
 
 ### Verdicts and hook matching
 
@@ -193,6 +199,12 @@ Signed verdicts are kept as u32 bit patterns, so `TC_ACT_UNSPEC` is `0xffffffff`
 | tc | -1 maps to `tc:TC_ACT_UNSPEC`. 0 to 4 map to `tc:TC_ACT_OK`, `tc:TC_ACT_RECLASSIFY`, `tc:TC_ACT_SHOT`, `tc:TC_ACT_PIPE`, and `tc:TC_ACT_STOLEN`. 5 to 8 map to `tc:TC_ACT_QUEUED`, `tc:TC_ACT_REPEAT`, `tc:TC_ACT_REDIRECT`, and `tc:TC_ACT_TRAP`. |
 | cgroup-skb | 0 and 1 map to `cgroup-skb:SK_DROP` and `cgroup-skb:SK_PASS`. |
 | netfilter | 0 and 1 map to `netfilter:NF_DROP` and `netfilter:NF_ACCEPT`. |
+| lwt | 0, 2, 7, 128 map to `lwt:BPF_OK`, `lwt:BPF_DROP`, `lwt:BPF_REDIRECT`, and `lwt:BPF_LWT_REROUTE`. |
+| flow-dissector | 0, 2, 129 map to `flow-dissector:BPF_OK`, `flow-dissector:BPF_DROP`, and `flow-dissector:BPF_FLOW_DISSECTOR_CONTINUE`. |
+| sk-reuseport | 0 and 1 map to `sk-reuseport:SK_DROP` and `sk-reuseport:SK_PASS`. |
+| socket-filter | 0 and non-zero collapse to `socket-filter:SKF_DROP` and `socket-filter:SKF_PASS` (unless raw return via `--func`). |
+| sock-ops | 0 and non-zero collapse to `sock-ops:SOCK_OPS_ZERO` and `sock-ops:SOCK_OPS_NONZERO` (unless raw return via `--func`). |
+| sk-skb, sk-msg | 0 and 1 map to `sk-skb:SK_DROP`/`SK_PASS` and `sk-msg:SK_DROP`/`SK_PASS`; `sk-skb` collapses non-zero `stream_parser` returns. |
 
 `sharedTargetHook` requires all targets to belong to the same `*Hook`.
 `SchedCLS` and `SchedACT` belong to the same tc hook, so they can be mixed.
@@ -218,8 +230,12 @@ For a target that cannot be read directly, `staticProbeReadHook` copies the hook
 | Hook | Replacement function | How it reads |
 |---|---|---|
 | xdp | `staticXDPHook` | Copies the first 16 bytes of `xdp_buff` to the stack and takes `data` and `data_end` from them. For the identity, `probeReadIdentity` reads offset 24. |
-| tc, cgroup-skb | `staticTCHook` | `staticSkbPrologue` reads `data`, `len` and `data_len` one by one. The identity stays the `sk_buff` pointer. |
+| tc, cgroup-skb, lwt, socket-filter, sk-skb | `staticTCHook` | `staticSkbPrologue` reads `data`, `len` and `data_len` one by one. The identity stays the `sk_buff` pointer. |
 | netfilter | `staticNFHook` | Reads `skb` from `bpf_nf_ctx` first, then the same as tc. The identity is also read with a helper. |
+| flow-dissector | `staticFlowDissectorHook` | Reads `data`, `data_end`, `skb`, and `flow_keys->nhoff` with helpers and normalizes to L3. |
+| sk-reuseport | `staticSkReuseportHook` | Reads `ctx->skb` (skipping NULL or zero-length skbs) and reconstructs L3 via `head + network_header`. |
+| sock-ops | `staticSockOpsHook` | Skips pre-IP TX callbacks, reads `skb` or `syn_skb`, and reconstructs L3 via `head + network_header`. |
+| sk-msg | `staticSkMsgHook` | Reads `data`, `data_end`, and `sg.size` from `sk_msg` with helpers. |
 
 A call in which a helper fails jumps to `exit` and writes nothing.
 On this path fexit cannot find the position of the return value from BTF, so `stageReturnOffset` returns `fexitReturnViaHelper` and `loadSavedReturn` reads the return value with `bpf_get_func_ret`.

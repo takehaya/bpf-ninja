@@ -149,8 +149,13 @@ type HostLayout struct {
     // optional なら通り、byte 列に残っている tag を読む。
     VlanInMetadata bool
     // PacketStartsAtL3: パケットウィンドウが L3 ヘッダから始まる
-    // (cgroup-skb)。true なら resolver は eth root の chain に警告する。
+    // (cgroup-skb、netfilter、lwt、flow-dissector、sk-reuseport、sock-ops)。
+    // true なら resolver は eth root の chain に警告する。
     PacketStartsAtL3 bool
+    // PacketStartsAtPayload: バッファが L7 ストリームのペイロードバイト列
+    // (sk-skb、sk-msg)。layer 無しの `where ...` フィルタを許可し、
+    // L2 起点の警告を抑止する。
+    PacketStartsAtPayload bool
 }
 
 type ActionFetcher interface {
@@ -195,7 +200,7 @@ scratch 読み取りの最適化は、ユーザーが `capture headers` で ring
 
 ### ホスト別の Capabilities
 
-ホストは `Capabilities` 値を構築して、kunai をそれぞれの BPF attach point に接続します。kunai コアはホスト固有の helper を持たず、標準のアダプタは [`host/`](./host/) 以下のサブパッケージにあります。現在は `host/xdp`、`host/tc`、`host/cgroupskb`、`host/netfilter` の 4 つです。XDP fexit の場合は次のように書きます。
+ホストは `Capabilities` 値を構築して、kunai をそれぞれの BPF attach point に接続します。kunai コアはホスト固有の helper を持たず、標準のアダプタは [`host/`](./host/) 以下の 11 パッケージに分かれています。`host/xdp`、`host/tc`、`host/cgroupskb`、`host/netfilter`、`host/lwt`、`host/flowdissector`、`host/skreuseport`、`host/socketfilter`、`host/sockops`、`host/skskb`、`host/skmsg` です。XDP fexit の場合は次のように書きます。
 
 ```go
 import xdphost "github.com/takehaya/bpf-ninja/pkg/kunai/host/xdp"
@@ -214,7 +219,7 @@ userspace の `BPF_PROG_TEST_RUN` や独自 tracing のような他のホスト�
 
 - lexer / parser のエラーは `*lexer.SyntaxError` です。
 - resolver のエラーは `*resolve.ResolveError` です。`lexer.SyntaxError` のエイリアスで、file / line / col を保持します。
-- codegen のエラーには `codegen.ErrNotImplemented` が含まれます。これは MVP codegen がまだ対応していない有効な DSL に対するエラーで、バグとの区別には `errors.Is(err, codegen.ErrNotImplemented)` を使います。`codegen.ErrVlanInMetadata` は、VLAN tag を skb metadata に持つ host (tc, cgroup-skb, netfilter) で必須の `vlan` / `qinq` layer を書いたときの型エラーです。`ErrNotImplemented` は wrap しません。
+- codegen のエラーには `codegen.ErrNotImplemented` が含まれます。これは MVP codegen がまだ対応していない有効な DSL に対するエラーで、バグとの区別には `errors.Is(err, codegen.ErrNotImplemented)` を使います。`codegen.ErrVlanInMetadata` は、VLAN tag を skb metadata に持つ host (`HostLayout.VlanInMetadata`) で必須の `vlan` / `qinq` layer を書いたときの型エラーです。`ErrNotImplemented` は wrap しません。
 
 ## 同梱 vocabulary
 
@@ -235,7 +240,7 @@ public API は次の範囲です。
 
 - `kunai` の関数は `kunai.Compile` とカスタム vocab 用の `kunai.CompileWithVocab` です。さらに bpf-ninja の `--dsl-help` が使う `kunai.SyntaxHelp`、`kunai.ExamplesHelp`、`kunai.WriteProtocolCatalogue`、`kunai.WriteProtocolHelp` を含みます。
 - `codegen` の型は `codegen.Capabilities` とその構成要素 (`LexCaps`、`LangCaps`、`HostLayout`、`SetSlotResolver`)、`codegen.ActionFetcher` です。加えて `codegen.Output`、`CaptureInfo`、`ExtractSlot`、`codegen.MainFilterFuncBTF`、`codegen.PositionedError` を含みます。
-- `host/xdp`、`host/tc`、`host/cgroupskb`、`host/netfilter` の各 adapter パッケージと、上述のエラー型も public API です。
+- [`host/`](./host/) 以下の全 11 adapter パッケージと、上述のエラー型も public API です。
 
 安定性の扱いは次のとおりです。
 
@@ -245,7 +250,7 @@ public API は次の範囲です。
 
 ## 関連プロジェクト
 
-- [bpf-ninja](https://github.com/takehaya/bpf-ninja) は本パッケージのメイン consumer である非侵襲 BPF 観測ツールです。XDP / tc / cgroup-skb / netfilter のフックポイントを扱います。
+- [bpf-ninja](https://github.com/takehaya/bpf-ninja) は本パッケージのメイン consumer である非侵襲 BPF 観測ツールです。11 種のネットワーク・トンネル系フックポイントを扱います。
 - [cilium/ebpf](https://github.com/cilium/ebpf) は codegen がターゲットにする BPF アセンブラ / ローダーです。
 - [cloudflare/cbpfc](https://github.com/cloudflare/cbpfc) は tcpdump 構文の classical BPF を変換する代替コンパイラです。bpf-ninja は `--cbpf` 指定時の legacy 経路で使います。
 - [p4lang/p4c](https://github.com/p4lang/p4c) は公式の P4 コンパイラです。`.p4` vocab ファイルが P4-16 に収まっていることを CI で検証するのに使います。

@@ -16,7 +16,7 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `--config FILE` | ルールファイル (JSON) です。指定しないときは、環境変数 `BPF_NINJA_INJECT_CONFIG` に入れた JSON そのものを読みます。 |
 | `--fail-closed` | 一致したロードの変換、検査、置き換えた kernel へのロードのいずれかが失敗したとき、または checker を適用できないときに、そのロードを `EPERM` で拒否します。指定しないときは、検査に失敗したロードでは元のプログラムをロードし、checker を適用できない変換後のプログラムは検査せずにロードします。 |
 | `--hooks-json FILE` | hook を加えたプログラムとその hook を FILE に書きます。[hooks file を読む](#hooks-file-を読む) を参照してください。 |
-| `--lookups-json FILE` | target がロードするすべての XDP、tc、cgroup_skb、netfilter のプログラムを、map、helper、kernel 関数、tail call の呼び出しと生成されたルールとともに書きます。このときルールは省略できます。[lookups file を読む](#lookups-file-を読む) を参照してください。 |
+| `--lookups-json FILE` | target がロードする全 11 種別 (15 型) の対応プログラムを、呼び出し一覧と生成されたルールとともに書きます。このときルールは省略できます。[lookups file を読む](#lookups-file-を読む) を参照してください。 |
 | `--lookups-kinds KINDS` | `--lookups-json` と一緒に使い、一覧にして各ルールに書く種類をカンマ区切りで選びます。種類は `lookups`、`map_calls`、`helpers`、`kfuncs`、`tail_calls`、`entry` です。既定はすべてです。`lookups` だけを指定すると、lookup のある map に対する `hook` のルールを書きます。 |
 | `--stop-every-syscall` | プログラムと BTF のロードのときだけでなく、すべての syscall の入口と出口で target を止めます。[syscall での止め方を選ぶ](inject-operations.md#syscall-での止め方を選ぶ) を参照してください。 |
 | `--validate-regions` | checker が受け付けた書き換えを、ロードの前に region validator で検査します。[region validator で書き換えを検査する](inject-operations.md#region-validator-で書き換えを検査する) を参照してください。 |
@@ -152,7 +152,8 @@ hook の名前の `MAP` は map の名前で、`[A-Za-z0-9_]` 以外の文字を
 その名前が空、不正、使用済み、または長すぎるときは、`inject-run` は hook を `HOOK_<index>` と名付けます。
 `site` は呼び出しのロード時の命令 index です。
 `status` の下位 32 bit には helper の結果が、その上位には update か push のフラグが入ります。`--arg-filter` はこれを `status.ret` と `status.flags` として読みます。
-`ctx` は、XDP では `struct xdp_md *`、tc と cgroup_skb では `struct __sk_buff *`、netfilter では `struct bpf_nf_ctx *` です。
+
+`ctx` は XDP で `struct xdp_md *`、tc・cgroup_skb・LWT・flow_dissector・socket_filter・sk_skb で `struct __sk_buff *` です。netfilter は `struct bpf_nf_ctx *`、sk_reuseport は `struct sk_reuseport_md *`、sock_ops は `struct bpf_sock_ops *`、sk_msg は `struct sk_msg_md *` です。
 
 | ルール | hook | 引数 |
 |---|---|---|
@@ -231,11 +232,11 @@ verifier が到達できない hook を取り除いたときは、後で attach 
 | `programs` | hook を加えたロードごとに 1 つの項目で、ロードの順に並びます。2 回ロードされたプログラムは 2 回載ります。元のプログラムに戻ったロードと拒否されたロードは載りません。 |
 | `refused` | ルールが一致したのに hook なしで終わったロードで、`program`、`func`、`reason`、`cause`、`outcome` を持ちます。該当する `BPF_PROG_LOAD` ごとに 1 回ずつ載り、該当がなければありません。`cause` と `outcome` の値は表の下にまとめます。 |
 | `program`、`func` | kernel のプログラム名と entry 関数です。 |
-| `type` | `XDP`、`SchedCLS`、`SchedACT`、`CGroupSKB`、`Netfilter` のいずれかです。 |
+| `type` | 対応する 15 種の `ebpf.ProgramType` (`XDP`、`SchedCLS`、`SchedACT`、`CGroupSKB`、`Netfilter`、`LWTIn`、`LWTOut`、`LWTXmit`、`LWTSeg6Local`、`FlowDissector`、`SkReuseport`、`SocketFilter`、`SockOps`、`SkSKB`、`SkMsg`) のいずれかです。 |
 | `prog_id` | ロードされたプログラムの kernel の ID で、`-p` か `BPF_PROG_GET_FD_BY_ID` に使います。`inject-run` が問い合わせられなかったときは 0 で、診断に理由が出ます。 |
 | `tag` | ロードされたプログラムの kernel の tag を、`bpftool prog` と同じ 16 進数で示します。capture の `--site` は、これを attach 先のプログラムと照合します。`prog_id` が 0 のときはありません。 |
 | `build` | 元のプログラムの一覧の fingerprint で、同じロードの [lookups ファイル](#lookups-file-を読む) が示す値と同じです。一覧の作成に失敗したときはありません。 |
-| `ctx_type` | hook の `ctx` が指す構造体で、`xdp_md`、`__sk_buff`、`bpf_nf_ctx` のいずれかです。 |
+| `ctx_type` | hook の `ctx` が指す構造体で、`xdp_md`、`__sk_buff`、`bpf_nf_ctx`、`sk_reuseport_md`、`bpf_sock_ops`、`sk_msg_md` のいずれかです。 |
 | `hook_form.form` | `global` か `static` です。untrusted な pointer を取ることになる hook に対する選択で、プログラムにそのような hook がなくても載ります。 |
 | `hook_form.reason` | `probe_arg_untrusted_supported`、`probe_arg_untrusted_unsupported`、`probe_inconclusive`、`config_static_untrusted_true` のいずれかです。 |
 | `hooks[].name` | attach する関数です。 |
@@ -288,13 +289,13 @@ hooks file の `hooks[].sites`、`kernel_added_calls`、`not_reviewed` の詳細
 |---|---|
 | `hooks[].sites` の基本項目 | `kind` は `lookup`、`update`、`delete`、`push`、`pop`、`peek`、`tail_call`、`call`、`entry` のいずれかです。`pc` は `site` 引数または `info` の下位 32 bit、`call` は `call` の site の呼び出し先、`label` は [lookups ファイル](#lookups-file-を読む) の label、`wrapper` は [スタック下限を知る](#スタック下限を知る) の関数です。 |
 | `hooks[].sites` の frame と位置 | `ctx_source` は `entry`、`r6` から `r9`、または `fp-80` のような整列した frame の slot です。`frame` はスタックの slot を持つ frame で、`floor` はその slot に使った値です。`map` などは分かっているときに入ります。 |
-| `kernel_added_calls` | 該当するのはパケットデータを直接書き込む可能性のある tc プログラムでの `bpf_skb_pull_data` だけです。verifier は先頭に `bpf_skb_pull_data(skb, 0)` を置き、送信元が再送用に保持する TCP の segment のように skb が clone されているときに動きます。プログラム自身の呼び出しには hook が付いたままですが、call hook は kernel 追加分までは捉えません。 |
+| `kernel_added_calls` | 該当するのはパケットデータを直接書き込む可能性のある tc、`lwt_xmit`、`sk_skb` プログラムでの `bpf_skb_pull_data` だけです。verifier は先頭に `bpf_skb_pull_data(skb, 0)` を置き、送信元が再送用に保持する TCP の segment のように skb が clone されているときに動きます。プログラム自身の呼び出しには hook が付いたままですが、call hook は kernel 追加分までは捉えません。 |
 | `not_reviewed` | 名前を特定できない呼び出しは `a kernel function that could not be named`、受信 metadata 関数は `bpf_xdp_metadata_rx_hash (the device's driver supplies the implementation)` のように載ります。確認場所と異なる場所で定義された確認済み関数は `NAME (in MODULE)`、module 名を読めないときは `NAME (in a module not named)` です。 |
 | `outside_premise` と `not_reviewed` の重複 | `bpf_rcu_read_lock` や名前を特定できない呼び出しのように、1 つの kernel 関数が両方に載ることがあります。どちらの field もロード前には読めず、[lookups ファイル](#lookups-file-を読む) にはありません。 |
 
 ## lookups file を読む
 
-`--lookups-json FILE` は、target が BTF とともにロードするすべての XDP、tc、cgroup_skb、netfilter のプログラムを、ルールが選ぶかどうかに関係なく一覧にします。
+`--lookups-json FILE` は、target が BTF 付きでロードする全 11 種別 (15 型) の対応プログラムを、ルールが選ぶかどうかに関係なく一覧にします。
 hook を加えて実行するときのルールを書くのに使います。[呼び出しを一覧して既製の rule でロードする](inject-run-guide.md#呼び出しを一覧して既製の-rule-でロードする) を参照してください。
 一覧の作成はどの変換よりも前に行い、ロードを変更しません。
 

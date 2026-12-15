@@ -71,7 +71,7 @@ Some features have additional requirements.
 
 | Feature | What it needs |
 |---|---|
-| `--mode entry` and `--mode exit` | A target BPF program (XDP, tc clsact, cgroup-skb or netfilter) already loaded with BTF. With `-i`, an XDP program attached to the interface. Give a tc target with `-p <progID>`, and a cgroup-skb target with `--cgroup <path>` or `-p` |
+| `--mode entry` and `--mode exit` | A supported BPF program (any of the 11 hook kinds) loaded with BTF. Select it with `-i` (XDP), `--cgroup` (`cgroup-skb`, `sock-ops`), `--netns` (`flow-dissector`), `--sockmap` (`sk-skb`, `sk-msg`), or `-p <progID>` |
 | `--mode xdp` | No XDP program attached to the interface. bpf-ninja becomes the XDP program |
 | Plain DSL chains and `--cbpf` filters | Linux 5.8 or later |
 | The DSL chain quantifiers `+`, `*` and `{n,m}` with `m` above 4 on a fixed-length layer, variable-length headers (IPv6 extension headers, GTP options, SRv6 segments) and alternation (`(a\|b)`) | Linux 5.17 or later, for `bpf_loop` and bpf2bpf subprograms. A repeated variable-length layer, such as `ipv4+` or `ipv6*`, unrolls to `MAX_DEPTH` parser machines instead of a `bpf_loop` chain. The option or extension walk in each machine still requires 5.17 |

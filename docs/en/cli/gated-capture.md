@@ -77,7 +77,8 @@ Each CPU has 10 hold levels.
 Because the kernel allows at most 9 nested transmit runs below the outer run, 10 levels hold all normal re-entrant runs.
 
 Inside the kernel, bpf-ninja checks the hook's packet identifier to confirm that the held entry belongs to the same run.
-XDP uses `xdp_buff->data_hard_start`, tc and cgroup-skb use the address of the `sk_buff`, and netfilter uses `bpf_nf_ctx->skb`.
+XDP uses `xdp_buff->data_hard_start`, and `sk_buff` hooks (`tc`, `cgroup-skb`, `lwt`, `socket-filter`, `sk-skb`, `netfilter`, `sk-reuseport`) use the `sk_buff` pointer.
+`flow-dissector` uses `ctx->data`, while `sock-ops` and `sk-msg` use the context pointer.
 This identifier never leaves the kernel.
 
 ### Check hold loss counters in the exit summary

@@ -24,8 +24,9 @@ sudo bpf-ninja -i veth0 "eth/ipv4/tcp[dport==443]"
 The [capture guide](cli/capture.md) explains how to choose the capture point (`--mode`) and the target.
 The kind of target decides where the chain starts.
 
-- At XDP and tc targets, the packet starts at the Ethernet header. Start the chain with `eth/...`.
-- At cgroup-skb and netfilter targets, the packet starts at the network header (L3) and has no Ethernet header. Start the chain with `ipv4/...` or `ipv6/...`. A chain that starts with `eth/...` prints a warning and reads the wrong offsets.
+- At L2 targets (`xdp`, `tc`, `socket-filter`), the packet starts at the Ethernet header. Start the chain with `eth/...`.
+- At L3 targets (`cgroup-skb`, `netfilter`, `lwt`, `flow-dissector`, `sk-reuseport`, `sock-ops`), the packet starts at the IP header. Start with `ipv4/...` or `ipv6/...`; `eth/...` warns and reads the wrong offsets.
+- At L7 payload targets (`sk-skb`, `sk-msg`), there is no L2/L3 header. Write layer-less predicates such as `where action == SK_PASS`.
 
 ## Grammar
 
@@ -123,7 +124,7 @@ To match regardless of tag presence or kind, write `eth/qinq?/vlan?/ipv4/tcp`. I
 - On ingress, the outer tag always moves into metadata.
 - On egress, frames from a VLAN device (`reorder_hdr on` by default) keep the tag in metadata, whereas tagged frames written to a packet socket keep the tag in the bytes. With `--tc-vlan-reinsert`, the latter uses the bytes as-is, so both look identical to the filter.
 - Only one outer tag right after the root `eth` moves into metadata. The filter can read tags inside a tunnel from the bytes even by default.
-- In cgroup-skb and netfilter, packets start at L3, so VLAN tags do not apply.
+- In L3-start hooks (`cgroup-skb`, `netfilter`, `lwt`, `flow-dissector`, `sk-reuseport`, `sock-ops`) and L7 hooks (`sk-skb`, `sk-msg`), outer VLAN tags do not apply.
 
 ##### Captured bytes and incompatible options
 
@@ -374,8 +375,14 @@ When the `srv6` layer is present, the SRH exists, and by RFC 8754 the segment li
 | TC clsact program (fexit) | `TC_ACT_UNSPEC` (-1), `TC_ACT_OK`, `TC_ACT_RECLASSIFY`, `TC_ACT_SHOT`, `TC_ACT_PIPE`, `TC_ACT_STOLEN`, `TC_ACT_QUEUED`, `TC_ACT_REPEAT`, `TC_ACT_REDIRECT`, `TC_ACT_TRAP` |
 | cgroup-skb program (fexit) | `SK_DROP` (0), `SK_PASS` (1). The egress-only values 2/3 (drop with congestion notification) have no uapi name, so there is no atom for them; in the pcap they go to the `cgroup-skb:UNKNOWN(n)` interface |
 | netfilter program (fexit) | `NF_DROP` (0), `NF_ACCEPT` (1) |
+| lwt program (fexit) | `BPF_OK` (0), `BPF_DROP` (2), `BPF_REDIRECT` (7), `BPF_LWT_REROUTE` (128) |
+| flow-dissector program (fexit) | `BPF_OK` (0), `BPF_DROP` (2), `BPF_FLOW_DISSECTOR_CONTINUE` (129) |
+| sk-reuseport program (fexit) | `SK_DROP` (0), `SK_PASS` (1) |
+| socket-filter program (fexit) | `SKF_DROP` (0), `SKF_PASS` (1); non-zero byte-length returns collapse to 1 |
+| sock-ops program (fexit) | `SOCK_OPS_ZERO` (0), `SOCK_OPS_NONZERO` (1); non-zero returns collapse to 1 |
+| sk-skb / sk-msg program (fexit) | `SK_DROP` (0), `SK_PASS` (1); `sk-skb` collapses non-zero `stream_parser` returns to 1 |
 
-For each host adapter's constant table, see `FexitCapabilities()` in `pkg/kunai/host/xdp/xdp.go` / `pkg/kunai/host/tc/tc.go` / `pkg/kunai/host/cgroupskb/cgroupskb.go` / `pkg/kunai/host/netfilter/netfilter.go`. A new host provides an `Action map[string]int32` of the same shape and an `ActionFetcher` in `Capabilities.Lang`.
+For each host adapter's constant table, see `FexitCapabilities()` under `pkg/kunai/host/` and [Host ABI reference](host-abi-reference.md). A new host provides an `Action map[string]int32` of the same shape and an `ActionFetcher` in `Capabilities.Lang`.
 
 ### Capture clause
 
@@ -597,7 +604,7 @@ bpf-ninja --dump-asm filter --dump-hook tc "eth/vlan?/ipv4/tcp"
 bpf-ninja --dump-asm filter --dump-hook cgroup-skb "ipv4/tcp"
 ```
 
-`--dump-asm` has no target, so specify the hook kind with `--dump-hook xdp|tc|cgroup-skb|netfilter`. The default is `xdp`. This lets you check locally how the hook affects filter handling. For example, `--dump-hook tc "eth/vlan/ipv4/tcp"` gives the type error explained in [VLAN tags in tc](#vlan-tags-in-tc), and `--dump-hook cgroup-skb "eth/ipv4/tcp"` prints a warning about where the chain starts.
+`--dump-asm` has no target, so specify one of the 11 hook kinds with `--dump-hook` (`xdp`, `tc`, `cgroup-skb`, `netfilter`, `lwt`, `flow-dissector`, `sk-reuseport`, `socket-filter`, `sock-ops`, `sk-skb`, `sk-msg`; default `xdp`). This lets you check locally how the hook affects filter handling. For example, `--dump-hook tc "eth/vlan/ipv4/tcp"` gives the type error explained in [VLAN tags in tc](#vlan-tags-in-tc), and `--dump-hook cgroup-skb "eth/ipv4/tcp"` prints a warning about where the chain starts.
 
 `--dump-asm full` has no target function, so for the position of the `--mode exit` return value it shows the offset `+8` for a function with one argument as a placeholder. A real attach finds the position from the BTF of each target.
 

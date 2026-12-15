@@ -407,7 +407,7 @@ filter を使う方法では子プロセスも kill されます。target の終
 
 | 項目 | 制約と動作 |
 |---|---|
-| プログラムの型と BTF | 書き換えられるのは BTF と `func_info` とともにロードされる XDP、tc (`SchedCLS`、`SchedACT`)、cgroup_skb (`CGroupSKB`)、netfilter (`Netfilter`) だけです。`CAP_BPF` のない loader は BTF をロードできないため cgroup_skb を skip し、変更なしでロードするか一致時に `--fail-closed` で拒否します。1 プログラムに適用されるルールは 1 つです。 |
+| プログラムの型と BTF | 書き換えられるのは BTF と `func_info` 付きでロードされる全 11 種別 (15 型) のネットワーク・トンネル系プログラムです。`CAP_BPF` のない loader は BTF をロードできないため cgroup_skb を skip し、変更なしでロードするか一致時に `--fail-closed` で拒否します。1 プログラムに適用されるルールは 1 つです。 |
 | record と buffer の大きさ | ロードが 8 byte の `func_info` の record と 16 byte の `line_info` の record を使っている必要があります。入力の buffer はそれぞれ 16 MiB まで、attr は 4096 byte までです。 |
 | 非対応の拡張機能 | カーネル側の CO-RE の record、fd array の index による map の参照、token、signature、未知の拡張を持つロードは書き換えません。ルールに一致したときは元のプログラムをロードするか `--fail-closed` で拒否します。カーネル関数の呼び出しのための module BTF の fd array は変更なしで通します。 |
 | offload された XDP | `prog_ifindex` を指定し `BPF_F_XDP_DEV_BOUND_ONLY` を付けないロードには hook が付きません。試行ロードが stack の深さを報告しないため全 site の理由が `stack audit unavailable` になります。host が実行する device-bound のプログラムには通常どおり hook が付きます。 |
@@ -446,7 +446,7 @@ callback の site の hook は untrusted な pointer を取ります。key が c
 
 ### packet 取得の制約
 
-- cgroup_skb と netfilter のプログラムではパケットが network header から始まるので、`--func` の record には Ethernet header がありません。
+- L3 開始のプログラム (`cgroup-skb`、`netfilter`、`lwt`、`flow-dissector`、`sk-reuseport`、`sock-ops`) の `--func` record には Ethernet header がありません。`sk-skb` と `sk-msg` では `DLT_USER0` (147) の L7 ペイロードバイト列を記録します。
 
 ## kernel の要件を確かめる
 

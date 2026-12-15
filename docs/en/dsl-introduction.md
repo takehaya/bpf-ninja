@@ -91,8 +91,8 @@ Kunai parses the expression into a syntax tree and resolves its protocols, field
 It then checks the types and compiles the result into eBPF instructions.
 The vocabulary is written in p4lite, a subset of P4-16.
 
-The generated instructions are cilium/ebpf `asm.Instructions`: an eBPF subprogram that assumes neither XDP nor tc.
-bpf-ninja embeds it in an fentry or fexit program for XDP, tc, cgroup-skb or netfilter, or in the XDP program of `--mode xdp`, and loads it into the kernel.
+The generated instructions are cilium/ebpf `asm.Instructions`: an eBPF subprogram that assumes no specific hook.
+bpf-ninja embeds it in an fentry or fexit observer for any of the 11 supported hook kinds, or in `--mode xdp`, and loads it into the kernel.
 
 Fixed chains work on Linux 5.8 and later.
 Fixed-layer quantifiers (`+`, `*`, and `{n,m}` above 4), variable-length headers, and alternation use `bpf_loop` and bpf2bpf calls, so they need Linux 5.17 or later.
@@ -103,7 +103,8 @@ The requirements of each feature are in [Requirements for capturing packets](get
 Kunai expressions have limits on what they can read and on which kernels they run.
 
 - At entry and exit, the filter can read only the first 512 bytes of the packet. In `--mode xdp`, only a chain of fixed-length layers can read past them. For details, see [Only the first 512 bytes of a packet can be read](dsl-usage.md#only-the-first-512-bytes-of-a-packet-can-be-read).
-- cgroup-skb and netfilter packets start at L3, so start the expression with `ipv4/...` or `ipv6/...`.
+- L3-start hooks (`cgroup-skb`, `netfilter`, `lwt`, `flow-dissector`, `sk-reuseport`, `sock-ops`) start at the IP header, so begin with `ipv4/...` or `ipv6/...`.
+- L7 payload hooks (`sk-skb`, `sk-msg`) have no L2/L3 header; write layer-less predicates such as `where action == SK_PASS`.
 - `action` works only at exit. Writing it in an entry expression is a compile error.
 - The tcpdump syntax of `--cbpf` works only in a build with libpcap.
 

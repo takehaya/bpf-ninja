@@ -24,8 +24,9 @@ sudo bpf-ninja -i veth0 "eth/ipv4/tcp[dport==443]"
 観測点 (`--mode`) と target の選び方は [capture の選択](cli/capture.md) で説明しています。
 フィルタ式を書くときに target の種類が関係するのは、chain の起点です。
 
-- XDP と tc の target では、packet は Ethernet ヘッダから始まります。chain は `eth/...` で始めます。
-- cgroup-skb と netfilter の target では、packet は network header (L3) から始まり、Ethernet ヘッダを含みません。chain は `ipv4/...` または `ipv6/...` で始めます。`eth/...` で始めると警告が出て、誤った位置を読みます。
+- L2 開始の target (`xdp`、`tc`、`socket-filter`) では packet は Ethernet ヘッダから始まります。chain は `eth/...` で始めます。
+- L3 開始の target (`cgroup-skb`、`netfilter`、`lwt`、`flow-dissector`、`sk-reuseport`、`sock-ops`) では packet は IP ヘッダから始まります。`ipv4/...` か `ipv6/...` で始めます。`eth/...` は警告になり誤った位置を読みます。
+- L7 ペイロードの target (`sk-skb`、`sk-msg`) には L2/L3 ヘッダがありません。`where action == SK_PASS` のように layer chain を省いて書きます。
 
 ## 文法
 
@@ -123,7 +124,7 @@ tag の有無や種類を問わず match させたいときは、`eth/qinq?/vlan
 - ingress では、外側の tag が常に metadata に移ります。
 - egress では、既定の `reorder_hdr on` の VLAN デバイスから送られたフレームの tag は metadata にあります。一方、packet socket に tag 付きで書き込まれたフレームでは、tag が byte 列に残ります。`--tc-vlan-reinsert` を付けると、後者は byte 列をそのまま使うため、filter からはどちらも同じフレームに見えます。
 - metadata に移るのは root の `eth` 直後の外側 tag 1 枚だけです。トンネルの内側の tag は既定のままでも byte 列から読めます。
-- cgroup-skb と netfilter は packet が L3 から始まるため、VLAN tag は関係しません。
+- L3 開始の hook (`cgroup-skb`、`netfilter`、`lwt`、`flow-dissector`、`sk-reuseport`、`sock-ops`) と L7 hook (`sk-skb`、`sk-msg`) では、外側 VLAN tag は関係しません。
 
 ##### キャプチャ出力と併用できない指定を知る
 
@@ -374,8 +375,14 @@ eth/ipv6/tcp where ipv6.dst[0:32] == 0xfc000000 and ipv6.dst[32:48] == 0x0100
 | TC clsact プログラム (fexit) | `TC_ACT_UNSPEC` (-1), `TC_ACT_OK`, `TC_ACT_RECLASSIFY`, `TC_ACT_SHOT`, `TC_ACT_PIPE`, `TC_ACT_STOLEN`, `TC_ACT_QUEUED`, `TC_ACT_REPEAT`, `TC_ACT_REDIRECT`, `TC_ACT_TRAP` |
 | cgroup-skb プログラム (fexit) | `SK_DROP` (0), `SK_PASS` (1)。egress 専用の 2/3 (輻輳通知付き drop) は uapi 名が無いため atom は無く、pcap 側では `cgroup-skb:UNKNOWN(n)` interface に分類されます |
 | netfilter プログラム (fexit) | `NF_DROP` (0), `NF_ACCEPT` (1) |
+| lwt プログラム (fexit) | `BPF_OK` (0), `BPF_DROP` (2), `BPF_REDIRECT` (7), `BPF_LWT_REROUTE` (128) |
+| flow-dissector プログラム (fexit) | `BPF_OK` (0), `BPF_DROP` (2), `BPF_FLOW_DISSECTOR_CONTINUE` (129) |
+| sk-reuseport プログラム (fexit) | `SK_DROP` (0), `SK_PASS` (1) |
+| socket-filter プログラム (fexit) | `SKF_DROP` (0), `SKF_PASS` (1)。非ゼロのバイト長返却は 1 に正規化されます |
+| sock-ops プログラム (fexit) | `SOCK_OPS_ZERO` (0), `SOCK_OPS_NONZERO` (1)。非ゼロの戻り値は 1 に正規化されます |
+| sk-skb / sk-msg プログラム (fexit) | `SK_DROP` (0), `SK_PASS` (1)。`sk-skb` では `stream_parser` の非ゼロ返却も 1 に正規化されます |
 
-host adapter ごとの定数表は `pkg/kunai/host/xdp/xdp.go` / `pkg/kunai/host/tc/tc.go` / `pkg/kunai/host/cgroupskb/cgroupskb.go` / `pkg/kunai/host/netfilter/netfilter.go` の `FexitCapabilities()` を参照してください。新 host を足すときは `Capabilities.Lang` に同じ形の `Action map[string]int32` + `ActionFetcher` を用意します。
+host adapter ごとの定数表は `pkg/kunai/host/` 配下の各 `FexitCapabilities()` と [host ABI リファレンス](host-abi-reference.md) を参照してください。新 host を足すときは `Capabilities.Lang` に同じ形の `Action map[string]int32` + `ActionFetcher` を用意します。
 
 ### Capture 節
 
@@ -597,7 +604,7 @@ bpf-ninja --dump-asm filter --dump-hook tc "eth/vlan?/ipv4/tcp"
 bpf-ninja --dump-asm filter --dump-hook cgroup-skb "ipv4/tcp"
 ```
 
-`--dump-asm` には対象がないため、hook の種類は `--dump-hook xdp|tc|cgroup-skb|netfilter` で指定します。既定は `xdp` です。hook によって filter の扱いが変わる箇所を、手元で確かめられます。たとえば `--dump-hook tc "eth/vlan/ipv4/tcp"` は [tc で VLAN tag を扱う](#tc-で-vlan-tag-を扱う) で説明した型エラーになり、`--dump-hook cgroup-skb "eth/ipv4/tcp"` は chain の起点についての warning を出します。
+`--dump-asm` には対象がないため、hook の種類は `--dump-hook` で全 11 種 (`xdp`、`tc`、`cgroup-skb`、`netfilter`、`lwt`、`flow-dissector`、`sk-reuseport`、`socket-filter`、`sock-ops`、`sk-skb`、`sk-msg`、既定 `xdp`) から指定します。hook によって filter の扱いが変わる箇所を、手元で確かめられます。たとえば `--dump-hook tc "eth/vlan/ipv4/tcp"` は [tc で VLAN tag を扱う](#tc-で-vlan-tag-を扱う) で説明した型エラーになり、`--dump-hook cgroup-skb "eth/ipv4/tcp"` は chain の起点についての warning を出します。
 
 `--dump-asm full` は対象の関数が決まっていないため、`--mode exit` の戻り値の位置として、引数が 1 個のときの offset `+8` を仮に表示します。実際に attach するときは、対象ごとの BTF から位置を求めます。
 

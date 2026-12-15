@@ -76,7 +76,8 @@ gated capture では入口の条件に一致したパケットを出口の判定
 カーネルが許容する送信の入れ子は外側の実行の下に 9 段までのため、通常の再入は 10 段ですべて保持できます。
 
 カーネル内部では、保持した内容が同じ実行のものかを hook のパケット識別子で確認します。
-XDP では `xdp_buff->data_hard_start`、tc と cgroup-skb では `sk_buff` のアドレス、netfilter では `bpf_nf_ctx->skb` を使います。
+XDP では `xdp_buff->data_hard_start`、`sk_buff` 系 (`tc`、`cgroup-skb`、`lwt`、`socket-filter`、`sk-skb`、`netfilter`、`sk-reuseport`) では `sk_buff` のアドレスを使います。
+`flow-dissector` では `ctx->data`、`sock-ops` と `sk-msg` ではコンテキストのアドレスを使います。
 この識別子がカーネルの外に出ることはありません。
 
 ### 終了時の集計カウンタで取りこぼしを確かめる
