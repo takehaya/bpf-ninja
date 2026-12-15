@@ -22,7 +22,8 @@ sudo bpf-ninja -i eth0 -c 10 -w first.pcap 'eth/ipv4/tcp[dport==443]'
 ## 観測点を選ぶ
 
 図[-@fig:capture-points] の上段は受信パケットの経路の一例です。
-XDP と tc では Ethernet ヘッダーから、netfilter と cgroup-skb では IP ヘッダーからフィルタ式を書き始めます。
+この経路では XDP と tc で Ethernet ヘッダーから、netfilter と cgroup-skb では IP ヘッダーからフィルタ式を書きます。
+対応する全 11 種の hook は次の節にまとめています。
 
 下段は、プログラム A が tail call で B に処理を渡す例です。
 bpf-ninja 単体で観測できるのは、プログラムの入口（`entry`）、出口（`exit`）、`__noinline` サブ関数（`--func`）です。
@@ -306,7 +307,7 @@ int parse_headers(struct xdp_md *ctx) {
 ## static 関数を対象にする
 
 `--func` で static 関数を選ぶと、カーネルがコンテキストの直接読み取りを拒否することがあります。
-対象が XDP、tc、cgroup-skb、netfilter の static 関数で、直接読み取りのプローブが scalar コンテキストとして拒否された場合、失敗を処理できるヘルパーでコンテキストを読み取ります。
+対応する全 11 種の hook の static 関数で、直接読み取りのプローブが scalar コンテキストとして拒否された場合、失敗を処理できるヘルパーでコンテキストを読み取ります。
 直接読み取りが通る static 関数は、そのまま直接読み取ります。
 
 ### 呼び出し元が context を渡しているかを確かめる
@@ -336,11 +337,13 @@ int parse_headers(struct xdp_md *ctx) {
 
 ### この経路で packet を読む
 
-static tc と cgroup-skb ではカーネル BTF から求めた `sk_buff` のオフセットを使い、`data`、`len`、`data_len` を `bpf_probe_read_kernel` で読みます。static netfilter ではまず `bpf_nf_ctx.skb` を同じく BTF から求めたオフセットを使って `bpf_probe_read_kernel` で読み、その `sk_buff` から同じ 3 つを読みます。
-キャプチャする範囲は線形ヘッドの `len - data_len` bytes に限られ、fragment は含みません。
-読み取りに失敗した場合はキャプチャしません。
+static な `sk_buff` 系 hook (`tc`、`cgroup-skb`、`lwt`、`socket-filter`、`sk-skb`) では、カーネル BTF のオフセットを使い `data`、`len`、`data_len` を `bpf_probe_read_kernel` で読みます。
+ラッパー型 hook (`netfilter`、`sk-reuseport`、`sock-ops`、`flow-dissector`、`sk-msg`) では、まず各コンテキスト構造体のフィールドを同じく `bpf_probe_read_kernel` で読みます。
+`sk_buff` 系のキャプチャ範囲は線形ヘッドの `len - data_len` bytes に限られ、fragment は含みません。
+読み取りや `sk-reuseport`/`sock-ops` の L3 復元に失敗した場合はキャプチャしません。
 
-tc ではこの経路で `--tc-vlan-reinsert` を指定してフィルタを使うと、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。cgroup-skb と netfilter では、このフラグは効果がありません。
+tc ではこの経路で `--tc-vlan-reinsert` を指定してフィルタを使うと、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。
+tc 以外の hook ではこのフラグは効果がありません。
 
 これらの経路で exit と gated キャプチャを使うには、action を取得するために、upstream Linux 5.17 以降にある `bpf_get_func_ret` も必要です。
 カーネルが BTF プロトタイプを破棄している可能性があるため、引数の数から戻り値の位置を推測しません。

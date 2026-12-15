@@ -239,13 +239,13 @@ func TestFollowDocumentationDescribesProgramAdmission(t *testing.T) {
 func TestFollowDocumentationDescribesScopeAndDeadline(t *testing.T) {
 	for path, wants := range map[string][]string{
 		"../../docs/en/inject-hook-capture.md": {
-			"programs of the same kind (XDP, tc, cgroup-skb or netfilter)",
+			"programs of the same hook kind",
 			"Another target thread keeps running until it reaches a stop",
 			"If a retry attaches the observer, the capture reports a `late` gap",
 			"holds that load for at most one second",
 		},
 		"../../docs/ja/inject-hook-capture.md": {
-			"同じ種類 (XDP、tc、cgroup-skb、netfilter) のプログラム",
+			"同じ hook 種別のプログラム",
 			"停止点 (program または BTF のロード、signal、`--stop-every-syscall`",
 			"再試行で observer を attach できた場合は、ロードからの時間を含む `late` gap",
 		},

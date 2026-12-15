@@ -22,7 +22,8 @@ sudo bpf-ninja -p "$PROG_ID" --func ninja_sessions --arg-filter 'value->action==
 
 hook を `--func` で指定すると、プログラムが hook を呼んだときのパケットだけを取れます。
 何が取れるかは rule で決まります。
-cgroup_skb と netfilter のプログラムではパケットがネットワークヘッダから始まるため、`--func` のレコードには Ethernet ヘッダがありません。
+L3 開始のプログラム (`cgroup-skb`、`netfilter`、`lwt`、`flow-dissector`、`sk-reuseport`、`sock-ops`) の `--func` レコードには Ethernet ヘッダがありません。
+`sk-skb` と `sk-msg` の `--func` レコードは `DLT_USER0` (147) の L7 ペイロードバイト列です。
 
 capture で使う主なオプションと指定は次のとおりです。
 
@@ -102,14 +103,14 @@ test matrix の中では 6.1、6.6、6.12、6.15 がこれに当たり、`"stati
 
 ### static な hook での読み取りを確かめる
 
-static な XDP、tc、cgroup_skb、netfilter の hook では、カーネルが context の直接の読み取りを拒否することがあります。
+対応する全 11 種の static な hook では、カーネルが context の直接の読み取りを拒否することがあります。
 そのとき capture は [static 関数を対象にする](cli/capture.md#static-関数を対象にする) と同じ経路で、`bpf_probe_read_kernel` を使って context とパケットを読みます。
 直接の読み取りが通る static 関数はそのまま直接読みます。
 
 この経路を使う前に、capture は static 関数のすべての呼び出しが第 1 引数にプログラムの context を渡していることを確かめます。
 検査が拒否する場合は [呼び出し元が context を渡しているかを確かめる](cli/capture.md#呼び出し元が-context-を渡しているかを確かめる) にあります。
 `inject-run` が生成し、`bpf-ninja:hook` のタグが付いた hook では、第 1 引数が保存済みのプログラムの context であるためこの検査を省きます。
-この経路では、tc、cgroup_skb、netfilter の hook はパケットの線形ヘッドだけを取ります。tc の hook では、フィルタの式と `--tc-vlan-reinsert` を一緒に指定すると拒否されます。
+この経路では、`sk_buff` 系の hook はパケットの線形ヘッドだけを取ります。tc の hook では、フィルタの式と `--tc-vlan-reinsert` を一緒に指定すると拒否されます。
 
 ## site を 1 つ選んで取る
 
@@ -239,7 +240,7 @@ rec_pols_update	site=30 status=0x00000002fffffffe key->policy_index=5 value->pol
 ## reload 後のプログラムを追う
 
 loader が datapath を reload すると新しいプログラムがロードされますが、capture の observer は古いプログラムに付いたままです。
-そのため、`inject-run` が生成した `bpf-ninja:hook` 付き hook への capture は、開始後にロードされた同じ種類 (XDP、tc、cgroup-skb、netfilter) のプログラムを追います。
+そのため、`inject-run` が生成した `bpf-ninja:hook` 付き hook への capture は、開始後にロードされた同じ hook 種別のプログラムを追います。
 
 開始時は利用者が指定したプログラムだけに observer を attach し、同じ hook を持つ既存の他プログラムには attach せず gap も報告しません。
 開始後は、`inject-run` のセッションや interface に関係なく、target と同じ種類で同じ hook を持つすべての新しいプログラムを追います。

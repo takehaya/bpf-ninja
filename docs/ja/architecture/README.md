@@ -35,7 +35,7 @@ rule に一致しないプログラムはそのままロードされます。
 ### reload 後の追従
 
 capture は開始時に、利用者が指定したプログラムだけに observer を attach します。
-開始後は、inject-run からの通知と program ID の監視によって、同じ種類 (XDP、tc、cgroup-skb、netfilter) で同じ hook を持つ新しいプログラムを追います。
+開始後は、inject-run からの通知と program ID の監視によって、同じ hook 種別で同じ hook を持つ新しいプログラムを追います。
 ただし、別の tracing link があるプログラムには follower を付けません。
 capture 側の動作は [reload 後のプログラムを追う](../inject-hook-capture.md#reload-後のプログラムを追う) にあります。
 

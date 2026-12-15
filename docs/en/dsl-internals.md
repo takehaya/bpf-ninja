@@ -68,7 +68,7 @@ The packages under `pkg/kunai` split the work as the table below shows.
 | `resolve` | `Resolve`, `ResolveWithOptions` | Binds the AST to the vocabulary, checks types and builds the IR. |
 | `ir` | Types and walkers | Defines `Program`, `LayerInstance`, `Condition` and `FieldRef`, and functions such as `WalkConditionFieldRefs`. |
 | `codegen` | `Gen` | Turns the IR into cilium/ebpf `asm.Instructions`. |
-| `host/xdp`, `host/tc`, `host/cgroupskb`, `host/netfilter` | `FexitCapabilities` and others | Return the `codegen.Capabilities` of each host. |
+| `host/*` (11 host packages under `pkg/kunai/host/`) | `FexitCapabilities` and others | Return the `codegen.Capabilities` of each hook kind. |
 | `dsltest` | `New`, `NewOn`, `Runner.Match` | Wraps the generated instructions in an XDP test program and runs it. |
 
 The internals of the vocabulary loader, `make p4c-check`, `dsltest` and the test infrastructure are described in [The vocabulary loader and the test infrastructure](internals/kunai-vocab-and-testing.md).

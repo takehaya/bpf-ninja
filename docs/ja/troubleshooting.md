@@ -5,8 +5,8 @@ pcap のペイロードに機密情報が含まれる場合は、そのまま公
 
 | 症状 | 最初に確認すること | 次の資料 |
 |---|---|---|
-| 式の解析に失敗する | tcpdump 構文には `--cbpf` が必要で、libpcap 付きのビルドでのみ使えます。DSL では、パケットの開始位置である L2 か L3 に合うチェーンを書きます | [DSL](dsl-usage.md) |
-| ターゲットが見つからない | XDP は `-i` か `-p`、tc と netfilter は `-p`、cgroup-skb は `--cgroup` か `-p` を指定します。BTF、権限、現在の ID、関数名を確認します | [キャプチャガイド](cli/capture.md) |
+| 式の解析に失敗する | tcpdump 構文には `--cbpf` が必要で、libpcap 付きビルドのみ対応 (`DLT_USER0` hook は非対応) です。DSL ではパケット開始位置 (L2、L3、または L7 の `where ...`) に合わせて書きます | [DSL](dsl-usage.md) |
+| ターゲットが見つからない | XDP は `-i`、`cgroup-skb`/`sock-ops` は `--cgroup`、`flow-dissector` は `--netns`、`sk-skb`/`sk-msg` は `--sockmap`、全種別共通で `-p` を指定します。BTF、権限、現在の ID、関数名を確認します | [キャプチャガイド](cli/capture.md) |
 | xdp モードが既存の XDP を拒否する | 既存のプログラムを観測するには entry/exit を使います。観測のために無条件でデタッチしないでください | [モード選択](cli/capture.md) |
 | 0 件のまま終わらない | カウントは一致した記録でのみ増えます。一致しない場合は Ctrl-C で止めます | [自動検証の期待結果](examples/netns-capture.md#期待結果) |
 | `capturing (...)...` が出ない | 起動の失敗とセットアップ待ちを区別します。終了サマリーが出ていない状態を 0 件で成功したとみなさないでください | [高負荷アタッチの過去の調査](attach-under-load-rcu-finding.md) |

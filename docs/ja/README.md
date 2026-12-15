@@ -10,7 +10,7 @@
 # bpf-ninja <span>ドキュメント</span>
 
 BPF プログラムを変更せずに、処理前後のパケットと判定を pcap-ng に記録します。
-XDP、tc、cgroup-skb、netfilter に対応しています。
+XDP、tc、cgroup-skb、netfilter、LWT、flow-dissector、ソケット・sockmap など 11 種のフックに対応しています。
 
 [クイックスタート](getting-started.md)
 [CLI リファレンス](cli/generated/commands.md)

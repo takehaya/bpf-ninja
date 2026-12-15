@@ -21,7 +21,8 @@ The first command captures every packet that reaches `ninja_sessions`, the secon
 ## Attach a capture to a hook
 
 With a hook as `--func`, the capture takes only packets from runs where the program calls the hook, so your rule decides what is captured.
-In cgroup_skb and netfilter programs the packet starts at the network header, so `--func` records have no Ethernet header.
+In L3-start programs (`cgroup-skb`, `netfilter`, `lwt`, `flow-dissector`, `sk-reuseport`, `sock-ops`), `--func` records start at the IP header with no Ethernet header.
+In `sk-skb` and `sk-msg`, `--func` records contain L7 payload bytes under `DLT_USER0` (147).
 
 The main capture options work as follows:
 
@@ -101,14 +102,14 @@ In the test matrix, these are 6.1, 6.6, 6.12 and 6.15, and `"static_untrusted": 
 
 ### Check how a static hook is read
 
-At a static XDP, tc, cgroup_skb or netfilter hook, the kernel may refuse direct reads of the context.
+At a static hook in any of the 11 supported hook kinds, the kernel may refuse direct reads of the context.
 The capture then reads the context and the packet with `bpf_probe_read_kernel`, on the same path as for any static function.
 A static function that accepts direct reads keeps them.
 
 Before taking that path, the capture checks that every call of the static function passes the program context as its first argument.
 [Check that the callers pass the context](cli/capture.md#check-that-the-callers-pass-the-context) lists what the check refuses.
 Hooks that `inject-run` generated carry the tag `bpf-ninja:hook` and skip that check because their first argument is the saved program context.
-On this path, a tc, cgroup_skb or netfilter hook captures only the linear packet head. At a tc hook, a filter expression together with `--tc-vlan-reinsert` is refused.
+On this path, `sk_buff`-backed hooks capture only the linear packet head. At a tc hook, a filter expression together with `--tc-vlan-reinsert` is refused.
 
 ## Capture at one site
 
@@ -242,7 +243,7 @@ rec_pols_update	site=30 status=0x00000002fffffffe key->policy_index=5 value->pol
 ## Follow a hook across reloads
 
 A loader that reloads its datapath loads new programs, while the capture's observers stay attached to the old ones.
-A capture at an `inject-run` hook (`bpf-ninja:hook`) therefore follows the hook to programs of the same kind (XDP, tc, cgroup-skb or netfilter) loaded after it started.
+A capture at an `inject-run` hook (`bpf-ninja:hook`) therefore follows the hook to programs of the same hook kind loaded after it started.
 
 At start, the capture attaches observers only to the programs the user named; other existing programs carrying the same hook are neither attached nor reported as gaps.
 After start, it follows every new program of the same kind as the capture's targets that carries the hook, from any `inject-run` session and for any interface.

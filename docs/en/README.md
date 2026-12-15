@@ -10,7 +10,7 @@
 # bpf-ninja <span>documentation</span>
 
 Capture packets before and after a running BPF program processes them, and save its verdict in pcap-ng.
-Works with XDP, tc, cgroup-skb and netfilter without changing the program.
+Works across 11 network and tunnel hook kinds without changing the target program.
 
 [Quick start](getting-started.md)
 [CLI reference](cli/generated/commands.md)

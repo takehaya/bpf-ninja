@@ -68,7 +68,7 @@ nil なら `caps.Lang.Action` のキーから集合を作り、`Action` も nil 
 | `resolve` | `Resolve`、`ResolveWithOptions` | AST を vocab に束ね、型を検査し、IR を作ります。 |
 | `ir` | 型と走査関数です | `Program`、`LayerInstance`、`Condition`、`FieldRef` と、`WalkConditionFieldRefs` などを定義します。 |
 | `codegen` | `Gen` | IR を cilium/ebpf の `asm.Instructions` にします。 |
-| `host/xdp`、`host/tc`、`host/cgroupskb`、`host/netfilter` | `FexitCapabilities` など | ホストごとの `codegen.Capabilities` を返します。 |
+| `host/*` (`pkg/kunai/host/` 以下の全 11 パッケージ) | `FexitCapabilities` など | 各 hook 種別の `codegen.Capabilities` を返します。 |
 | `dsltest` | `New`、`NewOn`、`Runner.Match` | 生成した命令列を XDP の試験プログラムに包んで実行します。 |
 
 vocab loader の内部、`make p4c-check`、`dsltest` と試験の仕組みは [vocab loader と試験の仕組み](internals/kunai-vocab-and-testing.md) で説明します。

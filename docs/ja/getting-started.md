@@ -71,7 +71,7 @@ CGO_ENABLED=0 go install github.com/takehaya/bpf-ninja/cmd/bpf-ninja@latest
 
 | 機能 | 必要なもの |
 |---|---|
-| `--mode entry` と `--mode exit` | BTF 付きでロード済みの対象 BPF プログラム (XDP、tc clsact、cgroup-skb、netfilter) が必要です。`-i` では、インターフェースに XDP プログラムがアタッチされている必要があります。tc の対象は `-p <progID>` で、cgroup-skb の対象は `--cgroup <path>` か `-p` で指定します |
+| `--mode entry` と `--mode exit` | BTF 付きでロード済みの対象 BPF プログラム (全 11 種別) が必要です。`-i` (XDP)、`--cgroup` (`cgroup-skb`・`sock-ops`)、`--netns` (`flow-dissector`)、`--sockmap` (`sk-skb`・`sk-msg`)、または `-p <progID>` で指定します |
 | `--mode xdp` | インターフェースに XDP プログラムがアタッチされていないことが必要です。bpf-ninja 自体が XDP プログラムになります |
 | 単純な DSL の chain と `--cbpf` のフィルタ | Linux 5.8 以降が必要です |
 | 固定長 layer の chain quantifier (`+`、`*`、`m>4` の `{n,m}`)、可変長ヘッダ (IPv6 拡張、GTP option、SRv6 segment)、alternation `(a\|b)` | `bpf_loop` と bpf2bpf のサブプログラムを使うため、Linux 5.17 以降が必要です。`ipv4+` や `ipv6*` のように可変長の layer を繰り返す場合は、`bpf_loop` の chain ではなく `MAX_DEPTH` 個の parser machine に展開します。各 machine の option や拡張ヘッダの走査には、引き続き 5.17 が必要です |
