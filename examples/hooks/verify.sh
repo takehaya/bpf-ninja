@@ -10,7 +10,7 @@ ASSERT_PCAP="$PROJECT_DIR/scripts/test/assert_pcap.py"
 
 source "$PROJECT_DIR/scripts/test/capture_helpers.sh"
 
-ALL_HOOKS=(lwt flow-dissector sk-reuseport socket-filter sock-ops sk-skb sk-msg)
+ALL_HOOKS=(xdp tc cgroup-skb netfilter lwt flow-dissector sk-reuseport socket-filter sock-ops sk-skb sk-msg)
 SELECTED=()
 if [[ $# -eq 0 ]]; then
     SELECTED=("${ALL_HOOKS[@]}")
@@ -40,7 +40,306 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 prog_id_by_name() {
-    bpftool prog show name "$1" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':'
+    bpftool prog show name "$1" 2>/dev/null | awk '/^[0-9]+:/ {id=$1} END {gsub(":", "", id); print id}'
+}
+
+tc_ingress_prog_id() {
+    tc filter show dev "$1" ingress 2>/dev/null | sed -n 's/.* id \([0-9][0-9]*\).*/\1/p' | head -1
+}
+
+verify_xdp() {
+    local obj="$HOOKS_DIR/build/xdp_prog.o"
+    if [[ ! -f "$obj" ]]; then
+        echo "missing $obj; run ./examples/hooks/build.sh first" >&2
+        return 1
+    fi
+
+    local suffix="$$"
+    local ns_a="bpfninja-xdpa-${suffix}"
+    local veth_a="xdpa${suffix}"
+    local veth_b="xdpb${suffix}"
+    local pcap_entry pcap_exit pcap_drop err_entry err_exit err_drop
+
+    pcap_entry=$(mktemp --suffix=.pcapng)
+    pcap_exit=$(mktemp --suffix=.pcapng)
+    pcap_drop=$(mktemp --suffix=.pcapng)
+    err_entry=$(mktemp)
+    err_exit=$(mktemp)
+    err_drop=$(mktemp)
+    CLEANUP_CMDS+=(
+        "rm -f '$pcap_entry' '$pcap_entry'.cpu* '$pcap_exit' '$pcap_exit'.cpu* '$pcap_drop' '$pcap_drop'.cpu* '$err_entry' '$err_exit' '$err_drop'"
+        "ip link del '$veth_b'"
+        "ip netns del '$ns_a'"
+    )
+
+    ip netns add "$ns_a"
+    ip link add "$veth_a" type veth peer name "$veth_b"
+    ip link set "$veth_a" netns "$ns_a"
+    ip netns exec "$ns_a" ip link set lo up
+    ip netns exec "$ns_a" ip link set "$veth_a" up
+    ip netns exec "$ns_a" ip addr add 198.19.40.1/24 dev "$veth_a"
+    ip link set "$veth_b" up
+    ip addr add 198.19.40.2/24 dev "$veth_b"
+
+    ip link set dev "$veth_b" xdpgeneric obj "$obj" sec xdp
+
+    send_xdp_icmp() {
+        ip netns exec "$ns_a" ping -c "$1" -i 0.1 -W 1 198.19.40.2 >/dev/null 2>&1 || true
+    }
+
+    # Entry capture via -i (L2 Ethernet IPv4/ICMP).
+    capture_run "$err_entry" count send_xdp_icmp 5 -i "$veth_b" -c 3 -w "$pcap_entry" "eth/ipv4/icmp"
+    python3 "$ASSERT_PCAP" "$pcap_entry" \
+        --count "$(capture_count "$err_entry")" --min-count 3 --linktype 1
+
+    # Exit capture via -i with verdict filter (xdp:XDP_PASS).
+    capture_run "$err_exit" count send_xdp_icmp 5 --mode exit -i "$veth_b" -c 3 -w "$pcap_exit" \
+        "eth/ipv4/icmp where action == XDP_PASS"
+    python3 "$ASSERT_PCAP" "$pcap_exit" \
+        --count "$(capture_count "$err_exit")" --min-count 3 --linktype 1 --interface xdp:PASS
+
+    ip link set dev "$veth_b" xdpgeneric off
+    ip link set dev "$veth_b" xdpgeneric obj "$obj" sec xdp/drop
+
+    # Exit capture via -i with verdict filter (xdp:XDP_DROP).
+    capture_run "$err_drop" count send_xdp_icmp 5 --mode exit -i "$veth_b" -c 3 -w "$pcap_drop" \
+        "eth/ipv4/icmp where action == XDP_DROP"
+    python3 "$ASSERT_PCAP" "$pcap_drop" \
+        --count "$(capture_count "$err_drop")" --min-count 3 --linktype 1 --interface xdp:DROP
+
+    echo "xdp: PASS (iface=$veth_b)"
+}
+
+verify_tc() {
+    local obj="$HOOKS_DIR/build/tc_prog.o"
+    if [[ ! -f "$obj" ]]; then
+        echo "missing $obj; run ./examples/hooks/build.sh first" >&2
+        return 1
+    fi
+
+    local suffix="$$"
+    local ns_a="bpfninja-tca-${suffix}"
+    local veth_a="tca${suffix}"
+    local veth_b="tcb${suffix}"
+    local pcap_entry pcap_exit pcap_drop err_entry err_exit err_drop
+
+    pcap_entry=$(mktemp --suffix=.pcapng)
+    pcap_exit=$(mktemp --suffix=.pcapng)
+    pcap_drop=$(mktemp --suffix=.pcapng)
+    err_entry=$(mktemp)
+    err_exit=$(mktemp)
+    err_drop=$(mktemp)
+    CLEANUP_CMDS+=(
+        "rm -f '$pcap_entry' '$pcap_entry'.cpu* '$pcap_exit' '$pcap_exit'.cpu* '$pcap_drop' '$pcap_drop'.cpu* '$err_entry' '$err_exit' '$err_drop'"
+        "ip link del '$veth_b'"
+        "ip netns del '$ns_a'"
+    )
+
+    ip netns add "$ns_a"
+    ip link add "$veth_a" type veth peer name "$veth_b"
+    ip link set "$veth_a" netns "$ns_a"
+    ip netns exec "$ns_a" ip link set lo up
+    ip netns exec "$ns_a" ip link set "$veth_a" up
+    ip netns exec "$ns_a" ip addr add 198.19.41.1/24 dev "$veth_a"
+    ip link set "$veth_b" up
+    ip addr add 198.19.41.2/24 dev "$veth_b"
+
+    tc qdisc add dev "$veth_b" clsact
+    tc filter add dev "$veth_b" ingress bpf da obj "$obj" sec tc
+
+    local pass_id drop_id
+    pass_id=$(tc_ingress_prog_id "$veth_b")
+    if [[ -z "$pass_id" ]]; then
+        echo "failed to resolve tc_pass program ID" >&2
+        return 1
+    fi
+
+    send_tc_icmp() {
+        ip netns exec "$ns_a" ping -c "$1" -i 0.1 -W 1 198.19.41.2 >/dev/null 2>&1 || true
+    }
+
+    # Entry capture on tc_pass (L2 Ethernet IPv4/ICMP).
+    capture_run "$err_entry" count send_tc_icmp 5 -p "$pass_id" -c 3 -w "$pcap_entry" "eth/ipv4/icmp"
+    python3 "$ASSERT_PCAP" "$pcap_entry" \
+        --count "$(capture_count "$err_entry")" --min-count 3 --linktype 1
+
+    # Exit capture on tc_pass with verdict filter (tc:TC_ACT_OK).
+    capture_run "$err_exit" count send_tc_icmp 5 --mode exit -p "$pass_id" -c 3 -w "$pcap_exit" \
+        "eth/ipv4/icmp where action == TC_ACT_OK"
+    python3 "$ASSERT_PCAP" "$pcap_exit" \
+        --count "$(capture_count "$err_exit")" --min-count 3 --linktype 1 --interface tc:TC_ACT_OK
+
+    tc filter del dev "$veth_b" ingress
+    tc filter add dev "$veth_b" ingress bpf da obj "$obj" sec tc/drop
+    drop_id=$(tc_ingress_prog_id "$veth_b")
+    if [[ -z "$drop_id" ]]; then
+        echo "failed to resolve tc_drop program ID" >&2
+        return 1
+    fi
+
+    # Exit capture on tc_drop with verdict filter (tc:TC_ACT_SHOT).
+    capture_run "$err_drop" count send_tc_icmp 5 --mode exit -p "$drop_id" -c 3 -w "$pcap_drop" \
+        "eth/ipv4/icmp where action == TC_ACT_SHOT"
+    python3 "$ASSERT_PCAP" "$pcap_drop" \
+        --count "$(capture_count "$err_drop")" --min-count 3 --linktype 1 --interface tc:TC_ACT_SHOT
+
+    echo "tc: PASS (pass=$pass_id drop=$drop_id)"
+}
+
+verify_cgroup_skb() {
+    local obj="$HOOKS_DIR/build/cgroup_skb_prog.o"
+    if [[ ! -f "$obj" ]]; then
+        echo "missing $obj; run ./examples/hooks/build.sh first" >&2
+        return 1
+    fi
+
+    local suffix="$$"
+    local pindir="/sys/fs/bpf/bpfninja-cgskb-${suffix}"
+    local cgdir="/sys/fs/cgroup/bpfninja-example-cgskb-${suffix}"
+    local pcap_entry pcap_exit pcap_drop err_entry err_exit err_drop
+
+    pcap_entry=$(mktemp --suffix=.pcapng)
+    pcap_exit=$(mktemp --suffix=.pcapng)
+    pcap_drop=$(mktemp --suffix=.pcapng)
+    err_entry=$(mktemp)
+    err_exit=$(mktemp)
+    err_drop=$(mktemp)
+    CLEANUP_CMDS+=(
+        "rm -f '$pcap_entry' '$pcap_entry'.cpu* '$pcap_exit' '$pcap_exit'.cpu* '$pcap_drop' '$pcap_drop'.cpu* '$err_entry' '$err_exit' '$err_drop'"
+        "bpftool cgroup detach '$cgdir' egress pinned '$pindir/cg_skb_pass'"
+        "bpftool cgroup detach '$cgdir' egress pinned '$pindir/cg_skb_drop'"
+        "rmdir '$cgdir'"
+        "rm -rf '$pindir'"
+    )
+
+    mkdir "$cgdir"
+    bpftool prog loadall "$obj" "$pindir" type cgroup/skb
+    bpftool cgroup attach "$cgdir" egress pinned "$pindir/cg_skb_pass"
+
+    local pass_id drop_id
+    pass_id=$(bpftool prog show pinned "$pindir/cg_skb_pass" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    drop_id=$(bpftool prog show pinned "$pindir/cg_skb_drop" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    if [[ -z "$pass_id" || -z "$drop_id" ]]; then
+        echo "failed to resolve cgroup-skb program IDs (pass=$pass_id drop=$drop_id)" >&2
+        return 1
+    fi
+
+    send_cg_icmp() {
+        (
+            echo "$BASHPID" > "$cgdir/cgroup.procs"
+            exec ping -c "$1" -i 0.1 -W 1 127.0.0.1 >/dev/null 2>&1
+        ) || true
+    }
+
+    # Entry capture via --cgroup (L3 raw IPv4/ICMP).
+    capture_run "$err_entry" count send_cg_icmp 5 --cgroup "$cgdir" -c 3 -w "$pcap_entry" "ipv4/icmp"
+    python3 "$ASSERT_PCAP" "$pcap_entry" \
+        --count "$(capture_count "$err_entry")" --min-count 3 --linktype 101
+
+    # Exit capture via --cgroup with verdict filter (cgroup-skb:SK_PASS).
+    capture_run "$err_exit" count send_cg_icmp 5 --mode exit --cgroup "$cgdir" -c 3 -w "$pcap_exit" \
+        "ipv4/icmp where action == SK_PASS"
+    python3 "$ASSERT_PCAP" "$pcap_exit" \
+        --count "$(capture_count "$err_exit")" --min-count 3 --linktype 101 --interface cgroup-skb:SK_PASS
+
+    bpftool cgroup detach "$cgdir" egress pinned "$pindir/cg_skb_pass"
+    bpftool cgroup attach "$cgdir" egress pinned "$pindir/cg_skb_drop"
+
+    # Exit capture via --cgroup with verdict filter (cgroup-skb:SK_DROP).
+    capture_run "$err_drop" count send_cg_icmp 5 --mode exit --cgroup "$cgdir" -c 3 -w "$pcap_drop" \
+        "ipv4/icmp where action == SK_DROP"
+    python3 "$ASSERT_PCAP" "$pcap_drop" \
+        --count "$(capture_count "$err_drop")" --min-count 3 --linktype 101 --interface cgroup-skb:SK_DROP
+
+    echo "cgroup-skb: PASS (pass=$pass_id drop=$drop_id)"
+}
+
+verify_netfilter() {
+    local obj="$HOOKS_DIR/build/netfilter_prog.o"
+    local trigger="$HOOKS_DIR/build/nf_trigger"
+    if [[ ! -f "$obj" || ! -x "$trigger" ]]; then
+        echo "missing $obj or $trigger; run ./examples/hooks/build.sh first" >&2
+        return 1
+    fi
+
+    local suffix="$$"
+    local ns="bpfninja-nf-${suffix}"
+    local ready_accept ready_drop
+    local pcap_entry pcap_exit pcap_drop err_entry err_exit err_drop
+    local pid_accept="" pid_drop=""
+
+    ready_accept=$(mktemp)
+    ready_drop=$(mktemp)
+    rm -f "$ready_accept" "$ready_drop"
+    pcap_entry=$(mktemp --suffix=.pcapng)
+    pcap_exit=$(mktemp --suffix=.pcapng)
+    pcap_drop=$(mktemp --suffix=.pcapng)
+    err_entry=$(mktemp)
+    err_exit=$(mktemp)
+    err_drop=$(mktemp)
+    CLEANUP_CMDS+=(
+        "rm -f '$ready_accept' '$ready_drop' '$pcap_entry' '$pcap_entry'.cpu* '$pcap_exit' '$pcap_exit'.cpu* '$pcap_drop' '$pcap_drop'.cpu* '$err_entry' '$err_exit' '$err_drop'"
+        "ip netns del '$ns'"
+    )
+
+    ip netns add "$ns"
+    ip netns exec "$ns" ip link set lo up
+
+    ip netns exec "$ns" "$trigger" "$obj" nf_accept "$ready_accept" &
+    pid_accept=$!
+    CLEANUP_CMDS+=("kill '$pid_accept' 2>/dev/null || true; wait '$pid_accept' 2>/dev/null || true")
+
+    local i accept_id=""
+    for ((i=0; i<50; i++)); do
+        [[ -s "$ready_accept" ]] && break
+        sleep 0.05
+    done
+    accept_id=$(cat "$ready_accept" 2>/dev/null || true)
+    if [[ -z "$accept_id" ]]; then
+        echo "timed out waiting for netfilter nf_accept trigger" >&2
+        return 1
+    fi
+
+    send_nf_icmp() {
+        ip netns exec "$ns" ping -c "$1" -i 0.1 -W 1 127.0.0.1 >/dev/null 2>&1 || true
+    }
+
+    # Entry capture on nf_accept (L3 raw IPv4/ICMP).
+    capture_run "$err_entry" count send_nf_icmp 5 -p "$accept_id" -c 3 -w "$pcap_entry" "ipv4/icmp"
+    python3 "$ASSERT_PCAP" "$pcap_entry" \
+        --count "$(capture_count "$err_entry")" --min-count 3 --linktype 101
+
+    # Exit capture on nf_accept with verdict filter (netfilter:NF_ACCEPT).
+    capture_run "$err_exit" count send_nf_icmp 5 --mode exit -p "$accept_id" -c 3 -w "$pcap_exit" \
+        "ipv4/icmp where action == NF_ACCEPT"
+    python3 "$ASSERT_PCAP" "$pcap_exit" \
+        --count "$(capture_count "$err_exit")" --min-count 3 --linktype 101 --interface netfilter:NF_ACCEPT
+
+    kill "$pid_accept" 2>/dev/null || true
+    wait "$pid_accept" 2>/dev/null || true
+
+    ip netns exec "$ns" "$trigger" "$obj" nf_drop "$ready_drop" &
+    pid_drop=$!
+    CLEANUP_CMDS+=("kill '$pid_drop' 2>/dev/null || true; wait '$pid_drop' 2>/dev/null || true")
+
+    local drop_id=""
+    for ((i=0; i<50; i++)); do
+        [[ -s "$ready_drop" ]] && break
+        sleep 0.05
+    done
+    drop_id=$(cat "$ready_drop" 2>/dev/null || true)
+    if [[ -z "$drop_id" ]]; then
+        echo "timed out waiting for netfilter nf_drop trigger" >&2
+        return 1
+    fi
+
+    # Exit capture on nf_drop with verdict filter (netfilter:NF_DROP).
+    capture_run "$err_drop" count send_nf_icmp 5 --mode exit -p "$drop_id" -c 3 -w "$pcap_drop" \
+        "ipv4/icmp where action == NF_DROP"
+    python3 "$ASSERT_PCAP" "$pcap_drop" \
+        --count "$(capture_count "$err_drop")" --min-count 3 --linktype 101 --interface netfilter:NF_DROP
+
+    echo "netfilter: PASS (accept=$accept_id drop=$drop_id)"
 }
 
 verify_lwt() {
@@ -196,8 +495,8 @@ verify_flow_dissector() {
 
     ip netns exec "$ns_b" bpftool prog attach id "$ok_id" flow_dissector
 
-    # Entry capture on flow_dissect_ok (L3 raw IPv4/ICMP).
-    capture_run "$err_entry" count send_fd_icmp 5 -p "$ok_id" -c 3 -w "$pcap_entry" "ipv4/icmp"
+    # Entry capture via --netns on flow_dissect_ok (L3 raw IPv4/ICMP).
+    capture_run "$err_entry" count send_fd_icmp 5 --netns "/var/run/netns/$ns_b" -c 3 -w "$pcap_entry" "ipv4/icmp"
     python3 "$ASSERT_PCAP" "$pcap_entry" \
         --count "$(capture_count "$err_entry")" --min-count 3 --linktype 101
 
@@ -566,31 +865,46 @@ verify_sk_skb() {
 
     local suffix="$$"
     local pindir="/sys/fs/bpf/bpfninja-skskb-${suffix}"
-    local pcap_verdict pcap_parser err_verdict err_parser
+    local pcap_verdict pcap_parser pcap_sockmap err_verdict err_parser err_sockmap
     local payload=$'GET /health HTTP/1.1\r\n\r\n'
 
     pcap_verdict=$(mktemp --suffix=.pcapng)
     pcap_parser=$(mktemp --suffix=.pcapng)
+    pcap_sockmap=$(mktemp --suffix=.pcapng)
     err_verdict=$(mktemp)
     err_parser=$(mktemp)
+    err_sockmap=$(mktemp)
     CLEANUP_CMDS+=(
-        "rm -f '$pcap_verdict' '$pcap_verdict'.cpu* '$pcap_parser' '$pcap_parser'.cpu* '$err_verdict' '$err_parser'"
+        "rm -f '$pcap_verdict' '$pcap_verdict'.cpu* '$pcap_parser' '$pcap_parser'.cpu* '$pcap_sockmap' '$pcap_sockmap'.cpu* '$err_verdict' '$err_parser' '$err_sockmap'"
+        "bpftool prog detach pinned '$pindir/sk_skb_verdict' stream_verdict pinned '$pindir/sockmap'"
+        "bpftool prog detach pinned '$pindir/sk_skb_parser' stream_parser pinned '$pindir/sockmap'"
         "rm -rf '$pindir'"
     )
 
     bpftool prog loadall "$obj" "$pindir" type sk_skb
+    bpftool map create "$pindir/sockmap" type sockmap key 4 value 4 entries 4 name skskb_sm
+    bpftool prog attach pinned "$pindir/sk_skb_parser" stream_parser pinned "$pindir/sockmap"
+    bpftool prog attach pinned "$pindir/sk_skb_verdict" stream_verdict pinned "$pindir/sockmap"
 
-    local parser_id verdict_id
+    local parser_id verdict_id map_id
     parser_id=$(bpftool prog show pinned "$pindir/sk_skb_parser" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
     verdict_id=$(bpftool prog show pinned "$pindir/sk_skb_verdict" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
-    if [[ -z "$parser_id" || -z "$verdict_id" ]]; then
-        echo "failed to resolve sk-skb program IDs (parser=$parser_id verdict=$verdict_id)" >&2
+    map_id=$(bpftool map show pinned "$pindir/sockmap" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    if [[ -z "$parser_id" || -z "$verdict_id" || -z "$map_id" ]]; then
+        echo "failed to resolve sk-skb IDs (parser=$parser_id verdict=$verdict_id map=$map_id)" >&2
         return 1
     fi
 
     send_sk_skb() {
-        python3 "$trigger" send "$pindir/sk_skb_parser" "$pindir/sk_skb_verdict" "$1"
+        python3 "$trigger" send-map "$pindir/sockmap" "$1"
     }
+
+    # Exit capture via --sockmap <map_id> (DLT_USER0 = 147, interface sk-skb:SK_PASS).
+    capture_run "$err_sockmap" count send_sk_skb 5 --mode exit --sockmap "$map_id" -c 3 -w "$pcap_sockmap" \
+        "where action == SK_PASS"
+    python3 "$ASSERT_PCAP" "$pcap_sockmap" \
+        --count "$(capture_count "$err_sockmap")" --min-count 3 --linktype 147 --interface sk-skb:SK_PASS
+    assert_dlt_user0_payload "$pcap_sockmap" "$payload" 3
 
     # Exit capture on sk_skb_verdict (DLT_USER0 = 147, interface sk-skb:SK_PASS).
     capture_run "$err_verdict" count send_sk_skb 5 --mode exit -p "$verdict_id" -c 3 -w "$pcap_verdict" \
@@ -606,7 +920,7 @@ verify_sk_skb() {
         --count "$(capture_count "$err_parser")" --min-count 3 --linktype 147 --interface sk-skb:SK_PASS
     assert_dlt_user0_payload "$pcap_parser" "$payload" 3
 
-    echo "sk-skb: PASS (parser=$parser_id verdict=$verdict_id)"
+    echo "sk-skb: PASS (parser=$parser_id verdict=$verdict_id sockmap=$map_id)"
 }
 
 verify_sk_msg() {
@@ -626,34 +940,42 @@ verify_sk_msg() {
     err_exit=$(mktemp)
     CLEANUP_CMDS+=(
         "rm -f '$pcap_exit' '$pcap_exit'.cpu* '$err_exit'"
+        "bpftool prog detach pinned '$pindir/sk_msg_pass' msg_verdict pinned '$pindir/sockmap'"
         "rm -rf '$pindir'"
     )
 
     bpftool prog loadall "$obj" "$pindir" type sk_msg
+    bpftool map create "$pindir/sockmap" type sockmap key 4 value 4 entries 4 name skmsg_sm
+    bpftool prog attach pinned "$pindir/sk_msg_pass" msg_verdict pinned "$pindir/sockmap"
 
-    local msg_id
+    local msg_id map_id
     msg_id=$(bpftool prog show pinned "$pindir/sk_msg_pass" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
-    if [[ -z "$msg_id" ]]; then
-        echo "failed to resolve sk-msg program ID" >&2
+    map_id=$(bpftool map show pinned "$pindir/sockmap" 2>/dev/null | head -1 | awk '{print $1}' | tr -d ':')
+    if [[ -z "$msg_id" || -z "$map_id" ]]; then
+        echo "failed to resolve sk-msg IDs (prog=$msg_id map=$map_id)" >&2
         return 1
     fi
 
     send_sk_msg() {
-        python3 "$trigger" send "$pindir/sk_msg_pass" "$1"
+        python3 "$trigger" send-map "$pindir/sockmap" "$1"
     }
 
-    # Exit capture on sk_msg_pass after bpf_msg_pull_data (DLT_USER0 = 147, interface sk-msg:SK_PASS).
-    capture_run "$err_exit" count send_sk_msg 5 --mode exit -p "$msg_id" -c 3 -w "$pcap_exit" \
+    # Exit capture via --sockmap <map_id> after bpf_msg_pull_data (DLT_USER0 = 147, interface sk-msg:SK_PASS).
+    capture_run "$err_exit" count send_sk_msg 5 --mode exit --sockmap "$map_id" -c 3 -w "$pcap_exit" \
         "where action == SK_PASS"
     python3 "$ASSERT_PCAP" "$pcap_exit" \
         --count "$(capture_count "$err_exit")" --min-count 3 --linktype 147 --interface sk-msg:SK_PASS
     assert_dlt_user0_payload "$pcap_exit" "$payload" 3
 
-    echo "sk-msg: PASS (id=$msg_id)"
+    echo "sk-msg: PASS (id=$msg_id sockmap=$map_id)"
 }
 
 for hook in "${SELECTED[@]}"; do
     case "$hook" in
+        xdp) verify_xdp ;;
+        tc) verify_tc ;;
+        cgroup-skb) verify_cgroup_skb ;;
+        netfilter) verify_netfilter ;;
         lwt) verify_lwt ;;
         flow-dissector) verify_flow_dissector ;;
         sk-reuseport) verify_sk_reuseport ;;

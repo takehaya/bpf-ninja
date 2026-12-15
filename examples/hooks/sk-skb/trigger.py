@@ -144,9 +144,43 @@ def cmd_send(parser_pin: str, verdict_pin: str, count: int) -> None:
         os.close(parser_fd)
 
 
+def cmd_send_map(sockmap_pin: str, count: int) -> None:
+    map_fd = bpf_obj_get(sockmap_pin)
+    ln = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    cli = None
+    srv = None
+    try:
+        ln.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        ln.bind(("127.0.0.1", 0))
+        ln.listen(4)
+        port = ln.getsockname()[1]
+
+        cli = socket.create_connection(("127.0.0.1", port), timeout=2.0)
+        srv, _ = ln.accept()
+        srv.settimeout(2.0)
+        bpf_sockmap_put(map_fd, 0, srv.fileno())
+
+        for _ in range(count):
+            cli.sendall(PAYLOAD)
+            got = recv_exact(srv, len(PAYLOAD))
+            if got != PAYLOAD:
+                raise RuntimeError(f"server received {got!r}, want {PAYLOAD!r}")
+            time.sleep(0.05)
+    finally:
+        if srv is not None:
+            srv.close()
+        if cli is not None:
+            cli.close()
+        ln.close()
+        os.close(map_fd)
+
+
 def main() -> int:
     if len(sys.argv) == 5 and sys.argv[1] == "send":
         cmd_send(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+        return 0
+    if len(sys.argv) == 4 and sys.argv[1] == "send-map":
+        cmd_send_map(sys.argv[2], int(sys.argv[3]))
         return 0
     print(__doc__, file=sys.stderr)
     return 2

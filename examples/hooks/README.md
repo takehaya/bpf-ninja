@@ -8,15 +8,19 @@ default static binary (`make build`) and the libpcap build (`make build-libpcap`
 
 ## Available Hooks
 
-| Hook | Directory | Program Types | Link Type |
-|---|---|---|---|
-| `lwt` | `lwt/` | `lwt_in`, `lwt_out`, `lwt_xmit`, `lwt_seg6local` | `LINKTYPE_RAW` (101) |
-| `flow-dissector` | `flow-dissector/` | `flow_dissector` | `LINKTYPE_RAW` (101) |
-| `sk-reuseport` | `sk-reuseport/` | `sk_reuseport` | `LINKTYPE_RAW` (101) |
-| `socket-filter` | `socket-filter/` | `socket` | `LINKTYPE_ETHERNET` (1) |
-| `sock-ops` | `sock-ops/` | `sockops` | `LINKTYPE_RAW` (101) |
-| `sk-skb` | `sk-skb/` | `sk_skb` | `LINKTYPE_USER0` (147) |
-| `sk-msg` | `sk-msg/` | `sk_msg` | `LINKTYPE_USER0` (147) |
+| Hook | Directory | Program Types | Target Selector(s) | Link Type |
+|---|---|---|---|---|
+| `xdp` | `xdp/` | `xdp` | `-i <iface>`, `-p <id>` | `LINKTYPE_ETHERNET` (1) |
+| `tc` | `tc/` | `sched_cls`, `sched_act` | `-p <id>` | `LINKTYPE_ETHERNET` (1) |
+| `cgroup-skb` | `cgroup-skb/` | `cgroup_skb` | `--cgroup <path>`, `-p <id>` | `LINKTYPE_RAW` (101) |
+| `netfilter` | `netfilter/` | `netfilter` | `-p <id>` | `LINKTYPE_RAW` (101) |
+| `lwt` | `lwt/` | `lwt_in`, `lwt_out`, `lwt_xmit`, `lwt_seg6local` | `-p <id>` | `LINKTYPE_RAW` (101) |
+| `flow-dissector` | `flow-dissector/` | `flow_dissector` | `--netns <path>`, `-p <id>` | `LINKTYPE_RAW` (101) |
+| `sk-reuseport` | `sk-reuseport/` | `sk_reuseport` | `-p <id>` | `LINKTYPE_RAW` (101) |
+| `socket-filter` | `socket-filter/` | `socket` | `-p <id>` | `LINKTYPE_ETHERNET` (1) |
+| `sock-ops` | `sock-ops/` | `sockops` | `--cgroup <path>`, `-p <id>` | `LINKTYPE_RAW` (101) |
+| `sk-skb` | `sk-skb/` | `sk_skb` | `--sockmap <id\|path>`, `-p <id>` | `LINKTYPE_USER0` (147) |
+| `sk-msg` | `sk-msg/` | `sk_msg` | `--sockmap <id\|path>`, `-p <id>` | `LINKTYPE_USER0` (147) |
 
 ## Quick Start
 
@@ -49,6 +53,9 @@ directory.
 - Live netns `skb_flow_dissect` invocations pass L3 (IP) headers at `ctx->data`,
   so Kunai filters root at `ipv4/...` or `ipv6/...` and pcap-ng output uses
   `LINKTYPE_RAW` (101).
+- `--netns <path>` (for example `/proc/self/ns/net` or `/var/run/netns/<name>`)
+  discovers the attached `flow_dissector` program automatically via
+  `BPF_PROG_QUERY`.
 
 ## SK_REUSEPORT Notes
 
@@ -110,3 +117,7 @@ directory.
 - Before `bpf_msg_pull_data`, `msg->data == msg->data_end` (`caplen == 0` with
   `orig_len == msg->sg.size`); `fentry` still emits the record, and `fexit`
   after `bpf_msg_pull_data` captures the full pulled payload bytes.
+- `--sockmap <id|pinned-path>` discovers `sk-skb` or `sk-msg` programs attached
+  to a `SOCKMAP` or `SOCKHASH` via `BPF_PROG_QUERY` (returning an error
+  suggesting `-p <id>` if both `sk-skb` and `sk-msg` are attached to the same
+  map).

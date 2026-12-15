@@ -45,7 +45,8 @@ exit では `XDP_PASS`、`TC_ACT_OK`、`SK_PASS` などの判定も見えます�
 hook ごとの判定の名前は [action atom](../dsl-usage.md#action-atom) に載っています。
 
 `--mode xdp` には BTF は不要です。
-hook の種類 (XDP、tc、cgroup-skb、netfilter) は target から自動で判定されます。
+hook の種類は target のプログラム型から自動で判定されます。
+11 種類の hook (15 の `ebpf.ProgramType`) に対応しており、一覧は [対応する hook の種類と link type](#対応する-hook-の種類と-link-type) にあります。
 `--mode tc-entry` と `--mode tc-exit` は非推奨の別名です。
 指定すると警告を表示し、それぞれ `entry`、`exit` として動作します。
 
@@ -54,26 +55,64 @@ hook の種類 (XDP、tc、cgroup-skb、netfilter) は target から自動で判
 | 指定 | 意味 |
 |---|---|
 | `-i IFACE`、`--interface IFACE` | インターフェースに付いた XDP プログラム |
-| `-p ID`、`--prog-id ID` | program ID。複数指定できます |
-| `--cgroup PATH` | cgroup v2 に付いた cgroup-skb プログラム (ingress と egress) |
+| `-p ID`、`--prog-id ID` | program ID (対応する全 hook 種類)。複数指定できます |
+| `--cgroup PATH` | cgroup v2 に付いた `cgroup-skb` または `sock-ops` プログラム (`BPF_PROG_QUERY` で ingress + egress + sock-ops を列挙)。両方が同じ cgroup に付いている場合は `-p ID` で明示します |
+| `--netns PATH` | network namespace パス (`/proc/self/ns/net` や `/var/run/netns/foo` など) に付いた `flow-dissector` プログラム |
+| `--sockmap ID\|PATH` | `SOCKMAP` または `SOCKHASH` (数値の map ID または bpffs の pin パス) に付いた `sk-skb` または `sk-msg` プログラム。両方が同じ map に付いている場合は `-p ID` で明示します |
 | `-i IFACE --prog-name NAME` | インターフェースから到達できるプログラムを名前で選びます。複数指定できます |
 | `--func NAME` | entry 関数の代わりに `__noinline` のサブ関数を対象にします。複数指定できます |
 
-`-i`、`-p`、`--cgroup` はいずれか 1 つだけを指定します。
+`-i`、`-p`、`--cgroup`、`--netns`、`--sockmap` はいずれか 1 つだけを指定します。
 `-p`、`--prog-name`、`--func` のように複数指定できるフラグでは値をカンマで区切りません。`-p 1610 -p 1611` のように、値ごとにフラグを繰り返します。
 
-hook の種類ごとの注意点は次のとおりです。
+### 対応する hook の種類と link type
 
-- tc の target は `-p ID` で指定します。インターフェースから tc のプログラムを探す指定はありません。
-- tc では、カーネルが外側の VLAN tag を skb metadata に移してからプログラムを実行します。tag を条件にするフィルタの書き方と `--tc-vlan-reinsert` は [tc で VLAN tag を扱う](../dsl-usage.md#tc-で-vlan-tag-を扱う) を参照してください。
-- cgroup-skb の target では、パケットは network header (L3) から始まり、Ethernet ヘッダを含みません。フィルタ式は `ipv4/...` または `ipv6/...` で始めます。`eth/...` で始めると警告が出て、誤った位置を読みます。pcap-ng の link type は LINKTYPE_RAW になり、Wireshark と tcpdump は先頭の version から IPv4 か IPv6 かを判定します。
-- netfilter の target は Linux 6.4 以降で使え、`-p ID` で指定します。netfilter のプログラムを探す指定はないため、ID は `bpftool prog show` などで確認します。対象は bpf_link で `NF_INET_*` の hook に attach されたプログラムで、cgroup-skb と同じくパケットは L3 から始まります。
-- netfilter の exit 判定は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞り込めます。カーネルが netfilter の BPF プログラムの戻り値をこの 2 つに限っているため、判定はこの 2 つですべてです。
+| Hook 種類 | `ebpf.ProgramType` | セレクタ | Link type | DSL の開始層 |
+|---|---|---|---|---|
+| `xdp` | `XDP` | `-i`、`-p` | `LINKTYPE_ETHERNET` (1) | `eth/...` |
+| `tc` | `SchedCLS`、`SchedACT` | `-p` | `LINKTYPE_ETHERNET` (1) | `eth/...` |
+| `cgroup-skb` | `CGroupSKB` | `--cgroup`、`-p` | `LINKTYPE_RAW` (101) | `ipv4/...` / `ipv6/...` |
+| `netfilter` | `Netfilter` | `-p` | `LINKTYPE_RAW` (101) | `ipv4/...` / `ipv6/...` |
+| `lwt` | `LWTIn`、`LWTOut`、`LWTXmit`、`LWTSeg6Local` | `-p` | `LINKTYPE_RAW` (101) | `ipv4/...` / `ipv6/...` |
+| `flow-dissector` | `FlowDissector` | `--netns`、`-p` | `LINKTYPE_RAW` (101) | `ipv4/...` / `ipv6/...` |
+| `sk-reuseport` | `SkReuseport` | `-p` | `LINKTYPE_RAW` (101) | `ipv4/...` / `ipv6/...` |
+| `socket-filter` | `SocketFilter` | `-p` | `LINKTYPE_ETHERNET` (1) | `eth/...` |
+| `sock-ops` | `SockOps` | `--cgroup`、`-p` | `LINKTYPE_RAW` (101) | `ipv4/...` / `ipv6/...` |
+| `sk-skb` | `SkSKB` | `--sockmap`、`-p` | `LINKTYPE_USER0` (147) | `where ...` (ペイロードのみ) |
+| `sk-msg` | `SkMsg` | `--sockmap`、`-p` | `LINKTYPE_USER0` (147) | `where ...` (ペイロードのみ) |
+
+全 11 種類の hook について実行可能な最小例と検証手順を [hook キャプチャのサンプル集](../../../examples/hooks/README.md) にまとめています。
+
+tc、netfilter、lwt、sk-reuseport、socket-filter の target は `-p ID` で指定します (ID は `bpftool prog show` などで確認します)。
+tc では、カーネルが外側の VLAN tag を skb metadata に移してからプログラムを実行します。
+tag を条件にするフィルタの書き方と `--tc-vlan-reinsert` は [tc で VLAN tag を扱う](../dsl-usage.md#tc-で-vlan-tag-を扱う) を参照してください。
+
+L3 開始の target (`cgroup-skb`、`netfilter`、`lwt`、`flow-dissector`、`sk-reuseport`、`sock-ops`) は network header (L3) から始まり、Ethernet ヘッダを含みません。
+フィルタ式は `ipv4/...` または `ipv6/...` で始めます。
+`eth/...` で始めると警告が出て、誤った位置を読みます。
+pcap-ng の link type は `LINKTYPE_RAW` (101) になり、Wireshark と tcpdump は先頭の version から IPv4 か IPv6 かを判定します。
+
+netfilter の target は Linux 6.4 以降で使えます。
+exit 判定は `where action == NF_DROP` または `where action == NF_ACCEPT` で絞り込めます。
+
+`socket-filter`、`sock-ops`、`sk-skb` の stream parser はバイト長やコールバック固有の非 0 整数を返します。
+これらでは `where action == ...` と pcap-ng インターフェースの両方で、非 0 の戻り値を `1` (`SKF_PASS`、`SOCK_OPS_NONZERO`、`SK_PASS`) に正規化します (`CollapseNonZeroAction`)。
+`--func` でサブ関数を対象にした場合は生の戻り値をそのまま保持します。
+
+`sk-skb` と `sk-msg` は L2/L3 ヘッダを持たない L7 ストリームのペイロードを扱います。
+pcap-ng の link type は `LINKTYPE_USER0` (`DLT_USER0`, 147) です。
+DSL ではパケット層のチェインを省略します (例: `where action == SK_PASS`)。`--cbpf` は拒否されます。
 
 ```bash
-# cgroup-skb では packet が IP ヘッダから始まる
+# cgroup-skb / sock-ops では packet が IP ヘッダから始まる
 sudo bpf-ninja --cgroup /sys/fs/cgroup/my-service "ipv4/tcp[dport==443]" | tcpdump -n -r -
 sudo bpf-ninja --cgroup /sys/fs/cgroup/my-service --mode exit "ipv4/tcp where action == SK_DROP"
+
+# --netns で flow-dissector を観測する
+sudo bpf-ninja --netns /var/run/netns/ns1 --mode exit "ipv4/icmp where action == BPF_OK"
+
+# --sockmap で sk-skb / sk-msg を観測する (数値の map ID または pin パス)
+sudo bpf-ninja --sockmap /sys/fs/bpf/my_sockmap --mode exit "where action == SK_PASS" -w payload.pcapng
 ```
 
 ### freplace のプログラムを対象にする
@@ -130,7 +169,7 @@ sudo bpf-ninja --cbpf --mode xdp -i eth0 "tcp port 443"
 - XDP プログラムがすでに付いているインターフェースでは起動しません。
   `error: interface eth0 already has XDP program (id=42, mode=driver); use --mode entry to observe it via fentry, or detach the existing program first` というエラーを出して停止します。
 - `-i` の指定が必須です。
-  `-p`、`--prog-name`、`--cgroup`、`--func`、`--arg-filter`、`--site`、`--hooks-json`、`--list-*` は併用できません。
+  `-p`、`--prog-name`、`--cgroup`、`--netns`、`--sockmap`、`--func`、`--arg-filter`、`--site`、`--hooks-json`、`--list-*` は併用できません。
 - `--rx-hwts` (NIC のハードウェアタイムスタンプ) は `--mode xdp` でのみ使用できます。
   kfunc が使えない環境では警告を出し、ソフトウェアの時刻にフォールバックします。
   kfunc を使うときは、bpf-ninja は自身の XDP プログラムを対象のインターフェースに bind してロードします。
@@ -183,7 +222,7 @@ sudo bpf-ninja -p 1610 -p 1611 -p 1614 \
 ### `--list-progs` で到達できるプログラムを調べる
 
 `--list-progs` は、起点のプログラムから到達できるプログラムをたどって一覧表示します。
-起点は `-i` の XDP、`-p` の ID、または `--cgroup` の cgroup-skb プログラムです。
+起点は `-i` の XDP、`-p` の ID、`--cgroup` の `cgroup-skb`/`sock-ops`、`--netns` の `flow-dissector`、または `--sockmap` の `sk-skb`/`sk-msg` プログラムです。
 たどる経路は次の 3 種類です。
 
 - freplace は関数を置き換えている attach 済みの EXT プログラムです。

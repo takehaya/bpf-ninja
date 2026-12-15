@@ -66,7 +66,9 @@ GLOBAL OPTIONS:
    --interface string, -i string                    network interface to capture on
    --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
    --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
-   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --cgroup string                                  capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap
+   --netns string                                   capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap
+   --sockmap string                                 capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns
    --write string, -w string                        write packets to pcap file instead of stdout
    --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both. tc-entry / tc-exit are deprecated aliases (default: "entry")
    --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
@@ -89,7 +91,7 @@ GLOBAL OPTIONS:
    --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
    --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
-   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
    --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
@@ -127,6 +129,8 @@ GLOBAL OPTIONS:
 | <code>prog-id, p</code> | <code>int</code> | <code></code> | false | true | <code></code> |
 | <code>prog-name</code> | <code>string</code> | <code></code> | false | true | <code></code> |
 | <code>cgroup</code> | <code>string</code> | <code></code> | false | false | <code></code> |
+| <code>netns</code> | <code>string</code> | <code></code> | false | false | <code></code> |
+| <code>sockmap</code> | <code>string</code> | <code></code> | false | false | <code></code> |
 | <code>write, w</code> | <code>string</code> | <code></code> | false | false | <code></code> |
 | <code>mode</code> | <code>string</code> | <code>&#34;entry&#34;</code> | false | true | <code></code> |
 | <code>emit</code> | <code>string</code> | <code>&#34;both&#34;</code> | false | false | <code></code> |
@@ -207,7 +211,9 @@ GLOBAL OPTIONS:
    --interface string, -i string                    network interface to capture on
    --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
    --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
-   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --cgroup string                                  capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap
+   --netns string                                   capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap
+   --sockmap string                                 capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns
    --write string, -w string                        write packets to pcap file instead of stdout
    --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both. tc-entry / tc-exit are deprecated aliases (default: "entry")
    --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
@@ -230,7 +236,7 @@ GLOBAL OPTIONS:
    --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
    --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
-   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
    --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
@@ -326,7 +332,9 @@ GLOBAL OPTIONS:
    --interface string, -i string                    network interface to capture on
    --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
    --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
-   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --cgroup string                                  capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap
+   --netns string                                   capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap
+   --sockmap string                                 capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns
    --write string, -w string                        write packets to pcap file instead of stdout
    --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both. tc-entry / tc-exit are deprecated aliases (default: "entry")
    --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
@@ -349,7 +357,7 @@ GLOBAL OPTIONS:
    --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
    --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
-   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
    --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
@@ -402,7 +410,9 @@ GLOBAL OPTIONS:
    --interface string, -i string                    network interface to capture on
    --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
    --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
-   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --cgroup string                                  capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap
+   --netns string                                   capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap
+   --sockmap string                                 capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns
    --write string, -w string                        write packets to pcap file instead of stdout
    --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both. tc-entry / tc-exit are deprecated aliases (default: "entry")
    --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
@@ -425,7 +435,7 @@ GLOBAL OPTIONS:
    --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
    --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
-   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
    --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
@@ -475,7 +485,9 @@ GLOBAL OPTIONS:
    --interface string, -i string                    network interface to capture on
    --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
    --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
-   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --cgroup string                                  capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap
+   --netns string                                   capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap
+   --sockmap string                                 capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns
    --write string, -w string                        write packets to pcap file instead of stdout
    --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both. tc-entry / tc-exit are deprecated aliases (default: "entry")
    --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
@@ -498,7 +510,7 @@ GLOBAL OPTIONS:
    --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
    --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
-   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
    --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
@@ -548,7 +560,9 @@ GLOBAL OPTIONS:
    --interface string, -i string                    network interface to capture on
    --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
    --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
-   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --cgroup string                                  capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap
+   --netns string                                   capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap
+   --sockmap string                                 capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns
    --write string, -w string                        write packets to pcap file instead of stdout
    --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both. tc-entry / tc-exit are deprecated aliases (default: "entry")
    --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
@@ -571,7 +585,7 @@ GLOBAL OPTIONS:
    --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
    --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
-   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
    --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
@@ -621,7 +635,9 @@ GLOBAL OPTIONS:
    --interface string, -i string                    network interface to capture on
    --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
    --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
-   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --cgroup string                                  capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap
+   --netns string                                   capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap
+   --sockmap string                                 capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns
    --write string, -w string                        write packets to pcap file instead of stdout
    --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both. tc-entry / tc-exit are deprecated aliases (default: "entry")
    --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
@@ -644,7 +660,7 @@ GLOBAL OPTIONS:
    --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
    --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
-   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
    --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
@@ -703,7 +719,9 @@ GLOBAL OPTIONS:
    --interface string, -i string                    network interface to capture on
    --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
    --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
-   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --cgroup string                                  capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap
+   --netns string                                   capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap
+   --sockmap string                                 capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns
    --write string, -w string                        write packets to pcap file instead of stdout
    --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both. tc-entry / tc-exit are deprecated aliases (default: "entry")
    --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
@@ -726,7 +744,7 @@ GLOBAL OPTIONS:
    --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
    --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
-   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
    --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
@@ -790,7 +808,9 @@ GLOBAL OPTIONS:
    --interface string, -i string                    network interface to capture on
    --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
    --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
-   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --cgroup string                                  capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap
+   --netns string                                   capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap
+   --sockmap string                                 capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns
    --write string, -w string                        write packets to pcap file instead of stdout
    --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both. tc-entry / tc-exit are deprecated aliases (default: "entry")
    --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
@@ -813,7 +833,7 @@ GLOBAL OPTIONS:
    --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
    --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
-   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
    --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
@@ -872,7 +892,9 @@ GLOBAL OPTIONS:
    --interface string, -i string                    network interface to capture on
    --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
    --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
-   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --cgroup string                                  capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap
+   --netns string                                   capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap
+   --sockmap string                                 capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns
    --write string, -w string                        write packets to pcap file instead of stdout
    --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both. tc-entry / tc-exit are deprecated aliases (default: "entry")
    --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
@@ -895,7 +917,7 @@ GLOBAL OPTIONS:
    --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
    --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
-   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
    --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
@@ -952,7 +974,9 @@ GLOBAL OPTIONS:
    --interface string, -i string                    network interface to capture on
    --prog-id int, -p int [ --prog-id int, -p int ]  BPF program ID to attach to (use instead of -i for multi-prog setups); repeatable to attach several programs in one run
    --prog-name string [ --prog-name string ]        select target program(s) by name instead of ID (requires -i); resolved against the interface's reachable program tree, so you skip looking up numeric IDs. Repeatable. Kernel program names are truncated to 15 chars; a full name matches by prefix
-   --cgroup string                                  capture on the cgroup-skb program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress); alternative to -i / -p
+   --cgroup string                                  capture on the cgroup-skb or sock-ops program(s) attached to this cgroup v2 path (enumerated via BPF_PROG_QUERY, ingress + egress + sock-ops); alternative to -i / -p / --netns / --sockmap
+   --netns string                                   capture on the flow-dissector program(s) attached to this network namespace path (e.g. /proc/self/ns/net or /var/run/netns/foo, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --sockmap
+   --sockmap string                                 capture on the sk-skb or sk-msg program(s) attached to this sockmap/sockhash (numeric map ID or pinned bpffs path, enumerated via BPF_PROG_QUERY); alternative to -i / -p / --cgroup / --netns
    --write string, -w string                        write packets to pcap file instead of stdout
    --mode string [ --mode string ]                  capture point: entry / exit (fentry/fexit observer on the target program, hook auto-detected) or xdp (attach as native XDP). Repeatable with one quoted filter after each: --mode entry EXPR --mode exit EXPR captures only the packets that match both. tc-entry / tc-exit are deprecated aliases (default: "entry")
    --emit string                                    with two --mode: which image(s) to write for a packet that matched both filters — both, entry, or exit (default: "both")
@@ -975,7 +999,7 @@ GLOBAL OPTIONS:
    --cbpf                                           use the legacy tcpdump/cBPF filter syntax (requires a build with -tags enable_libpcap and libpcap); default is the built-in DSL
    --dsl-help                                       print the bpf-ninja DSL grammar and bundled protocol list, then exit; pass a protocol name as a positional argument to inspect its fields, e.g. --dsl-help ipv4
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
-   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter (default xdp; deprecated --mode tc-* aliases imply tc)
+   --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
    --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)

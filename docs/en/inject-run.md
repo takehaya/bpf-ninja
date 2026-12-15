@@ -1,6 +1,7 @@
 # Add hooks at load time with inject-run
 
-`bpf-ninja inject-run` starts a BPF loader under ptrace and rewrites the XDP, tc, cgroup_skb and netfilter programs that a rule selects as the loader loads them.
+`bpf-ninja inject-run` starts a BPF loader under ptrace and rewrites the network BPF programs that a rule selects as the loader loads them.
+Supported program types cover all 11 hook kinds (15 `ebpf.ProgramType`s): `XDP`, `SCHED_CLS`/`SCHED_ACT` (tc), `CGROUP_SKB`, `NETFILTER`, `LWT_IN`/`LWT_OUT`/`LWT_XMIT`/`LWT_SEG6LOCAL`, `FLOW_DISSECTOR`, `SK_REUSEPORT`, `SOCKET_FILTER`, `SOCK_OPS`, `SK_SKB`, and `SK_MSG`.
 The rewritten program calls a hook function at the places the rule selects:
 
 | Where the hook goes | Rule key |
