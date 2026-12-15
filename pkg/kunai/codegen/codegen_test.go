@@ -1417,3 +1417,37 @@ func TestArithCompareParkSlotInRegion(t *testing.T) {
 		}
 	}
 }
+
+func TestGenNoPacketRead(t *testing.T) {
+	// Layer-less program reads no packet bytes.
+	layerless := &ir.Program{
+		Where: &ir.Condition{Kind: ast.WAtomBoolLit, BoolLitValue: true},
+	}
+	out, err := Gen(layerless, Capabilities{})
+	if err != nil {
+		t.Fatalf("Gen(layerless): %v", err)
+	}
+	if !out.Capture.NoPacketRead {
+		t.Errorf("layerless: NoPacketRead = false, want true")
+	}
+
+	// Constant-false short-circuit reads no packet bytes even with layers.
+	constFalse := ethIPv4TCPProgram()
+	constFalse.Where = &ir.Condition{Kind: ast.WAtomBoolLit, BoolLitValue: false}
+	out, err = Gen(constFalse, Capabilities{})
+	if err != nil {
+		t.Fatalf("Gen(constFalse): %v", err)
+	}
+	if !out.Capture.NoPacketRead {
+		t.Errorf("constFalse: NoPacketRead = false, want true")
+	}
+
+	// Regular packet-reading chain must keep NoPacketRead == false.
+	out, err = Gen(ethIPv4TCPProgram(), Capabilities{})
+	if err != nil {
+		t.Fatalf("Gen(ethIPv4TCP): %v", err)
+	}
+	if out.Capture.NoPacketRead {
+		t.Errorf("ethIPv4TCP: NoPacketRead = true, want false")
+	}
+}

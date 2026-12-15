@@ -418,7 +418,16 @@ func TestOrigLenPrologues(t *testing.T) {
 			cases[string(k)] = prologueCase{h, "len", "len-data_len", skb, false}
 		}
 		tc, _ := hook.ByName(hook.KindTC)
-		cases["static-tc"] = prologueCase{staticTCHook(tc, "f"), "len", "len-data_len", map[int16]string{-160: "data", -152: "len", -148: "data_len"}, true}
+		_, tcSlots, _ := emitBatchedProbeReads(asm.R6, -160, staticBatchMaxSpan, "exit", []probeField{
+			{offset: data, size: 8},
+			{offset: length, size: 4},
+			{offset: dataLen, size: 4},
+		})
+		cases["static-tc"] = prologueCase{
+			staticTCHook(tc, "f"), "len", "len-data_len",
+			map[int16]string{tcSlots[0]: "data", tcSlots[1]: "len", tcSlots[2]: "data_len"},
+			true,
+		}
 	} else {
 		t.Logf("kernel BTF not available, skb hooks not checked: %v", err)
 	}

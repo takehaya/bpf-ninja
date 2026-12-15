@@ -150,9 +150,17 @@ func TestBpfStaticTCCapture(t *testing.T) {
 
 func TestBpfStaticTCGatedContextReadFailure(t *testing.T) {
 	target := loadStaticTCTarget(t)
-	for read := range 3 {
+	safe := staticTCHook(tcTestHook, "static_hook")
+	prologue, err := safe.PacketPrologue()
+	if err != nil {
+		t.Fatalf("PacketPrologue: %v", err)
+	}
+	reads := countProbeReads(prologue)
+	if reads == 0 {
+		t.Fatal("expected at least 1 probe_read in staticTCHook prologue")
+	}
+	for read := range reads {
 		t.Run(fmt.Sprint("read", read), func(t *testing.T) {
-			safe := staticTCHook(tcTestHook, "static_hook")
 			testGatedContextReadFailure(t, target, "static_hook", safe, safe, read)
 		})
 	}

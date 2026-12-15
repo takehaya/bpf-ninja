@@ -21,6 +21,7 @@ var skReuseportHook = &Hook{
 	// R7 back to skb->head + skb->network_header so filters and pcap-ng see L3.
 	PacketPrologue:  skReuseportPacketPrologue,
 	PrologueCanExit: true,
+	GatedEarlySkip:  skReuseportGatedEarlySkip,
 	Identity:        skReuseportIdentity,
 	EntryCaps:      srhost.EntryCapabilities,
 	FexitCaps:      srhost.FexitCapabilities,
@@ -40,6 +41,29 @@ func skReuseportIdentity(dst asm.Register) (asm.Instructions, error) {
 		return nil, fmt.Errorf("resolving struct sk_reuseport_kern offsets via BTF: %w", err)
 	}
 	return asm.Instructions{asm.LoadMem(dst, asm.R6, int16(skbOff), asm.DWord)}, nil
+}
+
+// skReuseportGatedEarlySkip bails out before gated fentry/fexit touch the
+// per-CPU hold map on packetless socket migration callbacks (ctx->skb == NULL
+// or skb->len == 0). Both are read-only in BPF_PROG_TYPE_SK_REUSEPORT, so the
+// decision is strictly identical at fentry and fexit. Preserves R1; clobbers
+// only R2/R3.
+func skReuseportGatedEarlySkip() (asm.Instructions, error) {
+	skbOff, err := SkReuseportSkbOffset()
+	if err != nil {
+		return nil, fmt.Errorf("resolving struct sk_reuseport_kern offsets via BTF: %w", err)
+	}
+	_, lenOff, _, err := SkBuffPacketOffsets()
+	if err != nil {
+		return nil, fmt.Errorf("resolving struct sk_buff offsets via BTF: %w", err)
+	}
+	return asm.Instructions{
+		asm.LoadMem(asm.R2, asm.R1, 0, asm.DWord),             // R2 = args[0] (sk_reuseport_kern *)
+		asm.LoadMem(asm.R2, asm.R2, int16(skbOff), asm.DWord), // R2 = ctx->skb
+		asm.JEq.Imm(asm.R2, 0, "exit"),                        // NULL during reuseport_migrate_sock
+		asm.LoadMem(asm.R3, asm.R2, int16(lenOff), asm.Word),  // R3 = skb->len
+		asm.JEq.Imm(asm.R3, 0, "exit"),                        // alloc_skb(0) placeholder
+	}, nil
 }
 
 // skReuseportPacketPrologue reads ctx->skb from struct sk_reuseport_kern (R6),

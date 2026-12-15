@@ -192,7 +192,15 @@ func buildGatedEntryInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targ
 	// was entered more than one jiffy ago it is stale and the depth
 	// restarts from 0 (counted; the stale holds it overwrites are counted
 	// as hold_overwrite). R7 and R8 are free until the prologue.
-	insns := asm.Instructions{asm.Mov.Reg(asm.R6, asm.R1)}
+	var insns asm.Instructions
+	if h.GatedEarlySkip != nil {
+		skip, err := h.GatedEarlySkip()
+		if err != nil {
+			return nil, err
+		}
+		insns = append(insns, skip...)
+	}
+	insns = append(insns, asm.Mov.Reg(asm.R6, asm.R1))
 	insns = append(insns, emitHoldBase(holdFD)...)
 	insns = append(insns,
 		asm.Mov.Reg(asm.R8, asm.R0),
@@ -336,11 +344,20 @@ func buildGatedExitInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targe
 	if err != nil {
 		return nil, err
 	}
-	insns := prologue
+	var insns asm.Instructions
+	if h.GatedEarlySkip != nil {
+		skip, err := h.GatedEarlySkip()
+		if err != nil {
+			return nil, err
+		}
+		insns = append(insns, skip...)
+	}
 	if deferPrologue {
 		// Fault-handled ctx reads or prologues that can exit early may skip
 		// capture: return the depth and consume the hold first.
-		insns = asm.Instructions{asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord)}
+		insns = append(insns, asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord))
+	} else {
+		insns = append(insns, prologue...)
 	}
 	insns = append(insns, loadSavedReturn(returnOffset)...)
 	// --- give the depth back and consume this depth's hold before any

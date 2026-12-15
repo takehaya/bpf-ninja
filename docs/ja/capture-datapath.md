@@ -229,7 +229,7 @@ verifier の log に `R6 invalid mem access 'scalar'` があれば、直接の�
 | hook | 差し替える関数 | 読み方 |
 |---|---|---|
 | xdp | `staticXDPHook` | `xdp_buff` の先頭 16 byte を stack にコピーし、`data` と `data_end` を取り出します。identity は `probeReadIdentity` で offset 24 を読みます。 |
-| tc、cgroup-skb、lwt、socket-filter、sk-skb | `staticTCHook` | `staticSkbPrologue` が `data`、`len`、`data_len` を 1 つずつ読みます。identity は `sk_buff` の pointer のままです。 |
+| tc、cgroup-skb、lwt、socket-filter、sk-skb | `staticTCHook` | `staticSkbPrologue` が `data`、`len`、`data_len` をアライン済みスパンで一括読み込みします。identity は `sk_buff` の pointer のままです。 |
 | netfilter | `staticNFHook` | 先に `bpf_nf_ctx` の `skb` を読み、あとは tc と同じです。identity も helper で読みます。 |
 | flow-dissector | `staticFlowDissectorHook` | `data`、`data_end`、`skb`、`flow_keys->nhoff` を helper で読み、L3 先頭へ正規化します。 |
 | sk-reuseport | `staticSkReuseportHook` | `ctx->skb` (NULL や空 skb は skip) を読み、`head + network_header` で L3 を復元します。 |

@@ -21,6 +21,7 @@ var sockOpsHook = &Hook{
 	// skbL3WindowInsns shifts R7 back to skb->head + skb->network_header.
 	PacketPrologue:        sockOpsPacketPrologue,
 	PrologueCanExit:       true,
+	GatedEarlySkip:        sockOpsGatedEarlySkip,
 	Identity:              sockOpsIdentity,
 	EntryCaps:             sohost.EntryCapabilities,
 	FexitCaps:             sohost.FexitCapabilities,
@@ -45,6 +46,30 @@ const (
 // which is invariant across entry and exit of a single callback invocation.
 func sockOpsIdentity(dst asm.Register) (asm.Instructions, error) {
 	return asm.Instructions{asm.Mov.Reg(dst, asm.R6)}, nil
+}
+
+// sockOpsGatedEarlySkip bails out before gated fentry/fexit touch the per-CPU
+// hold map on packetless callbacks (pre-IP TX HDR_OPT_LEN_CB/WRITE_HDR_OPT_CB,
+// or callbacks where both ctx->skb and ctx->syn_skb are NULL). All three fields
+// are kernel-internal/read-only in BPF_PROG_TYPE_SOCK_OPS, so the decision is
+// strictly identical at fentry and fexit. Preserves R1; clobbers only R2/R3.
+func sockOpsGatedEarlySkip() (asm.Instructions, error) {
+	opOff, skbOff, synSkbOff, err := SockOpsOffsets()
+	if err != nil {
+		return nil, fmt.Errorf("resolving struct bpf_sock_ops_kern offsets via BTF: %w", err)
+	}
+	haveSkb := asm.JNE.Imm(asm.R3, 0, "")
+	haveSkb.Offset = 2 // skip syn_skb fallback load + NULL check
+	return asm.Instructions{
+		asm.LoadMem(asm.R2, asm.R1, 0, asm.DWord),                 // R2 = args[0] (bpf_sock_ops_kern *)
+		asm.LoadMem(asm.R3, asm.R2, int16(opOff), asm.Byte),       // R3 = ctx->op
+		asm.JEq.Imm(asm.R3, SockOpsHdrOptLenCB, "exit"),           // pre-IP TX callback
+		asm.JEq.Imm(asm.R3, SockOpsWriteHdrOptCB, "exit"),         // pre-IP TX callback
+		asm.LoadMem(asm.R3, asm.R2, int16(skbOff), asm.DWord),     // R3 = ctx->skb
+		haveSkb,                                                   // non-NULL ctx->skb -> continue
+		asm.LoadMem(asm.R3, asm.R2, int16(synSkbOff), asm.DWord),  // R3 = ctx->syn_skb
+		asm.JEq.Imm(asm.R3, 0, "exit"),                            // packetless callback
+	}, nil
 }
 
 // sockOpsPacketPrologue skips pre-IP TX callbacks (HDR_OPT_LEN_CB and

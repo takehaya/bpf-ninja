@@ -171,8 +171,9 @@ type Output struct {
     WireFrame   bool             // filter が回線上のフレームどおりに読む (host が外側の VLAN tag を metadata に持つときは false)
 }
 type CaptureInfo struct {
-    MaxCapLen       int // 0 = caller default (ホストの DefaultCapLen に fallback)
-    FilterMinPrefix int // フィルタが実際に読むバイト数 (0 = caller fallback)
+    MaxCapLen       int  // 0 = caller default (ホストの DefaultCapLen に fallback)
+    FilterMinPrefix int  // フィルタが実際に読むバイト数 (0 = caller fallback)
+    NoPacketRead    bool // フィルタがパケットを読まないとき true (scratch コピーを省略)
 }
 ```
 
@@ -197,6 +198,9 @@ quantifier の付いた layer、実行時に位置が決まる layer、parser ma
 同梱の `ipv4`、`ipv6`、`tcp` は parser machine を持つので、`eth/ipv4/tcp where tcp.dport == 443` の値は 0 です。
 `FilterMinPrefix` は `MaxCapLen` とは独立しています。
 scratch 読み取りの最適化は、ユーザーが `capture headers` で ringbuf 側の最適化にオプトインしたかどうかに関わらず常に有効になります。
+
+`NoPacketRead` は、コンパイル済みフィルタがパケットバイトを一切読まないとき (`where action == SK_DROP` のような layer なし式や定数 false) に true になります。
+tracing ホストはこのフラグを見て、per-CPU scratch map の lookup と `bpf_probe_read_kernel` を丸ごと省略します。
 
 ### ホスト別の Capabilities
 

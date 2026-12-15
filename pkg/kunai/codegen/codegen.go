@@ -189,6 +189,12 @@ type CaptureInfo struct {
 	// reads packet memory in place. Zero means "no scan analysable" and
 	// the host falls back to ScratchBufSize.
 	FilterMinPrefix int
+	// NoPacketRead is true when the compiled filter never reads packet
+	// bytes (e.g. a layer-less `where action == SK_DROP` or a
+	// constant-false short-circuit). Tracing hosts use this to skip the
+	// per-CPU scratch map lookup and bpf_probe_read_kernel packet copy
+	// entirely.
+	NoPacketRead bool
 }
 
 // Output bundles everything codegen produces for a DSL program. Main
@@ -369,6 +375,7 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 	// case). Capture clauses are dropped because they fire only on
 	// the accept path that no packet will ever reach.
 	if isConstantFalseCondition(where) {
+		capInfo.NoPacketRead = true
 		// Always-reject: a single Mov + Ja gets us into the host's
 		// filter_result tail with R2=0. We deliberately do *not* emit
 		// the dsl_reject symbol landing — there's no Ja into it from
@@ -475,6 +482,7 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 		)
 	}
 
+	capInfo.NoPacketRead = len(p.Layers) == 0
 	out := Output{
 		Main:        insns,
 		Callbacks:   callbacks,

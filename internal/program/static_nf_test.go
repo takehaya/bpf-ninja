@@ -457,9 +457,14 @@ func TestBpfStaticNetfilterContextReadFailure(t *testing.T) {
 	fx := loadStaticNFFixture(t)
 	h, _ := hook.ByProgramType(ebpf.Netfilter)
 	entry, exit := staticNFHook(h, fx.hook, false), staticNFHook(h, fx.hook, true)
+	prologue, err := entry.PacketPrologue()
+	if err != nil {
+		t.Fatalf("PacketPrologue: %v", err)
+	}
+	totalReads := countProbeReads(prologue) + 1 // prologue reads + identity read
 	input := ipv4TCP()
 	for _, side := range []string{"entry", "exit"} {
-		for read := range 5 {
+		for read := range totalReads {
 			t.Run(fmt.Sprintf("%s/read%d", side, read), func(t *testing.T) {
 				if err := fx.coll.Maps["hits"].Update(uint32(0), uint64(0), ebpf.UpdateAny); err != nil {
 					t.Fatal(err)
@@ -494,13 +499,18 @@ func TestBpfStaticNetfilterGatedContextReadFailure(t *testing.T) {
 	fx := loadStaticNFFixture(t)
 	h, _ := hook.ByProgramType(ebpf.Netfilter)
 	entry, exit := staticNFHook(h, fx.hook, false), staticNFHook(h, fx.hook, true)
-	for read := range 5 { // ctx->skb, data, len, data_len, then the identity
+	prologue, err := entry.PacketPrologue()
+	if err != nil {
+		t.Fatalf("PacketPrologue: %v", err)
+	}
+	prologueReads := countProbeReads(prologue)
+	for read := range prologueReads + 1 { // prologue reads, then the identity
 		t.Run(fmt.Sprint("read", read), func(t *testing.T) {
 			testGatedContextReadFailure(t, fx.target, fx.hook, entry, exit, read)
 		})
 		// The identity is read after the hold release in either order, so
-		// only the four prologue reads can leak it.
-		if read < 4 {
+		// only the prologue reads can leak it.
+		if read < prologueReads {
 			t.Run(fmt.Sprint("read", read, "/prologue before release"), func(t *testing.T) {
 				if err := gatedContextReadLeak(t, fx.target, fx.hook, entry, exit, read, false); err == nil {
 					t.Fatal("no leak found with the prologue before the hold release")
