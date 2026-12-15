@@ -458,13 +458,22 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 		callbacks = append(callbacks, whereCbs...)
 	}
 
-	// Accept path: R2=1 and jump over the reject block.
-	insns = append(insns,
-		asm.Mov.Imm(asm.R2, 1),
-		asm.Ja.Label(filterResultLabel),
-		// Reject path: R2=0 and fall through to filter_result.
-		asm.Mov.Imm(asm.R2, 0).WithSymbol(dslReject),
-	)
+	// Accept path: R2=1 and jump over the reject block (skipping the
+	// unreachable reject block when neither layers nor where can jump to it,
+	// e.g. a layer-less `where true` or `where not false`).
+	if len(p.Layers) == 0 && plan == nil && (where == nil || (isBoolLiteral(where) && where.BoolLitValue)) {
+		insns = append(insns,
+			asm.Mov.Imm(asm.R2, 1),
+			asm.Ja.Label(filterResultLabel),
+		)
+	} else {
+		insns = append(insns,
+			asm.Mov.Imm(asm.R2, 1),
+			asm.Ja.Label(filterResultLabel),
+			// Reject path: R2=0 and fall through to filter_result.
+			asm.Mov.Imm(asm.R2, 0).WithSymbol(dslReject),
+		)
+	}
 
 	out := Output{
 		Main:        insns,

@@ -26,6 +26,9 @@ func compileCBPF(expr string, progType ebpf.ProgramType) (codegen.Output, error)
 	if h, ok := hook.ByProgramType(progType); ok {
 		linkType = h.LinkType
 	}
+	if linkType == layers.LinkType(147) {
+		return codegen.Output{}, fmt.Errorf("--cbpf is not supported on L7 payload hooks (DLT_USER0); use the default DSL filter")
+	}
 	if linkType == layers.LinkTypeRaw {
 		// libpcap needs the platform DLT_RAW, not the capture-file LINKTYPE_RAW (101).
 		linkType = layers.LinkType(pcap.DatalinkNameToVal("RAW"))

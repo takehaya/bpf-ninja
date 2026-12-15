@@ -118,6 +118,26 @@ func TestChainRootWarning(t *testing.T) {
 	}
 }
 
+func TestChainRootWarningPayload(t *testing.T) {
+	v := loadVocab(t)
+	opts := Options{PacketStartsAtPayload: true}
+	actions := map[string]int32{"SK_DROP": 0, "SK_PASS": 1}
+
+	for _, expr := range []string{"tcp", "ipv4/tcp", "where action == SK_PASS"} {
+		f, err := parser.Parse(expr, "t.dsl", reservedFromActions(actions))
+		if err != nil {
+			t.Fatalf("parse(%q): %v", expr, err)
+		}
+		p, err := ResolveWithOptions(f, v, actions, opts)
+		if err != nil {
+			t.Fatalf("resolve(%q): %v", expr, err)
+		}
+		if len(p.Warnings) != 0 {
+			t.Errorf("%q with PacketStartsAtPayload: unexpected warnings: %v", expr, p.Warnings)
+		}
+	}
+}
+
 // TestQuantifiedLayerReferences pins D-003 / D-013 / D-018 at the
 // resolver: an unlabelled reference to a layer that may repeat is
 // ambiguous, a label binds it, and a quantified layer plus the layers a
@@ -950,6 +970,23 @@ func TestResolveCaptureAbsolute(t *testing.T) {
 
 func TestResolveCaptureAbsoluteRejectsZero(t *testing.T) {
 	resolveErr(t, "eth/ipv4/tcp capture absolute 0", nil, "must be > 0")
+}
+
+func TestResolveLayerlessCaptureHeadersRejected(t *testing.T) {
+	resolveErr(t, "where true capture headers", nil, "requires at least one protocol layer")
+	resolveErr(t, "where true capture headers+0", nil, "requires at least one protocol layer")
+	resolveErr(t, "where true capture headers+64", nil, "requires at least one protocol layer")
+
+	p := resolveOK(t, "where true capture absolute 64", nil)
+	if len(p.Captures) != 1 || p.Captures[0].Kind != ast.CapAbsolute || p.Captures[0].Extra != 64 {
+		t.Fatalf("capture = %+v", p.Captures)
+	}
+	p = resolveOK(t, "where true capture all", nil)
+	if len(p.Captures) != 1 || p.Captures[0].Kind != ast.CapAll {
+		t.Fatalf("capture = %+v", p.Captures)
+	}
+	actions := map[string]int32{"SK_DROP": 0, "SK_PASS": 1}
+	resolveOK(t, "where action == SK_PASS", actions)
 }
 
 // --- Integration: every canonical filter example from docs/ja/dsl-grammar.md & dsl-usage.md ---

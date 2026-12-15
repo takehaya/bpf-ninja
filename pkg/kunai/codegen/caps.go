@@ -118,6 +118,13 @@ type HostLayout struct {
 	// root. The zero value (false) keeps the L2 expectation — correct
 	// for XDP and tc.
 	PacketStartsAtL3 bool
+
+	// PacketStartsAtPayload declares that the host presents packet bytes
+	// starting at the application (L7) stream payload — there is no L2 or
+	// L3 header in the window the filter parses (e.g. sk-skb and sk-msg
+	// sockmap hooks, which emit DLT_USER0). Suppresses the resolver's L2
+	// `eth/...` chain-root warning.
+	PacketStartsAtPayload bool
 }
 
 // ActionFetcher loads the current action value into a register so the

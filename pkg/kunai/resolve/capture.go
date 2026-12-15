@@ -38,6 +38,9 @@ func (r *resolver) resolveCapture(ac *ast.CaptureClause) (*ir.CaptureClause, err
 		}
 		out.TargetLayer = layer
 	}
+	if (ac.Kind == ast.CapHeaders || ac.Kind == ast.CapHeadersPlus) && len(r.flatLayers) == 0 {
+		return nil, errorf(ac.Pos, "`capture headers` requires at least one protocol layer (use `capture absolute N` or `capture all` for layer-less filters)")
+	}
 	if ac.Kind == ast.CapAbsolute && ac.Extra <= 0 {
 		return nil, errorf(ac.Pos, "`capture absolute %d` must be > 0", ac.Extra)
 	}

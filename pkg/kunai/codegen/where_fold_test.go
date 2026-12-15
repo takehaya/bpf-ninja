@@ -59,3 +59,26 @@ func TestFoldQuantifierOverConstantFalseBody(t *testing.T) {
 		})
 	}
 }
+
+func TestLayerlessFoldedTrueOmitsRejectBlock(t *testing.T) {
+	cases := []struct {
+		name  string
+		where *ir.Condition
+	}{
+		{"where_true", &ir.Condition{Kind: ast.WAtomBoolLit, BoolLitValue: true}},
+		{"where_not_false", &ir.Condition{Kind: ast.WNot, Inner: &ir.Condition{Kind: ast.WAtomBoolLit, BoolLitValue: false}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := Gen(&ir.Program{Where: tc.where}, Capabilities{Host: HostLayout{PacketStartsAtPayload: true}})
+			if err != nil {
+				t.Fatalf("Gen: %v", err)
+			}
+			for _, ins := range out.Main {
+				if ins.Symbol() == dslReject {
+					t.Fatalf("unexpected unreachable %q symbol emitted for %s", dslReject, tc.name)
+				}
+			}
+		})
+	}
+}
