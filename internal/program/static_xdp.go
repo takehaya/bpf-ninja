@@ -488,20 +488,14 @@ func staticFlowDissectorPrologue(isFexit bool, nhoffFD int, slot uint32) (asm.In
 		asm.JGT.Reg(asm.R7, asm.R2, "exit"),                  // if data > data_end: exit
 		asm.Mov.Reg(asm.R9, asm.R2), asm.Sub.Reg(asm.R9, asm.R7),
 		asm.Mov.Reg(asm.R8, asm.R9), // R8 = orig_len (skb == NULL default)
-		asm.LoadMem(asm.R3, asm.R10, skbSlot, asm.DWord),
-		asm.JEq.Imm(asm.R3, 0, "__skip_skb_len"),
-		asm.Mov.Reg(asm.R8, asm.R3), // callee-saved skb ptr across skbRead
 	)
-	insns = append(insns, skbRead...)
-	insns = append(insns,
-		asm.LoadMem(asm.R8, asm.R10, lenSlot, asm.Word), // R8 = skb->len
-	)
-	patchStaticRelJumps(insns, "__skip_skb_len", len(insns))
 
-	emitSkbL3 := func(failLabel string) asm.Instructions {
+	// emitSkbL3AfterRead computes R1 = l3_off from the stack slots populated
+	// by skbRead. Callers must only emit it on the skb != NULL branch right
+	// after skbRead so older verifiers (Linux 6.1) never see unallocated stack
+	// reads on the skb == NULL path.
+	emitSkbL3AfterRead := func(failLabel string) asm.Instructions {
 		return asm.Instructions{
-			asm.LoadMem(asm.R3, asm.R10, skbSlot, asm.DWord),
-			asm.JEq.Imm(asm.R3, 0, failLabel),
 			asm.LoadMem(asm.R2, asm.R10, netHdrSlot, asm.Half),
 			asm.JEq.Imm(asm.R2, 0xffff, failLabel),
 			asm.LoadMem(asm.R3, asm.R10, headSlot, asm.DWord),
@@ -527,7 +521,14 @@ func staticFlowDissectorPrologue(isFexit bool, nhoffFD int, slot uint32) (asm.In
 			)
 			patchStaticRelJumps(insns, "__skip_clear", len(insns))
 		}
-		insns = append(insns, emitSkbL3("__fk_fallback")...)
+		insns = append(insns,
+			asm.LoadMem(asm.R3, asm.R10, skbSlot, asm.DWord),
+			asm.JEq.Imm(asm.R3, 0, "__fk_fallback"),
+			asm.Mov.Reg(asm.R8, asm.R3), // callee-saved skb ptr across skbRead
+		)
+		insns = append(insns, skbRead...)
+		insns = append(insns, asm.LoadMem(asm.R8, asm.R10, lenSlot, asm.Word)) // R8 = skb->len
+		insns = append(insns, emitSkbL3AfterRead("__fk_fallback")...)
 		insns = append(insns, asm.Ja.Label("__validate"))
 		patchStaticRelJumps(insns, "__fk_fallback", len(insns))
 		insns = append(insns,
@@ -552,27 +553,51 @@ func staticFlowDissectorPrologue(isFexit bool, nhoffFD int, slot uint32) (asm.In
 			patchStaticRelJumps(insns, "__skip_stash", len(insns))
 		}
 	} else {
-		if nhoffFD > 0 {
-			insns = append(insns,
+		emitFexitNhoffLookup := func(missLabel string) asm.Instructions {
+			return asm.Instructions{
 				asm.StoreImm(asm.R10, mapKeySlot, int64(slot), asm.Word),
 				asm.LoadMapPtr(asm.R1, nhoffFD),
 				asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, int32(mapKeySlot)),
 				asm.FnMapLookupElem.Call(),
-				asm.JEq.Imm(asm.R0, 0, "__fexit_fallback"),
+				asm.JEq.Imm(asm.R0, 0, missLabel),
 				asm.LoadMem(asm.R1, asm.R0, 0, asm.DWord),
-				asm.JNE.Reg(asm.R1, asm.R6, "__fexit_fallback"),
+				asm.JNE.Reg(asm.R1, asm.R6, missLabel),
 				asm.LoadMem(asm.R2, asm.R0, 12, asm.Word),
 				asm.StoreImm(asm.R0, 12, 0, asm.Word),
-				asm.JNE.Imm(asm.R2, 1, "__fexit_fallback"),
+				asm.JNE.Imm(asm.R2, 1, missLabel),
 				asm.LoadMem(asm.R1, asm.R0, 8, asm.Word),
+				asm.JGT.Reg(asm.R1, asm.R9, "exit"),
+			}
+		}
+		insns = append(insns, asm.LoadMem(asm.R3, asm.R10, skbSlot, asm.DWord))
+		if nhoffFD == 0 {
+			insns = append(insns,
+				asm.JEq.Imm(asm.R3, 0, "exit"),
+				asm.Mov.Reg(asm.R8, asm.R3), // callee-saved skb ptr across skbRead
+			)
+			insns = append(insns, skbRead...)
+			insns = append(insns, asm.LoadMem(asm.R8, asm.R10, lenSlot, asm.Word))
+			insns = append(insns, emitSkbL3AfterRead("exit")...)
+			insns = append(insns, asm.JGT.Reg(asm.R1, asm.R9, "exit"))
+		} else {
+			insns = append(insns,
+				asm.JEq.Imm(asm.R3, 0, "__fexit_no_skb"),
+				asm.Mov.Reg(asm.R8, asm.R3), // callee-saved skb ptr across skbRead
+			)
+			insns = append(insns, skbRead...)
+			insns = append(insns, asm.LoadMem(asm.R8, asm.R10, lenSlot, asm.Word))
+			insns = append(insns, emitFexitNhoffLookup("__fexit_skb_l3")...)
+			insns = append(insns, asm.Ja.Label("__apply"))
+			patchStaticRelJumps(insns, "__fexit_skb_l3", len(insns))
+			insns = append(insns, emitSkbL3AfterRead("exit")...)
+			insns = append(insns,
 				asm.JGT.Reg(asm.R1, asm.R9, "exit"),
 				asm.Ja.Label("__apply"),
 			)
-			patchStaticRelJumps(insns, "__fexit_fallback", len(insns))
+			patchStaticRelJumps(insns, "__fexit_no_skb", len(insns))
+			insns = append(insns, emitFexitNhoffLookup("exit")...)
+			patchStaticRelJumps(insns, "__apply", len(insns))
 		}
-		insns = append(insns, emitSkbL3("exit")...)
-		insns = append(insns, asm.JGT.Reg(asm.R1, asm.R9, "exit"))
-		patchStaticRelJumps(insns, "__apply", len(insns))
 	}
 
 	// Shared apply tail: R1 = validated l3_off <= R9.

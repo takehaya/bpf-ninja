@@ -303,23 +303,33 @@ func BenchmarkDatapathTuning(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		makeStaticHook := func(maxSpan uint32) *hook.Hook {
+		makeStaticHook := func(batched bool) *hook.Hook {
+			if batched {
+				return staticTCHook(tcTestHook, "static_hook")
+			}
+			// Literal pre-tuning staticSkbPrologue: 3 separate bpf_probe_read_kernel calls.
 			clone := *tcTestHook
 			clone.PacketPrologue = func() (asm.Instructions, error) {
 				insns := asm.Instructions{
 					asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord),
 					asm.LoadMem(asm.R6, asm.R1, 0, asm.DWord),
 				}
-				reads, slots, _ := emitBatchedProbeReads(asm.R6, -160, maxSpan, "exit", []probeField{
-					{offset: dataOff, size: 8},
-					{offset: lenOff, size: 4},
-					{offset: dataLenOff, size: 4},
-				})
-				insns = append(insns, reads...)
+				for _, field := range []struct {
+					offset uint32
+					slot   int32
+					size   int32
+				}{{dataOff, -160, 8}, {lenOff, -152, 4}, {dataLenOff, -148, 4}} {
+					insns = append(insns,
+						asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(field.offset)),
+						asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, field.slot),
+						asm.Mov.Imm(asm.R2, field.size), asm.FnProbeReadKernel.Call(),
+						asm.JNE.Imm(asm.R0, 0, "exit"),
+					)
+				}
 				return append(insns,
-					asm.LoadMem(asm.R7, asm.R10, slots[0], asm.DWord),
-					asm.LoadMem(asm.R9, asm.R10, slots[1], asm.Word),
-					asm.LoadMem(asm.R8, asm.R10, slots[2], asm.Word),
+					asm.LoadMem(asm.R7, asm.R10, -160, asm.DWord),
+					asm.LoadMem(asm.R9, asm.R10, -152, asm.Word),
+					asm.LoadMem(asm.R8, asm.R10, -148, asm.Word),
 					asm.Sub.Reg(asm.R9, asm.R8),
 					asm.Add.Reg(asm.R8, asm.R9),
 				), nil
@@ -327,7 +337,14 @@ func BenchmarkDatapathTuning(b *testing.B) {
 			return &clone
 		}
 
-		attachStatic := func(maxSpan uint32) (*Probe, asm.Instructions) {
+		if p, err := makeStaticHook(false).PacketPrologue(); err != nil || countProbeReads(p) != 3 {
+			b.Fatalf("baseline prologue reads=%d err=%v, want 3", countProbeReads(p), err)
+		}
+		if p, err := makeStaticHook(true).PacketPrologue(); err != nil || countProbeReads(p) != 1 {
+			b.Fatalf("tuned prologue reads=%d err=%v, want 1", countProbeReads(p), err)
+		}
+
+		attachStatic := func(batched bool) (*Probe, asm.Instructions) {
 			outer, inners, err := createShardedRingbuf("bench_i3")
 			if err != nil {
 				b.Fatal(err)
@@ -337,7 +354,7 @@ func BenchmarkDatapathTuning(b *testing.B) {
 				_ = probe.Close()
 				b.Fatal(err)
 			}
-			insns, err := buildTracingInsnsForHook(makeStaticHook(maxSpan), comp[0].out, filter.TargetFilters{}, outer.FD(), 0, probe.StatsMap.FD(), false, 0, nil, nil, 0)
+			insns, err := buildTracingInsnsForHook(makeStaticHook(batched), comp[0].out, filter.TargetFilters{}, outer.FD(), 0, probe.StatsMap.FD(), false, 0, nil, nil, 0)
 			if err != nil {
 				_ = probe.Close()
 				b.Fatal(err)
@@ -354,26 +371,26 @@ func BenchmarkDatapathTuning(b *testing.B) {
 		var baseInsns, tunedInsns asm.Instructions
 
 		for i := range trials {
-			runOne := func(maxSpan uint32) (float64, asm.Instructions) {
-				p, ins := attachStatic(maxSpan)
+			runOne := func(batched bool) (float64, asm.Instructions) {
+				p, ins := attachStatic(batched)
 				ns := runTestRunNsPerOp(b, target, pkt, repeat)
 				st, err := p.ExportStats()
 				if err != nil || st.Submitted != 0 {
 					_ = p.Close()
-					b.Fatalf("Item3 (maxSpan=%d) unexpected stats: %+v err=%v", maxSpan, st, err)
+					b.Fatalf("Item3 (batched=%v) unexpected stats: %+v err=%v", batched, st, err)
 				}
 				_ = p.Close()
 				return ns, ins
 			}
 			if i%2 == 0 {
-				nsA, insA := runOne(8) // 3 separate reads (pre-tuning)
+				nsA, insA := runOne(false) // 3 separate reads (pre-tuning)
 				baseSamples, baseInsns = append(baseSamples, nsA), insA
-				nsB, insB := runOne(staticBatchMaxSpan) // 1 batched read
+				nsB, insB := runOne(true) // 1 batched read
 				tunedSamples, tunedInsns = append(tunedSamples, nsB), insB
 			} else {
-				nsB, insB := runOne(staticBatchMaxSpan)
+				nsB, insB := runOne(true)
 				tunedSamples, tunedInsns = append(tunedSamples, nsB), insB
-				nsA, insA := runOne(8)
+				nsA, insA := runOne(false)
 				baseSamples, baseInsns = append(baseSamples, nsA), insA
 			}
 		}

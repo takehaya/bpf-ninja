@@ -10,6 +10,9 @@ import (
 )
 
 func TestGatedEarlySkipRunsBeforeHoldMap(t *testing.T) {
+	if _, _, _, err := hook.SkBuffPacketOffsets(); err != nil {
+		t.Skipf("kernel BTF not available: %v", err)
+	}
 	for _, kind := range []hook.Kind{hook.KindSockOps, hook.KindSkReuseport} {
 		t.Run(string(kind), func(t *testing.T) {
 			h, ok := hook.ByName(kind)
