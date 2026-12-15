@@ -72,8 +72,10 @@ func TestStaticPrologueBatchedReadCounts(t *testing.T) {
 	tc, _ := hook.ByName(hook.KindTC)
 	check("staticTCHook", staticTCHook(tc, "f"), 1)
 
-	nf, _ := hook.ByName(hook.KindNetfilter)
-	check("staticNFHook", staticNFHook(nf, "f", false), 2)
+	if _, err := hook.NFCtxSkbOffset(); err == nil {
+		nf, _ := hook.ByName(hook.KindNetfilter)
+		check("staticNFHook", staticNFHook(nf, "f", false), 2)
+	}
 
 	sr, _ := hook.ByName(hook.KindSkReuseport)
 	check("staticSkReuseportHook", staticSkReuseportHook(sr, false), 2)
