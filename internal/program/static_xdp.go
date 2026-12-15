@@ -248,6 +248,93 @@ func staticSkReuseportHook(h *hook.Hook, isFexit bool) *hook.Hook {
 	return &clone
 }
 
+// staticSockOpsHook skips pre-IP TX callbacks (HDR_OPT_LEN_CB and
+// WRITE_HDR_OPT_CB), reads struct bpf_sock_ops_kern.skb (falling back to
+// syn_skb), guards NULL and zero-length skbs, reads sk_buff fields, and applies
+// the backward L3 window shift via bpf_probe_read_kernel for static subprograms
+// whose R6 is a scalar. Identity stays the R6 ctx pointer (Mov.Reg(dst, R6)).
+func staticSockOpsHook(h *hook.Hook) *hook.Hook {
+	clone := *h
+	clone.PacketPrologue = func() (asm.Instructions, error) {
+		opOff, skbOff, synSkbOff, err := hook.SockOpsOffsets()
+		if err != nil {
+			return nil, fmt.Errorf("resolving struct bpf_sock_ops_kern offsets via BTF: %w", err)
+		}
+		dataOff, lenOff, dataLenOff, err := hook.SkBuffPacketOffsets()
+		if err != nil {
+			return nil, fmt.Errorf("resolving struct sk_buff offsets via BTF: %w", err)
+		}
+		headOff, netHdrOff, err := hook.SkBuffL3Offsets()
+		if err != nil {
+			return nil, fmt.Errorf("resolving struct sk_buff L3 offsets via BTF: %w", err)
+		}
+		haveSkb := asm.JNE.Imm(asm.R7, 0, "")
+		haveSkb.Offset = 9 // skip syn_skb probe_read (7 insns) + LoadMem + JEq 0
+		insns := asm.Instructions{
+			asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord),
+			asm.LoadMem(asm.R6, asm.R1, 0, asm.DWord),
+			asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(opOff)),
+			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -168),
+			asm.Mov.Imm(asm.R2, 1), asm.FnProbeReadKernel.Call(),
+			asm.JNE.Imm(asm.R0, 0, "exit"),
+			asm.LoadMem(asm.R2, asm.R10, -168, asm.Byte), // R2 = ctx->op (u8)
+			asm.JEq.Imm(asm.R2, hook.SockOpsHdrOptLenCB, "exit"),
+			asm.JEq.Imm(asm.R2, hook.SockOpsWriteHdrOptCB, "exit"),
+			asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(skbOff)),
+			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -168),
+			asm.Mov.Imm(asm.R2, 8), asm.FnProbeReadKernel.Call(),
+			asm.JNE.Imm(asm.R0, 0, "exit"),
+			asm.LoadMem(asm.R7, asm.R10, -168, asm.DWord), // R7 = ctx->skb
+			haveSkb,
+			asm.Mov.Reg(asm.R3, asm.R6), asm.Add.Imm(asm.R3, int32(synSkbOff)),
+			asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, -168),
+			asm.Mov.Imm(asm.R2, 8), asm.FnProbeReadKernel.Call(),
+			asm.JNE.Imm(asm.R0, 0, "exit"),
+			asm.LoadMem(asm.R7, asm.R10, -168, asm.DWord), // R7 = ctx->syn_skb
+			asm.JEq.Imm(asm.R7, 0, "exit"),                // packetless callback
+		}
+		for _, field := range []struct {
+			offset uint32
+			slot   int32
+			size   int32
+		}{
+			{dataOff, -160, 8},
+			{lenOff, -152, 4},
+			{dataLenOff, -148, 4},
+			{headOff, -176, 8},
+			{netHdrOff, -184, 2},
+		} {
+			insns = append(insns,
+				asm.Mov.Reg(asm.R3, asm.R7), asm.Add.Imm(asm.R3, int32(field.offset)),
+				asm.Mov.Reg(asm.R1, asm.R10), asm.Add.Imm(asm.R1, field.slot),
+				asm.Mov.Imm(asm.R2, field.size), asm.FnProbeReadKernel.Call(),
+				asm.JNE.Imm(asm.R0, 0, "exit"),
+			)
+		}
+		insns = append(insns,
+			asm.LoadMem(asm.R7, asm.R10, -160, asm.DWord), // R7 = skb->data
+			asm.LoadMem(asm.R9, asm.R10, -152, asm.Word),  // R9 = skb->len
+			asm.JEq.Imm(asm.R9, 0, "exit"),                // zero-length skb
+			asm.LoadMem(asm.R8, asm.R10, -148, asm.Word),  // R8 = skb->data_len
+			asm.Sub.Reg(asm.R9, asm.R8),                   // R9 = linear head length
+			asm.Add.Reg(asm.R8, asm.R9),                   // R8 = orig_len = skb->len
+			asm.LoadMem(asm.R2, asm.R10, -184, asm.Half),  // R2 = skb->network_header
+			asm.JEq.Imm(asm.R2, 0xffff, "exit"),
+			asm.LoadMem(asm.R3, asm.R10, -176, asm.DWord), // R3 = skb->head
+			asm.Add.Reg(asm.R3, asm.R2),                   // R3 = net_ptr = head + network_header
+			asm.JGT.Reg(asm.R3, asm.R7, "exit"),
+			asm.Mov.Reg(asm.R2, asm.R7),
+			asm.Sub.Reg(asm.R2, asm.R3), // R2 = delta = data - net_ptr
+			asm.JGT.Imm(asm.R2, 512, "exit"),
+			asm.Mov.Reg(asm.R7, asm.R3),
+			asm.Add.Reg(asm.R9, asm.R2),
+			asm.Add.Reg(asm.R8, asm.R2),
+		)
+		return insns, nil
+	}
+	return &clone
+}
+
 // staticFlowDissectorHook reads [ctx->data, ctx->data_end), nullable
 // ctx->skb, and flow_keys->nhoff from struct bpf_flow_dissector through
 // bpf_probe_read_kernel, matching hook.FlowDissectorStageHook.

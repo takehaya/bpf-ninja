@@ -10,6 +10,8 @@ import (
 	lwthost "github.com/takehaya/bpf-ninja/pkg/kunai/host/lwt"
 	nfhost "github.com/takehaya/bpf-ninja/pkg/kunai/host/netfilter"
 	srhost "github.com/takehaya/bpf-ninja/pkg/kunai/host/skreuseport"
+	skfhost "github.com/takehaya/bpf-ninja/pkg/kunai/host/socketfilter"
+	sohost "github.com/takehaya/bpf-ninja/pkg/kunai/host/sockops"
 	tchost "github.com/takehaya/bpf-ninja/pkg/kunai/host/tc"
 	xdphost "github.com/takehaya/bpf-ninja/pkg/kunai/host/xdp"
 )
@@ -31,7 +33,9 @@ func TestByProgramType(t *testing.T) {
 		{ebpf.LWTSeg6Local, KindLWT, true},
 		{ebpf.FlowDissector, KindFlowDissector, true},
 		{ebpf.SkReuseport, KindSkReuseport, true},
-		{ebpf.SocketFilter, "", false},
+		{ebpf.SocketFilter, KindSocketFilter, true},
+		{ebpf.SockOps, KindSockOps, true},
+		{ebpf.Kprobe, "", false},
 	}
 	for _, c := range cases {
 		h, ok := ByProgramType(c.pt)
@@ -46,7 +50,7 @@ func TestByProgramType(t *testing.T) {
 }
 
 func TestByName(t *testing.T) {
-	for _, k := range []Kind{KindXDP, KindTC, KindCgroupSKB, KindNetfilter, KindLWT, KindFlowDissector, KindSkReuseport} {
+	for _, k := range []Kind{KindXDP, KindTC, KindCgroupSKB, KindNetfilter, KindLWT, KindFlowDissector, KindSkReuseport, KindSocketFilter, KindSockOps} {
 		h, ok := ByName(k)
 		if !ok || h.Kind != k {
 			t.Errorf("ByName(%s) = %v, %v", k, h, ok)
@@ -76,6 +80,8 @@ func TestHookActionsMatchHostVocab(t *testing.T) {
 		{KindLWT, lwthost.Actions, func(k string) string { return "lwt:" + k }},
 		{KindFlowDissector, fdhost.Actions, func(k string) string { return "flow-dissector:" + k }},
 		{KindSkReuseport, srhost.Actions, func(k string) string { return "sk-reuseport:" + k }},
+		{KindSocketFilter, skfhost.Actions, func(k string) string { return "socket-filter:" + k }},
+		{KindSockOps, sohost.Actions, func(k string) string { return "sock-ops:" + k }},
 	}
 	for _, c := range cases {
 		h, ok := ByName(c.hook)

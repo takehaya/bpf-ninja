@@ -185,3 +185,17 @@ func dummyFilter() asm.Instructions {
 		asm.Mov.Imm(asm.R2, 1), // R2 = 1 (match)
 	}
 }
+
+func TestCompileStagesRawReturnDisablesCollapse(t *testing.T) {
+	norm, _, _, err := compileStages([]Stage{{Expr: "eth/ipv4 where action == SKF_PASS", IsFexit: true}}, true, ebpf.SocketFilter, nil)
+	if err != nil {
+		t.Fatalf("compileStages normalized: %v", err)
+	}
+	raw, _, _, err := compileStages([]Stage{{Expr: "eth/ipv4 where action == SKF_PASS", IsFexit: true, RawReturn: true}}, true, ebpf.SocketFilter, nil)
+	if err != nil {
+		t.Fatalf("compileStages raw: %v", err)
+	}
+	if len(norm[0].out.Main) != len(raw[0].out.Main)+2 {
+		t.Fatalf("expected RawReturn=true to omit the 2-insn collapse sequence: norm=%d raw=%d", len(norm[0].out.Main), len(raw[0].out.Main))
+	}
+}

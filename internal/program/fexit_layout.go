@@ -15,10 +15,18 @@ const savedReturnSlot int16 = -12
 // A negative offset selects bpf_get_func_ret when the BTF layout is unreliable.
 const fexitReturnViaHelper int16 = -1
 
-type savedReturnFetcher struct{}
+type savedReturnFetcher struct {
+	collapseNonZero bool
+}
 
-func (savedReturnFetcher) EmitFetch(dst asm.Register) asm.Instructions {
-	return asm.Instructions{asm.LoadMem(dst, asm.R10, savedReturnSlot, asm.Word)}
+func (f savedReturnFetcher) EmitFetch(dst asm.Register) asm.Instructions {
+	insns := asm.Instructions{asm.LoadMem(dst, asm.R10, savedReturnSlot, asm.Word)}
+	if f.collapseNonZero {
+		skip := asm.JEq.Imm(dst, 0, "")
+		skip.Offset = 1
+		insns = append(insns, skip, asm.Mov.Imm(dst, 1))
+	}
+	return insns
 }
 
 func fexitReturnOffsetFromSpec(spec *btf.Spec, name string) (int16, error) {

@@ -606,12 +606,14 @@ func lookupContext(typ ebpf.ProgramType) string {
 	switch typ {
 	case ebpf.XDP:
 		return "xdp_md"
-	case ebpf.SchedCLS, ebpf.SchedACT, ebpf.CGroupSKB, ebpf.LWTIn, ebpf.LWTOut, ebpf.LWTXmit, ebpf.LWTSeg6Local, ebpf.FlowDissector:
+	case ebpf.SchedCLS, ebpf.SchedACT, ebpf.CGroupSKB, ebpf.LWTIn, ebpf.LWTOut, ebpf.LWTXmit, ebpf.LWTSeg6Local, ebpf.FlowDissector, ebpf.SocketFilter:
 		return "__sk_buff"
 	case ebpf.Netfilter:
 		return "bpf_nf_ctx"
 	case ebpf.SkReuseport:
 		return "sk_reuseport_md"
+	case ebpf.SockOps:
+		return "bpf_sock_ops"
 	}
 	return ""
 }
@@ -1030,7 +1032,7 @@ func checkMapField(name string, typ btf.Type, size uint32) string {
 	if n, err := btf.Sizeof(typ); err != nil || n <= 0 || uint64(n) != uint64(size) {
 		return fmt.Sprintf("map %s BTF size does not match map size %d", name, size)
 	}
-	if s, ok := btf.UnderlyingType(typ).(*btf.Struct); ok && (s.Name == "xdp_md" || s.Name == "__sk_buff" || s.Name == "bpf_nf_ctx" || s.Name == "sk_reuseport_md" || s.Name == "bpf_dynptr") {
+	if s, ok := btf.UnderlyingType(typ).(*btf.Struct); ok && (s.Name == "xdp_md" || s.Name == "__sk_buff" || s.Name == "bpf_nf_ctx" || s.Name == "sk_reuseport_md" || s.Name == "bpf_sock_ops" || s.Name == "bpf_dynptr") {
 		return fmt.Sprintf("map %s type %q has a special global-function pointer ABI", name, s.Name)
 	}
 	return ""

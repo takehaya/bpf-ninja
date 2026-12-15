@@ -232,3 +232,90 @@ func TestEntryModeUnchanged(t *testing.T) {
 		t.Errorf("InterfaceIndex = %d, want 0", ci.InterfaceIndex)
 	}
 }
+
+func TestCollapseNonZeroAction(t *testing.T) {
+	actions := []ActionName{
+		{Value: 0, Name: "socket-filter:SKF_DROP"},
+		{Value: 1, Name: "socket-filter:SKF_PASS"},
+	}
+
+	t.Run("collapsed", func(t *testing.T) {
+		var buf bytes.Buffer
+		w := newTestWriter(&buf, Config{
+			IsFexit:               true,
+			CollapseNonZeroAction: true,
+			HookName:              "socket-filter",
+			Actions:               actions,
+		})
+		for _, act := range []uint32{0, 60, 128, 1500} {
+			if err := w.Write(capture.Packet{
+				Timestamp: time.Unix(1000000, 0),
+				Data:      testPktData,
+				Action:    act,
+				Mode:      1,
+			}); err != nil {
+				t.Fatalf("Write action=%d: %v", act, err)
+			}
+		}
+		if err := w.Flush(); err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
+		r, err := pcapgo.NewNgReader(&buf, pcapgo.DefaultNgReaderOptions)
+		if err != nil {
+			t.Fatalf("NewNgReader: %v", err)
+		}
+		wantIfaces := []int{0, 1, 1, 1}
+		for i, want := range wantIfaces {
+			_, ci, err := r.ReadPacketData()
+			if err != nil {
+				t.Fatalf("ReadPacketData[%d]: %v", i, err)
+			}
+			if ci.InterfaceIndex != want {
+				t.Errorf("pkt %d: InterfaceIndex = %d, want %d", i, ci.InterfaceIndex, want)
+			}
+		}
+		if r.NInterfaces() != 2 {
+			t.Fatalf("NInterfaces = %d, want 2", r.NInterfaces())
+		}
+	})
+
+	t.Run("raw_return_uncollapsed", func(t *testing.T) {
+		var buf bytes.Buffer
+		w := newTestWriter(&buf, Config{
+			IsFexit:               true,
+			CollapseNonZeroAction: true,
+			RawReturn:             true,
+			HookName:              "socket-filter",
+			Actions:               []ActionName{{Value: 0, Name: "return:0x00000000"}},
+		})
+		for _, act := range []uint32{0, 60, 128, 1500} {
+			if err := w.Write(capture.Packet{
+				Timestamp: time.Unix(1000000, 0),
+				Data:      testPktData,
+				Action:    act,
+				Mode:      1,
+			}); err != nil {
+				t.Fatalf("Write action=%d: %v", act, err)
+			}
+		}
+		if err := w.Flush(); err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
+		r, err := pcapgo.NewNgReader(&buf, pcapgo.DefaultNgReaderOptions)
+		if err != nil {
+			t.Fatalf("NewNgReader: %v", err)
+		}
+		for i := range 4 {
+			_, ci, err := r.ReadPacketData()
+			if err != nil {
+				t.Fatalf("ReadPacketData[%d]: %v", i, err)
+			}
+			if ci.InterfaceIndex != i {
+				t.Errorf("pkt %d: InterfaceIndex = %d, want %d", i, ci.InterfaceIndex, i)
+			}
+		}
+		if r.NInterfaces() != 4 {
+			t.Fatalf("NInterfaces = %d, want 4", r.NInterfaces())
+		}
+	})
+}

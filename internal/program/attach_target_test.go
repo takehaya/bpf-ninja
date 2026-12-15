@@ -75,8 +75,10 @@ func TestStaticProbeReadHook(t *testing.T) {
 	forms := map[hook.Kind]func(h *hook.Hook, isFexit bool) *hook.Hook{
 		hook.KindXDP:       func(h *hook.Hook, isFexit bool) *hook.Hook { return staticXDPHook(h, isFexit) },
 		hook.KindTC:        func(h *hook.Hook, _ bool) *hook.Hook { return staticTCHook(h, "static_fn") },
-		hook.KindCgroupSKB: func(h *hook.Hook, _ bool) *hook.Hook { return staticTCHook(h, "static_fn") },
-		hook.KindNetfilter: func(h *hook.Hook, isFexit bool) *hook.Hook { return staticNFHook(h, "static_fn", isFexit) },
+		hook.KindCgroupSKB:    func(h *hook.Hook, _ bool) *hook.Hook { return staticTCHook(h, "static_fn") },
+		hook.KindNetfilter:    func(h *hook.Hook, isFexit bool) *hook.Hook { return staticNFHook(h, "static_fn", isFexit) },
+		hook.KindSocketFilter: func(h *hook.Hook, _ bool) *hook.Hook { return staticTCHook(h, "static_fn") },
+		hook.KindSockOps:      func(h *hook.Hook, _ bool) *hook.Hook { return staticSockOpsHook(h) },
 	}
 	for kind, form := range forms {
 		h, ok := hook.ByName(kind)
