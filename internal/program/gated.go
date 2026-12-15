@@ -338,8 +338,8 @@ func buildGatedExitInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targe
 	}
 	insns := prologue
 	if deferPrologue {
-		// Fault-handled ctx reads may fail: return the depth and consume the
-		// hold first. Direct-load hooks retain their original instruction order.
+		// Fault-handled ctx reads or prologues that can exit early may skip
+		// capture: return the depth and consume the hold first.
 		insns = asm.Instructions{asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord)}
 	}
 	insns = append(insns, loadSavedReturn(returnOffset)...)

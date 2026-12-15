@@ -28,6 +28,7 @@ const (
 	KindNetfilter     Kind = "netfilter"
 	KindLWT           Kind = "lwt"
 	KindFlowDissector Kind = "flow-dissector"
+	KindSkReuseport   Kind = "sk-reuseport"
 )
 
 // Hook describes one attach-target kind.
@@ -48,6 +49,12 @@ type Hook struct {
 	// the caller's "exit" label; the static context fallbacks in
 	// internal/program also use stack -160..-145.
 	PacketPrologue func() (asm.Instructions, error)
+
+	// PrologueCanExit reports whether PacketPrologue can jump to "exit"
+	// (e.g. NULL ctx->skb during socket migration or failed L3 reconstruction).
+	// Gated fexit defers running such prologues until after holdDepth is
+	// returned so an early exit cannot leak depth.
+	PrologueCanExit bool
 
 	// OuterVlanTag, when set, emits instructions that load the outer VLAN
 	// tag the kernel keeps in the ctx's metadata (R6 = ctx): R2 = the
@@ -94,7 +101,7 @@ type ActionName struct {
 
 // registry lists all supported hooks. Order defines the wording of
 // SupportedLabel (and therefore user-facing error messages).
-var registry = []*Hook{xdpHook, tcHook, cgroupSKBHook, netfilterHook, lwtHook, flowDissectorHook}
+var registry = []*Hook{xdpHook, tcHook, cgroupSKBHook, netfilterHook, lwtHook, flowDissectorHook, skReuseportHook}
 
 // ByProgramType finds the hook covering pt. The single lookup replaces
 // the per-site `pt == XDP || pt == SchedCLS || ...` supported-type checks.

@@ -814,6 +814,8 @@ func staticProbeReadHook(h *hook.Hook, funcName string, isFexit bool) *hook.Hook
 		return staticNFHook(h, funcName, isFexit)
 	case hook.KindFlowDissector:
 		return staticFlowDissectorHook(h, isFexit, 0, 0)
+	case hook.KindSkReuseport:
+		return staticSkReuseportHook(h, isFexit)
 	default:
 		return staticTCHook(h, funcName)
 	}
@@ -853,7 +855,7 @@ func (plan *attachPlan) observerInsns(si int, site targetSite, targetHook *hook.
 	case plan.gated && !st.IsFexit:
 		return buildGatedEntryInsns(targetHook, c.out, tf, plan.holdFD, plan.holdStopFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, plan.gateFD)
 	case plan.gated:
-		return buildGatedExitInsns(targetHook, c.out, tf, plan.eventsFD, plan.holdFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, returnOffset, plan.gateFD, probeRead)
+		return buildGatedExitInsns(targetHook, c.out, tf, plan.eventsFD, plan.holdFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, returnOffset, plan.gateFD, probeRead || targetHook.PrologueCanExit)
 	case plan.recording:
 		return buildRecordingInsns(targetHook, c.out, tf, plan.eventsFD, plan.scratchFD, plan.statsFD, st.IsFexit, returnOffset, c.slots, c.pktRefs, plan.gateFD, site.rec, uint8(site.slot+1), site.snap)
 	default:

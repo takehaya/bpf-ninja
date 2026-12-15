@@ -610,20 +610,23 @@ func lookupContext(typ ebpf.ProgramType) string {
 		return "__sk_buff"
 	case ebpf.Netfilter:
 		return "bpf_nf_ctx"
+	case ebpf.SkReuseport:
+		return "sk_reuseport_md"
 	}
 	return ""
 }
 
 // ctxRead is a hook's first instruction, a read of its context's allowed field:
-// 8 bytes from struct bpf_nf_ctx (whose verifier allows only 8-byte reads),
-// 4 bytes at offset 76 (__sk_buff.data) for flow dissector (flow_dissector_is_valid_access
-// forbids offset 0 __sk_buff.len), and 4 bytes at offset 0 for the other contexts.
+// 8 bytes from struct bpf_nf_ctx or struct sk_reuseport_md (whose offset-0
+// fields are 8-byte pointers), 4 bytes at offset 76 (__sk_buff.data) for flow
+// dissector (flow_dissector_is_valid_access forbids offset 0 __sk_buff.len),
+// and 4 bytes at offset 0 for the other contexts.
 func ctxRead(typ ebpf.ProgramType, ctx btf.Type) asm.Instruction {
 	if typ == ebpf.FlowDissector {
 		return asm.LoadMem(asm.R0, asm.R1, 76, asm.Word)
 	}
 	if p, ok := btf.UnderlyingType(ctx).(*btf.Pointer); ok {
-		if s, ok := btf.UnderlyingType(p.Target).(*btf.Struct); ok && s.Name == "bpf_nf_ctx" {
+		if s, ok := btf.UnderlyingType(p.Target).(*btf.Struct); ok && (s.Name == "bpf_nf_ctx" || s.Name == "sk_reuseport_md") {
 			return asm.LoadMem(asm.R0, asm.R1, 0, asm.DWord)
 		}
 	}
@@ -1027,7 +1030,7 @@ func checkMapField(name string, typ btf.Type, size uint32) string {
 	if n, err := btf.Sizeof(typ); err != nil || n <= 0 || uint64(n) != uint64(size) {
 		return fmt.Sprintf("map %s BTF size does not match map size %d", name, size)
 	}
-	if s, ok := btf.UnderlyingType(typ).(*btf.Struct); ok && (s.Name == "xdp_md" || s.Name == "__sk_buff" || s.Name == "bpf_nf_ctx" || s.Name == "bpf_dynptr") {
+	if s, ok := btf.UnderlyingType(typ).(*btf.Struct); ok && (s.Name == "xdp_md" || s.Name == "__sk_buff" || s.Name == "bpf_nf_ctx" || s.Name == "sk_reuseport_md" || s.Name == "bpf_dynptr") {
 		return fmt.Sprintf("map %s type %q has a special global-function pointer ABI", name, s.Name)
 	}
 	return ""

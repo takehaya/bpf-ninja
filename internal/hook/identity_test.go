@@ -52,6 +52,23 @@ func TestIdentityFlowDissector(t *testing.T) {
 	}
 }
 
+// TestIdentitySkReuseport pins sk-reuseport to ctx->skb (loaded from R6 at the
+// BTF-resolved offset on struct sk_reuseport_kern).
+func TestIdentitySkReuseport(t *testing.T) {
+	skbOff, err := SkReuseportSkbOffset()
+	if err != nil {
+		t.Skipf("kernel BTF unavailable: %v", err)
+	}
+	insns, err := skReuseportHook.Identity(asm.R1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := asm.LoadMem(asm.R1, asm.R6, int16(skbOff), asm.DWord)
+	if len(insns) != 1 || fmt.Sprint(insns[0]) != fmt.Sprint(want) {
+		t.Fatalf("sk-reuseport identity = %v, want %v", insns, want)
+	}
+}
+
 // TestIdentityEveryHook makes sure no registered hook is left without
 // an identity loader (a nil func would panic at capture build time).
 func TestIdentityEveryHook(t *testing.T) {

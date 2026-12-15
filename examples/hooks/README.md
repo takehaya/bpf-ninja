@@ -12,6 +12,7 @@ default static binary (`make build`) and the libpcap build (`make build-libpcap`
 |---|---|---|---|
 | `lwt` | `lwt/` | `lwt_in`, `lwt_out`, `lwt_xmit`, `lwt_seg6local` | `LINKTYPE_RAW` (101) |
 | `flow-dissector` | `flow-dissector/` | `flow_dissector` | `LINKTYPE_RAW` (101) |
+| `sk-reuseport` | `sk-reuseport/` | `sk_reuseport` | `LINKTYPE_RAW` (101) |
 
 ## Quick Start
 
@@ -44,3 +45,13 @@ directory.
 - Live netns `skb_flow_dissect` invocations pass L3 (IP) headers at `ctx->data`,
   so Kunai filters root at `ipv4/...` or `ipv6/...` and pcap-ng output uses
   `LINKTYPE_RAW` (101).
+
+## SK_REUSEPORT Notes
+
+- `SK_REUSEPORT` programs receive `struct sk_reuseport_kern *` at `fentry`/`fexit`,
+  where `skb->data` starts at the L4 (UDP/TCP) header. `bpf-ninja` shifts the
+  packet window back to `skb->head + skb->network_header` so Kunai filters root
+  at `ipv4/...` or `ipv6/...` and pcap-ng output uses `LINKTYPE_RAW` (101).
+- During `SO_REUSEPORT` listener close / socket migration (`reuseport_migrate_sock`),
+  the kernel invokes `SK_REUSEPORT` with `ctx->skb == NULL`; `bpf-ninja` skips
+  those invocations cleanly.

@@ -19,8 +19,9 @@ var flowDissectorHook = &Hook{
 	// skb-less dissection (eth_get_headlen, XDP, BPF_PROG_TEST_RUN), so the
 	// prologue reads [ctx->data, ctx->data_end) directly and only loads skb->len
 	// when ctx->skb is non-NULL.
-	PacketPrologue: flowDissectorPacketPrologue,
-	Identity:       flowDissectorIdentity,
+	PacketPrologue:  flowDissectorPacketPrologue,
+	PrologueCanExit: true,
+	Identity:        flowDissectorIdentity,
 	EntryCaps:      fdhost.EntryCapabilities,
 	FexitCaps:      fdhost.FexitCapabilities,
 	// Mirrors fdhost.Actions; consistency is asserted by
