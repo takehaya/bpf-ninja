@@ -109,7 +109,7 @@ A static function that accepts direct reads keeps them.
 Before taking that path, the capture checks that every call of the static function passes the program context as its first argument.
 [Check that the callers pass the context](cli/capture.md#check-that-the-callers-pass-the-context) lists what the check refuses.
 Hooks that `inject-run` generated carry the tag `bpf-ninja:hook` and skip that check because their first argument is the saved program context.
-On this path, `sk_buff`-backed hooks capture only the linear packet head. At a tc hook, a filter expression together with `--tc-vlan-reinsert` is refused.
+On this path, `sk_buff`-backed hooks capture only the linear packet head. At a tc or socket-filter hook, a filter expression together with `--tc-vlan-reinsert` is refused.
 
 ## Capture at one site
 

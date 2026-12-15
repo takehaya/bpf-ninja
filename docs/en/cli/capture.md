@@ -330,8 +330,8 @@ For static wrapper hooks (`netfilter`, `sk-reuseport`, `sock-ops`, `flow-dissect
 For `sk_buff` hooks, the captured range is limited to the `len - data_len` bytes of the linear head and excludes fragments.
 If a read fails, or if L3 reconstruction fails on `sk-reuseport` or `sock-ops`, the packet is not captured.
 
-In tc, a filter with `--tc-vlan-reinsert` on this path is rejected with `--tc-vlan-reinsert is not supported at static tc function "NAME"`.
-For non-tc hooks, that flag has no effect.
+In `tc` and `socket-filter`, a filter with `--tc-vlan-reinsert` on this path is rejected with `--tc-vlan-reinsert is not supported at static tc function "NAME"`.
+For the other hooks, that flag has no effect.
 
 Exit and gated captures on these paths also need `bpf_get_func_ret`, available in upstream Linux 5.17 and later, to get the action.
 The kernel may have discarded the BTF prototype, so bpf-ninja does not guess the position of the return value from the number of arguments.

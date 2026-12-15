@@ -110,7 +110,7 @@ test matrix の中では 6.1、6.6、6.12、6.15 がこれに当たり、`"stati
 この経路を使う前に、capture は static 関数のすべての呼び出しが第 1 引数にプログラムの context を渡していることを確かめます。
 検査が拒否する場合は [呼び出し元が context を渡しているかを確かめる](cli/capture.md#呼び出し元が-context-を渡しているかを確かめる) にあります。
 `inject-run` が生成し、`bpf-ninja:hook` のタグが付いた hook では、第 1 引数が保存済みのプログラムの context であるためこの検査を省きます。
-この経路では、`sk_buff` 系の hook はパケットの線形ヘッドだけを取ります。tc の hook では、フィルタの式と `--tc-vlan-reinsert` を一緒に指定すると拒否されます。
+この経路では、`sk_buff` 系の hook はパケットの線形ヘッドだけを取ります。tc と socket-filter の hook では、フィルタの式と `--tc-vlan-reinsert` を一緒に指定すると拒否されます。
 
 ## site を 1 つ選んで取る
 

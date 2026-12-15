@@ -342,8 +342,8 @@ static な `sk_buff` 系 hook (`tc`、`cgroup-skb`、`lwt`、`socket-filter`、`
 `sk_buff` 系のキャプチャ範囲は線形ヘッドの `len - data_len` bytes に限られ、fragment は含みません。
 読み取りや `sk-reuseport`/`sock-ops` の L3 復元に失敗した場合はキャプチャしません。
 
-tc ではこの経路で `--tc-vlan-reinsert` を指定してフィルタを使うと、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。
-tc 以外の hook ではこのフラグは効果がありません。
+`tc` と `socket-filter` ではこの経路で `--tc-vlan-reinsert` を指定してフィルタを使うと、`--tc-vlan-reinsert is not supported at static tc function "NAME"` として拒否します。
+それ以外の hook ではこのフラグは効果がありません。
 
 これらの経路で exit と gated キャプチャを使うには、action を取得するために、upstream Linux 5.17 以降にある `bpf_get_func_ret` も必要です。
 カーネルが BTF プロトタイプを破棄している可能性があるため、引数の数から戻り値の位置を推測しません。
