@@ -43,7 +43,7 @@ The output is target-agnostic: it assumes only a contiguous packet window betwee
 go get github.com/takehaya/bpf-ninja/pkg/kunai
 ```
 
-Requires Go 1.25+.
+Requires Go 1.26+.
 
 ## Quick start
 

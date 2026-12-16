@@ -62,7 +62,7 @@ tests that read specific guides and generated references.
 If a new Go test reads a guide, include that path in
 [`docs-check.yml`](.github/workflows/docs-check.yml).
 
-Use Go 1.25 or later on Linux.
+Use Go 1.26 or later on Linux.
 The default build is static and needs no libpcap:
 
 ```sh

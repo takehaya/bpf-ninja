@@ -469,7 +469,7 @@ CI では、`regionval` の workflow が `tools/regionval`、`go.mod`、また�
 | site の中心にある kfunc | site の中心の kfunc 呼び出しは helper 呼び出しのように振る舞い、元と同じ kernel 関数に解決されます |
 | helper の引数の表 | `core/helperargs_gen.go` の表です。`tools/helpergen` が Linux 7.0.13 から生成し、`pkg/injectcheck` の `helperReads` と test で比べます |
 | 証明の外のコード | wire の decoder、命令の分類、func_info と BTF の parser、window の分割と種類の決定がここに当たります。`dafny/contract`、値のコピーの形を確かめる `copyBlock`、境目が `RB` の hook 呼び出しを window 外へ出さないことを確かめる `rbKept`、`result.go` の判定のまとめ、`regionvaldafny` の変換、および `pkg/injectcheck` 全体も含みます |
-| 翻訳とツール | `dafny translate go` の翻訳、`DafnyRuntimeGo` v4.11.0、Dafny 4.11.0 と同梱の Z3 4.12.1、Go の toolchain です |
+| 翻訳とツール | `dafny translate go` の翻訳、`DafnyRuntimeGo` v4.11.3、Dafny 4.11.0 と同梱の Z3 4.12.1、Go の toolchain です |
 | 実行環境 | 検査したバイト列が kernel の読むバイト列と同じであることです。`inject-run` は validator の実行後に読み直しますが、その後の兄弟スレッドによる書き込みと、関数の record は確かめません |
 | kernel | verifier と JIT の正しさです。fast-call の pattern と隠れた引数で、verifier が両方のプログラムを同じように扱うことも含みます |
 

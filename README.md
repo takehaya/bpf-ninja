@@ -107,7 +107,7 @@ The Japanese pages are listed in [docs/ja/README.md](docs/ja/README.md).
 
 - Linux kernel 5.8 or later with BTF (`/sys/kernel/btf/vmlinux`)
 - Root privileges
-- Go 1.25 or later to build. Release binaries do not need Go.
+- Go 1.26 or later to build. Release binaries do not need Go.
 - For the optional `enable_libpcap` build only: libpcap at runtime, plus a C compiler and libpcap-dev to build from source
 
 Some features need a newer kernel or a program already loaded.

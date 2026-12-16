@@ -24,7 +24,7 @@ otherwise). Its only input is the capture file.
 
 ## Running it
 
-Go 1.25 or later is needed. `scripts/corpus.sh` also needs `jq`, `make lint`
+Go 1.26 or later is needed. `scripts/corpus.sh` also needs `jq`, `make lint`
 needs golangci-lint, and the proof steps need Dafny (see
 [Dafny core](#dafny-core)).
 
@@ -425,7 +425,7 @@ wrong.
   that translation keeps the meaning of the verified code. `make
   dafny-check-gen` checks that the files match a fresh translation, not that
   the translation is correct.
-- **The Dafny Go runtime.** `github.com/dafny-lang/DafnyRuntimeGo/v4` v4.11.0,
+- **The Dafny Go runtime.** `github.com/dafny-lang/DafnyRuntimeGo/v4` v4.11.3,
   which the generated Go calls for integers, sequences and sets.
 - **The wrapper.** `dafny/regionvaldafny` converts the window bytes and the
   spec to Dafny values and the verdict back.
