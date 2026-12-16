@@ -14,12 +14,10 @@ html:has(main > .docs-home):not(:has(main > h1)) {
     --icons-hover: var(--links);
 
     &:is(.light, :not(.js)) {
-        --bg: var(--paper);
         --fg: #3f4140;
         --heading: var(--ink);
         --links: var(--indigo);
         --sidebar-active: var(--links);
-        --sidebar-bg: #f3efe5;
         --sidebar-fg: #454642;
         --icons: #566165;
     }
@@ -29,9 +27,7 @@ html:has(main > .docs-home):not(:has(main > h1)) {
         --sidebar-active: var(--links);
     }
     &.navy {
-        --bg: #192329;
         --fg: #ccd0cd;
-        --sidebar-bg: #233137;
         --sidebar-fg: #ced4cf;
     }
     &.rust {
