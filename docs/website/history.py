@@ -94,7 +94,7 @@ def snapshot(root: Path, sha: str, approved: set[str]) -> dict[str, str]:
             continue
         if path in approved or re.fullmatch(
                 r"docs/(?:figures/svg/[\w.-]+\.svg|icons/kunai/logo-[bw]\.svg|"
-                r"icons/mascot/bpf-ninja-mascot-transparent-512\.png|"
+                r"icons/mascot/(?:bpf-ninja-mascot-transparent-512\.png|nasu-gata\.svg)|"
                 r"images/256px/kunai-logo-dark-256\.png)", path):
             result[path] = oid
     return result

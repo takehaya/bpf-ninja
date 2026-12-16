@@ -65,7 +65,7 @@
                 try {
                     localStorage.setItem(LANG_KEY, lang);
                 } catch (e) {
-                    // Without storage the root page uses the browser's languages.
+                    // The link still works, but the next visit uses the site's default.
                 }
             });
         } else {
