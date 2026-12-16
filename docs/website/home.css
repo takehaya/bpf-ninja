@@ -1,8 +1,29 @@
+/* Source colors from docs/icons. The first four match figures/tikz/ninja-palette.inc. */
+:root {
+    --ninja-ink: #0f172a;
+    --ninja-blue: #0068ff;
+    --ninja-cyan: #00ccfe;
+    --ninja-mint: #00cca6;
+    --kunai-rose: #ec7a9b;
+    --mascot-violet: #8525c5;
+}
+
 /* The introduction doubles as the book's index and is also in print.html. */
 .docs-home {
+    --links: color-mix(in srgb, var(--ninja-blue) 83%, var(--heading));
+    --accent-weight: 53%;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     column-gap: 3rem;
+}
+
+.light .docs-home, html:not(.js) .docs-home { --heading: var(--ninja-ink); }
+:is(.navy, .coal, .ayu) .docs-home {
+    --links: color-mix(in srgb, var(--ninja-blue) 44%, var(--heading));
+}
+.rust .docs-home {
+    --links: color-mix(in srgb, var(--ninja-blue) 68%, var(--heading));
+    --accent-weight: 38%;
 }
 
 .docs-hero, .guide-grid, .docs-home h2 { grid-column: 1 / -1; }
@@ -50,7 +71,7 @@
     position: absolute;
     pointer-events: none;
     inset: 0 0 0 58%;
-    background: radial-gradient(color-mix(in srgb, var(--links) 26%, transparent) 1px, transparent 1.5px)
+    background: radial-gradient(color-mix(in srgb, var(--ninja-cyan) 36%, transparent) 1px, transparent 1.5px)
                 center / 17px 17px;
     mask-image: radial-gradient(ellipse, black 32%, transparent 72%);
 }
@@ -83,18 +104,31 @@
     margin: 0;
 }
 
+/* Mix each accent with the theme's heading color for text and background for fills. */
+.docs-hero > p a, .guide-grid li {
+    --accent: var(--ninja-blue);
+    --tone: color-mix(in srgb, var(--accent) var(--accent-weight), var(--heading));
+    --wash: color-mix(in srgb, var(--accent) 8%, var(--bg));
+    --tile: color-mix(in srgb, var(--accent) 16%, var(--bg));
+}
+
+.docs-hero > p a + a, .guide-grid li:has(.fa-filter) { --accent: var(--ninja-mint); }
+.guide-grid li:has(.fa-code-fork) { --accent: var(--mascot-violet); }
+.guide-grid li:has(.fa-wrench) { --accent: var(--kunai-rose); }
+
 .content .docs-hero > p a {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     padding: 0.6em 1.1em;
     line-height: 1.5;
-    border: 1px solid var(--line);
+    border: 1px solid color-mix(in srgb, var(--tone) 55%, var(--bg));
     border-radius: 8px;
     font-size: 1.5rem;
     font-weight: 650;
     text-decoration: none;
-    color: var(--heading);
+    color: var(--tone);
+    background: var(--wash);
 }
 
 .content .docs-hero > p a:first-child {
@@ -108,9 +142,14 @@
     margin-left: 0.6em;
 }
 
-.content .docs-hero > p a:hover {
-    box-shadow: 0 2px 8px #143f8421;
-    border-color: var(--links);
+.content .docs-hero > p a:first-child:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--links) 80%, var(--heading));
+}
+
+.content .docs-hero > p a + a:is(:hover, :focus-visible) {
+    background: var(--tile);
+    border-color: currentColor;
+    outline-color: currentColor;
 }
 
 .docs-hero + h2 {
@@ -130,12 +169,13 @@
 
 .guide-grid li {
     position: relative;
-    border: 1px solid var(--line);
+    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
+    background: color-mix(in srgb, var(--accent) 4%, var(--bg));
     border-radius: 12px;
     padding: 20px 20px 20px 72px;
     margin: 0;
     line-height: 1.7;
-    color: var(--muted);
+    color: var(--fg);
     font-size: 1.5rem;
 }
 
@@ -148,13 +188,9 @@
     line-height: 38px;
     text-align: center;
     border-radius: 10px;
-    color: #165bd4;
-    background: #e7efff;
+    color: var(--tone);
+    background: var(--tile);
 }
-
-.guide-grid .fa-filter { background: #dbf8f2; color: #007668; }
-.guide-grid .fa-code-fork { background: #f1ebff; color: #7740c9; }
-.guide-grid .fa-wrench { background: #fff1d9; color: #a45208; }
 
 .content .guide-grid a {
     display: block;
@@ -173,10 +209,18 @@
     inset: 0;
     padding: 20px;
     text-align: right;
-    color: var(--muted);
+    color: var(--tone);
 }
-.guide-grid li:is(:hover, :focus-within) { border-color: var(--links); }
-.content .guide-grid li:is(:hover, :focus-within) a { color: var(--links); }
+.guide-grid li:is(:hover, :focus-within) {
+    background: var(--wash);
+    border-color: var(--tone);
+}
+.content .guide-grid li:is(:hover, :focus-within) a { color: var(--tone); }
+.guide-grid li:has(a:focus-visible) {
+    outline: 2px solid var(--tone);
+    outline-offset: 3px;
+}
+.guide-grid li:has(a:focus-visible) a { outline: none; }
 
 @media (max-width: 760px) {
     .docs-home { display: block; }
