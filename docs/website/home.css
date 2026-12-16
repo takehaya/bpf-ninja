@@ -1,30 +1,58 @@
-/* Source colors from docs/icons. The first four match figures/tikz/ninja-palette.inc. */
+/* Ink and unbleached paper, with indigo, green, aubergine and vermilion seals. */
 :root {
-    --ninja-ink: #0f172a;
-    --ninja-blue: #0068ff;
-    --ninja-cyan: #00ccfe;
-    --ninja-mint: #00cca6;
-    --kunai-rose: #ec7a9b;
-    --mascot-violet: #8525c5;
+    --indigo: #254e65;
+    --bamboo: #386751;
+    --aubergine: #5d4967;
+    --vermilion: #a83d2b;
+    --paper: #fdfaf3;
+    --ink: #25292b;
 }
 
-/* The introduction doubles as the book's index and is also in print.html. */
+/* print.html also starts with .docs-home, then adds chapter headings to main.
+   Only recolor the page and navigation for the standalone introduction. */
+html:has(main > .docs-home):not(:has(main > h1)) {
+    --icons-hover: var(--links);
+
+    &:is(.light, :not(.js)) {
+        --bg: var(--paper);
+        --fg: #3f4140;
+        --heading: var(--ink);
+        --links: var(--indigo);
+        --sidebar-active: var(--links);
+        --sidebar-bg: #f3efe5;
+        --sidebar-fg: #454642;
+        --icons: #566165;
+    }
+    &:is(.navy, .coal, .ayu) {
+        --heading: var(--paper);
+        --links: #a6c6ce;
+        --sidebar-active: var(--links);
+    }
+    &.navy {
+        --bg: #192329;
+        --fg: #ccd0cd;
+        --sidebar-bg: #233137;
+        --sidebar-fg: #ced4cf;
+    }
+    &.rust {
+        --links: var(--indigo);
+        --sidebar-active: #e9c6a2;
+    }
+}
+
 .docs-home {
-    --links: color-mix(in srgb, var(--ninja-blue) 83%, var(--heading));
-    --accent-weight: 53%;
+    --surface: color-mix(in srgb, var(--bg) 45%, white);
+    --accent-weight: 100%;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     column-gap: 3rem;
 }
 
-.light .docs-home, html:not(.js) .docs-home { --heading: var(--ninja-ink); }
 :is(.navy, .coal, .ayu) .docs-home {
-    --links: color-mix(in srgb, var(--ninja-blue) 44%, var(--heading));
-}
-.rust .docs-home {
-    --links: color-mix(in srgb, var(--ninja-blue) 68%, var(--heading));
+    --surface: color-mix(in srgb, var(--paper) 4%, var(--bg));
     --accent-weight: 38%;
 }
+.rust .docs-home { --accent-weight: 84%; }
 
 .docs-hero, .guide-grid, .docs-home h2 { grid-column: 1 / -1; }
 .docs-home h3 { margin: 0.7em 0 0; }
@@ -39,14 +67,13 @@
 .docs-home { grid-auto-flow: dense; }
 
 .docs-hero {
-    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1.6fr) 1fr;
     align-items: center;
     padding: 3.4rem 0;
 }
 
-.docs-hero > img, .mascot-story {
+.docs-hero > img, .mascot-story, .docs-hero::before {
     grid-column: 2;
     grid-row: 1 / 4;
     justify-self: center;
@@ -66,14 +93,24 @@
 }
 .mascot-story img { width: 100%; height: auto; }
 
+/* Stagger concentric arcs by half a tile for a seigaiha wave pattern. */
 .docs-hero::before {
+    --wave: var(--bg) 4px, var(--links) 4.5px 5.5px, var(--bg) 6px 10px,
+            var(--links) 10.5px 11.5px, var(--bg) 12px 16px,
+            var(--links) 16.5px 17.5px, var(--bg) 18px 22px,
+            var(--links) 22.5px 23.5px, transparent 24px;
     content: "";
-    position: absolute;
     pointer-events: none;
-    inset: 0 0 0 58%;
-    background: radial-gradient(color-mix(in srgb, var(--ninja-cyan) 36%, transparent) 1px, transparent 1.5px)
-                center / 17px 17px;
-    mask-image: radial-gradient(ellipse, black 32%, transparent 72%);
+    z-index: 0;
+    aspect-ratio: 1;
+    margin-bottom: 3.2rem;
+    border-radius: 50%;
+    opacity: 0.12;
+    background-image: radial-gradient(circle at 50% 100%, var(--wave)),
+                      radial-gradient(circle at 0 50%, var(--wave)),
+                      radial-gradient(circle at 100% 50%, var(--wave)),
+                      radial-gradient(circle at 50% 0, var(--wave));
+    background-size: 48px 24px;
 }
 
 .docs-hero h1 {
@@ -85,7 +122,7 @@
 
 .docs-hero h1 span {
     display: block;
-    color: var(--links);
+    color: color-mix(in srgb, var(--vermilion) var(--accent-weight), var(--heading));
     font-size: 1.5rem;
     letter-spacing: 0.08em;
     margin-top: 0.6em;
@@ -104,31 +141,19 @@
     margin: 0;
 }
 
-/* Mix each accent with the theme's heading color for text and background for fills. */
-.docs-hero > p a, .guide-grid li {
-    --accent: var(--ninja-blue);
-    --tone: color-mix(in srgb, var(--accent) var(--accent-weight), var(--heading));
-    --wash: color-mix(in srgb, var(--accent) 8%, var(--bg));
-    --tile: color-mix(in srgb, var(--accent) 16%, var(--bg));
-}
-
-.docs-hero > p a + a, .guide-grid li:has(.fa-filter) { --accent: var(--ninja-mint); }
-.guide-grid li:has(.fa-code-fork) { --accent: var(--mascot-violet); }
-.guide-grid li:has(.fa-wrench) { --accent: var(--kunai-rose); }
-
 .content .docs-hero > p a {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     padding: 0.6em 1.1em;
     line-height: 1.5;
-    border: 1px solid color-mix(in srgb, var(--tone) 55%, var(--bg));
-    border-radius: 8px;
+    border: 1px solid var(--links);
+    border-radius: 5px;
     font-size: 1.5rem;
     font-weight: 650;
     text-decoration: none;
-    color: var(--tone);
-    background: var(--wash);
+    color: var(--links);
+    background: var(--bg);
 }
 
 .content .docs-hero > p a:first-child {
@@ -147,9 +172,7 @@
 }
 
 .content .docs-hero > p a + a:is(:hover, :focus-visible) {
-    background: var(--tile);
-    border-color: currentColor;
-    outline-color: currentColor;
+    background: var(--tint);
 }
 
 .docs-hero + h2 {
@@ -168,16 +191,22 @@
 }
 
 .guide-grid li {
+    --accent: var(--indigo);
+    --tone: color-mix(in srgb, var(--accent) var(--accent-weight), var(--heading));
     position: relative;
-    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
-    background: color-mix(in srgb, var(--accent) 4%, var(--bg));
-    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    border-radius: 6px;
     padding: 20px 20px 20px 72px;
     margin: 0;
     line-height: 1.7;
     color: var(--fg);
     font-size: 1.5rem;
 }
+
+.guide-grid li:has(.fa-filter) { --accent: var(--bamboo); }
+.guide-grid li:has(.fa-code-fork) { --accent: var(--aubergine); }
+.guide-grid li:has(.fa-wrench) { --accent: var(--vermilion); }
 
 .guide-grid i {
     position: absolute;
@@ -187,9 +216,11 @@
     font-size: 2rem;
     line-height: 38px;
     text-align: center;
-    border-radius: 10px;
-    color: var(--tone);
-    background: var(--tile);
+    border-radius: 4px;
+    color: var(--paper);
+    background: var(--accent);
+    outline: 1px solid color-mix(in srgb, var(--paper) 55%, transparent);
+    outline-offset: -3px;
 }
 
 .content .guide-grid a {
@@ -212,7 +243,7 @@
     color: var(--tone);
 }
 .guide-grid li:is(:hover, :focus-within) {
-    background: var(--wash);
+    background: color-mix(in srgb, var(--tone) 5%, var(--surface));
     border-color: var(--tone);
 }
 .content .guide-grid li:is(:hover, :focus-within) a { color: var(--tone); }
@@ -226,9 +257,8 @@
     .docs-home { display: block; }
     .content .guide-grid ul { grid-template-columns: 1fr; gap: 12px; }
     .docs-hero { padding: 1rem 0 2rem; grid-template-columns: 1fr 32%; }
-    .docs-hero > img, .mascot-story { grid-row: 1; width: min(100%, 145px); }
+    .docs-hero > img, .mascot-story, .docs-hero::before { grid-row: 1; width: min(100%, 145px); }
     .mascot-story a { font-size: 1.25rem; }
-    .docs-hero::before { bottom: 60%; }
     .docs-hero > p { grid-column: 1 / -1; }
     .content .docs-hero > p { font-size: 1.6rem; margin: 0.9em 0 1.2em; }
     .content .docs-hero > p:last-child { gap: 8px; }
