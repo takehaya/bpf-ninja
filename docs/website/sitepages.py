@@ -9,8 +9,6 @@ from pathlib import Path
 
 from outline import Outline
 
-# Read by the root page and written by the language switch.
-LANG_KEY = "bpf-ninja-docs-lang"
 LANG_NAMES = {"ja": "日本語", "en": "English"}
 
 
@@ -56,9 +54,9 @@ def write_version_files(version_dir: Path, version: str, languages: list[str], r
 
 
 def root_page(languages: list[str]) -> str:
-    """Honor the reader's choice, then default to English when available."""
-    # Keep the default first in the links shown without JavaScript as well.
+    """Open English at a language-neutral URL, even after a switch to Japanese."""
     languages = sorted(languages, key=lambda lang: lang != "en")
+    target = f"{languages[0]}/"
     links = " / ".join(
         f'<a href="{lang}/" hreflang="{lang}" lang="{lang}">{LANG_NAMES[lang]}</a>'
         for lang in languages
@@ -66,31 +64,15 @@ def root_page(languages: list[str]) -> str:
     alternates = "".join(
         f'<link rel="alternate" hreflang="{lang}" href="{lang}/">\n' for lang in languages
     )
-    refresh = ""
-    if len(languages) == 1:
-        refresh = f'<meta http-equiv="refresh" content="0; url={languages[0]}/">\n'
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>bpf-ninja documentation</title>
-{alternates}<script>
-(function () {{
-    var languages = {json.dumps(languages)};
-    var lang = null;
-    try {{
-        lang = localStorage.getItem({json.dumps(LANG_KEY)});
-    }} catch (e) {{
-        // Storage may be disabled. Use the default for this version.
-    }}
-    if (languages.indexOf(lang) < 0) {{
-        lang = languages[0];
-    }}
-    location.replace(lang + '/' + location.hash);
-}})();
-</script>
-{refresh}</head>
+{alternates}<script>location.replace({json.dumps(target)} + location.search + location.hash);</script>
+<noscript><meta http-equiv="refresh" content="0; url={target}"></noscript>
+</head>
 <body>
 <p>bpf-ninja documentation: {links}</p>
 </body>
