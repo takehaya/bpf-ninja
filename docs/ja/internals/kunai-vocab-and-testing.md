@@ -273,7 +273,7 @@ p4lite は P4-16 の厳密な部分集合であり、vocab に必要な宣言だ
 `scripts/p4c-check.sh` が `docker/p4c-check` の image を作成して実行します。
 image は p4c のバージョンを固定した `p4lang/p4c` を基にしています。
 `check.sh` は、ファイルごとに `#include <core.p4>` を先頭に追加したコピーを `p4test --parse-only --Werror` に渡します。
-検査に通ったファイルは内容の hash を基に `.p4c-cache` に記録を残し、次回は読み飛ばします。
+検査に通ったファイルは `.p4c-cache` に記録します。ファイルの内容、コンパイラの実行ファイル、検査スクリプトのすべてが前回と同じときだけ、検査を省きます。
 
 CI の `.github/workflows/p4c-check.yml` は、`.p4`、`pkg/kunai/vocab`、`docker/p4c-check`、`scripts/p4c-check.sh`、workflow 自身のいずれかが変わったときに同じ検査を実行します。
 Docker の layer と `.p4c-cache` の記録は GitHub Actions の cache に残します。

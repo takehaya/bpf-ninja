@@ -5,21 +5,8 @@ name: p4c parse-check
 # P4-16 spec. Triggered when DSL parser, vocab loader, .p4 files, or
 # the check harness changes.
 #
-# Two-tier caching keeps repeat runs cheap:
-#   1. docker buildx GHA cache: image layers (libboost install +
-#      check.sh COPY) survive across runs, so re-builds are seconds
-#      after the first cold pull.
-#   2. .p4c-cache/<sha256>.<ver>.ok markers: per-file content hash
-#      cache; only files whose bytes changed re-enter p4test.
-#
-# Cache invalidation has two layers:
-#   - check.sh's CACHE_VERSION constant invalidates per-file `.ok`
-#     markers when parse semantics change (manual bump).
-#   - This workflow's `hashFiles` cache key invalidates the GHA-side
-#     cache when the parse harness (Dockerfile + check.sh) or vocab
-#     files change. Keep both files in the hashFiles list below so
-#     a Dockerfile-only edit (e.g. base image bump) doesn't restore
-#     stale `.ok` markers.
+# Buildx caches the image layers. The per-file cache restores prior runs,
+# and check.sh only reuses results for the same compiler, wrapper and input.
 
 on:
   push:
@@ -61,11 +48,6 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .p4c-cache
-          # Cache key encodes the full parse harness (Dockerfile +
-          # check.sh) plus a coarse vocab-files hash. Any edit to
-          # the harness or to a .p4 file produces a fresh key;
-          # restore-keys falls back to the most recent prior cache
-          # so unchanged files keep their `.ok` markers.
           key: p4c-cache-${{ hashFiles('docker/p4c-check/Dockerfile', 'docker/p4c-check/check.sh', 'pkg/kunai/protocols/**.p4') }}
           restore-keys: |
             p4c-cache-

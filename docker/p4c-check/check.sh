@@ -4,20 +4,12 @@
 # to a tmp copy first so p4test can resolve the built-in `packet_in`
 # type (vocab files don't carry the include themselves so p4lite
 # stays minimal).
-#
-# Per-file content-hash caching: a passed file leaves an empty
-# marker at /work/.p4c-cache/<sha256>.<CACHE_VERSION>.ok. Subsequent
-# runs with the same content skip p4test entirely. Bump
-# CACHE_VERSION here whenever the parse logic (this script or the
-# Dockerfile's apt layer) changes meaning, so existing markers
-# invalidate without manual cache wipe.
-#
-# Caller mounts the repo at /work and runs the image with no args.
 
 set -euo pipefail
 
-# Bump when parse semantics or core.p4-prepend logic changes.
-CACHE_VERSION=v1
+# CI can restore markers from an older image. Include the actual compiler
+# and this wrapper in the key, including when running from a local cache.
+CACHE_VERSION=$(sha256sum "$(command -v p4test)" "$0" | sha256sum | cut -d' ' -f1)
 CACHE_DIR=/work/.p4c-cache
 mkdir -p "$CACHE_DIR"
 

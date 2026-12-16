@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 # Build the local p4c-check Docker image and run it against the repo.
 #
-# The Dockerfile lives at docker/p4c-check/Dockerfile and pins p4c to
-# a specific upstream tag. The image bakes in a libboost-iostreams
-# workaround and copies in the wrapper script that iterates each
-# .p4 vocab file with `#include <core.p4>` prepended. See
-# docs/ja/dsl-internals.md for context.
+# docker/p4c-check/Dockerfile pins the compiler. The wrapper prepends
+# the core.p4 include to each vocabulary file before calling p4test.
 #
 # Usage:    ./scripts/p4c-check.sh
 # Env:      P4C_CHECK_IMAGE  (default: bpf-ninja-p4c-check:local)
@@ -21,11 +18,6 @@ if ! command -v docker >/dev/null 2>&1; then
     exit 1
 fi
 
-# `docker build` reuses cached layers when nothing changed, so the
-# repeat invocation is cheap (~1s on a warm cache). The base layers
-# (libboost install) are invalidated only when the Dockerfile
-# changes; the final layer is invalidated only when check.sh
-# changes.
 docker build -t "$IMG" "$REPO/docker/p4c-check"
 
 docker run --rm -v "$REPO:/work" "$IMG"
