@@ -9,7 +9,6 @@
     if (!buttons) {
         return;
     }
-    const LANG_KEY = 'bpf-ninja-docs-lang';
     const NAMES = { ja: '日本語', en: 'English' };
     const ja = docsBook.lang === 'ja';
     const TEXT = {
@@ -61,13 +60,6 @@
             if (pagePath && !target && pagePath !== 'index.html') translated.searchParams.set('missing', 'page');
             item.href = translated.href;
             item.hreflang = lang;
-            item.addEventListener('click', function () {
-                try {
-                    localStorage.setItem(LANG_KEY, lang);
-                } catch (e) {
-                    // The link still works, but the next visit uses the site's default.
-                }
-            });
         } else {
             item = document.createElement('span');
             item.className = 'unavailable';
