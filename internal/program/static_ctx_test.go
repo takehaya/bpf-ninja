@@ -303,7 +303,8 @@ func TestStaticCtxReachesCalls(t *testing.T) {
 }
 
 // The static tc prologue reads sk_buff only through bpf_probe_read_kernel,
-// into stack -160..-145, and ends like the direct prologue.
+// into 8-byte-aligned stack slots in [-320, -160], covering data, len, and
+// data_len, and ends like the direct prologue.
 func TestStaticTCPrologueShape(t *testing.T) {
 	data, length, dataLen, err := hook.SkBuffPacketOffsets()
 	if err != nil {
@@ -318,21 +319,51 @@ func TestStaticTCPrologueShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var reads []string
+	type readSpan struct {
+		start uint32
+		end   uint32
+	}
+	var spans []readSpan
 	for i, in := range insns {
 		if in.OpCode.Class() == asm.LdXClass && in.Src == asm.R6 {
 			t.Fatalf("direct sk_buff load: %v", in)
 		}
 		if in.IsBuiltinCall() {
 			slot, size := insns[i-2].Constant, insns[i-1].Constant
-			if slot < -160 || slot+size > -144 || insns[i+1].OpCode.JumpOp() != asm.JNE || insns[i+1].Reference() != "exit" {
-				t.Fatalf("read %d: slot %d size %d, then %v", len(reads), slot, size, insns[i+1])
+			if slot < -320 || slot+size > -160 || slot%8 != 0 || insns[i+1].OpCode.JumpOp() != asm.JNE || insns[i+1].Reference() != "exit" {
+				t.Fatalf("read %d: slot %d size %d, then %v", len(spans), slot, size, insns[i+1])
 			}
-			reads = append(reads, fmt.Sprintf("%d/%d", insns[i-4].Constant, size))
+			var srcOff uint32
+			if insns[i-4].OpCode == asm.Add.Op(asm.ImmSource) && insns[i-4].Dst == asm.R3 {
+				srcOff = uint32(insns[i-4].Constant)
+			}
+			spans = append(spans, readSpan{start: srcOff, end: srcOff + uint32(size)})
 		}
 	}
-	if want := fmt.Sprintf("[%d/8 %d/4 %d/4]", data, length, dataLen); fmt.Sprint(reads) != want {
-		t.Fatalf("reads %v, want %s", reads, want)
+	for _, f := range []struct {
+		name  string
+		start uint32
+		end   uint32
+	}{
+		{"data", data, data + 8},
+		{"len", length, length + 4},
+		{"data_len", dataLen, dataLen + 4},
+	} {
+		covered := false
+		for _, sp := range spans {
+			if sp.start <= f.start && f.end <= sp.end {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			t.Fatalf("field %s [%d,%d) not covered by spans %+v", f.name, f.start, f.end, spans)
+		}
+	}
+	minOff := min(data, min(length, dataLen)) &^ 7
+	maxEnd := max(data+8, max(length+4, dataLen+4))
+	if maxEnd-minOff <= staticBatchMaxSpan && len(spans) != 1 {
+		t.Fatalf("spans %+v: want 1 batched read for range [%d,%d)", spans, minOff, maxEnd)
 	}
 	if got, want := fmt.Sprint(insns[len(insns)-2:]), fmt.Sprint(direct[len(direct)-2:]); got != want {
 		t.Fatalf("tail %s, want %s", got, want)

@@ -51,7 +51,7 @@ type Hook struct {
 	// R6-R8), so R8 carries orig_len to the capture epilogue; no stack
 	// slot outlives the filter. A prologue may clobber R0-R5 and jump to
 	// the caller's "exit" label; the static context fallbacks in
-	// internal/program also use stack -160..-145.
+	// internal/program also use stack -320..-145.
 	PacketPrologue func() (asm.Instructions, error)
 
 	// PrologueCanExit reports whether PacketPrologue can jump to "exit"
@@ -59,6 +59,16 @@ type Hook struct {
 	// Gated fexit defers running such prologues until after holdDepth is
 	// returned so an early exit cannot leak depth.
 	PrologueCanExit bool
+
+	// GatedEarlySkip, when set, emits a cheap pre-hold bail-out checked at
+	// the very start of both gated fentry and gated fexit (before touching
+	// holdDepth or any per-CPU hold map). Contract: R1 holds the tracing
+	// args pointer (PTR_TO_CTX, args[0] at [R1+0]) on entry and MUST be
+	// preserved; only R2 and R3 may be clobbered; no internal named labels;
+	// jumps to "exit" ONLY on conditions strictly invariant between fentry
+	// and fexit (e.g. packetless sock-ops callbacks or NULL/empty skb in
+	// sk-reuseport) so holdDepth stays balanced.
+	GatedEarlySkip func() (asm.Instructions, error)
 
 	// OuterVlanTag, when set, emits instructions that load the outer VLAN
 	// tag the kernel keeps in the ctx's metadata (R6 = ctx): R2 = the

@@ -172,6 +172,7 @@ type Output struct {
 type CaptureInfo struct {
     MaxCapLen       int  // 0 = caller default (host falls back to its DefaultCapLen)
     FilterMinPrefix int  // bytes the filter actually reads (0 = caller fallback)
+    NoPacketRead    bool // true when the filter reads no packet bytes (skip scratch copy)
 }
 ```
 
@@ -194,6 +195,9 @@ Zero means the analyser gave up and the host should fall back to the full scratc
 It does so when a layer is quantified, when a layer's offset is known only at run time, or when a layer has a parser machine or flag-gated optional fields.
 The bundled `ipv4`, `ipv6`, and `tcp` have parser machines, so `eth/ipv4/tcp where tcp.dport == 443` gives 0.
 `FilterMinPrefix` is independent of `MaxCapLen`: the scratch-read optimisation always applies, whether or not the user opted into the ringbuf-reservation optimisation via `capture headers`.
+
+`NoPacketRead` is true when the compiled filter never reads packet bytes, such as a layer-less `where action == SK_DROP` or a constant-false filter.
+Tracing hosts use it to skip both the per-CPU scratch map lookup and `bpf_probe_read_kernel` on every packet.
 
 ### Host capabilities
 

@@ -230,7 +230,7 @@ For a target that cannot be read directly, `staticProbeReadHook` copies the hook
 | Hook | Replacement function | How it reads |
 |---|---|---|
 | xdp | `staticXDPHook` | Copies the first 16 bytes of `xdp_buff` to the stack and takes `data` and `data_end` from them. For the identity, `probeReadIdentity` reads offset 24. |
-| tc, cgroup-skb, lwt, socket-filter, sk-skb | `staticTCHook` | `staticSkbPrologue` reads `data`, `len` and `data_len` one by one. The identity stays the `sk_buff` pointer. |
+| tc, cgroup-skb, lwt, socket-filter, sk-skb | `staticTCHook` | `staticSkbPrologue` batches `data`, `len` and `data_len` into aligned spans. The identity stays the `sk_buff` pointer. |
 | netfilter | `staticNFHook` | Reads `skb` from `bpf_nf_ctx` first, then the same as tc. The identity is also read with a helper. |
 | flow-dissector | `staticFlowDissectorHook` | Reads `data`, `data_end`, `skb`, and `flow_keys->nhoff` with helpers and normalizes to L3. |
 | sk-reuseport | `staticSkReuseportHook` | Reads `ctx->skb` (skipping NULL or zero-length skbs) and reconstructs L3 via `head + network_header`. |

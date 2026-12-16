@@ -240,7 +240,7 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 	if err != nil {
 		return nil, err
 	}
-	comp, anyFexit, anyMain, err := compileStages(stages, useDSL, progType, sets)
+	comp, anyFexit, anyScratch, err := compileStages(stages, useDSL, progType, sets)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 	// packet bytes directly into the reserved ring slot. Stages run
 	// sequentially on a CPU, so one per-CPU scratch serves all of them.
 	scratchFD := 0
-	if anyMain {
+	if anyScratch {
 		scratchFD, err = probe.createScratch(label)
 		if err != nil {
 			_ = probe.Close()
@@ -407,7 +407,7 @@ func sharedTargetHook(targets []attach.Target, progType ebpf.ProgramType) (*hook
 
 // compileStages compiles each stage's filter and reports whether any stage
 // is an exit stage (anyFexit) and whether any has a filter body (anyMain).
-func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets []*setmap.Set) (comp []compiledStage, anyFexit, anyMain bool, err error) {
+func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets []*setmap.Set) (comp []compiledStage, anyFexit, anyScratch bool, err error) {
 	// One compile per stage: entry and exit see different packet
 	// layouts and capabilities (the verdict only exists at exit).
 	comp = make([]compiledStage, len(stages))
@@ -430,9 +430,9 @@ func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets 
 		}
 		comp[i] = compiledStage{out: out, slots: slots, pktRefs: referencedSets(out.Extractions)}
 		anyFexit = anyFexit || st.IsFexit
-		anyMain = anyMain || len(out.Main) > 0
+		anyScratch = anyScratch || (len(out.Main) > 0 && !out.Capture.NoPacketRead)
 	}
-	return comp, anyFexit, anyMain, nil
+	return comp, anyFexit, anyScratch, nil
 }
 
 // createGatedHold creates the per-CPU hold slots of a gated capture and the
@@ -1065,7 +1065,7 @@ func compileFilterWithSlotsRaw(expr string, useDSL, isFexit, rawReturn bool, pro
 //              kunai と同じく KunaiStackTop の下で、filter の実行中だけ live)
 //   -136, -144: static XDP と netfilter が共用する identity read の退避
 //               (probeReadIdentity; staticXDPHook と staticNFHook)
-//   -160..-145: static context read の一時領域 (static_xdp.go; prologue 後は死ぬ)
+//   -320..-145: static context read の一時領域 (static_xdp.go; prologue 後は死ぬ)
 //
 // 実際の on-wire フォーマットの正典は internal/capture/capture.go の
 // コメント。現行は ringbuf reserve/submit で 32B のメタデータヘッダを
@@ -1318,14 +1318,18 @@ func buildFilterBody(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFil
 	if slots != nil {
 		insns = append(insns, slots.emitPktSetKeyZeroing(pktRefs)...)
 	}
-	var vlan asm.Instructions
-	if filterOut.WireFrame {
-		var err error
-		if vlan, err = outerVlanTag(h); err != nil {
-			return nil, err
+	if len(filterOut.Main) > 0 && filterOut.Capture.NoPacketRead {
+		insns = append(insns, runFilterNoPacket(filterOut.Main)...)
+	} else {
+		var vlan asm.Instructions
+		if filterOut.WireFrame {
+			var err error
+			if vlan, err = outerVlanTag(h); err != nil {
+				return nil, err
+			}
 		}
+		insns = append(insns, runFilter(filterOut.Main, scratchFD, filterScanLen(filterOut), vlan)...)
 	}
-	insns = append(insns, runFilter(filterOut.Main, scratchFD, filterScanLen(filterOut), vlan)...)
 	if slots != nil {
 		insns = append(insns, slots.emitPktSetLookups(pktRefs)...)
 	}
@@ -1384,6 +1388,17 @@ func outerVlanTag(h *hook.Hook) (asm.Instructions, error) {
 		return nil, nil
 	}
 	return h.OuterVlanTag()
+}
+
+// runFilterNoPacket runs a compiled kunai filter whose CaptureInfo.NoPacketRead
+// is true (no layer expressions, e.g. `where action == SK_DROP`), bypassing
+// the per-CPU scratch map lookup and bpf_probe_read_kernel packet copy.
+func runFilterNoPacket(filter asm.Instructions) asm.Instructions {
+	if len(filter) == 0 {
+		return nil
+	}
+	insns := append(asm.Instructions(nil), filter...)
+	return append(insns, asm.JEq.Imm(asm.R2, 0, "exit").WithSymbol("filter_result"))
 }
 
 // runFilter は scratch buffer にヘッダをコピーして cbpfc フィルタを実行する。
