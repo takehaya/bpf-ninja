@@ -272,7 +272,7 @@ The main differences are:
 `make p4c-check` checks that a real P4 compiler can read the bundled `.p4` files.
 `scripts/p4c-check.sh` builds the `docker/p4c-check` image and runs it.
 The image is based on `p4lang/p4c` with a pinned p4c version, and `check.sh` copies each file, prepends `#include <core.p4>`, and passes it to `p4test --parse-only --Werror`.
-A file that passes leaves a mark in `.p4c-cache`, keyed by the hash of its contents, and is skipped the next time.
+The check records successful runs in `.p4c-cache`. It skips a file only if the file, the compiler binary and the wrapper script are unchanged.
 
 In CI, `.github/workflows/p4c-check.yml` runs the same check when the `.p4` files, `pkg/kunai/vocab`, `docker/p4c-check`, `scripts/p4c-check.sh` or the workflow itself change.
 The GitHub Actions cache keeps the docker layers and the `.p4c-cache` marks.

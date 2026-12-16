@@ -472,7 +472,7 @@ If any of these is wrong, a validated or accepted verdict may be wrong.
 | The kfunc at a site's center | A kfunc call at the center of a site behaves like a helper call and resolves to the same kernel function as in the original |
 | The helper argument table | The table in `core/helperargs_gen.go`. `tools/helpergen` generates it from Linux 7.0.13, and tests compare it with `helperReads` in `pkg/injectcheck` |
 | Code outside the proofs | The wire decoder, instruction classification, func_info and BTF parsers, and window splitting and kind selection. It also includes `dafny/contract`, `copyBlock` for value copy shapes, `rbKept` (checking that a boundary keeps `RB`-bound hook calls inside their lookup window), verdict combination in `result.go`, and `regionvaldafny` conversion. All of `pkg/injectcheck` falls in this category |
-| Translation and tools | The `dafny translate go` translation, `DafnyRuntimeGo` v4.11.0, Dafny 4.11.0 with its bundled Z3 4.12.1, and the Go toolchain |
+| Translation and tools | The `dafny translate go` translation, `DafnyRuntimeGo` v4.11.3, Dafny 4.11.0 with its bundled Z3 4.12.1, and the Go toolchain |
 | Run-time environment | That the checked bytes are the bytes the kernel reads. `inject-run` reads them again after the validator, but does not check later writes by sibling threads, or the function records |
 | The kernel | That the verifier and the JIT are correct. This includes the verifier treating both programs the same way with respect to fast-call patterns and hidden arguments |
 

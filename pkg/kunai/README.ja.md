@@ -43,7 +43,7 @@ eth/ipv4/tcp where tcp.options.MSS.value == 1460                        # TCP op
 go get github.com/takehaya/bpf-ninja/pkg/kunai
 ```
 
-Go 1.25 以上が必要です。
+Go 1.26 以上が必要です。
 
 ## クイックスタート
 
