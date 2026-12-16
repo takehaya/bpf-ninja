@@ -12,7 +12,7 @@
 # install libboost-iostreams1.71.0 that the binary dlopens.
 # Install it once at image build time so the runtime container
 # doesn't need network access.
-FROM p4lang/p4c:1.2.5.12 AS p4c-base
+FROM p4lang/p4c:1.2.5.20 AS p4c-base
 
 RUN apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
