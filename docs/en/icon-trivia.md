@@ -14,8 +14,16 @@ The white hook catches a packet.
 The blue hook catches the program state at that instant, such as the value the program read from an eBPF Map while processing the packet.
 One line with two hooks shows how bpf-ninja observes both at the same point.
 
-Japanese anglers use an [eggplant-shaped sinker](https://www.jaftma.or.jp/sp/images/all_251215.pdf#page=11) called *nasu-gata*.
+<div class="sinker-note">
+<img src="../../docs/icons/mascot/nasu-gata.svg" width="60" height="100" alt="A fishing weight with a narrow neck and a rounded base hanging from a line">
+<div>
+
+Japanese anglers call this little weight a *nasu-gata* sinker. The name means "eggplant-shaped."
+
 That eggplant hangs from the line. Ours holds the rod.
+
+</div>
+</div>
 
 </div>
 </div>

@@ -56,9 +56,9 @@ def write_version_files(version_dir: Path, version: str, languages: list[str], r
 
 
 def root_page(languages: list[str]) -> str:
-    """A page that opens ja/ or en/. A language chosen with the language
-    switch wins; otherwise Japanese when the browser lists it before English,
-    else English. Without JavaScript it shows a link per language."""
+    """Honor the reader's choice, then default to English when available."""
+    # Keep the default first in the links shown without JavaScript as well.
+    languages = sorted(languages, key=lambda lang: lang != "en")
     links = " / ".join(
         f'<a href="{lang}/" hreflang="{lang}" lang="{lang}">{LANG_NAMES[lang]}</a>'
         for lang in languages
@@ -82,20 +82,10 @@ def root_page(languages: list[str]) -> str:
     try {{
         lang = localStorage.getItem({json.dumps(LANG_KEY)});
     }} catch (e) {{
-        // Storage may be disabled; fall back to the browser's languages.
+        // Storage may be disabled. Use the default for this version.
     }}
     if (languages.indexOf(lang) < 0) {{
-        lang = null;
-        var preferred = navigator.languages || [navigator.language || ''];
-        for (var i = 0; i < preferred.length && !lang; i++) {{
-            var tag = String(preferred[i]).toLowerCase().split('-')[0];
-            if (tag === 'ja' || tag === 'en') {{
-                lang = tag;
-            }}
-        }}
-    }}
-    if (languages.indexOf(lang) < 0) {{
-        lang = languages.indexOf('en') >= 0 ? 'en' : languages[0];
+        lang = languages[0];
     }}
     location.replace(lang + '/' + location.hash);
 }})();

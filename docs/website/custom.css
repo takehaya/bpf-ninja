@@ -161,6 +161,17 @@ main .icon-story h2 {
     text-wrap: balance;
 }
 .content main .icon-story p:last-child { margin-bottom: 0; }
+.sinker-note {
+    display: flex;
+    align-items: center;
+    gap: 1em;
+    padding: 0.85em 1em;
+    background: var(--tint);
+    border-radius: 10px;
+}
+.sinker-note img { flex: none; }
+.content main .sinker-note p { margin: 0; }
+.content main .sinker-note p + p { margin-top: 0.45em; }
 @media screen and (max-width: 640px) {
     .icon-story {
         grid-template-columns: 1fr;
@@ -168,6 +179,8 @@ main .icon-story h2 {
     }
     .icon-story > :first-child { width: 135px; justify-self: center; }
     main .icon-story h2 { text-align: center; }
+    .sinker-note { gap: 0.65em; padding: 0.75em; }
+    .sinker-note img { width: 42px; height: auto; }
 }
 
 main h2 {
@@ -176,6 +189,8 @@ main h2 {
     border-bottom: 1px solid var(--line);
 }
 
+/* Keep heading permalinks without mdBook's persistent » marker. */
+main :is(h1, h2, h3, h4, h5, h6):target::before { content: none; }
 .content main .header:is(:link, :visited) { color: var(--heading); }
 .content main .header:hover { color: var(--links); }
 
