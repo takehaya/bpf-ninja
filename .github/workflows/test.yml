@@ -5,12 +5,13 @@ on:
     branches: [main]
     # Pages checks the site. docs-check.yml runs the Go tests that read guides.
     # Release Please updates the manifest together with CHANGELOG.md.
-    paths-ignore: &docs-and-release-notes
+    paths-ignore: &non-code
       - 'docs/**'
       - '**/*.md'
       - '.release-please-manifest.json'
+      - '.github/dependabot.yml'
   pull_request:
-    paths-ignore: *docs-and-release-notes
+    paths-ignore: *non-code
 
 jobs:
   unit-test:
