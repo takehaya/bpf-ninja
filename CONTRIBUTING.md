@@ -39,10 +39,22 @@ Run the guard's tests with:
 python3 -m unittest discover -s scripts/tests -p 'test_public_content.py'
 ```
 
+## Dependency updates
+
+[Dependabot](.github/dependabot.yml) checks Go modules and GitHub Actions
+weekly and Docker base images monthly. Review major updates separately.
+For a `cilium/ebpf` update, check the kernel matrix. For a `DafnyRuntimeGo`
+update, check compatibility with the compiler pinned in the regionval workflows
+and the generated Go code. Keep the two documentation images on the same
+Debian digest.
+
+The Python versions in `docs/publications/ebpf_workshop_2026/requirements.txt`
+reproduce the published figure and are outside the routine update schedule.
+
 ## Build and test
 
 For pull requests and pushes to `main`, changes confined to `docs/`,
-Markdown files and `.release-please-manifest.json` skip the full Test and
+Markdown files, `.github/dependabot.yml` and `.release-please-manifest.json` skip the full Test and
 Lint workflows. This also covers the changelog and version updates that
 Release Please proposes. Public content checks still run. Pages builds the
 site for changes to the book. The Documentation checks workflow runs the Go

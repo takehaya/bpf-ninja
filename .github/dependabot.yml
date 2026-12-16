@@ -1,0 +1,53 @@
+---
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      go-libraries:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+        # Review the eBPF API and the runtime used by generated Dafny code separately.
+        exclude-patterns:
+          - "github.com/cilium/ebpf"
+          - "github.com/dafny-lang/DafnyRuntimeGo/v4"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: docker
+    directories:
+      - "/docker/p4c-check"
+      - "/docs/figures"
+      - "/docs/website"
+    schedule:
+      interval: monthly
+      time: "09:00"
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      base-images:
+        # Update the two matching Debian digests together and keep p4c separate.
+        group-by: dependency-name
