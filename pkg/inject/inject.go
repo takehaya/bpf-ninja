@@ -301,6 +301,9 @@ func transform(work *ebpf.CollectionSpec, req Request) error {
 	if prog.Type != ebpf.XDP {
 		return refuse("program %q is type %s, only native XDP is supported", req.ProgramName, prog.Type)
 	}
+	if err := checkRegisters(prog.Instructions); err != nil {
+		return err
+	}
 	if err := checkNoCollision(work, req.HookName); err != nil {
 		return err
 	}

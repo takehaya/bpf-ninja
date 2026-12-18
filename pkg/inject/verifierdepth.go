@@ -181,6 +181,9 @@ func instructionFunctions(insns asm.Instructions) ([]functionRange, error) {
 // floor shallower than the original bytecode.
 func FrameFloors(depths []int, loadedFuncs []string, insns asm.Instructions, kernel KernelInfo) (StackReport, error) {
 	report := StackReport{Source: "verifier", Kernel: kernel.Release, Functions: []FrameFloor{}}
+	if err := checkRegisters(insns); err != nil {
+		return report, err
+	}
 	if len(depths) != len(loadedFuncs) {
 		return report, fmt.Errorf("verifier reported %d stack depths for %d loaded functions", len(depths), len(loadedFuncs))
 	}

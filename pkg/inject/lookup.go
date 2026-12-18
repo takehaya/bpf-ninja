@@ -660,6 +660,9 @@ func discoverSites(insns asm.Instructions, typ ebpf.ProgramType, resolve lookupM
 	if lookupContext(typ) == "" {
 		return nil, refuse("program type %s is not supported", typ)
 	}
+	if err := checkRegisters(insns); err != nil {
+		return nil, err
+	}
 	indices := make(map[int]int)
 	it := insns.Iterate()
 	for it.Next() {

@@ -348,20 +348,31 @@ func rawBTFBuilder(spec *btf.Spec) (*btf.Builder, error) {
 	return builder, nil
 }
 
+// checkRegisters refuses any instruction with a register field past r10.
+// The analyses index per-register state by Dst and Src; the kernel checks
+// them only on the paths it visits.
+func checkRegisters(insns asm.Instructions) error {
+	it := insns.Iterate()
+	for it.Next() {
+		if it.Ins.Dst > asm.R10 || it.Ins.Src > asm.R10 {
+			return refuse("instruction at %d has register field dst %d src %d past r10", it.Offset, it.Ins.Dst, it.Ins.Src)
+		}
+	}
+	return nil
+}
+
 func prepareRawLookup(p RawProgram) (asm.Instructions, *btf.Spec, lookupMapResolver, error) {
 	if p.BTF == nil {
 		return nil, nil, nil, refuse("program BTF is required")
+	}
+	if err := checkRegisters(p.Instructions); err != nil {
+		return nil, nil, nil, err
 	}
 	insns := append(asm.Instructions(nil), p.Instructions...)
 	types := p.BTF.Copy()
 	indices := make(map[uint32]int)
 	it := insns.Iterate()
 	for it.Next() {
-		// The analyses index per-register state by these fields; the kernel
-		// checks them only on the paths it visits.
-		if it.Ins.Dst > asm.R10 || it.Ins.Src > asm.R10 {
-			return nil, nil, nil, refuse("instruction at %d has register field dst %d src %d past r10", it.Offset, it.Ins.Dst, it.Ins.Src)
-		}
 		indices[uint32(it.Offset)] = it.Index
 		*it.Ins = btf.WithFuncMetadata(it.Ins.WithSource(nil), nil)
 	}
