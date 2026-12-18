@@ -3,7 +3,7 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       texlive-luatex texlive-lang-japanese texlive-latex-recommended texlive-latex-extra \
-      lmodern fonts-ipaexfont poppler-utils \
+      lmodern fonts-ipaexfont fonts-open-sans poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /work
