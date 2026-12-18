@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -295,13 +296,27 @@ func degrade[A any](sites []retrySite, why string, budget int, bare bool, trial 
 	return out, ret, err
 }
 
+// subprogStatsLine matches the per-function verifier statistics line added in
+// Linux 7.3 (kernel/bpf/verifier.c print_verification_stats).
+var subprogStatsLine = regexp.MustCompile(`^subprog \d+ \(.*\) (?:main|global|static) insns_self \d+ insns_total \d+ stack \d+$`)
+
+// isVerifierStatsLine reports whether a trimmed verifier log line is one of the
+// summary statistics lines emitted with BPF_LOG_STATS.
+func isVerifierStatsLine(line string) bool {
+	return strings.HasPrefix(line, "processed ") ||
+		strings.HasPrefix(line, "verification time") ||
+		line == "stack depth" ||
+		strings.HasPrefix(line, "stack depth ") ||
+		subprogStatsLine.MatchString(line)
+}
+
 // lastLogLine is the last line of a verifier log that is not one of the
 // statistics BPF_LOG_STATS appends.
 func lastLogLine(log string) string {
 	lines := strings.Split(strings.TrimSpace(log), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
-		if line != "" && !strings.HasPrefix(line, "processed ") && !strings.HasPrefix(line, "verification time") && !strings.HasPrefix(line, "stack depth") {
+		if line != "" && !isVerifierStatsLine(line) {
 			return line
 		}
 	}
