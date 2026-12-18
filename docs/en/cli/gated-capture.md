@@ -9,13 +9,13 @@ To choose the capture point and the target, see [Choose the capture point and th
 ## Try the smallest example
 
 ```bash
-# Capture packets dropped after decap, both before and after decap
+# If XDP drops the inner TCP packet, record it before and after decapsulation
 sudo bpf-ninja -i eth0 \
   --mode entry "eth/ipv4/udp[dport==6081]" \
   --mode exit  "eth/ipv4/tcp where action == XDP_DROP" \
   -w both.pcapng
 
-# Same conditions, but only the packet before decap
+# Skip the TCP check at exit and record only the entry copy for drops
 sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
   --mode exit "eth where action == XDP_DROP" --emit entry
 ```
@@ -31,7 +31,8 @@ Write the entry and exit expressions for the packet as it appears at each point.
 - The entry expression is evaluated on the packet as the program received it.
 - The exit expression is evaluated on the packet after the program has finished with it, and on the verdict (`where action == ...`).
   Write it for the layout after any decapsulation or rewriting.
-  In the example above the program removes the outer Ethernet, IPv4 and UDP headers together with the tunnel header after them, so at exit the inner Ethernet header comes first.
+  In the first example, the XDP program removes the outer Ethernet, IPv4, UDP and tunnel headers.
+  The inner Ethernet header comes first at exit.
 
 ## Choose the records to emit
 
@@ -39,7 +40,7 @@ Write the entry and exit expressions for the packet as it appears at each point.
 
 | Value | Records written |
 |---|---|
-| `both` (default) | The entry and exit packets as one pair. They carry the same id and the same verdict, because the entry record is written only after the verdict at exit is known |
+| `both` (default) | Once the verdict is known, bpf-ninja writes the entry record followed by the exit record. Both carry the same ID and verdict |
 | `entry` | Only the packet at entry |
 | `exit` | Only the packet at exit. The entry probe records only that the entry filter matched without copying packet bytes, so this is the lightest |
 
@@ -64,19 +65,22 @@ On an affected kernel, use one `--mode` at a time or use a fixed kernel.
 
 ## How images are held and lost
 
-In a gated capture, a packet that matches at entry is held in a per-CPU temporary area (a hold slot) inside the kernel until the verdict at exit is known.
-Figure [-@fig:gated-capture-hold] shows the flow from holding at entry to verification and ring buffer output at exit.
-Records are written to the ring buffer only when both conditions match at exit.
-Except with `--emit exit`, every packet that matches the entry condition is copied into a hold slot.
+Figure [-@fig:gated-capture-hold] follows one packet through the first command.
+At entry, bpf-ninja holds a copy if the UDP destination port is 6081.
+If the exit hook sees the inner TCP packet and the verdict is `XDP_DROP`, bpf-ninja writes both snapshots to the ring buffer.
+If the verdict is `XDP_PASS`, it writes neither snapshot.
 
-![How gated capture holds entry packets and pairs them at exit](../../figures/svg/gated-capture-hold-en.svg){#fig:gated-capture-hold width=155mm}
+![The records before and after decapsulation share an ID (42 in this example) and a verdict](../../figures/svg/gated-capture-hold-en.svg){#fig:gated-capture-hold width=155mm}
+
+For each entry match, bpf-ninja copies the packet into a per-CPU hold slot in the kernel's `ninja_gated_hold` eBPF Map.
+With `--emit exit`, it saves only the metadata and skips the packet copy.
 
 If the target program re-enters the same function through the transmit path (for example via `bpf_clone_redirect`), each nesting depth uses its own hold slot.
 Outer and inner runs are therefore paired independently.
 Each CPU has 10 hold levels.
 Because the kernel allows at most 9 nested transmit runs below the outer run, 10 levels hold all normal re-entrant runs.
 
-Inside the kernel, bpf-ninja checks the hook's packet identifier to confirm that the held entry belongs to the same run.
+At exit, bpf-ninja checks the invocation number and the hook's packet identifier to verify that the saved entry belongs to the same invocation.
 XDP uses `xdp_buff->data_hard_start`, and `sk_buff` hooks (`tc`, `cgroup-skb`, `lwt`, `socket-filter`, `sk-skb`, `netfilter`, `sk-reuseport`) use the `sk_buff` pointer.
 `flow-dissector` uses `ctx->data`, while `sock-ops` and `sk-msg` use the context pointer.
 This identifier never leaves the kernel.

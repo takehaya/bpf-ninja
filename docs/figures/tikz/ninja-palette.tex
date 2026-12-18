@@ -4,11 +4,12 @@
 \begin{document}
 \begin{tikzpicture}[font=\ttfamily\large,text=ink]
   % Keep the swatch labels in sync with the colors used by every diagram.
-  \fill[white] (-.25,.25) rectangle (16.05,-7.65);
+  \fill[white] (-.25,.25) rectangle (16.05,-10.25);
   \foreach [count=\i from 0] \tone in {
       ink,ninjaBlue,ninjaCyan,ninjaMint,
       blue,teal,amber,violet,
-      green,muted,slate,rulecolor} {
+      green,muted,slate,rulecolor,
+      indigo,bamboo,aubergine,vermilion} {
     \convertcolorspec{named}{\tone}{HTML}\hexcode
     \begin{scope}[shift={({4*mod(\i,4)},{-2.6*floor(\i/4)})}]
       \fill[\tone,rounded corners=4pt] (0,0) rectangle (3.8,-1);

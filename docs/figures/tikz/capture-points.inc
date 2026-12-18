@@ -1,8 +1,7 @@
 % Both languages use the same coordinates. \figlang{Japanese}{English}
 \usetikzlibrary{arrows.meta}
 \input{docs/figures/tikz/ninja-palette.inc}
-\setsansfont{Open Sans}
-\setmonofont{DejaVu Sans Mono}[Scale=0.95]
+\input{docs/figures/tikz/capture-fonts.inc}
 \begin{document}
 \sffamily
 \begin{tikzpicture}[
