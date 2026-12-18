@@ -15,3 +15,9 @@
 \definecolor{muted}{HTML}{435A75}
 \definecolor{slate}{HTML}{51627A}
 \definecolor{rulecolor}{HTML}{CDDAE9}
+
+% Accents from docs/website/home.css.
+\definecolor{indigo}{HTML}{254E65}
+\definecolor{bamboo}{HTML}{386751}
+\definecolor{aubergine}{HTML}{5D4967}
+\definecolor{vermilion}{HTML}{A83D2B}

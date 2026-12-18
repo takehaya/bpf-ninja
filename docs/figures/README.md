@@ -1,6 +1,7 @@
 # Diagram palette
 
 The top row comes from the [bpf-ninja logo](../icons/bpf-ninja/logo-b.svg).
+The bottom row uses the [home page colors](../website/home.css).
 Use the brighter colors for accents and the darker colors for text on white.
 
 ![bpf-ninja color names and hex values](svg/ninja-palette.svg)
@@ -36,6 +37,8 @@ Run `make figures` at the repository root and commit the generated SVGs with
 the source. The [swatches](tikz/ninja-palette.tex) read their names and hex
 values from the same palette as the diagrams.
 
-The Docker image includes the fonts for the capture points diagram. If you
-run `make figures-local`, install Open Sans, Harano Aji Gothic and DejaVu Sans
-Mono. The SVG files store glyph outlines, so readers need no local fonts.
+The Docker image includes the fonts for the capture points and gated capture
+diagrams. If you run `make figures-local`, install Open Sans, DejaVu Sans Mono and
+[Source Han Sans JP](https://github.com/adobe-fonts/source-han-sans/releases/tag/2.005R)
+(Regular and Bold from `17_SourceHanSansJP.zip`).
+The SVG files store glyph outlines, so readers need no local fonts.

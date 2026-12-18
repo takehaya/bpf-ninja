@@ -9,13 +9,13 @@
 ## 最小の例を試す
 
 ```bash
-# decap 後に捨てられた packet を、decap 前と decap 後の両方で取る
+# XDP が内側の TCP パケットを破棄したら、処理の前後を記録する
 sudo bpf-ninja -i eth0 \
   --mode entry "eth/ipv4/udp[dport==6081]" \
   --mode exit  "eth/ipv4/tcp where action == XDP_DROP" \
   -w both.pcapng
 
-# 同じ条件で decap 前のパケットだけを取る
+# 出口では TCP に限定せず、破棄したパケットの処理前の状態だけを記録する
 sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
   --mode exit "eth where action == XDP_DROP" --emit entry
 ```
@@ -31,7 +31,8 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 - 入口の式はプログラムが受け取った時点のパケットに対して評価されます。
 - 出口の式はプログラムの処理が終わった後のパケットと判定 (`where action == ...`) に対して評価されます。
   decap や書き換えが行われた後のレイアウトに合わせて記述してください。
-  上の例ではプログラムが外側の Ethernet、IPv4、UDP と、その後ろの tunnel header をまとめて剥がすため、出口では内側の Ethernet が先頭になります。
+  最初の例では、XDP プログラムが外側の Ethernet、IPv4、UDP とトンネルのヘッダーを取り除きます。
+  そのため、出口では内側の Ethernet ヘッダーが先頭になります。
 
 ## 出す record を選ぶ
 
@@ -39,7 +40,7 @@ sudo bpf-ninja -i eth0 --mode entry "eth/ipv4/udp[dport==6081]" \
 
 | 値 | 出力するレコード |
 |---|---|
-| `both` (既定) | 入口時点と出口時点のパケットを 1 組で出します。入口の record は出口の判定が出てから書き込まれるため、同じ id と同じ判定が付きます |
+| `both` (既定) | 出口の判定が出てから、入口、出口の順に 2 件のレコードを書き込みます。両方に同じ ID と判定が付きます |
 | `entry` | 入口時点のパケットだけを出します |
 | `exit` | 出口時点のパケットだけを出します。入口ではパケット本体をコピーせず一致したことだけを記録するため、最も負荷が軽くなります |
 
@@ -64,18 +65,22 @@ attach の失敗後に trampoline が壊れてマシンがパニックするこ�
 
 ## 取り置きと取りこぼしを知る
 
-gated capture では入口の条件に一致したパケットを出口の判定が出るまでカーネル内の CPU ごとの一時領域 (hold スロット) に保持します。
-図[-@fig:gated-capture-hold] に、入口での保持から出口での照合と ringbuf 出力までの流れを示します。
-出口で両方の条件がそろったときだけ ringbuf に書き込まれます。
-`--emit exit` 以外では入口の条件に一致したパケットごとにこのコピーが発生します。
+図[-@fig:gated-capture-hold] は、最初のコマンドで 1 個のパケットを追った例です。
+入口で UDP の宛先ポートが 6081 なら、bpf-ninja はパケットのコピーを保持します。
+出口で内側の TCP パケットを確認し、判定が `XDP_DROP` なら、処理前と処理後のパケットをリングバッファに書き込みます。
+判定が `XDP_PASS` なら、入口の分も含めて何も記録しません。
 
-![gated capture における入口パケットの一時保持と出口での組付け](../../figures/svg/gated-capture-hold-ja.svg){#fig:gated-capture-hold width=155mm}
+![トンネルのヘッダーを外す前と後のレコードに同じ ID（例では 42）と判定が付く](../../figures/svg/gated-capture-hold-ja.svg){#fig:gated-capture-hold width=155mm}
+
+カーネル内の eBPF Map `ninja_gated_hold` には、CPU ごとに一時領域（hold スロット）があります。
+bpf-ninja は入口の条件に一致したパケットをこのスロットにコピーします。
+`--emit exit` の場合はメタデータだけを保存し、パケット本体はコピーしません。
 
 対象プログラムが `bpf_clone_redirect` などで送信経路を経由して同じ関数を再実行する場合も、入れ子の深さごとに別のスロットを使うため、外側と内側の実行はそれぞれ組にして出力されます。
 一時領域は CPU ごとに 10 段あります。
 カーネルが許容する送信の入れ子は外側の実行の下に 9 段までのため、通常の再入は 10 段ですべて保持できます。
 
-カーネル内部では、保持した内容が同じ実行のものかを hook のパケット識別子で確認します。
+出口では、呼び出し番号とフックごとのパケット識別子を照合し、コピーが同じ呼び出しのものかを確認します。
 XDP では `xdp_buff->data_hard_start`、`sk_buff` 系 (`tc`、`cgroup-skb`、`lwt`、`socket-filter`、`sk-skb`、`netfilter`、`sk-reuseport`) では `sk_buff` のアドレスを使います。
 `flow-dissector` では `ctx->data`、`sock-ops` と `sk-msg` ではコンテキストのアドレスを使います。
 この識別子がカーネルの外に出ることはありません。
