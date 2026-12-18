@@ -178,6 +178,52 @@ func TestRelocatedRawSlotEdges(t *testing.T) {
 	}
 }
 
+func TestBackwardPseudoFuncWireDecoded(t *testing.T) {
+	// Subprogram "cb" sits at raw slot 3; caller at slot 5 loads cb with a
+	// backward offset (-3) encoded as wire-decoded uint32 (0x00000000_fffffffd).
+	delta := int32(-3)
+	backWire := asm.LoadImm(asm.R2, int64(uint32(delta)), asm.DWord)
+	backWire.Src = asm.PseudoFunc
+	in := asm.Instructions{
+		asm.Mov.Reg(asm.R6, asm.R1), // 0
+		asm.Call.Label(""),          // 1 -> slot 5 (delta 3)
+		asm.Return(),                // 2
+		asm.Mov.Imm(asm.R0, 0),      // 3: cb
+		asm.Return(),                // 4
+		backWire,                    // 5-6: caller -> slot 3 (delta -3)
+		asm.Mov.Imm(asm.R0, 0),      // 7
+		asm.Return(),                // 8
+	}
+	in[1].Constant = 3
+
+	// Insert an entry spill (slot 0) and a 2-slot hook before cb (now at slot 6).
+	// caller moves from slot 5 to slot 8; cb moves from slot 3 to slot 6; delta stays -3.
+	out := asm.Instructions{
+		asm.StoreMem(asm.RFP, -8, asm.R1, asm.DWord), // 0 (entry spill)
+		asm.Mov.Reg(asm.R6, asm.R1),                  // 1 (orig 0)
+		asm.Call.Label(""),                           // 2 (orig 1) -> slot 8 (delta 5)
+		asm.Return(),                                 // 3 (orig 2)
+		asm.Mov.Imm(asm.R0, 0),                       // 4 (hook)
+		asm.Return(),                                 // 5 (hook)
+		asm.Mov.Imm(asm.R0, 0),                       // 6 (orig 3: cb)
+		asm.Return(),                                 // 7 (orig 4)
+		backWire,                                     // 8-9 (orig 5: caller -> slot 6, delta -3)
+		asm.Mov.Imm(asm.R0, 0),                       // 10 (orig 6)
+		asm.Return(),                                 // 11 (orig 7)
+	}
+	out[2].Constant = 5
+	c := fixtureCertificate{Original: []int{1, 2, 3, 6, 7, 8, 9, 10}, Hooks: []Span{{4, 6}}}
+	if _, err := checkFixture(in, out, c); err != nil {
+		t.Fatalf("wire-decoded backward BPF_PSEUDO_FUNC rejected: %v", err)
+	}
+
+	// Non-zero upper 32 bits that are not sign-extension of a negative int32 must fail.
+	bad := append(asm.Instructions(nil), out...)
+	bad[8].Constant = int64(2)<<32 | int64(uint32(delta))
+	_, err := checkFixture(in, bad, c)
+	assertKind(t, err, EdgeSlot)
+}
+
 func TestU32LivenessAndRestore(t *testing.T) {
 	in := asm.Instructions{asm.Mov.Reg(asm.R0, asm.R1), asm.Mov.Imm(asm.R3, 7), asm.LoadMem(asm.R2, asm.R0, 0, asm.Word), asm.Mov.Imm(asm.R1, 0), asm.Mov.Reg(asm.R0, asm.R2), asm.Return()}
 	out := append(asm.Instructions(nil), in[:3]...)

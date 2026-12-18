@@ -229,7 +229,14 @@ func target(in asm.Instructions, pcs []int, index map[int]int, i int) (int, erro
 		return found, nil
 	}
 	delta := int(ins.Offset)
-	if ins.IsFunctionReference() || (ins.OpCode.Class() == asm.Jump32Class && ins.OpCode.JumpOp() == asm.Ja) {
+	switch {
+	case ins.IsLoadOfFunctionPointer():
+		c := ins.Constant
+		if c != int64(uint32(c)) && c != int64(int32(c)) {
+			return 0, reject(EdgeSlot, "function-pointer load at %d has malformed constant %#x", i, uint64(c))
+		}
+		delta = int(int32(c))
+	case ins.IsFunctionReference() || (ins.OpCode.Class() == asm.Jump32Class && ins.OpCode.JumpOp() == asm.Ja):
 		delta = int(ins.Constant)
 	}
 	j, ok := index[pcs[i]+1+delta]
