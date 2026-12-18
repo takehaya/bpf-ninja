@@ -35,3 +35,7 @@ load [ninja-palette.inc](tikz/ninja-palette.inc) directly.
 Run `make figures` at the repository root and commit the generated SVGs with
 the source. The [swatches](tikz/ninja-palette.tex) read their names and hex
 values from the same palette as the diagrams.
+
+The Docker image includes the fonts for the capture points diagram. If you
+run `make figures-local`, install Open Sans, Harano Aji Gothic and DejaVu Sans
+Mono. The SVG files store glyph outlines, so readers need no local fonts.
