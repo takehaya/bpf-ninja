@@ -123,7 +123,7 @@ The fields of `RawProgram` are:
 `discoverSites` then works out each site's properties in this order:
 
 1. `discoverBlockStarts` finds where each basic block starts: the start of a function, the target of a branch or call, and the instruction after a jump.
-2. `readOnlyPointers` tracks the registers inside the entry function that may point to a value of a `BPF_F_RDONLY_PROG` map.
+2. `readOnlyPointers` tracks the registers across the entry function and subprograms that may point to a value of a `BPF_F_RDONLY_PROG` map.
 3. `ctxflow.Prove` proves where each function holds the context.
 4. For each instruction, the map comes from an `ld_imm64` map reference loaded into `r1` in the same block, and the code sets the site's `CtxSource`, `Reason` and `Generic`.
 

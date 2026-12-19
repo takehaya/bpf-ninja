@@ -7,6 +7,7 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
+	"github.com/cilium/ebpf/btf"
 )
 
 // readOnlyStep through the stack accesses and atomic forms the fixtures do
@@ -151,6 +152,9 @@ func TestReadOnlyStepCallsAndMapLoads(t *testing.T) {
 			regs: regs{asm.R1: roMap}, wantRegs: regs{asm.R0: ro}},
 		{name: "kfunc result without one", ins: kfunc,
 			regs: regs{asm.R1: devMap}, wantRegs: regs{}},
+		{name: "kfunc with helper id 1 does not match map lookup",
+			ins:  asm.Instruction{OpCode: asm.OpCode(asm.JumpClass).SetJumpOp(asm.Call), Src: asm.PseudoKfuncCall, Constant: int64(asm.FnMapLookupElem)},
+			regs: regs{asm.R1: devMap}, wantRegs: regs{}},
 		{name: "kfunc callback stores through a stack argument", ins: kfunc, subprogReadOnly: true,
 			regs: regs{asm.R2: known(-8)}, wantRegs: regs{}, wantAny: pointerState{readOnly: true, roMap: true, innerROMap: true, stack: stackUnknown}},
 		{name: "callback helper stores through a stack argument", ins: asm.FnLoop.Call(), subprogDev: true,
@@ -269,4 +273,352 @@ func TestReadOnlyPointersEdges(t *testing.T) {
 	if got, err := readOnlyPointers(plain, index(plain), func(*asm.Instruction) (string, *RawMap) { return "", nil }); err != nil || got == nil || len(got) != 0 {
 		t.Errorf("no read-only map: %v %v", got, err)
 	}
+}
+
+func TestReadOnlyPointersSubprograms(t *testing.T) {
+	roMapSpec := &RawMap{Type: ebpf.Array, Flags: bpfFRdonlyProg, KeySize: 4, ValueSize: 8}
+	rwMapSpec := &RawMap{Type: ebpf.Hash, KeySize: 4, ValueSize: 8}
+	resolve := func(ins *asm.Instruction) (string, *RawMap) {
+		switch {
+		case ins.Reference() == "ro" || ins.Constant == 11:
+			return "ro", roMapSpec
+		case ins.Reference() == "rw" || ins.Constant == 12:
+			return "rw", rwMapSpec
+		}
+		return "", nil
+	}
+	index := func(insns asm.Instructions) map[int]int {
+		indices := map[int]int{}
+		for it := insns.Iterate(); it.Next(); {
+			indices[int(it.Offset)] = it.Index
+		}
+		return indices
+	}
+	fnMeta := func(name string, linkage btf.FuncLinkage) *btf.Func {
+		return &btf.Func{Name: name, Linkage: linkage, Type: &btf.FuncProto{Return: &btf.Int{Name: "int", Size: 4}}}
+	}
+	roValLoad := func(dst asm.Register) asm.Instruction {
+		return asm.Instruction{OpCode: asm.LoadImmOp(asm.DWord), Dst: dst, Src: asm.PseudoMapValue, Constant: 11}
+	}
+	lookupPC := func(t *testing.T, insns asm.Instructions, afterPC int) int {
+		t.Helper()
+		for it := insns.Iterate(); it.Next(); {
+			if int(it.Offset) >= afterPC && it.Ins.IsBuiltinCall() && asm.BuiltinFunc(it.Ins.Constant) == asm.FnMapLookupElem {
+				return int(it.Offset)
+			}
+		}
+		t.Fatalf("no lookup after pc %d", afterPC)
+		return -1
+	}
+
+	t.Run("subprogram loads read-only map value directly", func(t *testing.T) {
+		entry := asm.Instructions{
+			btf.WithFuncMetadata(asm.Call.Label("sub").WithSymbol("entry"), fnMeta("entry", btf.GlobalFunc)),
+			asm.Return(),
+		}
+		sub := asm.Instructions{
+			btf.WithFuncMetadata(roValLoad(asm.R2).WithSymbol("sub"), fnMeta("sub", btf.StaticFunc)),
+			asm.LoadMapPtr(asm.R1, 12),
+			asm.FnMapLookupElem.Call(),
+			asm.Return(),
+		}
+		insns := append(entry, sub...)
+		before, err := readOnlyPointers(insns, index(insns), resolve)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pc := lookupPC(t, insns, 2)
+		if !before[pc].regs[asm.R2].readOnly {
+			t.Fatalf("direct RO load in subprogram: before[%d].R2 = %+v, want readOnly", pc, before[pc].regs[asm.R2])
+		}
+	})
+
+	t.Run("entry passes read-only arg to static subprogram (symbolic and numeric)", func(t *testing.T) {
+		for _, numeric := range []bool{false, true} {
+			name := "symbolic"
+			callIns := asm.Call.Label("sub")
+			if numeric {
+				name = "numeric"
+				// entry: roValLoad(2 slots, pc 0) + call(1 slot, pc 2) + exit(1 slot, pc 3) -> sub at pc 4; delta = 4 - 2 - 1 = 1
+				callIns = asm.Instruction{OpCode: asm.OpCode(asm.JumpClass).SetJumpOp(asm.Call), Src: asm.PseudoCall, Constant: 1}
+			}
+			t.Run(name, func(t *testing.T) {
+				entry := asm.Instructions{
+					btf.WithFuncMetadata(roValLoad(asm.R2).WithSymbol("entry"), fnMeta("entry", btf.GlobalFunc)),
+					callIns,
+					asm.Return(),
+				}
+				sub := asm.Instructions{
+					btf.WithFuncMetadata(asm.LoadMapPtr(asm.R1, 12).WithSymbol("sub"), fnMeta("sub", btf.StaticFunc)),
+					asm.FnMapLookupElem.Call(),
+					asm.Return(),
+				}
+				insns := append(entry, sub...)
+				before, err := readOnlyPointers(insns, index(insns), resolve)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pc := lookupPC(t, insns, 4)
+				if !before[pc].regs[asm.R2].readOnly {
+					t.Fatalf("passed RO arg (%s): before[%d].R2 = %+v, want readOnly", name, pc, before[pc].regs[asm.R2])
+				}
+			})
+		}
+	})
+
+	t.Run("multi-caller join marks readOnly if any caller passes RO", func(t *testing.T) {
+		entry := asm.Instructions{
+			btf.WithFuncMetadata(asm.Mov.Reg(asm.R2, asm.RFP).WithSymbol("entry"), fnMeta("entry", btf.GlobalFunc)),
+			asm.Add.Imm(asm.R2, -4),
+			asm.Call.Label("sub"),
+			roValLoad(asm.R2),
+			asm.Call.Label("sub"),
+			asm.Return(),
+		}
+		sub := asm.Instructions{
+			btf.WithFuncMetadata(asm.LoadMapPtr(asm.R1, 12).WithSymbol("sub"), fnMeta("sub", btf.StaticFunc)),
+			asm.FnMapLookupElem.Call(),
+			asm.Return(),
+		}
+		insns := append(entry, sub...)
+		before, err := readOnlyPointers(insns, index(insns), resolve)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pc := lookupPC(t, insns, 7)
+		if !before[pc].regs[asm.R2].readOnly {
+			t.Fatalf("multi-caller join: before[%d].R2 = %+v, want readOnly", pc, before[pc].regs[asm.R2])
+		}
+	})
+
+	t.Run("stack identity isolation and foreign stack forwarding", func(t *testing.T) {
+		// Caller spills RO pointer at caller fp-8 and passes R1 = fp-8 to sub1,
+		// which forwards R1 to sub2.
+		// sub1 uses its OWN fp-8 for a scalar lookup key (must stay readOnly=false)
+		// and reloads *(u64 *)(R1 + 0) into R3 (must be readOnly=true).
+		entry := asm.Instructions{
+			btf.WithFuncMetadata(roValLoad(asm.R6).WithSymbol("entry"), fnMeta("entry", btf.GlobalFunc)),
+			asm.StoreMem(asm.RFP, -8, asm.R6, asm.DWord),
+			asm.Mov.Reg(asm.R1, asm.RFP),
+			asm.Add.Imm(asm.R1, -8),
+			asm.Call.Label("sub1"),
+			asm.Return(),
+		}
+		sub1 := asm.Instructions{
+			btf.WithFuncMetadata(asm.Mov.Reg(asm.R7, asm.R1).WithSymbol("sub1"), fnMeta("sub1", btf.StaticFunc)),
+			asm.StoreImm(asm.RFP, -8, 1, asm.DWord),
+			asm.Mov.Reg(asm.R2, asm.RFP),
+			asm.Add.Imm(asm.R2, -8),
+			asm.LoadMapPtr(asm.R1, 12),
+			asm.FnMapLookupElem.Call(), // lookup 1: own fp-8 key -> NOT readOnly
+			asm.LoadMem(asm.R3, asm.R7, 0, asm.DWord),
+			asm.Mov.Reg(asm.R1, asm.R7),
+			asm.Call.Label("sub2"),
+			asm.Return(),
+		}
+		sub2 := asm.Instructions{
+			btf.WithFuncMetadata(asm.LoadMem(asm.R2, asm.R1, 0, asm.DWord).WithSymbol("sub2"), fnMeta("sub2", btf.StaticFunc)),
+			asm.LoadMapPtr(asm.R1, 12),
+			asm.FnMapLookupElem.Call(), // lookup 2: loaded from forwarded caller stack -> readOnly
+			asm.Return(),
+		}
+		insns := append(append(entry, sub1...), sub2...)
+		before, err := readOnlyPointers(insns, index(insns), resolve)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pc1 := lookupPC(t, insns, 7)
+		if before[pc1].regs[asm.R2].readOnly {
+			t.Fatalf("callee own fp-8 falsely tainted: before[%d].R2 = %+v", pc1, before[pc1].regs[asm.R2])
+		}
+		// Right after LoadMem(R3, R7, 0) in sub1 (pc1 + 2), R3 must be readOnly.
+		if !before[pc1+2].regs[asm.R3].readOnly {
+			t.Fatalf("load from caller stack in sub1: before[%d].R3 = %+v, want readOnly", pc1+2, before[pc1+2].regs[asm.R3])
+		}
+		pc2 := lookupPC(t, insns, pc1+1)
+		if !before[pc2].regs[asm.R2].readOnly {
+			t.Fatalf("forwarded caller stack in sub2: before[%d].R2 = %+v, want readOnly", pc2, before[pc2].regs[asm.R2])
+		}
+	})
+
+	t.Run("global subprogram incoming arg vs own stack", func(t *testing.T) {
+		entry := asm.Instructions{
+			btf.WithFuncMetadata(roValLoad(asm.R6).WithSymbol("entry"), fnMeta("entry", btf.GlobalFunc)),
+			asm.Mov.Imm(asm.R0, 0),
+			asm.Return(),
+		}
+		gfn := asm.Instructions{
+			btf.WithFuncMetadata(asm.Mov.Reg(asm.R2, asm.R1).WithSymbol("gfn"), fnMeta("gfn", btf.GlobalFunc)),
+			asm.LoadMapPtr(asm.R1, 12),
+			asm.FnMapLookupElem.Call(), // lookup 1: incoming R1 -> readOnly
+			asm.StoreImm(asm.RFP, -4, 0, asm.Word),
+			asm.Mov.Reg(asm.R2, asm.RFP),
+			asm.Add.Imm(asm.R2, -4),
+			asm.LoadMapPtr(asm.R1, 12),
+			asm.FnMapLookupElem.Call(), // lookup 2: own fp-4 -> NOT readOnly
+			asm.Return(),
+		}
+		insns := append(entry, gfn...)
+		before, err := readOnlyPointers(insns, index(insns), resolve)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pc1 := lookupPC(t, insns, 4)
+		if !before[pc1].regs[asm.R2].readOnly {
+			t.Fatalf("global subprog incoming R1: before[%d].R2 = %+v, want readOnly", pc1, before[pc1].regs[asm.R2])
+		}
+		pc2 := lookupPC(t, insns, pc1+1)
+		if before[pc2].regs[asm.R2].readOnly {
+			t.Fatalf("global subprog own stack: before[%d].R2 = %+v, want !readOnly", pc2, before[pc2].regs[asm.R2])
+		}
+	})
+
+	t.Run("end-to-end transformLookup marks subprogram RO key hook untrusted", func(t *testing.T) {
+		spec := subprogramLookupFixture("register")
+		spec.Maps["rodata"] = &ebpf.MapSpec{
+			Name: "rodata", Type: ebpf.Array, KeySize: 4, ValueSize: 8, MaxEntries: 1, Flags: bpfFRdonlyProg,
+			Key: &btf.Int{Name: "u32", Size: 4}, Value: &btf.Int{Name: "u64", Size: 8},
+		}
+		// Replace sub's key setup (fp-4) with a PseudoMapValue load from rodata.
+		insns := spec.Programs["p"].Instructions
+		subIdx := -1
+		for i, ins := range insns {
+			if ins.Symbol() == "sub" {
+				subIdx = i
+				break
+			}
+		}
+		roKey := asm.Instruction{OpCode: asm.LoadImmOp(asm.DWord), Dst: asm.R2, Src: asm.PseudoMapValue}.WithReference("rodata")
+		subBody := asm.Instructions{
+			btf.WithFuncMetadata(asm.Mov.Reg(asm.R6, asm.R1).WithSymbol("sub").WithSource(asm.Comment("sub")), btf.FuncMetadata(&insns[subIdx])),
+			roKey,
+			asm.LoadMapPtr(asm.R1, 0).WithReference("sessions"),
+			asm.FnMapLookupElem.Call(),
+			asm.Mov.Imm(asm.R0, 2),
+			asm.Return(),
+		}
+		spec.Programs["p"].Instructions = append(insns[:subIdx], subBody...)
+		plan, err := transformLookup(spec, autoReq())
+		if err != nil || len(plan.hooks) != 1 || !plan.hooks[0].Untrusted {
+			t.Fatalf("subprogram RO key hook: plan=%+v err=%v, want Untrusted=true", plan, err)
+		}
+	})
+
+	t.Run("foreign stack copied back into own stack by 3rd-level callee", func(t *testing.T) {
+		for _, spilledForeign := range []bool{false, true} {
+			name := "direct-arg"
+			if spilledForeign {
+				name = "spilled-foreign-ptr"
+			}
+			t.Run(name, func(t *testing.T) {
+				// Only entry loads the read-only map; subprogReadOnly is false.
+				entry := asm.Instructions{
+					btf.WithFuncMetadata(roValLoad(asm.R6).WithSymbol("entry"), fnMeta("entry", btf.GlobalFunc)),
+					asm.StoreMem(asm.RFP, -8, asm.R6, asm.DWord),
+					asm.Mov.Reg(asm.R1, asm.RFP),
+					asm.Add.Imm(asm.R1, -8),
+					asm.Call.Label("mid"),
+					asm.Return(),
+				}
+				var mid asm.Instructions
+				if spilledForeign {
+					// mid spills &entry[fp-8] into mid[fp-16] and passes only &mid[fp-8] to copy.
+					mid = asm.Instructions{
+						btf.WithFuncMetadata(asm.StoreMem(asm.RFP, -16, asm.R1, asm.DWord).WithSymbol("mid"), fnMeta("mid", btf.StaticFunc)),
+						asm.Mov.Reg(asm.R1, asm.RFP),
+						asm.Add.Imm(asm.R1, -8),
+						asm.Call.Label("copy"),
+						asm.LoadMem(asm.R2, asm.RFP, -8, asm.DWord),
+						asm.LoadMapPtr(asm.R1, 12),
+						asm.FnMapLookupElem.Call(),
+						asm.Return(),
+					}
+				} else {
+					// mid passes both &mid[fp-8] (R1) and &entry[fp-8] (R2) to copy.
+					mid = asm.Instructions{
+						btf.WithFuncMetadata(asm.Mov.Reg(asm.R2, asm.R1).WithSymbol("mid"), fnMeta("mid", btf.StaticFunc)),
+						asm.Mov.Reg(asm.R1, asm.RFP),
+						asm.Add.Imm(asm.R1, -8),
+						asm.Call.Label("copy"),
+						asm.LoadMem(asm.R2, asm.RFP, -8, asm.DWord),
+						asm.LoadMapPtr(asm.R1, 12),
+						asm.FnMapLookupElem.Call(),
+						asm.Return(),
+					}
+				}
+				var copyFn asm.Instructions
+				if spilledForeign {
+					// copy loads the spilled &entry[fp-8] from R1-8 (mid[fp-16]) before copying into *R1 (mid[fp-8]).
+					copyFn = asm.Instructions{
+						btf.WithFuncMetadata(asm.LoadMem(asm.R2, asm.R1, -8, asm.DWord).WithSymbol("copy"), fnMeta("copy", btf.StaticFunc)),
+						asm.LoadMem(asm.R3, asm.R2, 0, asm.DWord),
+						asm.StoreMem(asm.R1, 0, asm.R3, asm.DWord),
+						asm.Mov.Imm(asm.R0, 0),
+						asm.Return(),
+					}
+				} else {
+					copyFn = asm.Instructions{
+						btf.WithFuncMetadata(asm.LoadMem(asm.R3, asm.R2, 0, asm.DWord).WithSymbol("copy"), fnMeta("copy", btf.StaticFunc)),
+						asm.StoreMem(asm.R1, 0, asm.R3, asm.DWord),
+						asm.Mov.Imm(asm.R0, 0),
+						asm.Return(),
+					}
+				}
+				insns := append(append(entry, mid...), copyFn...)
+				before, err := readOnlyPointers(insns, index(insns), resolve)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pc := lookupPC(t, insns, 7)
+				if !before[pc].regs[asm.R2].readOnly {
+					t.Fatalf("%s: before[%d].R2 = %+v, want readOnly", name, pc, before[pc].regs[asm.R2])
+				}
+			})
+		}
+	})
+
+	t.Run("subprogram returning inner read-only map from outer map-in-map", func(t *testing.T) {
+		outerSpec := &RawMap{Type: ebpf.ArrayOfMaps, KeySize: 4, ValueSize: 4, InnerFlags: bpfFRdonlyProg}
+		outerResolve := func(ins *asm.Instruction) (string, *RawMap) {
+			if ins.Reference() == "outer" || ins.Constant == 13 {
+				return "outer", outerSpec
+			}
+			return resolve(ins)
+		}
+		// Only entry loads outer (so subprogReadOnly is false).
+		entry := asm.Instructions{
+			btf.WithFuncMetadata(asm.LoadMapPtr(asm.R1, 13).WithSymbol("entry"), fnMeta("entry", btf.GlobalFunc)),
+			asm.Call.Label("mid"),
+			asm.Return(),
+		}
+		mid := asm.Instructions{
+			btf.WithFuncMetadata(asm.Call.Label("getInner").WithSymbol("mid"), fnMeta("mid", btf.StaticFunc)),
+			asm.Mov.Reg(asm.R1, asm.R0),
+			asm.StoreImm(asm.RFP, -4, 0, asm.Word),
+			asm.Mov.Reg(asm.R2, asm.RFP),
+			asm.Add.Imm(asm.R2, -4),
+			asm.FnMapLookupElem.Call(), // lookup on inner RO map returned by getInner
+			asm.Mov.Reg(asm.R2, asm.R0),
+			asm.LoadMapPtr(asm.R1, 12),
+			asm.FnMapLookupElem.Call(), // lookup on rw map with RO value as key
+			asm.Return(),
+		}
+		getInner := asm.Instructions{
+			btf.WithFuncMetadata(asm.StoreImm(asm.RFP, -4, 0, asm.Word).WithSymbol("getInner"), fnMeta("getInner", btf.StaticFunc)),
+			asm.Mov.Reg(asm.R2, asm.RFP),
+			asm.Add.Imm(asm.R2, -4),
+			asm.FnMapLookupElem.Call(),
+			asm.Return(),
+		}
+		insns := append(append(entry, mid...), getInner...)
+		before, err := readOnlyPointers(insns, index(insns), outerResolve)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pc1 := lookupPC(t, insns, 4)
+		pc2 := lookupPC(t, insns, pc1+1)
+		if !before[pc2].regs[asm.R2].readOnly {
+			t.Fatalf("inner RO map via subprogram: before[%d].R2 = %+v, want readOnly", pc2, before[pc2].regs[asm.R2])
+		}
+	})
 }

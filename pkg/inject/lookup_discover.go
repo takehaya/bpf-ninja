@@ -255,10 +255,11 @@ func (d *siteDiscovery) siteReadOnlyArg(found *discoveredLookup, pc int) bool {
 	// update's value is in R3.
 	regs := d.readOnly[pc].regs
 	readOnlyArg := row == nil && (regs[asm.R2].readOnly || op == HookUpdate && regs[asm.R3].readOnly)
-	// readOnlyPointers follows only the entry function. A callback's
-	// arguments include read-only memory, such as a for_each key, so
-	// its sites take untrusted pointers unless the key, and an update's
-	// value, are its own R10 plus a constant in this block.
+	// Kernel helpers pass read-only callback arguments (such as a
+	// bpf_for_each_map_elem key) even in programs without BPF_F_RDONLY_PROG
+	// maps, so callback sites still take untrusted pointers unless the key,
+	// and an update's value, are the callback's own R10 plus a constant in
+	// this block.
 	if found.callback != nil && row == nil && (!d.ownStack[asm.R2] || op == HookUpdate && !d.ownStack[asm.R3]) {
 		readOnlyArg = true
 	}

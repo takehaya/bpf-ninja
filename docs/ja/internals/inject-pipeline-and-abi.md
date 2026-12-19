@@ -123,7 +123,7 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も同じ処理�
 `discoverSites` は、次の順に site の性質を決めます。
 
 1. `discoverBlockStarts` が basic block の先頭を求めます。関数の先頭、分岐と呼び出しの対象、jump の次の命令が先頭になります。
-2. `readOnlyPointers` が、`BPF_F_RDONLY_PROG` の map の value を指しうる レジスタ を entry 関数内で追います。
+2. `readOnlyPointers` が、`BPF_F_RDONLY_PROG` の map の value を指しうる レジスタ を entry 関数と subprogram 全体で追います。
 3. `ctxflow.Prove` が、関数ごとに context の在りかを証明します。
 4. 命令ごとに、同じ block の中で `r1` に入った `ld_imm64` の map 参照から map を特定し、site の `CtxSource`、`Reason`、`Generic` を決めます。
 
