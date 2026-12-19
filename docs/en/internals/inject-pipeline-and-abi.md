@@ -519,9 +519,9 @@ Adding hook calls can produce a shape in which the kernel loses track of a reach
 This section describes how the code handles that case.
 The code is in [tailcall_guard.go](../../../pkg/inject/tailcall_guard.go).
 
-`losesTailCallReachability` mimics the walk in the kernel's `check_max_stack_depth_subprog` and decides whether the mark recording that the entry function reaches a tail call is lost.
+`losesTailCallReachability` mimics the walk in the kernel's `check_max_stack_depth_subprog` and decides whether any reachable function loses the mark recording that it reaches a tail call.
 The walk replaces the local mark when it enters a callee, and does not restore it when it returns.
-`introducesTailCallReachabilityLoss` returns true only when the transform causes a loss the original program did not have.
+`introducesTailCallReachabilityLoss` compares the lost marks per function and returns true only when the transform causes a loss that the original program did not have.
 
 When the transform causes such a loss, `guardTailCallReachability` calls the probe passed to `TransformLookupRawGuarded`.
 In `inject-run` the probe is `probeTailCallReachability` in `pkg/syscallhook`.

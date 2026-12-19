@@ -524,9 +524,9 @@ hook の呼び出しを加えると、kernel が tail call への到達を見失
 その場合の扱いを説明します。
 実装は [tailcall_guard.go](../../../pkg/inject/tailcall_guard.go) にあります。
 
-`losesTailCallReachability` は、kernel の `check_max_stack_depth_subprog` の walk を模して、entry 関数が tail call に到達するという記録が失われるかを判定します。
+`losesTailCallReachability` は、kernel の `check_max_stack_depth_subprog` の walk を模して、到達可能な関数のいずれかで tail call に到達するという記録が失われるかを判定します。
 この walk は callee に入るときに局所の記録を置き換え、戻るときに元に戻しません。
-`introducesTailCallReachabilityLoss` は、変換が元のプログラムにはなかった記録の喪失を生むときだけ真を返します。
+`introducesTailCallReachabilityLoss` は関数ごとに記録の喪失を比べ、変換が元のプログラムにはなかった喪失を生むときだけ真を返します。
 
 `guardTailCallReachability` は、喪失を作るときに `TransformLookupRawGuarded` に渡された probe を呼びます。
 `inject-run` の probe は `pkg/syscallhook` の `probeTailCallReachability` です。
