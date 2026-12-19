@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/cilium/ebpf/asm"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 	cgskbhost "github.com/takehaya/bpf-ninja/pkg/kunai/host/cgroupskb"
 	xdphost "github.com/takehaya/bpf-ninja/pkg/kunai/host/xdp"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
 )
 
 // compileForTest wraps Compile with the zero Capabilities so most
@@ -3020,5 +3022,128 @@ func TestCompileSliceWindowInFilterMinPrefix(t *testing.T) {
 		if got := out.Capture.FilterMinPrefix; got != 0 && got < 15 {
 			t.Errorf("%s: FilterMinPrefix = %d; want 0 (full window) or at least 15", expr, got)
 		}
+	}
+}
+
+// TestCompileAlternationMixedChainEndSelfEdgeRejected pins that a child
+// protocol with a CHAIN_END signal following a mixed alternation
+// (`root/(foo|bar)/foo`, `root/(bar|foo)/foo`, `root/(foo|bar)/(foo|bar)`)
+// is rejected with ErrNotImplemented even when both parents dispatch on
+// the same field value (`nxt == 7`) and selectAltParentDispatch marks
+// the child dispatch as IsAltDiverged.
+func TestCompileAlternationMixedChainEndSelfEdgeRejected(t *testing.T) {
+	fsys := fstest.MapFS{
+		"vocab/root.p4": &fstest.MapFile{Data: []byte(`
+header root_h {
+    bit<8> proto;
+}
+`)},
+		"vocab/foo.p4": &fstest.MapFile{Data: []byte(`
+const bit<8> KUNAI_FOO_ROOT_PROTO = 1;
+const bit<8> KUNAI_FOO_FOO_NXT = 7;
+const bit<8> KUNAI_FOO_BAR_NXT = 7;
+const bit<1> FOO_CHAIN_END_END = 1;
+
+header foo_h {
+    bit<1> end;
+    bit<7> pad;
+    bit<8> nxt;
+}
+`)},
+		"vocab/bar.p4": &fstest.MapFile{Data: []byte(`
+const bit<8> KUNAI_BAR_ROOT_PROTO = 2;
+const bit<8> KUNAI_BAR_FOO_NXT = 8;
+const bit<8> KUNAI_BAR_BAR_NXT = 8;
+
+header bar_h {
+    bit<8> pad;
+    bit<8> nxt;
+}
+`)},
+	}
+	v, err := vocab.Load(fsys, "vocab")
+	if err != nil {
+		t.Fatalf("vocab.Load: %v", err)
+	}
+	for _, expr := range []string{
+		"root/(foo|bar)/foo",
+		"root/(bar|foo)/foo",
+		"root/(foo|bar)/(foo|bar)",
+	} {
+		t.Run(expr, func(t *testing.T) {
+			_, err := CompileWithVocab(expr, v, codegen.Capabilities{})
+			if !errors.Is(err, codegen.ErrNotImplemented) {
+				t.Fatalf("CompileWithVocab(%q) err = %v; want codegen.ErrNotImplemented", expr, err)
+			}
+		})
+	}
+}
+
+// TestCompileSelfValidatingChainEndAcrossOptionalRejected pins that a
+// self-validating protocol declaring CHAIN_END is not treated as dispatch-
+// equivalent across a mixed self/non-self runtime parent set when an
+// optional layer sits in between, and that dispatchVia routes self-
+// validating runtime parents through genDispatch's ChainEnd check.
+func TestCompileSelfValidatingChainEndAcrossOptionalRejected(t *testing.T) {
+	fsys := fstest.MapFS{
+		"vocab/root.p4": &fstest.MapFile{Data: []byte(`
+header root_h {
+    bit<8> proto;
+}
+`)},
+		"vocab/foo.p4": &fstest.MapFile{Data: []byte(`
+const bit<8> KUNAI_FOO_ROOT_PROTO = 1;
+const bit<1> FOO_CHAIN_END_END = 1;
+
+header foo_h {
+    bit<8> nxt;
+    bit<1> end;
+    bit<7> pad;
+}
+
+parser FooParser(packet_in pkt, out foo_h hdr) {
+    state start {
+        pkt.extract(hdr);
+        transition select(hdr.end) {
+            0: accept;
+            1: accept;
+            default: reject;
+        }
+    }
+}
+`)},
+		"vocab/bar.p4": &fstest.MapFile{Data: []byte(`
+const bit<8> KUNAI_BAR_ROOT_PROTO = 2;
+
+header bar_h {
+    bit<8> nxt;
+}
+`)},
+		"vocab/mid.p4": &fstest.MapFile{Data: []byte(`
+const bit<8> KUNAI_MID_FOO_NXT = 1;
+const bit<8> KUNAI_MID_BAR_NXT = 1;
+const bit<8> KUNAI_MID_MID_NXT = 1;
+
+header mid_h {
+    bit<8> nxt;
+}
+`)},
+	}
+	v, err := vocab.Load(fsys, "vocab")
+	if err != nil {
+		t.Fatalf("vocab.Load: %v", err)
+	}
+	for _, expr := range []string{
+		"root/(bar|foo)/mid?/foo",
+		"root/(foo|bar)/mid?/foo",
+		"root/foo/mid?/foo",
+		"root/foo/mid?/mid?/foo",
+	} {
+		t.Run(expr, func(t *testing.T) {
+			_, err := CompileWithVocab(expr, v, codegen.Capabilities{})
+			if !errors.Is(err, codegen.ErrNotImplemented) {
+				t.Fatalf("CompileWithVocab(%q) err = %v; want codegen.ErrNotImplemented", expr, err)
+			}
+		})
 	}
 }

@@ -1422,17 +1422,15 @@ func genParentDispatch(current *ir.LayerInstance, index int, all []*ir.LayerInst
 // nothing when the layer self-validates (the resolver's
 // checkRuntimeParents guarantees one of the two).
 func dispatchVia(current, parent *ir.LayerInstance, qo queriedOptions, r4IsRange, parentEntryIsRange bool, failLabel string) (asm.Instructions, error) {
-	c := current.Spec.SelectDispatchConst(parent.Spec.Name)
-	if c == nil {
-		if current.Spec.IsSelfValidating() {
-			if missIsNotReject(failLabel) {
-				return emitSelfValidationProbe(current.Spec, failLabel, qo.labels)
-			}
-			return nil, nil
-		}
+	var choice *ir.DispatchChoice
+	if c := current.Spec.SelectDispatchConst(parent.Spec.Name); c != nil {
+		choice = &ir.DispatchChoice{Type: c.Type, Const: c}
+	} else if current.Spec.IsSelfValidating() {
+		choice = &ir.DispatchChoice{Type: vocab.DispatchSelfValidating}
+	} else {
 		return nil, fmt.Errorf("codegen: no dispatch constant for %q under %q (resolver bug)", current.Spec.Name, parent.Spec.Name)
 	}
-	via := &ir.LayerInstance{Spec: current.Spec, Dispatch: &ir.DispatchChoice{Type: c.Type, Const: c}}
+	via := &ir.LayerInstance{Spec: current.Spec, Dispatch: choice}
 	hs, err := headerSize(parent.Spec)
 	if err != nil {
 		return nil, err
@@ -1683,6 +1681,19 @@ func genLayerDispatch(current, prev *ir.LayerInstance, qo queriedOptions, r4IsRa
 	if current.Dispatch == nil {
 		return nil, nil
 	}
+	parent := dispatchParent(prev)
+	if prev.Alternation != nil && current.Spec.ChainEnd != nil {
+		// The chain-end pre-check reads the previous header at R4 minus
+		// the parent's size; a group mixing the child's protocol with
+		// others leaves that header unknown at compile time. Check this
+		// before the diverged path so mixed self-edges never bypass the
+		// chain-end guard.
+		for _, alt := range prev.Alternation {
+			if (alt.Spec == current.Spec) != (parent.Spec == current.Spec) {
+				return nil, fmt.Errorf("%w: %q after the alternation %s mixes a self edge with other parents", ErrNotImplemented, current.Spec.Name, prev.DisplayName())
+			}
+		}
+	}
 	if current.Dispatch.IsAltDiverged {
 		if prev.Alternation == nil {
 			return nil, fmt.Errorf("codegen: IsAltDiverged dispatch on %q but parent is not an alt group (resolver bug)", current.Spec.Name)
@@ -1692,17 +1703,6 @@ func genLayerDispatch(current, prev *ir.LayerInstance, qo queriedOptions, r4IsRa
 			return nil, fmt.Errorf("codegen: the alternation %s has no matched-member slot for the dispatch of %q", prev.DisplayName(), current.Spec.Name)
 		}
 		return genFieldDispatchAltDiverged(current, prev.Alternation, slot, qo, r4IsRange, parentEntryIsRange, failLabel)
-	}
-	parent := dispatchParent(prev)
-	if prev.Alternation != nil && current.Spec.ChainEnd != nil {
-		// The chain-end pre-check reads the previous header at R4 minus
-		// the parent's size; a group mixing the child's protocol with
-		// others leaves that header unknown at compile time.
-		for _, alt := range prev.Alternation {
-			if (alt.Spec == current.Spec) != (parent.Spec == current.Spec) {
-				return nil, fmt.Errorf("%w: %q after the alternation %s mixes a self edge with other parents", ErrNotImplemented, current.Spec.Name, prev.DisplayName())
-			}
-		}
 	}
 	parentHS, err := headerSize(parent.Spec)
 	if err != nil {
@@ -1750,6 +1750,9 @@ func genFieldDispatchAltDiverged(current *ir.LayerInstance, altParents []*ir.Lay
 			check asm.Instructions
 			err   error
 		)
+		if selfEdgeWithChainEnd(current, altParent) {
+			return nil, fmt.Errorf("%w: %q follows a diverged alternation member %q with a chain-end signal", ErrNotImplemented, current.Spec.Name, altParent.Spec.Name)
+		}
 		if wbSlot, ok := writeBackDispatchSlot(altParent, consts[i], qo); ok {
 			check, err = emitSlotDispatchCheck(consts[i], wbSlot, failLabel, qo.labels)
 		} else if altParent.Spec.HasVariableLayout() {

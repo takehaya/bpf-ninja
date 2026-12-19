@@ -3126,3 +3126,28 @@ parser F(packet_in pkt, out foo_h h, out foo_ext_h[CAP] exts) {
 		}
 	}
 }
+
+func TestDispatchEquivalentForChainEndSelfValidating(t *testing.T) {
+	foo := &ProtocolSpec{
+		Name:     "foo",
+		Fields:   []Field{{Name: "nxt", Bits: 8}, {Name: "end", Bits: 1}, {Name: "pad", Bits: 7}},
+		ChainEnd: &ChainEndConst{Name: "FOO_CHAIN_END_END", FieldName: "end", Bits: 1, Value: 1},
+	}
+	mid := &ProtocolSpec{
+		Name:   "mid",
+		Fields: []Field{{Name: "nxt", Bits: 8}},
+	}
+	bar := &ProtocolSpec{
+		Name:   "bar",
+		Fields: []Field{{Name: "nxt", Bits: 8}},
+	}
+	if eq, err := mid.DispatchEquivalentFor(foo, foo); err != nil || eq {
+		t.Fatalf("mid.DispatchEquivalentFor(foo, foo) = (%v, %v); want (false, nil)", eq, err)
+	}
+	if eq, err := foo.DispatchEquivalentFor(foo, mid); err != nil || eq {
+		t.Fatalf("foo.DispatchEquivalentFor(foo, mid) = (%v, %v); want (false, nil)", eq, err)
+	}
+	if eq, err := mid.DispatchEquivalentFor(foo, bar); err != nil || !eq {
+		t.Fatalf("mid.DispatchEquivalentFor(foo, bar) = (%v, %v); want (true, nil)", eq, err)
+	}
+}

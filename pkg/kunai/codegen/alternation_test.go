@@ -135,3 +135,96 @@ func TestGenAlternationRejectsFirstLayer(t *testing.T) {
 		t.Fatalf("err = %v; want ErrNotImplemented for first-layer alt group", err)
 	}
 }
+
+func TestGenAlternationRejectsDivergedChainEndSelfEdge(t *testing.T) {
+	fooFromEth := &vocab.DispatchConst{
+		Type: vocab.DispatchField, Name: "FOO_ETH_ETHERTYPE",
+		Parent: "eth", FieldName: "ethertype", Bits: 16, Value: 0x88b5,
+	}
+	barFromEth := &vocab.DispatchConst{
+		Type: vocab.DispatchField, Name: "BAR_ETH_ETHERTYPE",
+		Parent: "eth", FieldName: "ethertype", Bits: 16, Value: 0x88b6,
+	}
+	fooFromFoo := &vocab.DispatchConst{
+		Type: vocab.DispatchField, Name: "FOO_FOO_NXT",
+		Parent: "foo", FieldName: "nxt", Bits: 8, Value: 7,
+	}
+	fooFromBar := &vocab.DispatchConst{
+		Type: vocab.DispatchField, Name: "FOO_BAR_NXT",
+		Parent: "bar", FieldName: "nxt", Bits: 8, Value: 7,
+	}
+	fooSpec := newSpecWithConsts(
+		"foo", "foo_h",
+		[]vocab.Field{
+			{Name: "s", Bits: 1},
+			{Name: "pad", Bits: 7},
+			{Name: "nxt", Bits: 8},
+		},
+		*fooFromEth, *fooFromFoo, *fooFromBar,
+	)
+	fooSpec.ChainEnd = &vocab.ChainEndConst{Name: "FOO_CHAIN_END_S", FieldName: "s", Bits: 1, Value: 1}
+	barSpec := newSpecWithConsts(
+		"bar", "bar_h",
+		[]vocab.Field{
+			{Name: "pad", Bits: 8},
+			{Name: "nxt", Bits: 8},
+		},
+		*barFromEth,
+	)
+
+	mkGroup := func(a, b *ir.LayerInstance) *ir.LayerInstance {
+		return &ir.LayerInstance{LayerPos: 1, Alternation: []*ir.LayerInstance{a, b}}
+	}
+	cases := []struct {
+		name      string
+		alts      []*ir.LayerInstance
+		altConsts []*vocab.DispatchConst
+	}{
+		{
+			name: "foo_then_bar",
+			alts: []*ir.LayerInstance{
+				{Spec: fooSpec, Dispatch: &ir.DispatchChoice{Type: vocab.DispatchField, Const: fooFromEth}},
+				{Spec: barSpec, Dispatch: &ir.DispatchChoice{Type: vocab.DispatchField, Const: barFromEth}},
+			},
+			altConsts: []*vocab.DispatchConst{fooFromFoo, fooFromBar},
+		},
+		{
+			name: "bar_then_foo",
+			alts: []*ir.LayerInstance{
+				{Spec: barSpec, Dispatch: &ir.DispatchChoice{Type: vocab.DispatchField, Const: barFromEth}},
+				{Spec: fooSpec, Dispatch: &ir.DispatchChoice{Type: vocab.DispatchField, Const: fooFromEth}},
+			},
+			altConsts: []*vocab.DispatchConst{fooFromBar, fooFromFoo},
+		},
+		{
+			name: "same_spec_diverged",
+			alts: []*ir.LayerInstance{
+				{Spec: fooSpec, Dispatch: &ir.DispatchChoice{Type: vocab.DispatchField, Const: fooFromEth}},
+				{Spec: fooSpec, Dispatch: &ir.DispatchChoice{Type: vocab.DispatchField, Const: fooFromEth}},
+			},
+			altConsts: []*vocab.DispatchConst{fooFromFoo, fooFromFoo},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eth := &ir.LayerInstance{Spec: ethSpec}
+			group := mkGroup(tc.alts[0], tc.alts[1])
+			child := &ir.LayerInstance{
+				LayerPos: 2,
+				Spec:     fooSpec,
+				Dispatch: &ir.DispatchChoice{
+					Type:          vocab.DispatchField,
+					Const:         tc.altConsts[0],
+					AltConsts:     tc.altConsts,
+					IsAltDiverged: true,
+				},
+			}
+			p := &ir.Program{Layers: []*ir.LayerInstance{eth, group, child}}
+			_, err := Gen(p, Capabilities{})
+			if !errors.Is(err, ErrNotImplemented) {
+				t.Fatalf("Gen(%s) err = %v; want ErrNotImplemented", tc.name, err)
+			}
+		})
+	}
+}
