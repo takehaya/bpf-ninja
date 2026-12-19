@@ -110,6 +110,19 @@ func beginRemote(pid int, regs unix.PtraceRegs, entry bool) (*remote, error) {
 	return r, nil
 }
 
+func remoteResumeSignal(status unix.WaitStatus) (int, bool) {
+	if !status.Stopped() {
+		return 0, false
+	}
+	if status.TrapCause() == unix.PTRACE_EVENT_SECCOMP || uint32(status)>>16 == unix.PTRACE_EVENT_STOP {
+		return 0, true
+	}
+	if uint32(status)>>16 == 0 && status.StopSignal() == unix.SIGSTOP {
+		return int(unix.SIGSTOP), true
+	}
+	return 0, false
+}
+
 func (r *remote) step(want byte) error {
 	if err := unix.PtraceSyscall(r.pid, 0); err != nil {
 		r.broken = err
@@ -118,9 +131,11 @@ func (r *remote) step(want byte) error {
 	status, err := waitThread(r.pid)
 	// A replayed bpf(2) passes the filter again on its way to the exit stop.
 	// SIGCONT traps every seized thread once, and a group stop is not kept
-	// during replay: both stops are PTRACE_EVENT_STOP.
-	for err == nil && status.Stopped() && (status.TrapCause() == unix.PTRACE_EVENT_SECCOMP || uint32(status)>>16 == unix.PTRACE_EVENT_STOP) {
-		if err = unix.PtraceSyscall(r.pid, 0); err == nil {
+	// during replay: both stops are PTRACE_EVENT_STOP. Because SIGSTOP cannot
+	// be masked, it arrives as a signal-delivery stop first; injecting it
+	// initiates the group stop, whose PTRACE_EVENT_STOP is then resumed with 0.
+	for sig, resume := remoteResumeSignal(status); err == nil && resume; sig, resume = remoteResumeSignal(status) {
+		if err = unix.PtraceSyscall(r.pid, sig); err == nil {
 			status, err = waitThread(r.pid)
 		}
 	}

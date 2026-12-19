@@ -493,3 +493,94 @@ func TestTraceeMarks(t *testing.T) {
 	_, err = r.info(3, 16)
 	check("info", err, "tracee object info fd 3: stop lost")
 }
+
+// A SIGSTOP arriving during remote syscall replay stops the tracee at a
+// signal-delivery stop before PTRACE_EVENT_STOP; remote.step must deliver it
+// to initiate group-stop and continue through the resulting PTRACE_EVENT_STOP.
+func TestRemoteReplayHandlesSIGSTOP(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	cmd := exec.Command("/bin/true")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Ptrace: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	defer func() { _ = unix.Kill(pid, unix.SIGKILL); _, _ = waitThread(pid) }()
+	if status, err := waitThread(pid); err != nil || !status.Stopped() {
+		t.Fatalf("exec stop: %#x %v", uint32(status), err)
+	}
+	if err := seize(pid, unix.PTRACE_O_TRACESYSGOOD|unix.PTRACE_O_EXITKILL); err != nil {
+		t.Fatalf("seize: %v", err)
+	}
+	// Advance to the first syscall-entry stop so Rip-2 points to a native SYSCALL.
+	var regs unix.PtraceRegs
+	for {
+		if err := unix.PtraceSyscall(pid, 0); err != nil {
+			t.Fatal(err)
+		}
+		status, err := waitThread(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !status.Stopped() {
+			t.Fatalf("tracee exited before syscall stop: %#x", uint32(status))
+		}
+		if status.StopSignal() != unix.SIGTRAP|0x80 {
+			continue
+		}
+		op, _, err := syscallStop(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if op == 1 {
+			if err := unix.PtraceGetRegs(pid, &regs); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	r, err := beginRemote(pid, regs, true)
+	if err != nil {
+		t.Fatalf("beginRemote: %v", err)
+	}
+	if err := unix.Kill(pid, unix.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.call(unix.SYS_GETPID)
+	if err != nil {
+		t.Fatalf("r.call(SYS_GETPID) with pending SIGSTOP: %v", err)
+	}
+	if int(got) != pid {
+		t.Fatalf("r.call(SYS_GETPID) = %d, want %d", got, pid)
+	}
+	if err := r.finish(0); err != nil {
+		t.Fatalf("r.finish: %v", err)
+	}
+}
+
+func TestRemoteResumeSignal(t *testing.T) {
+	stop := func(event int, sig unix.Signal) unix.WaitStatus {
+		return unix.WaitStatus(event<<16 | int(sig)<<8 | 0x7f)
+	}
+	for _, tc := range []struct {
+		name       string
+		status     unix.WaitStatus
+		wantSig    int
+		wantResume bool
+	}{
+		{"sigstop delivery-stop", stop(0, unix.SIGSTOP), int(unix.SIGSTOP), true},
+		{"group-stop sigstop", stop(unix.PTRACE_EVENT_STOP, unix.SIGSTOP), 0, true},
+		{"event-stop sigtrap", stop(unix.PTRACE_EVENT_STOP, unix.SIGTRAP), 0, true},
+		{"seccomp event", stop(unix.PTRACE_EVENT_SECCOMP, unix.SIGTRAP), 0, true},
+		{"syscall-stop", stop(0, unix.SIGTRAP|0x80), 0, false},
+		{"plain sigtrap", stop(0, unix.SIGTRAP), 0, false},
+		{"other signal delivery", stop(0, unix.SIGUSR1), 0, false},
+		{"exited", unix.WaitStatus(0), 0, false},
+	} {
+		sig, resume := remoteResumeSignal(tc.status)
+		if sig != tc.wantSig || resume != tc.wantResume {
+			t.Errorf("%s (%#x): got (%d, %v), want (%d, %v)", tc.name, uint32(tc.status), sig, resume, tc.wantSig, tc.wantResume)
+		}
+	}
+}
