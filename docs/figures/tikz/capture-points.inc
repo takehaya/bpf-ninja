@@ -1,15 +1,14 @@
 % Both languages use the same coordinates. \figlang{Japanese}{English}
 \usetikzlibrary{arrows.meta}
-\input{docs/figures/tikz/ninja-palette.inc}
-\input{docs/figures/tikz/capture-fonts.inc}
+\input{docs/figures/tikz/guide-theme.inc}
 \begin{document}
 \sffamily
 \begin{tikzpicture}[
   text=ink, every node/.style={inner sep=0pt},
   title/.style={font=\bfseries\Large,anchor=west},
   flow/.style={-{Stealth[length=2mm]},line width=.9pt,draw=muted},
-  point/.style={circle,fill=blue,minimum size=3.3mm},
-  injected/.style={rectangle,fill=teal,minimum size=3.1mm},
+  point/.style={circle,fill=indigo,minimum size=3.3mm},
+  injected/.style={rectangle,fill=bamboo,minimum size=3.1mm},
   labeltext/.style={anchor=west,font=\bfseries}
 ]
   \node[title] at (0,0) {\figlang{受信パケットの経路}{Incoming packet path}};
@@ -20,8 +19,8 @@
   \foreach \x/\name/\prefix in {
     0/{L2\quad Ethernet}/{eth/...},
     8.65/{L3\quad IP}/{ipv4/...\quad ipv6/...}} {
-    \fill[blue!6,rounded corners=4pt] (\x,-0.55) rectangle ++(8.35,-2.65);
-    \node[anchor=west,text=blue,font=\bfseries] at (\x+0.32,-1.05) {\name};
+    \fill[indigo!6,rounded corners=4pt] (\x,-0.55) rectangle ++(8.35,-2.65);
+    \node[anchor=west,text=indigo,font=\bfseries] at (\x+0.32,-1.05) {\name};
     \node[anchor=east,font=\ttfamily] at (\x+8.03,-1.05) {\prefix};
     \draw[rulecolor] (\x+0.32,-1.5) -- ++(7.71,0);
   }
@@ -35,10 +34,10 @@
   \node[title] at (0,-4.05)
     {\figlang{プログラム内の観測点}{Observation points inside a program}};
   \node[point] at (0.23,-4.85) {};
-  \node[anchor=west,text=blue] at (0.62,-4.85)
+  \node[anchor=west,text=indigo] at (0.62,-4.85)
     {\figlang{ロード済みの関数に fentry / fexit}{fentry / fexit on a loaded function}};
   \node[injected] at (8.85,-4.85) {};
-  \node[anchor=west,text=teal] at (9.23,-4.85)
+  \node[anchor=west,text=bamboo] at (9.23,-4.85)
     {\figlang{inject-run でロード時に追加}{Hook added at load time by inject-run}};
 
   \fill[ink!5,rounded corners=2pt] (0,-5.4) rectangle (17,-6.24);

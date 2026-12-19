@@ -8,9 +8,11 @@ The instruction rewrite itself is covered in [How pkg/inject rewrites a program]
 ## The sequence
 
 The table lists, in order, what the supervisor does for one `BPF_PROG_LOAD`.
-Figure [-@fig:inject-load-sequence] shows the exchanges between the loader, the supervisor, the kernel, the region validator and the capture, including the branches taken on failure.
+Figure [-@fig:inject-load-sequence] shows a successful first attempt with `--validate-regions`.
+The numbers refer to the table below.
+Step 9 applies only if [the kernel refuses the load](#retry-a-refused-load).
 
-![One BPF_PROG_LOAD under inject-run](../../figures/svg/inject-load-sequence.svg){#fig:inject-load-sequence width=150mm}
+![From pausing the loader to returning the new file descriptor](../../figures/svg/inject-load-sequence.svg){#fig:inject-load-sequence width=150mm}
 
 | Step | What happens | Functions |
 |---:|---|---|

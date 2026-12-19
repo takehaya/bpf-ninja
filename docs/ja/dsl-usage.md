@@ -96,9 +96,11 @@ quantifier は欲張りで後戻りしません。終端の印を持つ protocol
 
 #### tc で VLAN tag を扱う
 
-tc では多くの場合、kernel が外側の VLAN tag を 1 枚 skb metadata に移してから program が動きます。そのため filter が見る byte 列にその tag はありません。全体の流れは図[-@fig:tc-vlan-reinsert] のとおりです。
+図[-@fig:tc-vlan-reinsert] は、VLAN ID が 100 のタグを 1 枚持つフレームを tc ingress で受け取る例です。
+カーネルは外側のタグを `skb` のメタデータに移します。
+`--tc-vlan-reinsert` を付けるとフィルタは元のタグを読めますが、保存するパケットにはタグが入りません。
 
-![tc における外側 VLAN tag の移動と `--tc-vlan-reinsert` の動作](../figures/svg/tc-vlan-reinsert-ja.svg){#fig:tc-vlan-reinsert width=145mm}
+![単一タグのフレームでフィルタの入力とキャプチャ出力を比較](../figures/svg/tc-vlan-reinsert-ja.svg){#fig:tc-vlan-reinsert width=145mm}
 
 ##### 既定の動作と `--tc-vlan-reinsert` を比べる
 
@@ -287,9 +289,11 @@ eth/ipv4/tcp where tcp.options.TS.tsval > 0
 
 ##### GTP-U extension header の読み方と制限を知る
 
-TS 29.281 §5.2.1 では、GTP-U の extension header の type はその extension 自身ではなく、一つ前の Next Extension Header Type に入ります。全体の対応関係は図[-@fig:gtp-ext-chain] のとおりです。
+GTP-U の拡張ヘッダーの型は、直前のヘッダーの Next Extension Header Type に入ります（TS 29.281 第 5.2.1 節）。
+図[-@fig:gtp-ext-chain] は、4 バイトの拡張ヘッダーが 2 個続く例です。
+1 個目の `next_ext` が `0x85` なので、2 個目が PDU Session Container だと分かります。
 
-![GTP-U extension header の `next_ext` 連鎖と `gtp.p4` の制限](../figures/svg/gtp-ext-chain-ja.svg){#fig:gtp-ext-chain width=145mm}
+![直前の next_ext が次の拡張ヘッダーの型を示し、0x00 で連鎖が終わる](../figures/svg/gtp-ext-chain-ja.svg){#fig:gtp-ext-chain width=145mm}
 
 `gtp.exts[0]` の type は `gtp.opt.next_ext` にあります。`gtp.exts[0]` から `gtp.exts[i]` までがすべて 4 byte (`ext_length == 1`) のとき、`gtp.exts[i+1]` の type は `gtp.exts[i].next_ext` にあります。`gtp.exts[i].ext_type` は名前に反して `gtp.exts[i]` の中身の先頭 2 byte で、PDU Session Container では PDU type と QFI を含みます。
 

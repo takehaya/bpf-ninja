@@ -1,7 +1,7 @@
 \documentclass[tikz,border=5pt]{standalone}
-\usepackage[ipaex]{luatexja-preset}
+\usepackage{fontspec}
 \usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
-\input{docs/figures/tikz/ninja-palette.inc}
+\input{docs/figures/tikz/guide-theme.inc}
 \begin{document}
 \begin{tikzpicture}[
   x=1mm, y=1mm,
@@ -10,10 +10,10 @@
   text=ink,
   ins/.style={font=\ttfamily\footnotesize, anchor=west, inner sep=1pt},
   num/.style={font=\ttfamily\footnotesize, anchor=east, text=slate, inner sep=1pt},
-  orig/.style={fill=teal!12, draw=none},
-  hit/.style={fill=blue!9, draw=none},
-  miss/.style={fill=amber!12, draw=none},
-  save/.style={fill=slate!10, draw=none},
+  orig/.style={fill=bamboo!12, draw=none},
+  hit/.style={fill=indigo!17, draw=none},
+  miss/.style={fill=vermilion!12, draw=none},
+  save/.style={fill=slate!5, draw=none},
   jmp/.style={-{Stealth[length=2mm]}, draw=ink, line width=0.7pt, rounded corners=2pt},
   note/.style={font=\sffamily\footnotesize, text=slate, align=left, anchor=west},
   title/.style={font=\sffamily\small\bfseries, anchor=south west}
@@ -21,7 +21,7 @@
   \def\H{5}
   % one row: \row{column x}{row}{style}{text}
   \newcommand{\row}[4]{%
-    \fill[#3] (#1-1,-\H*#2+2.3) rectangle (#1+44,-\H*#2-2.3);
+    \fill[#3] (#1-1,-\H*#2+2.3) rectangle (#1+45.6,-\H*#2-2.3);
     \node[ins] at (#1,-\H*#2) {#4};
     \node[num] at (#1-1.5,-\H*#2) {#2};
   }
@@ -44,8 +44,8 @@
   \row{0}{12}{miss}{r3 = *(u64 *)(r10 + key)}
   \row{0}{13}{miss}{call HOOK\_MAP\_miss}
   \row{0}{14}{save}{r0 = *(u64 *)(r10 + result)}
-  \draw[jmp] (44,-\H*3) -- ++(3,0) |- (44,-\H*10);
-  \draw[jmp] (44,-\H*9) -- ++(6,0) |- (44,-\H*14);
+  \draw[jmp] (45.6,-\H*3) -- ++(3,0) |- (45.6,-\H*10);
+  \draw[jmp] (45.6,-\H*9) -- ++(6,0) |- (45.6,-\H*14);
 
   % ---------------- right: miss first ----------------
   \def\X{64}
@@ -66,8 +66,8 @@
   \row{\X}{12}{hit}{r4 = r0}
   \row{\X}{13}{hit}{call HOOK\_MAP}
   \row{\X}{14}{save}{r0 = *(u64 *)(r10 + result)}
-  \draw[jmp] (\X+44,-\H*3) -- ++(3,0) |- (\X+44,-\H*9);
-  \draw[jmp] (\X+44,-\H*8) -- ++(6,0) |- (\X+44,-\H*14);
+  \draw[jmp] (\X+45.6,-\H*3) -- ++(3,0) |- (\X+45.6,-\H*9);
+  \draw[jmp] (\X+45.6,-\H*8) -- ++(6,0) |- (\X+45.6,-\H*14);
 
   % legend
   \def\L{-77}

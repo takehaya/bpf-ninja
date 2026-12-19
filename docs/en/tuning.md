@@ -80,7 +80,7 @@ The left side shows the default placement. The right side shows `--fast-reader -
 
 ![XDP and readers sharing CPUs (left) and readers 0 and 1 moving to CPUs 2 and 3 (right)](../figures/svg/tuning-split-core.svg){#fig:tuning-split-core width=140mm}
 
-The small blue blocks represent unread records in the ring.
+The small indigo blocks represent unread records in the ring.
 Reader 0 drains the ring for CPU 0 in both layouts.
 On the right, readers 0 and 2 share CPU 2, and readers 1 and 3 share CPU 3. All four shards are still read.
 

@@ -7,13 +7,13 @@
     value/.style={font=\ttfamily\bfseries\LARGE},
     bit/.style={font=\ttfamily\Large,text=muted}]
   % Each square represents one hex digit, most significant first.
-  \foreach \x/\c/\accent/\fieldname/\kind/\bits/\example in {
-      0/blue/ninjaCyan/flags/u32/63..32/{BPF\_NOEXIST = 1},
-      7.2/teal/ninjaMint/ret/s32/31..0/{ret = 0}}{
+  \foreach \x/\c/\fieldname/\kind/\bits/\example in {
+      0/indigo/flags/u32/63..32/{BPF\_NOEXIST = 1},
+      7.2/bamboo/ret/s32/31..0/{ret = 0}}{
     \begin{scope}[xshift=\x cm]
       \node[bit] at (3.6,0) {bit \bits\enspace(\kind)};
-      \fill[\accent!13] (0,-.47) rectangle (7.2,-3.42);
-      \fill[\accent] (0,-.47) rectangle (7.2,-.60);
+      \fill[\c!13] (0,-.47) rectangle (7.2,-3.42);
+      \fill[\c] (0,-.47) rectangle (7.2,-.60);
       \node[field,text=\c] at (3.6,-1.12) {status.\fieldname};
       \node[bit,text=ink] at (3.6,-1.87) {\example};
       \foreach \i in {0,...,7}{
@@ -31,8 +31,8 @@
     \node[field,fill=white,inner xsep=5pt] at ({(#1+#2)/2},#3) {#5};
     \node[field,text=#4] at ({(#1+#2)/2},#3-.68) {#6};
   }
-  \comparebits{.22}{6.98}{-4.08}{blue}{status.flags==1}{true}
-  \comparebits{7.42}{14.18}{-4.08}{teal}{status.ret==0}{true}
-  \comparebits{.22}{14.18}{-5.53}{amber}{status==0}{false}
+  \comparebits{.22}{6.98}{-4.08}{indigo}{status.flags==1}{true}
+  \comparebits{7.42}{14.18}{-4.08}{bamboo}{status.ret==0}{true}
+  \comparebits{.22}{14.18}{-5.53}{vermilion}{status==0}{false}
 \end{tikzpicture}
 \end{document}

@@ -366,9 +366,10 @@ miss、update、delete、push、pop、peek の hook は、key と value が通�
 ## スタック下限と spill slot を決める
 
 hook のために予約する stack の slot は、関数ごとのスタック下限より下に並びます。
-図[-@fig:inject-frame-layout]は、site を持つ関数の frame と、wrapper を使う場合の違いを示します。
+図[-@fig:inject-frame-layout] では、entry 関数で eBPF Map をフックに渡す lookup を例にします。
+左は 4 個のスロットを使う場合、右は呼び出し元にコンテキスト用のスロットだけを残して `HOOK__siteN` のレジスタを使う場合です。
 
-![site を持つ関数の stack frame と wrapper の場合](../../figures/svg/inject-frame-layout.svg){#fig:inject-frame-layout width=140mm}
+![lookup の値を退避するスタックの位置とラッパーのレジスタ](../../figures/svg/inject-frame-layout.svg){#fig:inject-frame-layout width=140mm}
 
 `StackAudit` はスタック下限を渡す型で、次の field を持ちます。
 

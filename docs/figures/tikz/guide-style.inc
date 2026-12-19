@@ -1,6 +1,6 @@
-% Shared palette for the bilingual overview figures.
+% Base styles for guide diagrams.
 \usetikzlibrary{arrows.meta}
-\input{docs/figures/tikz/ninja-palette.inc}
+\input{docs/figures/tikz/guide-theme.inc}
 \tikzset{
   guide/.style={font=\sffamily,text=ink,every node/.style={inner sep=0pt}},
   title/.style={anchor=west,font=\sffamily\bfseries\large},

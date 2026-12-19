@@ -11,9 +11,10 @@ indirect call の `callx` を含まないすべての書き換えに対して動
 ## 全体の構造をつかむ
 
 主張と検査の関係を先にまとめます。
-図[-@fig:inject-verification-structure]は、書き換えの入力と出力、3 つの検査が読む対象、証明された部分と信頼する部分を示します。
+図[-@fig:inject-verification-structure] の上段は、`--validate-regions` を指定したときに、各検査が何を読むかを示します。
+下段は CI で確認する 2 つの証明です。
 
-![書き換えの検査の構造。灰色は証明なしで信頼する部分、二重線は Dafny で証明した部分](../../figures/svg/inject-verification-structure.svg){#fig:inject-verification-structure width=140mm}
+![ロード時の 3 つの検査と、Dafny で証明する範囲](../../figures/svg/inject-verification-structure.svg){#fig:inject-verification-structure width=140mm}
 
 1. 主張は、kernel が受け付けた書き換え後のプログラムが、前提の下で、同じ入力と状態に対して元のプログラムと同じ戻り値、パケットへの作用、map への作用を持つことです。
 2. `pkg/injectcheck` は、元の命令が順序どおりに変わらず残ること、分岐が正しく付け直されていること、挿入した命令が既知の形に当てはまり、どの経路でも元の状態を壊さないことを確かめます。Go のコードで、証明はありません。
@@ -324,9 +325,11 @@ b を残す条件は次のとおりです。
 window ごとに、2 つの core が判定を下します。
 判定は Dafny の core によるもので、Go の core は規則の名前と理由を出力します。
 
-図[-@fig:regionval-symbolic-window] は、lookup の `site` window を例に記号実行の流れを示します。記号状態が入口から全構文経路を通って出口に至るまでにどの規則を確かめ、なぜ後続の元の命令に影響しないかが分かります。
+図[-@fig:regionval-symbolic-window] は、lookup の成功時と失敗時に別々のフックを呼ぶ例です。
+どちらにも検索キーを渡し、成功時だけ値を渡します。
+どちらの経路でも、フックの呼び出し後に lookup の結果を `r0` に戻します。
 
-![lookup の site window を記号実行し、元の状態を壊さず hook の引数を束縛することを確かめる流れ](../../figures/svg/regionval-symbolic-window.svg){#fig:regionval-symbolic-window width=155mm}
+![lookup の成功時と失敗時に渡す引数と、両経路で保つ状態](../../figures/svg/regionval-symbolic-window.svg){#fig:regionval-symbolic-window width=155mm}
 
 Go の core は [core](../../../tools/regionval/core/) にあります。
 `Explore` は、window のすべての構文上の経路を、分岐の条件が成り立つかどうかに関係なくたどります。
@@ -419,9 +422,20 @@ decode できない命令に着いた実行は window の外に出たことに�
 証明は P の 1 歩を P' の有限の歩みで追う関係 `SimTheorem.Corr` を、`SimInit` と `SimStep` で保ちます。
 window の部分では `Soundness.Soundness` の結論を使います。
 
-図[-@fig:regionval-segment-preservation] は、各同期点で成り立つ関係 `Corr` と、検証済みの window を `Soundness.Soundness` でまたいで実行全体の同じ `Observation` に至る対応を示します。
+図[-@fig:regionval-segment-preservation] は、元のプログラムの命令 `i` がヘルパーを呼び出す例です。
+書き換え後は、引数の退避からフックの呼び出しと結果の復元までが 1 つの window になります。
+その前後の同期点で、元のプログラムとの対応関係 `Corr` が成り立ちます。
 
-![検証済みの window から双模倣関係 Corr を経て実行全体の観測等価性を導く構造](../../figures/svg/regionval-segment-preservation.svg){#fig:regionval-segment-preservation width=155mm}
+![元のヘルパー呼び出し 1 回と書き換え後の命令列の対応](../../figures/svg/regionval-segment-preservation.svg){#fig:regionval-segment-preservation width=155mm}
+
+[`Corr` の定義](../../../tools/regionval/dafny/sim/Theorem.dfy)では、同期点で次の状態を比較します。
+
+| 条件 | 同期点での対応 |
+|---|---|
+| R1、R2 | フレームの数と種類が同じで、フックやラッパーのフレームは残りません。実行中の命令位置 `i` は書き換え後の `e(i)` に、呼び出し元の待機位置 `j` は `K(D, j)` に対応します |
+| R3 | 実行中のフレームで値が異なってよいのは、`r1` から `r5` のうち、後続の処理が値を使わない `er` 内のレジスタだけです。呼び出し元では `r6` から `r10` を照合します |
+| R4 | 各フレームのスタック下限から `r10` の直前までのバイトが対応します |
+| R5、R6 | パケットやコンテキストを含むメモリ `L` と元のイベント履歴 `h` が一致します |
 
 `Witness.dfy` から `Witness5.dfy` は仮定をすべて満たす小さな例を作り、定理の仮定が矛盾していないことを示します。
 P と P' の実行の意味は `Model.dfy` が定め、これは証明なしで信頼する仕様です。

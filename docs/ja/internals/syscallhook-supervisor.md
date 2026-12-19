@@ -8,9 +8,11 @@
 ## 全体の流れをつかむ
 
 1 回の `BPF_PROG_LOAD` で supervisor が行うことを順に示します。
-図[-@fig:inject-load-sequence]は、loader、supervisor、kernel、region validator、capture の間のやり取りを示します。失敗時の分岐も含みます。
+図[-@fig:inject-load-sequence] は `--validate-regions` を指定し、書き換え後のプログラムが最初の試行でロードできた例です。
+番号は下の表に対応します。
+手順 9 は[カーネルがロードを拒否した場合](#拒否されたロードをやり直す)にだけ実行します。
 
-![inject-run の下での 1 回の BPF_PROG_LOAD](../../figures/svg/inject-load-sequence.svg){#fig:inject-load-sequence width=150mm}
+![ロードを止めてから書き換えたプログラムのファイル記述子を返すまで](../../figures/svg/inject-load-sequence.svg){#fig:inject-load-sequence width=150mm}
 
 | 順 | 処理 | 関数 |
 |---:|---|---|

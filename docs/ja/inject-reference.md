@@ -68,9 +68,11 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 `inject-run` は各 hook の退避用の slot を、site を持つ関数に割り当てられたスタックの最も深い byte より下に置きます。
 関数ごとのこの下限は verifier の統計を有効にして元のプログラムを 1 回ロードし、ロードされた関数の順序を読んだうえで、試行ロードの file descriptor をすぐに閉じて求めます。
 
-全体の関係は図[-@fig:stack-floor] のとおりです。
+図[-@fig:stack-floor] は、512 B のスタックのうち末尾 80 B を拡大したものです。
+退避用に 8 B のスロットが 3 個必要な場合、32 B 丸めではフックの呼び出しに 32 B を残すため、元の関数が使えるのは 456 B までです。
+Linux 6.9 以降の JIT では、空のフックのフレームを 0 B と数えるため、488 B まで使えます。
 
-![スタック下限と退避 slot・丸め規則・HOOK__siteN の関係](../figures/svg/stack-floor-ja.svg){#fig:stack-floor width=155mm}
+![退避用の 3 スロットとフックの呼び出しに必要な領域。位置は R10 からのオフセット](../figures/svg/stack-floor-ja.svg){#fig:stack-floor width=155mm}
 
 verifier の計算にはスタックの別名、helper の buffer、可変 offset、呼び出し元の frame pointer を経由した書き込みが含まれます。
 fast-call の spill 除去の後などで、直接の命令が verifier の報告より深い位置に届くときは、直接のアクセスを優先します。

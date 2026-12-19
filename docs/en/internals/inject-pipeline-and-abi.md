@@ -361,9 +361,11 @@ The details are in [How pkg/syscallhook intercepts a load](syscallhook-superviso
 ## Choose the stack floor and spill slots
 
 The stack slots reserved for the hooks sit below the floor of each function.
-Figure [-@fig:inject-frame-layout] shows the frame of a function with sites, and how a wrapper changes the layout.
+Figure [-@fig:inject-frame-layout] compares two layouts for a lookup in the entry function whose hook takes the map.
+The inline version uses four slots.
+With `HOOK__siteN`, the caller needs only the context slot and the wrapper saves the values in registers.
 
-![The stack frame of a function with sites, and the frame with a wrapper](../../figures/svg/inject-frame-layout.svg){#fig:inject-frame-layout width=140mm}
+![Stack slots for an inline lookup and the corresponding registers in a wrapper](../../figures/svg/inject-frame-layout.svg){#fig:inject-frame-layout width=140mm}
 
 `StackAudit` carries the floors. Its fields are:
 

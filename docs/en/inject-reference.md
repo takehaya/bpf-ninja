@@ -68,9 +68,11 @@ A rule whose `program` never loads produces no diagnostic at all.
 `inject-run` places each hook's spill slots below the deepest stack byte accounted to the function that owns the site.
 It obtains that per-function floor by loading the original program once with verifier statistics enabled, reading the loaded function order, and closing the trial file descriptor immediately.
 
-Figure [-@fig:stack-floor] shows how the stack floor, reserved slots, rounding rules, and static wrappers fit together.
+Figure [-@fig:stack-floor] expands the last 80 B of the 512 B stack.
+With three 8 B slots and 32 B rounding, the hook call takes 32 B, leaving 456 B for the original function.
+The JIT on Linux 6.9 and later counts an empty hook frame as 0 B, leaving 488 B for the function.
 
-![Stack floor, reserved hook slots, rounding rules, and HOOK__siteN](../figures/svg/stack-floor-en.svg){#fig:stack-floor width=155mm}
+![Three spill slots and the space needed for the hook call, with offsets from R10](../figures/svg/stack-floor-en.svg){#fig:stack-floor width=155mm}
 
 The verifier's accounting includes stack aliases, helper buffers, variable offsets, and writes through a caller's frame pointer.
 If a direct instruction reaches deeper than the verifier reported, as can happen after fast-call spill removal, the direct access wins.
