@@ -479,3 +479,85 @@ func TestPlannedArgsArgEntryValue(t *testing.T) {
 		assertKind(t, err, HookArguments)
 	}
 }
+
+// When the entry starts directly with a call that passes the context to a
+// subprogram (instruction 0), omitting the entry context spill still leaves
+// gaps[0] non-empty before claimPassLoads runs; Check must reject it.
+func TestRejectPassCallAtInsn0WithoutEntrySpill(t *testing.T) {
+	own := asm.Instructions{asm.Mov.Imm(asm.R7, 0), asm.StoreMem(asm.RFP, -8, asm.R7, asm.DWord)}
+	body := asm.Instructions{asm.Mov.Imm(asm.R1, 0), asm.Mov.Reg(asm.R2, asm.RFP), asm.Add.Imm(asm.R2, -8),
+		asm.Mov.Imm(asm.R3, 0), asm.Mov.Imm(asm.R4, 0), asm.Mov.Imm(asm.R5, 0), asm.FnKtimeGetNs.Call(), asm.Return()}
+	subOwn := slices.Clone(own)
+	subOwn[0] = subOwn[0].WithSymbol("sub")
+	in := slices.Concat(asm.Instructions{asm.Call.Label("sub"), asm.Return()}, subOwn, body)
+	sub := 2
+	site := len(in) - 2
+	entrySpill := asm.StoreMem(asm.RFP, -16, asm.R1, asm.DWord)
+	passLoad := asm.LoadMem(asm.R5, asm.RFP, -16, asm.DWord)
+	subStore := asm.StoreMem(asm.RFP, -16, asm.R5, asm.DWord).WithSymbol("sub")
+	post := asm.Instructions{
+		asm.StoreMem(asm.RFP, -32, asm.R0, asm.DWord),
+		asm.LoadMem(asm.R1, asm.RFP, -16, asm.DWord),
+		asm.Mov.Imm32(asm.R2, callSitePC),
+		asm.Mov.Reg(asm.R3, asm.R0),
+		asm.Call.Label("hook"),
+		asm.LoadMem(asm.R0, asm.RFP, -32, asm.DWord),
+	}
+	build := func(gap0 asm.Instructions) callFixture {
+		gaps := map[int]asm.Instructions{0: gap0, sub: {subStore}}
+		f := callFixture{in: in, site: site}
+		for i, ins := range in {
+			f.out = append(f.out, gaps[i]...)
+			f.cert.Original = append(f.cert.Original, len(f.out))
+			if i == sub {
+				ins = ins.WithSymbol("")
+			}
+			f.out = append(f.out, ins)
+			if i == site {
+				f.out = append(f.out, post...)
+			}
+		}
+		h := len(f.out)
+		f.out = append(f.out, asm.Mov.Imm(asm.R0, 0).WithSymbol("hook"), asm.Return())
+		f.cert.Hooks = []Span{{h, len(f.out)}}
+		f.premises = Premises{
+			LowestOffset: -8,
+			Targets: []SiteTarget{{
+				Site: site, When: TargetAny, Hook: h,
+				Ctx:  &CtxSource{Pass: []PassFrame{{Start: sub, Reg: int(asm.R5)}}},
+				Args: callABIs[0], SitePC: callSitePC,
+			}},
+		}
+		return f
+	}
+
+	valid := build(asm.Instructions{entrySpill, passLoad})
+	if counts, err := valid.check(); err != nil || counts.Sites != 1 {
+		t.Fatalf("valid entry-call pass fixture failed: sites=%d err=%v", counts.Sites, err)
+	}
+
+	missingSpill := build(asm.Instructions{passLoad})
+	_, err := missingSpill.check()
+	assertKind(t, err, CtxProvenance)
+}
+
+func TestRejectPassAndCallbackBelowStackBottom(t *testing.T) {
+	t.Run("pass load below stackBottom", func(t *testing.T) {
+		f := callCase{"pass", asm.FnKtimeGetNs.Call(), 0}.build(nil)
+		// Entry frame floor -512 puts entry ctx slot at -520 (< -512).
+		f.premises.Frames = []FrameFloor{{Start: 0, LowestOffset: -512}, {Start: 4, LowestOffset: -8}}
+		f.out[0] = asm.StoreMem(asm.RFP, -520, asm.R1, asm.DWord)
+		f.out[3] = asm.LoadMem(asm.R5, asm.RFP, -520, asm.DWord)
+		_, err := f.check()
+		assertKind(t, err, CtxProvenance)
+	})
+	t.Run("callback slot below stackBottom", func(t *testing.T) {
+		f := callCase{"callback", asm.FnKtimeGetNs.Call(), 0}.build(nil)
+		// Callback frame floor -512 puts callback ctx slot at -520 (< -512).
+		f.premises.Frames = []FrameFloor{{Start: 0, LowestOffset: -8}, {Start: 10, LowestOffset: -512}}
+		subStart := f.cert.Original[10] - 2
+		f.out[subStart+1] = asm.StoreMem(asm.RFP, -520, asm.R0, asm.DWord)
+		_, err := f.check()
+		assertKind(t, err, CtxProvenance)
+	})
+}
