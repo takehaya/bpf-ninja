@@ -33,7 +33,7 @@ func staticHeaderCountedIndex(f *ir.FieldRef) bool {
 //
 // The field lookup is delegated to each emit* so the byte/bit-level
 // constraints can differ — IPv6 is 128 bits which findFieldByteOffset
-// rejects, and MAC is 6 bytes which asmSizeFor rejects.
+// rejects, and a MAC literal compares its 6 bytes as a Word and a Half.
 func genPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, error) {
 	if pred.Unsupported != "" {
 		return nil, fmt.Errorf("%w: %s", ErrNotImplemented, pred.Unsupported)
@@ -291,9 +291,10 @@ func emitIntPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, error)
 		return nil, err
 	}
 	switch {
-	case fieldNeedsNarrowing(pred.Field) || (bytes > 1 && pred.Op != ast.CmpEq && pred.Op != ast.CmpNeq):
+	case fieldNeedsNarrowing(pred.Field) || isMultiChunkBytes(bytes) || (bytes > 1 && pred.Op != ast.CmpEq && pred.Op != ast.CmpNeq):
 		// A slice-narrowed or sub-byte field (the load went through a
-		// covering window) and an ordered compare both need the field's
+		// covering window), a 3-, 5- or 7-byte field (read as two chunks,
+		// in R3 and R2) and an ordered compare all need the field's
 		// numeric value in R3; the constant stays as the user wrote it.
 		insns = append(insns, emitFieldValue(pred.Field, bytes, size)...)
 	case bytes > 1:
@@ -482,8 +483,9 @@ type inSetKey struct {
 	bytes int
 	// is128 marks a 16-byte field, stored as its raw wire bytes.
 	is128 bool
-	// window is the covering load of a 3-, 5-, 6- or 7-byte primary field,
-	// 0 for a field with a load of its own size.
+	// window is the covering load of a 3-, 5-, 6- or 7-byte primary field
+	// that has the window's bytes left in its header, 0 for any other
+	// field (emitScalar).
 	window int
 }
 
@@ -571,30 +573,31 @@ func (k *inSetKey) sizeKey() error {
 	if k.bytes == sliceSplitWindow {
 		k.bytes = 8
 	}
-	// A byte-clean primary field of 3, 5, 6 or 7 bytes (vxlan.vni, eth.dst)
-	// has no load of its own size. Its key is the smallest covering window
-	// (4 or 8, spec keyBytes) holding the field's value zero-extended, so a
-	// u32 set holds a VNI and a u64 set a MAC as a number. The window must
-	// stay inside the fixed header: past it may be past the packet, and the
-	// bounded load would reject a frame whose field is all there.
-	if !k.is128 && ref.Aux != nil && ref.Slice == nil && nextLDXSize(k.bytes) != k.bytes {
-		// The spec keys an aux field the same way, but no aux field a
-		// filter would key on has such a width (only ipv6 ext padding).
-		return fmt.Errorf("%w: aux field %s.%s is %d bytes; a key window for it is not wired", ErrNotImplemented, ref.Layer.Spec.Name, k.fieldName, k.bytes)
-	}
-	if !k.is128 && ref.Aux == nil && ref.Slice == nil && nextLDXSize(k.bytes) != k.bytes {
-		k.window = nextLDXSize(k.bytes)
-		hdr, err := headerSize(ref.Layer.Spec)
-		if err != nil {
-			return err
+	// A byte-clean field of 3, 5, 6 or 7 bytes (vxlan.vni, eth.dst,
+	// pfcp.node.seq) has no load of its own size. Its key is the smallest
+	// covering LDX width (4 or 8, spec keyBytes) holding the field's value
+	// zero-extended, so a u32 set holds a VNI and a u64 set a MAC as a
+	// number. A primary field with that many bytes left in its fixed
+	// header reads them in one load (emitWindowed). Past the header, or
+	// past an aux entry, may be past the packet, where the bounded load
+	// would reject a frame whose field is all there: such a field is read
+	// in its own bytes and widened in the register (emitScalar).
+	if !k.is128 && isMultiChunkBytes(k.bytes) {
+		keyBytes := nextLDXSize(k.bytes)
+		// emitWindowed places a whole field; a slice takes emitScalar.
+		if ref.Aux == nil && ref.Slice == nil {
+			hdr, err := headerSize(ref.Layer.Spec)
+			if err != nil {
+				return err
+			}
+			if k.fieldOff+keyBytes <= hdr {
+				k.window = keyBytes
+			}
 		}
-		if k.fieldOff+k.window > hdr {
-			return fmt.Errorf("%w: %s.%s is %d bytes and its %d-byte key window would run past the %d-byte header", ErrNotImplemented, ref.Layer.Spec.Name, k.fieldName, k.bytes, k.window, hdr)
-		}
-		k.bytes = k.window
+		k.bytes = keyBytes
 	}
 	// bytes is now 1/2/4/8 (scalarFieldWindow rejects wider windows, and a
-	// 3- to 7-byte field took its window) or 16 (the is128 path), so no
+	// 3- to 7-byte field took its key width) or 16 (the is128 path), so no
 	// explicit 9..15 guard is needed here.
 	// Require an exact width match: a narrower packet field would only
 	// write a prefix of the key (relying on zero-fill), which silently
@@ -668,22 +671,27 @@ func (k *inSetKey) emitWindowed() (asm.Instructions, error) {
 	return insns, nil
 }
 
-// emitScalar stores a field with a load of its own size as its numeric
-// value in native byte order.
+// emitScalar stores a field as its numeric value in native byte order,
+// at the key's width: a 3-, 5-, 6- or 7-byte field read in its own bytes
+// is stored zero-extended to 4 or 8.
 func (k *inSetKey) emitScalar() (asm.Instructions, error) {
 	load, loaded, size, err := emitScalarFieldLoad(k.pred.Field, predicateLoadSite(k.pc))
 	if err != nil {
 		return nil, err
 	}
-	if loaded != k.bytes {
+	if nextLDXSize(loaded) != k.bytes {
 		return nil, fmt.Errorf("codegen: set key field %q sized %d bytes but read as %d", k.fieldName, k.bytes, loaded)
+	}
+	keySize, err := asmSizeFor(k.bytes)
+	if err != nil {
+		return nil, err
 	}
 	var insns asm.Instructions
 	// Normalize the register to the field's numeric value in host order.
 	insns = append(insns, load...)
-	insns = append(insns, emitFieldValue(k.pred.Field, k.bytes, size)...)
+	insns = append(insns, emitFieldValue(k.pred.Field, loaded, size)...)
 	// Store native-endian into the host key slot (matches `set add`).
-	insns = append(insns, asm.StoreMem(asm.R10, k.slotOff, asm.R3, size))
+	insns = append(insns, asm.StoreMem(asm.R10, k.slotOff, asm.R3, keySize))
 
 	k.record(k.bytes)
 	return insns, nil
@@ -1203,11 +1211,12 @@ func emitInPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, error) 
 		return nil, err
 	}
 
-	// A sub-byte field (the load read a covering window to narrow) and a
+	// A sub-byte field (the load read a covering window to narrow), a
+	// 3-, 5- or 7-byte field (read as two chunks, in R3 and R2) and a
 	// range alternative (`lo ≤ v ≤ hi` is an ordered compare, the path
-	// emitIntPredicate takes) both need R3 in host order; the
+	// emitIntPredicate takes) all need R3 in host order; the
 	// alternatives then stay unswapped.
-	hostOrder := hasRange || fieldNeedsNarrowing(pred.Field)
+	hostOrder := hasRange || fieldNeedsNarrowing(pred.Field) || isMultiChunkBytes(bytes)
 	if hostOrder {
 		insns = append(insns, emitFieldValue(pred.Field, bytes, size)...)
 	}

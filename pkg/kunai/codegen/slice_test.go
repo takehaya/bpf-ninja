@@ -326,6 +326,48 @@ func TestApplySliceToOffsetStaysInsideField(t *testing.T) {
 	}
 }
 
+// TestApplySliceToOffsetExactInNarrowField pins the one case a slice's
+// window is not rounded up: a byte-aligned slice of 3, 5, 6 or 7 bytes
+// in a byte-aligned field too narrow for the rounded window is read in
+// its own bytes (fieldLoadChunks), so the read cannot leave the field.
+// Every other slice keeps its rounded window.
+func TestApplySliceToOffsetExactInNarrowField(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		bitOff, fieldBits int
+		lo, hi            int
+		off, size         int
+	}{
+		{"vni[0:24]", 32, 24, 0, 24, 0, 3},
+		{"_opts[0:48]", 16, 48, 0, 48, 0, 6},
+		{"_opts[8:48]", 16, 48, 8, 48, 1, 5},
+		{"_opts[0:40]", 16, 48, 0, 40, 0, 5},
+		{"7 of 7 bytes", 0, 56, 0, 56, 0, 7},
+		// The 4-byte window fits the 6-byte field and slides inside it.
+		{"_opts[0:24]", 16, 48, 0, 24, 0, 4},
+		{"_opts[24:48]", 16, 48, 24, 48, 2, 4},
+		// A field at least as wide as the window holds it.
+		{"dst[80:128]", 192, 128, 80, 128, 8, 8},
+		// Off byte boundaries, the slice or the field: the rounded window.
+		{"src[4:36]", 48, 48, 4, 36, 0, 8},
+		{"field at bit 4, [4:28]", 4, 28, 4, 28, 1, 4},
+	} {
+		ref := subByteFieldRef(c.bitOff, c.fieldBits)
+		ref.Slice = &ir.FieldSlice{Lo: c.lo, Hi: c.hi}
+		off, size, err := applySliceToOffset(ref, 0, c.fieldBits/8)
+		if err != nil || off != c.off || size != c.size {
+			t.Errorf("%s: window (%d, %d, %v), want (%d, %d, nil)", c.name, off, size, err, c.off, c.size)
+			continue
+		}
+		// An exact window needs no narrowing.
+		if isMultiChunkBytes(size) {
+			if shift, mask := slicePostAdjust(ref, size); shift != 0 || mask != 0 {
+				t.Errorf("%s: shift, mask = %d, %#x; want none", c.name, shift, mask)
+			}
+		}
+	}
+}
+
 // bundledFieldRef returns a ref to proto.field in the bundled vocab with
 // the slice [lo:hi].
 func bundledFieldRef(t *testing.T, proto, field string, lo, hi int) *ir.FieldRef {

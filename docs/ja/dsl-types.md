@@ -101,7 +101,7 @@ IPv4 / IPv6 / MAC は独立した型ではなく、Int<N> の特定の幅とし�
 これにより次の利点があります。
 
 - 両辺が Int<32> なので、アドレスの順序比較を自然に書けます。bracket predicate では `ipv4[dst < 10.0.0.10]`、where 節では `ipv4.dst < 0x0a00000a` と書きます。where 節でアドレスリテラルとの順序比較を書くと、parser が拒否します (§8.3)。
-- MAC も Int<48> として、整数と同じ型規則に従います。ただし codegen は 6 byte の field を整数として読みません。`where` に書けるのは MAC リテラルとの `==` / `!=` で、算術や別の field との比較は `ErrNotImplemented` になります (§8.8)。
+- MAC も Int<48> として、整数と同じ型規則に従います。`where` では、MAC リテラルとの `==` / `!=` のほかに、整数リテラルや別の field との比較と算術も書けます (§8.8)。
 - IPv4 は Int<32> であり、MAC は Int<48> であると説明し直せるため、型体系の sort の数が減ります。
 
 ### 3.3 Subtyping
@@ -667,16 +667,25 @@ eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
 eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compile できる
 ```
 
-codegen は 3 バイトと 6 バイトの field を整数として読みません。6 バイトの MAC は MAC リテラルとの比較なら書けます。`where` では `==` / `!=`、bracket では順序比較も使えます。`where` で MAC の算術や、MAC と整数リテラルや別の field との比較を書くと `ErrNotImplemented` になります。3 バイトの field (`vxlan.vni`、`geneve.vni`、`nsh.spi`) は bracket でも `where` でもそのままでは読めないので、field 全体を指す bit-slice で書きます。
+3 / 5 / 6 / 7 バイトの field (`vxlan.vni`、`pfcp.node.seq`、`eth.src` など) には、同じ幅のロード命令がありません。codegen はその field のバイトだけを 2 回のロードで読んで整数にします。field が header や aux entry の末尾にあっても、その外のバイトは読みません。bit-slice を書かなくても、bracket と `where` の比較、算術、`in [...]`、`in @set` にそのまま使えます。バイト境界に揃った 3 / 5 / 6 / 7 バイトの bit-slice も、スライスを覆う 4 / 8 バイトのロードが field に収まらないとき (`vxlan.vni[0:24]`、`ipv6.exts[0]._opts[0:48]`) は同じ読み方をします。
+
+次の 2 つは読み方が違いますが、結果は同じです。primary field への `in @set` は、4 / 8 バイトの窓が header に収まるとき (`vxlan.vni`、`eth.dst`)、その窓を 1 回のロードで読みます。bit-slice を付けない 48 bit の field は、bracket の比較と `in [...]` では MAC アドレスとして比べます。
 
 ```
-eth where eth.src + 1 == eth.dst                    # ErrNotImplemented
-eth where eth.src == eth.dst                        # ErrNotImplemented
+eth where eth.src + 1 == eth.dst                    # compile できる
+eth where eth.src == eth.dst                        # compile できる
 eth where eth.src == aa:bb:cc:dd:ee:ff              # compile できる
 eth[src < aa:bb:cc:dd:ee:ff]                        # compile できる
-eth/ipv4/udp/vxlan[vni == 100]                      # ErrNotImplemented
+eth/ipv4/udp/vxlan[vni == 100]                      # compile できる
+eth/ipv4/udp/vxlan where vxlan.vni + 1 == 101       # compile できる
+eth/ipv4/udp/pfcp where pfcp.node.seq == 7          # compile できる
 eth/ipv4/udp/vxlan[vni[0:24] == 100]                # compile できる
-eth/ipv4/udp/vxlan where vxlan.vni[0:24] == 100     # compile できる
+```
+
+バイト境界に揃わない field は、その bit 範囲を覆う窓で読みます (§3.4)。窓が aux entry の外に出る field は読めません。`erspan.v2.index` は 4 バイトの entry の bit 12 から始まる 20 bit の field で、覆う窓がバイト 1 からの 4 バイトになるため `ErrNotImplemented` です。
+
+```
+eth/ipv4/gre/erspan where erspan.v2.index == 7      # ErrNotImplemented
 ```
 
 bracket predicate の整数リテラルは 64 bit まで比べられます。`tcp[seq > 0x80000000]` や、バイトを入れ替えると 2^31 以上になる `tcp[seq == 128]` では、定数をレジスタに置いて比べます。
@@ -687,12 +696,12 @@ bracket predicate の整数リテラルは 64 bit まで比べられます。`tc
 
 | 操作 | N ≤ 64 | 64 < N ≤ 128 |
 |---|---|---|
-| `==`, `!=` | ○ single load | ○ dual load |
+| `==`, `!=` | ○ single load。3 / 5 / 6 / 7 バイトの field は 2 回のロードで読みます (§8.8 の 2 つの形を除く)。 | ○ dual load |
 | `<`, `≤`, `>`, `≥` | ○ | ○ bracket と where-arith の両方で使えます (`emitOrderedWireCmp`、`genArithCompare128` の ordered branch)。レジスタペアを上位から辞書式に比べます。 |
 | `+`, `-` | ○ | ○ where 経路で、`field op const` と `field op field` の両方に対応します。キャリー / ボローはスタックを経由して渡します。 |
 | `*` | ○ | × D-035 のとおり、型エラーです。bit-slice で書きます。 |
 | `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | ○ | × D-035 のとおり、型エラーです。bit-slice か CIDR リテラルで書きます。 |
-| bit-slice `field[lo:hi]` | ○ 任意の bit 範囲を single LDX + bswap + shift+mask で読みます。9 バイトにまたがるときは LDX を 2 回使います。 | ○ 端点がバイト境界に揃っているときに限り cmp できます。resolver が AND/OR-chain に desugar します。 |
+| bit-slice `field[lo:hi]` | ○ 任意の bit 範囲を single LDX + bswap + shift+mask で読みます。9 バイトにまたがるときは LDX を 2 回使います。バイト境界に揃った 3 / 5 / 6 / 7 バイトの slice は、覆う 4 / 8 バイトのロードが field の終わりを越えるとき、slice のバイトだけを 2 回の LDX で読みます (§8.8)。 | ○ 端点がバイト境界に揃っているときに限り cmp できます。resolver が AND/OR-chain に desugar します。 |
 
 上の表の × は型エラー (resolver が拒否) です。型としては well-typed でも、codegen が命令を生成していない形 (65〜127 bit の slice) は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術 (`srv6.segments[i].addr`) は primary field と同じに扱います。64 bit 以下の部分式 (幅の狭い field、64 bit までの slice、`tcp.dport * 2`) は 64 bit で計算されます。zero-extend された値が 128 bit のオペランドに加わります。たとえば `ipv6.src + tcp.dport` です。
 

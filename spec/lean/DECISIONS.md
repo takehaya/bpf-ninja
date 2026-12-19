@@ -273,6 +273,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 承認済 (2026-10-01、一括)
 - 反映先: `Eval/Layer.lean` `extract` (predicates は `inst` の patches 込みで評価), vector `ipv6-next-header-writeback-bracket` (goStatus mismatch)
 - 追記 (2026-10-11): Go は write-back を packet への store で実装していたため、filter を live packet の上で動かす native XDP では拡張ヘッダ付き IPv6 frame の next_header を内側 protocol で上書きしたまま XDP_PASS していた (tracing host は scratch copy に書くので無害)。store は entry が range の ipv6 では verifier でも失敗していた。Lean の patches と同じ overlay として、値を layer instance ごとの stack slot に持ち、後続 layer の dispatch、where、bracket がその slot を読む形に変更。capture は `evalCapture` と同じく wire の byte を返す。
+- 追記 (2026-12-20): 実行時の index が write-back される byte を指す形 (`ipv6.exts[ipv6.next_header]`) で、Go は index を wire から読んでいた (`emitDynamicIndexRead`)。Hop-by-Hop 付きのフレームでは仕様の index が 6、Go の index が 0 になり、存在しない entry 6 の代わりに entry 0 を読んで match していた。index もこの byte のほかの読み方と同じく layer の slot から読むようにした。vectors `ipv6-exts-index-writeback*`。
 
 ## D-033: 読めない lookahead key
 - 論点: counter が 0 でちょうどパケット末尾にいるとき、`select(pc.is_zero(), lookahead<8>)` の lookahead は読めない。`(true, _)` で accept すべきか ⊥ か。
@@ -307,6 +308,10 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 反映先 (追記分): vectors `pred-inset-subbyte-field-slice` / `pred-inset-ihl-slice` を ok に変更し、`pred-ipv6-dscp*`, `where-ipv6-dscp*`, `where-ipv6-ecn`, `where-ipv6-flow-label-slice`, `pred-inset-dscp`, `typ-pred-inset-dscp-width` を追加、`Packets.lean` `ipv6` に `tc` / `flowLabel`; Go `codegen.go` `fieldIntraByteBit` / `sliceBits` と slice の helper、`capture.go` の snaplen 推定; `dsl-types.md` §3.4 と §8.8、`dsl-usage.md`
 - 追記 (2026-10-17、ユーザー決定): byte 境界で始まらない aux field と、1 byte に満たない aux field を Go に実装した。geneve OVN option の `rsv` (option の bit 32、1 bit) と `ingress_port` (bit 33〜48) が該当する。primary field と同じく、field の byte floor から bit 範囲を覆う最小の窓で読み、shift と mask で取り出す。slice もこの byte floor から数える。定数 offset、parser が記録した option の位置、実行時の index の 3 つの読み方で同じ窓を使う (`codegen` `auxFieldWindow`)。窓は entry の中に収まる必要があり、越える形は `ErrNotImplemented` とする。walk が確かめたのは entry の byte までで、その先はパケットの外かもしれないからである。同梱の vocab にこれに当たる field は無い。network literal と比べる経路と 128 bit の経路は、今までどおり byte 境界を要求する。仕様の `loadRefOn` は最初から bit 単位で読むので、Lean の変更は vector の追加だけである。
 - 反映先 (追記分): vectors `geneve-opt-ovn-ingress*`, `geneve-opt-ovn-rsv*`, `bracket-geneve-ovn-*` を追加; Go `codegen.go` `auxFieldWindow` / `bareSubByteField`、`where.go` `dynamicOffsetAuxEntryOff`、`capture.go` の snaplen 推定; `geneve.p4` の注釈、`dsl-types.md` §8.8、`dsl-usage.md`
+- 追記 (2026-12-19): byte 境界に揃った 3 / 5 / 6 / 7 byte の field を、Go が整数として読むようにした。この幅の LDX は無く、覆う 4 / 8 byte の窓は header や entry の末尾にある field ではパケットの外に出る。そこで field の byte だけを読む。field の範囲を 1 回だけ境界検査し、先頭側と末尾側の 2 回の load を合成する (2+1、4+1、4+2。7 byte は 4 byte 目を共有する 4+4)。primary field、gate された aux、stack の entry (静的 index、実行時の index、可変長 entry の後ろ)、walk が見つける option のどれでも同じ読み方をする (`codegen` `emitScalarFieldLoad` / `fieldLoadChunks` / `emitFieldValue`)。これで bracket の比較と `in [...]`、`where` の比較と算術が書ける。slice の付かない 48 bit の field は、bracket の比較と `in [...]` では今までどおり MAC アドレスとして比べる (`emitMACPredicate` / `emitInAddrList`)。この幅で 2 回の load を使うのは、`where` の比較と算術、`any` / `all`、実行時の index、`in @set` である。`in @set` では、2026-10-16 の追記 (2) で `ErrNotImplemented` としていた 3〜7 byte の aux field と、窓が header の固定長を越える primary field を、field の byte で読んで 4 / 8 byte の key にゼロ拡張する。窓が header に収まる primary field (`vxlan.vni`, `eth.dst`) は今までどおり 1 回の load で読む。byte 境界に揃わない field の窓が entry を越える形 (D-044 の `erspan.v2.index`) は変えていない。仕様の `loadRefOn` と `keyBytes` は変わらず、Lean の変更は vector の追加だけである。同梱の vocab に 5 byte と 7 byte の field は無いので、この 2 つの幅は Go のテスト用 vocab で確かめる (`dsltest` `TestMultiChunk*`)。
+- 反映先 (追記分): vectors `pfcp-node-seq`, `pfcp-sess-seq`, `arp-where-tha-int`, `nsh-where-spi` を ok に変更し、`vxlan-pred-vni*`, `vxlan-where-vni-*`, `geneve-pred-vni*`, `nsh-pred-spi*`, `nsh-where-spi-le`, `pfcp-pred-*-seq*`, `pfcp-where-seq-or-*`, `pfcp-where-not-node-seq*`, `pfcp-where-sess-seq-ne-absent`, `rarp-where-tha-int*`, `eth-where-src-*`, `eth-where-dst-negative*`, `ipv6-where-src-plus-mac*`, `pred-inset-ipv6-exts-opts*`, `ipv6-exts-walked-opts*` を追加; Go `codegen.go` `emitScalarFieldLoad` / `fieldLoadChunks` / `emitFieldValue` / `emitFieldEnd`、`predicate.go` `emitIntPredicate` / `emitInPredicate` / `inSetKey`、`where.go` `emitDynamicAuxEnd`; `dsl-types.md` §3.2 / §8.8 / §9
+- 追記 (2026-12-20): byte 境界に揃った 3 / 5 / 6 / 7 byte の slice も、覆う 4 / 8 byte の窓が field に収まらないとき (`vxlan.vni[0:24]`, `ipv6.exts[i]._opts[0:48]`) は、slice の byte だけを同じ 2 回の load で読む (`applySliceToOffset`)。それまでは窓が field を越え、`_opts[0:48]` は 8 byte の entry の 2 byte 先まで読んでいた。entry で終わるフレームを仕様は accept し Go は reject し、walk した entry では PTR_TO_PACKET の verifier が load を拒んだ。field に収まる窓 (`ipv6.dst[80:128]`) と byte 境界に揃わない slice (`eth.src[4:36]`) の読み方は変えていない。`in @set` の slice は slice の byte で読み、4 / 8 byte の key にゼロ拡張する。
+- 反映先 (2026-12-20 の追記分): vectors `ipv6-exts-opts-slice*`, `ipv6-exts-walked-opts-slice*`, `ipv6-exts-bracket-walked-opts-slice*`, `pred-inset-ipv6-exts-opts-slice`, `vxlan-pred-vni-slice*`; Go `codegen.go` `applySliceToOffset` / `alignedFieldBytes`、`predicate.go` `inSetKey.sizeKey`、`dsltest` `TestMultiChunk*`
 
 ## D-037: 繰り返す layer の self edge
 - 論点: `{n,m}` (m > 1), `*`, `+` の 2 個目以降の instance は自分自身の protocol を親に dispatch する。`check` は `possibleParents` に自分を含めないので self edge を見ておらず、`srv6{0,2}` は静的に通って実行時に 2 個目が D-017 の probe (routing_type == 4) に落ちる (tcp の sport の下位 byte が 4 だと 2 個目の srv6 とみなして reject)。`gre{0,2}` は gre が 1 個 match した後で初めて illTyped になり、「illTyped は packet に依らない」に反する。
@@ -332,9 +337,9 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 論点: PFCP (3GPP TS 29.244 §7.2.2、UDP 8805) を header だけ追加する。S flag で header の後半 (node 形式 / session 形式) の形が変わる。IE は解析するか。
 - 決定: 固定 4 byte (`version`, `spare`, `fo`, `mp`, `s`, `msg_type`, `length`) を primary とし、後半を s で gate された 2 つの aux にする: s = 0 は `node` (`seq` 24 bit + spare)、s = 1 は `sess` (`seid` 64 bit、`seq` 24 bit、`priority` 4 bit + spare)。2 つの aux は互いに排他で、不在の aux への比較は D-003 / D-027 どおり false。s が後半の形を決めるので、後半が packet に収まらなければ reject (node 形式なら足りる長さでも s = 1 なら reject)。dispatch は `udp.dport == 8805` だけ (応答の宛先 port は要求元の source port で、TS 29.244 は 8805 に固定しないため。GTP-U と同じ扱い)。
 - 省いたもの: IE (TLV 列) の walk。pfcp は終端 layer で、子 layer への edge は無い。IE の type は 16 bit で、p4lite の TLV walk が select key に使える lookahead は 8/16/24 bit だが、IE の長さは 16 bit で `pkt.advance` の lookahead は 1 byte の slice しか取れないため、IE を長さで読み飛ばす walk が書けない。
-- 現行 Go 実装の挙動: 3 byte の aux field (`pfcp.node.seq`, `pfcp.sess.seq`) を読む式は `ErrNotImplemented` ("field size 3 bytes not supported"、D-036 追記の 3〜7 byte の aux field と同じ制限)。64 bit の `pfcp.sess.seid` と 4 bit の `pfcp.sess.priority` は compile できる。
+- 現行 Go 実装の挙動: すべての vector が compile できる。3 byte の aux field (`pfcp.node.seq`, `pfcp.sess.seq`) は D-036 の 2026-12-19 の追記のとおり field の byte だけを読む。
 - 状態: 提案中
-- 反映先: `pkg/kunai/protocols/pfcp.p4`, `Vectors/Protocols.lean` の vectors `pfcp-*` (`pfcp-node-seq`, `pfcp-sess-seq` は goStatus notImplemented)
+- 反映先: `pkg/kunai/protocols/pfcp.p4`, `Vectors/Protocols.lean` の vectors `pfcp-*`
 
 ## D-041: SCTP の vocab
 - 論点: SCTP (RFC 9260) の共通ヘッダと chunk header をどこまで表すか。
@@ -349,18 +354,18 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 決定: `htype`, `ptype`, `hlen`, `plen`, `oper`, `sha` (48 bit), `spa`, `tha` (48 bit), `tpa` の固定 28 byte。start state が `(hlen, plen) == (6, 4)` 以外を reject する。field の位置を決めるのはこの 2 つだけなので、`htype` (Ethernet = 1 と IEEE 802 = 6 は同じ形) と `ptype` は検査しない。IPv4 の ARP に限りたいときは `arp[ptype == 0x0800]` と書く。dispatch は eth / vlan / qinq の ethertype 0x0806。
 - 帰結: start state の select の default が reject なので、arp は ipv4 と同じく self-validating になり、edge の無い親の後にも書ける (`eth/mpls/arp` は well-typed で、label の後ろが hlen 6 / plen 4 なら accept、vector `arp-under-mpls-selfvalidating`)。親に定数がある `eth/arp?` で長さが違えば skip ではなく reject (D-017 (c)、vector `arp-opt-broken`)。
 - 省いたもの: 6 / 4 以外の address 長の ARP (IPv6 の前の ATM ARP など) と RARP (ethertype 0x8035、D-049 で別の protocol `rarp` にした)。`ptype == 0x0800` も検査に入れる案は、Go の codegen が parser の select key に 1 byte を越える field (`select key arp_h.ptype straddles byte boundary`) を使えないため採らなかった。layout の正しさには不要なので失うものは無い。
-- 現行 Go 実装の挙動: 48 bit の `sha` / `tha` を整数と比べる式は `ErrNotImplemented` ("field size 6 bytes not supported"、`eth.dst` と同じ)。MAC リテラルとの比較は compile できる。
+- 現行 Go 実装の挙動: すべての vector が compile できる。48 bit の `sha` / `tha` は MAC リテラルのほか、整数や別の field との比較と算術にも使える (D-036 の 2026-12-19 の追記)。
 - 状態: 提案中
-- 反映先: `pkg/kunai/protocols/arp.p4`, vectors `arp-*` (`arp-where-tha-int` は goStatus notImplemented)
+- 反映先: `pkg/kunai/protocols/arp.p4`, vectors `arp-*`
 
 ## D-043: NSH の vocab
 - 論点: NSH (RFC 8300) は MD type により context header の形が違う (type 1 は固定 16 byte、type 2 は可変長 TLV)。どこまで表すか。
 - 決定: base header と service path header の 8 byte (`version`, `o`, `u1`, `ttl`, `length`, `u2`, `md_type`, `next_proto`, `spi`, `si`) を primary とする。`md_type == 1` は 16 byte の context を aux `md1` (`ctx1`〜`ctx4`) として抽出し、`md_type == 2` は `length` (NSH 全体の 4 byte 単位の長さ) から 8 byte を引いた分を読み飛ばす。それ以外の MD type は reject。`length < 2` は reject (vector `nsh-md2-length-below-2`)。dispatch は eth / vlan / qinq の ethertype と gre の protocol_type の 0x894F。子は `next_proto` で ipv4 (1)、ipv6 (2)、eth (3)、mpls (5) (定数は子の .p4 に置く)。
 - 帰結: start state の select の default が reject なので nsh は self-validating (`requires md_type ∈ {1, 2}`)。親定数のある `eth/nsh?` で MD type が不正なら skip ではなく reject (D-017 (c))。
 - 省いたもの: MD type 2 の TLV の中身。TLV の長さは 4 byte 目の下位 7 bit (byte 単位で、値は 4 の倍数まで padding される) で、p4lite の lookahead による advance / counter decrement は 1 byte をそのまま (または shift して) 使うだけなので、U bit の mask と 4 の倍数への切り上げが書けず、TLV を 1 つずつ walk できない。MD type 1 で `length != 6` の packet も検査しない (16 byte の context を読んで先へ進む)。next_proto 4 (NSH in NSH) と 6〜8 (実験用) は子 protocol への edge を持たない。
-- 現行 Go 実装の挙動: 24 bit の `spi` を読む式 (bracket / where) は `ErrNotImplemented` ("field size 3 bytes not supported"、`vxlan.vni` と同じ)。`si`、6 bit で byte をまたぐ `ttl`、`md1.ctx*` は compile できる。
+- 現行 Go 実装の挙動: すべての vector が compile できる。24 bit の `spi` は bracket でも where でもそのまま読める (D-036 の 2026-12-19 の追記)。
 - 状態: 提案中
-- 反映先: `pkg/kunai/protocols/nsh.p4` と `eth.p4` / `ipv4.p4` / `ipv6.p4` / `mpls.p4` の `KUNAI_*_NSH_NEXT_PROTO`, vectors `nsh-*` (`nsh-where-spi` は goStatus notImplemented)
+- 反映先: `pkg/kunai/protocols/nsh.p4` と `eth.p4` / `ipv4.p4` / `ipv6.p4` / `mpls.p4` の `KUNAI_*_NSH_NEXT_PROTO`, vectors `nsh-*`
 
 ## D-044: ERSPAN の vocab
 - 論点: ERSPAN type II と type III (GRE 上) を 1 つの protocol にするか 2 つにするか。type III の platform-specific subheader (O bit) をどう扱うか。
@@ -411,7 +416,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 決定: 別の protocol `rarp` にする。header は `arp` と同じ 28 byte (`htype`, `ptype`, `hlen`, `plen`, `oper`, `sha`, `spa`, `tha`, `tpa`) で、start state が `(hlen, plen) == (6, 4)` 以外を reject する。dispatch は eth / vlan / qinq の ethertype 0x8035。`oper` (3 = request reverse、4 = reply reverse) は検査しない (vector `rarp-oper-not-validated`)。`arp` に `_ALT_` で 0x8035 を足す案は、`arp` と書いた filter が RARP も拾うようになるので採らなかった。
 - 帰結: `arp` と同じく self-validating で、edge の無い親の後にも書ける (vector `rarp-under-mpls-selfvalidating`)。その位置では `arp` と `rarp` は同じ byte 列を受け入れ、区別は親の ethertype がある所でだけ付く (vectors `rarp-arp-packet-reject`, `arp-rarp-packet-reject`)。親に定数がある `eth/rarp?` で長さが違えば skip ではなく reject (D-017 (c)、vector `rarp-opt-broken`)。
 - 省いたもの: 6 / 4 以外の address 長。`htype` と `ptype` は D-042 と同じ理由で検査しない。
-- 現行 Go 実装の挙動: すべての vector が compile できる。48 bit の `sha` / `tha` を整数と比べる式は D-042 と同じく `ErrNotImplemented` (vector は置いていない)。
+- 現行 Go 実装の挙動: すべての vector が compile できる。48 bit の `sha` / `tha` を整数と比べる式も D-042 と同じく compile できる (vectors `rarp-where-tha-int*`)。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/rarp.p4`, vectors `rarp-*`, `arp-rarp-packet-reject`
 

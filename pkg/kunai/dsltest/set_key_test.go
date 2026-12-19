@@ -16,8 +16,11 @@ import (
 // order for a 16-byte one. It covers a primary field, a slice, a static
 // stack entry, entries found by walking variable-length ones (ipv6 exts,
 // gtp exts), an IPv6 segment, a full-width slice, and 3- and 6-byte
-// fields read through their 4- and 8-byte windows (a VNI, a MAC), and
-// option fields off a byte boundary (OVN ingress_port, rsv).
+// fields read through their 4- and 8-byte windows (a VNI, a MAC), 3- and
+// 6-byte aux fields read in their own bytes and widened (a PFCP sequence
+// number, IPv6 extension options: the bytes after them are set, and must
+// not reach the key), and option fields off a byte boundary (OVN
+// ingress_port, rsv).
 func TestSetKeyBytes(t *testing.T) {
 	native16 := func(v uint16) []byte { return binary.NativeEndian.AppendUint16(nil, v) }
 	native32 := func(v uint32) []byte { return binary.NativeEndian.AppendUint32(nil, v) }
@@ -32,6 +35,17 @@ func TestSetKeyBytes(t *testing.T) {
 	sid := net.ParseIP("fc00::2")
 	srv6 := BuildSRv6(t, SRv6Opts{Segments: []net.IP{net.ParseIP("fc00::1"), sid}, InnerNextHeader: 6})
 	ovn := BuildEthIPv4UDPGeneveOpts(t, 0x123456, GeneveOptionTLV(t, 0x0102, 0x80, ovnValue(true, 0x1234, 0xffff)))
+	// The builder leaves the 6 bytes after an extension's length byte
+	// zero; write them (ext 0 at byte 54 is 16 bytes, ext 1 at byte 70 is 8).
+	optExts := BuildIPv6WithExts(t, IPv6WithExtsOpts{
+		FirstNextHeader: 0,
+		Exts:            []IPv6Ext{{NextHeader: 60, HdrExtLen: 1, Options: bytes.Repeat([]byte{0xff}, 8)}, {NextHeader: 6}},
+		FinalNextHeader: 6,
+	})
+	copy(optExts[56:62], []byte{0x91, 0xa2, 0xb3, 0xc4, 0xd5, 0xe6})
+	copy(optExts[72:78], []byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66})
+	pfcpNode := BuildEthIPv4UDP(t, 8805, 8805, []byte{0x20, 1, 0, 4, 0x91, 0xa2, 0xb3, 0xff})
+	pfcpSess := BuildEthIPv4UDP(t, 8805, 8805, []byte{0x21, 50, 0, 12, 1, 2, 3, 4, 5, 6, 7, 8, 0x91, 0xa2, 0xb3, 0xff})
 	for _, tc := range []struct {
 		name, expr string
 		width      int
@@ -49,6 +63,10 @@ func TestSetKeyBytes(t *testing.T) {
 		{"vxlan vni", "eth/ipv4/udp/vxlan[vni in @k]", 32, BuildEthIPv4UDPVXLAN(t, 0x123456), native32(0x123456)},
 		{"mac src", "eth[src in @k]/ipv4/tcp", 64, BuildEthIPv4TCP(t, 1, 2), native64(0xaabbccddee01)},
 		{"mac dst", "eth[dst in @k]/ipv4/tcp", 64, BuildEthIPv4TCP(t, 1, 2), native64(0xaabbccddee02)},
+		{"pfcp node seq", "eth/ipv4/udp/pfcp[node.seq in @k]", 32, pfcpNode, native32(0x91a2b3)},
+		{"pfcp sess seq", "eth/ipv4/udp/pfcp[sess.seq in @k]", 32, pfcpSess, native32(0x91a2b3)},
+		{"ipv6 ext opts", "eth/ipv6[exts[0]._opts in @k]/tcp", 64, optExts, native64(0x91a2b3c4d5e6)},
+		{"ipv6 walked ext opts", "eth/ipv6[exts[1]._opts in @k]/tcp", 64, optExts, native64(0x112233445566)},
 		{"ovn ingress port", "eth/ipv4/udp/geneve[ovn.ingress_port in @k]", 16, ovn, native16(0x1234)},
 		{"ovn rsv", "eth/ipv4/udp/geneve[ovn.rsv in @k]", 8, ovn, []byte{1}},
 	} {

@@ -1673,6 +1673,38 @@ func TestNetworkLiteralOnSlice(t *testing.T) {
 	New(t, "eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr[96:128] != 0.0.0.2").MustReject(t, two, "dynamic index: != on the matching word")
 	New(t, "eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr[96:128] != 0.0.0.1").MustMatch(t, two, "dynamic index: != on another word")
 	New(t, "eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr[96:128] == 0.0.0.0/8").MustMatch(t, two, "dynamic index: CIDR on the low word")
+	// The dynamic CIDR arms: the /32 arm used to invert `!=` the same way,
+	// and `== /0` used to hold for an entry that is not there.
+	for _, tc := range []struct {
+		cond string
+		want bool
+	}{
+		{"addr[96:128] == 0.0.0.2/32", true},
+		{"addr[96:128] == 0.0.0.1/32", false},
+		{"addr[96:128] != 0.0.0.2/32", false},
+		{"addr[96:128] != 0.0.0.1/32", true},
+		{"addr[96:128] != 0.0.0.0/24", false},
+		{"addr[96:128] != 0.0.1.0/24", true},
+		{"addr[96:128] == 0.0.0.0/0", true},
+		{"addr[96:128] != 0.0.0.0/0", false},
+		{"addr == fc00::2/128", true},
+		{"addr != fc00::2/128", false},
+		{"addr != fc00::1/128", true},
+		{"addr != fc00::/16", false},
+		{"addr != fd00::/16", true},
+		{"addr == ::/0", true},
+		{"addr != ::/0", false},
+	} {
+		r := New(t, "eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry]."+tc.cond)
+		if got := r.Match(t, two); got != tc.want {
+			t.Errorf("dynamic index: %s: match=%v, want %v", tc.cond, got, tc.want)
+		}
+		// hdr_ext_len (2) names an entry past the one-segment list (D-031).
+		absent := New(t, "eth/ipv6/srv6/tcp where srv6.segments[srv6.hdr_ext_len]."+tc.cond)
+		if absent.Match(t, one) {
+			t.Errorf("dynamic index: %s matched an absent entry", tc.cond)
+		}
+	}
 	New(t, "eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr[80:128] == 00:00:00:00:00:02").MustMatch(t, two, "dynamic index: low 48 bits as a MAC literal")
 	New(t, "eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr[80:128] == 00:00:00:00:00:03").MustReject(t, two, "dynamic index: MAC literal mismatch")
 	New(t, "eth/ipv6/srv6/tcp where srv6.segments[srv6.last_entry].addr[0:128] == fc00::2").MustMatch(t, two, "dynamic index: a full-width slice is the field")

@@ -101,7 +101,7 @@ The literal parser tells `ValIPv4`, `ValIPv6`, and `ValMAC` apart, but the type 
 This approach has three benefits:
 
 - Both sides are Int<32>, so ordered address comparisons are natural: `ipv4[dst < 10.0.0.10]` in a bracket predicate, or `ipv4.dst < 0x0a00000a` in a where clause. In a where clause, the parser rejects an ordered comparison with an address literal (§8.3).
-- MAC, as Int<48>, follows the same type rules as integers. The code generator, however, does not read a 6-byte field as an integer. In `where`, you can compare a MAC field with a MAC literal using `==` / `!=`; arithmetic and comparison with another field give `ErrNotImplemented` (§8.8).
+- MAC, as Int<48>, follows the same type rules as integers. In `where`, besides `==` / `!=` with a MAC literal, you can compare a MAC field with an integer literal or another field and use it in arithmetic (§8.8).
 - Describing IPv4 as Int<32> and MAC as Int<48> reduces the number of sorts in the type system.
 
 ### 3.3 Subtyping
@@ -665,16 +665,25 @@ eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
 eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compiles
 ```
 
-The code generator does not read 3-byte or 6-byte fields as integers. You can compare a 6-byte MAC field with a MAC literal using `==` / `!=` in `where`, and with ordered comparisons in a bracket. In `where`, arithmetic on a MAC, or comparing a MAC with an integer literal or another field, gives `ErrNotImplemented`. A 3-byte field (`vxlan.vni`, `geneve.vni`, `nsh.spi`) cannot be read as is in a bracket or in `where`; write it as a bit-slice that covers the whole field.
+No load instruction has the width of a 3-, 5-, 6- or 7-byte field (`vxlan.vni`, `pfcp.node.seq`, `eth.src`). The code generator reads such a field as an integer with two loads that cover only its bytes. Even when the field ends its header or aux entry, no byte outside it is read. You can use these fields without a bit-slice in bracket and `where` comparisons, in arithmetic, in `in [...]`, and in `in @set`. A byte-aligned 3-, 5-, 6-, or 7-byte slice uses the same path when a 4- or 8-byte load would pass its field (`vxlan.vni[0:24]`, `ipv6.exts[0]._opts[0:48]`).
+
+Two forms are read differently, with the same result. `in @set` on a primary field takes one 4- or 8-byte load when that window fits in the header (`vxlan.vni`, `eth.dst`). A 48-bit field without a bit-slice is compared as a MAC address in a bracket comparison and in `in [...]`.
 
 ```
-eth where eth.src + 1 == eth.dst                    # ErrNotImplemented
-eth where eth.src == eth.dst                        # ErrNotImplemented
+eth where eth.src + 1 == eth.dst                    # compiles
+eth where eth.src == eth.dst                        # compiles
 eth where eth.src == aa:bb:cc:dd:ee:ff              # compiles
 eth[src < aa:bb:cc:dd:ee:ff]                        # compiles
-eth/ipv4/udp/vxlan[vni == 100]                      # ErrNotImplemented
+eth/ipv4/udp/vxlan[vni == 100]                      # compiles
+eth/ipv4/udp/vxlan where vxlan.vni + 1 == 101       # compiles
+eth/ipv4/udp/pfcp where pfcp.node.seq == 7          # compiles
 eth/ipv4/udp/vxlan[vni[0:24] == 100]                # compiles
-eth/ipv4/udp/vxlan where vxlan.vni[0:24] == 100     # compiles
+```
+
+A field off a byte boundary is read through a window that covers its bits (§3.4). A field whose window leaves its aux entry cannot be read. `erspan.v2.index` is a 20-bit field starting at bit 12 of a 4-byte entry; its window is the 4 bytes from byte 1, so the filter gives `ErrNotImplemented`.
+
+```
+eth/ipv4/gre/erspan where erspan.v2.index == 7      # ErrNotImplemented
 ```
 
 An integer literal in a bracket predicate can be compared up to 64 bits. For `tcp[seq > 0x80000000]`, or `tcp[seq == 128]`, which becomes 2^31 or more after the byte swap, the constant is placed in a register for the comparison.
@@ -685,12 +694,12 @@ The type system applies the same rules at every width, but which operations the 
 
 | Operation | N ≤ 64 | 64 < N ≤ 128 |
 |---|---|---|
-| `==`, `!=` | Yes: single load | Yes: dual load |
+| `==`, `!=` | Yes: single load; a 3-, 5-, 6- or 7-byte field takes two loads, except for the two forms in §8.8 | Yes: dual load |
 | `<`, `≤`, `>`, `≥` | Yes | Yes: both bracket and where-arith (`emitOrderedWireCmp`, the ordered branch of `genArithCompare128`; a lexicographic compare of a register pair from the upper half down) |
 | `+`, `-` | Yes | Yes: where path (both `field op const` and `field op field`; carry / borrow passed through the stack) |
 | `*` | Yes | No: type error (D-035; write a bit-slice) |
 | `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | Yes | No: type error (D-035; write a bit slice or a CIDR literal) |
-| bit-slice `field[lo:hi]` | Yes: any bit range (single LDX + bswap + shift+mask; two LDX when the range spans 9 bytes) | Yes: cmp only, with byte-aligned endpoints (the resolver desugars it into an AND/OR chain) |
+| bit-slice `field[lo:hi]` | Yes: any bit range (single LDX + bswap + shift+mask; two LDX when the range spans 9 bytes). A byte-aligned 3-, 5-, 6-, or 7-byte slice uses two exact LDX when a 4- or 8-byte load would pass its field (§8.8) | Yes: cmp only, with byte-aligned endpoints (the resolver desugars it into an AND/OR chain) |
 
 A cell that says No in the table above is a type error (the resolver rejects it). A well-typed form that the code generator does not wire up (a slice of 65 to 127 bits) returns `ErrNotImplemented`. `Int<128>` arithmetic on an aux field (`srv6.segments[i].addr`) is handled like a primary field. Subexpressions of 64 bits or less (narrow fields, slices up to 64 bits, `tcp.dport * 2`) are computed in 64 bits and zero-extended when they join a 128-bit operand (`ipv6.src + tcp.dport`).
 
