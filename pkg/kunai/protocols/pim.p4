@@ -9,11 +9,25 @@
 // parsed (spec DECISIONS D-047). The version is not checked. The
 // packet a Register carries is not reached, so pim is a terminal
 // layer.
+
+// PIM message types (RFC 7761 §4.9).
+enum bit<4> pim_type_t {
+    HELLO         = 0,
+    REGISTER      = 1,
+    REGISTER_STOP = 2,
+    JOIN_PRUNE    = 3,
+    BOOTSTRAP     = 4,
+    ASSERT        = 5,
+    GRAFT         = 6,
+    GRAFT_ACK     = 7,
+    CRP_ADVERT    = 8,
+}
+
 header pim_h {
-    bit<4>  version;
-    bit<4>  type;
-    bit<8>  reserved;
-    bit<16> checksum;
+    bit<4>     version;
+    pim_type_t type;
+    bit<8>     reserved;
+    bit<16>    checksum;
 }
 
 // IANA protocol number 103, under IPv4, IPv6, the SRH and AH.

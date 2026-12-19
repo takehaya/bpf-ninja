@@ -6,7 +6,7 @@ One constructor per Go AST shape (`pkg/kunai/ast`). Go's flat structs with a
 
 * `Position` — no semantic content.
 * `ValString` — the lexer never produces it.
-* `PredHas`, `CapFields` — MVP-unsupported (rejected by resolver / parser).
+* `CapFields` — MVP-unsupported (rejected by resolver / parser).
 * Nested alternation groups — the parser accepts `((a|b)|c)` and flattens it,
   so `alt` holds protocol layers only (see DECISIONS.md).
 * Indices nested inside an index (`a[b[0].c]`) — rejected by the parser.

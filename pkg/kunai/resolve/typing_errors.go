@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ir"
@@ -54,7 +55,9 @@ func fieldRefPath(ref *ir.FieldRef) string {
 	if ref.Aux != nil {
 		path += "." + ref.Aux.OutParam
 	}
-	path += "." + ref.Field.Name
+	if ref.Field != nil {
+		path += "." + ref.Field.Name
+	}
 	if ref.Slice != nil {
 		path += fmt.Sprintf("[%d:%d]", ref.Slice.Lo, ref.Slice.Hi)
 	}
@@ -92,13 +95,31 @@ func errArithUnderflowSuspect(pos ast.Position, lhsBits, rhsBits int) error {
 	return errorf(pos, "arith - on two field operands (LHS bit<%d>, RHS bit<%d>) likely underflows: RHS is at least as wide as LHS (StrictArithLint)", lhsBits, rhsBits)
 }
 
-// errBareIdentValue rejects a bare identifier on the RHS of a
-// bracket predicate (e.g. `tcp[dport == true]`,
-// `tcp[dport == port]`). Predicate values are restricted to typed
-// literals; the previous codegen-side "predicate value type ident"
-// ErrNotImplemented was a typing violation, not a missing emit, so
-// it surfaces here as a resolver-level error with a position pointing
-// at the offending value.
-func errBareIdentValue(pos ast.Position, ident string) error {
-	return errorf(pos, "predicate value cannot be a bare identifier %q. predicate values must be integer/IPv4/IPv6/MAC/CIDR/range literal. for boolean coercion of an integer field, use 'where <proto>.<field> != 0'", ident)
+// errNoNamedConsts rejects a bare identifier used as a value of a
+// field whose type is not an enum (`tcp[dport == true]`,
+// `tcp[dport == SYN]`, `where tcp.dport == XDP_DROP`).
+func errNoNamedConsts(pos ast.Position, name string, ref *ir.FieldRef) error {
+	return errorf(pos, "%s has no named constants, so %q is not a predicate value for it. predicate values are integer/IPv4/IPv6/MAC/CIDR/range literals, or a constant of the field's enum. for boolean coercion of an integer field, use 'where <proto>.<field> != 0'", fieldRefPath(ref), name)
+}
+
+// errUnknownNamedConst rejects an identifier the field's enum does not
+// declare, listing the names it does.
+func errUnknownNamedConst(pos ast.Position, name string, ref *ir.FieldRef) error {
+	names := make([]string, len(ref.Field.Enum.Consts))
+	for i, c := range ref.Field.Enum.Consts {
+		names[i] = c.Name
+	}
+	return errorf(pos, "%s has no named constant %q (enum %s declares: %s)", fieldRefPath(ref), name, ref.Field.Enum.Name, strings.Join(names, ", "))
+}
+
+// errNamedConstOnSlice rejects a named constant next to a bit-sliced
+// field: the constant is a value of the whole field, not of a part.
+func errNamedConstOnSlice(pos ast.Position, name string, ref *ir.FieldRef) error {
+	return errorf(pos, "named constant %q cannot be used with the bit-slice %s: a named constant is a value of the whole field. write the integer instead", name, fieldRefPath(ref))
+}
+
+// errAmbiguousNamedConst rejects a named constant in a where comparison
+// whose fields do not share one enum, so the name has no single meaning.
+func errAmbiguousNamedConst(pos ast.Position, name string, a, b *ir.FieldRef) error {
+	return errorf(pos, "named constant %q is ambiguous: %s and %s in this comparison do not have the same named constants. compare each field in its own comparison, or write the integer", name, fieldRefPath(a), fieldRefPath(b))
 }

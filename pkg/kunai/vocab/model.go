@@ -247,6 +247,56 @@ type ChainEndConst struct {
 type Field struct {
 	Name string
 	Bits int
+	// Enum is the field's `enum bit<N>` type: the named constants a
+	// filter may write for this field in place of an integer. nil for a
+	// plain bit<N> field.
+	Enum *EnumSpec
+}
+
+// EnumSpec is a serializable P4 `enum bit<N>`: named values of a field.
+type EnumSpec struct {
+	Name   string
+	Consts []NamedConst
+}
+
+// NamedConst is one `NAME = value` member of an EnumSpec.
+type NamedConst struct {
+	Name  string
+	Value uint64
+}
+
+// FieldFromP4 converts a parsed header field. Every Field of a primary,
+// auxiliary, stack or option header goes through it, so the enum
+// constants follow the field wherever a filter can name it.
+func FieldFromP4(pf p4lite.Field) Field {
+	f := Field{Name: pf.Name, Bits: pf.Bits}
+	if pf.Enum != nil {
+		f.Enum = &EnumSpec{Name: pf.Enum.Name, Consts: make([]NamedConst, len(pf.Enum.Members))}
+		for i, m := range pf.Enum.Members {
+			f.Enum.Consts[i] = NamedConst{Name: m.Name, Value: m.Value}
+		}
+	}
+	return f
+}
+
+// Consts returns the field's named constants, nil when its type is not
+// an enum.
+func (f *Field) Consts() []NamedConst {
+	if f == nil || f.Enum == nil {
+		return nil
+	}
+	return f.Enum.Consts
+}
+
+// FindConst looks a named constant of the field's enum up by its exact
+// (case-sensitive) name.
+func (f *Field) FindConst(name string) (uint64, bool) {
+	for _, c := range f.Consts() {
+		if c.Name == name {
+			return c.Value, true
+		}
+	}
+	return 0, false
 }
 
 // HasVariableLayout reports whether this protocol's layer body can

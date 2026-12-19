@@ -13,7 +13,6 @@
 
 | 領域 | 上限と生成しない形 |
 |---|---|
-| 述語 | `has` 述語は生成しません。`flags & 0x12 == 0x12` のような bit 演算で書けます。 |
 | 述語 | 角括弧の述語のうち、walk が見つける option や push で数える stack の要素を読むものは、記録の前に評価する場所では生成しません。where 節に移せば評価できます。 |
 | 述語 | `in @set` は host が `Lang.SetSlots` を渡したときだけ生成します。 |
 | option | 1 つの TLV の層で 2 つ以上の option を読む式は、すべての読み出しが `<option>.<field> == <const>` という等値の形で、かつ角括弧か where 節の最上位の `and` にあるときだけ生成します。畳める等値は `accMaxAtoms` の 16 個までです。 |
@@ -44,7 +43,6 @@ eth/mpls{1,32}/ipv4  # compile できる
 eth/vlan{1,40}/ipv4  # ErrNotImplemented
 eth/(ipv4|ipv6|vlan|mpls)  # compile できる
 eth/(ipv4|ipv6|vlan|mpls|arp)  # ErrNotImplemented
-eth/ipv4/tcp[flags has SYN]  # ErrNotImplemented
 eth/ipv4/tcp capture tcp.flags, ipv4.dst  # ErrNotImplemented
 ```
 

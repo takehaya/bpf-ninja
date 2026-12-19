@@ -9,16 +9,23 @@
 // 16-bit select key is not supported by codegen. Match IPv4 ARP with
 // `arp[ptype == 0x0800]` when it matters.
 // Nothing is carried inside ARP, so arp is a terminal layer.
+
+// ARP operation codes (RFC 826).
+enum bit<16> arp_oper_t {
+    REQUEST = 1,
+    REPLY   = 2,
+}
+
 header arp_h {
-    bit<16> htype;
-    bit<16> ptype;
-    bit<8>  hlen;
-    bit<8>  plen;
-    bit<16> oper;
-    bit<48> sha;
-    bit<32> spa;
-    bit<48> tha;
-    bit<32> tpa;
+    bit<16>    htype;
+    bit<16>    ptype;
+    bit<8>     hlen;
+    bit<8>     plen;
+    arp_oper_t oper;
+    bit<48>    sha;
+    bit<32>    spa;
+    bit<48>    tha;
+    bit<32>    tpa;
 }
 
 // Ethernet/VLAN/QinQ select arp via the ethertype.

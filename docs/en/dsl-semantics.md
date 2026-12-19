@@ -58,7 +58,7 @@ An overbar denotes zero or more elements. A trailing `?` marks an optional eleme
 | `π ::= in(f, @name)` | Membership in a set declared by the host (§13.7) |
 | `π ::= valid` | `[options.valid]` checks the option region for errors (D-029) |
 
-The code generator does not support `has`, so `π` excludes it.
+No predicate tests a flag.
 Use the bitwise `&` operator in §6.1 to test bits.
 
 #### Where expressions and arithmetic
@@ -98,7 +98,7 @@ Use the bitwise `&` operator in §6.1 to test bits.
 | `v ::= cidr_lit(af, prefix)` | `af ∈ {4, 6}` |
 | `v ::= bool_lit(b)` | `b ∈ {true, false}` |
 | `v ::= action_lit(a)` | `a ∈ caps.Lang.Action ∪ XDP_*` |
-| `v ::= ident_lit(name)` | Bare action identifier narrowed by the resolver |
+| `v ::= ident_lit(name)` | A named constant declared by the field's `enum bit<N>` (§4.8, D-051) |
 | `v ::= string_lit(s)` | Parser only. The code generator does not support strings. |
 | `a` | Host actions `XDP_PASS`, `XDP_DROP`, `XDP_TX`, `XDP_REDIRECT` and `XDP_ABORTED` |
 
@@ -155,8 +155,14 @@ For example, `ipv4.ttl` is an 8-bit field, so `T-FieldPrim` gives `Γ ⊢ field(
 | `T-FieldStackStatic` | `f` is an `N`-bit field of `s[i]`<br>`i ∈ [0, capacity(s))` | `Γ ⊢ field(p.s[i].f) : Int<N>` |
 | `T-BoolLit` | `b ∈ {true, false}` | `Γ ⊢ bool_lit(b) : Bool` |
 | `T-ActionLit` | `a ∈ Caps` | `Γ ⊢ action_lit(a) : Action` |
+| `T-ConstLit` | `f : Int<N>` has no bit-slice<br>`consts(f)(name) = k` | `Γ ⊢_f ident_lit(name) : Int<N>` |
 
 </div>
+
+In `T-ConstLit`, `consts(f)` is the table of names and values that the `enum bit<N>` of field `f` declares.
+In a bracket, `f` is the field of the predicate.
+In a where clause the scope is one comparison: when all fields of the comparison have the same table, the name is looked up in it (D-051).
+The value of the named constant is `k`, and the later rules treat it as `const(k)`.
 
 The dot in `Int<·>` means the context determines the width.
 The following literals have fixed types.
@@ -532,6 +538,7 @@ In the implementation, `pkg/kunai/codegen/capture.go` expands `eval-captures` in
 ### 13.7 Bracket predicates
 
 The function `lift(v)` converts a literal to a number.
+It converts a named constant to its value in `consts(f)`.
 Each element `a` in an `in` list is an integer, IPv4, IPv6, MAC or CIDR literal, or an inclusive range.
 The comparison `op_=` uses `==` from `E-Pred-Cmp`, which tests prefix membership for CIDR.
 

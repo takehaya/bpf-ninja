@@ -15,7 +15,7 @@ A `Token` has `Kind`, `Text`, `Int`, `IntHi`, `Value` and `Pos`.
 | Group | `TokenKind` |
 |---|---|
 | End, identifiers, numbers | `TokEOF`, `TokIdent`, `TokInt`, `TokValue`, `TokWide` |
-| Keywords | `TokWhere`, `TokCapture`, `TokAll`, `TokAny`, `TokHeaders`, `TokAnd`, `TokOr`, `TokNot`, `TokIn`, `TokHas`, `TokAction`, `TokTrue`, `TokFalse` |
+| Keywords | `TokWhere`, `TokCapture`, `TokAll`, `TokAny`, `TokHeaders`, `TokAnd`, `TokOr`, `TokNot`, `TokIn`, `TokAction`, `TokTrue`, `TokFalse` |
 | Symbols | `TokSlash`, `TokAt`, `TokLBracket`, `TokRBracket`, `TokLParen`, `TokRParen`, `TokLBrace`, `TokRBrace`, `TokComma`, `TokDot`, `TokPipe`, `TokQuestion`, `TokPlus`, `TokStar`, `TokMinus`, `TokPercent`, `TokAmp`, `TokCaret`, `TokShl`, `TokShr`, `TokColon`, `TokEq` |
 | Comparisons | `TokEqEq`, `TokNeq`, `TokLt`, `TokLe`, `TokGt`, `TokGe` |
 
@@ -42,6 +42,9 @@ A value may contain letters, digits, `.`, `:`, `/`, `_`, `-` and `%`.
 3. If it has three `.` characters and no `:`, it is IPv4.
 4. If it contains `:`, it is a MAC if `isMACShape` is true and IPv6 otherwise.
 5. If it has the shape of an integer, it is an integer; if it has the shape of an identifier, it is an identifier.
+
+An identifier value stays in the AST as `ast.ValIdent`.
+The resolver decides whether it is a named constant of the field ([§3.4](dsl-resolver.md#35-resolve-field-references-and-check-types)).
 
 The parser calls `advanceValue` to switch to `NextValue` when it reads the right-hand side of a comparison inside brackets and when it reads the value list of `in [...]`.
 After that value, the parser reads the next token with `Next` again.
@@ -74,7 +77,6 @@ Otherwise, the parser goes back, reads again with `Next`, and continues with an 
 | `field op value` | `PredCmp` | Reads one value with `advanceValue`. |
 | `field in [v1, v2, ...]` | `PredIn` | `parseValueList` reads the list in value mode. |
 | `field in @name` | `PredInSet` | The identifier after `@` is the set name. |
-| `field has FLAG` | `PredHas` | Reads an identifier. |
 | `options.valid` | `PredValid` | Takes no value. |
 
 `tryParseIndexExpr` reads the subscripts of a field path.
@@ -110,6 +112,8 @@ Two integer comparisons in a row are an error: `chained comparison not supported
 `parseWherePrimary` reads the basic terms.
 It tries, in order: `(`, `not`, `true` and `false`, `action == NAME`, `any(...)` and `all(...)`, a negative integer, a network literal, an integer, `int<128>(n)`, and a field path.
 A field path that ends in `.exists` becomes `WAtomBoolExists`, and `<layer>.<option segment>.valid` becomes `WAtomBoolValid`.
+An unqualified name such as `SYN` is read as a one-segment field path (`ArithField`) too.
+The parser does not tell named constants apart; the resolver replaces them by their values, one comparison at a time.
 
 ## 2.6 Read the capture clause
 

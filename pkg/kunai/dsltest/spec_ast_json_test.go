@@ -179,8 +179,6 @@ func encPred(p *ast.Predicate) obj {
 		return obj{"kind": "in", "field": encField(p.Field), "values": vals}
 	case ast.PredInSet:
 		return obj{"kind": "inSet", "field": encField(p.Field), "set": p.SetName}
-	case ast.PredHas:
-		return obj{"kind": "has", "field": encField(p.Field), "flag": p.FlagName}
 	case ast.PredValid:
 		return obj{"kind": "valid", "field": encField(p.Field)}
 	}

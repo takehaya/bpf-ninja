@@ -15,7 +15,7 @@ parser はプロトコル名やフィールド名を文字列のまま残し、�
 | 分類 | `TokenKind` |
 |---|---|
 | 終端、識別子、数 | `TokEOF`、`TokIdent`、`TokInt`、`TokValue`、`TokWide` |
-| キーワード | `TokWhere`、`TokCapture`、`TokAll`、`TokAny`、`TokHeaders`、`TokAnd`、`TokOr`、`TokNot`、`TokIn`、`TokHas`、`TokAction`、`TokTrue`、`TokFalse` |
+| キーワード | `TokWhere`、`TokCapture`、`TokAll`、`TokAny`、`TokHeaders`、`TokAnd`、`TokOr`、`TokNot`、`TokIn`、`TokAction`、`TokTrue`、`TokFalse` |
 | 記号 | `TokSlash`、`TokAt`、`TokLBracket`、`TokRBracket`、`TokLParen`、`TokRParen`、`TokLBrace`、`TokRBrace`、`TokComma`、`TokDot`、`TokPipe`、`TokQuestion`、`TokPlus`、`TokStar`、`TokMinus`、`TokPercent`、`TokAmp`、`TokCaret`、`TokShl`、`TokShr`、`TokColon`、`TokEq` |
 | 比較 | `TokEqEq`、`TokNeq`、`TokLt`、`TokLe`、`TokGt`、`TokGe` |
 
@@ -42,6 +42,9 @@ lexer には構造を読む `Lexer.Next` と値を読む `Lexer.NextValue` の 2
 3. `.` が 3 つあり `:` が無ければ IPv4 です。
 4. `:` を含み、`isMACShape` が真なら MAC、そうでなければ IPv6 です。
 5. 整数の形なら整数、識別子の形なら識別子です。
+
+識別子の値は `ast.ValIdent` のまま AST に残ります。
+それが field の名前付き定数かどうかは resolver が決めます ([§3.4](dsl-resolver.md#35-フィールド参照を解決して型を検査する))。
 
 parser は、角括弧の中で比較演算子の右辺を読むときと、`in [...]` の値の列を読むときに `advanceValue` を呼び、`NextValue` に切り替えます。
 値を読み終えると、`Next` に戻って次のトークンを読みます。
@@ -74,7 +77,6 @@ parser は直前のトークンを読み始めた位置の `Snapshot` を `preCu
 | `field op value` | `PredCmp` | `advanceValue` で値を 1 つ読みます。 |
 | `field in [v1, v2, ...]` | `PredIn` | `parseValueList` が値モードで列を読みます。 |
 | `field in @name` | `PredInSet` | `@` のあとの識別子をセットの名前にします。 |
-| `field has FLAG` | `PredHas` | 識別子を読みます。 |
 | `options.valid` | `PredValid` | 値を取りません。 |
 
 フィールドパスの添字は `tryParseIndexExpr` が読みます。
@@ -110,6 +112,8 @@ where 節は `parser/where.go` の `parseWhereExpr` が precedence climbing で�
 基本の項は `parseWherePrimary` が読みます。
 `(`、`not`、`true` と `false`、`action == NAME`、`any(...)` と `all(...)`、負の整数、network literal、整数、`int<128>(n)`、field path の順に試します。
 field path の末尾が `.exists` なら `WAtomBoolExists`、`<layer>.<option セグメント>.valid` なら `WAtomBoolValid` になります。
+`SYN` のような修飾の無い名前も、1 セグメントの field path (`ArithField`) として読みます。
+parser は名前付き定数を区別せず、resolver が比較ごとに値へ置き換えます。
 
 ## 2.6 capture 節を読む
 

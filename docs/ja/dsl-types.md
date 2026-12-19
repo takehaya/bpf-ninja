@@ -304,6 +304,38 @@ resolver 時の制約は次のとおりです。
 
 型は `Action` です。
 
+### 4.8 名前付き定数
+
+field の型が vocab の `enum bit<N>` のとき、その enum が宣言する名前を整数の代わりに書けます。
+名前は field ごとに決まり、`bpf-ninja --dsl-help <proto>` で一覧できます。
+
+```
+eth/ipv4/tcp[flags == SYN]                          # compile できる
+eth/ipv4/icmp[type in [ECHO_REQUEST, ECHO_REPLY]]   # compile できる
+eth/ipv4/icmp where icmp.type == ECHO_REQUEST       # compile できる
+eth/ipv4/tcp where tcp.flags & SYN != 0             # compile できる
+eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN   # compile できる
+eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)   # compile できる
+```
+
+規則は次のとおりです。
+
+- 名前は整数の別名です。`tcp[flags == SYN]` は `tcp[flags == 2]` と同じ述語になります。
+- 型は field の `Int<N>` で、fit check (§7) も整数と同じです。
+- 名前は大文字と小文字を区別し、完全に一致するものだけを引きます。
+- 角括弧では、名前は左辺の field の定数です。比較演算子の右辺と `in [...]` の要素に書けます。
+- where 節では、修飾の無い名前を比較 1 つの中で解決します。その比較の field は、すべて同じ定数の表を持つ必要があります。
+- field が 1 つも無い比較では名前を解決できません。`where SYN == 2` は field path のエラーになります。
+- bit-slice を付けた field には使えません。定数は field 全体の値だからです。
+- `where tcp.flags & SYN` のような Bool 文脈 (§5.4) でも使えます。
+
+同じ field を 2 回書く `tcp.flags & SYN == tcp.flags & ACK` は通ります。
+同じ protocol の 2 つの層を比べる `outer.flags == inner.flags | DF` も通ります。
+`(tcp.flags & SYN) == icmp.type` は、2 つの field の定数の表が異なるので型エラーです。
+
+`tcp[flags == SYN]` は flags が SYN だけのときに一致し、SYN+ACK の packet には一致しません。
+flag が立っているかを調べるには §6.1 の `&` を使います。
+
 ## 5. 暗黙変換と widening
 
 リテラルや幅の異なる整数の比較・演算で発火する暗黙変換のルールを定義します。
@@ -397,7 +429,7 @@ DSL には明示的な cast 構文がありません。`(bit<32>) tcp.dport` の
 
 ビット演算は通常の C と同様に `&` を mul-class、`|`/`^` を add-class に置きます。これにより `tcp.flags & 0x12 == 0x12` は `(tcp.flags & 0x12) == 0x12` と解釈されます。
 
-flag の検査はこのビット単位の `&` で書きます。bracket predicate の `field has FLAG` は parser が受け付けますが、codegen が対応しておらず `ErrNotImplemented` になります (§8.8)。
+flag の検査はこのビット単位の `&` で書きます。flag の名前は名前付き定数 (§4.8) で書けるので、`tcp.flags & SYN != 0` は SYN が立っている packet に一致します。`tcp.flags & (SYN | ACK) == SYN` は、SYN が立っていて ACK が立っていない packet に一致します。
 
 #### 例と境界動作
 
@@ -553,13 +585,13 @@ stack が空の場合は次のようになります。
 | `ipv4.dst == fe80::1` | × IPv6 リテラルは Int<128>、ipv4.dst は Int<32> なので、width mismatch です。 |
 | `tcp.dport == aa:bb:cc:dd:ee:ff` | × MAC リテラルは Int<48>、tcp.dport は Int<16> なので、width mismatch です。 |
 | `ipv4.dst == fe80::/64` | × CIDR6 は Int<128> 用で、ipv4.dst は Int<32> なので、AF mismatch です。 |
-| `tcp.dport == XDP_DROP` | × 値の位置にある `XDP_DROP` は Action リテラルとして解釈されず、parser が拒否します。 |
+| `tcp.dport == XDP_DROP` | × 値の位置にある `XDP_DROP` は Action リテラルとして解釈されません。`tcp.dport` に名前付き定数は無いので、resolver が拒否します。 |
 | `ipv6.dst[64:128] == fc00::2` | × IPv6 リテラルは Int<128>、slice 後の ipv6.dst[64:128] は Int<64> なので、width mismatch です。 |
 | `ipv6.dst[96:128] == 10.0.0.1` | ○ slice 後の幅 Int<32> が IPv4 リテラルと一致します。 |
 
 field の幅は §3.4 の slice を適用した後の幅 (T-FieldSlice) です。bracket predicate の `==` と `in [...]` の各要素にも同じ規則が適用され、`ipv6[dst[64:128] == fc00::2]` は reject、`ipv6[dst[96:128] == 10.0.0.1]` は通ります。
 
-Action リテラルを書けるのは `action == NAME` の形だけです。where 節で `tcp.dport == XDP_DROP` と書くと `field path "XDP_DROP" must be qualified (e.g. 'ipv4.src' or '<label>.<field>')` というエラーになり、bracket predicate の `tcp[dport == XDP_DROP]` は `predicate value cannot be a bare identifier "XDP_DROP"` で始まるエラーになります。
+Action リテラルを書けるのは `action == NAME` の形だけです。値の位置に書いた名前は、field の名前付き定数 (§4.8) として読まれます。where 節の `tcp.dport == XDP_DROP` も、bracket predicate の `tcp[dport == XDP_DROP]` も、`tcp.dport has no named constants` で始まるエラーになります。
 
 §3.2 で IP と MAC を Int<N> に含めたので、幅が同じであれば通すという規則だけでも足ります。実際には、リテラルの parser が識別した IPv4、IPv6、MAC の kind を使い、`IPv4 address literal needs a bit<32> field; tcp.dport is bit<16>` のように分かりやすいエラーメッセージを出します。
 
@@ -608,6 +640,15 @@ expected '==' after 'action', got '+'                                    # parse
 ```
 
 resolver (`resolve/typing.go`) にも operand の kind を検査する処理がありますが、parser が先に拒否するため、この経路を通る式は resolver に届きません。
+
+名前付き定数 (§4.8) の誤りは resolver が次のエラーで拒否します。`...` の部分には書き直し方の案内が続きます。
+
+```
+tcp.flags has no named constant "NO_SUCH_FLAG" (enum tcp_flags_t declares: FIN, SYN, RST, PSH, ACK, URG, ECE, CWR, AE)   # errUnknownNamedConst
+tcp.dport has no named constants, so "SYN" is not a predicate value for it. ...   # errNoNamedConsts
+named constant "SYN" cannot be used with the bit-slice tcp.flags[0:4]: ...   # errNamedConstOnSlice
+named constant "SYN" is ambiguous: tcp.flags and icmp.type in this comparison do not have the same named constants. ...   # errAmbiguousNamedConst
+```
 
 ### 8.5 CIDR 専用
 
@@ -658,13 +699,6 @@ eth/ipv6/tcp where ipv6.src[0:128] + 1 == 1         # compile できる
 eth/ipv6/tcp where ipv6.src[0:128] == 1             # compile できる
 eth/ipv6[traffic_class[0:6] == 46]/tcp              # compile できる
 eth/ipv4/udp/geneve[ovn.ingress_port == 7]          # compile できる
-```
-
-bracket predicate の `has` にも codegen は対応していません。フラグはビット単位の `&` で検査します (§6.1)。
-
-```
-eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
-eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compile できる
 ```
 
 3 / 5 / 6 / 7 バイトの field (`vxlan.vni`、`pfcp.node.seq`、`eth.src` など) には、同じ幅のロード命令がありません。codegen はその field のバイトだけを 2 回のロードで読んで整数にします。field が header や aux entry の末尾にあっても、その外のバイトは読みません。bit-slice を書かなくても、bracket と `where` の比較、算術、`in [...]`、`in @set` にそのまま使えます。バイト境界に揃った 3 / 5 / 6 / 7 バイトの bit-slice も、スライスを覆う 4 / 8 バイトのロードが field に収まらないとき (`vxlan.vni[0:24]`、`ipv6.exts[0]._opts[0:48]`) は同じ読み方をします。

@@ -66,6 +66,7 @@ parser FooParser(packet_in pkt, out foo_h hdr) {
 p4lite は `pkg/kunai/vocab/p4lite/` にある、P4-16 の厳密なサブセットを対象にした手書きのパーサです。次の構文を受け付けます。
 
 - `header H { bit<N> f; ... }`。N は 1..2048 の範囲です。
+- `enum bit<N> E { A = <int>, ... }`。P4-16 の serializable enum で、N は 1..64 の範囲です。header の field の型に書けます (§4)。
 - `const bit<N> X = <int>;` と `const bool X = true;`
 - `parser P(packet_in pkt, out H hdr, out H2[N] stack) { state ... }`。parser block は 1 ファイルにつき 1 個までです。
 - state 内の statement です。`pkt.extract(<out>)`、`pkt.extract(<stack>.next)`、`pkt.advance(...)` の 3 テンプレート (§7.1) と、ParserCounter の `set`、`decrement` を書けます。
@@ -95,6 +96,31 @@ header mpls_h {
 - フィールドは `bit<N> name;` の並びで、名前に使えるのは小文字、アンダースコア、数字です。
 - 全フィールドのビット数の合計は 8 の倍数、つまりバイト境界に整列していなければなりません。primary header だけでなく、extract やスタック要素になる補助 header も同様です。
 - `mpls[label==100]` や `where ipv4.ttl < 5` のような DSL の predicate は、ここで宣言したフィールド名をそのまま使います。`bit<20> label` のような sub-byte フィールドのマスクとシフトは codegen が処理するため、wire layout どおりに素直に書いてください。
+
+field の値に名前を付けるには、P4-16 の serializable enum を header より前に宣言し、field の型に書きます。独自の annotation は要りません。
+
+```p4
+enum bit<8> icmp_type_t {
+    ECHO_REPLY   = 0,
+    DEST_UNREACH = 3,
+    ECHO_REQUEST = 8,
+}
+
+header icmp_h {
+    icmp_type_t type;
+    bit<8>      code;
+    bit<16>     checksum;
+}
+```
+
+- field の幅は enum の幅になり、wire layout は `bit<N>` で書いたときと変わりません。
+- DSL では member の名前がその field の名前付き定数になり、`icmp[type == ECHO_REQUEST]` や `where tcp.flags & SYN != 0` と書けます。
+- 名前はその enum を型にした field だけのものです。別の field や別の protocol の enum と同じ名前を使えます。
+- flag の field では、member の値を bit mask にします。`tcp.p4` の `tcp_flags_t` は `SYN = 0x002` のように宣言しています。
+- member には値が必須です。値の無い `enum E { A, B }`、空の enum、同じ名前の member、幅に収まらない値は reject されます。
+- 同じ enum を複数の field に使えます。`gtp.p4` は `gtp_ext_type_t` を `gtp_opt_h.next_ext` と `gtp_ext_h.next_ext` に使っています。
+
+値は RFC や IANA の表から引き、enum の上のコメントに出典を書きます。
 
 補助 header の用途は GTP の `gtp_opt_h` のような単発 aux、IPv6 の `ipv6_ext_h` や SRv6 の `srv6_seg_h` のようなスタック要素、TCP の `tcp_opt_mss_h` のような TLV option の 3 種類です。それぞれの形の使い方は §7 で説明します。
 
@@ -239,7 +265,7 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 - `pkt.lookahead<bit<N>>()` です。未消費の先頭 N bit を覗きます。N は 8、16、24 のいずれかです。
 - `<counter>.is_zero()` です。ParserCounter の残量を判定します。case 値は `true` または `false` です。
 
-case 値は整数 literal、同一ファイルで宣言した named const、wildcard の `_`、bool のいずれかです。範囲 match は書けません。named const を使うと識別値に名前が付くので、srv6.p4 の `SRV6_ROUTING_TYPE: walk;` のように value-only const (§5) を立てて、コメントで RFC を引きながら書けます。整数 literal を inline で書く場合は、その値の出典をコメントで残します。
+case 値は整数 literal、同一ファイルで宣言した named const、`<enum>.<MEMBER>` の形の enum の member、wildcard の `_`、bool のいずれかです。鍵の field の型が enum なら、`gtp.p4` の `gtp_ext_type_t.NONE: accept;` のように member で書けます。範囲 match は書けません。named const を使うと識別値に名前が付くので、srv6.p4 の `SRV6_ROUTING_TYPE: walk;` のように value-only const (§5) を立てて、コメントで RFC を引きながら書けます。整数 literal を inline で書く場合は、その値の出典をコメントで残します。
 
 ## 7. 可変長構造でどの機構を選ぶか
 
@@ -499,6 +525,9 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | エラーの要旨 | 原因と対処 |
 |---|---|
 | `missing primary header "<name>_h"` | primary header 名がファイル名と一致していません。 |
+| `only a serializable \`enum bit<N> <Name> { A = 1, ... }\` is supported` | 値の無い enum です。`enum bit<N>` にして member に値を書きます (§4)。 |
+| `unknown field type "X"` | field の型が `bit<N>` でも、先に宣言した enum でもありません。enum は header より前に宣言します。 |
+| `value N of E.A does not fit in bit<W>`、`enum "E" declares member "A" twice` | enum の member の値が幅を超えているか、名前が重複しています。 |
 | `const "X" must begin with "<SELF>_"` | self-prefix が抜けています。 |
 | `const "X" does not match <SELF>_{...} or KUNAI_<SELF>_{...}` | 命名パターンに一致していません。`<PARENT>` に underscore を含めた場合などが典型です。 |
 | `... is an inter-layer dispatch edge — prefix it with KUNAI_` / `... is an inter-layer dispatch edge, prefix it with KUNAI_` | 実在する親に対する Field / NO_CHECK という dispatch shape に、印が付いていません。`KUNAI_` を付けます (§5)。 |

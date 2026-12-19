@@ -1507,9 +1507,188 @@ def wideFieldIntVectors : List Vector := [
   srv6DynCidr128, srv6DynCidr128Ne, srv6DynCidr128NeOther, srv6DynCidr16Ne, srv6DynCidr16NeOther,
   srv6DynCidr0Absent]
 
+/-! ## Named constants (D-051)
+
+A field whose P4 type is an `enum bit<N>` takes the enum's member names as
+values: in a bracket comparison and an `in [...]` list, and in a `where`
+comparison, where a bare identifier is a constant of the enum the
+comparison's fields share. -/
+
+/-- A constant in an arithmetic expression: a one-segment path. -/
+def nc (name : String) : Arith := .field (f name)
+def tcpFlags := fld "tcp" "flags"
+/-- eth / ipv4 / tcp with the given TCP flags (`ethIPv4TCP` has SYN). -/
+def tcpFlagsPkt (flags : Nat) : Packet := eth 0x0800 ++ ipv4 6 (totalLength := 45) ++ tcp 12345 80 (flags := flags) ++ payload 5
+/-- `ethIPv4TCP` with DF set: byte 6 of the IPv4 header holds the flags. -/
+def dfPkt : Packet := Pkt.ethIPv4TCP.set 20 0x40
+def icmpL : List Layer := [P "eth", P "ipv4", P "icmp"]
+def icmpPkt (type : Nat) : Packet := eth 0x0800 ++ ipv4 1 ++ [UInt8.ofNat type, 0] ++ be 2 0 ++ be 4 1
+def icmpPred (p : Predicate) : Filter := { layers := [P "eth", P "ipv4", .proto { name := "icmp", preds := [p] }] }
+def icmp6Pkt (type : Nat) : Packet := eth 0x86DD ++ ipv6 58 ++ [UInt8.ofNat type, 0] ++ be 2 0 ++ be 4 0
+def icmp6Pred (p : Predicate) : Filter := { layers := [P "eth", P "ipv6", .proto { name := "icmp6", preds := [p] }] }
+def gtpPred (p : Predicate) : Filter := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "gtp", preds := [p] }, P "ipv4", P "tcp"] }
+/-- GTP-U with a PDU Session Container: `opt.next_ext` names it (0x85) and
+the one extension ends the chain. -/
+def gtpPduPkt : Packet := gtpPkt (gtpHdr 4 ++ gtpOpt 0x85 ++ gtpExt 1 0)
+/-- Two extensions: the first one's `next_ext` names another container. -/
+def gtpTwoExtPkt : Packet := gtpPkt (gtpHdr 4 ++ gtpOpt 0x85 ++ gtpExt 1 0x85 ++ gtpExt 7 0)
+def gtpExtsNext := fa ["gtp", "exts", "next_ext"]
+
+-- Bracket comparisons.
+vector constPredSyn := {
+  id := "const-pred-tcp-syn", ast := tcpPred (.cmp (f "flags") .eq (.ident "SYN")), expected := .accept [],
+  note := "D-051: SYN is 0x002 of tcp_flags_t, and the frame carries SYN alone" }
+vector constPredSynMiss := {
+  id := "const-pred-tcp-syn-miss", ast := tcpPred (.cmp (f "flags") .eq (.ident "SYN")), packet := tcpFlagsPkt 0x12, expected := .reject,
+  note := "SYN+ACK is not equal to SYN: a flag test is `where tcp.flags & SYN != 0`" }
+vector constPredSynNe := {
+  id := "const-pred-tcp-syn-ne", ast := tcpPred (.cmp (f "flags") .ne (.ident "SYN")), packet := tcpFlagsPkt 0x12, expected := .accept [] }
+vector constPredAe := {
+  id := "const-pred-tcp-ae", ast := tcpPred (.cmp (f "flags") .ge (.ident "AE")), packet := tcpFlagsPkt 0x102, expected := .accept [],
+  note := "AE is the ninth bit (0x100) of the 9-bit flags field; an ordered comparison reads it as the integer" }
+vector constPredIcmpEcho := {
+  id := "const-pred-icmp-echo", ast := icmpPred (.cmp (f "type") .eq (.ident "ECHO_REQUEST")), packet := icmpPkt 8, expected := .accept [] }
+vector constPredIcmpEchoMiss := {
+  id := "const-pred-icmp-echo-miss", ast := icmpPred (.cmp (f "type") .eq (.ident "ECHO_REQUEST")), packet := icmpPkt 0, expected := .reject }
+vector constPredIcmpZero := {
+  id := "const-pred-icmp-reply-zero", ast := icmpPred (.cmp (f "type") .eq (.ident "ECHO_REPLY")), packet := icmpPkt 0, expected := .accept [],
+  note := "a constant whose value is 0" }
+vector constPredIcmpIn := {
+  id := "const-pred-icmp-in", ast := icmpPred (.inList (f "type") [.ident "ECHO_REQUEST", .ident "ECHO_REPLY"]), packet := icmpPkt 0, expected := .accept [] }
+vector constPredIcmpInMiss := {
+  id := "const-pred-icmp-in-miss", ast := icmpPred (.inList (f "type") [.ident "ECHO_REQUEST", .ident "ECHO_REPLY"]), packet := icmpPkt 3, expected := .reject }
+vector constPredIcmpInMixed := {
+  id := "const-pred-icmp-in-mixed", ast := icmpPred (.inList (f "type") [.ident "ECHO_REQUEST", .int 3, .range 11 12]), packet := icmpPkt 12, expected := .accept [],
+  note := "names, integers and ranges mix in one list" }
+vector constPredIcmp6Ns := {
+  id := "const-pred-icmp6-ns", ast := icmp6Pred (.cmp (f "type") .eq (.ident "NEIGHBOR_SOLICIT")), packet := icmp6Pkt 135, expected := .accept [] }
+vector constPredIcmp6NsMiss := {
+  id := "const-pred-icmp6-ns-miss", ast := icmp6Pred (.cmp (f "type") .eq (.ident "NEIGHBOR_SOLICIT")), packet := icmp6Pkt 136, expected := .reject }
+vector constPredSctpInit := {
+  id := "const-pred-sctp-chunk-init", ast := sctpPred (.cmp (fp ["chunk", "type"]) .eq (.ident "INIT")), packet := sctpPkt sctpInit, expected := .accept [],
+  note := "the constants follow the field into an aux header" }
+vector constPredSctpInitMiss := {
+  id := "const-pred-sctp-chunk-init-miss", ast := sctpPred (.cmp (fp ["chunk", "type"]) .eq (.ident "INIT")), packet := sctpPkt sctpData, expected := .reject }
+vector constPredGtpOpt := {
+  id := "const-pred-gtp-opt-next", ast := gtpPred (.cmp (fp ["opt", "next_ext"]) .eq (.ident "PDU_SESSION_CONTAINER")), packet := gtpPduPkt, expected := .accept [] }
+vector constPredGtpExt := {
+  id := "const-pred-gtp-ext-none", ast := gtpPred (.cmp ⟨[("exts", some (.nat 0)), ("next_ext", none)]⟩ .eq (.ident "NONE")), packet := gtpPduPkt, expected := .accept [],
+  note := "a stack entry's field carries the same enum as opt.next_ext" }
+vector constPredGtpMsg := {
+  id := "const-pred-gtp-gpdu", ast := gtpPred (.cmp (f "msg_type") .eq (.ident "G_PDU")), packet := gtpPduPkt, expected := .accept [] }
+
+-- `where` comparisons.
+vector constWhereIcmp := {
+  id := "const-where-icmp-echo", ast := { layers := icmpL, cond := some (cmp (fld "icmp" "type") .eq (nc "ECHO_REQUEST")) }, packet := icmpPkt 8, expected := .accept [] }
+vector constWhereIcmpMiss := {
+  id := "const-where-icmp-echo-miss", ast := { layers := icmpL, cond := some (cmp (fld "icmp" "type") .eq (nc "ECHO_REQUEST")) }, packet := icmpPkt 0, expected := .reject }
+vector constWhereLeft := {
+  id := "const-where-const-left", ast := { layers := icmpL, cond := some (cmp (nc "ECHO_REQUEST") .eq (fld "icmp" "type")) }, packet := icmpPkt 8, expected := .accept [],
+  note := "the constant may stand on either side of the comparison" }
+vector constWhereSynBit := {
+  id := "const-where-tcp-syn-bit", ast := W (cmp (.bin .band tcpFlags (nc "SYN")) .ne (k 0)), packet := tcpFlagsPkt 0x12, expected := .accept [],
+  note := "the flag test; the parser reads `where tcp.flags & SYN` as this comparison" }
+vector constWhereSynBitMiss := {
+  id := "const-where-tcp-syn-bit-miss", ast := W (cmp (.bin .band tcpFlags (nc "SYN")) .ne (k 0)), packet := tcpFlagsPkt 0x10, expected := .reject }
+vector constWhereSynOnly := {
+  id := "const-where-tcp-syn-not-ack", ast := W (cmp (.bin .band tcpFlags (.bin .bor (nc "SYN") (nc "ACK"))) .eq (nc "SYN")), expected := .accept [],
+  note := "SYN set and ACK clear: three constants in one comparison" }
+vector constWhereSynOnlyMiss := {
+  id := "const-where-tcp-syn-not-ack-miss", ast := W (cmp (.bin .band tcpFlags (.bin .bor (nc "SYN") (nc "ACK"))) .eq (nc "SYN")), packet := tcpFlagsPkt 0x12, expected := .reject }
+vector constWhereSameEnum := {
+  id := "const-where-same-field-twice", ast := W (cmp (.bin .band tcpFlags (nc "SYN")) .ne (.bin .band tcpFlags (nc "ACK"))), expected := .accept [],
+  note := "two references to one field share its constants" }
+vector constWhereDf := {
+  id := "const-where-ipv4-df", ast := W (cmp (.bin .band (fld "ipv4" "flags") (nc "DF")) .ne (k 0)), packet := dfPkt, expected := .accept [],
+  note := "DF is 0x2 of the 3-bit flags field: the bit after the reserved one" }
+vector constWhereDfMiss := {
+  id := "const-where-ipv4-df-miss", ast := W (cmp (.bin .band (fld "ipv4" "flags") (nc "DF")) .ne (k 0)), expected := .reject }
+vector constWhereTwoEnums := {
+  id := "const-where-two-comparisons",
+  ast := W (.and (cmp (.bin .band tcpFlags (nc "SYN")) .ne (k 0)) (cmp (.bin .band (fld "ipv4" "flags") (nc "DF")) .ne (k 0))),
+  packet := dfPkt, expected := .accept [],
+  note := "the scope of a constant is one comparison: each takes its own field's enum" }
+vector constWhereLabels := {
+  id := "const-where-two-labels",
+  ast := { layers := [P "eth", .proto { name := "ipv4", label := some "outer" }, .proto { name := "ipv4", label := some "inner" }, P "tcp"],
+           cond := some (cmp (fld "outer" "flags") .eq (.bin .bor (fld "inner" "flags") (nc "DF"))) },
+  packet := (eth 0x0800 ++ ipv4 4 ++ ipv4 6 ++ tcp 12345 80 ++ payload 5).set 20 0x40, expected := .accept [],
+  note := "two instances of one protocol: the same field, the same enum" }
+vector constWhereSctp := {
+  id := "const-where-sctp-chunk-init", ast := sctpW (cmp sctpChunkType .eq (nc "INIT")), packet := sctpPkt sctpInit, expected := .accept [] }
+vector constWhereGtpIndexed := {
+  id := "const-where-gtp-ext-indexed",
+  ast := { layers := gtpL, cond := some (cmp (.field ⟨[("gtp", none), ("exts", some (.nat 0)), ("next_ext", none)]⟩) .eq (nc "PDU_SESSION_CONTAINER")) },
+  packet := gtpTwoExtPkt, expected := .accept [] }
+vector constWhereAny := {
+  id := "const-where-any-gtp-ext", ast := { layers := gtpL, cond := some (.any (cmp gtpExtsNext .eq (nc "PDU_SESSION_CONTAINER"))) },
+  packet := gtpTwoExtPkt, expected := .accept [],
+  note := "inside a quantifier the bare name is a constant, not the stack the quantifier looks for" }
+vector constWhereAnyMiss := {
+  id := "const-where-any-gtp-ext-miss", ast := { layers := gtpL, cond := some (.any (cmp gtpExtsNext .eq (nc "PDU_SESSION_CONTAINER"))) },
+  packet := gtpPduPkt, expected := .reject, note := "the only extension has next_ext 0" }
+vector constWhereAll := {
+  id := "const-where-all-gtp-ext", ast := { layers := gtpL, cond := some (.all (cmp gtpExtsNext .eq (nc "NONE"))) },
+  packet := gtpPduPkt, expected := .accept [] }
+
+-- Typing errors.
+vector typConstOtherField := {
+  id := "typ-const-other-field", ast := tcpPred (.cmp (f "dport") .eq (.ident "SYN")),
+  expected := .illTyped "dport has no named constant SYN", note := "SYN belongs to tcp.flags; dport is a plain bit<16>" }
+vector typConstOtherEnum := {
+  id := "typ-const-other-enum", ast := icmpPred (.cmp (f "type") .eq (.ident "SYN")), packet := icmpPkt 8,
+  expected := .illTyped "type has no named constant SYN" }
+vector typConstCase := {
+  id := "typ-const-case", ast := tcpPred (.cmp (f "flags") .eq (.ident "syn")),
+  expected := .illTyped "flags has no named constant syn", note := "names are matched exactly" }
+vector typConstInList := {
+  id := "typ-const-in-list", ast := icmpPred (.inList (f "type") [.ident "ECHO_REQUEST", .ident "NO_SUCH_TYPE"]), packet := icmpPkt 8,
+  expected := .illTyped "type has no named constant NO_SUCH_TYPE" }
+vector typConstSliceBracket := {
+  id := "typ-const-slice-bracket", ast := tcpPred (.cmp ⟨[("flags", some (.slice 0 4))]⟩ .eq (.ident "SYN")),
+  expected := .illTyped "flags has no named constant SYN", note := "a bit-slice is not the field: it has no named constants" }
+vector typConstSliceWhere := {
+  id := "typ-const-slice-where", ast := W (cmp (.field ⟨[("tcp", none), ("flags", some (.slice 0 4))]⟩) .eq (nc "SYN")),
+  expected := .illTyped "named constant SYN cannot be used with a bit-slice" }
+vector typConstAmbiguous := {
+  id := "typ-const-ambiguous",
+  ast := { layers := [P "eth", P "ipv4", .alt [{ name := "tcp" }, { name := "icmp" }]],
+           cond := some (cmp (.bin .band tcpFlags (nc "SYN")) .eq (fld "icmp" "type")) },
+  expected := .illTyped "named constant SYN is ambiguous: the fields of the comparison do not have the same named constants",
+  note := "tcp.flags and icmp.type are of two enums" }
+vector typConstAmbiguousPlain := {
+  id := "typ-const-ambiguous-plain-field", ast := W (cmp (.bin .band tcpFlags (nc "SYN")) .eq dport),
+  expected := .illTyped "named constant SYN is ambiguous: the fields of the comparison do not have the same named constants",
+  note := "tcp.dport has no constants, so the comparison has no single table" }
+vector typConstBare := {
+  id := "typ-const-no-field", ast := W (cmp (nc "SYN") .eq (k 2)),
+  expected := .illTyped "field path SYN must be qualified", note := "no field in the comparison to take a constant from" }
+vector typConstUnknownWhere := {
+  id := "typ-const-unknown-where", ast := W (cmp (.bin .band tcpFlags (nc "NO_SUCH_FLAG")) .ne (k 0)),
+  expected := .illTyped "no named constant NO_SUCH_FLAG" }
+vector typConstNoEnumWhere := {
+  id := "typ-const-no-enum-where", ast := W (cmp dport .eq (nc "SYN")),
+  expected := .illTyped "tcp.dport has no named constants" }
+vector typConstFieldFirst := {
+  id := "typ-const-bad-field-first", ast := W (cmp (.bin .band (fld "tcp" "nope") (nc "SYN")) .ne (k 0)),
+  expected := .illTyped "unknown field tcp.nope", note := "an unresolvable field is reported before the constant" }
+vector typConstQuant := {
+  id := "typ-const-unknown-in-any", ast := { layers := gtpL, cond := some (.any (cmp gtpExtsNext .eq (nc "NO_SUCH_EXT"))) },
+  packet := gtpPduPkt, expected := .illTyped "no named constant NO_SUCH_EXT" }
+
+def namedConstVectors : List Vector := [
+  constPredSyn, constPredSynMiss, constPredSynNe, constPredAe, constPredIcmpEcho, constPredIcmpEchoMiss, constPredIcmpZero,
+  constPredIcmpIn, constPredIcmpInMiss, constPredIcmpInMixed, constPredIcmp6Ns, constPredIcmp6NsMiss,
+  constPredSctpInit, constPredSctpInitMiss, constPredGtpOpt, constPredGtpExt, constPredGtpMsg,
+  constWhereIcmp, constWhereIcmpMiss, constWhereLeft, constWhereSynBit, constWhereSynBitMiss, constWhereSynOnly, constWhereSynOnlyMiss,
+  constWhereSameEnum, constWhereDf, constWhereDfMiss, constWhereTwoEnums, constWhereLabels, constWhereSctp, constWhereGtpIndexed,
+  constWhereAny, constWhereAnyMiss, constWhereAll,
+  typConstOtherField, typConstOtherEnum, typConstCase, typConstInList, typConstSliceBracket, typConstSliceWhere,
+  typConstAmbiguous, typConstAmbiguousPlain, typConstBare, typConstUnknownWhere, typConstNoEnumWhere, typConstFieldFirst, typConstQuant]
+
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
     ++ ahVectors ++ pimVectors ++ vrrpVectors ++ rarpVectors ++ pppoeVectors ++ qinqStackVectors
-    ++ wideFieldIntVectors
+    ++ wideFieldIntVectors ++ namedConstVectors
 
 end Kunai

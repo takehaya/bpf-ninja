@@ -61,7 +61,7 @@ Kunai DSL の形式仕様では、コンパイル時の型検査と、パケッ�
 | `π ::= in(f, @name)` | ホストが宣言した集合への所属判定（§13.7） |
 | `π ::= valid` | `[options.valid]` でオプション領域が正常かを判定（D-029） |
 
-コード生成器が対応していない `has` は `π` に含めません。
+フラグを検査する述語はありません。
 ビットを検査するには §6.1 の `&` を使います。
 
 #### where 式と算術式
@@ -101,7 +101,7 @@ Kunai DSL の形式仕様では、コンパイル時の型検査と、パケッ�
 | `v ::= cidr_lit(af, prefix)` | `af ∈ {4, 6}` |
 | `v ::= bool_lit(b)` | `b ∈ {true, false}` |
 | `v ::= action_lit(a)` | `a ∈ caps.Lang.Action ∪ XDP_*` |
-| `v ::= ident_lit(name)` | アクションを表す識別子。リゾルバーが候補を絞る |
+| `v ::= ident_lit(name)` | フィールドの `enum bit<N>` が宣言する名前付き定数（§4.8、D-051） |
 | `v ::= string_lit(s)` | パーサーだけが受理し、コード生成は未対応 |
 | `a` | ホストが提供する `XDP_PASS`、`XDP_DROP`、`XDP_TX`、`XDP_REDIRECT`、`XDP_ABORTED` |
 
@@ -161,8 +161,14 @@ IR は抽象構文の一部からなります。
 | `T-FieldStackStatic` | `f` は `s[i]` の `N` ビットフィールド<br>`i ∈ [0, capacity(s))` | `Γ ⊢ field(p.s[i].f) : Int<N>` |
 | `T-BoolLit` | `b ∈ {true, false}` | `Γ ⊢ bool_lit(b) : Bool` |
 | `T-ActionLit` | `a ∈ Caps` | `Γ ⊢ action_lit(a) : Action` |
+| `T-ConstLit` | `f : Int<N>` にビットスライスが無い<br>`consts(f)(name) = k` | `Γ ⊢_f ident_lit(name) : Int<N>` |
 
 </div>
+
+`T-ConstLit` の `consts(f)` は、フィールド `f` の `enum bit<N>` が宣言する名前と値の表です。
+角括弧では `f` は述語のフィールドです。
+where 節では比較 1 つが範囲で、その比較のフィールドがすべて同じ表を持つときに、その表で名前を引きます（D-051）。
+名前付き定数の値は `k` で、以降の規則では `const(k)` と同じに扱います。
 
 `Int<·>` の点は、文脈から幅を決めることを表します。
 次のリテラルは種類ごとに型が決まっています。
@@ -555,6 +561,7 @@ Lean は各句について開始位置と終了位置を返します。以下で
 ### 13.7 Bracket predicate
 
 `lift(v)` は整数や IP アドレスなどのリテラルを数値に変換します。
+名前付き定数は `consts(f)` の値に変換します。
 `in` の各要素 `a` は整数、IPv4、IPv6、MAC、CIDR のリテラルか、両端を含む範囲です。
 `op_=` は `E-Pred-Cmp` の `==` と同じ比較で、CIDR ではプレフィックスの一致を調べます。
 

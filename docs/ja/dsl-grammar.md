@@ -67,15 +67,15 @@ predicate      ::= field-path op value
                  | option-segment '.valid'                (* tcp[options.valid]: option 領域が壊れていない (D-029) *)
                  | field-path 'in' value-list             (* value / integer '..' integer の OR-chain。アドレスと CIDR も書ける *)
                  | field-path 'in' '@' set-name           (* pinned-map 集合照合 *)
-                 | field-path 'has' flag-name             (* codegen 非対応 (ErrNotImplemented)。bitwise & で書く *)
 field-path     ::= field-name ('.' field-name)*            (* aux access: <aux>.<field>、option は options.<NAME>.<field> も可 *)
 field-name     ::= [a-z] [a-z0-9_]*
 op             ::= '==' | '!=' | '<' | '<=' | '>' | '>='
 value          ::= integer | ipv4 | ipv4-cidr | ipv6 | ipv6-cidr | mac
+                 | const-name                            (* field の enum bit<N> が宣言する名前付き定数 *)
 value-list     ::= '[' alternative (',' alternative)* ']'
 alternative    ::= value | integer '..' integer              (* 範囲は両端含む、`in` 専用 *)
 set-name       ::= [a-z] [a-z0-9_]*                        (* --set NAME= で宣言した集合 *)
-flag-name      ::= [A-Z] [A-Z0-9_]*
+const-name     ::= [A-Za-z_] [A-Za-z0-9_]*               (* 大文字と小文字を区別する。例: SYN、ECHO_REQUEST *)
 integer        ::= '-'? ('0' [xX] [0-9a-fA-F]+ | '0' [oO] [0-7]+ | [0-9]+)    (* 値域: [-2^63, 2^64)。10 進の先頭に 0 は書けない *)
 ipv4           ::= INT '.' INT '.' INT '.' INT              (* 各 INT: 0..255、zero-prefix 拒否 *)
 ipv4-cidr      ::= ipv4 '/' INT                             (* INT: 0..32、host bits ゼロ必須 *)
@@ -89,7 +89,7 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* colon 区切り 6
 | `predicate` (cmp) | `predicate.go::parsePredicate` | `[dport==443]`, `[src!=fe80::1]`, `[opt.next_ext == 0]` |
 | `predicate` (in) | `predicate.go::parsePredicate` (`PredIn` branch) | `[dport in [80, 443]]`、`[dport in [80, 1000..2000]]` |
 | `predicate` (in @set) | `predicate.go::parsePredicate` (`PredInSet` branch) | `gtp[teid in @teids]`、複合キーは `gtp[teid in @f, msg_type in @f]` のようにキーのフィールドごとに同じ set を書きます。値の組が `@f` の 1 つの entry に一致すると match します。複合キーの説明は [フィルタ用の set を作成して更新する](cli/sets.md) にあります。 |
-| `predicate` (has) | `predicate.go::parsePredicate` (`PredHas` branch) | `[flags has SYN]` *(codegen reject)* |
+| `predicate` (名前付き定数) | `predicate.go::parsePredicate` | `tcp[flags == SYN]`、`icmp[type in [ECHO_REQUEST, ECHO_REPLY]]` |
 | `field-path` (1-part) | `predicate.go::parseFieldPath` | `dport` / `src` |
 | `field-path` (2-part = aux) | `predicate.go::parseFieldPath` | `opt.next_ext` (gtp の auxiliary header field) |
 | `field-path` (3/4-part = option) | `predicate.go::parseFieldPath` | `options.MSS.value`、`options.SACK.blocks[0].left`。option の中の stack は option を経由して書きます。 |
@@ -100,7 +100,9 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* colon 区切り 6
 
 8 進は `0o` を付けて書き、`010` のように先頭に 0 を付けた 10 進は 10 と 8 で解釈が割れるためエラーになります。範囲の両端は `integer` の書き方に加え、`0b` の 2 進と数字の間の `_` も受け付けます。たとえば `[dport in [1_000..0x7d0]]` は 1000 から 2000 までです。
 
-`has` は parser が受け付けますが、codegen が対応していないので `ErrNotImplemented` になります。flag は where 節で `tcp.flags & 0x12 == 0x12` のように bitwise `&` で検査します。詳細は [Kunai DSL の型と演算の規則 (§6.1)](./dsl-types.md#61-算術演算-----------) を参照してください。
+`const-name` は、field の型が vocab の `enum bit<N>` のときに、その enum が宣言する名前です。`tcp[flags == SYN]` は `tcp[flags == 2]` と同じ述語になります。field ごとの名前は `bpf-ninja --dsl-help <proto>` で一覧できます。規則は [Kunai DSL の型と演算の規則 (§4.8)](./dsl-types.md#48-名前付き定数) を参照してください。
+
+flag を検査する述語はありません。flag は where 節で `tcp.flags & SYN != 0` のように bitwise `&` で検査します。SYN が立っていて ACK が立っていないことは `tcp.flags & (SYN | ACK) == SYN` と書きます。詳細は [Kunai DSL の型と演算の規則 (§6.1)](./dsl-types.md#61-算術演算-----------) を参照してください。
 
 CIDR の特例は次のとおりです。型仕様は [Kunai DSL の型と演算の規則 (§4.5)](./dsl-types.md#45-cidr-リテラル) を参照してください。
 
@@ -134,7 +136,8 @@ cmp-expr       ::= cmp-operand op cmp-operand
 cmp-operand    ::= arith-expr | network-literal
 arith-expr     ::= arith-term (('+' | '-' | '|' | '^') arith-term)*
 arith-term     ::= arith-factor (('*' | '/' | '%' | '&' | '<<' | '>>') arith-factor)*
-arith-factor   ::= ('-')? integer | wide-integer | field-ref | '(' arith-expr ')'
+arith-factor   ::= ('-')? integer | wide-integer | field-ref | const-name | '(' arith-expr ')'
+                                                                (* const-name = 同じ比較の field の enum が宣言する名前付き定数 (dsl-types.md §4.8) *)
 wide-integer   ::= 'int<128>(' [0-9]+ ')'                    (* 空白なし、値域 [0, 2^128)、型は Int<128> (D-038) *)
 field-ref      ::= ident index? ('.' ident index?)*           (* field-ref の形は後述 *)
 index          ::= '[' (integer (':' integer)? | field-ref) ']'
@@ -248,7 +251,7 @@ capture-spec   ::= 'all'
 
 ```ebnf
 file           ::= top-decl*
-top-decl       ::= header-decl | const-decl | extern-decl | parser-decl
+top-decl       ::= header-decl | enum-decl | const-decl | extern-decl | parser-decl
 extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* 本体は読み飛ばされ、vocab loader は読まない *)
 ```
 
@@ -262,18 +265,24 @@ extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* 本体は読み�
 
 ```ebnf
 header-decl    ::= 'header' ident '{' field+ '}'
-field          ::= 'bit' '<' INT '>' ident ';'
+field          ::= field-type ident ';'
+field-type     ::= 'bit' '<' INT '>' | ident                 (* ident = 先に宣言した enum の名前 *)
+enum-decl      ::= 'enum' 'bit' '<' INT '>' ident '{' enum-member (',' enum-member)* ','? '}'
+enum-member    ::= ident '=' integer
 ```
 
 | Production | parser | 例文 |
 |---|---|---|
 | `header-decl` | `vocab/p4lite/parser.go::parseHeader` | `header eth_h { bit<48> dst; ... }` |
+| `enum-decl` | `vocab/p4lite/parser.go::parseEnum` | `enum bit<8> icmp_type_t { ECHO_REPLY = 0, ECHO_REQUEST = 8, }` |
 
 制約は次のとおりです。
 - `bit<N>` の N は 1..2048 です。
 - 全 field の bit 数の合計はバイトの倍数で、loader がそれを強制します。
 - primary header 名は `<filename>_h` です。例えば `mpls.p4` なら `mpls_h` になります。
-- field 型は `bit<N>` のみです。`int<N>` / `varbit<N>` / `bool` の field は P4 の範囲内ですが、p4lite では除外しており、未対応です。
+- field 型は `bit<N>` か、先に宣言した `enum bit<N>` の名前です。`int<N>` / `varbit<N>` / `bool` の field は P4 の範囲内ですが、p4lite では除外しており、未対応です。
+- `enum` は P4-16 の serializable enum (`enum bit<N>`、N は 1..64) だけです。member には値が必須で、値は `bit<N>` に収まる必要があります。値の無い `enum E { A, B }` と、enum への annotation は拒否します。
+- enum の名前は file の中で一意で、header の名前とも重複できません。空の enum と、同じ名前の member も拒否します。
 
 ### 2.3 Const
 
@@ -342,6 +351,8 @@ key            ::= ident ('.' ident)*                                           
                  | ident '.' 'is_zero' '(' ')'                                            (* pc.is_zero() — bool 一致キー。`true` / `false` の case と組で使う *)
 case           ::= case-keyset ':' transition-target ';'
 case-keyset    ::= integer | 'true' | 'false' | '_' | 'default'
+                 | ident                                                                 (* bit<N> の const の名前 *)
+                 | ident '.' ident                                                       (* enum の member: gtp_ext_type_t.NONE *)
                  | '(' case-keyset (',' case-keyset)* ')'
 ```
 

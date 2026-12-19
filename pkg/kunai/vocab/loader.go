@@ -158,7 +158,7 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	}
 	fields := make([]Field, len(primary.Fields))
 	for i, f := range primary.Fields {
-		fields[i] = Field{Name: f.Name, Bits: f.Bits}
+		fields[i] = FieldFromP4(f)
 	}
 	res, err := classifyConsts(file.Consts, protoName, p, knownProtos)
 	if err != nil {

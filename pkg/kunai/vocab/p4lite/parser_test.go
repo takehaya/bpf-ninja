@@ -1359,3 +1359,99 @@ parser P(packet_in pkt, out h_t hdr) {
 		})
 	}
 }
+
+// TestParseEnumRoundTrip covers a serializable enum, a header field
+// typed with it, and `<Enum>.<MEMBER>` select matches next to an
+// integer literal and a named const.
+func TestParseEnumRoundTrip(t *testing.T) {
+	src := `
+enum bit<8> kind_t {
+    A = 0,
+    B = 0x85,
+}
+header h_t {
+    kind_t kind;
+    bit<8> rest;
+}
+const bit<8> KUNAI_P_C = 7;
+parser P(packet_in pkt, out h_t hdr) {
+    state start {
+        pkt.extract(hdr);
+        transition select(hdr.kind, hdr.rest) {
+            (kind_t.B, 1):         accept;
+            (kind_t.A, KUNAI_P_C): accept;
+            default:               reject;
+        }
+    }
+}
+`
+	f, err := Parse([]byte(src), "t.p4")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(f.Enums) != 1 {
+		t.Fatalf("enums = %d, want 1", len(f.Enums))
+	}
+	e := f.Enums[0]
+	if e.Name != "kind_t" || e.Bits != 8 || len(e.Members) != 2 ||
+		e.Members[0].Name != "A" || e.Members[0].Value != 0 ||
+		e.Members[1].Name != "B" || e.Members[1].Value != 0x85 {
+		t.Errorf("enum = %+v", e)
+	}
+	kind, rest := f.Headers[0].Fields[0], f.Headers[0].Fields[1]
+	if kind.Name != "kind" || kind.Bits != 8 || kind.Enum != e {
+		t.Errorf("enum-typed field = %+v", kind)
+	}
+	if rest.Bits != 8 || rest.Enum != nil {
+		t.Errorf("plain field = %+v", rest)
+	}
+	cases := f.Parsers[0].States[0].Transition.Select.Cases
+	if v := cases[0].Values[0]; v.Value != 0x85 || v.ConstName != "" {
+		t.Errorf("kind_t.B match = %+v, want the literal 0x85", v)
+	}
+	if v := cases[1].Values; v[0].Value != 0 || v[1].Value != 7 {
+		t.Errorf("(kind_t.A, KUNAI_P_C) match = %+v", v)
+	}
+}
+
+func TestParseEnumRejects(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"plain_enum", `enum E { A, B }`, "only a serializable `enum bit<N>"},
+		{"width_zero", `enum bit<0> E { A = 0 }`, "enum bit width 0 out of range [1,64]"},
+		{"width_too_large", `enum bit<65> E { A = 0 }`, "enum bit width 65 out of range [1,64]"},
+		{"empty", `enum bit<8> E { }`, `enum "E" has no members`},
+		{"member_without_value", `enum bit<8> E { A }`, "expected '='"},
+		{"duplicate_member", `enum bit<8> E { A = 1, A = 2 }`, `enum "E" declares member "A" twice`},
+		{"value_too_wide", `enum bit<3> E { A = 8 }`, "value 8 of E.A does not fit in bit<3>"},
+		{"duplicate_enum", `enum bit<8> E { A = 1 } enum bit<8> E { B = 2 }`, `enum "E" is declared twice`},
+		{"enum_named_as_header", `header E { bit<8> a; } enum bit<8> E { A = 1 }`, `enum "E" has the name of a header declared above`},
+		{"header_named_as_enum", `enum bit<8> E { A = 1 } header E { bit<8> a; }`, `header "E" has the name of an enum declared above`},
+		{"annotated", `@kunai_flags[] enum bit<8> E { A = 1 }`, "annotations are not supported on enum declarations"},
+		{"unknown_field_type", `header h_t { nope_t a; }`, `unknown field type "nope_t"`},
+		{"enum_declared_after_field", `header h_t { E a; } enum bit<8> E { A = 1 }`, `unknown field type "E"`},
+		{"unknown_enum_in_match", `parser P(packet_in pkt, out h_t hdr) { state start { transition select(hdr.a) { E.A: accept; } } }`, `select match references unknown enum "E"`},
+		{"unknown_member_in_match", `enum bit<8> E { A = 1 } parser P(packet_in pkt, out h_t hdr) { state start { transition select(hdr.a) { E.B: accept; } } }`, `enum "E" has no member "B"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.src), "t.p4")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseEnumBit64MemberFits(t *testing.T) {
+	f, err := Parse([]byte(`enum bit<64> E { MAX = 0xffffffffffffffff }`), "t.p4")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if v, ok := f.Enums[0].Member("MAX"); !ok || v != 0xffffffffffffffff {
+		t.Errorf("MAX = %#x, %v", v, ok)
+	}
+}

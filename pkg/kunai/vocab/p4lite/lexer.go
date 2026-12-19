@@ -45,6 +45,7 @@ const (
 	TokAdvance
 	TokLookahead
 	TokExtern
+	TokEnum
 	TokParserCounter
 	TokTrue
 	TokFalse
@@ -110,6 +111,8 @@ func (k TokenKind) String() string {
 		return "'lookahead'"
 	case TokExtern:
 		return "'extern'"
+	case TokEnum:
+		return "'enum'"
 	case TokParserCounter:
 		return "'ParserCounter'"
 	case TokTrue:
@@ -174,6 +177,7 @@ var keywords = map[string]TokenKind{
 	"advance":       TokAdvance,
 	"lookahead":     TokLookahead,
 	"extern":        TokExtern,
+	"enum":          TokEnum,
 	"ParserCounter": TokParserCounter,
 	"true":          TokTrue,
 	"false":         TokFalse,

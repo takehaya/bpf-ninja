@@ -10,6 +10,7 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ir"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab/p4lite"
 )
 
 func loadVocab(t *testing.T) map[string]*vocab.ProtocolSpec {
@@ -557,13 +558,6 @@ func TestResolvePredicateInIntegerAcceptsResolve(t *testing.T) {
 	}
 	if len(pr.List) != 2 {
 		t.Errorf("List length = %d, want 2", len(pr.List))
-	}
-}
-
-func TestResolvePredicateHasMarksUnsupported(t *testing.T) {
-	p := resolveOK(t, "eth/ipv4/tcp[flags has SYN]", nil)
-	if got := p.Layers[2].Predicates[0].Unsupported; got == "" {
-		t.Error("PredHas should be marked Unsupported")
 	}
 }
 
@@ -1179,5 +1173,151 @@ func TestResolveBracketNestedOptionPath(t *testing.T) {
 		"eth/ipv4/tcp[options[0].MSS.value == 1]":                 "does not take an index",
 	} {
 		resolveErr(t, expr, nil, want)
+	}
+}
+
+// TestResolveNamedConstBracket: a constant of the field's enum becomes
+// its integer in the IR, and the AST keeps the name.
+func TestResolveNamedConstBracket(t *testing.T) {
+	f, err := parser.Parse("eth/ipv4/tcp[flags == SYN]", "t.dsl", nil)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	p, err := Resolve(f, loadVocab(t), nil)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if v := p.Layers[2].Predicates[0].Value; v.Kind != ast.ValInt || v.Int != 2 || v.Raw != "SYN" {
+		t.Errorf("IR value = %+v, want the integer 2 (raw SYN)", v)
+	}
+	if v := f.Layers[2].Predicates[0].Value; v.Kind != ast.ValIdent || v.Ident != "SYN" {
+		t.Errorf("AST value = %+v, want the identifier SYN untouched", v)
+	}
+
+	f, err = parser.Parse("eth/ipv4/icmp[type in [ECHO_REQUEST, 3, ECHO_REPLY]]", "t.dsl", nil)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	p, err = Resolve(f, loadVocab(t), nil)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	got := p.Layers[2].Predicates[0].List
+	if len(got) != 3 || got[0].Kind != ast.ValInt || got[0].Int != 8 || got[1].Int != 3 || got[2].Kind != ast.ValInt || got[2].Int != 0 {
+		t.Errorf("IR list = %+v, %+v, %+v; want 8, 3, 0", got[0], got[1], got[2])
+	}
+	if l := f.Layers[2].Predicates[0].List; l[0].Kind != ast.ValIdent || l[2].Kind != ast.ValIdent {
+		t.Errorf("AST list was rewritten: %+v, %+v", l[0], l[2])
+	}
+}
+
+// TestResolveNamedConstWhere: the bare identifiers of one comparison
+// take their values from the enum its qualified fields share.
+func TestResolveNamedConstWhere(t *testing.T) {
+	p := resolveOK(t, "eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN", nil)
+	c := p.Where
+	if c.ArithR.Kind != ast.ArithConst || c.ArithR.Const != 2 {
+		t.Errorf("right side = %+v, want the constant 2", c.ArithR)
+	}
+	or := c.ArithL.Right
+	if or.Left.Kind != ast.ArithConst || or.Left.Const != 2 || or.Right.Kind != ast.ArithConst || or.Right.Const != 0x10 {
+		t.Errorf("(SYN | ACK) = %+v | %+v, want 2 | 0x10", or.Left, or.Right)
+	}
+	// every reference of the comparison names the same enum
+	resolveOK(t, "eth/ipv4/tcp where tcp.flags & SYN == tcp.flags & ACK", nil)
+	resolveOK(t, "eth/ipv4@outer/ipv4@inner/tcp where outer.flags == inner.flags | DF", nil)
+	// the scope is one comparison: two enums in two comparisons are fine
+	resolveOK(t, "eth/ipv4/tcp where tcp.flags & SYN != 0 and ipv4.flags & DF != 0", nil)
+	resolveOK(t, "eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)", nil)
+}
+
+func TestResolveNamedConstRejects(t *testing.T) {
+	cases := []struct{ expr, want string }{
+		// unknown name: the enum's names are listed
+		{"eth/ipv4/tcp[flags == NO_SUCH_FLAG]", `tcp.flags has no named constant "NO_SUCH_FLAG" (enum tcp_flags_t declares: FIN, SYN,`},
+		{"eth/ipv4/tcp[flags == syn]", `tcp.flags has no named constant "syn"`},
+		{"eth/ipv4/icmp[type in [ECHO_REQUEST, NOPE]]", `icmp.type has no named constant "NOPE"`},
+		{"eth/ipv4/tcp where tcp.flags & NO_SUCH_FLAG != 0", `tcp.flags has no named constant "NO_SUCH_FLAG"`},
+		// a constant of another field
+		{"eth/ipv4/tcp[dport == SYN]", `tcp.dport has no named constants, so "SYN" is not a predicate value for it`},
+		{"eth/ipv4/tcp where tcp.dport == SYN", `tcp.dport has no named constants`},
+		{"eth/ipv4/icmp[type == SYN]", `icmp.type has no named constant "SYN"`},
+		{"eth/ipv4/sctp[chunk.flags == INIT]", `sctp.chunk.flags has no named constants`},
+		// a bit-slice has no named constants
+		{"eth/ipv4/tcp[flags[0:4] == SYN]", `named constant "SYN" cannot be used with the bit-slice tcp.flags[0:4]`},
+		{"eth/ipv4/tcp where tcp.flags[0:4] == SYN", `named constant "SYN" cannot be used with the bit-slice tcp.flags[0:4]`},
+		{"eth/ipv4/tcp where tcp.flags & SYN == tcp.flags[0:4]", `cannot be used with the bit-slice tcp.flags[0:4]`},
+		// fields of two enums (or of one and none) in one comparison
+		{"eth/ipv4/icmp where (ipv4.flags & DF) == icmp.type", `named constant "DF" is ambiguous: ipv4.flags and icmp.type`},
+		{"eth/ipv4/tcp where tcp.flags & SYN == tcp.dport", `named constant "SYN" is ambiguous: tcp.flags and tcp.dport`},
+		// no field at all: the identifier is an unqualified field path
+		{"eth/ipv4/tcp where SYN == 2", `field path "SYN" must be qualified`},
+		{"eth/ipv4/tcp where foo == 1", `field path "foo" must be qualified`},
+		// an ill-formed field is reported before the constant
+		{"eth/ipv4/tcp where tcp.nope & SYN != 0", `protocol "tcp" has no field "nope"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.expr, func(t *testing.T) { resolveErr(t, tc.expr, nil, tc.want) })
+	}
+}
+
+// TestResolveLiteralCmpNamedConst: a hand-built literal comparison whose
+// value is an identifier resolves like the arithmetic form the parser
+// writes (spec Where.litCmp).
+func TestResolveLiteralCmpNamedConst(t *testing.T) {
+	f, err := parser.Parse("eth/ipv4/icmp where icmp.type == 8", "t.dsl", nil)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	lit := func(name string) {
+		f.Where = &ast.WhereExpr{
+			Kind:         ast.WAtomLiteralCmp,
+			LiteralField: &ast.FieldPath{Parts: []string{"icmp", "type"}},
+			LiteralOp:    ast.CmpEq,
+			LiteralValue: &ast.Value{Kind: ast.ValIdent, Ident: name, Raw: name},
+		}
+	}
+	lit("ECHO_REQUEST")
+	p, err := Resolve(f, loadVocab(t), nil)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if c := p.Where; c.Kind != ast.WAtomArith || c.ArithL.Field == nil || c.ArithR.Const != 8 || c.Op != ast.CmpEq {
+		t.Errorf("condition = %+v, want icmp.type == 8 as an arithmetic atom", c)
+	}
+	lit("NOPE")
+	if _, err := Resolve(f, loadVocab(t), nil); err == nil || !strings.Contains(err.Error(), `has no named constant "NOPE"`) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// TestHeaderFieldCarriesEnum: every aux, stack and option field goes
+// through headerField, so the enum constants and the bit offset of a
+// field must both come out of it.
+func TestHeaderFieldCarriesEnum(t *testing.T) {
+	e := &p4lite.Enum{Name: "kind_t", Bits: 8, Members: []p4lite.EnumMember{{Name: "A", Value: 1}, {Name: "B", Value: 0x85}}}
+	h := &p4lite.Header{Name: "opt_h", Fields: []p4lite.Field{
+		{Name: "len", Bits: 12},
+		{Name: "kind", Bits: 8, Enum: e},
+	}}
+	f, bitOff, ok := headerField(h, "kind")
+	if !ok || bitOff != 12 || f.Bits != 8 {
+		t.Fatalf("headerField(kind) = %+v, %d, %v", f, bitOff, ok)
+	}
+	if v, found := f.FindConst("B"); !found || v != 0x85 {
+		t.Errorf("FindConst(B) = %#x, %v", v, found)
+	}
+	if _, found := f.FindConst("b"); found {
+		t.Error("FindConst is case-sensitive: b must not match B")
+	}
+	plain, _, ok := headerField(h, "len")
+	if !ok || plain.Enum != nil || len(plain.Consts()) != 0 {
+		t.Errorf("plain field = %+v", plain)
+	}
+	if _, _, ok := headerField(h, "nope"); ok {
+		t.Error("unknown field must not be found")
+	}
+	if _, _, ok := headerField(nil, "kind"); ok {
+		t.Error("nil header must not be found")
 	}
 }

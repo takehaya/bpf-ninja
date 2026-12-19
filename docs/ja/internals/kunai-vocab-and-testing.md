@@ -113,8 +113,9 @@ p4lite は `pkg/kunai/vocab/p4lite` の手書きの再帰下降 parser です。
 
 | 位置 | 受け付けるもの |
 |---|---|
-| top level | `header`、`const`、`extern`、`parser`、`@name[k=v, ...]` の annotation |
-| header の field | `bit<N> name;` で、N は 1 から 2048 です。 |
+| top level | `header`、`enum`、`const`、`extern`、`parser`、`@name[k=v, ...]` の annotation |
+| header の field | `bit<N> name;` で、N は 1 から 2048 です。先に宣言した enum の名前も型に書けます。 |
+| enum | `enum bit<N> E { A = <int>, ... }` で N は 1 から 64 です。member の値は幅に収まる必要があります。 |
 | const | `const bit<N> X = <int>;` で N は 1 から 64、または `const bool X = true;` か `false` です。値は幅に収まる必要があります。 |
 | extern | `extern <Name> { ... }` で、本体は括弧の対応だけを見て読み飛ばします。 |
 | parser の引数 | `packet_in pkt`、`out H name`、`out H[N] name` で、各引数の前に annotation を書けます。 |
@@ -122,7 +123,7 @@ p4lite は `pkg/kunai/vocab/p4lite` の手書きの再帰下降 parser です。
 | state の statement | `obj.extract(x)`、`obj.extract(x.next)`、`obj.advance(...)`、`counter.set(...)`、`counter.decrement(...)` |
 | transition | `accept`、`reject`、state 名、`select(...) { ... }` |
 | select のキー | field の path、`pkt.lookahead<bit<N>>()`、`counter.is_zero()` |
-| select の case | 整数、同じファイルの const の名前、`_`、`true` と `false`、それらの組、`default` |
+| select の case | 整数、同じファイルの const の名前、`E.A` の形の enum の member、`_`、`true` と `false`、それらの組、`default` |
 | 整数 | 10 進と `0x` の 16 進です。`010` は 10 進の 10 です。 |
 
 `advance` は 3 つの形だけを受け付けます。
@@ -137,7 +138,8 @@ extern の宣言には annotation を付けられません。
 p4lite が拒むものは次のとおりです。
 
 - `action`、`table`、`control`、`apply` は、lexer の `rejectedKeywords` が `p4lite does not support` のエラーにします。
-- `struct`、`header_union`、`enum`、`typedef`、`type`、`package` などの宣言は、top level で `expected 'header', 'const', 'extern', 'parser', or '@annotation' at top level` のエラーになります。
+- `struct`、`header_union`、`typedef`、`type`、`package` などの宣言は、top level で `expected 'header', 'enum', 'const', 'extern', 'parser', or '@annotation' at top level` のエラーになります。
+- 値の無い `enum E { A, B }` は `only a serializable` で始まるエラーになります。enum への annotation も書けません。
 - parser の中の `const` や変数の宣言、代入、`verify` は書けません。
 - select の case の mask と範囲、`0b` と `0o` の整数、幅付きの整数は書けません。
 - `bool` や `int<N>` や `varbit<N>` の field は書けません。
@@ -259,8 +261,8 @@ p4lite は P4-16 の厳密な部分集合であり、vocab に必要な宣言だ
 
 | 領域 | P4-16 | p4lite |
 |---|---|---|
-| top level の宣言 | header、struct、header_union、enum、error、match_kind、typedef、type があります。ほかに extern、action、table、control、parser、package、instantiation、const もあります。 | header、const、extern、parser |
-| header の field の型 | `bool`、`bit<N>`、`int<N>`、`varbit<N>`、型の別名、header stack など | `bit<N>` だけです。 |
+| top level の宣言 | header、struct、header_union、enum、error、match_kind、typedef、type があります。ほかに extern、action、table、control、parser、package、instantiation、const もあります。 | header、enum (`enum bit<N>` だけ)、const、extern、parser |
+| header の field の型 | `bool`、`bit<N>`、`int<N>`、`varbit<N>`、型の別名、header stack など | `bit<N>` と、`enum bit<N>` の名前だけです。 |
 | const の型と値 | 任意の型と式 | `bit<N>` と `bool`、整数の literal だけです。 |
 | parser の引数 | `in`、`out`、`inout`、方向なし | `packet_in` と `out` だけです。 |
 | parser の中の宣言 | const、変数、instantiation、value_set | `ParserCounter() name;` だけです。 |

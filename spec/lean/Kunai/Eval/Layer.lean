@@ -68,14 +68,14 @@ def evalPred (c : Ctx) (spec : ProtoSpec) (inst : Inst) : Predicate → Except S
     let r ← resolveBracket c spec f
     match ← loadRefOn c [] inst r with
     | none => pure false
-    | some n => Stop.ofExcept (cmpValue r.width n op v)
+    | some n => Stop.ofExcept (cmpValue r.valueField n op v)
   | .inList f vs => do
     let r ← resolveBracket c spec f
     match ← loadRefOn c [] inst r with
     | none => pure false
     | some n => vs.anyM fun
       | .range lo hi => pure (lo ≤ n && n ≤ hi)
-      | v => Stop.ofExcept (cmpValue r.width n .eq v)
+      | v => Stop.ofExcept (cmpValue r.valueField n .eq v)
   | .optionsValid _ => pure inst.optsValid
   | .inSet f name => do
     let r ← resolveBracket c spec f

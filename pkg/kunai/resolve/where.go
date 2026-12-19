@@ -7,6 +7,7 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ir"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab/p4lite"
 )
 
 // resolveWhere converts an ast.WhereExpr tree to ir.Condition, binding
@@ -25,6 +26,9 @@ func (r *resolver) resolveWhere(w *ast.WhereExpr) (*ir.Condition, error) {
 	case ast.WAtomArith:
 		return r.resolveWhereArith(w, c)
 	case ast.WAtomLiteralCmp:
+		if w.LiteralValue != nil && w.LiteralValue.Kind == ast.ValIdent {
+			return r.resolveWhereNamedConstCmp(w, c)
+		}
 		err = r.resolveWhereLiteralCmp(w, c)
 	case ast.WAtomAction:
 		err = r.resolveWhereAction(w, c)
@@ -65,12 +69,16 @@ func (r *resolver) resolveWherePair(left, right *ast.WhereExpr) (*ir.Condition, 
 // type-checks it. It returns c, or the desugared condition that replaces
 // it when the comparison is a mid-width slice cmp.
 func (r *resolver) resolveWhereArith(w *ast.WhereExpr, c *ir.Condition) (*ir.Condition, error) {
-	al, err := r.resolveArith(w.ArithL)
+	var sc constScope
+	al, err := r.resolveArith(w.ArithL, &sc)
 	if err != nil {
 		return nil, err
 	}
-	ar, err := r.resolveArith(w.ArithR)
+	ar, err := r.resolveArith(w.ArithR, &sc)
 	if err != nil {
+		return nil, err
+	}
+	if err := r.bindNamedConsts(&sc); err != nil {
 		return nil, err
 	}
 	// Mid-width slice cmp (F12): when both sides are sliced
@@ -97,6 +105,88 @@ func (r *resolver) resolveWhereArith(w *ast.WhereExpr, c *ir.Condition) (*ir.Con
 		if err := lintArithCondition(c); err != nil {
 			return nil, err
 		}
+	}
+	return c, nil
+}
+
+// constScope is the scope of named constants in one comparison atom
+// (`tcp.flags & (SYN | ACK) == SYN`): the qualified fields on both
+// sides, and the bare identifiers that name constants of their enum.
+type constScope struct {
+	refs []*ir.FieldRef
+	bare []bareConst
+}
+
+// bareConst is one bare identifier of a comparison atom and the
+// constant node that takes its value once the scope is bound.
+type bareConst struct {
+	path *ast.FieldPath
+	out  *ir.ArithExpr
+}
+
+// isBareConstPath reports a one-segment path with no index: in a where
+// arithmetic expression that is not a field (fields are qualified) but
+// the name of a constant.
+func isBareConstPath(fp *ast.FieldPath) bool {
+	return fp != nil && len(fp.Parts) == 1 && !hasIndexAt(fp, 0)
+}
+
+// bindNamedConsts gives the bare identifiers of one comparison atom
+// their values. The rule is the spec's substArithConsts: the atom's
+// qualified fields are whole (no bit-slice) and share one non-empty
+// table of named constants, in which every identifier is looked up. An
+// atom without bare identifiers is left as it is.
+func (r *resolver) bindNamedConsts(sc *constScope) error {
+	if len(sc.bare) == 0 {
+		return nil
+	}
+	first := sc.bare[0].path
+	if len(sc.refs) == 0 {
+		// No field to take a constant from: the identifier is the
+		// unqualified field path it always was.
+		_, err := r.resolveQualifiedField(first)
+		return err
+	}
+	for _, ref := range sc.refs {
+		if ref.Slice != nil {
+			return errNamedConstOnSlice(first.Pos, first.Parts[0], ref)
+		}
+	}
+	owner := sc.refs[0]
+	for _, ref := range sc.refs[1:] {
+		if !slices.Equal(ref.Field.Consts(), owner.Field.Consts()) {
+			return errAmbiguousNamedConst(first.Pos, first.Parts[0], owner, ref)
+		}
+	}
+	for _, b := range sc.bare {
+		n, err := lookupNamedConst(owner, b.path.Parts[0], b.path.Pos)
+		if err != nil {
+			return err
+		}
+		b.out.Const = n
+	}
+	return nil
+}
+
+// resolveWhereNamedConstCmp resolves a literal comparison whose value is
+// a named constant (`<field> <op> NAME`) as the integer comparison it
+// stands for. The parser writes this shape as an arithmetic atom; a
+// hand-built AST may use the literal form (spec `Where.litCmp`).
+func (r *resolver) resolveWhereNamedConstCmp(w *ast.WhereExpr, c *ir.Condition) (*ir.Condition, error) {
+	ref, err := r.resolveQualifiedField(w.LiteralField)
+	if err != nil {
+		return nil, err
+	}
+	n, err := lookupNamedConst(ref, w.LiteralValue.Ident, w.LiteralValue.Pos)
+	if err != nil {
+		return nil, err
+	}
+	c.Kind = ast.WAtomArith
+	c.ArithL = &ir.ArithExpr{Kind: ast.ArithField, Field: ref, Pos: w.LiteralField.Pos}
+	c.ArithR = &ir.ArithExpr{Kind: ast.ArithConst, Const: n, Pos: w.LiteralValue.Pos}
+	c.Op = w.LiteralOp
+	if err := checkArithCondition(c); err != nil {
+		return nil, err
 	}
 	return c, nil
 }
@@ -284,8 +374,10 @@ func (r *resolver) findQuantTarget(c *ir.Condition, pos ast.Position) (*ir.Quant
 }
 
 // resolveArith converts an ast.ArithExpr to ir.ArithExpr, binding every
-// field reference to its owning layer.
-func (r *resolver) resolveArith(a *ast.ArithExpr) (*ir.ArithExpr, error) {
+// field reference to its owning layer. The fields and the bare
+// identifiers (named constants, left as zero constants for
+// bindNamedConsts to fill) are recorded in sc.
+func (r *resolver) resolveArith(a *ast.ArithExpr, sc *constScope) (*ir.ArithExpr, error) {
 	if a == nil {
 		return nil, errorf(ast.Position{}, "internal: nil arithmetic expression")
 	}
@@ -297,17 +389,23 @@ func (r *resolver) resolveArith(a *ast.ArithExpr) (*ir.ArithExpr, error) {
 		out.Negative = a.Negative
 		out.Wide = a.Wide
 	case ast.ArithField:
+		if isBareConstPath(a.Field) {
+			out.Kind = ast.ArithConst
+			sc.bare = append(sc.bare, bareConst{path: a.Field, out: out})
+			break
+		}
 		ref, err := r.resolveQualifiedField(a.Field)
 		if err != nil {
 			return nil, err
 		}
 		out.Field = ref
+		sc.refs = append(sc.refs, ref)
 	case ast.ArithBinOp:
-		l, err := r.resolveArith(a.Left)
+		l, err := r.resolveArith(a.Left, sc)
 		if err != nil {
 			return nil, err
 		}
-		rt, err := r.resolveArith(a.Right)
+		rt, err := r.resolveArith(a.Right, sc)
 		if err != nil {
 			return nil, err
 		}
@@ -442,27 +540,19 @@ func resolveOptionField(layer *ir.LayerInstance, optName, tail string, fp *ast.F
 			},
 		}, nil
 	}
-	bitOff := 0
-	bitWidth := 0
-	for _, f := range layout.HeaderRef.Fields {
-		if f.Name == tail {
-			bitWidth = f.Bits
-			break
-		}
-		bitOff += f.Bits
-	}
-	if bitWidth == 0 {
+	field, bitOff, ok := headerField(layout.HeaderRef, tail)
+	if !ok {
 		return nil, errorf(fp.Pos, "option %q has no field %q (header %q)", optName, tail, layout.HeaderName)
 	}
 	return &ir.FieldRef{
 		Layer: layer,
-		Field: &vocab.Field{Name: tail, Bits: bitWidth},
+		Field: field,
 		Aux: &ir.AuxRef{
 			OutParam:      layout.OutParam,
 			HeaderName:    layout.HeaderName,
 			HeaderSize:    layout.HeaderSize,
 			FieldBitOff:   bitOff,
-			FieldBitWidth: bitWidth,
+			FieldBitWidth: field.Bits,
 		},
 	}, nil
 }
@@ -492,16 +582,8 @@ func (r *resolver) resolveOptionStackField(layer *ir.LayerInstance, optName, sta
 	if stack.OwnerOption != owner {
 		return nil, errorf(fp.Pos, "stack %q is not owned by option %q (owner = %q)", stackName, optName, stack.OwnerOption)
 	}
-	bitOff := 0
-	bitWidth := 0
-	for _, f := range stack.HeaderRef.Fields {
-		if f.Name == fieldName {
-			bitWidth = f.Bits
-			break
-		}
-		bitOff += f.Bits
-	}
-	if bitWidth == 0 {
+	field, bitOff, ok := headerField(stack.HeaderRef, fieldName)
+	if !ok {
 		return nil, errorf(fp.Pos, "stack element header %q has no field %q", stack.HeaderName, fieldName)
 	}
 	var stackIdx *ir.StackIndex
@@ -519,18 +601,36 @@ func (r *resolver) resolveOptionStackField(layer *ir.LayerInstance, optName, sta
 	}
 	return &ir.FieldRef{
 		Layer: layer,
-		Field: &vocab.Field{Name: fieldName, Bits: bitWidth},
+		Field: field,
 		Aux: &ir.AuxRef{
 			OutParam:         stackName,
 			HeaderName:       stack.HeaderName,
 			HeaderSize:       stack.ElemSize,
 			FieldBitOff:      bitOff,
-			FieldBitWidth:    bitWidth,
+			FieldBitWidth:    field.Bits,
 			Stack:            stackIdx,
 			OwnerOption:      layout,
 			OffsetAfterOwner: stack.OffsetAfterOwner,
 		},
 	}, nil
+}
+
+// headerField returns the named field of an auxiliary, stack or option
+// header as a vocab.Field (its enum constants included) and its bit
+// offset within the header.
+func headerField(h *p4lite.Header, name string) (*vocab.Field, int, bool) {
+	if h == nil {
+		return nil, 0, false
+	}
+	bitOff := 0
+	for _, pf := range h.Fields {
+		if pf.Name == name {
+			f := vocab.FieldFromP4(pf)
+			return &f, bitOff, true
+		}
+		bitOff += pf.Bits
+	}
+	return nil, 0, false
 }
 
 func hasIndexAt(fp *ast.FieldPath, i int) bool {
@@ -553,16 +653,8 @@ func indexAt(fp *ast.FieldPath, i int) *ast.IndexExpr {
 // StackIndex.IsIterator = true; codegen surfaces an error if such a
 // ref appears outside a quantifier.
 func resolveAuxStackIterField(layer *ir.LayerInstance, stack *vocab.HeaderStack, stackName, fieldName string, fp *ast.FieldPath) (*ir.FieldRef, error) {
-	bitOff := 0
-	bitWidth := 0
-	for _, f := range stack.HeaderRef.Fields {
-		if f.Name == fieldName {
-			bitWidth = f.Bits
-			break
-		}
-		bitOff += f.Bits
-	}
-	if bitWidth == 0 {
+	field, bitOff, ok := headerField(stack.HeaderRef, fieldName)
+	if !ok {
 		return nil, errorf(fp.Pos, "auxiliary header %q has no field %q", stack.HeaderName, fieldName)
 	}
 	stackOffset, err := stackBaseOffsetInLayer(layer.Spec, stackName, fp)
@@ -571,14 +663,14 @@ func resolveAuxStackIterField(layer *ir.LayerInstance, stack *vocab.HeaderStack,
 	}
 	return &ir.FieldRef{
 		Layer: layer,
-		Field: &vocab.Field{Name: fieldName, Bits: bitWidth},
+		Field: field,
 		Aux: &ir.AuxRef{
 			OutParam:      stackName,
 			HeaderName:    stack.HeaderName,
 			OffsetInLayer: stackOffset,
 			HeaderSize:    stack.ElemSize,
 			FieldBitOff:   bitOff,
-			FieldBitWidth: bitWidth,
+			FieldBitWidth: field.Bits,
 			Stack: &ir.StackIndex{
 				Capacity:   stack.Capacity,
 				IsIterator: true,
@@ -608,16 +700,8 @@ func (r *resolver) resolveAuxStackField(layer *ir.LayerInstance, stackName strin
 	if err := checkStackNotInOption(layer, stackName, stack, fp); err != nil {
 		return nil, err
 	}
-	bitOff := 0
-	bitWidth := 0
-	for _, f := range stack.HeaderRef.Fields {
-		if f.Name == fieldName {
-			bitWidth = f.Bits
-			break
-		}
-		bitOff += f.Bits
-	}
-	if bitWidth == 0 {
+	field, bitOff, ok := headerField(stack.HeaderRef, fieldName)
+	if !ok {
 		return nil, errorf(fp.Pos, "auxiliary header %q has no field %q", stack.HeaderName, fieldName)
 	}
 	stackOffset, err := stackBaseOffsetInLayer(layer.Spec, stackName, fp)
@@ -630,14 +714,14 @@ func (r *resolver) resolveAuxStackField(layer *ir.LayerInstance, stackName strin
 	}
 	return &ir.FieldRef{
 		Layer: layer,
-		Field: &vocab.Field{Name: fieldName, Bits: bitWidth},
+		Field: field,
 		Aux: &ir.AuxRef{
 			OutParam:      stackName,
 			HeaderName:    stack.HeaderName,
 			OffsetInLayer: stackOffset,
 			HeaderSize:    stack.ElemSize,
 			FieldBitOff:   bitOff,
-			FieldBitWidth: bitWidth,
+			FieldBitWidth: field.Bits,
 			Stack:         stackIdx,
 		},
 	}, nil
@@ -785,15 +869,13 @@ func resolveAuxField(layer *ir.LayerInstance, auxName, tail string, fp *ast.Fiel
 			},
 		}, nil
 	}
-	bitOff, bitWidth, found := auxLayout.FindField(tail)
+	// A vocab.Field for downstream codegen that treats FieldRef.Field as
+	// the unit-of-bit-window; it carries Bits so width-aware diagnostics
+	// (value-doesn't-fit checks in resolveBracketPredicate) keep working.
+	field, bitOff, found := headerField(auxLayout.HeaderRef, tail)
 	if !found {
 		return nil, errorf(fp.Pos, "auxiliary header %q has no field %q", auxLayout.HeaderName, tail)
 	}
-	// Synthesize a vocab.Field for downstream codegen that treats
-	// FieldRef.Field as the unit-of-bit-window. The synthetic Field
-	// carries Bits so width-aware diagnostics (value-doesn't-fit
-	// checks in resolveBracketPredicate) keep working.
-	field := &vocab.Field{Name: tail, Bits: bitWidth}
 	return &ir.FieldRef{
 		Layer: layer,
 		Field: field,
@@ -804,7 +886,7 @@ func resolveAuxField(layer *ir.LayerInstance, auxName, tail string, fp *ast.Fiel
 			HeaderSize:    auxLayout.HeaderSize,
 			Gating:        auxLayout.Gating,
 			FieldBitOff:   bitOff,
-			FieldBitWidth: bitWidth,
+			FieldBitWidth: field.Bits,
 		},
 	}, nil
 }

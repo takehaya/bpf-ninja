@@ -10,16 +10,23 @@
 // D-049). oper is not checked either: match a request with
 // `rarp[oper == 3]`.
 // Nothing is carried inside RARP, so rarp is a terminal layer.
+
+// RARP operation codes (RFC 903): request reverse and reply reverse.
+enum bit<16> rarp_oper_t {
+    REQUEST = 3,
+    REPLY   = 4,
+}
+
 header rarp_h {
-    bit<16> htype;
-    bit<16> ptype;
-    bit<8>  hlen;
-    bit<8>  plen;
-    bit<16> oper;
-    bit<48> sha;
-    bit<32> spa;
-    bit<48> tha;
-    bit<32> tpa;
+    bit<16>     htype;
+    bit<16>     ptype;
+    bit<8>      hlen;
+    bit<8>      plen;
+    rarp_oper_t oper;
+    bit<48>     sha;
+    bit<32>     spa;
+    bit<48>     tha;
+    bit<32>     tpa;
 }
 
 // Ethernet/VLAN/QinQ select rarp via the ethertype.

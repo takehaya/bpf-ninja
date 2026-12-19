@@ -429,6 +429,18 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/pppoed.p4`, `pppoes.p4` と `ipv4.p4` / `ipv6.p4` / `mpls.p4` の `KUNAI_*_PPPOES_PPP_PROTO`, vectors `pppoed-*`, `pppoes-*`, `typ-pppoed-terminal`
 
+## D-051: enum bit<N> による field の名前付き定数
+- 論点: `tcp.flags` の SYN や `icmp.type` の ECHO_REQUEST を、数ではなく名前で書けるようにしたい。名前をどこで宣言し、filter のどの位置で、どの field の定数として読むか。parser だけが受け付けていた `field has FLAG` (`PredHas`) の扱いも決める。
+- 決定: 名前は vocab の `.p4` に P4-16 の serializable enum (`enum bit<N> E { A = 1, ... }`、P4-16 v1.2.5 §7.2.1.1) で宣言し、header の field をその型で宣言する。独自の annotation は足さない。field は enum の幅の整数のままで、名前は「その field に書ける整数の別名」である (`FieldSpec.consts`)。名前は大文字と小文字を区別して完全一致で引く。
+  - bracket: `p[f == NAME]` と `p[f in [NAME, ...]]` の `NAME` は `f` の定数である (`liftValue` の `.ident`)。`f` に定数が無い、その名前が無い、`f` に bit slice が付いている、のいずれも型エラー。slice は field の一部であって、定数は field 全体の値だからである (`Ref.valueField`)。
+  - where: 比較 `l op r` の 1 セグメントで添字の無い path は field ではなく定数の名前である (修飾の無い field path は元から書けない)。スコープは比較 1 つで、その比較に現れる修飾つきの field を左から順に解決し、(1) 1 つも無ければ従来どおり「修飾が必要」のエラー、(2) どれかに bit slice があれば型エラー、(3) field どうしで定数の表 (名前と値の列) が同じでなければ「あいまい」の型エラー、(4) 表が空なら型エラー、とする。通れば、その表で名前を整数に置き換えてから、整数の比較として型を検査し評価する (`substArithConsts`)。同じ field を 2 回参照する `tcp.flags & SYN == tcp.flags & ACK` や、同じ protocol の 2 つの instance を比べる `outer.flags == inner.flags | DF` は表が同じなので通る。`any` / `all` が反復する stack を探すときも、先に名前を置き換える (`quantStack`)。
+  - `has` は文法から外す。flag の検査は `where tcp.flags & SYN != 0`、複数の flag は `where tcp.flags & (SYN | ACK) == SYN` と書く。
+- 帰結: 名前を使った filter は、整数で書いた filter と同じ述語になる (vectors `const-pred-*`, `const-where-*`、Go の `TestCompileNamedConstEqualsInteger` は命令列が一致することを確かめる)。`tcp[flags == SYN]` は flags が SYN だけのときに一致し、SYN+ACK には一致しない (vector `const-pred-tcp-syn-miss`)。bracket の比較と、parser が書く where の比較 (名前は 1 セグメントの path) は同じ packet を受理する (Laws.lean `tcp_flags_syn_bracket_iff_where`、一般形は `litCmp_ident_eq_arith`)。解決できる path は必ず修飾つきなので、定数の名前が field の参照を横取りすることは無い (`bareConst?_of_resolvePath`)。`where tcp.dport == XDP_DROP` のエラーは「修飾が必要」から「tcp.dport に名前付き定数は無い」に変わる。
+- 省いたもの: 定数どうしだけの比較 (`where SYN == 2`、field が無いので表が決まらない)。bit slice に対する定数。2 つの enum にまたがる比較 (`where (tcp.flags & SYN) == icmp.type`)。plain な `enum E { A, B }` (wire 上の値が無い)。enum への annotation。値から名前への逆引き (表示) は扱わない。
+- 現行 Go 実装の挙動: すべての vector が compile でき、root での実行結果も一致する。resolver は名前を IR の整数に置き換え、AST には名前を残す (`ast.ValIdent` と 1 セグメントの `ArithField`)。
+- 状態: 承認済 (2026-12-20)
+- 反映先: `Kunai/Machine.lean` (`FieldSpec.consts`, `const?`), `Kunai/Eval/Core.lean` (`liftValue`), `Kunai/Eval/Where.lean` (`Ref.valueField`, `substArithConsts`, `substWhereConsts`, `quantStack`), `Kunai/Eval/Check.lean`, `Kunai/Laws.lean`, vectors `const-*`, `typ-const-*`, `typ-pred-ident`; Go は `vocab/p4lite` (`Enum`), `vocab` (`Field.Enum`, `FieldFromP4`), `resolve/predicate.go` (`namedConstValue`), `resolve/where.go` (`bindNamedConsts`)
+
 ## Go 側への issue 候補 (この作業では変更しない)
 
 `fix/kunai-spec-conformance` で対応済みのものは ✅、残りは `issues/` に本文がある。

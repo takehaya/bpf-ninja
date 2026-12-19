@@ -964,9 +964,9 @@ func checkUnsupported(p *ir.Program) error {
 			return withPos(fmt.Errorf("%w: quantifier %s on layer %q is not yet supported", ErrNotImplemented, l.Quant, l.Spec.Name), l.Pos)
 		}
 		// Individual predicates are validated inside genPredicate; any
-		// Unsupported marker set by the resolver (PredIn, PredHas) is
-		// surfaced there. Alternation groups have their own MVP
-		// constraints enforced by genAlternation.
+		// Unsupported marker set by the resolver is surfaced there.
+		// Alternation groups have their own MVP constraints enforced
+		// by genAlternation.
 	}
 	return nil
 }

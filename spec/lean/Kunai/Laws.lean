@@ -670,6 +670,39 @@ theorem bracket_iff_where_eval
       cases hdrop
     | error e' => cases e <;> cases e' <;> simp
 
+/-- No path resolves below its head alone: a field has a name. -/
+private theorem resolveRest_nil (c : Ctx) (proto : String) (spec : ProtoSpec) :
+    ∃ e, resolveRest c proto spec [] = .error e := by
+  unfold resolveRest
+  cases hm : spec.machine <;> simp [throw, throwThe, MonadExceptOf.throw]
+
+/-- A path that resolves is qualified, so it is not the bare name of a
+constant (D-051): named constants never capture a field reference. -/
+theorem bareConst?_of_resolvePath {c : Ctx} {f : FieldPath} {r : Ref}
+    (h : resolvePath c f = .ok r) : bareConst? f = none := by
+  obtain ⟨segs⟩ := f
+  match segs, h with
+  | [], _ => rfl
+  | [(_, some _)], _ => rfl
+  | _ :: _ :: _, _ => simp [bareConst?]
+  | [(name, none)], h =>
+    exfalso
+    simp only [resolvePath, bind, Except.bind] at h
+    cases hp : staticProto c name with
+    | error e => simp [hp] at h
+    | ok proto =>
+      simp only [hp] at h
+      cases hs : c.V.proto? proto with
+      | none => simp [hs, throw, throwThe, MonadExceptOf.throw] at h
+      | some spec =>
+        obtain ⟨e, he⟩ := resolveRest_nil c proto spec
+        simp [hs, he] at h
+
+/-- A comparison without a bare identifier has no constants to bind. -/
+theorem substArithConsts_field_const (c : Ctx) (f : FieldPath) (n : Int) (h : bareConst? f = none) :
+    substArithConsts c (.field f) (.const n) = .ok (.field f, .const n) := by
+  simp [substArithConsts, Where.paths.arithPaths, h, pure, Except.pure]
+
 /-- The Go parser represents `field op integer` as an arithmetic comparison.
 The general bracket law uses a literal comparison internally. Once the field
 resolves, both forms read the same value and narrow the integer identically. -/
@@ -677,7 +710,8 @@ theorem litCmp_int_eq_arith (c : Ctx) (st : State) (f : FieldPath) (op : CmpOp) 
     {r : Ref} (hr : resolvePath c f = .ok r) :
     evalWhere c st [] (.litCmp f op (.int n)) =
       evalWhere c st [] (.arith (.field f) op (.const n)) := by
-  simp only [evalWhere, arithWidth, evalArith, loadField, hr, bind, Except.bind, pure, Except.pure]
+  simp only [evalWhere, substArithConsts_field_const c f n (bareConst?_of_resolvePath hr),
+    arithWidth, evalArith, loadField, hr, bind, Except.bind, pure, Except.pure]
   cases hload : loadRef c st [] r with
   | error e => rfl
   | ok x =>
@@ -686,8 +720,59 @@ theorem litCmp_int_eq_arith (c : Ctx) (st : State) (f : FieldPath) (op : CmpOp) 
     | some v =>
       have hw : sideWidths (some r.width) none = (r.width, r.width) := by
         simp [sideWidths]
-      simp only [hw, cmpValue, liftValue, Stop.ofExcept, bind, Except.bind]
+      simp only [hw, cmpValue, liftValue, Ref.valueField, Stop.ofExcept, bind, Except.bind]
       cases narrowInt r.width n <;> rfl
+
+/-- A named constant in a literal is the integer the field gives the name
+(D-051). -/
+theorem cmpValue_ident (fs : FieldSpec) (n : Nat) (op : CmpOp) (s : String) (k : Nat)
+    (hk : fs.const? s = some k) :
+    cmpValue fs n op (.ident s) = cmpValue fs n op (.int k) := by
+  simp [cmpValue, liftValue, hk]
+
+/-- The constants of `field op NAME` come from the field: read whole and
+declaring `NAME` as `k`, it binds the bare name to `k`. -/
+theorem substArithConsts_field_ident (c : Ctx) (f : FieldPath) (s : String) (k : Nat)
+    {r : Ref} (hr : resolvePath c f = .ok r) (hs : r.slice = none) (hk : r.field.const? s = some k) :
+    substArithConsts c (.field f) (.field (FieldPath.ofParts [s])) = .ok (.field f, .const k) := by
+  have hf := bareConst?_of_resolvePath hr
+  have hb : bareConst? (FieldPath.ofParts [s]) = some s := rfl
+  have hne : r.field.consts ≠ [] := by
+    intro h
+    simp [FieldSpec.const?, h] at hk
+  obtain ⟨⟨n, k'⟩, hfind, hk'⟩ := Option.map_eq_some_iff.mp hk
+  cases hk'
+  simp [substArithConsts, Where.paths.arithPaths, Arith.substConsts, hf, hb, hr, hs, hfind, hne,
+    bind, Except.bind, pure, Except.pure]
+
+/-- The Go parser writes `field op NAME` with the bare name as a path. It
+is the comparison with the integer the field's enum gives the name
+(D-051). -/
+theorem arith_ident_eq_const (c : Ctx) (st : State) (env : IterEnv) (f : FieldPath) (op : CmpOp)
+    (s : String) (k : Nat) {r : Ref}
+    (hr : resolvePath c f = .ok r) (hs : r.slice = none) (hk : r.field.const? s = some k) :
+    evalWhere c st env (.arith (.field f) op (.field (FieldPath.ofParts [s]))) =
+      evalWhere c st env (.arith (.field f) op (.const k)) := by
+  simp only [evalWhere, substArithConsts_field_ident c f s k hr hs hk,
+    substArithConsts_field_const c f k (bareConst?_of_resolvePath hr)]
+
+/-- The bracket law's literal comparison with a named constant, and the
+arithmetic comparison the parser writes for it, are the same test. -/
+theorem litCmp_ident_eq_arith (c : Ctx) (st : State) (f : FieldPath) (op : CmpOp)
+    (s : String) (k : Nat) {r : Ref}
+    (hr : resolvePath c f = .ok r) (hs : r.slice = none) (hk : r.field.const? s = some k) :
+    evalWhere c st [] (.litCmp f op (.ident s)) =
+      evalWhere c st [] (.arith (.field f) op (.field (FieldPath.ofParts [s]))) := by
+  rw [arith_ident_eq_const c st [] f op s k hr hs hk, ← litCmp_int_eq_arith c st f op k hr]
+  have hv : r.valueField.const? s = some k := by
+    simpa [Ref.valueField, FieldSpec.const?, hs] using hk
+  simp only [evalWhere, hr, bind, Except.bind]
+  cases loadRef c st [] r with
+  | error e => rfl
+  | ok x =>
+    cases x with
+    | none => rfl
+    | some v => simp only [cmpValue_ident _ v op s k hv]
 
 /-- The printed example in §13.7, with the parser's actual integer AST.
 This holds both on full packets and with any host input limit. -/
@@ -721,6 +806,41 @@ theorem tcp_dport_bracket_iff_where (pkt : Packet) (limit : Option Nat := none) 
 example (pkt : Packet) :
     predCmp.evalOn pkt = .accept [] ↔ whereDportLt.evalOn pkt = .accept [] :=
   tcp_dport_bracket_iff_where pkt (some scratchBufSize)
+
+/-- The same with a named constant (D-051): `tcp[flags == SYN]` and
+`where tcp.flags == SYN`, in the parser's AST (the bare name is a path),
+accept the same packets. -/
+theorem tcp_flags_syn_bracket_iff_where (pkt : Packet) (limit : Option Nat := none) :
+    eval { filterBytes := limit } vocab (tcpPred (.cmp (f "flags") .eq (.ident "SYN"))) pkt = .accept []
+      ↔ eval { filterBytes := limit } vocab (W (.arith (fld "tcp" "flags") .eq (.field (f "SYN")))) pkt = .accept [] := by
+  let H : Host := { filterBytes := limit }
+  let lit := Where.litCmp (ff "tcp" "flags") .eq (.ident "SYN")
+  let parsed := Where.arith (fld "tcp" "flags") .eq (.field (f "SYN"))
+  let ctx := Filter.ctx { layers := chain3 } H vocab pkt
+  have he : ∀ st, evalWhere ctx st [] lit = evalWhere ctx st [] parsed := by
+    intro st
+    exact litCmp_ident_eq_arith ctx st (ff "tcp" "flags") .eq "SYN" 2 (r := _) rfl rfl rfl
+  have hb : eval H vocab (tcpPred (.cmp (f "flags") .eq (.ident "SYN"))) pkt = .accept []
+      ↔ eval H vocab (W lit) pkt = .accept [] :=
+    bracket_iff_where_eval H vocab pkt [P "eth", P "ipv4"] [] { name := "tcp" }
+      ((vocab.proto? "tcp").get (by decide)) (f "flags") .eq (.ident "SYN")
+      rfl rfl (by decide) rfl rfl
+  refine hb.trans ?_
+  change eval H vocab (W lit) pkt = .accept [] ↔ eval H vocab (W parsed) pkt = .accept []
+  unfold W
+  rw [eval_chain_where H vocab pkt chain3 lit (by rfl),
+      eval_chain_where H vocab pkt chain3 parsed (by rfl)]
+  have hc (w : Where) : Filter.ctx { layers := chain3, cond := some w } H vocab pkt = ctx := rfl
+  rw [hc, hc]
+  cases evalChain ctx chain3 {} with
+  | ok st => simp only [he]
+  | error e => rfl
+
+-- The vectors checked against the Go parser and BPF runner.
+example (pkt : Packet) :
+    constPredSyn.evalOn pkt = .accept []
+      ↔ eval { filterBytes := some scratchBufSize } vocab (W (.arith (fld "tcp" "flags") .eq (.field (f "SYN")))) pkt = .accept [] :=
+  tcp_flags_syn_bracket_iff_where pkt (some scratchBufSize)
 
 /-- Alternation order matters when dispatch overlaps (D-004): the first
 matching alternative commits. Vector `alt-first-pred-fails`. -/

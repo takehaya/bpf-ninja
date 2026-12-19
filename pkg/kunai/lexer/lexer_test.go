@@ -52,11 +52,11 @@ func TestLexSimpleLayerChain(t *testing.T) {
 }
 
 func TestLexKeywords(t *testing.T) {
-	src := "where capture all headers and or not in has action"
+	src := "where capture all headers and or not in action"
 	toks := lexAll(t, src)
 	want := []TokenKind{
 		TokWhere, TokCapture, TokAll, TokHeaders,
-		TokAnd, TokOr, TokNot, TokIn, TokHas, TokAction,
+		TokAnd, TokOr, TokNot, TokIn, TokAction,
 		TokEOF,
 	}
 	if !eqKinds(kinds(toks), want) {

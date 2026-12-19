@@ -137,14 +137,13 @@ func fmtInt(v uint64) string {
 
 // Predicate is one entry within a layer's [...] list.
 type Predicate struct {
-	Kind     PredKind
-	Field    *FieldPath
-	Op       CmpOp    // PredCmp
-	Value    *Value   // PredCmp
-	List     []*Value // PredIn
-	FlagName string   // PredHas
-	SetName  string   // PredInSet ("@name" reference)
-	Pos      Position
+	Kind    PredKind
+	Field   *FieldPath
+	Op      CmpOp    // PredCmp
+	Value   *Value   // PredCmp
+	List    []*Value // PredIn
+	SetName string   // PredInSet ("@name" reference)
+	Pos     Position
 }
 
 // WhereExpr is a node in a where-clause expression tree. Binary operators

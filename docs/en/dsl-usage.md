@@ -160,6 +160,17 @@ The supported operators are `==`, `!=`, `<`, `<=`, `>` and `>=`.
 
 Values are integer literals (decimal / hexadecimal with `0x` / octal with `0o`), IPv4 (`10.0.0.1`), IPv4 CIDR (`10.0.0.0/8`), IPv6 (`fe80::1`), IPv6 CIDR (`2001:db8::/32`) and MAC (`de:ad:be:ef:00:01`).
 
+When a field has named constants, write a name in place of the integer. `bpf-ninja --dsl-help tcp` lists the names and values of a protocol's fields.
+
+```
+eth/ipv4/icmp[type == ECHO_REQUEST]                 # same as icmp[type == 8]
+eth/ipv4/icmp[type in [ECHO_REQUEST, ECHO_REPLY]]
+eth/ipv4/tcp[flags == SYN]                          # packets whose flags are SYN alone
+eth/arp[oper == REQUEST]
+```
+
+Names are case-sensitive. `tcp[flags == SYN]` does not match a SYN+ACK packet. Test whether a flag is set with `&` in a `where` clause.
+
 Every literal supports `==` / `!=`. Ordered comparisons (`<`, `<=`, `>`, `>=`) work with integer literals and with IPv4 / IPv6 / MAC address literals. An address is compared as the unsigned integer read from its bytes on the wire, so `ipv4[src >= 128.0.0.0]` matches addresses with the top bit set. CIDRs support only `==` / `!=`. Address literals in a `where` clause support only `==` / `!=`; write ordered comparisons there with an integer literal such as `int<128>(n)`.
 
 #### Using in and bit slices
@@ -216,6 +227,18 @@ eth/ipv4/tcp where action == XDP_DROP            # exit mode only
 | Bitwise | `&`, `\|`, `^`, `<<`, `>>` |
 | Logical | `or`, `and`, `not` (`&&`/`\|\|` also work) |
 | Parentheses | `(`, `)` |
+
+Test bits such as the TCP flags with `&`. A named constant is one of a field in the same comparison.
+
+```
+eth/ipv4/tcp where tcp.flags & SYN != 0             # SYN is set
+eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN   # SYN is set and ACK is clear
+eth/ipv4/tcp where tcp.flags & (FIN | RST) != 0     # FIN or RST is set
+eth/ipv4/tcp where ipv4.flags & DF != 0             # don't fragment (DF)
+eth/ipv4/tcp where tcp.flags & SYN != 0 and ipv4.flags & DF != 0   # each comparison has its own field
+```
+
+One comparison takes the named constants of one field only. To use the constants of both `tcp.flags` and `ipv4.flags`, write two comparisons joined with `and`, as in the last example.
 
 Arithmetic on IPv6 addresses (`Int<128>`) supports only `+` and `-`. Write a constant of 2⁶⁴ or more as `int<128>(decimal value)`; a plain integer literal holds at most 64 bits:
 
@@ -478,7 +501,7 @@ Label names consist of letters, digits, and `_`. You cannot use reserved words s
 
 ```bash
 # Only ICMP echo requests
-sudo bpf-ninja -i veth0 "eth/ipv4/icmp[type==8]"
+sudo bpf-ninja -i veth0 "eth/ipv4/icmp[type == ECHO_REQUEST]"
 
 # Only IPv6 TCP, snaplen 256
 sudo bpf-ninja -i veth0 "eth/ipv6/tcp capture headers+128"

@@ -24,12 +24,15 @@ const SyntaxHelp = `Syntax:
                 |  field in [ int-or-range (, int-or-range)* ]
                 |  field in @set               # --set NAME=... pinned map
                 |  options.valid               # option region parsed cleanly
-  int-or-range  := integer | integer..integer
+  int-or-range  := integer | integer..integer | NAME
   op            := == | != | < | <= | > | >=
   value         := integer | ipv4 | ipv6 | ipv4_cidr | ipv6_cidr | mac
+                |  NAME            # constant of the field's enum
+                                   # (listed by --dsl-help <proto>)
   where-clause  := where <expr>    # and/or/not, + - * / % & | ^ << >>,
                                    # any(...)/all(...) over aux stacks,
-                                   # int<128>(n) for 128-bit constants
+                                   # int<128>(n) for 128-bit constants,
+                                   # NAME: constant of the compared field
   capture-clause:= capture (all|headers[+N]|<label-or-proto>[+N]|absolute N)
                    [where <expr>]
 `
@@ -50,6 +53,8 @@ const ExamplesHelp = `Examples:
   eth/ipv4@outer/udp/gtp/ipv4@inner/tcp        # labelled layers
   eth/ipv4/udp/gtp[teid in @teids]             # pinned-map set (--set)
   eth/ipv4/tcp[options.valid]                  # reject malformed options
+  eth/ipv4/icmp[type == ECHO_REQUEST]          # named constant of icmp.type
+  eth/ipv4/tcp where tcp.flags & SYN != 0      # flag test by name
   eth/ipv4/tcp where tcp.dport == 443 or tcp.dport == 80
   eth/ipv4/tcp where tcp.options.MSS.value == 1460
   eth/ipv6/srv6/tcp where any(srv6.segments.addr == fc00::1)
@@ -217,7 +222,7 @@ func writeHeaderSummary(w io.Writer, spec *vocab.ProtocolSpec) error {
 	if _, err := io.WriteString(w, "Fields (bit width, running byte offset):\n"); err != nil {
 		return err
 	}
-	return writeFieldRows(w, "  ", len(spec.Fields), vocabFieldRow(spec.Fields))
+	return writeFieldRows(w, "  ", spec.Fields)
 }
 
 // writeDispatchEdges prints the protocols that dispatch to spec and the
@@ -281,44 +286,46 @@ func writeLayoutNotes(w io.Writer, spec *vocab.ProtocolSpec) error {
 
 // writeFieldRows prints one row per field with the standard column
 // layout shared by primary header, aux headers, aux stack elements,
-// and option entries (name padded 20, bit<N> padded 9, @offset).
-//
-// Iterator form (count + getter) avoids converting between
-// vocab.Field and p4lite.Field at call sites — the two types share
-// the (name, bits) pair the helper needs but Go's type system can't
-// duck-type that without a wrapper.
+// and option entries (name padded 20, bit<N> padded 9, @offset). A
+// field whose type is an `enum bit<N>` is followed by one row per named
+// constant (name, decimal value, hex value): the names a filter may
+// write for that field in place of the integer.
 //
 // Fields whose name starts with "_" are internal padding placeholders
 // (e.g. ipv6_ext_h._opts) — skipped from the output but still
 // included in the running bit-offset accumulator so subsequent
 // field offsets stay correct.
-func writeFieldRows(w io.Writer, indent string, count int, get func(i int) (name string, bits int)) error {
+func writeFieldRows(w io.Writer, indent string, fields []vocab.Field) error {
 	bitOff := 0
-	for i := 0; i < count; i++ {
-		name, bits := get(i)
-		if !strings.HasPrefix(name, "_") {
+	for _, f := range fields {
+		if !strings.HasPrefix(f.Name, "_") {
 			byteOff := bitOff / 8
 			bitInByte := bitOff % 8
 			offDisp := fmt.Sprintf("%d", byteOff)
 			if bitInByte != 0 {
 				offDisp = fmt.Sprintf("%d+%db", byteOff, bitInByte)
 			}
-			if _, err := fmt.Fprintf(w, "%s%-20s %-9s @%s\n", indent, name, fmt.Sprintf("bit<%d>", bits), offDisp); err != nil {
+			if _, err := fmt.Fprintf(w, "%s%-20s %-9s @%s\n", indent, f.Name, fmt.Sprintf("bit<%d>", f.Bits), offDisp); err != nil {
 				return err
 			}
+			for _, c := range f.Consts() {
+				if _, err := fmt.Fprintf(w, "%s  %-24s = %-5d (0x%0*x)\n", indent, c.Name, c.Value, (f.Bits+3)/4, c.Value); err != nil {
+					return err
+				}
+			}
 		}
-		bitOff += bits
+		bitOff += f.Bits
 	}
 	return nil
 }
 
-// vocabFieldRow / p4liteFieldRow adapt the two Field types into the
-// (name, bits) pair writeFieldRows needs.
-func vocabFieldRow(fs []vocab.Field) func(i int) (string, int) {
-	return func(i int) (string, int) { return fs[i].Name, fs[i].Bits }
-}
-func p4liteFieldRow(fs []p4lite.Field) func(i int) (string, int) {
-	return func(i int) (string, int) { return fs[i].Name, fs[i].Bits }
+// headerFields converts an aux header's fields for writeFieldRows.
+func headerFields(fs []p4lite.Field) []vocab.Field {
+	out := make([]vocab.Field, len(fs))
+	for i, f := range fs {
+		out[i] = vocab.FieldFromP4(f)
+	}
+	return out
 }
 
 // writeAuxHeaders prints the protocol's single-instance auxiliary
@@ -355,7 +362,7 @@ func writeAuxHeaders(w io.Writer, protoName string, pm *vocab.ParseStateMachine)
 			return err
 		}
 		if aux.HeaderRef != nil {
-			if err := writeFieldRows(w, "    ", len(aux.HeaderRef.Fields), p4liteFieldRow(aux.HeaderRef.Fields)); err != nil {
+			if err := writeFieldRows(w, "    ", headerFields(aux.HeaderRef.Fields)); err != nil {
 				return err
 			}
 		}
@@ -388,7 +395,7 @@ func writeAuxStacks(w io.Writer, protoName string, pm *vocab.ParseStateMachine) 
 			return err
 		}
 		if st.HeaderRef != nil {
-			if err := writeFieldRows(w, "    ", len(st.HeaderRef.Fields), p4liteFieldRow(st.HeaderRef.Fields)); err != nil {
+			if err := writeFieldRows(w, "    ", headerFields(st.HeaderRef.Fields)); err != nil {
 				return err
 			}
 		}
@@ -436,7 +443,7 @@ func writeOptionsWalk(w io.Writer, protoName string, pm *vocab.ParseStateMachine
 			return err
 		}
 		if o.layout.HeaderRef != nil {
-			if err := writeFieldRows(w, "    ", len(o.layout.HeaderRef.Fields), p4liteFieldRow(o.layout.HeaderRef.Fields)); err != nil {
+			if err := writeFieldRows(w, "    ", headerFields(o.layout.HeaderRef.Fields)); err != nil {
 				return err
 			}
 		}

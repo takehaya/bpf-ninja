@@ -1,10 +1,17 @@
 // VXLAN (RFC 7348). 8-byte header carrying a 24-bit VNI; payload is
 // always an Ethernet frame.
+
+// VXLAN flags (RFC 7348 §5), as bit masks of the flags byte: I says
+// the VNI is valid and is set on every VXLAN packet.
+enum bit<8> vxlan_flags_t {
+    I = 0x08,
+}
+
 header vxlan_h {
-    bit<8>  flags;
-    bit<24> reserved1;
-    bit<24> vni;
-    bit<8>  reserved2;
+    vxlan_flags_t flags;
+    bit<24>       reserved1;
+    bit<24>       vni;
+    bit<8>        reserved2;
 }
 
 // Dispatch from UDP via the IANA-assigned destination port, plus the

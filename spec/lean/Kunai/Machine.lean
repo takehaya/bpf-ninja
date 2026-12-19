@@ -14,7 +14,14 @@ structure FieldSpec where
   name : String
   bitOff : Nat
   width : Nat
+  /-- The named constants of the field's `enum bit<N>` type (`SYN ↦ 2` on
+  `tcp.flags`), in declaration order; empty for a plain `bit<N>` field. -/
+  consts : List (String × Nat) := []
   deriving Repr, BEq, DecidableEq
+
+/-- The value of a named constant of the field (exact name, D-051). -/
+def FieldSpec.const? (fs : FieldSpec) (name : String) : Option Nat :=
+  (fs.consts.find? (·.1 == name)).map (·.2)
 
 /-- A header type: its fields laid out back to back, and its byte size. -/
 structure HeaderDecl where

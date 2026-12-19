@@ -117,11 +117,11 @@ func TestParseInList(t *testing.T) {
 	}
 }
 
-func TestParseHas(t *testing.T) {
-	f := mustParse(t, "eth/ipv4/tcp[flags has SYN]")
-	pred := f.Layers[2].Predicates[0]
-	if pred.Kind != ast.PredHas || pred.FlagName != "SYN" {
-		t.Errorf("pred = %+v", pred)
+func TestParseHasIsNotAKeyword(t *testing.T) {
+	// `has` was never implemented; flag tests are `where tcp.flags & SYN != 0`.
+	_, err := Parse("eth/ipv4/tcp[flags has SYN]", "", nil)
+	if err == nil || !strings.Contains(err.Error(), "expected 'in' or comparison operator after field") {
+		t.Errorf("err = %v", err)
 	}
 }
 

@@ -39,7 +39,7 @@ private def checkValue (spec : ProtoSpec) (fs : FieldSpec) (op : CmpOp) (v : Val
   | .cidr6 .. => if op != .eq && op != .ne then throw "ordered comparison on a cidr literal"
                  if fs.width != 128 then throw "cidr literal requires an Int<128> field"
   | .range .. => throw s!"range literal is only valid in `in [...]` ({spec.name}.{fs.name})"
-  | v => discard <| liftValue fs.width v
+  | v => discard <| liftValue fs v
 
 private def stop (e : Except Stop α) : Except String α :=
   match e with
@@ -72,7 +72,7 @@ alternative), which `in @set` needs. -/
 private def checkPred (c : Ctx) (spec : ProtoSpec) (mandatory : Bool) : Predicate → Except String Unit
   | .cmp f op v => do
     let r ← stop (resolveBracket c spec f)
-    checkValue spec { r.field with width := r.width } op v
+    checkValue spec r.valueField op v
   | .inList f vs => do
     let r ← stop (resolveBracket c spec f)
     for v in vs do
@@ -82,7 +82,7 @@ private def checkPred (c : Ctx) (spec : ProtoSpec) (mandatory : Bool) : Predicat
         if lo ≥ 2 ^ r.width || hi ≥ 2 ^ r.width then
           throw s!"range {lo}..{hi} exceeds bit<{r.width}> ({spec.name}.{f.text})"
         if lo > hi then throw s!"range {lo}..{hi} is empty ({spec.name}.{f.text})"
-      | v => checkValue spec { r.field with width := r.width } .eq v
+      | v => checkValue spec r.valueField .eq v
   | .inSet f name => do
     let r ← stop (resolveBracket c spec f)
     -- D-036: the key is written while the layer is extracted and read after
@@ -198,12 +198,14 @@ private def checkWhere (c : Ctx) (bound : List (String × String)) : Where → E
   | .or l r | .and l r | .boolEq l _ r => do checkWhere c bound l; checkWhere c bound r
   | .not w => checkWhere c bound w
   | .arith l _ r => do
+    -- named constants first (D-051), then the comparison of integers
+    let (l, r) ← stop (substArithConsts c l r)
     let (cl, cr) := sideWidths (← stop (arithWidth c l)) (← stop (arithWidth c r))
     checkArith c bound cl l
     checkArith c bound cr r
   | .litCmp f op v => do
     let r ← checkRef c bound f
-    checkValue r.spec { r.field with width := r.width } op v
+    checkValue r.spec r.valueField op v
   | .action a => do
     if c.H.actions.isEmpty then throw "`action ==` is not available on this host"
     if (c.H.actions.find? (·.1 == a)).isNone then throw s!"unknown action {a}"

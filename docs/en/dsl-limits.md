@@ -13,7 +13,6 @@ This section lists the forms that are well typed but that the generator does not
 
 | Area | Limits and forms that are not generated |
 |---|---|
-| Predicates | `has` predicates are not generated. You can write them with bit operations, such as `flags & 0x12 == 0x12`. |
 | Predicates | Bracket predicates that read options found by the walk, or elements of a stack counted by pushes, are not generated where they would be evaluated before the recording. Move them to the where clause to have them evaluated. |
 | Predicates | `in @set` is generated only when the host passes `Lang.SetSlots`. |
 | Options | An expression that reads two or more options of one TLV layer is generated only when every read is `<option>.<field> == <const>`. Each read must be inside brackets or in a top-level `and` of the where clause. At most `accMaxAtoms`, 16, equalities can be folded. |
@@ -44,7 +43,6 @@ eth/mpls{1,32}/ipv4  # compiles
 eth/vlan{1,40}/ipv4  # ErrNotImplemented
 eth/(ipv4|ipv6|vlan|mpls)  # compiles
 eth/(ipv4|ipv6|vlan|mpls|arp)  # ErrNotImplemented
-eth/ipv4/tcp[flags has SYN]  # ErrNotImplemented
 eth/ipv4/tcp capture tcp.flags, ipv4.dst  # ErrNotImplemented
 ```
 
