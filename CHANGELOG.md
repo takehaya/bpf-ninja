@@ -1,5 +1,58 @@
 # Changelog
 
+## [0.36.0](https://github.com/takehaya/bpf-ninja/compare/v0.35.0...v0.36.0) (2026-12-19)
+
+
+### 🎉 Features
+
+* **kunai:** add AH, PIM, VRRP, RARP, PPPoED and PPPoES to the bundled vocabulary ([ab03197](https://github.com/takehaya/bpf-ninja/commit/ab031977e545bf55f691b4872be7cf34418bc53d))
+* **kunai:** add AH, PIM, VRRP, RARP, PPPoED and PPPoES to the bundled vocabulary ([fe586d9](https://github.com/takehaya/bpf-ninja/commit/fe586d96f6deca683f7024b32c57229f0c006776))
+* **kunai:** read byte-aligned 3-, 5-, 6- and 7-byte fields as integers ([a764731](https://github.com/takehaya/bpf-ninja/commit/a76473197b3c9a9addb4d2030b506d46e67cc430))
+* **kunai:** read byte-aligned 3-, 5-, 6- and 7-byte fields as integers ([a6b8e94](https://github.com/takehaya/bpf-ninja/commit/a6b8e9463355c6a0fb4f7b96afa50199ab7f42d8))
+
+
+### 🐛 Bug Fixes
+
+* **inject,injectcheck,syscallhook:** fix eight injection, checker, and ptrace replay bugs ([4d9e1a7](https://github.com/takehaya/bpf-ninja/commit/4d9e1a7f5f1babf26539f1c0d96f719c28180ce6))
+* **inject,injectcheck:** handle wire-decoded backward BPF_PSEUDO_FUNC offsets ([5aa7a98](https://github.com/takehaya/bpf-ninja/commit/5aa7a9871b32fef08809d632b866ad4c540f729f))
+* **injectcheck:** require entry context spill when pass call is at instruction 0 ([24561fe](https://github.com/takehaya/bpf-ninja/commit/24561fee78e5df879cb7b5921040ccab74b15219))
+* **inject:** detect tail-call reachability loss across subprograms and async callbacks ([2943887](https://github.com/takehaya/bpf-ninja/commit/2943887c0e1b18be7c6d12dd1cb1186675f21f42))
+* **inject:** reject register fields past r10 on ELF and FrameFloors entry points ([5166c44](https://github.com/takehaya/bpf-ninja/commit/5166c44ae720e3097e0d4ab856fb684eb72bb87a))
+* **inject:** skip read-only value copy reservation on miss-only lookups and refit dropped groups ([8373dfa](https://github.com/takehaya/bpf-ninja/commit/8373dfafc3fce7ea71dce63de21b0e13875df1d5))
+* **inject:** track read-only map arguments across subprograms ([3970574](https://github.com/takehaya/bpf-ninja/commit/3970574604d7bbdc5077625b8701deb7dde59c5b))
+* **kunai:** check parent layout and write-back in alternation child dispatch ([2c3353f](https://github.com/takehaya/bpf-ninja/commit/2c3353fe47416cfd0cc4ea04a993cc4c155906c1))
+* **kunai:** clamp self-loop callback cursor at ScratchBufSize ([282bf1e](https://github.com/takehaya/bpf-ninja/commit/282bf1eb757c07961cf519bf3e04cf34cdeccdd4))
+* **kunai:** fix dynamic CIDR /32 != inversion and /0 absent-entry check ([b31575e](https://github.com/takehaya/bpf-ninja/commit/b31575e193fec88a7874f7c5f5e99e0d09413b3c))
+* **kunai:** honor write-back index and avoid overreading 3/5/6/7-byte slices ([a8f30e3](https://github.com/takehaya/bpf-ninja/commit/a8f30e3d035be605f8801d0520f80fc85a9959ad))
+* **syscallhook:** handle SIGSTOP delivery stops during remote syscall replay ([60eac17](https://github.com/takehaya/bpf-ninja/commit/60eac175f65b49efaea515175b58eba527949bdb))
+* **syscallhook:** ignore Linux 7.3 subprog lines in verifier stats checks ([3e8be97](https://github.com/takehaya/bpf-ninja/commit/3e8be97ba651b18aa50189454f1a1668b89af512))
+
+
+### 📝 Documentation
+
+* default to English, show the sinker inline and simplify heading links ([#436](https://github.com/takehaya/bpf-ninja/issues/436)) ([baae288](https://github.com/takehaya/bpf-ninja/commit/baae28898ea20c29ce9f0ae79d559aae9eba18b7))
+* **figures:** improve Japanese and Latin type in the capture points diagram ([db614d1](https://github.com/takehaya/bpf-ninja/commit/db614d1c57f8208eca51b3d581603978dbc210ab))
+* **figures:** improve readability of the capture points diagram ([5ba5f36](https://github.com/takehaya/bpf-ninja/commit/5ba5f369fcf160e97efc4633c64497fdf287188e))
+* **figures:** show gated capture with a packet pair and use Source Han Sans JP ([eca16ee](https://github.com/takehaya/bpf-ninja/commit/eca16ee2dd56c229df70ca5ff8305f11b5a58946))
+* **figures:** show gated capture with a packet pair and use Source Han Sans JP ([974a1a7](https://github.com/takehaya/bpf-ninja/commit/974a1a7aea35fd9b4cb82e639311d136f7e1efcd))
+* **figures:** simplify capture, stack and verification diagrams across both guides ([757b681](https://github.com/takehaya/bpf-ninja/commit/757b681c269916fa015d5833c43776b6e0f591bd))
+* **figures:** simplify packet, stack and verification diagrams and share guide typography ([e5917a9](https://github.com/takehaya/bpf-ninja/commit/e5917a9d7011a3f17571b63f9c78a46bf3ea2a94))
+* **kunai:** tighten prose density in dsl-types and host-abi-reference ([79f60ca](https://github.com/takehaya/bpf-ninja/commit/79f60ca6cd6c3aff4ab824f9eb86ac34a4970107))
+* **site:** always open English at language-neutral URLs ([851e7c4](https://github.com/takehaya/bpf-ninja/commit/851e7c4ec33f7f6093aa7d45ae5462629008f60b))
+* **site:** always open English at language-neutral URLs ([30baa58](https://github.com/takehaya/bpf-ninja/commit/30baa58e44e914dbbf6769551893e318495114d2))
+* **site:** derive homepage buttons and cards from the icon palette ([02ddcbd](https://github.com/takehaya/bpf-ninja/commit/02ddcbd60d668c8bc3e736cbfd89c63d4d293dd9))
+* **site:** give the homepage an indigo and vermilion palette ([363cb63](https://github.com/takehaya/bpf-ninja/commit/363cb636b3540aba6e40fcd4613d25842fc2ecc3))
+* **site:** let Intro inherit the page and sidebar backgrounds ([2d3d943](https://github.com/takehaya/bpf-ninja/commit/2d3d94371545b14cacb7ecb26c88cca7c44453fc))
+* **site:** restore the standard backgrounds on Intro ([e583dac](https://github.com/takehaya/bpf-ninja/commit/e583dac9510b4004ad7c1a48baa7c0dc06bb031f))
+* **site:** use an indigo and vermilion palette for the homepage ([6180782](https://github.com/takehaya/bpf-ninja/commit/61807820f31779f77c759c8579ddd9dc29eb4cbc))
+* **site:** use the bpf-ninja icon palette on the homepage ([516bc9f](https://github.com/takehaya/bpf-ninja/commit/516bc9f0c8970e4b18de60dd49fb45d453ecdaf1))
+
+
+### 🔧 Miscellaneous Chores
+
+* **deps:** bump github.com/dafny-lang/DafnyRuntimeGo/v4 ([917b3ba](https://github.com/takehaya/bpf-ninja/commit/917b3ba8cacbda80160c222fd64acb5a174c006c))
+* **deps:** bump the go-libraries group with 3 updates ([07d0e57](https://github.com/takehaya/bpf-ninja/commit/07d0e573501ba83edf5144869ec38626f876e9a7))
+
 ## [0.35.0](https://github.com/takehaya/bpf-ninja/compare/v0.34.2...v0.35.0) (2026-12-16)
 
 
