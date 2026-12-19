@@ -21,34 +21,72 @@ type pointerState struct {
 type stackKind uint8
 
 const (
-	notStack stackKind = iota
-	stackKnown
-	stackUnknown // a stack pointer whose offset is not followed
+	notStack     stackKind = iota
+	stackKnown             // the current frame's R10 plus a known offset
+	stackUnknown           // the current frame's stack at an unknown offset
+	stackForeign           // a caller's stack pointer passed into a subprogram
+	stackAny               // either the current frame's stack or a caller's stack
 )
 
-// readOnlyState is the state before one instruction of the entry function.
+// readOnlyState is the state before one instruction of a function.
 type readOnlyState struct {
 	regs [asm.R10 + 1]pointerState
 	// slots are tracked 8-byte stack spills by offset from R10. anySlot is
-	// state that an unknown slot may hold.
+	// state that an unknown slot of the current frame may hold. foreign is
+	// state that a caller's stack slot reached through a foreign stack pointer
+	// may hold.
 	slots   map[int64]pointerState
 	anySlot pointerState
+	foreign pointerState
 }
 
 func (s readOnlyState) equal(o readOnlyState) bool {
-	return s.regs == o.regs && s.anySlot == o.anySlot && maps.Equal(s.slots, o.slots)
+	return s.regs == o.regs && s.anySlot == o.anySlot && s.foreign == o.foreign && maps.Equal(s.slots, o.slots)
+}
+
+func isOwnStack(k stackKind) bool {
+	return k == stackKnown || k == stackUnknown || k == stackAny
+}
+
+func isForeignStack(k stackKind) bool {
+	return k == stackForeign || k == stackAny
+}
+
+func joinStack(aKind, bKind stackKind, aOff, bOff int64) (stackKind, int64) {
+	if aKind == bKind && aOff == bOff {
+		return aKind, aOff
+	}
+	own := isOwnStack(aKind) || isOwnStack(bKind)
+	foreign := isForeignStack(aKind) || isForeignStack(bKind)
+	switch {
+	case own && foreign:
+		return stackAny, 0
+	case foreign:
+		return stackForeign, 0
+	case own:
+		return stackUnknown, 0
+	default:
+		return notStack, 0
+	}
+}
+
+func asForeign(p pointerState) pointerState {
+	if p.stack != notStack {
+		p.stack, p.off = stackForeign, 0
+	}
+	return p
 }
 
 func joinPointer(a, b pointerState) pointerState {
-	p := pointerState{readOnly: a.readOnly || b.readOnly, roMap: a.roMap || b.roMap,
-		innerROMap: a.innerROMap || b.innerROMap, devMap: a.devMap || b.devMap, stack: a.stack, off: a.off}
-	if a.stack != b.stack || a.off != b.off {
-		p.stack, p.off = notStack, 0
-		if a.stack != notStack || b.stack != notStack {
-			p.stack = stackUnknown
-		}
+	stack, off := joinStack(a.stack, b.stack, a.off, b.off)
+	return pointerState{
+		readOnly:   a.readOnly || b.readOnly,
+		roMap:      a.roMap || b.roMap,
+		innerROMap: a.innerROMap || b.innerROMap,
+		devMap:     a.devMap || b.devMap,
+		stack:      stack,
+		off:        off,
 	}
-	return p
 }
 
 func joinTracked(a, b pointerState) pointerState {
@@ -63,7 +101,11 @@ func joinTracked(a, b pointerState) pointerState {
 
 // join merges o into s: what may hold on either path may hold after both.
 func (s readOnlyState) join(o readOnlyState) readOnlyState {
-	out := readOnlyState{slots: maps.Clone(s.slots), anySlot: joinTracked(s.anySlot, o.anySlot)}
+	out := readOnlyState{
+		slots:   maps.Clone(s.slots),
+		anySlot: joinTracked(s.anySlot, o.anySlot),
+		foreign: joinTracked(s.foreign, o.foreign),
+	}
 	for r := range s.regs {
 		out.regs[r] = joinPointer(s.regs[r], o.regs[r])
 	}
@@ -77,12 +119,14 @@ func (s readOnlyState) join(o readOnlyState) readOnlyState {
 }
 
 // readOnlyPointers returns, for each reachable instruction of the entry
-// function, which registers may point into a BPF_F_RDONLY_PROG map's value:
-// a map-value load of such a map, a lookup in it, and the values they reach through registers, constant offsets,
-// tracked pointer spills and joining paths. A pointer the verifier sees as a scalar,
-// such as one loaded from map memory, does not count. A subprogram call
-// that is passed a stack pointer may store such a pointer in the caller's
-// stack, and may return one, when a subprogram references such a map.
+// function and its subprograms, which registers may point into a
+// BPF_F_RDONLY_PROG map's value: a map-value load of such a map, a lookup in
+// it, and the values they reach through registers, constant offsets, tracked
+// pointer spills, subprogram arguments and joining paths. A pointer the
+// verifier sees as a scalar, such as one loaded from map memory, does not
+// count. A subprogram call that is passed a stack pointer may store such a
+// pointer in the caller's stack, and may return one, when a subprogram
+// references such a map.
 //
 // A map-in-map's inner-map template and cilium/ebpf's unresolved .kconfig
 // map-value loads count too. Without any such load nothing is marked.
@@ -96,7 +140,15 @@ func (s readOnlyState) join(o readOnlyState) readOnlyState {
 // A subprogram that references a devmap may still hand the pointer back, so a
 // call may return a devmap pointer, or store one through a stack argument.
 func readOnlyPointers(insns asm.Instructions, indices map[int]int, resolve lookupMapResolver) (map[int]readOnlyState, error) {
-	f := readOnlyFlow{insns: insns, indices: indices, resolve: resolve, before: map[int]readOnlyState{}}
+	f := readOnlyFlow{
+		insns:         insns,
+		indices:       indices,
+		resolve:       resolve,
+		before:        map[int]readOnlyState{},
+		subprogStarts: map[int]bool{},
+		funcOf:        map[int]int{},
+		bySymbol:      map[string]int{},
+	}
 	f.scanMapLoads()
 	if !f.roMaps && !f.devMaps {
 		return f.before, nil
@@ -104,8 +156,8 @@ func readOnlyPointers(insns asm.Instructions, indices map[int]int, resolve looku
 
 	entry := readOnlyState{}
 	entry.regs[asm.RFP] = pointerState{stack: stackKnown}
-	f.before[0] = entry
-	f.work = []int{0}
+	f.reach(0, entry)
+	f.seedSubprogs()
 	for len(f.work) > 0 {
 		pc := f.work[len(f.work)-1]
 		f.work = f.work[:len(f.work)-1]
@@ -117,7 +169,8 @@ func readOnlyPointers(insns asm.Instructions, indices map[int]int, resolve looku
 }
 
 // readOnlyFlow is the state of readOnlyPointers: the program, what its map
-// loads say about it as a whole, and the worklist over the entry function.
+// loads say about it as a whole, its function layout, and the worklist over
+// the entry function and subprograms.
 type readOnlyFlow struct {
 	insns   asm.Instructions
 	indices map[int]int
@@ -128,6 +181,11 @@ type readOnlyFlow struct {
 	// subprograms may return (see scanMapLoads).
 	roMaps, devMaps                bool
 	subprogReadOnly, subprogDevMap bool
+
+	subprogStarts map[int]bool
+	funcOf        map[int]int
+	bySymbol      map[string]int
+	seededStarts  []int
 
 	// The state before each pc reached so far, and the pcs yet to run.
 	before map[int]readOnlyState
@@ -153,20 +211,40 @@ func (f *readOnlyFlow) mapPointer(ins *asm.Instruction) pointerState {
 		innerROMap: mapInMap && m.InnerFlags&bpfFRdonlyProg != 0}
 }
 
-// scanMapLoads finds which kinds of read-only map the program loads, and
-// whether a subprogram may hand a pointer into one back to its caller.
+// scanMapLoads finds which kinds of read-only map the program loads, indexes
+// subprogram boundaries and symbols, and finds whether a subprogram may hand a
+// pointer into a read-only map back to its caller.
 func (f *readOnlyFlow) scanMapLoads() {
 	// Subprograms follow the entry function. devLoad and devUse are whether
 	// the current subprogram loads a devmap pointer and looks something up or
 	// makes a call that could. subprogDevMap is whether any subprogram loads one.
 	inSubprog := false
 	devLoad, devUse := false, false
+	curFunc := 0
+	type cbRef struct {
+		pc  int
+		ins *asm.Instruction
+	}
+	var cbRefs []cbRef
 	endFunc := func() { f.subprogReadOnly = f.subprogReadOnly || inSubprog && devLoad && devUse }
 	it := f.insns.Iterate()
 	for it.Next() {
-		if it.Offset > 0 && btf.FuncMetadata(it.Ins) != nil {
+		pc := int(it.Offset)
+		if sym := it.Ins.Symbol(); sym != "" {
+			f.bySymbol[sym] = pc
+		}
+		if fnMeta := btf.FuncMetadata(it.Ins); pc > 0 && fnMeta != nil {
 			endFunc()
 			inSubprog, devLoad, devUse = true, false, false
+			curFunc++
+			f.subprogStarts[pc] = true
+			if fnMeta.Linkage == btf.GlobalFunc {
+				f.seededStarts = append(f.seededStarts, pc)
+			}
+		}
+		f.funcOf[pc] = curFunc
+		if it.Ins.IsLoadOfFunctionPointer() {
+			cbRefs = append(cbRefs, cbRef{pc: pc, ins: it.Ins})
 		}
 		if it.Ins.IsLoadFromMap() {
 			switch p := f.mapPointer(it.Ins); {
@@ -181,6 +259,64 @@ func (f *readOnlyFlow) scanMapLoads() {
 			it.Ins.IsBuiltinCall() && (fn == asm.FnMapLookupElem || fn == asm.FnMapLookupPercpuElem || takesCallback(fn))
 	}
 	endFunc()
+	for _, ref := range cbRefs {
+		if target, ok := f.resolveFuncTarget(ref.pc, ref.ins); ok && f.subprogStarts[target] {
+			f.seededStarts = append(f.seededStarts, target)
+		}
+	}
+}
+
+func (f *readOnlyFlow) resolveFuncTarget(pc int, ins *asm.Instruction) (int, bool) {
+	if ref := ins.Reference(); ref != "" {
+		target, ok := f.bySymbol[ref]
+		return target, ok
+	}
+	if ins.IsLoadOfFunctionPointer() {
+		delta, ok := funcPointerDelta(ins.Constant)
+		if !ok {
+			return 0, false
+		}
+		return pc + 1 + delta, true
+	}
+	return pc + 1 + int(ins.Constant), true
+}
+
+// seedSubprogs seeds global subprograms and callback subprograms conservatively
+// when the program references a read-only map or devmap.
+func (f *readOnlyFlow) seedSubprogs() {
+	seeded := readOnlyState{foreign: pointerState{readOnly: true}}
+	seeded.regs[asm.RFP] = pointerState{stack: stackKnown}
+	for r := asm.R1; r <= asm.R5; r++ {
+		seeded.regs[r] = pointerState{readOnly: true, stack: stackForeign}
+	}
+	for _, pc := range f.seededStarts {
+		f.reach(pc, seeded)
+	}
+}
+
+// callerToCallee derives a callee's entry state from caller state s before a
+// bpf-to-bpf call. Caller stack pointers become stackForeign so they cannot
+// alias the callee's own R10 frame while still preserving spilled read-only
+// pointers loaded through caller-stack arguments.
+func callerToCallee(s *readOnlyState) readOnlyState {
+	callee := readOnlyState{}
+	callee.regs[asm.RFP] = pointerState{stack: stackKnown}
+	hasStackArg := false
+	for r := asm.R1; r <= asm.R5; r++ {
+		p := s.regs[r]
+		if p.stack != notStack {
+			hasStackArg = true
+		}
+		callee.regs[r] = asForeign(p)
+	}
+	if hasStackArg {
+		foreign := joinTracked(asForeign(s.anySlot), asForeign(s.foreign))
+		for _, slot := range s.slots {
+			foreign = joinTracked(foreign, asForeign(slot))
+		}
+		callee.foreign = foreign
+	}
+	return callee
 }
 
 // reach joins s into the state before pc, and queues pc when that adds to it.
@@ -196,8 +332,9 @@ func (f *readOnlyFlow) reach(pc int, s readOnlyState) {
 }
 
 // stepAt applies the instruction at pc to its own copy of the state before
-// it, and passes the result on to the instructions that may follow in the
-// entry function.
+// it, propagates caller arguments into static subprograms on bpf-to-bpf calls,
+// and passes the result on to the instructions that may follow in the same
+// function.
 func (f *readOnlyFlow) stepAt(pc int) error {
 	idx, ok := f.indices[pc]
 	if !ok {
@@ -206,6 +343,14 @@ func (f *readOnlyFlow) stepAt(pc int) error {
 	ins := &f.insns[idx]
 	s := f.before[pc]
 	s.slots = maps.Clone(s.slots)
+	if ins.IsFunctionCall() {
+		if _, _, _, err := relocCall(ins, pc, f.indices); err != nil {
+			return err
+		}
+		if calleePC, ok := f.resolveFuncTarget(pc, ins); ok && f.subprogStarts[calleePC] {
+			f.reach(calleePC, callerToCallee(&s))
+		}
+	}
 	readOnlyStep(&s, ins, f.mapPointer, f.subprogReadOnly, f.subprogDevMap, f.roMaps)
 	next := pc + int(ins.Size()/asm.InstructionSize)
 	op := ins.OpCode
@@ -213,17 +358,19 @@ func (f *readOnlyFlow) stepAt(pc int) error {
 	case op.JumpOp() == asm.Exit:
 		return nil
 	case !op.Class().IsJump() || op.JumpOp() == asm.Call:
-		f.reach(next, s)
+		if !f.subprogStarts[next] {
+			f.reach(next, s)
+		}
 		return nil
 	}
 	target, relative, function, err := relocTarget(ins, pc, f.indices, f.insns)
 	if err != nil {
 		return err
 	}
-	if relative && !function {
+	if relative && !function && f.funcOf[target] == f.funcOf[pc] {
 		f.reach(target, s)
 	}
-	if op.JumpOp() != asm.Ja {
+	if op.JumpOp() != asm.Ja && !f.subprogStarts[next] {
 		f.reach(next, s)
 	}
 	return nil
@@ -299,6 +446,14 @@ func (st readOnlyInsn) load(base pointerState) pointerState {
 			p = joinTracked(p, slot)
 		}
 		return p
+	case stackForeign:
+		return s.foreign
+	case stackAny:
+		p := joinTracked(s.foreign, s.anySlot)
+		for _, slot := range s.slots {
+			p = joinTracked(p, slot)
+		}
+		return p
 	}
 	return pointerState{}
 }
@@ -321,6 +476,11 @@ func (st readOnlyInsn) store(p pointerState) {
 		}
 	case stackUnknown:
 		s.anySlot = joinTracked(s.anySlot, p)
+	case stackForeign:
+		s.foreign = joinTracked(s.foreign, asForeign(p))
+	case stackAny:
+		s.anySlot = joinTracked(s.anySlot, p)
+		s.foreign = joinTracked(s.foreign, asForeign(p))
 	}
 }
 
@@ -352,10 +512,10 @@ func (st readOnlyInsn) callHelper(subprogReadOnly, subprogDevMap, kfuncReadOnly 
 		// The callback is a subprogram and may write through a stack argument.
 		subprogCall(st.s, subprogReadOnly, subprogDevMap)
 	}
-	if ins.IsKfuncCall() && kfuncReadOnly || (fn == asm.FnMapLookupElem || fn == asm.FnMapLookupPercpuElem) && (regs[asm.R1].roMap || regs[asm.R1].devMap) {
+	if ins.IsKfuncCall() && kfuncReadOnly || ins.IsBuiltinCall() && (fn == asm.FnMapLookupElem || fn == asm.FnMapLookupPercpuElem) && (regs[asm.R1].roMap || regs[asm.R1].devMap) {
 		ret.readOnly = true
 	}
-	if (fn == asm.FnMapLookupElem || fn == asm.FnMapLookupPercpuElem) && regs[asm.R1].innerROMap {
+	if ins.IsBuiltinCall() && (fn == asm.FnMapLookupElem || fn == asm.FnMapLookupPercpuElem) && regs[asm.R1].innerROMap {
 		ret.roMap = true
 	}
 	clear(regs[asm.R0 : asm.R5+1])
@@ -389,7 +549,9 @@ func (st readOnlyInsn) addSub() pointerState {
 		// scalar += pointer makes a pointer.
 		p.readOnly = p.readOnly || src.readOnly
 		if src.stack != notStack && p.stack == notStack {
-			p.stack = stackUnknown
+			p.stack, _ = joinStack(notStack, src.stack, 0, 0)
+		} else if src.stack != notStack && p.stack != notStack {
+			p.stack, p.off = joinStack(p.stack, src.stack, 0, 0)
 		}
 	}
 	switch {
@@ -409,21 +571,34 @@ func (st readOnlyInsn) addSub() pointerState {
 // that includes a devmap pointer it loads itself.
 func subprogCall(s *readOnlyState, subprogReadOnly, subprogDevMap bool) pointerState {
 	ret := pointerState{readOnly: subprogReadOnly, roMap: subprogReadOnly, innerROMap: subprogReadOnly, devMap: subprogDevMap}
-	stackArg := false
-	for r := asm.R1; r <= asm.R5; r++ {
-		p := s.regs[r]
+	ownArg, foreignArg := false, false
+	absorb := func(p pointerState) {
 		ret = joinTracked(ret, p)
 		ret.readOnly = ret.readOnly || p.roMap || p.innerROMap || p.devMap
-		stackArg = stackArg || p.stack != notStack
+		ret.roMap = ret.roMap || p.innerROMap
 	}
-	if stackArg {
+	for r := asm.R1; r <= asm.R5; r++ {
+		p := s.regs[r]
+		absorb(p)
+		ownArg = ownArg || isOwnStack(p.stack)
+		foreignArg = foreignArg || isForeignStack(p.stack)
+	}
+	if ownArg {
 		for _, p := range s.slots {
-			ret = joinTracked(ret, p)
-			ret.readOnly = ret.readOnly || p.roMap || p.innerROMap || p.devMap
+			absorb(p)
+			foreignArg = foreignArg || isForeignStack(p.stack)
 		}
-		ret = joinTracked(ret, s.anySlot)
-		ret.readOnly = ret.readOnly || s.anySlot.roMap || s.anySlot.innerROMap || s.anySlot.devMap
+		absorb(s.anySlot)
+		foreignArg = foreignArg || isForeignStack(s.anySlot.stack)
+	}
+	if foreignArg {
+		absorb(s.foreign)
+	}
+	if ownArg {
 		s.anySlot = joinTracked(s.anySlot, ret)
+	}
+	if foreignArg {
+		s.foreign = joinTracked(s.foreign, asForeign(ret))
 	}
 	return ret
 }

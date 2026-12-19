@@ -132,7 +132,7 @@ func TestCallbackRelocation(t *testing.T) {
 						if ins.Constant != -1 || ins.Reference() == "" {
 							t.Fatal("symbolic callback resolved early")
 						}
-					} else if got := pair[0] + 1 + int(ins.Constant); got != pair[1] {
+					} else if got := pair[0] + 1 + int(int32(ins.Constant)); got != pair[1] {
 						t.Fatalf("target=%d want=%d", got, pair[1])
 					}
 				}
@@ -150,13 +150,20 @@ func TestCallbackRelocation(t *testing.T) {
 				encoded := append(asm.Instructions(nil), out...)
 				// Satisfy the generated hook reference without loading BPF.
 				encoded = append(encoded, asm.Return().WithSymbol(lookupReq().HookName))
-				if err := encoded.Marshal(new(bytes.Buffer), binary.LittleEndian); err != nil {
+				var wire bytes.Buffer
+				if err := encoded.Marshal(&wire, binary.LittleEndian); err != nil {
 					t.Fatal(err)
 				}
 				resolved := rawOffsets(encoded)
 				for _, pair := range [][2]int{{1, late}, {17, 3}} {
-					if got := pair[0] + 1 + int(resolved[pair[0]].Constant); got != pair[1] {
+					if got := pair[0] + 1 + int(int32(resolved[pair[0]].Constant)); got != pair[1] {
 						t.Fatalf("loader target=%d want=%d", got, pair[1])
+					}
+					if !symbolic {
+						slot1Imm := binary.LittleEndian.Uint32(wire.Bytes()[(pair[0]+1)*8+4 : (pair[0]+1)*8+8])
+						if slot1Imm != 0 {
+							t.Fatalf("numeric callback at %d marshaled slot1.imm=%#x, want 0", pair[0], slot1Imm)
+						}
 					}
 				}
 			})
@@ -178,8 +185,9 @@ func TestCallbackRelocationOverflow(t *testing.T) {
 			before := ins
 			err := relocateOffset(&ins, tc.pc, tc.pc, tc.target, true)
 			if tc.want {
-				if err != nil || ins.Constant != int64(tc.target)-int64(tc.pc)-1 {
-					t.Fatalf("ins=%v err=%v", ins, err)
+				want := int64(uint32(int32(int64(tc.target) - int64(tc.pc) - 1)))
+				if err != nil || ins.Constant != want {
+					t.Fatalf("ins=%v err=%v want=%#x", ins, err, uint64(want))
 				}
 			} else if !errors.Is(err, ErrRefused) || !reflect.DeepEqual(before, ins) {
 				t.Fatalf("overflow: %v", err)
@@ -245,6 +253,80 @@ func TestLookupInsideCallbackRefused(t *testing.T) {
 	}
 	if !reflect.DeepEqual(funcs, []string{"p", req.HookName, "cb"}) {
 		t.Fatalf("func_info order = %v, want [p %s cb]", funcs, req.HookName)
+	}
+}
+
+// A wire-encoded backward BPF_PSEUDO_FUNC load has a negative 32-bit offset in
+// insn[0].imm and 0 in insn[1].imm, which cilium/ebpf decodes as a zero-extended
+// uint32 (> MaxInt32). Raw discovery, rewriting, stack-graph resolution, and
+// wire marshaling must handle it and keep insn[1].imm == 0 on the wire.
+func TestBackwardCallbackWireRoundTrip(t *testing.T) {
+	spec := lookupFixture()
+	entryInsns := spec.Programs["p"].Instructions
+	i32 := &btf.Int{Name: "int", Size: 4, Encoding: btf.Signed}
+	callerFn := &btf.Func{Name: "caller", Linkage: btf.StaticFunc, Type: &btf.FuncProto{Return: i32}}
+
+	// Place callback "cb" before "caller" so caller's BPF_PSEUDO_FUNC refers backward.
+	// Slots: entry (0..10), cb (11..12), caller (13..16; LDIMM64 at 13-14 -> target 11 => delta = -3).
+	cbPC := int(entryInsns.Size() / asm.InstructionSize)
+	delta := int32(-3)
+	back := callbackLoad(asm.R2, int64(uint32(delta)), "")
+	insns := append(append(asm.Instructions(nil), entryInsns...),
+		callbackHead("cb"), asm.Return(),
+		btf.WithFuncMetadata(back.WithSymbol("caller").WithSource(asm.Comment("caller")), callerFn),
+		asm.Mov.Imm(asm.R0, 0), asm.Return(),
+	)
+	if got := cbPC + 2 + 1 + int(int32(back.Constant)); got != cbPC {
+		t.Fatalf("fixture math: target=%d want %d", got, cbPC)
+	}
+	spec.Programs["p"].Instructions = insns
+	raw, _ := rawLookupFixtureBTF(t, spec, "p", true)
+
+	// Marshal and unmarshal raw bytes to mirror pkg/syscallhook's wire decode path.
+	var wire bytes.Buffer
+	if err := raw.Instructions.Marshal(&wire, binary.LittleEndian); err != nil {
+		t.Fatalf("marshal fixture: %v", err)
+	}
+	decoded, err := asm.AppendInstructions(nil, &wire, binary.LittleEndian, "linux")
+	if err != nil {
+		t.Fatalf("unmarshal fixture: %v", err)
+	}
+	raw.Instructions = decoded
+
+	if _, err := DiscoverLookupsRaw(raw); err != nil {
+		t.Fatalf("DiscoverLookupsRaw: %v", err)
+	}
+	res, err := TransformLookupRaw(raw, LookupRequestRaw{
+		Auto:     true,
+		HookName: "obs",
+		Stack:    StackAudit{LowestOffset: -8},
+	})
+	if err != nil {
+		t.Fatalf("TransformLookupRaw: %v", err)
+	}
+
+	var outWire bytes.Buffer
+	if err := res.Instructions.Marshal(&outWire, binary.LittleEndian); err != nil {
+		t.Fatalf("marshal transformed: %v", err)
+	}
+	rawBytes := outWire.Bytes()
+	foundBack := false
+	it := res.Instructions.Iterate()
+	for it.Next() {
+		if !it.Ins.IsLoadOfFunctionPointer() {
+			continue
+		}
+		foundBack = true
+		slot1Imm := binary.LittleEndian.Uint32(rawBytes[int(it.Offset+1)*8+4 : int(it.Offset+1)*8+8])
+		if slot1Imm != 0 {
+			t.Fatalf("relocated backward BPF_PSEUDO_FUNC at pc %d has slot1.imm = %#x, want 0", it.Offset, slot1Imm)
+		}
+		if int32(it.Ins.Constant) >= 0 {
+			t.Fatalf("expected negative backward delta, got %d", int32(it.Ins.Constant))
+		}
+	}
+	if !foundBack {
+		t.Fatal("relocated BPF_PSEUDO_FUNC not found")
 	}
 }
 

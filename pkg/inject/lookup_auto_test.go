@@ -1198,6 +1198,32 @@ func TestLookupReadOnlyMapCopy(t *testing.T) {
 		len(plan.skipped) != 1 || plan.skipped[0].MapName != "flows" || plan.skipped[0].Reason == "" {
 		t.Fatalf("copy below the stack limit: %+v %v", plan, err)
 	}
+	// Miss-only lookups never emit a value copy, so CopyReadOnly must not
+	// reserve copy stack space for them.
+	req.Lookups = LookupMiss
+	plan, err = transformLookup(multiMapFixtureFlags(bpfFRdonlyProg), req)
+	if err != nil || len(plan.hooks) != 2 || len(plan.skipped) != 0 {
+		t.Fatalf("miss-only with CopyReadOnly at -448: %+v %v", plan, err)
+	}
+	for _, hook := range plan.hooks {
+		if hook.Copied {
+			t.Fatalf("miss-only hook %s marked Copied", hook.Name)
+		}
+	}
+	// A multi-site group where any site has readOnlyArg skips value copies for
+	// every site in the group; reachesBelowBase must check group.copies(req).
+	roMap := &RawMap{Type: ebpf.Hash, KeySize: 4, ValueSize: 32, Flags: bpfFRdonlyProg}
+	mixed := lookupGroup{
+		op: HookLookup,
+		sites: []discoveredLookup{
+			{LookupSite: LookupSite{FuncName: "p", SitePC: 1}, mapInfo: roMap, readOnlyArg: false},
+			{LookupSite: LookupSite{FuncName: "p", SitePC: 2}, mapInfo: roMap, readOnlyArg: true},
+		},
+	}
+	hitCopy := LookupRequest{CopyReadOnly: true, Lookups: LookupHit, Stack: StackAudit{LowestOffset: -456}}
+	if reachesBelowBase(mixed, hitCopy) {
+		t.Fatalf("reachesBelowBase(mixed readOnlyArg group) = true, want false")
+	}
 }
 
 // With StaticUntrusted the hooks that would take arg:untrusted pointers are
@@ -1436,9 +1462,11 @@ func TestAutoLookupOnlyFitsWithoutUpdateReserve(t *testing.T) {
 // The reason a group is dropped for its slots names what reaches that far: a
 // typed group under Dispatch passes the map too, so it is not a value copy.
 func TestSiteFrameReason(t *testing.T) {
-	typed := lookupGroup{sites: []discoveredLookup{{mapInfo: &RawMap{ValueSize: 12}}}}
-	generic := lookupGroup{sites: typed.sites, generic: true}
-	req := LookupRequest{Stack: StackAudit{LowestOffset: -456}}
+	typed := lookupGroup{op: HookLookup, sites: []discoveredLookup{{mapInfo: &RawMap{ValueSize: 12, Flags: bpfFRdonlyProg}}}}
+	generic := lookupGroup{op: HookLookup, sites: typed.sites, generic: true}
+	req := LookupRequest{CopyReadOnly: true, Stack: StackAudit{LowestOffset: -456}}
+	miss := req
+	miss.Lookups = LookupMiss
 	dispatch := req
 	dispatch.Dispatch = true
 	for _, tc := range []struct {
@@ -1448,6 +1476,7 @@ func TestSiteFrameReason(t *testing.T) {
 		want  string
 	}{
 		{"copy", typed, req, "read-only value copy needs 12 bytes"},
+		{"base-slots", typed, miss, "hook needs 3 spill slots"},
 		{"generic", generic, req, "runtime-map hook needs the 4th spill slot"},
 		{"dispatch-typed", typed, dispatch, "dispatch hook needs the 4th spill slot for the map pointer"},
 		{"dispatch-generic", generic, dispatch, "dispatch hook needs the 4th spill slot for the map pointer"},
@@ -1456,6 +1485,173 @@ func TestSiteFrameReason(t *testing.T) {
 			t.Errorf("%s: %q", tc.name, got)
 		}
 	}
+}
+
+// Dropping a readOnlyArg site from a mixed group flips group.copies(req) from
+// false to true; surviving sites must have stale wrappers cleared and be
+// refitted (or skipped under Auto) rather than failing in lookupWrapper.
+func TestMixedReadOnlyGroupRefitAfterDrop(t *testing.T) {
+	makeSpec := func() *ebpf.CollectionSpec {
+		spec := lookupFixture()
+		spec.Maps["sessions"].Flags = bpfFRdonlyProg
+		spec.Maps["rodata"] = &ebpf.MapSpec{
+			Name: "rodata", Type: ebpf.Array, KeySize: 4, ValueSize: 8, MaxEntries: 1, Flags: bpfFRdonlyProg,
+			Key: &btf.Int{Name: "u32", Size: 4}, Value: &btf.Int{Name: "u64", Size: 8},
+		}
+		entryFn := btf.FuncMetadata(&spec.Programs["p"].Instructions[0])
+		ctxType := entryFn.Type.(*btf.FuncProto).Params[0].Type
+		i32 := &btf.Int{Name: "int", Size: 4, Encoding: btf.Signed}
+		sub1Fn := &btf.Func{Name: "sub1", Linkage: btf.StaticFunc, Type: &btf.FuncProto{
+			Return: i32, Params: []btf.FuncParam{{Name: "ctx", Type: ctxType}},
+		}}
+		sub2Fn := &btf.Func{Name: "sub2", Linkage: btf.StaticFunc, Type: &btf.FuncProto{
+			Return: i32, Params: []btf.FuncParam{{Name: "n", Type: i32}},
+		}}
+		entry := asm.Instructions{
+			btf.WithFuncMetadata(asm.Mov.Reg(asm.R6, asm.R1).WithSymbol("p").WithSource(asm.Comment("p")), entryFn),
+			asm.Call.Label("sub1"),
+			asm.Mov.Imm(asm.R1, 1),
+			asm.Call.Label("sub2"),
+			asm.Mov.Imm(asm.R0, 2),
+			asm.Return(),
+		}
+		sub1 := asm.Instructions{
+			btf.WithFuncMetadata(asm.Mov.Reg(asm.R6, asm.R1).WithSymbol("sub1").WithSource(asm.Comment("sub1")), sub1Fn),
+			asm.StoreImm(asm.RFP, -4, 0, asm.Word),
+			asm.Mov.Reg(asm.R2, asm.RFP),
+			asm.Add.Imm(asm.R2, -4),
+			asm.LoadMapPtr(asm.R1, 0).WithReference("sessions"),
+			asm.FnMapLookupElem.Call(),
+			asm.Mov.Imm(asm.R0, 0),
+			asm.Return(),
+		}
+		roKey := asm.Instruction{OpCode: asm.LoadImmOp(asm.DWord), Dst: asm.R2, Src: asm.PseudoMapValue}.WithReference("rodata")
+		sub2 := asm.Instructions{
+			btf.WithFuncMetadata(roKey.WithSymbol("sub2").WithSource(asm.Comment("sub2")), sub2Fn),
+			asm.LoadMapPtr(asm.R1, 0).WithReference("sessions"),
+			asm.FnMapLookupElem.Call(),
+			asm.Mov.Imm(asm.R0, 0),
+			asm.Return(),
+		}
+		spec.Programs["p"].Instructions = append(append(entry, sub1...), sub2...)
+		return spec
+	}
+
+	t.Run("fitGroupFrame clears stale wrapper after pass site dropped", func(t *testing.T) {
+		req := LookupRequest{
+			ProgramName: "p", Auto: true, Entry: true, CopyReadOnly: true, HookName: "obs",
+			Stack: StackAudit{
+				Frames:        map[string]int16{"p": -8, "sub1": -496, "sub2": -496},
+				Source:        "verifier",
+				FrameRounding: 16,
+			},
+		}
+		plan, err := transformLookup(makeSpec(), req)
+		if err != nil {
+			t.Fatalf("fitGroupFrame refit failed: %v", err)
+		}
+		if len(plan.hooks) != 1 || plan.hooks[0].Kind != HookEntry || len(plan.skipped) != 2 {
+			t.Fatalf("expected only entry hook after refit skip: hooks=%+v skipped=%+v", plan.hooks, plan.skipped)
+		}
+	})
+
+	t.Run("dropNewSiteKindsOverStack clears stale wrapper after pass site dropped", func(t *testing.T) {
+		req := LookupRequest{
+			ProgramName: "p", Auto: true, Entry: true, CopyReadOnly: true, HookName: "obs",
+			Stack: StackAudit{
+				Frames:        map[string]int16{"p": -32, "sub1": -496, "sub2": -480},
+				Source:        "verifier",
+				FrameRounding: 16,
+			},
+		}
+		plan, err := transformLookup(makeSpec(), req)
+		if err != nil {
+			t.Fatalf("dropNewSiteKindsOverStack refit failed: %v", err)
+		}
+		if len(plan.hooks) != 1 || plan.hooks[0].Kind != HookEntry || len(plan.skipped) != 2 {
+			t.Fatalf("expected only entry hook after refit skip: hooks=%+v skipped=%+v", plan.hooks, plan.skipped)
+		}
+	})
+
+	t.Run("preserves normal site by dropping only deep callback site on refit", func(t *testing.T) {
+		spec := lookupFixture()
+		spec.Maps["sessions"].Flags = bpfFRdonlyProg
+		spec.Maps["rodata"] = &ebpf.MapSpec{
+			Name: "rodata", Type: ebpf.Array, KeySize: 4, ValueSize: 8, MaxEntries: 1, Flags: bpfFRdonlyProg,
+			Key: &btf.Int{Name: "u32", Size: 4}, Value: &btf.Int{Name: "u64", Size: 8},
+		}
+		entryFn := btf.FuncMetadata(&spec.Programs["p"].Instructions[0])
+		i32 := &btf.Int{Name: "int", Size: 4, Encoding: btf.Signed}
+		u64 := &btf.Int{Name: "u64", Size: 8}
+		passFn := &btf.Func{Name: "sub_pass", Linkage: btf.StaticFunc, Type: &btf.FuncProto{
+			Return: i32, Params: []btf.FuncParam{{Name: "n", Type: i32}},
+		}}
+		cbFn := &btf.Func{Name: "cb", Linkage: btf.StaticFunc, Type: &btf.FuncProto{
+			Return: u64, Params: []btf.FuncParam{
+				{Name: "idx", Type: i32},
+				{Name: "ctx", Type: &btf.Pointer{Target: &btf.Void{}}},
+			},
+		}}
+		cbLoad := asm.Instruction{OpCode: asm.LoadImmOp(asm.DWord), Dst: asm.R2, Src: asm.PseudoFunc, Constant: -1}.WithReference("cb")
+		entry := asm.Instructions{
+			btf.WithFuncMetadata(asm.StoreImm(asm.RFP, -4, 0, asm.Word).WithSymbol("p").WithSource(asm.Comment("p")), entryFn),
+			// Site 1: normal lookup in entry.
+			asm.Mov.Reg(asm.R2, asm.RFP),
+			asm.Add.Imm(asm.R2, -4),
+			asm.LoadMapPtr(asm.R1, 0).WithReference("sessions"),
+			asm.FnMapLookupElem.Call(),
+			// Call pass subprogram (Site 2).
+			asm.Mov.Imm(asm.R1, 1),
+			asm.Call.Label("sub_pass"),
+			// Call bpf_loop with cb (Site 3), passing fp-8 as callback ctx.
+			asm.Mov.Imm(asm.R1, 1),
+			cbLoad,
+			asm.Mov.Reg(asm.R3, asm.RFP),
+			asm.Add.Imm(asm.R3, -8),
+			asm.Mov.Imm(asm.R4, 0),
+			asm.FnLoop.Call(),
+			asm.Mov.Imm(asm.R0, 2),
+			asm.Return(),
+		}
+		roKey := asm.Instruction{OpCode: asm.LoadImmOp(asm.DWord), Dst: asm.R2, Src: asm.PseudoMapValue}.WithReference("rodata")
+		subPass := asm.Instructions{
+			btf.WithFuncMetadata(roKey.WithSymbol("sub_pass").WithSource(asm.Comment("sub_pass")), passFn),
+			asm.LoadMapPtr(asm.R1, 0).WithReference("sessions"),
+			asm.FnMapLookupElem.Call(),
+			asm.Mov.Imm(asm.R0, 0),
+			asm.Return(),
+		}
+		cb := asm.Instructions{
+			btf.WithFuncMetadata(asm.StoreImm(asm.RFP, -4, 0, asm.Word).WithSymbol("cb").WithSource(asm.Comment("cb")), cbFn),
+			asm.Mov.Reg(asm.R2, asm.RFP),
+			asm.Add.Imm(asm.R2, -4),
+			asm.LoadMapPtr(asm.R1, 0).WithReference("sessions"),
+			asm.FnMapLookupElem.Call(),
+			asm.Mov.Imm(asm.R0, 0),
+			asm.Return(),
+		}
+		spec.Programs["p"].Instructions = append(append(entry, subPass...), cb...)
+
+		// Entry (-16, rounded with spills) + cb (-480 + 24 = -504 -> 512) > 512,
+		// so dropNewSiteKindsOverStack drops sub_pass first; that flips copies(req)
+		// to true, making cb need 528 bytes (> 512). refitGroupsAfterDrop must drop
+		// only cb and keep the normal entry site with its copied typed hook.
+		req := LookupRequest{
+			ProgramName: "p", Auto: true, CopyReadOnly: true, HookName: "obs",
+			Stack: StackAudit{
+				Frames:        map[string]int16{"p": -16, "sub_pass": -8, "cb": -480},
+				Source:        "verifier",
+				FrameRounding: 16,
+			},
+		}
+		plan, err := transformLookup(spec, req)
+		if err != nil {
+			t.Fatalf("expected normal entry site to survive refit: %v", err)
+		}
+		if len(plan.hooks) != 1 || plan.hooks[0].MapName != "sessions" || !plan.hooks[0].Copied || len(plan.hooks[0].Sites) != 1 || len(plan.skipped) != 2 {
+			t.Fatalf("unexpected plan after staged refit: hooks=%+v skipped=%+v", plan.hooks, plan.skipped)
+		}
+	})
 }
 
 // Auto without Entry or TailCalls refuses when every lookup it found is

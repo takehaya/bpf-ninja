@@ -123,7 +123,7 @@ The fields of `RawProgram` are:
 `discoverSites` then works out each site's properties in this order:
 
 1. `discoverBlockStarts` finds where each basic block starts: the start of a function, the target of a branch or call, and the instruction after a jump.
-2. `readOnlyPointers` tracks the registers inside the entry function that may point to a value of a `BPF_F_RDONLY_PROG` map.
+2. `readOnlyPointers` tracks the registers across the entry function and subprograms that may point to a value of a `BPF_F_RDONLY_PROG` map.
 3. `ctxflow.Prove` proves where each function holds the context.
 4. For each instruction, the map comes from an `ld_imm64` map reference loaded into `r1` in the same block, and the code sets the site's `CtxSource`, `Reason` and `Generic`.
 
@@ -352,7 +352,7 @@ A lookup hook becomes untrusted when:
 
 Miss, update, delete, push, pop and peek hooks stay typed, because their key and value normally point to the program's own memory.
 They become untrusted or static only when they may point to a value of a read-only map.
-With `CopyReadOnly`, a lookup hook on a `BPF_F_RDONLY_PROG` map stays typed and receives a copy of the value on the stack.
+With `CopyReadOnly`, a hit lookup hook on a `BPF_F_RDONLY_PROG` map stays typed and receives a stack copy of the value. Miss-only hooks emit no copy, and any site with a read-only argument keeps the group untrusted or static.
 
 `inject-run` calls `chooseHookForm` to decide the form of each hook that would be untrusted, per load.
 When the rule sets `static_untrusted`, that form is used; otherwise a probe runs once and checks whether the kernel accepts `arg:untrusted` on a global function.
@@ -519,9 +519,9 @@ Adding hook calls can produce a shape in which the kernel loses track of a reach
 This section describes how the code handles that case.
 The code is in [tailcall_guard.go](../../../pkg/inject/tailcall_guard.go).
 
-`losesTailCallReachability` mimics the walk in the kernel's `check_max_stack_depth_subprog` and decides whether the mark recording that the entry function reaches a tail call is lost.
+`losesTailCallReachability` mimics the walk in the kernel's `check_max_stack_depth_subprog` and decides whether any reachable function loses the mark recording that it reaches a tail call.
 The walk replaces the local mark when it enters a callee, and does not restore it when it returns.
-`introducesTailCallReachabilityLoss` returns true only when the transform causes a loss the original program did not have.
+`introducesTailCallReachabilityLoss` compares the lost marks per function and returns true only when the transform causes a loss that the original program did not have.
 
 When the transform causes such a loss, `guardTailCallReachability` calls the probe passed to `TransformLookupRawGuarded`.
 In `inject-run` the probe is `probeTailCallReachability` in `pkg/syscallhook`.

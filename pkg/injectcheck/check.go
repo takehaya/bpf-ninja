@@ -229,7 +229,14 @@ func target(in asm.Instructions, pcs []int, index map[int]int, i int) (int, erro
 		return found, nil
 	}
 	delta := int(ins.Offset)
-	if ins.IsFunctionReference() || (ins.OpCode.Class() == asm.Jump32Class && ins.OpCode.JumpOp() == asm.Ja) {
+	switch {
+	case ins.IsLoadOfFunctionPointer():
+		c := ins.Constant
+		if c != int64(uint32(c)) && c != int64(int32(c)) {
+			return 0, reject(EdgeSlot, "function-pointer load at %d has malformed constant %#x", i, uint64(c))
+		}
+		delta = int(int32(c))
+	case ins.IsFunctionReference() || (ins.OpCode.Class() == asm.Jump32Class && ins.OpCode.JumpOp() == asm.Ja):
 		delta = int(ins.Constant)
 	}
 	j, ok := index[pcs[i]+1+delta]
@@ -277,6 +284,7 @@ type checker struct {
 	// original function t, on which function references to t land.
 	functionStarts map[int]int
 	passLoads      map[int]int // the context load inserted before an original call, by that call
+	needEntryCtx   bool        // true when a pass load or callback prologue reads the entry context slot
 	// starts[t] is where an edge to original t lands: its prelude, or itself.
 	starts   []int
 	before   []asm.Instructions // each site's prelude
@@ -654,8 +662,14 @@ func (ck *checker) claimPassLoads() error {
 		pass := ck.passes[start]
 		for _, call := range pass.calls {
 			from := ck.floorAt(call.caller) + slotContext
-			if call.caller == 0 && len(gaps[0]) == 0 {
-				return reject(CtxProvenance, "the call at %d loads an entry context slot that is never spilled", call.at)
+			if call.caller == 0 {
+				if len(gaps[0]) == 0 {
+					return reject(CtxProvenance, "the call at %d loads an entry context slot that is never spilled", call.at)
+				}
+				ck.needEntryCtx = true
+			}
+			if from < stackBottom {
+				return reject(CtxProvenance, "the call at %d loads context from fp%d, below the stack bottom", call.at, from)
 			}
 			if ck.floorAt(call.at) != ck.floorAt(call.caller) {
 				return reject(CtxProvenance, "the call at %d has floor %d, but its function at %d keeps the context below floor %d", call.at, ck.floorAt(call.at), call.caller, ck.floorAt(call.caller))
@@ -679,6 +693,10 @@ func (ck *checker) claimCallbackPrologues() error {
 		ctx := ck.callbacks[start]
 		if len(gaps[0]) == 0 {
 			return reject(CtxProvenance, "callback at %d reads an entry context slot that is never spilled", start)
+		}
+		ck.needEntryCtx = true
+		if ck.floorAt(0)+slotContext < stackBottom || ck.floorAt(start)+slotContext < stackBottom {
+			return reject(CtxProvenance, "callback at %d uses a context slot below the stack bottom", start)
 		}
 		g := gaps[start]
 		want := asm.Instructions{
@@ -891,6 +909,8 @@ func (ck *checker) checkRegions() error {
 		if err := checkEntry(ck.gather(ck.gaps[0]), ck.out, ck.npcs, ck.ni, ck.gaps[0], ck.hooks, ck.targets, ck.floorAt(0)); err != nil {
 			return fmt.Errorf("entry: %w", err)
 		}
+	} else if ck.needEntryCtx {
+		return reject(CtxProvenance, "entry context slot is read without an entry spill")
 	}
 	for i := range ck.in {
 		if err := ck.checkSite(i); err != nil {

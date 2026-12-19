@@ -1431,7 +1431,7 @@ func noVerdict(err error) bool {
 func statsOnly(log string) bool {
 	for line := range strings.Lines(log) {
 		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "verification time ") && !strings.HasPrefix(line, "stack depth ") && !strings.HasPrefix(line, "processed ") {
+		if line != "" && !isVerifierStatsLine(line) {
 			return false
 		}
 	}

@@ -149,7 +149,14 @@ func (g *stackFuncIndex) referenced(pc int, ins *asm.Instruction) (int, bool) {
 		target, ok := g.bySymbol[ref]
 		return target, ok
 	}
-	target, ok := g.byStart[pc+1+int(ins.Constant)]
+	delta := int(ins.Constant)
+	if ins.IsLoadOfFunctionPointer() {
+		var ok bool
+		if delta, ok = funcPointerDelta(ins.Constant); !ok {
+			return 0, false
+		}
+	}
+	target, ok := g.byStart[pc+1+delta]
 	return target, ok
 }
 

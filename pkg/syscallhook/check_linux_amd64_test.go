@@ -361,6 +361,9 @@ func TestStackErrorClass(t *testing.T) {
 		{"trial-einval-no-log", trialLoadError(unix.EINVAL, ""), stepOriginal, "verifier"},
 		// The check passed and the load failed later.
 		{"trial-einval-stats-only", trialLoadError(unix.EINVAL, refusedStats), stepRefuse, "stack"},
+		{"trial-einval-stats-only-73", trialLoadError(unix.EINVAL, refusedStats+"subprog 0 (p) main insns_self 1 insns_total 1 stack 0\n"), stepRefuse, "stack"},
+		// A verifier error starting with "subprog " is a real rejection, not a stats line.
+		{"trial-einval-subprog-error", trialLoadError(unix.EINVAL, "subprog 1 cannot call itself\n"+refusedStats), stepOriginal, "verifier"},
 		// The verifier's reason with an errno other than EACCES or EINVAL
 		// (kernel/bpf/verifier.c, 6.12 and 7.0).
 		{"trial-e2big-complexity", trialLoadError(unix.E2BIG, "BPF program is too large. Processed 1000001 insn\n"+refusedStats), stepOriginal, "verifier"},

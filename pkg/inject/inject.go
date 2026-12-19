@@ -301,6 +301,9 @@ func transform(work *ebpf.CollectionSpec, req Request) error {
 	if prog.Type != ebpf.XDP {
 		return refuse("program %q is type %s, only native XDP is supported", req.ProgramName, prog.Type)
 	}
+	if err := checkRegisters(prog.Instructions); err != nil {
+		return err
+	}
 	if err := checkNoCollision(work, req.HookName); err != nil {
 		return err
 	}
@@ -609,13 +612,25 @@ func relocTarget(ins *asm.Instruction, pc int, indices map[int]int, input asm.In
 	}
 }
 
+// funcPointerDelta returns the signed 32-bit PC-relative offset of a numeric
+// BPF_PSEUDO_FUNC load. Wire-decoded instructions carry the offset in the low
+// 32 bits with a zero upper half, while in-memory Go literals may sign-extend
+// it. Any other upper 32 bits are rejected.
+func funcPointerDelta(c int64) (int, bool) {
+	if c != int64(uint32(c)) && c != int64(int32(c)) {
+		return 0, false
+	}
+	return int(int32(c)), true
+}
+
 // relocFuncPointer is relocTarget for a callback load: its numeric or
 // symbolic target must be the start of a subprogram.
 func relocFuncPointer(ins *asm.Instruction, pc int, indices map[int]int, input asm.Instructions) (target int, relative, function bool, err error) {
-	if ins.Offset != 0 || ins.Constant < math.MinInt32 || ins.Constant > math.MaxInt32 {
+	delta, ok := funcPointerDelta(ins.Constant)
+	if ins.Offset != 0 || !ok {
 		return 0, false, false, refuse("malformed function-pointer load at %d", pc)
 	}
-	t := pc + 1 + int(ins.Constant)
+	t := pc + 1 + delta
 	if ref := ins.Reference(); ref != "" {
 		if ins.Constant != -1 {
 			return 0, false, false, refuse("symbolic function-pointer load at %d is already resolved", pc)
@@ -690,7 +705,13 @@ func relocateOffset(ins *asm.Instruction, orig, pc, target int, function bool) e
 		if delta < math.MinInt32 || delta > math.MaxInt32 {
 			return refuse("function reference at %d overflows int32 after insertion", orig)
 		}
-		ins.Constant = delta
+		if ins.IsLoadOfFunctionPointer() {
+			// BPF_PSEUDO_FUNC keeps the signed 32-bit PC-relative offset in
+			// insn[0].imm and 0 in insn[1].imm.
+			ins.Constant = int64(uint32(int32(delta)))
+		} else {
+			ins.Constant = delta
+		}
 	} else {
 		if delta < math.MinInt16 || delta > math.MaxInt16 {
 			return branchRangeError{orig}

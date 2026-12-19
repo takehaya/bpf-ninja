@@ -237,6 +237,16 @@ func TestLastLogLine(t *testing.T) {
 	if got := lastLogLine(log); got != "global function calls are not allowed with preemption disabled" {
 		t.Fatalf("lastLogLine = %q", got)
 	}
+	// Linux 7.3 appends per-subprogram stats lines after stack depth.
+	log73 := log + "subprog 0 (prog) main insns_self 12 insns_total 18 stack 8\nsubprog 1 (helper) static insns_self 6 insns_total 6 stack 0\nsubprog 2 (gfn) global insns_self 4 insns_total 4 stack 0\n"
+	if got := lastLogLine(log73); got != "global function calls are not allowed with preemption disabled" {
+		t.Fatalf("lastLogLine(7.3) = %q", got)
+	}
+	// A verifier rejection message starting with "subprog " must not be ignored.
+	subprogErr := "subprog 1 cannot call global function\nverification time 5 usec\nstack depth 8\n"
+	if got := lastLogLine(subprogErr); got != "subprog 1 cannot call global function" {
+		t.Fatalf("lastLogLine(subprog error) = %q", got)
+	}
 }
 
 // A rule without entry: the base hooks nothing, and the transform refuses

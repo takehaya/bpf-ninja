@@ -123,7 +123,7 @@ ELF を入力にする `DiscoverMapCalls` と `DiscoverLookups` も同じ処理�
 `discoverSites` は、次の順に site の性質を決めます。
 
 1. `discoverBlockStarts` が basic block の先頭を求めます。関数の先頭、分岐と呼び出しの対象、jump の次の命令が先頭になります。
-2. `readOnlyPointers` が、`BPF_F_RDONLY_PROG` の map の value を指しうる レジスタ を entry 関数内で追います。
+2. `readOnlyPointers` が、`BPF_F_RDONLY_PROG` の map の value を指しうる レジスタ を entry 関数と subprogram 全体で追います。
 3. `ctxflow.Prove` が、関数ごとに context の在りかを証明します。
 4. 命令ごとに、同じ block の中で `r1` に入った `ld_imm64` の map 参照から map を特定し、site の `CtxSource`、`Reason`、`Generic` を決めます。
 
@@ -357,7 +357,7 @@ lookup hook が untrusted になる条件は次のとおりです。
 
 miss、update、delete、push、pop、peek の hook は、key と value が通常はプログラム自身の memory なので typed のままです。
 読み取り専用の map の value を指す可能性があるときだけ、untrusted か static になります。
-`CopyReadOnly` を指定すると、`BPF_F_RDONLY_PROG` の map の lookup hook は typed のままで、stack にコピーした value を受け取ります。
+`CopyReadOnly` を指定すると、`BPF_F_RDONLY_PROG` の map の hit 用 lookup hook は typed のままで、stack にコピーした value を受け取ります。ただし miss のみの hook ではコピーを行わず、group 内のいずれかの site が読み取り専用引数を渡しうる場合もコピーは行いません。
 
 `inject-run` は、ロードのたびに `chooseHookForm` で untrusted になる hook の形を決めます。
 ルールで `static_untrusted` を指定すればその形を使い、指定しなければ global 関数の `arg:untrusted` を受け付けるかを probe で 1 回だけ確かめます。
@@ -524,9 +524,9 @@ hook の呼び出しを加えると、kernel が tail call への到達を見失
 その場合の扱いを説明します。
 実装は [tailcall_guard.go](../../../pkg/inject/tailcall_guard.go) にあります。
 
-`losesTailCallReachability` は、kernel の `check_max_stack_depth_subprog` の walk を模して、entry 関数が tail call に到達するという記録が失われるかを判定します。
+`losesTailCallReachability` は、kernel の `check_max_stack_depth_subprog` の walk を模して、到達可能な関数のいずれかで tail call に到達するという記録が失われるかを判定します。
 この walk は callee に入るときに局所の記録を置き換え、戻るときに元に戻しません。
-`introducesTailCallReachabilityLoss` は、変換が元のプログラムにはなかった記録の喪失を生むときだけ真を返します。
+`introducesTailCallReachabilityLoss` は関数ごとに記録の喪失を比べ、変換が元のプログラムにはなかった喪失を生むときだけ真を返します。
 
 `guardTailCallReachability` は、喪失を作るときに `TransformLookupRawGuarded` に渡された probe を呼びます。
 `inject-run` の probe は `pkg/syscallhook` の `probeTailCallReachability` です。

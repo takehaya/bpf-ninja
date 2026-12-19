@@ -2,9 +2,11 @@ package inject
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/cilium/ebpf/asm"
+	"github.com/cilium/ebpf/btf"
 )
 
 // rawEntryPoints runs every raw entry point on raw and returns their errors.
@@ -65,4 +67,62 @@ func FuzzRawRegisterFields(f *testing.F) {
 			}
 		}
 	})
+}
+
+// A register field past r10 is also refused by every non-raw entry point
+// (ELF discovery/transform, u32 transform, and FrameFloors) instead of
+// panicking when indexing per-register arrays.
+func TestELFAndFrameFloorsRegisterFieldRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*asm.Instruction)
+	}{
+		{"mov dst", func(ins *asm.Instruction) { *ins = asm.Mov.Imm(13, 5) }},
+		{"mov src", func(ins *asm.Instruction) { *ins = asm.Mov.Reg(asm.R0, 11) }},
+		{"atomic src", func(ins *asm.Instruction) { *ins = asm.StoreXAdd(asm.RFP, 12, asm.DWord) }},
+		{"load dst", func(ins *asm.Instruction) { *ins = asm.LoadMem(14, asm.RFP, -8, asm.DWord) }},
+		{"load src", func(ins *asm.Instruction) { *ins = asm.LoadMem(asm.R0, 15, 0, asm.DWord) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := lookupFixture()
+			insns := spec.Programs["p"].Instructions
+			// Insert the invalid-register instruction right before the return.
+			bad := insns[len(insns)-1]
+			tc.edit(&bad)
+			spec.Programs["p"].Instructions = append(append(asm.Instructions(nil), insns[:len(insns)-1]...), bad, insns[len(insns)-1])
+
+			wantPastR10 := func(what string, err error) {
+				t.Helper()
+				if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "past r10") {
+					t.Errorf("%s: %v, want ErrRefused mentioning past r10", what, err)
+				}
+			}
+			_, err := discoverLookups(spec, "p")
+			wantPastR10("discoverLookups", err)
+			_, err = discoverMapCalls(spec.Programs["p"].Instructions, spec.Programs["p"].Type, elfLookupMaps(spec))
+			wantPastR10("discoverMapCalls", err)
+			_, err = transformLookup(spec.Copy(), LookupRequest{ProgramName: "p", Auto: true, HookName: "h", Stack: StackAudit{LowestOffset: -8}})
+			wantPastR10("transformLookup", err)
+			_, err = FrameFloors([]int{8}, []string{"p"}, spec.Programs["p"].Instructions, KernelInfo{})
+			wantPastR10("FrameFloors", err)
+			err = transform(spec.Copy(), Request{
+				ProgramName: "p",
+				SitePC:      0,
+				HookName:    "h",
+				Load:        LoadShape{PtrReg: asm.R0, Offset: 0},
+				Stack:       StackAudit{LowestOffset: -8},
+			})
+			wantPastR10("transform", err)
+
+			// Dead subprograms are also scanned by FrameFloors and must refuse
+			// register fields past r10.
+			deadHead := asm.Mov.Imm(asm.R0, 0)
+			tc.edit(&deadHead)
+			deadFn := &btf.Func{Name: "dead_sub", Linkage: btf.StaticFunc, Type: &btf.FuncProto{Return: &btf.Int{Name: "int", Size: 4}}}
+			withDead := append(append(asm.Instructions(nil), lookupFixture().Programs["p"].Instructions...),
+				btf.WithFuncMetadata(deadHead.WithSymbol("dead_sub"), deadFn), asm.Return())
+			_, err = FrameFloors([]int{8}, []string{"p"}, withDead, KernelInfo{})
+			wantPastR10("FrameFloors dead subprog", err)
+		})
+	}
 }
