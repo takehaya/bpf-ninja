@@ -357,7 +357,7 @@ lookup hook が untrusted になる条件は次のとおりです。
 
 miss、update、delete、push、pop、peek の hook は、key と value が通常はプログラム自身の memory なので typed のままです。
 読み取り専用の map の value を指す可能性があるときだけ、untrusted か static になります。
-`CopyReadOnly` を指定すると、`BPF_F_RDONLY_PROG` の map の lookup hook は typed のままで、stack にコピーした value を受け取ります。
+`CopyReadOnly` を指定すると、`BPF_F_RDONLY_PROG` の map の hit 用 lookup hook は typed のままで、stack にコピーした value を受け取ります。ただし miss のみの hook ではコピーを行わず、group 内のいずれかの site が読み取り専用引数を渡しうる場合もコピーは行いません。
 
 `inject-run` は、ロードのたびに `chooseHookForm` で untrusted になる hook の形を決めます。
 ルールで `static_untrusted` を指定すればその形を使い、指定しなければ global 関数の `arg:untrusted` を受け付けるかを probe で 1 回だけ確かめます。

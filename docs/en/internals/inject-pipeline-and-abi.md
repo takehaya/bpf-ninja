@@ -352,7 +352,7 @@ A lookup hook becomes untrusted when:
 
 Miss, update, delete, push, pop and peek hooks stay typed, because their key and value normally point to the program's own memory.
 They become untrusted or static only when they may point to a value of a read-only map.
-With `CopyReadOnly`, a lookup hook on a `BPF_F_RDONLY_PROG` map stays typed and receives a copy of the value on the stack.
+With `CopyReadOnly`, a hit lookup hook on a `BPF_F_RDONLY_PROG` map stays typed and receives a stack copy of the value. Miss-only hooks emit no copy, and any site with a read-only argument keeps the group untrusted or static.
 
 `inject-run` calls `chooseHookForm` to decide the form of each hook that would be untrusted, per load.
 When the rule sets `static_untrusted`, that form is used; otherwise a probe runs once and checks whether the kernel accepts `arg:untrusted` on a global function.

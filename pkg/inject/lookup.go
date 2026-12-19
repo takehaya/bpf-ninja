@@ -884,29 +884,35 @@ func siteFrameLimit(stack StackAudit) int {
 	return maxCombinedStack - 32
 }
 
+// siteStackReach returns the most-negative stack offset instrumenting site
+// within group needs, using group's shared hook properties (generic, op, copies).
+func siteStackReach(group lookupGroup, site discoveredLookup, req LookupRequest) int {
+	if site.Wrapper != "" {
+		return 0 // only the entry ctx slot, which wrapSites checked
+	}
+	withMap := group.generic || req.Dispatch
+	slots := lookupSlots(req.Stack.floor(site.FuncName))
+	switch {
+	case group.op == HookUpdate:
+		return slots.updateValue(withMap)
+	case withMap:
+		return slots.mapSlot
+	case group.op == HookLookup && group.copies(req):
+		return slots.copyAt(site.mapInfo.ValueSize)
+	default:
+		return slots.result
+	}
+}
+
 // groupStackReach returns the most-negative stack offset instrumenting group
 // needs. A generic or dispatch hook needs the map slot; a CopyReadOnly value
 // copy goes below it; an update keeps its value pointer below the map slot or
 // in it; a plain typed lookup, delete, push, pop or peek uses only the three
 // base slots, which CheckLookupStack already keeps within siteFrameLimit.
 func groupStackReach(group lookupGroup, req LookupRequest) int {
-	withMap := group.generic || req.Dispatch
 	reach := 0
 	for _, site := range group.sites {
-		if site.Wrapper != "" {
-			continue // only the entry ctx slot, which wrapSites checked
-		}
-		slots := lookupSlots(req.Stack.floor(site.FuncName))
-		at := slots.result
-		switch {
-		case group.op == HookUpdate:
-			at = slots.updateValue(withMap)
-		case withMap:
-			at = slots.mapSlot
-		case group.op == HookLookup && group.copies(req):
-			at = slots.copyAt(site.mapInfo.ValueSize)
-		}
-		if at < reach {
+		if at := siteStackReach(group, site, req); at < reach {
 			reach = at
 		}
 	}
@@ -932,8 +938,7 @@ func wrapSites(group lookupGroup, req LookupRequest) lookupGroup {
 	group.sites = slices.Clone(group.sites)
 	for i := range group.sites {
 		site := &group.sites[i]
-		one := lookupGroup{generic: group.generic, op: group.op, sites: []discoveredLookup{*site}}
-		if groupStackReach(one, req) >= -siteFrameLimit(req.Stack) {
+		if siteStackReach(group, *site, req) >= -siteFrameLimit(req.Stack) {
 			continue
 		}
 		if site.callback != nil || site.pass != nil {
@@ -945,6 +950,17 @@ func wrapSites(group lookupGroup, req LookupRequest) lookupGroup {
 		site.Wrapper = fmt.Sprintf("%s__site%d", req.HookName, site.SitePC)
 	}
 	return group
+}
+
+// rewrapGroup clears any previously assigned wrappers on group and re-runs
+// wrapSites, so groups whose readOnlyArg / copies status changed after sites
+// were dropped never retain stale wrappers.
+func rewrapGroup(group lookupGroup, req LookupRequest) lookupGroup {
+	group.sites = slices.Clone(group.sites)
+	for i := range group.sites {
+		group.sites[i].Wrapper = ""
+	}
+	return wrapSites(group, req)
 }
 
 // siteFrameReason says why group's slots pass siteFrameLimit. Only the map
@@ -961,8 +977,7 @@ func siteFrameReason(group lookupGroup, req LookupRequest) string {
 		offender := group.sites[0]
 		deepest := 0
 		for _, site := range group.sites {
-			one := lookupGroup{generic: group.generic, op: group.op, sites: []discoveredLookup{site}}
-			if reach := groupStackReach(one, req); reach < deepest {
+			if reach := siteStackReach(group, site, req); reach < deepest {
 				deepest, offender = reach, site
 				if site.mapInfo != nil {
 					copySize = site.mapInfo.ValueSize
@@ -982,8 +997,10 @@ func siteFrameReason(group lookupGroup, req LookupRequest) string {
 		return fmt.Sprintf("dispatch hook needs the 4th spill slot for the map pointer; %s too low", floorLabel)
 	case group.generic:
 		return fmt.Sprintf("runtime-map hook needs the 4th spill slot; %s too low", floorLabel)
+	case group.op == HookLookup && group.copies(req):
+		return fmt.Sprintf("read-only value copy needs %d bytes below the spill slots; %s too low", copySize, floorLabel)
 	}
-	return fmt.Sprintf("read-only value copy needs %d bytes below the spill slots; %s too low", copySize, floorLabel)
+	return fmt.Sprintf("hook needs 3 spill slots; %s too low", floorLabel)
 }
 
 // reachesBelowBase reports whether group uses slots below the three base ones:
@@ -991,7 +1008,7 @@ func siteFrameReason(group lookupGroup, req LookupRequest) string {
 // that is every lookup group, so Auto's first retry already drops them all.
 func reachesBelowBase(group lookupGroup, req LookupRequest) bool {
 	for _, site := range group.sites {
-		if groupStackReach(lookupGroup{generic: group.generic, op: group.op, sites: []discoveredLookup{site}}, req) < lookupSlots(req.Stack.floor(site.FuncName)).result {
+		if siteStackReach(group, site, req) < lookupSlots(req.Stack.floor(site.FuncName)).result {
 			return true
 		}
 	}
@@ -1198,10 +1215,10 @@ func (group lookupGroup) readOnlyArg() bool {
 }
 
 // copies reports whether group's typed lookup hook takes a stack copy of the
-// value. Its hook is untrusted or static, and copies nothing, when a key may
-// point into a read-only map.
+// value. Miss-only lookups emit no value copy, and hooks whose key may point
+// into a read-only map are untrusted or static and copy nothing.
 func (group lookupGroup) copies(req LookupRequest) bool {
-	return copiesValue(group.sites[0].mapInfo, req) && !group.readOnlyArg()
+	return req.Lookups.hit() && copiesValue(group.sites[0].mapInfo, req) && !group.readOnlyArg()
 }
 
 // KernelObjName is the name the kernel keeps for an object named name: an ELF

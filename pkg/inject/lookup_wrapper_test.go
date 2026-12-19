@@ -78,6 +78,15 @@ func TestDeepFrameWrapperLimits(t *testing.T) {
 	if _, err := transformLookup(copied, req); !errors.Is(err, ErrRefused) {
 		t.Fatalf("copy: %v", err)
 	}
+	// Miss-only does not emit a value copy, so CopyReadOnly still allows wrapping.
+	copiedMiss := deepLookupFixture(-504)
+	copiedMiss.Maps["sessions"].Flags = bpfFRdonlyProg
+	req = deepReq(-504, LookupMiss)
+	req.CopyReadOnly = true
+	plan, err = transformLookup(copiedMiss, req)
+	if err != nil || len(plan.hooks) != 1 || len(plan.hooks[0].Sites) != 1 || plan.hooks[0].Sites[0].Wrapper == "" {
+		t.Fatalf("miss-only copy wrap: plan=%+v err=%v", plan, err)
+	}
 }
 
 // wrapperPair transforms spec and returns what the checker needs.

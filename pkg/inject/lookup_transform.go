@@ -282,7 +282,7 @@ func (t *lookupTransform) fitSiteFrames() error {
 // refused.
 func (t *lookupTransform) fitGroupFrame(group lookupGroup) (fit lookupGroup, ok bool, err error) {
 	req := t.req
-	group = wrapSites(group, req)
+	group = rewrapGroup(group, req)
 	if groupStackReach(group, req) >= -siteFrameLimit(req.Stack) {
 		return group, true, nil
 	}
@@ -292,14 +292,20 @@ func (t *lookupTransform) fitGroupFrame(group lookupGroup) (fit lookupGroup, ok 
 	}
 	// Without its passed-context sites, then without its callback
 	// sites too, the group is the one an earlier release kept.
+	origReason := reason
 	rest, skipped := []lookupGroup{group}, t.plan.skipped
 	for _, drop := range newSiteKinds {
-		if rest, skipped = dropSites(rest, skipped, reason, drop); len(rest) == 1 && groupStackReach(rest[0], req) >= -siteFrameLimit(req.Stack) {
-			t.plan.skipped = skipped
-			return rest[0], true, nil
+		if rest, skipped = dropSites(rest, skipped, reason, drop); len(rest) == 1 {
+			cand := rewrapGroup(rest[0], req)
+			if groupStackReach(cand, req) >= -siteFrameLimit(req.Stack) {
+				t.plan.skipped = skipped
+				return cand, true, nil
+			}
+			rest[0] = cand
+			reason = siteFrameReason(cand, req)
 		}
 	}
-	t.plan.skipped = skipGroup(t.plan.skipped, group, reason)
+	t.plan.skipped = skipGroup(t.plan.skipped, group, origReason)
 	return group, false, nil
 }
 
@@ -533,6 +539,7 @@ func (t *lookupTransform) guardTailCallReachability() error {
 	guardedEmit.req, guardedEmit.tails = guardedReq, nil
 	if t.req.Auto {
 		t.groups, t.plan.skipped = dropSites(t.groups, t.plan.skipped, reason, func(site discoveredLookup) bool { return isPassSite(site) || isCallbackSite(site) })
+		t.refitGroupsAfterDrop()
 	}
 	if err := t.keepReachabilitySafeGroups(guardedEmit, reason); err != nil {
 		return err
@@ -670,13 +677,31 @@ func (t *lookupTransform) dropNewSiteKindsOverStack() error {
 		}
 		before := len(t.plan.skipped)
 		t.groups, t.plan.skipped = dropSites(t.groups, t.plan.skipped, t.broken, drop)
-		if len(t.plan.skipped) != before && (len(t.groups) != 0 || req.Entry || req.TailCalls) {
+		if len(t.plan.skipped) != before {
+			t.refitGroupsAfterDrop()
+			if len(t.groups) == 0 && !req.Entry && !req.TailCalls {
+				return refuse("no lookup site fits the audited stack (%d skipped): %s", t.skippedCount(), t.broken)
+			}
 			if err := t.respliceAndRecheck(); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// refitGroupsAfterDrop re-evaluates wrappers and frame limits for groups after
+// dropSites shrinks them, since dropping a readOnlyArg site can flip copies(req)
+// from false to true. It uses fitGroupFrame so staged newSiteKinds drops (for
+// example dropping a deep callback site while keeping normal sites) still apply.
+func (t *lookupTransform) refitGroupsAfterDrop() {
+	kept := make([]lookupGroup, 0, len(t.groups))
+	for _, group := range t.groups {
+		if fit, ok, _ := t.fitGroupFrame(group); ok {
+			kept = append(kept, fit)
+		}
+	}
+	t.groups = kept
 }
 
 // dropLookupGroupsOverStack drops, for Auto, lookup groups while a stack
