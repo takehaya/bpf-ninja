@@ -665,7 +665,7 @@ eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
 eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compiles
 ```
 
-No load instruction has the width of a 3-, 5-, 6- or 7-byte field (`vxlan.vni`, `pfcp.node.seq`, `eth.src`). The code generator reads such a field as an integer with two loads that cover only its bytes. Even when the field ends its header or aux entry, no byte outside it is read. You can use these fields without a bit-slice in bracket and `where` comparisons, in arithmetic, in `in [...]`, and in `in @set`. A byte-aligned bit-slice of 3, 5, 6 or 7 bytes is read the same way when its field is narrower than the 4- or 8-byte load that would cover the slice (`vxlan.vni[0:24]`, `ipv6.exts[0]._opts[0:48]`).
+No load instruction has the width of a 3-, 5-, 6- or 7-byte field (`vxlan.vni`, `pfcp.node.seq`, `eth.src`). The code generator reads such a field as an integer with two loads that cover only its bytes. Even when the field ends its header or aux entry, no byte outside it is read. You can use these fields without a bit-slice in bracket and `where` comparisons, in arithmetic, in `in [...]`, and in `in @set`. A byte-aligned 3-, 5-, 6-, or 7-byte slice uses the same path when a 4- or 8-byte load would pass its field (`vxlan.vni[0:24]`, `ipv6.exts[0]._opts[0:48]`).
 
 Two forms are read differently, with the same result. `in @set` on a primary field takes one 4- or 8-byte load when that window fits in the header (`vxlan.vni`, `eth.dst`). A 48-bit field without a bit-slice is compared as a MAC address in a bracket comparison and in `in [...]`.
 
@@ -699,7 +699,7 @@ The type system applies the same rules at every width, but which operations the 
 | `+`, `-` | Yes | Yes: where path (both `field op const` and `field op field`; carry / borrow passed through the stack) |
 | `*` | Yes | No: type error (D-035; write a bit-slice) |
 | `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | Yes | No: type error (D-035; write a bit slice or a CIDR literal) |
-| bit-slice `field[lo:hi]` | Yes: any bit range (single LDX + bswap + shift+mask; two LDX when the range spans 9 bytes). A byte-aligned slice of 3, 5, 6 or 7 bytes takes two LDX that cover exactly its bytes when the 4- or 8-byte load covering it would pass the end of its field (§8.8) | Yes: cmp only, with byte-aligned endpoints (the resolver desugars it into an AND/OR chain) |
+| bit-slice `field[lo:hi]` | Yes: any bit range (single LDX + bswap + shift+mask; two LDX when the range spans 9 bytes). A byte-aligned 3-, 5-, 6-, or 7-byte slice uses two exact LDX when a 4- or 8-byte load would pass its field (§8.8) | Yes: cmp only, with byte-aligned endpoints (the resolver desugars it into an AND/OR chain) |
 
 A cell that says No in the table above is a type error (the resolver rejects it). A well-typed form that the code generator does not wire up (a slice of 65 to 127 bits) returns `ErrNotImplemented`. `Int<128>` arithmetic on an aux field (`srv6.segments[i].addr`) is handled like a primary field. Subexpressions of 64 bits or less (narrow fields, slices up to 64 bits, `tcp.dport * 2`) are computed in 64 bits and zero-extended when they join a 128-bit operand (`ipv6.src + tcp.dport`).
 

@@ -251,7 +251,7 @@ For each slot it wrote, an `ExtractSlot` holds:
 The value written to the slot depends on the width of the field:
 
 - For a 1-, 2-, 4-, or 8-byte field, codegen reads network-order bytes from the packet, converts them with `asm.HostTo(asm.BE, ...)`, and stores the result in host byte order. `setmap.BuildKey` builds keys with `binary.NativeEndian`, so the two match.
-- For a 3-, 5-, 6-, or 7-byte field, or a byte-aligned bit-slice of that width, the key is 4 or 8 bytes, the smallest load width that covers it. Codegen writes the value zero-extended to that width in host byte order, and `StoreSize` is 4 or 8. A primary field with that many bytes left in its header is read in one load of the key's width, and the extra bytes are dropped with a shift. A field at the end of its header, an aux field, or a bit-slice is read the way a comparison reads it, without reading a byte outside the field, and is widened in the register.
+- For a 3-, 5-, 6-, or 7-byte field or byte-aligned slice, codegen zero-extends the value to 4 or 8 bytes in host byte order (`StoreSize` is 4 or 8). When a primary field has that many bytes left in its header, one load and shift suffice. Tail fields, aux fields, and slices use two exact-range loads and widen in a register.
 - For a 16-byte field, codegen writes the bytes as they are on the wire, in two stores of 8 bytes each.
 
 These cases are errors:
