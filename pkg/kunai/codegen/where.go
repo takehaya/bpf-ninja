@@ -2286,22 +2286,20 @@ func (c *whereCtx) genDynamicCIDRv4(w *ir.Condition, ref *ir.FieldRef, fieldByte
 	if prefix < 0 || prefix > 32 {
 		return nil, fmt.Errorf("codegen: IPv4 CIDR prefix %d out of [0,32]", prefix)
 	}
-	jumpOp, _ := ipEqualityJumpOp(w.LiteralOp)
 	if prefix == 0 {
-		if w.LiteralOp == ast.CmpEq {
-			return nil, nil
-		}
-		return constantFail(failLabel), nil
+		return c.genDynamicCIDRZero(w, ref, failLabel)
 	}
 	maskBE := uint32(0xFFFFFFFF) << (32 - prefix)
 	hostBE := binary.BigEndian.Uint32(w.LiteralValue.V4[:]) & maskBE
 	maskLE := uint32(byteSwap(uint64(maskBE), 4))
 	hostLE := uint32(byteSwap(uint64(hostBE), 4))
+	// Both bodies are the equality check (JNE to fail), as in
+	// genLiteralCompareDynamic: whereDynamicMultiByte routes `!=` once.
 	if prefix == 32 {
 		return whereDynamicMultiByte(c, ref, w.LiteralOp, failLabel, func(fail string) asm.Instructions {
 			return append(asm.Instructions{
 				asm.LoadMem(asm.R3, asm.R5, fieldByteOff, asm.Word),
-			}, cmpRegEqU32(jumpOp, hostLE, fail)...)
+			}, cmpRegEqU32(asm.JNE, hostLE, fail)...)
 		})
 	}
 	return whereDynamicMultiByte(c, ref, w.LiteralOp, failLabel, func(fail string) asm.Instructions {
@@ -2314,6 +2312,16 @@ func (c *whereCtx) genDynamicCIDRv4(w *ir.Condition, ref *ir.FieldRef, fieldByte
 	})
 }
 
+// genDynamicCIDRZero is a /0 CIDR on an entry behind a runtime index: every
+// address is a member, so `==` holds exactly when the entry is there (D-031)
+// and `!=` never holds.
+func (c *whereCtx) genDynamicCIDRZero(w *ir.Condition, ref *ir.FieldRef, failLabel string) (asm.Instructions, error) {
+	if w.LiteralOp != ast.CmpEq {
+		return constantFail(failLabel), nil
+	}
+	return whereDynamicMultiByte(c, ref, ast.CmpEq, failLabel, func(string) asm.Instructions { return nil })
+}
+
 func (c *whereCtx) genDynamicCIDRv6(w *ir.Condition, ref *ir.FieldRef, fieldByteOff int16, fieldBytes int, failLabel string) (asm.Instructions, error) {
 	if fieldBytes != 16 {
 		return nil, fmt.Errorf("%w: IPv6 CIDR needs a 16-byte field, got %d-byte %s.%s.%s", ErrNotImplemented, fieldBytes, ref.Layer.Spec.Name, ref.Aux.OutParam, ref.Field.Name)
@@ -2323,10 +2331,7 @@ func (c *whereCtx) genDynamicCIDRv6(w *ir.Condition, ref *ir.FieldRef, fieldByte
 		return nil, fmt.Errorf("codegen: IPv6 CIDR prefix %d out of [0,128]", prefix)
 	}
 	if prefix == 0 {
-		if w.LiteralOp == ast.CmpEq {
-			return nil, nil
-		}
-		return constantFail(failLabel), nil
+		return c.genDynamicCIDRZero(w, ref, failLabel)
 	}
 	maskHighBE, maskLowBE := ipv6PrefixMaskBE(prefix)
 	hostHighBE := binary.BigEndian.Uint64(w.LiteralValue.V6[0:8]) & maskHighBE

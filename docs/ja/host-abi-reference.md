@@ -250,14 +250,14 @@ codegen はフィールドを `SetSlotResolver.SlotFor` が返した slot に書
 slot に書く値はフィールドの幅で変わります。
 
 - 1、2、4、8 バイトのフィールドはパケットの network order のバイト列を読み、`asm.HostTo(asm.BE, ...)` で数値に変換し、ホストの byte order で書き込みます。`setmap.BuildKey` が key を `binary.NativeEndian` で作るため、両者が一致します。
-- 3、5、6、7 バイトの primary のフィールドは覆う幅で読んでから数値に変換し、余分なバイトを shift で切り捨てて書きます。
+- 3、5、6、7 バイトのフィールドと、同じ幅でバイト境界に揃った bit-slice は、それを覆う最小のロード幅である 4 または 8 バイトが key の幅になります。値をその幅に zero-extend し、ホストの byte order で書き込みます。`StoreSize` は 4 または 8 です。header にその幅のバイトが残っている primary のフィールドは key の幅で 1 回読み、余分なバイトを shift で切り捨てます。header の末尾にあるフィールド、aux のフィールド、bit-slice は比較のときと同じ読み方をします。フィールドの外のバイトは読まず、レジスタの中で値を広げます。
 - 16 バイトのフィールドは wire 上のバイト列をそのまま 8 バイトずつ 2 回に分けて書きます。
 
 次の場合はエラーになります。
 
 - ホストが `SetSlots` を渡していません。`ErrNotImplemented` です。
 - `HasSet` が偽か、`SlotFor` の `ok` が偽です。
-- slot が kunai の領域にある、または大きさがフィールドの幅と異なります。
+- slot が kunai の領域にある、または大きさが key の幅と異なります。
 - 同じ set の同じ key のフィールドを 2 回書いています。
 - alternation の選択肢の中に `in @set` があります。これは resolver のエラーです。
 

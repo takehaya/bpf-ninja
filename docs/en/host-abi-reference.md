@@ -251,14 +251,14 @@ For each slot it wrote, an `ExtractSlot` holds:
 The value written to the slot depends on the width of the field:
 
 - For a 1-, 2-, 4-, or 8-byte field, codegen reads network-order bytes from the packet, converts them with `asm.HostTo(asm.BE, ...)`, and stores the result in host byte order. `setmap.BuildKey` builds keys with `binary.NativeEndian`, so the two match.
-- For a 3-, 5-, 6-, or 7-byte primary field, codegen reads the covering width, converts it to a number, drops the extra bytes with a shift, and writes it.
+- For a 3-, 5-, 6-, or 7-byte field, or a byte-aligned bit-slice of that width, the key is 4 or 8 bytes, the smallest load width that covers it. Codegen writes the value zero-extended to that width in host byte order, and `StoreSize` is 4 or 8. A primary field with that many bytes left in its header is read in one load of the key's width, and the extra bytes are dropped with a shift. A field at the end of its header, an aux field, or a bit-slice is read the way a comparison reads it, without reading a byte outside the field, and is widened in the register.
 - For a 16-byte field, codegen writes the bytes as they are on the wire, in two stores of 8 bytes each.
 
 These cases are errors:
 
 - The host did not pass `SetSlots`. This is `ErrNotImplemented`.
 - `HasSet` is false, or the `ok` of `SlotFor` is false.
-- The slot is in kunai's region, or its size differs from the width of the field.
+- The slot is in kunai's region, or its size differs from the width of the key.
 - The same key field of the same set is written twice.
 - `in @set` appears inside an alternative of an alternation. This is a resolver error.
 

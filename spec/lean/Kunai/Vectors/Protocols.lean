@@ -1420,6 +1420,67 @@ vector ipv6ExtsIndexWritebackSlotUntagged := {
   ast := { layers := vlanOptIPv6 [], cond := some (cmp (extsAtNh "_opts") .eq (k 0x010203040506)) },
   packet := eth 0x86DD ++ nhOneExts, expected := .accept [] }
 
+-- A CIDR literal on an entry behind a runtime index: `==` and `!=` are subnet
+-- membership and its negation, and an absent entry is false for both (D-031).
+def extsAtNhOpts32 : FieldPath :=
+  ⟨[("ipv6", none), ("exts", some (.field ["ipv6", "next_header"])), ("_opts", some (.slice 0 32))]⟩
+def extsNhCidr (op : CmpOp) (a : BitVec 32) (plen : Nat) : Filter :=
+  { layers := ipv6Only, cond := some (.litCmp extsAtNhOpts32 op (.cidr4 a plen)) }
+def extsNhCidrAbsent (op : CmpOp) (plen : Nat) : Filter :=
+  { layers := ipv6L, cond := some (.litCmp extsAtNhOpts32 op (.cidr4 0 plen)) }
+vector ipv6ExtsIndexCidr32 := {
+  id := "ipv6-exts-index-cidr32", ast := extsNhCidr .eq 0x01020304 32,
+  packet := eth 0x86DD ++ nhOneExts, expected := .accept [], note := "the entry's first four bytes are 1.2.3.4" }
+vector ipv6ExtsIndexCidr32Miss := {
+  id := "ipv6-exts-index-cidr32-miss", ast := extsNhCidr .eq 0 32,
+  packet := eth 0x86DD ++ nhOneExts, expected := .reject }
+vector ipv6ExtsIndexCidr32Ne := {
+  id := "ipv6-exts-index-cidr32-ne", ast := extsNhCidr .ne 0x01020304 32,
+  packet := eth 0x86DD ++ nhOneExts, expected := .reject, note := "!= on the matching /32 (Go once inverted this arm)" }
+vector ipv6ExtsIndexCidr32NeOther := {
+  id := "ipv6-exts-index-cidr32-ne-other", ast := extsNhCidr .ne 0 32,
+  packet := eth 0x86DD ++ nhOneExts, expected := .accept [] }
+vector ipv6ExtsIndexCidr32NeAbsent := {
+  id := "ipv6-exts-index-cidr32-ne-absent", ast := extsNhCidrAbsent .ne 32,
+  packet := hbhTcp, expected := .reject, note := "entry 6 is absent: false for != too (D-031)" }
+vector ipv6ExtsIndexCidr24 := {
+  id := "ipv6-exts-index-cidr24", ast := extsNhCidr .eq 0x01020300 24,
+  packet := eth 0x86DD ++ nhOneExts, expected := .accept [] }
+vector ipv6ExtsIndexCidr24Ne := {
+  id := "ipv6-exts-index-cidr24-ne", ast := extsNhCidr .ne 0x01020300 24,
+  packet := eth 0x86DD ++ nhOneExts, expected := .reject }
+vector ipv6ExtsIndexCidr24NeOther := {
+  id := "ipv6-exts-index-cidr24-ne-other", ast := extsNhCidr .ne 0x01020400 24,
+  packet := eth 0x86DD ++ nhOneExts, expected := .accept [] }
+vector ipv6ExtsIndexCidr0 := {
+  id := "ipv6-exts-index-cidr0", ast := extsNhCidr .eq 0 0,
+  packet := eth 0x86DD ++ nhOneExts, expected := .accept [] }
+vector ipv6ExtsIndexCidr0Absent := {
+  id := "ipv6-exts-index-cidr0-absent", ast := extsNhCidrAbsent .eq 0,
+  packet := hbhTcp, expected := .reject, note := "a /0 holds every address, but entry 6 is absent (D-031)" }
+vector ipv6ExtsIndexCidr0Ne := {
+  id := "ipv6-exts-index-cidr0-ne", ast := extsNhCidr .ne 0 0,
+  packet := eth 0x86DD ++ nhOneExts, expected := .reject }
+def segLastCidr (op : CmpOp) (a : Nat) (plen : Nat) : Filter :=
+  { layers := srv6L, cond := some (.litCmp (seg (.field ["srv6", "last_entry"])) op (.cidr6 (BitVec.ofNat 128 a) plen)) }
+vector srv6DynCidr128 := {
+  id := "srv6-segments-dynamic-cidr128", ast := segLastCidr .eq s2 128, packet := srv6Two, expected := .accept [] }
+vector srv6DynCidr128Ne := {
+  id := "srv6-segments-dynamic-cidr128-ne", ast := segLastCidr .ne s2 128, packet := srv6Two, expected := .reject }
+vector srv6DynCidr128NeOther := {
+  id := "srv6-segments-dynamic-cidr128-ne-other", ast := segLastCidr .ne s1 128, packet := srv6Two, expected := .accept [],
+  note := "the two addresses differ in the low half only" }
+vector srv6DynCidr16Ne := {
+  id := "srv6-segments-dynamic-cidr16-ne", ast := segLastCidr .ne 0xfc000000000000000000000000000000 16,
+  packet := srv6Two, expected := .reject }
+vector srv6DynCidr16NeOther := {
+  id := "srv6-segments-dynamic-cidr16-ne-other", ast := segLastCidr .ne 0xfd000000000000000000000000000000 16,
+  packet := srv6Two, expected := .accept [] }
+vector srv6DynCidr0Absent := {
+  id := "srv6-segments-dynamic-cidr0-absent",
+  ast := { layers := srv6L, cond := some (.litCmp segLeft .eq (.cidr6 0 0)) },
+  packet := srv6Pkt 1 [s1, s2] (segsLeft := 2), expected := .reject, note := "segments_left = 2 names an entry that was not extracted (D-031)" }
+
 def wideFieldIntVectors : List Vector := [
   vxlanPredVni, vxlanPredVniMiss, vxlanPredVniNe, vxlanPredVniLt, vxlanPredVniGt,
   vxlanPredVniNegative, vxlanPredVniNegativeMiss, vxlanPredVniInList, vxlanPredVniInListMiss,
@@ -1439,7 +1500,12 @@ def wideFieldIntVectors : List Vector := [
   ipv6ExtsBracketWalkedOptsSlice, ipv6ExtsBracketWalkedOptsSliceAbsent, predInSetIPv6ExtsOptsSlice,
   vxlanPredVniSlice, vxlanPredVniSliceMiss, vxlanPredVniSliceInSet,
   ipv6ExtsIndexWriteback, ipv6ExtsIndexWritebackPresent, ipv6ExtsIndexWritebackNextHeader,
-  ipv6ExtsIndexWritebackSlot, ipv6ExtsIndexWritebackSlotPresent, ipv6ExtsIndexWritebackSlotUntagged]
+  ipv6ExtsIndexWritebackSlot, ipv6ExtsIndexWritebackSlotPresent, ipv6ExtsIndexWritebackSlotUntagged,
+  ipv6ExtsIndexCidr32, ipv6ExtsIndexCidr32Miss, ipv6ExtsIndexCidr32Ne, ipv6ExtsIndexCidr32NeOther,
+  ipv6ExtsIndexCidr32NeAbsent, ipv6ExtsIndexCidr24, ipv6ExtsIndexCidr24Ne, ipv6ExtsIndexCidr24NeOther,
+  ipv6ExtsIndexCidr0, ipv6ExtsIndexCidr0Absent, ipv6ExtsIndexCidr0Ne,
+  srv6DynCidr128, srv6DynCidr128Ne, srv6DynCidr128NeOther, srv6DynCidr16Ne, srv6DynCidr16NeOther,
+  srv6DynCidr0Absent]
 
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
