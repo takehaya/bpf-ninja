@@ -95,7 +95,14 @@ func TestNotImplementedBoundaries(t *testing.T) {
 		// window over its bits from the header (traffic_class is at bit 4).
 		{"inset-subbyte-field-slice", "eth/ipv6[traffic_class[0:4] in @k]/tcp", keySlotCaps(1), "", "dsl-usage.md 集合"},
 		{"inset-dscp-slice", "eth/ipv6[traffic_class[0:6] in @k]/tcp", keySlotCaps(2), "", "dsl-usage.md 集合"},
-		{"inset-aux-six-byte-field", "eth/ipv6[exts[0]._opts in @k]/tcp", keySlotCaps(8), "a key window for it is not wired", "dsl-types.md 13.7"},
+		// dsl-types.md 8.8: a byte-aligned 3- or 6-byte aux field is read in
+		// its own bytes, as a set key too; a field off a byte boundary
+		// whose window leaves its entry stays refused (D-044).
+		{"inset-aux-six-byte-field", "eth/ipv6[exts[0]._opts in @k]/tcp", keySlotCaps(8), "", "dsl-types.md 8.8"},
+		{"inset-aux-six-byte-field-walked", "eth/ipv6[exts[1]._opts in @k]/tcp", keySlotCaps(8), "", "dsl-types.md 8.8"},
+		{"inset-aux-three-byte-field", "eth/ipv4/udp/pfcp[node.seq in @k]", keySlotCaps(4), "", "dsl-types.md 8.8"},
+		{"aux-unaligned-window-past-entry", "eth/ipv4/gre/erspan where erspan.v2.index == 7", nil, "past its 4-byte entry", "dsl-types.md 8.8"},
+		{"aux-unaligned-window-past-entry-bracket", "eth/ipv4/gre/erspan[v2.index == 7]", nil, "past its 4-byte entry", "dsl-types.md 8.8"},
 		{"inset-subbyte-field", "eth/ipv6[traffic_class in @k]/tcp", keySlotCaps(2), "", "dsl-usage.md 集合"},
 		// An option field off a byte boundary (OVN ingress_port, bits
 		// 33..48 of the option) reads the window over its bits.

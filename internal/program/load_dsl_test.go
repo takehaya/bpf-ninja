@@ -281,6 +281,25 @@ var dslEntryExprs = []string{
 	"eth/vlan/qinq/ipv4/tcp",
 	"eth/qinq+/ipv4/tcp",
 	"eth/qinq*/ipv4/tcp",
+	// 3- and 6-byte fields read in their own bytes (two loads below one
+	// bounds proof): a bracket compare, an in-list and an ordered compare,
+	// where arithmetic, a gated aux under or / not, a 48-bit operand next
+	// to a 128-bit one, and an extension entry at a constant and at a
+	// walked offset.
+	"eth/ipv4@outer/udp/vxlan[vni==100]/eth/ipv4@inner/tcp[dport==80]",
+	"eth/ipv4/udp/vxlan[vni > 100]",
+	"eth/ipv4/udp/vxlan where vxlan.vni + 1 == 101",
+	"eth/ipv4/udp/geneve[vni in [100, 200..300]]",
+	"eth/nsh[spi==100]/ipv4/tcp",
+	"eth/ipv4/udp/pfcp[sess.seq == 9]",
+	"eth/ipv4/udp/pfcp where pfcp.node.seq == 7 or pfcp.sess.seq == 9",
+	"eth/ipv4/udp/pfcp where not (pfcp.node.seq == 7)",
+	"eth/ipv4/tcp where eth.src + 1 == eth.dst",
+	"eth/ipv4/tcp where eth.src < eth.dst",
+	"eth/arp where arp.tha == 0",
+	"eth/ipv6/tcp where ipv6.src + eth.src == ipv6.dst",
+	"eth/ipv6/tcp where ipv6.exts[0]._opts == 0",
+	"eth/ipv6/tcp where ipv6.exts[1]._opts == 0",
 }
 
 // dslExitExprs covers fexit-specific constructs (action atoms) plus a
@@ -322,6 +341,9 @@ var dslTCEntryExprs = []string{
 	"eth/ipv4/tcp where any(ipv4.options.RR.addrs.addr == 192.168.0.0/16)",
 	// AH variable advance on tc skb context.
 	"eth/ipv4/ah/tcp",
+	// A 3-byte field and a 6-byte aux field read as two chunks.
+	"eth/ipv4/udp/vxlan[vni==100]",
+	"eth/ipv6/tcp where ipv6.exts[1]._opts == 0",
 }
 
 // dslTCExitExprs covers tc clsact fexit-side action atoms. Every

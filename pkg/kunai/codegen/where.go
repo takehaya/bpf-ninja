@@ -2623,13 +2623,22 @@ func dynamicOffsetAuxEntryOff(f *ir.FieldRef) (int, error) {
 // responsible for HostTo if a multi-byte field needs byte-swap). R5 is
 // clobbered (the scalar offset); R0/R1 are only read.
 func emitDynamicAuxByteLoad(slot int16, byteOff int, size asm.Size, failLabel string) asm.Instructions {
+	n := int32(size.Sizeof())
+	return append(emitDynamicAuxEnd(slot, byteOff, n, failLabel),
+		asm.LoadMem(asm.R3, asm.R3, int16(-n), size))
+}
+
+// emitDynamicAuxEnd is emitDynamicAuxByteLoad up to its load: it leaves
+// R3 = the address one past the n bytes at `slot + byteOff`, proved
+// inside the scratch window (boundedScalarEnd), so the caller loads at
+// R3-n .. R3-1. An absent option jumps to failLabel; R5 is clobbered.
+func emitDynamicAuxEnd(slot int16, byteOff int, n int32, failLabel string) asm.Instructions {
 	insns := asm.Instructions{
 		asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord),
 		asm.JEq.Imm(asm.R3, dynamicAuxSentinel, failLabel),
 	}
 	insns = append(insns, foldOffsetIntoScalar(asm.R5, asm.R3, int32(byteOff), failLabel)...)
-	insns = append(insns, boundedScalarLoad(asm.R3, asm.R0, asm.R5, asm.R1, size, failLabel)...)
-	return insns
+	return append(insns, boundedScalarEnd(asm.R3, asm.R0, asm.R5, asm.R1, n, failLabel)...)
 }
 
 // whereDynamicMultiByte emits the address compute (R5 = element

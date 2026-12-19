@@ -842,10 +842,21 @@ func foldOffsetIntoScalar(dst, src asm.Register, off int32, failLabel string) as
 
 // boundedScalarLoad emits a `size`-byte load from scratchStart +
 // scalar into dst, using the cbpfc-style end-pointer + LoadMem(-size)
-// pattern wrapped in a scalar pre-clamp. dst doubles as the pointer
-// scratch and final load destination. The scalar MUST be non-negative
-// — pair with foldOffsetIntoScalar when the source byte offset can
-// go negative.
+// pattern wrapped in a scalar pre-clamp (boundedScalarEnd). dst doubles
+// as the pointer scratch and final load destination. The scalar MUST be
+// non-negative — pair with foldOffsetIntoScalar when the source byte
+// offset can go negative.
+func boundedScalarLoad(dst, scratchStart, scalar, scratchEnd asm.Register, size asm.Size, failLabel string) asm.Instructions {
+	sizeBytes := int32(size.Sizeof())
+	return append(boundedScalarEnd(dst, scratchStart, scalar, scratchEnd, sizeBytes, failLabel),
+		asm.LoadMem(dst, dst, int16(-sizeBytes), size))
+}
+
+// boundedScalarEnd leaves dst = scratchStart + scalar + n, the address
+// one past an n-byte window, with the window proved inside the scratch
+// buffer: a load of any size at dst-n .. dst-1 is then in bounds.
+// boundedScalarLoad reads the whole window in one LDX; a field no single
+// LDX covers reads it in two (emitScalarFieldLoad).
 //
 // Two register kinds reach this helper. For PTR_TO_PACKET the end-
 // pointer JGT alone is sufficient (the verifier specially narrows
@@ -853,13 +864,12 @@ func foldOffsetIntoScalar(dst, src asm.Register, off int32, failLabel string) as
 // verifier does NOT narrow the variable component through pointer
 // comparison, so the access end retains the pre-comparison umax and
 // the LDX falls one byte past vs. The pre-clamp `JGT scalar,
-// ScratchBufSize - sizeBytes, fail` pins scalar.umax tight enough
-// that scratchStart + scalar + sizeBytes stays within vs even when
+// ScratchBufSize - n, fail` pins scalar.umax tight enough
+// that scratchStart + scalar + n stays within vs even when
 // the pointer-side JGT propagates nothing — fixes the entry / exit
 // hook path which uses a per-CPU map_value scratch.
-func boundedScalarLoad(dst, scratchStart, scalar, scratchEnd asm.Register, size asm.Size, failLabel string) asm.Instructions {
-	sizeBytes := int32(size.Sizeof())
-	insns := asm.Instructions{asm.JGT.Imm(scalar, int32(ScratchBufSize)-sizeBytes, failLabel)}
+func boundedScalarEnd(dst, scratchStart, scalar, scratchEnd asm.Register, n int32, failLabel string) asm.Instructions {
+	insns := asm.Instructions{asm.JGT.Imm(scalar, int32(ScratchBufSize)-n, failLabel)}
 	if dst == scalar {
 		// Preserve the offset when the caller reuses its scalar as the
 		// address/result register. No other scratch register is needed.
@@ -868,9 +878,8 @@ func boundedScalarLoad(dst, scratchStart, scalar, scratchEnd asm.Register, size 
 		insns = append(insns, asm.Mov.Reg(dst, scratchStart), asm.Add.Reg(dst, scalar))
 	}
 	return append(insns,
-		asm.Add.Imm(dst, sizeBytes),
+		asm.Add.Imm(dst, n),
 		asm.JGT.Reg(dst, scratchEnd, failLabel),
-		asm.LoadMem(dst, dst, int16(-sizeBytes), size),
 	)
 }
 
@@ -2720,22 +2729,32 @@ func emitFieldLoadTo(dst asm.Register, anchor layerAnchor, fieldOff int, size as
 		return asm.Instructions{asm.LoadMem(dst, asm.R10, anchor.WriteBackSlot, asm.DWord)}
 	}
 	sizeBytes := int32(size.Sizeof())
+	return append(emitFieldEnd(dst, anchor, fieldOff, sizeBytes, failLabel),
+		asm.LoadMem(dst, dst, int16(-sizeBytes), size))
+}
+
+// emitFieldEnd leaves dst = the address one past the n bytes at fieldOff
+// from the anchor, with those bytes proved inside the scratch window, so
+// a load at dst-n .. dst-1 is in bounds; dst is the only register
+// written. It does not consult the write-back overlay: emitFieldLoadTo
+// does for its single load, and the one other caller reads a 3-, 5-, 6-
+// or 7-byte field, which never contains the written-back byte (an 8-bit
+// field of its own).
+func emitFieldEnd(dst asm.Register, anchor layerAnchor, fieldOff int, n int32, failLabel string) asm.Instructions {
 	switch {
 	case anchor.UseSlot:
 		insns := asm.Instructions{asm.LoadMem(dst, asm.R10, anchor.SlotOff, asm.DWord)}
 		insns = append(insns, foldOffsetIntoScalar(dst, dst, int32(fieldOff), failLabel)...)
-		return append(insns, boundedScalarLoad(dst, asm.R0, dst, asm.R1, size, failLabel)...)
+		return append(insns, boundedScalarEnd(dst, asm.R0, dst, asm.R1, n, failLabel)...)
 	case anchor.UseR4:
 		// emitBoundedLoad's shape, folded straight into dst.
 		insns := foldOffsetIntoScalar(dst, offsetBase, int32(fieldOff), failLabel)
-		return append(insns, boundedScalarLoad(dst, asm.R0, dst, asm.R1, size, failLabel)...)
+		return append(insns, boundedScalarEnd(dst, asm.R0, dst, asm.R1, n, failLabel)...)
 	default:
-		totalOff := int32(anchor.AbsOffset+fieldOff) + sizeBytes
 		return asm.Instructions{
 			asm.Mov.Reg(dst, asm.R0),
-			asm.Add.Imm(dst, totalOff), // dst = R0 + absOff + fieldOff + size
+			asm.Add.Imm(dst, int32(anchor.AbsOffset+fieldOff)+n), // dst = R0 + absOff + fieldOff + n
 			asm.JGT.Reg(dst, asm.R1, failLabel),
-			asm.LoadMem(dst, dst, int16(-sizeBytes), size),
 		}
 	}
 }
@@ -3048,9 +3067,9 @@ func scalarFieldWindow(ref *ir.FieldRef) (off, bytes int, err error) {
 
 // emitScalarFieldLoad reads the window covering a field of at most 8
 // bytes, or a slice straddling 9 (below), into R3, little-endian and
-// unnormalised, and returns its width.
+// unnormalised, and returns its width and the size of the load into R3.
 // An option the walk located is read off its recorded position
-// (emitDynamicAuxByteLoad: the sentinel means absent). A field at a
+// (emitDynamicAuxEnd: the sentinel means absent). A field at a
 // runtime offset (a dynamic index, or an entry past variable-length
 // ones) goes through site.entryAddr, which leaves R5 at the entry start
 // and needs no gating (the walk extracted the entry). Any other field
@@ -3060,9 +3079,15 @@ func scalarFieldWindow(ref *ir.FieldRef) (off, bytes int, err error) {
 // site reading no option, the one bpf_loop callbacks replay bracket
 // predicates with, keeps it off the stack.
 //
-// A slice straddling 9 bytes (sliceSplitsLoad) reads its first 8 into
-// R3 as a DWord and the ninth into R2, which emitFieldValue folds in;
-// the caller appends emitFieldValue before anything else touches R2.
+// Two shapes leave a second register for emitFieldValue to fold in, so
+// the caller appends emitFieldValue before anything else touches R2. A
+// slice straddling 9 bytes (sliceSplitsLoad) reads its first 8 into R3
+// as a DWord and the ninth into R2. A byte-aligned 3-, 5-, 6- or 7-byte
+// field (isMultiChunkBytes) has no LDX of its own size and a wider one
+// would read past it, which for a field ending its header or entry may
+// be past the packet: its bytes are proved in bounds once and read as
+// two chunks (fieldLoadChunks), the trailing one into R2 and the leading
+// one into R3.
 func emitScalarFieldLoad(ref *ir.FieldRef, site fieldLoadSite) (asm.Instructions, int, asm.Size, error) {
 	ref = splitBareField(ref)
 	off, bytes, err := scalarFieldWindow(ref)
@@ -3072,10 +3097,14 @@ func emitScalarFieldLoad(ref *ir.FieldRef, site fieldLoadSite) (asm.Instructions
 	if bytes == sliceSplitWindow {
 		return emitSplitSliceLoad(ref, site, off)
 	}
-	size, err := asmSizeFor(bytes)
+	lead, tail, err := fieldLoadChunks(bytes)
 	if err != nil {
 		return nil, 0, 0, err
 	}
+	// The field's first byte sits at base+baseOff: below the end pointer
+	// the bounds proof leaves in R3, or inside the entry R5 points at.
+	var insns asm.Instructions
+	base, baseOff := asm.R3, -bytes
 	switch {
 	case dynamicAuxLayoutOf(ref) != nil:
 		var slot int16
@@ -3086,19 +3115,55 @@ func emitScalarFieldLoad(ref *ir.FieldRef, site fieldLoadSite) (asm.Instructions
 		if !ok {
 			return nil, 0, 0, fmt.Errorf("codegen: option %s.%s not in the demand set", ref.Layer.Spec.Name, ref.Aux.OutParam)
 		}
-		return emitDynamicAuxByteLoad(slot, off, size, site.fail), bytes, size, nil
+		insns = emitDynamicAuxEnd(slot, off, int32(bytes), site.fail)
 	case needsEntryAddress(ref):
-		addr, err := site.entryAddr(ref, site.gate, site.fail)
+		insns, err = site.entryAddr(ref, site.gate, site.fail)
 		if err != nil {
 			return nil, 0, 0, err
 		}
-		return append(addr, asm.LoadMem(asm.R3, asm.R5, int16(off), size)), bytes, size, nil
+		base, baseOff = asm.R5, off
+	default:
+		if ref.Aux != nil {
+			insns = emitAuxGating(ref.Aux.Gating, site.gate, site.fail)
+		}
+		if tail == asm.InvalidSize {
+			return append(insns, emitFieldLoad(site.load, off, lead)...), bytes, lead, nil
+		}
+		insns = append(insns, emitFieldEnd(asm.R3, site.load, off, int32(bytes), dslReject)...)
 	}
-	var insns asm.Instructions
-	if ref.Aux != nil {
-		insns = append(insns, emitAuxGating(ref.Aux.Gating, site.gate, site.fail)...)
+	if tail != asm.InvalidSize {
+		insns = append(insns, asm.LoadMem(asm.R2, base, int16(baseOff+bytes-tail.Sizeof()), tail))
 	}
-	return append(insns, emitFieldLoad(site.load, off, size)...), bytes, size, nil
+	return append(insns, asm.LoadMem(asm.R3, base, int16(baseOff), lead)), bytes, lead, nil
+}
+
+// isMultiChunkBytes reports whether a byte-aligned field of this many
+// bytes has no LDX of its own size and is read as two chunks
+// (fieldLoadChunks).
+func isMultiChunkBytes(bytes int) bool {
+	return bytes == 3 || bytes == 5 || bytes == 6 || bytes == 7
+}
+
+// fieldLoadChunks is how emitScalarFieldLoad reads a window of `bytes`
+// bytes: `lead` is the size of the load at the window's first byte, and
+// `tail` that of a second load ending on its last byte, asm.InvalidSize
+// for a window one LDX covers. A 3-, 5- or 6-byte field splits into 2+1,
+// 4+1 or 4+2. A 7-byte field reads two Words that share its fourth byte:
+// both loads stay inside the field, and emitFieldValue ORs the shared
+// byte onto itself.
+func fieldLoadChunks(bytes int) (lead, tail asm.Size, err error) {
+	switch bytes {
+	case 3:
+		return asm.Half, asm.Byte, nil
+	case 5:
+		return asm.Word, asm.Byte, nil
+	case 6:
+		return asm.Word, asm.Half, nil
+	case 7:
+		return asm.Word, asm.Word, nil
+	}
+	lead, err = asmSizeFor(bytes)
+	return lead, asm.InvalidSize, err
 }
 
 // emitSplitSliceLoad is emitScalarFieldLoad for a slice whose window,
@@ -3132,7 +3197,9 @@ func emitSplitSliceLoad(ref *ir.FieldRef, site fieldLoadSite, off int) (asm.Inst
 // the field's numeric value: host byte order, then a slice or a sub-byte
 // field shifted and masked down to its bits. A slice straddling 9 bytes
 // shifts the bits before it out of the first 8, takes the rest from the
-// ninth byte in R2, and drops the bits after it.
+// ninth byte in R2, and drops the bits after it. A 3-, 5-, 6- or 7-byte
+// field is its leading chunk in R3 shifted above the bytes that follow
+// it, ORed with its trailing chunk in R2 (fieldLoadChunks).
 func emitFieldValue(ref *ir.FieldRef, bytes int, size asm.Size) asm.Instructions {
 	ref = splitBareField(ref)
 	if sliceSplitsLoad(ref) {
@@ -3148,6 +3215,16 @@ func emitFieldValue(ref *ir.FieldRef, bytes int, size asm.Size) asm.Instructions
 			insns = append(insns, asm.RSh.Imm(asm.R3, int32(64-w)))
 		}
 		return insns
+	}
+	if _, tail, _ := fieldLoadChunks(bytes); tail != asm.InvalidSize {
+		insns := asm.Instructions{
+			asm.HostTo(asm.BE, asm.R3, size),
+			asm.LSh.Imm(asm.R3, int32(8*(bytes-size.Sizeof()))),
+		}
+		if tail != asm.Byte {
+			insns = append(insns, asm.HostTo(asm.BE, asm.R2, tail))
+		}
+		return append(insns, asm.Or.Reg(asm.R3, asm.R2))
 	}
 	var insns asm.Instructions
 	if bytes > 1 {

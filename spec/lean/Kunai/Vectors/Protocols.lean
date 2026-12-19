@@ -79,11 +79,9 @@ vector pfcpBracketSeidAbsent := {
   id := "pfcp-pred-sess-seid-absent", ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "pfcp", preds := [.cmp (fp ["sess", "seid"]) .ne (.int 0)] }] },
   packet := pfcpHeartbeat, expected := .reject, note := "a bracket on an absent aux is false (D-003)" }
 vector pfcpNodeSeq := {
-  id := "pfcp-node-seq", ast := pfcpW (cmp (fa ["pfcp", "node", "seq"]) .eq (k 7)), packet := pfcpHeartbeat, expected := .accept [],
-  goStatus := .notImplemented, note := "D-040: Go reads no 3-byte aux field" }
+  id := "pfcp-node-seq", ast := pfcpW (cmp (fa ["pfcp", "node", "seq"]) .eq (k 7)), packet := pfcpHeartbeat, expected := .accept [] }
 vector pfcpSessSeq := {
-  id := "pfcp-sess-seq", ast := pfcpW (cmp (fa ["pfcp", "sess", "seq"]) .eq (k 9)), packet := pfcpEstab, expected := .accept [],
-  goStatus := .notImplemented, note := "D-040: Go reads no 3-byte aux field" }
+  id := "pfcp-sess-seq", ast := pfcpW (cmp (fa ["pfcp", "sess", "seq"]) .eq (k 9)), packet := pfcpEstab, expected := .accept [] }
 vector pfcpTruncCommon := {
   id := "pfcp-truncated-common", ast := { layers := pfcpL }, packet := pfcpHeartbeat.take 45, expected := .reject,
   note := "3 of the 4 common bytes" }
@@ -217,8 +215,7 @@ vector arpTpaCidrMiss := {
 vector arpSha := {
   id := "arp-where-sha", ast := arpW (.litCmp (ff "arp" "sha") .eq (.mac 0x66778899aabb)), packet := arpPkt, expected := .accept [] }
 vector arpThaInt := {
-  id := "arp-where-tha-int", ast := arpW (cmp (fld "arp" "tha") .eq (k 0)), packet := arpPkt, expected := .accept [],
-  goStatus := .notImplemented, note := "D-042: Go compares no 6-byte field with an integer (a MAC literal works)" }
+  id := "arp-where-tha-int", ast := arpW (cmp (fld "arp" "tha") .eq (k 0)), packet := arpPkt, expected := .accept [] }
 vector arpReply := {
   id := "arp-where-reply", ast := arpW (.and (cmp (fld "arp" "oper") .eq (k 2)) (.litCmp (ff "arp" "tha") .eq (.mac 0x66778899aabb))),
   packet := arpPkt (arpHdr (oper := 2) (sha := 0x020000000001) (spa := 0x0a000002) (tha := 0x66778899aabb) (tpa := 0x0a000001)),
@@ -345,8 +342,7 @@ vector nshCtxBracket := {
 vector nshMd1ExistsAbsent := {
   id := "nsh-md1-exists-absent", ast := nshW (.fieldExists (fp ["nsh", "md1"])), packet := nshPkt (nshMd2 1), expected := .reject }
 vector nshSpi := {
-  id := "nsh-where-spi", ast := nshW (cmp (fld "nsh" "spi") .eq (k 100)), packet := nshPkt (nshMd1 1), expected := .accept [],
-  goStatus := .notImplemented, note := "D-043: Go reads no 3-byte field in a comparison (as vxlan.vni)" }
+  id := "nsh-where-spi", ast := nshW (cmp (fld "nsh" "spi") .eq (k 100)), packet := nshPkt (nshMd1 1), expected := .accept [] }
 vector nshTruncBase := {
   id := "nsh-truncated-base", ast := { layers := [P "eth", P "nsh"] }, packet := (nshPkt (nshMd1 1)).take 19, expected := .reject }
 vector nshTruncMd1 := {
@@ -1149,8 +1145,208 @@ def qinqStackVectors : List Vector := [
   qinqTcPlusReject, qinqTcQinqQinqReject, qinqTcVlanQinqReject, qinqTcStarAccept, qinqTcOptQinqOptAccept,
   qinqTcOptVlanOptQinqAccept, qinqTcWireQinqQinq, qinqTcWireVlanQinq]
 
+-- 3- and 6-byte fields as integers (D-036) -------------------------------------
+-- The bundled vocabulary has no 5- or 7-byte field; Go tests those widths
+-- with a vocabulary of its own (dsltest TestMultiChunk*).
+
+def vxlanPred (p : Predicate) : Filter :=
+  { layers := [P "eth", P "ipv4", P "udp", .proto { name := "vxlan", preds := [p] }, P "eth", P "ipv4", P "tcp"] }
+def vxlanW (w : Where) : Filter :=
+  { layers := [P "eth", P "ipv4", P "udp", P "vxlan", P "eth", P "ipv4", P "tcp"], cond := some w }
+def vxlanVni := fld "vxlan" "vni"
+/-- `vxlanPkt` with every VNI bit set. -/
+def vxlanMaxVniPkt : Packet :=
+  eth 0x0800 ++ ipv4 17 ++ udp 1234 4789 ++ vxlan 0xffffff ++ eth 0x0800 ++ ipv4 6 ++ tcp 12345 80 ++ payload 5
+def genevePred (p : Predicate) : Filter :=
+  { layers := [P "eth", P "ipv4", P "udp", .proto { name := "geneve", preds := [p] }] }
+def pfcpPred (p : Predicate) : Filter :=
+  { layers := [P "eth", P "ipv4", P "udp", .proto { name := "pfcp", preds := [p] }] }
+def pfcpNodeSeqEq (n : Int) : Where := cmp (fa ["pfcp", "node", "seq"]) .eq (k n)
+def pfcpSessSeqEq (n : Int) : Where := cmp (fa ["pfcp", "sess", "seq"]) .eq (k n)
+def ethW (w : Where) : Filter := { layers := [P "eth"], cond := some w }
+def ethSrc := fld "eth" "src"
+def ethDst := fld "eth" "dst"
+/-- A frame with the two addresses given; the payload keeps it above the 14-byte header. -/
+def ethAddrPkt (dst src : Nat) : Packet := eth 0x0800 (dst := dst) (src := src) ++ payload 46
+def ipv6OptsBr (i : Nat) : FieldPath := ⟨[("exts", some (.nat i)), ("_opts", none)]⟩
+def ipv6OptsWhere (i : Nat) : Arith := Arith.field ⟨[("ipv6", none), ("exts", some (.nat i)), ("_opts", none)]⟩
+/-- TCP over IPv6 whose destination is the source plus the Ethernet source address. -/
+def ipv6DstSrcPlusMac : Packet :=
+  eth 0x86DD ++ ipv6 6 (dst := 0xfc00000000000000000066778899aabc) ++ tcp 12345 80 ++ payload 5
+def ipv6SrcPlusMacEqDst : Where := cmp (.bin .add (fld "ipv6" "src") ethSrc) .eq (fld "ipv6" "dst")
+
+vector vxlanPredVni := {
+  id := "vxlan-pred-vni", ast := vxlanPred (.cmp (f "vni") .eq (.int 100)),
+  packet := vxlanPkt, expected := .accept [] }
+vector vxlanPredVniMiss := {
+  id := "vxlan-pred-vni-miss", ast := vxlanPred (.cmp (f "vni") .eq (.int 101)),
+  packet := vxlanPkt, expected := .reject }
+vector vxlanPredVniNe := {
+  id := "vxlan-pred-vni-ne", ast := vxlanPred (.cmp (f "vni") .ne (.int 100)),
+  packet := vxlanPkt, expected := .reject }
+vector vxlanPredVniLt := {
+  id := "vxlan-pred-vni-lt", ast := vxlanPred (.cmp (f "vni") .lt (.int 101)),
+  packet := vxlanPkt, expected := .accept [] }
+vector vxlanPredVniGt := {
+  id := "vxlan-pred-vni-gt", ast := vxlanPred (.cmp (f "vni") .gt (.int 100)),
+  packet := vxlanPkt, expected := .reject }
+vector vxlanPredVniNegative := {
+  id := "vxlan-pred-vni-negative", ast := vxlanPred (.cmp (f "vni") .eq (.int (-1))),
+  packet := vxlanMaxVniPkt, expected := .accept [], note := "-1 narrows to the field's 24 bits" }
+vector vxlanPredVniNegativeMiss := {
+  id := "vxlan-pred-vni-negative-miss", ast := vxlanPred (.cmp (f "vni") .eq (.int (-1))),
+  packet := vxlanPkt, expected := .reject }
+vector vxlanPredVniInList := {
+  id := "vxlan-pred-vni-in-list", ast := vxlanPred (.inList (f "vni") [.range 10 50, .int 100]),
+  packet := vxlanPkt, expected := .accept [] }
+vector vxlanPredVniInListMiss := {
+  id := "vxlan-pred-vni-in-list-miss", ast := vxlanPred (.inList (f "vni") [.range 10 50, .int 99]),
+  packet := vxlanPkt, expected := .reject }
+vector vxlanWhereVniArith := {
+  id := "vxlan-where-vni-arith", ast := vxlanW (cmp (.bin .add vxlanVni (k 1)) .eq (k 101)),
+  packet := vxlanPkt, expected := .accept [] }
+vector vxlanWhereVniArithMiss := {
+  id := "vxlan-where-vni-arith-miss", ast := vxlanW (cmp (.bin .add vxlanVni (k 1)) .eq (k 100)),
+  packet := vxlanPkt, expected := .reject }
+vector vxlanWhereVniGe := {
+  id := "vxlan-where-vni-ge", ast := vxlanW (cmp vxlanVni .ge (k 100)), packet := vxlanPkt, expected := .accept [] }
+vector vxlanWhereVniLt := {
+  id := "vxlan-where-vni-lt", ast := vxlanW (cmp vxlanVni .lt (k 100)), packet := vxlanPkt, expected := .reject }
+vector vxlanWhereVniNegative := {
+  id := "vxlan-where-vni-negative", ast := vxlanW (cmp vxlanVni .eq (k (-1))),
+  packet := vxlanMaxVniPkt, expected := .accept [] }
+vector genevePredVni := {
+  id := "geneve-pred-vni", ast := genevePred (.cmp (f "vni") .eq (.int 100)),
+  packet := genevePkt 0 [], expected := .accept [] }
+vector genevePredVniMiss := {
+  id := "geneve-pred-vni-miss", ast := genevePred (.cmp (f "vni") .eq (.int 101)),
+  packet := genevePkt 0 [], expected := .reject }
+vector nshPredSpi := {
+  id := "nsh-pred-spi", ast := nshPred (.cmp (f "spi") .eq (.int 100)),
+  packet := nshPkt (nshMd1 1), expected := .accept [] }
+vector nshPredSpiMiss := {
+  id := "nsh-pred-spi-miss", ast := nshPred (.cmp (f "spi") .eq (.int 101)),
+  packet := nshPkt (nshMd1 1), expected := .reject }
+vector nshWhereSpiLe := {
+  id := "nsh-where-spi-le", ast := nshW (cmp (fld "nsh" "spi") .le (k 99)), packet := nshPkt (nshMd1 1), expected := .reject }
+vector pfcpPredNodeSeq := {
+  id := "pfcp-pred-node-seq", ast := pfcpPred (.cmp (fp ["node", "seq"]) .eq (.int 7)),
+  packet := pfcpHeartbeat, expected := .accept [] }
+vector pfcpPredNodeSeqAbsent := {
+  id := "pfcp-pred-node-seq-absent", ast := pfcpPred (.cmp (fp ["node", "seq"]) .eq (.int 7)),
+  packet := pfcpEstab, expected := .reject, note := "a bracket on an absent aux is false (D-003)" }
+vector pfcpPredSessSeq := {
+  id := "pfcp-pred-sess-seq", ast := pfcpPred (.cmp (fp ["sess", "seq"]) .eq (.int 9)),
+  packet := pfcpEstab, expected := .accept [] }
+vector pfcpPredSessSeqAbsent := {
+  id := "pfcp-pred-sess-seq-absent", ast := pfcpPred (.cmp (fp ["sess", "seq"]) .eq (.int 9)),
+  packet := pfcpHeartbeat, expected := .reject }
+vector pfcpPredNodeSeqInSet := {
+  id := "pfcp-pred-node-seq-inset", ast := pfcpPred (.inSet (fp ["node", "seq"]) "seqs"),
+  sets := [{ name := "seqs", width := 32, members := [7] }],
+  packet := pfcpHeartbeat, expected := .accept [], note := "D-036: a 3-byte aux field is a 4-byte key" }
+vector pfcpPredNodeSeqInSetMiss := {
+  id := "pfcp-pred-node-seq-inset-miss", ast := pfcpPred (.inSet (fp ["node", "seq"]) "seqs"),
+  sets := [{ name := "seqs", width := 32, members := [8] }],
+  packet := pfcpHeartbeat, expected := .reject }
+vector pfcpPredSessSeqInSet := {
+  id := "pfcp-pred-sess-seq-inset", ast := pfcpPred (.inSet (fp ["sess", "seq"]) "seqs"),
+  sets := [{ name := "seqs", width := 32, members := [9] }],
+  packet := pfcpEstab, expected := .accept [] }
+vector pfcpPredSessSeqInSetAbsent := {
+  id := "pfcp-pred-sess-seq-inset-absent", ast := pfcpPred (.inSet (fp ["sess", "seq"]) "seqs"),
+  sets := [{ name := "seqs", width := 32, members := [9] }],
+  packet := pfcpHeartbeat, expected := .reject }
+vector pfcpWhereSeqOrNode := {
+  id := "pfcp-where-seq-or-node", ast := pfcpW (.or (pfcpNodeSeqEq 7) (pfcpSessSeqEq 9)),
+  packet := pfcpHeartbeat, expected := .accept [] }
+vector pfcpWhereSeqOrSess := {
+  id := "pfcp-where-seq-or-sess", ast := pfcpW (.or (pfcpNodeSeqEq 7) (pfcpSessSeqEq 9)),
+  packet := pfcpEstab, expected := .accept [],
+  note := "the absent node form makes the left atom false, not the filter (D-027)" }
+vector pfcpWhereSeqOrMiss := {
+  id := "pfcp-where-seq-or-miss", ast := pfcpW (.or (pfcpNodeSeqEq 8) (pfcpSessSeqEq 9)),
+  packet := pfcpHeartbeat, expected := .reject }
+vector pfcpWhereNotNodeSeqAbsent := {
+  id := "pfcp-where-not-node-seq-absent", ast := pfcpW (.not (pfcpNodeSeqEq 7)),
+  packet := pfcpEstab, expected := .accept [] }
+vector pfcpWhereNotNodeSeq := {
+  id := "pfcp-where-not-node-seq", ast := pfcpW (.not (pfcpNodeSeqEq 7)),
+  packet := pfcpHeartbeat, expected := .reject }
+vector pfcpWhereSessSeqNeAbsent := {
+  id := "pfcp-where-sess-seq-ne-absent", ast := pfcpW (cmp (fa ["pfcp", "sess", "seq"]) .ne (k 9)),
+  packet := pfcpHeartbeat, expected := .reject, note := "`!=` on an absent aux is false too (D-003)" }
+vector rarpWhereThaInt := {
+  id := "rarp-where-tha-int", ast := rarpW (cmp (fld "rarp" "tha") .eq (k 0x66778899aabb)),
+  packet := rarpPkt, expected := .accept [] }
+vector rarpWhereThaIntMiss := {
+  id := "rarp-where-tha-int-miss", ast := rarpW (cmp (fld "rarp" "tha") .eq (k 0)),
+  packet := rarpPkt, expected := .reject }
+vector ethWhereSrcEqDst := {
+  id := "eth-where-src-eq-dst", ast := ethW (cmp ethSrc .eq ethDst),
+  packet := ethAddrPkt 0x66778899aabb 0x66778899aabb, expected := .accept [] }
+vector ethWhereSrcEqDstMiss := {
+  id := "eth-where-src-eq-dst-miss", ast := ethW (cmp ethSrc .eq ethDst), expected := .reject }
+vector ethWhereSrcPlusOneEqDst := {
+  id := "eth-where-src-plus-one-eq-dst", ast := ethW (cmp (.bin .add ethSrc (k 1)) .eq ethDst),
+  packet := ethAddrPkt 0x66778899aabc 0x66778899aabb, expected := .accept [] }
+vector ethWhereSrcPlusOneEqDstMiss := {
+  id := "eth-where-src-plus-one-eq-dst-miss", ast := ethW (cmp (.bin .add ethSrc (k 1)) .eq ethDst),
+  packet := ethAddrPkt 0x66778899aabb 0x66778899aabb, expected := .reject }
+vector ethWhereSrcGtDst := {
+  id := "eth-where-src-gt-dst", ast := ethW (cmp ethSrc .gt ethDst), expected := .accept [] }
+vector ethWhereSrcLeDst := {
+  id := "eth-where-src-le-dst", ast := ethW (cmp ethSrc .le ethDst), expected := .reject }
+vector ethWhereDstNegative := {
+  id := "eth-where-dst-negative", ast := arpW (cmp ethDst .eq (k (-1))), packet := arpPkt, expected := .accept [],
+  note := "-1 narrows to 48 bits: the broadcast address" }
+vector ethWhereDstNegativeMiss := {
+  id := "eth-where-dst-negative-miss", ast := ethW (cmp ethDst .eq (k (-1))), expected := .reject }
+vector ipv6WhereSrcPlusMac := {
+  id := "ipv6-where-src-plus-mac", ast := { layers := ipv6L, cond := some ipv6SrcPlusMacEqDst },
+  packet := ipv6DstSrcPlusMac, expected := .accept [],
+  note := "a 48-bit operand joins the 128-bit sum zero-extended" }
+vector ipv6WhereSrcPlusMacMiss := {
+  id := "ipv6-where-src-plus-mac-miss", ast := { layers := ipv6L, cond := some ipv6SrcPlusMacEqDst },
+  packet := ipv6With 6 [], expected := .reject }
+vector predInSetIPv6ExtsOpts := {
+  id := "pred-inset-ipv6-exts-opts", ast := { layers := ipv6Br (.inSet (ipv6OptsBr 0) "opts") },
+  sets := [{ name := "opts", width := 64, members := [0] }],
+  packet := hbhTcp, expected := .accept [],
+  note := "D-036: a 6-byte aux field is an 8-byte key; the field ends its 8-byte entry" }
+vector predInSetIPv6ExtsOptsMiss := {
+  id := "pred-inset-ipv6-exts-opts-miss", ast := { layers := ipv6Br (.inSet (ipv6OptsBr 0) "opts") },
+  sets := [{ name := "opts", width := 64, members := [1] }],
+  packet := hbhTcp, expected := .reject }
+vector predInSetIPv6ExtsOptsWalked := {
+  id := "pred-inset-ipv6-exts-opts-walked", ast := { layers := ipv6Br (.inSet (ipv6OptsBr 1) "opts") },
+  sets := [{ name := "opts", width := 64, members := [0] }],
+  packet := longExts, expected := .accept [], note := "entry 1 starts after the 16-byte first ext" }
+vector ipv6ExtsWalkedOpts := {
+  id := "ipv6-exts-walked-opts", ast := { layers := ipv6L, cond := some (cmp (ipv6OptsWhere 1) .eq (k 0)) },
+  packet := longExts, expected := .accept [] }
+vector ipv6ExtsWalkedOptsAbsent := {
+  id := "ipv6-exts-walked-opts-absent", ast := { layers := ipv6L, cond := some (cmp (ipv6OptsWhere 1) .eq (k 0)) },
+  packet := hbhTcp, expected := .reject, note := "only one ext is present: entry 1 is absent (D-031)" }
+
+def wideFieldIntVectors : List Vector := [
+  vxlanPredVni, vxlanPredVniMiss, vxlanPredVniNe, vxlanPredVniLt, vxlanPredVniGt,
+  vxlanPredVniNegative, vxlanPredVniNegativeMiss, vxlanPredVniInList, vxlanPredVniInListMiss,
+  vxlanWhereVniArith, vxlanWhereVniArithMiss, vxlanWhereVniGe, vxlanWhereVniLt, vxlanWhereVniNegative,
+  genevePredVni, genevePredVniMiss, nshPredSpi, nshPredSpiMiss, nshWhereSpiLe,
+  pfcpPredNodeSeq, pfcpPredNodeSeqAbsent, pfcpPredSessSeq, pfcpPredSessSeqAbsent,
+  pfcpPredNodeSeqInSet, pfcpPredNodeSeqInSetMiss, pfcpPredSessSeqInSet, pfcpPredSessSeqInSetAbsent,
+  pfcpWhereSeqOrNode, pfcpWhereSeqOrSess, pfcpWhereSeqOrMiss, pfcpWhereNotNodeSeqAbsent, pfcpWhereNotNodeSeq,
+  pfcpWhereSessSeqNeAbsent, rarpWhereThaInt, rarpWhereThaIntMiss,
+  ethWhereSrcEqDst, ethWhereSrcEqDstMiss, ethWhereSrcPlusOneEqDst, ethWhereSrcPlusOneEqDstMiss,
+  ethWhereSrcGtDst, ethWhereSrcLeDst, ethWhereDstNegative, ethWhereDstNegativeMiss,
+  ipv6WhereSrcPlusMac, ipv6WhereSrcPlusMacMiss,
+  predInSetIPv6ExtsOpts, predInSetIPv6ExtsOptsMiss, predInSetIPv6ExtsOptsWalked,
+  ipv6ExtsWalkedOpts, ipv6ExtsWalkedOptsAbsent]
+
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
     ++ ahVectors ++ pimVectors ++ vrrpVectors ++ rarpVectors ++ pppoeVectors ++ qinqStackVectors
+    ++ wideFieldIntVectors
 
 end Kunai

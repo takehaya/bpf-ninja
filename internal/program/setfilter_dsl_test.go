@@ -496,6 +496,47 @@ func TestBpfDSLSetMatchIPv6ExtWalkedEntryLoads(t *testing.T) {
 	_ = probe.Close()
 }
 
+// TestBpfDSLSetMatchWidenedAuxKeyLoads verifier-loads set filters whose key
+// is a 3- or 6-byte aux field: a gated aux (pfcp.node.seq, a u32 key), an
+// extension entry at a constant offset and one behind a variable-length
+// entry (ipv6.exts[i]._opts, a u64 key). The field is read in its own
+// bytes and stored zero-extended. As above, the walks do not execute in
+// the fentry scratch-buffer path, so this asserts the programs VERIFY on
+// the kernel matrix; the key bytes are TestSetKeyBytes in pkg/kunai/dsltest
+// and the verdicts the spec vectors pfcp-pred-*-seq-inset* and
+// pred-inset-ipv6-exts-opts*.
+func TestBpfDSLSetMatchWidenedAuxKeyLoads(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+
+	prog := loadXDPByName(t, dslSetTargetSrc, "xdp_set_e2e_target")
+	targets := []attach.Target{{Program: prog, FuncName: "xdp_set_e2e_target", Type: ebpf.XDP}}
+	for i, tc := range []struct{ schema, expr string }{
+		{"seq:u32", "eth/ipv4/udp/pfcp[node.seq in @k]"},
+		{"_opts:u64", "eth/ipv6[exts[0]._opts in @k]/tcp"},
+		{"_opts:u64", "eth/ipv6[exts[1]._opts in @k]/tcp"},
+	} {
+		t.Run(tc.expr, func(t *testing.T) {
+			pin := fmt.Sprintf("/sys/fs/bpf/bpfninja_dslwide_%d_%d", os.Getpid(), i)
+			if err := setmap.Create(pin, tc.schema, "", 16); err != nil {
+				t.Skipf("creating pinned set map: %v", err)
+			}
+			t.Cleanup(func() { _ = os.Remove(pin) })
+
+			set, err := setmap.OpenSet(setmap.SpecRef{Name: "k", Path: pin})
+			if err != nil {
+				t.Fatalf("OpenSet: %v", err)
+			}
+			t.Cleanup(set.Def.Close)
+
+			probe, err := LoadMultiEntry(targets, tc.expr, nil, true, []*setmap.Set{set})
+			if err != nil {
+				t.Fatalf("LoadMultiEntry: %v", err)
+			}
+			_ = probe.Close()
+		})
+	}
+}
+
 // TestBpfDSLSetMatchTCPOptionKeyLoads verifier-loads a set filter whose key
 // is a TCP option field the walk locates (tcp.mss.value): the predicate
 // runs after the walk and reads the option off its position slot. The walk

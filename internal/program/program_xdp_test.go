@@ -103,6 +103,18 @@ var (
 		"eth/ipv6[next_header == 6]/tcp",
 		"eth/(ipv4|ipv6)/tcp where ipv6.next_header == 6",
 		"eth/vlan?/ipv6/tcp capture headers+64",
+		// 3- and 6-byte fields: two loads below one end pointer (through
+		// R4, a constant offset and a layer slot), or off the entry
+		// pointer of a walked extension.
+		"eth/ipv4/udp/vxlan[vni == 100]",
+		"eth/ipv4/udp/vxlan[vni in [10..50, 100]]",
+		"eth/ipv4/udp/vxlan where vxlan.vni + 1 == 101",
+		"eth/ipv4/udp/pfcp[sess.seq == 9]",
+		"eth/ipv4/udp/pfcp where pfcp.node.seq == 7 or pfcp.sess.seq == 9",
+		"eth where eth.src + 1 == eth.dst",
+		"eth/ipv6/tcp where ipv6.src + eth.src == ipv6.dst",
+		"eth/ipv6[exts[0]._opts == 0]/tcp",
+		"eth/ipv6/tcp where ipv6.exts[1]._opts == 0",
 	}
 )
 
