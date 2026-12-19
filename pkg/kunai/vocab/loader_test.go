@@ -26,11 +26,16 @@ func TestLoadBundledCount(t *testing.T) {
 		"vlan", "qinq", "cw",
 		"mpls", "gre", "vxlan", "geneve",
 		"icmp", "icmp6",
+		"esp", "pfcp", "sctp", "arp", "nsh", "erspan", "igmp",
+		"ah", "pim", "vrrp", "rarp", "pppoed", "pppoes",
 	}
 	for _, name := range want {
 		if _, ok := specs[name]; !ok {
 			t.Errorf("missing protocol %q in bundled vocab (loaded: %v)", name, specNames(specs))
 		}
+	}
+	if len(specs) != len(want) {
+		t.Errorf("bundled vocab has %d protocols, want %d (loaded: %v)", len(specs), len(want), specNames(specs))
 	}
 }
 
@@ -757,7 +762,7 @@ func TestParseStateMachineTrivialIsNil(t *testing.T) {
 	// machine — they are exercised by TestIsSelfValidating instead.
 	specs := loadBundled(t)
 	// tcp's parser block is start + skip_options, so it is non-trivial.
-	trivial := []string{"eth", "udp", "icmp", "icmp6"}
+	trivial := []string{"eth", "udp", "icmp", "icmp6", "qinq", "pim", "vrrp", "pppoed", "pppoes"}
 	for _, name := range trivial {
 		sp, ok := specs[name]
 		if !ok {
@@ -2046,12 +2051,12 @@ parser P(packet_in pkt, out foo_h hdr) {
 func TestIsSelfValidating(t *testing.T) {
 	specs := loadBundled(t)
 
-	for _, name := range []string{"ipv4", "ipv6", "srv6"} {
+	for _, name := range []string{"ipv4", "ipv6", "srv6", "rarp"} {
 		if !specs[name].IsSelfValidating() {
 			t.Errorf("%s must report self-validating", name)
 		}
 	}
-	for _, name := range []string{"eth", "tcp", "udp"} {
+	for _, name := range []string{"eth", "tcp", "udp", "ah", "pim", "vrrp", "pppoed", "pppoes"} {
 		s := specs[name]
 		if s == nil {
 			t.Fatalf("%s spec not loaded", name)

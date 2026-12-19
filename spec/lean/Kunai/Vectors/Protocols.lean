@@ -1,10 +1,11 @@
 import Kunai.Vectors.AuxHeaders
 
 /-!
-# Protocol vectors: PFCP, SCTP, ARP, NSH, ERSPAN, IGMP
+# Protocol vectors: PFCP, SCTP, ARP, NSH, ERSPAN, IGMP, AH, PIM, VRRP, RARP, PPPoE
 
 Presence, field comparisons, and truncation for each protocol added to the
-bundled vocabulary after the first seventeen (DECISIONS.md D-040 onwards).
+bundled vocabulary after the first seventeen (DECISIONS.md D-040 onwards),
+and the stacked QinQ tags.
 -/
 namespace Kunai
 open Pkt
@@ -550,6 +551,606 @@ def igmpVectors : List Vector := [
   igmpGeneralQuery, igmpMaxResp, igmpRouterAlert, igmpV3NoRecords, igmpV3NoRecordsPadded, igmpV3Query,
   igmpTrunc, igmpExact]
 
-def protocolVectors : List Vector := pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
+-- AH (D-046) -----------------------------------------------------------------
+
+/-- AH with `payloadLen` (whole AH in 32-bit words, minus 2) and `icv` bytes of ICV after the 12 fixed bytes. -/
+def ahHdr (next payloadLen : Nat) (icv : Nat := (payloadLen - 1) * 4) (spi : Nat := 0x1001) (seq : Nat := 7) : Packet :=
+  [UInt8.ofNat next, UInt8.ofNat payloadLen] ++ be 2 0 ++ be 4 spi ++ be 4 seq ++ List.replicate icv 0xaa
+def ahTcpTail : Packet := tcp 12345 80 ++ payload 5
+/-- eth / ipv4 / AH with a 96-bit ICV (24 bytes) / tcp. -/
+def ahPkt (ah : Packet := ahHdr 6 4) (inner : Packet := ahTcpTail) : Packet := eth 0x0800 ++ ipv4 51 ++ ah ++ inner
+def ah6Pkt (ah : Packet := ahHdr 6 4) (inner : Packet := ahTcpTail) : Packet := eth 0x86DD ++ ipv6 51 ++ ah ++ inner
+def espHdr (spi : Nat := 0x2002) (seq : Nat := 1) : Packet := be 4 spi ++ be 4 seq ++ payload 16
+def ahL : List Layer := [P "eth", P "ipv4", P "ah", P "tcp"]
+def ahTermL : List Layer := [P "eth", P "ipv4", P "ah"]
+def ahW (w : Where) : Filter := { layers := ahL, cond := some w }
+def ahPred (p : Predicate) : Filter := { layers := [P "eth", P "ipv4", .proto { name := "ah", preds := [p] }, P "tcp"] }
+
+vector ahTcp := {
+  id := "ah-ipv4-tcp", ast := ahW (cmp dport .eq (k 80)), packet := ahPkt, expected := .accept [],
+  note := "payload_len 4: 12 bytes of ICV are skipped, AH is 24 bytes" }
+vector ahUdpNullIcv := {
+  id := "ah-ipv4-udp-no-icv", ast := { layers := [P "eth", P "ipv4", P "ah", P "udp"], cond := some (cmp (fld "udp" "dport") .eq (k 53)) },
+  packet := ahPkt (ahHdr 17 1) (udp 5000 53), expected := .accept [],
+  note := "D-046: payload_len 1 is a 12-byte AH without ICV" }
+vector ahEsp := {
+  id := "ah-ipv4-esp", ast := { layers := [P "eth", P "ipv4", P "ah", P "esp"], cond := some (cmp (fld "esp" "spi") .eq (k 0x2002)) },
+  packet := ahPkt (ahHdr 50 4) espHdr, expected := .accept [], note := "KUNAI_ESP_AH_NEXT_HEADER" }
+vector ahTunnel4 := {
+  id := "ah-ipv4-tunnel-ipv4", ast := { layers := [P "eth", P "ipv4", P "ah", P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := ahPkt (ahHdr 4 4) (ipv4 6 ++ ahTcpTail), expected := .accept [], note := "tunnel mode: next_header 4" }
+vector ahTunnel6 := {
+  id := "ah-ipv6-tunnel-ipv6", ast := { layers := [P "eth", P "ipv6", P "ah", P "ipv6", P "tcp"] },
+  packet := ah6Pkt (ahHdr 41 4) (ipv6 6 ++ ahTcpTail), expected := .accept [], note := "tunnel mode: next_header 41" }
+vector ahIPv6 := {
+  id := "ah-ipv6-tcp", ast := { layers := [P "eth", P "ipv6", P "ah", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := ah6Pkt, expected := .accept [] }
+vector ahIPv6Ext := {
+  id := "ah-ipv6-hbh-tcp", ast := { layers := [P "eth", P "ipv6", P "ah", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := eth 0x86DD ++ ipv6 0 ++ ipv6Ext 51 ++ ahHdr 6 4 ++ ahTcpTail, expected := .accept [],
+  note := "the Hop-by-Hop header's next_header 51 is written back before ah dispatches" }
+vector ahSrv6 := {
+  id := "ah-srv6-tcp", ast := { layers := [P "eth", P "ipv6", P "srv6", P "ah", P "tcp"] },
+  packet := eth 0x86DD ++ ipv6 43 ++ srv6Hdr 51 0 ++ be 16 0xfc000000000000000000000000000003 ++ ahHdr 6 4 ++ ahTcpTail, expected := .accept [],
+  note := "KUNAI_AH_SRV6_NEXT_HEADER" }
+vector ahIcmp := {
+  id := "ah-ipv4-icmp", ast := { layers := [P "eth", P "ipv4", P "ah", .proto { name := "icmp", preds := [.cmp (f "type") .eq (.int 8)] }] },
+  packet := ahPkt (ahHdr 1 4) ([8, 0] ++ be 2 0 ++ be 4 1), expected := .accept [] }
+vector ahIcmp6 := {
+  id := "ah-ipv6-icmp6", ast := { layers := [P "eth", P "ipv6", P "ah", .proto { name := "icmp6", preds := [.cmp (f "type") .eq (.int 128)] }] },
+  packet := ah6Pkt (ahHdr 58 4) ([128, 0] ++ be 2 0 ++ be 4 1), expected := .accept [] }
+vector ahIgmp := {
+  id := "ah-ipv4-igmp", ast := { layers := [P "eth", P "ipv4", P "ah", P "igmp"] },
+  packet := ahPkt (ahHdr 2 4) (igmpHdr 0x16 0xef010101), expected := .accept [] }
+vector ahSctp := {
+  id := "ah-ipv4-sctp", ast := { layers := [P "eth", P "ipv4", P "ah", P "sctp"], cond := some (cmp sctpChunkType .eq (k 1)) },
+  packet := ahPkt (ahHdr 132 4) sctpInit, expected := .accept [] }
+vector ahGre := {
+  id := "ah-ipv4-gre", ast := { layers := [P "eth", P "ipv4", P "ah", P "gre", P "ipv4", P "tcp"] },
+  packet := ahPkt (ahHdr 47 4) (be 2 0 ++ be 2 0x0800 ++ ipv4 6 ++ ahTcpTail), expected := .accept [] }
+vector ahTerminal := {
+  id := "ah-terminal", ast := { layers := ahTermL }, packet := ahPkt, expected := .accept [] }
+vector ahProtoMiss := {
+  id := "ah-proto-miss", ast := { layers := ahTermL }, expected := .reject, note := "ipv4.protocol 6 is tcp" }
+vector ahNotEsp := {
+  id := "ah-not-esp", ast := { layers := [P "eth", P "ipv4", P "esp"] }, packet := ahPkt, expected := .reject }
+vector ahSpi := {
+  id := "ah-pred-spi", ast := ahPred (.cmp (f "spi") .eq (.int 0x1001)), packet := ahPkt, expected := .accept [] }
+vector ahSpiMiss := {
+  id := "ah-pred-spi-miss", ast := ahPred (.cmp (f "spi") .eq (.int 0x1002)), packet := ahPkt, expected := .reject }
+vector ahSpiSeq := {
+  id := "ah-where-spi-seq", ast := ahW (.and (cmp (fld "ah" "spi") .eq (k 0x1001)) (cmp (fld "ah" "seq") .gt (k 5))),
+  packet := ahPkt, expected := .accept [] }
+vector ahSeqMiss := {
+  id := "ah-where-seq-miss", ast := ahW (cmp (fld "ah" "seq") .gt (k 7)), packet := ahPkt, expected := .reject }
+vector ahPayloadLen := {
+  id := "ah-where-payload-len", ast := ahW (.and (cmp (fld "ah" "payload_len") .eq (k 4)) (cmp (fld "ah" "next_header") .eq (k 6))),
+  packet := ahPkt, expected := .accept [] }
+vector ahLongIcv := {
+  id := "ah-icv-256-bit", ast := ahW (cmp dport .eq (k 80)), packet := ahPkt (ahHdr 6 9), expected := .accept [],
+  note := "payload_len 9: 32 bytes of ICV, AH is 44 bytes" }
+vector ahOptAbsent := {
+  id := "ah-opt-absent", ast := { layers := [P "eth", P "ipv4", Pq "ah" .opt, P "tcp"] }, expected := .accept [] }
+vector ahOptPresent := {
+  id := "ah-opt-present", ast := { layers := [P "eth", P "ipv4", Pq "ah" .opt, P "tcp"] }, packet := ahPkt, expected := .accept [] }
+vector ahOptBroken := {
+  id := "ah-opt-broken", ast := { layers := [P "eth", P "ipv4", Pq "ah" .opt, P "tcp"] },
+  packet := ahPkt (ahHdr 6 0 (icv := 0)), expected := .reject,
+  note := "D-017 (c): ipv4.protocol 51 names ah, so payload_len 0 rejects instead of skipping" }
+vector ahIPv6OptPresent := {
+  id := "ah-ipv6-opt-present", ast := { layers := [P "eth", P "ipv6", Pq "ah" .opt, P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := ah6Pkt, expected := .accept [] }
+vector ahIPv6OptAbsent := {
+  id := "ah-ipv6-opt-absent", ast := { layers := [P "eth", P "ipv6", Pq "ah" .opt, P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := eth 0x86DD ++ ipv6 6 ++ ahTcpTail, expected := .accept [] }
+vector ahIPv6OddLen := {
+  id := "ah-ipv6-odd-payload-len", ast := { layers := [P "eth", P "ipv6", P "ah", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := ah6Pkt (ahHdr 6 3), expected := .accept [],
+  note := "D-046: permissive 4-byte alignment under IPv6 (20-byte AH)" }
+vector ahIPv6PostExtReject := {
+  id := "ah-ipv6-post-ext-reject", ast := { layers := [P "eth", P "ipv6", P "ah", P "tcp"] },
+  packet := ah6Pkt (ahHdr 60 4) (ipv6Ext 6 ++ ahTcpTail), expected := .reject,
+  note := "D-046: extension headers after AH are not walked" }
+vector ahPayloadLenZero := {
+  id := "ah-payload-len-0-reject", ast := { layers := ahTermL }, packet := ahPkt (ahHdr 6 0 (icv := 0)), expected := .reject,
+  note := "D-046: payload_len 0 is shorter than the 12 fixed bytes" }
+vector ahPastScratch := {
+  id := "ah-past-scratch-window", ast := { layers := ahTermL },
+  packet := ahPkt (ahHdr 6 130 (icv := 516)) [], expected := .reject,
+  note := "D-046: 528-byte AH crosses the 512-byte scratch window" }
+vector ahPayloadLen255 := {
+  id := "ah-payload-len-255-reject", ast := { layers := ahTermL },
+  packet := ahPkt (ahHdr 6 255 (icv := 12)), expected := .reject,
+  note := "max 8-bit payload_len (1016-byte ICV) rejects cleanly" }
+vector ahNextHeaderMiss := {
+  id := "ah-next-header-miss", ast := { layers := ahL }, packet := ahPkt (ahHdr 17 4), expected := .reject,
+  note := "a valid TCP header behind next_header 17 isolates the dispatch check" }
+vector ahIcvLenShortAccept := {
+  id := "ah-payload-len-short-of-icv",
+  ast := { layers := [P "eth", P "ipv4", P "ah", P "udp"], cond := some (cmp (fld "udp" "dport") .eq (k 0xaaaa)) },
+  packet := ahPkt (ahHdr 17 3 (icv := 12)) (udp 5000 53), expected := .accept [],
+  note := "the cursor lands 4 bytes inside the ICV, so udp.dport reads 0xaaaa" }
+vector ahIcvLenShortMiss := {
+  id := "ah-payload-len-short-of-icv-miss",
+  ast := { layers := [P "eth", P "ipv4", P "ah", P "udp"], cond := some (cmp (fld "udp" "dport") .eq (k 53)) },
+  packet := ahPkt (ahHdr 17 3 (icv := 12)) (udp 5000 53), expected := .reject }
+-- Alternation between ah (next_header at byte 0) and ipv6 (byte 6 + write-back).
+vector ahAltIPv6InnerAh := {
+  id := "ah-alt-ipv6-inner-ah",
+  ast := { layers := [P "eth", P "ipv6", .alt [{ name := "ah" }, { name := "ipv6" }], P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := ah6Pkt, expected := .accept [] }
+vector ahAltIPv6InnerV6 := {
+  id := "ah-alt-ipv6-inner-ipv6",
+  ast := { layers := [P "eth", P "ipv6", .alt [{ name := "ah" }, { name := "ipv6" }], P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := eth 0x86DD ++ ipv6 41 ++ ipv6 6 ++ ahTcpTail, expected := .accept [],
+  note := "inner ipv6 byte 0 is 0x60 while next_header at byte 6 is 6" }
+vector ahAltIPv6InnerV6Ext := {
+  id := "ah-alt-ipv6-inner-ipv6-hbh",
+  ast := { layers := [P "eth", P "ipv6", .alt [{ name := "ah" }, { name := "ipv6" }], P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := eth 0x86DD ++ ipv6 41 ++ ipv6 0 ++ ipv6Ext 6 ++ ahTcpTail, expected := .accept [] }
+vector ipv6AltAhInnerAh := {
+  id := "ipv6-alt-ah-inner-ah",
+  ast := { layers := [P "eth", P "ipv6", .alt [{ name := "ipv6" }, { name := "ah" }], P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := ah6Pkt, expected := .accept [],
+  note := "reversed alt order must not read ipv6's write-back slot on the ah branch" }
+vector ipv6AltAhInnerV6Ext := {
+  id := "ipv6-alt-ah-inner-ipv6-hbh",
+  ast := { layers := [P "eth", P "ipv6", .alt [{ name := "ipv6" }, { name := "ah" }], P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := eth 0x86DD ++ ipv6 41 ++ ipv6 0 ++ ipv6Ext 6 ++ ahTcpTail, expected := .accept [] }
+vector ahAltIPv6PimFalseAccept := {
+  id := "ah-alt-ipv6-pim-tc-reject",
+  ast := { layers := [P "eth", P "ipv6", .alt [{ name := "ah" }, { name := "ipv6" }], P "pim"] },
+  packet := eth 0x86DD ++ ipv6 41 ++ ipv6 17 (tc := 0x70) ++ udp 5000 53, expected := .reject,
+  note := "inner ipv6 byte 0 is 0x67 (103 = PIM) while byte 6 is 17 (UDP)" }
+vector ahNoSelfEdge := {
+  id := "typ-ah-ah-no-edge", ast := { layers := [P "eth", P "ipv4", P "ah", P "ah", P "tcp"] }, packet := ahPkt,
+  expected := .illTyped "no dispatch constant for ah under ah", note := "D-046: AH directly inside AH has no edge" }
+vector ahTruncFixed := {
+  id := "ah-truncated-fixed", ast := { layers := ahTermL }, packet := ahPkt.take 45, expected := .reject,
+  note := "11 of the 12 fixed bytes" }
+vector ahTruncIcv := {
+  id := "ah-truncated-icv", ast := { layers := ahTermL }, packet := ahPkt.take 54, expected := .reject,
+  note := "8 of the 12 ICV bytes: payload_len commits to the whole ICV" }
+vector ahExact := {
+  id := "ah-exact-fit", ast := { layers := ahTermL }, packet := ahPkt.take 58, expected := .accept [],
+  note := "the packet ends with the ICV" }
+vector ahNullIcvExact := {
+  id := "ah-no-icv-exact-fit", ast := { layers := ahTermL }, packet := (ahPkt (ahHdr 17 1) (udp 5000 53)).take 46, expected := .accept [] }
+
+def ahVectors : List Vector := [
+  ahTcp, ahUdpNullIcv, ahEsp, ahTunnel4, ahTunnel6, ahIPv6, ahIPv6Ext, ahSrv6, ahIcmp, ahIcmp6, ahIgmp, ahSctp, ahGre,
+  ahTerminal, ahProtoMiss, ahNotEsp, ahSpi, ahSpiMiss, ahSpiSeq, ahSeqMiss, ahPayloadLen, ahLongIcv,
+  ahOptAbsent, ahOptPresent, ahOptBroken, ahIPv6OptPresent, ahIPv6OptAbsent, ahIPv6OddLen, ahIPv6PostExtReject,
+  ahPayloadLenZero, ahPastScratch, ahPayloadLen255, ahNextHeaderMiss, ahIcvLenShortAccept, ahIcvLenShortMiss,
+  ahAltIPv6InnerAh, ahAltIPv6InnerV6, ahAltIPv6InnerV6Ext, ipv6AltAhInnerAh, ipv6AltAhInnerV6Ext, ahAltIPv6PimFalseAccept,
+  ahNoSelfEdge, ahTruncFixed, ahTruncIcv, ahExact, ahNullIcvExact]
+
+-- PIM (D-047) ----------------------------------------------------------------
+
+def pimHdr (type : Nat) (version : Nat := 2) : Packet := [UInt8.ofNat (version * 16 + type), 0] ++ be 2 0
+/-- Hello (type 0) to ALL-PIM-ROUTERS 224.0.0.13 with a Holdtime option (type 1, length 2, 105 s). -/
+def pimHello : Packet := eth 0x0800 (dst := 0x01005e00000d) ++ ipv4 103 (ttl := 1) (dst := 0xe000000d) ++ pimHdr 0 ++ be 2 1 ++ be 2 2 ++ be 2 105
+/-- Join/Prune (type 3); the body is not parsed. -/
+def pimJoin : Packet := eth 0x0800 (dst := 0x01005e00000d) ++ ipv4 103 (ttl := 1) (dst := 0xe000000d) ++ pimHdr 3 ++ payload 30
+def pimL : List Layer := [P "eth", P "ipv4", P "pim"]
+def pimW (w : Where) : Filter := { layers := pimL, cond := some w }
+def pimPreds (ps : List Predicate) : Filter := { layers := [P "eth", P "ipv4", .proto { name := "pim", preds := ps }] }
+
+vector pimIPv4 := {
+  id := "pim-ipv4", ast := { layers := pimL }, packet := pimHello, expected := .accept [] }
+vector pimIPv6 := {
+  id := "pim-ipv6", ast := { layers := [P "eth", P "ipv6", P "pim"] },
+  packet := eth 0x86DD ++ ipv6 103 (hopLimit := 1) ++ pimHdr 0 ++ be 2 1 ++ be 2 2 ++ be 2 105, expected := .accept [] }
+vector pimAh := {
+  id := "pim-ah", ast := { layers := [P "eth", P "ipv4", P "ah", P "pim"] },
+  packet := ahPkt (ahHdr 103 4) (pimHdr 0 ++ be 2 1 ++ be 2 2 ++ be 2 105), expected := .accept [],
+  note := "KUNAI_PIM_AH_NEXT_HEADER" }
+vector pimSrv6 := {
+  id := "pim-srv6", ast := { layers := [P "eth", P "ipv6", P "srv6", P "pim"] },
+  packet := eth 0x86DD ++ ipv6 43 ++ srv6Hdr 103 0 ++ be 16 0xfc000000000000000000000000000003 ++ pimHdr 3 ++ payload 30, expected := .accept [],
+  note := "KUNAI_PIM_SRV6_NEXT_HEADER" }
+vector pimVersionType := {
+  id := "pim-pred-version-type", ast := pimPreds [.cmp (f "version") .eq (.int 2), .cmp (f "type") .eq (.int 0)],
+  packet := pimHello, expected := .accept [], note := "two 4-bit fields of one byte" }
+vector pimTypeMiss := {
+  id := "pim-pred-type-miss", ast := pimPreds [.cmp (f "version") .eq (.int 2), .cmp (f "type") .eq (.int 0)],
+  packet := pimJoin, expected := .reject }
+vector pimWhereType := {
+  id := "pim-where-type", ast := pimW (cmp (fld "pim" "type") .eq (k 3)), packet := pimJoin, expected := .accept [] }
+vector pimWhereTypeMiss := {
+  id := "pim-where-type-miss", ast := pimW (cmp (fld "pim" "type") .eq (k 3)), packet := pimHello, expected := .reject }
+vector pimVersionOther := {
+  id := "pim-version-not-validated", ast := { layers := pimL },
+  packet := eth 0x0800 ++ ipv4 103 ++ pimHdr 0 (version := 1) ++ payload 4, expected := .accept [],
+  note := "D-047: the version is not checked; write pim[version == 2]" }
+vector pimVersionOtherPred := {
+  id := "pim-pred-version-other", ast := pimPreds [.cmp (f "version") .eq (.int 2)],
+  packet := eth 0x0800 ++ ipv4 103 ++ pimHdr 0 (version := 1) ++ payload 4, expected := .reject }
+vector pimProtoMiss := {
+  id := "pim-proto-miss", ast := { layers := pimL }, expected := .reject, note := "ipv4.protocol 6 is tcp" }
+vector pimNotIgmp := {
+  id := "pim-not-igmp", ast := { layers := [P "eth", P "ipv4", P "igmp"] }, packet := pimHello, expected := .reject }
+vector pimTrunc := {
+  id := "pim-truncated", ast := { layers := pimL }, packet := pimHello.take 37, expected := .reject, note := "3 of 4 bytes" }
+vector pimExact := {
+  id := "pim-exact-fit", ast := { layers := pimL }, packet := pimHello.take 38, expected := .accept [] }
+
+def pimVectors : List Vector := [
+  pimIPv4, pimIPv6, pimAh, pimSrv6, pimVersionType, pimTypeMiss, pimWhereType, pimWhereTypeMiss,
+  pimVersionOther, pimVersionOtherPred, pimProtoMiss, pimNotIgmp, pimTrunc, pimExact]
+
+-- VRRP and CARP (D-048) ------------------------------------------------------
+
+/-- The 8 bytes VRRPv2, VRRPv3 and CARP share; `adver` is bytes 4..5 as one number. -/
+def vrrpHdr (version : Nat) (adver : Nat) (vrid : Nat := 1) (priority : Nat := 100) (count : Nat := 1) (type : Nat := 1) : Packet :=
+  [UInt8.ofNat (version * 16 + type), UInt8.ofNat vrid, UInt8.ofNat priority, UInt8.ofNat count] ++ be 2 adver ++ be 2 0
+def vrrpIPv4 (vrrp : Packet) : Packet := eth 0x0800 (dst := 0x01005e000012) ++ ipv4 112 (ttl := 255) (dst := 0xe0000012) ++ vrrp
+/-- VRRPv2: auth type 0, 1 s interval, one address and 8 bytes of authentication data. -/
+def vrrpV2 : Packet := vrrpIPv4 (vrrpHdr 2 1 ++ be 4 0xc0a80001 ++ be 8 0)
+/-- VRRPv3: rsvd 0, 1000 cs (0x03e8) interval, one address (exercises cross-byte [4:16]). -/
+def vrrpV3 : Packet := vrrpIPv4 (vrrpHdr 3 1000 ++ be 4 0xc0a80001)
+/-- VRRPv3 with nonzero rsvd (5) and 1000 cs interval (0x53e8): receivers ignore rsvd (RFC 9568 §5.2.6). -/
+def vrrpV3Rsvd : Packet := vrrpIPv4 (vrrpHdr 3 0x53e8 ++ be 4 0xc0a80001)
+/-- VRRPv2 with simple text authentication (auth type 1, RFC 2338) and a 2 s interval. -/
+def vrrpV2Auth : Packet := vrrpIPv4 (vrrpHdr 2 (1 * 256 + 2) ++ be 4 0xc0a80001 ++ be 8 0x7365637265740000)
+/-- CARP advertisement: vhid 5, advskew 100, authlen 7, demotion 2, advbase 1, then counter and SHA-1 digest. -/
+def carpAdv : Packet := vrrpIPv4 (vrrpHdr 2 (2 * 256 + 1) (vrid := 5) (priority := 100) (count := 7) ++ be 8 0x0102030405060708 ++ List.replicate 20 0xcc)
+def vrrpL : List Layer := [P "eth", P "ipv4", P "vrrp"]
+def vrrpW (w : Where) : Filter := { layers := vrrpL, cond := some w }
+def vrrpPreds (ps : List Predicate) : Filter := { layers := [P "eth", P "ipv4", .proto { name := "vrrp", preds := ps }] }
+def vrrpAdver := fld "vrrp" "adver_int"
+def vrrpAdverBits (lo hi : Nat) : Arith := .field ⟨[("vrrp", none), ("adver_int", some (.slice lo hi))]⟩
+
+vector vrrpV2Present := {
+  id := "vrrp-v2", ast := { layers := vrrpL }, packet := vrrpV2, expected := .accept [] }
+vector vrrpV2Adver := {
+  id := "vrrp-v2-adver-int", ast := vrrpW (.and (cmp vrrpAdver .eq (k 1)) (.and (cmp (vrrpAdverBits 0 8) .eq (k 0)) (cmp (vrrpAdverBits 8 16) .eq (k 1)))),
+  packet := vrrpV2, expected := .accept [], note := "D-048: auth_type is adver_int[0:8], the 8-bit interval adver_int[8:16]" }
+vector vrrpV2AuthType := {
+  id := "vrrp-v2-auth-type", ast := vrrpW (.and (cmp (vrrpAdverBits 0 8) .eq (k 1)) (cmp (vrrpAdverBits 8 16) .eq (k 2))),
+  packet := vrrpV2Auth, expected := .accept [] }
+vector vrrpV2AuthWhole := {
+  id := "vrrp-v2-auth-type-whole-field-miss", ast := vrrpW (cmp vrrpAdver .eq (k 2)), packet := vrrpV2Auth, expected := .reject,
+  note := "D-048: with auth_type 1 the whole field reads 0x0102, not the interval" }
+vector vrrpV3Present := {
+  id := "vrrp-v3", ast := vrrpPreds [.cmp (f "version") .eq (.int 3)], packet := vrrpV3, expected := .accept [] }
+vector vrrpV3Adver := {
+  id := "vrrp-v3-max-adver-int", ast := vrrpW (.and (cmp (vrrpAdverBits 4 16) .eq (k 1000)) (.and (cmp (vrrpAdverBits 0 4) .eq (k 0)) (cmp vrrpAdver .eq (k 1000)))),
+  packet := vrrpV3, expected := .accept [], note := "D-048: rsvd is adver_int[0:4], the 12-bit interval adver_int[4:16] (0x03e8)" }
+vector vrrpV3AdverBracket := {
+  id := "vrrp-v3-pred-max-adver-int", ast := vrrpPreds [.cmp ⟨[("adver_int", some (.slice 4 16))]⟩ .eq (.int 1000)],
+  packet := vrrpV3, expected := .accept [] }
+vector vrrpV3RsvdNonZero := {
+  id := "vrrp-v3-rsvd-nonzero", ast := vrrpW (.and (cmp (vrrpAdverBits 0 4) .eq (k 5)) (cmp (vrrpAdverBits 4 16) .eq (k 1000))),
+  packet := vrrpV3Rsvd, expected := .accept [], note := "D-048: RFC 9568 §5.2.6 ignores rsvd; read adver_int[4:16]" }
+vector vrrpV3RsvdWholeMiss := {
+  id := "vrrp-v3-rsvd-nonzero-whole-miss", ast := vrrpW (cmp vrrpAdver .eq (k 1000)),
+  packet := vrrpV3Rsvd, expected := .reject, note := "D-048: nonzero rsvd makes whole adver_int read 0x53e8" }
+vector vrrpV3AdverMiss := {
+  id := "vrrp-v3-max-adver-int-miss", ast := vrrpW (cmp (vrrpAdverBits 4 16) .eq (k 1000)), packet := vrrpV2, expected := .reject }
+vector vrrpV3IPv6 := {
+  id := "vrrp-v3-ipv6", ast := { layers := [P "eth", P "ipv6", P "vrrp"], cond := some (cmp (vrrpAdverBits 4 16) .eq (k 1000)) },
+  packet := eth 0x86DD (dst := 0x333300000012) ++ ipv6 112 (hopLimit := 255) ++ vrrpHdr 3 1000 ++ be 16 0xfe800000000000000000000000000001,
+  expected := .accept [] }
+vector vrrpAh := {
+  id := "vrrp-ah", ast := { layers := [P "eth", P "ipv4", P "ah", P "vrrp"], cond := some (cmp (fld "vrrp" "vrid") .eq (k 1)) },
+  packet := ahPkt (ahHdr 112 4) (vrrpHdr 2 (2 * 256 + 1) ++ be 4 0xc0a80001 ++ be 8 0), expected := .accept [],
+  note := "KUNAI_VRRP_AH_NEXT_HEADER: auth type 2 of RFC 2338" }
+vector vrrpCarp := {
+  id := "vrrp-carp", ast := vrrpPreds [.cmp (f "vrid") .eq (.int 5), .cmp (f "priority") .eq (.int 100), .cmp (f "count") .eq (.int 7)],
+  packet := carpAdv, expected := .accept [], note := "D-048: CARP's vhid, advskew and authlen under the VRRP names" }
+vector vrrpCarpDemotion := {
+  id := "vrrp-carp-demotion", ast := vrrpW (.and (cmp (vrrpAdverBits 0 8) .eq (k 2)) (cmp (vrrpAdverBits 8 16) .eq (k 1))),
+  packet := carpAdv, expected := .accept [], note := "D-048: OpenBSD CARP demotion is adver_int[0:8], advbase is adver_int[8:16]" }
+vector vrrpCarpAdvbase := {
+  id := "vrrp-carp-advbase", ast := vrrpW (.and (cmp (fld "vrrp" "version") .eq (k 2)) (cmp (vrrpAdverBits 8 16) .eq (k 1))),
+  packet := carpAdv, expected := .accept [] }
+vector vrrpVridMiss := {
+  id := "vrrp-pred-vrid-miss", ast := vrrpPreds [.cmp (f "vrid") .eq (.int 5)], packet := vrrpV2, expected := .reject }
+vector vrrpVersionMiss := {
+  id := "vrrp-pred-version-miss", ast := vrrpPreds [.cmp (f "version") .eq (.int 3)], packet := vrrpV2, expected := .reject }
+vector vrrpPriority := {
+  id := "vrrp-where-priority", ast := vrrpW (.and (cmp (fld "vrrp" "priority") .ge (k 100)) (cmp (fld "vrrp" "type") .eq (k 1))),
+  packet := vrrpV3, expected := .accept [] }
+vector vrrpProtoMiss := {
+  id := "vrrp-proto-miss", ast := { layers := vrrpL }, expected := .reject, note := "ipv4.protocol 6 is tcp" }
+vector vrrpTrunc := {
+  id := "vrrp-truncated", ast := { layers := vrrpL }, packet := vrrpV3.take 41, expected := .reject, note := "7 of 8 bytes" }
+vector vrrpExact := {
+  id := "vrrp-exact-fit", ast := { layers := vrrpL }, packet := vrrpV3.take 42, expected := .accept [],
+  note := "D-048: the address list is not read" }
+
+def vrrpVectors : List Vector := [
+  vrrpV2Present, vrrpV2Adver, vrrpV2AuthType, vrrpV2AuthWhole, vrrpV3Present, vrrpV3Adver, vrrpV3AdverBracket,
+  vrrpV3RsvdNonZero, vrrpV3RsvdWholeMiss, vrrpV3AdverMiss, vrrpV3IPv6, vrrpAh, vrrpCarp, vrrpCarpDemotion,
+  vrrpCarpAdvbase, vrrpVridMiss, vrrpVersionMiss, vrrpPriority, vrrpProtoMiss, vrrpTrunc, vrrpExact]
+
+-- RARP (D-049) ---------------------------------------------------------------
+
+/-- RARP request by default: who am I (66:77:88:99:aa:bb)? The protocol addresses are unknown. -/
+def rarpHdr (oper : Nat := 3) (hlen : Nat := 6) (plen : Nat := 4) (spa : Nat := 0) (tpa : Nat := 0) : Packet :=
+  arpHdr (oper := oper) (hlen := hlen) (plen := plen) (spa := spa) (tha := 0x66778899aabb) (tpa := tpa)
+/-- Reply from the server 10.0.0.1 (02:00:00:00:00:01): your address is 10.0.0.2. -/
+def rarpReply : Packet :=
+  arpHdr (oper := 4) (sha := 0x020000000001) (spa := 0x0a000001) (tha := 0x66778899aabb) (tpa := 0x0a000002)
+def rarpPkt (rarp : Packet := rarpHdr) : Packet := eth 0x8035 (dst := 0xffffffffffff) ++ rarp ++ List.replicate 18 0
+def rarpL : List Layer := [P "eth", P "rarp"]
+def rarpW (w : Where) : Filter := { layers := rarpL, cond := some w }
+def rarpPred (p : Predicate) : Filter := { layers := [P "eth", .proto { name := "rarp", preds := [p] }] }
+
+vector rarpRequest := {
+  id := "rarp-request", ast := { layers := rarpL }, packet := rarpPkt, expected := .accept [] }
+vector rarpVlan := {
+  id := "rarp-vlan", ast := { layers := [P "eth", P "vlan", P "rarp"] },
+  packet := eth 0x8100 ++ vlan 100 0x8035 ++ rarpHdr, expected := .accept [] }
+vector rarpQinqVlan := {
+  id := "rarp-qinq-vlan", ast := { layers := [P "eth", P "qinq", P "vlan", P "rarp"] },
+  packet := eth 0x88A8 ++ vlan 200 0x8100 ++ vlan 100 0x8035 ++ rarpHdr, expected := .accept [] }
+vector rarpQinq := {
+  id := "rarp-qinq", ast := { layers := [P "eth", P "qinq", P "rarp"] },
+  packet := eth 0x88A8 ++ vlan 200 0x8035 ++ rarpHdr, expected := .accept [], note := "KUNAI_RARP_QINQ_ETHERTYPE" }
+vector rarpOper := {
+  id := "rarp-pred-oper", ast := rarpPred (.cmp (f "oper") .eq (.int 3)), packet := rarpPkt, expected := .accept [] }
+vector rarpOperMiss := {
+  id := "rarp-pred-oper-miss", ast := rarpPred (.cmp (f "oper") .eq (.int 3)), packet := rarpPkt rarpReply, expected := .reject }
+vector rarpSpa := {
+  id := "rarp-where-spa", ast := rarpW (.litCmp (ff "rarp" "spa") .eq (.ipv4 0x0a000001)), packet := rarpPkt rarpReply, expected := .accept [] }
+vector rarpSpaMiss := {
+  id := "rarp-where-spa-miss", ast := rarpW (.litCmp (ff "rarp" "spa") .eq (.ipv4 0x0a000001)), packet := rarpPkt, expected := .reject,
+  note := "a request carries no protocol address" }
+vector rarpSha := {
+  id := "rarp-where-sha", ast := rarpW (.litCmp (ff "rarp" "sha") .eq (.mac 0x66778899aabb)), packet := rarpPkt, expected := .accept [] }
+vector rarpReplyTpa := {
+  id := "rarp-where-reply-tpa", ast := rarpW (.and (cmp (fld "rarp" "oper") .eq (k 4)) (.litCmp (ff "rarp" "tpa") .eq (.cidr4 0x0a000000 24))),
+  packet := rarpPkt rarpReply, expected := .accept [] }
+vector rarpAlt := {
+  id := "rarp-alt-arp", ast := { layers := [P "eth", .alt [{ name := "arp" }, { name := "rarp" }]] }, packet := rarpPkt, expected := .accept [] }
+vector rarpHlenBad := {
+  id := "rarp-hlen-reject", ast := { layers := rarpL }, packet := rarpPkt (rarpHdr (hlen := 8)), expected := .reject,
+  note := "D-049: hlen 6 is required, as for arp (D-042)" }
+vector rarpPlenBad := {
+  id := "rarp-plen-reject", ast := { layers := rarpL }, packet := rarpPkt (rarpHdr (plen := 16)), expected := .reject }
+vector rarpOptBroken := {
+  id := "rarp-opt-broken", ast := { layers := [P "eth", Pq "rarp" .opt] }, packet := rarpPkt (rarpHdr (hlen := 8)), expected := .reject,
+  note := "D-017 (c): the parent constant names rarp, a failed self-validation rejects instead of skipping" }
+vector rarpNotArp := {
+  id := "rarp-arp-packet-reject", ast := { layers := rarpL }, packet := arpPkt, expected := .reject,
+  note := "the same layout behind ethertype 0x0806 is arp" }
+vector arpNotRarp := {
+  id := "arp-rarp-packet-reject", ast := { layers := arpL }, packet := rarpPkt, expected := .reject }
+vector rarpOperNotValidated := {
+  id := "rarp-oper-not-validated", ast := { layers := rarpL }, packet := rarpPkt (rarpHdr (oper := 1)), expected := .accept [],
+  note := "D-049: oper is not checked" }
+vector rarpUnderMpls := {
+  id := "rarp-under-mpls-selfvalidating", ast := { layers := [P "eth", P "mpls", P "rarp"] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ rarpHdr, expected := .accept [],
+  note := "D-049: self-validating like arp, so it may follow a parent without an edge" }
+vector rarpExact := {
+  id := "rarp-exact-fit", ast := { layers := rarpL }, packet := eth 0x8035 ++ rarpHdr, expected := .accept [] }
+vector rarpTrunc := {
+  id := "rarp-truncated", ast := { layers := rarpL }, packet := (eth 0x8035 ++ rarpHdr).take 41, expected := .reject,
+  note := "27 of 28 bytes" }
+
+def rarpVectors : List Vector := [
+  rarpRequest, rarpVlan, rarpQinqVlan, rarpQinq, rarpOper, rarpOperMiss, rarpSpa, rarpSpaMiss, rarpSha, rarpReplyTpa, rarpAlt,
+  rarpHlenBad, rarpPlenBad, rarpOptBroken, rarpNotArp, arpNotRarp, rarpOperNotValidated, rarpUnderMpls, rarpExact, rarpTrunc]
+
+-- PPPoE discovery and session (D-050) ----------------------------------------
+
+/-- The 6-byte PPPoE header, version 1 and type 1. -/
+def pppoeHdr (code sessionId length : Nat) (version : Nat := 1) : Packet :=
+  [UInt8.ofNat (version * 16 + 1), UInt8.ofNat code] ++ be 2 sessionId ++ be 2 length
+/-- PADI (code 0x09) with an empty Service-Name tag. -/
+def pppoePadi : Packet := pppoeHdr 0x09 0 4 ++ be 2 0x0101 ++ be 2 0
+/-- PADS (code 0x65) assigning session 0x1234. -/
+def pppoePads : Packet := pppoeHdr 0x65 0x1234 4 ++ be 2 0x0101 ++ be 2 0
+def pppoedPkt (pppoe : Packet := pppoePadi) : Packet := eth 0x8863 (dst := 0xffffffffffff) ++ pppoe
+/-- Session frame of session 0x1234: PPPoE header, PPP protocol, PPP payload. -/
+def pppoesHdr (pppProto : Nat) (length : Nat := 47) (sessionId : Nat := 0x1234) : Packet := pppoeHdr 0 sessionId length ++ be 2 pppProto
+def pppoesInner : Packet := ipv4 6 ++ tcp 12345 80 ++ payload 5
+def pppoesPkt (pppProto : Nat := 0x0021) (inner : Packet := pppoesInner) (length : Nat := 2 + inner.length) : Packet :=
+  eth 0x8864 ++ pppoesHdr pppProto (length := length) ++ inner
+/-- LCP Echo-Request (code 9) with a magic number. -/
+def pppoesLcp : Packet := pppoesPkt 0xc021 ([9, 1] ++ be 2 8 ++ be 4 0x11223344)
+def pppoedL : List Layer := [P "eth", P "pppoed"]
+def pppoedPred (p : Predicate) : Filter := { layers := [P "eth", .proto { name := "pppoed", preds := [p] }] }
+def pppoesL : List Layer := [P "eth", P "pppoes", P "ipv4", P "tcp"]
+def pppoesTermL : List Layer := [P "eth", P "pppoes"]
+def pppoesPred (p : Predicate) : Filter := { layers := [P "eth", .proto { name := "pppoes", preds := [p] }, P "ipv4", P "tcp"] }
+
+vector pppoedEth := {
+  id := "pppoed-padi", ast := { layers := pppoedL }, packet := pppoedPkt, expected := .accept [] }
+vector pppoedVlan := {
+  id := "pppoed-vlan", ast := { layers := [P "eth", P "vlan", P "pppoed"] },
+  packet := eth 0x8100 ++ vlan 100 0x8863 ++ pppoePadi, expected := .accept [] }
+vector pppoedQinqVlan := {
+  id := "pppoed-qinq-vlan", ast := { layers := [P "eth", P "qinq", P "vlan", P "pppoed"] },
+  packet := eth 0x88A8 ++ vlan 200 0x8100 ++ vlan 100 0x8863 ++ pppoePadi, expected := .accept [],
+  note := "an S-tag and a C-tag, as on a broadband access network" }
+vector pppoedQinqDirect := {
+  id := "pppoed-qinq", ast := { layers := [P "eth", P "qinq", P "pppoed"] },
+  packet := eth 0x88A8 ++ vlan 200 0x8863 ++ pppoePadi, expected := .accept [],
+  note := "KUNAI_PPPOED_QINQ_ETHERTYPE" }
+vector pppoedCode := {
+  id := "pppoed-pred-code", ast := pppoedPred (.cmp (f "code") .eq (.int 0x09)), packet := pppoedPkt, expected := .accept [] }
+vector pppoedCodeMiss := {
+  id := "pppoed-pred-code-miss", ast := pppoedPred (.cmp (f "code") .eq (.int 0x09)), packet := pppoedPkt pppoePads, expected := .reject }
+vector pppoedSession := {
+  id := "pppoed-where-session-id", ast := { layers := pppoedL, cond := some (.and (cmp (fld "pppoed" "code") .eq (k 0x65)) (cmp (fld "pppoed" "session_id") .eq (k 0x1234))) },
+  packet := pppoedPkt pppoePads, expected := .accept [] }
+vector pppoedVersionType := {
+  id := "pppoed-where-version-type", ast := { layers := pppoedL, cond := some (.and (cmp (fld "pppoed" "version") .eq (k 1)) (cmp (fld "pppoed" "type") .eq (k 1))) },
+  packet := pppoedPkt, expected := .accept [] }
+vector pppoedVersionOther := {
+  id := "pppoed-version-not-validated", ast := { layers := pppoedL }, packet := pppoedPkt (pppoeHdr 0x09 0 0 (version := 2)), expected := .accept [],
+  note := "D-050: version and type are not checked" }
+vector pppoedNotSession := {
+  id := "pppoed-session-packet-reject", ast := { layers := pppoedL }, packet := pppoesPkt, expected := .reject,
+  note := "ethertype 0x8864 is the session stage" }
+vector pppoedTerminal := {
+  id := "typ-pppoed-terminal", ast := { layers := [P "eth", P "pppoed", P "tcp"] }, packet := pppoedPkt,
+  expected := .illTyped "no dispatch constant for tcp under pppoed", note := "D-050: pppoed is a terminal layer" }
+vector pppoedNotSelfVal := {
+  id := "typ-pppoed-not-selfvalidating", ast := { layers := [P "eth", P "mpls", P "pppoed"] }, packet := pppoedPkt,
+  expected := .illTyped "no dispatch constant for pppoed under mpls", note := "D-050: pppoed is not self-validating" }
+vector pppoedTrunc := {
+  id := "pppoed-truncated", ast := { layers := pppoedL }, packet := pppoedPkt.take 19, expected := .reject, note := "5 of 6 bytes" }
+vector pppoedExact := {
+  id := "pppoed-exact-fit", ast := { layers := pppoedL }, packet := pppoedPkt.take 20, expected := .accept [],
+  note := "D-050: the tags are not read" }
+vector pppoesIPv4 := {
+  id := "pppoes-ipv4-tcp", ast := { layers := pppoesL, cond := some (cmp dport .eq (k 80)) }, packet := pppoesPkt, expected := .accept [] }
+vector pppoesVlanIPv6 := {
+  id := "pppoes-vlan-ipv6-udp", ast := { layers := [P "eth", P "vlan", P "pppoes", P "ipv6", P "udp"], cond := some (cmp (fld "udp" "dport") .eq (k 53)) },
+  packet := eth 0x8100 ++ vlan 100 0x8864 ++ pppoesHdr 0x0057 (length := 50) ++ ipv6 17 (payloadLength := 8) ++ udp 5000 53, expected := .accept [] }
+vector pppoesQinqVlan := {
+  id := "pppoes-qinq-vlan-ipv4-tcp", ast := { layers := [P "eth", P "qinq", P "vlan", P "pppoes", P "ipv4", P "tcp"] },
+  packet := eth 0x88A8 ++ vlan 200 0x8100 ++ vlan 100 0x8864 ++ pppoesHdr 0x0021 ++ pppoesInner, expected := .accept [] }
+vector pppoesQinqDirect := {
+  id := "pppoes-qinq-ipv4-tcp", ast := { layers := [P "eth", P "qinq", P "pppoes", P "ipv4", P "tcp"] },
+  packet := eth 0x88A8 ++ vlan 200 0x8864 ++ pppoesHdr 0x0021 ++ pppoesInner, expected := .accept [],
+  note := "KUNAI_PPPOES_QINQ_ETHERTYPE" }
+vector pppoesMpls := {
+  id := "pppoes-mpls-ipv4-tcp", ast := { layers := [P "eth", P "pppoes", P "mpls", P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := pppoesPkt 0x0281 (mpls 16 1 ++ pppoesInner), expected := .accept [], note := "KUNAI_MPLS_PPPOES_PPP_PROTO" }
+vector pppoesSession := {
+  id := "pppoes-pred-session-id", ast := pppoesPred (.cmp (f "session_id") .eq (.int 0x1234)), packet := pppoesPkt, expected := .accept [] }
+vector pppoesSessionMiss := {
+  id := "pppoes-pred-session-id-miss", ast := pppoesPred (.cmp (f "session_id") .eq (.int 0x1235)), packet := pppoesPkt, expected := .reject }
+vector pppoesLcpTerminal := {
+  id := "pppoes-pred-ppp-proto-lcp", ast := { layers := [P "eth", .proto { name := "pppoes", preds := [.cmp (f "ppp_proto") .eq (.int 0xc021)] }] },
+  packet := pppoesLcp, expected := .accept [], note := "control protocols have no child layer; match them on ppp_proto" }
+vector pppoesWhereProto := {
+  id := "pppoes-where-ppp-proto", ast := { layers := pppoesTermL, cond := some (.and (cmp (fld "pppoes" "ppp_proto") .eq (k 0x0021)) (cmp (fld "pppoes" "code") .eq (k 0))) },
+  packet := pppoesPkt, expected := .accept [] }
+vector pppoesLengthNotValidated := {
+  id := "pppoes-length-not-validated",
+  ast := { layers := pppoesTermL, cond := some (cmp (fld "pppoes" "length") .eq (k 999)) },
+  packet := pppoesPkt (length := 999), expected := .accept [],
+  note := "D-050: length is not compared against actual packet length" }
+vector pppoesProtoMiss := {
+  id := "pppoes-ppp-proto-miss", ast := { layers := pppoesL }, packet := pppoesPkt 0x0057, expected := .reject,
+  note := "a valid IPv4 packet behind ppp_proto 0x0057 isolates the dispatch check" }
+vector pppoesLcpNotIPv4 := {
+  id := "pppoes-lcp-not-ipv4", ast := { layers := [P "eth", P "pppoes", P "ipv4"] }, packet := pppoesLcp, expected := .reject }
+vector pppoesPfc := {
+  id := "pppoes-compressed-ppp-proto-reject", ast := { layers := pppoesL },
+  packet := eth 0x8864 ++ pppoeHdr 0 0x1234 46 ++ [0x21] ++ pppoesInner, expected := .reject,
+  note := "D-050: a 1-byte compressed protocol field reads as 0x2145 and does not dispatch to ipv4" }
+vector pppoesPfcTerminal := {
+  id := "pppoes-compressed-ppp-proto-terminal",
+  ast := { layers := [P "eth", .proto { name := "pppoes", preds := [.cmp (f "ppp_proto") .eq (.int 0x2145)] }] },
+  packet := eth 0x8864 ++ pppoeHdr 0 0x1234 46 ++ [0x21] ++ pppoesInner, expected := .accept [],
+  note := "D-050: terminal eth/pppoes reads the compressed byte plus the first payload byte" }
+vector pppoesNotDiscovery := {
+  id := "pppoes-discovery-packet-reject", ast := { layers := pppoesTermL }, packet := pppoedPkt, expected := .reject }
+vector pppoesOptAbsent := {
+  id := "pppoes-opt-absent", ast := { layers := [P "eth", Pq "pppoes" .opt, P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) }, expected := .accept [],
+  note := "D-034: ipv4 dispatches on eth.ethertype when pppoes is absent" }
+vector pppoesOptPresent := {
+  id := "pppoes-opt-present", ast := { layers := [P "eth", Pq "pppoes" .opt, P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := pppoesPkt, expected := .accept [], note := "D-034: ipv4 dispatches on pppoes.ppp_proto when pppoes is present" }
+vector pppoesTrunc := {
+  id := "pppoes-truncated", ast := { layers := pppoesTermL }, packet := pppoesPkt.take 21, expected := .reject,
+  note := "7 of 8 bytes: the PPP protocol field is cut" }
+vector pppoesExact := {
+  id := "pppoes-exact-fit", ast := { layers := pppoesTermL }, packet := pppoesPkt.take 22, expected := .accept [] }
+
+def pppoeVectors : List Vector := [
+  pppoedEth, pppoedVlan, pppoedQinqVlan, pppoedQinqDirect, pppoedCode, pppoedCodeMiss, pppoedSession, pppoedVersionType,
+  pppoedVersionOther, pppoedNotSession, pppoedTerminal, pppoedNotSelfVal, pppoedTrunc, pppoedExact,
+  pppoesIPv4, pppoesVlanIPv6, pppoesQinqVlan, pppoesQinqDirect, pppoesMpls, pppoesSession, pppoesSessionMiss, pppoesLcpTerminal,
+  pppoesWhereProto, pppoesLengthNotValidated, pppoesProtoMiss, pppoesLcpNotIPv4, pppoesPfc, pppoesPfcTerminal,
+  pppoesNotDiscovery, pppoesOptAbsent, pppoesOptPresent, pppoesTrunc, pppoesExact]
+
+-- Stacked QinQ tags ----------------------------------------------------------
+
+def stackTail : Packet := ipv4 6 ++ tcp 12345 80 ++ payload 5
+/-- Two 0x88A8 service tags (outer 200, inner 100). -/
+def qinqQinqPkt : Packet := eth 0x88A8 ++ vlan 200 0x88A8 ++ vlan 100 0x0800 ++ stackTail
+/-- A 0x8100 tag outside a 0x88A8 tag. -/
+def vlanQinqPkt : Packet := eth 0x8100 ++ vlan 10 0x88A8 ++ vlan 100 0x0800 ++ stackTail
+def qinqTci (n : Int) : Layer := .proto { name := "qinq", preds := [.cmp (f "tci") .eq (.int n)] }
+
+vector qinqQinq := {
+  id := "qinq-stack-qinq-qinq", ast := { layers := [P "eth", P "qinq", P "qinq", P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := qinqQinqPkt, expected := .accept [], note := "KUNAI_QINQ_QINQ_ETHERTYPE" }
+vector qinqQinqTci := {
+  id := "qinq-stack-qinq-qinq-tci", ast := { layers := [P "eth", qinqTci 200, qinqTci 100, P "ipv4", P "tcp"] },
+  packet := qinqQinqPkt, expected := .accept [], note := "each bracket reads its own tag" }
+vector qinqQinqTciMiss := {
+  id := "qinq-stack-qinq-qinq-tci-miss", ast := { layers := [P "eth", qinqTci 100, qinqTci 200, P "ipv4", P "tcp"] },
+  packet := qinqQinqPkt, expected := .reject }
+vector vlanQinq := {
+  id := "qinq-stack-vlan-qinq", ast := { layers := [P "eth", P "vlan", P "qinq", P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := vlanQinqPkt, expected := .accept [], note := "KUNAI_QINQ_VLAN_ETHERTYPE" }
+vector qinqPlusTwo := {
+  id := "qinq-stack-plus-two", ast := { layers := [P "eth", Pq "qinq" .plus, P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := qinqQinqPkt, expected := .accept [] }
+vector qinqPlusOne := {
+  id := "qinq-stack-plus-one", ast := { layers := [P "eth", Pq "qinq" .plus, P "ipv4", P "tcp"] },
+  packet := eth 0x88A8 ++ vlan 100 0x0800 ++ stackTail, expected := .accept [] }
+vector qinqPlusThree := {
+  id := "qinq-stack-plus-three", ast := { layers := [P "eth", Pq "qinq" .plus, P "ipv4", P "tcp"] },
+  packet := eth 0x88A8 ++ vlan 300 0x88A8 ++ vlan 200 0x88A8 ++ vlan 100 0x0800 ++ stackTail, expected := .accept [] }
+vector qinqPlusVlan := {
+  id := "qinq-stack-plus-then-vlan", ast := { layers := [P "eth", Pq "qinq" .plus, P "vlan", P "ipv4", P "tcp"] },
+  packet := eth 0x88A8 ++ vlan 300 0x88A8 ++ vlan 200 0x8100 ++ vlan 100 0x0800 ++ stackTail, expected := .accept [] }
+vector qinqQinqSingle := {
+  id := "qinq-stack-qinq-qinq-single-tag-miss", ast := { layers := [P "eth", P "qinq", P "qinq", P "ipv4", P "tcp"] },
+  packet := eth 0x88A8 ++ vlan 100 0x0800 ++ stackTail, expected := .reject,
+  note := "one tag: the second qinq finds ethertype 0x0800" }
+vector qinqQinqNotVlan := {
+  id := "qinq-stack-qinq-qinq-inner-vlan-miss", ast := { layers := [P "eth", P "qinq", P "qinq", P "ipv4", P "tcp"] },
+  packet := eth 0x88A8 ++ vlan 200 0x8100 ++ vlan 100 0x0800 ++ stackTail, expected := .reject,
+  note := "the inner tag is 0x8100: that is eth/qinq/vlan" }
+vector vlanQinqMiss := {
+  id := "qinq-stack-vlan-qinq-order-miss", ast := { layers := [P "eth", P "vlan", P "qinq", P "ipv4", P "tcp"] },
+  packet := eth 0x88A8 ++ vlan 200 0x8100 ++ vlan 100 0x0800 ++ stackTail, expected := .reject,
+  note := "the tags are in the other order" }
+vector qinqPlusNone := {
+  id := "qinq-stack-plus-none-miss", ast := { layers := [P "eth", Pq "qinq" .plus, P "ipv4", P "tcp"] }, expected := .reject }
+vector qinqStarNone := {
+  id := "qinq-stack-star-none", ast := { layers := [P "eth", Pq "qinq" .star, P "ipv4", P "tcp"] }, expected := .accept [] }
+vector qinqStarTwo := {
+  id := "qinq-stack-star-two", ast := { layers := [P "eth", Pq "qinq" .star, P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := qinqQinqPkt, expected := .accept [] }
+vector qinqTcPlusReject := {
+  id := "qinq-stack-tc-plus-mandatory", host := .tc_entry,
+  ast := { layers := [P "eth", Pq "qinq" .plus, P "ipv4", P "tcp"] }, packet := qinqQinqPkt,
+  expected := .illTyped "qinq is in metadata on this host; the layer must be optional" }
+vector qinqTcQinqQinqReject := {
+  id := "qinq-stack-tc-qinq-qinq-mandatory", host := .tc_entry,
+  ast := { layers := [P "eth", P "qinq", P "qinq", P "ipv4", P "tcp"] }, packet := qinqQinqPkt,
+  expected := .illTyped "qinq is in metadata on this host; the layer must be optional" }
+vector qinqTcVlanQinqReject := {
+  id := "qinq-stack-tc-vlan-qinq-mandatory", host := .tc_entry,
+  ast := { layers := [P "eth", P "vlan", P "qinq", P "ipv4", P "tcp"] }, packet := vlanQinqPkt,
+  expected := .illTyped "vlan is in metadata on this host; the layer must be optional" }
+vector qinqTcStarAccept := {
+  id := "qinq-stack-tc-star-accept", host := .tc_entry,
+  ast := { layers := [P "eth", Pq "qinq" .star, P "ipv4", P "tcp"] }, expected := .accept [] }
+vector qinqTcOptQinqOptAccept := {
+  id := "qinq-stack-tc-opt-qinq-opt", host := .tc_entry,
+  ast := { layers := [P "eth", Pq "qinq" .opt, Pq "qinq" .opt, P "ipv4", P "tcp"] }, expected := .accept [] }
+vector qinqTcOptVlanOptQinqAccept := {
+  id := "qinq-stack-tc-opt-vlan-opt-qinq", host := .tc_entry,
+  ast := { layers := [P "eth", Pq "vlan" .opt, Pq "qinq" .opt, P "ipv4", P "tcp"] }, expected := .accept [] }
+vector qinqTcWireQinqQinq := {
+  id := "qinq-stack-tc-wire-qinq-qinq", host := .tc_wire_entry,
+  ast := { layers := [P "eth", P "qinq", P "qinq", P "ipv4", P "tcp"] }, packet := qinqQinqPkt, expected := .accept [] }
+vector qinqTcWireVlanQinq := {
+  id := "qinq-stack-tc-wire-vlan-qinq", host := .tc_wire_entry,
+  ast := { layers := [P "eth", P "vlan", P "qinq", P "ipv4", P "tcp"] }, packet := vlanQinqPkt, expected := .accept [] }
+
+def qinqStackVectors : List Vector := [
+  qinqQinq, qinqQinqTci, qinqQinqTciMiss, vlanQinq, qinqPlusTwo, qinqPlusOne, qinqPlusThree, qinqPlusVlan,
+  qinqQinqSingle, qinqQinqNotVlan, vlanQinqMiss, qinqPlusNone, qinqStarNone, qinqStarTwo,
+  qinqTcPlusReject, qinqTcQinqQinqReject, qinqTcVlanQinqReject, qinqTcStarAccept, qinqTcOptQinqOptAccept,
+  qinqTcOptVlanOptQinqAccept, qinqTcWireQinqQinq, qinqTcWireVlanQinq]
+
+def protocolVectors : List Vector :=
+  pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
+    ++ ahVectors ++ pimVectors ++ vrrpVectors ++ rarpVectors ++ pppoeVectors ++ qinqStackVectors
 
 end Kunai

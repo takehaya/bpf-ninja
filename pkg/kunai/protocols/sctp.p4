@@ -27,6 +27,8 @@ header sctp_chunk_h {
 const bit<8> KUNAI_SCTP_IPV4_PROTOCOL    = 132;
 const bit<8> KUNAI_SCTP_IPV6_NEXT_HEADER = 132;
 const bit<8> KUNAI_SCTP_SRV6_NEXT_HEADER = 132;
+// After AH (RFC 4302), next_header names the protected protocol.
+const bit<8> KUNAI_SCTP_AH_NEXT_HEADER   = 132;
 
 parser SctpParser(packet_in pkt,
                   out sctp_h       hdr,

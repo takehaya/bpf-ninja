@@ -77,7 +77,8 @@ parser IPv4Parser(packet_in pkt,
 ```
 
 Because the vocabulary is data, you can add a new protocol by dropping in one `.p4` file, without editing Kunai's code. When adding a protocol to this repository, also regenerate the derived files and run the checks listed in [Writing a custom protocol](dsl-vocab-authoring.md#10-tests-and-checklist).
-Kunai bundles 23 protocols: eth, ipv4, ipv6, tcp, udp, icmp, icmp6, vlan, qinq, cw, mpls, gre, vxlan, geneve, gtp, srv6, esp, pfcp, sctp, arp, nsh, erspan and igmp.
+
+Kunai bundles 29 protocols: eth, ipv4, ipv6, tcp, udp, icmp, icmp6, vlan, qinq, cw, mpls, gre, vxlan, geneve, gtp, srv6, esp, pfcp, sctp, arp, nsh, erspan and igmp. It also bundles ah, pim, vrrp, rarp, pppoed and pppoes.
 
 When the parent has no field that identifies the child protocol, the `transition select` in the child's parser block validates the child itself.
 See [Bind layers to the vocabulary and select the dispatch](dsl-resolver.md#33-bind-layers-to-the-vocabulary-and-select-the-dispatch) and [Self-validation](dsl-vocab-authoring.md#62-self-validation).

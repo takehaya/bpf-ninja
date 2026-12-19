@@ -22,6 +22,7 @@ var tcAcceptedVlanExprs = []string{
 	"eth/vlan?/ipv4/tcp",             // optional single tag
 	"eth/qinq?/vlan?/ipv4/tcp",       // recommended tag-flexible pattern
 	"eth/vlan*/ipv4/tcp",             // zero-or-more (bpf_loop)
+	"eth/qinq*/ipv4/tcp",             // zero-or-more stacked QinQ (bpf_loop)
 	"eth/vlan?/ipv4/tcp[dport==443]", // optional tag + predicate on a later layer
 	// An optional tag may be read: absent on a single-tagged frame (the
 	// tag is in metadata), the C-tag on a QinQ frame.
@@ -41,6 +42,9 @@ var tcRejectedVlanExprs = []struct {
 	{"eth/vlan/ipv4/tcp", codegen.ErrVlanInMetadata},           // mandatory tag, no skip path
 	{"eth/vlan{1,3}/ipv4/tcp", codegen.ErrVlanInMetadata},      // mandatory (RangeMin>=1)
 	{"eth/qinq/vlan/ipv4/tcp", codegen.ErrVlanInMetadata},      // mandatory QinQ stack
+	{"eth/qinq/qinq/ipv4/tcp", codegen.ErrVlanInMetadata},      // mandatory stacked QinQ
+	{"eth/vlan/qinq/ipv4/tcp", codegen.ErrVlanInMetadata},      // mandatory VLAN + QinQ
+	{"eth/qinq+/ipv4/tcp", codegen.ErrVlanInMetadata},          // mandatory stacked QinQ (+)
 	{"eth/vlan[tci==100]/ipv4/tcp", codegen.ErrVlanInMetadata}, // mandatory + reads tci
 	{"eth/(vlan|qinq)/ipv4/tcp", codegen.ErrVlanInMetadata},    // tag inside an alternation
 	{"eth/qinq/vlan?/ipv4/tcp", codegen.ErrVlanInMetadata},     // mandatory outer tag
@@ -80,6 +84,9 @@ var tcWireVlanExprs = append(append([]string{}, tcAcceptedVlanExprs...),
 	"eth/vlan/ipv4/tcp",
 	"eth/vlan{1,3}/ipv4/tcp",
 	"eth/qinq/vlan/ipv4/tcp",
+	"eth/qinq/qinq/ipv4/tcp",
+	"eth/vlan/qinq/ipv4/tcp",
+	"eth/qinq+/ipv4/tcp",
 	"eth/vlan[tci==100]/ipv4/tcp",
 	"eth/(vlan|qinq)/ipv4/tcp",
 	"eth/qinq/vlan?/ipv4/tcp",

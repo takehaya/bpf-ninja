@@ -21,9 +21,12 @@ tc_entry	eth/ipv4{1,2}/tcp	-	code=e10680335b5e63ae meta=b48240fa3f1b88c5 main=19
 tc_entry	eth/ipv6/srv6/tcp	-	code=c6eb002a0f357381 meta=b48240fa3f1b88c5 main=267 cb=68
 tc_entry	eth/ipv6/tcp	-	code=8396644c0e813347 meta=b48240fa3f1b88c5 main=204 cb=68
 tc_entry	eth/mpls+/ipv4/tcp	-	code=b34fae5dc7bb20c6 meta=b48240fa3f1b88c5 main=183 cb=29
+tc_entry	eth/qinq*/ipv4/tcp	-	code=79763220298f359a meta=b48240fa3f1b88c5 main=190 cb=28
+tc_entry	eth/qinq?/qinq?/ipv4/tcp	-	code=21aedecd95d604b0 meta=b48240fa3f1b88c5 main=173 cb=0
 tc_entry	eth/qinq?/vlan?/ipv4/tcp	-	code=a7cac655380fcccf meta=b48240fa3f1b88c5 main=173 cb=0
 tc_entry	eth/vlan?/ipv4/tcp	-	code=0a036b48b1482c4a meta=b48240fa3f1b88c5 main=175 cb=0
 tc_entry	eth/vlan?/ipv4/udp/vxlan/eth/vlan[tci == 100]/ipv4/tcp	-	code=f07e4f8a7850eb66 meta=b48240fa3f1b88c5 main=302 cb=0
+tc_entry	eth/vlan?/qinq?/ipv4/tcp	-	code=12febddbb2c9c624 meta=b48240fa3f1b88c5 main=173 cb=0
 tc_entry	eth/vlan@o?/ipv4/udp/vxlan/eth/vlan@i/ipv4/tcp where i.tci == 100	-	code=135cc7f4ff4d6089 meta=b48240fa3f1b88c5 main=307 cb=0
 tc_entry	eth/vlan@o?/ipv4/udp/vxlan/eth/vlan@i/ipv4/tcp where not (o.tci == 100)	-	code=a27257442bdaad5f meta=b48240fa3f1b88c5 main=313 cb=0
 tc_entry	eth/vlan[tci == 100]?/ipv4/tcp	-	code=688e2b9fe3c8860a meta=b48240fa3f1b88c5 main=182 cb=0
@@ -32,11 +35,14 @@ tc_entry	vlan/vlan/ipv4/tcp	-	code=aabe0760045c28e2 meta=a45ef3777833c22f main=1
 tc_exit	eth/vlan?/ipv4/tcp where action == TC_ACT_OK	-	code=477e6380aefe716b meta=b48240fa3f1b88c5 main=178 cb=0
 tc_wire_entry	eth/(vlan|qinq)/ipv4/tcp	-	code=dc5cce0b5df4e5b9 meta=5ee214e8b4c27377 main=167 cb=0
 tc_wire_entry	eth/ipv4/tcp	-	code=53e9dd4f863f24be meta=5ee214e8b4c27377 main=129 cb=0
+tc_wire_entry	eth/qinq/qinq/ipv4/tcp	-	code=2a2fbde35a2f5699 meta=5ee214e8b4c27377 main=147 cb=0
 tc_wire_entry	eth/qinq[tci == 10]/vlan[tci == 100]/ipv4/tcp	-	code=b106a27eeb519155 meta=5ee214e8b4c27377 main=161 cb=0
 tc_wire_entry	eth/vlan/ipv4/tcp	-	code=4b5e7e3b6a0f5c14 meta=5ee214e8b4c27377 main=138 cb=0
+tc_wire_entry	eth/vlan/qinq/ipv4/tcp	-	code=e085df5cbb2c79f7 meta=5ee214e8b4c27377 main=147 cb=0
 tc_wire_entry	eth/vlan[tci == 100]/ipv4/tcp	-	code=b9898a7aec659b84 meta=5ee214e8b4c27377 main=145 cb=0
 tc_wire_entry	eth/vlan[tci == 200]/ipv4/tcp	-	code=2f5efcd853a02a38 meta=5ee214e8b4c27377 main=145 cb=0
 tc_wire_exit	eth/vlan?/ipv4/tcp where (vlan.tci == 100) and action == TC_ACT_OK	-	code=7b45cc832a55b8e4 meta=5ee214e8b4c27377 main=194 cb=0
+xdp_entry	eth/(arp|rarp)	-	code=16f7e80109303407 meta=5ee214e8b4c27377 main=55 cb=0
 xdp_entry	eth/(ipv4@a|ipv4@b)/tcp where a.ttl == 64	-	code=47ccfba419a9f336 meta=dd15f8f9a0ceaaea main=201 cb=0
 xdp_entry	eth/(ipv4@a|ipv4@b)/tcp where b.ttl == 64	-	code=0c265ed4b1aac425 meta=dd15f8f9a0ceaaea main=201 cb=0
 xdp_entry	eth/(ipv4@a|ipv6)/tcp capture a	-	code=d34a23f262979654 meta=62e5651798acd4b3 main=275 cb=68
@@ -85,6 +91,26 @@ xdp_entry	eth/ipv4/(tcp|udp) where not tcp.options.valid	-	code=d4f38c63e7622bd7
 xdp_entry	eth/ipv4/(tcp|udp) where tcp.options.valid	-	code=cfb782986525e710 meta=5ee214e8b4c27377 main=180 cb=100
 xdp_entry	eth/ipv4/(udp|tcp) where tcp.options.valid and ((tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7))	-	code=f3950d3d09b717cc meta=5ee214e8b4c27377 main=183 cb=156
 xdp_entry	eth/ipv4/(udp|tcp[options.valid])	-	code=93d98c64653f8ac9 meta=5ee214e8b4c27377 main=181 cb=100
+xdp_entry	eth/ipv4/ah	-	code=9a0ffc55a372b62d meta=5ee214e8b4c27377 main=97 cb=0
+xdp_entry	eth/ipv4/ah/esp where esp.spi == 8194	-	code=7ca1ab633635463c meta=5ee214e8b4c27377 main=123 cb=0
+xdp_entry	eth/ipv4/ah/gre/ipv4/tcp	-	code=9d62eb809a690b76 meta=5ee214e8b4c27377 main=285 cb=0
+xdp_entry	eth/ipv4/ah/icmp[type == 8]	-	code=ed6907652d27c232 meta=5ee214e8b4c27377 main=118 cb=0
+xdp_entry	eth/ipv4/ah/igmp	-	code=dc248b01900789c2 meta=5ee214e8b4c27377 main=111 cb=0
+xdp_entry	eth/ipv4/ah/ipv4/tcp where tcp.dport == 80	-	code=5ffba56eae3b33ef meta=5ee214e8b4c27377 main=247 cb=0
+xdp_entry	eth/ipv4/ah/pim	-	code=74b6b67d4e1fb6e5 meta=5ee214e8b4c27377 main=111 cb=0
+xdp_entry	eth/ipv4/ah/sctp where sctp.chunk.type == 1	-	code=3a10cffcae5eb553 meta=5ee214e8b4c27377 main=133 cb=0
+xdp_entry	eth/ipv4/ah/tcp	-	code=fccca9b679ddec1f meta=5ee214e8b4c27377 main=166 cb=0
+xdp_entry	eth/ipv4/ah/tcp where (ah.payload_len == 4) and (ah.next_header == 6)	-	code=e97c1683da7e2d05 meta=5ee214e8b4c27377 main=188 cb=0
+xdp_entry	eth/ipv4/ah/tcp where (ah.spi == 4097) and (ah.seq > 5)	-	code=acf1a0f3b36b5b3a meta=5ee214e8b4c27377 main=191 cb=0
+xdp_entry	eth/ipv4/ah/tcp where ah.seq > 7	-	code=ddf0b99c8b5c4457 meta=5ee214e8b4c27377 main=179 cb=0
+xdp_entry	eth/ipv4/ah/tcp where tcp.dport == 80	-	code=5d8916843c174002 meta=5ee214e8b4c27377 main=179 cb=0
+xdp_entry	eth/ipv4/ah/udp where udp.dport == 43690	-	code=b292436a4caf3e47 meta=5ee214e8b4c27377 main=124 cb=0
+xdp_entry	eth/ipv4/ah/udp where udp.dport == 53	-	code=1569b7cab7e65c70 meta=5ee214e8b4c27377 main=124 cb=0
+xdp_entry	eth/ipv4/ah/vrrp where vrrp.vrid == 1	-	code=2b5bcee11515220a meta=5ee214e8b4c27377 main=123 cb=0
+xdp_entry	eth/ipv4/ah?/tcp	-	code=c5bb130fb4f58747 meta=5ee214e8b4c27377 main=179 cb=0
+xdp_entry	eth/ipv4/ah[spi == 4097]/tcp	-	code=95cf2c037fb327e1 meta=5ee214e8b4c27377 main=174 cb=0
+xdp_entry	eth/ipv4/ah[spi == 4098]/tcp	-	code=779c2040b420e537 meta=5ee214e8b4c27377 main=174 cb=0
+xdp_entry	eth/ipv4/esp	-	code=fae4e573035f0c0f meta=5ee214e8b4c27377 main=74 cb=0
 xdp_entry	eth/ipv4/gre	-	code=8340310dac05c797 meta=5ee214e8b4c27377 main=110 cb=0
 xdp_entry	eth/ipv4/gre/erspan	-	code=e7243fb45c4d3b47 meta=5ee214e8b4c27377 main=218 cb=0
 xdp_entry	eth/ipv4/gre/erspan where erspan.v2.exists	-	code=b9fc12efce62e75d meta=5ee214e8b4c27377 main=227 cb=0
@@ -122,6 +148,10 @@ xdp_entry	eth/ipv4/ipv4*/tcp	-	code=abd85eba4c914eac meta=5ee214e8b4c27377 main=
 xdp_entry	eth/ipv4/ipv4?/ipv4?/tcp	-	code=03197839cab9b962 meta=5ee214e8b4c27377 main=305 cb=0
 xdp_entry	eth/ipv4/ipv4?/tcp	-	code=860d252b81d88b1b meta=5ee214e8b4c27377 main=210 cb=0
 xdp_entry	eth/ipv4/ipv4{0,0}/tcp	-	code=53e9dd4f863f24be meta=5ee214e8b4c27377 main=129 cb=0
+xdp_entry	eth/ipv4/pim	-	code=9c20df1d9c876e42 meta=5ee214e8b4c27377 main=74 cb=0
+xdp_entry	eth/ipv4/pim where pim.type == 3	-	code=42744ffe11c6137d meta=5ee214e8b4c27377 main=86 cb=0
+xdp_entry	eth/ipv4/pim[version == 2, type == 0]	-	code=2b57dc393282c78d meta=5ee214e8b4c27377 main=91 cb=0
+xdp_entry	eth/ipv4/pim[version == 2]	-	code=f4d5c2aff3d8795a meta=5ee214e8b4c27377 main=83 cb=0
 xdp_entry	eth/ipv4/sctp	-	code=c6b8046a6ecf8acb meta=5ee214e8b4c27377 main=84 cb=0
 xdp_entry	eth/ipv4/sctp where (sctp.chunk.flags == 3) and (sctp.chunk.length >= 20)	-	code=9e916143f890ea68 meta=5ee214e8b4c27377 main=108 cb=0
 xdp_entry	eth/ipv4/sctp where sctp.chunk.exists	-	code=fb88589fd52bbbe5 meta=5ee214e8b4c27377 main=85 cb=0
@@ -298,6 +328,21 @@ xdp_entry	eth/ipv4/udp/vxlan	-	code=172c0b0b87b839a1 meta=5ee214e8b4c27377 main=
 xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp	-	code=b935861f364e4de9 meta=5ee214e8b4c27377 main=234 cb=0
 xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp capture headers	-	code=b935861f364e4de9 meta=1c8e57e8d007e351 main=234 cb=0
 xdp_entry	eth/ipv4/udp/vxlan[vni in @vnis]/eth/ipv4/tcp	vnis:32	code=be616412874bf5ba meta=2a1a4735196b7583 main=244 cb=0
+xdp_entry	eth/ipv4/vrrp	-	code=7737770a386be641 meta=5ee214e8b4c27377 main=74 cb=0
+xdp_entry	eth/ipv4/vrrp where (vrrp.adver_int == 1) and ((vrrp.adver_int[0:8] == 0) and (vrrp.adver_int[8:16] == 1))	-	code=9ee2b453cda1c74c meta=5ee214e8b4c27377 main=109 cb=0
+xdp_entry	eth/ipv4/vrrp where (vrrp.adver_int[0:4] == 5) and (vrrp.adver_int[4:16] == 1000)	-	code=45615d82bd4f4791 meta=5ee214e8b4c27377 main=101 cb=0
+xdp_entry	eth/ipv4/vrrp where (vrrp.adver_int[0:8] == 1) and (vrrp.adver_int[8:16] == 2)	-	code=2c927acd08bafc14 meta=5ee214e8b4c27377 main=97 cb=0
+xdp_entry	eth/ipv4/vrrp where (vrrp.adver_int[0:8] == 2) and (vrrp.adver_int[8:16] == 1)	-	code=f24b4d8bda10afd4 meta=5ee214e8b4c27377 main=97 cb=0
+xdp_entry	eth/ipv4/vrrp where (vrrp.adver_int[4:16] == 1000) and ((vrrp.adver_int[0:4] == 0) and (vrrp.adver_int == 1000))	-	code=71ebea31eff156c3 meta=5ee214e8b4c27377 main=113 cb=0
+xdp_entry	eth/ipv4/vrrp where (vrrp.priority >= 100) and (vrrp.type == 1)	-	code=bb8f940d8eb455d2 meta=5ee214e8b4c27377 main=97 cb=0
+xdp_entry	eth/ipv4/vrrp where (vrrp.version == 2) and (vrrp.adver_int[8:16] == 1)	-	code=6ead56c31fdbacb9 meta=5ee214e8b4c27377 main=98 cb=0
+xdp_entry	eth/ipv4/vrrp where vrrp.adver_int == 1000	-	code=c2e983f73d1c725e meta=5ee214e8b4c27377 main=87 cb=0
+xdp_entry	eth/ipv4/vrrp where vrrp.adver_int == 2	-	code=d3ce3694dc3a8039 meta=5ee214e8b4c27377 main=87 cb=0
+xdp_entry	eth/ipv4/vrrp where vrrp.adver_int[4:16] == 1000	-	code=617d1b99cc230418 meta=5ee214e8b4c27377 main=88 cb=0
+xdp_entry	eth/ipv4/vrrp[adver_int[4:16] == 1000]	-	code=cd209c635fc78c4e meta=5ee214e8b4c27377 main=84 cb=0
+xdp_entry	eth/ipv4/vrrp[version == 3]	-	code=e9773da1ba26bf43 meta=5ee214e8b4c27377 main=83 cb=0
+xdp_entry	eth/ipv4/vrrp[vrid == 5, priority == 100, count == 7]	-	code=ef0ec60036920108 meta=5ee214e8b4c27377 main=98 cb=0
+xdp_entry	eth/ipv4/vrrp[vrid == 5]	-	code=d668cc1a4390686c meta=5ee214e8b4c27377 main=82 cb=0
 xdp_entry	eth/ipv4?	-	code=d2924cc13a42421a meta=5ee214e8b4c27377 main=66 cb=0
 xdp_entry	eth/ipv4@inner/tcp capture all capture headers capture headers+16 capture inner capture tcp+8 capture absolute 128 where tcp.dport == 80	-	code=b0fd88c427aa09b7 meta=da4e95417f298099 main=142 cb=0
 xdp_entry	eth/ipv4@ip/tcp capture ip	-	code=53e9dd4f863f24be meta=62e5651798acd4b3 main=129 cb=0
@@ -350,11 +395,22 @@ xdp_entry	eth/ipv4{2,}/tcp	-	code=dfa9b8c4e7ce64f1 meta=5ee214e8b4c27377 main=60
 xdp_entry	eth/ipv4{8,}/tcp	-	code=7bd9f1a287b75a12 meta=5ee214e8b4c27377 main=605 cb=0
 xdp_entry	eth/ipv6 where ipv6.dst[92:124] == 10.0.0.1	-	code=dc37de63f2f5a26c meta=5ee214e8b4c27377 main=151 cb=68
 xdp_entry	eth/ipv6+/tcp	-	code=35a6c50ee5d3065b meta=5ee214e8b4c27377 main=724 cb=272
+xdp_entry	eth/ipv6/(ah|ipv6)/pim	-	code=4783259d8e9e3173 meta=5ee214e8b4c27377 main=372 cb=136
+xdp_entry	eth/ipv6/(ah|ipv6)/tcp where tcp.dport == 80	-	code=60a7143d037675e3 meta=5ee214e8b4c27377 main=440 cb=136
+xdp_entry	eth/ipv6/(ipv6|ah)/tcp where tcp.dport == 80	-	code=1e3aa47c7df329f5 meta=5ee214e8b4c27377 main=440 cb=136
+xdp_entry	eth/ipv6/ah/icmp6[type == 128]	-	code=2c9ed963f7742100 meta=5ee214e8b4c27377 main=193 cb=68
+xdp_entry	eth/ipv6/ah/ipv6/tcp	-	code=e6dfa78028bf3763 meta=5ee214e8b4c27377 main=414 cb=136
+xdp_entry	eth/ipv6/ah/tcp	-	code=9a2a0ade5a2773e5 meta=5ee214e8b4c27377 main=241 cb=68
+xdp_entry	eth/ipv6/ah/tcp where tcp.dport == 80	-	code=a9b5750e77b0dadc meta=5ee214e8b4c27377 main=254 cb=68
+xdp_entry	eth/ipv6/ah?/tcp where tcp.dport == 80	-	code=15ad7a823a917ebd meta=5ee214e8b4c27377 main=265 cb=68
 xdp_entry	eth/ipv6/gre/erspan/eth/ipv4/tcp	-	code=c28c6453d5c712c2 meta=5ee214e8b4c27377 main=436 cb=68
 xdp_entry	eth/ipv6/ipv6*/tcp	-	code=6b3c120efa55247d meta=5ee214e8b4c27377 main=910 cb=340
+xdp_entry	eth/ipv6/pim	-	code=2a89c4af485df64f meta=5ee214e8b4c27377 main=149 cb=68
 xdp_entry	eth/ipv6/sctp	-	code=3352e1135f2a1641 meta=5ee214e8b4c27377 main=159 cb=68
 xdp_entry	eth/ipv6/srv6	-	code=e9ceb8a2909175dc meta=5ee214e8b4c27377 main=198 cb=68
 xdp_entry	eth/ipv6/srv6 where any(srv6.segments.addr == fc00::1)	-	code=005cdc0f30f7bba4 meta=5ee214e8b4c27377 main=215 cb=117
+xdp_entry	eth/ipv6/srv6/ah/tcp	-	code=fe4c819fb3ddf9e2 meta=5ee214e8b4c27377 main=304 cb=68
+xdp_entry	eth/ipv6/srv6/pim	-	code=e6c77b583bdf758f meta=5ee214e8b4c27377 main=212 cb=68
 xdp_entry	eth/ipv6/srv6/sctp	-	code=13b73c20b5374778 meta=5ee214e8b4c27377 main=222 cb=68
 xdp_entry	eth/ipv6/srv6/tcp	-	code=c6eb002a0f357381 meta=5ee214e8b4c27377 main=267 cb=68
 xdp_entry	eth/ipv6/srv6/tcp capture headers	-	code=c6eb002a0f357381 meta=8f028ebd6a5a5c1f main=267 cb=68
@@ -521,6 +577,7 @@ xdp_entry	eth/ipv6/tcp where ipv6.traffic_class[0:6] >= 40	-	code=ea8cb4877f13e4
 xdp_entry	eth/ipv6/tcp where ipv6.traffic_class[6:8] == 1	-	code=24bebe321e6becd3 meta=5ee214e8b4c27377 main=214 cb=68
 xdp_entry	eth/ipv6/udp/pfcp	-	code=af24314bc15afc9f meta=5ee214e8b4c27377 main=194 cb=68
 xdp_entry	eth/ipv6/udp/vxlan/eth/(ipv4|ipv6)	-	code=71d3648fbdbce69e meta=5ee214e8b4c27377 main=422 cb=136
+xdp_entry	eth/ipv6/vrrp where vrrp.adver_int[4:16] == 1000	-	code=80d2c0570dfb012f meta=5ee214e8b4c27377 main=163 cb=68
 xdp_entry	eth/ipv6[dst != 0000:0000:0000:0000:0000:0000:0000:0000/0]/tcp	-	code=970a56874656ed59 meta=5ee214e8b4c27377 main=214 cb=68
 xdp_entry	eth/ipv6[dst > fc00:0000:0000:0000:0000:0000:0000:0001]/tcp	-	code=721148b49a40f844 meta=5ee214e8b4c27377 main=234 cb=68
 xdp_entry	eth/ipv6[dst >= fc00:0000:0000:0000:0000:0000:0000:0000]/tcp	-	code=1d13639582a3ba8b meta=5ee214e8b4c27377 main=234 cb=68
@@ -600,6 +657,7 @@ xdp_entry	eth/mpls/mpls*/ipv4/tcp	-	code=2b9a9094ab5724a0 meta=5ee214e8b4c27377 
 xdp_entry	eth/mpls/mpls/ipv4/tcp	-	code=26d94593e9a28d9e meta=5ee214e8b4c27377 main=150 cb=0
 xdp_entry	eth/mpls/mpls?/ipv4/tcp	-	code=cba22214e260d75f meta=5ee214e8b4c27377 main=182 cb=0
 xdp_entry	eth/mpls/mpls{0,1}/ipv4/tcp	-	code=cba22214e260d75f meta=5ee214e8b4c27377 main=182 cb=0
+xdp_entry	eth/mpls/rarp	-	code=5adf6a5c33c16c30 meta=5ee214e8b4c27377 main=36 cb=0
 xdp_entry	eth/mpls?/ipv4/tcp	-	code=3e39948b031205c9 meta=5ee214e8b4c27377 main=176 cb=0
 xdp_entry	eth/mpls?/mpls/ipv4/tcp	-	code=7c68495ebddff654 meta=c1e5715cbbf3106d main=192 cb=0
 xdp_entry	eth/mpls?/mpls{0,0}/ipv4/tcp	-	code=3e39948b031205c9 meta=5ee214e8b4c27377 main=176 cb=0
@@ -645,15 +703,57 @@ xdp_entry	eth/nsh?/ipv4/tcp	-	code=2b946846ec8023c0 meta=5ee214e8b4c27377 main=2
 xdp_entry	eth/nsh[md1.ctx2 == 2]/ipv4/tcp	-	code=1952e90988d15dc5 meta=5ee214e8b4c27377 main=211 cb=0
 xdp_entry	eth/nsh[si == 254]/ipv4/tcp	-	code=01973fe65a0b85bb meta=5ee214e8b4c27377 main=202 cb=0
 xdp_entry	eth/nsh[si == 255]/ipv4/tcp	-	code=c0fb0ec2b89bef78 meta=5ee214e8b4c27377 main=202 cb=0
+xdp_entry	eth/pppoed	-	code=1e488f9586e3d2cd meta=2efe98a70bd33534 main=18 cb=0
+xdp_entry	eth/pppoed where (pppoed.code == 101) and (pppoed.session_id == 4660)	-	code=5ad86c118aec3f39 meta=2efe98a70bd33534 main=35 cb=0
+xdp_entry	eth/pppoed where (pppoed.version == 1) and (pppoed.type == 1)	-	code=d71d9394b547faf3 meta=2efe98a70bd33534 main=37 cb=0
+xdp_entry	eth/pppoed[code == 9]	-	code=6332328993bd168b meta=2efe98a70bd33534 main=26 cb=0
+xdp_entry	eth/pppoes	-	code=41b9034b6ed0e10b meta=771f45aac513ba90 main=18 cb=0
+xdp_entry	eth/pppoes where (pppoes.ppp_proto == 33) and (pppoes.code == 0)	-	code=e1a2ef8eee50c503 meta=771f45aac513ba90 main=35 cb=0
+xdp_entry	eth/pppoes where pppoes.length == 999	-	code=ab7b55f59d81372b meta=771f45aac513ba90 main=27 cb=0
+xdp_entry	eth/pppoes/ipv4	-	code=5dc0abfb7ee7a7c1 meta=5ee214e8b4c27377 main=74 cb=0
+xdp_entry	eth/pppoes/ipv4/tcp	-	code=f9d346536166fb02 meta=5ee214e8b4c27377 main=138 cb=0
+xdp_entry	eth/pppoes/ipv4/tcp where tcp.dport == 80	-	code=2f2340a0b9405904 meta=5ee214e8b4c27377 main=151 cb=0
+xdp_entry	eth/pppoes/mpls/ipv4/tcp where tcp.dport == 80	-	code=8a0b05442b35996f meta=5ee214e8b4c27377 main=156 cb=0
+xdp_entry	eth/pppoes?/ipv4/tcp where tcp.dport == 80	-	code=bb48ea967ed40480 meta=5ee214e8b4c27377 main=188 cb=0
+xdp_entry	eth/pppoes[ppp_proto == 49185]	-	code=cbe3e33a1b904c37 meta=771f45aac513ba90 main=26 cb=0
+xdp_entry	eth/pppoes[ppp_proto == 8517]	-	code=62198870f42d5329 meta=771f45aac513ba90 main=26 cb=0
+xdp_entry	eth/pppoes[session_id == 4660]/ipv4/tcp	-	code=1a477464eefeeec2 meta=5ee214e8b4c27377 main=146 cb=0
+xdp_entry	eth/pppoes[session_id == 4661]/ipv4/tcp	-	code=278995adff853cfa meta=5ee214e8b4c27377 main=146 cb=0
+xdp_entry	eth/qinq*/ipv4/tcp	-	code=79763220298f359a meta=5ee214e8b4c27377 main=190 cb=28
+xdp_entry	eth/qinq*/ipv4/tcp where tcp.dport == 80	-	code=576af452914e927d meta=5ee214e8b4c27377 main=203 cb=28
+xdp_entry	eth/qinq+/ipv4/tcp	-	code=4fcd48adae7741f0 meta=5ee214e8b4c27377 main=170 cb=28
+xdp_entry	eth/qinq+/ipv4/tcp where tcp.dport == 80	-	code=9957a3b70ea0ae45 meta=5ee214e8b4c27377 main=183 cb=28
+xdp_entry	eth/qinq+/vlan/ipv4/tcp	-	code=b5707716213a5993 meta=5ee214e8b4c27377 main=185 cb=28
+xdp_entry	eth/qinq/pppoed	-	code=7a7a758b535e0d04 meta=fc1c094e7ac83c20 main=27 cb=0
+xdp_entry	eth/qinq/pppoes/ipv4/tcp	-	code=bd2532d2e293c602 meta=5ee214e8b4c27377 main=147 cb=0
+xdp_entry	eth/qinq/qinq/ipv4/tcp	-	code=2a2fbde35a2f5699 meta=5ee214e8b4c27377 main=147 cb=0
+xdp_entry	eth/qinq/qinq/ipv4/tcp where tcp.dport == 80	-	code=ef74e8adefa80eb9 meta=5ee214e8b4c27377 main=160 cb=0
+xdp_entry	eth/qinq/rarp	-	code=8a1ea07d4d2f4ed1 meta=5ee214e8b4c27377 main=40 cb=0
 xdp_entry	eth/qinq/vlan/arp	-	code=13b14a005db2bfb6 meta=5ee214e8b4c27377 main=49 cb=0
 xdp_entry	eth/qinq/vlan/ipv4/tcp where tcp.dport == 80	-	code=cd177eb2556ff2e6 meta=5ee214e8b4c27377 main=160 cb=0
+xdp_entry	eth/qinq/vlan/pppoed	-	code=3c555b2e760ce6f7 meta=e0de2a2d68333162 main=36 cb=0
+xdp_entry	eth/qinq/vlan/pppoes/ipv4/tcp	-	code=c76f83e03104a52a meta=5ee214e8b4c27377 main=156 cb=0
+xdp_entry	eth/qinq/vlan/rarp	-	code=0f978718afd4d4ef meta=5ee214e8b4c27377 main=49 cb=0
 xdp_entry	eth/qinq?/vlan?/ipv4/tcp	-	code=a7cac655380fcccf meta=5ee214e8b4c27377 main=173 cb=0
+xdp_entry	eth/qinq[tci == 100]/qinq[tci == 200]/ipv4/tcp	-	code=1a5738c84af418b8 meta=5ee214e8b4c27377 main=161 cb=0
+xdp_entry	eth/qinq[tci == 200]/qinq[tci == 100]/ipv4/tcp	-	code=9a822c86719120fc meta=5ee214e8b4c27377 main=161 cb=0
+xdp_entry	eth/rarp	-	code=856269dc57ac8625 meta=5ee214e8b4c27377 main=31 cb=0
+xdp_entry	eth/rarp where (rarp.oper == 4) and (rarp.tpa == 10.0.0.0/24)	-	code=e608699818623353 meta=5ee214e8b4c27377 main=47 cb=0
+xdp_entry	eth/rarp where rarp.sha == 66:77:88:99:aa:bb	-	code=56cd040f84ab51e1 meta=5ee214e8b4c27377 main=43 cb=0
+xdp_entry	eth/rarp where rarp.spa == 10.0.0.1	-	code=61ff0e34457b9f62 meta=5ee214e8b4c27377 main=37 cb=0
+xdp_entry	eth/rarp?	-	code=d85e06ccff77eb80 meta=5ee214e8b4c27377 main=32 cb=0
+xdp_entry	eth/rarp[oper == 3]	-	code=9dfe80151cb89508 meta=5ee214e8b4c27377 main=39 cb=0
 xdp_entry	eth/vlan*	-	code=21c3bd0bb10f0d41 meta=5ee214e8b4c27377 main=33 cb=28
 xdp_entry	eth/vlan*/ipv4	-	code=6cc0e1d23ac63a8b meta=5ee214e8b4c27377 main=120 cb=28
 xdp_entry	eth/vlan/arp	-	code=17e6a51972245eb1 meta=5ee214e8b4c27377 main=40 cb=0
 xdp_entry	eth/vlan/ipv4/igmp	-	code=562c174187808f40 meta=5ee214e8b4c27377 main=83 cb=0
 xdp_entry	eth/vlan/ipv4/tcp	-	code=4b5e7e3b6a0f5c14 meta=5ee214e8b4c27377 main=138 cb=0
 xdp_entry	eth/vlan/nsh/ipv4/tcp	-	code=f31140de82dcdc75 meta=5ee214e8b4c27377 main=203 cb=0
+xdp_entry	eth/vlan/pppoed	-	code=d55e9472a115cac0 meta=fc1c094e7ac83c20 main=27 cb=0
+xdp_entry	eth/vlan/pppoes/ipv6/udp where udp.dport == 53	-	code=30cc32b768f8d9f2 meta=5ee214e8b4c27377 main=180 cb=68
+xdp_entry	eth/vlan/qinq/ipv4/tcp	-	code=e085df5cbb2c79f7 meta=5ee214e8b4c27377 main=147 cb=0
+xdp_entry	eth/vlan/qinq/ipv4/tcp where tcp.dport == 80	-	code=d3bb3b73469df0c4 meta=5ee214e8b4c27377 main=160 cb=0
+xdp_entry	eth/vlan/rarp	-	code=4161d25c1285edc9 meta=5ee214e8b4c27377 main=40 cb=0
 xdp_entry	eth/vlan?	-	code=f6d4c5203345dc1a meta=5ee214e8b4c27377 main=19 cb=0
 xdp_entry	eth/vlan?/(ipv4|ipv6)/tcp where ipv4.ttl == 64	-	code=760495c89eeee5a4 meta=5ee214e8b4c27377 main=365 cb=68
 xdp_entry	eth/vlan?/arp	-	code=b489068357b3e0e8 meta=5ee214e8b4c27377 main=77 cb=0

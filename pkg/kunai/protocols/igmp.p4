@@ -22,6 +22,8 @@ header igmp_h {
 }
 
 const bit<8> KUNAI_IGMP_IPV4_PROTOCOL = 2;
+// After AH (RFC 4302), next_header names the protected protocol.
+const bit<8> KUNAI_IGMP_AH_NEXT_HEADER = 2;
 
 parser IgmpParser(packet_in pkt, out igmp_h hdr) {
     state start {

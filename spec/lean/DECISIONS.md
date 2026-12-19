@@ -348,7 +348,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 論点: ARP (RFC 826) は hardware / protocol address の長さを header 自身が持つ。Ethernet / IPv4 の形 (28 byte) だけを表すとき、何を検査するか。
 - 決定: `htype`, `ptype`, `hlen`, `plen`, `oper`, `sha` (48 bit), `spa`, `tha` (48 bit), `tpa` の固定 28 byte。start state が `(hlen, plen) == (6, 4)` 以外を reject する。field の位置を決めるのはこの 2 つだけなので、`htype` (Ethernet = 1 と IEEE 802 = 6 は同じ形) と `ptype` は検査しない。IPv4 の ARP に限りたいときは `arp[ptype == 0x0800]` と書く。dispatch は eth / vlan / qinq の ethertype 0x0806。
 - 帰結: start state の select の default が reject なので、arp は ipv4 と同じく self-validating になり、edge の無い親の後にも書ける (`eth/mpls/arp` は well-typed で、label の後ろが hlen 6 / plen 4 なら accept、vector `arp-under-mpls-selfvalidating`)。親に定数がある `eth/arp?` で長さが違えば skip ではなく reject (D-017 (c)、vector `arp-opt-broken`)。
-- 省いたもの: 6 / 4 以外の address 長の ARP (IPv6 の前の ATM ARP など) と RARP (ethertype 0x8035)。`ptype == 0x0800` も検査に入れる案は、Go の codegen が parser の select key に 1 byte を越える field (`select key arp_h.ptype straddles byte boundary`) を使えないため採らなかった。layout の正しさには不要なので失うものは無い。
+- 省いたもの: 6 / 4 以外の address 長の ARP (IPv6 の前の ATM ARP など) と RARP (ethertype 0x8035、D-049 で別の protocol `rarp` にした)。`ptype == 0x0800` も検査に入れる案は、Go の codegen が parser の select key に 1 byte を越える field (`select key arp_h.ptype straddles byte boundary`) を使えないため採らなかった。layout の正しさには不要なので失うものは無い。
 - 現行 Go 実装の挙動: 48 bit の `sha` / `tha` を整数と比べる式は `ErrNotImplemented` ("field size 6 bytes not supported"、`eth.dst` と同じ)。MAC リテラルとの比較は compile できる。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/arp.p4`, vectors `arp-*` (`arp-where-tha-int` は goStatus notImplemented)
@@ -379,6 +379,50 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 現行 Go 実装の挙動: すべての vector が compile できる。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/igmp.p4`, vectors `igmp-*`
+
+## D-046: AH の vocab
+- 論点: AH (RFC 4302、IP protocol 51) は暗号化しないので、後ろの header をそのまま読める。ICV の長さは algorithm で変わる。何を読み、どこまで chain を続けるか。
+- 決定: 固定 12 byte (`next_header`, `payload_len`, `reserved`, `spi`, `seq`) を primary とする。`payload_len` は AH 全体の長さを 4 byte 単位で数えて 2 を引いた値 (RFC 4302 §2.2) なので、固定部の後の ICV と padding は `(payload_len - 1) * 4` byte で、parser の 2 つ目の state がこの分を読み飛ばす。構造上 `payload_len == 1` (0 byte ICV の 12 byte、RFC 8221 §6 は NULL 認証を非推奨) と IPv6 下の奇数 `payload_len` (RFC 4302 §2.2 の 8 byte 整列は強制せず 4 byte 単位で受理、vector `ah-ipv6-odd-payload-len`) も受け入れる。`payload_len == 4` は 96 bit の ICV を持つ 24 byte。`payload_len == 0` は固定部より短いので reject (vector `ah-payload-len-0-reject`)。dispatch は `ipv4.protocol` / `ipv6.next_header` / `srv6.next_header` == 51。子は `next_header` で tcp (6)、udp (17)、sctp (132)、esp (50)、icmp (1)、icmp6 (58)、igmp (2)、gre (47)、pim (103)、vrrp (112) と、tunnel mode の ipv4 (4)、ipv6 (41) (定数は子の .p4 に置く)。
+- 帰結: ICV が packet や 512 byte の作業窓に収まらなければ reject (vectors `ah-truncated-icv`, `ah-past-scratch-window`)。`payload_len` が実際の ICV より短ければ、次の layer は ICV の途中から読まれる (vectors `ah-payload-len-short-of-icv`, `ah-payload-len-short-of-icv-miss`)。可変長だが親に定数があるので `ipv4/ah?/tcp` や `ipv6/ah?/tcp` と書け、親定数が一致して `payload_len == 0` なら skip ではなく reject (D-017 (c)、vectors `ah-opt-absent`, `ah-opt-present`, `ah-opt-broken`, `ah-ipv6-opt-present`, `ah-ipv6-opt-absent`)。IPv6 では AH の前の拡張ヘッダの write-back の後で dispatch する (vector `ah-ipv6-hbh-tcp`)。`capture headers` は D-039 のとおり固定 12 byte だけを数え、ICV 分を含めない。
+- 省いたもの: ICV の中身 (抽出しない)。AH の直後の AH (`KUNAI_AH_AH_NEXT_HEADER` は置かないので `ah/ah` は illTyped、vector `typ-ah-ah-no-edge`)。IPv6 で AH の後ろに来る拡張ヘッダ (Destination Options など、vector `ah-ipv6-post-ext-reject`) も読まない。ipv6 の拡張ヘッダの walk は ipv6 layer の中だけで走るため。
+- 現行 Go 実装の挙動: すべての vector が compile できる。
+- 状態: 提案中
+- 反映先: `pkg/kunai/protocols/ah.p4` と `tcp.p4` / `udp.p4` / `sctp.p4` / `esp.p4` / `icmp.p4` / `icmp6.p4` / `igmp.p4` / `gre.p4` / `ipv4.p4` / `ipv6.p4` / `pim.p4` / `vrrp.p4` の `KUNAI_*_AH_NEXT_HEADER`, vectors `ah-*`, `typ-ah-ah-no-edge`
+
+## D-047: PIM の vocab
+- 論点: PIM version 2 (RFC 7761、IP protocol 103) は全 message が同じ 4 byte で始まり、その後ろは type ごとに形が違う。何を表すか。
+- 決定: 共通の 4 byte (`version`, `type`, `reserved`, `checksum`) だけを primary とする。dispatch は `ipv4.protocol` / `ipv6.next_header` / `srv6.next_header` / `ah.next_header` == 103。`version` は検査しない (vector `pim-version-not-validated`)。version 2 に限りたいときは `pim[version == 2]` と書く。
+- 省いたもの: message の本体 (Hello の option、Join/Prune の group と source の列、Register が運ぶ packet など)。本体は address family によって長さが変わる encoded address でできていて、固定の header として書けない。Register (type 1) の中の IP packet へも進まないので、pim は終端 layer。
+- 現行 Go 実装の挙動: すべての vector が compile できる。
+- 状態: 提案中
+- 反映先: `pkg/kunai/protocols/pim.p4`, vectors `pim-*`
+
+## D-048: VRRP と CARP の vocab
+- 論点: IP protocol 112 は VRRPv2 (RFC 3768)、VRRPv3 (RFC 9568)、CARP の 3 つが使う。先頭 8 byte の field の境界は 4〜5 byte 目を除いて同じ。1 つの header で表せるか。
+- 決定: 1 つの protocol `vrrp` にし、8 byte (`version`, `type`, `vrid`, `priority`, `count`, `adver_int`, `checksum`) を primary とする。4〜5 byte 目は protocol と version で分け方が違うので、1 つの 16 bit field `adver_int` のままにして slice で読む。VRRPv3 は `adver_int[0:4]` が rsvd、`adver_int[4:16]` が 12 bit の Max Advertise Interval であり、受信側は rsvd を無視する規則 (RFC 9568 §5.2.6) のため `adver_int[4:16]` を使う (vectors `vrrp-v3-max-adver-int`, `vrrp-v3-rsvd-nonzero`)。VRRPv2 は `adver_int[0:8]` が Auth Type、`adver_int[8:16]` が 8 bit の Advertisement Interval で、Auth Type が 0 なら `adver_int` をそのまま読んでもよい。OpenBSD CARP は vhid を `vrid`、advskew を `priority`、authlen を `count`、demotion を `adver_int[0:8]`、advbase を `adver_int[8:16]` で読む (vector `vrrp-carp-demotion`)。dispatch は `ipv4.protocol` / `ipv6.next_header` / `ah.next_header` == 112。
+- 帰結: `version` は検査しないので、3 つとも `vrrp` として present になる。VRRPv2 と OpenBSD CARP はどちらも先頭 byte が 0x21 (version 2、type 1) で、header からは区別できない。Auth Type が 0 でない VRRPv2 や rsvd が 0 でない VRRPv3 では `adver_int` 全体は間隔にならない (vectors `vrrp-v2-auth-type-whole-field-miss`, `vrrp-v3-rsvd-nonzero-whole-miss`)。
+- 省いたもの: virtual IP address の列 (`count` 個、IPv4 は 4 byte、IPv6 は 16 byte)、VRRPv2 の authentication data、CARP の counter と digest。header は 8 byte で終わり、vrrp は終端 layer。
+- 現行 Go 実装の挙動: すべての vector が compile できる。
+- 状態: 提案中
+- 反映先: `pkg/kunai/protocols/vrrp.p4`, vectors `vrrp-*`
+
+## D-049: RARP の vocab
+- 論点: RARP (RFC 903、ethertype 0x8035) は ARP と同じ packet の形を別の ethertype で使う。D-042 は RARP を `arp` の対象外にした。`arp` に ethertype を足すか、別の protocol にするか。
+- 決定: 別の protocol `rarp` にする。header は `arp` と同じ 28 byte (`htype`, `ptype`, `hlen`, `plen`, `oper`, `sha`, `spa`, `tha`, `tpa`) で、start state が `(hlen, plen) == (6, 4)` 以外を reject する。dispatch は eth / vlan / qinq の ethertype 0x8035。`oper` (3 = request reverse、4 = reply reverse) は検査しない (vector `rarp-oper-not-validated`)。`arp` に `_ALT_` で 0x8035 を足す案は、`arp` と書いた filter が RARP も拾うようになるので採らなかった。
+- 帰結: `arp` と同じく self-validating で、edge の無い親の後にも書ける (vector `rarp-under-mpls-selfvalidating`)。その位置では `arp` と `rarp` は同じ byte 列を受け入れ、区別は親の ethertype がある所でだけ付く (vectors `rarp-arp-packet-reject`, `arp-rarp-packet-reject`)。親に定数がある `eth/rarp?` で長さが違えば skip ではなく reject (D-017 (c)、vector `rarp-opt-broken`)。
+- 省いたもの: 6 / 4 以外の address 長。`htype` と `ptype` は D-042 と同じ理由で検査しない。
+- 現行 Go 実装の挙動: すべての vector が compile できる。48 bit の `sha` / `tha` を整数と比べる式は D-042 と同じく `ErrNotImplemented` (vector は置いていない)。
+- 状態: 提案中
+- 反映先: `pkg/kunai/protocols/rarp.p4`, vectors `rarp-*`, `arp-rarp-packet-reject`
+
+## D-050: PPPoE discovery と session の vocab
+- 論点: PPPoE (RFC 2516) は discovery stage (ethertype 0x8863) と session stage (0x8864) が同じ 6 byte の header を使う。session stage はその後ろに PPP frame が続き、PPP の Protocol field が中身を決める。1 つの protocol にするか、PPP を別の layer にするか。
+- 決定: 2 つの protocol にする。`pppoed` は 6 byte (`version`, `type`, `code`, `session_id`, `length`) で終端 layer。`pppoes` は同じ 6 byte に PPP の Protocol field を `ppp_proto` (16 bit) として足した 8 byte で、子は `ppp_proto` で ipv4 (0x0021)、ipv6 (0x0057)、mpls (0x0281) (定数は子の .p4 に置く)。dispatch はどちらも eth / vlan / qinq の ethertype。PPP を別の layer にしなかったのは、PPPoE では PPP frame が Protocol field から始まり (RFC 2516 §6、Address と Control は無い)、layer に固有の field が `ppp_proto` しか無いため。libpcap の `pppoes` も Protocol field を 6 byte 目からの 16 bit として読み、その先の layer を 8 byte 目に置く。
+- 帰結: `pppoes` は固定長で親に定数があるので `eth/pppoes?/ipv4/tcp` と書ける。absent なら ipv4 は `eth.ethertype`、present なら `pppoes.ppp_proto` で dispatch する (D-034、vectors `pppoes-opt-absent`, `pppoes-opt-present`)。LCP (0xc021) や IPCP (0x8021) などの制御 protocol は子 layer を持たないので、`pppoes[ppp_proto == 0xc021]` と書く (vector `pppoes-pred-ppp-proto-lcp`)。`pppoed` も `pppoes` も start state に reject の枝は無く、どちらも self-validating ではない (vector `typ-pppoed-not-selfvalidating`)。
+- 省いたもの: `pppoed` の tag (16 bit の type、16 bit の length、値) の walk。tag は 16 bit の length で読み飛ばすが、p4lite の `pkt.advance` が長さとして読めるのは 1 byte だけ (D-040 の IE と同じ)。Protocol-Field-Compression で 1 byte に縮めた `ppp_proto` は、終端の `eth/pppoes` では payload 先頭 1 byte と合わせて 2 byte として読まれ (vector `pppoes-compressed-ppp-proto-terminal`)、子 layer への dispatch には一致しない (RFC 2516 §7 は PFC を推奨しない、vector `pppoes-compressed-ppp-proto-reject`)。`version` と `type` (どちらも 1) は検査しない (vector `pppoed-version-not-validated`)。`length` と実際の packet 長の照合もしない (vector `pppoes-length-not-validated`)。
+- 現行 Go 実装の挙動: すべての vector が compile できる。
+- 状態: 提案中
+- 反映先: `pkg/kunai/protocols/pppoed.p4`, `pppoes.p4` と `ipv4.p4` / `ipv6.p4` / `mpls.p4` の `KUNAI_*_PPPOES_PPP_PROTO`, vectors `pppoed-*`, `pppoes-*`, `typ-pppoed-terminal`
 
 ## Go 側への issue 候補 (この作業では変更しない)
 
