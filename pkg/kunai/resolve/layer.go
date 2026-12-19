@@ -170,6 +170,7 @@ func selectAltParentDispatch(spec *vocab.ProtocolSpec, alts []*ir.LayerInstance,
 	altConsts := make([]*vocab.DispatchConst, 0, len(alts))
 	diverged := false
 	var representative *vocab.DispatchConst
+	var repSpec *vocab.ProtocolSpec
 	for _, alt := range alts {
 		c := spec.SelectDispatchConst(alt.Spec.Name)
 		if c == nil {
@@ -178,9 +179,14 @@ func selectAltParentDispatch(spec *vocab.ProtocolSpec, alts []*ir.LayerInstance,
 		altConsts = append(altConsts, c)
 		if representative == nil {
 			representative = c
+			repSpec = alt.Spec
 			continue
 		}
-		if !altDispatchAgrees(representative, c) {
+		agrees, err := altDispatchAgrees(spec, repSpec, representative, alt.Spec, c)
+		if err != nil {
+			return nil, errorf(pos, "%v", err)
+		}
+		if !agrees {
 			diverged = true
 		}
 	}
@@ -205,9 +211,32 @@ func selectAltParentDispatch(spec *vocab.ProtocolSpec, alts []*ir.LayerInstance,
 	return choice, nil
 }
 
-func altDispatchAgrees(a, b *vocab.DispatchConst) bool {
-	return a.Type == b.Type && a.FieldName == b.FieldName && a.Value == b.Value && a.Bits == b.Bits &&
-		slices.Equal(a.AltValues, b.AltValues) && dispatchRequiredMasksAgree(a.RequiredMask, b.RequiredMask)
+func altDispatchAgrees(child, repSpec *vocab.ProtocolSpec, repConst *vocab.DispatchConst, altSpec *vocab.ProtocolSpec, altConst *vocab.DispatchConst) (bool, error) {
+	if repSpec != altSpec {
+		return repSpec.DispatchEquivalentFor(child, altSpec)
+	}
+	// A write-back parent keeps its dispatch byte in a per-member stack
+	// slot (e.g. `(ipv6@a|ipv6@b)/tcp`), so each branch must read its
+	// own slot via genFieldDispatchAltDiverged.
+	if repConst.Type == vocab.DispatchField && hasWriteBackField(repSpec, repConst.FieldName) {
+		return false, nil
+	}
+	return repConst.Type == altConst.Type && repConst.FieldName == altConst.FieldName &&
+		repConst.Value == altConst.Value && repConst.Bits == altConst.Bits &&
+		slices.Equal(repConst.AltValues, altConst.AltValues) &&
+		dispatchRequiredMasksAgree(repConst.RequiredMask, altConst.RequiredMask), nil
+}
+
+func hasWriteBackField(spec *vocab.ProtocolSpec, fieldName string) bool {
+	if spec == nil {
+		return false
+	}
+	for _, ann := range spec.HeaderAnnotations {
+		if ann != nil && ann.WriteBack != nil && ann.WriteBack.ParentField == fieldName {
+			return true
+		}
+	}
+	return false
 }
 
 func dispatchRequiredMasksAgree(a, b *vocab.DispatchFieldMask) bool {

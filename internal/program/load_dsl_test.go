@@ -114,6 +114,10 @@ var dslEntryExprs = []string{
 	"eth/ipv6+/tcp",
 	"eth/ipv6/ipv6*/tcp",
 	"eth/ipv6@o+/tcp where o.exts[0].next_header == 6",
+	// Byte-0 child field read after IPv6's extension-header bpf_loop:
+	// exercises the zero-offset fold path on kernels 6.12 and 6.15.
+	"eth/ipv6/tcp[sport==443]",
+	"eth/ipv6/tcp where tcp.sport == 443 or tcp.dport == 80",
 	"eth/ipv4+/tcp capture headers+64",
 	"eth/vlan?/ipv4+/tcp",
 	// bracket predicates on options the walk locates run after the walk
@@ -233,6 +237,50 @@ var dslEntryExprs = []string{
 	// applies shift+mask after bswap to extract the actual slice bits.
 	"eth/ipv6/tcp where ipv6.src[3:9] == 1",
 	"eth/ipv6/tcp where ipv6.src[4:12] == 0xff",
+	// AH: the ICV is skipped by a variable advance of
+	// (payload_len - 1) * 4 bytes (up to 1016) before the next layer
+	// dispatches on ah.next_header. Transport mode, tunnel mode, an
+	// IPv6 extension-header walk in front, and the optional form.
+	"eth/ipv4/ah/tcp",
+	"eth/ipv4/ah[spi==0x1001]/tcp where tcp.dport == 443",
+	"eth/ipv4/ah/udp where ah.seq > 5",
+	"eth/ipv4/ah/esp",
+	"eth/ipv4/ah/ipv4/tcp",
+	"eth/ipv6/ah/tcp",
+	"eth/ipv6/ah/ipv6/tcp",
+	"eth/ipv6/srv6/ah/tcp",
+	"eth/ipv4/ah?/tcp",
+	"eth/ipv6/ah?/tcp",
+	"eth/ipv6/(ah|ipv6)/tcp",
+	"eth/ipv6/(ipv6|ah)/tcp",
+	"eth/ipv4/ah/tcp capture headers+64",
+	// Fixed-length terminal layers: pim, vrrp (with the adver_int
+	// slices VRRPv2, VRRPv3 and CARP need), rarp, pppoed.
+	"eth/ipv4/pim[version==2, type==0]",
+	"eth/ipv6/pim",
+	"eth/ipv4/ah/pim",
+	"eth/ipv4/vrrp where vrrp.adver_int == 1",
+	"eth/ipv4/vrrp where vrrp.adver_int[0:8] == 0 and vrrp.adver_int[8:16] == 1",
+	"eth/ipv6/vrrp[version==3] where vrrp.adver_int[4:16] == 100",
+	"eth/ipv4/ah/vrrp[vrid==5]",
+	"eth/rarp[oper==3]",
+	"eth/vlan/rarp where rarp.spa == 10.0.0.1",
+	"eth/qinq/vlan/rarp where rarp.sha == 66:77:88:99:aa:bb",
+	"eth/pppoed[code==0x09]",
+	"eth/vlan/pppoed",
+	"eth/qinq/pppoed",
+	// pppoes dispatches its child on the 16-bit ppp_proto.
+	"eth/pppoes/ipv4/tcp",
+	"eth/pppoes[session_id==0x1234]/ipv4/tcp",
+	"eth/vlan/pppoes/ipv6/udp",
+	"eth/qinq/pppoes/ipv4/tcp",
+	"eth/pppoes/mpls/ipv4/tcp",
+	"eth/pppoes?/ipv4/tcp",
+	// Stacked QinQ tags: the self edge and the edge under vlan.
+	"eth/qinq/qinq/ipv4/tcp",
+	"eth/vlan/qinq/ipv4/tcp",
+	"eth/qinq+/ipv4/tcp",
+	"eth/qinq*/ipv4/tcp",
 }
 
 // dslExitExprs covers fexit-specific constructs (action atoms) plus a
@@ -272,6 +320,8 @@ var dslTCEntryExprs = []string{
 	// Owner-bound array (TCP SACK addrs[N] static index + any/all
 	// quantifier).
 	"eth/ipv4/tcp where any(ipv4.options.RR.addrs.addr == 192.168.0.0/16)",
+	// AH variable advance on tc skb context.
+	"eth/ipv4/ah/tcp",
 }
 
 // dslTCExitExprs covers tc clsact fexit-side action atoms. Every
@@ -320,6 +370,7 @@ var dslCgroupSKBEntryExprs = []string{
 	"ipv4/tcp capture headers+64",
 	"ipv4/udp/gtp/ipv4/tcp",
 	"ipv6/srv6/tcp",
+	"ipv4/ah/tcp",
 	"ipv4/tcp where tcp.options.MSS.value == 1460",
 }
 
@@ -354,6 +405,7 @@ var dslNetfilterEntryExprs = []string{
 	"ipv4/tcp capture headers+64",
 	"ipv4/udp/gtp/ipv4/tcp",
 	"ipv6/srv6/tcp",
+	"ipv4/ah/tcp",
 	"ipv4/tcp where tcp.options.MSS.value == 1460",
 }
 

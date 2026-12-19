@@ -39,6 +39,13 @@ const bit<16> KUNAI_IPV6_GRE_PROTOCOL_TYPE = 0x86DD;
 // Under NSH, next_proto 2 names IPv6 (RFC 8300 §2.2).
 const bit<8>  KUNAI_IPV6_NSH_NEXT_PROTO = 2;
 
+// AH in tunnel mode (RFC 4302 §3.1.2): next_header 41 names the inner
+// IPv6 packet.
+const bit<8>  KUNAI_IPV6_AH_NEXT_HEADER = 41;
+
+// In a PPPoE session, PPP protocol 0x0057 names IPv6 (RFC 5072).
+const bit<16> KUNAI_IPV6_PPPOES_PPP_PROTO = 0x0057;
+
 // IPv6-in-IPv6 tunneling (RFC 2473): the outer ipv6's next_header is
 // 41 (IANA "IPv6"). Lets users write `eth/ipv6/ipv6/tcp` for v6-in-v6
 // tunnels without resorting to a chain quantifier — each ipv6 layer

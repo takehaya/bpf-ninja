@@ -67,6 +67,13 @@ const bit<16> KUNAI_IPV4_GRE_PROTOCOL_TYPE = 0x0800;
 // Under NSH, next_proto 1 names IPv4 (RFC 8300 §2.2).
 const bit<8>  KUNAI_IPV4_NSH_NEXT_PROTO = 1;
 
+// AH in tunnel mode (RFC 4302 §3.1.2): next_header 4 names the inner
+// IPv4 packet.
+const bit<8>  KUNAI_IPV4_AH_NEXT_HEADER = 4;
+
+// In a PPPoE session, PPP protocol 0x0021 names IPv4 (RFC 1332).
+const bit<16> KUNAI_IPV4_PPPOES_PPP_PROTO = 0x0021;
+
 // Option-walk loop bound: worst-case trailer is 40 bytes (IHL=15)
 // of NOPs (kind=1, single byte), so up to 40 iterations would drain
 // the trailer fully. We leave the bound at codegen's default 8

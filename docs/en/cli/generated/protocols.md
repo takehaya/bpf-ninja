@@ -10,30 +10,57 @@ Read the notes on offsets and variable-length structures together with the field
 For how to write expressions and for the details of types, see the [DSL grammar](../../dsl-grammar.md) and the [type reference](../../dsl-types.md).
 
 ```text
-Bundled protocols (23):
+Bundled protocols (29):
+  ah       12 B  from ipv4, ipv6, srv6
   arp      28 B  from eth, qinq, vlan
   cw        4 B  from mpls
   erspan    4 B  from gre
-  esp       8 B  from ipv4, ipv6
+  esp       8 B  from ah, ipv4, ipv6
   eth      14 B  from cw, erspan, geneve, mpls, nsh, vxlan
   geneve    8 B  from udp
-  gre       4 B  from ipv4, ipv6
+  gre       4 B  from ah, ipv4, ipv6
   gtp       8 B  from udp
-  icmp      4 B  from ipv4
-  icmp6     4 B  from ipv6
-  igmp      8 B  from ipv4
-  ipv4     20 B  from eth, gre, nsh, qinq, srv6, vlan
-  ipv6     40 B  from eth, gre, nsh, qinq, vlan
-  mpls      4 B  from eth, nsh, qinq, vlan
+  icmp      4 B  from ah, ipv4
+  icmp6     4 B  from ah, ipv6
+  igmp      8 B  from ah, ipv4
+  ipv4     20 B  from ah, eth, gre, nsh, pppoes, qinq, srv6, vlan
+  ipv6     40 B  from ah, eth, gre, nsh, pppoes, qinq, vlan
+  mpls      4 B  from eth, nsh, pppoes, qinq, vlan
   nsh       8 B  from eth, gre, qinq, vlan
   pfcp      4 B  from udp
-  qinq      4 B  from eth
-  sctp     12 B  from ipv4, ipv6, srv6
+  pim       4 B  from ah, ipv4, ipv6, srv6
+  pppoed    6 B  from eth, qinq, vlan
+  pppoes    8 B  from eth, qinq, vlan
+  qinq      4 B  from eth, vlan
+  rarp     28 B  from eth, qinq, vlan
+  sctp     12 B  from ah, ipv4, ipv6, srv6
   srv6      8 B  from ipv6
-  tcp      20 B  from ipv4, ipv6, srv6
-  udp       8 B  from ipv4, ipv6, srv6
+  tcp      20 B  from ah, ipv4, ipv6, srv6
+  udp       8 B  from ah, ipv4, ipv6, srv6
   vlan      4 B  from eth, qinq
+  vrrp      8 B  from ah, ipv4, ipv6
   vxlan     8 B  from udp
+```
+
+## ah
+
+```text
+ah — header 12 bytes minimum (variable layout, see Notes)
+
+Fields (bit width, running byte offset):
+  next_header          bit<8>    @0
+  payload_len          bit<8>    @1
+  reserved             bit<16>   @2
+  spi                  bit<32>   @4
+  seq                  bit<32>   @8
+
+Dispatched from: ipv4, ipv6, srv6
+Dispatches to:
+  via next_header  -> esp, gre, icmp, icmp6, igmp, ipv4, ipv6, pim, sctp, tcp, udp, vrrp
+
+Notes:
+  variable trailer: ((byte@1 & 0xff) >> 0) * 4 - 4 bytes past fixed header
+  parser state machine (variable extension headers or self-validation)
 ```
 
 ## arp
@@ -120,7 +147,7 @@ Fields (bit width, running byte offset):
   spi                  bit<32>   @0
   seq                  bit<32>   @4
 
-Dispatched from: ipv4, ipv6
+Dispatched from: ah, ipv4, ipv6
 ```
 
 ## eth
@@ -135,7 +162,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: cw, erspan, geneve, mpls, nsh, vxlan
 Dispatches to:
-  via ethertype    -> arp, ipv4, ipv6, mpls, nsh, qinq, vlan
+  via ethertype    -> arp, ipv4, ipv6, mpls, nsh, pppoed, pppoes, qinq, rarp, vlan
 ```
 
 ## geneve
@@ -200,7 +227,7 @@ Fields (bit width, running byte offset):
   flags                bit<16>   @0
   protocol_type        bit<16>   @2
 
-Dispatched from: ipv4, ipv6
+Dispatched from: ah, ipv4, ipv6
 Dispatches to:
   via protocol_type -> erspan, ipv4, ipv6, nsh
 
@@ -257,7 +284,7 @@ Fields (bit width, running byte offset):
   code                 bit<8>    @1
   checksum             bit<16>   @2
 
-Dispatched from: ipv4
+Dispatched from: ah, ipv4
 ```
 
 ## icmp6
@@ -270,7 +297,7 @@ Fields (bit width, running byte offset):
   code                 bit<8>    @1
   checksum             bit<16>   @2
 
-Dispatched from: ipv6
+Dispatched from: ah, ipv6
 ```
 
 ## igmp
@@ -284,7 +311,7 @@ Fields (bit width, running byte offset):
   checksum             bit<16>   @2
   group                bit<32>   @4
 
-Dispatched from: ipv4
+Dispatched from: ah, ipv4
 ```
 
 ## ipv4
@@ -338,9 +365,9 @@ Options walk (parsed by parser block, 2 named options):
     pointer              bit<8>    @2
     use: ipv4.options.RR.<field>
 
-Dispatched from: eth, gre, nsh, qinq, srv6, vlan
+Dispatched from: ah, eth, gre, nsh, pppoes, qinq, srv6, vlan
 Dispatches to:
-  via protocol     -> esp, gre, icmp, igmp, sctp, tcp, udp
+  via protocol     -> ah, esp, gre, icmp, igmp, pim, sctp, tcp, udp, vrrp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -370,9 +397,9 @@ Aux header stacks:
          where any(ipv6.exts.<field> == X)  quantifier (∃)
          where all(ipv6.exts.<field> == X)  quantifier (∀)
 
-Dispatched from: eth, gre, nsh, qinq, vlan
+Dispatched from: ah, eth, gre, nsh, pppoes, qinq, vlan
 Dispatches to:
-  via next_header  -> esp, gre, icmp6, sctp, srv6, tcp, udp
+  via next_header  -> ah, esp, gre, icmp6, pim, sctp, srv6, tcp, udp, vrrp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -389,7 +416,7 @@ Fields (bit width, running byte offset):
   s                    bit<1>    @2+7b
   ttl                  bit<8>    @3
 
-Dispatched from: eth, nsh, qinq, vlan
+Dispatched from: eth, nsh, pppoes, qinq, vlan
 Dispatches to:
   via              -> cw, eth
 ```
@@ -460,6 +487,53 @@ Notes:
   parser state machine (variable extension headers or self-validation)
 ```
 
+## pim
+
+```text
+pim — header 4 bytes
+
+Fields (bit width, running byte offset):
+  version              bit<4>    @0
+  type                 bit<4>    @0+4b
+  reserved             bit<8>    @1
+  checksum             bit<16>   @2
+
+Dispatched from: ah, ipv4, ipv6, srv6
+```
+
+## pppoed
+
+```text
+pppoed — header 6 bytes
+
+Fields (bit width, running byte offset):
+  version              bit<4>    @0
+  type                 bit<4>    @0+4b
+  code                 bit<8>    @1
+  session_id           bit<16>   @2
+  length               bit<16>   @4
+
+Dispatched from: eth, qinq, vlan
+```
+
+## pppoes
+
+```text
+pppoes — header 8 bytes
+
+Fields (bit width, running byte offset):
+  version              bit<4>    @0
+  type                 bit<4>    @0+4b
+  code                 bit<8>    @1
+  session_id           bit<16>   @2
+  length               bit<16>   @4
+  ppp_proto            bit<16>   @6
+
+Dispatched from: eth, qinq, vlan
+Dispatches to:
+  via ppp_proto    -> ipv4, ipv6, mpls
+```
+
 ## qinq
 
 ```text
@@ -469,9 +543,31 @@ Fields (bit width, running byte offset):
   tci                  bit<16>   @0
   ethertype            bit<16>   @2
 
-Dispatched from: eth
+Dispatched from: eth, vlan
 Dispatches to:
-  via ethertype    -> arp, ipv4, ipv6, mpls, nsh, vlan
+  via ethertype    -> arp, ipv4, ipv6, mpls, nsh, pppoed, pppoes, rarp, vlan
+```
+
+## rarp
+
+```text
+rarp — header 28 bytes minimum (variable layout, see Notes)
+
+Fields (bit width, running byte offset):
+  htype                bit<16>   @0
+  ptype                bit<16>   @2
+  hlen                 bit<8>    @4
+  plen                 bit<8>    @5
+  oper                 bit<16>   @6
+  sha                  bit<48>   @8
+  spa                  bit<32>   @14
+  tha                  bit<48>   @18
+  tpa                  bit<32>   @24
+
+Dispatched from: eth, qinq, vlan
+
+Notes:
+  parser state machine (variable extension headers or self-validation)
 ```
 
 ## sctp
@@ -492,7 +588,7 @@ Aux headers:
     length               bit<16>   @2
     use: sctp.chunk.<field>  or  sctp[chunk.<field> == X]
 
-Dispatched from: ipv4, ipv6, srv6
+Dispatched from: ah, ipv4, ipv6, srv6
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -522,7 +618,7 @@ Aux header stacks:
 
 Dispatched from: ipv6
 Dispatches to:
-  via next_header  -> ipv4, sctp, tcp, udp
+  via next_header  -> ah, ipv4, pim, sctp, tcp, udp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -606,7 +702,7 @@ Options walk (parsed by parser block, 5 named options):
     shift                bit<8>    @2
     use: tcp.options.WS.<field>
 
-Dispatched from: ipv4, ipv6, srv6
+Dispatched from: ah, ipv4, ipv6, srv6
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -623,7 +719,7 @@ Fields (bit width, running byte offset):
   length               bit<16>   @4
   checksum             bit<16>   @6
 
-Dispatched from: ipv4, ipv6, srv6
+Dispatched from: ah, ipv4, ipv6, srv6
 Dispatches to:
   via dport        -> geneve, gtp, pfcp, vxlan
 ```
@@ -639,7 +735,24 @@ Fields (bit width, running byte offset):
 
 Dispatched from: eth, qinq
 Dispatches to:
-  via ethertype    -> arp, ipv4, ipv6, mpls, nsh
+  via ethertype    -> arp, ipv4, ipv6, mpls, nsh, pppoed, pppoes, qinq, rarp
+```
+
+## vrrp
+
+```text
+vrrp — header 8 bytes
+
+Fields (bit width, running byte offset):
+  version              bit<4>    @0
+  type                 bit<4>    @0+4b
+  vrid                 bit<8>    @1
+  priority             bit<8>    @2
+  count                bit<8>    @3
+  adver_int            bit<16>   @4
+  checksum             bit<16>   @6
+
+Dispatched from: ah, ipv4, ipv6
 ```
 
 ## vxlan

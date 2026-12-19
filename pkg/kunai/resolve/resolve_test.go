@@ -820,6 +820,37 @@ func TestResolveAlternationFollowedLayerDivergesAccepted(t *testing.T) {
 	}
 }
 
+func TestResolveAlternationSameFieldNameDifferentLayoutDiverges(t *testing.T) {
+	// Different variable-layout parents sharing a dispatch field name
+	// (srv6.next_header at byte 0 vs ipv6.next_header at byte 6 + write-back)
+	// and repeated write-back parents (each member has its own write-back slot)
+	// must route through genFieldDispatchAltDiverged rather than reading off
+	// Alternation[0]. Fixed-layout parents with identical tail offsets
+	// (vlan|qinq) and repeated non-write-back parents (ipv4|ipv4) keep the
+	// shared fast path.
+	cases := []struct {
+		expr     string
+		wantDiv  bool
+		childIdx int
+	}{
+		{"eth/ipv6/(srv6|ipv6)/tcp", true, 3},
+		{"eth/ipv6/(ipv6|srv6)/tcp", true, 3},
+		{"eth/(ipv6@a|ipv6@b)/tcp", true, 2},
+		{"eth/(vlan|qinq)/ipv4", false, 2},
+		{"eth/(ipv4[ttl == 1]|ipv4)/tcp", false, 2},
+	}
+	for _, tc := range cases {
+		p := resolveOK(t, tc.expr, nil)
+		child := p.Layers[tc.childIdx]
+		if child.Dispatch == nil {
+			t.Fatalf("%s: child dispatch nil", tc.expr)
+		}
+		if child.Dispatch.IsAltDiverged != tc.wantDiv {
+			t.Errorf("%s: IsAltDiverged = %v; want %v", tc.expr, child.Dispatch.IsAltDiverged, tc.wantDiv)
+		}
+	}
+}
+
 func TestResolveCaptureBasic(t *testing.T) {
 	p := resolveOK(t, "eth/ipv4/tcp[dport==443] capture headers+64", nil)
 	if len(p.Captures) != 1 {

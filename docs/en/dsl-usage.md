@@ -49,11 +49,11 @@ Each layer is a lowercase protocol name defined in the vocabulary. The bundled v
 | `ipv4`, `ipv6` | L3 | |
 | `tcp`, `udp` | L4 | |
 | `icmp`, `icmp6` | Useful for type/code filters | |
-| `vlan`, `qinq` | 802.1Q / 802.1ad | |
+| `vlan`, `qinq` | 802.1Q / 802.1ad | `qinq` tags can be stacked, as in `eth/qinq/qinq` and `eth/vlan/qinq` |
 | `cw` | EoMPLS control word | |
 | `mpls` | Label stack (details below) | |
 | `gre`, `vxlan`, `geneve` | Encapsulation | |
-| `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). The rest is encrypted, so end the chain at `esp` |
+| `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6 / AH) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). The rest is encrypted, so end the chain at `esp` |
 | `gtp` | GTP-U (fixed 8 B, plus an optional 4 B selected by the E/S/PN flags and a list of extension headers) | |
 | `srv6` | SRH (fixed 8 B plus the segment list). The segment list is available as an aux header stack, `srv6.segments[N]` | |
 | `pfcp` | PFCP (UDP 8805). After the fixed 4 B, the S flag selects an aux header in node form (`pfcp.node`, 4 B) or session form (`pfcp.sess`, 12 B with the SEID). IEs are not parsed | |
@@ -62,6 +62,12 @@ Each layer is a lowercase protocol name defined in the vocabulary. The bundled v
 | `nsh` | NSH (8 B of base and service path header). For MD type 1, the 16 B context can be read as `nsh.md1`. For MD type 2, the TLVs are skipped by length. next_proto leads to ipv4 / ipv6 / eth / mpls | |
 | `erspan` | ERSPAN type II (protocol type 0x88BE) and type III (0x22EB) over GRE. Type I is not covered, because the GRE sequence-number bit is required. After the common 4 B, the version selects `erspan.v2` (4 B) or `erspan.v3` (8 B; the O bit skips the 8 B platform subheader). Type III handles only Ethernet payloads with FT = 0 | |
 | `igmp` | The common 8 B of IGMP v2 / v3 (`type`, `max_resp_code`, `checksum`, `group`). In a v3 report, `max_resp_code` is read as the Flags. The group records of a v3 report and the extension of a v3 query are not read | |
+| `ah` | IPsec AH (protocol 51 of IPv4 / IPv6 / the SRH). Reads the fixed 12 B (`next_header`, `payload_len`, `reserved`, `spi`, `seq`) and skips `(payload_len - 1) * 4` ICV bytes. The chain continues to the next layer, as in `eth/ipv4/ah/tcp` | Write tunnel mode as `eth/ipv4/ah/ipv4/tcp`. `ah` cannot directly follow `ah` |
+| `pim` | The common 4 B of PIM version 2 (`version`, `type`, `reserved`, `checksum`). The message body is not read | The version is not checked. Write, for example, `pim[version == 2, type == 0]` |
+| `vrrp` | The common 8 B of VRRPv2 / VRRPv3 / CARP (IP protocol 112): `version`, `type`, `vrid`, `priority`, `count`, `adver_int`, `checksum`. The virtual IP address list is not read | `adver_int` is bytes 4 and 5. Read the VRRPv3 interval as `adver_int[4:16]`. Read VRRPv2 interval and CARP advbase as `adver_int[8:16]`. CARP vhid is `vrid`, and demotion is `adver_int[0:8]` |
+| `rarp` | RARP (28 B, ethertype 0x8035 after eth / vlan / qinq). The layout is that of `arp`. Rejected unless hlen = 6 and plen = 4 | A request is `rarp[oper == 3]`, and a reply is `rarp[oper == 4]` |
+| `pppoed` | The 6 B of PPPoE discovery (ethertype 0x8863): `version`, `type`, `code`, `session_id`, `length`. The tags are not read | A PADI is `pppoed[code == 0x09]` |
+| `pppoes` | PPPoE session (ethertype 0x8864). Reads 8 B: the 6 B PPPoE header and the PPP Protocol field (`ppp_proto`, 16 bits). `ppp_proto` leads to ipv4 / ipv6 / mpls | For LCP and other control protocols, write `pppoes[ppp_proto == 0xc021]`. A `ppp_proto` compressed to 1 byte is not recognized |
 
 ### Quantifier
 
@@ -119,7 +125,7 @@ sudo bpf-ninja -p "$TC_PROG_ID" --tc-vlan-reinsert 'eth/vlan[tci==100]/ipv4/tcp[
 
 In default tc, the optional form `eth/vlan?/ipv4/tcp` is accepted. You can read fields of an optional outer tag in a bracket or in `where`, but only when a tag remains in the bytes. On a single-tagged frame, `vlan?` is absent, `vlan[tci==100]?` is not evaluated, and `where vlan.tci == 100` is false. On a QinQ frame, `eth/vlan[tci==100]?/ipv4/tcp` and `where vlan.tci == 100` read the inner C-tag.
 
-To match regardless of tag presence or kind, write `eth/qinq?/vlan?/ipv4/tcp`. In default tc, a required `(vlan|qinq)` is a compile-time error, and an alternation cannot take `?`.
+To match untagged, single-tagged, and S-tag + C-tag frames alike, write `eth/qinq?/vlan?/ipv4/tcp`. In default tc, a required `(vlan|qinq)` is a compile-time error, and an alternation cannot take `?`.
 
 ##### Ingress, egress, and other hooks
 

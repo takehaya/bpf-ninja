@@ -1364,12 +1364,12 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 		// R3 (the running cursor) was spilled to the bpf_loop ctx, so the
 		// verifier re-enters this callback with R3 an unbounded scalar.
 		// Pin its upper bound against ScratchBufSize before the window +
-		// R3 pointer arithmetic below; otherwise kernels through ~6.6
-		// reject `pkt/map_value + register with unbounded min value`
-		// (newer verifiers accept it via the following bounds check).
-		// Mirrors emitMultiStateCallback; the cursor never legitimately
-		// reaches ScratchBufSize, so on the surviving path R3 ∈ [0, cap).
-		asm.JGT.Imm(asm.R3, int32(ScratchBufSize)-1, breakLabel),
+		// R3 pointer arithmetic below; a cursor equal to ScratchBufSize
+		// may finish the previous extension header, and testing against
+		// ScratchBufSize-1 forces kernels 6.12 and 6.15 to explore an
+		// impossible R3 == ScratchBufSize exit branch whose tnum
+		// intersection poisons ctx.offset. Mirrors emitMultiStateCallback.
+		asm.JGT.Imm(asm.R3, int32(ScratchBufSize), breakLabel),
 	}
 
 	stashAddr := callbackSelectAddr("cb_case", breakLabel)

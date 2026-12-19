@@ -20,6 +20,8 @@ const bit<8> KUNAI_TCP_IPV6_NEXT_HEADER = 6;
 // srv6_h). The numeric value matches IPv6's protocol assignment.
 const bit<8> KUNAI_TCP_SRV6_NEXT_HEADER = 6;
 
+// After AH (RFC 4302), next_header names the protected protocol.
+const bit<8> KUNAI_TCP_AH_NEXT_HEADER = 6;
 
 // === TCP options (RFC 9293, IANA TCP Parameters) ===
 //

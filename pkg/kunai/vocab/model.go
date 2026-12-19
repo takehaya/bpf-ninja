@@ -1282,14 +1282,14 @@ func (s *ProtocolSpec) SelectDispatchConst(parentName string) *DispatchConst {
 // of a chain-end protocol also reads the previous header's end signal,
 // which another parent does not have.
 func (s *ProtocolSpec) DispatchEquivalentFor(child, other *ProtocolSpec) (bool, error) {
+	if child.ChainEnd != nil && (s == child) != (other == child) {
+		return false, nil
+	}
 	ca, cb := child.SelectDispatchConst(s.Name), child.SelectDispatchConst(other.Name)
 	if ca == nil || cb == nil {
 		return ca == nil && cb == nil, nil
 	}
 	if ca.Type != cb.Type {
-		return false, nil
-	}
-	if child.ChainEnd != nil && (s == child) != (other == child) {
 		return false, nil
 	}
 	if ca.Type != DispatchField {

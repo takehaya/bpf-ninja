@@ -227,16 +227,17 @@ userspace の `BPF_PROG_TEST_RUN` や独自 tracing のような他のホスト�
 
 ## 同梱 vocabulary
 
-ライブラリは 23 のプロトコル定義を同梱しています。
+ライブラリは 29 のプロトコル定義を同梱しています。
 `eth`, `vlan`, `qinq`, `cw`, `mpls`, `ipv4`, `ipv6`, `tcp`, `udp`, `icmp`, `icmp6`, `gre` が含まれます。
 さらに `esp`, `vxlan`, `geneve`, `gtp`, `srv6`, `pfcp`, `sctp`, `arp`, `nsh`, `erspan`, `igmp` を含みます。
+`ah`, `pim`, `vrrp`, `rarp`, `pppoed`, `pppoes` も含みます。
 これらは [`protocols/`](./protocols/) 以下に `.p4` ファイルとして置かれ、ビルド時に `//go:embed` で埋め込まれます。
 
 新しいプロトコルを追加するには、`<name>.p4` を `protocols/` に置き、dispatch 定数の命名規約に従います。命名規約の正規定義は [`pkg/kunai/vocab/loader.go`](./vocab/loader.go) の `classifyConsts` 周辺の正規表現群です。loader は不正な形式の名前を起動時に拒否します。
 
 `.p4` ファイルは P4-16 構文の strict subset で、公式の `p4c --parse-only` を通ります。CI がすべての変更でこれを検証します。テストハーネスは親リポジトリの `docker/p4c-check/` にあります。
 
-vocabulary のパース結果は、`pkg/kunai/dslvocab/` の `dslvocab.Bundled()` が `sync.Once` でキャッシュします。同一プロセスで `kunai.Compile()` を何度呼んでも、23 ファイルのパースは 1 回だけです。パースは microsecond オーダーであり BPF プログラムのロード時間に比べて無視できるため、ディスク上やビルド時の永続キャッシュは持ちません。
+vocabulary のパース結果は、`pkg/kunai/dslvocab/` の `dslvocab.Bundled()` が `sync.Once` でキャッシュします。同一プロセスで `kunai.Compile()` を何度呼んでも、29 ファイルのパースは 1 回だけです。パースは microsecond オーダーであり BPF プログラムのロード時間に比べて無視できるため、ディスク上やビルド時の永続キャッシュは持ちません。
 
 ## バージョニングと安定性
 
@@ -250,7 +251,7 @@ public API は次の範囲です。
 
 - それ以外の AST node、IR 型、vocab loader 内部、parser 内部、`dslvocab.Bundled` キャッシュは予告なく変わる可能性があります。
 - gopacket ベースのパケットレベルハーネス `pkg/kunai/dsltest` は experimental です。1.0 までは `Runner` API と packet builder を予告なく変更する可能性があるので、下流のテストが依存する場合は tag を固定してください。
-- プロトコル vocabulary は public surface の一部として扱います。新プロトコルの追加は非破壊変更です。リネームや削除は破壊変更です。
+- プロトコル vocabulary は public surface の一部として扱います。新プロトコルの追加は非破壊変更ですが、追加されたプロトコル名は `@label` 名としては使えなくなります。リネームや削除は破壊変更です。
 
 ## 関連プロジェクト
 

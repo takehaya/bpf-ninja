@@ -49,11 +49,11 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `ipv4`、`ipv6` | L3 | |
 | `tcp`、`udp` | L4 | |
 | `icmp`、`icmp6` | type/code のフィルタに使えます。 | |
-| `vlan`、`qinq` | 802.1Q / 802.1ad | |
+| `vlan`、`qinq` | 802.1Q / 802.1ad | `qinq` は `eth/qinq/qinq` や `eth/vlan/qinq` のように重ねて書けます。 |
 | `cw` | EoMPLS Control Word | |
 | `mpls` | label stack です。詳細は後で説明します。 | |
 | `gre`、`vxlan`、`geneve` | encapsulation | |
-| `esp` | IPsec ESP (IPv4 / IPv6 の protocol 50) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。その先は暗号化されているので、chain は `esp` で終えます。 |
+| `esp` | IPsec ESP (IPv4 / IPv6 / AH の protocol 50) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。その先は暗号化されているので、chain は `esp` で終えます。 |
 | `gtp` | GTP-U (固定 8 B + E/S/PN flag で optional 4 B + ext header 列) | |
 | `srv6` | SRH (固定 8 B + segment list) です。segment list は `srv6.segments[N]` で aux header stack として参照できます。 | |
 | `pfcp` | PFCP (UDP 8805) です。固定 4 B の後に、S flag によって node 形式 (`pfcp.node`、4 B) か session 形式 (`pfcp.sess`、SEID 付き 12 B) の aux header が続きます。IE は解析しません。 | |
@@ -62,6 +62,12 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `nsh` | NSH (base + service path header の 8 B) です。MD type 1 は context 16 B を `nsh.md1` で読めます。MD type 2 は length 分の TLV を読み飛ばします。next_proto によって ipv4 / ipv6 / eth / mpls へ進みます。 | |
 | `erspan` | GRE 上の ERSPAN type II (0x88BE) / III (0x22EB) です。GRE の sequence-number bit が必須で、type I は対象外です。共通 4 B の後に `erspan.v2` (4 B) か `erspan.v3` (8 B、O bit で subheader 8 B をスキップ) を読みます。type III は FT = 0 の Ethernet のみ対象です。 | |
 | `igmp` | IGMP v2 / v3 の共通 8 B (`type`, `max_resp_code`, `checksum`, `group`) です。v3 report では `max_resp_code` を Flags として読みます。v3 report の group record と v3 query の拡張部は読みません。 | |
+| `ah` | IPsec AH (IPv4 / IPv6 / SRH の protocol 51) です。固定 12 B (`next_header`、`payload_len`、`reserved`、`spi`、`seq`) を読み、ICV の `(payload_len - 1) * 4` B を読み飛ばします。暗号化されないので、`eth/ipv4/ah/tcp` のように次の layer へ進めます。 | tunnel mode は `eth/ipv4/ah/ipv4/tcp` と書きます。`ah` の直後に `ah` は書けません。 |
+| `pim` | PIM version 2 の共通 4 B (`version`、`type`、`reserved`、`checksum`) です。message の本体は読みません。 | version は検査しません。`pim[version == 2, type == 0]` のように書きます。 |
+| `vrrp` | VRRPv2 / VRRPv3 / CARP (IP protocol 112) の共通 8 B です。`version`、`type`、`vrid`、`priority`、`count`、`adver_int`、`checksum` を読みます。virtual IP address の列は読みません。 | `adver_int` は 4〜5 byte 目の 16 bit です。VRRPv3 の間隔は `adver_int[4:16]`、VRRPv2 の間隔と CARP の advbase は `adver_int[8:16]` で読みます。CARP の vhid は `vrid`、demotion は `adver_int[0:8]` です。 |
+| `rarp` | RARP (28 B、eth / vlan / qinq の ethertype 0x8035) です。形は `arp` と同じで、hlen = 6 かつ plen = 4 でなければ reject します。 | request は `rarp[oper == 3]`、reply は `rarp[oper == 4]` です。 |
+| `pppoed` | PPPoE discovery (ethertype 0x8863) の 6 B (`version`、`type`、`code`、`session_id`、`length`) です。tag は読みません。 | PADI は `pppoed[code == 0x09]` です。 |
+| `pppoes` | PPPoE session (ethertype 0x8864) です。PPPoE の 6 B と PPP の Protocol field (`ppp_proto`、16 bit) を合わせた 8 B を読みます。`ppp_proto` によって ipv4 / ipv6 / mpls へ進みます。 | LCP などの制御 protocol は `pppoes[ppp_proto == 0xc021]` と書きます。1 byte に圧縮された `ppp_proto` は認識しません。 |
 
 ### Quantifier
 
@@ -119,7 +125,7 @@ sudo bpf-ninja -p "$TC_PROG_ID" --tc-vlan-reinsert 'eth/vlan[tci==100]/ipv4/tcp[
 
 既定の tc でも optional にした `eth/vlan?/ipv4/tcp` は書けます。optional な外側 tag の field を bracket や `where` で読むこともできますが、読めるのは byte 列に残っている tag だけです。単一タグのフレームでは `vlan?` は不在になり、`vlan[tci==100]?` は評価されず、`where vlan.tci == 100` は false になります。QinQ のフレームでは `eth/vlan[tci==100]?/ipv4/tcp` や `where vlan.tci == 100` が内側の C-tag を読みます。
 
-tag の有無や種類を問わず match させたいときは、`eth/qinq?/vlan?/ipv4/tcp` と書きます。既定の tc では必須の `(vlan|qinq)` が compile 時のエラーになり、alternation には `?` を付けられないためです。
+タグなし、単一タグ、S-tag + C-tag のフレームにまとめて match させたいときは、`eth/qinq?/vlan?/ipv4/tcp` と書きます。既定の tc では必須の `(vlan|qinq)` が compile 時のエラーになり、alternation には `?` を付けられないためです。
 
 ##### 方向とほかの hook での扱いを知る
 

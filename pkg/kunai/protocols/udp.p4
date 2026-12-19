@@ -13,6 +13,9 @@ const bit<8> KUNAI_UDP_IPV6_NEXT_HEADER = 17;
 // SRv6 dispatches to UDP via SRH.next_header.
 const bit<8> KUNAI_UDP_SRV6_NEXT_HEADER = 17;
 
+// After AH (RFC 4302), next_header names the protected protocol.
+const bit<8> KUNAI_UDP_AH_NEXT_HEADER = 17;
+
 parser UdpParser(packet_in pkt, out udp_h hdr) {
     state start {
         pkt.extract(hdr);
