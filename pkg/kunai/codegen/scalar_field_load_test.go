@@ -147,6 +147,51 @@ func TestEmitScalarFieldLoadChunks(t *testing.T) {
 	}
 }
 
+// TestEmitScalarFieldLoadVariableOffset7 pins the bounds proof of a
+// 7-byte field at a runtime offset (R4 or a slot anchor): the scalar is
+// clamped to ScratchBufSize - 7 before the end pointer is formed, which
+// is what bounds the read of a PTR_TO_MAP_VALUE scratch (the verifier
+// narrows nothing through the pointer compare there, boundedScalarEnd),
+// the end pointer is 7 past the field's start, and both Words load from
+// inside those 7 bytes. No bundled field is 7 bytes wide.
+func TestEmitScalarFieldLoadVariableOffset7(t *testing.T) {
+	ref := subByteFieldRef(8, 56)
+	for name, anchor := range map[string]layerAnchor{"r4": r4Anchor(), "slot": slotAnchor(-240)} {
+		t.Run(name, func(t *testing.T) {
+			site := predicateLoadSite(nil)
+			site.gate, site.load = anchor, anchor
+			insns, bytes, size, err := emitScalarFieldLoad(ref, site)
+			if err != nil {
+				t.Fatalf("emitScalarFieldLoad: %v", err)
+			}
+			if bytes != 7 || size != asm.Word {
+				t.Fatalf("bytes, size = %d, %v; want 7, Word", bytes, size)
+			}
+			if len(insns) < 6 {
+				t.Fatalf("%d instructions:\n%v", len(insns), insns)
+			}
+			// ..., clamp, R3 = R0 + scalar, R3 += 7, end check, tail, lead.
+			n := len(insns)
+			clamp, add, end, tail, lead := insns[n-6], insns[n-4], insns[n-3], insns[n-2], insns[n-1]
+			if clamp.OpCode != asm.JGT.Op(asm.ImmSource) || clamp.Dst != asm.R3 || clamp.Constant != ScratchBufSize-7 || clamp.Reference() != dslReject {
+				t.Errorf("pre-clamp %v, want JGT R3, %d -> %s", clamp, ScratchBufSize-7, dslReject)
+			}
+			if add.OpCode != asm.Add.Op(asm.ImmSource) || add.Dst != asm.R3 || add.Constant != 7 {
+				t.Errorf("end adjustment %v, want Add R3, 7", add)
+			}
+			if end.OpCode != asm.JGT.Op(asm.RegSource) || end.Dst != asm.R3 || end.Src != asm.R1 {
+				t.Errorf("end check %v, want JGT R3, R1", end)
+			}
+			if tail.OpCode != asm.LoadMemOp(asm.Word) || tail.Dst != asm.R2 || tail.Src != asm.R3 || tail.Offset != -4 {
+				t.Errorf("trailing chunk %v, want a Word into R2 from R3-4", tail)
+			}
+			if lead.OpCode != asm.LoadMemOp(asm.Word) || lead.Dst != asm.R3 || lead.Src != asm.R3 || lead.Offset != -7 {
+				t.Errorf("leading chunk %v, want a Word into R3 from R3-7", lead)
+			}
+		})
+	}
+}
+
 // TestFieldLoadChunks pins the two loads of a 3-, 5-, 6- and 7-byte
 // field: they cover every byte of the field and none outside it, and
 // emitFieldValue composes them into the field's big-endian value. The

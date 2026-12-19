@@ -584,7 +584,8 @@ func (k *inSetKey) sizeKey() error {
 	// in its own bytes and widened in the register (emitScalar).
 	if !k.is128 && isMultiChunkBytes(k.bytes) {
 		keyBytes := nextLDXSize(k.bytes)
-		if ref.Aux == nil {
+		// emitWindowed places a whole field; a slice takes emitScalar.
+		if ref.Aux == nil && ref.Slice == nil {
 			hdr, err := headerSize(ref.Layer.Spec)
 			if err != nil {
 				return err

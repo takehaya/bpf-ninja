@@ -2202,13 +2202,15 @@ func auxFieldWindow(ref *ir.FieldRef) (int, int, error) {
 }
 
 // applySliceToOffset narrows (off, size) by the field's bit-slice
-// when set. For byte-aligned slices the result is exact (off shifts
-// to the slice start, size is the slice width in bytes). For
-// sub-byte slices we round the load up to the smallest power-of-2
-// byte size that covers the slice; the caller is responsible for
-// emitting the post-load shift + mask via slicePostAdjust. Readers that
-// compare whole bytes against a network literal use applyExactSlice
-// instead: a rounded window would misreport a 6- or 16-byte slice.
+// when set. The load is rounded up to the smallest power-of-2 byte
+// size that covers the slice (exact for a byte-aligned slice of 1, 2,
+// 4 or 8 bytes) and kept inside the field when the field can hold it
+// (sliceWindowStart); the caller is responsible for emitting the
+// post-load shift + mask via slicePostAdjust. A byte-aligned slice of
+// 3, 5, 6 or 7 bytes whose field cannot hold the window is exact too
+// (below). Readers that compare whole bytes against a network literal
+// use applyExactSlice instead: a rounded window would misreport a 6- or
+// 16-byte slice.
 func applySliceToOffset(ref *ir.FieldRef, off, size int) (int, int, error) {
 	if ref.Slice == nil {
 		return off, size, nil
@@ -2217,6 +2219,14 @@ func applySliceToOffset(ref *ir.FieldRef, off, size int) (int, int, error) {
 	byteEndExclusive := (hi + 7) / 8
 	cover := byteEndExclusive - lo/8
 	loadBytes := nextLDXSize(cover)
+	// A byte-aligned slice of 3, 5, 6 or 7 bytes in a field narrower than
+	// its rounded-up window (vxlan.vni[0:24], ipv6.exts[i]._opts[0:48])
+	// is read in its own bytes, as two chunks (fieldLoadChunks), like the
+	// unsliced field: the window would run past the field, and past a
+	// field ending its header or entry may be past the packet.
+	if fb := alignedFieldBytes(ref); isMultiChunkBytes(cover) && lo%8 == 0 && hi%8 == 0 && fb > 0 && fb < loadBytes {
+		return off + lo/8, cover, nil
+	}
 	if loadBytes == 0 && cover == sliceSplitWindow && ref.Slice.Bits() <= 64 {
 		loadBytes = sliceSplitWindow
 	}
@@ -2237,6 +2247,17 @@ func applySliceToOffset(ref *ir.FieldRef, off, size int) (int, int, error) {
 func sliceWindowStart(ref *ir.FieldRef, loadBytes int) int {
 	lo, _ := sliceBits(ref)
 	start := lo / 8
+	if fb := alignedFieldBytes(ref); fb >= loadBytes && start+loadBytes > fb {
+		start = fb - loadBytes
+	}
+	return start
+}
+
+// alignedFieldBytes is the byte width of the field ref slices, or 0 for
+// a field that starts off a byte boundary or does not fill its bytes:
+// only a byte-aligned field has a byte extent for a window to stay
+// inside; an unaligned one (traffic_class) is read from its byte floor.
+func alignedFieldBytes(ref *ir.FieldRef) int {
 	fieldBits := 0
 	switch {
 	case ref.Aux != nil:
@@ -2244,12 +2265,10 @@ func sliceWindowStart(ref *ir.FieldRef, loadBytes int) int {
 	case ref.Field != nil:
 		fieldBits = ref.Field.Bits
 	}
-	// Only a byte-aligned field has a byte extent to stay inside; an
-	// unaligned one (traffic_class) is read from its byte floor.
-	if fieldIntraByteBit(ref) == 0 && fieldBits%8 == 0 && fieldBits/8 >= loadBytes && start+loadBytes > fieldBits/8 {
-		start = fieldBits/8 - loadBytes
+	if fieldIntraByteBit(ref) != 0 || fieldBits%8 != 0 {
+		return 0
 	}
-	return start
+	return fieldBits / 8
 }
 
 // applyExactSlice narrows (off, size) to exactly the bytes of the
@@ -2738,8 +2757,8 @@ func emitFieldLoadTo(dst asm.Register, anchor layerAnchor, fieldOff int, size as
 // a load at dst-n .. dst-1 is in bounds; dst is the only register
 // written. It does not consult the write-back overlay: emitFieldLoadTo
 // does for its single load, and the one other caller reads a 3-, 5-, 6-
-// or 7-byte field, which never contains the written-back byte (an 8-bit
-// field of its own).
+// or 7-byte field or a slice of one, which never contains the
+// written-back byte (an 8-bit field of its own).
 func emitFieldEnd(dst asm.Register, anchor layerAnchor, fieldOff int, n int32, failLabel string) asm.Instructions {
 	switch {
 	case anchor.UseSlot:
@@ -2816,18 +2835,29 @@ type indexBound struct {
 // capacity and, when bound names a count source, by the extracted entries
 // (an index at or past them is absent, D-031). With a slot anchor the
 // layer offset stays in R5 for the caller's address arithmetic. R2 is
-// scratch for the count.
+// scratch for the count. An index that is the layer's written-back byte
+// (ipv6.next_header after the extension chain) is read from its slot like
+// any other read of that byte (emitFieldLoadTo, D-032), not off the wire.
 func emitDynamicIndexRead(ref *ir.FieldRef, base layerAnchor, idxByteOff int, bound indexBound, failLabel string) asm.Instructions {
 	var insns asm.Instructions
 	if base.UseSlot {
+		// Loaded on the write-back path too: the callers add R5 to the entry
+		// offset (emitDynamicStackAddressCounted, emitEntryBaseScalar).
 		insns = append(insns, asm.LoadMem(asm.R5, asm.R10, base.SlotOff, asm.DWord))
-		insns = append(insns, foldOffsetIntoScalar(asm.R3, asm.R5, int32(idxByteOff), failLabel)...)
-	} else if base.UseR4 {
-		insns = append(insns, foldOffsetIntoScalar(asm.R3, offsetBase, int32(idxByteOff), failLabel)...)
-	} else {
-		insns = append(insns, asm.Mov.Imm(asm.R3, int32(base.AbsOffset+idxByteOff)))
 	}
-	insns = append(insns, boundedScalarLoad(asm.R3, asm.R0, asm.R3, asm.R1, asm.Byte, failLabel)...)
+	if base.WriteBack && idxByteOff == base.WriteBackOff {
+		insns = append(insns, asm.LoadMem(asm.R3, asm.R10, base.WriteBackSlot, asm.DWord))
+	} else {
+		switch {
+		case base.UseSlot:
+			insns = append(insns, foldOffsetIntoScalar(asm.R3, asm.R5, int32(idxByteOff), failLabel)...)
+		case base.UseR4:
+			insns = append(insns, foldOffsetIntoScalar(asm.R3, offsetBase, int32(idxByteOff), failLabel)...)
+		default:
+			insns = append(insns, asm.Mov.Imm(asm.R3, int32(base.AbsOffset+idxByteOff)))
+		}
+		insns = append(insns, boundedScalarLoad(asm.R3, asm.R0, asm.R3, asm.R1, asm.Byte, failLabel)...)
+	}
 	insns = append(insns, asm.JGE.Imm(asm.R3, int32(ref.Aux.Stack.Capacity), failLabel))
 	switch {
 	case bound.slot != nil:
@@ -3083,11 +3113,12 @@ func scalarFieldWindow(ref *ir.FieldRef) (off, bytes int, err error) {
 // the caller appends emitFieldValue before anything else touches R2. A
 // slice straddling 9 bytes (sliceSplitsLoad) reads its first 8 into R3
 // as a DWord and the ninth into R2. A byte-aligned 3-, 5-, 6- or 7-byte
-// field (isMultiChunkBytes) has no LDX of its own size and a wider one
-// would read past it, which for a field ending its header or entry may
-// be past the packet: its bytes are proved in bounds once and read as
-// two chunks (fieldLoadChunks), the trailing one into R2 and the leading
-// one into R3.
+// field (isMultiChunkBytes), or such a slice of a field too narrow for
+// the rounded-up window (applySliceToOffset), has no LDX of its own size
+// and a wider one would read past it, which for a field ending its
+// header or entry may be past the packet: its bytes are proved in bounds
+// once and read as two chunks (fieldLoadChunks), the trailing one into
+// R2 and the leading one into R3.
 func emitScalarFieldLoad(ref *ir.FieldRef, site fieldLoadSite) (asm.Instructions, int, asm.Size, error) {
 	ref = splitBareField(ref)
 	off, bytes, err := scalarFieldWindow(ref)

@@ -665,7 +665,9 @@ eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
 eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compiles
 ```
 
-No load instruction has the width of a 3-, 5-, 6- or 7-byte field (`vxlan.vni`, `pfcp.node.seq`, `eth.src`). The code generator reads such a field as an integer with two loads that cover only its bytes. Even when the field ends its header or aux entry, no byte outside it is read. You can use these fields without a bit-slice in bracket and `where` comparisons, in arithmetic, in `in [...]`, and in `in @set`.
+No load instruction has the width of a 3-, 5-, 6- or 7-byte field (`vxlan.vni`, `pfcp.node.seq`, `eth.src`). The code generator reads such a field as an integer with two loads that cover only its bytes. Even when the field ends its header or aux entry, no byte outside it is read. You can use these fields without a bit-slice in bracket and `where` comparisons, in arithmetic, in `in [...]`, and in `in @set`. A byte-aligned bit-slice of 3, 5, 6 or 7 bytes is read the same way when its field is narrower than the 4- or 8-byte load that would cover the slice (`vxlan.vni[0:24]`, `ipv6.exts[0]._opts[0:48]`).
+
+Two forms are read differently, with the same result. `in @set` on a primary field takes one 4- or 8-byte load when that window fits in the header (`vxlan.vni`, `eth.dst`). A 48-bit field without a bit-slice is compared as a MAC address in a bracket comparison and in `in [...]`.
 
 ```
 eth where eth.src + 1 == eth.dst                    # compiles
@@ -692,7 +694,7 @@ The type system applies the same rules at every width, but which operations the 
 
 | Operation | N ≤ 64 | 64 < N ≤ 128 |
 |---|---|---|
-| `==`, `!=` | Yes: single load; a 3-, 5-, 6- or 7-byte field takes two loads | Yes: dual load |
+| `==`, `!=` | Yes: single load; a 3-, 5-, 6- or 7-byte field takes two loads, except for the two forms in §8.8 | Yes: dual load |
 | `<`, `≤`, `>`, `≥` | Yes | Yes: both bracket and where-arith (`emitOrderedWireCmp`, the ordered branch of `genArithCompare128`; a lexicographic compare of a register pair from the upper half down) |
 | `+`, `-` | Yes | Yes: where path (both `field op const` and `field op field`; carry / borrow passed through the stack) |
 | `*` | Yes | No: type error (D-035; write a bit-slice) |

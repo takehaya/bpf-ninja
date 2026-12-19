@@ -667,7 +667,9 @@ eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
 eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compile できる
 ```
 
-3 / 5 / 6 / 7 バイトの field (`vxlan.vni`、`pfcp.node.seq`、`eth.src` など) には、同じ幅のロード命令がありません。codegen はその field のバイトだけを 2 回のロードで読んで整数にします。field が header や aux entry の末尾にあっても、その外のバイトは読みません。bit-slice を書かなくても、bracket と `where` の比較、算術、`in [...]`、`in @set` にそのまま使えます。
+3 / 5 / 6 / 7 バイトの field (`vxlan.vni`、`pfcp.node.seq`、`eth.src` など) には、同じ幅のロード命令がありません。codegen はその field のバイトだけを 2 回のロードで読んで整数にします。field が header や aux entry の末尾にあっても、その外のバイトは読みません。bit-slice を書かなくても、bracket と `where` の比較、算術、`in [...]`、`in @set` にそのまま使えます。バイト境界に揃った 3 / 5 / 6 / 7 バイトの bit-slice も、スライスを覆う 4 / 8 バイトのロードが field に収まらないとき (`vxlan.vni[0:24]`、`ipv6.exts[0]._opts[0:48]`) は同じ読み方をします。
+
+次の 2 つは読み方が違いますが、結果は同じです。primary field への `in @set` は、4 / 8 バイトの窓が header に収まるとき (`vxlan.vni`、`eth.dst`)、その窓を 1 回のロードで読みます。bit-slice を付けない 48 bit の field は、bracket の比較と `in [...]` では MAC アドレスとして比べます。
 
 ```
 eth where eth.src + 1 == eth.dst                    # compile できる
@@ -694,7 +696,7 @@ bracket predicate の整数リテラルは 64 bit まで比べられます。`tc
 
 | 操作 | N ≤ 64 | 64 < N ≤ 128 |
 |---|---|---|
-| `==`, `!=` | ○ single load。3 / 5 / 6 / 7 バイトの field は 2 回のロードで読みます。 | ○ dual load |
+| `==`, `!=` | ○ single load。3 / 5 / 6 / 7 バイトの field は 2 回のロードで読みます (§8.8 の 2 つの形を除く)。 | ○ dual load |
 | `<`, `≤`, `>`, `≥` | ○ | ○ bracket と where-arith の両方で使えます (`emitOrderedWireCmp`、`genArithCompare128` の ordered branch)。レジスタペアを上位から辞書式に比べます。 |
 | `+`, `-` | ○ | ○ where 経路で、`field op const` と `field op field` の両方に対応します。キャリー / ボローはスタックを経由して渡します。 |
 | `*` | ○ | × D-035 のとおり、型エラーです。bit-slice で書きます。 |

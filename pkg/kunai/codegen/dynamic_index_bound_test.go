@@ -82,3 +82,52 @@ func TestEmitDynamicIndexReadHeaderCountAnchors(t *testing.T) {
 		})
 	}
 }
+
+// TestEmitDynamicIndexReadWriteBack pins the index read of a layer whose
+// parser walk writes the index byte back (ipv6.next_header, D-032): the
+// index comes from the write-back slot, never off the wire, under every
+// anchor, and a slot anchor still leaves the layer offset in R5 for the
+// callers' address arithmetic. Another byte of the same layer is read off
+// the wire as before.
+func TestEmitDynamicIndexReadWriteBack(t *testing.T) {
+	ref := &ir.FieldRef{Aux: &ir.AuxRef{Stack: &ir.StackIndex{Capacity: 8}}}
+	for name, anchor := range map[string]layerAnchor{
+		"slot": slotAnchor(-240),
+		"r4":   r4Anchor(),
+		"abs":  absAnchor(54),
+	} {
+		t.Run(name, func(t *testing.T) {
+			anchor.WriteBack, anchor.WriteBackOff, anchor.WriteBackSlot = true, 6, -248
+			want := asm.Instructions{
+				asm.LoadMem(asm.R3, asm.R10, -248, asm.DWord),
+				asm.JGE.Imm(asm.R3, 8, "fail"),
+			}
+			if anchor.UseSlot {
+				want = append(asm.Instructions{asm.LoadMem(asm.R5, asm.R10, -240, asm.DWord)}, want...)
+			}
+			got := emitDynamicIndexRead(ref, anchor, 6, indexBound{}, "fail")
+			if len(got) != len(want) {
+				t.Fatalf("written-back index:\n%v\nwant:\n%v", got, want)
+			}
+			for i := range want {
+				if got[i].OpCode != want[i].OpCode || got[i].Dst != want[i].Dst || got[i].Src != want[i].Src ||
+					got[i].Offset != want[i].Offset || got[i].Constant != want[i].Constant || got[i].Reference() != want[i].Reference() {
+					t.Errorf("insn %d: %v, want %v", i, got[i], want[i])
+				}
+			}
+			// hop_limit (byte 7) is not written back: a packet byte load.
+			wire := 0
+			for _, ins := range emitDynamicIndexRead(ref, anchor, 7, indexBound{}, "fail") {
+				if ins.OpCode.Class() == asm.LdXClass && ins.Src == asm.R10 && ins.Offset == -248 {
+					t.Errorf("index byte 7 reads the write-back slot: %v", ins)
+				}
+				if ins.OpCode == asm.LoadMemOp(asm.Byte) && ins.Src != asm.R10 {
+					wire++
+				}
+			}
+			if wire != 1 {
+				t.Errorf("index byte 7: %d packet byte loads, want 1", wire)
+			}
+		})
+	}
+}

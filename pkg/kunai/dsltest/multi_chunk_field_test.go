@@ -216,9 +216,14 @@ func checkMultiChunkKey(t *testing.T, specs map[string]*vocab.ProtocolSpec, expr
 
 // TestMultiChunkPrimaryFields reads a 3-, 5-, 6- and 7-byte primary
 // field that ends the frame: every comparison in a bracket and in where,
-// a negative literal, in-lists, arithmetic, `or` / `not`, and a set key.
-// Nothing follows the field, so a read past it would reject the frames
-// that must match.
+// a negative literal, in-lists, arithmetic, `or` / `not`, byte-aligned
+// slices, and a set key. Nothing follows the field, so a read past it
+// would reject the frames that must match.
+//
+// The unsliced 6-byte field in a bracket comparison or `in [...]` keeps
+// the MAC comparison path (emitMACPredicate, emitInAddrList). Its 4+2
+// load is what where, arithmetic, a slice and `in @k` read here, and
+// any() / all() and a runtime index in TestMultiChunkAuxStack.
 func TestMultiChunkPrimaryFields(t *testing.T) {
 	specs, err := loadMultiChunkVocab()
 	if err != nil {
@@ -260,6 +265,26 @@ func TestMultiChunkPrimaryFields(t *testing.T) {
 			// The whole header must be there.
 			{fmt.Sprintf("eth/%s", p), same, [][]byte{frame(s)[:14+w.bytes-1]}},
 		})
+		// A byte-aligned slice the field is too narrow to hold a rounded-up
+		// load for is read in its own bytes too: the full-width slice, and
+		// the 5 bytes ending a 6- or 7-byte field.
+		full := fmt.Sprintf("x[0:%d]", 8*w.bytes)
+		sliced := []multiChunkCase{
+			{fmt.Sprintf("eth/%s[%s == %#x]", p, full, s), same, flips},
+			{fmt.Sprintf("eth/%s[%s >= %#x]", p, full, s), append(same, above...), below},
+			{fmt.Sprintf("eth/%s[%s in [1..10, %#x]]", p, full, s), [][]byte{frame(1), frame(10), frame(s)}, [][]byte{frame(0), frame(11), frame(s + 1)}},
+			{fmt.Sprintf("eth/%s where %s.%s == %#x", p, p, full, s), same, flips},
+			{fmt.Sprintf("eth/%s where %s == %s.%s", p, x, p, full), append(same, flips...), nil},
+		}
+		if w.bytes > 5 {
+			tail := fmt.Sprintf("x[%d:%d]", 8*(w.bytes-5), 8*w.bytes)
+			in, out := [][]byte{frame(s), frame(s ^ 0x80<<(8*(w.bytes-1)))}, [][]byte{frame(s ^ 1), frame(s ^ 0x80<<32)}
+			sliced = append(sliced,
+				multiChunkCase{fmt.Sprintf("eth/%s[%s == %#x]", p, tail, s&(1<<40-1)), in, out},
+				multiChunkCase{fmt.Sprintf("eth/%s where %s.%s == %#x", p, p, tail, s&(1<<40-1)), in, out})
+		}
+		runMultiChunkCases(t, specs, sliced)
+		checkMultiChunkKey(t, specs, fmt.Sprintf("eth/%s[%s in @k]", p, full), w.keyBits, frame(s), s, nil)
 		// The key's 4 or 8 bytes would run past the header, so the key is
 		// read in the field's own bytes.
 		checkMultiChunkKey(t, specs, fmt.Sprintf("eth/%s[x in @k]", p), w.keyBits, frame(s), s, nil)
@@ -297,13 +322,14 @@ func TestMultiChunkAuxStack(t *testing.T) {
 	var cases []multiChunkCase
 	for _, f := range []struct {
 		name string
+		bits int
 		v    uint64
 		miss mcEntry
 	}{
-		{"f3", e1.f3, mcEntry{e1.f3 ^ 0x800000, e1.f5, e1.f6, e1.f7}},
-		{"f5", e1.f5, mcEntry{e1.f3, e1.f5 ^ 1, e1.f6, e1.f7}},
-		{"f6", e1.f6, mcEntry{e1.f3, e1.f5, e1.f6 ^ 0x800000000000, e1.f7}},
-		{"f7", e1.f7, mcEntry{e1.f3, e1.f5, e1.f6, e1.f7 ^ 1<<24}},
+		{"f3", 24, e1.f3, mcEntry{e1.f3 ^ 0x800000, e1.f5, e1.f6, e1.f7}},
+		{"f5", 40, e1.f5, mcEntry{e1.f3, e1.f5 ^ 1, e1.f6, e1.f7}},
+		{"f6", 48, e1.f6, mcEntry{e1.f3, e1.f5, e1.f6 ^ 0x800000000000, e1.f7}},
+		{"f7", 56, e1.f7, mcEntry{e1.f3, e1.f5, e1.f6, e1.f7 ^ 1<<24}},
 	} {
 		wrong := mcStackFrame(1, e0, f.miss)
 		cases = append(cases,
@@ -317,6 +343,12 @@ func TestMultiChunkAuxStack(t *testing.T) {
 				[][]byte{two, mcStackFrame(0, e1, e0, e0)}, [][]byte{wrong, one, mcStackFrame(0)}},
 			multiChunkCase{fmt.Sprintf("eth/mcstack where all(mcstack.entries.%s >= %#x)", f.name, f.v),
 				[][]byte{mcStackFrame(0, e1, e1), mcStackFrame(0)}, [][]byte{two}},
+			// The full-width slice reads the same bytes; f7's end the entry.
+			multiChunkCase{fmt.Sprintf("eth/mcstack[entries[1].%s[0:%d] == %#x]", f.name, f.bits, f.v), [][]byte{two}, [][]byte{wrong, one}},
+			multiChunkCase{fmt.Sprintf("eth/mcstack where mcstack.entries[mcstack.idx].%s[0:%d] == %#x", f.name, f.bits, f.v),
+				[][]byte{two}, [][]byte{wrong, mcStackFrame(0, e0, e1), mcStackFrame(2, e0, e1)}},
+			multiChunkCase{fmt.Sprintf("eth/mcstack where any(mcstack.entries.%s[0:%d] == %#x)", f.name, f.bits, f.v),
+				[][]byte{two, mcStackFrame(0, e1, e0, e0)}, [][]byte{wrong, one, mcStackFrame(0)}},
 		)
 	}
 	// An absent entry makes its atom false, not the filter.
@@ -328,6 +360,7 @@ func TestMultiChunkAuxStack(t *testing.T) {
 	checkMultiChunkKey(t, specs, "eth/mcstack[entries[1].f6 in @k]", 64, two, e1.f6, one)
 	checkMultiChunkKey(t, specs, "eth/mcstack[entries[1].f5 in @k]", 64, two, e1.f5, one)
 	checkMultiChunkKey(t, specs, "eth/mcstack[entries[0].f3 in @k]", 32, two, e0.f3, mcStackFrame(0))
+	checkMultiChunkKey(t, specs, "eth/mcstack[entries[1].f7[0:56] in @k]", 64, two, e1.f7, one)
 }
 
 // mcOptFrame packs the mcopt header (opt_len = the option bytes) and the
@@ -373,16 +406,20 @@ func TestMultiChunkDynamicOption(t *testing.T) {
 			// `or` falls to its other side.
 			multiChunkCase{fmt.Sprintf("eth/mcopt where not (mcopt.%s == %#x)", o, v), miss, [][]byte{with}},
 			multiChunkCase{fmt.Sprintf("eth/mcopt where mcopt.%s == %#x or mcopt.tag == 0", o, v+1), [][]byte{with, absent}, nil},
+			// The full-width slice reads the same bytes, which end the frame.
+			multiChunkCase{fmt.Sprintf("eth/mcopt[%s[0:%d] == %#x]", o, 8*w.bytes, v), [][]byte{with}, miss},
+			multiChunkCase{fmt.Sprintf("eth/mcopt where mcopt.%s[0:%d] == %#x", o, 8*w.bytes, v), [][]byte{with}, miss},
 		)
 		checkMultiChunkKey(t, specs, fmt.Sprintf("eth/mcopt[%s in @k]", o), w.keyBits, with, v, absent)
+		checkMultiChunkKey(t, specs, fmt.Sprintf("eth/mcopt[%s[0:%d] in @k]", o, 8*w.bytes), w.keyBits, with, v, absent)
 	}
 	runMultiChunkCases(t, specs, cases)
 }
 
-// TestMultiChunkBpfLoopCallback replays a 3-byte bracket predicate in the
-// bpf_loop callback of a repeated layer: the callback keeps its ctx in
-// R6 and may not touch the stack, and every header must satisfy the
-// predicate.
+// TestMultiChunkBpfLoopCallback replays a 3-byte bracket predicate (the
+// field, and its full-width slice) in the bpf_loop callback of a repeated
+// layer: the callback keeps its ctx in R6 and may not touch the stack,
+// and every header must satisfy the predicate.
 func TestMultiChunkBpfLoopCallback(t *testing.T) {
 	specs, err := loadMultiChunkVocab()
 	if err != nil {
@@ -401,7 +438,7 @@ func TestMultiChunkBpfLoopCallback(t *testing.T) {
 		return mcEthFrame(0x88ca, body...)
 	}
 	const x = 0x91a2b3
-	for _, expr := range []string{"eth/mcloop[x == 0x91a2b3]+", "eth/mcloop[x > 0x91a2b2]+", "eth/mcloop[x in [1..2, 0x91a2b3]]+"} {
+	for _, expr := range []string{"eth/mcloop[x == 0x91a2b3]+", "eth/mcloop[x > 0x91a2b2]+", "eth/mcloop[x in [1..2, 0x91a2b3]]+", "eth/mcloop[x[0:24] == 0x91a2b3]+"} {
 		t.Run(expr, func(t *testing.T) {
 			out, err := kunai.CompileWithVocab(expr, specs, codegen.Capabilities{})
 			if err != nil {

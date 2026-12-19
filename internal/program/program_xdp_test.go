@@ -105,7 +105,8 @@ var (
 		"eth/vlan?/ipv6/tcp capture headers+64",
 		// 3- and 6-byte fields: two loads below one end pointer (through
 		// R4, a constant offset and a layer slot), or off the entry
-		// pointer of a walked extension.
+		// pointer of a walked extension. The unsliced 6-byte field takes
+		// the two loads in where (a bracket compares it as a MAC).
 		"eth/ipv4/udp/vxlan[vni == 100]",
 		"eth/ipv4/udp/vxlan[vni in [10..50, 100]]",
 		"eth/ipv4/udp/vxlan where vxlan.vni + 1 == 101",
@@ -113,8 +114,18 @@ var (
 		"eth/ipv4/udp/pfcp where pfcp.node.seq == 7 or pfcp.sess.seq == 9",
 		"eth where eth.src + 1 == eth.dst",
 		"eth/ipv6/tcp where ipv6.src + eth.src == ipv6.dst",
-		"eth/ipv6[exts[0]._opts == 0]/tcp",
+		"eth/ipv6/tcp where ipv6.exts[0]._opts == 0",
 		"eth/ipv6/tcp where ipv6.exts[1]._opts == 0",
+		// A byte-aligned slice of such a field reads the same bytes: a
+		// wider load would leave the 8 entry bytes the walk proved.
+		"eth/ipv4/udp/vxlan[vni[0:24] == 100]",
+		"eth/ipv6/tcp where ipv6.exts[0]._opts == ipv6.exts[0]._opts[0:48]",
+		"eth/ipv6[exts[1]._opts[0:48] == 0]/tcp",
+		"eth/ipv6/tcp where ipv6.exts[1]._opts[0:48] == 0",
+		// A dynamic index that is the written-back byte comes from its
+		// slot, with the layer at a constant offset and behind a slot.
+		"eth/ipv6/tcp where ipv6.exts[ipv6.next_header]._opts == 0",
+		"eth/vlan?/ipv6/tcp where ipv6.exts[ipv6.next_header]._opts == 0",
 	}
 )
 

@@ -1329,6 +1329,97 @@ vector ipv6ExtsWalkedOptsAbsent := {
   id := "ipv6-exts-walked-opts-absent", ast := { layers := ipv6L, cond := some (cmp (ipv6OptsWhere 1) .eq (k 0)) },
   packet := hbhTcp, expected := .reject, note := "only one ext is present: entry 1 is absent (D-031)" }
 
+-- A byte-aligned 3-, 5-, 6- or 7-byte slice of a field no wider load fits
+-- in is read in its own bytes, like the unsliced field: these frames end
+-- with the entry, so a wider load would leave the packet.
+def ipv6Only : List Layer := [P "eth", P "ipv6"]
+def ipv6OptsSlice (i lo hi : Nat) : Arith :=
+  Arith.field ⟨[("ipv6", none), ("exts", some (.nat i)), ("_opts", some (.slice lo hi))]⟩
+def ipv6OptsSliceBr (i lo hi : Nat) : FieldPath := ⟨[("exts", some (.nat i)), ("_opts", some (.slice lo hi))]⟩
+/-- eth / ipv6 / `pre` / an 8-byte extension whose `_opts` is 0x010203040506 and ends the frame. -/
+def optsEndPkt (pre : Packet := []) : Packet := eth 0x86DD ++ ipv6 0 ++ pre ++ [59, 0, 1, 2, 3, 4, 5, 6]
+example : (optsEndPkt).length = 62 := by decide
+def vniSlice : FieldPath := ⟨[("vni", some (.slice 0 24))]⟩
+vector ipv6ExtsOptsSliceSelf := {
+  id := "ipv6-exts-opts-slice-self", ast := { layers := ipv6Only, cond := some (cmp (ipv6OptsWhere 0) .eq (ipv6OptsSlice 0 0 48)) },
+  packet := eth 0x86DD ++ ipv6 0 ++ ipv6Ext 59, expected := .accept [],
+  note := "a 62-byte frame ending with the entry: the full-width slice reads the same 6 bytes as the field" }
+vector ipv6ExtsOptsSlice := {
+  id := "ipv6-exts-opts-slice", ast := { layers := ipv6Only, cond := some (cmp (ipv6OptsSlice 0 0 48) .eq (k 0x010203040506)) },
+  packet := optsEndPkt, expected := .accept [] }
+vector ipv6ExtsOptsSliceMiss := {
+  id := "ipv6-exts-opts-slice-miss", ast := { layers := ipv6Only, cond := some (cmp (ipv6OptsSlice 0 0 48) .eq (k 0x010203040507)) },
+  packet := optsEndPkt, expected := .reject }
+vector ipv6ExtsOptsSliceTail5 := {
+  id := "ipv6-exts-opts-slice-tail-5", ast := { layers := ipv6Only, cond := some (cmp (ipv6OptsSlice 0 8 48) .eq (k 0x0203040506)) },
+  packet := optsEndPkt, expected := .accept [], note := "a 5-byte slice ending the entry" }
+vector ipv6ExtsOptsSliceHead5 := {
+  id := "ipv6-exts-opts-slice-head-5", ast := { layers := ipv6Only, cond := some (cmp (ipv6OptsSlice 0 0 40) .eq (k 0x0102030405)) },
+  packet := optsEndPkt, expected := .accept [] }
+vector ipv6ExtsOptsSliceHead3 := {
+  id := "ipv6-exts-opts-slice-head-3", ast := { layers := ipv6Only, cond := some (cmp (ipv6OptsSlice 0 0 24) .eq (k 0x010203)) },
+  packet := optsEndPkt, expected := .accept [], note := "a 4-byte window fits the 6-byte field" }
+vector ipv6ExtsWalkedOptsSlice := {
+  id := "ipv6-exts-walked-opts-slice", ast := { layers := ipv6Only, cond := some (cmp (ipv6OptsSlice 1 0 48) .eq (k 0x010203040506)) },
+  packet := optsEndPkt (ipv6Ext 60), expected := .accept [], note := "entry 1 is walked to and ends the 70-byte frame" }
+vector ipv6ExtsWalkedOptsSliceMiss := {
+  id := "ipv6-exts-walked-opts-slice-miss", ast := { layers := ipv6Only, cond := some (cmp (ipv6OptsSlice 1 0 48) .eq (k 0x010203040506)) },
+  packet := optsEndPkt (ipv6Ext 60 ++ ipv6Ext 60), expected := .reject, note := "entry 1 is the all-zero second extension" }
+vector ipv6ExtsBracketWalkedOptsSlice := {
+  id := "ipv6-exts-bracket-walked-opts-slice", ast := { layers := ipv6Br (.cmp (ipv6OptsSliceBr 1 0 48) .eq (.int 0)) },
+  packet := longExts, expected := .accept [] }
+vector ipv6ExtsBracketWalkedOptsSliceAbsent := {
+  id := "ipv6-exts-bracket-walked-opts-slice-absent", ast := { layers := ipv6Br (.cmp (ipv6OptsSliceBr 1 0 48) .eq (.int 0)) },
+  packet := hbhTcp, expected := .reject, note := "entry 1 is absent (D-031)" }
+vector predInSetIPv6ExtsOptsSlice := {
+  id := "pred-inset-ipv6-exts-opts-slice", ast := { layers := ipv6Br (.inSet (ipv6OptsSliceBr 0 0 48) "opts") },
+  sets := [{ name := "opts", width := 64, members := [0] }],
+  packet := hbhTcp, expected := .accept [], note := "D-036: a 6-byte slice is an 8-byte key" }
+vector vxlanPredVniSlice := {
+  id := "vxlan-pred-vni-slice", ast := vxlanPred (.cmp vniSlice .eq (.int 100)),
+  packet := vxlanPkt, expected := .accept [] }
+vector vxlanPredVniSliceMiss := {
+  id := "vxlan-pred-vni-slice-miss", ast := vxlanPred (.cmp vniSlice .eq (.int 101)),
+  packet := vxlanPkt, expected := .reject }
+vector vxlanPredVniSliceInSet := {
+  id := "vxlan-pred-vni-slice-inset", ast := vxlanPred (.inSet vniSlice "vnis"),
+  sets := [{ name := "vnis", width := 32, members := [100] }],
+  packet := vxlanPkt, expected := .accept [] }
+
+-- A dynamic index names the value its field holds after the layer's parser
+-- ran: ipv6.next_header is written back by the extension walk (D-032).
+def extsAtNh (f : String) : Arith :=
+  Arith.field ⟨[("ipv6", none), ("exts", some (.field ["ipv6", "next_header"])), (f, none)]⟩
+def vlanOptIPv6 (tail : List Layer) : List Layer := [P "eth", Pq "vlan" .opt, P "ipv6"] ++ tail
+/-- Two extensions before upper protocol 1: the written-back next_header indexes the second. -/
+def nhOneExts : Packet := ipv6 0 ++ ipv6Ext 60 ++ [1, 0, 1, 2, 3, 4, 5, 6] ++ payload 5
+vector ipv6ExtsIndexWriteback := {
+  id := "ipv6-exts-index-writeback", ast := { layers := ipv6L, cond := some (cmp (extsAtNh "_opts") .eq (k 0)) },
+  packet := hbhTcp, expected := .reject,
+  note := "D-032: the index is the written-back next_header (6), not the wire byte (0); entry 6 is absent (D-031)" }
+vector ipv6ExtsIndexWritebackPresent := {
+  id := "ipv6-exts-index-writeback-present",
+  ast := { layers := ipv6Only, cond := some (cmp (extsAtNh "_opts") .eq (k 0x010203040506)) },
+  packet := eth 0x86DD ++ nhOneExts, expected := .accept [],
+  note := "written-back next_header 1 names the second extension; the wire byte 0 would name the all-zero first" }
+vector ipv6ExtsIndexWritebackNextHeader := {
+  id := "ipv6-exts-index-writeback-next-header",
+  ast := { layers := ipv6Only, cond := some (cmp (extsAtNh "next_header") .eq (k 60)) },
+  packet := eth 0x86DD ++ nhOneExts, expected := .reject, note := "entry 1 holds next_header 1; entry 0 holds 60" }
+vector ipv6ExtsIndexWritebackSlot := {
+  id := "ipv6-exts-index-writeback-slot",
+  ast := { layers := vlanOptIPv6 [P "tcp"], cond := some (cmp (extsAtNh "_opts") .eq (k 0)) },
+  packet := eth 0x8100 ++ vlan 100 0x86DD ++ ipv6 0 ++ ipv6Ext 6 ++ tcp 12345 80 ++ payload 5, expected := .reject,
+  note := "the same behind an optional layer: Go anchors the walk on the layer's runtime entry slot" }
+vector ipv6ExtsIndexWritebackSlotPresent := {
+  id := "ipv6-exts-index-writeback-slot-present",
+  ast := { layers := vlanOptIPv6 [], cond := some (cmp (extsAtNh "_opts") .eq (k 0x010203040506)) },
+  packet := eth 0x8100 ++ vlan 100 0x86DD ++ nhOneExts, expected := .accept [] }
+vector ipv6ExtsIndexWritebackSlotUntagged := {
+  id := "ipv6-exts-index-writeback-slot-untagged",
+  ast := { layers := vlanOptIPv6 [], cond := some (cmp (extsAtNh "_opts") .eq (k 0x010203040506)) },
+  packet := eth 0x86DD ++ nhOneExts, expected := .accept [] }
+
 def wideFieldIntVectors : List Vector := [
   vxlanPredVni, vxlanPredVniMiss, vxlanPredVniNe, vxlanPredVniLt, vxlanPredVniGt,
   vxlanPredVniNegative, vxlanPredVniNegativeMiss, vxlanPredVniInList, vxlanPredVniInListMiss,
@@ -1342,7 +1433,13 @@ def wideFieldIntVectors : List Vector := [
   ethWhereSrcGtDst, ethWhereSrcLeDst, ethWhereDstNegative, ethWhereDstNegativeMiss,
   ipv6WhereSrcPlusMac, ipv6WhereSrcPlusMacMiss,
   predInSetIPv6ExtsOpts, predInSetIPv6ExtsOptsMiss, predInSetIPv6ExtsOptsWalked,
-  ipv6ExtsWalkedOpts, ipv6ExtsWalkedOptsAbsent]
+  ipv6ExtsWalkedOpts, ipv6ExtsWalkedOptsAbsent,
+  ipv6ExtsOptsSliceSelf, ipv6ExtsOptsSlice, ipv6ExtsOptsSliceMiss, ipv6ExtsOptsSliceTail5,
+  ipv6ExtsOptsSliceHead5, ipv6ExtsOptsSliceHead3, ipv6ExtsWalkedOptsSlice, ipv6ExtsWalkedOptsSliceMiss,
+  ipv6ExtsBracketWalkedOptsSlice, ipv6ExtsBracketWalkedOptsSliceAbsent, predInSetIPv6ExtsOptsSlice,
+  vxlanPredVniSlice, vxlanPredVniSliceMiss, vxlanPredVniSliceInSet,
+  ipv6ExtsIndexWriteback, ipv6ExtsIndexWritebackPresent, ipv6ExtsIndexWritebackNextHeader,
+  ipv6ExtsIndexWritebackSlot, ipv6ExtsIndexWritebackSlotPresent, ipv6ExtsIndexWritebackSlotUntagged]
 
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors

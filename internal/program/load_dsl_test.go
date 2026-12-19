@@ -300,6 +300,15 @@ var dslEntryExprs = []string{
 	"eth/ipv6/tcp where ipv6.src + eth.src == ipv6.dst",
 	"eth/ipv6/tcp where ipv6.exts[0]._opts == 0",
 	"eth/ipv6/tcp where ipv6.exts[1]._opts == 0",
+	// A byte-aligned slice of such a field is read in its own bytes too,
+	// at a constant offset and in a walked entry.
+	"eth/ipv4/udp/vxlan[vni[0:24] == 100]",
+	"eth/ipv6/tcp where ipv6.exts[0]._opts == ipv6.exts[0]._opts[0:48]",
+	"eth/ipv6[exts[1]._opts[0:48] == 0]/tcp",
+	// A dynamic index that is the written-back next_header reads its slot
+	// (D-032), with ipv6 at a constant offset and behind a layer slot.
+	"eth/ipv6/tcp where ipv6.exts[ipv6.next_header]._opts == 0",
+	"eth/vlan?/ipv6/tcp where ipv6.exts[ipv6.next_header]._opts == 0",
 }
 
 // dslExitExprs covers fexit-specific constructs (action atoms) plus a
@@ -344,6 +353,8 @@ var dslTCEntryExprs = []string{
 	// A 3-byte field and a 6-byte aux field read as two chunks.
 	"eth/ipv4/udp/vxlan[vni==100]",
 	"eth/ipv6/tcp where ipv6.exts[1]._opts == 0",
+	"eth/ipv6[exts[1]._opts[0:48] == 0]/tcp",
+	"eth/vlan?/ipv6/tcp where ipv6.exts[ipv6.next_header]._opts == 0",
 }
 
 // dslTCExitExprs covers tc clsact fexit-side action atoms. Every

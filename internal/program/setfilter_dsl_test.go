@@ -514,6 +514,8 @@ func TestBpfDSLSetMatchWidenedAuxKeyLoads(t *testing.T) {
 		{"seq:u32", "eth/ipv4/udp/pfcp[node.seq in @k]"},
 		{"_opts:u64", "eth/ipv6[exts[0]._opts in @k]/tcp"},
 		{"_opts:u64", "eth/ipv6[exts[1]._opts in @k]/tcp"},
+		// The full-width slice reads the same 6 bytes.
+		{"_opts:u64", "eth/ipv6[exts[1]._opts[0:48] in @k]/tcp"},
 	} {
 		t.Run(tc.expr, func(t *testing.T) {
 			pin := fmt.Sprintf("/sys/fs/bpf/bpfninja_dslwide_%d_%d", os.Getpid(), i)
