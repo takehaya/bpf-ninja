@@ -114,6 +114,10 @@ var dslEntryExprs = []string{
 	"eth/ipv6+/tcp",
 	"eth/ipv6/ipv6*/tcp",
 	"eth/ipv6@o+/tcp where o.exts[0].next_header == 6",
+	// Byte-0 child field read after IPv6's extension-header bpf_loop:
+	// exercises the zero-offset fold path on kernels 6.12 and 6.15.
+	"eth/ipv6/tcp[sport==443]",
+	"eth/ipv6/tcp where tcp.sport == 443 or tcp.dport == 80",
 	"eth/ipv4+/tcp capture headers+64",
 	"eth/vlan?/ipv4+/tcp",
 	// bracket predicates on options the walk locates run after the walk
