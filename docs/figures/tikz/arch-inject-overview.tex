@@ -1,7 +1,7 @@
 \documentclass[tikz,border=5pt]{standalone}
-\usepackage[ipaex]{luatexja-preset}
+\usepackage{fontspec}
 \usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
-\input{docs/figures/tikz/ninja-palette.inc}
+\input{docs/figures/tikz/guide-theme.inc}
 \begin{document}
 \begin{tikzpicture}[
   x=1mm, y=1mm,
@@ -9,19 +9,19 @@
   font=\sffamily\small,
   text=ink,
   box/.style={
-    rectangle, rounded corners=3pt, draw=blue, fill=blue!7,
+    rectangle, rounded corners=3pt, draw=indigo, fill=indigo!7,
     line width=0.7pt, align=center, inner sep=4pt, text width=40mm, minimum height=11mm
   },
   lib/.style={
-    rectangle, rounded corners=2.5pt, draw=blue, fill=white,
+    rectangle, rounded corners=2.5pt, draw=indigo, fill=white,
     line width=0.6pt, align=center, inner sep=3pt, text width=36mm, minimum height=8mm
   },
   verify/.style={
-    rectangle, rounded corners=3pt, draw=amber, fill=amber!8,
+    rectangle, rounded corners=3pt, draw=vermilion, fill=vermilion!8,
     line width=0.7pt, align=center, inner sep=4pt, text width=40mm, minimum height=11mm
   },
   kern/.style={
-    rectangle, rounded corners=3pt, draw=teal, fill=teal!8,
+    rectangle, rounded corners=3pt, draw=bamboo, fill=bamboo!8,
     line width=0.7pt, align=center, inner sep=4pt, text width=36mm, minimum height=11mm
   },
   flow/.style={-{Stealth[length=2.2mm]}, draw=ink, line width=0.75pt},
@@ -35,7 +35,7 @@
   % Middle column: the supervisor and what it runs for one load
   \node[box] (sup) at (52,0) {\textbf{\texttt{pkg/syscallhook}}\\ptrace supervisor,\\seccomp stop on \texttt{bpf()}};
   \node[box] (inject) at (52,-24) {\textbf{\texttt{pkg/inject}}\\rewrite: sites, hooks, slots};
-  \node[verify] (check) at (52,-46) {\textbf{\texttt{pkg/injectcheck}}\\checks every rewrite};
+  \node[verify] (check) at (52,-46) {\textbf{\texttt{pkg/injectcheck}}\\checks the rewrite};
   \node[verify] (regionval) at (52,-66) {\textbf{\texttt{tools/regionval}}\\with \texttt{--validate-regions}:\\Go core + Dafny core};
   \node[box] (follow) at (52,-89) {\textbf{\texttt{internal/follow}}\\announce the load,\\hold the loader $\le$ 1 s};
   \node[box] (hooks) at (52,-112) {\textbf{hooks file}\\\texttt{--hooks-json}: prog\_id,\\hook names};
@@ -48,7 +48,7 @@
   \node[kern] (capture) at (108,-89) {\textbf{capture}\\\texttt{bpf-ninja -p ID}\\\texttt{--func HOOK}};
 
   % The rewrite of one load
-  \draw[flow] (loader) -- node[above, lbl] {syscall stop} (sup);
+  \draw[flow] (loader) -- node[above, lbl] {stop} (sup);
   \draw[flow] (cli) -- node[above, lbl] {Options} (sup);
   \draw[flow] (sup) -- node[right, lbl] {RawProgram, rule} (inject);
   \draw[flow] (inject.east) -- ++(4,0) |- (hookabi.west);

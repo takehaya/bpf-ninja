@@ -7,9 +7,9 @@
 ### capture の処理経路
 
 capture では、`cmd/bpf-ninja` が target を探します。続いて `internal/program` がフィルタをコンパイルし、プログラムを attach します。
-図[-@fig:arch-capture-overview]では、矢印が呼び出しや生成を、ラベル付きの矢印がデータの流れを表します。
+図[-@fig:arch-capture-overview]では、上から順に、ユーザー空間での準備、カーネルでの記録、ユーザー空間での出力を示します。
 
-![capture 経路の全体構造](../../figures/svg/arch-capture-overview.svg){#fig:arch-capture-overview width=150mm}
+![フィルタのコンパイルからリングバッファを経て出力するまで](../../figures/svg/arch-capture-overview.svg){#fig:arch-capture-overview width=150mm}
 
 `internal/program` は hook 種別ごとの能力に合わせて `pkg/kunai` でフィルタをコンパイルします。生成した tracing プログラムは target プログラムの関数に fentry または fexit で attach します。
 `--mode xdp` では bpf-ninja のプログラムを XDP として netdev に attach します。

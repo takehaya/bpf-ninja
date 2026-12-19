@@ -12,7 +12,7 @@
     \filldraw[fill=white,draw=muted!62,rounded corners=1pt]
       (4.65+\i*.38,-.90) rectangle ++(.31,.55);
   \foreach \i in {0,...,3}
-    \fill[blue!88,rounded corners=1pt] (4.65+\i*.38,-.90) rectangle ++(.31,.55);
+    \fill[indigo!88,rounded corners=1pt] (4.65+\i*.38,-.90) rectangle ++(.31,.55);
   \node[font=\sffamily\large] at (6.13,-1.39) {Ring buffer};
   % Common scales let the three peaks be compared without implying measured rates.
   \draw[flow] (.19,-3.21) -- (.19,-2.44);
@@ -31,13 +31,13 @@
       \draw[#2,line width=1.65pt,line join=round] #4;
       \node[heading,text=#2] at (2.52,-.72) {#3};
     \end{scope}}
-  \trace{.16}{teal}{Light}
+  \trace{.16}{bamboo}{Light}
     {(0,.18)--(.52,.37)--(.99,.16)--(1.8,.47)--(2.4,.22)--(2.93,.53)--(3.75,.15)--(4.42,.34)--(5.04,.19)}
-  \trace{5.98}{blue}{Burst}
+  \trace{5.98}{indigo}{Burst}
     {(0,.16)--(.94,.31)--(1.65,2.56)--(2.07,2.41)--(3.55,.32)--(4.29,.46)--(5.04,.18)}
-  \trace{11.8}{amber}{Overload}
+  \trace{11.8}{vermilion}{Overload}
     {(0,.23)--(.8,.65)--(1.52,1.94)--(2.42,2.92)--(2.88,2.69)--(3.13,2.92)--(3.83,2.92)--(4.13,2.68)--(4.35,2.92)--(5.04,2.92)}
   \foreach \x in {14.22,15.12,15.46,16.33,16.69}
-    \fill[amber] (\x,-3.76) circle (.074);
+    \fill[vermilion] (\x,-3.76) circle (.074);
 \end{tikzpicture}
 \end{document}

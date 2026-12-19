@@ -81,7 +81,7 @@ kernel 内の probe と対象プログラムの CPU は含みません。
 
 ![XDP と CPU を共有する配置（左）と、reader 0 と 1 を CPU 2 と 3 に移した配置（右）](../figures/svg/tuning-split-core.svg){#fig:tuning-split-core width=140mm}
 
-青い小さなマスはリングに残っているレコードです。
+藍色の小さなマスはリングに残っているレコードです。
 CPU 0 のリングを読む reader 0 は、左では CPU 0、右では CPU 2 で動きます。
 右では reader 0 と 2 が CPU 2 を、reader 1 と 3 が CPU 3 を使います。
 どちらの配置でも 4 つのシャードをすべて読みます。

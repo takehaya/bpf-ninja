@@ -7,9 +7,9 @@ This page follows the current implementation in data-flow order. For each subjec
 ### Capture path
 
 During a capture, `cmd/bpf-ninja` finds the target. `internal/program` then compiles the filter and attaches the program.
-In Figure [-@fig:arch-capture-overview], arrows show calls and generation, and labeled arrows show data flow.
+Figure [-@fig:arch-capture-overview] follows the capture from setup in user space through recording in the kernel and back to user space for output.
 
-![Overall structure of the capture path](../../figures/svg/arch-capture-overview.svg){#fig:arch-capture-overview width=150mm}
+![From filter compilation to the ring buffer and capture output](../../figures/svg/arch-capture-overview.svg){#fig:arch-capture-overview width=150mm}
 
 `internal/program` compiles the filter with `pkg/kunai` so that it matches what the hook kind can do. It attaches the generated tracing program to a function of the target program with fentry or fexit.
 With `--mode xdp`, bpf-ninja attaches its program to the netdev as an XDP program.

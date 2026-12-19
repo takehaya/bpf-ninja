@@ -96,9 +96,11 @@ Quantifiers are greedy and never backtrack. For a protocol with an end mark, wri
 
 #### VLAN tags in tc
 
-In tc, the kernel usually moves one outer VLAN tag into skb metadata before the program runs. The filter therefore does not see that tag in the packet bytes. [-@fig:tc-vlan-reinsert] shows how the bytes flow in each mode.
+Figure [-@fig:tc-vlan-reinsert] follows a frame with a single tag (VLAN ID 100) at tc ingress.
+The kernel moves the outer tag into `skb` metadata.
+With `--tc-vlan-reinsert`, the filter can read the tag again, but the captured packet still omits it.
 
-![Outer VLAN tag handling in tc and `--tc-vlan-reinsert`](../figures/svg/tc-vlan-reinsert-en.svg){#fig:tc-vlan-reinsert width=145mm}
+![Filter input and captured bytes for a frame with one VLAN tag](../figures/svg/tc-vlan-reinsert-en.svg){#fig:tc-vlan-reinsert width=145mm}
 
 ##### Default behavior vs `--tc-vlan-reinsert`
 
@@ -287,9 +289,11 @@ eth/ipv4/tcp where tcp.options.TS.tsval > 0
 
 ##### Reading GTP-U extension headers and parser limits
 
-In TS 29.281 §5.2.1, a GTP-U extension header's type is stored in the preceding Next Extension Header Type field, not in the extension itself. Figure [-@fig:gtp-ext-chain] shows how these fields line up.
+The preceding header's Next Extension Header Type field identifies each GTP-U extension header (TS 29.281, section 5.2.1).
+In Figure [-@fig:gtp-ext-chain], both extensions are 4 bytes long.
+The first extension's `next_ext` value of `0x85` identifies the second as a PDU Session Container.
 
-![GTP-U extension header `next_ext` chaining and `gtp.p4` limits](../figures/svg/gtp-ext-chain-en.svg){#fig:gtp-ext-chain width=145mm}
+![Each next_ext identifies the following extension, and 0x00 ends the chain](../figures/svg/gtp-ext-chain-en.svg){#fig:gtp-ext-chain width=145mm}
 
 The type of `gtp.exts[0]` sits in `gtp.opt.next_ext`. When `gtp.exts[0]` through `gtp.exts[i]` are all 4 bytes (`ext_length == 1`), the type of `gtp.exts[i+1]` sits in `gtp.exts[i].next_ext`. Despite its name, `gtp.exts[i].ext_type` is the first 2 bytes of the content of `gtp.exts[i]`, which holds the PDU type and QFI in a PDU Session Container.
 

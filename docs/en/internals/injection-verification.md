@@ -11,9 +11,10 @@ The user-facing description is in [Scope of the load-stream check](../inject-ope
 ## The structure of the checks
 
 This section first summarizes how the claim relates to the checks.
-Figure [-@fig:inject-verification-structure] shows the rewrite's input and output, what each of the three checks reads, and which parts are proven and which are trusted.
+The top half of Figure [-@fig:inject-verification-structure] shows the inputs to each load-time check with `--validate-regions` enabled.
+The bottom half shows the two proofs that CI verifies.
 
-![The structure of the checks on a rewrite. Grey parts are trusted without proof; double lines mark the parts proven in Dafny](../../figures/svg/inject-verification-structure.svg){#fig:inject-verification-structure width=140mm}
+![Three load-time checks and the scope of the Dafny proofs](../../figures/svg/inject-verification-structure.svg){#fig:inject-verification-structure width=140mm}
 
 1. The claim applies to a rewritten program accepted by the kernel under the premises. For the same input and state, it has the same return value, packet effect, and map effect as the original program.
 2. `pkg/injectcheck` checks that original instructions stay unchanged and in order and that branches are relocated. It also checks that inserted instructions match known shapes and preserve the original state on every path. It is Go code with no proof.
@@ -326,9 +327,11 @@ The choice of boundary lies outside the proof, but the whole-execution theorem h
 Two cores judge each window.
 The Dafny core decides the verdict; the Go core supplies the rule names and reasons.
 
-Figure [-@fig:regionval-symbolic-window] uses a lookup `site` window to trace the symbolic state from entry through every syntactic path to exit. It shows which rules are checked along the way and why later original instructions see no difference.
+Figure [-@fig:regionval-symbolic-window] shows a lookup with separate hit and miss hooks.
+Both receive the lookup key, and only the hit hook receives the value.
+Both paths restore the lookup result in `r0` after the hook returns.
 
-![Symbolic execution of a lookup site window, checking non-interference with the original state and hook argument bindings](../../figures/svg/regionval-symbolic-window.svg){#fig:regionval-symbolic-window width=155mm}
+![Hook arguments on a hit and a miss, and the state preserved on both paths](../../figures/svg/regionval-symbolic-window.svg){#fig:regionval-symbolic-window width=155mm}
 
 The Go core is in [core](../../../tools/regionval/core/).
 `Explore` walks every syntactic path through the window, regardless of whether the branch conditions can hold.
@@ -422,9 +425,20 @@ A run that reaches an undecodable instruction counts as leaving the window and f
 The proof maintains `SimTheorem.Corr`, the relation in which a finite number of steps of P' follow one step of P, using `SimInit` and `SimStep`.
 For the windows it uses the conclusion of `Soundness.Soundness`.
 
-Figure [-@fig:regionval-segment-preservation] shows how `Corr` aligns the original and rewritten runs at each synchronization point. It also shows how `Soundness.Soundness` carries that relation across each validated window to reach the same `Observation`.
+In Figure [-@fig:regionval-segment-preservation], instruction `i` in the original program calls a helper.
+The rewritten program saves the arguments, calls the same helper, runs a hook and restores the result within one window.
+The relation `Corr` holds at the synchronization points before and after that window.
 
-![How validated windows preserve the simulation relation Corr across steps to yield the same whole-run observation](../../figures/svg/regionval-segment-preservation.svg){#fig:regionval-segment-preservation width=155mm}
+![One original helper call and the corresponding validated window](../../figures/svg/regionval-segment-preservation.svg){#fig:regionval-segment-preservation width=155mm}
+
+The [definition of `Corr`](../../../tools/regionval/dafny/sim/Theorem.dfy) compares these parts of the state at each synchronization point.
+
+| Conditions | Correspondence |
+|---|---|
+| R1, R2 | Frame counts and kinds agree. No hook or wrapper frame remains open. The current instruction `i` corresponds to `e(i)` and a waiting caller's position `j` to `K(D, j)`. |
+| R3 | In the active frame, only registers in `er` may differ. These are registers among `r1` through `r5` whose values are no longer live. In waiting callers, `r6` through `r10` must correspond. |
+| R4 | Stack bytes correspond from each frame's floor up to, but excluding, `r10`. |
+| R5, R6 | Local memory `L`, including the packet and context, and the original event history `h` agree. |
 
 `Witness.dfy` through `Witness5.dfy` provide small examples that satisfy every hypothesis, showing that the theorem's hypotheses are not contradictory.
 `Model.dfy` defines what the runs of P and P' mean; it is a specification trusted without proof.

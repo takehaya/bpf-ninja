@@ -1,7 +1,6 @@
 % Follow one invocation in the first example, with --emit both.
 \usetikzlibrary{arrows.meta}
-\input{docs/figures/tikz/capture-fonts.inc}
-\input{docs/figures/tikz/ninja-palette.inc}
+\input{docs/figures/tikz/guide-theme.inc}
 \colorlet{outer}{indigo}
 \colorlet{inner}{bamboo}
 \colorlet{verdict}{vermilion}

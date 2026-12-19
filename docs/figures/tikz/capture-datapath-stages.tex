@@ -1,7 +1,7 @@
 \documentclass[tikz,border=5pt]{standalone}
-\usepackage[ipaex]{luatexja-preset}
+\usepackage{fontspec}
 \usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
-\input{docs/figures/tikz/ninja-palette.inc}
+\input{docs/figures/tikz/guide-theme.inc}
 \begin{document}
 \begin{tikzpicture}[
   x=1mm, y=1mm,
@@ -9,10 +9,10 @@
   font=\sffamily\footnotesize,
   text=ink,
   src/.style={rectangle, rounded corners=2.5pt, draw=slate, fill=white, line width=0.6pt, align=center, inner sep=3pt, minimum height=9mm},
-  kern/.style={rectangle, rounded corners=2.5pt, draw=teal, fill=teal!8, line width=0.65pt, align=center, inner sep=3pt, minimum height=9mm},
-  ring/.style={rectangle, rounded corners=2.5pt, draw=teal, fill=white, line width=0.6pt, align=center, inner sep=2.5pt, minimum height=9mm, text width=20mm},
-  user/.style={rectangle, rounded corners=2.5pt, draw=blue, fill=blue!7, line width=0.65pt, align=center, inner sep=2.5pt, minimum height=9mm},
-  outp/.style={rectangle, rounded corners=2.5pt, draw=blue, fill=white, line width=0.6pt, align=center, inner sep=2.5pt, minimum height=9mm, text width=32mm},
+  kern/.style={rectangle, rounded corners=2.5pt, draw=bamboo, fill=bamboo!8, line width=0.65pt, align=center, inner sep=3pt, minimum height=9mm},
+  ring/.style={rectangle, rounded corners=2.5pt, draw=bamboo, fill=white, line width=0.6pt, align=center, inner sep=2.5pt, minimum height=9mm, text width=20mm},
+  user/.style={rectangle, rounded corners=2.5pt, draw=indigo, fill=indigo!7, line width=0.65pt, align=center, inner sep=2.5pt, minimum height=9mm},
+  outp/.style={rectangle, rounded corners=2.5pt, draw=indigo, fill=white, line width=0.6pt, align=center, inner sep=2.5pt, minimum height=9mm, text width=32mm},
   dots/.style={font=\sffamily\small, text=slate},
   flow/.style={-{Stealth[length=2mm]}, draw=ink, line width=0.7pt},
   lbl/.style={font=\sffamily\scriptsize, text=slate, fill=white, inner sep=1pt},
@@ -29,11 +29,11 @@
   \node[kern, text width=50mm] (s1) at (33,-23) {\textbf{filter}\\argument filters, set lookups,\\kunai or cBPF expression};
   \node[kern, text width=50mm] (s2) at (97,-23) {\textbf{ring write}\\reserve; metadata, record block,\\packet; submit};
   \begin{pgfonlayer}{background}
-    \node[frame, draw=teal!70, fill=teal!4, fit=(s1)(s2)] (prog) {};
+    \node[frame, draw=bamboo!70, fill=bamboo!4, fit=(s1)(s2)] (prog) {};
   \end{pgfonlayer}
-  \node[ftitle, text=teal] at ([xshift=2pt, yshift=1pt]prog.north west) {one BPF program};
+  \node[ftitle, text=bamboo] at ([xshift=2pt, yshift=1pt]prog.north west) {one BPF program};
   \draw[flow] (fn.south) -- (fn.south |- prog.north);
-  \draw[flow] (nd.south) -- (nd.south |- prog.north);
+  \draw[flow,rounded corners=2pt] (nd.south) -- ++(0,-3) -| ([xshift=10mm]s1.north |- prog.north);
   \draw[flow] (s1) -- node[above=0.6mm, lbl] {match} (s2);
 
   % stage 3: one ring for each CPU slot
@@ -42,9 +42,9 @@
   \node[dots] (rd) at (81,-52)  {\dots};
   \node[ring] (rn) at (111,-52) {\texttt{RingBuf}\\CPU $n-1$};
   \begin{pgfonlayer}{background}
-    \node[frame, draw=teal!70, fill=teal!4, fit=(r0)(rn)] (outer) {};
+    \node[frame, draw=bamboo!70, fill=bamboo!4, fit=(r0)(rn)] (outer) {};
   \end{pgfonlayer}
-  \node[ftitle, text=teal] at ([xshift=2pt, yshift=1pt]outer.north west) {\texttt{ARRAY\_OF\_MAPS}, key: CPU number};
+  \node[ftitle, text=bamboo] at ([xshift=2pt, yshift=1pt]outer.north west) {\texttt{ARRAY\_OF\_MAPS}, key: CPU number};
   \draw[flow] (s2.south) -- node[right, lbl, pos=0.38] {ring of the running CPU} (s2.south |- outer.north);
 
   % stage 4: one reader for each shard
@@ -61,9 +61,9 @@
   \node[outp] (w1) at (65,-103)  {standard output\\pcap-ng};
   \node[outp] (w2) at (108,-103) {raw files\\\texttt{--raw-dump}};
   \begin{pgfonlayer}{background}
-    \node[frame, draw=blue!70, fill=blue!3, fit=(w0)(w2)] (sink) {};
+    \node[frame, draw=indigo!70, fill=indigo!3, fit=(w0)(w2)] (sink) {};
   \end{pgfonlayer}
-  \node[ftitle, text=blue, anchor=south] at ([yshift=1pt]81,0 |- sink.north) {sink, one of};
+  \node[ftitle, text=indigo, anchor=south] at ([yshift=1pt]81,0 |- sink.north) {sink, one of};
   \draw[flow] (q0.south) -- (q0.south |- sink.north);
   \draw[flow] (q1.south) -- (q1.south |- sink.north);
   \draw[flow] (qn.south) -- node[right, lbl, pos=0.4] {batch} (qn.south |- sink.north);

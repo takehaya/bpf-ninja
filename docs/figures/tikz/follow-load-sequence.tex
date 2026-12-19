@@ -1,7 +1,7 @@
 \documentclass[tikz,border=5pt]{standalone}
-\usepackage[ipaex]{luatexja-preset}
+\usepackage{fontspec}
 \usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
-\input{docs/figures/tikz/ninja-palette.inc}
+\input{docs/figures/tikz/guide-theme.inc}
 \begin{document}
 \begin{tikzpicture}[
   x=1mm, y=1mm,
@@ -11,8 +11,8 @@
   lane/.style={font=\sffamily\small\bfseries, anchor=base},
   sub/.style={font=\ttfamily\scriptsize, text=slate, anchor=base},
   life/.style={draw=slate!60, line width=0.5pt, dash pattern=on 2pt off 2pt},
-  act/.style={rectangle, rounded corners=2pt, draw=blue, fill=blue!7, line width=0.6pt, align=center, inner sep=2.5pt},
-  kact/.style={rectangle, rounded corners=2pt, draw=teal, fill=teal!8, line width=0.6pt, align=center, inner sep=2.5pt},
+  act/.style={rectangle, rounded corners=2pt, draw=indigo, fill=indigo!7, line width=0.6pt, align=center, inner sep=2.5pt},
+  kact/.style={rectangle, rounded corners=2pt, draw=bamboo, fill=bamboo!8, line width=0.6pt, align=center, inner sep=2.5pt},
   msg/.style={-{Stealth[length=1.8mm]}, draw=ink, line width=0.6pt},
   lbl/.style={font=\ttfamily\scriptsize, text=ink, fill=white, inner sep=1pt},
   stepno/.style={circle, draw=slate, fill=white, font=\sffamily\scriptsize, inner sep=0.6pt, minimum size=3.6mm}
@@ -51,7 +51,7 @@
   \draw[msg] (s8) -- (l8);
 
   % the loader waits in its syscall between 3 and 8
-  \draw[draw=teal, line width=1.6pt] (l3.south) -- (l8.north);
+  \draw[draw=bamboo, line width=1.6pt] (l3.south) -- (l8.north);
 
   % step numbers
   \node[stepno] at (\CA,-6) {1};

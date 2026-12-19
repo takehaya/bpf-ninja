@@ -1,76 +1,34 @@
-\documentclass[tikz,border=5pt]{standalone}
-\usepackage[ipaex]{luatexja-preset}
-\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
-\input{docs/figures/tikz/ninja-palette.inc}
+\documentclass[tikz,11pt,border=6pt]{standalone}
+\usepackage{fontspec}
+\input{docs/figures/tikz/internals-style.inc}
 \begin{document}
-\begin{tikzpicture}[
-  x=1mm, y=1mm,
-  execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000},
-  font=\sffamily\small,
-  text=ink,
-  own/.style={draw=teal, fill=teal!8, line width=0.6pt},
-  slot/.style={draw=blue, fill=blue!7, line width=0.6pt},
-  alt/.style={draw=amber, fill=amber!8, line width=0.6pt, dashed},
-  free/.style={draw=slate, fill=white, line width=0.5pt},
-  off/.style={font=\sffamily\footnotesize, text=slate, anchor=east},
-  use/.style={font=\sffamily\footnotesize, anchor=west, align=left},
-  limit/.style={draw=amber, line width=0.8pt, dash pattern=on 3pt off 2pt},
-  flow/.style={-{Stealth[length=2.2mm]}, draw=ink, line width=0.75pt},
-  title/.style={font=\sffamily\small\bfseries, anchor=south west}
-]
-  \def\W{26}
-  % ---------------- left: the frame that holds a site ----------------
-  \node[title] at (-16,4) {Frame of the function that holds a site};
-  \fill[own] (0,0) rectangle (\W,-12);
-  \node[align=center] at (\W/2,-6) {own stack\\$[l, 0)$};
-  \draw[free] (0,-12) rectangle (\W,-15);
-  \foreach \i/\name/\at in {0/ctx/8, 1/key/16, 2/result/24, 3/map/32} {
-    \fill[slot] (0,-15-9*\i) rectangle (\W,-24-9*\i);
-    \node at (\W/2,-19.5-9*\i) {\texttt{\name}};
-    \node[off] at (-1,-19.5-9*\i) {$f-\at$};
+\begin{tikzpicture}[internals]
+  % A lookup whose hook takes the map. Compare two entry-frame sites.
+  \node[lane=ink] at (0,0) {Lookup with a map argument};
+  \node[note] at (16.4,0) {Entry function};
+  \node[lane=indigo] at (1.9,1.23) {Inline};
+  \node[lane=aubergine] at (10.1,1.23) {Static wrapper};
+  \foreach \x in {5.02,13.22}{
+    \node[block=indigo,minimum width=6.25cm] at (\x,2.3) {Original stack};
+    \node[solid=indigo,minimum width=6.25cm,monohead] at (\x,3.45) {ctx};
   }
-  \fill[alt] (0,-51) rectangle (\W/2,-60);
-  \node[font=\sffamily\footnotesize] at (\W/4,-55.5) {5th};
-  \node[off] at (-1,-55.5) {$f-40$};
-  \fill[alt] (\W/2,-51) rectangle (\W,-66);
-  \node[font=\sffamily\footnotesize] at (3*\W/4,-58.5) {copy};
-  \draw[free] (0,-66) rectangle (\W,-82);
-  \node[text=slate, font=\sffamily\footnotesize] at (\W/2,-71) {unused};
-  \draw[limit] (-9,-77) -- (\W+2,-77);
-  \draw[limit] (-9,-82) -- (\W+2,-82);
-
-  % offsets on the left
-  \node[off] at (-1,0) {\texttt{r10}};
-  \node[off] at (-1,-12) {$l$};
-  \node[off] at (-1,-15) {$f$};
-  \node[off] at (-10,-77) {$-480$};
-  \node[off] at (-10,-82) {$-512$};
-
-  % uses on the right
-  \node[use] at (\W+2,-6) {floor of the function: the deeper of the\\verifier's depth and the deepest direct access};
-  \node[use] at (\W+2,-13.5) {$f$: $l$ rounded down to a multiple of 8};
-  \node[use] at (\W+2,-19.5) {context: entry spill of \texttt{r1}, or set in a callee};
-  \node[use] at (\W+2,-28.5) {\texttt{r2} (key, or value of push, pop, peek);\\tail-call index \texttt{r3}; call-hook \texttt{arg}};
-  \node[use] at (\W+2,-37.5) {\texttt{r0} across the hook call; update and\\push flags until the helper returns};
-  \node[use] at (\W+2,-46.5) {\texttt{r1} when a hook takes the map (\texttt{r2} at a\\dispatch tail call); typed update's value};
-  \node[use] at (\W+2,-55.5) {5th: update value pointer when the\\hook also takes the map};
-  \node[use] at (\W+2,-63) {copy: value bytes for \texttt{CopyReadOnly},\\size rounded up to 8};
-  \node[use] at (\W+2,-77) {limit with 32-byte frame rounding};
-  \node[use] at (\W+2,-82) {limit with the Linux 6.9+ JIT};
-
-  % ---------------- right: the wrapper variant ----------------
-  \def\X{94}
-  \node[title] at (\X-2,4) {Lookup in a wrapper};
-  \fill[own] (\X,0) rectangle (\X+\W,-12);
-  \node[align=center] at (\X+\W/2,-6) {own stack\\$[l, 0)$};
-  \draw[free] (\X,-12) rectangle (\X+\W,-15);
-  \fill[slot] (\X,-15) rectangle (\X+\W,-24);
-  \node at (\X+\W/2,-19.5) {\texttt{ctx}};
-  \node[font=\sffamily\footnotesize, align=left, anchor=north west, text=slate] at (\X-1,-25) {only for an entry-frame\\site; none when the context\\is in \texttt{r6}--\texttt{r9} or a slot};
-  \node[font=\ttfamily\footnotesize, align=left, anchor=north west] (call) at (\X-1,-41) {r4 = ctx\\call HOOK\_\_siteN};
-  \node[draw=blue, fill=blue!7, line width=0.6pt, rounded corners=2pt, align=left, anchor=north west,
-        font=\sffamily\footnotesize, text width=33mm, inner sep=2.5pt] (wrap) at (\X-1,-54) {\textbf{\texttt{HOOK\_\_siteN}}: no stack\\
-    \texttt{r6} = ctx (from \texttt{r4})\\\texttt{r7} = key (\texttt{r2})\\\texttt{r9} = map (\texttt{r1}) if a hook\\\quad takes the map\\helper call; \texttt{r8} = \texttt{r0}\\hook call for the result\\\texttt{r0} = \texttt{r8}; \texttt{exit}};
-  \draw[flow] ([xshift=4mm]call.south west) -- ([xshift=4mm]wrap.north west);
+  \foreach \y/\offset in {2.86/f,4.01/f-8,5.16/f-16,6.31/f-24,7.46/f-32}
+    \node[anchor=east,mono,text=muted] at (1.6,\y) {\offset};
+  \foreach \y/\label in {4.60/key,5.75/result,6.90/map}
+    \node[solid=indigo,minimum width=6.25cm,monohead] at (5.02,\y) {\label};
+  \draw[link=aubergine] (13.22,4.09) -- (13.22,5.27)
+    node[midway,right=5pt,mono,text=aubergine] {r4};
+  \node[solid=aubergine,minimum width=6.25cm,monohead] at (13.22,5.96) {HOOK\_\_siteN};
+  \node[text=aubergine] at (13.22,7) {0 B of stack in wrapper};
+  \draw[rulecolor] (0,8.04) -- (16.4,8.04);
+  \node[lane=ink] at (0,8.81) {Where values are saved};
+  \node[note] at (16.4,8.81) {8 B per slot};
+  \node[anchor=west,text=indigo,font=\bfseries] at (0,10.9) {Inline};
+  \node[anchor=west,text=aubergine,font=\bfseries] at (0,12.08) {Wrapper};
+  \foreach \x/\name/\stack/\reg in {4.29/ctx/f-8/r6,7.74/key/f-16/r7,11.19/result/f-24/r8,14.64/map/f-32/r9}{
+    \node[monohead] at (\x,9.85) {\name};
+    \node[block=indigo,minimum width=3.23cm,mono] at (\x,10.9) {\stack};
+    \node[block=aubergine,minimum width=3.23cm,mono] at (\x,12.08) {\reg};
+  }
 \end{tikzpicture}
 \end{document}

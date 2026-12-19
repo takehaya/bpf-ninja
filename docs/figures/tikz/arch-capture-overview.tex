@@ -1,68 +1,58 @@
-\documentclass[tikz,border=5pt]{standalone}
-\usepackage[ipaex]{luatexja-preset}
-\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
-\input{docs/figures/tikz/ninja-palette.inc}
+\documentclass[tikz,11pt,border=5pt]{standalone}
+\usepackage{fontspec}
+\usetikzlibrary{arrows.meta}
+\input{docs/figures/tikz/guide-theme.inc}
 \begin{document}
+\sffamily
 \begin{tikzpicture}[
-  font=\sffamily\small,
-  text=ink,
-  node distance=9mm and 11mm,
-  box/.style={
-    rectangle, rounded corners=3pt, draw=blue, fill=blue!7,
-    line width=0.7pt, align=center, inner sep=5pt, minimum width=36mm, minimum height=10mm
-  },
-  subbox/.style={
-    rectangle, rounded corners=2.5pt, draw=teal, fill=white,
-    line width=0.65pt, align=center, inner sep=4pt, minimum width=26mm, minimum height=8.5mm
-  },
-  kern/.style={
-    rectangle, rounded corners=3pt, draw=teal, fill=teal!8,
-    line width=0.7pt, align=center, inner sep=5pt, minimum width=44mm, minimum height=10mm
-  },
-  flow/.style={-{Stealth[length=2.2mm]}, draw=ink, line width=0.75pt},
-  lbl/.style={font=\sffamily\footnotesize, text=slate, fill=white, inner sep=1.5pt}
+ y=-1cm,text=ink,every node/.style={inner sep=0pt},
+ code/.style={font=\ttfamily\large},
+ source/.style={code,minimum width=5.38cm,minimum height=1.04cm,rounded corners=3pt,fill=indigo,text=white},
+ dep/.style={code,minimum width=5.38cm,minimum height=1.04cm,rounded corners=3pt,fill=indigo!7,text=indigo},
+ flow/.style={-{Stealth[length=2.8mm]},draw=indigo,line width=1.25pt,rounded corners=5pt},
+ minor/.style={-{Stealth[length=2.4mm]},draw=slate,line width=1pt,rounded corners=5pt},
+ note/.style={text=muted,font=\sffamily},
+ action/.style={anchor=west,font=\large\bfseries},
+ env/.style={anchor=east,font=\bfseries,text=muted}
 ]
-  % Top row: CLI -> attach / program
-  \node[box] (cli) {\textbf{\texttt{cmd/bpf-ninja}}\\CLI・引数解析};
-  \node[box, right=18mm of cli] (attach) {\textbf{\texttt{internal/attach}}\\target 探索};
-  \node[box, below=10mm of cli] (program) {\textbf{\texttt{internal/program}}\\生成・ロード・attach};
-  \node[box, right=18mm of program] (hook) {\textbf{\texttt{internal/hook}}\\hook 種別ごとの能力};
+% Keep the primary path on the left. Put lookups and the compiler to its right.
+\foreach \y/\label/\place in {0/Setup/User space,7.24/Capture/Kernel,10.45/Output/User space}{
+  \node[action] at (0,\y) {\label};
+  \draw[rulecolor,line width=.85pt] (2.3,\y) -- (12.2,\y);
+  \node[env] at (16.4,\y) {\place};
+}
+\node[source] at (3,1.16) {cmd/bpf-ninja};
+\node[dep] at (13.4,1.16) {internal/attach};
+\draw[minor] (5.90,1.16) -- (10.48,1.16) node[midway,above=3pt,note] {target};
+\draw[flow] (3,1.73) -- (3,2.47);
+\node[source] at (3,3.1) {internal/program};
+\node[dep] at (13.4,3.1) {internal/hook};
+\draw[minor] (5.90,3.1) -- (10.48,3.1) node[midway,above=3pt,note] {capabilities};
 
-  % Kunai compiler pipeline subgraph
-  \node[subbox, below=15mm of program, xshift=-22mm] (parser) {\texttt{pkg/kunai/parser}};
-  \node[subbox, right=10mm of parser] (resolve) {\texttt{pkg/kunai/resolve}};
-  \node[subbox, right=10mm of resolve] (codegen) {\texttt{pkg/kunai/codegen}};
-
-  \begin{pgfonlayer}{background}
-    \node[
-      draw=teal!70, fill=teal!5, rounded corners=4pt, dashed, line width=0.7pt,
-      inner xsep=6pt, inner ysep=10pt, yshift=3pt,
-      fit=(parser)(resolve)(codegen),
-      label={[anchor=north west, font=\sffamily\footnotesize\bfseries, text=teal]north west:\texttt{pkg/kunai}（DSL コンパイラ）}
-    ] (kunai) {};
-  \end{pgfonlayer}
-
-  % Kernel & datapath row
-  \node[kern, below=14mm of kunai, xshift=-28mm] (bpf) {\textbf{tracing / XDP プログラム}\\fentry/fexit または XDP attach};
-  \node[kern, right=14mm of bpf, minimum width=24mm] (ringbuf) {\textbf{\texttt{ringbuf}}\\記録バッファ};
-
-  % Reader & output row
-  \node[box, below=11mm of bpf] (capture) {\textbf{\texttt{internal/capture}}\\ringbuf reader};
-  \node[box, right=14mm of capture, minimum width=36mm] (output) {\textbf{\texttt{internal/output}}\\pcapng / raw writer};
-
-  % Arrows
-  \draw[flow] (cli) -- (attach);
-  \draw[flow] (cli) -- (program);
-  \draw[flow] (program) -- (hook);
-  \draw[flow] (program.south) -- (program.south |- kunai.north);
-
-  \draw[flow] (parser) -- node[above, lbl] {AST} (resolve);
-  \draw[flow] (resolve) -- node[above, lbl] {IR} (codegen);
-
-  \draw[flow] (program.west) -- ++(-8mm,0) |- (bpf.west);
-  \draw[flow] (kunai.south -| bpf.north) -- (bpf.north);
-  \draw[flow] (bpf) -- node[above, lbl] {記録} (ringbuf);
-  \draw[flow] (ringbuf.south) -- ++(0,-4.5mm) -| node[pos=0.25, above, lbl] {サンプル} (capture.north);
-  \draw[flow] (capture) -- node[above, lbl] {パケット} (output);
+\fill[rounded corners=4pt,aubergine!7] (6.2,4.08) rectangle (16.1,6.53);
+\node[anchor=west,code,text=aubergine] at (6.53,4.64) {\bfseries pkg/kunai};
+\node[anchor=east,text=aubergine] at (15.78,4.64) {DSL compiler};
+\foreach \x/\part in {7.66/parser,11/resolve,14.6/codegen}
+  \node[font=\ttfamily,text=aubergine] at (\x,5.92) {\part};
+\draw[minor,draw=aubergine] (8.58,5.92) -- (9.98,5.92) node[midway,above=3pt,text=aubergine] {AST};
+\draw[minor,draw=aubergine] (12.06,5.92) -- (13.54,5.92) node[midway,above=3pt,text=aubergine] {IR};
+\draw[minor] (5.02,3.69) -- (5.02,4.64) -- (6.06,4.64);
+\node[anchor=west,text=indigo,font=\bfseries] at (3.25,5.75) {load};
+\node[anchor=west,text=indigo,font=\bfseries] at (3.25,6.26) {+ attach};
+% The second and third rows show only the data path.
+\fill[bamboo!7,rounded corners=4pt] (.30,7.90) rectangle (16.1,9.8);
+\fill[white] (2.84,7.16) rectangle (3.16,7.32);
+\draw[flow] (3,3.71) -- (3,8.19);
+\node[source,fill=bamboo,minimum width=6.36cm] at (3.87,8.85) {fentry / fexit\enspace{\sffamily or}\enspace XDP};
+\draw[flow,draw=bamboo] (7.25,8.85) -- (11.15,8.85) node[midway,above=3pt,text=bamboo] {records};
+\filldraw[draw=bamboo,fill=white,line width=1pt,rounded corners=3pt] (11.34,8.33) rectangle (15.46,9.37);
+\node[code,text=bamboo] at (13.4,8.85) {ringbuf};
+\draw[flow,draw=bamboo] (13.4,9.44) -- (13.4,11.08);
+\node[anchor=east,text=bamboo,fill=white,inner sep=1.5pt] at (13.16,10.45) {read};
+\node[source] at (13.4,11.71) {internal/capture};
+\node[source] at (3,11.71) {internal/output};
+\draw[flow] (10.48,11.71) -- (5.90,11.71) node[midway,above=3pt,text=indigo] {packets};
+\node[note] at (3,12.77) {pcapng / raw};
+\node[note] at (13.4,12.77) {ring buffer reader};
 \end{tikzpicture}
 \end{document}
