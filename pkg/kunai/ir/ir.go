@@ -374,6 +374,12 @@ type QuantTarget struct {
 	OffsetInLayer int    // bytes from layer-entry slot to stack start
 	ElemSize      int    // bytes per stack entry
 	Capacity      int    // declared array size = verifier loop cap
+	// IterRef retains a representative iterator FieldRef from the
+	// resolved body so demand planning, runtime-offset marking, and
+	// stackCountSource keep working even if resolver folding (e.g.
+	// dropped zero-count layers) simplifies the inner expression to a
+	// boolean constant.
+	IterRef *FieldRef
 }
 
 // Condition mirrors ast.WhereExpr but with any field references

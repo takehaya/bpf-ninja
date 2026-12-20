@@ -997,17 +997,24 @@ type AuxLayout struct {
 	// `2: parse_mss` case label pins MSS_KIND = 2). Zero when
 	// IsDynamicEligible is false.
 	DynamicKindByte uint64
+	// Extracted is true iff the parser state machine contains an
+	// explicit `extract(<outParam>)` op for this aux header. False for
+	// advance-only TLV options (e.g. RR, SACK) and for declared-but-
+	// never-extracted non-dispatched `out` parameters.
+	Extracted bool
 }
 
 // AuxGating expresses "the aux is extracted iff (primary[ByteOff] &
-// Mask) <Op> Value". The byte offset is within the primary header
-// (= layer-entry slot + ByteOff). MVP: every gating in the bundled
-// vocab fits this shape.
+// Mask) <Op> Value", or (when Never is true) that the aux is declared
+// as an `out` parameter but never extracted on any path. The byte
+// offset is within the primary header (= layer-entry slot + ByteOff).
+// MVP: every gating in the bundled vocab fits this shape.
 type AuxGating struct {
 	ByteOff int      // within primary header
 	Mask    uint64   // bits looked at; Mask <= 0xFF for the MVP byte read
 	Op      GatingOp // Eq | Ne
 	Value   uint64
+	Never   bool // true when the aux is declared but never extracted
 }
 
 // GatingOp is the comparison used in AuxGating.

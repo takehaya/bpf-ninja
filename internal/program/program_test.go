@@ -1,12 +1,15 @@
 package program
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
 
 	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/pkg/kunai"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 )
 
@@ -197,5 +200,23 @@ func TestCompileStagesRawReturnDisablesCollapse(t *testing.T) {
 	}
 	if len(norm[0].out.Main) != len(raw[0].out.Main)+2 {
 		t.Fatalf("expected RawReturn=true to omit the 2-insn collapse sequence: norm=%d raw=%d", len(norm[0].out.Main), len(raw[0].out.Main))
+	}
+}
+
+func TestBuildTracingInsnsRejectsHostWrapperJumpOverflow(t *testing.T) {
+	// 4095 repeated ethertype predicates fit within codegen's internal
+	// 16-bit jump limit (~32,763 words) but push the tracing wrapper's
+	// prelude jump to "exit" past 32,767 words.
+	preds := make([]string, 4095)
+	for i := range preds {
+		preds[i] = "ethertype == 2048"
+	}
+	expr := "eth[" + strings.Join(preds, ", ") + "]"
+	out, err := kunai.Compile(expr, codegen.Capabilities{})
+	if err != nil {
+		t.Fatalf("kunai.Compile: unexpected error %v", err)
+	}
+	if _, err := buildTracingInsns(out, filter.TargetFilters{}, 0, 0, 0, false, 8, ebpf.XDP, nil, nil, 0); !errors.Is(err, codegen.ErrNotImplemented) {
+		t.Fatalf("buildTracingInsns(oversized filter): err = %v, want codegen.ErrNotImplemented", err)
 	}
 }

@@ -97,6 +97,10 @@ func LoadXDPNative(state *attach.InterfaceState, filterExpr string, useDSL bool,
 		return nil, err
 	}
 	insns := buildXDPNativeInsns(out, outerMap.FD(), slots, gateFD, probe.StatsMap.FD())
+	if err := codegen.ValidateJumpDisplacements(insns); err != nil {
+		_ = probe.Close()
+		return nil, fmt.Errorf("validating XDP program: %w", err)
+	}
 	spec := &ebpf.ProgramSpec{
 		Name:         "bpfninja_native",
 		Type:         ebpf.XDP,

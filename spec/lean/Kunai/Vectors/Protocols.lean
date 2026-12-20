@@ -1734,9 +1734,311 @@ def namedConstVectors : List Vector := [
   typConstOtherField, typConstOtherEnum, typConstCase, typConstInList, typConstSliceBracket, typConstSliceWhere,
   typConstAmbiguous, typConstAmbiguousPlain, typConstBare, typConstUnknownWhere, typConstNoEnumWhere, typConstFieldFirst, typConstQuant]
 
+/-! ## Conformance regression vectors (bracket field indexes / `.exists`, quantifier `BoolEq`, resolver-time iterator binding) -/
+
+vector typBracketPrimIndex := {
+  id := "typ-bracket-prim-index",
+  ast := tcpPred (.cmp ⟨[("flags", some (.nat 999))]⟩ .eq (.int 2)),
+  expected := .illTyped "field flags does not take an index" }
+vector typBracketAuxFieldIndex := {
+  id := "typ-bracket-aux-field-index",
+  ast := sctpPred (.cmp ⟨[("chunk", none), ("type", some (.nat 7))]⟩ .eq (.int 1)),
+  packet := sctpPkt sctpInit,
+  expected := .illTyped "field type does not take an index" }
+vector typBracketStackFieldIndex := {
+  id := "typ-bracket-stack-field-index",
+  ast := gtpPred (.cmp ⟨[("exts", some (.nat 0)), ("next_ext", some (.nat 0))]⟩ .eq (.int 0)),
+  packet := gtpPduPkt,
+  expected := .illTyped "field next_ext does not take an index" }
+vector typBracketAuxExists := {
+  id := "typ-bracket-aux-exists",
+  ast := gtpPred (.cmp (fp ["opt", "exists"]) .eq (.int 1)),
+  packet := gtpPduPkt,
+  expected := .illTyped "unknown field gtp_opt_h.exists" }
+vector whereAnyBoolEqTrue := {
+  id := "where-any-booleq-true",
+  ast := { layers := gtpL, cond := some (.any (.boolEq (cmp gtpExtsNext .eq (nc "NONE")) .eq (.boolLit true))) },
+  packet := gtpPduPkt, expected := .accept [],
+  note := "BoolEq inside any() rebinds the stack iterator inside BoolL/BoolR" }
+vector whereAllBoolEqMiss := {
+  id := "where-all-booleq-miss",
+  ast := { layers := gtpL, cond := some (.all (.boolEq (cmp gtpExtsNext .eq (nc "NONE")) .eq (.boolLit true))) },
+  packet := gtpTwoExtPkt, expected := .reject,
+  note := "first extension has next_ext = 0x85, so all((... == NONE) == true) rejects" }
+vector whereAllBoolEqTrue := {
+  id := "where-all-booleq-true",
+  ast := { layers := gtpL, cond := some (.all (.boolEq (cmp gtpExtsNext .eq (nc "NONE")) .eq (.boolLit true))) },
+  packet := gtpPduPkt, expected := .accept [] }
+vector typWhereIterFoldedAnd := {
+  id := "typ-where-iter-folded-and",
+  ast := { layers := gtpL, cond := some (.and (.boolLit false) (cmp gtpExtsNext .eq (k 0))) },
+  packet := gtpPduPkt,
+  expected := .illTyped "index-less stack reference gtp.exts outside any/all" }
+vector typWhereIterFoldedOr := {
+  id := "typ-where-iter-folded-or",
+  ast := { layers := gtpL, cond := some (.or (.boolLit true) (cmp gtpExtsNext .eq (k 0))) },
+  packet := gtpPduPkt,
+  expected := .illTyped "index-less stack reference gtp.exts outside any/all" }
+vector typWhereNestedAnySameStack := {
+  id := "typ-where-nested-any-same-stack",
+  ast := { layers := gtpL, cond := some (.any (.any (cmp gtpExtsNext .eq (k 0)))) },
+  packet := gtpPduPkt,
+  expected := .illTyped "any/all needs exactly one index-less stack reference" }
+vector typWhereNestedAnyFolded := {
+  id := "typ-where-nested-any-folded",
+  ast := { layers := gtpL, cond := some (.or (.boolLit true) (.any (.any (cmp gtpExtsNext .eq (k 0))))) },
+  packet := gtpPduPkt,
+  expected := .illTyped "any/all needs exactly one index-less stack reference" }
+vector typWhereOptStackIterOutside := {
+  id := "typ-where-opt-stack-iter-outside",
+  ast := W (cmp (.field ⟨[("tcp", none), ("options", none), ("SACK", none), ("blocks", none), ("left", none)]⟩) .eq (k 0)),
+  expected := .illTyped "index-less stack reference tcp.blocks outside any/all" }
+
+def gtpOptOnlyPkt : Packet := gtpPkt (gtpHdr 2 ++ gtpOpt 0)
+def ipv6SctpL : List Layer := [P "eth", P "ipv6", P "sctp"]
+def ipv6SctpOneExtPkt : Packet := eth 0x86DD ++ ipv6 0 ++ ipv6Ext 132 ++ sctpInit
+def ipv6SctpNoExtPkt : Packet := eth 0x86DD ++ ipv6 132 ++ sctpInit
+def gtpAfterEmptyVlan : List Layer :=
+  [P "eth", .proto { name := "vlan", label := some "v", quant := .range 0 (some 0) }, P "ipv4", P "udp", P "gtp", P "ipv4", P "tcp"]
+
+vector whereAnyBoolEqRhsHit := {
+  id := "where-any-booleq-rhs-hit",
+  ast := { layers := gtpL, cond := some (.any (.boolEq gtpExists .eq (cmp gtpExtsNext .eq (nc "NONE")))) },
+  packet := gtpTwoExtPkt, expected := .accept [],
+  note := "second extension matches NONE while first is 0x85; exercises BoolR + BoolField + index > 0" }
+vector whereAnyBoolEqRhsEmptyExts := {
+  id := "where-any-booleq-rhs-empty-exts",
+  ast := { layers := gtpL, cond := some (.any (.boolEq gtpExists .eq (cmp gtpExtsNext .eq (nc "NONE")))) },
+  packet := gtpOptOnlyPkt, expected := .reject,
+  note := "opt exists (S=1, E=0) with zero extensions: any() over empty stack rejects" }
+vector whereAnyOrAlwaysTrueHit := {
+  id := "where-any-or-always-true-hit",
+  ast := { layers := ipv6SctpL, cond := some (.any (.boolEq (.or (cmp (fa ["ipv6", "exts", "next_header"]) .eq (k 0)) (.fieldExists ⟨[("sctp", none), ("chunk", none)]⟩)) .eq (.boolLit true))) },
+  packet := ipv6SctpOneExtPkt, expected := .accept [],
+  note := "always-extracted sctp.chunk.exists as or-RHS inside any() accepts when extension stack is non-empty" }
+vector whereAnyOrAlwaysTrueEmpty := {
+  id := "where-any-or-always-true-empty",
+  ast := { layers := ipv6SctpL, cond := some (.any (.boolEq (.or (cmp (fa ["ipv6", "exts", "next_header"]) .eq (k 0)) (.fieldExists ⟨[("sctp", none), ("chunk", none)]⟩)) .eq (.boolLit true))) },
+  packet := ipv6SctpNoExtPkt, expected := .reject,
+  note := "always-extracted sctp.chunk.exists inside any() still rejects when ipv6.exts is empty" }
+vector whereAnyCidr0BoolEq := {
+  id := "where-any-cidr0-booleq",
+  ast := { layers := srv6L, cond := some (.any (.boolEq (.litCmp segIter .eq (.cidr6 0 0)) .eq (.boolLit true))) },
+  packet := srv6Two, expected := .accept [],
+  note := "always-true /0 CIDR inside BoolEq within any() avoids unreachable false arm" }
+vector whereAnyDroppedLayerHit := {
+  id := "where-any-dropped-layer-hit",
+  ast := { layers := gtpAfterEmptyVlan, cond := some (.any (.boolEq (cmp (fa ["gtp", "exts", "ext_type"]) .eq (fld "v" "tci")) .eq (.boolLit false))) },
+  packet := gtpPduPkt, expected := .accept [],
+  note := "dropped {0,0} layer folds inner atom to false while retaining QuantTarget iteration domain" }
+vector whereAnyDroppedLayerEmpty := {
+  id := "where-any-dropped-layer-empty",
+  ast := { layers := gtpAfterEmptyVlan, cond := some (.any (.boolEq (cmp (fa ["gtp", "exts", "ext_type"]) .eq (fld "v" "tci")) .eq (.boolLit false))) },
+  packet := gtpOptOnlyPkt, expected := .reject,
+  note := "dropped {0,0} layer inside any((... == v.tci) == false) rejects when gtp.exts is empty" }
+vector typWhereOptSegIndex := {
+  id := "typ-where-opt-seg-index",
+  ast := W (cmp (.field ⟨[("tcp", none), ("options", some (.nat 0)), ("MSS", none), ("value", none)]⟩) .eq (k 1460)),
+  expected := .illTyped "unsupported: field path tcp.options[0].MSS.value" }
+vector typWhereOptNameIndex := {
+  id := "typ-where-opt-name-index",
+  ast := W (cmp (.field ⟨[("tcp", none), ("options", none), ("SACK", some (.nat 0)), ("blocks", some (.nat 0)), ("left", none)]⟩) .eq (k 0)),
+  expected := .illTyped "unsupported: field path tcp.options.SACK[0].blocks[0].left" }
+vector typWhereDynIdxCrossProto := {
+  id := "typ-where-dyn-idx-cross-proto",
+  ast := { layers := [P "eth", P "ipv4", P "udp", P "gtp"], cond := some (.or (.boolLit true) (cmp (.field ⟨[("gtp", none), ("exts", some (.field ["ipv4", "ttl"])), ("next_ext", none)]⟩) .eq (k 0))) },
+  packet := gtpPduPkt,
+  expected := .illTyped "dynamic index ipv4.ttl must be a primary field of gtp" }
+
+def tcpAfterEmptyVlan : List Layer :=
+  [P "eth", .proto { name := "vlan", label := some "v", quant := .range 0 (some 0) }, P "ipv4", P "tcp"]
+def nshCtx1Cidr0 : Where := .litCmp (fp ["nsh", "md1", "ctx1"]) .eq (.cidr4 0 0)
+
+vector whereNshMd1Cidr0OrMiss := {
+  id := "where-nsh-md1-cidr0-or-miss",
+  ast := nshW (.or (cmp dport .eq (k 81)) nshCtx1Cidr0),
+  packet := nshPkt (nshMd2 1), expected := .reject,
+  note := "gated aux /0 CIDR keeps its aux-presence guard on MD2 packets (must not fold or-RHS to true)" }
+vector whereNshMd1Cidr0OrHit := {
+  id := "where-nsh-md1-cidr0-or-hit",
+  ast := nshW (.or (cmp dport .eq (k 81)) nshCtx1Cidr0),
+  packet := nshPkt (nshMd1 1), expected := .accept [] }
+vector whereNshMd1Cidr0BoolEqMiss := {
+  id := "where-nsh-md1-cidr0-booleq-miss",
+  ast := nshW (.boolEq nshCtx1Cidr0 .eq (.boolLit true)),
+  packet := nshPkt (nshMd2 1), expected := .reject }
+vector whereNshMd1Cidr0NotHit := {
+  id := "where-nsh-md1-cidr0-not-hit",
+  ast := nshW (.not nshCtx1Cidr0),
+  packet := nshPkt (nshMd2 1), expected := .accept [] }
+vector whereFoldedSackMssHit := {
+  id := "where-folded-sack-mss-hit",
+  ast := { layers := tcpAfterEmptyVlan, cond := some (.or (.any (cmp (.field ⟨[("tcp", none), ("options", none), ("SACK", none), ("blocks", none), ("left", none)]⟩) .eq (fld "v" "tci"))) (cmp mss .eq (k 1460))) },
+  packet := tcpOpts (mssOpt 1460), expected := .accept [],
+  note := "folded any(false) drops dead SACK option demand so MSS remains compilable" }
+vector whereFoldedSackMssMiss := {
+  id := "where-folded-sack-mss-miss",
+  ast := { layers := tcpAfterEmptyVlan, cond := some (.or (.any (cmp (.field ⟨[("tcp", none), ("options", none), ("SACK", none), ("blocks", none), ("left", none)]⟩) .eq (fld "v" "tci"))) (cmp mss .eq (k 1460))) },
+  packet := tcpOpts (mssOpt 1400), expected := .reject }
+vector whereSrv6AnyCidr0OuterBoolEq := {
+  id := "where-srv6-any-cidr0-outer-booleq",
+  ast := { layers := srv6L, cond := some (.boolEq (.any (.litCmp segIter .eq (.cidr6 0 0))) .eq (.boolLit true)) },
+  packet := srv6Two, expected := .accept [],
+  note := "direct /0 CIDR in bpf_loop any() callback omits unreachable mismatch block" }
+vector whereSrv6AllCidr0 := {
+  id := "where-srv6-all-cidr0",
+  ast := { layers := srv6L, cond := some (.all (.litCmp segIter .eq (.cidr6 0 0))) },
+  packet := srv6Two, expected := .accept [],
+  note := "direct /0 CIDR in bpf_loop all() callback omits unreachable mismatch block" }
+vector whereIpv4RrAnyCidr0Hit := {
+  id := "where-ipv4-rr-any-cidr0-hit",
+  ast := { layers := chain3, cond := some (.any (.litCmp rrIter .eq (.cidr4 0 0))) },
+  packet := rrPkt, expected := .accept [] }
+vector whereIpv4RrAnyCidr0Miss := {
+  id := "where-ipv4-rr-any-cidr0-miss",
+  ast := { layers := chain3, cond := some (.any (.litCmp rrIter .eq (.cidr4 0 0))) },
+  packet := ethIPv4TCP, expected := .reject }
+vector whereAnyDeadOptInQuantHit := {
+  id := "where-any-dead-opt-in-quant-hit",
+  ast := { layers := chain3, cond := some (.any (.or (cmp (sackIter "left") .eq (k 100)) (.and (.boolLit false) (cmp mss .eq (k 1460))))) },
+  packet := sackPkt, expected := .accept [],
+  note := "dead MSS branch inside any() folds away before option-demand planning" }
+vector whereAnyDeadOptInQuantMiss := {
+  id := "where-any-dead-opt-in-quant-miss",
+  ast := { layers := chain3, cond := some (.any (.or (cmp (sackIter "left") .eq (k 100)) (.and (.boolLit false) (cmp mss .eq (k 1460))))) },
+  packet := tcpOpts (mssOpt 1460), expected := .reject }
+vector whereFoldedDynIdxSubbyte := {
+  id := "where-folded-dyn-idx-subbyte",
+  ast := { layers := chain3, cond := some (.or (.boolLit true) (cmp (rr (.field ["ipv4", "ihl"])) .eq (k 0))) },
+  packet := ethIPv4TCP, expected := .accept [],
+  note := "sub-byte primary field dynamic index is well-typed in Lean and folds away under `true or ...`" }
+vector whereAnyCidr0DeadOptHit := {
+  id := "where-any-cidr0-dead-opt-hit",
+  ast := { layers := chain3, cond := some (.any (.and (cmp (sackIter "left") .eq (k 100)) (.or (.litCmp (fp ["ipv4", "src"]) .eq (.cidr4 0 0)) (cmp mss .eq (k 1460))))) },
+  packet := sackPkt, expected := .accept [],
+  note := "mandatory primary /0 CIDR folds to true before demand planning, dropping dead MSS branch" }
+vector whereAnyCidr0DeadOptMiss := {
+  id := "where-any-cidr0-dead-opt-miss",
+  ast := { layers := chain3, cond := some (.any (.and (cmp (sackIter "left") .eq (k 100)) (.or (.litCmp (fp ["ipv4", "src"]) .eq (.cidr4 0 0)) (cmp mss .eq (k 1460))))) },
+  packet := tcpOpts (mssOpt 1460), expected := .reject }
+vector whereAltCidr0OtherMember := {
+  id := "where-alt-cidr0-other-member",
+  ast := { layers := [P "eth", .alt [{ name := "ipv4" }, { name := "ipv6" }], P "tcp"], cond := some (.litCmp (fp ["ipv4", "src"]) .eq (.cidr4 0 0)) },
+  packet := ipv6TCP, expected := .reject,
+  note := "alternation member /0 CIDR must NOT fold to true when another member matched" }
+
+def rrTruncPtrPkt : Packet :=
+  eth 0x0800 ++ ipv4 6 (ihl := 6) (options := [1, 1, 7, 2])
+def rrPtrEq1 : Where :=
+  cmp (.field ⟨[("ipv4", none), ("options", none), ("RR", none), ("pointer", none)]⟩) .eq (k 1)
+def ipv4SrcCidr0 : Where :=
+  .litCmp (fp ["ipv4", "src"]) .eq (.cidr4 0 0)
+
+vector whereRrTruncPtrOrCidr0 := {
+  id := "where-rr-trunc-ptr-or-cidr0",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.or rrPtrEq1 ipv4SrcCidr0) },
+  packet := rrTruncPtrPkt, expected := .reject,
+  note := "D-006 + D-019: RR.pointer past packet end rejects before RHS /0 CIDR" }
+vector whereCidr0OrRrTruncPtr := {
+  id := "where-cidr0-or-rr-trunc-ptr",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.or ipv4SrcCidr0 rrPtrEq1) },
+  packet := rrTruncPtrPkt, expected := .accept [],
+  note := "D-019: LHS /0 CIDR short-circuits RR.pointer packet-end reject" }
+vector whereNotRrTruncPtrAndNotCidr0 := {
+  id := "where-not-rr-trunc-ptr-and-not-cidr0",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.not (.and rrPtrEq1 (.not ipv4SrcCidr0))) },
+  packet := rrTruncPtrPkt, expected := .reject,
+  note := "D-006 + D-019: `x and false` must not fold away LHS packet-end reject under `not`" }
+vector typChainDepth33FoldedFalse := {
+  id := "typ-chain-depth-33-folded-false",
+  ast := { layers := [P "eth", .proto { name := "vlan", quant := .range 33 (some 33) }, P "ipv4"],
+           cond := some (.not ipv4SrcCidr0) },
+  packet := ethIPv4TCP, expected := .illTyped "chain depth 33 exceeds 32" }
+vector typInSetMissingFoldedFalse := {
+  id := "typ-inset-missing-folded-false",
+  ast := { layers := [P "eth", .proto { name := "ipv4", preds := [.inSet (f "src") "missing"] }],
+           cond := some (.not ipv4SrcCidr0) },
+  sets := [{ name := "known", width := 32, members := [0x0a000001] }],
+  packet := ethIPv4TCP, expected := .illTyped "undeclared set @missing" }
+vector whereEthSrcSliceCidr0 := {
+  id := "where-eth-src-slice-cidr0",
+  ast := { layers := [P "eth"], cond := some (.litCmp ⟨[("eth", none), ("src", some (.slice 12 44))]⟩ .eq (.cidr4 0 0)) },
+  packet := eth 0x0800 ++ payload 1, expected := .accept [] }
+
+def rrPtrField : Arith := .field ⟨[("ipv4", none), ("options", none), ("RR", none), ("pointer", none)]⟩
+def raValField : Arith := .field ⟨[("ipv4", none), ("options", none), ("ROUTER_ALERT", none), ("value", none)]⟩
+def rrAddr0Field : Arith := .field ⟨[("ipv4", none), ("options", none), ("RR", none), ("addrs", some (.nat 0)), ("addr", none)]⟩
+
+vector whereArithOrderRaThenRrPlus0 := {
+  id := "where-arith-order-ra-then-rr-plus0",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.not (cmp raValField .eq (.bin .add rrPtrField (k 0)))) },
+  packet := rrTruncPtrPkt, expected := .accept [],
+  note := "D-027 before D-006: absent LHS ROUTER_ALERT short-circuits before RHS RR.pointer + 0" }
+vector whereArithOrderRrThenRaPlus0 := {
+  id := "where-arith-order-rr-then-ra-plus0",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.not (cmp rrPtrField .eq (.bin .add raValField (k 0)))) },
+  packet := rrTruncPtrPkt, expected := .reject,
+  note := "D-006 before D-027: LHS RR.pointer past packet end rejects before absent RHS ROUTER_ALERT + 0" }
+vector whereArithOrderRrThenRrAddr0 := {
+  id := "where-arith-order-rr-then-rr-addr0",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.not (cmp rrPtrField .eq rrAddr0Field)) },
+  packet := rrTruncPtrPkt, expected := .reject,
+  note := "D-006 before D-031: LHS RR.pointer past packet end rejects before RHS stack count guard" }
+vector whereArithOrderRrAddr0ThenRr := {
+  id := "where-arith-order-rr-addr0-then-rr",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.not (cmp rrAddr0Field .eq rrPtrField)) },
+  packet := rrTruncPtrPkt, expected := .accept [],
+  note := "D-031 before D-006: absent LHS RR.addrs[0] short-circuits before RHS RR.pointer" }
+vector predTcpTsCidr0Absent := {
+  id := "pred-tcp-ts-cidr0-absent",
+  ast := tcpPred (.cmp ⟨[("options", none), ("TS", none), ("tsval", none)]⟩ .eq (.cidr4 0 0)),
+  packet := ethIPv4TCP, expected := .reject,
+  note := "D-027: bracket /0 CIDR on absent TCP TS option must reject" }
+vector predTcpTsCidr0Present := {
+  id := "pred-tcp-ts-cidr0-present",
+  ast := tcpPred (.cmp ⟨[("options", none), ("TS", none), ("tsval", none)]⟩ .eq (.cidr4 0 0)),
+  packet := tcpOpts (tsOpt 123), expected := .accept [] }
+vector typInSetOrderBudgetFoldedFalse := {
+  id := "typ-inset-order-budget-folded-false",
+  ast := { layers := [P "eth", .proto { name := "ipv4", preds := [
+             .inSet ⟨[("options", none), ("RR", none), ("kind", none)]⟩ "a",
+             .inSet (f "src") "b",
+             .inSet (f "ttl") "c",
+             .inSet (f "dst") "d",
+             .inSet (f "protocol") "e"] }],
+           cond := some (.boolLit false) },
+  sets := [{ name := "a", width := 8, members := [7] },
+           { name := "b", width := 32, members := [0x0a000001] },
+           { name := "c", width := 8, members := [64] },
+           { name := "d", width := 32, members := [0x0a000002] },
+           { name := "e", width := 8, members := [6] }],
+  packet := ethIPv4TCP,
+  expected := .illTyped "packet keys take 17 bytes; the host's key buffer holds 16",
+  note := "D-036: key-buffer layout follows source order, independent of pre/post walk split" }
+
+def conformanceFixVectors : List Vector := [
+  typBracketPrimIndex, typBracketAuxFieldIndex, typBracketStackFieldIndex, typBracketAuxExists,
+  whereAnyBoolEqTrue, whereAllBoolEqMiss, whereAllBoolEqTrue,
+  whereAnyBoolEqRhsHit, whereAnyBoolEqRhsEmptyExts,
+  whereAnyOrAlwaysTrueHit, whereAnyOrAlwaysTrueEmpty,
+  whereAnyCidr0BoolEq, whereAnyDroppedLayerHit, whereAnyDroppedLayerEmpty,
+  whereNshMd1Cidr0OrMiss, whereNshMd1Cidr0OrHit, whereNshMd1Cidr0BoolEqMiss, whereNshMd1Cidr0NotHit,
+  whereFoldedSackMssHit, whereFoldedSackMssMiss,
+  whereSrv6AnyCidr0OuterBoolEq, whereSrv6AllCidr0,
+  whereIpv4RrAnyCidr0Hit, whereIpv4RrAnyCidr0Miss,
+  whereAnyDeadOptInQuantHit, whereAnyDeadOptInQuantMiss, whereFoldedDynIdxSubbyte,
+  whereAnyCidr0DeadOptHit, whereAnyCidr0DeadOptMiss, whereAltCidr0OtherMember,
+  whereRrTruncPtrOrCidr0, whereCidr0OrRrTruncPtr, whereNotRrTruncPtrAndNotCidr0,
+  typChainDepth33FoldedFalse, typInSetMissingFoldedFalse, whereEthSrcSliceCidr0,
+  whereArithOrderRaThenRrPlus0, whereArithOrderRrThenRaPlus0,
+  whereArithOrderRrThenRrAddr0, whereArithOrderRrAddr0ThenRr,
+  predTcpTsCidr0Absent, predTcpTsCidr0Present, typInSetOrderBudgetFoldedFalse,
+  typWhereIterFoldedAnd, typWhereIterFoldedOr, typWhereNestedAnySameStack, typWhereNestedAnyFolded,
+  typWhereOptStackIterOutside, typWhereOptSegIndex, typWhereOptNameIndex, typWhereDynIdxCrossProto]
+
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
     ++ ahVectors ++ pimVectors ++ vrrpVectors ++ rarpVectors ++ pppoeVectors ++ qinqStackVectors
-    ++ wideFieldIntVectors ++ namedConstVectors
+    ++ wideFieldIntVectors ++ namedConstVectors ++ conformanceFixVectors
 
 end Kunai

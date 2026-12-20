@@ -182,6 +182,7 @@ resolver が返す典型的なメッセージは次のとおりです。
 | `unknown protocol "foo"` | vocab に無い protocol 名です。 |
 | `no dispatch constant for "foo" under "udp"` | 親から子への Field と NoCheck の const がなく、子の自己検証もありません。親が alternation なら `under alternative "..."` になります。 |
 | `repeated foo needs a dispatch constant under itself` | 2 回以上繰り返せる量化子に、自分自身への dispatch がありません。 |
+| `chain depth N on vlan exceeds 32` | 層の繰り返しが `ChainCap` の 32 を超えました。 |
 | `alternation alts disagree on dispatch for "tcp" and at least one alt uses ... dispatch` | 選択肢ごとの dispatch が揃わず、Field dispatch 以外が混じっています。 |
 | `label "x" collides with protocol name`、`duplicate label "x"` | label の名前が protocol 名と同じか、重複しています。 |
 | `protocol "ipv4" has 3 labeled instances; MVP supports up to 2` | 1 つの protocol に付けた label が多すぎます。 |
@@ -209,7 +210,6 @@ codegen が `ErrNotImplemented` で返す典型的なメッセージは次のと
 |---|---|
 | `alternation with N alts exceeds MVP cap 4` | 選択肢が `altCountCap` を超えました。 |
 | `{1,9} on "ipv4" unrolls to 9 parser machines, more than the 8 supported` | parser machine の層の繰り返しが `staticMachineChainCap` を超えました。 |
-| `chain "vlan" max iterations N exceeds verifier-safe cap 32` | 固定長の層の繰り返しが `bpfLoopChainCap` を超えました。 |
 | `parser machine P self-loop depth N exceeds cap M`、`multi-state self-loop depth N exceeds cap M` | parser machine の loop の反復が上限を超えました。 |
 | `callback "..." has N branch instructions (threshold 64)` | bpf_loop の callback の分岐が `callbackBranchThreshold` を超えました。 |
 | `select key ... is N bits; MVP supports up to 8` | parser machine の select の field のキーが 8 bit を超えます。 |

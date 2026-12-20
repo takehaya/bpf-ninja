@@ -46,8 +46,8 @@ main の命令列の `JGT R4, ScratchBufSize` は符号なしの比較なので�
 callback の先頭の命令には `btf.WithFuncMetadata` で `chainCallbackFunc` の BTF を付けます。
 host は callback を自分の最後の `Return` の後ろに置き、main の先頭に `MainFilterFuncBTF` を付けます。
 
-`maxIter` が `bpfLoopChainCap` の 32 を超えると `ErrNotImplemented` になります。
-長さの変わる層は callback で固定の大きさしか進められないので、parser machine を持たない可変長の層の繰り返しも `ErrNotImplemented` です。
+反復回数の上限が `ChainCap` の 32 を超える量化子は、コード生成の前に resolver が拒否します。
+長さの変わる層は callback で固定の大きさしか進められないので、parser machine を持たない可変長の層の繰り返しは `ErrNotImplemented` です。
 
 ## 6.3 callback が書き戻す cursor を mask する
 

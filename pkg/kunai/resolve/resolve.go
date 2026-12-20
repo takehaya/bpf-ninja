@@ -220,6 +220,9 @@ func checkChainShape(layers []*ir.LayerInstance) error {
 		if err := checkSelfDispatch(l); err != nil {
 			return err
 		}
+		if err := checkChainDepth(l); err != nil {
+			return err
+		}
 		if err := checkOpenBound(l); err != nil {
 			return err
 		}
@@ -259,6 +262,20 @@ func checkSelfDispatch(l *ir.LayerInstance) error {
 	if l.CanRepeat() && l.Spec.SelectDispatchConst(l.Spec.Name) == nil {
 		self := strings.ToUpper(l.Spec.Name)
 		return errorf(l.Pos, "repeated %s needs a dispatch constant under itself (declare KUNAI_%s_%s_<FIELD> or KUNAI_%s_%s_NO_CHECK in %s.p4); without one it can be optional (`?`), not repeated", l.Spec.Name, self, self, self, self, l.Spec.Name)
+	}
+	return nil
+}
+
+// checkChainDepth refuses a layer whose quantifier upper bound (or
+// protocol MAX_DEPTH for open quantifiers) exceeds ChainCap (32),
+// mirroring the spec's checkProtoShape chainCap check.
+func checkChainDepth(l *ir.LayerInstance) error {
+	_, hi := l.Bounds()
+	if hi < 0 {
+		hi = l.Spec.ChainDepth()
+	}
+	if hi > ChainCap {
+		return errorf(l.Pos, "chain depth %d on %s exceeds %d", hi, l.Spec.Name, ChainCap)
 	}
 	return nil
 }
@@ -441,7 +458,7 @@ func foldedQuantifier(l, next *ir.LayerInstance) (string, bool) {
 	default:
 		hi += nhi
 	}
-	if (hi < 0 && lo > l.Spec.ChainDepth()) || hi > foldedQuantifierCap {
+	if (hi < 0 && lo > l.Spec.ChainDepth()) || hi > ChainCap {
 		return "", false
 	}
 	folded := ir.LayerInstance{Quant: ast.QuantRange, RangeMin: lo, RangeMax: hi}
@@ -458,9 +475,9 @@ func foldedQuantifier(l, next *ir.LayerInstance) (string, bool) {
 	return folded.QuantText(), true
 }
 
-// foldedQuantifierCap is the largest bound the warning proposes: the
-// spec's chainCap and codegen's bpf_loop cap.
-const foldedQuantifierCap = 32
+// ChainCap is the language cap on quantifier iterations: the spec's
+// chainCap and codegen's bpf_loop cap.
+const ChainCap = 32
 
 // addChainRootWarning appends a notice to p.Warnings when the chain's
 // root protocol does not match the host's packet entry point. For the
@@ -559,20 +576,29 @@ func markRuntimeOffsetLayers(p *ir.Program) {
 		}
 	}
 
-	if p.Where != nil {
-		ir.WalkConditionFieldRefs(p.Where, visitField)
-	}
+	// Walk a folded view of the merged where + capture conditions so
+	// dead branches (e.g. a dropped {0,0} layer making any(...) fold to
+	// false) do not reserve unnecessary runtime entry slots, without
+	// mutating p.Where or c.Where.
+	merged := p.Where
 	for _, c := range p.Captures {
 		if c == nil {
 			continue
 		}
 		mark(c.TargetLayer, true)
 		if c.Where != nil {
-			ir.WalkConditionFieldRefs(c.Where, visitField)
+			if merged == nil {
+				merged = c.Where
+			} else {
+				merged = &ir.Condition{Kind: ast.WAnd, Left: merged, Right: c.Where, Pos: c.Pos}
+			}
 		}
 		for _, f := range c.Fields {
 			visitField(f)
 		}
+	}
+	if folded := ir.FoldBooleanConstantsWithLayers(p.Layers, merged); folded != nil {
+		ir.WalkConditionFieldRefs(folded, visitField)
 	}
 }
 

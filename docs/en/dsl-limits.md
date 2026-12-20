@@ -21,7 +21,7 @@ This section lists the forms that are well typed but that the generator does not
 | capture | Captures that take a list of fields are not generated. |
 | Alternation | From 2 to `altCountCap`, 4, alternatives. Alternations with a quantifier are not generated. |
 | Alternation | Cannot be the first layer. Cannot follow an optional layer whose dispatches do not agree. |
-| Repetition | A fixed-length layer repeats at most `bpfLoopChainCap`, 32 times. A layer with a parser machine repeats at most `staticMachineChainCap`, 8 instances. |
+| Repetition | A layer repeats at most `ChainCap`, 32 times (a resolver error). A layer with a parser machine repeats at most `staticMachineChainCap`, 8 instances. |
 | Repetition | A variable-length layer without a parser machine cannot repeat. Neither can a layer with a parser machine that has a chain-end rule. |
 | Parser machine | The depth of a single-state self-loop is at most 32, and a multi-state loop iterates at most 64 times. |
 | Parser machine | A select key field is at most 8 bits, and at most 3 keys are stashed. The scale of a variable-length tail must be a power of two. |
@@ -40,7 +40,6 @@ The expressions below sit at the boundaries of the table above.
 eth/ipv4{1,8}/tcp  # compiles
 eth/ipv4{1,9}/tcp  # ErrNotImplemented
 eth/mpls{1,32}/ipv4  # compiles
-eth/vlan{1,40}/ipv4  # ErrNotImplemented
 eth/(ipv4|ipv6|vlan|mpls)  # compiles
 eth/(ipv4|ipv6|vlan|mpls|arp)  # ErrNotImplemented
 eth/ipv4/tcp capture tcp.flags, ipv4.dst  # ErrNotImplemented

@@ -39,6 +39,10 @@ type whereCtx struct {
 	// here so the atom evaluates false (spec D-027, D-031) instead of
 	// rejecting the packet; empty outside an atom (then dslReject).
 	atomFail string
+	// atomSeenLayers and atomSeenStacks deduplicate inline layer/stack
+	// presence guards within one arithmetic atom in evaluation order.
+	atomSeenLayers map[*ir.LayerInstance]bool
+	atomSeenStacks map[string]bool
 	// presentLayers holds absentable layers an enclosing any()/all() has
 	// already guarded as present, so the atoms it unrolls skip their own
 	// guard.
@@ -107,7 +111,7 @@ func genCondition(w *ir.Condition, lang LangCaps, p *ir.Program, qo queriedOptio
 }
 
 func (c *whereCtx) gen(w *ir.Condition, failLabel string) (asm.Instructions, error) {
-	w = foldBooleanConstants(w)
+	w = foldBooleanConstantsForProgram(c.p, w)
 	if w == nil {
 		return nil, nil
 	}
@@ -118,9 +122,7 @@ func (c *whereCtx) gen(w *ir.Condition, failLabel string) (asm.Instructions, err
 	case ast.WAtomAction:
 		return genActionAtom(w, c.lang, failLabel)
 	case ast.WAtomArith:
-		return c.withLayerGuards(w, failLabel, func(w *ir.Condition, fail string) (asm.Instructions, error) {
-			return c.withStackGuards(w, fail, c.genArithCompare)
-		})
+		return c.genArithCompare(w, failLabel)
 	case ast.WAtomLiteralCmp:
 		return c.withLayerGuards(w, failLabel, func(w *ir.Condition, fail string) (asm.Instructions, error) {
 			return c.withStackGuards(w, fail, c.genLiteralCompare)
@@ -157,7 +159,7 @@ func (c *whereCtx) genBoolLit(w *ir.Condition, failLabel string) (asm.Instructio
 	if w.BoolLitValue {
 		return nil, nil
 	}
-	return asm.Instructions{asm.Ja.Label(failLabel)}, nil
+	return constantFail(failLabel), nil
 }
 
 // genBoolExists handles `where <aux>.exists`. Reuses the existing
@@ -269,7 +271,7 @@ func (c *whereCtx) genBoolEq(w *ir.Condition, failLabel string) (asm.Instruction
 // Used by genBoolEq so each operand of a Bool == Bool comparison is
 // emitted exactly once.
 func (c *whereCtx) genConditionAsBool(cond *ir.Condition) (asm.Instructions, error) {
-	cond = foldBooleanConstants(cond)
+	cond = foldBooleanConstantsForProgram(c.p, cond)
 	// A constant needs no branch diamond: its untaken arm would be
 	// structurally unreachable and rejected by the BPF verifier.
 	if cond != nil && cond.Kind == ast.WAtomBoolLit {
@@ -285,6 +287,12 @@ func (c *whereCtx) genConditionAsBool(cond *ir.Condition) (asm.Instructions, err
 	if err != nil {
 		return nil, err
 	}
+	// If inner never jumps to falsyLabel (e.g. an always-extracted
+	// `.exists` or `/0` CIDR `==`), the false arm would be structurally
+	// unreachable and rejected by the BPF verifier.
+	if !referencesLabel(inner, falsyLabel) {
+		return append(inner, asm.Mov.Imm(asm.R3, 1)), nil
+	}
 	var insns asm.Instructions
 	insns = append(insns, inner...)
 	insns = append(insns, asm.Mov.Imm(asm.R3, 1))
@@ -292,6 +300,19 @@ func (c *whereCtx) genConditionAsBool(cond *ir.Condition) (asm.Instructions, err
 	insns = append(insns, asm.Mov.Imm(asm.R3, 0).WithSymbol(falsyLabel))
 	insns = append(insns, landingNoop(doneLabel))
 	return insns, nil
+}
+
+// referencesLabel reports whether any instruction in insns references label.
+func referencesLabel(insns asm.Instructions, label string) bool {
+	if label == "" {
+		return false
+	}
+	for i := range insns {
+		if insns[i].Reference() == label {
+			return true
+		}
+	}
+	return false
 }
 
 // (Earlier revisions desugared WAtomBoolEq into and/or/not via a
@@ -310,13 +331,11 @@ func (c *whereCtx) genConditionAsBool(cond *ir.Condition) (asm.Instructions, err
 //
 // After all iterations have failed, control jumps to failLabel.
 //
-// The iteration count is capped statically by Capacity; for stacks
-// with a runtime count (e.g. SRv6 segments_count = last_entry+1) the
-// per-iteration prelude reads the count and skips iterations beyond
-// it. Stacks without a known count source (gtp.exts / ipv6.exts)
-// surface ErrNotImplemented since their actual entry count is
-// dynamic without a parent field, requiring a different codegen
-// strategy than static unroll.
+// The iteration count is capped statically by Capacity; stacks with a
+// runtime count (SRv6 `last_entry+1`, option-internal stacks via their
+// owner option length byte, and push-counted stacks such as `gtp.exts` /
+// `ipv6.exts` via the parser machine's push-count demand slot) guard
+// each iteration against the actual count.
 func (c *whereCtx) genAny(w *ir.Condition, failLabel string) (asm.Instructions, error) {
 	if w.QuantTarget == nil {
 		return nil, fmt.Errorf("codegen: any() lacks a resolved iteration target")
@@ -331,6 +350,9 @@ func (c *whereCtx) genAny(w *ir.Condition, failLabel string) (asm.Instructions, 
 		insns, err := c.genQuantUnroll(w, matchLabel, failLabel, true)
 		if err != nil {
 			return nil, err
+		}
+		if !referencesLabel(insns, matchLabel) {
+			return append(insns, constantFail(failLabel)...), nil
 		}
 		// After all iterations exhaust without a match, fall to failLabel.
 		insns = append(insns, asm.Ja.Label(failLabel))
@@ -534,12 +556,10 @@ func (c *whereCtx) genQuantUnroll(w *ir.Condition, acceptLabel, failLabel string
 	if err != nil {
 		return nil, err
 	}
-	// A push-counted stack holds at most one inline push plus one per
-	// walk iteration; entries past that bound never exist.
-	n := target.Capacity
-	if countSrc != nil && countSrc.Stack != "" {
-		n = min(n, pushBound(target.Layer.Spec, countSrc.Stack))
-	}
+	// Bound unroll iterations by the runtime count source's maximum
+	// representable element count: entries past that bound never exist
+	// on any packet.
+	n := quantUnrollBound(target, countSrc)
 	var insns asm.Instructions
 	for i := 0; i < n; i++ {
 		iterSkip := c.freshLabel("quant_skip")
@@ -553,7 +573,7 @@ func (c *whereCtx) genQuantUnroll(w *ir.Condition, acceptLabel, failLabel string
 			}
 			insns = append(insns, guard...)
 		}
-		body, err := c.genQuantIterBody(w.Inner, target, i, acceptLabel, failLabel, iterSkip, anySemantics)
+		body, err := c.genQuantIterBody(w.Inner, target, i, acceptLabel, failLabel, iterSkip, anySemantics, countSrc != nil)
 		if err != nil {
 			return nil, err
 		}
@@ -569,6 +589,29 @@ func pushBound(spec *vocab.ProtocolSpec, stack string) int {
 	return spec.StackPushBound(stack)
 }
 
+// quantUnrollBound returns the maximum number of iterations genQuantUnroll
+// needs for target under countSrc: declared capacity clamped by the
+// largest count the runtime count source can produce.
+func quantUnrollBound(target *ir.QuantTarget, countSrc *quantCountSource) int {
+	n := target.Capacity
+	if countSrc == nil {
+		return n
+	}
+	switch {
+	case countSrc.Stack != "":
+		return min(n, pushBound(target.Layer.Spec, countSrc.Stack))
+	case countSrc.Owner != nil:
+		maxOwner := 0
+		if 255 >= countSrc.SubBefore {
+			maxOwner = (255 - countSrc.SubBefore) >> countSrc.RShAfter
+		}
+		return min(n, maxOwner)
+	case countSrc.Hdr != nil:
+		return min(n, max(0, 255+countSrc.Hdr.Addend))
+	}
+	return n
+}
+
 // genQuantIterBody clones the inner condition with the iterator
 // FieldRef rebound to a static index for this iteration, then emits
 // it. The fail target depends on anySemantics:
@@ -576,10 +619,10 @@ func pushBound(spec *vocab.ProtocolSpec, stack string) int {
 //   - all: per-iter mismatch → failLabel (= "all() fails")
 //
 // On success:
-//   - any: emit a Ja to acceptLabel after the body so the unroll
+//   - any: emit a jump to acceptLabel after the body so the unroll
 //     short-circuits
 //   - all: fall through to next iteration (no extra jump)
-func (c *whereCtx) genQuantIterBody(inner *ir.Condition, target *ir.QuantTarget, idx int, acceptLabel, failLabel, iterSkip string, anySemantics bool) (asm.Instructions, error) {
+func (c *whereCtx) genQuantIterBody(inner *ir.Condition, target *ir.QuantTarget, idx int, acceptLabel, failLabel, iterSkip string, anySemantics, hasCountGuard bool) (asm.Instructions, error) {
 	rebound, err := rebindIterator(inner, target, uint64(idx))
 	if err != nil {
 		return nil, err
@@ -595,7 +638,14 @@ func (c *whereCtx) genQuantIterBody(inner *ir.Condition, target *ir.QuantTarget,
 		return nil, err
 	}
 	if anySemantics {
-		body = append(body, asm.Ja.Label(acceptLabel))
+		if !hasCountGuard && !referencesLabel(body, iterSkip) {
+			// Keep iterSkip and trailing failLabel structurally
+			// reachable for the BPF verifier when an uncounted
+			// stack's iteration unconditionally succeeds.
+			body = append(body, constantFail(acceptLabel)...)
+		} else {
+			body = append(body, asm.Ja.Label(acceptLabel))
+		}
 	}
 	return body, nil
 }
@@ -715,7 +765,10 @@ func (c *whereCtx) emitCountGuard(countSrc *quantCountSource, idx int, skipLabel
 // divided by the element size, must exceed idx. Shared by the where
 // clause's guard and the bracket predicates, which run after the walk.
 func emitOwnerCountGuard(slot int16, countSrc *quantCountSource, idx int, skipLabel string) asm.Instructions {
-	insns := emitDynamicAuxByteLoad(slot, countSrc.ByteOff, asm.Byte, skipLabel)
+	insns := append(
+		emitDynamicAuxEndWithBounds(slot, countSrc.ByteOff, 1, skipLabel, skipLabel),
+		asm.LoadMem(asm.R3, asm.R3, -1, asm.Byte),
+	)
 	return append(insns,
 		asm.JLT.Imm(asm.R3, int32(countSrc.SubBefore), skipLabel),
 		asm.Sub.Imm(asm.R3, int32(countSrc.SubBefore)),
@@ -749,14 +802,16 @@ type quantCountSource struct {
 }
 
 // stackCountSource derives a runtime count for the quantifier
-// target's stack. Option-internal arrays (B-4 SACK blocks) use the
-// owner-slot path with the option's length byte. Declare-only aux
-// stacks with a @kunai_stack_count annotation use the primary-header
-// path (Spec.StackCounts entry; SRv6 segments are the canonical
-// example via `field=last_entry, offset=1`). Other stacks return nil
-// so the unroll runs over the full Capacity (which is safe for
-// self-flag chains where the parser has already walked every entry).
+// target's stack: option-internal arrays (SACK blocks, RR addrs) use
+// the owner option's length byte; declare-only aux stacks with
+// @kunai_stack_count read a primary-header byte (e.g. SRv6
+// `last_entry+1`); parser-machine out-stacks (`gtp.exts`, `ipv6.exts`)
+// read the push-count demand slot. Stacks without a runtime count
+// source return nil so the unroll runs over the full Capacity.
 func stackCountSource(w *ir.Condition) (*quantCountSource, error) {
+	if w.QuantTarget != nil && w.QuantTarget.IterRef != nil {
+		return refCountSource(w.QuantTarget.IterRef)
+	}
 	var iterRef *ir.FieldRef
 	ir.WalkConditionFieldRefs(w.Inner, func(ref *ir.FieldRef) {
 		if iterRef == nil && ref != nil && ref.Aux != nil && ref.Aux.Stack != nil && ref.Aux.Stack.IsIterator {
@@ -789,47 +844,35 @@ func cloneConditionWithRebind(c *ir.Condition, target *ir.QuantTarget, idx uint6
 		return nil, nil
 	}
 	cp := *c
-	if c.LiteralField != nil {
-		ref, err := rebindFieldRef(c.LiteralField, target, idx)
+	for _, slot := range [2]**ir.FieldRef{&cp.LiteralField, &cp.BoolField} {
+		if *slot == nil {
+			continue
+		}
+		ref, err := rebindFieldRef(*slot, target, idx)
 		if err != nil {
 			return nil, err
 		}
-		cp.LiteralField = ref
+		*slot = ref
 	}
-	if c.ArithL != nil {
-		al, err := cloneArithWithRebind(c.ArithL, target, idx)
+	for _, slot := range [2]**ir.ArithExpr{&cp.ArithL, &cp.ArithR} {
+		if *slot == nil {
+			continue
+		}
+		a, err := cloneArithWithRebind(*slot, target, idx)
 		if err != nil {
 			return nil, err
 		}
-		cp.ArithL = al
+		*slot = a
 	}
-	if c.ArithR != nil {
-		ar, err := cloneArithWithRebind(c.ArithR, target, idx)
+	for _, slot := range [5]**ir.Condition{&cp.Left, &cp.Right, &cp.Inner, &cp.BoolL, &cp.BoolR} {
+		if *slot == nil {
+			continue
+		}
+		sub, err := cloneConditionWithRebind(*slot, target, idx)
 		if err != nil {
 			return nil, err
 		}
-		cp.ArithR = ar
-	}
-	if c.Left != nil {
-		l, err := cloneConditionWithRebind(c.Left, target, idx)
-		if err != nil {
-			return nil, err
-		}
-		cp.Left = l
-	}
-	if c.Right != nil {
-		r, err := cloneConditionWithRebind(c.Right, target, idx)
-		if err != nil {
-			return nil, err
-		}
-		cp.Right = r
-	}
-	if c.Inner != nil {
-		i, err := cloneConditionWithRebind(c.Inner, target, idx)
-		if err != nil {
-			return nil, err
-		}
-		cp.Inner = i
+		*slot = sub
 	}
 	return &cp, nil
 }
@@ -924,16 +967,29 @@ func (c *whereCtx) genOr(w *ir.Condition, failLabel string) (asm.Instructions, e
 	tryRight := c.freshLabel("or_right")
 	orDone := c.freshLabel("or_done")
 
+	savedCallbacks := len(c.callbacks)
 	left, err := c.gen(w.Left, tryRight)
 	if err != nil {
 		return nil, err
+	}
+	if !referencesLabel(left, tryRight) {
+		// Left never fails (e.g. unconditionally-extracted `.exists` or
+		// `/0` CIDR `==`): right would be unreachable, so left decides.
+		return left, nil
 	}
 	right, err := c.gen(w.Right, failLabel)
 	if err != nil {
 		return nil, err
 	}
 	if len(right) == 0 {
-		return nil, fmt.Errorf("codegen: or right side produced no instructions")
+		// Right unconditionally succeeds (no jump to failLabel). If
+		// left can reject the packet (D-006 / D-019), run left first
+		// and land its local fail jumps (tryRight) onto or-success.
+		if referencesLabel(left, dslReject) {
+			return append(left, landingNoop(tryRight)), nil
+		}
+		c.callbacks = c.callbacks[:savedCallbacks]
+		return nil, nil
 	}
 	// Attach tryRight to the first instruction of right. If that
 	// instruction already owns a symbol something higher up is
@@ -963,6 +1019,12 @@ func (c *whereCtx) genNot(w *ir.Condition, failLabel string) (asm.Instructions, 
 	inner, err := c.gen(w.Inner, notSucc)
 	if err != nil {
 		return nil, err
+	}
+	if !referencesLabel(inner, notSucc) {
+		// Inner unconditionally succeeds: emitting `Ja failLabel`
+		// followed by an unreferenced `notSucc` would be rejected by
+		// the BPF verifier as unreachable code.
+		return append(inner, constantFail(failLabel)...), nil
 	}
 	var insns asm.Instructions
 	insns = append(insns, inner...)
@@ -1062,6 +1124,48 @@ func arithMaxFieldBits(e *ir.ArithExpr) int {
 	return 0
 }
 
+// emitInlineFieldGuards emits the absent-layer guard (D-003) and
+// static-stack count guard (D-031) for f right before f is read inside
+// an arithmetic atom, deduplicated per atom in runtime evaluation order
+// so right-hand presence guards never short-circuit left-hand packet
+// rejections (D-006 / D-019).
+func (c *whereCtx) emitInlineFieldGuards(f *ir.FieldRef) (asm.Instructions, error) {
+	if f == nil {
+		return nil, nil
+	}
+	var guards asm.Instructions
+	if c.hasAbsentableLayer() && f.Layer != nil && !c.atomSeenLayers[f.Layer] {
+		if c.atomSeenLayers != nil {
+			c.atomSeenLayers[f.Layer] = true
+		}
+		g, err := c.absentLayerGuard(f.Layer, c.absent())
+		if err != nil {
+			return nil, err
+		}
+		guards = append(guards, g...)
+	}
+	if f.Aux != nil && f.Aux.Stack != nil && f.Aux.Stack.IsStatic && !f.Aux.Stack.Guarded {
+		key := fmt.Sprintf("%p/%s/%d", f.Layer, f.Aux.OutParam, f.Aux.Stack.Static)
+		if !c.atomSeenStacks[key] {
+			if c.atomSeenStacks != nil {
+				c.atomSeenStacks[key] = true
+			}
+			src, err := refCountSource(f)
+			if err != nil {
+				return nil, err
+			}
+			if src != nil {
+				g, err := c.emitCountGuard(src, int(f.Aux.Stack.Static), c.absent())
+				if err != nil {
+					return nil, err
+				}
+				guards = append(guards, g...)
+			}
+		}
+	}
+	return guards, nil
+}
+
 // genArithCompare emits code for "arith CmpOp arith". Left operand
 // ends up in R5, right in R3; the reject-direction jump covers the
 // failure branch.
@@ -1072,41 +1176,62 @@ func (c *whereCtx) genArithCompare(w *ir.Condition, failLabel string) (asm.Instr
 	// stores the constant as 0xffff..ff and trips the immediate
 	// range check; the spec wants it narrowed to bit<16> = 0xffff.
 	targetBits := arithCmpTargetBits(w.ArithL, w.ArithR)
-	saved := c.atomFail
+	savedFail := c.atomFail
+	savedLayers := c.atomSeenLayers
+	savedStacks := c.atomSeenStacks
 	c.atomFail = failLabel
-	defer func() { c.atomFail = saved }()
+	c.atomSeenLayers = map[*ir.LayerInstance]bool{}
+	c.atomSeenStacks = map[string]bool{}
+	defer func() {
+		c.atomFail = savedFail
+		c.atomSeenLayers = savedLayers
+		c.atomSeenStacks = savedStacks
+	}()
 	if targetBits > 64 {
 		return c.genArithCompare128(w, failLabel, targetBits)
-	}
-	left, err := c.genArithWithBits(w.ArithL, 0, targetBits)
-	if err != nil {
-		return nil, err
-	}
-	right, err := c.genArithWithBits(w.ArithR, 0, targetBits)
-	if err != nil {
-		return nil, err
 	}
 	jumpOp, ok := rejectingJumpOp(w.Op)
 	if !ok {
 		return nil, fmt.Errorf("codegen: unknown comparison op %v", w.Op)
 	}
 
-	// The side computed first is parked while the other is computed, in
-	// the first slot the other side's binary nodes do not use (they take
-	// slots 0..nesting-1). The shallower side goes second, so the park
-	// slot exists unless both sides use every slot.
+	// Preserve left-to-right operand evaluation (spec Eval/Where.lean)
+	// whenever a park slot exists above the right side's binary nesting
+	// (nr < ceiling). Only when the right side occupies every slot
+	// (nr >= ceiling, nl < ceiling) do we evaluate right first, and then
+	// only if neither side can reject the packet (D-006).
+	ceiling := maxArithDepth - c.boolEqDepth
 	nl, nr := arithNesting(w.ArithL), arithNesting(w.ArithR)
-	if min(nl, nr) >= maxArithDepth-c.boolEqDepth {
+	if min(nl, nr) >= ceiling {
 		return nil, fmt.Errorf("%w: both sides of the comparison nest %d levels; one must leave a slot to park the other", ErrNotImplemented, min(nl, nr))
 	}
 	var insns asm.Instructions
-	if nr <= nl {
+	if nr < ceiling {
+		left, err := c.genArithWithBits(w.ArithL, 0, targetBits)
+		if err != nil {
+			return nil, err
+		}
+		right, err := c.genArithWithBits(w.ArithR, 0, targetBits)
+		if err != nil {
+			return nil, err
+		}
 		slot := arithStackSlot(nr)
 		insns = append(insns, left...)
 		insns = append(insns, asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord))
 		insns = append(insns, right...)
 		insns = append(insns, asm.LoadMem(asm.R5, asm.R10, slot, asm.DWord))
 	} else {
+		if ir.CanRejectPacket(w) {
+			return nil, fmt.Errorf("%w: right-hand arith expression nests %d levels alongside a packet-rejecting operand", ErrNotImplemented, nr)
+		}
+		right, err := c.genArithWithBits(w.ArithR, 0, targetBits)
+		if err != nil {
+			return nil, err
+		}
+		left, err := c.genArithWithBits(w.ArithL, 0, targetBits)
+		if err != nil {
+			return nil, err
+		}
 		slot := arithStackSlot(nl)
 		insns = append(insns, right...)
 		insns = append(insns, asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord))
@@ -1484,7 +1609,7 @@ func loadConst(dst asm.Register, value uint64) asm.Instructions {
 // not park, second; for `-` the two are swapped back afterwards. Two
 // parking sides (`(a + b) - (c + d)`) go to genArith128BothPark.
 func (c *whereCtx) genArith128FieldOpField(e *ir.ArithExpr) (asm.Instructions, error) {
-	if parks128(e.Left) && parks128(e.Right) {
+	if parks128(e.Right) && (parks128(e.Left) || ir.ArithCanReject(e.Left) || ir.ArithCanReject(e.Right)) {
 		return c.genArith128BothPark(e)
 	}
 	first, second := e.Left, e.Right
@@ -1601,8 +1726,16 @@ func (c *whereCtx) genArithField128Load(f *ir.FieldRef) (asm.Instructions, error
 	if f.Field.Bits != 128 {
 		return nil, fmt.Errorf("codegen: bit<128> path called with %d-bit field", f.Field.Bits)
 	}
+	guards, err := c.emitInlineFieldGuards(f)
+	if err != nil {
+		return nil, err
+	}
 	if f.Aux != nil {
-		return c.genArithAuxField128Load(f)
+		insns, err := c.genArithAuxField128Load(f)
+		if err != nil {
+			return nil, err
+		}
+		return append(guards, insns...), nil
 	}
 	anchor, err := c.layerAnchorFor(f.Layer)
 	if err != nil {
@@ -1612,9 +1745,9 @@ func (c *whereCtx) genArithField128Load(f *ir.FieldRef) (asm.Instructions, error
 	if err != nil {
 		return nil, err
 	}
-	return arith128Halves(func(delta int) asm.Instructions {
+	return append(guards, arith128Halves(func(delta int) asm.Instructions {
 		return emitFieldLoad(anchor, byteOff+delta, asm.DWord)
-	}), nil
+	})...), nil
 }
 
 // arith128Halves assembles a 128-bit load from two DWord loads into R3:
@@ -1747,6 +1880,10 @@ func (c *whereCtx) genArithWithBits(e *ir.ArithExpr, depth int, targetBits int) 
 // where, and a missing aux means the where atom evaluates false —
 // which the surrounding compound boolean handles via dslReject.
 func (c *whereCtx) genArithFieldLoad(f *ir.FieldRef) (asm.Instructions, error) {
+	guards, err := c.emitInlineFieldGuards(f)
+	if err != nil {
+		return nil, err
+	}
 	// A field is read off the layer's where-context anchor (a
 	// runtime-offset stack entry is located from it, bounded by the
 	// stack's count source; an option the walk located, off its recorded
@@ -1766,7 +1903,7 @@ func (c *whereCtx) genArithFieldLoad(f *ir.FieldRef) (asm.Instructions, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(insns, emitFieldValue(f, bytes, size)...), nil
+	return append(append(guards, insns...), emitFieldValue(f, bytes, size)...), nil
 }
 
 // emitSliceShiftMask returns the post-load shift + AND instructions
@@ -2115,10 +2252,16 @@ func (c *whereCtx) genLiteralCompare(w *ir.Condition, failLabel string) (asm.Ins
 		})...), nil
 
 	case ast.ValCIDR:
+		var cidr asm.Instructions
 		if w.LiteralValue.AF == 4 {
-			return c.genIPv4CIDRCompare(w, anchor, fieldOff, fieldBytes, failLabel, jumpOp)
+			cidr, err = c.genIPv4CIDRCompare(w, anchor, fieldOff, fieldBytes, failLabel, jumpOp)
+		} else {
+			cidr, err = c.genIPv6CIDRCompare(w, anchor, fieldOff, fieldBytes, failLabel)
 		}
-		return c.genIPv6CIDRCompare(w, anchor, fieldOff, fieldBytes, failLabel)
+		if err != nil {
+			return nil, err
+		}
+		return append(prelude, cidr...), nil
 	}
 	return nil, fmt.Errorf("%w: where literal kind %v", ErrNotImplemented, w.LiteralValue.Kind)
 }
@@ -2470,10 +2613,12 @@ func (c *whereCtx) genOwnerBoundCIDRv4(w *ir.Condition, prelude asm.Instructions
 		return nil, fmt.Errorf("codegen: IPv4 CIDR prefix %d out of [0,32]", prefix)
 	}
 	if prefix == 0 {
+		insns := append(asm.Instructions{}, prelude...)
+		insns = append(insns, loadAt(0, asm.Word)...)
 		if w.LiteralOp == ast.CmpEq {
-			return prelude, nil
+			return insns, nil
 		}
-		return append(prelude, constantFail(failLabel)...), nil
+		return append(insns, constantFail(failLabel)...), nil
 	}
 	maskBE := uint32(0xFFFFFFFF) << (32 - prefix)
 	hostBE := binary.BigEndian.Uint32(w.LiteralValue.V4[:]) & maskBE
@@ -2504,10 +2649,13 @@ func (c *whereCtx) genOwnerBoundCIDRv6(w *ir.Condition, prelude asm.Instructions
 		return nil, fmt.Errorf("codegen: IPv6 CIDR prefix %d out of [0,128]", prefix)
 	}
 	if prefix == 0 {
+		insns := append(asm.Instructions{}, prelude...)
+		insns = append(insns, loadAt(0, asm.DWord)...)
+		insns = append(insns, loadAt(8, asm.DWord)...)
 		if w.LiteralOp == ast.CmpEq {
-			return prelude, nil
+			return insns, nil
 		}
-		return append(prelude, constantFail(failLabel)...), nil
+		return append(insns, constantFail(failLabel)...), nil
 	}
 	maskHighBE, maskLowBE := ipv6PrefixMaskBE(prefix)
 	hostHighBE := binary.BigEndian.Uint64(w.LiteralValue.V6[0:8]) & maskHighBE
@@ -2636,14 +2784,25 @@ func emitDynamicAuxByteLoad(slot int16, byteOff int, size asm.Size, failLabel st
 // emitDynamicAuxEnd is emitDynamicAuxByteLoad up to its load: it leaves
 // R3 = the address one past the n bytes at `slot + byteOff`, proved
 // inside the scratch window (boundedScalarEnd), so the caller loads at
-// R3-n .. R3-1. An absent option jumps to failLabel; R5 is clobbered.
+// R3-n .. R3-1. An absent option jumps to failLabel (D-027); a sighted
+// option whose field lies past the packet rejects (dslReject, D-006).
+// R5 is clobbered.
 func emitDynamicAuxEnd(slot int16, byteOff int, n int32, failLabel string) asm.Instructions {
+	return emitDynamicAuxEndWithBounds(slot, byteOff, n, failLabel, dslReject)
+}
+
+// emitDynamicAuxEndWithBounds separates the absent-option jump target
+// (slot == dynamicAuxSentinel) from the out-of-bounds target (field
+// past the scratch/packet end). Field reads pass dslReject for bounds
+// (D-006), while emitOwnerCountGuard passes skipLabel so an unreadable
+// owner length byte yields an empty stack (Eval/Where.lean stackEntries).
+func emitDynamicAuxEndWithBounds(slot int16, byteOff int, n int32, absentLabel, boundsLabel string) asm.Instructions {
 	insns := asm.Instructions{
 		asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord),
-		asm.JEq.Imm(asm.R3, dynamicAuxSentinel, failLabel),
+		asm.JEq.Imm(asm.R3, dynamicAuxSentinel, absentLabel),
 	}
-	insns = append(insns, foldOffsetIntoScalar(asm.R5, asm.R3, int32(byteOff), failLabel)...)
-	return append(insns, boundedScalarEnd(asm.R3, asm.R0, asm.R5, asm.R1, n, failLabel)...)
+	insns = append(insns, foldOffsetIntoScalar(asm.R5, asm.R3, int32(byteOff), boundsLabel)...)
+	return append(insns, boundedScalarEnd(asm.R3, asm.R0, asm.R5, asm.R1, n, boundsLabel)...)
 }
 
 // whereDynamicMultiByte emits the address compute (R5 = element

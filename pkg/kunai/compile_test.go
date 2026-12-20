@@ -3,6 +3,7 @@ package kunai
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -12,6 +13,7 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 	cgskbhost "github.com/takehaya/bpf-ninja/pkg/kunai/host/cgroupskb"
 	xdphost "github.com/takehaya/bpf-ninja/pkg/kunai/host/xdp"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/protocols"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
 )
 
@@ -3184,6 +3186,9 @@ func TestCompileNamedConstEqualsInteger(t *testing.T) {
 		{"eth/ipv4/udp/gtp where all(gtp.exts.next_ext != PDU_SESSION_CONTAINER)", "eth/ipv4/udp/gtp where all(gtp.exts.next_ext != 0x85)"},
 		{"eth/ipv4/tcp where not (tcp.flags & SYN)", "eth/ipv4/tcp where not (tcp.flags & 2)"},
 		{"eth/ipv4/tcp capture headers where tcp.flags & SYN", "eth/ipv4/tcp capture headers where tcp.flags & 2"},
+		{"eth/ipv4/udp/gtp where any((gtp.exts.next_ext == NONE) == true)", "eth/ipv4/udp/gtp where any((gtp.exts.next_ext == 0) == true)"},
+		{"eth/ipv4/udp/gtp where any(gtp.opt.exists == (gtp.exts.next_ext == NONE))", "eth/ipv4/udp/gtp where any(gtp.opt.exists == (gtp.exts.next_ext == 0))"},
+		{"eth/ipv4/udp/gtp where all((gtp.exts.next_ext == PDU_SESSION_CONTAINER) != true)", "eth/ipv4/udp/gtp where all((gtp.exts.next_ext == 0x85) != true)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.named, func(t *testing.T) {
@@ -3199,5 +3204,213 @@ func TestCompileNamedConstEqualsInteger(t *testing.T) {
 				t.Errorf("%q and %q compile differently:\n%s\n--- want ---\n%s", tc.named, tc.integer, got, want)
 			}
 		})
+	}
+}
+
+// TestCompileFoldedQuantifierDoesNotConsumeEntrySlot pins that a
+// quantifier folded to constant false by a dropped `{0,0}` layer does
+// not mark its layer NeedsRuntimeOffset or consume a runtime entry slot
+// in the 512-byte BPF stack budget, and that an unfolded sub-byte
+// dynamic index surfaces codegen.ErrNotImplemented rather than a
+// resolver type error.
+func TestCompileFoldedQuantifierDoesNotConsumeEntrySlot(t *testing.T) {
+	expr := "eth/vlan@v{0,0}/" +
+		strings.Repeat("ipv4[options.valid, rr.pointer == 4]/", 18) +
+		"tcp where not any(tcp.options.SACK.blocks.left == v.tci)"
+	if _, err := compileForTest(expr); err != nil {
+		t.Fatalf("Compile(18-ipv4 + folded quant) unexpected error: %v", err)
+	}
+	if _, err := compileForTest("eth/ipv4/tcp where ipv4.options.RR.addrs[ipv4.ihl].addr == 0"); !errors.Is(err, codegen.ErrNotImplemented) {
+		t.Fatalf("Compile(sub-byte dynamic index on RR) err = %v, want codegen.ErrNotImplemented", err)
+	}
+	// Live dynamic index directly reaching dynamicIndexSource -> findFieldByteOffset:
+	if _, err := compileForTest("eth/ipv6/tcp where ipv6.exts[ipv6.version].next_header == 6"); !errors.Is(err, codegen.ErrNotImplemented) {
+		t.Fatalf("Compile(sub-byte dynamic index on ipv6.exts) err = %v, want codegen.ErrNotImplemented", err)
+	}
+	if _, err := compileForTest("eth/ipv6/tcp where true or ipv6.exts[ipv6.version].next_header == 6"); err != nil {
+		t.Fatalf("Compile(folded sub-byte dynamic index on ipv6.exts) unexpected error: %v", err)
+	}
+}
+
+// loadPatchedBundledVocab clones protocols.FS, applies patch to fileName,
+// and loads the resulting vocabulary.
+func loadPatchedBundledVocab(t *testing.T, fileName string, patch func(string) string) map[string]*vocab.ProtocolSpec {
+	t.Helper()
+	entries, err := protocols.FS.ReadDir(".")
+	if err != nil {
+		t.Fatalf("ReadDir protocols.FS: %v", err)
+	}
+	fsys := fstest.MapFS{}
+	patched := false
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".p4") {
+			continue
+		}
+		data, err := protocols.FS.ReadFile(e.Name())
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		if e.Name() == fileName {
+			data = []byte(patch(string(data)))
+			patched = true
+		}
+		fsys["vocab/"+e.Name()] = &fstest.MapFile{Data: data}
+	}
+	if !patched {
+		t.Fatalf("%s not found in protocols.FS", fileName)
+	}
+	v, err := vocab.Load(fsys, "vocab")
+	if err != nil {
+		t.Fatalf("vocab.Load: %v", err)
+	}
+	return v
+}
+
+// TestCompileCustomVocabLargeStackQuantifierAfterFold verifies that
+// folding `or false` inside a quantifier over a custom-vocab stack
+// larger than bpfLoopChainCap (32) falls back to bounded static unroll
+// capped by the runtime count source (63 for IPv4 RR even at capacity
+// 2048), keeping all internal BPF jump displacements within int16.
+func TestCompileCustomVocabLargeStackQuantifierAfterFold(t *testing.T) {
+	for _, capStr := range []string{"33", "2048"} {
+		t.Run("cap_"+capStr, func(t *testing.T) {
+			v := loadPatchedBundledVocab(t, "ipv4.p4", func(s string) string {
+				out := strings.Replace(s, "ipv4_rr_addr_h[9]", "ipv4_rr_addr_h["+capStr+"]", 1)
+				if out == s {
+					t.Fatal("failed to patch ipv4_rr_addr_h[9] in ipv4.p4")
+				}
+				return out
+			})
+			expr := "eth/ipv4/tcp where any((ipv4.options.RR.addrs.addr == 10.0.0.10) or false)"
+			out, err := CompileWithVocab(expr, v, codegen.Capabilities{})
+			if err != nil {
+				t.Fatalf("CompileWithVocab(%q): %v", expr, err)
+			}
+			all := out.Instructions()
+			wordOffsets := make(map[string]int64)
+			var curOff int64
+			for _, ins := range all {
+				if sym := ins.Symbol(); sym != "" {
+					wordOffsets[sym] = curOff
+				}
+				curOff += int64(ins.Size() / asm.InstructionSize)
+			}
+			curOff = 0
+			for _, ins := range all {
+				if ref := ins.Reference(); ref != "" && ins.OpCode.Class().IsJump() {
+					if target, ok := wordOffsets[ref]; ok {
+						delta := target - curOff - 1
+						if delta < math.MinInt16 || delta > math.MaxInt16 {
+							t.Fatalf("jump to %q spans %d instructions (outside int16)", ref, delta)
+						}
+					}
+				}
+				curOff += int64(ins.Size() / asm.InstructionSize)
+			}
+		})
+	}
+}
+
+type narrowSetSlots struct{}
+
+func (narrowSetSlots) HasSet(name string) bool { return name == "known" }
+func (narrowSetSlots) SlotFor(set, field string) (int16, int, bool) {
+	if set == "known" && field == "ttl" {
+		return -40, 4, true
+	}
+	return 0, 0, false
+}
+
+// TestCompileConstantFalseStillValidatesStaticErrors pins that folding
+// `where` to constant false does not bypass chain-depth validation or
+// set-declaration / duplicate-key / key-width checks.
+func TestCompileConstantFalseStillValidatesStaticErrors(t *testing.T) {
+	if _, err := Compile("eth/vlan{33}/ipv4 where not (ipv4.src == 0.0.0.0/0)", codegen.Capabilities{}); err == nil || errors.Is(err, codegen.ErrNotImplemented) {
+		t.Fatalf("vlan{33} + folded false: err = %v; want resolver error (not ErrNotImplemented)", err)
+	}
+	caps := codegen.Capabilities{Lang: codegen.LangCaps{SetSlots: fakeSetSlots{}}}
+	if _, err := Compile("eth/ipv4[src in @missing] where not (ipv4.src == 0.0.0.0/0)", caps); err == nil || errors.Is(err, codegen.ErrNotImplemented) || !strings.Contains(err.Error(), "unknown set @missing") {
+		t.Fatalf("missing set + folded false: err = %v; want unknown set @missing", err)
+	}
+	if _, err := Compile("eth/ipv4/udp/gtp[teid in @teids, teid in @teids] where not (ipv4.src == 0.0.0.0/0)", caps); err == nil || errors.Is(err, codegen.ErrNotImplemented) || !strings.Contains(err.Error(), "written twice") {
+		t.Fatalf("duplicate set + folded false: err = %v; want written twice error", err)
+	}
+	widthCaps := codegen.Capabilities{Lang: codegen.LangCaps{SetSlots: narrowSetSlots{}}}
+	if _, err := Compile("eth/ipv4[ttl in @known] where not (ipv4.src == 0.0.0.0/0)", widthCaps); err == nil || errors.Is(err, codegen.ErrNotImplemented) || !strings.Contains(err.Error(), "widths must match") {
+		t.Fatalf("width mismatch + folded false: err = %v; want widths must match error", err)
+	}
+}
+
+// TestCompileNeverExtractedCustomAuxExistsIsFalse pins that a declared
+// but never-extracted non-dispatched `out` aux header (whether its own
+// header type or sharing a header type with an extracted `out` param)
+// does not fold `.exists` to true and preserves Never gating in bracket
+// `/0` CIDR predicates.
+func TestCompileNeverExtractedCustomAuxExistsIsFalse(t *testing.T) {
+	t.Run("distinct_header_type", func(t *testing.T) {
+		v := loadPatchedBundledVocab(t, "sctp.p4", func(s string) string {
+			s = strings.Replace(s,
+				"header sctp_chunk_h {",
+				"header sctp_spare_h {\n    bit<32> tag;\n}\n\nheader sctp_chunk_h {",
+				1)
+			s = strings.Replace(s,
+				"out sctp_chunk_h chunk) {",
+				"out sctp_chunk_h chunk,\n                  out sctp_spare_h spare) {",
+				1)
+			return s
+		})
+		out, err := CompileWithVocab("eth/ipv4/sctp where sctp.spare.exists", v, codegen.Capabilities{})
+		if err != nil {
+			t.Fatalf("CompileWithVocab(sctp.spare.exists): %v", err)
+		}
+		if !out.Capture.NoPacketRead {
+			t.Fatalf("sctp.spare.exists should fold to constant false (NoPacketRead=true), got %+v", out.Capture)
+		}
+		if _, err := CompileWithVocab("eth/ipv4/sctp where sctp.spare.exists or ipv4.options.RR.addrs[ipv4.ihl].addr == 0", v, codegen.Capabilities{}); !errors.Is(err, codegen.ErrNotImplemented) {
+			t.Fatalf("sctp.spare.exists or unsupported dynamic index: err = %v; want ErrNotImplemented (RHS must remain live)", err)
+		}
+		brOut, err := CompileWithVocab("eth/ipv4/sctp[spare.tag == 0.0.0.0/0]", v, codegen.Capabilities{})
+		if err != nil {
+			t.Fatalf("CompileWithVocab(sctp[spare.tag == 0.0.0.0/0]): %v", err)
+		}
+		baseOut, err := CompileWithVocab("eth/ipv4/sctp", v, codegen.Capabilities{})
+		if err != nil {
+			t.Fatalf("CompileWithVocab(eth/ipv4/sctp): %v", err)
+		}
+		if len(brOut.Main) <= len(baseOut.Main) {
+			t.Fatalf("sctp[spare.tag == 0.0.0.0/0] bypassed Never gating (main=%d <= base=%d)", len(brOut.Main), len(baseOut.Main))
+		}
+	})
+
+	t.Run("shared_header_type", func(t *testing.T) {
+		v := loadPatchedBundledVocab(t, "sctp.p4", func(s string) string {
+			return strings.Replace(s,
+				"out sctp_chunk_h chunk) {",
+				"out sctp_chunk_h chunk,\n                  out sctp_chunk_h spare) {",
+				1)
+		})
+		out, err := CompileWithVocab("eth/ipv4/sctp where sctp.spare.exists", v, codegen.Capabilities{})
+		if err != nil {
+			t.Fatalf("CompileWithVocab(shared-type sctp.spare.exists): %v", err)
+		}
+		if !out.Capture.NoPacketRead {
+			t.Fatalf("shared-type sctp.spare.exists should fold to constant false (NoPacketRead=true), got %+v", out.Capture)
+		}
+		if _, err := CompileWithVocab("eth/ipv4/sctp where sctp.spare.exists or ipv4.options.RR.addrs[ipv4.ihl].addr == 0", v, codegen.Capabilities{}); !errors.Is(err, codegen.ErrNotImplemented) {
+			t.Fatalf("shared-type sctp.spare.exists or unsupported dynamic index: err = %v; want ErrNotImplemented", err)
+		}
+	})
+}
+
+// TestCompileFoldedWhereCidr0UpdatesFilterMinPrefix pins that capture
+// prefix analysis runs after constant folding so eliminated fields do
+// not inflate FilterMinPrefix.
+func TestCompileFoldedWhereCidr0UpdatesFilterMinPrefix(t *testing.T) {
+	out, err := Compile("eth where eth.src[12:44] == 0.0.0.0/0", codegen.Capabilities{})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if out.Capture.FilterMinPrefix != 14 {
+		t.Fatalf("FilterMinPrefix = %d, want 14", out.Capture.FilterMinPrefix)
 	}
 }

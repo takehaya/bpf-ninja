@@ -130,6 +130,9 @@ func renderFull(buf *strings.Builder, out codegen.Output, mode string, isFexit, 
 	)
 	if isXDPNative {
 		insns = buildXDPNativeInsns(out, 0, nil, 0, 0)
+		if err := codegen.ValidateJumpDisplacements(insns); err != nil {
+			return err
+		}
 		shape = "XDP-native program"
 	} else {
 		var err error

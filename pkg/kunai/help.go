@@ -354,11 +354,15 @@ func writeAuxHeaders(w io.Writer, protoName string, pm *vocab.ParseStateMachine)
 		aux := pm.AuxLayouts[name]
 		gating := ""
 		if aux.Gating != nil {
-			op := "=="
-			if aux.Gating.Op == vocab.GatingNe {
-				op = "!="
+			if aux.Gating.Never {
+				gating = " (never extracted)"
+			} else {
+				op := "=="
+				if aux.Gating.Op == vocab.GatingNe {
+					op = "!="
+				}
+				gating = fmt.Sprintf(" (gated: (byte@%d & 0x%x) %s 0x%x)", aux.Gating.ByteOff, aux.Gating.Mask, op, aux.Gating.Value)
 			}
-			gating = fmt.Sprintf(" (gated: (byte@%d & 0x%x) %s 0x%x)", aux.Gating.ByteOff, aux.Gating.Mask, op, aux.Gating.Value)
 		}
 		where := fmt.Sprintf("@ +%d from layer start", aux.OffsetInLayer)
 		if aux.IsDynamicEligible {

@@ -82,11 +82,11 @@ There are two ways to generate this code, and `useBpfLoopAuxWalk` in `where_auxl
 | Method | Function | Shapes it is chosen for |
 |---|---|---|
 | Static expansion | `genQuantUnroll` | Every shape that does not meet the bpf_loop condition below. |
-| bpf_loop | `genQuantBpfLoop` | The stack capacity exceeds `staticAuxCap`, 2, and the inner condition is a single `==` between an iterated element's field and a network literal. The field is byte-aligned, the element count is readable at run time, and the stack is not counted by pushes. |
+| bpf_loop | `genQuantBpfLoop` | The stack capacity exceeds `staticAuxCap`, 2, and is at most `bpfLoopChainCap`, 32, and the inner condition is a single `==` between an iterated element's field and a network literal. The field is byte-aligned, the element count is readable at run time, and the stack is not counted by pushes. |
 
-Static expansion copies the inner condition once per capacity slot and sets the element index of each copy with `rebindIterator`.
+Static expansion copies the inner condition up to `quantUnrollBound` (the smaller of capacity and the maximum representable runtime element count) and sets the element index of each copy with `rebindIterator`.
 For a stack whose number of elements can be read at run time, `emitCountGuard` compares the index with that number before each copy and skips any copy out of range.
-For a stack counted by pushes, the number of copies is reduced to `StackPushBound`.
+The copy count is clamped to `StackPushBound` for push-counted stacks, and to the maximum count representable by the 1-byte length or header count field for owner- and header-counted stacks.
 `any` jumps to the success label on the copy where the inner condition is true, and `all` jumps to the failure label on the copy where it is false.
 
 The bpf_loop method passes the stack capacity as the upper bound on the iteration count.
@@ -94,7 +94,7 @@ It uses the ctx `offset` field as the result flag, which the main instructions s
 The callback sets the flag to 1 on a matching element for `any`, and on a non-matching element for `all`.
 After the call, `any` jumps to the failure label if the flag is 0, and `all` jumps to it if the flag is not 0.
 
-A capacity above `bpfLoopChainCap`, 32, is `ErrNotImplemented`.
+A stack with a capacity above `bpfLoopChainCap`, 32, uses static expansion, bounded by the maximum representable runtime element count.
 For a stack inside an option, the main instructions check the option's position; if the option is absent, they leave the flag at 0 and skip the loop.
 
 `all` is false when the number of elements the header declares exceeds the stack capacity.

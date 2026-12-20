@@ -17,6 +17,9 @@ func WalkConditionFieldRefs(c *Condition, fn func(*FieldRef)) {
 	if c == nil {
 		return
 	}
+	if c.QuantTarget != nil && c.QuantTarget.IterRef != nil {
+		fn(c.QuantTarget.IterRef)
+	}
 	if c.LiteralField != nil {
 		fn(c.LiteralField)
 	}

@@ -914,6 +914,9 @@ func tryAttachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcNam
 	if err := checkObserverHelpers(insns); err != nil {
 		return err
 	}
+	if err := codegen.ValidateJumpDisplacements(insns); err != nil {
+		return err
+	}
 	if availability.Unavailable() {
 		return fmt.Errorf("function %q: %s", funcName, availability.Explain())
 	}
@@ -1254,7 +1257,11 @@ func buildRecordingInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targe
 	// Single-stage records carry packet id 0; the prologue left orig_len in R8.
 	packetID := asm.Instructions{asm.Mov.Imm(asm.R1, 0)}
 	insns = append(insns, captureWithRecord(eventsFD, statsFD, isFexit, filterOut.Capture.MaxCapLen, packetID, origLenFromR8, rec, siteID, snap)...)
-	return finishProgram(append(insns, emitExportTerminals(statsFD)...), filterOut, 0), nil
+	insns = finishProgram(append(insns, emitExportTerminals(statsFD)...), filterOut, 0)
+	if err := codegen.ValidateJumpDisplacements(insns); err != nil {
+		return nil, err
+	}
+	return insns, nil
 }
 
 // finishProgram appends the tail every generated program shares: the
