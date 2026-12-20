@@ -27,9 +27,11 @@ func staticHeaderCountedIndex(f *ir.FieldRef) bool {
 // MAC. Each accepts == and !=; the ordered comparisons apply to
 // integers and to the address literals (IPv4, IPv6, MAC), which the
 // spec orders as the unsigned number of their wire bytes (cmpValue /
-// cmpNat). A CIDR has no order and the resolver refuses one. Other
-// shapes (range, ident, string) surface ErrNotImplemented so later
-// phases can plug them in without touching the dispatch path.
+// cmpNat). A CIDR has no order and the resolver refuses one. A named
+// constant never arrives here: the resolver replaces it by its integer
+// or rejects it. The remaining shapes (range, string) surface
+// ErrNotImplemented so later phases can plug them in without touching
+// the dispatch path.
 //
 // The field lookup is delegated to each emit* so the byte/bit-level
 // constraints can differ — IPv6 is 128 bits which findFieldByteOffset

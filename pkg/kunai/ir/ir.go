@@ -4,8 +4,8 @@
 // vocabulary objects (*vocab.ProtocolSpec, *vocab.Field) so codegen
 // does not need to consult the vocabulary again.
 //
-// Atoms that the MVP cannot implement (e.g. flow state, in/has
-// predicates, field-list capture) carry a non-empty Unsupported
+// Atoms that the MVP cannot implement (e.g. flow state, field-list
+// capture) carry a non-empty Unsupported
 // message that a later PR will surface to the user.
 package ir
 
@@ -219,13 +219,12 @@ type DispatchChoice struct {
 
 // Predicate is a resolved [field op value] entry.
 type Predicate struct {
-	Kind     ast.PredKind
-	Field    *FieldRef
-	Op       ast.CmpOp    // PredCmp
-	Value    *ast.Value   // PredCmp
-	List     []*ast.Value // PredIn
-	FlagName string       // PredHas
-	SetName  string       // PredInSet ("@name" reference)
+	Kind    ast.PredKind
+	Field   *FieldRef
+	Op      ast.CmpOp    // PredCmp
+	Value   *ast.Value   // PredCmp
+	List    []*ast.Value // PredIn
+	SetName string       // PredInSet ("@name" reference)
 
 	Unsupported string
 

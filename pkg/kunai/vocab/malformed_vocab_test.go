@@ -455,7 +455,7 @@ func TestLoadFileRejects(t *testing.T) {
 		{
 			name: "duplicate_header_precedes_missing_primary",
 			src:  `header bar_h { bit<8> a; } header bar_h { bit<8> a; }`,
-			want: "vocab/foo.p4: duplicate header \"bar_h\"",
+			want: "vocab/foo.p4:1:28: duplicate header \"bar_h\"",
 		},
 		{
 			name: "missing_primary_lists_headers_in_order",
@@ -493,5 +493,74 @@ func TestLoadFileRejectsEmptyProtocolName(t *testing.T) {
 	want := "vocab/.p4: empty protocol name after stripping .p4"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
+	}
+}
+
+// TestLoadEnumSelectArm pins the type check of an `<Enum>.<MEMBER>`
+// select arm against its key: the key is a field of that enum, or a
+// bit<N> of the enum's width. p4c rejects the other shapes as type
+// errors; without the check they would load and never match.
+func TestLoadEnumSelectArm(t *testing.T) {
+	const decls = `
+enum bit<4> ver_t { V1 = 1, V2 = 2 }
+enum bit<4> other_t { X = 1 }
+enum bit<8> wide_t { W = 1 }
+header foo_h { bit<1> o; bit<3> pad; ver_t ver; bit<4> nib; bit<4> pad2; bit<8> b; }
+`
+	cases := []struct {
+		name string
+		sel  string
+		want string // empty: loads
+	}{
+		{"same_enum_key", "h.ver) { ver_t.V2", ""},
+		{"plain_key_same_width", "h.nib) { ver_t.V2", ""},
+		{"tuple", "h.ver, h.b) { (ver_t.V1, wide_t.W)", ""},
+		{"one_bit_key", "h.o) { ver_t.V2", "select arm ver_t.V2 is a bit<4> enum value but key h.o is bit<1>"},
+		{"wider_enum", "h.nib) { wide_t.W", "select arm wide_t.W is a bit<8> enum value but key h.nib is bit<4>"},
+		{"narrower_enum", "h.b) { ver_t.V1", "select arm ver_t.V1 is a bit<4> enum value but key h.b is bit<8>"},
+		{"other_enum_key", "h.ver) { other_t.X", "select arm other_t.X does not match key h.ver, whose type is enum ver_t"},
+		{"tuple_second_slot", "h.ver, h.b) { (ver_t.V1, ver_t.V1)", "select arm ver_t.V1 is a bit<4> enum value but key h.b is bit<8>"},
+		{"lookahead_key", "pkt.lookahead<bit<8>>()) { ver_t.V1", "select arm ver_t.V1 is a bit<4> enum value but key pkt.lookahead<bit<8>>() is bit<8>"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decls + "parser F(packet_in pkt, out foo_h h) { state start { pkt.extract(h); transition select(" +
+				tc.sel + ": accept; default: reject; } } }"
+			_, err := Load(fstest.MapFS{"vocab/foo.p4": &fstest.MapFile{Data: []byte(src)}}, "vocab")
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("load: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestLoadRejectsEnumMemberKunaiWord: an enum member named like a word
+// of the filter language could be written in a bracket but not in a
+// where clause, so the load refuses it.
+func TestLoadRejectsEnumMemberKunaiWord(t *testing.T) {
+	for word := range kunaiWhereWords {
+		t.Run(word, func(t *testing.T) {
+			src := "enum bit<8> k_t { A = 1, " + word + " = 2 }\nheader foo_h { k_t k; }\n" +
+				"parser F(packet_in pkt, out foo_h h) { state start { pkt.extract(h); transition accept; } }"
+			_, err := Load(fstest.MapFS{"vocab/foo.p4": &fstest.MapFile{Data: []byte(src)}}, "vocab")
+			// `in`, `true`, `false` and `action` are P4-16 keywords and
+			// fail in p4lite before the loader sees them.
+			want := "is a word of the Kunai filter language"
+			switch word {
+			case "in", "true", "false":
+				want = "cannot be an enum member name"
+			case "action":
+				want = `p4lite does not support "action"`
+			}
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v, want it to contain %q", err, want)
+			}
+		})
 	}
 }

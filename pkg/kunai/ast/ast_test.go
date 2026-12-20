@@ -62,7 +62,6 @@ func TestKindStrings(t *testing.T) {
 		{WAtomAction.String(), "action"},
 		{PredCmp.String(), "cmp"},
 		{PredIn.String(), "in"},
-		{PredHas.String(), "has"},
 		{CapAll.String(), "all"},
 		{CapHeaders.String(), "headers"},
 		{CapHeadersPlus.String(), "headers+N"},

@@ -1193,11 +1193,44 @@ func buildSelect(sel *p4lite.Select, ctx *buildCtx) (*SelectOp, error) {
 		}
 		vals := make([]MatchVal, len(c.Values))
 		for i, m := range c.Values {
+			if err := checkEnumMatch(m, sel.Keys[i], keys[i], ctx); err != nil {
+				return nil, err
+			}
 			vals[i] = MatchVal{IsWildcard: m.IsWildcard, IsBool: m.IsBool, Bool: m.Bool, Value: m.Value}
 		}
 		out.Cases = append(out.Cases, SelectCase{Values: vals, Target: target, Pos: c.Pos})
 	}
 	return out, nil
+}
+
+// checkEnumMatch types an `<Enum>.<MEMBER>` select arm against its key
+// (P4-16 §8.3: an enum converts to its underlying bit<N> only). The key
+// is a field of the same enum, or a bit<N> field or lookahead window of
+// the enum's width; without the check an arm that cannot fit the key
+// would load and never match. Other arms pass.
+func checkEnumMatch(m p4lite.Match, src p4lite.SelectKey, key SelectKey, ctx *buildCtx) error {
+	if m.Enum == nil {
+		return nil
+	}
+	arm := fmt.Sprintf("%s.%s", m.Enum.Name, m.EnumMember)
+	switch key.Kind {
+	case SelectKeyField:
+		for _, f := range key.Field.HeaderRef.Fields {
+			if f.Name == key.Field.FieldName && f.Enum != nil && f.Enum != m.Enum {
+				return fmt.Errorf("%s:%s: select arm %s does not match key %s, whose type is enum %s", ctx.source, m.Pos, arm, src.Path, f.Enum.Name)
+			}
+		}
+		if key.Field.BitWidth != m.Enum.Bits {
+			return fmt.Errorf("%s:%s: select arm %s is a bit<%d> enum value but key %s is bit<%d>", ctx.source, m.Pos, arm, m.Enum.Bits, src.Path, key.Field.BitWidth)
+		}
+	case SelectKeyLookahead:
+		if key.Bits != m.Enum.Bits {
+			return fmt.Errorf("%s:%s: select arm %s is a bit<%d> enum value but key pkt.lookahead<bit<%d>>() is bit<%d>", ctx.source, m.Pos, arm, m.Enum.Bits, key.Bits, key.Bits)
+		}
+	default:
+		return fmt.Errorf("%s:%s: select arm %s for a `<counter>.is_zero()` key, which only matches the literals true/false", ctx.source, m.Pos, arm)
+	}
+	return nil
 }
 
 // buildSelectKey resolves one `select` key: a header field, a

@@ -21,6 +21,18 @@ sudo bpf-ninja -i eth0 -c 10 \
 
 宛先の末尾が `.443` の行が 10 件表示されると終了します。
 
+## TCP の初回 SYN パケットだけを取得する
+
+`SYN` が立ち `ACK` が立っていない TCP 443 番宛ての接続開始パケットを 10 件取得します。
+
+```sh
+sudo bpf-ninja -i eth0 -c 10 \
+  'eth/ipv4/tcp[dport==443] where tcp.flags & (SYN | ACK) == SYN' \
+  | tcpdump -n -r -
+```
+
+`Flags [S]` の行だけが 10 件表示されます。使える定数名は `--dsl-help tcp` や[同梱プロトコルの一覧](../cli/generated/protocols.md)で確認できます。
+
 ## 送信元 IP アドレスで絞り込んで pcap-ng に保存する
 
 `192.0.2.2` を調べたい送信元の IPv4 アドレスに置き換えます。
@@ -94,7 +106,7 @@ ICMP Echo Request を 3 件取得し、キャプチャの終了後に同じ実�
 
 ```sh
 sudo bpf-ninja -i eth0 -c 3 --raw-dump -w raw \
-  'eth/ipv4/icmp[type==8]'
+  'eth/ipv4/icmp[type==ECHO_REQUEST]'
 bpf-ninja convert -r 'raw.W*.cpu*.raw' -o raw.pcapng
 tcpdump -n -r raw.pcapng
 ```
@@ -109,7 +121,7 @@ tcpdump -n -r raw.pcapng
 
 ```sh
 sudo bpf-ninja --mode xdp -i eth0 -c 3 -w match.pcapng \
-  'eth/ipv4/icmp[type==8]'
+  'eth/ipv4/icmp[type==ECHO_REQUEST]'
 ```
 
 別のホストから対象に ping を送り、受信した Echo Request が 3 件で終了することを確認します。

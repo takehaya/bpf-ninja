@@ -52,6 +52,10 @@ eth/mpls{1,4}/ipv4/tcp                               # MPLS stack 1-4 段
 # alternation
 eth/(ipv4|ipv6)/tcp                                  # IPv4 でも IPv6 でも
 
+# 名前付き定数とフラグ判定
+eth/ipv4/icmp[type==ECHO_REQUEST]                    # フィールドの enum 定数
+eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN    # 初回 SYN パケット
+
 # where 句で arithmetic / boolean / IP literal compare
 eth/ipv4@outer/udp/gtp/ipv4@inner/tcp where outer.total_length == inner.total_length + 36
 eth/ipv6/tcp where ipv6.dst == fc00::/16
@@ -62,7 +66,7 @@ eth/ipv4/tcp[dport==443] capture headers+128                    # ヘッダ + 12
 eth/ipv6/srv6/tcp capture absolute 256                          # 先頭 256B 固定
 
 # aux header: GTP opt / IPv6 ext / SRv6 segments / TCP options
-eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.next_ext == 0           # GTP optional header の field
+eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.next_ext == NONE        # GTP optional header の field
 eth/ipv6/srv6/tcp where srv6.segments[0].addr == fc00::1        # SRv6 segments[N]
 eth/ipv6/srv6/tcp where any(srv6.segments.addr == fc00::1)      # ∃ 量化
 eth/ipv4/tcp where tcp.options.MSS.value == 1460                # TCP option lookup
@@ -72,7 +76,7 @@ eth/ipv4/tcp where action == XDP_DROP
 ```
 
 最後の `action` は、プログラムが返した判定です。判定が出るのは出口なので、`--mode exit` でだけ使えます。
-使えるプロトコルとフィールドは `--dsl-help` と [同梱プロトコルの一覧](cli/generated/protocols.md) で調べられます。
+使えるプロトコル、フィールド、名前付き定数は `--dsl-help` と [同梱プロトコルの一覧](cli/generated/protocols.md) で調べられます。
 
 ## 何にコンパイルされるかを知る
 

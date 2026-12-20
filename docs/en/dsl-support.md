@@ -10,6 +10,7 @@ For example, `eth/ipv4/tcp[dport==443] capture headers+64` saves the headers and
 | Task | Example | Limit |
 |---|---|---|
 | Match several values | `tcp[dport in [80, 443]]` | Use `in` inside brackets. In `where`, join comparisons with `or`. |
+| Write values and flags by name | `icmp[type == ECHO_REQUEST]` or `where tcp.flags & (SYN \| ACK) == SYN` | A single comparison can mix only fields with the same constant table. Bit-slices take integers. |
 | Choose between protocols | `eth/(ipv4\|ipv6)/tcp` | Choose from 2 to 4 alternatives. You cannot apply `+` or `?` to the group. |
 | Repeat a header | `mpls+` or `ipv4{1,4}` | The generator supports up to 32 repetitions for fixed-length layers and 8 for layers with a parser machine. The protocol sets the default when you omit the upper bound. |
 | Find an SRv6 address | `any(srv6.segments.addr == fc00::1)` | The comparison covers at most the first eight segments. With nine or more, `all` returns false. |

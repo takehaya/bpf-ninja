@@ -45,6 +45,7 @@ const (
 	TokAdvance
 	TokLookahead
 	TokExtern
+	TokEnum
 	TokParserCounter
 	TokTrue
 	TokFalse
@@ -110,6 +111,8 @@ func (k TokenKind) String() string {
 		return "'lookahead'"
 	case TokExtern:
 		return "'extern'"
+	case TokEnum:
+		return "'enum'"
 	case TokParserCounter:
 		return "'ParserCounter'"
 	case TokTrue:
@@ -174,6 +177,7 @@ var keywords = map[string]TokenKind{
 	"advance":       TokAdvance,
 	"lookahead":     TokLookahead,
 	"extern":        TokExtern,
+	"enum":          TokEnum,
 	"ParserCounter": TokParserCounter,
 	"true":          TokTrue,
 	"false":         TokFalse,
@@ -354,7 +358,7 @@ func (l *Lexer) readIdent(pos Position) (Token, error) {
 	}
 	value := string(l.src[start:l.pos])
 	if rejectedKeywords[value] {
-		return Token{}, l.syntaxErr(pos, "p4lite does not support %q (MVP subset accepts only header/const/parser/state/transition/select)", value)
+		return Token{}, l.syntaxErr(pos, "p4lite does not support %q (MVP subset accepts only header/enum/const/extern/parser/state/transition/select)", value)
 	}
 	if kw, ok := keywords[value]; ok {
 		return Token{Kind: kw, Value: value, Pos: pos}, nil

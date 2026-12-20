@@ -62,8 +62,18 @@ func fieldsLean(fs []vocab.Field) string {
 	parts := make([]string, 0, len(fs))
 	off := 0
 	for _, f := range fs {
-		parts = append(parts, fmt.Sprintf("⟨%s, %d, %d⟩", str(f.Name), off, f.Bits))
+		parts = append(parts, fmt.Sprintf("⟨%s, %d, %d, %s⟩", str(f.Name), off, f.Bits, constsLean(f)))
 		off += f.Bits
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+// constsLean renders the named constants of a field's enum, `[]` for a
+// plain bit<N> field.
+func constsLean(f vocab.Field) string {
+	parts := make([]string, 0, len(f.Consts()))
+	for _, c := range f.Consts() {
+		parts = append(parts, fmt.Sprintf("(%s, %d)", str(c.Name), c.Value))
 	}
 	return "[" + strings.Join(parts, ", ") + "]"
 }
@@ -349,7 +359,7 @@ func headersLean(m *vocab.ParseStateMachine) []string {
 		bits := 0
 		fs := make([]vocab.Field, 0, len(h.Fields))
 		for _, f := range h.Fields {
-			fs = append(fs, vocab.Field{Name: f.Name, Bits: f.Bits})
+			fs = append(fs, vocab.FieldFromP4(f))
 			bits += f.Bits
 		}
 		headers = append(headers, fmt.Sprintf("⟨%s, %s, %d⟩", str(h.Name), fieldsLean(fs), bits/8))

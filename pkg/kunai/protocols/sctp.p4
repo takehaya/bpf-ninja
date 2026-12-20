@@ -17,10 +17,27 @@ header sctp_h {
     bit<32> checksum;
 }
 
+// SCTP chunk types (RFC 9260 §3.2).
+enum bit<8> sctp_chunk_type_t {
+    DATA              = 0,
+    INIT              = 1,
+    INIT_ACK          = 2,
+    SACK              = 3,
+    HEARTBEAT         = 4,
+    HEARTBEAT_ACK     = 5,
+    ABORT             = 6,
+    SHUTDOWN          = 7,
+    SHUTDOWN_ACK      = 8,
+    ERROR             = 9,
+    COOKIE_ECHO       = 10,
+    COOKIE_ACK        = 11,
+    SHUTDOWN_COMPLETE = 14,
+}
+
 header sctp_chunk_h {
-    bit<8>  type;
-    bit<8>  flags;
-    bit<16> length;
+    sctp_chunk_type_t type;
+    bit<8>            flags;
+    bit<16>           length;
 }
 
 // IANA protocol number 132, under IPv4, IPv6 and the SRH (as tcp/udp).

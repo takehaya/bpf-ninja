@@ -98,6 +98,24 @@ func TestErrLiteralFieldShapePrintsSliceAndAux(t *testing.T) {
 	}
 }
 
+// TestFieldRefPathStackElement: a diagnostic names a stack element the
+// way the filter reaches it. A stack inside an option keeps its
+// `options.<NAME>.` (the stack alone is refused), and a dynamic index is
+// printed like a static one.
+func TestFieldRefPathStackElement(t *testing.T) {
+	for expr, want := range map[string]string{
+		"eth/ipv4/tcp where tcp.options.SACK.blocks[1].left == SYN":            "tcp.options.SACK.blocks[1].left has no named constants",
+		"eth/ipv4/tcp where any(tcp.options.SACK.blocks.left == SYN)":          "tcp.options.SACK.blocks.left has no named constants",
+		"eth/ipv4/udp/gtp where gtp.exts[gtp.msg_type].next_ext == NOPE":       `gtp.exts[gtp.msg_type].next_ext has no named constant "NOPE"`,
+		"eth/ipv4/udp/gtp@g where g.exts[g.msg_type].next_ext == NOPE":         `g.exts[g.msg_type].next_ext has no named constant "NOPE"`,
+		"eth/ipv4/udp/gtp where gtp.exts[1].next_ext == NOPE":                  `gtp.exts[1].next_ext has no named constant "NOPE"`,
+		"eth/ipv4/udp/gtp where gtp.exts[gtp.msg_type].next_ext == 10.0.0.1":   "gtp.exts[gtp.msg_type].next_ext is bit<8>",
+		"eth/ipv4/tcp where tcp.options.SACK.blocks[1].left[0:16] == 10.0.0.1": "tcp.options.SACK.blocks[1].left[0:16] is bit<16>",
+	} {
+		resolveErr(t, expr, nil, want)
+	}
+}
+
 func TestErrUnknownActionLiteralMatchesSpec(t *testing.T) {
 	got := errorMessage(t, errUnknownActionLiteral(ast.Position{Line: 1, Col: 1}, "XDP_FOO", 5))
 	want := `unknown action "XDP_FOO" (host accepts 5 symbols)`
@@ -115,11 +133,10 @@ func TestErrOrderedNotAllowedMatchesSpec(t *testing.T) {
 }
 
 // TestResolveRejectsBareIdentValue locks the resolver's typing reject
-// for bracket predicates whose RHS is a bare identifier. Previously
-// the codegen surfaced ErrNotImplemented "predicate value type ident"
-// for these — a misleading "missing emit" diagnostic for what is
-// actually a type-system violation. The resolver now stops them with
-// a clear error before codegen.
+// for a bracket predicate whose value is a bare identifier on a field
+// without named constants: the name cannot be a constant of the field,
+// so the resolver stops it before codegen and says which values a
+// predicate takes.
 func TestResolveRejectsBareIdentValue(t *testing.T) {
 	cases := []string{
 		"eth/ipv4/tcp[dport==true]",
@@ -139,9 +156,8 @@ func TestResolveRejectsBareIdentValue(t *testing.T) {
 			t.Errorf("%s: expected reject", expr)
 			continue
 		}
-		msg := err.Error()
-		if !strings.Contains(msg, "bare identifier") && !strings.Contains(msg, "predicate value") {
-			t.Errorf("%s: error message lacks typing hint: %v", expr, msg)
+		if msg := err.Error(); !strings.Contains(msg, "tcp.dport has no named constants, so") || !strings.Contains(msg, "is not a predicate value for it") {
+			t.Errorf("%s: error message lacks the typing hint: %v", expr, msg)
 		}
 	}
 }

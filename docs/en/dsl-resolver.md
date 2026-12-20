@@ -101,8 +101,15 @@ The type checks are in `resolve/typing.go`.
 `lintArithCondition` turns suspected overflows into errors when `Options.StrictArithLint` is set.
 The type error messages are collected in `resolve/typing_errors.go`, and `typing_errors_test.go` checks them against the list in [Kunai DSL types and operations §8](dsl-types.md#8-type-errors).
 
+Named constants are replaced by integers before the type checks.
+The table of constants is in `vocab.Field.Enum`, and `vocab.FieldFromP4` attaches the same table to a primary, aux, stack or option field.
+
+`namedConstValue` replaces a bracket value. It puts a new integer `ast.Value` in the IR and does not rewrite the identifier in the AST.
+In the where clause the unit is one comparison: `resolveArith` collects the qualified fields and the unqualified names in a `constScope`, and `bindNamedConsts` fills in the values.
+The fields of the comparison must have no bit-slice and the same table of constants. The rules are in [Kunai DSL types and operations §4.8](dsl-types.md#48-named-constants).
+
 The parser and the resolver set `Unsupported` on forms that are grammatically correct but cannot be generated.
-`resolveBracketPredicate` fills in the message for `has` predicates, and `resolveCapture` for captures that take a list of fields.
+`resolveCapture` fills in the message for captures that take a list of fields.
 `checkUnsupported`, `genPredicate` and `computeCapture` in codegen wrap that message in `ErrNotImplemented` and return it.
 
 ## 3.6 An example of the IR
@@ -180,6 +187,11 @@ Typical messages from the resolver:
 | `protocol "ipv4" has 3 labeled instances; MVP supports up to 2` | One protocol has too many labels. |
 | `unknown label or protocol "x"`, `protocol "x" is ambiguous` | The head of a field path in the where clause does not identify one layer. |
 | `` `action == X` is not available on this host `` | The host does not pass `Lang.Action`. |
+| `tcp.flags has no named constant "X" (enum tcp_flags_t declares: ...)` | The field's enum does not have that name. The declared names follow. |
+| `tcp.dport has no named constants, so "X" is not a predicate value for it` | In a bracket, a name was written as the value of a field whose type is not an enum. |
+| `"dport" is not a field reference (a field in a where clause is qualified: ...), and tcp.sport has no named constants it could stand for` | In a comparison of the where clause, a name without a qualifier stands next to a field whose type is not an enum. The usual cause is a field written without its qualifier: write `tcp.dport`. |
+| `named constant "X" cannot be used with the bit-slice tcp.flags[0:4]` | A bit-slice was compared with a named constant. Write the integer. |
+| `named constant "X" is ambiguous: tcp.flags and icmp.type ...` | One comparison of the where clause has fields with different tables of constants. |
 
 Typical messages from the parser:
 
@@ -204,7 +216,7 @@ The limit values are in the table in [§7.1](dsl-limits.md#71-limits-and-errnoti
 | `variable-trail select with N keys exceeds stash slots` | The select keys to stash exceed the three `stashKeySlots`. |
 | `variable-trail scale N is not a power of two` | The scale of a variable-length tail is not a power of two. |
 | `... end N bytes past the 512-byte BPF stack` | A slot of the stack plan does not fit in the BPF stack. |
-| `field-list capture is not yet implemented`, `'has' predicate not yet implemented` | A form with `Unsupported` set. |
+| `field-list capture is not yet implemented` | A form with `Unsupported` set. |
 | `` `in @x` needs a host that supports set matching `` | The host does not pass `Lang.SetSlots`. |
 
 The list of type errors is in [Kunai DSL types and operations §8](dsl-types.md#8-type-errors).

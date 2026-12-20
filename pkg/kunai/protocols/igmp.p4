@@ -14,11 +14,22 @@
 // a v3 query has the same type (0x11) as a v2 query and is told apart
 // only by its length, which the parser cannot test (spec DECISIONS
 // D-045). Nothing is carried inside IGMP, so igmp is a terminal layer.
+
+// IGMP message types (RFC 2236 §2.1 for v1/v2, RFC 9776 §4 for the v3
+// report).
+enum bit<8> igmp_type_t {
+    MEMBERSHIP_QUERY     = 0x11,
+    V1_MEMBERSHIP_REPORT = 0x12,
+    V2_MEMBERSHIP_REPORT = 0x16,
+    LEAVE_GROUP          = 0x17,
+    V3_MEMBERSHIP_REPORT = 0x22,
+}
+
 header igmp_h {
-    bit<8>  type;
-    bit<8>  max_resp_code;
-    bit<16> checksum;
-    bit<32> group;
+    igmp_type_t type;
+    bit<8>      max_resp_code;
+    bit<16>     checksum;
+    bit<32>     group;
 }
 
 const bit<8> KUNAI_IGMP_IPV4_PROTOCOL = 2;

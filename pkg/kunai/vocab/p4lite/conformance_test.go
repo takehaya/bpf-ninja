@@ -17,7 +17,8 @@ func TestSubsetRejectsNonBitFieldTypes(t *testing.T) {
 		name string
 		src  string
 	}{
-		// Real P4-16 admits all three; p4lite accepts only bit<N>.
+		// Real P4-16 admits all four; p4lite accepts only bit<N> and an
+		// `enum bit<N>` declared above the header.
 		{"bool field", "header h { bool x; }"},
 		{"int field", "header h { int<8> x; }"},
 		{"varbit field", "header h { varbit<128> x; }"},
@@ -34,7 +35,8 @@ func TestSubsetRejectsNonBitFieldTypes(t *testing.T) {
 
 func TestSubsetRejectsTopLevelDeclsBeyondMVP(t *testing.T) {
 	// P4-16 has many top-level declaration kinds; p4lite only knows
-	// header / const / parser. Everything else must error.
+	// header / enum bit<N> / const / extern / parser. Everything else
+	// must error.
 	cases := []struct {
 		name string
 		src  string

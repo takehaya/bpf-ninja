@@ -139,6 +139,12 @@ def Ref.width (r : Ref) : Nat :=
   | some (lo, hi) => hi - lo
   | none => r.field.width
 
+/-- The field a literal is typed against: the compared width (a bit slice
+narrows it), and the field's named constants only when it is read whole.
+A slice has none, since a constant is a value of the field (D-051). -/
+def Ref.valueField (r : Ref) : FieldSpec :=
+  { r.field with width := r.width, consts := if r.slice.isSome then [] else r.field.consts }
+
 /-- ASCII lower-casing by structural recursion (`String.toLower` is defined
 by well-founded recursion, which `decide` cannot unfold). -/
 def lowerAscii (s : String) : String :=
@@ -416,12 +422,65 @@ where
     | .field f => [f]
     | .bin _ l r => arithPaths l ++ arithPaths r
 
+/-- A one-segment path with no index is not a field of a `where` clause
+(fields are qualified) but the name of a constant (D-051). -/
+def bareConst? (f : FieldPath) : Option String :=
+  match f.segs with
+  | [(name, none)] => some name
+  | _ => none
+
+/-- Replace the bare identifiers of an expression by their values in `tbl`. -/
+def Arith.substConsts (tbl : List (String × Nat)) : Arith → Except Stop Arith
+  | .field f =>
+    match bareConst? f with
+    | none => pure (.field f)
+    | some name =>
+      match tbl.find? (·.1 == name) with
+      | some (_, k) => pure (.const k)
+      | none => throw (.illTyped s!"no named constant {name}")
+  | .bin op l r => do pure (.bin op (← l.substConsts tbl) (← r.substConsts tbl))
+  | a => pure a
+
+/-- The named constants of one comparison `l op r` (D-051; `bindNamedConsts`
+in Go). A comparison without a bare identifier is left as it is. Otherwise
+its qualified fields, resolved left to right, give the scope: there is at
+least one, none is bit-sliced, and all carry the same non-empty table of
+constants (two references to fields of one enum do). Every bare identifier
+is then replaced by its value in that table. -/
+def substArithConsts (c : Ctx) (l r : Arith) : Except Stop (Arith × Arith) := do
+  let paths := Where.paths.arithPaths l ++ Where.paths.arithPaths r
+  let some first := paths.findSome? bareConst? | pure (l, r)
+  let refs ← (paths.filter fun p => (bareConst? p).isNone).mapM (resolvePath c)
+  let owner :: _ := refs
+    | throw (.illTyped s!"field path {first} must be qualified")
+  if refs.any (·.slice.isSome) then
+    throw (.illTyped s!"named constant {first} cannot be used with a bit-slice")
+  if refs.any (·.field.consts != owner.field.consts) then
+    throw (.illTyped s!"named constant {first} is ambiguous: the fields of the comparison do not have the same named constants")
+  if owner.field.consts.isEmpty then
+    throw (.illTyped s!"{owner.proto}.{owner.field.name} has no named constants")
+  pure (← l.substConsts owner.field.consts, ← r.substConsts owner.field.consts)
+
+/-- `substArithConsts` on every comparison of a `where` expression. -/
+def substWhereConsts (c : Ctx) : Where → Except Stop Where
+  | .or l r => do pure (.or (← substWhereConsts c l) (← substWhereConsts c r))
+  | .and l r => do pure (.and (← substWhereConsts c l) (← substWhereConsts c r))
+  | .boolEq l op r => do pure (.boolEq (← substWhereConsts c l) op (← substWhereConsts c r))
+  | .not w => do pure (.not (← substWhereConsts c w))
+  | .any w => do pure (.any (← substWhereConsts c w))
+  | .all w => do pure (.all (← substWhereConsts c w))
+  | .arith l op r => do
+    let (l, r) ← substArithConsts c l r
+    pure (.arith l op r)
+  | w => pure w
+
 /-- T-Quant: the one stack a quantifier iterates, from the index-less stack
 references inside it (nested quantifiers included, as the resolver does):
 `(proto, stack)`, so a label and the protocol name denote the same stack.
 `bound` names stacks an enclosing quantifier already iterates. -/
 def quantStack (c : Ctx) (bound : List (String × String)) (w : Where) : Except Stop (String × String) := do
-  let refs ← w.paths.mapM (resolvePath c)
+  -- the bare identifiers of the body are constants, not paths to resolve
+  let refs ← (← substWhereConsts c w).paths.mapM (resolvePath c)
   let iters : List (String × String) ← refs.filterMapM fun r => match r.aux with
     | .stackEntry s none => do pure (some (← canonicalHead c r.head, s))
     | _ => pure none
@@ -453,6 +512,8 @@ def evalWhere (c : Ctx) (st : State) (env : IterEnv) : Where → Except Stop Boo
   | .and l r => do let a ← evalWhere c st env l; logic a false (evalWhere c st env r) (a && ·)
   | .not w => do pure (!(← evalWhere c st env w))
   | .arith l op r => do
+    -- named constants first (D-051), then the comparison of integers
+    let (l, r) ← substArithConsts c l r
     let wl ← arithWidth c l
     let wr ← arithWidth c r
     let (cl, cr) := sideWidths wl wr
@@ -462,7 +523,7 @@ def evalWhere (c : Ctx) (st : State) (env : IterEnv) : Where → Except Stop Boo
   | .litCmp f op v => do
     let r ← resolvePath c f
     let some n ← loadRef c st env r | pure false
-    Stop.ofExcept (cmpValue r.width n op v)
+    Stop.ofExcept (cmpValue r.valueField n op v)
   | .action a => do
     if c.H.actions.isEmpty then throw (.illTyped "`action ==` is not available on this host")
     let some (_, v) := c.H.actions.find? (·.1 == a) | throw (.illTyped s!"unknown action {a}")

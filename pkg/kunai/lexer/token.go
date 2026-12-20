@@ -26,7 +26,6 @@ const (
 	TokOr
 	TokNot
 	TokIn
-	TokHas
 	TokAction
 	TokTrue  // bool literal: true
 	TokFalse // bool literal: false
@@ -94,8 +93,6 @@ func (k TokenKind) String() string {
 		return "'not'"
 	case TokIn:
 		return "'in'"
-	case TokHas:
-		return "'has'"
 	case TokAction:
 		return "'action'"
 	case TokTrue:
@@ -184,7 +181,6 @@ var keywords = map[string]TokenKind{
 	"or":      TokOr,
 	"not":     TokNot,
 	"in":      TokIn,
-	"has":     TokHas,
 	"action":  TokAction,
 	"true":    TokTrue,
 	"false":   TokFalse,

@@ -486,8 +486,9 @@ vector typCIDRWidth := {
   id := "typ-cidr-width", ast := W (.litCmp (ff "tcp" "dport") .eq (.cidr4 0 8)),
   expected := .illTyped "cidr literal requires an Int<32> field" }
 vector typPredIdent := {
-  id := "typ-pred-ident", ast := tcpPred (.cmp (f "flags") .eq (.ident "SYN")),
-  expected := .illTyped "unsupported: identifier literal SYN" }
+  id := "typ-pred-ident", ast := tcpPred (.cmp (f "flags") .eq (.ident "NO_SUCH_FLAG")),
+  expected := .illTyped "flags has no named constant NO_SUCH_FLAG",
+  note := "D-051: an identifier the field's enum does not declare" }
 vector typInSet := {
   id := "typ-pred-inset-undeclared", ast := tcpPred (.inSet (f "dport") "ports"), expected := .illTyped "undeclared set @ports",
   note := "D-036: a set the host did not declare" }

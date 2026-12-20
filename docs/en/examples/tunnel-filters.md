@@ -50,6 +50,11 @@ It does not extend the range the parser can read.
 
 ```text
   msg_type             bit<8>    @1
+    ECHO_REQUEST             = 1     (0x01)
+    ECHO_RESPONSE            = 2     (0x02)
+    ERROR_INDICATION         = 26    (0x1a)
+    END_MARKER               = 254   (0xfe)
+    G_PDU                    = 255   (0xff)
   length               bit<16>   @2
   teid                 bit<32>   @4
 ```

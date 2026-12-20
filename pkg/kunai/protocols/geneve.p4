@@ -3,13 +3,22 @@
 // fixed header). Chains that only need the inner payload (e.g.
 // eth/ipv4@outer/udp/geneve/eth/ipv4@inner/tcp) bulk-advance past the
 // options; filters that read geneve.options.<NAME> walk the TLVs.
+
+// Geneve flags (RFC 8926 §3.4), as bit masks of the byte after
+// opt_len: O marks a control packet, C says critical options are
+// present. The low six bits are reserved.
+enum bit<8> geneve_flags_t {
+    C = 0x40,
+    O = 0x80,
+}
+
 header geneve_h {
-    bit<2>  version;
-    bit<6>  opt_len;
-    bit<8>  flags;
-    bit<16> protocol_type;
-    bit<24> vni;
-    bit<8>  reserved;
+    bit<2>         version;
+    bit<6>         opt_len;
+    geneve_flags_t flags;
+    bit<16>        protocol_type;
+    bit<24>        vni;
+    bit<8>         reserved;
 }
 
 // Dispatch from UDP via the IANA-assigned destination port.

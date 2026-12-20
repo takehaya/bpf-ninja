@@ -19,13 +19,21 @@
 // Other versions reject. The field called `en` in type II is the BSO
 // (bad/short/oversized) field in type III; the bits sit in the same
 // place.
+
+// ERSPAN versions (draft-foschiano-erspan-03 §4): the version field
+// is 1 for type II and 2 for type III.
+enum bit<4> erspan_version_t {
+    TYPE2 = 1,
+    TYPE3 = 2,
+}
+
 header erspan_h {
-    bit<4>  version;
-    bit<12> vlan;
-    bit<3>  cos;
-    bit<2>  en;
-    bit<1>  t;
-    bit<10> session_id;
+    erspan_version_t version;
+    bit<12>          vlan;
+    bit<3>           cos;
+    bit<2>           en;
+    bit<1>           t;
+    bit<10>          session_id;
 }
 
 header erspan_v2_h {
@@ -51,11 +59,6 @@ header erspan_v3_h {
 const bit<16> KUNAI_ERSPAN_GRE_PROTOCOL_TYPE = 0x88BE;
 const bit<16> KUNAI_ERSPAN_GRE_PROTOCOL_TYPE_ALT_TYPE3 = 0x22EB;
 
-// Value-only select-match consts (parent token VERSION is not a
-// protocol, so no KUNAI_ prefix).
-const bit<4> ERSPAN_VERSION_TYPE2 = 1;
-const bit<4> ERSPAN_VERSION_TYPE3 = 2;
-
 parser ErspanParser(packet_in pkt,
                     out erspan_h    hdr,
                     out erspan_v2_h v2,
@@ -63,9 +66,9 @@ parser ErspanParser(packet_in pkt,
     state start {
         pkt.extract(hdr);
         transition select(hdr.version) {
-            ERSPAN_VERSION_TYPE2: parse_v2;
-            ERSPAN_VERSION_TYPE3: parse_v3;
-            default:              reject;
+            erspan_version_t.TYPE2: parse_v2;
+            erspan_version_t.TYPE3: parse_v3;
+            default:                reject;
         }
     }
     state parse_v2 {

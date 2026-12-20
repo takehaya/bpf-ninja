@@ -1,15 +1,34 @@
 // TCP header; data_offset bounds the option region.
+
+// TCP control bits as bit masks of the 9-bit flags field: the eight
+// control bits of RFC 9293 §3.1 and, above them, the AE bit. FIN is the
+// last bit on the wire. ECE and CWR are the ECN bits of RFC 3168; AE is
+// the Accurate ECN bit assigned by RFC 9768 (IANA "TCP Header Flags",
+// bit 7), the former NS of RFC 3540.
+// Test a flag with `where tcp.flags & SYN != 0`.
+enum bit<9> tcp_flags_t {
+    FIN = 0x001,
+    SYN = 0x002,
+    RST = 0x004,
+    PSH = 0x008,
+    ACK = 0x010,
+    URG = 0x020,
+    ECE = 0x040,
+    CWR = 0x080,
+    AE  = 0x100,
+}
+
 header tcp_h {
-    bit<16> sport;
-    bit<16> dport;
-    bit<32> seq;
-    bit<32> ack;
-    bit<4>  data_offset;
-    bit<3>  reserved;
-    bit<9>  flags;
-    bit<16> window;
-    bit<16> checksum;
-    bit<16> urgent_ptr;
+    bit<16>     sport;
+    bit<16>     dport;
+    bit<32>     seq;
+    bit<32>     ack;
+    bit<4>      data_offset;
+    bit<3>      reserved;
+    tcp_flags_t flags;
+    bit<16>     window;
+    bit<16>     checksum;
+    bit<16>     urgent_ptr;
 }
 
 // Dual declaration: tcp appears under ipv4.protocol=6 or ipv6.next_header=6.

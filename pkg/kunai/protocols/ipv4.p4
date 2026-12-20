@@ -1,17 +1,27 @@
 // IPv4 base header.
+
+// IPv4 fragmentation flags (RFC 791 §3.1), as bit masks of the 3-bit
+// flags field. The first bit on the wire is reserved (0x4), then come
+// DF (don't fragment, 0x2) and MF (more fragments, 0x1). Test one with
+// `where ipv4.flags & DF != 0`.
+enum bit<3> ipv4_flags_t {
+    MF = 0x1,
+    DF = 0x2,
+}
+
 header ipv4_h {
-    bit<4>  version;
-    bit<4>  ihl;
-    bit<8>  diffserv;
-    bit<16> total_length;
-    bit<16> identification;
-    bit<3>  flags;
-    bit<13> frag_offset;
-    bit<8>  ttl;
-    bit<8>  protocol;
-    bit<16> checksum;
-    bit<32> src;
-    bit<32> dst;
+    bit<4>       version;
+    bit<4>       ihl;
+    bit<8>       diffserv;
+    bit<16>      total_length;
+    bit<16>      identification;
+    ipv4_flags_t flags;
+    bit<13>      frag_offset;
+    bit<8>       ttl;
+    bit<8>       protocol;
+    bit<16>      checksum;
+    bit<32>      src;
+    bit<32>      dst;
 }
 
 // Router Alert (RFC 2113, kind 148, length 4): 16-bit value telling

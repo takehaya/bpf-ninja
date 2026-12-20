@@ -113,8 +113,9 @@ p4lite is a hand-written recursive-descent parser in `pkg/kunai/vocab/p4lite`.
 
 | Position | What it accepts |
 |---|---|
-| Top level | `header`, `const`, `extern`, `parser`, and annotations of the form `@name[k=v, ...]` |
-| Header fields | `bit<N> name;`, with N from 1 to 2048. |
+| Top level | `header`, `enum`, `const`, `extern`, `parser`, and annotations of the form `@name[k=v, ...]` |
+| Header fields | `bit<N> name;`, with N from 1 to 2048. The name of an enum declared above is a type too. |
+| enum | `enum bit<N> E { A = <int>, ... }` with N from 1 to 64. A member's value must fit the width. |
 | const | `const bit<N> X = <int>;` with N from 1 to 64, or `const bool X = true;` or `false`. The value must fit the width. |
 | extern | `extern <Name> { ... }`; the body is skipped by matching braces only. |
 | Parser parameters | `packet_in pkt`, `out H name`, `out H[N] name`; each parameter can have annotations before it. |
@@ -122,7 +123,7 @@ p4lite is a hand-written recursive-descent parser in `pkg/kunai/vocab/p4lite`.
 | State statements | `obj.extract(x)`, `obj.extract(x.next)`, `obj.advance(...)`, `counter.set(...)`, `counter.decrement(...)` |
 | Transitions | `accept`, `reject`, a state name, `select(...) { ... }` |
 | Select keys | A field path, `pkt.lookahead<bit<N>>()`, `counter.is_zero()` |
-| Select cases | Integers, names of consts in the same file, `_`, `true` and `false`, tuples of these, `default` |
+| Select cases | Integers, names of consts in the same file, enum members of the form `E.A`, `_`, `true` and `false`, tuples of these, `default` |
 | Integers | Decimal and hexadecimal with `0x`. `010` is decimal 10. |
 
 `advance` accepts only three forms:
@@ -137,7 +138,8 @@ extern declarations cannot carry annotations.
 p4lite refuses the following:
 
 - `action`, `table`, `control`, and `apply`: `rejectedKeywords` in the lexer reports `p4lite does not support`.
-- Declarations such as `struct`, `header_union`, `enum`, `typedef`, `type`, and `package`: at top level they give the error `expected 'header', 'const', 'extern', 'parser', or '@annotation' at top level`.
+- Declarations such as `struct`, `header_union`, `typedef`, `type`, and `package`: at top level they give the error `expected 'header', 'enum', 'const', 'extern', 'parser', or '@annotation' at top level`.
+- The valueless `enum E { A, B }`: the error starts with `only a serializable`. Annotations on an enum are refused too.
 - `const` and variable declarations, assignments, and `verify` inside a parser.
 - Masks and ranges in select cases, `0b` and `0o` integers, and integers with a width.
 - Fields of type `bool`, `int<N>`, or `varbit<N>`.
@@ -259,8 +261,8 @@ The main differences are:
 
 | Area | P4-16 | p4lite |
 |---|---|---|
-| Top-level declarations | header, struct, header_union, enum, error, match_kind, typedef, type, extern, action, table, control, parser, package, instantiation, const | header, const, extern, parser |
-| Header field types | `bool`, `bit<N>`, `int<N>`, `varbit<N>`, type aliases, header stacks and more | `bit<N>` only. |
+| Top-level declarations | header, struct, header_union, enum, error, match_kind, typedef, type, extern, action, table, control, parser, package, instantiation, const | header, enum (`enum bit<N>` only), const, extern, parser |
+| Header field types | `bool`, `bit<N>`, `int<N>`, `varbit<N>`, type aliases, header stacks and more | `bit<N>` and the name of an `enum bit<N>` only. |
 | const types and values | Any type and expression | `bit<N>` and `bool`, integer literals only. |
 | Parser parameters | `in`, `out`, `inout`, directionless | `packet_in` and `out` only. |
 | Declarations inside a parser | const, variables, instantiations, value_set | `ParserCounter() name;` only. |

@@ -101,8 +101,15 @@ path は `.` で区切られた 2 個から 5 個の部分からなり、その�
 `lintArithCondition` は、`Options.StrictArithLint` のときに桁あふれの疑いをエラーにします。
 型のエラーの文面は `resolve/typing_errors.go` に集めてあり、`typing_errors_test.go` が [Kunai DSL の型と演算の規則 §8](dsl-types.md#8-型エラー一覧) の一覧と照合します。
 
+名前付き定数は、型の検査の前に整数へ置き換えます。
+定数の表は `vocab.Field.Enum` にあり、`vocab.FieldFromP4` が primary、aux、stack、option のどの field にも同じ表を付けます。
+
+角括弧の値は `namedConstValue` が置き換えます。IR には整数の `ast.Value` を新しく作って入れ、AST の識別子は書き換えません。
+where 節は比較 1 つが単位で、`resolveArith` が修飾つきの field と修飾の無い名前を `constScope` に集め、`bindNamedConsts` が値を入れます。
+比較の中の field は、bit-slice が無く、同じ定数の表を持つ必要があります。規則は [Kunai DSL の型と演算の規則 §4.8](dsl-types.md#48-名前付き定数) にあります。
+
 parser と resolver は文法としては正しいものの生成できない形に対して `Unsupported` を立てます。
-`has` 述語の文面は `resolveBracketPredicate` が、field の列を取る capture の文面は `resolveCapture` が入れます。
+field の列を取る capture の文面は `resolveCapture` が入れます。
 codegen の `checkUnsupported`、`genPredicate`、`computeCapture` がその文面を `ErrNotImplemented` で包んで返します。
 
 ## 3.6 IR の形を例で確かめる
@@ -180,6 +187,11 @@ resolver が返す典型的なメッセージは次のとおりです。
 | `protocol "ipv4" has 3 labeled instances; MVP supports up to 2` | 1 つの protocol に付けた label が多すぎます。 |
 | `unknown label or protocol "x"`、`protocol "x" is ambiguous` | where 節の field path の先頭を 1 つの層に特定できません。 |
 | `` `action == X` is not available on this host `` | host が `Lang.Action` を渡していません。 |
+| `tcp.flags has no named constant "X" (enum tcp_flags_t declares: ...)` | field の enum にその名前がありません。宣言された名前が続きます。 |
+| `tcp.dport has no named constants, so "X" is not a predicate value for it` | 角括弧で、型が enum ではない field の値に名前を書きました。 |
+| `"dport" is not a field reference (a field in a where clause is qualified: ...), and tcp.sport has no named constants it could stand for` | where 節の比較で、型が enum ではない field の隣に修飾の無い名前を書きました。多くは field の修飾を忘れたものなので、`tcp.dport` と書きます。 |
+| `named constant "X" cannot be used with the bit-slice tcp.flags[0:4]` | bit-slice と名前付き定数を比べました。整数で書きます。 |
+| `named constant "X" is ambiguous: tcp.flags and icmp.type ...` | where 節の 1 つの比較に、定数の表が異なる field があります。 |
 
 parser が返す典型的なメッセージは次のとおりです。
 
@@ -204,7 +216,7 @@ codegen が `ErrNotImplemented` で返す典型的なメッセージは次のと
 | `variable-trail select with N keys exceeds stash slots` | 退避する select のキーが `stashKeySlots` の 3 つを超えます。 |
 | `variable-trail scale N is not a power of two` | 可変長の tail の倍率が 2 の冪ではありません。 |
 | `... end N bytes past the 512-byte BPF stack` | stack plan の slot が BPF stack に収まりません。 |
-| `field-list capture is not yet implemented`、`'has' predicate not yet implemented` | `Unsupported` が立った形です。 |
+| `field-list capture is not yet implemented` | `Unsupported` が立った形です。 |
 | `` `in @x` needs a host that supports set matching `` | host が `Lang.SetSlots` を渡していません。 |
 
 型のエラーの一覧は [Kunai DSL の型と演算の規則 §8](dsl-types.md#8-型エラー一覧) にあります。

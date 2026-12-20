@@ -9,12 +9,22 @@
 // single length byte only (spec DECISIONS D-050). version and type are
 // both 1 in RFC 2516 and are not checked. Nothing is carried inside a
 // discovery packet, so pppoed is a terminal layer.
+
+// PPPoE Discovery packet codes (RFC 2516 §5).
+enum bit<8> pppoed_code_t {
+    PADO = 0x07,
+    PADI = 0x09,
+    PADR = 0x19,
+    PADS = 0x65,
+    PADT = 0xa7,
+}
+
 header pppoed_h {
-    bit<4>  version;
-    bit<4>  type;
-    bit<8>  code;
-    bit<16> session_id;
-    bit<16> length;
+    bit<4>        version;
+    bit<4>        type;
+    pppoed_code_t code;
+    bit<16>       session_id;
+    bit<16>       length;
 }
 
 // Ethernet/VLAN/QinQ select pppoed via the ethertype.

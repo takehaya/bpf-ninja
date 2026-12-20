@@ -74,6 +74,8 @@ Fields (bit width, running byte offset):
   hlen                 bit<8>    @4
   plen                 bit<8>    @5
   oper                 bit<16>   @6
+    REQUEST                  = 1     (0x0001)
+    REPLY                    = 2     (0x0002)
   sha                  bit<48>   @8
   spa                  bit<32>   @14
   tha                  bit<48>   @18
@@ -108,6 +110,8 @@ erspan — header 4 bytes minimum (variable layout, see Notes)
 
 Fields (bit width, running byte offset):
   version              bit<4>    @0
+    TYPE2                    = 1     (0x1)
+    TYPE3                    = 2     (0x2)
   vlan                 bit<12>   @0+4b
   cos                  bit<3>    @2
   en                   bit<2>    @2+3b
@@ -174,6 +178,8 @@ Fields (bit width, running byte offset):
   version              bit<2>    @0
   opt_len              bit<6>    @0+2b
   flags                bit<8>    @1
+    C                        = 64    (0x40)
+    O                        = 128   (0x80)
   protocol_type        bit<16>   @2
   vni                  bit<24>   @4
   reserved             bit<8>    @7
@@ -248,6 +254,11 @@ Fields (bit width, running byte offset):
   s                    bit<1>    @0+6b
   pn                   bit<1>    @0+7b
   msg_type             bit<8>    @1
+    ECHO_REQUEST             = 1     (0x01)
+    ECHO_RESPONSE            = 2     (0x02)
+    ERROR_INDICATION         = 26    (0x1a)
+    END_MARKER               = 254   (0xfe)
+    G_PDU                    = 255   (0xff)
   length               bit<16>   @2
   teid                 bit<32>   @4
 
@@ -256,6 +267,12 @@ Aux headers:
     seq                  bit<16>   @0
     npdu                 bit<8>    @2
     next_ext             bit<8>    @3
+      NONE                     = 0     (0x00)
+      UDP_PORT                 = 64    (0x40)
+      RAN_CONTAINER            = 129   (0x81)
+      NR_RAN_CONTAINER         = 132   (0x84)
+      PDU_SESSION_CONTAINER    = 133   (0x85)
+      PDCP_PDU_NUMBER          = 192   (0xc0)
     use: gtp.opt.<field>  or  gtp[opt.<field> == X]
 
 Aux header stacks:
@@ -263,6 +280,12 @@ Aux header stacks:
     ext_length           bit<8>    @0
     ext_type             bit<16>   @1
     next_ext             bit<8>    @3
+      NONE                     = 0     (0x00)
+      UDP_PORT                 = 64    (0x40)
+      RAN_CONTAINER            = 129   (0x81)
+      NR_RAN_CONTAINER         = 132   (0x84)
+      PDU_SESSION_CONTAINER    = 133   (0x85)
+      PDCP_PDU_NUMBER          = 192   (0xc0)
     use: gtp.exts[N].<field>            static index
          gtp.exts[<primary_field>].<field>  dynamic index
          where any(gtp.exts.<field> == X)  quantifier (∃)
@@ -281,6 +304,21 @@ icmp — header 4 bytes
 
 Fields (bit width, running byte offset):
   type                 bit<8>    @0
+    ECHO_REPLY               = 0     (0x00)
+    DEST_UNREACH             = 3     (0x03)
+    SOURCE_QUENCH            = 4     (0x04)
+    REDIRECT                 = 5     (0x05)
+    ECHO_REQUEST             = 8     (0x08)
+    ROUTER_ADVERT            = 9     (0x09)
+    ROUTER_SOLICIT           = 10    (0x0a)
+    TIME_EXCEEDED            = 11    (0x0b)
+    PARAM_PROBLEM            = 12    (0x0c)
+    TIMESTAMP_REQUEST        = 13    (0x0d)
+    TIMESTAMP_REPLY          = 14    (0x0e)
+    INFO_REQUEST             = 15    (0x0f)
+    INFO_REPLY               = 16    (0x10)
+    MASK_REQUEST             = 17    (0x11)
+    MASK_REPLY               = 18    (0x12)
   code                 bit<8>    @1
   checksum             bit<16>   @2
 
@@ -294,6 +332,30 @@ icmp6 — header 4 bytes
 
 Fields (bit width, running byte offset):
   type                 bit<8>    @0
+    DEST_UNREACH             = 1     (0x01)
+    PACKET_TOO_BIG           = 2     (0x02)
+    TIME_EXCEEDED            = 3     (0x03)
+    PARAM_PROBLEM            = 4     (0x04)
+    ECHO_REQUEST             = 128   (0x80)
+    ECHO_REPLY               = 129   (0x81)
+    MLD_QUERY                = 130   (0x82)
+    MLD_REPORT               = 131   (0x83)
+    MLD_DONE                 = 132   (0x84)
+    ROUTER_SOLICIT           = 133   (0x85)
+    ROUTER_ADVERT            = 134   (0x86)
+    NEIGHBOR_SOLICIT         = 135   (0x87)
+    NEIGHBOR_ADVERT          = 136   (0x88)
+    REDIRECT                 = 137   (0x89)
+    ROUTER_RENUMBERING       = 138   (0x8a)
+    NODE_INFO_QUERY          = 139   (0x8b)
+    NODE_INFO_REPLY          = 140   (0x8c)
+    INV_NEIGHBOR_SOLICIT     = 141   (0x8d)
+    INV_NEIGHBOR_ADVERT      = 142   (0x8e)
+    MLDV2_REPORT             = 143   (0x8f)
+    DHAAD_REQUEST            = 144   (0x90)
+    DHAAD_REPLY              = 145   (0x91)
+    MOBILE_PREFIX_SOLICIT    = 146   (0x92)
+    MOBILE_PREFIX_ADVERT     = 147   (0x93)
   code                 bit<8>    @1
   checksum             bit<16>   @2
 
@@ -307,6 +369,11 @@ igmp — header 8 bytes
 
 Fields (bit width, running byte offset):
   type                 bit<8>    @0
+    MEMBERSHIP_QUERY         = 17    (0x11)
+    V1_MEMBERSHIP_REPORT     = 18    (0x12)
+    V2_MEMBERSHIP_REPORT     = 22    (0x16)
+    LEAVE_GROUP              = 23    (0x17)
+    V3_MEMBERSHIP_REPORT     = 34    (0x22)
   max_resp_code        bit<8>    @1
   checksum             bit<16>   @2
   group                bit<32>   @4
@@ -326,6 +393,8 @@ Fields (bit width, running byte offset):
   total_length         bit<16>   @2
   identification       bit<16>   @4
   flags                bit<3>    @6
+    MF                       = 1     (0x1)
+    DF                       = 2     (0x2)
   frag_offset          bit<13>   @6+3b
   ttl                  bit<8>    @8
   protocol             bit<8>    @9
@@ -434,6 +503,8 @@ Fields (bit width, running byte offset):
   length               bit<6>    @1+2b
   u2                   bit<4>    @2
   md_type              bit<4>    @2+4b
+    MD_TYPE1                 = 1     (0x1)
+    MD_TYPE2                 = 2     (0x2)
   next_proto           bit<8>    @3
   spi                  bit<24>   @4
   si                   bit<8>    @7
@@ -467,6 +538,27 @@ Fields (bit width, running byte offset):
   mp                   bit<1>    @0+6b
   s                    bit<1>    @0+7b
   msg_type             bit<8>    @1
+    HEARTBEAT_REQUEST              = 1     (0x01)
+    HEARTBEAT_RESPONSE             = 2     (0x02)
+    PFD_MGMT_REQUEST               = 3     (0x03)
+    PFD_MGMT_RESPONSE              = 4     (0x04)
+    ASSOC_SETUP_REQUEST            = 5     (0x05)
+    ASSOC_SETUP_RESPONSE           = 6     (0x06)
+    ASSOC_UPDATE_REQUEST           = 7     (0x07)
+    ASSOC_UPDATE_RESPONSE          = 8     (0x08)
+    ASSOC_RELEASE_REQUEST          = 9     (0x09)
+    ASSOC_RELEASE_RESPONSE         = 10    (0x0a)
+    VERSION_NOT_SUPPORTED_RESPONSE = 11    (0x0b)
+    NODE_REPORT_REQUEST            = 12    (0x0c)
+    NODE_REPORT_RESPONSE           = 13    (0x0d)
+    SESSION_ESTAB_REQUEST          = 50    (0x32)
+    SESSION_ESTAB_RESPONSE         = 51    (0x33)
+    SESSION_MOD_REQUEST            = 52    (0x34)
+    SESSION_MOD_RESPONSE           = 53    (0x35)
+    SESSION_DEL_REQUEST            = 54    (0x36)
+    SESSION_DEL_RESPONSE           = 55    (0x37)
+    SESSION_REPORT_REQUEST         = 56    (0x38)
+    SESSION_REPORT_RESPONSE        = 57    (0x39)
   length               bit<16>   @2
 
 Aux headers:
@@ -495,6 +587,15 @@ pim — header 4 bytes
 Fields (bit width, running byte offset):
   version              bit<4>    @0
   type                 bit<4>    @0+4b
+    HELLO                    = 0     (0x0)
+    REGISTER                 = 1     (0x1)
+    REGISTER_STOP            = 2     (0x2)
+    JOIN_PRUNE               = 3     (0x3)
+    BOOTSTRAP                = 4     (0x4)
+    ASSERT                   = 5     (0x5)
+    GRAFT                    = 6     (0x6)
+    GRAFT_ACK                = 7     (0x7)
+    CRP_ADVERT               = 8     (0x8)
   reserved             bit<8>    @1
   checksum             bit<16>   @2
 
@@ -510,6 +611,11 @@ Fields (bit width, running byte offset):
   version              bit<4>    @0
   type                 bit<4>    @0+4b
   code                 bit<8>    @1
+    PADO                     = 7     (0x07)
+    PADI                     = 9     (0x09)
+    PADR                     = 25    (0x19)
+    PADS                     = 101   (0x65)
+    PADT                     = 167   (0xa7)
   session_id           bit<16>   @2
   length               bit<16>   @4
 
@@ -559,6 +665,8 @@ Fields (bit width, running byte offset):
   hlen                 bit<8>    @4
   plen                 bit<8>    @5
   oper                 bit<16>   @6
+    REQUEST                  = 3     (0x0003)
+    REPLY                    = 4     (0x0004)
   sha                  bit<48>   @8
   spa                  bit<32>   @14
   tha                  bit<48>   @18
@@ -584,6 +692,19 @@ Fields (bit width, running byte offset):
 Aux headers:
   chunk (sctp_chunk_h, 4 bytes @ +12 from layer start)
     type                 bit<8>    @0
+      DATA                     = 0     (0x00)
+      INIT                     = 1     (0x01)
+      INIT_ACK                 = 2     (0x02)
+      SACK                     = 3     (0x03)
+      HEARTBEAT                = 4     (0x04)
+      HEARTBEAT_ACK            = 5     (0x05)
+      ABORT                    = 6     (0x06)
+      SHUTDOWN                 = 7     (0x07)
+      SHUTDOWN_ACK             = 8     (0x08)
+      ERROR                    = 9     (0x09)
+      COOKIE_ECHO              = 10    (0x0a)
+      COOKIE_ACK               = 11    (0x0b)
+      SHUTDOWN_COMPLETE        = 14    (0x0e)
     flags                bit<8>    @1
     length               bit<16>   @2
     use: sctp.chunk.<field>  or  sctp[chunk.<field> == X]
@@ -637,6 +758,15 @@ Fields (bit width, running byte offset):
   data_offset          bit<4>    @12
   reserved             bit<3>    @12+4b
   flags                bit<9>    @12+7b
+    FIN                      = 1     (0x001)
+    SYN                      = 2     (0x002)
+    RST                      = 4     (0x004)
+    PSH                      = 8     (0x008)
+    ACK                      = 16    (0x010)
+    URG                      = 32    (0x020)
+    ECE                      = 64    (0x040)
+    CWR                      = 128   (0x080)
+    AE                       = 256   (0x100)
   window               bit<16>   @14
   checksum             bit<16>   @16
   urgent_ptr           bit<16>   @18
@@ -746,6 +876,7 @@ vrrp — header 8 bytes
 Fields (bit width, running byte offset):
   version              bit<4>    @0
   type                 bit<4>    @0+4b
+    ADVERTISEMENT            = 1     (0x1)
   vrid                 bit<8>    @1
   priority             bit<8>    @2
   count                bit<8>    @3
@@ -762,6 +893,7 @@ vxlan — header 8 bytes
 
 Fields (bit width, running byte offset):
   flags                bit<8>    @0
+    I                        = 8     (0x08)
   reserved1            bit<24>   @1
   vni                  bit<24>   @4
   reserved2            bit<8>    @7

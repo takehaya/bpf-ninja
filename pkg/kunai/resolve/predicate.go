@@ -1,6 +1,8 @@
 package resolve
 
 import (
+	"slices"
+
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ir"
 )
@@ -20,29 +22,30 @@ func (r *resolver) resolveBracketPredicate(ap *ast.Predicate, layer *ir.LayerIns
 	if err := checkBracketStackIndex(ap, field); err != nil {
 		return nil, err
 	}
+	// A named constant of the field's enum becomes the integer it
+	// stands for in the IR; the AST keeps the name as written.
+	value, list := ap.Value, ap.List
 	switch ap.Kind {
 	case ast.PredInSet:
 		err = checkBracketInSet(ap, field, layer)
 	case ast.PredCmp:
-		err = checkBracketCmp(ap, field, layer)
+		if value, err = namedConstValue(field, ap.Value); err == nil {
+			err = checkBracketCmp(ap, value, field, layer)
+		}
 	case ast.PredIn:
-		err = checkBracketIn(ap, field, layer)
+		list, err = resolveBracketIn(ap, field, layer)
 	}
 	if err != nil {
 		return nil, err
 	}
 	rp := &ir.Predicate{
-		Kind:     ap.Kind,
-		Field:    field,
-		Op:       ap.Op,
-		Value:    ap.Value,
-		List:     ap.List,
-		FlagName: ap.FlagName,
-		SetName:  ap.SetName,
-		Pos:      ap.Pos,
-	}
-	if ap.Kind == ast.PredHas {
-		rp.Unsupported = "'has' predicate not yet implemented"
+		Kind:    ap.Kind,
+		Field:   field,
+		Op:      ap.Op,
+		Value:   value,
+		List:    list,
+		SetName: ap.SetName,
+		Pos:     ap.Pos,
 	}
 	// PredInSet is wired in codegen (emitInSetPredicate); it needs the
 	// host's SetSlotResolver, which the resolver does not carry, so its
@@ -105,46 +108,52 @@ func checkBracketInSet(ap *ast.Predicate, field *ir.FieldRef, layer *ir.LayerIns
 	return nil
 }
 
-// checkBracketCmp types the literal of a comparison predicate against
-// its field.
-func checkBracketCmp(ap *ast.Predicate, field *ir.FieldRef, layer *ir.LayerInstance) error {
+// checkBracketCmp types the literal v of a comparison predicate (a named
+// constant already replaced by its integer) against its field.
+func checkBracketCmp(ap *ast.Predicate, v *ast.Value, field *ir.FieldRef, layer *ir.LayerInstance) error {
 	// Bracket-predicate fit check: an integer literal must fit the
 	// field's effective bit width (dsl-types.md §7.2) and a network
 	// literal must match it exactly (§7.5), as in a where clause.
 	// Delegated to the typing helpers so each rule lives in one place.
-	if err := rejectBareIdentValue(ap.Value); err != nil {
-		return err
-	}
-	if ap.Value != nil && ap.Value.Kind == ast.ValRange {
-		return errorf(ap.Pos, "range literal %s is only valid in `in [...]` (%s.%s)", ap.Value.Raw, layer.Spec.Name, field.Field.Name)
+	if v != nil && v.Kind == ast.ValRange {
+		return errorf(ap.Pos, "range literal %s is only valid in `in [...]` (%s.%s)", v.Raw, layer.Spec.Name, field.Field.Name)
 	}
 	// A CIDR is a set of addresses and has no order (spec checkValue:
 	// "ordered comparison on a cidr literal"); the hosts and MACs
 	// order as the number of their wire bytes and pass.
-	if ap.Value != nil && ap.Value.Kind == ast.ValCIDR && ap.Op != ast.CmpEq && ap.Op != ast.CmpNeq {
+	if v != nil && v.Kind == ast.ValCIDR && ap.Op != ast.CmpEq && ap.Op != ast.CmpNeq {
 		return errOrderedNotAllowed(ap.Pos, ap.Op, "CIDR")
 	}
-	return checkBracketLiteral(field, ap.Value, layer.Spec.Name, ap.Pos)
+	return checkBracketLiteral(field, v, layer.Spec.Name, ap.Pos)
 }
 
-// checkBracketIn types every alternative of an `in [...]` predicate
-// against its field.
-func checkBracketIn(ap *ast.Predicate, field *ir.FieldRef, layer *ir.LayerInstance) error {
+// resolveBracketIn types every alternative of an `in [...]` predicate
+// against its field, one alternative after the other in source order: a
+// named constant is replaced by its integer, then the literal narrows
+// against the field. The first alternative that fails is the one
+// reported, as in the spec (`[256, NOPE]` reports 256). The result is a
+// new slice when any alternative was a named constant.
+func resolveBracketIn(ap *ast.Predicate, field *ir.FieldRef, layer *ir.LayerInstance) ([]*ast.Value, error) {
 	if len(ap.List) == 0 {
-		return errorf(ap.Pos, "'in' predicate needs at least one alternative")
+		return nil, errorf(ap.Pos, "'in' predicate needs at least one alternative")
 	}
-	// Each alternative narrows independently against the same
-	// field — apply the checks per element so out-of-range values
-	// surface here, not at codegen time.
-	for _, v := range ap.List {
-		if err := rejectBareIdentValue(v); err != nil {
-			return err
+	out := ap.List
+	for i, v := range ap.List {
+		nv, err := namedConstValue(field, v)
+		if err != nil {
+			return nil, err
 		}
-		if err := checkBracketLiteral(field, v, layer.Spec.Name, ap.Pos); err != nil {
-			return err
+		if err := checkBracketLiteral(field, nv, layer.Spec.Name, ap.Pos); err != nil {
+			return nil, err
+		}
+		if nv != v {
+			if &out[0] == &ap.List[0] {
+				out = slices.Clone(ap.List)
+			}
+			out[i] = nv
 		}
 	}
-	return nil
+	return out, nil
 }
 
 // checkBracketLiteral types one literal of a bracket predicate against
@@ -172,19 +181,38 @@ func checkOptionsValid(layer *ir.LayerInstance, seg, path string, pos ast.Positi
 	return nil
 }
 
-// rejectBareIdentValue surfaces a typing error when the RHS of a
-// bracket predicate is a bare identifier (`tcp[dport == true]`,
-// `tcp[dport == port]`). Predicate values must be typed literals;
-// the previous failure mode here was a codegen-side
-// ErrNotImplemented "predicate value type ident" that masked the
-// actual type violation. Surface it here with position info so users
-// see "1:14: predicate value cannot be a bare identifier..." instead
-// of a kunai internals error.
-func rejectBareIdentValue(v *ast.Value) error {
+// namedConstValue returns v unless it is a bare identifier, which must
+// name a constant of the field's `enum bit<N>` (`tcp[flags == SYN]`):
+// then it returns the integer literal the name stands for. The literal
+// is a new Value, so the AST keeps the identifier as written. Any other
+// identifier (`tcp[dport == true]`, `tcp[dport == SYN]`) is a typing
+// error with the value's position.
+func namedConstValue(field *ir.FieldRef, v *ast.Value) (*ast.Value, error) {
 	if v == nil || v.Kind != ast.ValIdent {
-		return nil
+		return v, nil
 	}
-	return errBareIdentValue(v.Pos, v.Ident)
+	n, err := lookupNamedConst(field, v.Ident, v.Pos)
+	if err != nil {
+		return nil, err
+	}
+	return &ast.Value{Kind: ast.ValInt, Int: n, Raw: v.Raw, Pos: v.Pos}, nil
+}
+
+// lookupNamedConst is the one rule for a named constant against a
+// single field: the field is whole (not bit-sliced), its type is an
+// enum, and the enum declares the name (exact, case-sensitive).
+func lookupNamedConst(ref *ir.FieldRef, name string, pos ast.Position) (uint64, error) {
+	if ref.Slice != nil {
+		return 0, errNamedConstOnSlice(pos, name, ref)
+	}
+	if len(ref.Field.Consts()) == 0 {
+		return 0, errNoNamedConsts(pos, name, ref)
+	}
+	n, ok := ref.Field.FindConst(name)
+	if !ok {
+		return 0, errUnknownNamedConst(pos, name, ref)
+	}
+	return n, nil
 }
 
 // resolveUnqualifiedField looks up a field path scoped to one

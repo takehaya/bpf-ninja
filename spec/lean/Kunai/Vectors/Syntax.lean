@@ -67,8 +67,8 @@ vector synPredValues := {
         .proto { name := "ipv6",
                  preds := [.cmp (f "src") .eq (.ipv6 0xfc000000000000000000000000000001),
                            .cmp (f "dst") .eq (.cidr6 0x20010db8000000000000000000000000 32)] },
-        .proto { name := "tcp", preds := [.cmp (f "flags") .eq (.ident "SYN"), .cmp (f "window") .le (.int (-1))] }] },
-  expected := .illTyped "unsupported: identifier literal SYN" }
+        .proto { name := "tcp", preds := [.cmp (f "flags") .eq (.ident "NO_SUCH_FLAG"), .cmp (f "window") .le (.int (-1))] }] },
+  expected := .illTyped "flags has no named constant NO_SUCH_FLAG" }
 
 vector synAlt := {
   id := "syn-alt", ast := { layers := [P "eth", .alt [{ name := "ipv4" }, { name := "ipv6" }], P "tcp"] },

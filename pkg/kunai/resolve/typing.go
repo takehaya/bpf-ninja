@@ -136,7 +136,11 @@ func checkArithExpr(e *ir.ArithExpr, bits int) error {
 		}
 	case ast.ArithField:
 		// Field references are typed by their declared bit width;
-		// nothing to check here.
+		// nothing to check here. A node without a field is a bare
+		// name bindNamedConsts did not turn into a constant.
+		if e.Field == nil {
+			return errorf(e.Pos, "internal: named constant left unbound")
+		}
 	case ast.ArithBinOp:
 		if (e.Op == ast.ArithDiv || e.Op == ast.ArithMod) && isZeroLiteral(e.Right) {
 			return errStaticDivZero(e.Pos, e.Op)

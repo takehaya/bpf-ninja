@@ -20,14 +20,21 @@
 // VRRPv2 authentication data and the CARP counter and digest are not
 // parsed (spec DECISIONS D-048). Nothing is carried inside VRRP, so
 // vrrp is a terminal layer.
+
+// VRRP packet type (RFC 3768 §5.3.2, RFC 9568 §5.2.2): advertisement
+// is the only one defined.
+enum bit<4> vrrp_type_t {
+    ADVERTISEMENT = 1,
+}
+
 header vrrp_h {
-    bit<4>  version;
-    bit<4>  type;
-    bit<8>  vrid;
-    bit<8>  priority;
-    bit<8>  count;
-    bit<16> adver_int;
-    bit<16> checksum;
+    bit<4>      version;
+    vrrp_type_t type;
+    bit<8>      vrid;
+    bit<8>      priority;
+    bit<8>      count;
+    bit<16>     adver_int;
+    bit<16>     checksum;
 }
 
 // IANA protocol number 112, under IPv4, IPv6 and AH (authentication

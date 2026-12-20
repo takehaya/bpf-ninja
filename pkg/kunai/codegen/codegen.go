@@ -131,7 +131,7 @@ func withPos(err error, pos ast.Position) error {
 // errors.Is and show the wrapped message. The reasons are many and
 // this is not an inventory of them; for example:
 //
-//   - language shapes without an emitter: `has`, field-list capture,
+//   - language shapes without an emitter: field-list capture,
 //     a bracket predicate on an option or stack entry located by the
 //     parser's walk, a quantified alternation group, more than
 //     altCountCap alternatives, a quantifier on a variable-length layer
@@ -964,9 +964,9 @@ func checkUnsupported(p *ir.Program) error {
 			return withPos(fmt.Errorf("%w: quantifier %s on layer %q is not yet supported", ErrNotImplemented, l.Quant, l.Spec.Name), l.Pos)
 		}
 		// Individual predicates are validated inside genPredicate; any
-		// Unsupported marker set by the resolver (PredIn, PredHas) is
-		// surfaced there. Alternation groups have their own MVP
-		// constraints enforced by genAlternation.
+		// Unsupported marker set by the resolver is surfaced there.
+		// Alternation groups have their own MVP constraints enforced
+		// by genAlternation.
 	}
 	return nil
 }

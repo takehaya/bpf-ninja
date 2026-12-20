@@ -302,6 +302,44 @@ Resolve-time constraints:
 
 The type is `Action`.
 
+### 4.8 Named constants
+
+When the type of a field is an `enum bit<N>` of the vocabulary, a name the enum declares can be written in place of an integer.
+The names belong to the field, and `bpf-ninja --dsl-help <proto>` lists them.
+
+```
+eth/ipv4/tcp[flags == SYN]                          # compiles
+eth/ipv4/icmp[type in [ECHO_REQUEST, ECHO_REPLY]]   # compiles
+eth/ipv4/icmp where icmp.type == ECHO_REQUEST       # compiles
+eth/ipv4/tcp where tcp.flags & SYN != 0             # compiles
+eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN   # compiles
+eth/ipv4/udp/gtp[opt.next_ext == PDU_SESSION_CONTAINER]                  # compiles
+eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)   # compiles
+```
+
+In GTP-U the type of an extension header is written in the `next_ext` of what comes before it.
+`gtp.opt.next_ext` therefore names the first extension header, and `gtp.exts.next_ext` the one after each extension header.
+Of the last two examples above, `gtp[opt.next_ext == ...]` tests the first extension header, and `any(gtp.exts.next_ext == ...)` tests the second and later ones.
+
+Rules:
+
+- A name is another spelling of an integer. `tcp[flags == SYN]` is the same predicate as `tcp[flags == 2]`.
+- The type is the `Int<N>` of the field, and the fit check (§7) is that of the integer.
+- Names are case-sensitive, and only an exact match is found.
+- In a bracket, the name is a constant of the field on the left. It can be the right side of a comparison and an element of `in [...]`.
+- In a where clause, an unqualified name is resolved within one comparison. All fields of that comparison must have the same table of constants.
+- A comparison with no field cannot resolve a name. `where SYN == 2` gives a field path error.
+- A field with a bit-slice takes no named constant, because a constant is a value of the whole field.
+- A name also works in a Bool context (§5.4), as in `where tcp.flags & SYN`.
+- A name cannot be an end of a range (`a..b`) and cannot follow a unary `-`. Write the integer there.
+
+`tcp.flags & SYN == tcp.flags & ACK`, which names one field twice, passes.
+`outer.flags == inner.flags | DF`, which compares two layers of one protocol, passes too.
+`(tcp.flags & SYN) == icmp.type` is a type error, because the two fields have different tables of constants.
+
+`tcp[flags == SYN]` matches when the flags are SYN alone, and does not match a SYN+ACK packet.
+Use the `&` of §6.1 to test whether a flag is set.
+
 ## 5. Implicit conversion and widening
 
 Implicit conversions take place when literals and integers of different widths are compared or combined.
@@ -395,7 +433,7 @@ Precedence (binding strength in the concrete syntax):
 
 As in C, bitwise `&` belongs to the mul class, while `|` and `^` belong to the add class. `tcp.flags & 0x12 == 0x12` therefore parses as `(tcp.flags & 0x12) == 0x12`.
 
-Use this bitwise `&` to test flags. The parser accepts the bracket predicate `field has FLAG`, but the code generator does not support it and returns `ErrNotImplemented` (§8.8).
+Use this bitwise `&` to test flags. A flag can be written by its named constant (§4.8), so `tcp.flags & SYN != 0` matches packets with SYN set. `tcp.flags & (SYN | ACK) == SYN` matches packets with SYN set and ACK clear.
 
 #### Examples and edge cases
 
@@ -551,13 +589,13 @@ A literal whose implicit width differs from the width of the field is rejected.
 | `ipv4.dst == fe80::1` | No: the IPv6 literal is Int<128>, ipv4.dst is Int<32> → width mismatch |
 | `tcp.dport == aa:bb:cc:dd:ee:ff` | No: the MAC literal is Int<48>, tcp.dport is Int<16> → width mismatch |
 | `ipv4.dst == fe80::/64` | No: CIDR6 (for Int<128>), ipv4.dst is Int<32> → AF mismatch |
-| `tcp.dport == XDP_DROP` | No: `XDP_DROP` in a value position is not read as an Action literal; the parser rejects it |
+| `tcp.dport == XDP_DROP` | No: `XDP_DROP` in a value position is not read as an Action literal. `tcp.dport` has no named constants, so the resolver rejects it |
 | `ipv6.dst[64:128] == fc00::2` | No: the IPv6 literal is Int<128>, the sliced ipv6.dst[64:128] is Int<64> → width mismatch |
 | `ipv6.dst[96:128] == 10.0.0.1` | Yes: the sliced width Int<32> matches the IPv4 literal |
 
 The width of a field is its width after the slice of §3.4 is applied (T-FieldSlice). The `==` of a bracket predicate and each element of `in [...]` follow the same rule: `ipv6[dst[64:128] == fc00::2]` is rejected, and `ipv6[dst[96:128] == 10.0.0.1]` passes.
 
-An Action literal can be written only in the form `action == NAME`. In a where clause, `tcp.dport == XDP_DROP` gives `field path "XDP_DROP" must be qualified (e.g. 'ipv4.src' or '<label>.<field>')`; in a bracket predicate, `tcp[dport == XDP_DROP]` gives an error that starts with `predicate value cannot be a bare identifier "XDP_DROP"`.
+An Action literal can be written only in the form `action == NAME`. A name in a value position is read as a named constant of the field (§4.8). The two forms give different errors. `tcp[dport == XDP_DROP]` in a bracket predicate gives `tcp.dport has no named constants, so "XDP_DROP" is not a predicate value for it. ...`. `tcp.dport == XDP_DROP` in a where clause gives `"XDP_DROP" is not a field reference (a field in a where clause is qualified: ...), and tcp.dport has no named constants it could stand for`.
 
 Since §3.2 absorbs IP and MAC into Int<N>, the rule could simply say that equal widths are fine. The resolver instead uses the kind that the literal parser recognized (IPv4, IPv6, or MAC) to give a more helpful error message, such as `IPv4 address literal needs a bit<32> field; tcp.dport is bit<16>`.
 
@@ -606,6 +644,16 @@ expected '==' after 'action', got '+'                                    # parse
 ```
 
 The resolver (`resolve/typing.go`) also checks operand kinds, but the parser rejects these expressions first, so they never reach the resolver.
+
+The resolver rejects a wrong named constant (§4.8) with the errors below. A hint on how to rewrite the filter follows at `...`.
+
+```
+tcp.flags has no named constant "NO_SUCH_FLAG" (enum tcp_flags_t declares: FIN, SYN, RST, PSH, ACK, URG, ECE, CWR, AE)   # errUnknownNamedConst
+tcp.dport has no named constants, so "SYN" is not a predicate value for it. ...   # errNoNamedConsts (bracket)
+"dport" is not a field reference (a field in a where clause is qualified: ...), and tcp.sport has no named constants it could stand for   # errWhereNoNamedConsts (where)
+named constant "SYN" cannot be used with the bit-slice tcp.flags[0:4]: ...   # errNamedConstOnSlice
+named constant "SYN" is ambiguous: tcp.flags and icmp.type in this comparison do not have the same named constants. ...   # errAmbiguousNamedConst
+```
 
 ### 8.5 CIDR
 
@@ -656,13 +704,6 @@ eth/ipv6/tcp where ipv6.src[0:128] + 1 == 1         # compiles
 eth/ipv6/tcp where ipv6.src[0:128] == 1             # compiles
 eth/ipv6[traffic_class[0:6] == 46]/tcp              # compiles
 eth/ipv4/udp/geneve[ovn.ingress_port == 7]          # compiles
-```
-
-The code generator also does not support `has` in a bracket predicate. Test flags with bitwise `&` (§6.1).
-
-```
-eth/ipv4/tcp[flags has SYN]                         # ErrNotImplemented
-eth/ipv4/tcp where tcp.flags & 0x12 == 0x12         # compiles
 ```
 
 No load instruction has the width of a 3-, 5-, 6- or 7-byte field (`vxlan.vni`, `pfcp.node.seq`, `eth.src`). The code generator reads such a field as an integer with two loads that cover only its bytes. Even when the field ends its header or aux entry, no byte outside it is read. You can use these fields without a bit-slice in bracket and `where` comparisons, in arithmetic, in `in [...]`, and in `in @set`. A byte-aligned 3-, 5-, 6-, or 7-byte slice uses the same path when a 4- or 8-byte load would pass its field (`vxlan.vni[0:24]`, `ipv6.exts[0]._opts[0:48]`).

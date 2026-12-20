@@ -13,7 +13,7 @@ const (
 	ValCIDR                    // host/prefix (v4 or v6, AF indicates)
 	ValRange                   // N..M integer range
 	ValString                  // "quoted" string literal (MVP-unsupported)
-	ValIdent                   // bare identifier like XDP_PASS
+	ValIdent                   // bare identifier: a named constant of the field's enum (SYN)
 )
 
 func (v ValueKind) String() string {

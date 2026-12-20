@@ -28,7 +28,7 @@ func (p *parser) parsePredicateList() ([]*ast.Predicate, error) {
 	return preds, nil
 }
 
-// predicate := field_path ("in" value_list | "has" IDENT | cmp_op value)
+// predicate := field_path ("in" value_list | cmp_op value)
 func (p *parser) parsePredicate() (*ast.Predicate, error) {
 	startPos := p.cur.Pos
 	field, err := p.parseFieldPath()
@@ -72,23 +72,11 @@ func (p *parser) parsePredicate() (*ast.Predicate, error) {
 		pred.Kind = ast.PredIn
 		pred.List = list
 		return pred, nil
-
-	case lexer.TokHas:
-		if err := p.advance(); err != nil {
-			return nil, err
-		}
-		flag, err := p.expect(lexer.TokIdent)
-		if err != nil {
-			return nil, err
-		}
-		pred.Kind = ast.PredHas
-		pred.FlagName = flag.Text
-		return pred, nil
 	}
 
 	op, ok := cmpOpFor(p.cur.Kind)
 	if !ok {
-		return nil, p.errorf(p.cur.Pos, "expected 'in', 'has', or comparison operator after field, got %s", p.cur.Kind)
+		return nil, p.errorf(p.cur.Pos, "expected 'in' or comparison operator after field, got %s", p.cur.Kind)
 	}
 	// Read the value in value mode.
 	if err := p.advanceValue(); err != nil {

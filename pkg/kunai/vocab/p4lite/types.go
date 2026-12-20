@@ -1,7 +1,8 @@
 // Package p4lite is a minimal Go-native subset parser for P4-16 used
 // internally by bpf-ninja's DSL vocabulary loader.
 //
-// Only the MVP subset is accepted: `header`, `const`, `parser` with
+// Only the MVP subset is accepted: `header`, `const`, serializable
+// `enum bit<N>`, `parser` with
 // `state` / `transition` / `transition select` (supports tuple match and
 // self-referencing states for chains). Constructs outside that subset
 // (`action`, `table`, `control`, `apply`, `extern`) are rejected with a
@@ -57,6 +58,7 @@ func (e *SyntaxError) Error() string {
 // BNF: input (start rule, Appendix G)
 type File struct {
 	Headers []*Header
+	Enums   []*Enum
 	Consts  []*Const
 	Externs []*Extern
 	Parsers []*Parser
@@ -128,13 +130,48 @@ type Header struct {
 	Pos         Position
 }
 
-// Field is a single member of a Header (`bit<N> name;`).
+// Field is a single member of a Header: `bit<N> name;`, or
+// `<enum> name;` for a previously declared `enum bit<N>`, in which case
+// Bits is the enum's width and Enum points at its declaration.
 //
 // BNF: structField (P4-16 Section 7.2.5 "Struct types")
 type Field struct {
 	Name string
 	Bits int
+	Enum *Enum // nil for a plain bit<N> field
 	Pos  Position
+}
+
+// Enum is a serializable `enum bit<N> E { A = 1, B = 2 }` declaration:
+// a set of named bit<N> values. The plain form `enum E { A, B }` has no
+// wire representation and is rejected.
+//
+// BNF: enumDeclaration, the typeRef alternative (P4-16 Section 7.2.1
+// "Enumeration types")
+type Enum struct {
+	Name    string
+	Bits    int
+	Members []EnumMember
+	Pos     Position
+}
+
+// EnumMember is one `NAME = <INT>` entry of an Enum.
+//
+// BNF: specifiedIdentifier (P4-16 Section 7.2.1)
+type EnumMember struct {
+	Name  string
+	Value uint64
+	Pos   Position
+}
+
+// Member returns the value of the member called name.
+func (e *Enum) Member(name string) (uint64, bool) {
+	for _, m := range e.Members {
+		if m.Name == name {
+			return m.Value, true
+		}
+	}
+	return 0, false
 }
 
 // Const is a `const bit<N> X = ...;` or `const bool X = true;` decl.
@@ -422,8 +459,11 @@ type Case struct {
 }
 
 // Match is one slot of a select case keyset — a literal integer, a
-// named integer const, a `_` wildcard, or a boolean literal (the
-// latter only meaningful for `<counter>.is_zero()` keys).
+// named integer const, an `<Enum>.<MEMBER>` value (folded into Value
+// while parsing, since an enum is declared before its use; Enum and
+// EnumMember keep the declaration so the arm can be checked against
+// the key's type), a `_` wildcard, or a boolean literal (the latter
+// only meaningful for `<counter>.is_zero()` keys).
 //
 // A named const arm (`SRV6_ROUTING_TYPE: ...`) parses with ConstName
 // set; a post-parse resolution pass (resolveConstMatches) looks the
@@ -441,5 +481,7 @@ type Match struct {
 	Bool       bool   // valid when IsBool
 	Value      uint64 // valid otherwise; folded from the named const after resolution
 	ConstName  string // non-empty before resolution when the arm names a const; kept for diagnostics
+	Enum       *Enum  // non-nil when the arm is `<Enum>.<MEMBER>`
+	EnumMember string // the member's name, valid when Enum != nil
 	Pos        Position
 }

@@ -4,23 +4,43 @@
 // and a self-referencing extension header chain terminated by
 // next_ext==0.
 
+// GTP-U message types (3GPP TS 29.281 §6.1, Table 6.1-1).
+enum bit<8> gtp_msg_type_t {
+    ECHO_REQUEST     = 1,
+    ECHO_RESPONSE    = 2,
+    ERROR_INDICATION = 26,
+    END_MARKER       = 254,
+    G_PDU            = 255,
+}
+
+// Next Extension Header Type values (3GPP TS 29.281 §5.2.1, Figure
+// 5.2.1-3). NONE ends the chain.
+enum bit<8> gtp_ext_type_t {
+    NONE                  = 0,
+    UDP_PORT              = 0x40,
+    RAN_CONTAINER         = 0x81,
+    NR_RAN_CONTAINER      = 0x84,
+    PDU_SESSION_CONTAINER = 0x85,
+    PDCP_PDU_NUMBER       = 0xc0,
+}
+
 header gtp_h {
-    bit<3>  version;
-    bit<1>  pt;
-    bit<1>  reserved;
-    bit<1>  e;
-    bit<1>  s;
-    bit<1>  pn;
-    bit<8>  msg_type;
-    bit<16> length;
-    bit<32> teid;
+    bit<3>         version;
+    bit<1>         pt;
+    bit<1>         reserved;
+    bit<1>         e;
+    bit<1>         s;
+    bit<1>         pn;
+    gtp_msg_type_t msg_type;
+    bit<16>        length;
+    bit<32>        teid;
 }
 
 // Present when any of E/S/PN is set.
 header gtp_opt_h {
-    bit<16> seq;
-    bit<8>  npdu;
-    bit<8>  next_ext;
+    bit<16>        seq;
+    bit<8>         npdu;
+    gtp_ext_type_t next_ext;
 }
 
 // Extension header (TS 29.281 §5.2.1): ext_length counts the whole
@@ -37,9 +57,9 @@ header gtp_opt_h {
 // 4-byte extensions (ext_length == 1).
 @kunai_variable_tail[len_field=ext_length, scale=4, min_total=4]
 header gtp_ext_h {
-    bit<8>  ext_length;
-    bit<16> ext_type;
-    bit<8>  next_ext;
+    bit<8>         ext_length;
+    bit<16>        ext_type;
+    gtp_ext_type_t next_ext;
 }
 
 // Dispatch from UDP: GTP-U uses destination port 2152.
@@ -64,15 +84,15 @@ parser GtpParser(packet_in pkt,
     state parse_opt {
         pkt.extract(opt);
         transition select(opt.next_ext) {
-            0: accept;
-            _: parse_ext;
+            gtp_ext_type_t.NONE: accept;
+            _:                   parse_ext;
         }
     }
     state parse_ext {
         pkt.extract(exts.next);
         transition select(exts.last.next_ext) {
-            0: accept;
-            _: parse_ext;
+            gtp_ext_type_t.NONE: accept;
+            _:                   parse_ext;
         }
     }
 }

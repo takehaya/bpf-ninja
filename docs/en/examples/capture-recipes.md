@@ -21,6 +21,18 @@ sudo bpf-ninja -i eth0 -c 10 \
 
 The command exits after printing 10 packets with destinations ending in `.443`.
 
+## Capture only initial TCP SYN packets
+
+Capture 10 connection-start packets to TCP port 443 that have `SYN` set and `ACK` clear.
+
+```sh
+sudo bpf-ninja -i eth0 -c 10 \
+  'eth/ipv4/tcp[dport==443] where tcp.flags & (SYN | ACK) == SYN' \
+  | tcpdump -n -r -
+```
+
+Only lines with `Flags [S]` appear, stopping after 10 packets. Check `--dsl-help tcp` or [All bundled protocols](../cli/generated/protocols.md) for the available constant names.
+
 ## Save traffic from one source IP address to pcap-ng
 
 Replace `192.0.2.2` with the IPv4 address of the sender you want to inspect.
@@ -94,7 +106,7 @@ Capture three ICMP echo requests. Once the capture exits, convert the raw files 
 
 ```sh
 sudo bpf-ninja -i eth0 -c 3 --raw-dump -w raw \
-  'eth/ipv4/icmp[type==8]'
+  'eth/ipv4/icmp[type==ECHO_REQUEST]'
 bpf-ninja convert -r 'raw.W*.cpu*.raw' -o raw.pcapng
 tcpdump -n -r raw.pcapng
 ```
@@ -109,7 +121,7 @@ Replace `eth0` with a dedicated test interface that has no XDP program attached.
 
 ```sh
 sudo bpf-ninja --mode xdp -i eth0 -c 3 -w match.pcapng \
-  'eth/ipv4/icmp[type==8]'
+  'eth/ipv4/icmp[type==ECHO_REQUEST]'
 ```
 
 Send pings to the interface from another host. Capture stops after three echo requests.

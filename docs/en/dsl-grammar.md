@@ -67,15 +67,15 @@ predicate      ::= field-path op value
                  | option-segment '.valid'                (* tcp[options.valid]: the option region is intact (D-029) *)
                  | field-path 'in' value-list             (* OR-chain of value / integer '..' integer; addresses and CIDRs allowed *)
                  | field-path 'in' '@' set-name           (* pinned-map set lookup *)
-                 | field-path 'has' flag-name             (* not supported by codegen (ErrNotImplemented); use bitwise & *)
 field-path     ::= field-name ('.' field-name)*            (* aux access: <aux>.<field>; options also as options.<NAME>.<field> *)
 field-name     ::= [a-z] [a-z0-9_]*
 op             ::= '==' | '!=' | '<' | '<=' | '>' | '>='
 value          ::= integer | ipv4 | ipv4-cidr | ipv6 | ipv6-cidr | mac
+                 | const-name                            (* a named constant declared by the field's enum bit<N> *)
 value-list     ::= '[' alternative (',' alternative)* ']'
 alternative    ::= value | integer '..' integer              (* range includes both ends; `in` only *)
 set-name       ::= [a-z] [a-z0-9_]*                        (* a set declared with --set NAME= *)
-flag-name      ::= [A-Z] [A-Z0-9_]*
+const-name     ::= [A-Za-z_] [A-Za-z0-9_]*               (* case-sensitive; e.g. SYN, ECHO_REQUEST *)
 integer        ::= '-'? ('0' [xX] [0-9a-fA-F]+ | '0' [oO] [0-7]+ | [0-9]+)    (* range: [-2^63, 2^64); no 0 before other decimal digits *)
 ipv4           ::= INT '.' INT '.' INT '.' INT              (* each INT: 0..255, no leading zeros *)
 ipv4-cidr      ::= ipv4 '/' INT                             (* INT: 0..32, host bits must be zero *)
@@ -89,7 +89,7 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* 6 colon-separated
 | `predicate` (cmp) | `predicate.go::parsePredicate` | `[dport==443]`, `[src!=fe80::1]`, `[opt.next_ext == 0]` |
 | `predicate` (in) | `predicate.go::parsePredicate` (`PredIn` branch) | `[dport in [80, 443]]`, `[dport in [80, 1000..2000]]` |
 | `predicate` (in @set) | `predicate.go::parsePredicate` (`PredInSet` branch) | `gtp[teid in @teids]`; for a composite key, `gtp[teid in @f, msg_type in @f]`, which names the same set once per key field and matches when the pair of values is one entry of `@f`. [Create and update set maps](cli/sets.md) describes composite keys |
-| `predicate` (has) | `predicate.go::parsePredicate` (`PredHas` branch) | `[flags has SYN]` *(codegen reject)* |
+| `predicate` (named constant) | `predicate.go::parsePredicate` | `tcp[flags == SYN]`, `icmp[type in [ECHO_REQUEST, ECHO_REPLY]]` |
 | `field-path` (1-part) | `predicate.go::parseFieldPath` | `dport` / `src` |
 | `field-path` (2-part = aux) | `predicate.go::parseFieldPath` | `opt.next_ext` (a field of the GTP auxiliary header) |
 | `field-path` (3/4-part = option) | `predicate.go::parseFieldPath` | `options.MSS.value`, `options.SACK.blocks[0].left`; a stack inside an option is reached through the option |
@@ -100,7 +100,9 @@ mac            ::= [0-9a-fA-F]{2} (':' [0-9a-fA-F]{2}){5}   (* 6 colon-separated
 
 Octal uses the `0o` prefix, and a decimal with a leading zero such as `010` is an error because readers disagree on 10 versus 8. Besides the `integer` spellings, range ends also accept `0b` binary and `_` between digits, as in `[dport in [1_000..0x7d0]]` for 1000 to 2000.
 
-The parser accepts `has`, but the code generator does not support it and returns `ErrNotImplemented`. Test flags in the where clause with bitwise `&`, as in `tcp.flags & 0x12 == 0x12` ([Kunai DSL types and operations (§6.1)](./dsl-types.md#61-arithmetic-operators-----------)).
+A `const-name` is a name declared by the vocabulary's `enum bit<N>` when the field has that type. `tcp[flags == SYN]` is the same predicate as `tcp[flags == 2]`. `bpf-ninja --dsl-help <proto>` lists the names of each field. The rules are in [Kunai DSL types and operations (§4.8)](./dsl-types.md#48-named-constants).
+
+There is no predicate that tests a flag. Test flags in the where clause with bitwise `&`, as in `tcp.flags & SYN != 0`. Write `tcp.flags & (SYN | ACK) == SYN` for SYN set and ACK clear ([Kunai DSL types and operations (§6.1)](./dsl-types.md#61-arithmetic-operators-----------)).
 
 CIDR special cases are listed below (see [Kunai DSL types and operations (§4.5)](./dsl-types.md#45-cidr-literals) for the type rules).
 
@@ -134,7 +136,8 @@ cmp-expr       ::= cmp-operand op cmp-operand
 cmp-operand    ::= arith-expr | network-literal
 arith-expr     ::= arith-term (('+' | '-' | '|' | '^') arith-term)*
 arith-term     ::= arith-factor (('*' | '/' | '%' | '&' | '<<' | '>>') arith-factor)*
-arith-factor   ::= ('-')? integer | wide-integer | field-ref | '(' arith-expr ')'
+arith-factor   ::= ('-')? integer | wide-integer | field-ref | const-name | '(' arith-expr ')'
+                                                                (* const-name = a named constant of the enum of the fields in the same comparison (dsl-types.md §4.8) *)
 wide-integer   ::= 'int<128>(' [0-9]+ ')'                    (* no spaces; range [0, 2^128); type Int<128> (D-038) *)
 field-ref      ::= ident index? ('.' ident index?)*           (* see field-ref shapes below *)
 index          ::= '[' (integer (':' integer)? | field-ref) ']'
@@ -248,7 +251,7 @@ This language describes the contents of `pkg/kunai/protocols/*.p4`. It is a stri
 
 ```ebnf
 file           ::= top-decl*
-top-decl       ::= header-decl | const-decl | extern-decl | parser-decl
+top-decl       ::= header-decl | enum-decl | const-decl | extern-decl | parser-decl
 extern-decl    ::= 'extern' ident '{' opaque-body '}'        (* body skipped; the vocab loader does not read it *)
 ```
 
@@ -262,18 +265,24 @@ The rejected keywords (`vocab/p4lite/lexer.go::rejectedKeywords`) are `action`, 
 
 ```ebnf
 header-decl    ::= 'header' ident '{' field+ '}'
-field          ::= 'bit' '<' INT '>' ident ';'
+field          ::= field-type ident ';'
+field-type     ::= 'bit' '<' INT '>' | ident                 (* ident = the name of an enum declared above *)
+enum-decl      ::= 'enum' 'bit' '<' INT '>' ident '{' enum-member (',' enum-member)* ','? '}'
+enum-member    ::= ident '=' integer
 ```
 
 | Production | Parser | Example |
 |---|---|---|
 | `header-decl` | `vocab/p4lite/parser.go::parseHeader` | `header eth_h { bit<48> dst; ... }` |
+| `enum-decl` | `vocab/p4lite/parser.go::parseEnum` | `enum bit<8> icmp_type_t { ECHO_REPLY = 0, ECHO_REQUEST = 8, }` |
 
 Limits:
 - N in `bit<N>` is 1..2048.
 - The bits of all fields add up to a whole number of bytes; the loader enforces this.
 - The primary header is named `<filename>_h`; for example, `mpls.p4` declares `mpls_h`.
-- The only field type is `bit<N>`. `int<N>`, `varbit<N>`, and `bool` fields are valid P4, but p4lite leaves them out and does not support them.
+- A field type is `bit<N>` or the name of an `enum bit<N>` declared above. `int<N>`, `varbit<N>`, and `bool` fields are valid P4, but p4lite leaves them out and does not support them.
+- `enum` is only the P4-16 serializable enum (`enum bit<N>`, N in 1..64). Every member needs a value, and the value must fit in `bit<N>`. The valueless `enum E { A, B }` and annotations on an enum are rejected.
+- A top-level name is unique in the file across headers, enums, consts, externs and parsers. An empty enum and two members of one name are rejected too. So is a member named `_`, a P4-16 keyword, or a word of the Kunai filter language such as `and`, `any` and `exists`.
 
 ### 2.3 Const
 
@@ -342,6 +351,8 @@ key            ::= ident ('.' ident)*                                           
                  | ident '.' 'is_zero' '(' ')'                                            (* pc.is_zero() — bool match-key, paired with `true` / `false` cases *)
 case           ::= case-keyset ':' transition-target ';'
 case-keyset    ::= integer | 'true' | 'false' | '_' | 'default'
+                 | ident                                                                 (* the name of a bit<N> const *)
+                 | ident '.' ident                                                       (* an enum member: gtp_ext_type_t.NONE *)
                  | '(' case-keyset (',' case-keyset)* ')'
 ```
 

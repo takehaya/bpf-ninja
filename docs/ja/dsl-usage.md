@@ -160,6 +160,17 @@ eth[dst==de:ad:be:ef:00:01]/ipv4/tcp               # MAC アドレス
 
 値には整数リテラル (10 進 / `0x` 16 進 / `0o` 8 進) とアドレス・CIDR を書けます。アドレスと CIDR は IPv4 (`10.0.0.1`)、IPv4 CIDR (`10.0.0.0/8`)、IPv6 (`fe80::1`)、IPv6 CIDR (`2001:db8::/32`)、MAC (`de:ad:be:ef:00:01`) に対応します。
 
+field に名前付き定数があれば、整数の代わりに名前を書けます。名前と値は `bpf-ninja --dsl-help tcp` のように protocol を指定すると一覧できます。
+
+```
+eth/ipv4/icmp[type == ECHO_REQUEST]                 # icmp[type == 8] と同じ
+eth/ipv4/icmp[type in [ECHO_REQUEST, ECHO_REPLY]]
+eth/ipv4/tcp[flags == SYN]                          # flags が SYN だけの packet
+eth/arp[oper == REQUEST]
+```
+
+名前は大文字と小文字を区別します。`tcp[flags == SYN]` は SYN+ACK の packet には一致しません。flag が立っているかは `where` 節の `&` で調べます。
+
 すべてのリテラルで `==` / `!=` が使えます。ordered な比較 (`<`、`<=`、`>`、`>=`) は整数リテラルと、IPv4 / IPv6 / MAC のアドレスリテラルで使えます。アドレスはワイヤ上のバイト列を符号なし整数として読んだ値で比べるので、`ipv4[src >= 128.0.0.0]` は最上位ビットが立つアドレスに一致します。CIDR は `==` / `!=` だけです。`where` 句のアドレスリテラルは `==` / `!=` だけで、順序比較は `int<128>(n)` のような整数リテラルで書きます。
 
 #### in と bit slice を使う
@@ -216,6 +227,18 @@ eth/ipv4/tcp where action == XDP_DROP            # exit mode 限定
 | bit 演算 | `&`, `\|`, `^`, `<<`, `>>` |
 | 論理 | `or`, `and`, `not` (`&&`/`\|\|` も可) |
 | カッコ | `(`, `)` |
+
+TCP の flag のような bit は `&` で検査します。名前付き定数は、同じ比較にある field のものを書けます。
+
+```
+eth/ipv4/tcp where tcp.flags & SYN != 0             # SYN が立っている
+eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN   # SYN が立ち、ACK は立っていない
+eth/ipv4/tcp where tcp.flags & (FIN | RST) != 0     # FIN か RST が立っている
+eth/ipv4/tcp where ipv4.flags & DF != 0             # 分割禁止 (DF)
+eth/ipv4/tcp where tcp.flags & SYN != 0 and ipv4.flags & DF != 0   # 比較ごとに field が決まる
+```
+
+1 つの比較に書ける名前付き定数は、1 つの定数の表の分だけです。表が同じ field なら、`outer.flags == inner.flags | DF` のように 1 つの比較で複数参照できます。表が同じとは、名前と値の並びが宣言順まで含めて一致することで、一致していれば別の enum の field でもかまいません。`tcp.flags` と `ipv4.flags` は表が異なるので、両方の定数を使うときは、最後の例のように比較を分けて `and` でつなぎます。
 
 IPv6 アドレス (`Int<128>`) の算術は `+` と `-` だけです。素の整数リテラルは 64 bit までなので、2⁶⁴ 以上の定数は `int<128>(10 進の値)` で書きます。
 
@@ -478,7 +501,7 @@ eth/ipv4@outer/udp/gtp/ipv4@inner/tcp where outer.dst == 0xc0a80101 and inner.tt
 
 ```bash
 # ICMP echo request だけ
-sudo bpf-ninja -i veth0 "eth/ipv4/icmp[type==8]"
+sudo bpf-ninja -i veth0 "eth/ipv4/icmp[type == ECHO_REQUEST]"
 
 # IPv6 TCP に絞って snaplen 256
 sudo bpf-ninja -i veth0 "eth/ipv6/tcp capture headers+128"

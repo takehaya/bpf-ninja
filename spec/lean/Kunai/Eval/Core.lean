@@ -109,16 +109,21 @@ def narrowInt (w : Nat) (n : Int) : Except String Nat :=
   else if n < 0 then pure ((2 : Int) ^ w + n).toNat
   else pure n.toNat
 
-/-- `lift(v)` against a field of width `w` (T-IntLit, T-IPv4Lit, T-IPv6Lit, T-MACLit). -/
-def liftValue (w : Nat) : Value → Except String Nat
-  | .int n => narrowInt w n
-  | .ipv4 a => if w == 32 then pure a.toNat else throw "ipv4 literal requires an Int<32> field"
-  | .ipv6 a => if w == 128 then pure a.toNat else throw "ipv6 literal requires an Int<128> field"
-  | .mac a => if w == 48 then pure a.toNat else throw "mac literal requires an Int<48> field"
+/-- `lift(v)` against a field `fs` (T-IntLit, T-IPv4Lit, T-IPv6Lit, T-MACLit):
+its width types the literal, and an identifier names one of its constants
+(D-051), which is then the integer it stands for. -/
+def liftValue (fs : FieldSpec) : Value → Except String Nat
+  | .int n => narrowInt fs.width n
+  | .ipv4 a => if fs.width == 32 then pure a.toNat else throw "ipv4 literal requires an Int<32> field"
+  | .ipv6 a => if fs.width == 128 then pure a.toNat else throw "ipv6 literal requires an Int<128> field"
+  | .mac a => if fs.width == 48 then pure a.toNat else throw "mac literal requires an Int<48> field"
   | .cidr4 .. => throw "cidr literal is not a plain value"
   | .cidr6 .. => throw "cidr literal is not a plain value"
   | .range .. => throw "range literal is only valid in `in [...]`"
-  | .ident s => throw s!"unsupported: identifier literal {s}"
+  | .ident s =>
+    match fs.const? s with
+    | some k => narrowInt fs.width k
+    | none => throw s!"{fs.name} has no named constant {s}"
 
 /-- `int<128>(n)`: the value must fit 128 bits. -/
 def wideLit (n : Nat) : Except String Nat :=
@@ -141,10 +146,10 @@ def Stop.ofExcept (e : Except String α) : Except Stop α :=
   | .ok a => pure a
   | .error r => throw (.illTyped r)
 
-/-- `op_c(n_f, lift(v))` for a field value `n` of width `w` (E-Pred-Cmp, E-W-LitCmp). -/
-def cmpValue (w : Nat) (n : Nat) (op : CmpOp) : Value → Except String Bool
-  | .cidr4 a k => cidrCmp w 32 n op a.toNat k
-  | .cidr6 a k => cidrCmp w 128 n op a.toNat k
-  | v => do pure (cmpNat op n (← liftValue w v))
+/-- `op_c(n_f, lift(v))` for a value `n` of the field `fs` (E-Pred-Cmp, E-W-LitCmp). -/
+def cmpValue (fs : FieldSpec) (n : Nat) (op : CmpOp) : Value → Except String Bool
+  | .cidr4 a k => cidrCmp fs.width 32 n op a.toNat k
+  | .cidr6 a k => cidrCmp fs.width 128 n op a.toNat k
+  | v => do pure (cmpNat op n (← liftValue fs v))
 
 end Kunai
