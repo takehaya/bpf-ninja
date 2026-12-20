@@ -94,7 +94,7 @@ It uses the ctx `offset` field as the result flag, which the main instructions s
 The callback sets the flag to 1 on a matching element for `any`, and on a non-matching element for `all`.
 After the call, `any` jumps to the failure label if the flag is 0, and `all` jumps to it if the flag is not 0.
 
-A capacity above `bpfLoopChainCap`, 32, is `ErrNotImplemented`.
+A stack with a capacity above `bpfLoopChainCap`, 32, uses static expansion, bounded by the maximum representable runtime element count.
 For a stack inside an option, the main instructions check the option's position; if the option is absent, they leave the flag at 0 and skip the loop.
 
 `all` is false when the number of elements the header declares exceeds the stack capacity.

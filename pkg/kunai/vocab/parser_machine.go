@@ -199,6 +199,7 @@ func computeAuxLayouts(states []*ParseState, entryIdx int, headerRefs map[string
 				HeaderName: hdr.Name,
 				HeaderRef:  hdr,
 				HeaderSize: headerSizeBits / 8,
+				Gating:     &AuxGating{Never: true},
 			}
 			continue
 		}
@@ -222,6 +223,7 @@ func computeAuxLayouts(states []*ParseState, entryIdx int, headerRefs map[string
 				HeaderSize:        headerSizeBits / 8,
 				IsDynamicEligible: true,
 				DynamicKindByte:   kind,
+				Extracted:         true,
 			}
 			continue
 		}
@@ -239,6 +241,7 @@ func computeAuxLayouts(states []*ParseState, entryIdx int, headerRefs map[string
 			OffsetInLayer: state.OffsetAtEntry,
 			HeaderSize:    headerSizeBits / 8,
 			Gating:        gating,
+			Extracted:     true,
 		}
 	}
 	return out, nil

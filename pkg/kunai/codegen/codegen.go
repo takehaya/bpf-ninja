@@ -364,34 +364,6 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 		return Output{}, err
 	}
 
-	where = foldBooleanConstantsForProgram(p, where)
-
-	// `where false` short-circuit: a filter whose where clause is
-	// constant-false never accepts a packet, so emit a minimal
-	// always-reject program and skip the chain entirely. Without
-	// this short-circuit the kernel verifier objects to the chain's
-	// bounds-check side effects becoming dead state once where false
-	// jumps over the accept tail (dsl-semantics.md §15.4 known corner
-	// case). Capture clauses are dropped because they fire only on
-	// the accept path that no packet will ever reach.
-	if isConstantFalseCondition(where) {
-		capInfo.NoPacketRead = true
-		// Always-reject: a single Mov + Ja gets us into the host's
-		// filter_result tail with R2=0. We deliberately do *not* emit
-		// the dsl_reject symbol landing — there's no Ja into it from
-		// this minimal stream, so leaving the dead-code Mov triggers
-		// the kernel verifier's "unreachable insn" rule.
-		return Output{
-			Main: asm.Instructions{
-				asm.Mov.Imm(asm.R2, 0),
-				asm.Ja.Label(filterResultLabel),
-			},
-			Capture:   capInfo,
-			Warnings:  cloneWarnings(p.Warnings),
-			WireFrame: !caps.Host.VlanInMetadata,
-		}, nil
-	}
-
 	insns := asm.Instructions{
 		// Initialise the layer offset register to 0 (scratch start).
 		// Each layer's genLayer appends its own trailing Add.Imm so
@@ -430,6 +402,33 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 		}
 		insns = append(insns, layerInsns...)
 		callbacks = append(callbacks, cb...)
+	}
+
+	// `where false` short-circuit: a filter whose where clause folds to
+	// constant false never accepts a packet, so after layer/predicate
+	// validation (sets, key widths, duplicate writes, chain limits)
+	// succeeds above, emit a minimal always-reject program. Without
+	// this short-circuit the kernel verifier objects to the chain's
+	// bounds-check side effects becoming dead state once where false
+	// jumps over the accept tail (dsl-semantics.md §15.4 known corner
+	// case). Capture clauses and set extractions are dropped because
+	// they fire only on the accept path that no packet will ever reach.
+	if isConstantFalseCondition(where) {
+		capInfo.NoPacketRead = true
+		// Always-reject: a single Mov + Ja gets us into the host's
+		// filter_result tail with R2=0. We deliberately do *not* emit
+		// the dsl_reject symbol landing — there's no Ja into it from
+		// this minimal stream, so leaving the dead-code Mov triggers
+		// the kernel verifier's "unreachable insn" rule.
+		return Output{
+			Main: asm.Instructions{
+				asm.Mov.Imm(asm.R2, 0),
+				asm.Ja.Label(filterResultLabel),
+			},
+			Capture:   capInfo,
+			Warnings:  cloneWarnings(p.Warnings),
+			WireFrame: !caps.Host.VlanInMetadata,
+		}, nil
 	}
 
 	// Where clause (optional): emit after layers so the chain has
@@ -492,11 +491,48 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 		WireFrame:   !caps.Host.VlanInMetadata,
 	}
 	// The loader resolves jumps by symbol over Main and Callbacks; a label
-	// placed twice would only fail at load, so refuse it here.
-	if _, err := out.Instructions().SymbolOffsets(); err != nil {
+	// placed twice or a jump displacement wider than int16 would only fail
+	// at marshal/load, so refuse it here.
+	allInsns := out.Instructions()
+	if _, err := allInsns.SymbolOffsets(); err != nil {
 		return Output{}, fmt.Errorf("codegen: %w", err)
 	}
+	if err := validateJumpDisplacements(allInsns); err != nil {
+		return Output{}, err
+	}
 	return out, nil
+}
+
+// validateJumpDisplacements checks that every resolved internal BPF jump
+// instruction's signed 16-bit relative offset (measured in 8-byte raw
+// instruction words, accounting for 16-byte LoadImm DWord instructions)
+// fits in [math.MinInt16, math.MaxInt16].
+func validateJumpDisplacements(insns asm.Instructions) error {
+	wordOffsets := make(map[string]int64)
+	var curOff int64
+	for _, ins := range insns {
+		if sym := ins.Symbol(); sym != "" {
+			wordOffsets[sym] = curOff
+		}
+		curOff += int64(ins.Size() / asm.InstructionSize)
+	}
+	curOff = 0
+	for _, ins := range insns {
+		sizeWords := int64(ins.Size() / asm.InstructionSize)
+		if ref := ins.Reference(); ref != "" && ins.OpCode.Class().IsJump() {
+			jop := ins.OpCode.JumpOp()
+			if jop != asm.Call && jop != asm.Exit {
+				if targetOff, ok := wordOffsets[ref]; ok {
+					delta := targetOff - curOff - 1
+					if delta < math.MinInt16 || delta > math.MaxInt16 {
+						return fmt.Errorf("%w: jump to %q spans %d instructions (exceeds 16-bit BPF jump limit %d)", ErrNotImplemented, ref, delta, math.MaxInt16)
+					}
+				}
+			}
+		}
+		curOff += sizeWords
+	}
+	return nil
 }
 
 // cloneWarnings returns a defensive copy of the resolver's warnings
@@ -2389,6 +2425,9 @@ func emitAuxGating(g *vocab.AuxGating, base layerAnchor, failLabel string) asm.I
 	if g == nil {
 		return nil
 	}
+	if g.Never {
+		return constantFail(failLabel)
+	}
 	insns := emitFieldLoad(base, g.ByteOff, asm.Byte)
 	insns = append(insns, asm.And.Imm(asm.R3, int32(g.Mask)))
 	switch g.Op {
@@ -2609,7 +2648,7 @@ func auxLoadEmitter(ref *ir.FieldRef, anchor layerAnchor, resolveSlot resolveAux
 			if delta != 0 {
 				insns = append(insns, asm.Add.Imm(asm.R2, delta))
 			}
-			insns = append(insns, boundedScalarLoad(asm.R3, asm.R0, asm.R2, asm.R1, size, failLabel)...)
+			insns = append(insns, boundedScalarLoad(asm.R3, asm.R0, asm.R2, asm.R1, size, dslReject)...)
 			return insns
 		}, nil
 	}

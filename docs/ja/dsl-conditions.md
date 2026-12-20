@@ -94,7 +94,7 @@ ctx の `offset` を結果の flag に使い、main の命令列が 0 にして�
 callback は、`any` では一致した要素で、`all` では一致しない要素で flag を 1 にします。
 呼び出しのあと、`any` は flag が 0 なら、`all` は flag が 0 でなければ失敗の label へ跳びます。
 
-容量が `bpfLoopChainCap` の 32 を超えると `ErrNotImplemented` になります。
+容量が `bpfLoopChainCap` の 32 を超える stack は静的な展開になり、実行時に取りうる要素数の上限までに絞られます。
 option の中の stack では、option の位置を main の命令列で確認し、option が無ければ loop を呼ばずに flag を 0 のままにします。
 
 `all` は、header が宣言する要素の数が stack の容量を超えると偽になります。

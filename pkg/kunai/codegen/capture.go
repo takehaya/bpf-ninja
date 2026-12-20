@@ -58,10 +58,12 @@ func computeCapture(p *ir.Program, topWhere *ir.Condition) (CaptureInfo, *ir.Con
 		}
 	}
 
+	merged = foldBooleanConstantsForProgram(p, merged)
+
 	// FilterMinPrefix bounds the bytes the *filter* itself must read,
 	// independent of the payload's MaxCapLen above. It's the max of
 	// (a) the chain's natural header prefix sum (covers dispatch reads
-	// through every layer), and (b) the merged where condition's
+	// through every layer), and (b) the folded merged where condition's
 	// rightmost field-byte offset. The tracing host uses this to size
 	// its scratch probe_read_kernel. Optimisation-only: on any analysis
 	// bail (quantified chain, het-alt, unresolved alt spec) leave it

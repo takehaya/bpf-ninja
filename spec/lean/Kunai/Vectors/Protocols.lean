@@ -1927,6 +1927,44 @@ vector whereAltCidr0OtherMember := {
   packet := ipv6TCP, expected := .reject,
   note := "alternation member /0 CIDR must NOT fold to true when another member matched" }
 
+def rrTruncPtrPkt : Packet :=
+  eth 0x0800 ++ ipv4 6 (ihl := 6) (options := [1, 1, 7, 2])
+def rrPtrEq1 : Where :=
+  cmp (.field ⟨[("ipv4", none), ("options", none), ("RR", none), ("pointer", none)]⟩) .eq (k 1)
+def ipv4SrcCidr0 : Where :=
+  .litCmp (fp ["ipv4", "src"]) .eq (.cidr4 0 0)
+
+vector whereRrTruncPtrOrCidr0 := {
+  id := "where-rr-trunc-ptr-or-cidr0",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.or rrPtrEq1 ipv4SrcCidr0) },
+  packet := rrTruncPtrPkt, expected := .reject,
+  note := "D-006 + D-019: RR.pointer past packet end rejects before RHS /0 CIDR" }
+vector whereCidr0OrRrTruncPtr := {
+  id := "where-cidr0-or-rr-trunc-ptr",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.or ipv4SrcCidr0 rrPtrEq1) },
+  packet := rrTruncPtrPkt, expected := .accept [],
+  note := "D-019: LHS /0 CIDR short-circuits RR.pointer packet-end reject" }
+vector whereNotRrTruncPtrAndNotCidr0 := {
+  id := "where-not-rr-trunc-ptr-and-not-cidr0",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.not (.and rrPtrEq1 (.not ipv4SrcCidr0))) },
+  packet := rrTruncPtrPkt, expected := .reject,
+  note := "D-006 + D-019: `x and false` must not fold away LHS packet-end reject under `not`" }
+vector typChainDepth33FoldedFalse := {
+  id := "typ-chain-depth-33-folded-false",
+  ast := { layers := [P "eth", .proto { name := "vlan", quant := .range 33 (some 33) }, P "ipv4"],
+           cond := some (.not ipv4SrcCidr0) },
+  packet := ethIPv4TCP, expected := .illTyped "chain depth 33 exceeds 32" }
+vector typInSetMissingFoldedFalse := {
+  id := "typ-inset-missing-folded-false",
+  ast := { layers := [P "eth", .proto { name := "ipv4", preds := [.inSet (f "src") "missing"] }],
+           cond := some (.not ipv4SrcCidr0) },
+  sets := [{ name := "known", width := 32, members := [0x0a000001] }],
+  packet := ethIPv4TCP, expected := .illTyped "undeclared set @missing" }
+vector whereEthSrcSliceCidr0 := {
+  id := "where-eth-src-slice-cidr0",
+  ast := { layers := [P "eth"], cond := some (.litCmp ⟨[("eth", none), ("src", some (.slice 12 44))]⟩ .eq (.cidr4 0 0)) },
+  packet := eth 0x0800, expected := .accept [] }
+
 def conformanceFixVectors : List Vector := [
   typBracketPrimIndex, typBracketAuxFieldIndex, typBracketStackFieldIndex, typBracketAuxExists,
   whereAnyBoolEqTrue, whereAllBoolEqMiss, whereAllBoolEqTrue,
@@ -1939,6 +1977,8 @@ def conformanceFixVectors : List Vector := [
   whereIpv4RrAnyCidr0Hit, whereIpv4RrAnyCidr0Miss,
   whereAnyDeadOptInQuantHit, whereAnyDeadOptInQuantMiss, whereFoldedDynIdxSubbyte,
   whereAnyCidr0DeadOptHit, whereAnyCidr0DeadOptMiss, whereAltCidr0OtherMember,
+  whereRrTruncPtrOrCidr0, whereCidr0OrRrTruncPtr, whereNotRrTruncPtrAndNotCidr0,
+  typChainDepth33FoldedFalse, typInSetMissingFoldedFalse, whereEthSrcSliceCidr0,
   typWhereIterFoldedAnd, typWhereIterFoldedOr, typWhereNestedAnySameStack, typWhereNestedAnyFolded,
   typWhereOptStackIterOutside, typWhereOptSegIndex, typWhereOptNameIndex, typWhereDynIdxCrossProto]
 

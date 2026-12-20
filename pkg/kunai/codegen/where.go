@@ -157,7 +157,7 @@ func (c *whereCtx) genBoolLit(w *ir.Condition, failLabel string) (asm.Instructio
 	if w.BoolLitValue {
 		return nil, nil
 	}
-	return asm.Instructions{asm.Ja.Label(failLabel)}, nil
+	return constantFail(failLabel), nil
 }
 
 // genBoolExists handles `where <aux>.exists`. Reuses the existing
@@ -554,12 +554,10 @@ func (c *whereCtx) genQuantUnroll(w *ir.Condition, acceptLabel, failLabel string
 	if err != nil {
 		return nil, err
 	}
-	// A push-counted stack holds at most one inline push plus one per
-	// walk iteration; entries past that bound never exist.
-	n := target.Capacity
-	if countSrc != nil && countSrc.Stack != "" {
-		n = min(n, pushBound(target.Layer.Spec, countSrc.Stack))
-	}
+	// Bound unroll iterations by the runtime count source's maximum
+	// representable element count: entries past that bound never exist
+	// on any packet.
+	n := quantUnrollBound(target, countSrc)
 	var insns asm.Instructions
 	for i := 0; i < n; i++ {
 		iterSkip := c.freshLabel("quant_skip")
@@ -587,6 +585,29 @@ func (c *whereCtx) genQuantUnroll(w *ir.Condition, acceptLabel, failLabel string
 // (vocab.ProtocolSpec.StackPushBound).
 func pushBound(spec *vocab.ProtocolSpec, stack string) int {
 	return spec.StackPushBound(stack)
+}
+
+// quantUnrollBound returns the maximum number of iterations genQuantUnroll
+// needs for target under countSrc: declared capacity clamped by the
+// largest count the runtime count source can produce.
+func quantUnrollBound(target *ir.QuantTarget, countSrc *quantCountSource) int {
+	n := target.Capacity
+	if countSrc == nil {
+		return n
+	}
+	switch {
+	case countSrc.Stack != "":
+		return min(n, pushBound(target.Layer.Spec, countSrc.Stack))
+	case countSrc.Owner != nil:
+		maxOwner := 0
+		if 255 >= countSrc.SubBefore {
+			maxOwner = (255 - countSrc.SubBefore) >> countSrc.RShAfter
+		}
+		return min(n, maxOwner)
+	case countSrc.Hdr != nil:
+		return min(n, max(0, 255+countSrc.Hdr.Addend))
+	}
+	return n
 }
 
 // genQuantIterBody clones the inner condition with the iterator
@@ -742,7 +763,10 @@ func (c *whereCtx) emitCountGuard(countSrc *quantCountSource, idx int, skipLabel
 // divided by the element size, must exceed idx. Shared by the where
 // clause's guard and the bracket predicates, which run after the walk.
 func emitOwnerCountGuard(slot int16, countSrc *quantCountSource, idx int, skipLabel string) asm.Instructions {
-	insns := emitDynamicAuxByteLoad(slot, countSrc.ByteOff, asm.Byte, skipLabel)
+	insns := append(
+		emitDynamicAuxEndWithBounds(slot, countSrc.ByteOff, 1, skipLabel, skipLabel),
+		asm.LoadMem(asm.R3, asm.R3, -1, asm.Byte),
+	)
 	return append(insns,
 		asm.JLT.Imm(asm.R3, int32(countSrc.SubBefore), skipLabel),
 		asm.Sub.Imm(asm.R3, int32(countSrc.SubBefore)),
@@ -956,8 +980,12 @@ func (c *whereCtx) genOr(w *ir.Condition, failLabel string) (asm.Instructions, e
 		return nil, err
 	}
 	if len(right) == 0 {
-		// Right unconditionally succeeds (no jump to failLabel); since
-		// where expressions are pure, `left or true` always succeeds.
+		// Right unconditionally succeeds (no jump to failLabel). If
+		// left can reject the packet (D-006 / D-019), run left first
+		// and land its local fail jumps (tryRight) onto or-success.
+		if referencesLabel(left, dslReject) {
+			return append(left, landingNoop(tryRight)), nil
+		}
 		c.callbacks = c.callbacks[:savedCallbacks]
 		return nil, nil
 	}
@@ -2508,10 +2536,12 @@ func (c *whereCtx) genOwnerBoundCIDRv4(w *ir.Condition, prelude asm.Instructions
 		return nil, fmt.Errorf("codegen: IPv4 CIDR prefix %d out of [0,32]", prefix)
 	}
 	if prefix == 0 {
+		insns := append(asm.Instructions{}, prelude...)
+		insns = append(insns, loadAt(0, asm.Word)...)
 		if w.LiteralOp == ast.CmpEq {
-			return prelude, nil
+			return insns, nil
 		}
-		return append(prelude, constantFail(failLabel)...), nil
+		return append(insns, constantFail(failLabel)...), nil
 	}
 	maskBE := uint32(0xFFFFFFFF) << (32 - prefix)
 	hostBE := binary.BigEndian.Uint32(w.LiteralValue.V4[:]) & maskBE
@@ -2542,10 +2572,13 @@ func (c *whereCtx) genOwnerBoundCIDRv6(w *ir.Condition, prelude asm.Instructions
 		return nil, fmt.Errorf("codegen: IPv6 CIDR prefix %d out of [0,128]", prefix)
 	}
 	if prefix == 0 {
+		insns := append(asm.Instructions{}, prelude...)
+		insns = append(insns, loadAt(0, asm.DWord)...)
+		insns = append(insns, loadAt(8, asm.DWord)...)
 		if w.LiteralOp == ast.CmpEq {
-			return prelude, nil
+			return insns, nil
 		}
-		return append(prelude, constantFail(failLabel)...), nil
+		return append(insns, constantFail(failLabel)...), nil
 	}
 	maskHighBE, maskLowBE := ipv6PrefixMaskBE(prefix)
 	hostHighBE := binary.BigEndian.Uint64(w.LiteralValue.V6[0:8]) & maskHighBE
@@ -2674,14 +2707,25 @@ func emitDynamicAuxByteLoad(slot int16, byteOff int, size asm.Size, failLabel st
 // emitDynamicAuxEnd is emitDynamicAuxByteLoad up to its load: it leaves
 // R3 = the address one past the n bytes at `slot + byteOff`, proved
 // inside the scratch window (boundedScalarEnd), so the caller loads at
-// R3-n .. R3-1. An absent option jumps to failLabel; R5 is clobbered.
+// R3-n .. R3-1. An absent option jumps to failLabel (D-027); a sighted
+// option whose field lies past the packet rejects (dslReject, D-006).
+// R5 is clobbered.
 func emitDynamicAuxEnd(slot int16, byteOff int, n int32, failLabel string) asm.Instructions {
+	return emitDynamicAuxEndWithBounds(slot, byteOff, n, failLabel, dslReject)
+}
+
+// emitDynamicAuxEndWithBounds separates the absent-option jump target
+// (slot == dynamicAuxSentinel) from the out-of-bounds target (field
+// past the scratch/packet end). Field reads pass dslReject for bounds
+// (D-006), while emitOwnerCountGuard passes skipLabel so an unreadable
+// owner length byte yields an empty stack (Eval/Where.lean stackEntries).
+func emitDynamicAuxEndWithBounds(slot int16, byteOff int, n int32, absentLabel, boundsLabel string) asm.Instructions {
 	insns := asm.Instructions{
 		asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord),
-		asm.JEq.Imm(asm.R3, dynamicAuxSentinel, failLabel),
+		asm.JEq.Imm(asm.R3, dynamicAuxSentinel, absentLabel),
 	}
-	insns = append(insns, foldOffsetIntoScalar(asm.R5, asm.R3, int32(byteOff), failLabel)...)
-	return append(insns, boundedScalarEnd(asm.R3, asm.R0, asm.R5, asm.R1, n, failLabel)...)
+	insns = append(insns, foldOffsetIntoScalar(asm.R5, asm.R3, int32(byteOff), boundsLabel)...)
+	return append(insns, boundedScalarEnd(asm.R3, asm.R0, asm.R5, asm.R1, n, boundsLabel)...)
 }
 
 // whereDynamicMultiByte emits the address compute (R5 = element

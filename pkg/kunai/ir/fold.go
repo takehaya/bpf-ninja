@@ -52,6 +52,9 @@ func foldWithMandatory(w *Condition, mandatory map[*LayerInstance]bool) *Conditi
 	if isGuaranteedTrueAtom(&c, mandatory) {
 		return boolLiteralAt(true, w.Pos)
 	}
+	if isGuaranteedFalseAtom(&c) {
+		return boolLiteralAt(false, w.Pos)
+	}
 	switch c.Kind {
 	case ast.WAny, ast.WAll:
 		if quantifierFoldsFalse(&c, mandatory) {
@@ -88,6 +91,12 @@ func isGuaranteedTrueAtom(c *Condition, mandatory map[*LayerInstance]bool) bool 
 	return false
 }
 
+func isGuaranteedFalseAtom(c *Condition) bool {
+	return c.Kind == ast.WAtomBoolExists &&
+		c.BoolField != nil && c.BoolField.Aux != nil &&
+		c.BoolField.Aux.Gating != nil && c.BoolField.Aux.Gating.Never
+}
+
 func isAlwaysExtractedExists(ref *FieldRef, mandatory map[*LayerInstance]bool) bool {
 	if ref == nil || ref.Aux == nil || ref.Aux.Gating != nil || ref.Aux.Stack != nil || ref.Aux.OwnerOption != nil {
 		return false
@@ -103,7 +112,7 @@ func isAlwaysExtractedExists(ref *FieldRef, mandatory map[*LayerInstance]bool) b
 		return false
 	}
 	layout := m.AuxLayouts[ref.Aux.OutParam]
-	return layout != nil && !layout.IsDynamicEligible
+	return layout != nil && layout.Extracted && !layout.IsDynamicEligible && layout.Gating == nil
 }
 
 // HasRuntimeStackCount reports whether the aux stack ref indexes has a
@@ -165,22 +174,95 @@ func quantifierFoldsFalse(w *Condition, mandatory map[*LayerInstance]bool) bool 
 	return iterRef != nil && !HasRuntimeStackCount(iterRef)
 }
 
+func canRejectPacket(w *Condition) bool {
+	if w == nil {
+		return false
+	}
+	switch w.Kind {
+	case ast.WAtomBoolLit, ast.WAtomAction, ast.WAtomBoolExists, ast.WAtomBoolValid:
+		return false
+	case ast.WAtomLiteralCmp:
+		return fieldRefCanReject(w.LiteralField)
+	case ast.WAtomArith:
+		return arithCanReject(w.ArithL) || arithCanReject(w.ArithR)
+	case ast.WNot, ast.WAny, ast.WAll:
+		return canRejectPacket(w.Inner)
+	case ast.WAnd, ast.WOr:
+		return canRejectPacket(w.Left) || canRejectPacket(w.Right)
+	case ast.WAtomBoolEq:
+		return canRejectPacket(w.BoolL) || canRejectPacket(w.BoolR)
+	}
+	return true
+}
+
+func arithCanReject(a *ArithExpr) bool {
+	if a == nil {
+		return false
+	}
+	if a.Kind == ast.ArithField {
+		return fieldRefCanReject(a.Field)
+	}
+	return arithCanReject(a.Left) || arithCanReject(a.Right)
+}
+
+// fieldRefCanReject reports whether reading ref at where-evaluation time
+// can fail packet bounds (D-006) rather than evaluating to absent (D-027).
+// Primary header fields are already bounded by layer extraction, and aux
+// headers extracted via `extract(...)` were bounded when extracted.
+// Advance-only options (e.g. RR), owner-bound option stacks, and
+// declare-only @kunai_stack_count stacks without parser extraction can
+// reference bytes beyond the packet end and must not be discarded by
+// `x or true` / `x and false` folding.
+func fieldRefCanReject(ref *FieldRef) bool {
+	if ref == nil || ref.Aux == nil {
+		return false
+	}
+	if ref.Aux.OwnerOption != nil {
+		return true
+	}
+	if ref.Layer == nil || ref.Layer.Spec == nil || ref.Layer.Spec.ParseStateMachine == nil {
+		return false
+	}
+	m := ref.Layer.Spec.ParseStateMachine
+	if ref.Aux.Stack == nil {
+		layout := m.AuxLayouts[ref.Aux.OutParam]
+		return layout != nil && !layout.Extracted && (layout.Gating == nil || !layout.Gating.Never)
+	}
+	return ref.Layer.Spec.StackCounts[ref.Aux.OutParam] != nil && ref.Layer.Spec.StackPushBound(ref.Aux.OutParam) == 0
+}
+
 func foldJunction(c *Condition) (folded *Condition, ok bool) {
-	for _, pair := range [][2]*Condition{{c.Left, c.Right}, {c.Right, c.Left}} {
-		if !isBoolLiteral(pair[0]) {
-			continue
-		}
-		v := pair[0].BoolLitValue
+	if isBoolLiteral(c.Left) {
+		v := c.Left.BoolLitValue
 		if c.Kind == ast.WAnd {
 			if !v {
 				return boolLiteralAt(false, c.Pos), true
 			}
-			return pair[1], true
+			return c.Right, true
 		}
 		if v {
 			return boolLiteralAt(true, c.Pos), true
 		}
-		return pair[1], true
+		return c.Right, true
+	}
+	if !isBoolLiteral(c.Right) {
+		return nil, false
+	}
+	v := c.Right.BoolLitValue
+	if c.Kind == ast.WAnd {
+		if v {
+			return c.Left, true
+		}
+		if !canRejectPacket(c.Left) {
+			return boolLiteralAt(false, c.Pos), true
+		}
+		return nil, false
+	}
+	if !v {
+		return c.Left, true
+	}
+	if !canRejectPacket(c.Left) {
+		return boolLiteralAt(true, c.Pos), true
 	}
 	return nil, false
 }
