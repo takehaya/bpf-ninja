@@ -237,6 +237,9 @@ func (r *resolver) resolveUnqualifiedField(fp *ast.FieldPath, layer *ir.LayerIns
 	var ref *ir.FieldRef
 	switch len(fp.Parts) {
 	case 1:
+		if hasIndexAt(fp, 0) {
+			return nil, errorf(fp.Pos, "primary-header field %q does not accept an index", fp.Parts[0])
+		}
 		name := fp.Parts[0]
 		f, ok := layer.Spec.FindField(name)
 		if !ok {
@@ -244,6 +247,9 @@ func (r *resolver) resolveUnqualifiedField(fp *ast.FieldPath, layer *ir.LayerIns
 		}
 		ref = &ir.FieldRef{Layer: layer, Field: f}
 	case 2:
+		if hasIndexAt(fp, 1) {
+			return nil, errorf(fp.Pos, "index on trailing field %q is not supported", fp.Parts[1])
+		}
 		// `<stack>[N].<field>` binds a fixed stack element; the bare
 		// `<aux>.<field>` (no index) routes to the single-aux / iterator
 		// resolver as before.
@@ -254,6 +260,9 @@ func (r *resolver) resolveUnqualifiedField(fp *ast.FieldPath, layer *ir.LayerIns
 		}
 		if err != nil {
 			return nil, err
+		}
+		if ref.IsExistsCheck() {
+			return nil, errorf(fp.Pos, "%s.%s.exists is a Bool atom of a where clause, not a field to compare", layer.Spec.Name, fp.Parts[0])
 		}
 	case 3, 4:
 		ref, err = r.resolveOptionPath(layer, fp)

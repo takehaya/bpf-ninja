@@ -331,7 +331,9 @@ xdp_entry	eth/ipv4/udp/geneve[vni == 100]	-	code=4cfa086548887ea1 meta=5ee214e8b
 xdp_entry	eth/ipv4/udp/geneve[vni == 101]	-	code=5da814a9ab766d27 meta=5ee214e8b4c27377 main=150 cb=0
 xdp_entry	eth/ipv4/udp/geneve[vni in @vnis]	vnis:32	code=450859acdf1fa48a meta=2a1a4735196b7583 main=148 cb=0
 xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp	-	code=dae2e4faa3b394eb meta=5ee214e8b4c27377 main=329 cb=52
+xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where all((gtp.exts.next_ext == NONE) == true)	-	code=25daf04666cbccd1 meta=5ee214e8b4c27377 main=1017 cb=55
 xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where all(gtp.exts.next_ext == NONE)	-	code=cb7092c1f3686ad1 meta=5ee214e8b4c27377 main=945 cb=55
+xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where any((gtp.exts.next_ext == NONE) == true)	-	code=2e7a5a39137ace76 meta=5ee214e8b4c27377 main=1028 cb=55
 xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)	-	code=cbb28ae62894611a meta=5ee214e8b4c27377 main=956 cb=55
 xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where gtp.exts[0].ext_type == 1	-	code=95117671a689e147 meta=5ee214e8b4c27377 main=349 cb=55
 xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where gtp.exts[0].next_ext == PDU_SESSION_CONTAINER	-	code=86573e7d8f9011f9 meta=5ee214e8b4c27377 main=348 cb=55

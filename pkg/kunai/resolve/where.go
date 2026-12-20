@@ -11,8 +11,24 @@ import (
 )
 
 // resolveWhere converts an ast.WhereExpr tree to ir.Condition, binding
-// field references inside arithmetic atoms to layers via FieldRef.
+// field references inside arithmetic atoms to layers via FieldRef and
+// validating that every index-less stack iterator is bound by an
+// enclosing any/all quantifier.
 func (r *resolver) resolveWhere(w *ast.WhereExpr) (*ir.Condition, error) {
+	c, err := r.resolveWhereNode(w)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.bindQuantifiers(c, nil); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// resolveWhereNode recursively translates an ast.WhereExpr subtree into
+// ir.Condition; quantifier binding and unbound-iterator checking run
+// top-down in bindQuantifiers once the tree is built.
+func (r *resolver) resolveWhereNode(w *ast.WhereExpr) (*ir.Condition, error) {
 	if w == nil {
 		return nil, nil
 	}
@@ -22,7 +38,7 @@ func (r *resolver) resolveWhere(w *ast.WhereExpr) (*ir.Condition, error) {
 	case ast.WOr, ast.WAnd:
 		c.Left, c.Right, err = r.resolveWherePair(w.Left, w.Right)
 	case ast.WNot:
-		c.Inner, err = r.resolveWhere(w.Inner)
+		c.Inner, err = r.resolveWhereNode(w.Inner)
 	case ast.WAtomArith:
 		return r.resolveWhereArith(w, c)
 	case ast.WAtomLiteralCmp:
@@ -33,7 +49,7 @@ func (r *resolver) resolveWhere(w *ast.WhereExpr) (*ir.Condition, error) {
 	case ast.WAtomAction:
 		err = r.resolveWhereAction(w, c)
 	case ast.WAny, ast.WAll:
-		err = r.resolveWhereQuant(w, c)
+		c.Inner, err = r.resolveWhereNode(w.Inner)
 	case ast.WAtomBoolLit:
 		c.BoolLitValue = w.BoolLitValue
 	case ast.WAtomBoolExists:
@@ -54,11 +70,11 @@ func (r *resolver) resolveWhere(w *ast.WhereExpr) (*ir.Condition, error) {
 // resolveWherePair resolves the two operands of a binary where node,
 // left first; the right operand is not resolved when the left fails.
 func (r *resolver) resolveWherePair(left, right *ast.WhereExpr) (*ir.Condition, *ir.Condition, error) {
-	l, err := r.resolveWhere(left)
+	l, err := r.resolveWhereNode(left)
 	if err != nil {
 		return nil, nil, err
 	}
-	rt, err := r.resolveWhere(right)
+	rt, err := r.resolveWhereNode(right)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -205,6 +221,9 @@ func (r *resolver) resolveWhereNamedConstCmp(w *ast.WhereExpr, c *ir.Condition) 
 // atom into c, checking the literal's shape against the field and the
 // operator against the literal's kind.
 func (r *resolver) resolveWhereLiteralCmp(w *ast.WhereExpr, c *ir.Condition) error {
+	if w.LiteralValue == nil {
+		return errorf(w.Pos, "internal: nil literal value")
+	}
 	ref, err := r.resolveQualifiedField(w.LiteralField)
 	if err != nil {
 		return err
@@ -244,25 +263,116 @@ func (r *resolver) resolveWhereAction(w *ast.WhereExpr, c *ir.Condition) error {
 	return nil
 }
 
-// resolveWhereQuant resolves an any/all quantifier into c: the inner
-// expression, then the aux header stack it iterates.
-func (r *resolver) resolveWhereQuant(w *ast.WhereExpr, c *ir.Condition) error {
-	inner, err := r.resolveWhere(w.Inner)
-	if err != nil {
-		return err
+type quantStackKey struct {
+	layer    *ir.LayerInstance
+	outParam string
+}
+
+// bindQuantifiers walks a resolved condition top-down, binding each
+// any/all quantifier to the single unbound aux header stack referenced
+// inside it and rejecting any index-less stack iterator that appears
+// outside a quantifier that binds its stack (spec Eval/Check.lean
+// checkRef / checkWhere). Running this pass in the resolver ensures
+// boolean constant folding in codegen cannot hide an unbound iterator.
+func (r *resolver) bindQuantifiers(c *ir.Condition, bound []quantStackKey) error {
+	if c == nil {
+		return nil
 	}
-	c.Inner = inner
-	// The inner expression must reference exactly one aux header
-	// stack with no explicit index; that stack becomes the
-	// iteration target. Single-aux refs and primary fields stay
-	// constant within the iteration. We materialise the target
-	// here so codegen does not have to walk the IR again.
-	target, err := r.findQuantTarget(inner, w.Pos)
-	if err != nil {
-		return err
+	switch c.Kind {
+	case ast.WOr, ast.WAnd:
+		if err := r.bindQuantifiers(c.Left, bound); err != nil {
+			return err
+		}
+		return r.bindQuantifiers(c.Right, bound)
+	case ast.WNot:
+		return r.bindQuantifiers(c.Inner, bound)
+	case ast.WAtomBoolEq:
+		if err := r.bindQuantifiers(c.BoolL, bound); err != nil {
+			return err
+		}
+		return r.bindQuantifiers(c.BoolR, bound)
+	case ast.WAny, ast.WAll:
+		target, key, err := r.findQuantTarget(c.Inner, bound, c.Pos)
+		if err != nil {
+			return err
+		}
+		c.QuantTarget = target
+		nextBound := append(bound[:len(bound):len(bound)], key)
+		return r.bindQuantifiers(c.Inner, nextBound)
 	}
-	c.QuantTarget = target
+	var unbound *ir.FieldRef
+	ir.WalkConditionFieldRefs(c, func(ref *ir.FieldRef) {
+		if unbound != nil || ref == nil || ref.Aux == nil || ref.Aux.Stack == nil || !ref.Aux.Stack.IsIterator {
+			return
+		}
+		if !slices.Contains(bound, quantStackKey{layer: ref.Layer, outParam: ref.Aux.OutParam}) {
+			unbound = ref
+		}
+	})
+	if unbound != nil {
+		return errorf(c.Pos, "index-less stack reference %s outside any/all (use `[N]` or wrap in `any(...)` / `all(...)`)", fieldRefPath(unbound))
+	}
 	return nil
+}
+
+// findQuantTarget locates the single unbound aux header stack the inner
+// expression iterates over: a FieldRef whose Aux.Stack is set with
+// IsIterator true (no explicit index = the quantifier's iteration
+// variable) and whose (layer, outParam) is not already bound by an
+// enclosing quantifier. The same stack may be referenced more than once
+// — every such ref reads the current element per iteration (e.g.
+// `addr == X or addr == Y`). Indexed refs and primary fields stay
+// constant within the iteration. Zero unbound iterator refs, or refs to
+// two distinct unbound stacks (which would demand two iteration
+// dimensions), are rejected here so the error carries position info.
+//
+// Stack identity is (owning layer, out param), not the out param
+// alone: distinct protocols can expose a stack under the same name
+// (ipv6 and gtp both declare `out ... exts`), so `any(ipv6.exts... or
+// gtp.exts...)` is two iteration dimensions despite sharing the
+// "exts" out param. The owning layer must therefore be part of the
+// comparison.
+func (r *resolver) findQuantTarget(c *ir.Condition, bound []quantStackKey, pos ast.Position) (*ir.QuantTarget, quantStackKey, error) {
+	var found *ir.FieldRef
+	var foundKey quantStackKey
+	multiple := false
+	ir.WalkConditionFieldRefs(c, func(ref *ir.FieldRef) {
+		if ref == nil || ref.Aux == nil || ref.Aux.Stack == nil {
+			return
+		}
+		// Iterator refs (no [index] inside any/all) are the
+		// quantifier's iteration variable. Static / dynamic
+		// indexed refs already pin a specific element and are
+		// not iteration targets.
+		if !ref.Aux.Stack.IsIterator {
+			return
+		}
+		key := quantStackKey{layer: ref.Layer, outParam: ref.Aux.OutParam}
+		if slices.Contains(bound, key) {
+			return
+		}
+		if found == nil {
+			found = ref
+			foundKey = key
+		} else if key != foundKey {
+			multiple = true
+		}
+	})
+	if found == nil {
+		return nil, quantStackKey{}, errorf(pos, "any/all requires exactly one aux header stack reference inside (e.g. `any(srv6.segments.addr == X)`)")
+	}
+	if multiple {
+		return nil, quantStackKey{}, errorf(pos, "any/all iterates a single aux header stack, but the inner expression references more than one (the same stack may be referenced multiple times, but not two different stacks)")
+	}
+	a := found.Aux
+	return &ir.QuantTarget{
+		Layer:         found.Layer,
+		OutParam:      a.OutParam,
+		HeaderName:    a.HeaderName,
+		OffsetInLayer: a.OffsetInLayer,
+		ElemSize:      a.HeaderSize,
+		Capacity:      a.Stack.Capacity,
+	}, foundKey, nil
 }
 
 // resolveWhereBoolExists resolves a `<aux>.exists` Bool atom to the
@@ -328,59 +438,6 @@ func (r *resolver) resolveWhereBoolEq(w *ast.WhereExpr, c *ir.Condition) error {
 	c.BoolR = right
 	c.BoolEqOp = w.BoolEqOp
 	return nil
-}
-
-// findQuantTarget locates the single aux header stack the inner
-// expression iterates over: a FieldRef whose Aux.Stack is set with
-// IsIterator true (no explicit index = the quantifier's iteration
-// variable). The same stack may be referenced more than once — every
-// such ref reads the current element per iteration (e.g.
-// `addr == X or addr == Y`). Indexed refs and primary fields stay
-// constant within the iteration. Zero iterator refs, or refs to two
-// distinct stacks (which would demand two iteration dimensions), are
-// rejected here so the error carries position info.
-//
-// Stack identity is (owning layer, out param), not the out param
-// alone: distinct protocols can expose a stack under the same name
-// (ipv6 and gtp both declare `out ... exts`), so `any(ipv6.exts... or
-// gtp.exts...)` is two iteration dimensions despite sharing the
-// "exts" out param. The owning layer must therefore be part of the
-// comparison.
-func (r *resolver) findQuantTarget(c *ir.Condition, pos ast.Position) (*ir.QuantTarget, error) {
-	var found *ir.FieldRef
-	multiple := false
-	ir.WalkConditionFieldRefs(c, func(ref *ir.FieldRef) {
-		if ref == nil || ref.Aux == nil || ref.Aux.Stack == nil {
-			return
-		}
-		// Iterator refs (no [index] inside any/all) are the
-		// quantifier's iteration variable. Static / dynamic
-		// indexed refs already pin a specific element and are
-		// not iteration targets.
-		if !ref.Aux.Stack.IsIterator {
-			return
-		}
-		if found == nil {
-			found = ref
-		} else if ref.Layer != found.Layer || ref.Aux.OutParam != found.Aux.OutParam {
-			multiple = true
-		}
-	})
-	if found == nil {
-		return nil, errorf(pos, "any/all requires exactly one aux header stack reference inside (e.g. `any(srv6.segments.addr == X)`)")
-	}
-	if multiple {
-		return nil, errorf(pos, "any/all iterates a single aux header stack, but the inner expression references more than one (the same stack may be referenced multiple times, but not two different stacks)")
-	}
-	a := found.Aux
-	return &ir.QuantTarget{
-		Layer:         found.Layer,
-		OutParam:      a.OutParam,
-		HeaderName:    a.HeaderName,
-		OffsetInLayer: a.OffsetInLayer,
-		ElemSize:      a.HeaderSize,
-		Capacity:      a.Stack.Capacity,
-	}, nil
 }
 
 // resolveArith converts an ast.ArithExpr to ir.ArithExpr, binding every
@@ -572,8 +629,8 @@ func resolveOptionField(layer *ir.LayerInstance, optName, tail string, fp *ast.F
 // protocol's HeaderStacks bound to NAME via OwnerOption. Static indices
 // are bounds-checked against Capacity at resolve time; dynamic indices
 // resolve to a primary-header byte field; the iterator form returns a
-// FieldRef with Stack.IsIterator = true (codegen surfaces a clear error
-// if such a ref escapes its enclosing any/all).
+// FieldRef with Stack.IsIterator = true (bindQuantifiers rejects an
+// iterator ref outside an enclosing any/all).
 func (r *resolver) resolveOptionStackField(layer *ir.LayerInstance, optName, stackName string, idx *ast.IndexExpr, fieldName string, fp *ast.FieldPath) (*ir.FieldRef, error) {
 	machine := layer.Spec.ParseStateMachine
 	if machine == nil || len(machine.AuxLayouts) == 0 {
@@ -659,8 +716,8 @@ func indexAt(fp *ast.FieldPath, i int) *ast.IndexExpr {
 // resolveAuxStackIterField handles `<qualifier>.<stackName>.<field>`
 // without an index — this is the iteration form, valid only inside
 // an enclosing any/all quantifier. The returned FieldRef carries
-// StackIndex.IsIterator = true; codegen surfaces an error if such a
-// ref appears outside a quantifier.
+// StackIndex.IsIterator = true; bindQuantifiers rejects an iterator
+// ref outside an enclosing any/all.
 func resolveAuxStackIterField(layer *ir.LayerInstance, stack *vocab.HeaderStack, stackName, fieldName string, fp *ast.FieldPath) (*ir.FieldRef, error) {
 	field, bitOff, ok := headerField(stack.HeaderRef, fieldName)
 	if !ok {
@@ -835,11 +892,11 @@ func resolvePrimaryField(layer *ir.LayerInstance, fieldName string, fp *ast.Fiel
 // When the aux name is a stack rather than a single aux, the field
 // is treated as an iteration variable: the returned FieldRef carries
 // StackIndex.IsIterator = true, which is only valid inside an
-// enclosing `any(...)` / `all(...)` quantifier. Codegen surfaces an
-// error if such a ref escapes a quantifier so silent miscomputes
-// can't slip in. Bracket-form predicates do not allow iterator refs
-// (the bracket itself does not iterate); resolveBracketPredicate
-// detects iterator refs and returns a clear error.
+// enclosing `any(...)` / `all(...)` quantifier. bindQuantifiers rejects
+// any iterator ref outside an enclosing quantifier. Bracket-form
+// predicates do not allow iterator refs (the bracket itself does not
+// iterate); resolveBracketPredicate detects iterator refs and returns
+// a clear error.
 // checkStackNotInOption refuses a stack inside an option named without
 // it: it sits behind the option the walk locates and is reached through
 // `<option_segment>.<NAME>` (spec resolveRest), indexed or not.

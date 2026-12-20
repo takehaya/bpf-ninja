@@ -1734,9 +1734,74 @@ def namedConstVectors : List Vector := [
   typConstOtherField, typConstOtherEnum, typConstCase, typConstInList, typConstSliceBracket, typConstSliceWhere,
   typConstAmbiguous, typConstAmbiguousPlain, typConstBare, typConstUnknownWhere, typConstNoEnumWhere, typConstFieldFirst, typConstQuant]
 
+/-! ## Conformance regression vectors (bracket field indexes / `.exists`, quantifier `BoolEq`, resolver-time iterator binding) -/
+
+vector typBracketPrimIndex := {
+  id := "typ-bracket-prim-index",
+  ast := tcpPred (.cmp ⟨[("flags", some (.nat 999))]⟩ .eq (.int 2)),
+  expected := .illTyped "field flags does not take an index" }
+vector typBracketAuxFieldIndex := {
+  id := "typ-bracket-aux-field-index",
+  ast := sctpPred (.cmp ⟨[("chunk", none), ("type", some (.nat 7))]⟩ .eq (.int 1)),
+  packet := sctpPkt sctpInit,
+  expected := .illTyped "field type does not take an index" }
+vector typBracketStackFieldIndex := {
+  id := "typ-bracket-stack-field-index",
+  ast := gtpPred (.cmp ⟨[("exts", some (.nat 0)), ("next_ext", some (.nat 0))]⟩ .eq (.int 0)),
+  packet := gtpPduPkt,
+  expected := .illTyped "field next_ext does not take an index" }
+vector typBracketAuxExists := {
+  id := "typ-bracket-aux-exists",
+  ast := gtpPred (.cmp (fp ["opt", "exists"]) .eq (.int 1)),
+  packet := gtpPduPkt,
+  expected := .illTyped "unknown field gtp_opt_h.exists" }
+vector whereAnyBoolEqTrue := {
+  id := "where-any-booleq-true",
+  ast := { layers := gtpL, cond := some (.any (.boolEq (cmp gtpExtsNext .eq (nc "NONE")) .eq (.boolLit true))) },
+  packet := gtpPduPkt, expected := .accept [],
+  note := "BoolEq inside any() rebinds the stack iterator inside BoolL/BoolR" }
+vector whereAllBoolEqMiss := {
+  id := "where-all-booleq-miss",
+  ast := { layers := gtpL, cond := some (.all (.boolEq (cmp gtpExtsNext .eq (nc "NONE")) .eq (.boolLit true))) },
+  packet := gtpTwoExtPkt, expected := .reject,
+  note := "first extension has next_ext = 0x85, so all((... == NONE) == true) rejects" }
+vector whereAllBoolEqTrue := {
+  id := "where-all-booleq-true",
+  ast := { layers := gtpL, cond := some (.all (.boolEq (cmp gtpExtsNext .eq (nc "NONE")) .eq (.boolLit true))) },
+  packet := gtpPduPkt, expected := .accept [] }
+vector typWhereIterFoldedAnd := {
+  id := "typ-where-iter-folded-and",
+  ast := { layers := gtpL, cond := some (.and (.boolLit false) (cmp gtpExtsNext .eq (k 0))) },
+  packet := gtpPduPkt,
+  expected := .illTyped "index-less stack reference gtp.exts outside any/all" }
+vector typWhereIterFoldedOr := {
+  id := "typ-where-iter-folded-or",
+  ast := { layers := gtpL, cond := some (.or (.boolLit true) (cmp gtpExtsNext .eq (k 0))) },
+  packet := gtpPduPkt,
+  expected := .illTyped "index-less stack reference gtp.exts outside any/all" }
+vector typWhereNestedAnySameStack := {
+  id := "typ-where-nested-any-same-stack",
+  ast := { layers := gtpL, cond := some (.any (.any (cmp gtpExtsNext .eq (k 0)))) },
+  packet := gtpPduPkt,
+  expected := .illTyped "any/all needs exactly one index-less stack reference" }
+vector typWhereNestedAnyFolded := {
+  id := "typ-where-nested-any-folded",
+  ast := { layers := gtpL, cond := some (.or (.boolLit true) (.any (.any (cmp gtpExtsNext .eq (k 0))))) },
+  packet := gtpPduPkt,
+  expected := .illTyped "any/all needs exactly one index-less stack reference" }
+vector typWhereOptStackIterOutside := {
+  id := "typ-where-opt-stack-iter-outside",
+  ast := W (cmp (.field ⟨[("tcp", none), ("options", none), ("SACK", none), ("blocks", none), ("left", none)]⟩) .eq (k 0)),
+  expected := .illTyped "index-less stack reference tcp.blocks outside any/all" }
+
+def conformanceFixVectors : List Vector := [
+  typBracketPrimIndex, typBracketAuxFieldIndex, typBracketStackFieldIndex, typBracketAuxExists,
+  whereAnyBoolEqTrue, whereAllBoolEqMiss, whereAllBoolEqTrue,
+  typWhereIterFoldedAnd, typWhereIterFoldedOr, typWhereNestedAnySameStack, typWhereNestedAnyFolded, typWhereOptStackIterOutside]
+
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
     ++ ahVectors ++ pimVectors ++ vrrpVectors ++ rarpVectors ++ pppoeVectors ++ qinqStackVectors
-    ++ wideFieldIntVectors ++ namedConstVectors
+    ++ wideFieldIntVectors ++ namedConstVectors ++ conformanceFixVectors
 
 end Kunai

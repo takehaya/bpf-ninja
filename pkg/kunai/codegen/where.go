@@ -789,47 +789,35 @@ func cloneConditionWithRebind(c *ir.Condition, target *ir.QuantTarget, idx uint6
 		return nil, nil
 	}
 	cp := *c
-	if c.LiteralField != nil {
-		ref, err := rebindFieldRef(c.LiteralField, target, idx)
+	for _, slot := range [2]**ir.FieldRef{&cp.LiteralField, &cp.BoolField} {
+		if *slot == nil {
+			continue
+		}
+		ref, err := rebindFieldRef(*slot, target, idx)
 		if err != nil {
 			return nil, err
 		}
-		cp.LiteralField = ref
+		*slot = ref
 	}
-	if c.ArithL != nil {
-		al, err := cloneArithWithRebind(c.ArithL, target, idx)
+	for _, slot := range [2]**ir.ArithExpr{&cp.ArithL, &cp.ArithR} {
+		if *slot == nil {
+			continue
+		}
+		a, err := cloneArithWithRebind(*slot, target, idx)
 		if err != nil {
 			return nil, err
 		}
-		cp.ArithL = al
+		*slot = a
 	}
-	if c.ArithR != nil {
-		ar, err := cloneArithWithRebind(c.ArithR, target, idx)
+	for _, slot := range [5]**ir.Condition{&cp.Left, &cp.Right, &cp.Inner, &cp.BoolL, &cp.BoolR} {
+		if *slot == nil {
+			continue
+		}
+		sub, err := cloneConditionWithRebind(*slot, target, idx)
 		if err != nil {
 			return nil, err
 		}
-		cp.ArithR = ar
-	}
-	if c.Left != nil {
-		l, err := cloneConditionWithRebind(c.Left, target, idx)
-		if err != nil {
-			return nil, err
-		}
-		cp.Left = l
-	}
-	if c.Right != nil {
-		r, err := cloneConditionWithRebind(c.Right, target, idx)
-		if err != nil {
-			return nil, err
-		}
-		cp.Right = r
-	}
-	if c.Inner != nil {
-		i, err := cloneConditionWithRebind(c.Inner, target, idx)
-		if err != nil {
-			return nil, err
-		}
-		cp.Inner = i
+		*slot = sub
 	}
 	return &cp, nil
 }

@@ -1397,3 +1397,103 @@ func TestHeaderFieldCarriesEnum(t *testing.T) {
 		t.Error("nil header must not be found")
 	}
 }
+
+// TestResolveBracketRejectsFieldIndexAndExists: non-slice field indexes
+// and `<aux>.exists` inside bracket predicates are rejected at resolve
+// time (matching Lean applySlice / resolveRest).
+func TestResolveBracketRejectsFieldIndexAndExists(t *testing.T) {
+	v := loadVocab(t)
+	cases := []struct {
+		expr string
+		want string
+	}{
+		{"eth/ipv4/tcp[flags[999] == 2]", `primary-header field "flags" does not accept an index`},
+		{"eth/ipv4/tcp[flags[999] == SYN]", `primary-header field "flags" does not accept an index`},
+		{"eth/ipv4/sctp[chunk.type[7] == 1]", `index on trailing field "type" is not supported`},
+		{"eth/ipv4/sctp[chunk.type[7] == INIT]", `index on trailing field "type" is not supported`},
+		{"eth/ipv4/udp/gtp[exts[0].next_ext[0] == 0]", `index on trailing field "next_ext" is not supported`},
+		{"eth/ipv4/udp/gtp[exts[0].next_ext[0] == NONE]", `index on trailing field "next_ext" is not supported`},
+		{"eth/ipv4/udp/gtp[opt.exists == 1]", `gtp.opt.exists is a Bool atom of a where clause`},
+		{"eth/ipv4/udp/gtp[opt.exists == NONE]", `gtp.opt.exists is a Bool atom of a where clause`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.expr, func(t *testing.T) {
+			f, err := parser.Parse(tc.expr, "t.dsl", nil)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if _, err := Resolve(f, v, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Resolve(%q) err = %v, want substring %q", tc.expr, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestResolveQuantifierBindingAndUnboundIterators: unbound index-less
+// stack references (including inside constant-folded branches, option
+// stacks, and capture conditions) and nested quantifiers over an
+// already-bound stack are rejected by the resolver (spec Eval/Check.lean).
+func TestResolveQuantifierBindingAndUnboundIterators(t *testing.T) {
+	v := loadVocab(t)
+	rejects := []struct {
+		expr string
+		want string
+	}{
+		{"eth/ipv4/udp/gtp where gtp.exts.next_ext == 0", "index-less stack reference gtp.exts.next_ext outside any/all"},
+		{"eth/ipv4/udp/gtp where false and gtp.exts.next_ext == 0", "index-less stack reference gtp.exts.next_ext outside any/all"},
+		{"eth/ipv4/udp/gtp where true or gtp.exts.next_ext == NONE", "index-less stack reference gtp.exts.next_ext outside any/all"},
+		{"eth/ipv4/udp/gtp where (gtp.exts.next_ext == 0) == true", "index-less stack reference gtp.exts.next_ext outside any/all"},
+		{"eth/ipv4/udp/gtp where any(any(gtp.exts.next_ext == 0))", "any/all requires exactly one aux header stack reference inside"},
+		{"eth/ipv4/udp/gtp where true or any(any(gtp.exts.next_ext == NONE))", "any/all requires exactly one aux header stack reference inside"},
+		{"eth/ipv4/udp/gtp where any(gtp.exts.next_ext == 0 and any(gtp.exts.next_ext == 0))", "any/all requires exactly one aux header stack reference inside"},
+		{"eth/ipv4/tcp where tcp.options.SACK.blocks.left == 0", "index-less stack reference tcp.options.SACK.blocks.left outside any/all"},
+		{"eth/ipv4/udp/gtp capture headers where gtp.exts.next_ext == 0", "index-less stack reference gtp.exts.next_ext outside any/all"},
+	}
+	for _, tc := range rejects {
+		t.Run("reject/"+tc.expr, func(t *testing.T) {
+			f, err := parser.Parse(tc.expr, "t.dsl", nil)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if _, err := Resolve(f, v, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Resolve(%q) err = %v, want substring %q", tc.expr, err, tc.want)
+			}
+		})
+	}
+	accepts := []string{
+		"eth/ipv4/udp/gtp where any((gtp.exts.next_ext == NONE) == true)",
+		"eth/ipv4/udp/gtp where all((gtp.exts.next_ext == 0) != false)",
+		"eth/ipv4/udp/gtp where any(gtp.exts.next_ext == 0) and any(gtp.exts.next_ext == NONE)",
+		"eth/ipv4/tcp where any((tcp.options.SACK.blocks.left == 1) == true)",
+	}
+	for _, expr := range accepts {
+		t.Run("accept/"+expr, func(t *testing.T) {
+			f, err := parser.Parse(expr, "t.dsl", nil)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if _, err := Resolve(f, v, nil); err != nil {
+				t.Errorf("Resolve(%q) unexpected err = %v", expr, err)
+			}
+		})
+	}
+}
+
+// TestResolveLiteralCmpNilValueDoesNotPanic verifies a programmatic
+// WAtomLiteralCmp with a nil LiteralValue returns an error rather than
+// panicking.
+func TestResolveLiteralCmpNilValueDoesNotPanic(t *testing.T) {
+	f, err := parser.Parse("eth/ipv4/tcp", "t.dsl", nil)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	f.Where = &ast.WhereExpr{
+		Kind:         ast.WAtomLiteralCmp,
+		LiteralField: &ast.FieldPath{Parts: []string{"ipv4", "src"}},
+		LiteralOp:    ast.CmpEq,
+		LiteralValue: nil,
+	}
+	if _, err := Resolve(f, loadVocab(t), nil); err == nil || !strings.Contains(err.Error(), "nil literal value") {
+		t.Errorf("Resolve(nil LiteralValue) err = %v, want nil literal value error", err)
+	}
+}
