@@ -617,7 +617,7 @@ Lean 4 で証明済み
 - `eth/ipv4/tcp[dport < 1024]`
 - `eth/ipv4/tcp where tcp.dport < 1024`
 
-[この例の証明を見る](../../spec/lean/Kunai/Laws.lean#L694-L718)
+[この例の証明を見る](../../spec/lean/Kunai/Laws.lean#L779-L803)
 
 [一般の定理 `bracket_iff_where_eval`](../../spec/lean/Kunai/Laws.lean#L612-L671) では、対象のレイヤーは必ず 1 回現れ、プロトコル名から一意に特定できると仮定します。
 角括弧には型検査を通る比較を 1 つだけ置きます。

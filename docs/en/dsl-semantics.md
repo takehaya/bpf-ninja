@@ -591,7 +591,7 @@ These filters accept exactly the same packets.
 - `eth/ipv4/tcp[dport < 1024]`
 - `eth/ipv4/tcp where tcp.dport < 1024`
 
-[Read the proof for this example](../../spec/lean/Kunai/Laws.lean#L694-L718)
+[Read the proof for this example](../../spec/lean/Kunai/Laws.lean#L779-L803)
 
 [The general theorem `bracket_iff_where_eval`](../../spec/lean/Kunai/Laws.lean#L612-L671) requires a mandatory, unquantified layer that its protocol name identifies uniquely.
 The bracket form must type-check and have a single comparison on that layer.
