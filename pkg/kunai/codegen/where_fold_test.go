@@ -82,3 +82,40 @@ func TestLayerlessFoldedTrueOmitsRejectBlock(t *testing.T) {
 		})
 	}
 }
+
+// TestGenAnyZeroPushBoundOmitsUnreachableMatchLanding verifies that a
+// declare-only pushed stack with zero push sites (pushBound == 0) emits
+// constantFail without an unreachable any_match landing symbol.
+func TestGenAnyZeroPushBoundOmitsUnreachableMatchLanding(t *testing.T) {
+	spec := &vocab.ProtocolSpec{
+		Name: "synth",
+		ParseStateMachine: &vocab.ParseStateMachine{
+			StackRefs: map[string]*vocab.HeaderStack{
+				"entries": {Capacity: 4, ElemSize: 4},
+			},
+		},
+	}
+	layer := &ir.LayerInstance{Spec: spec}
+	iter := &ir.FieldRef{
+		Layer: layer,
+		Aux:   &ir.AuxRef{OutParam: "entries", Stack: &ir.StackIndex{Capacity: 4, IsIterator: true}},
+	}
+	w := &ir.Condition{
+		Kind:        ast.WAny,
+		Inner:       &ir.Condition{Kind: ast.WAtomBoolLit, BoolLitValue: true},
+		QuantTarget: &ir.QuantTarget{Layer: layer, OutParam: "entries", Capacity: 4, IterRef: iter},
+	}
+	ctx := &whereCtx{p: &ir.Program{Layers: []*ir.LayerInstance{layer}}}
+	insns, err := ctx.genAny(w, dslReject)
+	if err != nil {
+		t.Fatalf("genAny: %v", err)
+	}
+	if !referencesLabel(insns, dslReject) {
+		t.Fatalf("expected jump to %q in %v", dslReject, insns)
+	}
+	for _, ins := range insns {
+		if sym := ins.Symbol(); sym != "" {
+			t.Fatalf("unexpected unreachable landing symbol %q in zero-iteration genAny", sym)
+		}
+	}
+}

@@ -117,11 +117,28 @@ func (qo queriedOptions) readsAltMember() bool {
 	return qo.plan != nil && len(qo.plan.matched) > 0
 }
 
-// collectQueriedOptions walks the resolved program and gathers every
-// dynamic-eligible aux reference, then plans the stack slots. Preserves
-// sort-by-kind-byte ordering so slot indices stay stable across compiles
-// regardless of source order.
+// collectQueriedOptions walks the resolved program (merging and folding
+// where + capture conditions) and gathers every dynamic-eligible aux
+// reference, then plans the stack slots.
 func collectQueriedOptions(p *ir.Program) (queriedOptions, error) {
+	if p == nil {
+		return queriedOptions{demand: map[*ir.LayerInstance][]*vocab.AuxLayout{}}, nil
+	}
+	merged := p.Where
+	for _, cap := range p.Captures {
+		if cap != nil && cap.Where != nil {
+			merged = andCondition(merged, cap.Where, cap.Pos)
+		}
+	}
+	return collectQueriedOptionsWithWhere(p, foldBooleanConstants(merged))
+}
+
+// collectQueriedOptionsWithWhere walks p's layer predicates and the
+// already-merged, constant-folded where condition, gathering every
+// surviving dynamic-eligible aux reference and planning stack slots.
+// Preserves sort-by-kind-byte ordering so slot indices stay stable
+// across compiles regardless of source order.
+func collectQueriedOptionsWithWhere(p *ir.Program, where *ir.Condition) (queriedOptions, error) {
 	qo := queriedOptions{demand: map[*ir.LayerInstance][]*vocab.AuxLayout{}}
 	if p == nil {
 		return qo, nil
@@ -135,7 +152,7 @@ func collectQueriedOptions(p *ir.Program) (queriedOptions, error) {
 	qo.members = alternationMemberIndex(p.Layers)
 	dispatchGroups := divergedDispatchGroups(p.Layers)
 	readGroups := maps.Clone(dispatchGroups)
-	qo.recordReads(p, readGroups)
+	qo.recordReads(p, where, readGroups)
 	qo.sortDemand()
 	qo.whereOnlyGroups = map[int]bool{}
 	for pos := range readGroups {
@@ -143,7 +160,7 @@ func collectQueriedOptions(p *ir.Program) (queriedOptions, error) {
 			qo.whereOnlyGroups[pos] = true
 		}
 	}
-	plan, err := planStack(p.Layers, qo.demand, readGroups, validReadLayers(p))
+	plan, err := planStack(p.Layers, qo.demand, readGroups, validReadLayers(p, where))
 	if err != nil {
 		return queriedOptions{}, err
 	}
@@ -196,10 +213,10 @@ func divergedDispatchGroups(layers []*ir.LayerInstance) map[int]bool {
 	return dispatchGroups
 }
 
-// recordReads records the demand of every where / capture field
+// recordReads records the demand of every surviving where / capture field
 // reference, and adds to readGroups the groups whose member one of them
 // reads.
-func (qo queriedOptions) recordReads(p *ir.Program, readGroups map[int]bool) {
+func (qo queriedOptions) recordReads(p *ir.Program, where *ir.Condition, readGroups map[int]bool) {
 	visitRead := func(f *ir.FieldRef) {
 		qo.record(f)
 		if f != nil {
@@ -208,12 +225,11 @@ func (qo queriedOptions) recordReads(p *ir.Program, readGroups map[int]bool) {
 			}
 		}
 	}
-	ir.WalkConditionFieldRefs(p.Where, visitRead)
+	ir.WalkConditionFieldRefs(where, visitRead)
 	for _, cap := range p.Captures {
 		if cap == nil {
 			continue
 		}
-		ir.WalkConditionFieldRefs(cap.Where, visitRead)
 		for _, f := range cap.Fields {
 			visitRead(f)
 		}
@@ -235,11 +251,11 @@ func (qo queriedOptions) sortDemand() {
 
 // validReadLayers is the layers and alternation members whose option
 // validity something reads.
-func validReadLayers(p *ir.Program) map[*ir.LayerInstance]bool {
+func validReadLayers(p *ir.Program, where *ir.Condition) map[*ir.LayerInstance]bool {
 	// `<layer>.options.valid` atoms: the walk must run for those layers
 	// and record its outcome.
 	validRead := map[*ir.LayerInstance]bool{}
-	markValidAtoms(p.Where, validRead)
+	markValidAtoms(where, validRead)
 	for _, layer := range p.Layers {
 		if layer == nil {
 			continue
@@ -248,11 +264,6 @@ func validReadLayers(p *ir.Program) map[*ir.LayerInstance]bool {
 			if hasValidPredicate(l) {
 				validRead[l] = true
 			}
-		}
-	}
-	for _, cap := range p.Captures {
-		if cap != nil {
-			markValidAtoms(cap.Where, validRead)
 		}
 	}
 	return validRead

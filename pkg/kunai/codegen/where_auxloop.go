@@ -273,14 +273,24 @@ func (c *whereCtx) genAuxWalkCallback(w *ir.Condition, countSrc *quantCountSourc
 	//          match, which the main program reads as "reject".
 	//   all(): match → return 0 (continue); miss → flag=1, return 1
 	//          (break, reject); exhaust → return 1. Flag 0 == "accept".
+	// Omit mismatchLabel when cmp emits no jump to it (e.g. /0 CIDR):
+	// placing an unreferenced block right after Return fails the BPF
+	// verifier's reachability check.
+	hasMismatch := referencesLabel(cmp, mismatchLabel)
 	if anySemantics {
 		insns = append(insns,
 			asm.Mov.Imm(asm.R0, 1),
 			asm.StoreMem(asm.R2, bpfLoopCbCtxOffsetField, asm.R0, asm.DWord), // flag = matched
 			asm.Mov.Imm(asm.R0, 1),
 			asm.Return(), // break: a match is enough
-			asm.Mov.Imm(asm.R0, 0).WithSymbol(mismatchLabel),
-			asm.Return(), // continue to next element
+		)
+		if hasMismatch {
+			insns = append(insns,
+				asm.Mov.Imm(asm.R0, 0).WithSymbol(mismatchLabel),
+				asm.Return(), // continue to next element
+			)
+		}
+		insns = append(insns,
 			asm.Mov.Imm(asm.R0, 1).WithSymbol(breakLabel),
 			asm.Return(), // exhausted: stop, flag reflects prior matches
 		)
@@ -288,10 +298,16 @@ func (c *whereCtx) genAuxWalkCallback(w *ir.Condition, countSrc *quantCountSourc
 		insns = append(insns,
 			asm.Mov.Imm(asm.R0, 0),
 			asm.Return(), // continue: this element satisfies all()
-			asm.Mov.Imm(asm.R0, 1).WithSymbol(mismatchLabel),
-			asm.StoreMem(asm.R2, bpfLoopCbCtxOffsetField, asm.R0, asm.DWord), // flag = failed
-			asm.Mov.Imm(asm.R0, 1),
-			asm.Return(), // break: one failure rejects all()
+		)
+		if hasMismatch {
+			insns = append(insns,
+				asm.Mov.Imm(asm.R0, 1).WithSymbol(mismatchLabel),
+				asm.StoreMem(asm.R2, bpfLoopCbCtxOffsetField, asm.R0, asm.DWord), // flag = failed
+				asm.Mov.Imm(asm.R0, 1),
+				asm.Return(), // break: one failure rejects all()
+			)
+		}
+		insns = append(insns,
 			asm.Mov.Imm(asm.R0, 1).WithSymbol(breakLabel),
 			asm.Return(), // exhausted: every real element matched
 		)

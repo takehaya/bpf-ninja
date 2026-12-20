@@ -1838,8 +1838,8 @@ vector whereAnyDroppedLayerEmpty := {
   note := "dropped {0,0} layer inside any((... == v.tci) == false) rejects when gtp.exts is empty" }
 vector typWhereOptSegIndex := {
   id := "typ-where-opt-seg-index",
-  ast := W (cmp (.field ⟨[("tcp", none), ("options", some (.nat 0)), ("MSS", none), ("mss", none)]⟩) .eq (k 1460)),
-  expected := .illTyped "unsupported: field path tcp.options[0].MSS.mss" }
+  ast := W (cmp (.field ⟨[("tcp", none), ("options", some (.nat 0)), ("MSS", none), ("value", none)]⟩) .eq (k 1460)),
+  expected := .illTyped "unsupported: field path tcp.options[0].MSS.value" }
 vector typWhereOptNameIndex := {
   id := "typ-where-opt-name-index",
   ast := W (cmp (.field ⟨[("tcp", none), ("options", none), ("SACK", some (.nat 0)), ("blocks", some (.nat 0)), ("left", none)]⟩) .eq (k 0)),
@@ -1850,12 +1850,65 @@ vector typWhereDynIdxCrossProto := {
   packet := gtpPduPkt,
   expected := .illTyped "dynamic index ipv4.ttl must be a primary field of gtp" }
 
+def tcpAfterEmptyVlan : List Layer :=
+  [P "eth", .proto { name := "vlan", label := some "v", quant := .range 0 (some 0) }, P "ipv4", P "tcp"]
+def nshCtx1Cidr0 : Where := .litCmp (fp ["nsh", "md1", "ctx1"]) .eq (.cidr4 0 0)
+
+vector whereNshMd1Cidr0OrMiss := {
+  id := "where-nsh-md1-cidr0-or-miss",
+  ast := nshW (.or (cmp dport .eq (k 81)) nshCtx1Cidr0),
+  packet := nshPkt (nshMd2 1), expected := .reject,
+  note := "gated aux /0 CIDR keeps its aux-presence guard on MD2 packets (must not fold or-RHS to true)" }
+vector whereNshMd1Cidr0OrHit := {
+  id := "where-nsh-md1-cidr0-or-hit",
+  ast := nshW (.or (cmp dport .eq (k 81)) nshCtx1Cidr0),
+  packet := nshPkt (nshMd1 1), expected := .accept [] }
+vector whereNshMd1Cidr0BoolEqMiss := {
+  id := "where-nsh-md1-cidr0-booleq-miss",
+  ast := nshW (.boolEq nshCtx1Cidr0 .eq (.boolLit true)),
+  packet := nshPkt (nshMd2 1), expected := .reject }
+vector whereNshMd1Cidr0NotHit := {
+  id := "where-nsh-md1-cidr0-not-hit",
+  ast := nshW (.not nshCtx1Cidr0),
+  packet := nshPkt (nshMd2 1), expected := .accept [] }
+vector whereFoldedSackMssHit := {
+  id := "where-folded-sack-mss-hit",
+  ast := { layers := tcpAfterEmptyVlan, cond := some (.or (.any (cmp (.field ⟨[("tcp", none), ("options", none), ("SACK", none), ("blocks", none), ("left", none)]⟩) .eq (fld "v" "tci"))) (cmp mss .eq (k 1460))) },
+  packet := tcpOpts (mssOpt 1460), expected := .accept [],
+  note := "folded any(false) drops dead SACK option demand so MSS remains compilable" }
+vector whereFoldedSackMssMiss := {
+  id := "where-folded-sack-mss-miss",
+  ast := { layers := tcpAfterEmptyVlan, cond := some (.or (.any (cmp (.field ⟨[("tcp", none), ("options", none), ("SACK", none), ("blocks", none), ("left", none)]⟩) .eq (fld "v" "tci"))) (cmp mss .eq (k 1460))) },
+  packet := tcpOpts (mssOpt 1400), expected := .reject }
+vector whereSrv6AnyCidr0OuterBoolEq := {
+  id := "where-srv6-any-cidr0-outer-booleq",
+  ast := { layers := srv6L, cond := some (.boolEq (.any (.litCmp segIter .eq (.cidr6 0 0))) .eq (.boolLit true)) },
+  packet := srv6Two, expected := .accept [],
+  note := "direct /0 CIDR in bpf_loop any() callback omits unreachable mismatch block" }
+vector whereSrv6AllCidr0 := {
+  id := "where-srv6-all-cidr0",
+  ast := { layers := srv6L, cond := some (.all (.litCmp segIter .eq (.cidr6 0 0))) },
+  packet := srv6Two, expected := .accept [],
+  note := "direct /0 CIDR in bpf_loop all() callback omits unreachable mismatch block" }
+vector whereIpv4RrAnyCidr0Hit := {
+  id := "where-ipv4-rr-any-cidr0-hit",
+  ast := { layers := chain3, cond := some (.any (.litCmp rrIter .eq (.cidr4 0 0))) },
+  packet := rrPkt, expected := .accept [] }
+vector whereIpv4RrAnyCidr0Miss := {
+  id := "where-ipv4-rr-any-cidr0-miss",
+  ast := { layers := chain3, cond := some (.any (.litCmp rrIter .eq (.cidr4 0 0))) },
+  packet := ethIPv4TCP, expected := .reject }
+
 def conformanceFixVectors : List Vector := [
   typBracketPrimIndex, typBracketAuxFieldIndex, typBracketStackFieldIndex, typBracketAuxExists,
   whereAnyBoolEqTrue, whereAllBoolEqMiss, whereAllBoolEqTrue,
   whereAnyBoolEqRhsHit, whereAnyBoolEqRhsEmptyExts,
   whereAnyOrAlwaysTrueHit, whereAnyOrAlwaysTrueEmpty,
   whereAnyCidr0BoolEq, whereAnyDroppedLayerHit, whereAnyDroppedLayerEmpty,
+  whereNshMd1Cidr0OrMiss, whereNshMd1Cidr0OrHit, whereNshMd1Cidr0BoolEqMiss, whereNshMd1Cidr0NotHit,
+  whereFoldedSackMssHit, whereFoldedSackMssMiss,
+  whereSrv6AnyCidr0OuterBoolEq, whereSrv6AllCidr0,
+  whereIpv4RrAnyCidr0Hit, whereIpv4RrAnyCidr0Miss,
   typWhereIterFoldedAnd, typWhereIterFoldedOr, typWhereNestedAnySameStack, typWhereNestedAnyFolded,
   typWhereOptStackIterOutside, typWhereOptSegIndex, typWhereOptNameIndex, typWhereDynIdxCrossProto]
 

@@ -349,6 +349,9 @@ func (c *whereCtx) genAny(w *ir.Condition, failLabel string) (asm.Instructions, 
 		if err != nil {
 			return nil, err
 		}
+		if !referencesLabel(insns, matchLabel) {
+			return append(insns, constantFail(failLabel)...), nil
+		}
 		// After all iterations exhaust without a match, fall to failLabel.
 		insns = append(insns, asm.Ja.Label(failLabel))
 		insns = append(insns, landingNoop(matchLabel))
@@ -2144,10 +2147,16 @@ func (c *whereCtx) genLiteralCompare(w *ir.Condition, failLabel string) (asm.Ins
 		})...), nil
 
 	case ast.ValCIDR:
+		var cidr asm.Instructions
 		if w.LiteralValue.AF == 4 {
-			return c.genIPv4CIDRCompare(w, anchor, fieldOff, fieldBytes, failLabel, jumpOp)
+			cidr, err = c.genIPv4CIDRCompare(w, anchor, fieldOff, fieldBytes, failLabel, jumpOp)
+		} else {
+			cidr, err = c.genIPv6CIDRCompare(w, anchor, fieldOff, fieldBytes, failLabel)
 		}
-		return c.genIPv6CIDRCompare(w, anchor, fieldOff, fieldBytes, failLabel)
+		if err != nil {
+			return nil, err
+		}
+		return append(prelude, cidr...), nil
 	}
 	return nil, fmt.Errorf("%w: where literal kind %v", ErrNotImplemented, w.LiteralValue.Kind)
 }

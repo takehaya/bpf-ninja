@@ -398,7 +398,7 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 		// optional / repeating layers can advance conditionally.
 		asm.Mov.Imm(offsetBase, 0),
 	}
-	qo, err := collectQueriedOptions(p)
+	qo, err := collectQueriedOptionsWithWhere(p, where)
 	if err != nil {
 		return Output{}, err
 	}
