@@ -3204,3 +3204,21 @@ func TestCompileNamedConstEqualsInteger(t *testing.T) {
 		})
 	}
 }
+
+// TestCompileFoldedQuantifierDoesNotConsumeEntrySlot pins that a
+// quantifier folded to constant false by a dropped `{0,0}` layer does
+// not mark its layer NeedsRuntimeOffset or consume a runtime entry slot
+// in the 512-byte BPF stack budget, and that an unfolded sub-byte
+// dynamic index surfaces codegen.ErrNotImplemented rather than a
+// resolver type error.
+func TestCompileFoldedQuantifierDoesNotConsumeEntrySlot(t *testing.T) {
+	expr := "eth/vlan@v{0,0}/" +
+		strings.Repeat("ipv4[options.valid, rr.pointer == 4]/", 18) +
+		"tcp where not any(tcp.options.SACK.blocks.left == v.tci)"
+	if _, err := compileForTest(expr); err != nil {
+		t.Fatalf("Compile(18-ipv4 + folded quant) unexpected error: %v", err)
+	}
+	if _, err := compileForTest("eth/ipv4/tcp where ipv4.options.RR.addrs[ipv4.ihl].addr == 0"); !errors.Is(err, codegen.ErrNotImplemented) {
+		t.Fatalf("Compile(sub-byte dynamic index) err = %v, want codegen.ErrNotImplemented", err)
+	}
+}

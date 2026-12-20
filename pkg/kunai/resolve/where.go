@@ -888,9 +888,10 @@ func stackBaseOffsetInLayer(spec *vocab.ProtocolSpec, stackName string, fp *ast.
 
 // resolveStackIndex turns an ast.IndexExpr into ir.StackIndex,
 // validating that static indices fall within the stack capacity.
-// Dynamic indices point at a primary-header byte-aligned integer
-// field (≤8 bytes) of the same protocol; the runtime check that the
-// value falls below capacity is emitted by codegen.
+// Dynamic indices point at a primary-header field of the same protocol
+// (spec checkDynamicIndex); implementation-specific width/alignment
+// limits (1-byte sources) and the runtime capacity check are enforced
+// by codegen on surviving references.
 func (r *resolver) resolveStackIndex(layer *ir.LayerInstance, stackName string, idx *ast.IndexExpr, capacity int, fp *ast.FieldPath) (*ir.StackIndex, error) {
 	if idx.IsInt {
 		if idx.Int >= uint64(capacity) {
@@ -919,9 +920,6 @@ func (r *resolver) resolveStackIndex(layer *ir.LayerInstance, stackName string, 
 	}
 	if dyn.Field == nil {
 		return nil, errorf(fp.Pos, "dynamic index %q resolves to an unsupported field shape", idx.Field.String())
-	}
-	if dyn.Field.Bits%8 != 0 || dyn.Field.Bits/8 > 8 {
-		return nil, errorf(fp.Pos, "dynamic index field %q must be byte-aligned and ≤ 8 bytes wide (got %d bits)", idx.Field.String(), dyn.Field.Bits)
 	}
 	return &ir.StackIndex{Capacity: capacity, IsStatic: false, Dynamic: dyn}, nil
 }

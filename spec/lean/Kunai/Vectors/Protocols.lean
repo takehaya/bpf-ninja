@@ -1898,6 +1898,20 @@ vector whereIpv4RrAnyCidr0Miss := {
   id := "where-ipv4-rr-any-cidr0-miss",
   ast := { layers := chain3, cond := some (.any (.litCmp rrIter .eq (.cidr4 0 0))) },
   packet := ethIPv4TCP, expected := .reject }
+vector whereAnyDeadOptInQuantHit := {
+  id := "where-any-dead-opt-in-quant-hit",
+  ast := { layers := chain3, cond := some (.any (.or (cmp (sackIter "left") .eq (k 100)) (.and (.boolLit false) (cmp mss .eq (k 1460))))) },
+  packet := sackPkt, expected := .accept [],
+  note := "dead MSS branch inside any() folds away before option-demand planning" }
+vector whereAnyDeadOptInQuantMiss := {
+  id := "where-any-dead-opt-in-quant-miss",
+  ast := { layers := chain3, cond := some (.any (.or (cmp (sackIter "left") .eq (k 100)) (.and (.boolLit false) (cmp mss .eq (k 1460))))) },
+  packet := tcpOpts (mssOpt 1460), expected := .reject }
+vector whereFoldedDynIdxSubbyte := {
+  id := "where-folded-dyn-idx-subbyte",
+  ast := { layers := chain3, cond := some (.or (.boolLit true) (cmp (rr (.field ["ipv4", "ihl"])) .eq (k 0))) },
+  packet := ethIPv4TCP, expected := .accept [],
+  note := "sub-byte primary field dynamic index is well-typed in Lean and folds away under `true or ...`" }
 
 def conformanceFixVectors : List Vector := [
   typBracketPrimIndex, typBracketAuxFieldIndex, typBracketStackFieldIndex, typBracketAuxExists,
@@ -1909,6 +1923,7 @@ def conformanceFixVectors : List Vector := [
   whereFoldedSackMssHit, whereFoldedSackMssMiss,
   whereSrv6AnyCidr0OuterBoolEq, whereSrv6AllCidr0,
   whereIpv4RrAnyCidr0Hit, whereIpv4RrAnyCidr0Miss,
+  whereAnyDeadOptInQuantHit, whereAnyDeadOptInQuantMiss, whereFoldedDynIdxSubbyte,
   typWhereIterFoldedAnd, typWhereIterFoldedOr, typWhereNestedAnySameStack, typWhereNestedAnyFolded,
   typWhereOptStackIterOutside, typWhereOptSegIndex, typWhereOptNameIndex, typWhereDynIdxCrossProto]
 

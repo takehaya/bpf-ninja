@@ -559,20 +559,29 @@ func markRuntimeOffsetLayers(p *ir.Program) {
 		}
 	}
 
-	if p.Where != nil {
-		ir.WalkConditionFieldRefs(p.Where, visitField)
-	}
+	// Walk a folded view of the merged where + capture conditions so
+	// dead branches (e.g. a dropped {0,0} layer making any(...) fold to
+	// false) do not reserve unnecessary runtime entry slots, without
+	// mutating p.Where or c.Where.
+	merged := p.Where
 	for _, c := range p.Captures {
 		if c == nil {
 			continue
 		}
 		mark(c.TargetLayer, true)
 		if c.Where != nil {
-			ir.WalkConditionFieldRefs(c.Where, visitField)
+			if merged == nil {
+				merged = c.Where
+			} else {
+				merged = &ir.Condition{Kind: ast.WAnd, Left: merged, Right: c.Where, Pos: c.Pos}
+			}
 		}
 		for _, f := range c.Fields {
 			visitField(f)
 		}
+	}
+	if folded := ir.FoldBooleanConstants(merged); folded != nil {
+		ir.WalkConditionFieldRefs(folded, visitField)
 	}
 }
 

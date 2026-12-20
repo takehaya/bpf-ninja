@@ -3,6 +3,8 @@ package codegen
 import (
 	"testing"
 
+	"github.com/cilium/ebpf/asm"
+
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ir"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
@@ -110,8 +112,8 @@ func TestGenAnyZeroPushBoundOmitsUnreachableMatchLanding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("genAny: %v", err)
 	}
-	if !referencesLabel(insns, dslReject) {
-		t.Fatalf("expected jump to %q in %v", dslReject, insns)
+	if len(insns) != 2 || insns[0].OpCode.ALUOp() != asm.Mov || insns[1].OpCode.JumpOp() != asm.JEq || insns[1].Reference() != dslReject {
+		t.Fatalf("genAny zero-iter emitted %v, want constantFail(%q) conditional jump", insns, dslReject)
 	}
 	for _, ins := range insns {
 		if sym := ins.Symbol(); sym != "" {
