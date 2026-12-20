@@ -359,7 +359,7 @@ func (r *resolver) findQuantTarget(c *ir.Condition, bound []quantStackKey, pos a
 		}
 	})
 	if found == nil {
-		return nil, quantStackKey{}, errorf(pos, "any/all requires exactly one aux header stack reference inside (e.g. `any(srv6.segments.addr == X)`)")
+		return nil, quantStackKey{}, errorf(pos, "any/all requires exactly one unbound index-less aux header stack reference inside (e.g. `any(srv6.segments.addr == X)`)")
 	}
 	if multiple {
 		return nil, quantStackKey{}, errorf(pos, "any/all iterates a single aux header stack, but the inner expression references more than one (the same stack may be referenced multiple times, but not two different stacks)")
@@ -372,13 +372,17 @@ func (r *resolver) findQuantTarget(c *ir.Condition, bound []quantStackKey, pos a
 		OffsetInLayer: a.OffsetInLayer,
 		ElemSize:      a.HeaderSize,
 		Capacity:      a.Stack.Capacity,
+		IterRef:       found,
 	}, foundKey, nil
 }
 
 // resolveWhereBoolExists resolves a `<aux>.exists` Bool atom to the
 // exists-check reference codegen reads.
 func (r *resolver) resolveWhereBoolExists(w *ast.WhereExpr) (*ir.FieldRef, error) {
-	// Re-attach the trailing `.exists` segment so resolveQualifiedField
+	if w.BoolField == nil || len(w.BoolField.Parts) == 0 {
+		return nil, errorf(w.Pos, "internal: empty bool-exists field path")
+	}
+	// Re-attach the trailing `.exists` segment so resolveQualifiedFieldImpl
 	// dispatches to the existing aux-exists path.
 	fpWithExists := &ast.FieldPath{
 		Parts: append(append([]string(nil), w.BoolField.Parts...), "exists"),
@@ -387,7 +391,7 @@ func (r *resolver) resolveWhereBoolExists(w *ast.WhereExpr) (*ir.FieldRef, error
 	if len(w.BoolField.Indices) > 0 {
 		fpWithExists.Indices = append([]*ast.IndexExpr(nil), w.BoolField.Indices...)
 	}
-	ref, err := r.resolveQualifiedField(fpWithExists)
+	ref, err := r.resolveQualifiedFieldImpl(fpWithExists, true)
 	if err != nil {
 		return nil, err
 	}
@@ -407,6 +411,14 @@ func (r *resolver) resolveWhereBoolExists(w *ast.WhereExpr) (*ir.FieldRef, error
 func (r *resolver) resolveWhereBoolValid(w *ast.WhereExpr) (*ir.FieldRef, error) {
 	// `<layer>.<option segment>.valid`: the layer's declared option
 	// region parsed without fault (spec D-029).
+	if w.BoolField == nil || len(w.BoolField.Parts) != 2 {
+		return nil, errorf(w.Pos, "internal: options.valid requires <layer>.<option_segment>")
+	}
+	for _, i := range []int{0, 1} {
+		if hasIndexAt(w.BoolField, i) {
+			return nil, errorf(w.Pos, "%q in %s.valid does not take an index", w.BoolField.Parts[i], w.BoolField.String())
+		}
+	}
 	parts := w.BoolField.Parts
 	layer, err := r.lookupByQualifier(parts[0], w.Pos)
 	if err != nil {
@@ -484,12 +496,17 @@ func (r *resolver) resolveArith(a *ast.ArithExpr, sc *constScope) (*ir.ArithExpr
 }
 
 // resolveQualifiedField looks up a `<qualifier>.<field>` (primary
-// header) or `<qualifier>.<aux>.<field>` / `<qualifier>.<aux>.exists`
-// (single auxiliary header) or `<qualifier>.<aux>[N].<field>`
-// (auxiliary header stack) path. The qualifier is either a
-// user-assigned "@label" or a bare protocol name (the latter only
-// when the filter has exactly one instance of that protocol).
+// header), `<qualifier>.<aux>.<field>` (single auxiliary header), or
+// `<qualifier>.<aux>[N].<field>` (auxiliary header stack) path for a
+// value-bearing reference (rejecting `.exists`, which is valid only
+// through WAtomBoolExists). The qualifier is either a user-assigned
+// "@label" or a bare protocol name (the latter only when the filter
+// has exactly one instance of that protocol).
 func (r *resolver) resolveQualifiedField(fp *ast.FieldPath) (*ir.FieldRef, error) {
+	return r.resolveQualifiedFieldImpl(fp, false)
+}
+
+func (r *resolver) resolveQualifiedFieldImpl(fp *ast.FieldPath, allowExists bool) (*ir.FieldRef, error) {
 	if fp == nil || len(fp.Parts) == 0 {
 		return nil, errorf(ast.Position{}, "internal: empty field path")
 	}
@@ -511,6 +528,14 @@ func (r *resolver) resolveQualifiedField(fp *ast.FieldPath) (*ir.FieldRef, error
 	if err != nil {
 		return nil, err
 	}
+	if ref.IsExistsCheck() {
+		if !allowExists {
+			return nil, errorf(fp.Pos, "%s is a Bool atom of a where clause, not a field to compare", fp.String())
+		}
+		if slice != nil {
+			return nil, errorf(slice.Pos, "%s is a Bool atom and does not accept a bit-slice", fp.String())
+		}
+	}
 	if slice != nil {
 		if err := attachSlice(ref, slice); err != nil {
 			return nil, err
@@ -520,7 +545,7 @@ func (r *resolver) resolveQualifiedField(fp *ast.FieldPath) (*ir.FieldRef, error
 }
 
 // resolveQualifiedFieldNoSlice is the original dispatch body — kept
-// behind a helper so resolveQualifiedField can wrap it with slice
+// behind a helper so resolveQualifiedFieldImpl can wrap it with slice
 // detach/attach handling.
 func (r *resolver) resolveQualifiedFieldNoSlice(fp *ast.FieldPath) (*ir.FieldRef, error) {
 	qualifier := fp.Parts[0]
@@ -536,6 +561,11 @@ func (r *resolver) resolveQualifiedFieldNoSlice(fp *ast.FieldPath) (*ir.FieldRef
 	}
 	if len(fp.Parts) >= 3 && hasIndexAt(fp, len(fp.Parts)-1) {
 		return nil, errorf(fp.Pos, "index on trailing field %q is not supported", fp.Parts[len(fp.Parts)-1])
+	}
+	if len(fp.Parts) == 4 || len(fp.Parts) == 5 {
+		if err := checkOptionPathSegmentIndices(fp); err != nil {
+			return nil, err
+		}
 	}
 	// 5-part: `<qualifier>.options.<NAME>.<stack>[N].<field>` routes
 	// to an option-internal array (B-4 SACK blocks). Index at part 3
@@ -568,6 +598,19 @@ func (r *resolver) resolveQualifiedFieldNoSlice(fp *ast.FieldPath) (*ir.FieldRef
 		return r.resolveAuxStackField(layer, fp.Parts[1], indexAt(fp, 1), fp.Parts[2], fp)
 	}
 	return resolveAuxField(layer, fp.Parts[1], fp.Parts[2], fp)
+}
+
+// checkOptionPathSegmentIndices rejects indices on the `<option_segment>`
+// (part 1) and `<NAME>` (part 2) segments of a 4- or 5-part qualified
+// option path, matching resolveOptionPath for bracket predicates and
+// Lean resolveRest / resolveExists.
+func checkOptionPathSegmentIndices(fp *ast.FieldPath) error {
+	for _, i := range []int{1, 2} {
+		if hasIndexAt(fp, i) {
+			return errorf(fp.Pos, "%q in %s does not take an index", fp.Parts[i], fp.String())
+		}
+	}
+	return nil
 }
 
 // resolveOptionField handles `<qualifier>.options.<NAME>.<field>` and
@@ -660,7 +703,7 @@ func (r *resolver) resolveOptionStackField(layer *ir.LayerInstance, optName, sta
 		stackIdx = &ir.StackIndex{Capacity: stack.Capacity, IsIterator: true}
 	} else {
 		var err error
-		stackIdx, err = r.resolveStackIndex(idx, stack.Capacity, fp)
+		stackIdx, err = r.resolveStackIndex(layer, stackName, idx, stack.Capacity, fp)
 		if err != nil {
 			return nil, err
 		}
@@ -774,7 +817,7 @@ func (r *resolver) resolveAuxStackField(layer *ir.LayerInstance, stackName strin
 	if err != nil {
 		return nil, err
 	}
-	stackIdx, err := r.resolveStackIndex(idx, stack.Capacity, fp)
+	stackIdx, err := r.resolveStackIndex(layer, stackName, idx, stack.Capacity, fp)
 	if err != nil {
 		return nil, err
 	}
@@ -846,14 +889,17 @@ func stackBaseOffsetInLayer(spec *vocab.ProtocolSpec, stackName string, fp *ast.
 // resolveStackIndex turns an ast.IndexExpr into ir.StackIndex,
 // validating that static indices fall within the stack capacity.
 // Dynamic indices point at a primary-header byte-aligned integer
-// field (≤8 bytes); the runtime check that the value falls below
-// capacity is emitted by codegen.
-func (r *resolver) resolveStackIndex(idx *ast.IndexExpr, capacity int, fp *ast.FieldPath) (*ir.StackIndex, error) {
+// field (≤8 bytes) of the same protocol; the runtime check that the
+// value falls below capacity is emitted by codegen.
+func (r *resolver) resolveStackIndex(layer *ir.LayerInstance, stackName string, idx *ast.IndexExpr, capacity int, fp *ast.FieldPath) (*ir.StackIndex, error) {
 	if idx.IsInt {
 		if idx.Int >= uint64(capacity) {
 			return nil, errorf(fp.Pos, "static index %d exceeds stack capacity %d", idx.Int, capacity)
 		}
 		return &ir.StackIndex{Capacity: capacity, IsStatic: true, Static: idx.Int}, nil
+	}
+	if idx.IsSlice {
+		return nil, errorf(fp.Pos, "stack %q does not take a bit-slice", stackName)
 	}
 	if idx.Field == nil {
 		return nil, errorf(fp.Pos, "internal: empty index expression")
@@ -864,6 +910,12 @@ func (r *resolver) resolveStackIndex(idx *ast.IndexExpr, capacity int, fp *ast.F
 	}
 	if dyn.Aux != nil {
 		return nil, errorf(fp.Pos, "dynamic index %q must reference a primary-header field", idx.Field.String())
+	}
+	if dyn.Slice != nil {
+		return nil, errorf(fp.Pos, "dynamic index %q does not take a bit-slice", idx.Field.String())
+	}
+	if dyn.Layer == nil || dyn.Layer.Spec != layer.Spec {
+		return nil, errorf(fp.Pos, "dynamic index %q must reference a primary-header field of %s", idx.Field.String(), layer.Spec.Name)
 	}
 	if dyn.Field == nil {
 		return nil, errorf(fp.Pos, "dynamic index %q resolves to an unsupported field shape", idx.Field.String())

@@ -285,6 +285,12 @@ func (c *whereCtx) genConditionAsBool(cond *ir.Condition) (asm.Instructions, err
 	if err != nil {
 		return nil, err
 	}
+	// If inner never jumps to falsyLabel (e.g. an always-extracted
+	// `.exists` or `/0` CIDR `==`), the false arm would be structurally
+	// unreachable and rejected by the BPF verifier.
+	if !referencesLabel(inner, falsyLabel) {
+		return append(inner, asm.Mov.Imm(asm.R3, 1)), nil
+	}
 	var insns asm.Instructions
 	insns = append(insns, inner...)
 	insns = append(insns, asm.Mov.Imm(asm.R3, 1))
@@ -292,6 +298,19 @@ func (c *whereCtx) genConditionAsBool(cond *ir.Condition) (asm.Instructions, err
 	insns = append(insns, asm.Mov.Imm(asm.R3, 0).WithSymbol(falsyLabel))
 	insns = append(insns, landingNoop(doneLabel))
 	return insns, nil
+}
+
+// referencesLabel reports whether any instruction in insns references label.
+func referencesLabel(insns asm.Instructions, label string) bool {
+	if label == "" {
+		return false
+	}
+	for i := range insns {
+		if insns[i].Reference() == label {
+			return true
+		}
+	}
+	return false
 }
 
 // (Earlier revisions desugared WAtomBoolEq into and/or/not via a
@@ -310,13 +329,11 @@ func (c *whereCtx) genConditionAsBool(cond *ir.Condition) (asm.Instructions, err
 //
 // After all iterations have failed, control jumps to failLabel.
 //
-// The iteration count is capped statically by Capacity; for stacks
-// with a runtime count (e.g. SRv6 segments_count = last_entry+1) the
-// per-iteration prelude reads the count and skips iterations beyond
-// it. Stacks without a known count source (gtp.exts / ipv6.exts)
-// surface ErrNotImplemented since their actual entry count is
-// dynamic without a parent field, requiring a different codegen
-// strategy than static unroll.
+// The iteration count is capped statically by Capacity; stacks with a
+// runtime count (SRv6 `last_entry+1`, option-internal stacks via their
+// owner option length byte, and push-counted stacks such as `gtp.exts` /
+// `ipv6.exts` via the parser machine's push-count demand slot) guard
+// each iteration against the actual count.
 func (c *whereCtx) genAny(w *ir.Condition, failLabel string) (asm.Instructions, error) {
 	if w.QuantTarget == nil {
 		return nil, fmt.Errorf("codegen: any() lacks a resolved iteration target")
@@ -553,7 +570,7 @@ func (c *whereCtx) genQuantUnroll(w *ir.Condition, acceptLabel, failLabel string
 			}
 			insns = append(insns, guard...)
 		}
-		body, err := c.genQuantIterBody(w.Inner, target, i, acceptLabel, failLabel, iterSkip, anySemantics)
+		body, err := c.genQuantIterBody(w.Inner, target, i, acceptLabel, failLabel, iterSkip, anySemantics, countSrc != nil)
 		if err != nil {
 			return nil, err
 		}
@@ -576,10 +593,10 @@ func pushBound(spec *vocab.ProtocolSpec, stack string) int {
 //   - all: per-iter mismatch → failLabel (= "all() fails")
 //
 // On success:
-//   - any: emit a Ja to acceptLabel after the body so the unroll
+//   - any: emit a jump to acceptLabel after the body so the unroll
 //     short-circuits
 //   - all: fall through to next iteration (no extra jump)
-func (c *whereCtx) genQuantIterBody(inner *ir.Condition, target *ir.QuantTarget, idx int, acceptLabel, failLabel, iterSkip string, anySemantics bool) (asm.Instructions, error) {
+func (c *whereCtx) genQuantIterBody(inner *ir.Condition, target *ir.QuantTarget, idx int, acceptLabel, failLabel, iterSkip string, anySemantics, hasCountGuard bool) (asm.Instructions, error) {
 	rebound, err := rebindIterator(inner, target, uint64(idx))
 	if err != nil {
 		return nil, err
@@ -595,7 +612,14 @@ func (c *whereCtx) genQuantIterBody(inner *ir.Condition, target *ir.QuantTarget,
 		return nil, err
 	}
 	if anySemantics {
-		body = append(body, asm.Ja.Label(acceptLabel))
+		if !hasCountGuard && !referencesLabel(body, iterSkip) {
+			// Keep iterSkip and trailing failLabel structurally
+			// reachable for the BPF verifier when an uncounted
+			// stack's iteration unconditionally succeeds.
+			body = append(body, constantFail(acceptLabel)...)
+		} else {
+			body = append(body, asm.Ja.Label(acceptLabel))
+		}
 	}
 	return body, nil
 }
@@ -749,14 +773,16 @@ type quantCountSource struct {
 }
 
 // stackCountSource derives a runtime count for the quantifier
-// target's stack. Option-internal arrays (B-4 SACK blocks) use the
-// owner-slot path with the option's length byte. Declare-only aux
-// stacks with a @kunai_stack_count annotation use the primary-header
-// path (Spec.StackCounts entry; SRv6 segments are the canonical
-// example via `field=last_entry, offset=1`). Other stacks return nil
-// so the unroll runs over the full Capacity (which is safe for
-// self-flag chains where the parser has already walked every entry).
+// target's stack: option-internal arrays (SACK blocks, RR addrs) use
+// the owner option's length byte; declare-only aux stacks with
+// @kunai_stack_count read a primary-header byte (e.g. SRv6
+// `last_entry+1`); parser-machine out-stacks (`gtp.exts`, `ipv6.exts`)
+// read the push-count demand slot. Stacks without a runtime count
+// source return nil so the unroll runs over the full Capacity.
 func stackCountSource(w *ir.Condition) (*quantCountSource, error) {
+	if w.QuantTarget != nil && w.QuantTarget.IterRef != nil {
+		return refCountSource(w.QuantTarget.IterRef)
+	}
 	var iterRef *ir.FieldRef
 	ir.WalkConditionFieldRefs(w.Inner, func(ref *ir.FieldRef) {
 		if iterRef == nil && ref != nil && ref.Aux != nil && ref.Aux.Stack != nil && ref.Aux.Stack.IsIterator {
@@ -912,16 +938,25 @@ func (c *whereCtx) genOr(w *ir.Condition, failLabel string) (asm.Instructions, e
 	tryRight := c.freshLabel("or_right")
 	orDone := c.freshLabel("or_done")
 
+	savedCallbacks := len(c.callbacks)
 	left, err := c.gen(w.Left, tryRight)
 	if err != nil {
 		return nil, err
+	}
+	if !referencesLabel(left, tryRight) {
+		// Left never fails (e.g. unconditionally-extracted `.exists` or
+		// `/0` CIDR `==`): right would be unreachable, so left decides.
+		return left, nil
 	}
 	right, err := c.gen(w.Right, failLabel)
 	if err != nil {
 		return nil, err
 	}
 	if len(right) == 0 {
-		return nil, fmt.Errorf("codegen: or right side produced no instructions")
+		// Right unconditionally succeeds (no jump to failLabel); since
+		// where expressions are pure, `left or true` always succeeds.
+		c.callbacks = c.callbacks[:savedCallbacks]
+		return nil, nil
 	}
 	// Attach tryRight to the first instruction of right. If that
 	// instruction already owns a symbol something higher up is
@@ -951,6 +986,12 @@ func (c *whereCtx) genNot(w *ir.Condition, failLabel string) (asm.Instructions, 
 	inner, err := c.gen(w.Inner, notSucc)
 	if err != nil {
 		return nil, err
+	}
+	if !referencesLabel(inner, notSucc) {
+		// Inner unconditionally succeeds: emitting `Ja failLabel`
+		// followed by an unreferenced `notSucc` would be rejected by
+		// the BPF verifier as unreachable code.
+		return append(inner, constantFail(failLabel)...), nil
 	}
 	var insns asm.Instructions
 	insns = append(insns, inner...)

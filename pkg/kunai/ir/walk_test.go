@@ -17,11 +17,13 @@ func TestWalkConditionFieldRefsCoversBoolBranches(t *testing.T) {
 	boolRef := &FieldRef{}
 	boolLLiteralRef := &FieldRef{}
 	boolRArithRef := &FieldRef{}
+	quantIterRef := &FieldRef{}
 
 	cond := &Condition{
 		LiteralField: literalRef,
 		ArithL:       &ArithExpr{Kind: ast.ArithField, Field: arithRef},
 		BoolField:    boolRef,
+		QuantTarget:  &QuantTarget{IterRef: quantIterRef},
 		BoolL:        &Condition{LiteralField: boolLLiteralRef},
 		BoolR:        &Condition{ArithR: &ArithExpr{Kind: ast.ArithField, Field: boolRArithRef}},
 	}
@@ -32,6 +34,7 @@ func TestWalkConditionFieldRefsCoversBoolBranches(t *testing.T) {
 		boolRef:         false,
 		boolLLiteralRef: false,
 		boolRArithRef:   false,
+		quantIterRef:    false,
 	}
 	WalkConditionFieldRefs(cond, func(f *FieldRef) {
 		if _, expected := want[f]; expected {

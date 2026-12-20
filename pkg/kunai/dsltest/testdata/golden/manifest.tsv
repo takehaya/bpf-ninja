@@ -335,6 +335,7 @@ xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where all((gtp.exts.next_ext == NONE) == tru
 xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where all(gtp.exts.next_ext == NONE)	-	code=cb7092c1f3686ad1 meta=5ee214e8b4c27377 main=945 cb=55
 xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where any((gtp.exts.next_ext == NONE) == true)	-	code=2e7a5a39137ace76 meta=5ee214e8b4c27377 main=1028 cb=55
 xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)	-	code=cbb28ae62894611a meta=5ee214e8b4c27377 main=956 cb=55
+xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where any(gtp.opt.exists == (gtp.exts.next_ext == NONE))	-	code=9b03255934a4f701 meta=5ee214e8b4c27377 main=1127 cb=55
 xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where gtp.exts[0].ext_type == 1	-	code=95117671a689e147 meta=5ee214e8b4c27377 main=349 cb=55
 xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where gtp.exts[0].next_ext == PDU_SESSION_CONTAINER	-	code=86573e7d8f9011f9 meta=5ee214e8b4c27377 main=348 cb=55
 xdp_entry	eth/ipv4/udp/gtp/ipv4/tcp where gtp.exts[1].ext_type == 2	-	code=7e6dd253d8109837 meta=5ee214e8b4c27377 main=364 cb=55
@@ -493,6 +494,7 @@ xdp_entry	eth/ipv6/icmp6[type == NEIGHBOR_SOLICIT]	-	code=d9ed5c188983de5d meta=
 xdp_entry	eth/ipv6/ipv6*/tcp	-	code=6b3c120efa55247d meta=5ee214e8b4c27377 main=910 cb=340
 xdp_entry	eth/ipv6/pim	-	code=2a89c4af485df64f meta=5ee214e8b4c27377 main=149 cb=68
 xdp_entry	eth/ipv6/sctp	-	code=3352e1135f2a1641 meta=5ee214e8b4c27377 main=159 cb=68
+xdp_entry	eth/ipv6/sctp where any(((ipv6.exts.next_header == 0) or sctp.chunk.exists) == true)	-	code=74cbb2ef4602b368 meta=5ee214e8b4c27377 main=212 cb=71
 xdp_entry	eth/ipv6/srv6	-	code=e9ceb8a2909175dc meta=5ee214e8b4c27377 main=198 cb=68
 xdp_entry	eth/ipv6/srv6 where any(srv6.segments.addr == fc00::1)	-	code=005cdc0f30f7bba4 meta=5ee214e8b4c27377 main=215 cb=117
 xdp_entry	eth/ipv6/srv6/ah/tcp	-	code=fe4c819fb3ddf9e2 meta=5ee214e8b4c27377 main=304 cb=68
@@ -506,6 +508,7 @@ xdp_entry	eth/ipv6/srv6/tcp where all(srv6.segments.addr == fc00:0000:0000:0000:
 xdp_entry	eth/ipv6/srv6/tcp where all(srv6.segments.addr[0:32] == 252.0.0.0)	-	code=abf8b4780a0105d4 meta=5ee214e8b4c27377 main=293 cb=103
 xdp_entry	eth/ipv6/srv6/tcp where all(srv6.segments.addr[64:96] == 0.0.0.0)	-	code=b6ca5ffc45c9241e meta=5ee214e8b4c27377 main=293 cb=103
 xdp_entry	eth/ipv6/srv6/tcp where all(srv6.segments.addr[96:128] == 0.0.0.32)	-	code=0c8c94b7c9f5ebab meta=5ee214e8b4c27377 main=293 cb=103
+xdp_entry	eth/ipv6/srv6/tcp where any((srv6.segments.addr == 0000:0000:0000:0000:0000:0000:0000:0000/0) == true)	-	code=68c719aecff6b840 meta=5ee214e8b4c27377 main=398 cb=68
 xdp_entry	eth/ipv6/srv6/tcp where any(srv6.segments.addr == fc00:0000:0000:0000:0000:0000:0000:0001)	-	code=063baea8d1710747 meta=5ee214e8b4c27377 main=284 cb=117
 xdp_entry	eth/ipv6/srv6/tcp where any(srv6.segments.addr == fc00:0000:0000:0000:0000:0000:0000:0002)	-	code=d5efb4a1143fbad6 meta=5ee214e8b4c27377 main=284 cb=117
 xdp_entry	eth/ipv6/srv6/tcp where any(srv6.segments.addr[76:124] == 00:00:00:00:00:02)	-	code=2ac8417729b6d064 meta=5ee214e8b4c27377 main=454 cb=68
@@ -885,6 +888,7 @@ xdp_entry	eth/vlan@v{0,0}/ipv4/tcp where (v.tci == 100) or (tcp.dport == 80)	-	c
 xdp_entry	eth/vlan@v{0,0}/ipv4/tcp where not (v.tci == 100)	-	code=53e9dd4f863f24be meta=5ee214e8b4c27377 main=129 cb=0
 xdp_entry	eth/vlan@v{0,0}/ipv4/tcp where v.tci != 100	-	code=c66a66c5d78dddb7 meta=5ee214e8b4c27377 main=2 cb=0
 xdp_entry	eth/vlan@v{0,0}/ipv4/tcp where v.tci == 100	-	code=c66a66c5d78dddb7 meta=5ee214e8b4c27377 main=2 cb=0
+xdp_entry	eth/vlan@v{0,0}/ipv4/udp/gtp/ipv4/tcp where any((gtp.exts.ext_type == v.tci) == false)	-	code=a20e74cf91a4f8b2 meta=5ee214e8b4c27377 main=373 cb=55
 xdp_entry	eth/vlan@v{0,0}/ipv6/srv6/tcp where any((srv6.segments.addr == 0000:0000:0000:0000:0000:0000:0000:0007) or (v.tci == 1))	-	code=a77aef603fca5d15 meta=5ee214e8b4c27377 main=502 cb=68
 xdp_entry	eth/vlan@v{0,0}/ipv6/srv6/tcp where any((srv6.segments.addr == fc00:0000:0000:0000:0000:0000:0000:0001) or (v.tci == 1))	-	code=37580f21af04d052 meta=5ee214e8b4c27377 main=502 cb=68
 xdp_entry	eth/vlan[tci == 100]?/ipv4	-	code=2f6270459d31a848 meta=5ee214e8b4c27377 main=112 cb=0

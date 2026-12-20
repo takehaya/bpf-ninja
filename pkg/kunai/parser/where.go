@@ -393,14 +393,18 @@ func (p *parser) parseActionAtom(startPos ast.Position) (*ast.WhereExpr, error) 
 // fieldPathIsValid matches `<layer>.<option segment>.valid`, the option
 // region validity atom. The resolver checks the segment and the layer.
 func fieldPathIsValid(fp *ast.FieldPath) bool {
-	return fp != nil && len(fp.Parts) == 3 && fp.Parts[2] == "valid" && len(fp.Indices) == 0
+	return fp != nil && len(fp.Parts) == 3 && fp.Parts[2] == "valid" && !hasAnyIndex(fp)
 }
 
 func fieldPathEndsWithExists(fp *ast.FieldPath) bool {
 	if fp == nil || len(fp.Parts) == 0 {
 		return false
 	}
-	return fp.Parts[len(fp.Parts)-1] == "exists"
+	last := len(fp.Parts) - 1
+	if len(fp.Indices) > last && fp.Indices[last] != nil {
+		return false
+	}
+	return fp.Parts[last] == "exists"
 }
 
 // stripExistsTail returns a new FieldPath with the trailing `.exists`

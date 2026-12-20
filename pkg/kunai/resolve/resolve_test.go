@@ -1415,6 +1415,18 @@ func TestResolveBracketRejectsFieldIndexAndExists(t *testing.T) {
 		{"eth/ipv4/udp/gtp[exts[0].next_ext[0] == NONE]", `index on trailing field "next_ext" is not supported`},
 		{"eth/ipv4/udp/gtp[opt.exists == 1]", `gtp.opt.exists is a Bool atom of a where clause`},
 		{"eth/ipv4/udp/gtp[opt.exists == NONE]", `gtp.opt.exists is a Bool atom of a where clause`},
+		{"eth/ipv4/udp/gtp[opt.exists == 1..2]", `gtp.opt.exists is a Bool atom of a where clause`},
+		{"eth/ipv4/tcp[dport[9223372036854775808:9223372036854775816] == 0]", `exceeds field width bit<16>`},
+		{"eth/ipv4/tcp where tcp.options[0].MSS.mss == 1460", `"options" in tcp.options[0].MSS.mss does not take an index`},
+		{"eth/ipv4/tcp where tcp.options.MSS[0].mss == 1460", `"MSS" in tcp.options.MSS[0].mss does not take an index`},
+		{"eth/ipv4/tcp where tcp.options[0].SACK.blocks[0].left == 0", `"options" in tcp.options[0].SACK.blocks[0].left does not take an index`},
+		{"eth/ipv4/tcp where tcp.options.SACK[0].blocks[0].left == 0", `"SACK" in tcp.options.SACK[0].blocks[0].left does not take an index`},
+		{"eth/ipv4/tcp where tcp.options[0].MSS.exists", `"options" in tcp.options[0].MSS.exists does not take an index`},
+		{"eth/ipv4/tcp where tcp.options.MSS[0].exists", `"MSS" in tcp.options.MSS[0].exists does not take an index`},
+		{"eth/ipv4/udp/gtp where gtp.opt.exists[0] == 1", `index on trailing field "exists" is not supported`},
+		{"eth/ipv4/udp/gtp where gtp.opt.exists[0:1] == 1", `gtp.opt.exists is a Bool atom of a where clause`},
+		{"eth/ipv4/udp/gtp where gtp.exts[0:1].next_ext == 0", `stack "exts" does not take a bit-slice`},
+		{"eth/ipv4/udp/gtp where true or gtp.exts[ipv4.ttl].next_ext == 0", `dynamic index "ipv4.ttl" must reference a primary-header field of gtp`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.expr, func(t *testing.T) {
@@ -1443,9 +1455,11 @@ func TestResolveQuantifierBindingAndUnboundIterators(t *testing.T) {
 		{"eth/ipv4/udp/gtp where false and gtp.exts.next_ext == 0", "index-less stack reference gtp.exts.next_ext outside any/all"},
 		{"eth/ipv4/udp/gtp where true or gtp.exts.next_ext == NONE", "index-less stack reference gtp.exts.next_ext outside any/all"},
 		{"eth/ipv4/udp/gtp where (gtp.exts.next_ext == 0) == true", "index-less stack reference gtp.exts.next_ext outside any/all"},
-		{"eth/ipv4/udp/gtp where any(any(gtp.exts.next_ext == 0))", "any/all requires exactly one aux header stack reference inside"},
-		{"eth/ipv4/udp/gtp where true or any(any(gtp.exts.next_ext == NONE))", "any/all requires exactly one aux header stack reference inside"},
-		{"eth/ipv4/udp/gtp where any(gtp.exts.next_ext == 0 and any(gtp.exts.next_ext == 0))", "any/all requires exactly one aux header stack reference inside"},
+		{"eth/ipv4/udp/gtp where any(any(gtp.exts.next_ext == 0))", "any/all requires exactly one unbound index-less aux header stack reference inside"},
+		{"eth/ipv4/udp/gtp where true or any(any(gtp.exts.next_ext == NONE))", "any/all requires exactly one unbound index-less aux header stack reference inside"},
+		{"eth/ipv4/udp/gtp where any(gtp.exts.next_ext == 0 and any(gtp.exts.next_ext == 0))", "any/all requires exactly one unbound index-less aux header stack reference inside"},
+		{"eth/ipv4/udp/gtp where any(gtp.exts.next_ext == 0) and gtp.exts.next_ext == 0", "index-less stack reference gtp.exts.next_ext outside any/all"},
+		{"eth/ipv4/udp/gtp where any(gtp.exts.next_ext == 0) == (gtp.exts.next_ext == 0)", "index-less stack reference gtp.exts.next_ext outside any/all"},
 		{"eth/ipv4/tcp where tcp.options.SACK.blocks.left == 0", "index-less stack reference tcp.options.SACK.blocks.left outside any/all"},
 		{"eth/ipv4/udp/gtp capture headers where gtp.exts.next_ext == 0", "index-less stack reference gtp.exts.next_ext outside any/all"},
 	}
@@ -1462,6 +1476,7 @@ func TestResolveQuantifierBindingAndUnboundIterators(t *testing.T) {
 	}
 	accepts := []string{
 		"eth/ipv4/udp/gtp where any((gtp.exts.next_ext == NONE) == true)",
+		"eth/ipv4/udp/gtp where any(gtp.opt.exists == (gtp.exts.next_ext == NONE))",
 		"eth/ipv4/udp/gtp where all((gtp.exts.next_ext == 0) != false)",
 		"eth/ipv4/udp/gtp where any(gtp.exts.next_ext == 0) and any(gtp.exts.next_ext == NONE)",
 		"eth/ipv4/tcp where any((tcp.options.SACK.blocks.left == 1) == true)",
@@ -1495,5 +1510,147 @@ func TestResolveLiteralCmpNilValueDoesNotPanic(t *testing.T) {
 	}
 	if _, err := Resolve(f, loadVocab(t), nil); err == nil || !strings.Contains(err.Error(), "nil literal value") {
 		t.Errorf("Resolve(nil LiteralValue) err = %v, want nil literal value error", err)
+	}
+}
+
+// TestResolveExistsIndexParserAndProgrammaticGuards exercises resolver
+// rejection of indexed/sliced `.exists` atoms (which the parser no
+// longer strips into bare WAtomBoolExists) and programmatic AST
+// nil/index guards so invalid hand-built ASTs return errors rather than
+// panicking.
+func TestResolveExistsIndexParserAndProgrammaticGuards(t *testing.T) {
+	v := loadVocab(t)
+	for _, tc := range []struct {
+		expr string
+		want string
+	}{
+		{"eth/ipv4/udp/gtp where gtp.opt.exists[0]", `index on trailing field "exists" is not supported`},
+		{"eth/ipv4/udp/gtp where gtp.opt.exists[0:1]", `gtp.opt.exists is a Bool atom of a where clause`},
+		{"eth/ipv4/udp/gtp where gtp.opt.exists[gtp.exts.next_ext]", `index on trailing field "exists" is not supported`},
+		{"eth/ipv4/tcp where tcp.options.MSS.exists[99]", `index on trailing field "exists" is not supported`},
+	} {
+		t.Run("indexed-exists/"+tc.expr, func(t *testing.T) {
+			f, err := parser.Parse(tc.expr, "t.dsl", nil)
+			if err != nil {
+				return
+			}
+			if _, err := Resolve(f, v, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Resolve(%q) err = %v, want substring %q", tc.expr, err, tc.want)
+			}
+		})
+	}
+	base := func(expr string) *ast.Filter {
+		f, err := parser.Parse(expr, "t.dsl", nil)
+		if err != nil {
+			t.Fatalf("parse %q: %v", expr, err)
+		}
+		return f
+	}
+	cases := []struct {
+		name  string
+		build func() *ast.Filter
+		want  string
+	}{
+		{
+			name: "arith-exists",
+			build: func() *ast.Filter {
+				f := base("eth/ipv4/udp/gtp")
+				f.Where = &ast.WhereExpr{
+					Kind:   ast.WAtomArith,
+					ArithL: &ast.ArithExpr{Kind: ast.ArithField, Field: &ast.FieldPath{Parts: []string{"gtp", "opt", "exists"}}},
+					ArithR: &ast.ArithExpr{Kind: ast.ArithConst, Const: 1},
+					Op:     ast.CmpEq,
+				}
+				return f
+			},
+			want: "gtp.opt.exists is a Bool atom of a where clause",
+		},
+		{
+			name: "nil-bool-exists",
+			build: func() *ast.Filter {
+				f := base("eth/ipv4/udp/gtp")
+				f.Where = &ast.WhereExpr{Kind: ast.WAtomBoolExists}
+				return f
+			},
+			want: "empty bool-exists field path",
+		},
+		{
+			name: "short-bool-valid",
+			build: func() *ast.Filter {
+				f := base("eth/ipv4/tcp")
+				f.Where = &ast.WhereExpr{Kind: ast.WAtomBoolValid, BoolField: &ast.FieldPath{Parts: []string{"tcp"}}}
+				return f
+			},
+			want: "options.valid requires <layer>.<option_segment>",
+		},
+		{
+			name: "indexed-bool-valid",
+			build: func() *ast.Filter {
+				f := base("eth/ipv4/tcp")
+				f.Where = &ast.WhereExpr{
+					Kind: ast.WAtomBoolValid,
+					BoolField: &ast.FieldPath{
+						Parts:   []string{"tcp", "options"},
+						Indices: []*ast.IndexExpr{nil, {IsInt: true, Int: 0}},
+					},
+				}
+				return f
+			},
+			want: `"options" in tcp.options[0].valid does not take an index`,
+		},
+		{
+			name: "nil-pred-valid",
+			build: func() *ast.Filter {
+				f := base("eth/ipv4/tcp")
+				f.Layers[2].Predicates = []*ast.Predicate{{Kind: ast.PredValid}}
+				return f
+			},
+			want: "empty options.valid field path",
+		},
+		{
+			name: "indexed-pred-valid",
+			build: func() *ast.Filter {
+				f := base("eth/ipv4/tcp")
+				f.Layers[2].Predicates = []*ast.Predicate{{
+					Kind:  ast.PredValid,
+					Field: &ast.FieldPath{Parts: []string{"options"}, Indices: []*ast.IndexExpr{{IsInt: true, Int: 0}}},
+				}}
+				return f
+			},
+			want: `"options" in options[0].valid does not take an index`,
+		},
+		{
+			name: "nil-pred-cmp-value",
+			build: func() *ast.Filter {
+				f := base("eth/ipv4/tcp")
+				f.Layers[2].Predicates = []*ast.Predicate{{
+					Kind:  ast.PredCmp,
+					Field: &ast.FieldPath{Parts: []string{"dport"}},
+					Op:    ast.CmpEq,
+				}}
+				return f
+			},
+			want: "nil predicate value",
+		},
+		{
+			name: "nil-pred-in-elem",
+			build: func() *ast.Filter {
+				f := base("eth/ipv4/tcp")
+				f.Layers[2].Predicates = []*ast.Predicate{{
+					Kind:  ast.PredIn,
+					Field: &ast.FieldPath{Parts: []string{"dport"}},
+					List:  []*ast.Value{nil},
+				}}
+				return f
+			},
+			want: "nil alternative in 'in' predicate",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Resolve(tc.build(), v, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Resolve(%s) err = %v, want substring %q", tc.name, err, tc.want)
+			}
+		})
 	}
 }

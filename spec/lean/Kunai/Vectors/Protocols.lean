@@ -1794,10 +1794,70 @@ vector typWhereOptStackIterOutside := {
   ast := W (cmp (.field ⟨[("tcp", none), ("options", none), ("SACK", none), ("blocks", none), ("left", none)]⟩) .eq (k 0)),
   expected := .illTyped "index-less stack reference tcp.blocks outside any/all" }
 
+def gtpOptOnlyPkt : Packet := gtpPkt (gtpHdr 2 ++ gtpOpt 0)
+def ipv6SctpL : List Layer := [P "eth", P "ipv6", P "sctp"]
+def ipv6SctpOneExtPkt : Packet := eth 0x86DD ++ ipv6 0 ++ ipv6Ext 132 ++ sctpInit
+def ipv6SctpNoExtPkt : Packet := eth 0x86DD ++ ipv6 132 ++ sctpInit
+def gtpAfterEmptyVlan : List Layer :=
+  [P "eth", .proto { name := "vlan", label := some "v", quant := .range 0 (some 0) }, P "ipv4", P "udp", P "gtp", P "ipv4", P "tcp"]
+
+vector whereAnyBoolEqRhsHit := {
+  id := "where-any-booleq-rhs-hit",
+  ast := { layers := gtpL, cond := some (.any (.boolEq gtpExists .eq (cmp gtpExtsNext .eq (nc "NONE")))) },
+  packet := gtpTwoExtPkt, expected := .accept [],
+  note := "second extension matches NONE while first is 0x85; exercises BoolR + BoolField + index > 0" }
+vector whereAnyBoolEqRhsEmptyExts := {
+  id := "where-any-booleq-rhs-empty-exts",
+  ast := { layers := gtpL, cond := some (.any (.boolEq gtpExists .eq (cmp gtpExtsNext .eq (nc "NONE")))) },
+  packet := gtpOptOnlyPkt, expected := .reject,
+  note := "opt exists (S=1, E=0) with zero extensions: any() over empty stack rejects" }
+vector whereAnyOrAlwaysTrueHit := {
+  id := "where-any-or-always-true-hit",
+  ast := { layers := ipv6SctpL, cond := some (.any (.boolEq (.or (cmp (fa ["ipv6", "exts", "next_header"]) .eq (k 0)) (.fieldExists ⟨[("sctp", none), ("chunk", none)]⟩)) .eq (.boolLit true))) },
+  packet := ipv6SctpOneExtPkt, expected := .accept [],
+  note := "always-extracted sctp.chunk.exists as or-RHS inside any() accepts when extension stack is non-empty" }
+vector whereAnyOrAlwaysTrueEmpty := {
+  id := "where-any-or-always-true-empty",
+  ast := { layers := ipv6SctpL, cond := some (.any (.boolEq (.or (cmp (fa ["ipv6", "exts", "next_header"]) .eq (k 0)) (.fieldExists ⟨[("sctp", none), ("chunk", none)]⟩)) .eq (.boolLit true))) },
+  packet := ipv6SctpNoExtPkt, expected := .reject,
+  note := "always-extracted sctp.chunk.exists inside any() still rejects when ipv6.exts is empty" }
+vector whereAnyCidr0BoolEq := {
+  id := "where-any-cidr0-booleq",
+  ast := { layers := srv6L, cond := some (.any (.boolEq (.litCmp segIter .eq (.cidr6 0 0)) .eq (.boolLit true))) },
+  packet := srv6Two, expected := .accept [],
+  note := "always-true /0 CIDR inside BoolEq within any() avoids unreachable false arm" }
+vector whereAnyDroppedLayerHit := {
+  id := "where-any-dropped-layer-hit",
+  ast := { layers := gtpAfterEmptyVlan, cond := some (.any (.boolEq (cmp (fa ["gtp", "exts", "ext_type"]) .eq (fld "v" "tci")) .eq (.boolLit false))) },
+  packet := gtpPduPkt, expected := .accept [],
+  note := "dropped {0,0} layer folds inner atom to false while retaining QuantTarget iteration domain" }
+vector whereAnyDroppedLayerEmpty := {
+  id := "where-any-dropped-layer-empty",
+  ast := { layers := gtpAfterEmptyVlan, cond := some (.any (.boolEq (cmp (fa ["gtp", "exts", "ext_type"]) .eq (fld "v" "tci")) .eq (.boolLit false))) },
+  packet := gtpOptOnlyPkt, expected := .reject,
+  note := "dropped {0,0} layer inside any((... == v.tci) == false) rejects when gtp.exts is empty" }
+vector typWhereOptSegIndex := {
+  id := "typ-where-opt-seg-index",
+  ast := W (cmp (.field ⟨[("tcp", none), ("options", some (.nat 0)), ("MSS", none), ("mss", none)]⟩) .eq (k 1460)),
+  expected := .illTyped "unsupported: field path tcp.options[0].MSS.mss" }
+vector typWhereOptNameIndex := {
+  id := "typ-where-opt-name-index",
+  ast := W (cmp (.field ⟨[("tcp", none), ("options", none), ("SACK", some (.nat 0)), ("blocks", some (.nat 0)), ("left", none)]⟩) .eq (k 0)),
+  expected := .illTyped "unsupported: field path tcp.options.SACK[0].blocks[0].left" }
+vector typWhereDynIdxCrossProto := {
+  id := "typ-where-dyn-idx-cross-proto",
+  ast := { layers := [P "eth", P "ipv4", P "udp", P "gtp"], cond := some (.or (.boolLit true) (cmp (.field ⟨[("gtp", none), ("exts", some (.field ["ipv4", "ttl"])), ("next_ext", none)]⟩) .eq (k 0))) },
+  packet := gtpPduPkt,
+  expected := .illTyped "dynamic index ipv4.ttl must be a primary field of gtp" }
+
 def conformanceFixVectors : List Vector := [
   typBracketPrimIndex, typBracketAuxFieldIndex, typBracketStackFieldIndex, typBracketAuxExists,
   whereAnyBoolEqTrue, whereAllBoolEqMiss, whereAllBoolEqTrue,
-  typWhereIterFoldedAnd, typWhereIterFoldedOr, typWhereNestedAnySameStack, typWhereNestedAnyFolded, typWhereOptStackIterOutside]
+  whereAnyBoolEqRhsHit, whereAnyBoolEqRhsEmptyExts,
+  whereAnyOrAlwaysTrueHit, whereAnyOrAlwaysTrueEmpty,
+  whereAnyCidr0BoolEq, whereAnyDroppedLayerHit, whereAnyDroppedLayerEmpty,
+  typWhereIterFoldedAnd, typWhereIterFoldedOr, typWhereNestedAnySameStack, typWhereNestedAnyFolded,
+  typWhereOptStackIterOutside, typWhereOptSegIndex, typWhereOptNameIndex, typWhereDynIdxCrossProto]
 
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors

@@ -3185,6 +3185,7 @@ func TestCompileNamedConstEqualsInteger(t *testing.T) {
 		{"eth/ipv4/tcp where not (tcp.flags & SYN)", "eth/ipv4/tcp where not (tcp.flags & 2)"},
 		{"eth/ipv4/tcp capture headers where tcp.flags & SYN", "eth/ipv4/tcp capture headers where tcp.flags & 2"},
 		{"eth/ipv4/udp/gtp where any((gtp.exts.next_ext == NONE) == true)", "eth/ipv4/udp/gtp where any((gtp.exts.next_ext == 0) == true)"},
+		{"eth/ipv4/udp/gtp where any(gtp.opt.exists == (gtp.exts.next_ext == NONE))", "eth/ipv4/udp/gtp where any(gtp.opt.exists == (gtp.exts.next_ext == 0))"},
 		{"eth/ipv4/udp/gtp where all((gtp.exts.next_ext == PDU_SESSION_CONTAINER) != true)", "eth/ipv4/udp/gtp where all((gtp.exts.next_ext == 0x85) != true)"},
 	}
 	for _, tc := range cases {

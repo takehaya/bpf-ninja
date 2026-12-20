@@ -403,10 +403,13 @@ func attachSlice(ref *ir.FieldRef, slice *ast.IndexExpr) error {
 	case ref.Field != nil:
 		width = ref.Field.Bits
 	}
-	if width == 0 {
+	if width <= 0 {
 		return errorf(slice.Pos, "bit-slice [%d:%d] applied to a field with unknown width", slice.SliceLo, slice.SliceHi)
 	}
-	if int(slice.SliceHi) > width {
+	if slice.SliceLo >= slice.SliceHi {
+		return errorf(slice.Pos, "bit-slice [%d:%d] requires lo < hi", slice.SliceLo, slice.SliceHi)
+	}
+	if slice.SliceHi > uint64(width) {
 		return errorf(slice.Pos, "bit-slice [%d:%d] exceeds field width bit<%d>", slice.SliceLo, slice.SliceHi, width)
 	}
 	bits := int(slice.SliceHi - slice.SliceLo)

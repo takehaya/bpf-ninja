@@ -8,10 +8,15 @@ import (
 )
 
 // resolveBracketPredicate handles a predicate inside a layer's `[...]`
-// list. The field is unqualified (single-name) for primary fields or
-// two-part `<aux>.<field>` / `<aux>.exists` for auxiliary access,
+// list. The field is unqualified (single-name) for primary fields,
+// two-part `<aux>.<field>` / `<stack>[N].<field>` for auxiliary access,
+// or three-/four-part `<option_segment>.<NAME>.<field>` /
+// `<option_segment>.<NAME>.<stack>[N].<field>` for option access,
 // always scoped to the owning layer.
 func (r *resolver) resolveBracketPredicate(ap *ast.Predicate, layer *ir.LayerInstance) (*ir.Predicate, error) {
+	if ap == nil {
+		return nil, errorf(ast.Position{}, "internal: nil predicate")
+	}
 	if ap.Kind == ast.PredValid {
 		return resolveBracketValid(ap, layer)
 	}
@@ -29,6 +34,9 @@ func (r *resolver) resolveBracketPredicate(ap *ast.Predicate, layer *ir.LayerIns
 	case ast.PredInSet:
 		err = checkBracketInSet(ap, field, layer)
 	case ast.PredCmp:
+		if ap.Value == nil {
+			return nil, errorf(ap.Pos, "internal: nil predicate value")
+		}
 		if value, err = namedConstValue(field, ap.Value); err == nil {
 			err = checkBracketCmp(ap, value, field, layer)
 		}
@@ -57,6 +65,12 @@ func (r *resolver) resolveBracketPredicate(ap *ast.Predicate, layer *ir.LayerIns
 // predicate, which names the layer rather than a field.
 func resolveBracketValid(ap *ast.Predicate, layer *ir.LayerInstance) (*ir.Predicate, error) {
 	// `[options.valid]`: the same rule as `where <layer>.options.valid`.
+	if ap.Field == nil || len(ap.Field.Parts) == 0 {
+		return nil, errorf(ap.Pos, "internal: empty options.valid field path")
+	}
+	if hasIndexAt(ap.Field, 0) {
+		return nil, errorf(ap.Pos, "%q in %s.valid does not take an index", ap.Field.Parts[0], ap.Field.String())
+	}
 	seg := ""
 	if len(ap.Field.Parts) == 1 {
 		seg = ap.Field.Parts[0]
@@ -139,6 +153,9 @@ func resolveBracketIn(ap *ast.Predicate, field *ir.FieldRef, layer *ir.LayerInst
 	}
 	out := ap.List
 	for i, v := range ap.List {
+		if v == nil {
+			return nil, errorf(ap.Pos, "internal: nil alternative in 'in' predicate")
+		}
 		nv, err := namedConstValue(field, v)
 		if err != nil {
 			return nil, err
@@ -218,11 +235,14 @@ func lookupNamedConst(ref *ir.FieldRef, name string, pos ast.Position) (uint64, 
 // resolveUnqualifiedField looks up a field path scoped to one
 // layer's headers. Single-segment paths bind to the primary header
 // (the existing `tcp[dport == 443]` shape). Two-segment paths
-// `<aux>.<field>` or `<aux>.exists` bind to one of the layer's
-// auxiliary headers (e.g. `gtp[opt.next_ext == 0]`); a static index
-// `<stack>[N].<field>` (e.g. `srv6[segments[0].addr in @sids]`) binds
-// to a fixed element of an aux header stack, mirroring the `where`
-// clause. Anything deeper belongs in a `where` clause and is rejected.
+// `<aux>.<field>` bind to one of the layer's auxiliary headers (e.g.
+// `gtp[opt.next_ext == 0]`), and `<stack>[N].<field>` (e.g.
+// `srv6[segments[0].addr in @sids]`) binds to a fixed element of an
+// aux header stack. Three- and four-segment paths starting with the
+// layer's option segment (`options.<NAME>.<field>` and
+// `options.<NAME>.<stack>[N].<field>`) bind to walked options and
+// option-internal stacks, mirroring `where` clauses. Deeper paths are
+// rejected.
 func (r *resolver) resolveUnqualifiedField(fp *ast.FieldPath, layer *ir.LayerInstance) (*ir.FieldRef, error) {
 	if fp == nil || len(fp.Parts) == 0 {
 		return nil, errorf(ast.Position{}, "empty field path")
