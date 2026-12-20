@@ -120,6 +120,12 @@ header icmp_h {
 - Every member needs a value. The valueless `enum E { A, B }`, an empty enum, two members of one name and a value too wide for the enum are rejected.
 - One enum can type several fields. `gtp.p4` uses `gtp_ext_type_t` for `gtp_opt_h.next_ext` and `gtp_ext_h.next_ext`.
 
+A member name cannot be `_`, a P4-16 keyword such as `in` and `int`, or a word of the Kunai filter language.
+The words of the filter language are `and`, `or`, `not`, `in`, `any`, `all`, `where`, `capture`, `headers`, `action`, `true`, `false`, `exists` and `valid`.
+A where clause would read such a word as syntax.
+
+The name of an enum is unique among the headers, enums, consts, externs and parsers of the file.
+
 Take the values from the RFC or the IANA registry, and cite the source in the comment above the enum.
 
 Auxiliary headers come in three kinds: single aux headers, stack elements, and TLV options. Examples are GTP's `gtp_opt_h`, IPv6's `ipv6_ext_h` or SRv6's `srv6_seg_h`, and TCP's `tcp_opt_mss_h`. §7 explains how to use each kind.
@@ -266,6 +272,9 @@ The keys form a tuple of at most 3. A key is one of three kinds:
 - `<counter>.is_zero()`, which tests whether a ParserCounter is exhausted. Its case values are `true` or `false`.
 
 A case value is an integer literal, a named const declared in the same file, an enum member of the form `<enum>.<MEMBER>`, the wildcard `_`, or a bool. When the key field has an enum type, write the member, as `gtp.p4` does with `gtp_ext_type_t.NONE: accept;`. You cannot write range matches. A named const gives the identifying value a name: define a value-only const (§5) and write `SRV6_ROUTING_TYPE: walk;`, as srv6.p4 does, with a comment that cites the RFC. When you write an integer literal inline, leave a comment that gives the source of the value.
+
+An enum member fits a key of its own enum, or a `bit<N>` key of the enum's width.
+On any other key, and on a `<counter>.is_zero()` key, the loader rejects it.
 
 ## 7. Choose a mechanism for a variable-length structure
 
@@ -528,13 +537,15 @@ After you write a vocabulary, `go test ./pkg/kunai/vocab/...` is your first gate
 | `only a serializable \`enum bit<N> <Name> { A = 1, ... }\` is supported` | An enum without values. Make it an `enum bit<N>` and give every member a value (§4) |
 | `unknown field type "X"` | The field type is neither `bit<N>` nor an enum declared above. Declare the enum before the header |
 | `value N of E.A does not fit in bit<W>`, `enum "E" declares member "A" twice` | An enum member's value is wider than the enum, or a name is used twice |
+| `"in" cannot be an enum member name`, `declares member "any", which is a word of the Kunai filter language` | The member name is `_`, a P4-16 keyword or a word of the filter language. Rename it (§4) |
+| `select arm E.A is a bit<8> enum value but key h.f is bit<4>`, `select arm E.A does not match key h.f, whose type is enum F` | An enum member is the case value of a key of another width or another enum. Use a member of the key's enum, or an enum of the key's width (§6) |
 | `const "X" must begin with "<SELF>_"` | The self-prefix is missing |
 | `const "X" does not match <SELF>_{...} or KUNAI_<SELF>_{...}` | The name matches no pattern. A typical cause is an underscore in `<PARENT>` |
 | `... is an inter-layer dispatch edge — prefix it with KUNAI_` / `... is an inter-layer dispatch edge, prefix it with KUNAI_` | A dispatch shape (Field / NO_CHECK to a real parent) with no prefix. Add `KUNAI_` (§5) |
 | `KUNAI_ marks an inter-layer dispatch edge ... drop the KUNAI_ prefix for a value-only select-match const` | A `KUNAI_` const whose parent is not a protocol (routing_type, option kind and so on). Remove `KUNAI_` (§5) |
 | `uses the SANITY family, which has been removed` | Rewrite it as self-validation in the parser block (§6.2) |
 | `HDRLEN_* const family is no longer supported` | Rewrite it with a `pkt.advance` template (§7.1) |
-| `duplicate const "X"` / `duplicate header "X"` / `duplicate protocol "X"` | A duplicate declaration. The check is gated twice so it also fails in a vendored environment without p4c |
+| `duplicate const "X"` / `duplicate header "X"` / `duplicate enum "X"` / `enum "X" has the name of a const declared above` / `duplicate protocol "X"` | A duplicate declaration. Headers, enums, consts, externs and parsers share one namespace in a file. The check is in the loader too, so it also fails in a vendored environment without p4c |
 | `dispatch consts "X" and "Y" both dispatch under "p"` | One child declared two Field dispatches under the same parent. Keep one and write the other values of the same field as `_ALT_<NAME>` (§5) |
 | `dispatch const "X" claims p.f == v, which "Y" in ... already claims` | Another child declares the same value of the same parent field. Change one of the values, or merge them into one protocol and tell them apart with predicates (§5) |
 | `@kunai_dispatch_require is valid only on a base field dispatch const, not "X"` | The annotation sits on an `_ALT_` const, a NO_CHECK or an unprefixed const. Move it to the base Field dispatch const (§8) |

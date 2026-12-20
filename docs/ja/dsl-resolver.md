@@ -188,7 +188,8 @@ resolver が返す典型的なメッセージは次のとおりです。
 | `unknown label or protocol "x"`、`protocol "x" is ambiguous` | where 節の field path の先頭を 1 つの層に特定できません。 |
 | `` `action == X` is not available on this host `` | host が `Lang.Action` を渡していません。 |
 | `tcp.flags has no named constant "X" (enum tcp_flags_t declares: ...)` | field の enum にその名前がありません。宣言された名前が続きます。 |
-| `tcp.dport has no named constants, so "X" is not a predicate value for it` | field の型が enum ではないのに、値に名前を書きました。 |
+| `tcp.dport has no named constants, so "X" is not a predicate value for it` | 角括弧で、型が enum ではない field の値に名前を書きました。 |
+| `"dport" is not a field reference (a field in a where clause is qualified: ...), and tcp.sport has no named constants it could stand for` | where 節の比較で、型が enum ではない field の隣に修飾の無い名前を書きました。多くは field の修飾を忘れたものなので、`tcp.dport` と書きます。 |
 | `named constant "X" cannot be used with the bit-slice tcp.flags[0:4]` | bit-slice と名前付き定数を比べました。整数で書きます。 |
 | `named constant "X" is ambiguous: tcp.flags and icmp.type ...` | where 節の 1 つの比較に、定数の表が異なる field があります。 |
 

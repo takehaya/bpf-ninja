@@ -146,8 +146,8 @@ type Field struct {
 // a set of named bit<N> values. The plain form `enum E { A, B }` has no
 // wire representation and is rejected.
 //
-// BNF: enumDeclaration, the typeRef alternative (P4-16 Section 7.2.1.1
-// "Serializable enums")
+// BNF: enumDeclaration, the typeRef alternative (P4-16 Section 7.2.1
+// "Enumeration types")
 type Enum struct {
 	Name    string
 	Bits    int
@@ -157,7 +157,7 @@ type Enum struct {
 
 // EnumMember is one `NAME = <INT>` entry of an Enum.
 //
-// BNF: specifiedIdentifier (P4-16 Section 7.2.1.1)
+// BNF: specifiedIdentifier (P4-16 Section 7.2.1)
 type EnumMember struct {
 	Name  string
 	Value uint64
@@ -460,9 +460,10 @@ type Case struct {
 
 // Match is one slot of a select case keyset — a literal integer, a
 // named integer const, an `<Enum>.<MEMBER>` value (folded into Value
-// while parsing, since an enum is declared before its use), a `_`
-// wildcard, or a boolean literal (the latter only meaningful for
-// `<counter>.is_zero()` keys).
+// while parsing, since an enum is declared before its use; Enum and
+// EnumMember keep the declaration so the arm can be checked against
+// the key's type), a `_` wildcard, or a boolean literal (the latter
+// only meaningful for `<counter>.is_zero()` keys).
 //
 // A named const arm (`SRV6_ROUTING_TYPE: ...`) parses with ConstName
 // set; a post-parse resolution pass (resolveConstMatches) looks the
@@ -480,5 +481,7 @@ type Match struct {
 	Bool       bool   // valid when IsBool
 	Value      uint64 // valid otherwise; folded from the named const after resolution
 	ConstName  string // non-empty before resolution when the arm names a const; kept for diagnostics
+	Enum       *Enum  // non-nil when the arm is `<Enum>.<MEMBER>`
+	EnumMember string // the member's name, valid when Enum != nil
 	Pos        Position
 }

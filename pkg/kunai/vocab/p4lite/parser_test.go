@@ -1406,8 +1406,11 @@ parser P(packet_in pkt, out h_t hdr) {
 		t.Errorf("plain field = %+v", rest)
 	}
 	cases := f.Parsers[0].States[0].Transition.Select.Cases
-	if v := cases[0].Values[0]; v.Value != 0x85 || v.ConstName != "" {
-		t.Errorf("kind_t.B match = %+v, want the literal 0x85", v)
+	if v := cases[0].Values[0]; v.Value != 0x85 || v.ConstName != "" || v.Enum != e || v.EnumMember != "B" {
+		t.Errorf("kind_t.B match = %+v, want the value 0x85 of member B of the enum", v)
+	}
+	if v := cases[0].Values[1]; v.Enum != nil {
+		t.Errorf("integer match = %+v, want no enum", v)
 	}
 	if v := cases[1].Values; v[0].Value != 0 || v[1].Value != 7 {
 		t.Errorf("(kind_t.A, KUNAI_P_C) match = %+v", v)
@@ -1427,7 +1430,22 @@ func TestParseEnumRejects(t *testing.T) {
 		{"member_without_value", `enum bit<8> E { A }`, "expected '='"},
 		{"duplicate_member", `enum bit<8> E { A = 1, A = 2 }`, `enum "E" declares member "A" twice`},
 		{"value_too_wide", `enum bit<3> E { A = 8 }`, "value 8 of E.A does not fit in bit<3>"},
-		{"duplicate_enum", `enum bit<8> E { A = 1 } enum bit<8> E { B = 2 }`, `enum "E" is declared twice`},
+		{"int_underlying_type", `enum int<8> E { A = 1 }`, "bit<N> is the only underlying type p4lite accepts (not int<N>)"},
+		{"duplicate_enum", `enum bit<8> E { A = 1 } enum bit<8> E { B = 2 }`, `duplicate enum "E"`},
+		{"enum_named_as_const", `const bit<8> E = 1; enum bit<8> E { A = 1 }`, `enum "E" has the name of a const declared above`},
+		{"const_named_as_enum", `enum bit<8> E { A = 1 } const bit<8> E = 1;`, `const "E" has the name of an enum declared above`},
+		{"enum_named_as_extern", `extern E { } enum bit<8> E { A = 1 }`, `enum "E" has the name of an extern declared above`},
+		{"parser_named_as_enum", `enum bit<8> E { A = 1 } parser E(packet_in pkt) { state start { transition accept; } }`, `parser "E" has the name of an enum declared above`},
+		{"const_named_as_header", `header E { bit<8> a; } const bit<8> E = 1;`, `const "E" has the name of a header declared above`},
+		{"duplicate_const", `const bit<8> X = 1; const bit<8> X = 2;`, `duplicate const "X"`},
+		{"member_underscore", `enum bit<8> E { _ = 1 }`, `"_" cannot be an enum member name`},
+		{"member_p4_keyword_in", `enum bit<8> E { A = 1, in = 2 }`, `"in" cannot be an enum member name`},
+		{"member_p4_keyword_int", `enum bit<8> E { int = 1 }`, `"int" cannot be an enum member name`},
+		{"member_p4_keyword_error", `enum bit<8> E { error = 1 }`, `"error" cannot be an enum member name`},
+		{"member_p4_keyword_if", `enum bit<8> E { if = 1 }`, `"if" cannot be an enum member name`},
+		{"member_p4lite_keyword", `enum bit<8> E { select = 1 }`, `"select" cannot be an enum member name`},
+		{"member_true", `enum bit<8> E { true = 1 }`, `"true" cannot be an enum member name`},
+		{"enum_match_on_counter_key", `enum bit<8> E { A = 1 } extern ParserCounter { } parser P(packet_in pkt, out h_t hdr) { ParserCounter() c; state start { transition select(c.is_zero()) { E.A: accept; } } }`, "select match references enum member E.A for a `<counter>.is_zero()` key"},
 		{"enum_named_as_header", `header E { bit<8> a; } enum bit<8> E { A = 1 }`, `enum "E" has the name of a header declared above`},
 		{"header_named_as_enum", `enum bit<8> E { A = 1 } header E { bit<8> a; }`, `header "E" has the name of an enum declared above`},
 		{"annotated", `@kunai_flags[] enum bit<8> E { A = 1 }`, "annotations are not supported on enum declarations"},

@@ -189,6 +189,7 @@ xdp_entry	eth/ipv4/tcp where ((tcp.flags & SYN) != 0) and ((ipv4.flags & DF) != 
 xdp_entry	eth/ipv4/tcp where ((tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7)) and tcp.options.valid	-	code=bfcb6b1138af2ad4 meta=5ee214e8b4c27377 main=170 cb=156
 xdp_entry	eth/ipv4/tcp where (ipv4.dst != 0.0.0.0/0) or (ipv4.src == 10.0.0.1)	-	code=245bd6445ca50be8 meta=5ee214e8b4c27377 main=139 cb=0
 xdp_entry	eth/ipv4/tcp where (ipv4.flags & DF) != 0	-	code=72545bb7f1537358 meta=5ee214e8b4c27377 main=144 cb=0
+xdp_entry	eth/ipv4/tcp where (ipv4.flags & MF) != 0	-	code=09644dd54bb0f903 meta=5ee214e8b4c27377 main=144 cb=0
 xdp_entry	eth/ipv4/tcp where (ipv4.ttl + 1) > 200	-	code=9069628e38bc8dad meta=5ee214e8b4c27377 main=142 cb=0
 xdp_entry	eth/ipv4/tcp where (ipv4.ttl + tcp.dport) == 144	-	code=3722208f4dde54c8 meta=5ee214e8b4c27377 main=150 cb=0
 xdp_entry	eth/ipv4/tcp where (ipv4.ttl << 65) == 128	-	code=b9b394a9947be5aa meta=5ee214e8b4c27377 main=142 cb=0
@@ -205,6 +206,8 @@ xdp_entry	eth/ipv4/tcp where (tcp.dport == 80) or ipv4.router_alert.exists	-	cod
 xdp_entry	eth/ipv4/tcp where (tcp.dport == 80) or tcp.options.MSS.exists	-	code=d100369dc764e239 meta=5ee214e8b4c27377 main=177 cb=110
 xdp_entry	eth/ipv4/tcp where (tcp.dport > 79) and ((tcp.dport <= 80) and ((80 >= tcp.dport) and (tcp.sport != 80)))	-	code=e2417af6369a4bd5 meta=5ee214e8b4c27377 main=177 cb=0
 xdp_entry	eth/ipv4/tcp where (tcp.flags & (SYN | ACK)) == SYN	-	code=c2d2888163649718 meta=5ee214e8b4c27377 main=153 cb=0
+xdp_entry	eth/ipv4/tcp where (tcp.flags & CWR) != 0	-	code=1296d67f1b9926f6 meta=5ee214e8b4c27377 main=148 cb=0
+xdp_entry	eth/ipv4/tcp where (tcp.flags & ECE) != 0	-	code=8bb5f096f4e5e766 meta=5ee214e8b4c27377 main=148 cb=0
 xdp_entry	eth/ipv4/tcp where (tcp.flags & SYN) != (tcp.flags & ACK)	-	code=72c3d90adf867a07 meta=5ee214e8b4c27377 main=161 cb=0
 xdp_entry	eth/ipv4/tcp where (tcp.flags & SYN) != 0	-	code=9746a09212978b7f meta=5ee214e8b4c27377 main=148 cb=0
 xdp_entry	eth/ipv4/tcp where (tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7)	-	code=a4940d5774411c32 meta=5ee214e8b4c27377 main=164 cb=156
@@ -310,6 +313,8 @@ xdp_entry	eth/ipv4/tcp[ts.tsval in [10.0.0.0/8, 192.168.0.1]]	-	code=7566e1aaf01
 xdp_entry	eth/ipv4/tcp[ts.tsval[24:32] == 1]	-	code=08b9bfd00cc8531e meta=5ee214e8b4c27377 main=179 cb=110
 xdp_entry	eth/ipv4/tcp{0,0}	-	code=8bc0f431048a95e8 meta=5ee214e8b4c27377 main=65 cb=0
 xdp_entry	eth/ipv4/udp	-	code=ba5551a24f2723d1 meta=5ee214e8b4c27377 main=74 cb=0
+xdp_entry	eth/ipv4/udp/geneve where (geneve.flags & C) != 0	-	code=8666823d584f64d1 meta=5ee214e8b4c27377 main=155 cb=0
+xdp_entry	eth/ipv4/udp/geneve where (geneve.flags & O) != 0	-	code=00d3a166c15b44bd meta=5ee214e8b4c27377 main=155 cb=0
 xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.exists	-	code=7bd1d985b95dc6b2 meta=5ee214e8b4c27377 main=172 cb=75
 xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.ingress_port != 7	-	code=9ee2201698d363bc meta=5ee214e8b4c27377 main=186 cb=75
 xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.ingress_port == 7	-	code=63449e042c6a6711 meta=5ee214e8b4c27377 main=186 cb=75
@@ -368,11 +373,13 @@ xdp_entry	eth/ipv4/udp/pfcp[sess.seq in @seqs]	seqs:32	code=651e1b4921b15a1a met
 xdp_entry	eth/ipv4/udp/vxlan	-	code=172c0b0b87b839a1 meta=5ee214e8b4c27377 main=91 cb=0
 xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp	-	code=b935861f364e4de9 meta=5ee214e8b4c27377 main=234 cb=0
 xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp capture headers	-	code=b935861f364e4de9 meta=1c8e57e8d007e351 main=234 cb=0
+xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp where (vxlan.flags & I) != 0	-	code=cc117a851fa31df6 meta=5ee214e8b4c27377 main=250 cb=0
 xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp where (vxlan.vni + 1) == 100	-	code=2a76c6ab17551f11 meta=5ee214e8b4c27377 main=255 cb=0
 xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp where (vxlan.vni + 1) == 101	-	code=265d5a0c1262a457 meta=5ee214e8b4c27377 main=255 cb=0
 xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp where vxlan.vni < 100	-	code=633f9560dbdbc9de meta=5ee214e8b4c27377 main=250 cb=0
 xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp where vxlan.vni == -1	-	code=ac21f873042ead08 meta=5ee214e8b4c27377 main=250 cb=0
 xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp where vxlan.vni >= 100	-	code=b669a76b70a40b89 meta=5ee214e8b4c27377 main=250 cb=0
+xdp_entry	eth/ipv4/udp/vxlan[flags == I]/eth/ipv4/tcp	-	code=a0ba369a4cf3dcbd meta=5ee214e8b4c27377 main=241 cb=0
 xdp_entry	eth/ipv4/udp/vxlan[vni != 100]/eth/ipv4/tcp	-	code=acc027918b6071b0 meta=5ee214e8b4c27377 main=246 cb=0
 xdp_entry	eth/ipv4/udp/vxlan[vni < 101]/eth/ipv4/tcp	-	code=ee5652af28e0c78d meta=5ee214e8b4c27377 main=246 cb=0
 xdp_entry	eth/ipv4/udp/vxlan[vni == -1]/eth/ipv4/tcp	-	code=42244ce8f0e6c5a2 meta=5ee214e8b4c27377 main=246 cb=0

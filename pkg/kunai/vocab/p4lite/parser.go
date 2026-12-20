@@ -7,7 +7,8 @@
 //
 // Sections this implementation aligns with (verified against the v1.2.5 ToC):
 //   - Appendix G "Appendix: P4 grammar" — formal lexer / parser BNF.
-//   - Section 7.2.1.1 "Serializable enums" — `enum bit<N> E { A = 1 }`.
+//   - Section 7.2.1 "Enumeration types" — the serializable form
+//     `enum bit<N> E { A = 1 }`.
 //   - Section 7.2.2 "Header types" — header type declarations
 //     (`header H { bit<N> f; ... }`).
 //   - Section 11.1  "Constants" — `const bit<N> X = ...;` declarations.
@@ -27,7 +28,7 @@ import (
 // Parse reads a P4 source file and returns its AST. Only the p4lite subset
 // is accepted (see the package doc).
 func Parse(src []byte, file string) (*File, error) {
-	p := &parser{lex: NewLexer(src, file), file: file, enums: map[string]*Enum{}, headers: map[string]bool{}}
+	p := &parser{lex: NewLexer(src, file), file: file, enums: map[string]*Enum{}, decls: map[string]string{}}
 	if err := p.advance(); err != nil {
 		return nil, err
 	}
@@ -41,9 +42,28 @@ type parser struct {
 	// enums holds the enums declared so far, by name: a header field or
 	// a select match can only name an enum declared above it.
 	enums map[string]*Enum
-	// headers holds the header names declared so far, for the
-	// enum / header name collision check.
-	headers map[string]bool
+	// decls maps every top-level name declared so far to its kind
+	// ("header", "enum", "const", "extern", "parser").
+	decls map[string]string
+}
+
+// declare records a top-level declaration. P4-16 has one namespace for
+// headers, enums, consts, externs and parsers, so a name declared twice
+// is an error whatever the two kinds are.
+func (p *parser) declare(kind, name string, pos Position) error {
+	prev, ok := p.decls[name]
+	switch {
+	case !ok:
+		p.decls[name] = kind
+		return nil
+	case prev == kind:
+		return p.errorf(pos, "duplicate %s %q", kind, name)
+	}
+	article := "a"
+	if prev[0] == 'e' {
+		article = "an"
+	}
+	return p.errorf(pos, "%s %q has the name of %s %s declared above", kind, name, article, prev)
 }
 
 func (p *parser) advance() error {
@@ -160,8 +180,9 @@ func (p *parser) parseFile() (*File, error) {
 //   - a bool const used in a bool slot (a `<counter>.is_zero()` key):
 //     named bool consts are not supported there, use the literals
 //     true/false;
-//   - an int const used in a bool slot (a `<counter>.is_zero()` key,
-//     whose arms must be the literals true/false).
+//   - an int const or an `<Enum>.<MEMBER>` used in a bool slot (a
+//     `<counter>.is_zero()` key, whose arms must be the literals
+//     true/false).
 //
 // The bool-slot direction needs the key alignment, so the walk
 // pairs each Case value with its Select key by index.
@@ -195,9 +216,18 @@ func (p *parser) resolveConstMatches(f *File) error {
 
 // resolveOneMatch handles a single Match slot. Literals, wildcards and
 // bool literals pass through untouched; only a ConstName arm is
-// resolved. boolSlot is true when the aligned select key is a
-// `<counter>.is_zero()` peek, whose arms must be boolean.
+// resolved. An enum arm already has its value and only the bool-slot
+// check applies (its width is checked against the key by the vocab
+// loader, which knows the key's width). boolSlot is true when the
+// aligned select key is a `<counter>.is_zero()` peek, whose arms must
+// be boolean.
 func (p *parser) resolveOneMatch(m *Match, boolSlot bool, byName map[string]*Const) error {
+	if m.Enum != nil {
+		if boolSlot {
+			return p.errorf(m.Pos, "select match references enum member %s.%s for a `<counter>.is_zero()` key, which only matches the literals true/false", m.Enum.Name, m.EnumMember)
+		}
+		return nil
+	}
 	if m.ConstName == "" {
 		// A bool literal landing in an integer slot, or an integer
 		// literal in a bool slot, is a separate concern checked by
@@ -342,6 +372,9 @@ func (p *parser) parseExtern() (*Extern, error) {
 	default:
 		return nil, p.errorf(p.cur.Pos, "expected extern type name, got %s", p.cur.Kind)
 	}
+	if err := p.declare("extern", name, startPos); err != nil {
+		return nil, err
+	}
 	if _, err := p.expect(TokLBrace); err != nil {
 		return nil, err
 	}
@@ -371,10 +404,9 @@ func (p *parser) parseHeader() (*Header, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.enums[name.Value] != nil {
-		return nil, p.errorf(startPos, "header %q has the name of an enum declared above", name.Value)
+	if err := p.declare("header", name.Value, startPos); err != nil {
+		return nil, err
 	}
-	p.headers[name.Value] = true
 	if _, err := p.expect(TokLBrace); err != nil {
 		return nil, err
 	}
@@ -405,7 +437,7 @@ func (p *parser) parseEnum(pending []Annotation) (*Enum, error) {
 		return nil, err
 	}
 	if p.cur.Kind != TokBit {
-		return nil, p.errorf(p.cur.Pos, "only a serializable `enum bit<N> <Name> { A = 1, ... }` is supported (a plain enum has no wire value), got %s", p.cur.Kind)
+		return nil, p.errorf(p.cur.Pos, "only a serializable `enum bit<N> <Name> { A = 1, ... }` is supported: bit<N> is the only underlying type p4lite accepts (not int<N>), and an enum without an underlying type has no wire value; got %s (%q)", p.cur.Kind, p.cur.Value)
 	}
 	if err := p.advance(); err != nil {
 		return nil, err
@@ -428,11 +460,8 @@ func (p *parser) parseEnum(pending []Annotation) (*Enum, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.enums[name.Value] != nil {
-		return nil, p.errorf(name.Pos, "enum %q is declared twice", name.Value)
-	}
-	if p.headers[name.Value] {
-		return nil, p.errorf(name.Pos, "enum %q has the name of a header declared above", name.Value)
+	if err := p.declare("enum", name.Value, name.Pos); err != nil {
+		return nil, err
 	}
 	if _, err := p.expect(TokLBrace); err != nil {
 		return nil, err
@@ -460,9 +489,27 @@ func (p *parser) parseEnum(pending []Annotation) (*Enum, error) {
 	return e, nil
 }
 
+// p4ReservedWords lists `_` and the P4-16 keywords that p4lite's lexer
+// reads as plain identifiers (its own keywords are in `keywords`). p4c
+// refuses them as an enum member name, except `list` and `type`, which
+// its grammar admits as names; p4lite refuses those two as well.
+var p4ReservedWords = map[string]bool{
+	"_": true, "abstract": true, "break": true, "continue": true,
+	"else": true, "error": true, "exit": true, "for": true,
+	"header_union": true, "if": true, "in": true, "inout": true,
+	"int": true, "list": true, "match_kind": true, "package": true,
+	"return": true, "string": true, "struct": true, "switch": true,
+	"this": true, "tuple": true, "type": true, "typedef": true,
+	"value_set": true, "varbit": true, "void": true,
+}
+
 // parseEnumMember parses one `<IDENT> = <INT>` entry of e, whose value
-// must fit the enum's width and whose name must be new in e.
+// must fit the enum's width and whose name must be new in e and neither
+// a P4-16 keyword nor a keyword of p4lite.
 func (p *parser) parseEnumMember(e *Enum) (EnumMember, error) {
+	if _, kw := keywords[p.cur.Value]; kw || p4ReservedWords[p.cur.Value] {
+		return EnumMember{}, p.errorf(p.cur.Pos, "%q cannot be an enum member name: it is a P4-16 keyword or a word p4lite reserves", p.cur.Value)
+	}
 	name, err := p.expect(TokIdent)
 	if err != nil {
 		return EnumMember{}, err
@@ -546,6 +593,9 @@ func (p *parser) parseConst() (*Const, error) {
 		return nil, err
 	}
 	c.Name = name.Value
+	if err := p.declare("const", c.Name, startPos); err != nil {
+		return nil, err
+	}
 	if _, err := p.expect(TokEquals); err != nil {
 		return nil, err
 	}
@@ -626,6 +676,9 @@ func (p *parser) parseParser() (*Parser, error) {
 		return nil, err
 	}
 	if _, err := p.expect(TokLParen); err != nil {
+		return nil, err
+	}
+	if err := p.declare("parser", name.Value, startPos); err != nil {
 		return nil, err
 	}
 	par := &Parser{Name: name.Value, Pos: startPos}
@@ -1840,13 +1893,14 @@ func (p *parser) parseMatch() (Match, error) {
 		}
 		return m, nil
 	default:
-		return Match{}, p.errorf(p.cur.Pos, "expected integer, named const, '_' or true/false in select match, got %s", p.cur.Kind)
+		return Match{}, p.errorf(p.cur.Pos, "expected integer, named const, <Enum>.<MEMBER>, '_' or true/false in select match, got %s", p.cur.Kind)
 	}
 }
 
 // parseEnumMatch parses the `.<MEMBER>` tail of an `<Enum>.<MEMBER>`
-// select match and folds the member's value into the Match, which is
-// then the same as the integer literal it stands for.
+// select match and folds the member's value into the Match. Value is
+// then the integer the member stands for; Enum and EnumMember keep
+// where it came from, for the type checks against the select key.
 func (p *parser) parseEnumMatch(enumName string, startPos Position) (Match, error) {
 	if _, err := p.expect(TokDot); err != nil {
 		return Match{}, err
@@ -1863,5 +1917,5 @@ func (p *parser) parseEnumMatch(enumName string, startPos Position) (Match, erro
 	if !ok {
 		return Match{}, p.errorf(member.Pos, "enum %q has no member %q", enumName, member.Value)
 	}
-	return Match{Value: v, Pos: startPos}, nil
+	return Match{Value: v, Enum: e, EnumMember: member.Value, Pos: startPos}, nil
 }

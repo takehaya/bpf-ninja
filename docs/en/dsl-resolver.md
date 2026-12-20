@@ -188,7 +188,8 @@ Typical messages from the resolver:
 | `unknown label or protocol "x"`, `protocol "x" is ambiguous` | The head of a field path in the where clause does not identify one layer. |
 | `` `action == X` is not available on this host `` | The host does not pass `Lang.Action`. |
 | `tcp.flags has no named constant "X" (enum tcp_flags_t declares: ...)` | The field's enum does not have that name. The declared names follow. |
-| `tcp.dport has no named constants, so "X" is not a predicate value for it` | A name was written as a value of a field whose type is not an enum. |
+| `tcp.dport has no named constants, so "X" is not a predicate value for it` | In a bracket, a name was written as the value of a field whose type is not an enum. |
+| `"dport" is not a field reference (a field in a where clause is qualified: ...), and tcp.sport has no named constants it could stand for` | In a comparison of the where clause, a name without a qualifier stands next to a field whose type is not an enum. The usual cause is a field written without its qualifier: write `tcp.dport`. |
 | `named constant "X" cannot be used with the bit-slice tcp.flags[0:4]` | A bit-slice was compared with a named constant. Write the integer. |
 | `named constant "X" is ambiguous: tcp.flags and icmp.type ...` | One comparison of the where clause has fields with different tables of constants. |
 

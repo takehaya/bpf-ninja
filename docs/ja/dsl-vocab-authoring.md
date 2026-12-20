@@ -120,6 +120,12 @@ header icmp_h {
 - member には値が必須です。値の無い `enum E { A, B }`、空の enum、同じ名前の member、幅に収まらない値は reject されます。
 - 同じ enum を複数の field に使えます。`gtp.p4` は `gtp_ext_type_t` を `gtp_opt_h.next_ext` と `gtp_ext_h.next_ext` に使っています。
 
+member の名前には、`_`、`in` や `int` などの P4-16 の予約語、Kunai の filter 言語の語を使えません。
+filter 言語の語は、`and`、`or`、`not`、`in`、`any`、`all`、`where`、`capture`、`headers`、`action`、`true`、`false`、`exists`、`valid` です。
+where 節がこれらを構文として読むためです。
+
+enum の名前は、file の中の header、enum、const、extern、parser を通して一意です。
+
 値は RFC や IANA の表から引き、enum の上のコメントに出典を書きます。
 
 補助 header の用途は GTP の `gtp_opt_h` のような単発 aux、IPv6 の `ipv6_ext_h` や SRv6 の `srv6_seg_h` のようなスタック要素、TCP の `tcp_opt_mss_h` のような TLV option の 3 種類です。それぞれの形の使い方は §7 で説明します。
@@ -266,6 +272,9 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 - `<counter>.is_zero()` です。ParserCounter の残量を判定します。case 値は `true` または `false` です。
 
 case 値は整数 literal、同一ファイルで宣言した named const、`<enum>.<MEMBER>` の形の enum の member、wildcard の `_`、bool のいずれかです。鍵の field の型が enum なら、`gtp.p4` の `gtp_ext_type_t.NONE: accept;` のように member で書けます。範囲 match は書けません。named const を使うと識別値に名前が付くので、srv6.p4 の `SRV6_ROUTING_TYPE: walk;` のように value-only const (§5) を立てて、コメントで RFC を引きながら書けます。整数 literal を inline で書く場合は、その値の出典をコメントで残します。
+
+enum の member を書けるのは、その enum を型にした鍵か、enum と同じ幅の `bit<N>` の鍵です。
+それ以外の鍵と `<counter>.is_zero()` の鍵では、loader が reject します。
 
 ## 7. 可変長構造でどの機構を選ぶか
 
@@ -528,13 +537,15 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `only a serializable \`enum bit<N> <Name> { A = 1, ... }\` is supported` | 値の無い enum です。`enum bit<N>` にして member に値を書きます (§4)。 |
 | `unknown field type "X"` | field の型が `bit<N>` でも、先に宣言した enum でもありません。enum は header より前に宣言します。 |
 | `value N of E.A does not fit in bit<W>`、`enum "E" declares member "A" twice` | enum の member の値が幅を超えているか、名前が重複しています。 |
+| `"in" cannot be an enum member name`、`declares member "any", which is a word of the Kunai filter language` | member の名前が `_`、P4-16 の予約語、filter 言語の語のいずれかです。名前を変えます (§4)。 |
+| `select arm E.A is a bit<8> enum value but key h.f is bit<4>`、`select arm E.A does not match key h.f, whose type is enum F` | enum の member を、幅の違う鍵か別の enum の鍵の case 値に書きました。鍵の enum の member か、鍵と同じ幅の enum を使います (§6)。 |
 | `const "X" must begin with "<SELF>_"` | self-prefix が抜けています。 |
 | `const "X" does not match <SELF>_{...} or KUNAI_<SELF>_{...}` | 命名パターンに一致していません。`<PARENT>` に underscore を含めた場合などが典型です。 |
 | `... is an inter-layer dispatch edge — prefix it with KUNAI_` / `... is an inter-layer dispatch edge, prefix it with KUNAI_` | 実在する親に対する Field / NO_CHECK という dispatch shape に、印が付いていません。`KUNAI_` を付けます (§5)。 |
 | `KUNAI_ marks an inter-layer dispatch edge ... drop the KUNAI_ prefix for a value-only select-match const` | `KUNAI_` が付いているのに、親が routing_type や option kind のような非プロトコルです。`KUNAI_` を外します (§5)。 |
 | `uses the SANITY family, which has been removed` | parser block の自己検証 (§6.2) に書き換えます。 |
 | `HDRLEN_* const family is no longer supported` | `pkt.advance` テンプレート (§7.1) に書き換えます。 |
-| `duplicate const "X"` / `duplicate header "X"` / `duplicate protocol "X"` | 重複宣言です。p4c の無い vendored 環境でもエラーになるよう、二重にゲートしています。 |
+| `duplicate const "X"` / `duplicate header "X"` / `duplicate enum "X"` / `enum "X" has the name of a const declared above` / `duplicate protocol "X"` | 重複宣言です。header、enum、const、extern、parser は file の中で 1 つの名前空間を共有します。p4c の無い vendored 環境でもエラーになるよう、loader でも検査しています。 |
 | `dispatch consts "X" and "Y" both dispatch under "p"` | 1 つの子が同じ親に 2 つの Field dispatch を宣言しています。1 つを残し、同じ field に対する別の値なら `_ALT_<NAME>` に書きます (§5)。 |
 | `dispatch const "X" claims p.f == v, which "Y" in ... already claims` | 別の子が同じ親 field の同じ値を宣言しています。どちらかの値を変えるか、1 つの protocol にまとめて predicate で見分けます (§5)。 |
 | `@kunai_dispatch_require is valid only on a base field dispatch const, not "X"` | annotation を `_ALT_` の const、NO_CHECK、無印の const に書いています。base の Field dispatch const に移します (§8)。 |

@@ -47,13 +47,21 @@ func errLiteralFieldShape(pos ast.Position, kindLabel string, want int, ref *ir.
 	return errorf(pos, "%s literal needs a bit<%d> field; %s is bit<%d>", kindLabel, want, fieldRefPath(ref), ref.EffectiveBits())
 }
 
-// fieldRefPath renders a field reference the way the user wrote it:
-// `<layer>.<field>`, `<layer>.<aux>.<field>` for an aux field, with a
-// trailing `[lo:hi]` when sliced.
+// fieldRefPath renders a field reference the way a where clause names
+// it: `<layer>.<field>`, `<layer>.<aux>.<field>` for an aux field (with
+// the static `[N]` of a stack element), with a trailing `[lo:hi]` when
+// sliced. A labelled layer is named by its label, which is the only
+// qualifier that is unambiguous for it.
 func fieldRefPath(ref *ir.FieldRef) string {
 	path := ref.Layer.Spec.Name
+	if ref.Layer.Label != "" {
+		path = ref.Layer.Label
+	}
 	if ref.Aux != nil {
 		path += "." + ref.Aux.OutParam
+		if ref.Aux.Stack != nil && ref.Aux.Stack.IsStatic {
+			path += fmt.Sprintf("[%d]", ref.Aux.Stack.Static)
+		}
 	}
 	if ref.Field != nil {
 		path += "." + ref.Field.Name
@@ -95,11 +103,26 @@ func errArithUnderflowSuspect(pos ast.Position, lhsBits, rhsBits int) error {
 	return errorf(pos, "arith - on two field operands (LHS bit<%d>, RHS bit<%d>) likely underflows: RHS is at least as wide as LHS (StrictArithLint)", lhsBits, rhsBits)
 }
 
-// errNoNamedConsts rejects a bare identifier used as a value of a
-// field whose type is not an enum (`tcp[dport == true]`,
-// `tcp[dport == SYN]`, `where tcp.dport == XDP_DROP`).
+// errNoNamedConsts rejects a bare identifier used as a bracket value of
+// a field whose type is not an enum (`tcp[dport == true]`,
+// `tcp[dport == SYN]`).
 func errNoNamedConsts(pos ast.Position, name string, ref *ir.FieldRef) error {
 	return errorf(pos, "%s has no named constants, so %q is not a predicate value for it. predicate values are integer/IPv4/IPv6/MAC/CIDR/range literals, or a constant of the field's enum. for boolean coercion of an integer field, use 'where <proto>.<field> != 0'", fieldRefPath(ref), name)
+}
+
+// errWhereNoNamedConsts is errNoNamedConsts for a where comparison
+// (`where tcp.sport == dport`, `where tcp.dport == XDP_DROP`). There a
+// bare name is most often a field whose qualifier was forgotten, so the
+// message says both: it is not a field reference, and the field next to
+// it has no named constants it could stand for.
+func errWhereNoNamedConsts(pos ast.Position, name string, ref *ir.FieldRef) error {
+	return errorf(pos, "%q is not a field reference (a field in a where clause is qualified: '<proto>.<field>' or '<label>.<field>'), and %s has no named constants it could stand for", name, fieldRefPath(ref))
+}
+
+// errUnqualifiedFieldPath rejects a one-segment path where a where
+// clause needs a qualified field.
+func errUnqualifiedFieldPath(pos ast.Position, path string) error {
+	return errorf(pos, "field path %q must be qualified (e.g. 'ipv4.src' or '<label>.<field>')", path)
 }
 
 // errUnknownNamedConst rejects an identifier the field's enum does not

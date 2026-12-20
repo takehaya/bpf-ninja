@@ -13,29 +13,31 @@
 // Both tails are aux headers gated on s: `pfcp.node.seq` and
 // `pfcp.sess.seid` / `pfcp.sess.seq` / `pfcp.sess.priority`.
 
-// PFCP message types (3GPP TS 29.244 §7.3, Table 7.3-1): the node
-// related messages (1-13) and the session related messages (50-57).
+// PFCP message types (3GPP TS 29.244 §7.3, Table 7.3-1): the main node
+// related messages (1-13 of the block 1-17; the session set messages
+// 14-17 are left out) and the session related messages (50-57).
 enum bit<8> pfcp_msg_type_t {
-    HEARTBEAT_REQUEST       = 1,
-    HEARTBEAT_RESPONSE      = 2,
-    PFD_MGMT_REQUEST        = 3,
-    PFD_MGMT_RESPONSE       = 4,
-    ASSOC_SETUP_REQUEST     = 5,
-    ASSOC_SETUP_RESPONSE    = 6,
-    ASSOC_UPDATE_REQUEST    = 7,
-    ASSOC_UPDATE_RESPONSE   = 8,
-    ASSOC_RELEASE_REQUEST   = 9,
-    ASSOC_RELEASE_RESPONSE  = 10,
-    NODE_REPORT_REQUEST     = 12,
-    NODE_REPORT_RESPONSE    = 13,
-    SESSION_ESTAB_REQUEST   = 50,
-    SESSION_ESTAB_RESPONSE  = 51,
-    SESSION_MOD_REQUEST     = 52,
-    SESSION_MOD_RESPONSE    = 53,
-    SESSION_DEL_REQUEST     = 54,
-    SESSION_DEL_RESPONSE    = 55,
-    SESSION_REPORT_REQUEST  = 56,
-    SESSION_REPORT_RESPONSE = 57,
+    HEARTBEAT_REQUEST              = 1,
+    HEARTBEAT_RESPONSE             = 2,
+    PFD_MGMT_REQUEST               = 3,
+    PFD_MGMT_RESPONSE              = 4,
+    ASSOC_SETUP_REQUEST            = 5,
+    ASSOC_SETUP_RESPONSE           = 6,
+    ASSOC_UPDATE_REQUEST           = 7,
+    ASSOC_UPDATE_RESPONSE          = 8,
+    ASSOC_RELEASE_REQUEST          = 9,
+    ASSOC_RELEASE_RESPONSE         = 10,
+    VERSION_NOT_SUPPORTED_RESPONSE = 11,
+    NODE_REPORT_REQUEST            = 12,
+    NODE_REPORT_RESPONSE           = 13,
+    SESSION_ESTAB_REQUEST          = 50,
+    SESSION_ESTAB_RESPONSE         = 51,
+    SESSION_MOD_REQUEST            = 52,
+    SESSION_MOD_RESPONSE           = 53,
+    SESSION_DEL_REQUEST            = 54,
+    SESSION_DEL_RESPONSE           = 55,
+    SESSION_REPORT_REQUEST         = 56,
+    SESSION_REPORT_RESPONSE        = 57,
 }
 
 header pfcp_h {

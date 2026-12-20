@@ -115,11 +115,10 @@ func TestErrOrderedNotAllowedMatchesSpec(t *testing.T) {
 }
 
 // TestResolveRejectsBareIdentValue locks the resolver's typing reject
-// for bracket predicates whose RHS is a bare identifier. Previously
-// the codegen surfaced ErrNotImplemented "predicate value type ident"
-// for these — a misleading "missing emit" diagnostic for what is
-// actually a type-system violation. The resolver now stops them with
-// a clear error before codegen.
+// for a bracket predicate whose value is a bare identifier on a field
+// without named constants: the name cannot be a constant of the field,
+// so the resolver stops it before codegen and says which values a
+// predicate takes.
 func TestResolveRejectsBareIdentValue(t *testing.T) {
 	cases := []string{
 		"eth/ipv4/tcp[dport==true]",
@@ -139,9 +138,8 @@ func TestResolveRejectsBareIdentValue(t *testing.T) {
 			t.Errorf("%s: expected reject", expr)
 			continue
 		}
-		msg := err.Error()
-		if !strings.Contains(msg, "bare identifier") && !strings.Contains(msg, "predicate value") {
-			t.Errorf("%s: error message lacks typing hint: %v", expr, msg)
+		if msg := err.Error(); !strings.Contains(msg, "tcp.dport has no named constants, so") || !strings.Contains(msg, "is not a predicate value for it") {
+			t.Errorf("%s: error message lacks the typing hint: %v", expr, msg)
 		}
 	}
 }

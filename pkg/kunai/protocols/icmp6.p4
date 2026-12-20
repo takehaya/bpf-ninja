@@ -5,8 +5,9 @@
 // error messages (1-4) and echo (128, 129), RFC 2710 for MLD
 // (130-132), RFC 4861 for neighbor discovery (133-137), RFC 2894 for
 // router renumbering (138), RFC 4620 for node information (139, 140),
-// RFC 3122 for inverse neighbor discovery (141, 142), RFC 3810 for the
-// MLDv2 report (143), RFC 6275 for Mobile IPv6 (144-147).
+// RFC 3122 for inverse neighbor discovery (141, 142), RFC 9777 (which
+// obsoletes RFC 3810) for the MLDv2 report (143), RFC 6275 for Mobile
+// IPv6 (144-147).
 enum bit<8> icmp6_type_t {
     DEST_UNREACH          = 1,
     PACKET_TOO_BIG        = 2,

@@ -3,6 +3,7 @@ package resolve
 import (
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/dslvocab"
@@ -1240,7 +1241,20 @@ func TestResolveNamedConstRejects(t *testing.T) {
 		{"eth/ipv4/tcp where tcp.flags & NO_SUCH_FLAG != 0", `tcp.flags has no named constant "NO_SUCH_FLAG"`},
 		// a constant of another field
 		{"eth/ipv4/tcp[dport == SYN]", `tcp.dport has no named constants, so "SYN" is not a predicate value for it`},
-		{"eth/ipv4/tcp where tcp.dport == SYN", `tcp.dport has no named constants`},
+		{"eth/ipv4/tcp where tcp.dport == SYN", `"SYN" is not a field reference (a field in a where clause is qualified: '<proto>.<field>' or '<label>.<field>'), and tcp.dport has no named constants it could stand for`},
+		// a forgotten qualifier in a where comparison: the message names
+		// that mistake, not the bracket's "predicate value"
+		{"eth/ipv4/tcp where tcp.sport == dport", `"dport" is not a field reference (a field in a where clause is qualified`},
+		{"eth/ipv4/tcp where tcp.sport + sport == dport", `"sport" is not a field reference`},
+		{"eth/ipv4/tcp where dport == 80", `field path "dport" must be qualified`},
+		// a labelled layer and a stack element are named as the filter names them
+		{"eth/ipv4@o/udp/vxlan/eth/ipv4@i/tcp where i.ttl == NOPE", `and i.ttl has no named constants`},
+		{"eth/ipv4/udp/gtp where gtp.exts[1].next_ext == NOPE", `gtp.exts[1].next_ext has no named constant "NOPE"`},
+		// a Bool literal is not a constant of the enum
+		{"eth/ipv4/tcp[flags == true]", `tcp.flags has no named constant "true" (enum tcp_flags_t declares: FIN, SYN,`},
+		// `in [...]`: the first alternative that fails is the one reported
+		{"eth/ipv4/icmp[type in [256, NOPE]]", `value 256 does not fit in 8-bit field icmp.type`},
+		{"eth/ipv4/icmp[type in [NOPE, 256]]", `icmp.type has no named constant "NOPE"`},
 		{"eth/ipv4/icmp[type == SYN]", `icmp.type has no named constant "SYN"`},
 		{"eth/ipv4/sctp[chunk.flags == INIT]", `sctp.chunk.flags has no named constants`},
 		// a bit-slice has no named constants
@@ -1258,6 +1272,68 @@ func TestResolveNamedConstRejects(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.expr, func(t *testing.T) { resolveErr(t, tc.expr, nil, tc.want) })
+	}
+}
+
+// TestResolveNamedConstTableRule pins when two fields of one comparison
+// share their named constants: when their tables are equal member by
+// member, in declaration order. The enum's name and its width are not
+// part of the rule.
+func TestResolveNamedConstTableRule(t *testing.T) {
+	v, err := vocab.Load(fstest.MapFS{"vocab/foo.p4": &fstest.MapFile{Data: []byte(`
+enum bit<8>  a_t     { X = 1, Y = 2 }
+enum bit<8>  b_t     { X = 1, Y = 2 }
+enum bit<8>  rev_t   { Y = 2, X = 1 }
+enum bit<16> wide_t  { X = 1, Y = 2 }
+header foo_h { a_t a; b_t b; rev_t rev; wide_t wide; }
+parser F(packet_in pkt, out foo_h h) { state start { pkt.extract(h); transition accept; } }
+`)}}, "vocab")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	cases := []struct{ expr, want string }{
+		{"foo where foo.a == foo.b | X", ""},    // another enum, the same table
+		{"foo where foo.a == foo.wide | X", ""}, // the same table at another width
+		{"foo where foo.a == foo.rev | X", `named constant "X" is ambiguous: foo.a and foo.rev`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.expr, func(t *testing.T) {
+			f, err := parser.Parse(tc.expr, "t.dsl", nil)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			p, err := Resolve(f, v, nil)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolve: %v", err)
+			}
+			if x := p.Where.ArithR.Right; x.Kind != ast.ArithConst || x.Const != 1 {
+				t.Errorf("X = %+v, want the constant 1", x)
+			}
+		})
+	}
+}
+
+// TestUnboundNamedConstFails: a bare name is a field node without a
+// field until bindNamedConsts gives it its value. One that was never
+// bound must stop the type check instead of reading as a number.
+func TestUnboundNamedConstFails(t *testing.T) {
+	var sc constScope
+	e, err := (&resolver{}).resolveArith(&ast.ArithExpr{Kind: ast.ArithField, Field: &ast.FieldPath{Parts: []string{"SYN"}}}, &sc)
+	if err != nil || len(sc.bare) != 1 {
+		t.Fatalf("resolveArith = %+v, %v (bare %d)", e, err, len(sc.bare))
+	}
+	if e.Kind == ast.ArithConst {
+		t.Fatalf("unbound name is already a constant: %+v", e)
+	}
+	c := &ir.Condition{Kind: ast.WAtomArith, ArithL: e, ArithR: &ir.ArithExpr{Kind: ast.ArithConst, Const: 2}}
+	if err := checkArithCondition(c); err == nil || !strings.Contains(err.Error(), "named constant left unbound") {
+		t.Errorf("checkArithCondition = %v, want the unbound error", err)
 	}
 }
 

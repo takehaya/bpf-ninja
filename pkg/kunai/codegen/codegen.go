@@ -131,7 +131,7 @@ func withPos(err error, pos ast.Position) error {
 // errors.Is and show the wrapped message. The reasons are many and
 // this is not an inventory of them; for example:
 //
-//   - language shapes without an emitter: `has`, field-list capture,
+//   - language shapes without an emitter: field-list capture,
 //     a bracket predicate on an option or stack entry located by the
 //     parser's walk, a quantified alternation group, more than
 //     altCountCap alternatives, a quantifier on a variable-length layer

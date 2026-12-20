@@ -308,8 +308,14 @@ func writeFieldRows(w io.Writer, indent string, fields []vocab.Field) error {
 			if _, err := fmt.Fprintf(w, "%s%-20s %-9s @%s\n", indent, f.Name, fmt.Sprintf("bit<%d>", f.Bits), offDisp); err != nil {
 				return err
 			}
+			// The name column is 24 wide, or as wide as the field's
+			// longest name when one is longer.
+			nameW := 24
 			for _, c := range f.Consts() {
-				if _, err := fmt.Fprintf(w, "%s  %-24s = %-5d (0x%0*x)\n", indent, c.Name, c.Value, (f.Bits+3)/4, c.Value); err != nil {
+				nameW = max(nameW, len(c.Name))
+			}
+			for _, c := range f.Consts() {
+				if _, err := fmt.Fprintf(w, "%s  %-*s = %-5d (0x%0*x)\n", indent, nameW, c.Name, c.Value, (f.Bits+3)/4, c.Value); err != nil {
 					return err
 				}
 			}

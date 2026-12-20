@@ -282,7 +282,7 @@ enum-member    ::= ident '=' integer
 - primary header 名は `<filename>_h` です。例えば `mpls.p4` なら `mpls_h` になります。
 - field 型は `bit<N>` か、先に宣言した `enum bit<N>` の名前です。`int<N>` / `varbit<N>` / `bool` の field は P4 の範囲内ですが、p4lite では除外しており、未対応です。
 - `enum` は P4-16 の serializable enum (`enum bit<N>`、N は 1..64) だけです。member には値が必須で、値は `bit<N>` に収まる必要があります。値の無い `enum E { A, B }` と、enum への annotation は拒否します。
-- enum の名前は file の中で一意で、header の名前とも重複できません。空の enum と、同じ名前の member も拒否します。
+- top level の名前は、file の中の header、enum、const、extern、parser を通して一意です。空の enum と、同じ名前の member も拒否します。member の名前が `_`、P4-16 の予約語、Kunai の filter 言語の語 (`and`、`any`、`exists` など) のときも拒否します。
 
 ### 2.3 Const
 

@@ -836,7 +836,9 @@ theorem tcp_flags_syn_bracket_iff_where (pkt : Packet) (limit : Option Nat := no
   | ok st => simp only [he]
   | error e => rfl
 
--- The vectors checked against the Go parser and BPF runner.
+-- The left side is the vector filter `const-pred-tcp-syn`, which the Go
+-- parser and the BPF runner check. The right side is written here: no
+-- vector has `where tcp.flags == SYN`.
 example (pkt : Packet) :
     constPredSyn.evalOn pkt = .accept []
       ↔ eval { filterBytes := some scratchBufSize } vocab (W (.arith (fld "tcp" "flags") .eq (.field (f "SYN")))) pkt = .accept [] :=

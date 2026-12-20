@@ -152,6 +152,9 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if protoName == "" {
 		return nil, fmt.Errorf("%s: empty protocol name after stripping .p4", p)
 	}
+	if err := checkEnumMemberNames(file, p); err != nil {
+		return nil, err
+	}
 	primary, err := findPrimaryHeader(file, protoName, p)
 	if err != nil {
 		return nil, err
@@ -224,24 +227,38 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	return spec, nil
 }
 
+// kunaiWhereWords are the words a Kunai where clause reads as its own
+// syntax (the lexer's keywords and the `.exists` / `.valid` atoms).
+var kunaiWhereWords = map[string]bool{
+	"and": true, "or": true, "not": true, "in": true, "any": true,
+	"all": true, "where": true, "capture": true, "headers": true,
+	"action": true, "true": true, "false": true, "exists": true,
+	"valid": true,
+}
+
+// checkEnumMemberNames rejects an enum member named like a word of the
+// filter language: a bracket could write it, but a where clause would
+// read the word as syntax, so the constant would work in one place only.
+func checkEnumMemberNames(file *p4lite.File, source string) error {
+	for _, e := range file.Enums {
+		for _, m := range e.Members {
+			if kunaiWhereWords[m.Name] {
+				return fmt.Errorf("%s:%s: enum %q declares member %q, which is a word of the Kunai filter language and could not be written in a where clause; rename it", source, m.Pos, e.Name, m.Name)
+			}
+		}
+	}
+	return nil
+}
+
 // findPrimaryHeader returns the primary header of protocol protoName
-// in file, rejecting a header name declared twice.
+// in file. (A header name declared twice is a p4lite parse error.)
 func findPrimaryHeader(file *p4lite.File, protoName, source string) (*p4lite.Header, error) {
 	// A vocab file must declare a primary header named "<protoname>_h".
 	// Additional headers are allowed for auxiliary layouts (GTP option
 	// headers, SRv6 segment entries, etc.) and are accessible via File.
-	// Reject duplicate header names up-front: p4lite/parser.go does not
-	// dedup on its own, so without this loop a typo like
-	// `header ipv4_h { ... } header ipv4_h { ... }` would silently pick
-	// the first copy and the second would never load-bear anything.
 	primaryName := protoName + "_h"
 	var primary *p4lite.Header
-	seenHeaders := make(map[string]bool, len(file.Headers))
 	for _, h := range file.Headers {
-		if seenHeaders[h.Name] {
-			return nil, fmt.Errorf("%s: duplicate header %q", source, h.Name)
-		}
-		seenHeaders[h.Name] = true
 		if h.Name == primaryName {
 			primary = h
 		}
@@ -479,20 +496,9 @@ func buildFlagTriggers(of optFlagConsts, fields []Field, source string) (int, []
 func classifyConsts(cs []*p4lite.Const, protoName, source string, knownProtos map[string]bool) (classifyResult, error) {
 	protoUpper := strings.ToUpper(protoName)
 	res := classifyResult{Consts: make([]DispatchConst, 0, len(cs))}
-	// Reject any duplicate const name regardless of family. Some
-	// families (MAX_DEPTH, CHAIN_END, OPT_*) already have purpose-
-	// specific dup checks, but plain Dispatch consts (NO_CHECK /
-	// SANITY / Field) used to slip through silently —
-	// `SelectDispatchConst` would just return whichever copy came
-	// first, masking the typo. p4c-check catches identifier-level
-	// dup in valid P4-16 anyway, but we double-gate here so kunai
-	// can be vendored standalone (no p4c) and still fail loud.
-	seenNames := make(map[string]bool, len(cs))
+	// A const name declared twice is a p4lite parse error (`duplicate
+	// const`), so each name is seen once here.
 	for _, c := range cs {
-		if seenNames[c.Name] {
-			return classifyResult{}, fmt.Errorf("%s: duplicate const %q", source, c.Name)
-		}
-		seenNames[c.Name] = true
 		if err := classifyConst(&res, c, protoUpper, source, knownProtos); err != nil {
 			return classifyResult{}, err
 		}

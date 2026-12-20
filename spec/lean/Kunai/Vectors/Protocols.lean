@@ -1631,6 +1631,51 @@ vector constWhereAll := {
   id := "const-where-all-gtp-ext", ast := { layers := gtpL, cond := some (.all (cmp gtpExtsNext .eq (nc "NONE"))) },
   packet := gtpPduPkt, expected := .accept [] }
 
+-- Flag bits that no vector above sets: each name against the frame that
+-- carries its bit, and against the frame that carries the bit next to it.
+def bitSet (field : Arith) (name : String) : Where := cmp (.bin .band field (nc name)) .ne (k 0)
+/-- `ethIPv4TCP` with MF set (0x20 of byte 6 of the IPv4 header). -/
+def mfPkt : Packet := Pkt.ethIPv4TCP.set 20 0x20
+/-- Geneve without options; `flags` is the second byte of the header. -/
+def geneveFlagsPkt (flags : Nat) : Packet := (genevePkt 0 []).set 43 (UInt8.ofNat flags)
+def geneveFlags := fld "geneve" "flags"
+def vxlanL : List Layer := [P "eth", P "ipv4", P "udp", P "vxlan", P "eth", P "ipv4", P "tcp"]
+vector constWhereMf := {
+  id := "const-where-ipv4-mf", ast := W (bitSet (fld "ipv4" "flags") "MF"), packet := mfPkt, expected := .accept [],
+  note := "MF is 0x1 of the 3-bit flags field: the last of the three bits" }
+vector constWhereMfMiss := {
+  id := "const-where-ipv4-mf-miss", ast := W (bitSet (fld "ipv4" "flags") "MF"), packet := dfPkt, expected := .reject,
+  note := "DF alone" }
+vector constWhereDfOnMf := {
+  id := "const-where-ipv4-df-on-mf", ast := W (bitSet (fld "ipv4" "flags") "DF"), packet := mfPkt, expected := .reject }
+vector constWhereCwr := {
+  id := "const-where-tcp-cwr", ast := W (bitSet tcpFlags "CWR"), packet := tcpFlagsPkt 0x80, expected := .accept [],
+  note := "CWR is 0x080 and ECE 0x040 (RFC 3168)" }
+vector constWhereCwrMiss := {
+  id := "const-where-tcp-cwr-miss", ast := W (bitSet tcpFlags "CWR"), packet := tcpFlagsPkt 0x40, expected := .reject }
+vector constWhereEce := {
+  id := "const-where-tcp-ece", ast := W (bitSet tcpFlags "ECE"), packet := tcpFlagsPkt 0x40, expected := .accept [] }
+vector constWhereEceMiss := {
+  id := "const-where-tcp-ece-miss", ast := W (bitSet tcpFlags "ECE"), packet := tcpFlagsPkt 0x80, expected := .reject }
+vector constWhereGeneveO := {
+  id := "const-where-geneve-o", ast := { layers := geneveL, cond := some (bitSet geneveFlags "O") }, packet := geneveFlagsPkt 0x80, expected := .accept [],
+  note := "O is the first bit of the flags byte and C the second (RFC 8926)" }
+vector constWhereGeneveOMiss := {
+  id := "const-where-geneve-o-miss", ast := { layers := geneveL, cond := some (bitSet geneveFlags "O") }, packet := geneveFlagsPkt 0x40, expected := .reject }
+vector constWhereGeneveC := {
+  id := "const-where-geneve-c", ast := { layers := geneveL, cond := some (bitSet geneveFlags "C") }, packet := geneveFlagsPkt 0x40, expected := .accept [] }
+vector constWhereGeneveCMiss := {
+  id := "const-where-geneve-c-miss", ast := { layers := geneveL, cond := some (bitSet geneveFlags "C") }, packet := geneveFlagsPkt 0x80, expected := .reject }
+vector constPredVxlanI := {
+  id := "const-pred-vxlan-i",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "vxlan", preds := [.cmp (f "flags") .eq (.ident "I")] }, P "eth", P "ipv4", P "tcp"] },
+  packet := vxlanPkt, expected := .accept [], note := "I is 0x08 of the flags byte (RFC 7348)" }
+vector constWhereVxlanI := {
+  id := "const-where-vxlan-i", ast := { layers := vxlanL, cond := some (bitSet (fld "vxlan" "flags") "I") }, packet := vxlanPkt, expected := .accept [] }
+vector constWhereVxlanIMiss := {
+  id := "const-where-vxlan-i-miss", ast := { layers := vxlanL, cond := some (bitSet (fld "vxlan" "flags") "I") },
+  packet := vxlanPkt.set 42 0x10, expected := .reject, note := "another bit of the flags byte" }
+
 -- Typing errors.
 vector typConstOtherField := {
   id := "typ-const-other-field", ast := tcpPred (.cmp (f "dport") .eq (.ident "SYN")),
@@ -1683,6 +1728,9 @@ def namedConstVectors : List Vector := [
   constWhereIcmp, constWhereIcmpMiss, constWhereLeft, constWhereSynBit, constWhereSynBitMiss, constWhereSynOnly, constWhereSynOnlyMiss,
   constWhereSameEnum, constWhereDf, constWhereDfMiss, constWhereTwoEnums, constWhereLabels, constWhereSctp, constWhereGtpIndexed,
   constWhereAny, constWhereAnyMiss, constWhereAll,
+  constWhereMf, constWhereMfMiss, constWhereDfOnMf, constWhereCwr, constWhereCwrMiss, constWhereEce, constWhereEceMiss,
+  constWhereGeneveO, constWhereGeneveOMiss, constWhereGeneveC, constWhereGeneveCMiss,
+  constPredVxlanI, constWhereVxlanI, constWhereVxlanIMiss,
   typConstOtherField, typConstOtherEnum, typConstCase, typConstInList, typConstSliceBracket, typConstSliceWhere,
   typConstAmbiguous, typConstAmbiguousPlain, typConstBare, typConstUnknownWhere, typConstNoEnumWhere, typConstFieldFirst, typConstQuant]
 

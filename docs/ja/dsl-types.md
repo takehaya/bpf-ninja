@@ -315,8 +315,12 @@ eth/ipv4/icmp[type in [ECHO_REQUEST, ECHO_REPLY]]   # compile できる
 eth/ipv4/icmp where icmp.type == ECHO_REQUEST       # compile できる
 eth/ipv4/tcp where tcp.flags & SYN != 0             # compile できる
 eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN   # compile できる
-eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)   # compile できる
+eth/ipv4/udp/gtp[opt.next_ext == PDU_SESSION_CONTAINER]                  # compile できる。最初の拡張ヘッダを調べる
+eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)   # compile できる。2 番目以降の拡張ヘッダを調べる
 ```
+
+GTP-U では、拡張ヘッダの種別をその 1 つ前の `next_ext` に書きます。
+そのため `gtp.opt.next_ext` は最初の拡張ヘッダの種別で、`gtp.exts.next_ext` は各拡張ヘッダの次に来るものの種別です。
 
 規則は次のとおりです。
 
@@ -328,6 +332,7 @@ eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)   # compi
 - field が 1 つも無い比較では名前を解決できません。`where SYN == 2` は field path のエラーになります。
 - bit-slice を付けた field には使えません。定数は field 全体の値だからです。
 - `where tcp.flags & SYN` のような Bool 文脈 (§5.4) でも使えます。
+- 範囲の端 (`a..b`) と単項 `-` の後ろには名前を書けません。そこには整数を書きます。
 
 同じ field を 2 回書く `tcp.flags & SYN == tcp.flags & ACK` は通ります。
 同じ protocol の 2 つの層を比べる `outer.flags == inner.flags | DF` も通ります。
@@ -645,7 +650,8 @@ resolver (`resolve/typing.go`) にも operand の kind を検査する処理が�
 
 ```
 tcp.flags has no named constant "NO_SUCH_FLAG" (enum tcp_flags_t declares: FIN, SYN, RST, PSH, ACK, URG, ECE, CWR, AE)   # errUnknownNamedConst
-tcp.dport has no named constants, so "SYN" is not a predicate value for it. ...   # errNoNamedConsts
+tcp.dport has no named constants, so "SYN" is not a predicate value for it. ...   # errNoNamedConsts (bracket)
+"dport" is not a field reference (a field in a where clause is qualified: ...), and tcp.sport has no named constants it could stand for   # errWhereNoNamedConsts (where)
 named constant "SYN" cannot be used with the bit-slice tcp.flags[0:4]: ...   # errNamedConstOnSlice
 named constant "SYN" is ambiguous: tcp.flags and icmp.type in this comparison do not have the same named constants. ...   # errAmbiguousNamedConst
 ```

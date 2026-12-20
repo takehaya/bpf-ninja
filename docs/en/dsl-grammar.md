@@ -282,7 +282,7 @@ Limits:
 - The primary header is named `<filename>_h`; for example, `mpls.p4` declares `mpls_h`.
 - A field type is `bit<N>` or the name of an `enum bit<N>` declared above. `int<N>`, `varbit<N>`, and `bool` fields are valid P4, but p4lite leaves them out and does not support them.
 - `enum` is only the P4-16 serializable enum (`enum bit<N>`, N in 1..64). Every member needs a value, and the value must fit in `bit<N>`. The valueless `enum E { A, B }` and annotations on an enum are rejected.
-- An enum name is unique in the file and cannot be the name of a header. An empty enum and two members of one name are rejected too.
+- A top-level name is unique in the file across headers, enums, consts, externs and parsers. An empty enum and two members of one name are rejected too. So is a member named `_`, a P4-16 keyword, or a word of the Kunai filter language such as `and`, `any` and `exists`.
 
 ### 2.3 Const
 

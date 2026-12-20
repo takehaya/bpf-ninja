@@ -33,9 +33,7 @@ func (r *resolver) resolveBracketPredicate(ap *ast.Predicate, layer *ir.LayerIns
 			err = checkBracketCmp(ap, value, field, layer)
 		}
 	case ast.PredIn:
-		if list, err = namedConstValues(field, ap.List); err == nil {
-			err = checkBracketIn(ap, list, field, layer)
-		}
+		list, err = resolveBracketIn(ap, field, layer)
 	}
 	if err != nil {
 		return nil, err
@@ -129,21 +127,33 @@ func checkBracketCmp(ap *ast.Predicate, v *ast.Value, field *ir.FieldRef, layer 
 	return checkBracketLiteral(field, v, layer.Spec.Name, ap.Pos)
 }
 
-// checkBracketIn types every alternative of an `in [...]` predicate
-// (named constants already replaced by their integers) against its field.
-func checkBracketIn(ap *ast.Predicate, list []*ast.Value, field *ir.FieldRef, layer *ir.LayerInstance) error {
-	if len(list) == 0 {
-		return errorf(ap.Pos, "'in' predicate needs at least one alternative")
+// resolveBracketIn types every alternative of an `in [...]` predicate
+// against its field, one alternative after the other in source order: a
+// named constant is replaced by its integer, then the literal narrows
+// against the field. The first alternative that fails is the one
+// reported, as in the spec (`[256, NOPE]` reports 256). The result is a
+// new slice when any alternative was a named constant.
+func resolveBracketIn(ap *ast.Predicate, field *ir.FieldRef, layer *ir.LayerInstance) ([]*ast.Value, error) {
+	if len(ap.List) == 0 {
+		return nil, errorf(ap.Pos, "'in' predicate needs at least one alternative")
 	}
-	// Each alternative narrows independently against the same
-	// field — apply the checks per element so out-of-range values
-	// surface here, not at codegen time.
-	for _, v := range list {
-		if err := checkBracketLiteral(field, v, layer.Spec.Name, ap.Pos); err != nil {
-			return err
+	out := ap.List
+	for i, v := range ap.List {
+		nv, err := namedConstValue(field, v)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkBracketLiteral(field, nv, layer.Spec.Name, ap.Pos); err != nil {
+			return nil, err
+		}
+		if nv != v {
+			if &out[0] == &ap.List[0] {
+				out = slices.Clone(ap.List)
+			}
+			out[i] = nv
 		}
 	}
-	return nil
+	return out, nil
 }
 
 // checkBracketLiteral types one literal of a bracket predicate against
@@ -186,25 +196,6 @@ func namedConstValue(field *ir.FieldRef, v *ast.Value) (*ast.Value, error) {
 		return nil, err
 	}
 	return &ast.Value{Kind: ast.ValInt, Int: n, Raw: v.Raw, Pos: v.Pos}, nil
-}
-
-// namedConstValues is namedConstValue over an `in [...]` list. The
-// result is a new slice when any element was a named constant.
-func namedConstValues(field *ir.FieldRef, list []*ast.Value) ([]*ast.Value, error) {
-	out := list
-	for i, v := range list {
-		nv, err := namedConstValue(field, v)
-		if err != nil {
-			return nil, err
-		}
-		if nv != v {
-			if &out[0] == &list[0] {
-				out = slices.Clone(list)
-			}
-			out[i] = nv
-		}
-	}
-	return out, nil
 }
 
 // lookupNamedConst is the one rule for a named constant against a

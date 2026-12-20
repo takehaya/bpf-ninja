@@ -793,8 +793,8 @@ func TestCompileNetworkLiteralSliceWidth(t *testing.T) {
 		{"eth/ipv6/tcp where ipv6.dst[64:128] == fc00::/16", "IPv6 CIDR literal needs a bit<128> field; ipv6.dst[64:128] is bit<64>"},
 		{"eth/ipv6[dst[64:128] == fc00::2]/tcp", "IPv6 address literal needs a bit<128> field; ipv6.dst[64:128] is bit<64>"},
 		{"eth/ipv6[dst[64:128] in [fc00::1, fc00::2]]/tcp", "ipv6.dst[64:128] is bit<64>"},
-		{"eth/ipv6/srv6/tcp where srv6.segments[1].addr[64:128] == fc00::2", "IPv6 address literal needs a bit<128> field; srv6.segments.addr[64:128] is bit<64>"},
-		{"eth/ipv6/srv6[segments[1].addr[64:128] == fc00::2]/tcp", "srv6.segments.addr[64:128] is bit<64>"},
+		{"eth/ipv6/srv6/tcp where srv6.segments[1].addr[64:128] == fc00::2", "IPv6 address literal needs a bit<128> field; srv6.segments[1].addr[64:128] is bit<64>"},
+		{"eth/ipv6/srv6[segments[1].addr[64:128] == fc00::2]/tcp", "srv6.segments[1].addr[64:128] is bit<64>"},
 		{"eth/ipv6/tcp where ipv6.dst[64:128] == 10.0.0.1", "IPv4 address literal needs a bit<32> field; ipv6.dst[64:128] is bit<64>"},
 		// Unsliced shapes keep the same diagnostic, in brackets too (the
 		// bracket path used to reach codegen and fail there).
@@ -3172,6 +3172,18 @@ func TestCompileNamedConstEqualsInteger(t *testing.T) {
 		{"eth/ipv4/gre/erspan[version == TYPE2]", "eth/ipv4/gre/erspan[version == 1]"},
 		{"eth/ipv4/udp/vxlan[flags == I]", "eth/ipv4/udp/vxlan[flags == 8]"},
 		{"eth/ipv4/udp/geneve where geneve.flags & C != 0", "eth/ipv4/udp/geneve where geneve.flags & 0x40 != 0"},
+		// ordered bracket comparisons, ordered and arithmetic where
+		// comparisons, a non-zero name inside all(), `not (...)` and
+		// `capture ... where`
+		{"eth/ipv4/tcp[flags < AE]", "eth/ipv4/tcp[flags < 0x100]"},
+		{"eth/ipv4/tcp[flags <= ACK]", "eth/ipv4/tcp[flags <= 0x10]"},
+		{"eth/ipv4/tcp[flags > SYN]", "eth/ipv4/tcp[flags > 2]"},
+		{"eth/ipv4/tcp[flags >= AE]", "eth/ipv4/tcp[flags >= 0x100]"},
+		{"eth/ipv4/icmp where icmp.type < ECHO_REQUEST", "eth/ipv4/icmp where icmp.type < 8"},
+		{"eth/ipv4/icmp where icmp.type + ECHO_REQUEST > 8", "eth/ipv4/icmp where icmp.type + 8 > 8"},
+		{"eth/ipv4/udp/gtp where all(gtp.exts.next_ext != PDU_SESSION_CONTAINER)", "eth/ipv4/udp/gtp where all(gtp.exts.next_ext != 0x85)"},
+		{"eth/ipv4/tcp where not (tcp.flags & SYN)", "eth/ipv4/tcp where not (tcp.flags & 2)"},
+		{"eth/ipv4/tcp capture headers where tcp.flags & SYN", "eth/ipv4/tcp capture headers where tcp.flags & 2"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.named, func(t *testing.T) {

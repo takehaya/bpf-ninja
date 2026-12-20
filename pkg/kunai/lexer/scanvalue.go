@@ -16,7 +16,7 @@ import (
 // colons are IPv4, `XX:XX:XX:XX:XX:XX` (17 chars, 5 colons, hex only)
 // is a MAC, any other colon-bearing form is an IPv6 address, digits
 // or 0x-prefixed digits are an integer, and an identifier shape is a
-// bare identifier (used for XDP_* action constants).
+// bare identifier (a named constant of the compared field's enum).
 func classifyValue(raw string, pos ast.Position) (*ast.Value, error) {
 	if raw == "" {
 		return nil, fmt.Errorf("empty value")
@@ -50,18 +50,32 @@ func buildRange(raw, loStr, hiStr string, pos ast.Position) (*ast.Value, error) 
 	if loStr == "" || hiStr == "" {
 		return nil, fmt.Errorf("range %q: empty side of '..'", raw)
 	}
-	lo, err := parseUint(loStr)
+	lo, err := rangeBound(raw, "lower", loStr)
 	if err != nil {
-		return nil, fmt.Errorf("range lower bound %q: %v", loStr, err)
+		return nil, err
 	}
-	hi, err := parseUint(hiStr)
+	hi, err := rangeBound(raw, "upper", hiStr)
 	if err != nil {
-		return nil, fmt.Errorf("range upper bound %q: %v", hiStr, err)
+		return nil, err
 	}
 	if lo > hi {
 		return nil, fmt.Errorf("range %q: lower %d exceeds upper %d", raw, lo, hi)
 	}
 	return &ast.Value{Kind: ast.ValRange, Raw: raw, RangeLo: lo, RangeHi: hi, Pos: pos}, nil
+}
+
+// rangeBound parses one end of a range. An end that is not a number
+// (`ECHO_REPLY..ECHO_REQUEST`, `-1..5`) gets its own message instead of
+// strconv's.
+func rangeBound(raw, side, s string) (uint64, error) {
+	n, err := parseUint(s)
+	if errors.Is(err, strconv.ErrSyntax) {
+		return 0, fmt.Errorf("range %q: range bounds must be integer literals, and %q is not one (a named constant cannot be a range bound; write its integer)", raw, s)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("range %s bound %q: %v", side, s, err)
+	}
+	return n, nil
 }
 
 func buildCIDR(raw string, pos ast.Position) (*ast.Value, error) {

@@ -264,10 +264,22 @@ func TestValueRange(t *testing.T) {
 	}
 }
 
+// TestValueRangeBoundNotInteger: a range end that is not a number (a
+// named constant, a signed literal) gets a message of its own, not
+// strconv's.
+func TestValueRangeBoundNotInteger(t *testing.T) {
+	for _, src := range []string{"ECHO_REPLY..ECHO_REQUEST]", "0..ECHO_REQUEST]", "-1..5]"} {
+		_, err := New([]byte(src), "t").NextValue()
+		if err == nil || !strings.Contains(err.Error(), "range bounds must be integer literals") || strings.Contains(err.Error(), "strconv") {
+			t.Errorf("%s: err = %v", src, err)
+		}
+	}
+}
+
 func TestValueIdentifier(t *testing.T) {
-	tok := nextValueAt(t, "XDP_DROP]")
+	tok := nextValueAt(t, "SYN]")
 	v := tok.Value
-	if v == nil || v.Kind != ast.ValIdent || v.Ident != "XDP_DROP" {
+	if v == nil || v.Kind != ast.ValIdent || v.Ident != "SYN" {
 		t.Fatalf("value = %+v", v)
 	}
 }

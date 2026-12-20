@@ -999,24 +999,6 @@ type AuxLayout struct {
 	DynamicKindByte uint64
 }
 
-// FindField returns the bit window of a named field within the aux
-// header. (bitOff, bitWidth) are in bits, relative to the aux
-// header's start (= AuxLayout.OffsetInLayer × 8). The bool is false
-// when the aux header has no field by that name.
-func (a *AuxLayout) FindField(name string) (int, int, bool) {
-	if a == nil || a.HeaderRef == nil {
-		return 0, 0, false
-	}
-	bitOff := 0
-	for _, f := range a.HeaderRef.Fields {
-		if f.Name == name {
-			return bitOff, f.Bits, true
-		}
-		bitOff += f.Bits
-	}
-	return 0, 0, false
-}
-
 // AuxGating expresses "the aux is extracted iff (primary[ByteOff] &
 // Mask) <Op> Value". The byte offset is within the primary header
 // (= layer-entry slot + ByteOff). MVP: every gating in the bundled

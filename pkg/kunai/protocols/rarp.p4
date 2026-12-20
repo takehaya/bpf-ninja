@@ -8,7 +8,7 @@
 // are 6 and 4, so the start state rejects any other combination, and
 // the hardware and protocol types are not checked (spec DECISIONS
 // D-049). oper is not checked either: match a request with
-// `rarp[oper == 3]`.
+// `rarp[oper == REQUEST]`.
 // Nothing is carried inside RARP, so rarp is a terminal layer.
 
 // RARP operation codes (RFC 903): request reverse and reply reverse.

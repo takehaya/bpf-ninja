@@ -117,8 +117,10 @@ type constScope struct {
 	bare []bareConst
 }
 
-// bareConst is one bare identifier of a comparison atom and the
-// constant node that takes its value once the scope is bound.
+// bareConst is one bare identifier of a comparison atom and the node
+// that becomes its constant once the scope is bound. Until then the
+// node is a field node without a field, which checkArithExpr rejects:
+// a name that was never bound cannot pass as a number.
 type bareConst struct {
 	path *ast.FieldPath
 	out  *ir.ArithExpr
@@ -144,8 +146,7 @@ func (r *resolver) bindNamedConsts(sc *constScope) error {
 	if len(sc.refs) == 0 {
 		// No field to take a constant from: the identifier is the
 		// unqualified field path it always was.
-		_, err := r.resolveQualifiedField(first)
-		return err
+		return errUnqualifiedFieldPath(first.Pos, first.String())
 	}
 	for _, ref := range sc.refs {
 		if ref.Slice != nil {
@@ -159,13 +160,22 @@ func (r *resolver) bindNamedConsts(sc *constScope) error {
 		}
 	}
 	for _, b := range sc.bare {
-		n, err := lookupNamedConst(owner, b.path.Parts[0], b.path.Pos)
+		n, err := lookupWhereNamedConst(owner, b.path.Parts[0], b.path.Pos)
 		if err != nil {
 			return err
 		}
-		b.out.Const = n
+		b.out.Kind, b.out.Const = ast.ArithConst, n
 	}
 	return nil
+}
+
+// lookupWhereNamedConst is lookupNamedConst with the where clause's
+// wording for a field that has no named constants.
+func lookupWhereNamedConst(ref *ir.FieldRef, name string, pos ast.Position) (uint64, error) {
+	if ref.Slice == nil && len(ref.Field.Consts()) == 0 {
+		return 0, errWhereNoNamedConsts(pos, name, ref)
+	}
+	return lookupNamedConst(ref, name, pos)
 }
 
 // resolveWhereNamedConstCmp resolves a literal comparison whose value is
@@ -177,7 +187,7 @@ func (r *resolver) resolveWhereNamedConstCmp(w *ast.WhereExpr, c *ir.Condition) 
 	if err != nil {
 		return nil, err
 	}
-	n, err := lookupNamedConst(ref, w.LiteralValue.Ident, w.LiteralValue.Pos)
+	n, err := lookupWhereNamedConst(ref, w.LiteralValue.Ident, w.LiteralValue.Pos)
 	if err != nil {
 		return nil, err
 	}
@@ -375,8 +385,8 @@ func (r *resolver) findQuantTarget(c *ir.Condition, pos ast.Position) (*ir.Quant
 
 // resolveArith converts an ast.ArithExpr to ir.ArithExpr, binding every
 // field reference to its owning layer. The fields and the bare
-// identifiers (named constants, left as zero constants for
-// bindNamedConsts to fill) are recorded in sc.
+// identifiers (named constants, left as field nodes without a field
+// until bindNamedConsts turns them into constants) are recorded in sc.
 func (r *resolver) resolveArith(a *ast.ArithExpr, sc *constScope) (*ir.ArithExpr, error) {
 	if a == nil {
 		return nil, errorf(ast.Position{}, "internal: nil arithmetic expression")
@@ -390,7 +400,6 @@ func (r *resolver) resolveArith(a *ast.ArithExpr, sc *constScope) (*ir.ArithExpr
 		out.Wide = a.Wide
 	case ast.ArithField:
 		if isBareConstPath(a.Field) {
-			out.Kind = ast.ArithConst
 			sc.bare = append(sc.bare, bareConst{path: a.Field, out: out})
 			break
 		}
@@ -436,7 +445,7 @@ func (r *resolver) resolveQualifiedField(fp *ast.FieldPath) (*ir.FieldRef, error
 		return nil, err
 	}
 	if len(fp.Parts) < 2 {
-		return nil, errorf(fp.Pos, "field path %q must be qualified (e.g. 'ipv4.src' or '<label>.<field>')", fp.String())
+		return nil, errUnqualifiedFieldPath(fp.Pos, fp.String())
 	}
 	if len(fp.Parts) > 5 {
 		return nil, errorf(fp.Pos, "nested field access %q is not supported (max 5 segments)", fp.String())

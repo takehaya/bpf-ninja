@@ -313,8 +313,12 @@ eth/ipv4/icmp[type in [ECHO_REQUEST, ECHO_REPLY]]   # compiles
 eth/ipv4/icmp where icmp.type == ECHO_REQUEST       # compiles
 eth/ipv4/tcp where tcp.flags & SYN != 0             # compiles
 eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN   # compiles
-eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)   # compiles
+eth/ipv4/udp/gtp[opt.next_ext == PDU_SESSION_CONTAINER]                  # compiles; the first extension header
+eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)   # compiles; the second and later extension headers
 ```
+
+In GTP-U the type of an extension header is written in the `next_ext` of what comes before it.
+`gtp.opt.next_ext` therefore names the first extension header, and `gtp.exts.next_ext` the one after each extension header.
 
 Rules:
 
@@ -326,6 +330,7 @@ Rules:
 - A comparison with no field cannot resolve a name. `where SYN == 2` gives a field path error.
 - A field with a bit-slice takes no named constant, because a constant is a value of the whole field.
 - A name also works in a Bool context (§5.4), as in `where tcp.flags & SYN`.
+- A name cannot be an end of a range (`a..b`) and cannot follow a unary `-`. Write the integer there.
 
 `tcp.flags & SYN == tcp.flags & ACK`, which names one field twice, passes.
 `outer.flags == inner.flags | DF`, which compares two layers of one protocol, passes too.
@@ -643,7 +648,8 @@ The resolver rejects a wrong named constant (§4.8) with the errors below. A hin
 
 ```
 tcp.flags has no named constant "NO_SUCH_FLAG" (enum tcp_flags_t declares: FIN, SYN, RST, PSH, ACK, URG, ECE, CWR, AE)   # errUnknownNamedConst
-tcp.dport has no named constants, so "SYN" is not a predicate value for it. ...   # errNoNamedConsts
+tcp.dport has no named constants, so "SYN" is not a predicate value for it. ...   # errNoNamedConsts (bracket)
+"dport" is not a field reference (a field in a where clause is qualified: ...), and tcp.sport has no named constants it could stand for   # errWhereNoNamedConsts (where)
 named constant "SYN" cannot be used with the bit-slice tcp.flags[0:4]: ...   # errNamedConstOnSlice
 named constant "SYN" is ambiguous: tcp.flags and icmp.type in this comparison do not have the same named constants. ...   # errAmbiguousNamedConst
 ```
