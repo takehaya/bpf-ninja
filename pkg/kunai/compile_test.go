@@ -12,6 +12,7 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 	cgskbhost "github.com/takehaya/bpf-ninja/pkg/kunai/host/cgroupskb"
 	xdphost "github.com/takehaya/bpf-ninja/pkg/kunai/host/xdp"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/protocols"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
 )
 
@@ -3219,6 +3220,55 @@ func TestCompileFoldedQuantifierDoesNotConsumeEntrySlot(t *testing.T) {
 		t.Fatalf("Compile(18-ipv4 + folded quant) unexpected error: %v", err)
 	}
 	if _, err := compileForTest("eth/ipv4/tcp where ipv4.options.RR.addrs[ipv4.ihl].addr == 0"); !errors.Is(err, codegen.ErrNotImplemented) {
-		t.Fatalf("Compile(sub-byte dynamic index) err = %v, want codegen.ErrNotImplemented", err)
+		t.Fatalf("Compile(sub-byte dynamic index on RR) err = %v, want codegen.ErrNotImplemented", err)
+	}
+	// Live dynamic index directly reaching dynamicIndexSource -> findFieldByteOffset:
+	if _, err := compileForTest("eth/ipv6/tcp where ipv6.exts[ipv6.version].next_header == 6"); !errors.Is(err, codegen.ErrNotImplemented) {
+		t.Fatalf("Compile(sub-byte dynamic index on ipv6.exts) err = %v, want codegen.ErrNotImplemented", err)
+	}
+	if _, err := compileForTest("eth/ipv6/tcp where true or ipv6.exts[ipv6.version].next_header == 6"); err != nil {
+		t.Fatalf("Compile(folded sub-byte dynamic index on ipv6.exts) unexpected error: %v", err)
+	}
+}
+
+// TestCompileCustomVocabLargeStackQuantifierAfterFold verifies that
+// folding `or false` inside a quantifier over a custom-vocab stack
+// larger than bpfLoopChainCap (32) falls back to bounded static unroll
+// instead of failing inside genQuantBpfLoop.
+func TestCompileCustomVocabLargeStackQuantifierAfterFold(t *testing.T) {
+	entries, err := protocols.FS.ReadDir(".")
+	if err != nil {
+		t.Fatalf("ReadDir protocols.FS: %v", err)
+	}
+	fsys := fstest.MapFS{}
+	patched := false
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".p4") {
+			continue
+		}
+		data, err := protocols.FS.ReadFile(e.Name())
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		if e.Name() == "ipv4.p4" {
+			s := strings.Replace(string(data), "ipv4_rr_addr_h[9]", "ipv4_rr_addr_h[33]", 1)
+			if s == string(data) {
+				t.Fatal("failed to patch ipv4_rr_addr_h[9] in ipv4.p4")
+			}
+			data = []byte(s)
+			patched = true
+		}
+		fsys["vocab/"+e.Name()] = &fstest.MapFile{Data: data}
+	}
+	if !patched {
+		t.Fatal("ipv4.p4 not found in protocols.FS")
+	}
+	v, err := vocab.Load(fsys, "vocab")
+	if err != nil {
+		t.Fatalf("vocab.Load: %v", err)
+	}
+	expr := "eth/ipv4/tcp where any((ipv4.options.RR.addrs.addr == 10.0.0.10) or false)"
+	if _, err := CompileWithVocab(expr, v, codegen.Capabilities{}); err != nil {
+		t.Fatalf("CompileWithVocab(%q): %v", expr, err)
 	}
 }

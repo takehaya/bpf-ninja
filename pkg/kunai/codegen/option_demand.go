@@ -130,7 +130,7 @@ func collectQueriedOptions(p *ir.Program) (queriedOptions, error) {
 			merged = andCondition(merged, cap.Where, cap.Pos)
 		}
 	}
-	return collectQueriedOptionsWithWhere(p, foldBooleanConstants(merged))
+	return collectQueriedOptionsWithWhere(p, foldBooleanConstantsForProgram(p, merged))
 }
 
 // collectQueriedOptionsWithWhere walks p's layer predicates and the

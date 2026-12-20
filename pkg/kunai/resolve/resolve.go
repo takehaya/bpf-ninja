@@ -580,7 +580,7 @@ func markRuntimeOffsetLayers(p *ir.Program) {
 			visitField(f)
 		}
 	}
-	if folded := ir.FoldBooleanConstants(merged); folded != nil {
+	if folded := ir.FoldBooleanConstantsWithLayers(p.Layers, merged); folded != nil {
 		ir.WalkConditionFieldRefs(folded, visitField)
 	}
 }

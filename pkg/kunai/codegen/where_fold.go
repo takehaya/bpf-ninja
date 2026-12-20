@@ -12,4 +12,11 @@ func foldBooleanConstants(w *ir.Condition) *ir.Condition {
 	return ir.FoldBooleanConstants(w)
 }
 
+func foldBooleanConstantsForProgram(p *ir.Program, w *ir.Condition) *ir.Condition {
+	if p == nil {
+		return ir.FoldBooleanConstants(w)
+	}
+	return ir.FoldBooleanConstantsWithLayers(p.Layers, w)
+}
+
 func isBoolLiteral(x *ir.Condition) bool { return x != nil && x.Kind == ast.WAtomBoolLit }

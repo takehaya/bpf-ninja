@@ -3,16 +3,42 @@ package ir
 import "github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 
 // FoldBooleanConstants removes constant control-flow arms from a resolved
-// condition without mutating the caller's IR. Used both by resolver-side
-// runtime-offset marking (so dead branches never allocate unused entry
-// slots) and by codegen (so option demand, validity slots, accumulator
-// analysis, and BPF emission never see structurally unreachable branches).
+// condition without mutating the caller's IR. When layer presence context
+// is available, prefer FoldBooleanConstantsWithLayers so guaranteed-true
+// atoms on mandatory non-alternation layers fold consistently before
+// runtime-offset marking, demand planning, and BPF emission.
 func FoldBooleanConstants(w *Condition) *Condition {
+	return FoldBooleanConstantsWithLayers(nil, w)
+}
+
+// FoldBooleanConstantsWithLayers folds constant boolean sub-expressions
+// using layers to identify top-level mandatory non-alternation layers.
+// Only layers in that whitelist qualify for guaranteed-true atom folding
+// (primary `/0` CIDR equality and unconditionally-extracted `.exists`),
+// preserving optional-layer, alternation-member, aux-presence, option,
+// and stack-entry guards.
+func FoldBooleanConstantsWithLayers(layers []*LayerInstance, w *Condition) *Condition {
+	if w == nil {
+		return nil
+	}
+	var mandatory map[*LayerInstance]bool
+	if len(layers) > 0 {
+		mandatory = make(map[*LayerInstance]bool, len(layers))
+		for _, l := range layers {
+			if l != nil && len(l.Alternation) == 0 && !l.Absentable() {
+				mandatory[l] = true
+			}
+		}
+	}
+	return foldWithMandatory(w, mandatory)
+}
+
+func foldWithMandatory(w *Condition, mandatory map[*LayerInstance]bool) *Condition {
 	if w == nil {
 		return nil
 	}
 	c := *w
-	c.Left, c.Right = FoldBooleanConstants(w.Left), FoldBooleanConstants(w.Right)
+	c.Left, c.Right = foldWithMandatory(w.Left, mandatory), foldWithMandatory(w.Right, mandatory)
 	// Quantifiers with QuantTarget.IterRef retain their stack identity
 	// independently of c.Inner, so folding c.Inner cannot lose the
 	// iteration domain and strips dead sub-expressions (e.g. `false and
@@ -20,12 +46,15 @@ func FoldBooleanConstants(w *Condition) *Condition {
 	// Synthetic tests that omit IterRef keep the original inner tree
 	// until instantiation.
 	if (w.Kind != ast.WAny && w.Kind != ast.WAll) || (w.QuantTarget != nil && w.QuantTarget.IterRef != nil) {
-		c.Inner = FoldBooleanConstants(w.Inner)
+		c.Inner = foldWithMandatory(w.Inner, mandatory)
 	}
-	c.BoolL, c.BoolR = FoldBooleanConstants(w.BoolL), FoldBooleanConstants(w.BoolR)
+	c.BoolL, c.BoolR = foldWithMandatory(w.BoolL, mandatory), foldWithMandatory(w.BoolR, mandatory)
+	if isGuaranteedTrueAtom(&c, mandatory) {
+		return boolLiteralAt(true, w.Pos)
+	}
 	switch c.Kind {
 	case ast.WAny, ast.WAll:
-		if quantifierFoldsFalse(&c) {
+		if quantifierFoldsFalse(&c, mandatory) {
 			return boolLiteralAt(false, w.Pos)
 		}
 	case ast.WNot:
@@ -42,6 +71,39 @@ func FoldBooleanConstants(w *Condition) *Condition {
 		}
 	}
 	return &c
+}
+
+func isGuaranteedTrueAtom(c *Condition, mandatory map[*LayerInstance]bool) bool {
+	if len(mandatory) == 0 {
+		return false
+	}
+	switch c.Kind {
+	case ast.WAtomLiteralCmp:
+		return c.LiteralOp == ast.CmpEq &&
+			c.LiteralValue != nil && c.LiteralValue.Kind == ast.ValCIDR && c.LiteralValue.Prefix == 0 &&
+			c.LiteralField != nil && c.LiteralField.Aux == nil && mandatory[c.LiteralField.Layer]
+	case ast.WAtomBoolExists:
+		return isAlwaysExtractedExists(c.BoolField, mandatory)
+	}
+	return false
+}
+
+func isAlwaysExtractedExists(ref *FieldRef, mandatory map[*LayerInstance]bool) bool {
+	if ref == nil || ref.Aux == nil || ref.Aux.Gating != nil || ref.Aux.Stack != nil || ref.Aux.OwnerOption != nil {
+		return false
+	}
+	if !mandatory[ref.Layer] || ref.Layer.Spec == nil {
+		return false
+	}
+	if _, skips := ref.Layer.Spec.SkipsRegionFault(); skips {
+		return false
+	}
+	m := ref.Layer.Spec.ParseStateMachine
+	if m == nil {
+		return false
+	}
+	layout := m.AuxLayouts[ref.Aux.OutParam]
+	return layout != nil && !layout.IsDynamicEligible
 }
 
 // HasRuntimeStackCount reports whether the aux stack ref indexes has a
@@ -73,10 +135,10 @@ func boolLiteralAt(v bool, pos ast.Position) *Condition {
 
 func isBoolLiteral(x *Condition) bool { return x != nil && x.Kind == ast.WAtomBoolLit }
 
-func quantifierFoldsFalse(w *Condition) bool {
+func quantifierFoldsFalse(w *Condition, mandatory map[*LayerInstance]bool) bool {
 	inner := w.Inner
 	if w.QuantTarget == nil || w.QuantTarget.IterRef == nil {
-		inner = FoldBooleanConstants(w.Inner)
+		inner = foldWithMandatory(w.Inner, mandatory)
 	}
 	if !isBoolLiteral(inner) || inner.BoolLitValue {
 		return false

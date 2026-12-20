@@ -1912,6 +1912,20 @@ vector whereFoldedDynIdxSubbyte := {
   ast := { layers := chain3, cond := some (.or (.boolLit true) (cmp (rr (.field ["ipv4", "ihl"])) .eq (k 0))) },
   packet := ethIPv4TCP, expected := .accept [],
   note := "sub-byte primary field dynamic index is well-typed in Lean and folds away under `true or ...`" }
+vector whereAnyCidr0DeadOptHit := {
+  id := "where-any-cidr0-dead-opt-hit",
+  ast := { layers := chain3, cond := some (.any (.and (cmp (sackIter "left") .eq (k 100)) (.or (.litCmp (fp ["ipv4", "src"]) .eq (.cidr4 0 0)) (cmp mss .eq (k 1460))))) },
+  packet := sackPkt, expected := .accept [],
+  note := "mandatory primary /0 CIDR folds to true before demand planning, dropping dead MSS branch" }
+vector whereAnyCidr0DeadOptMiss := {
+  id := "where-any-cidr0-dead-opt-miss",
+  ast := { layers := chain3, cond := some (.any (.and (cmp (sackIter "left") .eq (k 100)) (.or (.litCmp (fp ["ipv4", "src"]) .eq (.cidr4 0 0)) (cmp mss .eq (k 1460))))) },
+  packet := tcpOpts (mssOpt 1460), expected := .reject }
+vector whereAltCidr0OtherMember := {
+  id := "where-alt-cidr0-other-member",
+  ast := { layers := [P "eth", .alt [{ name := "ipv4" }, { name := "ipv6" }], P "tcp"], cond := some (.litCmp (fp ["ipv4", "src"]) .eq (.cidr4 0 0)) },
+  packet := ipv6TCP, expected := .reject,
+  note := "alternation member /0 CIDR must NOT fold to true when another member matched" }
 
 def conformanceFixVectors : List Vector := [
   typBracketPrimIndex, typBracketAuxFieldIndex, typBracketStackFieldIndex, typBracketAuxExists,
@@ -1924,6 +1938,7 @@ def conformanceFixVectors : List Vector := [
   whereSrv6AnyCidr0OuterBoolEq, whereSrv6AllCidr0,
   whereIpv4RrAnyCidr0Hit, whereIpv4RrAnyCidr0Miss,
   whereAnyDeadOptInQuantHit, whereAnyDeadOptInQuantMiss, whereFoldedDynIdxSubbyte,
+  whereAnyCidr0DeadOptHit, whereAnyCidr0DeadOptMiss, whereAltCidr0OtherMember,
   typWhereIterFoldedAnd, typWhereIterFoldedOr, typWhereNestedAnySameStack, typWhereNestedAnyFolded,
   typWhereOptStackIterOutside, typWhereOptSegIndex, typWhereOptNameIndex, typWhereDynIdxCrossProto]
 

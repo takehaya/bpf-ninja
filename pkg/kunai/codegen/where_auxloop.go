@@ -33,7 +33,7 @@ const staticAuxCap = 2
 // them, so no shape regresses to a hard error.
 func useBpfLoopAuxWalk(w *ir.Condition) (bool, error) {
 	t := w.QuantTarget
-	if t == nil || t.Capacity <= staticAuxCap {
+	if t == nil || t.Capacity <= staticAuxCap || t.Capacity > bpfLoopChainCap {
 		return false, nil
 	}
 	in := w.Inner
