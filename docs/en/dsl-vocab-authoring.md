@@ -534,7 +534,7 @@ After you write a vocabulary, `go test ./pkg/kunai/vocab/...` is your first gate
 | Gist of the error | Cause and fix |
 |---|---|
 | `missing primary header "<name>_h"` | The primary header name does not match the file name |
-| `only a serializable \`enum bit<N> <Name> { A = 1, ... }\` is supported` | An enum without values, or an `enum int<N>`: `bit<N>` is the only underlying type accepted. Make it an `enum bit<N>` and give every member a value (§4) |
+| ``only a serializable `enum bit<N> <Name> { A = 1, ... }` is supported`` | An enum without values, or an `enum int<N>`: `bit<N>` is the only underlying type accepted. Make it an `enum bit<N>` and give every member a value (§4) |
 | `unknown field type "X"` | The field type is neither `bit<N>` nor an enum declared above. Declare the enum before the header |
 | `value N of E.A does not fit in bit<W>`, `enum "E" declares member "A" twice` | An enum member's value is wider than the enum, or a name is used twice |
 | `"in" cannot be an enum member name`, `declares member "any", which is a word of the Kunai filter language` | The member name is `_`, a P4-16 keyword or a word of the filter language. Rename it (§4) |

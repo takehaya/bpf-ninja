@@ -21,9 +21,11 @@
 
 ```text
 eth/ipv4/udp/vxlan/eth/ipv4/tcp[dport==443]
+eth/ipv4/icmp[type==ECHO_REQUEST]                                       # 名前付きフィールド定数
+eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN                       # フラグ判定
 eth/ipv4@outer/udp/gtp/ipv4@inner/tcp where outer.dst == 0xc0a80101
 eth/mpls{1,8}/ipv4/tcp where tcp.dport == 80 capture absolute 128
-eth/ipv4/udp/gtp[opt.next_ext == 0]/ipv4/tcp                            # auxiliary header field
+eth/ipv4/udp/gtp[opt.next_ext == NONE]/ipv4/tcp                         # auxiliary header field
 eth/ipv6/srv6/tcp where any(srv6.segments.addr == fc00::1)              # aux header stack quantifier
 eth/ipv4/tcp where tcp.options.MSS.value == 1460                        # TCP option lookup
 ```
@@ -235,7 +237,7 @@ userspace の `BPF_PROG_TEST_RUN` や独自 tracing のような他のホスト�
 
 新しいプロトコルを追加するには、`<name>.p4` を `protocols/` に置き、dispatch 定数の命名規約に従います。命名規約の正規定義は [`pkg/kunai/vocab/loader.go`](./vocab/loader.go) の `classifyConsts` 周辺の正規表現群です。loader は不正な形式の名前を起動時に拒否します。
 
-`.p4` ファイルは P4-16 構文の strict subset で、公式の `p4c --parse-only` を通ります。CI がすべての変更でこれを検証します。テストハーネスは親リポジトリの `docker/p4c-check/` にあります。
+`.p4` ファイルは P4-16 構文の strict subset で、公式の `p4c --parse-only` を通ります。CI がすべての変更でこれを検証します。テストハーネスは親リポジトリの `docker/p4c-check/` にあります。フィールドの名前付き定数も標準 P4-16 の `enum bit<N>` で宣言します。
 
 vocabulary のパース結果は、`pkg/kunai/dslvocab/` の `dslvocab.Bundled()` が `sync.Once` でキャッシュします。同一プロセスで `kunai.Compile()` を何度呼んでも、29 ファイルのパースは 1 回だけです。パースは microsecond オーダーであり BPF プログラムのロード時間に比べて無視できるため、ディスク上やビルド時の永続キャッシュは持ちません。
 

@@ -534,7 +534,7 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | エラーの要旨 | 原因と対処 |
 |---|---|
 | `missing primary header "<name>_h"` | primary header 名がファイル名と一致していません。 |
-| `only a serializable \`enum bit<N> <Name> { A = 1, ... }\` is supported` | 値の無い enum か、`enum int<N>` です。underlying type に書けるのは `bit<N>` だけです。`enum bit<N>` にして member に値を書きます (§4)。 |
+| ``only a serializable `enum bit<N> <Name> { A = 1, ... }` is supported`` | 値の無い enum か、`enum int<N>` です。underlying type に書けるのは `bit<N>` だけです。`enum bit<N>` にして member に値を書きます (§4)。 |
 | `unknown field type "X"` | field の型が `bit<N>` でも、先に宣言した enum でもありません。enum は header より前に宣言します。 |
 | `value N of E.A does not fit in bit<W>`、`enum "E" declares member "A" twice` | enum の member の値が幅を超えているか、名前が重複しています。 |
 | `"in" cannot be an enum member name`、`declares member "any", which is a word of the Kunai filter language` | member の名前が `_`、P4-16 の予約語、filter 言語の語のいずれかです。名前を変えます (§4)。 |

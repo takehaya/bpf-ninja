@@ -429,7 +429,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/pppoed.p4`, `pppoes.p4` と `ipv4.p4` / `ipv6.p4` / `mpls.p4` の `KUNAI_*_PPPOES_PPP_PROTO`, vectors `pppoed-*`, `pppoes-*`, `typ-pppoed-terminal`
 
-## D-051: enum bit<N> による field の名前付き定数
+## D-051: `enum bit<N>` による field の名前付き定数
 - 論点: `tcp.flags` の SYN や `icmp.type` の ECHO_REQUEST を、数ではなく名前で書けるようにしたい。名前をどこで宣言し、filter のどの位置で、どの field の定数として読むか。parser だけが受け付けていた `field has FLAG` (`PredHas`) の扱いも決める。
 - 決定: 名前は vocab の `.p4` に P4-16 の serializable enum (`enum bit<N> E { A = 1, ... }`、P4-16 v1.2.5 §7.2.1) で宣言し、header の field をその型で宣言する。独自の annotation は足さない。field は enum の幅の整数のままで、名前は「その field に書ける整数の別名」である (`FieldSpec.consts`)。名前は大文字と小文字を区別して完全一致で引く。
   - bracket: `p[f == NAME]` と `p[f in [NAME, ...]]` の `NAME` は `f` の定数である (`liftValue` の `.ident`)。`f` に定数が無い、その名前が無い、`f` に bit slice が付いている、のいずれも型エラー。slice は field の一部であって、定数は field 全体の値だからである (`Ref.valueField`)。

@@ -429,7 +429,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Proposed
 - Reflected in: `pkg/kunai/protocols/pppoed.p4`, `pppoes.p4` and `KUNAI_*_PPPOES_PPP_PROTO` in `ipv4.p4` / `ipv6.p4` / `mpls.p4`, vectors `pppoed-*`, `pppoes-*`, `typ-pppoed-terminal`
 
-## D-051: named constants of a field through enum bit<N>
+## D-051: named constants of a field through `enum bit<N>`
 - Question: SYN of `tcp.flags` and ECHO_REQUEST of `icmp.type` should be written by name, not by number. Where are the names declared, and at which position of a filter is a name read as the constant of which field? The handling of `field has FLAG` (`PredHas`), which only the parser accepted, is decided here too.
 - Decision: the names are declared in the vocabulary's `.p4` as a P4-16 serializable enum (`enum bit<N> E { A = 1, ... }`, P4-16 v1.2.5 §7.2.1), and a header field is declared with that type. No annotation of our own is added. The field stays an integer of the enum's width, and a name is another spelling of an integer that field can hold (`FieldSpec.consts`). A name is looked up by exact, case-sensitive match.
   - Bracket: the `NAME` of `p[f == NAME]` and `p[f in [NAME, ...]]` is a constant of `f` (`.ident` in `liftValue`). It is a type error when `f` has no constants, when it has no such name, and when `f` carries a bit slice. A slice is a part of the field, and a constant is a value of the whole field (`Ref.valueField`).

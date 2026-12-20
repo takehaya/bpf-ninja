@@ -52,6 +52,10 @@ eth/mpls{1,4}/ipv4/tcp                               # 1 to 4 MPLS labels
 # alternation
 eth/(ipv4|ipv6)/tcp                                  # IPv4 or IPv6
 
+# Named constants and flag checks
+eth/ipv4/icmp[type==ECHO_REQUEST]                    # field enum constant
+eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN    # initial SYN packet
+
 # where clause: arithmetic, boolean, IP literal compare
 eth/ipv4@outer/udp/gtp/ipv4@inner/tcp where outer.total_length == inner.total_length + 36
 eth/ipv6/tcp where ipv6.dst == fc00::/16
@@ -62,7 +66,7 @@ eth/ipv4/tcp[dport==443] capture headers+128                    # headers + 128B
 eth/ipv6/srv6/tcp capture absolute 256                          # fixed first 256B
 
 # aux header: GTP opt / IPv6 ext / SRv6 segments / TCP options
-eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.next_ext == 0           # GTP optional header field
+eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.next_ext == NONE        # GTP optional header field
 eth/ipv6/srv6/tcp where srv6.segments[0].addr == fc00::1        # SRv6 segments[N]
 eth/ipv6/srv6/tcp where any(srv6.segments.addr == fc00::1)      # existential (∃)
 eth/ipv4/tcp where tcp.options.MSS.value == 1460                # TCP option lookup
@@ -72,7 +76,7 @@ eth/ipv4/tcp where action == XDP_DROP
 ```
 
 The `action` at the end is the verdict the program returned. The verdict is known only at exit, so `action` works only with `--mode exit`.
-To find the protocols and fields you can use, see `--dsl-help` and [All bundled protocols](cli/generated/protocols.md).
+To find the protocols, fields, and named constants you can use, see `--dsl-help` and [All bundled protocols](cli/generated/protocols.md).
 
 ## What it compiles to
 

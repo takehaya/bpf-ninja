@@ -21,9 +21,11 @@ Given an expression such as:
 
 ```text
 eth/ipv4/udp/vxlan/eth/ipv4/tcp[dport==443]
+eth/ipv4/icmp[type==ECHO_REQUEST]                                       # named field constant
+eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN                       # flag check
 eth/ipv4@outer/udp/gtp/ipv4@inner/tcp where outer.dst == 0xc0a80101
 eth/mpls{1,8}/ipv4/tcp where tcp.dport == 80 capture absolute 128
-eth/ipv4/udp/gtp[opt.next_ext == 0]/ipv4/tcp                            # auxiliary header field
+eth/ipv4/udp/gtp[opt.next_ext == NONE]/ipv4/tcp                         # auxiliary header field
 eth/ipv6/srv6/tcp where any(srv6.segments.addr == fc00::1)              # aux header stack quantifier
 eth/ipv4/tcp where tcp.options.MSS.value == 1460                        # TCP option lookup
 ```
@@ -235,7 +237,7 @@ They live as `.p4` files under [`protocols/`](./protocols/) and are embedded at 
 
 To add a protocol, drop a `<name>.p4` file into `protocols/` and follow the dispatch-constant naming convention. The loader's regex tables in [`pkg/kunai/vocab/loader.go`](./vocab/loader.go) (search for the `classifyConsts` and `re*` regexes) are the authoritative reference. Any malformed name is rejected at startup.
 
-The `.p4` files use a strict subset of P4-16 syntax: they pass the official `p4c --parse-only`, and CI verifies that on every change. See `docker/p4c-check/` in the parent repo for the test harness.
+The `.p4` files use a strict subset of P4-16 syntax: they pass the official `p4c --parse-only`, and CI verifies that on every change. See `docker/p4c-check/` in the parent repo for the test harness. Field named constants are also declared with standard P4-16 `enum bit<N>`.
 
 Vocabulary parsing is memoised: `dslvocab.Bundled()` in `pkg/kunai/dslvocab/` wraps `vocab.Load` with `sync.Once`.
 The 29 `.p4` files are parsed once per process, and every later `kunai.Compile()` call reuses the cached `ProtocolSpec` map.
