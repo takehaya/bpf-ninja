@@ -238,7 +238,7 @@ eth/ipv4/tcp where ipv4.flags & DF != 0             # don't fragment (DF)
 eth/ipv4/tcp where tcp.flags & SYN != 0 and ipv4.flags & DF != 0   # each comparison has its own field
 ```
 
-One comparison takes its named constants from one table of constants. It can name several fields when they have the same table, that is, the same enum, as in `outer.flags == inner.flags | DF`. `tcp.flags` and `ipv4.flags` have different tables, so to use the constants of both, write two comparisons joined with `and`, as in the last example.
+One comparison takes its named constants from one table of constants. It can name several fields when they have the same table, as in `outer.flags == inner.flags | DF`. Two tables are the same when their names and values agree, in the order of declaration; fields of two different enums qualify when their tables do. `tcp.flags` and `ipv4.flags` have different tables, so to use the constants of both, write two comparisons joined with `and`, as in the last example.
 
 Arithmetic on IPv6 addresses (`Int<128>`) supports only `+` and `-`. Write a constant of 2⁶⁴ or more as `int<128>(decimal value)`; a plain integer literal holds at most 64 bits:
 

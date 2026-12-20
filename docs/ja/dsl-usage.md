@@ -238,7 +238,7 @@ eth/ipv4/tcp where ipv4.flags & DF != 0             # 分割禁止 (DF)
 eth/ipv4/tcp where tcp.flags & SYN != 0 and ipv4.flags & DF != 0   # 比較ごとに field が決まる
 ```
 
-1 つの比較に書ける名前付き定数は、1 つの定数の表の分だけです。同じ表、つまり同じ enum を持つ field なら、`outer.flags == inner.flags | DF` のように 1 つの比較で複数参照できます。`tcp.flags` と `ipv4.flags` は表が異なるので、両方の定数を使うときは、最後の例のように比較を分けて `and` でつなぎます。
+1 つの比較に書ける名前付き定数は、1 つの定数の表の分だけです。表が同じ field なら、`outer.flags == inner.flags | DF` のように 1 つの比較で複数参照できます。表が同じとは、名前と値の並びが宣言順まで含めて一致することで、一致していれば別の enum の field でもかまいません。`tcp.flags` と `ipv4.flags` は表が異なるので、両方の定数を使うときは、最後の例のように比較を分けて `and` でつなぎます。
 
 IPv6 アドレス (`Int<128>`) の算術は `+` と `-` だけです。素の整数リテラルは 64 bit までなので、2⁶⁴ 以上の定数は `int<128>(10 進の値)` で書きます。
 

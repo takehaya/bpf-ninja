@@ -1443,6 +1443,7 @@ func TestParseEnumRejects(t *testing.T) {
 		{"member_p4_keyword_int", `enum bit<8> E { int = 1 }`, `"int" cannot be an enum member name`},
 		{"member_p4_keyword_error", `enum bit<8> E { error = 1 }`, `"error" cannot be an enum member name`},
 		{"member_p4_keyword_if", `enum bit<8> E { if = 1 }`, `"if" cannot be an enum member name`},
+		{"member_p4_keyword_verify", `enum bit<8> E { verify = 1 }`, `"verify" cannot be an enum member name`},
 		{"member_p4lite_keyword", `enum bit<8> E { select = 1 }`, `"select" cannot be an enum member name`},
 		{"member_true", `enum bit<8> E { true = 1 }`, `"true" cannot be an enum member name`},
 		{"enum_match_on_counter_key", `enum bit<8> E { A = 1 } extern ParserCounter { } parser P(packet_in pkt, out h_t hdr) { ParserCounter() c; state start { transition select(c.is_zero()) { E.A: accept; } } }`, "select match references enum member E.A for a `<counter>.is_zero()` key"},

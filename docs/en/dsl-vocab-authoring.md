@@ -534,11 +534,11 @@ After you write a vocabulary, `go test ./pkg/kunai/vocab/...` is your first gate
 | Gist of the error | Cause and fix |
 |---|---|
 | `missing primary header "<name>_h"` | The primary header name does not match the file name |
-| `only a serializable \`enum bit<N> <Name> { A = 1, ... }\` is supported` | An enum without values. Make it an `enum bit<N>` and give every member a value (§4) |
+| `only a serializable \`enum bit<N> <Name> { A = 1, ... }\` is supported` | An enum without values, or an `enum int<N>`: `bit<N>` is the only underlying type accepted. Make it an `enum bit<N>` and give every member a value (§4) |
 | `unknown field type "X"` | The field type is neither `bit<N>` nor an enum declared above. Declare the enum before the header |
 | `value N of E.A does not fit in bit<W>`, `enum "E" declares member "A" twice` | An enum member's value is wider than the enum, or a name is used twice |
 | `"in" cannot be an enum member name`, `declares member "any", which is a word of the Kunai filter language` | The member name is `_`, a P4-16 keyword or a word of the filter language. Rename it (§4) |
-| `select arm E.A is a bit<8> enum value but key h.f is bit<4>`, `select arm E.A does not match key h.f, whose type is enum F` | An enum member is the case value of a key of another width or another enum. Use a member of the key's enum, or an enum of the key's width (§6) |
+| `select arm E.A is a bit<8> enum value but key h.f is bit<4>`, `select arm E.A does not match key h.f, whose type is enum F` | An enum member is the case value of a key of another width or another enum. A key whose type is an enum takes members of that same enum only. A `bit<N>` key takes a member of an enum of the same width, or an integer (§6) |
 | `const "X" must begin with "<SELF>_"` | The self-prefix is missing |
 | `const "X" does not match <SELF>_{...} or KUNAI_<SELF>_{...}` | The name matches no pattern. A typical cause is an underscore in `<PARENT>` |
 | `... is an inter-layer dispatch edge — prefix it with KUNAI_` / `... is an inter-layer dispatch edge, prefix it with KUNAI_` | A dispatch shape (Field / NO_CHECK to a real parent) with no prefix. Add `KUNAI_` (§5) |

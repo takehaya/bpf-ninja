@@ -315,12 +315,13 @@ eth/ipv4/icmp[type in [ECHO_REQUEST, ECHO_REPLY]]   # compile できる
 eth/ipv4/icmp where icmp.type == ECHO_REQUEST       # compile できる
 eth/ipv4/tcp where tcp.flags & SYN != 0             # compile できる
 eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN   # compile できる
-eth/ipv4/udp/gtp[opt.next_ext == PDU_SESSION_CONTAINER]                  # compile できる。最初の拡張ヘッダを調べる
-eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)   # compile できる。2 番目以降の拡張ヘッダを調べる
+eth/ipv4/udp/gtp[opt.next_ext == PDU_SESSION_CONTAINER]                  # compile できる
+eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)   # compile できる
 ```
 
 GTP-U では、拡張ヘッダの種別をその 1 つ前の `next_ext` に書きます。
 そのため `gtp.opt.next_ext` は最初の拡張ヘッダの種別で、`gtp.exts.next_ext` は各拡張ヘッダの次に来るものの種別です。
+上の最後の 2 例では、`gtp[opt.next_ext == ...]` が最初の拡張ヘッダを調べ、`any(gtp.exts.next_ext == ...)` が 2 番目以降の拡張ヘッダを調べます。
 
 規則は次のとおりです。
 
@@ -596,7 +597,7 @@ stack が空の場合は次のようになります。
 
 field の幅は §3.4 の slice を適用した後の幅 (T-FieldSlice) です。bracket predicate の `==` と `in [...]` の各要素にも同じ規則が適用され、`ipv6[dst[64:128] == fc00::2]` は reject、`ipv6[dst[96:128] == 10.0.0.1]` は通ります。
 
-Action リテラルを書けるのは `action == NAME` の形だけです。値の位置に書いた名前は、field の名前付き定数 (§4.8) として読まれます。where 節の `tcp.dport == XDP_DROP` も、bracket predicate の `tcp[dport == XDP_DROP]` も、`tcp.dport has no named constants` で始まるエラーになります。
+Action リテラルを書けるのは `action == NAME` の形だけです。値の位置に書いた名前は、field の名前付き定数 (§4.8) として読まれます。エラーの文言は書いた場所で異なります。bracket predicate の `tcp[dport == XDP_DROP]` は `tcp.dport has no named constants, so "XDP_DROP" is not a predicate value for it. ...` になり、where 節の `tcp.dport == XDP_DROP` は `"XDP_DROP" is not a field reference (a field in a where clause is qualified: ...), and tcp.dport has no named constants it could stand for` になります。
 
 §3.2 で IP と MAC を Int<N> に含めたので、幅が同じであれば通すという規則だけでも足ります。実際には、リテラルの parser が識別した IPv4、IPv6、MAC の kind を使い、`IPv4 address literal needs a bit<32> field; tcp.dport is bit<16>` のように分かりやすいエラーメッセージを出します。
 

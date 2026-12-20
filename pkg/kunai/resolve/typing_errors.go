@@ -48,19 +48,28 @@ func errLiteralFieldShape(pos ast.Position, kindLabel string, want int, ref *ir.
 }
 
 // fieldRefPath renders a field reference the way a where clause names
-// it: `<layer>.<field>`, `<layer>.<aux>.<field>` for an aux field (with
-// the static `[N]` of a stack element), with a trailing `[lo:hi]` when
-// sliced. A labelled layer is named by its label, which is the only
-// qualifier that is unambiguous for it.
+// it: `<layer>.<field>`, `<layer>.<aux>.<field>` for an aux field, with
+// a trailing `[lo:hi]` when sliced. A stack element carries its index,
+// `[N]` or `[<layer>.<field>]` (an any/all iterator has none), and a
+// stack inside an option is reached through `<option_segment>.<NAME>`.
+// A labelled layer is named by its label, which is the only qualifier
+// that is unambiguous for it.
 func fieldRefPath(ref *ir.FieldRef) string {
 	path := ref.Layer.Spec.Name
 	if ref.Layer.Label != "" {
 		path = ref.Layer.Label
 	}
-	if ref.Aux != nil {
-		path += "." + ref.Aux.OutParam
-		if ref.Aux.Stack != nil && ref.Aux.Stack.IsStatic {
-			path += fmt.Sprintf("[%d]", ref.Aux.Stack.Static)
+	if aux := ref.Aux; aux != nil {
+		if aux.OwnerOption != nil {
+			path += "." + ref.Layer.Spec.OptionSegment + "." + strings.ToUpper(aux.OwnerOption.OutParam)
+		}
+		path += "." + aux.OutParam
+		switch s := aux.Stack; {
+		case s == nil:
+		case s.IsStatic:
+			path += fmt.Sprintf("[%d]", s.Static)
+		case s.Dynamic != nil:
+			path += "[" + fieldRefPath(s.Dynamic) + "]"
 		}
 	}
 	if ref.Field != nil {

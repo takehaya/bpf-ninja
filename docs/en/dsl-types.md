@@ -313,12 +313,13 @@ eth/ipv4/icmp[type in [ECHO_REQUEST, ECHO_REPLY]]   # compiles
 eth/ipv4/icmp where icmp.type == ECHO_REQUEST       # compiles
 eth/ipv4/tcp where tcp.flags & SYN != 0             # compiles
 eth/ipv4/tcp where tcp.flags & (SYN | ACK) == SYN   # compiles
-eth/ipv4/udp/gtp[opt.next_ext == PDU_SESSION_CONTAINER]                  # compiles; the first extension header
-eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)   # compiles; the second and later extension headers
+eth/ipv4/udp/gtp[opt.next_ext == PDU_SESSION_CONTAINER]                  # compiles
+eth/ipv4/udp/gtp where any(gtp.exts.next_ext == PDU_SESSION_CONTAINER)   # compiles
 ```
 
 In GTP-U the type of an extension header is written in the `next_ext` of what comes before it.
 `gtp.opt.next_ext` therefore names the first extension header, and `gtp.exts.next_ext` the one after each extension header.
+Of the last two examples above, `gtp[opt.next_ext == ...]` tests the first extension header, and `any(gtp.exts.next_ext == ...)` tests the second and later ones.
 
 Rules:
 
@@ -594,7 +595,7 @@ A literal whose implicit width differs from the width of the field is rejected.
 
 The width of a field is its width after the slice of §3.4 is applied (T-FieldSlice). The `==` of a bracket predicate and each element of `in [...]` follow the same rule: `ipv6[dst[64:128] == fc00::2]` is rejected, and `ipv6[dst[96:128] == 10.0.0.1]` passes.
 
-An Action literal can be written only in the form `action == NAME`. A name in a value position is read as a named constant of the field (§4.8). Both `tcp.dport == XDP_DROP` in a where clause and `tcp[dport == XDP_DROP]` in a bracket predicate give an error that starts with `tcp.dport has no named constants`.
+An Action literal can be written only in the form `action == NAME`. A name in a value position is read as a named constant of the field (§4.8). The two forms give different errors. `tcp[dport == XDP_DROP]` in a bracket predicate gives `tcp.dport has no named constants, so "XDP_DROP" is not a predicate value for it. ...`. `tcp.dport == XDP_DROP` in a where clause gives `"XDP_DROP" is not a field reference (a field in a where clause is qualified: ...), and tcp.dport has no named constants it could stand for`.
 
 Since §3.2 absorbs IP and MAC into Int<N>, the rule could simply say that equal widths are fine. The resolver instead uses the kind that the literal parser recognized (IPv4, IPv6, or MAC) to give a more helpful error message, such as `IPv4 address literal needs a bit<32> field; tcp.dport is bit<16>`.
 

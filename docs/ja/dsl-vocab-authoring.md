@@ -534,11 +534,11 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | エラーの要旨 | 原因と対処 |
 |---|---|
 | `missing primary header "<name>_h"` | primary header 名がファイル名と一致していません。 |
-| `only a serializable \`enum bit<N> <Name> { A = 1, ... }\` is supported` | 値の無い enum です。`enum bit<N>` にして member に値を書きます (§4)。 |
+| `only a serializable \`enum bit<N> <Name> { A = 1, ... }\` is supported` | 値の無い enum か、`enum int<N>` です。underlying type に書けるのは `bit<N>` だけです。`enum bit<N>` にして member に値を書きます (§4)。 |
 | `unknown field type "X"` | field の型が `bit<N>` でも、先に宣言した enum でもありません。enum は header より前に宣言します。 |
 | `value N of E.A does not fit in bit<W>`、`enum "E" declares member "A" twice` | enum の member の値が幅を超えているか、名前が重複しています。 |
 | `"in" cannot be an enum member name`、`declares member "any", which is a word of the Kunai filter language` | member の名前が `_`、P4-16 の予約語、filter 言語の語のいずれかです。名前を変えます (§4)。 |
-| `select arm E.A is a bit<8> enum value but key h.f is bit<4>`、`select arm E.A does not match key h.f, whose type is enum F` | enum の member を、幅の違う鍵か別の enum の鍵の case 値に書きました。鍵の enum の member か、鍵と同じ幅の enum を使います (§6)。 |
+| `select arm E.A is a bit<8> enum value but key h.f is bit<4>`、`select arm E.A does not match key h.f, whose type is enum F` | enum の member を、幅の違う鍵か別の enum の鍵の case 値に書きました。型が enum の鍵に書ける member は、その同じ enum のものだけです。`bit<N>` の鍵には、同じ幅の enum の member か整数を書きます (§6)。 |
 | `const "X" must begin with "<SELF>_"` | self-prefix が抜けています。 |
 | `const "X" does not match <SELF>_{...} or KUNAI_<SELF>_{...}` | 命名パターンに一致していません。`<PARENT>` に underscore を含めた場合などが典型です。 |
 | `... is an inter-layer dispatch edge — prefix it with KUNAI_` / `... is an inter-layer dispatch edge, prefix it with KUNAI_` | 実在する親に対する Field / NO_CHECK という dispatch shape に、印が付いていません。`KUNAI_` を付けます (§5)。 |

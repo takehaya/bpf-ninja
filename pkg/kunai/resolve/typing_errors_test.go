@@ -98,6 +98,24 @@ func TestErrLiteralFieldShapePrintsSliceAndAux(t *testing.T) {
 	}
 }
 
+// TestFieldRefPathStackElement: a diagnostic names a stack element the
+// way the filter reaches it. A stack inside an option keeps its
+// `options.<NAME>.` (the stack alone is refused), and a dynamic index is
+// printed like a static one.
+func TestFieldRefPathStackElement(t *testing.T) {
+	for expr, want := range map[string]string{
+		"eth/ipv4/tcp where tcp.options.SACK.blocks[1].left == SYN":            "tcp.options.SACK.blocks[1].left has no named constants",
+		"eth/ipv4/tcp where any(tcp.options.SACK.blocks.left == SYN)":          "tcp.options.SACK.blocks.left has no named constants",
+		"eth/ipv4/udp/gtp where gtp.exts[gtp.msg_type].next_ext == NOPE":       `gtp.exts[gtp.msg_type].next_ext has no named constant "NOPE"`,
+		"eth/ipv4/udp/gtp@g where g.exts[g.msg_type].next_ext == NOPE":         `g.exts[g.msg_type].next_ext has no named constant "NOPE"`,
+		"eth/ipv4/udp/gtp where gtp.exts[1].next_ext == NOPE":                  `gtp.exts[1].next_ext has no named constant "NOPE"`,
+		"eth/ipv4/udp/gtp where gtp.exts[gtp.msg_type].next_ext == 10.0.0.1":   "gtp.exts[gtp.msg_type].next_ext is bit<8>",
+		"eth/ipv4/tcp where tcp.options.SACK.blocks[1].left[0:16] == 10.0.0.1": "tcp.options.SACK.blocks[1].left[0:16] is bit<16>",
+	} {
+		resolveErr(t, expr, nil, want)
+	}
+}
+
 func TestErrUnknownActionLiteralMatchesSpec(t *testing.T) {
 	got := errorMessage(t, errUnknownActionLiteral(ast.Position{Line: 1, Col: 1}, "XDP_FOO", 5))
 	want := `unknown action "XDP_FOO" (host accepts 5 symbols)`

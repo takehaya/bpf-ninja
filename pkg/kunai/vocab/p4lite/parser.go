@@ -500,7 +500,7 @@ var p4ReservedWords = map[string]bool{
 	"int": true, "list": true, "match_kind": true, "package": true,
 	"return": true, "string": true, "struct": true, "switch": true,
 	"this": true, "tuple": true, "type": true, "typedef": true,
-	"value_set": true, "varbit": true, "void": true,
+	"value_set": true, "varbit": true, "verify": true, "void": true,
 }
 
 // parseEnumMember parses one `<IDENT> = <INT>` entry of e, whose value
