@@ -151,16 +151,28 @@ func resolveCounters(p *p4lite.Parser) []CounterInst {
 // are all concrete zero with a default targeting the extracting
 // state. That covers GTP's opt (E|S|PN gate). Other shapes return a
 // build error so they cannot silently land as "always-present" auxes.
+func primaryOutParam(states []*ParseState, primary *p4lite.Header) string {
+	for _, s := range states {
+		for _, ex := range s.Extracts {
+			if !ex.IsStackPush && ex.HeaderRef == primary {
+				return ex.OutParam
+			}
+		}
+	}
+	return ""
+}
+
 func computeAuxLayouts(states []*ParseState, entryIdx int, headerRefs map[string]*p4lite.Header, primary *p4lite.Header, source string) (map[string]*AuxLayout, error) {
 	if len(headerRefs) == 0 {
 		return nil, nil
 	}
+	primaryOut := primaryOutParam(states, primary)
 	out := map[string]*AuxLayout{}
 	for outName, hdr := range headerRefs {
-		// The primary header's `out` param is always one of headerRefs.
-		// It is not an aux from the predicate codegen perspective —
-		// primary fields are accessed via the existing 2-part path.
-		if hdr == primary {
+		// The primary header's extracted `out` param is always one of
+		// headerRefs. It is not an aux from the predicate codegen
+		// perspective — primary fields are accessed via the 2-part path.
+		if outName == primaryOut || (primaryOut == "" && hdr == primary) {
 			continue
 		}
 		extractStateIdx, headerSizeBits, err := findUniqueAuxExtractor(states, outName, hdr, source)
@@ -389,7 +401,7 @@ func findUniqueAuxExtractor(states []*ParseState, outName string, hdr *p4lite.He
 			if ex.IsStackPush {
 				continue
 			}
-			if ex.HeaderRef == hdr {
+			if ex.OutParam == outName {
 				if idx >= 0 {
 					return -1, 0, fmt.Errorf("%s:%s: aux %q extracted by multiple states (%q and %q); single aux predicates require a unique extractor", source, s.Pos, outName, states[idx].Name, s.Name)
 				}

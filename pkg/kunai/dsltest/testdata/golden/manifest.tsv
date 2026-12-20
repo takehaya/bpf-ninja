@@ -90,6 +90,10 @@ xdp_entry	eth/ipv4 where (ipv4.options.RR.pointer == 1) or (ipv4.src == 0.0.0.0/
 xdp_entry	eth/ipv4 where (ipv4.src == 0.0.0.0/0) or (ipv4.options.RR.pointer == 1)	-	code=8bc0f431048a95e8 meta=5ee214e8b4c27377 main=65 cb=0
 xdp_entry	eth/ipv4 where (ipv4.src == 10.0.0.0/8) and ((ipv4.dst != 192.168.1.1) and (eth.src == aa:bb:cc:dd:ee:ff))	-	code=9c01f045a88832f0 meta=5ee214e8b4c27377 main=90 cb=0
 xdp_entry	eth/ipv4 where not ((ipv4.options.RR.pointer == 1) and not (ipv4.src == 0.0.0.0/0))	-	code=1c1addb91aeb4d0d meta=5ee214e8b4c27377 main=114 cb=108
+xdp_entry	eth/ipv4 where not (ipv4.options.ROUTER_ALERT.value == (ipv4.options.RR.pointer + 0))	-	code=7e3fef8069bb1092 meta=5ee214e8b4c27377 main=129 cb=111
+xdp_entry	eth/ipv4 where not (ipv4.options.RR.addrs[0].addr == ipv4.options.RR.pointer)	-	code=dbad8a09cbd5ba85 meta=5ee214e8b4c27377 main=136 cb=108
+xdp_entry	eth/ipv4 where not (ipv4.options.RR.pointer == (ipv4.options.ROUTER_ALERT.value + 0))	-	code=905de13e73879198 meta=5ee214e8b4c27377 main=129 cb=111
+xdp_entry	eth/ipv4 where not (ipv4.options.RR.pointer == ipv4.options.RR.addrs[0].addr)	-	code=3232ac24ec2d777b meta=5ee214e8b4c27377 main=136 cb=108
 xdp_entry	eth/ipv4+/tcp	-	code=4ddbd6486f34ce93 meta=5ee214e8b4c27377 main=606 cb=0
 xdp_entry	eth/ipv4+/tcp capture headers	-	code=4ddbd6486f34ce93 meta=25f4d2148f92c2e9 main=606 cb=0
 xdp_entry	eth/ipv4/(tcp@x|udp) where not (x.dport == 80)	-	code=1c7312c4ba175a69 meta=5ee214e8b4c27377 main=161 cb=0
@@ -250,8 +254,8 @@ xdp_entry	eth/ipv4/tcp where not ipv4.options.valid	-	code=60ddfdfd84232fc3 meta
 xdp_entry	eth/ipv4/tcp where not tcp.options.valid	-	code=b1d190d623bdd5b0 meta=5ee214e8b4c27377 main=165 cb=100
 xdp_entry	eth/ipv4/tcp where tcp.dport != 0	-	code=e578c4873b0b4f58 meta=5ee214e8b4c27377 main=142 cb=0
 xdp_entry	eth/ipv4/tcp where tcp.dport < 1024	-	code=b297058c1f4db512 meta=5ee214e8b4c27377 main=142 cb=0
-xdp_entry	eth/ipv4/tcp where tcp.dport == (ipv4.ttl + 16)	-	code=e7a555a87224c56e meta=5ee214e8b4c27377 main=151 cb=0
-xdp_entry	eth/ipv4/tcp where tcp.dport == (ipv4.ttl + 17)	-	code=dc3d7b6547384765 meta=5ee214e8b4c27377 main=151 cb=0
+xdp_entry	eth/ipv4/tcp where tcp.dport == (ipv4.ttl + 16)	-	code=791628267a793af7 meta=5ee214e8b4c27377 main=150 cb=0
+xdp_entry	eth/ipv4/tcp where tcp.dport == (ipv4.ttl + 17)	-	code=fd2c3dfda230f92e meta=5ee214e8b4c27377 main=150 cb=0
 xdp_entry	eth/ipv4/tcp where tcp.dport == -1	-	code=4ea93b7deae4ce67 meta=5ee214e8b4c27377 main=142 cb=0
 xdp_entry	eth/ipv4/tcp where tcp.dport == 443	-	code=226ba1fe80c15f4e meta=5ee214e8b4c27377 main=142 cb=0
 xdp_entry	eth/ipv4/tcp where tcp.dport == 80	-	code=b0fd88c427aa09b7 meta=5ee214e8b4c27377 main=142 cb=0
@@ -264,7 +268,7 @@ xdp_entry	eth/ipv4/tcp where tcp.options.valid	-	code=1b4d0d9fd696d48d meta=5ee2
 xdp_entry	eth/ipv4/tcp where tcp.options.valid and ((tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7))	-	code=bfcb6b1138af2ad4 meta=5ee214e8b4c27377 main=170 cb=156
 xdp_entry	eth/ipv4/tcp where tcp.options.valid and ((tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 8))	-	code=4a726c2749d5eb89 meta=5ee214e8b4c27377 main=170 cb=156
 xdp_entry	eth/ipv4/tcp where tcp.options.valid and (tcp.options.MSS.value == 1460)	-	code=78414c795d6b9bda meta=5ee214e8b4c27377 main=182 cb=110
-xdp_entry	eth/ipv4/tcp where tcp.seq == (tcp.dport + -1)	-	code=5f0f6d1232a0eb0e meta=5ee214e8b4c27377 main=155 cb=0
+xdp_entry	eth/ipv4/tcp where tcp.seq == (tcp.dport + -1)	-	code=fd446d91e48774db meta=5ee214e8b4c27377 main=154 cb=0
 xdp_entry	eth/ipv4/tcp where tcp.ts.tsval != 10.0.0.1	-	code=9c12c50d46891963 meta=5ee214e8b4c27377 main=174 cb=110
 xdp_entry	eth/ipv4/tcp where tcp.ts.tsval == 10.0.0.1	-	code=07e042cbf3af6c17 meta=5ee214e8b4c27377 main=174 cb=110
 xdp_entry	eth/ipv4/tcp where tcp.ts.tsval[24:32] == 1	-	code=6dfd4c31af1ae8ac meta=5ee214e8b4c27377 main=175 cb=110
@@ -306,6 +310,7 @@ xdp_entry	eth/ipv4/tcp[options.SACK.blocks[0].left == 5]	-	code=f2c0ce3557ea2639
 xdp_entry	eth/ipv4/tcp[options.SACK.blocks[1].left != 7]	-	code=e8784fc14d3991c8 meta=5ee214e8b4c27377 main=193 cb=110
 xdp_entry	eth/ipv4/tcp[options.SACK.blocks[1].left == 16843009]	-	code=10886cc509678a12 meta=5ee214e8b4c27377 main=193 cb=110
 xdp_entry	eth/ipv4/tcp[options.SACK.blocks[1].right > 25]	-	code=3a57b3ac20f50d1d meta=5ee214e8b4c27377 main=194 cb=110
+xdp_entry	eth/ipv4/tcp[options.TS.tsval == 0.0.0.0/0]	-	code=e89f0db8653dcc94 meta=5ee214e8b4c27377 main=179 cb=110
 xdp_entry	eth/ipv4/tcp[options.valid, dport == 80]	-	code=42077f3cbdbe3346 meta=5ee214e8b4c27377 main=178 cb=100
 xdp_entry	eth/ipv4/tcp[options.valid, mss.value == 1460, ws.shift == 7]	-	code=be6e21cb6194346f meta=5ee214e8b4c27377 main=177 cb=156
 xdp_entry	eth/ipv4/tcp[options.valid]	-	code=93c7417ee2dbec92 meta=5ee214e8b4c27377 main=170 cb=100
@@ -424,7 +429,7 @@ xdp_entry	eth/ipv4@inner/tcp capture all capture headers capture headers+16 capt
 xdp_entry	eth/ipv4@ip/tcp capture ip	-	code=53e9dd4f863f24be meta=62e5651798acd4b3 main=129 cb=0
 xdp_entry	eth/ipv4@o+/tcp where o.ttl == 32	-	code=ef673a11acda57d4 meta=5ee214e8b4c27377 main=625 cb=0
 xdp_entry	eth/ipv4@outer/ipv4@inner/tcp where (inner.ttl == 64) and (outer.ttl == 32)	-	code=e0ca8b139b402c1d meta=5ee214e8b4c27377 main=217 cb=0
-xdp_entry	eth/ipv4@outer/ipv4@inner/tcp where outer.flags == (inner.flags | DF)	-	code=673ffc1966de97c5 meta=5ee214e8b4c27377 main=222 cb=0
+xdp_entry	eth/ipv4@outer/ipv4@inner/tcp where outer.flags == (inner.flags | DF)	-	code=1c738cdede8725c0 meta=5ee214e8b4c27377 main=221 cb=0
 xdp_entry	eth/ipv4@outer/udp/geneve/eth/ipv4@inner/tcp where inner.dst == 10.0.0.1	-	code=ebdf9ee71deb8289 meta=5ee214e8b4c27377 main=291 cb=0
 xdp_entry	eth/ipv4@outer/udp/gtp/ipv4@inner/tcp where inner.dst == 10.0.0.1	-	code=339917e62955c9c3 meta=5ee214e8b4c27377 main=339 cb=52
 xdp_entry	eth/ipv4@outer[ttl > 1, dst == 10.0.0.2]/tcp	-	code=d144376a0f8c45b9 meta=5ee214e8b4c27377 main=146 cb=0
@@ -536,7 +541,7 @@ xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[1].addr == int<128>(334965454937
 xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[1].addr[124:128] == 2	-	code=c3e01a4b69555fc2 meta=5ee214e8b4c27377 main=289 cb=68
 xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[1].addr[4:68] == 13835058055282163712	-	code=1edbbd649d6fc9b2 meta=5ee214e8b4c27377 main=299 cb=68
 xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[1].addr[64:128] != 2	-	code=38278126ef425d40 meta=5ee214e8b4c27377 main=289 cb=68
-xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[1].addr[64:128] == (srv6.segments[0].addr[64:128] + 1)	-	code=ec22c450dca73549 meta=5ee214e8b4c27377 main=311 cb=68
+xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[1].addr[64:128] == (srv6.segments[0].addr[64:128] + 1)	-	code=5b565dfb265b8528 meta=5ee214e8b4c27377 main=310 cb=68
 xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[1].addr[64:128] == 2	-	code=903fd46290d7d3e6 meta=5ee214e8b4c27377 main=289 cb=68
 xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[1].addr[76:124] != 00:00:00:00:00:02	-	code=58a87986ab53384d meta=5ee214e8b4c27377 main=289 cb=68
 xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[1].addr[76:124] == 00:00:00:00:00:02	-	code=6dc1de6530149e7e meta=5ee214e8b4c27377 main=289 cb=68
@@ -614,7 +619,7 @@ xdp_entry	eth/ipv6/tcp where (ipv6.src + int<128>(18446744073709551616)) == ipv6
 xdp_entry	eth/ipv6/tcp where (ipv6.src + ipv6.dst) == 3	-	code=2addce4aa7625bdd meta=5ee214e8b4c27377 main=255 cb=68
 xdp_entry	eth/ipv6/tcp where (ipv6.src + ipv6.dst) == 4294967296	-	code=13ac578bbb5820ff meta=5ee214e8b4c27377 main=255 cb=68
 xdp_entry	eth/ipv6/tcp where (ipv6.src + ipv6.dst) > ipv6.src	-	code=80a7765cc57da356 meta=5ee214e8b4c27377 main=268 cb=68
-xdp_entry	eth/ipv6/tcp where (ipv6.src + ipv6.exts[0].next_header) == (ipv6.dst + 5)	-	code=ee0cb44124f38355 meta=5ee214e8b4c27377 main=270 cb=71
+xdp_entry	eth/ipv6/tcp where (ipv6.src + ipv6.exts[0].next_header) == (ipv6.dst + 5)	-	code=dc2eed5a4a90c71b meta=5ee214e8b4c27377 main=270 cb=71
 xdp_entry	eth/ipv6/tcp where (ipv6.src + tcp.dport) == 80	-	code=7d2280688b494e9f meta=5ee214e8b4c27377 main=253 cb=68
 xdp_entry	eth/ipv6/tcp where (ipv6.src + tcp.dport) == ipv6.dst	-	code=3f490dac58ed819c meta=5ee214e8b4c27377 main=264 cb=68
 xdp_entry	eth/ipv6/tcp where (ipv6.src - (ipv6.dst + int<128>(18446744073709551616))) == int<128>(340282366920938463444927863358058659843)	-	code=4befd918caf5fa11 meta=5ee214e8b4c27377 main=279 cb=68

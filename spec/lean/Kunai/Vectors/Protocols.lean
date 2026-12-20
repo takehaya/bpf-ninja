@@ -1965,6 +1965,57 @@ vector whereEthSrcSliceCidr0 := {
   ast := { layers := [P "eth"], cond := some (.litCmp ⟨[("eth", none), ("src", some (.slice 12 44))]⟩ .eq (.cidr4 0 0)) },
   packet := eth 0x0800, expected := .accept [] }
 
+def rrPtrField : Arith := .field ⟨[("ipv4", none), ("options", none), ("RR", none), ("pointer", none)]⟩
+def raValField : Arith := .field ⟨[("ipv4", none), ("options", none), ("ROUTER_ALERT", none), ("value", none)]⟩
+def rrAddr0Field : Arith := .field ⟨[("ipv4", none), ("options", none), ("RR", none), ("addrs", some (.nat 0)), ("addr", none)]⟩
+
+vector whereArithOrderRaThenRrPlus0 := {
+  id := "where-arith-order-ra-then-rr-plus0",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.not (cmp raValField .eq (.bin .add rrPtrField (k 0)))) },
+  packet := rrTruncPtrPkt, expected := .accept [],
+  note := "D-027 before D-006: absent LHS ROUTER_ALERT short-circuits before RHS RR.pointer + 0" }
+vector whereArithOrderRrThenRaPlus0 := {
+  id := "where-arith-order-rr-then-ra-plus0",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.not (cmp rrPtrField .eq (.bin .add raValField (k 0)))) },
+  packet := rrTruncPtrPkt, expected := .reject,
+  note := "D-006 before D-027: LHS RR.pointer past packet end rejects before absent RHS ROUTER_ALERT + 0" }
+vector whereArithOrderRrThenRrAddr0 := {
+  id := "where-arith-order-rr-then-rr-addr0",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.not (cmp rrPtrField .eq rrAddr0Field)) },
+  packet := rrTruncPtrPkt, expected := .reject,
+  note := "D-006 before D-031: LHS RR.pointer past packet end rejects before RHS stack count guard" }
+vector whereArithOrderRrAddr0ThenRr := {
+  id := "where-arith-order-rr-addr0-then-rr",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (.not (cmp rrAddr0Field .eq rrPtrField)) },
+  packet := rrTruncPtrPkt, expected := .accept [],
+  note := "D-031 before D-006: absent LHS RR.addrs[0] short-circuits before RHS RR.pointer" }
+vector predTcpTsCidr0Absent := {
+  id := "pred-tcp-ts-cidr0-absent",
+  ast := tcpPred (.cmp ⟨[("options", none), ("TS", none), ("tsval", none)]⟩ .eq (.cidr4 0 0)),
+  packet := ethIPv4TCP, expected := .reject,
+  note := "D-027: bracket /0 CIDR on absent TCP TS option must reject" }
+vector predTcpTsCidr0Present := {
+  id := "pred-tcp-ts-cidr0-present",
+  ast := tcpPred (.cmp ⟨[("options", none), ("TS", none), ("tsval", none)]⟩ .eq (.cidr4 0 0)),
+  packet := tcpOpts (tsOpt 123), expected := .accept [] }
+vector typInSetOrderBudgetFoldedFalse := {
+  id := "typ-inset-order-budget-folded-false",
+  ast := { layers := [P "eth", .proto { name := "ipv4", preds := [
+             .inSet ⟨[("options", none), ("RR", none), ("kind", none)]⟩ "a",
+             .inSet (f "src") "b",
+             .inSet (f "ttl") "c",
+             .inSet (f "dst") "d",
+             .inSet (f "protocol") "e"] }],
+           cond := some (.boolLit false) },
+  sets := [{ name := "a", width := 8, members := [7] },
+           { name := "b", width := 32, members := [0x0a000001] },
+           { name := "c", width := 8, members := [64] },
+           { name := "d", width := 32, members := [0x0a000002] },
+           { name := "e", width := 8, members := [6] }],
+  packet := ethIPv4TCP,
+  expected := .illTyped "packet keys take 17 bytes; the host's key buffer holds 16",
+  note := "D-036: key-buffer layout follows source order, independent of pre/post walk split" }
+
 def conformanceFixVectors : List Vector := [
   typBracketPrimIndex, typBracketAuxFieldIndex, typBracketStackFieldIndex, typBracketAuxExists,
   whereAnyBoolEqTrue, whereAllBoolEqMiss, whereAllBoolEqTrue,
@@ -1979,6 +2030,9 @@ def conformanceFixVectors : List Vector := [
   whereAnyCidr0DeadOptHit, whereAnyCidr0DeadOptMiss, whereAltCidr0OtherMember,
   whereRrTruncPtrOrCidr0, whereCidr0OrRrTruncPtr, whereNotRrTruncPtrAndNotCidr0,
   typChainDepth33FoldedFalse, typInSetMissingFoldedFalse, whereEthSrcSliceCidr0,
+  whereArithOrderRaThenRrPlus0, whereArithOrderRrThenRaPlus0,
+  whereArithOrderRrThenRrAddr0, whereArithOrderRrAddr0ThenRr,
+  predTcpTsCidr0Absent, predTcpTsCidr0Present, typInSetOrderBudgetFoldedFalse,
   typWhereIterFoldedAnd, typWhereIterFoldedOr, typWhereNestedAnySameStack, typWhereNestedAnyFolded,
   typWhereOptStackIterOutside, typWhereOptSegIndex, typWhereOptNameIndex, typWhereDynIdxCrossProto]
 

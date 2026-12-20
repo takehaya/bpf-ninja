@@ -392,6 +392,9 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 		// slot, so the slots stay when there is one.
 		qo.dropWhereReads()
 	}
+	if err := validateInSetPredicates(p, caps.Lang.SetSlots); err != nil {
+		return Output{}, err
+	}
 	var callbacks asm.Instructions
 	var extractions []ExtractSlot
 	pc := &predCtx{sets: caps.Lang.SetSlots, out: &extractions, labels: qo.labels, accWhy: accWhy}
@@ -493,21 +496,62 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 	// The loader resolves jumps by symbol over Main and Callbacks; a label
 	// placed twice or a jump displacement wider than int16 would only fail
 	// at marshal/load, so refuse it here.
-	allInsns := out.Instructions()
-	if _, err := allInsns.SymbolOffsets(); err != nil {
-		return Output{}, fmt.Errorf("codegen: %w", err)
-	}
-	if err := validateJumpDisplacements(allInsns); err != nil {
+	if err := ValidateJumpDisplacements(out.Instructions()); err != nil {
 		return Output{}, err
 	}
 	return out, nil
 }
 
-// validateJumpDisplacements checks that every resolved internal BPF jump
-// instruction's signed 16-bit relative offset (measured in 8-byte raw
-// instruction words, accounting for 16-byte LoadImm DWord instructions)
-// fits in [math.MinInt16, math.MaxInt16].
-func validateJumpDisplacements(insns asm.Instructions) error {
+// validateInSetPredicates validates and allocates every `field in @set`
+// predicate's key slot in chain + bracket source order before
+// splitPredicates reorders option/stack predicates after parser walks.
+// That keeps D-036 key-buffer alignment and budget errors deterministic
+// and independent of predicate scheduling.
+func validateInSetPredicates(p *ir.Program, sets SetSlotResolver) error {
+	var seen []ExtractSlot
+	checkPC := &predCtx{sets: sets, out: &seen}
+	checkPreds := func(preds []*ir.Predicate) error {
+		for _, pred := range preds {
+			if pred.Kind != ast.PredInSet {
+				continue
+			}
+			k, err := resolveInSetKey(pred, checkPC)
+			if err != nil {
+				return withPos(err, pred.Pos)
+			}
+			if err := k.sizeKey(); err != nil {
+				return withPos(err, pred.Pos)
+			}
+			k.record(k.bytes)
+		}
+		return nil
+	}
+	for _, l := range p.Layers {
+		if len(l.Alternation) > 0 {
+			for _, alt := range l.Alternation {
+				if err := checkPreds(alt.Predicates); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if err := checkPreds(l.Predicates); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateJumpDisplacements checks that insns has no duplicate symbols
+// and that every resolved internal BPF jump instruction's signed 16-bit
+// relative offset (measured in 8-byte raw instruction words, accounting
+// for 16-byte LoadImm DWord instructions) fits in [math.MinInt16,
+// math.MaxInt16]. Host wrappers should call this again after assembling
+// the complete BPF program.
+func ValidateJumpDisplacements(insns asm.Instructions) error {
+	if _, err := insns.SymbolOffsets(); err != nil {
+		return fmt.Errorf("codegen: %w", err)
+	}
 	wordOffsets := make(map[string]int64)
 	var curOff int64
 	for _, ins := range insns {

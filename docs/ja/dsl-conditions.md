@@ -82,11 +82,11 @@ slot は parser machine の入口で `emitDynamicAuxSentinelInit` が -1 にし�
 | 方法 | 関数 | 選ばれる形 |
 |---|---|---|
 | 静的な展開 | `genQuantUnroll` | 下の bpf_loop の条件に当てはまらないすべての形です。 |
-| bpf_loop | `genQuantBpfLoop` | stack の容量が `staticAuxCap` の 2 を超え、中の条件が反復の要素の field と network literal の `==` 1 つだけの形です。さらに、その field が byte の境界にあり、要素の数を実行時に読めて、push の数で数える stack ではないことが条件です。 |
+| bpf_loop | `genQuantBpfLoop` | stack の容量が `staticAuxCap` の 2 を超え `bpfLoopChainCap` の 32 以下で、中の条件が反復の要素の field と network literal の `==` 1 つだけの形です。さらに、その field が byte の境界にあり、要素の数を実行時に読めて、push の数で数える stack ではないことが条件です。 |
 
-静的な展開は容量の数だけ中の条件を複製し、各回の要素の添字を `rebindIterator` で固定します。
+静的な展開は、実行時に取りうる要素数の上限 (`quantUnrollBound`) と容量の小さい方の数だけ中の条件を複製し、各回の要素の添字を `rebindIterator` で固定します。
 要素の数を実行時に読める stack では、各回の前に `emitCountGuard` が添字と要素の数を比較し、範囲外の回を飛ばします。
-push の数で数える stack では、複製の数を `StackPushBound` までに減らします。
+push の数で数える stack は `StackPushBound` まで、option の長さや primary header の byte で数える stack はその 1 byte の表現上限までに複製の数を絞ります。
 `any` は中の条件が真になった回で成功の label へ跳び、`all` は偽になった回で失敗の label へ跳びます。
 
 bpf_loop には反復回数の上限としてスタックの容量を渡します。

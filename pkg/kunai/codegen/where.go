@@ -39,6 +39,10 @@ type whereCtx struct {
 	// here so the atom evaluates false (spec D-027, D-031) instead of
 	// rejecting the packet; empty outside an atom (then dslReject).
 	atomFail string
+	// atomSeenLayers and atomSeenStacks deduplicate inline layer/stack
+	// presence guards within one arithmetic atom in evaluation order.
+	atomSeenLayers map[*ir.LayerInstance]bool
+	atomSeenStacks map[string]bool
 	// presentLayers holds absentable layers an enclosing any()/all() has
 	// already guarded as present, so the atoms it unrolls skip their own
 	// guard.
@@ -118,9 +122,7 @@ func (c *whereCtx) gen(w *ir.Condition, failLabel string) (asm.Instructions, err
 	case ast.WAtomAction:
 		return genActionAtom(w, c.lang, failLabel)
 	case ast.WAtomArith:
-		return c.withLayerGuards(w, failLabel, func(w *ir.Condition, fail string) (asm.Instructions, error) {
-			return c.withStackGuards(w, fail, c.genArithCompare)
-		})
+		return c.genArithCompare(w, failLabel)
 	case ast.WAtomLiteralCmp:
 		return c.withLayerGuards(w, failLabel, func(w *ir.Condition, fail string) (asm.Instructions, error) {
 			return c.withStackGuards(w, fail, c.genLiteralCompare)
@@ -1122,6 +1124,48 @@ func arithMaxFieldBits(e *ir.ArithExpr) int {
 	return 0
 }
 
+// emitInlineFieldGuards emits the absent-layer guard (D-003) and
+// static-stack count guard (D-031) for f right before f is read inside
+// an arithmetic atom, deduplicated per atom in runtime evaluation order
+// so right-hand presence guards never short-circuit left-hand packet
+// rejections (D-006 / D-019).
+func (c *whereCtx) emitInlineFieldGuards(f *ir.FieldRef) (asm.Instructions, error) {
+	if f == nil {
+		return nil, nil
+	}
+	var guards asm.Instructions
+	if c.hasAbsentableLayer() && f.Layer != nil && !c.atomSeenLayers[f.Layer] {
+		if c.atomSeenLayers != nil {
+			c.atomSeenLayers[f.Layer] = true
+		}
+		g, err := c.absentLayerGuard(f.Layer, c.absent())
+		if err != nil {
+			return nil, err
+		}
+		guards = append(guards, g...)
+	}
+	if f.Aux != nil && f.Aux.Stack != nil && f.Aux.Stack.IsStatic && !f.Aux.Stack.Guarded {
+		key := fmt.Sprintf("%p/%s/%d", f.Layer, f.Aux.OutParam, f.Aux.Stack.Static)
+		if !c.atomSeenStacks[key] {
+			if c.atomSeenStacks != nil {
+				c.atomSeenStacks[key] = true
+			}
+			src, err := refCountSource(f)
+			if err != nil {
+				return nil, err
+			}
+			if src != nil {
+				g, err := c.emitCountGuard(src, int(f.Aux.Stack.Static), c.absent())
+				if err != nil {
+					return nil, err
+				}
+				guards = append(guards, g...)
+			}
+		}
+	}
+	return guards, nil
+}
+
 // genArithCompare emits code for "arith CmpOp arith". Left operand
 // ends up in R5, right in R3; the reject-direction jump covers the
 // failure branch.
@@ -1132,41 +1176,62 @@ func (c *whereCtx) genArithCompare(w *ir.Condition, failLabel string) (asm.Instr
 	// stores the constant as 0xffff..ff and trips the immediate
 	// range check; the spec wants it narrowed to bit<16> = 0xffff.
 	targetBits := arithCmpTargetBits(w.ArithL, w.ArithR)
-	saved := c.atomFail
+	savedFail := c.atomFail
+	savedLayers := c.atomSeenLayers
+	savedStacks := c.atomSeenStacks
 	c.atomFail = failLabel
-	defer func() { c.atomFail = saved }()
+	c.atomSeenLayers = map[*ir.LayerInstance]bool{}
+	c.atomSeenStacks = map[string]bool{}
+	defer func() {
+		c.atomFail = savedFail
+		c.atomSeenLayers = savedLayers
+		c.atomSeenStacks = savedStacks
+	}()
 	if targetBits > 64 {
 		return c.genArithCompare128(w, failLabel, targetBits)
-	}
-	left, err := c.genArithWithBits(w.ArithL, 0, targetBits)
-	if err != nil {
-		return nil, err
-	}
-	right, err := c.genArithWithBits(w.ArithR, 0, targetBits)
-	if err != nil {
-		return nil, err
 	}
 	jumpOp, ok := rejectingJumpOp(w.Op)
 	if !ok {
 		return nil, fmt.Errorf("codegen: unknown comparison op %v", w.Op)
 	}
 
-	// The side computed first is parked while the other is computed, in
-	// the first slot the other side's binary nodes do not use (they take
-	// slots 0..nesting-1). The shallower side goes second, so the park
-	// slot exists unless both sides use every slot.
+	// Preserve left-to-right operand evaluation (spec Eval/Where.lean)
+	// whenever a park slot exists above the right side's binary nesting
+	// (nr < ceiling). Only when the right side occupies every slot
+	// (nr >= ceiling, nl < ceiling) do we evaluate right first, and then
+	// only if neither side can reject the packet (D-006).
+	ceiling := maxArithDepth - c.boolEqDepth
 	nl, nr := arithNesting(w.ArithL), arithNesting(w.ArithR)
-	if min(nl, nr) >= maxArithDepth-c.boolEqDepth {
+	if min(nl, nr) >= ceiling {
 		return nil, fmt.Errorf("%w: both sides of the comparison nest %d levels; one must leave a slot to park the other", ErrNotImplemented, min(nl, nr))
 	}
 	var insns asm.Instructions
-	if nr <= nl {
+	if nr < ceiling {
+		left, err := c.genArithWithBits(w.ArithL, 0, targetBits)
+		if err != nil {
+			return nil, err
+		}
+		right, err := c.genArithWithBits(w.ArithR, 0, targetBits)
+		if err != nil {
+			return nil, err
+		}
 		slot := arithStackSlot(nr)
 		insns = append(insns, left...)
 		insns = append(insns, asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord))
 		insns = append(insns, right...)
 		insns = append(insns, asm.LoadMem(asm.R5, asm.R10, slot, asm.DWord))
 	} else {
+		if ir.CanRejectPacket(w) {
+			return nil, fmt.Errorf("%w: right-hand arith expression nests %d levels alongside a packet-rejecting operand", ErrNotImplemented, nr)
+		}
+		right, err := c.genArithWithBits(w.ArithR, 0, targetBits)
+		if err != nil {
+			return nil, err
+		}
+		left, err := c.genArithWithBits(w.ArithL, 0, targetBits)
+		if err != nil {
+			return nil, err
+		}
 		slot := arithStackSlot(nl)
 		insns = append(insns, right...)
 		insns = append(insns, asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord))
@@ -1544,7 +1609,7 @@ func loadConst(dst asm.Register, value uint64) asm.Instructions {
 // not park, second; for `-` the two are swapped back afterwards. Two
 // parking sides (`(a + b) - (c + d)`) go to genArith128BothPark.
 func (c *whereCtx) genArith128FieldOpField(e *ir.ArithExpr) (asm.Instructions, error) {
-	if parks128(e.Left) && parks128(e.Right) {
+	if parks128(e.Right) && (parks128(e.Left) || ir.ArithCanReject(e.Left) || ir.ArithCanReject(e.Right)) {
 		return c.genArith128BothPark(e)
 	}
 	first, second := e.Left, e.Right
@@ -1661,8 +1726,16 @@ func (c *whereCtx) genArithField128Load(f *ir.FieldRef) (asm.Instructions, error
 	if f.Field.Bits != 128 {
 		return nil, fmt.Errorf("codegen: bit<128> path called with %d-bit field", f.Field.Bits)
 	}
+	guards, err := c.emitInlineFieldGuards(f)
+	if err != nil {
+		return nil, err
+	}
 	if f.Aux != nil {
-		return c.genArithAuxField128Load(f)
+		insns, err := c.genArithAuxField128Load(f)
+		if err != nil {
+			return nil, err
+		}
+		return append(guards, insns...), nil
 	}
 	anchor, err := c.layerAnchorFor(f.Layer)
 	if err != nil {
@@ -1672,9 +1745,9 @@ func (c *whereCtx) genArithField128Load(f *ir.FieldRef) (asm.Instructions, error
 	if err != nil {
 		return nil, err
 	}
-	return arith128Halves(func(delta int) asm.Instructions {
+	return append(guards, arith128Halves(func(delta int) asm.Instructions {
 		return emitFieldLoad(anchor, byteOff+delta, asm.DWord)
-	}), nil
+	})...), nil
 }
 
 // arith128Halves assembles a 128-bit load from two DWord loads into R3:
@@ -1807,6 +1880,10 @@ func (c *whereCtx) genArithWithBits(e *ir.ArithExpr, depth int, targetBits int) 
 // where, and a missing aux means the where atom evaluates false —
 // which the surrounding compound boolean handles via dslReject.
 func (c *whereCtx) genArithFieldLoad(f *ir.FieldRef) (asm.Instructions, error) {
+	guards, err := c.emitInlineFieldGuards(f)
+	if err != nil {
+		return nil, err
+	}
 	// A field is read off the layer's where-context anchor (a
 	// runtime-offset stack entry is located from it, bounded by the
 	// stack's count source; an option the walk located, off its recorded
@@ -1826,7 +1903,7 @@ func (c *whereCtx) genArithFieldLoad(f *ir.FieldRef) (asm.Instructions, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(insns, emitFieldValue(f, bytes, size)...), nil
+	return append(append(guards, insns...), emitFieldValue(f, bytes, size)...), nil
 }
 
 // emitSliceShiftMask returns the post-load shift + AND instructions

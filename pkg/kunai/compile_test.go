@@ -3342,31 +3342,64 @@ func TestCompileConstantFalseStillValidatesStaticErrors(t *testing.T) {
 }
 
 // TestCompileNeverExtractedCustomAuxExistsIsFalse pins that a declared
-// but never-extracted non-dispatched `out` aux header does not fold
-// `.exists` to true (it folds to false, keeping live right operands of
-// `or` intact).
+// but never-extracted non-dispatched `out` aux header (whether its own
+// header type or sharing a header type with an extracted `out` param)
+// does not fold `.exists` to true and preserves Never gating in bracket
+// `/0` CIDR predicates.
 func TestCompileNeverExtractedCustomAuxExistsIsFalse(t *testing.T) {
-	v := loadPatchedBundledVocab(t, "sctp.p4", func(s string) string {
-		s = strings.Replace(s,
-			"header sctp_chunk_h {",
-			"header sctp_spare_h {\n    bit<32> tag;\n}\n\nheader sctp_chunk_h {",
-			1)
-		s = strings.Replace(s,
-			"out sctp_chunk_h chunk) {",
-			"out sctp_chunk_h chunk,\n                  out sctp_spare_h spare) {",
-			1)
-		return s
+	t.Run("distinct_header_type", func(t *testing.T) {
+		v := loadPatchedBundledVocab(t, "sctp.p4", func(s string) string {
+			s = strings.Replace(s,
+				"header sctp_chunk_h {",
+				"header sctp_spare_h {\n    bit<32> tag;\n}\n\nheader sctp_chunk_h {",
+				1)
+			s = strings.Replace(s,
+				"out sctp_chunk_h chunk) {",
+				"out sctp_chunk_h chunk,\n                  out sctp_spare_h spare) {",
+				1)
+			return s
+		})
+		out, err := CompileWithVocab("eth/ipv4/sctp where sctp.spare.exists", v, codegen.Capabilities{})
+		if err != nil {
+			t.Fatalf("CompileWithVocab(sctp.spare.exists): %v", err)
+		}
+		if !out.Capture.NoPacketRead {
+			t.Fatalf("sctp.spare.exists should fold to constant false (NoPacketRead=true), got %+v", out.Capture)
+		}
+		if _, err := CompileWithVocab("eth/ipv4/sctp where sctp.spare.exists or ipv4.options.RR.addrs[ipv4.ihl].addr == 0", v, codegen.Capabilities{}); !errors.Is(err, codegen.ErrNotImplemented) {
+			t.Fatalf("sctp.spare.exists or unsupported dynamic index: err = %v; want ErrNotImplemented (RHS must remain live)", err)
+		}
+		brOut, err := CompileWithVocab("eth/ipv4/sctp[spare.tag == 0.0.0.0/0]", v, codegen.Capabilities{})
+		if err != nil {
+			t.Fatalf("CompileWithVocab(sctp[spare.tag == 0.0.0.0/0]): %v", err)
+		}
+		baseOut, err := CompileWithVocab("eth/ipv4/sctp", v, codegen.Capabilities{})
+		if err != nil {
+			t.Fatalf("CompileWithVocab(eth/ipv4/sctp): %v", err)
+		}
+		if len(brOut.Main) <= len(baseOut.Main) {
+			t.Fatalf("sctp[spare.tag == 0.0.0.0/0] bypassed Never gating (main=%d <= base=%d)", len(brOut.Main), len(baseOut.Main))
+		}
 	})
-	out, err := CompileWithVocab("eth/ipv4/sctp where sctp.spare.exists", v, codegen.Capabilities{})
-	if err != nil {
-		t.Fatalf("CompileWithVocab(sctp.spare.exists): %v", err)
-	}
-	if !out.Capture.NoPacketRead {
-		t.Fatalf("sctp.spare.exists should fold to constant false (NoPacketRead=true), got %+v", out.Capture)
-	}
-	if _, err := CompileWithVocab("eth/ipv4/sctp where sctp.spare.exists or ipv4.options.RR.addrs[ipv4.ihl].addr == 0", v, codegen.Capabilities{}); !errors.Is(err, codegen.ErrNotImplemented) {
-		t.Fatalf("sctp.spare.exists or unsupported dynamic index: err = %v; want ErrNotImplemented (RHS must remain live)", err)
-	}
+
+	t.Run("shared_header_type", func(t *testing.T) {
+		v := loadPatchedBundledVocab(t, "sctp.p4", func(s string) string {
+			return strings.Replace(s,
+				"out sctp_chunk_h chunk) {",
+				"out sctp_chunk_h chunk,\n                  out sctp_chunk_h spare) {",
+				1)
+		})
+		out, err := CompileWithVocab("eth/ipv4/sctp where sctp.spare.exists", v, codegen.Capabilities{})
+		if err != nil {
+			t.Fatalf("CompileWithVocab(shared-type sctp.spare.exists): %v", err)
+		}
+		if !out.Capture.NoPacketRead {
+			t.Fatalf("shared-type sctp.spare.exists should fold to constant false (NoPacketRead=true), got %+v", out.Capture)
+		}
+		if _, err := CompileWithVocab("eth/ipv4/sctp where sctp.spare.exists or ipv4.options.RR.addrs[ipv4.ihl].addr == 0", v, codegen.Capabilities{}); !errors.Is(err, codegen.ErrNotImplemented) {
+			t.Fatalf("shared-type sctp.spare.exists or unsupported dynamic index: err = %v; want ErrNotImplemented", err)
+		}
+	})
 }
 
 // TestCompileFoldedWhereCidr0UpdatesFilterMinPrefix pins that capture

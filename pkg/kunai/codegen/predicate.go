@@ -994,6 +994,21 @@ func emitIPv6CIDRPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, e
 		return emitIPv6Predicate(pred, pc)
 	}
 	if prefix == 0 {
+		if pred.Field != nil && pred.Field.Aux != nil {
+			insns, loadAt, err := bracketLoadAt(pred.Field, pc, 16, "IPv6 CIDR")
+			if err != nil {
+				return nil, err
+			}
+			insns = append(insns, loadAt(0, asm.DWord)...)
+			insns = append(insns, loadAt(8, asm.DWord)...)
+			if pred.Op == ast.CmpEq {
+				return insns, nil
+			}
+			return append(insns, constantFail(dslReject)...), nil
+		}
+		if _, err := requireIPv6Field(pred); err != nil {
+			return nil, err
+		}
 		if pred.Op == ast.CmpEq {
 			return nil, nil
 		}
@@ -1452,7 +1467,17 @@ func emitInAddrList(pred *ir.Predicate, pc *predCtx, shape inListShape, trivial 
 	}
 	if trivial {
 		// A /0 alternative matches every address once the field is
-		// readable; see emitInPredicate.
+		// readable; for aux fields also check packet bounds via loadAt
+		// (D-006 / D-027).
+		if pred.Field != nil && pred.Field.Aux != nil {
+			if shape == inListIPv6 {
+				insns = append(insns, loadAt(0, asm.DWord)...)
+				insns = append(insns, loadAt(8, asm.DWord)...)
+			} else {
+				insns = append(insns, loadAt(0, asm.Word)...)
+				insns = append(insns, loadAt(4, asm.Half)...)
+			}
+		}
 		return insns, nil
 	}
 	match := pc.freshLabel(predMatchLabel)
@@ -1644,21 +1669,24 @@ func emitIPv4CIDRPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, e
 	if !ok {
 		return nil, fmt.Errorf("%w: IPv4 CIDR supports only == / != (got %s)", ErrNotImplemented, pred.Op)
 	}
+	insns, loadAt, err := bracketLoadAt(pred.Field, pc, 4, "IPv4 CIDR")
+	if err != nil {
+		return nil, err
+	}
 	if prefix == 0 {
-		if pred.Op == ast.CmpEq {
-			return nil, nil
+		if pred.Field != nil && pred.Field.Aux != nil {
+			insns = append(insns, loadAt(0, asm.Word)...)
 		}
-		return constantFail(dslReject), nil
+		if pred.Op == ast.CmpEq {
+			return insns, nil
+		}
+		return append(insns, constantFail(dslReject)...), nil
 	}
 	maskBE := ipv4PrefixMaskBE(prefix)
 	hostBE := binary.BigEndian.Uint32(pred.Value.V4[:]) & maskBE
 	expectedLE := uint32(byteSwap(uint64(hostBE), 4))
 	maskLE := uint32(byteSwap(uint64(maskBE), 4))
 
-	insns, loadAt, err := bracketLoadAt(pred.Field, pc, 4, "IPv4 CIDR")
-	if err != nil {
-		return nil, err
-	}
 	insns = append(insns, loadAt(0, asm.Word)...)
 	insns = append(insns, asm.And.Imm(asm.R3, int32(maskLE)))
 	insns = append(insns, cmpRegEqU32(jumpOp, expectedLE, dslReject)...)

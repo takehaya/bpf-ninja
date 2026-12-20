@@ -1451,3 +1451,45 @@ func TestGenNoPacketRead(t *testing.T) {
 		t.Errorf("ethIPv4TCP: NoPacketRead = true, want false")
 	}
 }
+
+func TestValidateJumpDisplacementsBoundary(t *testing.T) {
+	// Forward boundary: jump at word 0 to target at word N+1 has delta N.
+	// Using a 16-byte LoadImm DWord (2 words) in the filler verifies raw
+	// word accounting rather than slice-index counting.
+	buildForward := func(deltaWords int) asm.Instructions {
+		insns := make(asm.Instructions, 0, deltaWords+1)
+		insns = append(insns, asm.Ja.Label("target"))
+		// One 2-word LoadImm DWord plus (deltaWords-2) 1-word Movs = deltaWords words.
+		insns = append(insns, asm.LoadImm(asm.R3, 0x123456789abcdef0, asm.DWord))
+		for range deltaWords - 2 {
+			insns = append(insns, asm.Mov.Imm(asm.R3, 0))
+		}
+		insns = append(insns, asm.Mov.Imm(asm.R0, 0).WithSymbol("target"))
+		return insns
+	}
+	if err := ValidateJumpDisplacements(buildForward(32767)); err != nil {
+		t.Fatalf("forward 32767 words: unexpected error %v", err)
+	}
+	if err := ValidateJumpDisplacements(buildForward(32768)); !errors.Is(err, ErrNotImplemented) {
+		t.Fatalf("forward 32768 words: err = %v, want ErrNotImplemented", err)
+	}
+
+	// Backward boundary: target at word 0, jump at word M has delta = -M - 1.
+	buildBackward := func(negDelta int) asm.Instructions {
+		wordsBeforeJump := -negDelta - 1
+		insns := make(asm.Instructions, 0, wordsBeforeJump+1)
+		insns = append(insns, asm.Mov.Imm(asm.R3, 0).WithSymbol("loop"))
+		insns = append(insns, asm.LoadImm(asm.R3, 0x123456789abcdef0, asm.DWord))
+		for range wordsBeforeJump - 3 {
+			insns = append(insns, asm.Mov.Imm(asm.R3, 0))
+		}
+		insns = append(insns, asm.Ja.Label("loop"))
+		return insns
+	}
+	if err := ValidateJumpDisplacements(buildBackward(-32768)); err != nil {
+		t.Fatalf("backward -32768 words: unexpected error %v", err)
+	}
+	if err := ValidateJumpDisplacements(buildBackward(-32769)); !errors.Is(err, ErrNotImplemented) {
+		t.Fatalf("backward -32769 words: err = %v, want ErrNotImplemented", err)
+	}
+}

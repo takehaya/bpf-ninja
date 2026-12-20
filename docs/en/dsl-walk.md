@@ -46,7 +46,7 @@ To reject, the callback writes -1 to `offset` in ctx and then returns 1.
 The first instruction of the callback carries the BTF of `chainCallbackFunc` through `btf.WithFuncMetadata`.
 The host places the callbacks after its own last `Return` and puts `MainFilterFuncBTF` on the first instruction of main.
 
-A `maxIter` above `bpfLoopChainCap`, 32, is `ErrNotImplemented`.
+A quantifier whose iteration bound exceeds `ChainCap`, 32, is rejected by the resolver before code generation.
 A callback can advance only by a fixed size, so repeating a variable-length layer without a parser machine is also `ErrNotImplemented`.
 
 ## 6.3 Mask the cursor that a callback writes back

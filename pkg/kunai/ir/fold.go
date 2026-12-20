@@ -174,7 +174,10 @@ func quantifierFoldsFalse(w *Condition, mandatory map[*LayerInstance]bool) bool 
 	return iterRef != nil && !HasRuntimeStackCount(iterRef)
 }
 
-func canRejectPacket(w *Condition) bool {
+// CanRejectPacket reports whether evaluating w at where-evaluation time
+// can trigger a packet-bounds rejection (D-006) rather than evaluating
+// to false/absent.
+func CanRejectPacket(w *Condition) bool {
 	if w == nil {
 		return false
 	}
@@ -184,25 +187,27 @@ func canRejectPacket(w *Condition) bool {
 	case ast.WAtomLiteralCmp:
 		return fieldRefCanReject(w.LiteralField)
 	case ast.WAtomArith:
-		return arithCanReject(w.ArithL) || arithCanReject(w.ArithR)
+		return ArithCanReject(w.ArithL) || ArithCanReject(w.ArithR)
 	case ast.WNot, ast.WAny, ast.WAll:
-		return canRejectPacket(w.Inner)
+		return CanRejectPacket(w.Inner)
 	case ast.WAnd, ast.WOr:
-		return canRejectPacket(w.Left) || canRejectPacket(w.Right)
+		return CanRejectPacket(w.Left) || CanRejectPacket(w.Right)
 	case ast.WAtomBoolEq:
-		return canRejectPacket(w.BoolL) || canRejectPacket(w.BoolR)
+		return CanRejectPacket(w.BoolL) || CanRejectPacket(w.BoolR)
 	}
 	return true
 }
 
-func arithCanReject(a *ArithExpr) bool {
+// ArithCanReject reports whether evaluating arithmetic expression a can
+// trigger a packet-bounds rejection (D-006).
+func ArithCanReject(a *ArithExpr) bool {
 	if a == nil {
 		return false
 	}
 	if a.Kind == ast.ArithField {
 		return fieldRefCanReject(a.Field)
 	}
-	return arithCanReject(a.Left) || arithCanReject(a.Right)
+	return ArithCanReject(a.Left) || ArithCanReject(a.Right)
 }
 
 // fieldRefCanReject reports whether reading ref at where-evaluation time
@@ -253,7 +258,7 @@ func foldJunction(c *Condition) (folded *Condition, ok bool) {
 		if v {
 			return c.Left, true
 		}
-		if !canRejectPacket(c.Left) {
+		if !CanRejectPacket(c.Left) {
 			return boolLiteralAt(false, c.Pos), true
 		}
 		return nil, false
@@ -261,7 +266,7 @@ func foldJunction(c *Condition) (folded *Condition, ok bool) {
 	if !v {
 		return c.Left, true
 	}
-	if !canRejectPacket(c.Left) {
+	if !CanRejectPacket(c.Left) {
 		return boolLiteralAt(true, c.Pos), true
 	}
 	return nil, false

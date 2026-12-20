@@ -329,7 +329,11 @@ func buildGatedEntryInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targ
 			asm.StoreMem(asm.R8, holdCopyErr, asm.R0, asm.Word),
 		)
 	}
-	return finishProgram(insns, filterOut, 0), nil
+	insns = finishProgram(insns, filterOut, 0)
+	if err := codegen.ValidateJumpDisplacements(insns); err != nil {
+		return nil, err
+	}
+	return insns, nil
 }
 
 // buildGatedExitInsns is the fexit half: consume the hold slot (bail out
@@ -462,7 +466,11 @@ func buildGatedExitInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targe
 	}
 	insns = append(insns, emitExportTerminals(statsFD)...)
 	insns = append(insns, emitExportCounter(statsFD, statHoldUnpaired, "hold_unpaired")...)
-	return finishProgram(insns, filterOut, 0), nil
+	insns = finishProgram(insns, filterOut, 0)
+	if err := codegen.ValidateJumpDisplacements(insns); err != nil {
+		return nil, err
+	}
+	return insns, nil
 }
 
 // captureFromHold emits the entry image kept in the hold slot (R8) as a
