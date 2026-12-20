@@ -137,6 +137,18 @@ func resolveCounters(p *p4lite.Parser) []CounterInst {
 	return counters
 }
 
+// primaryOutParam returns the parser out-parameter name extracted into primary.
+func primaryOutParam(states []*ParseState, primary *p4lite.Header) string {
+	for _, s := range states {
+		for _, ex := range s.Extracts {
+			if !ex.IsStackPush && ex.HeaderRef == primary {
+				return ex.OutParam
+			}
+		}
+	}
+	return ""
+}
+
 // computeAuxLayouts walks the state machine to derive each aux header's
 // byte offset within the layer and (when the aux is conditionally
 // extracted) the gating predicate that decides whether the aux is
@@ -151,17 +163,6 @@ func resolveCounters(p *p4lite.Parser) []CounterInst {
 // are all concrete zero with a default targeting the extracting
 // state. That covers GTP's opt (E|S|PN gate). Other shapes return a
 // build error so they cannot silently land as "always-present" auxes.
-func primaryOutParam(states []*ParseState, primary *p4lite.Header) string {
-	for _, s := range states {
-		for _, ex := range s.Extracts {
-			if !ex.IsStackPush && ex.HeaderRef == primary {
-				return ex.OutParam
-			}
-		}
-	}
-	return ""
-}
-
 func computeAuxLayouts(states []*ParseState, entryIdx int, headerRefs map[string]*p4lite.Header, primary *p4lite.Header, source string) (map[string]*AuxLayout, error) {
 	if len(headerRefs) == 0 {
 		return nil, nil

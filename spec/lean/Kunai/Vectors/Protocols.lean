@@ -1963,7 +1963,7 @@ vector typInSetMissingFoldedFalse := {
 vector whereEthSrcSliceCidr0 := {
   id := "where-eth-src-slice-cidr0",
   ast := { layers := [P "eth"], cond := some (.litCmp ⟨[("eth", none), ("src", some (.slice 12 44))]⟩ .eq (.cidr4 0 0)) },
-  packet := eth 0x0800, expected := .accept [] }
+  packet := eth 0x0800 ++ payload 1, expected := .accept [] }
 
 def rrPtrField : Arith := .field ⟨[("ipv4", none), ("options", none), ("RR", none), ("pointer", none)]⟩
 def raValField : Arith := .field ⟨[("ipv4", none), ("options", none), ("ROUTER_ALERT", none), ("value", none)]⟩
