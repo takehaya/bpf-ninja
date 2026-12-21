@@ -162,6 +162,25 @@ func TestBuildFilterCapsLazyOuterVlanLenAdjust(t *testing.T) {
 	if calls == 0 || !errors.Is(lf.err, sentinel) {
 		t.Fatalf("OuterVlanLenAdjust error not recorded for pkt_len(): calls=%d err=%v", calls, lf.err)
 	}
+
+	// A global TC NoPacketRead filter (e.g. `where action == TC_ACT_OK`) under
+	// --tc-vlan-reinsert must not invoke OuterVlanLenAdjust in buildFilterBody.
+	calls = 0
+	exitCaps, exitLF := buildFilterCaps(&h, true, false, pktLenTracingR8, nil)
+	exitOut, err := kunai.Compile("where action == TC_ACT_OK", exitCaps)
+	if err != nil {
+		t.Fatalf("kunai.Compile(where action == TC_ACT_OK): %v", err)
+	}
+	if calls != 0 || exitLF.err != nil {
+		t.Fatalf("OuterVlanLenAdjust invoked for action-only filter: calls=%d err=%v", calls, exitLF.err)
+	}
+	exitOut.WireFrame = true
+	if _, err := buildFilterBody(&h, exitOut, filter.TargetFilters{}, 0, nil, nil, nil); err != nil {
+		t.Fatalf("buildFilterBody(global tc action-only wire-frame): %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("buildFilterBody invoked OuterVlanLenAdjust for global tc action-only filter: calls=%d", calls)
+	}
 }
 
 func TestBpfNoPacketReadPktLenVerifiesAndMatches(t *testing.T) {

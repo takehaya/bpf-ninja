@@ -1003,6 +1003,10 @@ type tracingPacketLenFetcher struct {
 	err          error
 }
 
+// EmitFetch loads orig_len for pkt_len() in tracing hooks.
+// Note: on multi-buffer XDP (BPF_F_XDP_HAS_FRAGS) targets, orig_len counts
+// only the linear segment (matching hook.xdpPacketPrologue; documented in
+// spec/lean/DECISIONS.md D-056 and pinned by TestBpfOrigLenXDPFrags).
 func (f *tracingPacketLenFetcher) EmitFetch(dst asm.Register) asm.Instructions {
 	var insns asm.Instructions
 	if f.fromHold {
@@ -1388,10 +1392,8 @@ func buildFilterBody(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFil
 		insns = append(insns, slots.emitPktSetKeyZeroing(pktRefs)...)
 	}
 	if len(filterOut.Main) > 0 && filterOut.Capture.NoPacketRead {
-		if filterOut.WireFrame && h != nil && h.OuterVlanLenAdjust != nil {
-			if _, err := h.OuterVlanLenAdjust(asm.R3, asm.R2); err != nil {
-				return nil, err
-			}
+		if filterOut.WireFrame && h != nil && h.WireFrameErr != nil {
+			return nil, h.WireFrameErr
 		}
 		insns = append(insns, runFilterNoPacket(filterOut.Main)...)
 	} else {

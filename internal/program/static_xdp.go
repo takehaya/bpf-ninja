@@ -184,6 +184,7 @@ func staticTCHook(h *hook.Hook, name string) *hook.Hook {
 	// The tag loader reads sk_buff directly; only a wire-frame filter calls it.
 	if h.OuterVlanTag != nil {
 		errMsg := fmt.Errorf("--tc-vlan-reinsert is not supported at static tc function %q, whose context is read with bpf_probe_read_kernel; omit the flag or capture at a global function", name)
+		clone.WireFrameErr = errMsg
 		clone.OuterVlanTag = func() (asm.Instructions, error) {
 			return nil, errMsg
 		}

@@ -86,6 +86,11 @@ type Hook struct {
 	// and R9 (linear length), clobbers only dst and scratch.
 	OuterVlanLenAdjust func(dst, scratch asm.Register) (asm.Instructions, error)
 
+	// WireFrameErr, when non-nil, rejects --tc-vlan-reinsert wire-frame
+	// filters at attach time without touching kernel BTF (used by static
+	// hooks whose context is read via bpf_probe_read_kernel).
+	WireFrameErr error
+
 	// EntryCaps / FexitCaps are the kunai host capabilities for fentry
 	// and fexit compiles respectively (action atoms, packet layout).
 	EntryCaps func() codegen.Capabilities

@@ -465,8 +465,8 @@ func lintArithExpr(e *ir.ArithExpr) error {
 	if err := lintArithExpr(e.Right); err != nil {
 		return err
 	}
-	leftIsField := e.Left != nil && (e.Left.Kind == ast.ArithField || e.Left.Kind == ast.ArithPktLen)
-	rightIsField := e.Right != nil && (e.Right.Kind == ast.ArithField || e.Right.Kind == ast.ArithPktLen)
+	leftIsField := e.Left != nil && e.Left.Kind == ast.ArithField
+	rightIsField := e.Right != nil && e.Right.Kind == ast.ArithField
 	switch e.Op {
 	case ast.ArithAdd, ast.ArithMul:
 		if leftIsField && rightIsField {

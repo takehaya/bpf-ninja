@@ -1688,4 +1688,19 @@ func TestResolvePktLenTyping(t *testing.T) {
 			t.Errorf("Resolve(%q) err = %v, want substring %q", bad.src, err, bad.want)
 		}
 	}
+
+	// StrictArithLint is restricted to field operands, so safe pkt_len()
+	// arithmetic must remain accepted under StrictArithLint.
+	for _, expr := range []string{
+		"where pkt_len() - pkt_len() == 0",
+		"where pkt_len() + pkt_len() > 0",
+	} {
+		f, err := parser.Parse(expr, "t", nil)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", expr, err)
+		}
+		if _, err := ResolveWithOptions(f, v, nil, Options{StrictArithLint: true}); err != nil {
+			t.Errorf("ResolveWithOptions(%q, StrictArithLint): unexpected error: %v", expr, err)
+		}
+	}
 }
