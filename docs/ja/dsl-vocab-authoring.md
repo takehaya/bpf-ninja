@@ -151,10 +151,9 @@ loader はこの規約を強制します。実在する親への Field / NO_CHEC
 | `<SELF>_OPT_FLAGS_BYTE_OFFSET` | `bit<N>` | flag-triggered optional (§7.6) のフラグバイトの位置で、primary 内に限られます。 |
 | `<SELF>_OPT_TRIGGER_<NAME>` | `bit<N>`、範囲 (0, 0xFF] | フラグのビットマスクです。`OPT_LEN_<NAME>` と必ずペアで宣言します。 |
 | `<SELF>_OPT_LEN_<NAME>` | `bit<N>`、0 より大 | trigger が成立したときに進めるバイト数です。 |
+| `<SELF>_<NAME>` | `tuple<T1, ...>` | `KUNAI_` を付けない value-only のタプル定数です。複数キーの `transition select(k1, k2, ...)` の case ラベルでそのまま使えます。 |
 
 1 つの子が 1 つの親に宣言できる Field dispatch は 1 つだけです。単一フィールドの別値なら `_ALT_<NAME>` に書き、範囲判定・複数フィールド条件・マスク条件・OR 条件が必要なら `const bool KUNAI_<SELF>_<PARENT> = <expr>;` を使います。
-
-`KUNAI_` を付けない `const tuple<T1, ...> <SELF>_... = { v1, ... };` は、`transition select(k1, k2, ...)` の case ラベルでそのまま使える value-only のタプル定数になります。
 
 別の子が同じ親に対して同じパケットに一致しうる Field dispatch（単一値・`_ALT_`・式ベースの範囲やマスクを含む）を宣言すると、ロードエラーになります。そのパケットは両方の子に match するため、alternation や optional layer では先に書いた子だけが採用され、後ろの子は気づかないうちに隠れてしまうからです。親自身への self edge も比較の対象になりますが、値を持たない NO_CHECK の dispatch は対象になりません。同じ親フィールド条件で区別したい 2 つの protocol は 1 つの protocol にまとめて predicate で見分けます。
 
@@ -179,7 +178,8 @@ const bool KUNAI_ERSPAN_GRE = (gre.flags & 0x1000) == 0x1000
 
 - 単一値の `const bit<N>` ではビット幅を親フィールドの宣言幅と一致させます。`ethertype` であれば `bit<16>` です。
 - 値はバイトスワップせず、直感どおりに書きます。ネットワークバイトオーダーへの変換は codegen の役目です。
-- `const bool KUNAI_<SELF>_<PARENT> = <expr>;` では、親 primary header の 32 bit 以下のフィールド（byte-aligned な 8 / 16 / 24 / 32 bit、および 4 byte 窓に収まる sub-byte フィールド）に対して `==`、`!=`、`<`、`<=`、`>`、`>=`、`&`、`&&`、`||`、`!`、`()` を使えます。演算子優先順位は P4-16 に従い、`&` は比較演算子より強く結合します。式はロード時に DNF（最大 64 節）へ正規化され、恒偽（unsatisfiable）または無条件真（`NO_CHECK` を使うべき式）はエラーになります。
+- `const bool KUNAI_<SELF>_<PARENT> = <expr>;` では、`==`、`!=`、`<`、`<=`、`>`、`>=`、`&`、`&&`、`||`、`!`、`()` を使えます。対象は親 primary header の 8 / 16 / 24 / 32 bit（byte-aligned）と、4 byte 窓に収まる sub-byte フィールドです。
+- 演算子優先順位は P4-16 に従い、`&` は比較演算子より強く結合します。式はロード時に DNF（最大 64 節）へ正規化され、恒偽または無条件真の式はエラーになります。無条件遷移には `NO_CHECK` を使います。
 - 親が複数ある場合は、上記のように同じ条件でも親ごとに別の const として 1 行ずつ宣言します。
 - `(ipv4|ipv6)/tcp` のような alternation の直後に置くレイヤは、各 alt に対する dispatch const を 1 つずつ宣言しておく必要があります。各 alt の条件と親末尾からのビット位置・幅が揃っていれば単一のチェックに展開されます。異なっていても、全 alt が Field dispatch であれば alt ごとの diverged dispatch として codegen されます。
 

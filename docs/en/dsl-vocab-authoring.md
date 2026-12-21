@@ -144,19 +144,18 @@ The loader enforces this convention. A const shaped like a dispatch to a real pa
 |---|---|---|
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `bit<N>` | Single-value Field dispatch. When the parent's `field` has this value, expand as this protocol |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `bit<N>`, same width as the base | An extra accepted value for the same edge, merged into the base's `AltValues` so matching any of them expands the layer. `<NAME>` says where the value comes from and keeps multiple entries distinct. A missing base, a different width, a duplicate value, or the numbered form `_ALT<n>` is a load error. For example, `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` is the legacy Linux port used by Cilium / flannel |
-| `KUNAI_<SELF>_<PARENT>` | `bool` (expression) | Expression-based Field dispatch. Writes comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), bit masks (`&`), and boolean operators (`&&`, `||`, `!`, parentheses) directly against the parent's primary header fields, covering ranges, multi-field AND, OR branches, and masked checks in one declaration (§5.1) |
+| `KUNAI_<SELF>_<PARENT>` | `bool` (expression) | Expression-based Field dispatch. Write comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), bit masks (`&`), and boolean operators (`&&`, `||`, `!`, `()`) against the parent's primary header fields. Ranges, multi-field AND, OR branches, and masked checks fit in one declaration (§5.1) |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `bool`, always true | NoCheck dispatch. A blind cast with no check |
 | `<SELF>_MAX_DEPTH` | `bit<N>`, 1..64 | The iteration limit for bpf_loop-based constructs such as chain quantifiers and parser self-loops. Defaults to 8 when not declared |
 | `<SELF>_CHAIN_END_<FIELD>` | `bit<N>` | The chain end condition. At most one per protocol, and `<FIELD>` must exist in the primary header |
 | `<SELF>_OPT_FLAGS_BYTE_OFFSET` | `bit<N>` | The position of the flag byte for a flag-triggered optional (§7.6). It must lie within the primary header |
 | `<SELF>_OPT_TRIGGER_<NAME>` | `bit<N>`, range (0, 0xFF] | A flag bit mask. Always paired with `OPT_LEN_<NAME>` |
 | `<SELF>_OPT_LEN_<NAME>` | `bit<N>`, greater than 0 | The number of bytes to advance when the trigger is set |
+| `<SELF>_<NAME>` | `tuple<T1, ...>` | An unprefixed value-only tuple constant. It can be named directly in a multi-key `transition select(k1, k2, ...)` case arm |
 
 A child may declare only one Field dispatch under a given parent. Write other values of a single field as `_ALT_<NAME>`, or use `const bool KUNAI_<SELF>_<PARENT> = <expr>;` when the edge needs ranges, multiple fields, masks, or OR branches.
 
-An unprefixed `const tuple<T1, ...> <SELF>_... = { v1, ... };` is a value-only tuple constant that can be named directly in a multi-key `transition select(k1, k2, ...)` case arm.
-
-If another child declares a Field dispatch under the same parent that can match the same packet on shared constrained fields (including `_ALT_` values and expression-based ranges or masks), that is a load error. A packet matching both children would silently pick only the first in an alternation or optional layer. Self edges to the parent itself are compared too; NO_CHECK dispatches carry no condition and are not. If you want to tell two protocols apart under the same parent condition, merge them into one protocol and distinguish them by predicates.
+Two children under the same parent cannot have overlapping Field dispatches. If both can match the same packet (including `_ALT_` values, ranges, or masks), loading fails. A packet matching both children would silently pick only the first in an alternation or optional layer. Self edges to the parent itself are compared too; NO_CHECK dispatches carry no condition and are not. To tell two protocols apart under the same parent condition, merge them into one protocol and distinguish them by predicates.
 
 The following families and annotations have been removed, and the loader rejects them:
 
@@ -179,7 +178,8 @@ const bool KUNAI_ERSPAN_GRE = (gre.flags & 0x1000) == 0x1000
 
 - For a single-value `const bit<N>`, match the bit width to the declared width of the parent field: `bit<16>` for `ethertype`.
 - Write values as you read them, without byte-swapping. Converting to network order is the codegen's job.
-- In `const bool KUNAI_<SELF>_<PARENT> = <expr>;`, parent primary fields up to 32 bits wide (byte-aligned 8/16/24/32-bit fields, or sub-byte fields covered by a 4-byte window within the parent header) accept `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `&&`, `||`, `!`, and `()`. Operator precedence follows P4-16 (`&` binds tighter than comparisons). The loader normalizes the expression to DNF (at most 64 clauses) and rejects unsatisfiable or unconditionally true expressions (use `NO_CHECK` for an unconditional edge).
+- In `const bool KUNAI_<SELF>_<PARENT> = <expr>;`, you can use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `&&`, `||`, `!`, and `()`. It supports byte-aligned 8/16/24/32-bit parent primary fields and sub-byte fields inside a 4-byte window.
+- Operator precedence follows P4-16, where `&` binds tighter than comparisons. The loader normalizes expressions to DNF (at most 64 clauses) and rejects unsatisfiable or always-true expressions. Use `NO_CHECK` for an unconditional edge.
 - With several parents, declare a separate const for each parent, one per line as above, even when the condition is the same.
 - A layer right after an alternation such as `(ipv4|ipv6)/tcp` needs one dispatch const for each alternative. If the clauses and parent-tail bit positions and widths agree across alternatives, the codegen emits a single check. If they differ but every alternative is a Field dispatch, it emits a per-alternative diverged dispatch.
 
