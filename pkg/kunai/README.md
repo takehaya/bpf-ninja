@@ -230,9 +230,9 @@ Each phase returns its errors as-is. Recognise them with `errors.As`/`errors.Is`
 
 ## Bundled vocabulary
 
-The library ships with 29 built-in protocol definitions.
+The library ships with 33 built-in protocol definitions.
 They are `eth`, `vlan`, `qinq`, `cw`, `mpls`, `ipv4`, `ipv6`, `tcp`, `udp`, `icmp`, `icmp6`, `gre`, `esp`, `vxlan`, `geneve`, `gtp`, `srv6`, `pfcp`, `sctp`, `arp`, `nsh`, `erspan`, and `igmp`.
-It also includes `ah`, `pim`, `vrrp`, `rarp`, `pppoed`, and `pppoes`.
+It also includes `ah`, `pim`, `vrrp`, `rarp`, `pppoed`, `pppoes`, `llc`, `snap`, `stp`, and `isis`.
 They live as `.p4` files under [`protocols/`](./protocols/) and are embedded at build time with `//go:embed`.
 
 To add a protocol, drop a `<name>.p4` file into `protocols/` and follow the dispatch-constant naming convention. The loader's regex tables in [`pkg/kunai/vocab/loader.go`](./vocab/loader.go) (search for the `classifyConsts` and `re*` regexes) are the authoritative reference. Any malformed name is rejected at startup.
@@ -240,7 +240,7 @@ To add a protocol, drop a `<name>.p4` file into `protocols/` and follow the disp
 The `.p4` files use a strict subset of P4-16 syntax: they pass the official `p4c --parse-only`, and CI verifies that on every change. See `docker/p4c-check/` in the parent repo for the test harness. Field named constants are also declared with standard P4-16 `enum bit<N>`.
 
 Vocabulary parsing is memoised: `dslvocab.Bundled()` in `pkg/kunai/dslvocab/` wraps `vocab.Load` with `sync.Once`.
-The 29 `.p4` files are parsed once per process, and every later `kunai.Compile()` call reuses the cached `ProtocolSpec` map.
+The 33 `.p4` files are parsed once per process, and every later `kunai.Compile()` call reuses the cached `ProtocolSpec` map.
 There is no persistent on-disk or build-time cache.
 Parsing the bundled set takes microseconds, far less than loading a BPF program, so the in-memory cache is enough.
 

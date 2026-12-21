@@ -441,6 +441,42 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Approved (2026-12-20)
 - Reflected in: `Kunai/Machine.lean` (`FieldSpec.consts`, `const?`), `Kunai/Eval/Core.lean` (`liftValue`), `Kunai/Eval/Where.lean` (`Ref.valueField`, `substArithConsts`, `substWhereConsts`, `quantStack`), `Kunai/Eval/Check.lean`, `Kunai/Laws.lean`, vectors `const-*`, `typ-const-*`, `typ-pred-ident`; in Go, `vocab/p4lite` (`Enum`), `vocab` (`Field.Enum`, `FieldFromP4`), `resolve/predicate.go` (`namedConstValue`), `resolve/where.go` (`bindNamedConsts`)
 
+## D-052: the LLC vocabulary
+- Question: IEEE 802.2 LLC rides on IEEE 802.3 length frames (`ethertype <= 0x05DC`). U-format uses 3 bytes while I/S-format uses 4 bytes. How should Novell raw 802.3 (`0xFFFF`) be handled?
+- Decision: use the common 3 bytes (`dsap`, `ssap`, `ctrl`) as the primary header, dispatched from eth / vlan / qinq on `ethertype <= 0x05DC`. `LlcParser` rejects `(0xFF, 0xFF)` and accepts by default.
+- Consequence: because the default branch accepts, `llc` is not self-validating (`typ-llc-not-selfvalidating`). On `eth/llc?`, a raw 802.3 `0xFFFF` frame rejects rather than skips (D-017 (c)). Test U / S / I formats by masking `ctrl`.
+- Left out: the second control byte of I-format and S-format frames. Every bundled child protocol (`snap`, `stp`, `isis`) uses UI (`ctrl == 0x03`), so the 3-byte boundary aligns cleanly.
+- Current Go behavior: all vectors compile.
+- Status: Proposed
+- Reflected in: `pkg/kunai/protocols/llc.p4`, vectors `llc-*`, `typ-llc-not-selfvalidating`
+
+## D-053: the SNAP vocabulary and child edges
+- Question: should IEEE 802.2 SNAP (5 bytes: 24-bit OUI + 16-bit PID) be a separate layer or part of `llc`? Which OUI `0x000000` EtherTypes should connect as child edges?
+- Decision: make `snap` a 5-byte protocol (`oui`, `pid`) dispatched under `llc` on `dsap == 0xaa && ssap == 0xaa && ctrl == 0x03`. Connect ipv4, ipv6, arp, rarp, and vlan via `snap.oui == 0x000000 && snap.pid == ...`.
+- Consequence: a non-zero OUI (such as Cisco `0x00000c`) rejects `ipv4` even when `pid` is `0x0800` (`snap-ipv4-oui-miss`). `vlan` behind `eth/llc/snap` is inner and passes on `tc`. `eth/llc?/snap?` is ill-typed because `snap` has no edge under `eth` (`typ-snap-after-opt-llc`).
+- Left out: child protocols under OUIs other than `0x000000` (such as Cisco CDP or AppleTalk). Match them with predicates like `snap[oui == CISCO, pid == 0x2000]`. `snap` has a trivial parser and is not self-validating.
+- Current Go behavior: all vectors compile.
+- Status: Proposed
+- Reflected in: `pkg/kunai/protocols/snap.p4` and `KUNAI_*_SNAP` in `ipv4.p4` / `ipv6.p4` / `arp.p4` / `rarp.p4` / `vlan.p4`, vectors `snap-*`, `typ-snap-not-selfvalidating`, `typ-snap-after-opt-llc`
+
+## D-054: the STP vocabulary
+- Question: IEEE 802.1D / 802.1Q BPDUs differ in size: Config is 35 bytes, RST / MST is 36 bytes, and TCN is 4 bytes. How should the main fields be exposed without rejecting 4-byte TCN frames?
+- Decision: use the common 4 bytes (`protocol_id`, `version`, `bpdu_type`) as the primary header. Extract the 31-byte aux `cfg` for CONFIG (0x00) and the 32-byte aux `rst` for RST (0x02), and accept TCN and others by default.
+- Consequence: because the default accepts, `stp` is not self-validating (`typ-stp-not-selfvalidating`). A 4-byte TCN accepts with `cfg` and `rst` absent (D-003 / D-027). Dispatch under `llc` requires `dsap == 0x42 && ssap == 0x42 && ctrl == 0x03`.
+- Left out: MSTP extensions past byte 36 and Cisco PVST+ over SNAP. `protocol_id == 0` is not checked. `stp` is a terminal layer (`typ-stp-terminal`).
+- Current Go behavior: all vectors compile. The 48-bit `root_mac` and `bridge_mac` fields also compare against MAC literals.
+- Status: Proposed
+- Reflected in: `pkg/kunai/protocols/stp.p4`, vectors `stp-*`, `typ-stp-terminal`, `typ-stp-not-selfvalidating`
+
+## D-055: the IS-IS vocabulary
+- Question: OSI protocols (CLNP `0x81`, ES-IS `0x82`, IS-IS `0x83`) all share LLC SAP `0xFE / 0xFE / 0x03` and differ in the leading NLPID byte. How should IS-IS be identified and bounded?
+- Decision: use the common 8 bytes of ISO/IEC 10589 (`nlpid`, `hdr_len`, `version`, `id_len`, `reserved`, `pdu_type`, `pdu_version`, `reserved2`, `max_area_addrs`) as the primary header. Dispatch from `llc` on SAP `0xFE`, and reject `nlpid != 0x83` in the parser.
+- Consequence: validating `nlpid` makes `isis` self-validating, so it can follow a parent without an edge (`isis-under-mpls-selfvalidating`). Under `llc`, `eth/llc/isis?` commits on SAP `0xFE` and rejects CLNP / ES-IS (D-017 (c)).
+- Left out: per-PDU fixed bodies, trailing TLVs, and separate vocabularies for CLNP / ES-IS. Match all OSI LLC traffic with `eth/llc[dsap == OSI, ssap == OSI]`. `isis` is a terminal layer (`typ-isis-terminal`).
+- Current Go behavior: all vectors compile. The 5-bit `pdu_type` supports `in [...]` with named constants for L1 / L2 / IIH / LSP / SNP groups.
+- Status: Proposed
+- Reflected in: `pkg/kunai/protocols/isis.p4`, vectors `isis-*`, `llc-alt-snap-stp-isis-*`, `typ-isis-terminal`
+
 ## Candidate issues on the Go side (not changed in this work)
 
 The items below were handled in `fix/kunai-spec-conformance`; the text of the other findings is in `issues/`.

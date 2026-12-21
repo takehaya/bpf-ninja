@@ -33,6 +33,9 @@ const bit<16> KUNAI_ARP_ETH_ETHERTYPE  = 0x0806;
 const bit<16> KUNAI_ARP_VLAN_ETHERTYPE = 0x0806;
 const bit<16> KUNAI_ARP_QINQ_ETHERTYPE = 0x0806;
 
+// RFC 1042: SNAP with OUI 0x000000 encapsulates EtherType 0x0806 (ARP).
+const bool KUNAI_ARP_SNAP = snap.oui == 0x000000 && snap.pid == 0x0806;
+
 parser ArpParser(packet_in pkt, out arp_h hdr) {
     state start {
         pkt.extract(hdr);

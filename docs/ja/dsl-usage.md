@@ -68,6 +68,10 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `rarp` | RARP (28 B、eth / vlan / qinq の ethertype 0x8035) です。形は `arp` と同じで、hlen = 6 かつ plen = 4 でなければ reject します。 | request は `rarp[oper == 3]`、reply は `rarp[oper == 4]` です。 |
 | `pppoed` | PPPoE discovery (ethertype 0x8863) の 6 B (`version`、`type`、`code`、`session_id`、`length`) です。tag は読みません。 | PADI は `pppoed[code == 0x09]` です。 |
 | `pppoes` | PPPoE session (ethertype 0x8864) です。PPPoE の 6 B と PPP の Protocol field (`ppp_proto`、16 bit) を合わせた 8 B を読みます。`ppp_proto` によって ipv4 / ipv6 / mpls へ進みます。 | LCP などの制御 protocol は `pppoes[ppp_proto == 0xc021]` と書きます。1 byte に圧縮された `ppp_proto` は認識しません。 |
+| `llc` | IEEE 802.2 LLC (802.3 長さ <= 0x05DC) の共通 3 B (`dsap`、`ssap`、`ctrl`) です。Novell raw 802.3 (0xFFFF) は reject します。`snap` / `stp` / `isis` へ進みます。 | U / S / I 判定は `where llc.ctrl & 0xef == UI` や `llc.ctrl & 0x0f == RR` のように `ctrl` をマスクします。 |
+| `snap` | IEEE 802.2 SNAP (LLC UI SAP 0xAA) の 5 B (`oui`、`pid`) です。OUI 0x000000 の `pid` から ipv4 / ipv6 / arp / rarp / vlan へ進みます。 | Cisco CDP などは `snap[oui == CISCO, pid == 0x2000]` と書きます。 |
+| `stp` | Spanning Tree BPDU (LLC UI SAP 0x42) です。共通 4 B の後に CONFIG は `stp.cfg` (31 B)、RST / MST は `stp.rst` (32 B) を読みます。TCN は 4 B のみです。 | フラグや MAC は `stp[cfg.root_mac == ...]`、`where stp.rst.flags & PROPOSAL != 0` のように書きます。 |
+| `isis` | IS-IS (LLC UI SAP 0xFE、NLPID 0x83) の共通 8 B です。`nlpid == 0x83` 以外 (CLNP / ES-IS など) は reject します。PDU 本体と TLV は読みません。 | L1 フィルタは `isis[pdu_type in [L1_LAN_IIH, PTP_IIH, L1_LSP, L1_CSNP, L1_PSNP]]` のように書きます。 |
 
 ### Quantifier
 

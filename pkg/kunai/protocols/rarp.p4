@@ -34,6 +34,9 @@ const bit<16> KUNAI_RARP_ETH_ETHERTYPE  = 0x8035;
 const bit<16> KUNAI_RARP_VLAN_ETHERTYPE = 0x8035;
 const bit<16> KUNAI_RARP_QINQ_ETHERTYPE = 0x8035;
 
+// RFC 903 / RFC 1042: SNAP with OUI 0x000000 encapsulates EtherType 0x8035 (RARP).
+const bool KUNAI_RARP_SNAP = snap.oui == 0x000000 && snap.pid == 0x8035;
+
 parser RarpParser(packet_in pkt, out rarp_h hdr) {
     state start {
         pkt.extract(hdr);

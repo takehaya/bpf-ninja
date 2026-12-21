@@ -1,7 +1,7 @@
 import Kunai.Vectors.AuxHeaders
 
 /-!
-# Protocol vectors: PFCP, SCTP, ARP, NSH, ERSPAN, IGMP, AH, PIM, VRRP, RARP, PPPoE
+# Protocol vectors: PFCP, SCTP, ARP, NSH, ERSPAN, IGMP, AH, PIM, VRRP, RARP, PPPoE, LLC, SNAP, STP, IS-IS
 
 Presence, field comparisons, and truncation for each protocol added to the
 bundled vocabulary after the first seventeen (DECISIONS.md D-040 onwards),
@@ -2040,9 +2040,410 @@ def conformanceFixVectors : List Vector := [
   typWhereIterFoldedAnd, typWhereIterFoldedOr, typWhereNestedAnySameStack, typWhereNestedAnyFolded,
   typWhereOptStackIterOutside, typWhereOptSegIndex, typWhereOptNameIndex, typWhereDynIdxCrossProto]
 
+-- LLC (D-052) ----------------------------------------------------------------
+
+def llcHdr (dsap ssap ctrl : Nat) : Packet :=
+  [UInt8.ofNat dsap, UInt8.ofNat ssap, UInt8.ofNat ctrl]
+def llcPkt (dsap ssap ctrl : Nat) (ethLen : Nat := 64) (body : Packet := payload 4) : Packet :=
+  eth ethLen ++ llcHdr dsap ssap ctrl ++ body
+def llcL : List Layer := [P "eth", P "llc"]
+def llcW (w : Where) : Filter := { layers := llcL, cond := some w }
+def llcPred (ps : List Predicate) : Filter := { layers := [P "eth", .proto { name := "llc", preds := ps }] }
+
+vector llcPresent := {
+  id := "llc-present", ast := { layers := llcL }, packet := llcPkt 0xaa 0xaa 0x03, expected := .accept [] }
+vector llcMaxLen := {
+  id := "llc-max-802-3-length", ast := { layers := llcL }, packet := llcPkt 0x42 0x42 0x03 (ethLen := 0x05DC), expected := .accept [],
+  note := "D-052: 0x05DC (1500) is the upper bound of IEEE 802.3 length framing" }
+vector llcZeroLen := {
+  id := "llc-zero-length", ast := { layers := llcL }, packet := llcPkt 0x00 0x00 0x03 (ethLen := 0), expected := .accept [] }
+vector llcLenTooLarge := {
+  id := "llc-length-0x05dd-reject", ast := { layers := llcL }, packet := llcPkt 0xaa 0xaa 0x03 (ethLen := 0x05DD), expected := .reject,
+  note := "0x05DD (1501) is above the IEEE 802.3 length range" }
+vector llcEtherIIReject := {
+  id := "llc-ether-ii-reject", ast := { layers := llcL }, packet := ethIPv4TCP, expected := .reject }
+vector llcRaw8023Reject := {
+  id := "llc-raw-802-3-reject", ast := { layers := llcL }, packet := llcPkt 0xff 0xff 0x00, expected := .reject,
+  note := "D-052: Novell NetWare raw 802.3 IPX (0xFFFF) is rejected by LlcParser" }
+vector llcGlobalDsapOnly := {
+  id := "llc-global-dsap-only", ast := { layers := llcL }, packet := llcPkt 0xff 0xfe 0x03, expected := .accept [] }
+vector llcGlobalSsapOnly := {
+  id := "llc-global-ssap-only", ast := { layers := llcL }, packet := llcPkt 0xfe 0xff 0x03, expected := .accept [] }
+vector llcOptAbsent := {
+  id := "llc-opt-absent", ast := { layers := [P "eth", Pq "llc" .opt] }, packet := ethIPv4TCP, expected := .accept [] }
+vector llcOptPresent := {
+  id := "llc-opt-present", ast := { layers := [P "eth", Pq "llc" .opt] }, packet := llcPkt 0xaa 0xaa 0x03, expected := .accept [] }
+vector llcOptRawBroken := {
+  id := "llc-opt-raw-broken", ast := { layers := [P "eth", Pq "llc" .opt] }, packet := llcPkt 0xff 0xff 0x00, expected := .reject,
+  note := "D-017 (c): eth.ethertype <= 0x05DC committed to llc, so raw 802.3 0xFFFF rejects instead of skipping" }
+vector llcVlan := {
+  id := "llc-vlan", ast := { layers := [P "eth", P "vlan", P "llc"] },
+  packet := eth 0x8100 ++ vlan 100 64 ++ llcHdr 0xaa 0xaa 0x03 ++ payload 4, expected := .accept [] }
+vector llcQinqVlan := {
+  id := "llc-qinq-vlan", ast := { layers := [P "eth", P "qinq", P "vlan", P "llc"] },
+  packet := eth 0x88A8 ++ vlan 200 0x8100 ++ vlan 100 64 ++ llcHdr 0xaa 0xaa 0x03 ++ payload 4, expected := .accept [] }
+vector llcOptQinqVlan := {
+  id := "llc-opt-qinq-vlan", ast := { layers := [P "eth", Pq "qinq" .opt, Pq "vlan" .opt, P "llc"] },
+  packet := eth 0x8100 ++ vlan 100 64 ++ llcHdr 0x42 0x42 0x03 ++ payload 4, expected := .accept [] }
+vector llcAltVlanQinq := {
+  id := "llc-alt-vlan-qinq", ast := { layers := [P "eth", .alt [{ name := "vlan" }, { name := "qinq" }], P "llc"] },
+  packet := eth 0x88A8 ++ vlan 200 64 ++ llcHdr 0xfe 0xfe 0x03 ++ payload 4, expected := .accept [] }
+vector llcAltWithIPv4First := {
+  id := "llc-alt-with-ipv4-llc", ast := { layers := [P "eth", .alt [{ name := "llc" }, { name := "ipv4" }]] },
+  packet := llcPkt 0xaa 0xaa 0x03, expected := .accept [] }
+vector llcAltWithIPv4Second := {
+  id := "llc-alt-with-ipv4-ipv4", ast := { layers := [P "eth", .alt [{ name := "llc" }, { name := "ipv4" }]] },
+  packet := ethIPv4TCP, expected := .accept [] }
+vector llcPredSnapSap := {
+  id := "llc-pred-dsap-snap", ast := llcPred [.cmp (f "dsap") .eq (.ident "SNAP")],
+  packet := llcPkt 0xaa 0xaa 0x03, expected := .accept [] }
+vector llcPredNetbios := {
+  id := "llc-pred-netbios", ast := llcPred [.cmp (f "dsap") .eq (.ident "NETBIOS"), .cmp (f "ssap") .eq (.ident "NETBIOS")],
+  packet := llcPkt 0xf0 0xf0 0x03, expected := .accept [] }
+vector llcWhereUiPf := {
+  id := "llc-where-ui-pf-masked", ast := llcW (cmp (.bin .band (fld "llc" "ctrl") (k 0xef)) .eq (nc "UI")),
+  packet := llcPkt 0xaa 0xaa 0x13, expected := .accept [],
+  note := "masking 0xef ignores the P/F bit (0x10), matching pcap-filter `llc ui`" }
+vector llcWhereXid := {
+  id := "llc-where-xid", ast := llcW (cmp (.bin .band (fld "llc" "ctrl") (k 0xef)) .eq (nc "XID")),
+  packet := llcPkt 0x00 0x00 0xbf, expected := .accept [] }
+vector llcWhereRr := {
+  id := "llc-where-rr", ast := llcW (cmp (.bin .band (fld "llc" "ctrl") (k 0x0f)) .eq (nc "RR")),
+  packet := llcPkt 0x04 0x04 0x01, expected := .accept [] }
+vector llcWhereIFrame := {
+  id := "llc-where-i-frame", ast := llcW (cmp (.bin .band (fld "llc" "ctrl") (k 1)) .eq (k 0)),
+  packet := llcPkt 0x04 0x04 0x02, expected := .accept [] }
+vector llcWhereSFrameMiss := {
+  id := "llc-where-s-frame-miss", ast := llcW (cmp (.bin .band (fld "llc" "ctrl") (k 3)) .eq (k 1)),
+  packet := llcPkt 0xaa 0xaa 0x03, expected := .reject }
+vector llcTrunc := {
+  id := "llc-truncated", ast := { layers := llcL }, packet := (llcPkt 0xaa 0xaa 0x03).take 16, expected := .reject }
+vector llcExact := {
+  id := "llc-exact-fit", ast := { layers := llcL }, packet := (llcPkt 0xaa 0xaa 0x03).take 17, expected := .accept [] }
+vector typLlcNotSelfVal := {
+  id := "typ-llc-not-selfvalidating", ast := { layers := [P "eth", P "mpls", P "llc"] }, packet := mpls1,
+  expected := .illTyped "no dispatch constant for llc under mpls" }
+
+def llcVectors : List Vector := [
+  llcPresent, llcMaxLen, llcZeroLen, llcLenTooLarge, llcEtherIIReject, llcRaw8023Reject,
+  llcGlobalDsapOnly, llcGlobalSsapOnly, llcOptAbsent, llcOptPresent, llcOptRawBroken,
+  llcVlan, llcQinqVlan, llcOptQinqVlan, llcAltVlanQinq, llcAltWithIPv4First, llcAltWithIPv4Second,
+  llcPredSnapSap, llcPredNetbios, llcWhereUiPf, llcWhereXid, llcWhereRr, llcWhereIFrame, llcWhereSFrameMiss,
+  llcTrunc, llcExact, typLlcNotSelfVal]
+
+-- SNAP (D-053) ---------------------------------------------------------------
+
+def snapHdr (oui pid : Nat) : Packet := be 3 oui ++ be 2 pid
+def snapPkt (oui pid : Nat) (body : Packet := payload 4) (ethLen : Nat := 64)
+    (dsap : Nat := 0xaa) (ssap : Nat := 0xaa) (ctrl : Nat := 0x03) : Packet :=
+  eth ethLen ++ llcHdr dsap ssap ctrl ++ snapHdr oui pid ++ body
+def snapL : List Layer := [P "eth", P "llc", P "snap"]
+def snapIPv4TCP : Packet := snapPkt 0x000000 0x0800 (ipv4 6 ++ tcp 12345 80 ++ payload 5)
+def snapIPv6TCP : Packet := snapPkt 0x000000 0x86DD (ipv6 6 ++ tcp 12345 80 ++ payload 5)
+def snapVlanIPv4TCP : Packet := snapPkt 0x000000 0x8100 (vlan 100 0x0800 ++ ipv4 6 ++ tcp 12345 80 ++ payload 5)
+
+vector snapPresent := {
+  id := "snap-present", ast := { layers := snapL }, packet := snapPkt 0x000000 0x0800, expected := .accept [] }
+vector snapVlan := {
+  id := "snap-vlan", ast := { layers := [P "eth", P "vlan", P "llc", P "snap"] },
+  packet := eth 0x8100 ++ vlan 100 64 ++ llcHdr 0xaa 0xaa 0x03 ++ snapHdr 0x000000 0x0800 ++ payload 4, expected := .accept [] }
+vector snapQinq := {
+  id := "snap-qinq", ast := { layers := [P "eth", P "qinq", P "llc", P "snap"] },
+  packet := eth 0x88A8 ++ vlan 200 64 ++ llcHdr 0xaa 0xaa 0x03 ++ snapHdr 0x000000 0x0800 ++ payload 4, expected := .accept [] }
+vector snapDsapMiss := {
+  id := "snap-dsap-miss", ast := { layers := snapL }, packet := snapPkt 0x000000 0x0800 (dsap := 0x42), expected := .reject }
+vector snapSsapMiss := {
+  id := "snap-ssap-miss", ast := { layers := snapL }, packet := snapPkt 0x000000 0x0800 (ssap := 0xab), expected := .reject }
+vector snapCtrlMiss := {
+  id := "snap-ctrl-miss", ast := { layers := snapL }, packet := snapPkt 0x000000 0x0800 (ctrl := 0x13), expected := .reject }
+vector snapPredCisco := {
+  id := "snap-pred-cisco-cdp",
+  ast := { layers := [P "eth", P "llc", .proto { name := "snap", preds := [.cmp (f "oui") .eq (.ident "CISCO"), .cmp (f "pid") .eq (.int 0x2000)] }] },
+  packet := snapPkt 0x00000c 0x2000, expected := .accept [] }
+vector snapPredCiscoMiss := {
+  id := "snap-pred-cisco-cdp-miss",
+  ast := { layers := [P "eth", P "llc", .proto { name := "snap", preds := [.cmp (f "oui") .eq (.ident "CISCO"), .cmp (f "pid") .eq (.int 0x2000)] }] },
+  packet := snapPkt 0x000000 0x2000, expected := .reject }
+vector snapWhereAppletalk := {
+  id := "snap-where-appletalk",
+  ast := { layers := snapL, cond := some (cmp (fld "snap" "oui") .eq (nc "APPLETALK")) },
+  packet := snapPkt 0x080007 0x809b, expected := .accept [] }
+vector snapIPv4 := {
+  id := "snap-ipv4-tcp", ast := { layers := [P "eth", P "llc", P "snap", P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := snapIPv4TCP, expected := .accept [] }
+vector snapIPv4OuiMiss := {
+  id := "snap-ipv4-oui-miss", ast := { layers := [P "eth", P "llc", P "snap", P "ipv4", P "tcp"] },
+  packet := snapPkt 0x00000c 0x0800 (ipv4 6 ++ tcp 12345 80 ++ payload 5), expected := .reject,
+  note := "D-053: non-zero OUI must reject even when pid is 0x0800" }
+vector snapIPv4PidMiss := {
+  id := "snap-ipv4-pid-miss", ast := { layers := [P "eth", P "llc", P "snap", P "ipv4", P "tcp"] },
+  packet := snapIPv6TCP, expected := .reject }
+vector snapIPv6 := {
+  id := "snap-ipv6-tcp", ast := { layers := [P "eth", P "llc", P "snap", P "ipv6", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := snapIPv6TCP, expected := .accept [] }
+vector snapIPv6OuiMiss := {
+  id := "snap-ipv6-oui-miss", ast := { layers := [P "eth", P "llc", P "snap", P "ipv6", P "tcp"] },
+  packet := snapPkt 0x00000c 0x86DD (ipv6 6 ++ tcp 12345 80 ++ payload 5), expected := .reject }
+vector snapArp := {
+  id := "snap-arp", ast := { layers := [P "eth", P "llc", P "snap", P "arp"] },
+  packet := snapPkt 0x000000 0x0806 arpHdr, expected := .accept [] }
+vector snapArpHlenBad := {
+  id := "snap-arp-hlen-reject", ast := { layers := [P "eth", P "llc", P "snap", P "arp"] },
+  packet := snapPkt 0x000000 0x0806 (arpHdr (hlen := 8)), expected := .reject }
+vector snapRarp := {
+  id := "snap-rarp", ast := { layers := [P "eth", P "llc", P "snap", P "rarp"] },
+  packet := snapPkt 0x000000 0x8035 (arpHdr (oper := 3)), expected := .accept [] }
+vector snapRarpPidMiss := {
+  id := "snap-rarp-pid-miss", ast := { layers := [P "eth", P "llc", P "snap", P "rarp"] },
+  packet := snapPkt 0x000000 0x0806 (arpHdr (oper := 3)), expected := .reject }
+vector snapVlanInner := {
+  id := "snap-vlan-ipv4-tcp", ast := { layers := [P "eth", P "llc", P "snap", P "vlan", P "ipv4", P "tcp"] },
+  packet := snapVlanIPv4TCP, expected := .accept [] }
+vector snapVlanInnerTC := {
+  id := "snap-vlan-ipv4-tcp-tc", host := .tc_entry,
+  ast := { layers := [P "eth", P "llc", P "snap", P "vlan", P "ipv4", P "tcp"] },
+  packet := snapVlanIPv4TCP, expected := .accept [],
+  note := "vlan behind llc/snap is inner, not an outer kernel-metadata tag" }
+vector snapAltIPv4IPv6 := {
+  id := "snap-alt-ipv4-ipv6", ast := { layers := [P "eth", P "llc", P "snap", .alt [{ name := "ipv4" }, { name := "ipv6" }], P "tcp"] },
+  packet := snapIPv6TCP, expected := .accept [] }
+vector snapOptPresent := {
+  id := "snap-opt-present", ast := { layers := [P "eth", P "llc", Pq "snap" .opt, P "ipv4"] },
+  packet := snapIPv4TCP, expected := .accept [] }
+vector snapOptAbsent := {
+  id := "snap-opt-absent-selfval", ast := { layers := [P "eth", P "llc", Pq "snap" .opt, P "ipv4"] },
+  packet := llcPkt 0x06 0x06 0x03 (body := ipv4 6 ++ tcp 12345 80 ++ payload 5), expected := .accept [],
+  note := "when snap? is absent, self-validating ipv4 matches directly after llc" }
+vector typSnapAfterOptLlc := {
+  id := "typ-snap-after-opt-llc", ast := { layers := [P "eth", Pq "llc" .opt, Pq "snap" .opt, P "ipv4", P "tcp"] },
+  packet := ethIPv4TCP, expected := .illTyped "no dispatch constant for snap under eth",
+  note := "D-034: if llc? is absent, snap has no dispatch edge under eth and is not self-validating" }
+vector llcOptIPv4Absent := {
+  id := "llc-opt-ipv4-absent", ast := { layers := [P "eth", Pq "llc" .opt, P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := ethIPv4TCP, expected := .accept [],
+  note := "D-034: plain Ethernet II IPv4/TCP skips llc? and dispatches ipv4 on eth.ethertype" }
+vector llcOptIPv4Present := {
+  id := "llc-opt-ipv4-present", ast := { layers := [P "eth", Pq "llc" .opt, P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
+  packet := llcPkt 0x06 0x06 0x03 (body := ipv4 6 ++ tcp 12345 80 ++ payload 5), expected := .accept [],
+  note := "D-034: present llc? hands off to self-validating ipv4" }
+vector snapTrunc := {
+  id := "snap-truncated", ast := { layers := snapL }, packet := (snapPkt 0x000000 0x0800).take 21, expected := .reject }
+vector snapExact := {
+  id := "snap-exact-fit", ast := { layers := snapL }, packet := (snapPkt 0x000000 0x0800).take 22, expected := .accept [] }
+vector typSnapNotSelfVal := {
+  id := "typ-snap-not-selfvalidating", ast := { layers := [P "eth", P "mpls", P "snap"] }, packet := mpls1,
+  expected := .illTyped "no dispatch constant for snap under mpls" }
+
+def snapVectors : List Vector := [
+  snapPresent, snapVlan, snapQinq, snapDsapMiss, snapSsapMiss, snapCtrlMiss,
+  snapPredCisco, snapPredCiscoMiss, snapWhereAppletalk,
+  snapIPv4, snapIPv4OuiMiss, snapIPv4PidMiss, snapIPv6, snapIPv6OuiMiss,
+  snapArp, snapArpHlenBad, snapRarp, snapRarpPidMiss, snapVlanInner, snapVlanInnerTC,
+  snapAltIPv4IPv6, snapOptPresent, snapOptAbsent, typSnapAfterOptLlc, llcOptIPv4Absent, llcOptIPv4Present,
+  snapTrunc, snapExact, typSnapNotSelfVal]
+
+-- STP (D-054) ----------------------------------------------------------------
+
+def stpHdr (version bpduType : Nat) (protoId : Nat := 0) : Packet :=
+  be 2 protoId ++ [UInt8.ofNat version, UInt8.ofNat bpduType]
+def stpCfgBody (flags : Nat := 0x01) (rootPrio : Nat := 0x8000) (rootMac : Nat := 0x001122334455)
+    (cost : Nat := 20000) (bridgePrio : Nat := 0x8000) (bridgeMac : Nat := 0x00aabbccddee)
+    (portId : Nat := 0x8001) : Packet :=
+  [UInt8.ofNat flags] ++ be 2 rootPrio ++ be 6 rootMac ++ be 4 cost
+    ++ be 2 bridgePrio ++ be 6 bridgeMac ++ be 2 portId
+    ++ be 2 0 ++ be 2 5120 ++ be 2 512 ++ be 2 3840
+def stpPkt (body : Packet) (dsap : Nat := 0x42) (ssap : Nat := 0x42) (ctrl : Nat := 0x03) : Packet :=
+  eth 64 ++ llcHdr dsap ssap ctrl ++ body
+def stpConfigPkt : Packet := stpPkt (stpHdr 0 0 ++ stpCfgBody)
+def stpRstPkt : Packet := stpPkt (stpHdr 2 2 ++ stpCfgBody (flags := 0x3e) ++ [0])
+def stpMstPkt : Packet := stpPkt (stpHdr 3 2 ++ stpCfgBody (flags := 0x3e) ++ [0])
+def stpTcnPkt : Packet := stpPkt (stpHdr 0 0x80)
+def stpL : List Layer := [P "eth", P "llc", P "stp"]
+def stpW (w : Where) : Filter := { layers := stpL, cond := some w }
+
+vector stpConfig := {
+  id := "stp-config", ast := { layers := stpL }, packet := stpConfigPkt, expected := .accept [] }
+vector stpRst := {
+  id := "stp-rstp", ast := { layers := stpL }, packet := stpRstPkt, expected := .accept [] }
+vector stpMst := {
+  id := "stp-mstp", ast := { layers := stpL }, packet := stpMstPkt, expected := .accept [] }
+vector stpTcn := {
+  id := "stp-tcn", ast := { layers := stpL }, packet := stpTcnPkt, expected := .accept [] }
+vector stpUnknownType := {
+  id := "stp-unknown-bpdu-type", ast := { layers := stpL }, packet := stpPkt (stpHdr 0 0x05), expected := .accept [],
+  note := "D-054: default branch accepts after the 4-octet common header" }
+vector stpVlan := {
+  id := "stp-vlan", ast := { layers := [P "eth", P "vlan", P "llc", P "stp"] },
+  packet := eth 0x8100 ++ vlan 100 64 ++ llcHdr 0x42 0x42 0x03 ++ stpHdr 0 0x80, expected := .accept [] }
+vector stpDsapMiss := {
+  id := "stp-dsap-miss", ast := { layers := stpL }, packet := stpPkt (stpHdr 0 0x80) (dsap := 0xaa), expected := .reject }
+vector stpSsapMiss := {
+  id := "stp-ssap-miss", ast := { layers := stpL }, packet := stpPkt (stpHdr 0 0x80) (ssap := 0x43), expected := .reject }
+vector stpCtrlMiss := {
+  id := "stp-ctrl-miss", ast := { layers := stpL }, packet := stpPkt (stpHdr 0 0x80) (ctrl := 0x13), expected := .reject }
+vector stpPredTcn := {
+  id := "stp-pred-tcn", ast := { layers := [P "eth", P "llc", .proto { name := "stp", preds := [.cmp (f "bpdu_type") .eq (.ident "TCN")] }] },
+  packet := stpTcnPkt, expected := .accept [] }
+vector stpPredRst := {
+  id := "stp-pred-rstp",
+  ast := { layers := [P "eth", P "llc", .proto { name := "stp", preds := [.cmp (f "version") .eq (.ident "RSTP"), .cmp (f "bpdu_type") .eq (.ident "RST")] }] },
+  packet := stpRstPkt, expected := .accept [] }
+vector stpCfgExists := {
+  id := "stp-cfg-exists", ast := stpW (.fieldExists (fp ["stp", "cfg"])), packet := stpConfigPkt, expected := .accept [] }
+vector stpCfgExistsOnTcn := {
+  id := "stp-cfg-exists-on-tcn", ast := stpW (.fieldExists (fp ["stp", "cfg"])), packet := stpTcnPkt, expected := .reject }
+vector stpRstExists := {
+  id := "stp-rst-exists", ast := stpW (.fieldExists (fp ["stp", "rst"])), packet := stpRstPkt, expected := .accept [] }
+vector stpRstExistsOnConfig := {
+  id := "stp-rst-exists-on-config", ast := stpW (.fieldExists (fp ["stp", "rst"])), packet := stpConfigPkt, expected := .reject }
+vector stpCfgFlagsTc := {
+  id := "stp-cfg-flags-tc", ast := stpW (cmp (.bin .band (fa ["stp", "cfg", "flags"]) (nc "TC")) .ne (k 0)),
+  packet := stpConfigPkt, expected := .accept [] }
+vector stpRstFlagsProposal := {
+  id := "stp-rst-flags-proposal", ast := stpW (cmp (.bin .band (fa ["stp", "rst", "flags"]) (nc "PROPOSAL")) .ne (k 0)),
+  packet := stpRstPkt, expected := .accept [] }
+vector stpCfgRootMac := {
+  id := "stp-pred-cfg-root-mac",
+  ast := { layers := [P "eth", P "llc", .proto { name := "stp", preds := [.cmp (fp ["cfg", "root_mac"]) .eq (.mac 0x001122334455)] }] },
+  packet := stpConfigPkt, expected := .accept [] }
+vector stpRstBridgeMac := {
+  id := "stp-where-rst-bridge-mac", ast := stpW (.litCmp (fp ["stp", "rst", "bridge_mac"]) .eq (.mac 0x00aabbccddee)),
+  packet := stpRstPkt, expected := .accept [] }
+vector stpCfgCost := {
+  id := "stp-where-cfg-cost", ast := stpW (cmp (fa ["stp", "cfg", "root_path_cost"]) .eq (k 20000)),
+  packet := stpConfigPkt, expected := .accept [] }
+vector stpRstV1Len := {
+  id := "stp-where-rst-v1len", ast := stpW (cmp (fa ["stp", "rst", "version_1_length"]) .eq (k 0)),
+  packet := stpRstPkt, expected := .accept [] }
+vector stpCfgAbsent := {
+  id := "stp-cfg-absent-cmp", ast := stpW (cmp (fa ["stp", "cfg", "port_id"]) .ne (k 0)),
+  packet := stpTcnPkt, expected := .reject,
+  note := "D-003/D-027: cfg is absent on TCN, so every comparison on it is false" }
+vector stpCfgAbsentNot := {
+  id := "stp-cfg-absent-not", ast := stpW (.not (cmp (fa ["stp", "cfg", "port_id"]) .eq (k 0))),
+  packet := stpTcnPkt, expected := .accept [] }
+vector stpTruncTcn := {
+  id := "stp-truncated-tcn", ast := { layers := stpL }, packet := stpTcnPkt.take 20, expected := .reject }
+vector stpExactTcn := {
+  id := "stp-exact-tcn", ast := { layers := stpL }, packet := stpTcnPkt, expected := .accept [] }
+vector stpTruncCfg := {
+  id := "stp-truncated-cfg", ast := { layers := stpL }, packet := stpConfigPkt.take 51, expected := .reject }
+vector stpExactCfg := {
+  id := "stp-exact-cfg", ast := { layers := stpL }, packet := stpConfigPkt, expected := .accept [] }
+vector stpTruncRst := {
+  id := "stp-truncated-rst", ast := { layers := stpL }, packet := stpRstPkt.take 52, expected := .reject }
+vector stpExactRst := {
+  id := "stp-exact-rst", ast := { layers := stpL }, packet := stpRstPkt, expected := .accept [] }
+vector typStpTerminal := {
+  id := "typ-stp-terminal", ast := { layers := [P "eth", P "llc", P "stp", P "tcp"] }, packet := stpConfigPkt,
+  expected := .illTyped "no dispatch constant for tcp under stp" }
+vector typStpNotSelfVal := {
+  id := "typ-stp-not-selfvalidating", ast := { layers := [P "eth", P "mpls", P "stp"] }, packet := mpls1,
+  expected := .illTyped "no dispatch constant for stp under mpls" }
+
+def stpVectors : List Vector := [
+  stpConfig, stpRst, stpMst, stpTcn, stpUnknownType, stpVlan,
+  stpDsapMiss, stpSsapMiss, stpCtrlMiss, stpPredTcn, stpPredRst,
+  stpCfgExists, stpCfgExistsOnTcn, stpRstExists, stpRstExistsOnConfig,
+  stpCfgFlagsTc, stpRstFlagsProposal, stpCfgRootMac, stpRstBridgeMac, stpCfgCost, stpRstV1Len,
+  stpCfgAbsent, stpCfgAbsentNot,
+  stpTruncTcn, stpExactTcn, stpTruncCfg, stpExactCfg, stpTruncRst, stpExactRst,
+  typStpTerminal, typStpNotSelfVal]
+
+-- IS-IS (D-055) --------------------------------------------------------------
+
+def isisHdr (pduType : Nat) (nlpid : Nat := 0x83) (reserved : Nat := 0) (hdrLen : Nat := 27) : Packet :=
+  [UInt8.ofNat nlpid, UInt8.ofNat hdrLen, 1, 0, UInt8.ofNat (reserved * 32 + pduType), 1, 0, 0]
+def isisPkt (pduType : Nat) (nlpid : Nat := 0x83) (reserved : Nat := 0)
+    (dsap : Nat := 0xfe) (ssap : Nat := 0xfe) (ctrl : Nat := 0x03) : Packet :=
+  eth 64 ++ llcHdr dsap ssap ctrl ++ isisHdr pduType (nlpid := nlpid) (reserved := reserved)
+def isisL : List Layer := [P "eth", P "llc", P "isis"]
+def isisPred (p : Predicate) : Filter := { layers := [P "eth", P "llc", .proto { name := "isis", preds := [p] }] }
+
+vector isisPresent := {
+  id := "isis-present", ast := { layers := isisL }, packet := isisPkt 18, expected := .accept [] }
+vector isisVlan := {
+  id := "isis-vlan", ast := { layers := [P "eth", P "vlan", P "llc", P "isis"] },
+  packet := eth 0x8100 ++ vlan 100 64 ++ llcHdr 0xfe 0xfe 0x03 ++ isisHdr 15, expected := .accept [] }
+vector isisDsapMiss := {
+  id := "isis-dsap-miss", ast := { layers := isisL }, packet := isisPkt 18 (dsap := 0x42), expected := .reject }
+vector isisSsapMiss := {
+  id := "isis-ssap-miss", ast := { layers := isisL }, packet := isisPkt 18 (ssap := 0xff), expected := .reject }
+vector isisCtrlMiss := {
+  id := "isis-ctrl-miss", ast := { layers := isisL }, packet := isisPkt 18 (ctrl := 0x13), expected := .reject }
+vector isisClnpReject := {
+  id := "isis-clnp-nlpid-reject", ast := { layers := isisL }, packet := isisPkt 18 (nlpid := 0x81), expected := .reject,
+  note := "D-055: CLNP shares LLC SAP 0xFE but carries NLPID 0x81" }
+vector isisEsisReject := {
+  id := "isis-esis-nlpid-reject", ast := { layers := isisL }, packet := isisPkt 18 (nlpid := 0x82), expected := .reject }
+vector isisOptClnpReject := {
+  id := "isis-opt-clnp-reject", ast := { layers := [P "eth", P "llc", Pq "isis" .opt] },
+  packet := isisPkt 18 (nlpid := 0x81), expected := .reject,
+  note := "D-017 (c): LLC SAP 0xFE/0xFE/0x03 committed to isis, so CLNP rejects instead of skipping" }
+vector isisAltSnap := {
+  id := "llc-alt-snap-stp-isis-snap", ast := { layers := [P "eth", P "llc", .alt [{ name := "snap" }, { name := "stp" }, { name := "isis" }]] },
+  packet := snapPkt 0x000000 0x0800, expected := .accept [] }
+vector isisAltStp := {
+  id := "llc-alt-snap-stp-isis-stp", ast := { layers := [P "eth", P "llc", .alt [{ name := "snap" }, { name := "stp" }, { name := "isis" }]] },
+  packet := stpTcnPkt, expected := .accept [] }
+vector isisAltIsis := {
+  id := "llc-alt-snap-stp-isis-isis", ast := { layers := [P "eth", P "llc", .alt [{ name := "snap" }, { name := "stp" }, { name := "isis" }]] },
+  packet := isisPkt 18, expected := .accept [] }
+vector isisAltMiss := {
+  id := "llc-alt-snap-stp-isis-miss", ast := { layers := [P "eth", P "llc", .alt [{ name := "snap" }, { name := "stp" }, { name := "isis" }]] },
+  packet := llcPkt 0xf0 0xf0 0x03, expected := .reject }
+vector isisPredL1Lsp := {
+  id := "isis-pred-l1-lsp", ast := isisPred (.cmp (f "pdu_type") .eq (.ident "L1_LSP")),
+  packet := isisPkt 18, expected := .accept [] }
+vector isisPredL1Group := {
+  id := "isis-pred-l1-group",
+  ast := isisPred (.inList (f "pdu_type") [.ident "L1_LAN_IIH", .ident "PTP_IIH", .ident "L1_LSP", .ident "L1_CSNP", .ident "L1_PSNP"]),
+  packet := isisPkt 26, expected := .accept [] }
+vector isisPredL1GroupMiss := {
+  id := "isis-pred-l1-group-miss",
+  ast := isisPred (.inList (f "pdu_type") [.ident "L1_LAN_IIH", .ident "PTP_IIH", .ident "L1_LSP", .ident "L1_CSNP", .ident "L1_PSNP"]),
+  packet := isisPkt 20, expected := .reject }
+vector isisPredL2Group := {
+  id := "isis-pred-l2-group",
+  ast := isisPred (.inList (f "pdu_type") [.ident "L2_LAN_IIH", .ident "PTP_IIH", .ident "L2_LSP", .ident "L2_CSNP", .ident "L2_PSNP"]),
+  packet := isisPkt 25, expected := .accept [] }
+vector isisPredIih := {
+  id := "isis-pred-iih", ast := isisPred (.inList (f "pdu_type") [.ident "L1_LAN_IIH", .ident "L2_LAN_IIH", .ident "PTP_IIH"]),
+  packet := isisPkt 17, expected := .accept [] }
+vector isisPredLspReservedNonzero := {
+  id := "isis-pred-lsp-reserved-nonzero", ast := isisPred (.cmp (f "pdu_type") .eq (.ident "L2_LSP")),
+  packet := isisPkt 20 (reserved := 5), expected := .accept [],
+  note := "pdu_type is the low 5 bits of octet 5, independent of the upper 3 reserved bits" }
+vector isisUnderMplsSelfVal := {
+  id := "isis-under-mpls-selfvalidating", ast := { layers := [P "eth", P "mpls", P "isis"] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ isisHdr 18, expected := .accept [] }
+vector isisUnderMplsMiss := {
+  id := "isis-under-mpls-selfvalidating-miss", ast := { layers := [P "eth", P "mpls", P "isis"] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ isisHdr 18 (nlpid := 0x81), expected := .reject }
+vector isisUnderMplsOptSkip := {
+  id := "isis-under-mpls-opt-skip", ast := { layers := [P "eth", P "mpls", Pq "isis" .opt] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ isisHdr 18 (nlpid := 0x81), expected := .accept [],
+  note := "D-017: without a parent constant, a failed nlpid probe skips optional isis?" }
+vector isisTrunc := {
+  id := "isis-truncated", ast := { layers := isisL }, packet := (isisPkt 18).take 24, expected := .reject }
+vector isisExact := {
+  id := "isis-exact-fit", ast := { layers := isisL }, packet := isisPkt 18, expected := .accept [] }
+vector typIsisTerminal := {
+  id := "typ-isis-terminal", ast := { layers := [P "eth", P "llc", P "isis", P "tcp"] }, packet := isisPkt 18,
+  expected := .illTyped "no dispatch constant for tcp under isis" }
+
+def isisVectors : List Vector := [
+  isisPresent, isisVlan, isisDsapMiss, isisSsapMiss, isisCtrlMiss,
+  isisClnpReject, isisEsisReject, isisOptClnpReject,
+  isisAltSnap, isisAltStp, isisAltIsis, isisAltMiss,
+  isisPredL1Lsp, isisPredL1Group, isisPredL1GroupMiss, isisPredL2Group, isisPredIih, isisPredLspReservedNonzero,
+  isisUnderMplsSelfVal, isisUnderMplsMiss, isisUnderMplsOptSkip,
+  isisTrunc, isisExact, typIsisTerminal]
+
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
     ++ ahVectors ++ pimVectors ++ vrrpVectors ++ rarpVectors ++ pppoeVectors ++ qinqStackVectors
     ++ wideFieldIntVectors ++ namedConstVectors ++ conformanceFixVectors
+    ++ llcVectors ++ snapVectors ++ stpVectors ++ isisVectors
 
 end Kunai

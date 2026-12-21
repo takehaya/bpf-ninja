@@ -28,6 +28,7 @@ func TestLoadBundledCount(t *testing.T) {
 		"icmp", "icmp6",
 		"esp", "pfcp", "sctp", "arp", "nsh", "erspan", "igmp",
 		"ah", "pim", "vrrp", "rarp", "pppoed", "pppoes",
+		"llc", "snap", "stp", "isis",
 	}
 	for _, name := range want {
 		if _, ok := specs[name]; !ok {
@@ -115,6 +116,60 @@ func TestLoadErspanAuxGating(t *testing.T) {
 				t.Errorf("clause[%d].Preds[%d] = %+v; want %+v", i, j, dispatch.Clauses[i].Preds[j], w.Preds[j])
 			}
 		}
+	}
+}
+
+func TestLoadBundledLlcSnapStpIsis(t *testing.T) {
+	specs := loadBundled(t)
+
+	llc := specs["llc"]
+	if llc.IsSelfValidating() {
+		t.Error("llc must not be self-validating (default: accept)")
+	}
+	if llc.ParseStateMachine == nil {
+		t.Fatal("llc must carry a ParseStateMachine for raw-802.3 (0xFF, 0xFF) rejection")
+	}
+	if d := indexByName(llc.Consts)["KUNAI_LLC_ETH"]; d.Type != DispatchField || len(d.Clauses) != 1 || len(d.Clauses[0].Preds) != 1 || d.Clauses[0].Preds[0] != (DispatchFieldPred{FieldName: "ethertype", Op: DispatchPredRange, Lo: 0, Hi: 0x05DC}) {
+		t.Errorf("KUNAI_LLC_ETH = %+v", d)
+	}
+
+	snap := specs["snap"]
+	if snap.IsSelfValidating() || snap.ParseStateMachine != nil {
+		t.Errorf("snap should be trivial and non-self-validating, got selfVal=%v machine=%v", snap.IsSelfValidating(), snap.ParseStateMachine)
+	}
+	if d := indexByName(snap.Consts)["KUNAI_SNAP_LLC"]; d.Type != DispatchField || len(d.Clauses) != 1 || len(d.Clauses[0].Preds) != 3 {
+		t.Errorf("KUNAI_SNAP_LLC = %+v; want 1 clause with 3 preds", d)
+	}
+
+	stp := specs["stp"]
+	if stp.IsSelfValidating() {
+		t.Error("stp must not be self-validating (default: accept)")
+	}
+	if d := indexByName(stp.Consts)["KUNAI_STP_LLC"]; d.Type != DispatchField || len(d.Clauses) != 1 || len(d.Clauses[0].Preds) != 3 {
+		t.Errorf("KUNAI_STP_LLC = %+v; want 1 clause with 3 preds", d)
+	}
+	for name, want := range map[string]uint64{"cfg": 0x00, "rst": 0x02} {
+		g := stp.ParseStateMachine.AuxLayouts[name].Gating
+		if g == nil || g.ByteOff != 3 || g.Mask != 0xff || g.Op != GatingEq || g.Value != want {
+			t.Errorf("stp.%s gating = %+v; want byte 3 mask 0xff == %#x", name, g, want)
+		}
+	}
+
+	isis := specs["isis"]
+	if !isis.IsSelfValidating() {
+		t.Error("isis must be self-validating on nlpid == 0x83")
+	}
+	reqs := isis.Requires()
+	if len(reqs) != 1 || reqs[0].Field != "nlpid" || len(reqs[0].Values) != 1 || reqs[0].Values[0] != 0x83 {
+		t.Errorf("isis Requires() = %+v; want nlpid in [0x83]", reqs)
+	}
+	if d := indexByName(isis.Consts)["KUNAI_ISIS_LLC"]; d.Type != DispatchField || len(d.Clauses) != 1 || len(d.Clauses[0].Preds) != 3 {
+		t.Errorf("KUNAI_ISIS_LLC = %+v; want 1 clause with 3 preds", d)
+	}
+
+	ipv4Snap := indexByName(specs["ipv4"].Consts)["KUNAI_IPV4_SNAP"]
+	if ipv4Snap.Type != DispatchField || ipv4Snap.Parent != "snap" || len(ipv4Snap.Clauses) != 1 || len(ipv4Snap.Clauses[0].Preds) != 2 {
+		t.Errorf("KUNAI_IPV4_SNAP = %+v; want 1 clause with 2 preds (oui + pid)", ipv4Snap)
 	}
 }
 
@@ -782,7 +837,7 @@ func TestParseStateMachineTrivialIsNil(t *testing.T) {
 	// machine — they are exercised by TestIsSelfValidating instead.
 	specs := loadBundled(t)
 	// tcp's parser block is start + skip_options, so it is non-trivial.
-	trivial := []string{"eth", "udp", "icmp", "icmp6", "qinq", "pim", "vrrp", "pppoed", "pppoes"}
+	trivial := []string{"eth", "udp", "icmp", "icmp6", "qinq", "pim", "vrrp", "pppoed", "pppoes", "snap"}
 	for _, name := range trivial {
 		sp, ok := specs[name]
 		if !ok {
