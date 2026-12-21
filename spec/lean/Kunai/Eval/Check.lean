@@ -109,7 +109,7 @@ private def checkPred (c : Ctx) (spec : ProtoSpec) (mandatory : Bool) : Predicat
 
 private def checkEdge (V : Vocab) (child parent : String) (alt optional : Bool) : Except String Unit :=
   match V.edge? child parent, V.proto? child with
-  | some ⟨_, _, .field ..⟩, _ => pure ()
+  | some ⟨_, _, .clauses ..⟩, _ => pure ()
   | some ⟨_, _, .noCheck⟩, spec? =>
     -- A NO_CHECK self-edge with a CHAIN_END rule (mpls `s == 1`) does detect absence.
     let selfEnd := child == parent && (spec?.bind (·.chainEnd)).isSome

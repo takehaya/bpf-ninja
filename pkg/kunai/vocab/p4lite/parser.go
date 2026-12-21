@@ -28,7 +28,13 @@ import (
 // Parse reads a P4 source file and returns its AST. Only the p4lite subset
 // is accepted (see the package doc).
 func Parse(src []byte, file string) (*File, error) {
-	p := &parser{lex: NewLexer(src, file), file: file, enums: map[string]*Enum{}, decls: map[string]string{}}
+	p := &parser{
+		lex:    NewLexer(src, file),
+		file:   file,
+		enums:  map[string]*Enum{},
+		consts: map[string]*Const{},
+		decls:  map[string]string{},
+	}
 	if err := p.advance(); err != nil {
 		return nil, err
 	}
@@ -39,9 +45,13 @@ type parser struct {
 	lex  *Lexer
 	cur  Token
 	file string
-	// enums holds the enums declared so far, by name: a header field or
-	// a select match can only name an enum declared above it.
+	// enums holds the enums declared so far, by name: a header field,
+	// tuple const element, or select match can only name an enum
+	// declared above it.
 	enums map[string]*Enum
+	// consts holds scalar consts declared so far, by name, so a tuple
+	// const initializer can reference an earlier scalar const.
+	consts map[string]*Const
 	// decls maps every top-level name declared so far to its kind
 	// ("header", "enum", "const", "extern", "parser").
 	decls map[string]string
@@ -200,13 +210,8 @@ func (p *parser) resolveConstMatches(f *File) error {
 			sel := tr.Select
 			for ci := range sel.Cases {
 				c := &sel.Cases[ci]
-				for vi := range c.Values {
-					m := &c.Values[vi]
-					boolSlot := vi < len(sel.Keys) &&
-						sel.Keys[vi].Kind == SelectKeyCounterIsZero
-					if err := p.resolveOneMatch(m, boolSlot, byName); err != nil {
-						return err
-					}
+				if err := p.resolveCaseMatches(c, sel, byName); err != nil {
+					return err
 				}
 			}
 		}
@@ -238,7 +243,13 @@ func (p *parser) resolveOneMatch(m *Match, boolSlot bool, byName map[string]*Con
 	if !ok {
 		return p.errorf(m.Pos, "select match references unknown const %q (no such const declared in this file)", m.ConstName)
 	}
+	if c.IsTuple {
+		return p.errorf(m.Pos, "select match slot references tuple const %q where a scalar value is required", m.ConstName)
+	}
 	if c.IsBool {
+		if c.Expr != nil {
+			return p.errorf(m.Pos, "select match references boolean expression const %q where an integer match value is required", m.ConstName)
+		}
 		if boolSlot {
 			return p.errorf(m.Pos, "select match references bool const %q for a `<counter>.is_zero()` key; named bool consts are not supported here, use the literals true/false", m.ConstName)
 		}
@@ -499,7 +510,7 @@ var p4ReservedWords = map[string]bool{
 	"header_union": true, "if": true, "in": true, "inout": true,
 	"int": true, "list": true, "match_kind": true, "package": true,
 	"return": true, "string": true, "struct": true, "switch": true,
-	"this": true, "tuple": true, "type": true, "typedef": true,
+	"this": true, "type": true, "typedef": true,
 	"value_set": true, "varbit": true, "verify": true, "void": true,
 }
 
@@ -605,52 +616,60 @@ func (p *parser) parseConst() (*Const, error) {
 	if _, err := p.expect(TokSemi); err != nil {
 		return nil, err
 	}
+	p.consts[c.Name] = c
 	return c, nil
 }
 
-// parseConstType consumes the `bool` or `bit<N>` type of a const
-// declaration and records it in c.
+// parseConstType consumes the `bool`, `bit<N>`, or `tuple<...>` type of a
+// const declaration and records it in c.
 func (p *parser) parseConstType(c *Const) error {
 	switch p.cur.Kind {
 	case TokBool:
 		c.IsBool = true
 		return p.advance()
 	case TokBit:
-		if err := p.advance(); err != nil {
-			return err
-		}
-		if _, err := p.expect(TokLAngle); err != nil {
-			return err
-		}
-		width, err := p.expect(TokInt)
+		bits, err := p.parseConstBitWidth()
 		if err != nil {
 			return err
 		}
-		// Consts carry a uint64 value, so the width cap here is 64.
-		if width.Int < 1 || width.Int > 64 {
-			return p.errorf(width.Pos, "const bit width %d out of range [1,64]", width.Int)
-		}
-		c.Bits = int(width.Int)
-		_, err = p.expect(TokRAngle)
-		return err
+		c.Bits = bits
+		return nil
+	case TokTuple:
+		return p.parseConstTupleType(c)
 	default:
-		return p.errorf(p.cur.Pos, "expected 'bool' or 'bit<N>' in const, got %s", p.cur.Kind)
+		return p.errorf(p.cur.Pos, "expected 'bool', 'bit<N>', or 'tuple<...>' in const, got %s", p.cur.Kind)
 	}
 }
 
-// parseConstValue consumes the value of a const declaration, a boolean
-// or an integer literal according to the type already recorded in c.
+func (p *parser) parseConstBitWidth() (int, error) {
+	if err := p.advance(); err != nil {
+		return 0, err
+	}
+	if _, err := p.expect(TokLAngle); err != nil {
+		return 0, err
+	}
+	width, err := p.expect(TokInt)
+	if err != nil {
+		return 0, err
+	}
+	// Consts carry a uint64 value, so the width cap here is 64.
+	if width.Int < 1 || width.Int > 64 {
+		return 0, p.errorf(width.Pos, "const bit width %d out of range [1,64]", width.Int)
+	}
+	if _, err := p.expect(TokRAngle); err != nil {
+		return 0, err
+	}
+	return int(width.Int), nil
+}
+
+// parseConstValue consumes the value of a const declaration according to
+// the type already recorded in c.
 func (p *parser) parseConstValue(c *Const) error {
+	if c.IsTuple {
+		return p.parseConstTupleValue(c)
+	}
 	if c.IsBool {
-		switch p.cur.Kind {
-		case TokTrue:
-			c.Bool = true
-		case TokFalse:
-			c.Bool = false
-		default:
-			return p.errorf(p.cur.Pos, "expected 'true' or 'false', got %s", p.cur.Kind)
-		}
-		return p.advance()
+		return p.parseConstBoolValue(c)
 	}
 	vt, err := p.expect(TokInt)
 	if err != nil {
@@ -1781,7 +1800,9 @@ func (p *parser) parseCase(keyCount int) (Case, error) {
 			return Case{}, err
 		}
 		c.Values = []Match{m}
-		if keyCount != 1 {
+		// A bare identifier may name a tuple const whose arity matches
+		// keyCount; defer its arity check to resolveConstMatches.
+		if keyCount != 1 && m.ConstName == "" {
 			return Case{}, p.errorf(startPos, "select case has 1 value, expected %d", keyCount)
 		}
 	default:

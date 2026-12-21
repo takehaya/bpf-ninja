@@ -471,13 +471,17 @@ vector erspanFixedOffsetNoSequence := {
   id := "erspan-fixed-offset-no-sequence-reject", ast := { layers := [P "gre", P "erspan"] },
   packet := be 2 0 ++ be 2 0x88be ++ erspanHdr 1 ++ erspanV2 ++ be 4 0, expected := .reject,
   note := "trailing padding keeps the root-GRE packet large enough for XDP test-run" }
+vector erspan3NoSequence := {
+  id := "erspan3-no-sequence-reject", ast := { layers := erspanTermL },
+  packet := eth 0x0800 ++ ipv4 47 ++ be 2 0 ++ be 2 0x22eb ++ erspanHdr 2 ++ erspanV3 ++ erspanInner,
+  expected := .reject, note := "D-044: type III (0x22EB) also requires the GRE sequence-number bit (0x1000)" }
 
 def erspanVectors : List Vector := [
   erspan2Chain, erspan3Chain, erspan3Platform, erspan3PlatformMissing, erspanIPv6, erspanInnerVlan, erspanGreMiss,
   erspanVersion0, erspanVersion3, erspanVersionCross, erspanSession, erspanSessionMiss, erspanVlanT, erspanCos,
   erspanTsHit, erspanTsAbsent, erspanTsAbsentNot, erspanSgt, erspanOBracket, erspanOBracketMiss, erspanV2Exists,
   erspanV3ExistsAbsent, erspanIndex, erspanTruncBase, erspan2Exact, erspan2Trunc, erspan3Trunc, erspan3PlatformTrunc,
-  erspan3RawIP, erspanType1, erspanFixedOffset, erspanFixedOffsetNoSequence]
+  erspan3RawIP, erspanType1, erspanFixedOffset, erspanFixedOffsetNoSequence, erspan3NoSequence]
 
 -- IGMP (D-045) ---------------------------------------------------------------
 

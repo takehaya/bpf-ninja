@@ -53,7 +53,7 @@ const が無く、子の `IsSelfValidating` が真なら、`DispatchSelfValidati
 | `DispatchSelfValidating` | 子の parser block の select が自分で検証します。 | 必須の層では出しません。optional な層では `emitSelfValidationProbe` が検証の field を先に調べます。 |
 
 親が alternation のときは `selectAltParentDispatch` が、選択肢ごとの const を集めます。
-種類、field、値、幅、`AltValues`、`RequiredMask` がすべて一致すれば、1 つの検査で済む選択になり、`IsAltDiverged` は偽になります。
+種類と DNF の条件節、および親末尾からのビット位置・幅がすべて一致すれば、1 つの検査で済む選択になり、`IsAltDiverged` は偽になります。
 一致しなければ `IsAltDiverged` を立て、codegen は一致した選択肢の番号で検査を選びます。
 このとき、Field dispatch 以外の選択肢が混じると、`alternation alts disagree on dispatch` のエラーになります。
 

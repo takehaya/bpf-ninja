@@ -174,15 +174,76 @@ func (e *Enum) Member(name string) (uint64, bool) {
 	return 0, false
 }
 
-// Const is a `const bit<N> X = ...;` or `const bool X = true;` decl.
+// TupleElem is one typed slot of a `const tuple<T1, ..., Tk> X = { v1, ..., vk };`
+// declaration (P4-16 Section 7.2.6 "Tuple types", Section 11.1 "Constants").
+// Each element has one of three scalar types: `bool`, `bit<N>` (Enum == nil),
+// or a previously declared serializable `enum bit<N>` (Enum != nil, Bits == Enum.Bits).
+type TupleElem struct {
+	IsBool     bool
+	Bits       int    // valid when !IsBool (1..64)
+	Enum       *Enum  // non-nil when element type is a declared enum bit<N>
+	Bool       bool   // valid when IsBool
+	Int        uint64 // valid when !IsBool
+	EnumMember string // non-empty when value was written as <Enum>.<MEMBER>
+	Pos        Position
+}
+
+// ConstExprKind tags a node of a `const bool X = <expr>;` expression AST.
+type ConstExprKind int
+
+const (
+	ConstExprBoolLit ConstExprKind = iota
+	ConstExprIntLit
+	ConstExprIdent      // bare identifier (same-file const or parent field enum member)
+	ConstExprDotted     // <LeftIdent>.<RightIdent> (proto.field or Enum.MEMBER)
+	ConstExprNot        // !Unary
+	ConstExprBitAnd     // Left & Right
+	ConstExprCmp        // Left <CmpOp> Right
+	ConstExprLogicalAnd // Left && Right
+	ConstExprLogicalOr  // Left || Right
+)
+
+// ConstCmpOp tags a ConstExprCmp node's relational/equality operator.
+type ConstCmpOp int
+
+const (
+	ConstCmpEq ConstCmpOp = iota
+	ConstCmpNe
+	ConstCmpLt
+	ConstCmpLe
+	ConstCmpGt
+	ConstCmpGe
+)
+
+// ConstExpr is one node in the expression tree on the right-hand side of
+// a `const bool X = <expr>;` declaration.
+type ConstExpr struct {
+	Kind       ConstExprKind
+	Bool       bool
+	Int        uint64
+	Ident      string
+	LeftIdent  string
+	RightIdent string
+	CmpOp      ConstCmpOp
+	Unary      *ConstExpr
+	Left       *ConstExpr
+	Right      *ConstExpr
+	Pos        Position
+}
+
+// Const is a `const bit<N> X = ...;`, `const bool X = ...;`, or
+// `const tuple<...> X = { ... };` declaration.
 //
 // BNF: constantDeclaration (P4-16 Section 11.1 "Constants")
 type Const struct {
 	Name        string
 	IsBool      bool
-	Bits        int    // zero when IsBool
-	Bool        bool   // valid when IsBool
-	Int         uint64 // valid when !IsBool
+	IsTuple     bool
+	Bits        int         // zero when IsBool or IsTuple
+	Bool        bool        // valid when IsBool && Expr == nil
+	Int         uint64      // valid when !IsBool && !IsTuple
+	Tuple       []TupleElem // non-empty when IsTuple
+	Expr        *ConstExpr  // non-nil when IsBool && RHS is a non-literal boolean expression
 	Annotations []Annotation
 	Pos         Position
 }

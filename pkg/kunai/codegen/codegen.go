@@ -645,6 +645,35 @@ func emitFieldDispatchCheck(
 	failLabel string,
 	labels *labeler,
 ) (asm.Instructions, error) {
+	return emitFieldDispatchCheckWithWB(spec, c, parentHS, dst, setupAddr, -1, 0, failLabel, labels)
+}
+
+func emitFieldDispatchCheckWithWB(
+	spec *vocab.ProtocolSpec,
+	c *vocab.DispatchConst,
+	parentHS int,
+	dst asm.Register,
+	setupAddr asm.Instructions,
+	wbOff int,
+	wbSlot int16,
+	failLabel string,
+	labels *labeler,
+) (asm.Instructions, error) {
+	if !c.IsLegacyScalar() {
+		site := dispatchLoadSite{
+			spec:      spec,
+			dst:       dst,
+			failLabel: failLabel,
+			labels:    labels,
+			wbOff:     wbOff,
+			wbSlot:    wbSlot,
+			loadBytes: func(byteOff int, size asm.Size) asm.Instructions {
+				insns := append(asm.Instructions{}, setupAddr...)
+				return append(insns, asm.LoadMem(dst, dst, int16(byteOff-parentHS), size))
+			},
+		}
+		return emitDispatchClauses(site, c.EffectiveClauses())
+	}
 	fieldOff, fieldBytes, err := findFieldByteOffset(spec, c.FieldName)
 	if err != nil {
 		return nil, err
@@ -660,36 +689,6 @@ func emitFieldDispatchCheck(
 	insns := append(asm.Instructions{}, setupAddr...)
 	insns = append(insns, asm.LoadMem(dst, dst, int16(fieldOff-parentHS), size))
 	insns = append(insns, match...)
-	if c.RequiredMask != nil {
-		required, err := emitRequiredMaskCheck(spec, c.RequiredMask, parentHS, dst, setupAddr, failLabel)
-		if err != nil {
-			return nil, err
-		}
-		insns = append(insns, required...)
-	}
-	return insns, nil
-}
-
-func emitRequiredMaskCheck(spec *vocab.ProtocolSpec, req *vocab.DispatchFieldMask, parentHS int, dst asm.Register, setupAddr asm.Instructions, failLabel string) (asm.Instructions, error) {
-	fieldOff, fieldBytes, err := findFieldByteOffset(spec, req.FieldName)
-	if err != nil {
-		return nil, err
-	}
-	size, err := asmSizeFor(fieldBytes)
-	if err != nil {
-		return nil, err
-	}
-	mask := byteSwap(req.Mask, fieldBytes)
-	compare := asm.JNE.Imm(dst, int32(mask), failLabel)
-	if fieldBytes == 4 {
-		compare = asm.JNE.Imm32(dst, int32(mask), failLabel)
-	}
-	insns := append(asm.Instructions{}, setupAddr...)
-	insns = append(insns,
-		asm.LoadMem(dst, dst, int16(fieldOff-parentHS), size),
-		asm.And.Imm(dst, int32(mask)),
-		compare,
-	)
 	return insns, nil
 }
 
@@ -763,6 +762,23 @@ func emitFieldDispatchCheckBounded(
 	failLabel string,
 	labels *labeler,
 ) (asm.Instructions, error) {
+	if !c.IsLegacyScalar() {
+		if offsetReg == dst {
+			return nil, fmt.Errorf("codegen: bounded multi-load dispatch would overwrite parent offset register %v (resolver bug)", offsetReg)
+		}
+		site := dispatchLoadSite{
+			spec:      spec,
+			dst:       dst,
+			failLabel: failLabel,
+			labels:    labels,
+			wbOff:     -1,
+			loadBytes: func(fieldOff int, size asm.Size) asm.Instructions {
+				insns := foldOffsetIntoScalar(scalar, offsetReg, int32(fieldOff+byteOff), failLabel)
+				return append(insns, boundedScalarLoad(dst, asm.R0, scalar, asm.R1, size, failLabel)...)
+			},
+		}
+		return emitDispatchClauses(site, c.EffectiveClauses())
+	}
 	fieldOff, fieldBytes, err := findFieldByteOffset(spec, c.FieldName)
 	if err != nil {
 		return nil, err
@@ -778,39 +794,6 @@ func emitFieldDispatchCheckBounded(
 	insns := foldOffsetIntoScalar(scalar, offsetReg, int32(fieldOff+byteOff), failLabel)
 	insns = append(insns, boundedScalarLoad(dst, asm.R0, scalar, asm.R1, size, failLabel)...)
 	insns = append(insns, match...)
-	if c.RequiredMask != nil {
-		if offsetReg == dst {
-			return nil, fmt.Errorf("codegen: bounded dispatch requirement overwrote its parent offset (resolver bug)")
-		}
-		required, err := emitRequiredMaskCheckBounded(spec, c.RequiredMask, offsetReg, scalar, dst, byteOff, failLabel)
-		if err != nil {
-			return nil, err
-		}
-		insns = append(insns, required...)
-	}
-	return insns, nil
-}
-
-func emitRequiredMaskCheckBounded(spec *vocab.ProtocolSpec, req *vocab.DispatchFieldMask, offsetReg, scalar, dst asm.Register, byteOff int, failLabel string) (asm.Instructions, error) {
-	fieldOff, fieldBytes, err := findFieldByteOffset(spec, req.FieldName)
-	if err != nil {
-		return nil, err
-	}
-	size, err := asmSizeFor(fieldBytes)
-	if err != nil {
-		return nil, err
-	}
-	mask := byteSwap(req.Mask, fieldBytes)
-	compare := asm.JNE.Imm(dst, int32(mask), failLabel)
-	if fieldBytes == 4 {
-		compare = asm.JNE.Imm32(dst, int32(mask), failLabel)
-	}
-	insns := foldOffsetIntoScalar(scalar, offsetReg, int32(fieldOff+byteOff), failLabel)
-	insns = append(insns, boundedScalarLoad(dst, asm.R0, scalar, asm.R1, size, failLabel)...)
-	insns = append(insns,
-		asm.And.Imm(dst, int32(mask)),
-		compare,
-	)
 	return insns, nil
 }
 
@@ -821,32 +804,37 @@ func emitRequiredMaskCheckBounded(spec *vocab.ProtocolSpec, req *vocab.DispatchF
 // offset source and load destination (the fold consumes it before the
 // load overwrites it). Shared by genFieldDispatch and the alt-diverged
 // path so the slot-load + register aliasing live in one place.
-func emitVarParentDispatchBounded(spec *vocab.ProtocolSpec, c *vocab.DispatchConst, failLabel string, labels *labeler) (asm.Instructions, error) {
-	primary := *c
-	primary.RequiredMask = nil
-	check, err := emitFieldDispatchCheckBounded(spec, &primary, asm.R3, asm.R5, asm.R3, 0, failLabel, labels)
+func emitVarParentDispatchBounded(spec *vocab.ProtocolSpec, c *vocab.DispatchConst, wbOff int, wbSlot int16, failLabel string, labels *labeler) (asm.Instructions, error) {
+	if !c.IsLegacyScalar() {
+		site := dispatchLoadSite{
+			spec:      spec,
+			dst:       asm.R3,
+			failLabel: failLabel,
+			labels:    labels,
+			wbOff:     wbOff,
+			wbSlot:    wbSlot,
+			loadBytes: func(fieldOff int, size asm.Size) asm.Instructions {
+				insns := asm.Instructions{asm.LoadMem(asm.R3, asm.R10, bpfLoopCtxLayerEntrySlot, asm.DWord)}
+				insns = append(insns, foldOffsetIntoScalar(asm.R5, asm.R3, int32(fieldOff), failLabel)...)
+				return append(insns, boundedScalarLoad(asm.R3, asm.R0, asm.R5, asm.R1, size, failLabel)...)
+			},
+		}
+		return emitDispatchClauses(site, c.EffectiveClauses())
+	}
+	check, err := emitFieldDispatchCheckBounded(spec, c, asm.R3, asm.R5, asm.R3, 0, failLabel, labels)
 	if err != nil {
 		return nil, err
 	}
-	insns := append(asm.Instructions{
+	return append(asm.Instructions{
 		asm.LoadMem(asm.R3, asm.R10, bpfLoopCtxLayerEntrySlot, asm.DWord),
-	}, check...)
-	if c.RequiredMask != nil {
-		required, err := emitRequiredMaskCheckBounded(spec, c.RequiredMask, asm.R3, asm.R5, asm.R3, 0, failLabel)
-		if err != nil {
-			return nil, err
-		}
-		insns = append(insns, asm.LoadMem(asm.R3, asm.R10, bpfLoopCtxLayerEntrySlot, asm.DWord))
-		insns = append(insns, required...)
-	}
-	return insns, nil
+	}, check...), nil
 }
 
-// writeBackDispatchSlot returns the parent's write-back slot when the
-// dispatch const reads the very byte the parent's aux walk writes back
-// (ipv6.next_header); the dispatch then reads the slot (D-032).
+// writeBackDispatchSlot returns the parent's write-back slot when a
+// legacy scalar dispatch const reads the very byte the parent's aux walk
+// writes back (ipv6.next_header); the dispatch then reads the slot (D-032).
 func writeBackDispatchSlot(parent *ir.LayerInstance, c *vocab.DispatchConst, qo queriedOptions) (int16, bool) {
-	if parent == nil || c == nil {
+	if parent == nil || c == nil || !c.IsLegacyScalar() {
 		return 0, false
 	}
 	wb := writeBackOf(parent.Spec)
@@ -864,9 +852,6 @@ func writeBackDispatchSlot(parent *ir.LayerInstance, c *vocab.DispatchConst, qo 
 // in a stack slot (writeBackDispatchSlot proved the field is one byte):
 // load it (zero-extended) and compare like a packet byte.
 func emitSlotDispatchCheck(c *vocab.DispatchConst, slot int16, failLabel string, labels *labeler) (asm.Instructions, error) {
-	if c.RequiredMask != nil {
-		return nil, fmt.Errorf("%w: dispatch requirements are not supported with a write-back dispatch field", ErrNotImplemented)
-	}
 	match, err := emitDispatchValueMatch(asm.R3, c, 1, failLabel, labels)
 	if err != nil {
 		return nil, err
@@ -1845,12 +1830,13 @@ func genFieldDispatchAltDiverged(current *ir.LayerInstance, altParents []*ir.Lay
 		if wbSlot, ok := writeBackDispatchSlot(altParent, consts[i], qo); ok {
 			check, err = emitSlotDispatchCheck(consts[i], wbSlot, failLabel, qo.labels)
 		} else if altParent.Spec.HasVariableLayout() {
+			wbOff, wbSlot := parentWriteBackInfo(altParent, qo)
 			// Forward read off the layer-entry slot; bounded when the
 			// parent entry may be a range scalar (see genFieldDispatch).
 			if parentEntryIsRange {
-				check, err = emitVarParentDispatchBounded(altParent.Spec, consts[i], failLabel, qo.labels)
+				check, err = emitVarParentDispatchBounded(altParent.Spec, consts[i], wbOff, wbSlot, failLabel, qo.labels)
 			} else {
-				check, err = emitFieldDispatchCheck(
+				check, err = emitFieldDispatchCheckWithWB(
 					altParent.Spec,
 					consts[i],
 					0,
@@ -1859,6 +1845,8 @@ func genFieldDispatchAltDiverged(current *ir.LayerInstance, altParents []*ir.Lay
 						asm.LoadMem(asm.R3, asm.R10, bpfLoopCtxLayerEntrySlot, asm.DWord),
 						asm.Add.Reg(asm.R3, asm.R0),
 					},
+					wbOff,
+					wbSlot,
 					failLabel,
 					qo.labels,
 				)
@@ -1939,6 +1927,7 @@ func genFieldDispatch(current, parent *ir.LayerInstance, parentHS int, qo querie
 		return emitSlotDispatchCheck(current.Dispatch.Const, slot, failLabel, qo.labels)
 	}
 	if parent.Spec.HasVariableLayout() {
+		wbOff, wbSlot := parentWriteBackInfo(parent, qo)
 		// Parser-machine parent: base is the parent's layer-entry slot
 		// value, dispatch field at +fieldOff (forward read from the
 		// parent's primary header start). When that slot value is a
@@ -1948,9 +1937,9 @@ func genFieldDispatch(current, parent *ir.LayerInstance, parentHS int, qo querie
 		// PTR_TO_PACKET; the bounded idiom fixes it. A constant slot
 		// (parent at a fixed offset) keeps the byte-identical fast path.
 		if parentEntryIsRange {
-			return emitVarParentDispatchBounded(parent.Spec, current.Dispatch.Const, failLabel, qo.labels)
+			return emitVarParentDispatchBounded(parent.Spec, current.Dispatch.Const, wbOff, wbSlot, failLabel, qo.labels)
 		}
-		return emitFieldDispatchCheck(
+		return emitFieldDispatchCheckWithWB(
 			parent.Spec,
 			current.Dispatch.Const,
 			0, // parentHS=0 keeps the LDX immediate at fieldOff (anchored on layer entry, not relative to offsetBase).
@@ -1959,6 +1948,8 @@ func genFieldDispatch(current, parent *ir.LayerInstance, parentHS int, qo querie
 				asm.LoadMem(asm.R3, asm.R10, bpfLoopCtxLayerEntrySlot, asm.DWord),
 				asm.Add.Reg(asm.R3, asm.R0),
 			},
+			wbOff,
+			wbSlot,
 			failLabel,
 			qo.labels,
 		)

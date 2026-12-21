@@ -67,7 +67,7 @@ p4lite は `pkg/kunai/vocab/p4lite/` にある、P4-16 の厳密なサブセッ�
 
 - `header H { bit<N> f; ... }`。N は 1..2048 の範囲です。
 - `enum bit<N> E { A = <int>, ... }`。P4-16 の serializable enum で、N は 1..64 の範囲です。header の field の型に書けます (§4)。
-- `const bit<N> X = <int>;` と `const bool X = true;`
+- `const bit<N> X = <int>;`、`const bool X = true;` / `false;`、汎用タプル定数 `const tuple<T1, ...> X = { v1, ... };`（`T` は `bool`、`bit<N>`、または宣言済み `enum`）、および親フィールド条件式 `const bool KUNAI_<SELF>_<PARENT> = <expr>;`（§5.1）
 - `parser P(packet_in pkt, out H hdr, out H2[N] stack) { state ... }`。parser block は 1 ファイルにつき 1 個までです。
 - state 内の statement です。`pkt.extract(<out>)`、`pkt.extract(<stack>.next)`、`pkt.advance(...)` の 3 テンプレート (§7.1) と、ParserCounter の `set`、`decrement` を書けます。
 - `transition accept;`、`transition reject;`、`transition <state>;`、`transition select(...) { ... }`。select のタプルに指定できるキーは最大 3 個です。
@@ -142,23 +142,26 @@ loader はこの規約を強制します。実在する親への Field / NO_CHEC
 
 | パターン | 型 | 意味 |
 |---|---|---|
-| `KUNAI_<SELF>_<PARENT>_<FIELD>` | `bit<N>` | Field dispatch です。親の `field` がこの値のとき、自分として展開します。 |
+| `KUNAI_<SELF>_<PARENT>_<FIELD>` | `bit<N>` | 単一値の Field dispatch です。親の `field` がこの値のとき、自分として展開します。 |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `bit<N>`、base と同幅 | 同じ edge で追加で受理する値で、base の `AltValues` にマージされていずれかに一致すれば展開します。`<NAME>` は値の由来を表す説明で、複数並べるときは名前で区別します。base が無い、幅が異なる、値が重複する、番号形式の `_ALT<n>` を使う場合はロードエラーになります。たとえば `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` は、Cilium / flannel における Linux の旧来のポートを表します。 |
+| `KUNAI_<SELF>_<PARENT>` | `bool`（条件式） | 式ベースの Field dispatch です。親の primary header フィールドに対する比較（`==`、`!=`、`<`、`<=`、`>`、`>=`）、ビットマスク（`&`）、論理演算（`&&`、`||`、`!`、括弧）をそのまま書けます。範囲判定、複数フィールドの AND、OR 条件、ビットマスク付き条件を 1 行で表現できます (§5.1)。 |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `bool`、true 固定 | NoCheck dispatch です。検査せずに blind cast します。 |
 | `<SELF>_MAX_DEPTH` | `bit<N>`、1..64 | chain quantifier や parser self-loop など、bpf_loop 系の反復の上限です。宣言しない場合は既定の 8 になります。 |
 | `<SELF>_CHAIN_END_<FIELD>` | `bit<N>` | chain の終了条件で、1 プロトコルに 1 個まで宣言できます。`<FIELD>` は primary に存在している必要があります。 |
 | `<SELF>_OPT_FLAGS_BYTE_OFFSET` | `bit<N>` | flag-triggered optional (§7.6) のフラグバイトの位置で、primary 内に限られます。 |
 | `<SELF>_OPT_TRIGGER_<NAME>` | `bit<N>`、範囲 (0, 0xFF] | フラグのビットマスクです。`OPT_LEN_<NAME>` と必ずペアで宣言します。 |
 | `<SELF>_OPT_LEN_<NAME>` | `bit<N>`、0 より大 | trigger が成立したときに進めるバイト数です。 |
+| `<SELF>_<NAME>` | `tuple<T1, ...>` | `KUNAI_` を付けない value-only のタプル定数です。複数キーの `transition select(k1, k2, ...)` の case ラベルでそのまま使えます。 |
 
-1 つの子が 1 つの親に宣言できる Field dispatch は 1 つだけです。同じ field の別の値は `_ALT_<NAME>` に書きます。
+1 つの子が 1 つの親に宣言できる Field dispatch は 1 つだけです。単一フィールドの別値なら `_ALT_<NAME>` に書き、範囲判定・複数フィールド条件・マスク条件・OR 条件が必要なら `const bool KUNAI_<SELF>_<PARENT> = <expr>;` を使います。
 
-別の子が同じ親の同じ field に同じ値を宣言すると、ロードエラーになります。その値のパケットは両方の子に match するため、alternation や optional layer では先に書いた子だけが採用され、後ろの子は気づかないうちに隠れてしまうからです。値は `_ALT_` の値も含め、宣言した幅に関係なく比較します。親自身への self edge も比較の対象になりますが、値を持たない NO_CHECK の dispatch は対象になりません。同じ値で区別したい 2 つの protocol は 1 つの protocol にまとめて predicate で見分けます。
+別の子が同じ親に対して同じパケットに一致しうる Field dispatch（単一値・`_ALT_`・式ベースの範囲やマスクを含む）を宣言すると、ロードエラーになります。そのパケットは両方の子に match するため、alternation や optional layer では先に書いた子だけが採用され、後ろの子は気づかないうちに隠れてしまうからです。親自身への self edge も比較の対象になりますが、値を持たない NO_CHECK の dispatch は対象になりません。同じ親フィールド条件で区別したい 2 つの protocol は 1 つの protocol にまとめて predicate で見分けます。
 
-次の family は撤廃済みで、宣言すると loader がエラーで reject します。
+次の family や annotation は撤廃済みで、宣言すると loader がエラーで reject します。
 
 - `*_SANITY_*` family は parser block の自己検証 `transition select(<field>) { ...; default: reject; }` に置き換えます (§6.2)。
 - `<SELF>_HDRLEN_*` family は parser block の `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` に置き換えます (§7.1)。
+- `@kunai_dispatch_require` annotation は `const bool KUNAI_<SELF>_<PARENT> = <expr>;` に置き換えます (§5.1)。
 
 ### 5.1 Field dispatch
 
@@ -167,12 +170,18 @@ loader はこの規約を強制します。実在する親への Field / NO_CHEC
 const bit<16> KUNAI_IPV4_ETH_ETHERTYPE  = 0x0800;
 const bit<16> KUNAI_IPV4_VLAN_ETHERTYPE = 0x0800;
 const bit<16> KUNAI_IPV4_QINQ_ETHERTYPE = 0x0800;
+
+// 範囲・複数フィールド・マスク・OR は const bool の条件式で書く（erspan.p4）
+const bool KUNAI_ERSPAN_GRE = (gre.flags & 0x1000) == 0x1000
+                           && (gre.protocol_type == 0x88BE || gre.protocol_type == 0x22EB);
 ```
 
-- ビット幅は親フィールドの宣言幅と一致させます。`ethertype` であれば `bit<16>` です。
-- 値はバイトスワップせず、直感どおりに書きます。ネットワークバイトオーダーにするのは codegen の役目です。
-- 親が複数ある場合は、上記のように同じ値でも親ごとに別の const として 1 行ずつ宣言します。
-- `(ipv4|ipv6)/tcp` のような alternation の直後に置くレイヤは、各 alt に対する dispatch const を 1 つずつ宣言しておく必要があります。const が alt 間で揃っていれば単一のチェックに展開されます。field や値が異なっても、全 alt が Field dispatch であれば alt ごとの diverged dispatch として codegen されます。
+- 単一値の `const bit<N>` ではビット幅を親フィールドの宣言幅と一致させます。`ethertype` であれば `bit<16>` です。
+- 値はバイトスワップせず、直感どおりに書きます。ネットワークバイトオーダーへの変換は codegen の役目です。
+- `const bool KUNAI_<SELF>_<PARENT> = <expr>;` では、`==`、`!=`、`<`、`<=`、`>`、`>=`、`&`、`&&`、`||`、`!`、`()` を使えます。対象は親 primary header の 8 / 16 / 24 / 32 bit（byte-aligned）と、4 byte 窓に収まる sub-byte フィールドです。
+- 演算子優先順位は P4-16 に従い、`&` は比較演算子より強く結合します。式はロード時に DNF（最大 64 節）へ正規化され、恒偽または無条件真の式はエラーになります。無条件遷移には `NO_CHECK` を使います。
+- 親が複数ある場合は、上記のように同じ条件でも親ごとに別の const として 1 行ずつ宣言します。
+- `(ipv4|ipv6)/tcp` のような alternation の直後に置くレイヤは、各 alt に対する dispatch const を 1 つずつ宣言しておく必要があります。各 alt の条件と親末尾からのビット位置・幅が揃っていれば単一のチェックに展開されます。異なっていても、全 alt が Field dispatch であれば alt ごとの diverged dispatch として codegen されます。
 
 ### 5.2 NoCheck dispatch
 
@@ -515,7 +524,6 @@ annotation はすべて structured 形式 `@name[k=v, ...]` で書きます。�
 | `@kunai_option_region` | parser | `on_fault` 必須 (`skip` / `fail`) | header が長さを宣言する counter 区切りの walk で、parse 失敗時の扱いを `skip` か `fail` で決めます。省略時は `skip` ですが、byte で数えない領域では `fail` の明示が必要です (spec D-029)。詳細と条件は表の下を参照してください。 |
 | `@kunai_layout` | parser param の `out X[N]` | `after` 必須。値は `primary` または他 stack 名 | declare-only スタックの base offset を anchor し、push されない top-level スタックには必須です。SRv6 は §7.4 の element-driven walk を使い base が push state から決まるため、bundled vocab では現在使われていません。loader は引き続きサポートします。 |
 | `@kunai_stack_count` | parser param の `out X[N]` | `field` 必須、`offset` | `any` / `all` quantifier 用の実行時要素数を、primary の `field` 値 + `offset` で与えます。`field` は byte-aligned な 8 bit です。SRv6 は parser counter から要素数を導出するため、bundled vocab では現在使われていません。loader は引き続きサポートし、明示的な宣言を counter 由来の導出より優先します。 |
-| `@kunai_dispatch_require` | base の Field dispatch const | `field` 必須、`mask` 必須かつ非 0 | dispatch 値の一致に加え、親 primary の `field` で `mask` の全 bit が立っていること (`field & mask == mask`) を要求します。値だけでは区別できない 2 形式を親のフラグで見分けるために使い、`_ALT_` の値にも掛かります。制約は表の下を参照してください。 |
 
 `@kunai_option_region` の動作と制約は次のとおりです。
 
@@ -523,9 +531,7 @@ annotation はすべて structured 形式 `@name[k=v, ...]` で書きます。�
 - 領域として認識されるのは、select が `counter.is_zero()` で終わり他の枝がすべて loop に戻る multi-state loop です。counter は entry state で header field から設定します。1 状態の counter loop は対象外です。
 - spec D-029 のとおり、要素数を数える counter のように byte 単位で宣言されない walk は `skip` にできず、`fail` の明示が必要です。領域の無い parser に書く、2 回書く、未知の key を書く場合はいずれも loader エラーになります。
 
-`@kunai_dispatch_require` は `vocab/loader.go` の `dispatchRequiredMask` で定義しています。`field` は byte-aligned で 32 bit 以下、`mask` は field の幅に収める必要があります。loader は 24 bit の field も受け付けますが、codegen が読める幅は 8、16、32 bit のため、その dispatch を使う式は `ErrNotImplemented` で失敗します。`_ALT_` の const、NO_CHECK、無印の const に書くと loader エラーになります。
-
-使用例は `variable_tail` と `writeback` を使う ipv6.p4 にあります。`@kunai_dispatch_require` の使用例は erspan.p4 にあります。GRE の `flags` に `mask=0x1000` (sequence-number bit) を要求し、同じ protocol type 0x88BE を使う type I を除外しています。`@kunai_layout` / `@kunai_stack_count` は現在 bundled vocab に使用者はいませんが、loader は両方の annotation を引き続き解釈します。
+使用例は `variable_tail` と `writeback` を使う ipv6.p4 にあります。以前 erspan.p4 で使っていた `@kunai_dispatch_require` は撤廃され、現在は `const bool KUNAI_ERSPAN_GRE = ...;` (§5.1) で記述します。`@kunai_layout` / `@kunai_stack_count` は現在 bundled vocab に使用者はいませんが、loader は両方の annotation を引き続き解釈します。
 
 ## 9. loader と codegen が reject するものを知る
 
@@ -548,8 +554,8 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `duplicate const "X"` / `duplicate header "X"` / `duplicate enum "X"` / `enum "X" has the name of a const declared above` / `duplicate protocol "X"` | 重複宣言です。header、enum、const、extern、parser は file の中で 1 つの名前空間を共有します。p4c の無い vendored 環境でもエラーになるよう、loader でも検査しています。 |
 | `dispatch consts "X" and "Y" both dispatch under "p"` | 1 つの子が同じ親に 2 つの Field dispatch を宣言しています。1 つを残し、同じ field に対する別の値なら `_ALT_<NAME>` に書きます (§5)。 |
 | `dispatch const "X" claims p.f == v, which "Y" in ... already claims` | 別の子が同じ親 field の同じ値を宣言しています。どちらかの値を変えるか、1 つの protocol にまとめて predicate で見分けます (§5)。 |
-| `@kunai_dispatch_require is valid only on a base field dispatch const, not "X"` | annotation を `_ALT_` の const、NO_CHECK、無印の const に書いています。base の Field dispatch const に移します (§8)。 |
-| `dispatch requirement on "X" references unknown field` / `needs a byte-aligned parent field of at most 32 bits` / `dispatch requirement mask ... does not fit` | `@kunai_dispatch_require` の `field` が親 primary に無いか、byte-aligned でないか、32 bit を超えています。または `mask` が field の幅を超えています (§8)。 |
+| `@kunai_dispatch_require on "X" has been removed` | 撤廃済みの `@kunai_dispatch_require` を使っています。`const bool KUNAI_<SELF>_<PARENT> = <expr>;` (§5.1) に書き換えます。 |
+| `dispatch expression "X" ...` | `const bool KUNAI_<SELF>_<PARENT> = <expr>;` の親名・フィールド名・ビット幅（最大 32 bit / 4 byte 窓）・マスク・値域・充足可能性（恒偽／無条件真）のいずれかに違反しています (§5.1)。 |
 | `declares both a non-trivial parser block and OPT_TRIGGER_*` | §7.6 と parser machine は排他です。どちらかに寄せます。 |
 | `OPT_TRIGGER_X declared without matching OPT_LEN_X` | TRIGGER と LEN はペアが必須です。逆向きも同じです。 |
 | `MAX_DEPTH ... exceeds cap 64` | loader の上限は 64 です。codegen は chain の反復と 1 状態の self-loop を 32 までしか扱わないので、後述の表も参照してください。verifier の命令数予算も考えると、一桁を推奨します。 |

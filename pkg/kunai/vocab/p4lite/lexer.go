@@ -39,6 +39,7 @@ const (
 	TokReject
 	TokBit
 	TokBool
+	TokTuple
 	TokPacketIn
 	TokOut
 	TokExtract
@@ -61,11 +62,18 @@ const (
 	TokComma
 	TokColon
 	TokEquals
+	TokEqEq
+	TokBang
+	TokBangEq
+	TokLE
+	TokGE
 	TokDot
 	TokMinus
 	TokPlus
 	TokLShift
 	TokAmp
+	TokAmpAmp
+	TokPipePipe
 	TokAt
 )
 
@@ -99,6 +107,8 @@ func (k TokenKind) String() string {
 		return "'bit'"
 	case TokBool:
 		return "'bool'"
+	case TokTuple:
+		return "'tuple'"
 	case TokPacketIn:
 		return "'packet_in'"
 	case TokOut:
@@ -143,6 +153,16 @@ func (k TokenKind) String() string {
 		return "':'"
 	case TokEquals:
 		return "'='"
+	case TokEqEq:
+		return "'=='"
+	case TokBang:
+		return "'!'"
+	case TokBangEq:
+		return "'!='"
+	case TokLE:
+		return "'<='"
+	case TokGE:
+		return "'>='"
 	case TokDot:
 		return "'.'"
 	case TokMinus:
@@ -153,6 +173,10 @@ func (k TokenKind) String() string {
 		return "'<<'"
 	case TokAmp:
 		return "'&'"
+	case TokAmpAmp:
+		return "'&&'"
+	case TokPipePipe:
+		return "'||'"
 	case TokAt:
 		return "'@'"
 	}
@@ -171,6 +195,7 @@ var keywords = map[string]TokenKind{
 	"reject":        TokReject,
 	"bit":           TokBit,
 	"bool":          TokBool,
+	"tuple":         TokTuple,
 	"packet_in":     TokPacketIn,
 	"out":           TokOut,
 	"extract":       TokExtract,
@@ -326,8 +351,16 @@ func (l *Lexer) Next() (Token, error) {
 			l.advance()
 			return Token{Kind: TokLShift, Value: "<<", Pos: pos}, nil
 		}
+		if l.pos < len(l.src) && l.src[l.pos] == '=' {
+			l.advance()
+			return Token{Kind: TokLE, Value: "<=", Pos: pos}, nil
+		}
 		return Token{Kind: TokLAngle, Value: "<", Pos: pos}, nil
 	case '>':
+		if l.pos < len(l.src) && l.src[l.pos] == '=' {
+			l.advance()
+			return Token{Kind: TokGE, Value: ">=", Pos: pos}, nil
+		}
 		return Token{Kind: TokRAngle, Value: ">", Pos: pos}, nil
 	case ';':
 		return Token{Kind: TokSemi, Value: ";", Pos: pos}, nil
@@ -336,7 +369,17 @@ func (l *Lexer) Next() (Token, error) {
 	case ':':
 		return Token{Kind: TokColon, Value: ":", Pos: pos}, nil
 	case '=':
+		if l.pos < len(l.src) && l.src[l.pos] == '=' {
+			l.advance()
+			return Token{Kind: TokEqEq, Value: "==", Pos: pos}, nil
+		}
 		return Token{Kind: TokEquals, Value: "=", Pos: pos}, nil
+	case '!':
+		if l.pos < len(l.src) && l.src[l.pos] == '=' {
+			l.advance()
+			return Token{Kind: TokBangEq, Value: "!=", Pos: pos}, nil
+		}
+		return Token{Kind: TokBang, Value: "!", Pos: pos}, nil
 	case '.':
 		return Token{Kind: TokDot, Value: ".", Pos: pos}, nil
 	case '-':
@@ -344,7 +387,17 @@ func (l *Lexer) Next() (Token, error) {
 	case '+':
 		return Token{Kind: TokPlus, Value: "+", Pos: pos}, nil
 	case '&':
+		if l.pos < len(l.src) && l.src[l.pos] == '&' {
+			l.advance()
+			return Token{Kind: TokAmpAmp, Value: "&&", Pos: pos}, nil
+		}
 		return Token{Kind: TokAmp, Value: "&", Pos: pos}, nil
+	case '|':
+		if l.pos < len(l.src) && l.src[l.pos] == '|' {
+			l.advance()
+			return Token{Kind: TokPipePipe, Value: "||", Pos: pos}, nil
+		}
+		return Token{}, l.syntaxErr(pos, "unexpected character %q", b)
 	case '@':
 		return Token{Kind: TokAt, Value: "@", Pos: pos}, nil
 	}

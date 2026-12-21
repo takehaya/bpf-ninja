@@ -128,23 +128,23 @@ xdp_entry	eth/ipv4/ah[spi == 4097]/tcp	-	code=95cf2c037fb327e1 meta=5ee214e8b4c2
 xdp_entry	eth/ipv4/ah[spi == 4098]/tcp	-	code=779c2040b420e537 meta=5ee214e8b4c27377 main=174 cb=0
 xdp_entry	eth/ipv4/esp	-	code=fae4e573035f0c0f meta=5ee214e8b4c27377 main=74 cb=0
 xdp_entry	eth/ipv4/gre	-	code=8340310dac05c797 meta=5ee214e8b4c27377 main=110 cb=0
-xdp_entry	eth/ipv4/gre/erspan	-	code=e7243fb45c4d3b47 meta=5ee214e8b4c27377 main=218 cb=0
-xdp_entry	eth/ipv4/gre/erspan where erspan.v2.exists	-	code=b9fc12efce62e75d meta=5ee214e8b4c27377 main=227 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth	-	code=7517f500a7e901eb meta=5ee214e8b4c27377 main=223 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp	-	code=d939b2ea7bf9b609 meta=5ee214e8b4c27377 main=361 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where (erspan.cos == 5) and (erspan.en == 3)	-	code=c0412b178cb67c05 meta=5ee214e8b4c27377 main=388 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where (erspan.v3.sgt == 50) and (erspan.v3.hw_id == 3)	-	code=5ead12ee9c1ad14b meta=5ee214e8b4c27377 main=404 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where (erspan.vlan == 10) and (erspan.t == 1)	-	code=c72a197c2380efed meta=5ee214e8b4c27377 main=387 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where erspan.v2.exists	-	code=74b682f8f54e5fae meta=5ee214e8b4c27377 main=370 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where erspan.v3.exists	-	code=5cc8ba4c7b31b1f2 meta=5ee214e8b4c27377 main=370 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where erspan.v3.timestamp != 0	-	code=c903c0e87a2a9731 meta=5ee214e8b4c27377 main=382 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where erspan.v3.timestamp == 16909060	-	code=51d105c129d58a68 meta=5ee214e8b4c27377 main=382 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where not (erspan.v3.timestamp == 0)	-	code=f4776b38ba3bcff0 meta=5ee214e8b4c27377 main=384 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where tcp.dport == 80	-	code=3c727c5ee70b8479 meta=5ee214e8b4c27377 main=374 cb=0
-xdp_entry	eth/ipv4/gre/erspan/eth/vlan/ipv4/tcp	-	code=ddd6bf7979285906 meta=5ee214e8b4c27377 main=376 cb=0
-xdp_entry	eth/ipv4/gre/erspan[session_id == 100]/eth/ipv4/tcp	-	code=0b904ef863315b97 meta=5ee214e8b4c27377 main=371 cb=0
-xdp_entry	eth/ipv4/gre/erspan[session_id == 101]/eth/ipv4/tcp	-	code=de612120ef8d0dbf meta=5ee214e8b4c27377 main=371 cb=0
-xdp_entry	eth/ipv4/gre/erspan[v3.o == 1]/eth/ipv4/tcp	-	code=b672a9380809ebae meta=5ee214e8b4c27377 main=378 cb=0
+xdp_entry	eth/ipv4/gre/erspan	-	code=f65c1cb2ff177880 meta=5ee214e8b4c27377 main=243 cb=0
+xdp_entry	eth/ipv4/gre/erspan where erspan.v2.exists	-	code=dafc1a920a91a2ac meta=5ee214e8b4c27377 main=252 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth	-	code=e6ad4b3d40d5cb54 meta=5ee214e8b4c27377 main=248 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp	-	code=6cd5a93579f2704a meta=5ee214e8b4c27377 main=386 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where (erspan.cos == 5) and (erspan.en == 3)	-	code=07c7ad61eef021c8 meta=5ee214e8b4c27377 main=413 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where (erspan.v3.sgt == 50) and (erspan.v3.hw_id == 3)	-	code=5a0e895a7c2f5434 meta=5ee214e8b4c27377 main=429 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where (erspan.vlan == 10) and (erspan.t == 1)	-	code=24469387784d3729 meta=5ee214e8b4c27377 main=412 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where erspan.v2.exists	-	code=6c5371dd3951afc4 meta=5ee214e8b4c27377 main=395 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where erspan.v3.exists	-	code=9bda2f5b354c8714 meta=5ee214e8b4c27377 main=395 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where erspan.v3.timestamp != 0	-	code=90eaf941182ce135 meta=5ee214e8b4c27377 main=407 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where erspan.v3.timestamp == 16909060	-	code=65279955bbcef43f meta=5ee214e8b4c27377 main=407 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where not (erspan.v3.timestamp == 0)	-	code=4ed039fd1d81b2a3 meta=5ee214e8b4c27377 main=409 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth/ipv4/tcp where tcp.dport == 80	-	code=375587fdd4b23aca meta=5ee214e8b4c27377 main=399 cb=0
+xdp_entry	eth/ipv4/gre/erspan/eth/vlan/ipv4/tcp	-	code=9ffe215a18cd58ac meta=5ee214e8b4c27377 main=401 cb=0
+xdp_entry	eth/ipv4/gre/erspan[session_id == 100]/eth/ipv4/tcp	-	code=6f6b1bc1985e97c9 meta=5ee214e8b4c27377 main=396 cb=0
+xdp_entry	eth/ipv4/gre/erspan[session_id == 101]/eth/ipv4/tcp	-	code=e74949d5c577378e meta=5ee214e8b4c27377 main=396 cb=0
+xdp_entry	eth/ipv4/gre/erspan[v3.o == 1]/eth/ipv4/tcp	-	code=bf9cd866249c4072 meta=5ee214e8b4c27377 main=403 cb=0
 xdp_entry	eth/ipv4/gre/ipv4/tcp	-	code=dc53e7b960ccb6dd meta=5ee214e8b4c27377 main=248 cb=0
 xdp_entry	eth/ipv4/gre/ipv4/tcp where tcp.dport == 80	-	code=12d519990e408392 meta=5ee214e8b4c27377 main=261 cb=0
 xdp_entry	eth/ipv4/gre/nsh/ipv4/tcp	-	code=80f8c92308290b74 meta=5ee214e8b4c27377 main=319 cb=0
@@ -503,7 +503,7 @@ xdp_entry	eth/ipv6/ah/ipv6/tcp	-	code=e6dfa78028bf3763 meta=5ee214e8b4c27377 mai
 xdp_entry	eth/ipv6/ah/tcp	-	code=9a2a0ade5a2773e5 meta=5ee214e8b4c27377 main=241 cb=68
 xdp_entry	eth/ipv6/ah/tcp where tcp.dport == 80	-	code=a9b5750e77b0dadc meta=5ee214e8b4c27377 main=254 cb=68
 xdp_entry	eth/ipv6/ah?/tcp where tcp.dport == 80	-	code=15ad7a823a917ebd meta=5ee214e8b4c27377 main=265 cb=68
-xdp_entry	eth/ipv6/gre/erspan/eth/ipv4/tcp	-	code=c28c6453d5c712c2 meta=5ee214e8b4c27377 main=436 cb=68
+xdp_entry	eth/ipv6/gre/erspan/eth/ipv4/tcp	-	code=9fc9585a2e34a0e2 meta=5ee214e8b4c27377 main=461 cb=68
 xdp_entry	eth/ipv6/icmp6[type == NEIGHBOR_SOLICIT]	-	code=d9ed5c188983de5d meta=5ee214e8b4c27377 main=156 cb=68
 xdp_entry	eth/ipv6/ipv6*/tcp	-	code=6b3c120efa55247d meta=5ee214e8b4c27377 main=910 cb=340
 xdp_entry	eth/ipv6/pim	-	code=2a89c4af485df64f meta=5ee214e8b4c27377 main=149 cb=68
@@ -953,5 +953,5 @@ xdp_entry	eth[src in [5, 112663578913467]]/ipv4/tcp	-	code=f0e6435b96e299c5 meta
 xdp_entry	eth[src in [66:77:88:99:aa:bb, 11:22:33:44:55:66]]/ipv4/tcp	-	code=eb24d179d46bcab4 meta=5ee214e8b4c27377 main=167 cb=0
 xdp_entry	eth[src in [66:77:88:99:aa:bc, 76:77:88:99:aa:bb]]/ipv4/tcp	-	code=a5cefdf68da1334b meta=5ee214e8b4c27377 main=167 cb=0
 xdp_entry	eth[src[4:36] == 103.120.137.154]/ipv4/tcp	-	code=708c2c3302bf6cc7 meta=5ee214e8b4c27377 main=141 cb=0
-xdp_entry	gre/erspan	-	code=7362077d8bbd8390 meta=4d8eb5dd3f830a5b main=142 cb=0
+xdp_entry	gre/erspan	-	code=f69360498b12516a meta=4d8eb5dd3f830a5b main=156 cb=0
 xdp_exit	eth/ipv4/tcp where action == XDP_DROP	-	code=3c87aecb3a6fd4be meta=5ee214e8b4c27377 main=132 cb=0

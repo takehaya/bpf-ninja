@@ -165,20 +165,34 @@ func edgesLean(s *vocab.ProtocolSpec) []string {
 		c := &s.Consts[i]
 		switch c.Type {
 		case vocab.DispatchField:
-			vals := []string{fmt.Sprintf("%d", c.Value)}
-			for _, a := range c.AltValues {
-				vals = append(vals, fmt.Sprintf("%d", a))
+			clauses := c.EffectiveClauses()
+			clStrs := make([]string, len(clauses))
+			for ci, cl := range clauses {
+				pStrs := make([]string, len(cl.Preds))
+				for pi, p := range cl.Preds {
+					pStrs[pi] = edgePredLean(p)
+				}
+				clStrs[ci] = "[" + strings.Join(pStrs, ", ") + "]"
 			}
-			edge := fmt.Sprintf("⟨%s, %s, .field %s [%s]", str(s.Name), str(c.Parent), str(c.FieldName), strings.Join(vals, ", "))
-			if c.RequiredMask != nil {
-				edge += fmt.Sprintf(" [⟨%s, %d⟩]", str(c.RequiredMask.FieldName), c.RequiredMask.Mask)
-			}
-			out = append(out, edge+"⟩")
+			out = append(out, fmt.Sprintf("⟨%s, %s, .clauses [%s]⟩", str(s.Name), str(c.Parent), strings.Join(clStrs, ", ")))
 		case vocab.DispatchNoCheck:
 			out = append(out, fmt.Sprintf("⟨%s, %s, .noCheck⟩", str(s.Name), str(c.Parent)))
 		}
 	}
 	return out
+}
+
+func edgePredLean(p vocab.DispatchFieldPred) string {
+	switch p.Op {
+	case vocab.DispatchPredRange:
+		return fmt.Sprintf("⟨%s, .range %d %d⟩", str(p.FieldName), p.Lo, p.Hi)
+	case vocab.DispatchPredMaskEq:
+		return fmt.Sprintf("⟨%s, .maskEq %d %d⟩", str(p.FieldName), p.Mask, p.Lo)
+	case vocab.DispatchPredMaskNe:
+		return fmt.Sprintf("⟨%s, .maskNe %d %d⟩", str(p.FieldName), p.Mask, p.Lo)
+	default:
+		panic(fmt.Sprintf("unknown DispatchPredOp %d", p.Op))
+	}
 }
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }

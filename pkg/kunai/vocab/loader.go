@@ -59,83 +59,13 @@ func Load(fsys fs.FS, root string) (map[string]*ProtocolSpec, error) {
 	if err := resolveHeaderWritebackTargets(out); err != nil {
 		return nil, err
 	}
-	if err := validateDispatchRequiredMasks(out); err != nil {
+	if err := resolveDispatchExprs(out); err != nil {
 		return nil, err
 	}
 	if err := checkDispatchCollisions(out); err != nil {
 		return nil, err
 	}
 	return out, nil
-}
-
-func validateDispatchRequiredMasks(specs map[string]*ProtocolSpec) error {
-	for _, spec := range specs {
-		for i := range spec.Consts {
-			c := &spec.Consts[i]
-			if c.RequiredMask == nil {
-				continue
-			}
-			parent := specs[c.Parent]
-			bitOff, bits, ok := BitOffsetIn(parent.Fields, c.RequiredMask.FieldName)
-			if !ok {
-				return fmt.Errorf("%s: dispatch requirement on %q references unknown field %s.%s", spec.Source, c.Name, c.Parent, c.RequiredMask.FieldName)
-			}
-			if bitOff%8 != 0 || bits%8 != 0 || bits > 32 {
-				return fmt.Errorf("%s: dispatch requirement on %q needs a byte-aligned parent field of at most 32 bits, got %s.%s at bit %d with width %d", spec.Source, c.Name, c.Parent, c.RequiredMask.FieldName, bitOff, bits)
-			}
-			if c.RequiredMask.Mask >= uint64(1)<<bits {
-				return fmt.Errorf("%s: dispatch requirement mask %#x on %q does not fit %s.%s bit<%d>", spec.Source, c.RequiredMask.Mask, c.Name, c.Parent, c.RequiredMask.FieldName, bits)
-			}
-		}
-	}
-	return nil
-}
-
-// checkDispatchCollisions rejects two children that claim one value of
-// one parent field: a packet carrying it would match both, so an
-// alternation or an optional layer naming them takes the first and never
-// the other. Every value an edge accepts counts, its _ALT_ values
-// included, whatever bit<N> the const declares: the parent field has one
-// width. Self edges count too; NO_CHECK edges carry no value. Children
-// are visited in name order so the error is the same on every run.
-func checkDispatchCollisions(specs map[string]*ProtocolSpec) error {
-	type claimKey struct {
-		parent, field string
-		value         uint64
-	}
-	type claim struct {
-		spec *ProtocolSpec
-		name string
-	}
-	names := make([]string, 0, len(specs))
-	for name := range specs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	claims := map[claimKey]claim{}
-	for _, name := range names {
-		spec := specs[name]
-		for _, c := range spec.Consts {
-			if c.Type != DispatchField {
-				continue
-			}
-			for _, v := range append([]uint64{c.Value}, c.AltValues...) {
-				// AltValues no longer carry their const names; say the
-				// value comes from an _ALT_ const of the base.
-				name := fmt.Sprintf("%q", c.Name)
-				if v != c.Value {
-					name += " (through an _ALT_ value)"
-				}
-				k := claimKey{c.Parent, c.FieldName, v}
-				if prev, ok := claims[k]; ok {
-					return fmt.Errorf("%s: dispatch const %s claims %s.%s == %d, which %s in %s already claims; a packet with that value would match both, so an alternation or an optional layer naming them takes the first and never the other; give one of them a different value, or fold them into one protocol told apart by a predicate",
-						spec.Source, name, c.Parent, c.FieldName, v, prev.name, prev.spec.Source)
-				}
-				claims[k] = claim{spec, name}
-			}
-		}
-	}
-	return nil
 }
 
 func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec, error) {
@@ -368,6 +298,7 @@ var (
 	reSanityName = regexp.MustCompile(`^(?:[A-Z0-9_]+_)?SANITY_[A-Z0-9_]+$`)
 	reChainEnd   = regexp.MustCompile(`^CHAIN_END_([A-Z0-9_]+)$`)
 	reField      = regexp.MustCompile(`^([A-Z0-9]+)_([A-Z0-9_]+)$`)
+	reParentOnly = regexp.MustCompile(`^([A-Z0-9]+)$`)
 	// reAltDispatch matches the lowercase FieldName a `..._ALT` or
 	// `..._ALT_<NAME>` dispatch const parses into ("dport_alt",
 	// "dport_alt_linux_legacy", ...); m[1] is the base field the alt
@@ -541,23 +472,17 @@ func classifyConst(res *classifyResult, c *p4lite.Const, protoUpper, source stri
 // records a structural marker in res, accepts a value-only select-match
 // value, and rejects everything else.
 func classifyBareConst(res *classifyResult, c *p4lite.Const, protoUpper, source string, knownProtos map[string]bool) error {
-	if req, err := dispatchRequiredMask(c, source); err != nil {
+	if err := rejectRemovedDispatchRequire(c, source); err != nil {
 		return err
-	} else if req != nil {
-		return fmt.Errorf("%s: @kunai_dispatch_require is valid only on a base field dispatch const, not %q", source, c.Name)
 	}
-	// A bare (non-KUNAI_) const is never a dispatch edge. It is a
-	// structural marker (MAX_DEPTH / CHAIN_END / OPT-flag) or a
-	// value-only select-match value (routing_type / ext / option kind,
-	// parent is a phantom). Run it through the structural families and
-	// the value-only <PARENT>_<FIELD> path; a bare const whose shape
-	// *would* be a dispatch (real parent, or NO_CHECK) is an
-	// enforcement error pointing the author at the KUNAI_ prefix.
 	name := c.Name
 	if !strings.HasPrefix(name, protoUpper+"_") {
 		return fmt.Errorf("%s: const %q must begin with %q (self-prefix derived from filename)", source, c.Name, protoUpper+"_")
 	}
 	rest := name[len(protoUpper)+1:]
+	if c.IsBool && c.Expr != nil {
+		return fmt.Errorf("%s: boolean dispatch expression const %q is an inter-layer dispatch edge — prefix it with KUNAI_ (KUNAI_%s)", source, c.Name, c.Name)
+	}
 	if rest == "MAX_DEPTH" {
 		return setMaxDepth(res, c, source)
 	}
@@ -569,8 +494,8 @@ func classifyBareConst(res *classifyResult, c *p4lite.Const, protoUpper, source 
 	// IPV4_OPT_EOL (rest "OPT_EOL") would be mis-routed into the
 	// flag-trigger machinery and rejected.
 	if isOptFlagKey(rest) {
-		if c.IsBool {
-			return fmt.Errorf("%s: OPT const %q must be bit<N>, got bool", source, c.Name)
+		if c.IsBool || c.IsTuple {
+			return fmt.Errorf("%s: OPT const %q must be bit<N>, got %s", source, c.Name, bareConstTypeName(c))
 		}
 		return setOptFlagsField(&res.OptFlags, rest[len("OPT_"):], c, source)
 	}
@@ -588,17 +513,30 @@ func classifyBareConst(res *classifyResult, c *p4lite.Const, protoUpper, source 
 	if reSanityName.MatchString(rest) {
 		return fmt.Errorf("%s: const %q uses the SANITY family, which has been removed — declare a parser-block `transition select(<field>) { ...; default: reject; }` to self-validate the protocol instead", source, c.Name)
 	}
+	if c.IsTuple {
+		if m := reField.FindStringSubmatch(rest); m != nil && knownProtos[strings.ToLower(m[1])] {
+			return fmt.Errorf("%s: tuple const %q targets real protocol %q — use a boolean dispatch expression (const bool KUNAI_%s_%s = ...) for inter-layer dispatch, or rename for a value-only select tuple", source, c.Name, strings.ToLower(m[1]), protoUpper, m[1])
+		}
+		return nil
+	}
 	if m := reField.FindStringSubmatch(rest); m != nil {
 		return checkValueOnlyConst(c, m[1], source, knownProtos)
 	}
 	return fmt.Errorf("%s: const %q does not match <SELF>_{<PARENT>_<FIELD>|MAX_DEPTH|CHAIN_END_<FIELD>} or KUNAI_<SELF>_{<PARENT>_<FIELD>|<PARENT>_NO_CHECK}", source, c.Name)
 }
 
+func bareConstTypeName(c *p4lite.Const) string {
+	if c.IsTuple {
+		return "tuple"
+	}
+	return "bool"
+}
+
 // setMaxDepth records the protocol's <SELF>_MAX_DEPTH const in res: a
 // single bit<N> declaration within [1, maxDepthCap].
 func setMaxDepth(res *classifyResult, c *p4lite.Const, source string) error {
-	if c.IsBool {
-		return fmt.Errorf("%s: MAX_DEPTH const %q must be bit<N>, got bool", source, c.Name)
+	if c.IsBool || c.IsTuple {
+		return fmt.Errorf("%s: MAX_DEPTH const %q must be bit<N>, got %s", source, c.Name, bareConstTypeName(c))
 	}
 	if c.Int == 0 {
 		return fmt.Errorf("%s: MAX_DEPTH const %q must be >= 1", source, c.Name)
@@ -616,8 +554,8 @@ func setMaxDepth(res *classifyResult, c *p4lite.Const, source string) error {
 // setChainEnd records the protocol's <SELF>_CHAIN_END_<FIELD> const in
 // res; field is the <FIELD> part as declared (uppercase).
 func setChainEnd(res *classifyResult, c *p4lite.Const, field, source string) error {
-	if c.IsBool {
-		return fmt.Errorf("%s: CHAIN_END const %q must be bit<N>, got bool", source, c.Name)
+	if c.IsBool || c.IsTuple {
+		return fmt.Errorf("%s: CHAIN_END const %q must be bit<N>, got %s", source, c.Name, bareConstTypeName(c))
 	}
 	if res.ChainEnd != nil {
 		return fmt.Errorf("%s: duplicate CHAIN_END declaration %q (only one chain-termination signal per protocol is supported)", source, c.Name)
@@ -704,13 +642,10 @@ func mergeAltDispatchConsts(res *classifyResult, source string) error {
 	}
 	res.Consts = kept
 	for _, a := range alts {
-		if a.RequiredMask != nil {
-			return fmt.Errorf("%s: @kunai_dispatch_require is valid only on a base field dispatch const, not %q", source, a.Name)
-		}
 		var base *DispatchConst
 		for i := range res.Consts {
 			c := &res.Consts[i]
-			if c.Type == DispatchField && c.Parent == a.Parent && c.FieldName == a.FieldName {
+			if c.IsLegacyScalar() && c.Parent == a.Parent && c.FieldName == a.FieldName {
 				base = c
 				break
 			}
@@ -754,18 +689,19 @@ func isOptFlagKey(rest string) bool {
 // pointing at the bare name. It returns the dispatch const on success
 // and a non-nil error otherwise.
 func classifyKunaiConst(c *p4lite.Const, name, protoUpper, source string, knownProtos map[string]bool) (*DispatchConst, error) {
+	if err := rejectRemovedDispatchRequire(c, source); err != nil {
+		return nil, err
+	}
 	if !strings.HasPrefix(name, protoUpper+"_") {
 		return nil, fmt.Errorf("%s: const %q must begin with %q (self-prefix derived from filename)", source, c.Name, "KUNAI_"+protoUpper+"_")
 	}
 	rest := name[len(protoUpper)+1:]
+	if c.IsTuple {
+		return nil, fmt.Errorf("%s: dispatch const %q cannot have tuple type — write a boolean dispatch expression (const bool KUNAI_%s_<PARENT> = ...) instead", source, c.Name, protoUpper)
+	}
 	if m := reNoCheck.FindStringSubmatch(rest); m != nil {
-		if req, err := dispatchRequiredMask(c, source); err != nil {
-			return nil, err
-		} else if req != nil {
-			return nil, fmt.Errorf("%s: @kunai_dispatch_require is valid only on a base field dispatch const, not %q", source, c.Name)
-		}
-		if !c.IsBool {
-			return nil, fmt.Errorf("%s: NO_CHECK const %q must be declared as bool", source, c.Name)
+		if !c.IsBool || c.Expr != nil {
+			return nil, fmt.Errorf("%s: NO_CHECK const %q must be declared as bool literal true", source, c.Name)
 		}
 		if !c.Bool {
 			return nil, fmt.Errorf("%s: NO_CHECK const %q must be true; false has no meaning", source, c.Name)
@@ -777,60 +713,55 @@ func classifyKunaiConst(c *p4lite.Const, name, protoUpper, source string, knownP
 			Bool:   true,
 		}, nil
 	}
+	if c.IsBool && c.Expr != nil {
+		return classifyKunaiBoolExprConst(c, rest, protoUpper, source, knownProtos)
+	}
 	m := reField.FindStringSubmatch(rest)
 	if m == nil {
-		return nil, fmt.Errorf("%s: KUNAI_ marks an inter-layer dispatch edge but %q has no <PARENT>_<FIELD> / <PARENT>_NO_CHECK shape — drop the KUNAI_ prefix for a value-only select-match const", source, c.Name)
+		if c.IsBool && reParentOnly.MatchString(rest) && knownProtos[strings.ToLower(rest)] {
+			return nil, fmt.Errorf("%s: bool literal const %q cannot be a dispatch expression — write a condition on %s's fields or use KUNAI_%s_%s_NO_CHECK = true", source, c.Name, strings.ToLower(rest), protoUpper, rest)
+		}
+		return nil, fmt.Errorf("%s: KUNAI_ marks an inter-layer dispatch edge but %q has no <PARENT>_<FIELD> / <PARENT>_NO_CHECK / <PARENT> shape — drop the KUNAI_ prefix for a value-only select-match const", source, c.Name)
 	}
 	if c.IsBool {
 		return nil, fmt.Errorf("%s: field-dispatch const %q must be bit<N>, got bool", source, c.Name)
 	}
 	parent := strings.ToLower(m[1])
 	if !knownProtos[parent] {
-		// Phantom parent: this is a value-only select-match value, not a
-		// dispatch edge. KUNAI_ is reserved for dispatch, so reject it and
-		// point the author at the bare name.
 		return nil, fmt.Errorf("%s: KUNAI_ marks an inter-layer dispatch edge; %q has parent %q which is not a protocol — drop the KUNAI_ prefix for a value-only select-match const", source, c.Name, parent)
 	}
-	requiredMask, err := dispatchRequiredMask(c, source)
-	if err != nil {
-		return nil, err
-	}
 	return &DispatchConst{
-		Name:         c.Name,
-		Type:         DispatchField,
-		Parent:       parent,
-		FieldName:    strings.ToLower(m[2]),
-		Bits:         c.Bits,
-		Value:        c.Int,
-		RequiredMask: requiredMask,
+		Name:      c.Name,
+		Type:      DispatchField,
+		Parent:    parent,
+		FieldName: strings.ToLower(m[2]),
+		Bits:      c.Bits,
+		Value:     c.Int,
 	}, nil
 }
 
-func dispatchRequiredMask(c *p4lite.Const, source string) (*DispatchFieldMask, error) {
-	var found *p4lite.Annotation
+func classifyKunaiBoolExprConst(c *p4lite.Const, rest, protoUpper, source string, knownProtos map[string]bool) (*DispatchConst, error) {
+	if !reParentOnly.MatchString(rest) {
+		return nil, fmt.Errorf("%s: boolean dispatch const %q must be named KUNAI_%s_<PARENT> (name fields inside the right-hand expression)", source, c.Name, protoUpper)
+	}
+	parent := strings.ToLower(rest)
+	if !knownProtos[parent] {
+		return nil, fmt.Errorf("%s: KUNAI_ marks an inter-layer dispatch edge; %q has parent %q which is not a protocol", source, c.Name, parent)
+	}
+	return &DispatchConst{
+		Name:    c.Name,
+		Type:    DispatchField,
+		Parent:  parent,
+		rawExpr: c.Expr,
+	}, nil
+}
+
+func rejectRemovedDispatchRequire(c *p4lite.Const, source string) error {
 	for i := range c.Annotations {
 		a := &c.Annotations[i]
-		if a.Name != "kunai_dispatch_require" {
-			continue
+		if a.Name == "kunai_dispatch_require" {
+			return fmt.Errorf("%s:%s: @kunai_dispatch_require on %q has been removed; write a boolean dispatch expression instead (const bool KUNAI_<SELF>_<PARENT> = ...)", source, a.Pos, c.Name)
 		}
-		if found != nil {
-			return nil, fmt.Errorf("%s: const %q has duplicate @kunai_dispatch_require annotations", source, c.Name)
-		}
-		found = a
 	}
-	if found == nil {
-		return nil, nil
-	}
-	if len(found.KVs) != 2 {
-		return nil, fmt.Errorf("%s: @kunai_dispatch_require on %q accepts exactly field and mask", source, c.Name)
-	}
-	field, ok := found.KVs["field"]
-	if !ok || field.Kind != p4lite.AnnotationIdent {
-		return nil, fmt.Errorf("%s: @kunai_dispatch_require on %q needs field=<identifier>", source, c.Name)
-	}
-	mask, ok := found.KVs["mask"]
-	if !ok || mask.Kind != p4lite.AnnotationInt || mask.Int == 0 {
-		return nil, fmt.Errorf("%s: @kunai_dispatch_require on %q needs a nonzero integer mask", source, c.Name)
-	}
-	return &DispatchFieldMask{FieldName: strings.ToLower(field.Ident), Mask: mask.Int}, nil
+	return nil
 }

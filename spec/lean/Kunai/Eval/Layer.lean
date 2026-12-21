@@ -18,12 +18,27 @@ inductive Disp
 `p`. The chain root has no parent. A self-chain ends after a header whose
 `CHAIN_END` field matches (mpls `s == 1`). A protocol with no edge from
 this parent is admitted only if it self-validates (`requires ≠ []`). -/
-def dispatchRequirements (c : Ctx) (parent : Inst) : List EdgeRequirement → Disp
-  | [] => .ok
-  | r :: rs =>
-    match (c.V.proto? parent.proto).bind (·.field? r.field) |>.bind (readField c.P parent) with
-    | some v => if v &&& r.mask == r.mask then dispatchRequirements c parent rs else .miss
-    | none => .illTyped s!"dispatch requirement field {parent.proto}.{r.field} is not declared"
+def evalEdgePred (c : Ctx) (parent : Inst) (p : EdgePred) : Except String Bool :=
+  match (c.V.proto? parent.proto).bind (·.field? p.field) |>.bind (readField c.P parent) with
+  | some v =>
+    .ok <| match p.op with
+      | .range lo hi => lo ≤ v && v ≤ hi
+      | .maskEq mask val => (v &&& mask) == val
+      | .maskNe mask val => (v &&& mask) != val
+  | none => .error s!"dispatch field {parent.proto}.{p.field} is not declared"
+
+def evalEdgeClause (c : Ctx) (parent : Inst) : List EdgePred → Except String Bool
+  | [] => .ok true
+  | p :: ps => do
+    if ← evalEdgePred c parent p then evalEdgeClause c parent ps else .ok false
+
+def evalEdgeClauses (c : Ctx) (parent : Inst) : List (List EdgePred) → Disp
+  | [] => .miss
+  | cl :: cls =>
+    match evalEdgeClause c parent cl with
+    | .ok true => .ok
+    | .ok false => evalEdgeClauses c parent cls
+    | .error msg => .illTyped msg
 
 def dispatch (c : Ctx) (st : State) (child : String) : Disp :=
   match st.insts.getLast? with
@@ -39,10 +54,7 @@ def dispatch (c : Ctx) (st : State) (child : String) : Disp :=
     if ended then .miss else
     match c.V.edge? child parent.proto with
     | some ⟨_, _, .noCheck⟩ => .ok
-    | some ⟨_, _, .field f vs reqs⟩ =>
-      match (c.V.proto? parent.proto).bind (·.field? f) |>.bind (readField c.P parent) with
-      | some v => if vs.contains v then dispatchRequirements c parent reqs else .miss
-      | none => .illTyped s!"dispatch field {parent.proto}.{f} is not declared"
+    | some ⟨_, _, .clauses dnf⟩ => evalEdgeClauses c parent dnf
     | none =>
       match c.V.proto? child with
       | some spec =>
@@ -223,7 +235,7 @@ def evalAlt (c : Ctx) (st : State) : List ProtoLayer → Except LayerFail State
   | a :: rest => do
     let some parent := st.insts.getLast? | throw (.illTyped "alternation cannot be the first layer")
     if a.quant != .one then throw (.illTyped "alternatives cannot carry quantifiers")
-    let some ⟨_, _, .field ..⟩ := c.V.edge? a.name parent.proto
+    let some ⟨_, _, .clauses ..⟩ := c.V.edge? a.name parent.proto
       | throw (.illTyped s!"alternative {a.name} needs a field dispatch under {parent.proto}")
     match dispatch c st a.name with
     | .ok => extract c st a

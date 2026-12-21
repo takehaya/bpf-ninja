@@ -235,7 +235,8 @@ Fields (bit width, running byte offset):
 
 Dispatched from: ah, ipv4, ipv6
 Dispatches to:
-  via protocol_type -> erspan, ipv4, ipv6, nsh
+  via flags, protocol_type -> erspan
+  via protocol_type -> ipv4, ipv6, nsh
 
 Notes:
   flag-triggered optional fields gated on byte@0

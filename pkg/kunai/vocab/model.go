@@ -890,30 +890,144 @@ func (d DispatchType) String() string {
 	return fmt.Sprintf("DispatchType(%d)", int(d))
 }
 
-// DispatchConst is one classified <SELF>_<PARENT>_... constant.
+// DispatchPredOp classifies one atomic predicate on a parent primary
+// header field inside a DispatchClause.
+type DispatchPredOp int
+
+const (
+	// DispatchPredRange matches Lo <= field <= Hi (Lo == Hi for equality).
+	DispatchPredRange DispatchPredOp = iota
+	// DispatchPredMaskEq matches (field & Mask) == Lo.
+	DispatchPredMaskEq
+	// DispatchPredMaskNe matches (field & Mask) != Lo.
+	DispatchPredMaskNe
+)
+
+// DispatchFieldPred is one atomic predicate on a single field of the
+// parent protocol's primary header.
+type DispatchFieldPred struct {
+	FieldName string
+	Op        DispatchPredOp
+	Lo        uint64
+	Hi        uint64
+	Mask      uint64
+}
+
+// DispatchClause is a conjunction (AND) of field predicates on the parent
+// protocol. An edge matches when any clause in its DNF list matches.
+type DispatchClause struct {
+	Preds []DispatchFieldPred
+}
+
+// DispatchConst is one classified KUNAI_<SELF>_<PARENT>_... constant.
 type DispatchConst struct {
 	Type      DispatchType
 	Name      string // original full constant name, for diagnostics
 	Parent    string // lowercase parent protocol name (e.g. "ipv4")
-	FieldName string // lowercase field name of the parent; Field only
-	Bits      int    // width of the constant; Field only
-	Value     uint64 // integer value; Field only
+	FieldName string // lowercase field name of the parent; legacy scalar Field only
+	Bits      int    // width of the constant; legacy scalar Field only
+	Value     uint64 // integer value; legacy scalar Field only
 	Bool      bool   // truth value; NoCheck only (must be true to be valid)
 	// AltValues holds additional accepted values for the same dispatch
 	// edge, folded in from `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[n]`
 	// consts (e.g. VXLAN's IANA 4789 plus the Linux legacy 8472). The
 	// dispatch check passes when the field equals Value or any entry
-	// here. Field only; empty for the common single-value edge.
+	// here. Legacy scalar Field only; empty for the common single-value edge.
 	AltValues []uint64
-	// RequiredMask adds a conjunctive parent-field check to this edge:
-	// parent.<field> & mask == mask. It comes from
-	// @kunai_dispatch_require on the base dispatch const.
-	RequiredMask *DispatchFieldMask
+	// Clauses holds the canonical DNF clauses lowered from a boolean
+	// dispatch expression (`const bool KUNAI_<SELF>_<PARENT> = <expr>;`).
+	// Empty for legacy scalar Field consts (which synthesize clauses via
+	// EffectiveClauses) and for NoCheck consts.
+	Clauses []DispatchClause
+	// rawExpr carries the unresolved AST from loadFile Pass 1 until
+	// resolveDispatchExprs lowers it in Load Pass 2.
+	rawExpr *p4lite.ConstExpr
 }
 
-type DispatchFieldMask struct {
-	FieldName string
-	Mask      uint64
+// IsLegacyScalar reports whether c is a single-field scalar dispatch
+// const (`const bit<N> KUNAI_<SELF>_<PARENT>_<FIELD> = v`, plus optional
+// `_ALT_` values) rather than a lowered boolean expression. Codegen keeps
+// its byte-identical single-load byte-swapped fast path for legacy scalars.
+func (c *DispatchConst) IsLegacyScalar() bool {
+	return c != nil && c.Type == DispatchField && len(c.Clauses) == 0 && c.rawExpr == nil
+}
+
+// EffectiveClauses returns the DNF clauses for a DispatchField const,
+// synthesizing single-value range clauses for legacy scalar consts.
+func (c *DispatchConst) EffectiveClauses() []DispatchClause {
+	if c == nil || c.Type != DispatchField {
+		return nil
+	}
+	if len(c.Clauses) > 0 {
+		return c.Clauses
+	}
+	clauses := make([]DispatchClause, 0, 1+len(c.AltValues))
+	clauses = append(clauses, DispatchClause{
+		Preds: []DispatchFieldPred{{
+			FieldName: c.FieldName,
+			Op:        DispatchPredRange,
+			Lo:        c.Value,
+			Hi:        c.Value,
+		}},
+	})
+	for _, v := range c.AltValues {
+		clauses = append(clauses, DispatchClause{
+			Preds: []DispatchFieldPred{{
+				FieldName: c.FieldName,
+				Op:        DispatchPredRange,
+				Lo:        v,
+				Hi:        v,
+			}},
+		})
+	}
+	return clauses
+}
+
+// ReferencedFields returns the unique parent field names constrained by c
+// in deterministic order (empty for NoCheck).
+func (c *DispatchConst) ReferencedFields() []string {
+	if c == nil || c.Type != DispatchField {
+		return nil
+	}
+	if len(c.Clauses) == 0 {
+		if c.FieldName == "" {
+			return nil
+		}
+		return []string{c.FieldName}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, cl := range c.Clauses {
+		for _, p := range cl.Preds {
+			if !seen[p.FieldName] {
+				seen[p.FieldName] = true
+				out = append(out, p.FieldName)
+			}
+		}
+	}
+	return out
+}
+
+// ReferencesField reports whether any predicate in c constrains fieldName.
+func (c *DispatchConst) ReferencesField(fieldName string) bool {
+	return slices.Contains(c.ReferencedFields(), fieldName)
+}
+
+// EqualClauses reports whether c and other have identical DNF clauses.
+func (c *DispatchConst) EqualClauses(other *DispatchConst) bool {
+	if c == nil || other == nil {
+		return c == other
+	}
+	ca, cb := c.EffectiveClauses(), other.EffectiveClauses()
+	if len(ca) != len(cb) {
+		return false
+	}
+	for i := range ca {
+		if !slices.Equal(ca[i].Preds, cb[i].Preds) {
+			return false
+		}
+	}
+	return true
 }
 
 // --- Parse state machine (within-protocol structure) ---
@@ -1334,42 +1448,57 @@ func (s *ProtocolSpec) DispatchEquivalentFor(child, other *ProtocolSpec) (bool, 
 	if ca.Type != DispatchField {
 		return true, nil
 	}
-	if ca.Value != cb.Value || ca.Bits != cb.Bits || !slices.Equal(ca.AltValues, cb.AltValues) || !dispatchFieldMasksEqual(ca.RequiredMask, cb.RequiredMask) {
-		return false, nil
-	}
-	// A masked requirement depends on another parent field. Treat parents
-	// as non-equivalent unless they are the same spec; the runtime-parent
-	// cascade will then emit each complete edge check.
-	if ca.RequiredMask != nil && s != other {
-		return false, nil
-	}
 	if s.HasVariableLayout() || other.HasVariableLayout() {
 		return false, nil
 	}
-	tail := func(p *ProtocolSpec, c *DispatchConst) (int, int, error) {
-		bitOff, bits, ok := BitOffsetIn(p.Fields, c.FieldName)
-		if !ok {
-			return 0, 0, fmt.Errorf("vocab: dispatch field %s.%s not found", p.Name, c.FieldName)
-		}
-		if bitOff%8 != 0 || bits%8 != 0 {
-			return 0, 0, fmt.Errorf("vocab: dispatch field %s.%s is not byte-aligned", p.Name, c.FieldName)
-		}
-		return bitOff/8 - SumBits(p.Fields)/8, bits / 8, nil
+	if ca.IsLegacyScalar() && cb.IsLegacyScalar() && ca.Bits != cb.Bits {
+		return false, nil
 	}
-	ta, wa, err := tail(s, ca)
+	return dispatchClausesEquivalent(s, other, ca, cb)
+}
+
+func dispatchClausesEquivalent(s, other *ProtocolSpec, ca, cb *DispatchConst) (bool, error) {
+	clausesA, clausesB := ca.EffectiveClauses(), cb.EffectiveClauses()
+	if len(clausesA) != len(clausesB) {
+		return false, nil
+	}
+	for i := range clausesA {
+		pa, pb := clausesA[i].Preds, clausesB[i].Preds
+		if len(pa) != len(pb) {
+			return false, nil
+		}
+		for j := range pa {
+			eq, err := dispatchPredEquivalent(s, other, pa[j], pb[j], ca.IsLegacyScalar(), cb.IsLegacyScalar())
+			if err != nil || !eq {
+				return eq, err
+			}
+		}
+	}
+	return true, nil
+}
+
+func dispatchPredEquivalent(s, other *ProtocolSpec, pa, pb DispatchFieldPred, legacyA, legacyB bool) (bool, error) {
+	if pa.Op != pb.Op || pa.Lo != pb.Lo || pa.Hi != pb.Hi || pa.Mask != pb.Mask {
+		return false, nil
+	}
+	ta, wa, err := dispatchFieldTailBits(s, pa.FieldName, legacyA)
 	if err != nil {
 		return false, err
 	}
-	tb, wb, err := tail(other, cb)
+	tb, wb, err := dispatchFieldTailBits(other, pb.FieldName, legacyB)
 	if err != nil {
 		return false, err
 	}
 	return ta == tb && wa == wb, nil
 }
 
-func dispatchFieldMasksEqual(a, b *DispatchFieldMask) bool {
-	if a == nil || b == nil {
-		return a == b
+func dispatchFieldTailBits(p *ProtocolSpec, fieldName string, requireByteAligned bool) (int, int, error) {
+	bitOff, bits, ok := BitOffsetIn(p.Fields, fieldName)
+	if !ok {
+		return 0, 0, fmt.Errorf("vocab: dispatch field %s.%s not found", p.Name, fieldName)
 	}
-	return *a == *b
+	if requireByteAligned && (bitOff%8 != 0 || bits%8 != 0) {
+		return 0, 0, fmt.Errorf("vocab: dispatch field %s.%s is not byte-aligned", p.Name, fieldName)
+	}
+	return bitOff - SumBits(p.Fields), bits, nil
 }

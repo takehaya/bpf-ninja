@@ -53,7 +53,7 @@ If none applies, the error is `no dispatch constant for`.
 | `DispatchSelfValidating` | The select of the child's parser block validates it. | None for a required layer. For an optional layer, `emitSelfValidationProbe` checks the validating field first. |
 
 When the parent is an alternation, `selectAltParentDispatch` collects each alternative's const.
-If the kind, field, value, width, `AltValues`, and `RequiredMask` all agree, one check is enough and `IsAltDiverged` is false.
+If the kind, DNF dispatch clauses, and parent-tail field positions and widths all agree, one check is enough and `IsAltDiverged` is false.
 If they do not agree, it sets `IsAltDiverged`, and codegen chooses the check by the number of the alternative that matched.
 In that case, if any alternative has a dispatch other than a Field dispatch, the error is `alternation alts disagree on dispatch`.
 

@@ -52,12 +52,10 @@ header erspan_v3_h {
     bit<1>  o;
 }
 
-// GRE protocol type 0x88BE carries type II and 0x22EB type III. The
-// _ALT_ suffix folds the second value into the same dispatch edge
-// (vocab/loader.go mergeAltDispatchConsts).
-@kunai_dispatch_require[field=flags, mask=0x1000]
-const bit<16> KUNAI_ERSPAN_GRE_PROTOCOL_TYPE = 0x88BE;
-const bit<16> KUNAI_ERSPAN_GRE_PROTOCOL_TYPE_ALT_TYPE3 = 0x22EB;
+// GRE protocol type 0x88BE carries type II and 0x22EB type III; GRE's
+// sequence-number bit (0x1000) separates type II from type I.
+const bool KUNAI_ERSPAN_GRE = (gre.flags & 0x1000) == 0x1000
+                           && (gre.protocol_type == 0x88BE || gre.protocol_type == 0x22EB);
 
 parser ErspanParser(packet_in pkt,
                     out erspan_h    hdr,

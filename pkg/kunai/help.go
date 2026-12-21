@@ -134,10 +134,11 @@ func dispatchChildren(parentName string, v map[string]*vocab.ProtocolSpec) []dis
 			if c.Parent != parentName {
 				continue
 			}
-			if _, ok := byField[c.FieldName]; !ok {
-				byField[c.FieldName] = map[string]struct{}{}
+			key := strings.Join(c.ReferencedFields(), ", ")
+			if _, ok := byField[key]; !ok {
+				byField[key] = map[string]struct{}{}
 			}
-			byField[c.FieldName][child.Name] = struct{}{}
+			byField[key][child.Name] = struct{}{}
 		}
 	}
 	fields := make([]string, 0, len(byField))
