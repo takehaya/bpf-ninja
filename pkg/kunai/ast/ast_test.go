@@ -55,6 +55,7 @@ func TestKindStrings(t *testing.T) {
 		{ArithConst.String(), "const"},
 		{ArithField.String(), "field"},
 		{ArithBinOp.String(), "binop"},
+		{ArithPktLen.String(), "pkt_len"},
 		{WOr.String(), "or"},
 		{WAnd.String(), "and"},
 		{WNot.String(), "not"},

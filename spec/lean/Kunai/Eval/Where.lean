@@ -340,6 +340,7 @@ def arithWidth (c : Ctx) : Arith → Except Stop (Option Nat)
   | .const _ => pure none
   | .wide _ => pure (some 128)
   | .field f => do pure (some (← resolvePath c f).width)
+  | .pktLen => pure (some 32)
   | .bin _ l r => do
     match ← arithWidth c l, ← arithWidth c r with
     | some a, some b => pure (some (max a b))
@@ -391,6 +392,7 @@ def evalArith (c : Ctx) (st : State) (env : IterEnv) (ctx : Nat) : Arith → Exc
     | .ok v => pure (some v)
     | .error r => throw (.illTyped r)
   | .field f => loadField c st env f
+  | .pktLen => pure (some (c.packetLen % (2 ^ 32)))
   | .bin op l r => do
     let wl ← arithWidth c l
     let wr ← arithWidth c r
@@ -418,7 +420,7 @@ def Where.paths : Where → List FieldPath
   | .fieldExists _ | .optionsValid _ | .action _ | .boolLit _ => []
 where
   arithPaths : Arith → List FieldPath
-    | .const _ | .wide _ => []
+    | .const _ | .wide _ | .pktLen => []
     | .field f => [f]
     | .bin _ l r => arithPaths l ++ arithPaths r
 

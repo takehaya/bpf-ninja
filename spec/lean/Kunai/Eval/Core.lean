@@ -79,6 +79,10 @@ structure Ctx where
   that differ only in bracket predicates share this context. -/
   layers : List Layer
   P : Packet
+  /-- Full packet length before `H.filterBytes` truncation, read by `pkt_len()`
+  (D-056). Defaults to `P.length` when the context is built directly without a
+  shorter filter window. -/
+  packetLen : Nat := P.length
 
 /-- `(n, m)` of `q`; `none` = `m_chain`. -/
 def quantBounds : Quant → Nat × Option Nat

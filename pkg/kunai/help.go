@@ -31,6 +31,7 @@ const SyntaxHelp = `Syntax:
                                    # (listed by --dsl-help <proto>)
   where-clause  := where <expr>    # and/or/not, + - * / % & | ^ << >>,
                                    # any(...)/all(...) over aux stacks,
+                                   # pkt_len() for packet length (Int<32>),
                                    # int<128>(n) for 128-bit constants,
                                    # NAME: constant of the compared field
   capture-clause:= capture (all|headers[+N]|<label-or-proto>[+N]|absolute N)
@@ -59,6 +60,7 @@ const ExamplesHelp = `Examples:
   eth/ipv4/tcp where tcp.options.MSS.value == 1460
   eth/ipv6/srv6/tcp where any(srv6.segments.addr == fc00::1)
   eth/ipv6/tcp where ipv6.src + int<128>(18446744073709551616) == ipv6.dst
+  where pkt_len() > 1500                       # packet length in bytes
   eth/ipv4/tcp capture headers+64
   eth/ipv4/tcp capture absolute 128
 `

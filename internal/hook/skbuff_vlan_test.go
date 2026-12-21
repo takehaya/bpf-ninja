@@ -85,3 +85,31 @@ func TestSkbOuterVlanTagHonoursPresentBit(t *testing.T) {
 		t.Errorf("without vlan_present: %d insns, want the two loads", n)
 	}
 }
+
+func TestOuterVlanLenAdjustInsns(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		v         skBuffVlan
+		wantCount int
+	}{
+		{"with-present", skBuffVlan{proto: 152, tci: 154, presentByte: 128, presentBit: 5, hasPresent: true}, 7},
+		{"without-present", skBuffVlan{proto: 156, tci: 158}, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			insns := outerVlanLenAdjustInsns(tc.v, asm.R3, asm.R2)
+			if len(insns) != tc.wantCount {
+				t.Fatalf("len = %d, want %d:\n%v", len(insns), tc.wantCount, insns)
+			}
+			for i, ins := range insns {
+				if ins.Symbol() != "" || ins.Reference() != "" {
+					t.Errorf("insn %d has symbol/reference (must use relative offsets): %v", i, ins)
+				}
+				if ins.OpCode.Class().IsJump() {
+					if int(i)+1+int(ins.Offset) != len(insns) {
+						t.Errorf("insn %d jump target = %d, want end %d: %v", i, int(i)+1+int(ins.Offset), len(insns), ins)
+					}
+				}
+			}
+		})
+	}
+}

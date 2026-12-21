@@ -477,6 +477,15 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Proposed
 - Reflected in: `pkg/kunai/protocols/isis.p4`, vectors `isis-*`, `llc-alt-snap-stp-isis-*`, `typ-isis-terminal`
 
+## D-056: the `pkt_len()` builtin (packet length)
+- Question: Filters need packet length in `where` clauses (like pcap-filter's `len`, `less`, and `greater`). How should it avoid colliding with protocol field names (`pkt_len`, `len`) and avoid truncation by the 512-byte scratch window or linear head length?
+- Decision: Add a zero-argument builtin `pkt_len()` (`Arith.pktLen`) in `where` arithmetic without adding a lexer keyword. Its type is `Int<32>`, and its value is the full packet length before the host's 512-byte scratch window or `skb_headlen()` truncation (`P.length mod 2³²`).
+- Consequence: A layer-less filter such as `where pkt_len() > 1500` keeps `NoPacketRead = true` and skips the scratch copy. It widens against narrower fields (`ipv4.total_length + 14 == pkt_len()`) and zero-extends into `Int<128>` `+` / `-`. Protocol fields named `pkt_len` keep working in `[pkt_len == ...]` and `proto.pkt_len`.
+- ABI: When `LangCaps.PacketLenFetcher` is nil, codegen reads the incoming `R9` register with `Mov32`. `bpf-ninja`'s tracing wrappers supply a fetcher reading `orig_len` (`R8`, or `hold + holdExitLen` on gated exit) and add 4 under `--tc-vlan-reinsert` when an outer VLAN tag is reinserted. Native XDP uses the default `R9`.
+- Left out: `pkt_len()` inside bracket predicates and calls with arguments.
+- Status: Decided
+- Reflected in: `Syntax.lean` `Arith.pktLen`, `Print.lean`, `Json.lean`, `Eval/Core.lean` `Ctx.packetLen`, `Eval.lean`, `Eval/Where.lean`, `Eval/Check.lean`, vectors `where-pkt-len-*`, `typ-pkt-len-overflow`; Go `ast.ArithPktLen`, `parser/where.go`, `resolve/where.go`, `resolve/typing.go`, `codegen/caps.go` `PacketLenFetcher`, `codegen/where.go`, `internal/hook/hook.go` `OuterVlanLenAdjust`, `internal/hook/{tc,socketfilter}.go`, `internal/program/{program,program_xdp,dump}.go`
+
 ## Candidate issues on the Go side (not changed in this work)
 
 The items below were handled in `fix/kunai-spec-conformance`; the text of the other findings is in `issues/`.

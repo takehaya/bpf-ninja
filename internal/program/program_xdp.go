@@ -55,14 +55,14 @@ const (
 // Caller is responsible for ensuring no XDP program is already
 // attached (see attach.InspectInterface) before calling.
 func LoadXDPNative(state *attach.InterfaceState, filterExpr string, useDSL bool, sets []*setmap.Set) (*Probe, error) {
-	// isFexit=false so kunai gets zero Capabilities — XDP-native has
-	// no observed action atom (the program decides the action, doesn't
-	// read one), same shape fentry uses.
+	// isFexit=false and pktLenR9: XDP-native has no observed action atom
+	// (the program decides the action, doesn't read one) and keeps pkt_len
+	// in R9 (R8 holds data_end).
 	var slots *pktSetSlots
 	if len(sets) > 0 {
 		slots = newPktSetSlots(sets)
 	}
-	out, err := compileFilterWithSlots(filterExpr, useDSL, false, ebpf.XDP, slots)
+	out, err := compileFilterWithMode(filterExpr, useDSL, false, false, pktLenR9, ebpf.XDP, slots)
 	if slots != nil && slots.allocErr() != nil {
 		return nil, slots.allocErr()
 	}

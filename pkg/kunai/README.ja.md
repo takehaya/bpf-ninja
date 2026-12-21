@@ -140,6 +140,9 @@ type LangCaps struct {
     // ActionFetcher: action の u32 を R3 にロードする命令列を emit する。
     // Action が non-nil のとき必須。
     ActionFetcher ActionFetcher
+    // PacketLenFetcher: `pkt_len()` 用にパケット長 (u32) を dst に読む命令列を emit する。
+    // nil のときは入口 ABI の R9 を Mov32 で読む。
+    PacketLenFetcher PacketLenFetcher
     // SetSlots: `field in @set` 述語を、抽出フィールドを格納する
     // R10 stack slot に解決する。nil で `in @set` を無効化。
     SetSlots SetSlotResolver
@@ -161,6 +164,10 @@ type HostLayout struct {
 }
 
 type ActionFetcher interface {
+    EmitFetch(dst asm.Register) asm.Instructions
+}
+
+type PacketLenFetcher interface {
     EmitFetch(dst asm.Register) asm.Instructions
 }
 

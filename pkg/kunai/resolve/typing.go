@@ -141,6 +141,8 @@ func checkArithExpr(e *ir.ArithExpr, bits int) error {
 		if e.Field == nil {
 			return errorf(e.Pos, "internal: named constant left unbound")
 		}
+	case ast.ArithPktLen:
+		// pkt_len() is typed Int<32>; nothing to validate at the leaf.
 	case ast.ArithBinOp:
 		if (e.Op == ast.ArithDiv || e.Op == ast.ArithMod) && isZeroLiteral(e.Right) {
 			return errStaticDivZero(e.Pos, e.Op)
@@ -215,6 +217,8 @@ func exprMaxFieldBits(e *ir.ArithExpr) int {
 		}
 	case ast.ArithField:
 		return e.Field.EffectiveBits()
+	case ast.ArithPktLen:
+		return 32
 	case ast.ArithBinOp:
 		l := exprMaxFieldBits(e.Left)
 		r := exprMaxFieldBits(e.Right)
@@ -461,8 +465,8 @@ func lintArithExpr(e *ir.ArithExpr) error {
 	if err := lintArithExpr(e.Right); err != nil {
 		return err
 	}
-	leftIsField := e.Left != nil && e.Left.Kind == ast.ArithField
-	rightIsField := e.Right != nil && e.Right.Kind == ast.ArithField
+	leftIsField := e.Left != nil && (e.Left.Kind == ast.ArithField || e.Left.Kind == ast.ArithPktLen)
+	rightIsField := e.Right != nil && (e.Right.Kind == ast.ArithField || e.Right.Kind == ast.ArithPktLen)
 	switch e.Op {
 	case ast.ArithAdd, ast.ArithMul:
 		if leftIsField && rightIsField {

@@ -411,6 +411,7 @@ func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets 
 	// One compile per stage: entry and exit see different packet
 	// layouts and capabilities (the verdict only exists at exit).
 	comp = make([]compiledStage, len(stages))
+	gated := len(stages) > 1
 	for i, st := range stages {
 		// DSL `field in @set` extracts packet fields into a host key buffer;
 		// build the slot resolver so kunai emits the extraction stores.
@@ -418,7 +419,11 @@ func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets 
 		if len(sets) > 0 {
 			slots = newPktSetSlots(sets)
 		}
-		out, err := compileFilterWithSlotsRaw(st.Expr, useDSL, st.IsFexit, st.RawReturn, progType, slots)
+		lenSrc := pktLenTracingR8
+		if gated && st.IsFexit {
+			lenSrc = pktLenGatedExitHold
+		}
+		out, err := compileFilterWithMode(st.Expr, useDSL, st.IsFexit, st.RawReturn, lenSrc, progType, slots)
 		if slots != nil && slots.allocErr() != nil {
 			return nil, false, false, slots.allocErr() // clearer than the downstream codegen error
 		}
@@ -984,7 +989,74 @@ func compileFilterWithSlots(expr string, useDSL, isFexit bool, progType ebpf.Pro
 	return compileFilterWithSlotsRaw(expr, useDSL, isFexit, false, progType, slots)
 }
 
+type pktLenSource int
+
+const (
+	pktLenR9 pktLenSource = iota
+	pktLenTracingR8
+	pktLenGatedExitHold
+)
+
+type tracingPacketLenFetcher struct {
+	fromHold     bool
+	vlanAdjustFn func(dst, scratch asm.Register) (asm.Instructions, error)
+}
+
+func (f tracingPacketLenFetcher) EmitFetch(dst asm.Register) asm.Instructions {
+	var insns asm.Instructions
+	if f.fromHold {
+		insns = asm.Instructions{asm.LoadMem(dst, asm.R8, holdExitLen, asm.Word)}
+	} else {
+		insns = asm.Instructions{asm.Mov.Reg32(dst, asm.R8)}
+	}
+	if f.vlanAdjustFn != nil {
+		if adj, err := f.vlanAdjustFn(dst, asm.R2); err == nil {
+			insns = append(insns, adj...)
+		}
+	}
+	return insns
+}
+
+func buildFilterCaps(h *hook.Hook, isFexit, rawReturn bool, lenSrc pktLenSource, slots *pktSetSlots) (codegen.Capabilities, error) {
+	var caps codegen.Capabilities
+	if h != nil {
+		if isFexit {
+			caps = h.FexitCaps()
+			caps.Lang.ActionFetcher = savedReturnFetcher{collapseNonZero: h.CollapseNonZeroAction && !rawReturn}
+		} else {
+			caps = h.EntryCaps()
+		}
+		var vlanAdjFn func(dst, scratch asm.Register) (asm.Instructions, error)
+		if TCVlanReinsert && h.OuterVlanTag != nil {
+			caps.Host.VlanInMetadata = false
+			if lenSrc != pktLenR9 && h.OuterVlanLenAdjust != nil {
+				if _, err := h.OuterVlanLenAdjust(asm.R3, asm.R2); err != nil {
+					return codegen.Capabilities{}, fmt.Errorf("resolving outer VLAN length adjustment: %w", err)
+				}
+				vlanAdjFn = h.OuterVlanLenAdjust
+			}
+		}
+		if lenSrc != pktLenR9 {
+			caps.Lang.PacketLenFetcher = tracingPacketLenFetcher{
+				fromHold:     lenSrc == pktLenGatedExitHold,
+				vlanAdjustFn: vlanAdjFn,
+			}
+		}
+	}
+	// DSL `field in @set`: hand kunai the host slot resolver so it can
+	// extract packet fields into the host key buffer (host does the map
+	// lookup after the filter — kunai stays map-agnostic).
+	if slots != nil {
+		caps.Lang.SetSlots = slots
+	}
+	return caps, nil
+}
+
 func compileFilterWithSlotsRaw(expr string, useDSL, isFexit, rawReturn bool, progType ebpf.ProgramType, slots *pktSetSlots) (codegen.Output, error) {
+	return compileFilterWithMode(expr, useDSL, isFexit, rawReturn, pktLenTracingR8, progType, slots)
+}
+
+func compileFilterWithMode(expr string, useDSL, isFexit, rawReturn bool, lenSrc pktLenSource, progType ebpf.ProgramType, slots *pktSetSlots) (codegen.Output, error) {
 	// Empty expression == capture everything: no filter to compile,
 	// callers wrap the zero Output with their own prologue/epilogue.
 	// Centralised here so attach modes (entry/exit/xdp) don't
@@ -992,38 +1064,23 @@ func compileFilterWithSlotsRaw(expr string, useDSL, isFexit, rawReturn bool, pro
 	if expr == "" {
 		return codegen.Output{}, nil
 	}
-	if useDSL {
-		// Per-target wrappers save the BTF-derived return in one canonical
-		// slot, allowing mixed arities to share this filter compilation.
-		var caps codegen.Capabilities
-		if h, ok := hook.ByProgramType(progType); ok {
-			if isFexit {
-				caps = h.FexitCaps()
-				caps.Lang.ActionFetcher = savedReturnFetcher{collapseNonZero: h.CollapseNonZeroAction && !rawReturn}
-			} else {
-				caps = h.EntryCaps()
-			}
-			if TCVlanReinsert && h.OuterVlanTag != nil {
-				caps.Host.VlanInMetadata = false
-			}
-		}
-		// DSL `field in @set`: hand kunai the host slot resolver so it can
-		// extract packet fields into the host key buffer (host does the map
-		// lookup after the filter — kunai stays map-agnostic).
-		if slots != nil {
-			caps.Lang.SetSlots = slots
-		}
-		out, err := kunai.Compile(expr, caps)
-		if err != nil {
-			hint := dslHintFor(expr)
-			if h, ok := hook.ByProgramType(progType); ok && h.OuterVlanTag != nil && caps.Host.VlanInMetadata && vlanInMetadataError(err) {
-				hint = "the outer VLAN tag is in skb metadata at this hook; --tc-vlan-reinsert puts it back so the filter can match it"
-			}
-			return out, fmt.Errorf("DSL filter compile failed: %w\n\nhint: %s", err, hint)
-		}
-		return out, nil
+	if !useDSL {
+		return compileCBPF(expr, progType)
 	}
-	return compileCBPF(expr, progType)
+	h, _ := hook.ByProgramType(progType)
+	caps, err := buildFilterCaps(h, isFexit, rawReturn, lenSrc, slots)
+	if err != nil {
+		return codegen.Output{}, err
+	}
+	out, err := kunai.Compile(expr, caps)
+	if err != nil {
+		hint := dslHintFor(expr)
+		if h != nil && h.OuterVlanTag != nil && caps.Host.VlanInMetadata && vlanInMetadataError(err) {
+			hint = "the outer VLAN tag is in skb metadata at this hook; --tc-vlan-reinsert puts it back so the filter can match it"
+		}
+		return out, fmt.Errorf("DSL filter compile failed: %w\n\nhint: %s", err, hint)
+	}
+	return out, nil
 }
 
 // --- eBPF program generation ---
@@ -1326,6 +1383,11 @@ func buildFilterBody(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFil
 		insns = append(insns, slots.emitPktSetKeyZeroing(pktRefs)...)
 	}
 	if len(filterOut.Main) > 0 && filterOut.Capture.NoPacketRead {
+		if filterOut.WireFrame && h != nil && h.OuterVlanLenAdjust != nil {
+			if _, err := h.OuterVlanLenAdjust(asm.R3, asm.R2); err != nil {
+				return nil, err
+			}
+		}
 		insns = append(insns, runFilterNoPacket(filterOut.Main)...)
 	} else {
 		var vlan asm.Instructions

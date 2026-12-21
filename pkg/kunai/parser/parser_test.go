@@ -735,3 +735,44 @@ func TestWhereAddressWithLeadingZeroDigits(t *testing.T) {
 		}
 	}
 }
+
+func TestParseWherePktLen(t *testing.T) {
+	f, err := Parse("where pkt_len() > 1500", "t", nil)
+	if err != nil {
+		t.Fatalf("Parse layer-less pkt_len(): %v", err)
+	}
+	if len(f.Layers) != 0 || f.Where == nil || f.Where.Kind != ast.WAtomArith || f.Where.ArithL.Kind != ast.ArithPktLen {
+		t.Fatalf("unexpected AST for layer-less pkt_len(): %+v", f)
+	}
+
+	// pkt_len is not a lexer keyword: it can still be used as a field name in
+	// brackets and qualified paths alongside pkt_len().
+	f2, err := Parse("eth[pkt_len == 1] where eth.pkt_len == pkt_len()", "t", nil)
+	if err != nil {
+		t.Fatalf("Parse field named pkt_len alongside pkt_len(): %v", err)
+	}
+	if f2.Where.ArithL.Kind != ast.ArithField || f2.Where.ArithL.Field.String() != "eth.pkt_len" || f2.Where.ArithR.Kind != ast.ArithPktLen {
+		t.Fatalf("unexpected AST for field named pkt_len alongside pkt_len(): %+v", f2.Where)
+	}
+
+	for _, good := range []string{
+		"eth/ipv4/tcp where ipv4.total_length + 14 == pkt_len()",
+		"eth/ipv4/tcp capture headers where pkt_len() > 64",
+	} {
+		if _, err := Parse(good, "t", nil); err != nil {
+			t.Errorf("Parse(%q): %v", good, err)
+		}
+	}
+
+	for _, bad := range []string{
+		"where pkt_len(1) > 0",
+		"where foo() > 0",
+		"eth/ipv4 where ipv4.total_length() > 0",
+		"eth[pkt_len() > 0]",
+		"where pkt_len() == 10.0.0.1",
+	} {
+		if _, err := Parse(bad, "t", nil); err == nil {
+			t.Errorf("Parse(%q): expected error, got nil", bad)
+		}
+	}
+}

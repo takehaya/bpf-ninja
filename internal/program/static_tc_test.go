@@ -134,7 +134,7 @@ func TestBpfStaticTCCapture(t *testing.T) {
 	old := TCVlanReinsert
 	TCVlanReinsert = true
 	defer func() { TCVlanReinsert = old }()
-	for _, expr := range []string{"", "eth/vlan[tci==100]/ipv4/tcp"} {
+	for _, expr := range []string{"", "eth/vlan[tci==100]/ipv4/tcp", "where pkt_len() > 60"} {
 		t.Run("vlan-reinsert/"+expr, func(t *testing.T) {
 			probe, err := LoadMultiPoint([]attach.Target{{Program: target, FuncName: "static_hook", Type: ebpf.SchedCLS}}, []Stage{{Expr: expr}}, nil, true, nil, EmitBoth)
 			if probe != nil {

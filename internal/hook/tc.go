@@ -12,9 +12,10 @@ import (
 var tcHook = &Hook{
 	Kind:           KindTC,
 	ProgTypes:      []ebpf.ProgramType{ebpf.SchedCLS, ebpf.SchedACT},
-	PacketPrologue: skbPacketPrologue,
-	OuterVlanTag:   skbOuterVlanTag,
-	Identity:       skbIdentity,
+	PacketPrologue:     skbPacketPrologue,
+	OuterVlanTag:       skbOuterVlanTag,
+	OuterVlanLenAdjust: skbOuterVlanLenAdjust,
+	Identity:           skbIdentity,
 	// The kernel strips the outer VLAN tag into skb metadata before
 	// either attach point runs, so the caps carry VlanInMetadata. With
 	// program.TCVlanReinsert the compile clears it and OuterVlanTag puts
@@ -97,4 +98,46 @@ func outerVlanTagInsns(v skBuffVlan) asm.Instructions {
 		)
 	}
 	return insns
+}
+
+// skbOuterVlanLenAdjust emits instructions that add 4 to dst when the skb
+// carries an outer VLAN tag that wireFrameCopy reinserts (R9 >= 12 and
+// metadata tag present). Uses only dst and scratch with forward relative
+// offsets so it is safe to inline multiple times inside kunai's where eval.
+func skbOuterVlanLenAdjust(dst, scratch asm.Register) (asm.Instructions, error) {
+	v, err := skBuffVlanOffsets()
+	if err != nil {
+		return nil, fmt.Errorf("resolving struct sk_buff VLAN members via BTF: %w", err)
+	}
+	return outerVlanLenAdjustInsns(v, dst, scratch), nil
+}
+
+func outerVlanLenAdjustInsns(v skBuffVlan, dst, scratch asm.Register) asm.Instructions {
+	if v.hasPresent {
+		skipShort := asm.JLT.Imm(asm.R9, 12, "")
+		skipShort.Offset = 6
+		skipProto := asm.JEq.Imm(scratch, 0, "")
+		skipProto.Offset = 4
+		skipAbsent := asm.JEq.Imm(scratch, 0, "")
+		skipAbsent.Offset = 1
+		return asm.Instructions{
+			skipShort,
+			asm.LoadMem(scratch, asm.R6, int16(v.proto), asm.Half),
+			skipProto,
+			asm.LoadMem(scratch, asm.R6, int16(v.presentByte), asm.Byte),
+			asm.And.Imm32(scratch, int32(1)<<v.presentBit),
+			skipAbsent,
+			asm.Add.Imm32(dst, 4),
+		}
+	}
+	skipShort := asm.JLT.Imm(asm.R9, 12, "")
+	skipShort.Offset = 3
+	skipProto := asm.JEq.Imm(scratch, 0, "")
+	skipProto.Offset = 1
+	return asm.Instructions{
+		skipShort,
+		asm.LoadMem(scratch, asm.R6, int16(v.proto), asm.Half),
+		skipProto,
+		asm.Add.Imm32(dst, 4),
+	}
 }

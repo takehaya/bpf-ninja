@@ -298,10 +298,12 @@ func TestOrigLenFlow(t *testing.T) {
 	}
 
 	type filterCase struct {
-		name  string
-		out   [2]codegen.Output // entry, exit
-		slots [2]*pktSetSlots
-		tf    filter.TargetFilters
+		name       string
+		out        [2]codegen.Output // entry, single-stage exit
+		slots      [2]*pktSetSlots
+		gatedExit  codegen.Output
+		gatedSlots *pktSetSlots
+		tf         filter.TargetFilters
 	}
 	for hn, hc := range hooks {
 		h := hc.h
@@ -326,6 +328,15 @@ func TestOrigLenFlow(t *testing.T) {
 				}
 				c.out[i] = out
 			}
+			prev := TCVlanReinsert
+			TCVlanReinsert = vlan
+			c.gatedSlots = newPktSetSlots(sets)
+			gOut, err := compileFilterWithMode(expr, true, true, false, pktLenGatedExitHold, h.ProgTypes[0], c.gatedSlots)
+			TCVlanReinsert = prev
+			if err != nil {
+				t.Fatalf("%s %q (gated exit): %v", hn, expr, err)
+			}
+			c.gatedExit = gOut
 			cases = append(cases, c)
 		}
 		for _, e := range exprs {
@@ -350,11 +361,14 @@ func TestOrigLenFlow(t *testing.T) {
 				}
 				c.out[i] = out
 			}
+			c.gatedExit = c.out[1]
 			cases = append(cases, c)
 		}
 		if hc.vlan {
 			compile("vlan-reinsert", "eth/ipv4/tcp", true)
+			compile("vlan-reinsert-pkt-len", "eth/ipv4/tcp where pkt_len() > 60", true)
 		}
+		compile("pkt-len", "where pkt_len() > 60", false)
 		for _, c := range cases {
 			for _, gateFD := range []int{0, 6} {
 				name := fmt.Sprintf("%s/%s/gate=%d", hn, c.name, gateFD)
@@ -387,7 +401,7 @@ func TestOrigLenFlow(t *testing.T) {
 					insns, err := buildGatedEntryInsns(h, c.out[0], c.tf, 4, 5, 3, 2, c.slots[0], referencedSets(c.out[0].Extractions), emit, 128, gateFD)
 					check(fmt.Sprintf("gated-entry/emit=%d", emit), false, insns, err)
 					for _, deferred := range []bool{false, true} {
-						insns, err := buildGatedExitInsns(h, c.out[1], c.tf, 1, 4, 3, 2, c.slots[1], referencedSets(c.out[1].Extractions), emit, 128, 48, gateFD, deferred)
+						insns, err := buildGatedExitInsns(h, c.gatedExit, c.tf, 1, 4, 3, 2, c.gatedSlots, referencedSets(c.gatedExit.Extractions), emit, 128, 48, gateFD, deferred)
 						check(fmt.Sprintf("gated-exit/emit=%d/deferred=%v", emit, deferred), emit != EmitEntry, insns, err)
 					}
 				}

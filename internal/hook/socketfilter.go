@@ -11,6 +11,7 @@ var socketFilterHook = &Hook{
 	ProgTypes:             []ebpf.ProgramType{ebpf.SocketFilter},
 	PacketPrologue:        skbPacketPrologue,
 	OuterVlanTag:          skbOuterVlanTag,
+	OuterVlanLenAdjust:    skbOuterVlanLenAdjust,
 	Identity:              skbIdentity,
 	EntryCaps:             skfhost.EntryCapabilities,
 	FexitCaps:             skfhost.FexitCapabilities,

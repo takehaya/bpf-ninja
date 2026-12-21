@@ -79,6 +79,13 @@ type Hook struct {
 	// the MAC addresses (spec D-008).
 	OuterVlanTag func() (asm.Instructions, error)
 
+	// OuterVlanLenAdjust, when set, emits branch-local instructions (using
+	// relative offsets, no named symbols) that add 4 to dst when the hook's
+	// metadata holds an outer VLAN tag that wireFrameCopy reinserts into
+	// the wire frame (R9 >= 12 and metadata tag present). Reads R6 (ctx)
+	// and R9 (linear length), clobbers only dst and scratch.
+	OuterVlanLenAdjust func(dst, scratch asm.Register) (asm.Instructions, error)
+
 	// EntryCaps / FexitCaps are the kunai host capabilities for fentry
 	// and fexit compiles respectively (action atoms, packet layout).
 	EntryCaps func() codegen.Capabilities

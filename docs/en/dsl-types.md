@@ -197,6 +197,8 @@ eth/ipv6/tcp where ipv6.dst - ipv6.src == int<128>(1)                      # sma
 
 A negative number such as `-1` is narrowed to the context type `Int<N>` in two's complement. In an `Int<16>` context, for example, `-1` ⤳ `0xffff`.
 
+The zero-argument builtin `pkt_len()` is an arithmetic operand in `where` clauses with fixed type `Int<32>` (D-056). It returns the full packet length (`mod 2³²`) before scratch-window truncation.
+
 ### 4.2 IPv4 literals
 
 ```

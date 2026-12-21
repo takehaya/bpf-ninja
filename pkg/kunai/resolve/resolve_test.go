@@ -1654,3 +1654,38 @@ func TestResolveExistsIndexParserAndProgrammaticGuards(t *testing.T) {
 		})
 	}
 }
+
+func TestResolvePktLenTyping(t *testing.T) {
+	v := loadVocab(t)
+	for _, good := range []string{
+		"where pkt_len() > 1500",
+		"where pkt_len() == 4294967295",
+		"where pkt_len() == -1",
+		"eth/ipv4/tcp where ipv4.total_length + 14 == pkt_len()",
+		"eth/ipv6/tcp where ipv6.src + pkt_len() == ipv6.dst",
+		"eth/ipv4/tcp where tcp.flags + pkt_len() != SYN",
+	} {
+		f, err := parser.Parse(good, "t", nil)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", good, err)
+		}
+		if _, err := Resolve(f, v, nil); err != nil {
+			t.Errorf("Resolve(%q): unexpected error: %v", good, err)
+		}
+	}
+
+	for _, bad := range []struct {
+		src, want string
+	}{
+		{"where pkt_len() == 4294967296", "bit<32>"},
+		{"eth/ipv4 where ipv4.ttl + 300 == pkt_len()", "bit<8>"},
+	} {
+		f, err := parser.Parse(bad.src, "t", nil)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", bad.src, err)
+		}
+		if _, err := Resolve(f, v, nil); err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Errorf("Resolve(%q) err = %v, want substring %q", bad.src, err, bad.want)
+		}
+	}
+}
