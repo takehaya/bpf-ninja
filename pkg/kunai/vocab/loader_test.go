@@ -29,6 +29,7 @@ func TestLoadBundledCount(t *testing.T) {
 		"esp", "pfcp", "sctp", "arp", "nsh", "erspan", "igmp",
 		"ah", "pim", "vrrp", "rarp", "pppoed", "pppoes",
 		"llc", "snap", "stp", "isis",
+		"lldp", "lacp", "bfd",
 	}
 	for _, name := range want {
 		if _, ok := specs[name]; !ok {
@@ -170,6 +171,58 @@ func TestLoadBundledLlcSnapStpIsis(t *testing.T) {
 	ipv4Snap := indexByName(specs["ipv4"].Consts)["KUNAI_IPV4_SNAP"]
 	if ipv4Snap.Type != DispatchField || ipv4Snap.Parent != "snap" || len(ipv4Snap.Clauses) != 1 || len(ipv4Snap.Clauses[0].Preds) != 2 {
 		t.Errorf("KUNAI_IPV4_SNAP = %+v; want 1 clause with 2 preds (oui + pid)", ipv4Snap)
+	}
+}
+
+func TestLoadBundledLldpLacpBfdAndEdges(t *testing.T) {
+	specs := loadBundled(t)
+
+	// 5 new SRv6 & GRE inter-layer dispatch edges.
+	for _, tc := range []struct {
+		proto, constName, parent string
+		wantVal                  uint64
+	}{
+		{"icmp6", "KUNAI_ICMP6_SRV6_NEXT_HEADER", "srv6", 58},
+		{"esp", "KUNAI_ESP_SRV6_NEXT_HEADER", "srv6", 50},
+		{"gre", "KUNAI_GRE_SRV6_NEXT_HEADER", "srv6", 47},
+		{"eth", "KUNAI_ETH_GRE_PROTOCOL_TYPE", "gre", 0x6558},
+		{"mpls", "KUNAI_MPLS_GRE_PROTOCOL_TYPE", "gre", 0x8847},
+	} {
+		d, ok := indexByName(specs[tc.proto].Consts)[tc.constName]
+		if !ok || d.Type != DispatchField || d.Parent != tc.parent || d.Value != tc.wantVal {
+			t.Errorf("%s.%s = %+v (ok=%v); want parent=%s val=%#x", tc.proto, tc.constName, d, ok, tc.parent, tc.wantVal)
+		}
+	}
+
+	lldp := specs["lldp"]
+	if lldp.IsSelfValidating() || lldp.ParseStateMachine != nil {
+		t.Errorf("lldp should be trivial and non-self-validating, got selfVal=%v machine=%v", lldp.IsSelfValidating(), lldp.ParseStateMachine)
+	}
+	if d := indexByName(lldp.Consts)["KUNAI_LLDP_ETH_ETHERTYPE"]; d.Type != DispatchField || d.Value != 0x88CC {
+		t.Errorf("KUNAI_LLDP_ETH_ETHERTYPE = %+v", d)
+	}
+	if d := indexByName(lldp.Consts)["KUNAI_LLDP_SNAP"]; d.Type != DispatchField || d.Parent != "snap" || len(d.Clauses) != 1 || len(d.Clauses[0].Preds) != 2 {
+		t.Errorf("KUNAI_LLDP_SNAP = %+v", d)
+	}
+
+	lacp := specs["lacp"]
+	if !lacp.IsSelfValidating() {
+		t.Error("lacp must be self-validating on subtype == 0x01")
+	}
+	reqs := lacp.Requires()
+	if len(reqs) != 1 || reqs[0].Field != "subtype" || len(reqs[0].Values) != 1 || reqs[0].Values[0] != 0x01 {
+		t.Errorf("lacp Requires() = %+v; want subtype in [0x01]", reqs)
+	}
+	if d := indexByName(lacp.Consts)["KUNAI_LACP_ETH_ETHERTYPE"]; d.Type != DispatchField || d.Value != 0x8809 {
+		t.Errorf("KUNAI_LACP_ETH_ETHERTYPE = %+v", d)
+	}
+
+	bfd := specs["bfd"]
+	if bfd.IsSelfValidating() || bfd.ParseStateMachine != nil {
+		t.Errorf("bfd should be trivial and non-self-validating, got selfVal=%v machine=%v", bfd.IsSelfValidating(), bfd.ParseStateMachine)
+	}
+	if d := indexByName(bfd.Consts)["KUNAI_BFD_UDP"]; d.Type != DispatchField || d.Parent != "udp" || len(d.Clauses) != 2 {
+		t.Errorf("KUNAI_BFD_UDP = %+v; want 2 DNF clauses (3784 || 4784)", d)
 	}
 }
 

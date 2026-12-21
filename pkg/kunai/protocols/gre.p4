@@ -17,7 +17,8 @@ header gre_h {
 // Dispatch from IPv4 / IPv6 via protocol number 47.
 const bit<8> KUNAI_GRE_IPV4_PROTOCOL    = 47;
 const bit<8> KUNAI_GRE_IPV6_NEXT_HEADER = 47;
-// GRE after AH (RFC 4302) in transport mode.
+// GRE after SRv6 (RFC 8754) and AH (RFC 4302) in transport mode.
+const bit<8> KUNAI_GRE_SRV6_NEXT_HEADER = 47;
 const bit<8> KUNAI_GRE_AH_NEXT_HEADER   = 47;
 
 // Flag-triggered optional sub-headers. The flag byte sits at offset 0

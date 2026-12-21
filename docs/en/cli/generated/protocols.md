@@ -10,24 +10,27 @@ Read the notes on offsets and variable-length structures together with the field
 For how to write expressions and for the details of types, see the [DSL grammar](../../dsl-grammar.md) and the [type reference](../../dsl-types.md).
 
 ```text
-Bundled protocols (33):
+Bundled protocols (36):
   ah       12 B  from ipv4, ipv6, srv6
   arp      28 B  from eth, qinq, snap, vlan
+  bfd      24 B  from udp
   cw        4 B  from mpls
   erspan    4 B  from gre
-  esp       8 B  from ah, ipv4, ipv6
-  eth      14 B  from cw, erspan, geneve, mpls, nsh, vxlan
+  esp       8 B  from ah, ipv4, ipv6, srv6
+  eth      14 B  from cw, erspan, geneve, gre, mpls, nsh, vxlan
   geneve    8 B  from udp
-  gre       4 B  from ah, ipv4, ipv6
+  gre       4 B  from ah, ipv4, ipv6, srv6
   gtp       8 B  from udp
   icmp      4 B  from ah, ipv4
-  icmp6     4 B  from ah, ipv6
+  icmp6     4 B  from ah, ipv6, srv6
   igmp      8 B  from ah, ipv4
   ipv4     20 B  from ah, eth, gre, nsh, pppoes, qinq, snap, srv6, vlan
   ipv6     40 B  from ah, eth, gre, nsh, pppoes, qinq, snap, vlan
   isis      8 B  from llc
+  lacp     46 B  from eth, qinq, snap, vlan
   llc       3 B  from eth, qinq, vlan
-  mpls      4 B  from eth, nsh, pppoes, qinq, vlan
+  lldp      2 B  from eth, qinq, snap, vlan
+  mpls      4 B  from eth, gre, nsh, pppoes, qinq, vlan
   nsh       8 B  from eth, gre, qinq, vlan
   pfcp      4 B  from udp
   pim       4 B  from ah, ipv4, ipv6, srv6
@@ -89,6 +92,46 @@ Dispatched from: eth, qinq, snap, vlan
 
 Notes:
   parser state machine (variable extension headers or self-validation)
+```
+
+## bfd
+
+```text
+bfd — header 24 bytes
+
+Fields (bit width, running byte offset):
+  version              bit<3>    @0
+  diag                 bit<5>    @0+3b
+    NONE                     = 0     (0x00)
+    TIME_EXPIRED             = 1     (0x01)
+    ECHO_FAILED              = 2     (0x02)
+    NEIGHBOR_DOWN            = 3     (0x03)
+    FORWARDING_RESET         = 4     (0x04)
+    PATH_DOWN                = 5     (0x05)
+    CONCAT_PATH_DOWN         = 6     (0x06)
+    ADMIN_DOWN               = 7     (0x07)
+    REV_CONCAT_PATH_DOWN     = 8     (0x08)
+  sta                  bit<2>    @1
+    ADMIN_DOWN               = 0     (0x0)
+    DOWN                     = 1     (0x1)
+    INIT                     = 2     (0x2)
+    UP                       = 3     (0x3)
+  flags                bit<6>    @1+2b
+    MULTIPOINT               = 1     (0x01)
+    DEMAND                   = 2     (0x02)
+    AUTH                     = 4     (0x04)
+    CPI                      = 8     (0x08)
+    FINAL                    = 16    (0x10)
+    POLL                     = 32    (0x20)
+  detect_mult          bit<8>    @2
+  length               bit<8>    @3
+  my_disc              bit<32>   @4
+  your_disc            bit<32>   @8
+  desired_min_tx       bit<32>   @12
+  required_min_rx      bit<32>   @16
+  required_min_echo_rx bit<32>   @20
+
+Dispatched from: udp
 ```
 
 ## cw
@@ -155,7 +198,7 @@ Fields (bit width, running byte offset):
   spi                  bit<32>   @0
   seq                  bit<32>   @4
 
-Dispatched from: ah, ipv4, ipv6
+Dispatched from: ah, ipv4, ipv6, srv6
 ```
 
 ## eth
@@ -168,9 +211,9 @@ Fields (bit width, running byte offset):
   src                  bit<48>   @6
   ethertype            bit<16>   @12
 
-Dispatched from: cw, erspan, geneve, mpls, nsh, vxlan
+Dispatched from: cw, erspan, geneve, gre, mpls, nsh, vxlan
 Dispatches to:
-  via ethertype    -> arp, ipv4, ipv6, llc, mpls, nsh, pppoed, pppoes, qinq, rarp, vlan
+  via ethertype    -> arp, ipv4, ipv6, lacp, llc, lldp, mpls, nsh, pppoed, pppoes, qinq, rarp, vlan
 ```
 
 ## geneve
@@ -237,10 +280,10 @@ Fields (bit width, running byte offset):
   flags                bit<16>   @0
   protocol_type        bit<16>   @2
 
-Dispatched from: ah, ipv4, ipv6
+Dispatched from: ah, ipv4, ipv6, srv6
 Dispatches to:
   via flags, protocol_type -> erspan
-  via protocol_type -> ipv4, ipv6, nsh
+  via protocol_type -> eth, ipv4, ipv6, mpls, nsh
 
 Notes:
   flag-triggered optional fields gated on byte@0
@@ -364,7 +407,7 @@ Fields (bit width, running byte offset):
   code                 bit<8>    @1
   checksum             bit<16>   @2
 
-Dispatched from: ah, ipv6
+Dispatched from: ah, ipv6, srv6
 ```
 
 ## igmp
@@ -510,6 +553,58 @@ Notes:
   parser state machine (variable extension headers or self-validation)
 ```
 
+## lacp
+
+```text
+lacp — header 46 bytes minimum (variable layout, see Notes)
+
+Fields (bit width, running byte offset):
+  subtype              bit<8>    @0
+  version              bit<8>    @1
+  actor_tlv_type       bit<8>    @2
+  actor_info_len       bit<8>    @3
+  actor_sys_priority   bit<16>   @4
+  actor_sys            bit<48>   @6
+  actor_key            bit<16>   @12
+  actor_port_priority  bit<16>   @14
+  actor_port           bit<16>   @16
+  actor_state          bit<8>    @18
+    ACTIVITY                 = 1     (0x01)
+    TIMEOUT                  = 2     (0x02)
+    AGGREGATION              = 4     (0x04)
+    SYNCHRONIZATION          = 8     (0x08)
+    COLLECTING               = 16    (0x10)
+    DISTRIBUTING             = 32    (0x20)
+    DEFAULTED                = 64    (0x40)
+    EXPIRED                  = 128   (0x80)
+  actor_reserved       bit<24>   @19
+  partner_tlv_type     bit<8>    @22
+  partner_info_len     bit<8>    @23
+  partner_sys_priority bit<16>   @24
+  partner_sys          bit<48>   @26
+  partner_key          bit<16>   @32
+  partner_port_priority bit<16>   @34
+  partner_port         bit<16>   @36
+  partner_state        bit<8>    @38
+    ACTIVITY                 = 1     (0x01)
+    TIMEOUT                  = 2     (0x02)
+    AGGREGATION              = 4     (0x04)
+    SYNCHRONIZATION          = 8     (0x08)
+    COLLECTING               = 16    (0x10)
+    DISTRIBUTING             = 32    (0x20)
+    DEFAULTED                = 64    (0x40)
+    EXPIRED                  = 128   (0x80)
+  partner_reserved     bit<24>   @39
+  collector_tlv_type   bit<8>    @42
+  collector_info_len   bit<8>    @43
+  collector_max_delay  bit<16>   @44
+
+Dispatched from: eth, qinq, snap, vlan
+
+Notes:
+  parser state machine (variable extension headers or self-validation)
+```
+
 ## llc
 
 ```text
@@ -552,6 +647,28 @@ Notes:
   parser state machine (variable extension headers or self-validation)
 ```
 
+## lldp
+
+```text
+lldp — header 2 bytes
+
+Fields (bit width, running byte offset):
+  tlv_type             bit<7>    @0
+    END                      = 0     (0x00)
+    CHASSIS_ID               = 1     (0x01)
+    PORT_ID                  = 2     (0x02)
+    TTL                      = 3     (0x03)
+    PORT_DESC                = 4     (0x04)
+    SYS_NAME                 = 5     (0x05)
+    SYS_DESC                 = 6     (0x06)
+    SYS_CAP                  = 7     (0x07)
+    MGMT_ADDR                = 8     (0x08)
+    ORG_SPECIFIC             = 127   (0x7f)
+  tlv_len              bit<9>    @0+7b
+
+Dispatched from: eth, qinq, snap, vlan
+```
+
 ## mpls
 
 ```text
@@ -563,7 +680,7 @@ Fields (bit width, running byte offset):
   s                    bit<1>    @2+7b
   ttl                  bit<8>    @3
 
-Dispatched from: eth, nsh, pppoes, qinq, vlan
+Dispatched from: eth, gre, nsh, pppoes, qinq, vlan
 Dispatches to:
   via              -> cw, eth
 ```
@@ -729,7 +846,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: eth, vlan
 Dispatches to:
-  via ethertype    -> arp, ipv4, ipv6, llc, mpls, nsh, pppoed, pppoes, rarp, vlan
+  via ethertype    -> arp, ipv4, ipv6, lacp, llc, lldp, mpls, nsh, pppoed, pppoes, rarp, vlan
 ```
 
 ## rarp
@@ -807,7 +924,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: llc
 Dispatches to:
-  via oui, pid     -> arp, ipv4, ipv6, rarp, vlan
+  via oui, pid     -> arp, ipv4, ipv6, lacp, lldp, rarp, vlan
 ```
 
 ## srv6
@@ -834,7 +951,7 @@ Aux header stacks:
 
 Dispatched from: ipv6
 Dispatches to:
-  via next_header  -> ah, ipv4, pim, sctp, tcp, udp
+  via next_header  -> ah, esp, gre, icmp6, ipv4, pim, sctp, tcp, udp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -1010,7 +1127,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: ah, ipv4, ipv6, srv6
 Dispatches to:
-  via dport        -> geneve, gtp, pfcp, vxlan
+  via dport        -> bfd, geneve, gtp, pfcp, vxlan
 ```
 
 ## vlan
@@ -1024,7 +1141,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: eth, qinq, snap
 Dispatches to:
-  via ethertype    -> arp, ipv4, ipv6, llc, mpls, nsh, pppoed, pppoes, qinq, rarp
+  via ethertype    -> arp, ipv4, ipv6, lacp, llc, lldp, mpls, nsh, pppoed, pppoes, qinq, rarp
 ```
 
 ## vrrp

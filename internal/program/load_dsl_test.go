@@ -332,6 +332,18 @@ var dslEntryExprs = []string{
 	"eth/llc/isis",
 	"eth/llc/isis[pdu_type in [L1_LAN_IIH, PTP_IIH, L1_LSP, L1_CSNP, L1_PSNP]]",
 	"eth/llc/(snap|stp|isis)",
+	// SRv6 & GRE inter-layer dispatch edges plus LLDP, LACP, and BFD (D-057..D-060).
+	"eth/ipv6/srv6/icmp6[type == ECHO_REQUEST]",
+	"eth/ipv6/srv6/esp[spi == 0x11223344]",
+	"eth/ipv6/srv6/gre/ipv4/tcp[dport == 443]",
+	"eth/ipv4/gre/eth/ipv4/tcp[dport == 443]",
+	"eth/ipv4/gre/mpls+/ipv4/tcp[dport == 443]",
+	"eth/lldp[tlv_type == CHASSIS_ID]",
+	"eth/llc/snap/lldp",
+	"eth/lacp[actor_sys == 00:11:22:33:44:55] where lacp.actor_state & SYNCHRONIZATION != 0",
+	"eth/vlan?/lacp where lacp.partner_state & COLLECTING != 0",
+	"eth/ipv4/udp/bfd[sta == UP] where bfd.flags & POLL != 0",
+	"eth/ipv6/udp/bfd[diag == NEIGHBOR_DOWN]",
 }
 
 // dslExitExprs covers fexit-specific constructs (action atoms) plus a
