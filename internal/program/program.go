@@ -1000,9 +1000,10 @@ const (
 type tracingPacketLenFetcher struct {
 	fromHold     bool
 	vlanAdjustFn func(dst, scratch asm.Register) (asm.Instructions, error)
+	err          error
 }
 
-func (f tracingPacketLenFetcher) EmitFetch(dst asm.Register) asm.Instructions {
+func (f *tracingPacketLenFetcher) EmitFetch(dst asm.Register) asm.Instructions {
 	var insns asm.Instructions
 	if f.fromHold {
 		insns = asm.Instructions{asm.LoadMem(dst, asm.R8, holdExitLen, asm.Word)}
@@ -1010,15 +1011,21 @@ func (f tracingPacketLenFetcher) EmitFetch(dst asm.Register) asm.Instructions {
 		insns = asm.Instructions{asm.Mov.Reg32(dst, asm.R8)}
 	}
 	if f.vlanAdjustFn != nil {
-		if adj, err := f.vlanAdjustFn(dst, asm.R2); err == nil {
-			insns = append(insns, adj...)
+		adj, err := f.vlanAdjustFn(dst, asm.R2)
+		if err != nil {
+			if f.err == nil {
+				f.err = fmt.Errorf("resolving outer VLAN length adjustment: %w", err)
+			}
+			return insns
 		}
+		insns = append(insns, adj...)
 	}
 	return insns
 }
 
-func buildFilterCaps(h *hook.Hook, isFexit, rawReturn bool, lenSrc pktLenSource, slots *pktSetSlots) (codegen.Capabilities, error) {
+func buildFilterCaps(h *hook.Hook, isFexit, rawReturn bool, lenSrc pktLenSource, slots *pktSetSlots) (codegen.Capabilities, *tracingPacketLenFetcher) {
 	var caps codegen.Capabilities
+	var lenFetcher *tracingPacketLenFetcher
 	if h != nil {
 		if isFexit {
 			caps = h.FexitCaps()
@@ -1030,17 +1037,15 @@ func buildFilterCaps(h *hook.Hook, isFexit, rawReturn bool, lenSrc pktLenSource,
 		if TCVlanReinsert && h.OuterVlanTag != nil {
 			caps.Host.VlanInMetadata = false
 			if lenSrc != pktLenR9 && h.OuterVlanLenAdjust != nil {
-				if _, err := h.OuterVlanLenAdjust(asm.R3, asm.R2); err != nil {
-					return codegen.Capabilities{}, fmt.Errorf("resolving outer VLAN length adjustment: %w", err)
-				}
 				vlanAdjFn = h.OuterVlanLenAdjust
 			}
 		}
 		if lenSrc != pktLenR9 {
-			caps.Lang.PacketLenFetcher = tracingPacketLenFetcher{
+			lenFetcher = &tracingPacketLenFetcher{
 				fromHold:     lenSrc == pktLenGatedExitHold,
 				vlanAdjustFn: vlanAdjFn,
 			}
+			caps.Lang.PacketLenFetcher = lenFetcher
 		}
 	}
 	// DSL `field in @set`: hand kunai the host slot resolver so it can
@@ -1049,7 +1054,7 @@ func buildFilterCaps(h *hook.Hook, isFexit, rawReturn bool, lenSrc pktLenSource,
 	if slots != nil {
 		caps.Lang.SetSlots = slots
 	}
-	return caps, nil
+	return caps, lenFetcher
 }
 
 func compileFilterWithSlotsRaw(expr string, useDSL, isFexit, rawReturn bool, progType ebpf.ProgramType, slots *pktSetSlots) (codegen.Output, error) {
@@ -1068,10 +1073,7 @@ func compileFilterWithMode(expr string, useDSL, isFexit, rawReturn bool, lenSrc 
 		return compileCBPF(expr, progType)
 	}
 	h, _ := hook.ByProgramType(progType)
-	caps, err := buildFilterCaps(h, isFexit, rawReturn, lenSrc, slots)
-	if err != nil {
-		return codegen.Output{}, err
-	}
+	caps, lenFetcher := buildFilterCaps(h, isFexit, rawReturn, lenSrc, slots)
 	out, err := kunai.Compile(expr, caps)
 	if err != nil {
 		hint := dslHintFor(expr)
@@ -1079,6 +1081,9 @@ func compileFilterWithMode(expr string, useDSL, isFexit, rawReturn bool, lenSrc 
 			hint = "the outer VLAN tag is in skb metadata at this hook; --tc-vlan-reinsert puts it back so the filter can match it"
 		}
 		return out, fmt.Errorf("DSL filter compile failed: %w\n\nhint: %s", err, hint)
+	}
+	if lenFetcher != nil && lenFetcher.err != nil {
+		return codegen.Output{}, lenFetcher.err
 	}
 	return out, nil
 }

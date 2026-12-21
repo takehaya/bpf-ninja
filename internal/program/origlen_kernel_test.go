@@ -160,7 +160,8 @@ func TestBpfOrigLen(t *testing.T) {
 }
 
 // TestBpfOrigLenXDPFrags pins a known limit: at a frags-aware XDP target,
-// orig_len counts only the linear part (the shortcut in hook.xdpPacketPrologue).
+// orig_len (and thus pkt_len()) counts only the linear part (the shortcut in
+// hook.xdpPacketPrologue).
 func TestBpfOrigLenXDPFrags(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 	const wire = 9000
@@ -191,6 +192,34 @@ func TestBpfOrigLenXDPFrags(t *testing.T) {
 	if p := pkts[0]; len(p.Data) >= wire || p.OrigLen != uint32(len(p.Data)) {
 		t.Fatalf("caplen %d orig_len %d: want both the linear length, below %d", len(p.Data), p.OrigLen, wire)
 	}
+	_ = probe.Close()
+
+	// pkt_len() sees the same linear-only orig_len: < 9000 matches, == 9000 rejects.
+	matchProbe := loadProbeOrFail(t, prog, fn.Name, "where pkt_len() < 9000", false, true)
+	matchDrain := collectShards(t, matchProbe.InnerMaps)
+	if _, err := prog.Run(&ebpf.RunOptions{Data: make([]byte, wire)}); err != nil {
+		t.Fatalf("prog.Run (pkt_len < 9000): %v", err)
+	}
+	if err := matchProbe.Barrier(); err != nil {
+		t.Fatal(err)
+	}
+	if got := flatten(matchDrain()); len(got) != 1 {
+		t.Fatalf("pkt_len() < 9000 captured %d records, want 1 (linear-only limit)", len(got))
+	}
+	_ = matchProbe.Close()
+
+	rejectProbe := loadProbeOrFail(t, prog, fn.Name, "where pkt_len() == 9000", false, true)
+	rejectDrain := collectShards(t, rejectProbe.InnerMaps)
+	if _, err := prog.Run(&ebpf.RunOptions{Data: make([]byte, wire)}); err != nil {
+		t.Fatalf("prog.Run (pkt_len == 9000): %v", err)
+	}
+	if err := rejectProbe.Barrier(); err != nil {
+		t.Fatal(err)
+	}
+	if got := flatten(rejectDrain()); len(got) != 0 {
+		t.Fatalf("pkt_len() == 9000 captured %d records, want 0 (linear-only limit)", len(got))
+	}
+	_ = rejectProbe.Close()
 }
 
 func flatten(shards map[int][]capture.Packet) []capture.Packet {

@@ -481,7 +481,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 論点: pcap-filter の `len` / `less` / `greater` 相当としてパケット長を `where` 式で扱いたい。名前がプロトコル側のフィールド名 (`pkt_len`、`len`) と衝突せず、512 byte の scratch 窓や線形ヘッド長で切り詰められない値をどう定義するか。
 - 決定: レキサ予約語を増やさず、0 引数の組み込み関数 `pkt_len()` を `where` 算術式の項 (`Arith.pktLen`) として導入する。型は `Int<32>`、値は host の 512 byte scratch 窓や `skb_headlen()` で切る前のパケット全長 (`P.length mod 2³²`) とする。
 - 帰結: レイヤ無しの `where pkt_len() > 1500` は `NoPacketRead = true` のまま scratch コピー無しで動く。`ipv4.total_length + 14 == pkt_len()` のように幅の違うフィールドとも通常どおり拡張して比較でき、`Int<128>` との `+` / `-` でもゼロ拡張される。プロトコル側の `proto[pkt_len == ...]` や `proto.pkt_len` とは衝突しない。
-- ABI: `LangCaps.PacketLenFetcher` が nil のときは入口 ABI の `R9` を `Mov32` で読む。`bpf-ninja` の tracing 経路では `orig_len` (`R8`、gated exit は `hold + holdExitLen`) を読み、`--tc-vlan-reinsert` 有効時は外側 VLAN タグが再挿入されたフレームに `+4` を加える。XDP native は既定の `R9` を使う。
+- ABI: `LangCaps.PacketLenFetcher` が nil のときは入口 ABI の `R9` を `Mov32` で読む。`bpf-ninja` の tracing 経路では `orig_len` (`R8`、gated exit は `hold + holdExitLen`) を読み、`--tc-vlan-reinsert` 有効時は外側 VLAN タグが再挿入されたフレームに `+4` を加える。XDP native は既定の `R9` を使う。なお multi-buffer XDP (`BPF_F_XDP_HAS_FRAGS`) の tracing 対象では `orig_len` と同じく線形部の長さだけを数える（既知の制限、`TestBpfOrigLenXDPFrags`）。
 - 省いたもの: bracket predicate 内での `pkt_len()` と引数付きの呼び出し。
 - 状態: 決定
 - 反映先: `Syntax.lean` `Arith.pktLen`, `Print.lean`, `Json.lean`, `Eval/Core.lean` `Ctx.packetLen`, `Eval.lean`, `Eval/Where.lean`, `Eval/Check.lean`, vectors `where-pkt-len-*`, `typ-pkt-len-overflow`; Go `ast.ArithPktLen`, `parser/where.go`, `resolve/where.go`, `resolve/typing.go`, `codegen/caps.go` `PacketLenFetcher`, `codegen/where.go`, `internal/hook/hook.go` `OuterVlanLenAdjust`, `internal/hook/{tc,socketfilter}.go`, `internal/program/{program,program_xdp,dump}.go`

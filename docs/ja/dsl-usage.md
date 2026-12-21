@@ -267,7 +267,7 @@ where pkt_len() > 1500                                    # 1500 byte 超のパ�
 eth/ipv4/tcp where ipv4.total_length + 14 != pkt_len()    # IPv4 長とフレーム長の不一致
 ```
 
-`--tc-vlan-reinsert` 有効時にメタデータの外側 VLAN タグが戻されたフレームでは、再挿入した 4 byte を含む wire 長を返します。`pkt_len` は予約語ではないため、独自 `.p4` プロトコルのフィールド名としてもそのまま使えます。
+`--tc-vlan-reinsert` 有効時にメタデータの外側 VLAN タグが戻されたフレームでは、再挿入した 4 byte を含む wire 長を返します。multi-buffer XDP (`BPF_F_XDP_HAS_FRAGS`) の tracing 対象では、`orig_len` と同じく線形部の長さだけを数えます。`pkt_len` は予約語ではないため、独自 `.p4` プロトコルのフィールド名としてもそのまま使えます。
 
 #### 読めるのはパケットの先頭 512 byte まで
 

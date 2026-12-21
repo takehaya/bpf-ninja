@@ -267,7 +267,7 @@ where pkt_len() > 1500                                    # packets longer than 
 eth/ipv4/tcp where ipv4.total_length + 14 != pkt_len()    # mismatch with IPv4 total length
 ```
 
-With `--tc-vlan-reinsert`, frames whose metadata outer VLAN tag is reinserted include those 4 bytes. Because `pkt_len` is not a lexer keyword, custom `.p4` protocols can still declare fields named `pkt_len`.
+With `--tc-vlan-reinsert`, frames whose metadata outer VLAN tag is reinserted include those 4 bytes. On multi-buffer XDP (`BPF_F_XDP_HAS_FRAGS`) tracing targets, `pkt_len()` counts only the linear segment (matching `orig_len`). Because `pkt_len` is not a lexer keyword, custom `.p4` protocols can still declare fields named `pkt_len`.
 
 #### Only the first 512 bytes of a packet can be read
 

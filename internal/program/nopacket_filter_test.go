@@ -1,13 +1,20 @@
 package program
 
 import (
+	"errors"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
+	"github.com/cilium/ebpf/ringbuf"
 	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/capture"
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/hook"
+	"github.com/takehaya/bpf-ninja/internal/testutil"
+	"github.com/takehaya/bpf-ninja/pkg/kunai"
 )
 
 func TestNoPacketReadSkipsScratch(t *testing.T) {
@@ -113,13 +120,47 @@ func TestNoPacketReadPktLenSkipsScratchAndModes(t *testing.T) {
 		prev := TCVlanReinsert
 		TCVlanReinsert = true
 		defer func() { TCVlanReinsert = prev }()
-		out, err := compileFilterWithMode("where pkt_len() > 60", true, false, false, pktLenTracingR8, ebpf.SchedCLS, nil)
-		if err != nil {
-			t.Fatalf("compileFilterWithMode(tc reinsert pkt_len): %v", err)
-		}
-		if _, err := buildFilterBody(staticTCHook(tc, "static_hook"), out, filter.TargetFilters{}, 0, nil, nil, nil); err == nil {
+		wireOut := comp[0].out
+		wireOut.WireFrame = true
+		if _, err := buildFilterBody(staticTCHook(tc, "static_hook"), wireOut, filter.TargetFilters{}, 0, nil, nil, nil); err == nil {
 			t.Fatalf("staticTCHook accepted NoPacketRead=true wire-frame filter under TCVlanReinsert")
 		}
+	}
+}
+
+func TestBuildFilterCapsLazyOuterVlanLenAdjust(t *testing.T) {
+	prev := TCVlanReinsert
+	TCVlanReinsert = true
+	defer func() { TCVlanReinsert = prev }()
+
+	sentinel := errors.New("no kernel BTF")
+	calls := 0
+	tc, ok := hook.ByName(hook.KindTC)
+	if !ok {
+		t.Fatal("missing tc hook")
+	}
+	h := *tc
+	h.OuterVlanLenAdjust = func(asm.Register, asm.Register) (asm.Instructions, error) {
+		calls++
+		return nil, sentinel
+	}
+
+	// Filters without pkt_len() must not trigger OuterVlanLenAdjust (and thus BTF).
+	caps, lf := buildFilterCaps(&h, false, false, pktLenTracingR8, nil)
+	if _, err := kunai.Compile("eth/vlan/ipv4/tcp", caps); err != nil {
+		t.Fatalf("kunai.Compile without pkt_len(): %v", err)
+	}
+	if calls != 0 || lf.err != nil {
+		t.Fatalf("OuterVlanLenAdjust invoked without pkt_len(): calls=%d err=%v", calls, lf.err)
+	}
+
+	// Filters using pkt_len() must invoke OuterVlanLenAdjust and surface its error.
+	caps, lf = buildFilterCaps(&h, false, false, pktLenTracingR8, nil)
+	if _, err := kunai.Compile("eth/vlan/ipv4/tcp where pkt_len() > 64", caps); err != nil {
+		t.Fatalf("kunai.Compile with pkt_len(): %v", err)
+	}
+	if calls == 0 || !errors.Is(lf.err, sentinel) {
+		t.Fatalf("OuterVlanLenAdjust error not recorded for pkt_len(): calls=%d err=%v", calls, lf.err)
 	}
 }
 
@@ -164,39 +205,49 @@ func TestBpfNoPacketReadPktLenVerifiesAndMatches(t *testing.T) {
 }
 
 func TestBpfXDPNativePktLenVerifies(t *testing.T) {
-	// Skip when unprivileged (same guard as loadDummyXDP).
-	_ = loadDummyXDP(t)
-	out, err := compileFilterWithMode("eth/ipv4/tcp where pkt_len() == 64", true, false, false, pktLenR9, ebpf.XDP, nil)
+	testutil.SkipIfNotRoot(t)
+	prog, ring, _ := loadXDPNative(t, "eth/ipv4/tcp where pkt_len() == 64", true)
+	rd, err := ringbuf.NewReader(ring)
 	if err != nil {
-		t.Fatalf("compileFilterWithMode: %v", err)
+		t.Fatalf("ringbuf reader: %v", err)
 	}
-	outer, inner, err := createShardedRingbuf("xdp_pktlen_test")
+	defer func() { _ = rd.Close() }()
+
+	// Matching 64-byte frame must pass XDP_PASS and emit a capture record.
+	matchPkt := tcpPacket(0x52, 1234, 443)
+	out := make([]byte, len(matchPkt)+64)
+	ret, _, err := runXDPOnce(prog, matchPkt, out)
 	if err != nil {
-		t.Fatalf("createShardedRingbuf: %v", err)
-	}
-	defer func() {
-		_ = outer.Close()
-		for _, m := range inner {
-			_ = m.Close()
-		}
-	}()
-	insns := buildXDPNativeInsns(out, outer.FD(), nil, 0, 0)
-	xdpProg, err := ebpf.NewProgram(&ebpf.ProgramSpec{
-		Name:         "bpfninja_pktlen",
-		Type:         ebpf.XDP,
-		Instructions: insns,
-		License:      "GPL",
-	})
-	if err != nil {
-		t.Fatalf("ebpf.NewProgram(XDP native pkt_len): %v", err)
-	}
-	defer func() { _ = xdpProg.Close() }()
-	pkt := tcpPacket(0x52, 1234, 443)
-	ret, err := xdpProg.Run(&ebpf.RunOptions{Data: pkt})
-	if err != nil {
-		t.Fatalf("xdpProg.Run: %v", err)
+		t.Fatalf("runXDPOnce(match): %v", err)
 	}
 	if ret != uint32(xdpPass) {
-		t.Fatalf("xdpProg ret = %d, want %d", ret, xdpPass)
+		t.Fatalf("xdpProg match ret = %d, want %d", ret, xdpPass)
+	}
+	rd.SetDeadline(time.Now().Add(time.Second))
+	rec, err := rd.Read()
+	if err != nil {
+		t.Fatalf("matching 64-byte frame produced no capture record: %v", err)
+	}
+	gotPkt, err := capture.ParseRawSample(rec.RawSample)
+	if err != nil {
+		t.Fatalf("ParseRawSample: %v", err)
+	}
+	if len(gotPkt.Data) != len(matchPkt) {
+		t.Fatalf("captured len = %d, want %d", len(gotPkt.Data), len(matchPkt))
+	}
+
+	// Non-matching 80-byte frame must still return XDP_PASS and emit no record.
+	rejectPkt := append(tcpPacket(0x53, 1234, 443), make([]byte, 16)...)
+	out = make([]byte, len(rejectPkt)+64)
+	ret, _, err = runXDPOnce(prog, rejectPkt, out)
+	if err != nil {
+		t.Fatalf("runXDPOnce(reject): %v", err)
+	}
+	if ret != uint32(xdpPass) {
+		t.Fatalf("xdpProg reject ret = %d, want %d", ret, xdpPass)
+	}
+	rd.SetDeadline(time.Now().Add(200 * time.Millisecond))
+	if rec, err := rd.Read(); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("non-matching 80-byte frame unexpectedly captured (len=%d, err=%v)", len(rec.RawSample), err)
 	}
 }
