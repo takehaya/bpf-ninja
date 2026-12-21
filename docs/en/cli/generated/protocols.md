@@ -10,9 +10,9 @@ Read the notes on offsets and variable-length structures together with the field
 For how to write expressions and for the details of types, see the [DSL grammar](../../dsl-grammar.md) and the [type reference](../../dsl-types.md).
 
 ```text
-Bundled protocols (29):
+Bundled protocols (33):
   ah       12 B  from ipv4, ipv6, srv6
-  arp      28 B  from eth, qinq, vlan
+  arp      28 B  from eth, qinq, snap, vlan
   cw        4 B  from mpls
   erspan    4 B  from gre
   esp       8 B  from ah, ipv4, ipv6
@@ -23,8 +23,10 @@ Bundled protocols (29):
   icmp      4 B  from ah, ipv4
   icmp6     4 B  from ah, ipv6
   igmp      8 B  from ah, ipv4
-  ipv4     20 B  from ah, eth, gre, nsh, pppoes, qinq, srv6, vlan
-  ipv6     40 B  from ah, eth, gre, nsh, pppoes, qinq, vlan
+  ipv4     20 B  from ah, eth, gre, nsh, pppoes, qinq, snap, srv6, vlan
+  ipv6     40 B  from ah, eth, gre, nsh, pppoes, qinq, snap, vlan
+  isis      8 B  from llc
+  llc       3 B  from eth, qinq, vlan
   mpls      4 B  from eth, nsh, pppoes, qinq, vlan
   nsh       8 B  from eth, gre, qinq, vlan
   pfcp      4 B  from udp
@@ -32,12 +34,14 @@ Bundled protocols (29):
   pppoed    6 B  from eth, qinq, vlan
   pppoes    8 B  from eth, qinq, vlan
   qinq      4 B  from eth, vlan
-  rarp     28 B  from eth, qinq, vlan
+  rarp     28 B  from eth, qinq, snap, vlan
   sctp     12 B  from ah, ipv4, ipv6, srv6
+  snap      5 B  from llc
   srv6      8 B  from ipv6
+  stp       4 B  from llc
   tcp      20 B  from ah, ipv4, ipv6, srv6
   udp       8 B  from ah, ipv4, ipv6, srv6
-  vlan      4 B  from eth, qinq
+  vlan      4 B  from eth, qinq, snap
   vrrp      8 B  from ah, ipv4, ipv6
   vxlan     8 B  from udp
 ```
@@ -81,7 +85,7 @@ Fields (bit width, running byte offset):
   tha                  bit<48>   @18
   tpa                  bit<32>   @24
 
-Dispatched from: eth, qinq, vlan
+Dispatched from: eth, qinq, snap, vlan
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -166,7 +170,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: cw, erspan, geneve, mpls, nsh, vxlan
 Dispatches to:
-  via ethertype    -> arp, ipv4, ipv6, mpls, nsh, pppoed, pppoes, qinq, rarp, vlan
+  via ethertype    -> arp, ipv4, ipv6, llc, mpls, nsh, pppoed, pppoes, qinq, rarp, vlan
 ```
 
 ## geneve
@@ -435,7 +439,7 @@ Options walk (parsed by parser block, 2 named options):
     pointer              bit<8>    @2
     use: ipv4.options.RR.<field>
 
-Dispatched from: ah, eth, gre, nsh, pppoes, qinq, srv6, vlan
+Dispatched from: ah, eth, gre, nsh, pppoes, qinq, snap, srv6, vlan
 Dispatches to:
   via protocol     -> ah, esp, gre, icmp, igmp, pim, sctp, tcp, udp, vrrp
 
@@ -467,9 +471,82 @@ Aux header stacks:
          where any(ipv6.exts.<field> == X)  quantifier (∃)
          where all(ipv6.exts.<field> == X)  quantifier (∀)
 
-Dispatched from: ah, eth, gre, nsh, pppoes, qinq, vlan
+Dispatched from: ah, eth, gre, nsh, pppoes, qinq, snap, vlan
 Dispatches to:
   via next_header  -> ah, esp, gre, icmp6, pim, sctp, srv6, tcp, udp, vrrp
+
+Notes:
+  parser state machine (variable extension headers or self-validation)
+```
+
+## isis
+
+```text
+isis — header 8 bytes minimum (variable layout, see Notes)
+
+Fields (bit width, running byte offset):
+  nlpid                bit<8>    @0
+  hdr_len              bit<8>    @1
+  version              bit<8>    @2
+  id_len               bit<8>    @3
+  reserved             bit<3>    @4
+  pdu_type             bit<5>    @4+3b
+    L1_LAN_IIH               = 15    (0x0f)
+    L2_LAN_IIH               = 16    (0x10)
+    PTP_IIH                  = 17    (0x11)
+    L1_LSP                   = 18    (0x12)
+    L2_LSP                   = 20    (0x14)
+    L1_CSNP                  = 24    (0x18)
+    L2_CSNP                  = 25    (0x19)
+    L1_PSNP                  = 26    (0x1a)
+    L2_PSNP                  = 27    (0x1b)
+  pdu_version          bit<8>    @5
+  reserved2            bit<8>    @6
+  max_area_addrs       bit<8>    @7
+
+Dispatched from: llc
+
+Notes:
+  parser state machine (variable extension headers or self-validation)
+```
+
+## llc
+
+```text
+llc — header 3 bytes minimum (variable layout, see Notes)
+
+Fields (bit width, running byte offset):
+  dsap                 bit<8>    @0
+    NULL                     = 0     (0x00)
+    STP                      = 66    (0x42)
+    SNAP                     = 170   (0xaa)
+    IPX                      = 224   (0xe0)
+    NETBIOS                  = 240   (0xf0)
+    OSI                      = 254   (0xfe)
+    GLOBAL                   = 255   (0xff)
+  ssap                 bit<8>    @1
+    NULL                     = 0     (0x00)
+    STP                      = 66    (0x42)
+    SNAP                     = 170   (0xaa)
+    IPX                      = 224   (0xe0)
+    NETBIOS                  = 240   (0xf0)
+    OSI                      = 254   (0xfe)
+    GLOBAL                   = 255   (0xff)
+  ctrl                 bit<8>    @2
+    RR                       = 1     (0x01)
+    UI                       = 3     (0x03)
+    RNR                      = 5     (0x05)
+    REJ                      = 9     (0x09)
+    DISC                     = 67    (0x43)
+    UA                       = 99    (0x63)
+    SABME                    = 111   (0x6f)
+    FRMR                     = 135   (0x87)
+    XID                      = 175   (0xaf)
+    TEST                     = 227   (0xe3)
+
+Dispatched from: eth, qinq, vlan
+Dispatches to:
+  via dsap, ssap, ctrl -> isis, snap, stp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -652,7 +729,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: eth, vlan
 Dispatches to:
-  via ethertype    -> arp, ipv4, ipv6, mpls, nsh, pppoed, pppoes, rarp, vlan
+  via ethertype    -> arp, ipv4, ipv6, llc, mpls, nsh, pppoed, pppoes, rarp, vlan
 ```
 
 ## rarp
@@ -673,7 +750,7 @@ Fields (bit width, running byte offset):
   tha                  bit<48>   @18
   tpa                  bit<32>   @24
 
-Dispatched from: eth, qinq, vlan
+Dispatched from: eth, qinq, snap, vlan
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -716,6 +793,23 @@ Notes:
   parser state machine (variable extension headers or self-validation)
 ```
 
+## snap
+
+```text
+snap — header 5 bytes
+
+Fields (bit width, running byte offset):
+  oui                  bit<24>   @0
+    ETHERNET                 = 0     (0x000000)
+    CISCO                    = 12    (0x00000c)
+    APPLETALK                = 524295 (0x080007)
+  pid                  bit<16>   @3
+
+Dispatched from: llc
+Dispatches to:
+  via oui, pid     -> arp, ipv4, ipv6, rarp, vlan
+```
+
 ## srv6
 
 ```text
@@ -741,6 +835,70 @@ Aux header stacks:
 Dispatched from: ipv6
 Dispatches to:
   via next_header  -> ah, ipv4, pim, sctp, tcp, udp
+
+Notes:
+  parser state machine (variable extension headers or self-validation)
+```
+
+## stp
+
+```text
+stp — header 4 bytes minimum (variable layout, see Notes)
+
+Fields (bit width, running byte offset):
+  protocol_id          bit<16>   @0
+  version              bit<8>    @2
+    STP                      = 0     (0x00)
+    RSTP                     = 2     (0x02)
+    MSTP                     = 3     (0x03)
+    SPT                      = 4     (0x04)
+  bpdu_type            bit<8>    @3
+    CONFIG                   = 0     (0x00)
+    RST                      = 2     (0x02)
+    TCN                      = 128   (0x80)
+
+Aux headers:
+  cfg (stp_cfg_h, 31 bytes @ +4 from layer start) (gated: (byte@3 & 0xff) == 0x0)
+    flags                bit<8>    @0
+      TC                       = 1     (0x01)
+      PROPOSAL                 = 2     (0x02)
+      LEARNING                 = 16    (0x10)
+      FORWARDING               = 32    (0x20)
+      AGREEMENT                = 64    (0x40)
+      TCA                      = 128   (0x80)
+    root_priority        bit<16>   @1
+    root_mac             bit<48>   @3
+    root_path_cost       bit<32>   @9
+    bridge_priority      bit<16>   @13
+    bridge_mac           bit<48>   @15
+    port_id              bit<16>   @21
+    message_age          bit<16>   @23
+    max_age              bit<16>   @25
+    hello_time           bit<16>   @27
+    forward_delay        bit<16>   @29
+    use: stp.cfg.<field>  or  stp[cfg.<field> == X]
+  rst (stp_rst_h, 32 bytes @ +4 from layer start) (gated: (byte@3 & 0xff) == 0x2)
+    flags                bit<8>    @0
+      TC                       = 1     (0x01)
+      PROPOSAL                 = 2     (0x02)
+      LEARNING                 = 16    (0x10)
+      FORWARDING               = 32    (0x20)
+      AGREEMENT                = 64    (0x40)
+      TCA                      = 128   (0x80)
+    root_priority        bit<16>   @1
+    root_mac             bit<48>   @3
+    root_path_cost       bit<32>   @9
+    bridge_priority      bit<16>   @13
+    bridge_mac           bit<48>   @15
+    port_id              bit<16>   @21
+    message_age          bit<16>   @23
+    max_age              bit<16>   @25
+    hello_time           bit<16>   @27
+    forward_delay        bit<16>   @29
+    version_1_length     bit<8>    @31
+    use: stp.rst.<field>  or  stp[rst.<field> == X]
+
+Dispatched from: llc
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -864,9 +1022,9 @@ Fields (bit width, running byte offset):
   tci                  bit<16>   @0
   ethertype            bit<16>   @2
 
-Dispatched from: eth, qinq
+Dispatched from: eth, qinq, snap
 Dispatches to:
-  via ethertype    -> arp, ipv4, ipv6, mpls, nsh, pppoed, pppoes, qinq, rarp
+  via ethertype    -> arp, ipv4, ipv6, llc, mpls, nsh, pppoed, pppoes, qinq, rarp
 ```
 
 ## vrrp

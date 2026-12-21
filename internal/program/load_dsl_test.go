@@ -309,6 +309,29 @@ var dslEntryExprs = []string{
 	// (D-032), with ipv6 at a constant offset and behind a layer slot.
 	"eth/ipv6/tcp where ipv6.exts[ipv6.next_header]._opts == 0",
 	"eth/vlan?/ipv6/tcp where ipv6.exts[ipv6.next_header]._opts == 0",
+	// IEEE 802.2 LLC, SNAP, STP and IS-IS (D-052..D-055): range dispatch
+	// (<= 0x05DC), multi-field 24-bit OUI + 16-bit PID dispatch, gated
+	// STP aux headers (48-bit MAC), 5-bit IS-IS PDU type in-list, and
+	// optional llc? / snap? runtime parent dispatches.
+	"eth/llc",
+	"eth/vlan?/llc where llc.ctrl & 0xef == UI",
+	"eth/llc[dsap == NETBIOS, ssap == NETBIOS]",
+	"eth/llc/snap[oui == CISCO, pid == 0x2000]",
+	"eth/llc/snap/ipv4/tcp[dport == 443]",
+	"eth/llc/snap/ipv6/tcp",
+	"eth/llc/snap/arp[oper == REQUEST]",
+	"eth/llc/snap/rarp[oper == REQUEST]",
+	"eth/llc/snap/vlan[tci == 100]/ipv4/tcp",
+	"eth/llc?/ipv4/tcp",
+	"eth/vlan?/llc/snap?/ipv4/tcp",
+	"eth/llc/stp",
+	"eth/llc/stp[bpdu_type == TCN]",
+	"eth/llc/stp[cfg.root_mac == 00:11:22:33:44:55] where stp.cfg.flags & TC != 0",
+	"eth/vlan?/llc/stp[cfg.root_mac == 00:11:22:33:44:55] where stp.cfg.flags & TC != 0",
+	"eth/llc/stp where stp.rst.flags & PROPOSAL != 0",
+	"eth/llc/isis",
+	"eth/llc/isis[pdu_type in [L1_LAN_IIH, PTP_IIH, L1_LSP, L1_CSNP, L1_PSNP]]",
+	"eth/llc/(snap|stp|isis)",
 }
 
 // dslExitExprs covers fexit-specific constructs (action atoms) plus a
@@ -355,6 +378,10 @@ var dslTCEntryExprs = []string{
 	"eth/ipv6/tcp where ipv6.exts[1]._opts == 0",
 	"eth/ipv6[exts[1]._opts[0:48] == 0]/tcp",
 	"eth/vlan?/ipv6/tcp where ipv6.exts[ipv6.next_header]._opts == 0",
+	// Inner VLAN after LLC/SNAP (not an outer skb-metadata tag) and
+	// runtime-offset LLC/SNAP on tc skb context.
+	"eth/llc/snap/vlan[tci == 100]/ipv4/tcp",
+	"eth/vlan?/llc/snap?/ipv4/tcp",
 }
 
 // dslTCExitExprs covers tc clsact fexit-side action atoms. Every

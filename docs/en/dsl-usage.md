@@ -68,6 +68,10 @@ Each layer is a lowercase protocol name defined in the vocabulary. The bundled v
 | `rarp` | RARP (28 B, ethertype 0x8035 after eth / vlan / qinq). The layout is that of `arp`. Rejected unless hlen = 6 and plen = 4 | A request is `rarp[oper == 3]`, and a reply is `rarp[oper == 4]` |
 | `pppoed` | The 6 B of PPPoE discovery (ethertype 0x8863): `version`, `type`, `code`, `session_id`, `length`. The tags are not read | A PADI is `pppoed[code == 0x09]` |
 | `pppoes` | PPPoE session (ethertype 0x8864). Reads 8 B: the 6 B PPPoE header and the PPP Protocol field (`ppp_proto`, 16 bits). `ppp_proto` leads to ipv4 / ipv6 / mpls | For LCP and other control protocols, write `pppoes[ppp_proto == 0xc021]`. A `ppp_proto` compressed to 1 byte is not recognized |
+| `llc` | Common 3 B (`dsap`, `ssap`, `ctrl`) of IEEE 802.2 LLC (802.3 length <= 0x05DC). Rejects Novell raw 802.3 (0xFFFF). Leads to `snap`, `stp`, and `isis` | Mask `ctrl` for U / S / I checks, such as `where llc.ctrl & 0xef == UI` or `llc.ctrl & 0x0f == RR` |
+| `snap` | 5 B (`oui`, `pid`) of IEEE 802.2 SNAP under LLC UI SAP 0xAA. For OUI 0x000000, `pid` leads to ipv4, ipv6, arp, rarp, and vlan | Match Cisco CDP and other non-zero OUIs with predicates such as `snap[oui == CISCO, pid == 0x2000]` |
+| `stp` | Spanning Tree BPDU under LLC UI SAP 0x42. Reads the common 4 B, plus `stp.cfg` (31 B) for CONFIG or `stp.rst` (32 B) for RST / MST. TCN is 4 B only | Match flags and MACs with `stp[cfg.root_mac == ...]` or `where stp.rst.flags & PROPOSAL != 0` |
+| `isis` | Common 8 B of IS-IS (LLC UI SAP 0xFE, NLPID 0x83). Rejects other NLPIDs such as CLNP and ES-IS. PDU bodies and TLVs are not read | Match L1 traffic with `isis[pdu_type in [L1_LAN_IIH, PTP_IIH, L1_LSP, L1_CSNP, L1_PSNP]]` |
 
 ### Quantifier
 

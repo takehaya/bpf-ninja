@@ -441,6 +441,42 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 承認済 (2026-12-20)
 - 反映先: `Kunai/Machine.lean` (`FieldSpec.consts`, `const?`), `Kunai/Eval/Core.lean` (`liftValue`), `Kunai/Eval/Where.lean` (`Ref.valueField`, `substArithConsts`, `substWhereConsts`, `quantStack`), `Kunai/Eval/Check.lean`, `Kunai/Laws.lean`, vectors `const-*`, `typ-const-*`, `typ-pred-ident`; Go は `vocab/p4lite` (`Enum`), `vocab` (`Field.Enum`, `FieldFromP4`), `resolve/predicate.go` (`namedConstValue`), `resolve/where.go` (`bindNamedConsts`)
 
+## D-052: LLC の vocab
+- 論点: IEEE 802.2 LLC は IEEE 802.3 長さフレーム (ethertype <= 0x05DC) に載る。U-format は 3 byte、I/S-format は 4 byte である。Novell raw 802.3 (0xFFFF) をどう扱うか。
+- 決定: 共通の 3 byte (`dsap`、`ssap`、`ctrl`) を primary とし、eth / vlan / qinq の `ethertype <= 0x05DC` で dispatch する。`LlcParser` は `(0xFF, 0xFF)` を reject し default で accept する。
+- 帰結: default が accept のため `llc` は self-validating ではない (`typ-llc-not-selfvalidating`)。`eth/llc?` で 0xFFFF が来ると D-017 (c) により reject する。U / S / I 判定は `ctrl` の bit mask で書く。
+- 省いたもの: I-format と S-format の 2 byte 目制御フィールド。同梱の子 protocol (`snap`、`stp`、`isis`) はすべて UI (`ctrl == 0x03`) のため 3 byte で境界が揃う。
+- 現行 Go 実装の挙動: すべての vector が compile できる。
+- 状態: 提案中
+- 反映先: `pkg/kunai/protocols/llc.p4`, vectors `llc-*`, `typ-llc-not-selfvalidating`
+
+## D-053: SNAP の vocab と子 edge
+- 論点: IEEE 802.2 SNAP (5 byte: 24 bit OUI + 16 bit PID) を独立 layer にするか `llc` に含めるか。OUI 0x000000 の EtherType をどこまで子 edge に繋ぐか。
+- 決定: 5 byte (`oui`、`pid`) の独立 protocol `snap` とし、`llc.dsap == 0xaa && llc.ssap == 0xaa && llc.ctrl == 0x03` で dispatch する。子 edge は `snap.oui == 0x000000 && snap.pid == ...` で ipv4 / ipv6 / arp / rarp / vlan を繋ぐ。
+- 帰結: 非ゼロ OUI (Cisco 0x00000c など) は `pid` が 0x0800 でも ipv4 へ進まない (`snap-ipv4-oui-miss`)。`eth/llc/snap/vlan` の `vlan` は外側 tag でないため tc でも通る。`eth/llc?/snap?` は `eth` 下に edge が無いため型エラー (`typ-snap-after-opt-llc`)。
+- 省いたもの: Cisco CDP や AppleTalk など OUI 0x000000 以外の子 protocol。`snap[oui == CISCO, pid == 0x2000]` のように predicate で読む。`snap` は trivial parser のため self-validating ではない。
+- 現行 Go 実装の挙動: すべての vector が compile できる。
+- 状態: 提案中
+- 反映先: `pkg/kunai/protocols/snap.p4` と `ipv4.p4` / `ipv6.p4` / `arp.p4` / `rarp.p4` / `vlan.p4` の `KUNAI_*_SNAP`, vectors `snap-*`, `typ-snap-not-selfvalidating`, `typ-snap-after-opt-llc`
+
+## D-054: STP の vocab
+- 論点: IEEE 802.1D / 802.1Q BPDU は Config (35 byte)、RST/MST (36 byte)、TCN (4 byte) で長さが違う。4 byte の TCN を落としすぎず主要フィールドをどう公開するか。
+- 決定: 共通 4 byte (`protocol_id`、`version`、`bpdu_type`) を primary とする。`bpdu_type` が CONFIG (0x00) なら 31 byte の aux `cfg`、RST (0x02) なら 32 byte の aux `rst` を抽出し、TCN とその他は default で accept する。
+- 帰結: default が accept のため `stp` は self-validating ではない (`typ-stp-not-selfvalidating`)。TCN は 4 byte で受理され、`cfg` / `rst` は不在として扱われる (D-003 / D-027)。`llc` から `dsap == 0x42 && ssap == 0x42 && ctrl == 0x03` で dispatch する。
+- 省いたもの: MSTP の 36 byte を超える拡張領域と Cisco PVST+ の SNAP 経路。`protocol_id == 0` の検証は行わない。`stp` は終端 layer である (`typ-stp-terminal`)。
+- 現行 Go 実装の挙動: すべての vector が compile できる。48 bit の `root_mac` / `bridge_mac` も MAC リテラルで比較できる。
+- 状態: 提案中
+- 反映先: `pkg/kunai/protocols/stp.p4`, vectors `stp-*`, `typ-stp-terminal`, `typ-stp-not-selfvalidating`
+
+## D-055: IS-IS の vocab
+- 論点: OSI protocol (CLNP 0x81、ES-IS 0x82、IS-IS 0x83) はすべて LLC の SAP 0xFE / 0xFE / 0x03 を共有し、先頭 1 byte の NLPID で分かれる。IS-IS をどう識別し、どこまで読むか。
+- 決定: ISO/IEC 10589 の共通 8 byte (`nlpid`、`hdr_len`、`version`、`id_len`、`reserved`、`pdu_type`、`pdu_version`、`reserved2`、`max_area_addrs`) を primary とする。`llc` から SAP 0xFE で dispatch し、parser が `nlpid == 0x83` 以外を reject する。
+- 帰結: `nlpid` 検証により `isis` は self-validating になり、edge の無い親の後にも書ける (`isis-under-mpls-selfvalidating`)。一方 `llc` 下の `eth/llc/isis?` は SAP 0xFE で確定するため CLNP / ES-IS を D-017 (c) により reject する。
+- 省いたもの: PDU 種別ごとの固定部と TLV 列、および CLNP / ES-IS の個別 vocab。OSI SAP 全体の一致には `eth/llc[dsap == OSI, ssap == OSI]` を使う。`isis` は終端 layer である (`typ-isis-terminal`)。
+- 現行 Go 実装の挙動: すべての vector が compile できる。5 bit の `pdu_type` は名前付き定数の `in [...]` で L1 / L2 / IIH / LSP / SNP を書ける。
+- 状態: 提案中
+- 反映先: `pkg/kunai/protocols/isis.p4`, vectors `isis-*`, `llc-alt-snap-stp-isis-*`, `typ-isis-terminal`
+
 ## Go 側への issue 候補 (この作業では変更しない)
 
 `fix/kunai-spec-conformance` で対応済みのものは ✅、残りは `issues/` に本文がある。

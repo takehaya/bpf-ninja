@@ -33,6 +33,9 @@ const bit<16> KUNAI_IPV6_ETH_ETHERTYPE  = 0x86DD;
 const bit<16> KUNAI_IPV6_VLAN_ETHERTYPE = 0x86DD;
 const bit<16> KUNAI_IPV6_QINQ_ETHERTYPE = 0x86DD;
 
+// RFC 2464 / RFC 1042: SNAP with OUI 0x000000 encapsulates EtherType 0x86DD (IPv6).
+const bool KUNAI_IPV6_SNAP = snap.oui == 0x000000 && snap.pid == 0x86DD;
+
 // Under GRE, dispatch on the EtherType-shaped protocol_type field.
 const bit<16> KUNAI_IPV6_GRE_PROTOCOL_TYPE = 0x86DD;
 

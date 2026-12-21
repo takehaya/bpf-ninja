@@ -9,6 +9,9 @@ header vlan_h {
 const bit<16> KUNAI_VLAN_ETH_ETHERTYPE  = 0x8100;
 const bit<16> KUNAI_VLAN_QINQ_ETHERTYPE = 0x8100;
 
+// IEEE 802.1Q / RFC 1042: SNAP with OUI 0x000000 encapsulates EtherType 0x8100 (VLAN).
+const bool KUNAI_VLAN_SNAP = snap.oui == 0x000000 && snap.pid == 0x8100;
+
 // Self-stacked VLAN: an inner tag is marked by the outer VLAN's own
 // ethertype being 0x8100. Required by chain codegen for `vlan{n,m}`
 // / `vlan+`.

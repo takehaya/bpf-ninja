@@ -78,7 +78,7 @@ parser IPv4Parser(packet_in pkt,
 
 vocabulary をデータとして持つため、Kunai のコードを編集しなくても、`.p4` ファイルを 1 つ置くだけで新しいプロトコルを追加できます。このリポジトリにプロトコルを追加するときは、[P4 で新しいプロトコルを追加する](dsl-vocab-authoring.md#10-テストとチェックリスト) の手順に従って生成ファイルの更新とテストも実行します。
 
-同梱されているプロトコルは 29 個です。eth、ipv4、ipv6、tcp、udp、icmp、icmp6、vlan、qinq、cw、mpls、gre を含みます。さらに vxlan、geneve、gtp、srv6、esp、pfcp、sctp、arp、nsh、erspan、igmp も同梱しています。ah、pim、vrrp、rarp、pppoed、pppoes も使えます。
+同梱されているプロトコルは 33 個です。eth、ipv4、ipv6、tcp、udp、icmp、icmp6、vlan、qinq、cw、mpls、gre を含みます。さらに vxlan、geneve、gtp、srv6、esp、pfcp、sctp、arp、nsh、erspan、igmp も同梱しています。ah、pim、vrrp、rarp、pppoed、pppoes、llc、snap、stp、isis も使えます。
 
 親のフィールドを持たない箇所で子プロトコルをどう識別するかは、子の parser ブロックの `transition select` が自ら検証します。
 この仕組みは [層を vocab に束ねて dispatch を選ぶ](dsl-resolver.md#33-層を-vocab-に束ねて-dispatch-を選ぶ) と [自己検証](dsl-vocab-authoring.md#62-自己検証) で説明しています。

@@ -59,6 +59,9 @@ const bit<16> KUNAI_IPV4_ETH_ETHERTYPE  = 0x0800;
 const bit<16> KUNAI_IPV4_VLAN_ETHERTYPE = 0x0800;
 const bit<16> KUNAI_IPV4_QINQ_ETHERTYPE = 0x0800;
 
+// RFC 1042: SNAP with OUI 0x000000 encapsulates EtherType 0x0800 (IPv4).
+const bool KUNAI_IPV4_SNAP = snap.oui == 0x000000 && snap.pid == 0x0800;
+
 // SRv6 transports IPv4-in-IPv6 (SRv6 → IPv4 inner): the SRH
 // next_header byte uses IANA protocol number 4 (IPIP).
 const bit<8>  KUNAI_IPV4_SRV6_NEXT_HEADER = 4;
