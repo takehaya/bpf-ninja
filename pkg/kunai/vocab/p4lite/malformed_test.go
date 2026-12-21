@@ -28,8 +28,8 @@ func TestParseConstRejects(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"eof_after_const", `const`, "t.p4:1:6: expected 'bool' or 'bit<N>' in const, got EOF"},
-		{"unknown_type", `const foo X = 1;`, "t.p4:1:7: expected 'bool' or 'bit<N>' in const, got identifier"},
+		{"eof_after_const", `const`, "t.p4:1:6: expected 'bool', 'bit<N>', or 'tuple<...>' in const, got EOF"},
+		{"unknown_type", `const foo X = 1;`, "t.p4:1:7: expected 'bool', 'bit<N>', or 'tuple<...>' in const, got identifier"},
 		{"lexer_error_after_bool", `const bool $`, "t.p4:1:12: unexpected character '$'"},
 		{"lexer_error_after_bit", `const bit $`, "t.p4:1:11: unexpected character '$'"},
 		{"missing_langle", `const bit 8> X = 1;`, "t.p4:1:11: expected '<', got integer (\"8\")"},
@@ -40,7 +40,7 @@ func TestParseConstRejects(t *testing.T) {
 		{"missing_name", `const bit<8> = 1;`, "t.p4:1:14: expected identifier, got '=' (\"=\")"},
 		{"bool_missing_name", `const bool = true;`, "t.p4:1:12: expected identifier, got '=' (\"=\")"},
 		{"missing_equals", `const bit<8> X 1;`, "t.p4:1:16: expected '=', got integer (\"1\")"},
-		{"bool_value_not_bool", `const bool X = 1;`, "t.p4:1:16: expected 'true' or 'false', got integer"},
+		{"bool_value_not_bool", `const bool X = 1;`, "t.p4:1:16: expected boolean expression in const bool, got integer literal"},
 		{"lexer_error_after_bool_value", `const bool X = true $`, "t.p4:1:21: unexpected character '$'"},
 		{"int_value_not_int", `const bit<8> X = true;`, "t.p4:1:18: expected integer, got 'true' (\"true\")"},
 		{"int_value_overflow", `const bit<8> X = 256;`, "t.p4:1:18: value 256 does not fit in bit<8>"},

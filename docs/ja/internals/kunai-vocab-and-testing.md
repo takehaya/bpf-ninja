@@ -71,8 +71,8 @@ CI では本物の P4 コンパイラによる検査と、Lean の仕様との�
 
 - 同じ protocol 名のファイルが 2 つあれば拒みます。
 - `resolveHeaderWritebackTargets` が `@kunai_writeback` の書き戻し先の field を確かめます。
-- `validateDispatchRequiredMasks` が `@kunai_dispatch_require` の field と mask を親の header に照らして確かめます。
-- `checkDispatchCollisions` が、2 つの子が同じ親の field に同じ値を指定していないかを確かめます。
+- `resolveDispatchExprs` が `const bool KUNAI_<SELF>_<PARENT> = <expr>;` の条件式を親の header に照らして検証し、DNF の条件節へ展開します。
+- `checkDispatchCollisions` が、2 つの子が同じ親の共有フィールド上で同じパケットに一致しないかを確かめます。
 
 組み立てた `ProtocolSpec` は `vocab/model.go` で定義されています。
 resolver と codegen が主に読む項目は次のとおりです。
@@ -116,7 +116,7 @@ p4lite は `pkg/kunai/vocab/p4lite` の手書きの再帰下降 parser です。
 | top level | `header`、`enum`、`const`、`extern`、`parser`、`@name[k=v, ...]` の annotation |
 | header の field | `bit<N> name;` で、N は 1 から 2048 です。先に宣言した enum の名前も型に書けます。 |
 | enum | `enum bit<N> E { A = <int>, ... }` で N は 1 から 64 です。member の値は幅に収まる必要があります。 |
-| const | `const bit<N> X = <int>;` で N は 1 から 64、または `const bool X = true;` か `false` です。値は幅に収まる必要があります。 |
+| const | `const bit<N> X = <int>;`（N は 1 から 64）、`const bool X = true;` / `false;` / `<論理式>;`、`const tuple<T1, ...> X = { v1, ... };`（`T` は `bool`、`bit<N>`、または宣言済み `enum`）です。値は幅に収まる必要があります。 |
 | extern | `extern <Name> { ... }` で、本体は括弧の対応だけを見て読み飛ばします。 |
 | parser の引数 | `packet_in pkt`、`out H name`、`out H[N] name` で、各引数の前に annotation を書けます。 |
 | parser の本体 | `state` と、`ParserCounter() name;` による counter の宣言です。 |
@@ -159,11 +159,12 @@ const は名前で意味が決まり、`classifyConsts` が分類します。
 
 | 名前 | 分類 | 条件 |
 |---|---|---|
-| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `DispatchNoCheck` | `bool` 型で、値が `true` でなければなりません。 |
+| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `DispatchNoCheck` | `bool` リテラルで、値が `true` でなければなりません。 |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `DispatchField` | `bit<N>` 型で、`<PARENT>` が `knownProtos` にある protocol でなければなりません。 |
+| `KUNAI_<SELF>_<PARENT>` | `DispatchField` | `bool` 条件式で、`<PARENT>` が `knownProtos` にある protocol でなければなりません。Pass 2 の `resolveDispatchExprs` が DNF に展開します。 |
 
 `<PARENT>` が protocol でなければ、`KUNAI_` を外すよう促すエラーになります。
-base の Field dispatch 用 const には、`@kunai_dispatch_require` を付けられます。
+以前あった `@kunai_dispatch_require` は撤廃されており、付けると `const bool KUNAI_<SELF>_<PARENT> = ...;` への移行を促すエラーになります。
 
 `KUNAI_` で始まらない const は、`classifyBareConst` が次の順に調べます。
 
@@ -205,7 +206,7 @@ loader は extern の宣言を読みません。
 
 ### 2.6 annotation を読む
 
-loader が意味を持たせる annotation は、`header_annotations.go` の定数と `loader.go` の `dispatchRequiredMask` が名前を定めています。
+loader が意味を持たせる annotation は、`header_annotations.go` の定数が名前を定めています。
 
 | annotation | 付ける場所 | 読む関数 |
 |---|---|---|
@@ -215,7 +216,6 @@ loader が意味を持たせる annotation は、`header_annotations.go` の定�
 | `@kunai_option_region` | parser | `readParserOptionRegion` |
 | `@kunai_layout` | parser の引数 | `readParserParamLayouts` |
 | `@kunai_stack_count` | parser の引数 | `readParserParamCounts` |
-| `@kunai_dispatch_require` | base の Field dispatch の const | `dispatchRequiredMask` |
 
 知らない名前の annotation は読み飛ばします。知っている annotation に知らないキーがあれば、`requireKnownKeys` が拒否します。
 各キーの意味は [P4 で新しいプロトコルを追加する §8](../dsl-vocab-authoring.md#8-kunai_-アノテーション) にあります。

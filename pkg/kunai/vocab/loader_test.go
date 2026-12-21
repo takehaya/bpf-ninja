@@ -92,9 +92,29 @@ func TestLoadErspanAuxGating(t *testing.T) {
 			t.Errorf("%s gating = %+v; want mask 0xf0, value %#x", name, g, want)
 		}
 	}
-	dispatch := indexByName(ers.Consts)["KUNAI_ERSPAN_GRE_PROTOCOL_TYPE"]
-	if dispatch.RequiredMask == nil || dispatch.RequiredMask.FieldName != "flags" || dispatch.RequiredMask.Mask != 0x1000 {
-		t.Errorf("ERSPAN GRE dispatch requirement = %+v; want flags & 0x1000", dispatch.RequiredMask)
+	dispatch := indexByName(ers.Consts)["KUNAI_ERSPAN_GRE"]
+	if dispatch.Type != DispatchField || dispatch.Parent != "gre" || len(dispatch.Clauses) != 2 {
+		t.Fatalf("ERSPAN GRE dispatch = %+v; want 2 DNF clauses under gre", dispatch)
+	}
+	wantClauses := []DispatchClause{
+		{Preds: []DispatchFieldPred{
+			{FieldName: "flags", Op: DispatchPredMaskEq, Lo: 0x1000, Mask: 0x1000},
+			{FieldName: "protocol_type", Op: DispatchPredRange, Lo: 0x88BE, Hi: 0x88BE},
+		}},
+		{Preds: []DispatchFieldPred{
+			{FieldName: "flags", Op: DispatchPredMaskEq, Lo: 0x1000, Mask: 0x1000},
+			{FieldName: "protocol_type", Op: DispatchPredRange, Lo: 0x22EB, Hi: 0x22EB},
+		}},
+	}
+	for i, w := range wantClauses {
+		if len(dispatch.Clauses[i].Preds) != len(w.Preds) {
+			t.Fatalf("clause[%d] = %+v; want %+v", i, dispatch.Clauses[i], w)
+		}
+		for j := range w.Preds {
+			if dispatch.Clauses[i].Preds[j] != w.Preds[j] {
+				t.Errorf("clause[%d].Preds[%d] = %+v; want %+v", i, j, dispatch.Clauses[i].Preds[j], w.Preds[j])
+			}
+		}
 	}
 }
 
@@ -2826,18 +2846,19 @@ const bit<8> KUNAI_FOO_BAR_X_ALT_VENDOR_B = 3;
 	}
 }
 
-func TestLoadRejectsMisplacedDispatchRequirement(t *testing.T) {
+func TestLoadRejectsRemovedDispatchRequireAnnotation(t *testing.T) {
 	for _, tc := range []struct {
 		name, constName, decl string
 	}{
+		{"base", "KUNAI_FOO_BAR_X", "@kunai_dispatch_require[field=x, mask=1] const bit<8> KUNAI_FOO_BAR_X = 1;"},
 		{"alternate", "KUNAI_FOO_BAR_X_ALT_OTHER", "const bit<8> KUNAI_FOO_BAR_X = 1;\n@kunai_dispatch_require[field=x, mask=1] const bit<8> KUNAI_FOO_BAR_X_ALT_OTHER = 2;"},
 		{"value-only", "FOO_OPT_SPECIAL", "const bit<8> KUNAI_FOO_BAR_X = 1;\n@kunai_dispatch_require[field=x, mask=1] const bit<8> FOO_OPT_SPECIAL = 2;"},
 		{"structural", "FOO_MAX_DEPTH", "const bit<8> KUNAI_FOO_BAR_X = 1;\n@kunai_dispatch_require[field=x, mask=1] const bit<8> FOO_MAX_DEPTH = 2;"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Load(altVocabFS(tc.decl), "vocab")
-			if err == nil || !strings.Contains(err.Error(), tc.constName) {
-				t.Fatalf("Load error = %v, want error naming %q", err, tc.constName)
+			if err == nil || !strings.Contains(err.Error(), tc.constName) || !strings.Contains(err.Error(), "has been removed") {
+				t.Fatalf("Load error = %v, want removal error naming %q", err, tc.constName)
 			}
 		})
 	}

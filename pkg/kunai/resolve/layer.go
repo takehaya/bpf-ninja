@@ -2,7 +2,6 @@ package resolve
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
@@ -218,13 +217,20 @@ func altDispatchAgrees(child, repSpec *vocab.ProtocolSpec, repConst *vocab.Dispa
 	// A write-back parent keeps its dispatch byte in a per-member stack
 	// slot (e.g. `(ipv6@a|ipv6@b)/tcp`), so each branch must read its
 	// own slot via genFieldDispatchAltDiverged.
-	if repConst.Type == vocab.DispatchField && hasWriteBackField(repSpec, repConst.FieldName) {
+	if repConst.Type == vocab.DispatchField {
+		for _, f := range repConst.ReferencedFields() {
+			if hasWriteBackField(repSpec, f) {
+				return false, nil
+			}
+		}
+	}
+	if repConst.Type != altConst.Type {
 		return false, nil
 	}
-	return repConst.Type == altConst.Type && repConst.FieldName == altConst.FieldName &&
-		repConst.Value == altConst.Value && repConst.Bits == altConst.Bits &&
-		slices.Equal(repConst.AltValues, altConst.AltValues) &&
-		dispatchRequiredMasksAgree(repConst.RequiredMask, altConst.RequiredMask), nil
+	if repConst.IsLegacyScalar() && altConst.IsLegacyScalar() && repConst.Bits != altConst.Bits {
+		return false, nil
+	}
+	return repConst.EqualClauses(altConst), nil
 }
 
 func hasWriteBackField(spec *vocab.ProtocolSpec, fieldName string) bool {
@@ -237,13 +243,6 @@ func hasWriteBackField(spec *vocab.ProtocolSpec, fieldName string) bool {
 		}
 	}
 	return false
-}
-
-func dispatchRequiredMasksAgree(a, b *vocab.DispatchFieldMask) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
 }
 
 func autoKey(proto string, index int) string {

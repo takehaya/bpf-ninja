@@ -67,7 +67,7 @@ p4lite is a hand-written parser for a strict subset of P4-16 and lives in `pkg/k
 
 - `header H { bit<N> f; ... }`, where N is 1..2048
 - `enum bit<N> E { A = <int>, ... }`, the P4-16 serializable enum, where N is 1..64. It can be the type of a header field (§4)
-- `const bit<N> X = <int>;` and `const bool X = true;`
+- `const bit<N> X = <int>;`, `const bool X = true;` / `false;`, general tuple constants `const tuple<T1, ...> X = { v1, ... };` (where each `T` is `bool`, `bit<N>`, or a declared `enum`), and parent-field dispatch expressions `const bool KUNAI_<SELF>_<PARENT> = <expr>;` (§5.1)
 - `parser P(packet_in pkt, out H hdr, out H2[N] stack) { state ... }`. A file may contain at most one parser block
 - Statements inside a state: `pkt.extract(<out>)`, `pkt.extract(<stack>.next)`, the three templates of `pkt.advance(...)` (§7.1), and `set` and `decrement` of a ParserCounter
 - `transition accept;`, `transition reject;`, `transition <state>;` and `transition select(...) { ... }`. A select tuple holds at most 3 keys
@@ -142,8 +142,9 @@ The loader enforces this convention. A const shaped like a dispatch to a real pa
 
 | Pattern | Type | Meaning |
 |---|---|---|
-| `KUNAI_<SELF>_<PARENT>_<FIELD>` | `bit<N>` | Field dispatch. When the parent's `field` has this value, expand as this protocol |
+| `KUNAI_<SELF>_<PARENT>_<FIELD>` | `bit<N>` | Single-value Field dispatch. When the parent's `field` has this value, expand as this protocol |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `bit<N>`, same width as the base | An extra accepted value for the same edge, merged into the base's `AltValues` so matching any of them expands the layer. `<NAME>` says where the value comes from and keeps multiple entries distinct. A missing base, a different width, a duplicate value, or the numbered form `_ALT<n>` is a load error. For example, `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` is the legacy Linux port used by Cilium / flannel |
+| `KUNAI_<SELF>_<PARENT>` | `bool` (expression) | Expression-based Field dispatch. Writes comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), bit masks (`&`), and boolean operators (`&&`, `||`, `!`, parentheses) directly against the parent's primary header fields, covering ranges, multi-field AND, OR branches, and masked checks in one declaration (§5.1) |
 | `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `bool`, always true | NoCheck dispatch. A blind cast with no check |
 | `<SELF>_MAX_DEPTH` | `bit<N>`, 1..64 | The iteration limit for bpf_loop-based constructs such as chain quantifiers and parser self-loops. Defaults to 8 when not declared |
 | `<SELF>_CHAIN_END_<FIELD>` | `bit<N>` | The chain end condition. At most one per protocol, and `<FIELD>` must exist in the primary header |
@@ -151,14 +152,17 @@ The loader enforces this convention. A const shaped like a dispatch to a real pa
 | `<SELF>_OPT_TRIGGER_<NAME>` | `bit<N>`, range (0, 0xFF] | A flag bit mask. Always paired with `OPT_LEN_<NAME>` |
 | `<SELF>_OPT_LEN_<NAME>` | `bit<N>`, greater than 0 | The number of bytes to advance when the trigger is set |
 
-A child may declare only one Field dispatch under a given parent. Write other values of the same field as `_ALT_<NAME>`.
+A child may declare only one Field dispatch under a given parent. Write other values of a single field as `_ALT_<NAME>`, or use `const bool KUNAI_<SELF>_<PARENT> = <expr>;` when the edge needs ranges, multiple fields, masks, or OR branches.
 
-If another child declares the same value for the same field of the same parent, that is a load error. A packet with that value would match both children. In an alternation or optional layer, only the first child would be taken, and the later child would be hidden silently. Values, including `_ALT_` values, are compared regardless of declared width. Self edges to the parent itself are compared too; NO_CHECK dispatches have no value and are not. If you want to tell two protocols apart under the same value, merge them into one protocol and distinguish them by predicates.
+An unprefixed `const tuple<T1, ...> <SELF>_... = { v1, ... };` is a value-only tuple constant that can be named directly in a multi-key `transition select(k1, k2, ...)` case arm.
 
-The following families have been removed, and the loader rejects them:
+If another child declares a Field dispatch under the same parent that can match the same packet on shared constrained fields (including `_ALT_` values and expression-based ranges or masks), that is a load error. A packet matching both children would silently pick only the first in an alternation or optional layer. Self edges to the parent itself are compared too; NO_CHECK dispatches carry no condition and are not. If you want to tell two protocols apart under the same parent condition, merge them into one protocol and distinguish them by predicates.
+
+The following families and annotations have been removed, and the loader rejects them:
 
 - Replace the `*_SANITY_*` family with self-validation in the parser block, `transition select(<field>) { ...; default: reject; }` (§6.2).
 - Replace the `<SELF>_HDRLEN_*` family with `pkt.advance(((bit<N>)(hdr.<F> - K)) << S)` in the parser block (§7.1).
+- Replace `@kunai_dispatch_require` with a boolean dispatch expression `const bool KUNAI_<SELF>_<PARENT> = <expr>;` (§5.1).
 
 ### 5.1 Field dispatch
 
@@ -167,12 +171,17 @@ The following families have been removed, and the loader rejects them:
 const bit<16> KUNAI_IPV4_ETH_ETHERTYPE  = 0x0800;
 const bit<16> KUNAI_IPV4_VLAN_ETHERTYPE = 0x0800;
 const bit<16> KUNAI_IPV4_QINQ_ETHERTYPE = 0x0800;
+
+// Ranges, multi-field checks, masks, and OR use a boolean const expression (erspan.p4)
+const bool KUNAI_ERSPAN_GRE = (gre.flags & 0x1000) == 0x1000
+                           && (gre.protocol_type == 0x88BE || gre.protocol_type == 0x22EB);
 ```
 
-- Match the bit width to the declared width of the parent field: `bit<16>` for `ethertype`.
-- Write the value as you read it, without byte-swapping. Converting to network order is the codegen's job.
-- With several parents, declare a separate const for each parent, one per line as above, even when the value is the same.
-- A layer right after an alternation such as `(ipv4|ipv6)/tcp` needs one dispatch const for each alternative. If the consts agree across alternatives, the codegen emits a single check. If the field or value differs but every alternative is a Field dispatch, it emits a per-alternative diverged dispatch.
+- For a single-value `const bit<N>`, match the bit width to the declared width of the parent field: `bit<16>` for `ethertype`.
+- Write values as you read them, without byte-swapping. Converting to network order is the codegen's job.
+- In `const bool KUNAI_<SELF>_<PARENT> = <expr>;`, parent primary fields up to 32 bits wide (byte-aligned 8/16/24/32-bit fields, or sub-byte fields covered by a 4-byte window within the parent header) accept `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `&&`, `||`, `!`, and `()`. Operator precedence follows P4-16 (`&` binds tighter than comparisons). The loader normalizes the expression to DNF (at most 64 clauses) and rejects unsatisfiable or unconditionally true expressions (use `NO_CHECK` for an unconditional edge).
+- With several parents, declare a separate const for each parent, one per line as above, even when the condition is the same.
+- A layer right after an alternation such as `(ipv4|ipv6)/tcp` needs one dispatch const for each alternative. If the clauses and parent-tail bit positions and widths agree across alternatives, the codegen emits a single check. If they differ but every alternative is a Field dispatch, it emits a per-alternative diverged dispatch.
 
 ### 5.2 NoCheck dispatch
 
@@ -515,7 +524,6 @@ All annotations use the structured form `@name[k=v, ...]`. Unknown annotation na
 | `@kunai_option_region` | parser | `on_fault` required (`skip` / `fail`) | Sets what happens when parsing fails inside a header-bounded walk delimited by a counter: `skip` or `fail`. Omitting it defaults to `skip`, except that regions not counted in bytes require an explicit `fail` (spec D-029). See below the table for recognition rules and details |
 | `@kunai_layout` | parser parameter `out X[N]` | `after` required; the value is `primary` or the name of another stack | Anchors the base offset of a declare-only stack. Required for a top-level stack that is never pushed. Not used by the bundled vocabulary at present (SRv6 moved to the element-driven walk of §7.4, where the base follows from the push state), but the loader still supports it |
 | `@kunai_stack_count` | parser parameter `out X[N]` | `field` required, `offset` | Gives the run-time element count for `any` / `all` quantifiers as the primary `field` value plus `offset`. `field` must be a byte-aligned 8-bit field. The bundled vocabulary does not use it at present because SRv6 derives the count from the parser counter. The loader still supports it, and an explicit declaration takes precedence over a counter-derived count |
-| `@kunai_dispatch_require` | A base Field dispatch const | `field` required, `mask` required and non-zero | Requires every bit of `mask` to be set in the parent primary's `field` (`field & mask == mask`) in addition to the dispatch value match. Use it to separate two formats that share a value using a parent flag; it also applies to `_ALT_` values. See below the table for constraints |
 
 `@kunai_option_region` follows these rules:
 
@@ -523,9 +531,7 @@ All annotations use the structured form `@name[k=v, ...]`. Unknown annotation na
 - A region is recognized as a multi-state loop whose select ends with `counter.is_zero()` and whose other branches all return to the loop. The counter must be set from a header field in the entry state; a single-state counter loop is not a region.
 - A walk whose region is not declared in bytes, such as an element counter, cannot be `skip` in the current implementation and needs an explicit `fail` (spec D-029). Putting the annotation on a parser without a region, writing it twice, or using an unknown key is a loader error.
 
-`@kunai_dispatch_require` is defined by `dispatchRequiredMask` in `vocab/loader.go`. `field` must be byte-aligned and 32 bits or less, and `mask` must fit the field width. The loader accepts a 24-bit field, but codegen reads only 8, 16, and 32 bits, so an expression using it fails with `ErrNotImplemented`. Putting it on an `_ALT_` const, a NO_CHECK, or an unprefixed const is a loader error.
-
-For usage examples, see ipv6.p4, which uses `variable_tail` and `writeback`. An example of `@kunai_dispatch_require` appears in erspan.p4: it requires `mask=0x1000` (the sequence-number bit) in the GRE `flags`, which excludes type I, the format that uses the same protocol type 0x88BE. `@kunai_layout` / `@kunai_stack_count` have no users in the bundled vocabulary at present, but the loader still interprets both annotations.
+For usage examples, see ipv6.p4, which uses `variable_tail` and `writeback`. The former `@kunai_dispatch_require` annotation used by erspan.p4 has been removed in favor of `const bool KUNAI_ERSPAN_GRE = ...;` (§5.1). `@kunai_layout` / `@kunai_stack_count` have no users in the bundled vocabulary at present, but the loader still interprets both annotations.
 
 ## 9. What the loader and the codegen reject
 
@@ -548,8 +554,8 @@ After you write a vocabulary, `go test ./pkg/kunai/vocab/...` is your first gate
 | `duplicate const "X"` / `duplicate header "X"` / `duplicate enum "X"` / `enum "X" has the name of a const declared above` / `duplicate protocol "X"` | A duplicate declaration. Headers, enums, consts, externs and parsers share one namespace in a file. The check is in the loader too, so it also fails in a vendored environment without p4c |
 | `dispatch consts "X" and "Y" both dispatch under "p"` | One child declared two Field dispatches under the same parent. Keep one and write the other values of the same field as `_ALT_<NAME>` (§5) |
 | `dispatch const "X" claims p.f == v, which "Y" in ... already claims` | Another child declares the same value of the same parent field. Change one of the values, or merge them into one protocol and tell them apart with predicates (§5) |
-| `@kunai_dispatch_require is valid only on a base field dispatch const, not "X"` | The annotation sits on an `_ALT_` const, a NO_CHECK or an unprefixed const. Move it to the base Field dispatch const (§8) |
-| `dispatch requirement on "X" references unknown field` / `needs a byte-aligned parent field of at most 32 bits` / `dispatch requirement mask ... does not fit` | The `field` in `@kunai_dispatch_require` is not in the parent's primary header, is not byte-aligned or is wider than 32 bits, or the `mask` exceeds the field width (§8) |
+| `@kunai_dispatch_require on "X" has been removed` | Uses the removed `@kunai_dispatch_require` annotation. Rewrite it as `const bool KUNAI_<SELF>_<PARENT> = <expr>;` (§5.1) |
+| `dispatch expression "X" ...` | A `const bool KUNAI_<SELF>_<PARENT> = <expr>;` violates parent-name, field-name, width (at most 32 bits / 4-byte window), mask, value-range, or satisfiability rules (§5.1) |
 | `declares both a non-trivial parser block and OPT_TRIGGER_*` | §7.6 and a parser machine are mutually exclusive. Use one of them |
 | `OPT_TRIGGER_X declared without matching OPT_LEN_X` | TRIGGER and LEN must be paired. The reverse is checked too |
 | `MAX_DEPTH ... exceeds cap 64` | The loader's limit is 64. The codegen handles chain iterations and single-state self-loops only up to 32, so see also the table further below. Given the verifier's instruction budget, a single-digit value is recommended |

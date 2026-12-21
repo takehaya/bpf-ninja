@@ -587,6 +587,28 @@ func encodeChainEndField(bitOff, width int, value uint64) (byteOff int, mask uin
 // emit (via emitFieldDispatchCheck) when the resolved offset turns
 // out to be non-negative.
 func chainFieldPeek(spec *vocab.ProtocolSpec, selfConst *vocab.DispatchConst, hs int, breakLabel string, labels *labeler) (asm.Instructions, error) {
+	if !selfConst.IsLegacyScalar() {
+		site := dispatchLoadSite{
+			spec:      spec,
+			dst:       asm.R0,
+			failLabel: breakLabel,
+			labels:    labels,
+			wbOff:     -1,
+			loadBytes: func(byteOff int, size asm.Size) asm.Instructions {
+				loadByteOff := int32(byteOff - hs)
+				if loadByteOff >= 0 {
+					return asm.Instructions{
+						asm.Mov.Reg(asm.R0, asm.R4),
+						asm.Add.Reg(asm.R0, asm.R3),
+						asm.LoadMem(asm.R0, asm.R0, int16(loadByteOff), size),
+					}
+				}
+				insns := foldOffsetIntoScalar(asm.R1, asm.R3, loadByteOff, breakLabel)
+				return append(insns, boundedScalarLoad(asm.R0, asm.R4, asm.R1, asm.R5, size, breakLabel)...)
+			},
+		}
+		return emitDispatchClauses(site, selfConst.EffectiveClauses())
+	}
 	fieldOff, fieldBytes, err := findFieldByteOffset(spec, selfConst.FieldName)
 	if err != nil {
 		return nil, err

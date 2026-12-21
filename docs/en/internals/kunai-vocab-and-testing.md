@@ -71,8 +71,8 @@ After reading all files, `Load` runs the checks across files:
 
 - It refuses two files with the same protocol name.
 - `resolveHeaderWritebackTargets` checks the fields that `@kunai_writeback` writes back to.
-- `validateDispatchRequiredMasks` checks the fields and masks of `@kunai_dispatch_require` against the parent header.
-- `checkDispatchCollisions` checks that no two children claim the same value of the same parent field.
+- `resolveDispatchExprs` validates `const bool KUNAI_<SELF>_<PARENT> = <expr>;` expressions against the parent header and lowers them to DNF clauses.
+- `checkDispatchCollisions` checks that no two children can match the same packet on shared constrained parent fields.
 
 The assembled `ProtocolSpec` is defined in `vocab/model.go`.
 The resolver and codegen mostly read these fields:
@@ -116,7 +116,7 @@ p4lite is a hand-written recursive-descent parser in `pkg/kunai/vocab/p4lite`.
 | Top level | `header`, `enum`, `const`, `extern`, `parser`, and annotations of the form `@name[k=v, ...]` |
 | Header fields | `bit<N> name;`, with N from 1 to 2048. The name of an enum declared above is a type too. |
 | enum | `enum bit<N> E { A = <int>, ... }` with N from 1 to 64. A member's value must fit the width. |
-| const | `const bit<N> X = <int>;` with N from 1 to 64, or `const bool X = true;` or `false`. The value must fit the width. |
+| const | `const bit<N> X = <int>;` with N from 1 to 64, `const bool X = true;` / `false;` / `<boolean expr>;`, or `const tuple<T1, ...> X = { v1, ... };` (where each `T` is `bool`, `bit<N>`, or a declared `enum`). Values must fit their width. |
 | extern | `extern <Name> { ... }`; the body is skipped by matching braces only. |
 | Parser parameters | `packet_in pkt`, `out H name`, `out H[N] name`; each parameter can have annotations before it. |
 | Parser body | `state`s, and counter declarations with `ParserCounter() name;`. |
@@ -159,11 +159,12 @@ A const that starts with `KUNAI_` is a dispatch from one layer to the next.
 
 | Name | Class | Condition |
 |---|---|---|
-| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `DispatchNoCheck` | Must be `bool` with the value `true`. |
+| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `DispatchNoCheck` | Must be a `bool` literal with the value `true`. |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `DispatchField` | Must be `bit<N>`, and `<PARENT>` must be a protocol in `knownProtos`. |
+| `KUNAI_<SELF>_<PARENT>` | `DispatchField` | Must be a `bool` expression, and `<PARENT>` must be a protocol in `knownProtos`. Pass 2 `resolveDispatchExprs` lowers it to DNF clauses. |
 
 If `<PARENT>` is not a protocol, the error tells you to remove `KUNAI_`.
-A base Field dispatch const can have `@kunai_dispatch_require`.
+The former `@kunai_dispatch_require` annotation has been removed and triggers a migration error pointing to `const bool KUNAI_<SELF>_<PARENT> = ...;`.
 
 For a const that does not start with `KUNAI_`, `classifyBareConst` checks the following, in order:
 
@@ -205,7 +206,7 @@ The `ParserCounter` declaration exists so that p4c can resolve the name in `make
 
 ### 2.6 Read annotations
 
-The constants in `header_annotations.go` and `dispatchRequiredMask` in `loader.go` name the annotations that carry meaning for the loader.
+The constants in `header_annotations.go` name the annotations that carry meaning for the loader.
 
 | Annotation | Placed on | Read by |
 |---|---|---|
@@ -215,7 +216,6 @@ The constants in `header_annotations.go` and `dispatchRequiredMask` in `loader.g
 | `@kunai_option_region` | parser | `readParserOptionRegion` |
 | `@kunai_layout` | parser parameter | `readParserParamLayouts` |
 | `@kunai_stack_count` | parser parameter | `readParserParamCounts` |
-| `@kunai_dispatch_require` | base Field dispatch const | `dispatchRequiredMask` |
 
 Annotations with unknown names are skipped; `requireKnownKeys` refuses unknown keys in a known annotation.
 Each key's meaning is documented in [vocabulary authoring guide §8](../dsl-vocab-authoring.md#8-kunai_-annotations).

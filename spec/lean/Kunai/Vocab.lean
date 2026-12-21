@@ -49,17 +49,24 @@ structure ProtoSpec where
   flagTriggers : List FlagTrigger := []
   deriving Repr, BEq, DecidableEq
 
-structure EdgeRequirement where
+inductive EdgePredOp
+  | range (lo hi : Nat)
+  | maskEq (mask val : Nat)
+  | maskNe (mask val : Nat)
+  deriving Repr, BEq, DecidableEq
+
+structure EdgePred where
   field : String
-  mask : Nat
+  op : EdgePredOp
   deriving Repr, BEq, DecidableEq
 
 inductive EdgeKind
   | noCheck
-  | field (name : String) (values : List Nat) (requirements : List EdgeRequirement := [])
+  | clauses (dnf : List (List EdgePred))
   deriving Repr, BEq, DecidableEq
 
-/-- `KUNAI_<CHILD>_<PARENT>_<FIELD> = v` (with `_ALT_*` folded into `values`)
+/-- `KUNAI_<CHILD>_<PARENT>_<FIELD> = v` (with `_ALT_*` folded into clauses),
+`const bool KUNAI_<CHILD>_<PARENT> = <expr>;` (lowered to DNF clauses),
 or `KUNAI_<CHILD>_<PARENT>_NO_CHECK`. -/
 structure Edge where
   child : String
