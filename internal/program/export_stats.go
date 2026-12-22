@@ -57,7 +57,7 @@ func (p *Probe) ExportStats() (ExportStats, error) {
 			*dst += n
 		}
 	}
-	if p.holdMap != nil && p.links == nil {
+	if p.holdMap != nil && p.quiesced.Load() {
 		// After Quiesce, a hold still marked valid is an invocation whose
 		// fexit never ran (a trampoline rewrite by another attach made it
 		// skip its exit), with no later exit on that CPU to count it.

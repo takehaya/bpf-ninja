@@ -201,6 +201,7 @@ sudo bpf-ninja -i eth0 --mode xdp \
 - Recreate a map without BTF with `set create`.
 - `set schema PIN` prints the name, type, and offset of each key field that bpf-ninja read from the BTF, the sizes of the key and the value, and `max_entries`. Use the field names it shows in `set add`, and its offsets when you write to the map directly with bpftool.
 - The value is a single integer or a struct that starts with `tag`. The only fields the struct can add are `state` (u8) and `max_bytes` (u64).
+- Capture tags carried by records and tombstones are 32-bit (`0..4294967295`). Even on a `tag:u64` map, `set add` rejects tags above `4294967295`, and kernel lookups read only the low 32 bits.
 - When you write directly with bpftool or another tool, fill the padding with zeros. The hash covers every byte of the key, so a key with non-zero padding does not match.
   `bpf-ninja set add` does this for you.
 

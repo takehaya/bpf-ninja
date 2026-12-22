@@ -1443,12 +1443,14 @@ func findTargets(cmd *cli.Command) ([]*attach.ProgInfo, error) {
 		return []*attach.ProgInfo{info}, nil
 	}
 
-	var infos []*attach.ProgInfo
-	seen := map[uint32]bool{}
 	for _, id := range progIDs {
 		if id <= 0 {
 			return nil, fmt.Errorf("invalid prog-id %d: must be a positive BPF program ID", id)
 		}
+	}
+	var infos []*attach.ProgInfo
+	seen := map[uint32]bool{}
+	for _, id := range progIDs {
 		pid := uint32(id)
 		if seen[pid] {
 			continue

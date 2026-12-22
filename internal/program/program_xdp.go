@@ -69,8 +69,16 @@ func LoadXDPNative(state *attach.InterfaceState, filterExpr string, useDSL bool,
 	if err != nil {
 		return nil, err
 	}
+	if slots != nil {
+		if err := slots.validateComplete(out.Extractions); err != nil {
+			return nil, err
+		}
+	}
 	if SnaplenOverride > 0 {
 		out.Capture.MaxCapLen = SnaplenOverride
+	}
+	if err := validateCapLen(out.Capture.MaxCapLen); err != nil {
+		return nil, err
 	}
 
 	outerMap, innerMaps, err := createShardedRingbuf("xdp")
@@ -253,7 +261,9 @@ func captureXDPNative(eventsFD int, maxCapLen int, statsFD int) asm.Instructions
 	cpuKey := asm.FnGetSmpProcessorId.Call()
 	if HWTimestampKfuncID != 0 {
 		insns = append(insns,
-			// bpf_xdp_metadata_rx_timestamp(ctx=R6, &stack[-48])
+			// Initialize stack[-48] before bpf_xdp_metadata_rx_timestamp(ctx=R6, &stack[-48]).
+			asm.Mov.Imm(asm.R1, 0),
+			asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord),
 			asm.Mov.Reg(asm.R1, asm.R6),
 			asm.Mov.Reg(asm.R2, asm.R10),
 			asm.Add.Imm(asm.R2, -48),

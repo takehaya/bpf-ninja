@@ -64,6 +64,7 @@ type paramJSON struct {
 	Members          *[]attach.ArgMemberInfo `json:"members,omitempty"`
 	MembersTruncated string                  `json:"members_truncated,omitempty"`
 	Fields           []paramJSON             `json:"fields,omitempty"` // status.ret and status.flags of a generated hook's status
+	voidSize         uint32
 }
 
 // paramsTargetJSON is one attach pair's filterable parameters.

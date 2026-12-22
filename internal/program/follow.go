@@ -3,7 +3,10 @@ package program
 import (
 	"errors"
 	"fmt"
+	"os"
+	"runtime"
 	"time"
+	"unsafe"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -232,17 +235,47 @@ func tracingLinksOnWith(scan func() (int, error)) (int, error) {
 	return 0, err
 }
 
+func readLinkHeaderType(l link.Link) (link.Type, bool, error) {
+	fdLink, ok := l.(interface{ FD() int })
+	if !ok {
+		return 0, false, fmt.Errorf("link %T does not expose an FD", l)
+	}
+	var header struct{ Type, ID, Program uint32 }
+	var pinned runtime.Pinner
+	pinned.Pin(&header)
+	attr := struct {
+		FD, Len uint32
+		Info    uint64
+	}{uint32(fdLink.FD()), uint32(unsafe.Sizeof(header)), uint64(uintptr(unsafe.Pointer(&header)))}
+	_, _, errno := unix.Syscall(unix.SYS_BPF, unix.BPF_OBJ_GET_INFO_BY_FD, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr))
+	pinned.Unpin()
+	if errno == unix.ENOENT {
+		return 0, false, nil
+	}
+	if errno != 0 {
+		return 0, false, fmt.Errorf("reading link header: %w", errno)
+	}
+	return link.Type(header.Type), true, nil
+}
+
 func scanTracingLinksOn(progID uint32) (int, error) {
 	it := new(link.Iterator)
 	defer it.Close()
 	n := 0
 	for it.Next() {
-		info, err := it.Link.Info()
+		ltype, ok, err := readLinkHeaderType(it.Link)
 		if err != nil {
 			return 0, err
 		}
-		if info.Type != link.TracingType {
+		if !ok || ltype != link.TracingType {
 			continue
+		}
+		info, err := it.Link.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return 0, err
 		}
 		if tr := info.Tracing(); tr != nil && tr.TargetObjectId == progID {
 			n++

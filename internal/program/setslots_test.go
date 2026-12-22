@@ -1,9 +1,11 @@
 package program
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/takehaya/bpf-ninja/internal/setmap"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 )
 
 func setWithKey(name string, keySize uint32, fields []setmap.KeyField) *setmap.Set {
@@ -164,5 +166,44 @@ func TestPktSetSlotsUnknownSetOrField(t *testing.T) {
 	}
 	if _, _, ok := p.SlotFor("a", "nofield"); ok {
 		t.Error("SlotFor for unknown field should fail")
+	}
+}
+
+func TestPktSetSlotsValidateComplete(t *testing.T) {
+	sets := []*setmap.Set{
+		setWithKey("comp", 8, []setmap.KeyField{
+			{Name: "sport", Off: 0, Size: 2},
+			{Name: "dport", Off: 2, Size: 2},
+		}),
+		{
+			SpecRef: setmap.SpecRef{Name: "scalar"},
+			Def: &setmap.Definition{
+				KeySize:  4,
+				Fields:   []setmap.KeyField{{Name: "teid", Off: 0, Size: 4}},
+				IsScalar: true,
+			},
+		},
+	}
+	p := newPktSetSlots(sets)
+
+	// Unreferenced composite set (e.g. `where false` dead-folded it) is allowed.
+	if err := p.validateComplete(nil); err != nil {
+		t.Fatalf("empty extractions unexpected error: %v", err)
+	}
+	// Scalar set with any packet field name is allowed.
+	if err := p.validateComplete([]codegen.ExtractSlot{{SetName: "scalar", FieldName: "dst_port"}}); err != nil {
+		t.Fatalf("scalar set unexpected error: %v", err)
+	}
+	// Partial composite key must fail naming the missing field.
+	err := p.validateComplete([]codegen.ExtractSlot{{SetName: "comp", FieldName: "sport"}})
+	if err == nil || !strings.Contains(err.Error(), "missing dport") {
+		t.Fatalf("partial composite key err = %v, want missing dport", err)
+	}
+	// Complete composite key succeeds.
+	if err := p.validateComplete([]codegen.ExtractSlot{
+		{SetName: "comp", FieldName: "sport"},
+		{SetName: "comp", FieldName: "dport"},
+	}); err != nil {
+		t.Fatalf("complete composite key unexpected error: %v", err)
 	}
 }

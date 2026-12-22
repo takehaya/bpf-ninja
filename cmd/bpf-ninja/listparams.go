@@ -28,7 +28,7 @@ func validateMembersFlags(cmd *cli.Command) error {
 func paramsToJSON(t attach.Target, members bool, depth int) paramsTargetJSON {
 	out := paramsTargetJSON{Func: t.FuncName, ID: t.ProgID, Params: []paramJSON{}}
 	for _, p := range t.Params {
-		n := paramJSON{Name: p.Name, Index: p.Index, Size: p.Size, Signed: p.Signed, Kind: p.Kind, TypeName: p.TypeName}
+		n := paramJSON{Name: p.Name, Index: p.Index, Size: p.Size, Signed: p.Signed, Kind: p.Kind, TypeName: p.TypeName, voidSize: p.VoidSize}
 		if members && p.Kind != "" {
 			n.Type = attach.ArgTypeName(p.Type)
 			children, truncated := attach.ListArgMembers(p, depth)
@@ -53,7 +53,9 @@ func printParams(w io.Writer, t paramsTargetJSON) {
 			printMembers(w, *p.Members, p.MembersTruncated, "    ")
 		} else if p.Kind != "" {
 			hint := p.Name + "->member"
-			if p.Kind == "ptr" {
+			if p.voidSize > 0 {
+				hint = p.Name + "->bytes[N]"
+			} else if p.Kind == "ptr" {
 				hint = p.Name + "[0] for scalars, " + p.Name + "[0][N] for arrays,"
 			}
 			_, _ = fmt.Fprintf(w, "  %-20s [%s %s, arg index %d; use %s or %s==null]\n", p.Name, p.Kind, p.TypeName, p.Index, hint, p.Name)

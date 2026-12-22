@@ -722,3 +722,12 @@ func TestGroupTargetsMaps(t *testing.T) {
 		t.Errorf("grouped = %+v", got)
 	}
 }
+
+func TestBTFSpecNilProgram(t *testing.T) {
+	if _, err := BTFSpec(nil); err == nil || !strings.Contains(err.Error(), "no loaded program handle") {
+		t.Fatalf("BTFSpec(nil) = %v, want no loaded program handle", err)
+	}
+	if _, err := (&ProgInfo{}).BTFSpecCached(); err == nil || !strings.Contains(err.Error(), "no loaded program handle") {
+		t.Fatalf("BTFSpecCached on empty ProgInfo = %v, want error", err)
+	}
+}

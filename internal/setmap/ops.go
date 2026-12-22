@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"os"
 	"strconv"
@@ -498,6 +499,9 @@ func (d *Definition) Add(values map[string]string, ev EntryValue) error {
 		return err
 	}
 	tf := d.TagField()
+	if ev.Tag > math.MaxUint32 {
+		return fmt.Errorf("tag %d exceeds 32-bit capture tag limit (%d)", ev.Tag, math.MaxUint32)
+	}
 	if tf.Size < 8 && ev.Tag >= 1<<(8*tf.Size) {
 		return fmt.Errorf("tag %d does not fit the map's %d-byte tag field", ev.Tag, tf.Size)
 	}
@@ -619,7 +623,11 @@ func (d *Definition) TagInfos() ([]TagInfo, error) {
 	var infos []TagInfo
 	iter := d.Map.Iterate()
 	for iter.Next(&key, &val) {
-		info := TagInfo{Tag: uint32(getField(val, d.TagField()))}
+		rawTag := getField(val, d.TagField())
+		if rawTag > math.MaxUint32 {
+			return nil, fmt.Errorf("entry carries tag %d exceeding 32-bit capture tag limit (%d)", rawTag, math.MaxUint32)
+		}
+		info := TagInfo{Tag: uint32(rawTag)}
 		if hasState {
 			info.State = uint8(getField(val, sf))
 		}
@@ -646,11 +654,18 @@ func (d *Definition) SetState(tag uint32, state uint8) (int, error) {
 	updated := 0
 	iter := d.Map.Iterate()
 	for iter.Next(&key, &val) {
-		if uint32(getField(val, d.TagField())) != tag || uint8(getField(val, sf)) == state {
+		rawTag := getField(val, d.TagField())
+		if rawTag > math.MaxUint32 {
+			return updated, fmt.Errorf("entry carries tag %d exceeding 32-bit capture tag limit (%d)", rawTag, math.MaxUint32)
+		}
+		if uint32(rawTag) != tag || uint8(getField(val, sf)) == state {
 			continue
 		}
 		putField(val, sf, uint64(state))
-		if err := d.Map.Put(key, val); err != nil {
+		if err := d.Map.Update(key, val, ebpf.UpdateExist); err != nil {
+			if errors.Is(err, ebpf.ErrKeyNotExist) {
+				continue
+			}
 			return updated, err
 		}
 		updated++

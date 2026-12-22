@@ -295,6 +295,13 @@ func WalkReachablePrograms(root *ebpf.Program, rootID uint32) ([]ReachableProgra
 	visited := map[uint32]bool{rootID: true}
 	var out []ReachableProgram
 	queue := []item{{id: rootID, prog: root, depth: 0}}
+	defer func() {
+		for _, it := range queue {
+			if it.owns && it.prog != nil {
+				_ = it.prog.Close()
+			}
+		}
+	}()
 
 	for len(queue) > 0 {
 		cur := queue[0]
@@ -715,7 +722,7 @@ func GetFuncParamsFromSpec(spec *btf.Spec, funcName string) ([]FuncParamInfo, er
 			continue
 		}
 		intType, ok := underlying.(*btf.Int)
-		if !ok {
+		if !ok || !validScalarWidth(intType.Size) {
 			continue
 		}
 		params = append(params, src.intParam(i, p, intType))
@@ -764,19 +771,21 @@ func (s paramSource) intParam(i int, p btf.FuncParam, intType *btf.Int) FuncPara
 		Name:       p.Name,
 		Index:      i,
 		Size:       intType.Size,
-		Signed:     intType.Encoding == btf.Signed,
+		Signed:     intType.Encoding&btf.Signed != 0,
 		StatusWord: p.Name == "status" && intType.Size == 8 && slices.Contains(s.fn.Tags, hookabi.HookTag),
 	}
-	if p.Name == "ret" && intType.Size == 8 && s.voidSize["ret"] < 8 {
-		info.RetSize = s.voidSize["ret"]
-		info.RetSigned = info.RetSize != 0 && slices.Contains(s.fn.Tags, hookabi.RetSignedTag)
-		if info.RetSize != 0 {
-			// The parameter is the result: every reader (listing, echo,
-			// filter, record) sees its width and signedness.
-			info.Size, info.Signed = info.RetSize, info.RetSigned
-		}
+	if retSize := s.voidSize["ret"]; p.Name == "ret" && intType.Size == 8 && (retSize == 1 || retSize == 2 || retSize == 4) {
+		info.RetSize = retSize
+		info.RetSigned = slices.Contains(s.fn.Tags, hookabi.RetSignedTag)
+		// The parameter is the result: every reader (listing, echo,
+		// filter, record) sees its width and signedness.
+		info.Size, info.Signed = info.RetSize, info.RetSigned
 	}
 	return info
+}
+
+func validScalarWidth(size uint32) bool {
+	return size == 1 || size == 2 || size == 4 || size == 8
 }
 
 // typeRet gives a generated call hook's const void *ret the kernel type
@@ -799,6 +808,9 @@ func typeRet(info *FuncParamInfo, name string) {
 
 // BTFSpec opens the BTF handle for a loaded program and returns its spec.
 func BTFSpec(prog *ebpf.Program) (*btf.Spec, error) {
+	if prog == nil {
+		return nil, errors.New("no loaded program handle")
+	}
 	handle, err := prog.Handle()
 	if err != nil {
 		return nil, fmt.Errorf("BTF unavailable: %w", err)
@@ -901,7 +913,7 @@ func resolveEntryFunc(prog *ebpf.Program, progID uint32) (string, *btf.Spec, err
 		if err != nil {
 			break
 		}
-		if f, ok := typ.(*btf.Func); ok {
+		if f, ok := typ.(*btf.Func); ok && f.Linkage != btf.ExternFunc {
 			funcs = append(funcs, f.Name)
 		}
 	}

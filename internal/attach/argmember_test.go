@@ -3,6 +3,7 @@ package attach
 import (
 	"bytes"
 	"cmp"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -553,5 +554,55 @@ func TestRetSizeTag(t *testing.T) {
 		if p, err := ResolveArg("ret", params); err != nil || p.Size != params[0].Size || p.Signed != params[0].Signed {
 			t.Errorf("%s: ResolveArg %+v %v", tags, p, err)
 		}
+	}
+}
+
+func TestGetFuncParamsSkipsUnsupportedIntWidthsAndRejectsOverflow(t *testing.T) {
+	ctxPtr := &btf.Pointer{Target: &btf.Struct{Name: "xdp_md", Size: 4}}
+	i128 := &btf.Int{Name: "__int128", Size: 16, Encoding: btf.Signed}
+	u32 := &btf.Int{Name: "u32", Size: 4}
+	u64 := &btf.Int{Name: "u64", Size: 8}
+	proto := &btf.FuncProto{
+		Return: u32,
+		Params: []btf.FuncParam{
+			{Name: "ctx", Type: ctxPtr},
+			{Name: "wide", Type: i128},
+			{Name: "ok", Type: u32},
+			{Name: "ret", Type: u64},
+		},
+	}
+	fn := &btf.Func{
+		Name:    "test_widths",
+		Linkage: btf.GlobalFunc,
+		Type:    proto,
+		Tags:    []string{hookabi.HookTag, hookabi.SizeTag("ret", 3)},
+	}
+	b, err := btf.NewBuilder([]btf.Type{fn}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := b.Marshal(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := btf.LoadSpecFromReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, err := GetFuncParamsFromSpec(spec, "test_widths")
+	if err != nil {
+		t.Fatalf("GetFuncParamsFromSpec: %v", err)
+	}
+	if len(params) != 2 || params[0].Name != "ok" || params[1].Name != "ret" || params[1].Size != 8 || params[1].RetSize != 0 {
+		t.Fatalf("params = %+v, want [ok(4B) ret(8B, RetSize=0)]", params)
+	}
+
+	// Huge array stride must reject uint64 multiplication overflow instead of wrapping.
+	hugeElem := &btf.Struct{Name: "huge", Size: math.MaxUint32}
+	hugeArr := &btf.Array{Nelems: math.MaxUint32, Type: hugeElem}
+	outer := &btf.Struct{Name: "outer", Size: 8, Members: []btf.Member{{Name: "a", Type: hugeArr}}}
+	overflowParam := FuncParamInfo{Name: "p", Index: 1, Kind: "ptr-struct", Type: &btf.Pointer{Target: outer}}
+	if _, err := ResolveArg("p->a[4294967290]", []FuncParamInfo{overflowParam}); err == nil || !strings.Contains(err.Error(), "exceeds supported range") {
+		t.Fatalf("expected overflow error, got %v", err)
 	}
 }

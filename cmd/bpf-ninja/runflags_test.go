@@ -235,6 +235,15 @@ func TestRunAppliesGlobalFlags(t *testing.T) {
 		{"stops at the mode check", []string{"--snaplen", "128", "--observer-prefetch", "--latency-sample-period", "7", "--mode", "bogus"},
 			`invalid mode "bogus": must be entry, exit, or xdp (tc-entry / tc-exit are deprecated aliases)`,
 			globals{prefetch: true, rxCores: 0, snaplen: 128, period: 7, ringbuf: 64 << 20}},
+		{"rejects negative snaplen", []string{"--snaplen", "-1"},
+			"--snaplen must be between 0 and 65535 (got -1)",
+			globals{rxCores: 0, snaplen: -1, period: -1, ringbuf: 64 << 20}},
+		{"rejects oversized snaplen", []string{"--snaplen", "65536"},
+			"--snaplen must be between 0 and 65535 (got 65536)",
+			globals{rxCores: 0, snaplen: -1, period: -1, ringbuf: 64 << 20}},
+		{"accepts max u16 snaplen", []string{"--snaplen", "65535"},
+			lookupErr.Error(),
+			globals{rxCores: 0, snaplen: 65535, period: -1, ringbuf: 64 << 20}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reset()

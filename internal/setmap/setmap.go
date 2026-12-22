@@ -12,6 +12,7 @@ package setmap
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"unsafe"
 
@@ -470,6 +471,11 @@ const bpfObjGetInfoByFD = 15 // BPF_OBJ_GET_INFO_BY_FD
 // bpf_map_info.
 func mapBTFTypeIDs(fd int) (keyID, valueID uint32, err error) {
 	var info bpfMapInfo
+	// The BPF ABI stores this pointer as a u64; pin info across SYS_BPF so Go
+	// stack copies cannot invalidate the address.
+	var pinned runtime.Pinner
+	pinned.Pin(&info)
+	defer pinned.Unpin()
 	attr := bpfObjGetInfoByFDAttr{
 		BpfFD:   uint32(fd),
 		InfoLen: uint32(unsafe.Sizeof(info)),

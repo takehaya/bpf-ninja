@@ -270,3 +270,21 @@ func TestWriteWarnings(t *testing.T) {
 		}
 	}
 }
+
+func TestDumpAsmModeValidationAndFlowDissectorExit(t *testing.T) {
+	var out, warn bytes.Buffer
+	if err := DumpAsm(&out, &warn, DumpScopeFilter, "eth/ipv4", true, "bogus", hook.KindXDP); err == nil || !strings.Contains(err.Error(), `invalid mode "bogus"`) {
+		t.Fatalf("expected invalid mode error, got %v", err)
+	}
+
+	var entryBuf, exitBuf bytes.Buffer
+	if err := DumpAsm(&entryBuf, io.Discard, DumpScopeFull, "ipv4", true, "entry", hook.KindFlowDissector); err != nil {
+		t.Fatalf("DumpAsm flow-dissector entry: %v", err)
+	}
+	if err := DumpAsm(&exitBuf, io.Discard, DumpScopeFull, "ipv4", true, "exit", hook.KindFlowDissector); err != nil {
+		t.Fatalf("DumpAsm flow-dissector exit: %v", err)
+	}
+	if entryBuf.String() == exitBuf.String() {
+		t.Fatal("flow-dissector entry and exit full dumps rendered identical instructions")
+	}
+}

@@ -2,6 +2,7 @@ package setmap
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -401,4 +402,17 @@ func sortedLines(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	sort.Strings(lines)
 	return strings.Join(lines, "\n")
+}
+
+func TestAddRejectsTagAboveUint32(t *testing.T) {
+	def := &Definition{
+		KeySize:   4,
+		Fields:    []KeyField{{Name: "teid", Off: 0, Size: 4}},
+		IsScalar:  true,
+		ValFields: []KeyField{{Name: ValFieldTag, Off: 0, Size: 8}},
+	}
+	err := def.Add(map[string]string{"teid": "1"}, EntryValue{Tag: math.MaxUint32 + 1})
+	if err == nil || !strings.Contains(err.Error(), "32-bit capture tag limit") {
+		t.Fatalf("expected 32-bit tag limit error, got %v", err)
+	}
 }

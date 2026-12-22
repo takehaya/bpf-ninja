@@ -201,6 +201,7 @@ sudo bpf-ninja -i eth0 --mode xdp \
 - BTF を持たない map は `set create` で作り直してください。
 - `set schema PIN` は、bpf-ninja が BTF から読み取ったキーの各フィールドについて、名前、型、offset を表示します。キーと value のサイズ、`max_entries` も表示します。`set add` に書くフィールド名と、bpftool で直接書き込むときの offset は、この表示に合わせてください。
 - value は単一の整数か、`tag` で始まる struct です。struct に追加できるのは `state` (u8) と `max_bytes` (u64) だけです。
+- record や tombstone が扱う tag は 32 bit（`0..4294967295`）です。`tag:u64` の map でも `set add` は `4294967295` 超を拒否し、カーネル側の lookup も下位 32 bit のみを参照します。
 - bpftool などで直接書き込むときは、パディングを 0 で埋めてください。hash はキーの全バイトから計算されるため、パディングが 0 でないと一致しません。
   `bpf-ninja set add` はこの処理を自動で済ませます。
 

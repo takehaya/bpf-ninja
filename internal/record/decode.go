@@ -231,7 +231,7 @@ func (s *memberSink) show(v Bytes, n int) {
 		case rawBytes(t):
 			s.visit(v.Name, nil, 0, 0, n)
 		case !hookabi.Opaque(t):
-			s.walk(v.Name+"->", t.Members, 0, n)
+			s.walk(v.Name+"->", t.Members, 0, n, 0)
 		}
 	case *btf.Int, *btf.Enum:
 		if size, ok := scalarSpan(t, 0, 0); ok && int(size) <= n {
@@ -267,7 +267,10 @@ func rawBytes(t *btf.Struct) bool {
 // members still show. Anonymous structs and plain anonymous unions are
 // flattened under the --arg-filter names. The renderer and MaxCommentLen
 // share it, so the bound covers exactly what is rendered.
-func (s *memberSink) walk(prefix string, members []btf.Member, base uint32, n int) {
+func (s *memberSink) walk(prefix string, members []btf.Member, base uint32, n, depth int) {
+	if depth > 32 {
+		return
+	}
 	for _, m := range members {
 		off := base + uint32(m.Offset)
 		name := prefix + m.Name
@@ -276,7 +279,7 @@ func (s *memberSink) walk(prefix string, members []btf.Member, base uint32, n in
 			if hookabi.Opaque(t) {
 				continue
 			}
-			s.walk(structPrefix(prefix, name, m.Name == ""), t.Members, off, n)
+			s.walk(structPrefix(prefix, name, m.Name == ""), t.Members, off, n, depth+1)
 		case *btf.Int, *btf.Enum:
 			bits := uint32(m.BitfieldSize)
 			if size, ok := scalarSpan(t, off%8, bits); ok && int(off/8+size) <= n {
@@ -287,7 +290,7 @@ func (s *memberSink) walk(prefix string, members []btf.Member, base uint32, n in
 				continue // a pointer array / union with a pointer is skipped
 			}
 			if u, ok := t.(*btf.Union); ok && m.Name == "" {
-				s.walk(prefix, u.Members, off, n)
+				s.walk(prefix, u.Members, off, n, depth+1)
 				continue
 			}
 			// A zero-size member (a flexible array such as data[]) has nothing to show.

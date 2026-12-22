@@ -151,6 +151,9 @@ func resolveSetKeyField(ref string, f setmap.KeyField, src string, mapped bool, 
 	if err != nil {
 		return SetKeyField{}, fmt.Errorf("@%s: key field %s needs arg %q (see --list-params); map it with key(%s=arg:<expression>): %w", ref, f.Name, paramName, f.Name, err)
 	}
+	if f.IsBytes || f.Size > 8 {
+		return SetKeyField{}, fmt.Errorf("@%s: key field %s is a %d-byte byte string — scalar --arg-filter supports integer fields (1/2/4/8 bytes); match %s in the packet DSL with `in @%s`", ref, f.Name, f.Size, f.Name, ref)
+	}
 	if p.Size > f.Size {
 		return SetKeyField{}, fmt.Errorf("@%s: arg %s (u%d) is wider than key field %s (u%d) — truncation is not supported", ref, paramName, p.Size*8, f.Name, f.Size*8)
 	}
