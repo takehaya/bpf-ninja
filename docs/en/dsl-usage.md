@@ -53,7 +53,7 @@ Each layer is a lowercase protocol name defined in the vocabulary. The bundled v
 | `cw` | EoMPLS control word | |
 | `mpls` | Label stack (details below) | |
 | `gre`, `vxlan`, `geneve` | Encapsulation | |
-| `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6 / AH) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). The rest is encrypted, so end the chain at `esp` |
+| `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6 / AH / the SRH) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). The rest is encrypted, so end the chain at `esp` |
 | `gtp` | GTP-U (fixed 8 B, plus an optional 4 B selected by the E/S/PN flags and a list of extension headers) | |
 | `srv6` | SRH (fixed 8 B plus the segment list). The segment list is available as an aux header stack, `srv6.segments[N]` | |
 | `pfcp` | PFCP (UDP 8805). After the fixed 4 B, the S flag selects an aux header in node form (`pfcp.node`, 4 B) or session form (`pfcp.sess`, 12 B with the SEID). IEs are not parsed | |
@@ -69,9 +69,12 @@ Each layer is a lowercase protocol name defined in the vocabulary. The bundled v
 | `pppoed` | The 6 B of PPPoE discovery (ethertype 0x8863): `version`, `type`, `code`, `session_id`, `length`. The tags are not read | A PADI is `pppoed[code == 0x09]` |
 | `pppoes` | PPPoE session (ethertype 0x8864). Reads 8 B: the 6 B PPPoE header and the PPP Protocol field (`ppp_proto`, 16 bits). `ppp_proto` leads to ipv4 / ipv6 / mpls | For LCP and other control protocols, write `pppoes[ppp_proto == 0xc021]`. A `ppp_proto` compressed to 1 byte is not recognized |
 | `llc` | Common 3 B (`dsap`, `ssap`, `ctrl`) of IEEE 802.2 LLC (802.3 length <= 0x05DC). Rejects Novell raw 802.3 (0xFFFF). Leads to `snap`, `stp`, and `isis` | Mask `ctrl` for U / S / I checks, such as `where llc.ctrl & 0xef == UI` or `llc.ctrl & 0x0f == RR` |
-| `snap` | 5 B (`oui`, `pid`) of IEEE 802.2 SNAP under LLC UI SAP 0xAA. For OUI 0x000000, `pid` leads to ipv4, ipv6, arp, rarp, and vlan | Match Cisco CDP and other non-zero OUIs with predicates such as `snap[oui == CISCO, pid == 0x2000]` |
+| `snap` | 5 B (`oui`, `pid`) of IEEE 802.2 SNAP under LLC UI SAP 0xAA. For OUI 0x000000, `pid` leads to ipv4, ipv6, arp, rarp, vlan, lldp, and lacp | Match Cisco CDP and other non-zero OUIs with predicates such as `snap[oui == CISCO, pid == 0x2000]` |
 | `stp` | Spanning Tree BPDU under LLC UI SAP 0x42. Reads the common 4 B, plus `stp.cfg` (31 B) for CONFIG or `stp.rst` (32 B) for RST / MST. TCN is 4 B only | Match flags and MACs with `stp[cfg.root_mac == ...]` or `where stp.rst.flags & PROPOSAL != 0` |
 | `isis` | Common 8 B of IS-IS (LLC UI SAP 0xFE, NLPID 0x83). Rejects other NLPIDs such as CLNP and ES-IS. PDU bodies and TLVs are not read | Match L1 traffic with `isis[pdu_type in [L1_LAN_IIH, PTP_IIH, L1_LSP, L1_CSNP, L1_PSNP]]` |
+| `lldp` | First 2 B TLV header (`tlv_type` 7 bits, `tlv_len` 9 bits) of LLDP (ethertype 0x88CC / SNAP). Later TLVs and values are not read | Write predicates such as `lldp[tlv_type == CHASSIS_ID]` |
+| `lacp` | First 46 B of LACP (Slow Protocols ethertype 0x8809 / SNAP, subtype 0x01): Actor and Partner TLVs plus Collector max delay. Rejects `subtype != 0x01` | Match MACs and flags with `lacp[actor_sys == ...]` or `where lacp.actor_state & SYNCHRONIZATION != 0` |
+| `bfd` | Mandatory 24 B BFD Control header (UDP 3784 / 4784). Excludes BFD Echo (UDP 3785) and variable-length Authentication sections | Match session state and flags with `bfd[sta == UP]` or `where bfd.flags & POLL != 0` |
 
 ### Quantifier
 

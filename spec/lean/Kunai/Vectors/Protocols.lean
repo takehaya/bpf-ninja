@@ -2440,10 +2440,219 @@ def isisVectors : List Vector := [
   isisUnderMplsSelfVal, isisUnderMplsMiss, isisUnderMplsOptSkip,
   isisTrunc, isisExact, typIsisTerminal]
 
+-- SRv6 & GRE inter-layer dispatch edges (D-057) ------------------------------
+
+def srv6Hdr1 (nextHdr : Nat) : Packet :=
+  [UInt8.ofNat nextHdr, 2, 4, 0, 0, 0, 0, 0] ++ be 16 0x20010db8000000000000000000000001
+def icmp6Hdr1 (typ : Nat := 128) (code : Nat := 0) : Packet :=
+  [UInt8.ofNat typ, UInt8.ofNat code, 0, 0]
+def espHdr1 (spi seq : Nat) : Packet := be 4 spi ++ be 4 seq
+def greHdr1 (proto : Nat) (flags : Nat := 0) : Packet := be 2 flags ++ be 2 proto
+
+vector srv6Icmp6 := {
+  id := "srv6-icmp6", ast := { layers := [P "eth", P "ipv6", P "srv6", .proto { name := "icmp6", preds := [.cmp (f "type") .eq (.ident "ECHO_REQUEST")] }] },
+  packet := eth 0x86dd ++ ipv6 43 ++ srv6Hdr1 58 ++ icmp6Hdr1 128, expected := .accept [] }
+vector srv6Icmp6Miss := {
+  id := "srv6-icmp6-miss", ast := { layers := [P "eth", P "ipv6", P "srv6", P "icmp6"] },
+  packet := eth 0x86dd ++ ipv6 43 ++ srv6Hdr1 6 ++ tcp 12345 80, expected := .reject }
+vector srv6Esp := {
+  id := "srv6-esp", ast := { layers := [P "eth", P "ipv6", P "srv6", .proto { name := "esp", preds := [.cmp (f "spi") .eq (.int 0x11223344)] }] },
+  packet := eth 0x86dd ++ ipv6 43 ++ srv6Hdr1 50 ++ espHdr1 0x11223344 7, expected := .accept [] }
+vector srv6GreIPv4TCP := {
+  id := "srv6-gre-ipv4-tcp", ast := { layers := [P "eth", P "ipv6", P "srv6", P "gre", P "ipv4", P "tcp"] },
+  packet := eth 0x86dd ++ ipv6 43 ++ srv6Hdr1 47 ++ greHdr1 0x0800 ++ ipv4 6 ++ tcp 12345 80, expected := .accept [] }
+vector greEthIPv4TCP := {
+  id := "gre-eth-ipv4-tcp", ast := { layers := [P "eth", P "ipv4", P "gre", P "eth", P "ipv4", P "tcp"] },
+  packet := eth 0x0800 ++ ipv4 47 ++ greHdr1 0x6558 ++ ethIPv4TCP, expected := .accept [] }
+vector greEthKeyFlag := {
+  id := "gre-eth-with-key", ast := { layers := [P "eth", P "ipv4", P "gre", P "eth", P "ipv4", P "tcp"] },
+  packet := eth 0x0800 ++ ipv4 47 ++ greHdr1 0x6558 (flags := 0x2000) ++ be 4 0xdeadbeef ++ ethIPv4TCP, expected := .accept [],
+  note := "D-057: GRE K flag advances 4 bytes before Transparent Ethernet Bridging (0x6558)" }
+vector greEthMiss := {
+  id := "gre-eth-proto-miss", ast := { layers := [P "eth", P "ipv4", P "gre", P "eth"] },
+  packet := eth 0x0800 ++ ipv4 47 ++ greHdr1 0x0800 ++ ethIPv4TCP, expected := .reject }
+vector greMplsIPv4TCP := {
+  id := "gre-mpls-ipv4-tcp", ast := { layers := [P "eth", P "ipv4", P "gre", Pq "mpls" .plus, P "ipv4", P "tcp"] },
+  packet := eth 0x0800 ++ ipv4 47 ++ greHdr1 0x8847 ++ mpls 100 0 ++ mpls 200 1 ++ ipv4 6 ++ tcp 12345 80, expected := .accept [] }
+vector greMplsSeqFlag := {
+  id := "gre-mpls-with-csum-seq", ast := { layers := [P "eth", P "ipv4", P "gre", Pq "mpls" .plus, P "ipv4", P "tcp"] },
+  packet := eth 0x0800 ++ ipv4 47 ++ greHdr1 0x8847 (flags := 0x9000) ++ be 4 0 ++ be 4 1 ++ mpls 42 1 ++ ipv4 6 ++ tcp 12345 80, expected := .accept [],
+  note := "D-057: GRE C+S flags advance 8 bytes before MPLS-in-GRE (0x8847)" }
+
+def edgeExtVectors : List Vector := [
+  srv6Icmp6, srv6Icmp6Miss, srv6Esp, srv6GreIPv4TCP,
+  greEthIPv4TCP, greEthKeyFlag, greEthMiss, greMplsIPv4TCP, greMplsSeqFlag]
+
+-- LLDP (D-058) ---------------------------------------------------------------
+
+def lldpHdr (tlvType tlvLen : Nat) : Packet := be 2 (tlvType * 512 + tlvLen)
+def lldpPkt (tlvType : Nat := 1) (tlvLen : Nat := 7) : Packet :=
+  eth 0x88cc ++ lldpHdr tlvType tlvLen ++ payload 7
+def lldpL : List Layer := [P "eth", P "lldp"]
+
+vector lldpPresent := {
+  id := "lldp-present", ast := { layers := lldpL }, packet := lldpPkt, expected := .accept [] }
+vector lldpVlan := {
+  id := "lldp-vlan", ast := { layers := [P "eth", P "vlan", P "lldp"] },
+  packet := eth 0x8100 ++ vlan 100 0x88cc ++ lldpHdr 1 7 ++ payload 7, expected := .accept [] }
+vector lldpQinq := {
+  id := "lldp-qinq", ast := { layers := [P "eth", P "qinq", P "lldp"] },
+  packet := eth 0x88a8 ++ vlan 10 0x88cc ++ lldpHdr 1 7 ++ payload 7, expected := .accept [] }
+vector lldpSnap := {
+  id := "lldp-snap", ast := { layers := [P "eth", P "llc", P "snap", P "lldp"] },
+  packet := snapPkt 0x000000 0x88cc (lldpHdr 1 7 ++ payload 7), expected := .accept [] }
+vector lldpEthertypeMiss := {
+  id := "lldp-ethertype-miss", ast := { layers := lldpL }, packet := eth 0x0800 ++ lldpHdr 1 7, expected := .reject }
+vector lldpPredChassis := {
+  id := "lldp-pred-chassis-id",
+  ast := { layers := [P "eth", .proto { name := "lldp", preds := [.cmp (f "tlv_type") .eq (.ident "CHASSIS_ID"), .cmp (f "tlv_len") .eq (.int 7)] }] },
+  packet := lldpPkt 1 7, expected := .accept [] }
+vector lldpPredLongLen := {
+  id := "lldp-pred-tlv-len-high-bit",
+  ast := { layers := [P "eth", .proto { name := "lldp", preds := [.cmp (f "tlv_type") .eq (.ident "ORG_SPECIFIC"), .cmp (f "tlv_len") .eq (.int 261)] }] },
+  packet := lldpPkt 127 261, expected := .accept [] }
+vector lldpPredMiss := {
+  id := "lldp-pred-type-miss",
+  ast := { layers := [P "eth", .proto { name := "lldp", preds := [.cmp (f "tlv_type") .eq (.ident "END")] }] },
+  packet := lldpPkt 1 7, expected := .reject }
+vector lldpTrunc := {
+  id := "lldp-truncated", ast := { layers := lldpL }, packet := (eth 0x88cc ++ lldpHdr 1 7).take 15, expected := .reject }
+vector lldpExact := {
+  id := "lldp-exact-fit", ast := { layers := lldpL }, packet := eth 0x88cc ++ lldpHdr 0 0, expected := .accept [] }
+vector typLldpTerminal := {
+  id := "typ-lldp-terminal", ast := { layers := [P "eth", P "lldp", P "tcp"] }, packet := lldpPkt,
+  expected := .illTyped "no dispatch constant for tcp under lldp" }
+vector typLldpNotSelfVal := {
+  id := "typ-lldp-not-selfvalidating", ast := { layers := [P "eth", P "mpls", P "lldp"] }, packet := mpls1,
+  expected := .illTyped "no dispatch constant for lldp under mpls" }
+
+def lldpVectors : List Vector := [
+  lldpPresent, lldpVlan, lldpQinq, lldpSnap, lldpEthertypeMiss,
+  lldpPredChassis, lldpPredLongLen, lldpPredMiss, lldpTrunc, lldpExact, typLldpTerminal, typLldpNotSelfVal]
+
+-- LACP (D-059) ---------------------------------------------------------------
+
+def lacpHdr (subtype : Nat := 1) (version : Nat := 1)
+    (actorSys : Nat := 0x001122334455) (actorState : Nat := 0x3d)
+    (partnerSys : Nat := 0x00aabbccddee) (partnerState : Nat := 0x3c)
+    (maxDelay : Nat := 10) : Packet :=
+  [UInt8.ofNat subtype, UInt8.ofNat version, 1, 20]
+    ++ be 2 32768 ++ be 6 actorSys ++ be 2 1 ++ be 2 32768 ++ be 2 1 ++ [UInt8.ofNat actorState, 0, 0, 0]
+    ++ [2, 20]
+    ++ be 2 32768 ++ be 6 partnerSys ++ be 2 2 ++ be 2 32768 ++ be 2 2 ++ [UInt8.ofNat partnerState, 0, 0, 0]
+    ++ [3, 16] ++ be 2 maxDelay
+def lacpPkt (subtype : Nat := 1) (actorSys : Nat := 0x001122334455) (actorState : Nat := 0x3d) : Packet :=
+  eth 0x8809 ++ lacpHdr (subtype := subtype) (actorSys := actorSys) (actorState := actorState)
+def lacpL : List Layer := [P "eth", P "lacp"]
+
+vector lacpPresent := {
+  id := "lacp-present", ast := { layers := lacpL }, packet := lacpPkt, expected := .accept [] }
+vector lacpVlan := {
+  id := "lacp-vlan", ast := { layers := [P "eth", P "vlan", P "lacp"] },
+  packet := eth 0x8100 ++ vlan 100 0x8809 ++ lacpHdr, expected := .accept [] }
+vector lacpQinq := {
+  id := "lacp-qinq", ast := { layers := [P "eth", P "qinq", P "lacp"] },
+  packet := eth 0x88a8 ++ vlan 10 0x8809 ++ lacpHdr, expected := .accept [] }
+vector lacpSnap := {
+  id := "lacp-snap", ast := { layers := [P "eth", P "llc", P "snap", P "lacp"] },
+  packet := snapPkt 0x000000 0x8809 lacpHdr, expected := .accept [] }
+vector lacpMarkerReject := {
+  id := "lacp-marker-subtype-reject", ast := { layers := lacpL }, packet := lacpPkt (subtype := 2), expected := .reject,
+  note := "D-059: IEEE 802.3 Slow Protocols subtype 2 (Marker) is rejected by LacpParser" }
+vector lacpOptMarkerReject := {
+  id := "lacp-opt-marker-reject", ast := { layers := [P "eth", Pq "lacp" .opt] }, packet := lacpPkt (subtype := 2), expected := .reject,
+  note := "D-017(c): ethertype 0x8809 commits optional lacp?, then subtype != 1 rejects" }
+vector lacpEthertypeMiss := {
+  id := "lacp-ethertype-miss", ast := { layers := lacpL }, packet := eth 0x0800 ++ lacpHdr, expected := .reject }
+vector lacpPredActorMac := {
+  id := "lacp-pred-actor-sys-mac",
+  ast := { layers := [P "eth", .proto { name := "lacp", preds := [.cmp (f "actor_sys") .eq (.mac 0x001122334455), .cmp (f "collector_max_delay") .eq (.int 10)] }] },
+  packet := lacpPkt, expected := .accept [] }
+vector lacpWhereSync := {
+  id := "lacp-where-actor-state-sync",
+  ast := { layers := lacpL, cond := some (cmp (.bin .band (fld "lacp" "actor_state") (nc "SYNCHRONIZATION")) .ne (k 0)) },
+  packet := lacpPkt, expected := .accept [] }
+vector lacpWhereExpiredMiss := {
+  id := "lacp-where-actor-state-expired-miss",
+  ast := { layers := lacpL, cond := some (cmp (.bin .band (fld "lacp" "actor_state") (nc "EXPIRED")) .ne (k 0)) },
+  packet := lacpPkt, expected := .reject }
+vector lacpUnderMplsSelfVal := {
+  id := "lacp-under-mpls-selfvalidating", ast := { layers := [P "eth", P "mpls", P "lacp"] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ lacpHdr, expected := .accept [] }
+vector lacpUnderMplsOptSkip := {
+  id := "lacp-under-mpls-opt-skip", ast := { layers := [P "eth", P "mpls", Pq "lacp" .opt] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ lacpHdr (subtype := 2), expected := .accept [],
+  note := "D-017: without a parent constant, a failed subtype probe skips optional lacp?" }
+vector lacpTrunc := {
+  id := "lacp-truncated", ast := { layers := lacpL }, packet := lacpPkt.take 59, expected := .reject }
+vector lacpExact := {
+  id := "lacp-exact-fit", ast := { layers := lacpL }, packet := lacpPkt, expected := .accept [] }
+vector typLacpTerminal := {
+  id := "typ-lacp-terminal", ast := { layers := [P "eth", P "lacp", P "tcp"] }, packet := lacpPkt,
+  expected := .illTyped "no dispatch constant for tcp under lacp" }
+
+def lacpVectors : List Vector := [
+  lacpPresent, lacpVlan, lacpQinq, lacpSnap, lacpMarkerReject, lacpOptMarkerReject, lacpEthertypeMiss,
+  lacpPredActorMac, lacpWhereSync, lacpWhereExpiredMiss,
+  lacpUnderMplsSelfVal, lacpUnderMplsOptSkip, lacpTrunc, lacpExact, typLacpTerminal]
+
+-- BFD (D-060) ----------------------------------------------------------------
+
+def bfdHdr (ver : Nat := 1) (diag : Nat := 0) (state : Nat := 3) (flags : Nat := 0x20)
+    (mult : Nat := 3) (length : Nat := 24) (myDisc : Nat := 0x10203040) (yourDisc : Nat := 0x50607080) : Packet :=
+  [UInt8.ofNat (ver * 32 + diag), UInt8.ofNat (state * 64 + flags), UInt8.ofNat mult, UInt8.ofNat length]
+    ++ be 4 myDisc ++ be 4 yourDisc ++ be 4 100000 ++ be 4 100000 ++ be 4 0
+def bfdPkt (dport : Nat := 3784) (diag : Nat := 0) (state : Nat := 3) (flags : Nat := 0x20) : Packet :=
+  eth 0x0800 ++ ipv4 17 ++ udp 49152 dport ++ bfdHdr (diag := diag) (state := state) (flags := flags)
+def bfdL : List Layer := [P "eth", P "ipv4", P "udp", P "bfd"]
+
+vector bfdSingleHop := {
+  id := "bfd-single-hop-3784", ast := { layers := bfdL }, packet := bfdPkt 3784, expected := .accept [] }
+vector bfdMultiHop := {
+  id := "bfd-multi-hop-4784", ast := { layers := bfdL }, packet := bfdPkt 4784, expected := .accept [] }
+vector bfdEchoReject := {
+  id := "bfd-echo-3785-reject", ast := { layers := bfdL }, packet := bfdPkt 3785, expected := .reject,
+  note := "D-060: BFD Echo (UDP 3785) has implementation-defined payload and is excluded" }
+vector bfdIPv6 := {
+  id := "bfd-ipv6-3784", ast := { layers := [P "eth", P "ipv6", P "udp", P "bfd"] },
+  packet := eth 0x86dd ++ ipv6 17 ++ udp 49152 3784 ++ bfdHdr, expected := .accept [] }
+vector bfdPredStateDiag := {
+  id := "bfd-pred-state-diag",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "bfd", preds := [.cmp (f "sta") .eq (.ident "DOWN"), .cmp (f "diag") .eq (.ident "NEIGHBOR_DOWN")] }] },
+  packet := bfdPkt 3784 (diag := 3) (state := 1), expected := .accept [] }
+vector bfdWherePoll := {
+  id := "bfd-where-flags-poll",
+  ast := { layers := bfdL, cond := some (cmp (.bin .band (fld "bfd" "flags") (nc "POLL")) .ne (k 0)) },
+  packet := bfdPkt 3784 (flags := 0x20), expected := .accept [] }
+vector bfdWhereAuthMiss := {
+  id := "bfd-where-flags-auth-miss",
+  ast := { layers := bfdL, cond := some (cmp (.bin .band (fld "bfd" "flags") (nc "AUTH")) .ne (k 0)) },
+  packet := bfdPkt 3784 (flags := 0x20), expected := .reject }
+vector bfdPredDisc := {
+  id := "bfd-pred-my-disc",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "bfd", preds := [.cmp (f "my_disc") .eq (.int 0x10203040)] }] },
+  packet := bfdPkt 4784, expected := .accept [] }
+vector bfdTrunc := {
+  id := "bfd-truncated", ast := { layers := bfdL }, packet := (bfdPkt 3784).take 65, expected := .reject }
+vector bfdExact := {
+  id := "bfd-exact-fit", ast := { layers := bfdL }, packet := bfdPkt 3784, expected := .accept [] }
+vector typBfdTerminal := {
+  id := "typ-bfd-terminal", ast := { layers := [P "eth", P "ipv4", P "udp", P "bfd", P "tcp"] }, packet := bfdPkt 3784,
+  expected := .illTyped "no dispatch constant for tcp under bfd" }
+vector typBfdNotSelfVal := {
+  id := "typ-bfd-not-selfvalidating", ast := { layers := [P "eth", P "ipv4", P "bfd"] }, packet := bfdPkt 3784,
+  expected := .illTyped "no dispatch constant for bfd under ipv4" }
+
+def bfdVectors : List Vector := [
+  bfdSingleHop, bfdMultiHop, bfdEchoReject, bfdIPv6,
+  bfdPredStateDiag, bfdWherePoll, bfdWhereAuthMiss, bfdPredDisc,
+  bfdTrunc, bfdExact, typBfdTerminal, typBfdNotSelfVal]
+
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
     ++ ahVectors ++ pimVectors ++ vrrpVectors ++ rarpVectors ++ pppoeVectors ++ qinqStackVectors
     ++ wideFieldIntVectors ++ namedConstVectors ++ conformanceFixVectors
     ++ llcVectors ++ snapVectors ++ stpVectors ++ isisVectors
+    ++ edgeExtVectors ++ lldpVectors ++ lacpVectors ++ bfdVectors
 
 end Kunai

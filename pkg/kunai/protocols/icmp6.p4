@@ -42,7 +42,8 @@ header icmp6_h {
 }
 
 const bit<8> KUNAI_ICMP6_IPV6_NEXT_HEADER = 58;
-// After AH (RFC 4302), next_header names the protected protocol.
+// After SRv6 (RFC 8754) and AH (RFC 4302), next_header names the inner protocol.
+const bit<8> KUNAI_ICMP6_SRV6_NEXT_HEADER = 58;
 const bit<8> KUNAI_ICMP6_AH_NEXT_HEADER   = 58;
 
 parser Icmp6Parser(packet_in pkt, out icmp6_h hdr) {

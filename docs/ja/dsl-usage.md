@@ -53,7 +53,7 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `cw` | EoMPLS Control Word | |
 | `mpls` | label stack です。詳細は後で説明します。 | |
 | `gre`、`vxlan`、`geneve` | encapsulation | |
-| `esp` | IPsec ESP (IPv4 / IPv6 / AH の protocol 50) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。その先は暗号化されているので、chain は `esp` で終えます。 |
+| `esp` | IPsec ESP (IPv4 / IPv6 / AH / SRH の protocol 50) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。その先は暗号化されているので、chain は `esp` で終えます。 |
 | `gtp` | GTP-U (固定 8 B + E/S/PN flag で optional 4 B + ext header 列) | |
 | `srv6` | SRH (固定 8 B + segment list) です。segment list は `srv6.segments[N]` で aux header stack として参照できます。 | |
 | `pfcp` | PFCP (UDP 8805) です。固定 4 B の後に、S flag によって node 形式 (`pfcp.node`、4 B) か session 形式 (`pfcp.sess`、SEID 付き 12 B) の aux header が続きます。IE は解析しません。 | |
@@ -69,9 +69,12 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `pppoed` | PPPoE discovery (ethertype 0x8863) の 6 B (`version`、`type`、`code`、`session_id`、`length`) です。tag は読みません。 | PADI は `pppoed[code == 0x09]` です。 |
 | `pppoes` | PPPoE session (ethertype 0x8864) です。PPPoE の 6 B と PPP の Protocol field (`ppp_proto`、16 bit) を合わせた 8 B を読みます。`ppp_proto` によって ipv4 / ipv6 / mpls へ進みます。 | LCP などの制御 protocol は `pppoes[ppp_proto == 0xc021]` と書きます。1 byte に圧縮された `ppp_proto` は認識しません。 |
 | `llc` | IEEE 802.2 LLC (802.3 長さ <= 0x05DC) の共通 3 B (`dsap`、`ssap`、`ctrl`) です。Novell raw 802.3 (0xFFFF) は reject します。`snap` / `stp` / `isis` へ進みます。 | U / S / I 判定は `where llc.ctrl & 0xef == UI` や `llc.ctrl & 0x0f == RR` のように `ctrl` をマスクします。 |
-| `snap` | IEEE 802.2 SNAP (LLC UI SAP 0xAA) の 5 B (`oui`、`pid`) です。OUI 0x000000 の `pid` から ipv4 / ipv6 / arp / rarp / vlan へ進みます。 | Cisco CDP などは `snap[oui == CISCO, pid == 0x2000]` と書きます。 |
+| `snap` | IEEE 802.2 SNAP (LLC UI SAP 0xAA) の 5 B (`oui`、`pid`) です。OUI 0x000000 の `pid` から ipv4 / ipv6 / arp / rarp / vlan / lldp / lacp へ進みます。 | Cisco CDP などは `snap[oui == CISCO, pid == 0x2000]` と書きます。 |
 | `stp` | Spanning Tree BPDU (LLC UI SAP 0x42) です。共通 4 B の後に CONFIG は `stp.cfg` (31 B)、RST / MST は `stp.rst` (32 B) を読みます。TCN は 4 B のみです。 | フラグや MAC は `stp[cfg.root_mac == ...]`、`where stp.rst.flags & PROPOSAL != 0` のように書きます。 |
 | `isis` | IS-IS (LLC UI SAP 0xFE、NLPID 0x83) の共通 8 B です。`nlpid == 0x83` 以外 (CLNP / ES-IS など) は reject します。PDU 本体と TLV は読みません。 | L1 フィルタは `isis[pdu_type in [L1_LAN_IIH, PTP_IIH, L1_LSP, L1_CSNP, L1_PSNP]]` のように書きます。 |
+| `lldp` | LLDP (ethertype 0x88CC / SNAP) の先頭 TLV ヘッダ 2 B (`tlv_type` 7 bit、`tlv_len` 9 bit) です。2 つ目以降の TLV と値は読みません。 | `lldp[tlv_type == CHASSIS_ID]` のように書きます。 |
+| `lacp` | LACP (Slow Protocols ethertype 0x8809 / SNAP、subtype 0x01) の先頭 46 B (Actor / Partner TLV と Collector 最大遅延) です。`subtype != 0x01` は reject します。 | MAC や状態フラグは `lacp[actor_sys == ...]`、`where lacp.actor_state & SYNCHRONIZATION != 0` と書きます。 |
+| `bfd` | BFD Control (UDP 3784 / 4784) の必須 24 B ヘッダです。BFD Echo (UDP 3785) と可変長 Authentication 領域は対象外です。 | `bfd[sta == UP]`、`where bfd.flags & POLL != 0` のように書きます。 |
 
 ### Quantifier
 

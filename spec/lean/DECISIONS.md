@@ -486,6 +486,37 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 決定
 - 反映先: `Syntax.lean` `Arith.pktLen`, `Print.lean`, `Json.lean`, `Eval/Core.lean` `Ctx.packetLen`, `Eval.lean`, `Eval/Where.lean`, `Eval/Check.lean`, vectors `where-pkt-len-*`, `typ-pkt-len-overflow`; Go `ast.ArithPktLen`, `parser/where.go`, `resolve/where.go`, `resolve/typing.go`, `codegen/caps.go` `PacketLenFetcher`, `codegen/where.go`, `internal/hook/hook.go` `OuterVlanLenAdjust`, `internal/hook/{tc,socketfilter}.go`, `internal/program/{program,program_xdp,dump}.go`
 
+## D-057: SRv6 / GRE の層間 dispatch edge 補完
+- 論点: 既存の SRv6 (`srv6.next_header`) と GRE (`gre.protocol_type`) には、標準プロトコルへの dispatch 定数が一部欠けていた (SRv6 上の ICMPv6 / ESP / GRE、GRE 上の Transparent Ethernet Bridging 0x6558 と MPLS 0x8847)。
+- 決定: 既存 `.p4` に `KUNAI_ICMP6_SRV6_NEXT_HEADER = 58`、`KUNAI_ESP_SRV6_NEXT_HEADER = 50`、`KUNAI_GRE_SRV6_NEXT_HEADER = 47`、`KUNAI_ETH_GRE_PROTOCOL_TYPE = 0x6558` (RFC 1701 / 2784)、`KUNAI_MPLS_GRE_PROTOCOL_TYPE = 0x8847` (RFC 4023) の 5 edge を追加する。
+- 帰結: GRE の optional flag (C / K / S) による cursor 進行後の inner `eth` / `mpls+` や、SRv6 segment list 後ろの `icmp6` / `esp` / `gre` が既存コンパイラのまま書ける。`erspan` (0x88BE / 0x22EB) とは `protocol_type` が互いに排他である。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/{icmp6,esp,gre,eth,mpls}.p4`, vectors `srv6-icmp6*`, `srv6-esp`, `srv6-gre-ipv4-tcp`, `gre-eth-*`, `gre-mpls-*`
+
+## D-058: LLDP の vocab
+- 論点: IEEE 802.1AB LLDPDU は 7 bit type + 9 bit length の TLV 列で、9 bit length による走査は p4lite の単一 byte 長走査 (D-050) で表現できない。どこまでモデル化するか。
+- 決定: 先頭 TLV の 2 byte ヘッダ (`tlv_type` 7 bit、`tlv_len` 9 bit) のみを primary `lldp_h` とし、`eth` / `vlan` / `qinq` の EtherType 0x88CC と `snap` (`oui == 0x000000 && pid == 0x88cc`) から dispatch する。
+- 帰結: parser は無条件 accept のため `lldp` は self-validating ではなく (`typ-lldp-not-selfvalidating`)、終端 layer である (`typ-lldp-terminal`)。`eth/lldp` の `FilterMinPrefix` は 16 byte に保たれる。
+- 省いたもの: 2 つ目以降の TLV 走査と TLV 値の解析。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/lldp.p4`, vectors `lldp-*`, `typ-lldp-*`
+
+## D-059: LACP の vocab
+- 論点: IEEE 802.3 Slow Protocols は EtherType 0x8809 を共有し、先頭 1 byte の `subtype` (0x01 LACP、0x02 Marker、0x03 OAM、0x0A ESMC) で分かれる。LACP をどう識別しどこまで読むか。
+- 決定: LACP v1 / v2 共通の先頭 46 byte (`subtype`、`version`、Actor TLV 20 byte、Partner TLV 20 byte、Collector TLV の先頭 4 byte) を primary `lacp_h` とし、0x8809 (`eth` / `vlan` / `qinq` / `snap`) から dispatch した上で `LacpParser` が `subtype == 0x01` 以外を reject する。
+- 帰結: `subtype` 検証により `lacp` は self-validating になる (`lacp-under-mpls-selfvalidating`)。48 bit の `actor_sys` / `partner_sys` は MAC リテラルで、8 bit の `actor_state` / `partner_state` は `lacp_state_t` の名前付き定数で検査できる。
+- 省いたもの: Collector reserved 12 byte、Terminator / v2 追加 TLV、Marker / OAM / ESMC の個別 vocab。`lacp` は終端 layer である (`typ-lacp-terminal`)。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/lacp.p4`, vectors `lacp-*`, `typ-lacp-terminal`
+
+## D-060: BFD の vocab
+- 論点: BFD Control (RFC 5880) は Single-Hop が UDP 3784 (RFC 5881)、Multihop が UDP 4784 (RFC 5883) を使う一方、UDP 3785 の BFD Echo は payload 形式が実装依存である。どう dispatch しどこまで読むか。
+- 決定: 必須 24 byte の BFD Control ヘッダ (`version`、`diag`、`sta`、`flags`、`detect_mult`、`length`、`my_disc`、`your_disc`、`desired_min_tx`、`required_min_rx`、`required_min_echo_rx`) を primary `bfd_h` とし、`udp.dport == 3784 || udp.dport == 4784` で dispatch する。
+- 帰結: UDP 3785 (BFD Echo) は一致しない (`bfd-echo-3785-reject`)。parser は無条件 accept のため `bfd` は self-validating ではなく (`typ-bfd-not-selfvalidating`)、終端 layer である (`typ-bfd-terminal`)。
+- 省いたもの: `flags & AUTH != 0` のときの可変長 Authentication 領域と BFD Echo (UDP 3785)。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/bfd.p4`, vectors `bfd-*`, `typ-bfd-*`
+
 ## Go 側への issue 候補 (この作業では変更しない)
 
 `fix/kunai-spec-conformance` で対応済みのものは ✅、残りは `issues/` に本文がある。

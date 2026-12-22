@@ -486,6 +486,37 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Decided
 - Reflected in: `Syntax.lean` `Arith.pktLen`, `Print.lean`, `Json.lean`, `Eval/Core.lean` `Ctx.packetLen`, `Eval.lean`, `Eval/Where.lean`, `Eval/Check.lean`, vectors `where-pkt-len-*`, `typ-pkt-len-overflow`; Go `ast.ArithPktLen`, `parser/where.go`, `resolve/where.go`, `resolve/typing.go`, `codegen/caps.go` `PacketLenFetcher`, `codegen/where.go`, `internal/hook/hook.go` `OuterVlanLenAdjust`, `internal/hook/{tc,socketfilter}.go`, `internal/program/{program,program_xdp,dump}.go`
 
+## D-057: SRv6 and GRE inter-layer dispatch edges
+- Question: The existing SRv6 (`srv6.next_header`) and GRE (`gre.protocol_type`) definitions lacked standard dispatch edges for ICMPv6, ESP, and GRE under SRv6, and Transparent Ethernet Bridging (`0x6558`) and MPLS (`0x8847`) under GRE.
+- Decision: Add five edges to the existing `.p4` files: `KUNAI_ICMP6_SRV6_NEXT_HEADER = 58`, `KUNAI_ESP_SRV6_NEXT_HEADER = 50`, `KUNAI_GRE_SRV6_NEXT_HEADER = 47`, `KUNAI_ETH_GRE_PROTOCOL_TYPE = 0x6558` (RFC 1701 / 2784), and `KUNAI_MPLS_GRE_PROTOCOL_TYPE = 0x8847` (RFC 4023).
+- Consequence: Inner `eth` and `mpls+` work after GRE optional C / K / S flags, and `icmp6` / `esp` / `gre` work after SRv6 segment lists with no compiler changes. `0x6558` is disjoint from `erspan` (`0x88BE` / `0x22EB`).
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/{icmp6,esp,gre,eth,mpls}.p4`, vectors `srv6-icmp6*`, `srv6-esp`, `srv6-gre-ipv4-tcp`, `gre-eth-*`, `gre-mpls-*`
+
+## D-058: the LLDP vocabulary
+- Question: An IEEE 802.1AB LLDPDU is a list of TLVs with a 7-bit type and a 9-bit length, which p4lite's single-byte length advance (D-050) cannot walk. How much should be modelled?
+- Decision: Model only the first TLV's 2-byte header (`tlv_type` 7 bits, `tlv_len` 9 bits) as primary `lldp_h`, dispatched on EtherType `0x88CC` (`eth`, `vlan`, `qinq`) and `snap` (`oui == 0x000000 && pid == 0x88cc`).
+- Consequence: Because the parser accepts unconditionally, `lldp` is not self-validating (`typ-lldp-not-selfvalidating`) and is a terminal layer (`typ-lldp-terminal`). `FilterMinPrefix` stays 16 bytes for `eth/lldp`.
+- Left out: Walking later TLVs and decoding TLV payloads.
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/lldp.p4`, vectors `lldp-*`, `typ-lldp-*`
+
+## D-059: the LACP vocabulary
+- Question: IEEE 802.3 Slow Protocols share EtherType `0x8809` and split on the leading 1-byte `subtype` (`0x01` LACP, `0x02` Marker, `0x03` OAM, `0x0A` ESMC). How should LACP be identified and bounded?
+- Decision: Model the 46-byte prefix shared by LACP v1 and v2 (`subtype`, `version`, 20-byte Actor TLV, 20-byte Partner TLV, and the first 4 bytes of the Collector TLV) as primary `lacp_h`, dispatch from `0x8809` (`eth`, `vlan`, `qinq`, `snap`), and reject `subtype != 0x01` in `LacpParser`.
+- Consequence: Validating `subtype` makes `lacp` self-validating (`lacp-under-mpls-selfvalidating`). The 48-bit `actor_sys` and `partner_sys` compare against MAC literals, and `actor_state` / `partner_state` support `lacp_state_t` named flag masks.
+- Left out: The 12-byte Collector reserved area, Terminator / v2 trailing TLVs, and separate vocabularies for Marker / OAM / ESMC. `lacp` is a terminal layer (`typ-lacp-terminal`).
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/lacp.p4`, vectors `lacp-*`, `typ-lacp-terminal`
+
+## D-060: the BFD vocabulary
+- Question: BFD Control (RFC 5880) uses UDP 3784 for Single-Hop (RFC 5881) and UDP 4784 for Multihop (RFC 5883), while UDP 3785 (BFD Echo) has an implementation-defined payload. How should BFD be dispatched and bounded?
+- Decision: Model the mandatory 24-byte BFD Control header (`version`, `diag`, `sta`, `flags`, `detect_mult`, `length`, `my_disc`, `your_disc`, `desired_min_tx`, `required_min_rx`, `required_min_echo_rx`) as primary `bfd_h`, dispatched on `udp.dport == 3784 || udp.dport == 4784`.
+- Consequence: UDP 3785 (BFD Echo) does not match (`bfd-echo-3785-reject`). Because the parser accepts unconditionally, `bfd` is not self-validating (`typ-bfd-not-selfvalidating`) and is a terminal layer (`typ-bfd-terminal`).
+- Left out: The variable-length Authentication section when `flags & AUTH != 0` and BFD Echo (UDP 3785).
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/bfd.p4`, vectors `bfd-*`, `typ-bfd-*`
+
 ## Candidate issues on the Go side (not changed in this work)
 
 The items below were handled in `fix/kunai-spec-conformance`; the text of the other findings is in `issues/`.

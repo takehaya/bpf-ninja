@@ -5,7 +5,8 @@
 //
 // When OUI is 0x000000 (ETHERNET), pid carries an IEEE 802 EtherType;
 // child edges to ipv4 (0x0800), arp (0x0806), rarp (0x8035), vlan
-// (0x8100), and ipv6 (0x86DD) are declared in those protocols' files
+// (0x8100), ipv6 (0x86DD), lacp (0x8809), and lldp (0x88CC) are
+// declared in those protocols' files
 // (`const bool KUNAI_<CHILD>_SNAP = snap.oui == 0x000000 && snap.pid == ...`).
 // Other OUIs (Cisco 0x00000C, AppleTalk 0x080007) are matched with
 // predicates on `oui` and `pid` (spec DECISIONS D-053).
