@@ -48,8 +48,10 @@ header wireguard_data_h {
     bit<64> counter;
 }
 
-// Default WireGuard UDP port 51820 (both directions). Self-validation also
-// allows `wireguard` under alternate UDP ports via explicit `udp/wireguard` chains.
+// Default WireGuard UDP port 51820 (both directions). Any `udp/wireguard`
+// chain enforces this dispatch condition; self-validation applies only when
+// `wireguard` follows a parent without a `wireguard` dispatch constant (e.g.
+// `mpls/wireguard`).
 const bool KUNAI_WIREGUARD_UDP = udp.dport == 51820 || udp.sport == 51820;
 
 parser WireguardParser(packet_in pkt,
