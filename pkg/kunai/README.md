@@ -239,6 +239,7 @@ Each phase returns its errors as-is. Recognise them with `errors.As`/`errors.Is`
 
 The library ships with 41 built-in protocol definitions.
 They are `eth`, `vlan`, `qinq`, `cw`, `mpls`, `ipv4`, `ipv6`, `tcp`, `udp`, `icmp`, `icmp6`, `gre`, `esp`, `vxlan`, `geneve`, `gtp`, `srv6`, `pfcp`, `sctp`, `arp`, `nsh`, `erspan`, and `igmp`.
+
 It also includes `ah`, `pim`, `vrrp`, `rarp`, `pppoed`, `pppoes`, `llc`, `snap`, `stp`, `isis`, `lldp`, `lacp`, `bfd`, `dns`, `wireguard`, `ospf`, `dhcp`, and `bgp`.
 They live as `.p4` files under [`protocols/`](./protocols/) and are embedded at build time with `//go:embed`.
 
