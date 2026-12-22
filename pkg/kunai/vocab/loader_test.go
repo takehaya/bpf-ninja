@@ -30,6 +30,7 @@ func TestLoadBundledCount(t *testing.T) {
 		"ah", "pim", "vrrp", "rarp", "pppoed", "pppoes",
 		"llc", "snap", "stp", "isis",
 		"lldp", "lacp", "bfd",
+		"dns", "wireguard", "ospf", "dhcp", "bgp",
 	}
 	for _, name := range want {
 		if _, ok := specs[name]; !ok {
@@ -253,6 +254,68 @@ func TestLoadBundledIcmpAuxAndEspNatT(t *testing.T) {
 	d, ok := indexByName(esp.Consts)["KUNAI_ESP_UDP"]
 	if !ok || d.Type != DispatchField || d.Parent != "udp" || len(d.Clauses) != 2 {
 		t.Errorf("KUNAI_ESP_UDP = %+v (ok=%v); want 2 DNF clauses (dport==4500 || sport==4500)", d, ok)
+	}
+}
+
+func TestLoadBundledOpsProtocolsPack(t *testing.T) {
+	specs := loadBundled(t)
+
+	dns := specs["dns"]
+	if dns.IsSelfValidating() || dns.ParseStateMachine != nil {
+		t.Errorf("dns should be trivial and non-self-validating, got selfVal=%v machine=%v", dns.IsSelfValidating(), dns.ParseStateMachine)
+	}
+	if d := indexByName(dns.Consts)["KUNAI_DNS_UDP"]; d.Type != DispatchField || d.Parent != "udp" || len(d.Clauses) != 2 {
+		t.Errorf("KUNAI_DNS_UDP = %+v; want 2 DNF clauses (dport==53 || sport==53)", d)
+	}
+
+	wg := specs["wireguard"]
+	if !wg.IsSelfValidating() {
+		t.Error("wireguard must be self-validating on type in 1..4")
+	}
+	if d := indexByName(wg.Consts)["KUNAI_WIREGUARD_UDP"]; d.Type != DispatchField || d.Parent != "udp" || len(d.Clauses) != 2 {
+		t.Errorf("KUNAI_WIREGUARD_UDP = %+v; want 2 DNF clauses (dport==51820 || sport==51820)", d)
+	}
+	for _, aux := range []string{"init", "resp", "cookie", "data"} {
+		if _, ok := wg.ParseStateMachine.AuxLayouts[aux]; !ok {
+			t.Errorf("wireguard missing aux layout %q", aux)
+		}
+	}
+
+	ospf := specs["ospf"]
+	if !ospf.IsSelfValidating() {
+		t.Error("ospf must be self-validating on version in {2, 3}")
+	}
+	for _, parent := range []string{"ipv4", "ipv6", "ah", "srv6"} {
+		found := false
+		for _, c := range ospf.Consts {
+			if c.Parent == parent && c.Value == 89 {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("ospf missing protocol 89 dispatch under %s", parent)
+		}
+	}
+
+	dhcp := specs["dhcp"]
+	if dhcp.IsSelfValidating() || dhcp.ParseStateMachine != nil {
+		t.Errorf("dhcp should be trivial and non-self-validating, got selfVal=%v machine=%v", dhcp.IsSelfValidating(), dhcp.ParseStateMachine)
+	}
+	if d := indexByName(dhcp.Consts)["KUNAI_DHCP_UDP"]; d.Type != DispatchField || d.Parent != "udp" || len(d.Clauses) != 2 {
+		t.Errorf("KUNAI_DHCP_UDP = %+v; want 2 DNF clauses (dport==67 || dport==68)", d)
+	}
+
+	bgp := specs["bgp"]
+	if !bgp.IsSelfValidating() {
+		t.Error("bgp must be self-validating on type in 1..5")
+	}
+	if d := indexByName(bgp.Consts)["KUNAI_BGP_TCP"]; d.Type != DispatchField || d.Parent != "tcp" || len(d.Clauses) != 2 {
+		t.Errorf("KUNAI_BGP_TCP = %+v; want 2 DNF clauses (dport==179 || sport==179)", d)
+	}
+	for _, aux := range []string{"open", "notif"} {
+		if _, ok := bgp.ParseStateMachine.AuxLayouts[aux]; !ok {
+			t.Errorf("bgp missing aux layout %q", aux)
+		}
 	}
 }
 

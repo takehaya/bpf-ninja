@@ -2760,6 +2760,214 @@ def icmpAuxAndNatTVectors : List Vector := [
   icmp6NaFlagsWhere, icmp6RaFlagsWhere, icmp6NsOnNaAbsent, icmp6NsTrunc, icmp6OtherDefault4B,
   espUdpNatTDport, espUdpNatTSport, espUdpNatTIkeZeroReject, espUdpNatTPortMiss]
 
+-- DNS (D-064) ----------------------------------------------------------------
+
+def dnsHdr (id : Nat := 0x1234) (flags : Nat := 0x0100) (qd : Nat := 1) (an : Nat := 0) : Packet :=
+  be 2 id ++ be 2 flags ++ be 2 qd ++ be 2 an ++ be 2 0 ++ be 2 0
+def dnsPkt (sport : Nat := 5353) (dport : Nat := 53) (flags : Nat := 0x0100) (an : Nat := 0) : Packet :=
+  eth 0x0800 ++ ipv4 17 ++ udp sport dport ++ dnsHdr (flags := flags) (an := an)
+def dnsL : List Layer := [P "eth", P "ipv4", P "udp", P "dns"]
+
+vector dnsQueryDport := {
+  id := "dns-query-dport-53", ast := { layers := dnsL }, packet := dnsPkt, expected := .accept [] }
+vector dnsResponseSport := {
+  id := "dns-response-sport-53",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "dns", preds := [.cmp (f "qr") .eq (.int 1), .cmp (f "rcode") .eq (.ident "NXDOMAIN")] }] },
+  packet := dnsPkt (sport := 53) (dport := 49152) (flags := 0x8183), expected := .accept [] }
+vector dnsRcodeMiss := {
+  id := "dns-rcode-miss",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "dns", preds := [.cmp (f "rcode") .eq (.ident "NXDOMAIN")] }] },
+  packet := dnsPkt (sport := 53) (dport := 49152) (flags := 0x8180), expected := .reject }
+vector dnsPortMiss := {
+  id := "dns-wrong-port-miss", ast := { layers := dnsL },
+  packet := dnsPkt (sport := 5353) (dport := 5353), expected := .reject }
+vector dnsTrunc := {
+  id := "dns-truncated", ast := { layers := dnsL },
+  packet := (dnsPkt).take 53, expected := .reject }
+vector typDnsNotSelfVal := {
+  id := "typ-dns-not-selfvalidating", ast := { layers := [P "eth", P "ipv4", P "dns"] },
+  packet := dnsPkt, expected := .illTyped "no dispatch constant for dns under ipv4" }
+vector typDnsTerminal := {
+  id := "typ-dns-terminal", ast := { layers := dnsL ++ [P "tcp"] },
+  packet := dnsPkt, expected := .illTyped "no dispatch constant for tcp under dns" }
+
+def dnsVectors : List Vector := [
+  dnsQueryDport, dnsResponseSport, dnsRcodeMiss, dnsPortMiss,
+  dnsTrunc, typDnsNotSelfVal, typDnsTerminal]
+
+-- WireGuard (D-065) ----------------------------------------------------------
+
+def wgPkt (sport : Nat := 51820) (dport : Nat := 51820) (typ : Nat := 1) (body : Packet := be 4 0x01020304) : Packet :=
+  eth 0x0800 ++ ipv4 17 ++ udp sport dport ++ [UInt8.ofNat typ, 0, 0, 0] ++ body
+def wgL : List Layer := [P "eth", P "ipv4", P "udp", P "wireguard"]
+
+vector wgInit := {
+  id := "wireguard-handshake-init",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "wireguard", preds := [.cmp (f "type") .eq (.ident "HANDSHAKE_INIT"), .cmp (fp ["init", "sender_index"]) .eq (.int 0x01020304)] }] },
+  packet := wgPkt (typ := 1) (body := be 4 0x01020304), expected := .accept [] }
+vector wgResp := {
+  id := "wireguard-handshake-resp",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "wireguard", preds := [.cmp (fp ["resp", "receiver_index"]) .eq (.int 0x0a0b0c0d)] }] },
+  packet := wgPkt (typ := 2) (body := be 4 0x01020304 ++ be 4 0x0a0b0c0d), expected := .accept [] }
+vector wgDataCounter := {
+  id := "wireguard-transport-data-counter",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "wireguard", preds := [.cmp (fp ["data", "counter"]) .eq (.int 42)] }] },
+  packet := wgPkt (typ := 4) (body := be 4 0x0a0b0c0d ++ be 8 42), expected := .accept [] }
+vector wgWrongAuxMiss := {
+  id := "wireguard-init-on-data-miss",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "wireguard", preds := [.cmp (fp ["init", "sender_index"]) .eq (.int 0x0a0b0c0d)] }] },
+  packet := wgPkt (typ := 4) (body := be 4 0x0a0b0c0d ++ be 8 42), expected := .reject }
+vector wgTypeReject := {
+  id := "wireguard-invalid-type-reject", ast := { layers := wgL },
+  packet := wgPkt (typ := 99) (body := be 8 0), expected := .reject }
+vector wgUnderMplsSelfVal := {
+  id := "wireguard-under-mpls-selfvalidating",
+  ast := { layers := [P "eth", P "mpls", P "wireguard"] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ [1, 0, 0, 0] ++ be 4 0x01020304, expected := .accept [],
+  note := "D-065: self-validating wireguard works under a parent without a wireguard dispatch constant" }
+vector wgDataTrunc := {
+  id := "wireguard-data-truncated", ast := { layers := wgL },
+  packet := (wgPkt (typ := 4) (body := be 4 1 ++ be 8 42)).take 57, expected := .reject }
+vector typWgTerminal := {
+  id := "typ-wireguard-terminal", ast := { layers := wgL ++ [P "tcp"] },
+  packet := wgPkt, expected := .illTyped "no dispatch constant for tcp under wireguard" }
+
+def wireguardVectors : List Vector := [
+  wgInit, wgResp, wgDataCounter, wgWrongAuxMiss, wgTypeReject,
+  wgUnderMplsSelfVal, wgDataTrunc, typWgTerminal]
+
+-- OSPF (D-066) ---------------------------------------------------------------
+
+def ospfV2Hdr (typ : Nat := 1) (routerId : Nat := 0x0a000001) (auType : Nat := 0) : Packet :=
+  [2, UInt8.ofNat typ] ++ be 2 44 ++ be 4 routerId ++ be 4 0 ++ be 2 0 ++ be 2 auType ++ be 8 0
+def ospfV3Hdr (typ : Nat := 1) (routerId : Nat := 0x0a000002) (inst : Nat := 7) : Packet :=
+  [3, UInt8.ofNat typ] ++ be 2 36 ++ be 4 routerId ++ be 4 0 ++ be 2 0 ++ [UInt8.ofNat inst, 0]
+def ospfPkt4 (hdr : Packet := ospfV2Hdr) : Packet := eth 0x0800 ++ ipv4 89 ++ hdr
+def ospfPkt6 (hdr : Packet := ospfV3Hdr) : Packet := eth 0x86dd ++ ipv6 89 ++ hdr
+
+vector ospfV2Hello := {
+  id := "ospf-v2-hello",
+  ast := { layers := [P "eth", P "ipv4", .proto { name := "ospf", preds := [.cmp (f "version") .eq (.ident "V2"), .cmp (f "type") .eq (.ident "HELLO"), .cmp (f "router_id") .eq (.ipv4 0x0a000001), .cmp (fp ["v2", "au_type"]) .eq (.int 0)] }] },
+  packet := ospfPkt4, expected := .accept [] }
+vector ospfV3Instance := {
+  id := "ospf-v3-instance",
+  ast := { layers := [P "eth", P "ipv6", .proto { name := "ospf", preds := [.cmp (f "version") .eq (.ident "V3"), .cmp (fp ["v3", "instance_id"]) .eq (.int 7)] }] },
+  packet := ospfPkt6, expected := .accept [] }
+vector ospfV2AuxOnV3Miss := {
+  id := "ospf-v2-aux-on-v3-miss",
+  ast := { layers := [P "eth", P "ipv6", .proto { name := "ospf", preds := [.cmp (fp ["v2", "au_type"]) .eq (.int 0)] }] },
+  packet := ospfPkt6, expected := .reject }
+vector ospfSrv6 := {
+  id := "ospf-srv6", ast := { layers := [P "eth", P "ipv6", P "srv6", P "ospf"] },
+  packet := eth 0x86dd ++ ipv6 43 ++ srv6Hdr1 89 ++ ospfV3Hdr, expected := .accept [] }
+vector ospfInvalidVersion := {
+  id := "ospf-invalid-version-reject", ast := { layers := [P "eth", P "ipv4", P "ospf"] },
+  packet := eth 0x0800 ++ ipv4 89 ++ ([4, 1] ++ be 2 24 ++ be 20 0), expected := .reject }
+vector ospfV2Trunc := {
+  id := "ospf-v2-truncated", ast := { layers := [P "eth", P "ipv4", P "ospf"] },
+  packet := ospfPkt4.take 57, expected := .reject }
+vector typOspfTerminal := {
+  id := "typ-ospf-terminal", ast := { layers := [P "eth", P "ipv4", P "ospf", P "tcp"] },
+  packet := ospfPkt4, expected := .illTyped "no dispatch constant for tcp under ospf" }
+
+def ospfVectors : List Vector := [
+  ospfV2Hello, ospfV3Instance, ospfV2AuxOnV3Miss, ospfSrv6,
+  ospfInvalidVersion, ospfV2Trunc, typOspfTerminal]
+
+-- DHCP (D-067) ---------------------------------------------------------------
+
+def dhcpHdr (op : Nat := 1) (flags : Nat := 0x8000) (yiaddr : Nat := 0xc0a80132) (mac : Nat := 0x001122334455) : Packet :=
+  [UInt8.ofNat op, 1, 6, 0] ++ be 4 0x12345678 ++ be 2 0 ++ be 2 flags
+    ++ be 4 0 ++ be 4 yiaddr ++ be 4 0 ++ be 4 0
+    ++ be 6 mac ++ be 2 0 ++ be 8 0
+def dhcpPkt (sport : Nat := 68) (dport : Nat := 67) (op : Nat := 1) : Packet :=
+  eth 0x0800 ++ ipv4 17 ++ udp sport dport ++ dhcpHdr (op := op)
+def dhcpL : List Layer := [P "eth", P "ipv4", P "udp", P "dhcp"]
+
+vector dhcpRequest67 := {
+  id := "dhcp-bootrequest-port-67",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "dhcp", preds := [.cmp (f "op") .eq (.ident "BOOTREQUEST"), .cmp (f "chaddr_mac") .eq (.mac 0x001122334455)] }] },
+  packet := dhcpPkt 68 67 1, expected := .accept [] }
+vector dhcpReply68 := {
+  id := "dhcp-bootreply-port-68",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "dhcp", preds := [.cmp (f "op") .eq (.ident "BOOTREPLY"), .cmp (f "yiaddr") .eq (.ipv4 0xc0a80132)] }] },
+  packet := dhcpPkt 67 68 2, expected := .accept [] }
+vector dhcpWhereBroadcast := {
+  id := "dhcp-where-broadcast-flag",
+  ast := { layers := dhcpL, cond := some (cmp (.bin .band (fld "dhcp" "flags") (nc "BROADCAST")) .ne (k 0)) },
+  packet := dhcpPkt 68 67 1, expected := .accept [] }
+vector dhcpSport67Reject := {
+  id := "dhcp-wrong-port-miss", ast := { layers := dhcpL },
+  packet := dhcpPkt 67 12345 1, expected := .reject,
+  note := "D-067: DHCP dispatches on dport 67 or 68" }
+vector dhcpTrunc := {
+  id := "dhcp-truncated", ast := { layers := dhcpL },
+  packet := (dhcpPkt 68 67 1).take 85, expected := .reject }
+vector typDhcpNotSelfVal := {
+  id := "typ-dhcp-not-selfvalidating", ast := { layers := [P "eth", P "ipv4", P "dhcp"] },
+  packet := dhcpPkt 68 67 1, expected := .illTyped "no dispatch constant for dhcp under ipv4" }
+vector typDhcpTerminal := {
+  id := "typ-dhcp-terminal", ast := { layers := dhcpL ++ [P "tcp"] },
+  packet := dhcpPkt 68 67 1, expected := .illTyped "no dispatch constant for tcp under dhcp" }
+
+def dhcpVectors : List Vector := [
+  dhcpRequest67, dhcpReply68, dhcpWhereBroadcast, dhcpSport67Reject,
+  dhcpTrunc, typDhcpNotSelfVal, typDhcpTerminal]
+
+-- BGP (D-068) ----------------------------------------------------------------
+
+def bgpHdr (typ : Nat := 4) (len : Nat := 19) : Packet :=
+  List.replicate 16 0xff ++ be 2 len ++ [UInt8.ofNat typ]
+def bgpOpenBody (myAs : Nat := 65001) (bgpId : Nat := 0x0a000001) : Packet :=
+  [4] ++ be 2 myAs ++ be 2 180 ++ be 4 bgpId ++ [0]
+def bgpNotifBody (code : Nat := 6) (subcode : Nat := 4) : Packet :=
+  [UInt8.ofNat code, UInt8.ofNat subcode]
+def bgpPkt (sport : Nat := 54321) (dport : Nat := 179) (msg : Packet := bgpHdr 4 19) : Packet :=
+  eth 0x0800 ++ ipv4 6 ++ tcp sport dport ++ msg
+def bgpL : List Layer := [P "eth", P "ipv4", P "tcp", P "bgp"]
+
+vector bgpKeepaliveDport := {
+  id := "bgp-keepalive-dport-179",
+  ast := { layers := [P "eth", P "ipv4", P "tcp", .proto { name := "bgp", preds := [.cmp (f "type") .eq (.ident "KEEPALIVE"), .cmp (f "length") .eq (.int 19)] }] },
+  packet := bgpPkt 54321 179 (bgpHdr 4 19), expected := .accept [] }
+vector bgpOpenSport := {
+  id := "bgp-open-sport-179",
+  ast := { layers := [P "eth", P "ipv4", P "tcp", .proto { name := "bgp", preds := [.cmp (f "type") .eq (.ident "OPEN"), .cmp (fp ["open", "my_as"]) .eq (.int 65001)] }] },
+  packet := bgpPkt 179 54321 (bgpHdr 1 29 ++ bgpOpenBody 65001), expected := .accept [] }
+vector bgpNotif := {
+  id := "bgp-notification-cease",
+  ast := { layers := [P "eth", P "ipv4", P "tcp", .proto { name := "bgp", preds := [.cmp (fp ["notif", "error_code"]) .eq (.ident "CEASE"), .cmp (fp ["notif", "error_subcode"]) .eq (.int 4)] }] },
+  packet := bgpPkt 54321 179 (bgpHdr 3 21 ++ bgpNotifBody 6 4), expected := .accept [] }
+vector bgpNotifOnKeepaliveMiss := {
+  id := "bgp-notif-on-keepalive-miss",
+  ast := { layers := [P "eth", P "ipv4", P "tcp", .proto { name := "bgp", preds := [.cmp (fp ["notif", "error_code"]) .eq (.ident "CEASE")] }] },
+  packet := bgpPkt 54321 179 (bgpHdr 4 19), expected := .reject }
+set_option maxRecDepth 16384 in
+vector bgpWithTcpOptsMss := {
+  id := "bgp-after-tcp-options-mss",
+  ast := { layers := bgpL,
+           cond := some (.and (cmp (fa ["tcp", "options", "MSS", "value"]) .eq (k 1460))
+                              (cmp (fld "bgp" "type") .eq (nc "OPEN"))) },
+  packet := eth 0x0800 ++ ipv4 6 ++ tcp 54321 179 (dataOffset := 6) (options := [2, 4] ++ be 2 1460) ++ bgpHdr 1 29 ++ bgpOpenBody,
+  expected := .accept [],
+  note := "D-068: verifies TCP variable-option bulk advance / walk re-anchors R4 cleanly onto BGP" }
+vector bgpInvalidTypeReject := {
+  id := "bgp-invalid-type-reject", ast := { layers := bgpL },
+  packet := bgpPkt 54321 179 (bgpHdr 99 19), expected := .reject }
+vector bgpWrongPortMiss := {
+  id := "bgp-wrong-port-miss", ast := { layers := bgpL },
+  packet := bgpPkt 54321 80 (bgpHdr 4 19), expected := .reject }
+vector bgpOpenTrunc := {
+  id := "bgp-open-truncated", ast := { layers := bgpL },
+  packet := (bgpPkt 54321 179 (bgpHdr 1 29 ++ bgpOpenBody)).take 82, expected := .reject }
+vector typBgpTerminal := {
+  id := "typ-bgp-terminal", ast := { layers := bgpL ++ [P "udp"] },
+  packet := bgpPkt, expected := .illTyped "no dispatch constant for udp under bgp" }
+
+def bgpVectors : List Vector := [
+  bgpKeepaliveDport, bgpOpenSport, bgpNotif, bgpNotifOnKeepaliveMiss,
+  bgpWithTcpOptsMss, bgpInvalidTypeReject, bgpWrongPortMiss, bgpOpenTrunc, typBgpTerminal]
+
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
     ++ ahVectors ++ pimVectors ++ vrrpVectors ++ rarpVectors ++ pppoeVectors ++ qinqStackVectors
@@ -2767,5 +2975,6 @@ def protocolVectors : List Vector :=
     ++ llcVectors ++ snapVectors ++ stpVectors ++ isisVectors
     ++ edgeExtVectors ++ lldpVectors ++ lacpVectors ++ bfdVectors
     ++ icmpAuxAndNatTVectors
+    ++ dnsVectors ++ wireguardVectors ++ ospfVectors ++ dhcpVectors ++ bgpVectors
 
 end Kunai

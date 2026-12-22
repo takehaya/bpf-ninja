@@ -540,6 +540,46 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/esp.p4`, vectors `esp-udp-natt-*`
 
+## D-064: the DNS vocabulary (UDP 53)
+- Question: DNS over UDP places the Question name directly after the fixed 12-byte header, whereas DNS over TCP (RFC 1035 §4.2.2) prepends a 2-byte length prefix. How should DNS be scoped?
+- Decision: Model only the fixed 12-byte DNS header (`id`, `qr`, `opcode`, `aa`, `tc`, `rd`, `ra`, `z`, `ad`, `cd`, `rcode`, and section counts) as primary `dns_h`, dispatched only on `udp.dport == 53 || udp.sport == 53`.
+- Consequence: Covers bidirectional DNS-over-UDP traffic while avoiding offset mismatches on TCP length prefixes (`dns` is non-self-validating and terminal).
+- Left out: DNS-over-TCP, compressed Question / RR wire names, and EDNS0 / DNSSEC extensions.
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/dns.p4`, vectors `dns-*`, `typ-dns-*`
+
+## D-065: the WireGuard vocabulary
+- Question: WireGuard (UDP 51820) carries unencrypted type-specific index/counter fields immediately after a common 4-byte `type` + `reserved` prefix.
+- Decision: Model the 4-byte prefix as primary `wireguard_h` and branch in `WireguardParser` on `type` (1..4) to extract aux headers `init` (`sender_index`), `resp` (`sender_index`, `receiver_index`), `cookie` (`receiver_index`), and `data` (`receiver_index`, `counter`), rejecting all other `type` values.
+- Consequence: `wireguard` is self-validating (`wireguard-under-mpls-selfvalidating`) and terminal. WireGuard encodes index/counter fields little-endian while Kunai loads big-endian integers; users comparing wire values byte-swap exact constants accordingly.
+- Left out: Encrypted Noise payloads, ephemeral public keys, MAC tags, and encapsulated inner packets.
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/wireguard.p4`, vectors `wireguard-*`, `typ-wireguard-terminal`
+
+## D-066: the OSPF (OSPFv2 / OSPFv3) vocabulary
+- Question: OSPFv2 (RFC 2328, 24 B) and OSPFv3 (RFC 5340, 16 B) share IP protocol 89 and an identical 14-byte prefix (`version`..`checksum`), diverging only in the trailing octets.
+- Decision: Model the shared 14-byte prefix as primary `ospf_h`, dispatch on protocol 89 from `ipv4`, `ipv6`, `ah`, and `srv6`, and branch in `OspfParser` on `version` (`V2` -> `v2` 10 B, `V3` -> `v3` 2 B, `default: reject`).
+- Consequence: One `ospf` vocabulary covers both OSPFv2 and OSPFv3 and is self-validating on `version` (`ospf-v2-hello`, `ospf-v3-instance`, `ospf-srv6`).
+- Left out: Message-specific Hello / DBD / LSR / LSU / LSAck bodies and LSA lists (`ospf` is terminal).
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/ospf.p4`, vectors `ospf-*`, `typ-ospf-terminal`
+
+## D-067: the DHCPv4 / BOOTP vocabulary
+- Question: Full fixed BOOTP/DHCP headers reach 236 bytes because of the legacy `sname` (64 B) and `file` (128 B) fields, which would inflate `FilterMinPrefix` and minimum packet length.
+- Decision: Model the first 44 bytes through `chaddr` (`op`..`giaddr`, `chaddr_mac` 48 bits + 80 bits padding) as primary `dhcp_h`, dispatched on `udp.dport == 67 || udp.dport == 68`.
+- Consequence: Inspects client/server opcodes, addresses (`ciaddr`/`yiaddr`/`siaddr`/`giaddr`), client MAC (`chaddr_mac`), and `flags & BROADCAST` compactly. Because the parser accepts unconditionally, `dhcp` is non-self-validating and terminal.
+- Left out: `sname`, `file`, magic cookie, DHCP Option TLVs (including Option 53 Message Type), and DHCPv6.
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/dhcp.p4`, vectors `dhcp-*`, `typ-dhcp-*`
+
+## D-068: the BGP-4 vocabulary
+- Question: BGP-4 (RFC 4271) runs over TCP port 179 and is the first bundled protocol dispatched under `tcp` after the TCP options walk.
+- Decision: Model the 19-byte BGP common header (`marker` 128 bits, `length` 16 bits, `type` 8 bits) as primary `bgp_h`, dispatch on `tcp.dport == 179 || tcp.sport == 179`, and branch in `BgpParser` on `type` (1..5), extracting aux `open` (10 B) and `notif` (2 B) and rejecting all other values.
+- Consequence: `bgp` is self-validating and terminal. Inspection is stateless per TCP segment (no TCP stream reassembly), assuming segment-aligned BGP headers (callers can also verify `bgp[marker == ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]`). Combining TCP option walks with BGP (`eth/ipv4/tcp/bgp where tcp.options.MSS.value == 1460`) works through the existing post-walk R4 re-anchor (`bgp-after-tcp-options-mss`).
+- Left out: TCP stream reassembly, OPEN optional parameters, and UPDATE path attributes / NLRI lists.
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/bgp.p4`, vectors `bgp-*`, `typ-bgp-terminal`
+
 ## Candidate issues on the Go side (not changed in this work)
 
 The items below were handled in `fix/kunai-spec-conformance`; the text of the other findings is in `issues/`.

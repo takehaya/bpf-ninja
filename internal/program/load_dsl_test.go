@@ -354,6 +354,18 @@ var dslEntryExprs = []string{
 	"eth/ipv6/icmp6 where icmp6.ra.flags & MANAGED != 0 and icmp6.ra.router_lifetime > 0",
 	"eth/ipv4/udp/esp[spi != 0]",
 	"eth/ipv6/udp/esp[spi == 0x11223344]",
+	// DNS, WireGuard, OSPF, DHCP, and BGP (D-064..D-068).
+	"eth/ipv4/udp/dns[qr == 1, rcode == NXDOMAIN]",
+	"eth/ipv6/udp/dns[opcode == QUERY]",
+	"eth/ipv4/udp/wireguard[type == HANDSHAKE_INIT, init.sender_index == 0x01020304]",
+	"eth/ipv6/udp/wireguard[data.counter > 0]",
+	"eth/ipv4/ospf[version == V2, type == HELLO, v2.au_type == 0]",
+	"eth/ipv6/ospf[version == V3, v3.instance_id == 0]",
+	"eth/ipv6/srv6/ospf",
+	"eth/ipv4/udp/dhcp[op == BOOTREPLY, yiaddr == 192.168.1.50] where dhcp.flags & BROADCAST != 0",
+	"eth/ipv4/tcp/bgp[type == OPEN, open.my_as == 65001]",
+	"eth/ipv6/tcp/bgp[notif.error_code == CEASE]",
+	"eth/ipv4/tcp/bgp where tcp.options.MSS.value == 1460 and bgp.type == OPEN",
 }
 
 // dslExitExprs covers fexit-specific constructs (action atoms) plus a
