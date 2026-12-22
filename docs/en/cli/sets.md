@@ -81,7 +81,7 @@ By default, the value is a struct of type `tag:u32,state:u8,max_bytes:u64`.
 - See [Per-entry output limit](output.md#per-entry-output-limit-set-add--max-bytesn) for how to use `max-bytes`.
 - A single integer of 1, 2, 4 or 8 bytes can also serve as the value, as with `--value "tag:u16"`.
   Such a map cannot hold a limit or a state, so `max-bytes=` is an error.
-- A tag must be a number in the 32-bit capture tag range (`0..4294967295`) that fits the width of the field. Even on a `tag:u64` map, `set add` rejects tags above `4294967295`, and capture keeps the low 32 bits (`output.md`). `ipv6` is a key-only type.
+- A tag must be a number in the 32-bit capture tag range (`0..4294967295`) that fits the width of the field. Even on a `tag:u64` map, `set add` rejects tags above `4294967295`, and capture keeps the low 32 bits. `ipv6` is a key-only type.
 - Tag 0 is the number for traffic that matches no set entry. An entry with tag 0 therefore cannot have a limit.
 - For a map with the default value type, `set list` prints `tag=N state=S max-bytes=M`, and `max-bytes=unlimited` when there is no limit.
 

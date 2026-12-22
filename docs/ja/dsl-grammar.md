@@ -237,7 +237,7 @@ capture-spec   ::= 'all'
 意味論は次のとおりです。
 - `headers (+N)?` は、chain 内の全 layer の固定 header の合計に、指定があれば任意の N バイトを加えた範囲をキャプチャします。
 - `<label_or_proto> (+N)?` は、指定した layer の末尾までを、指定があれば任意の N バイトを加えてキャプチャします。label が複数の候補にマッチする protocol 名であれば ambiguous error、chain 内に存在しなければ unknown error になります。
-- `absolute N` は先頭から固定の N バイトをキャプチャします。chain shape に依存せず、quantifier の制約もありませんが、解決後のキャプチャ長は最大 `65535` バイト（16 bit の `caplen` 上限）です。
+- `absolute N` は先頭から固定の N バイトをキャプチャします。chain shape に依存せず、quantifier の制約もありませんが、解決後のキャプチャ長は最大 `65535` バイト (16 bit の `caplen` 上限) までです。
 
 制約は次のとおりです。
 - 量化 layer (`?`/`+`/`*`/`{n,m}`) を含む filter の `headers (+N)?` / `<label_or_proto> (+N)?` は、量化 layer が最大数マッチしたときの長さを上限としてキャプチャします。layer が少ないパケットでは、その分だけ余分にキャプチャされます。詳しくは [フィルタ式の書き方と実例](./dsl-usage.md) のキャプチャの節を参照してください。
