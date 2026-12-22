@@ -20,8 +20,10 @@
 //   - R1 = one past the last readable byte (scratch buffer end);
 //     used for bounds checks
 //
-//   - R9 = packet length (= R1 - R0); used by capture sizing, not
-//     for filter logic itself
+//   - R9 = packet length (= R1 - R0, or full frame length when scratch
+//     clamps R1); used by capture sizing and as the default source of
+//     `pkt_len()` when LangCaps.PacketLenFetcher is nil. Never written
+//     by kunai.
 //
 //   - Outgoing contract (filter writes before reaching its end):
 //

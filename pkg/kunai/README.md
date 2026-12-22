@@ -139,6 +139,9 @@ type LangCaps struct {
     // ActionFetcher emits insns that load the action u32 into R3.
     // Required iff Action is non-nil.
     ActionFetcher ActionFetcher
+    // PacketLenFetcher emits insns that load the packet length u32 into dst
+    // for `pkt_len()`. When nil, codegen reads R9 with Mov32.
+    PacketLenFetcher PacketLenFetcher
     // SetSlots resolves a `field in @set` predicate to the R10 stack
     // slot that holds the extracted field. nil disables `in @set`.
     SetSlots SetSlotResolver
@@ -160,6 +163,10 @@ type HostLayout struct {
 }
 
 type ActionFetcher interface {
+    EmitFetch(dst asm.Register) asm.Instructions
+}
+
+type PacketLenFetcher interface {
     EmitFetch(dst asm.Register) asm.Instructions
 }
 

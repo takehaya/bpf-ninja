@@ -60,9 +60,13 @@ func DumpAsm(w, warnW io.Writer, scope DumpScope, expr string, useDSL bool, mode
 		return fmt.Errorf("--mode xdp is XDP-native; it cannot combine with --dump-hook %s", kind)
 	}
 
-	// xdp-native uses zero Capabilities (no observed action atom),
-	// same shape as fentry — compileFilter(_, _, false) covers both.
-	out, err := compileFilter(expr, useDSL, isFexit, h.ProgTypes[0])
+	// xdp-native keeps packet length in R9 (R8 holds data_end), while tracing
+	// wrappers keep orig_len in R8.
+	lenSrc := pktLenTracingR8
+	if isXDPNative {
+		lenSrc = pktLenR9
+	}
+	out, err := compileFilterWithMode(expr, useDSL, isFexit, false, lenSrc, h.ProgTypes[0], nil)
 	if err != nil {
 		return err
 	}

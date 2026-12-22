@@ -61,6 +61,21 @@ type LangCaps struct {
 	// provide ready-made implementations.
 	ActionFetcher ActionFetcher
 
+	// PacketLenFetcher emits 1+ instructions that load the observed
+	// packet length in bytes into dst as a zero-extended u32. Optional:
+	// when nil, codegen reads the incoming R9 register (zero-extended
+	// to 32 bits via Mov32) per the Main entry ABI. Hosts whose total
+	// packet length lives outside R9 (e.g. sk_buff tracing wrappers
+	// where R9 is skb_headlen() and R8 or a hold slot carries skb->len)
+	// supply a custom fetcher.
+	//
+	// EmitFetch runs inside Main's arithmetic evaluator: it MUST NOT
+	// modify R0, R1, R4, R5, or R6..R10 (it may use R2 as scratch in
+	// addition to dst, which is R3), and MUST NOT define named jump
+	// symbols (use relative instruction offsets if branching, because
+	// multiple pkt_len() calls may appear in one filter).
+	PacketLenFetcher PacketLenFetcher
+
 	// SetSlots resolves a `field in @name` predicate to the R10 stack
 	// slot where codegen must store the extracted packet field, so the
 	// host can look it up in its pinned map after the filter returns.
@@ -132,6 +147,13 @@ type HostLayout struct {
 // is: when EmitFetch returns, the destination register holds the action
 // as a u32 (zero-extended from however the host stores it).
 type ActionFetcher interface {
+	EmitFetch(dst asm.Register) asm.Instructions
+}
+
+// PacketLenFetcher loads the observed packet length in bytes into dst as
+// a zero-extended u32 for `pkt_len()` in where clauses. See
+// LangCaps.PacketLenFetcher for register and label preservation rules.
+type PacketLenFetcher interface {
 	EmitFetch(dst asm.Register) asm.Instructions
 }
 

@@ -82,6 +82,7 @@ def Arith.text : Arith → String
   | .const n => toString n
   | .wide n => s!"int<128>({n})"
   | .field f => f.text
+  | .pktLen => "pkt_len()"
   | .bin op l r => "(" ++ l.text ++ " " ++ op.text ++ " " ++ r.text ++ ")"
 
 mutual

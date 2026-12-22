@@ -53,7 +53,7 @@ This section describes each item of `Capabilities` in `codegen/caps.go`.
 | `Host` | `HostLayout` | resolver and codegen |
 
 The zero value of `Capabilities` produces a filter with no action atoms or sets, assuming a packet that starts at Ethernet with VLAN tags in its bytes.
-The compiler only reads the `Action` and `ReservedLabels` maps and calls the methods of `ActionFetcher` and `SetSlots`.
+The compiler only reads the `Action` and `ReservedLabels` maps and calls the methods of `ActionFetcher`, `PacketLenFetcher`, and `SetSlots`.
 Several goroutines can share one value as long as nothing modifies the maps and those implementations are safe for concurrent calls.
 
 ### 2.1 Reserve labels with LexCaps
@@ -71,6 +71,7 @@ When `Lang.Action` is also nil, nothing is reserved.
 |---|---|---|
 | `Action` | `map[string]int32` | The NAME in `where action == NAME` and the integer to compare against. When nil, the resolver rejects action atoms. |
 | `ActionFetcher` | `ActionFetcher` | Returns instructions that read the action value into R3. Required when `Action` is not nil. |
+| `PacketLenFetcher` | `PacketLenFetcher` | Returns instructions that load the packet length as a u32 into `dst` for `pkt_len()`. When nil, codegen reads R9 with `Mov32`. |
 | `SetSlots` | `SetSlotResolver` | Returns the stack slot where the field of `field in @set` is written. When nil, codegen rejects `in @set` with `ErrNotImplemented`. |
 
 `HasActionAtoms` returns true when both `Action` and `ActionFetcher` are non-nil, and `HasSetAtoms` returns true when `SetSlots` is non-nil.
@@ -78,6 +79,9 @@ When `Lang.Action` is also nil, nothing is reserved.
 `EmitFetch(dst)` on an `ActionFetcher` returns instructions that read the action value into `dst` as a u32.
 Codegen calls `EmitFetch(asm.R3)` and then compares the result with `Action[NAME]` using `JNE.Imm32`.
 The comparison is 32-bit, so a negative action value matches on its lower 32 bits.
+
+`EmitFetch(dst)` on a `PacketLenFetcher` loads the packet length into `dst` as a zero-extended u32.
+Because multiple `pkt_len()` calls can appear in one filter, it may modify only `dst` (`R3`) and scratch `R2` and must use relative offsets rather than named jump symbols.
 
 `SetSlotResolver` has two methods:
 
@@ -289,7 +293,7 @@ The authoritative source is the package doc of `codegen/codegen.go`.
 | R2 | Not needed. | Also used to hold constants. | 1 for accept, 0 for reject. |
 | R3, R4, R5 | Not needed. | Used by kunai. | Undefined. |
 | R6, R7, R8 | Host values. | Not read or written. | Same as at entry. |
-| R9 | Readable packet length. | Not read or written. | Same as at entry. |
+| R9 | Readable packet length. | Read by `pkt_len()` when `PacketLenFetcher` is nil; never written. | Same as at entry. |
 | R10 | Stack. | Uses the ranges of §7. | Unchanged. |
 
 `Main` does not call bpf2bpf functions.

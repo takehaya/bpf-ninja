@@ -1413,7 +1413,75 @@ vector whereQuantOtherMember := {
            cond := some (.any (.or (cmp sackRight .eq (k 200)) (cmp (fld "udp" "dport") .eq (k 80)))) },
   packet := sackPkt', expected := .accept [] }
 
+-- `pkt_len()` builtin (D-056): full wire packet length (Int<32>), independent
+-- of the 512-byte filter scratch window.
+def pktLen600 : Packet := eth 0x0800 ++ ipv4 6 (totalLength := 586) ++ tcp 12345 80 ++ payload 546
+def pktLenPadded : Packet := eth 0x0800 ++ ipv4 6 (totalLength := 40) ++ tcp 12345 80 ++ payload 10
+def pktLenIPv6 : Packet := eth 0x86dd ++ ipv6 6 (src := 100) (dst := 180) ++ tcp 12345 80 ++ payload 6
+
+vector wherePktLenGtHit := {
+  id := "where-pkt-len-gt-hit",
+  ast := { layers := [], cond := some (cmp .pktLen .gt (k 50)) },
+  expected := .accept [],
+  note := "D-056: layer-less where pkt_len() > 50 matches 59-byte tcpPkt" }
+vector wherePktLenGtMiss := {
+  id := "where-pkt-len-gt-miss",
+  ast := { layers := [], cond := some (cmp .pktLen .gt (k 60)) },
+  expected := .reject,
+  note := "D-056: layer-less where pkt_len() > 60 rejects 59-byte tcpPkt" }
+vector wherePktLenEq := {
+  id := "where-pkt-len-eq",
+  ast := { layers := [], cond := some (cmp .pktLen .eq (k 59)) },
+  expected := .accept [],
+  note := "D-056: tcpPkt is 14 + 20 + 20 + 5 = 59 bytes" }
+set_option maxRecDepth 16384 in
+vector wherePktLenPastScratch := {
+  id := "where-pkt-len-past-scratch",
+  ast := { layers := [P "eth", P "ipv4"], cond := some (cmp .pktLen .eq (k 600)) },
+  packet := pktLen600,
+  expected := .accept [],
+  note := "D-056: pkt_len() reads full packet length (600) even when H.filterBytes is 512" }
+set_option maxRecDepth 16384 in
+vector wherePktLenArithHeader := {
+  id := "where-pkt-len-arith-header",
+  ast := { layers := [P "eth", P "ipv4", P "tcp"],
+           cond := some (cmp (.bin .add (fld "ipv4" "total_length") (k 14)) .eq .pktLen) },
+  packet := pktLen600,
+  expected := .accept [],
+  note := "D-056: Int<16> ipv4.total_length + 14 widens against Int<32> pkt_len()" }
+vector wherePktLenPaddingMismatch := {
+  id := "where-pkt-len-padding-mismatch",
+  ast := { layers := [P "eth", P "ipv4", P "tcp"],
+           cond := some (cmp .pktLen .gt (.bin .add (fld "ipv4" "total_length") (k 14))) },
+  packet := pktLenPadded,
+  expected := .accept [],
+  note := "D-056: 64-byte frame with 40-byte IPv4 total_length detects 10-byte Ethernet padding" }
+vector wherePktLenTwice := {
+  id := "where-pkt-len-twice",
+  ast := { layers := [], cond := some (cmp (.bin .add .pktLen .pktLen) .eq (k 118)) },
+  expected := .accept [],
+  note := "D-056: multiple pkt_len() calls in one arithmetic atom" }
+vector wherePktLenAnd := {
+  id := "where-pkt-len-range",
+  ast := { layers := [], cond := some (.and (cmp .pktLen .ge (k 50)) (cmp .pktLen .le (k 64))) },
+  expected := .accept [],
+  note := "D-056: pkt_len() range check in separate atoms" }
+vector wherePktLenInt128 := {
+  id := "where-pkt-len-int128",
+  ast := { layers := [P "eth", P "ipv6", P "tcp"],
+           cond := some (cmp (.bin .add (fld "ipv6" "src") .pktLen) .eq (fld "ipv6" "dst")) },
+  packet := pktLenIPv6,
+  expected := .accept [],
+  note := "D-056: pkt_len() (80 bytes) zero-extends into Int<128> arithmetic (100 + 80 == 180)" }
+vector typPktLenOverflow := {
+  id := "typ-pkt-len-overflow",
+  ast := { layers := [], cond := some (cmp .pktLen .eq (k 4294967296)) },
+  expected := .illTyped "literal 4294967296 does not fit Int<32>",
+  note := "D-056: pkt_len() is typed Int<32>, so 2^32 fails literal fit check" }
+
 def whereVectors : List Vector := [
+  wherePktLenGtHit, wherePktLenGtMiss, wherePktLenEq, wherePktLenPastScratch, wherePktLenArithHeader,
+  wherePktLenPaddingMismatch, wherePktLenTwice, wherePktLenAnd, wherePktLenInt128, typPktLenOverflow,
   whereAltNameAmbiguous, whereAltShadowedFirst, whereAltShadowedSecond, altTwoGroups, altTwoGroupsUdp, whereAltTwoGroups, whereAltTwoGroupsOther,
   whereQuantOtherAbsent, whereQuantOtherAbsentEmpty, whereQuantOtherMember,
   whereAltLabelHit, whereAltLabelOther, whereAltLabelOtherNot, whereAltNameHit, whereAltNameOther, whereAltNameOtherNot,

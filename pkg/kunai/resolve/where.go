@@ -478,6 +478,9 @@ func (r *resolver) resolveArith(a *ast.ArithExpr, sc *constScope) (*ir.ArithExpr
 		}
 		out.Field = ref
 		sc.refs = append(sc.refs, ref)
+	case ast.ArithPktLen:
+		// Zero-argument builtin reading the packet length: no field reference
+		// and does not participate in enum constant scoping.
 	case ast.ArithBinOp:
 		l, err := r.resolveArith(a.Left, sc)
 		if err != nil {

@@ -258,6 +258,17 @@ IPv4 / IPv6 / MAC address literals and CIDRs are compared at the width after sli
 
 Arithmetic nesting is limited to 16 levels in the MVP. Beyond that, the result is `ErrNotImplemented`; the limit is the constant `maxArithDepth`. When both sides of a comparison are 16 levels deep, the result is also `ErrNotImplemented`, because there is no room to save one of the values. Inside `Bool == Bool`, saving the outer truth value takes one level each time, so the limit is lower by that much. `Bool == Bool` itself nests up to 11 levels.
 
+#### Packet length `pkt_len()`
+
+In `where` arithmetic, the zero-argument builtin `pkt_len()` (`Int<32>`) returns the full packet length in bytes. It reflects the total length before the 512-byte scratch window or `sk_buff` linear head truncation, and works in layer-less filters as well.
+
+```
+where pkt_len() > 1500                                    # packets longer than 1500 bytes
+eth/ipv4/tcp where ipv4.total_length + 14 != pkt_len()    # mismatch with IPv4 total length
+```
+
+With `--tc-vlan-reinsert`, frames whose metadata outer VLAN tag is reinserted include those 4 bytes. On multi-buffer XDP (`BPF_F_XDP_HAS_FRAGS`) tracing targets, `pkt_len()` counts only the linear segment (matching `orig_len`). Because `pkt_len` is not a lexer keyword, custom `.p4` protocols can still declare fields named `pkt_len`.
+
 #### Only the first 512 bytes of a packet can be read
 
 A filter can read only the first 512 bytes of the packet (`codegen.ScratchBufSize`). fentry / fexit / tc copy only this much into scratch and read from there, so layers and fields past the limit do not match. `--mode xdp` reads the packet directly, so a chain of only fixed-length layers can read past 512 bytes in XDP.

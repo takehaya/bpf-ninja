@@ -3414,3 +3414,69 @@ func TestCompileFoldedWhereCidr0UpdatesFilterMinPrefix(t *testing.T) {
 		t.Fatalf("FilterMinPrefix = %d, want 14", out.Capture.FilterMinPrefix)
 	}
 }
+
+type testPktLenFetcher struct{}
+
+func (testPktLenFetcher) EmitFetch(dst asm.Register) asm.Instructions {
+	return asm.Instructions{asm.Mov.Reg32(dst, asm.R8)}
+}
+
+func TestCompilePktLenABIAndFetcher(t *testing.T) {
+	// Zero Capabilities: reads R9 via Mov32, never writes R6-R9 or reads R6-R8,
+	// never touches host stack slots shallower than KunaiStackTop, and keeps
+	// NoPacketRead=true for a layer-less filter.
+	for _, tc := range []struct {
+		expr           string
+		wantNoPktRead  bool
+	}{
+		{"where pkt_len() > 1500", true},
+		{"eth/ipv6/tcp where ipv6.src + pkt_len() == ipv6.dst", false},
+	} {
+		out, err := Compile(tc.expr, codegen.Capabilities{})
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", tc.expr, err)
+		}
+		if out.Capture.NoPacketRead != tc.wantNoPktRead {
+			t.Fatalf("Compile(%q): NoPacketRead = %v, want %v", tc.expr, out.Capture.NoPacketRead, tc.wantNoPktRead)
+		}
+		sawR9Read := false
+		for _, ins := range out.Main {
+			for _, r := range []asm.Register{asm.R6, asm.R7, asm.R8} {
+				if ins.Dst == r || ins.Src == r {
+					t.Errorf("zero-caps %q touched R%d: %v", tc.expr, r, ins)
+				}
+			}
+			if ins.Dst == asm.R9 {
+				t.Errorf("zero-caps %q wrote R9: %v", tc.expr, ins)
+			}
+			if (ins.Dst == asm.R10 || ins.Src == asm.R10) && ins.Offset > codegen.KunaiStackTop && ins.Offset < 0 {
+				t.Errorf("zero-caps %q touched host stack slot %d: %v", tc.expr, ins.Offset, ins)
+			}
+			if ins.Src == asm.R9 {
+				sawR9Read = true
+			}
+		}
+		if !sawR9Read {
+			t.Fatalf("zero-caps %q did not read R9:\n%v", tc.expr, out.Main)
+		}
+	}
+
+	// Custom PacketLenFetcher overrides the default R9 read.
+	caps := codegen.Capabilities{Lang: codegen.LangCaps{PacketLenFetcher: testPktLenFetcher{}}}
+	outCustom, err := Compile("where pkt_len() > 1500", caps)
+	if err != nil {
+		t.Fatalf("Compile custom PacketLenFetcher: %v", err)
+	}
+	sawR8Read := false
+	for _, ins := range outCustom.Main {
+		if ins.Src == asm.R9 || ins.Dst == asm.R9 {
+			t.Errorf("custom PacketLenFetcher unexpectedly touched R9: %v", ins)
+		}
+		if ins.Src == asm.R8 {
+			sawR8Read = true
+		}
+	}
+	if !sawR8Read {
+		t.Fatalf("custom PacketLenFetcher did not read R8:\n%v", outCustom.Main)
+	}
+}

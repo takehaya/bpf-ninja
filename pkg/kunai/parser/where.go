@@ -333,7 +333,8 @@ func (p *parser) parseNegativeInt(pos ast.Position) (*ast.ArithExpr, error) {
 	return &ast.ArithExpr{Kind: ast.ArithConst, Const: ^n + 1, Negative: true, Pos: pos}, p.advance()
 }
 
-// parseWhereFieldPrimary parses a field path primary: a path ending in
+// parseWhereFieldPrimary parses a field path primary or a zero-argument
+// builtin function call (currently `pkt_len()`): a path ending in
 // `.exists` and an option region's `.valid` are Boolean atoms, any other
 // path is an integer operand.
 func (p *parser) parseWhereFieldPrimary(pos ast.Position) (whereValue, error) {
@@ -341,6 +342,26 @@ func (p *parser) parseWhereFieldPrimary(pos ast.Position) (whereValue, error) {
 	field, err := p.parseFieldPath()
 	if err != nil {
 		return v, err
+	}
+	if p.cur.Kind == lexer.TokLParen {
+		if len(field.Parts) != 1 || len(field.Indices) != 0 {
+			return v, p.errorf(pos, "field path %q cannot be called as a function", field.String())
+		}
+		fnName := field.Parts[0]
+		if fnName != "pkt_len" {
+			return v, p.errorf(pos, "unknown function %q in where expression", fnName)
+		}
+		if err := p.advance(); err != nil {
+			return v, err
+		}
+		if p.cur.Kind != lexer.TokRParen {
+			return v, p.errorf(p.cur.Pos, "pkt_len() takes no arguments")
+		}
+		if err := p.advance(); err != nil {
+			return v, err
+		}
+		v.arith = &ast.ArithExpr{Kind: ast.ArithPktLen, Pos: pos}
+		return v, nil
 	}
 	switch {
 	case fieldPathEndsWithExists(field):

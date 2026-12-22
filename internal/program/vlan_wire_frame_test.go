@@ -112,6 +112,13 @@ func TestBpfVlanWireFrameAtTC(t *testing.T) {
 		{"entry", entry, "eth[ethertype==0x8100]", []string{"vid100", "vid200"}},
 		{"exit", exit, "eth/vlan[tci==100]/ipv4/tcp where action == TC_ACT_OK", []string{"vid100"}},
 		{"gated", gated, "eth/qinq[tci==10]/vlan[tci==100]/ipv4/tcp", []string{"qinq"}},
+		// pkt_len() reflects skb->len by default (54 for untagged and single-tagged,
+		// 58 for qinq) and adds 4 bytes when --tc-vlan-reinsert puts back the outer tag
+		// (54 untagged, 58 single-tagged, 62 qinq).
+		{"default", entry, "where pkt_len() == 54", []string{"untagged", "vid100", "vid200"}},
+		{"entry", entry, "where pkt_len() == 58", []string{"vid100", "vid200"}},
+		{"entry", entry, "eth/vlan?/ipv4/tcp where pkt_len() == 54", []string{"untagged"}},
+		{"gated", gated, "eth/vlan/ipv4/tcp where pkt_len() == 58", []string{"vid100", "vid200"}},
 		// A pcap filter reads the bytes as the kernel holds them (the tag
 		// is not put back), as before.
 		{"pcap", pcap, "tcp dst port 80", []string{"untagged", "vid100", "vid200"}},

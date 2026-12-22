@@ -1113,6 +1113,8 @@ func arithMaxFieldBits(e *ir.ArithExpr) int {
 		}
 	case ast.ArithField:
 		return e.Field.EffectiveBits()
+	case ast.ArithPktLen:
+		return 32
 	case ast.ArithBinOp:
 		l := arithMaxFieldBits(e.Left)
 		r := arithMaxFieldBits(e.Right)
@@ -1858,6 +1860,11 @@ func (c *whereCtx) genArithWithBits(e *ir.ArithExpr, depth int, targetBits int) 
 		return loadConst(asm.R3, v), nil
 	case ast.ArithField:
 		return c.genArithFieldLoad(e.Field)
+	case ast.ArithPktLen:
+		if c.lang.PacketLenFetcher != nil {
+			return c.lang.PacketLenFetcher.EmitFetch(asm.R3), nil
+		}
+		return asm.Instructions{asm.Mov.Reg32(asm.R3, asm.R9)}, nil
 	case ast.ArithBinOp:
 		if depth >= ceiling {
 			return nil, fmt.Errorf("%w: arith expression nested deeper than %d levels", ErrNotImplemented, ceiling)

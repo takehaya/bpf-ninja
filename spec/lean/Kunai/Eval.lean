@@ -14,7 +14,7 @@ def Filter.ctx (F : Filter) (H : Host) (V : Vocab) (P : Packet) : Ctx :=
   let visible := match H.filterBytes with
     | none => P
     | some n => if P.length ≤ n then P else P.take n
-  { V, H, layers := F.layers.map Layer.shape, P := visible }
+  { V, H, layers := F.layers.map Layer.shape, P := visible, packetLen := P.length }
 
 /-- E-Filter-Accept / E-Filter-Reject-Chain / E-Filter-Reject-Where. -/
 def eval (H : Host) (V : Vocab) (F : Filter) (P : Packet) : Result :=

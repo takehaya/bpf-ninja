@@ -183,6 +183,7 @@ private def checkArith (c : Ctx) (bound : List (String × String)) (ctx : Nat) :
   | .const n => discard <| narrowInt ctx n
   | .wide n => discard <| wideLit n
   | .field f => discard <| checkRef c bound f
+  | .pktLen => pure ()
   | .bin op l r => do
     -- T-ArithBin only excludes a literal zero. A field that evaluates to
     -- zero still uses the run-time division and remainder rules (D-022).

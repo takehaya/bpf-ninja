@@ -258,6 +258,17 @@ IPv4 / IPv6 / MAC のアドレスリテラルと CIDR は slice 後の幅と比�
 
 算術ネストは MVP では 16 段までです。それを超えると `ErrNotImplemented` になります。上限は `maxArithDepth` 定数で管理されています。比較の両辺がともに 16 段のときも、片方の値を退避する場所が無いので `ErrNotImplemented` です。`Bool == Bool` の内側では外側の真偽値の退避に 1 段ずつ使うので、その分だけ浅くなります。`Bool == Bool` 自体の入れ子は 11 段までです。
 
+#### パケット長 `pkt_len()`
+
+`where` 句の算術式では、組み込み関数 `pkt_len()` (`Int<32>`) でパケット全体のバイト長を参照できます。512 byte の scratch 上限や `sk_buff` の線形ヘッド長で切り詰められる前の全長を返し、レイヤ無しの式でも使えます。
+
+```
+where pkt_len() > 1500                                    # 1500 byte 超のパケット
+eth/ipv4/tcp where ipv4.total_length + 14 != pkt_len()    # IPv4 長とフレーム長の不一致
+```
+
+`--tc-vlan-reinsert` 有効時にメタデータの外側 VLAN タグが戻されたフレームでは、再挿入した 4 byte を含む wire 長を返します。multi-buffer XDP (`BPF_F_XDP_HAS_FRAGS`) の tracing 対象では、`orig_len` と同じく線形部の長さだけを数えます。`pkt_len` は予約語ではないため、独自 `.p4` プロトコルのフィールド名としてもそのまま使えます。
+
 #### 読めるのはパケットの先頭 512 byte まで
 
 filter が読めるのはパケットの先頭 512 byte (`codegen.ScratchBufSize`) までです。fentry / fexit / tc ではこの分だけを scratch にコピーして読むため、そこから先の layer や field は match しません。`--mode xdp` はパケットを直接読むため、固定長の layer だけの chain なら 512 byte より先も読めます。

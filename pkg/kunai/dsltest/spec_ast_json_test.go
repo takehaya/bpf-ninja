@@ -268,6 +268,8 @@ func encArith(e *ast.ArithExpr) obj {
 	switch e.Kind {
 	case ast.ArithField:
 		return obj{"kind": "field", "field": encField(e.Field)}
+	case ast.ArithPktLen:
+		return obj{"kind": "pktLen"}
 	case ast.ArithBinOp:
 		return obj{"kind": "bin", "op": arithOpText(e.Op), "left": encArith(e.Left), "right": encArith(e.Right)}
 	}

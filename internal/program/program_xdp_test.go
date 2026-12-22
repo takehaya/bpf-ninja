@@ -262,7 +262,7 @@ func loadXDPNative(t *testing.T, expr string, useDSL bool) (*ebpf.Program, *ebpf
 	if expr != "" && !useDSL {
 		requireCBPF(t)
 	}
-	out, err := compileFilter(expr, useDSL, false, ebpf.XDP)
+	out, err := compileFilterWithMode(expr, useDSL, false, false, pktLenR9, ebpf.XDP, nil)
 	if err != nil {
 		t.Fatalf("compile %q: %v", expr, err)
 	}

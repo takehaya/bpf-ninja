@@ -126,6 +126,7 @@ const (
 	ArithConst ArithKind = iota
 	ArithField
 	ArithBinOp
+	ArithPktLen
 )
 
 func (k ArithKind) String() string {
@@ -136,6 +137,8 @@ func (k ArithKind) String() string {
 		return "field"
 	case ArithBinOp:
 		return "binop"
+	case ArithPktLen:
+		return "pkt_len"
 	}
 	return fmt.Sprintf("ArithKind(%d)", int(k))
 }

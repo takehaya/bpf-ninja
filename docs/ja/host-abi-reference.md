@@ -53,7 +53,7 @@ bpf-ninja の tracing 用ラッパーは、パケットの先頭を scratch に�
 | `Host` | `HostLayout` | resolver と codegen |
 
 ゼロ値の `Capabilities` は action atom も set も使わず、VLAN タグがパケットのバイト列にあり、Ethernet から始まるパケットを前提にしたフィルタを作ります。
-コンパイラは `Action` と `ReservedLabels` の map を読み、`ActionFetcher` と `SetSlots` の method を呼ぶだけです。
+コンパイラは `Action` と `ReservedLabels` の map を読み、`ActionFetcher`、`PacketLenFetcher`、`SetSlots` の method を呼ぶだけです。
 そのため、map を変更せず、これらの実装が並行呼び出しに対して安全であれば、1 つの値を複数の goroutine で共有できます。
 
 ### 2.1 LexCaps でラベルを予約する
@@ -71,6 +71,7 @@ nil なら、`kunai.Compile` が `Lang.Action` のキーから集合を作りま
 |---|---|---|
 | `Action` | `map[string]int32` | `where action == NAME` の NAME と、比べる整数です。nil なら resolver が action atom を拒みます。 |
 | `ActionFetcher` | `ActionFetcher` | action の値を R3 に読む命令列を返します。`Action` が nil でなければ必須です。 |
+| `PacketLenFetcher` | `PacketLenFetcher` | `pkt_len()` のパケット長を u32 で `dst` に読む命令列を返します。nil なら入口 ABI の R9 を `Mov32` で読みます。 |
 | `SetSlots` | `SetSlotResolver` | `field in @set` のフィールドを書くスタック slot を返します。nil なら codegen が `in @set` を `ErrNotImplemented` で拒みます。 |
 
 `HasActionAtoms` は `Action` と `ActionFetcher` の両方が nil でないときに、`HasSetAtoms` は `SetSlots` が nil でないときに真を返します。
@@ -78,6 +79,9 @@ nil なら、`kunai.Compile` が `Lang.Action` のキーから集合を作りま
 `ActionFetcher` の `EmitFetch(dst)` は `dst` に action の値を u32 として読む命令列を返します。
 codegen は `EmitFetch(asm.R3)` を呼び、続けて `JNE.Imm32` で `Action[NAME]` と比べます。
 32 ビットの比較なので、負の値の action も下位 32 ビットで一致します。
+
+`PacketLenFetcher` の `EmitFetch(dst)` は `dst` にパケット長をゼロ拡張された u32 として読む命令列を返します。
+算術評価の途中で複数回埋め込まれるため、`dst` (`R3`) と一時レジスタ `R2` 以外は書き換えず、分岐には名前付きラベルではなく相対オフセットを使います。
 
 `SetSlotResolver` は次の 2 つのメソッドを持ちます。
 
@@ -288,7 +292,7 @@ bpf-ninja の tc の経路では `buildFilterBody` が `WireFrame` を参照し�
 | R2 | 不要です。 | 定数の置き場にも使います。 | 受理なら 1、拒否なら 0 です。 |
 | R3、R4、R5 | 不要です。 | kunai が使います。 | 不定です。 |
 | R6、R7、R8 | ホストの値です。 | 読み書きしません。 | 入口と同じです。 |
-| R9 | 読めるパケットの長さです。 | 読み書きしません。 | 入口と同じです。 |
+| R9 | 読めるパケットの長さです。 | `PacketLenFetcher` が nil のとき `pkt_len()` が読みます。書き込みません。 | 入口と同じです。 |
 | R10 | スタックです。 | §7 の範囲を使います。 | 変わりません。 |
 
 `Main` は bpf2bpf の関数を呼びません。
