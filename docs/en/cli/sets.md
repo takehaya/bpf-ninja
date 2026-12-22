@@ -81,7 +81,7 @@ By default, the value is a struct of type `tag:u32,state:u8,max_bytes:u64`.
 - See [Per-entry output limit](output.md#per-entry-output-limit-set-add--max-bytesn) for how to use `max-bytes`.
 - A single integer of 1, 2, 4 or 8 bytes can also serve as the value, as with `--value "tag:u16"`.
   Such a map cannot hold a limit or a state, so `max-bytes=` is an error.
-- A tag must be a number that fits the width of the field. `ipv6` is a key-only type.
+- A tag must be a number in the 32-bit capture tag range (`0..4294967295`) that fits the width of the field. Even on a `tag:u64` map, `set add` rejects tags above `4294967295`, and capture keeps the low 32 bits (`output.md`). `ipv6` is a key-only type.
 - Tag 0 is the number for traffic that matches no set entry. An entry with tag 0 therefore cannot have a limit.
 - For a map with the default value type, `set list` prints `tag=N state=S max-bytes=M`, and `max-bytes=unlimited` when there is no limit.
 
@@ -96,6 +96,7 @@ The key is built from the fentry arguments.
 - `arg:` also accepts a member expression such as `key->dport`.
 - `@NAME` combines with the other `--arg-filter` conditions using AND. You can define several `--set` flags.
 - An argument wider than its key field, for example a u64 argument for a u32 field, is an error, because the value would be truncated.
+- Scalar `--arg-filter @NAME` supports integer key fields (1, 2, 4, or 8 bytes); match `ipv6` keys in the packet DSL with `in @NAME`.
 - `--arg-filter @NAME` works only with `--mode entry` and `--mode exit`. It cannot be combined with `--arg-echo`.
 
 ## Match packet fields (`layer[field in @NAME]` in the DSL)
@@ -201,7 +202,7 @@ sudo bpf-ninja -i eth0 --mode xdp \
 - Recreate a map without BTF with `set create`.
 - `set schema PIN` prints the name, type, and offset of each key field that bpf-ninja read from the BTF, the sizes of the key and the value, and `max_entries`. Use the field names it shows in `set add`, and its offsets when you write to the map directly with bpftool.
 - The value is a single integer or a struct that starts with `tag`. The only fields the struct can add are `state` (u8) and `max_bytes` (u64).
-- Capture tags carried by records and tombstones are 32-bit (`0..4294967295`). Even on a `tag:u64` map, `set add` rejects tags above `4294967295`, and kernel lookups read only the low 32 bits.
+- Capture tags are 32-bit (`0..4294967295`). Even on a `tag:u64` map, `set add` rejects tags above `4294967295`, and the capture keeps only the low 32 bits.
 - When you write directly with bpftool or another tool, fill the padding with zeros. The hash covers every byte of the key, so a key with non-zero padding does not match.
   `bpf-ninja set add` does this for you.
 

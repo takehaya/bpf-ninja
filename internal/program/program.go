@@ -434,15 +434,7 @@ func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets 
 		if err != nil {
 			return nil, false, false, err
 		}
-		if slots != nil {
-			if err := slots.validateComplete(out.Extractions); err != nil {
-				return nil, false, false, err
-			}
-		}
-		if SnaplenOverride > 0 {
-			out.Capture.MaxCapLen = SnaplenOverride
-		}
-		if err := validateCapLen(out.Capture.MaxCapLen); err != nil {
+		if err := finishCompile(&out, slots); err != nil {
 			return nil, false, false, err
 		}
 		comp[i] = compiledStage{out: out, slots: slots, pktRefs: referencedSets(out.Extractions)}
@@ -1175,9 +1167,21 @@ const MaxCapLen = math.MaxUint16
 
 func validateCapLen(n int) error {
 	if n > MaxCapLen {
-		return fmt.Errorf("capture length %d exceeds maximum %d (16-bit caplen limit)", n, MaxCapLen)
+		return fmt.Errorf("capture length %d exceeds maximum %d (--snaplen / capture limit)", n, MaxCapLen)
 	}
 	return nil
+}
+
+func finishCompile(out *codegen.Output, slots *pktSetSlots) error {
+	if slots != nil {
+		if err := slots.validateComplete(out.Extractions); err != nil {
+			return err
+		}
+	}
+	if SnaplenOverride > 0 {
+		out.Capture.MaxCapLen = SnaplenOverride
+	}
+	return validateCapLen(out.Capture.MaxCapLen)
 }
 
 // SnaplenOverride, when > 0, forces the per-packet capture length

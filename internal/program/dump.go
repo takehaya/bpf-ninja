@@ -74,6 +74,9 @@ func DumpAsm(w, warnW io.Writer, scope DumpScope, expr string, useDSL bool, mode
 	if err != nil {
 		return err
 	}
+	if err := finishCompile(&out, nil); err != nil {
+		return err
+	}
 
 	var buf strings.Builder
 	switch scope {

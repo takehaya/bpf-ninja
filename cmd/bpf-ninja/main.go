@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/cilium/ebpf"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"slices"
@@ -167,7 +168,7 @@ func rootFlags() []cli.Flag {
 		&cli.IntFlag{
 			Name:  "snaplen",
 			Value: 0,
-			Usage: fmt.Sprintf("force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of %d bytes)", program.DefaultCapLen),
+			Usage: fmt.Sprintf("force the per-packet capture length (0..%d; 0 = use the DSL capture clause's value, falling back to the host default of %d bytes)", program.MaxCapLen, program.DefaultCapLen),
 		},
 		&cli.BoolFlag{
 			Name:  "null-output",
@@ -1444,8 +1445,8 @@ func findTargets(cmd *cli.Command) ([]*attach.ProgInfo, error) {
 	}
 
 	for _, id := range progIDs {
-		if id <= 0 {
-			return nil, fmt.Errorf("invalid prog-id %d: must be a positive BPF program ID", id)
+		if id <= 0 || id > math.MaxUint32 {
+			return nil, fmt.Errorf("invalid prog-id %d: must be between 1 and %d", id, uint64(math.MaxUint32))
 		}
 	}
 	var infos []*attach.ProgInfo

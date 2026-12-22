@@ -62,7 +62,7 @@ When there are no samples, it prints `latency-sample: no samples collected`.
 
 ### Change the saved length and the ring size
 
-- `--snaplen N` sets the saved length per packet to N bytes. When set to 0, it uses the length from the DSL `capture` clause, or 1500 bytes if there is none. A shorter length means less packet copying and lower ring occupancy. Keep it long enough for the headers and payload that later analysis needs.
+- `--snaplen N` sets the saved length per packet to N bytes (`0..65535`; gated captures may hit a lower per-CPU hold map limit). When set to 0, it uses the length from the DSL `capture` clause, or 1500 bytes if there is none. A shorter length means less packet copying and lower ring occupancy. Keep it long enough for the headers and payload that later analysis needs.
 - `--ringbuf-size N` sets the total ring capacity in MiB as a power of 2 from 1 to 2048, defaulting to 64. In sharded modes, the capacity is split evenly across possible CPUs, with each shard rounded down to a power of 2 of at least 64 KiB. A larger ring absorbs short bursts, but it cannot fix a reader that falls behind on average. The ring allocates kernel memory equal to its capacity.
 
 ### Make the reader faster

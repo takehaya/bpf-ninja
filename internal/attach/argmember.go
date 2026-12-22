@@ -102,9 +102,6 @@ func resolvePointee(expr string, rootIndexes []string, path string, p FuncParamI
 	if p.Size != 1 && p.Size != 2 && p.Size != 4 && p.Size != 8 {
 		return FuncParamInfo{}, fmt.Errorf("%q: unsupported member size %d (expected 1, 2, 4, or 8)", expr, p.Size)
 	}
-	if offset > math.MaxInt32 {
-		return FuncParamInfo{}, fmt.Errorf("%q: member offset %d exceeds supported range", expr, offset)
-	}
 	p.Name, p.Kind, p.TypeName = expr, "", ""
 	p.Deref, p.Offset, p.ThroughOpaque = true, uint32(offset), through
 	return p, nil

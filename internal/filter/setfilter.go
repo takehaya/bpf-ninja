@@ -131,6 +131,9 @@ func resolveSetFilter(s *setmap.Set, ref string, params []attach.FuncParamInfo) 
 // arg: to src when the set's key(...) mapping names one (mapped), else to
 // the param or the unique pointer member named like the field.
 func resolveSetKeyField(ref string, f setmap.KeyField, src string, mapped bool, params []attach.FuncParamInfo) (SetKeyField, error) {
+	if f.IsBytes || f.Size > 8 {
+		return SetKeyField{}, fmt.Errorf("@%s: key field %s is an ipv6 / %d-byte byte string — scalar --arg-filter supports integer fields (1/2/4/8 bytes); match %s in the packet DSL with `in @%s`", ref, f.Name, f.Size, f.Name, ref)
+	}
 	if !mapped {
 		src = "arg:" + f.Name // implicit match by name
 	}
@@ -150,9 +153,6 @@ func resolveSetKeyField(ref string, f setmap.KeyField, src string, mapped bool, 
 	}
 	if err != nil {
 		return SetKeyField{}, fmt.Errorf("@%s: key field %s needs arg %q (see --list-params); map it with key(%s=arg:<expression>): %w", ref, f.Name, paramName, f.Name, err)
-	}
-	if f.IsBytes || f.Size > 8 {
-		return SetKeyField{}, fmt.Errorf("@%s: key field %s is a %d-byte byte string — scalar --arg-filter supports integer fields (1/2/4/8 bytes); match %s in the packet DSL with `in @%s`", ref, f.Name, f.Size, f.Name, ref)
 	}
 	if p.Size > f.Size {
 		return SetKeyField{}, fmt.Errorf("@%s: arg %s (u%d) is wider than key field %s (u%d) — truncation is not supported", ref, paramName, p.Size*8, f.Name, f.Size*8)

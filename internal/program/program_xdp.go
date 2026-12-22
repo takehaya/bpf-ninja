@@ -69,15 +69,7 @@ func LoadXDPNative(state *attach.InterfaceState, filterExpr string, useDSL bool,
 	if err != nil {
 		return nil, err
 	}
-	if slots != nil {
-		if err := slots.validateComplete(out.Extractions); err != nil {
-			return nil, err
-		}
-	}
-	if SnaplenOverride > 0 {
-		out.Capture.MaxCapLen = SnaplenOverride
-	}
-	if err := validateCapLen(out.Capture.MaxCapLen); err != nil {
+	if err := finishCompile(&out, slots); err != nil {
 		return nil, err
 	}
 

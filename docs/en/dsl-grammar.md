@@ -237,7 +237,7 @@ capture-spec   ::= 'all'
 Semantics:
 - `headers (+N)?` captures the sum of the fixed header sizes of every layer in the chain, plus N bytes when given.
 - `<label_or_proto> (+N)?` captures up to the end of the named layer, plus N bytes when given. A protocol name that matches more than one candidate is an ambiguous error, and a name that is not in the chain is an unknown error.
-- `absolute N` captures a fixed N bytes from the start. It does not depend on the shape of the chain and has no quantifier limits.
+- `absolute N` captures a fixed N bytes from the start. It does not depend on the shape of the chain and has no quantifier limits; the resolved capture length is capped at `65535` bytes (16-bit `caplen` limit).
 
 Limits:
 - In a filter with a quantified layer (`?`/`+`/`*`/`{n,m}`), `headers (+N)?` and `<label_or_proto> (+N)?` capture up to the length reached when the quantified layer matches its maximum count. A packet with fewer layers gets that many extra bytes. See the capture section of [Writing filter expressions with examples](./dsl-usage.md).

@@ -276,3 +276,38 @@ func TestCompileStagesRejectsIncompleteCompositeSet(t *testing.T) {
 		t.Fatalf("complete composite key unexpected error: %v", err)
 	}
 }
+
+func TestLoadXDPNativeFinishCompileValidation(t *testing.T) {
+	t.Run("capture > 65535 rejected before BPF syscall", func(t *testing.T) {
+		_, err := LoadXDPNative(nil, "eth/ipv4 capture absolute 65536", true, nil)
+		if err == nil || !strings.Contains(err.Error(), "exceeds maximum 65535") {
+			t.Fatalf("expected caplen upper-bound error, got %v", err)
+		}
+	})
+	t.Run("SnaplenOverride > 65535 rejected before BPF syscall", func(t *testing.T) {
+		prev := SnaplenOverride
+		SnaplenOverride = 65536
+		t.Cleanup(func() { SnaplenOverride = prev })
+		_, err := LoadXDPNative(nil, "eth/ipv4", true, nil)
+		if err == nil || !strings.Contains(err.Error(), "exceeds maximum 65535") {
+			t.Fatalf("expected caplen upper-bound error, got %v", err)
+		}
+	})
+	t.Run("incomplete composite set rejected before BPF syscall", func(t *testing.T) {
+		sets := []*setmap.Set{{
+			SpecRef: setmap.SpecRef{Name: "flows"},
+			Def: &setmap.Definition{
+				KeySize: 8,
+				Fields: []setmap.KeyField{
+					{Name: "sport", Off: 0, Size: 2},
+					{Name: "dport", Off: 2, Size: 2},
+				},
+				ValFields: []setmap.KeyField{{Name: setmap.ValFieldTag, Off: 0, Size: 4}},
+			},
+		}}
+		_, err := LoadXDPNative(nil, "eth/ipv4/tcp[sport in @flows]", true, sets)
+		if err == nil || !strings.Contains(err.Error(), "incomplete composite key (missing dport)") {
+			t.Fatalf("expected incomplete composite key error, got %v", err)
+		}
+	})
+}
