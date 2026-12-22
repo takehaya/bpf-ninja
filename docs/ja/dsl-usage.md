@@ -48,12 +48,12 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `eth` | Ethernet II | DIX 形式、14 byte |
 | `ipv4`、`ipv6` | L3 | |
 | `tcp`、`udp` | L4 | |
-| `icmp`、`icmp6` | type/code のフィルタに使えます。 | |
+| `icmp`、`icmp6` | type/code のフィルタや型別の aux ヘッダ (`echo_req` / `echo_rep`、ICMPv4 の `unreach` / `redirect`、ICMPv6 の `ptb` / `ns` / `na` / `ra`) に使えます。 | `icmp6[ns.target == fe80::1]` や `icmp[echo_req.id == 0x1234]` のように参照できます。 |
 | `vlan`、`qinq` | 802.1Q / 802.1ad | `qinq` は `eth/qinq/qinq` や `eth/vlan/qinq` のように重ねて書けます。 |
 | `cw` | EoMPLS Control Word | |
 | `mpls` | label stack です。詳細は後で説明します。 | |
 | `gre`、`vxlan`、`geneve` | encapsulation | |
-| `esp` | IPsec ESP (IPv4 / IPv6 / AH / SRH の protocol 50) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。その先は暗号化されているので、chain は `esp` で終えます。 |
+| `esp` | IPsec ESP (IPv4 / IPv6 / AH / SRH の protocol 50、または UDP 4500 の NAT-T) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。UDP 4500 で IKEv2 Non-ESP Marker を除外するには `esp[spi != 0]` を使い、暗号化されるため chain は `esp` で終えます。 |
 | `gtp` | GTP-U (固定 8 B + E/S/PN flag で optional 4 B + ext header 列) | |
 | `srv6` | SRH (固定 8 B + segment list) です。segment list は `srv6.segments[N]` で aux header stack として参照できます。 | |
 | `pfcp` | PFCP (UDP 8805) です。固定 4 B の後に、S flag によって node 形式 (`pfcp.node`、4 B) か session 形式 (`pfcp.sess`、SEID 付き 12 B) の aux header が続きます。IE は解析しません。 | |

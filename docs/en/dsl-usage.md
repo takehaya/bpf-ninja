@@ -48,12 +48,12 @@ Each layer is a lowercase protocol name defined in the vocabulary. The bundled v
 | `eth` | Ethernet II | DIX format, 14 bytes |
 | `ipv4`, `ipv6` | L3 | |
 | `tcp`, `udp` | L4 | |
-| `icmp`, `icmp6` | Useful for type/code filters | |
+| `icmp`, `icmp6` | Type/code filters plus message-specific aux headers (`echo_req` / `echo_rep`, ICMPv4 `unreach` / `redirect`, ICMPv6 `ptb` / `ns` / `na` / `ra`) | Match NDP targets with `icmp6[ns.target == fe80::1]` or Echo IDs with `icmp[echo_req.id == 0x1234]` |
 | `vlan`, `qinq` | 802.1Q / 802.1ad | `qinq` tags can be stacked, as in `eth/qinq/qinq` and `eth/vlan/qinq` |
 | `cw` | EoMPLS control word | |
 | `mpls` | Label stack (details below) | |
 | `gre`, `vxlan`, `geneve` | Encapsulation | |
-| `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6 / AH / the SRH) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). The rest is encrypted, so end the chain at `esp` |
+| `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6 / AH / the SRH, or UDP port 4500 NAT-T) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). Use `esp[spi != 0]` on UDP/4500 to exclude IKEv2 Non-ESP Markers, and end the chain at `esp` |
 | `gtp` | GTP-U (fixed 8 B, plus an optional 4 B selected by the E/S/PN flags and a list of extension headers) | |
 | `srv6` | SRH (fixed 8 B plus the segment list). The segment list is available as an aux header stack, `srv6.segments[N]` | |
 | `pfcp` | PFCP (UDP 8805). After the fixed 4 B, the S flag selects an aux header in node form (`pfcp.node`, 4 B) or session form (`pfcp.sess`, 12 B with the SEID). IEs are not parsed | |

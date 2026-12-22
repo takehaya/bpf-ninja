@@ -1528,7 +1528,7 @@ def dfPkt : Packet := Pkt.ethIPv4TCP.set 20 0x40
 def icmpL : List Layer := [P "eth", P "ipv4", P "icmp"]
 def icmpPkt (type : Nat) : Packet := eth 0x0800 ++ ipv4 1 ++ [UInt8.ofNat type, 0] ++ be 2 0 ++ be 4 1
 def icmpPred (p : Predicate) : Filter := { layers := [P "eth", P "ipv4", .proto { name := "icmp", preds := [p] }] }
-def icmp6Pkt (type : Nat) : Packet := eth 0x86DD ++ ipv6 58 ++ [UInt8.ofNat type, 0] ++ be 2 0 ++ be 4 0
+def icmp6Pkt (type : Nat) : Packet := eth 0x86DD ++ ipv6 58 ++ [UInt8.ofNat type, 0] ++ be 2 0 ++ be 4 0 ++ be 16 0
 def icmp6Pred (p : Predicate) : Filter := { layers := [P "eth", P "ipv6", .proto { name := "icmp6", preds := [p] }] }
 def gtpPred (p : Predicate) : Filter := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "gtp", preds := [p] }, P "ipv4", P "tcp"] }
 /-- GTP-U with a PDU Session Container: `opt.next_ext` names it (0x85) and
@@ -2445,7 +2445,7 @@ def isisVectors : List Vector := [
 def srv6Hdr1 (nextHdr : Nat) : Packet :=
   [UInt8.ofNat nextHdr, 2, 4, 0, 0, 0, 0, 0] ++ be 16 0x20010db8000000000000000000000001
 def icmp6Hdr1 (typ : Nat := 128) (code : Nat := 0) : Packet :=
-  [UInt8.ofNat typ, UInt8.ofNat code, 0, 0]
+  [UInt8.ofNat typ, UInt8.ofNat code, 0, 0] ++ be 4 0
 def espHdr1 (spi seq : Nat) : Packet := be 4 spi ++ be 4 seq
 def greHdr1 (proto : Nat) (flags : Nat := 0) : Packet := be 2 flags ++ be 2 proto
 
@@ -2648,11 +2648,124 @@ def bfdVectors : List Vector := [
   bfdPredStateDiag, bfdWherePoll, bfdWhereAuthMiss, bfdPredDisc,
   bfdTrunc, bfdExact, typBfdTerminal, typBfdNotSelfVal]
 
+-- ICMP / ICMPv6 aux headers & UDP->ESP NAT-T (D-061..D-063) ----------------
+
+def icmpAuxPkt (typ : Nat) (code : Nat := 0) (word : Nat := 0) : Packet :=
+  eth 0x0800 ++ ipv4 1 ++ [UInt8.ofNat typ, UInt8.ofNat code] ++ be 2 0 ++ be 4 word
+def icmp6AuxPkt (typ : Nat) (code : Nat := 0) (body : Packet := []) : Packet :=
+  eth 0x86dd ++ ipv6 58 ++ [UInt8.ofNat typ, UInt8.ofNat code] ++ be 2 0 ++ body
+def natTPkt (sport dport spi : Nat) : Packet :=
+  eth 0x0800 ++ ipv4 17 ++ udp sport dport ++ espHdr1 spi 7
+
+vector icmpEchoReqAux := {
+  id := "icmp-aux-echo-req",
+  ast := { layers := [P "eth", P "ipv4", .proto { name := "icmp", preds := [.cmp (fp ["echo_req", "id"]) .eq (.int 0x1234), .cmp (fp ["echo_req", "seq"]) .eq (.int 5)] }] },
+  packet := icmpAuxPkt 8 (word := 0x12340005), expected := .accept [] }
+vector icmpEchoRepAux := {
+  id := "icmp-aux-echo-rep",
+  ast := { layers := [P "eth", P "ipv4", .proto { name := "icmp", preds := [.cmp (fp ["echo_rep", "id"]) .eq (.int 0x1234), .cmp (fp ["echo_rep", "seq"]) .eq (.int 6)] }] },
+  packet := icmpAuxPkt 0 (word := 0x12340006), expected := .accept [] }
+vector icmpEchoWrongType := {
+  id := "icmp-aux-echo-req-on-reply-miss",
+  ast := { layers := [P "eth", P "ipv4", .proto { name := "icmp", preds := [.cmp (fp ["echo_req", "id"]) .eq (.int 0x1234)] }] },
+  packet := icmpAuxPkt 0 (word := 0x12340006), expected := .reject,
+  note := "D-061: echo_req is gated on type == ECHO_REQUEST, so an ECHO_REPLY frame rejects" }
+vector icmpUnreachMtu := {
+  id := "icmp-aux-unreach-mtu",
+  ast := { layers := [P "eth", P "ipv4", .proto { name := "icmp", preds := [.cmp (fp ["unreach", "next_hop_mtu"]) .lt (.int 1500)] }] },
+  packet := icmpAuxPkt 3 (code := 4) (word := 1400), expected := .accept [] }
+vector icmpRedirectGw := {
+  id := "icmp-aux-redirect-gateway",
+  ast := { layers := [P "eth", P "ipv4", .proto { name := "icmp", preds := [.cmp (fp ["redirect", "gateway"]) .eq (.ipv4 0xc0a80101)] }] },
+  packet := icmpAuxPkt 5 (word := 0xc0a80101), expected := .accept [] }
+vector icmpEchoTrunc := {
+  id := "icmp-aux-echo-truncated",
+  ast := { layers := icmpL }, packet := (icmpAuxPkt 8 (word := 0x12340005)).take 41, expected := .reject,
+  note := "D-061: ECHO_REQUEST requires 8-byte ICMP header (4B primary + 4B echo_req)" }
+vector icmpOtherDefault4B := {
+  id := "icmp-default-other-type-4b",
+  ast := { layers := [P "eth", P "ipv4", .proto { name := "icmp", preds := [.cmp (f "type") .eq (.ident "TIME_EXCEEDED")] }] },
+  packet := eth 0x0800 ++ ipv4 1 ++ [11, 0, 0, 0], expected := .accept [],
+  note := "D-061: ICMP types without a dedicated aux branch accept at 4 bytes" }
+
+vector icmp6EchoReqAux := {
+  id := "icmp6-aux-echo-req",
+  ast := { layers := [P "eth", P "ipv6", .proto { name := "icmp6", preds := [.cmp (fp ["echo_req", "id"]) .eq (.int 0xabcd), .cmp (fp ["echo_req", "seq"]) .eq (.int 9)] }] },
+  packet := icmp6AuxPkt 128 (body := be 2 0xabcd ++ be 2 9), expected := .accept [] }
+vector icmp6EchoRepAux := {
+  id := "icmp6-aux-echo-rep",
+  ast := { layers := [P "eth", P "ipv6", .proto { name := "icmp6", preds := [.cmp (fp ["echo_rep", "seq"]) .eq (.int 9)] }] },
+  packet := icmp6AuxPkt 129 (body := be 2 0xabcd ++ be 2 9), expected := .accept [] }
+vector icmp6PtbMtu := {
+  id := "icmp6-aux-ptb-mtu",
+  ast := { layers := [P "eth", P "ipv6", .proto { name := "icmp6", preds := [.cmp (fp ["ptb", "mtu"]) .eq (.int 1280)] }] },
+  packet := icmp6AuxPkt 2 (body := be 4 1280), expected := .accept [] }
+vector icmp6NsTarget := {
+  id := "icmp6-aux-ns-target",
+  ast := { layers := [P "eth", P "ipv6", .proto { name := "icmp6", preds := [.cmp (fp ["ns", "target"]) .eq (.ipv6 0xfe800000000000000000000000000001)] }] },
+  packet := icmp6AuxPkt 135 (body := be 4 0 ++ be 16 0xfe800000000000000000000000000001), expected := .accept [] }
+vector icmp6NsTargetCidrMiss := {
+  id := "icmp6-aux-ns-target-miss",
+  ast := { layers := [P "eth", P "ipv6", .proto { name := "icmp6", preds := [.cmp (fp ["ns", "target"]) .eq (.cidr6 0xfe800000000000000000000000000000 64)] }] },
+  packet := icmp6AuxPkt 135 (body := be 4 0 ++ be 16 0x20010db8000000000000000000000001), expected := .reject }
+vector icmp6NaFlagsWhere := {
+  id := "icmp6-aux-na-flags-router",
+  ast := { layers := [P "eth", P "ipv6", P "icmp6"],
+           cond := some (.and (cmp (.bin .band (fa ["icmp6", "na", "flags"]) (nc "ROUTER")) .ne (k 0))
+                              (.litCmp (fp ["icmp6", "na", "target"]) .eq (.ipv6 0xfc000000000000000000000000000002))) },
+  packet := icmp6AuxPkt 136 (body := [0xa0, 0, 0, 0] ++ be 16 0xfc000000000000000000000000000002), expected := .accept [],
+  note := "D-062: NA flags 0x5 = ROUTER | OVERRIDE sit in top 3 bits of byte +4 (0xa0)" }
+vector icmp6RaFlagsWhere := {
+  id := "icmp6-aux-ra-managed-lifetime",
+  ast := { layers := [P "eth", P "ipv6", P "icmp6"],
+           cond := some (.and (cmp (.bin .band (fa ["icmp6", "ra", "flags"]) (nc "MANAGED")) .ne (k 0))
+                              (cmp (fa ["icmp6", "ra", "router_lifetime"]) .eq (k 1800))) },
+  packet := icmp6AuxPkt 134 (body := [64, 0x80] ++ be 2 1800 ++ be 4 30000 ++ be 4 1000), expected := .accept [] }
+vector icmp6NsOnNaAbsent := {
+  id := "icmp6-aux-ns-on-na-miss",
+  ast := { layers := [P "eth", P "ipv6", .proto { name := "icmp6", preds := [.cmp (fp ["ns", "target"]) .eq (.ipv6 0xfc000000000000000000000000000002)] }] },
+  packet := icmp6AuxPkt 136 (body := [0xa0, 0, 0, 0] ++ be 16 0xfc000000000000000000000000000002), expected := .reject }
+vector icmp6NsTrunc := {
+  id := "icmp6-aux-ns-truncated",
+  ast := { layers := [P "eth", P "ipv6", P "icmp6"] },
+  packet := (icmp6AuxPkt 135 (body := be 4 0 ++ be 16 1)).take 77, expected := .reject,
+  note := "D-062: 14 eth + 40 ipv6 + 4 icmp6 + 20 ns = 78 bytes required; 77 rejects" }
+vector icmp6OtherDefault4B := {
+  id := "icmp6-default-other-type-4b",
+  ast := { layers := [P "eth", P "ipv6", .proto { name := "icmp6", preds := [.cmp (f "type") .eq (.ident "TIME_EXCEEDED")] }] },
+  packet := icmp6AuxPkt 3, expected := .accept [] }
+
+vector espUdpNatTDport := {
+  id := "esp-udp-natt-dport",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "esp", preds := [.cmp (f "spi") .eq (.int 0x11223344)] }] },
+  packet := natTPkt 4500 4500 0x11223344, expected := .accept [] }
+vector espUdpNatTSport := {
+  id := "esp-udp-natt-sport",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "esp", preds := [.cmp (f "spi") .eq (.int 0x11223344)] }] },
+  packet := natTPkt 4500 50000 0x11223344, expected := .accept [] }
+vector espUdpNatTIkeZeroReject := {
+  id := "esp-udp-natt-non-esp-marker-filter",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "esp", preds := [.cmp (f "spi") .ne (.int 0)] }] },
+  packet := natTPkt 4500 4500 0, expected := .reject,
+  note := "D-063: RFC 3948 IKEv2 Non-ESP Marker (SPI == 0) is excluded explicitly via esp[spi != 0]" }
+vector espUdpNatTPortMiss := {
+  id := "esp-udp-natt-wrong-port-miss",
+  ast := { layers := [P "eth", P "ipv4", P "udp", P "esp"] },
+  packet := natTPkt 500 500 0x11223344, expected := .reject }
+
+def icmpAuxAndNatTVectors : List Vector := [
+  icmpEchoReqAux, icmpEchoRepAux, icmpEchoWrongType, icmpUnreachMtu, icmpRedirectGw,
+  icmpEchoTrunc, icmpOtherDefault4B,
+  icmp6EchoReqAux, icmp6EchoRepAux, icmp6PtbMtu, icmp6NsTarget, icmp6NsTargetCidrMiss,
+  icmp6NaFlagsWhere, icmp6RaFlagsWhere, icmp6NsOnNaAbsent, icmp6NsTrunc, icmp6OtherDefault4B,
+  espUdpNatTDport, espUdpNatTSport, espUdpNatTIkeZeroReject, espUdpNatTPortMiss]
+
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
     ++ ahVectors ++ pimVectors ++ vrrpVectors ++ rarpVectors ++ pppoeVectors ++ qinqStackVectors
     ++ wideFieldIntVectors ++ namedConstVectors ++ conformanceFixVectors
     ++ llcVectors ++ snapVectors ++ stpVectors ++ isisVectors
     ++ edgeExtVectors ++ lldpVectors ++ lacpVectors ++ bfdVectors
+    ++ icmpAuxAndNatTVectors
 
 end Kunai

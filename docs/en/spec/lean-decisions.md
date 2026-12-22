@@ -517,6 +517,29 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/bfd.p4`, vectors `bfd-*`, `typ-bfd-*`
 
+## D-061: ICMPv4 aux headers
+- Question: `icmp` previously exposed only the 4-byte common header (`type`, `code`, `checksum`), leaving Echo `id`/`seq`, Destination Unreachable `next_hop_mtu` (RFC 1191), and Redirect `gateway` unreachable.
+- Decision: Add one-hop `type` branches in `IcmpParser` extracting four 4-byte aux headers (`echo_req`, `echo_rep`, `unreach`, `redirect`), keeping `default: accept` for other types.
+- Consequence: `icmp` stays non-self-validating (`icmp-default-other-type-4b`), while the covered types check all 8 bytes and gate each aux header (`icmp-aux-*`). Separate `echo_req` and `echo_rep` out-params satisfy `gatingFromSelect`'s single-case constraint.
+- Left out: Embedded inner IP packets after error messages and ICMP multi-part extensions.
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/icmp.p4`, vectors `icmp-aux-*`, `icmp-default-other-type-4b`
+
+## D-062: ICMPv6 aux headers
+- Question: `icmp6` previously exposed only the 4-byte common header, leaving Echo `id`/`seq`, Packet Too Big `mtu`, and NDP (NS / NA / RA) target addresses and flags unreachable.
+- Decision: Add one-hop `type` branches in `Icmp6Parser` extracting `echo_req`, `echo_rep`, `ptb`, `ns`, `na`, and `ra` aux headers, keeping `default: accept` for other types.
+- Consequence: `icmp6` stays non-self-validating while supporting IPv6 `ns.target` / `na.target` equality and CIDR matching plus `na.flags` / `ra.flags` bitmask tests (`icmp6-aux-*`).
+- Left out: Trailing NDP option TLVs (link-layer address options, etc.) and separate bodies for RS / Redirect.
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/icmp6.p4`, vectors `icmp6-aux-*`, `icmp6-default-other-type-4b`
+
+## D-063: IPsec NAT-T over UDP (`udp` → `esp`)
+- Question: RFC 3948 multiplexes ESP and IKEv2 (whose leading 4-byte Non-ESP Marker is zero) over UDP port 4500.
+- Decision: Add `const bool KUNAI_ESP_UDP = udp.dport == 4500 || udp.sport == 4500;` to `esp.p4` while keeping `EspParser` unconditional (`accept`).
+- Consequence: Filters such as `eth/ipv4/udp/esp` and `eth/ipv6/udp/esp` match UDP/4500 in either direction; callers that want to exclude IKEv2 Non-ESP Markers write `esp[spi != 0]` (`esp-udp-natt-*`).
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/esp.p4`, vectors `esp-udp-natt-*`
+
 ## Candidate issues on the Go side (not changed in this work)
 
 The items below were handled in `fix/kunai-spec-conformance`; the text of the other findings is in `issues/`.
