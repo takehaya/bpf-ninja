@@ -21,6 +21,12 @@ const bit<8> KUNAI_ESP_IPV6_NEXT_HEADER = 50;
 const bit<8> KUNAI_ESP_SRV6_NEXT_HEADER = 50;
 const bit<8> KUNAI_ESP_AH_NEXT_HEADER   = 50;
 
+// UDP encapsulation of ESP for NAT Traversal (RFC 3948 §2.1, port 4500).
+// Both dport and sport are matched (symmetrical UDP/4500 flow). When UDP/4500
+// also carries IKEv2 traffic with a 4-octet Non-ESP Marker of all zeroes at
+// offset 0, filter ESP-only frames explicitly with `esp[spi != 0]` (spec D-063).
+const bool KUNAI_ESP_UDP = udp.dport == 4500 || udp.sport == 4500;
+
 parser EspParser(packet_in pkt, out esp_h hdr) {
     state start {
         pkt.extract(hdr);

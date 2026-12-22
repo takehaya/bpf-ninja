@@ -16,7 +16,7 @@ Bundled protocols (36):
   bfd      24 B  from udp
   cw        4 B  from mpls
   erspan    4 B  from gre
-  esp       8 B  from ah, ipv4, ipv6, srv6
+  esp       8 B  from ah, ipv4, ipv6, srv6, udp
   eth      14 B  from cw, erspan, geneve, gre, mpls, nsh, vxlan
   geneve    8 B  from udp
   gre       4 B  from ah, ipv4, ipv6, srv6
@@ -198,7 +198,7 @@ Fields (bit width, running byte offset):
   spi                  bit<32>   @0
   seq                  bit<32>   @4
 
-Dispatched from: ah, ipv4, ipv6, srv6
+Dispatched from: ah, ipv4, ipv6, srv6, udp
 ```
 
 ## eth
@@ -348,7 +348,7 @@ Notes:
 ## icmp
 
 ```text
-icmp — header 4 bytes
+icmp — header 4 bytes minimum (variable layout, see Notes)
 
 Fields (bit width, running byte offset):
   type                 bit<8>    @0
@@ -370,13 +370,33 @@ Fields (bit width, running byte offset):
   code                 bit<8>    @1
   checksum             bit<16>   @2
 
+Aux headers:
+  echo_rep (icmp_echo_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x0)
+    id                   bit<16>   @0
+    seq                  bit<16>   @2
+    use: icmp.echo_rep.<field>  or  icmp[echo_rep.<field> == X]
+  echo_req (icmp_echo_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x8)
+    id                   bit<16>   @0
+    seq                  bit<16>   @2
+    use: icmp.echo_req.<field>  or  icmp[echo_req.<field> == X]
+  redirect (icmp_redirect_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x5)
+    gateway              bit<32>   @0
+    use: icmp.redirect.<field>  or  icmp[redirect.<field> == X]
+  unreach (icmp_unreach_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x3)
+    unused               bit<16>   @0
+    next_hop_mtu         bit<16>   @2
+    use: icmp.unreach.<field>  or  icmp[unreach.<field> == X]
+
 Dispatched from: ah, ipv4
+
+Notes:
+  parser state machine (variable extension headers or self-validation)
 ```
 
 ## icmp6
 
 ```text
-icmp6 — header 4 bytes
+icmp6 — header 4 bytes minimum (variable layout, see Notes)
 
 Fields (bit width, running byte offset):
   type                 bit<8>    @0
@@ -407,7 +427,45 @@ Fields (bit width, running byte offset):
   code                 bit<8>    @1
   checksum             bit<16>   @2
 
+Aux headers:
+  echo_rep (icmp6_echo_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x81)
+    id                   bit<16>   @0
+    seq                  bit<16>   @2
+    use: icmp6.echo_rep.<field>  or  icmp6[echo_rep.<field> == X]
+  echo_req (icmp6_echo_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x80)
+    id                   bit<16>   @0
+    seq                  bit<16>   @2
+    use: icmp6.echo_req.<field>  or  icmp6[echo_req.<field> == X]
+  na (icmp6_na_h, 20 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x88)
+    flags                bit<3>    @0
+      ROUTER                   = 4     (0x4)
+      SOLICITED                = 2     (0x2)
+      OVERRIDE                 = 1     (0x1)
+    reserved             bit<29>   @0+3b
+    target               bit<128>  @4
+    use: icmp6.na.<field>  or  icmp6[na.<field> == X]
+  ns (icmp6_ns_h, 20 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x87)
+    reserved             bit<32>   @0
+    target               bit<128>  @4
+    use: icmp6.ns.<field>  or  icmp6[ns.<field> == X]
+  ptb (icmp6_ptb_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x2)
+    mtu                  bit<32>   @0
+    use: icmp6.ptb.<field>  or  icmp6[ptb.<field> == X]
+  ra (icmp6_ra_h, 12 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x86)
+    cur_hop_limit        bit<8>    @0
+    flags                bit<2>    @1
+      MANAGED                  = 2     (0x2)
+      OTHER                    = 1     (0x1)
+    reserved             bit<6>    @1+2b
+    router_lifetime      bit<16>   @2
+    reachable_time       bit<32>   @4
+    retrans_timer        bit<32>   @8
+    use: icmp6.ra.<field>  or  icmp6[ra.<field> == X]
+
 Dispatched from: ah, ipv6, srv6
+
+Notes:
+  parser state machine (variable extension headers or self-validation)
 ```
 
 ## igmp
@@ -1128,6 +1186,7 @@ Fields (bit width, running byte offset):
 Dispatched from: ah, ipv4, ipv6, srv6
 Dispatches to:
   via dport        -> bfd, geneve, gtp, pfcp, vxlan
+  via dport, sport -> esp
 ```
 
 ## vlan

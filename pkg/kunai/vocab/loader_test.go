@@ -226,6 +226,36 @@ func TestLoadBundledLldpLacpBfdAndEdges(t *testing.T) {
 	}
 }
 
+func TestLoadBundledIcmpAuxAndEspNatT(t *testing.T) {
+	specs := loadBundled(t)
+
+	icmp := specs["icmp"]
+	if icmp.IsSelfValidating() {
+		t.Error("icmp must remain non-self-validating (unknown types accept at 4B)")
+	}
+	for _, aux := range []string{"echo_req", "echo_rep", "unreach", "redirect"} {
+		if _, ok := icmp.ParseStateMachine.AuxLayouts[aux]; !ok {
+			t.Errorf("icmp missing aux layout %q", aux)
+		}
+	}
+
+	icmp6 := specs["icmp6"]
+	if icmp6.IsSelfValidating() {
+		t.Error("icmp6 must remain non-self-validating (unknown types accept at 4B)")
+	}
+	for _, aux := range []string{"echo_req", "echo_rep", "ptb", "ns", "na", "ra"} {
+		if _, ok := icmp6.ParseStateMachine.AuxLayouts[aux]; !ok {
+			t.Errorf("icmp6 missing aux layout %q", aux)
+		}
+	}
+
+	esp := specs["esp"]
+	d, ok := indexByName(esp.Consts)["KUNAI_ESP_UDP"]
+	if !ok || d.Type != DispatchField || d.Parent != "udp" || len(d.Clauses) != 2 {
+		t.Errorf("KUNAI_ESP_UDP = %+v (ok=%v); want 2 DNF clauses (dport==4500 || sport==4500)", d, ok)
+	}
+}
+
 func TestLoadVxlanGenevePorts(t *testing.T) {
 	vxlan := loadBundled(t)["vxlan"]
 	if dc, ok := indexByName(vxlan.Consts)["KUNAI_VXLAN_UDP_DPORT"]; !ok || dc.Value != 4789 {
@@ -889,8 +919,9 @@ func TestParseStateMachineTrivialIsNil(t *testing.T) {
 	// their version field and therefore carry a non-trivial parser
 	// machine — they are exercised by TestIsSelfValidating instead.
 	specs := loadBundled(t)
-	// tcp's parser block is start + skip_options, so it is non-trivial.
-	trivial := []string{"eth", "udp", "icmp", "icmp6", "qinq", "pim", "vrrp", "pppoed", "pppoes", "snap"}
+	// tcp's parser block has skip/option-walk states, and icmp/icmp6 dispatch
+	// type-gated aux headers, so all three are non-trivial.
+	trivial := []string{"eth", "udp", "qinq", "pim", "vrrp", "pppoed", "pppoes", "snap"}
 	for _, name := range trivial {
 		sp, ok := specs[name]
 		if !ok {

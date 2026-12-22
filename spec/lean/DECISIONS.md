@@ -517,6 +517,29 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/bfd.p4`, vectors `bfd-*`, `typ-bfd-*`
 
+## D-061: ICMPv4 の aux ヘッダ
+- 論点: 既存の `icmp` は先頭 4 byte (`type`、`code`、`checksum`) のみを読み、Echo の `id`/`seq` や Destination Unreachable の `next_hop_mtu` (RFC 1191)、Redirect の `gateway` が参照できなかった。
+- 決定: `IcmpParser` に `type` ごとの 1 hop 分岐を追加し、4 つの 4 byte aux ヘッダ (`echo_req`、 `echo_rep`、`unreach`、`redirect`) を抽出する。それ以外の `type` は `default: accept` とする。
+- 帰結: `icmp` は non-self-validating のまま (`icmp-default-other-type-4b`)、対象 type のときだけ aux 領域を含めた境界検査 (8 byte) と gating を行う (`icmp-aux-*`)。`ECHO_REQUEST` と `ECHO_REPLY` で `gatingFromSelect` の 1 case 制約に沿うよう `echo_req` / `echo_rep` を分けている。
+- 省いたもの: Destination Unreachable / Time Exceeded に続く内側 IP パケットや ICMP 拡張。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/icmp.p4`, vectors `icmp-aux-*`, `icmp-default-other-type-4b`
+
+## D-062: ICMPv6 の aux ヘッダ
+- 論点: 既存の `icmp6` は先頭 4 byte のみで、Echo の `id`/`seq`、Packet Too Big の `mtu`、NDP (NS / NA / RA) の `target` (128 bit) やフラグが参照できなかった。
+- 決定: `Icmp6Parser` に `type` ごとの 1 hop 分岐を追加し、`echo_req` (`id`, `seq`)、`echo_rep` (`id`, `seq`)、`ptb` (`mtu`)、`ns` (`reserved`, `target`)、`na` (`flags`, `reserved`, `target`)、`ra` (`cur_hop_limit`, `flags`, ..., `retrans_timer`) を抽出する。その他の `type` は `default: accept` とする。
+- 帰結: `icmp6` は non-self-validating のまま、NDP NS/NA の `target` IPv6 アドレス一致や CIDR 比較、`na.flags` / `ra.flags` のビットマスク検査ができる (`icmp6-aux-*`)。
+- 省いたもの: 固定ヘッダ以降の可変長 NDP Option TLV (Source/Target Link-Layer Address 等) と RS / Redirect の個別 body。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/icmp6.p4`, vectors `icmp6-aux-*`, `icmp6-default-other-type-4b`
+
+## D-063: UDP 上の IPsec NAT-T (`udp` → `esp`)
+- 論点: RFC 3948 の IPsec NAT-Traversal は UDP port 4500 上で ESP と IKEv2 (先頭 4 byte が 0 の Non-ESP Marker) を多重化する。
+- 決定: `esp.p4` に `const bool KUNAI_ESP_UDP = udp.dport == 4500 || udp.sport == 4500;` を追加し、`EspParser` 自体は従来どおり無条件 `accept` とする。
+- 帰結: 双方向の UDP/4500 トラフィックで `eth/ipv4/udp/esp` や `eth/ipv6/udp/esp` が書け、IKEv2 Non-ESP Marker (`spi == 0`) を除外したい場合は `esp[spi != 0]` で絞り込める (`esp-udp-natt-*`)。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/esp.p4`, vectors `esp-udp-natt-*`
+
 ## Go 側への issue 候補 (この作業では変更しない)
 
 `fix/kunai-spec-conformance` で対応済みのものは ✅、残りは `issues/` に本文がある。

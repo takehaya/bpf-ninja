@@ -344,6 +344,16 @@ var dslEntryExprs = []string{
 	"eth/vlan?/lacp where lacp.partner_state & COLLECTING != 0",
 	"eth/ipv4/udp/bfd[sta == UP] where bfd.flags & POLL != 0",
 	"eth/ipv6/udp/bfd[diag == NEIGHBOR_DOWN]",
+	// ICMP/ICMPv6 aux headers and UDP->ESP NAT-T (D-061..D-063).
+	"eth/ipv4/icmp[echo_req.id == 0x1234]",
+	"eth/ipv4/icmp[unreach.next_hop_mtu < 1500]",
+	"eth/ipv4/icmp[redirect.gateway == 192.168.1.1]",
+	"eth/ipv6/icmp6[ptb.mtu == 1280]",
+	"eth/ipv6/icmp6[ns.target == fe80::1]",
+	"eth/ipv6/icmp6 where icmp6.na.flags & ROUTER != 0 and icmp6.na.target == fc00::2",
+	"eth/ipv6/icmp6 where icmp6.ra.flags & MANAGED != 0 and icmp6.ra.router_lifetime > 0",
+	"eth/ipv4/udp/esp[spi != 0]",
+	"eth/ipv6/udp/esp[spi == 0x11223344]",
 }
 
 // dslExitExprs covers fexit-specific constructs (action atoms) plus a
