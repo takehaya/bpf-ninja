@@ -540,6 +540,46 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/esp.p4`, vectors `esp-udp-natt-*`
 
+## D-064: DNS の vocab (UDP 53)
+- 論点: DNS-over-UDP は固定 12 byte ヘッダ直後に Question 名が始まる一方、DNS-over-TCP (RFC 1035 §4.2.2) は先頭に 2 byte 長プレフィックスが付く。どう範囲を切るか。
+- 決定: 固定 12 byte ヘッダ (`id`, `qr`, `opcode`, `aa`, `tc`, `rd`, `ra`, `z`, `ad`, `cd`, `rcode`, 4 つの RR 数) を primary `dns_h` とし、`udp.dport == 53 || udp.sport == 53` のみから dispatch する。
+- 帰結: UDP/53 のクエリ・応答を双方で検査できる。TCP/53 からの自動 dispatch は行わない (`dns` は non-self-validating、終端 layer)。
+- 省いたもの: TCP 長プレフィックス付き DNS、ラベル圧縮付き Question / Resource Record 列、EDNS0 / DNSSEC 拡張。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/dns.p4`, vectors `dns-*`, `typ-dns-*`
+
+## D-065: WireGuard の vocab
+- 論点: WireGuard (UDP 51820) は先頭 4 byte (`type` + `reserved`) の後ろにメッセージ種別ごとの平文インデックス・カウンタを持つ。どこまでモデル化するか。
+- 決定: 先頭 4 byte を primary `wireguard_h` とし、`WireguardParser` が `type` (1..4) に応じて aux `init` (`sender_index`)、`resp` (`sender_index`, `receiver_index`)、`cookie` (`receiver_index`)、`data` (`receiver_index`, `counter`) を抽出し、それ以外を `reject` する。
+- 帰結: `wireguard` は `type` により self-validating になる (`wireguard-under-mpls-selfvalidating`)。WireGuard の index / counter は wire 上 little-endian であるのに対し Kunai は big-endian ロードを行う点に留意する (完全一致比較やドキュメントで明記)。
+- 省いたもの: 暗号化された Noise payload、ephemeral 公開鍵・MAC 領域、終端より先の下位層。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/wireguard.p4`, vectors `wireguard-*`, `typ-wireguard-terminal`
+
+## D-066: OSPF (OSPFv2 / OSPFv3) の vocab
+- 論点: OSPFv2 (RFC 2328, 24 B) と OSPFv3 (RFC 5340, 16 B) はともに IP protocol 89 を使い、先頭 14 byte (`version`..`checksum`) を共有し後半だけが異なる。
+- 決定: 共通 14 byte を primary `ospf_h` とし、`OspfParser` が `version` 2 (`v2`: `au_type`, `auth` 10 B) と 3 (`v3`: `instance_id`, `zero` 2 B) に分岐してそれ以外を `reject` する。IPv4 / IPv6 / AH / SRv6 から `protocol == 89` で dispatch する。
+- 帰結: 1 つの `ospf` vocab で OSPFv2 / OSPFv3 の双方を扱い、かつ `version` による self-validating を満たす (`ospf-v2-hello`, `ospf-v3-instance`, `ospf-srv6`)。
+- 省いたもの: Hello / DBD / LSR / LSU / LSAck の本文および LSA 列 (`ospf` は終端 layer)。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/ospf.p4`, vectors `ospf-*`, `typ-ospf-terminal`
+
+## D-067: DHCPv4 / BOOTP の vocab
+- 論点: DHCPv4 (RFC 2131) の固定部は 236 byte に達し、`sname` (64 B) / `file` (128 B) を必須抽出すると `FilterMinPrefix` と最小一致パケット長が膨らむ。どこまでを primary とするか。
+- 決定: `op` から `chaddr` 末尾までの 44 byte (`op`, `htype`, `hlen`, `hops`, `xid`, `secs`, `flags`, `ciaddr`, `yiaddr`, `siaddr`, `giaddr`, `chaddr_mac` 48 bit + padding 80 bit) のみを primary `dhcp_h` とし、`udp.dport == 67 || udp.dport == 68` から dispatch する。
+- 帰結: クライアント要求 (67)・サーバ応答 (68) のアドレス (`ciaddr`/`yiaddr`/`siaddr`/`giaddr`)、MAC (`chaddr_mac`)、`flags & BROADCAST` を軽量に検査できる。parser は無条件 `accept` で non-self-validating、終端 layer である。
+- 省いたもの: `sname` / `file` / magic cookie / DHCP Option TLV 列 (Option 53 DHCP Message Type を含む) と DHCPv6。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/dhcp.p4`, vectors `dhcp-*`, `typ-dhcp-*`
+
+## D-068: BGP-4 の vocab
+- 論点: BGP-4 (RFC 4271) は TCP port 179 上を流れ、TCP オプション (MSS / TS 等) 歩行後の R4 から直接ディスパッチされる初のバンドルプロトコルとなる。
+- 決定: 19 byte 共通ヘッダ (`marker` 128 bit, `length` 16 bit, `type` 8 bit) を primary `bgp_h` とし、`BgpParser` が `type` 1..5 (`OPEN`, `UPDATE`, `NOTIFICATION`, `KEEPALIVE`, `ROUTE_REFRESH`) を受理して `OPEN` (`bgp.open` 10 B) と `NOTIFICATION` (`bgp.notif` 2 B) の aux を抽出し、他を `reject` する。`tcp.dport == 179 || tcp.sport == 179` で dispatch する。
+- 帰結: `bgp` は self-validating で終端 layer である。TCP ストリーム再構築は行わないステートレスセグメント検査であるため、セグメント境界と BGP メッセージ先頭が揃っていることを前提とする (`bgp[marker == ffff:...]` でマーカー検査を併用できる)。`eth/ipv4/tcp/bgp` + `tcp.options.MSS` の連携も既存再アンカー機構で動作する (`bgp-after-tcp-options-mss`)。
+- 省いたもの: TCP ストリーム再構築、OPEN Optional Parameters、UPDATE Path Attributes / NLRI 列。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/bgp.p4`, vectors `bgp-*`, `typ-bgp-terminal`
+
 ## Go 側への issue 候補 (この作業では変更しない)
 
 `fix/kunai-spec-conformance` で対応済みのものは ✅、残りは `issues/` に本文がある。

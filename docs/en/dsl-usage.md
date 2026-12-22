@@ -75,6 +75,11 @@ Each layer is a lowercase protocol name defined in the vocabulary. The bundled v
 | `lldp` | First 2 B TLV header (`tlv_type` 7 bits, `tlv_len` 9 bits) of LLDP (ethertype 0x88CC / SNAP). Later TLVs and values are not read | Write predicates such as `lldp[tlv_type == CHASSIS_ID]` |
 | `lacp` | First 46 B of LACP (Slow Protocols ethertype 0x8809 / SNAP, subtype 0x01): Actor and Partner TLVs plus Collector max delay. Rejects `subtype != 0x01` | Match MACs and flags with `lacp[actor_sys == ...]` or `where lacp.actor_state & SYNCHRONIZATION != 0` |
 | `bfd` | Mandatory 24 B BFD Control header (UDP 3784 / 4784). Excludes BFD Echo (UDP 3785) and variable-length Authentication sections | Match session state and flags with `bfd[sta == UP]` or `where bfd.flags & POLL != 0` |
+| `dns` | Fixed 12 B DNS header over UDP 53 (`id`, `qr`, `opcode`, `rcode`, section counts). Excludes DNS-over-TCP and compressed names past byte 12 | Match response error codes with `dns[qr == 1, rcode == NXDOMAIN]` |
+| `wireguard` | Common 4 B prefix (`type` 1..4) plus per-type aux (`init`, `resp`, `cookie`, `data`) over UDP 51820. Wire fields use little-endian byte order | Match message types with `wireguard[type == HANDSHAKE_INIT]` (self-validating) |
+| `ospf` | Shared 14 B OSPF prefix (IP protocol 89) plus `v2` (10 B auth) / `v3` (2 B instance ID) aux headers. Rejects other versions | Match OSPFv2 or OSPFv3 with `ospf[version == V2, type == HELLO]` |
+| `dhcp` | First 44 B of DHCPv4 / BOOTP (UDP dport 67 / 68) through `chaddr_mac`. Excludes `sname`, `file`, and DHCP Option TLVs | Match replies and flags with `dhcp[op == BOOTREPLY]` or `where dhcp.flags & BROADCAST != 0` |
+| `bgp` | 19 B BGP-4 header (`marker`, `length`, `type` 1..5) plus `open` / `notif` aux headers over TCP 179 (stateless per-segment) | Match messages with `bgp[open.my_as == 65001]` or `bgp[notif.error_code == CEASE]` |
 
 ### Quantifier
 

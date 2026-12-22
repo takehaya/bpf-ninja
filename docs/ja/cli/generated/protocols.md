@@ -10,11 +10,14 @@ offset と可変長構造の注記を併せて読んでください。
 式の書き方と型の詳細は、[DSL 文法](../../dsl-grammar.md)と[型の仕様](../../dsl-types.md)を参照してください。
 
 ```text
-Bundled protocols (36):
+Bundled protocols (41):
   ah       12 B  from ipv4, ipv6, srv6
   arp      28 B  from eth, qinq, snap, vlan
   bfd      24 B  from udp
+  bgp      19 B  from tcp
   cw        4 B  from mpls
+  dhcp     44 B  from udp
+  dns      12 B  from udp
   erspan    4 B  from gre
   esp       8 B  from ah, ipv4, ipv6, srv6, udp
   eth      14 B  from cw, erspan, geneve, gre, mpls, nsh, vxlan
@@ -32,6 +35,7 @@ Bundled protocols (36):
   lldp      2 B  from eth, qinq, snap, vlan
   mpls      4 B  from eth, gre, nsh, pppoes, qinq, vlan
   nsh       8 B  from eth, gre, qinq, vlan
+  ospf     14 B  from ah, ipv4, ipv6, srv6
   pfcp      4 B  from udp
   pim       4 B  from ah, ipv4, ipv6, srv6
   pppoed    6 B  from eth, qinq, vlan
@@ -47,6 +51,7 @@ Bundled protocols (36):
   vlan      4 B  from eth, qinq, snap
   vrrp      8 B  from ah, ipv4, ipv6
   vxlan     8 B  from udp
+  wireguard  4 B  from udp
 ```
 
 ## ah
@@ -63,7 +68,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: ipv4, ipv6, srv6
 Dispatches to:
-  via next_header  -> esp, gre, icmp, icmp6, igmp, ipv4, ipv6, pim, sctp, tcp, udp, vrrp
+  via next_header  -> esp, gre, icmp, icmp6, igmp, ipv4, ipv6, ospf, pim, sctp, tcp, udp, vrrp
 
 Notes:
   variable trailer: ((byte@1 & 0xff) >> 0) * 4 - 4 bytes past fixed header
@@ -134,6 +139,46 @@ Fields (bit width, running byte offset):
 Dispatched from: udp
 ```
 
+## bgp
+
+```text
+bgp — header 19 bytes minimum (variable layout, see Notes)
+
+Fields (bit width, running byte offset):
+  marker               bit<128>  @0
+  length               bit<16>   @16
+  type                 bit<8>    @18
+    OPEN                     = 1     (0x01)
+    UPDATE                   = 2     (0x02)
+    NOTIFICATION             = 3     (0x03)
+    KEEPALIVE                = 4     (0x04)
+    ROUTE_REFRESH            = 5     (0x05)
+
+Aux headers:
+  notif (bgp_notif_h, 2 bytes @ +19 from layer start) (gated: (byte@18 & 0xff) == 0x3)
+    error_code           bit<8>    @0
+      HEADER_ERR               = 1     (0x01)
+      OPEN_ERR                 = 2     (0x02)
+      UPDATE_ERR               = 3     (0x03)
+      HOLD_TIMER_EXPIRED       = 4     (0x04)
+      FSM_ERR                  = 5     (0x05)
+      CEASE                    = 6     (0x06)
+    error_subcode        bit<8>    @1
+    use: bgp.notif.<field>  or  bgp[notif.<field> == X]
+  open (bgp_open_h, 10 bytes @ +19 from layer start) (gated: (byte@18 & 0xff) == 0x1)
+    version              bit<8>    @0
+    my_as                bit<16>   @1
+    hold_time            bit<16>   @3
+    bgp_id               bit<32>   @5
+    opt_param_len        bit<8>    @9
+    use: bgp.open.<field>  or  bgp[open.<field> == X]
+
+Dispatched from: tcp
+
+Notes:
+  parser state machine (variable extension headers or self-validation)
+```
+
 ## cw
 
 ```text
@@ -148,6 +193,69 @@ Fields (bit width, running byte offset):
 Dispatched from: mpls
 Dispatches to:
   via              -> eth
+```
+
+## dhcp
+
+```text
+dhcp — header 44 bytes
+
+Fields (bit width, running byte offset):
+  op                   bit<8>    @0
+    BOOTREQUEST              = 1     (0x01)
+    BOOTREPLY                = 2     (0x02)
+  htype                bit<8>    @1
+  hlen                 bit<8>    @2
+  hops                 bit<8>    @3
+  xid                  bit<32>   @4
+  secs                 bit<16>   @8
+  flags                bit<16>   @10
+    BROADCAST                = 32768 (0x8000)
+  ciaddr               bit<32>   @12
+  yiaddr               bit<32>   @16
+  siaddr               bit<32>   @20
+  giaddr               bit<32>   @24
+  chaddr_mac           bit<48>   @28
+  chaddr_pad1          bit<16>   @34
+  chaddr_pad2          bit<64>   @36
+
+Dispatched from: udp
+```
+
+## dns
+
+```text
+dns — header 12 bytes
+
+Fields (bit width, running byte offset):
+  id                   bit<16>   @0
+  qr                   bit<1>    @2
+  opcode               bit<4>    @2+1b
+    QUERY                    = 0     (0x0)
+    IQUERY                   = 1     (0x1)
+    STATUS                   = 2     (0x2)
+    NOTIFY                   = 4     (0x4)
+    UPDATE                   = 5     (0x5)
+  aa                   bit<1>    @2+5b
+  tc                   bit<1>    @2+6b
+  rd                   bit<1>    @2+7b
+  ra                   bit<1>    @3
+  z                    bit<1>    @3+1b
+  ad                   bit<1>    @3+2b
+  cd                   bit<1>    @3+3b
+  rcode                bit<4>    @3+4b
+    NOERROR                  = 0     (0x0)
+    FORMERR                  = 1     (0x1)
+    SERVFAIL                 = 2     (0x2)
+    NXDOMAIN                 = 3     (0x3)
+    NOTIMP                   = 4     (0x4)
+    REFUSED                  = 5     (0x5)
+  qdcount              bit<16>   @4
+  ancount              bit<16>   @6
+  nscount              bit<16>   @8
+  arcount              bit<16>   @10
+
+Dispatched from: udp
 ```
 
 ## erspan
@@ -542,7 +650,7 @@ Options walk (parsed by parser block, 2 named options):
 
 Dispatched from: ah, eth, gre, nsh, pppoes, qinq, snap, srv6, vlan
 Dispatches to:
-  via protocol     -> ah, esp, gre, icmp, igmp, pim, sctp, tcp, udp, vrrp
+  via protocol     -> ah, esp, gre, icmp, igmp, ospf, pim, sctp, tcp, udp, vrrp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -574,7 +682,7 @@ Aux header stacks:
 
 Dispatched from: ah, eth, gre, nsh, pppoes, qinq, snap, vlan
 Dispatches to:
-  via next_header  -> ah, esp, gre, icmp6, pim, sctp, srv6, tcp, udp, vrrp
+  via next_header  -> ah, esp, gre, icmp6, ospf, pim, sctp, srv6, tcp, udp, vrrp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -776,6 +884,42 @@ Dispatches to:
 
 Notes:
   variable trailer: ((byte@1 & 0x3f) >> 0) * 4 - 8 bytes past fixed header
+  parser state machine (variable extension headers or self-validation)
+```
+
+## ospf
+
+```text
+ospf — header 14 bytes minimum (variable layout, see Notes)
+
+Fields (bit width, running byte offset):
+  version              bit<8>    @0
+    V2                       = 2     (0x02)
+    V3                       = 3     (0x03)
+  type                 bit<8>    @1
+    HELLO                    = 1     (0x01)
+    DB_DESC                  = 2     (0x02)
+    LS_REQ                   = 3     (0x03)
+    LS_UPD                   = 4     (0x04)
+    LS_ACK                   = 5     (0x05)
+  length               bit<16>   @2
+  router_id            bit<32>   @4
+  area_id              bit<32>   @8
+  checksum             bit<16>   @12
+
+Aux headers:
+  v2 (ospf_v2_h, 10 bytes @ +14 from layer start) (gated: (byte@0 & 0xff) == 0x2)
+    au_type              bit<16>   @0
+    auth                 bit<64>   @2
+    use: ospf.v2.<field>  or  ospf[v2.<field> == X]
+  v3 (ospf_v3_h, 2 bytes @ +14 from layer start) (gated: (byte@0 & 0xff) == 0x3)
+    instance_id          bit<8>    @0
+    zero                 bit<8>    @1
+    use: ospf.v3.<field>  or  ospf[v3.<field> == X]
+
+Dispatched from: ah, ipv4, ipv6, srv6
+
+Notes:
   parser state machine (variable extension headers or self-validation)
 ```
 
@@ -1009,7 +1153,7 @@ Aux header stacks:
 
 Dispatched from: ipv6
 Dispatches to:
-  via next_header  -> ah, esp, gre, icmp6, ipv4, pim, sctp, tcp, udp
+  via next_header  -> ah, esp, gre, icmp6, ipv4, ospf, pim, sctp, tcp, udp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -1167,6 +1311,8 @@ Options walk (parsed by parser block, 5 named options):
     use: tcp.options.WS.<field>
 
 Dispatched from: ah, ipv4, ipv6, srv6
+Dispatches to:
+  via dport, sport -> bgp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -1185,8 +1331,8 @@ Fields (bit width, running byte offset):
 
 Dispatched from: ah, ipv4, ipv6, srv6
 Dispatches to:
-  via dport        -> bfd, geneve, gtp, pfcp, vxlan
-  via dport, sport -> esp
+  via dport        -> bfd, dhcp, geneve, gtp, pfcp, vxlan
+  via dport, sport -> dns, esp, wireguard
 ```
 
 ## vlan
@@ -1236,4 +1382,39 @@ Fields (bit width, running byte offset):
 Dispatched from: udp
 Dispatches to:
   via              -> eth
+```
+
+## wireguard
+
+```text
+wireguard — header 4 bytes minimum (variable layout, see Notes)
+
+Fields (bit width, running byte offset):
+  type                 bit<8>    @0
+    HANDSHAKE_INIT           = 1     (0x01)
+    HANDSHAKE_RESP           = 2     (0x02)
+    COOKIE_REPLY             = 3     (0x03)
+    TRANSPORT_DATA           = 4     (0x04)
+  reserved             bit<24>   @1
+
+Aux headers:
+  cookie (wireguard_cookie_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x3)
+    receiver_index       bit<32>   @0
+    use: wireguard.cookie.<field>  or  wireguard[cookie.<field> == X]
+  data (wireguard_data_h, 12 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x4)
+    receiver_index       bit<32>   @0
+    counter              bit<64>   @4
+    use: wireguard.data.<field>  or  wireguard[data.<field> == X]
+  init (wireguard_init_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x1)
+    sender_index         bit<32>   @0
+    use: wireguard.init.<field>  or  wireguard[init.<field> == X]
+  resp (wireguard_resp_h, 8 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x2)
+    sender_index         bit<32>   @0
+    receiver_index       bit<32>   @4
+    use: wireguard.resp.<field>  or  wireguard[resp.<field> == X]
+
+Dispatched from: udp
+
+Notes:
+  parser state machine (variable extension headers or self-validation)
 ```

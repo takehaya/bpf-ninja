@@ -75,6 +75,11 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `lldp` | LLDP (ethertype 0x88CC / SNAP) の先頭 TLV ヘッダ 2 B (`tlv_type` 7 bit、`tlv_len` 9 bit) です。2 つ目以降の TLV と値は読みません。 | `lldp[tlv_type == CHASSIS_ID]` のように書きます。 |
 | `lacp` | LACP (Slow Protocols ethertype 0x8809 / SNAP、subtype 0x01) の先頭 46 B (Actor / Partner TLV と Collector 最大遅延) です。`subtype != 0x01` は reject します。 | MAC や状態フラグは `lacp[actor_sys == ...]`、`where lacp.actor_state & SYNCHRONIZATION != 0` と書きます。 |
 | `bfd` | BFD Control (UDP 3784 / 4784) の必須 24 B ヘッダです。BFD Echo (UDP 3785) と可変長 Authentication 領域は対象外です。 | `bfd[sta == UP]`、`where bfd.flags & POLL != 0` のように書きます。 |
+| `dns` | DNS over UDP (port 53) の固定 12 B ヘッダ (`id`、`qr`、`opcode`、`rcode`、各件数) です。TCP プレフィックスや 12 B 以降のラベル名は読みません。 | `dns[qr == 1, rcode == NXDOMAIN]` のように書きます。 |
+| `wireguard` | WireGuard (UDP 51820) の共通 4 B (`type` 1〜4) と種別ごとの aux (`init` / `resp` / `cookie` / `data`) です。index / counter はリトルエンディアン表現です。 | `wireguard[type == HANDSHAKE_INIT]` のように書きます (`type` で自己検証)。 |
+| `ospf` | OSPF (IP protocol 89) の共通 14 B と `v2` (認証 10 B) / `v3` (instance_id 等 2 B) の aux です。version 2・3 以外は reject します。 | `ospf[version == V2, type == HELLO]` のように書きます。 |
+| `dhcp` | DHCPv4 / BOOTP (UDP dport 67 / 68) の先頭 44 B (`chaddr_mac` まで) です。`sname`、`file`、DHCP Option 列は読みません。 | `dhcp[op == BOOTREPLY]`、`where dhcp.flags & BROADCAST != 0` のように書きます。 |
+| `bgp` | BGP-4 (TCP 179) の共通 19 B (`marker`、`length`、`type` 1〜5) と `open` / `notif` の aux です (TCP セグメント単位のステートレス解析)。 | `bgp[open.my_as == 65001]`、`bgp[notif.error_code == CEASE]` のように書きます。 |
 
 ### Quantifier
 
