@@ -179,7 +179,7 @@ function githubAnchors(texts) {
             heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
         return index < 0 ? '' : githubAnchors(headings.map(heading => heading.textContent))[index];
     }
-    // The key of this page in docsBook.sources. None on a 404 page, which
+    // The key of this page in docsBook.sources, or '' on a 404 page, which
     // can be served at any path.
     const sourceKey = (() => {
         if (pagePath === '404.html' || !location.pathname.startsWith(bookRoot.pathname)) return '';
