@@ -179,15 +179,32 @@ function githubAnchors(texts) {
             heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
         return index < 0 ? '' : githubAnchors(headings.map(heading => heading.textContent))[index];
     }
-    // This page's source on GitHub at ref: a file, or a folder when the
-    // source ends in "/". The tree at ref when the page has no source.
+    // The key of this page in docsBook.sources. None on a 404 page, which
+    // can be served at any path.
+    const sourceKey = (() => {
+        if (pagePath === '404.html' || !location.pathname.startsWith(bookRoot.pathname)) return '';
+        try {
+            return decodeURIComponent(pagePath) || 'index.html';
+        } catch {
+            return '';
+        }
+    })();
+    const chapters = docsBook.outline.chapters;
+    // This page's source file on GitHub at ref, or the tree at ref when the
+    // page has no source.
     function githubURL(ref) {
-        const source = Object.hasOwn(docsBook.sources, current || 'index.html')
-            ? docsBook.sources[current || 'index.html'] : '';
+        const source = Object.hasOwn(docsBook.sources, sourceKey) ? docsBook.sources[sourceKey] : '';
         if (!source) return new URL(github + 'tree/' + ref);
-        const kind = source.endsWith('/') ? 'tree/' : 'blob/';
-        const url = new URL(github + kind + ref + '/' + source.replace(/\/$/, ''));
-        url.hash = headingAnchor();
+        const here = ref === commit;
+        // At another revision a front page opens its folder: GitHub shows the
+        // folder's README, and many revisions have the folder but no README.
+        const front = !here && ['index.html', 'intro.html'].includes(sourceKey);
+        const url = new URL(github + (front ? 'tree/' : 'blob/') + ref + '/' +
+            (front ? source.replace(/\/[^/]*$/, '') : source));
+        if (!Object.hasOwn(chapters, sourceKey)) url.hash = headingAnchor();
+        // A chapter page is made from its heading in the outline. Other
+        // revisions may number their chapters differently.
+        else if (here) url.hash = githubAnchors(docsBook.outline.headings)[chapters[sourceKey]];
         return url;
     }
     // On main, the source file at the deployed commit; a release book keeps

@@ -6,9 +6,10 @@ from __future__ import annotations
 import html
 import json
 import posixpath
+import re
 from pathlib import Path
 
-from outline import OUTLINE_FILES, Outline
+from outline import CHAPTER_RE, OUTLINE_FILES, Outline
 
 LANG_NAMES = {"ja": "日本語", "en": "English"}
 
@@ -40,20 +41,55 @@ def switch_targets(rows: list[dict], lang: str) -> dict[str, str]:
     return {row[lang]: row[others[0]] for row in rows}
 
 
+FRONT_PAGES = ("intro.html", "index.html")
+
+
 def page_sources(outline: Outline) -> dict[str, str]:
     """The source file of each page of one book, as a path in the repository.
-    The front page names the folder of its source, ending in "/": GitHub
-    shows a folder with its README, and many earlier revisions have the
-    folder but no README in it. A chapter page lists its chapter, so its
-    source is the outline. A stub has no source in this language and is left
-    out, as are pages the build writes itself, such as print.html."""
+    A chapter page lists its chapter, so its source is the outline. A stub has
+    no source in this language and is left out, as are pages the build writes
+    itself, such as print.html."""
     sources = {page.staged_path[:-3] + ".html": page.repo_path
                for page in outline.pages() if page.exists}
     if outline.intro.exists:
-        sources["intro.html"] = sources["index.html"] = posixpath.dirname(outline.intro.repo_path) + "/"
+        sources["index.html"] = outline.intro.repo_path
     for chapter in outline.chapters():
         sources[chapter.staged_path[:-3] + ".html"] = OUTLINE_FILES[outline.lang]
     return sources
+
+
+def redirect_sources(sources: dict[str, str]) -> dict[str, str]:
+    """page_sources for the 404 page, which opens old revisions. A front page
+    names the folder of its source, ending in "/": GitHub shows a folder with
+    its README, and many earlier revisions have the folder but no README."""
+    return {page: posixpath.dirname(source) + "/" if page in FRONT_PAGES else source
+            for page, source in sources.items()}
+
+
+def outline_headings(outline: Outline, text: str) -> dict:
+    """The heading texts of the outline file as GitHub renders them, and for
+    each chapter page the position of its heading among them. The version
+    selector turns them into GitHub's anchors with githubAnchors. GitHub
+    drops an HTML comment such as <!-- page: part1-ch3 --> but keeps the
+    space before it."""
+    headings: list[str] = []
+    positions: list[int] = []
+    in_part = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        m_heading = re.match(r"#{1,6}\s+(.*)$", stripped)
+        if not m_heading:
+            continue
+        if re.match(r"##\s+Part\s+\d+:", stripped):
+            in_part = True
+        elif in_part and CHAPTER_RE.match(stripped):
+            positions.append(len(headings))
+        headings.append(re.sub(r"<!--.*?-->|`", "", m_heading.group(1)))
+    chapters = outline.chapters()
+    if len(positions) != len(chapters):
+        raise ValueError(f"{OUTLINE_FILES[outline.lang]}: chapter headings do not match the outline")
+    return {"headings": headings,
+            "chapters": {ch.staged_path[:-3] + ".html": pos for ch, pos in zip(chapters, positions)}}
 
 
 def write_not_found(site_dir: Path, script: str, config: dict) -> None:

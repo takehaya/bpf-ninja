@@ -41,7 +41,7 @@ import density
 import history
 import parity
 import sitepages
-from outline import LANGS, Outline, PageEntry, check_files, has_outline, parse_outline
+from outline import LANGS, OUTLINE_FILES, Outline, PageEntry, check_files, has_outline, parse_outline
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO_URL = "https://github.com/takehaya/bpf-ninja"
@@ -805,6 +805,8 @@ def build_version(
             "siteRoot": site_root_rel,
             "pages": sitepages.switch_targets(page_map, lang),
             "sources": sitepages.page_sources(outline),
+            "outline": sitepages.outline_headings(
+                outline, (src.root / OUTLINE_FILES[lang]).read_text(encoding="utf-8")),
         }
         books[lang] = build_book(
             src, outline, other, version_dir / lang, work_dir / lang,
@@ -853,7 +855,8 @@ def main() -> None:
     sitepages.write_legacy_redirects(site_dir, WEBSITE_DIR / "legacy-root-pages.txt")
     # GitHub Pages serves the root 404.html for every missing path.
     shutil.copy2(site_dir / "ja" / "404.html", site_dir / "404.html")
-    sources = {lang: sitepages.page_sources(parse_outline(ROOT, lang)) for lang in languages}
+    sources = {lang: sitepages.redirect_sources(sitepages.page_sources(parse_outline(ROOT, lang)))
+               for lang in languages}
     for lang, pages in history.legacy_pages().items():
         sources.setdefault(lang, {})
         for page, source in pages.items():

@@ -237,8 +237,8 @@ class TestVersionHistory(unittest.TestCase):
     def test_page_sources_name_the_file_each_page_shows(self):
         ja = build.sitepages.page_sources(build.parse_outline(ROOT, "ja"))
         en = build.sitepages.page_sources(build.parse_outline(ROOT, "en"))
-        self.assertEqual(ja["intro.html"], "docs/ja/")
-        self.assertEqual(ja["index.html"], "docs/ja/")
+        self.assertEqual(ja["intro.html"], "docs/ja/README.md")
+        self.assertEqual(ja["index.html"], "docs/ja/README.md")
         self.assertEqual(en["capture-lifecycle.html"], "docs/capture-lifecycle.md")
         self.assertEqual(ja["handtest.html"], "docs/ja/handtest.md")
         self.assertEqual(en["part1-ch3.html"], "docs/OUTLINE.en.md")
@@ -254,9 +254,47 @@ class TestVersionHistory(unittest.TestCase):
 """
         book = outline.parse_text(text, "en", lambda path: "missing" not in path)
         self.assertEqual(build.sitepages.page_sources(book), {
-            "intro.html": "docs/en/", "index.html": "docs/en/",
+            "intro.html": "docs/en/README.md", "index.html": "docs/en/README.md",
             "present.html": "docs/en/present.md",
         })
+
+    def test_old_front_pages_open_their_folder(self):
+        sources = {"intro.html": "docs/en/README.md", "index.html": "docs/en/README.md",
+                   "overview.html": "docs/en/cli/README.md"}
+        self.assertEqual(build.sitepages.redirect_sources(sources), {
+            "intro.html": "docs/en/", "index.html": "docs/en/", "overview.html": "docs/en/cli/README.md",
+        })
+
+    def test_chapter_pages_find_their_outline_heading(self):
+        for lang, path in outline.OUTLINE_FILES.items():
+            with self.subTest(lang=lang):
+                book = build.parse_outline(ROOT, lang)
+                found = build.sitepages.outline_headings(book, (ROOT / path).read_text())
+                for chapter in book.chapters():
+                    position = found["chapters"][chapter.staged_path[:-3] + ".html"]
+                    self.assertEqual(found["headings"][position].strip(), chapter.title)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_chapter_anchor_keeps_the_space_before_a_comment(self):
+        # GitHub's renderer gives these headings the anchors below.
+        text = """# Book outline
+[Home](docs/en/README.md)
+## Part 1: Usage
+### Kunai guides <!-- page: part1-ch3 -->
+### Plain
+"""
+        book = outline.parse_text(text, "en", lambda path: True)
+        found = build.sitepages.outline_headings(book, text)
+        self.assertEqual(found["chapters"], {"part1-ch3.html": 2, "part1-ch2.html": 3})
+        script = "const docsBook = {};\n" + (WEBSITE_DIR / "version-switcher.js").read_text()
+        subprocess.run(["node", "-e", r"""
+const assert = require('node:assert/strict');
+const [script, headings] = require('node:fs').readFileSync(0, 'utf8').split('\0');
+const context = {document: {querySelector: () => null}};
+require('node:vm').runInNewContext(script, context);
+assert.deepEqual(Array.from(context.githubAnchors(JSON.parse(headings))),
+    ['book-outline', 'part-1-usage', 'kunai-guides-', 'plain']);
+"""], input=script + "\0" + json.dumps(found["headings"]), text=True, check=True)
 
     def test_retired_guides_keep_their_published_paths(self):
         pages = build.history.legacy_pages()
@@ -287,7 +325,7 @@ const site = {
     pages: {
         ja: {'intro.html': 'docs/ja/', 'index.html': 'docs/ja/',
              'cli/capture.html': 'docs/ja/cli/capture.md'},
-        en: {'handtest.html': 'docs/en/handtest.md'},
+        en: {'handtest.html': 'docs/en/handtest.md', 'index.html': 'docs/en/'},
     },
 };
 function go(pathname, hash = '') {
@@ -302,6 +340,7 @@ assert.equal(go('/bpf-ninja/commit/' + sha + '/ja/cli/capture.html'),
     repo + '/blob/' + sha + '/docs/ja/cli/capture.md');
 assert.equal(go('/bpf-ninja/commit/5903107f/ja/'), repo + '/tree/5903107f/docs/ja');
 assert.equal(go('/bpf-ninja/commit/5903107f/ja/intro.html', '#x'), repo + '/tree/5903107f/docs/ja#x');
+assert.equal(go('/bpf-ninja/commit/5903107f/en'), repo + '/tree/5903107f/docs/en');
 assert.equal(go('/bpf-ninja/commit/5903107f/'), repo + '/tree/5903107f');
 assert.equal(go('/bpf-ninja/commit/5903107f'), repo + '/tree/5903107f');
 assert.equal(go('/bpf-ninja/commit/5903107f/ja/print.html', '#x'), repo + '/tree/5903107f');
