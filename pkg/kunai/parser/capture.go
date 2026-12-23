@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"math"
+
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/lexer"
 )
@@ -82,11 +84,14 @@ func (p *parser) parseCaptureIdent() (*ast.CaptureClause, error) {
 	}
 
 	if ident.Text == "absolute" && p.cur.Kind == lexer.TokInt {
-		n := p.cur.Int
+		n, err := p.captureInt(p.cur)
+		if err != nil {
+			return nil, err
+		}
 		if err := p.advance(); err != nil {
 			return nil, err
 		}
-		return &ast.CaptureClause{Kind: ast.CapAbsolute, Extra: int(n), Pos: startPos}, nil
+		return &ast.CaptureClause{Kind: ast.CapAbsolute, Extra: n, Pos: startPos}, nil
 	}
 
 	if p.cur.Kind == lexer.TokDot {
@@ -134,5 +139,16 @@ func (p *parser) parseOptionalPlusInt() (extra int, hadPlus bool, err error) {
 	if err != nil {
 		return 0, true, err
 	}
-	return int(tok.Int), true, nil
+	n, err := p.captureInt(tok)
+	return n, true, err
+}
+
+// captureInt is a capture length literal as an int. One past
+// math.MaxInt32 is refused: as an int it could turn negative, and added
+// to a header prefix it could wrap.
+func (p *parser) captureInt(tok lexer.Token) (int, error) {
+	if tok.Int > math.MaxInt32 {
+		return 0, p.errorf(tok.Pos, "capture length %d is too large", tok.Int)
+	}
+	return int(tok.Int), nil
 }

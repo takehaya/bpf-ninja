@@ -468,7 +468,7 @@ MVP ではフィールド列指定 (`capture tcp.flags, ipv4.dst`) に未対応�
 
 capture の長さは compile 時に決まる上限です (`0..65535` byte まで。record メタデータの `caplen` が 16 bit のためで、gated capture では per-CPU hold map 側の上限が先に効く場合があります)。量化 layer (`?`/`+`/`*`/`{n,m}`) を含むフィルタでは、その layer が最大数マッチしたときの長さを取ります。たとえば `eth/vlan?/ipv4/tcp capture headers` は 58 byte、`eth/mpls+/ipv4/tcp capture headers` は `MPLS_MAX_DEPTH` 分の 32 byte を含み、`eth/ipv4+/tcp capture headers` は 8 個の IPv4 ヘッダ分の 194 byte です。
 
-layer が無いか短いパケットでは、その分だけ余分に capture され、`min(pkt_len, 上限)` で切られます。`capture vlan` のように無いかもしれない layer を対象にしても、不在時に同じ上限が使われます。複数の capture 句を書いた場合も、実装は句ごとの上限の最大値を 1 つ使います。vlan があれば `vlan+8`、無ければ `ipv4+8` のような実行時の使い分けは、仕様上は句を落として表現できますが、実装ではできません。
+layer が無いか短いパケットでは、その分だけ余分に capture され、`min(pkt_len, 上限)` で切られます。`capture vlan` のように無いかもしれない layer を対象にしても、不在時に同じ上限が使われます。複数の capture 句を書いた場合も、実装は句ごとの上限の最大値を 1 つ使います。句の 1 つが `capture all` なら、パケット全体を使います。vlan があれば `vlan+8`、無ければ `ipv4+8` のような実行時の使い分けは、仕様上は句を落として表現できますが、実装ではできません。
 
 #### snaplen トレードオフ (重要)
 

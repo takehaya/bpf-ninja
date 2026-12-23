@@ -2225,6 +2225,39 @@ func TestCompileCaptureHeadersPlusReportsLength(t *testing.T) {
 	}
 }
 
+// TestCompileCaptureLengthTooLarge pins that a capture length past
+// math.MaxInt32 is refused instead of wrapping: headers+(2^64-1) used to
+// become headers-1.
+func TestCompileCaptureLengthTooLarge(t *testing.T) {
+	for _, expr := range []string{
+		"eth/ipv4/tcp capture headers+18446744073709551615",
+		"eth/ipv4/tcp capture absolute 9223372036854775808",
+		"eth/ipv4/tcp capture tcp+4294967296",
+	} {
+		if _, err := Compile(expr, codegen.Capabilities{}); err == nil || !strings.Contains(err.Error(), "too large") {
+			t.Errorf("%s: got %v, want a too-large error", expr, err)
+		}
+	}
+}
+
+// TestCompileCaptureAllKeepsWholePacket pins that `capture all` next to a
+// shorter clause still captures the whole packet (MaxCapLen 0, the host's
+// default), in either order.
+func TestCompileCaptureAllKeepsWholePacket(t *testing.T) {
+	for _, expr := range []string{
+		"eth/ipv4/tcp capture all capture headers",
+		"eth/ipv4/tcp capture headers capture all",
+	} {
+		out, err := Compile(expr, codegen.Capabilities{})
+		if err != nil {
+			t.Fatalf("%s: %v", expr, err)
+		}
+		if out.Capture.MaxCapLen != 0 {
+			t.Errorf("%s: MaxCapLen = %d, want 0", expr, out.Capture.MaxCapLen)
+		}
+	}
+}
+
 func TestCompilePerCaptureWhereReachesCodegen(t *testing.T) {
 	// Smoke-test: a per-capture where must flow through resolve →
 	// codegen instead of being silently dropped. The action atom

@@ -14,8 +14,9 @@ import (
 // top-level where via AND. The merged condition replaces p.Where as
 // the filter gate, so the MVP treats "capture only when X" as
 // "filter to X". Multiple clauses take the max length (so no clause
-// is truncated) and AND their wheres together; per-clause length
-// semantics live on captureLength.
+// is truncated), a `capture all` among them the whole packet, and AND
+// their wheres together; per-clause length semantics live on
+// captureLength.
 //
 // When no `capture` clause is present, the chain is treated as if the
 // user wrote `capture all` — MaxCapLen stays 0, which the host adapter
@@ -35,6 +36,7 @@ import (
 func computeCapture(p *ir.Program, topWhere *ir.Condition) (CaptureInfo, *ir.Condition, error) {
 	merged := topWhere
 	info := CaptureInfo{}
+	whole := false
 
 	if len(p.Captures) == 0 {
 		// No clause = `capture all` sugar. Leave MaxCapLen = 0 so the
@@ -49,6 +51,9 @@ func computeCapture(p *ir.Program, topWhere *ir.Condition) (CaptureInfo, *ir.Con
 			if err != nil {
 				return CaptureInfo{}, nil, withPos(err, c.Pos)
 			}
+			if c.Kind == ast.CapAll {
+				whole = true
+			}
 			if length > info.MaxCapLen {
 				info.MaxCapLen = length
 			}
@@ -58,6 +63,9 @@ func computeCapture(p *ir.Program, topWhere *ir.Condition) (CaptureInfo, *ir.Con
 		}
 	}
 
+	if whole {
+		info.MaxCapLen = 0
+	}
 	merged = foldBooleanConstantsForProgram(p, merged)
 
 	// FilterMinPrefix bounds the bytes the *filter* itself must read,
