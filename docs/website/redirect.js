@@ -12,17 +12,16 @@ function redirectToGitHub(site, place) {
     'use strict';
     place = place || location;
     if (!place.pathname.startsWith(site.root)) return;
-    const path = place.pathname.slice(site.root.length);
+    let path;
+    try {
+        path = decodeURIComponent(place.pathname.slice(site.root.length));
+    } catch {
+        return; // A malformed escape names no address of the old site.
+    }
     const match = path.match(/^commit\/([0-9a-f]{7,40})(?:\/(.*))?$/) ||
         path.match(/^(v\d+\.\d+\.\d+)(?:\/(.*))?$/);
     if (!match || (match[1].startsWith('v') && !site.releases.includes(match[1]))) return;
-    const ref = match[1];
-    let rest = '';
-    try {
-        rest = decodeURIComponent(match[2] || '');
-    } catch {
-        // A malformed escape names no page; open the tree.
-    }
+    const [, ref, rest = ''] = match;
     const page = rest.match(/^(ja|en)(?:\/(.*))?$/);
     const book = page && site.pages[page[1]] || {};
     const name = page && page[2] || 'index.html';

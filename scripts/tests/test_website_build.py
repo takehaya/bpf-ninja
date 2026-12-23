@@ -345,8 +345,10 @@ assert.equal(go('/bpf-ninja/commit/5903107f/'), repo + '/tree/5903107f');
 assert.equal(go('/bpf-ninja/commit/5903107f'), repo + '/tree/5903107f');
 assert.equal(go('/bpf-ninja/commit/5903107f/ja/print.html', '#x'), repo + '/tree/5903107f');
 assert.equal(go('/bpf-ninja/commit/5903107f/en/constructor'), repo + '/tree/5903107f');
-assert.equal(go('/bpf-ninja/commit/5903107f/en/%E0%A4%A'), repo + '/tree/5903107f');
+assert.equal(go('/bpf-ninja/commit/5903107f/en/%E0%A4%A'), null);
 assert.equal(go('/bpf-ninja/commit/5903107f/%65n/%68andtest.html'), repo + '/blob/5903107f/docs/en/handtest.md');
+assert.equal(go('/bpf-ninja/commit/%35903107f/en/handtest.html'), repo + '/blob/5903107f/docs/en/handtest.md');
+assert.equal(go('/bpf-ninja/%76%30.20.0/'), repo + '/tree/v0.20.0');
 assert.equal(go('/bpf-ninja/commit/5903107f/history/abc.json'), repo + '/tree/5903107f');
 assert.equal(go('/bpf-ninja/v0.20.0/en/handtest.html', '#0-build'),
     repo + '/blob/v0.20.0/docs/en/handtest.md#0-build');
