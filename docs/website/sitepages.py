@@ -1,5 +1,6 @@
-"""Pages outside the books: the page map, the root page of a version, and
-redirects from the URLs the site had before it had a book per language."""
+"""Pages outside the books: the page map, the root page of a version, the
+404 page's redirects to GitHub, and redirects from the URLs the site had
+before it had a book per language."""
 from __future__ import annotations
 
 import html
@@ -7,7 +8,7 @@ import json
 import posixpath
 from pathlib import Path
 
-from outline import Outline
+from outline import OUTLINE_FILES, Outline
 
 LANG_NAMES = {"ja": "日本語", "en": "English"}
 
@@ -37,6 +38,34 @@ def switch_targets(rows: list[dict], lang: str) -> dict[str, str]:
     if not others:
         return {}
     return {row[lang]: row[others[0]] for row in rows}
+
+
+def page_sources(outline: Outline) -> dict[str, str]:
+    """The source file of each page of one book, as a path in the repository.
+    The front page names the folder of its source, ending in "/": GitHub
+    shows a folder with its README, and many earlier revisions have the
+    folder but no README in it. A chapter page lists its chapter, so its
+    source is the outline. A stub has no source in this language and is left
+    out, as are pages the build writes itself, such as print.html."""
+    sources = {page.staged_path[:-3] + ".html": page.repo_path
+               for page in outline.pages() if page.exists}
+    if outline.intro.exists:
+        sources["intro.html"] = sources["index.html"] = posixpath.dirname(outline.intro.repo_path) + "/"
+    for chapter in outline.chapters():
+        sources[chapter.staged_path[:-3] + ".html"] = OUTLINE_FILES[outline.lang]
+    return sources
+
+
+def write_not_found(site_dir: Path, script: str, config: dict) -> None:
+    """Make the root 404.html, which GitHub Pages serves for every missing
+    path, send the old addresses of revisions without a book to GitHub before
+    the page renders. config is the argument of redirectToGitHub in script."""
+    page = site_dir / "404.html"
+    content = page.read_text(encoding="utf-8")
+    data = json.dumps(config, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    head = content.index("<head>") + len("<head>")
+    inline = f"\n<script>\n{script.strip()}\nredirectToGitHub({data});\n</script>"
+    page.write_text(content[:head] + inline + content[head:], encoding="utf-8")
 
 
 def write_version_files(version_dir: Path, version: str, languages: list[str], rows: list[dict]) -> None:

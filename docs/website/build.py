@@ -14,9 +14,11 @@ check (density.py). With --strict, any report failing stops the build.
 
 By default only the current tree is built into build/site/. With
 --all-versions, the newest release tags that contain docs/OUTLINE.md are
-also built, each from its own tree, into build/site/vX.Y.Z/. Older releases
-and commit permalinks share an on-demand article archive. Every version
-uses the build script, CSS and JavaScript of this checkout.
+also built, each from its own tree, into build/site/vX.Y.Z/. Every version
+uses the build script, CSS and JavaScript of this checkout. Any other
+revision is read on GitHub: the version selector opens a page's source file
+at a commit there, and the 404 page sends the addresses that earlier deploys
+published for commits and older releases to the same place.
 """
 from __future__ import annotations
 
@@ -44,7 +46,7 @@ from outline import LANGS, Outline, PageEntry, check_files, has_outline, parse_o
 ROOT = Path(__file__).resolve().parents[2]
 REPO_URL = "https://github.com/takehaya/bpf-ninja"
 WEBSITE_DIR = ROOT / "docs" / "website"
-# Keep space for the shared archive as indexed release books accumulate.
+# Each release book is a full copy of the site; older releases open on GitHub.
 MAX_VERSIONS = 8
 THEME_FILES = ("custom.css", "home.css", "sidebar-fold.js", "figures.js")
 VERSIONED_ASSETS = (*THEME_FILES, "toc.js", "version-switcher.js", "favicon.svg", "favicon.png")
@@ -542,32 +544,6 @@ def release_tags(tags: dict[str, str]) -> list[str]:
     return eligible
 
 
-def archive_markdown(text: str, lang: str) -> str:
-    """Keep original links for resolution against the selected Git tree.
-
-    The browser restores the correct paths and numbers for that revision.
-    Avoid touching code blocks, including snippets that contain Markdown.
-    """
-    output = []
-    fence = None
-    for line in text.splitlines():
-        marker = FENCE_RE.match(line)
-        if marker:
-            token = marker[1]
-            if not fence:
-                fence = token
-            elif token[0] == fence[0] and len(token) >= len(fence):
-                fence = None
-        if not fence and not marker:
-            figure = FIG_DEF_RE.match(line)
-            if figure and (label := re.search(r'#fig:([\w-]+)', figure[4])):
-                line = render_figure_html(figure[1], figure[2], label[1], label[1], lang)
-            else:
-                line = re.sub(r'\[-@fig:([\w-]+)\]', r'[\1](#fig-\1)', line)
-        output.append(line)
-    return "\n".join(output) + "\n"
-
-
 def extract_tree(tag: str, dest: Path) -> None:
     """Write the tree of a tag into dest without touching the working tree."""
     dest.mkdir(parents=True)
@@ -726,7 +702,7 @@ def build_book(
         shutil.copy2(icons / f"icon-{variant}.svg", src_dir / f"ninja-{variant}.svg")
         shutil.copy2(icons.parent / "kunai" / f"icon-{variant}.svg", src_dir / f"kunai-{variant}.svg")
     (work_dir / "version-switcher.js").write_text(
-        f"const docsBook = window.archiveBook || {json.dumps(switcher_config, ensure_ascii=False)};\n"
+        f"const docsBook = {json.dumps(switcher_config, ensure_ascii=False)};\n"
         + (WEBSITE_DIR / "version-switcher.js").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
@@ -828,6 +804,7 @@ def build_version(
             "languages": list(outlines),
             "siteRoot": site_root_rel,
             "pages": sitepages.switch_targets(page_map, lang),
+            "sources": sitepages.page_sources(outline),
         }
         books[lang] = build_book(
             src, outline, other, version_dir / lang, work_dir / lang,
@@ -845,7 +822,7 @@ def main() -> None:
     parser.add_argument(
         "--all-versions",
         action="store_true",
-        help="include release tags and commit permalinks from the published history",
+        help="include the newest release tags that have a documentation outline",
     )
     parser.add_argument(
         "--strict",
@@ -876,6 +853,11 @@ def main() -> None:
     sitepages.write_legacy_redirects(site_dir, WEBSITE_DIR / "legacy-root-pages.txt")
     # GitHub Pages serves the root 404.html for every missing path.
     shutil.copy2(site_dir / "ja" / "404.html", site_dir / "404.html")
+    sources = {lang: sitepages.page_sources(parse_outline(ROOT, lang)) for lang in languages}
+    for lang, pages in history.legacy_pages().items():
+        sources.setdefault(lang, {})
+        for page, source in pages.items():
+            sources[lang].setdefault(page, source)
 
     if versions_dir.exists():
         shutil.rmtree(versions_dir)
@@ -897,12 +879,19 @@ def main() -> None:
             shutil.rmtree(tree, ignore_errors=True)
         versions.append({"version": tag, "commit": tags[tag], "label": tag, "path": f"{tag}/", "languages": languages})
 
-    versions.extend(history.build_archive(
-        ROOT, site_dir, versions_dir / "history", head, tags,
-        {v["version"] for v in versions}, args.all_versions, archive_markdown, scan_figures_in_markdown,
-    ))
+    # Releases without a book open on GitHub, from the version selector and
+    # from the addresses that earlier deploys published for them.
+    books = {v["version"] for v in versions}
+    versions.extend({"version": tag, "commit": sha, "label": tag, "github": True}
+                    for tag, sha in tags.items() if tag not in books)
     order = {name: i for i, name in enumerate(tags)}
     versions.sort(key=lambda row: order.get(row["version"], -1))
+    sitepages.write_not_found(site_dir, (WEBSITE_DIR / "redirect.js").read_text(encoding="utf-8"), {
+        "root": site_url,
+        "repo": REPO_URL,
+        "releases": [v["version"] for v in versions if v.get("github")],
+        "pages": sources,
+    })
     (site_dir / "versions.json").write_text(
         json.dumps(versions, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )

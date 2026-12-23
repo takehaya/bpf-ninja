@@ -1,8 +1,35 @@
 // Language switch and version selector in the menu bar. build.py prepends
 // `const docsBook`: the version and language of this book, the languages of
-// this version, the site root relative to the version root, and the map from
-// the pages of this book to the same pages in the other language's book.
-// Each version keeps its books in <version root>/<language>/.
+// this version, the site root relative to the version root, the map from
+// the pages of this book to the same pages in the other language's book, and
+// the source file of each page. Each version keeps its books in
+// <version root>/<language>/. Main and the newest releases are books on this
+// site; any other revision opens on GitHub.
+
+// The anchor GitHub gives each heading of a Markdown file, from the heading
+// texts in order: lower case, keep letters, marks, decimal digits, "_", "-"
+// and spaces, turn each space into "-", and number repeats -1, -2, ...
+// A repeat skips a slug already taken: "foo", "foo", "foo-1" become foo,
+// foo-1 and foo-1-1. mdBook's ids differ in a few cases: it keeps the case of
+// non-ASCII letters, keeps other numbers such as "²", turns any white space,
+// such as an ideographic space, into "-", and gives that last "foo-1" the
+// id foo-1 a second time.
+function githubAnchors(texts) {
+    const used = new Map();
+    return texts.map(text => {
+        const base = text.toLowerCase()
+            .replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control} -]/gu, '')
+            .replace(/ /g, '-');
+        let slug = base;
+        while (used.has(slug)) {
+            used.set(base, used.get(base) + 1);
+            slug = base + '-' + used.get(base);
+        }
+        used.set(slug, 0);
+        return slug;
+    });
+}
+
 (function () {
     'use strict';
     const buttons = document.querySelector('#menu-bar .right-buttons');
@@ -72,23 +99,21 @@
     controls.append(switcher);
 
     const {commit, version} = docsBook;
-    const isCommit = version === commit;
-    const slug = isCommit ? commit.slice(0, 8) : version;
-    const repo = 'https://github.com/takehaya/bpf-ninja/commit/';
+    const github = 'https://github.com/takehaya/bpf-ninja/';
     const current = pagePath === 'index.html' || pagePath === '404.html' ? '' : pagePath;
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'version-select';
     button.setAttribute('aria-haspopup', 'dialog');
-    button.setAttribute('aria-label', TEXT.version + ' (' + slug + ')');
+    button.setAttribute('aria-label', TEXT.version + ' (' + version + ')');
     button.title = TEXT.version;
-    button.textContent = slug;
+    button.textContent = version;
     const hash = document.createElement('a');
-    hash.href = repo + commit;
+    hash.href = github + 'commit/' + commit;
     hash.textContent = commit.slice(0, 8);
     hash.className = 'commit-hash';
     hash.title = (ja ? 'GitHub でコミットを開く ' : 'Open commit on GitHub ') + commit;
-    if (!isCommit) controls.prepend(hash);
+    controls.prepend(hash);
     controls.prepend(button);
 
     const dialog = document.createElement('dialog');
@@ -119,7 +144,7 @@
     copy.className = 'copy-permalink';
     copy.textContent = ja ? '固定URLをコピー' : 'Copy permalink';
     const pinned = hash.cloneNode(true);
-    pinned.textContent = (isCommit ? '' : version + ' · ') + commit.slice(0, 8);
+    pinned.textContent = version + ' · ' + commit.slice(0, 8);
     find('.current-version').append(pinned, copy);
     document.body.append(dialog);
     dialog.addEventListener('keydown', event => event.stopPropagation());
@@ -137,12 +162,44 @@
     };
     const unavailable = ja ? '版の情報を取得できません。再度お試しください。' :
         'Could not load version information. Please try again.';
-    function commitURL(sha, language, path) {
-        return new URL('commit/' + sha + '/' + language + '/' + path, siteRoot);
+    // The GitHub anchor of the heading that the #fragment names, or of the
+    // last heading before the element it names, such as a figure. Raw HTML
+    // headings have no anchor in either renderer.
+    function headingAnchor() {
+        let target;
+        try {
+            target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+        } catch {
+            return '';
+        }
+        if (!target) return '';
+        const headings = [...document.querySelectorAll('main :is(h1, h2, h3, h4, h5, h6)')]
+            .filter(heading => heading.querySelector(':scope > a.header'));
+        const index = headings.findLastIndex(heading => heading === target ||
+            heading.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
+        return index < 0 ? '' : githubAnchors(headings.map(heading => heading.textContent))[index];
+    }
+    // This page's source on GitHub at ref: a file, or a folder when the
+    // source ends in "/". The tree at ref when the page has no source.
+    function githubURL(ref) {
+        const source = Object.hasOwn(docsBook.sources, current || 'index.html')
+            ? docsBook.sources[current || 'index.html'] : '';
+        if (!source) return new URL(github + 'tree/' + ref);
+        const kind = source.endsWith('/') ? 'tree/' : 'blob/';
+        const url = new URL(github + kind + ref + '/' + source.replace(/\/$/, ''));
+        url.hash = headingAnchor();
+        return url;
+    }
+    // On main, the source file at the deployed commit; a release book keeps
+    // its own address on this site.
+    function permalink() {
+        if (version === 'main') return githubURL(commit);
+        const url = new URL(docsBook.lang + '/' + current, versionRoot);
+        url.hash = location.hash;
+        return url;
     }
     copy.onclick = async () => {
-        const url = commitURL(commit, docsBook.lang, current);
-        url.hash = location.hash;
+        const url = permalink();
         try {
             await navigator.clipboard.writeText(url.href);
             status.textContent = ja ? '固定URLをコピーしました。' : 'Permalink copied.';
@@ -164,13 +221,8 @@
             let dest = new URL(lang + '/' + current, root);
             let exists = true;
             if (current) {
-                if (v.archive) {
-                    const index = await json(new URL('archive.json', root));
-                    exists = Object.hasOwn(index.books[lang], current);
-                } else {
-                    const index = await json(new URL('pages.json', root));
-                    exists = index.pages.some(row => row[lang] === lang + '/' + current);
-                }
+                const index = await json(new URL('pages.json', root));
+                exists = index.pages.some(row => row[lang] === lang + '/' + current);
             }
             if (exists) dest.hash = location.hash;
             else dest = new URL(lang + '/?missing=page', root);
@@ -183,6 +235,9 @@
         }
     }
     const versions = json(new URL('versions.json', siteRoot)).catch(() => []);
+    // versions.json also names the releases without a book. They open on
+    // GitHub when typed and stay out of the list.
+    const books = async () => (await versions).filter(row => !row.github);
     const missing = new URL(location.href).searchParams.get('missing');
     if (version !== 'main' || missing) {
         const note = document.createElement('aside');
@@ -193,7 +248,7 @@
         } else if (missing === 'language') {
             note.textContent = ja ? 'この版は日本語でのみ読めます。' : 'Only English is available in this version.';
         } else {
-            note.textContent = ja ? slug + ' のドキュメントです。' : 'Documentation for ' + slug + '.';
+            note.textContent = ja ? version + ' のドキュメントです。' : 'Documentation for ' + version + '.';
         }
         if (version !== 'main') {
             const latest = document.createElement('a');
@@ -234,7 +289,7 @@
         status.textContent = '';
         dialog.showModal();
         input.focus();
-        const rows = await versions;
+        const rows = await books();
         input.placeholder = (rows[1]?.version || 'main') + ' / ' + commit.slice(0, 8);
         show(rows, '');
         list.scrollTop = 0;
@@ -243,34 +298,21 @@
     const value = () => input.value.trim().toLowerCase();
     input.oninput = async () => {
         status.textContent = '';
-        show(await versions, value());
+        show(await books(), value());
     };
     find('form').onsubmit = async event => {
         event.preventDefault();
         const ref = value();
         const exact = (await versions).find(row => row.version === ref);
-        if (exact) return change(exact);
-        if (!/^[0-9a-f]{7,40}$/.test(ref)) {
+        if (exact && !exact.github) return change(exact);
+        if (!exact && !/^[0-9a-f]{7,40}$/.test(ref)) {
             status.textContent = ja ? 'タグ名か、7〜40桁のコミットハッシュを入力してください。' :
                 'Enter a tag or a 7–40 digit hexadecimal commit hash.';
             return;
         }
-        try {
-            const commits = await json(new URL('commits.json', siteRoot));
-            const matches = Object.keys(commits).filter(sha => sha.startsWith(ref));
-            if (!dialog.open || ref !== value()) return;
-            if (matches.length === 0) {
-                status.textContent = ja ? 'このコミットに公開済みのドキュメントが見つかりません。' :
-                    'No published documentation was found for this commit.';
-            } else if (matches.length > 1) {
-                status.textContent = ja ? '複数のコミットが一致します。桁数を増やしてください。' :
-                    'Several commits match. Enter more digits.';
-            } else {
-                const sha = matches[0];
-                await change({languages: commits[sha], path: 'commit/' + sha + '/', archive: true});
-            }
-        } catch {
-            status.textContent = unavailable;
-        }
+        // GitHub reports a commit that does not exist; this site has no list
+        // of commits to check against.
+        dialog.close();
+        location.assign(githubURL(ref).href);
     };
 })();

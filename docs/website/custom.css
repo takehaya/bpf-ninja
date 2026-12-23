@@ -642,7 +642,7 @@ html:not(.js) .sidebar::before, .book-home {
 .copy-permalink:hover { text-decoration: underline; }
 .version-lookup { padding-bottom: 18px; }
 .version-lookup label { display: block; font-size: 1.4rem; margin-bottom: 6px; }
-.version-lookup input, .article-filter {
+.version-lookup input {
     font: inherit;
     min-width: 0;
     padding: 9px;
@@ -653,10 +653,6 @@ html:not(.js) .sidebar::before, .book-home {
     box-sizing: border-box;
     width: 100%;
 }
-.article-filter { margin: 12px 0; }
-.archive-toc .chapter li[hidden] { display: none; }
-.archive-toc .chapter .archive-chapter { margin-top: 12px; border-top: 1px solid var(--line); font-weight: 650; }
-.archive-toc li.archive-chapter ~ li.affix:not(.archive-chapter) { padding-left: 12px; }
 .version-lookup button {
     background: var(--links);
     color: var(--bg);
@@ -731,8 +727,6 @@ html:not(.js) .sidebar::before, .book-home {
 
 @media (max-width: 800px) {
     .menu-title, .lang-switch .current { display: none; }
-    /* Leave room for hanging punctuation in older Japanese articles. */
-    .archived main:lang(ja) :is(h2, h3, li) { padding-inline-end: 0.6em; }
     #version-ref { font-size: 16px; }
     .left-buttons, .right-buttons { margin: 0 4px; }
     .docs-switches { gap: 6px; margin-right: 4px; }
