@@ -57,7 +57,7 @@ For the test infrastructure, see [The vocabulary loader and the test infrastruct
 
 ## 8. Estimate the capture length
 
-This section describes how the two values of `CaptureInfo` are computed at compile time.
+This section describes how the values of `CaptureInfo` are computed at compile time.
 `computeCapture` in `codegen/capture.go` computes both.
 For how a host uses them, see the [host ABI reference](host-abi-reference.md#52-read-captureinfo).
 

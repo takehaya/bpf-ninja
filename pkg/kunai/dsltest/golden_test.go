@@ -156,7 +156,12 @@ func goldenText(out codegen.Output) (code, meta string) {
 	// hooks strip trailing whitespace, so the golden has none.
 	code = trailingSpace.ReplaceAllString(c.String(), "")
 	var m strings.Builder
-	fmt.Fprintf(&m, "== Capture MaxCapLen=%d FilterMinPrefix=%d\n", out.Capture.MaxCapLen, out.Capture.FilterMinPrefix)
+	fmt.Fprintf(&m, "== Capture MaxCapLen=%d FilterMinPrefix=%d", out.Capture.MaxCapLen, out.Capture.FilterMinPrefix)
+	// Printed only when set, so the filters without `capture all` keep their meta.
+	if out.Capture.CaptureAll {
+		m.WriteString(" CaptureAll")
+	}
+	m.WriteString("\n")
 	fmt.Fprintf(&m, "== WireFrame %t\n== Extractions\n", out.WireFrame)
 	for _, e := range out.Extractions {
 		fmt.Fprintf(&m, "%s %s off=%d size=%d\n", e.SetName, e.FieldName, e.StackOff, e.StoreSize)
