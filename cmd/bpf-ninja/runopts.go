@@ -200,7 +200,9 @@ func validateSetEntryFlags(cmd *cli.Command) error {
 // prefetch, VLAN reinsertion) and the latency sampling period from
 // their flags.
 func applyProbeFlags(cmd *cli.Command) error {
-	if snaplen := cmd.Int("snaplen"); snaplen > 0 {
+	if snaplen := cmd.Int("snaplen"); snaplen < 0 || snaplen > program.MaxCapLen {
+		return fmt.Errorf("--snaplen must be between 0 and %d (got %d)", program.MaxCapLen, snaplen)
+	} else if snaplen > 0 {
 		program.SnaplenOverride = int(snaplen)
 	}
 	if cmd.Bool("observer-prefetch") {

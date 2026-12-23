@@ -13,6 +13,43 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// LinkHeaderInfo holds the common header fields read directly via
+// BPF_OBJ_GET_INFO_BY_FD without invoking type-specific Link.Info() queries.
+type LinkHeaderInfo struct {
+	Type    link.Type
+	ID      uint32
+	Program uint32
+}
+
+// LinkHeader reads only the 12-byte common link header (type, id, prog_id)
+// via BPF_OBJ_GET_INFO_BY_FD. Reading just the prefix avoids triggering
+// type-specific Info() queries (e.g. perf_event strings) on unrelated links.
+func LinkHeader(l link.Link) (LinkHeaderInfo, error) {
+	fdLink, ok := l.(interface{ FD() int })
+	if !ok {
+		return LinkHeaderInfo{}, fmt.Errorf("link %T does not expose an FD", l)
+	}
+	var header struct{ Type, ID, Program uint32 }
+	// The BPF ABI stores this pointer as a u64; keep its address stable
+	// while the syscall wrapper runs, including Go GC compaction/relocation.
+	var pinned runtime.Pinner
+	pinned.Pin(&header)
+	attr := struct {
+		FD, Len uint32
+		Info    uint64
+	}{uint32(fdLink.FD()), uint32(unsafe.Sizeof(header)), uint64(uintptr(unsafe.Pointer(&header)))}
+	_, _, errno := unix.Syscall(unix.SYS_BPF, unix.BPF_OBJ_GET_INFO_BY_FD, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr))
+	pinned.Unpin()
+	if errno != 0 {
+		return LinkHeaderInfo{}, fmt.Errorf("reading link header: %w", errno)
+	}
+	return LinkHeaderInfo{
+		Type:    link.Type(header.Type),
+		ID:      header.ID,
+		Program: header.Program,
+	}, nil
+}
+
 // extensionLink describes a live freplace edge, with BTF IDs local to the target.
 type extensionLink struct {
 	ProgramID uint32
@@ -23,31 +60,14 @@ type extensionLink struct {
 func extensionLinks() ([]extensionLink, error) {
 	var edges []extensionLink
 	err := forEachLink(nextLink, func(id link.ID, l link.Link) error {
-		// Link exposes FD but not the common header separately from detailed
-		// Info. Read that header first so unrelated link implementations'
-		// Info errors cannot prevent capture.
-		fdLink, ok := l.(interface{ FD() int })
-		if !ok {
-			return fmt.Errorf("link %d does not expose an FD for freplace checks", id)
-		}
-		var header struct{ Type, ID, Program uint32 }
-		// The BPF ABI stores this pointer as a u64; keep its address stable
-		// while the syscall wrapper runs, including Go stack growth.
-		var pinned runtime.Pinner
-		pinned.Pin(&header)
-		attr := struct {
-			FD, Len uint32
-			Info    uint64
-		}{uint32(fdLink.FD()), uint32(unsafe.Sizeof(header)), uint64(uintptr(unsafe.Pointer(&header)))}
-		_, _, errno := unix.Syscall(unix.SYS_BPF, unix.BPF_OBJ_GET_INFO_BY_FD, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr))
-		pinned.Unpin()
-		if errno == unix.ENOENT {
+		header, err := LinkHeader(l)
+		if errors.Is(err, unix.ENOENT) {
 			return nil
 		}
-		if errno != 0 {
-			return fmt.Errorf("reading link %d header for freplace checks: %w", id, errno)
+		if err != nil {
+			return fmt.Errorf("freplace checks for link %d: %w", id, err)
 		}
-		if link.Type(header.Type) != link.TracingType {
+		if header.Type != link.TracingType {
 			return nil
 		}
 		p, err := ebpf.NewProgramFromID(ebpf.ProgramID(header.Program))
@@ -63,9 +83,6 @@ func extensionLinks() ([]extensionLink, error) {
 			return nil
 		}
 		info, err := l.Info()
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
 		if err != nil {
 			return fmt.Errorf("reading link info: %w", err)
 		}

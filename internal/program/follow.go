@@ -237,12 +237,16 @@ func scanTracingLinksOn(progID uint32) (int, error) {
 	defer it.Close()
 	n := 0
 	for it.Next() {
-		info, err := it.Link.Info()
+		header, err := attach.LinkHeader(it.Link)
 		if err != nil {
 			return 0, err
 		}
-		if info.Type != link.TracingType {
+		if header.Type != link.TracingType {
 			continue
+		}
+		info, err := it.Link.Info()
+		if err != nil {
+			return 0, err
 		}
 		if tr := info.Tracing(); tr != nil && tr.TargetObjectId == progID {
 			n++

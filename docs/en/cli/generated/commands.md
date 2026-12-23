@@ -93,7 +93,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
@@ -238,7 +238,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
@@ -339,7 +339,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
@@ -417,7 +417,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
@@ -495,7 +495,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
@@ -570,7 +570,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
@@ -645,7 +645,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
@@ -720,7 +720,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
@@ -804,7 +804,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
@@ -893,7 +893,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
@@ -975,7 +975,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)
@@ -1057,7 +1057,7 @@ GLOBAL OPTIONS:
    --dump-asm string                                compile the filter and print the resulting eBPF asm without loading; values: filter (kunai/cbpfc Main + Callbacks) | full (wrapped tracing program)
    --dump-hook string                               hook whose capabilities/prologue --dump-asm renders (no target program exists to auto-detect from): xdp | tc | cgroup-skb | netfilter | lwt | flow-dissector | sk-reuseport | socket-filter | sock-ops | sk-skb | sk-msg (default xdp; deprecated --mode tc-* aliases imply tc)
    --verbose, -v                                    verbose output to stderr
-   --snaplen int                                    force the per-packet capture length (0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
+   --snaplen int                                    force the per-packet capture length (0..65535; 0 = use the DSL capture clause's value, falling back to the host default of 1500 bytes) (default: 0)
    --null-output                                    skip pcap-ng emission and just count packets (bench / profiling)
    --cpuprofile string                              write Go cpu profile to file (bench / debugging)
    --no-async-preempt-off                           keep Go's SIGURG-based goroutine preemption enabled (diagnostic opt-out)

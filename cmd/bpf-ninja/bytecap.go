@@ -150,7 +150,7 @@ func unionTagInfos(sets []*setmap.Set) ([]setmap.TagInfo, error) {
 	for _, s := range sets {
 		in, err := s.Def.TagInfos()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("set @%s: %w", s.Name, err)
 		}
 		infos = append(infos, in...)
 	}

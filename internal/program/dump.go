@@ -5,7 +5,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/hook"
@@ -54,6 +53,11 @@ func DumpAsm(w, warnW io.Writer, scope DumpScope, expr string, useDSL bool, mode
 	if !ok {
 		return fmt.Errorf("--dump-hook: unknown hook %q", kind)
 	}
+	switch mode {
+	case "entry", "exit", "xdp":
+	default:
+		return fmt.Errorf("invalid mode %q: must be entry, exit, or xdp", mode)
+	}
 	isFexit := mode == "exit"
 	isXDPNative := mode == "xdp"
 	if isXDPNative && h.Kind != hook.KindXDP {
@@ -70,13 +74,16 @@ func DumpAsm(w, warnW io.Writer, scope DumpScope, expr string, useDSL bool, mode
 	if err != nil {
 		return err
 	}
+	if err := finishCompile(&out, nil); err != nil {
+		return err
+	}
 
 	var buf strings.Builder
 	switch scope {
 	case DumpScopeFilter, "":
 		renderFilter(&buf, out, useDSL, mode)
 	case DumpScopeFull:
-		if err := renderFull(&buf, out, mode, isFexit, isXDPNative, h.ProgTypes[0]); err != nil {
+		if err := renderFull(&buf, out, mode, isFexit, isXDPNative, h); err != nil {
 			return err
 		}
 	default:
@@ -127,7 +134,7 @@ func renderFilter(buf *strings.Builder, out codegen.Output, useDSL bool, mode st
 	}
 }
 
-func renderFull(buf *strings.Builder, out codegen.Output, mode string, isFexit, isXDPNative bool, progType ebpf.ProgramType) error {
+func renderFull(buf *strings.Builder, out codegen.Output, mode string, isFexit, isXDPNative bool, h *hook.Hook) error {
 	var (
 		insns asm.Instructions
 		shape string
@@ -139,8 +146,12 @@ func renderFull(buf *strings.Builder, out codegen.Output, mode string, isFexit, 
 		}
 		shape = "XDP-native program"
 	} else {
+		stageHook := h
+		if h.Kind == hook.KindFlowDissector {
+			stageHook = hook.FlowDissectorStageHook(h, isFexit, 0, 0)
+		}
 		var err error
-		insns, err = buildTracingInsns(out, filter.TargetFilters{}, 0, 0, 0, isFexit, 8, progType, nil, nil, 0)
+		insns, err = buildTracingInsnsForHook(stageHook, out, filter.TargetFilters{}, 0, 0, 0, isFexit, 8, nil, nil, 0)
 		if err != nil {
 			return err
 		}

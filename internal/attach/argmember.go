@@ -3,6 +3,7 @@ package attach
 import (
 	"fmt"
 	"math"
+	"math/bits"
 	"regexp"
 	"strconv"
 	"strings"
@@ -84,7 +85,11 @@ func resolvePointee(expr string, rootIndexes []string, path string, p FuncParamI
 		if err != nil {
 			return FuncParamInfo{}, err
 		}
-		typ, offset, through = next, offset+at, through || opaque
+		sum, carry := bits.Add64(offset, at, 0)
+		if carry != 0 || sum > math.MaxInt32 {
+			return FuncParamInfo{}, fmt.Errorf("%q: member offset exceeds supported range", expr)
+		}
+		typ, offset, through = next, sum, through || opaque
 	}
 	switch t := typ.(type) {
 	case *btf.Int:
@@ -96,9 +101,6 @@ func resolvePointee(expr string, rootIndexes []string, path string, p FuncParamI
 	}
 	if p.Size != 1 && p.Size != 2 && p.Size != 4 && p.Size != 8 {
 		return FuncParamInfo{}, fmt.Errorf("%q: unsupported member size %d (expected 1, 2, 4, or 8)", expr, p.Size)
-	}
-	if offset > math.MaxInt32 {
-		return FuncParamInfo{}, fmt.Errorf("%q: member offset %d exceeds supported range", expr, offset)
 	}
 	p.Name, p.Kind, p.TypeName = expr, "", ""
 	p.Deref, p.Offset, p.ThroughOpaque = true, uint32(offset), through
@@ -117,12 +119,16 @@ func pointeeType(expr string, p FuncParamInfo) (btf.Type, error) {
 	}
 	typ := btf.UnderlyingType(ptr.Target)
 	if _, void := typ.(*btf.Void); void && p.VoidSize > 0 {
-		// A sized untyped key or value reads as the struct { u8 bytes[N]; }
-		// a static hook declares for a map without BTF.
-		bytes := &btf.Array{Index: &btf.Int{Name: "u32", Size: 4}, Type: &btf.Int{Name: "u8", Size: 1}, Nelems: p.VoidSize}
-		typ = &btf.Struct{Size: p.VoidSize, Members: []btf.Member{{Name: "bytes", Type: bytes}}}
+		typ = sizedVoidStruct(p.VoidSize)
 	}
 	return typ, nil
+}
+
+// sizedVoidStruct returns the synthetic struct { u8 bytes[N]; } a static hook
+// declares for an untyped map key or value without BTF.
+func sizedVoidStruct(size uint32) *btf.Struct {
+	bytes := &btf.Array{Index: &btf.Int{Name: "u32", Size: 4}, Type: &btf.Int{Name: "u8", Size: 1}, Nelems: size}
+	return &btf.Struct{Size: size, Members: []btf.Member{{Name: "bytes", Type: bytes}}}
 }
 
 // selectMember applies one member step of expr, "member" or "member[N]...",
@@ -192,7 +198,12 @@ func indexArray(expr string, typ btf.Type, indexes []string) (btf.Type, uint64, 
 		if err != nil {
 			return nil, 0, fmt.Errorf("%q: sizing the array element: %w", expr, err)
 		}
-		offset += n * uint64(size)
+		hi, elemOff := bits.Mul64(n, uint64(size))
+		sum, carry := bits.Add64(offset, elemOff, 0)
+		if hi != 0 || carry != 0 || sum > math.MaxInt32 {
+			return nil, 0, fmt.Errorf("%q: member offset exceeds supported range", expr)
+		}
+		offset = sum
 	}
 	return typ, offset, nil
 }

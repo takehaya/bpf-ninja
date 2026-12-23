@@ -161,3 +161,32 @@ func TestArgTypeName(t *testing.T) {
 		t.Fatalf("unbounded type rendering: %q", got)
 	}
 }
+
+func TestListArgMembersSizedVoidAndCyclicArray(t *testing.T) {
+	t.Run("sized void", func(t *testing.T) {
+		voidPtr := &btf.Pointer{Target: &btf.Const{Type: &btf.Void{}}}
+		p := FuncParamInfo{Name: "value", Index: 2, Size: 8, Kind: "ptr", Type: voidPtr, VoidSize: 4}
+		members, truncated := ListArgMembers(p, 2)
+		if truncated != "" || len(members) != 1 || members[0].Expression != "value->bytes" {
+			t.Fatalf("sized void members = %+v, truncated=%q", members, truncated)
+		}
+		all := checkMemberResolution(t, []FuncParamInfo{p}, members)
+		if !all["value->bytes[0]"].Filterable {
+			t.Fatalf("expected value->bytes[0] filterable: %+v", all["value->bytes[0]"])
+		}
+	})
+
+	t.Run("cyclic array", func(t *testing.T) {
+		cycle := &btf.Array{Nelems: 1}
+		cycle.Type = cycle
+		cp := FuncParamInfo{Name: "q", Index: 1, Kind: "ptr", Type: &btf.Pointer{Target: cycle}}
+		typ, expr := firstElement(cycle, cp.Name+"[0]")
+		if typ == nil || expr != "q[0][0]" {
+			t.Fatalf("firstElement = (%v, %q), want non-nil type and \"q[0][0]\"", typ, expr)
+		}
+		members, truncated := ListArgMembers(cp, 2)
+		if len(members) != 0 || truncated != "" {
+			t.Fatalf("ListArgMembers(cyclic array) = (%+v, %q), want ([], \"\")", members, truncated)
+		}
+	})
+}

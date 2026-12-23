@@ -201,6 +201,13 @@ var nativeBigEndian = binary.NativeEndian.Uint16([]byte{0, 1}) == 1
 // member's Offset is relative to the outermost type; base is the bit
 // offset of t in it.
 func findMember(t btf.Type, name string, base btf.Bits) (btf.Member, bool) {
+	return findMemberDepth(t, name, base, 0)
+}
+
+func findMemberDepth(t btf.Type, name string, base btf.Bits, depth int) (btf.Member, bool) {
+	if depth > 32 {
+		return btf.Member{}, false
+	}
 	var members []btf.Member
 	switch c := btf.UnderlyingType(t).(type) {
 	case *btf.Struct:
@@ -216,7 +223,7 @@ func findMember(t btf.Type, name string, base btf.Bits) (btf.Member, bool) {
 			return m, true
 		}
 		if m.Name == "" {
-			if found, ok := findMember(m.Type, name, base+m.Offset); ok {
+			if found, ok := findMemberDepth(m.Type, name, base+m.Offset, depth+1); ok {
 				return found, true
 			}
 		}

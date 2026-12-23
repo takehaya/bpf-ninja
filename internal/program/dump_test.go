@@ -2,10 +2,12 @@ package program
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 
+	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/hook"
 )
 
@@ -269,4 +271,72 @@ func TestWriteWarnings(t *testing.T) {
 			t.Errorf("WriteWarnings(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
+}
+
+func TestDumpAsmValidation(t *testing.T) {
+	t.Run("invalid mode", func(t *testing.T) {
+		var out, warn bytes.Buffer
+		if err := DumpAsm(&out, &warn, DumpScopeFilter, "eth/ipv4", true, "bogus", hook.KindXDP); err == nil || !strings.Contains(err.Error(), `invalid mode "bogus"`) {
+			t.Fatalf("expected invalid mode error, got %v", err)
+		}
+	})
+
+	t.Run("capture > 65535 rejected", func(t *testing.T) {
+		for _, scope := range []DumpScope{DumpScopeFilter, DumpScopeFull} {
+			var out, warn bytes.Buffer
+			if err := DumpAsm(&out, &warn, scope, "eth/ipv4 capture absolute 70000", true, "entry", hook.KindXDP); err == nil || !strings.Contains(err.Error(), "exceeds maximum 65535") {
+				t.Fatalf("scope %q: expected caplen upper-bound error, got %v", scope, err)
+			}
+		}
+	})
+
+	t.Run("SnaplenOverride applied and validated", func(t *testing.T) {
+		prev := SnaplenOverride
+		t.Cleanup(func() { SnaplenOverride = prev })
+
+		SnaplenOverride = 65536
+		var out, warn bytes.Buffer
+		if err := DumpAsm(&out, &warn, DumpScopeFilter, "eth/ipv4", true, "entry", hook.KindXDP); err == nil || !strings.Contains(err.Error(), "exceeds maximum 65535") {
+			t.Fatalf("expected SnaplenOverride upper-bound error, got %v", err)
+		}
+
+		SnaplenOverride = 256
+		out.Reset()
+		if err := DumpAsm(&out, &warn, DumpScopeFilter, "eth/ipv4", true, "entry", hook.KindXDP); err != nil {
+			t.Fatalf("SnaplenOverride=256 unexpected error: %v", err)
+		}
+		if !strings.Contains(out.String(), "MaxCapLen: 256") {
+			t.Fatalf("expected MaxCapLen: 256 in dump, got:\n%s", out.String())
+		}
+	})
+
+	t.Run("flow-dissector exit includes stage hook prologue", func(t *testing.T) {
+		h, ok := hook.ByName(hook.KindFlowDissector)
+		if !ok {
+			t.Fatal("KindFlowDissector not registered")
+		}
+		out, err := compileFilterWithMode("ipv4", true, true, false, pktLenTracingR8, h.ProgTypes[0], nil)
+		if err != nil {
+			t.Fatalf("compileFilterWithMode: %v", err)
+		}
+		stageInsns, err := buildTracingInsnsForHook(hook.FlowDissectorStageHook(h, true, 0, 0), out, filter.TargetFilters{}, 0, 0, 0, true, 8, nil, nil, 0)
+		if err != nil {
+			t.Fatalf("buildTracingInsnsForHook(stage): %v", err)
+		}
+		plainInsns, err := buildTracingInsnsForHook(h, out, filter.TargetFilters{}, 0, 0, 0, true, 8, nil, nil, 0)
+		if err != nil {
+			t.Fatalf("buildTracingInsnsForHook(plain): %v", err)
+		}
+		if stageInsns.String() == plainInsns.String() {
+			t.Fatal("expected FlowDissectorStageHook(exit) instructions to differ from plain hook")
+		}
+
+		var exitBuf bytes.Buffer
+		if err := DumpAsm(&exitBuf, io.Discard, DumpScopeFull, "ipv4", true, "exit", hook.KindFlowDissector); err != nil {
+			t.Fatalf("DumpAsm flow-dissector exit: %v", err)
+		}
+		if !strings.Contains(exitBuf.String(), fmt.Sprintln(stageInsns)) {
+			t.Fatalf("flow-dissector exit dump did not match FlowDissectorStageHook instructions")
+		}
+	})
 }

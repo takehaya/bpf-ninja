@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"os"
 	"strconv"
@@ -487,6 +488,22 @@ func putUint(buf []byte, v uint64) {
 func putField(val []byte, f KeyField, v uint64) { putUint(val[f.Off:f.Off+f.Size], v) }
 func getField(val []byte, f KeyField) uint64    { return getUint(val[f.Off : f.Off+f.Size]) }
 
+// MaxTag is the maximum capture tag value carried by ringbuf records and
+// tombstones (32-bit capture tag limit).
+const MaxTag uint64 = math.MaxUint32
+
+// validateTag checks that tag fits both the 32-bit capture tag limit and
+// the target map's tag field width.
+func validateTag(tag uint64, tagSize uint32) error {
+	if tag > MaxTag {
+		return fmt.Errorf("tag %d exceeds 32-bit capture tag limit (%d)", tag, MaxTag)
+	}
+	if tagSize < 8 && tag >= 1<<(8*tagSize) {
+		return fmt.Errorf("tag %d does not fit the map's %d-byte tag field", tag, tagSize)
+	}
+	return nil
+}
+
 // Add inserts (or updates) one entry: the tag (default 1 = plain
 // presence), state active, and — when the layout carries it — the
 // per-entry byte cap (0 = uncapped). An explicit max-bytes= on a
@@ -498,8 +515,8 @@ func (d *Definition) Add(values map[string]string, ev EntryValue) error {
 		return err
 	}
 	tf := d.TagField()
-	if tf.Size < 8 && ev.Tag >= 1<<(8*tf.Size) {
-		return fmt.Errorf("tag %d does not fit the map's %d-byte tag field", ev.Tag, tf.Size)
+	if err := validateTag(ev.Tag, tf.Size); err != nil {
+		return err
 	}
 	mf, hasMax := d.ValField(ValFieldMaxBytes)
 	if ev.HasMaxBytes && !hasMax {
@@ -619,6 +636,7 @@ func (d *Definition) TagInfos() ([]TagInfo, error) {
 	var infos []TagInfo
 	iter := d.Map.Iterate()
 	for iter.Next(&key, &val) {
+		// The BPF datapath stores the low 32 bits of the tag in records.
 		info := TagInfo{Tag: uint32(getField(val, d.TagField()))}
 		if hasState {
 			info.State = uint8(getField(val, sf))
@@ -646,11 +664,15 @@ func (d *Definition) SetState(tag uint32, state uint8) (int, error) {
 	updated := 0
 	iter := d.Map.Iterate()
 	for iter.Next(&key, &val) {
+		// Match the BPF datapath's low-32-bit view so legacy tag:u64 pins remain manageable.
 		if uint32(getField(val, d.TagField())) != tag || uint8(getField(val, sf)) == state {
 			continue
 		}
 		putField(val, sf, uint64(state))
-		if err := d.Map.Put(key, val); err != nil {
+		if err := d.Map.Update(key, val, ebpf.UpdateExist); err != nil {
+			if errors.Is(err, ebpf.ErrKeyNotExist) {
+				continue
+			}
 			return updated, err
 		}
 		updated++

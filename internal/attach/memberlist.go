@@ -38,7 +38,11 @@ func ListArgMembers(p FuncParamInfo, depth int) ([]ArgMemberInfo, string) {
 	if !ok {
 		return nil, ""
 	}
-	target, scalar := firstElement(ptr.Target, p.Name+"[0]")
+	pointee := ptr.Target
+	if _, void := btf.UnderlyingType(pointee).(*btf.Void); void && p.VoidSize > 0 {
+		pointee = sizedVoidStruct(p.VoidSize)
+	}
+	target, scalar := firstElement(pointee, p.Name+"[0]")
 	if resolved, err := ResolveArg(scalar, []FuncParamInfo{p}); err == nil {
 		size := int(resolved.Size)
 		return []ArgMemberInfo{{Expression: scalar, Type: ArgTypeName(target), Size: &size, Signed: &resolved.Signed, Filterable: true}}, ""
@@ -115,15 +119,19 @@ func ListArgMembers(p FuncParamInfo, depth int) ([]ArgMemberInfo, string) {
 }
 
 // firstElement follows the array levels of typ to the first element, adding
-// [0] to expr for each. An array without elements stays as it is.
+// [0] to expr for each. An array without elements or a cyclic/over-deep chain
+// stops safely.
 func firstElement(typ btf.Type, expr string) (btf.Type, string) {
-	for {
+	seen := map[btf.Type]bool{}
+	for depth := 0; depth < MaxMembersDepth; depth++ {
 		array, ok := btf.UnderlyingType(typ).(*btf.Array)
-		if !ok || array.Nelems == 0 {
+		if !ok || array.Nelems == 0 || seen[array] {
 			return typ, expr
 		}
+		seen[array] = true
 		typ, expr = array.Type, expr+"[0]"
 	}
+	return typ, expr
 }
 
 // ArgTypeName retains typedef names instead of flattening them for display.

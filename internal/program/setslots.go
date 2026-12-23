@@ -9,6 +9,7 @@ package program
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/cilium/ebpf/asm"
 
@@ -139,6 +140,36 @@ func referencedSets(extractions []codegen.ExtractSlot) []string {
 		}
 	}
 	return order
+}
+
+// validateComplete enforces the full-key rule on composite sets for DSL
+// packet-field matching: every referenced composite set must have all of
+// its key fields extracted in the filter so hash lookups never silently
+// run with zero-padded missing fields.
+func (p *pktSetSlots) validateComplete(extractions []codegen.ExtractSlot) error {
+	for _, name := range referencedSets(extractions) {
+		s := p.sets[name]
+		if s == nil || s.def.IsScalar {
+			continue
+		}
+		seen := make(map[string]bool, len(s.def.Fields))
+		for _, ex := range extractions {
+			if ex.SetName == name {
+				seen[ex.FieldName] = true
+			}
+		}
+		var missing []string
+		for _, f := range s.def.Fields {
+			if !seen[f.Name] {
+				missing = append(missing, f.Name)
+			}
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("set @%s: incomplete composite key (missing %s); every key field must be matched with `in @%s`",
+				name, strings.Join(missing, ", "), name)
+		}
+	}
+	return nil
 }
 
 // emitPktSetKeyZeroing zeroes the allocated key-buffer span before the

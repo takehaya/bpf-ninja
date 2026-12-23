@@ -131,6 +131,9 @@ func resolveSetFilter(s *setmap.Set, ref string, params []attach.FuncParamInfo) 
 // arg: to src when the set's key(...) mapping names one (mapped), else to
 // the param or the unique pointer member named like the field.
 func resolveSetKeyField(ref string, f setmap.KeyField, src string, mapped bool, params []attach.FuncParamInfo) (SetKeyField, error) {
+	if f.IsBytes || f.Size > 8 {
+		return SetKeyField{}, fmt.Errorf("@%s: key field %s is an ipv6 / %d-byte byte string — scalar --arg-filter supports integer fields (1/2/4/8 bytes); match %s in the packet DSL with `in @%s`", ref, f.Name, f.Size, f.Name, ref)
+	}
 	if !mapped {
 		src = "arg:" + f.Name // implicit match by name
 	}

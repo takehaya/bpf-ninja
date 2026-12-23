@@ -1,7 +1,9 @@
 package setmap
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -401,4 +403,98 @@ func sortedLines(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	sort.Strings(lines)
 	return strings.Join(lines, "\n")
+}
+
+func TestValidateTag(t *testing.T) {
+	cases := []struct {
+		name    string
+		tag     uint64
+		size    uint32
+		wantErr string
+	}{
+		{name: "zero u64", tag: 0, size: 8},
+		{name: "max u32 on u64", tag: MaxTag, size: 8},
+		{name: "above u32 on u64", tag: MaxTag + 1, size: 8, wantErr: "32-bit capture tag limit"},
+		{name: "max u16", tag: math.MaxUint16, size: 2},
+		{name: "above u16", tag: math.MaxUint16 + 1, size: 2, wantErr: "does not fit"},
+		{name: "max u8", tag: math.MaxUint8, size: 1},
+		{name: "above u8", tag: math.MaxUint8 + 1, size: 1, wantErr: "does not fit"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateTag(tc.tag, tc.size)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("got %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestAddRejectsTagAboveUint32(t *testing.T) {
+	def := &Definition{
+		KeySize:   4,
+		Fields:    []KeyField{{Name: "teid", Off: 0, Size: 4}},
+		IsScalar:  true,
+		ValFields: []KeyField{{Name: ValFieldTag, Off: 0, Size: 8}},
+	}
+	err := def.Add(map[string]string{"teid": "1"}, EntryValue{Tag: math.MaxUint32 + 1})
+	if err == nil || !strings.Contains(err.Error(), "32-bit capture tag limit") {
+		t.Fatalf("expected 32-bit tag limit error, got %v", err)
+	}
+}
+
+// TestTagInfosAndSetStateLegacyHighTag verifies that an existing tag:u64 pin
+// carrying a raw tag above MaxUint32 (which Add on main previously allowed)
+// keeps TagInfos and SetState working using the datapath's low 32 bits.
+func TestTagInfosAndSetStateLegacyHighTag(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+
+	pin := fmt.Sprintf("/sys/fs/bpf/bpfninja_high_tag_%d", os.Getpid())
+	if err := Create(pin, "teid:u32", "tag:u64,state:u8,max_bytes:u64", 16); err != nil {
+		t.Skipf("creating pinned set map: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(pin) })
+
+	def, err := Open(pin)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(def.Close)
+
+	key := make([]byte, int(def.KeySize))
+	binary.LittleEndian.PutUint32(key, 0x1234)
+	val := make([]byte, int(def.Map.ValueSize()))
+	const lowTag = uint32(7)
+	putField(val, def.TagField(), (uint64(1)<<32)|uint64(lowTag))
+	mf, _ := def.ValField(ValFieldMaxBytes)
+	putField(val, mf, 4096)
+	if err := def.Map.Put(key, val); err != nil {
+		t.Fatalf("Map.Put raw high tag: %v", err)
+	}
+
+	infos, err := def.TagInfos()
+	if err != nil {
+		t.Fatalf("TagInfos on legacy high-tag entry: %v", err)
+	}
+	if len(infos) != 1 || infos[0].Tag != lowTag || infos[0].State != StateActive || infos[0].MaxBytes != 4096 {
+		t.Fatalf("TagInfos = %+v, want [{Tag:%d State:%d MaxBytes:4096}]", infos, lowTag, StateActive)
+	}
+
+	updated, err := def.SetState(lowTag, StateCapped)
+	if err != nil {
+		t.Fatalf("SetState on legacy high-tag entry: %v", err)
+	}
+	if updated != 1 {
+		t.Fatalf("SetState updated = %d, want 1", updated)
+	}
+	infos, err = def.TagInfos()
+	if err != nil || len(infos) != 1 || infos[0].State != StateCapped {
+		t.Fatalf("TagInfos after SetState = (%+v, %v), want State=%d", infos, err, StateCapped)
+	}
 }

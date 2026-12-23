@@ -133,3 +133,61 @@ func TestResolveSetFiltersScalarPositional(t *testing.T) {
 		t.Errorf("scalar positional field = %+v", sf[0].Fields[0])
 	}
 }
+
+func TestResolveSetFiltersRejectsIPv6Key(t *testing.T) {
+	params := []attach.FuncParamInfo{{Name: "sid", Index: 1, Size: 8}}
+	for _, tc := range []struct {
+		name string
+		set  *setmap.Set
+	}{
+		{
+			name: "scalar ipv6",
+			set: &setmap.Set{
+				SpecRef: setmap.SpecRef{Name: "sids"},
+				Def: &setmap.Definition{
+					KeySize:   16,
+					Fields:    []setmap.KeyField{{Name: "sid", Off: 0, Size: 16, IsBytes: true}},
+					IsScalar:  true,
+					ValFields: []setmap.KeyField{{Name: setmap.ValFieldTag, Off: 0, Size: 4}},
+				},
+			},
+		},
+		{
+			name: "composite with ipv6",
+			set: &setmap.Set{
+				SpecRef: setmap.SpecRef{Name: "sids"},
+				Def: &setmap.Definition{
+					KeySize: 24,
+					Fields: []setmap.KeyField{
+						{Name: "sid", Off: 0, Size: 16, IsBytes: true},
+						{Name: "teid", Off: 16, Size: 4},
+					},
+					ValFields: []setmap.KeyField{{Name: setmap.ValFieldTag, Off: 0, Size: 4}},
+				},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := append(append([]attach.FuncParamInfo{}, params...), attach.FuncParamInfo{Name: "teid", Index: 2, Size: 4})
+			_, err := ResolveSetFilters([]*setmap.Set{tc.set}, []string{"sids"}, p)
+			if err == nil || !strings.Contains(err.Error(), "ipv6") || !strings.Contains(err.Error(), "byte string") {
+				t.Fatalf("expected byte-string rejection error, got %v", err)
+			}
+		})
+	}
+	t.Run("ipv6 field rejected before missing param lookup", func(t *testing.T) {
+		ipv6Set := &setmap.Set{
+			SpecRef: setmap.SpecRef{Name: "sids"},
+			Def: &setmap.Definition{
+				KeySize:   16,
+				Fields:    []setmap.KeyField{{Name: "sid", Off: 0, Size: 16, IsBytes: true}},
+				IsScalar:  true,
+				ValFields: []setmap.KeyField{{Name: setmap.ValFieldTag, Off: 0, Size: 4}},
+			},
+		}
+		_, err := ResolveSetFilters([]*setmap.Set{ipv6Set}, []string{"sids"}, []attach.FuncParamInfo{{Name: "other", Index: 1, Size: 4}})
+		if err == nil || !strings.Contains(err.Error(), "byte string") || strings.Contains(err.Error(), "map it with key(") {
+			t.Fatalf("expected immediate byte-string error instead of missing-param hint, got %v", err)
+		}
+	})
+}

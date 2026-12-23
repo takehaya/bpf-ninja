@@ -3,6 +3,7 @@ package attach
 import (
 	"bytes"
 	"cmp"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -554,4 +555,70 @@ func TestRetSizeTag(t *testing.T) {
 			t.Errorf("%s: ResolveArg %+v %v", tags, p, err)
 		}
 	}
+}
+
+func TestGetFuncParamsSkipsUnsupportedIntWidthsAndRejectsOverflow(t *testing.T) {
+	ctxPtr := &btf.Pointer{Target: &btf.Struct{Name: "xdp_md", Size: 4}}
+	i128 := &btf.Int{Name: "__int128", Size: 16, Encoding: btf.Signed}
+	u32 := &btf.Int{Name: "u32", Size: 4}
+	u64 := &btf.Int{Name: "u64", Size: 8}
+	proto := &btf.FuncProto{
+		Return: u32,
+		Params: []btf.FuncParam{
+			{Name: "ctx", Type: ctxPtr},
+			{Name: "wide", Type: i128},
+			{Name: "ok", Type: u32},
+			{Name: "ret", Type: u64},
+		},
+	}
+	fn := &btf.Func{
+		Name:    "test_widths",
+		Linkage: btf.GlobalFunc,
+		Type:    proto,
+		Tags:    []string{hookabi.HookTag, hookabi.SizeTag("ret", 3)},
+	}
+	b, err := btf.NewBuilder([]btf.Type{fn}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := b.Marshal(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("parameter widths", func(t *testing.T) {
+		spec, err := btf.LoadSpecFromReader(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		params, err := GetFuncParamsFromSpec(spec, "test_widths")
+		if err != nil {
+			t.Fatalf("GetFuncParamsFromSpec: %v", err)
+		}
+		if len(params) != 2 || params[0].Name != "ok" || params[1].Name != "ret" || params[1].Size != 8 || params[1].RetSize != 0 {
+			t.Fatalf("params = %+v, want [ok(4B) ret(8B, RetSize=0)]", params)
+		}
+	})
+
+	t.Run("stride exceeding MaxInt32", func(t *testing.T) {
+		hugeElem := &btf.Struct{Name: "huge", Size: math.MaxUint32}
+		hugeArr := &btf.Array{Nelems: math.MaxUint32, Type: hugeElem}
+		outer := &btf.Struct{Name: "outer", Size: 8, Members: []btf.Member{{Name: "a", Type: hugeArr}}}
+		overflowParam := FuncParamInfo{Name: "p", Index: 1, Kind: "ptr-struct", Type: &btf.Pointer{Target: outer}}
+		if _, err := ResolveArg("p->a[4294967290]", []FuncParamInfo{overflowParam}); err == nil || !strings.Contains(err.Error(), "exceeds supported range") {
+			t.Fatalf("expected overflow error, got %v", err)
+		}
+	})
+
+	t.Run("uint64 mul wraparound", func(t *testing.T) {
+		// 2^31 elements of 2^31 bytes = 2^62 bytes; outer index 4 computes 4 * 2^62 = 2^64,
+		// wrapping elemOff to 0 mod 2^64 so only hi != 0 in bits.Mul64 catches it.
+		leaf := &btf.Struct{Name: "leaf", Size: 1 << 31, Members: []btf.Member{{Name: "v", Type: &btf.Int{Size: 4}}}}
+		innerArr := &btf.Array{Nelems: 1 << 31, Type: leaf}
+		outerArr := &btf.Array{Nelems: 5, Type: innerArr}
+		outer := &btf.Struct{Name: "outer", Size: 8, Members: []btf.Member{{Name: "a", Type: outerArr}}}
+		wrapParam := FuncParamInfo{Name: "p", Index: 1, Kind: "ptr-struct", Type: &btf.Pointer{Target: outer}}
+		if _, err := ResolveArg("p->a[4][0].v", []FuncParamInfo{wrapParam}); err == nil || !strings.Contains(err.Error(), "exceeds supported range") {
+			t.Fatalf("expected uint64 wrap overflow error, got %v", err)
+		}
+	})
 }

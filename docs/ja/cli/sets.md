@@ -81,7 +81,7 @@ value の既定の型は `tag:u32,state:u8,max_bytes:u64` の struct です。
 - `max-bytes` の使い方は [entry ごとの出力上限](output.md#entry-ごとの出力上限-set-add--max-bytesn) にあります。
 - `--value "tag:u16"` のように、1、2、4、8 バイトの単一の整数も使えます。
   その map では上限と state を使えないため、`max-bytes=` を指定するとエラーになります。
-- tag に指定できるのはフィールドの幅に収まる数値だけです。`ipv6` はキー専用の型です。
+- tag に指定できるのは、フィールドの幅に収まり、かつ 32 bit 上限 (`0..4294967295`) 以内の数値だけです。`tag:u64` の map でも `set add` は `4294967295` 超を拒否し、capture では下位 32 bit が使われます。`ipv6` はキー専用の型です。
 - tag 0 は set に一致しないトラフィックの番号です。そのため、tag 0 の entry には上限を設定できません。
 - 既定の型の map では、`set list` は `tag=N state=S max-bytes=M` を表示し、上限なしの場合は `max-bytes=unlimited` と表示します。
 
@@ -96,6 +96,7 @@ value の既定の型は `tag:u32,state:u8,max_bytes:u64` の struct です。
 - `arg:` には `key->dport` のようなメンバー参照の式も書けます。
 - `@NAME` は、ほかの `--arg-filter` と AND 条件で組み合わされます。`--set` は複数定義できます。
 - u64 の引数を u32 のフィールドに入れる場合のように、引数がキーのフィールドより広いと、切り詰めを防ぐためにエラーになります。
+- 引数照合 (`--arg-filter @NAME`) が対応するキーフィールドは 1、2、4、8 バイトの整数のみです。`ipv6` キーの照合には packet DSL の `in @NAME` を使います。
 - `--arg-filter @NAME` は `--mode entry` と `--mode exit` でのみ使えます。`--arg-echo` とは併用できません。
 
 ## packet のフィールドと照合する (DSL の `layer[field in @NAME]`)
@@ -201,6 +202,7 @@ sudo bpf-ninja -i eth0 --mode xdp \
 - BTF を持たない map は `set create` で作り直してください。
 - `set schema PIN` は、bpf-ninja が BTF から読み取ったキーの各フィールドについて、名前、型、offset を表示します。キーと value のサイズ、`max_entries` も表示します。`set add` に書くフィールド名と、bpftool で直接書き込むときの offset は、この表示に合わせてください。
 - value は単一の整数か、`tag` で始まる struct です。struct に追加できるのは `state` (u8) と `max_bytes` (u64) だけです。
+- capture が扱う tag は 32 bit (`0..4294967295`) です。`tag:u64` の map でも `set add` は `4294967295` 超を拒否し、capture は下位 32 bit だけを使います。
 - bpftool などで直接書き込むときは、パディングを 0 で埋めてください。hash はキーの全バイトから計算されるため、パディングが 0 でないと一致しません。
   `bpf-ninja set add` はこの処理を自動で済ませます。
 

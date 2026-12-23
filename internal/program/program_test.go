@@ -9,6 +9,7 @@ import (
 	"github.com/cilium/ebpf/asm"
 
 	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/internal/setmap"
 	"github.com/takehaya/bpf-ninja/pkg/kunai"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 )
@@ -219,4 +220,94 @@ func TestBuildTracingInsnsRejectsHostWrapperJumpOverflow(t *testing.T) {
 	if _, err := buildTracingInsns(out, filter.TargetFilters{}, 0, 0, 0, false, 8, ebpf.XDP, nil, nil, 0); !errors.Is(err, codegen.ErrNotImplemented) {
 		t.Fatalf("buildTracingInsns(oversized filter): err = %v, want codegen.ErrNotImplemented", err)
 	}
+}
+
+func TestCompileStagesAndHoldCapLenUpperBound(t *testing.T) {
+	t.Run("dsl capture > 65535", func(t *testing.T) {
+		_, _, _, err := compileStages([]Stage{{Expr: "eth/ipv4 capture absolute 65536"}}, true, ebpf.XDP, nil)
+		if err == nil || !strings.Contains(err.Error(), "exceeds maximum 65535") {
+			t.Fatalf("expected caplen upper-bound error, got %v", err)
+		}
+	})
+	t.Run("SnaplenOverride > 65535", func(t *testing.T) {
+		prev := SnaplenOverride
+		SnaplenOverride = 65536
+		t.Cleanup(func() { SnaplenOverride = prev })
+		_, _, _, err := compileStages([]Stage{{Expr: "eth/ipv4"}}, true, ebpf.XDP, nil)
+		if err == nil || !strings.Contains(err.Error(), "exceeds maximum 65535") {
+			t.Fatalf("expected caplen upper-bound error, got %v", err)
+		}
+	})
+	t.Run("dsl capture == 65535", func(t *testing.T) {
+		comp, _, _, err := compileStages([]Stage{{Expr: "eth/ipv4 capture absolute 65535"}}, true, ebpf.XDP, nil)
+		if err != nil {
+			t.Fatalf("capture absolute 65535 unexpected error: %v", err)
+		}
+		if comp[0].out.Capture.MaxCapLen != 65535 {
+			t.Fatalf("MaxCapLen = %d, want 65535", comp[0].out.Capture.MaxCapLen)
+		}
+	})
+	t.Run("createGatedHold > 65535", func(t *testing.T) {
+		var p Probe
+		_, _, _, err := p.createGatedHold(65536, EmitBoth)
+		if err == nil || !strings.Contains(err.Error(), "exceeds maximum 65535") {
+			t.Fatalf("expected hold caplen upper-bound error, got %v", err)
+		}
+	})
+}
+
+func TestCompileStagesRejectsIncompleteCompositeSet(t *testing.T) {
+	sets := []*setmap.Set{{
+		SpecRef: setmap.SpecRef{Name: "flows"},
+		Def: &setmap.Definition{
+			KeySize: 8,
+			Fields: []setmap.KeyField{
+				{Name: "sport", Off: 0, Size: 2},
+				{Name: "dport", Off: 2, Size: 2},
+			},
+			ValFields: []setmap.KeyField{{Name: setmap.ValFieldTag, Off: 0, Size: 4}},
+		},
+	}}
+	_, _, _, err := compileStages([]Stage{{Expr: "eth/ipv4/tcp[sport in @flows]"}}, true, ebpf.XDP, sets)
+	if err == nil || !strings.Contains(err.Error(), "incomplete composite key (missing dport)") {
+		t.Fatalf("expected incomplete composite key error, got %v", err)
+	}
+	if _, _, _, err := compileStages([]Stage{{Expr: "eth/ipv4/tcp[sport in @flows, dport in @flows]"}}, true, ebpf.XDP, sets); err != nil {
+		t.Fatalf("complete composite key unexpected error: %v", err)
+	}
+}
+
+func TestLoadXDPNativeFinishCompileValidation(t *testing.T) {
+	t.Run("capture > 65535 rejected before BPF syscall", func(t *testing.T) {
+		_, err := LoadXDPNative(nil, "eth/ipv4 capture absolute 65536", true, nil)
+		if err == nil || !strings.Contains(err.Error(), "exceeds maximum 65535") {
+			t.Fatalf("expected caplen upper-bound error, got %v", err)
+		}
+	})
+	t.Run("SnaplenOverride > 65535 rejected before BPF syscall", func(t *testing.T) {
+		prev := SnaplenOverride
+		SnaplenOverride = 65536
+		t.Cleanup(func() { SnaplenOverride = prev })
+		_, err := LoadXDPNative(nil, "eth/ipv4", true, nil)
+		if err == nil || !strings.Contains(err.Error(), "exceeds maximum 65535") {
+			t.Fatalf("expected caplen upper-bound error, got %v", err)
+		}
+	})
+	t.Run("incomplete composite set rejected before BPF syscall", func(t *testing.T) {
+		sets := []*setmap.Set{{
+			SpecRef: setmap.SpecRef{Name: "flows"},
+			Def: &setmap.Definition{
+				KeySize: 8,
+				Fields: []setmap.KeyField{
+					{Name: "sport", Off: 0, Size: 2},
+					{Name: "dport", Off: 2, Size: 2},
+				},
+				ValFields: []setmap.KeyField{{Name: setmap.ValFieldTag, Off: 0, Size: 4}},
+			},
+		}}
+		_, err := LoadXDPNative(nil, "eth/ipv4/tcp[sport in @flows]", true, sets)
+		if err == nil || !strings.Contains(err.Error(), "incomplete composite key (missing dport)") {
+			t.Fatalf("expected incomplete composite key error, got %v", err)
+		}
+	})
 }

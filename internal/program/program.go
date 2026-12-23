@@ -5,7 +5,9 @@ package program
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sync"
+	"sync/atomic"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
@@ -50,6 +52,7 @@ type Probe struct {
 
 	detachOnce sync.Once
 	detachErr  error
+	quiesced   atomic.Bool
 	closeOnce  sync.Once
 	closeErr   error
 
@@ -147,6 +150,7 @@ func (p *Probe) Quiesce() error {
 		p.detached = true
 		p.mu.Unlock()
 		errs = append(errs, p.Barrier())
+		p.quiesced.Store(true)
 		p.detachErr = errors.Join(errs...)
 	})
 	return p.detachErr
@@ -430,8 +434,8 @@ func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets 
 		if err != nil {
 			return nil, false, false, err
 		}
-		if SnaplenOverride > 0 {
-			out.Capture.MaxCapLen = SnaplenOverride
+		if err := finishCompile(&out, slots); err != nil {
+			return nil, false, false, err
 		}
 		comp[i] = compiledStage{out: out, slots: slots, pktRefs: referencedSets(out.Extractions)}
 		anyFexit = anyFexit || st.IsFexit
@@ -448,6 +452,9 @@ func (p *Probe) createGatedHold(entryMaxCapLen int, emit Emit) (holdFD, holdStop
 	entryCapLen = entryMaxCapLen
 	if entryCapLen <= 0 {
 		entryCapLen = defaultCapLen
+	}
+	if err := validateCapLen(entryCapLen); err != nil {
+		return 0, 0, 0, err
 	}
 	holdSize := holdHdr
 	if emit != EmitExit {
@@ -1153,6 +1160,29 @@ const scratchBufSize = codegen.ScratchBufSize
 // capture clause narrowed the request and no --snaplen override was
 // passed. Matches libpcap's default snaplen for tcpdump.
 const DefaultCapLen = 1500
+
+// MaxCapLen is the maximum per-packet capture length the ringbuf
+// metadata's 16-bit caplen field (capture.OffsetCapLen) can represent.
+const MaxCapLen = math.MaxUint16
+
+func validateCapLen(n int) error {
+	if n > MaxCapLen {
+		return fmt.Errorf("capture length %d exceeds maximum %d (--snaplen / capture limit)", n, MaxCapLen)
+	}
+	return nil
+}
+
+func finishCompile(out *codegen.Output, slots *pktSetSlots) error {
+	if slots != nil {
+		if err := slots.validateComplete(out.Extractions); err != nil {
+			return err
+		}
+	}
+	if SnaplenOverride > 0 {
+		out.Capture.MaxCapLen = SnaplenOverride
+	}
+	return validateCapLen(out.Capture.MaxCapLen)
+}
 
 // SnaplenOverride, when > 0, forces the per-packet capture length
 // regardless of any DSL capture clause or default. Set once by the
