@@ -11,13 +11,14 @@
 function redirectToGitHub(site, place) {
     'use strict';
     place = place || location;
-    if (!place.pathname.startsWith(site.root)) return;
     let path;
     try {
-        path = decodeURIComponent(place.pathname.slice(site.root.length));
+        path = decodeURIComponent(place.pathname);
     } catch {
         return; // A malformed escape names no address of the old site.
     }
+    if (!path.startsWith(site.root)) return;
+    path = path.slice(site.root.length);
     const match = path.match(/^commit\/([0-9a-f]{7,40})(?:\/(.*))?$/) ||
         path.match(/^(v\d+\.\d+\.\d+)(?:\/(.*))?$/);
     if (!match || (match[1].startsWith('v') && !site.releases.includes(match[1]))) return;
