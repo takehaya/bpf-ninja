@@ -195,7 +195,8 @@ function githubAnchors(texts) {
     function githubURL(ref) {
         const source = Object.hasOwn(docsBook.sources, sourceKey) ? docsBook.sources[sourceKey] : '';
         if (!source) return new URL(github + 'tree/' + ref);
-        const here = ref === commit;
+        // A typed hash may be the start of this book's commit.
+        const here = /^[0-9a-f]{7,40}$/.test(ref) && commit.startsWith(ref);
         // At another revision a front page opens its folder: GitHub shows the
         // folder's README, and many revisions have the folder but no README.
         const front = !here && ['index.html', 'intro.html'].includes(sourceKey);

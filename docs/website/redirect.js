@@ -16,16 +16,17 @@ function redirectToGitHub(site, place) {
     const match = path.match(/^commit\/([0-9a-f]{7,40})(?:\/(.*))?$/) ||
         path.match(/^(v\d+\.\d+\.\d+)(?:\/(.*))?$/);
     if (!match || (match[1].startsWith('v') && !site.releases.includes(match[1]))) return;
-    const [, ref, rest = ''] = match;
-    const page = rest.match(/^(ja|en)(?:\/(.*))?$/);
-    let source;
+    const ref = match[1];
+    let rest = '';
     try {
-        const book = page ? site.pages[page[1]] : {};
-        const name = page ? decodeURIComponent(page[2] || '') || 'index.html' : '';
-        if (Object.hasOwn(book, name)) source = book[name];
+        rest = decodeURIComponent(match[2] || '');
     } catch {
         // A malformed escape names no page; open the tree.
     }
+    const page = rest.match(/^(ja|en)(?:\/(.*))?$/);
+    const book = page && site.pages[page[1]] || {};
+    const name = page && page[2] || 'index.html';
+    const source = page && Object.hasOwn(book, name) ? book[name] : '';
     if (!source) return place.replace(site.repo + '/tree/' + ref);
     const kind = source.endsWith('/') ? '/tree/' : '/blob/';
     place.replace(site.repo + kind + ref + '/' + source.replace(/\/$/, '') + place.hash);
