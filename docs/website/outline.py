@@ -120,7 +120,7 @@ def parse_outline(src_root: Path, lang: str) -> Outline:
 
 
 def parse_text(text: str, lang: str, exists: Callable[[str], bool]) -> Outline:
-    """Read a book outline from either the checkout or an archived Git blob."""
+    """Read a book outline from its text. exists says whether a page's file exists."""
     name = OUTLINE_FILES[lang]
     lines = text.splitlines()
     book_title = DEFAULT_TITLES[lang]

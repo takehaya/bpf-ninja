@@ -120,7 +120,7 @@ endif
 FIGURES_IMAGE ?= bpf-ninja-figures:bookworm
 SITE_IMAGE ?= bpf-ninja-site:bookworm
 # The site has a Japanese book in build/site/ja/ and an English book in
-# build/site/en/. SITE_VERSIONS=1 includes releases and commit permalinks.
+# build/site/en/. SITE_VERSIONS=1 also builds the newest release tags.
 # Both modes inspect HEAD. In Docker this mounts the git
 # directory read-only, at its own path so that a linked worktree also finds it.
 SITE_VERSIONS ?=
@@ -141,7 +141,7 @@ figures-local: ## Compile docs/figures/tikz/*.tex to docs/figures/svg/*.svg usin
 site-image: ## Build the Docker image for generating the mdBook documentation site
 	"$(DOCKER)" build --platform linux/amd64 -f docs/website/Dockerfile -t "$(SITE_IMAGE)" docs/website
 
-site: site-image ## Build the mdBook documentation site into build/site/ in Docker (SITE_VERSIONS=1 adds tags and commit history)
+site: site-image ## Build the mdBook documentation site into build/site/ in Docker (SITE_VERSIONS=1 adds release tags)
 	@mkdir -p build
 	"$(DOCKER)" run --rm --network none --user "$$(id -u):$$(id -g)" \
 	  -e MDBOOK_SITE_URL \
@@ -150,7 +150,7 @@ site: site-image ## Build the mdBook documentation site into build/site/ in Dock
 	  $(if $(SITE_GIT_DIR),-v "$(SITE_GIT_DIR):$(SITE_GIT_DIR):ro") \
 	  "$(SITE_IMAGE)" python3 docs/website/build.py $(SITE_BUILD_FLAGS)
 
-site-local: ## Build the mdBook documentation site into build/site/ using local mdbook (SITE_VERSIONS=1 adds tags and commit history)
+site-local: ## Build the mdBook documentation site into build/site/ using local mdbook (SITE_VERSIONS=1 adds release tags)
 	python3 docs/website/build.py $(SITE_BUILD_FLAGS)
 
 site-serve: ## Serve build/site/ locally on http://localhost:8000/

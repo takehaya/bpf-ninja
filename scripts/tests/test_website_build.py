@@ -17,6 +17,7 @@ if str(WEBSITE_DIR) not in sys.path:
     sys.path.insert(0, str(WEBSITE_DIR))
 
 import build  # noqa: E402
+import outline  # noqa: E402
 
 
 class TestWebsiteBuild(unittest.TestCase):
@@ -233,81 +234,167 @@ class TestVersionHistory(unittest.TestCase):
             tags = build.history.releases(root)
             self.assertEqual(list(tags.items()), [("v0.10.0", second), ("v0.9.0", first)])
 
-    def test_snapshot_reads_only_regular_approved_articles_at_requested_sha(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            docs = root / "docs/ja"
-            docs.mkdir(parents=True)
-            guide = docs / "handtest.md"
-            guide.write_text("first")
-            (docs / "extra.md").write_text("unlisted")
-            (docs / "alias.md").symlink_to("extra.md")
-            build.history.git(root, "init", "-q")
-            build.history.git(root, "add", "docs")
-            build.history.git(root, "-c", "user.name=Test", "-c", "user.email=docs@example.org",
-                              "commit", "-qm", "initial")
-            guide.write_text("second")
-            self.assertEqual(build.history.snapshot(root, "HEAD", {"docs/ja/handtest.md", "docs/ja/alias.md"}),
-                             {"docs/ja/handtest.md": build.history.git(root, "rev-parse", "HEAD:docs/ja/handtest.md")})
+    def test_page_sources_name_the_file_each_page_shows(self):
+        ja = build.sitepages.page_sources(build.parse_outline(ROOT, "ja"))
+        en = build.sitepages.page_sources(build.parse_outline(ROOT, "en"))
+        self.assertEqual(ja["intro.html"], "docs/ja/README.md")
+        self.assertEqual(ja["index.html"], "docs/ja/README.md")
+        self.assertEqual(en["capture-lifecycle.html"], "docs/capture-lifecycle.md")
+        self.assertEqual(ja["handtest.html"], "docs/ja/handtest.md")
+        self.assertEqual(en["part1-ch3.html"], "docs/OUTLINE.en.md")
+        self.assertEqual(ja["part1-ch3.html"], "docs/OUTLINE.md")
+        self.assertNotIn("print.html", ja)
 
-    def test_nested_permalink_and_short_redirect(self):
-        sha = "0123456789" * 4
-        pages = {
-            "intro.html": ("Home", "docs/ja/README.md", "intro"),
-            "cli/capture.html": ("<Capture>", "docs/ja/cli/capture.md", "article"),
-        }
-        with tempfile.TemporaryDirectory() as tmp:
-            site = Path(tmp)
-            build.history.write_reader(site, f"commit/{sha}", sha, sha, {"books": {"ja": pages}},
-                                       "history/reader.js", True)
-            url = f"commit/{sha}/ja/cli/capture.html"
-            page = (site / url).read_text()
-            self.assertIn('src="../../../../history/reader.js"', page)
-            self.assertIn('href="../../../../ja/css/variables.css"', page)
-            self.assertIn(f'data-commit="{sha}"', page)
-            self.assertIn('&lt;Capture&gt;', page)
-            self.assertIn(f"/blob/{sha}/docs/ja/cli/capture.md", page)
-            alias = (site / f"commit/{sha[:8]}/ja/cli/capture.html").read_text()
-            self.assertIn(f"../../../{sha}/ja/cli/capture.html", alias)
-            self.assertIn("location.hash", alias)
-            self.assertTrue((site / f"commit/{sha}/ja/index.html").is_file())
+    def test_page_sources_leave_out_stubs(self):
+        text = """# Book outline
+[Home](docs/en/README.md)
+## Part 1: Usage
+- [Present](docs/en/present.md) | here
+- [Missing](docs/en/missing.md) | not yet
+"""
+        book = outline.parse_text(text, "en", lambda path: "missing" not in path)
+        self.assertEqual(build.sitepages.page_sources(book), {
+            "intro.html": "docs/en/README.md", "index.html": "docs/en/README.md",
+            "present.html": "docs/en/present.md",
+        })
+
+    def test_old_front_pages_open_their_folder(self):
+        sources = {"intro.html": "docs/en/README.md", "index.html": "docs/en/README.md",
+                   "overview.html": "docs/en/cli/README.md"}
+        self.assertEqual(build.sitepages.redirect_sources(sources), {
+            "intro.html": "docs/en/", "index.html": "docs/en/", "overview.html": "docs/en/cli/README.md",
+        })
+
+    def test_chapter_pages_find_their_outline_heading(self):
+        for lang, path in outline.OUTLINE_FILES.items():
+            with self.subTest(lang=lang):
+                book = build.parse_outline(ROOT, lang)
+                found = build.sitepages.outline_headings(book, (ROOT / path).read_text())
+                for chapter in book.chapters():
+                    position = found["chapters"][chapter.staged_path[:-3] + ".html"]
+                    self.assertEqual(found["headings"][position].strip(), chapter.title)
 
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
-    def test_archive_applies_one_theme_before_loading_the_reader(self):
-        page = build.history.entry("ja", "handtest.html", "v0.34.2", "a" * 40, "Test",
-                                   "docs/ja/handtest.md", "../", "history/reader.js")
+    def test_chapter_anchor_keeps_the_space_before_a_comment(self):
+        # GitHub's renderer gives these headings the anchors below.
+        text = """# Book outline
+[Home](docs/en/README.md)
+## Part 1: Usage
+### Kunai guides <!-- page: part1-ch3 -->
+### Plain
+"""
+        book = outline.parse_text(text, "en", lambda path: True)
+        found = build.sitepages.outline_headings(book, text)
+        self.assertEqual(found["chapters"], {"part1-ch3.html": 2, "part1-ch2.html": 3})
+        script = "const docsBook = {};\n" + (WEBSITE_DIR / "version-switcher.js").read_text()
         subprocess.run(["node", "-e", r"""
-const assert = require('assert').strict;
-const head = require('fs').readFileSync(0, 'utf8').split('<script defer')[0];
-const init = head.match(/<script>([\s\S]*?)<\/script>/)[1];
-function check(dark, saved, expected) {
-    const classes = new Set(head.match(/<html [^>]*class="([^"]*)"/)[1].split(' '));
-    const classList = {add: (...names) => names.forEach(name => classes.add(name))};
-    require('vm').runInNewContext(init, {
-        document: {documentElement: {classList}}, window: {},
-        matchMedia: () => ({matches: dark}),
-        localStorage: {getItem: key => key === 'mdbook-theme' ? saved : null},
-    });
-    const themes = ['light', 'rust', 'coal', 'navy', 'ayu'];
-    assert.deepEqual(themes.filter(name => classes.has(name)), [expected]);
+const assert = require('node:assert/strict');
+const [script, headings] = require('node:fs').readFileSync(0, 'utf8').split('\0');
+const context = {document: {querySelector: () => null}};
+require('node:vm').runInNewContext(script, context);
+assert.deepEqual(Array.from(context.githubAnchors(JSON.parse(headings))),
+    ['book-outline', 'part-1-usage', 'kunai-guides-', 'plain']);
+"""], input=script + "\0" + json.dumps(found["headings"]), text=True, check=True)
+
+    def test_retired_guides_keep_their_published_paths(self):
+        pages = build.history.legacy_pages()
+        self.assertEqual(pages["ja"]["cli/overview.html"], "docs/ja/cli/README.md")
+        self.assertEqual(pages["en"]["inject-walkthrough.html"], "docs/en/inject-walkthrough.md")
+
+    def test_not_found_page_runs_the_redirect_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / "404.html").write_text("<!DOCTYPE HTML>\n<html><head><title>x</title></head></html>")
+            build.sitepages.write_not_found(site, "function redirectToGitHub(site) {}\n",
+                                            {"root": "/bpf-ninja/", "pages": {"ja": {"a</script>": "b"}}})
+            page = (site / "404.html").read_text()
+            self.assertTrue(page.startswith("<!DOCTYPE HTML>\n<html><head>\n<script>\nfunction redirectToGitHub"))
+            self.assertIn('redirectToGitHub({"root":"/bpf-ninja/","pages":{"ja":{"a<\\/script>":"b"}}});', page)
+            self.assertEqual(page.count("</script>"), 1)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_not_found_page_sends_old_addresses_to_github(self):
+        script = (WEBSITE_DIR / "redirect.js").read_text()
+        subprocess.run(["node", "-e", r"""
+const assert = require('node:assert/strict');
+const context = {};
+require('node:vm').runInNewContext(require('node:fs').readFileSync(0, 'utf8'), context);
+const repo = 'https://github.com/takehaya/bpf-ninja';
+const site = {
+    root: '/bpf-ninja/', repo, releases: ['v0.20.0'],
+    pages: {
+        ja: {'intro.html': 'docs/ja/', 'index.html': 'docs/ja/',
+             'cli/capture.html': 'docs/ja/cli/capture.md'},
+        en: {'handtest.html': 'docs/en/handtest.md', 'index.html': 'docs/en/'},
+    },
+};
+function go(pathname, hash = '') {
+    let target = null;
+    context.redirectToGitHub(site, {pathname, hash, replace: url => { target = url; }});
+    return target;
 }
-check(true, null, 'navy');
-check(false, null, 'light');
-check(true, 'unknown', 'navy');
-for (const theme of ['light', 'rust', 'coal', 'navy', 'ayu']) check(theme === 'light', theme, theme);
-"""], input=page, text=True, check=True)
+const sha = '5903107f5b9d58d36b6c36f0414333a6abd07ecc';
+assert.equal(go('/bpf-ninja/commit/5903107f/en/handtest.html', '#prerequisites'),
+    repo + '/blob/5903107f/docs/en/handtest.md#prerequisites');
+assert.equal(go('/bpf-ninja/commit/' + sha + '/ja/cli/capture.html'),
+    repo + '/blob/' + sha + '/docs/ja/cli/capture.md');
+assert.equal(go('/bpf-ninja/commit/5903107f/ja/'), repo + '/tree/5903107f/docs/ja');
+assert.equal(go('/bpf-ninja/commit/5903107f/ja/intro.html', '#x'), repo + '/tree/5903107f/docs/ja#x');
+assert.equal(go('/bpf-ninja/commit/5903107f/en'), repo + '/tree/5903107f/docs/en');
+assert.equal(go('/bpf-ninja/commit/5903107f/'), repo + '/tree/5903107f');
+assert.equal(go('/bpf-ninja/commit/5903107f'), repo + '/tree/5903107f');
+assert.equal(go('/bpf-ninja/commit/5903107f/ja/print.html', '#x'), repo + '/tree/5903107f');
+assert.equal(go('/bpf-ninja/commit/5903107f/en/constructor'), repo + '/tree/5903107f');
+assert.equal(go('/bpf-ninja/commit/5903107f/en/%E0%A4%A'), null);
+assert.equal(go('/bpf-ninja/commit/5903107f/%65n/%68andtest.html'), repo + '/blob/5903107f/docs/en/handtest.md');
+assert.equal(go('/bpf-ninja/commit/%35903107f/en/handtest.html'), repo + '/blob/5903107f/docs/en/handtest.md');
+assert.equal(go('/bpf-ninja/%76%30.20.0/'), repo + '/tree/v0.20.0');
+assert.equal(go('/%62pf-ninja/commit/5903107f/en/handtest.html', '#prerequisites'),
+    repo + '/blob/5903107f/docs/en/handtest.md#prerequisites');
+assert.equal(go('/%62pf-ninja/v0.20.0/'), repo + '/tree/v0.20.0');
+assert.equal(go('/bpf-ninja/commit/5903107f/history/abc.json'), repo + '/tree/5903107f');
+assert.equal(go('/bpf-ninja/v0.20.0/en/handtest.html', '#0-build'),
+    repo + '/blob/v0.20.0/docs/en/handtest.md#0-build');
+assert.equal(go('/bpf-ninja/v0.20.0/'), repo + '/tree/v0.20.0');
+// A release that is a book, a missing page of a book, and other addresses
+// keep the 404 page.
+assert.equal(go('/bpf-ninja/v0.35.0/en/missing.html'), null);
+assert.equal(go('/bpf-ninja/en/missing.html'), null);
+assert.equal(go('/bpf-ninja/commit/590310/en/handtest.html'), null);
+assert.equal(go('/bpf-ninja/commit/5903107G/en/handtest.html'), null);
+assert.equal(go('/bpf-ninja/commits.json'), null);
+assert.equal(go('/other/commit/5903107f/en/handtest.html'), null);
+"""], input=script, text=True, check=True)
 
-    def test_figure_markers_in_examples_remain_literal(self):
-        line = "![Example](../../figures/svg/test.svg){#fig:example}"
-        result = build.archive_markdown(f"{line}\n```sh\n{line}\n```\n", "ja")
-        self.assertEqual(result.count('<figure id="fig-example"'), 1)
-        self.assertIn(f"```sh\n{line}\n```", result)
-
-    def test_public_pages_follow_the_source_of_the_language(self):
-        paths = build.history.public_pages(ROOT)
-        self.assertEqual(paths["ja"]["docs/ja/README.md"], "intro.html")
-        self.assertEqual(paths["en"]["docs/capture-lifecycle.md"], "capture-lifecycle.html")
-        self.assertEqual(paths["ja"]["docs/ja/handtest.md"], paths["en"]["docs/en/handtest.md"])
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_permalink_anchors_follow_github(self):
+        # Expected anchors are those GitHub's renderer gave these headings.
+        script = "const docsBook = {};\n" + (WEBSITE_DIR / "version-switcher.js").read_text()
+        subprocess.run(["node", "-e", r"""
+const assert = require('node:assert/strict');
+const context = {document: {querySelector: () => null}};
+require('node:vm').runInNewContext(require('node:fs').readFileSync(0, 'utf8'), context);
+const cases = [
+    ['Test XDP capture manually', 'test-xdp-capture-manually'],
+    ['0. Build', '0-build'],
+    ['Part 1: fentry and fexit', 'part-1-fentry-and-fexit'],
+    ['5.5 any と all を展開する', '55-any-と-all-を展開する'],
+    ['Äpfel Über', 'äpfel-über'],
+    ['全角\u3000スペース', '全角スペース'],
+    ['A_b-c  double', 'a_b-c--double'],
+    ['x² Ⅻ ①', 'x-ⅻ-'],
+    ['--snaplen と -s（短縮形）', '--snaplen-と--s短縮形'],
+    ['foo', 'foo'],
+    ['foo', 'foo-1'],
+    ['foo-1', 'foo-1-1'],
+    ['Ｆｕｌｌ ＡＢＣ', 'ｆｕｌｌ-ａｂｃ'],
+    ['emoji 🎉 :tada: done', 'emoji--tada-done'],
+    ['a & b < c > "d" \'e\'', 'a--b--c--d-e'],
+    ['tab\there', 'tabhere'],
+    ['3.1 bpf_map ', '31-bpf_map-'],
+];
+assert.deepEqual(Array.from(context.githubAnchors(cases.map(c => c[0]))), cases.map(c => c[1]));
+"""], input=script, text=True, check=True)
 
     def test_kunai_chapters_keep_published_paths_in_both_books(self):
         for lang in ("ja", "en"):
@@ -328,7 +415,7 @@ for (const theme of ['light', 'rust', 'coal', 'navy', 'ayu']) check(theme === 'l
 
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
     def test_compiler_bookmarks_follow_the_selected_book(self):
-        # The section links are relative on main and absolute in the archive.
+        # A bookmark stays in the book it was opened in, on main or a release.
         script = (WEBSITE_DIR / "sidebar-fold.js").read_text()
         subprocess.run(["node", "-e", r"""
 const assert = require('node:assert/strict');
@@ -352,7 +439,7 @@ function check(root, hash, expected, split = true) {
     assert.equal(target, expected ? root + expected + '.html?test=1' + page.hash : undefined);
 }
 const ja = 'https://example.org/bpf-ninja/ja/';
-const en = 'https://example.org/bpf-ninja/commit/12345678/en/';
+const en = 'https://example.org/bpf-ninja/v0.35.0/en/';
 check(ja, '55-any-と-all-を展開する', 'dsl-conditions');
 check(en, '55-expand-any-and-all', 'dsl-conditions');
 check(en, 'mechanism-8-a-region-counted-by-parsercounter', 'dsl-walk');
@@ -369,7 +456,7 @@ check(en, '55-expand-any-and-all', null, false);
 ### Second <!-- page: part1-ch1 -->
 """
         with self.assertRaisesRegex(ValueError, "Duplicate chapter path.*part1-ch1"):
-            build.history.parse_text(text, "en", lambda path: True)
+            outline.parse_text(text, "en", lambda path: True)
 
 
 if __name__ == "__main__":
