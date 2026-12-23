@@ -90,8 +90,9 @@ Because multiple `pkt_len()` calls can appear in one filter, it may modify only 
 | `HasSet(setName)` | Reports whether the host has a set of that name. |
 | `SlotFor(setName, fieldName)` | Returns the offset from R10 at which the key field is written, along with its size in bytes. `ok` is false when the set or the field does not exist. |
 
-The offset `SlotFor` returns must be closer to 0 than `KunaiStackTop`.
-The slot is written while the filter runs and read by the host after it finishes, so codegen reports an error if the method returns a slot in kunai's region.
+The slot `SlotFor` returns, from the offset for the returned size, must lie in the host range from -48 up to 0.
+It must be aligned to its size, or to 8 bytes for a 16-byte field, and must not share a byte with the slot of another key field.
+The slot is written while the filter runs and read by the host after it finishes, so codegen reports an error for any other slot.
 The size it returns must match the width of the packet field.
 §5.3 describes the value codegen writes to the slot.
 
@@ -312,10 +313,11 @@ This contract matches `Hook.PacketPrologue` in `internal/hook`, and [the capture
 
 This section shows how the host and kunai divide the stack.
 The boundary is `codegen.KunaiStackTop`, -56.
+Kunai's shallowest slot is the 8 bytes from -56, so the host range starts at -48.
 
 | Range | Owner | Use |
 |---|---|---|
-| Slots closer to 0 than -56 | host | Host values stay live while the filter runs. Kunai reaches them only through the instructions of the host-supplied `ActionFetcher` and the slots returned by `SetSlotResolver`. |
+| -48 to 0 | host | Host values stay live while the filter runs. Kunai reaches them only through the instructions of the host-supplied `ActionFetcher` and the slots returned by `SetSlotResolver`. |
 | -56 to -512 | kunai | Kunai uses this range while the filter runs. The layout is described in [the Kunai compiler pipeline, §4.4](dsl-codegen.md#44-check-the-stack-layout). |
 
 The host may use slots deeper than -56 temporarily, but only before the filter runs.

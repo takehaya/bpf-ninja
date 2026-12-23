@@ -284,10 +284,10 @@ func isConstantFalseCondition(c *ir.Condition) bool {
 const dslReject = "dsl_reject"
 
 // KunaiStackTop is the shallowest (closest-to-zero) R10 offset that
-// codegen ever writes or reads. Host wrappers may use any slot in
-// (KunaiStackTop, 0) for their own scratch (tracing args ptr,
-// metadata, etc.) without colliding with kunai. The current
-// allocations:
+// codegen ever writes or reads: the 8 bytes at KunaiStackTop are kunai's.
+// Host wrappers may use any slot in [KunaiStackTop+8, 0) for their own
+// scratch (tracing args ptr, metadata, etc.) without colliding with
+// kunai. The current allocations:
 //
 //   - kunai: arith spill at -56 .. -176 (16 slots × 8 bytes,
 //     maxArithDepth = 16). The 64-bit and 128-bit paths never
@@ -313,7 +313,7 @@ const dslReject = "dsl_reject"
 //     dispatch). Only the layers that need a
 //     slot take one, so 36 slots are available to a filter in total;
 //     planStack refuses a filter that needs more.
-//   - host: any subset of [-1, KunaiStackTop+1]. Across a DSL filter
+//   - host: any subset of [KunaiStackTop+8, 0) = [-48, 0). Across a DSL filter
 //     bpf-ninja keeps -8, -12 and -48 (the saved tracing args pointer)
 //     live and builds the DSL packet-set key in [-40, -24)
 //     (internal/program/setslots.go); the stack table in

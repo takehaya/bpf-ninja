@@ -375,21 +375,58 @@ func TestCompileInSetRejectsWidthMismatch(t *testing.T) {
 	}
 }
 
-func TestCompileInSetRejectsSlotInsideKunaiRegion(t *testing.T) {
-	// A host that hands back a slot in kunai's own stack range must be
-	// rejected — the extraction would be clobbered mid-filter.
-	caps := codegen.Capabilities{Lang: codegen.LangCaps{SetSlots: badSlot{}}}
-	_, err := Compile("eth/ipv4/udp/gtp[teid in @teids]", caps)
-	if err == nil || !strings.Contains(err.Error(), "kunai's stack region") {
-		t.Fatalf("expected kunai-region rejection, got %v", err)
+func TestCompileInSetRejectsSlotOutsideHostRegion(t *testing.T) {
+	// A slot sharing a byte with kunai's stack (the 8 bytes at
+	// KunaiStackTop and below), reaching past the frame, misaligned or of
+	// no store width must be rejected: the extraction would be clobbered
+	// mid-filter or refused by the verifier.
+	for _, c := range []struct {
+		off  int16
+		size int
+		want string
+	}{
+		{-200, 4, "outside the host stack region"},
+		{-56, 4, "outside the host stack region"},
+		{-52, 4, "outside the host stack region"},
+		{-2, 4, "outside the host stack region"},
+		{0, 4, "outside the host stack region"},
+		{8, 4, "outside the host stack region"},
+		{-46, 4, "not aligned"},
+		{-36, 8, "not aligned"},
+		{-40, 3, "must be 1, 2, 4, 8 or 16"},
+		{-48, 4, ""},
+		{-4, 4, ""},
+	} {
+		caps := codegen.Capabilities{Lang: codegen.LangCaps{SetSlots: slotAt{"teids": {c.off, c.size}}}}
+		_, err := Compile("eth/ipv4/udp/gtp[teid in @teids]", caps)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("slot %d size %d: %v", c.off, c.size, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("slot %d size %d: got %v, want %q", c.off, c.size, err, c.want)
+		}
 	}
 }
 
-// badSlot returns an offset inside kunai's stack region (<= KunaiStackTop).
-type badSlot struct{}
+func TestCompileInSetRejectsOverlappingSlots(t *testing.T) {
+	caps := codegen.Capabilities{Lang: codegen.LangCaps{SetSlots: slotAt{"a": {-36, 4}, "b": {-36, 4}}}}
+	_, err := Compile("eth/ipv4[src in @b]/udp/gtp[teid in @a]", caps)
+	if err == nil || !strings.Contains(err.Error(), "overlaps") {
+		t.Fatalf("expected overlapping-slot rejection, got %v", err)
+	}
+}
 
-func (badSlot) HasSet(name string) bool                            { return name == "teids" }
-func (badSlot) SlotFor(_, _ string) (off int16, size int, ok bool) { return -200, 4, true }
+// slotAt hands every key field of a set the one slot given for the set.
+type slotAt map[string]struct {
+	off  int16
+	size int
+}
+
+func (s slotAt) HasSet(name string) bool { _, ok := s[name]; return ok }
+func (s slotAt) SlotFor(set, _ string) (int16, int, bool) {
+	v, ok := s[set]
+	return v.off, v.size, ok
+}
 
 // sidSlot is a scalar 16-byte ipv6 set at -40 (a SID set). Like a real
 // scalar set, its lone key field is name-agnostic, so it matches any DSL

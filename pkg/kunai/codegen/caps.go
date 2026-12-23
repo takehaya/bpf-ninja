@@ -163,11 +163,12 @@ type PacketLenFetcher interface {
 // returns. kunai stays map-agnostic: the resolver returns only an R10
 // offset and width, never a map, FD, or BTF.
 //
-// The returned off MUST be in the host region (> KunaiStackTop, i.e.
-// closer to 0), because the extraction is written during the filter and
-// read after it; codegen rejects a slot inside kunai's own stack range.
-// size is the field width in bytes (1/2/4/8). ok is false for an unknown
-// set or a field the set's key does not contain.
+// The returned slot [off, off+size) MUST lie in the host region
+// [KunaiStackTop+8, 0), aligned to min(size, 8), and share no byte with
+// another key field's slot, because the extraction is written during the
+// filter and read after it; codegen rejects any other slot. size is the
+// field width in bytes (1/2/4/8, or 16 for a 16-byte field). ok is false
+// for an unknown set or a field the set's key does not contain.
 type SetSlotResolver interface {
 	SlotFor(setName, fieldName string) (off int16, size int, ok bool)
 	HasSet(setName string) bool
