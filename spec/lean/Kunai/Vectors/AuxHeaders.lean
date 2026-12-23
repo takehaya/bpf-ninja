@@ -737,6 +737,30 @@ vector ipv6AnyExts := {
 vector ipv6AllExts := {
   id := "ipv6-exts-all", ast := { layers := ipv6L, cond := some (.all (cmp extsIter .ne (k 1))) }, packet := twoExts,
   expected := .accept [], note := "D-031: all ranges over the 2 extracted entries (Go: the unroll skips entries past the push count)" }
+-- The bpf_loop walk reads every extension after the first: a cut or a
+-- malformed one there rejects, as the first does.
+vector ipv6SecondExtTruncated := {
+  id := "ipv6-ext-second-truncated", ast := { layers := [P "eth", P "ipv6"] },
+  packet := eth 0x86DD ++ ipv6 0 ++ ipv6Ext 60 ++ [6, 0, 0, 0], expected := .reject,
+  note := "the frame ends 4 bytes into the second extension" }
+vector ipv6SecondExtTailTruncated := {
+  id := "ipv6-ext-second-tail-truncated", ast := { layers := [P "eth", P "ipv6"] },
+  packet := eth 0x86DD ++ ipv6 0 ++ ipv6Ext 60 ++ (ipv6Ext 6 3).take 16, expected := .reject,
+  note := "hdr_ext_len 3 makes the second extension 32 bytes; the frame holds 16" }
+-- A slice of an entry field that starts or ends off a byte boundary reads
+-- the entry's own bytes, not a rounded-up window past them.
+def optsExt : Packet := [6, 0, 0xAB, 0xCD, 0xEF, 0x12, 0x34, 0x56]
+def extsOpts (i lo hi : Nat) : Arith := Arith.field ⟨[("ipv6", none), ("exts", some (.nat i)), ("_opts", some (.slice lo hi))]⟩
+vector ipv6ExtsOptsUnalignedFrameEnd := {
+  id := "ipv6-exts-opts-unaligned-slice-frame-end",
+  ast := { layers := [P "eth", P "ipv6"], cond := some (cmp (extsOpts 0 0 44) .eq (k 0xABCDEF12345)) },
+  packet := eth 0x86DD ++ ipv6 0 ++ optsExt, expected := .accept [],
+  note := "the frame ends with the extension; an 8-byte window from _opts would run 2 bytes past it" }
+vector ipv6ExtsOptsUnalignedSecond := {
+  id := "ipv6-exts-opts-unaligned-slice-second",
+  ast := { layers := ipv6L, cond := some (cmp (extsOpts 1 4 48) .eq (k 0xBCDEF123456)) },
+  packet := ipv6With 0 (ipv6Ext 60 ++ optsExt), expected := .accept [],
+  note := "the second entry is read off its walked address: the low 44 bits of its 6 option bytes" }
 
 -- SRv6 -----------------------------------------------------------------------
 
@@ -1096,6 +1120,14 @@ vector gtpExtLongFirst := {
 vector gtpExtLengthZero := {
   id := "gtp-ext-length-zero", ast := { layers := gtpL }, packet := gtpPkt (gtpHdr 4 ++ gtpOpt 0x85 ++ gtpExt 1 0 (extLength := 0)),
   expected := .reject, note := "ext_length 0 is below the 4-byte fixed part ⇒ malformed" }
+vector gtpSecondExtLengthZero := {
+  id := "gtp-ext-second-length-zero", ast := { layers := gtpL },
+  packet := gtpPkt (gtpHdr 4 ++ gtpOpt 0x85 ++ gtpExt 1 0x85 ++ gtpExt 1 0 (extLength := 0)), expected := .reject,
+  note := "ext_length 0 is malformed on an extension the bpf_loop walk reads too" }
+vector gtpSecondExtTruncated := {
+  id := "gtp-ext-second-truncated", ast := { layers := [P "eth", P "ipv4", P "udp", P "gtp"] },
+  packet := eth 0x0800 ++ ipv4 17 ++ udp 2152 2152 ++ gtpHdr 4 ++ gtpOpt 0x85 ++ gtpExt 1 0x85 ++ [1, 0], expected := .reject,
+  note := "the frame ends 2 bytes into the second extension" }
 vector gtpExtStack := {
   id := "gtp-ext-stack", ast := { layers := gtpL, cond := some (cmp gtpExt0 .eq (k 1)) }, packet := gtpPkt (gtpHdr 4 ++ gtpOpt 0x85 ++ gtpExt 1 0), expected := .accept [] }
 
@@ -1220,10 +1252,11 @@ def auxVectors : List Vector := [
   ipv6Hbh, ipv6TwoExts, ipv6ExtLong, ipv6ExtTooLong, ipv6ExtsIndex, ipv6ExtsIndex1, ipv6ExtsIndexAfterLong, ipv6ExtsAnyAfterLong, ipv6ExtsDynamicLong, ipv6ExtsDynamicLongSecond, ipv6ExtsDynamicLongAbsent, ipv6ExtsDynamicLongLast, ipv6ExtsDynamicLongLastMiss, ipv6ExtsDynamicLongBeyond, ipv6ExtsDynamicLongSlot, ipv6ExtsDynamicLongSlotAbsent,
   ipv6ExtsBracket, ipv6ExtsBracketAbsent, ipv6ExtsBracketLong, ipv6ExtsBracketDynamic, ipv6ExtsBracketIter, ipv6ExtsBracketInAbsent, ipv6ExtsBracketInLong, predInSetExtsWalked, predInSetExtsAbsent, typPredInSetExtsWidth, ipv6ExtsSliceLong, ipv6ExtsBracketSliceLong, gtpExtsBracket, gtpExtsBracketAbsent, gtpExtsBracketNone, gtpExtsBracketMixed, gtpExtsBracketMixedMiss, predInSetGtpExtsWalked, predInSetGeneveVni, ipv6ExtsIndexAbsent,
   ipv6NextHeaderWhere, ipv6NextHeaderBracket, altIPv6MemberWriteBack, altIPv6MemberWriteBackWhere, altIPv6MemberWriteBackMiss, ipv6FiveExts, ipv6SixExts, ipv6AnyExts, ipv6AllExts,
+  ipv6SecondExtTruncated, ipv6SecondExtTailTruncated, ipv6ExtsOptsUnalignedFrameEnd, ipv6ExtsOptsUnalignedSecond,
   srv6TruncatedFails, typSrv6NoValid, geneveVersionOne, srv6SegWideLit, srv6Chain, srv6Static, srv6Dynamic, srv6Any, srv6AnyEmptyLabel, srv6AnyEmptyLabelMiss, srv6AnySliceIPv4, srv6AnySliceIPv4Miss, srv6AnySliceMac, srv6AnySliceUnalignedMac, srv6AllSliceIPv4, srv6AllSliceMiddle, srv6AllSliceIPv4Miss, srv6All, srv6AllCidr, srv6IndexAbsent, srv6DynamicAtCount, srv6DynamicLast, srv6OptDynamicAtCount, srv6OptDynamicLast, srv6BracketIndexAbsent, srv6BracketIndex, srv6StaticSlice, srv6StaticSliceAbsent, srv6StaticSliceHigh, srv6StaticSliceArith, srv6StaticSliceNibble, srv6BracketSlice, srv6BracketSliceAbsent, srv6BracketInList, srv6BracketInListCidr, srv6BracketInListAbsent, srv6BracketInListRange, srv6BracketInListRangeMiss, srv6BracketUnalignedSliceMac, srv6BracketUnalignedSliceMacMiss, srv6BracketUnalignedSliceMacAbsent, srv6WhereUnalignedSliceMacNeAbsent, srv6WhereUnalignedSliceMacNotAbsent, srv6WhereUnalignedSliceMacDynamic, srv6WhereUnalignedSliceMacDynamicMiss, srv6WhereUnalignedSliceMac, srv6BracketSliceInListIPv4, srv6BracketSliceWide, srv6NineByteStatic, srv6NineByteDynamic, srv6NineByteDynamicMiss, srv6NineByteBracket, srv6BracketOrdered, srv6BracketOrderedBoundary, srv6BracketOrderedAbsent, typSrv6SliceIPv6Lit, typSrv6BracketSliceIPv6Lit, srv6SliceIPv4Lit, srv6SliceIPv4LitMiss, srv6SliceIPv4LitAbsent, srv6DynSliceIPv4Lit, srv6DynSliceIPv4LitNe, srv6DynSliceIPv4LitNeOther, srv6DynSliceMacLit, srv6BracketFullSliceIPv6Lit, srv6BracketSliceIPv4Lit, srv6OverCap, srv6OverCapAnyKept, srv6OverCapAnyDropped, srv6OverCapAll, srv6OverCapNotAll,
   srv6OverCapIndex, srv6OverCapLastEntry, srv6AtCapAll, srv6WithinScratch, srv6TcpPastScratch, srv6PastScratch, srv6TenSegs, srv6TwelveSegs, srv6OverstatedLastEntry,
   srv6OverCapAllOrTrue, srv6AbsentAllTrue, srv6AtCap,
-  gtpEightExts, gtpNineExts, gtpTenExts, gtpPlain, gtpOptExists, gtpOptAbsent, gtpOptField, gtpOptFieldAbsent, gtpExtDynamicIndex, gtpExtLongFirst, gtpExtLengthZero, gtpExtStack,
+  gtpEightExts, gtpNineExts, gtpTenExts, gtpPlain, gtpOptExists, gtpOptAbsent, gtpOptField, gtpOptFieldAbsent, gtpExtDynamicIndex, gtpExtLongFirst, gtpExtLengthZero, gtpSecondExtLengthZero, gtpSecondExtTruncated, gtpExtStack,
   ipv4RrStatic, ipv4RrAny, ipv4RrArith]
 
 end Kunai

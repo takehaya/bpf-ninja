@@ -2238,8 +2238,8 @@ func fieldRefByteOffset(ref *ir.FieldRef) (int, int, error) {
 // (geneve OVN ingress_port, bits 33..48) is read from its byte floor
 // through the smallest covering window, which slicePostAdjust narrows to
 // the field's bits; a slice of it counts from the same byte floor
-// (sliceBits). Such a window must stay inside the entry: the walk
-// proved only the entry's bytes, and past them may be past the packet.
+// (sliceBits). Every window must stay inside the entry: the walk proved
+// only the entry's bytes, and past them may be past the packet.
 func auxFieldWindow(ref *ir.FieldRef) (int, int, error) {
 	ref = splitBareField(ref)
 	aux := ref.Aux
@@ -2265,11 +2265,8 @@ func auxFieldWindow(ref *ir.FieldRef) (int, int, error) {
 			return 0, 0, fmt.Errorf("%w: aux field %s.%s.%s (bit-off %d, %d bits) needs a window over 8 bytes", ErrNotImplemented, ref.Layer.Spec.Name, aux.OutParam, ref.Field.Name, aux.FieldBitOff, aux.FieldBitWidth)
 		}
 	}
-	if fieldIntraByteBit(ref) != 0 || aux.FieldBitWidth%8 != 0 {
-		end := start + size
-		if aux.HeaderSize > 0 && end > aux.HeaderSize {
-			return 0, 0, fmt.Errorf("%w: aux field %s.%s.%s is read through bytes [%d,%d), past its %d-byte entry", ErrNotImplemented, ref.Layer.Spec.Name, aux.OutParam, ref.Field.Name, start, end, aux.HeaderSize)
-		}
+	if end := start + size; aux.HeaderSize > 0 && end > aux.HeaderSize {
+		return 0, 0, fmt.Errorf("%w: aux field %s.%s.%s is read through bytes [%d,%d), past its %d-byte entry", ErrNotImplemented, ref.Layer.Spec.Name, aux.OutParam, ref.Field.Name, start, end, aux.HeaderSize)
 	}
 	return start, size, nil
 }
@@ -2292,12 +2289,13 @@ func applySliceToOffset(ref *ir.FieldRef, off, size int) (int, int, error) {
 	byteEndExclusive := (hi + 7) / 8
 	cover := byteEndExclusive - lo/8
 	loadBytes := nextLDXSize(cover)
-	// A byte-aligned slice of 3, 5, 6 or 7 bytes in a field narrower than
-	// its rounded-up window (vxlan.vni[0:24], ipv6.exts[i]._opts[0:48])
-	// is read in its own bytes, as two chunks (fieldLoadChunks), like the
-	// unsliced field: the window would run past the field, and past a
-	// field ending its header or entry may be past the packet.
-	if fb := alignedFieldBytes(ref); isMultiChunkBytes(cover) && lo%8 == 0 && hi%8 == 0 && fb > 0 && fb < loadBytes {
+	// A slice covering 3, 5, 6 or 7 bytes of a field narrower than its
+	// rounded-up window (vxlan.vni[0:24], ipv6.exts[i]._opts[0:44]) is
+	// read in its own bytes, as two chunks (fieldLoadChunks), like the
+	// unsliced field, and emitFieldValue narrows the composed value: the
+	// window would run past the field, and past a field ending its header
+	// or entry may be past the packet.
+	if fb := alignedFieldBytes(ref); isMultiChunkBytes(cover) && fb > 0 && fb < loadBytes {
 		return off + lo/8, cover, nil
 	}
 	if loadBytes == 0 && cover == sliceSplitWindow && ref.Slice.Bits() <= 64 {
@@ -3189,8 +3187,8 @@ func scalarFieldWindow(ref *ir.FieldRef) (off, bytes int, err error) {
 // the caller appends emitFieldValue before anything else touches R2. A
 // slice straddling 9 bytes (sliceSplitsLoad) reads its first 8 into R3
 // as a DWord and the ninth into R2. A byte-aligned 3-, 5-, 6- or 7-byte
-// field (isMultiChunkBytes), or such a slice of a field too narrow for
-// the rounded-up window (applySliceToOffset), has no LDX of its own size
+// field (isMultiChunkBytes), or a slice covering that many bytes of a
+// field too narrow for the rounded-up window (applySliceToOffset), has no LDX of its own size
 // and a wider one would read past it, which for a field ending its
 // header or entry may be past the packet: its bytes are proved in bounds
 // once and read as two chunks (fieldLoadChunks), the trailing one into
@@ -3331,7 +3329,8 @@ func emitFieldValue(ref *ir.FieldRef, bytes int, size asm.Size) asm.Instructions
 		if tail != asm.Byte {
 			insns = append(insns, asm.HostTo(asm.BE, asm.R2, tail))
 		}
-		return append(insns, asm.Or.Reg(asm.R3, asm.R2))
+		insns = append(insns, asm.Or.Reg(asm.R3, asm.R2))
+		return append(insns, emitSliceShiftMask(ref, bytes)...)
 	}
 	var insns asm.Instructions
 	if bytes > 1 {
