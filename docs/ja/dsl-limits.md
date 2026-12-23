@@ -58,7 +58,7 @@ eth/ipv4/tcp capture tcp.flags, ipv4.dst  # ErrNotImplemented
 ## 8. capture の長さを推定する
 
 この節は `CaptureInfo` の値をコンパイル時に求める方法を説明します。
-どちらも `codegen/capture.go` の `computeCapture` が求めます。
+これらは `codegen/capture.go` の `computeCapture` が求めます。
 host が値をどう使うかは [host ABI リファレンス](host-abi-reference.md#52-captureinfo-を読む) にあります。
 
 ### 8.1 MaxCapLen を求める

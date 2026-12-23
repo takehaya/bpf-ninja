@@ -588,7 +588,7 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `repeated foo needs a dispatch constant under itself` | 2 回以上繰り返せる quantifier、つまり `+`、`*`、上限が 2 以上の `{n,m}` には self-dispatch が要ります。§5.3 と spec D-037 のとおり `KUNAI_FOO_FOO_*` を宣言します。self-dispatch が無い protocol には `?` までしか付けられません。 |
 | `alternation alts disagree on dispatch for "tcp"` | dispatch が alt 間で揃わないこと自体はかまいません。Field dispatch でない alt が混ざったときに出るので、全 alt に Field const を宣言します。 |
 | `parser machine P self-loop depth N exceeds cap M` / `multi-state self-loop depth N exceeds cap M` | `<SELF>_MAX_DEPTH` を下げます。既定は 8 です。1 状態の self-loop は 32 まで、TLV walk のような multi-state loop は反復が `MAX_DEPTH` + 1 回で上限が 64 なので、`MAX_DEPTH` は 63 までです。 |
-| `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` | 1 状態の self-loop が繰り返すのは extract と、自分自身・accept・reject への遷移だけです。accept のあとは次の layer の dispatch に任せます。ほかの状態へ抜けるループはどの形でも書けません。counter や `pkt.advance` には §7.7 の TLV walk か §7.8 の ParserCounter walk を使います。 |
+| `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` / `loops on itself on a lookahead key` | 1 状態の self-loop が繰り返すのは extract と、取り出したフィールドで選ぶ自分自身・accept・reject への遷移だけです。accept のあとは次の layer の dispatch に任せます。ほかの状態へ抜けるループはどの形でも書けません。counter や `pkt.advance` には §7.7 の TLV walk か §7.8 の ParserCounter walk を使います。 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` の反復は `<SELF>_MAX_DEPTH` 回で、上限は 32 です。`<SELF>_MAX_DEPTH` を下げるか、`foo{n,m}` で上限を明示します。 |
 
 ## 10. テストとチェックリスト

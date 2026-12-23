@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"math"
 	"os"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
@@ -49,6 +50,10 @@ func computeCapture(p *ir.Program, topWhere *ir.Condition) (CaptureInfo, *ir.Con
 			length, err := captureLength(c, p)
 			if err != nil {
 				return CaptureInfo{}, nil, withPos(err, c.Pos)
+			}
+			// A host may hold the length in 32 bits.
+			if length > math.MaxInt32 {
+				return CaptureInfo{}, nil, withPos(fmt.Errorf("capture length %d is too large", length), c.Pos)
 			}
 			if c.Kind == ast.CapAll {
 				info.CaptureAll = true

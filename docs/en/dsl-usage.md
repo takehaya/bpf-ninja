@@ -359,9 +359,9 @@ eth/ipv4/udp/gtp/ipv4/udp where
 
 The second term holds only when `gtp.exts[0]` is 4 bytes. The `gtp` parser (`pkg/kunai/protocols/gtp.p4`) has the following limits:
 
-- The parser always reads the fourth byte of each extension as `next_ext` and uses it to decide whether to continue. In TS 29.281, Next Extension Header Type is the last byte, so after an extension longer than 4 bytes this mapping breaks. The walk may stop early or read into the inner packet, causing a filter with layers after `gtp` not to match.
+- The parser always reads the fourth byte of each extension as `next_ext` and uses it to decide whether to continue. In TS 29.281, Next Extension Header Type is the last byte, so after an extension longer than 4 bytes this mapping breaks. The walk may stop early or read into the inner packet, and a filter with layers after `gtp` does not match. Nor does one ending at `gtp` if the next extension read is cut or has `ext_length` 0.
 - `gtp.exts` holds at most 9 extensions. A filter with layers after `gtp` never matches a packet with 10 or more extensions. In a filter that ends at `gtp`, the tenth and later extensions are omitted from `gtp.exts`.
-- A filter with layers after `gtp` also never matches a packet whose extension list runs past the first 512 bytes.
+- No filter matches a packet whose extension list runs past the first 512 bytes. None matches one whose second or later extension is cut by the end of the packet or has `ext_length` 0.
 
 ##### Conditions that read multiple TCP options
 

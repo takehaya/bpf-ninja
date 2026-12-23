@@ -198,7 +198,7 @@ bpf-ninja は `DefaultCapLen = 1500` を使い、1500 byte までのフレーム
 節の省略は `capture all` の糖衣構文です。
 ringbuf 確保量を絞ってスループットを高めたい場合は、`capture headers` で明示的にオプトインするか、ホスト CLI の `--snaplen` でサイズを小さくします。
 
-`CaptureAll` は、`capture all` 節がほかの節と並んでいるときに立ちます。このとき `MaxCapLen` はほかの節の最大値です。
+`CaptureAll` は、フィルタに `capture all` 節があるときに立ちます。このとき `MaxCapLen` はほかの節の最大値で、ほかの節がなければ 0 です。
 ホストは自身の既定値か、それより長ければ `MaxCapLen` を capture します。`capture all capture headers` を 54 B に縮めてはいけません。
 
 `FilterMinPrefix` は、コンパイル済みフィルタがパケットから読む最大バイトオフセットです。

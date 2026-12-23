@@ -92,7 +92,9 @@ The copy count is clamped to `StackPushBound` for push-counted stacks, and to th
 The bpf_loop method passes the stack capacity as the upper bound on the iteration count.
 It uses the ctx `offset` field as the result flag, which the main instructions set to 0 before the call.
 The callback sets the flag to 1 on a matching element for `any`, and on a non-matching element for `all`.
-After the call, `any` jumps to the failure label if the flag is 0, and `all` jumps to it if the flag is not 0.
+It sets 2 for an element or a stack's count byte past the packet, and the main instructions then reject the packet.
+An option length byte past the packet gives an empty stack.
+After the call, `any` jumps to the failure label if the flag is 0, and `all` jumps to it if the flag is 1.
 
 A stack with a capacity above `bpfLoopChainCap`, 32, uses static expansion, bounded by the maximum representable runtime element count.
 For a stack inside an option, the main instructions check the option's position; if the option is absent, they leave the flag at 0 and skip the loop.

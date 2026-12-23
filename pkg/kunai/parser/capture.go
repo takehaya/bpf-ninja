@@ -144,12 +144,12 @@ func (p *parser) parseOptionalPlusInt() (extra int, hadPlus bool, err error) {
 }
 
 // captureInt is a capture length literal as an int, at most
-// math.MaxInt32: a larger one could turn negative as an int. Added to a
-// header prefix it still fits a 64-bit int, and the host refuses a length
-// it cannot record (bpf-ninja: over 65535).
+// math.MaxInt32: a larger one could turn negative as an int. codegen
+// bounds the total the same way, and the host refuses a length it cannot
+// record (bpf-ninja: over 65535).
 func (p *parser) captureInt(tok lexer.Token) (int, error) {
 	if tok.Int > math.MaxInt32 {
-		return 0, p.errorf(tok.Pos, "capture length %d is too large (max %d)", tok.Int, math.MaxInt32)
+		return 0, p.errorf(tok.Pos, "capture length %d is too large", tok.Int)
 	}
 	return int(tok.Int), nil
 }

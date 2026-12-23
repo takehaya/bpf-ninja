@@ -135,8 +135,12 @@ trailer の中身は field として読めません。
 ### Mechanism 3 で 1 つの state が自分に戻る loop を回す
 
 1 回目の反復は main の命令列にあり、`emitSelfLoop` が残りの反復の callback を作ります。
-callback は state の本体と遷移を生成し、自分に戻る遷移では 0 を返して継続し、それ以外では 1 を返して終了します。
-loop の後ろは done landing へ跳びます。
+callback は state の extract と遷移を生成します。
+自分に戻る遷移では 0 を返して継続し、accept では 1 を返します。
+reject、パケットの末尾で切れた header、不正な長さでは、ctx の `offset` に -1 を書いて 1 を返します。
+
+loop の後ろでは、cursor が `ScratchBufSize` を超えていれば main の命令列がパケットを reject し、そうでなければ done landing へ跳びます。
+ほかの state へも遷移する self-loop、counter 操作や `pkt.advance` を持つ self-loop、lookahead で select する self-loop はコンパイルできません (`ErrNotImplemented`)。
 
 ### Mechanism 4 で aux header の stack を読む
 

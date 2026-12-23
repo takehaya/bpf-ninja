@@ -20,6 +20,15 @@ func (c *pmCtx) emitSelfLoop(state *vocab.ParseState, stateIdx int) (asm.Instruc
 	if len(state.Counters) > 0 || len(state.Advances) > 0 {
 		return nil, nil, fmt.Errorf("%w: parser-machine state %q of %s loops on itself with counter operations or pkt.advance, which the bpf_loop walk does not replay", ErrNotImplemented, state.Name, c.spec.Name)
 	}
+	// A lookahead past the packet takes the select's default arm (spec
+	// D-033); the walk would reject the packet instead.
+	if sel := state.Trans.Select; sel != nil {
+		for _, k := range sel.Keys {
+			if k.Kind == vocab.SelectKeyLookahead {
+				return nil, nil, fmt.Errorf("%w: parser-machine state %q of %s loops on itself on a lookahead key, which the bpf_loop walk cannot read past the packet as the spec does", ErrNotImplemented, state.Name, c.spec.Name)
+			}
+		}
+	}
 	cbSym := c.selfLoopCbSym(stateIdx)
 	callback, err := c.emitSelfLoopCallback(state, stateIdx, cbSym)
 	if err != nil {

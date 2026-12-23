@@ -361,7 +361,7 @@ eth/ipv4/udp/gtp/ipv4/udp where
 
 - parser は長さによらず各 extension の 4 byte 目を `next_ext` として読み、次の extension へ進むかも決めます。TS 29.281 では末尾 byte にあるため、4 byte を超える extension の後ろでは対応が崩れ、walk が早く止まるか内側を読み進んで不一致になります。
 - `gtp.exts` に入る extension は 9 個までです。`gtp` の後ろに layer を書いた filter は、extension が 10 個以上ある packet にどの条件でも一致しません。`gtp` で終わる filter では、10 個目以降が `gtp.exts` に入らないだけです。
-- extension の列が先頭 512 byte を越える packet にも、`gtp` の後ろに layer を書いた filter は一致しません。
+- extension の列が先頭 512 byte を越える packet には、どの filter も一致しません。2 個目以降の extension がパケットの末尾で切れているか、`ext_length` が 0 の packet も同じです。
 
 ##### 複数の TCP option を参照する条件を書く
 

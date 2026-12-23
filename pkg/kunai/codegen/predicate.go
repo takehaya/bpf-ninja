@@ -492,8 +492,9 @@ type inSetKey struct {
 }
 
 // resolveInSetKey finds the host slot for pred's key field, rejecting a
-// host without set support, an unknown set or key field, a slot inside
-// kunai's stack region and a key field written twice.
+// host without set support, an unknown set or key field, a slot outside
+// the host stack range, misaligned or of no store width, a key field
+// written twice and a slot sharing bytes with another key field's.
 func resolveInSetKey(pred *ir.Predicate, pc *predCtx) (*inSetKey, error) {
 	if pc == nil || pc.sets == nil {
 		return nil, fmt.Errorf("%w: `in @%s` needs a host that supports set matching", ErrNotImplemented, pred.SetName)

@@ -167,8 +167,10 @@ type PacketLenFetcher interface {
 // [KunaiStackTop+8, 0), aligned to min(size, 8), and share no byte with
 // another key field's slot, because the extraction is written during the
 // filter and read after it; codegen rejects any other slot. size is the
-// field width in bytes (1/2/4/8, or 16 for a 16-byte field). ok is false
-// for an unknown set or a field the set's key does not contain.
+// key field's width, which must equal the packet field's key width: its
+// bytes rounded up to 1, 2, 4 or 8 (a 6-byte MAC is 8), or 16 for a
+// 16-byte field. ok is false for an unknown set or a field the set's key
+// does not contain.
 type SetSlotResolver interface {
 	SlotFor(setName, fieldName string) (off int16, size int, ok bool)
 	HasSet(setName string) bool

@@ -2269,6 +2269,8 @@ func auxFieldWindow(ref *ir.FieldRef) (int, int, error) {
 			return 0, 0, fmt.Errorf("%w: aux field %s.%s.%s (bit-off %d, %d bits) needs a window over 8 bytes", ErrNotImplemented, ref.Layer.Spec.Name, aux.OutParam, ref.Field.Name, aux.FieldBitOff, aux.FieldBitWidth)
 		}
 	}
+	// A guard: with slices of narrow fields read in their own bytes, no
+	// window of a bundled field passes its entry.
 	if end := start + size; aux.HeaderSize > 0 && end > aux.HeaderSize {
 		return 0, 0, fmt.Errorf("%w: aux field %s.%s.%s is read through bytes [%d,%d), past its %d-byte entry", ErrNotImplemented, ref.Layer.Spec.Name, aux.OutParam, ref.Field.Name, start, end, aux.HeaderSize)
 	}

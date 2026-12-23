@@ -409,10 +409,18 @@ func TestCompileInSetRejectsSlotOutsideHostRegion(t *testing.T) {
 }
 
 func TestCompileInSetRejectsOverlappingSlots(t *testing.T) {
-	caps := codegen.Capabilities{Lang: codegen.LangCaps{SetSlots: slotAt{"a": {-36, 4}, "b": {-36, 4}}}}
-	_, err := Compile("eth/ipv4[src in @b]/udp/gtp[teid in @a]", caps)
-	if err == nil || !strings.Contains(err.Error(), "overlaps") {
-		t.Fatalf("expected overlapping-slot rejection, got %v", err)
+	for _, c := range []struct {
+		expr  string
+		slots slotAt
+	}{
+		{"eth/ipv4[src in @b]/udp/gtp[teid in @a]", slotAt{"a": {-36, 4}, "b": {-36, 4}}},
+		// The second slot shares its bytes with the tail of the first.
+		{"eth[dst in @a]/ipv4/udp/gtp[teid in @b]", slotAt{"a": {-40, 8}, "b": {-36, 4}}},
+	} {
+		caps := codegen.Capabilities{Lang: codegen.LangCaps{SetSlots: c.slots}}
+		if _, err := Compile(c.expr, caps); err == nil || !strings.Contains(err.Error(), "overlaps") {
+			t.Errorf("%s: expected overlapping-slot rejection, got %v", c.expr, err)
+		}
 	}
 }
 
@@ -2237,6 +2245,7 @@ func TestCompileCaptureLengthTooLarge(t *testing.T) {
 		"eth/ipv4/tcp capture absolute 9223372036854775808",
 		"eth/ipv4/tcp capture tcp+4294967296",
 		"eth/ipv4/tcp capture absolute 2147483648",
+		"eth/ipv4/tcp capture headers+2147483647",
 	} {
 		if _, err := Compile(expr, codegen.Capabilities{}); err == nil || !strings.Contains(err.Error(), "too large") {
 			t.Errorf("%s: got %v, want a too-large error", expr, err)

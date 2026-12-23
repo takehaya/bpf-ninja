@@ -196,7 +196,7 @@ When the DSL omits the `capture` clause entirely, the value stays at zero and th
 The no-clause case is sugar for `capture all`.
 Users who want higher throughput from smaller ringbuf reservations must opt in with `capture headers`, or shrink the value via the host's CLI `--snaplen`.
 
-`CaptureAll` is set when a `capture all` clause sits next to other clauses; `MaxCapLen` then holds the largest of the others.
+`CaptureAll` is set when the filter has a `capture all` clause; `MaxCapLen` then holds the largest of the other clauses, 0 when there is none.
 The host should capture its default length, or `MaxCapLen` when that is longer: `capture all capture headers` must not shrink to 54 B.
 
 `FilterMinPrefix` is the maximum byte offset the compiled filter reads from the packet.

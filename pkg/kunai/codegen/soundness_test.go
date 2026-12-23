@@ -27,6 +27,15 @@ func TestEmitSelfLoopRejectsFailureAndTracksCursorBound(t *testing.T) {
 	if i < 0 || i+1 >= len(cb) || fmt.Sprint(cb[i]) != "MovImm dst: r0 imm: -1" || fmt.Sprint(cb[i+1]) != "StXMemDW dst: r2 src: r0 off: 0 imm: 0" {
 		t.Fatalf("self-loop callback has no reject block writing -1 to ctx.offset:\n%s", cb)
 	}
+	// Every bounds check of the walk (an extract or trail past the packet
+	// end in R5, the cursor past ScratchBufSize) goes to the reject block.
+	for _, ins := range cb {
+		end := ins.OpCode.Source() == asm.RegSource && ins.Src == asm.R5
+		window := ins.OpCode.Source() == asm.ImmSource && ins.Constant == ScratchBufSize
+		if ins.OpCode.JumpOp() == asm.JGT && (end || window) && !strings.HasSuffix(ins.Reference(), "_reject") {
+			t.Errorf("self-loop bounds check %v jumps to %s, want the reject block", ins, ins.Reference())
+		}
+	}
 	m := out.Main
 	i = slices.IndexFunc(m, func(ins asm.Instruction) bool { return ins.IsBuiltinCall() && ins.Constant == int64(asm.FnLoop) })
 	if i < 0 || i+4 >= len(m) {
@@ -38,8 +47,9 @@ func TestEmitSelfLoopRejectsFailureAndTracksCursorBound(t *testing.T) {
 }
 
 // TestEmitSelfLoopRefusesCountersAndAdvances pins that a self-looping
-// state with counter operations or pkt.advance is refused: the callback
-// replays only the extracts and the transition.
+// state with counter operations or pkt.advance is refused (the callback
+// replays only the extracts and the transition), and so is one selecting
+// on a lookahead (past the packet the spec takes the default arm).
 func TestEmitSelfLoopRefusesCountersAndAdvances(t *testing.T) {
 	specs, err := dslvocab.Bundled()
 	if err != nil {
@@ -49,6 +59,9 @@ func TestEmitSelfLoopRefusesCountersAndAdvances(t *testing.T) {
 	for _, st := range []*vocab.ParseState{
 		{Name: "parse_ent", Counters: []vocab.CounterOp{{}}},
 		{Name: "parse_ent", Advances: []vocab.AdvanceOp{{}}},
+		{Name: "parse_ent", Trans: vocab.TransitionOp{Kind: vocab.TransSelect, Select: &vocab.SelectOp{
+			Keys: []vocab.SelectKey{{Kind: vocab.SelectKeyLookahead}}, Default: vocab.StateAccept,
+		}}},
 	} {
 		if _, _, err := ctx.emitSelfLoop(st, 1); !errors.Is(err, ErrNotImplemented) {
 			t.Errorf("%+v: got %v, want ErrNotImplemented", st, err)
