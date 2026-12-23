@@ -419,7 +419,13 @@ func auxWalkCompare(load elemLoader, v *ast.Value, mismatchLabel string) (asm.In
 				return nil, fmt.Errorf("codegen: IPv4 CIDR prefix %d out of [0,32]", v.Prefix)
 			}
 			if v.Prefix == 0 {
-				return nil, nil // /0 matches every element
+				// /0 matches every element, so none is read: the elements
+				// below the count lie in the region the parser checked
+				// (srv6.p4's on_fault=fail). shortcut: a stack with no
+				// checked region would accept a cut stack here where any
+				// other literal rejects (auxWalkReject); read the
+				// element's last byte if such a vocabulary appears.
+				return nil, nil
 			}
 			maskBE := ipv4PrefixMaskBE(v.Prefix)
 			host := uint32(byteSwap(uint64(binary.BigEndian.Uint32(v.V4[:])&maskBE), 4))
