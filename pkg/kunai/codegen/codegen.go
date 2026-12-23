@@ -183,6 +183,10 @@ type CaptureInfo struct {
 	// MaxCapLen is the packet prefix length the wrapper should emit to
 	// the perf buffer. Zero preserves the caller default.
 	MaxCapLen int
+	// CaptureAll reports a `capture all` clause: the host captures the
+	// whole packet, which is its default length unless MaxCapLen, from
+	// the other clauses, is longer.
+	CaptureAll bool
 	// FilterMinPrefix is the smallest packet prefix (in bytes) the
 	// compiled filter actually reads to make its match decision. The
 	// tracing host (LoadEntry/LoadExit) uses this to size its
@@ -2276,9 +2280,9 @@ func auxFieldWindow(ref *ir.FieldRef) (int, int, error) {
 // size that covers the slice (exact for a byte-aligned slice of 1, 2,
 // 4 or 8 bytes) and kept inside the field when the field can hold it
 // (sliceWindowStart); the caller is responsible for emitting the
-// post-load shift + mask via slicePostAdjust. A byte-aligned slice of
-// 3, 5, 6 or 7 bytes whose field cannot hold the window is exact too
-// (below). Readers that compare whole bytes against a network literal
+// post-load shift + mask via slicePostAdjust. A slice covering 3, 5, 6
+// or 7 bytes whose field cannot hold the window is read in those bytes
+// instead (below). Readers that compare whole bytes against a network literal
 // use applyExactSlice instead: a rounded window would misreport a 6- or
 // 16-byte slice.
 func applySliceToOffset(ref *ir.FieldRef, off, size int) (int, int, error) {

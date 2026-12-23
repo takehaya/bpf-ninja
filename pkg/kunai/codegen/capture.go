@@ -14,9 +14,9 @@ import (
 // top-level where via AND. The merged condition replaces p.Where as
 // the filter gate, so the MVP treats "capture only when X" as
 // "filter to X". Multiple clauses take the max length (so no clause
-// is truncated), a `capture all` among them the whole packet, and AND
-// their wheres together; per-clause length semantics live on
-// captureLength.
+// is truncated) and AND their wheres together; a `capture all` among
+// them sets CaptureAll, so the host keeps at least its default length.
+// Per-clause length semantics live on captureLength.
 //
 // When no `capture` clause is present, the chain is treated as if the
 // user wrote `capture all` — MaxCapLen stays 0, which the host adapter
@@ -36,7 +36,6 @@ import (
 func computeCapture(p *ir.Program, topWhere *ir.Condition) (CaptureInfo, *ir.Condition, error) {
 	merged := topWhere
 	info := CaptureInfo{}
-	whole := false
 
 	if len(p.Captures) == 0 {
 		// No clause = `capture all` sugar. Leave MaxCapLen = 0 so the
@@ -52,7 +51,7 @@ func computeCapture(p *ir.Program, topWhere *ir.Condition) (CaptureInfo, *ir.Con
 				return CaptureInfo{}, nil, withPos(err, c.Pos)
 			}
 			if c.Kind == ast.CapAll {
-				whole = true
+				info.CaptureAll = true
 			}
 			if length > info.MaxCapLen {
 				info.MaxCapLen = length
@@ -63,9 +62,6 @@ func computeCapture(p *ir.Program, topWhere *ir.Condition) (CaptureInfo, *ir.Con
 		}
 	}
 
-	if whole {
-		info.MaxCapLen = 0
-	}
 	merged = foldBooleanConstantsForProgram(p, merged)
 
 	// FilterMinPrefix bounds the bytes the *filter* itself must read,
@@ -282,8 +278,9 @@ func inferMinCapLenFromWhere(p *ir.Program, where *ir.Condition) (int, error) {
 		}
 	}
 	ir.WalkConditionFieldRefs(where, visit)
-	// Bracket predicates read their fields too: a slice's load window
-	// can reach past the layer's header (`eth[src[12:44] == 5]`).
+	// Bracket predicates read their fields too: the load window of a
+	// slice of a field off a byte boundary can reach past the layer's
+	// header.
 	for _, l := range p.Layers {
 		for _, inst := range append([]*ir.LayerInstance{l}, l.Alternation...) {
 			for _, pred := range inst.Predicates {

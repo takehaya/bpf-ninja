@@ -207,8 +207,8 @@ xdp_entry	eth/ipv4/sctp[dport == 36412]	-	code=f3524a6b923367bd meta=5ee214e8b4c
 xdp_entry	eth/ipv4/sctp[dport == 38412]	-	code=bd49f29822f5d11e meta=5ee214e8b4c27377 main=92 cb=0
 xdp_entry	eth/ipv4/tcp	-	code=53e9dd4f863f24be meta=5ee214e8b4c27377 main=129 cb=0
 xdp_entry	eth/ipv4/tcp capture absolute 530	-	code=53e9dd4f863f24be meta=39e6ed4507d25505 main=129 cb=0
-xdp_entry	eth/ipv4/tcp capture all capture headers capture headers+16 capture absolute 32 capture ipv4+4 capture tcp	-	code=42bee4a8af37c28d meta=5ee214e8b4c27377 main=130 cb=0
-xdp_entry	eth/ipv4/tcp capture all where tcp.dport == 80 capture headers where tcp.dport == 1	-	code=965ea2278f4af419 meta=5ee214e8b4c27377 main=154 cb=0
+xdp_entry	eth/ipv4/tcp capture all capture headers capture headers+16 capture absolute 32 capture ipv4+4 capture tcp	-	code=42bee4a8af37c28d meta=20cfb7a18e76a800 main=130 cb=0
+xdp_entry	eth/ipv4/tcp capture all where tcp.dport == 80 capture headers where tcp.dport == 1	-	code=965ea2278f4af419 meta=eaba0a0732fdca28 main=154 cb=0
 xdp_entry	eth/ipv4/tcp capture headers	-	code=53e9dd4f863f24be meta=eaba0a0732fdca28 main=129 cb=0
 xdp_entry	eth/ipv4/tcp capture headers+8	-	code=53e9dd4f863f24be meta=4a0a2de42319aabe main=129 cb=0
 xdp_entry	eth/ipv4/tcp where ((((((((((tcp.sport + 1) - 2) * 3) / 4) % 5) & 255) | 1) ^ 2) << 1) >> 1) >= -7	-	code=6b06de9819cde1cc meta=5ee214e8b4c27377 main=191 cb=0
@@ -268,7 +268,7 @@ xdp_entry	eth/ipv4/tcp where ipv4.options.RR.addrs[0].addr == 167772169	-	code=a
 xdp_entry	eth/ipv4/tcp where ipv4.options.RR.addrs[1].addr == 10.0.0.10	-	code=808122364256b223 meta=5ee214e8b4c27377 main=187 cb=108
 xdp_entry	eth/ipv4/tcp where ipv4.options.valid and (tcp.options.valid and ((tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7)))	-	code=202dd2dda033ca0e meta=5ee214e8b4c27377 main=203 cb=254
 xdp_entry	eth/ipv4/tcp where ipv4.src == 10.0.0.1	-	code=18610f331362c92c meta=5ee214e8b4c27377 main=135 cb=0
-xdp_entry	eth/ipv4/tcp where ipv4.ttl == 64 capture all where tcp.dport == 80 capture headers where tcp.dport != 1	-	code=39bdff98562a7611 meta=5ee214e8b4c27377 main=162 cb=0
+xdp_entry	eth/ipv4/tcp where ipv4.ttl == 64 capture all where tcp.dport == 80 capture headers where tcp.dport != 1	-	code=39bdff98562a7611 meta=eaba0a0732fdca28 main=162 cb=0
 xdp_entry	eth/ipv4/tcp where not (ipv4.dst != 0.0.0.0/0)	-	code=e793fd7f1336885d meta=5ee214e8b4c27377 main=133 cb=0
 xdp_entry	eth/ipv4/tcp where not (tcp.dport == 80)	-	code=647e47073e50047d meta=5ee214e8b4c27377 main=144 cb=0
 xdp_entry	eth/ipv4/tcp where not (tcp.options.MSS.value == 1460)	-	code=4267f61830ccdf5f meta=5ee214e8b4c27377 main=178 cb=110
@@ -475,7 +475,7 @@ xdp_entry	eth/ipv4/vrrp[version == 3]	-	code=e9773da1ba26bf43 meta=5ee214e8b4c27
 xdp_entry	eth/ipv4/vrrp[vrid == 5, priority == 100, count == 7]	-	code=ef0ec60036920108 meta=5ee214e8b4c27377 main=98 cb=0
 xdp_entry	eth/ipv4/vrrp[vrid == 5]	-	code=d668cc1a4390686c meta=5ee214e8b4c27377 main=82 cb=0
 xdp_entry	eth/ipv4?	-	code=d2924cc13a42421a meta=5ee214e8b4c27377 main=66 cb=0
-xdp_entry	eth/ipv4@inner/tcp capture all capture headers capture headers+16 capture inner capture tcp+8 capture absolute 128 where tcp.dport == 80	-	code=b0fd88c427aa09b7 meta=5ee214e8b4c27377 main=142 cb=0
+xdp_entry	eth/ipv4@inner/tcp capture all capture headers capture headers+16 capture inner capture tcp+8 capture absolute 128 where tcp.dport == 80	-	code=b0fd88c427aa09b7 meta=da4e95417f298099 main=142 cb=0
 xdp_entry	eth/ipv4@ip/tcp capture ip	-	code=53e9dd4f863f24be meta=62e5651798acd4b3 main=129 cb=0
 xdp_entry	eth/ipv4@o+/tcp where o.ttl == 32	-	code=ef673a11acda57d4 meta=5ee214e8b4c27377 main=625 cb=0
 xdp_entry	eth/ipv4@outer/ipv4@inner/tcp where (inner.ttl == 64) and (outer.ttl == 32)	-	code=e0ca8b139b402c1d meta=5ee214e8b4c27377 main=217 cb=0

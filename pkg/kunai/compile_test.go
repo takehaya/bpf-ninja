@@ -2229,10 +2229,14 @@ func TestCompileCaptureHeadersPlusReportsLength(t *testing.T) {
 // math.MaxInt32 is refused instead of wrapping: headers+(2^64-1) used to
 // become headers-1.
 func TestCompileCaptureLengthTooLarge(t *testing.T) {
+	if _, err := Compile("eth/ipv4/tcp capture absolute 2147483647", codegen.Capabilities{}); err != nil {
+		t.Fatalf("absolute 2147483647: %v", err)
+	}
 	for _, expr := range []string{
 		"eth/ipv4/tcp capture headers+18446744073709551615",
 		"eth/ipv4/tcp capture absolute 9223372036854775808",
 		"eth/ipv4/tcp capture tcp+4294967296",
+		"eth/ipv4/tcp capture absolute 2147483648",
 	} {
 		if _, err := Compile(expr, codegen.Capabilities{}); err == nil || !strings.Contains(err.Error(), "too large") {
 			t.Errorf("%s: got %v, want a too-large error", expr, err)
@@ -2240,20 +2244,26 @@ func TestCompileCaptureLengthTooLarge(t *testing.T) {
 	}
 }
 
-// TestCompileCaptureAllKeepsWholePacket pins that `capture all` next to a
-// shorter clause still captures the whole packet (MaxCapLen 0, the host's
-// default), in either order.
+// TestCompileCaptureAllKeepsWholePacket pins that `capture all` next to
+// other clauses is reported as CaptureAll, in either order, while
+// MaxCapLen keeps the largest other clause: the host captures its default
+// length or that, whichever is longer.
 func TestCompileCaptureAllKeepsWholePacket(t *testing.T) {
-	for _, expr := range []string{
-		"eth/ipv4/tcp capture all capture headers",
-		"eth/ipv4/tcp capture headers capture all",
+	for _, c := range []struct {
+		expr string
+		max  int
+	}{
+		{"eth/ipv4/tcp capture all capture headers", 54},
+		{"eth/ipv4/tcp capture headers capture all", 54},
+		{"eth/ipv4/tcp capture all capture absolute 9000", 9000},
+		{"eth/ipv4/tcp capture all", 0},
 	} {
-		out, err := Compile(expr, codegen.Capabilities{})
+		out, err := Compile(c.expr, codegen.Capabilities{})
 		if err != nil {
-			t.Fatalf("%s: %v", expr, err)
+			t.Fatalf("%s: %v", c.expr, err)
 		}
-		if out.Capture.MaxCapLen != 0 {
-			t.Errorf("%s: MaxCapLen = %d, want 0", expr, out.Capture.MaxCapLen)
+		if !out.Capture.CaptureAll || out.Capture.MaxCapLen != c.max {
+			t.Errorf("%s: CaptureAll = %t, MaxCapLen = %d; want true, %d", c.expr, out.Capture.CaptureAll, out.Capture.MaxCapLen, c.max)
 		}
 	}
 }
@@ -3071,17 +3081,18 @@ func TestCompileBracketNestedOptionSpelling(t *testing.T) {
 	}
 }
 
-// TestCompileSliceWindowInFilterMinPrefix pins that the scratch prefix a
-// host copies covers a slice's load window, not only the slice:
-// eth.src[12:44] is read as 5 bytes from frame byte 7, through byte 11.
+// TestCompileSliceWindowInFilterMinPrefix pins that a slice of a narrow
+// field adds nothing past its layer to the scratch prefix: eth.src[12:44]
+// is read as 5 bytes, frame bytes 7 to 11, so the prefix is the 14-byte
+// header (it was 15 when an 8-byte window ran past the header).
 func TestCompileSliceWindowInFilterMinPrefix(t *testing.T) {
 	for _, expr := range []string{"eth where eth.src[12:44] == 5", "eth[src[12:44] == 5]"} {
 		out, err := Compile(expr, codegen.Capabilities{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := out.Capture.FilterMinPrefix; got != 0 && got < 12 {
-			t.Errorf("%s: FilterMinPrefix = %d; want 0 (full window) or at least 12", expr, got)
+		if got := out.Capture.FilterMinPrefix; got != 14 {
+			t.Errorf("%s: FilterMinPrefix = %d; want 14", expr, got)
 		}
 	}
 }

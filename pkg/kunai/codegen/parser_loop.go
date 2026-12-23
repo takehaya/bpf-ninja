@@ -16,6 +16,10 @@ func (c *pmCtx) emitSelfLoop(state *vocab.ParseState, stateIdx int) (asm.Instruc
 	if maxIter > bpfLoopChainCap {
 		return nil, nil, fmt.Errorf("%w: parser machine %s self-loop depth %d exceeds cap %d", ErrNotImplemented, c.spec.Name, maxIter, bpfLoopChainCap)
 	}
+	// The callback replays the state's extracts and transition only.
+	if len(state.Counters) > 0 || len(state.Advances) > 0 {
+		return nil, nil, fmt.Errorf("%w: parser-machine state %q of %s loops on itself with counter operations or pkt.advance, which the bpf_loop walk does not replay", ErrNotImplemented, state.Name, c.spec.Name)
+	}
 	cbSym := c.selfLoopCbSym(stateIdx)
 	callback, err := c.emitSelfLoopCallback(state, stateIdx, cbSym)
 	if err != nil {
@@ -1467,10 +1471,10 @@ func (c *pmCtx) emitCallbackTransition(t vocab.TransitionOp, fromState int, brea
 		if t.Target == fromState {
 			return asm.Instructions{asm.Ja.Label(continueLabel)}, nil
 		}
-		return nil, fmt.Errorf("%w: parser-machine self-loop %q transitions directly to state %d (only self, accept, or reject allowed)", ErrNotImplemented, c.spec.Name, t.Target)
+		return nil, c.selfLoopTargetErr(fromState, t.Target)
 	case vocab.TransSelect:
 		if isCounterIsZeroSelect(t.Select) {
-			if err := validateSelfLoopSelectTargets(t.Select, fromState, c.spec.Name); err != nil {
+			if err := c.validateSelfLoopSelectTargets(t.Select, fromState); err != nil {
 				return nil, err
 			}
 			return c.emitCounterIsZeroSelect(t.Select, func(target int) string {
@@ -1482,13 +1486,13 @@ func (c *pmCtx) emitCallbackTransition(t vocab.TransitionOp, fromState int, brea
 	return nil, fmt.Errorf("%w: parser-machine callback transition kind %d", ErrNotImplemented, t.Kind)
 }
 
-func validateSelfLoopSelectTargets(sel *vocab.SelectOp, fromState int, proto string) error {
+func (c *pmCtx) validateSelfLoopSelectTargets(sel *vocab.SelectOp, fromState int) error {
 	check := func(target int) error {
 		switch target {
 		case vocab.StateAccept, vocab.StateReject, fromState:
 			return nil
 		default:
-			return fmt.Errorf("%w: parser-machine self-loop %q targets non-terminal state %d (only self, accept, or reject allowed)", ErrNotImplemented, proto, target)
+			return c.selfLoopTargetErr(fromState, target)
 		}
 	}
 	for _, k := range sel.Cases {
@@ -1497,6 +1501,18 @@ func validateSelfLoopSelectTargets(sel *vocab.SelectOp, fromState int, proto str
 		}
 	}
 	return check(sel.Default)
+}
+
+// selfLoopTargetErr refuses a self-looping state that also transitions to
+// another state: the bpf_loop walk can only continue, accept or reject.
+func (c *pmCtx) selfLoopTargetErr(fromState, target int) error {
+	name := func(i int) string {
+		if c.machine != nil && i >= 0 && i < len(c.machine.States) {
+			return c.machine.States[i].Name
+		}
+		return fmt.Sprintf("#%d", i)
+	}
+	return fmt.Errorf("%w: parser-machine state %q of %s loops on itself and also transitions to state %q; a self-looping state may only target itself, accept or reject", ErrNotImplemented, name(fromState), c.spec.Name, name(target))
 }
 
 func callbackSelectTarget(target, fromState int, breakLabel, continueLabel, rejectLabel string) string {
@@ -1515,7 +1531,7 @@ func callbackSelectTarget(target, fromState int, breakLabel, continueLabel, reje
 // Self-target branches Ja continueLabel (return 0), StateAccept branches
 // Ja breakLabel (return 1), and StateReject branches Ja rejectLabel.
 func (c *pmCtx) emitCallbackSelect(sel *vocab.SelectOp, fromState int, breakLabel, continueLabel, rejectLabel string, addr selectAddr) (asm.Instructions, error) {
-	if err := validateSelfLoopSelectTargets(sel, fromState, c.spec.Name); err != nil {
+	if err := c.validateSelfLoopSelectTargets(sel, fromState); err != nil {
 		return nil, err
 	}
 	return c.emitSelectGeneric(sel, addr, func(target int) string {

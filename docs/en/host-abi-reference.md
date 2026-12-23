@@ -225,15 +225,17 @@ Codegen has already attached each callback's own `btf.Func` to its first instruc
 
 ### 5.2 Read CaptureInfo
 
-`CaptureInfo` has two values.
+`CaptureInfo` has the values below.
 [The Kunai compiler pipeline, §8](dsl-limits.md#8-estimate-the-capture-length) explains how they are computed.
 
 | Field | Meaning | When 0 |
 |---|---|---|
 | `MaxCapLen` | The length to copy from the packet and output, derived from the capture clause. | There is no capture clause, or it is `capture all`. The host uses its own default. |
 | `FilterMinPrefix` | The length of the start of the packet that the filter reads to decide. | The analysis gave up. The host copies the whole scratch window. |
+| `CaptureAll` | A `capture all` clause is present, so the host captures the whole packet: its own default length, or `MaxCapLen` when that is longer. | false: there is no `capture all` clause. |
 
 When `MaxCapLen` is 0, bpf-ninja uses `DefaultCapLen`, 1500 bytes, and `SnaplenOverride` from `--snaplen` takes precedence when set.
+With `CaptureAll`, bpf-ninja uses `DefaultCapLen` unless `MaxCapLen` is longer.
 The tracing path's `filterScanLen` uses `FilterMinPrefix`: it copies that length when the value is in the range 1 to 512, and 512 bytes otherwise.
 When `ObserverPrefetch` is true (`--observer-prefetch`), it always copies 512 bytes.
 The XDP native path does not copy the packet, so it does not use `FilterMinPrefix`.
@@ -256,7 +258,7 @@ For each slot it wrote, an `ExtractSlot` holds:
 The value written to the slot depends on the width of the field:
 
 - For a 1-, 2-, 4-, or 8-byte field, codegen reads network-order bytes from the packet, converts them with `asm.HostTo(asm.BE, ...)`, and stores the result in host byte order. `setmap.BuildKey` builds keys with `binary.NativeEndian`, so the two match.
-- For a 3-, 5-, 6-, or 7-byte field or byte-aligned slice, codegen zero-extends the value to 4 or 8 bytes in host byte order (`StoreSize` is 4 or 8). When a primary field has that many bytes left in its header, one load and shift suffice. Tail fields, aux fields, and slices use two exact-range loads and widen in a register.
+- A 3-, 5-, 6-, or 7-byte field, or a slice covering that many bytes, is zero-extended to 4 or 8 bytes in host byte order (`StoreSize` is 4 or 8). When a primary field has that many bytes left in its header, one load and shift suffice. Tail fields, aux fields, and slices use two exact-range loads and widen in a register.
 - For a 16-byte field, codegen writes the bytes as they are on the wire, in two stores of 8 bytes each.
 
 These cases are errors:

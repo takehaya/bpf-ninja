@@ -710,7 +710,9 @@ eth/ipv6[traffic_class[0:6] == 46]/tcp              # compile できる
 eth/ipv4/udp/geneve[ovn.ingress_port == 7]          # compile できる
 ```
 
-3 / 5 / 6 / 7 バイトの field (`vxlan.vni`、`pfcp.node.seq`、`eth.src` など) には、同じ幅のロード命令がありません。codegen はその field のバイトだけを 2 回のロードで読んで整数にします。field が header や aux entry の末尾にあっても、その外のバイトは読みません。bit-slice を書かなくても、bracket と `where` の比較、算術、`in [...]`、`in @set` にそのまま使えます。バイト境界に揃った 3 / 5 / 6 / 7 バイトの bit-slice も、スライスを覆う 4 / 8 バイトのロードが field に収まらないとき (`vxlan.vni[0:24]`、`ipv6.exts[0]._opts[0:48]`) は同じ読み方をします。
+3 / 5 / 6 / 7 バイトの field (`vxlan.vni`、`pfcp.node.seq`、`eth.src` など) には、同じ幅のロード命令がありません。codegen はその field のバイトだけを 2 回のロードで読んで整数にします。field が header や aux entry の末尾にあっても、その外のバイトは読みません。bit-slice を書かなくても、bracket と `where` の比較、算術、`in [...]`、`in @set` にそのまま使えます。
+
+3 / 5 / 6 / 7 バイトにまたがる bit-slice も、スライスを覆う 4 / 8 バイトのロードが field に収まらないとき (`vxlan.vni[0:24]`、`ipv6.exts[0]._opts[0:48]`) は同じ読み方をします。端点がバイト境界にない slice は、そのあと shift と mask で取り出します (`ipv6.exts[0]._opts[0:44]`、`eth.src[12:44]`)。
 
 次の 2 つは読み方が違いますが、結果は同じです。primary field への `in @set` は、4 / 8 バイトの窓が header に収まるとき (`vxlan.vni`、`eth.dst`)、その窓を 1 回のロードで読みます。bit-slice を付けない 48 bit の field は、bracket の比較と `in [...]` では MAC アドレスとして比べます。
 
@@ -744,7 +746,7 @@ bracket predicate の整数リテラルは 64 bit まで比べられます。`tc
 | `+`, `-` | ○ | ○ where 経路で、`field op const` と `field op field` の両方に対応します。キャリー / ボローはスタックを経由して渡します。 |
 | `*` | ○ | × D-035 のとおり、型エラーです。bit-slice で書きます。 |
 | `/`, `%`, `&`, `\|`, `^`, `<<`, `>>` | ○ | × D-035 のとおり、型エラーです。bit-slice か CIDR リテラルで書きます。 |
-| bit-slice `field[lo:hi]` | ○ 任意の bit 範囲を single LDX + bswap + shift+mask で読みます。9 バイトにまたがるときは LDX を 2 回使います。バイト境界に揃った 3 / 5 / 6 / 7 バイトの slice は、覆う 4 / 8 バイトのロードが field の終わりを越えるとき、slice のバイトだけを 2 回の LDX で読みます (§8.8)。 | ○ 端点がバイト境界に揃っているときに限り cmp できます。resolver が AND/OR-chain に desugar します。 |
+| bit-slice `field[lo:hi]` | ○ 任意の bit 範囲を single LDX + bswap + shift+mask で読みます。9 バイトにまたがるときは LDX を 2 回使います。3 / 5 / 6 / 7 バイトにまたがる slice は、覆う 4 / 8 バイトのロードが field の終わりを越えるとき、slice のバイトだけを 2 回の LDX で読みます (§8.8)。端点がバイト境界になければ、そのあと shift+mask します。 | ○ 端点がバイト境界に揃っているときに限り cmp できます。resolver が AND/OR-chain に desugar します。 |
 
 上の表の × は型エラー (resolver が拒否) です。型としては well-typed でも、codegen が命令を生成していない形 (65〜127 bit の slice) は `ErrNotImplemented` を返します。aux field の `Int<128>` 算術 (`srv6.segments[i].addr`) は primary field と同じに扱います。64 bit 以下の部分式 (幅の狭い field、64 bit までの slice、`tcp.dport * 2`) は 64 bit で計算されます。zero-extend された値が 128 bit のオペランドに加わります。たとえば `ipv6.src + tcp.dport` です。
 

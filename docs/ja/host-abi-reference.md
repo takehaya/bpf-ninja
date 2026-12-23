@@ -224,15 +224,17 @@ bpf-ninja の `finishProgram` は `exit` のラベルと `Return` を置いた�
 
 ### 5.2 CaptureInfo を読む
 
-`CaptureInfo` は次の 2 つの値を持ちます。
+`CaptureInfo` は次の値を持ちます。
 求め方は [Kunai コンパイラのパイプラインを読む §8](dsl-limits.md#8-capture-の長さを推定する) にあります。
 
 | フィールド | 意味 | 0 のとき |
 |---|---|---|
 | `MaxCapLen` | パケットからコピーして出力する長さです。capture 節から求めます。 | capture 節が無いか `capture all` です。ホストは自身の既定値を使います。 |
 | `FilterMinPrefix` | フィルタが判定のために読むパケットの先頭の長さです。 | 解析を断念しました。ホストは scratch window の全体をコピーします。 |
+| `CaptureAll` | `capture all` 節があります。ホストはパケット全体を capture し、自身の既定値か、それより長ければ `MaxCapLen` を使います。 | false で、`capture all` 節はありません。 |
 
 bpf-ninja は `MaxCapLen` が 0 なら `DefaultCapLen` の 1500 バイトを使い、`--snaplen` の `SnaplenOverride` があればそれを優先します。
+`CaptureAll` のときは、`MaxCapLen` のほうが長くなければ `DefaultCapLen` を使います。
 `FilterMinPrefix` は tracing の経路で `filterScanLen` が使い、1 から 512 の範囲にあればコピーする長さにし、そうでなければ 512 バイトをコピーします。
 `--observer-prefetch` の `ObserverPrefetch` が真なら、常に 512 バイトをコピーします。
 XDP native の経路はパケットをコピーしないため、`FilterMinPrefix` を使いません。
@@ -255,7 +257,7 @@ codegen はフィールドを `SetSlotResolver.SlotFor` が返した slot に書
 slot に書く値はフィールドの幅で変わります。
 
 - 1、2、4、8 バイトのフィールドはパケットの network order のバイト列を読み、`asm.HostTo(asm.BE, ...)` で数値に変換し、ホストの byte order で書き込みます。`setmap.BuildKey` が key を `binary.NativeEndian` で作るため、両者が一致します。
-- 3、5、6、7 バイトのフィールドや同じ幅のバイト境界 bit-slice は、4 または 8 バイトへ zero-extend してホストの byte order で書きます（`StoreSize` は 4 または 8）。header にその幅が残る primary フィールドは 1 回で読んで shift します。header 末尾や aux、bit-slice は比較と同じく 2 回に分けて読み、外側のバイトには触れません。
+- 3、5、6、7 バイトのフィールドや、同じバイト数にまたがる bit-slice は、4 または 8 バイトへ zero-extend してホストの byte order で書きます（`StoreSize` は 4 または 8）。header にその幅が残る primary フィールドは 1 回で読んで shift します。header 末尾や aux、bit-slice は比較と同じく 2 回に分けて読み、外側のバイトには触れません。
 - 16 バイトのフィールドは wire 上のバイト列をそのまま 8 バイトずつ 2 回に分けて書きます。
 
 次の場合はエラーになります。

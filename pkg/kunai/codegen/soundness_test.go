@@ -2,9 +2,13 @@ package codegen
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cilium/ebpf/asm"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/dslvocab"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
@@ -12,32 +16,88 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
 )
 
+// TestEmitSelfLoopRejectsFailureAndTracksCursorBound pins the self-loop's
+// reject path: the callback's reject block writes -1 to ctx.offset, and
+// the main program checks the cursor against ScratchBufSize right after
+// bpf_loop returns and the scratch pointers are reloaded.
 func TestEmitSelfLoopRejectsFailureAndTracksCursorBound(t *testing.T) {
+	out := genBundled(t, "eth/ipv6/tcp")
+	cb := out.Callbacks
+	i := slices.IndexFunc(cb, func(ins asm.Instruction) bool { return strings.HasSuffix(ins.Symbol(), "parse_ext_cb_reject") })
+	if i < 0 || i+1 >= len(cb) || fmt.Sprint(cb[i]) != "MovImm dst: r0 imm: -1" || fmt.Sprint(cb[i+1]) != "StXMemDW dst: r2 src: r0 off: 0 imm: 0" {
+		t.Fatalf("self-loop callback has no reject block writing -1 to ctx.offset:\n%s", cb)
+	}
+	m := out.Main
+	i = slices.IndexFunc(m, func(ins asm.Instruction) bool { return ins.IsBuiltinCall() && ins.Constant == int64(asm.FnLoop) })
+	if i < 0 || i+4 >= len(m) {
+		t.Fatalf("main stream has no bpf_loop call:\n%s", m)
+	}
+	if j := m[i+4]; j.OpCode.JumpOp() != asm.JGT || j.Dst != offsetBase || j.Constant != ScratchBufSize || j.Reference() != dslReject {
+		t.Fatalf("instruction after the reloads is %v, want the cursor check against %d to %s:\n%s", j, ScratchBufSize, dslReject, m)
+	}
+}
+
+// TestEmitSelfLoopRefusesCountersAndAdvances pins that a self-looping
+// state with counter operations or pkt.advance is refused: the callback
+// replays only the extracts and the transition.
+func TestEmitSelfLoopRefusesCountersAndAdvances(t *testing.T) {
 	specs, err := dslvocab.Bundled()
 	if err != nil {
 		t.Fatalf("dslvocab.Bundled: %v", err)
 	}
-	f, err := parser.Parse("eth/ipv6/tcp", "", nil)
-	if err != nil {
-		t.Fatalf("parser.Parse: %v", err)
-	}
-	prog, err := resolve.ResolveWithOptions(f, specs, nil, resolve.Options{})
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	out, err := Gen(prog, Capabilities{})
-	if err != nil {
-		t.Fatalf("Gen: %v", err)
-	}
-	cbText := out.Callbacks.String()
-	for _, want := range []string{"_reject:", "MovImm dst: r0 imm: -1", "StXMemDW dst: r2 src: r0 off: 0 imm: 0"} {
-		if !strings.Contains(cbText, want) {
-			t.Fatalf("self-loop callback missing %q:\n%s", want, cbText)
+	ctx := &pmCtx{spec: specs["ipv6"], labelNS: "dsl_test"}
+	for _, st := range []*vocab.ParseState{
+		{Name: "parse_ent", Counters: []vocab.CounterOp{{}}},
+		{Name: "parse_ent", Advances: []vocab.AdvanceOp{{}}},
+	} {
+		if _, _, err := ctx.emitSelfLoop(st, 1); !errors.Is(err, ErrNotImplemented) {
+			t.Errorf("%+v: got %v, want ErrNotImplemented", st, err)
 		}
 	}
-	mainText := out.Main.String()
-	if !strings.Contains(mainText, "JGTImm dst: r4 off: -1 imm: 512 <dsl_reject>") {
-		t.Fatalf("main stream missing post-loop cursor bound check:\n%s", mainText)
+}
+
+// TestCallbackTransitionRoutesTerminals pins where each self-loop edge
+// goes: accept to the break label, reject to the reject label, the state
+// itself to the continue label.
+func TestCallbackTransitionRoutesTerminals(t *testing.T) {
+	specs, err := dslvocab.Bundled()
+	if err != nil {
+		t.Fatalf("dslvocab.Bundled: %v", err)
+	}
+	// parse_ext (state 1) loops on itself; its select is reused with
+	// other targets.
+	m := specs["ipv6"].ParseStateMachine
+	ctx := &pmCtx{spec: specs["ipv6"], machine: m, labelNS: "dsl_test"}
+	addr := callbackSelectAddr("cb_case", "addrfail")
+	sel := func(first, def int) vocab.TransitionOp {
+		s := *m.States[1].Trans.Select
+		s.Cases = slices.Clone(s.Cases)
+		for i := range s.Cases {
+			s.Cases[i].Target = 1
+		}
+		s.Cases[0].Target, s.Default = first, def
+		return vocab.TransitionOp{Kind: vocab.TransSelect, Select: &s}
+	}
+	for _, c := range []struct {
+		name string
+		t    vocab.TransitionOp
+		want []string
+	}{
+		{"accept", vocab.TransitionOp{Kind: vocab.TransAccept}, []string{"break"}},
+		{"reject", vocab.TransitionOp{Kind: vocab.TransReject}, []string{"reject"}},
+		{"self", vocab.TransitionOp{Kind: vocab.TransDirect, Target: 1}, []string{"cont"}},
+		{"select reject case", sel(vocab.StateReject, vocab.StateAccept), []string{"reject", "cont", "break"}},
+		{"select self case, reject default", sel(1, vocab.StateReject), []string{"cont", "reject"}},
+	} {
+		insns, err := ctx.emitCallbackTransition(c.t, 1, "break", "cont", "reject", addr)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		for _, l := range []string{"break", "cont", "reject"} {
+			if want := slices.Contains(c.want, l); referencesLabel(insns, l) != want {
+				t.Errorf("%s: references %q = %t, want %t:\n%s", c.name, l, !want, want, insns)
+			}
+		}
 	}
 }
 
@@ -106,7 +166,35 @@ func TestAuxWalkRejectsElementPastPacket(t *testing.T) {
 		if main := out.Main.String(); !strings.Contains(main, "JEqImm dst: r3 off: -1 imm: 2 <dsl_reject>") {
 			t.Errorf("%s: main program does not reject on the aux walk's reject flag:\n%s", expr, main)
 		}
+		for _, l := range auxWalkEndCheckTargets(out.Callbacks) {
+			if !strings.HasSuffix(l, "_reject") {
+				t.Errorf("%s: a packet-end check of the SRv6 walk jumps to %s, want the reject label", expr, l)
+			}
+		}
 	}
+	// An owner-option stack: a length byte past the packet is an empty
+	// stack (break), an element past it rejects.
+	out := genBundled(t, "eth/ipv4/tcp where any(ipv4.options.RR.addrs.addr == 10.0.0.9)")
+	got := auxWalkEndCheckTargets(out.Callbacks)
+	if len(got) < 2 || !strings.HasSuffix(got[0], "_break") || slices.ContainsFunc(got[1:], func(l string) bool { return !strings.HasSuffix(l, "_reject") }) {
+		t.Errorf("record-route walk packet-end checks jump to %v, want the break label first and the reject label after", got)
+	}
+}
+
+// auxWalkEndCheckTargets lists, in order, the labels the aux walk
+// callbacks' packet-end checks (a JGT against R5) jump to.
+func auxWalkEndCheckTargets(cb asm.Instructions) []string {
+	var out []string
+	in := false
+	for _, ins := range cb {
+		if sym := ins.Symbol(); sym != "" {
+			in = strings.HasPrefix(sym, "dsl_auxwalk_cb_")
+		}
+		if in && ins.OpCode.JumpOp() == asm.JGT && ins.OpCode.Source() == asm.RegSource && ins.Src == asm.R5 {
+			out = append(out, ins.Reference())
+		}
+	}
+	return out
 }
 
 // genBundled compiles expr against the bundled vocabulary for XDP entry.

@@ -1178,6 +1178,11 @@ func finishCompile(out *codegen.Output, slots *pktSetSlots) error {
 			return err
 		}
 	}
+	// `capture all` keeps the default length unless another clause asks
+	// for more.
+	if out.Capture.CaptureAll && out.Capture.MaxCapLen < DefaultCapLen {
+		out.Capture.MaxCapLen = 0
+	}
 	if SnaplenOverride > 0 {
 		out.Capture.MaxCapLen = SnaplenOverride
 	}

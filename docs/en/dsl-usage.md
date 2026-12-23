@@ -468,7 +468,7 @@ The length of `capture headers` is the sum of the fixed header lengths of the la
 
 The capture length is a compile-time bound up to 65535 bytes (16-bit `caplen`). Gated captures may hit a lower hold-map limit. In a filter with quantified layers (`?`/`+`/`*`/`{n,m}`), it uses the length for the maximum number of matches. For example, `eth/vlan?/ipv4/tcp capture headers` is 58 bytes, `eth/mpls+/ipv4/tcp capture headers` includes 32 bytes for `MPLS_MAX_DEPTH`, and `eth/ipv4+/tcp capture headers` is 194 bytes for 8 IPv4 headers.
 
-When a layer is absent or shorter, the capture includes that much extra, capped at `min(pkt_len, bound)`. For an optional target layer such as `capture vlan`, the same bound applies when the layer is absent. With several capture clauses, the implementation uses one value: the largest bound among the clauses, or the whole packet when one of them is `capture all`. It cannot choose at run time between `vlan+8` and `ipv4+8`, although the specification can express that by dropping clauses.
+When a layer is absent or shorter, the capture includes that much extra, capped at `min(pkt_len, bound)`. For an optional target layer such as `capture vlan`, the same bound applies when the layer is absent. With several capture clauses, the implementation uses one value: the largest bound among the clauses. When one of them is `capture all`, it uses the host default length (1500 bytes) unless that bound is longer. It cannot choose at run time between `vlan+8` and `ipv4+8`, although the specification can express that by dropping clauses.
 
 #### The snaplen trade-off
 

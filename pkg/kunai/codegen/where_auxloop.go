@@ -414,26 +414,26 @@ func auxWalkCompare(load elemLoader, v *ast.Value, mismatchLabel string) (asm.In
 		insns := auxWalkHalf(load, 0, ^uint64(0), hi, mismatchLabel)
 		return append(insns, auxWalkHalf(load, 8, ^uint64(0), lo, mismatchLabel)...), nil
 	case ast.ValCIDR:
+		if v.AF == 4 && (v.Prefix < 0 || v.Prefix > 32) {
+			return nil, fmt.Errorf("codegen: IPv4 CIDR prefix %d out of [0,32]", v.Prefix)
+		}
+		if v.AF != 4 && (v.Prefix < 0 || v.Prefix > 128) {
+			return nil, fmt.Errorf("codegen: IPv6 CIDR prefix %d out of [0,128]", v.Prefix)
+		}
+		if v.Prefix == 0 {
+			// /0 matches every element, so none is read: the elements
+			// below the count lie in the region the parser checked
+			// (srv6.p4's on_fault=fail). shortcut: a stack with no
+			// checked region would accept a cut stack here where any
+			// other literal rejects (auxWalkReject); read the element's
+			// last byte if such a vocabulary appears.
+			return nil, nil
+		}
 		if v.AF == 4 {
-			if v.Prefix < 0 || v.Prefix > 32 {
-				return nil, fmt.Errorf("codegen: IPv4 CIDR prefix %d out of [0,32]", v.Prefix)
-			}
-			if v.Prefix == 0 {
-				// /0 matches every element, so none is read: the elements
-				// below the count lie in the region the parser checked
-				// (srv6.p4's on_fault=fail). shortcut: a stack with no
-				// checked region would accept a cut stack here where any
-				// other literal rejects (auxWalkReject); read the
-				// element's last byte if such a vocabulary appears.
-				return nil, nil
-			}
 			maskBE := ipv4PrefixMaskBE(v.Prefix)
 			host := uint32(byteSwap(uint64(binary.BigEndian.Uint32(v.V4[:])&maskBE), 4))
 			mask := uint32(byteSwap(uint64(maskBE), 4))
 			return auxWalkWord(load, 0, mask, host, mismatchLabel), nil
-		}
-		if v.Prefix < 0 || v.Prefix > 128 {
-			return nil, fmt.Errorf("codegen: IPv6 CIDR prefix %d out of [0,128]", v.Prefix)
 		}
 		mh, ml := ipv6PrefixMaskBE(v.Prefix)
 		var insns asm.Instructions

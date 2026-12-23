@@ -66,7 +66,7 @@ host が値をどう使うかは [host ABI リファレンス](host-abi-referenc
 `MaxCapLen` は host がパケットからコピーする長さです。
 capture 節が無ければ 0 のままで、host は自分の既定値を使います。
 capture 節があれば、`captureLength` が節ごとの長さを求め、最も大きい値を `MaxCapLen` にします。
-その中に `capture all` 節があれば、`MaxCapLen` は 0 のままです。
+その中に `capture all` 節があれば `CaptureAll` が立ち、ホストは `MaxCapLen` のほうが長くなければ自身の既定値を使います。
 
 | 節 | 長さ |
 |---|---|
