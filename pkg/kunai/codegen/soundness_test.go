@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -87,4 +88,45 @@ func TestEmitSelfLoopRejectsNonTerminalTargetState(t *testing.T) {
 			t.Fatalf("expected ErrNotImplemented, got %v", err)
 		}
 	})
+}
+
+// TestAuxWalkRejectsElementPastPacket pins that a bpf_loop any()/all()
+// element read past the packet leaves the reject flag and the main program
+// rejects on it: the parser would not have extracted the stack (spec
+// D-029), so neither quantifier may decide on the elements before it.
+func TestAuxWalkRejectsElementPastPacket(t *testing.T) {
+	for _, expr := range []string{
+		"eth/ipv6/srv6 where any(srv6.segments.addr == fc00::1)",
+		"eth/ipv6/srv6 where not all(srv6.segments.addr == fc00::1)",
+	} {
+		out := genBundled(t, expr)
+		if cb := out.Callbacks.String(); !regexp.MustCompile(`auxwalk_cb_\d+_reject:`).MatchString(cb) {
+			t.Errorf("%s: aux walk callback has no reject block:\n%s", expr, cb)
+		}
+		if main := out.Main.String(); !strings.Contains(main, "JEqImm dst: r3 off: -1 imm: 2 <dsl_reject>") {
+			t.Errorf("%s: main program does not reject on the aux walk's reject flag:\n%s", expr, main)
+		}
+	}
+}
+
+// genBundled compiles expr against the bundled vocabulary for XDP entry.
+func genBundled(t *testing.T, expr string) Output {
+	t.Helper()
+	specs, err := dslvocab.Bundled()
+	if err != nil {
+		t.Fatalf("dslvocab.Bundled: %v", err)
+	}
+	f, err := parser.Parse(expr, "", nil)
+	if err != nil {
+		t.Fatalf("parser.Parse(%q): %v", expr, err)
+	}
+	prog, err := resolve.ResolveWithOptions(f, specs, nil, resolve.Options{})
+	if err != nil {
+		t.Fatalf("resolve(%q): %v", expr, err)
+	}
+	out, err := Gen(prog, Capabilities{})
+	if err != nil {
+		t.Fatalf("Gen(%q): %v", expr, err)
+	}
+	return out
 }

@@ -92,7 +92,8 @@ func auxWalkLiteralWidth(v *ast.Value) (int, bool) {
 // no running byte offset (it indexes by R1*ElemSize), so the slot is
 // free to carry the result flag — any()'s "matched", all()'s "failed".
 // The main program zero-inits it, the callback writes 1 on the decisive
-// element, and the main program reads it after the loop.
+// element (auxWalkReject on an element read past the packet), and the
+// main program reads it after the loop.
 //
 // Two addressing modes are supported. A primary-counted stack (SRv6
 // segments) is addressed relative to the owning layer's start, stored
@@ -189,6 +190,11 @@ func (c *whereCtx) genQuantBpfLoop(w *ir.Condition, failLabel string, anySemanti
 		restore[0] = restore[0].WithSymbol(skipLoop)
 	}
 	main = append(main, restore...)
+	// An element past the packet: the parser would not have extracted the
+	// stack, so the packet is rejected whatever the quantifier.
+	if referencesLabel(cb, cbSym+"_reject") {
+		main = append(main, asm.JEq.Imm(asm.R3, auxWalkReject, dslReject))
+	}
 	if anySemantics {
 		main = append(main, asm.JEq.Imm(asm.R3, 0, failLabel)) // no element matched → reject
 	} else {
@@ -232,6 +238,7 @@ func (c *whereCtx) genAuxWalkCallback(w *ir.Condition, countSrc *quantCountSourc
 
 	breakLabel := cbSym + "_break"
 	mismatchLabel := cbSym + "_mismatch"
+	rejectLabel := cbSym + "_reject"
 
 	// load addresses the iterator element field at the runtime index R1.
 	// Both modes read their addressing base from the ctx layerEntry field
@@ -240,12 +247,12 @@ func (c *whereCtx) genAuxWalkCallback(w *ir.Condition, countSrc *quantCountSourc
 	// program copied in from ownerSlot.
 	var load elemLoader
 	if countSrc.Owner != nil {
-		load = func(off int, size asm.Size, fail string) asm.Instructions {
-			return emitRuntimeAuxElementAddrOwner(target, ref.Aux.OffsetAfterOwner, fieldByteOff+off, size, fail)
+		load = func(off int, size asm.Size) asm.Instructions {
+			return emitRuntimeAuxElementAddrOwner(target, ref.Aux.OffsetAfterOwner, fieldByteOff+off, size, rejectLabel)
 		}
 	} else {
-		load = func(off int, size asm.Size, fail string) asm.Instructions {
-			return emitRuntimeAuxElementAddr(target, fieldByteOff+off, size, fail)
+		load = func(off int, size asm.Size) asm.Instructions {
+			return emitRuntimeAuxElementAddr(target, fieldByteOff+off, size, rejectLabel)
 		}
 	}
 
@@ -255,7 +262,7 @@ func (c *whereCtx) genAuxWalkCallback(w *ir.Condition, countSrc *quantCountSourc
 		first,
 		asm.LoadMem(asm.R5, asm.R2, bpfLoopCbCtxScratchEndField, asm.DWord),
 	}
-	guard, err := auxWalkCountGuard(countSrc, breakLabel)
+	guard, err := auxWalkCountGuard(countSrc, breakLabel, rejectLabel)
 	if err != nil {
 		return nil, err
 	}
@@ -312,6 +319,14 @@ func (c *whereCtx) genAuxWalkCallback(w *ir.Condition, countSrc *quantCountSourc
 			asm.Return(), // exhausted: every real element matched
 		)
 	}
+	if referencesLabel(insns, rejectLabel) {
+		insns = append(insns,
+			asm.Mov.Imm(asm.R0, auxWalkReject).WithSymbol(rejectLabel),
+			asm.StoreMem(asm.R2, bpfLoopCbCtxOffsetField, asm.R0, asm.DWord), // flag = reject
+			asm.Mov.Imm(asm.R0, 1),
+			asm.Return(),
+		)
+	}
 	if err := assertCallbackComplexity(insns, cbSym); err != nil {
 		return nil, err
 	}
@@ -321,14 +336,20 @@ func (c *whereCtx) genAuxWalkCallback(w *ir.Condition, countSrc *quantCountSourc
 // elemLoader loads `size` bytes of the iterator element field at
 // `fieldByteOff` past the field start, for the bpf_loop index, into R0.
 // It preserves R2 (=&ctx), R4 (scratchStart), R5 (scratchEnd) and uses
-// R3 as scratch; an out-of-window read jumps to the supplied label.
-type elemLoader func(fieldByteOff int, size asm.Size, fail string) asm.Instructions
+// R3 as scratch; an out-of-window read jumps to the callback's reject.
+type elemLoader func(fieldByteOff int, size asm.Size) asm.Instructions
+
+// auxWalkReject is the flag value the callback leaves for an element read
+// past the packet; 1 is the quantifier's decisive element.
+const auxWalkReject = 2
 
 // auxWalkCountGuard emits the per-iteration check that the element index
 // (R1) is below the stack's runtime element count, breaking the loop
-// when it is not. Primary stacks read the count from a layer field;
-// owner-option stacks derive it from the option length byte.
-func auxWalkCountGuard(countSrc *quantCountSource, breakLabel string) (asm.Instructions, error) {
+// when it is not. Primary stacks read the count from a layer field, which
+// the parsed header holds (a read past the packet rejects); owner-option
+// stacks derive it from the option length byte, whose absence the spec
+// reads as an empty stack.
+func auxWalkCountGuard(countSrc *quantCountSource, breakLabel, rejectLabel string) (asm.Instructions, error) {
 	if countSrc.Owner != nil {
 		// count = (optionLength - SubBefore) >> RShAfter; optionLength is
 		// the byte at optionBase + ByteOff. optionBase scalar is carried in
@@ -363,7 +384,7 @@ func auxWalkCountGuard(countSrc *quantCountSource, breakLabel string) (asm.Instr
 		asm.Add.Imm(asm.R0, int32(countSrc.Hdr.ByteOff)),
 		asm.Mov.Reg(asm.R3, asm.R0),
 	}
-	insns = append(insns, boundedScalarLoad(asm.R0, asm.R4, asm.R3, asm.R5, asm.Byte, breakLabel)...)
+	insns = append(insns, boundedScalarLoad(asm.R0, asm.R4, asm.R3, asm.R5, asm.Byte, rejectLabel)...)
 	insns = append(insns,
 		asm.Add.Imm(asm.R0, int32(countSrc.Hdr.Addend)),
 		asm.JGE.Reg(asm.R1, asm.R0, breakLabel),
@@ -373,8 +394,8 @@ func auxWalkCountGuard(countSrc *quantCountSource, breakLabel string) (asm.Instr
 
 // auxWalkCompare emits the element-vs-literal comparison inside the
 // callback, dispatching on the literal kind/width. Fall-through means
-// the element matched; any mismatch (or out-of-window load) jumps to
-// mismatchLabel. Mirrors the main-frame compares but loads via the
+// the element matched; any mismatch jumps to mismatchLabel (an
+// out-of-window load to the loader's reject). Mirrors the main-frame compares but loads via the
 // supplied elemLoader and keeps the comparison in R0/R3 so the callback
 // frame's R2/R4/R5 survive.
 func auxWalkCompare(load elemLoader, v *ast.Value, mismatchLabel string) (asm.Instructions, error) {
@@ -424,7 +445,7 @@ func auxWalkCompare(load elemLoader, v *ast.Value, mismatchLabel string) (asm.In
 // auxWalkHalf compares one 8-byte half (DWord) of the element field,
 // optionally masked, to the literal half. R0 = value, R3 = scratch.
 func auxWalkHalf(load elemLoader, off int, mask, host uint64, mismatchLabel string) asm.Instructions {
-	insns := load(off, asm.DWord, mismatchLabel)
+	insns := load(off, asm.DWord)
 	if mask != ^uint64(0) {
 		insns = append(insns,
 			asm.LoadImm(asm.R3, int64(byteSwap(mask, 8)), asm.DWord),
@@ -441,7 +462,7 @@ func auxWalkHalf(load elemLoader, off int, mask, host uint64, mismatchLabel stri
 // auxWalkWord compares one 4-byte (Word) chunk, optionally masked. The
 // host value is already host-order (little-endian of the wire bytes).
 func auxWalkWord(load elemLoader, off int, mask, host uint32, mismatchLabel string) asm.Instructions {
-	insns := load(off, asm.Word, mismatchLabel)
+	insns := load(off, asm.Word)
 	if mask != ^uint32(0) {
 		insns = append(insns, asm.And.Imm(asm.R0, int32(mask)))
 	}
@@ -453,7 +474,7 @@ func auxWalkWord(load elemLoader, off int, mask, host uint32, mismatchLabel stri
 
 // auxWalkHalfWord compares one 2-byte (Half) chunk to a host-order value.
 func auxWalkHalfWord(load elemLoader, off int, host uint16, mismatchLabel string) asm.Instructions {
-	insns := load(off, asm.Half, mismatchLabel)
+	insns := load(off, asm.Half)
 	return append(insns,
 		asm.LoadImm(asm.R3, int64(uint64(host)), asm.DWord),
 		asm.JNE.Reg(asm.R0, asm.R3, mismatchLabel),
