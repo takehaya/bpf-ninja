@@ -284,6 +284,7 @@ case 値は整数 literal、同一ファイルで宣言した named const、`<en
 
 enum の member を書けるのは、その enum を型にした鍵か、enum と同じ幅の `bit<N>` の鍵です。
 それ以外の鍵と `<counter>.is_zero()` の鍵では、loader が reject します。
+数値は鍵の幅に収まる値だけを書けます。`true` と `false` は `<counter>.is_zero()` の鍵にだけ書け、この鍵にはほかに wildcard の `_` だけを書けます。それ以外の arm は loader が reject します。
 
 ## 7. 可変長構造でどの機構を選ぶか
 
@@ -318,8 +319,8 @@ pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); // (c) lookahead 形
 制約は `parser_machine.go` の `buildAdvance*` にあります。
 
 - (b) と (b') の `F` は 1 byte 内に収まるフィールドに限り、byte 境界は跨げません。`-K` と `&MASK` は併用できません。
-- codegen は byte 単位でしか進められないため、shift は `S >= 3` が必要です。
-- (c) の lookahead 幅 M は 8 の倍数で、slice `[hi:lo]` はちょうど 8 bit かつ byte 境界から始まる必要があります。
+- codegen は byte 単位でしか進められないため、shift は `S >= 3` が必要です。1 歩は 512 byte までなので `S <= 12` です。
+- (c) の lookahead 幅 M は 8 の倍数で 4096 以下 (filter が読む 512 byte の窓) です。slice `[hi:lo]` はちょうど 8 bit かつ byte 境界から始まる必要があります。
 - mask は verifier 対策を兼ねます。`& 0x0F` のように上限を抑えておくと、verifier が静的上限を証明できます。同じ目的のキャップは ipv6.p4 の `@kunai_variable_tail[..., mask=0xff]` (§8) でも使われています。raw advance の実例は ipv4.p4 / tcp.p4 のコメントを参照してください。
 - (b) で primary を対象にする advance は、R4 が primary 末尾に固定されている前提のため、extract と同じ state には書けません。専用の state に分けます。
 
@@ -544,6 +545,8 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `unknown field type "X"` | field の型が `bit<N>` でも、先に宣言した enum でもありません。enum は header より前に宣言します。 |
 | `value N of E.A does not fit in bit<W>`、`enum "E" declares member "A" twice` | enum の member の値が幅を超えているか、名前が重複しています。 |
 | `"in" cannot be an enum member name`、`declares member "any", which is a word of the Kunai filter language` | member の名前が `_`、P4-16 の予約語、filter 言語の語のいずれかです。名前を変えます (§4)。 |
+| `const expression has more than 1024 terms` | 細工したファイルを止める上限です。operand、`!`、括弧の組をそれぞれ 1 項と数えます。余分な括弧と `!` を減らします。 |
+| `pkt.lookahead<bit<N>>() is wider than 4096 bits`、`shift S=N is larger than 12`、`array size N must be between 1 and 65535`、`@kunai_variable_tail.base=N is larger than 65535` | 細工したファイルを止める上限です。覗き読みと advance の 1 歩は、filter が読む 512 byte の窓を出られません。これより大きい値は、codegen が出す 32 bit の値で桁あふれします (§7.1)。 |
 | `select arm E.A is a bit<8> enum value but key h.f is bit<4>`、`select arm E.A does not match key h.f, whose type is enum F` | enum の member を、幅の違う鍵か別の enum の鍵の case 値に書きました。型が enum の鍵に書ける member は、その同じ enum のものだけです。`bit<N>` の鍵には、同じ幅の enum の member か整数を書きます (§6)。 |
 | `const "X" must begin with "<SELF>_"` | self-prefix が抜けています。 |
 | `const "X" does not match <SELF>_{...} or KUNAI_<SELF>_{...}` | 命名パターンに一致していません。`<PARENT>` に underscore を含めた場合などが典型です。 |
@@ -573,6 +576,7 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `parser "P" has N states; MVP cap is 16` | state 数が上限を超えています。 |
 | `transition select has N keys; MVP cap is 3` | 鍵は 3 本までです。タプルを分解します。 |
 | `` `pkt.lookahead<bit<N>>()` select keys must be 8, 16, or 24 bits `` | 覗き読みの鍵は 8、16、24 bit のいずれかです。ほかの幅は `pkt.advance` の引数で slice するか、先に header を extract します。 |
+| `select arm N does not fit key K, which is bit<W>` / `select arm true for key K` / `select arm N for a <counter>.is_zero() key` | 数値は鍵の幅に収め、`true` と `false` は `<counter>.is_zero()` の鍵にだけ書きます (§6.4)。 |
 | `state "X" pushes N stack entries; MVP allows at most one` | push は 1 つの state に 1 回までです。 |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | primary 駆動の advance を専用の state に分離します。 |
 | `aux "X" extracted by multiple states` | extract する state を一意にします。 |

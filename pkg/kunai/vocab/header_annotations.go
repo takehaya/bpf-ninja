@@ -722,20 +722,20 @@ func readIntAnnotation(ann p4lite.Annotation, key string, source string) (int, e
 	if v.Kind != p4lite.AnnotationInt {
 		return 0, fmt.Errorf("%s:%s: @%s.%s must be an int literal", source, ann.Pos, ann.Name, key)
 	}
+	// Larger values wrap the 32-bit immediates codegen emits.
+	if v.Int > 65535 {
+		return 0, fmt.Errorf("%s:%s: @%s.%s=%d is larger than 65535", source, ann.Pos, ann.Name, key, v.Int)
+	}
 	return int(v.Int), nil
 }
 
 // readOptionalIntAnnotation is readIntAnnotation for a key that may be
 // left out; def is the value of an absent key.
 func readOptionalIntAnnotation(ann p4lite.Annotation, key string, def int, source string) (int, error) {
-	v, ok := ann.KVs[key]
-	if !ok {
+	if _, ok := ann.KVs[key]; !ok {
 		return def, nil
 	}
-	if v.Kind != p4lite.AnnotationInt {
-		return 0, fmt.Errorf("%s:%s: @%s.%s must be an int literal", source, ann.Pos, ann.Name, key)
-	}
-	return int(v.Int), nil
+	return readIntAnnotation(ann, key, source)
 }
 
 // resolveHeaderWritebackTargets fills ParentByteOff on every

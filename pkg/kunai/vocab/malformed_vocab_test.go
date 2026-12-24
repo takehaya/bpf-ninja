@@ -1,9 +1,13 @@
 package vocab
 
 import (
+	"io/fs"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/takehaya/bpf-ninja/pkg/kunai/protocols"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab/p4lite"
 )
 
 // These tests pin the exact load-time diagnostics (and a few accepted
@@ -288,6 +292,8 @@ func TestVariableTailAnnotationRejects(t *testing.T) {
 		{"mask_too_wide", `len_field=len, scale=4, mask=0x10`, "vocab/foo.p4:2:1: @kunai_variable_tail.mask=0x10 exceeds the 4-bit field \"len\" (max 0xf)"},
 		{"shift_not_int", `len_field=len, scale=4, shift=none`, "vocab/foo.p4:2:1: @kunai_variable_tail.shift must be an int literal"},
 		{"base_not_int", `len_field=len, scale=4, base=none`, "vocab/foo.p4:2:1: @kunai_variable_tail.base must be an int literal"},
+		{"base_too_large", `len_field=len, scale=4, base=4294967304`, "vocab/foo.p4:2:1: @kunai_variable_tail.base=4294967304 is larger than 65535"},
+		{"scale_too_large", `len_field=len, scale=131072`, "vocab/foo.p4:2:1: @kunai_variable_tail.scale=131072 is larger than 65535"},
 		{"min_total_not_int", `len_field=len, scale=4, min_total=none`, "vocab/foo.p4:2:1: @kunai_variable_tail.min_total must be an int literal"},
 		{"min_total_not_multiple", `len_field=len, scale=4, min_total=6`, "vocab/foo.p4:2:1: @kunai_variable_tail.min_total=6 must be a multiple of scale=4 below 65536"},
 		{"min_total_too_large", `len_field=len, scale=4, min_total=65536`, "vocab/foo.p4:2:1: @kunai_variable_tail.min_total=65536 must be a multiple of scale=4 below 65536"},
@@ -530,6 +536,112 @@ header foo_h { bit<1> o; bit<3> pad; ver_t ver; bit<4> nib; bit<4> pad2; bit<8> 
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("load: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestLoadLiteralSelectArm pins the type check of a literal select arm:
+// a number must fit the key's bits, true/false only goes with a
+// `<counter>.is_zero()` key, and that key otherwise takes only `_`. Without it
+// such an arm loads and never matches, or matches as 0 (true included).
+func TestLoadLiteralSelectArm(t *testing.T) {
+	const decls = `
+header foo_h { bit<4> nib; bit<4> pad; bit<8> b; }
+`
+	cases := []struct {
+		name string
+		sel  string
+		want string // empty: loads
+	}{
+		{"fits", "h.b) { 255", ""},
+		{"fits_nibble", "h.nib) { 15", ""},
+		{"too_wide", "h.b) { 256", "select arm 256 does not fit key h.b, which is bit<8>"},
+		{"too_wide_nibble", "h.nib) { 22", "select arm 22 does not fit key h.nib, which is bit<4>"},
+		{"tuple_second_slot", "h.nib, h.b) { (1, 300)", "select arm 300 does not fit key h.b, which is bit<8>"},
+		{"bool_on_field", "h.b) { true", "select arm true for key h.b, which is bit<8>"},
+		{"lookahead_too_wide", "pkt.lookahead<bit<8>>()) { 256", "select arm 256 does not fit key pkt.lookahead<bit<8>>(), which is bit<8>"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := decls + "parser F(packet_in pkt, out foo_h h) { state start { pkt.extract(h); transition select(" +
+				tc.sel + ": accept; default: reject; } } }"
+			_, err := Load(fstest.MapFS{"vocab/foo.p4": &fstest.MapFile{Data: []byte(src)}}, "vocab")
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("load: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestLoadIsZeroSelectArmNumber pins that a `<counter>.is_zero()` key
+// takes only true/false: srv6.p4's walk with `1:` in place of `true:`.
+func TestLoadIsZeroSelectArmNumber(t *testing.T) {
+	// srv6 dispatches from ipv6, so the whole bundled set loads with it.
+	fsys := fstest.MapFS{}
+	paths, err := fs.Glob(protocols.FS, "*.p4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		src, err := fs.ReadFile(protocols.FS, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p == "srv6.p4" {
+			edited := strings.Replace(string(src), "true:  accept;", "1:  accept;", 1)
+			if edited == string(src) {
+				t.Fatal("srv6.p4 has no `true:  accept;` arm to edit")
+			}
+			src = []byte(edited)
+		}
+		fsys["vocab/"+p] = &fstest.MapFile{Data: src}
+	}
+	want := "select arm 1 for a `<counter>.is_zero()` key, which only matches the literals true/false"
+	if _, err := Load(fsys, "vocab"); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want it to contain %q", err, want)
+	}
+}
+
+// TestParseBoundsCraftedInput: p4lite refuses sizes that would exhaust
+// the stack or wrap an integer, and still parses the largest valid ones.
+func TestParseBoundsCraftedInput(t *testing.T) {
+	parens := func(n int) string { return strings.Repeat("(", n) + "true" + strings.Repeat(")", n) }
+	chain := func(n int) string { return "eth.x == 1" + strings.Repeat(" || eth.x == 1", n-1) }
+	state := func(body string) string {
+		return "header foo_h { bit<8> b; }\nparser F(packet_in pkt, out foo_h hdr) { state start { pkt.extract(hdr); " + body + " } }"
+	}
+	for _, tc := range []struct {
+		name, src, want string
+	}{
+		{"deep_parens", "const bool D = " + parens(100000) + ";", "const expression has more than 1024 terms"},
+		{"deep_not", "const bool D = " + strings.Repeat("!", 100000) + "true;", "const expression has more than 1024 terms"},
+		{"long_chain", "const bool D = " + chain(513) + ";", "const expression has more than 1024 terms"},
+		{"parens_at_limit", "const bool D = " + parens(1023) + ";", ""},
+		{"two_chains_at_limit", "const bool A = " + chain(512) + ";\nconst bool B = " + chain(512) + ";", ""},
+		{"wide_lookahead", state("transition select(pkt.lookahead<bit<9223372036854775824>>()) { 1: accept; default: reject; }"),
+			"pkt.lookahead<bit<9223372036854775824>>() is wider than 4096 bits"},
+		{"lookahead_slice_past_64_bits", state("pkt.advance(((bit<32>)pkt.lookahead<bit<104>>()[7:0]) << 3); transition accept;"), ""},
+		{"shift_past_window", state("pkt.advance(((bit<64>)(hdr.b - 2)) << 34); transition accept;"), "shift S=34 is larger than 12"},
+		{"array_too_large", "header foo_h { bit<8> b; }\nparser F(packet_in pkt, out foo_h[4294967297] s) { state start { transition accept; } }",
+			"array size 4294967297 must be between 1 and 65535"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := p4lite.Parse([]byte(tc.src), "foo.p4")
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("parse: %v", err)
 				}
 				return
 			}
