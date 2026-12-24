@@ -736,20 +736,20 @@ Without a `default` branch, the result is `⟨reject⟩`.
 
 ### 14.3 Select-key evaluation
 
-The key in `transition select(k)` is a field of the last extracted header, optionally masked.
+The key in `transition select(k)` is a field of an extracted header, optionally masked. It names the parser parameter `p` of that header: `p.field`, or `p.last.field` when `p` is a stack.
 
-`α[current_header] = ⟨_, bytes⟩`.
+`α[p] = ⟨_, bytes⟩` is the latest header extracted into `p`.
 The function `interpret_field` reads an unsigned integer in network byte order.
 A masked key such as `gtp.flags & 0xE0` applies bitwise AND.
 
 | `k` | `eval-key(k, α)` |
 | --- | --- |
-| `field_name` | `interpret_field(bytes, field_name)` |
-| `field_name & const` | `eval-key(field_name, α) AND const` |
+| `p.field` | `interpret_field(bytes, field)` |
+| `p.field & const` | `eval-key(p.field, α) AND const` |
 
-`current_header` is bound to the header most recently extracted with `extract()`. Because the p4lite parser enforces the order of extract and transition, a select key always refers to a field of the header just extracted.
+The parser may have extracted other headers or advanced the cursor since: the key still reads the latest header in `p`. A field that `@kunai_writeback` replaced reads as the new value (§14.5). A key on a parameter that no `extract()` has filled is an error.
 
-In the implementation, `pkg/kunai/vocab/p4lite/parser.go` stores the select expression in the AST, and `pkg/kunai/codegen/parser_select.go` expands it into `R3 = mem[π + field_offset]`, plus `R3 &= const` when needed.
+In the implementation, `pkg/kunai/vocab/p4lite/parser.go` stores the select expression in the AST, and `pkg/kunai/codegen/parser_select.go` expands it into `R3 = mem[π - d + field_offset]`, plus `R3 &= const` when needed. `d` is the distance from the start of the header to the cursor. Codegen refuses a key whose `d` is not a compile-time constant (`ErrNotImplemented`).
 
 ### 14.4 Aux extraction for a whole layer
 
@@ -785,7 +785,7 @@ The symbol `⊥` denotes failure. See §14.4 for how its location affects the re
 | `c.set(expr)` / `c.decrement(n)` / `c.is_zero()` | the counter is a natural number. ⊥ when a decrement exceeds what is left |
 | `pkt.lookahead<bit<M>>()` | read M bits from π. ⊥ past the end |
 | `@kunai_variable_tail` | right after the extract, consume `((byte & mask) ≫ shift) × scale − min_total + base` more bytes. ⊥ when the scaled value is below `min_total` |
-| `@kunai_writeback[source, parent]` | overlay bytes of the aux header onto the instance as the values of the matching bytes of the primary header. Later dispatch, where, and bracket predicates see these values (D-032). Go keeps the values in a per-layer stack slot without rewriting the packet, so capture returns the bytes on the wire |
+| `@kunai_writeback[source, parent]` | overlay bytes of the aux header onto the instance as the values of the matching bytes of the primary header. Later select keys, dispatch, where, and bracket predicates see these values (D-032). Go keeps the values in a per-layer stack slot without rewriting the packet, so capture returns the bytes on the wire |
 | `extract(stack.next)` with `\|stack\| = capacity` | inside the declared region, skip the element without pushing it (advancing the cursor and counter) and mark the stack as truncated. `all` is false for that stack, while `any` and index references see only the elements that were kept. Outside the region, ⊥ (P-Extract-Stack-Full) |
 | `MAX_DEPTH` | each transition to the same or an earlier state counts as one iteration; accept after `MAX_DEPTH` of them (D-026) |
 | a lookahead that reads the kind byte of an option | add to α a view of that option that starts at the cursor π, so that where can read the option although `parse_sack` and `parse_rr` do not extract it (D-030). For duplicates, the last option wins |

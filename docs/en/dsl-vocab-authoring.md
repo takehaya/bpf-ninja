@@ -593,6 +593,10 @@ Finally, the errors from the resolver and codegen when a DSL expression is compi
 | `alternation alts disagree on dispatch for "tcp"` | Dispatches may differ between alternatives. The error appears when an alternative that is not a Field dispatch is mixed in, so declare a Field const for every alternative |
 | `parser machine P self-loop depth N exceeds cap M` / `multi-state self-loop depth N exceeds cap M` | Lower `<SELF>_MAX_DEPTH` (default 8). A single-state self-loop allows up to 32. A multi-state loop such as a TLV walk iterates `MAX_DEPTH` + 1 times against a cap of 64, so `MAX_DEPTH` can be at most 63 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` iterate `<SELF>_MAX_DEPTH` times, and the limit is 32. Lower `<SELF>_MAX_DEPTH`, or make the bound explicit with `foo{n,m}` |
+| `select key h.f at L:C: the distance from h to the cursor is not fixed in this state` | The key names a header from an earlier state, and a variable-length skip lies in between, or the paths into the state (a loop included) differ. Move the select into the state that extracts the header |
+| `select key h.f at L:C: no state on the way here extracts h` | The key names a header that is not extracted before the select. Extract it first |
+| `select key h.f at L:C: @kunai_writeback replaces this field, and codegen does not keep the new value here` | The header that replaces `h.f` has no `@kunai_variable_tail` or is extracted in a TLV walk, or some path extracts `h` again or does not extract it. Select on the `source` field of that header |
+| `@kunai_writeback on "X" targets P.F, but another header of the protocol writes back to P.G; a protocol may write back to one field only` | A layer keeps one write-back byte. Write back to one field of the parent only |
 
 ## 10. Tests and checklist
 

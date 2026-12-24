@@ -55,3 +55,29 @@ func TestWritebackTargetMustBeOneByte(t *testing.T) {
 		})
 	}
 }
+
+// TestWritebackTargetsOneField: codegen keeps one write-back byte per
+// layer, so write-backs of one protocol must name the same field.
+func TestWritebackTargetsOneField(t *testing.T) {
+	src := func(second string) fstest.MapFS {
+		return fstest.MapFS{"vocab/foo.p4": &fstest.MapFile{Data: []byte(`header foo_h { bit<8> nh; bit<8> b; }
+@kunai_variable_tail[len_field=len, scale=1]
+@kunai_writeback[source=nh, parent=foo.nh]
+header e1_h { bit<8> nh; bit<8> len; }
+@kunai_variable_tail[len_field=len, scale=1]
+@kunai_writeback[source=x, parent=foo.` + second + `]
+header e2_h { bit<8> len; bit<8> x; }
+parser F(packet_in pkt, out foo_h h, out e1_h[4] p, out e2_h[4] q) {
+    state start { pkt.extract(h); transition select(h.nh) { 1: n; default: m; } }
+    state n { pkt.extract(p.next); transition accept; }
+    state m { pkt.extract(q.next); transition accept; }
+}`)}}
+	}
+	if _, err := Load(src("nh"), "vocab"); err != nil {
+		t.Fatalf("same field: %v", err)
+	}
+	_, err := Load(src("b"), "vocab")
+	if err == nil || !strings.Contains(err.Error(), "a protocol may write back to one field only") {
+		t.Fatalf("err = %v, want the one-field rule", err)
+	}
+}

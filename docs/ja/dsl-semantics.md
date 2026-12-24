@@ -763,21 +763,26 @@ IPv6 の `src` や `dst` では `2^128` で折り返します。
 
 ### 14.3 select-key 評価
 
-`transition select(k)` のキーには、直前に抽出したヘッダーのフィールドをそのまま使うか、マスクをかけて使います。
+`transition select(k)` のキーには、抽出済みのヘッダーのフィールドをそのまま使うか、マスクをかけて使います。
+キーはそのヘッダーを受け取るパーサーの引数 `p` を `p.field` と名指しし、`p` がスタックなら `p.last.field` と書きます。
 
-`α[current_header] = ⟨_, bytes⟩` とします。
+`p` に最後に抽出したヘッダーを `α[p] = ⟨_, bytes⟩` とします。
 `interpret_field` はネットワークバイト順の符号なし整数を読み取ります。
 `gtp.flags & 0xE0` のようにマスクを指定した場合はビットごとの論理積を取ります。
 
 | `k` | `eval-key(k, α)` |
 | --- | --- |
-| `field_name` | `interpret_field(bytes, field_name)` |
-| `field_name & const` | `eval-key(field_name, α) AND const` |
+| `p.field` | `interpret_field(bytes, field)` |
+| `p.field & const` | `eval-key(p.field, α) AND const` |
 
-p4lite では `extract` と `transition` の順序が決まっているため、`current_header` は直前の `extract()` で読み取ったヘッダーを指します。
+そのあとでほかのヘッダーを抽出したりカーソルを進めたりしていても、キーは `p` の最後のヘッダーを読みます。
+`@kunai_writeback` が置き換えたフィールドは、新しい値として読みます（§14.5）。
+どの `extract()` も埋めていない引数をキーにするのは誤りです。
 
 `pkg/kunai/vocab/p4lite/parser.go` は選択式を AST に保存します。
-`pkg/kunai/codegen/parser_select.go` は `R3 = mem[π + field_offset]` を出力し、マスクがあれば `R3 &= const` を続けます。
+`pkg/kunai/codegen/parser_select.go` は `R3 = mem[π - d + field_offset]` を出力し、マスクがあれば `R3 &= const` を続けます。
+`d` はヘッダーの先頭からカーソルまでの距離です。
+`d` がコンパイル時の定数にならないキーは、codegen が拒否します（`ErrNotImplemented`）。
 
 ### 14.4 layer 全体で aux を抽出する
 
@@ -816,7 +821,7 @@ option 領域を持たない layer、`on_fault=fail` を宣言した layer (bund
 | `c.set(expr)` / `c.decrement(n)` / `c.is_zero()` | counter は自然数です。decrement が残量を超えれば ⊥ です。 |
 | `pkt.lookahead<bit<M>>()` | π から M bit を読みます。末尾を越えれば ⊥ です。 |
 | `@kunai_variable_tail` | extract の直後に `((byte & mask) ≫ shift) × scale − min_total + base` バイトを追加で消費します。scaled 値が `min_total` 未満なら ⊥ です。 |
-| `@kunai_writeback[source, parent]` | aux の byte を、primary header の該当 byte の値として instance に重ねます。後続の dispatch、where、bracket predicate はこの値を見ます (D-032)。Go は値を layer ごとの stack slot に持ち、packet は書き換えません。capture は wire の byte を返します。 |
+| `@kunai_writeback[source, parent]` | aux の byte を、primary header の該当 byte の値として instance に重ねます。後続の select のキー、dispatch、where、bracket predicate はこの値を見ます (D-032)。Go は値を layer ごとの stack slot に持ち、packet は書き換えません。capture は wire の byte を返します。 |
 | `extract(stack.next)` で `\|stack\| = capacity` | 宣言された領域の中なら、要素を積まずに読み飛ばし、stack に切り詰めの印を付けます。cursor と counter は進みます。`all` はその stack に対して false になり、`any` と index 参照は残った要素だけを参照します。領域の外なら ⊥ です (P-Extract-Stack-Full)。 |
 | `MAX_DEPTH` | 同じか手前の状態への遷移を 1 反復と数え、`MAX_DEPTH` 回で accept します (D-026)。 |
 | lookahead で option の kind byte を読んだ | cursor π から始まるその option の view を α に加えます。D-030 の規則で、`parse_sack` / `parse_rr` が extract しない option を where から読めるようにするためのものです。重複は最後が勝ちます。 |

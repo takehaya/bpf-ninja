@@ -98,6 +98,7 @@ func genParserMachineIter(layer *ir.LayerInstance, layerIdx int, all []*ir.Layer
 			pmCtx.absorbed[sib] = true
 		}
 	}
+	pmCtx.headerDists = pmCtx.entryDists()
 
 	var insns asm.Instructions
 	var callbacks asm.Instructions
@@ -207,6 +208,9 @@ type pmCtx struct {
 	// loop callback — those states have no standalone emit because
 	// their bodies live inside the loop entry's callback.
 	absorbed map[int]bool
+	// headerDists holds the header positions at the entry of each state
+	// (entryDists); the emitters start from distAtEntry.
+	headerDists []headerDist
 	// r4IsRange records whether R4 may carry a non-constant value at
 	// the current emit point. Set when entering this layer if any
 	// preceding layer's emit can leave R4 non-constant; raised mid-
@@ -429,8 +433,8 @@ func (c *pmCtx) emitState(stateIdx int) (asm.Instructions, asm.Instructions, err
 func pmHasWriteBack(spec *vocab.ProtocolSpec) bool { return writeBackOf(spec) != nil }
 
 // writeBackOf returns the write-back an aux header of the protocol
-// declares, nil when there is none. The loader admits one target byte per
-// protocol (ipv6.next_header), so the first hit is the only one.
+// declares, nil when there is none. The loader admits one target field per
+// protocol (resolveHeaderWritebackTargets), so the first hit is the only one.
 func writeBackOf(spec *vocab.ProtocolSpec) *vocab.WriteBackSpec {
 	if spec == nil {
 		return nil
@@ -562,13 +566,12 @@ func (c *pmCtx) emitSelfEdgeDispatch() (asm.Instructions, error) {
 // state self-loops, the inline body forms the first iteration; the
 // bpf_loop call follows for iterations 1..MaxDepth.
 //
-// The variable-trail interaction with select-key reads is subtle:
-// after the trail moves offsetBase past the just-extracted header,
-// any select reading "the header we just consumed" via R4-relative
-// offsets would land in the wrong byte. The fix is to stash each
-// select key's byte (post-mask, post-shift) into a kunai-internal
-// stack slot BEFORE the trail runs and have the transition select
-// load from those slots.
+// A field key is read at its header's distance behind the cursor
+// (headerDist). Once a variable-length skip moves offsetBase that
+// distance is unknown, so the key's byte (post-mask, post-shift) is
+// stashed into a kunai-internal stack slot BEFORE the skip runs and the
+// transition select loads it from there. A lookahead key is read by the
+// select itself, at the cursor the whole state body left.
 func (c *pmCtx) emitStateBody(state *vocab.ParseState, stateIdx int, isEntry bool) (asm.Instructions, asm.Instructions, error) {
 	selfLoop := transitionRefsState(state.Trans, stateIdx)
 	if vocab.IsMultiStateLoopEntry(c.machine.States, stateIdx) {
@@ -579,7 +582,8 @@ func (c *pmCtx) emitStateBody(state *vocab.ParseState, stateIdx int, isEntry boo
 		return nil, nil, fmt.Errorf("%w: state %q has dynamic R4 on entry; pkt.advance and counter ops require a static layer-entry offset", ErrNotImplemented, state.Name)
 	}
 
-	b := inlineStateBody{c: c, state: state, stashAddr: inlineSelectAddr, fixedHs: state.OffsetAtEntry}
+	b := inlineStateBody{c: c, state: state, addr: inlineSelectAddr, fixedHs: state.OffsetAtEntry}
+	b.addr.dist = c.distAtEntry(stateIdx)
 	for i, ex := range state.Extracts {
 		if err := b.extract(ex, isEntry && i == 0); err != nil {
 			return nil, nil, err
@@ -591,18 +595,15 @@ func (c *pmCtx) emitStateBody(state *vocab.ParseState, stateIdx int, isEntry boo
 	if err := b.advances(); err != nil {
 		return nil, nil, err
 	}
-	insns, stashAddr := b.insns, b.stashAddr
+	insns, addr := b.insns, b.addr
 
-	// Only the inline non-stash path reads R4 live; stash mode pre-
-	// loaded the byte before any range-introducing emit, and callback
-	// paths run under bpf_loop where R4 always reloads as a range
-	// scalar. So offsetIsConst is meaningful only here.
-	if !stashAddr.fromStash {
-		stashAddr.offsetIsConst = !c.r4IsRange
-	}
+	// Only the inline path can read R4 as a constant: callback paths run
+	// under bpf_loop where R4 always reloads as a range scalar. So
+	// offsetIsConst is meaningful only here.
+	addr.offsetIsConst = !c.r4IsRange
 
 	if !selfLoop {
-		trans, err := c.emitTransitionWithSelfRewrite(state.Trans, stateIdx, "", stashAddr)
+		trans, err := c.emitTransitionWithSelfRewrite(state.Trans, stateIdx, "", addr)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -613,7 +614,7 @@ func (c *pmCtx) emitStateBody(state *vocab.ParseState, stateIdx int, isEntry boo
 	// transition with the self-target rewritten to "fall through into
 	// the loop call"; non-self targets jump out as usual.
 	loopEnter := fmt.Sprintf("%s_%s_loop", c.labelNS, state.Name)
-	trans, err := c.emitTransitionWithSelfRewrite(state.Trans, stateIdx, loopEnter, stashAddr)
+	trans, err := c.emitTransitionWithSelfRewrite(state.Trans, stateIdx, loopEnter, addr)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -677,9 +678,10 @@ type inlineStateBody struct {
 	c     *pmCtx
 	state *vocab.ParseState
 	insns asm.Instructions
-	// stashAddr is where the state's transition select reads its keys:
-	// live off R4 until a variable trail forces them into the stash slots.
-	stashAddr selectAddr
+	// addr is where the state's transition select reads its keys: live
+	// off R4, except for the field keys a variable-length skip forced into
+	// the stash slots. Its dist follows the cursor through the state.
+	addr selectAddr
 	// Running byte distance from layer-entry to R4. Updated as each
 	// extract emits its post-bounds Add.Imm; the Counters block reads
 	// the post-extract value to anchor primary-header byte loads.
@@ -712,6 +714,7 @@ func (b *inlineStateBody) extract(ex vocab.ExtractOp, firstOfEntry bool) error {
 	hs := ex.HeaderSize / 8
 	b.insns = append(b.insns, emitAdvance(hs))
 	b.fixedHs += hs
+	c.extracted(&b.addr, b.state.Trans.Select, ex)
 	if vt, ok := variableTailFor(c.spec, ex.HeaderName); ok && !c.deferPrimaryTail(ex.HeaderName) {
 		if err := b.variableTail(hs, vt); err != nil {
 			return err
@@ -726,44 +729,53 @@ func (b *inlineStateBody) extract(ex vocab.ExtractOp, firstOfEntry bool) error {
 }
 
 // variableTail skips the variable tail `vt` of the header just extracted
-// (`hs` bytes). When the state transitions on a select, the select keys
-// are stashed first and stashAddr switches to the stash slots, since the
-// skip moves R4 past the header they are read from (see emitStateBody).
+// (`hs` bytes), after stashing the select's field keys (stashKeys).
 func (b *inlineStateBody) variableTail(hs int, vt variableTailSkip) error {
 	c := b.c
 	if err := c.bindWriteBackSlot(&vt); err != nil {
 		return err
 	}
 	if b.state.Trans.Kind == vocab.TransSelect {
-		// Inline ABI: R0/R1 are scratch_start/end, R4 is the
-		// running offset (offsetBase). Use R3 as the load
-		// destination / pointer scratch and R5 as the scalar
-		// scratch.
-		stashInsns, err := emitStashSelectKeys(b.state.Trans.Select, c, stashEnv{
-			addrReg:      asm.R3,
-			scalarReg:    asm.R5,
-			offset:       offsetBase,
-			scratchStart: asm.R0,
-			scratchEnd:   asm.R1,
-		}, dslReject)
-		if err != nil {
+		if err := b.stashKeys(); err != nil {
 			return err
 		}
-		b.insns = append(b.insns, stashInsns...)
-		b.stashAddr = selectAddr{
-			dst:        asm.R3,
-			labelTag:   "vcase",
-			fromStash:  true,
-			stashR10:   asm.R10,
-			stashSlots: stashKeySlots,
-		}
 	}
-	tail, err := emitVariableTrailInline(hs, vt, dslReject)
+	return b.variableSkip(hs, vt)
+}
+
+// stashKeys saves the select's field keys that can be read here, before
+// a variable-length skip moves R4 (see emitStateBody).
+func (b *inlineStateBody) stashKeys() error {
+	// Inline ABI: R0/R1 are scratch_start/end, R4 is the
+	// running offset (offsetBase). Use R3 as the load
+	// destination / pointer scratch and R5 as the scalar
+	// scratch.
+	insns, err := b.c.emitStashSelectKeys(b.state.Trans.Select, &b.addr, stashEnv{
+		addrReg:      asm.R3,
+		scalarReg:    asm.R5,
+		offset:       offsetBase,
+		scratchStart: asm.R0,
+		scratchEnd:   asm.R1,
+	}, dslReject)
 	if err != nil {
 		return err
 	}
-	b.insns = append(b.insns, tail...)
-	c.r4IsRange = true
+	b.insns = append(b.insns, insns...)
+	b.addr.labelTag = "vcase"
+	return nil
+}
+
+// variableSkip emits the variable-length advance `vt`, whose length byte
+// is addressed from `hs` bytes behind R4. No header is at a known
+// distance behind R4 after it.
+func (b *inlineStateBody) variableSkip(hs int, vt variableTailSkip) error {
+	skip, err := emitVariableTrailInline(hs, vt, dslReject)
+	if err != nil {
+		return err
+	}
+	b.insns = append(b.insns, skip...)
+	b.c.r4IsRange = true
+	b.addr.dist.move(unknownDist)
 	return nil
 }
 
@@ -800,6 +812,12 @@ func (b *inlineStateBody) counters() error {
 func (b *inlineStateBody) advances() error {
 	c := b.c
 	for _, adv := range b.state.Advances {
+		// An is_zero select reads its counter slot, wherever R4 is.
+		if adv.Kind != vocab.AdvanceOpLiteral && b.state.Trans.Kind == vocab.TransSelect && !isCounterIsZeroSelect(b.state.Trans.Select) {
+			if err := b.stashKeys(); err != nil {
+				return err
+			}
+		}
 		switch adv.Kind {
 		case vocab.AdvanceOpField:
 			// emitVariableTrailInline anchors its byte load at the
@@ -814,25 +832,20 @@ func (b *inlineStateBody) advances() error {
 				return fmt.Errorf("%w: pkt.advance via aux-header field (target=%q) outside a multi-state loop sibling is not supported", ErrNotImplemented, adv.Target)
 			}
 			vt := variableTailSkipFromHeaderLength(adv.Skip)
-			tail, err := emitVariableTrailInline(b.state.OffsetAtEntry, vt, dslReject)
-			if err != nil {
+			if err := b.variableSkip(b.state.OffsetAtEntry, vt); err != nil {
 				return err
 			}
-			b.insns = append(b.insns, tail...)
-			c.r4IsRange = true
 		case vocab.AdvanceOpLookahead:
 			// LenByteOff is R4-relative; pass hs=0 to skip the
 			// layer-entry adjustment emitVariableTrail folds in.
 			vt := variableTailSkipFromHeaderLength(adv.Skip)
-			tail, err := emitVariableTrailInline(0, vt, dslReject)
-			if err != nil {
+			if err := b.variableSkip(0, vt); err != nil {
 				return err
 			}
-			b.insns = append(b.insns, tail...)
-			c.r4IsRange = true
 		case vocab.AdvanceOpLiteral:
 			b.insns = append(b.insns, emitBounds(adv.LiteralBytes, dslReject)...)
 			b.insns = append(b.insns, emitAdvance(adv.LiteralBytes))
+			b.addr.dist.move(adv.LiteralBytes)
 		default:
 			return fmt.Errorf("%w: unknown AdvanceOp kind %d", ErrNotImplemented, adv.Kind)
 		}

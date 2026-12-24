@@ -7,29 +7,36 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
 )
 
-// frameEndVocab loads eth plus a 2-byte foo layer (ethertype 0x88b5)
-// whose parser body is fooParser.
-func frameEndVocab(t *testing.T, fooParser string) map[string]*vocab.ProtocolSpec {
-	t.Helper()
-	const ethSrc = `
+const ethVocabSrc = `
 header eth_h { bit<48> dst; bit<48> src; bit<16> ethertype; }
 parser EthParser(packet_in pkt, out eth_h hdr) {
     state start { pkt.extract(hdr); transition accept; }
 }
 `
-	fooSrc := `
-extern ParserCounter { ParserCounter(); void set(in bit<8> value); void decrement(in bit<8> value); bool is_zero(); }
-header foo_h { bit<8> n; bit<8> b; }
-const bit<16> KUNAI_FOO_ETH_ETHERTYPE = 0x88b5;
-` + fooParser
-	specs, err := vocab.Load(fstest.MapFS{
-		"vocab/eth.p4": &fstest.MapFile{Data: []byte(ethSrc)},
-		"vocab/foo.p4": &fstest.MapFile{Data: []byte(fooSrc)},
-	}, "vocab")
+
+// loadVocab loads a vocabulary from .p4 sources keyed by protocol name.
+func loadVocab(t *testing.T, srcs map[string]string) map[string]*vocab.ProtocolSpec {
+	t.Helper()
+	fsys := fstest.MapFS{}
+	for name, src := range srcs {
+		fsys["vocab/"+name+".p4"] = &fstest.MapFile{Data: []byte(src)}
+	}
+	specs, err := vocab.Load(fsys, "vocab")
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	return specs
+}
+
+// frameEndVocab loads eth plus a 2-byte foo layer (ethertype 0x88b5)
+// whose parser body is fooParser.
+func frameEndVocab(t *testing.T, fooParser string) map[string]*vocab.ProtocolSpec {
+	t.Helper()
+	return loadVocab(t, map[string]string{"eth": ethVocabSrc, "foo": `
+extern ParserCounter { ParserCounter(); void set(in bit<8> value); void decrement(in bit<8> value); bool is_zero(); }
+header foo_h { bit<8> n; bit<8> b; }
+const bit<16> KUNAI_FOO_ETH_ETHERTYPE = 0x88b5;
+` + fooParser})
 }
 
 func ethFoo(b ...byte) []byte {

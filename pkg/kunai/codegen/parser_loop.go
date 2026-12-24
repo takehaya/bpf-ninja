@@ -16,6 +16,10 @@ func (c *pmCtx) emitSelfLoop(state *vocab.ParseState, stateIdx int) (asm.Instruc
 	if maxIter > bpfLoopChainCap {
 		return nil, nil, fmt.Errorf("%w: parser machine %s self-loop depth %d exceeds cap %d", ErrNotImplemented, c.spec.Name, maxIter, bpfLoopChainCap)
 	}
+	// The callback replays the state's extracts and transition only.
+	if len(state.Counters) > 0 || len(state.Advances) > 0 {
+		return nil, nil, fmt.Errorf("%w: parser-machine state %q of %s loops on itself with counter operations or pkt.advance, which the bpf_loop walk does not replay", ErrNotImplemented, state.Name, c.spec.Name)
+	}
 	cbSym := c.selfLoopCbSym(stateIdx)
 	callback, err := c.emitSelfLoopCallback(state, stateIdx, cbSym)
 	if err != nil {
@@ -804,7 +808,7 @@ func (c *pmCtx) emitMultiStateDispatch(entry *vocab.ParseState, entryIdx int, ad
 		return c.emitMultiStateCounterDispatch(entry, entryIdx, breakLabel, continueLabel)
 	}
 	// Single key, single byte (validated by vocab.IsMultiStateLoopEntry).
-	shape, err := c.resolveSelectKey(sel.Keys[0])
+	shape, err := c.resolveSelectKey(sel.Keys[0], nil)
 	if err != nil {
 		return nil, err
 	}
@@ -979,7 +983,7 @@ func (c *pmCtx) emitMultiStateCounterKindDispatch(entry *vocab.ParseState, entry
 	if err != nil {
 		return nil, err
 	}
-	kindShape, err := c.resolveSelectKey(sel.Keys[kindIdx])
+	kindShape, err := c.resolveSelectKey(sel.Keys[kindIdx], nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1003,7 +1007,7 @@ func (c *pmCtx) emitMultiStateCounterKindDispatch(entry *vocab.ParseState, entry
 		c:                 c,
 		entryIdx:          entryIdx,
 		addr:              addr,
-		kindAddr:          selectAddr{dst: asm.R0, fromStash: true, stashR10: asm.R10, stashSlots: stashKeySlots},
+		kindAddr:          selectAddr{dst: asm.R0, stashed: map[int]bool{kindIdx: true}},
 		kindShape:         kindShape,
 		breakLabel:        breakLabel,
 		continueLabel:     continueLabel,
@@ -1139,11 +1143,11 @@ func (a *counterKindArms) fixedLengthCaseBody(target int) (asm.Instructions, err
 	if a.shareLength {
 		return asm.Instructions{asm.Mov.Imm(asm.R7, int32(sib.Extracts[0].HeaderSize/8)), asm.Ja.Label(a.sharedLengthLabel)}, nil
 	}
-	shape, err := a.c.resolveSelectKey(sib.Trans.Select.Keys[0])
+	// The cursor is still at the start of the option.
+	shape, err := a.c.resolveSelectKey(sib.Trans.Select.Keys[0], headerDist{sib.Extracts[0].OutParam: {}})
 	if err != nil {
 		return nil, err
 	}
-	shape.byteOffsetFromR4 += sib.Extracts[0].HeaderSize / 8
 	insns := emitKeyCompare(a.addr, shape, 0, uint64(sib.Extracts[0].HeaderSize/8), a.rejectLabel())
 	return append(insns, asm.Ja.Label(a.defaultLabel)), nil
 }
@@ -1238,7 +1242,12 @@ func (c *pmCtx) emitMultiStateCaseBody(target, entryIdx int, breakLabel, continu
 		return nil, err
 	}
 	if sib.Trans.Kind == vocab.TransSelect {
-		trans, err := c.emitSelectGeneric(sib.Trans.Select, callbackSelectAddr("validate", c.selfLoopCbSym(entryIdx)+"_reject"), func(target int) string {
+		addr := callbackSelectAddr("validate", c.selfLoopCbSym(entryIdx)+"_reject")
+		addr.dist = c.distAtEntry(target)
+		for _, ex := range sib.Extracts {
+			c.trackExtract(addr.dist, ex, true)
+		}
+		trans, err := c.emitSelectGeneric(sib.Trans.Select, addr, func(target int) string {
 			if target == entryIdx {
 				return continueLabel
 			}
@@ -1372,7 +1381,8 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 		asm.JGT.Imm(asm.R3, int32(ScratchBufSize), breakLabel),
 	}
 
-	stashAddr := callbackSelectAddr("cb_case", breakLabel)
+	addr := callbackSelectAddr("cb_case", breakLabel)
+	addr.dist = c.distAtEntry(stateIdx)
 	for _, ex := range state.Extracts {
 		if ex.HeaderSize%8 != 0 {
 			return nil, fmt.Errorf("%w: parser machine self-loop extract on %q is %d bits (not byte-aligned)", ErrNotImplemented, ex.HeaderName, ex.HeaderSize)
@@ -1386,6 +1396,7 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 			asm.Add.Imm(asm.R3, int32(hs)),
 		)
 		insns = append(insns, storeCallbackCursor(asm.R0)...)
+		c.extracted(&addr, state.Trans.Select, ex)
 		if vt, ok := variableTailFor(c.spec, ex.HeaderName); ok && !c.deferPrimaryTail(ex.HeaderName) {
 			if err := c.bindWriteBackSlot(&vt); err != nil {
 				return nil, err
@@ -1395,7 +1406,7 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 				// is already past use), R3 = current offset, R4/R5 =
 				// scratchStart/End. Use R0 as the load destination /
 				// pointer scratch and R1 as the scalar scratch.
-				stashInsns, err := emitStashSelectKeys(state.Trans.Select, c, stashEnv{
+				stashInsns, err := c.emitStashSelectKeys(state.Trans.Select, &addr, stashEnv{
 					addrReg:      asm.R0,
 					scalarReg:    asm.R1,
 					offset:       asm.R3,
@@ -1406,19 +1417,14 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 					return nil, err
 				}
 				insns = append(insns, stashInsns...)
-				stashAddr = selectAddr{
-					dst:        asm.R0,
-					labelTag:   "vcb_case",
-					fromStash:  true,
-					stashR10:   asm.R10,
-					stashSlots: stashKeySlots,
-				}
+				addr.labelTag = "vcb_case"
 			}
 			tail, err := emitVariableTrailCallback(hs, vt, breakLabel)
 			if err != nil {
 				return nil, err
 			}
 			insns = append(insns, tail...)
+			addr.dist.move(unknownDist)
 		}
 		// Count the push once the whole entry (fixed part and tail) is in
 		// bounds, so a truncated last entry is not counted as present.
@@ -1431,7 +1437,7 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 			})...)
 	}
 
-	transInsns, err := c.emitCallbackTransition(state.Trans, stateIdx, breakLabel, continueLabel, stashAddr)
+	transInsns, err := c.emitCallbackTransition(state.Trans, stateIdx, breakLabel, continueLabel, addr)
 	if err != nil {
 		return nil, err
 	}
