@@ -746,11 +746,17 @@ func readOptionalIntAnnotation(ann p4lite.Annotation, key string, def int, sourc
 // without extra masking.
 func resolveHeaderWritebackTargets(specs map[string]*ProtocolSpec) error {
 	for _, spec := range specs {
+		var first *WriteBackSpec
 		for hname, hann := range spec.HeaderAnnotations {
 			wb := hann.WriteBack
 			if wb == nil {
 				continue
 			}
+			// Codegen keeps one write-back byte per layer (writeBackOf).
+			if first != nil && (wb.ParentProto != first.ParentProto || wb.ParentField != first.ParentField) {
+				return fmt.Errorf("%s: @kunai_writeback on %q targets %s.%s, but another header of the protocol writes back to %s.%s; a protocol may write back to one field only", spec.Source, hname, wb.ParentProto, wb.ParentField, first.ParentProto, first.ParentField)
+			}
+			first = wb
 			parent, ok := specs[wb.ParentProto]
 			if !ok {
 				return fmt.Errorf("%s: @kunai_writeback on %q references unknown protocol %q", spec.Source, hname, wb.ParentProto)

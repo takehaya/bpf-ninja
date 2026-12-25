@@ -1389,6 +1389,7 @@ type FieldRef struct {
 	HeaderRef   *p4lite.Header // pointer into File.Headers
 	IsStackLast bool           // true when accessed as `<stack>.last.<field>`
 	StackName   string         // when IsStackLast, the stack parameter name
+	OutParam    string         // parser out-param name (== StackName when IsStackLast)
 	FieldName   string         // lowercase
 	BitOffset   int            // within the referenced header
 	BitWidth    int

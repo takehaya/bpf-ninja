@@ -81,7 +81,11 @@ func TestCallbackTransitionRoutesTerminals(t *testing.T) {
 	// other targets.
 	m := specs["ipv6"].ParseStateMachine
 	ctx := &pmCtx{spec: specs["ipv6"], machine: m, labelNS: "dsl_test"}
+	ctx.headerDists = ctx.entryDists()
 	addr := callbackSelectAddr("cb_case", "addrfail")
+	// As emitSelfLoopCallback does: the select reads the entry just extracted.
+	addr.dist = ctx.distAtEntry(1)
+	ctx.extracted(&addr, m.States[1].Trans.Select, m.States[1].Extracts[0])
 	sel := func(first, def int) vocab.TransitionOp {
 		s := *m.States[1].Trans.Select
 		s.Cases = slices.Clone(s.Cases)
@@ -127,8 +131,9 @@ func TestEmitSelfLoopRejectsNonTerminalTargetState(t *testing.T) {
 			Kind:   vocab.TransDirect,
 			Target: 2,
 		}, 1, "break", "cont", "reject", addr)
-		if !errors.Is(err, ErrNotImplemented) {
-			t.Fatalf("expected ErrNotImplemented, got %v", err)
+		// The message tells this refusal apart from select-key refusals.
+		if !errors.Is(err, ErrNotImplemented) || !strings.Contains(err.Error(), "also transitions to state") {
+			t.Fatalf("expected the self-loop target refusal, got %v", err)
 		}
 	})
 
@@ -142,8 +147,9 @@ func TestEmitSelfLoopRejectsNonTerminalTargetState(t *testing.T) {
 			Kind:   vocab.TransSelect,
 			Select: sel,
 		}, 1, "break", "cont", "reject", addr)
-		if !errors.Is(err, ErrNotImplemented) {
-			t.Fatalf("expected ErrNotImplemented, got %v", err)
+		// The message tells this refusal apart from select-key refusals.
+		if !errors.Is(err, ErrNotImplemented) || !strings.Contains(err.Error(), "also transitions to state") {
+			t.Fatalf("expected the self-loop target refusal, got %v", err)
 		}
 	})
 
@@ -157,8 +163,9 @@ func TestEmitSelfLoopRejectsNonTerminalTargetState(t *testing.T) {
 			Kind:   vocab.TransSelect,
 			Select: sel,
 		}, 1, "break", "cont", "reject", addr)
-		if !errors.Is(err, ErrNotImplemented) {
-			t.Fatalf("expected ErrNotImplemented, got %v", err)
+		// The message tells this refusal apart from select-key refusals.
+		if !errors.Is(err, ErrNotImplemented) || !strings.Contains(err.Error(), "also transitions to state") {
+			t.Fatalf("expected the self-loop target refusal, got %v", err)
 		}
 	})
 }

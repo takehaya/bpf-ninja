@@ -1347,6 +1347,7 @@ func resolveFieldRef(keyPath string, ctx *buildCtx, pos p4lite.Position) (FieldR
 		return FieldRef{
 			HeaderName: h.Name,
 			HeaderRef:  h,
+			OutParam:   head,
 			FieldName:  parts[1],
 			BitOffset:  bitOff,
 			BitWidth:   bitWidth,
@@ -1365,6 +1366,7 @@ func resolveFieldRef(keyPath string, ctx *buildCtx, pos p4lite.Position) (FieldR
 			HeaderRef:   st.HeaderRef,
 			IsStackLast: true,
 			StackName:   head,
+			OutParam:    head,
 			FieldName:   parts[2],
 			BitOffset:   bitOff,
 			BitWidth:    bitWidth,

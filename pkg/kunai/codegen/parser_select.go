@@ -2,11 +2,12 @@ package codegen
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/cilium/ebpf/asm"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
-	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab/p4lite"
 )
 
 // emitTransitionWithSelfRewrite lowers a TransitionOp at the inline
@@ -99,7 +100,14 @@ func (c *pmCtx) emitSelectGeneric(sel *vocab.SelectOp, addr selectAddr, branch f
 	}
 	keyShapes := make([]selectKeyShape, len(sel.Keys))
 	for i, k := range sel.Keys {
-		shape, err := c.resolveSelectKey(k)
+		if !comparesKey(sel, i) {
+			continue
+		}
+		if addr.stashed[i] {
+			keyShapes[i] = selectKeyShape{bits: k.Field.BitWidth}
+			continue
+		}
+		shape, err := c.resolveSelectKey(k, addr.dist)
 		if err != nil {
 			return nil, err
 		}
@@ -126,6 +134,42 @@ func (c *pmCtx) emitSelectGeneric(sel *vocab.SelectOp, addr selectAddr, branch f
 	}
 	insns = append(insns, asm.Ja.Label(branch(sel.Default)))
 	return insns, nil
+}
+
+// emittedCases returns the cases of sel emitSelectGeneric emits, and
+// whether the default follows them.
+func emittedCases(sel *vocab.SelectOp) ([]vocab.SelectCase, bool) {
+	for i, kase := range sel.Cases {
+		if !slices.ContainsFunc(kase.Values, func(v vocab.MatchVal) bool { return !v.IsWildcard }) {
+			return sel.Cases[:i+1], false
+		}
+	}
+	return sel.Cases, true
+}
+
+// comparesKey reports whether an emitted case compares key i of sel.
+func comparesKey(sel *vocab.SelectOp, i int) bool {
+	cases, _ := emittedCases(sel)
+	return slices.ContainsFunc(cases, func(kase vocab.SelectCase) bool { return !kase.Values[i].IsWildcard })
+}
+
+// emittedTargets returns the targets of the branches codegen emits for t.
+func emittedTargets(t vocab.TransitionOp) []int {
+	if t.Kind != vocab.TransSelect {
+		return []int{t.Target}
+	}
+	if isCounterIsZeroSelect(t.Select) {
+		return []int{counterIsZeroTrueTarget(t.Select), counterIsZeroFalseTarget(t.Select)}
+	}
+	var targets []int
+	cases, hasDefault := emittedCases(t.Select)
+	for _, kase := range cases {
+		targets = append(targets, kase.Target)
+	}
+	if hasDefault {
+		targets = append(targets, t.Select.Default)
+	}
+	return targets
 }
 
 // selectKeyShape carries the byte-level encoding for one select key.
@@ -155,12 +199,33 @@ type selectKeyShape struct {
 	shift uint
 	// bits is the key's bit width.
 	bits int
+	// slot is the main-frame stack slot that holds the key's byte, 0 for
+	// a key read from the packet.
+	slot int16
 }
 
-func (c *pmCtx) resolveSelectKey(sk vocab.SelectKey) (selectKeyShape, error) {
+// resolveSelectKey resolves a key read at a point where the extracted
+// headers lie as `dist` says.
+func (c *pmCtx) resolveSelectKey(sk vocab.SelectKey, dist headerDist) (selectKeyShape, error) {
 	switch sk.Kind {
 	case vocab.SelectKeyField:
-		return c.resolveFieldSelectKey(sk.Field)
+		pos, extracted := dist[sk.Field.OutParam]
+		if !extracted {
+			return selectKeyShape{}, fmt.Errorf("%w: parser %s: select key %s at %s: no state on the way here extracts %s", ErrNotImplemented, c.spec.Name, selectKeyName(sk.Field), sk.Pos, sk.Field.OutParam)
+		}
+		if c.writtenBack(sk.Field, pos) {
+			slot, ok := c.queried.writeBackSlot(c.layer)
+			if !ok || pos.noSlot {
+				return selectKeyShape{}, fmt.Errorf("%w: parser %s: select key %s at %s: @kunai_writeback replaces this field, and codegen does not keep the new value here (the header that replaces it has no @kunai_variable_tail or is extracted in a TLV walk, or some path extracts %s again); select on the field it is copied from", ErrNotImplemented, c.spec.Name, selectKeyName(sk.Field), sk.Pos, sk.Field.OutParam)
+			}
+			shape, err := resolveFieldSelectKey(sk.Field, 0)
+			shape.slot = slot
+			return shape, err
+		}
+		if pos.behind == unknownDist {
+			return selectKeyShape{}, fmt.Errorf("%w: parser %s: select key %s at %s: the distance from %s to the cursor is not fixed in this state (a variable-length skip lies between them, or the paths into the state differ); move the select into the state that extracts %s", ErrNotImplemented, c.spec.Name, selectKeyName(sk.Field), sk.Pos, sk.Field.OutParam, sk.Field.OutParam)
+		}
+		return resolveFieldSelectKey(sk.Field, pos.behind)
 	case vocab.SelectKeyLookahead:
 		// Read the next power-of-two ≥ ceil(bits/8) bytes at the
 		// cursor, byte-swap to host order (multi-byte only), and
@@ -187,14 +252,23 @@ func (c *pmCtx) resolveSelectKey(sk vocab.SelectKey) (selectKeyShape, error) {
 	}
 }
 
-func (c *pmCtx) resolveFieldSelectKey(k vocab.FieldRef) (selectKeyShape, error) {
+// selectKeyName is the key as the .p4 source writes it.
+func selectKeyName(k vocab.FieldRef) string {
+	if k.IsStackLast {
+		return k.OutParam + ".last." + k.FieldName
+	}
+	return k.OutParam + "." + k.FieldName
+}
+
+// resolveFieldSelectKey resolves a field key whose header starts `behind`
+// bytes before the cursor.
+func resolveFieldSelectKey(k vocab.FieldRef, behind int) (selectKeyShape, error) {
 	if k.BitOffset%8+k.BitWidth > 8 {
 		return selectKeyShape{}, fmt.Errorf("%w: select key %s.%s straddles byte boundary (bit_offset=%d width=%d)", ErrNotImplemented, k.HeaderName, k.FieldName, k.BitOffset, k.BitWidth)
 	}
 	if k.BitWidth > 8 {
 		return selectKeyShape{}, fmt.Errorf("%w: select key %s.%s is %d bits; MVP supports up to 8", ErrNotImplemented, k.HeaderName, k.FieldName, k.BitWidth)
 	}
-	headerBytes := p4HeaderBytes(k.HeaderRef)
 	byteInHeader := k.BitOffset / 8
 	bitInByte := k.BitOffset % 8
 	shift := uint(8-k.BitWidth) - uint(bitInByte)
@@ -205,14 +279,8 @@ func (c *pmCtx) resolveFieldSelectKey(k vocab.FieldRef) (selectKeyShape, error) 
 		mask = (uint64(1) << k.BitWidth) - 1
 	}
 
-	// The selected header lies at [R4 - headerBytes, R4) when that
-	// header is the just-extracted one. For `stack.last`, the just-
-	// pushed element is at the same window. So byteOffsetFromR4 is
-	// negative.
-	off := byteInHeader - headerBytes
-
 	return selectKeyShape{
-		byteOffsetFromR4: off,
+		byteOffsetFromR4: byteInHeader - behind,
 		loadSize:         asm.Byte,
 		bigEndian:        false,
 		mask:             mask,
@@ -228,7 +296,7 @@ func (c *pmCtx) resolveFieldSelectKey(k vocab.FieldRef) (selectKeyShape, error) 
 func (c *pmCtx) lookaheadKindShape(sel *vocab.SelectOp) (selectKeyShape, error) {
 	for _, k := range sel.Keys {
 		if k.Kind == vocab.SelectKeyLookahead {
-			return c.resolveSelectKey(k)
+			return c.resolveSelectKey(k, nil)
 		}
 	}
 	return selectKeyShape{}, fmt.Errorf("%w: dynamic-aux slot prelude with no lookahead select key", ErrNotImplemented)
@@ -258,15 +326,137 @@ func loadBytesForBits(bits int) int {
 	return nextLDXSize((bits + 7) / 8)
 }
 
-// p4HeaderBytes sums a p4lite.Header's field widths in bytes.
-// vocab loader has already validated byte alignment for any header
-// reachable from a parser block, so the modulo is exactly zero here.
-func p4HeaderBytes(h *p4lite.Header) int {
-	bits := 0
-	for _, f := range h.Fields {
-		bits += f.Bits
+// headerPos says where the latest header of an out parameter lies.
+type headerPos struct {
+	behind int // bytes from its start to the cursor, or unknownDist
+	// A write-back replaces a byte of the header at the layer's start.
+	// Each of these holds when it does on some path.
+	first   bool // it is the header at the layer's start
+	patched bool // a write-back replaced its byte
+	noSlot  bool // the write-back slot does not hold that byte
+}
+
+// unknownDist is the distance of a header that lies at no compile-time
+// constant: a variable-length skip moved the cursor since, or the paths
+// to this point disagree.
+const unknownDist = -1
+
+// headerDist holds the position of every out parameter some path has
+// extracted, and of layerStart.
+type headerDist map[string]headerPos
+
+// layerStart is the entry for a header extracted at the cursor's
+// position: first only while the cursor is at the layer's start.
+const layerStart = ""
+
+// move records a cursor advance of n bytes, or of unknownDist.
+func (d headerDist) move(n int) {
+	for param, pos := range d {
+		if n == unknownDist {
+			pos.behind = unknownDist
+		} else if pos.behind != unknownDist {
+			pos.behind += n
+		}
+		d[param] = pos
 	}
-	return bits / 8
+	d[layerStart] = headerPos{noSlot: true}
+}
+
+// merge widens d to what holds on the paths of o as well, and reports
+// whether that changed it.
+func (d headerDist) merge(o headerDist) bool {
+	before := maps.Clone(d)
+	for param := range o {
+		if _, ok := d[param]; !ok {
+			d[param] = headerPos{behind: unknownDist, noSlot: true}
+		}
+	}
+	for param, pos := range d {
+		other, ok := o[param]
+		if !ok || pos.behind != other.behind {
+			pos.behind = unknownDist
+		}
+		// A path that never extracts the header gives the slot no value for it.
+		if !ok {
+			pos.noSlot = true
+		}
+		pos.first = pos.first || other.first
+		pos.patched = pos.patched || other.patched
+		pos.noSlot = pos.noSlot || other.noSlot
+		d[param] = pos
+	}
+	return !maps.Equal(before, d)
+}
+
+// trackExtract records an extract in d, without the variable tail of its
+// header. absorbed is set for a state inlined into a loop callback.
+func (c *pmCtx) trackExtract(d headerDist, ex vocab.ExtractOp, absorbed bool) {
+	pos := d[layerStart]
+	d.move(ex.HeaderSize / 8)
+	pos.behind = ex.HeaderSize / 8
+	d[ex.OutParam] = pos
+
+	ann := c.spec.HeaderAnnotations[ex.HeaderName]
+	if ann == nil || ann.WriteBack == nil {
+		return
+	}
+	// Only the emit of a variable tail stores the byte, and an absorbed
+	// state emits none.
+	stored := ann.VariableTail != nil && !c.deferPrimaryTail(ex.HeaderName) && !absorbed
+	for param, pos := range d {
+		pos.patched = pos.patched || pos.first
+		pos.noSlot = pos.noSlot || !stored
+		d[param] = pos
+	}
+}
+
+// writtenBack reports whether k, a field of the header at pos, is the
+// byte a write-back replaced (spec evalKey reads the patched packet).
+func (c *pmCtx) writtenBack(k vocab.FieldRef, pos headerPos) bool {
+	return pos.patched && k.BitOffset/8 == writeBackOf(c.spec).ParentByteOff
+}
+
+// entryDists computes the header positions at the entry of every state,
+// over all paths into it (a loop's back edge is one of them).
+func (c *pmCtx) entryDists() []headerDist {
+	states := c.machine.States
+	dists := make([]headerDist, len(states))
+	dists[c.machine.EntryIdx] = headerDist{layerStart: {first: true}}
+	for work := []int{c.machine.EntryIdx}; len(work) > 0; work = work[1:] {
+		s, out := states[work[0]], maps.Clone(dists[work[0]])
+		for _, ex := range s.Extracts {
+			c.trackExtract(out, ex, c.absorbed[work[0]])
+			if _, ok := variableTailFor(c.spec, ex.HeaderName); ok && !c.deferPrimaryTail(ex.HeaderName) {
+				out.move(unknownDist)
+			}
+		}
+		for _, adv := range s.Advances {
+			if adv.Kind == vocab.AdvanceOpLiteral {
+				out.move(adv.LiteralBytes)
+			} else {
+				out.move(unknownDist)
+			}
+		}
+		for _, succ := range emittedTargets(s.Trans) {
+			switch {
+			case succ < 0: // accept or reject
+			case dists[succ] == nil:
+				dists[succ] = maps.Clone(out)
+				work = append(work, succ)
+			case dists[succ].merge(out):
+				work = append(work, succ)
+			}
+		}
+	}
+	return dists
+}
+
+// distAtEntry returns a copy of state idx's entry distances for the
+// emitters to update; it is empty for a state no path reaches.
+func (c *pmCtx) distAtEntry(idx int) headerDist {
+	dist := headerDist{}
+	maps.Copy(dist, c.headerDists[idx])
+	return dist
 }
 
 // selectAddr captures how a transition-select key reads its byte.
@@ -276,9 +466,10 @@ func p4HeaderBytes(h *p4lite.Header) int {
 //     scalarReg=R5, dst=R3.
 //  2. Callback: scratchStart=R4, scratchEnd=R5, offsetReg=R3,
 //     scalarReg=R1, dst=R0.
-//  3. Stash: read pre-loaded byte from R10[stashSlots[i]] (used when
-//     a preceding variable-length trail already moved offsetBase past
-//     the header the select references).
+//  3. Stash: read the pre-loaded byte from R10[stashKeySlots[i]] (used
+//     when a preceding variable-length skip already moved offsetBase
+//     past the header the key references). Chosen per key: a lookahead
+//     key of the same select is still read at the cursor.
 //
 // Computed strategies use foldOffsetIntoScalar + boundedScalarLoad
 // rather than direct PTR_TO_PACKET arithmetic so the load survives
@@ -307,9 +498,20 @@ type selectAddr struct {
 	pktFailLabel  string
 	labelTag      string
 	offsetIsConst bool
-	fromStash     bool         // true: read from R10[stashSlots[i]] instead of computing the byte
-	stashR10      asm.Register // R10 of the right frame (main vs callback)
-	stashSlots    [3]int16     // stack slot per key index; only first len(keys) entries used
+	stashed       map[int]bool                     // keys, by index, read from R10[stashKeySlots[i]] instead of computing the byte
+	dist          headerDist                       // where the field keys that are not stashed find their header
+	loadSlot      func(slot int16) asm.Instruction // loads a main-frame stack slot into dst
+}
+
+// extracted records an extract of the state whose select is sel, and
+// forgets the saved keys whose value it changed: those of the header just
+// extracted again, and one its write-back replaced.
+func (c *pmCtx) extracted(addr *selectAddr, sel *vocab.SelectOp, ex vocab.ExtractOp) {
+	c.trackExtract(addr.dist, ex, false)
+	maps.DeleteFunc(addr.stashed, func(i int, _ bool) bool {
+		k := sel.Keys[i].Field
+		return k.OutParam == ex.OutParam || c.writtenBack(k, addr.dist[k.OutParam])
+	})
 }
 
 var inlineSelectAddr = selectAddr{
@@ -320,6 +522,7 @@ var inlineSelectAddr = selectAddr{
 	scratchEnd:   asm.R1,
 	pktFailLabel: dslReject,
 	labelTag:     "case",
+	loadSlot:     func(slot int16) asm.Instruction { return asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord) },
 }
 
 // callbackSelectAddr returns the addressing strategy for a transition
@@ -335,6 +538,9 @@ func callbackSelectAddr(labelTag, breakLabel string) selectAddr {
 		scratchEnd:   asm.R5,
 		pktFailLabel: breakLabel,
 		labelTag:     labelTag,
+		loadSlot: func(slot int16) asm.Instruction {
+			return asm.LoadMem(asm.R0, asm.R2, mainStackOffsetFromCb(slot), asm.DWord)
+		},
 	}
 }
 
@@ -343,11 +549,12 @@ func callbackSelectAddr(labelTag, breakLabel string) selectAddr {
 // (each frame has its own R10) so they cannot collide.
 var stashKeySlots = [3]int16{-56, -64, -72}
 
-// emitKeyCompare emits the per-case load + compare. Three shapes:
+// emitKeyCompare emits the per-case load + compare. Four shapes:
 //
-//   - fromStash: the key byte was pre-loaded into a stack slot before
-//     a preceding variable trail moved offsetReg; just LDX the slot
+//   - stashed: the key byte was pre-loaded into a stack slot before
+//     a preceding variable skip moved offsetReg; just LDX the slot
 //     and JNE caseSkip.
+//   - slot: the key's byte is in the layer's write-back slot.
 //   - offsetIsConst: offsetReg is a verifier-known constant scalar
 //     (no preceding variable advance), so the verifier admits direct
 //     PTR_TO_PACKET arithmetic — emit Mov dst,scratchStart; Add
@@ -363,14 +570,16 @@ func emitKeyCompare(addr selectAddr, shape selectKeyShape, keyIdx int, value uin
 	if value >= 1<<uint(shape.bits) {
 		return asm.Instructions{asm.Ja.Label(caseSkip)}
 	}
-	if addr.fromStash {
+	if addr.stashed[keyIdx] {
 		return asm.Instructions{
-			asm.LoadMem(addr.dst, addr.stashR10, addr.stashSlots[keyIdx], asm.DWord),
+			asm.LoadMem(addr.dst, asm.R10, stashKeySlots[keyIdx], asm.DWord),
 			asm.JNE.Imm(addr.dst, int32(value), caseSkip),
 		}
 	}
 	var insns asm.Instructions
-	if addr.offsetIsConst {
+	if shape.slot != 0 {
+		insns = append(insns, addr.loadSlot(shape.slot))
+	} else if addr.offsetIsConst {
 		insns = append(insns,
 			asm.Mov.Reg(addr.dst, addr.scratchStart),
 			asm.Add.Reg(addr.dst, addr.offsetReg),
@@ -427,13 +636,6 @@ func (shape selectKeyShape) normalize(dst asm.Register) asm.Instructions {
 	return insns
 }
 
-// emitStashSelectKeys emits the pre-load that copies each select
-// key's byte (post-mask, post-shift) from scratch into stash slots
-// before a variable-length trail moves offsetBase. The transition
-// select runs after the trail and reads from the stash via
-// selectAddr.fromStash. baseInsns produces the pointer "current
-// header start" into `tempReg`; the helper appends the byte load
-// and store to slot.
 // stashEnv bundles the registers emitStashSelectKeys needs for
 // packet-pointer-safe loads of select keys. Field naming mirrors
 // trailEnv. addrReg is the load destination (also clobbered as a
@@ -448,13 +650,32 @@ type stashEnv struct {
 	scratchEnd   asm.Register
 }
 
-func emitStashSelectKeys(sel *vocab.SelectOp, c *pmCtx, env stashEnv, failLabel string) (asm.Instructions, error) {
+// emitStashSelectKeys emits the pre-load that copies the byte (post-mask,
+// post-shift) of each field key whose header is at a known distance
+// (addr.dist) into its stash slot, before a variable-length skip moves
+// the cursor, and marks the key in addr.stashed. The transition select
+// runs after the skip. A lookahead key is left alone: it reads at the
+// cursor the select sees. So is a field key whose header the state has
+// yet to extract, that a write-back replaced (the select reads its slot),
+// or that emitSelectGeneric refuses. A counter key next to a variable tail
+// is refused here.
+func (c *pmCtx) emitStashSelectKeys(sel *vocab.SelectOp, addr *selectAddr, env stashEnv, failLabel string) (asm.Instructions, error) {
 	if len(sel.Keys) > len(stashKeySlots) {
 		return nil, fmt.Errorf("%w: variable-trail select with %d keys exceeds stash slots", ErrNotImplemented, len(sel.Keys))
 	}
+	if addr.stashed == nil {
+		addr.stashed = map[int]bool{}
+	}
 	var insns asm.Instructions
 	for i, k := range sel.Keys {
-		shape, err := c.resolveSelectKey(k)
+		if k.Kind == vocab.SelectKeyLookahead {
+			continue
+		}
+		pos, known := addr.dist[k.Field.OutParam]
+		if k.Kind == vocab.SelectKeyField && (!known || pos.behind == unknownDist || c.writtenBack(k.Field, pos)) {
+			continue
+		}
+		shape, err := c.resolveSelectKey(k, addr.dist)
 		if err != nil {
 			return nil, err
 		}
@@ -466,6 +687,7 @@ func emitStashSelectKeys(sel *vocab.SelectOp, c *pmCtx, env stashEnv, failLabel 
 		insns = append(insns, boundedScalarLoad(env.addrReg, env.scratchStart, env.scalarReg, env.scratchEnd, shape.loadSize, failLabel)...)
 		insns = append(insns, shape.normalize(env.addrReg)...)
 		insns = append(insns, asm.StoreMem(asm.R10, stashKeySlots[i], env.addrReg, asm.DWord))
+		addr.stashed[i] = true
 	}
 	return insns, nil
 }
