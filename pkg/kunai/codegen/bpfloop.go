@@ -81,6 +81,12 @@ const (
 // states that differ only in those details are no longer pruned; TCP
 // option filters took about 4x the verifier work on 7.0 because of it.
 // Measurements are in docs/ja/adr/0003-mask-bpf-loop-cursor.md.
+//
+// The mask would fold a cursor past 1023 back into range, which is why
+// every site must bound it first (emitVariableTrail rejects an offset
+// past ScratchBufSize before the store). A rejecting callback writes
+// -1 to ctx.offset directly, past the mask, so the caller's
+// > ScratchBufSize check after bpf_loop sees it.
 const callbackCursorMask = 0x3ff
 
 // storeCallbackCursor writes the cursor in R3 back to ctx.offset through a

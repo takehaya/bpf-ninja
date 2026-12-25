@@ -57,8 +57,8 @@ eth/ipv4/tcp capture tcp.flags, ipv4.dst  # ErrNotImplemented
 
 ## 8. capture の長さを推定する
 
-この節は `CaptureInfo` の 2 つの値をコンパイル時に求める方法を説明します。
-どちらも `codegen/capture.go` の `computeCapture` が求めます。
+この節は `CaptureInfo` の値をコンパイル時に求める方法を説明します。
+これらは `codegen/capture.go` の `computeCapture` が求めます。
 host が値をどう使うかは [host ABI リファレンス](host-abi-reference.md#52-captureinfo-を読む) にあります。
 
 ### 8.1 MaxCapLen を求める
@@ -66,6 +66,7 @@ host が値をどう使うかは [host ABI リファレンス](host-abi-referenc
 `MaxCapLen` は host がパケットからコピーする長さです。
 capture 節が無ければ 0 のままで、host は自分の既定値を使います。
 capture 節があれば、`captureLength` が節ごとの長さを求め、最も大きい値を `MaxCapLen` にします。
+その中に `capture all` 節があれば `CaptureAll` が立ち、ホストは `MaxCapLen` のほうが長くなければ自身の既定値を使います。
 
 | 節 | 長さ |
 |---|---|

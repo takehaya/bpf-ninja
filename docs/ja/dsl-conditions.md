@@ -92,7 +92,9 @@ push の数で数える stack は `StackPushBound` まで、option の長さや 
 bpf_loop には反復回数の上限としてスタックの容量を渡します。
 ctx の `offset` を結果の flag に使い、main の命令列が 0 にしてから呼びます。
 callback は、`any` では一致した要素で、`all` では一致しない要素で flag を 1 にします。
-呼び出しのあと、`any` は flag が 0 なら、`all` は flag が 0 でなければ失敗の label へ跳びます。
+要素やスタックの個数の byte がパケットの外なら 2 にし、main の命令列がパケットを reject します。
+option の長さの byte が外なら空のスタックです。
+呼び出しのあと、`any` は flag が 0 なら、`all` は flag が 1 なら失敗の label へ跳びます。
 
 容量が `bpfLoopChainCap` の 32 を超える stack は静的な展開になり、実行時に取りうる要素数の上限までに絞られます。
 option の中の stack では、option の位置を main の命令列で確認し、option が無ければ loop を呼ばずに flag を 0 のままにします。

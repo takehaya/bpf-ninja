@@ -16,6 +16,19 @@ func (c *pmCtx) emitSelfLoop(state *vocab.ParseState, stateIdx int) (asm.Instruc
 	if maxIter > bpfLoopChainCap {
 		return nil, nil, fmt.Errorf("%w: parser machine %s self-loop depth %d exceeds cap %d", ErrNotImplemented, c.spec.Name, maxIter, bpfLoopChainCap)
 	}
+	// The callback replays the state's extracts and transition only.
+	if len(state.Counters) > 0 || len(state.Advances) > 0 {
+		return nil, nil, fmt.Errorf("%w: parser-machine state %q of %s loops on itself with counter operations or pkt.advance, which the bpf_loop walk does not replay", ErrNotImplemented, state.Name, c.spec.Name)
+	}
+	// A lookahead past the packet takes the select's default arm (spec
+	// D-033); the walk would reject the packet instead.
+	if sel := state.Trans.Select; sel != nil {
+		for _, k := range sel.Keys {
+			if k.Kind == vocab.SelectKeyLookahead {
+				return nil, nil, fmt.Errorf("%w: parser-machine state %q of %s loops on itself on a lookahead key, which the bpf_loop walk cannot read past the packet as the spec does", ErrNotImplemented, state.Name, c.spec.Name)
+			}
+		}
+	}
 	cbSym := c.selfLoopCbSym(stateIdx)
 	callback, err := c.emitSelfLoopCallback(state, stateIdx, cbSym)
 	if err != nil {
@@ -35,11 +48,9 @@ func (c *pmCtx) emitSelfLoop(state *vocab.ParseState, stateIdx int) (asm.Instruc
 		asm.LoadMem(offsetBase, asm.R10, bpfLoopCtxOffsetSlot, asm.DWord),
 		asm.LoadMem(asm.R0, asm.R10, bpfLoopCtxScratchStartSlot, asm.DWord),
 		asm.LoadMem(asm.R1, asm.R10, bpfLoopCtxScratchEndSlot, asm.DWord),
-		// After the loop, control falls through to doneLabel — bpf_loop
-		// terminated either via callback returning 1 (matched
-		// accept/reject branch in the transition) or by exhausting
-		// max_iter (we treat that as accept; the verifier's bound
-		// guarantees we still consume legal bytes only).
+		// Poisoned ctx.offset (-1) from rejectLabel or any overrun becomes > ScratchBufSize
+		// unsigned; exhausting maxIter leaves a valid cursor <= ScratchBufSize (accept per D-026).
+		asm.JGT.Imm(offsetBase, int32(ScratchBufSize), dslReject),
 		asm.Ja.Label(c.doneLabel),
 	}
 	return insns, callback, nil
@@ -1345,14 +1356,14 @@ func (c *pmCtx) emitSiblingCallbackBody(sib *vocab.ParseState, breakLabel string
 
 // emitSelfLoopCallback is the bpf2bpf callback bpf_loop runs per
 // iteration. R2 = &ctx (offset/scratch_start/scratch_end), R1 = idx.
-// Each transition branch ends with an explicit Ja to either
-// continueLabel (= self-target → return 0) or breakLabel (= any
-// other target → return 1). The two labels live below the transition
-// stream so callers can rely on falling through never being a code
-// path that produces a verdict by accident.
+// Self edges jump to continueLabel (= return 0), accept edges jump to
+// breakLabel (= return 1 leaving cursor intact), and bounds/trail/reject
+// paths jump to rejectLabel (= write -1 to ctx.offset and fall through to
+// breakLabel so the caller rejects after bpf_loop).
 func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSym string) (asm.Instructions, error) {
 	breakLabel := c.selfLoopBreak(stateIdx)
 	continueLabel := cbSym + "_continue"
+	rejectLabel := cbSym + "_reject"
 
 	first := asm.LoadMem(asm.R3, asm.R2, bpfLoopCbCtxOffsetField, asm.DWord).WithSymbol(cbSym)
 	first = btf.WithFuncMetadata(first, chainCallbackFunc(cbSym))
@@ -1369,10 +1380,10 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 		// ScratchBufSize-1 forces kernels 6.12 and 6.15 to explore an
 		// impossible R3 == ScratchBufSize exit branch whose tnum
 		// intersection poisons ctx.offset. Mirrors emitMultiStateCallback.
-		asm.JGT.Imm(asm.R3, int32(ScratchBufSize), breakLabel),
+		asm.JGT.Imm(asm.R3, int32(ScratchBufSize), rejectLabel),
 	}
 
-	stashAddr := callbackSelectAddr("cb_case", breakLabel)
+	stashAddr := callbackSelectAddr("cb_case", rejectLabel)
 	for _, ex := range state.Extracts {
 		if ex.HeaderSize%8 != 0 {
 			return nil, fmt.Errorf("%w: parser machine self-loop extract on %q is %d bits (not byte-aligned)", ErrNotImplemented, ex.HeaderName, ex.HeaderSize)
@@ -1382,7 +1393,7 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 			asm.Mov.Reg(asm.R0, asm.R4),
 			asm.Add.Reg(asm.R0, asm.R3),
 			asm.Add.Imm(asm.R0, int32(hs)),
-			asm.JGT.Reg(asm.R0, asm.R5, breakLabel),
+			asm.JGT.Reg(asm.R0, asm.R5, rejectLabel),
 			asm.Add.Imm(asm.R3, int32(hs)),
 		)
 		insns = append(insns, storeCallbackCursor(asm.R0)...)
@@ -1401,7 +1412,7 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 					offset:       asm.R3,
 					scratchStart: asm.R4,
 					scratchEnd:   asm.R5,
-				}, breakLabel)
+				}, rejectLabel)
 				if err != nil {
 					return nil, err
 				}
@@ -1414,7 +1425,7 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 					stashSlots: stashKeySlots,
 				}
 			}
-			tail, err := emitVariableTrailCallback(hs, vt, breakLabel)
+			tail, err := emitVariableTrailCallback(hs, vt, rejectLabel)
 			if err != nil {
 				return nil, err
 			}
@@ -1431,15 +1442,21 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 			})...)
 	}
 
-	transInsns, err := c.emitCallbackTransition(state.Trans, stateIdx, breakLabel, continueLabel, stashAddr)
+	transInsns, err := c.emitCallbackTransition(state.Trans, stateIdx, breakLabel, continueLabel, rejectLabel, stashAddr)
 	if err != nil {
 		return nil, err
 	}
 	insns = append(insns, transInsns...)
 
+	if referencesLabel(insns, continueLabel) {
+		insns = append(insns,
+			asm.Mov.Imm(asm.R0, 0).WithSymbol(continueLabel),
+			asm.Return(),
+		)
+	}
 	insns = append(insns,
-		asm.Mov.Imm(asm.R0, 0).WithSymbol(continueLabel),
-		asm.Return(),
+		asm.Mov.Imm(asm.R0, -1).WithSymbol(rejectLabel),
+		asm.StoreMem(asm.R2, bpfLoopCbCtxOffsetField, asm.R0, asm.DWord),
 		asm.Mov.Imm(asm.R0, 1).WithSymbol(breakLabel),
 		asm.Return(),
 	)
@@ -1450,41 +1467,84 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 }
 
 // emitCallbackTransition is like emitTransition but inside the
-// bpf_loop callback. Self-target branches Ja continueLabel; every
-// other branch Ja's breakLabel. addr selects the select-key
-// addressing strategy (direct vs stash).
-func (c *pmCtx) emitCallbackTransition(t vocab.TransitionOp, fromState int, breakLabel, continueLabel string, addr selectAddr) (asm.Instructions, error) {
+// bpf_loop callback: self-target branches Ja continueLabel, StateAccept
+// branches Ja breakLabel, StateReject branches Ja rejectLabel, and any
+// transition to another state fails at compile time.
+func (c *pmCtx) emitCallbackTransition(t vocab.TransitionOp, fromState int, breakLabel, continueLabel, rejectLabel string, addr selectAddr) (asm.Instructions, error) {
 	switch t.Kind {
-	case vocab.TransAccept, vocab.TransReject:
+	case vocab.TransAccept:
 		return asm.Instructions{asm.Ja.Label(breakLabel)}, nil
+	case vocab.TransReject:
+		return asm.Instructions{asm.Ja.Label(rejectLabel)}, nil
 	case vocab.TransDirect:
 		if t.Target == fromState {
 			return asm.Instructions{asm.Ja.Label(continueLabel)}, nil
 		}
-		return asm.Instructions{asm.Ja.Label(breakLabel)}, nil
+		return nil, c.selfLoopTargetErr(fromState, t.Target)
 	case vocab.TransSelect:
 		if isCounterIsZeroSelect(t.Select) {
+			if err := c.validateSelfLoopSelectTargets(t.Select, fromState); err != nil {
+				return nil, err
+			}
 			return c.emitCounterIsZeroSelect(t.Select, func(target int) string {
-				if target == fromState {
-					return continueLabel
-				}
-				return breakLabel
+				return callbackSelectTarget(target, fromState, breakLabel, continueLabel, rejectLabel)
 			}, callbackCounterEnv())
 		}
-		return c.emitCallbackSelect(t.Select, fromState, breakLabel, continueLabel, addr)
+		return c.emitCallbackSelect(t.Select, fromState, breakLabel, continueLabel, rejectLabel, addr)
 	}
 	return nil, fmt.Errorf("%w: parser-machine callback transition kind %d", ErrNotImplemented, t.Kind)
 }
 
-// emitCallbackSelect lowers a select inside a bpf_loop callback.
-// Self-target branches Ja continueLabel (return 0); every other
-// branch Ja's breakLabel (return 1).
-func (c *pmCtx) emitCallbackSelect(sel *vocab.SelectOp, fromState int, breakLabel, continueLabel string, addr selectAddr) (asm.Instructions, error) {
-	return c.emitSelectGeneric(sel, addr, func(target int) string {
-		if target == fromState {
-			return continueLabel
+func (c *pmCtx) validateSelfLoopSelectTargets(sel *vocab.SelectOp, fromState int) error {
+	check := func(target int) error {
+		switch target {
+		case vocab.StateAccept, vocab.StateReject, fromState:
+			return nil
+		default:
+			return c.selfLoopTargetErr(fromState, target)
 		}
+	}
+	for _, k := range sel.Cases {
+		if err := check(k.Target); err != nil {
+			return err
+		}
+	}
+	return check(sel.Default)
+}
+
+// selfLoopTargetErr refuses a self-looping state that also transitions to
+// another state: the bpf_loop walk can only continue, accept or reject.
+func (c *pmCtx) selfLoopTargetErr(fromState, target int) error {
+	name := func(i int) string {
+		if c.machine != nil && i >= 0 && i < len(c.machine.States) {
+			return c.machine.States[i].Name
+		}
+		return fmt.Sprintf("#%d", i)
+	}
+	return fmt.Errorf("%w: parser-machine state %q of %s loops on itself and also transitions to state %q; a self-looping state may only target itself, accept or reject", ErrNotImplemented, name(fromState), c.spec.Name, name(target))
+}
+
+func callbackSelectTarget(target, fromState int, breakLabel, continueLabel, rejectLabel string) string {
+	switch target {
+	case vocab.StateAccept:
 		return breakLabel
+	case vocab.StateReject:
+		return rejectLabel
+	case fromState:
+		return continueLabel
+	}
+	return rejectLabel
+}
+
+// emitCallbackSelect lowers a select inside a bpf_loop callback.
+// Self-target branches Ja continueLabel (return 0), StateAccept branches
+// Ja breakLabel (return 1), and StateReject branches Ja rejectLabel.
+func (c *pmCtx) emitCallbackSelect(sel *vocab.SelectOp, fromState int, breakLabel, continueLabel, rejectLabel string, addr selectAddr) (asm.Instructions, error) {
+	if err := c.validateSelfLoopSelectTargets(sel, fromState); err != nil {
+		return nil, err
+	}
+	return c.emitSelectGeneric(sel, addr, func(target int) string {
+		return callbackSelectTarget(target, fromState, breakLabel, continueLabel, rejectLabel)
 	})
 }
 

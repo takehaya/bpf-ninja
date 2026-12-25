@@ -375,21 +375,66 @@ func TestCompileInSetRejectsWidthMismatch(t *testing.T) {
 	}
 }
 
-func TestCompileInSetRejectsSlotInsideKunaiRegion(t *testing.T) {
-	// A host that hands back a slot in kunai's own stack range must be
-	// rejected — the extraction would be clobbered mid-filter.
-	caps := codegen.Capabilities{Lang: codegen.LangCaps{SetSlots: badSlot{}}}
-	_, err := Compile("eth/ipv4/udp/gtp[teid in @teids]", caps)
-	if err == nil || !strings.Contains(err.Error(), "kunai's stack region") {
-		t.Fatalf("expected kunai-region rejection, got %v", err)
+func TestCompileInSetRejectsSlotOutsideHostRegion(t *testing.T) {
+	// A slot sharing a byte with kunai's stack (the 8 bytes at
+	// KunaiStackTop and below), reaching past the frame, misaligned or of
+	// no store width must be rejected: the extraction would be clobbered
+	// mid-filter or refused by the verifier.
+	for _, c := range []struct {
+		off  int16
+		size int
+		want string
+	}{
+		{-200, 4, "outside the host stack region"},
+		{-56, 4, "outside the host stack region"},
+		{-52, 4, "outside the host stack region"},
+		{-2, 4, "outside the host stack region"},
+		{0, 4, "outside the host stack region"},
+		{8, 4, "outside the host stack region"},
+		{-46, 4, "not aligned"},
+		{-36, 8, "not aligned"},
+		{-40, 3, "must be 1, 2, 4, 8 or 16"},
+		{-48, 4, ""},
+		{-4, 4, ""},
+	} {
+		caps := codegen.Capabilities{Lang: codegen.LangCaps{SetSlots: slotAt{"teids": {c.off, c.size}}}}
+		_, err := Compile("eth/ipv4/udp/gtp[teid in @teids]", caps)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("slot %d size %d: %v", c.off, c.size, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("slot %d size %d: got %v, want %q", c.off, c.size, err, c.want)
+		}
 	}
 }
 
-// badSlot returns an offset inside kunai's stack region (<= KunaiStackTop).
-type badSlot struct{}
+func TestCompileInSetRejectsOverlappingSlots(t *testing.T) {
+	for _, c := range []struct {
+		expr  string
+		slots slotAt
+	}{
+		{"eth/ipv4[src in @b]/udp/gtp[teid in @a]", slotAt{"a": {-36, 4}, "b": {-36, 4}}},
+		// The second slot shares its bytes with the tail of the first.
+		{"eth[dst in @a]/ipv4/udp/gtp[teid in @b]", slotAt{"a": {-40, 8}, "b": {-36, 4}}},
+	} {
+		caps := codegen.Capabilities{Lang: codegen.LangCaps{SetSlots: c.slots}}
+		if _, err := Compile(c.expr, caps); err == nil || !strings.Contains(err.Error(), "overlaps") {
+			t.Errorf("%s: expected overlapping-slot rejection, got %v", c.expr, err)
+		}
+	}
+}
 
-func (badSlot) HasSet(name string) bool                            { return name == "teids" }
-func (badSlot) SlotFor(_, _ string) (off int16, size int, ok bool) { return -200, 4, true }
+// slotAt hands every key field of a set the one slot given for the set.
+type slotAt map[string]struct {
+	off  int16
+	size int
+}
+
+func (s slotAt) HasSet(name string) bool { _, ok := s[name]; return ok }
+func (s slotAt) SlotFor(set, _ string) (int16, int, bool) {
+	v, ok := s[set]
+	return v.off, v.size, ok
+}
 
 // sidSlot is a scalar 16-byte ipv6 set at -40 (a SID set). Like a real
 // scalar set, its lone key field is name-agnostic, so it matches any DSL
@@ -2188,6 +2233,50 @@ func TestCompileCaptureHeadersPlusReportsLength(t *testing.T) {
 	}
 }
 
+// TestCompileCaptureLengthTooLarge pins that a capture length past
+// math.MaxInt32 is refused instead of wrapping: headers+(2^64-1) used to
+// become headers-1.
+func TestCompileCaptureLengthTooLarge(t *testing.T) {
+	if _, err := Compile("eth/ipv4/tcp capture absolute 2147483647", codegen.Capabilities{}); err != nil {
+		t.Fatalf("absolute 2147483647: %v", err)
+	}
+	for _, expr := range []string{
+		"eth/ipv4/tcp capture headers+18446744073709551615",
+		"eth/ipv4/tcp capture absolute 9223372036854775808",
+		"eth/ipv4/tcp capture tcp+4294967296",
+		"eth/ipv4/tcp capture absolute 2147483648",
+		"eth/ipv4/tcp capture headers+2147483647",
+	} {
+		if _, err := Compile(expr, codegen.Capabilities{}); err == nil || !strings.Contains(err.Error(), "too large") {
+			t.Errorf("%s: got %v, want a too-large error", expr, err)
+		}
+	}
+}
+
+// TestCompileCaptureAllKeepsWholePacket pins that `capture all` next to
+// other clauses is reported as CaptureAll, in either order, while
+// MaxCapLen keeps the largest other clause: the host captures its default
+// length or that, whichever is longer.
+func TestCompileCaptureAllKeepsWholePacket(t *testing.T) {
+	for _, c := range []struct {
+		expr string
+		max  int
+	}{
+		{"eth/ipv4/tcp capture all capture headers", 54},
+		{"eth/ipv4/tcp capture headers capture all", 54},
+		{"eth/ipv4/tcp capture all capture absolute 9000", 9000},
+		{"eth/ipv4/tcp capture all", 0},
+	} {
+		out, err := Compile(c.expr, codegen.Capabilities{})
+		if err != nil {
+			t.Fatalf("%s: %v", c.expr, err)
+		}
+		if !out.Capture.CaptureAll || out.Capture.MaxCapLen != c.max {
+			t.Errorf("%s: CaptureAll = %t, MaxCapLen = %d; want true, %d", c.expr, out.Capture.CaptureAll, out.Capture.MaxCapLen, c.max)
+		}
+	}
+}
+
 func TestCompilePerCaptureWhereReachesCodegen(t *testing.T) {
 	// Smoke-test: a per-capture where must flow through resolve →
 	// codegen instead of being silently dropped. The action atom
@@ -3001,18 +3090,18 @@ func TestCompileBracketNestedOptionSpelling(t *testing.T) {
 	}
 }
 
-// TestCompileSliceWindowInFilterMinPrefix pins that the scratch prefix a
-// host copies covers a slice's load window, not only the slice:
-// eth.src[12:44] is read as 8 bytes from frame byte 7, past the slice's
-// last byte (11) and past the 14-byte Ethernet header.
+// TestCompileSliceWindowInFilterMinPrefix pins that a slice of a narrow
+// field adds nothing past its layer to the scratch prefix: eth.src[12:44]
+// is read as 5 bytes, frame bytes 7 to 11, so the prefix is the 14-byte
+// header (it was 15 when an 8-byte window ran past the header).
 func TestCompileSliceWindowInFilterMinPrefix(t *testing.T) {
 	for _, expr := range []string{"eth where eth.src[12:44] == 5", "eth[src[12:44] == 5]"} {
 		out, err := Compile(expr, codegen.Capabilities{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := out.Capture.FilterMinPrefix; got != 0 && got < 15 {
-			t.Errorf("%s: FilterMinPrefix = %d; want 0 (full window) or at least 15", expr, got)
+		if got := out.Capture.FilterMinPrefix; got != 14 {
+			t.Errorf("%s: FilterMinPrefix = %d; want 14", expr, got)
 		}
 	}
 }

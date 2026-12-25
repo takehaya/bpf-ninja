@@ -90,8 +90,9 @@ codegen は `EmitFetch(asm.R3)` を呼び、続けて `JNE.Imm32` で `Action[NA
 | `HasSet(setName)` | その名前の set をホストが持つかを返します。 |
 | `SlotFor(setName, fieldName)` | key のフィールドを書く R10 からのオフセットと、バイト数を返します。set かフィールドが無ければ `ok` が偽です。 |
 
-`SlotFor` が返すオフセットは `KunaiStackTop` より 0 に近くなければなりません。
-フィルタの実行中に書き、フィルタのあとでホストが読むためで、kunai の領域を返すと codegen がエラーにします。
+`SlotFor` が返すオフセットから、返す大きさの分の slot は、-48 から 0 までのホストの範囲に収まらなければなりません。
+slot は大きさ（16 バイトのフィールドなら 8 バイト）の境界にそろえ、ほかのキーフィールドの slot とバイトを共有してはいけません。
+フィルタの実行中に書き、フィルタのあとでホストが読むためで、それ以外の slot を返すと codegen がエラーにします。
 返す大きさはパケットのフィールドの幅と一致しなければなりません。
 §5.3 で、codegen が slot に書く値を説明します。
 
@@ -223,15 +224,17 @@ bpf-ninja の `finishProgram` は `exit` のラベルと `Return` を置いた�
 
 ### 5.2 CaptureInfo を読む
 
-`CaptureInfo` は次の 2 つの値を持ちます。
+`CaptureInfo` は次の値を持ちます。
 求め方は [Kunai コンパイラのパイプラインを読む §8](dsl-limits.md#8-capture-の長さを推定する) にあります。
 
 | フィールド | 意味 | 0 のとき |
 |---|---|---|
 | `MaxCapLen` | パケットからコピーして出力する長さです。capture 節から求めます。 | capture 節が無いか `capture all` です。ホストは自身の既定値を使います。 |
 | `FilterMinPrefix` | フィルタが判定のために読むパケットの先頭の長さです。 | 解析を断念しました。ホストは scratch window の全体をコピーします。 |
+| `CaptureAll` | `capture all` 節があります。ホストはパケット全体を capture し、自身の既定値か、それより長ければ `MaxCapLen` を使います。 | false で、`capture all` 節はありません。 |
 
 bpf-ninja は `MaxCapLen` が 0 なら `DefaultCapLen` の 1500 バイトを使い、`--snaplen` の `SnaplenOverride` があればそれを優先します。
+`CaptureAll` のときは、`MaxCapLen` のほうが長くなければ `DefaultCapLen` を使います。
 `FilterMinPrefix` は tracing の経路で `filterScanLen` が使い、1 から 512 の範囲にあればコピーする長さにし、そうでなければ 512 バイトをコピーします。
 `--observer-prefetch` の `ObserverPrefetch` が真なら、常に 512 バイトをコピーします。
 XDP native の経路はパケットをコピーしないため、`FilterMinPrefix` を使いません。
@@ -254,7 +257,7 @@ codegen はフィールドを `SetSlotResolver.SlotFor` が返した slot に書
 slot に書く値はフィールドの幅で変わります。
 
 - 1、2、4、8 バイトのフィールドはパケットの network order のバイト列を読み、`asm.HostTo(asm.BE, ...)` で数値に変換し、ホストの byte order で書き込みます。`setmap.BuildKey` が key を `binary.NativeEndian` で作るため、両者が一致します。
-- 3、5、6、7 バイトのフィールドや同じ幅のバイト境界 bit-slice は、4 または 8 バイトへ zero-extend してホストの byte order で書きます（`StoreSize` は 4 または 8）。header にその幅が残る primary フィールドは 1 回で読んで shift します。header 末尾や aux、bit-slice は比較と同じく 2 回に分けて読み、外側のバイトには触れません。
+- 3、5、6、7 バイトのフィールドや、同じバイト数にまたがる bit-slice は、4 または 8 バイトへ zero-extend してホストの byte order で書きます（`StoreSize` は 4 または 8）。header にその幅が残る primary フィールドは 1 回で読んで shift します。header 末尾や aux、bit-slice は比較と同じく 2 回に分けて読み、外側のバイトには触れません。
 - 16 バイトのフィールドは wire 上のバイト列をそのまま 8 バイトずつ 2 回に分けて書きます。
 
 次の場合はエラーになります。
@@ -311,10 +314,11 @@ R8 の `orig_len` はフィルタをまたいで capture のメタデータに�
 
 この節では、ホストと kunai がスタックをどのように分けるかを示します。
 境界は `codegen.KunaiStackTop` の -56 です。
+kunai のいちばん浅い slot は -56 からの 8 バイトなので、ホストの範囲は -48 から始まります。
 
 | 範囲 | 持ち主 | 使い方 |
 |---|---|---|
-| -56 より 0 に近い slot | ホスト | フィルタの実行中もホストの値が残ります。kunai が触れるのは、ホストが渡した `ActionFetcher` の命令と、`SetSlotResolver` が返した slot だけです。 |
+| -48 から 0 | ホスト | フィルタの実行中もホストの値が残ります。kunai が触れるのは、ホストが渡した `ActionFetcher` の命令と、`SetSlotResolver` が返した slot だけです。 |
 | -56 から -512 | kunai | フィルタの実行中は kunai が使います。配置は [Kunai コンパイラのパイプラインを読む §4.4](dsl-codegen.md#44-stack-の配置を確かめる) にあります。 |
 
 ホストはフィルタを実行する前に限り、-56 より深い slot を一時的に使えます。

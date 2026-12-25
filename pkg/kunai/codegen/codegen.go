@@ -183,6 +183,10 @@ type CaptureInfo struct {
 	// MaxCapLen is the packet prefix length the wrapper should emit to
 	// the perf buffer. Zero preserves the caller default.
 	MaxCapLen int
+	// CaptureAll reports a `capture all` clause: the host captures the
+	// whole packet, which is its default length unless MaxCapLen, from
+	// the other clauses, is longer.
+	CaptureAll bool
 	// FilterMinPrefix is the smallest packet prefix (in bytes) the
 	// compiled filter actually reads to make its match decision. The
 	// tracing host (LoadEntry/LoadExit) uses this to size its
@@ -284,10 +288,10 @@ func isConstantFalseCondition(c *ir.Condition) bool {
 const dslReject = "dsl_reject"
 
 // KunaiStackTop is the shallowest (closest-to-zero) R10 offset that
-// codegen ever writes or reads. Host wrappers may use any slot in
-// (KunaiStackTop, 0) for their own scratch (tracing args ptr,
-// metadata, etc.) without colliding with kunai. The current
-// allocations:
+// codegen ever writes or reads: the 8 bytes at KunaiStackTop are kunai's.
+// Host wrappers may use any slot in [KunaiStackTop+8, 0) for their own
+// scratch (tracing args ptr, metadata, etc.) without colliding with
+// kunai. The current allocations:
 //
 //   - kunai: arith spill at -56 .. -176 (16 slots × 8 bytes,
 //     maxArithDepth = 16). The 64-bit and 128-bit paths never
@@ -313,7 +317,7 @@ const dslReject = "dsl_reject"
 //     dispatch). Only the layers that need a
 //     slot take one, so 36 slots are available to a filter in total;
 //     planStack refuses a filter that needs more.
-//   - host: any subset of [-1, KunaiStackTop+1]. Across a DSL filter
+//   - host: any subset of [KunaiStackTop+8, 0) = [-48, 0). Across a DSL filter
 //     bpf-ninja keeps -8, -12 and -48 (the saved tracing args pointer)
 //     live and builds the DSL packet-set key in [-40, -24)
 //     (internal/program/setslots.go); the stack table in
@@ -2238,8 +2242,8 @@ func fieldRefByteOffset(ref *ir.FieldRef) (int, int, error) {
 // (geneve OVN ingress_port, bits 33..48) is read from its byte floor
 // through the smallest covering window, which slicePostAdjust narrows to
 // the field's bits; a slice of it counts from the same byte floor
-// (sliceBits). Such a window must stay inside the entry: the walk
-// proved only the entry's bytes, and past them may be past the packet.
+// (sliceBits). Every window must stay inside the entry: the walk proved
+// only the entry's bytes, and past them may be past the packet.
 func auxFieldWindow(ref *ir.FieldRef) (int, int, error) {
 	ref = splitBareField(ref)
 	aux := ref.Aux
@@ -2265,11 +2269,10 @@ func auxFieldWindow(ref *ir.FieldRef) (int, int, error) {
 			return 0, 0, fmt.Errorf("%w: aux field %s.%s.%s (bit-off %d, %d bits) needs a window over 8 bytes", ErrNotImplemented, ref.Layer.Spec.Name, aux.OutParam, ref.Field.Name, aux.FieldBitOff, aux.FieldBitWidth)
 		}
 	}
-	if fieldIntraByteBit(ref) != 0 || aux.FieldBitWidth%8 != 0 {
-		end := start + size
-		if aux.HeaderSize > 0 && end > aux.HeaderSize {
-			return 0, 0, fmt.Errorf("%w: aux field %s.%s.%s is read through bytes [%d,%d), past its %d-byte entry", ErrNotImplemented, ref.Layer.Spec.Name, aux.OutParam, ref.Field.Name, start, end, aux.HeaderSize)
-		}
+	// A guard: with slices of narrow fields read in their own bytes, no
+	// window of a bundled field passes its entry.
+	if end := start + size; aux.HeaderSize > 0 && end > aux.HeaderSize {
+		return 0, 0, fmt.Errorf("%w: aux field %s.%s.%s is read through bytes [%d,%d), past its %d-byte entry", ErrNotImplemented, ref.Layer.Spec.Name, aux.OutParam, ref.Field.Name, start, end, aux.HeaderSize)
 	}
 	return start, size, nil
 }
@@ -2279,9 +2282,9 @@ func auxFieldWindow(ref *ir.FieldRef) (int, int, error) {
 // size that covers the slice (exact for a byte-aligned slice of 1, 2,
 // 4 or 8 bytes) and kept inside the field when the field can hold it
 // (sliceWindowStart); the caller is responsible for emitting the
-// post-load shift + mask via slicePostAdjust. A byte-aligned slice of
-// 3, 5, 6 or 7 bytes whose field cannot hold the window is exact too
-// (below). Readers that compare whole bytes against a network literal
+// post-load shift + mask via slicePostAdjust. A slice covering 3, 5, 6
+// or 7 bytes whose field cannot hold the window is read in those bytes
+// instead (below). Readers that compare whole bytes against a network literal
 // use applyExactSlice instead: a rounded window would misreport a 6- or
 // 16-byte slice.
 func applySliceToOffset(ref *ir.FieldRef, off, size int) (int, int, error) {
@@ -2292,12 +2295,13 @@ func applySliceToOffset(ref *ir.FieldRef, off, size int) (int, int, error) {
 	byteEndExclusive := (hi + 7) / 8
 	cover := byteEndExclusive - lo/8
 	loadBytes := nextLDXSize(cover)
-	// A byte-aligned slice of 3, 5, 6 or 7 bytes in a field narrower than
-	// its rounded-up window (vxlan.vni[0:24], ipv6.exts[i]._opts[0:48])
-	// is read in its own bytes, as two chunks (fieldLoadChunks), like the
-	// unsliced field: the window would run past the field, and past a
-	// field ending its header or entry may be past the packet.
-	if fb := alignedFieldBytes(ref); isMultiChunkBytes(cover) && lo%8 == 0 && hi%8 == 0 && fb > 0 && fb < loadBytes {
+	// A slice covering 3, 5, 6 or 7 bytes of a field narrower than its
+	// rounded-up window (vxlan.vni[0:24], ipv6.exts[i]._opts[0:44]) is
+	// read in its own bytes, as two chunks (fieldLoadChunks), like the
+	// unsliced field, and emitFieldValue narrows the composed value: the
+	// window would run past the field, and past a field ending its header
+	// or entry may be past the packet.
+	if fb := alignedFieldBytes(ref); isMultiChunkBytes(cover) && fb > 0 && fb < loadBytes {
 		return off + lo/8, cover, nil
 	}
 	if loadBytes == 0 && cover == sliceSplitWindow && ref.Slice.Bits() <= 64 {
@@ -3189,8 +3193,8 @@ func scalarFieldWindow(ref *ir.FieldRef) (off, bytes int, err error) {
 // the caller appends emitFieldValue before anything else touches R2. A
 // slice straddling 9 bytes (sliceSplitsLoad) reads its first 8 into R3
 // as a DWord and the ninth into R2. A byte-aligned 3-, 5-, 6- or 7-byte
-// field (isMultiChunkBytes), or such a slice of a field too narrow for
-// the rounded-up window (applySliceToOffset), has no LDX of its own size
+// field (isMultiChunkBytes), or a slice covering that many bytes of a
+// field too narrow for the rounded-up window (applySliceToOffset), has no LDX of its own size
 // and a wider one would read past it, which for a field ending its
 // header or entry may be past the packet: its bytes are proved in bounds
 // once and read as two chunks (fieldLoadChunks), the trailing one into
@@ -3331,7 +3335,8 @@ func emitFieldValue(ref *ir.FieldRef, bytes int, size asm.Size) asm.Instructions
 		if tail != asm.Byte {
 			insns = append(insns, asm.HostTo(asm.BE, asm.R2, tail))
 		}
-		return append(insns, asm.Or.Reg(asm.R3, asm.R2))
+		insns = append(insns, asm.Or.Reg(asm.R3, asm.R2))
+		return append(insns, emitSliceShiftMask(ref, bytes)...)
 	}
 	var insns asm.Instructions
 	if bytes > 1 {

@@ -359,9 +359,9 @@ eth/ipv4/udp/gtp/ipv4/udp where
 
 The second term holds only when `gtp.exts[0]` is 4 bytes. The `gtp` parser (`pkg/kunai/protocols/gtp.p4`) has the following limits:
 
-- The parser always reads the fourth byte of each extension as `next_ext` and uses it to decide whether to continue. In TS 29.281, Next Extension Header Type is the last byte, so after an extension longer than 4 bytes this mapping breaks. The walk may stop early or read into the inner packet, causing a filter with layers after `gtp` not to match.
+- The parser always reads the fourth byte of each extension as `next_ext` and uses it to decide whether to continue. In TS 29.281, Next Extension Header Type is the last byte, so after an extension longer than 4 bytes this mapping breaks. The walk may stop early or read into the inner packet, and a filter with layers after `gtp` does not match. Nor does one ending at `gtp` if the next extension read is cut or has `ext_length` 0.
 - `gtp.exts` holds at most 9 extensions. A filter with layers after `gtp` never matches a packet with 10 or more extensions. In a filter that ends at `gtp`, the tenth and later extensions are omitted from `gtp.exts`.
-- A filter with layers after `gtp` also never matches a packet whose extension list runs past the first 512 bytes.
+- No filter matches a packet whose extension list runs past the first 512 bytes. None matches one whose second or later extension is cut by the end of the packet or has `ext_length` 0.
 
 ##### Conditions that read multiple TCP options
 
@@ -468,7 +468,7 @@ The length of `capture headers` is the sum of the fixed header lengths of the la
 
 The capture length is a compile-time bound up to 65535 bytes (16-bit `caplen`). Gated captures may hit a lower hold-map limit. In a filter with quantified layers (`?`/`+`/`*`/`{n,m}`), it uses the length for the maximum number of matches. For example, `eth/vlan?/ipv4/tcp capture headers` is 58 bytes, `eth/mpls+/ipv4/tcp capture headers` includes 32 bytes for `MPLS_MAX_DEPTH`, and `eth/ipv4+/tcp capture headers` is 194 bytes for 8 IPv4 headers.
 
-When a layer is absent or shorter, the capture includes that much extra, capped at `min(pkt_len, bound)`. For an optional target layer such as `capture vlan`, the same bound applies when the layer is absent. With several capture clauses, the implementation uses one value: the largest bound among the clauses. It cannot choose at run time between `vlan+8` and `ipv4+8`, although the specification can express that by dropping clauses.
+When a layer is absent or shorter, the capture includes that much extra, capped at `min(pkt_len, bound)`. For an optional target layer such as `capture vlan`, the same bound applies when the layer is absent. With several capture clauses, the implementation uses one value: the largest bound among the clauses. When one of them is `capture all`, it uses the host default length (1500 bytes) unless that bound is longer. It cannot choose at run time between `vlan+8` and `ipv4+8`, although the specification can express that by dropping clauses.
 
 #### The snaplen trade-off
 

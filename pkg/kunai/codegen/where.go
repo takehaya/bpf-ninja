@@ -2877,7 +2877,9 @@ func whereIPv6HalfCheck(anchor layerAnchor, fieldOff int, mask, host uint64, fai
 
 // genIPv4CIDRCompare handles `field == 10.0.0.0/8` (and !=) in where.
 // /32 collapses to a host compare; /0 with == is a no-op (always
-// match) and /0 with != always fails (constantFail).
+// match) and /0 with != always fails (constantFail). The no-op reads
+// nothing: a primary field's bytes were bounds-checked when its layer
+// parsed, and an aux's presence was gated above.
 func (c *whereCtx) genIPv4CIDRCompare(w *ir.Condition, anchor layerAnchor, fieldOff, fieldBytes int, failLabel string, jumpOp asm.JumpOp) (asm.Instructions, error) {
 	if fieldBytes != 4 {
 		return nil, fmt.Errorf("%w: IPv4 CIDR needs a 4-byte field, got %d-byte %s.%s", ErrNotImplemented, fieldBytes, w.LiteralField.Layer.Spec.Name, w.LiteralField.Field.Name)

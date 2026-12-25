@@ -16,8 +16,10 @@ protocol, start of the transport header, and the middle of the packet. -/
 private def flipPositions (n : Nat) : List Nat :=
   ([12, 13, 14, 23, 34, n / 2].filter (· < n)).eraseDups
 
+/-- BPF_PROG_TEST_RUN refuses an XDP frame shorter than an Ethernet header,
+so no truncation goes below 14 bytes. -/
 private def truncLengths (n : Nat) : List Nat :=
-  ([14, 34, 54, n - 1].filter (· < n)).eraseDups
+  ([14, 34, 54, n - 1].filter (fun k => 14 ≤ k && k < n)).eraseDups
 
 /-- `(tag, packet)` for each mutation of `P`. -/
 def mutations (P : Packet) : List (String × Packet) :=

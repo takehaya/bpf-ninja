@@ -183,6 +183,7 @@ type CaptureInfo struct {
     MaxCapLen       int  // 0 = caller default (ホストの DefaultCapLen に fallback)
     FilterMinPrefix int  // フィルタが実際に読むバイト数 (0 = caller fallback)
     NoPacketRead    bool // フィルタがパケットを読まないとき true (scratch コピーを省略)
+    CaptureAll      bool // `capture all` 節がある。少なくともホストの既定値を capture する
 }
 ```
 
@@ -196,6 +197,9 @@ DSL に `capture` 節が無い場合は 0 のままで、ホストはデフォ�
 bpf-ninja は `DefaultCapLen = 1500` を使い、1500 byte までのフレームは全体を取得し、それより長いフレームは 1500 byte で切り詰めます。
 節の省略は `capture all` の糖衣構文です。
 ringbuf 確保量を絞ってスループットを高めたい場合は、`capture headers` で明示的にオプトインするか、ホスト CLI の `--snaplen` でサイズを小さくします。
+
+`CaptureAll` は、フィルタに `capture all` 節があるときに立ちます。このとき `MaxCapLen` はほかの節の最大値で、ほかの節がなければ 0 です。
+ホストは自身の既定値か、それより長ければ `MaxCapLen` を capture します。`capture all capture headers` を 54 B に縮めてはいけません。
 
 `FilterMinPrefix` は、コンパイル済みフィルタがパケットから読む最大バイトオフセットです。
 chain 本来のヘッダ prefix 長と、マージ済み where 節の最右フィールド末尾を合成した値です。
