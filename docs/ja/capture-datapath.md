@@ -1064,6 +1064,7 @@ gated capture は同じ関数に fentry と fexit を必ず attach するので�
 `attachTarget` は target の最初の observer を attach する前に `checkTracedTailCallTarget` を呼びます。
 上の 2 つが真で、target の関数にすでに tracing link があれば、target を reason `tail_call_guard_refused` で拒否します。
 flow-dissector の `--mode exit` は fentry を fexit より先に attach するので、専用の拒否はありません。
+`--arg-echo` の `LoadArgEcho` も、attach の前に同じ検査をします。
 
 - 数える link は、target object がそのプログラムの ID で、target の BTF ID がそのプログラムの BTF での関数の ID であるものです。別の関数の link は数えません。
 - link の種類は区別しないので、fentry だけの関数も拒否します。

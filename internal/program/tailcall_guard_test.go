@@ -383,3 +383,39 @@ func TestBpfTailCallTracedFunctionRefused(t *testing.T) {
 		})
 	}
 }
+
+// TestBpfArgEchoTailCallTracedFunctionRefused pins the same guard on
+// --arg-echo, which attaches outside the capture path: on a kernel with
+// CVE-2026-92485 it refuses a function of a tail-calling program that
+// another tracer already observes, and elsewhere it attaches.
+func TestBpfArgEchoTailCallTracedFunctionRefused(t *testing.T) {
+	tg := loadTailCallHookTarget(t, ebpf.XDP)
+	tg.attachObserver(t, tg.hookA, true)
+	affected := kernelHasTailCallAttachBug()
+	if affected {
+		guard, err := attach.NewExtensionGuard()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := (&Probe{extensionGuard: guard}).checkTracedTailCallTarget(tg.target(tg.hookA)); err == nil {
+			t.Fatal("the guard lets --arg-echo attach to a traced function of a tail-calling program; stopping before that attach")
+		}
+	}
+	params := []attach.FuncParamInfo{{Name: "ctx", Index: 0, Size: 8}}
+	probe, err := LoadArgEcho(tg.prog, tg.hookA, nil, params, false, false, attach.FuncAvailability{})
+	if probe != nil {
+		defer func() { _ = probe.Close() }()
+	}
+	if !affected {
+		if err != nil {
+			t.Fatalf("--arg-echo on %s: %v", tg.hookA, err)
+		}
+		return
+	}
+	if err == nil || !strings.Contains(err.Error(), "already attached") || !strings.Contains(err.Error(), "CVE-2026-92485") {
+		t.Fatalf("--arg-echo on %s: err = %v, want the tail call guard's refusal", tg.hookA, err)
+	}
+	if n := tg.links(t, tg.hookA); n != 1 {
+		t.Fatalf("tracing links on %s = %d, want only the other observer's", tg.hookA, n)
+	}
+}

@@ -1064,6 +1064,7 @@ The third guard applies to every target of every capture.
 Before it attaches a target's first observer, `attachTarget` calls `checkTracedTailCallTarget`.
 When the two conditions above are true and the target's function already has a tracing link, the target is refused with the reason `tail_call_guard_refused`.
 A flow-dissector `--mode exit` capture attaches its fentry before its fexit, so it needs no refusal of its own.
+`LoadArgEcho` makes the same check before it attaches the `--arg-echo` observer, and fails when the check refuses.
 
 - A link counts when its target object is the program's ID and its target BTF ID is the function's ID in the program's BTF. Links on other functions do not count.
 - The kind of link does not matter, so a function with only fentry links is refused as well.
