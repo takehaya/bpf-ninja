@@ -182,6 +182,7 @@ type CaptureInfo struct {
     MaxCapLen       int  // 0 = caller default (host falls back to its DefaultCapLen)
     FilterMinPrefix int  // bytes the filter actually reads (0 = caller fallback)
     NoPacketRead    bool // true when the filter reads no packet bytes (skip scratch copy)
+    CaptureAll      bool // a `capture all` clause: capture at least the host default
 }
 ```
 
@@ -194,6 +195,9 @@ When the DSL omits the `capture` clause entirely, the value stays at zero and th
 `bpf-ninja` uses `DefaultCapLen = 1500`, capturing frames of up to 1500 bytes in full and truncating longer frames.
 The no-clause case is sugar for `capture all`.
 Users who want higher throughput from smaller ringbuf reservations must opt in with `capture headers`, or shrink the value via the host's CLI `--snaplen`.
+
+`CaptureAll` is set when the filter has a `capture all` clause; `MaxCapLen` then holds the largest of the other clauses, 0 when there is none.
+The host should capture its default length, or `MaxCapLen` when that is longer: `capture all capture headers` must not shrink to 54 B.
 
 `FilterMinPrefix` is the maximum byte offset the compiled filter reads from the packet.
 It combines the chain's natural header prefix sum with the rightmost field end of the merged where-clause.

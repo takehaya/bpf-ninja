@@ -1968,6 +1968,11 @@ vector whereEthSrcSliceCidr0 := {
   id := "where-eth-src-slice-cidr0",
   ast := { layers := [P "eth"], cond := some (.litCmp ⟨[("eth", none), ("src", some (.slice 12 44))]⟩ .eq (.cidr4 0 0)) },
   packet := eth 0x0800 ++ payload 1, expected := .accept [] }
+vector whereEthSrcUnalignedSliceFrameEnd := {
+  id := "where-eth-src-unaligned-slice-frame-end",
+  ast := { layers := [P "eth"], cond := some (cmp (.field ⟨[("eth", none), ("src", some (.slice 12 44))]⟩) .eq (k 0x78899aab)) },
+  packet := eth 0x0800, expected := .accept [],
+  note := "bits 12..44 of 66:77:88:99:aa:bb sit in frame bytes 7..11; the frame is the 14-byte header alone" }
 
 def rrPtrField : Arith := .field ⟨[("ipv4", none), ("options", none), ("RR", none), ("pointer", none)]⟩
 def raValField : Arith := .field ⟨[("ipv4", none), ("options", none), ("ROUTER_ALERT", none), ("value", none)]⟩
@@ -2033,7 +2038,7 @@ def conformanceFixVectors : List Vector := [
   whereAnyDeadOptInQuantHit, whereAnyDeadOptInQuantMiss, whereFoldedDynIdxSubbyte,
   whereAnyCidr0DeadOptHit, whereAnyCidr0DeadOptMiss, whereAltCidr0OtherMember,
   whereRrTruncPtrOrCidr0, whereCidr0OrRrTruncPtr, whereNotRrTruncPtrAndNotCidr0,
-  typChainDepth33FoldedFalse, typInSetMissingFoldedFalse, whereEthSrcSliceCidr0,
+  typChainDepth33FoldedFalse, typInSetMissingFoldedFalse, whereEthSrcSliceCidr0, whereEthSrcUnalignedSliceFrameEnd,
   whereArithOrderRaThenRrPlus0, whereArithOrderRrThenRaPlus0,
   whereArithOrderRrThenRrAddr0, whereArithOrderRrAddr0ThenRr,
   predTcpTsCidr0Absent, predTcpTsCidr0Present, typInSetOrderBudgetFoldedFalse,

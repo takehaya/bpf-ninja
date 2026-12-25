@@ -57,8 +57,8 @@ For the test infrastructure, see [The vocabulary loader and the test infrastruct
 
 ## 8. Estimate the capture length
 
-This section describes how the two values of `CaptureInfo` are computed at compile time.
-`computeCapture` in `codegen/capture.go` computes both.
+This section describes how the values of `CaptureInfo` are computed at compile time.
+`computeCapture` in `codegen/capture.go` computes them.
 For how a host uses them, see the [host ABI reference](host-abi-reference.md#52-read-captureinfo).
 
 ### 8.1 Compute MaxCapLen
@@ -66,6 +66,7 @@ For how a host uses them, see the [host ABI reference](host-abi-reference.md#52-
 `MaxCapLen` is the length the host copies from the packet.
 Without a capture clause it stays 0, and the host uses its own default.
 With capture clauses, `captureLength` computes each clause's length, and the largest becomes `MaxCapLen`.
+A `capture all` clause among them sets `CaptureAll`, and the host then uses its default length unless `MaxCapLen` is longer.
 
 | Clause | Length |
 |---|---|

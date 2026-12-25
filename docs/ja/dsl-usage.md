@@ -361,7 +361,7 @@ eth/ipv4/udp/gtp/ipv4/udp where
 
 - parser は長さによらず各 extension の 4 byte 目を `next_ext` として読み、次の extension へ進むかも決めます。TS 29.281 では末尾 byte にあるため、4 byte を超える extension の後ろでは対応が崩れ、walk が早く止まるか内側を読み進んで不一致になります。
 - `gtp.exts` に入る extension は 9 個までです。`gtp` の後ろに layer を書いた filter は、extension が 10 個以上ある packet にどの条件でも一致しません。`gtp` で終わる filter では、10 個目以降が `gtp.exts` に入らないだけです。
-- extension の列が先頭 512 byte を越える packet にも、`gtp` の後ろに layer を書いた filter は一致しません。
+- extension の列が先頭 512 byte を越える packet には、どの filter も一致しません。2 個目以降の extension がパケットの末尾で切れているか、`ext_length` が 0 の packet も同じです。
 
 ##### 複数の TCP option を参照する条件を書く
 
@@ -468,7 +468,7 @@ MVP ではフィールド列指定 (`capture tcp.flags, ipv4.dst`) に未対応�
 
 capture の長さは compile 時に決まる上限です (`0..65535` byte まで。record メタデータの `caplen` が 16 bit のためで、gated capture では per-CPU hold map 側の上限が先に効く場合があります)。量化 layer (`?`/`+`/`*`/`{n,m}`) を含むフィルタでは、その layer が最大数マッチしたときの長さを取ります。たとえば `eth/vlan?/ipv4/tcp capture headers` は 58 byte、`eth/mpls+/ipv4/tcp capture headers` は `MPLS_MAX_DEPTH` 分の 32 byte を含み、`eth/ipv4+/tcp capture headers` は 8 個の IPv4 ヘッダ分の 194 byte です。
 
-layer が無いか短いパケットでは、その分だけ余分に capture され、`min(pkt_len, 上限)` で切られます。`capture vlan` のように無いかもしれない layer を対象にしても、不在時に同じ上限が使われます。複数の capture 句を書いた場合も、実装は句ごとの上限の最大値を 1 つ使います。vlan があれば `vlan+8`、無ければ `ipv4+8` のような実行時の使い分けは、仕様上は句を落として表現できますが、実装ではできません。
+layer が無いか短いパケットでは、その分だけ余分に capture され、`min(pkt_len, 上限)` で切られます。`capture vlan` のように無いかもしれない layer を対象にしても、不在時に同じ上限が使われます。複数の capture 句を書いた場合も、実装は句ごとの上限の最大値を 1 つ使います。句の 1 つが `capture all` なら、その最大値が host の既定値 (1500 byte) より長くないかぎり既定値を使います。vlan があれば `vlan+8`、無ければ `ipv4+8` のような実行時の使い分けは、仕様上は句を落として表現できますが、実装ではできません。
 
 #### snaplen トレードオフ (重要)
 

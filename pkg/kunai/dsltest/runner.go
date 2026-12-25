@@ -319,7 +319,7 @@ func (r *Runner) MustReject(t *testing.T, pkt []byte, why string) {
 // copy a prefix into a scratch map, set up R0/R1/R9 to match the
 // kunai filter ABI, run the filter, then translate R2 into XDP_PASS
 // / XDP_DROP. Stack layout for the wrapper itself stays inside
-// (-1, codegen.KunaiStackTop) so it cannot collide with kunai.
+// [codegen.KunaiStackTop+8, 0) so it cannot collide with kunai.
 //
 // The wrapper also reproduces how the bpf-ninja fexit programs present
 // the traced program's return value, so an exit-host filter's own

@@ -315,22 +315,25 @@ func TestApplySliceToOffsetStaysInsideField(t *testing.T) {
 	if shift, mask := slicePostAdjust(seq, 4); shift != 4 || mask != 0xffff {
 		t.Errorf("tcp.seq[12:28] shift, mask = %d, %#x; want 4, 0xffff", shift, mask)
 	}
-	// A field narrower than the window keeps the slice's first byte.
+	// A field narrower than the window is read in the slice's own bytes.
 	narrow := &ir.FieldRef{
 		Layer: &ir.LayerInstance{Spec: &vocab.ProtocolSpec{Name: "eth"}},
 		Field: &vocab.Field{Name: "src", Bits: 48},
 		Slice: &ir.FieldSlice{Lo: 12, Hi: 44},
 	}
-	if off, size, err := applySliceToOffset(narrow, 0, 6); err != nil || off != 1 || size != 8 {
-		t.Errorf("eth.src[12:44] window = (%d, %d, %v), want (1, 8, nil)", off, size, err)
+	if off, size, err := applySliceToOffset(narrow, 0, 6); err != nil || off != 1 || size != 5 {
+		t.Errorf("eth.src[12:44] window = (%d, %d, %v), want (1, 5, nil)", off, size, err)
+	}
+	if shift, mask := slicePostAdjust(narrow, 5); shift != 4 || mask != 0xffffffff {
+		t.Errorf("eth.src[12:44] shift, mask = %d, %#x; want 4, 0xffffffff", shift, mask)
 	}
 }
 
 // TestApplySliceToOffsetExactInNarrowField pins the one case a slice's
-// window is not rounded up: a byte-aligned slice of 3, 5, 6 or 7 bytes
-// in a byte-aligned field too narrow for the rounded window is read in
-// its own bytes (fieldLoadChunks), so the read cannot leave the field.
-// Every other slice keeps its rounded window.
+// window is not rounded up: a slice covering 3, 5, 6 or 7 bytes of a
+// byte-aligned field too narrow for the rounded window is read in its
+// own bytes (fieldLoadChunks), so the read cannot leave the field. Every
+// other slice keeps its rounded window.
 func TestApplySliceToOffsetExactInNarrowField(t *testing.T) {
 	for _, c := range []struct {
 		name              string
@@ -348,8 +351,10 @@ func TestApplySliceToOffsetExactInNarrowField(t *testing.T) {
 		{"_opts[24:48]", 16, 48, 24, 48, 2, 4},
 		// A field at least as wide as the window holds it.
 		{"dst[80:128]", 192, 128, 80, 128, 8, 8},
-		// Off byte boundaries, the slice or the field: the rounded window.
-		{"src[4:36]", 48, 48, 4, 36, 0, 8},
+		// A slice off byte boundaries reads the bytes it covers.
+		{"src[4:36]", 48, 48, 4, 36, 0, 5},
+		{"_opts[0:44]", 16, 48, 0, 44, 0, 6},
+		// A field off byte boundaries: the rounded window.
 		{"field at bit 4, [4:28]", 4, 28, 4, 28, 1, 4},
 	} {
 		ref := subByteFieldRef(c.bitOff, c.fieldBits)
@@ -359,8 +364,8 @@ func TestApplySliceToOffsetExactInNarrowField(t *testing.T) {
 			t.Errorf("%s: window (%d, %d, %v), want (%d, %d, nil)", c.name, off, size, err, c.off, c.size)
 			continue
 		}
-		// An exact window needs no narrowing.
-		if isMultiChunkBytes(size) {
+		// An exact window of a byte-aligned slice needs no narrowing.
+		if isMultiChunkBytes(size) && c.lo%8 == 0 && c.hi%8 == 0 {
 			if shift, mask := slicePostAdjust(ref, size); shift != 0 || mask != 0 {
 				t.Errorf("%s: shift, mask = %d, %#x; want none", c.name, shift, mask)
 			}

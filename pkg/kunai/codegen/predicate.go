@@ -492,8 +492,9 @@ type inSetKey struct {
 }
 
 // resolveInSetKey finds the host slot for pred's key field, rejecting a
-// host without set support, an unknown set or key field, a slot inside
-// kunai's stack region and a key field written twice.
+// host without set support, an unknown set or key field, a slot outside
+// the host stack range, misaligned or of no store width, a key field
+// written twice and a slot sharing bytes with another key field's.
 func resolveInSetKey(pred *ir.Predicate, pc *predCtx) (*inSetKey, error) {
 	if pc == nil || pc.sets == nil {
 		return nil, fmt.Errorf("%w: `in @%s` needs a host that supports set matching", ErrNotImplemented, pred.SetName)
@@ -511,18 +512,30 @@ func resolveInSetKey(pred *ir.Predicate, pc *predCtx) (*inSetKey, error) {
 		return nil, fmt.Errorf("set @%s has no key field %q (check `bpf-ninja set schema`)", pred.SetName, fieldName)
 	}
 	// The extraction is written during the filter and read after it, so
-	// the slot must live in the host region, never kunai's stack range.
-	if slotOff <= KunaiStackTop {
-		return nil, fmt.Errorf("codegen: set slot %d for @%s.%s is inside kunai's stack region (must be > %d)", slotOff, pred.SetName, fieldName, KunaiStackTop)
+	// the slot must lie whole in the host region [KunaiStackTop+8, 0)
+	// (kunai's shallowest slot is the 8 bytes at KunaiStackTop), aligned
+	// as the verifier requires of a stack store.
+	lo, hi := int(slotOff), int(slotOff)+slotSize
+	switch {
+	case slotSize != 1 && slotSize != 2 && slotSize != 4 && slotSize != 8 && slotSize != 16:
+		return nil, fmt.Errorf("codegen: set slot for @%s.%s is %d bytes (must be 1, 2, 4, 8 or 16)", pred.SetName, fieldName, slotSize)
+	case lo < int(KunaiStackTop)+8 || hi > 0:
+		return nil, fmt.Errorf("codegen: set slot [%d,%d) for @%s.%s is outside the host stack region [%d,0)", lo, hi, pred.SetName, fieldName, KunaiStackTop+8)
+	case lo%min(slotSize, 8) != 0:
+		return nil, fmt.Errorf("codegen: set slot %d for @%s.%s is not aligned to %d bytes", lo, pred.SetName, fieldName, min(slotSize, 8))
 	}
 	// The host looks each set up once, against one key: a second
 	// predicate on the same key field (a scalar set's single key under
 	// two field names, or the same composite field twice) would silently
-	// overwrite the first extraction.
+	// overwrite the first extraction, and so would any slot sharing its
+	// bytes.
 	if pc.out != nil {
 		for _, prev := range *pc.out {
 			if prev.SetName == pred.SetName && prev.StackOff == slotOff {
 				return nil, fmt.Errorf("set @%s: key field %q is written twice (%q and %q); the host holds one key per set and looks it up once", pred.SetName, fieldName, prev.FieldName, fieldName)
+			}
+			if plo, phi := int(prev.StackOff), int(prev.StackOff)+prev.StoreSize; lo < phi && plo < hi {
+				return nil, fmt.Errorf("codegen: set slot [%d,%d) for @%s.%s overlaps [%d,%d) of @%s.%s", lo, hi, pred.SetName, fieldName, plo, phi, prev.SetName, prev.FieldName)
 			}
 		}
 	}

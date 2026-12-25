@@ -135,8 +135,11 @@ The contents of the trailer cannot be read as fields.
 ### Mechanism 3: a state that loops back to itself
 
 The first iteration lives in the main instructions, and `emitSelfLoop` builds the callback for the remaining iterations.
-The callback emits the state body and its transitions; on a transition back to itself it returns 0 to continue, and otherwise it returns 1 to end.
-After the loop, control jumps to the done landing.
+The callback emits the state's extracts and its transitions.
+A transition back to itself returns 0 to continue, and accept returns 1.
+Reject, a header cut by the end of the packet and a malformed length write -1 to the ctx `offset` and return 1.
+After the loop, the main instructions reject the packet when the cursor is above `ScratchBufSize`, and otherwise jump to the done landing.
+A self-looping state that also transitions to another state, has counter operations or `pkt.advance`, or selects on a lookahead does not compile (`ErrNotImplemented`).
 
 ### Mechanism 4: a stack of aux headers
 

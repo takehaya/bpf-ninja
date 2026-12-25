@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"math"
 	"os"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
@@ -14,8 +15,9 @@ import (
 // top-level where via AND. The merged condition replaces p.Where as
 // the filter gate, so the MVP treats "capture only when X" as
 // "filter to X". Multiple clauses take the max length (so no clause
-// is truncated) and AND their wheres together; per-clause length
-// semantics live on captureLength.
+// is truncated) and AND their wheres together; a `capture all` among
+// them sets CaptureAll, so the host keeps at least its default length.
+// Per-clause length semantics live on captureLength.
 //
 // When no `capture` clause is present, the chain is treated as if the
 // user wrote `capture all` — MaxCapLen stays 0, which the host adapter
@@ -48,6 +50,13 @@ func computeCapture(p *ir.Program, topWhere *ir.Condition) (CaptureInfo, *ir.Con
 			length, err := captureLength(c, p)
 			if err != nil {
 				return CaptureInfo{}, nil, withPos(err, c.Pos)
+			}
+			// A host may hold the length in 32 bits.
+			if length > math.MaxInt32 {
+				return CaptureInfo{}, nil, withPos(fmt.Errorf("capture length %d is too large", length), c.Pos)
+			}
+			if c.Kind == ast.CapAll {
+				info.CaptureAll = true
 			}
 			if length > info.MaxCapLen {
 				info.MaxCapLen = length
@@ -274,8 +283,9 @@ func inferMinCapLenFromWhere(p *ir.Program, where *ir.Condition) (int, error) {
 		}
 	}
 	ir.WalkConditionFieldRefs(where, visit)
-	// Bracket predicates read their fields too: a slice's load window
-	// can reach past the layer's header (`eth[src[12:44] == 5]`).
+	// Bracket predicates read their fields too: the load window of a
+	// slice of a field off a byte boundary can reach past the layer's
+	// header.
 	for _, l := range p.Layers {
 		for _, inst := range append([]*ir.LayerInstance{l}, l.Alternation...) {
 			for _, pred := range inst.Predicates {

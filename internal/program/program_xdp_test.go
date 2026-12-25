@@ -122,6 +122,10 @@ var (
 		"eth/ipv6/tcp where ipv6.exts[0]._opts == ipv6.exts[0]._opts[0:48]",
 		"eth/ipv6[exts[1]._opts[0:48] == 0]/tcp",
 		"eth/ipv6/tcp where ipv6.exts[1]._opts[0:48] == 0",
+		// So does a slice that ends or starts off a byte boundary.
+		"eth/ipv6/tcp where ipv6.exts[0]._opts[0:44] == 0",
+		"eth/ipv6/tcp where ipv6.exts[1]._opts[0:44] == 0",
+		"eth/ipv6/tcp where ipv6.exts[1]._opts[4:48] == 0",
 		// A dynamic index that is the written-back byte comes from its
 		// slot, with the layer at a constant offset and behind a slot.
 		"eth/ipv6/tcp where ipv6.exts[ipv6.next_header]._opts == 0",
