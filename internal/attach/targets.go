@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	TargetStaticCtxRefused   = "static_context_check_refused"
-	TargetStaticCtxUnchecked = "static_context_check_uses_stack_floor"
-	TargetObserverLoadFailed = "observer_load_failed"
+	TargetStaticCtxRefused     = "static_context_check_refused"
+	TargetStaticCtxUnchecked   = "static_context_check_uses_stack_floor"
+	TargetObserverLoadFailed   = "observer_load_failed"
+	TargetTailCallGuardRefused = "tail_call_guard_refused"
 )
 
 // Target is one (program, function) pair to attach a tracing probe to.

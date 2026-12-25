@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/btf"
 	"github.com/cilium/ebpf/link"
 	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/filter"
@@ -64,7 +65,7 @@ func (p *Probe) AttachFollower(slot int, t attach.Target, tf filter.TargetFilter
 	if !record.SameComment(slotRec, rec) {
 		return nil, ErrLayoutChanged
 	}
-	total, scanErr := tracingLinksOn(t.ProgID)
+	total, scanErr := tracingLinksOn(t.ProgID, 0)
 	if err := followerLinkDecision(total, p.observerLinksLocked(t.ProgID), scanErr); err != nil {
 		return nil, err
 	}
@@ -211,9 +212,11 @@ func followerLinkDecision(total, own int, scanErr error) error {
 }
 
 // tracingLinksOn counts the tracing links whose target object has the given
-// ID. A link being published is retried; any unreadable walk fails closed.
-func tracingLinksOn(progID uint32) (int, error) {
-	return tracingLinksOnWith(func() (int, error) { return scanTracingLinksOn(progID) })
+// ID and, unless btfID is 0, whose target function has that BTF ID in the
+// object's BTF. A link being published is retried; any unreadable walk fails
+// closed.
+func tracingLinksOn(progID uint32, btfID btf.TypeID) (int, error) {
+	return tracingLinksOnWith(func() (int, error) { return scanTracingLinksOn(progID, btfID) })
 }
 
 func tracingLinksOnWith(scan func() (int, error)) (int, error) {
@@ -232,7 +235,7 @@ func tracingLinksOnWith(scan func() (int, error)) (int, error) {
 	return 0, err
 }
 
-func scanTracingLinksOn(progID uint32) (int, error) {
+func scanTracingLinksOn(progID uint32, btfID btf.TypeID) (int, error) {
 	it := new(link.Iterator)
 	defer it.Close()
 	n := 0
@@ -248,7 +251,8 @@ func scanTracingLinksOn(progID uint32) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if tr := info.Tracing(); tr != nil && tr.TargetObjectId == progID {
+		tr := info.Tracing()
+		if tr != nil && tr.TargetObjectId == progID && (btfID == 0 || btf.TypeID(tr.TargetBtfId) == btfID) {
 			n++
 		}
 	}

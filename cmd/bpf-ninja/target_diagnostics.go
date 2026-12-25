@@ -9,7 +9,7 @@ import (
 )
 
 func printTargetDiagnostics(w io.Writer, diagnostics []attach.TargetDiagnostic) {
-	absent, external, ctxRefused, ctxUnchecked, loadFailed := 0, 0, 0, 0, 0
+	absent, external, ctxRefused, ctxUnchecked, loadFailed, tailCallRefused := 0, 0, 0, 0, 0, 0
 	for _, d := range diagnostics {
 		if d.Skipped {
 			switch {
@@ -17,6 +17,8 @@ func printTargetDiagnostics(w io.Writer, diagnostics []attach.TargetDiagnostic) 
 				ctxRefused++
 			case d.Reason == attach.TargetObserverLoadFailed:
 				loadFailed++
+			case d.Reason == attach.TargetTailCallGuardRefused:
+				tailCallRefused++
 			case d.Availability.Reason == attach.FuncNotInTarget:
 				external++
 			default:
@@ -35,8 +37,8 @@ func printTargetDiagnostics(w io.Writer, diagnostics []attach.TargetDiagnostic) 
 		}
 		_, _ = fmt.Fprintf(w, "warning: %s; could not check func_info%s; letting the kernel verify it\n", d, detail)
 	}
-	if skipped := absent + external + ctxRefused + loadFailed; skipped > 0 {
-		_, _ = fmt.Fprintf(w, "Skipped %d target(s): %d absent from loaded func_info, %d external declaration(s), %d refused by the static context check, %d observer load failure(s).\n", skipped, absent, external, ctxRefused, loadFailed)
+	if skipped := absent + external + ctxRefused + tailCallRefused + loadFailed; skipped > 0 {
+		_, _ = fmt.Fprintf(w, "Skipped %d target(s): %d absent from loaded func_info, %d external declaration(s), %d refused by the static context check, %d refused by the tail call guard, %d observer load failure(s).\n", skipped, absent, external, ctxRefused, tailCallRefused, loadFailed)
 	}
 	if ctxUnchecked > 0 {
 		_, _ = fmt.Fprintf(w, "%d generated hook(s): context check rests on the stack floor.\n", ctxUnchecked)
