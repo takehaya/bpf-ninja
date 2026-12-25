@@ -63,6 +63,12 @@ The problem is CVE-2026-92485; it is fixed in 7.2.6 and 7.3-rc1.
 bpf-ninja also stops when it cannot read the kernel version.
 On an affected kernel, use one `--mode` at a time or use a fixed kernel.
 
+On the same kernels, even a capture with one `--mode` may not attach to a function of a program that uses tail calls.
+It does not attach when another tracing program (fentry or fexit) is already attached to that function.
+A second attach to such a function can also corrupt the trampoline and panic the machine.
+With one target function, bpf-ninja prints an explanation and stops; with several, it skips that function with a `tail_call_guard_refused` warning.
+On an affected kernel, detach the other tool's tracing program from that function or use a fixed kernel.
+
 ## How images are held and lost
 
 Figure [-@fig:gated-capture-hold] follows one packet through the first command.
