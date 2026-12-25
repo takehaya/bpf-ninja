@@ -131,8 +131,9 @@ func TestEmitSelfLoopRejectsNonTerminalTargetState(t *testing.T) {
 			Kind:   vocab.TransDirect,
 			Target: 2,
 		}, 1, "break", "cont", "reject", addr)
-		if !errors.Is(err, ErrNotImplemented) {
-			t.Fatalf("expected ErrNotImplemented, got %v", err)
+		// The message tells this refusal apart from select-key refusals.
+		if !errors.Is(err, ErrNotImplemented) || !strings.Contains(err.Error(), "also transitions to state") {
+			t.Fatalf("expected the self-loop target refusal, got %v", err)
 		}
 	})
 
@@ -146,8 +147,9 @@ func TestEmitSelfLoopRejectsNonTerminalTargetState(t *testing.T) {
 			Kind:   vocab.TransSelect,
 			Select: sel,
 		}, 1, "break", "cont", "reject", addr)
-		if !errors.Is(err, ErrNotImplemented) {
-			t.Fatalf("expected ErrNotImplemented, got %v", err)
+		// The message tells this refusal apart from select-key refusals.
+		if !errors.Is(err, ErrNotImplemented) || !strings.Contains(err.Error(), "also transitions to state") {
+			t.Fatalf("expected the self-loop target refusal, got %v", err)
 		}
 	})
 
@@ -161,8 +163,9 @@ func TestEmitSelfLoopRejectsNonTerminalTargetState(t *testing.T) {
 			Kind:   vocab.TransSelect,
 			Select: sel,
 		}, 1, "break", "cont", "reject", addr)
-		if !errors.Is(err, ErrNotImplemented) {
-			t.Fatalf("expected ErrNotImplemented, got %v", err)
+		// The message tells this refusal apart from select-key refusals.
+		if !errors.Is(err, ErrNotImplemented) || !strings.Contains(err.Error(), "also transitions to state") {
+			t.Fatalf("expected the self-loop target refusal, got %v", err)
 		}
 	})
 }
