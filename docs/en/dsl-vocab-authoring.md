@@ -284,6 +284,7 @@ A case value is an integer literal, a named const declared in the same file, an 
 
 An enum member fits a key of its own enum, or a `bit<N>` key of the enum's width.
 On any other key, and on a `<counter>.is_zero()` key, the loader rejects it.
+A number must fit the key's width, and `true` or `false` goes only with a `<counter>.is_zero()` key, which otherwise takes only the wildcard `_`; the loader rejects other arms.
 
 ## 7. Choose a mechanism for a variable-length structure
 
@@ -318,8 +319,8 @@ pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); // (c) lookahead: pe
 The restrictions are in `buildAdvance*` in `parser_machine.go`.
 
 - In (b) and (b'), `F` must be a field within one byte; it cannot cross a byte boundary. `-K` and `&MASK` cannot be combined.
-- The codegen can advance only by whole bytes, so the shift needs `S >= 3`.
-- In (c), the lookahead width M is a multiple of 8, and the slice `[hi:lo]` must be exactly 8 bits and start on a byte boundary.
+- The codegen can advance only by whole bytes, so the shift needs `S >= 3`. A step can be at most 512 bytes, so `S <= 12`.
+- In (c), the lookahead width M is a multiple of 8 and at most 4096 (the 512-byte window a filter reads). The slice `[hi:lo]` must be exactly 8 bits and start on a byte boundary.
 - The mask also helps the verifier. Capping the value, as with `& 0x0F`, lets the verifier prove a static bound. ipv6.p4 uses a cap for the same purpose in `@kunai_variable_tail[..., mask=0xff]` (§8). For examples of raw advances, see the comments in ipv4.p4 / tcp.p4.
 - An advance of form (b) on the primary header assumes that R4 is fixed at the end of the primary header, so it cannot share a state with the extract. Put it in its own state.
 
@@ -544,6 +545,8 @@ After you write a vocabulary, `go test ./pkg/kunai/vocab/...` is your first gate
 | `unknown field type "X"` | The field type is neither `bit<N>` nor an enum declared above. Declare the enum before the header |
 | `value N of E.A does not fit in bit<W>`, `enum "E" declares member "A" twice` | An enum member's value is wider than the enum, or a name is used twice |
 | `"in" cannot be an enum member name`, `declares member "any", which is a word of the Kunai filter language` | The member name is `_`, a P4-16 keyword or a word of the filter language. Rename it (§4) |
+| `const expression has more than 1024 terms` | A limit that stops a crafted file. Each operand, `!` and parenthesised group is one term. Remove redundant parentheses and `!` |
+| `pkt.lookahead<bit<N>>() is wider than 4096 bits`, `shift S=N is larger than 12`, `array size N must be between 1 and 65535`, `@kunai_variable_tail.base=N is larger than 65535` | Limits that stop a crafted file. A lookahead or an advance step cannot leave the 512-byte window a filter reads, and larger sizes would wrap the 32-bit values codegen emits (§7.1) |
 | `select arm E.A is a bit<8> enum value but key h.f is bit<4>`, `select arm E.A does not match key h.f, whose type is enum F` | An enum member is the case value of a key of another width or another enum. A key whose type is an enum takes members of that same enum only. A `bit<N>` key takes a member of an enum of the same width, or an integer (§6) |
 | `const "X" must begin with "<SELF>_"` | The self-prefix is missing |
 | `const "X" does not match <SELF>_{...} or KUNAI_<SELF>_{...}` | The name matches no pattern. A typical cause is an underscore in `<PARENT>` |
@@ -573,6 +576,7 @@ Next, the errors from the parser machine in `vocab/parser_machine.go`.
 | `parser "P" has N states; MVP cap is 16` | The state-count limit |
 | `transition select has N keys; MVP cap is 3` | At most 3 keys. Split the tuple |
 | `` `pkt.lookahead<bit<N>>()` select keys must be 8, 16, or 24 bits `` | A lookahead key is 8, 16 or 24 bits. For other widths, slice in the argument of `pkt.advance`, or extract a header first |
+| `select arm N does not fit key K, which is bit<W>` / `select arm true for key K` / `select arm N for a <counter>.is_zero() key` | A number must fit the key, and `true` / `false` go only with a `<counter>.is_zero()` key (§6.4) |
 | `state "X" pushes N stack entries; MVP allows at most one` | One push per state |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | Move the primary-driven advance to its own state |
 | `aux "X" extracted by multiple states` | Extract each aux in exactly one state |

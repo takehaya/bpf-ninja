@@ -55,6 +55,9 @@ type parser struct {
 	// decls maps every top-level name declared so far to its kind
 	// ("header", "enum", "const", "extern", "parser").
 	decls map[string]string
+	// constTerms counts the terms of the const expression being parsed
+	// (maxConstExprTerms).
+	constTerms int
 }
 
 // declare records a top-level declaration. P4-16 has one namespace for
@@ -235,8 +238,8 @@ func (p *parser) resolveOneMatch(m *Match, boolSlot bool, byName map[string]*Con
 	}
 	if m.ConstName == "" {
 		// A bool literal landing in an integer slot, or an integer
-		// literal in a bool slot, is a separate concern checked by
-		// downstream codegen; this pass only owns const folding.
+		// literal in a bool slot, is checked by the vocab loader
+		// (checkMatchFits); this pass only owns const folding.
 		return nil
 	}
 	c, ok := byName[m.ConstName]
@@ -841,8 +844,9 @@ func (p *parser) parseParam() (Param, error) {
 			if err != nil {
 				return Param{}, err
 			}
-			if size.Int < 1 {
-				return Param{}, p.errorf(size.Pos, "array size %d must be >= 1", size.Int)
+			// Larger sizes wrap the 32-bit immediates codegen emits.
+			if size.Int < 1 || size.Int > 65535 {
+				return Param{}, p.errorf(size.Pos, "array size %d must be between 1 and 65535", size.Int)
 			}
 			param.IsArray = true
 			param.ArraySize = int(size.Int)
@@ -1415,6 +1419,11 @@ func (p *parser) parseAdvanceCastedShiftInner(obj, construct string, startPos Po
 	if sTok.Int >= uint64(nTok.Int) {
 		return nil, p.errorf(sTok.Pos, "shift S=%d must be smaller than the cast width N=%d", sTok.Int, nTok.Int)
 	}
+	// A step over 512 bytes (S=12) leaves the window a filter reads, and
+	// a larger S overflows the 32-bit immediates codegen emits.
+	if sTok.Int > 12 {
+		return nil, p.errorf(sTok.Pos, "shift S=%d is larger than 12 (a step of 512 bytes)", sTok.Int)
+	}
 	adv.ScaleLog2 = int(sTok.Int)
 	return adv, nil
 }
@@ -1752,8 +1761,16 @@ func (p *parser) parseLookaheadType() (int, error) {
 	if _, err := p.expect(TokRParen); err != nil {
 		return 0, err
 	}
+	// No lookahead reaches past the 512-byte window a filter reads, and
+	// int() of a huge width wraps.
+	if nTok.Int > maxLookaheadBits {
+		return 0, p.errorf(nTok.Pos, "pkt.lookahead<bit<%d>>() is wider than %d bits", nTok.Int, maxLookaheadBits)
+	}
 	return int(nTok.Int), nil
 }
+
+// maxLookaheadBits is the 512-byte window a filter reads, in bits.
+const maxLookaheadBits = 4096
 
 func (p *parser) parseDottedPath() (string, error) {
 	first, err := p.expect(TokIdent)

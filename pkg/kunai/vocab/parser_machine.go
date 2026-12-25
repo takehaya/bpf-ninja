@@ -1212,6 +1212,9 @@ func buildSelect(sel *p4lite.Select, ctx *buildCtx) (*SelectOp, error) {
 			if err := checkEnumMatch(m, sel.Keys[i], keys[i], ctx); err != nil {
 				return nil, err
 			}
+			if err := checkMatchFits(m, sel.Keys[i], keys[i], ctx); err != nil {
+				return nil, err
+			}
 			vals[i] = MatchVal{IsWildcard: m.IsWildcard, IsBool: m.IsBool, Bool: m.Bool, Value: m.Value}
 		}
 		out.Cases = append(out.Cases, SelectCase{Values: vals, Target: target, Pos: c.Pos})
@@ -1245,6 +1248,35 @@ func checkEnumMatch(m p4lite.Match, src p4lite.SelectKey, key SelectKey, ctx *bu
 		}
 	default:
 		return fmt.Errorf("%s:%s: select arm %s for a `<counter>.is_zero()` key, which only matches the literals true/false", ctx.source, m.Pos, arm)
+	}
+	return nil
+}
+
+// checkMatchFits types a literal select arm against its key: true/false
+// only for a `<counter>.is_zero()` key, which otherwise takes only `_`, and a
+// number only when it fits the key's bits. An arm that does not fit would
+// otherwise load and silently never match, or match as the number 0.
+func checkMatchFits(m p4lite.Match, src p4lite.SelectKey, key SelectKey, ctx *buildCtx) error {
+	if m.IsWildcard || m.Enum != nil {
+		return nil
+	}
+	name, bits := src.Path, 0
+	switch key.Kind {
+	case SelectKeyField:
+		bits = key.Field.BitWidth
+	case SelectKeyLookahead:
+		name, bits = fmt.Sprintf("pkt.lookahead<bit<%d>>()", key.Bits), key.Bits
+	case SelectKeyCounterIsZero:
+		if !m.IsBool {
+			return fmt.Errorf("%s:%s: select arm %d for a `<counter>.is_zero()` key, which only matches the literals true/false", ctx.source, m.Pos, m.Value)
+		}
+		return nil
+	}
+	if m.IsBool {
+		return fmt.Errorf("%s:%s: select arm %t for key %s, which is bit<%d>", ctx.source, m.Pos, m.Bool, name, bits)
+	}
+	if bits < 64 && m.Value>>uint(bits) != 0 {
+		return fmt.Errorf("%s:%s: select arm %d does not fit key %s, which is bit<%d>", ctx.source, m.Pos, m.Value, name, bits)
 	}
 	return nil
 }

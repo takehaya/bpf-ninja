@@ -228,6 +228,7 @@ func (p *parser) expandTupleCase(c *Case, m Match, ref *Const, sel *Select) erro
 // `true` or `false` keeps `c.Expr == nil` so existing literal bool consts
 // (NO_CHECK, etc.) retain their exact AST shape.
 func (p *parser) parseConstBoolValue(c *Const) error {
+	p.constTerms = 0
 	expr, err := p.parseConstOrExpr()
 	if err != nil {
 		return err
@@ -362,7 +363,16 @@ func (p *parser) parseConstBitAndExpr() (*ConstExpr, error) {
 	return left, nil
 }
 
+// maxConstExprTerms bounds the operands, `!` and parenthesised groups of
+// one const expression. That bounds its tree, and so how far parsing and
+// validating it recurse: a crafted .p4 cannot exhaust the stack.
+const maxConstExprTerms = 1024
+
 func (p *parser) parseConstUnaryExpr() (*ConstExpr, error) {
+	p.constTerms++
+	if p.constTerms > maxConstExprTerms {
+		return nil, p.errorf(p.cur.Pos, "const expression has more than %d terms (operands, `!` and parentheses)", maxConstExprTerms)
+	}
 	if p.cur.Kind == TokBang {
 		pos := p.cur.Pos
 		if err := p.advance(); err != nil {

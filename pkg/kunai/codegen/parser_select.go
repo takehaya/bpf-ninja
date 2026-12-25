@@ -236,9 +236,10 @@ func (c *pmCtx) lookaheadKindShape(sel *vocab.SelectOp) (selectKeyShape, error) 
 
 // selectPeekBytes returns how many bytes the widest lookahead key in a
 // select tuple loads, so the pre-dispatch bounds check covers it.
-// Non-lookahead keys read no cursor bytes; at least 1 byte is peeked.
+// Non-lookahead keys read no cursor bytes, so a counter-only select
+// peeks 0 and a region that ends where the counter drains still accepts.
 func selectPeekBytes(sel *vocab.SelectOp) int {
-	n := 1
+	n := 0
 	for _, k := range sel.Keys {
 		if k.Kind == vocab.SelectKeyLookahead {
 			if b := loadBytesForBits(k.Bits); b > n {
@@ -350,13 +351,14 @@ var stashKeySlots = [3]int16{-56, -64, -72}
 //   - offsetIsConst: offsetReg is a verifier-known constant scalar
 //     (no preceding variable advance), so the verifier admits direct
 //     PTR_TO_PACKET arithmetic — emit Mov dst,scratchStart; Add
-//     dst,offsetReg; LoadMem dst,dst,byteOff,Byte (3 insns).
+//     dst,offsetReg; LoadMem dst,dst,byteOff,Byte (3 insns). A
+//     lookahead key first checks its bytes against scratchEnd.
 //   - default (range offsetReg): emit foldOffsetIntoScalar +
 //     boundedScalarLoad so the verifier accepts the load even when
 //     offsetReg has accumulated a range from a preceding pkt.advance.
 //
 // caseSkip is the per-case fall-through (next case or default).
-// addr.pktFailLabel receives bounds failures (bounded path only).
+// addr.pktFailLabel receives bounds failures.
 func emitKeyCompare(addr selectAddr, shape selectKeyShape, keyIdx int, value uint64, caseSkip string) asm.Instructions {
 	if value >= 1<<uint(shape.bits) {
 		return asm.Instructions{asm.Ja.Label(caseSkip)}
@@ -372,8 +374,31 @@ func emitKeyCompare(addr selectAddr, shape selectKeyShape, keyIdx int, value uin
 		insns = append(insns,
 			asm.Mov.Reg(addr.dst, addr.scratchStart),
 			asm.Add.Reg(addr.dst, addr.offsetReg),
-			asm.LoadMem(addr.dst, addr.dst, int16(shape.byteOffsetFromR4), shape.loadSize),
 		)
+		if shape.byteOffsetFromR4 >= 0 {
+			// A lookahead key reads bytes no extract has checked; past
+			// the packet the scratch buffer holds a previous packet's.
+			// Check the key's own bytes: a 24-bit key that ends the
+			// frame matches, so it is read as 2 + 1 bytes, not a word.
+			keyBytes := int32(shape.bits+7) / 8
+			insns = append(insns,
+				asm.Add.Imm(addr.dst, int32(shape.byteOffsetFromR4)+keyBytes),
+				asm.JGT.Reg(addr.dst, addr.scratchEnd, addr.pktFailLabel),
+			)
+			if keyBytes == 3 {
+				return append(insns,
+					asm.LoadMem(addr.scalarReg, addr.dst, -1, asm.Byte),
+					asm.LoadMem(addr.dst, addr.dst, -3, asm.Half),
+					asm.HostTo(asm.BE, addr.dst, asm.Half),
+					asm.LSh.Imm(addr.dst, 8),
+					asm.Or.Reg(addr.dst, addr.scalarReg),
+					asm.JNE.Imm(addr.dst, int32(value), caseSkip),
+				)
+			}
+			insns = append(insns, asm.LoadMem(addr.dst, addr.dst, int16(-keyBytes), shape.loadSize))
+		} else {
+			insns = append(insns, asm.LoadMem(addr.dst, addr.dst, int16(shape.byteOffsetFromR4), shape.loadSize))
+		}
 	} else {
 		insns = append(insns, foldOffsetIntoScalar(addr.scalarReg, addr.offsetReg, int32(shape.byteOffsetFromR4), addr.pktFailLabel)...)
 		insns = append(insns, boundedScalarLoad(addr.dst, addr.scratchStart, addr.scalarReg, addr.scratchEnd, shape.loadSize, addr.pktFailLabel)...)
