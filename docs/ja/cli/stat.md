@@ -444,20 +444,65 @@ observer が付いていた期間に一致した呼び出しの本当の回数�
 
 ## inject-run でロード時から数える
 
-動き続けるローダーでは、ルールで追加する hook を選んで数えられます。
-たとえば lookup が hit したときに `ninja_sessions` を呼ぶルールなら、次の例で最初の呼び出しから hit を数えます。
+動き続けるローダーでは、[ルールファイル](../inject-reference.md#rule-の-key-を書く) の `stat` に何を数えるかを書きます。
+次の例を `rules.json` に保存すると、lookup の hit と miss、update を最初の呼び出しからそれぞれ数えられます。
+update の hook にはもう 1 つ表を作り、戻り値ごとの回数も出します。
+
+```json
+[{"program": "xdp_main", "auto": true, "ops": ["lookup:any", "update:any"], "hook": "ninja",
+  "stat": [
+    {"func": "*",        "count": "calls"},
+    {"func": "*_update", "count": "calls by arg:status.ret"}
+  ]}]
+```
 
 ```bash
-sudo bpf-ninja inject-run --config rules.json --func ninja_sessions --stat calls -- ./my-loader
+sudo bpf-ninja inject-run --config rules.json -- ./my-loader
 
 # 別の端末で読む
 sudo bpf-ninja stat
 sudo bpf-ninja stat --json
 ```
 
-hook ごとに `--func` を指定します。`--stat` を繰り返すと、選んだ各 hook に指定した順で表が増えます。
-たとえば IPv4 の宛先ごとのパケット長と全体の TTL の範囲を調べるには、上の `--stat calls` を
+- `func` は、このルールが生成した hook の名前全体と照合します。
+  特別な意味を持つのは `*` だけで、空文字を含む任意の文字列に一致します。
+  どの hook にも一致しなかった項目は、ロードごとに 1 回ずつ警告します。
+- 一致した項目ごとに、配列の順に表を 1 つ作ります。
+  `count` には `--stat` の式を 1 つ書きます。
+  省略できる `filter` は `--filter` と同じ文字列、`arg_filter` は `--arg-filter` に渡す文字列の配列です。
+  同じ hook に一致する項目では、フィルタの文字列と引数の条件を並び順まで揃えてください。
+- 一致する hook を初めてロードしたときにカウンタを作ります。
+  複数のルールが同じ名前の hook を選ぶと、表とフィルタが同じならカウンタを共有し、行はプログラムごとに分けます。
+  その hook を数える指定のないルールでは、同名の hook があっても数えません。
+
+### カウンタ付きのルールを生成する
+
+`--config` も `BPF_NINJA_INJECT_CONFIG` も使わずに呼び出しを一覧にするとき、`--func` を省いて `--stat` を指定すると、生成する各ルールに式が入ります。
+この実行では一覧を作るだけです。
+上の例のように、できた `rules.json` を指定してローダーを起動すると集計が始まります。
+
+```bash
+sudo bpf-ninja inject-run --lookups-json lookups.json --stat calls --stat bytes -- ./my-loader
+jq '[.programs[].rule | values]' lookups.json > rules.json
+```
+
+各ルールの `stat` に `{"func":"*","count":"calls"}` と `{"func":"*","count":"bytes"}` が入ります。
+
+### 名前で hook を選ぶ
+
+ルールの `stat` の有無にかかわらず、hook ごとに `--func` で名前を指定することもできます。
+たとえばルールで `ninja_sessions` を作り、`stat` では選んでいないとき、次のコマンドで lookup の hit を数えます。
+
+```bash
+sudo bpf-ninja inject-run --config rules.json --func ninja_sessions --stat calls -- ./my-loader
+```
+
+どのルールで生成したかにかかわらず、`--func` で選んだ各 hook に `--stat` の数だけ表を作ります。
+同じ hook をルールでも指定すると、`--func` のカウンタが動き、ルールの要求は拒否されます。
+IPv4 の宛先ごとのパケット長と全体の TTL の範囲を調べるには、上の `--stat calls` を
 `--filter 'eth/ipv4' --stat '(bytes, hist(pkt_len())) by ipv4.dst' --stat '(min(ipv4.ttl), max(ipv4.ttl))'` に替えます。
+
+### 表の読み方
 
 値は 1 つの表に 8 列までです。パケットの式とキーは hook ごとに全表で 8 枠を共有します。
 64 bit を超えるキーは 2 枠を使います。
@@ -480,7 +525,7 @@ JSON の `stat` は hook ごとに 1 から始まる表の番号です。
 JSON の `by`、`key`、`other` は `bpf-ninja --stat` と同じです。差と間隔は付きません。
 
 stdout はローダーが使います。
-ロード直後に終わる場合も含め、ローダーが終わるとカウンタも消えます。
+ローダーと追跡中の子プロセスがすべて終了すると、カウンタも消えます。
 
 - 再ロード時に、指定した hook があれば観測点が増えます。
   カウンタと追従する capture を合わせて最長 1 秒待ちます。
@@ -504,7 +549,9 @@ stdout はローダーが使います。
 - hook 名とプログラムの型の組ごとに、失敗も含めて 1,025 回まで attach を試みます。
   それ以降のロードには行を作りません。`follow_over_limit` と status の `incomplete` で確認できます。
 - 1 つの `inject-run` に登録できる表は、ロード待ちの hook も含めて全 hook で 32 個までです。
-  `stat del` でその hook の表の分だけ空きが戻ります。
+  既存のカウンタと定義が異なる場合や上限を超える場合、その hook に新しい表を 1 つも追加せずにロードを続けます。
+  `inject-run` の診断と `stat` の status の `incomplete` で確認できます。
+  attach 時に引数が見つからない場合、その hook の各表で該当プログラムの行が `skipped` になります。
 - `stat add` のために、過去のロード分も含めて hook を延べ 65,536 個まで記録します。
   上限を超えても既存のカウンタは動き続けます。新しく追加するには `inject-run` を再起動してください。
 
@@ -527,11 +574,12 @@ sudo bpf-ninja stat del ninja_sessions_miss
   上限を超えると表は 1 つも追加されません。フィルタを短くするか、表の数を減らしてください。
 - 既存のプログラムでは、attach した時点から数えます。それ以前の分は入りません。
   `stat` で各行の状態を確認してください。
-- 同じ指定を繰り返しても数はそのままです。
+- 同じ指定を繰り返しても数と対象のルールはそのままです。
   表の数や順序、列、フィルタを変えるには、まず削除します。
-  もう一度追加すると新しい観測点の番号で 0 から数えます。
+  再び追加すると全ルールが対象になり、新しい観測点の番号で 0 から数えます。
 - `del` はキーの追加と加算を止め、実行中の呼び出しを待ちます。
-  最後の数を出してから、その hook の observer を外します。
+  最後の数を出し、同名の hook の observer と表を全プログラム分解放します。
+  再ロードしてもカウンタは復活しません。
 - 最後の出力にはすべての表が並び、指定したヒストグラムや最小値、最大値も含まれます。
   JSON Lines で読むには `stat del --json HOOK` を使います。
   最後の読み取りや出力に失敗しても削除します。

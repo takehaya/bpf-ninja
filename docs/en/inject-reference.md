@@ -9,7 +9,7 @@ For the steps, see [Add hooks at load time with inject-run](inject-run.md); for 
 Put the flags of `inject-run` before `--` and the target's command and arguments after it.
 
 ```text
-bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK --stat SPEC [--arg-filter EXPR] [--filter DSL]] -- TARGET [ARGS...]
+bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK --stat SPEC [--arg-filter EXPR] [--filter DSL] | --stat SPEC] -- TARGET [ARGS...]
 ```
 
 | Flag | Meaning |
@@ -21,7 +21,8 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `--lookups-kinds KINDS` | With `--lookups-json`: the comma-separated kinds to list and to name in each rule, from `lookups`, `map_calls`, `helpers`, `kfuncs`, `tail_calls` and `entry`. The default is all of them. `lookups` alone writes a `hook` rule for the maps with lookups. |
 | `--stop-every-syscall` | Stop the target at the entry and exit of every syscall, not only at program and BTF loads. See [Choose how the target stops on syscalls](inject-operations.md#choose-how-the-target-stops-on-syscalls). |
 | `--func HOOK --stat SPEC` | [Count hook calls from load time](cli/stat.md#count-from-load-time-with-inject-run). Repeat `--func` to select more hooks and `--stat` for separate tables. Group with `by` and read with `bpf-ninja stat`. |
-| `--arg-filter EXPR`, `--filter DSL` | With `--stat`, match hook arguments and packets respectively. |
+| `--lookups-json FILE --stat SPEC` | Without input rules or `--func`, add one `{"func":"*","count":"SPEC"}` entry per `--stat` to each generated rule. This run only lists calls. |
+| `--arg-filter EXPR`, `--filter DSL` | With `--func` and `--stat`, match hook arguments and packets respectively. |
 | `--validate-regions` | Check each rewrite that the checker accepted with the region validator before it loads. See [Check rewrites with the region validator](inject-operations.md#check-rewrites-with-the-region-validator). |
 
 - `--config` takes precedence over `BPF_NINJA_INJECT_CONFIG`.
@@ -40,7 +41,8 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 The configuration is a JSON array of rules.
 Before the target starts, `inject-run` refuses unknown keys, trailing data after the array, an empty array, two different rules for the same `program`, and files over 1 MiB.
 At the same point it checks the rules against the table below, which catches most errors.
-The rest, such as a selector that matches no call, surface only when the program loads, and the injection of that load fails.
+Some errors, such as a selector that matches no call, can prevent injection at load time.
+A counter error at load time leaves the injection in place.
 A rule whose `program` never loads produces no diagnostic at all.
 
 | Key | Type | Default | Meaning | Constraints |
@@ -64,6 +66,7 @@ A rule whose `program` never loads produces no diagnostic at all.
 | `static_untrusted` | bool | false (decided by the probe) | Make the hooks that would take `arg:untrusted` pointers static, without probing. | |
 | `map_btf` | object | None | Key and value types for a map created without BTF. | See [Supply map types from a loader ELF](inject-map-types.md). |
 | `sites` | object | None | `{"build": FINGERPRINT, "only": [...]}` or `{"build": FINGERPRINT, "except": [...]}`: keep or remove sites by label or `pc`, bound to the listing's `build`; see [Choose sites from the listing](inject-run.md#choose-sites-from-the-listing). | Needs `hook_prefix`. Exactly one of `only` and `except`. Not with `map`, `func`, `line`, `all_matches` or `site_pcs`. |
+| `stat` | Array of objects | None | [Count generated hooks](cli/stat.md#count-from-load-time-with-inject-run). Each entry takes a whole hook name pattern in `func` (only `*` is special) and one `--stat` expression in `count`. | Optional `filter` (string) and `arg_filter` (string array) must agree for all entries matching one hook. Each match adds a table in array order. |
 
 ## Stack floor
 

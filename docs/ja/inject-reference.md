@@ -8,7 +8,7 @@
 `inject-run` のフラグは `--` の前に、target のコマンドと引数は `--` の後に書きます。
 
 ```text
-bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK --stat SPEC [--arg-filter EXPR] [--filter DSL]] -- TARGET [ARGS...]
+bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK --stat SPEC [--arg-filter EXPR] [--filter DSL] | --stat SPEC] -- TARGET [ARGS...]
 ```
 
 | フラグ | 意味 |
@@ -20,7 +20,8 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `--lookups-kinds KINDS` | `--lookups-json` と一緒に使い、一覧にして各ルールに書く種類をカンマ区切りで選びます。種類は `lookups`、`map_calls`、`helpers`、`kfuncs`、`tail_calls`、`entry` です。既定はすべてです。`lookups` だけを指定すると、lookup のある map に対する `hook` のルールを書きます。 |
 | `--stop-every-syscall` | プログラムと BTF のロードのときだけでなく、すべての syscall の入口と出口で target を止めます。[syscall での止め方を選ぶ](inject-operations.md#syscall-での止め方を選ぶ) を参照してください。 |
 | `--func HOOK --stat SPEC` | [ロード時から hook の呼び出しを数えます](cli/stat.md#inject-run-でロード時から数える)。`--func` で hook を追加し、`--stat` で表を追加できます。`by` でキーごとに分け、`bpf-ninja stat` で読みます。 |
-| `--arg-filter EXPR`、`--filter DSL` | `--stat` と一緒に使い、それぞれ hook の引数とパケットで絞ります。 |
+| `--lookups-json FILE --stat SPEC` | 入力ルールも `--func` もないとき、生成する各ルールの `stat` に `--stat` ごとに `{"func":"*","count":"SPEC"}` を加えます。この実行では一覧を作るだけです。 |
+| `--arg-filter EXPR`、`--filter DSL` | `--func` と `--stat` と一緒に使い、それぞれ hook の引数とパケットで絞ります。 |
 | `--validate-regions` | checker が受け付けた書き換えを、ロードの前に region validator で検査します。[region validator で書き換えを検査する](inject-operations.md#region-validator-で書き換えを検査する) を参照してください。 |
 
 - `--config` は `BPF_NINJA_INJECT_CONFIG` より優先します。
@@ -39,7 +40,8 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 設定はルールを並べた JSON の配列です。
 `inject-run` は、未知の key、配列の後ろの余分なデータ、空の配列、同じ `program` に対する内容の違う 2 つのルール、1 MiB を超えるファイルを、target の起動前に拒否します。
 下の表の指定の誤りも、多くはこの時点で見つかります。
-一致する呼び出しのない指定のような残りの誤りは、プログラムがロードされたときに初めて分かり、そのロードの injection が失敗します。
+指定に一致する呼び出しがないなど、ロード時に初めて分かる誤りで injection が失敗することもあります。
+ロード時にカウンタを付けられなくても、挿入した hook は残ります。
 `program` が一度もロードされないルールについては、診断は何も出ません。
 
 | Key | 型 | 既定 | 意味 | 制約 |
@@ -63,6 +65,7 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `static_untrusted` | bool | false (probe で決める) | `arg:untrusted` の pointer を取ることになる hook を、probe せずに static にします。 | |
 | `map_btf` | object | なし | BTF なしで作られた map の key と value の型です。 | [Loader の ELF から map の型を補う](inject-map-types.md) を参照してください。 |
 | `sites` | object | なし | `{"build": FINGERPRINT, "only": [...]}` か `{"build": FINGERPRINT, "except": [...]}` です。label か `pc` で site を残すか外すかを決め、一覧の `build` に結び付きます。[一覧から site を選ぶ](inject-run-guide.md#一覧から-site-を選ぶ) を参照してください。 | `hook_prefix` が必要です。`only` と `except` のどちらか一方だけを書きます。`map`、`func`、`line`、`all_matches`、`site_pcs` とは併用できません。 |
+| `stat` | オブジェクトの配列 | なし | [生成した hook の呼び出しを数えます](cli/stat.md#inject-run-でロード時から数える)。各項目の `func` に hook 名全体と照合するパターン (特殊文字は `*` のみ)、`count` に `--stat` の式を 1 つ書きます。 | `filter` (文字列) と `arg_filter` (文字列の配列) は省略できます。同じ hook に一致する項目では両方の指定を揃えます。一致した項目ごとに配列の順で表を作ります。 |
 
 ## スタック下限を知る
 
