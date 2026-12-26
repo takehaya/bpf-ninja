@@ -157,7 +157,11 @@ func (st *statTable) discoverKeys() error {
 func (g *statGrouping) decodeKey(raw runtimeKey) StatKey {
 	k := StatKey{Value: int64(raw.Low), High: raw.High, Wide: g.runtime.width > 64}
 	if g.args != nil {
-		k.Unsigned = k.Value < 0 && !g.args[raw.Slot].Signed
+		arg := g.args[raw.Slot]
+		k.Unsigned = k.Value < 0 && !arg.Signed
+		if arg.RetSigned {
+			k.Name = statErrnoName(k.Value)
+		}
 		return k
 	}
 	k.Unsigned = k.Value < 0

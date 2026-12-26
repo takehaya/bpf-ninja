@@ -659,6 +659,7 @@ func TestStatKeyNames(t *testing.T) {
 		label    string
 	}{
 		{"arg:status.ret", "EEXIST", -17, "-17 (EEXIST)"},
+		{"arg:ret", "EINVAL", -22, "-22 (EINVAL)"},
 		{"arg:status.ret", "ENOTSUPP", -524, "-524 (ENOTSUPP)"},
 		{"arg:status.ret", "", 0, "0"},
 		{"action", "TC_ACT_UNSPEC", -1, "TC_ACT_UNSPEC (-1)"},

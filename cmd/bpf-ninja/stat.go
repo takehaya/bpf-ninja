@@ -729,7 +729,7 @@ func statKeyLabel(by string, k *program.StatKey) string {
 		return v.Lsh(v, 64).Add(v, new(big.Int).SetUint64(uint64(k.Value))).String()
 	case k.Unsigned:
 		return fmt.Sprint(uint64(k.Value))
-	case k.Name != "" && by == "arg:status.ret":
+	case k.Name != "" && (by == "arg:status.ret" || by == "arg:ret"):
 		return fmt.Sprintf("%d (%s)", k.Value, k.Name)
 	case k.Name != "":
 		return fmt.Sprintf("%s (%d)", k.Name, k.Value)

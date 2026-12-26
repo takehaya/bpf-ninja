@@ -332,3 +332,26 @@ func TestStatWideColumnRejected(t *testing.T) {
 		t.Fatalf("wide sum: %v", err)
 	}
 }
+
+func TestStatRetKey(t *testing.T) {
+	g := statGrouping{runtime: &runtimeKeys{}, by: "arg:ret", args: []attach.FuncParamInfo{
+		{Signed: true, RetSigned: true, Size: 4, RetSize: 4},
+		{Size: 8},
+		{Signed: true, Size: 4}, // ordinary argument named ret
+		{Size: 4, RetSize: 4},
+	}}
+	for _, tc := range []struct {
+		slot     uint32
+		value    int64
+		name     string
+		unsigned bool
+	}{
+		{0, -22, "EINVAL", false}, {0, -524, "ENOTSUPP", false}, {0, 22, "", false}, {0, -65558, "", false},
+		{1, -22, "", true}, {2, -22, "", false}, {3, 4294967274, "", false},
+	} {
+		got := g.decodeKey(runtimeKey{Slot: tc.slot, Low: uint64(tc.value)})
+		if got.Value != tc.value || got.Name != tc.name || got.Unsigned != tc.unsigned {
+			t.Errorf("%+v: %+v", tc, got)
+		}
+	}
+}

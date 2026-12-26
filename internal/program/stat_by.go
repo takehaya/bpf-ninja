@@ -493,6 +493,17 @@ func (g *statGrouping) siteKeys(sites []uint32) map[StatKey]bool {
 	return keys
 }
 
+// statErrnoName uses the same names for status.ret and signed call results.
+func statErrnoName(v int64) string {
+	switch {
+	case v == -524:
+		return "ENOTSUPP" // kernel-only, absent from the userspace table
+	case v >= -133 && v < 0:
+		return unix.ErrnoName(unix.Errno(-v))
+	}
+	return ""
+}
+
 func (g *statGrouping) addStatus(targets []attach.Target) error {
 	g.member, g.signed = "arg_status_ret", true
 	for _, t := range targets {
@@ -501,11 +512,10 @@ func (g *statGrouping) addStatus(targets []attach.Target) error {
 		}
 	}
 	g.addFixed(StatKey{Value: 0})
-	for n := 1; n <= 133; n++ {
-		g.addFixed(StatKey{Value: -int64(n), Name: unix.ErrnoName(unix.Errno(n))})
+	for n := int64(1); n <= 133; n++ {
+		g.addFixed(StatKey{Value: -n, Name: statErrnoName(-n)})
 	}
-	// This kernel-only result is absent from the userspace errno table.
-	g.addFixed(StatKey{Value: -524, Name: "ENOTSUPP"})
+	g.addFixed(StatKey{Value: -524, Name: statErrnoName(-524)})
 	return nil
 }
 

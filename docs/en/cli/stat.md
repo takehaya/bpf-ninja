@@ -258,6 +258,12 @@ sudo bpf-ninja -p 42 --func rec_pols --stat 'calls by arg:value->port'
   The table names known errors, including `-17 (EEXIST)` and `-524 (ENOTSUPP)`.
   It groups 0, −1 through −133 and −524 separately, or just 0 through −127 with a histogram.
   Remaining results go to `other`.
+- At a [call hook](../inject-call-and-capture.md), `arg:ret` uses the result width and sign in the hook's BTF tags.
+  For a signed result, a key matching a known negative errno appears as `-22 (EINVAL)` in the table and `{"value":-22,"name":"EINVAL"}` in JSON.
+  Check the callee's return convention to see whether this number indicates an error.
+  A sum includes the negative value, a histogram counts it in bucket 65, and minima and maxima count it separately.
+- Helper results and 8-byte kernel function results lack signedness tags. Scalar results stay unsigned even when the callee returns an error.
+  A pointer cannot be used directly as a key or value.
 - Other integer arguments and members follow the same rules as in `sum(arg:...)`. Use a single `arg:` expression in host byte order.
   A null pointer or an unreadable member sends the call to `other`. Zero has its own row.
 - A packet key can be a field or slice of up to 128 bits from the DSL filter, including a labelled layer.
