@@ -1,0 +1,219 @@
+package program
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"testing"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
+	"github.com/cilium/ebpf/btf"
+	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/internal/hook"
+)
+
+const testTableFD, testAuxFD = 21, 22
+
+// statPlan is the plan of a counting run with one stage, without its maps.
+func statPlan(t *testing.T, progType ebpf.ProgramType, stage Stage, columns ...string) *attachPlan {
+	t.Helper()
+	h, ok := hook.ByProgramType(progType)
+	if !ok {
+		t.Fatalf("no hook for %s", progType)
+	}
+	comp, _, _, err := compileStages([]Stage{stage}, true, progType, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &statTable{columns: columns, tableFD: testTableFD, slots: map[int]*statSlot{}}
+	if st.packetFree = len(columns) == 0 && !readsPacket(comp[0].out); !st.packetFree {
+		st.auxFD = testAuxFD
+	}
+	return &attachPlan{hook: h, stages: []Stage{stage}, comp: comp, scratchFD: 23, stat: st}
+}
+
+func (plan *attachPlan) statInsns(t *testing.T, tf filter.TargetFilters, slot int) asm.Instructions {
+	t.Helper()
+	insns, err := plan.observerInsns(0, plan.targetSite(slot, slot, tf, nil), plan.hook, 48, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return insns
+}
+
+func mapLoads(insns asm.Instructions) map[int]int {
+	loads := map[int]int{}
+	for _, ins := range insns {
+		if ins.IsLoadFromMap() {
+			loads[int(uint32(ins.Constant))]++
+		}
+	}
+	return loads
+}
+
+func references(insns asm.Instructions, label string) int {
+	n := 0
+	for _, ins := range insns {
+		if ins.Reference() == label {
+			n++
+		}
+	}
+	return n
+}
+
+// Counting only calls reads nothing of the packet, so the observer has no
+// prologue and no way to end without counting but the filter's.
+func TestStatCallsHasNoPrologue(t *testing.T) {
+	arg := filter.TargetFilters{Args: []filter.ArgFilter{{ParamName: "site", ParamIndex: 1, ParamSize: 4, Op: filter.OpEqual, Value: 7}}}
+	for _, progType := range []ebpf.ProgramType{ebpf.XDP, ebpf.SchedCLS, ebpf.SockOps, ebpf.SkMsg, ebpf.FlowDissector, ebpf.SkReuseport} {
+		plan := statPlan(t, progType, Stage{})
+		if !plan.packetFree() {
+			t.Fatalf("%s: calls without a filter reads the packet", progType)
+		}
+		insns := plan.statInsns(t, filter.TargetFilters{}, 5)
+		body, err := buildFilterBody(plan.hook, plan.comp[0].out, filter.TargetFilters{}, 0, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := append(asm.Instructions{asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord)}, body...)
+		want = append(want, emitCounterInc(testTableFD, 5, "exit")...)
+		want = append(want, asm.Mov.Imm(asm.R0, 0).WithSymbol("exit"), asm.Return())
+		if got := fmt.Sprint(insns); got != fmt.Sprint(want) {
+			t.Errorf("%s: calls:\n%s\nwant\n%s", progType, got, want)
+		}
+		if got := mapLoads(plan.statInsns(t, arg, 5)); len(got) != 1 || got[testTableFD] != 1 {
+			t.Errorf("%s: calls with an argument filter uses maps %v, want only the table", progType, got)
+		}
+	}
+}
+
+// Summing the packet length needs the prologue, and a call whose prologue
+// ends without a packet is counted as such instead of being lost.
+func TestStatBytesCountsPrologueExits(t *testing.T) {
+	plan := statPlan(t, ebpf.SockOps, Stage{Expr: "where pkt_len() > 60"}, "bytes")
+	if plan.packetFree() {
+		t.Fatal("bytes does not read the packet")
+	}
+	insns := plan.statInsns(t, filter.TargetFilters{}, 3)
+	prologue, err := plan.hook.PacketPrologue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exits := references(prologue, "exit")
+	if exits == 0 {
+		t.Fatal("the sock-ops prologue has no exit; the fixture checks nothing")
+	}
+	if got := references(insns[:len(prologue)], noPacketLabel); got != exits {
+		t.Errorf("%d prologue exits count a call without a packet, want %d", got, exits)
+	}
+	if got := references(insns[:len(prologue)], "exit"); got != 0 {
+		t.Errorf("%d prologue exits count nothing", got)
+	}
+	if got := mapLoads(insns); got[testTableFD] != 1 || got[testAuxFD] != 1 {
+		t.Errorf("maps used %v, want the table and the calls without a packet once each", got)
+	}
+	var adds []int16
+	for _, ins := range insns {
+		if ins.OpCode == asm.StoreXAddOp(asm.DWord) {
+			adds = append(adds, ins.Offset)
+		}
+	}
+	if !slices.Equal(adds, []int16{0, 8, 0}) {
+		t.Errorf("counters are added to at offsets %v, want calls and bytes, then the calls without a packet", adds)
+	}
+	// The XDP prologue always finds the packet.
+	if got := mapLoads(statPlan(t, ebpf.XDP, Stage{}, "bytes").statInsns(t, filter.TargetFilters{}, 3)); got[testAuxFD] != 0 {
+		t.Errorf("an XDP observer counts calls without a packet: maps %v", got)
+	}
+}
+
+// The probe tells which slots can have calls without a packet from the hook,
+// not from the instructions, so the two must agree for every hook in its
+// normal and its static form.
+func TestStatPrologueExitsMatchHook(t *testing.T) {
+	seen := 0
+	for progType := ebpf.ProgramType(1); progType < 64; progType++ {
+		h, ok := hook.ByProgramType(progType)
+		if !ok {
+			continue
+		}
+		seen++
+		for _, isFexit := range []bool{false, true} {
+			for _, probeRead := range []bool{false, true} {
+				form := h
+				switch {
+				case h.Kind == hook.KindFlowDissector:
+					form = flowDissectorStageHook(h, probeRead, isFexit, 1, 0)
+				case probeRead:
+					form = staticProbeReadHook(h, "fn", isFexit)
+				}
+				prologue, err := form.PacketPrologue()
+				if err != nil {
+					t.Fatalf("%s: %v", h.Kind, err)
+				}
+				if _, found := redirectPrologueExits(prologue); found != (probeRead || h.PrologueCanExit) {
+					t.Errorf("%s fexit=%v static=%v: prologue exits found: %v, expected %v", h.Kind, isFexit, probeRead, found, !found)
+				}
+			}
+		}
+	}
+	if seen < 8 {
+		t.Fatalf("only %d hooks checked", seen)
+	}
+}
+
+// A filter that reads no packet bytes may still use the length the prologue
+// leaves in a register, and then needs the prologue.
+func TestStatReadsPacket(t *testing.T) {
+	for _, tc := range []struct {
+		stage Stage
+		want  bool
+	}{
+		{Stage{}, false},
+		{Stage{Expr: "where action == XDP_DROP", IsFexit: true}, false},
+		{Stage{Expr: "where pkt_len() > 100"}, true},
+		{Stage{Expr: "eth/ipv4/tcp"}, true},
+	} {
+		out, err := compileFilter(tc.stage.Expr, true, tc.stage.IsFexit, ebpf.XDP)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readsPacket(out); got != tc.want {
+			t.Errorf("%q reads the packet: %v, want %v", tc.stage.Expr, got, tc.want)
+		}
+	}
+}
+
+func TestStatTableSpec(t *testing.T) {
+	spec := statTableSpec([]string{"bytes", "len"}, 7)
+	if spec.Type != ebpf.PerCPUArray || spec.KeySize != 4 || spec.ValueSize != 24 || spec.MaxEntries != 7 {
+		t.Fatalf("table %+v", spec)
+	}
+	value := spec.Value.(*btf.Struct)
+	var members []string
+	for _, m := range value.Members {
+		members = append(members, fmt.Sprintf("%s@%d", m.Name, m.Offset.Bytes()))
+	}
+	if value.Size != spec.ValueSize || !slices.Equal(members, []string{"calls@0", "bytes@8", "len@16"}) {
+		t.Fatalf("value struct of %d bytes with members %v", value.Size, members)
+	}
+}
+
+type closeStep func()
+
+func (c closeStep) Close() error { c(); return nil }
+
+// The last read has to come after the running calls ended and before the
+// programs are closed: recursion_misses goes with them.
+func TestCloseStatObserversOrder(t *testing.T) {
+	var steps []string
+	step := func(name string) io.Closer { return closeStep(func() { steps = append(steps, name) }) }
+	closeStatObservers([]io.Closer{step("link"), step("link")},
+		func() error { steps = append(steps, "barrier"); return errors.New("ignored") },
+		func() { steps = append(steps, "read") }, []io.Closer{step("program"), step("program")})
+	if want := []string{"link", "link", "barrier", "read", "program", "program"}; !slices.Equal(steps, want) {
+		t.Fatalf("steps %v, want %v", steps, want)
+	}
+}

@@ -35,11 +35,16 @@ func TestObserverFormsUseAllowedHelpers(t *testing.T) {
 	staticExit := build(buildGatedExitInsns(static, out, filter.TargetFilters{}, 1, 4, 3, 2, nil, nil, EmitBoth, 128, fexitReturnViaHelper, 0, true))
 	layout := &record.Layout{Mode: record.ModeFilter, Fields: []record.Field{{Name: "site", ParamIndex: 1, Size: 4}}}
 	recording := build(buildRecordingInsns(h, out, filter.TargetFilters{}, 1, 2, 3, false, 0, nil, nil, 0, layout, 1, &fieldSnap{fd: 6, layout: layout}))
+	stat := func(progType ebpf.ProgramType, expr string, columns ...string) asm.Instructions {
+		return statPlan(t, progType, Stage{Expr: expr}, columns...).statInsns(t, filter.TargetFilters{}, 1)
+	}
 	argEcho := buildArgEchoInsns(1, nil, []attach.FuncParamInfo{{Name: "value", Index: 1, Size: 4, Deref: true}})
 
 	forms := map[string]asm.Instructions{
 		"entry": entry, "exit": exit, "gated-entry": gatedEntry, "gated-exit": gatedExit,
 		"static-exit": staticExit, "recording": recording, "arg-echo": argEcho,
+		"stat-calls": stat(ebpf.XDP, ""), "stat-bytes": stat(ebpf.XDP, "eth/mpls@m{1,8}/ipv4/tcp where m.label == 7", "bytes"),
+		"stat-no-packet": stat(ebpf.SockOps, "", "bytes"),
 	}
 	seen := map[asm.BuiltinFunc]bool{}
 	for name, insns := range forms {

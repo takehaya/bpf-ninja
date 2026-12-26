@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/cilium/ebpf"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/gopacket/pcapgo"
 	"golang.org/x/sys/unix"
 
+	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/capture"
 	"github.com/takehaya/bpf-ninja/internal/output"
 	"github.com/takehaya/bpf-ninja/internal/testutil"
@@ -220,6 +222,15 @@ func TestBpfOrigLenXDPFrags(t *testing.T) {
 		t.Fatalf("pkt_len() == 9000 captured %d records, want 0 (linear-only limit)", len(got))
 	}
 	_ = rejectProbe.Close()
+
+	// --stat bytes adds the same length.
+	statProbe := loadStatOrFail(t, []attach.Target{{Program: prog, FuncName: fn.Name, Type: ebpf.XDP}}, Stage{}, nil, "bytes")
+	if _, err := prog.Run(&ebpf.RunOptions{Data: make([]byte, wire)}); err != nil {
+		t.Fatalf("prog.Run (--stat bytes): %v", err)
+	}
+	if got, want := readStatOrFail(t, statProbe, 0).totals(), []uint64{1, uint64(pkts[0].OrigLen)}; !slices.Equal(got, want) {
+		t.Fatalf("--stat bytes counted %v, want %v (linear-only limit)", got, want)
+	}
 }
 
 func flatten(shards map[int][]capture.Packet) []capture.Packet {

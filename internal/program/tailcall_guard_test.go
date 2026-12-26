@@ -329,6 +329,20 @@ func (tg tailCallHookTarget) requireGuardRefuses(t *testing.T, funcName string) 
 // order regressed, makes only attaches after an fentry.
 func otherObserverExit() bool { return !kernelHasTailCallAttachBug() }
 
+// loadCapture, loadStatCalls and loadStatBytes attach the observers of a
+// capture and of the two kinds of --stat run.
+func loadCapture(targets []attach.Target, stage Stage) (*Probe, error) {
+	return LoadMultiPoint(targets, []Stage{stage}, nil, true, nil, EmitBoth)
+}
+
+func loadStatCalls(targets []attach.Target, stage Stage) (*Probe, error) {
+	return LoadStat(targets, stage, nil, true, nil, nil, false)
+}
+
+func loadStatBytes(targets []attach.Target, stage Stage) (*Probe, error) {
+	return LoadStat(targets, stage, nil, true, nil, []string{"bytes"}, false)
+}
+
 func observerKind(exit bool) string {
 	if exit {
 		return "fexit"
@@ -508,10 +522,15 @@ func TestBpfTailCallTracedFunctionRefused(t *testing.T) {
 		typ       ebpf.ProgramType
 		stage     Stage // the capture's one stage
 		perTarget int   // tracing links the capture puts on each function
+		load      func(targets []attach.Target, stage Stage) (*Probe, error)
 	}{
-		{"xdp-exit", ebpf.XDP, Stage{IsFexit: true}, 1},
-		{"flow-dissector-exit", ebpf.FlowDissector, Stage{IsFexit: true}, 2},
-		{"xdp-entry", ebpf.XDP, Stage{}, 1},
+		{"xdp-exit", ebpf.XDP, Stage{IsFexit: true}, 1, loadCapture},
+		{"flow-dissector-exit", ebpf.FlowDissector, Stage{IsFexit: true}, 2, loadCapture},
+		{"xdp-entry", ebpf.XDP, Stage{}, 1, loadCapture},
+		{"stat-xdp-exit", ebpf.XDP, Stage{IsFexit: true}, 1, loadStatCalls},
+		{"stat-flow-dissector-exit-calls", ebpf.FlowDissector, Stage{IsFexit: true}, 1, loadStatCalls},
+		{"stat-flow-dissector-exit-bytes", ebpf.FlowDissector, Stage{IsFexit: true}, 2, loadStatBytes},
+		{"stat-xdp-entry", ebpf.XDP, Stage{}, 1, loadStatCalls},
 	} {
 		t.Run(tc.capture+"-after-"+observerKind(otherExit), func(t *testing.T) {
 			if tc.typ == ebpf.FlowDissector {
@@ -523,7 +542,7 @@ func TestBpfTailCallTracedFunctionRefused(t *testing.T) {
 				tg.requireGuardRefuses(t, tg.hookA)
 			}
 			targets := []attach.Target{tg.target(tg.hookA), tg.target(tg.hookB)}
-			probe, err := LoadMultiPoint(targets, []Stage{tc.stage}, nil, true, nil, EmitBoth)
+			probe, err := tc.load(targets, tc.stage)
 			if err != nil {
 				t.Fatalf("capture on %s and %s: %v", tg.hookA, tg.hookB, err)
 			}
@@ -549,7 +568,7 @@ func TestBpfTailCallTracedFunctionRefused(t *testing.T) {
 			}
 			// With the function as the only target, the refusal is the
 			// capture's error.
-			single, err := LoadMultiPoint(targets[:1], []Stage{tc.stage}, nil, true, nil, EmitBoth)
+			single, err := tc.load(targets[:1], tc.stage)
 			if single != nil {
 				_ = single.Close()
 			}

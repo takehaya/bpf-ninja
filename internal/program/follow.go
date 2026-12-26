@@ -55,8 +55,8 @@ func (p *Probe) AttachFollower(slot int, t attach.Target, tf filter.TargetFilter
 	case slot < 0 || slot >= plan.slots:
 		return nil, fmt.Errorf("site %d is not one of the capture's %d sites", slot, plan.slots)
 	}
-	if h, ok := hook.ByProgramType(t.EffectiveHookType()); !ok || h != plan.hook {
-		return nil, fmt.Errorf("program (id=%d) is not a %s program", t.ProgID, plan.hook.Kind)
+	if err := plan.checkFollowerHook(t); err != nil {
+		return nil, err
 	}
 	var slotRec *record.Layout
 	if plan.records != nil {
@@ -65,17 +65,9 @@ func (p *Probe) AttachFollower(slot int, t attach.Target, tf filter.TargetFilter
 	if !record.SameComment(slotRec, rec) {
 		return nil, ErrLayoutChanged
 	}
-	total, scanErr := tracingLinksOn(t.ProgID, 0)
-	if err := followerLinkDecision(total, p.observerLinksLocked(t.ProgID), scanErr); err != nil {
+	if err := p.admitFollower(t); err != nil {
 		return nil, err
 	}
-	// The freplace checks need the links as they are now, not as they were
-	// when the capture started.
-	guard, err := attach.NewExtensionGuard()
-	if err != nil {
-		return nil, err
-	}
-	p.extensionGuard = guard
 
 	snapKey, ownKey, nhoffSlot, ownNhoff, err := p.allocFollowerSlots(plan, slot, rec)
 	if err != nil {
@@ -92,6 +84,30 @@ func (p *Probe) AttachFollower(slot int, t attach.Target, tf filter.TargetFilter
 	}
 	p.bindFollowerSlots(startProgs, snapKey, ownKey, nhoffSlot, ownNhoff)
 	return notes, nil
+}
+
+func (plan *attachPlan) checkFollowerHook(t attach.Target) error {
+	if h, ok := hook.ByProgramType(t.EffectiveHookType()); !ok || h != plan.hook {
+		return fmt.Errorf("program (id=%d) is not a %s program", t.ProgID, plan.hook.Kind)
+	}
+	return nil
+}
+
+// admitFollower refuses t when an observer that is not this probe's is on its
+// program. It takes a new extension guard: the freplace checks need the links
+// as they are now, not as they were when the capture started. Called with
+// p.mu held.
+func (p *Probe) admitFollower(t attach.Target) error {
+	total, scanErr := tracingLinksOn(t.ProgID, 0)
+	if err := followerLinkDecision(total, p.observerLinksLocked(t.ProgID), scanErr); err != nil {
+		return err
+	}
+	guard, err := attach.NewExtensionGuard()
+	if err != nil {
+		return err
+	}
+	p.extensionGuard = guard
+	return nil
 }
 
 func (p *Probe) allocFollowerSlots(plan *attachPlan, slot int, rec *record.Layout) (snapKey int, ownKey bool, nhoffSlot int, ownNhoff bool, err error) {
@@ -157,6 +173,10 @@ func (p *Probe) DetachFollowers(progID uint32) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.detached {
+		return
+	}
+	if p.plan != nil && p.plan.stat != nil {
+		p.detachStatObservers(progID)
 		return
 	}
 	for i := len(p.progs) - 1; i >= 0; i-- {

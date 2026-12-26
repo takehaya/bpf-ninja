@@ -30,6 +30,8 @@ var ErrCBPFUnavailable = errors.New("--cbpf is unavailable in this build; use th
 // progs/links は1要素、multi-attach (複数の (prog, func) ペア) では
 // 各ペアに1本ずつ載り、全プローブが同じ sharded ringbuf に emit する。
 type Probe struct {
+	// EventsMap and InnerMaps are the sharded rings of a capture. A --stat
+	// probe has no rings; it puts the map-in-map Barrier updates here.
 	EventsMap *ebpf.Map
 	InnerMaps []*ebpf.Map // non-nil only in per-CPU sharded mode
 	// StatsMap contains per-CPU export outcome counters (see ExportStats).
@@ -641,6 +643,8 @@ type attachPlan struct {
 	// the widest filter record the snapshot map holds.
 	slots, maxFields int
 	records          []*record.Layout
+	// stat is the counter table of a --stat run, nil when capturing packets.
+	stat *statTable
 }
 
 // targetSite is what the observers of one target are built from beside the
@@ -689,7 +693,7 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t a
 	// kernel with CVE-2026-92485 an attach to a function of a tail-calling
 	// program that already holds a fexit fails and breaks the trampoline,
 	// while a fexit attached after an fentry works (tailcall_guard.go).
-	if h.Kind == hook.KindFlowDissector && !plan.gated && len(plan.stages) == 1 && plan.stages[0].IsFexit {
+	if h.Kind == hook.KindFlowDissector && !plan.gated && len(plan.stages) == 1 && plan.stages[0].IsFexit && !plan.packetFree() {
 		if reason, err = p.attachFlowDissectorNhoffEntry(plan, nhoffSlot, t, static); err != nil {
 			return notes, reason, err
 		}
@@ -705,11 +709,11 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t a
 		targetHook := h
 		probeRead := false
 		if static {
-			probeRead, err = staticCtxProbeRead(h, t, attachType)
+			probeRead, err = plan.staticProbeRead(t, tf, attachType)
 			if err != nil {
 				return notes, attach.TargetStaticCtxRefused, err
 			}
-			if probeRead {
+			if probeRead && !plan.packetFree() {
 				if t.Generated && skipGeneratedCtxProof && !generatedCtxUnchecked {
 					notes = append(notes, generatedCtxUncheckedNote(t))
 					generatedCtxUnchecked = true
@@ -733,6 +737,7 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t a
 		if err = tryAttachTracingProbe(p, t.Program, fmt.Sprintf("bpf_ninja_%s", stLabel), t.FuncName, attachType, insns, t.AllowDispatcherSlot, t.Availability); err != nil {
 			return notes, attach.TargetObserverLoadFailed, err
 		}
+		plan.stat.bind(slot, p.progs[len(p.progs)-1], probeRead || h.PrologueCanExit)
 	}
 	return notes, "", nil
 }
@@ -820,6 +825,22 @@ func staticCtxProbeRead(h *hook.Hook, t attach.Target, attachType ebpf.AttachTyp
 	return probeRead, err
 }
 
+// staticProbeRead is staticCtxProbeRead for the plan's observers. A
+// packet-free observer never reads the context, so any function will do unless
+// an argument is filtered: where the compiler dropped an unused context, the
+// other arguments are not where BTF puts them either. Its exit still asks
+// whether the kernel kept the prototype, which decides where the return value
+// is.
+func (plan *attachPlan) staticProbeRead(t attach.Target, tf filter.TargetFilters, attachType ebpf.AttachType) (bool, error) {
+	switch {
+	case !plan.packetFree() || !tf.Empty():
+		return staticCtxProbeRead(plan.hook, t, attachType)
+	case attachType == ebpf.AttachTraceFEntry:
+		return false, nil
+	}
+	return staticNeedsProbeRead(plan.hook, t.Program, t.FuncName, attachType, t.Availability)
+}
+
 // generatedCtxUncheckedNote is the diagnostic of a generated hook whose
 // context argument was not proven (skipGeneratedCtxProof).
 func generatedCtxUncheckedNote(t attach.Target) attach.TargetDiagnostic {
@@ -882,6 +903,8 @@ func (plan *attachPlan) observerInsns(si int, site targetSite, targetHook *hook.
 	st, c := plan.stages[si], plan.comp[si]
 	tf := site.filters
 	switch {
+	case plan.stat != nil:
+		return plan.buildStatInsns(targetHook, c, tf, st.IsFexit, returnOffset, site.slot)
 	case plan.gated && !st.IsFexit:
 		return buildGatedEntryInsns(targetHook, c.out, tf, plan.holdFD, plan.holdStopFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, plan.gateFD)
 	case plan.gated:
