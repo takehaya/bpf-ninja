@@ -73,7 +73,7 @@ func TestStatSelectionLifetime(t *testing.T) {
 	load := func(rule string) {
 		o.onInject(nil)(syscallhook.Injection{RuleProgram: rule, Hooks: []inject.LookupHook{{Name: "h"}, {Name: "h_miss"}}})
 	}
-	if del("h@t") == nil || len(o.changes) != 0 {
+	if del("h@t") == nil || len(o.requests) != 0 {
 		t.Fatal("recorded a missing delete")
 	}
 	must(add("h*", "calls"))
@@ -93,7 +93,7 @@ func TestStatSelectionLifetime(t *testing.T) {
 	if h == nil || h.raw[0] != "bytes" || len(h.points) != 1 || miss == nil || miss.raw[0] != "calls" {
 		t.Fatal(h, miss)
 	}
-	if add("*", "calls") == nil || len(o.counters) != 4 || len(o.changes) != 3 {
+	if add("*", "calls") == nil || len(o.counters) != 4 || len(o.requests) != 2 {
 		t.Fatal("partial conflicting add")
 	}
 	must(del("h"))
@@ -123,7 +123,7 @@ func TestStatInventoryAndRows(t *testing.T) {
 	if _, err := o.request(req); err != nil {
 		t.Fatal(err)
 	}
-	o.registerRules(syscallhook.Injection{RuleProgram: "x", Hooks: []inject.LookupHook{{Name: "h"}}})
+	o.registerLoad(syscallhook.Injection{RuleProgram: "x", Hooks: []inject.LookupHook{{Name: "h"}}})
 	c := o.counters[0]
 	for i := range 2 {
 		p := o.point(c, uint32(42+i), ebpf.XDP)
@@ -187,7 +187,7 @@ func TestStatLiveTablePreflight(t *testing.T) {
 		inj.Hooks = append(inj.Hooks, inject.LookupHook{Name: fmt.Sprintf("h%d", i)})
 	}
 	o.onInject(nil)(inj)
-	if _, err := o.request(follow.StatRequest{Op: "add", Func: "h*", Stat: "calls"}); err == nil || len(o.changes) != 0 || len(o.counters) != 0 {
+	if _, err := o.request(follow.StatRequest{Op: "add", Func: "h*", Stat: "calls"}); err == nil || len(o.requests) != 0 || len(o.counters) != 0 {
 		t.Fatal("partial admission", err)
 	}
 	if _, err := o.request(follow.StatRequest{Op: "add", Func: "h3*", Stat: "calls"}); !errors.Is(err, errNoneCounted) {
@@ -204,7 +204,7 @@ func TestStatConflictWithRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.onInject(nil)(syscallhook.Injection{RuleProgram: "p", Hooks: []inject.LookupHook{{Name: "h"}, {Name: "h2"}}})
-	if _, err := o.request(follow.StatRequest{Op: "add", Func: "*", Stat: "bytes"}); err == nil || len(o.changes) != 0 || len(o.counters) != 1 {
+	if _, err := o.request(follow.StatRequest{Op: "add", Func: "*", Stat: "bytes"}); err == nil || len(o.requests) != 1 || len(o.counters) != 1 {
 		t.Fatal("changed a subset of a conflicting request", err)
 	}
 }
@@ -259,7 +259,7 @@ func TestStatWaitingOverlap(t *testing.T) {
 	add("h*", "calls by ipv4.dst")
 	del("h@x")
 	add("h*", "calls by ipv4.dst")
-	if n := o.tableCount(); n != 1 {
+	if n := o.tableCount(o.origins()); n != 1 {
 		t.Errorf("repeated waiting add reserved %d tables", n)
 	}
 	add("h@x", "calls by ipv4.dst max_entries 16384")
@@ -268,8 +268,8 @@ func TestStatWaitingOverlap(t *testing.T) {
 	for _, rule := range []string{"x", "y"} {
 		o.onInject(nil)(syscallhook.Injection{RuleProgram: rule, Hooks: []inject.LookupHook{{Name: "h"}}})
 	}
-	if o.tableCount() != 2 || o.find(counterKey{"h", "x"}).raw[0] != "bytes" || o.find(counterKey{"h", "y"}).raw[0] != "calls by ipv4.dst" {
-		t.Fatal(o.changes, o.counters)
+	if o.tableCount(o.origins()) != 2 || o.find(counterKey{"h", "x"}).raw[0] != "bytes" || o.find(counterKey{"h", "y"}).raw[0] != "calls by ipv4.dst" {
+		t.Fatal(o.requests, o.counters)
 	}
 }
 

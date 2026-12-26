@@ -50,7 +50,7 @@ func ruleCounters(t *testing.T, config string, flags ...string) (*counterOwner, 
 				return err
 			}
 		}
-		o, entries, err = initialCounters(cmd, rules)
+		o, entries, err = initialCounters(cmd, rules, t.Logf)
 		return err
 	}
 	err := root.Run(context.Background(), append([]string{"bpf-ninja", "inject-run"}, flags...))
@@ -107,7 +107,7 @@ func TestRuleStatScope(t *testing.T) {
 	if c.name != "h_map_update" || len(c.req.tables) != 2 || len(c.req.tables[0].columns) != 0 || c.req.tables[1].by != "arg:status.ret" || c.expr != "eth" || c.args[0] != "site!=0" {
 		t.Fatalf("wrong tables: %+v", c)
 	}
-	if strings.Count(log.String(), `func "none" matched no generated hook`) != 2 || strings.Contains(log.String(), "different counter") {
+	if strings.Count(log.String(), `func "none" matched no generated hook`) != 2 || strings.Contains(log.String(), "refusing") {
 		t.Fatal(log.String())
 	}
 	o.refused(syscallhook.Refusal{RuleProgram: "b", Outcome: "original_loaded"})
@@ -126,8 +126,8 @@ func TestRuleStatConflict(t *testing.T) {
 		}
 		var log strings.Builder
 		o.logf = func(f string, args ...any) { fmt.Fprintf(&log, f+"\n", args...) }
-		o.registerRules(syscallhook.Injection{RuleProgram: "a", Hooks: []inject.LookupHook{{Name: "h_cli"}, {Name: "h_update"}, {Name: "h_other"}}})
-		for _, want := range []string{"--func h_cli", `stat[0] func "*"`, `stat[1] func "*_update"`, "different filters"} {
+		o.registerLoad(syscallhook.Injection{RuleProgram: "a", Hooks: []inject.LookupHook{{Name: "h_cli"}, {Name: "h_update"}, {Name: "h_other"}}})
+		for _, want := range []string{`stat[0] func "*"`, `stat[1] func "*_update"`, "different filters"} {
 			if !strings.Contains(log.String(), want) {
 				t.Errorf("missing %q in %s", want, log.String())
 			}
@@ -215,9 +215,7 @@ func TestRuleStatMaxEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := o.registerRuleHook("p", "h_map", []int{0}); err != nil {
-		t.Fatal(err)
-	}
+	o.registerLoad(syscallhook.Injection{RuleProgram: "p", Hooks: []inject.LookupHook{{Name: "h_map"}}})
 	if got := o.counters[0].req.specs()[0].MaxEntries; got != 5 {
 		t.Fatal(got)
 	}
@@ -229,7 +227,7 @@ func TestRuleStatMaxEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, expr := range []string{"calls by arg:site max_entries 6", "calls by arg:site"} {
-		if err := add(expr); err == nil || !strings.Contains(err.Error(), "different counter") {
+		if err := add(expr); err == nil || !strings.Contains(err.Error(), "already counts") {
 			t.Errorf("%s: %v", expr, err)
 		}
 	}

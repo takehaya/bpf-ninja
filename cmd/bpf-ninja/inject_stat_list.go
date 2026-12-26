@@ -51,8 +51,10 @@ type counterView struct {
 	history  []injectedLoad
 	issues   map[counterKey]string
 	overflow bool
+	requests requestList
 
-	fallbacks map[string]int // loads per rule that no row accounts for
+	fallbacks   map[string]int // loads per rule that no row accounts for
+	notes, last string         // printed before and after everything else on stderr
 }
 
 // Commands keep the selected probes alive. No map walks, opening of old
@@ -60,7 +62,7 @@ type counterView struct {
 func (o *counterOwner) view(s counterKey) counterView {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	v := counterView{issues: map[counterKey]string{}, overflow: o.remembered > maxRememberedHooks}
+	v := counterView{issues: map[counterKey]string{}, overflow: o.remembered > maxRememberedHooks, requests: o.requests}
 	for k, msg := range o.issues {
 		if k.name == "" || s.matches(k) {
 			v.issues[k] = msg
@@ -73,15 +75,13 @@ func (o *counterOwner) view(s counterKey) counterView {
 			v.counters = append(v.counters, &copy)
 		}
 	}
-	if o.pending(s) {
-		for _, ch := range o.changes {
-			if ch.def != nil && !ch.matched && s.overlaps(ch.selector) {
-				copy := *ch.def
-				copy.counterKey = ch.selector
-				v.counters = append(v.counters, &copy)
-			}
+	from := o.origins()
+	for _, r := range o.requests.inPlay(s) {
+		if r.def != nil && !from[r] {
+			copy := *r.def
+			copy.counterKey = r.selector
+			v.counters = append(v.counters, &copy)
 		}
-		v.counters = append(v.counters, o.waitingEntries(s)...)
 	}
 	o.fallbacks(s, &v)
 	for _, l := range o.unknown {
@@ -99,7 +99,7 @@ func (o *counterOwner) view(s counterKey) counterView {
 
 // A load that fell back to the original program names no hook. Each counter of
 // its rule has a skipped row for it. Without one, count a gap if a request
-// covers the rule.
+// counts hooks like the selected ones in that rule.
 func (o *counterOwner) fallbacks(s counterKey, v *counterView) {
 	v.fallbacks = map[string]int{}
 	last := map[string]string{}
@@ -110,7 +110,7 @@ func (o *counterOwner) fallbacks(s counterKey, v *counterView) {
 		}
 	}
 	for rule, reason := range last {
-		if !o.pending(counterKey{s.name, rule}) || slices.ContainsFunc(v.counters, func(c *ownedCounter) bool { return c.rule == rule && len(c.points) > 0 }) {
+		if !o.requests.counts(s.name, rule) || slices.ContainsFunc(v.counters, func(c *ownedCounter) bool { return c.rule == rule && len(c.points) > 0 }) {
 			delete(v.fallbacks, rule)
 			continue
 		}
@@ -156,15 +156,17 @@ func (v counterView) available(s counterKey) map[counterKey]string {
 		if len(names) == 0 {
 			continue
 		}
-		prog, err := l.open()
+		prog, err := openLoad(&l)
 		if errors.Is(err, errLoadGone) {
 			continue
 		}
 		for _, name := range names {
 			k := counterKey{name, l.rule}
 			state := "unknown"
-			if err == nil {
-				if _, e := l.target(prog, name); e == nil {
+			if v.requests.deleted(k) {
+				state = "deleted"
+			} else if err == nil {
+				if _, e := findHook(l, prog, name); e == nil {
 					state = "uncounted"
 				} else {
 					state = "unavailable"
@@ -192,7 +194,9 @@ func (o *counterOwner) snapshot(req follow.StatRequest) (follow.StatReply, error
 	}
 	v := o.view(s)
 	hooks := v.available(s)
-	if req.Func != "" && len(v.counters) == 0 && len(hooks) == 0 && len(v.issues) == 0 {
+	// Gaps of a whole rule or run do not make a hook of the name exist.
+	refused := slices.ContainsFunc(slices.Collect(maps.Keys(v.issues)), func(k counterKey) bool { return k.name != "" })
+	if req.Func != "" && len(v.counters) == 0 && len(hooks) == 0 && !refused {
 		list, err := o.snapshot(follow.StatRequest{Op: "read", PID: req.PID, Command: req.Command})
 		return follow.StatReply{Miss: true, Diagnostic: list.Output + list.Diagnostic}, err
 	}
@@ -343,7 +347,7 @@ func (v counterView) hookRows(hooks map[counterKey]string, inventory bool, st *s
 	}
 	for _, k := range slices.SortedFunc(maps.Keys(hooks), compareKeys) {
 		list = append(list, inventoryRow{Type: "hook", Func: k.name, Program: k.rule, State: hooks[k]})
-		if !inventory && hooks[k] == "uncounted" {
+		if !inventory && (hooks[k] == "uncounted" || hooks[k] == "deleted") {
 			fmt.Fprintf(stderr, "stat: %s %s, use stat add --func '%s' --stat calls for available hooks\n", safeText(k.String()), hooks[k], safeText(k.String()))
 		} else if !inventory {
 			fmt.Fprintf(stderr, "stat: %s %s\n", safeText(k.String()), hooks[k])
@@ -353,6 +357,7 @@ func (v counterView) hookRows(hooks map[counterKey]string, inventory bool, st *s
 }
 func (v counterView) write(req follow.StatRequest, hooks map[counterKey]string) (follow.StatReply, error) {
 	var stdout, stderr bytes.Buffer
+	stderr.WriteString(v.notes)
 	var w io.Writer = &stdout
 	if req.Output != nil {
 		w = req.Output
@@ -401,5 +406,6 @@ func (v counterView) write(req follow.StatRequest, hooks map[counterKey]string) 
 	if err := out.status(st); err != nil {
 		return follow.StatReply{}, err
 	}
+	stderr.WriteString(v.last)
 	return follow.StatReply{Output: stdout.String(), Diagnostic: stderr.String()}, nil
 }

@@ -46,11 +46,11 @@ func TestInjectStatFlags(t *testing.T) {
 			if err := checkCounterFlags(cmd); err != nil {
 				return err
 			}
-			o, _, err := initialCounters(cmd, nil)
+			o, _, err := initialCounters(cmd, nil, nil)
 			if err == nil {
 				got = 0
 				if o != nil {
-					got = len(o.changes)
+					got = len(o.requests)
 				}
 			}
 			return err
@@ -120,16 +120,18 @@ func TestInjectStatRequests(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(o.changes) != 1 {
-		t.Fatal("duplicate counter")
+	if len(o.requests) != 1 {
+		t.Fatal("duplicate request")
 	}
-	for _, conflict := range []follow.StatRequest{
+	// Nothing is counted yet, so the last request stands.
+	for _, other := range []follow.StatRequest{
 		{Op: "add", Func: "hook", Stat: "bytes"},
 		{Op: "add", Func: "hook", Stat: "calls", Args: []string{"site==7"}},
 		{Op: "add", Func: "hook", Stat: "calls", Filter: "eth"},
 	} {
-		if _, err := o.request(conflict); err == nil {
-			t.Fatalf("accepted %+v", conflict)
+		r, err := o.request(other)
+		if err != nil || !strings.HasPrefix(r.Diagnostic, "stat: replaces waiting hook@* (") || len(o.requests) != 1 {
+			t.Fatalf("%+v: %+v %v", other, r, err)
 		}
 	}
 	del := follow.StatRequest{Op: "del", Func: "hook", Final: func(follow.StatReply) error { return context.Canceled }}
@@ -245,8 +247,8 @@ func TestStatDelClientGone(t *testing.T) {
 	if err := server.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if len(o.counters) != 1 || len(o.stopped) != 0 || len(o.changes) != 0 {
-		t.Fatalf("executed for nobody: %d counters, %d stopped, changes %+v", len(o.counters), len(o.stopped), o.changes)
+	if len(o.counters) != 1 || len(o.stopped) != 0 || len(o.requests) != 0 {
+		t.Fatalf("executed for nobody: %d counters, %d stopped, requests %+v", len(o.counters), len(o.stopped), o.requests)
 	}
 }
 
@@ -287,14 +289,14 @@ func TestStatDelUnconfirmed(t *testing.T) {
 		t.Errorf("reattach: %v", err)
 	}
 	o.onInject(nil)(syscallhook.Injection{RuleProgram: "p", Hooks: []inject.LookupHook{{Name: "h"}}})
-	if len(c.points) != 1 || len(o.counters) != 0 || o.tableCount() != 1 {
+	if len(c.points) != 1 || len(o.counters) != 0 || o.tableCount(o.origins()) != 1 {
 		t.Errorf("a load changed a stopped counter: %+v", o)
 	}
 	second, err := request(follow.StatRequest{Op: "del", Func: "h@p"})
 	if err != nil || !strings.Contains(rowsOf(second), "42 h follow 3") || rowsOf(second) != rowsOf(first) || second.Diagnostic != first.Diagnostic || !strings.Contains(first.Diagnostic, "follow_gaps=1") {
 		t.Errorf("second del: %+v, first %+v, %v", second, first, err)
 	}
-	if len(o.stopped) != 0 || o.tableCount() != 0 || len(o.issues) != 0 {
+	if len(o.stopped) != 0 || o.tableCount(o.origins()) != 0 || len(o.issues) != 0 {
 		t.Errorf("not freed: %+v", o)
 	}
 	if _, err := request(follow.StatRequest{Op: "del", Func: "h@p"}); err == nil || !strings.Contains(err.Error(), "no counter") {
@@ -498,13 +500,14 @@ func TestInjectStatTableRequests(t *testing.T) {
 	if _, err := o.request(add); err != nil {
 		t.Fatal(err)
 	}
-	first := o.changes[0].def
-	if _, err := o.request(add); err != nil || len(o.changes) != 1 || o.changes[0].def != first {
+	first := o.requests[0].def
+	if _, err := o.request(add); err != nil || len(o.requests) != 1 || o.requests[0].def != first {
 		t.Fatalf("repeat replaced counter: %v", err)
 	}
+	o.registerLoad(syscallhook.Injection{Hooks: []inject.LookupHook{{Name: "hook"}}})
 	for _, more := range [][]string{nil, {"(bytes,lo=min(ipv4.ttl)) by ipv4.dst"}, {"bytes", "lo=min(ipv4.ttl)"}, {"(bytes,lo=max(ipv4.ttl))"}, {"(bytes,lo=min(ipv4.ttl + 1))"}, {"(bytes,lo=min(ipv4.ttl))", "calls"}} {
 		add.MoreStats = more
-		if _, err := o.request(add); err == nil || !strings.Contains(err.Error(), "different counter") || o.changes[0].def != first {
+		if _, err := o.request(add); err == nil || !strings.Contains(err.Error(), "hook already counts") || o.requests[0].def != first {
 			t.Fatalf("accepted changed tables %v: %v", more, err)
 		}
 	}
@@ -575,7 +578,7 @@ func TestStatReattachSelection(t *testing.T) {
 			t.Fatalf("accepted %+v", bad)
 		}
 	}
-	o.registerRules(syscallhook.Injection{Hooks: []inject.LookupHook{{Name: "a"}, {Name: "b"}}})
+	o.registerLoad(syscallhook.Injection{Hooks: []inject.LookupHook{{Name: "a"}, {Name: "b"}}})
 	reply, err := o.request(follow.StatRequest{Op: "reattach", Hooks: []string{"b", "a", "b"}})
 	if err != nil || reply.Output != "b freed=0 reattached=0 left_alone=0 skipped=0\na freed=0 reattached=0 left_alone=0 skipped=0\n" {
 		t.Fatalf("%+v %v", reply, err)

@@ -61,7 +61,7 @@ func (o *counterOwner) reattachPoints(names []string) ([]*reattachResult, [][]re
 			}
 		}
 		if !matched {
-			return nil, nil, fmt.Errorf("%w %q", errNoCounter, name)
+			return nil, nil, fmt.Errorf("%w for hook %q", errNoCounter, name)
 		}
 	}
 	var results []*reattachResult
@@ -123,7 +123,7 @@ func (o *counterOwner) reattach(req follow.StatRequest) (follow.StatReply, error
 // Close the preflight FD before dropping the links. Otherwise even an
 // unused program would survive the check.
 func checkReattach(points []reattachPoint) error {
-	prog, err := points[0].load.open()
+	prog, err := openLoad(&points[0].load)
 	if err != nil {
 		return err
 	}
@@ -239,7 +239,7 @@ func (o *counterOwner) resume(p reattachPoint) error {
 	if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("checking old counter link %d: %w", p.oldLink, err)
 	}
-	prog, err := p.load.open()
+	prog, err := openLoad(&p.load)
 	if err != nil {
 		return err
 	}

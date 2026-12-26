@@ -27,7 +27,6 @@ import (
 type ownedCounter struct {
 	counterKey
 	raw       []string
-	fromRule  bool
 	id        int
 	req       statRequest
 	args      []string
@@ -106,8 +105,7 @@ type counterOwner struct {
 	unknown     []injectedLoad // no usable ID, including earlier fallback loads
 	counters    []*ownedCounter
 	stopped     []*ownedCounter // deleted, kept until a client has the final counts
-	rules       map[string][]syscallhook.HookStat
-	changes     []counterChange
+	requests    requestList
 	issues      map[counterKey]string
 	nextCounter int
 
@@ -168,10 +166,10 @@ func (o *counterOwner) refused(r syscallhook.Refusal) {
 	if r.Outcome != "original_loaded" {
 		return
 	}
-	if len(o.rules[r.RuleProgram]) > 0 && o.logf != nil {
-		o.logf("rule %q: program %q loaded without hooks (%s), its stat entries do not count this load", r.RuleProgram, r.Program, r.Reason)
-	}
 	o.duringHold(func(time.Time) {
+		if o.logf != nil && slices.ContainsFunc(o.requests, func(q *counterRequest) bool { return q.entry != 0 && q.selector.rule == r.RuleProgram }) {
+			o.logf("rule %q: program %q loaded without hooks (%s), its stat entries do not count this load", r.RuleProgram, r.Program, r.Reason)
+		}
 		l := injectedLoad{rule: r.RuleProgram, name: r.Program, entry: r.Func, seen: bootNow(), fallback: fmt.Sprintf("program %q loaded without hooks: %s", r.Program, r.Reason)}
 		if r.RuleProgram == "" && r.Program != "" {
 			o.refuse(counterKey{}, errors.New(l.fallback))
@@ -196,8 +194,8 @@ func (o *counterOwner) onInject(next func(syscallhook.Injection)) func(syscallho
 		}
 		// Without counters, remember only identities, without opening any
 		// program or waiting for a concurrent socket request.
-		if len(o.rules[inj.RuleProgram]) == 0 && o.mu.TryLock() {
-			empty := len(o.counters) == 0 && len(o.changes) == 0
+		if o.mu.TryLock() {
+			empty := len(o.counters) == 0 && len(o.requests) == 0
 			if empty {
 				o.remember(l)
 			}
@@ -214,7 +212,7 @@ func (o *counterOwner) onInject(next func(syscallhook.Injection)) func(syscallho
 }
 
 func (o *counterOwner) countLoad(inj syscallhook.Injection, l injectedLoad, start time.Time) {
-	o.registerRules(inj)
+	o.registerLoad(inj)
 	o.remember(l)
 	for _, c := range o.counters {
 		if c.rule != l.rule {
@@ -229,7 +227,7 @@ func (o *counterOwner) countLoad(inj syscallhook.Injection, l injectedLoad, star
 			continue
 		}
 		p.load = l.identity()
-		if err := o.attach(c, p, l); err != nil {
+		if err := attachCounter(o, c, p, l); err != nil {
 			p.skip(err)
 		}
 		elapsed := time.Since(start)
@@ -244,11 +242,18 @@ func (o *counterOwner) countLoad(inj syscallhook.Injection, l injectedLoad, star
 
 var errLoadGone = errors.New("injected program no longer exists")
 
+// Tests without BPF replace these.
+var (
+	attachCounter = (*counterOwner).attach
+	openLoad      = (*injectedLoad).open
+	findHook      = injectedLoad.target
+)
+
 func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, l injectedLoad) error {
 	if o.stopping.Load() {
 		return errors.New("inject-run is stopping")
 	}
-	prog, err := l.open()
+	prog, err := openLoad(&l)
 	if err != nil {
 		return err
 	}
@@ -306,19 +311,10 @@ func (o *counterOwner) bind(c *ownedCounter, p *ownedPoint, l injectedLoad, prog
 	if o.stopping.Load() {
 		return errors.New("inject-run is stopping")
 	}
-	t, err := l.target(prog, c.name)
+	t, tf, err := c.resolve(l, prog, c.name)
 	if err != nil {
 		return err
 	}
-	args, err := filter.ParseAndValidateFilters(c.args, t.Params)
-	if err != nil {
-		return fmt.Errorf("%s: %w", gapFilterUnresolved, err)
-	}
-	sums, err := c.req.resolveArgs(t)
-	if err != nil {
-		return fmt.Errorf("%s: %w", gapFilterUnresolved, err)
-	}
-	tf := filter.TargetFilters{Args: args, StatArgs: sums}
 	if err := c.load(p, t, tf, l.hooks[c.name], &o.budget); err != nil {
 		if errors.Is(err, program.ErrStatKeyUnresolved) {
 			return fmt.Errorf("%s: %w", gapFilterUnresolved, err)
@@ -335,6 +331,24 @@ func (o *counterOwner) bind(c *ownedCounter, p *ownedPoint, l injectedLoad, prog
 	return nil
 }
 
+// resolve finds the hook in a program and the arguments that c reads there.
+func (c *ownedCounter) resolve(l injectedLoad, prog *ebpf.Program, name string) (t attach.Target, tf filter.TargetFilters, err error) {
+	if t, err = findHook(l, prog, name); err != nil {
+		return t, tf, err
+	}
+	if tf.Args, err = filter.ParseAndValidateFilters(c.args, t.Params); err == nil {
+		tf.StatArgs, err = c.req.resolveArgs(t)
+	}
+	if err != nil {
+		err = fmt.Errorf("%s: %w", gapFilterUnresolved, err)
+	}
+	return t, tf, err
+}
+
+func (c *ownedCounter) stage(sites []uint32, budget *program.StatBudget) program.Stage {
+	return program.Stage{StatBudget: budget, Expr: c.expr, InjectedStat: true, Stats: c.req.specs(), StatSites: [][]uint32{sites}}
+}
+
 func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilters, sites []uint32, budget *program.StatBudget) error {
 	kind := t.EffectiveHookType()
 	probe := c.probes[kind]
@@ -342,8 +356,7 @@ func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilt
 	if p.readStat != nil {
 		err = probe.ReattachInjectedStat(p.slot, t, tf)
 	} else if probe == nil {
-		stage := program.Stage{StatBudget: budget, Expr: c.expr, InjectedStat: true, Stats: c.req.specs(), StatSites: [][]uint32{sites}}
-		probe, err = program.LoadStat([]attach.Target{t}, stage, []filter.TargetFilters{tf}, true, nil, true)
+		probe, err = program.LoadStat([]attach.Target{t}, c.stage(sites, budget), []filter.TargetFilters{tf}, true, nil, true)
 		if err == nil {
 			c.probes[kind] = probe
 		}

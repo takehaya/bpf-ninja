@@ -519,7 +519,7 @@ Here both programs call `rec_pols`, but only `ingress` counts bytes.
 `CALLS` includes every copy the counter has measured, even after the kernel frees one.
 
 A dash means there is no measurement.
-An `uncounted` hook is available for `stat add`.
+An `uncounted` hook is available for `stat add`, and a `deleted` one was ended by `stat del`.
 A `waiting` request or rule entry has yet to match a load.
 If a load of its rule runs without hooks first, the row becomes `incomplete`.
 Each such load adds one to `follow_gaps`.
@@ -556,24 +556,26 @@ sudo bpf-ninja stat --pid 60 add --func 'rec_*@later*' --stat calls
 sudo bpf-ninja stat --pid 60 del 'rec_*@later*'
 ```
 
-`add` counts hooks already inserted by this supervisor and matching future loads.
-Existing programs start counting at attachment.
-stderr gives the reason for each program that cannot be counted.
-If that leaves no loaded program, `add` exits with status 1 and still counts later loads.
-An identical request keeps the totals.
-A conflict rejects the whole add.
+`inject-run` keeps the requests in order: the `stat` entries of the rules, then `--func`, then every `stat add` and `stat del`.
+A hook without a counter, now or at a later load, is counted as the last request that matches it says, or not at all if that is a `del`.
+A counter that has started keeps its tables until `stat del` stops it and prints its final counts.
 
-`del` stops the selected counters, receives the final counts, frees the counters and then prints the counts.
-The counters stay deleted across reloads until added again, including matches of older patterns and rules.
-Delete a waiting request with the same selector.
+- A bare `HOOK` means every program, loaded or not.
+- A later request replaces a `waiting` row that it covers, and stderr names that row.
+- An `add` that asks for the same leaves the counter and its totals alone.
+  One that asks for something else is refused whole.
+- To change a counter, run `stat del` and then `stat add` with every `--stat`.
+- Loaded programs count from attachment, and stderr says why one cannot be counted.
+  If none can, `add` exits with status 1 and still counts later loads.
 
-- Ctrl-C while `del` waits for another command changes nothing.
+A counter is freed once the command has received its final counts.
+
+- Ctrl-C while the command waits for another one changes nothing.
 - If the counts do not arrive completely, the list shows the counter as `stopped`.
   It no longer counts or keeps old program versions loaded.
-  Run `stat del` again to print the same counts and free it.
+  Run `stat del` to print the same counts and free it.
   Until then, `add` refuses that hook.
-- Once the counts have arrived, the counter is gone.
-  Quitting a pager early loses the rest of the output.
+- Quitting a pager early loses the rest of the output.
 
 ### Release unused program versions
 
@@ -604,7 +606,7 @@ Until it lets go, the old observer still counts, so the numbers of the `skipped`
 Put counters in the rule or pass `--func 'rec_pols@ingress' --stat bytes` to `inject-run`.
 A rule's `func` takes only a hook pattern.
 Matching entries add tables in order and must share the same `filter` and ordered `arg_filter` values.
-Explicit flags take precedence on a conflict.
+For a hook that both match, `--func` decides instead of the rule.
 
 ```json
 [{"program":"ingress","auto":true,"hook":"rec","stat":[{"func":"rec_pols","count":"bytes"}]},
@@ -634,7 +636,7 @@ Neither resets the counters or reports intervals or deltas.
 - Each `table` has `pid`, `command`, `program`, `func`, `state`, `loaded`, one-based `stat`, the original `count` and, when available, integer `calls`.
   Grouped tables include the effective `max_entries`.
   Filters appear as `filter` and `arg_filter` when set.
-  Uncounted hooks have type `hook`.
+  Hooks without a counter have type `hook`.
 - Join a concrete table to its `stat` rows by `pid`, `counter` and `stat`.
   Track a row by adding `point` and distinguishing the total, `other` or `key.value` with `key.value_hi` when present.
   Rows include `program`, `func`, `prog_id` and, when known, `kernel_name`, `entry`, `program_type` and `load_ns` since boot.
@@ -645,7 +647,7 @@ Neither resets the counters or reports intervals or deltas.
 
 ### Limits and gaps
 
-One supervisor accepts 256 tables, including stopped counters and a first set for each waiting request.
+One supervisor accepts 256 tables, including stopped counters and a first set for each waiting `add` or `--func`.
 The memory check covers all probes together.
 Ungrouped tables allocate values per load.
 Grouped tables share `max_entries` across copies of the same rule, hook and program type.
@@ -654,7 +656,7 @@ Grouped tables share `max_entries` across copies of the same rule, hook and prog
   Later loads increase `follow_over_limit`.
   After 65,536 remembered hooks the list can be incomplete and new adds require a restart.
 - Requests fit in 65,536 bytes including JSON escaping and newline.
-  The supervisor keeps up to 1,024 selectors and exclusions.
+  The supervisor keeps up to 1,024 requests besides the rules, without those that a later one covers.
 - `stat` and `stat del` collect the output in an unnamed file under `$TMPDIR` or `/tmp` before printing it.
 - Refusals, missing hooks and late attachments leave the load running and mark affected counts incomplete.
   Program ID 0 indicates an unknown ID or fallback to the original program.

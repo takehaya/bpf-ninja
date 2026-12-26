@@ -75,7 +75,10 @@ func newInjectRunCommand() *cli.Command {
 			if err != nil {
 				return err
 			}
-			owner, stats, err := initialCounters(cmd, rules)
+			logf := func(format string, args ...any) {
+				_, _ = fmt.Fprintf(os.Stderr, "inject-run: "+format+"\n", args...)
+			}
+			owner, stats, err := initialCounters(cmd, rules, logf)
 			if err != nil {
 				return err
 			}
@@ -101,9 +104,6 @@ func newInjectRunCommand() *cli.Command {
 			// Captures that follow a hook subscribe to this run's loads. Each
 			// injected load is announced before the hooks file is written,
 			// and the loader stays stopped until both steps finish.
-			logf := func(format string, args ...any) {
-				_, _ = fmt.Fprintf(os.Stderr, "inject-run: "+format+"\n", args...)
-			}
 			stop, err := serveInjection(&opts, owner, logf, cmd.Args().First())
 			if err != nil {
 				return err

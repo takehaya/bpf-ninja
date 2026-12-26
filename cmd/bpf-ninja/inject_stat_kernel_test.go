@@ -436,7 +436,7 @@ func TestBpfStatSelect(t *testing.T) {
 		}
 	}
 	list = statCLI(t, "--json")
-	if !strings.Contains(list, `"state":"uncounted"`) || !strings.Contains(list, `"loaded":1,"calls":5`) || !strings.Contains(list, `"loaded":1,"calls":1`) {
+	if !strings.Contains(list, `"state":"deleted"`) || !strings.Contains(list, `"loaded":1,"calls":5`) || !strings.Contains(list, `"loaded":1,"calls":1`) {
 		t.Fatal(list)
 	}
 	statCLI(t, "del", "rec_*")
