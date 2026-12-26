@@ -158,7 +158,7 @@ func rootFlags() []cli.Flag {
 			Usage: "count hits and misses of MAP at injected lookup hooks and print the hit rate per program (use --hooks-json for custom names)",
 		},
 		&cli.IntFlag{
-			Name: "interval", Value: 1,
+			Name: "interval", Value: 1, Config: cli.IntegerConfig{Base: 10},
 			Usage: "with --stat or --lookup-stats, print the counts every N seconds (0 = only when the run ends)",
 		},
 		&cli.BoolFlag{

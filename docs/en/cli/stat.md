@@ -57,7 +57,7 @@ Quote it so that the shell leaves the parentheses alone.
 - One `--stat` makes one table. Put up to eight value columns in its parentheses, including `bytes`.
 - A name consists of letters, digits and `_`, and does not start with a digit.
   `calls`, `bytes` and names that end in `_missing` or `_lost` are reserved.
-- `--interval N` prints the counts every `N` seconds. The default is 1. With 0, bpf-ninja prints them only at the end.
+- `--interval N` prints the counts every `N` seconds. Leading zeros are decimal, so `010` means ten seconds. The default is 1. With 0, bpf-ninja prints them only at the end.
 - `--stat` takes one `--mode`, `entry` or `exit`. It cannot be combined with `--mode xdp`.
 - You cannot combine `--stat` with `-c`, `--emit`, `--record`, `--snaplen`, `--raw-dump`, `--split-by-tag`, `--max-bytes`, `--null-output`, `--arg-echo` and `--dump-asm`.
 - Filters with a `capture` clause are refused. Put the shared condition in `where`.

@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"io"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/urfave/cli/v3"
 )
 
 func TestParseStat(t *testing.T) {
@@ -176,5 +181,23 @@ func TestParseStatBy(t *testing.T) {
 	req, err := parseStat("(bytes,a=sum(1),b=sum(2),c=sum(3),d=sum(4),e=sum(5),f=sum(6),g=sum(7)) by ipv4.protocol")
 	if err != nil || req.field == nil {
 		t.Fatalf("8 sums with 7 packet expressions and a key: %v", err)
+	}
+}
+
+func TestStatDecimalInterval(t *testing.T) {
+	restoreRunGlobals(t)
+	for text, want := range map[string]time.Duration{"010": 10 * time.Second, "08": 8 * time.Second} {
+		app := newRootCommand()
+		app.Writer, app.ErrWriter = io.Discard, io.Discard
+		app.Action = func(_ context.Context, c *cli.Command) error {
+			o, err := parseRunOptions(c)
+			if err == nil && o.stat.interval != want {
+				t.Errorf("--interval %s: got %s, want %s", text, o.stat.interval, want)
+			}
+			return err
+		}
+		if err := app.Run(t.Context(), []string{"bpf-ninja", "--stat", "calls", "--interval", text}); err != nil {
+			t.Error(err)
+		}
 	}
 }

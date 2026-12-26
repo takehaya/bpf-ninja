@@ -58,7 +58,7 @@ sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat cal
   値の列は `bytes` を含めて 8 個まで指定できます。
 - 名前に使えるのは英数字と `_` で、数字からは始められません。
   `calls`、`bytes` と、`_missing` または `_lost` で終わる名前は使えません。
-- `--interval N` は、`N` 秒ごとに数を表示します。既定は 1 です。0 では終了時にだけ表示します。
+- `--interval N` は、`N` 秒ごとに数を表示します。先頭に 0 があっても 10 進数で読み、`010` は 10 秒です。既定は 1 です。0 では終了時にだけ表示します。
 - `--mode` は `entry` か `exit` を 1 つだけ指定できます。`--mode xdp` とは併用できません。
 - 次の指定とは併用できません。`-c`、`--emit`、`--record`、`--snaplen`、`--raw-dump`、`--split-by-tag`、`--max-bytes`、`--null-output`、`--arg-echo`、`--dump-asm` が該当します。
 - `capture` 句は使えません。共通の条件は `where` に書いてください。
