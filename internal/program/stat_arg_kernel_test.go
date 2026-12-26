@@ -132,6 +132,24 @@ func TestBpfStatArgStatic(t *testing.T) {
 	live := strings.Replace(statDeadCtxSource, "KEEP", `asm volatile("" : : "r"(ctx));`, 1)
 	middle := strings.Replace(live, "int value", "int unused, int value", 1)
 	middle = strings.Replace(middle, "classify(ctx, g)", "classify(ctx, g + 1, g)", 1)
+	t.Run("filter with dead middle", func(t *testing.T) {
+		prog := loadXDPByName(t, middle, "dead_ctx")
+		target := followerTarget(t, progID(t, prog), "classify")
+		args, err := filter.ParseAndValidateFilters([]string{"value==7"}, target.Params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, columns := range [][]string{nil, {"bytes"}} {
+			stage := Stage{Stats: []StatSpec{{Columns: columns}}}
+			probe, err := LoadStat([]attach.Target{target}, stage, []filter.TargetFilters{{Args: args}}, true, nil, false)
+			if probe != nil {
+				_ = probe.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "argument registers") {
+				t.Errorf("argument filter with columns %v: got %v, want refusal about argument registers", columns, err)
+			}
+		}
+	})
 	for _, tc := range []struct{ name, src, reason string }{
 		{"live", live, ""},
 		{"dead ctx", strings.Replace(statDeadCtxSource, "KEEP", "", 1), "program context"},

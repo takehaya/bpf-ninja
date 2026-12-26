@@ -170,7 +170,8 @@ sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'ret=sum(arg:status.ret
   The sum keeps the signedness given by BTF.
 - Every selected function must have the requested argument or member at startup.
   A reload that lacks it gets a `skipped` row with `filter_unresolved`.
-  For a static function, bpf-ninja refuses a sum if it cannot verify the argument positions after compiler optimization.
+  On ordinary static functions, `--stat` checks argument positions after compiler optimization.
+  If it cannot verify them, it refuses argument columns, argument keys and `--arg-filter`.
 - With `--mode exit`, the observer reads the pointed-to data when the function returns.
   A filter and a sum read the same member separately.
   If another CPU updates the map between those reads, the values can differ.

@@ -855,15 +855,12 @@ func staticCtxProbeRead(h *hook.Hook, t attach.Target, attachType ebpf.AttachTyp
 	return probeRead, err
 }
 
-// staticProbeRead is staticCtxProbeRead for the plan's observers. A
-// packet-free observer never reads the context, so any function will do unless
-// an argument is filtered or summed: where the compiler dropped an unused context, the
-// other arguments are not where BTF puts them either. Its exit still asks
-// whether the kernel kept the prototype, which decides where the return value
-// is.
+// A counting observer that uses arguments must also rule out a dropped
+// middle parameter. A packet-free count without arguments can skip the
+// context check. At exit the return slot still depends on the prototype.
 func (plan *attachPlan) staticProbeRead(t attach.Target, tf filter.TargetFilters, attachType ebpf.AttachType) (bool, error) {
 	switch {
-	case (len(tf.StatArgs) > 0 || plan.stat.hasArgKey()) && !t.Generated:
+	case plan.stat != nil && !t.Generated && (!tf.Empty() || len(tf.StatArgs) > 0 || plan.stat.hasArgKey()):
 		if err := checkStaticStatArgs(t); err != nil {
 			return false, err
 		}
