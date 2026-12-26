@@ -388,8 +388,8 @@ func TestBpfStatFollowerSlots(t *testing.T) {
 	}
 }
 
-// TestBpfStatSockOpsNoPacket counts the callbacks of one TCP exchange twice.
-// Counting only calls has every callback; counting bytes has the callbacks
+// TestBpfStatSockOpsNoPacket compares counters on the same TCP exchange.
+// Calls and constant sums include every callback. Counting bytes puts calls
 // without a packet in NoPacket and not in Calls.
 func TestBpfStatSockOpsNoPacket(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
@@ -405,6 +405,9 @@ func TestBpfStatSockOpsNoPacket(t *testing.T) {
 	t.Cleanup(coll.Close)
 	target := attach.Target{Program: coll.Programs["sockops_test"], FuncName: "sockops_test", Type: ebpf.SockOps}
 	onlyCalls := loadStatOrFail(t, []attach.Target{target}, Stage{}, nil)
+	withConstant := loadStatOrFail(t, []attach.Target{target}, Stage{Stats: []StatSpec{
+		{}, {Columns: []string{"one"}, Values: []StatValue{statPacketValue(t, 0, "1")}},
+	}}, nil)
 	withBytes := loadStatOrFail(t, []attach.Target{target}, Stage{}, nil, "bytes")
 	combined, err := LoadMultiPoint([]attach.Target{target}, []Stage{{Stats: []StatSpec{{}}}}, nil, true, nil, EmitBoth)
 	if err != nil {
@@ -424,7 +427,7 @@ func TestBpfStatSockOpsNoPacket(t *testing.T) {
 	if err := lnk.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []*Probe{onlyCalls, withBytes, combined} {
+	for _, p := range []*Probe{onlyCalls, withConstant, withBytes, combined} {
 		if err := p.Quiesce(); err != nil {
 			t.Fatal(err)
 		}
@@ -438,6 +441,16 @@ func TestBpfStatSockOpsNoPacket(t *testing.T) {
 	a, b := readStatOrFail(t, onlyCalls, 0), readStatOrFail(t, withBytes, 0)
 	if got := a.totals()[0]; got != callbacks || a.NoPacket != nil {
 		t.Errorf("calls alone: %d calls, no packet %v; want %d calls and no such count", got, a.NoPacket, callbacks)
+	}
+	tables, err := withConstant.ReadStat(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range [][]uint64{{callbacks}, {callbacks, callbacks}} {
+		table := tables[i]
+		if !slices.Equal(table.totals(), want) || table.NoPacket != nil {
+			t.Errorf("with sum(1), table %d: got %v, no packet %v, want %v and no such count", i+1, table.totals(), table.NoPacket, want)
+		}
 	}
 	got, noPacket := b.totals(), sumCPUs(b.NoPacket)
 	if c := readStatOrFail(t, combined, 0); sumCPUs(c.NoPacket) != noPacket || sumCPUs(c.Calls) != got[0] {

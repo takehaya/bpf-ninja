@@ -254,7 +254,7 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 			value++
 		}
 		t.group = group
-		st.packetFree = st.packetFree && len(t.columns) == len(t.args)
+		st.packetFree = st.packetFree && !t.needsLength()
 		st.tables = append(st.tables, t)
 		if err := p.createStatTable(t, i+1, slots); err != nil {
 			return err
@@ -559,6 +559,12 @@ func (run *statRun) emitTables(h *hook.Hook, exit bool, slot int, args map[int]f
 	return ins, nil
 }
 
+// Only shorthand lengths need a separate fetch. The compiled filter
+// already accounts for any packet reads in Kunai values and keys.
+func (st *statTable) needsLength() bool {
+	return len(st.columns) > len(st.args)+len(st.packets)
+}
+
 // emitAdd shares the lookup across all columns. Fetch the length once, before any
 // helper calls for pointer members, while the prologue registers are live.
 func (st *statTable) emitAdd(h *hook.Hook, isFexit bool, slot int, args map[int]filter.StatArg) (asm.Instructions, error) {
@@ -571,7 +577,7 @@ func (st *statTable) emitAdd(h *hook.Hook, isFexit bool, slot int, args map[int]
 	if len(args) != len(st.args) {
 		return nil, errors.New("wrong number of argument sums")
 	}
-	if len(st.columns) > len(args)+len(st.packets) {
+	if st.needsLength() {
 		_, length := buildFilterCaps(h, isFexit, false, pktLenTracingR8, nil)
 		insns = append(insns, length.EmitFetch(asm.R1)...)
 		if length.err != nil {
