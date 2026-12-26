@@ -162,9 +162,11 @@ func (o *counterOwner) duringHold(work func(time.Time), next func()) {
 }
 
 func (o *counterOwner) refused(r syscallhook.Refusal) {
-	o.warnUnmatched(r.RuleProgram, nil)
 	if r.Outcome != "original_loaded" {
 		return
+	}
+	if len(o.rules[r.RuleProgram]) > 0 && o.logf != nil {
+		o.logf("rule %q: program %q loaded without hooks (%s), its stat entries do not count this load", r.RuleProgram, r.Program, r.Reason)
 	}
 	o.duringHold(func(time.Time) {
 		l := injectedLoad{rule: r.RuleProgram, name: r.Program, entry: r.Func, seen: bootNow(), fallback: fmt.Sprintf("program %q loaded without hooks: %s", r.Program, r.Reason)}

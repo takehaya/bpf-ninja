@@ -112,7 +112,7 @@ func TestRuleStatScope(t *testing.T) {
 	}
 	o.refused(syscallhook.Refusal{RuleProgram: "b", Outcome: "original_loaded"})
 	o.refused(syscallhook.Refusal{RuleProgram: "c", Outcome: "original_loaded"})
-	if len(o.counters[0].points) != 2 || len(o.counters[2].points) != 2 || len(c.points) != 2 || strings.Count(log.String(), "matched no generated hook") != 3 {
+	if len(o.counters[0].points) != 2 || len(o.counters[2].points) != 2 || len(c.points) != 2 || strings.Count(log.String(), "matched no generated hook") != 2 || strings.Count(log.String(), "do not count this load") != 1 {
 		t.Fatal(log.String())
 	}
 }
@@ -235,5 +235,106 @@ func TestRuleStatMaxEntries(t *testing.T) {
 	}
 	if err := add("calls by arg:site max_entries 0"); err == nil {
 		t.Fatal("accepted zero")
+	}
+}
+
+func TestRuleFirstLoadFallback(t *testing.T) {
+	o, _, err := ruleCounters(t, `[
+		{"program":"xdp_main","auto":true,"hook":"h","stat":[{"func":"*","count":"calls"}]},
+		{"program":"plain","auto":true,"hook":"h"}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	o.logf = func(f string, args ...any) { fmt.Fprintf(&log, f+"\n", args...) }
+	fall := func(rule, outcome string) {
+		o.refused(syscallhook.Refusal{RuleProgram: rule, Program: "kernel_name", Outcome: outcome, Reason: "rewrite failed"})
+	}
+	check := func(selector string, want ...string) {
+		t.Helper()
+		r, err := o.request(follow.StatRequest{Op: "read", Func: selector})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(r.Output+r.Diagnostic), " ")
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Errorf("%q: missing %q in %s", selector, w, text)
+			}
+		}
+	}
+	const row = "PID COMMAND PROGRAM FUNC COUNT LOADED CALLS STATE 0 xdp_main * calls 0 - "
+	check("", row+"waiting stat", "status=complete", "follow_gaps=0")
+	fall("plain", "original_loaded")
+	fall("xdp_main", "load_refused")
+	check("", row+"waiting stat", "status=complete", "follow_gaps=0")
+	if log.Len() != 0 {
+		t.Errorf("a rule without entries, or a load that ran nothing, logged %s", log.String())
+	}
+	for n := 1; n <= 2; n++ {
+		fall("xdp_main", "original_loaded")
+		gaps := fmt.Sprintf("follow_gaps=%d", n)
+		check("", row+"incomplete stat", "status=incomplete", gaps, "rewrite failed")
+		check("h@xdp_main", "waiting for hook *@xdp_main", "status=incomplete", gaps)
+	}
+	const line = `rule "xdp_main": program "kernel_name" loaded without hooks (rewrite failed), its stat entries do not count this load`
+	if strings.Count(log.String(), line) != 2 || strings.Contains(log.String(), "matched no generated hook") {
+		t.Error(log.String())
+	}
+	o.onInject(nil)(syscallhook.Injection{RuleProgram: "xdp_main", Hooks: []inject.LookupHook{{Name: "ninja_sessions"}}})
+	r, err := o.request(follow.StatRequest{Op: "read"})
+	if err != nil || strings.Contains(r.Output, "*") || strings.Count(r.Output, "ninja_sessions") != 1 || !strings.Contains(r.Diagnostic, "follow_gaps=3 ") {
+		t.Errorf("%+v %v", r, err)
+	}
+	r, err = o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
+	if err != nil || strings.Count(r.Output, `"state":"skipped"`) != 3 || strings.Count(r.Output, `"prog_id":0`) != 3 || strings.Count(r.Output, "rewrite failed") != 2 {
+		t.Errorf("%+v %v", r, err)
+	}
+}
+
+// Deleting an entry reports the loads it missed and ends its gaps. A request
+// for several rules covers one that fell back even after another rule matched.
+func TestRuleFallbackSelection(t *testing.T) {
+	o, _, err := ruleCounters(t, `[
+		{"program":"a","auto":true,"hook":"h","stat":[{"func":"x*","count":"calls"},{"func":"y","count":"bytes"}]},
+		{"program":"b","auto":true,"hook":"h"}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(req follow.StatRequest) (final follow.StatReply) {
+		t.Helper()
+		if req.Op == "del" {
+			req.Final = func(r follow.StatReply) error { final = r; return nil }
+		}
+		r, err := o.request(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if req.Op != "del" {
+			final = r
+		}
+		return final
+	}
+	o.refused(syscallhook.Refusal{RuleProgram: "a", Program: "a", Outcome: "original_loaded"})
+	if r := request(follow.StatRequest{Op: "del", Func: "x*@a"}); !strings.Contains(r.Diagnostic, "status=incomplete") || !strings.Contains(r.Diagnostic, "follow_gaps=1") {
+		t.Errorf("deletion hid the gap: %+v", r)
+	}
+	if r := request(follow.StatRequest{Op: "read"}); strings.Contains(r.Output, "x*") || !strings.Contains(r.Output, "bytes") || !strings.Contains(r.Diagnostic, "follow_gaps=1") {
+		t.Errorf("wrong rest: %+v", r)
+	}
+	request(follow.StatRequest{Op: "add", Func: "x1@a", Stat: "calls"})
+	if r := request(follow.StatRequest{Op: "read"}); strings.Contains(r.Output, "x*") || !strings.Contains(r.Output, "x1") {
+		t.Errorf("a new request revived the deleted entry: %+v", r)
+	}
+	request(follow.StatRequest{Op: "del", Func: "*@a"})
+	if r := request(follow.StatRequest{Op: "read"}); !strings.Contains(r.Diagnostic, "status=complete") {
+		t.Errorf("gap without a request: %+v", r)
+	}
+	request(follow.StatRequest{Op: "add", Func: "z@*", Stat: "calls"})
+	o.onInject(nil)(syscallhook.Injection{RuleProgram: "a", Hooks: []inject.LookupHook{{Name: "z"}}})
+	before := request(follow.StatRequest{Op: "read", Func: "z"})
+	o.refused(syscallhook.Refusal{RuleProgram: "b", Program: "b", Outcome: "original_loaded", Reason: "too large"})
+	if r := request(follow.StatRequest{Op: "read", Func: "z"}); !strings.Contains(before.Diagnostic, "follow_gaps=2 ") || !strings.Contains(r.Diagnostic, "follow_gaps=3 ") || !strings.Contains(r.Diagnostic, "too large") {
+		t.Errorf("before %+v, after %+v", before, r)
 	}
 }

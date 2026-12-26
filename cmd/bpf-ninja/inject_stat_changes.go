@@ -495,9 +495,10 @@ func (o *counterOwner) remove(s counterKey) (counterView, error) {
 	if len(changes) >= maxCounterChanges {
 		return counterView{}, errors.New("too many counter selectors, restart inject-run")
 	}
+	v := counterView{counters: removed, issues: map[counterKey]string{}}
+	o.fallbacks(s, &v)
 	o.changes = append(changes, counterChange{selector: s})
 	o.counters = slices.DeleteFunc(o.counters, func(c *ownedCounter) bool { return s.matches(c.counterKey) })
-	v := counterView{counters: removed, issues: map[counterKey]string{}}
 	for k, msg := range o.issues {
 		if k.name != "" && s.matches(k) {
 			v.issues[k] = msg

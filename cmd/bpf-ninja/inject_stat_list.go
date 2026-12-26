@@ -51,6 +51,8 @@ type counterView struct {
 	history  []injectedLoad
 	issues   map[counterKey]string
 	overflow bool
+
+	fallbacks map[string]int // loads per rule that no row accounts for
 }
 
 // Commands keep the selected probes alive. No map walks, opening of old
@@ -71,25 +73,21 @@ func (o *counterOwner) view(s counterKey) counterView {
 			v.counters = append(v.counters, &copy)
 		}
 	}
-	pending := o.pending(s)
-	for _, ch := range o.changes {
-		if ch.def != nil && !ch.matched && s.overlaps(ch.selector) && pending {
-			copy := *ch.def
-			copy.counterKey = ch.selector
-			v.counters = append(v.counters, &copy)
-		}
-	}
-	for _, l := range o.unknown {
-		if !matchesHook(s.rule, l.rule) {
-			continue
-		}
-		if l.fallback != "" {
-			if !slices.ContainsFunc(v.counters, func(c *ownedCounter) bool { return c.rule == l.rule && len(c.points) > 0 }) {
-				v.issues[counterKey{rule: l.rule}] = l.fallback
+	if o.pending(s) {
+		for _, ch := range o.changes {
+			if ch.def != nil && !ch.matched && s.overlaps(ch.selector) {
+				copy := *ch.def
+				copy.counterKey = ch.selector
+				v.counters = append(v.counters, &copy)
 			}
-			continue
 		}
-		v.history = append(v.history, l)
+		v.counters = append(v.counters, o.waitingEntries(s)...)
+	}
+	o.fallbacks(s, &v)
+	for _, l := range o.unknown {
+		if matchesHook(s.rule, l.rule) && l.fallback == "" {
+			v.history = append(v.history, l)
+		}
 	}
 	for _, l := range o.loads {
 		if matchesHook(s.rule, l.rule) {
@@ -97,6 +95,37 @@ func (o *counterOwner) view(s counterKey) counterView {
 		}
 	}
 	return v
+}
+
+// A load that fell back to the original program names no hook. Each counter of
+// its rule has a skipped row for it. Without one, count a gap if a request
+// covers the rule.
+func (o *counterOwner) fallbacks(s counterKey, v *counterView) {
+	v.fallbacks = map[string]int{}
+	last := map[string]string{}
+	for _, l := range o.unknown {
+		if matchesHook(s.rule, l.rule) && l.fallback != "" {
+			v.fallbacks[l.rule]++
+			last[l.rule] = l.fallback
+		}
+	}
+	for rule, reason := range last {
+		if !o.pending(counterKey{s.name, rule}) || slices.ContainsFunc(v.counters, func(c *ownedCounter) bool { return c.rule == rule && len(c.points) > 0 }) {
+			delete(v.fallbacks, rule)
+			continue
+		}
+		v.issues[counterKey{rule: rule}] = reason
+	}
+}
+
+// Whether c has no row for loads of its rule that fell back.
+func (v counterView) fellBack(c *ownedCounter) bool {
+	for rule := range v.fallbacks {
+		if len(c.points) == 0 && matchesHook(c.rule, rule) {
+			return true
+		}
+	}
+	return false
 }
 
 // A remembered ID alone cannot prove that a hook is still available.
@@ -285,7 +314,11 @@ func (out *statOutput) counterRows(c *ownedCounter, r *statReading) error {
 func (v counterView) hookRows(hooks map[counterKey]string, inventory bool, st *statStatus, stderr *bytes.Buffer) []inventoryRow {
 	var list []inventoryRow
 	for _, k := range slices.SortedFunc(maps.Keys(v.issues), compareKeys) {
-		st.follow.gaps.Add(1)
+		gaps := 1
+		if k.name == "" {
+			gaps = max(1, v.fallbacks[k.rule])
+		}
+		st.follow.gaps.Add(uint64(gaps))
 		fmt.Fprintf(stderr, "stat: %s: %s\n", safeText(k.String()), safeText(v.issues[k]))
 		if k.name != "" && !slices.ContainsFunc(v.counters, func(c *ownedCounter) bool { return c.counterKey == k }) {
 			hooks[k] = "refused"
@@ -330,7 +363,7 @@ func (v counterView) write(req follow.StatRequest, hooks map[counterKey]string) 
 		}
 		if inventory {
 			items := c.inventory(r)
-			if _, bad := v.issues[c.counterKey]; bad {
+			if _, bad := v.issues[c.counterKey]; bad || v.fellBack(c) {
 				for i := range items {
 					items[i].State = "incomplete"
 				}

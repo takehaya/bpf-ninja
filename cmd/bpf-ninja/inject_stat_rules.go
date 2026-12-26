@@ -98,17 +98,31 @@ func (o *counterOwner) registerRules(inj syscallhook.Injection) {
 			o.refuse(key, err)
 		}
 	}
-	o.warnUnmatched(inj.RuleProgram, matched)
+	for i, entry := range entries {
+		if !matched[i] && o.logf != nil {
+			o.logf("rule %q stat[%d] func %q matched no generated hook", inj.RuleProgram, i, entry.Func)
+		}
+	}
 }
 
-func (o *counterOwner) warnUnmatched(rule string, matched []bool) {
-	for i, entry := range o.rules[rule] {
-		if matched == nil || !matched[i] {
-			if o.logf != nil {
-				o.logf("rule %q stat[%d] func %q matched no generated hook", rule, i, entry.Func)
+// List the entries of each rule that no load has resolved yet, like waiting
+// add requests. initialCounters has checked the expressions.
+func (o *counterOwner) waitingEntries(s counterKey) []*ownedCounter {
+	var waiting []*ownedCounter
+	for rule, entries := range o.rules {
+		for _, e := range entries {
+			key := counterKey{e.Func, rule}
+			_, deleted := o.selection(key)
+			if deleted || !s.overlaps(key) || slices.ContainsFunc(o.counters, func(c *ownedCounter) bool { return key.matches(c.counterKey) }) {
+				continue
+			}
+			if c, err := parseCounter(e.Func, []string{e.Count}, e.ArgFilter, e.Filter); err == nil {
+				c.counterKey = key
+				waiting = append(waiting, c)
 			}
 		}
 	}
+	return waiting
 }
 
 func (o *counterOwner) registerRuleHook(rule, name string, indices []int) error {
