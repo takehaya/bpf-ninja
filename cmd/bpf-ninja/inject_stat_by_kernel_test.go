@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"os"
 	"reflect"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/btf"
 	"github.com/takehaya/bpf-ninja/internal/follow"
 	"github.com/takehaya/bpf-ninja/internal/program"
 	"github.com/takehaya/bpf-ninja/internal/testutil"
@@ -283,5 +285,142 @@ func TestBpfInjectStatByMissingArgument(t *testing.T) {
 		strings.Count(reply.Output, `"state":"skipped"`) != 1 || !strings.Contains(reply.Output, "filter_unresolved") ||
 		!strings.Contains(reply.Output, `"status":"incomplete"`) {
 		t.Fatalf("%v %s", err, reply.Output)
+	}
+}
+
+// The first lookup has an invalid flag. The second uses loopback in a fresh network
+// namespace where forwarding is disabled.
+const helperResultSource = `
+#include <linux/bpf.h>
+#include <bpf/bpf_helpers.h>
+SEC("xdp") int results(struct xdp_md *ctx) {
+    struct bpf_fib_lookup p = { .family = 2, .ifindex = 1 };
+    bpf_fib_lookup(ctx, &p, sizeof(p), 1U << 31);
+    p.ipv4_dst = __builtin_bswap32(0xc0000201);
+    if (bpf_fib_lookup(ctx, &p, sizeof(p), 0) != BPF_FIB_LKUP_RET_FWD_DISABLED)
+        return XDP_DROP;
+    bpf_ktime_get_ns();
+    return XDP_PASS;
+}
+char _license[] SEC("license") = "GPL";
+`
+
+func TestBpfStatHelperResults(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	devBoundNetNS(t)
+	elf, err := os.ReadFile(testutil.CompileBPFSource(t, helperResultSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kernel, err := btf.LoadKernelSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := inject.TransformLookup(elf, inject.LookupRequest{
+		ELFSHA256: fmt.Sprintf("%x", sha256.Sum256(elf)), ProgramName: "results", HookName: "rec",
+		Stack: inject.StackAudit{LowestOffset: -64}, Kernel: kernel, StaticUntrusted: true, Calls: []string{"bpf_fib_lookup", "bpf_ktime_get_ns"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Hooks) != 2 || len(res.Skipped) != 0 {
+		t.Fatalf("hooks %+v, skipped %+v", res.Hooks, res.Skipped)
+	}
+	coll, err := ebpf.NewCollection(res.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coll.Close()
+	prog := coll.Programs["results"]
+	info, err := prog.Info()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := info.ID()
+	load := syscallhook.Injection{ProgID: uint32(id), Type: info.Type, Tag: info.Tag, Hooks: res.Hooks}
+	for _, tc := range []struct {
+		hook, filter string
+		want         int64
+	}{
+		{"rec_bpf_fib_lookup", "", 2},
+		{"rec_bpf_fib_lookup", "ret<0", 1},
+		{"rec_bpf_fib_lookup", "ret<5", 1},
+		{"rec_bpf_fib_lookup", "ret==-22", 1},
+		{"rec_bpf_fib_lookup", "ret<=-1", 1},
+		{"rec_bpf_ktime_get_ns", "", 1},
+	} {
+		t.Run(strings.TrimSpace(tc.hook+" "+tc.filter), func(t *testing.T) {
+			var filters []string
+			if tc.filter != "" {
+				filters = []string{tc.filter}
+			}
+			c, err := newCounter(tc.hook, []string{"calls by arg:ret", "(sum(arg:ret),hist(arg:ret),min(arg:ret),max(arg:ret))"}, filters, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := &counterOwner{counters: []*ownedCounter{c}}
+			defer func() {
+				if err := o.close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			o.onInject(nil)(load)
+			sendPolicies(t, prog, 1)
+			reply, err := snapshotCounters(o.counters, true)
+			if err != nil || !strings.Contains(reply.Output, `"status":"complete"`) {
+				t.Fatalf("%v: %+v", err, reply)
+			}
+			keys, values := helperResults(t, reply.Output, tc.want)
+			if tc.hook == "rec_bpf_ktime_get_ns" {
+				p := c.points[0]
+				samples, err := p.readStat(p.slot)
+				if err != nil || samples[1].Signed[0] || values[0].Total.Sign() <= 0 {
+					t.Fatalf("ktime: %v, %s", err, reply.Output)
+				}
+				t.Logf("unsigned timestamp %s", values[0].Total)
+				return
+			}
+			table, err := snapshotCounters(o.counters, false)
+			if err != nil || !strings.Contains(table.Output, "-22 (EINVAL)") {
+				t.Fatalf("%v: %s", err, table.Output)
+			}
+			t.Log(table.Output)
+			if keys[-22] != "EINVAL" || values[0].Total.Cmp(big.NewInt(-22+5*(tc.want-1))) != 0 || values[1].Buckets[65].Total.Int64() != 1 {
+				t.Fatal(reply.Output)
+			}
+			if code, ok := keys[5]; tc.want == 2 && (!ok || code != "" || values[1].Buckets[3].Total.Int64() != 1) {
+				t.Fatal(reply.Output)
+			}
+			for _, v := range values[2:] {
+				if v.Negative.Total.Int64() != 1 || (tc.want == 1 && v.Total != nil) || (tc.want == 2 && v.Total.String() != "5") {
+					t.Fatal(reply.Output)
+				}
+			}
+		})
+	}
+}
+
+// Read the key rows from the first table and the aggregates from the second.
+func helperResults(t *testing.T, output string, want int64) (map[int64]string, []statValueJSON) {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(output))
+	keys := map[int64]string{}
+	for {
+		var row statRowJSON
+		if err := dec.Decode(&row); err != nil {
+			t.Fatalf("%v: %s", err, output)
+		}
+		if row.Stat == 2 {
+			if row.Calls.Total.Int64() != want || len(keys) != int(want) || len(*row.Values) != 4 {
+				t.Fatalf("keys %v, calls %v", keys, row.Calls)
+			}
+			return keys, *row.Values
+		}
+		if row.Key != nil {
+			if row.Calls.Total.Int64() != 1 {
+				t.Fatal(output)
+			}
+			keys[row.Key.Value] = row.Key.Name
+		}
 	}
 }

@@ -658,7 +658,7 @@ type FuncParamInfo struct {
 	// upper bytes are not part of the result, so Size and Signed already
 	// describe the result (RetSize and RetSigned). Zero otherwise.
 	RetSize uint32
-	// RetSigned marks that narrow result as signed (hookabi.RetSignedTag).
+	// RetSigned marks a generated call result as signed (hookabi.RetSignedTag).
 	RetSigned bool
 	// StatusWord marks a generated hook's u64 status argument, which is
 	// (u32)ret | flags << 32 and so has the fields status.ret and status.flags.
@@ -785,12 +785,16 @@ func (s paramSource) intParam(i int, p btf.FuncParam, intType *btf.Int) FuncPara
 		Bool:       intType.Encoding&btf.Bool != 0,
 		StatusWord: p.Name == "status" && intType.Size == 8 && slices.Contains(s.fn.Tags, hookabi.HookTag),
 	}
-	if retSize := s.voidSize["ret"]; p.Name == "ret" && intType.Size == 8 && (retSize == 1 || retSize == 2 || retSize == 4) {
-		info.RetSize = retSize
+	if p.Name == "ret" && intType.Size == 8 && s.voidSize != nil {
+		// Helper results use the full register. Only narrow kernel
+		// function results also need a width tag.
+		if n := s.voidSize["ret"]; n == 1 || n == 2 || n == 4 {
+			info.RetSize, info.Size = n, n
+		}
 		info.RetSigned = slices.Contains(s.fn.Tags, hookabi.RetSignedTag)
-		// The parameter is the result: every reader (listing, echo,
-		// filter, record) sees its width and signedness.
-		info.Size, info.Signed = info.RetSize, info.RetSigned
+		if info.RetSize != 0 || info.RetSigned {
+			info.Signed = info.RetSigned
+		}
 	}
 	return info
 }

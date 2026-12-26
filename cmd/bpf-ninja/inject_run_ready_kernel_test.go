@@ -251,14 +251,13 @@ func TestBpfReadyRuleRoundTrip(t *testing.T) {
 	}
 }
 
-// Invalid flags give -EINVAL on bpf_dynptr_from_xdp. Older kernels have
-// only the helpers in this fixture. The helper returning the same error
-// has no signedness tag, so it keeps the unsigned 64-bit representation.
+// The oversized head adjustment and, where available, the invalid flags
+// on bpf_dynptr_from_xdp both give -EINVAL. Check each hook independently.
 func TestBpfInjectStatCallResult(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires root and BPF privileges")
 	}
-	_, signed := readyKfunc()
+	_, hasKfunc := readyKfunc()
 	if path := os.Getenv("BPF_NINJA_STAT_CALL_CHILD"); path != "" {
 		loadReadyProgram(t, path, asm.Mov.Reg(asm.R1, asm.R6), asm.Mov.Imm(asm.R2, 4096), asm.FnXdpAdjustHead.Call())
 		text := strings.Join(strings.Fields(statCLI(t)), " ")
@@ -266,15 +265,17 @@ func TestBpfInjectStatCallResult(t *testing.T) {
 		if !strings.Contains(text, "ninja_bpf_xdp_get_buff_len follow 64 1 - 64") {
 			t.Errorf("missing unsigned result: %s", text)
 		}
-		if !strings.Contains(text, "ninja_bpf_xdp_adjust_head follow 18446744073709551594 1 - 18446744073709551594") ||
-			!strings.Contains(data, `"key":{"value":18446744073709551594}`) {
-			t.Errorf("untagged helper result: %s", text)
+		want := map[string]bool{"ninja_bpf_xdp_adjust_head": true}
+		if hasKfunc {
+			want["ninja_bpf_dynptr_from_xdp"] = true
 		}
-		if !signed {
-			return
+		for name := range want {
+			if !strings.Contains(text, name+" follow -22 (EINVAL) 1 - -22") {
+				t.Errorf("missing signed result for %s: %s", name, text)
+			}
 		}
-		if !strings.Contains(text, "-22 (EINVAL) 1 - -22") || !strings.Contains(text, "negative 1 -") {
-			t.Errorf("missing signed result: %s", text)
+		if !strings.Contains(text, "negative 1 -") {
+			t.Errorf("missing negative bucket: %s", text)
 		}
 		for line := range strings.SplitSeq(data, "\n") {
 			var row struct {
@@ -291,7 +292,7 @@ func TestBpfInjectStatCallResult(t *testing.T) {
 			if err := json.Unmarshal([]byte(line), &row); err != nil {
 				t.Fatal(err)
 			}
-			if row.Func != "ninja_bpf_dynptr_from_xdp" || row.Key == nil {
+			if !want[row.Func] || row.Key == nil {
 				continue
 			}
 			v := row.Values
@@ -299,12 +300,15 @@ func TestBpfInjectStatCallResult(t *testing.T) {
 				v[2].Total != nil || v[3].Total != nil || v[2].Negative.Total.String() != "1" || v[3].Negative.Total.String() != "1" {
 				t.Errorf("result: %s", line)
 			}
-			return
+			delete(want, row.Func)
 		}
-		t.Fatal("no kfunc result row")
+		if len(want) != 0 {
+			t.Fatalf("missing result rows: %v", want)
+		}
+		return
 	}
 	calls := []string{"bpf_xdp_get_buff_len", "bpf_xdp_adjust_head"}
-	if signed {
+	if hasKfunc {
 		calls = append(calls, "bpf_dynptr_from_xdp")
 	}
 	dir := t.TempDir()

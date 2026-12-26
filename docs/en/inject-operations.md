@@ -439,7 +439,7 @@ Other callbacks, and sites that cannot be proved, are skipped. The kernel does n
 - A call right before or after another call, and a call at the start of its function, are excluded because the validators could not tell inserted code from the original. A kernel-function call unnamed in kernel or module BTF, and a succeeding tail call that does not return, are excluded too.
 - A result-only call hook sees no arguments. Arguments are captured only for the callees with a row in the table.
 - Its pointer result is seen only as NULL or not NULL. When the hook has a `ret_type`, a capture reads the fields its condition names through it. The pointer itself is never recorded.
-- A kernel function's result narrower than 8 bytes fills only the low `ret_size` bytes of `ret`. An 8-byte result compares unsigned.
+- A kernel function's result narrower than 8 bytes fills only the low `ret_size` bytes of `ret`. Wider kernel function results compare as unsigned. Helper results use the sign indicated by `ret_signed`.
 - The region validator treats a kernel-function call as reading r1 to r5, and the load-time checker does not see kernel-function names. The deny list for kernel functions is enforced by the transformer alone.
 - The rewrite is equivalent to the original program under the premise of [Equivalence claim and its premise](#equivalence-claim-and-its-premise).
 

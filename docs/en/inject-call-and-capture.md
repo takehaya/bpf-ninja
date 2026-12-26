@@ -158,10 +158,13 @@ The hooks file reports the width as `ret_size`, and a capture records only those
 A filter compares only those bytes, sign-extended when the result is signed.
 To select a failing `int` result, use `--arg-filter 'ret==-22'`; for an unsigned result, write an unsigned number of the same width.
 
-An 8-byte result compares as unsigned.
-Helper results and the results of kernel functions that return `long` are 8 bytes, so `ret<=-1` matches every call.
-A capture writes a narrow signed result as a signed decimal, such as `ret=-22`.
-It also writes every 8-byte result as a signed 64-bit decimal, such as `ret=-1`, even though a filter compares it as unsigned.
+For a helper, `--arg-filter`, `--arg-echo` and `--stat` use the sign of the helper's declared result.
+For example, `--arg-filter 'ret<0'` selects errors from `bpf_fib_lookup` and leaves out positive result codes.
+The hooks file marks signed results with `ret_signed`, even when there is no `ret_size`.
+
+Results from `bpf_ktime_get_ns` and `bpf_get_socket_cookie` are unsigned.
+An 8-byte kernel function result also compares as unsigned.
+Capture comments print all 8-byte results as signed decimals, so a high bit set in an unsigned result can make it look negative.
 
 A pointer `ret` compares with `null`, and a typed `ret` also compares through `ret->FIELD`.
 The address a pointer holds is never recorded.

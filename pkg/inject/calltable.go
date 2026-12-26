@@ -12,15 +12,15 @@ import (
 
 // CallRow is one callee a rule may name in Calls.
 type CallRow struct {
-	Name    string          // exact kernel name, the rule-file spelling
-	Helper  asm.BuiltinFunc // helper id; 0 for a kernel function (kfunc)
-	RetPtr  bool            // the result is a pointer; the hook takes const void *ret
-	ArgReg  asm.Register    // R1..R5: the memory argument the hook also takes; 0: none
-	SizeReg asm.Register    // register holding the argument's size in bytes at the call; 0 for a kernel function whose prototype gives the pointee (kfuncArg)
-	ArgType string          // struct name looked up for the pointee
-	Writes  bool            // the callee's own argument check is a write on every supported kernel
-	RetSize uint32          // byte size of a kernel function's integer result narrower than 8 bytes; 0: 8
-	RetSigned bool          // that narrow result is a signed integer or enum
+	Name      string          // exact kernel name, the rule-file spelling
+	Helper    asm.BuiltinFunc // helper id; 0 for a kernel function (kfunc)
+	RetPtr    bool            // the result is a pointer; the hook takes const void *ret
+	ArgReg    asm.Register    // R1..R5: the memory argument the hook also takes; 0: none
+	SizeReg   asm.Register    // register holding the argument's size in bytes at the call; 0 for a kernel function whose prototype gives the pointee (kfuncArg)
+	ArgType   string          // struct name looked up for the pointee
+	Writes    bool            // the callee's own argument check is a write on every supported kernel
+	RetSize   uint32          // byte size of a kernel function's integer result narrower than 8 bytes; 0: 8
+	RetSigned bool            // the scalar result carries a signedness tag
 }
 
 // callTable lists the callees LookupRequest.Calls may name. A row is never
@@ -51,6 +51,17 @@ var callTable = []CallRow{
 	{Name: "bpf_xdp_metadata_rx_timestamp", ArgReg: asm.R2, Writes: true, RetSize: 4, RetSigned: true},
 	{Name: "bpf_xdp_metadata_rx_hash", ArgReg: asm.R2, Writes: true, RetSize: 4, RetSigned: true},
 	{Name: "bpf_xdp_metadata_rx_vlan_tag", ArgReg: asm.R3, Writes: true, RetSize: 4, RetSigned: true},
+}
+
+// Use the same generated prototypes for helpers with argument hooks as
+// for the result-only hooks built by helperCall.
+func init() {
+	for i, row := range callTable {
+		if row.Helper != 0 {
+			h, _ := helperByID(int64(row.Helper))
+			callTable[i].RetSigned = h.RetSigned
+		}
+	}
 }
 
 // pointerResults are the helpers with a pointer result and no row that get
@@ -104,7 +115,7 @@ func helperCall(id asm.BuiltinFunc) (row *CallRow, reason string) {
 	case h.Ret == RetPointer && !slices.Contains(pointerResults, h.Name):
 		return nil, noPointerTest
 	}
-	return &CallRow{Name: h.Name, Helper: id, RetPtr: h.Ret == RetPointer}, ""
+	return &CallRow{Name: h.Name, Helper: id, RetPtr: h.Ret == RetPointer, RetSigned: h.RetSigned}, ""
 }
 
 // namedCall is helperCall for a rule's Calls name: the row of a kernel

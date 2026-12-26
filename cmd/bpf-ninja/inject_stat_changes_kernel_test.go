@@ -84,7 +84,12 @@ func TestBpfInjectStatChange(t *testing.T) {
 		"--arg-filter", "value->pol_rc>=2", "--filter", "eth"}
 	statCLI(t, add...)
 	maps := counterMaps(t)
-	if len(maps) <= len(base) {
+	// A previous test's maps can disappear between the two reads.
+	// Track only the IDs created since the first read.
+	for id := range base {
+		delete(maps, id)
+	}
+	if len(maps) == 0 {
 		t.Fatal("no counter maps")
 	}
 	sendPolicies(t, p, 1, 2, 3, 4)
@@ -121,7 +126,7 @@ func TestBpfInjectStatChange(t *testing.T) {
 		left := counterMaps(t)
 		found := false
 		for id := range maps {
-			found = found || !base[id] && left[id]
+			found = found || left[id]
 		}
 		if !found {
 			break

@@ -254,7 +254,7 @@ If a rewrite fails, `inject-run` reports it on stderr and keeps running the targ
 | `hooks[].ret_type` | On a `pointer` call hook, the kernel struct or union `ret` points to, such as `nf_conn`; a capture reads `ret->member` through it. Absent when `ret` is untyped and compared with NULL only. |
 | `hooks[].arg_reason` | Why a `call` hook for a callee in the call table has no `arg` in this program. Either its sites use more than one argument size, or the size is not a constant set in the call's basic block. Absent otherwise. |
 | `hooks[].ret_size` | On the `scalar` call hook of a kernel function whose integer result is narrower than 8 bytes: the result's width in bytes. Only the low `ret_size` bytes of `ret` are the result. |
-| `hooks[].ret_signed` | `true` when that narrow result is signed. Absent otherwise. |
+| `hooks[].ret_signed` | `true` for a signed helper result or a signed kernel function result narrower than 8 bytes. Absent otherwise. |
 | `stack` | The trial load's verifier accounting, and the exact per-function floors this injection used. |
 | `hooks[].sites` | Calls that invoke the hook, in instruction order, with `kind`, `pc`, `map`, `call`, `func`, `file`, `line`, `ctx_source`, `frame`, `floor`, `label`, and `wrapper`. A dispatch hook lists the entry call first as `pc` 4294967295. See below the table for field details. |
 | `hooks[].untrusted` | The hook takes `arg:untrusted` pointers: its key and value are `const void *`. |

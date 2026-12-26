@@ -299,7 +299,8 @@ observer は次のように読みます。
 
 - それぞれの引数を `bpf_get_func_arg` で `u64` として読みます。`site` が引数 1 で、hook が `arg` を持てばその次が `arg`、最後が `ret` です。
 - `arg` は呼び出しが終わった時点での呼び出し先の引数のアドレスです。`bpf_probe_read_kernel` で `arg_size` byte を読みます。
-- scalar の `ret` は結果そのものです。hooks ファイルに `ret_size` があるときは、下位のその byte 数だけが結果です。`ret_signed` が true なら符号拡張します。
+- scalar の `ret` は結果そのものです。hooks ファイルに `ret_size` があるときは、下位のその byte 数だけを使います。
+  `ret_signed` が true ならその幅の符号付き整数として読みます。`ret_size` がなければ幅は 8 byte です。
 - pointer の `ret` は呼び出しが失敗したとき NULL です。その先には `ret_type` が示す kernel の構造体があり、field を `bpf_probe_read_kernel` で読みます。
 - pointer を持つ hook と、`arg` に型を付けられない hook は、`arg:untrusted` の下で `const void *` の pointer を取ります。その tag を知らない kernel と、`static_untrusted` を指定したルールでは、static になります。
 

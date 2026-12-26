@@ -253,7 +253,7 @@ verifier が到達できない hook を取り除いたときは、後で attach 
 | `hooks[].ret_type` | `pointer` の call hook で、`ret` が指す kernel の構造体か共用体です。たとえば `nf_conn` です。capture はこれを通して `ret->member` を読みます。`ret` に型がなく、NULL とだけ比べられるときはありません。 |
 | `hooks[].arg_reason` | 呼び出しの表に行のある呼び出し先の `call` の hook で、このプログラムでは `arg` がないときの理由です。site の間で引数の大きさが複数あるか、大きさが呼び出しの basic block で設定した定数でないかのどちらかです。それ以外ではありません。 |
 | `hooks[].ret_size` | 整数の結果が 8 byte より狭い kernel 関数の `scalar` の call hook で、結果の幅の byte 数です。`ret` の下位 `ret_size` byte だけが結果です。 |
-| `hooks[].ret_signed` | その狭い結果が符号付きのとき `true` です。それ以外ではありません。 |
+| `hooks[].ret_signed` | helper の符号付きの結果と、8 byte より狭い kernel 関数の符号付きの結果に `true` が付きます。それ以外では省略します。 |
 | `stack` | 試行ロードでの verifier の計算と、この injection が使った関数ごとの正確な下限です。 |
 | `hooks[].sites` | hook を呼ぶ呼び出しで、命令の順に並びます。`kind`、`pc`、`map`、`call`、`func`、`file`、`line`、`ctx_source`、`frame`、`floor`、`label`、`wrapper` を持ちます。dispatch hook では entry の呼び出しが最初に `pc` 4294967295 で載ります。各 field の詳細は表の下にまとめます。 |
 | `hooks[].untrusted` | hook が `arg:untrusted` の pointer を取ります。key と value は `const void *` です。 |

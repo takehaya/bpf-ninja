@@ -86,7 +86,8 @@ type injectedProgJSON struct {
 // parameter (absent without one; ArgType absent for plain bytes), Ret is
 // "scalar" or "pointer", and RetSize is the byte width of a kernel function's
 // integer result narrower than 8 bytes, whose upper bytes in ret are not part
-// of the result; RetSigned marks it signed. RetType names the kernel struct or union a pointer ret
+// of the result. RetSigned also applies to full-width helper results.
+// RetType names the kernel struct or union a pointer ret
 // points to, absent when it is untyped. ArgReason says why the hook of a callee that has an arg
 // parameter elsewhere (a call-table row) takes none in this program.
 type hookJSON struct {

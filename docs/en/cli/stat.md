@@ -248,6 +248,7 @@ Only `(all)` carries `RMISS`, `NOPKT` and the follow gap counts.
 
 ```bash
 sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'calls by arg:status.ret'
+sudo bpf-ninja -p 42 --func ninja_bpf_fib_lookup --stat 'calls by arg:ret'
 sudo bpf-ninja -i eth0 --stat 'bytes by ipv4.protocol' 'eth/ipv4'
 sudo bpf-ninja -i eth0 --stat 'calls by ipv4.dst' 'eth/ipv4'
 sudo bpf-ninja -i eth0 --stat 'bytes by ipv6.src' 'eth/ipv6'
@@ -262,7 +263,9 @@ sudo bpf-ninja -p 42 --func rec_pols --stat 'calls by arg:value->port'
   For a signed result, a key matching a known negative errno appears as `-22 (EINVAL)` in the table and `{"value":-22,"name":"EINVAL"}` in JSON.
   Check the callee's return convention to see whether this number indicates an error.
   A sum includes the negative value, a histogram counts it in bucket 65, and minima and maxima count it separately.
-- Helper results and 8-byte kernel function results lack signedness tags. Scalar results stay unsigned even when the callee returns an error.
+- `bpf_fib_lookup` returns signed codes, so errors and positive codes appear on separate rows.
+  `bpf_ktime_get_ns` and 8-byte kernel function results are unsigned.
+  A helper result without a sign tag is also unsigned.
   A pointer cannot be used directly as a key or value.
 - Other integer arguments and members follow the same rules as in `sum(arg:...)`. Use a single `arg:` expression in host byte order.
   A null pointer or an unreadable member sends the call to `other`. Zero has its own row.

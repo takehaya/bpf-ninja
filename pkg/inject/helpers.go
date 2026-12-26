@@ -17,7 +17,8 @@ type helperRow struct {
 	// RetType is the kernel struct behind a pointer result, from the
 	// helper's struct bpf_func_proto (tools/helpergen); "" when the result
 	// is untyped: a map value, memory, dynptr data or a kptr.
-	RetType string
+	RetType   string
+	RetSigned bool // scalar declared long, int or s64 by the UAPI
 }
 
 // helperByID returns the row of helper id, false past the table.

@@ -7,6 +7,8 @@
 //		[-args-out tools/regionval/core/helperargs_gen.go] [-check]
 //
 // Ids and names come from ___BPF_FUNC_MAPPER in include/uapi/linux/bpf.h.
+// Signed scalar returns come from the helper prototypes in the same
+// header's comments. The verifier's RET_INTEGER does not distinguish signs.
 // Result kinds come from the .ret_type of every struct bpf_func_proto
 // initialiser in the tree's .c files (every variant of a name, also under
 // #ifdef; none is RET_INTEGER, the kernel's zero value), joined to ids
@@ -69,7 +71,8 @@ type helper struct {
 	Kind string
 	Args int // argument registers read, r1 to rArgs
 	// RetType is the kernel struct behind a pointer result, "" when untyped.
-	RetType string
+	RetType   string
+	RetSigned bool
 }
 
 func main() {
@@ -126,6 +129,8 @@ func (h helper) String() string {
 	switch {
 	case h.Kind == "":
 		return fmt.Sprintf("bpf_%s %d args", h.Name, h.Args)
+	case h.RetSigned:
+		return fmt.Sprintf("bpf_%s %s signed", h.Name, h.Kind)
 	case h.RetType != "":
 		return fmt.Sprintf("bpf_%s %s struct %s", h.Name, h.Kind, h.RetType)
 	}
@@ -232,6 +237,7 @@ func load(ksrc string) ([]helper, string, error) {
 	if err := resolveRetTypes(helpers, protoRets, joins, idLists, parseUAPIRetTypes(string(uapi)), overrides); err != nil {
 		return nil, "", err
 	}
+	setRetSigns(helpers, string(uapi))
 	return helpers, version, nil
 }
 
@@ -271,12 +277,13 @@ var (
 	caseRE     = regexp.MustCompile(`(?m)^([ \t]*)case\s+BPF_FUNC_(\w+)\s*:`)
 	returnRE   = regexp.MustCompile(`\breturn\b([^;]*);`)
 	addrRE     = regexp.MustCompile(`&\s*(\w+)`)
-	tableRE    = regexp.MustCompile(`\{"bpf_(\w+)", (Ret\w+), "(\w*)"\},\s*// (\d+)`)
+	tableRE    = regexp.MustCompile(`\{"bpf_(\w+)", (Ret\w+), "(\w*)", (true|false)\},\s*// (\d+)`)
 	btfIDRE    = regexp.MustCompile(`\.ret_btf_id\s*=\s*([^,}]+)`)
 	idRE       = regexp.MustCompile(`BTF_ID\((\w+),\s*(\w+)\)`)
 	idSingleRE = regexp.MustCompile(`(?m)^BTF_ID_LIST_SINGLE\((\w+),\s*(\w+),\s*(\w+)\)`)
 	idTableRE  = regexp.MustCompile(`BTF_(?:SOCK|TRACING)_TYPE\((BTF_\w+),\s*(\w+)\)`)
 	idRefRE    = regexp.MustCompile(`^&\s*(\w+)\s*\[\s*(\w+)\s*\]$`)
+	signedRE   = regexp.MustCompile(`(?m)^ \* (?:long|int|(?:__)?s64) bpf_(\w+)\(`)
 	uapiRetRE  = regexp.MustCompile(`(?m)^ \* struct (\w+) \*bpf_(\w+)\(`)
 	argsRE     = regexp.MustCompile(`(\d+):\s*(\d),\s*// (\w+)`)
 )
@@ -456,6 +463,18 @@ func parseIDTables(src string) map[string]string {
 		out[m[1]] = m[2]
 	}
 	return out
+}
+
+// setRetSigns leaves unknown prototypes unsigned. Some UAPI declarations
+// spell a pointer or a void result as long, so check the resolved kind too.
+func setRetSigns(hs []helper, uapi string) {
+	signed := map[string]bool{}
+	for _, m := range signedRE.FindAllStringSubmatch(uapi, -1) {
+		signed[m[1]] = true
+	}
+	for i, h := range hs {
+		hs[i].RetSigned = h.Kind == kindScalar && signed[h.Name]
+	}
 }
 
 // parseUAPIRetTypes returns the struct each helper's prototype in the uapi
@@ -707,7 +726,7 @@ func render(hs []helper, version string) ([]byte, error) {
 	fmt.Fprintf(&b, "// helperTable is indexed by helper id. Generated from Linux %s.\n", version)
 	b.WriteString("var helperTable = [...]helperRow{\n")
 	for _, h := range hs {
-		fmt.Fprintf(&b, "{%q, %s, %q}, // %d\n", "bpf_"+h.Name, h.Kind, h.RetType, h.ID)
+		fmt.Fprintf(&b, "{%q, %s, %q, %t}, // %d\n", "bpf_"+h.Name, h.Kind, h.RetType, h.RetSigned, h.ID)
 	}
 	b.WriteString("}\n")
 	return format.Source(b.Bytes())
@@ -735,8 +754,8 @@ func renderArgs(hs []helper, version string) ([]byte, error) {
 func parseTable(src string) []helper {
 	var hs []helper
 	for _, m := range tableRE.FindAllStringSubmatch(src, -1) {
-		id, _ := strconv.Atoi(m[4])
-		hs = append(hs, helper{ID: id, Name: m[1], Kind: m[2], RetType: m[3]})
+		id, _ := strconv.Atoi(m[5])
+		hs = append(hs, helper{ID: id, Name: m[1], Kind: m[2], RetType: m[3], RetSigned: m[4] == "true"})
 	}
 	return hs
 }
@@ -757,7 +776,7 @@ func parseArgsTable(src string) []helper {
 func kindsOnly(hs []helper) []helper {
 	out := make([]helper, len(hs))
 	for i, h := range hs {
-		out[i] = helper{ID: h.ID, Name: h.Name, Kind: h.Kind, RetType: h.RetType}
+		out[i] = helper{ID: h.ID, Name: h.Name, Kind: h.Kind, RetType: h.RetType, RetSigned: h.RetSigned}
 	}
 	return out
 }

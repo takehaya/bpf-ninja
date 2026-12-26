@@ -1978,9 +1978,9 @@ func buildArgFilter(filters []filter.ArgFilter, snap *fieldSnap) asm.Instruction
 // emitArgCompare jumps to "exit" when R3 (the loaded argument value) fails
 // filter f. R3 is preserved.
 func emitArgCompare(f filter.ArgFilter) asm.Instructions {
-	jLT, jGT := asm.JLT, asm.JGT
+	jLT, jGT, jGE := asm.JLT, asm.JGT, asm.JGE
 	if f.Signed {
-		jLT, jGT = asm.JSLT, asm.JSGT
+		jLT, jGT, jGE = asm.JSLT, asm.JSGT, asm.JSGE
 	}
 	var insns asm.Instructions
 	switch f.Op {
@@ -1990,6 +1990,8 @@ func emitArgCompare(f filter.ArgFilter) asm.Instructions {
 		insns = appendCmpJump(insns, asm.JEq, f.Value)
 	case filter.OpGreaterEqual:
 		insns = appendCmpJump(insns, jLT, f.Value)
+	case filter.OpLess:
+		insns = appendCmpJump(insns, jGE, f.Value)
 	case filter.OpLessEqual:
 		insns = appendCmpJump(insns, jGT, f.Value)
 	case filter.OpRange:

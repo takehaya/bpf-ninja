@@ -314,7 +314,8 @@ The conventions live in [internal/hookabi](../../../internal/hookabi/hookabi.go)
 | `bpf-ninja:hook` | Every generated hook | Marks the function as a generated hook. Hooks made by the library API `Transform` do not carry it |
 | `bpf-ninja:key_size=N`, `bpf-ninja:value_size=N` | Untrusted per-map hooks | The size of the key and value in bytes. Generic and dispatch hooks do not carry them |
 | `bpf-ninja:arg_size=N` | Call hooks that take an untrusted `arg` | The size of the argument in bytes |
-| `bpf-ninja:ret_size=N`, `bpf-ninja:ret_signed` | Call hooks of kernel functions that return an integer narrower than 8 bytes | The width and signedness of the result. Only the low N bytes of `ret` are the result |
+| `bpf-ninja:ret_size=N` | Call hooks of kernel functions that return an integer narrower than 8 bytes | Only the low N bytes of `ret` are the result |
+| `bpf-ninja:ret_signed` | Call hooks for signed helper results and narrow signed kernel function results | Read `ret` as signed, using 8 bytes if there is no size tag |
 | `bpf-ninja:ret_type=NAME` | Call hooks whose pointer result has a known type | The name of the kernel struct or union that `ret` points to |
 
 A size tag appears only when every byte of the type is plain data in the sense of `hookabi.Plain`.

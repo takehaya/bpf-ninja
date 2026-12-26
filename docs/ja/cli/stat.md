@@ -247,6 +247,7 @@ POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS
 
 ```bash
 sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'calls by arg:status.ret'
+sudo bpf-ninja -p 42 --func ninja_bpf_fib_lookup --stat 'calls by arg:ret'
 sudo bpf-ninja -i eth0 --stat 'bytes by ipv4.protocol' 'eth/ipv4'
 sudo bpf-ninja -i eth0 --stat 'calls by ipv4.dst' 'eth/ipv4'
 sudo bpf-ninja -i eth0 --stat 'bytes by ipv6.src' 'eth/ipv6'
@@ -261,7 +262,8 @@ sudo bpf-ninja -p 42 --func rec_pols --stat 'calls by arg:value->port'
   符号付きの結果が既知の errno の負の値に一致すると、キーを表では `-22 (EINVAL)`、JSON では `{"value":-22,"name":"EINVAL"}` と表示します。
   この値がエラーを表すかどうかは呼び出し先の戻り値の仕様を確認してください。
   負の値はそのまま合計に加え、ヒストグラムでは区間 65 に入れ、最小値と最大値では別に数えます。
-- ヘルパーの戻り値とカーネル関数の 8 バイトの戻り値には符号のタグがありません。整数はエラーの場合も符号なしで扱います。
+- `bpf_fib_lookup` では負のエラーと正の結果コードが別々の行に出ます。
+  `bpf_ktime_get_ns` など符号のタグがないヘルパーの戻り値と、カーネル関数の 8 バイトの戻り値は符号なしです。
   ポインタはそのままキーや集計の値には使えません。
 - ほかの整数の引数やメンバーは `sum(arg:...)` と同じ規則で指定します。キーには `arg:` の式を 1 つ書き、ホストのバイト順で読みます。
   ポインタが NULL の場合やメンバーを読めない場合は、呼び出しを `other` に入れます。値が 0 のキーには専用の行があります。

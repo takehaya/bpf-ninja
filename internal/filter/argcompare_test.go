@@ -29,6 +29,7 @@ func TestArgumentComparisons(t *testing.T) {
 		value          uint64
 		deref, pointer bool
 	}{
+		{"signed<0", OpLess, 0, false, false}, {"n<3", OpLess, 3, false, false},
 		{"n==443", OpEqual, 443, false, false}, {"n!=443", OpNotEqual, 443, false, false},
 		{"q->port==443", OpEqual, 443, true, false}, {"q->port!=443", OpNotEqual, 443, true, false},
 		{"q->port==be16(443)", OpEqual, be16, true, false}, {"n!=be16(443)", OpNotEqual, be16, false, false},
@@ -55,7 +56,7 @@ func TestArgumentComparisons(t *testing.T) {
 	}
 	for _, tt := range []struct{ expr, want string }{
 		{"n=be32(443)", "width must equal"}, {"q->port=be64(443)", "width must equal"},
-		{"n>=be16(1)", "does not preserve numeric ordering"}, {"q->port<=be16(2)", "does not preserve numeric ordering"},
+		{"n<be16(1)", "does not preserve numeric ordering"}, {"n>=be16(1)", "does not preserve numeric ordering"}, {"q->port<=be16(2)", "does not preserve numeric ordering"},
 		{"n=be16(1)..be16(2)", "does not preserve numeric ordering"}, {"n=1..be16(2)", "does not preserve numeric ordering"},
 		{"n!=1..2", "invalid range"}, {"n=be16(65536)", "out of range"}, {"wide=be64(-1)", "unsigned value"},
 		{"n=null", "requires a pointer"}, {"q->port==null", "requires a pointer"},

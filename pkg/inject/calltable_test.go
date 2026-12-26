@@ -410,3 +410,15 @@ func TestCallHookMetadataRetEveryForm(t *testing.T) {
 		}
 	}
 }
+
+func TestHelperCallRetSigned(t *testing.T) {
+	for fn, signed := range map[asm.BuiltinFunc]bool{
+		asm.FnFibLookup: true, asm.FnXdpAdjustHead: true, asm.FnCsumDiff: true,
+		asm.FnKtimeGetNs: false, asm.FnGetSocketCookie: false, asm.FnSkLookupTcp: false,
+	} {
+		row, reason := helperCall(fn)
+		if row == nil || row.RetSigned != signed || row.RetSize != 0 {
+			t.Errorf("%s: row %+v, reason %q", fn, row, reason)
+		}
+	}
+}
