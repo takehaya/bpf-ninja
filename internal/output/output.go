@@ -106,7 +106,7 @@ type Config struct {
 	IdentNames []string
 
 	// SessionComment is the comment of the section header (Session.Comment).
-	// A merge without one takes it from its inputs.
+	// A merge takes it from its inputs, if they agree on one.
 	SessionComment string
 
 	// epbOptions says that EPBs can have options, which gopacket's NgWriter

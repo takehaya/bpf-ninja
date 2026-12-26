@@ -115,6 +115,29 @@ func TestMergeIgnoresForeignSectionComment(t *testing.T) {
 	}
 }
 
+// A merge of two runs has no comment, since neither offset is right for all
+// packets, and not that of the run which asks for the merge.
+func TestMergeOfTwoRunsHasNoComment(t *testing.T) {
+	first, second := testSession(), testSession()
+	second.WallOffsetNs++
+	for name, cfg := range map[string]Config{
+		"plain": {},
+		"hook":  {Hooks: []string{"a", "b"}},
+	} {
+		base := filepath.Join(t.TempDir(), "out.pcapng")
+		for cpu, s := range []Session{first, second} {
+			cfg.SessionComment = s.Comment()
+			writeTaggedShard(t, fmt.Sprintf("%s.cpu%d", base, cpu), cfg, nil)
+		}
+		if err := MergeShardFiles(base, 2, cfg); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := sectionComment(t, base); got != "" {
+			t.Errorf("%s: comment %q", name, got)
+		}
+	}
+}
+
 // The merge of an entry + exit capture keeps the ids that pair its records,
 // and the merged file has the interfaces of the shards.
 func TestMergeKeepsPacketIDs(t *testing.T) {

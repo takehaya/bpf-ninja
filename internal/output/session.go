@@ -81,21 +81,25 @@ func (p SessionProgram) String() string {
 	return s
 }
 
-// sessionCommentOf returns the session comment of the first of paths that
-// exists, for a merge that was not told the run's own. An input without one,
-// or one another tool wrote, gives "".
-func sessionCommentOf(paths []string) string {
+// sessionCommentOf returns the session comment for a merge of paths, and
+// false when none of them exists. It is the one all inputs share: files of
+// two runs, whose offsets and programs differ, give "", as does an input
+// without a comment or with one another tool wrote.
+func sessionCommentOf(paths []string) (string, bool) {
+	var shared string
+	found := false
 	for _, path := range paths {
 		comment, err := readSessionComment(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err != nil {
-			return "" // the merge itself reports a damaged input
+		// The merge itself reports a damaged input.
+		if err != nil || comment == "" || found && comment != shared {
+			return "", true
 		}
-		return comment
+		shared, found = comment, true
 	}
-	return ""
+	return shared, found
 }
 
 func readSessionComment(path string) (string, error) {

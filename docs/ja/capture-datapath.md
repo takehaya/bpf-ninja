@@ -790,7 +790,7 @@ byte cap は、書いた pcap-ng の byte 数で出力を止めます。
 - shard はそれぞれ時刻順なので、`mergeHeap` による k-way merge で全体を時刻順にします。
 - 入力は先に `validatePcapBlocks` で枠組みを検査します。壊れた shard があれば合算は失敗します。存在しない shard は skip します。
 - 出力は `<出力先>.merging` に書き、成功したら rename します。失敗したときに途中までのファイルを残しません。
-- 合算したファイルは、その capture の section のコメントを持ちます。あとから `bpf-ninja merge` を実行したときは、先頭の shard のコメントを引き継ぎます。
+- 合算したファイルは、shard の section のコメントを引き継ぎます。別々の capture の shard が混ざってコメントが一致しないときは、コメントを書きません。
 - shard ファイルは残します。
 
 #### 経路ごとの合算処理
@@ -803,7 +803,7 @@ gopacket による合算は、パケットを `shardMerge` で読み直して `W
 
 block を保つ合算は、hook layout の `opt_comment` と `epb_packetid` を残します。
 
-- 各 shard の先頭は、`initHooks` が同じ `Config` から作る header と byte 単位で一致する必要があります。
+- 各 shard の interface 表は、`initHooks` が同じ `Config` から作るものと byte 単位で一致する必要があります。
 - `readHookBlock` が block を読み、`checkHookOptions` が option の並びを検査します。
 - `epb_packetid` の有無は、合算する全 EPB で一致している必要があります。
 

@@ -107,6 +107,25 @@ func readHookBlock(r io.Reader) ([]byte, error) {
 	return b, nil
 }
 
+// checkHookHeader reads the section header and the interface table of a hook
+// shard. The table has to be the one in want, the header of the merged file.
+// The section comments can differ: a merge of two runs has none.
+func checkHookHeader(r io.Reader, want []byte) error {
+	section, err := readHookBlock(r)
+	if err != nil {
+		return fmt.Errorf("header: %w", err)
+	}
+	table := want[binary.LittleEndian.Uint32(want[4:]):]
+	got := make([]byte, len(table))
+	if _, err := io.ReadFull(r, got); err != nil {
+		return fmt.Errorf("header: %w", err)
+	}
+	if !bytes.Equal(section[8:24], want[8:24]) || !bytes.Equal(got, table) {
+		return errors.New("interface table differs")
+	}
+	return nil
+}
+
 func mergeHookFiles(paths []string, outPath string, cfg Config) (err error) {
 	var header bytes.Buffer
 	w := &Writer{cfg: cfg}
@@ -131,12 +150,8 @@ func mergeHookFiles(paths []string, outPath string, cfg Config) (err error) {
 		}
 		files = append(files, f)
 		r := bufio.NewReaderSize(f, 64<<10)
-		got := make([]byte, header.Len())
-		if _, err := io.ReadFull(r, got); err != nil {
-			return fmt.Errorf("hook shard %s header: %w", path, err)
-		}
-		if !bytes.Equal(got, header.Bytes()) {
-			return fmt.Errorf("hook shard %s interface table differs", path)
+		if err := checkHookHeader(r, header.Bytes()); err != nil {
+			return fmt.Errorf("hook shard %s %w", path, err)
 		}
 		readers = append(readers, r)
 		readerPaths = append(readerPaths, path)

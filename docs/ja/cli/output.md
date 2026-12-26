@@ -75,6 +75,7 @@ program id=42 hook=xdp name=xdp_entry func=xdp_entry
 - 一覧が pcap-ng の option に収まらないときは、省いたプログラムの数を `programs_omitted` に書きます。
 
 合算したファイルにも同じコメントが入ります。
+ただし、別々の capture のファイルを合算すると、1 つの差では全パケットの時刻を戻せないので、コメントは入りません。
 raw ファイルにはプログラムの情報がないので、`convert` が書くのは `clock` の行だけです。それも、入力がすべて同じ capture のファイルのときだけです。
 
 ## パケットの buffer を識別する (`--record-ident`)

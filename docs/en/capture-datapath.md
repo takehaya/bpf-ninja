@@ -790,7 +790,7 @@ The three paths have the following in common:
 - Each shard is in time order, so a k-way merge with `mergeHeap` puts the whole output in time order.
 - `validatePcapBlocks` first checks the framing of the inputs. If a shard is broken, the merge fails. Shards that do not exist are skipped.
 - The output is written to `<output>.merging` and renamed on success. A failure leaves no partial file.
-- The merged file has the section comment of the run, or that of the first shard when `bpf-ninja merge` runs later.
+- The merged file has the section comment of its shards. If they differ, because they come from two runs, it has none.
 - The shard files are kept.
 
 #### Merge behavior per path
@@ -803,7 +803,7 @@ The merge with gopacket reads the packets again with `shardMerge` and writes the
 
 The block-preserving merge keeps the `opt_comment` and `epb_packetid` of the hook layout.
 
-- The head of each shard must match, byte for byte, the header that `initHooks` builds from the same `Config`.
+- The interface table of each shard must match, byte for byte, the one that `initHooks` builds from the same `Config`.
 - `readHookBlock` reads the blocks, and `checkHookOptions` checks the order of the options.
 - Either all EPBs being merged have `epb_packetid` or none do.
 
