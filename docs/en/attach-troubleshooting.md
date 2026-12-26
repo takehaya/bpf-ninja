@@ -47,8 +47,7 @@ See [Check that arguments stay in registers](arg-member-filter.md#check-that-arg
 ## A function with an __int128 parameter
 
 On affected x86 kernels, an fentry or fexit on a function that takes an `__int128` by value can corrupt the running program or panic the machine.
-bpf-ninja does not attach to such a function there, and with several targets it skips that one.
-Before 6.6 the problem is limited to static functions.
+bpf-ninja does not attach to such a function there. With several targets it skips that one, unless the capture reads arguments or the return value.
 [The fix](https://github.com/torvalds/linux/commit/814cba835ef648e0c5eb79505c96c0493b29eea6) is in 6.1.191, 6.6.160, 6.12.110, 6.18.52, 7.2.6 and 7.3.
 bpf-ninja compares the version in `uname -r`, so it also refuses on a distribution kernel that carries the fix under an older version.
 Pass the parameter by pointer, capture at the caller, or update the kernel.

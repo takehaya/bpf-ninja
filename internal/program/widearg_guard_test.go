@@ -15,32 +15,31 @@ func TestWideArgBugWindow(t *testing.T) {
 	for _, tc := range []struct {
 		major, minor, patch int
 		ok                  bool
-		static, global      bool
+		want                bool
 	}{
-		{6, 1, 190, true, true, false},
-		{6, 1, 191, true, false, false},
-		{6, 5, 13, true, true, false},
-		{6, 6, 0, true, true, true},
-		{6, 6, 159, true, true, true},
-		{6, 6, 160, true, false, false},
-		{6, 8, 0, true, true, true},
-		{6, 12, 109, true, true, true},
-		{6, 12, 110, true, false, false},
-		{6, 15, 8, true, true, true},
-		{6, 18, 51, true, true, true},
-		{6, 18, 52, true, false, false},
-		{7, 0, 14, true, true, true},
-		{7, 1, 13, true, true, true},
-		{7, 2, 5, true, true, true},
-		{7, 2, 6, true, false, false},
-		{7, 3, 0, true, false, false},
-		{8, 0, 0, true, false, false},
-		{0, 0, 0, false, true, true}, // unparsable reads as affected
+		{5, 14, 0, true, true},
+		{6, 1, 190, true, true},
+		{6, 1, 191, true, false},
+		{6, 5, 13, true, true},
+		{6, 6, 0, true, true},
+		{6, 6, 159, true, true},
+		{6, 6, 160, true, false},
+		{6, 8, 0, true, true},
+		{6, 12, 109, true, true},
+		{6, 12, 110, true, false},
+		{6, 15, 8, true, true},
+		{6, 18, 51, true, true},
+		{6, 18, 52, true, false},
+		{7, 0, 14, true, true},
+		{7, 1, 13, true, true},
+		{7, 2, 5, true, true},
+		{7, 2, 6, true, false},
+		{7, 3, 0, true, false},
+		{8, 0, 0, true, false},
+		{0, 0, 0, false, true}, // unparsable reads as affected
 	} {
-		static := wideArgBugIn(false, tc.major, tc.minor, tc.patch, tc.ok)
-		global := wideArgBugIn(true, tc.major, tc.minor, tc.patch, tc.ok)
-		if static != tc.static || global != tc.global {
-			t.Errorf("%d.%d.%d, %v: static %v, global %v, want %v, %v", tc.major, tc.minor, tc.patch, tc.ok, static, global, tc.static, tc.global)
+		if got := wideArgBugIn(tc.major, tc.minor, tc.patch, tc.ok); got != tc.want {
+			t.Errorf("%d.%d.%d, %v: got %v, want %v", tc.major, tc.minor, tc.patch, tc.ok, got, tc.want)
 		}
 	}
 }
@@ -103,7 +102,7 @@ func TestBpfWideArgumentGuard(t *testing.T) {
 			if p != nil {
 				defer func() { _ = p.Close() }()
 			}
-			if !wideArgBugIn(fn == "wide_global", major, minor, patch, ok) {
+			if !wideArgBugIn(major, minor, patch, ok) {
 				if err != nil {
 					t.Fatal(err)
 				}

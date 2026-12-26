@@ -15,29 +15,23 @@ import (
 //
 // From 6.6 on (473e3150e30a) they still save both, and the last one overwrites
 // the caller's frame pointer: the machine panics when the traced function
-// returns. Older kernels do not save the last register, and the function goes
-// on with what the observer left there. Only a static function can notice: the
-// verifier lets a global one read no more registers than it has parameters.
+// returns. RHEL 9 has that code under version 5.14. Upstream 6.1 does not save
+// the last register, and the function goes on with what the observer left there.
 
-// wideArgBugIn reports whether an observer at such a function, global or
-// static, does damage on the given kernel. It is split from
-// checkWideArgTarget so it can be checked without the kernel. The fix is in
-// 7.3-rc1 and in the stable releases below. A release that cannot be parsed
-// counts as affected.
-func wideArgBugIn(global bool, major, minor, patch int, ok bool) bool {
-	before := func(ma, mi int) bool { return major < ma || major == ma && minor < mi }
+// wideArgBugIn reports whether an observer at such a function can do damage on
+// the given kernel. The fix is in 7.3-rc1 and in the stable releases below. A
+// release that cannot be parsed counts as affected.
+func wideArgBugIn(major, minor, patch int, ok bool) bool {
 	fixed, backported := map[[2]int]int{
 		{6, 1}: 191, {6, 6}: 160, {6, 12}: 110, {6, 18}: 52, {7, 2}: 6,
 	}[[2]int{major, minor}]
 	switch {
 	case !ok:
 		return true
-	case global && before(6, 6):
-		return false
 	case backported:
 		return patch < fixed
 	default:
-		return before(7, 3)
+		return major < 7 || major == 7 && minor < 3
 	}
 }
 
@@ -56,7 +50,7 @@ func checkWideArgTarget(guard *attach.ExtensionGuard, prog *ebpf.Program, funcNa
 		return err
 	}
 	major, minor, patch, ok := kernelVersion()
-	if !wideArgBugIn(fn.Linkage == btf.GlobalFunc, major, minor, patch, ok) {
+	if !wideArgBugIn(major, minor, patch, ok) {
 		return nil
 	}
 	return checkWideParams(fn)
