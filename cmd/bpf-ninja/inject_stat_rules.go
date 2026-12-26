@@ -62,7 +62,7 @@ func initialCounters(cmd *cli.Command, rules []syscallhook.Rule) (*counterOwner,
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := o.add(c); err != nil {
+		if _, err := o.add(c); err != nil {
 			return nil, nil, err
 		}
 	}

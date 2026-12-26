@@ -470,3 +470,28 @@ func TestStatSharedBudget(t *testing.T) {
 		t.Fatal("leaked budget")
 	}
 }
+
+// Every hook of an inject-run is checked alone but charged to one budget.
+func TestStatBudgetManyHooks(t *testing.T) {
+	const memory = 32 << 30
+	m := &ebpf.MapSpec{Name: "table", Type: ebpf.PerCPUHash, MaxEntries: MaxStatEntries + 1 + StatFollowerSlots, ValueSize: 8}
+	admitted := func(budget func() *StatBudget) int {
+		for i := range 16 {
+			run := statRun{budget: budget()}
+			if _, _, err := run.tableSize(m, 128, memory, memory); err != nil {
+				if !strings.Contains(err.Error(), "three quarters of available memory") {
+					t.Fatal(err)
+				}
+				return i
+			}
+		}
+		return 16
+	}
+	var shared StatBudget
+	if n := admitted(func() *StatBudget { return &shared }); n != 4 {
+		t.Errorf("one budget admitted %d tables, want 4", n)
+	}
+	if n := admitted(func() *StatBudget { return new(StatBudget) }); n != 16 {
+		t.Errorf("separate budgets admitted %d tables, want 16", n)
+	}
+}

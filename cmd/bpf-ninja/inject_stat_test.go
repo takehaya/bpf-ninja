@@ -172,10 +172,15 @@ func TestInjectStatShutdownDuringPrint(t *testing.T) {
 func TestInjectStatUnknownBeforeAdd(t *testing.T) {
 	o := new(counterOwner)
 	o.onInject(nil)(syscallhook.Injection{Hooks: []inject.LookupHook{{Name: "h"}}})
-	for _, name := range []string{"h", "other"} {
-		if _, err := o.request(follow.StatRequest{Op: "add", Func: name, Stat: "calls"}); err != nil {
-			t.Fatal(err)
-		}
+	add := func(name string) error {
+		_, err := o.request(follow.StatRequest{Op: "add", Func: name, Stat: "calls"})
+		return err
+	}
+	if err := add("h"); !errors.Is(err, errNoneCounted) || !strings.Contains(err.Error(), "stat: h point 1: program") {
+		t.Fatalf("no loaded program counted: %v", err)
+	}
+	if err := add("other"); err != nil {
+		t.Fatal(err)
 	}
 	reply, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 	if err != nil || strings.Count(reply.Output, `"state":"skipped"`) != 1 || !strings.Contains(reply.Output, `"func":"h"`) || !strings.Contains(reply.Output, `"status":"incomplete"`) {

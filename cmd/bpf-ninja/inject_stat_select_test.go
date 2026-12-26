@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -54,6 +55,9 @@ func TestStatSelectionLifetime(t *testing.T) {
 	var o counterOwner
 	add := func(s, stat string) error {
 		_, err := o.request(follow.StatRequest{Op: "add", Func: s, Stat: stat})
+		if errors.Is(err, errNoneCounted) {
+			return nil // these loads have no program ID
+		}
 		return err
 	}
 	must := func(err error) {
@@ -186,7 +190,7 @@ func TestStatLiveTablePreflight(t *testing.T) {
 	if _, err := o.request(follow.StatRequest{Op: "add", Func: "h*", Stat: "calls"}); err == nil || len(o.changes) != 0 || len(o.counters) != 0 {
 		t.Fatal("partial admission", err)
 	}
-	if _, err := o.request(follow.StatRequest{Op: "add", Func: "h3*", Stat: "calls"}); err != nil {
+	if _, err := o.request(follow.StatRequest{Op: "add", Func: "h3*", Stat: "calls"}); !errors.Is(err, errNoneCounted) {
 		t.Fatal(err)
 	}
 	if _, err := o.request(follow.StatRequest{Op: "add", Func: "h*", Stat: "bytes"}); err == nil || len(o.counters) != 11 {

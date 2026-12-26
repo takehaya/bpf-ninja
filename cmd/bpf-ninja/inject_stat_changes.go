@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -135,7 +136,7 @@ func (o *counterOwner) dispatch(req follow.StatRequest, definition bool) (follow
 		if err != nil {
 			return follow.StatReply{}, err
 		}
-		return follow.StatReply{}, o.add(c)
+		return o.add(c)
 	case req.Op == "del" && !definition && req.Func != "" && req.Final != nil:
 		return follow.StatReply{}, o.del(req)
 	default:
@@ -385,36 +386,64 @@ func (o *counterOwner) history() []injectedLoad {
 	return past
 }
 
-func (o *counterOwner) add(def *ownedCounter) error {
+var errNoneCounted = errors.New("none of the loaded programs is counted, the counter stays for later loads")
+
+// The counter also covers later loads, so it stays registered even if every
+// attach fails. Only then is the request an error.
+func (o *counterOwner) add(def *ownedCounter) (follow.StatReply, error) {
 	past, err := o.register(def)
 	if err != nil {
-		return err
+		return follow.StatReply{}, err
 	}
+	var skipped strings.Builder
+	counted := false
 	for _, w := range past {
-		o.mu.Lock()
-		if o.stopping.Load() {
-			o.mu.Unlock()
-			return errors.New("inject-run is stopping")
+		p, err := o.addLoaded(w)
+		if err != nil {
+			return follow.StatReply{}, err
 		}
-		l, c := w.l, w.c
-		if l.id == 0 || o.loads[l.id].seen == l.seen {
-			if p := o.point(c, l.id, l.kind); p != nil {
-				p.load = l.identity()
-				p.existing = true
-				err := o.attach(c, p, l)
-				switch {
-				case errors.Is(err, errLoadGone):
-					o.forget(l.id)
-					c.attempts[l.kind]--
-					c.points = c.points[:len(c.points)-1]
-				case err != nil:
-					p.skip(err)
-				}
-			}
+		switch {
+		case p == nil:
+		case p.state == statSkipped:
+			fmt.Fprintf(&skipped, "stat: %s point %d: %s\n", safeText(w.c.String()), p.point, safeText(p.skipReason))
+		default:
+			counted = true
 		}
-		o.mu.Unlock()
 	}
-	return nil
+	if skipped.Len() > 0 && !counted {
+		return follow.StatReply{}, fmt.Errorf("%w\n%s", errNoneCounted, strings.TrimSpace(skipped.String()))
+	}
+	return follow.StatReply{Diagnostic: skipped.String()}, nil
+}
+
+// Return no point for a program that is gone or past the point limit.
+func (o *counterOwner) addLoaded(w pastCounter) (*ownedPoint, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.stopping.Load() {
+		return nil, errors.New("inject-run is stopping")
+	}
+	l, c := w.l, w.c
+	if l.id != 0 && o.loads[l.id].seen != l.seen {
+		return nil, nil
+	}
+	p := o.point(c, l.id, l.kind)
+	if p == nil {
+		return nil, nil
+	}
+	p.load = l.identity()
+	p.existing = true
+	err := o.attach(c, p, l)
+	if errors.Is(err, errLoadGone) {
+		o.forget(l.id)
+		c.attempts[l.kind]--
+		c.points = c.points[:len(c.points)-1]
+		return nil, nil
+	}
+	if err != nil {
+		p.skip(err)
+	}
+	return p, nil
 }
 
 func (o *counterOwner) forget(id uint32) {

@@ -240,7 +240,7 @@ func TestBpfInjectStatRefused(t *testing.T) {
 		change(&l)
 		other.remember(l)
 		_, err := other.request(follow.StatRequest{Op: "add", Func: "rec_pols", Stat: "calls"})
-		if err != nil {
+		if err == nil || !strings.Contains(err.Error(), "no longer matches") {
 			t.Fatal(err)
 		}
 		out, err := other.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
@@ -272,5 +272,67 @@ func TestBpfInjectStatOutputFailure(t *testing.T) {
 		if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(diag.String(), "stat status=incomplete") {
 			t.Errorf("stat %v: %v, %s", op, err, diag.String())
 		}
+	}
+}
+
+// Two hooks share the memory budget of their inject-run. The guest's free
+// memory fits the full table of one hook and not of both.
+func TestBpfInjectStatBudget(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	mem, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var free, cpus int
+	_, line, _ := strings.Cut(string(mem), "MemAvailable:")
+	if _, err := fmt.Sscan(line, &free); err != nil {
+		t.Fatal(err)
+	}
+	if cpus, err = ebpf.PossibleCPU(); err != nil {
+		t.Fatal(err)
+	}
+	// Storage, metadata and the estimated reading of a row with a histogram.
+	perRow := 3*8*67*cpus + 128 + 2048 + 384*66
+	limit := free*1024/perRow*3/4*7/10 - 1 - program.StatFollowerSlots
+	if limit > program.MaxStatEntries {
+		t.Skipf("%d kB of memory is too much for one table", free)
+	}
+	o, _, err := ruleCounters(t, fmt.Sprintf(`[{"program":"p","auto":true,"hook":"rec","stat":[{"func":"*","count":"hist(pkt_len()) by arg:key->policy_index max_entries %d"}]}]`, limit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.logf = t.Logf
+	defer func() { _ = o.close() }()
+	load := func() (*ebpf.Program, uint32) {
+		p, id, _ := loadLookupGeneration(t, 1, "rec", inject.LookupAny)
+		inj := counterInjection(t, p, id, "rec_pols", "rec_pols_miss")
+		inj.RuleProgram = "p"
+		o.onInject(nil)(inj)
+		sendPolicies(t, p, 1, 3, 4)
+		return p, id
+	}
+	read := func(name string) string {
+		r, err := o.request(follow.StatRequest{Op: "read", Func: name, JSON: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Output
+	}
+	_, id := load()
+	if out := read("rec_pols"); !strings.Contains(out, `"calls":{"total":2}`) || !strings.Contains(out, `"status":"complete"`) {
+		t.Fatal(out)
+	}
+	if out := read("rec_pols_miss"); !strings.Contains(out, `"state":"skipped"`) || !strings.Contains(out, fmt.Sprintf("%d rows x %d possible CPUs", limit+1+program.StatFollowerSlots, cpus)) || !strings.Contains(out, "three quarters of available memory") || strings.Contains(out, `"calls"`) {
+		t.Fatal(out)
+	}
+	if n := tracingLinksForProgram(t, id); n != 1 {
+		t.Fatalf("%d links", n)
+	}
+	if _, err := o.request(follow.StatRequest{Op: "del", Func: "rec_pols", Final: func(follow.StatReply) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	load()
+	if out := read("rec_pols_miss"); strings.Count(out, `"state":"skipped"`) != 1 || !strings.Contains(out, `"calls":{"total":1}`) {
+		t.Fatal(out)
 	}
 }
