@@ -1,6 +1,6 @@
 # Count calls and bytes
 
-`--stat` counts the calls that match a filter, and their bytes, instead of capturing packets.
+`--stat` counts calls that match a filter and can sum packet lengths and function arguments.
 The counts are kept in a BPF map in the kernel, so no packet is copied or written.
 Use it when you need the numbers and not the packets: how often a lookup hits or misses, or how many bytes a program drops.
 Targets and filters are the same as for a capture; see [Choose the capture point and the target](capture.md).
@@ -51,8 +51,10 @@ Quote it so that the shell leaves the parentheses alone.
 | `bytes` | The sum of the packet lengths of the matching calls. It is short for `sum(pkt_len())` |
 | `sum(pkt_len())` | The same sum, in a column named `sum_pkt_len` |
 | `NAME=sum(pkt_len())` | The same sum, in a column named `NAME` |
+| `sum(arg:site)` | The sum of the `site` arguments in a column named `sum_arg_site` |
+| `ports=sum(be16(arg:value->port))` | The sum of the 16-bit ports converted from network byte order |
 
-- One `--stat` makes one table, and a run takes one `--stat`. Put several columns in its parentheses.
+- One `--stat` makes one table, and a run takes one `--stat`. Put up to eight sums in its parentheses, including `bytes`.
 - A name consists of letters, digits and `_`, and does not start with a digit.
   `calls`, `bytes` and names that end in `_missing` or `_lost` are reserved.
 - `--interval N` prints the counts every `N` seconds. The default is 1. With 0, bpf-ninja prints them only at the end.
@@ -60,7 +62,37 @@ Quote it so that the shell leaves the parentheses alone.
 - It cannot be combined with the flags that shape a capture: `-w`, `-c`, `--emit`, `--record`, `--snaplen`, `--raw-dump`, `--split-by-tag`, `--max-bytes`, `--null-output`, `--arg-echo` and `--dump-asm`.
 - A filter with a `capture` clause is refused, because no packet is captured.
 
-With `--stat calls` and a filter that reads nothing from the packet, bpf-ninja uses a smaller observer that does not look at the packet at all.
+When neither the columns nor the filter read the packet, bpf-ninja uses a smaller observer.
+
+### Sum arguments and members
+
+Prefix an [argument expression](../arg-member-filter.md) with `arg:`.
+For example, two updates that each return `-17` contribute `-34` to `ret`.
+
+```bash
+sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'ret=sum(arg:status.ret)'
+```
+
+- Use an integer or enum of 1, 2, 4 or 8 bytes.
+  You can follow one pointer and select a member or array element, as in `arg:key[0]` or `arg:value->items[2].size`.
+  Booleans, bit fields and whole arrays or structures are excluded.
+- Values use the host byte order by default.
+  For network byte order, wrap the argument in `be16`, `be32` or `be64` to match its width in bits.
+  The sum keeps the signedness given by BTF.
+- Every selected function must have the requested argument or member at startup.
+  A reload that lacks it gets a `skipped` row with `filter_unresolved`.
+  For a static function, bpf-ninja refuses a sum if it cannot verify the argument positions after compiler optimization.
+- With `--mode exit`, the observer reads the pointed-to data when the function returns.
+  A filter and a sum read the same member separately.
+  If another CPU updates the map between those reads, the values can differ.
+
+A NULL pointer or failed read still counts toward `CALLS`.
+Only the affected sum omits the value and increments its missing count, such as `ports_missing` in the table or `missing` in the JSON value.
+For the mean of the readable values, divide the sum by `calls - missing` when that number is positive.
+
+The change on each CPU between readings must fit in a signed 64-bit integer for signed arguments or an unsigned 64-bit integer otherwise.
+Overflow in that interval is undetectable, so bpf-ninja warns when you select a 64-bit argument.
+With `--interval 0`, the interval spans the entire run.
 
 ## Know what one count means
 
@@ -78,7 +110,7 @@ The unit is one matching call of the target function, not one packet.
 Some hook kinds, such as `sock-ops`, also run without a packet.
 When a column or the filter reads the packet, these calls cannot be judged.
 They are not in `CALLS`; bpf-ninja counts them in the extra column `NOPKT`.
-With `--stat calls` and no filter on the packet, they are ordinary calls and are in `CALLS`.
+When neither the columns nor the filter read the packet, these calls are in `CALLS`.
 A call of a static function whose context could not be read is also counted in `NOPKT`.
 
 ## Read the table
