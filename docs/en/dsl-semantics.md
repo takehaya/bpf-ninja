@@ -680,6 +680,23 @@ This explains why `ipv4.ttl + 1` yields 256 when the TTL is 255.
 For IPv6 `src` and `dst`, addition and subtraction wrap modulo `2^128`.
 Comparisons use the values regardless of width.
 
+#### Value expressions for the host
+
+A host can pass up to eight integer expressions to `kunai.CompileWithValues`.
+Parse each string with `parser.ParseValue`.
+The expressions use the arithmetic rules of `where` and refer to the same layers and labels as the filter.
+
+Each operand must fit in 64 bits. For a wider field, select a slice such as `ipv6.src[64:128]`.
+With `n` expressions, each can nest binary operators up to `15 − n` levels because the results and the presence mask share the arithmetic stack.
+
+Kunai evaluates the expressions only on a match.
+If a layer or option is absent, or a read extends past the packet or its first 512 bytes, only that result is missing.
+For example, on an untagged packet matching `eth/vlan?/ipv4`, the host still gets `ipv4.ttl` even though `vlan.tci` is missing.
+
+`Output.Values` gives the stack offsets relative to R10.
+Bit `i` of the mask at `Present` tells the host whether the 64-bit word at `Offsets[i]` holds a result, counting from zero.
+A clear bit means the word is zero. A set bit with a zero word means the expression evaluated to zero.
+
 ## 14. Semantics of the p4lite parser machine
 
 The extraction semantics of aux headers come from interpreting the `parser` block of `pkg/kunai/protocols/*.p4` as a small-step machine.
