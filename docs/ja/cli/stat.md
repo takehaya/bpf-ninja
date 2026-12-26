@@ -315,45 +315,19 @@ observer が動いている間は、表の数を同じ瞬間に読めません�
 `--sum-progs` を付けると、同名の関数の行をプログラムをまたいで足します。
 観測点の番号とプログラム ID を並べ、状態はいちばん悪いものを表示します。
 `skipped*` は合計に入らなかった観測点があるという意味です。
-lookup の行は hook 名の組が同じときだけ足します。
 JSON の行はプログラムごとに分かれたままです。
 
-## map の lookup の hit 率を調べる
+## map の lookup の hit と miss を数える
 
-`--lookup-stats MAP` は、[inject-run](../inject-run.md) がその map に追加した hit と miss の hook を選びます。
-`--func ninja_sessions --func ninja_sessions_miss --stat calls` を次のように書き換えると、プログラムごとの hit 率も分かります。
+[inject-run](../inject-run.md) の rule の `ops` に `lookup:any` を指定すると、hit と miss に別々の hook が付きます。
+既定の接頭辞で `sessions` という map を調べる場合は、次のように両方の hook を選びます。
 
 ```bash
-sudo bpf-ninja -p 42 --lookup-stats sessions
+sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat calls
 ```
 
-```
-POINT  PROG  MAP       STATE   HIT  DELTA  MISS  DELTA    HIT%   DELTA
-1,2    42    sessions  follow   90      3    10      1  90.00%  75.00%
-```
-
-hit 率は、条件に一致した呼び出しの `HIT / (HIT + MISS)` です。
-最後の列は前回の読み取りからの分だけで計算します。
-呼び出しがないときや片方の hook がないとき、割合は `-` になります。
-片方しかないときも、その回数は表示し、もう片方を `-` にします。
-両方を観測するには rule の `ops` に `lookup:any` を指定します。
-
-- 状態は 2 つのうち悪い方を表示します。
-  呼び出しの取りこぼしや追従の欠けがある場合や、交代後のプログラムを観測できなかった場合は、割合の後ろに `*` が付きます。
-- 独自の名前を使う場合や名前が重なる場合は、同じロード時の `--hooks-json hooks.json` を渡します。
-  省略すると、既定の名前と生成した hook の引数を調べます。
-  reload 後も選んだ名前の hook を追います。
-- generic や dispatch の共通の hook では hit と miss を分けられません。
-  `--func HOOK --stat calls` に `--arg-filter 'value!=null'` と `--arg-filter 'value==null'` を付けて別々に実行します。
-  ほかの map や操作の呼び出しもこの hook に来ることがあります。
-- フィルタと間隔は `--stat` と同じように指定できます。
-  `--func`、`--site`、`--stat`、`-w` とは併用できません。
-
-`--json` では各観測点の `stat` 行に加えて、プログラムごとに `lookup` 行を出します。
-map 名、観測点の番号と、`hit`、`miss`、`hit_rate` の累計と前回からの分が入ります。
-割合は 0 から 1 までの値です。
-分からない回数や累計の割合は `null` で、区間の割合が分からないときは `delta` がありません。
-表で割合に `*` が付く場合に `incomplete` が true になります。
+`ninja_sessions` の行の `CALLS` が hit の回数、`ninja_sessions_miss` の行の `CALLS` が miss の回数です。
+hook 名を変えた場合は、`--list-funcs` に表示される名前を使います。
 
 ## reload 後のプログラムを数える
 

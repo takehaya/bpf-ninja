@@ -56,12 +56,10 @@ type statLine struct {
 	Key                 *program.StatKey
 	Other               bool
 	Type, State, Status string
-	Incomplete          bool
+	Func                string
 	SkipReason          string `json:"skip_reason"`
 	ProgID              uint32 `json:"prog_id"`
 	Calls               struct{ Total uint64 }
-	Hit, Miss           *statCount
-	Rate                lookupRate `json:"hit_rate"`
 	Values              []struct {
 		Total   uint64
 		Missing struct{ Total uint64 }
@@ -73,6 +71,15 @@ type statLine struct {
 // next line, and the run is interrupted when drive returns. runStat returns
 // the last row, the status and stderr.
 func runStat(t *testing.T, drive func(next func() statLine), argv ...string) (row, status statLine, stderr string) {
+	t.Helper()
+	rows, status, stderr := runStatRows(t, drive, argv...)
+	if len(rows) != 0 {
+		row = rows[len(rows)-1]
+	}
+	return row, status, stderr
+}
+
+func runStatRows(t *testing.T, drive func(next func() statLine), argv ...string) (rows []statLine, status statLine, stderr string) {
 	t.Helper()
 	// Also catch the signal here, so that it cannot end the test when the
 	// run has already returned.
@@ -109,7 +116,7 @@ func runStat(t *testing.T, drive func(next func() statLine), argv ...string) (ro
 		if l.Type == "status" {
 			status = l
 		} else {
-			row = l
+			rows = append(rows, l)
 		}
 	}
 	go func() {
@@ -136,7 +143,7 @@ func runStat(t *testing.T, drive func(next func() statLine), argv ...string) (ro
 	if err != nil {
 		t.Fatalf("%v: %v\n%s", argv, err, stderr)
 	}
-	return row, status, stderr
+	return rows, status, stderr
 }
 
 // TestBpfStatReloadCLI loads the target's program again while its first
@@ -207,6 +214,20 @@ func TestBpfStatInterfaceReplacedCLI(t *testing.T) {
 	}
 }
 
+func checkLookupRows(t *testing.T, rows []statLine, id uint32, state string, hits, misses uint64) {
+	t.Helper()
+	if len(rows) < 4 || len(rows)%2 != 0 {
+		t.Fatalf("expected pairs of hook rows: %+v", rows)
+	}
+	for i, name := range []string{"ninja_pols", "ninja_pols_miss"} {
+		first, last := rows[i], rows[len(rows)-2+i]
+		if first.Type != "stat" || first.Func != name || first.Calls.Total != 0 ||
+			last.Type != "stat" || last.Func != name || last.ProgID != id || last.State != state || last.Calls.Total != []uint64{hits, misses}[i] {
+			t.Errorf("%s: first %+v, last %+v", name, first, last)
+		}
+	}
+}
+
 // Exercise both sides of a real injected lookup, including the JSON
 // point rows that remain available with --sum-progs.
 func TestBpfStatLookupCLI(t *testing.T) {
@@ -215,16 +236,14 @@ func TestBpfStatLookupCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	prog, id, _ := loadLookupGeneration(t, 1, "ninja", inject.LookupAny)
-	row, status, stderr := runStat(t, func(next func() statLine) {
-		a, b, p := next(), next(), next()
-		if a.Type != "stat" || b.Type != "stat" || p.Type != "lookup" || p.Rate.Total != nil {
-			t.Errorf("first reading: %+v %+v %+v", a, b, p)
-			return
-		}
+	rows, status, stderr := runStatRows(t, func(next func() statLine) {
+		next()
+		next()
 		sendPolicies(t, prog, 1, 2, 3, 4, 5)
-	}, "--lookup-stats", "pols", "--sum-progs", "--no-follow", "-p", fmt.Sprint(id))
-	if row.Type != "lookup" || row.ProgID != id || row.Hit == nil || row.Miss == nil || row.Hit.Total.String() != "3" || row.Miss.Total.String() != "2" || row.Rate.Total == nil || *row.Rate.Total != 0.6 || status.Status != "complete" {
-		t.Errorf("last reading: %+v %+v, %s", row, status, stderr)
+	}, "--func", "ninja_pols", "--func", "ninja_pols_miss", "--stat", "calls", "--sum-progs", "--no-follow", "-p", fmt.Sprint(id))
+	checkLookupRows(t, rows, id, statNoFollow, 3, 2)
+	if status.Status != "complete" {
+		t.Errorf("status %+v, %s", status, stderr)
 	}
 }
 
@@ -516,7 +535,8 @@ func TestBpfStatPreloadedLookupCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = l.Close() }()
-	row, status, stderr := runStat(t, func(next func() statLine) {
+	rows, status, stderr := runStatRows(t, func(next func() statLine) {
+		next()
 		next()
 		sendPolicies(t, first, 1, 2, 4, 5)
 		if err := l.Update(second); err != nil {
@@ -524,8 +544,9 @@ func TestBpfStatPreloadedLookupCLI(t *testing.T) {
 			return
 		}
 		sendPolicies(t, second, 1, 1, 1, 1)
-	}, "--lookup-stats", "pols", "-i", "lo")
-	if row.ProgID != id || row.Type != "lookup" || row.Hit == nil || row.Miss == nil || row.Hit.Total.String() != "2" || row.Miss.Total.String() != "2" || row.State != statReplaced || !row.Incomplete || status.Status != "incomplete" {
-		t.Fatalf("last lookup %+v, status %+v\n%s", row, status, stderr)
+	}, "--func", "ninja_pols", "--func", "ninja_pols_miss", "--stat", "calls", "-i", "lo")
+	checkLookupRows(t, rows, id, statReplaced, 2, 2)
+	if status.Status != "incomplete" {
+		t.Fatalf("status %+v, %s", status, stderr)
 	}
 }

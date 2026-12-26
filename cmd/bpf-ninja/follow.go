@@ -474,7 +474,7 @@ func (m *followManager) settle(id uint32, held bool) {
 		}
 		m.reportGap(id, funcName, gapLate, p.ms, nil)
 	}
-	// Publish all rows together, including any gaps that affect a lookup rate.
+	// Publish all rows together, after accounting for follow gaps.
 	if m.cfg.onObserved != nil {
 		m.cfg.onObserved(id)
 	}

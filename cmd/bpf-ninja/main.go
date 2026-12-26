@@ -111,7 +111,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:  "json",
-			Usage: "emit --list-progs / --list-funcs / --list-params output as JSON on stdout instead of human-readable text on stderr; with --stat or --lookup-stats, print the counts and the final status as JSON Lines on stdout instead of a table",
+			Usage: "emit --list-progs / --list-funcs / --list-params output as JSON on stdout instead of human-readable text on stderr; with --stat, print the counts and the final status as JSON Lines on stdout instead of a table",
 		},
 		&cli.StringFlag{
 			Name:  "site",
@@ -119,7 +119,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:  "hooks-json",
-			Usage: "with --site, --lookup-stats or by arg:site, the file inject-run --hooks-json wrote; its entry for -p must have the loaded program's tag",
+			Usage: "with --site or by arg:site, the file inject-run --hooks-json wrote; its entry for -p must have the loaded program's tag",
 		},
 		&cli.StringSliceFlag{
 			Name:  "arg-filter",
@@ -153,13 +153,9 @@ func rootFlags() []cli.Flag {
 			Name:  "sum-progs",
 			Usage: "add counts across programs for each function in the table, keeping JSON rows separate",
 		},
-		&cli.StringFlag{
-			Name:  "lookup-stats",
-			Usage: "count hits and misses of MAP at injected lookup hooks and print the hit rate per program (use --hooks-json for custom names)",
-		},
 		&cli.IntFlag{
 			Name: "interval", Value: 1, Config: cli.IntegerConfig{Base: 10},
-			Usage: "with --stat or --lookup-stats, print the counts every N seconds (0 = only when the run ends)",
+			Usage: "with --stat, print the counts every N seconds (0 = only when the run ends)",
 		},
 		&cli.BoolFlag{
 			Name:  "cbpf",
@@ -491,7 +487,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	// selects matching BTF functions in every target program. Unavailable
 	// functions fail a single selection or are skipped in multi-selections;
 	// without --func each program contributes its entry function.
-	targets, diagnostics, err := resolveAttachTargets(cmd, infos, opts.stat)
+	targets, diagnostics, err := resolveAttachTargets(cmd, infos)
 	if err != nil {
 		return err
 	}

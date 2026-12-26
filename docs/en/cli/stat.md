@@ -316,44 +316,19 @@ The last reading follows detachment. Check the final status for missed calls and
 To add the rows of functions with the same name across programs, use `--sum-progs`.
 The table lists their point numbers and program IDs and shows the worst state.
 `skipped*` means the sum leaves out at least one point.
-Lookup rows combine only when both hook names match.
 JSON always keeps programs separate.
 
-## Measure the hit rate of a map lookup
+## Count map lookup hits and misses
 
-`--lookup-stats MAP` selects the hit and miss hooks that [inject-run](../inject-run.md) added for the map.
-Use it in place of `--func ninja_sessions --func ninja_sessions_miss --stat calls` to see the hit rate for each program.
+Include `lookup:any` in the [inject-run](../inject-run.md) rule's `ops` to generate separate hooks for hits and misses.
+For the `sessions` map with the default prefix, select both hooks by name.
 
 ```bash
-sudo bpf-ninja -p 42 --lookup-stats sessions
+sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat calls
 ```
 
-```
-POINT  PROG  MAP       STATE   HIT  DELTA  MISS  DELTA    HIT%   DELTA
-1,2    42    sessions  follow   90      3    10      1  90.00%  75.00%
-```
-
-The hit rate is `HIT / (HIT + MISS)` for matching calls.
-The last column uses just the calls since the previous reading.
-A dash means there were no calls or one hook was unavailable.
-With only one hook, the table shows its count and a dash for the other.
-Use `lookup:any` in the rule's `ops` to request both.
-
-- The table shows the worse state of the pair.
-  An asterisk after a rate warns of skipped calls, follow gaps or a replacement program whose calls are missing.
-- For custom names or name collisions, pass `--hooks-json hooks.json` from the same load.
-  Otherwise bpf-ninja checks the default names and the generated hooks' parameters.
-  Reloads follow the selected names.
-- A shared generic or dispatch hook cannot supply separate counts this way.
-  With `--func HOOK --stat calls`, run `--arg-filter 'value!=null'` and `--arg-filter 'value==null'` separately.
-  A shared hook can cover other maps and operations too.
-- `--lookup-stats` takes the same filters and interval as `--stat` and excludes `--func`, `--site`, `--stat` and `-w`.
-
-With `--json`, the individual `stat` lines remain.
-A `lookup` line per program adds the map, point numbers, `hit`, `miss` and `hit_rate` as totals and deltas.
-Rates are fractions from 0 to 1.
-An unavailable count or total rate is `null`, and an unavailable interval rate has no `delta`.
-`incomplete` marks the same rates as the asterisk in the table.
+Read `CALLS` on the `ninja_sessions` row for hits and on the `ninja_sessions_miss` row for misses.
+If you chose different hook names, use the names shown by `--list-funcs`.
 
 ## Follow a program across reloads
 

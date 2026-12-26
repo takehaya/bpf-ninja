@@ -26,11 +26,8 @@ type siteHooksProg struct {
 	Hooks  []struct {
 		Name      string `json:"name"`
 		Kind      string `json:"kind"`
-		Map       string `json:"map"`
-		When      string `json:"when"`
 		SiteParam bool   `json:"site_param"`
 		Sites     []struct {
-			Map   string `json:"map"`
 			PC    uint32 `json:"pc"`
 			Label string `json:"label"`
 			Kind  string `json:"kind"`
@@ -168,10 +165,10 @@ func siteCopies(prog siteHooksProg, site string) []string {
 func expandSite(cmd *cli.Command, infos []*attach.ProgInfo, stat *statRequest) error {
 	site, path := cmd.String("site"), cmd.String("hooks-json")
 	switch {
-	case cmd.IsSet("lookup-stats"), site == "" && path == "", site == "" && stat != nil && stat.hasKey("arg:site"):
+	case site == "" && (path == "" || stat != nil && stat.hasKey("arg:site")):
 		return nil
 	case site == "":
-		return fmt.Errorf("--hooks-json needs --site or --lookup-stats or by arg:site")
+		return fmt.Errorf("--hooks-json needs --site or by arg:site")
 	case path == "":
 		return fmt.Errorf("--site needs --hooks-json, the file inject-run --hooks-json wrote")
 	case len(cmd.IntSlice("prog-id")) != 1 || len(infos) != 1:

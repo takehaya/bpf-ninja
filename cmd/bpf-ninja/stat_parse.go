@@ -38,7 +38,6 @@ type statTableRequest struct {
 type statRequest struct {
 	tables  []statTableRequest
 	columns []statColumn // all operands in command order, for argument resolution
-	lookup  *lookupStats
 	// interval is the time between two readings; 0 reads only at the end.
 	interval time.Duration
 }
@@ -61,26 +60,12 @@ var statRefusedFlags = []string{"count", "emit", "record", "snaplen", "raw-dump"
 // combined with them. It returns nil without --stat.
 func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	stats := cmd.StringSlice("stat")
-	var lookup *lookupStats
-	if cmd.IsSet("lookup-stats") {
-		name := cmd.String("lookup-stats")
-		if strings.TrimSpace(name) == "" {
-			return nil, fmt.Errorf("--lookup-stats needs a map name")
-		}
-		for _, flag := range []string{"func", "site", "stat", "write"} {
-			if cmd.IsSet(flag) {
-				return nil, fmt.Errorf("--lookup-stats cannot be combined with --%s", flag)
-			}
-		}
-		lookup = &lookupStats{name: name, roles: map[string]string{}}
-		stats = []string{"calls"}
-	}
 	if len(stats) == 0 {
 		if cmd.Bool("sum-progs") {
-			return nil, fmt.Errorf("--sum-progs needs --stat or --lookup-stats")
+			return nil, fmt.Errorf("--sum-progs needs --stat")
 		}
 		if cmd.IsSet("interval") {
-			return nil, fmt.Errorf("--interval needs --stat or --lookup-stats")
+			return nil, fmt.Errorf("--interval needs --stat")
 		}
 		return nil, nil
 	}
@@ -105,7 +90,7 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	if interval < 0 || interval > math.MaxInt32 {
 		return nil, fmt.Errorf("--interval must be between 0 and %d seconds (got %d)", math.MaxInt32, interval)
 	}
-	req := &statRequest{lookup: lookup, interval: time.Duration(interval) * time.Second}
+	req := &statRequest{interval: time.Duration(interval) * time.Second}
 	if err := req.parseTables(stats, cmd.Bool("cbpf")); err != nil {
 		return nil, err
 	}

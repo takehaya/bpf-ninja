@@ -533,8 +533,6 @@ type statOutput struct {
 	more      []statTableRequest
 	number    int
 	sumProgs  bool
-	lookup    *lookupStats
-	warned    map[uint32]string
 }
 
 func (o *statOutput) reading(r *statReading) error {
@@ -566,7 +564,6 @@ func (o *statOutput) reading(r *statReading) error {
 }
 
 func (o *statOutput) writeReading(buf *bytes.Buffer, r *statReading) error {
-	pairs := o.lookups(r)
 	if o.json {
 		enc := json.NewEncoder(buf)
 		enc.SetEscapeHTML(false)
@@ -575,18 +572,9 @@ func (o *statOutput) writeReading(buf *bytes.Buffer, r *statReading) error {
 				return err
 			}
 		}
-		for _, p := range pairs {
-			if err := enc.Encode(p); err != nil {
-				return err
-			}
-		}
 	} else {
-		if o.lookup != nil {
-			writeStatTable(buf, lookupTable(pairs, o.sumProgs))
-		} else {
-			writeStatTable(buf, o.tableRows(r))
-			o.writeHistograms(buf, r)
-		}
+		writeStatTable(buf, o.tableRows(r))
+		o.writeHistograms(buf, r)
 	}
 	return nil
 }
@@ -1001,7 +989,7 @@ func (r *observerRun) stat() error {
 		reader.boundaryID = r.boundaryID
 		reader.replacement = interfaceReplacement(info.IfaceName, info.ProgID, os.Stderr)
 	}
-	out := &statOutput{by: first.by, more: more, stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: first.columns, following: following != nil, lookup: req.lookup, sumProgs: cmd.Bool("sum-progs")}
+	out := &statOutput{by: first.by, more: more, stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: first.columns, following: following != nil, sumProgs: cmd.Bool("sum-progs")}
 	if cmd.IsSet("write") {
 		cfg := r.outputConfig(h, false, layouts, probe)
 		label := captureTargetLabel(attachedTargets(r.targets, probe.AttachedTargetIndices), "")

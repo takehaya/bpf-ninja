@@ -22,10 +22,7 @@ import (
 
 // resolveAttachTargets resolves the concrete (program, func) attach pairs
 // of the run, printing the resolver's diagnostics on stderr.
-func resolveAttachTargets(cmd *cli.Command, infos []*attach.ProgInfo, stat *statRequest) ([]attach.Target, []attach.TargetDiagnostic, error) {
-	if stat != nil && stat.lookup != nil {
-		return stat.lookup.targets(cmd, infos)
-	}
+func resolveAttachTargets(cmd *cli.Command, infos []*attach.ProgInfo) ([]attach.Target, []attach.TargetDiagnostic, error) {
 	funcNames := cmd.StringSlice("func")
 	targets, diagnostics, err := attach.ResolveTargets(infos, funcNames, cmd.Bool("allow-dispatcher-slot"))
 	printTargetDiagnostics(os.Stderr, diagnostics)
@@ -187,7 +184,7 @@ func captureStages(cmd *cli.Command, o *runOptions) []program.Stage {
 	// One capture stage per --mode. A single mode takes the positional
 	// words joined as its filter (unquoted `tcp port 80` still works);
 	// two modes take one filter each (validated above).
-	rawReturn := len(cmd.StringSlice("func")) > 0 || cmd.IsSet("lookup-stats")
+	rawReturn := len(cmd.StringSlice("func")) > 0
 	var stages []program.Stage
 	if len(o.modes) == 1 {
 		filterExpr := strings.Join(o.args, " ")
@@ -261,14 +258,6 @@ func (r *observerRun) follower(h *hook.Hook, layouts []*record.Layout, probe fol
 	}
 	if stat != nil {
 		fc.onGap, fc.onObserved = stat.followGap, stat.programObserved
-		if lookup := r.opts.stat.lookup; lookup != nil {
-			fc.filters = func(t attach.Target) (filter.TargetFilters, error) {
-				if lookupRole(t) != lookup.roles[t.FuncName] {
-					return filter.TargetFilters{}, fmt.Errorf("lookup hook %s changed signature", t.FuncName)
-				}
-				return r.filters.resolve(t)
-			}
-		}
 	}
 	fc.newClient = func(hooks []string, handle follow.Handler) followClient {
 		return follow.NewClient(hooks, handle, follow.Options{Logf: fc.logf})

@@ -825,28 +825,66 @@ func TestStatRuntimeJSON(t *testing.T) {
 	}
 }
 
-func TestStatPendingLookup(t *testing.T) {
-	probe, src, rows, m, stderr := newStatFollow(map[uint32]*followProgram{6: laterProgram(6)})
+func statNumbers(total, delta int64) *statCount {
+	return &statCount{Total: big.NewInt(total), Delta: big.NewInt(delta)}
+}
+
+func TestStatSumProgs(t *testing.T) {
+	r := &statReading{hasPrev: true, rows: []statRowReading{
+		{point: 1, progID: 42, funcName: "f", state: statFollow, calls: statNumbers(20, 7), missing: []*statCount{statNumbers(0, 0)}, columns: []*statCount{statNumbers(200, 70)}, misses: statNumbers(0, 0)},
+		{point: 2, progID: 42, funcName: "g", state: statFollow, calls: statNumbers(3, 3), missing: []*statCount{statNumbers(0, 0)}, columns: []*statCount{statNumbers(30, 30)}, misses: statNumbers(0, 0)},
+		{point: 3, progID: 57, funcName: "f", state: statNoFollow, calls: statNumbers(5, 2), missing: []*statCount{statNumbers(0, 0)}, columns: []*statCount{statNumbers(50, 20)}, misses: statNumbers(1, 0)},
+		{point: 4, progID: 58, funcName: "f", state: statSkipped},
+	}}
+	var out bytes.Buffer
+	o := statOutput{stdout: &out, sumProgs: true, columns: []statColumn{{name: "bytes", expr: statPktLen}}}
+	got := o.tableRows(r)
+	if len(got) != 3 || strings.Join(got[1], " ") != "1,3,4 42,57,58 f skipped* 25 9 250 90 1 0" || got[2][4] != "3" {
+		t.Fatal(got)
+	}
+	// A skipped point may precede every measurement of its function.
+	firstSkipped := &statReading{rows: []statRowReading{r.rows[3], r.rows[0]}}
+	if got := strings.Join(o.tableRows(firstSkipped)[1], " "); got != "4,1 58,42 f skipped* 20 7 200 70 0 0" {
+		t.Fatal(got)
+	}
+	o.json = true
+	if err := o.reading(r); err != nil {
+		t.Fatal(err)
+	}
+	before := out.String()
+	out.Reset()
+	o.sumProgs = false
+	if err := o.reading(r); err != nil || out.String() != before || strings.Count(before, "\n") != 4 {
+		t.Errorf("unexpected JSON %v: %s", err, before)
+	}
+}
+
+func TestStatPendingRows(t *testing.T) {
+	probe, src, rows, m, _ := newStatFollow(map[uint32]*followProgram{6: laterProgram(6)})
 	m.connected, src.maxID = 1, 6
 	m.poll()
 	probe.samples[2] = program.StatSample{Calls: []uint64{1}}
 	rd := statReader{probe: probe, rows: rows, now: clock()}
-	out := statOutput{stderr: stderr, lookup: &lookupStats{"sessions", map[string]string{"hook_a": "hit", "hook_b": "miss"}}}
-	read := func() []lookupSummary {
+	read := func() []statRowReading {
 		r, err := rd.read()
 		if err != nil {
 			t.Fatal(err)
 		}
-		return out.lookups(r)
+		return r.rows
 	}
-	if got := read(); len(got) != 1 {
-		t.Errorf("published a pending lookup: %+v", got)
+	if got := read(); len(got) != 2 {
+		t.Errorf("published pending rows: %+v", got)
 	}
 	src.now += followAnnounceGrace
 	m.expirePending()
 	got := read()
-	if len(got) != 2 || !got[1].Incomplete || got[1].Rate.Total == nil || *got[1].Rate.Total != 1 || m.stats.gaps.Load() != 2 {
-		t.Errorf("after grace period: %+v, %s", got, &m.stats)
+	if len(got) != 4 || m.stats.gaps.Load() != 2 {
+		t.Fatalf("after grace period: %+v, %s", got, &m.stats)
+	}
+	for i, r := range got[2:] {
+		if r.progID != 6 || r.followGaps == nil || r.followGaps.Total.Int64() != 1 || r.calls.Total.Int64() != int64(1-i) {
+			t.Errorf("after grace period: %+v", r)
+		}
 	}
 }
 
