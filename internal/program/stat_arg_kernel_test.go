@@ -10,6 +10,7 @@ import (
 	"github.com/cilium/ebpf/asm"
 	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/internal/setmap"
 	"github.com/takehaya/bpf-ninja/internal/testutil"
 )
 
@@ -139,14 +140,42 @@ func TestBpfStatArgStatic(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, columns := range [][]string{nil, {"bytes"}} {
-			stage := Stage{Stats: []StatSpec{{Columns: columns}}}
-			probe, err := LoadStat([]attach.Target{target}, stage, []filter.TargetFilters{{Args: args}}, true, nil, false)
-			if probe != nil {
-				_ = probe.Close()
+		unused, err := filter.ParseAndValidateFilters([]string{"unused==8"}, target.Params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := statSet(t, "a", "unused:u32")
+		for _, x := range []uint64{7, 8} {
+			if err := a.Def.Add(map[string]string{"unused": fmt.Sprint(x)}, setmap.EntryValue{Tag: x + 100}); err != nil {
+				t.Fatal(err)
 			}
-			if err == nil || !strings.Contains(err.Error(), "argument registers") {
-				t.Errorf("argument filter with columns %v: got %v, want refusal about argument registers", columns, err)
+		}
+		sets := []*setmap.Set{a}
+		fs, err := filter.ResolveSetFilters(sets, []string{"a"}, target.Params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name string
+			tf   filter.TargetFilters
+			sets []*setmap.Set
+			by   string
+		}{
+			{"value", filter.TargetFilters{Args: args}, nil, ""},
+			{"unused", filter.TargetFilters{Args: unused}, nil, ""},
+			{"tag", filter.TargetFilters{Sets: fs}, sets, "@a"},
+		} {
+			for _, exit := range []bool{false, true} {
+				for _, columns := range [][]string{nil, {"bytes"}} {
+					stage := Stage{IsFexit: exit, RawReturn: exit, Stats: []StatSpec{{Columns: columns, By: tc.by}}}
+					probe, err := LoadStat([]attach.Target{target}, stage, []filter.TargetFilters{tc.tf}, true, tc.sets, false)
+					if probe != nil {
+						_ = probe.Close()
+					}
+					if err == nil || !strings.Contains(err.Error(), "argument registers") {
+						t.Errorf("%s exit=%t columns=%v: got %v, want refusal about argument registers", tc.name, exit, columns, err)
+					}
+				}
 			}
 		}
 	})
