@@ -65,6 +65,8 @@ The hooks stay in the program for as long as it remains loaded.
 To start a fresh count on a program that is still running, use `sudo bpf-ninja -p ID --func HOOK --stat calls`.
 
 If the loader keeps running and replaces its programs, an attached counter keeps each old version and its maps in the kernel.
+Use [`sudo bpf-ninja stat reattach`](cli/stat.md#release-unused-program-versions) to release unused versions and keep the totals.
+Versions still in use have a brief gap in counting.
 Run `sudo bpf-ninja stat del HOOK` to read the final counts and release that counter's references to all versions.
 The kernel can free them once no other references remain.
 
