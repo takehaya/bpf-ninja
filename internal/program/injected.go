@@ -17,6 +17,43 @@ func (p *Probe) AttachInjectedStat(t attach.Target, tf filter.TargetFilters, sit
 	return p.attachStatFollower(0, t, tf, nil, true, sites)
 }
 
+// CheckInjectedStatReattach checks the links that would remain after
+// closing this counter. The actual attach checks again, with no exclusions.
+func CheckInjectedStatReattach(prog *ebpf.Program, name string, linkID uint32) error {
+	guard, err := attach.NewExtensionGuard()
+	if err != nil {
+		return err
+	}
+	if err := guard.Check(prog, name, false); err != nil {
+		return err
+	}
+	p := Probe{extensionGuard: guard}
+	t := attach.Target{Program: prog, FuncName: name}
+	return tracedTailCallDecision(name, kernelHasTailCallAttachBug(),
+		func() bool { return performsTailCall(prog) },
+		func() (int, error) { return p.funcTracingLinksExcept(t, linkID) })
+}
+
+// ReattachInjectedStat resumes a detached point of the same verified load.
+// Initializing a follower here would allocate new keys and reset minima.
+func (p *Probe) ReattachInjectedStat(slot int, t attach.Target, tf filter.TargetFilters) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.detached {
+		return ErrProbeStopped
+	}
+	if s := p.plan.stat.slots[slot]; s == nil || s.observer != nil {
+		return fmt.Errorf("counter slot %d is not detached", slot)
+	}
+	guard, err := attach.NewExtensionGuard()
+	if err != nil {
+		return err
+	}
+	p.extensionGuard = guard
+	_, _, err = p.attachTarget(p.plan, 0, slot, slot, t, tf, nil)
+	return err
+}
+
 // CounterLinkID identifies the single fentry link of a counted hook.
 func (p *Probe) CounterLinkID(id uint32) (uint32, error) {
 	p.mu.Lock()

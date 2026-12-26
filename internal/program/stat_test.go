@@ -373,3 +373,12 @@ func TestStatVLANCopyFailures(t *testing.T) {
 		t.Errorf("got %d reads, want MAC, payload and plain copies", reads)
 	}
 }
+
+func TestStatReattachPreservesMisses(t *testing.T) {
+	run := statRun{slots: map[int]*statSlot{3: {misses: 7}}}
+	newObserver := new(ebpf.Program)
+	run.bind(3, newObserver, false, nil)
+	if s := run.slots[3]; s.observer != newObserver || s.misses != 7 {
+		t.Fatalf("slot after reattach: %+v", s)
+	}
+}

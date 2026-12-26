@@ -3,6 +3,7 @@ package program
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -213,6 +214,10 @@ func tracedTailCallDecision(funcName string, affected bool, tailCalls func() boo
 // target is t's program and whose target BTF ID is the function's ID in
 // that program's BTF, the ID an fentry or fexit on it attaches through.
 func (p *Probe) funcTracingLinks(t attach.Target) (int, error) {
+	return p.funcTracingLinksExcept(t, 0)
+}
+
+func (p *Probe) funcTracingLinksExcept(t attach.Target, exclude uint32) (int, error) {
 	info, err := t.Program.Info()
 	if err != nil {
 		return 0, err
@@ -230,7 +235,17 @@ func (p *Probe) funcTracingLinks(t attach.Target) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return tracingLinksOn(uint32(id), btfID)
+	if exclude == 0 {
+		return tracingLinksOn(uint32(id), btfID)
+	}
+	return tracingLinksOnWith(func() (int, error) {
+		var ids []uint32
+		n, err := scanTracingLinksOn(uint32(id), btfID, &ids)
+		if slices.Contains(ids, exclude) {
+			n--
+		}
+		return n, err
+	})
 }
 
 // tailCallBusyHint adds to an fentry/fexit attach error what EBUSY usually

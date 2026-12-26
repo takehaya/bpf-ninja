@@ -97,11 +97,9 @@ type statRun struct {
 
 // statSlot is what the probe knows of one attached target.
 type statSlot struct {
-	// observer counts the calls; nil once it was detached, and misses is then
-	// its last recursion_misses.
 	observer *ebpf.Program
 	signed   [][]bool
-	misses   uint64
+	misses   uint64 // recursion_misses from earlier observers of this slot
 	// noPacket is set when the prologue or scratch copy can fail.
 	noPacket bool
 }
@@ -727,6 +725,11 @@ func (st *statRun) bind(slot int, observer *ebpf.Program, canExit bool, args map
 	if st == nil {
 		return
 	}
+	if s := st.slots[slot]; s != nil {
+		// Same injected load, with its original column layout and misses.
+		s.observer = observer
+		return
+	}
 	signs := make([][]bool, len(st.tables))
 	for j, t := range st.tables {
 		signed := make([]bool, len(t.columns))
@@ -816,7 +819,7 @@ func (p *Probe) detachStatObservers(progID uint32) {
 		for _, s := range p.plan.stat.slots {
 			if s.observer != nil && p.owner[s.observer] == progID {
 				if n, err := recursionMisses(s.observer); err == nil {
-					s.misses = n
+					s.misses += n
 				}
 				s.observer = nil
 			}
@@ -867,10 +870,11 @@ func (p *Probe) ReadStat(slot int) ([]StatSample, error) {
 	}
 	misses := s.misses
 	if s.observer != nil {
-		var err error
-		if misses, err = recursionMisses(s.observer); err != nil {
+		current, err := recursionMisses(s.observer)
+		if err != nil {
 			return nil, err
 		}
+		misses += current
 	}
 	samples := make([]StatSample, len(run.tables))
 	for i, t := range run.tables {
