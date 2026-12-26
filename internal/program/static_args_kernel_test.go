@@ -1,12 +1,14 @@
 package program
 
 import (
+	"encoding/binary"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/cilium/ebpf"
 	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/capture/fastrb"
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/record"
 	"github.com/takehaya/bpf-ninja/internal/recordbuild"
@@ -128,5 +130,78 @@ func TestBpfStaticArgumentPositions(t *testing.T) {
 				t.Fatalf("follower changed capture: %v", got)
 			}
 		})
+	}
+}
+
+// Each function gets 7 in its argument value, whose register is known only
+// when no parameter before it was dropped.
+const echoPositionSource = `
+#include <linux/bpf.h>
+#include <bpf/bpf_helpers.h>
+volatile int g = 7;
+__noinline int reads(struct xdp_md *ctx, int a, int b) { return ctx->ingress_ifindex + a + b; }
+__noinline int ignores(struct xdp_md *ctx, int a, int b) { return ctx->ingress_ifindex + a; }
+static __noinline int to_reader(struct xdp_md *ctx, int a, int value) {
+    return a == 1 ? 0 : reads(ctx, a, value);
+}
+// Clang passes value in R2 and leaves R3 unset at the call to ignores.
+static __noinline int to_ignorer(struct xdp_md *ctx, int unused, int value) {
+    return value == 1 ? 0 : ignores(ctx, value, value);
+}
+static __noinline int to_helper(struct xdp_md *ctx, int value) {
+    return ctx->ingress_ifindex == 99 ? 0 : bpf_xdp_adjust_head(ctx, value);
+}
+SEC("xdp")
+int arg_target(struct xdp_md *ctx) {
+    int r = to_reader(ctx, g + 1, g);
+    asm volatile("r3 = 1" ::: "r3");
+    r += to_ignorer(ctx, g + 1, g);
+    return (r + to_helper(ctx, g)) & 1;
+}
+char _license[] SEC("license") = "GPL";
+`
+
+func TestBpfArgEchoPositions(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	id := progID(t, loadXDPByName(t, echoPositionSource, "arg_target"))
+	for _, tc := range []struct{ fn, refusal string }{
+		{"to_reader", ""},
+		{"to_ignorer", "certain read of incoming R3"},
+		{"to_helper", ""},
+	} {
+		for _, exit := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/exit=%v", tc.fn, exit), func(t *testing.T) {
+				target := followerTarget(t, id, tc.fn)
+				echo, err := attach.ResolveEchoArgs([]string{"value"}, target.Params)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p, err := LoadArgEcho(target.Program, tc.fn, nil, echo, exit, false, target.Availability)
+				if tc.refusal != "" {
+					if p != nil {
+						_ = p.Close()
+					}
+					if err == nil || !strings.Contains(err.Error(), tc.refusal) {
+						t.Fatalf("want a refusal naming %q, got %v", tc.refusal, err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = p.Close() }()
+				rd, err := fastrb.New(p.EchoRing.FD(), EchoRingSize)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = rd.Close() }()
+				runWithMarker(t, target.Program, 1)
+				var got []uint64
+				rd.ReadBatch(func(rec []byte) { got = append(got, binary.NativeEndian.Uint64(rec)) })
+				if len(got) != 1 || got[0] != 7 {
+					t.Fatalf("echoed %v, want [7]", got)
+				}
+			})
+		}
 	}
 }

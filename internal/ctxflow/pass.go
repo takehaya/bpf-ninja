@@ -50,7 +50,12 @@ func ArgReads(insns asm.Instructions, start int) (uint8, error) {
 // not written only to get an argument.
 //
 // A path ends at an instruction that exact does not know, which may write the
-// register it seems to read. That includes every call.
+// register it seems to read. A call that forwards a register in place reads it
+// like any instruction: a helper takes all its fixed arguments, and a
+// bpf-to-bpf callee those its own body certainly reads. A global callee's
+// prototype is no evidence, because Clang leaves a register unset at a call
+// when the callee ignores that parameter. Helper calls need their IDs, which a
+// loaded program's instructions do not carry.
 func CertainArgReads(insns asm.Instructions, start int) (uint8, error) {
 	return argReads(insns, start, true)
 }
@@ -91,7 +96,8 @@ func (a *argReader) target(i int) (int, error) {
 		return 0, fmt.Errorf("instruction %d references unknown symbol %q", i, ref)
 	}
 	rel := int(ins.Offset)
-	if ins.IsFunctionCall() || ins.OpCode.Class() == asm.Jump32Class && ins.OpCode.JumpOp() == asm.Ja {
+	// The kernel dumps a JIT-ed program's calls with the target in off.
+	if ins.IsFunctionCall() && ins.Offset == 0 || ins.OpCode.Class() == asm.Jump32Class && ins.OpCode.JumpOp() == asm.Ja {
 		rel = int(int32(ins.Constant))
 	}
 	if t, ok := a.index[a.pcs[i]+1+rel]; ok {
@@ -155,7 +161,11 @@ func (a *argReader) operandsAt(i int) (use, def uint8, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	if fn := btf.FuncMetadata(&a.insns[t]); fn != nil && fn.Linkage != btf.StaticFunc {
+	fn := btf.FuncMetadata(&a.insns[t])
+	switch {
+	case a.certain && fn == nil:
+		return 0, 0, fmt.Errorf("the call at instruction %d reaches no function start", i)
+	case !a.certain && fn != nil && fn.Linkage != btf.StaticFunc:
 		return 0b111110, def, nil
 	}
 	use, err = a.reads(t)
@@ -223,10 +233,12 @@ func exact(ins *asm.Instruction) bool {
 		return false
 	case cls.IsStore():
 		return op.Mode() == asm.MemMode
-	case op.JumpOp() == asm.Ja:
-		return op.Source() == asm.ImmSource
+	case (op.JumpOp() == asm.Ja || op.JumpOp() == asm.Call) && op.Source() == asm.RegSource:
+		return false // through a register
+	case ins.IsBuiltinCall():
+		return ins.Constant > 0 && ins.Constant < int64(len(helperArgs)) && ins.Constant != int64(asm.FnTracePrintk)
 	case op.JumpOp() == asm.Call:
-		return false
+		return ins.IsFunctionCall()
 	}
 	return op.JumpOp() <= asm.JSLE
 }

@@ -3,6 +3,7 @@ package program
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
@@ -43,6 +44,13 @@ func argumentReads(tf filter.TargetFilters, rec *record.Layout, echo []attach.Fu
 	return names
 }
 
+// kernelSymbols names the helpers translated calls reach. They are part of the
+// kernel image, so one slow read of /proc/kallsyms serves every target.
+var kernelSymbols = sync.OnceValue(func() *attach.KernelSymbols {
+	syms, _ := attach.LoadKernelSymbols() // without it no helper is known
+	return syms
+})
+
 // Check the whole prototype once, even if only one argument is requested.
 // Echo and callers that build their own targets may not have set Generated.
 func checkArgumentPositions(guard *attach.ExtensionGuard, t attach.Target, names []string) error {
@@ -77,6 +85,11 @@ func checkStaticArgs(t attach.Target) error {
 	}
 	if err := checkStaticCtxInsns(insns, t.FuncName); err != nil {
 		return err
+	}
+	for i := range insns {
+		if insns[i].IsBuiltinCall() {
+			insns[i].Constant = int64(kernelSymbols().HelperID(insns[i].Constant))
+		}
 	}
 	return checkLastArg(insns, t.FuncName)
 }

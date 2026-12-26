@@ -188,3 +188,29 @@ SEC("xdp") int line_fixture(volatile int *p) {
 		t.Errorf("uses =\n %+v\nwant\n %+v", got, want)
 	}
 }
+
+func TestHelperID(t *testing.T) {
+	const base = 0xffffffff81000000
+	syms := &KernelSymbols{base: base, names: map[uint64]string{
+		base + 0x100: "bpf_xdp_load_bytes", base + 0x200: "bpf_l3_csum_replace", base + 0x300: "htab_map_update_elem", base - 0x100: "bpf_unspec",
+	}}
+	for _, tc := range []struct {
+		syms *KernelSymbols
+		imm  int64
+		want asm.BuiltinFunc
+	}{
+		{syms, 0x100, asm.FnXdpLoadBytes},
+		{syms, 0x200, asm.FnL3CsumReplace},
+		{syms, 0x300, asm.FnUnspec},
+		{syms, -0x100, asm.FnUnspec},
+		{syms, 0, asm.FnUnspec},
+		{syms, int64(asm.FnTailCall), asm.FnTailCall},
+		{syms, int64(asm.FnRedirect), asm.FnUnspec},
+		{nil, 0x100, asm.FnUnspec},
+		{nil, int64(asm.FnTailCall), asm.FnTailCall},
+	} {
+		if got := tc.syms.HelperID(tc.imm); got != tc.want {
+			t.Errorf("HelperID(%#x) = %v, want %v", tc.imm, got, tc.want)
+		}
+	}
+}

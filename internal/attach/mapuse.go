@@ -103,6 +103,24 @@ func (s *KernelSymbols) helper(imm int64) string {
 	return s.names[s.base+uint64(int64(int32(imm)))]
 }
 
+// HelperID is the helper a translated call reaches, or FnUnspec when that is
+// not known. The kernel dumps bpf_tail_call by its ID. It may implement a
+// helper under another name, as it does map updates, and that one is unknown.
+func (s *KernelSymbols) HelperID(imm int64) asm.BuiltinFunc {
+	if imm == int64(asm.FnTailCall) {
+		return asm.FnTailCall
+	}
+	if name, ok := strings.CutPrefix(s.helper(imm), "bpf_"); ok {
+		name = "Fn" + strings.ReplaceAll(name, "_", "")
+		for id := asm.FnMapLookupElem; id <= asm.FnCgrpStorageDelete; id++ {
+			if strings.EqualFold(id.String(), name) {
+				return id
+			}
+		}
+	}
+	return asm.FnUnspec
+}
+
 // ProgramMaps lists the map uses of each function of prog. Reading the
 // translated instructions needs CAP_SYS_ADMIN for function names and raw
 // addresses for helper ops; with less, the result says what is missing in

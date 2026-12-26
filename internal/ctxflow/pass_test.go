@@ -90,6 +90,12 @@ func TestArgReads(t *testing.T) {
 // A register CertainArgReads returns is evidence that the callers pass it, so
 // an instruction it does not know exactly must not count and must end the path.
 func TestCertainArgReads(t *testing.T) {
+	call := func(off int16, imm int64) asm.Instruction {
+		return asm.Instruction{OpCode: asm.OpCode(asm.JumpClass).SetJumpOp(asm.Call), Src: asm.PseudoCall, Offset: off, Constant: imm}
+	}
+	callee := func(linkage btf.FuncLinkage, ins asm.Instruction) asm.Instruction {
+		return btf.WithFuncMetadata(ins, &btf.Func{Name: "callee", Linkage: linkage, Type: &btf.FuncProto{Params: make([]btf.FuncParam, 3)}})
+	}
 	raw := func(op asm.OpCode, off int16, imm int64) asm.Instruction {
 		return asm.Instruction{OpCode: op, Dst: asm.R3, Src: asm.R3, Offset: off, Constant: imm}
 	}
@@ -99,7 +105,7 @@ func TestCertainArgReads(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		ins  asm.Instruction
-		want uint8 // before "r0 = r3; exit"
+		want uint8 // before "r0 = r3; exit", then a callee
 	}{
 		{"add", asm.Add.Imm(asm.R3, 1), regs(asm.R3)},
 		{"signed division", asm.SDiv.Reg(asm.R3, asm.R2), regs(asm.R2, asm.R3)},
@@ -113,6 +119,9 @@ func TestCertainArgReads(t *testing.T) {
 		{"load-acquire", asm.LoadAcquire(asm.R3, asm.R2, asm.DWord, 0), regs(asm.R2)},
 		{"store-release", asm.StoreRelease(asm.R2, asm.R3, asm.DWord, 0), regs(asm.R2, asm.R3)},
 		{"comparison", asm.JEq.Reg(asm.R2, asm.R3, ""), regs(asm.R2, asm.R3)},
+		{"fixed-arity helper", asm.FnXdpLoadBytes.Call(), regs(asm.R1, asm.R2, asm.R3, asm.R4)},
+		{"helper with fewer arguments", asm.FnRedirect.Call(), regs(asm.R1, asm.R2)},
+		{"static callee as loaded", call(0, 2), regs(asm.R3)},
 
 		{"unknown ALU operation", raw(alu|0xe0, 0, 0), 0},
 		{"unknown variant of a move", raw(asm.Mov.Op(asm.RegSource), 64, 0), 0},
@@ -126,9 +135,11 @@ func TestCertainArgReads(t *testing.T) {
 		{"unknown jump", raw(jump|0xf0, 0, 0), 0},
 		{"indirect jump", raw(jump|asm.OpCode(asm.RegSource), 0, 0), 0},
 		{"variadic helper", asm.FnTracePrintk.Call(), 0},
+		{"unnamed helper", asm.FnUnspec.Call(), 0},
+		{"helper address", asm.BuiltinFunc(383344).Call(), 0},
 		{"kfunc", asm.Instruction{OpCode: jump.SetJumpOp(asm.Call), Src: asm.PseudoKfuncCall, Constant: 1}, 0},
 	} {
-		insns := asm.Instructions{tc.ins, read, asm.Return()}
+		insns := asm.Instructions{tc.ins, read, asm.Return(), callee(btf.StaticFunc, read), asm.Return()}
 		got, err := CertainArgReads(insns, 0)
 		if err != nil || got != tc.want {
 			t.Errorf("%s: %06b, %v; want %06b", tc.name, got, err, tc.want)
@@ -136,6 +147,27 @@ func TestCertainArgReads(t *testing.T) {
 		if may, err := ArgReads(insns, 0); err == nil && got&^may != 0 {
 			t.Errorf("%s: certainly reads %06b, but may read only %06b", tc.name, got, may)
 		}
+	}
+
+	// A JIT-ed program is dumped with the target in off and the subprogram's
+	// number in imm. A global callee counts by its body: Clang leaves R3 unset
+	// at a call to one that ignores it.
+	ignore := asm.Mov.Imm(asm.R0, 0)
+	for _, tc := range []struct {
+		name  string
+		insns asm.Instructions
+		want  uint8
+	}{
+		{"JIT-ed call", asm.Instructions{call(3, 1), asm.Return(), ignore, asm.Return(), callee(btf.StaticFunc, read), asm.Return()}, regs(asm.R3)},
+		{"global callee reads", asm.Instructions{call(0, 1), asm.Return(), callee(btf.GlobalFunc, read), asm.Return()}, regs(asm.R3)},
+		{"global callee ignores", asm.Instructions{call(0, 1), asm.Return(), callee(btf.GlobalFunc, ignore), asm.Return()}, 0},
+	} {
+		if got, err := CertainArgReads(tc.insns, 0); err != nil || got != tc.want {
+			t.Errorf("%s: %06b, %v; want %06b", tc.name, got, err, tc.want)
+		}
+	}
+	if got, err := CertainArgReads(asm.Instructions{call(0, 1), asm.Return(), read, asm.Return()}, 0); err == nil {
+		t.Errorf("a call that reaches no function start: %06b", got)
 	}
 }
 
