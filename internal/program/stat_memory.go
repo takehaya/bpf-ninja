@@ -91,13 +91,15 @@ type StatBudget struct {
 	mapBytes, readBytes uint64
 }
 
-func (run *statRun) releaseBudget() {
+// keepBudget gives back what run reserved beyond the given bytes.
+func (run *statRun) keepBudget(maps, reads uint64) {
 	if b := run.budget; b != nil {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		b.mapBytes -= run.mapBytes
-		b.readBytes -= run.readBytes
+		b.mapBytes -= run.mapBytes - maps
+		b.readBytes -= run.readBytes - reads
 	}
+	run.mapBytes, run.readBytes = maps, reads
 }
 
 func (run *statRun) reserve(spec *ebpf.MapSpec) (string, uint64, error) {

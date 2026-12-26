@@ -254,6 +254,26 @@ func (run *statRun) prepareGroup(g *statGrouping, spec *ebpf.MapSpec) {
 	}
 }
 
+// abandon removes the rows of a slot whose attach failed and gives back what
+// was reserved for them. A failed slot is neither read nor used again.
+func (run *statRun) abandon(slot int, maps, reads uint64) {
+	for _, st := range run.tables {
+		if st.sparse != nil {
+			_ = st.table.Delete(uint32(slot))
+		}
+		if st.group == nil {
+			continue
+		}
+		for k := range st.group.keys[slot] {
+			if st.table.Delete(st.group.mapKey(slot, k)) == nil && !k.Other {
+				atomic.AddInt64(st.group.remaining, 1)
+			}
+		}
+		st.group.keys[slot] = nil
+	}
+	run.keepBudget(maps, reads)
+}
+
 // Copy the keys known at the last reading. In particular, do not walk a
 // potentially large set while the loader is waiting for the observer.
 func (run *statRun) initFollower(slot, source int, t attach.Target, sites []uint32) ([]int, error) {
@@ -326,7 +346,7 @@ func (st *statTable) seedFollower(slot, source int, sites []uint32) error {
 		g.keys[slot] = maps.Clone(keys)
 	}
 	inserted, err := st.seedSlot(slot)
-	// The slot and any rows actually inserted survive a partial failure.
+	// abandon gives back the rows actually inserted.
 	if unused := need - int64(inserted); unused > 0 {
 		atomic.AddInt64(g.remaining, unused)
 	}

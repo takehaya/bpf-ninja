@@ -461,11 +461,11 @@ func TestStatSharedBudget(t *testing.T) {
 	if err := reserve(&second); err == nil || !strings.Contains(err.Error(), "115202304 bytes") {
 		t.Fatalf("shared storage: %v", err)
 	}
-	first.releaseBudget()
+	first.keepBudget(0, 0)
 	if err := reserve(&second); err != nil {
 		t.Fatal(err)
 	}
-	second.releaseBudget()
+	second.keepBudget(0, 0)
 	if budget.mapBytes != 0 || budget.readBytes != 0 {
 		t.Fatal("leaked budget")
 	}

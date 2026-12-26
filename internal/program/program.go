@@ -198,7 +198,7 @@ func (p *Probe) Close() error {
 			errs = append(errs, m.Close())
 		}
 		if p.plan != nil && p.plan.stat != nil {
-			p.plan.stat.releaseBudget()
+			p.plan.stat.keepBudget(0, 0)
 		}
 		p.closeErr = errors.Join(errs...)
 	})

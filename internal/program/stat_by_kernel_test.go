@@ -471,18 +471,18 @@ func TestBpfStatFollowerSeedFailure(t *testing.T) {
 		if !errors.Is(err, unix.E2BIG) || slot != i+1 {
 			t.Fatalf("slot %d, want full map at slot %d: %v", slot, i+1, err)
 		}
-		want := int64(6)
-		if i == 1 {
-			want -= 2 // two inserts in the second table
-			var values [][]byte
-			if err := small.Lookup(StatKey{Other: true}.words(slot), &values); err == nil {
-				want++ // other does not use a key reservation
-			} else if !errors.Is(err, ebpf.ErrKeyNotExist) {
-				t.Fatal(err)
+		for j, m := range []*ebpf.Map{run.tables[0].table, run.tables[1].table, small} {
+			for _, key := range []StatKey{{Other: true}, {Value: 80}, {Value: 443}, {Value: 8080}} {
+				var values [][]byte
+				if err := m.Lookup(key.words(slot), &values); !errors.Is(err, ebpf.ErrKeyNotExist) {
+					t.Errorf("slot %d kept row %+v in map %d: %v", slot, key, j, err)
+				}
 			}
 		}
-		if *tab.group.remaining != want || *run.tables[0].group.remaining != int64(6-i*3) {
-			t.Errorf("slot %d: remaining %d, want %d", slot, *tab.group.remaining, want)
+		for j, st := range run.tables[:2] {
+			if *st.group.remaining != 6 {
+				t.Errorf("slot %d: table %d has room for %d keys, want 6", slot, j, *st.group.remaining)
+			}
 		}
 	}
 	slot, notes, err := p.AttachStatFollower(0, later, filter.TargetFilters{}, nil)
@@ -498,5 +498,55 @@ func TestBpfStatFollowerSeedFailure(t *testing.T) {
 		if sumCPUs(table.Keys[StatKey{Value: 443}].Calls) != 1 || sumCPUs(table.Keys[StatKey{Other: true}].Calls) != 0 || sumCPUs(s[2].Calls) != 1 {
 			t.Errorf("unexpected counts: %v", s)
 		}
+	}
+}
+
+// A load whose attach fails takes no memory from those that follow.
+func TestBpfInjectedStatRefund(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	first, later := statTagTarget(t, "first"), statTagTarget(t, "later")
+	var budget StatBudget
+	stage := Stage{Expr: "eth", InjectedStat: true, StatBudget: &budget, Stats: []StatSpec{{Columns: []string{"bytes"}}, {}}}
+	p, err := LoadStat([]attach.Target{first}, stage, []filter.TargetFilters{{}}, true, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Close() }()
+	rows := func() int {
+		n := 0
+		for _, st := range p.plan.stat.tables {
+			var key []byte
+			var values [][]byte
+			it := st.table.Iterate()
+			for it.Next(&key, &values) {
+				n++
+			}
+			if err := it.Err(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return n
+	}
+	maps, reads, before := budget.mapBytes, budget.readBytes, rows()
+	missing := later
+	missing.FuncName = "missing"
+	for range 3 {
+		if _, _, err := p.AttachInjectedStat(missing, filter.TargetFilters{}, nil); err == nil {
+			t.Fatal("attached to a function that does not exist")
+		}
+		if n := rows(); budget.mapBytes != maps || budget.readBytes != reads || n != before {
+			t.Fatalf("%d+%d bytes and %d rows after a failed attach, want %d+%d and %d", budget.mapBytes, budget.readBytes, n, maps, reads, before)
+		}
+	}
+	slot, _, err := p.AttachInjectedStat(later, filter.TargetFilters{}, nil)
+	if err != nil || budget.mapBytes <= maps || rows() <= before {
+		t.Fatalf("slot %d: %v, %d bytes", slot, err, budget.mapBytes)
+	}
+	runTCP(t, later.Program, 0, 1, 80)
+	if s, err := p.ReadStat(slot); err != nil || sumCPUs(s[0].Calls) != 1 || sumCPUs(s[1].Calls) != 1 {
+		t.Errorf("%v %v", s, err)
+	}
+	if err := p.Close(); err != nil || budget.mapBytes != 0 || budget.readBytes != 0 {
+		t.Errorf("%v, %d+%d bytes left", err, budget.mapBytes, budget.readBytes)
 	}
 }

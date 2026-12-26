@@ -809,12 +809,17 @@ func (p *Probe) attachStatFollower(site int, t attach.Target, tf filter.TargetFi
 	}
 	slot := st.next
 	st.next++
+	maps, reads := st.mapBytes, st.readBytes
 	// A refused startup slot never gets new tags. Copy from an attached point.
 	limited, err := st.initFollower(slot, p.AttachedTargetIndices[0], t, sites)
 	if err != nil {
+		st.abandon(slot, maps, reads)
 		return slot, nil, fmt.Errorf("initializing counter slot %d: %w", slot, err)
 	}
 	notes, reason, err := p.attachTarget(p.plan, site, slot, slot, t, tf, rec)
+	if err != nil {
+		st.abandon(slot, maps, reads)
+	}
 	if err != nil && reason != "" {
 		err = fmt.Errorf("%s: %w", reason, err)
 	}
