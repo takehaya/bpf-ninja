@@ -56,7 +56,7 @@ func (g *statGroup) add(r statRowReading) {
 	g.noPacket = addStatCounts(g.noPacket, r.noPacket)
 	g.followGaps = addStatCounts(g.followGaps, r.followGaps)
 	g.followGapMs = addStatCounts(g.followGapMs, r.followGapMs)
-	if g.columns == nil {
+	if g.columns == nil && len(r.columns) > 0 {
 		g.columns = make([]*statCount, len(r.columns))
 	}
 	for i, c := range r.columns {

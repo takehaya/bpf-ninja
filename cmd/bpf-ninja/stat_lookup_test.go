@@ -107,6 +107,11 @@ func TestStatSumProgs(t *testing.T) {
 	if len(got) != 3 || strings.Join(got[1], " ") != "1,3,4 42,57,58 f skipped* 25 9 250 90 1 0" || got[2][4] != "3" {
 		t.Fatal(got)
 	}
+	// A skipped point may precede every measurement of its function.
+	firstSkipped := &statReading{rows: []statRowReading{r.rows[3], r.rows[0]}}
+	if got := strings.Join(o.tableRows(firstSkipped)[1], " "); got != "4,1 58,42 f skipped* 20 7 200 70 0 0" {
+		t.Fatal(got)
+	}
 	o.json = true
 	if err := o.reading(r); err != nil {
 		t.Fatal(err)
