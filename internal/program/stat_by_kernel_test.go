@@ -153,7 +153,7 @@ func TestBpfStatTagRefresh(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 	a := statSet(t, "a", "port:u16")
 	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
-	p := loadStatSets(t, target, Stage{Expr: "eth/ipv4/tcp[dport in @a]", Stats: []StatSpec{{By: "@a"}}}, filter.TargetFilters{}, a)
+	p := loadStatSets(t, target, Stage{Expr: "eth/ipv4/tcp[dport in @a]", Stats: []StatSpec{{By: "@a", MaxEntries: 1024}}}, filter.TargetFilters{}, a)
 	refresh := func(n int) {
 		t.Helper()
 		warnings, err := p.RefreshStatTags()
@@ -176,12 +176,12 @@ func TestBpfStatTagRefresh(t *testing.T) {
 	refresh(1)
 	refresh(0)
 	checkStatKeys(t, p, map[StatKey][]uint64{{Value: 42}: {2, 128}, {Other: true}: {1, 64}})
-	for i := range uint32(StatKeyLimit) {
+	for i := range uint32(1024) {
 		addStatTag(t, a, 1000+i, 1000+i)
 	}
 	refresh(0)
 	runTCP(t, target.Program, 0, 80, 2023)
-	if len(p.plan.stat.tables[0].group.keys[0]) != StatKeyLimit+1 {
+	if len(p.plan.stat.tables[0].group.keys[0]) != 1024+1 {
 		t.Fatal("wrong key limit")
 	}
 	checkStatKeys(t, p, map[StatKey][]uint64{{Value: 42}: {2, 128}, {Other: true}: {2, 128}})
@@ -312,7 +312,7 @@ func TestBpfStatTables(t *testing.T) {
 func TestBpfStatByFollower(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 	a := statSet(t, "ports", "port:u16")
-	for i := range uint32(StatKeyLimit) {
+	for i := range uint32(1024) {
 		addStatTag(t, a, i+1, i+1)
 	}
 	first := loadXDPByName(t, multiNoinlineSource("first"), "first")
@@ -323,7 +323,7 @@ func TestBpfStatByFollower(t *testing.T) {
 	for _, exit := range []bool{false, true} {
 		t.Run(fmt.Sprintf("exit=%v", exit), func(t *testing.T) {
 			stage := Stage{Expr: "eth/ipv4/tcp[dport in @ports]", IsFexit: exit, RawReturn: exit, Stats: []StatSpec{
-				{By: "@ports", Columns: []string{"low"}, Forms: []string{"min"}},
+				{By: "@ports", MaxEntries: 2048, Columns: []string{"low"}, Forms: []string{"min"}},
 				{By: "ipv4.protocol", Field: statPacketValue(t, 0, "ipv4.protocol").Expr},
 				{},
 			}}
@@ -333,11 +333,11 @@ func TestBpfStatByFollower(t *testing.T) {
 			}
 			defer func() { _ = p.Close() }()
 			run := p.plan.stat
-			const perPoint = StatKeyLimit + 256
-			if *run.keyRows != statRunKeyLimit-perPoint || run.tables[0].table.Flags()&unix.BPF_F_NO_PREALLOC == 0 {
-				t.Fatalf("remaining=%d map=%v", *run.keyRows, run.tables[0].table)
+			left := run.tables[0].group.remaining
+			if *left != 1024 || run.tables[0].table.Flags()&unix.BPF_F_NO_PREALLOC == 0 {
+				t.Fatalf("remaining=%d map=%v", *left, run.tables[0].table)
 			}
-			*run.keyRows = perPoint
+
 			runTCP(t, first, 0, 80, 443)
 			for i := 1; i <= 2; i++ {
 				start := time.Now()
@@ -345,8 +345,8 @@ func TestBpfStatByFollower(t *testing.T) {
 				elapsed := time.Since(start)
 				t.Logf("slot %d attach %s", slot, elapsed)
 				limited := slices.ContainsFunc(notes, func(n attach.TargetDiagnostic) bool { return n.Reason == StatKeyLimitReached })
-				if err != nil || slot != i || elapsed >= time.Second || limited != (i == 2) || *run.keyRows != 0 {
-					t.Fatalf("slot %d notes %v err %v budget %d", slot, notes, err, *run.keyRows)
+				if err != nil || slot != i || elapsed >= time.Second || limited != (i == 2) || *left != 0 {
+					t.Fatalf("slot %d notes %v err %v budget %d", slot, notes, err, *left)
 				}
 				runTCP(t, second, 0, 80, 443)
 				runTCP(t, second, 0, 80, 443)
@@ -358,11 +358,11 @@ func TestBpfStatByFollower(t *testing.T) {
 					t.Fatal(err)
 				}
 				for j, key := range []StatKey{{Value: 443}, {Value: 6}} {
-					if limited {
+					if limited && j == 0 {
 						key = StatKey{Other: true}
 					}
 					row := s[j].Keys[key]
-					if sumCPUs(row.Calls) != 2 || sumCPUs(s[2].Calls) != 2 || limited && len(s[j].Keys) != 1 || j == 0 && row.Extremes[0].Value != 64 {
+					if sumCPUs(row.Calls) != 2 || sumCPUs(s[2].Calls) != 2 || limited && j == 0 && len(s[j].Keys) != 1 || j == 0 && row.Extremes[0].Value != 64 {
 						t.Fatalf("slot %d table %d calls %v keys %d", slot, j, row.Calls, len(s[j].Keys))
 					}
 				}
@@ -413,7 +413,7 @@ func TestBpfStatTagRefreshAfterRollback(t *testing.T) {
 	runTCP(t, later.Program, 0, 1, 80)
 	p.DetachFollowers(later.ProgID)
 	attachLater(3)
-	*p.plan.stat.keyRows = 2 // just enough for both live points
+	*p.plan.stat.tables[0].group.remaining = 2 // just enough for both live points
 	refresh(443)
 	for slot, prog := range map[int]*ebpf.Program{1: first.Program, 3: later.Program} {
 		runTCP(t, prog, 0, 1, 443)
@@ -445,7 +445,9 @@ func TestBpfStatFollowerSeedFailure(t *testing.T) {
 	}
 	defer func() { _ = p.Close() }()
 	run := p.plan.stat
-	*run.keyRows = 11 // six for a new point and up to five left by a partial seed
+	for _, st := range run.tables[:2] {
+		*st.group.remaining = 6
+	}
 	for i := range 2 {
 		// Only the userspace seeder sees the small map. Fail on the
 		// first insert, then partway through the second table.
@@ -469,9 +471,9 @@ func TestBpfStatFollowerSeedFailure(t *testing.T) {
 		if !errors.Is(err, unix.E2BIG) || slot != i+1 {
 			t.Fatalf("slot %d, want full map at slot %d: %v", slot, i+1, err)
 		}
-		want := int64(11)
+		want := int64(6)
 		if i == 1 {
-			want -= 3 + 2 // first table plus two inserts in the second
+			want -= 2 // two inserts in the second table
 			var values [][]byte
 			if err := small.Lookup(StatKey{Other: true}.words(slot), &values); err == nil {
 				want++ // other does not use a key reservation
@@ -479,8 +481,8 @@ func TestBpfStatFollowerSeedFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if *run.keyRows != want {
-			t.Errorf("slot %d: remaining %d, want %d", slot, *run.keyRows, want)
+		if *tab.group.remaining != want || *run.tables[0].group.remaining != int64(6-i*3) {
+			t.Errorf("slot %d: remaining %d, want %d", slot, *tab.group.remaining, want)
 		}
 	}
 	slot, notes, err := p.AttachStatFollower(0, later, filter.TargetFilters{}, nil)

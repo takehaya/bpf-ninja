@@ -20,14 +20,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// StatKeyLimit bounds distinct keys per point and table, excluding other.
-const StatKeyLimit = 1024
-const statRunKeyLimit = 16384 // across all grouped tables, excluding other
+// MaxStatEntries caps the requested number of key rows per map.
+// Each slot has an additional permanent fallback row.
+const MaxStatEntries = 1_000_000
+
+const (
+	defaultStatEntries = 16_384
+	defaultHistEntries = 1_024
+)
 
 // ErrStatKeyUnresolved means a later program lacks the requested argument.
 var ErrStatKeyUnresolved = fmt.Errorf("cannot resolve counter key")
 
-// StatKeyLimitReached marks a follower diagnostic for the whole run.
+// StatKeyLimitReached marks a follower diagnostic for one or more full tables.
 const StatKeyLimitReached = "stat key row limit reached"
 
 // StatKey identifies one breakdown row within a point. Zero is a real key.
@@ -49,31 +54,39 @@ func (k StatKey) words(slot int) [3]uint32 {
 }
 
 type statGrouping struct {
-	runtime  *runtimeKeys
-	limited  []bool
-	packet   codegen.ValueSlots
-	limit    int
-	keyIndex int
-	by       string
-	highTag  bool
-	member   string
-	signed   bool
-	keys     []map[StatKey]bool
-	args     []attach.FuncParamInfo
-	tags     *setmap.Definition
-	warned   map[uint32]bool
+	runtime   *runtimeKeys
+	limited   []bool
+	packet    codegen.ValueSlots
+	limit     int
+	truncated bool   // fixed startup keys exceeded the budget
+	remaining *int64 // points into the shared array for dynamic keys
+	keyIndex  int
+	by        string
+	highTag   bool
+	member    string
+	signed    bool
+	keys      []map[StatKey]bool
+	args      []attach.FuncParamInfo
+	tags      *setmap.Definition
+	warned    map[uint32]bool
 }
 
 func (plan *attachPlan) statGrouping(spec StatSpec, keyIndex int, targets []attach.Target, filters []filter.TargetFilters) (*statGrouping, error) {
 	stage := plan.stages[0]
+	if spec.MaxEntries < 0 || spec.MaxEntries > MaxStatEntries || spec.MaxEntries != 0 && spec.By == "" {
+		return nil, fmt.Errorf("max_entries requires by KEY and a value from 1 to %d", MaxStatEntries)
+	}
 	if spec.By == "" {
 		return nil, nil
 	}
-	limit := StatKeyLimit
-	if slices.Contains(spec.Forms, "hist") {
-		limit = 128
+	limit := spec.MaxEntries
+	if limit == 0 {
+		limit = defaultStatEntries
+		if slices.Contains(spec.Forms, "hist") {
+			limit = defaultHistEntries
+		}
 	}
-	g := &statGrouping{limit: limit, by: spec.By, keyIndex: keyIndex, keys: make([]map[StatKey]bool, len(targets))}
+	g := &statGrouping{limit: limit, remaining: new(int64(limit)), by: spec.By, keyIndex: keyIndex, keys: make([]map[StatKey]bool, len(targets))}
 	for i := range targets {
 		g.keys[i] = map[StatKey]bool{{Other: true}: true}
 	}
@@ -117,9 +130,12 @@ func (plan *attachPlan) statGrouping(spec StatSpec, keyIndex int, targets []atta
 
 func (g *statGrouping) addFixed(key StatKey) {
 	for _, keys := range g.keys {
-		if len(keys) <= g.limit {
-			keys[key] = true
+		if *g.remaining == 0 {
+			g.truncated = true
+			break
 		}
+		keys[key] = true
+		*g.remaining--
 	}
 }
 
@@ -210,22 +226,20 @@ func (c compiledStage) selectStatTag(name string, filters []filter.TargetFilters
 
 // Reserve space for other independently of the key budget. Only materialize
 // the rows for observers we actually attach. Failed slots are never reused.
-func (run *statRun) prepareGroup(g *statGrouping, spec *ebpf.MapSpec) error {
+func (run *statRun) prepareGroup(g *statGrouping, spec *ebpf.MapSpec) {
 	g.configure(spec)
-	for _, keys := range g.keys {
-		*run.keyRows -= int64(len(keys) - 1)
-	}
-	if *run.keyRows < 0 {
-		return fmt.Errorf("startup keys exceed the run limit of %d rows", statRunKeyLimit)
-	}
 	g.limited = make([]bool, run.limit)
-	// With a fixed set of points preallocate even for dynamic keys.
-	// A burst of new keys can exhaust the memory available for atomic allocations.
-	if run.limit > len(g.keys) {
+	following := run.limit > len(g.keys)
+	// Bursts of atomic allocations can fail. Preallocate for fixed targets.
+	if following {
 		spec.Flags |= unix.BPF_F_NO_PREALLOC
 	}
-	if run.limit > len(g.keys) || g.runtime != nil {
-		spec.MaxEntries = uint32(run.limit + min(statRunKeyLimit, run.limit*g.limit))
+	if following || g.runtime != nil || g.tags != nil {
+		capacity := g.limit
+		if g.runtime == nil && g.tags == nil && g.by != "arg:site" {
+			capacity = min(capacity, run.limit*(len(g.keys[0])-1))
+		}
+		spec.MaxEntries = uint32(run.limit + capacity)
 	}
 	if n := run.limit - len(g.keys); n > 0 {
 		g.keys = append(g.keys, make([]map[StatKey]bool, n)...)
@@ -233,12 +247,11 @@ func (run *statRun) prepareGroup(g *statGrouping, spec *ebpf.MapSpec) error {
 			g.args = append(g.args, make([]attach.FuncParamInfo, n)...)
 		}
 	}
-	return nil
 }
 
 // Copy the keys known at the last reading. In particular, do not walk a
 // potentially large set while the loader is waiting for the observer.
-func (run *statRun) initFollower(slot, source int, t attach.Target, sites []uint32) (bool, error) {
+func (run *statRun) initFollower(slot, source int, t attach.Target, sites []uint32) ([]int, error) {
 	for _, st := range run.tables {
 		g := st.group
 		if g == nil || g.args == nil {
@@ -246,80 +259,85 @@ func (run *statRun) initFollower(slot, source int, t attach.Target, sites []uint
 		}
 		p, err := g.resolveArg(t, strings.TrimPrefix(g.by, "arg:"))
 		if err != nil {
-			return false, fmt.Errorf("%w: %w", ErrStatKeyUnresolved, err)
+			return nil, fmt.Errorf("%w: %w", ErrStatKeyUnresolved, err)
 		}
 		if g.by == "arg:site" && len(sites) == 0 {
-			return false, fmt.Errorf("%w: by arg:site: no sites for prog %d func %s", ErrStatKeyUnresolved, t.ProgID, t.FuncName)
+			return nil, fmt.Errorf("%w: by arg:site: no sites for prog %d func %s", ErrStatKeyUnresolved, t.ProgID, t.FuncName)
 		}
 		g.args[slot] = p
 	}
-	need := 0
-	for _, st := range run.tables {
-		g := st.group
-		if g == nil || g.runtime != nil {
+	var limited []int
+	for i, st := range run.tables {
+		if st.group == nil {
+			if err := st.initSlot(slot); err != nil {
+				return nil, err
+			}
 			continue
 		}
-		if g.by == "arg:site" {
-			// A reload can move, add or remove calls to the same hook.
-			g.keys[slot] = g.siteKeys(sites)
-			need += len(g.keys[slot]) - 1
-		} else {
-			need += len(g.keys[source]) - 1
+		if err := st.seedFollower(slot, source, sites); err != nil {
+			return nil, err
 		}
-	}
-	return run.seedFollower(slot, source, need)
-}
-
-func (run *statRun) seedFollower(slot, source, need int) (bool, error) {
-	limited := !run.reserveKeys(int64(need))
-	unused := need
-	for _, st := range run.tables {
-		var err error
-		if g := st.group; g != nil {
-			g.limited[slot] = limited
-			if limited || g.runtime != nil {
-				g.keys[slot] = map[StatKey]bool{{Other: true}: true}
-			} else if g.by != "arg:site" {
-				g.keys[slot] = maps.Clone(g.keys[source])
-			}
-			var inserted int
-			inserted, err = st.seedSlot(slot)
-			unused -= inserted
-		} else {
-			err = st.initSlot(slot)
-		}
-		if err != nil {
-			// The slot and all inserted rows are permanent, even on failure.
-			if !limited && unused > 0 {
-				atomic.AddInt64(run.keyRows, int64(unused))
-			}
-			return false, err
+		if st.group.limited[slot] {
+			limited = append(limited, i+1)
 		}
 	}
 	return limited, nil
 }
 
-// Userspace seeds and BPF insertions draw from the same remaining count.
-func (run *statRun) reserveKeys(n int64) bool {
-	for {
-		left := atomic.LoadInt64(run.keyRows)
-		if left <= 0 || n > left {
-			return false
-		}
-		if atomic.CompareAndSwapInt64(run.keyRows, left, left-n) {
-			return true
+// Known rows are reserved as a set. Dynamic rows are claimed individually
+// by observers, so an empty budget here needs only the fallback.
+func (st *statTable) seedFollower(slot, source int, sites []uint32) error {
+	g := st.group
+	keys := g.keys[source]
+	if g.by == "arg:site" {
+		// Stop as soon as we know the set would not fit.
+		var full bool
+		keys, full = siteKeys(sites, int(*g.remaining))
+		if full {
+			g.limited[slot] = true
 		}
 	}
+	need := int64(len(keys) - 1)
+	if g.runtime != nil {
+		// A transient reservation can still be refunded. Only committed
+		// rows can permanently limit a later observer.
+		g.limited[slot] = atomic.LoadInt64(g.runtime.inserted) == int64(g.limit)
+	} else {
+		g.limited[slot] = g.limited[slot] || !g.reserveKeys(need)
+	}
+	switch {
+	case g.limited[slot]:
+		g.keys[slot] = map[StatKey]bool{{Other: true}: true}
+		need = 0
+	case g.by == "arg:site":
+		g.keys[slot] = keys
+	default:
+		// Dynamic tables keep only other here. Their actual keys live in BPF.
+		g.keys[slot] = maps.Clone(keys)
+	}
+	inserted, err := st.seedSlot(slot)
+	// The slot and any rows actually inserted survive a partial failure.
+	if unused := need - int64(inserted); unused > 0 {
+		atomic.AddInt64(g.remaining, unused)
+	}
+	return err
+}
+
+func (g *statGrouping) reserveKeys(n int64) bool {
+	left := atomic.LoadInt64(g.remaining)
+	if left <= 0 || n > left {
+		return false
+	}
+	// Only fixed keys and tags reserve here, serialized by the probe.
+	// The reader samples the balance without holding the follower lock.
+	atomic.AddInt64(g.remaining, -n)
+	return true
 }
 
 func (g *statGrouping) configure(spec *ebpf.MapSpec) {
 	spec.Type, spec.KeySize, spec.MaxEntries = ebpf.PerCPUHash, 12, 0
 	for _, keys := range g.keys {
-		n := len(keys)
-		if g.tags != nil {
-			n = g.limit + 1
-		}
-		spec.MaxEntries += uint32(n)
+		spec.MaxEntries += uint32(len(keys))
 	}
 	u32 := spec.Key
 	value := u32
@@ -378,15 +396,16 @@ func (st *statTable) seedSlot(slot int) (int, error) {
 // RefreshStatTags rescans the named set once per reading. Keep old keys even
 // after deletion so totals never decrease. Calls before insertion stay in other.
 func (p *Probe) RefreshStatTags() ([]string, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.plan.stat.refreshTags(false)
+	p.statReadMu.Lock()
+	defer p.statReadMu.Unlock()
+	return p.refreshTags(false)
 }
 
-func (run *statRun) refreshTags(startup bool) ([]string, error) {
+func (p *Probe) refreshTags(startup bool) ([]string, error) {
+	run := p.plan.stat
 	var warnings []string
 	for _, st := range run.tables {
-		w, err := st.refreshTags(run, startup)
+		w, err := st.refreshTags(p, startup)
 		warnings = append(warnings, w...)
 		if err != nil {
 			return warnings, err
@@ -395,7 +414,7 @@ func (run *statRun) refreshTags(startup bool) ([]string, error) {
 	return warnings, nil
 }
 
-func (st *statTable) refreshTags(run *statRun, startup bool) ([]string, error) {
+func (st *statTable) refreshTags(p *Probe, startup bool) ([]string, error) {
 	g := st.group
 	if g == nil || g.tags == nil {
 		return nil, nil
@@ -414,29 +433,48 @@ func (st *statTable) refreshTags(run *statRun, startup bool) ([]string, error) {
 		}
 	}
 	ordered := slices.Sorted(maps.Keys(tags))
-	for i, keys := range g.keys[:run.next] {
-		if slot := run.slots[i]; !startup && (slot == nil || slot.observer == nil) {
+	// Keep the set scan and sort outside the follower lock. An attach can
+	// copy the last known keys between individual tag insertions.
+	p.mu.Lock()
+	next := p.plan.stat.next
+	p.mu.Unlock()
+	for i, keys := range g.keys[:next] {
+		if keys == nil || g.limited[i] {
 			continue
 		}
 		for _, tag := range ordered {
-			if keys == nil || g.limited[i] || len(keys) > g.limit {
-				break
-			}
 			k := StatKey{Value: int64(tag)}
 			if keys[k] {
 				continue
 			}
-			if !run.reserveKeys(1) {
-				return warnings, nil
-			}
-			if err := st.insert(i, k); err != nil {
-				atomic.AddInt64(run.keyRows, 1)
+			more, err := st.refreshTag(p, startup, i, k)
+			if err != nil {
 				return warnings, err
 			}
-			keys[k] = true
+			if !more {
+				break
+			}
 		}
 	}
 	return warnings, nil
+}
+
+func (st *statTable) refreshTag(p *Probe, startup bool, i int, k StatKey) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if slot := p.plan.stat.slots[i]; !startup && (slot == nil || slot.observer == nil) {
+		return false, nil
+	}
+	g := st.group
+	if !g.reserveKeys(1) {
+		return false, nil
+	}
+	if err := st.insert(i, k); err != nil {
+		atomic.AddInt64(g.remaining, 1)
+		return false, err
+	}
+	g.keys[i][k] = true
+	return true, nil
 }
 
 // Reuse the packet set key buffer after all membership checks. A miss retries
@@ -486,8 +524,8 @@ func (g *statGrouping) addActions(actions map[string]int32) {
 			names[v] = name
 		}
 	}
-	for v, name := range names {
-		g.addFixed(StatKey{Value: int64(v), Name: name})
+	for _, v := range slices.Sorted(maps.Keys(names)) {
+		g.addFixed(StatKey{Value: int64(v), Name: names[v]})
 	}
 }
 
@@ -500,20 +538,24 @@ func (g *statGrouping) addSites(stage Stage, targets []attach.Target) error {
 		if err := g.bindArg(t, "site"); err != nil {
 			return err
 		}
-		g.keys[i] = g.siteKeys(stage.StatSites[i])
+		var full bool
+		g.keys[i], full = siteKeys(stage.StatSites[i], int(*g.remaining))
+		g.truncated = g.truncated || full
+		*g.remaining -= int64(len(g.keys[i]) - 1)
 	}
 	return nil
 }
 
-func (g *statGrouping) siteKeys(sites []uint32) map[StatKey]bool {
+func siteKeys(sites []uint32, limit int) (map[StatKey]bool, bool) {
 	keys := map[StatKey]bool{{Other: true}: true}
 	for _, pc := range sites {
-		if len(keys) > g.limit {
-			break
+		key := StatKey{Value: int64(pc)}
+		if len(keys) > limit && !keys[key] {
+			return keys, true
 		}
-		keys[StatKey{Value: int64(pc)}] = true
+		keys[key] = true
 	}
-	return keys
+	return keys, false
 }
 
 // statErrnoName uses the same names for status.ret and signed call results.

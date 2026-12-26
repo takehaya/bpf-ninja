@@ -185,12 +185,12 @@ func checkInjectedGroups(t *testing.T, loads []syscallhook.Injection, out string
 	}
 }
 
-// Each generation reserves 7 * 256 known keys. The first also fills
-// 128 runtime histogram keys. Nine generations fit in 16,384 rows.
+// Nine generations fit in table 3. The other six fixed tables still
+// have space, even though the combined key count exceeds 16,384.
 func TestBpfInjectStatByLimit(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
-	tables := []string{"hist(pkt_len()) by eth.dst", "calls"}
-	for range 7 {
+	tables := []string{"hist(pkt_len()) by eth.dst", "calls", "calls by eth.dst[0:8] max_entries 2304"}
+	for range 6 {
 		tables = append(tables, "calls by eth.dst[0:8]")
 	}
 	c, err := newCounter("rec_pols_update", tables, nil, "eth")
@@ -247,10 +247,9 @@ func TestBpfInjectStatByLimit(t *testing.T) {
 				if r.Other {
 					var other uint64
 					switch {
-					case i == 9:
+					case i == 9 && table == 2:
 						other = 1
-					case table == 0 && i == 0:
-						other = 2
+
 					}
 					if r.Calls.Total != other || keys+other != want {
 						t.Fatalf("table %d load %d: keys %d other %d, want %d + %d", table, i, keys, r.Calls.Total, want-other, other)
@@ -422,5 +421,62 @@ func helperResults(t *testing.T, output string, want int64) (map[int64]string, [
 			}
 			keys[row.Key.Value] = row.Key.Name
 		}
+	}
+}
+
+type pausedStatOutput struct {
+	started, resume chan struct{}
+}
+
+func (w *pausedStatOutput) Write(data []byte) (int, error) {
+	select {
+	case <-w.started:
+	default:
+		close(w.started)
+		<-w.resume
+	}
+	return len(data), nil
+}
+
+func TestBpfInjectStatDuringRead(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	c, err := newCounter("rec_pols_update", []string{"calls by eth.dst max_entries 2", "calls"}, nil, "eth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, firstLoad := loadStatUpdates(t, 1)
+	later, laterLoad := loadStatUpdates(t, 1)
+	o := &counterOwner{counters: []*ownedCounter{c}}
+	defer func() { _ = o.close() }()
+	load := o.onInject(nil)
+	load(firstLoad)
+	sendPolicies(t, first, 1)
+	pause := &pausedStatOutput{make(chan struct{}), make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		_, err := o.request(follow.StatRequest{Op: "read", JSON: true, Output: pause})
+		done <- err
+	}()
+	select {
+	case <-pause.started:
+	case err := <-done:
+		t.Fatalf("read ended before writing: %v", err)
+	case <-time.After(5 * time.Second):
+		close(pause.resume)
+		t.Fatal("no output")
+	}
+	sendPolicies(t, first, 1, 1)
+	start := time.Now()
+	load(laterLoad)
+	elapsed := time.Since(start)
+	sendPolicies(t, later, 1, 1)
+	close(pause.resume)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("reload during paused output: %s", elapsed)
+	reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	if err != nil || elapsed >= follow.HoldDeadline || strings.Count(reply.Output, `"calls":{"total":3}`) != 3 || strings.Count(reply.Output, `"calls":{"total":2}`) != 3 || !strings.Contains(reply.Output, `"status":"complete"`) {
+		t.Fatalf("reload: %v %s %s", err, reply.Output, reply.Diagnostic)
 	}
 }

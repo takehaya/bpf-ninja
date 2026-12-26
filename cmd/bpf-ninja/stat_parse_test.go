@@ -197,3 +197,25 @@ func TestStatDecimalInterval(t *testing.T) {
 		}
 	}
 }
+
+func TestStatMaxEntries(t *testing.T) {
+	var req statRequest
+	if err := req.parseTables([]string{"calls by ipv4.dst max_entries 50000", "hist(pkt_len()) by arg:site max_entries 010", "calls by @tags max_entries 1", "bytes by action max_entries 1000000", "calls by action"}, false); err != nil {
+		t.Fatal(err)
+	}
+	for i, spec := range req.specs() {
+		if spec.MaxEntries != []int{50000, 10, 1, 1000000, 0}[i] || spec.By != []string{"ipv4.dst", "arg:site", "@tags", "action", "action"}[i] {
+			t.Errorf("table %d: %+v", i, spec)
+		}
+	}
+	for _, bad := range []string{"calls max_entries 5", "calls max_entries 5 by ipv4.dst", "calls by max_entries 9", "calls by action max_entries", "bytes by action max_entries 1 max_entries 2", "calls by action max_entries 1 extra"} {
+		if _, err := parseStat(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	for _, n := range []string{"0", "-1", "+3", "1.5", "1_000", "0x10", "1000001", "18446744073709551616"} {
+		if _, err := parseStat("bytes by action max_entries " + n); err == nil || !strings.Contains(err.Error(), "max_entries") {
+			t.Errorf("%q: %v", n, err)
+		}
+	}
+}

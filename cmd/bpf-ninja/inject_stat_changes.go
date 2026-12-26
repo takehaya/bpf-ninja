@@ -40,7 +40,7 @@ func loadIdentity(inj syscallhook.Injection) injectedLoad {
 		pcs := l.hooks[h.Name]
 		if siteParam(h) {
 			for _, site := range h.Sites {
-				if len(pcs) == program.StatKeyLimit {
+				if len(pcs) == program.MaxStatEntries {
 					break
 				}
 				pcs = append(pcs, site.SitePC)
@@ -92,6 +92,15 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	if req.ProgID != 0 {
 		return follow.StatReply{}, errors.New("a stat command cannot select a program ID")
 	}
+	// Permit one waiting reader alongside the active command. A slow
+	// terminal must not create an unbounded queue of stale snapshots.
+	if req.Op == "read" {
+		n := o.readers.Add(1)
+		defer o.readers.Add(-1)
+		if n > 2 {
+			return follow.StatReply{}, errors.New("counter reading in progress, retry later")
+		}
+	}
 	// Serialize commands. Loads can attach between versions during add
 	// and reattach, and while the terminal prints a deleted counter.
 	o.commands.Lock()
@@ -103,9 +112,7 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	case req.Op == "reattach" && req.Func == "" && !definition:
 		return o.reattach(req)
 	case req.Op == "read" && req.Func == "" && !definition:
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		return snapshotCounters(o.counters, req.JSON, o.ruleErrors)
+		return o.snapshot(req)
 	case req.Op == "add" && !req.JSON:
 		c, err := newCounter(req.Func, append([]string{req.Stat}, req.MoreStats...), req.Args, req.Filter)
 		if err != nil {
@@ -122,7 +129,7 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 // Compare the parsed columns within each table. Packet ASTs are allocated
 // afresh on every request and are fully determined by the expression text.
 func sameCounterTable(a, b statTableRequest) bool {
-	return a.by == b.by && slices.EqualFunc(a.columns, b.columns, func(x, y statColumn) bool {
+	return a.maxEntries == b.maxEntries && a.by == b.by && slices.EqualFunc(a.columns, b.columns, func(x, y statColumn) bool {
 		x.packet, y.packet = nil, nil
 		return x == y
 	})
@@ -242,7 +249,7 @@ func (o *counterOwner) del(req follow.StatRequest) (err error) {
 			return err
 		}
 	}
-	reply, err := snapshotCounters([]*ownedCounter{c}, req.JSON, 0)
+	reply, err := writeCounters([]*ownedCounter{c}, req, 0)
 	if err != nil {
 		return err
 	}

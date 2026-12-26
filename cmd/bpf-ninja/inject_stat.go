@@ -6,9 +6,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"math/big"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -91,11 +92,12 @@ func parseCounter(name string, stats, args []string, expr string) (*ownedCounter
 	return &ownedCounter{name: name, req: req, args: args, expr: expr, probes: map[ebpf.ProgramType]*program.Probe{}, attempts: map[ebpf.ProgramType]int{}}, nil
 }
 
-// mu serializes snapshots and loads. Never take it while holding the
+// mu protects changes to counter membership and point lists. Never take it while holding the
 // cross-process follower lock in a capture: a load can be waiting for that
 // lock. Link queries use a separate index published before unlocking.
 type counterOwner struct {
 	commands   sync.Mutex
+	readers    atomic.Int32
 	stopping   atomic.Bool
 	mu         sync.Mutex
 	loads      map[uint32]injectedLoad
@@ -330,9 +332,7 @@ func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilt
 			c.probes[kind] = probe
 		}
 	} else {
-		var notes []attach.TargetDiagnostic
-		p.slot, notes, err = probe.AttachInjectedStat(t, tf, sites)
-		p.limited = slices.ContainsFunc(notes, func(d attach.TargetDiagnostic) bool { return d.Reason == program.StatKeyLimitReached })
+		p.slot, _, err = probe.AttachInjectedStat(t, tf, sites)
 	}
 	if err != nil {
 		return err
@@ -346,6 +346,52 @@ func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilt
 	return nil
 }
 
+// commands keeps these probes and their existing slots alive. A held load
+// may append new points or create another probe during the map walk.
+func (o *counterOwner) snapshot(req follow.StatRequest) (follow.StatReply, error) {
+	o.mu.Lock()
+	counters := make([]*ownedCounter, 0, len(o.counters))
+	for _, c := range o.counters {
+		view := *c
+		view.probes = maps.Clone(c.probes)
+		counters = append(counters, &view)
+	}
+	refused := o.ruleErrors
+	o.mu.Unlock()
+	return writeCounters(counters, req, refused)
+}
+
+func (c *ownedCounter) readSamples() ([][]program.StatSample, error) {
+	samples := make([][]program.StatSample, len(c.points))
+	slots := make(map[ebpf.ProgramType][]int)
+	for i, p := range c.points {
+		if p.readStat == nil {
+			continue
+		}
+		if c.probes[p.load.kind] != nil {
+			slots[p.load.kind] = append(slots[p.load.kind], p.slot)
+			continue
+		}
+		var err error
+		samples[i], err = p.readStat(p.slot)
+		if err != nil {
+			return nil, fmt.Errorf("reading point %d: %w", p.point, err)
+		}
+	}
+	for kind, ids := range slots {
+		batch, err := c.probes[kind].ReadStats(ids)
+		if err != nil {
+			return nil, fmt.Errorf("reading hook %s: %w", c.name, err)
+		}
+		for i, p := range c.points {
+			if p.readStat != nil && p.load.kind == kind {
+				samples[i] = batch[p.slot]
+			}
+		}
+	}
+	return samples, nil
+}
+
 // Collect all tables together, but count gaps and misses once per observer.
 // A reader gets cumulative totals even if another reader just took a snapshot.
 func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr *bytes.Buffer) (*statReading, error) {
@@ -354,9 +400,12 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 		st.follow.gaps.Add(uint64(c.overLimit))
 		fmt.Fprintf(stderr, "stat: func %s: point limit reached, %d loads not counted\n", c.name, c.overLimit)
 	}
-	rows := statRows{columns: c.req.tables[0].columns, more: c.req.tables[1:]}
+	rows := statRows{stderr: stderr, injected: true, columns: c.req.tables[0].columns, more: c.req.tables[1:]}
 	shown := make([]statRow, len(c.points))
-	samples := make([][]program.StatSample, len(c.points))
+	samples, err := c.readSamples()
+	if err != nil {
+		return nil, err
+	}
 	for i, p := range c.points {
 		if p.columns == nil {
 			rows.initColumns(&p.statRow)
@@ -370,14 +419,6 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 		}
 		if p.readStat == nil {
 			continue
-		}
-		var err error
-		samples[i], err = p.readStat(p.slot)
-		if err != nil {
-			return nil, fmt.Errorf("reading point %d: %w", p.point, err)
-		}
-		if p.limited {
-			fmt.Fprintf(stderr, "stat: prog %d func %s: %s, counting only other in grouped tables\n", p.progID, c.name, program.StatKeyLimitReached)
 		}
 		if p.linkID == 0 {
 			continue
@@ -398,8 +439,16 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 }
 
 func snapshotCounters(counters []*ownedCounter, asJSON bool, ruleErrors uint64) (follow.StatReply, error) {
+	return writeCounters(counters, follow.StatRequest{JSON: asJSON}, ruleErrors)
+}
+
+func writeCounters(counters []*ownedCounter, req follow.StatRequest, ruleErrors uint64) (follow.StatReply, error) {
 	var stdout, stderr bytes.Buffer
-	out := statOutput{stdout: &stdout, stderr: &stderr, json: asJSON, mode: "entry", following: true}
+	var w io.Writer = &stdout
+	if req.Output != nil {
+		w = req.Output
+	}
+	out := statOutput{stdout: w, stderr: &stderr, json: req.JSON, mode: "entry", following: true}
 	st := statStatus{complete: true, recursionMisses: new(big.Int), follow: new(followStats)}
 	if ruleErrors != 0 {
 		st.follow.gaps.Add(ruleErrors)

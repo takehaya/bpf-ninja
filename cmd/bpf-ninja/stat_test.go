@@ -998,3 +998,34 @@ func TestStatReplacementCoverage(t *testing.T) {
 		})
 	}
 }
+
+func TestStatRowNotices(t *testing.T) {
+	var stderr bytes.Buffer
+	s := statRows{stderr: &stderr}
+	p := &statRow{funcName: "f", progID: 42}
+	for range 2 {
+		s.reportKeys(0, p, program.StatSample{KeyLimit: 12, InsertFailures: 3})
+		s.reportKeys(1, p, program.StatSample{})
+	}
+	if msg := stderr.String(); strings.Count(msg, "max_entries") != 1 || strings.Count(msg, "3 key insertions failed") != 1 || !strings.Contains(msg, "table 1") || strings.Contains(msg, "table 2") {
+		t.Fatal(msg)
+	}
+}
+
+func TestStatLargeText(t *testing.T) {
+	r := &statReading{rows: make([]statRowReading, 4100)}
+	for i := range r.rows {
+		r.rows[i] = statRowReading{point: i + 1, progID: 42, funcName: "hook", state: statFollow, calls: &statCount{Total: big.NewInt(int64(i))}}
+	}
+	r.rows[4099].noPacket = &statCount{Total: big.NewInt(1)}
+	r.rows[4099].funcName = "longer_hook"
+	var out bytes.Buffer
+	o := statOutput{stdout: &out}
+	if err := o.reading(r); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 4101 || !strings.Contains(lines[0], "NOPKT") || len(lines[1]) != len(lines[4100]) || !strings.Contains(lines[4100], "4099") {
+		t.Fatal(len(lines), lines[0], lines[1], lines[len(lines)-1])
+	}
+}

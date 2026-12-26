@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bytes"
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,17 +57,23 @@ type statRow struct {
 	state       string
 	skipReason  string
 	hook        bool // the function is a hook inject-run generated
-	limited     bool // grouped tables have only other
+	limited     bool // at least one grouped table has only other
 	follower    bool // the program was loaded after the start
 	replaced    bool // the interface switched to an uncovered program
 	pending     bool // the program's attach results or gaps are still pending
 	gaps, gapMs uint64
 
-	additional              []statRow
-	keys                    map[program.StatKey]*statRow
-	calls, noPacket, misses statCounter
-	columns, missing        []statCounter
+	additional []statRow
+	keys       map[program.StatKey]*statValues
+	statValues
+	noPacket, misses        statCounter
 	followGaps, followGapMs statCounter
+}
+
+// A key has no observer metadata or follow counters of its own.
+type statValues struct {
+	calls            statCounter
+	columns, missing []statCounter
 }
 
 // followed reports whether the row is of a function the run follows, which has
@@ -123,6 +129,9 @@ type statRows struct {
 	// slot. They have no row.
 	overLimit   int
 	lostUpdates bool
+	injected    bool
+	warned      map[int]bool
+	failures    map[int]int64
 }
 
 func (s *statRows) addLocked(r *statRow) *statRow {
@@ -136,7 +145,7 @@ func (s *statRows) initColumns(r *statRow) {
 	r.columns = make([]statCounter, len(s.columns))
 	r.missing = make([]statCounter, len(s.columns))
 	for _, t := range s.more {
-		r.additional = append(r.additional, statRow{point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, columns: make([]statCounter, len(t.columns)), missing: make([]statCounter, len(t.columns))})
+		r.additional = append(r.additional, statRow{point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, statValues: statValues{columns: make([]statCounter, len(t.columns)), missing: make([]statCounter, len(t.columns))}})
 	}
 }
 
@@ -216,7 +225,7 @@ func (s *statRows) programObserved(progID uint32) {
 		r.pending = false
 		if r.limited && r.state != statSkipped {
 			if !warned {
-				_, _ = fmt.Fprintf(s.stderr, "stat: prog %d: %s, affected hooks count only other in grouped tables\n", progID, program.StatKeyLimitReached)
+				_, _ = fmt.Fprintf(s.stderr, "stat: prog %d: %s, affected tables count only other. Increase max_entries after the key\n", progID, program.StatKeyLimitReached)
 				warned = true
 			}
 		} else if r.state != statSkipped {
@@ -335,6 +344,7 @@ type statCount struct {
 type statReader struct {
 	probe       statProbe
 	rows        *statRows
+	readBatch   func([]int) (map[int][]program.StatSample, error)
 	refreshTags func() ([]string, error)
 	// replacement returns the new program ID, or zero for no replacement.
 	replacement func() uint32
@@ -366,15 +376,9 @@ func (rd *statReader) read() (*statReading, error) {
 	}
 	rd.rows.mu.Unlock()
 
-	samples := make([][]program.StatSample, len(rows))
-	for i, r := range rows {
-		if shown[i].state == statSkipped {
-			continue
-		}
-		var err error
-		if samples[i], err = rd.probe.ReadStat(r.slot); err != nil {
-			return nil, fmt.Errorf("point %d: prog %d func %s: %w", r.point, r.progID, r.funcName, err)
-		}
+	samples, err := rd.readSamples(rows, shown)
+	if err != nil {
+		return nil, err
 	}
 	out := &statReading{at: rd.now(), hasPrev: !rd.lastAt.IsZero()}
 	if out.hasPrev {
@@ -385,10 +389,73 @@ func (rd *statReader) read() (*statReading, error) {
 	return out, nil
 }
 
+func (rd *statReader) readSamples(rows []*statRow, shown []statRow) ([][]program.StatSample, error) {
+	var slots []int
+	for i, r := range rows {
+		if shown[i].state != statSkipped {
+			slots = append(slots, r.slot)
+		}
+	}
+	samples := make([][]program.StatSample, len(rows))
+	if len(slots) == 0 {
+		return samples, nil
+	}
+	var batch map[int][]program.StatSample
+	if rd.readBatch != nil && len(slots) > 1 {
+		var err error
+		batch, err = rd.readBatch(slots)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for i, r := range rows {
+		if shown[i].state == statSkipped {
+			continue
+		}
+		if batch != nil {
+			samples[i] = batch[r.slot]
+			continue
+		}
+		var err error
+		if samples[i], err = rd.probe.ReadStat(r.slot); err != nil {
+			return nil, fmt.Errorf("point %d: prog %d func %s: %w", r.point, r.progID, r.funcName, err)
+		}
+	}
+	return samples, nil
+}
+
+func (s *statRows) reportKeys(table int, r *statRow, sample program.StatSample) {
+	if s.stderr == nil {
+		return
+	}
+	if sample.OnlyOther && s.injected {
+		_, _ = fmt.Fprintf(s.stderr, "stat: prog %d func %s table %d: %s, counting only other. Increase max_entries after the key\n", r.progID, r.funcName, table+1, program.StatKeyLimitReached)
+	} else if sample.KeyLimit != 0 && !sample.OnlyOther && !s.warned[table] {
+		if s.warned == nil {
+			s.warned = make(map[int]bool)
+		}
+		s.warned[table] = true
+		_, _ = fmt.Fprintf(s.stderr, "stat: prog %d func %s table %d: %s (%d). Extra keys count in other. Increase max_entries after the key\n", r.progID, r.funcName, table+1, program.StatKeyLimitReached, sample.KeyLimit)
+	}
+	if n := sample.InsertFailures; n > s.failures[table] {
+		if s.failures == nil {
+			s.failures = make(map[int]int64)
+		}
+		s.failures[table] = n
+		_, _ = fmt.Fprintf(s.stderr, "stat: func %s table %d: %d key insertions failed. Unallocated keys count in other\n", r.funcName, table+1, n)
+	}
+}
+
 // Commit a complete reading only after every table and point was read.
 func (s *statRows) collect(out *statReading, rows []*statRow, shown []statRow, samples [][]program.StatSample) {
 	for table := 0; table <= len(s.more); table++ {
-		var readings []statRowReading
+		n := len(rows)
+		for _, sample := range samples {
+			if sample != nil {
+				n += len(sample[table].Keys)
+			}
+		}
+		readings := make([]statRowReading, 0, n)
 		for i, r := range rows {
 			if table > 0 {
 				r = &r.additional[table-1]
@@ -396,6 +463,7 @@ func (s *statRows) collect(out *statReading, rows []*statRow, shown []statRow, s
 			var sample program.StatSample
 			if samples[i] != nil {
 				sample = samples[i][table]
+				s.reportKeys(table, r, sample)
 			}
 			point := r.take(shown[i], sample, out.hasPrev)
 			var keys []statRowReading
@@ -471,7 +539,7 @@ func (c *statCounter) extreme(e *program.StatExtreme, prev bool) *statCount {
 	return out
 }
 
-func (r *statRow) takeValues(out *statRowReading, sample program.StatSample, hasPrev bool) {
+func (r *statValues) takeValues(out *statRowReading, sample program.StatSample, hasPrev bool) {
 	out.calls = r.calls.count(sample.Calls, hasPrev)
 	for i := range r.columns {
 		r.columns[i].signed = sample.Signed != nil && sample.Signed[i]
@@ -496,9 +564,9 @@ func (r *statRow) takeValues(out *statRowReading, sample program.StatSample, has
 // first could wrap even when each individual change fits in 64 bits.
 func (r *statRow) breakdown(point *statRowReading, samples map[program.StatKey]program.StatSample, hasPrev bool) []statRowReading {
 	if r.keys == nil {
-		r.keys = make(map[program.StatKey]*statRow)
+		r.keys = make(map[program.StatKey]*statValues, len(samples))
 	}
-	var rows []statRowReading
+	rows := make([]statRowReading, 0, len(samples))
 	for key, sample := range samples {
 		child := r.keys[key]
 		if child == nil {
@@ -507,7 +575,7 @@ func (r *statRow) breakdown(point *statRowReading, samples map[program.StatKey]p
 			if !key.Other && !slices.ContainsFunc(sample.Calls, func(n uint64) bool { return n != 0 }) {
 				continue
 			}
-			child = &statRow{columns: make([]statCounter, len(r.columns)), missing: make([]statCounter, len(r.columns))}
+			child = &statValues{columns: make([]statCounter, len(r.columns)), missing: make([]statCounter, len(r.columns))}
 			r.keys[key] = child
 		}
 		row := statRowReading{dynamic: point.dynamic, point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, state: point.state, skipReason: point.skipReason, key: &key}
@@ -537,15 +605,15 @@ type statOutput struct {
 }
 
 func (o *statOutput) reading(r *statReading) error {
-	var buf bytes.Buffer
+	buf := bufio.NewWriterSize(o.stdout, 32<<10)
 	if o.tables++; o.tables > 1 && !o.json {
-		buf.WriteByte('\n')
+		_ = buf.WriteByte('\n')
 	}
 	for i := 0; i <= len(o.more); i++ {
 		table, reading := o, r
 		if i > 0 {
 			if !o.json {
-				buf.WriteByte('\n')
+				_ = buf.WriteByte('\n')
 			}
 			t, rr := *o, *r
 			t.columns, t.by = o.more[i-1].columns, o.more[i-1].by
@@ -554,17 +622,16 @@ func (o *statOutput) reading(r *statReading) error {
 		}
 		table.number = i + 1
 		if !o.json && len(o.more) > 0 {
-			fmt.Fprintf(&buf, "STAT %d\n", i+1)
+			_, _ = fmt.Fprintf(buf, "STAT %d\n", i+1)
 		}
-		if err := table.writeReading(&buf, reading); err != nil {
+		if err := table.writeReading(buf, reading); err != nil {
 			return err
 		}
 	}
-	_, err := o.stdout.Write(buf.Bytes())
-	return err
+	return buf.Flush()
 }
 
-func (o *statOutput) writeReading(buf *bytes.Buffer, r *statReading) error {
+func (o *statOutput) writeReading(buf *bufio.Writer, r *statReading) error {
 	if o.json {
 		enc := json.NewEncoder(buf)
 		enc.SetEscapeHTML(false)
@@ -574,10 +641,33 @@ func (o *statOutput) writeReading(buf *bytes.Buffer, r *statReading) error {
 			}
 		}
 	} else {
-		writeStatTable(buf, o.tableRows(r))
-		o.writeHistograms(buf, r)
+		o.writeText(buf, r)
 	}
 	return nil
+}
+
+// Measure column widths across the whole table but retain at most one
+// block of formatted cells. Cross-program sums need all points together.
+func (o *statOutput) writeText(buf *bufio.Writer, r *statReading) {
+	const block = 4096
+	if o.sumProgs || len(r.rows) <= block {
+		writeStatTable(buf, o.tableRows(r))
+		o.writeHistograms(buf, r)
+		return
+	}
+	noPacket := slices.ContainsFunc(r.rows, func(row statRowReading) bool { return row.noPacket != nil })
+	var widths []int
+	for chunk := range slices.Chunk(r.rows, block) {
+		widths = statWidths(widths, o.textRows(chunk, noPacket))
+	}
+	start := 0
+	for chunk := range slices.Chunk(r.rows, block) {
+		writeStatRows(buf, o.textRows(chunk, noPacket)[start:], widths)
+		start = 1
+	}
+	for chunk := range slices.Chunk(r.rows, block) {
+		o.writeHistograms(buf, &statReading{rows: chunk})
+	}
 }
 
 // statTextColumns is the number of left-aligned columns: POINT, PROG, FUNC and
@@ -590,6 +680,10 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 	for _, row := range r.rows {
 		noPacket = noPacket || row.noPacket != nil
 	}
+	return o.textRows(r.rows, noPacket)
+}
+
+func (o *statOutput) textRows(rows []statRowReading, noPacket bool) [][]string {
 	head := []string{"POINT", "PROG", "FUNC", "STATE"}
 	if o.by != "" {
 		head = append(head, o.by)
@@ -613,7 +707,7 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 		head = append(head, "NOPKT", "DELTA")
 	}
 	out := [][]string{head}
-	for _, row := range tableGroups(r.rows, o.sumProgs) {
+	for _, row := range tableGroups(rows, o.sumProgs) {
 		state := row.state
 		if o.sumProgs && state == statSkipped {
 			state += "*"
@@ -676,7 +770,7 @@ func statBucketName(i int) string {
 	}
 }
 
-func (o *statOutput) writeHistograms(buf *bytes.Buffer, r *statReading) {
+func (o *statOutput) writeHistograms(buf *bufio.Writer, r *statReading) {
 	for i, col := range o.columns {
 		if col.form != "hist" {
 			continue
@@ -685,11 +779,11 @@ func (o *statOutput) writeHistograms(buf *bytes.Buffer, r *statReading) {
 			if len(row.columns) == 0 {
 				continue
 			}
-			fmt.Fprintf(buf, "%s  POINT %s", col.name, statIDs(row.points))
+			_, _ = fmt.Fprintf(buf, "%s  POINT %s", col.name, statIDs(row.points))
 			if o.by != "" {
-				fmt.Fprintf(buf, "  %s %s", o.by, statKeyLabel(o.by, row.key))
+				_, _ = fmt.Fprintf(buf, "  %s %s", o.by, statKeyLabel(o.by, row.key))
 			}
-			buf.WriteByte('\n')
+			_ = buf.WriteByte('\n')
 			cells := [][]string{{"RANGE", "TOTAL", "DELTA"}}
 			for j, b := range row.columns[i].Buckets {
 				if b.Total.Sign() != 0 {
@@ -697,7 +791,7 @@ func (o *statOutput) writeHistograms(buf *bytes.Buffer, r *statReading) {
 				}
 			}
 			if len(cells) == 1 {
-				buf.WriteString("  (empty)\n")
+				_, _ = buf.WriteString("  (empty)\n")
 			} else {
 				writeStatTable(buf, cells)
 			}
@@ -742,26 +836,35 @@ func (c *statCount) cells() []string {
 
 // writeStatTable writes rows in columns two spaces apart, the text columns
 // aligned left and the numbers right.
-func writeStatTable(w *bytes.Buffer, rows [][]string) {
-	widths := make([]int, len(rows[0]))
+func writeStatTable(w *bufio.Writer, rows [][]string) {
+	writeStatRows(w, rows, statWidths(nil, rows))
+}
+
+func statWidths(widths []int, rows [][]string) []int {
+	if widths == nil {
+		widths = make([]int, len(rows[0]))
+	}
 	for _, row := range rows {
 		for i, cell := range row {
 			widths[i] = max(widths[i], len(cell))
 		}
 	}
+	return widths
+}
+func writeStatRows(w *bufio.Writer, rows [][]string, widths []int) {
 	for _, row := range rows {
 		for i, cell := range row {
 			if i > 0 {
-				w.WriteString("  ")
+				_, _ = w.WriteString("  ")
 			}
 			pad := strings.Repeat(" ", widths[i]-len(cell))
 			if i < statTextColumns {
-				w.WriteString(cell + pad)
+				_, _ = w.WriteString(cell + pad)
 			} else {
-				w.WriteString(pad + cell)
+				_, _ = w.WriteString(pad + cell)
 			}
 		}
-		w.WriteByte('\n')
+		_ = w.WriteByte('\n')
 	}
 }
 
@@ -906,7 +1009,7 @@ func (o *statOutput) status(st statStatus) error {
 func (req *statRequest) specs() []program.StatSpec {
 	specs := make([]program.StatSpec, 0, len(req.tables))
 	for _, t := range req.tables {
-		spec := program.StatSpec{Columns: t.columnNames(), By: t.by, Field: t.field}
+		spec := program.StatSpec{MaxEntries: t.maxEntries, Columns: t.columnNames(), By: t.by, Field: t.field}
 		for i, c := range t.columns {
 			spec.Forms = append(spec.Forms, c.operation())
 			if c.packet != nil {
@@ -983,6 +1086,9 @@ func (r *observerRun) stat() error {
 		following = r.follower(h, layouts, statProbeFollower{probe, rows}, probe.AttachedTargetIndices, rows)
 	}
 	reader := &statReader{probe: probe, rows: rows, now: time.Now}
+	if slices.ContainsFunc(req.tables, func(t statTableRequest) bool { return t.by != "" }) {
+		reader.readBatch = probe.ReadStats
+	}
 	if slices.ContainsFunc(req.tables, func(t statTableRequest) bool { return strings.HasPrefix(t.by, "@") }) {
 		reader.refreshTags = probe.RefreshStatTags
 	}

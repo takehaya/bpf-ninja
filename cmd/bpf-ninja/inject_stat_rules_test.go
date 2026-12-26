@@ -209,3 +209,31 @@ func TestRuleStatListing(t *testing.T) {
 		}
 	}
 }
+
+func TestRuleStatMaxEntries(t *testing.T) {
+	o, _, err := ruleCounters(t, `[{"program":"p","hook":"h","auto":true,"stat":[{"func":"*","count":"calls by arg:site max_entries 5"}]}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.registerRuleHook("p", "h_map", []int{0}); err != nil {
+		t.Fatal(err)
+	}
+	if got := o.counters[0].req.specs()[0].MaxEntries; got != 5 {
+		t.Fatal(got)
+	}
+	add := func(expr string) error {
+		_, err := o.request(follow.StatRequest{Op: "add", Func: "h_map", Stat: expr})
+		return err
+	}
+	if err := add("calls by arg:site max_entries 005"); err != nil {
+		t.Fatal(err)
+	}
+	for _, expr := range []string{"calls by arg:site max_entries 6", "calls by arg:site"} {
+		if err := add(expr); err == nil || !strings.Contains(err.Error(), "different counter") {
+			t.Errorf("%s: %v", expr, err)
+		}
+	}
+	if err := add("calls by arg:site max_entries 0"); err == nil {
+		t.Fatal("accepted zero")
+	}
+}

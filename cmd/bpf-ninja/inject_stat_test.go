@@ -374,3 +374,54 @@ func TestStatReattachRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestInjectStatSlowRead(t *testing.T) {
+	c, err := newCounter("h", []string{"calls"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &counterOwner{counters: []*ownedCounter{c}}
+	entered, release := make(chan struct{}), make(chan struct{})
+	p := o.point(c, 42, 0)
+	p.readStat = func(int) ([]program.StatSample, error) {
+		select {
+		case <-entered:
+		default:
+			close(entered)
+		}
+		<-release
+		return []program.StatSample{{Calls: []uint64{3}}}, nil
+	}
+	results := make(chan error, 3)
+	read := func() {
+		r, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+		if err == nil && !strings.Contains(r.Output, `"calls":{"total":3}`) {
+			err = fmt.Errorf("missing counts: %s", r.Output)
+		}
+		results <- err
+	}
+	go read()
+	<-entered
+	if !o.mu.TryLock() {
+		close(release)
+		t.Fatal("a held load would block behind a reading")
+	}
+	o.point(c, 43, 0).skip(errors.New("later"))
+	o.mu.Unlock()
+	go read()
+	go read()
+	select {
+	case err := <-results:
+		if err == nil || !strings.Contains(err.Error(), "retry") {
+			t.Errorf("extra read: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("unbounded queue of readers")
+	}
+	close(release)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+}

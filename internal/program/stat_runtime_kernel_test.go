@@ -90,10 +90,10 @@ func TestBpfStatRuntimeConcurrent(t *testing.T) {
 	p := loadStatOrFail(t, []attach.Target{target}, stage, nil)
 	cpus := affinityCPUs(t)
 	var wg sync.WaitGroup
-	const count = StatKeyLimit + 100
+	const count = defaultStatEntries + 100
 	// Leave room for in-flight reservations for the same key. Fill
 	// the last rows in order to make the exact cutoff deterministic.
-	const concurrent = StatKeyLimit - 8
+	const concurrent = defaultStatEntries - 8
 	start, done := make(chan struct{}), make(chan struct{})
 	for i, cpu := range cpus[:min(len(cpus), 4)] {
 		wg.Go(func() {
@@ -163,7 +163,7 @@ func checkRuntimeTotals(t *testing.T, p *Probe, prev map[StatKey]uint64, workers
 	for k, row := range s[0].Keys {
 		n := sumCPUs(row.Calls)
 		all += n
-		if !k.Other && (n != workers || k.Value < 0 || k.Value >= StatKeyLimit || row.Extremes[0].Value != 41-workers) {
+		if !k.Other && (n != workers || k.Value < 0 || k.Value >= defaultStatEntries || row.Extremes[0].Value != 41-workers) {
 			t.Fatalf("key %+v calls %d want %d, min %+v", k, n, workers, row.Extremes[0])
 		}
 		if n < prev[k] || n > 0 && (!row.Extremes[0].Valid || row.Extremes[0].Value < 41-workers || row.Extremes[0].Value > 40) {
@@ -172,7 +172,7 @@ func checkRuntimeTotals(t *testing.T, p *Probe, prev map[StatKey]uint64, workers
 	}
 	other := sumCPUs(s[0].Keys[StatKey{Other: true}].Calls)
 	t.Logf("keys %d other %d calls %d workers %d", len(s[0].Keys)-1, other, all, workers)
-	if all != workers*count || all != sumCPUs(s[1].Calls) || s[0].RecursionMisses != 0 || len(s[0].Keys) != StatKeyLimit+1 || other != workers*(count-StatKeyLimit) {
+	if all != workers*count || all != sumCPUs(s[1].Calls) || s[0].RecursionMisses != 0 || len(s[0].Keys) != defaultStatEntries+1 || other != workers*(count-defaultStatEntries) {
 		t.Fatal("wrong total or limit")
 	}
 }
@@ -210,9 +210,9 @@ func TestBpfStatRuntimeFollower(t *testing.T) {
 	target := followerTarget(t, progID(t, first), "capture_pt")
 	target.Generated = true
 	later := followerTarget(t, progID(t, second), "capture_pt")
-	stage := Stage{Expr: "eth/ipv4/tcp", Stats: []StatSpec{{By: "tcp.dport", Field: statPacketValue(t, 0, "tcp.dport").Expr}, {}}}
+	stage := Stage{Expr: "eth/ipv4/tcp", Stats: []StatSpec{{MaxEntries: 2, By: "tcp.dport", Field: statPacketValue(t, 0, "tcp.dport").Expr}, {}}}
 	p := loadStatOrFail(t, []attach.Target{target}, stage, nil)
-	*p.plan.stat.keyRows = 2
+
 	runTCP(t, first, 1, 80, 80)
 	checkStatKeys(t, p, map[StatKey][]uint64{{Value: 80}: {1}})
 	for i := 1; i <= 2; i++ {
@@ -261,7 +261,7 @@ func TestBpfStatRuntimeInsertFailure(t *testing.T) {
 				t.Fatal("no insertion")
 			}
 			k := StatKey{Other: true}
-			left := int64(statRunKeyLimit)
+			left := int64(defaultStatEntries)
 			if tc.errno != 0 {
 				ins[i] = asm.Mov.Imm32(asm.R0, tc.errno)
 			} else {
@@ -285,8 +285,11 @@ func TestBpfStatRuntimeInsertFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			row := s[0].Keys[k]
-			if sumCPUs(row.Calls) != 3 || sumCPUs(s[1].Calls) != 3 || row.Extremes[0].Value != 64 || *plan.stat.keyRows != left {
-				t.Fatalf("%v left %d", s, *plan.stat.keyRows)
+			if (tc.errno == 0 && s[0].InsertFailures != 0) || (tc.errno != 0 && s[0].InsertFailures != 3) {
+				t.Fatalf("errno %d: reported %d failures", tc.errno, s[0].InsertFailures)
+			}
+			if sumCPUs(row.Calls) != 3 || sumCPUs(s[1].Calls) != 3 || row.Extremes[0].Value != 64 || *plan.stat.tables[0].group.remaining != left {
+				t.Fatalf("%v left %d", s, *plan.stat.tables[0].group.remaining)
 			}
 		})
 	}
@@ -297,22 +300,22 @@ func TestBpfStatRuntimeHistogram(t *testing.T) {
 	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
 	spec := StatSpec{By: "tcp.dport", Field: statPacketValue(t, 0, "tcp.dport").Expr, Columns: []string{"length"}, Forms: []string{"hist"}}
 	p := loadStatOrFail(t, []attach.Target{target}, Stage{Expr: "eth/ipv4/tcp", Stats: []StatSpec{spec, {}}}, nil)
-	for i := range 130 {
+	for i := range 1026 {
 		runTCP(t, target.Program, 1, 80, uint16(i))
 	}
 	s, err := p.ReadStat(0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s[0].Keys) != 129 || sumCPUs(s[1].Calls) != 130 || *p.plan.stat.keyRows != statRunKeyLimit-128 {
-		t.Fatalf("rows %d calls %d remaining %d", len(s[0].Keys), sumCPUs(s[1].Calls), *p.plan.stat.keyRows)
+	if len(s[0].Keys) != 1025 || sumCPUs(s[1].Calls) != 1026 || *p.plan.stat.tables[0].group.remaining != 0 {
+		t.Fatalf("rows %d calls %d remaining %d", len(s[0].Keys), sumCPUs(s[1].Calls), *p.plan.stat.tables[0].group.remaining)
 	}
 	for k, row := range s[0].Keys {
 		n := uint64(1)
 		if k.Other {
 			n = 2
 		}
-		if k.Value >= 128 || sumCPUs(row.Calls) != n || sumCPUs(row.Buckets[0][7]) != n {
+		if k.Value >= 1024 || sumCPUs(row.Calls) != n || sumCPUs(row.Buckets[0][7]) != n {
 			t.Errorf("key %+v: %+v", k, row)
 		}
 	}
@@ -365,5 +368,44 @@ func TestBpfStatCopyFault(t *testing.T) {
 				t.Errorf("IPv4 calls and totals %v, unreadable %v", r.totals(), s.NoPacket)
 			}
 		})
+	}
+}
+
+// Both functions run once per packet. The slot is part of the key,
+// so each port needs two rows in each grouped table.
+func TestBpfStatTableBudgets(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	prog := loadXDPByName(t, multiNoinlineSource("first"), "first")
+	id := progID(t, prog)
+	targets := []attach.Target{followerTarget(t, id, "first"), followerTarget(t, id, "capture_pt")}
+	stage := Stage{Expr: "eth/ipv4/tcp"}
+	for _, n := range []int{2, 4} {
+		stage.Stats = append(stage.Stats, StatSpec{By: "tcp.dport", Field: statPacketValue(t, 0, "tcp.dport").Expr, MaxEntries: n, Columns: []string{"bytes"}})
+	}
+	stage.Stats = append(stage.Stats, StatSpec{})
+	p := loadStatOrFail(t, targets, stage, nil)
+	for _, port := range []uint16{10, 20, 30, 10, 20, 10} {
+		runTCP(t, prog, 1, 80, port)
+	}
+	samples, err := p.ReadStats([]int{1, 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for slot := range 2 {
+		tables := samples[slot]
+		if sumCPUs(tables[2].Calls) != 6 {
+			t.Fatal(tables)
+		}
+		for i, want := range [][]uint64{{3, 0, 3}, {3, 2, 1}} {
+			if tables[i].KeyLimit != 2*(i+1) || len(tables[i].Keys) != i+2 || tables[i].InsertFailures != 0 {
+				t.Fatal(tables[i])
+			}
+			for j, k := range []StatKey{{Value: 10}, {Value: 20}, {Other: true}} {
+				row := tables[i].Keys[k]
+				if sumCPUs(row.Calls) != want[j] || want[j] != 0 && sumCPUs(row.Columns[0]) != 64*want[j] {
+					t.Errorf("slot %d table %d key %+v: %+v", slot, i, k, row)
+				}
+			}
+		}
 	}
 }

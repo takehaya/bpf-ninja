@@ -57,6 +57,7 @@ type Probe struct {
 	EchoRing   *ebpf.Map
 	EchoParams []attach.FuncParamInfo
 
+	statReadMu sync.Mutex // protect map lifetime during readings, independent of follower admission
 	detachOnce sync.Once
 	detachErr  error
 	quiesced   atomic.Bool
@@ -182,6 +183,8 @@ func (p *Probe) Barrier() error {
 
 func (p *Probe) Close() error {
 	p.closeOnce.Do(func() {
+		p.statReadMu.Lock()
+		defer p.statReadMu.Unlock()
 		errs := []error{p.Quiesce()}
 		p.mu.Lock()
 		for _, pr := range p.progs {

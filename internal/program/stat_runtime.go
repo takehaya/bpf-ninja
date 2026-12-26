@@ -17,14 +17,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// One shared array value holds the remaining run budget, a zero row large
-// enough for any table, then each dynamic table's successful insert count
-// and one reservation counter per slot. Only a miss needs this array.
+// One array holds a zero row followed by each dynamic table's remaining
+// capacity, successful insert count and failed allocations. Only misses
+// need the array.
 type runtimeKeys struct {
 	fd       int
 	offset   uint32
 	inserted *int64
-	scanned  int64
+	failures *int64
+
 	width    int
 	protocol string
 }
@@ -47,7 +48,7 @@ func (p *Probe) createKeyState() error {
 	var size uint32
 	for _, st := range run.tables {
 		if st.dynamic() {
-			size = max(size, 8+st.table.ValueSize())
+			size = max(size, st.table.ValueSize())
 		}
 	}
 	if size == 0 {
@@ -56,7 +57,7 @@ func (p *Probe) createKeyState() error {
 	for _, st := range run.tables {
 		if st.dynamic() {
 			st.group.runtime.offset = size
-			size += uint32(run.limit+1) * 8
+			size += 24
 		}
 	}
 	m, err := p.newStatMap(&ebpf.MapSpec{Name: "ninja_key_state", Type: ebpf.Array, KeySize: 4, ValueSize: size, MaxEntries: 1, Flags: unix.BPF_F_MMAPABLE})
@@ -70,13 +71,15 @@ func (p *Probe) createKeyState() error {
 		return fmt.Errorf("mapping key counters: %w", err)
 	}
 	run.keyState = b
-	binary.NativeEndian.PutUint64(b, uint64(*run.keyRows))
-	run.keyRows = (*int64)(unsafe.Pointer(&b[0]))
+
 	for _, st := range run.tables {
 		if st.dynamic() {
 			r := st.group.runtime
 			r.fd = m.FD()
-			r.inserted = (*int64)(unsafe.Pointer(&b[r.offset]))
+			binary.NativeEndian.PutUint64(b[r.offset:], uint64(st.group.limit))
+			st.group.remaining = (*int64)(unsafe.Pointer(&b[r.offset]))
+			r.inserted = (*int64)(unsafe.Pointer(&b[r.offset+8]))
+			r.failures = (*int64)(unsafe.Pointer(&b[r.offset+16]))
 		}
 	}
 	return nil
@@ -87,9 +90,11 @@ func (run *statRun) closeKeyState() error {
 	for _, st := range run.tables {
 		if st.dynamic() {
 			st.group.runtime.inserted = nil
+			st.group.runtime.failures = nil
+			st.group.remaining = nil
 		}
 	}
-	run.keyRows = new(int64)
+
 	return unix.Munmap(run.keyState)
 }
 
@@ -109,48 +114,72 @@ func (g *statGrouping) mapKey(slot int, k StatKey) any {
 	return key
 }
 
-// Keys are inserted with NOEXIST and never removed or replaced. This keeps
-// every NextKey cursor valid. Merge into the per-slot sets, never sum during
-// the walk. Inserts in buckets already visited advance the count beyond the
-// watermark sampled before the walk, forcing another walk on the next read.
-func (st *statTable) discoverKeys() error {
+// BatchLookup visits whole hash buckets. Keys are never deleted. Inserts
+// into a bucket already visited may first appear on the next reading.
+// Check the watermark sampled before the walk and each requested fallback.
+func (st *statTable) readRuntime(index int, samples map[int][]StatSample) error {
 	g := st.group
-	r := g.runtime
-	if r.inserted == nil {
+	if g.runtime.inserted == nil {
 		return errors.New("counter table closed")
 	}
-	n := atomic.LoadInt64(r.inserted)
-	if n == r.scanned {
-		return nil
+	expected := atomic.LoadInt64(g.runtime.inserted)
+	for _, row := range samples {
+		row[index].Dynamic = true
+		row[index].Keys = make(map[StatKey]StatSample, 1+int(expected)/len(samples))
 	}
-	var cursor any
-	var key runtimeKey
-	for i := uint32(0); ; i++ {
-		err := st.table.NextKey(cursor, &key)
-		if errors.Is(err, ebpf.ErrKeyNotExist) {
-			break
+	cpus, err := ebpf.PossibleCPU()
+	if err != nil {
+		return err
+	}
+	size := int(st.table.ValueSize())
+	// All counter values are whole u64s, so the kernel's per-CPU stride
+	// equals ValueSize. Pass the exact buffer size for zero-copy decoding.
+	batch := max(16, min(1024, (1<<20)/(size*cpus), int(expected)+1))
+	keys := make([]runtimeKey, batch)
+	raw := make([]byte, batch*cpus*size)
+	values := make([][]byte, cpus)
+	var cursor ebpf.MapBatchCursor
+	var found int64
+	for {
+		n, err := st.table.BatchLookup(&cursor, keys, raw, nil)
+		if err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
+			return fmt.Errorf("reading counter batch: %w", err)
+		}
+		for j, key := range keys[:n] {
+			if key.Other == 0 {
+				found++
+			}
+			row := samples[int(key.Slot)]
+			if row == nil {
+				continue
+			}
+			k := StatKey{Other: true}
+			if key.Other == 0 {
+				k = g.decodeKey(key)
+			}
+			for cpu := range values {
+				offset := (j*cpus + cpu) * size
+				values[cpu] = raw[offset : offset+size]
+			}
+			sample := st.decodeCounters(values)
+			sample.Signed = row[index].Signed
+			row[index].Keys[k] = sample
 		}
 		if err != nil {
-			return err
+			break
 		}
-		if i >= st.table.MaxEntries() || int(key.Slot) >= len(g.keys) || g.keys[key.Slot] == nil {
-			return errors.New("invalid counter key walk")
-		}
-		cursor = &key
-		if key.Other == 0 {
-			g.keys[key.Slot][g.decodeKey(key)] = true
+		if n == 0 {
+			return errors.New("empty counter batch without end of map")
 		}
 	}
-	total := 0
-	for _, keys := range g.keys {
-		if keys != nil {
-			total += len(keys) - 1
+	if found < expected {
+		return fmt.Errorf("found %d of at least %d counter keys", found, expected)
+	}
+	for slot, row := range samples {
+		if _, ok := row[index].Keys[StatKey{Other: true}]; !ok {
+			return fmt.Errorf("missing other row for slot %d", slot)
 		}
 	}
-	if int64(total) < n {
-		return fmt.Errorf("found %d of at least %d counter keys", total, n)
-	}
-	r.scanned = n
 	return nil
 }
 
@@ -253,7 +282,7 @@ func (g *statGrouping) emitRuntimeLookup(fd, slot int, suffix string) asm.Instru
 		ins = append(ins, g.loadRuntimeKey(slot, other)...)
 		ins = append(ins, lookup...)
 		ins = append(ins, asm.JNE.Imm(asm.R0, 0, found))
-		ins = append(ins, g.insertRuntimeKey(fd, slot, suffix)...)
+		ins = append(ins, g.insertRuntimeKey(fd, suffix)...)
 		// A racing CPU may have won. Re-read on success and on failure.
 		retry := slices.Clone(lookup)
 		retry[0] = retry[0].WithSymbol("stat_retry" + suffix)
@@ -270,27 +299,27 @@ func (g *statGrouping) emitRuntimeLookup(fd, slot int, suffix string) asm.Instru
 	return append(ins, asm.JEq.Imm(asm.R0, 0, "exit"), asm.Mov.Imm(asm.R1, 1).WithSymbol(found), asm.StoreXAdd(asm.R0, asm.R1, asm.DWord))
 }
 
-// Reserve first to bound concurrent inserts. Release both reservations on
-// EEXIST, ENOMEM or recursion failure. Never spin inside a tracing program.
-func (g *statGrouping) insertRuntimeKey(fd, slot int, suffix string) asm.Instructions {
+// Reserve once per table. A miss in a full table needs only a load.
+// Refund a lost race or a failed allocation and retry the lookup in both cases.
+func (g *statGrouping) insertRuntimeKey(fd int, suffix string) asm.Instructions {
 	r := g.runtime
-	local := asm.LoadMapValue(asm.R1, r.fd, r.offset+8*uint32(1+slot))
-	global := asm.LoadMapValue(asm.R1, r.fd, 0)
+	left := asm.LoadMapValue(asm.R1, r.fd, r.offset)
 	fetch := asm.FetchAdd.Mem(asm.R1, asm.R2, asm.DWord, 0)
-	// As for CmpXchg in emitExtreme, set the atomic operation explicitly.
 	fetch.Constant = int64(asm.FetchAdd >> 8)
 	return asm.Instructions{
-		local, asm.LoadMem(asm.R2, asm.R1, 0, asm.DWord), asm.JGE.Imm(asm.R2, int32(g.limit), "stat_other"+suffix),
-		global, asm.LoadMem(asm.R2, asm.R1, 0, asm.DWord), asm.JSLE.Imm(asm.R2, 0, "stat_other"+suffix),
-		asm.Mov.Imm(asm.R2, -1), fetch, asm.JSLE.Imm(asm.R2, 0, "stat_release_run"+suffix),
-		local, asm.Mov.Imm(asm.R2, 1), fetch, asm.JGE.Imm(asm.R2, int32(g.limit), "stat_release_slot"+suffix),
+		left, asm.LoadMem(asm.R2, asm.R1, 0, asm.DWord), asm.JSLE.Imm(asm.R2, 0, "stat_other"+suffix),
+		asm.Mov.Imm(asm.R2, -1), fetch, asm.JSLE.Imm(asm.R2, 0, "stat_refund"+suffix),
 		asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, int32(runtimeKeyBase)),
-		asm.LoadMapValue(asm.R3, r.fd, 8), asm.Mov.Imm(asm.R4, unix.BPF_NOEXIST),
+		asm.LoadMapValue(asm.R3, r.fd, 0), asm.Mov.Imm(asm.R4, unix.BPF_NOEXIST),
 		asm.LoadMapPtr(asm.R1, fd), asm.FnMapUpdateElem.Call(),
-		asm.JNE.Imm(asm.R0, 0, "stat_release_slot"+suffix),
-		asm.LoadMapValue(asm.R1, r.fd, r.offset), asm.Mov.Imm(asm.R2, 1), asm.StoreXAdd(asm.R1, asm.R2, asm.DWord),
+		asm.JNE.Imm(asm.R0, 0, "stat_failed"+suffix),
+		asm.LoadMapValue(asm.R1, r.fd, r.offset+8), asm.Mov.Imm(asm.R2, 1), asm.StoreXAdd(asm.R1, asm.R2, asm.DWord),
 		asm.Ja.Label("stat_retry" + suffix),
-		local.WithSymbol("stat_release_slot" + suffix), asm.Mov.Imm(asm.R2, -1), asm.StoreXAdd(asm.R1, asm.R2, asm.DWord),
-		global.WithSymbol("stat_release_run" + suffix), asm.Mov.Imm(asm.R2, 1), asm.StoreXAdd(asm.R1, asm.R2, asm.DWord),
+		// The low 32 bits carry the errno. The zero-extended XOR is zero
+		// for a lost race and positive for every other failure.
+		asm.Xor.Imm32(asm.R0, -int32(unix.EEXIST)).WithSymbol("stat_failed" + suffix),
+		asm.Neg.Imm(asm.R0, 0), asm.RSh.Imm(asm.R0, 63),
+		asm.LoadMapValue(asm.R1, r.fd, r.offset+16), asm.StoreXAdd(asm.R1, asm.R0, asm.DWord),
+		left.WithSymbol("stat_refund" + suffix), asm.Mov.Imm(asm.R2, 1), asm.StoreXAdd(asm.R1, asm.R2, asm.DWord),
 	}
 }

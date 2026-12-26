@@ -6,12 +6,14 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/urfave/cli/v3"
 
 	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/program"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
@@ -29,9 +31,10 @@ type statColumn struct {
 }
 
 type statTableRequest struct {
-	field   *ast.ArithExpr
-	by      string
-	columns []statColumn
+	maxEntries int
+	field      *ast.ArithExpr
+	by         string
+	columns    []statColumn
 }
 
 // statRequest is what --stat and --interval ask for.
@@ -194,7 +197,19 @@ func parseStat(s string) (*statTableRequest, error) {
 	}
 	r := &statTableRequest{}
 	if grouped {
-		r.by = strings.TrimSpace(s[len(values)+2:])
+		key := strings.Fields(s[len(values)+2:])
+		if len(key) >= 2 && key[1] == "max_entries" {
+			if len(key) != 3 {
+				return nil, fmt.Errorf("expected by KEY max_entries N")
+			}
+			n, err := strconv.ParseUint(key[2], 10, 32)
+			if err != nil || n == 0 || n > program.MaxStatEntries {
+				return nil, fmt.Errorf("max_entries must be a decimal integer from 1 to %d", program.MaxStatEntries)
+			}
+			r.maxEntries = int(n)
+			key = key[:1]
+		}
+		r.by = strings.Join(key, " ")
 		if err := r.parseKey(); err != nil {
 			return nil, err
 		}
@@ -302,6 +317,9 @@ func cutStatBy(s string) (values string, found bool, err error) {
 			}
 		case isIdentByte(s[i]):
 			word := leadingIdent(s[i:])
+			if depth == 0 && word == "max_entries" && strings.TrimSpace(s[:i]) != "" && !strings.HasPrefix(strings.TrimSpace(s[i+len(word):]), "=") {
+				return "", false, fmt.Errorf("max_entries requires by KEY before it")
+			}
 			if depth == 0 && word == "by" {
 				return s[:i], true, nil
 			}

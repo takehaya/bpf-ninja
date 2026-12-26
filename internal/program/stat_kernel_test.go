@@ -661,7 +661,7 @@ func TestBpfStatHistogram(t *testing.T) {
 func TestBpfStatHistogramKeyLimit(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
-	spec := StatSpec{Columns: []string{"length"}, Forms: []string{"hist"}, By: "ipv4.ttl", Field: statPacketValue(t, 0, "ipv4.ttl").Expr}
+	spec := StatSpec{MaxEntries: 128, Columns: []string{"length"}, Forms: []string{"hist"}, By: "ipv4.ttl", Field: statPacketValue(t, 0, "ipv4.ttl").Expr}
 	p := loadStatOrFail(t, []attach.Target{target}, Stage{Expr: "eth/ipv4", Stats: []StatSpec{spec}}, nil)
 	if m := p.plan.stat.tables[0].table; m.MaxEntries() != 129 || m.ValueSize() != 536 {
 		t.Fatal(m)

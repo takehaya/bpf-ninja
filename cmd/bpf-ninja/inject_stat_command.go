@@ -15,7 +15,7 @@ import (
 func counterFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.StringSliceFlag{Name: "func", Usage: "count at this injected hook (repeatable with inject-run)"},
-		&cli.StringSliceFlag{Name: "stat", Usage: "count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len())) by arg:site'. Repeat for separate tables with shared filters. Group by a packet field or integer argument. Sites follow each load. No verdicts, pinned sets or capture"},
+		&cli.StringSliceFlag{Name: "stat", Usage: "count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len())) by arg:site'. Repeat for separate tables with shared filters. Group by a packet field or integer argument. After the key, max_entries N sets the table total across loads (1 to 1000000, default 16384 or 1024 with hist). Each point gets an extra other row. Sites follow each load. No verdicts, pinned sets or capture"},
 		&cli.StringSliceFlag{Name: "arg-filter", Usage: "match a hook argument, e.g. 'site==42' (repeatable)"},
 		&cli.StringFlag{Name: "filter", Usage: "match a Kunai packet filter at the hook"},
 	}
@@ -76,7 +76,7 @@ func sendStatCommand(cmd *cli.Command, req follow.StatRequest) error {
 		_, diagErr := io.WriteString(cmd.Root().ErrWriter, reply.Diagnostic)
 		return errors.Join(outErr, diagErr)
 	}
-	reply, err := (follow.Options{PrintFinal: printReply}).StatCommand(pid, req)
+	reply, err := (follow.Options{PrintFinal: printReply, StatOutput: cmd.Root().Writer}).StatCommand(pid, req)
 	return errors.Join(err, printReply(reply))
 }
 

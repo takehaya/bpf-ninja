@@ -382,3 +382,70 @@ func TestStatReattachPreservesMisses(t *testing.T) {
 		t.Fatalf("slot after reattach: %+v", s)
 	}
 }
+
+func TestStatEntryBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		entries int
+		hist    bool
+		want    int
+	}{
+		{0, false, 16384}, {0, true, 1024}, {1, false, 1}, {50000, true, 50000},
+	} {
+		spec := StatSpec{By: "ipv4.dst", Field: statPacketValue(t, 0, "ipv4.dst").Expr, MaxEntries: tc.entries}
+		if tc.hist {
+			spec.Columns = []string{"h"}
+			spec.Forms = []string{"hist"}
+		}
+		plan := statPlan(t, ebpf.XDP, Stage{Expr: "eth/ipv4", Stats: []StatSpec{spec}})
+		g, err := plan.statGrouping(spec, 0, make([]attach.Target, 3), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := (&statTable{}).mapSpec(3)
+		run := statRun{limit: 3}
+		run.prepareGroup(g, m)
+		if *g.remaining != int64(tc.want) || m.MaxEntries != uint32(tc.want+3) || m.Flags != 0 {
+			t.Fatalf("%+v: %d left, %v", tc, *g.remaining, m)
+		}
+	}
+	plan := statPlan(t, ebpf.XDP, Stage{IsFexit: true})
+	for _, bad := range []StatSpec{{MaxEntries: 1}, {By: "action", MaxEntries: -1}, {By: "action", MaxEntries: MaxStatEntries + 1}} {
+		if _, err := plan.statGrouping(bad, 0, []attach.Target{{}}, nil); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	g, err := plan.statGrouping(StatSpec{By: "action", MaxEntries: MaxStatEntries}, 0, []attach.Target{{}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := (&statTable{}).mapSpec(1)
+	run := statRun{limit: 1}
+	run.prepareGroup(g, m)
+	if m.MaxEntries != 6 {
+		t.Fatalf("fixed set allocated %d rows", m.MaxEntries)
+	}
+}
+
+func TestStatTableMemory(t *testing.T) {
+	m := &ebpf.MapSpec{Name: "table", Type: ebpf.PerCPUHash, MaxEntries: 50001, ValueSize: 8}
+	run := statRun{}
+	size, n, err := run.tableSize(m, 128, 400<<20, 400<<20)
+	if err != nil || n != 51201024 || !strings.Contains(size, "50001 rows x 128 possible CPUs x 8 bytes = 51201024 bytes") {
+		t.Fatal(size, n, err)
+	}
+	if _, _, err := run.tableSize(m, 128, 400<<20, 400<<20); err == nil || !strings.Contains(err.Error(), "quarter of memory") {
+		t.Fatal("ignored preceding table")
+	}
+	for _, tc := range []struct {
+		value        uint32
+		total, avail uint64
+		want         string
+	}{
+		{536, 4 << 30, 4 << 30, "3430468608 bytes"}, {8, 8 << 30, 64 << 20, "half of available memory"}, {8, 8 << 30, 240 << 20, "three quarters of available memory"}, {32769, 1 << 50, 1 << 50, "32768 bytes per CPU"},
+	} {
+		m.ValueSize = tc.value
+		if _, _, err := new(statRun).tableSize(m, 128, tc.total, tc.avail); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}

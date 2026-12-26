@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sync/atomic"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
@@ -48,11 +49,12 @@ func signedValue(e *ast.ArithExpr) bool {
 // StatSpec describes one table. Column indices are local to the table.
 // StatArgs in the target filters numbers columns across all tables.
 type StatSpec struct {
-	Columns []string
-	Forms   []string // empty or "sum" for sums
-	By      string
-	Field   *ast.ArithExpr
-	Values  []StatValue
+	MaxEntries int // key rows across all slots, zero selects the table default
+	Columns    []string
+	Forms      []string // empty or "sum" for sums
+	By         string
+	Field      *ast.ArithExpr
+	Values     []StatValue
 }
 
 type statTable struct {
@@ -89,10 +91,11 @@ type statRun struct {
 	copiesPacket bool // a scratch read can fail even if the prologue cannot exit
 	// next is the slot of the next follower, limit the number of slots.
 	next, limit int
-	keyRows     *int64 // remaining breakdown rows across all tables, excluding other
+	mapBytes    uint64 // maximum per-CPU table storage, summed for the memory check
 
-	keyState []byte // shared with observers that insert keys
-	slots    map[int]*statSlot
+	readBytes uint64 // estimated space for a full reading, including previous values
+	keyState  []byte // shared with observers that insert keys
+	slots     map[int]*statSlot
 }
 
 // statSlot is what the probe knows of one attached target.
@@ -108,14 +111,17 @@ type statSlot struct {
 // CPU.
 type StatSample struct {
 	// With by, Keys holds the per-key counters instead of Calls, Columns and Missing.
-	Keys     map[StatKey]StatSample
-	Dynamic  bool // the observer discovers keys at run time
-	Calls    []uint64
-	Extremes map[int]*StatExtreme
-	Buckets  [][][]uint64 // per column, bucket, CPU
-	Columns  [][]uint64   // in the order of the columns given to LoadStat
-	Missing  [][]uint64   // per column, nil at columns that cannot fail
-	Signed   []bool       // interpret each CPU's change as signed for this column
+	Keys           map[StatKey]StatSample
+	Dynamic        bool  // the observer discovers keys at run time
+	KeyLimit       int   // nonzero if the table cannot hold all keys
+	OnlyOther      bool  // no room for this later slot in this table
+	InsertFailures int64 // failed BPF insertions, excluding races
+	Calls          []uint64
+	Extremes       map[int]*StatExtreme
+	Buckets        [][][]uint64 // per column, bucket, CPU
+	Columns        [][]uint64   // in the order of the columns given to LoadStat
+	Missing        [][]uint64   // per column, nil at columns that cannot fail
+	Signed         []bool       // interpret each CPU's change as signed for this column
 	// NoPacket counts the calls that ended without a packet; nil for a target
 	// where that cannot happen or where such calls are in Calls.
 	NoPacket []uint64
@@ -215,7 +221,7 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 	sites := slices.ContainsFunc(specs, func(s StatSpec) bool { return s.By == "arg:site" })
 	slots := recordSnapshotEntries(targets, following && (!sites || plan.stages[0].InjectedStat))
 	st := &statRun{
-		keyRows: new(int64(statRunKeyLimit)), next: plan.slots, limit: slots, slots: map[int]*statSlot{},
+		next: plan.slots, limit: slots, slots: map[int]*statSlot{},
 		packetFree:   plan.eventsFD == 0 && !readsPacket(plan.comp[0].out),
 		copiesPacket: needsScratch,
 	}
@@ -267,7 +273,7 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 		return err
 	}
 	// Seed all initial targets before any of their observers are bound.
-	warnings, err := st.refreshTags(true)
+	warnings, err := p.refreshTags(true)
 	if err != nil {
 		return err
 	}
@@ -279,13 +285,14 @@ func (p *Probe) createStatTable(st *statTable, number, slots int) error {
 	spec := st.mapSpec(slots)
 	spec.Name = fmt.Sprintf("ninja_table_%d", number)
 	if st.group != nil {
-		if err := p.plan.stat.prepareGroup(st.group, spec); err != nil {
-			return err
-		}
+		p.plan.stat.prepareGroup(st.group, spec)
 	}
-	var err error
-	if st.table, err = p.newStatMap(spec); err != nil {
+	size, err := p.checkStatMemory(spec)
+	if err != nil {
 		return err
+	}
+	if st.table, err = p.newStatMap(spec); err != nil {
+		return fmt.Errorf("%w (%s)", err, size)
 	}
 	st.tableFD = st.table.FD()
 	if slices.Contains(st.forms, "min") && !st.dynamic() {
@@ -794,8 +801,8 @@ func (p *Probe) attachStatFollower(site int, t attach.Target, tf filter.TargetFi
 	if err != nil && reason != "" {
 		err = fmt.Errorf("%s: %w", reason, err)
 	}
-	if limited && err == nil {
-		notes = append(notes, attach.TargetDiagnostic{ProgID: t.ProgID, FuncName: t.FuncName, Reason: StatKeyLimitReached, Detail: "counting only other in grouped tables"})
+	if len(limited) > 0 && err == nil {
+		notes = append(notes, attach.TargetDiagnostic{ProgID: t.ProgID, FuncName: t.FuncName, Reason: StatKeyLimitReached, Detail: fmt.Sprintf("counting only other in tables %v. Increase max_entries after the key", limited)})
 	}
 	return slot, notes, err
 }
@@ -855,6 +862,34 @@ func recursionMisses(observer *ebpf.Program) (uint64, error) {
 // columns, are not read at one instant while the observers run; after Quiesce
 // they agree.
 func (p *Probe) ReadStat(slot int) ([]StatSample, error) {
+	samples, err := p.ReadStats([]int{slot})
+	return samples[slot], err
+}
+
+// ReadStats walks each dynamic table once, even when it spans many loads.
+// Slots are never reused. Only observer metadata needs the follower lock.
+// A concurrent attach writes to a new slot, visible on the next reading.
+func (p *Probe) ReadStats(slots []int) (map[int][]StatSample, error) {
+	p.statReadMu.Lock()
+	defer p.statReadMu.Unlock()
+	run := p.plan.stat
+	samples := make(map[int][]StatSample, len(slots))
+	for _, slot := range slots {
+		row, err := p.statMetadata(slot)
+		if err != nil {
+			return nil, err
+		}
+		samples[slot] = row
+	}
+	for i, st := range run.tables {
+		if err := st.readTable(i, samples); err != nil {
+			return nil, fmt.Errorf("table %d: %w", i+1, err)
+		}
+	}
+	return samples, nil
+}
+
+func (p *Probe) statMetadata(slot int) ([]StatSample, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	run := p.plan.stat
@@ -877,27 +912,46 @@ func (p *Probe) ReadStat(slot int) ([]StatSample, error) {
 		misses += current
 	}
 	samples := make([]StatSample, len(run.tables))
-	for i, t := range run.tables {
-		out, err := t.readSlot(slot, s.signed[i])
-		if err != nil {
-			return nil, fmt.Errorf("table %d: %w", i+1, err)
-		}
-		out.NoPacket, out.RecursionMisses, out.Signed = noPacket, misses, s.signed[i]
-		samples[i] = out
+	for i := range samples {
+		samples[i] = StatSample{NoPacket: noPacket, RecursionMisses: misses, Signed: s.signed[i]}
 	}
 	return samples, nil
+}
+
+func (st *statTable) readTable(i int, samples map[int][]StatSample) error {
+	if st.dynamic() {
+		if err := st.readRuntime(i, samples); err != nil {
+			return err
+		}
+	}
+	for slot, row := range samples {
+		meta := row[i]
+		if !st.dynamic() {
+			out, err := st.readSlot(slot, meta.Signed)
+			if err != nil {
+				return fmt.Errorf("slot %d: %w", slot, err)
+			}
+			out.NoPacket, out.RecursionMisses, out.Signed = meta.NoPacket, meta.RecursionMisses, meta.Signed
+			row[i] = out
+		}
+		if g := st.group; g != nil {
+			row[i].OnlyOther = g.limited[slot]
+			if g.limited[slot] || g.truncated || g.tags != nil && atomic.LoadInt64(g.remaining) == 0 || st.dynamic() && atomic.LoadInt64(g.runtime.inserted) == int64(g.limit) {
+				row[i].KeyLimit = g.limit
+			}
+			if st.dynamic() {
+				row[i].InsertFailures = atomic.LoadInt64(g.runtime.failures)
+			}
+		}
+	}
+	return nil
 }
 
 func (st *statTable) readSlot(slot int, signed []bool) (StatSample, error) {
 	if st.group == nil {
 		return st.readCounters(slot, uint32(slot))
 	}
-	if st.dynamic() {
-		if err := st.discoverKeys(); err != nil {
-			return StatSample{}, err
-		}
-	}
-	out := StatSample{Keys: make(map[StatKey]StatSample), Dynamic: st.dynamic()}
+	out := StatSample{Keys: make(map[StatKey]StatSample, len(st.group.keys[slot]))}
 	for key := range st.group.keys[slot] {
 		row, err := st.readCounters(slot, st.group.mapKey(slot, key))
 		if err != nil {
@@ -910,27 +964,24 @@ func (st *statTable) readSlot(slot int, signed []bool) (StatSample, error) {
 }
 
 func (st *statTable) readCounters(slot int, key any) (StatSample, error) {
-	out := StatSample{Buckets: make([][][]uint64, len(st.columns)), Columns: make([][]uint64, len(st.columns)), Missing: make([][]uint64, len(st.columns))}
 	var values [][]byte
 	if err := st.table.Lookup(key, &values); err != nil {
 		return StatSample{}, fmt.Errorf("reading counter slot %d: %w", slot, err)
 	}
-	for i := range st.columns {
-		if st.lost[i] != 0 {
-			if out.Extremes == nil {
-				out.Extremes = make(map[int]*StatExtreme)
-			}
-			out.Extremes[i] = &StatExtreme{Form: st.form(i)}
+	return st.decodeCounters(values), nil
+}
+
+func (st *statTable) decodeCounters(values [][]byte) StatSample {
+	out := StatSample{Calls: make([]uint64, len(values))}
+	if len(st.columns) == 0 {
+		for cpu, v := range values {
+			out.Calls[cpu] = binary.NativeEndian.Uint64(v)
 		}
-		if st.form(i) == "hist" {
-			out.Buckets[i] = make([][]uint64, HistBuckets)
-			for j := range out.Buckets[i] {
-				out.Buckets[i][j] = make([]uint64, len(values))
-			}
-		}
+		return out
 	}
+	st.initCounters(&out, len(values))
 	for cpu, v := range values {
-		out.Calls = append(out.Calls, binary.NativeEndian.Uint64(v))
+		out.Calls[cpu] = binary.NativeEndian.Uint64(v)
 		for i := range st.columns {
 			if off := st.missing[i]; off != 0 {
 				out.Missing[i] = append(out.Missing[i], binary.NativeEndian.Uint64(v[off:]))
@@ -950,7 +1001,28 @@ func (st *statTable) readCounters(slot int, key any) (StatSample, error) {
 
 		}
 	}
-	return out, nil
+	return out
+}
+
+func (st *statTable) initCounters(out *StatSample, cpus int) {
+	out.Buckets = make([][][]uint64, len(st.columns))
+	out.Columns = make([][]uint64, len(st.columns))
+	out.Missing = make([][]uint64, len(st.columns))
+	for i := range st.columns {
+		if st.lost[i] != 0 {
+			if out.Extremes == nil {
+				out.Extremes = make(map[int]*StatExtreme)
+			}
+			out.Extremes[i] = &StatExtreme{Form: st.form(i)}
+		}
+		if st.form(i) == "hist" {
+			out.Buckets[i] = make([][]uint64, HistBuckets)
+			buckets := make([]uint64, HistBuckets*cpus)
+			for j := range out.Buckets[i] {
+				out.Buckets[i][j] = buckets[j*cpus : (j+1)*cpus]
+			}
+		}
+	}
 }
 
 func (st *statTable) readExtreme(e *StatExtreme, i int, v []byte) {
