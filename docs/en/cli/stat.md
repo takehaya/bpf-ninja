@@ -117,9 +117,7 @@ Index 0 counts zeros. Index k from 1 to 64 counts values from 2^(k−1) up to bu
 Index 65 counts negatives. The final bucket counts add up to `calls - missing`.
 
 Each histogram needs 528 bytes per possible CPU and row.
-With 128 CPUs, 128 keys and `other`, one column uses about 8.3 MiB per point.
-For a table with a histogram, eight-bit fields keep 0 through 127 and status codes keep 0 through −127.
-Extra keys go to `other`.
+A grouped table with one or more histograms defaults to 1,024 key rows in total.
 Following hooks without a key reserves another 1,024 rows, about 66 MiB per histogram on 128 CPUs.
 
 ### Track minimum and maximum values
@@ -209,15 +207,42 @@ Without `-w`, when no column, key or filter reads the packet, these calls are in
 
 ## Split the counts by a key
 
-Write `by` once at the end of `--stat`.
+Write `by` once after the columns in `--stat`.
 The word after `by` names the table key, which splits every column.
 The foreground command follows generated hooks across reloads unless you group by `arg:site` or use `--no-follow`.
 Each new point starts with its own rows for the known keys, including tags from the last set scan.
 
-All grouped tables and points in a foreground run share a limit of 16,384 key rows.
-The kernel allocates rows as needed for followed hooks. Each point has a separate `other` row outside the limit.
-If the next hook's keys no longer fit, that hook counts only in `other` in grouped tables.
-A notice appears once per affected program. Existing rows stay in use.
+Use `max_entries N` after the key to choose how many key rows the table can hold.
+For example, count calls by destination and keep up to 50,000 rows.
+
+```bash
+sudo bpf-ninja -i eth0 --stat 'calls by ipv4.dst max_entries 50000' 'eth/ipv4'
+```
+
+- Use a decimal integer from 1 to 1,000,000. Without `by`, omit `max_entries`.
+- Each `--stat` has its own map and limit. The default is 16,384 rows, or 1,024 if any column uses `hist`.
+- All functions, programs and later versions in that map share the rows.
+  The same destination at two points uses two rows. Each point gets an extra `other` row.
+- When the table fills, new keys go to `other`. Existing keys keep their rows and the totals still include every match.
+  If the known keys of a later version do not fit, that version counts only in `other` in the affected table.
+
+Check stderr for a notice. To keep more keys, start the counter again with a larger `max_entries`.
+
+### Estimate memory
+
+Count the rows including `other`, multiply by the number of possible CPUs, then multiply by the value size.
+For the example above with one point and 128 possible CPUs, the counts use 50,001 × 128 × 8 = 51,201,024 bytes (about 49 MiB).
+Adding `hist(pkt_len())` raises the value size from 8 to 536 bytes and the total to about 3.2 GiB.
+Hash storage and the memory used to read, sort and print the rows are extra.
+
+The kernel preallocates the map for a fixed set of points. Known key sets such as verdicts use only the rows they need.
+When following hooks, the kernel allocates hash entries as needed. The estimate includes space for later points.
+
+bpf-ninja checks the maximum size before creating the map and reports large allocations on stderr.
+It rejects a value over 32 KiB per CPU or tables estimated to need over a quarter of memory, including visible cgroup limits.
+It also checks available memory for the map and a full reading.
+
+### Group by verdict or call position
 
 ```bash
 sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action'
@@ -241,7 +266,7 @@ POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS
 
 For each attached point, `(all)` sums the key rows and `other`.
 Only keys with calls appear, plus `other` even at zero.
-It includes unknown verdicts and keys beyond the limit of 1,024 per point, or 128 for a table with a histogram.
+The `other` row includes unknown verdicts and keys beyond the table limit.
 Only `(all)` carries `RMISS`, `NOPKT` and the follow gap counts.
 
 ### Group by an argument or a packet field
@@ -257,7 +282,7 @@ sudo bpf-ninja -p 42 --func rec_pols --stat 'calls by arg:value->port'
 
 - `arg:status.ret` reads the result passed to the generated hook, available at entry.
   The table names known errors, including `-17 (EEXIST)` and `-524 (ENOTSUPP)`.
-  It groups 0, −1 through −133 and −524 separately, or just 0 through −127 with a histogram.
+  It groups 0, −1 through −133 and −524 separately while space allows.
   Remaining results go to `other`.
 - At a [call hook](../inject-call-and-capture.md), `arg:ret` uses the result width and sign in the hook's BTF tags.
   For a signed result, a key matching a known negative errno appears as `-22 (EINVAL)` in the table and `{"value":-22,"name":"EINVAL"}` in JSON.
@@ -277,8 +302,11 @@ After `(all)`, these rows appear in descending order of total calls, with ties i
 The first keys to get rows keep them, even if a later key occurs more often.
 
 If the last row is already reserved or allocation fails, the call goes to `other` when the key is still absent.
-Once the table is full, a new key costs a failed lookup, one or two capacity checks and a lookup of `other`. The observer skips insertion.
+Once the table is full, a new key costs a failed lookup, one capacity check and a lookup of `other`. The observer skips insertion.
 A key inserted during a reading may first appear in the next one.
+
+Counting continues while bpf-ninja reads and prints rows. A slow reading can skip interval ticks.
+For a large table, increase `--interval` or use `--interval 0` for a single final reading.
 
 ### Group by a set's tag
 
@@ -589,10 +617,11 @@ The status is now `incomplete`.
 
 ### Limits for a running loader
 
-- Each combination of hook name and program type has 16,384 key rows across all its tables and loads, excluding `other`.
-  Each table allows 1,024 keys per point, or 128 with a histogram.
-  When the known keys for a new point do not fit, all its grouped tables count only in `other`, preserving totals.
-  Each read identifies the affected program and hook on stderr.
+- Each table for a hook name and program type has its own [key row limit](#split-the-counts-by-a-key) across loads.
+  Write `max_entries N` after the key in `--stat`, in a rule's `count`, or with `stat add`.
+  For example, use `"count": "calls by arg:site max_entries 50000"`.
+- The reader receives large tables in chunks. One read can wait behind another.
+  If both are busy, retry when one finishes. New loads can attach while a reading is in progress.
 - For each combination of hook name and program type, the loader allows up to 1,025 points, including failed attachments.
   Further loads get no row. Check `follow_over_limit` and the `incomplete` status.
 - One `inject-run` accepts 32 tables across all hooks, including those waiting for a match.
@@ -622,7 +651,7 @@ sudo bpf-ninja stat del ninja_sessions_miss
 - Existing programs start counting at attachment. Earlier calls are outside the count.
   Read with `stat` to check each attachment.
 - Repeating the same request preserves the count and the rules it covers.
-  To change the tables, their order, columns or filters, delete the counter first.
+  To change `max_entries`, the tables, their order, columns or filters, delete the counter first.
   Adding it again starts at zero with new point numbers and covers all rules.
 - `del` stops both new keys and increments, then waits for calls in progress.
   It prints the last counts before detaching the observers for that hook.
