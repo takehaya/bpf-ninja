@@ -57,10 +57,12 @@ type StatSpec struct {
 
 type statTable struct {
 	// columns names the sums after the call count.
-	columns []string
-	forms   []string
-	offsets []int16
-	group   *statGrouping
+	columns        []string
+	forms          []string
+	offsets        []int16
+	lost, negative []int16
+	initial        [][]byte
+	group          *statGrouping
 	// args describes which columns sum arguments. The offsets, widths and
 	// signs themselves come from each target, including later loads.
 	args                  map[int]filter.StatArg
@@ -103,18 +105,34 @@ type statSlot struct {
 // CPU.
 type StatSample struct {
 	// With by, Keys holds the per-key counters instead of Calls, Columns and Missing.
-	Keys    map[StatKey]StatSample
-	Calls   []uint64
-	Buckets [][][]uint64 // per column, bucket, CPU
-	Columns [][]uint64   // in the order of the columns given to LoadStat
-	Missing [][]uint64   // per column, nil at columns that cannot fail
-	Signed  []bool       // interpret each CPU's change as signed for this column
+	Keys     map[StatKey]StatSample
+	Calls    []uint64
+	Extremes map[int]*StatExtreme
+	Buckets  [][][]uint64 // per column, bucket, CPU
+	Columns  [][]uint64   // in the order of the columns given to LoadStat
+	Missing  [][]uint64   // per column, nil at columns that cannot fail
+	Signed   []bool       // interpret each CPU's change as signed for this column
 	// NoPacket counts the calls that ended without a packet; nil for a target
 	// where that cannot happen or where such calls are in Calls.
 	NoPacket []uint64
 	// RecursionMisses counts the calls the kernel did not pass to the
 	// observer because it was already running on that CPU.
 	RecursionMisses uint64
+}
+
+// StatExtreme is a cumulative minimum or maximum, already combined
+// across CPUs. A missing value is distinct from zero and MaxUint64.
+type StatExtreme struct {
+	Form           string
+	Value          uint64
+	Valid          bool
+	Lost, Negative []uint64
+}
+
+func (e *StatExtreme) observe(v uint64) {
+	if !e.Valid || e.Form == "min" && v < e.Value || e.Form == "max" && v > e.Value {
+		e.Value, e.Valid = v, true
+	}
 }
 
 // LoadStat attaches observers that count the calls of each target that match
@@ -248,10 +266,39 @@ func (p *Probe) createStatTable(st *statTable, number, slots int) error {
 		return err
 	}
 	st.tableFD = st.table.FD()
+	if slices.Contains(st.forms, "min") {
+		cpus, err := ebpf.PossibleCPU()
+		if err != nil {
+			return err
+		}
+		row := make([]byte, spec.ValueSize)
+		for i, f := range st.forms {
+			if f == "min" {
+				binary.NativeEndian.PutUint64(row[st.offsets[i]:], ^uint64(0))
+			}
+		}
+		st.initial = make([][]byte, cpus)
+		for cpu := range st.initial {
+			st.initial[cpu] = row
+		}
+	}
 	if st.group != nil {
 		return st.seed()
 	}
+	for slot := range p.plan.slots {
+		if err := st.initSlot(slot); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// Initialize an array slot exactly once, before the observer can run.
+func (st *statTable) initSlot(slot int) error {
+	if st.initial == nil {
+		return nil
+	}
+	return st.table.Update(uint32(slot), st.initial, ebpf.UpdateAny)
 }
 
 // All tables share a single packet prologue and quiescence barrier.
@@ -330,6 +377,7 @@ func (st *statTable) mapSpec(slots int) *ebpf.MapSpec {
 	add("calls", 1)
 	st.offsets = make([]int16, len(st.columns))
 	st.missing = make([]int16, len(st.columns))
+	st.lost, st.negative = make([]int16, len(st.columns)), make([]int16, len(st.columns))
 	for i, name := range st.columns {
 		n := uint32(1)
 		if st.form(i) == "hist" {
@@ -340,6 +388,10 @@ func (st *statTable) mapSpec(slots int) *ebpf.MapSpec {
 	for i, name := range st.columns {
 		if st.packets[i] || st.args[i].Param.Deref {
 			st.missing[i] = add(name+"_missing", 1)
+		}
+		if st.form(i) == "min" || st.form(i) == "max" {
+			st.lost[i] = add(name+"_lost", 1)
+			st.negative[i] = add(name+"_negative", 1)
 		}
 	}
 	return &ebpf.MapSpec{Type: ebpf.PerCPUArray, KeySize: 4, ValueSize: value.Size, MaxEntries: uint32(slots), Key: u32, Value: value}
@@ -494,10 +546,40 @@ func (st *statTable) emitPacketValue(v StatValue, j int) asm.Instructions {
 }
 
 func (st *statTable) emitValue(i int, base, src asm.Register, signed bool) asm.Instructions {
+	if st.form(i) == "min" || st.form(i) == "max" {
+		return st.emitExtreme(i, base, src, signed)
+	}
 	if st.form(i) == "hist" {
 		return emitHistogram(base, src, st.offsets[i], signed)
 	}
 	return asm.Instructions{statAdd(base, src, st.offsets[i])}
+}
+
+// CMPXCHG compares against R0 and replaces it with the previous word.
+// Preserve the map pointer in R5 and the length in R1 across all attempts.
+func (st *statTable) emitExtreme(i int, base, src asm.Register, signed bool) asm.Instructions {
+	done := fmt.Sprintf("stat_done_%d%s", i, st.suffix)
+	off := st.offsets[i]
+	ins := asm.Instructions{asm.Mov.Reg(asm.R5, base), asm.Mov.Reg(asm.R2, src)}
+	if signed {
+		nonnegative := asm.JSGE.Imm(asm.R2, 0, "")
+		nonnegative.Offset = 3
+		ins = append(ins, nonnegative, asm.Mov.Imm(asm.R3, 1), statAdd(asm.R5, asm.R3, st.negative[i]), asm.Ja.Label(done))
+	}
+	ins = append(ins, asm.LoadMem(asm.R0, asm.R5, off, asm.DWord))
+	skip := asm.JGE
+	if st.form(i) == "max" {
+		skip = asm.JLE
+	}
+	cas := asm.CmpXchg.Mem(asm.R5, asm.R2, asm.DWord, off)
+	// cilium/ebpf v0.22 otherwise marshals a plain atomic add.
+	cas.Constant = int64(asm.CmpXchg >> 8)
+	for range 4 {
+		ins = append(ins, skip.Reg(asm.R2, asm.R0, done), asm.Mov.Reg(asm.R3, asm.R0), cas, asm.JEq.Reg(asm.R0, asm.R3, done))
+	}
+	// Even a failed exchange can reveal that another writer won with a
+	// better value. Only count a loss if the candidate still matters.
+	return append(ins, skip.Reg(asm.R2, asm.R0, done), asm.Mov.Imm(asm.R3, 1), statAdd(asm.R5, asm.R3, st.lost[i]), asm.Mov.Reg(asm.R0, asm.R5).WithSymbol(done))
 }
 
 // Compute bits.Len64 without branching on every bit group. For a group
@@ -597,6 +679,11 @@ func (p *Probe) AttachStatFollower(t attach.Target, tf filter.TargetFilters) (in
 	}
 	slot := st.next
 	st.next++
+	for _, table := range st.tables {
+		if err := table.initSlot(slot); err != nil {
+			return slot, nil, fmt.Errorf("initializing counter slot %d: %w", slot, err)
+		}
+	}
 	notes, reason, err := p.attachTarget(p.plan, slot, slot, slot, t, tf, nil)
 	if err != nil && reason != "" {
 		err = fmt.Errorf("%s: %w", reason, err)
@@ -714,6 +801,12 @@ func (st *statTable) readCounters(slot int, key any) (StatSample, error) {
 		return StatSample{}, fmt.Errorf("reading counter slot %d: %w", slot, err)
 	}
 	for i := range st.columns {
+		if st.lost[i] != 0 {
+			if out.Extremes == nil {
+				out.Extremes = make(map[int]*StatExtreme)
+			}
+			out.Extremes[i] = &StatExtreme{Form: st.form(i)}
+		}
 		if st.form(i) == "hist" {
 			out.Buckets[i] = make([][]uint64, HistBuckets)
 			for j := range out.Buckets[i] {
@@ -724,6 +817,13 @@ func (st *statTable) readCounters(slot int, key any) (StatSample, error) {
 	for cpu, v := range values {
 		out.Calls = append(out.Calls, binary.NativeEndian.Uint64(v))
 		for i := range st.columns {
+			if off := st.missing[i]; off != 0 {
+				out.Missing[i] = append(out.Missing[i], binary.NativeEndian.Uint64(v[off:]))
+			}
+			if e := out.Extremes[i]; e != nil {
+				st.readExtreme(e, i, v)
+				continue
+			}
 			data := v[st.offsets[i]:]
 			if out.Buckets[i] != nil {
 				for j, b := range out.Buckets[i] {
@@ -732,12 +832,24 @@ func (st *statTable) readCounters(slot int, key any) (StatSample, error) {
 			} else {
 				out.Columns[i] = append(out.Columns[i], binary.NativeEndian.Uint64(data))
 			}
-			if off := st.missing[i]; off != 0 {
-				out.Missing[i] = append(out.Missing[i], binary.NativeEndian.Uint64(v[off:]))
-			}
+
 		}
 	}
 	return out, nil
+}
+
+func (st *statTable) readExtreme(e *StatExtreme, i int, v []byte) {
+	lost := binary.NativeEndian.Uint64(v[st.lost[i]:])
+	neg := binary.NativeEndian.Uint64(v[st.negative[i]:])
+	e.Lost = append(e.Lost, lost)
+	e.Negative = append(e.Negative, neg)
+	absent := lost + neg
+	if off := st.missing[i]; off != 0 {
+		absent += binary.NativeEndian.Uint64(v[off:])
+	}
+	if binary.NativeEndian.Uint64(v) > absent {
+		e.observe(binary.NativeEndian.Uint64(v[st.offsets[i]:]))
+	}
 }
 
 // StatTableHasBTF reports whether the kernel accepted the table's types, so

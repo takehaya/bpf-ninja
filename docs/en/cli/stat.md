@@ -101,6 +101,22 @@ For a table with a histogram, eight-bit fields keep 0 through 127 and status cod
 Extra keys go to `other`.
 Following hooks without a key reserves another 1,024 rows, about 66 MiB per histogram on 128 CPUs.
 
+### Track minimum and maximum values
+
+```bash
+sudo bpf-ninja -i eth0 --stat '(lo=min(ipv4.ttl), hi=max(ipv4.ttl))' 'eth/ipv4'
+```
+
+`min` and `max` use the same expressions as `sum`.
+They show the smallest and largest nonnegative values since attachment, with no interval delta.
+The table shows a dash and JSON omits `total` until there is a value.
+The same rules apply across keys and with `--sum-progs`.
+
+- Unreadable values increment `missing`. Negative results go into `lo_negative` or `hi_negative` (`negative` in JSON).
+- If four attempts to update an extreme fail, `lo_lost` or `hi_lost` increases (`lost_updates` in JSON).
+  The minimum may be too high or the maximum too low. This also makes the final status `incomplete`.
+- These counts have totals and changes. Neither a negative value nor a lost update increases `missing`.
+
 ### Sum packet expressions
 
 To count IPv4 payload bytes, subtract the header length in bytes from the IPv4 total length.
@@ -147,7 +163,7 @@ Only the affected sum omits the value and increments its missing count, such as 
 For the mean of the readable values, divide the sum by `calls - missing` when that number is positive.
 
 The change on each CPU between readings must fit in a signed 64-bit integer for signed arguments or an unsigned 64-bit integer otherwise.
-Overflow in that interval is undetectable, so bpf-ninja warns when you select a 64-bit argument.
+Overflow in that interval is undetectable, so bpf-ninja warns when you sum a 64-bit argument.
 With `--interval 0`, the interval spans the entire run.
 
 ## Know what one count means
@@ -251,7 +267,7 @@ Functions with the same name in two programs have two rows.
 
 `-` stands for a value that does not exist, such as every `DELTA` of the first table.
 While the observers run, the counts of a table are not read at one instant, so `CALLS` and `bytes` can differ by the calls in progress.
-The last table is read after the observers were detached and is exact.
+The last reading follows detachment. Check the final status for missed calls and lost updates.
 
 To add the rows of functions with the same name across programs, use `--sum-progs`.
 The table lists their point numbers and program IDs and shows the worst state.

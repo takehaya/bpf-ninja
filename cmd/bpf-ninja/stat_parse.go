@@ -259,15 +259,18 @@ func parseStatColumns(values string) ([]statColumn, error) {
 		if err != nil {
 			return nil, err
 		}
-		if seen[c.name] {
-			return nil, fmt.Errorf("two columns are named %s; name one of them with NAME=sum(...)", c.name)
-		}
-		seen[c.name] = true
+		names := []string{c.name}
 		if c.canMiss() {
-			if seen[c.name+"_missing"] {
-				return nil, fmt.Errorf("two columns are named %s_missing; name one with NAME=sum(...)", c.name)
+			names = append(names, c.name+"_missing")
+		}
+		if c.extreme() {
+			names = append(names, c.name+"_lost", c.name+"_negative")
+		}
+		for _, name := range names {
+			if seen[name] {
+				return nil, fmt.Errorf("two columns are named %s; name one of them with NAME=", name)
 			}
-			seen[c.name+"_missing"] = true
+			seen[name] = true
 		}
 		if c.name != "calls" {
 			columns = append(columns, c)
@@ -368,12 +371,10 @@ func parseStatColumn(item string) (statColumn, error) {
 		return statColumn{name: "calls"}, nil
 	case form == "bytes":
 		return statColumn{name: "bytes", expr: statPktLen}, nil
-	case word == "min" || word == "max":
-		return statColumn{}, fmt.Errorf("%s(...) is not supported yet; use calls, bytes or sum(...)", word)
 	case strings.HasPrefix(form, "arg:"):
 		return statColumn{}, fmt.Errorf("put arg: inside a sum, as in sum(arg:site)")
-	case word != "sum" && word != "hist" || !called || !strings.HasSuffix(arg, ")"):
-		return statColumn{}, fmt.Errorf("unknown column %q; use calls, bytes or sum(...)", item)
+	case word != "sum" && word != "hist" && word != "min" && word != "max" || !called || !strings.HasSuffix(arg, ")"):
+		return statColumn{}, fmt.Errorf("unknown column %q; use calls, bytes, sum, hist, min or max", item)
 	}
 	expr := strings.TrimSpace(strings.TrimSuffix(arg, ")"))
 	if name == "" {
@@ -422,6 +423,8 @@ func (c statColumn) operation() string {
 	}
 	return c.form
 }
+
+func (c statColumn) extreme() bool { return c.form == "min" || c.form == "max" }
 
 func (c statColumn) canMiss() bool { return c.packet != nil || strings.ContainsAny(c.arg, "[>") }
 

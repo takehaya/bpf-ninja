@@ -75,10 +75,11 @@ func (r *statRow) followed() bool { return r.follower || r.state == statFollow }
 // change of each CPU is taken modulo 2^64 and added up without a limit, so the
 // total stays right when one CPU's count wraps.
 type statCounter struct {
-	buckets      []statCounter
-	signed       bool
-	last         []uint64
-	total, delta big.Int
+	buckets        []statCounter
+	negative, lost *statCounter
+	signed         bool
+	last           []uint64
+	total, delta   big.Int
 }
 
 // update takes the next reading, one value per CPU.
@@ -112,7 +113,8 @@ type statRows struct {
 	rows []*statRow
 	// overLimit counts the functions of later programs that found no free
 	// slot. They have no row.
-	overLimit int
+	overLimit   int
+	lostUpdates bool
 }
 
 func (s *statRows) addLocked(r *statRow) *statRow {
@@ -286,9 +288,12 @@ type statRowReading struct {
 // statCount is a total and its change since the reading before, nil without
 // one. Totals can exceed 64 bits.
 type statCount struct {
-	Total   *big.Int     `json:"total,omitempty"`
-	Buckets []*statCount `json:"buckets,omitempty"`
-	Delta   *big.Int     `json:"delta,omitempty"`
+	Total       *big.Int     `json:"total,omitempty"`
+	Buckets     []*statCount `json:"buckets,omitempty"`
+	extreme     string
+	Negative    *statCount `json:"negative,omitempty"`
+	LostUpdates *statCount `json:"lost_updates,omitempty"`
+	Delta       *big.Int   `json:"delta,omitempty"`
 }
 
 // statReader reads the rows' counters from the probe.
@@ -344,6 +349,12 @@ func (rd *statReader) read() (*statReading, error) {
 		out.interval = out.at.Sub(rd.lastAt)
 	}
 	rd.lastAt = out.at
+	rd.collect(out, rows, shown, samples)
+	return out, nil
+}
+
+// Commit a complete reading only after every table and point was read.
+func (rd *statReader) collect(out *statReading, rows []*statRow, shown []statRow, samples [][]program.StatSample) {
 	for table := 0; table <= len(rd.rows.more); table++ {
 		var readings []statRowReading
 		for i, r := range rows {
@@ -359,6 +370,9 @@ func (rd *statReader) read() (*statReading, error) {
 			if sample.Keys != nil {
 				keys = r.breakdown(&point, sample.Keys, out.hasPrev)
 			}
+			if slices.ContainsFunc(point.columns, func(c *statCount) bool { return c.LostUpdates != nil && c.LostUpdates.Total.Sign() > 0 }) {
+				rd.rows.lostUpdates = true
+			}
 			readings = append(readings, point)
 			readings = append(readings, keys...)
 		}
@@ -368,7 +382,6 @@ func (rd *statReader) read() (*statReading, error) {
 			out.more = append(out.more, readings)
 		}
 	}
-	return out, nil
 }
 
 // take adds a sample to the row's counters and returns what to show. seen
@@ -412,12 +425,25 @@ func (c *statCounter) histogram(buckets [][]uint64, prev bool) *statCount {
 	return result
 }
 
+func (c *statCounter) extreme(e *program.StatExtreme, prev bool) *statCount {
+	if c.lost == nil {
+		c.lost, c.negative = &statCounter{}, &statCounter{}
+	}
+	out := &statCount{extreme: e.Form, Negative: c.negative.count(e.Negative, prev), LostUpdates: c.lost.count(e.Lost, prev)}
+	if e.Valid {
+		out.Total = new(big.Int).SetUint64(e.Value)
+	}
+	return out
+}
+
 func (r *statRow) takeValues(out *statRowReading, sample program.StatSample, hasPrev bool) {
 	out.calls = r.calls.count(sample.Calls, hasPrev)
 	for i := range r.columns {
 		r.columns[i].signed = sample.Signed != nil && sample.Signed[i]
 		var col *statCount
-		if sample.Buckets != nil && sample.Buckets[i] != nil {
+		if e := sample.Extremes[i]; e != nil {
+			col = r.columns[i].extreme(e, hasPrev)
+		} else if sample.Buckets != nil && sample.Buckets[i] != nil {
 			col = r.columns[i].histogram(sample.Buckets[i], hasPrev)
 		} else {
 			col = r.columns[i].count(sample.Columns[i], hasPrev)
@@ -547,7 +573,9 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 	}
 	head = append(head, "CALLS", "DELTA")
 	for _, c := range o.columns {
-		if c.form != "hist" {
+		if c.extreme() {
+			head = append(head, c.name, c.name+"_negative", "DELTA", c.name+"_lost", "DELTA")
+		} else if c.form != "hist" {
 			head = append(head, c.name, "DELTA")
 		}
 		if c.canMiss() {
@@ -594,7 +622,15 @@ func (o *statOutput) appendValues(cells []string, row statGroup) []string {
 				miss = row.missing[i]
 			}
 		}
-		if col.form != "hist" {
+		if col.extreme() {
+			var neg, lost *statCount
+			if c != nil {
+				neg, lost = c.Negative, c.LostUpdates
+			}
+			cells = append(cells, c.cells()[0])
+			cells = append(cells, neg.cells()...)
+			cells = append(cells, lost.cells()...)
+		} else if col.form != "hist" {
 			cells = append(cells, c.cells()...)
 		}
 		if col.canMiss() {
@@ -665,7 +701,7 @@ func statKeyLabel(by string, k *program.StatKey) string {
 // not.
 func (c *statCount) cells() []string {
 	out := []string{"-", "-"}
-	if c != nil {
+	if c != nil && c.Total != nil {
 		out[0] = c.Total.String()
 		if c.Delta != nil {
 			out[1] = c.Delta.String()
@@ -783,7 +819,7 @@ func (s *statRows) finalStatus(follow *followStats, readErr error) statStatus {
 		st.recursionMisses.Add(st.recursionMisses, &r.misses.total)
 		replaced = replaced || r.state == statReplaced
 	}
-	st.complete = readErr == nil && !replaced && s.overLimit == 0 && st.recursionMisses.Sign() == 0 &&
+	st.complete = readErr == nil && !s.lostUpdates && !replaced && s.overLimit == 0 && st.recursionMisses.Sign() == 0 &&
 		(follow == nil || follow.gaps.Load() == 0)
 	return st
 }

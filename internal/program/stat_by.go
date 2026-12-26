@@ -166,7 +166,7 @@ func (g *statGrouping) configure(spec *ebpf.MapSpec) {
 
 func (st *statTable) insert(slot int, k StatKey) error {
 	// cilium/ebpf pads a short per-CPU slice with zeros. Never reset a live row.
-	if err := st.table.Update(k.words(slot), [][]byte{}, ebpf.UpdateNoExist); err != nil {
+	if err := st.table.Update(k.words(slot), st.initial, ebpf.UpdateNoExist); err != nil {
 		return fmt.Errorf("adding counter key %v in slot %d: %w", k, slot, err)
 	}
 	return nil

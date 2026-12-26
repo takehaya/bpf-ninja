@@ -18,6 +18,13 @@ func addStatCounts(a, b *statCount) *statCount {
 	if b == nil {
 		return a
 	}
+	if a.extreme != "" {
+		total := a.Total
+		if total == nil || b.Total != nil && (a.extreme == "min" && b.Total.Cmp(total) < 0 || a.extreme == "max" && b.Total.Cmp(total) > 0) {
+			total = b.Total
+		}
+		return &statCount{extreme: a.extreme, Total: total, LostUpdates: addStatCounts(a.LostUpdates, b.LostUpdates), Negative: addStatCounts(a.Negative, b.Negative)}
+	}
 	if a.Buckets != nil {
 		c := &statCount{Buckets: make([]*statCount, len(a.Buckets))}
 		for i, bucket := range a.Buckets {

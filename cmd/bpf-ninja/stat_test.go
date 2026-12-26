@@ -719,3 +719,48 @@ func TestStatHistogramOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestStatExtremeOutput(t *testing.T) {
+	req, err := parseStat("(lo=min(arg:key[0]),hi=max(pkt_len()))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols := req.columns
+	rows := &statRows{columns: cols, stderr: io.Discard}
+	p := newFakeStatProbe(1, 3)
+	for i, v := range []uint64{0, 21, 15} {
+		rows.addLocked(&statRow{state: statNoFollow, funcName: "f", slot: i})
+		p.samples[i] = program.StatSample{Calls: []uint64{3}, Missing: [][]uint64{{0}, nil}, Extremes: map[int]*program.StatExtreme{
+			0: {Form: "min", Value: v, Valid: i != 0, Negative: []uint64{1}, Lost: []uint64{0}},
+			1: {Form: "max", Value: v, Valid: i != 0, Negative: []uint64{0}, Lost: []uint64{0}},
+		}}
+	}
+	rd := statReader{probe: p, rows: rows, now: clock()}
+	o := statOutput{columns: cols, sumProgs: true, number: 1}
+	if _, err := rd.read(); err != nil {
+		t.Fatal(err)
+	}
+	if !rows.finalStatus(nil, nil).complete {
+		t.Fatal("negatives made run incomplete")
+	}
+	p.samples[0].Extremes[0].Lost = []uint64{2}
+	r, err := rd.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows.finalStatus(nil, nil).complete {
+		t.Fatal("lost updates went unreported")
+	}
+	if got := strings.Join(o.tableRows(r)[1], " "); got != "1,2,3 0,0,0 f nofollow 9 0 15 3 0 2 2 0 0 21 0 0 0 0 0 0" {
+		t.Error(got)
+	}
+	line := o.jsonRow(r, r.rows[0])
+	v := (*line.Values)[0]
+	if v.Total != nil || v.Delta != nil || v.LostUpdates.Delta.Int64() != 2 || v.Missing.Total.Sign() != 0 {
+		t.Fatal(v)
+	}
+	b, err := json.Marshal(v)
+	if err != nil || !strings.Contains(string(b), `"lost_updates":{"total":2,"delta":2}`) {
+		t.Errorf("%s %v", b, err)
+	}
+}
