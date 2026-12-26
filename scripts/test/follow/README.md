@@ -2,8 +2,8 @@
 
 A loader runs under `inject-run`, sends numbered packets through an XDP
 program with `BPF_PROG_TEST_RUN`, and replaces the program while they flow.
-A capture started at the first generation's `ninja_policies` hook has to deal
-with the second generation. The scenario never attaches to an interface.
+A capture, or a counting run (`--stat`), started at the first generation's
+`ninja_policies` hook has to deal with the second generation. The scenario never attaches to an interface.
 
 Build static binaries and BPF objects on the development host:
 
@@ -34,6 +34,9 @@ packet's IPv4 ID, and
 | `polling` | same program | in its own network namespace, `--arg-filter 'value->port!=0'` | every generation 1 packet and the last packet are in the pcap, on one interface, none twice; one `FOLLOW GAP reason=late` for generation 2; status `incomplete`; `follow_attached=1 follow_gaps=1` |
 | `unresolved` | `struct pol` without `port` | `--arg-filter 'value->port!=0'` | exactly the generation 1 packets are in the pcap; one `FOLLOW GAP reason=filter_unresolved`; status `incomplete`; `follow_attached=0 follow_gaps=1` |
 | `contended` | same program | two captures of the same hook | generation 2 has exactly one tracing link; one capture has `follow_attached=1 follow_held=1 follow_gaps=0` and status `complete`; the other reports one `FOLLOW GAP reason=observed_by_other`, has `follow_attached=0 follow_held=0 follow_gaps=1`, and ends `incomplete` |
+| `stat-held` | same program | `--stat '(calls, bytes)'`, `--arg-filter 'value->port!=0'` | each generation has a `follow` row with exactly the calls and bytes the loader sent on it; status `complete`; `follow_attached=1 follow_held=1 follow_gaps=0` |
+| `stat-polling` | same program | the same in its own network namespace | the row of generation 1 is exact and has no gap; the row of generation 2 has one gap and at most the calls sent on it; status `incomplete`; `follow_attached=1 follow_held=0 follow_gaps=1` |
+| `stat-contended` | same program | two counting runs of the same hook | generation 2 has exactly one tracing link; one run counts both generations exactly and ends `complete`; the other has a `skipped` row with `observed_by_other` for generation 2 and ends `incomplete` |
 
 In the `held` case the capture is subscribed to `inject-run`, which keeps the
 loader's load stopped until the capture has attached to generation 2, while

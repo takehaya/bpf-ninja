@@ -356,7 +356,7 @@ class FollowScenarioTests(unittest.TestCase):
             self.stdin = kwargs.get("stdin")
             stdout = None if len(calls) == 1 else output
             if stdout is None and len(calls) > 1:
-                stdout = "PASS cases=4\n" if status == 0 else "scenario failed\n"
+                stdout = "PASS cases=7\n" if status == 0 else "scenario failed\n"
             return subprocess.CompletedProcess(command, 0 if len(calls) == 1 else status, stdout=stdout)
 
         with mock.patch.object(module.subprocess, "run", fake_run), \
