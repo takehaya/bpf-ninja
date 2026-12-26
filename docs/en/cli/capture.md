@@ -238,7 +238,8 @@ sudo bpf-ninja -i ens2f0 --prog-name upf_dl_v4 --prog-name upf_dl_v6 \
 
 With `--json`, bpf-ninja writes the results of `--list-progs`, `--list-funcs` and `--list-params` to stdout as JSON.
 When you pass `--list-progs` and `--list-funcs` together, each program in the reachable tree also lists its BTF functions.
-In an entry or exit capture, `--json` without one of these lists is an error.
+With `--stat`, `--json` prints the counts as [JSON Lines](stat.md#print-json-lines).
+In an entry or exit capture, `--json` without one of these flags is an error.
 
 ```bash
 # The reachable tree as JSON

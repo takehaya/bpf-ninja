@@ -250,7 +250,8 @@ sudo bpf-ninja -i ens2f0 --prog-name upf_dl_v4 --prog-name upf_dl_v6 \
 
 `--json` を付けると、`--list-progs`、`--list-funcs`、`--list-params` の結果を JSON 形式で stdout に出力します。
 `--list-progs` と `--list-funcs` を同時に渡すと、到達ツリーの各プログラムに BTF 関数の一覧が付きます。
-entry と exit のキャプチャで、これらの一覧を指定せずに `--json` を指定するとエラーになります。
+`--stat` と併用すると、数を [JSON Lines](stat.md#json-lines-で出力する) で出力します。
+entry と exit のキャプチャで、これらのどれも指定せずに `--json` を指定するとエラーになります。
 
 ```bash
 # 到達ツリーを JSON で

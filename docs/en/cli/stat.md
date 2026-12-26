@@ -1,0 +1,201 @@
+# Count calls and bytes
+
+`--stat` counts the calls that match a filter, and their bytes, instead of capturing packets.
+The counts are kept in a BPF map in the kernel, so no packet is copied or written.
+Use it when you need the numbers and not the packets: how often a lookup hits or misses, or how many bytes a program drops.
+Targets and filters are the same as for a capture; see [Choose the capture point and the target](capture.md).
+
+## Try the smallest example
+
+```bash
+# Count the TCP packets to port 443 and their bytes at the entry of the XDP program
+sudo bpf-ninja -i eth0 --stat '(calls, bytes)' "eth/ipv4/tcp[dport==443]"
+```
+
+bpf-ninja prints a table on stdout every second and once more when you stop it with Ctrl-C.
+
+```
+POINT  PROG  FUNC      STATE     CALLS  DELTA    bytes  DELTA  RMISS  DELTA
+1      42    xdp_main  nofollow   5021      -  4110222      -      0      -
+
+POINT  PROG  FUNC      STATE     CALLS  DELTA    bytes    DELTA  RMISS  DELTA
+1      42    xdp_main  nofollow   9804   4783  8020118  3909896      0      0
+```
+
+Notices, warnings and the final status go to stderr.
+
+```
+stat: point 1: prog 42 func xdp_main: not following reloads; if the program is replaced, counting stops
+stat status=complete recursion_misses=0
+```
+
+Two more common uses:
+
+```bash
+# Count the packets and bytes the program drops, and print them only at the end
+sudo bpf-ninja -i eth0 --mode exit --stat '(calls, bytes)' --interval 0 \
+  "eth where action == XDP_DROP"
+
+# Count the hits and misses of a map lookup at two hooks added by inject-run
+sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat calls
+```
+
+## Choose what to count
+
+The value of `--stat` is one column, or several columns in parentheses.
+Quote it so that the shell leaves the parentheses alone.
+
+| Column | What it counts |
+|---|---|
+| `calls` | The matching calls. It is always counted, also when you do not write it |
+| `bytes` | The sum of the packet lengths of the matching calls. It is short for `sum(pkt_len())` |
+| `sum(pkt_len())` | The same sum, in a column named `sum_pkt_len` |
+| `NAME=sum(pkt_len())` | The same sum, in a column named `NAME` |
+
+- One `--stat` makes one table, and a run takes one `--stat`. Put several columns in its parentheses.
+- A name consists of letters, digits and `_`, and does not start with a digit.
+  `calls`, `bytes` and names that end in `_missing` or `_lost` are reserved.
+- `--interval N` prints the counts every `N` seconds. The default is 1. With 0, bpf-ninja prints them only at the end.
+- `--stat` takes one `--mode`, `entry` or `exit`. It cannot be combined with `--mode xdp`.
+- It cannot be combined with the flags that shape a capture: `-w`, `-c`, `--emit`, `--record`, `--snaplen`, `--raw-dump`, `--split-by-tag`, `--max-bytes`, `--null-output`, `--arg-echo` and `--dump-asm`.
+- A filter with a `capture` clause is refused, because no packet is captured.
+
+With `--stat calls` and a filter that reads nothing from the packet, bpf-ninja uses a smaller observer that does not look at the packet at all.
+
+## Know what one count means
+
+The unit is one matching call of the target function, not one packet.
+
+- One packet can call a hook several times, for example when a program looks up two maps or loops. At a hook, `bytes` adds the packet length once per call, so it is not the traffic volume.
+- At the entry or exit of a program, one call handles one packet. A GSO or GRO packet that the kernel passes on as one `sk_buff` is one call.
+- `pkt_len()` is the length from the first byte a filter can read at that hook. At a hook that starts at the IP header, the Ethernet header is not included.
+- With `--mode exit`, the length is the one after the program changed the packet.
+- At a multi-buffer XDP program, the length covers only the linear part of the packet.
+- `--tc-vlan-reinsert` adds 4 bytes for each VLAN tag it puts back. With this flag, `bytes` is not available at a static tc function whose context the kernel does not type.
+
+### Calls without a packet
+
+Some hook kinds, such as `sock-ops`, also run without a packet.
+When a column or the filter reads the packet, these calls cannot be judged.
+They are not in `CALLS`; bpf-ninja counts them in the extra column `NOPKT`.
+With `--stat calls` and no filter on the packet, they are ordinary calls and are in `CALLS`.
+A call of a static function whose context could not be read is also counted in `NOPKT`.
+
+## Read the table
+
+Each pair of a program and a function is one observation point and has one row.
+Functions with the same name in two programs have two rows.
+
+| Column | Meaning |
+|---|---|
+| `POINT` | Number of the row. It is given out in order and never used again in the same run |
+| `PROG`, `FUNC` | ID of the program and name of the function |
+| `STATE` | Whether the row is counting; see the next section |
+| `CALLS` and the named columns | Totals since the observer was attached |
+| `RMISS` | Calls the kernel did not pass to the observer (`recursion_misses`) |
+| `GAPS`, `GAP_MS` | Follow gaps of this function and their length in milliseconds. Shown only when the run follows a hook |
+| `NOPKT` | Calls without a packet. Shown only where they can occur |
+| `DELTA` | Change of the column to its left since the previous table |
+
+`-` stands for a value that does not exist, such as every `DELTA` of the first table.
+While the observers run, the counts of a table are not read at one instant, so `CALLS` and `bytes` can differ by the calls in progress.
+The last table is read after the observers were detached and is exact.
+
+## Follow a program across reloads
+
+`STATE` says what a row covers.
+
+| State | Meaning |
+|---|---|
+| `follow` | The function is a hook generated by `inject-run`. Later programs with the same hook are counted too, each in a row of its own |
+| `nofollow` | The observer is attached to this program only. If the program is replaced, the count stands still |
+| `replaced` | Only with `-i` without `--prog-name`: the interface now runs another XDP program, so the row no longer counts its traffic |
+| `skipped` | The observer could not be attached. The row has no counts; stderr and `--json` give the reason |
+
+New states may be added in later versions.
+
+After two hooks of program 42 were loaded again as program 57, the table looks like this:
+
+```
+POINT  PROG  FUNC                 STATE    CALLS  DELTA  RMISS  DELTA  GAPS  DELTA  GAP_MS
+1      42    ninja_sessions       follow  118000      0      0      0     0      0       0
+2      42    ninja_sessions_miss  follow     312      0      0      0     0      0       0
+3      57    ninja_sessions       follow   30000   5021      0      0     1      0      23
+4      57    ninja_sessions_miss  follow      75     12      0      0     1      0      23
+```
+
+- The rows of a new program appear together, once every one of its hooks was attached or refused.
+- stderr then says `now also counting prog 57`. The rows of program 42 stay; nothing tells whether that program still runs somewhere.
+- If another observer is on the new program, none of its hooks is counted and all of its rows are `skipped`.
+- Hooks are followed as in a capture, with the same reasons for a gap; see [Follow a hook across reloads](../inject-hook-capture.md#follow-a-hook-across-reloads). `--no-follow` counts only the programs named at the start.
+
+## Judge whether the counts are complete
+
+The run ends with a status line on stderr.
+A run that follows a hook adds the follow fields of a [capture status](../../capture-lifecycle.md).
+
+```
+stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow_gaps=2 follow_gap_ms=46
+```
+
+The status is `incomplete` when at least one of these holds:
+
+- `recursion_misses` is not 0. The kernel skips an observer that is already running on the same CPU.
+- There was a follow gap: a later program ran, or may have run, without the observer.
+- A row is `replaced`.
+- More programs were loaded than can be followed. The line then has `follow_over_limit=N`, the number of functions left out.
+- The last reading failed. Only then, or when the output cannot be written, is the exit code 1; otherwise an `incomplete` run ends with 0.
+
+The true number of matching calls is at least `calls` and at most `calls + recursion_misses`.
+This range does not include the calls in `NOPKT`, and it says nothing about the sums.
+
+A reading that fails while the run goes on is left out with a warning, and the next one covers the longer time.
+
+## Print JSON Lines
+
+With `--json`, stdout has only JSON, one object per line.
+Every reading prints one `stat` line per row, and the run ends with one `status` line.
+
+```json
+{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":9804,"delta":4783},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":8020118,"delta":3909896,"missing":{"total":0,"delta":0}}],"recursion_misses":{"total":0,"delta":0}}
+{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":2,"prog_id":43,"func":"classify","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"classify\": observer_load_failed: ..."}
+{"type":"status","status":"complete","recursion_misses":0}
+```
+
+| Field of a `stat` line | Meaning |
+|---|---|
+| `time` | Time of the reading, in UTC |
+| `interval_ms` | Milliseconds since the previous reading. Missing in the first one |
+| `point`, `prog_id`, `func`, `state` | The columns `POINT`, `PROG`, `FUNC` and `STATE` |
+| `slot` | Key of the row in the BPF map `ninja_table_1`, as `bpftool map dump` shows it |
+| `mode` | `entry` or `exit` |
+| `skip_reason` | Why the row is `skipped` |
+| `calls` | Matching calls |
+| `values` | The other columns, in the order you wrote them; an empty list with `calls` alone |
+| `no_packet` | Calls without a packet. Missing where they cannot occur |
+| `recursion_misses` | The column `RMISS` |
+| `follow_gaps`, `follow_gap_ms` | The columns `GAPS` and `GAP_MS`, for a followed function. For a `skipped` row the time ends at the report, so the unobserved time is longer |
+
+### Read the values
+
+- `calls`, `no_packet`, `recursion_misses` and the follow fields are objects with `total` and `delta`. `delta` is missing in the first reading.
+- An element of `values` has the same two fields, and `name`, `form` (`sum`) and `expr`, the summed expression. `missing` counts the calls whose value could not be read; for `pkt_len()` it is always 0.
+- A `skipped` row has no `slot`, `calls`, `values`, `no_packet` or `recursion_misses`.
+- The `status` line has `status` and `recursion_misses`. When the run followed a hook, it also has `follow_attached`, `follow_held`, `follow_gaps` and `follow_gap_ms`. `follow_over_limit` is there only when it is not 0.
+
+### What stays the same
+
+- The names and meanings of these fields do not change. Later versions only add fields and values of `state`, so ignore what you do not know.
+- `interval_ms` and `delta` are there only when the same output has an earlier reading.
+- A row is printed while the run holds its observer, and once more with the final values after the observer was detached.
+- `point` is unique in one run. `slot` may be used again for another row in later versions, and nothing else about the map is promised.
+- Numbers are written in decimal and can exceed 2^53. Read them with a parser that keeps large integers.
+
+## Know the limits
+
+- A run entered through a tail call passes neither the entry nor the exit observer of the called program, so it is not counted there. Count it at an `entry` hook of `inject-run`; see [Observe program entry and failed tail calls](../inject-call-and-capture.md#observe-program-entry-and-failed-tail-calls).
+- When another tool attaches to or detaches from the same function, calls running at that moment can skip the exit observer. `recursion_misses` does not show them.
+- The rows of replaced programs stay in the output, and their programs and maps stay loaded until the run ends. Restart a long run from time to time if programs are reloaded often.
+- A run follows at most 1,024 functions of later programs. Functions beyond that are not counted and have no row.
+- Counts start at 0 in every run. The map is freed when the run ends.
+- On kernels 7.0 to 7.2.5, bpf-ninja does not attach to a function of a program that uses tail calls when another tracing program is already attached to it. The row is `skipped`; with a single target the run stops. See [Check the combinations that cannot be used](gated-capture.md#check-the-combinations-that-cannot-be-used).

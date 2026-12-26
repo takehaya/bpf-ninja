@@ -1,0 +1,201 @@
+# 呼び出しとバイト数を数える
+
+`--stat` を付けると、パケットを取得する代わりに、フィルタに一致した呼び出しの回数とバイト数を数えます。
+数はカーネル内の BPF map に加算し、パケットのコピーや書き出しは行いません。
+lookup の hit と miss の回数や、破棄したパケットのバイト数のように、パケットの中身は要らず数だけを知りたいときに使います。
+target とフィルタの指定はキャプチャと同じです。[観測点と対象を選ぶ](capture.md) を参照してください。
+
+## 最小の例を試す
+
+```bash
+# XDP プログラムの入口で、宛先ポートが 443 の TCP パケットの数とバイト数を数える
+sudo bpf-ninja -i eth0 --stat '(calls, bytes)' "eth/ipv4/tcp[dport==443]"
+```
+
+表を 1 秒ごとに stdout へ出し、Ctrl-C で止めたときに最後の表を出します。
+
+```
+POINT  PROG  FUNC      STATE     CALLS  DELTA    bytes  DELTA  RMISS  DELTA
+1      42    xdp_main  nofollow   5021      -  4110222      -      0      -
+
+POINT  PROG  FUNC      STATE     CALLS  DELTA    bytes    DELTA  RMISS  DELTA
+1      42    xdp_main  nofollow   9804   4783  8020118  3909896      0      0
+```
+
+通知、警告、終了時の status は stderr に出ます。
+
+```
+stat: point 1: prog 42 func xdp_main: not following reloads; if the program is replaced, counting stops
+stat status=complete recursion_misses=0
+```
+
+ほかによく使う形は次の 2 つです。
+
+```bash
+# プログラムが破棄したパケットの数とバイト数を数え、終了時にだけ表示する
+sudo bpf-ninja -i eth0 --mode exit --stat '(calls, bytes)' --interval 0 \
+  "eth where action == XDP_DROP"
+
+# inject-run で追加した 2 つの hook で、map の lookup の hit と miss を数える
+sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat calls
+```
+
+## 数えるものを選ぶ
+
+`--stat` には、列を 1 つ、または丸括弧で囲んだ複数の列を渡します。
+丸括弧をシェルに解釈させないよう、引用符で囲んでください。
+
+| 列 | 数えるもの |
+|---|---|
+| `calls` | 一致した呼び出しの回数です。書かなくても必ず数えます |
+| `bytes` | 一致した呼び出しのパケット長の合計です。`sum(pkt_len())` の短い書き方です |
+| `sum(pkt_len())` | 同じ合計を `sum_pkt_len` という名前の列に入れます |
+| `名前=sum(pkt_len())` | 同じ合計を、指定した名前の列に入れます |
+
+- 1 つの `--stat` が 1 つの表になります。`--stat` は 1 回だけ指定できるので、複数の列は丸括弧の中に並べてください。
+- 名前に使えるのは英数字と `_` で、数字からは始められません。
+  `calls`、`bytes` と、`_missing` または `_lost` で終わる名前は使えません。
+- `--interval N` は、`N` 秒ごとに数を表示します。既定は 1 です。0 では終了時にだけ表示します。
+- `--mode` は `entry` か `exit` を 1 つだけ指定できます。`--mode xdp` とは併用できません。
+- キャプチャの方法や出力を決める指定とは併用できません。`-w`、`-c`、`--emit`、`--record`、`--snaplen`、`--raw-dump`、`--split-by-tag`、`--max-bytes`、`--null-output`、`--arg-echo`、`--dump-asm` が該当します。
+- `capture` 句のあるフィルタは、パケットを取得しないためエラーになります。
+
+`--stat calls` で、フィルタもパケットを読まないときは、パケットをまったく参照しない軽い observer を使います。
+
+## 1 回の数え方を知る
+
+数える単位は、target の関数の呼び出し 1 回です。パケット 1 個ではありません。
+
+- 1 個のパケットが hook を何回も呼ぶことがあります。プログラムが map を 2 つ引く場合やループする場合です。hook の `bytes` は呼び出しのたびにパケット長を足すため、通信量とは一致しません。
+- プログラムの入口と出口では、1 回の呼び出しが 1 個のパケットを処理します。カーネルが 1 つの `sk_buff` にまとめた GSO や GRO のパケットは 1 回と数えます。
+- `pkt_len()` は、その hook のフィルタが読める先頭からの長さです。IP ヘッダーから始まる hook では Ethernet ヘッダーを含みません。
+- `--mode exit` では、プログラムがパケットを変更した後の長さになります。
+- multi-buffer の XDP プログラムでは、パケットの先頭の連続した部分だけの長さになります。
+- `--tc-vlan-reinsert` を付けると、戻した VLAN タグ 1 つにつき 4 バイトを足します。このとき、カーネルがコンテキストの型を失う static な tc 関数では `bytes` を使えません。
+
+### パケットのない呼び出し
+
+`sock-ops` のように、パケットがなくても呼ばれる種類の hook があります。
+列かフィルタがパケットを読む場合、そのような呼び出しは一致したかどうかを判定できません。
+`CALLS` には入れず、`NOPKT` という列で別に数えます。
+`--stat calls` でフィルタもパケットを読まない場合は、通常の呼び出しとして `CALLS` に入ります。
+static な関数の呼び出しでコンテキストを読み取れなかったときも `NOPKT` に入ります。
+
+## 表を読む
+
+プログラムと関数の組が 1 つの観測点で、それぞれに 1 行を使います。
+2 つのプログラムに同じ名前の関数があれば、2 行になります。
+
+| 列 | 意味 |
+|---|---|
+| `POINT` | 行の番号です。順に割り当て、同じ実行の中では使い回しません |
+| `PROG`、`FUNC` | プログラムの ID と関数名です |
+| `STATE` | 行の状態です。次の節で説明します |
+| `CALLS` と名前の付いた列 | observer を付けてからの累計です |
+| `RMISS` | カーネルが observer を動かさなかった呼び出しの回数 (`recursion_misses`) です |
+| `GAPS`、`GAP_MS` | その関数を追えなかった回数と、その時間（ミリ秒）です。hook を追う実行にだけあります |
+| `NOPKT` | パケットのない呼び出しの回数です。起こりうるときだけ表示します |
+| `DELTA` | 左隣の列の、前の表からの増分です |
+
+`-` は値がないことを表します。最初の表の `DELTA` はすべて `-` です。
+observer が動いている間は、表の数を同じ瞬間に読めません。そのため、`CALLS` と `bytes` は処理中の呼び出しの分だけずれることがあります。
+最後の表は observer を外してから読むので、正確な値になります。
+
+## reload 後のプログラムを数える
+
+`STATE` は、その行が何を数えているかを表します。
+
+| 状態 | 意味 |
+|---|---|
+| `follow` | `inject-run` が生成した hook です。後からロードされた、同じ hook を持つプログラムも、それぞれ別の行で数えます |
+| `nofollow` | このプログラムだけに observer が付いています。プログラムが置き換わると数は増えなくなります |
+| `replaced` | `--prog-name` なしで `-i` を指定したときだけの状態です。インターフェースの XDP プログラムが別のものに替わり、この行では通信を数えられなくなりました |
+| `skipped` | observer を付けられませんでした。数はなく、理由は stderr と `--json` に出ます |
+
+状態の種類は、今後のバージョンで増えることがあります。
+
+プログラム 42 の 2 つの hook が、プログラム 57 としてロードし直されると、表は次のようになります。
+
+```
+POINT  PROG  FUNC                 STATE    CALLS  DELTA  RMISS  DELTA  GAPS  DELTA  GAP_MS
+1      42    ninja_sessions       follow  118000      0      0      0     0      0       0
+2      42    ninja_sessions_miss  follow     312      0      0      0     0      0       0
+3      57    ninja_sessions       follow   30000   5021      0      0     1      0      23
+4      57    ninja_sessions_miss  follow      75     12      0      0     1      0      23
+```
+
+- 新しいプログラムの行は、すべての hook に observer を付け終えるか、付けられないと決まってから、まとめて現れます。
+- このとき stderr に `now also counting prog 57` と出ます。プログラム 42 の行は残ります。そのプログラムがまだ動いているかどうかは表示しません。
+- 新しいプログラムに別の observer が付いていると、どの hook も数えません。行はすべて `skipped` になります。
+- hook の追い方と追えなかった理由は、キャプチャと同じです。[reload 後のプログラムを追う](../inject-hook-capture.md#reload-後のプログラムを追う) を参照してください。`--no-follow` を付けると、開始時に指定したプログラムだけを数えます。
+
+## 数がそろっているかを確かめる
+
+終了時に status の行を stderr に出します。
+hook を追う実行では、[capture status](../capture-lifecycle.md) と同じ follow のフィールドが付きます。
+
+```
+stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow_gaps=2 follow_gap_ms=46
+```
+
+次のどれかに当てはまると、status は `incomplete` になります。
+
+- `recursion_misses` が 0 ではありません。同じ CPU ですでに動いている observer を、カーネルは重ねて動かしません。
+- 追えなかった期間があります。後からロードされたプログラムが、observer のない状態で動いたか、動いた可能性があります。
+- `replaced` の行があります。
+- 追える数を超えるプログラムがロードされました。このときは `follow_over_limit=N` が付き、数えなかった関数の数を示します。
+- 最後の読み取りに失敗しました。終了コードが 1 になるのは、この場合と出力を書き込めない場合だけです。それ以外は `incomplete` でも 0 で終わります。
+
+一致した呼び出しの本当の回数は、`calls` 以上、`calls + recursion_misses` 以下です。
+この範囲に `NOPKT` の呼び出しは含みません。合計の列については、このような範囲を示せません。
+
+途中の読み取りに失敗すると、その回は表示せずに警告を出し、次の回が長い間隔の分を示します。
+
+## JSON Lines で出力する
+
+`--json` を付けると、stdout には 1 行に 1 つの JSON だけを出力します。
+読み取るたびに行ごとの `stat` を出し、最後に `status` を 1 行出します。
+
+```json
+{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":9804,"delta":4783},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":8020118,"delta":3909896,"missing":{"total":0,"delta":0}}],"recursion_misses":{"total":0,"delta":0}}
+{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":2,"prog_id":43,"func":"classify","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"classify\": observer_load_failed: ..."}
+{"type":"status","status":"complete","recursion_misses":0}
+```
+
+| `stat` のフィールド | 意味 |
+|---|---|
+| `time` | 読み取った時刻 (UTC) です |
+| `interval_ms` | 前の読み取りからの時間（ミリ秒）です。最初の読み取りにはありません |
+| `point`、`prog_id`、`func`、`state` | 表の `POINT`、`PROG`、`FUNC`、`STATE` と同じです |
+| `slot` | BPF map `ninja_table_1` でのこの行のキーです。`bpftool map dump` の表示と対応します |
+| `mode` | `entry` か `exit` です |
+| `skip_reason` | `skipped` になった理由です |
+| `calls` | 一致した呼び出しの回数です |
+| `values` | そのほかの列を、書いた順に並べたものです。`calls` だけのときは空の配列です |
+| `no_packet` | パケットのない呼び出しの回数です。起こりえないときはありません |
+| `recursion_misses` | 表の `RMISS` と同じです |
+| `follow_gaps`、`follow_gap_ms` | 追っている関数の `GAPS` と `GAP_MS` です。`skipped` の行の時間は報告した時点までなので、実際に観測していない時間はこれより長くなります |
+
+### 値を読む
+
+- `calls`、`no_packet`、`recursion_misses`、follow の 2 つのフィールドは、`total` と `delta` を持つオブジェクトです。最初の読み取りに `delta` はありません。
+- `values` の要素には、同じ 2 つのフィールドのほかに、`name`、`form` (`sum`)、合計した式の `expr` があります。`missing` は値を読めなかった呼び出しの回数で、`pkt_len()` では常に 0 です。
+- `skipped` の行には、`slot`、`calls`、`values`、`no_packet`、`recursion_misses` がありません。
+- `status` の行には `status` と `recursion_misses` があります。hook を追った実行では `follow_attached`、`follow_held`、`follow_gaps`、`follow_gap_ms` も付きます。`follow_over_limit` は 0 でないときだけ付きます。
+
+### 変わらないこと
+
+- フィールドの名前と意味は変えません。今後のバージョンではフィールドと `state` の値を足すだけなので、知らないものは無視してください。
+- `interval_ms` と `delta` があるのは、同じ出力に前の読み取りがあるときだけです。
+- 行を出すのは observer を付けている間と、外した後の最後の 1 回だけです。
+- `point` は 1 回の実行の中で重複しません。`slot` は、今後のバージョンで別の行に使い回すことがあります。map について、このほかの約束はありません。
+- 数は 10 進数で書き、2^53 を超えることがあります。大きな整数を正確に扱えるパーサーで読んでください。
+
+## 制限を知る
+
+- tail call で入った実行では、呼ばれたプログラムの入口と出口の observer が動かないため、そこでは数えられません。`inject-run` の `entry` の hook で数えてください。[プログラムの入口と呼び出しの観測](../inject-call-and-capture.md) で説明しています。
+- ほかのツールが同じ関数に attach または detach すると、そのとき実行中の呼び出しで出口の observer が動かないことがあります。`recursion_misses` には表れません。
+- 置き換えられたプログラムの行は出力に残り、プログラムと map も終了までロードされたままです。reload が多い環境で長く動かすときは、ときどき再起動してください。
+- 後からロードされたプログラムで追えるのは、1,024 個の関数までです。それを超えた関数は数えず、行もありません。
+- 数は実行のたびに 0 から始まります。map は終了時に解放されます。
+- カーネル 7.0 から 7.2.5 では、tail call を使うプログラムの関数に別の tracing プログラムが付いていると、observer を付けません。行は `skipped` になり、target が 1 つだけなら実行を中止します。[使えない組み合わせを確かめる](gated-capture.md#使えない組み合わせを確かめる) を参照してください。
