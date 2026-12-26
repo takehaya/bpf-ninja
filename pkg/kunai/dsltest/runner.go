@@ -166,11 +166,15 @@ func loadFromOutput(t *testing.T, dslExpr string, out codegen.Output, action int
 		t.Fatalf("create scratch map: %v", err)
 	}
 
+	size := keyValueSize
+	if n := len(out.Values.Offsets); n > 0 {
+		size += 8 * (1 + n) // presence mask and results after the set key
+	}
 	keys, err := ebpf.NewMap(&ebpf.MapSpec{
 		Name:       "dslt_key",
 		Type:       ebpf.Array,
 		KeySize:    4,
-		ValueSize:  keyValueSize,
+		ValueSize:  uint32(size),
 		MaxEntries: 1,
 	})
 	if err != nil {
@@ -246,20 +250,27 @@ func (r *Runner) Match(t *testing.T, pkt []byte) bool {
 // region is zeroed before the filter, so bytes no predicate wrote read 0.
 func (r *Runner) MatchKey(t *testing.T, pkt []byte) (bool, [keyRegionSize]byte) {
 	t.Helper()
+	matched, value := r.matchOutput(t, pkt)
 	var region [keyRegionSize]byte
-	if err := r.keyMap.Put(uint32(0), make([]byte, keyValueSize)); err != nil {
+	copy(region[:], value[:keyRegionSize])
+	return matched, region
+}
+
+// matchOutput returns the set key, reached flag and any requested values.
+func (r *Runner) matchOutput(t *testing.T, pkt []byte) (bool, []byte) {
+	t.Helper()
+	value := make([]byte, r.keyMap.ValueSize())
+	if err := r.keyMap.Put(uint32(0), value); err != nil {
 		t.Fatalf("reset key map: %v", err)
 	}
 	matched := r.Match(t, pkt)
-	value := make([]byte, keyValueSize)
 	if err := r.keyMap.Lookup(uint32(0), &value); err != nil {
 		t.Fatalf("read key map: %v", err)
 	}
 	if value[keyReachedField] != 1 {
 		t.Fatalf("%q: the filter did not reach filter_result", r.expr)
 	}
-	copy(region[:], value[:keyRegionSize])
-	return matched, region
+	return matched, value
 }
 
 // SetKey cuts set's key out of a region MatchKey returned: the bytes the
@@ -338,6 +349,11 @@ func buildXDPWrapper(filterOut codegen.Output, scratchFD, keyFD int, action int3
 		stackArgsPtr = int16(-48)
 	)
 
+	// For value tests copy exactly the prefix the tracing host would.
+	scan := scratchSize
+	if n := filterOut.Capture.FilterMinPrefix; len(filterOut.Values.Offsets) != 0 && n > 0 {
+		scan = min(n, scratchSize)
+	}
 	insns := asm.Instructions{
 		// R6 = ctx, R7 = ctx->data (u32 → PTR_TO_PACKET via verifier),
 		// R8 = ctx->data_end, R9 = pkt_len.
@@ -365,7 +381,7 @@ func buildXDPWrapper(filterOut codegen.Output, scratchFD, keyFD int, action int3
 		asm.StoreMem(asm.R2, 8, asm.R3, asm.DWord),
 		asm.StoreMem(asm.R10, stackArgsPtr, asm.R2, asm.DWord),
 
-		// Compute capped copy length: min(pkt_len, scratchSize). The
+		// Compute capped copy length: min(pkt_len, scan). The
 		// verifier rejects bpf_xdp_load_bytes when R4's umin can be
 		// 0 (helper expects ARG_CONST_SIZE, not _OR_ZERO), so an
 		// empty packet drops here before the helper call. The
@@ -377,8 +393,8 @@ func buildXDPWrapper(filterOut codegen.Output, scratchFD, keyFD int, action int3
 		// form; the JLT is the cross-version-safe spelling.
 		asm.JEq.Imm(asm.R9, 0, "drop"),
 		asm.Mov.Reg(asm.R4, asm.R9),
-		asm.JLE.Imm(asm.R4, int32(scratchSize), "load_len_ok"),
-		asm.Mov.Imm(asm.R4, int32(scratchSize)),
+		asm.JLE.Imm(asm.R4, int32(scan), "load_len_ok"),
+		asm.Mov.Imm(asm.R4, int32(scan)),
 
 		// bpf_xdp_load_bytes(R6=ctx, R2=0, R3=scratch, R4=len).
 		asm.JLT.Imm(asm.R4, 1, "drop").WithSymbol("load_len_ok"),
@@ -408,8 +424,8 @@ func buildXDPWrapper(filterOut codegen.Output, scratchFD, keyFD int, action int3
 		// R9=pkt_len.
 		asm.LoadMem(asm.R0, asm.R10, stackScratch, asm.DWord),
 		asm.Mov.Reg(asm.R1, asm.R9),
-		asm.JLE.Imm(asm.R1, int32(scratchSize), "filter_len_ok"),
-		asm.Mov.Imm(asm.R1, int32(scratchSize)),
+		asm.JLE.Imm(asm.R1, int32(scan), "filter_len_ok"),
+		asm.Mov.Imm(asm.R1, int32(scan)),
 		asm.Add.Reg(asm.R1, asm.R0).WithSymbol("filter_len_ok"),
 	)
 
@@ -432,6 +448,22 @@ func buildXDPWrapper(filterOut codegen.Output, scratchFD, keyFD int, action int3
 		asm.LoadMem(asm.R3, asm.R10, setKeyLow+8, asm.DWord),
 		asm.StoreMem(asm.R0, 8, asm.R3, asm.DWord),
 		asm.StoreImm(asm.R0, keyReachedField, 1, asm.Byte),
+	)
+	if slots := filterOut.Values; len(slots.Offsets) != 0 {
+		// Read every result on a match, including missing ones. The
+		// verifier must see initialized slots on every such path.
+		insns = append(insns,
+			asm.LoadMem(asm.R2, asm.R10, stackVerdict, asm.DWord),
+			asm.JEq.Imm(asm.R2, 0, "key_done"),
+		)
+		for i, off := range append([]int16{slots.Present}, slots.Offsets...) {
+			insns = append(insns,
+				asm.LoadMem(asm.R3, asm.R10, off, asm.DWord),
+				asm.StoreMem(asm.R0, int16(keyValueSize+8*i), asm.R3, asm.DWord),
+			)
+		}
+	}
+	insns = append(insns,
 		asm.LoadMem(asm.R2, asm.R10, stackVerdict, asm.DWord).WithSymbol("key_done"),
 		asm.JEq.Imm(asm.R2, 0, "drop"),
 		asm.Mov.Imm(asm.R0, XDPPass),
