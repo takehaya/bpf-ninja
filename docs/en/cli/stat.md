@@ -228,6 +228,32 @@ sudo bpf-ninja -i eth0 --stat 'calls by ipv4.dst max_entries 50000' 'eth/ipv4'
 
 Check stderr for a notice. To keep more keys, start the counter again with a larger `max_entries`.
 
+### Show the busiest keys
+
+By default, text tables show the 20 keys with the most calls since counting started.
+Each table ranks keys separately at each point, or per function with `--sum-progs`.
+Ties keep numeric key order.
+
+Use `--top N` with `--stat`, `stat` or `stat del`.
+For example, `sudo bpf-ninja stat rec_pols@ingress --top 1` shows the busiest policy (selected columns below).
+
+```text
+arg:key->policy_index  CALLS  DELTA  bytes
+                (all)      6      -    384
+                    3      3      -    192
+             (2 more)      3      -    192
+                other      0      -      0
+```
+
+- `(2 more)` combines two measured keys with one and two calls.
+  It combines deltas and histograms too, and shows the minimum and maximum across those keys.
+  If only one key remains, it appears by name.
+- `other` counts calls without an individual key row, for example when the table fills.
+  `--top 0` reveals every recorded key but cannot split `other`.
+
+The display limit leaves `max_entries` and the counter list unchanged.
+Omit `--top` with `--json`, which always includes every row.
+
 ### Estimate memory
 
 Count the rows including `other`, multiply by the number of possible CPUs, then multiply by the value size.
@@ -259,8 +285,8 @@ sudo bpf-ninja -p 42 --func ninja_sessions --hooks-json hooks.json --stat 'calls
 ```text
 POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS  DELTA
 1      42    xdp_main  nofollow  (all)             5      -    320      -      0      -
-1      42    xdp_main  nofollow  XDP_DROP (1)      2      -    128      -      -      -
 1      42    xdp_main  nofollow  XDP_PASS (2)      3      -    192      -      -      -
+1      42    xdp_main  nofollow  XDP_DROP (1)      2      -    128      -      -      -
 1      42    xdp_main  nofollow  other             0      -      0      -      -      -
 ```
 
@@ -511,7 +537,7 @@ Use separate entry rules to control them individually.
 - `stat rec_pols` shows each program separately.
   Quote wildcards as in `stat '*@ingress'` or `stat 'rec_*'`.
   Only `*` is special and matches zero or more characters on either side.
-- Qualify hooks named like commands, for example `stat 'add@*'`.
+- Qualify hooks named like commands, for example `stat 'add@*'` or `stat 'h@*'` (the help alias).
   A selector with no matches reports the list on stderr.
 - Use `stat --pid 60` to select one supervisor.
   If a supervisor fails to answer, the others still print and the command exits with status 1.

@@ -228,6 +228,33 @@ sudo bpf-ninja -i eth0 --stat 'calls by ipv4.dst max_entries 50000' 'eth/ipv4'
 
 stderr に通知が出ます。行を増やすには、`max_entries` を大きくして数え直してください。
 
+### 呼び出し回数が多いキーを表示する
+
+テキストの表には、計測開始からの呼び出し回数が多い順に、既定で上位 20 件のキーを表示します。
+表ごとに、観測点別に順位を付けます。
+`--sum-progs` を使うと関数別になります。
+同じ回数ならキーの数値順です。
+
+`--stat`、`stat`、`stat del` で `--top N` を指定すると、表示件数を変えられます。
+次は `sudo bpf-ninja stat rec_pols@ingress --top 1` で最も呼び出し回数が多いポリシーを表示した例です（一部の列を抜粋）。
+
+```text
+arg:key->policy_index  CALLS  DELTA  bytes
+                (all)      6      -    384
+                    3      3      -    192
+             (2 more)      3      -    192
+                other      0      -      0
+```
+
+- `(2 more)` は、個別に記録した残り 2 件（1 回と 2 回）の合計です。
+  差分とヒストグラムも合計し、最小値と最大値は残りのキー全体から求めます。
+  残りが 1 件なら、そのキーを表示します。
+- `other` は、表が満杯になるなどしてキー別に記録できなかった呼び出しの合計です。
+  `--top 0` で記録済みの全キーを表示しても、`other` の内訳は分かりません。
+
+表示件数を変えても、`max_entries` やカウンタの一覧は変わりません。
+`--json` は常に全行を出力するため、`--top` と併用できません。
+
 ### メモリ使用量を見積もる
 
 `other` を含む行数に、カーネルが使える CPU の総数（possible CPUs）と値のサイズを掛けます。
@@ -259,8 +286,8 @@ sudo bpf-ninja -p 42 --func ninja_sessions --hooks-json hooks.json --stat 'calls
 ```text
 POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS  DELTA
 1      42    xdp_main  nofollow  (all)             5      -    320      -      0      -
-1      42    xdp_main  nofollow  XDP_DROP (1)      2      -    128      -      -      -
 1      42    xdp_main  nofollow  XDP_PASS (2)      3      -    192      -      -      -
+1      42    xdp_main  nofollow  XDP_DROP (1)      2      -    128      -      -      -
 1      42    xdp_main  nofollow  other             0      -      0      -      -      -
 ```
 
@@ -510,7 +537,7 @@ POINT  PROG  FUNC      STATE   CALLS  DELTA  bytes  DELTA  RMISS  DELTA  GAPS  D
 - `stat rec_pols` は各プログラムの表を別々に出します。
   `stat '*@ingress'` や `stat 'rec_*'` のようにパターンは引用符で囲みます。
   特殊文字は `*` だけで、両側で 0 文字以上に一致します。
-- コマンド名と同じ hook は `stat 'add@*'` のように指定します。
+- コマンド名と同じ hook は `stat 'add@*'` や `stat 'h@*'`（ヘルプの別名）のように指定します。
   一致するものがなければ標準エラーに一覧を出します。
 - `stat --pid 60` で対象の `inject-run` を 1 つに絞れます。
   応答しないプロセスがあると、ほかの結果を表示して終了コード 1 で終わります。
@@ -531,7 +558,7 @@ sudo bpf-ninja stat --pid 60 del 'rec_*@later*'
 定義が衝突すると、追加の要求全体を断ります。
 
 `del` は選んだカウンタを停止し、最後の数を出してから外します。
-以前のパターンやルールに一致しても、再び追加するまでロードし直しても復活しません。
+以前のパターンやルールに一致しても、再び追加するまで削除したカウンタは復活しません。
 ロード待ちの要求も同じ指定で取り消せます。
 出力に失敗してもリソースは解放します。
 
