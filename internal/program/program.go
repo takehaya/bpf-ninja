@@ -737,7 +737,7 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t a
 		if err = tryAttachTracingProbe(p, t.Program, fmt.Sprintf("bpf_ninja_%s", stLabel), t.FuncName, attachType, insns, t.AllowDispatcherSlot, t.Availability); err != nil {
 			return notes, attach.TargetObserverLoadFailed, err
 		}
-		plan.stat.bind(slot, p.progs[len(p.progs)-1], probeRead || h.PrologueCanExit)
+		plan.stat.bind(slot, p.progs[len(p.progs)-1], probeRead || h.PrologueCanExit, tf.StatArgs)
 	}
 	return notes, "", nil
 }
@@ -827,13 +827,18 @@ func staticCtxProbeRead(h *hook.Hook, t attach.Target, attachType ebpf.AttachTyp
 
 // staticProbeRead is staticCtxProbeRead for the plan's observers. A
 // packet-free observer never reads the context, so any function will do unless
-// an argument is filtered: where the compiler dropped an unused context, the
+// an argument is filtered or summed: where the compiler dropped an unused context, the
 // other arguments are not where BTF puts them either. Its exit still asks
 // whether the kernel kept the prototype, which decides where the return value
 // is.
 func (plan *attachPlan) staticProbeRead(t attach.Target, tf filter.TargetFilters, attachType ebpf.AttachType) (bool, error) {
 	switch {
-	case !plan.packetFree() || !tf.Empty():
+	case len(tf.StatArgs) > 0 && !t.Generated:
+		if err := checkStaticStatArgs(t); err != nil {
+			return false, err
+		}
+		return staticNeedsProbeRead(plan.hook, t.Program, t.FuncName, attachType, t.Availability)
+	case !plan.packetFree() || !tf.Empty() || len(tf.StatArgs) > 0:
 		return staticCtxProbeRead(plan.hook, t, attachType)
 	case attachType == ebpf.AttachTraceFEntry:
 		return false, nil
@@ -1825,6 +1830,10 @@ func captureWithRecord(eventsFD, statsFD int, isFexit bool, maxCapLen int, packe
 // lives in one place.
 func emitArgLoad(dst, base asm.Register, offset int16, size uint32, signed bool) asm.Instructions {
 	insns := asm.Instructions{asm.LoadMem(dst, base, offset, asmSizeFor(size))}
+	return extendArg(insns, dst, size, signed)
+}
+
+func extendArg(insns asm.Instructions, dst asm.Register, size uint32, signed bool) asm.Instructions {
 	if signed && size < 8 {
 		shift := int32((8 - size) * 8)
 		insns = append(insns, asm.LSh.Imm(dst, shift), asm.ArSh.Imm(dst, shift))

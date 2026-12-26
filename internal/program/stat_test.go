@@ -10,6 +10,7 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
+	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/hook"
 )
@@ -215,5 +216,28 @@ func TestCloseStatObserversOrder(t *testing.T) {
 		func() { steps = append(steps, "read") }, []io.Closer{step("program"), step("program")})
 	if want := []string{"link", "link", "barrier", "read", "program", "program"}; !slices.Equal(steps, want) {
 		t.Fatalf("steps %v, want %v", steps, want)
+	}
+}
+
+// A member sum following a filter on that member must read it again.
+func TestStatArgInstructions(t *testing.T) {
+	plan := statPlan(t, ebpf.XDP, Stage{}, "value")
+	p := attach.FuncParamInfo{Name: "q->value", Index: 1, Size: 2, Deref: true, Signed: true}
+	args := map[int]filter.StatArg{0: {Param: p, BigEndian: true}}
+	plan.stat.args = args
+	plan.stat.fields()
+	plan.stat.packetFree = true
+	insns := plan.statInsns(t, filter.TargetFilters{StatArgs: args, Args: []filter.ArgFilter{{ParamName: p.Name, ParamIndex: p.Index, ParamSize: p.Size, Deref: true, Op: filter.OpEqual, Value: 1}}}, 0)
+	if err := checkObserverHelpers(insns); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	for _, ins := range insns {
+		if ins == asm.FnProbeReadKernel.Call() {
+			reads++
+		}
+	}
+	if reads != 2 || mapLoads(insns)[testTableFD] != 1 || references(insns, "stat_missing_0") != 3 {
+		t.Fatalf("want filter read, one table lookup and separate fallible read:\n%v", insns)
 	}
 }

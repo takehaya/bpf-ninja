@@ -94,6 +94,7 @@ func resolvePointee(expr string, rootIndexes []string, path string, p FuncParamI
 	switch t := typ.(type) {
 	case *btf.Int:
 		p.Size, p.Signed = t.Size, t.Encoding&btf.Signed != 0
+		p.Bool = t.Encoding&btf.Bool != 0
 	case *btf.Enum:
 		p.Size, p.Signed = t.Size, t.Signed
 	default:

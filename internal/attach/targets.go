@@ -32,6 +32,7 @@ type Target struct {
 	Type                ebpf.ProgramType
 	HookType            ebpf.ProgramType
 	Params              []FuncParamInfo
+	enumParams          []FuncParamInfo
 	Availability        FuncAvailability
 	AllowDispatcherSlot bool
 	// Generated is set when the function carries inject-run's hook decl tag
@@ -146,13 +147,11 @@ func (r *targetResolver) resolve(info *ProgInfo, fn string) error {
 	if a.Reason == FuncUnknown {
 		r.diagnostics = append(r.diagnostics, d)
 	}
-	params, generated, err := r.funcParams(info, fn)
-	if err != nil {
+	target := Target{Program: info.Program, ProgID: info.ProgID, FuncName: fn,
+		Type: info.Type, HookType: info.HookType, AllowDispatcherSlot: r.allowDispatcherSlot, Availability: a}
+	if err := r.funcParams(info, &target); err != nil {
 		return err
 	}
-	target := Target{Program: info.Program, ProgID: info.ProgID, FuncName: fn,
-		Type: info.Type, HookType: info.HookType, Params: params, AllowDispatcherSlot: r.allowDispatcherSlot, Availability: a,
-		Generated: generated}
 	target.HookType = target.EffectiveHookType()
 	r.targets = append(r.targets, target)
 	return nil
@@ -161,19 +160,32 @@ func (r *targetResolver) resolve(info *ProgInfo, fn string) error {
 // funcParams reads the parameters of function fn and whether it is a generated
 // hook from info's BTF. It reads nothing for an entry function taken without
 // a requested name, unless the program is an extension.
-func (r *targetResolver) funcParams(info *ProgInfo, fn string) ([]FuncParamInfo, bool, error) {
+func (r *targetResolver) funcParams(info *ProgInfo, target *Target) error {
 	if len(r.funcNames) == 0 && info.Type != ebpf.Extension {
-		return nil, false, nil
+		return nil
 	}
 	spec, err := info.BTFSpecCached()
 	if err != nil {
-		return nil, false, fmt.Errorf("program (id=%d): %w", info.ProgID, err)
+		return fmt.Errorf("program (id=%d): %w", info.ProgID, err)
 	}
-	params, err := GetFuncParamsFromSpec(spec, fn)
+	fn := target.FuncName
+	target.Params, target.enumParams, err = funcParamsFromSpec(spec, fn)
 	if err != nil {
-		return nil, false, fmt.Errorf("program (id=%d) func %s: %w", info.ProgID, fn, err)
+		return fmt.Errorf("program (id=%d) func %s: %w", info.ProgID, fn, err)
 	}
-	return params, IsGeneratedHook(spec, fn), nil
+	target.Generated = IsGeneratedHook(spec, fn)
+	return nil
+}
+
+// ResolveStatArg also accepts named enum parameters, which are absent
+// from the parameters available to filters and captures.
+func (t Target) ResolveStatArg(expr string) (FuncParamInfo, error) {
+	for _, p := range t.enumParams {
+		if expr == p.Name {
+			return p, nil
+		}
+	}
+	return ResolveArg(expr, t.Params)
 }
 
 // availableFuncs collects the BTF function names across all target

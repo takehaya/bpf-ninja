@@ -1,0 +1,163 @@
+package program
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
+	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/internal/testutil"
+)
+
+func statArgs(t *testing.T, target attach.Target, expressions ...string) filter.TargetFilters {
+	t.Helper()
+	tf := filter.TargetFilters{StatArgs: map[int]filter.StatArg{}}
+	for i, expr := range expressions {
+		if expr == "" {
+			continue
+		}
+		name, be := strings.CutPrefix(expr, "be:")
+		p, err := target.ResolveStatArg(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tf.StatArgs[i] = filter.StatArg{Param: p, BigEndian: be}
+	}
+	return tf
+}
+
+func TestBpfStatArgStatus(t *testing.T) {
+	f := loadArgIndexFixture(t)
+	for _, name := range []string{"idx_sessions_update", "idx_copies_update"} {
+		t.Run(name, func(t *testing.T) {
+			target := f.targets[name]
+			tf := statArgs(t, target, "status.ret", "status.flags", "key[0]")
+			p := loadStatOrFail(t, []attach.Target{target}, Stage{}, []filter.TargetFilters{tf}, "ret", "flags", "keys")
+			f.resetSessions()
+			for _, k := range []byte{1, 1, 2, 1} {
+				runWithMarker(t, target.Program, k)
+			}
+			s := readStatOrFail(t, p, 0)
+			if got := s.totals(); !slices.Equal(got, []uint64{4, ^uint64(33), 4, 5}) || !slices.Equal(s.Signed, []bool{true, false, false}) || sumCPUs(s.Missing[2]) != 0 || !p.plan.packetFree() {
+				t.Fatalf("calls and sums %v, signed %v, missing %v, packet free %v", got, s.Signed, s.Missing, p.plan.packetFree())
+			}
+		})
+	}
+}
+
+// Mutate the same map element in the callee. A NULL argument on one run
+// must affect only the member columns, at both entry and exit.
+func TestBpfStatArgMembers(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	src := strings.Replace(argMemberSource, "return 0;", `
+    __u32 k = 0;
+    struct classifier_query *v = bpf_map_lookup_elem(&queries, &k);
+    if (v) v->target.small = -9;
+    return 0;`, 1)
+	prog := loadXDPByName(t, src, "member_target")
+	target := followerTarget(t, progID(t, prog), "sdf_classify")
+	for _, exit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("exit=%v", exit), func(t *testing.T) {
+			tf := statArgs(t, target, "q->target.small", "be:q->target.port", "be:q->target.pdr_id", "be:q->seid", "n", "", "be:n", "q->target.pdr_id")
+			names := []string{"small", "port", "id_be", "seid", "n", "bytes", "n_be", "id"}
+			stage := Stage{IsFexit: exit, RawReturn: exit, Expr: "where pkt_len() == 64"}
+			p := loadStatOrFail(t, []attach.Target{target}, stage, []filter.TargetFilters{tf}, names...)
+			for _, k := range []byte{0, 1, 0} {
+				runWithMarker(t, prog, k)
+			}
+			s := readStatOrFail(t, p, 0)
+			small := int64(-14)
+			if exit {
+				small = -18
+			}
+			// 0xfffa -> 0xfaff, signed 0xfffffffd -> 0xfdffffff.
+			want := []uint64{3, uint64(small), 2 * 64255, ^uint64(67108865), 10 << 56, 21, 192, 21 << 24, ^uint64(5)}
+			if got := s.totals(); !slices.Equal(got, want) {
+				t.Errorf("calls and sums %v want %v", got, want)
+			}
+			for i, n := range []uint64{1, 1, 1, 1, 0, 0, 0, 1} {
+				if got := sumCPUs(s.Missing[i]); got != n {
+					t.Errorf("%s missing %d want %d", names[i], got, n)
+				}
+			}
+			fields := append([]string{"calls"}, names...)
+			fields = append(fields, "small_missing", "port_missing", "id_be_missing", "seid_missing", "id_missing")
+			if got := statColumnNames(t, p); !slices.Equal(got, fields) {
+				t.Errorf("BTF fields %v, want %v", got, fields)
+			}
+		})
+	}
+}
+
+// Force -EFAULT after the first member's NULL check. This must not
+// suppress the following member or turn a failed read into a valid zero.
+func TestBpfStatArgFault(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	prog := loadXDPByName(t, argMemberSource, "member_target")
+	target := followerTarget(t, progID(t, prog), "sdf_classify")
+	tf := statArgs(t, target, "q->imsi", "q->seid")
+	plan := statPlan(t, ebpf.XDP, Stage{})
+	p := &Probe{plan: plan}
+	defer func() { _ = p.Close() }()
+	if err := p.createStatMaps([]string{"imsi", "seid"}, tf.StatArgs, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	insns := plan.statInsns(t, tf, 0)
+	i := slices.Index(insns, asm.FnProbeReadKernel.Call())
+	if i < 0 {
+		t.Fatal("no member read")
+	}
+	insns = slices.Insert(insns, i, asm.Mov.Imm(asm.R3, 1))
+	if err := attachTracingProbe(p, prog, "stat_fault", target.FuncName, ebpf.AttachTraceFEntry, insns, false, target.Availability); err != nil {
+		t.Fatal(err)
+	}
+	plan.stat.bind(0, p.progs[0], false, tf.StatArgs)
+	for range 3 {
+		runWithMarker(t, prog, 0)
+	}
+	s := readStatOrFail(t, p, 0)
+	if !slices.Equal(s.totals(), []uint64{3, 0, 15}) || sumCPUs(s.Missing[0]) != 3 || sumCPUs(s.Missing[1]) != 0 {
+		t.Errorf("counts %v, missing %v", s.totals(), s.Missing)
+	}
+}
+
+func TestBpfStatArgStatic(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	live := strings.Replace(statDeadCtxSource, "KEEP", `asm volatile("" : : "r"(ctx));`, 1)
+	middle := strings.Replace(live, "int value", "int unused, int value", 1)
+	middle = strings.Replace(middle, "classify(ctx, g)", "classify(ctx, g + 1, g)", 1)
+	for _, tc := range []struct{ name, src, reason string }{
+		{"live", live, ""},
+		{"dead ctx", strings.Replace(statDeadCtxSource, "KEEP", "", 1), "program context"},
+		{"dead middle", middle, "argument registers"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prog := loadXDPByName(t, tc.src, "dead_ctx")
+			target := followerTarget(t, progID(t, prog), "classify")
+			tf := statArgs(t, target, "value")
+			p, err := LoadStat([]attach.Target{target}, Stage{}, []filter.TargetFilters{tf}, true, nil, []string{"v"}, false)
+			if p != nil {
+				defer func() { _ = p.Close() }()
+			}
+			if tc.reason != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.reason) {
+					t.Errorf("got %v, want refusal mentioning %q", err, tc.reason)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				runWithMarker(t, prog, 1)
+			}
+			if got := readStatOrFail(t, p, 0).totals(); !slices.Equal(got, []uint64{3, 21}) {
+				t.Fatal(got)
+			}
+		})
+	}
+}
