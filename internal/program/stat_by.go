@@ -238,7 +238,7 @@ func (run *statRun) prepareGroup(g *statGrouping, spec *ebpf.MapSpec) error {
 
 // Copy the keys known at the last reading. In particular, do not walk a
 // potentially large set while the loader is waiting for the observer.
-func (run *statRun) initFollower(slot int, t attach.Target, sites []uint32) (bool, error) {
+func (run *statRun) initFollower(slot, source int, t attach.Target, sites []uint32) (bool, error) {
 	for _, st := range run.tables {
 		g := st.group
 		if g == nil || g.args == nil {
@@ -264,7 +264,7 @@ func (run *statRun) initFollower(slot int, t attach.Target, sites []uint32) (boo
 			g.keys[slot] = g.siteKeys(sites)
 			need += len(g.keys[slot]) - 1
 		} else {
-			need += len(g.keys[0]) - 1
+			need += len(g.keys[source]) - 1
 		}
 	}
 	limited := !run.reserveKeys(int64(need))
@@ -275,7 +275,7 @@ func (run *statRun) initFollower(slot int, t attach.Target, sites []uint32) (boo
 			if limited || g.runtime != nil {
 				g.keys[slot] = map[StatKey]bool{{Other: true}: true}
 			} else if g.by != "arg:site" {
-				g.keys[slot] = maps.Clone(g.keys[0])
+				g.keys[slot] = maps.Clone(g.keys[source])
 			}
 			err = st.seedSlot(slot)
 		} else {
@@ -364,9 +364,13 @@ func (st *statTable) seedSlot(slot int) error {
 func (p *Probe) RefreshStatTags() ([]string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.plan.stat.refreshTags(false)
+}
+
+func (run *statRun) refreshTags(startup bool) ([]string, error) {
 	var warnings []string
-	for _, st := range p.plan.stat.tables {
-		w, err := st.refreshTags(p.plan.stat)
+	for _, st := range run.tables {
+		w, err := st.refreshTags(run, startup)
 		warnings = append(warnings, w...)
 		if err != nil {
 			return warnings, err
@@ -375,7 +379,7 @@ func (p *Probe) RefreshStatTags() ([]string, error) {
 	return warnings, nil
 }
 
-func (st *statTable) refreshTags(run *statRun) ([]string, error) {
+func (st *statTable) refreshTags(run *statRun, startup bool) ([]string, error) {
 	g := st.group
 	if g == nil || g.tags == nil {
 		return nil, nil
@@ -395,6 +399,9 @@ func (st *statTable) refreshTags(run *statRun) ([]string, error) {
 	}
 	ordered := slices.Sorted(maps.Keys(tags))
 	for i, keys := range g.keys[:run.next] {
+		if slot := run.slots[i]; !startup && (slot == nil || slot.observer == nil) {
+			continue
+		}
 		for _, tag := range ordered {
 			if keys == nil || g.limited[i] || len(keys) > g.limit {
 				break

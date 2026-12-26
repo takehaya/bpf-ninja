@@ -373,3 +373,59 @@ func TestBpfStatByFollower(t *testing.T) {
 		})
 	}
 }
+
+func statTagTarget(t *testing.T, name string) attach.Target {
+	t.Helper()
+	prog := loadXDPByName(t, multiNoinlineSource(name), name)
+	target := followerTarget(t, progID(t, prog), "capture_pt")
+	target.Generated = true
+	return target
+}
+
+func TestBpfStatTagRefreshAfterRollback(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	first, later := statTagTarget(t, "first"), statTagTarget(t, "later")
+	skipped := first
+	skipped.FuncName = "missing"
+	a := statSet(t, "a", "port:u16")
+	stage := Stage{Expr: "eth/ipv4/tcp[dport in @a]", Stats: []StatSpec{{By: "@a"}, {}}}
+	p, err := LoadStat([]attach.Target{skipped, first}, stage, nil, true, []*setmap.Set{a}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Close() }()
+	attachLater := func(want int) {
+		t.Helper()
+		if slot, notes, err := p.AttachStatFollower(1, later, filter.TargetFilters{}, nil); err != nil || slot != want || len(notes) != 0 {
+			t.Fatalf("slot %d, want %d: %v %v", slot, want, notes, err)
+		}
+	}
+	refresh := func(port uint32) {
+		t.Helper()
+		addStatTag(t, a, port, port)
+		if _, err := p.RefreshStatTags(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh(80)
+	attachLater(2)
+	runTCP(t, later.Program, 0, 1, 80)
+	p.DetachFollowers(later.ProgID)
+	attachLater(3)
+	*p.plan.stat.keyRows = 2 // just enough for both live points
+	refresh(443)
+	for slot, prog := range map[int]*ebpf.Program{1: first.Program, 3: later.Program} {
+		runTCP(t, prog, 0, 1, 443)
+		s, err := p.ReadStat(slot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sumCPUs(s[0].Keys[StatKey{Value: 443}].Calls) != 1 || sumCPUs(s[0].Keys[StatKey{Other: true}].Calls) != 0 || sumCPUs(s[1].Calls) != 1 {
+			t.Errorf("slot %d: %v", slot, s)
+		}
+	}
+	old := readStatOrFail(t, p, 2)
+	if len(old.Keys) != 2 || sumCPUs(old.Keys[StatKey{Value: 80}].Calls) != 1 {
+		t.Errorf("rolled back slot should retain only tag 80 and other: %v", old.Keys)
+	}
+}

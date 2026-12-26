@@ -268,7 +268,8 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 	if err := p.createKeyState(); err != nil {
 		return err
 	}
-	warnings, err := p.RefreshStatTags()
+	// Seed all initial targets before any of their observers are bound.
+	warnings, err := st.refreshTags(true)
 	if err != nil {
 		return err
 	}
@@ -776,7 +777,8 @@ func (p *Probe) attachStatFollower(site int, t attach.Target, tf filter.TargetFi
 	}
 	slot := st.next
 	st.next++
-	limited, err := st.initFollower(slot, t, sites)
+	// A refused startup slot never gets new tags. Copy from an attached point.
+	limited, err := st.initFollower(slot, p.AttachedTargetIndices[0], t, sites)
 	if err != nil {
 		return slot, nil, fmt.Errorf("initializing counter slot %d: %w", slot, err)
 	}
