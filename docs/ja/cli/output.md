@@ -53,7 +53,7 @@ stdout は対話的な確認向けです。高 rate の環境では `-w` を使�
 ## ファイルに残る capture の情報
 
 bpf-ninja が capture で書く pcap-ng には、section header にコメントが入ります。
-Wireshark では **Statistics** > **Capture File Properties** に表示され、`capinfos` でも読めます。
+Wireshark では Statistics > Capture File Properties に表示され、`capinfos` でも読めます。
 
 ```
 bpf-ninja capture

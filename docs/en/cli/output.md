@@ -53,7 +53,7 @@ stdout is for interactive checks. Use `-w` at high rates.
 ## What the file says about the capture
 
 Every pcap-ng file that bpf-ninja captures has a comment in its section header.
-Wireshark shows it in **Statistics** > **Capture File Properties**, and `capinfos` prints it.
+Wireshark shows it in Statistics > Capture File Properties, and `capinfos` prints it.
 
 ```
 bpf-ninja capture
