@@ -300,9 +300,10 @@ A static function that accepts direct reads is read directly.
 
 ### Check argument positions
 
-When `--arg-filter`, `--arg-echo` or `--record` reads arguments, bpf-ninja checks the translated instructions even if direct context reads work.
-It checks the context in R1 and looks for a read of the last argument register before a call or overwrite.
-If either check fails, make the function global or filter on the packet.
+When `--arg-filter`, `--arg-echo` or `--record` reads arguments, bpf-ninja checks that each one is in the register its BTF prototype gives.
+In a static function, an instruction must certainly read the last argument register before it is overwritten.
+In a global function too, a struct or integer parameter of more than 8 bytes passed by value is an error.
+If the check fails, bpf-ninja attaches to no target. See [Check that arguments stay in registers](../arg-member-filter.md#check-that-arguments-stay-in-registers) for the remedies.
 Hooks tagged by `inject-run` skip this check.
 
 ### Check that the callers pass the context
@@ -323,7 +324,7 @@ The check rejects these cases:
 - On a host other than x86-64, the translated instructions hide the helper IDs. You can avoid this by granting CAP_SYSLOG and keeping `kernel.kptr_restrict` below 2.
 
 When the check rejects a target, capture at a caller or at a global function.
-For packet-only captures with several targets, bpf-ninja skips a rejected target with a warning and keeps the others attached. If none can be attached, the capture fails.
+In a capture with several targets, a rejected target is skipped with a warning and the other targets stay attached. If none can be attached, the capture fails.
 The check does not account for an extension that later replaces a function the entry calls. Installing such an extension needs the same privilege as replacing the program itself.
 
 Hooks that `inject-run` tagged with `bpf-ninja:hook` skip this check.
