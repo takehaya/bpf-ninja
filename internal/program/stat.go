@@ -80,12 +80,13 @@ type statRun struct {
 	stopFD    int // only inject-run needs a final snapshot while still attached
 	captureOn *ebpf.Map
 	tables    []*statTable
-	aux       *ebpf.Map // calls that ended in the packet prologue
+	aux       *ebpf.Map // calls without a readable packet
 	auxFD     int
 	// packetFree is set when neither the filter nor a column reads the
 	// packet: the observers then skip the packet prologue and count calls
 	// without a packet too.
-	packetFree bool
+	packetFree   bool
+	copiesPacket bool // a scratch read can fail even if the prologue cannot exit
 	// next is the slot of the next follower, limit the number of slots.
 	next, limit int
 	keyRows     *int64 // remaining breakdown rows across all tables, excluding other
@@ -101,7 +102,7 @@ type statSlot struct {
 	observer *ebpf.Program
 	signed   [][]bool
 	misses   uint64
-	// noPacket is set when the packet prologue can end without a packet.
+	// noPacket is set when the prologue or scratch copy can fail.
 	noPacket bool
 }
 
@@ -215,7 +216,11 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 	}
 	sites := slices.ContainsFunc(specs, func(s StatSpec) bool { return s.By == "arg:site" })
 	slots := recordSnapshotEntries(targets, following && (!sites || plan.stages[0].InjectedStat))
-	st := &statRun{keyRows: new(int64(statRunKeyLimit)), next: plan.slots, limit: slots, slots: map[int]*statSlot{}, packetFree: plan.eventsFD == 0 && !readsPacket(plan.comp[0].out)}
+	st := &statRun{
+		keyRows: new(int64(statRunKeyLimit)), next: plan.slots, limit: slots, slots: map[int]*statSlot{},
+		packetFree:   plan.eventsFD == 0 && !readsPacket(plan.comp[0].out),
+		copiesPacket: needsScratch,
+	}
 	plan.stat = st
 	if plan.eventsFD != 0 {
 		if err := plan.comp[0].keepCaptureTag(filters); err != nil {
@@ -474,7 +479,7 @@ func (plan *attachPlan) buildStatInsns(h *hook.Hook, c compiledStage, site targe
 	if isFexit {
 		insns = append(insns, loadSavedReturn(returnOffset)...)
 	}
-	body, err := buildFilterBody(h, c.out, tf, plan.scratchFD, c.slots, c.pktRefs, site.snap)
+	body, err := buildFilterBody(h, c.out, tf, plan.scratchFD, c.slots, c.pktRefs, site.snap, noPacketLabel)
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +493,7 @@ func (plan *attachPlan) buildStatInsns(h *hook.Hook, c compiledStage, site targe
 	if st.captureOn != nil {
 		insns = append(insns, plan.emitStatCapture(c, site, isFexit)...)
 	}
-	if noPacket {
+	if noPacket || st.copiesPacket {
 		count := emitCounterInc(st.auxFD, uint32(slot), "exit")
 		count[0] = count[0].WithSymbol(noPacketLabel)
 		if st.captureOn == nil { // Capture terminals already jump to exit.
@@ -727,7 +732,7 @@ func (st *statRun) bind(slot int, observer *ebpf.Program, canExit bool, args map
 		}
 		signs[j] = signed
 	}
-	st.slots[slot] = &statSlot{observer: observer, signed: signs, noPacket: canExit && !st.packetFree}
+	st.slots[slot] = &statSlot{observer: observer, signed: signs, noPacket: st.copiesPacket || canExit && !st.packetFree}
 }
 
 // AttachStatFollower attaches counting observers to t, a program loaded after

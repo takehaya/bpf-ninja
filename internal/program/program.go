@@ -349,7 +349,7 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 	}
 	probe.plan = plan
 	if len(stages[0].Stats) > 0 {
-		if err := probe.createStatMaps(targets, filters, following, false); err != nil {
+		if err := probe.createStatMaps(targets, filters, following, anyScratch); err != nil {
 			_ = probe.Close()
 			return nil, err
 		}
@@ -1473,7 +1473,7 @@ func buildFilterGate(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFil
 	if isFexit {
 		insns = append(insns, loadSavedReturn(returnOffset)...)
 	}
-	body, err := buildFilterBody(h, filterOut, tf, scratchFD, slots, pktRefs, snap)
+	body, err := buildFilterBody(h, filterOut, tf, scratchFD, slots, pktRefs, snap, "")
 	if err != nil {
 		return nil, err
 	}
@@ -1483,8 +1483,9 @@ func buildFilterGate(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFil
 // buildFilterBody is the filter part of the gate (no prologue): tag
 // reset, arg filters, set filters, the kunai/cBPF filter and the DSL set
 // lookups. Assumes R6=ctx, R7=data, R8=orig_len, R9=len from the prologue
-// and leaves R6-R9 as they are.
-func buildFilterBody(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFilters, scratchFD int, slots *pktSetSlots, pktRefs []string, snap *fieldSnap) (asm.Instructions, error) {
+// and leaves R6-R9 as they are. A nonempty copyFail names the counter
+// terminal for a packet that could not be copied.
+func buildFilterBody(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFilters, scratchFD int, slots *pktSetSlots, pktRefs []string, snap *fieldSnap, copyFail string) (asm.Instructions, error) {
 	var insns asm.Instructions
 	// Default the tag to 0 before any set lookup can overwrite it, so a
 	// captured packet that matched no set (or a set-less filter) reports 0.
@@ -1521,7 +1522,7 @@ func buildFilterBody(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFil
 				return nil, err
 			}
 		}
-		insns = append(insns, runFilter(filterOut.Main, scratchFD, filterScanLen(filterOut), vlan)...)
+		insns = append(insns, runFilter(filterOut.Main, scratchFD, filterScanLen(filterOut), vlan, copyFail)...)
 	}
 	if slots != nil {
 		insns = append(insns, slots.emitPktSetLookups(pktRefs)...)
@@ -1605,7 +1606,7 @@ func runFilterNoPacket(filter asm.Instructions) asm.Instructions {
 // frame: the MAC addresses, the 4-byte tag, then the bytes from the
 // ethertype on, so the filter's R1 bound grows by 4. R9 stays the
 // length of the bytes in the packet (capture copies those).
-func runFilter(filter asm.Instructions, scratchFD, scanLen int, vlan asm.Instructions) asm.Instructions {
+func runFilter(filter asm.Instructions, scratchFD, scanLen int, vlan asm.Instructions, copyFail string) asm.Instructions {
 	if len(filter) == 0 {
 		return nil
 	}
@@ -1622,8 +1623,12 @@ func runFilter(filter asm.Instructions, scratchFD, scanLen int, vlan asm.Instruc
 		asm.JEq.Imm(asm.R0, 0, "exit"),
 		asm.StoreMem(asm.R10, -24, asm.R0, asm.DWord),
 	}
+	var checkCopy asm.Instructions
+	if copyFail != "" {
+		checkCopy = asm.Instructions{asm.JNE.Imm(asm.R0, 0, copyFail)}
+	}
 	if vlan != nil {
-		insns = append(insns, wireFrameCopy(vlan, scanLen)...)
+		insns = append(insns, wireFrameCopy(vlan, scanLen, checkCopy)...)
 	}
 	insns = append(insns, asm.Instructions{
 		// ヘッダコピー: bpf_probe_read_kernel(scratch, min(pkt_len, scanLen), data)。
@@ -1639,7 +1644,9 @@ func runFilter(filter asm.Instructions, scratchFD, scanLen int, vlan asm.Instruc
 		asm.Mov.Imm(asm.R2, int32(scanLen)),
 		asm.Mov.Reg(asm.R3, asm.R7).WithSymbol("copy_len_ok"),
 		asm.FnProbeReadKernel.Call(),
-
+	}...)
+	insns = append(insns, checkCopy...)
+	insns = append(insns, asm.Instructions{
 		// R0 = scratch 先頭, R1 = scratch + min(pkt_len, scanLen)
 		asm.LoadMem(asm.R0, asm.R10, -24, asm.DWord),
 		asm.Mov.Reg(asm.R1, asm.R9),
@@ -1659,7 +1666,7 @@ func runFilter(filter asm.Instructions, scratchFD, scanLen int, vlan asm.Instruc
 // R1 = min(len + 4, scanLen) and joins runFilter at "len_ok". Without a
 // tag, or with a packet shorter than the MAC addresses, it falls through
 // to the plain copy at "plain_copy".
-func wireFrameCopy(vlan asm.Instructions, scanLen int) asm.Instructions {
+func wireFrameCopy(vlan asm.Instructions, scanLen int, checkCopy asm.Instructions) asm.Instructions {
 	insns := append(asm.Instructions{}, vlan...)
 	insns = append(insns,
 		asm.JEq.Imm(asm.R2, 0, "plain_copy"),
@@ -1673,6 +1680,7 @@ func wireFrameCopy(vlan asm.Instructions, scanLen int) asm.Instructions {
 		asm.Mov.Reg(asm.R3, asm.R7),
 		asm.FnProbeReadKernel.Call(),
 	)
+	insns = append(insns, checkCopy...)
 	if rest := int32(scanLen - 16); rest > 0 {
 		// bpf_probe_read_kernel(scratch + 16, min(len - 12, scanLen - 16), data + 12)
 		insns = append(insns,
@@ -1686,6 +1694,7 @@ func wireFrameCopy(vlan asm.Instructions, scanLen int) asm.Instructions {
 			asm.Add.Imm(asm.R3, 12),
 			asm.FnProbeReadKernel.Call(),
 		)
+		insns = append(insns, checkCopy...)
 	}
 	return append(insns,
 		asm.LoadMem(asm.R0, asm.R10, -24, asm.DWord),

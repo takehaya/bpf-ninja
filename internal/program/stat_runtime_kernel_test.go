@@ -317,3 +317,53 @@ func TestBpfStatRuntimeHistogram(t *testing.T) {
 		}
 	}
 }
+
+// A failed packet copy must not feed zero-filled bytes to the filter or tables.
+func TestBpfStatCopyFault(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
+	const field = "eth.ethertype"
+	spec := StatSpec{By: field, Field: statPacketValue(t, 0, field).Expr,
+		Columns: []string{"ether", "low", "buckets"}, Forms: []string{"sum", "min", "hist"}}
+	for i := range spec.Columns {
+		spec.Values = append(spec.Values, statPacketValue(t, i, field))
+	}
+	for _, name := range []string{"control", "fault"} {
+		t.Run(name, func(t *testing.T) {
+			plan := statPlan(t, ebpf.XDP, Stage{Expr: "eth", Stats: []StatSpec{spec}})
+			plan.slots = 1
+			p := &Probe{plan: plan}
+			defer func() { _ = p.Close() }()
+			if err := p.createStatMaps([]attach.Target{target}, nil, false, true); err != nil {
+				t.Fatal(err)
+			}
+			ins := plan.statInsns(t, filter.TargetFilters{}, 0)
+			if name == "fault" {
+				i := slices.Index(ins, asm.FnProbeReadKernel.Call())
+				if i < 0 {
+					t.Fatal("no packet read")
+				}
+				ins = slices.Insert(ins, i, asm.Mov.Imm(asm.R3, 1))
+			}
+			if err := attachTracingProbe(p, target.Program, "stat_copy", target.FuncName, ebpf.AttachTraceFEntry, ins, false, target.Availability); err != nil {
+				t.Fatal(err)
+			}
+			plan.stat.bind(0, p.progs[0], false, nil)
+			for range 3 {
+				runTCP(t, target.Program, 0, 80, 443)
+			}
+			s := readStatOrFail(t, p, 0)
+			if name == "fault" {
+				other := s.Keys[StatKey{Other: true}]
+				if sumCPUs(s.NoPacket) != 3 || len(s.Keys) != 1 || sumCPUs(other.Calls) != 0 || other.Extremes[1].Valid || sumCPUs(other.Buckets[2][0]) != 0 {
+					t.Errorf("unreadable %v, keys %d, other calls %v", s.NoPacket, len(s.Keys), other.Calls)
+				}
+				return
+			}
+			r := s.Keys[StatKey{Value: 2048}]
+			if sumCPUs(s.NoPacket) != 0 || sumCPUs(r.Calls) != 3 || sumCPUs(r.Columns[0]) != 6144 || r.Extremes[1].Value != 2048 || sumCPUs(r.Buckets[2][12]) != 3 {
+				t.Errorf("IPv4 calls and totals %v, unreadable %v", r.totals(), s.NoPacket)
+			}
+		})
+	}
+}

@@ -26,7 +26,7 @@ func statPlan(t *testing.T, progType ebpf.ProgramType, stage Stage, columns ...s
 	if !ok {
 		t.Fatalf("no hook for %s", progType)
 	}
-	comp, _, _, err := compileStages([]Stage{stage}, true, progType, nil)
+	comp, _, needsScratch, err := compileStages([]Stage{stage}, true, progType, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func statPlan(t *testing.T, progType ebpf.ProgramType, stage Stage, columns ...s
 		table.expressions = stage.Stats[0].Values
 	}
 	table.mapSpec(1)
-	st := &statRun{tables: []*statTable{table}, slots: map[int]*statSlot{}}
+	st := &statRun{copiesPacket: needsScratch, tables: []*statTable{table}, slots: map[int]*statSlot{}}
 	if st.packetFree = len(columns) == 0 && !readsPacket(comp[0].out); !st.packetFree {
 		st.auxFD = testAuxFD
 	}
@@ -81,7 +81,7 @@ func TestStatCallsHasNoPrologue(t *testing.T) {
 			t.Fatalf("%s: calls without a filter reads the packet", progType)
 		}
 		insns := plan.statInsns(t, filter.TargetFilters{}, 5)
-		body, err := buildFilterBody(plan.hook, plan.comp[0].out, filter.TargetFilters{}, 0, nil, nil, nil)
+		body, err := buildFilterBody(plan.hook, plan.comp[0].out, filter.TargetFilters{}, 0, nil, nil, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -353,5 +353,23 @@ func TestStatRetKey(t *testing.T) {
 		if got.Value != tc.value || got.Name != tc.name || got.Unsigned != tc.unsigned {
 			t.Errorf("%+v: %+v", tc, got)
 		}
+	}
+}
+
+func TestStatVLANCopyFailures(t *testing.T) {
+	withTCVlanReinsert(t)
+	plan := statPlan(t, ebpf.SchedCLS, Stage{Expr: "eth/vlan/ipv4/tcp"})
+	ins := plan.statInsns(t, filter.TargetFilters{}, 0)
+	reads := 0
+	for i, op := range ins {
+		if op == asm.FnProbeReadKernel.Call() {
+			reads++
+			if ins[i+1].Reference() != noPacketLabel {
+				t.Errorf("unchecked scratch read at %d", i)
+			}
+		}
+	}
+	if reads != 3 {
+		t.Errorf("got %d reads, want MAC, payload and plain copies", reads)
 	}
 }

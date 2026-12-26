@@ -205,7 +205,7 @@ Some hook kinds, such as `sock-ops`, also run without a packet.
 With `-w` or when a column, key or filter reads the packet, these calls cannot be judged.
 They are not in `CALLS`; bpf-ninja counts them in the extra column `NOPKT`.
 Without `-w`, when no column, key or filter reads the packet, these calls are in `CALLS`.
-A call of a static function whose context could not be read is also counted in `NOPKT`.
+`NOPKT` also counts calls where the observer could not read a static function's context or copy the packet bytes needed for filtering or counting.
 
 ## Split the counts by a key
 
@@ -309,7 +309,7 @@ Functions with the same name in two programs have two rows.
 | `CALLS` and the named columns | Totals since the observer was attached |
 | `RMISS` | Calls the kernel did not pass to the observer (`recursion_misses`) |
 | `GAPS`, `GAP_MS` | Follow gaps of this function and their length in milliseconds. Shown only when the run follows a hook |
-| `NOPKT` | Calls without a packet. Shown only where they can occur |
+| `NOPKT` | Calls without a readable packet. Shown only where they can occur |
 | `DELTA` | Change of the column to its left since the previous table |
 
 `-` stands for a value that does not exist, such as every `DELTA` of the first table.
@@ -416,7 +416,7 @@ Every reading prints one `stat` line per row, and the run ends with one `status`
 | `skip_reason` | Why the row is `skipped` |
 | `calls` | Matching calls |
 | `values` | The other columns, in the order you wrote them; an empty list with `calls` alone |
-| `no_packet` | Calls without a packet. Missing where they cannot occur |
+| `no_packet` | Calls without a readable packet. Missing where they cannot occur |
 | `recursion_misses` | The column `RMISS` |
 | `follow_gaps`, `follow_gap_ms` | The columns `GAPS` and `GAP_MS`, for a followed function. For a `skipped` row the time ends at the report, so the unobserved time is longer |
 
