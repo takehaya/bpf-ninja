@@ -75,6 +75,9 @@ func (p *Probe) AttachFollower(slot int, t attach.Target, tf filter.TargetFilter
 	if err != nil {
 		return nil, err
 	}
+	if err := checkArgumentPositions(guard, t, argumentReads(tf, rec, nil)); err != nil {
+		return nil, err
+	}
 	p.extensionGuard = guard
 
 	snapKey, ownKey, nhoffSlot, ownNhoff, err := p.allocFollowerSlots(plan, slot, rec)
@@ -82,7 +85,7 @@ func (p *Probe) AttachFollower(slot int, t attach.Target, tf filter.TargetFilter
 		return nil, err
 	}
 	startProgs := len(p.progs)
-	notes, reason, err := p.attachTarget(plan, slot, snapKey, nhoffSlot, t, tf, rec)
+	notes, reason, err := p.attachTarget(plan, nhoffSlot, t, plan.targetSite(slot, snapKey, tf, rec))
 	if err != nil {
 		p.releaseFollowerSlots(snapKey, ownKey, nhoffSlot, ownNhoff)
 		if reason != "" {

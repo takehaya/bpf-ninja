@@ -33,6 +33,15 @@ bpf-ninja は名前を推測したり、要求を別の program に向け直し�
 その hook の最初の引数は元の関数のスタック下限より下に確保した context の slot から来ます。そのため capture は通常の証明の代わりに `N generated hook(s): context check rests on the stack floor.` を表示します。
 tag のない static 関数には通常の証明と拒否の扱いがそのまま適用されます。
 
+## static 関数の引数の位置を確認できないとき
+
+`cannot verify argument position` は、変換後の命令列から、関数が指定の引数を受け取る位置を確認できない場合に表示されます。
+`--list-params` に引数が表示されても、Clang が未使用の引数を省くことがあります。
+複数の対象を指定していても、どの対象にも attach せずにキャプチャを中止します。
+
+関数を global にするか、引数の読み取りをやめてパケットで絞り込んでください。
+詳しくは [引数がレジスターから落ちていないか確かめる](arg-member-filter.md#引数がレジスターから落ちていないか確かめる) を参照してください。
+
 ## func_info にない関数の原因を分ける
 
 理由だけでは次の二つの原因を区別できません。

@@ -403,9 +403,12 @@ func TestBpfArgFilterStatusFields(t *testing.T) {
 		t.Errorf("set key: %+v, want %+v", got, want)
 	}
 
-	f.resetSessions()
-	if got := f.echo(t, hook, []string{"status.ret", "status.flags", "status"}, []byte{1, 1}); !slices.Equal(got, []uint64{0, 1, 1 << 32, ^uint64(16), 1, 1<<32 | 0xffffffef}) {
-		t.Errorf("echo: %#x", got)
+	// Echo resolves the generated hook tag itself, including on the static hook.
+	for _, name := range []string{hook, "idx_copies_update"} {
+		f.resetSessions()
+		if got := f.echo(t, name, []string{"status.ret", "status.flags", "status"}, []byte{1, 1}); !slices.Equal(got, []uint64{0, 1, 1 << 32, ^uint64(16), 1, 1<<32 | 0xffffffef}) {
+			t.Errorf("echo %s: %#x", name, got)
+		}
 	}
 }
 

@@ -33,6 +33,15 @@ For static generated hooks, which carry the `bpf-ninja:hook` tag, bpf-ninja skip
 The hook's first argument comes from the context slot reserved below the original function's stack floor, so the capture prints `N generated hook(s): context check rests on the stack floor.` instead of running that proof.
 Untagged static functions keep the ordinary proof and refusal behavior.
 
+## A static argument whose position cannot be verified
+
+`cannot verify argument position` means that the translated instructions do not establish where the function receives the named argument.
+Clang can remove an unused parameter even when `--list-params` shows it.
+The error stops the entire capture before attachment, including when several targets were selected.
+
+Make the function global or remove the argument reads and filter on the packet.
+See [Check that arguments stay in registers](arg-member-filter.md#check-that-arguments-stay-in-registers).
+
 ## A function absent from func_info
 
 The reason alone cannot tell these two causes apart:

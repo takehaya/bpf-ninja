@@ -189,7 +189,7 @@ To narrow down the problem, see [Investigate subprog errors](../troubleshooting.
 
 - All attach points write to one shared ringbuf, so the output goes to one pcap in time order.
 - `--arg-filter` is resolved against the BTF of each function. It works even when the same parameter name sits at different positions in different functions.
-  If one of the functions lacks the given parameter, it is an error.
+  If any function lacks the parameter or its position cannot be verified, the capture fails before attaching to any target.
 - Targets of different hook kinds (such as XDP and tc) cannot be mixed. Start one bpf-ninja per hook kind.
 
 For example, in the UPF of a mobile core, the uplink (UL) and downlink (DL) capture points sit in different programs.
@@ -276,7 +276,7 @@ int parse_headers(struct xdp_md *ctx) {
 
 - Give the subfunction a non-trivial body, for example one that reads `ctx->data`.
   `clang -O2` folds a trivial body such as `return 2;` into a constant and removes the bpf2bpf call.
-- The body must use every argument that you read with `--arg-filter` or `--arg-echo`.
+- In a static function, an unused parameter can shift the positions of later arguments.
   See [Check that arguments stay in registers](../arg-member-filter.md#check-that-arguments-stay-in-registers).
 - For how bpf-ninja reads the context in a static subfunction, see [Target a static function](#target-a-static-function).
 
@@ -298,9 +298,16 @@ When you select a static function with `--func`, the kernel may reject direct re
 For static functions in any of the 11 supported hook kinds, if the kernel rejects the direct-read probe as a scalar context, bpf-ninja uses a read helper that tolerates failures.
 A static function that accepts direct reads is read directly.
 
+### Check argument positions
+
+When `--arg-filter`, `--arg-echo` or `--record` reads arguments, bpf-ninja checks the translated instructions even if direct context reads work.
+It checks the context in R1 and looks for a read of the last argument register before a call or overwrite.
+If either check fails, make the function global or filter on the packet.
+Hooks tagged by `inject-run` skip this check.
+
 ### Check that the callers pass the context
 
-Such a read accepts any pointer as the context.
+The read helper accepts any pointer as the context.
 So before it takes this path, bpf-ninja examines the translated instructions of the target and checks that every call passes the program context as the first argument.
 It checks that each function in the chain of direct calls has a BTF context argument and passes the same context on to the first argument of the target function.
 At each call site, the context must stay in a register or in an 8-byte stack slot.
@@ -316,7 +323,7 @@ The check rejects these cases:
 - On a host other than x86-64, the translated instructions hide the helper IDs. You can avoid this by granting CAP_SYSLOG and keeping `kernel.kptr_restrict` below 2.
 
 When the check rejects a target, capture at a caller or at a global function.
-In a capture with several targets, a rejected target is skipped with a warning and the other targets stay attached. If none can be attached, the capture fails.
+For packet-only captures with several targets, bpf-ninja skips a rejected target with a warning and keeps the others attached. If none can be attached, the capture fails.
 The check does not account for an extension that later replaces a function the entry calls. Installing such an extension needs the same privilege as replacing the program itself.
 
 Hooks that `inject-run` tagged with `bpf-ninja:hook` skip this check.

@@ -1,0 +1,111 @@
+package program
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/cilium/ebpf/asm"
+	"github.com/cilium/ebpf/btf"
+	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/ctxflow"
+	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/internal/record"
+)
+
+// Filter records snapshot the filter reads. Entry records can read additional
+// arguments, except for key/value slots whose byte limit is zero. Default
+// recording applies only to generated hooks, which have a fixed ABI.
+func argumentReads(tf filter.TargetFilters, rec *record.Layout, echo []attach.FuncParamInfo) []string {
+	var names []string
+	for _, a := range tf.Args {
+		names = append(names, a.ParamName)
+	}
+	for _, s := range tf.Sets {
+		for _, k := range s.Fields {
+			names = append(names, k.ParamName)
+		}
+	}
+	for _, p := range echo {
+		names = append(names, p.Name)
+	}
+	if rec != nil && rec.Mode == record.ModeEntry {
+		for _, s := range []record.Scalar{rec.Site, rec.Status} {
+			if s.Present() {
+				names = append(names, s.Name)
+			}
+		}
+		for _, b := range []record.Bytes{rec.Key, rec.Value} {
+			if b.Present() && b.Len != 0 {
+				names = append(names, b.Name)
+			}
+		}
+	}
+	return names
+}
+
+// Check the whole prototype once, even if only one argument is requested.
+// Echo and callers that build their own targets may not have set Generated.
+func checkArgumentPositions(guard *attach.ExtensionGuard, t attach.Target, names []string) error {
+	if len(names) == 0 || t.Generated {
+		return nil
+	}
+	spec, err := guard.Spec(t.Program)
+	if err == nil {
+		var fn *btf.Func
+		err = spec.TypeByName(t.FuncName, &fn)
+		if err == nil && fn.Linkage == btf.StaticFunc && !attach.IsGeneratedHook(spec, t.FuncName) {
+			err = checkStaticArgs(t)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("function %q: cannot verify argument position for %q: %w. Make the function global or filter on the packet", t.FuncName, strings.Join(names, ", "), err)
+	}
+	return nil
+}
+
+// Clang can drop an unused middle parameter and shift the following
+// arguments down a register without changing BTF. Besides proving R1 holds
+// the context, require evidence that the last declared register is live.
+func checkStaticArgs(t attach.Target) error {
+	info, err := t.Program.Info()
+	if err != nil {
+		return fmt.Errorf("reading program info: %w", err)
+	}
+	insns, err := info.Instructions()
+	if err != nil {
+		return fmt.Errorf("reading translated instructions: %w", err)
+	}
+	if err := checkStaticCtxInsns(insns, t.FuncName); err != nil {
+		return err
+	}
+	return checkLastArg(insns, t.FuncName)
+}
+
+// checkLastArg consumes a private copy of the translated instructions.
+// ArgReads overestimates implicit operands of calls and legacy packet loads.
+// End each path there so only an explicit read before a write counts.
+func checkLastArg(insns asm.Instructions, name string) error {
+	start, n := -1, 0
+	for i := range insns {
+		if fn := btf.FuncMetadata(&insns[i]); fn != nil && fn.Name == name {
+			if proto, ok := fn.Type.(*btf.FuncProto); ok {
+				start, n = i, len(proto.Params)
+			}
+		}
+		op := insns[i].OpCode
+		if op.JumpOp() == asm.Call || op.Class() == asm.LdClass && op != asm.LoadImmOp(asm.DWord) {
+			insns[i] = asm.Return()
+		}
+	}
+	if start < 0 || n < 2 || n > 5 {
+		return fmt.Errorf("expected a static function with a context and 1 to 4 additional register arguments")
+	}
+	reads, err := ctxflow.ArgReads(insns, start)
+	if err != nil {
+		return err
+	}
+	if reads&(1<<n) == 0 {
+		return fmt.Errorf("no explicit read of incoming R%d before a call or overwrite. The compiler may have dropped an unused parameter", n)
+	}
+	return nil
+}
