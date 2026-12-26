@@ -104,6 +104,10 @@ func (l LangCaps) HasActionAtoms() bool {
 // HostLayout carries facts about how the host presents packet bytes to
 // the filter — independent of the language extensions in LangCaps.
 type HostLayout struct {
+	// WideValues lets a host use two result words for a field of 65..128 bits.
+	// Arithmetic expressions still produce a single word.
+	WideValues bool
+
 	// VlanInMetadata declares that at this host the kernel has already
 	// extracted the outer VLAN tag into skb metadata (skb->vlan_tci)
 	// before the program runs, so it is NOT present in the packet bytes

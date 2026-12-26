@@ -40,7 +40,8 @@ const MaxLabelInstancesPerProto = 2
 // callers may opt into without changing the default behaviour.
 type Options struct {
 	// Values are integer expressions the host requests for matching packets.
-	Values []*ast.ArithExpr
+	Values     []*ast.ArithExpr
+	WideValues bool // allow a single field to occupy two result words
 
 	// StrictArithLint promotes the F1 overflow-suspect lint from
 	// silent to a resolver-level error. Triggered by where-clause

@@ -66,7 +66,7 @@ func (g *statGroup) add(r statRowReading) {
 	g.progs = append(g.progs, r.progID)
 	g.funcName = r.funcName
 	g.state = worseState(g.state, r.state)
-	g.key = r.key
+	g.key, g.dynamic = r.key, r.dynamic
 	g.addValues(r)
 	g.misses = addStatCounts(g.misses, r.misses)
 	g.noPacket = addStatCounts(g.noPacket, r.noPacket)
@@ -99,6 +99,20 @@ func compareStatKeys(a, b statRowReading) int {
 			return 1
 		}
 		return -1
+	case a.dynamic && b.dynamic:
+		if n := b.calls.Total.Cmp(a.calls.Total); n != 0 {
+			return n
+		}
+		if n := cmp.Compare(a.key.High, b.key.High); n != 0 {
+			return n
+		}
+		if a.key.Unsigned != b.key.Unsigned {
+			if a.key.Unsigned {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Compare(a.key.Value, b.key.Value)
 	default:
 		return cmp.Compare(a.key.Value, b.key.Value)
 	}
@@ -112,6 +126,8 @@ func tableGroups(rows []statRowReading, sum bool) []statGroup {
 		fn           string
 		keyed, other bool
 		value        int64
+		high         uint64
+		unsigned     bool
 	}
 	index := map[id]int{}
 	order := map[string]int{}
@@ -119,6 +135,7 @@ func tableGroups(rows []statRowReading, sum bool) []statGroup {
 		k := id{fn: row.funcName}
 		if row.key != nil {
 			k.keyed, k.other, k.value = true, row.key.Other, row.key.Value
+			k.high, k.unsigned = row.key.High, row.key.Unsigned
 		}
 		i, ok := index[k]
 		if !sum || !ok {

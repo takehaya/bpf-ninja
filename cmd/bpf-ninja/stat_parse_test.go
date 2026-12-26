@@ -44,9 +44,7 @@ func TestParseStatRefuses(t *testing.T) {
 		{"calls by verdict", "by action"},
 		{"calls by @bad-name", "identifier"},
 		{"calls by @1", "identifier"},
-		{"calls by arg:key[0]", later},
-		{"bytes by ipv4.dst", later},
-		{"bytes by tcp.dport", later},
+		{"calls by arg:", "expected one arg:"},
 		{"calls by pkt_len()", later},
 		{"calls by ipv4.ttl+1", later},
 		{"(a=sum(1),b=sum(2),c=sum(3),d=sum(4),e=sum(5),f=sum(6),g=sum(7),h=sum(8)) by ipv4.protocol", "packet value slots"},
@@ -165,7 +163,7 @@ func TestStatPacketColumns(t *testing.T) {
 }
 
 func TestParseStatBy(t *testing.T) {
-	for _, by := range []string{"action", "@by", "arg:site", "arg:status.ret", "ipv4.protocol", "ip.ttl", "tcp.dport[0:8]"} {
+	for _, by := range []string{"action", "@by", "arg:site", "arg:status.ret", "ipv4.protocol", "ip.ttl", "tcp.dport[0:8]", "arg:key[0]", "arg:value->port", "tcp.dport", "ipv4.dst", "ipv6.src", "eth.dst"} {
 		req, err := parseStat("(bytes,sum(arg:by)) by " + by)
 		if err != nil {
 			t.Fatal(err)

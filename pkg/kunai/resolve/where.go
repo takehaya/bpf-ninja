@@ -92,7 +92,7 @@ func (r *resolver) resolveValue(a *ast.ArithExpr) (*ir.ArithExpr, error) {
 	if err := r.bindNamedConsts(&sc); err != nil {
 		return nil, err
 	}
-	if bits := exprMaxFieldBits(e); bits > 64 {
+	if bits := exprMaxFieldBits(e); bits > 64 && (!r.opts.WideValues || e.Kind != ast.ArithField || bits > 128) {
 		return nil, errorf(e.Pos, "value uses a %d-bit operand, maximum 64 bits (slice a wider field with field[lo:hi])", bits)
 	}
 	if err := checkArithExpr(e, 64); err != nil {

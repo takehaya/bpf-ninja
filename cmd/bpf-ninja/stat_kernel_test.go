@@ -465,3 +465,34 @@ func TestBpfStatByHeldCLI(t *testing.T) {
 		t.Errorf("status %+v stderr %s", status, stderr)
 	}
 }
+
+func TestBpfStatRuntimeFollowerCLI(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	if err := rlimit.RemoveMemlock(); err != nil {
+		t.Fatal(err)
+	}
+	first, id, _ := loadFollowGeneration(t, 1)
+	var later uint32
+	row, status, stderr := runStat(t, func(next func() statLine) {
+		next()
+		next()
+		sendPolicies(t, first, 1, 2, 2, 4)
+		for i, want := range []uint64{3, 2, 1, 0} {
+			l := next()
+			if l.ProgID != id || l.Calls.Total != want || i == 1 && (l.Key == nil || l.Key.Value != 1002) || i == 2 && (l.Key == nil || l.Key.Value != 1001) || i == 3 && !l.Other {
+				t.Errorf("row %d: %+v", i, l)
+				return
+			}
+		}
+		_, later, _ = loadFollowGeneration(t, 2)
+		for range 60 {
+			if l := next(); t.Failed() || l.ProgID == later {
+				return
+			}
+		}
+		t.Error("missing second program")
+	}, "--stat", "calls by arg:value->port", "--func", "rec_pols", "-p", fmt.Sprint(id))
+	if row.ProgID != later || row.State != statSkipped || !strings.Contains(row.SkipReason, "filter_unresolved") || !strings.Contains(row.SkipReason, "port") || status.Status != "incomplete" {
+		t.Errorf("last row %+v, status %+v\n%s", row, status, stderr)
+	}
+}

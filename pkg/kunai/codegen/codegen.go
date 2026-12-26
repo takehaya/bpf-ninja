@@ -420,6 +420,9 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 	}
 
 	slots := valueSlots(p.Values)
+	if slots.words > MaxValues {
+		return Output{}, fmt.Errorf("packet expressions need %d words including wide keys, maximum %d", slots.words, MaxValues)
+	}
 	// `where false` short-circuit: a filter whose where clause folds to
 	// constant false never accepts a packet, so after layer/predicate
 	// validation (sets, key widths, duplicate writes, chain limits)

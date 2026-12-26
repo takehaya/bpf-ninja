@@ -333,10 +333,10 @@ func TestBpfStatByFollower(t *testing.T) {
 			defer func() { _ = p.Close() }()
 			run := p.plan.stat
 			const perPoint = statKeyLimit + 256
-			if run.keyRows != statRunKeyLimit-perPoint || run.tables[0].table.Flags()&unix.BPF_F_NO_PREALLOC == 0 {
-				t.Fatalf("remaining=%d map=%v", run.keyRows, run.tables[0].table)
+			if *run.keyRows != statRunKeyLimit-perPoint || run.tables[0].table.Flags()&unix.BPF_F_NO_PREALLOC == 0 {
+				t.Fatalf("remaining=%d map=%v", *run.keyRows, run.tables[0].table)
 			}
-			run.keyRows = perPoint
+			*run.keyRows = perPoint
 			runTCP(t, first, 0, 80, 443)
 			for i := 1; i <= 2; i++ {
 				start := time.Now()
@@ -344,8 +344,8 @@ func TestBpfStatByFollower(t *testing.T) {
 				elapsed := time.Since(start)
 				t.Logf("slot %d attach %s", slot, elapsed)
 				limited := slices.ContainsFunc(notes, func(n attach.TargetDiagnostic) bool { return n.Reason == StatKeyLimitReached })
-				if err != nil || slot != i || elapsed >= time.Second || limited != (i == 2) || run.keyRows != 0 {
-					t.Fatalf("slot %d notes %v err %v budget %d", slot, notes, err, run.keyRows)
+				if err != nil || slot != i || elapsed >= time.Second || limited != (i == 2) || *run.keyRows != 0 {
+					t.Fatalf("slot %d notes %v err %v budget %d", slot, notes, err, *run.keyRows)
 				}
 				runTCP(t, second, 0, 80, 443)
 				runTCP(t, second, 0, 80, 443)

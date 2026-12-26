@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -22,14 +23,20 @@ import (
 const statKeyLimit = 1024     // per target, excluding other
 const statRunKeyLimit = 16384 // across all grouped tables, excluding other
 
+// ErrStatKeyUnresolved means a later program lacks the requested argument.
+var ErrStatKeyUnresolved = fmt.Errorf("cannot resolve counter key")
+
 // StatKeyLimitReached marks a follower diagnostic for the whole run.
 const StatKeyLimitReached = "stat key row limit reached"
 
 // StatKey identifies one breakdown row within a point. Zero is a real key.
 type StatKey struct {
-	Value int64  `json:"value"`
-	Name  string `json:"name,omitempty"`
-	Other bool   `json:"-"`
+	Value          int64  `json:"value"`
+	Name           string `json:"name,omitempty"`
+	Other          bool   `json:"-"`
+	High           uint64 `json:"value_hi,omitempty"`
+	Wide, Unsigned bool   `json:"-"`
+	Address        string `json:"address,omitempty"`
 }
 
 // The three words match the BTF key and the stores in emitLookup.
@@ -41,6 +48,8 @@ func (k StatKey) words(slot int) [3]uint32 {
 }
 
 type statGrouping struct {
+	runtime  *runtimeKeys
+	limited  []bool
 	packet   codegen.ValueSlots
 	limit    int
 	keyIndex int
@@ -82,6 +91,14 @@ func (plan *attachPlan) statGrouping(spec StatSpec, keyIndex int, targets []atta
 		return g, g.addSites(stage, targets)
 	case spec.By == "arg:status.ret":
 		return g, g.addStatus(targets)
+	case strings.HasPrefix(spec.By, "arg:"):
+		g.runtime = &runtimeKeys{}
+		g.member = "argument"
+		for _, t := range targets {
+			if err := g.bindArg(t, spec.By[4:]); err != nil {
+				return nil, err
+			}
+		}
 	case spec.Field != nil:
 		return g, g.addField(spec, plan.comp[0].out.Values)
 	case strings.HasPrefix(spec.By, "@"):
@@ -117,6 +134,12 @@ func (g *statGrouping) resolveArg(t attach.Target, name string) (attach.FuncPara
 	p, err := t.ResolveStatArg(name)
 	if err != nil {
 		return p, fmt.Errorf("by arg:%s: prog %d func %s: %w", name, t.ProgID, t.FuncName, err)
+	}
+	if g.runtime != nil {
+		if p.Bool || p.Size != 1 && p.Size != 2 && p.Size != 4 && p.Size != 8 {
+			return p, fmt.Errorf("by arg:%s requires an integer or enum of 1, 2, 4 or 8 bytes", name)
+		}
+		return p, nil
 	}
 	if !t.Generated || p.Deref || p.Bool || p.Size != 4 || p.Signed != g.signed {
 		return p, fmt.Errorf("by arg:%s requires a generated hook with that argument (prog %d func %s)", name, t.ProgID, t.FuncName)
@@ -189,14 +212,21 @@ func (c compiledStage) selectStatTag(name string, filters []filter.TargetFilters
 func (run *statRun) prepareGroup(g *statGrouping, spec *ebpf.MapSpec) error {
 	g.configure(spec)
 	for _, keys := range g.keys {
-		run.keyRows -= len(keys) - 1
+		*run.keyRows -= int64(len(keys) - 1)
 	}
-	if run.keyRows < 0 {
+	if *run.keyRows < 0 {
 		return fmt.Errorf("startup keys exceed the run limit of %d rows", statRunKeyLimit)
 	}
-	if n := run.limit - len(g.keys); n > 0 {
+	g.limited = make([]bool, run.limit)
+	// With a fixed set of points preallocate even for dynamic keys.
+	// A burst of new keys can exhaust the memory available for atomic allocations.
+	if run.limit > len(g.keys) {
 		spec.Flags |= unix.BPF_F_NO_PREALLOC
+	}
+	if run.limit > len(g.keys) || g.runtime != nil {
 		spec.MaxEntries = uint32(run.limit + min(statRunKeyLimit, run.limit*g.limit))
+	}
+	if n := run.limit - len(g.keys); n > 0 {
 		g.keys = append(g.keys, make([]map[StatKey]bool, n)...)
 		if g.args != nil {
 			g.args = append(g.args, make([]attach.FuncParamInfo, n)...)
@@ -211,27 +241,25 @@ func (run *statRun) initFollower(slot int, t attach.Target) (bool, error) {
 	need := 0
 	for _, st := range run.tables {
 		if g := st.group; g != nil {
-			need += len(g.keys[0]) - 1
+			if g.runtime == nil {
+				need += len(g.keys[0]) - 1
+			}
 			if g.args != nil {
 				p, err := g.resolveArg(t, strings.TrimPrefix(g.by, "arg:"))
 				if err != nil {
-					return false, err
+					return false, fmt.Errorf("%w: %w", ErrStatKeyUnresolved, err)
 				}
 				g.args[slot] = p
 			}
 		}
 	}
-	limited := need > run.keyRows || run.keyRows == 0
-	if limited {
-		run.keyRows = 0 // no partial breakdown, including on subsequent tag refreshes
-	} else {
-		run.keyRows -= need
-	}
+	limited := !run.reserveKeys(int64(need))
 	for _, st := range run.tables {
 		var err error
 		if g := st.group; g != nil {
 			keys := map[StatKey]bool{{Other: true}: true}
-			if !limited {
+			g.limited[slot] = limited
+			if g.runtime == nil && !limited {
 				keys = maps.Clone(g.keys[0])
 			}
 			g.keys[slot] = keys
@@ -244,6 +272,19 @@ func (run *statRun) initFollower(slot int, t attach.Target) (bool, error) {
 		}
 	}
 	return limited, nil
+}
+
+// Userspace seeds and BPF insertions draw from the same remaining count.
+func (run *statRun) reserveKeys(n int64) bool {
+	for {
+		left := atomic.LoadInt64(run.keyRows)
+		if left <= 0 || n > left {
+			return false
+		}
+		if atomic.CompareAndSwapInt64(run.keyRows, left, left-n) {
+			return true
+		}
+	}
 }
 
 func (g *statGrouping) configure(spec *ebpf.MapSpec) {
@@ -260,14 +301,18 @@ func (g *statGrouping) configure(spec *ebpf.MapSpec) {
 	if g.signed {
 		value = &btf.Int{Name: "__s32", Size: 4, Encoding: btf.Signed}
 	}
-	spec.Key = &btf.Struct{Name: "ninja_stat_key", Size: 12, Members: []btf.Member{
+	if g.runtime != nil {
+		spec.KeySize = 24
+		value = &btf.Array{Type: &btf.Int{Name: "__u64", Size: 8}, Index: u32, Nelems: 2}
+	}
+	spec.Key = &btf.Struct{Name: "ninja_stat_key", Size: spec.KeySize, Members: []btf.Member{
 		{Name: "target", Type: u32}, {Name: "other", Type: u32, Offset: 32}, {Name: g.member, Type: value, Offset: 64},
 	}}
 }
 
 func (st *statTable) insert(slot int, k StatKey) error {
 	// cilium/ebpf pads a short per-CPU slice with zeros. Never reset a live row.
-	key := k.words(slot)
+	key := st.group.mapKey(slot, k)
 	err := st.table.Update(key, st.initial, ebpf.UpdateNoExist)
 	// A burst of inserts into a non-preallocated per-CPU hash can
 	// temporarily exhaust the kernel's allocator. Give it time to refill
@@ -337,18 +382,21 @@ func (st *statTable) refreshTags(run *statRun) ([]string, error) {
 	ordered := slices.Sorted(maps.Keys(tags))
 	for i, keys := range g.keys[:run.next] {
 		for _, tag := range ordered {
-			if keys == nil || len(keys) > g.limit || run.keyRows == 0 {
+			if keys == nil || g.limited[i] || len(keys) > g.limit {
 				break
 			}
 			k := StatKey{Value: int64(tag)}
 			if keys[k] {
 				continue
 			}
+			if !run.reserveKeys(1) {
+				return warnings, nil
+			}
 			if err := st.insert(i, k); err != nil {
+				atomic.AddInt64(run.keyRows, 1)
 				return warnings, err
 			}
 			keys[k] = true
-			run.keyRows--
 		}
 	}
 	return warnings, nil
@@ -357,6 +405,9 @@ func (st *statTable) refreshTags(run *statRun) ([]string, error) {
 // Reuse the packet set key buffer after all membership checks. A miss retries
 // with (slot, 1, 0), which was inserted before attachment and is never removed.
 func (g *statGrouping) emitLookup(fd, slot int, collapse bool, suffix string) asm.Instructions {
+	if g.runtime != nil {
+		return g.emitRuntimeLookup(fd, slot, suffix)
+	}
 	const base = pktSetKeyFloor
 	var ins asm.Instructions
 	switch {
@@ -439,11 +490,15 @@ func (g *statGrouping) addStatus(targets []attach.Target) error {
 
 func (g *statGrouping) addField(spec StatSpec, values codegen.ValueSlots) error {
 	width := values.MaxFieldBits[g.keyIndex]
-	if spec.Field.Kind != ast.ArithField || width > 8 {
-		return fmt.Errorf("by %s is not supported yet: use a packet field of at most 8 bits", spec.By)
+	if spec.Field.Kind != ast.ArithField {
+		return fmt.Errorf("by %s requires a packet field", spec.By)
 	}
 	g.packet = values
 	g.member = "packet_" + strings.Join(spec.Field.Field.Parts, "_")
+	if width > 8 {
+		g.runtime = &runtimeKeys{width: width, protocol: values.Protocols[g.keyIndex]}
+		return nil
+	}
 	// A layer quantified {0,0} has no resolved value. Only other can match.
 	if width > 0 {
 		for i := 0; i < 1<<width; i++ {

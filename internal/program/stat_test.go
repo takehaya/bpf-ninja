@@ -235,7 +235,7 @@ func TestStatArgInstructions(t *testing.T) {
 	plan.stat.tables[0].mapSpec(1)
 	plan.stat.packetFree = true
 	insns := plan.statInsns(t, filter.TargetFilters{StatArgs: args, Args: []filter.ArgFilter{{ParamName: p.Name, ParamIndex: p.Index, ParamSize: p.Size, Deref: true, Op: filter.OpEqual, Value: 1}}}, 0)
-	if err := checkObserverHelpers(insns); err != nil {
+	if err := checkObserverHelpers(insns, nil); err != nil {
 		t.Fatal(err)
 	}
 	reads := 0
@@ -289,7 +289,7 @@ func TestStatKeyLayout(t *testing.T) {
 		}
 		plan.stat.tables[0].group = g
 		ins := plan.statInsns(t, filter.TargetFilters{}, 0)
-		if err := checkObserverHelpers(ins); err != nil || mapLoads(ins)[testTableFD] != 2 {
+		if err := checkObserverHelpers(ins, nil); err != nil || mapLoads(ins)[testTableFD] != 2 {
 			t.Fatalf("lookups: %v %v", mapLoads(ins), err)
 		}
 		if tc.pt == ebpf.SocketFilter && !slices.Contains(ins, asm.Mov.Imm(asm.R3, 1)) {
@@ -318,8 +318,17 @@ func TestStatByFieldWidth(t *testing.T) {
 	for _, field := range []string{"ip.dst", "ip.src[0:9]", "ip.total_length"} {
 		stage := Stage{Expr: "eth/ipv4@ip", Stats: []StatSpec{{By: field, Field: statPacketValue(t, 0, field).Expr}}}
 		plan := statPlan(t, ebpf.XDP, stage)
-		if _, err := plan.statGrouping(stage.Stats[0], 0, []attach.Target{{}}, nil); err == nil || !strings.Contains(err.Error(), "not supported yet") {
+		if g, err := plan.statGrouping(stage.Stats[0], 0, []attach.Target{{}}, nil); err != nil || g.runtime == nil {
 			t.Errorf("by %s: %v", field, err)
 		}
+	}
+}
+
+func TestStatWideColumnRejected(t *testing.T) {
+	stage := Stage{Expr: "eth/ipv6", Stats: []StatSpec{{Values: []StatValue{statPacketValue(t, 0, "ipv6.src")}}}}
+	plan := statPlan(t, ebpf.XDP, stage, "addr")
+	p := Probe{plan: plan}
+	if err := p.bindStatValues(plan.stat.tables[0]); err == nil || !strings.Contains(err.Error(), "64 bits") {
+		t.Fatalf("wide sum: %v", err)
 	}
 }

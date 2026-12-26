@@ -570,6 +570,8 @@ func (m *followManager) attach(t attach.Target) (string, error) {
 	switch {
 	case err == nil:
 		return "", nil
+	case errors.Is(err, program.ErrStatKeyUnresolved):
+		return gapFilterUnresolved, err
 	case errors.Is(err, program.ErrLayoutChanged):
 		return gapLayoutChanged, err
 	case errors.Is(err, program.ErrObservedByOther):

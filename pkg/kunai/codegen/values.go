@@ -19,7 +19,10 @@ const MaxValues = 8
 type ValueSlots struct {
 	Present      int16
 	Offsets      []int16
-	MaxFieldBits []int // widest input field of each expression, after slicing
+	MaxFieldBits []int    // widest input field of each expression, after slicing
+	HighOffsets  []int16  // upper word of a wide field, zero for a single word
+	Protocols    []string // resolved protocol for a field, including a labelled layer
+	words        int
 }
 
 func valueSlots(values []*ir.ArithExpr) ValueSlots {
@@ -28,7 +31,17 @@ func valueSlots(values []*ir.ArithExpr) ValueSlots {
 		return ValueSlots{}
 	}
 	s := ValueSlots{Present: arithStackSlot(0), Offsets: make([]int16, n), MaxFieldBits: make([]int, n)}
-	for i := range s.Offsets {
+	s.HighOffsets = make([]int16, n)
+	s.Protocols = make([]string, n)
+	s.words = n
+	for i, e := range values {
+		if e != nil && e.Field != nil {
+			s.Protocols[i] = e.Field.Layer.Spec.Name
+			if e.Field.EffectiveBits() > 64 {
+				s.words++
+				s.HighOffsets[i] = arithStackSlot(s.words)
+			}
+		}
 		s.MaxFieldBits[i] = arithMaxFieldBits(values[i])
 		s.Offsets[i] = arithStackSlot(i + 1)
 	}
@@ -48,7 +61,7 @@ func genValues(p *ir.Program, lang LangCaps, qo queriedOptions, slots ValueSlots
 		out = append(out, asm.StoreMem(asm.R10, arithStackSlot(i), asm.R4, asm.DWord))
 	}
 	ctx := whereCtx{p: p, lang: lang, anchors: make(map[*ir.LayerInstance]layerAnchor), queried: qo}
-	firstSpill := 1 + len(p.Values)
+	firstSpill := 1 + slots.words
 	for i, e := range p.Values {
 		if e == nil { // references a layer quantified {0,0}
 			continue
@@ -60,7 +73,13 @@ func genValues(p *ir.Program, lang LangCaps, qo queriedOptions, slots ValueSlots
 		ctx.atomFail = next
 		ctx.atomSeenLayers = map[*ir.LayerInstance]bool{}
 		ctx.atomSeenStacks = map[string]bool{}
-		body, err := ctx.genArithWithBits(e, firstSpill, 64)
+		var body asm.Instructions
+		var err error
+		if high := slots.HighOffsets[i]; high != 0 {
+			body, err = ctx.wideValue(e.Field, high, arithStackSlot(firstSpill))
+		} else {
+			body, err = ctx.genArithWithBits(e, firstSpill, 64)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("value %d: %w", i+1, withPos(err, e.Pos))
 		}
@@ -79,4 +98,28 @@ func genValues(p *ir.Program, lang LangCaps, qo queriedOptions, slots ValueSlots
 		)
 	}
 	return out, nil
+}
+
+// Read both halves with the usual field guards. Publish neither word until
+// both reads succeeded. Bit zero in a field slice is the network-order MSB.
+func (c *whereCtx) wideValue(ref *ir.FieldRef, high, spill int16) (asm.Instructions, error) {
+	start := 0
+	if ref.Slice != nil {
+		start = ref.Slice.Lo
+	}
+	end := start + ref.EffectiveBits()
+	part := *ref
+	part.Slice = &ir.FieldSlice{Lo: start, Hi: end - 64}
+	hi, err := c.genArithFieldLoad(&part)
+	if err != nil {
+		return nil, err
+	}
+	part.Slice = &ir.FieldSlice{Lo: end - 64, Hi: end}
+	lo, err := c.genArithFieldLoad(&part)
+	if err != nil {
+		return nil, err
+	}
+	body := append(hi, asm.StoreMem(asm.R10, spill, asm.R3, asm.DWord))
+	body = append(body, lo...)
+	return append(body, asm.LoadMem(asm.R2, asm.R10, spill, asm.DWord), asm.StoreMem(asm.R10, high, asm.R2, asm.DWord)), nil
 }

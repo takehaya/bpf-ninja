@@ -153,3 +153,30 @@ func TestCompileWithoutValues(t *testing.T) {
 		}
 	}
 }
+
+func TestWideValueSlots(t *testing.T) {
+	e, err := parser.ParseValue("ip.dst")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := codegen.Capabilities{Host: codegen.HostLayout{WideValues: true}}
+	args := slices.Repeat([]*ast.ArithExpr{e}, 4)
+	out, err := CompileWithValues("eth/ipv6@ip", args, caps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := out.Values
+	if !slices.Equal(s.HighOffsets, []int16{-96, -104, -112, -120}) || !slices.Equal(s.Offsets, []int16{-64, -72, -80, -88}) || s.Protocols[0] != "ipv6" || s.MaxFieldBits[0] != 128 {
+		t.Fatalf("slots %+v", s)
+	}
+	if _, err := CompileWithValues("eth/ipv6@ip", append(args, e), caps); err == nil || !strings.Contains(err.Error(), "10 words") {
+		t.Fatalf("word limit: %v", err)
+	}
+	expr, err := parser.ParseValue("ip.dst + 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CompileWithValues("eth/ipv6@ip", []*ast.ArithExpr{expr}, caps); err == nil {
+		t.Fatal("accepted wide arithmetic")
+	}
+}

@@ -47,8 +47,9 @@ func Compile(expr string, caps codegen.Capabilities) (codegen.Output, error) {
 	return CompileWithValues(expr, nil, caps)
 }
 
-// CompileWithValues compiles a filter together with up to codegen.MaxValues
-// integer expressions from parser.ParseValue. They share the filter's layers
+// CompileWithValues compiles a filter together with expressions from parser.ParseValue.
+// Up to codegen.MaxValues result words are available. With Host.WideValues,
+// fields wider than 64 bits take two words. Values share the filter's layers
 // and labels. On a match, Output.Values locates the results on the stack.
 func CompileWithValues(expr string, values []*ast.ArithExpr, caps codegen.Capabilities) (codegen.Output, error) {
 	v, err := dslvocab.Bundled()
@@ -72,6 +73,7 @@ func compile(expr string, v map[string]*vocab.ProtocolSpec, values []*ast.ArithE
 	}
 	prog, err := resolve.ResolveWithOptions(f, v, caps.Lang.Action, resolve.Options{
 		Values:                values,
+		WideValues:            caps.Host.WideValues,
 		PacketStartsAtL3:      caps.Host.PacketStartsAtL3,
 		PacketStartsAtPayload: caps.Host.PacketStartsAtPayload,
 	})

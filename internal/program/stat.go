@@ -87,9 +87,10 @@ type statRun struct {
 	packetFree bool
 	// next is the slot of the next follower, limit the number of slots.
 	next, limit int
-	keyRows     int // remaining breakdown rows across all tables, excluding other
+	keyRows     *int64 // remaining breakdown rows across all tables, excluding other
 
-	slots map[int]*statSlot
+	keyState []byte // shared with observers that insert keys
+	slots    map[int]*statSlot
 }
 
 // statSlot is what the probe knows of one attached target.
@@ -108,6 +109,7 @@ type statSlot struct {
 type StatSample struct {
 	// With by, Keys holds the per-key counters instead of Calls, Columns and Missing.
 	Keys     map[StatKey]StatSample
+	Dynamic  bool // the observer discovers keys at run time
 	Calls    []uint64
 	Extremes map[int]*StatExtreme
 	Buckets  [][][]uint64 // per column, bucket, CPU
@@ -193,6 +195,9 @@ func (p *Probe) bindStatValues(st *statTable) error {
 		if i < 0 || i >= len(st.columns) || arg || st.packets[i] {
 			return fmt.Errorf("invalid packet sum index %d", i)
 		}
+		if st.values.MaxFieldBits[st.valueBase+j] > 64 {
+			return fmt.Errorf("column %s: slice the field to at most 64 bits", st.columns[i])
+		}
 		st.packets[i] = true
 		if st.form(i) == "sum" && st.values.MaxFieldBits[st.valueBase+j] == 64 {
 			p.Warnings = append(p.Warnings, fmt.Sprintf("stat: %s adds 64-bit values; overflow between readings cannot be detected", st.columns[i]))
@@ -209,7 +214,7 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 	}
 	sites := slices.ContainsFunc(specs, func(s StatSpec) bool { return s.By == "arg:site" })
 	slots := recordSnapshotEntries(targets, following && !sites)
-	st := &statRun{keyRows: statRunKeyLimit, next: plan.slots, limit: slots, slots: map[int]*statSlot{}, packetFree: plan.eventsFD == 0 && !readsPacket(plan.comp[0].out)}
+	st := &statRun{keyRows: new(int64(statRunKeyLimit)), next: plan.slots, limit: slots, slots: map[int]*statSlot{}, packetFree: plan.eventsFD == 0 && !readsPacket(plan.comp[0].out)}
 	plan.stat = st
 	if plan.eventsFD != 0 {
 		if err := plan.comp[0].keepCaptureTag(filters); err != nil {
@@ -254,6 +259,9 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 			return fmt.Errorf("argument sum index %d outside %d columns", i, col)
 		}
 	}
+	if err := p.createKeyState(); err != nil {
+		return err
+	}
 	warnings, err := p.RefreshStatTags()
 	if err != nil {
 		return err
@@ -275,7 +283,7 @@ func (p *Probe) createStatTable(st *statTable, number, slots int) error {
 		return err
 	}
 	st.tableFD = st.table.FD()
-	if slices.Contains(st.forms, "min") {
+	if slices.Contains(st.forms, "min") && !st.dynamic() {
 		cpus, err := ebpf.PossibleCPU()
 		if err != nil {
 			return err
@@ -624,7 +632,11 @@ func (st *statTable) emitExtreme(i int, base, src asm.Register, signed bool) asm
 	}
 	ins = append(ins, asm.LoadMem(asm.R0, asm.R5, off, asm.DWord))
 	skip := asm.JGE
-	if st.form(i) == "max" {
+	if st.form(i) == "min" && st.dynamic() {
+		// A BPF-created per-CPU row starts at zero on every CPU.
+		ins = append(ins, asm.Xor.Imm(asm.R2, -1))
+		skip = asm.JLE
+	} else if st.form(i) == "max" {
 		skip = asm.JLE
 	}
 	cas := asm.CmpXchg.Mem(asm.R5, asm.R2, asm.DWord, off)
@@ -847,9 +859,14 @@ func (st *statTable) readSlot(slot int, signed []bool) (StatSample, error) {
 	if st.group == nil {
 		return st.readCounters(slot, uint32(slot))
 	}
-	out := StatSample{Keys: make(map[StatKey]StatSample)}
+	if st.dynamic() {
+		if err := st.discoverKeys(); err != nil {
+			return StatSample{}, err
+		}
+	}
+	out := StatSample{Keys: make(map[StatKey]StatSample), Dynamic: st.dynamic()}
 	for key := range st.group.keys[slot] {
-		row, err := st.readCounters(slot, key.words(slot))
+		row, err := st.readCounters(slot, st.group.mapKey(slot, key))
 		if err != nil {
 			return StatSample{}, err
 		}
@@ -913,7 +930,11 @@ func (st *statTable) readExtreme(e *StatExtreme, i int, v []byte) {
 		absent += binary.NativeEndian.Uint64(v[off:])
 	}
 	if binary.NativeEndian.Uint64(v) > absent {
-		e.observe(binary.NativeEndian.Uint64(v[st.offsets[i]:]))
+		value := binary.NativeEndian.Uint64(v[st.offsets[i]:])
+		if e.Form == "min" && st.dynamic() {
+			value = ^value
+		}
+		e.observe(value)
 	}
 }
 

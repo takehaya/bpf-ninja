@@ -1,6 +1,6 @@
 # Helpers that generated observers may call
 
-bpf-ninja generates fentry and fexit programs for capture and for `--arg-echo`.
+bpf-ninja generates fentry and fexit programs for capture, `--stat` and `--arg-echo`.
 Before it loads one, `checkObserverHelpers` in [observer_helpers.go](../../internal/program/observer_helpers.go) checks every call in its instructions, other than a BPF-to-BPF call, against a list of allowed helpers.
 This page lists those helpers, explains what the check rules out and what it does not, and shows what to change when a generator needs another helper.
 
@@ -10,7 +10,7 @@ This page lists those helpers, explains what the check rules out and what it doe
 Every tracing program that bpf-ninja attaches goes through it:
 
 - the capture programs of `--mode entry` and `--mode exit`, including gated capture, recording, and the observers a capture attaches to [reloaded programs](inject-hook-capture.md#follow-a-hook-across-reloads)
-- the `--arg-echo` program
+- the `--stat` and `--arg-echo` programs
 
 The check also covers the generated callback subprograms, since they are part of the same instructions.
 BPF-to-BPF calls inside those instructions are allowed.
@@ -23,6 +23,7 @@ Native XDP capture with `--mode xdp` loads an XDP program, not a tracing observe
 | Allowed helper | What generated programs use it for |
 |---|---|
 | `bpf_map_lookup_elem` | Read filters, gates, counters, scratch storage, and ring shards from the observer's maps |
+| `bpf_map_update_elem` | Insert a new key with `BPF_NOEXIST` in the observer's own counter table for keys discovered at run time |
 | `bpf_probe_read_kernel` | Copy packet, context, or argument bytes into memory the observer owns |
 | `bpf_ktime_get_ns`, `bpf_jiffies64`, `bpf_get_smp_processor_id` | Take timestamps, detect stale gated frames, and select a shard, in that order |
 | `bpf_get_func_arg`, `bpf_get_func_ret` | Read the arguments and the return value from the trampoline |
@@ -31,8 +32,11 @@ Native XDP capture with `--mode xdp` loads an XDP program, not a tracing observe
 
 ## What the check rules out
 
-With this list, a change to a generator cannot quietly add a helper that updates a map, writes user memory, redirects packets, overrides a return value, or tail-calls another program.
+The check blocks a new helper that replaces a map entry, writes user memory, redirects packets, overrides a return value, or tail-calls another program.
 `TestObserverHelpersRejectStateChangingAndUnknownCalls` checks that `bpf_map_update_elem`, `bpf_map_delete_elem`, `bpf_tail_call`, `bpf_redirect`, `bpf_override_return`, `bpf_probe_write_user`, `bpf_get_prandom_u32`, an unknown helper number, and a kfunc call are refused.
+
+For insertion, the check requires the flag and table descriptor immediately before the helper call.
+It rejects branches into the middle of that sequence. `TestObserverInsertOnlyIntoOwnTable` checks these restrictions.
 
 The check does not establish these:
 

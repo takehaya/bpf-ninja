@@ -183,6 +183,9 @@ func (p *Probe) Close() error {
 		for _, pr := range p.progs {
 			errs = append(errs, pr.Close())
 		}
+		if p.plan != nil && p.plan.stat != nil && p.plan.stat.keyState != nil {
+			errs = append(errs, p.plan.stat.closeKeyState())
+		}
 		p.mu.Unlock()
 		for _, m := range p.maps {
 			errs = append(errs, m.Close())
@@ -857,7 +860,7 @@ func staticCtxProbeRead(h *hook.Hook, t attach.Target, attachType ebpf.AttachTyp
 // is.
 func (plan *attachPlan) staticProbeRead(t attach.Target, tf filter.TargetFilters, attachType ebpf.AttachType) (bool, error) {
 	switch {
-	case len(tf.StatArgs) > 0 && !t.Generated:
+	case (len(tf.StatArgs) > 0 || plan.stat.hasArgKey()) && !t.Generated:
 		if err := checkStaticStatArgs(t); err != nil {
 			return false, err
 		}
@@ -988,7 +991,11 @@ func attachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcName s
 // tryAttachTracingProbe leaves existing attachments intact on failure so a
 // multi-target capture can skip only the target the kernel refused.
 func tryAttachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcName string, attachType ebpf.AttachType, insns asm.Instructions, allowDispatcherSlot bool, availability attach.FuncAvailability) error {
-	if err := checkObserverHelpers(insns); err != nil {
+	var run *statRun
+	if probe.plan != nil {
+		run = probe.plan.stat
+	}
+	if err := checkObserverHelpers(insns, run); err != nil {
 		return err
 	}
 	if err := codegen.ValidateJumpDisplacements(insns); err != nil {
@@ -1159,6 +1166,7 @@ func compileFilterWithMode(expr string, useDSL, isFexit, rawReturn bool, lenSrc 
 	}
 	h, _ := hook.ByProgramType(progType)
 	caps, lenFetcher := buildFilterCaps(h, isFexit, rawReturn, lenSrc, slots)
+	caps.Host.WideValues = len(values) > 0
 	out, err := kunai.CompileWithValues(expr, values, caps)
 	if err != nil {
 		hint := dslHintFor(expr)

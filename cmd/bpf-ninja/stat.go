@@ -288,6 +288,7 @@ type statRowReading struct {
 	funcName          string
 	state, skipReason string
 
+	dynamic                 bool
 	key                     *program.StatKey
 	calls, noPacket, misses *statCount
 	columns, missing        []*statCount
@@ -396,7 +397,7 @@ func (rd *statReader) collect(out *statReading, rows []*statRow, shown []statRow
 // take adds a sample to the row's counters and returns what to show. seen
 // holds the fields the follow manager may since have changed.
 func (r *statRow) take(seen statRow, sample program.StatSample, hasPrev bool) statRowReading {
-	out := statRowReading{point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, state: seen.state, skipReason: seen.skipReason}
+	out := statRowReading{dynamic: sample.Dynamic, point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, state: seen.state, skipReason: seen.skipReason}
 	if seen.followed() {
 		out.followGaps = r.followGaps.count([]uint64{seen.gaps}, hasPrev)
 		out.followGapMs = r.followGapMs.count([]uint64{seen.gapMs}, hasPrev)
@@ -484,7 +485,7 @@ func (r *statRow) breakdown(point *statRowReading, samples map[program.StatKey]p
 			child = &statRow{columns: make([]statCounter, len(r.columns)), missing: make([]statCounter, len(r.columns))}
 			r.keys[key] = child
 		}
-		row := statRowReading{point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, state: point.state, key: &key}
+		row := statRowReading{dynamic: point.dynamic, point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, state: point.state, key: &key}
 		child.takeValues(&row, sample, hasPrev)
 		point.addValues(row)
 		rows = append(rows, row)
@@ -697,6 +698,13 @@ func statKeyLabel(by string, k *program.StatKey) string {
 		return "(all)"
 	case k.Other:
 		return "other"
+	case k.Address != "":
+		return k.Address
+	case k.Wide:
+		v := new(big.Int).SetUint64(k.High)
+		return v.Lsh(v, 64).Add(v, new(big.Int).SetUint64(uint64(k.Value))).String()
+	case k.Unsigned:
+		return fmt.Sprint(uint64(k.Value))
 	case k.Name != "" && by == "arg:status.ret":
 		return fmt.Sprintf("%d (%s)", k.Value, k.Name)
 	case k.Name != "":

@@ -147,7 +147,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.StringSliceFlag{
 			Name:  "stat",
-			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout. Add -w PATH to capture the same matches to a file. Columns include calls, bytes (short for sum(pkt_len())), sum(arg:site), sum(ipv4.ttl), hist(pkt_len()) for log2 buckets, min(pkt_len()), max(pkt_len()). Repeat for separate tables with shared filters. Group up to eight value columns per table in parentheses. All tables share eight packet expression slots including packet keys. Append by action, by @NAME, by arg:site, by arg:status.ret or by a packet field up to 8 bits to split rows. Only by arg:site disables following reloads. calls is always counted. A call is one run of the target function, not one packet",
+			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout. Add -w PATH to capture the same matches to a file. Columns include calls, bytes (short for sum(pkt_len())), sum(arg:site), sum(ipv4.ttl), hist(pkt_len()) for log2 buckets, min(pkt_len()), max(pkt_len()). Repeat for separate tables with shared filters. Group up to eight value columns per table in parentheses. All tables share eight packet expression slots. Group by action, by @NAME, by an integer argument such as arg:site or by a packet field such as ipv4.dst. Packet keys use one slot through 64 bits and two through 128 bits. Only by arg:site disables following reloads. calls is always counted. A call is one run of the target function, not one packet",
 		},
 		&cli.BoolFlag{
 			Name:  "sum-progs",

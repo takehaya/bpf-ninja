@@ -778,3 +778,47 @@ func TestStatKeyLimitNotice(t *testing.T) {
 		t.Fatal(stderr.String())
 	}
 }
+
+func TestStatRuntimeOrder(t *testing.T) {
+	var rows []statRowReading
+	for i := range 2 {
+		r := statRow{point: i, progID: uint32(i + 1), funcName: "f"}
+		point := statRowReading{dynamic: true}
+		got := r.breakdown(&point, map[program.StatKey]program.StatSample{
+			{Other: true}: {Calls: []uint64{8}},
+			{Wide: true, High: 1, Value: 1, Address: "0:0:0:1::1"}: {Calls: []uint64{uint64(2 + i)}},
+			{Wide: true, Value: 1, Address: "::1"}:                 {Calls: []uint64{2}},
+			{Wide: true, Value: 2, Address: "::2"}:                 {Calls: []uint64{3}},
+		}, false)
+		if got[0].key.Value != 2 || !got[3].key.Other || point.calls.Total.Int64() != int64(15+i) {
+			t.Fatalf("point %d rows %+v", i, got)
+		}
+		rows = append(rows, got...)
+	}
+	groups := tableGroups(rows, true)
+	if len(groups) != 4 {
+		t.Fatalf("got %d rows", len(groups))
+	}
+	for i, label := range []string{"::2", "0:0:0:1::1", "::1", "other"} {
+		if g := groups[i]; statKeyLabel("ipv6.dst", g.key) != label || g.calls.Total.Int64() != []int64{6, 5, 4, 16}[i] {
+			t.Errorf("row %d: %+v", i, g)
+		}
+	}
+}
+
+func TestStatRuntimeJSON(t *testing.T) {
+	for _, tc := range []struct {
+		k           program.StatKey
+		label, want string
+	}{
+		{program.StatKey{Value: -1, Unsigned: true}, "18446744073709551615", `{"value":18446744073709551615}`},
+		{program.StatKey{Value: -1}, "-1", `{"value":-1}`},
+		{program.StatKey{Value: 1, Wide: true, Address: "::1"}, "::1", `{"value":1,"value_hi":0,"address":"::1"}`},
+		{program.StatKey{Value: -1, High: 1, Wide: true}, "36893488147419103231", `{"value":18446744073709551615,"value_hi":1}`},
+	} {
+		b, err := json.Marshal(tc.k)
+		if err != nil || string(b) != tc.want || statKeyLabel("", &tc.k) != tc.label {
+			t.Errorf("%+v: %s %v", tc.k, b, err)
+		}
+	}
+}

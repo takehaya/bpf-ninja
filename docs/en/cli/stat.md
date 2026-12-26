@@ -91,7 +91,8 @@ The tables appear as `STAT 1`, `STAT 2` and so on.
 If any table uses `by arg:site`, the whole run counts only programs selected at startup.
 If any table needs the packet, calls without a packet go to `NOPKT` in every table.
 
-All tables together can use up to eight packet expressions, counting each packet key.
+All tables share eight slots for packet expressions and packet keys.
+Each uses one slot, except that a key wider than 64 bits uses two.
 Lengths written as `pkt_len()`, `bytes` and arguments use no slots.
 You can group by tags from up to two different sets.
 
@@ -238,21 +239,31 @@ Only keys with calls appear, plus `other` even at zero.
 It includes unknown verdicts and keys beyond the limit of 1,024 per point, or 128 for a table with a histogram.
 Only `(all)` carries `RMISS` and `NOPKT`.
 
-### Group by a result code or a packet field
+### Group by an argument or a packet field
 
 ```bash
 sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'calls by arg:status.ret'
 sudo bpf-ninja -i eth0 --stat 'bytes by ipv4.protocol' 'eth/ipv4'
+sudo bpf-ninja -i eth0 --stat 'calls by ipv4.dst' 'eth/ipv4'
+sudo bpf-ninja -i eth0 --stat 'bytes by ipv6.src' 'eth/ipv6'
+sudo bpf-ninja -p 42 --func rec_pols --stat 'calls by arg:value->port'
 ```
 
 - `arg:status.ret` reads the result passed to the generated hook, available at entry.
   The table names known errors, including `-17 (EEXIST)` and `-524 (ENOTSUPP)`.
   It groups 0, −1 through −133 and −524 separately. All other results go to `other`.
-- A packet key can be a field or slice of at most eight bits from the DSL filter, including a labelled layer.
-  If the key is missing, the call and its sums go to `other`. A zero key has its own row.
+- Other integer arguments and members follow the same rules as in `sum(arg:...)`. Use a single `arg:` expression in host byte order.
+  A null pointer or an unreadable member sends the call to `other`. Zero has its own row.
+- A packet key can be a field or slice of up to 128 bits from the DSL filter, including a labelled layer.
+  Whole IPv4, IPv6 and MAC addresses appear as addresses. A missing field sends the call to `other`.
 
-A packet key uses one of eight packet value slots, leaving seven for packet expressions.
-Arguments and `bytes` use no packet slots. The limit of eight value columns per table still applies.
+For packet keys wider than eight bits and arguments other than `site` and `status.ret`, the observer adds a row when it first sees a value.
+After `(all)`, these rows appear in descending order of total calls, with ties in numeric key order. The last row is `other`.
+The first keys to get rows keep them, even if a later key occurs more often.
+
+If the last row is already reserved or allocation fails, the call goes to `other` when the key is still absent.
+Once the table is full, a new key costs a failed lookup, one or two capacity checks and a lookup of `other`. The observer skips insertion.
+A key inserted during a reading may first appear in the next one.
 
 ### Group by a set's tag
 
@@ -400,6 +411,8 @@ Every reading prints one `stat` line per row, and the run ends with one `status`
 | `point`, `prog_id`, `func`, `state` | The columns `POINT`, `PROG`, `FUNC` and `STATE` |
 | `by` | Grouping key as written. The total has neither `key` nor `other` |
 | `key` | Integer `value` and, when known, `name` for a key row |
+| `key.address` | Text of an IPv4, IPv6 or MAC address. The numeric value is also present |
+| `key.value_hi` | For keys wider than 64 bits, the upper bits as an unsigned integer, even when zero. The full number is `value_hi × 2⁶⁴ + value`. Read both parts as unsigned integers without rounding |
 | `other` | `true` only on the `other` row |
 | `stat` | Table number in command order, starting at 1 |
 | `slot` | Target number in the BPF map `ninja_table_N` for table N, as `bpftool map dump` shows it |

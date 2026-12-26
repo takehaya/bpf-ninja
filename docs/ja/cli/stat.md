@@ -92,7 +92,8 @@ sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action' --stat 'calls by ipv
 どれかの表に `by arg:site` があれば、すべての表で開始時に選んだプログラムだけを数えます。
 どれかの表がパケットを読む場合、パケットのない呼び出しはすべての表で `NOPKT` に入ります。
 
-パケットの式は、キーに使うフィールドも含め、全表で 8 個までです。
+パケットの式とキーには、すべての表で合わせて 8 枠を使えます。
+それぞれ 1 枠を使い、64 bit を超えるキーだけは 2 枠を使います。
 `pkt_len()` 単独の列や `bytes`、引数はこの枠を使いません。
 タグをキーに使える集合は 2 つまでです。
 
@@ -237,21 +238,31 @@ POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS
 名前のない verdict や、観測点あたり 1,024 個（ヒストグラムを含む表では 128 個）の上限を超えたキーは `other` に入ります。
 `RMISS` と `NOPKT` は `(all)` にだけ表示します。
 
-### 結果コードやパケットのフィールドで分ける
+### 引数やパケットのフィールドで分ける
 
 ```bash
 sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'calls by arg:status.ret'
 sudo bpf-ninja -i eth0 --stat 'bytes by ipv4.protocol' 'eth/ipv4'
+sudo bpf-ninja -i eth0 --stat 'calls by ipv4.dst' 'eth/ipv4'
+sudo bpf-ninja -i eth0 --stat 'bytes by ipv6.src' 'eth/ipv6'
+sudo bpf-ninja -p 42 --func rec_pols --stat 'calls by arg:value->port'
 ```
 
 - `arg:status.ret` は生成した hook に渡された結果を入口で読めます。
   既知のエラーは `-17 (EEXIST)` や `-524 (ENOTSUPP)` のように名前付きで表示します。
   0、−1 から −133、−524 は個別に数え、ほかの値は `other` に入れます。
-- パケットのキーには、DSL フィルタの 8 bit までのフィールドやスライスを指定できます。ラベルも使えます。
-  キーを読めない場合は、呼び出しと合計を `other` に入れます。値が 0 のキーには専用の行があります。
+- ほかの整数の引数やメンバーは `sum(arg:...)` と同じ規則で指定します。キーには `arg:` の式を 1 つ書き、ホストのバイト順で読みます。
+  ポインタが NULL の場合やメンバーを読めない場合は、呼び出しを `other` に入れます。値が 0 のキーには専用の行があります。
+- パケットのキーには、DSL フィルタの 128 bit までのフィールドやスライスを指定できます。ラベルも使えます。
+  IPv4、IPv6、MAC のアドレス全体を指定すると、アドレスの形式で表示します。フィールドを読めない場合は `other` に入れます。
 
-パケットのフィールドをキーにすると、値を置く 8 枠のうち 1 枠を使うため、パケットの式は 7 個までです。
-引数と `bytes` はこの枠を使いません。値の列は表ごとに 8 個までです。
+8 bit を超えるパケットのキーと、`site`、`status.ret` 以外の引数では、observer が初めて値を読んだときに行を追加します。
+`(all)` の次に、呼び出しの累計が多い順に並べます。同数ならキーの数値が小さい順です。最後は `other` です。
+あとからもっと頻繁に現れるキーがあっても、先に確保した行は残ります。
+
+最後の行をほかの CPU が予約中の場合やメモリを確保できない場合に、キーが表になければ `other` に数えます。
+表が満杯になると、新しいキーを検索して見つからなければ、空きを 1、2 回確認し、行を追加せずに `other` を検索します。
+読み取り中に追加したキーは、次の表示で初めて現れることがあります。
 
 ### 集合のタグごとに数える
 
@@ -400,6 +411,8 @@ stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow
 | `point`、`prog_id`、`func`、`state` | 表の `POINT`、`PROG`、`FUNC`、`STATE` と同じです |
 | `by` | 指定したキーです。全体の行には `key` も `other` もありません |
 | `key` | キーごとの行に整数の `value` と、名前が分かれば `name` が入ります |
+| `key.address` | IPv4、IPv6、MAC のアドレスの文字列です。数値も残ります |
+| `key.value_hi` | 64 bit を超えるキーの上位の値です。0 でも入ります。上下を丸めずに符号なし整数として読み、`value_hi × 2⁶⁴ + value` で元の値を求めます |
 | `other` | `other` の行だけに `true` が入ります |
 | `stat` | 指定順に 1 から始まる表の番号です |
 | `slot` | 表 N の BPF map `ninja_table_N` での付け先の番号です。`bpftool map dump` の表示と対応します |
