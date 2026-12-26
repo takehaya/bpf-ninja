@@ -369,7 +369,7 @@ POINT  PROG  FUNC                 STATE    CALLS  DELTA  RMISS  DELTA  GAPS  DEL
 4      57    ninja_sessions_miss  follow      75     12      0      0     1      0      23
 ```
 
-- The rows of a new program appear together, once every one of its hooks was attached or refused.
+- The rows of a new program appear together after bpf-ninja checks all its hooks and determines which attachments were late.
 - stderr then says `now also counting prog 57`. The rows of program 42 stay; nothing tells whether that program still runs somewhere.
 - If another observer is on the new program, none of its hooks is counted and all of its rows are `skipped`.
 - Hooks are followed as in a capture, with the same reasons for a gap; see [Follow a hook across reloads](../inject-hook-capture.md#follow-a-hook-across-reloads). `--no-follow` counts only the programs named at the start.

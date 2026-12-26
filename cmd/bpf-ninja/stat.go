@@ -58,7 +58,7 @@ type statRow struct {
 	hook        bool // the function is a hook inject-run generated
 	limited     bool // grouped tables have only other
 	follower    bool // the program was loaded after the start
-	pending     bool // the program's other functions are still being attached
+	pending     bool // the program's attach results or gaps are still pending
 	gaps, gapMs uint64
 
 	additional              []statRow
@@ -202,7 +202,7 @@ func (s *statRows) followerAttached(t attach.Target, slot int, limited bool) {
 }
 
 // programObserved shows the rows of a later program once every one of its
-// functions was attached or refused.
+// functions was attached or refused and its gaps are known.
 func (s *statRows) programObserved(progID uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

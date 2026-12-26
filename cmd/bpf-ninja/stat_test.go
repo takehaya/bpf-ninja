@@ -822,3 +822,70 @@ func TestStatRuntimeJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestStatPendingLookup(t *testing.T) {
+	probe, src, rows, m, stderr := newStatFollow(map[uint32]*followProgram{6: laterProgram(6)})
+	m.connected, src.maxID = 1, 6
+	m.poll()
+	probe.samples[2] = program.StatSample{Calls: []uint64{1}}
+	rd := statReader{probe: probe, rows: rows, now: clock()}
+	out := statOutput{stderr: stderr, lookup: &lookupStats{"sessions", map[string]string{"hook_a": "hit", "hook_b": "miss"}}}
+	read := func() []lookupSummary {
+		r, err := rd.read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.lookups(r)
+	}
+	if got := read(); len(got) != 1 {
+		t.Errorf("published a pending lookup: %+v", got)
+	}
+	src.now += followAnnounceGrace
+	m.expirePending()
+	got := read()
+	if len(got) != 2 || !got[1].Incomplete || got[1].Rate.Total == nil || *got[1].Rate.Total != 1 || m.stats.gaps.Load() != 2 {
+		t.Errorf("after grace period: %+v, %s", got, &m.stats)
+	}
+}
+
+func TestStatRollbackAfterFilterFailure(t *testing.T) {
+	probe, src, rows, m, _ := newStatFollow(map[uint32]*followProgram{6: laterProgram(6)})
+	m.cfg.filters = func(target attach.Target) (filter.TargetFilters, error) {
+		if target.FuncName == "hook_a" {
+			return filter.TargetFilters{}, errors.New("no member port")
+		}
+		return filter.TargetFilters{}, nil
+	}
+	probe.refuse = map[string]error{"hook_b": program.ErrObservedByOther}
+	m.connected, src.maxID = 1, 6
+	m.poll()
+	if len(rows.rows) != 4 || m.stats.gaps.Load() != 2 || m.stats.gapMs.Load() != 2000 {
+		t.Errorf("rows %v, %s", rowText(rows), &m.stats)
+	}
+	for i, reason := range []string{gapFilterUnresolved, gapObservedByOther} {
+		r := rows.rows[2+i]
+		if r.pending || r.state != statSkipped || !strings.HasPrefix(r.skipReason, reason+":") || r.gaps != 1 || r.gapMs != 1000 {
+			t.Errorf("%s: reason %q, gaps %d, ms %d, pending %t", r.funcName, r.skipReason, r.gaps, r.gapMs, r.pending)
+		}
+	}
+}
+
+func TestStatHookNamedUnknown(t *testing.T) {
+	for _, state := range []string{statFollow, statSkipped} {
+		p := laterProgram(6)
+		p.targets = []attach.Target{followTarget(6, "unknown")}
+		probe, src, rows, m, _ := newStatFollow(map[uint32]*followProgram{6: p})
+		m.slots["unknown"] = 0
+		m.names[0] = "unknown"
+		rows.rows[0].funcName = "unknown"
+		if state == statSkipped {
+			probe.refuse = map[string]error{"unknown": program.ErrStatKeyUnresolved}
+		}
+		src.maxID = 6
+		m.poll()
+		r := rows.followerRowLocked(6, "unknown")
+		if r == nil || r.pending || r.state != state || r.gaps != 1 || r.gapMs != 1000 {
+			t.Errorf("want %s with one gap, got %+v", state, r)
+		}
+	}
+}

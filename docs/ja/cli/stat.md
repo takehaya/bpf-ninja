@@ -369,7 +369,7 @@ POINT  PROG  FUNC                 STATE    CALLS  DELTA  RMISS  DELTA  GAPS  DEL
 4      57    ninja_sessions_miss  follow      75     12      0      0     1      0      23
 ```
 
-- 新しいプログラムの行は、すべての hook に observer を付け終えるか、付けられないと決まってから、まとめて現れます。
+- 新しいプログラムの行は、すべての hook について、observer を付けられたか、取り付けが遅れたかが分かってから、まとめて現れます。
 - このとき stderr に `now also counting prog 57` と出ます。プログラム 42 の行は残ります。そのプログラムがまだ動いているかどうかは表示しません。
 - 新しいプログラムに別の observer が付いていると、どの hook も数えません。行はすべて `skipped` になります。
 - hook の追い方と追えなかった理由は、キャプチャと同じです。[reload 後のプログラムを追う](../inject-hook-capture.md#reload-後のプログラムを追う) を参照してください。`--no-follow` を付けると、開始時に指定したプログラムだけを数えます。
