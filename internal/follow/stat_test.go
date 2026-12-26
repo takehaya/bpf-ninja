@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -61,7 +64,7 @@ func TestStatSocket(t *testing.T) {
 		`{"op":"add","stat":"bytes","more_stats":[{"op":"del"}]}`,
 		`{"op":"add","stat":"calls","write":"x"}`, `{"op":"read","more_stats":[]}`,
 	} {
-		w := rawPeer(t, opts, message{Type: typeStat, Version: Version})
+		w := rawPeer(t, opts, message{Type: typeStat, Version: Version, StatVersion: statVersion})
 		if _, err := w.receive(time.Second); err != nil {
 			t.Fatal(err)
 		}
@@ -71,10 +74,13 @@ func TestStatSocket(t *testing.T) {
 		}
 	}
 	listen(t, opts)
-	if _, err := opts.StatCommand(0, StatRequest{Op: "read"}); err == nil {
-		t.Fatal("ambiguous request")
+	if r, err := opts.StatCommand(0, StatRequest{Op: "read"}); err != nil || r.Output != payload+payload {
+		t.Fatal("missing supervisors", err)
 	}
-	if calls.Load() != 13 {
+	if _, err := opts.StatCommand(0, StatRequest{Op: "add"}); err == nil || !strings.Contains(err.Error(), "--pid") {
+		t.Fatal("ambiguous mutation")
+	}
+	if calls.Load() != 15 {
 		t.Fatalf("handler called %d times", calls.Load())
 	}
 }
@@ -150,7 +156,7 @@ func TestStatRequestSize(t *testing.T) {
 		t.Fatalf("client size check: %v", err)
 	}
 	// A peer can bypass the client check. The handler must never see it.
-	w := rawPeer(t, opts, message{Type: typeStat, Version: Version})
+	w := rawPeer(t, opts, message{Type: typeStat, Version: Version, StatVersion: statVersion})
 	if _, err := w.receive(time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -194,5 +200,113 @@ func TestStatStream(t *testing.T) {
 		if err != nil || printed.String() != payload || reply.Output != "" || op == "read" && reply.Diagnostic != "done" {
 			t.Fatalf("%s: received %d bytes, reply %+v, %v", op, printed.Len(), reply, err)
 		}
+	}
+}
+
+func TestStatStoppedSupervisor(t *testing.T) {
+	opts := testOptions(t)
+	opts.Command = "./active"
+	var calls atomic.Int32
+	opts.Stat = func(r StatRequest) (StatReply, error) {
+		calls.Add(1)
+		if r.Op == "read" {
+			if r.PID != os.Getpid() {
+				return StatReply{}, errors.New("wrong PID")
+			}
+			_, err := r.Output.Write([]byte("active\n"))
+			return StatReply{}, err
+		}
+		return StatReply{}, nil
+	}
+	if ns := os.Getenv("TEST_STOPPED_STAT_NS"); ns != "" {
+		opts.Namespace = ns
+		listen(t, opts)
+		fmt.Println("ready")
+		time.Sleep(30 * time.Second)
+		return
+	}
+	listen(t, opts)
+	child := exec.Command(os.Args[0], "-test.run=^TestStatStoppedSupervisor$", "--", "./paused", "private-argument")
+	child.Env = append(os.Environ(), "TEST_STOPPED_STAT_NS="+opts.Namespace)
+	stdout, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatal(line, err)
+	}
+	if err = child.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	opts.StatOutput = &out
+	for _, op := range []string{"read", "add"} {
+		start := time.Now()
+		_, err := opts.StatCommand(0, StatRequest{Op: op})
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprint(child.Process.Pid)) || !strings.Contains(err.Error(), "./paused") || strings.Contains(err.Error(), "private-argument") || time.Since(start) > readTimeout+time.Second {
+			t.Fatalf("%s: %v", op, err)
+		}
+		if op == "add" && (!strings.Contains(err.Error(), "--pid") || !strings.Contains(err.Error(), "./active")) {
+			t.Fatal(err)
+		}
+	}
+	if calls.Load() != 1 || out.String() != "active\n" {
+		t.Fatal(calls.Load(), out.String())
+	}
+	if _, err := opts.StatCommand(os.Getpid(), StatRequest{Op: "add"}); err != nil || calls.Load() != 2 {
+		t.Fatal(err)
+	}
+}
+
+func TestStatVersions(t *testing.T) {
+	opts := testOptions(t)
+	opts.Stat = func(r StatRequest) (StatReply, error) {
+		if r.Op != "links" {
+			t.Error("legacy mutation reached owner")
+		}
+		return StatReply{Links: []uint32{4}}, nil
+	}
+	listen(t, opts)
+	for _, op := range []string{"read", "del", "links"} {
+		w := rawPeer(t, opts, message{Type: typeStat, Version: Version})
+		if _, err := w.receive(time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.out.Encode(StatRequest{Op: op}); err != nil {
+			t.Fatal(err)
+		}
+		var reply StatReply
+		if err := json.NewDecoder(w.conn).Decode(&reply); err != nil {
+			t.Fatal(err)
+		}
+		if op == "links" && len(reply.Links) != 1 || op != "links" && !strings.Contains(reply.Error, "incompatible") {
+			t.Fatal(op, reply)
+		}
+	}
+	old := testOptions(t)
+	ln, err := net.Listen("unix", old.address(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	done := make(chan bool, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			done <- false
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		w := newWire(conn.(*net.UnixConn))
+		_, _ = w.receive(time.Second)
+		_ = w.send(message{Type: typeStat, Version: Version}, time.Second)
+		done <- !w.in.Scan()
+	}()
+	if _, err := old.StatCommand(0, StatRequest{Op: "del", Func: "h"}); err == nil || !strings.Contains(err.Error(), "incompatible") || !<-done {
+		t.Fatal(err)
 	}
 }

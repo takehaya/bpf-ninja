@@ -66,6 +66,10 @@ const (
 )
 
 type message struct {
+	StatVersion int    `json:"stat_version,omitempty"`
+	PID         int    `json:"pid,omitempty"`
+	Command     string `json:"command,omitempty"`
+
 	Stream  bool     `json:"stream,omitempty"`
 	Type    string   `json:"type"`
 	Version int      `json:"version,omitempty"`
@@ -77,6 +81,9 @@ type message struct {
 
 // Options are shared by both ends. The zero value is the production setup.
 type Options struct {
+	// Command is the supervised executable, without arguments.
+	Command string
+
 	// Stat handles one authenticated request on a separate connection.
 	Stat func(StatRequest) (StatReply, error)
 	// StatOutput receives streamed read and delete output when supported.

@@ -99,7 +99,7 @@ func (s *Server) serve(conn *net.UnixConn) {
 	w := newWire(conn)
 	hello, err := w.receive(handshakeTimeout)
 	if err == nil && hello.Type == typeStat && hello.Version == Version && s.opts.Stat != nil {
-		s.serveStat(w)
+		s.serveStat(w, hello)
 		return
 	}
 	if err == nil && (hello.Type != typeHello || hello.Version != Version) {
