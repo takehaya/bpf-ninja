@@ -214,8 +214,8 @@ func (b *accPlanBuilder) foldWhere(where *ir.Condition) {
 	}
 }
 
-// unfoldedOptionRead returns the refusal reason when a capture field or a
-// rest conjunct still reads one of the layer's options, and "" when none
+// unfoldedOptionRead returns the refusal reason when a value, capture field
+// or rest conjunct still reads one of the layer's options, and "" when none
 // does.
 func (b *accPlanBuilder) unfoldedOptionRead(p *ir.Program) string {
 	// The capture conditions are already part of where (computeCapture);
@@ -223,6 +223,19 @@ func (b *accPlanBuilder) unfoldedOptionRead(p *ir.Program) string {
 	var fields []*ir.FieldRef
 	for _, c := range p.Captures {
 		fields = append(fields, c.Fields...)
+	}
+	// The accumulator keeps equality results, not the option positions
+	// needed to load an option's value after the filter.
+	for i, e := range p.Values {
+		var option *ir.FieldRef
+		ir.WalkArithFieldRefs(e, func(f *ir.FieldRef) {
+			if f.Layer == b.plan.layer && dynamicAuxLayoutOf(f) != nil {
+				option = f
+			}
+		})
+		if option != nil {
+			return fmt.Sprintf("value %d reads %s, but the walk can only test equalities when reading several options", i+1, optionFieldName(option))
+		}
 	}
 	ir.WalkConditionFieldRefs(b.plan.rest, func(f *ir.FieldRef) { fields = append(fields, f) })
 	for _, f := range fields {

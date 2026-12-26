@@ -22,6 +22,7 @@ type Program struct {
 	Layers   []*LayerInstance
 	Where    *Condition       // nil when no top-level where
 	Captures []*CaptureClause // 0 or more
+	Values   []*ArithExpr     // host results in request order, nil entry for an always-absent value
 
 	// LabelTable maps label text to layer. It includes both
 	// user-provided "@label" names and auto-generated names of the

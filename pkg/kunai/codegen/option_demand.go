@@ -32,7 +32,7 @@ type queriedOptions struct {
 	// (the group's chain position is the member's own LayerPos).
 	members map[*ir.LayerInstance]int
 	// whereOnlyGroups are the groups whose matched-member slot exists for
-	// where / capture reads alone (no diverged dispatch follows them).
+	// where / capture reads alone (no dispatch or value reads them).
 	whereOnlyGroups map[int]bool
 }
 
@@ -150,13 +150,19 @@ func collectQueriedOptionsWithWhere(p *ir.Program, where *ir.Condition) (queried
 	// whether that member is the one that matched. A member's own bracket
 	// predicate runs inside its branch and does not.
 	qo.members = alternationMemberIndex(p.Layers)
-	dispatchGroups := divergedDispatchGroups(p.Layers)
-	readGroups := maps.Clone(dispatchGroups)
+	// Values still need their member guards if an accumulator replaces
+	// the entire where clause. Only slots requested solely by where or
+	// capture may be dropped in that case.
+	keepGroups := divergedDispatchGroups(p.Layers)
+	for _, e := range p.Values {
+		ir.WalkArithFieldRefs(e, func(f *ir.FieldRef) { qo.recordRead(f, keepGroups) })
+	}
+	readGroups := maps.Clone(keepGroups)
 	qo.recordReads(p, where, readGroups)
 	qo.sortDemand()
 	qo.whereOnlyGroups = map[int]bool{}
 	for pos := range readGroups {
-		if !dispatchGroups[pos] {
+		if !keepGroups[pos] {
 			qo.whereOnlyGroups[pos] = true
 		}
 	}
@@ -217,14 +223,7 @@ func divergedDispatchGroups(layers []*ir.LayerInstance) map[int]bool {
 // reference, and adds to readGroups the groups whose member one of them
 // reads.
 func (qo queriedOptions) recordReads(p *ir.Program, where *ir.Condition, readGroups map[int]bool) {
-	visitRead := func(f *ir.FieldRef) {
-		qo.record(f)
-		if f != nil {
-			if _, ok := qo.members[f.Layer]; ok {
-				readGroups[f.Layer.LayerPos] = true
-			}
-		}
-	}
+	visitRead := func(f *ir.FieldRef) { qo.recordRead(f, readGroups) }
 	ir.WalkConditionFieldRefs(where, visitRead)
 	for _, cap := range p.Captures {
 		if cap == nil {
@@ -232,6 +231,15 @@ func (qo queriedOptions) recordReads(p *ir.Program, where *ir.Condition, readGro
 		}
 		for _, f := range cap.Fields {
 			visitRead(f)
+		}
+	}
+}
+
+func (qo queriedOptions) recordRead(f *ir.FieldRef, groups map[int]bool) {
+	qo.record(f)
+	if f != nil {
+		if _, ok := qo.members[f.Layer]; ok {
+			groups[f.Layer.LayerPos] = true
 		}
 	}
 }

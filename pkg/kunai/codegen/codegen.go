@@ -27,7 +27,9 @@
 //
 //   - Outgoing contract (filter writes before reaching its end):
 //
-//   - R2 = 1 on accept, 0 on reject
+//   - R2 = 1 on accept, 0 on reject. On accept, Output.Values gives
+//     the locations of any requested value results. For these requests
+//     the host supplies a window of at most ScratchBufSize bytes.
 //
 //   - Control reaches the "filter_result" label so the host can
 //     branch on R2 to its own accept / drop logic.
@@ -188,7 +190,7 @@ type CaptureInfo struct {
 	// the other clauses, is longer.
 	CaptureAll bool
 	// FilterMinPrefix is the smallest packet prefix (in bytes) the
-	// compiled filter actually reads to make its match decision. The
+	// compiled filter reads for its decision and any host values. The
 	// tracing host (LoadEntry/LoadExit) uses this to size its
 	// bpf_probe_read_kernel call into the per-CPU scratch buffer; the
 	// XDP-native host (LoadXDPNative) ignores it because runFilterDirect
@@ -215,6 +217,7 @@ type Output struct {
 	Main      asm.Instructions
 	Callbacks asm.Instructions
 	Capture   CaptureInfo
+	Values    ValueSlots // stack results available when R2 is 1
 
 	// Extractions lists the packet fields the filter body stored into
 	// host stack slots for `field in @set` predicates. The host reads
@@ -357,6 +360,9 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 	if p == nil {
 		return Output{}, errors.New("codegen: nil program")
 	}
+	if len(p.Values) > MaxValues {
+		return Output{}, fmt.Errorf("got %d value expressions, maximum %d", len(p.Values), MaxValues)
+	}
 	// The host check carries a type error (ErrVlanInMetadata), which is
 	// reported ahead of the not-implemented refusals.
 	if err := checkHostLayerSupport(p, caps.Host); err != nil {
@@ -413,6 +419,7 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 		callbacks = append(callbacks, cb...)
 	}
 
+	slots := valueSlots(len(p.Values))
 	// `where false` short-circuit: a filter whose where clause folds to
 	// constant false never accepts a packet, so after layer/predicate
 	// validation (sets, key widths, duplicate writes, chain limits)
@@ -435,6 +442,7 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 				asm.Ja.Label(filterResultLabel),
 			},
 			Capture:   capInfo,
+			Values:    slots,
 			Warnings:  cloneWarnings(p.Warnings),
 			WireFrame: !caps.Host.VlanInMetadata,
 		}, nil
@@ -473,6 +481,12 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 		callbacks = append(callbacks, whereCbs...)
 	}
 
+	values, err := genValues(p, caps.Lang, qo, slots)
+	if err != nil {
+		return Output{}, err
+	}
+	insns = append(insns, values...)
+
 	// Accept path: R2=1 and jump over the reject block (skipping the
 	// unreachable reject block when neither layers nor where can jump to it,
 	// e.g. a layer-less `where true` or `where not false`).
@@ -496,6 +510,7 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 		Callbacks:   callbacks,
 		Capture:     capInfo,
 		Extractions: extractions,
+		Values:      slots,
 		Warnings:    cloneWarnings(p.Warnings),
 		WireFrame:   !caps.Host.VlanInMetadata,
 	}

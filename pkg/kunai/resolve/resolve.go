@@ -39,6 +39,9 @@ const MaxLabelInstancesPerProto = 2
 // Add fields here when introducing strict / lint-style checks that
 // callers may opt into without changing the default behaviour.
 type Options struct {
+	// Values are integer expressions the host requests for matching packets.
+	Values []*ast.ArithExpr
+
 	// StrictArithLint promotes the F1 overflow-suspect lint from
 	// silent to a resolver-level error. Triggered by where-clause
 	// arith binops that almost certainly wrap at the field's natural
@@ -149,6 +152,13 @@ func (r *resolver) resolveFilter(f *ast.Filter) (*ir.Program, error) {
 		Captures:   captures,
 		LabelTable: r.labels,
 		Pos:        f.Pos,
+	}
+	for i, a := range r.opts.Values {
+		e, err := r.resolveValue(a)
+		if err != nil {
+			return nil, fmt.Errorf("value %d: %w", i+1, err)
+		}
+		p.Values = append(p.Values, e)
 	}
 	addChainRootWarning(p, f, r.opts)
 	if err := checkRuntimeParents(p, f); err != nil {
@@ -574,6 +584,10 @@ func markRuntimeOffsetLayers(p *ir.Program) {
 		if f != nil {
 			mark(f.Layer, false)
 		}
+	}
+
+	for _, e := range p.Values {
+		ir.WalkArithFieldRefs(e, visitField)
 	}
 
 	// Walk a folded view of the merged where + capture conditions so
