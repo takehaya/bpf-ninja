@@ -26,11 +26,14 @@ func newStatCommand() *cli.Command {
 		Name: "stat", Usage: "read the counters of a running inject-run once",
 		Flags: []cli.Flag{
 			&cli.IntFlag{Name: "pid", Usage: "select the inject-run process by PID when several are running"},
-			&cli.BoolFlag{Name: "json", Usage: "print counts and status as JSON Lines"},
+			&cli.BoolFlag{Name: "json", Usage: "print results as JSON Lines"},
 		},
 		Commands: []*cli.Command{
 			{Name: "add", Usage: "start counting one injected hook on current and future loads", Flags: counterFlags(), DisableSliceFlagSeparator: true, Action: addStatCommand},
 			{Name: "del", Usage: "print the last counts and remove one hook counter", ArgsUsage: "HOOK", Action: delStatCommand},
+			{Name: "reattach", Usage: "release unused program versions and resume counting the rest without resetting totals", ArgsUsage: "[HOOK...]", Action: func(_ context.Context, cmd *cli.Command) error {
+				return sendStatCommand(cmd, follow.StatRequest{Op: "reattach", Hooks: cmd.Args().Slice(), JSON: cmd.Bool("json")})
+			}},
 		},
 		Action: func(_ context.Context, cmd *cli.Command) error {
 			if cmd.Args().Len() != 0 {

@@ -80,6 +80,9 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	if o.stopping.Load() {
 		return follow.StatReply{}, errors.New("inject-run is stopping")
 	}
+	if req.Op != "reattach" && req.Hooks != nil {
+		return follow.StatReply{}, errors.New("only stat reattach accepts hooks")
+	}
 	definition := req.Stat != "" || req.MoreStats != nil || len(req.Args) > 0 || req.Filter != ""
 	if req.Op == "links" && req.ProgID != 0 && !req.JSON && req.Func == "" && !definition {
 		o.linksMu.Lock()
@@ -89,14 +92,16 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	if req.ProgID != 0 {
 		return follow.StatReply{}, errors.New("a stat command cannot select a program ID")
 	}
-	// Serialize commands, but let new loads attach during a long add and
-	// while the terminal prints a deleted counter.
+	// Serialize commands. Loads can attach between versions during add
+	// and reattach, and while the terminal prints a deleted counter.
 	o.commands.Lock()
 	defer o.commands.Unlock()
 	if o.stopping.Load() {
 		return follow.StatReply{}, errors.New("inject-run is stopping")
 	}
 	switch {
+	case req.Op == "reattach" && req.Func == "" && !definition:
+		return o.reattach(req)
 	case req.Op == "read" && req.Func == "" && !definition:
 		o.mu.Lock()
 		defer o.mu.Unlock()
@@ -194,10 +199,7 @@ func (o *counterOwner) add(c *ownedCounter) error {
 			switch {
 			case errors.Is(err, errLoadGone):
 				// An old load that is already gone isn't part of this request.
-				if o.remembered <= maxRememberedHooks {
-					o.remembered -= len(l.hooks)
-				}
-				delete(o.loads, l.id)
+				o.forget(l.id)
 				c.attempts[l.kind]--
 				c.points = c.points[:len(c.points)-1]
 			case err != nil:
@@ -207,6 +209,13 @@ func (o *counterOwner) add(c *ownedCounter) error {
 		o.mu.Unlock()
 	}
 	return nil
+}
+
+func (o *counterOwner) forget(id uint32) {
+	if o.remembered <= maxRememberedHooks {
+		o.remembered -= len(o.loads[id].hooks)
+	}
+	delete(o.loads, id)
 }
 
 func (o *counterOwner) del(req follow.StatRequest) (err error) {
@@ -245,18 +254,23 @@ func (o *counterOwner) release(c *ownedCounter) error {
 	for _, probe := range c.probes {
 		err = errors.Join(err, probe.Close())
 	}
-	o.linksMu.Lock()
-	defer o.linksMu.Unlock()
 	for _, p := range c.points {
-		if p.linkID == 0 {
-			continue
-		}
-		ids := slices.DeleteFunc(o.links[p.progID], func(id uint32) bool { return id == p.linkID })
-		if len(ids) == 0 {
-			delete(o.links, p.progID)
-		} else {
-			o.links[p.progID] = ids
-		}
+		o.forgetLink(p)
 	}
 	return err
+}
+
+func (o *counterOwner) forgetLink(p *ownedPoint) {
+	if p.linkID == 0 {
+		return
+	}
+	o.linksMu.Lock()
+	defer o.linksMu.Unlock()
+	ids := slices.DeleteFunc(o.links[p.progID], func(id uint32) bool { return id == p.linkID })
+	if len(ids) == 0 {
+		delete(o.links, p.progID)
+	} else {
+		o.links[p.progID] = ids
+	}
+	p.linkID = 0
 }

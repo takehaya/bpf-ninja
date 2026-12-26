@@ -41,7 +41,8 @@ type ownedCounter struct {
 type ownedPoint struct {
 	statRow
 	linkID   uint32
-	existing bool // this program was already loaded at stat add
+	load     injectedLoad // identity even when stat add history is full
+	existing bool         // this program was already loaded at stat add
 	readStat func(int) ([]program.StatSample, error)
 }
 
@@ -238,26 +239,50 @@ func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, l injectedLoad) er
 	if o.stopping.Load() {
 		return errors.New("inject-run is stopping")
 	}
-	if l.id == 0 {
-		return fmt.Errorf("program %q: cannot read injected program ID", l.name)
-	}
-	prog, err := ebpf.NewProgramFromID(ebpf.ProgramID(l.id))
-	if errors.Is(err, os.ErrNotExist) {
-		return errLoadGone
-	}
+	prog, err := l.open()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = prog.Close() }()
-	pi, err := prog.Info()
+	unlock, err := program.LockFollowers()
 	if err != nil {
 		return err
 	}
-	loaded, ok := pi.LoadTime()
-	if !ok || loaded > l.seen || pi.Tag != l.tag || pi.Type != l.kind {
-		return fmt.Errorf("program %d no longer matches the injected load", l.id)
+	defer unlock()
+	return o.bind(c, p, l, prog)
+}
+
+func (l injectedLoad) open() (*ebpf.Program, error) {
+	if l.id == 0 {
+		return nil, fmt.Errorf("program %q: cannot read injected program ID", l.name)
 	}
-	info := &attach.ProgInfo{Program: prog, ProgID: l.id, Type: pi.Type, HookType: pi.Type}
+	prog, err := ebpf.NewProgramFromID(ebpf.ProgramID(l.id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errLoadGone
+	}
+	if err != nil {
+		return nil, err
+	}
+	pi, err := prog.Info()
+	if err == nil {
+		loaded, ok := pi.LoadTime()
+		if !ok || loaded > l.seen || pi.Tag != l.tag || pi.Type != l.kind {
+			err = fmt.Errorf("program %d no longer matches the injected load", l.id)
+		}
+	}
+	if err != nil {
+		_ = prog.Close()
+		return nil, err
+	}
+	return prog, nil
+}
+
+// Called under the follower lock, including publication of the new link.
+func (o *counterOwner) bind(c *ownedCounter, p *ownedPoint, l injectedLoad, prog *ebpf.Program) error {
+	if o.stopping.Load() {
+		return errors.New("inject-run is stopping")
+	}
+	info := &attach.ProgInfo{Program: prog, ProgID: l.id, Type: l.kind, HookType: l.kind}
 	targets, _, err := attach.ResolveTargets([]*attach.ProgInfo{info}, []string{c.name}, false)
 	if err != nil {
 		return err
@@ -274,14 +299,6 @@ func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, l injectedLoad) er
 	if err != nil {
 		return fmt.Errorf("%s: %w", gapFilterUnresolved, err)
 	}
-	unlock, err := program.LockFollowers()
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	if o.stopping.Load() {
-		return errors.New("inject-run is stopping")
-	}
 	tf := filter.TargetFilters{Args: args, StatArgs: sums}
 	if err := c.load(p, t, tf, l.hooks[c.name]); err != nil {
 		if errors.Is(err, program.ErrStatKeyUnresolved) {
@@ -289,6 +306,8 @@ func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, l injectedLoad) er
 		}
 		return fmt.Errorf("%s: %w", gapAttachFailed, err)
 	}
+	p.load = l
+	p.load.hooks = nil // existing slots already have their site keys
 	o.linksMu.Lock()
 	defer o.linksMu.Unlock()
 	if o.links == nil {
@@ -302,7 +321,9 @@ func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilt
 	kind := t.EffectiveHookType()
 	probe := c.probes[kind]
 	var err error
-	if probe == nil {
+	if p.readStat != nil {
+		err = probe.ReattachInjectedStat(p.slot, t, tf)
+	} else if probe == nil {
 		stage := program.Stage{Expr: c.expr, InjectedStat: true, Stats: c.req.specs(), StatSites: [][]uint32{sites}}
 		probe, err = program.LoadStat([]attach.Target{t}, stage, []filter.TargetFilters{tf}, true, nil, true)
 		if err == nil {
@@ -344,8 +365,10 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 		shown[i] = p.visible()
 		st.follow.gaps.Add(p.gaps)
 		st.follow.gapMs.Add(p.gapMs)
-		if p.readStat == nil {
+		if p.state == statSkipped {
 			fmt.Fprintf(stderr, "stat: point %d: %s\n", p.point, p.skipReason)
+		}
+		if p.readStat == nil {
 			continue
 		}
 		var err error
@@ -355,6 +378,9 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 		}
 		if p.limited {
 			fmt.Fprintf(stderr, "stat: prog %d func %s: %s, counting only other in grouped tables\n", p.progID, c.name, program.StatKeyLimitReached)
+		}
+		if p.linkID == 0 {
+			continue
 		}
 		retained[p.progID] = true
 		st.follow.attached.Add(1)

@@ -32,7 +32,8 @@ const (
 	statFollow   = "follow"   // attached; the same hook of later programs is attached too
 	statNoFollow = "nofollow" // attached; a reload of the program stops the count
 	statReplaced = "replaced" // the interface now runs another XDP program
-	statSkipped  = "skipped"  // not attached; has a reason and no counts
+	statGone     = "gone"     // released by stat reattach, final counts retained
+	statSkipped  = "skipped"  // attach failed, possibly after counting
 )
 
 // statProbe is the part of program.Probe a counting run uses; tests replace
@@ -303,8 +304,8 @@ type statReading struct {
 	more     [][]statRowReading
 }
 
-// statRowReading is one row of a reading. The counters are nil in a skipped
-// row, noPacket where a call cannot end without a packet, and the follow gaps
+// statRowReading is one row of a reading. The counters are nil in a row that never
+// counted, noPacket where a call cannot end without a packet, and the follow gaps
 // where the function is not followed.
 type statRowReading struct {
 	point, slot       int
@@ -393,7 +394,7 @@ func (s *statRows) collect(out *statReading, rows []*statRow, shown []statRow, s
 				r = &r.additional[table-1]
 			}
 			var sample program.StatSample
-			if shown[i].state != statSkipped {
+			if samples[i] != nil {
 				sample = samples[i][table]
 			}
 			point := r.take(shown[i], sample, out.hasPrev)
@@ -426,7 +427,7 @@ func (r *statRow) take(seen statRow, sample program.StatSample, hasPrev bool) st
 		out.followGaps = r.followGaps.count([]uint64{seen.gaps}, hasPrev)
 		out.followGapMs = r.followGapMs.count([]uint64{seen.gapMs}, hasPrev)
 	}
-	if seen.state == statSkipped {
+	if seen.state == statSkipped && sample.Keys == nil && sample.Calls == nil {
 		return out
 	}
 	if sample.Keys == nil {
@@ -509,7 +510,7 @@ func (r *statRow) breakdown(point *statRowReading, samples map[program.StatKey]p
 			child = &statRow{columns: make([]statCounter, len(r.columns)), missing: make([]statCounter, len(r.columns))}
 			r.keys[key] = child
 		}
-		row := statRowReading{dynamic: point.dynamic, point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, state: point.state, key: &key}
+		row := statRowReading{dynamic: point.dynamic, point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, state: point.state, skipReason: point.skipReason, key: &key}
 		child.takeValues(&row, sample, hasPrev)
 		point.addValues(row)
 		rows = append(rows, row)
@@ -812,7 +813,7 @@ func (o *statOutput) jsonRow(r *statReading, row statRowReading) statRowJSON {
 		ms := r.interval.Milliseconds()
 		out.IntervalMs = &ms
 	}
-	if row.state == statSkipped {
+	if row.state == statSkipped && row.calls == nil {
 		return out
 	}
 	if row.key != nil && row.key.Other {

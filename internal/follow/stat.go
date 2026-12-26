@@ -12,10 +12,11 @@ import (
 
 // StatRequest is a single operation. Only "links" accepts a program ID.
 type StatRequest struct {
-	Op     string `json:"op"`
-	ProgID uint32 `json:"prog_id,omitempty"`
-	JSON   bool   `json:"json,omitempty"`
-	Func   string `json:"func,omitempty"`
+	Op     string   `json:"op"`
+	ProgID uint32   `json:"prog_id,omitempty"`
+	JSON   bool     `json:"json,omitempty"`
+	Func   string   `json:"func,omitempty"`
+	Hooks  []string `json:"hooks,omitempty"` // reattach only, empty selects all
 	// Keep a single table compatible with existing supervisors. A peer
 	// that does not understand more_stats rejects the whole operation.
 	Stat      string   `json:"stat,omitempty"`
@@ -95,6 +96,10 @@ func decodeRequest(line []byte) (StatRequest, bool) {
 		seen[key] = true
 		switch key {
 		case "op", "json", "func", "prog_id":
+		case "hooks":
+			if req.Op != "reattach" {
+				return StatRequest{}, false
+			}
 		case "stat", "more_stats", "filter", "args":
 			if req.Op != "add" {
 				return StatRequest{}, false

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -308,5 +309,68 @@ func TestInjectStatLimits(t *testing.T) {
 	add.Func = "other"
 	if _, err := o.request(add); err == nil || !strings.Contains(err.Error(), "load history") || len(o.loads) != 0 {
 		t.Fatalf("lost load not reported: %v", err)
+	}
+}
+
+func TestStatReattachSelection(t *testing.T) {
+	o := new(counterOwner)
+	for _, name := range []string{"a", "b"} {
+		if _, err := o.request(follow.StatRequest{Op: "add", Func: name, Stat: "calls"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range []follow.StatRequest{
+		{Op: "read", Hooks: []string{"a"}},
+		{Op: "reattach", Func: "a"},
+		{Op: "reattach", Stat: "calls"},
+		{Op: "reattach", ProgID: 1},
+		{Op: "reattach", Hooks: []string{"a", "unknown"}},
+		{Op: "reattach", Hooks: []string{""}},
+	} {
+		if _, err := o.request(bad); err == nil {
+			t.Fatalf("accepted %+v", bad)
+		}
+	}
+	reply, err := o.request(follow.StatRequest{Op: "reattach", Hooks: []string{"b", "a", "b"}})
+	if err != nil || reply.Output != "b freed=0 reattached=0 left_alone=0 skipped=0\na freed=0 reattached=0 left_alone=0 skipped=0\n" {
+		t.Fatalf("%+v %v", reply, err)
+	}
+	// The load snapshot is fixed before any links close. An earlier
+	// failure and a subsequent load on the same hook are both outside it.
+	a, b := o.counters[0], o.counters[1]
+	o.point(a, 1, 0).skip(errors.New("unavailable"))
+	o.point(a, 2, 0).linkID = 11
+	o.point(b, 2, 0).linkID = 12
+	o.point(a, 3, 0).linkID = 13
+	results, versions, err := o.reattachPoints(nil)
+	o.point(a, 4, 0).linkID = 14
+	if err != nil || len(results) != 2 || len(versions) != 2 || len(versions[0]) != 2 || len(versions[1]) != 1 ||
+		versions[0][0].oldLink != 11 || versions[0][1].oldLink != 12 || versions[1][0].oldLink != 13 {
+		t.Fatalf("%v %+v", err, versions)
+	}
+}
+
+func TestStatReattachRetry(t *testing.T) {
+	for _, tc := range []struct {
+		attempts []error
+		want     error
+	}{
+		{[]error{nil}, nil},
+		{[]error{errLoadGone}, errLoadGone},
+		{[]error{context.Canceled, nil}, nil},
+		{[]error{context.Canceled, errLoadGone}, errLoadGone},
+		{[]error{context.Canceled, context.DeadlineExceeded}, context.DeadlineExceeded},
+	} {
+		n := 0
+		err := retryReattach(func() error {
+			n++
+			if n > len(tc.attempts) {
+				t.Fatal("extra attempt")
+			}
+			return tc.attempts[n-1]
+		})
+		if !errors.Is(err, tc.want) || n != len(tc.attempts) {
+			t.Fatalf("attempts=%d err=%v want %+v", n, err, tc)
+		}
 	}
 }

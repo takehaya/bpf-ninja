@@ -39,7 +39,7 @@ func addStatCounts(a, b *statCount) *statCount {
 }
 
 func worseState(a, b string) string {
-	order := []string{statFollow, statNoFollow, statReplaced, statSkipped}
+	order := []string{statFollow, statNoFollow, statReplaced, statGone, statSkipped}
 	if slices.Index(order, b) > slices.Index(order, a) {
 		return b
 	}
