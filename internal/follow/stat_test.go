@@ -162,3 +162,37 @@ func TestStatRequestSize(t *testing.T) {
 		t.Fatalf("server size check: %v %+v, %d calls", err, reply, calls.Load())
 	}
 }
+
+func TestStatStream(t *testing.T) {
+	opts := testOptions(t)
+	payload := strings.Repeat("長い行\n", 120000)
+	var printed strings.Builder
+	opts.StatOutput = &printed
+	opts.PrintFinal = func(r StatReply) error {
+		if printed.String() != payload || r.Diagnostic != "done" || r.Output != "" {
+			return errors.New("acknowledging partial snapshot")
+		}
+		return nil
+	}
+	opts.Stat = func(req StatRequest) (StatReply, error) {
+		if req.Output == nil {
+			return StatReply{}, errors.New("stream not negotiated")
+		}
+		if n, err := req.Output.Write([]byte(payload)); err != nil || n != len(payload) {
+			return StatReply{}, fmt.Errorf("sent %d: %v", n, err)
+		}
+		reply := StatReply{Diagnostic: "done"}
+		if req.Final != nil {
+			return StatReply{}, req.Final(reply)
+		}
+		return reply, nil
+	}
+	listen(t, opts)
+	for _, op := range []string{"read", "del"} {
+		printed.Reset()
+		reply, err := opts.StatCommand(os.Getpid(), StatRequest{Op: op})
+		if err != nil || printed.String() != payload || reply.Output != "" || op == "read" && reply.Diagnostic != "done" {
+			t.Fatalf("%s: received %d bytes, reply %+v, %v", op, printed.Len(), reply, err)
+		}
+	}
+}

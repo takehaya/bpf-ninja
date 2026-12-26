@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"time"
 )
@@ -24,12 +25,16 @@ type StatRequest struct {
 	Args      []string `json:"args,omitempty"`
 	Filter    string   `json:"filter,omitempty"`
 
+	// Stream is negotiated in the handshake. Only the server sets Output.
+	Stream bool      `json:"stream,omitempty"`
+	Output io.Writer `json:"-"`
 	// Final is installed by the server for a deletion only.
 	Final func(StatReply) error `json:"-"`
 }
 
 // StatReply keeps the requesting terminal's output off the loader's streams.
 type StatReply struct {
+	Chunk      []byte   `json:"chunk,omitempty"`
 	Snapshot   bool     `json:"snapshot,omitempty"`
 	Output     string   `json:"output,omitempty"`
 	Diagnostic string   `json:"diagnostic,omitempty"`
@@ -42,7 +47,7 @@ const statTimeout = 30 * time.Second
 var errStatTooLarge = fmt.Errorf("stat request too large (limit %d bytes including JSON encoding and newline), shorten the filters or use fewer --stat tables", bufio.MaxScanTokenSize)
 
 func (s *Server) serveStat(w *wire) {
-	if w.send(message{Type: typeStat, Version: Version}, handshakeTimeout) != nil {
+	if w.send(message{Type: typeStat, Version: Version, Stream: true}, handshakeTimeout) != nil {
 		return
 	}
 	if w.conn.SetReadDeadline(time.Now().Add(handshakeTimeout)) != nil {
@@ -65,6 +70,9 @@ func (s *Server) serveStat(w *wire) {
 	s.mu.Unlock()
 	if closed {
 		return
+	}
+	if req.Stream {
+		req.Output = statOutputWriter{w}
 	}
 	if req.Op == "del" {
 		req.Final = w.finalSnapshot
@@ -96,6 +104,10 @@ func decodeRequest(line []byte) (StatRequest, bool) {
 		seen[key] = true
 		switch key {
 		case "op", "json", "func", "prog_id":
+		case "stream":
+			if req.Op != "read" && req.Op != "del" {
+				return StatRequest{}, false
+			}
 		case "hooks":
 			if req.Op != "reattach" {
 				return StatRequest{}, false
@@ -113,6 +125,26 @@ func decodeRequest(line []byte) (StatRequest, bool) {
 		}
 	}
 	return req, true
+}
+
+// Keep even a base64-encoded frame under 64 KiB. A chunk may split a
+// UTF-8 sequence or a JSON line. The reader writes the original bytes.
+type statOutputWriter struct{ *wire }
+
+func (w statOutputWriter) Write(p []byte) (int, error) {
+	written := 0
+	for len(p) > 0 {
+		n := min(len(p), 32<<10)
+		if err := w.conn.SetWriteDeadline(time.Now().Add(statTimeout)); err != nil {
+			return written, err
+		}
+		if err := w.out.Encode(StatReply{Chunk: p[:n]}); err != nil {
+			return written, err
+		}
+		written += n
+		p = p[n:]
+	}
+	return written, nil
 }
 
 func (w *wire) finalSnapshot(reply StatReply) error {
@@ -164,6 +196,7 @@ func (o Options) exchange(conn *net.UnixConn, req StatRequest, timeout time.Dura
 	}
 	// Check the actual wire size before writing. Otherwise an oversized
 	// request may see only a broken pipe when the server stops scanning.
+	req.Stream = hello.Stream && o.StatOutput != nil && (req.Op == "read" || req.Op == "del")
 	line, err := json.Marshal(req)
 	if err != nil {
 		return StatReply{}, err
@@ -176,9 +209,9 @@ func (o Options) exchange(conn *net.UnixConn, req StatRequest, timeout time.Dura
 	}
 	// The server waits for our request before writing the reply, so the
 	// handshake scanner cannot have buffered any of it.
-	var reply StatReply
 	dec := json.NewDecoder(conn)
-	if err := dec.Decode(&reply); err != nil {
+	reply, err := o.receiveStat(conn, dec, req.Stream, timeout)
+	if err != nil {
 		return StatReply{}, err
 	}
 	if reply.Snapshot {
@@ -191,15 +224,41 @@ func (o Options) exchange(conn *net.UnixConn, req StatRequest, timeout time.Dura
 		if err := w.send(message{Type: "printed"}, handshakeTimeout); err != nil {
 			return StatReply{}, err
 		}
-		reply = StatReply{}
-		if err := dec.Decode(&reply); err != nil {
+		reply, err = o.receiveStat(conn, dec, false, timeout)
+		if err != nil {
 			return StatReply{}, err
 		}
+		if reply.Snapshot {
+			return StatReply{}, errors.New("duplicate final snapshot")
+		}
+
 	}
 	if reply.Error != "" {
 		return reply, errors.New(reply.Error)
 	}
 	return reply, nil
+}
+
+// The timeout limits stalls, not the total duration of a progressing reply.
+func (o Options) receiveStat(conn *net.UnixConn, dec *json.Decoder, stream bool, timeout time.Duration) (StatReply, error) {
+	for {
+		if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+			return StatReply{}, err
+		}
+		var reply StatReply
+		if err := dec.Decode(&reply); err != nil {
+			return StatReply{}, err
+		}
+		if reply.Chunk == nil {
+			return reply, nil
+		}
+		if !stream || len(reply.Chunk) == 0 || len(reply.Chunk) > 32<<10 {
+			return StatReply{}, errors.New("invalid stat output chunk")
+		}
+		if _, err := o.StatOutput.Write(reply.Chunk); err != nil {
+			return StatReply{}, err
+		}
+	}
 }
 
 // StatCommand contacts a single supervisor. Keep the selected connection open
