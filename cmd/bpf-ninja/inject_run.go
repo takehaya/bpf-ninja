@@ -101,7 +101,7 @@ func newInjectRunCommand() *cli.Command {
 			logf := func(format string, args ...any) {
 				_, _ = fmt.Fprintf(os.Stderr, "inject-run: "+format+"\n", args...)
 			}
-			stop, err := startInjectionServer(&opts, owner, logf)
+			stop, err := serveInjection(&opts, owner, logf, cmd.Args().First())
 			if err != nil {
 				return err
 			}

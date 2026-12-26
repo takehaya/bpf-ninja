@@ -90,7 +90,7 @@ func TestBpfStatReattach(t *testing.T) {
 		}
 		for i, name := range []string{"rec_pols", "rec_pols_miss"} {
 			var result reattachResult
-			want := reattachResult{Func: name, Reattached: 1 - i}
+			want := reattachResult{PID: os.Getpid(), Func: name, Reattached: 1 - i}
 			if n == 1 {
 				want.Freed = 1
 			}
@@ -104,7 +104,7 @@ func TestBpfStatReattach(t *testing.T) {
 		}
 		prev = p.linkID
 		sendPolicies(t, b, 1, 3, 3)
-		out := statCLI(t, "--json")
+		out := statCLI(t, "--json", "*")
 		d := json.NewDecoder(strings.NewReader(out))
 		for i, want := range []int{3, 2 + 2*n} {
 			var row statRowJSON
@@ -121,8 +121,12 @@ func TestBpfStatReattach(t *testing.T) {
 				t.Fatalf("want %d: %v %s", want, err, out)
 			}
 		}
+		var absent statRowJSON
+		if err := d.Decode(&absent); err != nil || absent.ProgID != bid || absent.Func != "rec_pols_miss" || absent.Calls != nil || absent.State != "skipped" || !strings.Contains(absent.SkipReason, "absent") {
+			t.Fatal(out)
+		}
 		var st statStatusJSON
-		if err := d.Decode(&st); err != nil || st.Status != "incomplete" || *st.Retained != 1 || *st.FollowAttached != 1 || *st.FollowGaps != uint64(n+1) || *st.FollowGapMs < uint64(n+1) {
+		if err := d.Decode(&st); err != nil || st.Status != "incomplete" || *st.Retained != 1 || *st.FollowAttached != 1 || *st.FollowGaps != uint64(n+2) || *st.FollowGapMs < uint64(n+1) {
 			t.Fatal(out)
 		}
 	}
@@ -197,7 +201,7 @@ func TestBpfStatReattachOwners(t *testing.T) {
 			if err != nil || !strings.Contains(reply.Output, "freed=1") {
 				t.Fatalf("%v %+v", err, reply)
 			}
-			read, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+			read, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 			if err != nil || !strings.Contains(read.Output, `"calls":{"total":5}`) || !strings.Contains(read.Output, `"retained_programs":0`) || !strings.Contains(read.Output, `"follow_gaps":1`) {
 				t.Fatalf("%v %+v", err, read)
 			}
@@ -240,7 +244,7 @@ func TestBpfStatReattachDuringLoad(t *testing.T) {
 	t.Logf("load during reattach took %s", time.Since(start))
 	sendPolicies(t, a, 3)
 	sendPolicies(t, b, 1, 2)
-	read, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	read, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 	if err != nil || !strings.Contains(read.Output, `"calls":{"total":4}`) || !strings.Contains(read.Output, `"calls":{"total":2}`) || !strings.Contains(read.Output, `"follow_gaps":1`) || tracingLinksForProgram(t, aid) != 1 || tracingLinksForProgram(t, bid) != 1 {
 		t.Fatalf("%v %+v", err, read)
 	}
@@ -319,7 +323,7 @@ char _license[] SEC("license")="GPL";`
 		t.Fatalf("own link: %v %+v", err, reply)
 	}
 	sendPolicies(t, prog, 5)
-	read, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	read, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 	if err != nil || !strings.Contains(read.Output, `"calls":{"total":5}`) {
 		t.Fatalf("%v %+v", err, read)
 	}
@@ -367,7 +371,7 @@ func TestBpfStatReattachFailure(t *testing.T) {
 			if p.linkID != 0 || p.gaps != 3 || p.gapMs <= 4 || !strings.Contains(reply.Output, "skipped=1") || !strings.Contains(reply.Diagnostic, "failed twice") {
 				t.Fatalf("%+v %+v", reply, p)
 			}
-			read, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+			read, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 			want := 2
 			if mode == "duplicate link" {
 				want++

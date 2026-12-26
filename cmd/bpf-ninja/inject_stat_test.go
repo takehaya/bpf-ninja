@@ -41,7 +41,7 @@ func TestInjectStatFlags(t *testing.T) {
 			if err == nil {
 				got = 0
 				if o != nil {
-					got = len(o.counters)
+					got = len(o.changes)
 				}
 			}
 			return err
@@ -62,7 +62,7 @@ func TestInjectStatSkipped(t *testing.T) {
 	o.refused(syscallhook.Refusal{Outcome: "original_loaded", Reason: "rewrite failed"})
 	o.refused(syscallhook.Refusal{Outcome: "load_refused"})
 	o.onInject(nil)(syscallhook.Injection{Hooks: []inject.LookupHook{{Name: "hook"}}})
-	out, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	out, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 	if err != nil || strings.Count(out.Output, `"state":"skipped"`) != 2 || strings.Contains(out.Output, `"calls"`) || !strings.Contains(out.Output, "rewrite failed") || !strings.Contains(out.Output, `"status":"incomplete"`) {
 		t.Fatalf("%v: %s", err, out.Output)
 	}
@@ -95,7 +95,7 @@ func TestInjectStatHoldBound(t *testing.T) {
 func TestInjectStatRequests(t *testing.T) {
 	o := new(counterOwner)
 	for _, bad := range []follow.StatRequest{
-		{}, {Op: "read", Func: "rec"}, {Op: "read", ProgID: 2}, {Op: "links"}, {Op: "links", ProgID: 3, Stat: "calls"},
+		{}, {Op: "read", Func: "rec@"}, {Op: "read", ProgID: 2}, {Op: "links"}, {Op: "links", ProgID: 3, Stat: "calls"},
 		{Op: "add", Func: "x", Stat: "calls", ProgID: 3}, {Op: "add", Func: "x", Stat: "calls", JSON: true},
 		{Op: "add", Func: "x", Stat: "bogus"}, {Op: "add", Func: "not a hook", Stat: "calls"},
 		{Op: "add", Func: "x", Stat: "calls", Filter: "eth["}, {Op: "add", Func: "x", Stat: "calls", Args: []string{"@map"}},
@@ -111,7 +111,7 @@ func TestInjectStatRequests(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(o.counters) != 1 {
+	if len(o.changes) != 1 {
 		t.Fatal("duplicate counter")
 	}
 	for _, conflict := range []follow.StatRequest{
@@ -177,7 +177,7 @@ func TestInjectStatUnknownBeforeAdd(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	reply, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 	if err != nil || strings.Count(reply.Output, `"state":"skipped"`) != 1 || !strings.Contains(reply.Output, `"func":"h"`) || !strings.Contains(reply.Output, `"status":"incomplete"`) {
 		t.Fatalf("unknown program ID: %v %s", err, reply.Output)
 	}
@@ -204,7 +204,7 @@ func TestInjectStatTableStatus(t *testing.T) {
 		}, nil
 	}
 	read := func() string {
-		reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+		reply, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -255,13 +255,13 @@ func TestInjectStatTableRequests(t *testing.T) {
 	if _, err := o.request(add); err != nil {
 		t.Fatal(err)
 	}
-	first := o.counters[0]
-	if _, err := o.request(add); err != nil || len(o.counters) != 1 || o.counters[0] != first {
+	first := o.changes[0].def
+	if _, err := o.request(add); err != nil || len(o.changes) != 1 || o.changes[0].def != first {
 		t.Fatalf("repeat replaced counter: %v", err)
 	}
 	for _, more := range [][]string{nil, {"(bytes,lo=min(ipv4.ttl)) by ipv4.dst"}, {"bytes", "lo=min(ipv4.ttl)"}, {"(bytes,lo=max(ipv4.ttl))"}, {"(bytes,lo=min(ipv4.ttl + 1))"}, {"(bytes,lo=min(ipv4.ttl))", "calls"}} {
 		add.MoreStats = more
-		if _, err := o.request(add); err == nil || !strings.Contains(err.Error(), "different counter") || o.counters[0] != first {
+		if _, err := o.request(add); err == nil || !strings.Contains(err.Error(), "different counter") || o.changes[0].def != first {
 			t.Fatalf("accepted changed tables %v: %v", more, err)
 		}
 	}
@@ -295,10 +295,11 @@ func TestInjectStatLimits(t *testing.T) {
 	if _, err := o.request(add); err != nil {
 		t.Fatal(err)
 	}
-	for range 1 + program.StatFollowerSlots + 2 {
+	o.onInject(nil)(syscallhook.Injection{Hooks: []inject.LookupHook{{Name: add.Func}}})
+	for range 1 + program.StatFollowerSlots + 1 {
 		o.refused(syscallhook.Refusal{Outcome: "original_loaded", Reason: "rewrite failed"})
 	}
-	reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	reply, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 	if err != nil || len(o.counters[0].points) != 1+program.StatFollowerSlots ||
 		!strings.Contains(reply.Output, `"follow_over_limit":2`) || !strings.Contains(reply.Output, `"status":"incomplete"`) ||
 		!strings.Contains(reply.Diagnostic, "2 loads not counted") {
@@ -331,6 +332,7 @@ func TestStatReattachSelection(t *testing.T) {
 			t.Fatalf("accepted %+v", bad)
 		}
 	}
+	o.registerRules(syscallhook.Injection{Hooks: []inject.LookupHook{{Name: "a"}, {Name: "b"}}})
 	reply, err := o.request(follow.StatRequest{Op: "reattach", Hooks: []string{"b", "a", "b"}})
 	if err != nil || reply.Output != "b freed=0 reattached=0 left_alone=0 skipped=0\na freed=0 reattached=0 left_alone=0 skipped=0\n" {
 		t.Fatalf("%+v %v", reply, err)
@@ -394,7 +396,7 @@ func TestInjectStatSlowRead(t *testing.T) {
 	}
 	results := make(chan error, 3)
 	read := func() {
-		r, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+		r, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 		if err == nil && !strings.Contains(r.Output, `"calls":{"total":3}`) {
 			err = fmt.Errorf("missing counts: %s", r.Output)
 		}
@@ -424,4 +426,8 @@ func TestInjectStatSlowRead(t *testing.T) {
 			t.Error(err)
 		}
 	}
+}
+
+func startInjectionServer(opts *syscallhook.Options, owner *counterOwner, logf func(string, ...any)) (func(), error) {
+	return serveInjection(opts, owner, logf, "")
 }

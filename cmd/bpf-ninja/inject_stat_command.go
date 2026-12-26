@@ -14,7 +14,7 @@ import (
 
 func counterFlags() []cli.Flag {
 	return []cli.Flag{
-		&cli.StringSliceFlag{Name: "func", Usage: "count at this injected hook (repeatable with inject-run)"},
+		&cli.StringSliceFlag{Name: "func", Usage: "count at HOOK or HOOK@PROGRAM, with * wildcards on either side (repeatable with inject-run)"},
 		&cli.StringSliceFlag{Name: "stat", Usage: "count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len())) by arg:site'. Repeat for separate tables with shared filters. Group by a packet field or integer argument. After the key, max_entries N sets the table total across loads (1 to 1000000, default 16384 or 1024 with hist). Each point gets an extra other row. Sites follow each load. No verdicts, pinned sets or capture"},
 		&cli.StringSliceFlag{Name: "arg-filter", Usage: "match a hook argument, e.g. 'site==42' (repeatable)"},
 		&cli.StringFlag{Name: "filter", Usage: "match a Kunai packet filter at the hook"},
@@ -23,23 +23,23 @@ func counterFlags() []cli.Flag {
 
 func newStatCommand() *cli.Command {
 	return &cli.Command{
-		Name: "stat", Usage: "read the counters of a running inject-run once",
+		Name: "stat", Usage: "list hooks and counters across inject-run processes or show matching tables (* matches any sequence)", ArgsUsage: "[HOOK[@PROGRAM]]",
 		Flags: []cli.Flag{
 			&cli.IntFlag{Name: "pid", Usage: "select the inject-run process by PID when several are running"},
 			&cli.BoolFlag{Name: "json", Usage: "print results as JSON Lines"},
 		},
 		Commands: []*cli.Command{
-			{Name: "add", Usage: "start counting one injected hook on current and future loads", Flags: counterFlags(), DisableSliceFlagSeparator: true, Action: addStatCommand},
-			{Name: "del", Usage: "print the last counts and remove one hook counter", ArgsUsage: "HOOK", Action: delStatCommand},
-			{Name: "reattach", Usage: "release unused program versions and resume counting the rest without resetting totals", ArgsUsage: "[HOOK...]", Action: func(_ context.Context, cmd *cli.Command) error {
+			{Name: "add", Usage: "count matching injected hooks on current and future loads", Flags: counterFlags(), DisableSliceFlagSeparator: true, Action: addStatCommand},
+			{Name: "del", Usage: "print final counts and remove matching counters, including waiting requests", ArgsUsage: "HOOK[@PROGRAM]", Action: delStatCommand},
+			{Name: "reattach", Usage: "release unused program versions and resume counting the rest without resetting totals", ArgsUsage: "[HOOK[@PROGRAM]...]", Action: func(_ context.Context, cmd *cli.Command) error {
 				return sendStatCommand(cmd, follow.StatRequest{Op: "reattach", Hooks: cmd.Args().Slice(), JSON: cmd.Bool("json")})
 			}},
 		},
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			if cmd.Args().Len() != 0 {
-				return fmt.Errorf("stat takes no arguments")
+			if cmd.Args().Len() > 1 || cmd.Args().Len() == 1 && cmd.Args().First() == "" {
+				return fmt.Errorf("stat takes at most one nonempty HOOK[@PROGRAM]")
 			}
-			return sendStatCommand(cmd, follow.StatRequest{Op: "read", JSON: cmd.Bool("json")})
+			return sendStatCommand(cmd, follow.StatRequest{Op: "read", Func: cmd.Args().First(), JSON: cmd.Bool("json")})
 		},
 	}
 }
@@ -61,6 +61,16 @@ func checkCounterFlags(cmd *cli.Command) error {
 func sendStatCommand(cmd *cli.Command, req follow.StatRequest) error {
 	if err := checkCounterFlags(cmd); err != nil {
 		return err
+	}
+	if req.Func != "" || req.Op == "add" || req.Op == "del" {
+		if _, err := parseSelector(req.Func); err != nil {
+			return err
+		}
+	}
+	for _, name := range req.Hooks {
+		if _, err := parseSelector(name); err != nil {
+			return err
+		}
 	}
 	pid := cmd.Int("pid")
 	if cmd.IsSet("pid") && pid <= 0 {

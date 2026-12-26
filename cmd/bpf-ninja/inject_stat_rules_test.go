@@ -100,19 +100,19 @@ func TestRuleStatScope(t *testing.T) {
 	load("a")
 	load("c")
 	load("d")
-	if len(o.counters) != 2 || len(o.counters[0].points) != 3 || len(o.counters[1].points) != 2 {
+	if len(o.counters) != 4 || len(o.counters[0].points) != 2 || o.counters[2].rule != "c" || o.counters[3].rule != "d" || len(o.counters[3].req.columns) != 1 || len(o.counters[1].points) != 2 {
 		t.Fatalf("unexpected counters: %+v, %s", o.counters, log.String())
 	}
 	c := o.counters[1]
 	if c.name != "h_map_update" || len(c.req.tables) != 2 || len(c.req.tables[0].columns) != 0 || c.req.tables[1].by != "arg:status.ret" || c.expr != "eth" || c.args[0] != "site!=0" {
 		t.Fatalf("wrong tables: %+v", c)
 	}
-	if strings.Count(log.String(), `func "none" matched no generated hook`) != 2 || !strings.Contains(log.String(), "different counter") {
+	if strings.Count(log.String(), `func "none" matched no generated hook`) != 2 || strings.Contains(log.String(), "different counter") {
 		t.Fatal(log.String())
 	}
 	o.refused(syscallhook.Refusal{RuleProgram: "b", Outcome: "original_loaded"})
 	o.refused(syscallhook.Refusal{RuleProgram: "c", Outcome: "original_loaded"})
-	if len(o.counters[0].points) != 4 || len(c.points) != 2 || strings.Count(log.String(), "matched no generated hook") != 3 {
+	if len(o.counters[0].points) != 2 || len(o.counters[2].points) != 2 || len(c.points) != 2 || strings.Count(log.String(), "matched no generated hook") != 3 {
 		t.Fatal(log.String())
 	}
 }
@@ -135,8 +135,8 @@ func TestRuleStatConflict(t *testing.T) {
 		if len(o.counters) != 2 || o.counters[0].name != "h_cli" || o.counters[0].req.columns[0].name != "bytes" || o.counters[1].name != "h_other" {
 			t.Fatalf("wrong counters %+v", o.counters)
 		}
-		reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
-		if err != nil || !strings.Contains(reply.Output, `"status":"incomplete"`) || !strings.Contains(reply.Diagnostic, "2 rule counter requests refused") {
+		reply, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
+		if err != nil || !strings.Contains(reply.Output, `"status":"incomplete"`) || !strings.Contains(reply.Diagnostic, "different filters") {
 			t.Fatalf("missing refusal: %+v %v", reply, err)
 		}
 	}
@@ -150,18 +150,18 @@ func TestRuleStatLimitAndDelete(t *testing.T) {
 	var log strings.Builder
 	o.logf = func(f string, args ...any) { fmt.Fprintf(&log, f+"\n", args...) }
 	inj := syscallhook.Injection{RuleProgram: "a"}
-	for i := range 17 {
+	for i := range 129 {
 		inj.Hooks = append(inj.Hooks, inject.LookupHook{Name: fmt.Sprintf("h%d", i)})
 	}
 	o.onInject(nil)(inj)
-	if len(o.counters) != 16 || !strings.Contains(log.String(), "32 counter tables") || !strings.Contains(log.String(), "h16") {
+	if len(o.counters) != 128 || !strings.Contains(log.String(), "256 counter tables") || !strings.Contains(log.String(), "h128") {
 		t.Fatal(log.String())
 	}
 	if _, err := o.request(follow.StatRequest{Op: "del", Func: "h0", Final: func(follow.StatReply) error { return nil }}); err != nil {
 		t.Fatal(err)
 	}
 	o.onInject(nil)(inj)
-	if len(o.counters) != 16 || o.counters[15].name != "h16" || len(o.counters[15].points) != 1 || len(o.counters[0].points) != 2 {
+	if len(o.counters) != 128 || o.counters[127].name != "h128" || len(o.counters[127].points) != 1 || len(o.counters[0].points) != 2 {
 		t.Fatalf("deleted hook returned or new hook missed: %s", log.String())
 	}
 }

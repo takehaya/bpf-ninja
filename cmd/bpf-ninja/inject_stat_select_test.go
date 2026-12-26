@@ -1,0 +1,219 @@
+//go:build linux && amd64
+
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cilium/ebpf"
+	"github.com/takehaya/bpf-ninja/internal/follow"
+	"github.com/takehaya/bpf-ninja/internal/program"
+	"github.com/takehaya/bpf-ninja/pkg/inject"
+	"github.com/takehaya/bpf-ninja/pkg/syscallhook"
+)
+
+func TestStatSelector(t *testing.T) {
+	for _, name := range []string{"", "@", "h@", "@p", "h@x@y", "1x", "h x"} {
+		if _, err := parseSelector(name); err == nil {
+			t.Errorf("accepted %q", name)
+		}
+	}
+	for _, name := range []string{"add", "del", "help", "reattach"} {
+		s, err := parseSelector(name + "@*")
+		if err != nil || !s.matches(counterKey{name, "p"}) {
+			t.Fatal(s, err)
+		}
+	}
+	for _, cfg := range []string{
+		`[{"program":"a@b","hook":"h","auto":true}]`,
+		`[{"program":"x*","hook":"h","auto":true}]`,
+		`[{"program":"a","hook":"h","auto":true,"stat":[{"func":"h@a","count":"calls"}]}]`,
+	} {
+		if _, _, err := ruleCounters(t, cfg); err == nil {
+			t.Fatal(cfg)
+		}
+	}
+	o, _, err := ruleCounters(t, "", "--func", "h*@X*p", "--stat", "bytes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"xdp", "Xdp"} {
+		o.onInject(nil)(syscallhook.Injection{RuleProgram: name, Program: "Xdp", Func: "Xdp", Hooks: []inject.LookupHook{{Name: "h"}}})
+	}
+	if len(o.counters) != 1 || o.counters[0].rule != "Xdp" || len(o.counters[0].points) != 1 {
+		t.Fatal(o.counters)
+	}
+}
+
+func TestStatSelectionLifetime(t *testing.T) {
+	var o counterOwner
+	add := func(s, stat string) error {
+		_, err := o.request(follow.StatRequest{Op: "add", Func: s, Stat: stat})
+		return err
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	prints := 0
+	del := func(s string) error {
+		return o.del(follow.StatRequest{Op: "del", Func: s, Final: func(follow.StatReply) error { prints++; return nil }})
+	}
+	load := func(rule string) {
+		o.onInject(nil)(syscallhook.Injection{RuleProgram: rule, Hooks: []inject.LookupHook{{Name: "h"}, {Name: "h_miss"}}})
+	}
+	if del("h@t") == nil || len(o.changes) != 0 {
+		t.Fatal("recorded a missing delete")
+	}
+	must(add("h*", "calls"))
+	list, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	if err != nil || !strings.Contains(list.Output, `"state":"waiting"`) || !strings.Contains(list.Output, `"func":"h*"`) {
+		t.Fatal(list, err)
+	}
+	must(del("h@t"))
+	load("t")
+	if o.find(counterKey{"h", "t"}) != nil {
+		t.Fatal("narrow delete ignored")
+	}
+	must(add("h@t", "bytes"))
+	load("x")
+	h := o.find(counterKey{"h", "t"})
+	miss := o.find(counterKey{"h_miss", "t"})
+	if h == nil || h.raw[0] != "bytes" || len(h.points) != 1 || miss == nil || miss.raw[0] != "calls" {
+		t.Fatal(h, miss)
+	}
+	if add("*", "calls") == nil || len(o.counters) != 4 || len(o.changes) != 3 {
+		t.Fatal("partial conflicting add")
+	}
+	must(del("h"))
+	load("new")
+	if len(o.counters) != 3 || o.find(counterKey{"h", "new"}) != nil {
+		t.Fatal("new program re-enabled deleted hook")
+	}
+	must(add("h", "calls"))
+	must(add("h@t", "calls"))
+	load("t")
+	current := o.find(counterKey{"h", "t"})
+	if len(o.counters) != 6 || current == nil || current == h || current.id == h.id || len(current.points) != 2 || current.raw[0] != "calls" || o.find(miss.counterKey) != miss {
+		t.Fatal("wrong lifetime", current)
+	}
+	must(del("h*"))
+	must(add("*@waiting", "calls"))
+	must(del("*@waiting"))
+	load("waiting")
+	if len(o.counters) != 0 || prints != 4 || del("*@waiting") == nil {
+		t.Fatal(o.counters, prints)
+	}
+}
+
+func TestStatInventoryAndRows(t *testing.T) {
+	var o counterOwner
+	req := follow.StatRequest{Op: "add", Func: "h@x", Stat: "calls by ipv4.dst", MoreStats: []string{"bytes by ipv4.dst max_entries 3"}, Args: []string{"site==1"}, Filter: "eth/ipv4"}
+	if _, err := o.request(req); err != nil {
+		t.Fatal(err)
+	}
+	o.registerRules(syscallhook.Injection{RuleProgram: "x", Hooks: []inject.LookupHook{{Name: "h"}}})
+	c := o.counters[0]
+	for i := range 2 {
+		p := o.point(c, uint32(42+i), ebpf.XDP)
+		p.load = injectedLoad{rule: "x", entry: "entry_x", name: "short", kind: ebpf.XDP, loaded: 123 * time.Nanosecond}
+		if i == 0 {
+			p.state = statGone
+		} else {
+			p.linkID = 1
+		}
+		p.readStat = func(int) ([]program.StatSample, error) {
+			samples := make([]program.StatSample, 2)
+			for j := range samples {
+				samples[j].Keys = map[program.StatKey]program.StatSample{
+					{Value: 1}:    {Calls: []uint64{uint64(i + 2)}, Columns: [][]uint64{{128}}, Missing: [][]uint64{{0}}},
+					{Other: true}: {Calls: []uint64{1}, Columns: [][]uint64{{64}}, Missing: [][]uint64{{0}}},
+				}
+			}
+			return samples, nil
+		}
+	}
+	o.refuse(counterKey{"h", "z_other"}, fmt.Errorf("wrong rule"))
+	read := func(s string) string {
+		r, err := o.request(follow.StatRequest{Op: "read", Func: s, PID: 12, Command: "./loader", JSON: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Output
+	}
+	list := read("")
+	dec := json.NewDecoder(strings.NewReader(list))
+	for i := range 2 {
+		var table inventoryRow
+		if err := dec.Decode(&table); err != nil {
+			t.Fatal(err)
+		}
+		if table.Type != "table" || table.PID != 12 || table.Command != "./loader" || table.Program != "x" || table.Func != "h" || table.Counter != c.id || table.Stat != i+1 || table.State != "counting" || table.Count != c.raw[i] || table.Loaded != 1 || table.Calls.Cmp(big.NewInt(7)) != 0 || table.Filter != req.Filter || table.Args[0] != "site==1" || table.MaxEntries != []int{16384, 3}[i] {
+			t.Fatal(list)
+		}
+	}
+	rows := read("h@x")
+	if strings.Contains(rows, "delta") || strings.Contains(rows, "interval_ms") || !strings.Contains(rows, `"status":"complete"`) || strings.Count(rows, `"type":"stat"`) != 12 || strings.Count(rows, `"other":true`) != 4 {
+		t.Fatal(rows)
+	}
+	dec = json.NewDecoder(strings.NewReader(rows))
+	for i := range 12 {
+		var row statRowJSON
+		if err := dec.Decode(&row); err != nil || row.PID != 12 || row.Program != "x" || row.Counter != c.id || row.Func != "h" || row.Point != 1+i/3%2 || row.Stat != 1+i/6 || row.LoadNS != 123 || row.KernelName != "short" || row.Entry != "entry_x" || row.ProgramType != "XDP" {
+			t.Fatal(err, rows)
+		}
+	}
+	miss, err := o.request(follow.StatRequest{Op: "read", Func: "h@entry_x"})
+	if err != nil || !miss.Miss || miss.Output != "" || !strings.Contains(miss.Diagnostic, "COMMAND") {
+		t.Fatal(miss, err)
+	}
+}
+
+func TestStatLiveTablePreflight(t *testing.T) {
+	var o counterOwner
+	inj := syscallhook.Injection{RuleProgram: "x"}
+	for i := range 257 {
+		inj.Hooks = append(inj.Hooks, inject.LookupHook{Name: fmt.Sprintf("h%d", i)})
+	}
+	o.onInject(nil)(inj)
+	if _, err := o.request(follow.StatRequest{Op: "add", Func: "h*", Stat: "calls"}); err == nil || len(o.changes) != 0 || len(o.counters) != 0 {
+		t.Fatal("partial admission", err)
+	}
+	if _, err := o.request(follow.StatRequest{Op: "add", Func: "h3*", Stat: "calls"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.request(follow.StatRequest{Op: "add", Func: "h*", Stat: "bytes"}); err == nil || len(o.counters) != 11 {
+		t.Fatal("conflict", err)
+	}
+}
+
+func TestStatConflictWithRule(t *testing.T) {
+	o, _, err := ruleCounters(t, `[{"program":"p","auto":true,"hook":"h","stat":[{"func":"h","count":"calls"}]}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.onInject(nil)(syscallhook.Injection{RuleProgram: "p", Hooks: []inject.LookupHook{{Name: "h"}, {Name: "h2"}}})
+	if _, err := o.request(follow.StatRequest{Op: "add", Func: "*", Stat: "bytes"}); err == nil || len(o.changes) != 0 || len(o.counters) != 1 {
+		t.Fatal("changed a subset of a conflicting request", err)
+	}
+}
+
+func TestStatFallbackBeforeInjection(t *testing.T) {
+	o, _, err := ruleCounters(t, "", "--func", "h@p", "--stat", "calls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.refused(syscallhook.Refusal{RuleProgram: "p", Outcome: "original_loaded", Reason: "rewrite failed"})
+	o.onInject(nil)(syscallhook.Injection{RuleProgram: "p", Hooks: []inject.LookupHook{{Name: "h"}}})
+	r, err := o.request(follow.StatRequest{Op: "read", Func: "h@p", JSON: true})
+	if err != nil || !strings.Contains(r.Output, "rewrite failed") || !strings.Contains(r.Output, `"follow_gaps":2`) {
+		t.Fatal(r, err)
+	}
+}

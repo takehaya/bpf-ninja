@@ -103,7 +103,7 @@ func TestBpfInjectStatChange(t *testing.T) {
 	if n := tracingLinksForProgram(t, id); n != 2 {
 		t.Fatalf("got %d links, want 2", n)
 	}
-	read := statCLI(t, "--json")
+	read := statCLI(t, "--json", "*")
 	if strings.Count(read, `"calls":{"total":3}`) != 2 || strings.Count(read, `"stat":2`) != 1 ||
 		!strings.Contains(read, `"total":192`) || !strings.Contains(read, `"total":15`) || !strings.Contains(read, `"calls":{"total":2}`) {
 		t.Fatal(read)
@@ -119,7 +119,7 @@ func TestBpfInjectStatChange(t *testing.T) {
 		t.Fatalf("links after del: %d", n)
 	}
 	sendPolicies(t, p, 2, 4)
-	if got := statCLI(t, "--json"); !strings.Contains(got, `"calls":{"total":3}`) || strings.Contains(got, `"func":"rec_pols"`) {
+	if got := statCLI(t, "--json", "*"); !strings.Contains(got, `"calls":{"total":3}`) || strings.Contains(got, `"func":"rec_pols"`) {
 		t.Fatal(got)
 	}
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -137,7 +137,7 @@ func TestBpfInjectStatChange(t *testing.T) {
 	}
 	statCLI(t, "del", "rec_pols_miss")
 	statCLI(t, add...)
-	if got := statCLI(t, "--json"); !strings.Contains(got, `"calls":{"total":0}`) || !strings.Contains(got, `"point":3`) {
+	if got := statCLI(t, "--json", "*"); !strings.Contains(got, `"calls":{"total":0}`) || !strings.Contains(got, `"point":3`) {
 		t.Fatal(got)
 	}
 }
@@ -202,7 +202,7 @@ func TestBpfInjectStatAddDuringLoad(t *testing.T) {
 			t.Fatal("detached before printing")
 		}
 		sendPolicies(t, p, 1)
-		again, err := snapshotCounters([]*ownedCounter{c}, true, 0)
+		again, err := (counterView{counters: []*ownedCounter{c}}).write(follow.StatRequest{JSON: true}, nil)
 		if err != nil || strings.Count(again.Output, `"calls":{"total":2}`) != 2 || !strings.Contains(again.Output, `"total":128`) {
 			t.Fatalf("counter kept running: %v %s", err, again.Output)
 		}
@@ -226,7 +226,7 @@ func TestBpfInjectStatRefused(t *testing.T) {
 	inj := counterInjection(t, prog, id, "rec_pols")
 	o.onInject(nil)(inj)
 	sendPolicies(t, prog, 1, 2)
-	out, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	out, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 	if err != nil || !strings.Contains(out.Output, `"state":"skipped"`) || !strings.Contains(out.Output, "filter_unresolved") || !strings.Contains(out.Output, `"status":"incomplete"`) {
 		t.Fatalf("%v: %s", err, out.Output)
 	}
@@ -243,7 +243,7 @@ func TestBpfInjectStatRefused(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := other.request(follow.StatRequest{Op: "read", JSON: true})
+		out, err := other.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 		if err != nil || !strings.Contains(out.Output, "no longer matches") || tracingLinksForProgram(t, id) != 0 {
 			t.Fatalf("%v: %s", err, out.Output)
 		}

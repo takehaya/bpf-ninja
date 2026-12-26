@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -19,22 +20,24 @@ import (
 // number of tables requested across all hooks, including hooks still waiting
 // for a load. Load history is separate and also exists without counters.
 const (
-	maxCounterTables   = 32
+	maxCounterTables   = 256
+	maxCounterChanges  = 1024
 	maxRememberedHooks = 65536
 )
 
 // Keep no program FD for stat add. The ID can be reused, even by a
 // program with the same tag. Its load time must precede this notification.
 type injectedLoad struct {
-	id        uint32
-	name, tag string
-	kind      ebpf.ProgramType
-	seen      time.Duration
-	hooks     map[string][]uint32 // PCs for hooks with a site parameter
+	id                               uint32
+	rule, entry, name, tag, fallback string
+	loaded                           time.Duration
+	kind                             ebpf.ProgramType
+	seen                             time.Duration
+	hooks                            map[string][]uint32 // PCs for hooks with a site parameter
 }
 
 func loadIdentity(inj syscallhook.Injection) injectedLoad {
-	l := injectedLoad{id: inj.ProgID, name: inj.Program, tag: inj.Tag, kind: inj.Type, seen: bootNow()}
+	l := injectedLoad{rule: inj.RuleProgram, entry: inj.Func, id: inj.ProgID, name: inj.Program, tag: inj.Tag, kind: inj.Type, seen: bootNow()}
 	l.hooks = make(map[string][]uint32)
 	for _, h := range inj.Hooks {
 		pcs := l.hooks[h.Name]
@@ -54,20 +57,18 @@ func loadIdentity(inj syscallhook.Injection) injectedLoad {
 func (o *counterOwner) remember(l injectedLoad) {
 	// Once an identity is lost we cannot guarantee coverage of existing
 	// programs on a new add. Already registered hooks still see every load.
-	if o.remembered > maxRememberedHooks || len(l.hooks) == 0 {
+	if o.remembered > maxRememberedHooks {
 		return
 	}
-	o.remembered += len(l.hooks) - len(o.loads[l.id].hooks)
+	o.remembered += max(1, len(l.hooks))
+	if old, ok := o.loads[l.id]; ok {
+		o.remembered -= max(1, len(old.hooks))
+	}
 	if o.remembered > maxRememberedHooks {
 		return
 	}
 	if l.id == 0 {
-		if o.unknown == nil {
-			o.unknown = make(map[string]int)
-		}
-		for name := range l.hooks {
-			o.unknown[name]++
-		}
+		o.unknown = append(o.unknown, l)
 		return
 	}
 	if o.loads == nil {
@@ -75,6 +76,8 @@ func (o *counterOwner) remember(l injectedLoad) {
 	}
 	o.loads[l.id] = l
 }
+
+var errNoCounter = errors.New("no counter for hook")
 
 func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error) {
 	if o.stopping.Load() {
@@ -108,10 +111,21 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	if o.stopping.Load() {
 		return follow.StatReply{}, errors.New("inject-run is stopping")
 	}
+	reply, err := o.dispatch(req, definition)
+	if errors.Is(err, errNoCounter) {
+		list, e := o.snapshot(follow.StatRequest{Op: "read", PID: req.PID, Command: req.Command})
+		if e == nil {
+			err = fmt.Errorf("%w\n%s", err, list.Output)
+		}
+	}
+	return reply, err
+}
+
+func (o *counterOwner) dispatch(req follow.StatRequest, definition bool) (follow.StatReply, error) {
 	switch {
 	case req.Op == "reattach" && req.Func == "" && !definition:
 		return o.reattach(req)
-	case req.Op == "read" && req.Func == "" && !definition:
+	case req.Op == "read" && !definition:
 		return o.snapshot(req)
 	case req.Op == "add" && !req.JSON:
 		c, err := newCounter(req.Func, append([]string{req.Stat}, req.MoreStats...), req.Args, req.Filter)
@@ -119,7 +133,7 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 			return follow.StatReply{}, err
 		}
 		return follow.StatReply{}, o.add(c)
-	case req.Op == "del" && !definition && validCounterName(req.Func) && req.Final != nil:
+	case req.Op == "del" && !definition && req.Func != "" && req.Final != nil:
 		return follow.StatReply{}, o.del(req)
 	default:
 		return follow.StatReply{}, errors.New("invalid stat request")
@@ -135,82 +149,247 @@ func sameCounterTable(a, b statTableRequest) bool {
 	})
 }
 
-// registerLocked returns the existing counter for an identical request.
-// Rule counters start at this load, with no backfill from other rules.
-func (o *counterOwner) registerLocked(c *ownedCounter) (*ownedCounter, error) {
-	tables := len(c.req.tables)
-	for _, old := range o.counters {
-		tables += len(old.req.tables)
-		if old.name != c.name {
+func (l injectedLoad) identity() injectedLoad { l.hooks = nil; return l }
+
+func (o *counterOwner) missing(c *ownedCounter, l injectedLoad, reason string) {
+	if p := o.point(c, l.id, l.kind); p != nil {
+		p.load = l.identity()
+		p.skip(errors.New(reason))
+	}
+}
+
+func sameDefinition(a, b *ownedCounter) bool {
+	return slices.EqualFunc(a.req.tables, b.req.tables, sameCounterTable) && slices.Equal(a.args, b.args) && a.expr == b.expr
+}
+
+// Changes are ordered because a narrow delete can punch a hole in a
+// pattern, then a later add can fill some or all of that hole.
+type counterChange struct {
+	selector counterKey
+	def      *ownedCounter // nil suppresses older requests, including the rule
+	matched  bool
+}
+
+func (o *counterOwner) selection(key counterKey) (*ownedCounter, bool) {
+	var def *ownedCounter
+	deleted := false
+	for i := range o.changes {
+		ch := &o.changes[i]
+		if !ch.selector.matches(key) {
 			continue
 		}
-		if slices.EqualFunc(old.req.tables, c.req.tables, sameCounterTable) && slices.Equal(old.args, c.args) && old.expr == c.expr {
-			return old, nil
+		if ch.def == nil {
+			deleted = true
+			def = nil
+			continue
 		}
-		return nil, fmt.Errorf("hook %s already has a different counter", c.name)
+		if def == nil {
+			def = ch.def
+		}
 	}
-	if tables > maxCounterTables {
-		return nil, fmt.Errorf("inject-run accepts at most %d counter tables across all hooks, remove a counter with stat del", maxCounterTables)
-	}
-	if c.rules == nil && o.remembered > maxRememberedHooks {
-		return nil, fmt.Errorf("stat add: load history exceeded %d hooks, restart inject-run to count existing programs", maxRememberedHooks)
-	}
-	o.counters = append(o.counters, c)
-	return nil, nil
+	return def, deleted
 }
 
-// Register and copy the past loads in one critical section. Each OnInject
-// either recorded its load before this point, or sees the new counter and
-// handles the load itself. Never enumerate all programs in the kernel.
-func (o *counterOwner) register(c *ownedCounter) ([]injectedLoad, error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	old, err := o.registerLocked(c)
-	if err != nil || old != nil {
+func (o *counterOwner) find(k counterKey) *ownedCounter {
+	for _, c := range o.counters {
+		if c.counterKey == k {
+			return c
+		}
+	}
+	return nil
+}
+
+func (o *counterOwner) refuse(k counterKey, err error) {
+	if o.logf != nil {
+		o.logf("rule %q: refusing stat for hook %q: %v", k.rule, k.name, err)
+	}
+	if o.issues == nil {
+		o.issues = map[counterKey]string{}
+	}
+	if len(o.issues) >= maxRememberedHooks {
+		k = counterKey{}
+		err = errors.New("too many counter refusals")
+	}
+	o.issues[k] = err.Error()
+}
+
+func (o *counterOwner) tableCount() int {
+	n := 0
+	for _, c := range o.counters {
+		n += len(c.req.tables)
+	}
+	for _, ch := range o.changes {
+		if ch.def != nil && !ch.matched {
+			n += len(ch.def.req.tables)
+		}
+	}
+	return n
+}
+
+func counterLimit() error {
+	return fmt.Errorf("inject-run accepts at most %d counter tables across all hooks, remove a counter with stat del", maxCounterTables)
+}
+
+func (o *counterOwner) ensureCounter(key counterKey, def *ownedCounter) error {
+	if old := o.find(key); old != nil {
+		if sameDefinition(old, def) {
+			return nil
+		}
+		return fmt.Errorf("already selected by --func %s with a different counter", key)
+	}
+	// Exchange waiting reservations for one set of concrete tables.
+	for i, ch := range o.changes {
+		if ch.def != nil && ch.selector.matches(key) {
+			o.changes[i].matched = true
+		}
+	}
+	if o.tableCount()+len(def.req.tables) > maxCounterTables {
+		return counterLimit()
+	}
+	c := *def
+	c.counterKey = key
+	o.nextCounter++
+	c.id = o.nextCounter
+	c.probes = map[ebpf.ProgramType]*program.Probe{}
+	c.attempts = map[ebpf.ProgramType]int{}
+	o.counters = append(o.counters, &c)
+	for _, l := range o.unknown {
+		if l.rule == key.rule && l.fallback != "" {
+			o.missing(&c, l, l.fallback)
+		}
+	}
+	return nil
+}
+
+type pastCounter struct {
+	l injectedLoad
+	c *ownedCounter
+}
+
+// Reject known conflicts before the first attach. A covering delete
+// cancels earlier adds for this selector, even before its first load.
+func (o *counterOwner) checkAdd(s counterKey, def *ownedCounter) (matched, duplicate bool, err error) {
+	for _, c := range o.counters {
+		if !s.matches(c.counterKey) {
+			continue
+		}
+		if !sameDefinition(c, def) {
+			return false, false, fmt.Errorf("hook %s already has a different counter", c.counterKey)
+		}
+		matched = true
+	}
+	var exclusions []counterKey
+	for i := len(o.changes) - 1; i >= 0; i-- {
+		ch := o.changes[i]
+		if !s.overlaps(ch.selector) {
+			continue
+		}
+		if ch.def == nil {
+			if ch.selector.matches(s) {
+				break
+			}
+			exclusions = append(exclusions, ch.selector)
+			continue
+		}
+		if slices.ContainsFunc(exclusions, func(k counterKey) bool { return k.matches(ch.selector) }) {
+			continue
+		}
+		if !sameDefinition(ch.def, def) {
+			return false, false, fmt.Errorf("hook %s already has a different counter", ch.selector)
+		}
+		if len(exclusions) == 0 && ch.selector.matches(s) {
+			return matched, true, nil
+		}
+	}
+	return matched, false, nil
+}
+
+// Preflight every matching definition and table before publishing a change.
+// A held load either appears here or registers through the new selector.
+func (o *counterOwner) register(def *ownedCounter) ([]pastCounter, error) {
+	s, err := parseSelector(def.name)
+	if err != nil {
 		return nil, err
 	}
-	if n := o.unknown[c.name]; n != 0 {
-		p := o.point(c, 0, 0)
-		p.skip(fmt.Errorf("cannot check %d earlier load(s) of %s without a program ID", n, c.name))
-		p.gaps = uint64(n)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	matched, duplicate, err := o.checkAdd(s, def)
+	if err != nil || duplicate {
+		return nil, err
 	}
-	var past []injectedLoad
-	for _, l := range o.loads {
-		if _, ok := l.hooks[c.name]; ok {
-			past = append(past, l)
+	if len(o.changes) >= maxCounterChanges {
+		return nil, errors.New("too many counter selectors, restart inject-run")
+	}
+	if o.remembered > maxRememberedHooks {
+		return nil, fmt.Errorf("stat add: load history exceeded %d hooks, restart inject-run to count existing programs", maxRememberedHooks)
+	}
+	past := o.history()
+	keys := map[counterKey]bool{}
+	for _, l := range past {
+		for name := range l.hooks {
+			k := counterKey{name, l.rule}
+			if s.matches(k) && o.find(k) == nil {
+				keys[k] = true
+			}
 		}
 	}
-	return past, nil
+	wait := !matched && len(keys) == 0
+	n := len(keys)
+	if wait {
+		n++
+	}
+	if o.tableCount()+n*len(def.req.tables) > maxCounterTables {
+		return nil, counterLimit()
+	}
+	o.changes = append(o.changes, counterChange{selector: s, def: def, matched: !wait})
+	var work []pastCounter
+	for _, l := range past {
+		for _, name := range slices.Sorted(maps.Keys(l.hooks)) {
+			key := counterKey{name, l.rule}
+			if !keys[key] {
+				continue
+			}
+			if err := o.ensureCounter(key, def); err != nil {
+				return nil, err
+			}
+			work = append(work, pastCounter{l, o.find(key)})
+		}
+	}
+	return work, nil
 }
 
-func (o *counterOwner) add(c *ownedCounter) error {
-	past, err := o.register(c)
+func (o *counterOwner) history() []injectedLoad {
+	past := slices.Clone(o.unknown)
+	past = append(past, slices.Collect(maps.Values(o.loads))...)
+	slices.SortFunc(past, func(a, b injectedLoad) int { return cmp.Compare(a.seen, b.seen) })
+	return past
+}
+
+func (o *counterOwner) add(def *ownedCounter) error {
+	past, err := o.register(def)
 	if err != nil {
 		return err
 	}
-	slices.SortFunc(past, func(a, b injectedLoad) int { return cmp.Compare(a.seen, b.seen) })
-	for _, l := range past {
+	for _, w := range past {
 		o.mu.Lock()
 		if o.stopping.Load() {
 			o.mu.Unlock()
 			return errors.New("inject-run is stopping")
 		}
-		if current, ok := o.loads[l.id]; ok && current.seen == l.seen {
-			p := o.point(c, l.id, l.kind)
-			if p == nil {
-				o.mu.Unlock()
-				continue
-			}
-			p.existing = true
-			err := o.attach(c, p, l)
-			switch {
-			case errors.Is(err, errLoadGone):
-				// An old load that is already gone isn't part of this request.
-				o.forget(l.id)
-				c.attempts[l.kind]--
-				c.points = c.points[:len(c.points)-1]
-			case err != nil:
-				p.skip(err)
+		l, c := w.l, w.c
+		if l.id == 0 || o.loads[l.id].seen == l.seen {
+			if p := o.point(c, l.id, l.kind); p != nil {
+				p.load = l.identity()
+				p.existing = true
+				err := o.attach(c, p, l)
+				switch {
+				case errors.Is(err, errLoadGone):
+					o.forget(l.id)
+					c.attempts[l.kind]--
+					c.points = c.points[:len(c.points)-1]
+				case err != nil:
+					p.skip(err)
+				}
 			}
 		}
 		o.mu.Unlock()
@@ -219,39 +398,89 @@ func (o *counterOwner) add(c *ownedCounter) error {
 }
 
 func (o *counterOwner) forget(id uint32) {
-	if o.remembered <= maxRememberedHooks {
-		o.remembered -= len(o.loads[id].hooks)
+	if l, ok := o.loads[id]; ok && o.remembered <= maxRememberedHooks {
+		o.remembered -= max(1, len(l.hooks))
 	}
 	delete(o.loads, id)
 }
 
-func (o *counterOwner) del(req follow.StatRequest) (err error) {
+func (o *counterOwner) pending(s counterKey) bool {
+	for i := len(o.changes) - 1; i >= 0; i-- {
+		ch := o.changes[i]
+		if ch.def == nil {
+			if ch.selector == s || ch.selector.matches(s) {
+				return false
+			}
+		} else if s.overlaps(ch.selector) {
+			return true
+		}
+	}
+	for rule, entries := range o.rules {
+		for _, e := range entries {
+			if s.overlaps(counterKey{e.Func, rule}) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (o *counterOwner) remove(s counterKey) (counterView, error) {
 	o.mu.Lock()
-	i := slices.IndexFunc(o.counters, func(c *ownedCounter) bool { return c.name == req.Func })
-	if i < 0 {
-		o.mu.Unlock()
-		return fmt.Errorf("no counter for hook %q", req.Func)
-	}
-	c := o.counters[i]
-	o.counters = slices.Delete(o.counters, i, i+1)
-	if len(o.rules) != 0 {
-		if o.deleted == nil {
-			o.deleted = make(map[string]bool)
-		}
-		o.deleted[c.name] = true
-	}
-	o.mu.Unlock()
-	// No load can add a point to c now. Even a lost connection or a
-	// failed last read must release every link and map.
-	defer func() { err = errors.Join(err, o.release(c)) }()
-	for _, p := range c.probes {
-		if err := p.StopInjectedStat(); err != nil {
-			return err
+	defer o.mu.Unlock()
+	var removed []*ownedCounter
+	for _, c := range o.counters {
+		if s.matches(c.counterKey) {
+			removed = append(removed, c)
 		}
 	}
-	reply, err := writeCounters([]*ownedCounter{c}, req, 0)
+	if len(removed) == 0 && !o.pending(s) {
+		return counterView{}, fmt.Errorf("%w %q", errNoCounter, s)
+	}
+	changes := slices.DeleteFunc(slices.Clone(o.changes), func(ch counterChange) bool {
+		return s.matches(ch.selector)
+	})
+	if len(changes) >= maxCounterChanges {
+		return counterView{}, errors.New("too many counter selectors, restart inject-run")
+	}
+	o.changes = append(changes, counterChange{selector: s})
+	o.counters = slices.DeleteFunc(o.counters, func(c *ownedCounter) bool { return s.matches(c.counterKey) })
+	v := counterView{counters: removed, issues: map[counterKey]string{}}
+	for k, msg := range o.issues {
+		if k.name != "" && s.matches(k) {
+			v.issues[k] = msg
+			delete(o.issues, k)
+		}
+	}
+	return v, nil
+}
+
+func (o *counterOwner) del(req follow.StatRequest) (err error) {
+	s, err := parseSelector(req.Func)
 	if err != nil {
 		return err
+	}
+	v, err := o.remove(s)
+	if err != nil {
+		return err
+	}
+	removed := v.counters
+	defer func() {
+		for _, c := range removed {
+			err = errors.Join(err, o.release(c))
+		}
+	}()
+	for _, c := range removed {
+		for _, probe := range c.probes {
+			err = errors.Join(err, probe.StopInjectedStat())
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("counter removed, stopping failed: %w", err)
+	}
+	reply, err := v.write(req, map[counterKey]string{})
+	if err != nil {
+		return fmt.Errorf("counter removed, final read: %w", err)
 	}
 	return req.Final(reply)
 }

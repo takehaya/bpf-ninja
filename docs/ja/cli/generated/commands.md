@@ -60,7 +60,7 @@ COMMANDS:
    set         manage pinned-map match sets (see --set / --arg-filter @NAME)
    merge       merge leftover per-CPU tag shards from --split-by-tag into one pcap-ng per tag
    inject-run  run an unmodified BPF loader under the experimental ptrace injector
-   stat        read the counters of a running inject-run once
+   stat        list hooks and counters across inject-run processes or show matching tables (* matches any sequence)
    regionval   check capture files with the region validator and print one JSON result per line (see tools/regionval/README.md)
    help, h     Shows a list of commands or help for one command
 
@@ -979,7 +979,7 @@ OPTIONS:
    --lookups-json string                        write every loaded XDP, tc, cgroup_skb and netfilter program's lookups and maps, with a rule to edit, as JSON to this file. Without input rules or --func, each --stat adds a table for all hooks to each suggested rule
    --lookups-kinds string                       with --lookups-json, the comma-separated kinds to list and name in each rule: lookups, map_calls, helpers, kfuncs, tail_calls, entry (default all); lookups alone writes a hook rule for the maps with lookups
    --validate-regions                           validate each rewrite with the region validator (bpf-ninja regionval) before it loads; a rewrite it does not validate, or one the checker cannot be applied to, is treated as a checker rejection
-   --func string [ --func string ]              count at this injected hook (repeatable with inject-run)
+   --func string [ --func string ]              count at HOOK or HOOK@PROGRAM, with * wildcards on either side (repeatable with inject-run)
    --stat string [ --stat string ]              count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len())) by arg:site'. Repeat for separate tables with shared filters. Group by a packet field or integer argument. After the key, max_entries N sets the table total across loads (1 to 1000000, default 16384 or 1024 with hist). Each point gets an extra other row. Sites follow each load. No verdicts, pinned sets or capture
    --arg-filter string [ --arg-filter string ]  match a hook argument, e.g. 'site==42' (repeatable)
    --filter string                              match a Kunai packet filter at the hook
@@ -1061,14 +1061,14 @@ GLOBAL OPTIONS:
 
 ```text
 NAME:
-   bpf-ninja stat - read the counters of a running inject-run once
+   bpf-ninja stat - list hooks and counters across inject-run processes or show matching tables (* matches any sequence)
 
 USAGE:
-   bpf-ninja stat [command [command options]]
+   bpf-ninja stat [command [command options]] [HOOK[@PROGRAM]]
 
 COMMANDS:
-   add       start counting one injected hook on current and future loads
-   del       print the last counts and remove one hook counter
+   add       count matching injected hooks on current and future loads
+   del       print final counts and remove matching counters, including waiting requests
    reattach  release unused program versions and resume counting the rest without resetting totals
 
 OPTIONS:
@@ -1147,13 +1147,13 @@ GLOBAL OPTIONS:
 
 ```text
 NAME:
-   bpf-ninja stat add - start counting one injected hook on current and future loads
+   bpf-ninja stat add - count matching injected hooks on current and future loads
 
 USAGE:
    bpf-ninja stat add [options]
 
 OPTIONS:
-   --func string [ --func string ]              count at this injected hook (repeatable with inject-run)
+   --func string [ --func string ]              count at HOOK or HOOK@PROGRAM, with * wildcards on either side (repeatable with inject-run)
    --stat string [ --stat string ]              count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len())) by arg:site'. Repeat for separate tables with shared filters. Group by a packet field or integer argument. After the key, max_entries N sets the table total across loads (1 to 1000000, default 16384 or 1024 with hist). Each point gets an extra other row. Sites follow each load. No verdicts, pinned sets or capture
    --arg-filter string [ --arg-filter string ]  match a hook argument, e.g. 'site==42' (repeatable)
    --filter string                              match a Kunai packet filter at the hook
@@ -1231,10 +1231,10 @@ GLOBAL OPTIONS:
 
 ```text
 NAME:
-   bpf-ninja stat del - print the last counts and remove one hook counter
+   bpf-ninja stat del - print final counts and remove matching counters, including waiting requests
 
 USAGE:
-   bpf-ninja stat del [options] HOOK
+   bpf-ninja stat del [options] HOOK[@PROGRAM]
 
 OPTIONS:
    --help, -h  show help
@@ -1313,7 +1313,7 @@ NAME:
    bpf-ninja stat reattach - release unused program versions and resume counting the rest without resetting totals
 
 USAGE:
-   bpf-ninja stat reattach [options] [HOOK...]
+   bpf-ninja stat reattach [options] [HOOK[@PROGRAM]...]
 
 OPTIONS:
    --help, -h  show help

@@ -590,6 +590,11 @@ func (r *statRow) breakdown(point *statRowReading, samples map[program.StatKey]p
 // statOutput prints readings and the final status of a run: a table on stdout
 // and the status on stderr, or both as JSON Lines on stdout.
 type statOutput struct {
+	pid     int
+	program string
+	counter int
+	loads   map[int]statLoadJSON
+
 	stdout, stderr io.Writer
 	by             string
 	json           bool
@@ -868,10 +873,22 @@ func writeStatRows(w *bufio.Writer, rows [][]string, widths []int) {
 	}
 }
 
+type statLoadJSON struct {
+	KernelName  string `json:"kernel_name,omitempty"`
+	Entry       string `json:"entry,omitempty"`
+	ProgramType string `json:"program_type,omitempty"`
+	LoadNS      int64  `json:"load_ns,omitempty"`
+}
+
 // statRowJSON is one row of a reading as a JSON line. The field names and
 // meanings are documented in docs/en/cli/stat.md; new fields may be added, and
 // none is renamed.
 type statRowJSON struct {
+	PID     int    `json:"pid,omitempty"`
+	Program string `json:"program,omitempty"`
+	Counter int    `json:"counter,omitempty"`
+	statLoadJSON
+
 	Type            string           `json:"type"`
 	Stat            int              `json:"stat"`
 	Time            string           `json:"time"`
@@ -906,7 +923,7 @@ type statValueJSON struct {
 }
 
 func (o *statOutput) jsonRow(r *statReading, row statRowReading) statRowJSON {
-	out := statRowJSON{
+	out := statRowJSON{PID: o.pid, Program: o.program, Counter: o.counter, statLoadJSON: o.loads[row.point],
 		By: o.by, Type: "stat", Stat: o.number, Time: r.at.UTC().Format(time.RFC3339), Point: row.point, ProgID: row.progID, Func: row.funcName,
 		Mode: o.mode, State: row.state, SkipReason: row.skipReason,
 		Calls: row.calls, NoPacket: row.noPacket, RecursionMisses: row.misses,
@@ -967,6 +984,7 @@ func (st statStatus) String() string {
 
 // statStatusJSON is the last line of --json output.
 type statStatusJSON struct {
+	PID             int      `json:"pid,omitempty"`
 	Type            string   `json:"type"`
 	Status          string   `json:"status"`
 	RecursionMisses *big.Int `json:"recursion_misses"`
@@ -981,6 +999,9 @@ type statStatusJSON struct {
 func (o *statOutput) status(st statStatus) error {
 	if !o.json {
 		line := fmt.Sprintf("stat status=%s recursion_misses=%s", st, st.recursionMisses)
+		if o.pid != 0 {
+			line += fmt.Sprintf(" pid=%d", o.pid)
+		}
 		if st.follow != nil {
 			line += " " + st.follow.String()
 		}
@@ -993,7 +1014,7 @@ func (o *statOutput) status(st statStatus) error {
 		_, err := fmt.Fprintln(o.stderr, line)
 		return err
 	}
-	out := statStatusJSON{Retained: st.retained, Type: "status", Status: st.String(), RecursionMisses: st.recursionMisses, FollowOverLimit: st.overLimit}
+	out := statStatusJSON{PID: o.pid, Retained: st.retained, Type: "status", Status: st.String(), RecursionMisses: st.recursionMisses, FollowOverLimit: st.overLimit}
 	if f := st.follow; f != nil {
 		attached, held, gaps, gapMs := f.attached.Load(), f.held.Load(), f.gaps.Load(), f.gapMs.Load()
 		out.FollowAttached, out.FollowHeld, out.FollowGaps, out.FollowGapMs = &attached, &held, &gaps, &gapMs

@@ -17,6 +17,9 @@ import (
 )
 
 type reattachResult struct {
+	PID     int    `json:"pid"`
+	Program string `json:"program"`
+
 	Func       string `json:"func"`
 	Freed      int    `json:"freed"`
 	Reattached int    `json:"reattached"`
@@ -37,27 +40,34 @@ type reattachPoint struct {
 func (o *counterOwner) reattachPoints(names []string) ([]*reattachResult, [][]reattachPoint, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	var selected []*ownedCounter
 	if len(names) == 0 {
+		selected = o.counters
+	}
+	for _, name := range names {
+		s, err := parseSelector(name)
+		if err != nil {
+			return nil, nil, err
+		}
+		matched := false
 		for _, c := range o.counters {
-			names = append(names, c.name)
+			if !s.matches(c.counterKey) {
+				continue
+			}
+			matched = true
+			if !slices.Contains(selected, c) {
+				selected = append(selected, c)
+			}
+		}
+		if !matched {
+			return nil, nil, fmt.Errorf("%w %q", errNoCounter, name)
 		}
 	}
 	var results []*reattachResult
 	var versions [][]reattachPoint
 	index := map[uint32]int{}
-	for i, name := range names {
-		if !validCounterName(name) {
-			return nil, nil, fmt.Errorf("invalid hook name %q", name)
-		}
-		if slices.Contains(names[:i], name) {
-			continue
-		}
-		j := slices.IndexFunc(o.counters, func(c *ownedCounter) bool { return c.name == name })
-		if j < 0 {
-			return nil, nil, fmt.Errorf("no counter for hook %q", name)
-		}
-		c := o.counters[j]
-		result := &reattachResult{Func: name}
+	for _, c := range selected {
+		result := &reattachResult{Func: c.name, Program: c.rule}
 		results = append(results, result)
 		for _, p := range c.points {
 			if p.linkID == 0 {
@@ -93,12 +103,13 @@ func (o *counterOwner) reattach(req follow.StatRequest) (follow.StatReply, error
 		}
 	}
 	for _, r := range results {
+		r.PID = req.PID
 		if req.JSON {
 			if err := json.NewEncoder(&out).Encode(r); err != nil {
 				return follow.StatReply{}, err
 			}
 		} else {
-			fmt.Fprintf(&out, "%s freed=%d reattached=%d left_alone=%d skipped=%d\n", r.Func, r.Freed, r.Reattached, r.LeftAlone, r.Skipped)
+			fmt.Fprintf(&out, "%s freed=%d reattached=%d left_alone=%d skipped=%d\n", safeText(counterKey{r.Func, r.Program}.String()), r.Freed, r.Reattached, r.LeftAlone, r.Skipped)
 		}
 	}
 	return follow.StatReply{Output: out.String(), Diagnostic: diag.String()}, nil

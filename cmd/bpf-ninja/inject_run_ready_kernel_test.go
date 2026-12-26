@@ -260,8 +260,8 @@ func TestBpfInjectStatCallResult(t *testing.T) {
 	_, hasKfunc := readyKfunc()
 	if path := os.Getenv("BPF_NINJA_STAT_CALL_CHILD"); path != "" {
 		loadReadyProgram(t, path, asm.Mov.Reg(asm.R1, asm.R6), asm.Mov.Imm(asm.R2, 4096), asm.FnXdpAdjustHead.Call())
-		text := strings.Join(strings.Fields(statCLI(t)), " ")
-		data := statCLI(t, "--json")
+		text := strings.Join(strings.Fields(statCLI(t, "*")), " ")
+		data := statCLI(t, "--json", "*")
 		if !strings.Contains(text, "ninja_bpf_xdp_get_buff_len follow 64 1 - 64") {
 			t.Errorf("missing unsigned result: %s", text)
 		}

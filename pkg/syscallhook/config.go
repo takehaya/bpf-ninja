@@ -251,7 +251,13 @@ func (r Rule) checkCombinations(i int) error {
 // checkDistinct holds the checks Validate runs once per program, on rule i,
 // r, the first for its program: an identical later rule is not checked again.
 func (r Rule) checkDistinct(i int) error {
+	if strings.ContainsAny(r.Program, "@*") {
+		return fmt.Errorf("rule %d: program %q contains reserved @ or *", i, r.Program)
+	}
 	for j, stat := range r.Stat {
+		if strings.Contains(stat.Func, "@") {
+			return fmt.Errorf("rule %d: stat[%d] func takes only a hook pattern, omit @PROGRAM", i, j)
+		}
 		if stat.Func == "" || stat.Count == "" {
 			return fmt.Errorf("rule %d: stat[%d] requires func and count", i, j)
 		}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/takehaya/bpf-ninja/pkg/syscallhook"
 	"github.com/urfave/cli/v3"
@@ -26,7 +25,7 @@ func initialCounters(cmd *cli.Command, rules []syscallhook.Rule) (*counterOwner,
 			o.rules = make(map[string][]syscallhook.HookStat)
 		}
 		for i, entry := range rule.Stat {
-			if _, err := parseCounter("", []string{entry.Count}, entry.ArgFilter, entry.Filter); err != nil {
+			if _, err := newCounter(entry.Func, []string{entry.Count}, entry.ArgFilter, entry.Filter); err != nil {
 				return nil, nil, fmt.Errorf("rule %q stat[%d] func %q: %w", rule.Program, i, entry.Func, err)
 			}
 		}
@@ -60,43 +59,18 @@ func initialCounters(cmd *cli.Command, rules []syscallhook.Rule) (*counterOwner,
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, err := o.register(c); err != nil {
+		if err := o.add(c); err != nil {
 			return nil, nil, err
 		}
 	}
 	return o, nil, nil
 }
 
-// Only '*' is special. Consume the prefix and each intervening literal
-// at its earliest match, then check the suffix against what remains.
-func matchesHook(pattern, name string) bool {
-	prefix, rest, star := strings.Cut(pattern, "*")
-	if !star {
-		return name == pattern
-	}
-	name, ok := strings.CutPrefix(name, prefix)
-	if !ok {
-		return false
-	}
-	for {
-		part, tail, more := strings.Cut(rest, "*")
-		if !more {
-			return strings.HasSuffix(name, part)
-		}
-		if _, name, ok = strings.Cut(name, part); !ok {
-			return false
-		}
-		rest = tail
-	}
-}
-
 // Called under mu, before the first attach. Keep the transform's order
 // when deciding which hooks fit in the remaining table budget.
 func (o *counterOwner) registerRules(inj syscallhook.Injection) {
 	entries := o.rules[inj.RuleProgram]
-	if len(entries) == 0 {
-		return
-	}
+
 	matched := make([]bool, len(entries))
 	for _, h := range inj.Hooks {
 		var indices []int
@@ -106,12 +80,19 @@ func (o *counterOwner) registerRules(inj syscallhook.Injection) {
 				indices = append(indices, i)
 			}
 		}
-		if len(indices) == 0 || o.deleted[h.Name] {
+		key := counterKey{h.Name, inj.RuleProgram}
+		def, deleted := o.selection(key)
+		if def != nil {
+			if err := o.ensureCounter(key, def); err != nil {
+				o.refuse(key, err)
+				continue
+			}
+		}
+		if len(indices) == 0 || deleted {
 			continue
 		}
 		if err := o.registerRuleHook(inj.RuleProgram, h.Name, indices); err != nil {
-			o.ruleErrors++
-			o.logf("rule %q: refusing stat for hook %q: %v", inj.RuleProgram, h.Name, err)
+			o.refuse(key, err)
 		}
 	}
 	o.warnUnmatched(inj.RuleProgram, matched)
@@ -120,21 +101,17 @@ func (o *counterOwner) registerRules(inj syscallhook.Injection) {
 func (o *counterOwner) warnUnmatched(rule string, matched []bool) {
 	for i, entry := range o.rules[rule] {
 		if matched == nil || !matched[i] {
-			o.logf("rule %q stat[%d] func %q matched no generated hook", rule, i, entry.Func)
+			if o.logf != nil {
+				o.logf("rule %q stat[%d] func %q matched no generated hook", rule, i, entry.Func)
+			}
 		}
 	}
 }
 
 func (o *counterOwner) registerRuleHook(rule, name string, indices []int) error {
-	for _, c := range o.counters {
-		if c.name == name {
-			if c.rules == nil {
-				return fmt.Errorf("already selected by --func %s", name)
-			}
-			if c.rules[rule] {
-				return nil // same rule and hook on a reload
-			}
-		}
+	key := counterKey{name, rule}
+	if c := o.find(key); c != nil && c.fromRule {
+		return nil
 	}
 	entries := o.rules[rule]
 	first := entries[indices[0]]
@@ -150,10 +127,6 @@ func (o *counterOwner) registerRuleHook(rule, name string, indices []int) error 
 	if err != nil {
 		return err
 	}
-	c.rules = map[string]bool{rule: true}
-	old, err := o.registerLocked(c)
-	if old != nil {
-		old.rules[rule] = true
-	}
-	return err
+	c.fromRule = true
+	return o.ensureCounter(key, c)
 }

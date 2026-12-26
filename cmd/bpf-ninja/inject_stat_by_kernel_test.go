@@ -100,8 +100,8 @@ func TestBpfInjectStatBy(t *testing.T) {
 				statCLI(t, add...)
 			}
 			c := o.counters[0]
-			checkInjectedGroups(t, loads, statCLI(t, "--json"))
-			if out := statCLI(t); !strings.Contains(out, "arg:site") || !strings.Contains(out, "-17 (EEXIST)") {
+			checkInjectedGroups(t, loads, statCLI(t, "--json", "*"))
+			if out := statCLI(t, "*"); !strings.Contains(out, "arg:site") || !strings.Contains(out, "-17 (EEXIST)") {
 				t.Fatal(out)
 			}
 			client := follow.Options{PrintFinal: func(reply follow.StatReply) error {
@@ -217,7 +217,7 @@ func TestBpfInjectStatByLimit(t *testing.T) {
 			sendPolicies(t, p, 1)
 		}
 	}
-	reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	reply, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 	if err != nil || strings.Count(reply.Diagnostic, program.StatKeyLimitReached) != 1 || !strings.Contains(reply.Output, `"status":"complete"`) {
 		t.Fatalf("limit: %v %s", err, reply.Diagnostic)
 	}
@@ -279,7 +279,7 @@ func TestBpfInjectStatByMissingArgument(t *testing.T) {
 		o.onInject(nil)(counterInjection(t, p, id, c.name))
 		sendPolicies(t, p, 1)
 	}
-	reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	reply, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 	if err != nil || !strings.Contains(reply.Output, `"value":1001`) ||
 		strings.Count(reply.Output, `"state":"skipped"`) != 1 || !strings.Contains(reply.Output, "filter_unresolved") ||
 		!strings.Contains(reply.Output, `"status":"incomplete"`) {
@@ -365,7 +365,7 @@ func TestBpfStatHelperResults(t *testing.T) {
 			}()
 			o.onInject(nil)(load)
 			sendPolicies(t, prog, 1)
-			reply, err := snapshotCounters(o.counters, true, 0)
+			reply, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 			if err != nil || !strings.Contains(reply.Output, `"status":"complete"`) {
 				t.Fatalf("%v: %+v", err, reply)
 			}
@@ -379,7 +379,7 @@ func TestBpfStatHelperResults(t *testing.T) {
 				t.Logf("unsigned timestamp %s", values[0].Total)
 				return
 			}
-			table, err := snapshotCounters(o.counters, false, 0)
+			table, err := o.request(follow.StatRequest{Op: "read", Func: "*"})
 			if err != nil || !strings.Contains(table.Output, "-22 (EINVAL)") {
 				t.Fatalf("%v: %s", err, table.Output)
 			}
@@ -454,7 +454,7 @@ func TestBpfInjectStatDuringRead(t *testing.T) {
 	pause := &pausedStatOutput{make(chan struct{}), make(chan struct{})}
 	done := make(chan error, 1)
 	go func() {
-		_, err := o.request(follow.StatRequest{Op: "read", JSON: true, Output: pause})
+		_, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true, Output: pause})
 		done <- err
 	}()
 	select {
@@ -475,7 +475,7 @@ func TestBpfInjectStatDuringRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("reload during paused output: %s", elapsed)
-	reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	reply, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
 	if err != nil || elapsed >= follow.HoldDeadline || strings.Count(reply.Output, `"calls":{"total":3}`) != 3 || strings.Count(reply.Output, `"calls":{"total":2}`) != 3 || !strings.Contains(reply.Output, `"status":"complete"`) {
 		t.Fatalf("reload: %v %s %s", err, reply.Output, reply.Diagnostic)
 	}

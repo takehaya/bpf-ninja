@@ -69,6 +69,11 @@ func startCPUProfile(path string) (func(), error) {
 // checks every flag combination that needs no target program. The order
 // of the steps is the order in which a user meets their errors.
 func parseRunOptions(cmd *cli.Command) (*runOptions, error) {
+	for _, fn := range cmd.StringSlice("func") {
+		if strings.Contains(fn, "@") {
+			return nil, fmt.Errorf("--func HOOK@PROGRAM requires inject-run or stat add, use --func HOOK with --no-follow for one load")
+		}
+	}
 	if err := applyReaderFlags(cmd); err != nil {
 		return nil, err
 	}

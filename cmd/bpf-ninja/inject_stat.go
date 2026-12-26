@@ -6,9 +6,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
-	"maps"
-	"math/big"
 	"os"
 	"strings"
 	"sync"
@@ -20,16 +17,17 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/follow"
 	"github.com/takehaya/bpf-ninja/internal/program"
-	"github.com/takehaya/bpf-ninja/pkg/inject"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
 	"github.com/takehaya/bpf-ninja/pkg/syscallhook"
 )
 
-// Each hook has its own lifetime. Within a hook, all loads of the same
+// Each rule and hook pair has its own lifetime. Within a hook, all loads of the same
 // program type share a compiled plan and tables, with a fresh slot per load.
 type ownedCounter struct {
-	name      string
-	rules     map[string]bool // matching rule selectors, nil for explicit --func
+	counterKey
+	raw       []string
+	fromRule  bool
+	id        int
 	req       statRequest
 	args      []string
 	expr      string
@@ -47,13 +45,9 @@ type ownedPoint struct {
 	readStat func(int) ([]program.StatSample, error)
 }
 
-func validCounterName(name string) bool {
-	return name != "" && len(name) <= inject.MaxHookName && leadingIdent(name) == name && (name[0] < '0' || name[0] > '9')
-}
-
 func newCounter(name string, stats []string, args []string, expr string) (*ownedCounter, error) {
-	if !validCounterName(name) {
-		return nil, fmt.Errorf("invalid hook name %q", name)
+	if _, err := parseSelector(name); err != nil {
+		return nil, err
 	}
 	return parseCounter(name, stats, args, expr)
 }
@@ -89,30 +83,32 @@ func parseCounter(name string, stats, args []string, expr string) (*ownedCounter
 			return nil, errors.New("--filter cannot contain a capture clause")
 		}
 	}
-	return &ownedCounter{name: name, req: req, args: args, expr: expr, probes: map[ebpf.ProgramType]*program.Probe{}, attempts: map[ebpf.ProgramType]int{}}, nil
+	return &ownedCounter{counterKey: counterKey{name: name}, raw: stats, req: req, args: args, expr: expr, probes: map[ebpf.ProgramType]*program.Probe{}, attempts: map[ebpf.ProgramType]int{}}, nil
 }
 
 // mu protects changes to counter membership and point lists. Never take it while holding the
 // cross-process follower lock in a capture: a load can be waiting for that
 // lock. Link queries use a separate index published before unlocking.
 type counterOwner struct {
-	budget     program.StatBudget
-	commands   sync.Mutex
-	readers    atomic.Int32
-	stopping   atomic.Bool
-	mu         sync.Mutex
-	loads      map[uint32]injectedLoad
-	remembered int            // hook identities kept for stat add
-	unknown    map[string]int // loads without a usable ID, by hook
-	counters   []*ownedCounter
-	rules      map[string][]syscallhook.HookStat
-	deleted    map[string]bool // stat del suppresses later automatic registration
-	ruleErrors uint64
-	logf       func(string, ...any)
-	next       int
-	workers    sync.WaitGroup
-	linksMu    sync.Mutex
-	links      map[uint32][]uint32
+	budget      program.StatBudget
+	commands    sync.Mutex
+	readers     atomic.Int32
+	stopping    atomic.Bool
+	mu          sync.Mutex
+	loads       map[uint32]injectedLoad
+	remembered  int            // hook identities kept for stat add
+	unknown     []injectedLoad // no usable ID, including earlier fallback loads
+	counters    []*ownedCounter
+	rules       map[string][]syscallhook.HookStat
+	changes     []counterChange
+	issues      map[counterKey]string
+	nextCounter int
+
+	logf    func(string, ...any)
+	next    int
+	workers sync.WaitGroup
+	linksMu sync.Mutex
+	links   map[uint32][]uint32
 }
 
 func (o *counterOwner) close() error {
@@ -166,20 +162,16 @@ func (o *counterOwner) refused(r syscallhook.Refusal) {
 	if r.Outcome != "original_loaded" {
 		return
 	}
-	if o.mu.TryLock() {
-		empty := len(o.counters) == 0
-		o.mu.Unlock()
-		if empty {
+	o.duringHold(func(time.Time) {
+		l := injectedLoad{rule: r.RuleProgram, name: r.Program, entry: r.Func, seen: bootNow(), fallback: fmt.Sprintf("program %q loaded without hooks: %s", r.Program, r.Reason)}
+		if r.RuleProgram == "" && r.Program != "" {
+			o.refuse(counterKey{}, errors.New(l.fallback))
 			return
 		}
-	}
-	o.duringHold(func(time.Time) {
+		o.remember(l)
 		for _, c := range o.counters {
-			if c.rules != nil && !c.rules[r.RuleProgram] {
-				continue
-			}
-			if p := o.point(c, 0, 0); p != nil {
-				p.skip(fmt.Errorf("program %q loaded without hooks: %s", r.Program, r.Reason))
+			if c.rule == l.rule {
+				o.missing(c, l, l.fallback)
 			}
 		}
 	}, func() {})
@@ -196,7 +188,7 @@ func (o *counterOwner) onInject(next func(syscallhook.Injection)) func(syscallho
 		// Without counters, remember only identities, without opening any
 		// program or waiting for a concurrent socket request.
 		if len(o.rules[inj.RuleProgram]) == 0 && o.mu.TryLock() {
-			empty := len(o.counters) == 0
+			empty := len(o.counters) == 0 && len(o.changes) == 0
 			if empty {
 				o.remember(l)
 			}
@@ -216,13 +208,18 @@ func (o *counterOwner) countLoad(inj syscallhook.Injection, l injectedLoad, star
 	o.registerRules(inj)
 	o.remember(l)
 	for _, c := range o.counters {
-		if _, ok := l.hooks[c.name]; !ok || c.rules != nil && !c.rules[inj.RuleProgram] {
+		if c.rule != l.rule {
+			continue
+		}
+		if _, ok := l.hooks[c.name]; !ok {
+			o.missing(c, l, fmt.Sprintf("hook %s absent from load %d", c.counterKey, l.id))
 			continue
 		}
 		p := o.point(c, l.id, l.kind)
 		if p == nil {
 			continue
 		}
+		p.load = l.identity()
 		if err := o.attach(c, p, l); err != nil {
 			p.skip(err)
 		}
@@ -247,6 +244,7 @@ func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, l injectedLoad) er
 		return err
 	}
 	defer func() { _ = prog.Close() }()
+	p.load = l.identity()
 	unlock, err := program.LockFollowers()
 	if err != nil {
 		return err
@@ -255,7 +253,7 @@ func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, l injectedLoad) er
 	return o.bind(c, p, l, prog)
 }
 
-func (l injectedLoad) open() (*ebpf.Program, error) {
+func (l *injectedLoad) open() (*ebpf.Program, error) {
 	if l.id == 0 {
 		return nil, fmt.Errorf("program %q: cannot read injected program ID", l.name)
 	}
@@ -269,8 +267,10 @@ func (l injectedLoad) open() (*ebpf.Program, error) {
 	pi, err := prog.Info()
 	if err == nil {
 		loaded, ok := pi.LoadTime()
-		if !ok || loaded > l.seen || pi.Tag != l.tag || pi.Type != l.kind {
+		if !ok || loaded > l.seen || l.loaded != 0 && loaded != l.loaded || pi.Tag != l.tag || pi.Type != l.kind {
 			err = fmt.Errorf("program %d no longer matches the injected load", l.id)
+		} else {
+			l.loaded = loaded
 		}
 	}
 	if err != nil {
@@ -280,19 +280,26 @@ func (l injectedLoad) open() (*ebpf.Program, error) {
 	return prog, nil
 }
 
+func (l injectedLoad) target(prog *ebpf.Program, name string) (attach.Target, error) {
+	info := &attach.ProgInfo{Program: prog, ProgID: l.id, Type: l.kind, HookType: l.kind}
+	targets, _, err := attach.ResolveTargets([]*attach.ProgInfo{info}, []string{name}, false)
+	if err != nil {
+		return attach.Target{}, err
+	}
+	if !targets[0].Generated {
+		return attach.Target{}, fmt.Errorf("%s is not a generated hook", name)
+	}
+	return targets[0], nil
+}
+
 // Called under the follower lock, including publication of the new link.
 func (o *counterOwner) bind(c *ownedCounter, p *ownedPoint, l injectedLoad, prog *ebpf.Program) error {
 	if o.stopping.Load() {
 		return errors.New("inject-run is stopping")
 	}
-	info := &attach.ProgInfo{Program: prog, ProgID: l.id, Type: l.kind, HookType: l.kind}
-	targets, _, err := attach.ResolveTargets([]*attach.ProgInfo{info}, []string{c.name}, false)
+	t, err := l.target(prog, c.name)
 	if err != nil {
 		return err
-	}
-	t := targets[0]
-	if !t.Generated {
-		return fmt.Errorf("%s is not a generated hook", c.name)
 	}
 	args, err := filter.ParseAndValidateFilters(c.args, t.Params)
 	if err != nil {
@@ -309,8 +316,7 @@ func (o *counterOwner) bind(c *ownedCounter, p *ownedPoint, l injectedLoad, prog
 		}
 		return fmt.Errorf("%s: %w", gapAttachFailed, err)
 	}
-	p.load = l
-	p.load.hooks = nil // existing slots already have their site keys
+	p.load = l.identity()
 	o.linksMu.Lock()
 	defer o.linksMu.Unlock()
 	if o.links == nil {
@@ -345,21 +351,6 @@ func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilt
 	}
 	p.readStat = probe.ReadStat
 	return nil
-}
-
-// commands keeps these probes and their existing slots alive. A held load
-// may append new points or create another probe during the map walk.
-func (o *counterOwner) snapshot(req follow.StatRequest) (follow.StatReply, error) {
-	o.mu.Lock()
-	counters := make([]*ownedCounter, 0, len(o.counters))
-	for _, c := range o.counters {
-		view := *c
-		view.probes = maps.Clone(c.probes)
-		counters = append(counters, &view)
-	}
-	refused := o.ruleErrors
-	o.mu.Unlock()
-	return writeCounters(counters, req, refused)
 }
 
 func (c *ownedCounter) readSamples() ([][]program.StatSample, error) {
@@ -399,7 +390,7 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 	if c.overLimit > 0 {
 		st.overLimit += c.overLimit
 		st.follow.gaps.Add(uint64(c.overLimit))
-		fmt.Fprintf(stderr, "stat: func %s: point limit reached, %d loads not counted\n", c.name, c.overLimit)
+		fmt.Fprintf(stderr, "stat: func %s: point limit reached, %d loads not counted\n", safeText(c.String()), c.overLimit)
 	}
 	rows := statRows{stderr: stderr, injected: true, columns: c.req.tables[0].columns, more: c.req.tables[1:]}
 	shown := make([]statRow, len(c.points))
@@ -416,7 +407,7 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 		st.follow.gaps.Add(p.gaps)
 		st.follow.gapMs.Add(p.gapMs)
 		if p.state == statSkipped {
-			fmt.Fprintf(stderr, "stat: point %d: %s\n", p.point, p.skipReason)
+			fmt.Fprintf(stderr, "stat: %s point %d: %s\n", safeText(c.String()), p.point, safeText(p.skipReason))
 		}
 		if p.readStat == nil {
 			continue
@@ -439,56 +430,14 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 	return r, nil
 }
 
-func snapshotCounters(counters []*ownedCounter, asJSON bool, ruleErrors uint64) (follow.StatReply, error) {
-	return writeCounters(counters, follow.StatRequest{JSON: asJSON}, ruleErrors)
-}
-
-func writeCounters(counters []*ownedCounter, req follow.StatRequest, ruleErrors uint64) (follow.StatReply, error) {
-	var stdout, stderr bytes.Buffer
-	var w io.Writer = &stdout
-	if req.Output != nil {
-		w = req.Output
-	}
-	out := statOutput{stdout: w, stderr: &stderr, json: req.JSON, mode: "entry", following: true}
-	st := statStatus{complete: true, recursionMisses: new(big.Int), follow: new(followStats)}
-	if ruleErrors != 0 {
-		st.follow.gaps.Add(ruleErrors)
-		fmt.Fprintf(&stderr, "stat: %d rule counter requests refused, see inject-run diagnostics\n", ruleErrors)
-	}
-	retained := map[uint32]bool{}
-	for _, c := range counters {
-		if len(c.points) == 0 {
-			fmt.Fprintf(&stderr, "stat: waiting for hook %s\n", c.name)
-			continue
-		}
-		for _, probe := range c.probes {
-			program.WriteWarnings(&stderr, probe.Warnings)
-		}
-		r, err := c.snapshot(&st, retained, &stderr)
-		if err != nil {
-			return follow.StatReply{}, err
-		}
-		out.columns, out.by, out.more = c.req.tables[0].columns, c.req.tables[0].by, c.req.tables[1:]
-		if err := out.reading(r); err != nil {
-			return follow.StatReply{}, err
-		}
-	}
-	n := len(retained)
-	st.retained = &n
-	st.complete = st.complete && st.follow.gaps.Load() == 0 && st.recursionMisses.Sign() == 0
-	if err := out.status(st); err != nil {
-		return follow.StatReply{}, err
-	}
-	return follow.StatReply{Output: stdout.String(), Diagnostic: stderr.String()}, nil
-}
-
-func startInjectionServer(opts *syscallhook.Options, owner *counterOwner, logf func(string, ...any)) (func(), error) {
+func serveInjection(opts *syscallhook.Options, owner *counterOwner, logf func(string, ...any), command string) (func(), error) {
 	configured := owner != nil
 	if owner == nil {
 		owner = new(counterOwner)
 	}
 	owner.logf = logf
-	server, err := follow.Listen(follow.Options{Logf: logf, Stat: owner.request})
+
+	server, err := follow.Listen(follow.Options{Logf: logf, Command: command, Stat: owner.request})
 	if err != nil {
 		if configured {
 			return nil, fmt.Errorf("cannot serve counters: %w", err)
