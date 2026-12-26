@@ -60,7 +60,7 @@ program と関数の組を一つだけ指定した要求は、その関数が使
 
 | 出力先と表示 | 内容 |
 |---|---|
-| stderr の集計行 (`Skipped N target(s): ...`) | `func_info` にない関数 (`absent_from_loaded_func_info`)、外部宣言 (`not_in_target_program`)、static context の拒否、tail call の guard の拒否 (`tail_call_guard_refused`)、observer のロード失敗に分けた件数を示します。 |
+| stderr の集計行 (`Skipped N target(s): ...`) | `func_info` にない関数 (`absent_from_loaded_func_info`)、外部宣言 (`not_in_target_program`)、static context の拒否、tail call の guard の拒否 ([`tail_call_guard_refused`](cli/gated-capture.md#使えない組み合わせを確かめる))、observer のロード失敗に分けた件数を示します。 |
 | stderr の coverage 警告 (`warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`) | static context の証明、tail call の guard、またはカーネルがロード時に対象を拒否したときに出します。スクリプトで読める安定した key/value の行で、続く `capturing (...)` の行には attach した対象だけが並びます。 |
 | `--record` の pcapng interface 名 (`SKIPPED:` で始まる名前) | 拒否した対象も pcapng の interface slot を残し、後の対象の site ID が変わらないようにします。 |
 

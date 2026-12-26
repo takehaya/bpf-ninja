@@ -437,7 +437,6 @@ context を渡せる条件と callback の条件は [制約](inject-operations.m
 entry の呼び出しと失敗した tail call もこの hook に届きます。
 observer を 1 回アタッチするだけで、すべてを観測できます。
 
-- カーネル 7.0 以上 7.2.5 以下では、tail call を使うプログラムは tracing のアタッチを 1 つしか受け付けません。このカーネルでは `dispatch` が役に立ちます。
 - hook の形式は generic で、`hook(ctx, u64 info, const void *key, const void *value, const void *map)` です。
 - `info` の下位 32 bit が site です。残りの bit と、呼び出し元ごとに渡す値については [pkg/inject がプログラムを書き換える手順](internals/inject-pipeline-and-abi.md#hook-の種類と引数を知る) を参照してください。
 - `dispatch` はスタックの slot をもう 1 つ使います。

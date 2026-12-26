@@ -459,6 +459,6 @@ Other callbacks, and sites that cannot be proved, are skipped. The kernel does n
 | fentry and kernel BTF | `--func` capture and observers at a hook | Kernel BTF at `/sys/kernel/btf/vmlinux` |
 | `bpf_get_func_arg` | `--arg-filter` on pointer members at a hook | 5.17 or newer |
 | `bpf_get_func_ret` | Exit and gated capture at a static hook whose ctx is read with `bpf_probe_read_kernel` | 5.17 or newer |
-| More than one tracing attach to a program that uses tail calls | Several observers or captures on such a program | Any kernel except 7.0 up to and including 7.2.5. Use `dispatch` there |
+| More than one tracing attach to the same function of a program that uses tail calls | Several observers or captures at one hook, or a gated capture | Any kernel except 7.0 up to and including 7.2.5, where bpf-ninja refuses it. Observers at different hooks work there |
 
 CI runs the `pkg/inject` hook tests on 6.1, 6.6, 6.12, 6.15, 6.18, 7.0, 7.1, 7.2 and 7.3-rc4.

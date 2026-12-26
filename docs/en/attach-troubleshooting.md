@@ -60,7 +60,7 @@ When targets are skipped, bpf-ninja warns with a short reason on stderr for each
 
 | Output and marker | Meaning |
 |---|---|
-| stderr summary line (`Skipped N target(s): ...`) | Gives separate counts for absent functions (`absent_from_loaded_func_info`), external declarations (`not_in_target_program`), static-context refusals, tail call guard refusals (`tail_call_guard_refused`), and observer-load failures. |
+| stderr summary line (`Skipped N target(s): ...`) | Gives separate counts for absent functions (`absent_from_loaded_func_info`), external declarations (`not_in_target_program`), static-context refusals, tail call guard refusals ([`tail_call_guard_refused`](cli/gated-capture.md#check-the-combinations-that-cannot-be-used)), and observer-load failures. |
 | stderr coverage warning (`warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`) | Printed when targets are skipped at load time by the static-context proof, the tail call guard or the kernel. This stable key/value line gives the script-readable coverage status, and the following `capturing (...)` line names only attached targets. |
 | pcapng interface name with `--record` (prefixed with `SKIPPED:`) | Keeps the pcapng interface slot of a refused target so that the site IDs of later targets do not change. |
 

@@ -1050,7 +1050,7 @@ The implementation is in [lookup_transform.go](../../pkg/inject/lookup_transform
 The second and the third are in [tailcall_guard.go in internal/program](../../internal/program/tailcall_guard.go), and both act only when these two are true:
 
 - `kernelHasTailCallAttachBug` is true. This is the case for kernels from 7.0 up to, but not including, 7.2.6, and when the release cannot be read.
-- `performsTailCall` is true. This is the case when the translated instructions of the target contain a call to `bpf_tail_call`. When the instructions cannot be read, it decides by whether the program has a `PROG_ARRAY` map.
+- `performsTailCall` is true. This is the case when the translated instructions of the target contain a call to `bpf_tail_call`, or when the program has a `PROG_ARRAY` map. The map counts even when the instructions hold no call, because the kernel marks a program as tail-calling before the verifier removes a dead tail call.
 
 Kernels in this range have CVE-2026-92485. Once a function of a program that does tail calls has a fexit, the next fentry or fexit attach to that function fails with `EBUSY`.
 After that, the first link can no longer be detached correctly, the trampoline stays broken, and the next run of the target can panic the machine.
@@ -1060,6 +1060,8 @@ The second guard is at the start of a gated capture.
 `checkGatedTailCallTarget`, called by `gatedStages`, refuses a gated capture when the two conditions above are true.
 A gated capture always attaches fentry and fexit to the same function, so it stops before trying.
 
+### Refuse a function that is already traced
+
 The third guard applies to every target of every capture.
 Before it attaches a target's first observer, `attachTarget` calls `checkTracedTailCallTarget`.
 When the two conditions above are true and the target's function already has a tracing link, the target is refused with the reason `tail_call_guard_refused`.
@@ -1068,10 +1070,17 @@ A flow-dissector `--mode exit` capture attaches its fentry before its fexit, so 
 
 - A link counts when its target object is the program's ID and its target BTF ID is the function's ID in the program's BTF. Links on other functions do not count.
 - The kind of link does not matter, so a function with only fentry links is refused as well.
-- This capture's own links count too, so the same function given twice is refused the second time. The check runs once per target, before its first attach.
+- This capture's own links count too. The check runs once per target, before its first attach.
 - A link list that cannot be read refuses the target as well.
-- With one target the capture fails; with several it continues with the rest. For a follow target the refusal is an `attach_failed` gap.
-- Another tool can still attach to the function after the check, or after this capture's fexit is in place. bpf-ninja cannot prevent that.
+- A function replaced by a freplace program keeps the message of the extension check, `replaced by EXT program`, and the reason `observer_load_failed`.
+- With one target the capture fails; with several it continues with the rest.
+- For a follow target, another tool's link on the program is reported as `observed_by_other` by the earlier program-level check. The `attach_failed` gap appears only when a link appears, or the scan fails, between the two scans.
+
+### Know what the tail call guards miss
+
+- Another tool, or a second bpf-ninja capture started at the same time, can still attach to the function after the check, or after this capture's fexit is in place. bpf-ninja cannot prevent that.
+- A loader can remove a dead tail call and also replace the load of the unused prog array. The program then holds no `PROG_ARRAY`, and program info does not show that the kernel treats it as tail-calling, so the guards let it through.
+- On these kernels, an `EBUSY` from an attach to a function of a tail-calling program gets a note in the error. The note says that an earlier attach to that function has usually failed and left its trampoline broken. Running the target can then crash the machine, and a reboot clears it.
 
 ## Look up the related flags
 

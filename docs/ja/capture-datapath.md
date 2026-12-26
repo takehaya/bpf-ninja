@@ -1050,7 +1050,7 @@ skip された site には生成 hook の関数がないので、capture はそ�
 2 つ目と 3 つ目は [internal/program の tailcall_guard.go](../../internal/program/tailcall_guard.go) にあり、どちらも次の 2 つがともに真のときだけ働きます。
 
 - `kernelHasTailCallAttachBug` が真です。kernel が 7.0 以上 7.2.6 未満のとき、または release を読み取れないときに真になります。
-- `performsTailCall` が真です。target の translated instructions に `bpf_tail_call` の呼び出しがあるときに真になります。instructions を読めないときは、`PROG_ARRAY` の map を持つかどうかで判定します。
+- `performsTailCall` が真です。target の translated instructions に `bpf_tail_call` の呼び出しがあるとき、またはプログラムが `PROG_ARRAY` の map を持つときに真になります。呼び出しが見つからなくても map を確かめるのは、verifier が使われない tail call を取り除く前に、kernel がプログラムを tail call を行うものとして扱うと決めるためです。
 
 この範囲の kernel には CVE-2026-92485 があります。tail call を行うプログラムの関数にすでに fexit があると、その関数への次の fentry または fexit の attach が `EBUSY` で失敗します。
 そのあと 1 本目の link を正しく外せず、trampoline が壊れたままになり、target の次の実行でマシンがパニックすることがあります。
@@ -1060,6 +1060,8 @@ fentry だけを持つ関数への 2 本目の attach と、同じプログラ�
 `gatedStages` が呼ぶ `checkGatedTailCallTarget` は、上の 2 つが真なら gated capture を拒否します。
 gated capture は同じ関数に fentry と fexit を必ず attach するので、attach を試みる前に止めます。
 
+### すでに観測されている関数を拒否する
+
 3 つ目は、すべての capture の target ごとにあります。
 `attachTarget` は target の最初の observer を attach する前に `checkTracedTailCallTarget` を呼びます。
 上の 2 つが真で、target の関数にすでに tracing link があれば、target を reason `tail_call_guard_refused` で拒否します。
@@ -1068,10 +1070,17 @@ flow-dissector の `--mode exit` は fentry を fexit より先に attach する
 
 - 数える link は、target object がそのプログラムの ID で、target の BTF ID がそのプログラムの BTF での関数の ID であるものです。別の関数の link は数えません。
 - link の種類は区別しないので、fentry だけの関数も拒否します。
-- この capture 自身の link も数えるので、同じ関数を 2 回指定すると 2 回目を拒否します。検査は target ごとに最初の attach の前に 1 回だけ行います。
+- この capture 自身の link も数えます。検査は target ごとに最初の attach の前に 1 回だけ行います。
 - link の一覧を読めないときも拒否します。
-- target が 1 つなら capture は失敗し、複数なら残りの target で続きます。follow の target では `attach_failed` の gap になります。
-- 検査のあとや、この capture の fexit を attach したあとに、別のツールが同じ関数へ attach することは防げません。
+- freplace のプログラムに置き換えられた関数では、extension の検査のメッセージ (`replaced by EXT program`) と reason `observer_load_failed` をそのまま返します。
+- target が 1 つなら capture は失敗し、複数なら残りの target で続きます。
+- follow の target では、プログラムにほかのツールの link があると、先に行うプログラム単位の検査が `observed_by_other` と報告します。`attach_failed` の gap になるのは、2 回の検査のあいだに link が増えたか、読み取りが失敗したときだけです。
+
+### tail call の guard が防げないことを知る
+
+- 検査のあとや、この capture の fexit を attach したあとに、別のツールや同時に起動したもう 1 つの bpf-ninja の capture が同じ関数へ attach することは防げません。
+- loader が使われない tail call を取り除き、使われない prog array の map の読み込みも置き換えると、プログラムは `PROG_ARRAY` を持ちません。kernel がそのプログラムを tail call を行うものとして扱うことは program info に出ないので、guard はそのプログラムを通します。
+- この範囲の kernel で、tail call を行うプログラムの関数への attach が `EBUSY` で失敗すると、error に次のことを加えます。たいていはそれより前のこの関数への attach が失敗し、trampoline が壊れています。target を実行するとマシンがクラッシュすることがあり、再起動で直ります。
 
 ## 関係する flag を引く
 
