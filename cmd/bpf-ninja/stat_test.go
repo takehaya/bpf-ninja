@@ -889,3 +889,32 @@ func TestStatHookNamedUnknown(t *testing.T) {
 		}
 	}
 }
+
+type failFirstStatWrite struct {
+	buf    bytes.Buffer
+	failed bool
+}
+
+func (w *failFirstStatWrite) Write(p []byte) (int, error) {
+	if !w.failed {
+		w.failed = true
+		return 0, syscall.ENOSPC
+	}
+	return w.buf.Write(p)
+}
+
+func TestStatWriteFailure(t *testing.T) {
+	for _, interval := range []time.Duration{0, time.Millisecond} {
+		rd, out, _, _, _ := newStatOutputTest(true)
+		w := new(failFirstStatWrite)
+		out.stdout = w
+		stop := make(chan os.Signal, 1)
+		if interval == 0 {
+			stop <- syscall.SIGTERM
+		}
+		err := runStatLoop(rd, out, nil, interval, stop)
+		if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(w.buf.String(), `"status":"incomplete"`) {
+			t.Errorf("interval %v: %v, output %s", interval, err, w.buf.String())
+		}
+	}
+}

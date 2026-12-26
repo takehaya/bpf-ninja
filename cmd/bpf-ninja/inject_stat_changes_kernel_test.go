@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -242,5 +243,29 @@ func TestBpfInjectStatRefused(t *testing.T) {
 			t.Fatalf("%v: %s", err, out.Output)
 		}
 		_ = other.close()
+	}
+}
+
+func TestBpfInjectStatOutputFailure(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	server, err := follow.Listen(follow.Options{Stat: func(req follow.StatRequest) (follow.StatReply, error) {
+		reply := follow.StatReply{Output: "counts\n", Diagnostic: "stat status=complete recursion_misses=0\n"}
+		if req.Final != nil {
+			return follow.StatReply{}, req.Final(reply)
+		}
+		return reply, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = server.Close() }()
+	for _, op := range [][]string{nil, {"del", "hook"}} {
+		app := newRootCommand()
+		var diag strings.Builder
+		app.Writer, app.ErrWriter = new(failFirstStatWrite), &diag
+		err := app.Run(t.Context(), append([]string{"bpf-ninja", "stat", "--pid", fmt.Sprint(os.Getpid())}, op...))
+		if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(diag.String(), "stat status=incomplete") {
+			t.Errorf("stat %v: %v, %s", op, err, diag.String())
+		}
 	}
 }

@@ -761,14 +761,14 @@ func runCaptureLoop(cmd *cli.Command, probe *program.Probe, cfg output.Config, l
 	defer func() {
 		following.stop()
 		quiesceErr := probe.Quiesce()
+		var statErr error
 		if counters != nil {
-			retErr = errors.Join(retErr, counters.finish(ctl.follow, quiesceErr))
-		} else {
-			retErr = errors.Join(retErr, quiesceErr)
+			statErr = counters.finish(ctl.follow, quiesceErr)
 		}
 		kernel, statsErr := probe.ExportStats()
-		retErr = errors.Join(retErr, statsErr, probe.Close())
+		retErr = errors.Join(retErr, quiesceErr, statsErr, probe.Close())
 		fmt.Fprintln(os.Stderr, captureReport(kernel, statsErr, retErr, ctl))
+		retErr = errors.Join(retErr, statErr)
 	}()
 
 	if len(probe.InnerMaps) == 0 {
@@ -1057,9 +1057,9 @@ func pumpShards(cmd *cli.Command, inners []*ebpf.Map, label string, writeShard f
 	needSnapshot := exitWhenCapped || fin != nil || (caps != nil && caps.perTag)
 	needPoll := count > 0 || caps != nil || needSnapshot
 	wait := captureWait{sig: sig, reader: reader, failure: failure}
-	var statErr error
 	if ctl.counters != nil {
-		statErr = ctl.counters.wait(wait)
+		// A count output failure stops the run, but healthy shards still merge.
+		ctl.counters.wait(wait)
 	} else if needPoll {
 		// Same 10 ms poll as -c; the set-map iteration costs syscalls,
 		// so one shared ~1s lifecycle tick handles the limit refresh,
@@ -1079,7 +1079,7 @@ func pumpShards(cmd *cli.Command, inners []*ebpf.Map, label string, writeShard f
 	if fin != nil {
 		return errors.Join(failure.err(), fin.Err())
 	}
-	return errors.Join(statErr, failure.err())
+	return failure.err()
 }
 
 // captureLoopShardedRaw is the --raw-dump variant: per-CPU goroutines

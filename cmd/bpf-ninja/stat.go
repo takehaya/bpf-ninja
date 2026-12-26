@@ -836,8 +836,8 @@ type statStatus struct {
 	retained        *int // inject-run only
 }
 
-// finalStatus sums the run up. readErr is the error of the last reading.
-func (s *statRows) finalStatus(follow *followStats, readErr error) statStatus {
+// finalStatus sums the run up. finalErr includes failures to stop, read or print.
+func (s *statRows) finalStatus(follow *followStats, finalErr error) statStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := statStatus{recursionMisses: new(big.Int), follow: follow, overLimit: s.overLimit}
@@ -846,7 +846,7 @@ func (s *statRows) finalStatus(follow *followStats, readErr error) statStatus {
 		st.recursionMisses.Add(st.recursionMisses, &r.misses.total)
 		replaced = replaced || r.state == statReplaced
 	}
-	st.complete = readErr == nil && !s.lostUpdates && !replaced && s.overLimit == 0 && st.recursionMisses.Sign() == 0 &&
+	st.complete = finalErr == nil && !s.lostUpdates && !replaced && s.overLimit == 0 && st.recursionMisses.Sign() == 0 &&
 		(follow == nil || follow.gaps.Load() == 0)
 	return st
 }
@@ -914,9 +914,18 @@ func (req *statRequest) specs() []program.StatSpec {
 	return specs
 }
 
+// Let stdout writes return EPIPE so the caller can drain the capture or
+// close the supervisor connection before returning the error.
+func catchStatPipe() func() {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGPIPE)
+	return func() { signal.Stop(ch) }
+}
+
 // stat attaches the counting observers to the resolved targets and prints
 // their counts until the run is stopped.
 func (r *observerRun) stat() error {
+	defer catchStatPipe()()
 	cmd, req := r.cmd, r.opts.stat
 	filters := r.filters.perTarget
 	follow := !cmd.Bool("no-follow")
@@ -944,6 +953,11 @@ func (r *observerRun) stat() error {
 	}
 	if err != nil {
 		return err
+	}
+	if cmd.IsSet("write") {
+		if err := checkStatCapturePaths(cmd.String("write"), len(probe.InnerMaps)); err != nil {
+			return errors.Join(err, probe.Close())
+		}
 	}
 	printTargetDiagnostics(os.Stderr, probe.TargetDiagnostics)
 	printPartialCoverage(os.Stderr, len(r.targets), probe.AttachedTargetIndices)
@@ -975,7 +989,7 @@ func (r *observerRun) stat() error {
 	if cmd.IsSet("write") {
 		cfg := r.outputConfig(h, false, layouts, probe)
 		label := captureTargetLabel(attachedTargets(r.targets, probe.AttachedTargetIndices), "")
-		return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("%s, mode=%s", label, r.opts.mode), r.sets, following, &statPrinter{reader, out, req.interval})
+		return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("%s, mode=%s", label, r.opts.mode), r.sets, following, &statPrinter{reader: reader, out: out, interval: req.interval})
 	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
@@ -1010,37 +1024,40 @@ func runStatLoop(rd *statReader, out *statOutput, following *followManager, inte
 		follow = &following.stats
 		following.start()
 	}
-	printer := statPrinter{rd, out, interval}
-	loopErr := printer.wait(captureWait{sig: stop, failure: newOutputFailure()})
+	printer := statPrinter{reader: rd, out: out, interval: interval}
+	printer.wait(captureWait{sig: stop, failure: newOutputFailure()})
 
 	following.stop()
-	return errors.Join(loopErr, printer.finish(follow, rd.probe.Quiesce()), rd.probe.Close())
+	return errors.Join(printer.finish(follow, rd.probe.Quiesce()), rd.probe.Close())
 }
 
 type statPrinter struct {
 	reader   *statReader
 	out      *statOutput
 	interval time.Duration
+	writeErr error
 }
 
 func (p *statPrinter) finish(follow *followStats, quiesceErr error) error {
 	rd, out := p.reader, p.out
-	var writeErr error
 	last, readErr := rd.read()
 	if readErr != nil {
 		readErr = fmt.Errorf("reading the final counts: %w", readErr)
-	} else {
-		writeErr = out.reading(last)
+	} else if p.writeErr == nil {
+		p.writeErr = out.reading(last)
 	}
-	finalErr := errors.Join(quiesceErr, readErr)
-	return errors.Join(writeErr, out.status(rd.rows.finalStatus(follow, finalErr)), finalErr)
+	if p.writeErr != nil {
+		p.writeErr = fmt.Errorf("writing the counts: %w", p.writeErr)
+	}
+	finalErr := errors.Join(quiesceErr, readErr, p.writeErr)
+	return errors.Join(finalErr, out.status(rd.rows.finalStatus(follow, finalErr)))
 }
 
 // Use the capture's signal and error channels when counting with -w.
-func (p *statPrinter) wait(w captureWait) error {
+func (p *statPrinter) wait(w captureWait) {
 	if p.interval == 0 {
 		w.block()
-		return nil
+		return
 	}
 	tick := time.NewTicker(p.interval)
 	defer tick.Stop()
@@ -1048,12 +1065,12 @@ func (p *statPrinter) wait(w captureWait) error {
 	for {
 		select {
 		case <-w.sig:
-			return nil
+			return
 		case <-w.reader.failures:
 			w.failure.record(w.reader.err())
-			return nil
+			return
 		case <-w.failure.done:
-			return nil
+			return
 		case <-tick.C:
 		}
 		r, err := rd.read()
@@ -1061,8 +1078,8 @@ func (p *statPrinter) wait(w captureWait) error {
 			_, _ = fmt.Fprintf(rd.rows.stderr, "warning: stat: this reading is left out: %v\n", err)
 			continue
 		}
-		if err := out.reading(r); err != nil {
-			return fmt.Errorf("writing the counts: %w", err)
+		if p.writeErr = out.reading(r); p.writeErr != nil {
+			return
 		}
 	}
 }

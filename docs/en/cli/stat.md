@@ -77,6 +77,9 @@ With capture enabled throughout, compare the final `calls` across all points in 
 Check both the capture and count statuses.
 
 - Give `-w` a file path. Stdout carries the tables or JSON Lines, so `-w -` is refused.
+  Keep stdout separate from `PATH`, the per-CPU files `PATH.cpuN` and the temporary merge file `PATH.merging`.
+- If writing counts fails, bpf-ninja stops, drains the capture and merges the files if the capture succeeded.
+  A broken pipe can prevent the final JSON status from reaching the reader.
 - The capture uses the tag of the last set lookup. That tag and all `by @NAME` keys together can use up to two distinct sets.
 - Calls without a packet go to `NOPKT`, even with `--stat calls`.
 
@@ -390,7 +393,7 @@ The status is `incomplete` when at least one of these holds:
 - A minimum or maximum has nonzero `lost_updates`.
 - A row is `replaced`.
 - More programs were loaded than can be followed. The line then has `follow_over_limit=N`, the number of functions left out.
-- The last reading failed. Only then, or when the output cannot be written, is the exit code 1; otherwise an `incomplete` run ends with 0.
+- The final read or a count write failed. Either error gives exit code 1. An `incomplete` count alone gives exit code 0.
 
 During periods covered by the observer, the true number of matching calls is at least `calls` and at most `calls + recursion_misses`.
 This range does not include the calls in `NOPKT`, and it says nothing about the sums.

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,5 +115,100 @@ func TestBpfOutputFailureStopsCapture(t *testing.T) {
 	}
 	if _, err := os.Stat(base); !os.IsNotExist(err) {
 		t.Fatalf("unexpected ack file: %v", err)
+	}
+}
+
+// Exercise fd 1 in a subprocess so that an unhandled SIGPIPE would kill it.
+func TestBpfStatCaptureOutput(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	if base := os.Getenv("BPF_NINJA_STAT_CAPTURE"); base != "" {
+		args := []string{"bpf-ninja", "-p", os.Getenv("BPF_NINJA_STAT_TARGET"), "--stat", "calls", "-w", base}
+		if os.Getenv("BPF_NINJA_STAT_FINAL") != "" {
+			args = append(args, "--interval", "0")
+		} else {
+			args = append(args, "--json")
+		}
+		if err := newRootCommand().Run(t.Context(), args); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	prog, id := loadStatTarget(t)
+	for _, dest := range []string{"pipe", "full", "final", ".merging", ".cpu0"} {
+		t.Run(dest, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			base := filepath.Join(t.TempDir(), "out.pcapng")
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestBpfStatCaptureOutput$")
+			cmd.Env = append(os.Environ(), "BPF_NINJA_STAT_CAPTURE="+base, fmt.Sprintf("BPF_NINJA_STAT_TARGET=%d", id))
+			alias := strings.HasPrefix(dest, ".")
+			var pipe io.ReadCloser
+			var err error
+			if dest == "pipe" {
+				pipe, err = cmd.StdoutPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				path := "/dev/full"
+				if alias {
+					path = base + dest
+				}
+				f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = f.Close() }()
+				cmd.Stdout = f
+				if dest == "final" {
+					cmd.Env = append(cmd.Env, "BPF_NINJA_STAT_FINAL=1")
+				}
+			}
+			diag, err := cmd.StderrPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			var log strings.Builder
+			sc := bufio.NewScanner(diag)
+			for sc.Scan() {
+				log.WriteString(sc.Text() + "\n")
+				if !strings.HasPrefix(sc.Text(), "capturing (") {
+					continue
+				}
+				if pipe != nil {
+					if !bufio.NewScanner(pipe).Scan() {
+						t.Error("missing first reading")
+					}
+					_ = pipe.Close()
+				}
+				sendPolicies(t, prog, 1, 2, 3, 4)
+				if dest == "final" || alias {
+					_ = cmd.Process.Signal(syscall.SIGTERM)
+				}
+			}
+			err = cmd.Wait()
+			if cmd.ProcessState.ExitCode() != 1 {
+				t.Errorf("exit %v, want code 1\n%s", err, log.String())
+			}
+			if alias {
+				if !strings.Contains(log.String(), base+dest) || !strings.Contains(log.String(), "stdout") || strings.Contains(log.String(), "capturing (") {
+					t.Errorf("collision: %s", log.String())
+				}
+				if _, err := os.Stat(base + ".cpu1"); !os.IsNotExist(err) {
+					t.Errorf("opened a shard: %v", err)
+				}
+				return
+			}
+			if !strings.Contains(log.String(), "capture status=complete") || dest == "final" && !strings.Contains(log.String(), "stat status=incomplete") {
+				t.Errorf("wrong statuses: %s", log.String())
+			}
+			if got := len(epbInterfaces(t, base)); got != 4 {
+				t.Errorf("merged %d packets, want 4", got)
+			}
+		})
 	}
 }

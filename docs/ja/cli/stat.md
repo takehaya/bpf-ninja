@@ -78,6 +78,9 @@ stderr のキャプチャ報告にある `exported + ringbuf_reserve_fail + look
 集計とキャプチャの両方の status を確認してください。
 
 - `-w` にはファイルのパスを渡してください。stdout には表か JSON Lines を出すため、`-w -` は使えません。
+  stdout を `PATH`、CPU ごとの `PATH.cpuN`、結合用の一時ファイル `PATH.merging` にリダイレクトしないでください。
+- 集計結果を書き込めない場合も、キャプチャを止めてリングに残ったパケットを読み出し、保存に成功すればファイルを結合します。
+  パイプが閉じると、最後の JSON の status が届かないことがあります。
 - 記録するタグは最後に引いた集合のものです。その集合と `by @名前` に使う集合は合わせて 2 つまでです。
 - パケットのない呼び出しは `--stat calls` でも `NOPKT` に入ります。
 
@@ -390,7 +393,7 @@ stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow
 - 最小値か最大値の `lost_updates` が 0 ではありません。
 - `replaced` の行があります。
 - 追える数を超えるプログラムがロードされました。このときは `follow_over_limit=N` が付き、数えなかった関数の数を示します。
-- 最後の読み取りに失敗しました。終了コードが 1 になるのは、この場合と出力を書き込めない場合だけです。それ以外は `incomplete` でも 0 で終わります。
+- 最後の読み取りか、集計結果の書き込みに失敗しました。どちらも終了コードは 1 です。集計が `incomplete` というだけなら 0 で終わります。
 
 observer が付いていた期間に一致した呼び出しの本当の回数は、`calls` 以上、`calls + recursion_misses` 以下です。
 この範囲に `NOPKT` の呼び出しは含みません。合計の列については、このような範囲を示せません。

@@ -85,7 +85,7 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 		return nil, nil
 	}
 	if cmd.IsSet("write") && statWritesStdout(cmd.String("write")) {
-		return nil, fmt.Errorf("--stat uses stdout for counts or --json; write pcap to a file with -w PATH")
+		return nil, fmt.Errorf("--stat uses stdout for counts or --json; write pcap to a separate file instead of %q", cmd.String("write"))
 	}
 	for _, name := range statRefusedFlags {
 		if cmd.IsSet(name) {
@@ -115,6 +115,20 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 		}
 	}
 	return req, nil
+}
+
+// The actual shard count is known only once the probe is loaded. Check
+// every path before the first writer can truncate a file.
+func checkStatCapturePaths(base string, shards int) error {
+	if path := base + ".merging"; statWritesStdout(path) {
+		return fmt.Errorf("--stat uses stdout, which also points to the merge file %q", path)
+	}
+	for i := range shards {
+		if path := fmt.Sprintf("%s.cpu%d", base, i); statWritesStdout(path) {
+			return fmt.Errorf("--stat uses stdout, which also points to the capture shard %q", path)
+		}
+	}
+	return nil
 }
 
 func statWritesStdout(path string) bool {
