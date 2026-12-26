@@ -42,6 +42,8 @@ type ownedPoint struct {
 	linkID   uint32
 	load     injectedLoad // identity even when stat add history is full
 	existing bool         // this program was already loaded at stat add
+	resume   uint32       // old link ID while a failed stat reattach can be retried
+	detached time.Time    // gapMs covers the time up to here
 	readStat func(int) ([]program.StatSample, error)
 }
 

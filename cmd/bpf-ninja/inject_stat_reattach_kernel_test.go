@@ -382,3 +382,99 @@ func TestBpfStatReattachFailure(t *testing.T) {
 		})
 	}
 }
+
+// Another process can hold the counter's link open across a reattach. The old
+// observer then still counts, so a second one must not join its slot.
+func TestBpfStatReattachHeldLink(t *testing.T) {
+	setup := func(t *testing.T) (*counterOwner, *ebpf.Program, *ownedPoint, link.Link) {
+		o := reattachOwner(t, "rec_pols")
+		prog, id, _ := loadFollowGeneration(t, 1)
+		o.onInject(nil)(counterInjection(t, prog, id, "rec_pols"))
+		sendPolicies(t, prog, 1, 2)
+		p := o.counters[0].points[0]
+		held, err := link.NewFromID(link.ID(p.linkID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = held.Close() })
+		return o, prog, p, held
+	}
+	reattach := func(t *testing.T, o *counterOwner, want string) {
+		t.Helper()
+		reply, err := o.request(follow.StatRequest{Op: "reattach"})
+		if err != nil || !strings.Contains(reply.Output, want) {
+			t.Errorf("want %s: %+v %v", want, reply, err)
+		}
+	}
+	check := func(t *testing.T, o *counterOwner, state string, calls int) {
+		t.Helper()
+		read, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var row statRowJSON
+		if err := json.NewDecoder(strings.NewReader(read.Output)).Decode(&row); err != nil || row.Point != 1 || row.Slot == nil || *row.Slot != 0 ||
+			row.State != state || row.Calls.Total.Int64() != int64(calls) || row.FollowGaps.Total.Int64() != 1 ||
+			strings.Count(read.Output, `"type":"stat"`) != 1 || (row.SkipReason != "") != (state == statSkipped) {
+			t.Errorf("want one %s row with %d calls: %v %s", state, calls, err, read.Output)
+		}
+	}
+	t.Run("retry", func(t *testing.T) {
+		o, prog, p, held := setup(t)
+		old := p.linkID
+		reattach(t, o, "skipped=1")
+		sendPolicies(t, prog, 3)
+		check(t, o, statSkipped, 3)
+		reattach(t, o, "skipped=1")
+		sendPolicies(t, prog, 3)
+		check(t, o, statSkipped, 4)
+		if err := held.Close(); err != nil {
+			t.Fatal(err)
+		}
+		sendPolicies(t, prog, 1)
+		detached, gapMs := p.detached, p.gapMs
+		reattach(t, o, "reattached=1")
+		sendPolicies(t, prog, 1, 2)
+		check(t, o, statFollow, 6)
+		if p.linkID == 0 || p.linkID == old || tracingLinksForProgram(t, p.progID) != 1 || p.gapMs <= gapMs || p.gapMs-gapMs > uint64(time.Since(detached).Milliseconds())+1 {
+			t.Errorf("wrong link or gap: %+v", p)
+		}
+	})
+	t.Run("released while waiting", func(t *testing.T) {
+		o, prog, _, held := setup(t)
+		open := linkOpen
+		defer func() { linkOpen = open }()
+		polls := 0
+		linkOpen = func(id uint32) error {
+			if polls++; polls == 1 {
+				time.AfterFunc(20*time.Millisecond, func() { _ = held.Close() })
+			}
+			return open(id)
+		}
+		reattach(t, o, "reattached=1")
+		if polls < 3 {
+			t.Errorf("did not wait for the link: %d polls", polls)
+		}
+		sendPolicies(t, prog, 3)
+		check(t, o, statFollow, 3)
+	})
+	t.Run("program released", func(t *testing.T) {
+		o := reattachOwner(t, "rec_pols")
+		prog, id, drop := loadFollowGeneration(t, 1)
+		o.onInject(nil)(counterInjection(t, prog, id, "rec_pols"))
+		sendPolicies(t, prog, 1, 2)
+		p := o.counters[0].points[0]
+		held, err := link.NewFromID(link.ID(p.linkID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reattach(t, o, "skipped=1")
+		drop()
+		if err := held.Close(); err != nil {
+			t.Fatal(err)
+		}
+		reattach(t, o, "freed=1")
+		check(t, o, statGone, 2)
+		reattach(t, o, "freed=0 reattached=0 left_alone=0 skipped=0")
+	})
+}

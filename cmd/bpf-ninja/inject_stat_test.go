@@ -345,15 +345,45 @@ func TestStatReattachSelection(t *testing.T) {
 	// The load snapshot is fixed before any links close. An earlier
 	// failure and a subsequent load on the same hook are both outside it.
 	a, b := o.counters[0], o.counters[1]
+	// A point that an earlier command detached is selected again.
 	o.point(a, 1, 0).skip(errors.New("unavailable"))
 	o.point(a, 2, 0).linkID = 11
 	o.point(b, 2, 0).linkID = 12
-	o.point(a, 3, 0).linkID = 13
+	detached := o.point(a, 3, 0)
+	detached.skip(errors.New("held"))
+	detached.resume = 13
 	results, versions, err := o.reattachPoints(nil)
 	o.point(a, 4, 0).linkID = 14
 	if err != nil || len(results) != 2 || len(versions) != 2 || len(versions[0]) != 2 || len(versions[1]) != 1 ||
 		versions[0][0].oldLink != 11 || versions[0][1].oldLink != 12 || versions[1][0].oldLink != 13 {
 		t.Fatalf("%v %+v", err, versions)
+	}
+}
+
+func TestStatReattachWait(t *testing.T) {
+	open := linkOpen
+	defer func() { linkOpen = open }()
+	points := []reattachPoint{{oldLink: 11}, {oldLink: 12}}
+	polls := 0
+	linkOpen = func(id uint32) error {
+		if id == 12 {
+			if polls++; polls < 3 {
+				return nil
+			}
+		}
+		return os.ErrNotExist
+	}
+	waitLinksGone(points)
+	if polls != 3 {
+		t.Errorf("returned after %d polls, want 3", polls)
+	}
+	for _, err := range []error{nil, os.ErrPermission} {
+		linkOpen = func(uint32) error { return err }
+		start := time.Now()
+		waitLinksGone(points)
+		if took := time.Since(start); took < 50*time.Millisecond || took > 500*time.Millisecond {
+			t.Errorf("link %v: gave up after %s, want about 50ms", err, took)
+		}
 	}
 }
 
