@@ -1,6 +1,7 @@
 package program
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -427,5 +428,73 @@ func TestBpfStatTagRefreshAfterRollback(t *testing.T) {
 	old := readStatOrFail(t, p, 2)
 	if len(old.Keys) != 2 || sumCPUs(old.Keys[StatKey{Value: 80}].Calls) != 1 {
 		t.Errorf("rolled back slot should retain only tag 80 and other: %v", old.Keys)
+	}
+}
+
+func TestBpfStatFollowerSeedFailure(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	first, later := statTagTarget(t, "first"), statTagTarget(t, "later")
+	a := statSet(t, "a", "port:u16")
+	for _, port := range []uint32{80, 443, 8080} {
+		addStatTag(t, a, port, port)
+	}
+	stage := Stage{Expr: "eth/ipv4/tcp[dport in @a]", Stats: []StatSpec{{By: "@a"}, {By: "@a"}, {}}}
+	p, err := LoadStat([]attach.Target{first}, stage, nil, true, []*setmap.Set{a}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Close() }()
+	run := p.plan.stat
+	*run.keyRows = 11 // six for a new point and up to five left by a partial seed
+	for i := range 2 {
+		// Only the userspace seeder sees the small map. Fail on the
+		// first insert, then partway through the second table.
+		tab := run.tables[i]
+		real := tab.table
+		small, err := ebpf.NewMap(&ebpf.MapSpec{Type: real.Type(), KeySize: real.KeySize(), ValueSize: real.ValueSize(), MaxEntries: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = small.Close() }()
+		tab.table = small
+		if i == 0 {
+			for _, key := range []StatKey{{Other: true}, {Value: 80}} {
+				if err := tab.insert(0, key); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		slot, _, err := p.AttachStatFollower(0, later, filter.TargetFilters{}, nil)
+		tab.table = real
+		if !errors.Is(err, unix.E2BIG) || slot != i+1 {
+			t.Fatalf("slot %d, want full map at slot %d: %v", slot, i+1, err)
+		}
+		want := int64(11)
+		if i == 1 {
+			want -= 3 + 2 // first table plus two inserts in the second
+			var values [][]byte
+			if err := small.Lookup(StatKey{Other: true}.words(slot), &values); err == nil {
+				want++ // other does not use a key reservation
+			} else if !errors.Is(err, ebpf.ErrKeyNotExist) {
+				t.Fatal(err)
+			}
+		}
+		if *run.keyRows != want {
+			t.Errorf("slot %d: remaining %d, want %d", slot, *run.keyRows, want)
+		}
+	}
+	slot, notes, err := p.AttachStatFollower(0, later, filter.TargetFilters{}, nil)
+	if err != nil || len(notes) != 0 || slot != 3 {
+		t.Fatalf("slot %d: %v %v", slot, notes, err)
+	}
+	runTCP(t, later.Program, 0, 80, 443)
+	s, err := p.ReadStat(slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range s[:2] {
+		if sumCPUs(table.Keys[StatKey{Value: 443}].Calls) != 1 || sumCPUs(table.Keys[StatKey{Other: true}].Calls) != 0 || sumCPUs(s[2].Calls) != 1 {
+			t.Errorf("unexpected counts: %v", s)
+		}
 	}
 }

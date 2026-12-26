@@ -267,7 +267,12 @@ func (run *statRun) initFollower(slot, source int, t attach.Target, sites []uint
 			need += len(g.keys[source]) - 1
 		}
 	}
+	return run.seedFollower(slot, source, need)
+}
+
+func (run *statRun) seedFollower(slot, source, need int) (bool, error) {
 	limited := !run.reserveKeys(int64(need))
+	unused := need
 	for _, st := range run.tables {
 		var err error
 		if g := st.group; g != nil {
@@ -277,11 +282,17 @@ func (run *statRun) initFollower(slot, source int, t attach.Target, sites []uint
 			} else if g.by != "arg:site" {
 				g.keys[slot] = maps.Clone(g.keys[source])
 			}
-			err = st.seedSlot(slot)
+			var inserted int
+			inserted, err = st.seedSlot(slot)
+			unused -= inserted
 		} else {
 			err = st.initSlot(slot)
 		}
 		if err != nil {
+			// The slot and all inserted rows are permanent, even on failure.
+			if !limited && unused > 0 {
+				atomic.AddInt64(run.keyRows, int64(unused))
+			}
 			return false, err
 		}
 	}
@@ -343,20 +354,25 @@ func (st *statTable) insert(slot int, k StatKey) error {
 
 func (st *statTable) seed() error {
 	for slot := range st.group.keys {
-		if err := st.seedSlot(slot); err != nil {
+		if _, err := st.seedSlot(slot); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (st *statTable) seedSlot(slot int) error {
+// Return the number of budgeted rows inserted, including on partial failure.
+func (st *statTable) seedSlot(slot int) (int, error) {
+	inserted := 0
 	for k := range st.group.keys[slot] {
 		if err := st.insert(slot, k); err != nil {
-			return err
+			return inserted, err
+		}
+		if !k.Other {
+			inserted++
 		}
 	}
-	return nil
+	return inserted, nil
 }
 
 // RefreshStatTags rescans the named set once per reading. Keep old keys even
