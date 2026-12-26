@@ -267,6 +267,8 @@ loader が datapath を reload すると新しいプログラムがロードさ�
 ### 別の observer と排他にする
 
 follower を attach できるのは、プログラム上の tracing link がすべて同じ capture の所有物である場合だけです。
+接続できた `inject-run` が自分の[カウンタ](cli/stat.md)のものとして返した ID の link だけは、この判定から除きます。
+tail call を使うプログラムの安全確認では、この link も数えます。
 link の一覧を完全に読み取れない場合は、別の observer があるものとして扱います。
 capture は link を読む前に `/run/bpf-ninja/follow.lock` の排他 advisory lock を取り、そのプログラムに対する同じ capture の attach がすべて終わるまで保持します。
 

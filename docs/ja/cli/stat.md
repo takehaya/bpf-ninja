@@ -447,3 +447,42 @@ stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow
 - 後からロードされたプログラムで追えるのは、1,024 個の関数までです。それを超えた関数は数えず、行もありません。
 - 数は実行のたびに 0 から始まります。map は終了時に解放されます。
 - カーネル 7.0 から 7.2.5 では、tail call を使うプログラムの関数に別の tracing プログラムが付いていると、observer を付けません。行は `skipped` になり、target が 1 つだけなら実行を中止します。[使えない組み合わせを確かめる](gated-capture.md#使えない組み合わせを確かめる) を参照してください。
+
+## inject-run でロード時から数える
+
+動き続けるローダーでは、ルールで追加する hook を選んで数えられます。
+たとえば lookup が hit したときに `ninja_sessions` を呼ぶルールなら、次の例で最初の呼び出しから hit を数えます。
+
+```bash
+sudo bpf-ninja inject-run --config rules.json --func ninja_sessions --stat calls -- ./my-loader
+
+# 別の端末で読む
+sudo bpf-ninja stat
+sudo bpf-ninja stat --json
+```
+
+hook ごとに `--func` を指定し、全体で 1 つの `--stat` を渡します。
+追加した `entry` の hook も含め、hook の入口で数えます。
+条件は `--arg-filter 'site==42'` や Kunai の `--filter 'eth/ipv4'` で絞れます。
+ここでは pin した集合は使えません。
+1 パケットが同じ hook を何度も呼ぶことがあります。
+
+両方のコマンドを同じ network namespace で root として実行してください。
+複数の `inject-run` が動いているときは `stat --pid PID` で `inject-run` の PID を指定します。
+何人で読んでも、各コマンドは累計を 1 回だけ読み、数はリセットしません。
+JSON に差と間隔は付きません。
+stdout はローダーが使います。
+ロード直後に終わる場合も含め、ローダーが終わるとカウンタも消えます。
+
+- ロードし直すたびに、新しいプログラムにある指定の hook ごとに行が増えます。
+  カウンタと追従する capture を合わせて最長 1 秒待ちます。
+  attach が遅れると gap が付き、失敗すると行は `skipped` になります。
+  どちらもロードを拒否しません。
+- ルールに一致しても元のプログラムをロードした場合は、指定した hook の行を ID 0 で `skipped` とします。
+  ID を読めなかったときも 0 です。
+  ロードを待っている hook は stderr に出ます。
+- status の `retained_programs` は、カウンタが保持するプログラムの数です。
+  古いプログラムも再び動くことがあるため、map とともに残ります。
+  hook ごとにプログラムの型別に、最初の 1 本と追加の 1,024 回分の枠があります。
+- [追従する capture](../inject-hook-capture.md) も同じプログラムに付けられます。
+  カーネル 7.0 から 7.2.5 で tail call を使うプログラムでは、別の関数に付けられますが、同じ関数への 2 本目は拒否します。

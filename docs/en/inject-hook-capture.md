@@ -270,6 +270,8 @@ The wait runs on `inject-run`'s single tracing thread. Another target thread kee
 ### Exclude other observers
 
 A follower is attached only when every tracing link already on the program belongs to the same capture.
+The capture excludes the exact link IDs that a reachable `inject-run` identifies as its own [counters](cli/stat.md).
+The kernel check for programs with tail calls still counts those links.
 A link list that cannot be read completely counts as another observer.
 Before reading the links, the capture takes an exclusive advisory lock on `/run/bpf-ninja/follow.lock`, and holds it through all of that capture's attaches to the program.
 

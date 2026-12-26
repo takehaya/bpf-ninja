@@ -447,3 +447,44 @@ Every reading prints one `stat` line per row, and the run ends with one `status`
 - A run follows at most 1,024 functions of later programs. Functions beyond that are not counted and have no row.
 - Counts start at 0 in every run. The map is freed when the run ends.
 - On kernels 7.0 to 7.2.5, bpf-ninja does not attach to a function of a program that uses tail calls when another tracing program is already attached to it. The row is `skipped`; with a single target the run stops. See [Check the combinations that cannot be used](gated-capture.md#check-the-combinations-that-cannot-be-used).
+
+## Count from load time with inject-run
+
+For a long-running loader, choose one or more hooks that your rules add.
+For example, if the rule adds `ninja_sessions`, this counts each lookup hit from its first call.
+
+```bash
+sudo bpf-ninja inject-run --config rules.json --func ninja_sessions --stat calls -- ./my-loader
+
+# In another terminal
+sudo bpf-ninja stat
+sudo bpf-ninja stat --json
+```
+
+Use `--func` once per hook and one `--stat` for all of them.
+Counters run at hook entry, including at an injected `entry` hook.
+To narrow the selection, use `--arg-filter 'site==42'` or a Kunai filter such as `--filter 'eth/ipv4'`.
+Pinned sets are unavailable here.
+One packet can call a hook several times.
+
+Both commands must run as root in the same network namespace.
+If several supervisors are running, use `stat --pid PID` with the PID of `inject-run`.
+Each reader gets one snapshot without resetting any counts.
+JSON has no deltas or interval.
+The loader keeps stdout.
+When the loader exits, even immediately after loading, the counters disappear.
+
+- Each reload adds a row for each selected hook present in the new program.
+  The counter and following captures share a one-second wait.
+  A late attachment has a gap, and a failed attachment has a `skipped` row.
+  Neither fails the load.
+- If a matched load falls back to the original program, the selected hooks get skipped rows with program ID 0.
+  This ID also means the loaded ID could not be read.
+  Check stderr for hooks still waiting for a matching load.
+- The status field `retained_programs` counts distinct programs held by these counters, including old generations.
+  Even an idle program can run again.
+  Its maps stay loaded while the counter holds it.
+  Each hook has room for the first program and 1,024 more attachments per program type.
+- A [following capture](../inject-hook-capture.md) can share the program.
+  On kernels 7.0 through 7.2.5, a program that uses tail calls can have observers on different functions.
+  A second attachment to the same function is refused.

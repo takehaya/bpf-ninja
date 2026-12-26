@@ -727,6 +727,10 @@ func (st *statRun) bind(slot int, observer *ebpf.Program, canExit bool, args map
 // the start, and returns the slot they count in. A slot is used up by an
 // attach that fails.
 func (p *Probe) AttachStatFollower(site int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) (int, []attach.TargetDiagnostic, error) {
+	return p.attachStatFollower(site, t, tf, rec, false)
+}
+
+func (p *Probe) attachStatFollower(site int, t attach.Target, tf filter.TargetFilters, rec *record.Layout, injected bool) (int, []attach.TargetDiagnostic, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {
@@ -745,7 +749,13 @@ func (p *Probe) AttachStatFollower(site int, t attach.Target, tf filter.TargetFi
 	} else if rec != nil {
 		return 0, nil, ErrLayoutChanged
 	}
-	if err := p.admitFollower(t); err != nil {
+	if injected {
+		guard, err := attach.NewExtensionGuard()
+		if err != nil {
+			return 0, nil, err
+		}
+		p.extensionGuard = guard
+	} else if err := p.admitFollower(t); err != nil {
 		return 0, nil, err
 	}
 	st := p.plan.stat

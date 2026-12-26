@@ -43,10 +43,11 @@ func announceInjections(next func(syscallhook.Injection), server *follow.Server,
 
 func newInjectRunCommand() *cli.Command {
 	return &cli.Command{
-		Name:      "inject-run",
-		Usage:     "run an unmodified BPF loader under the experimental ptrace injector",
-		ArgsUsage: "-- <target> [args...]",
-		Flags: []cli.Flag{
+		Name:                      "inject-run",
+		Usage:                     "run an unmodified BPF loader under the experimental ptrace injector",
+		ArgsUsage:                 "-- <target> [args...]",
+		DisableSliceFlagSeparator: true,
+		Flags: append([]cli.Flag{
 			&cli.StringFlag{Name: "config", Usage: "JSON injection rules file (otherwise BPF_NINJA_INJECT_CONFIG contains JSON)"},
 			&cli.BoolFlag{Name: "fail-closed", Usage: "refuse matched loads when injection fails; default retries the original load"},
 			&cli.StringFlag{Name: "hooks-json", Usage: "write the injected programs' hooks and skipped sites as JSON to this file, rewritten after each injected load"},
@@ -54,7 +55,7 @@ func newInjectRunCommand() *cli.Command {
 			&cli.StringFlag{Name: "lookups-json", Usage: "write every loaded XDP, tc, cgroup_skb and netfilter program's lookups and maps, with a rule to edit, as JSON to this file; rules become optional"},
 			&cli.StringFlag{Name: "lookups-kinds", Usage: "with --lookups-json, the comma-separated kinds to list and name in each rule: lookups, map_calls, helpers, kfuncs, tail_calls, entry (default all); lookups alone writes a hook rule for the maps with lookups"},
 			&cli.BoolFlag{Name: "validate-regions", Usage: "validate each rewrite with the region validator (bpf-ninja regionval) before it loads; a rewrite it does not validate, or one the checker cannot be applied to, is treated as a checker rejection"},
-		},
+		}, counterFlags()...),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			input, closeInput, err := injectRunConfig(cmd)
 			if err != nil {
@@ -96,12 +97,15 @@ func newInjectRunCommand() *cli.Command {
 			logf := func(format string, args ...any) {
 				_, _ = fmt.Fprintf(os.Stderr, "inject-run: "+format+"\n", args...)
 			}
-			if server, err := follow.Listen(follow.Options{Logf: logf}); err != nil {
-				logf("captures cannot follow this run's loads: %v", err)
-			} else {
-				defer func() { _ = server.Close() }()
-				opts.OnInject = announceInjections(opts.OnInject, server, logf)
+			owner, err := initialCounters(cmd)
+			if err != nil {
+				return err
 			}
+			stop, err := startInjectionServer(&opts, owner, logf)
+			if err != nil {
+				return err
+			}
+			defer stop()
 			if err := files.writeLookups(cmd.String("lookups-json"), kinds, &opts); err != nil {
 				return err
 			}

@@ -824,6 +824,7 @@ type statStatus struct {
 	recursionMisses *big.Int
 	follow          *followStats // nil when the run did not follow a hook
 	overLimit       int
+	retained        *int // inject-run only
 }
 
 // finalStatus sums the run up. readErr is the error of the last reading.
@@ -850,6 +851,7 @@ func (st statStatus) String() string {
 
 // statStatusJSON is the last line of --json output.
 type statStatusJSON struct {
+	Retained        *int     `json:"retained_programs,omitempty"`
 	Type            string   `json:"type"`
 	Status          string   `json:"status"`
 	RecursionMisses *big.Int `json:"recursion_misses"`
@@ -866,13 +868,16 @@ func (o *statOutput) status(st statStatus) error {
 		if st.follow != nil {
 			line += " " + st.follow.String()
 		}
+		if st.retained != nil {
+			line += fmt.Sprintf(" retained_programs=%d", *st.retained)
+		}
 		if st.overLimit > 0 {
 			line += fmt.Sprintf(" follow_over_limit=%d", st.overLimit)
 		}
 		_, err := fmt.Fprintln(o.stderr, line)
 		return err
 	}
-	out := statStatusJSON{Type: "status", Status: st.String(), RecursionMisses: st.recursionMisses, FollowOverLimit: st.overLimit}
+	out := statStatusJSON{Retained: st.retained, Type: "status", Status: st.String(), RecursionMisses: st.recursionMisses, FollowOverLimit: st.overLimit}
 	if f := st.follow; f != nil {
 		attached, held, gaps, gapMs := f.attached.Load(), f.held.Load(), f.gaps.Load(), f.gapMs.Load()
 		out.FollowAttached, out.FollowHeld, out.FollowGaps, out.FollowGapMs = &attached, &held, &gaps, &gapMs
