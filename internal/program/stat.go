@@ -49,6 +49,7 @@ func signedValue(e *ast.ArithExpr) bool {
 // StatArgs in the target filters numbers columns across all tables.
 type StatSpec struct {
 	Columns []string
+	Forms   []string // empty or "sum" for sums
 	By      string
 	Field   *ast.ArithExpr
 	Values  []StatValue
@@ -57,6 +58,8 @@ type StatSpec struct {
 type statTable struct {
 	// columns names the sums after the call count.
 	columns []string
+	forms   []string
+	offsets []int16
 	group   *statGrouping
 	// args describes which columns sum arguments. The offsets, widths and
 	// signs themselves come from each target, including later loads.
@@ -102,9 +105,10 @@ type StatSample struct {
 	// With by, Keys holds the per-key counters instead of Calls, Columns and Missing.
 	Keys    map[StatKey]StatSample
 	Calls   []uint64
-	Columns [][]uint64 // in the order of the columns given to LoadStat
-	Missing [][]uint64 // per column, nil at columns that cannot fail
-	Signed  []bool     // interpret each CPU's change as signed for this column
+	Buckets [][][]uint64 // per column, bucket, CPU
+	Columns [][]uint64   // in the order of the columns given to LoadStat
+	Missing [][]uint64   // per column, nil at columns that cannot fail
+	Signed  []bool       // interpret each CPU's change as signed for this column
 	// NoPacket counts the calls that ended without a packet; nil for a target
 	// where that cannot happen or where such calls are in Calls.
 	NoPacket []uint64
@@ -170,7 +174,7 @@ func (p *Probe) bindStatValues(st *statTable) error {
 			return fmt.Errorf("invalid packet sum index %d", i)
 		}
 		st.packets[i] = true
-		if st.values.MaxFieldBits[st.valueBase+j] == 64 {
+		if st.form(i) == "sum" && st.values.MaxFieldBits[st.valueBase+j] == 64 {
 			p.Warnings = append(p.Warnings, fmt.Sprintf("stat: %s adds 64-bit values; overflow between readings cannot be detected", st.columns[i]))
 		}
 	}
@@ -193,7 +197,10 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 	}
 	col, value := 0, 0
 	for i, spec := range specs {
-		t := &statTable{columns: spec.Columns, expressions: spec.Values, columnBase: col, valueBase: value}
+		if len(spec.Forms) != 0 && len(spec.Forms) != len(spec.Columns) {
+			return errors.New("wrong number of column forms")
+		}
+		t := &statTable{forms: spec.Forms, columns: spec.Columns, expressions: spec.Values, columnBase: col, valueBase: value}
 		t.args = t.targetArgs(args)
 		if i > 0 {
 			t.suffix = fmt.Sprintf("_t%d", i+1)
@@ -231,7 +238,7 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 }
 
 func (p *Probe) createStatTable(st *statTable, number, slots int) error {
-	spec := statTableSpec(st.fields(), slots)
+	spec := st.mapSpec(slots)
 	spec.Name = fmt.Sprintf("ninja_table_%d", number)
 	if st.group != nil {
 		st.group.configure(spec)
@@ -295,19 +302,47 @@ func (p *Probe) newStatMap(spec *ebpf.MapSpec) (*ebpf.Map, error) {
 	return m, nil
 }
 
-// statTableSpec is the table: the slot is the key, and the value is a struct
-// of u64 members, calls and then the columns, which bpftool shows by name.
-func statTableSpec(columns []string, slots int) *ebpf.MapSpec {
+// HistBuckets includes zero, bit lengths 1..64 and a separate negative count.
+const HistBuckets = 66
+
+func (st *statTable) form(i int) string {
+	if len(st.forms) == 0 || st.forms[i] == "" {
+		return "sum"
+	}
+	return st.forms[i]
+}
+
+// Lay out the fields once for the BTF type, the observer and the reader.
+func (st *statTable) mapSpec(slots int) *ebpf.MapSpec {
 	u64 := &btf.Int{Name: "__u64", Size: 8}
+	u32 := &btf.Int{Name: "__u32", Size: 4}
 	value := &btf.Struct{Name: "ninja_stat_value"}
-	for i, name := range append([]string{"calls"}, columns...) {
-		value.Members = append(value.Members, btf.Member{Name: name, Type: u64, Offset: btf.Bits(i * 64)})
-		value.Size += 8
+	add := func(name string, n uint32) int16 {
+		off := value.Size
+		var typ btf.Type = u64
+		if n > 1 {
+			typ = &btf.Array{Type: u64, Index: u32, Nelems: n}
+		}
+		value.Members = append(value.Members, btf.Member{Name: name, Type: typ, Offset: btf.Bits(off * 8)})
+		value.Size += 8 * n
+		return int16(off)
 	}
-	return &ebpf.MapSpec{
-		Name: "ninja_table_1", Type: ebpf.PerCPUArray, KeySize: 4, ValueSize: value.Size, MaxEntries: uint32(slots),
-		Key: &btf.Int{Name: "__u32", Size: 4}, Value: value,
+	add("calls", 1)
+	st.offsets = make([]int16, len(st.columns))
+	st.missing = make([]int16, len(st.columns))
+	for i, name := range st.columns {
+		n := uint32(1)
+		if st.form(i) == "hist" {
+			n = HistBuckets
+		}
+		st.offsets[i] = add(name, n)
 	}
+	for i, name := range st.columns {
+		if st.packets[i] || st.args[i].Param.Deref {
+			st.missing[i] = add(name+"_missing", 1)
+		}
+	}
+	return &ebpf.MapSpec{Type: ebpf.PerCPUArray, KeySize: 4, ValueSize: value.Size, MaxEntries: uint32(slots), Key: u32, Value: value}
 }
 
 // readsPacket reports whether a compiled filter needs anything the packet
@@ -374,19 +409,6 @@ func redirectPrologueExits(prologue asm.Instructions) (asm.Instructions, bool) {
 	return out, found
 }
 
-// fields appends the fallible columns' missing counts after the sums.
-func (st *statTable) fields() []string {
-	fields := slices.Clone(st.columns)
-	st.missing = make([]int16, len(st.columns))
-	for i, name := range st.columns {
-		if st.packets[i] || st.args[i].Param.Deref {
-			st.missing[i] = int16(8 * (1 + len(fields)))
-			fields = append(fields, name+"_missing")
-		}
-	}
-	return fields
-}
-
 // Argument helpers need a callee-saved register for the map value.
 // Keep the context live for subsequent length reads (including tc VLAN).
 func (run *statRun) emitTables(h *hook.Hook, exit bool, slot int, args map[int]filter.StatArg) (asm.Instructions, error) {
@@ -429,17 +451,11 @@ func (st *statTable) emitAdd(h *hook.Hook, isFexit bool, slot int, args map[int]
 	}
 	for i := range st.columns {
 		if _, ok := st.args[i]; !ok && !st.packets[i] {
-			insns = append(insns, statAdd(asm.R0, asm.R1, int16(8*(i+1))))
+			insns = append(insns, st.emitValue(i, asm.R0, asm.R1, false)...)
 		}
 	}
 	for j, v := range st.expressions {
-		i := v.Column
-		// A missing word is zero. Add the inverted presence bit to missing.
-		insns = append(insns, asm.LoadMem(asm.R1, asm.R10, st.values.Offsets[st.valueBase+j], asm.DWord),
-			statAdd(asm.R0, asm.R1, int16(8*(i+1))),
-			asm.LoadMem(asm.R1, asm.R10, st.values.Present, asm.DWord),
-			asm.RSh.Imm(asm.R1, int32(st.valueBase+j)), asm.And.Imm(asm.R1, 1), asm.Xor.Imm(asm.R1, 1),
-			statAdd(asm.R0, asm.R1, st.missing[i]))
+		insns = append(insns, st.emitPacketValue(v, st.valueBase+j)...)
 	}
 	if len(args) == 0 {
 		return insns, nil
@@ -453,10 +469,57 @@ func (st *statTable) emitAdd(h *hook.Hook, isFexit bool, slot int, args map[int]
 			return nil, fmt.Errorf("inconsistent operand for sum %s", st.columns[i])
 		}
 		if ok {
-			insns = append(insns, emitStatArg(i, a, st.missing[i], st.suffix)...)
+			insns = append(insns, st.emitStatArg(i, a)...)
 		}
 	}
 	return insns, nil
+}
+
+func (st *statTable) emitPacketValue(v StatValue, j int) asm.Instructions {
+	i := v.Column
+	load := asm.LoadMem(asm.R1, asm.R10, st.values.Offsets[j], asm.DWord)
+	mask := asm.LoadMem(asm.R1, asm.R10, st.values.Present, asm.DWord)
+	if st.form(i) == "sum" {
+		// An absent result has a zero word. Sums can add it unconditionally.
+		return asm.Instructions{load, statAdd(asm.R0, asm.R1, st.offsets[i]), mask,
+			asm.RSh.Imm(asm.R1, int32(j)), asm.And.Imm(asm.R1, 1), asm.Xor.Imm(asm.R1, 1), statAdd(asm.R0, asm.R1, st.missing[i])}
+	}
+	// For other forms an absent value must bypass even the zero bucket.
+	value := st.emitValue(i, asm.R0, asm.R1, signedValue(v.Expr))
+	present := asm.JSet.Imm(asm.R1, 1<<j, "")
+	present.Offset = 3
+	skip := asm.Ja.Label("")
+	skip.Offset = int16(1 + len(value))
+	return append(asm.Instructions{mask, present, asm.Mov.Imm(asm.R1, 1), statAdd(asm.R0, asm.R1, st.missing[i]), skip, load}, value...)
+}
+
+func (st *statTable) emitValue(i int, base, src asm.Register, signed bool) asm.Instructions {
+	if st.form(i) == "hist" {
+		return emitHistogram(base, src, st.offsets[i], signed)
+	}
+	return asm.Instructions{statAdd(base, src, st.offsets[i])}
+}
+
+// Compute bits.Len64 without branching on every bit group. For a group
+// of width n, -(x >> n) has its top bit set exactly when the upper half
+// is nonzero. Shift by n or zero and accumulate that shift in R2.
+// R1 (the length) and the row pointer survive for the next column.
+func emitHistogram(base, src asm.Register, off int16, signed bool) asm.Instructions {
+	ins := asm.Instructions{asm.Mov.Reg(asm.R3, src), asm.Mov.Imm(asm.R2, 0)}
+	if signed {
+		// A negative word has bit length 64. Give it bucket 65.
+		ins = append(ins, asm.Mov.Reg(asm.R2, src), asm.RSh.Imm(asm.R2, 63))
+	}
+	for k := int32(5); k >= 0; k-- {
+		ins = append(ins, asm.Mov.Reg(asm.R4, asm.R3), asm.RSh.Imm(asm.R4, 1<<k),
+			asm.Neg.Imm(asm.R4, 0), asm.RSh.Imm(asm.R4, 63), asm.LSh.Imm(asm.R4, k),
+			asm.RSh.Reg(asm.R3, asm.R4), asm.Add.Reg(asm.R2, asm.R4))
+	}
+	// R3 now holds the last bit. Bound the byte offset for the verifier.
+	bounded := asm.JLE.Imm(asm.R2, HistBuckets-1, "")
+	bounded.Offset = 1
+	return append(ins, asm.Add.Reg(asm.R2, asm.R3), bounded, asm.Mov.Imm(asm.R2, HistBuckets-1),
+		asm.LSh.Imm(asm.R2, 3), asm.Add.Reg(asm.R2, base), asm.Mov.Imm(asm.R4, 1), statAdd(asm.R2, asm.R4, off))
 }
 
 func statAdd(base, src asm.Register, offset int16) asm.Instruction {
@@ -465,9 +528,9 @@ func statAdd(base, src asm.Register, offset int16) asm.Instruction {
 	return add
 }
 
-func emitStatArg(i int, a filter.StatArg, missing int16, suffix string) asm.Instructions {
+func (st *statTable) emitStatArg(i int, a filter.StatArg) asm.Instructions {
 	p := a.Param
-	fail := fmt.Sprintf("stat_missing_%d", i) + suffix
+	fail := fmt.Sprintf("stat_missing_%d", i) + st.suffix
 	var insns asm.Instructions
 	signed := p.Signed && !a.BigEndian
 	if p.Deref {
@@ -480,12 +543,12 @@ func emitStatArg(i int, a filter.StatArg, missing int16, suffix string) asm.Inst
 		insns = append(insns, asm.HostTo(asm.BE, asm.R3, asmSizeFor(p.Size)))
 		insns = extendArg(insns, asm.R3, p.Size, p.Signed)
 	}
-	insns = append(insns, statAdd(asm.R6, asm.R3, int16(8*(i+1))))
+	insns = append(insns, st.emitValue(i, asm.R6, asm.R3, p.Signed)...)
 	if p.Deref {
 		// Both paths continue with the next column.
 		skip := asm.Ja.Label("")
 		skip.Offset = 2
-		insns = append(insns, skip, asm.Mov.Imm(asm.R1, 1).WithSymbol(fail), statAdd(asm.R6, asm.R1, missing))
+		insns = append(insns, skip, asm.Mov.Imm(asm.R1, 1).WithSymbol(fail), statAdd(asm.R6, asm.R1, st.missing[i]))
 	}
 	return insns
 }
@@ -645,15 +708,30 @@ func (st *statTable) readSlot(slot int, signed []bool) (StatSample, error) {
 }
 
 func (st *statTable) readCounters(slot int, key any) (StatSample, error) {
-	out := StatSample{Columns: make([][]uint64, len(st.columns)), Missing: make([][]uint64, len(st.columns))}
+	out := StatSample{Buckets: make([][][]uint64, len(st.columns)), Columns: make([][]uint64, len(st.columns)), Missing: make([][]uint64, len(st.columns))}
 	var values [][]byte
 	if err := st.table.Lookup(key, &values); err != nil {
 		return StatSample{}, fmt.Errorf("reading counter slot %d: %w", slot, err)
 	}
-	for _, v := range values {
+	for i := range st.columns {
+		if st.form(i) == "hist" {
+			out.Buckets[i] = make([][]uint64, HistBuckets)
+			for j := range out.Buckets[i] {
+				out.Buckets[i][j] = make([]uint64, len(values))
+			}
+		}
+	}
+	for cpu, v := range values {
 		out.Calls = append(out.Calls, binary.NativeEndian.Uint64(v))
 		for i := range st.columns {
-			out.Columns[i] = append(out.Columns[i], binary.NativeEndian.Uint64(v[8*(i+1):]))
+			data := v[st.offsets[i]:]
+			if out.Buckets[i] != nil {
+				for j, b := range out.Buckets[i] {
+					b[cpu] = binary.NativeEndian.Uint64(data[8*j:])
+				}
+			} else {
+				out.Columns[i] = append(out.Columns[i], binary.NativeEndian.Uint64(data))
+			}
 			if off := st.missing[i]; off != 0 {
 				out.Missing[i] = append(out.Missing[i], binary.NativeEndian.Uint64(v[off:]))
 			}

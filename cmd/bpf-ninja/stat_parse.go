@@ -17,10 +17,11 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
 )
 
-// statColumn is one sum of a --stat table. The call count is always there and
+// statColumn is one value column of a --stat table. The call count is always there and
 // is not one of them.
 type statColumn struct {
 	name   string
+	form   string         // empty for sum
 	expr   string         // the summed value as the user wrote it
 	arg    string         // argument expression without arg:, empty for packet expressions
 	packet *ast.ArithExpr // nil for the length shorthand and arguments
@@ -273,7 +274,7 @@ func parseStatColumns(values string) ([]statColumn, error) {
 		}
 	}
 	if len(columns) > 8 {
-		return nil, fmt.Errorf("at most 8 sums per table, got %d", len(columns))
+		return nil, fmt.Errorf("at most 8 value columns per table, got %d", len(columns))
 	}
 	return columns, nil
 }
@@ -367,11 +368,11 @@ func parseStatColumn(item string) (statColumn, error) {
 		return statColumn{name: "calls"}, nil
 	case form == "bytes":
 		return statColumn{name: "bytes", expr: statPktLen}, nil
-	case word == "hist" || word == "min" || word == "max":
+	case word == "min" || word == "max":
 		return statColumn{}, fmt.Errorf("%s(...) is not supported yet; use calls, bytes or sum(...)", word)
 	case strings.HasPrefix(form, "arg:"):
 		return statColumn{}, fmt.Errorf("put arg: inside a sum, as in sum(arg:site)")
-	case word != "sum" || !called || !strings.HasSuffix(arg, ")"):
+	case word != "sum" && word != "hist" || !called || !strings.HasSuffix(arg, ")"):
 		return statColumn{}, fmt.Errorf("unknown column %q; use calls, bytes or sum(...)", item)
 	}
 	expr := strings.TrimSpace(strings.TrimSuffix(arg, ")"))
@@ -379,15 +380,18 @@ func parseStatColumn(item string) (statColumn, error) {
 		name = statAutoName(form)
 	}
 	c := statColumn{name: name, expr: expr}
+	if word != "sum" {
+		c.form = word
+	}
 	switch {
 	case expr == "":
-		return statColumn{}, fmt.Errorf("sum() has no value; use sum(pkt_len()) or sum(arg:site)")
+		return statColumn{}, fmt.Errorf("%s() has no value; use sum(pkt_len()) or sum(arg:site)", word)
 	case strings.Join(strings.Fields(expr), "") == statPktLen:
 		return c, nil
 	case !strings.Contains(expr, "arg:"):
 		v, err := parser.ParseValue(expr)
 		if err != nil {
-			return statColumn{}, fmt.Errorf("sum(%s): %w", expr, err)
+			return statColumn{}, fmt.Errorf("%s(%s): %w", word, expr, err)
 		}
 		c.packet = v
 		return c, nil
@@ -404,13 +408,20 @@ func parseStatColumn(item string) (statColumn, error) {
 	}
 	parts := statArgExpr.FindStringSubmatch(value)
 	if parts == nil {
-		return statColumn{}, fmt.Errorf("sum(%s): expected one arg: expression, optionally inside be16, be32 or be64", expr)
+		return statColumn{}, fmt.Errorf("%s(%s): expected one arg: expression, optionally inside be16, be32 or be64", c.operation(), expr)
 	}
 	c.arg = parts[1]
 	return c, nil
 }
 
 var statArgExpr = regexp.MustCompile(`^arg:\s*(` + attach.ArgExpressionPattern + `)$`)
+
+func (c statColumn) operation() string {
+	if c.form == "" {
+		return "sum"
+	}
+	return c.form
+}
 
 func (c statColumn) canMiss() bool { return c.packet != nil || strings.ContainsAny(c.arg, "[>") }
 

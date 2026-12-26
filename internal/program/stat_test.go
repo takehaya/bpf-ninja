@@ -34,6 +34,7 @@ func statPlan(t *testing.T, progType ebpf.ProgramType, stage Stage, columns ...s
 	if len(stage.Stats) > 0 {
 		table.expressions = stage.Stats[0].Values
 	}
+	table.mapSpec(1)
 	st := &statRun{tables: []*statTable{table}, slots: map[int]*statSlot{}}
 	if st.packetFree = len(columns) == 0 && !readsPacket(comp[0].out); !st.packetFree {
 		st.auxFD = testAuxFD
@@ -194,7 +195,7 @@ func TestStatReadsPacket(t *testing.T) {
 }
 
 func TestStatTableSpec(t *testing.T) {
-	spec := statTableSpec([]string{"bytes", "len"}, 7)
+	spec := (&statTable{columns: []string{"bytes", "len"}}).mapSpec(7)
 	if spec.Type != ebpf.PerCPUArray || spec.KeySize != 4 || spec.ValueSize != 24 || spec.MaxEntries != 7 {
 		t.Fatalf("table %+v", spec)
 	}
@@ -231,7 +232,7 @@ func TestStatArgInstructions(t *testing.T) {
 	p := attach.FuncParamInfo{Name: "q->value", Index: 1, Size: 2, Deref: true, Signed: true}
 	args := map[int]filter.StatArg{0: {Param: p, BigEndian: true}}
 	plan.stat.tables[0].args = args
-	plan.stat.tables[0].fields()
+	plan.stat.tables[0].mapSpec(1)
 	plan.stat.packetFree = true
 	insns := plan.statInsns(t, filter.TargetFilters{StatArgs: args, Args: []filter.ArgFilter{{ParamName: p.Name, ParamIndex: p.Index, ParamSize: p.Size, Deref: true, Op: filter.OpEqual, Value: 1}}}, 0)
 	if err := checkObserverHelpers(insns); err != nil {
@@ -281,7 +282,7 @@ func TestStatKeyLayout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		spec := statTableSpec(nil, 2)
+		spec := (&statTable{}).mapSpec(2)
 		g.configure(spec)
 		if spec.Type != ebpf.PerCPUHash || spec.MaxEntries != tc.size || spec.KeySize != 12 || spec.Key.(*btf.Struct).Members[2].Name != tc.member {
 			t.Fatalf("key %s spec %+v", tc.member, spec)

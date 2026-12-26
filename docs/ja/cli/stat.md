@@ -56,7 +56,7 @@ sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat cal
 | `ports=sum(be16(arg:value->port))` | 16 bit のポート番号をネットワークバイト順から変換して合計します |
 
 - 1 つの `--stat` が 1 つの表になります。複数の列は丸括弧の中に並べてください。
-  合計の列は `bytes` を含めて 8 個まで指定できます。
+  値の列は `bytes` を含めて 8 個まで指定できます。
 - 名前に使えるのは英数字と `_` で、数字からは始められません。
   `calls`、`bytes` と、`_missing` または `_lost` で終わる名前は使えません。
 - `--interval N` は、`N` 秒ごとに数を表示します。既定は 1 です。0 では終了時にだけ表示します。
@@ -80,6 +80,27 @@ sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action' --stat 'calls by ipv
 パケットの式は、キーに使うフィールドも含め、全表で 8 個までです。
 `pkt_len()` 単独の列や `bytes`、引数はこの枠を使いません。
 タグをキーに使える集合は 2 つまでです。
+
+### 値の分布を見る
+
+```bash
+sudo bpf-ninja -i eth0 --stat '(bytes, size=hist(pkt_len())) by ipv4.protocol' 'eth/ipv4'
+```
+
+`hist` には `sum` と同じ式を指定できます。
+表の下に、観測点とキーごとに、件数が 1 以上の区間の累計と差を表示します。
+区間は 0、1、2〜3、4〜7 と続きます。
+符号付きの引数や、引き算や負の定数を含む式で値が負になった場合は、負の件数を別に数えます。
+読めない値は `missing` だけを増やします。
+
+JSON では `form` が `hist` になり、`buckets` 配列の 66 要素に累計と差が入ります。
+添字 0 は値 0、添字 k（1〜64）は 2^(k−1) 以上 2^k 未満、添字 65 は負の値の件数です。
+終了時の全区間の件数の合計は `calls - missing` です。
+
+ヒストグラム 1 列は CPU 1 個、1 行あたり 528 バイトを使います。
+CPU が 128 個、キーが 128 個と `other` なら、観測点あたり約 8.3 MiB です。
+この表で個別に表示するキーは 8 bit のフィールドなら 0〜127、結果コードなら 0〜−127 で、残りは `other` に入ります。
+キーなしで hook を追うと、さらに 1,024 行を予約します。CPU が 128 個なら 1 列あたり約 66 MiB です。
 
 ### パケットの値を合計する
 
@@ -177,7 +198,7 @@ POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS
 
 観測点ごとに、キーの行と `other` の合計を `(all)` に表示します。
 呼び出しが 0 回のキーは省きますが、`other` は 0 回でも表示します。
-名前のない verdict や、観測点あたり 1,024 個の上限を超えたキーは `other` に入ります。
+名前のない verdict や、観測点あたり 1,024 個（ヒストグラムを含む表では 128 個）の上限を超えたキーは `other` に入ります。
 `RMISS` と `NOPKT` は `(all)` にだけ表示します。
 
 ### 結果コードやパケットのフィールドで分ける
@@ -194,7 +215,7 @@ sudo bpf-ninja -i eth0 --stat 'bytes by ipv4.protocol' 'eth/ipv4'
   キーを読めない場合は、呼び出しと合計を `other` に入れます。値が 0 のキーには専用の行があります。
 
 パケットのフィールドをキーにすると、値を置く 8 枠のうち 1 枠を使うため、パケットの式は 7 個までです。
-引数と `bytes` はこの枠を使いません。合計の列は表ごとに 8 個までです。
+引数と `bytes` はこの枠を使いません。値の列は表ごとに 8 個までです。
 
 ### 集合のタグごとに数える
 
@@ -357,7 +378,7 @@ stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow
 ### 値を読む
 
 - `calls`、`no_packet`、`recursion_misses`、follow の 2 つのフィールドは、`total` と `delta` を持つオブジェクトです。最初の読み取りに `delta` はありません。
-- `values` の要素には、同じ 2 つのフィールドのほかに、`name`、`form` (`sum`)、合計した式の `expr` があります。`missing` は値を読めなかった呼び出しの回数で、`pkt_len()` では常に 0 です。
+- `values` の合計の要素には、同じ 2 つのフィールドのほかに、`name`、`form` (`sum`)、合計した式の `expr` があります。`missing` は値を読めなかった呼び出しの回数で、`pkt_len()` では常に 0 です。
 - `skipped` の行には、`slot`、`calls`、`values`、`no_packet`、`recursion_misses` がありません。
 - `status` の行には `status` と `recursion_misses` があります。hook を追った実行では `follow_attached`、`follow_held`、`follow_gaps`、`follow_gap_ms` も付きます。`follow_over_limit` は 0 でないときだけ付きます。
 

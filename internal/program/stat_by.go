@@ -36,6 +36,7 @@ func (k StatKey) words(slot int) [3]uint32 {
 
 type statGrouping struct {
 	packet   codegen.ValueSlots
+	limit    int
 	keyIndex int
 	by       string
 	highTag  bool
@@ -52,7 +53,11 @@ func (plan *attachPlan) statGrouping(spec StatSpec, keyIndex int, targets []atta
 	if spec.By == "" {
 		return nil, nil
 	}
-	g := &statGrouping{by: spec.By, keyIndex: keyIndex, keys: make([]map[StatKey]bool, len(targets))}
+	limit := statKeyLimit
+	if slices.Contains(spec.Forms, "hist") {
+		limit = 128
+	}
+	g := &statGrouping{limit: limit, by: spec.By, keyIndex: keyIndex, keys: make([]map[StatKey]bool, len(targets))}
 	for i := range targets {
 		g.keys[i] = map[StatKey]bool{{Other: true}: true}
 	}
@@ -88,7 +93,9 @@ func (plan *attachPlan) statGrouping(spec StatSpec, keyIndex int, targets []atta
 
 func (g *statGrouping) addFixed(key StatKey) {
 	for _, keys := range g.keys {
-		keys[key] = true
+		if len(keys) <= g.limit {
+			keys[key] = true
+		}
 	}
 }
 
@@ -143,7 +150,7 @@ func (g *statGrouping) configure(spec *ebpf.MapSpec) {
 	for _, keys := range g.keys {
 		n := len(keys)
 		if g.tags != nil {
-			n = statKeyLimit + 1
+			n = g.limit + 1
 		}
 		spec.MaxEntries += uint32(n)
 	}
@@ -213,7 +220,7 @@ func (st *statTable) refreshTags() ([]string, error) {
 	for _, tag := range slices.Sorted(maps.Keys(tags)) {
 		k := StatKey{Value: int64(tag)}
 		for i, keys := range g.keys {
-			if keys[k] || len(keys) > statKeyLimit {
+			if keys[k] || len(keys) > g.limit {
 				continue
 			}
 			if err := st.insert(i, k); err != nil {
@@ -284,7 +291,7 @@ func (g *statGrouping) addSites(stage Stage, targets []attach.Target) error {
 			return err
 		}
 		for _, pc := range stage.StatSites[i] {
-			if len(g.keys[i]) <= statKeyLimit {
+			if len(g.keys[i]) <= g.limit {
 				g.keys[i][StatKey{Value: int64(pc)}] = true
 			}
 		}

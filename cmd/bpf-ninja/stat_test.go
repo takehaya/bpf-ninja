@@ -680,3 +680,42 @@ func TestStatSeparateTables(t *testing.T) {
 		t.Fatalf("tables: %s", s)
 	}
 }
+
+func TestStatHistogramOutput(t *testing.T) {
+	req, err := parseStat("size=hist(pkt_len()) by action")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols := req.columns
+	rows := &statRows{columns: cols, stderr: io.Discard}
+	rows.addLocked(&statRow{state: statNoFollow, funcName: "f"})
+	rows.addLocked(&statRow{state: statNoFollow, funcName: "f", slot: 1})
+	p := newFakeStatProbe(1, 2)
+	rd := statReader{probe: p, rows: rows, now: clock()}
+	var buf bytes.Buffer
+	o := statOutput{columns: cols, by: "action", stdout: &buf, sumProgs: true, number: 1}
+	for n := uint64(1); n <= 2; n++ {
+		b := make([][]uint64, program.HistBuckets)
+		b[64] = []uint64{n, 1}
+		for i := range 2 {
+			p.samples[i] = program.StatSample{Keys: map[program.StatKey]program.StatSample{{Other: true}: {Calls: []uint64{n, 1}, Buckets: [][][]uint64{b}, Columns: [][]uint64{nil}}}}
+		}
+		r, err := rd.read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 1 {
+			continue
+		}
+		if err := o.reading(r); err != nil {
+			t.Fatal(err)
+		}
+		if s := strings.Join(strings.Fields(buf.String()), " "); !strings.Contains(s, "size POINT 1,2 action (all)") || strings.Count(s, "9223372036854775808..18446744073709551615 6 2") != 2 {
+			t.Fatal(s)
+		}
+		line, err := json.Marshal(o.jsonRow(r, r.rows[0]))
+		if err != nil || !strings.Contains(string(line), `"form":"hist","expr":"pkt_len()","buckets":[`) || !strings.Contains(string(line), `"total":3,"delta":1`) {
+			t.Fatalf("%s %v", line, err)
+		}
+	}
+}

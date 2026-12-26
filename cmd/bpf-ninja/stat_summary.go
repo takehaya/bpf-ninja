@@ -18,6 +18,13 @@ func addStatCounts(a, b *statCount) *statCount {
 	if b == nil {
 		return a
 	}
+	if a.Buckets != nil {
+		c := &statCount{Buckets: make([]*statCount, len(a.Buckets))}
+		for i, bucket := range a.Buckets {
+			c.Buckets[i] = addStatCounts(bucket, b.Buckets[i])
+		}
+		return c
+	}
 	c := &statCount{Total: new(big.Int).Add(a.Total, b.Total)}
 	if a.Delta != nil && b.Delta != nil {
 		c.Delta = new(big.Int).Add(a.Delta, b.Delta)

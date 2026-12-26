@@ -1,7 +1,9 @@
 package program
 
 import (
+	"encoding/binary"
 	"errors"
+	"math/bits"
 	"slices"
 	"strings"
 	"sync"
@@ -591,5 +593,70 @@ func TestBpfStatMixedSums(t *testing.T) {
 	s := readStatOrFail(t, p, 0)
 	if !slices.Equal(s.totals(), []uint64{3, 192, ^uint64(16), 150, 4}) || sumCPUs(s.Missing[2]) != 0 || sumCPUs(s.Missing[3]) != 0 {
 		t.Errorf("totals %v missing %v", s.totals(), s.Missing)
+	}
+}
+
+func TestBpfStatHistogram(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
+	spec := StatSpec{Columns: []string{"bytes", "src", "size", "delta", "tag", "length"}, Forms: []string{"sum", "hist", "hist", "hist", "hist", "sum"},
+		Values: []StatValue{statPacketValue(t, 1, "ipv6.src[64:128]"), statPacketValue(t, 3, "pkt_len() - 65"), statPacketValue(t, 4, "vlan.tci")}}
+	p := loadStatOrFail(t, []attach.Target{target}, Stage{Expr: "eth/vlan?/ipv6", Stats: []StatSpec{spec}}, nil)
+	pkt := make([]byte, 64)
+	pkt[12], pkt[13], pkt[14], pkt[19], pkt[20] = 0x86, 0xdd, 0x60, 10, 59
+	values := []uint64{0, 1, ^uint64(0)}
+	for j := range 64 {
+		n := uint64(1) << j
+		values = append(values, n-1, n, n+1)
+	}
+	want := [HistBuckets]uint64{}
+	for _, n := range values {
+		binary.BigEndian.PutUint64(pkt[30:], n)
+		if _, err := target.Program.Run(&ebpf.RunOptions{Data: pkt}); err != nil {
+			t.Fatal(err)
+		}
+		want[bits.Len64(n)]++
+	}
+	s := readStatOrFail(t, p, 0)
+	n := uint64(len(values))
+	if !p.StatTableHasBTF() || sumCPUs(s.Calls) != n || sumCPUs(s.Columns[0]) != 64*n || sumCPUs(s.Columns[5]) != 64*n || sumCPUs(s.Missing[4]) != n {
+		t.Fatalf("totals %v missing %v", s.totals(), s.Missing)
+	}
+	for i, expected := range map[int][HistBuckets]uint64{1: want, 2: {7: n}, 3: {65: n}, 4: {}} {
+		total := sumCPUs(s.Missing[i])
+		for j, count := range expected {
+			got := sumCPUs(s.Buckets[i][j])
+			if got != count {
+				t.Errorf("column %d bucket %d got %d want %d", i, j, got, count)
+			}
+			total += got
+		}
+		if total != n {
+			t.Errorf("column %d buckets and missing %d, calls %d", i, total, n)
+		}
+	}
+}
+
+func TestBpfStatHistogramKeyLimit(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
+	spec := StatSpec{Columns: []string{"length"}, Forms: []string{"hist"}, By: "ipv4.ttl", Field: statPacketValue(t, 0, "ipv4.ttl").Expr}
+	p := loadStatOrFail(t, []attach.Target{target}, Stage{Expr: "eth/ipv4", Stats: []StatSpec{spec}}, nil)
+	if m := p.plan.stat.tables[0].table; m.MaxEntries() != 129 || m.ValueSize() != 536 {
+		t.Fatal(m)
+	}
+	pkt := tcpPacket(0, 123, 443)
+	for _, ttl := range []byte{127, 128, 255} {
+		pkt[22] = ttl
+		if _, err := target.Program.Run(&ebpf.RunOptions{Data: pkt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := readStatOrFail(t, p, 0)
+	for k, n := range map[StatKey]uint64{{Value: 127}: 1, {Other: true}: 2} {
+		row := s.Keys[k]
+		if sumCPUs(row.Calls) != n || sumCPUs(row.Buckets[0][7]) != n {
+			t.Errorf("key %v calls %v", k, row.Calls)
+		}
 	}
 }

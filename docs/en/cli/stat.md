@@ -54,7 +54,7 @@ Quote it so that the shell leaves the parentheses alone.
 | `sum(arg:site)` | The sum of the `site` arguments in a column named `sum_arg_site` |
 | `ports=sum(be16(arg:value->port))` | The sum of the 16-bit ports converted from network byte order |
 
-- One `--stat` makes one table. Put up to eight sums in its parentheses, including `bytes`.
+- One `--stat` makes one table. Put up to eight value columns in its parentheses, including `bytes`.
 - A name consists of letters, digits and `_`, and does not start with a digit.
   `calls`, `bytes` and names that end in `_missing` or `_lost` are reserved.
 - `--interval N` prints the counts every `N` seconds. The default is 1. With 0, bpf-ninja prints them only at the end.
@@ -78,6 +78,28 @@ If any table needs the packet, calls without a packet go to `NOPKT` in every tab
 All tables together can use up to eight packet expressions, counting each packet key.
 Lengths written as `pkt_len()`, `bytes` and arguments use no slots.
 You can group by tags from up to two different sets.
+
+### See the distribution of values
+
+```bash
+sudo bpf-ninja -i eth0 --stat '(bytes, size=hist(pkt_len())) by ipv4.protocol' 'eth/ipv4'
+```
+
+`hist` accepts the same expressions as `sum`.
+Below the table, each point and key has a list of nonempty ranges with totals and changes.
+Zero has its own range, then 1, 2–3, 4–7 and so on.
+Signed arguments and expressions with subtraction or negative literals put negative results in a separate range.
+Unreadable values increment only `missing`.
+
+JSON uses `form: "hist"` and a `buckets` array of 66 counts with totals and changes.
+Index 0 counts zeros. Index k from 1 to 64 counts values from 2^(k−1) up to but excluding 2^k.
+Index 65 counts negatives. The final bucket counts add up to `calls - missing`.
+
+Each histogram needs 528 bytes per possible CPU and row.
+With 128 CPUs, 128 keys and `other`, one column uses about 8.3 MiB per point.
+For a table with a histogram, eight-bit fields keep 0 through 127 and status codes keep 0 through −127.
+Extra keys go to `other`.
+Following hooks without a key reserves another 1,024 rows, about 66 MiB per histogram on 128 CPUs.
 
 ### Sum packet expressions
 
@@ -176,7 +198,7 @@ POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS
 
 For each attached point, `(all)` sums the key rows and `other`.
 Only keys with calls appear, plus `other` even at zero.
-It includes unknown verdicts and keys beyond the limit of 1,024 per point.
+It includes unknown verdicts and keys beyond the limit of 1,024 per point, or 128 for a table with a histogram.
 Only `(all)` carries `RMISS` and `NOPKT`.
 
 ### Group by a result code or a packet field
@@ -193,7 +215,7 @@ sudo bpf-ninja -i eth0 --stat 'bytes by ipv4.protocol' 'eth/ipv4'
   If the key is missing, the call and its sums go to `other`. A zero key has its own row.
 
 A packet key uses one of eight packet value slots, leaving seven for packet expressions.
-Arguments and `bytes` use no packet slots. The limit of eight sums per table still applies.
+Arguments and `bytes` use no packet slots. The limit of eight value columns per table still applies.
 
 ### Group by a set's tag
 
@@ -355,7 +377,7 @@ Every reading prints one `stat` line per row, and the run ends with one `status`
 ### Read the values
 
 - `calls`, `no_packet`, `recursion_misses` and the follow fields are objects with `total` and `delta`. `delta` is missing in the first reading.
-- An element of `values` has the same two fields, and `name`, `form` (`sum`) and `expr`, the summed expression. `missing` counts the calls whose value could not be read; for `pkt_len()` it is always 0.
+- A sum in `values` has the same two fields, and `name`, `form` (`sum`) and `expr`, the summed expression. `missing` counts the calls whose value could not be read; for `pkt_len()` it is always 0.
 - A `skipped` row has no `slot`, `calls`, `values`, `no_packet` or `recursion_misses`.
 - The `status` line has `status` and `recursion_misses`. When the run followed a hook, it also has `follow_attached`, `follow_held`, `follow_gaps` and `follow_gap_ms`. `follow_over_limit` is there only when it is not 0.
 

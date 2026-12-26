@@ -75,6 +75,7 @@ func (r *statRow) followed() bool { return r.follower || r.state == statFollow }
 // change of each CPU is taken modulo 2^64 and added up without a limit, so the
 // total stays right when one CPU's count wraps.
 type statCounter struct {
+	buckets      []statCounter
 	signed       bool
 	last         []uint64
 	total, delta big.Int
@@ -285,8 +286,9 @@ type statRowReading struct {
 // statCount is a total and its change since the reading before, nil without
 // one. Totals can exceed 64 bits.
 type statCount struct {
-	Total *big.Int `json:"total"`
-	Delta *big.Int `json:"delta,omitempty"`
+	Total   *big.Int     `json:"total,omitempty"`
+	Buckets []*statCount `json:"buckets,omitempty"`
+	Delta   *big.Int     `json:"delta,omitempty"`
 }
 
 // statReader reads the rows' counters from the probe.
@@ -399,11 +401,28 @@ func (c *statCounter) count(values []uint64, hasPrev bool) *statCount {
 	return out
 }
 
+func (c *statCounter) histogram(buckets [][]uint64, prev bool) *statCount {
+	if c.buckets == nil {
+		c.buckets = make([]statCounter, len(buckets))
+	}
+	result := &statCount{}
+	for i, b := range buckets {
+		result.Buckets = append(result.Buckets, c.buckets[i].count(b, prev))
+	}
+	return result
+}
+
 func (r *statRow) takeValues(out *statRowReading, sample program.StatSample, hasPrev bool) {
 	out.calls = r.calls.count(sample.Calls, hasPrev)
 	for i := range r.columns {
 		r.columns[i].signed = sample.Signed != nil && sample.Signed[i]
-		out.columns = append(out.columns, r.columns[i].count(sample.Columns[i], hasPrev))
+		var col *statCount
+		if sample.Buckets != nil && sample.Buckets[i] != nil {
+			col = r.columns[i].histogram(sample.Buckets[i], hasPrev)
+		} else {
+			col = r.columns[i].count(sample.Columns[i], hasPrev)
+		}
+		out.columns = append(out.columns, col)
 		var missing []uint64
 		if sample.Missing != nil {
 			missing = sample.Missing[i]
@@ -506,6 +525,7 @@ func (o *statOutput) writeReading(buf *bytes.Buffer, r *statReading) error {
 			writeStatTable(buf, lookupTable(pairs, o.sumProgs))
 		} else {
 			writeStatTable(buf, o.tableRows(r))
+			o.writeHistograms(buf, r)
 		}
 	}
 	return nil
@@ -527,7 +547,9 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 	}
 	head = append(head, "CALLS", "DELTA")
 	for _, c := range o.columns {
-		head = append(head, c.name, "DELTA")
+		if c.form != "hist" {
+			head = append(head, c.name, "DELTA")
+		}
 		if c.canMiss() {
 			head = append(head, c.name+"_missing", "DELTA")
 		}
@@ -550,19 +572,7 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 			cells = append(cells, statKeyLabel(o.by, row.key))
 		}
 		cells = append(cells, row.calls.cells()...)
-		for i, col := range o.columns {
-			var c, miss *statCount
-			if len(row.columns) > 0 {
-				c = row.columns[i]
-				if col.canMiss() {
-					miss = row.missing[i]
-				}
-			}
-			cells = append(cells, c.cells()...)
-			if col.canMiss() {
-				cells = append(cells, miss.cells()...)
-			}
-		}
+		cells = o.appendValues(cells, row)
 		cells = append(cells, row.misses.cells()...)
 		if o.following {
 			cells = append(append(cells, row.followGaps.cells()...), row.followGapMs.cells()[0])
@@ -573,6 +583,67 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 		out = append(out, cells)
 	}
 	return out
+}
+
+func (o *statOutput) appendValues(cells []string, row statGroup) []string {
+	for i, col := range o.columns {
+		var c, miss *statCount
+		if len(row.columns) > 0 {
+			c = row.columns[i]
+			if col.canMiss() {
+				miss = row.missing[i]
+			}
+		}
+		if col.form != "hist" {
+			cells = append(cells, c.cells()...)
+		}
+		if col.canMiss() {
+			cells = append(cells, miss.cells()...)
+		}
+	}
+	return cells
+}
+
+func statBucketName(i int) string {
+	switch i {
+	case 0:
+		return "0"
+	case 1:
+		return "1"
+	case program.HistBuckets - 1:
+		return "negative"
+	default:
+		return fmt.Sprintf("%d..%d", uint64(1)<<(i-1), uint64(1)<<i-1)
+	}
+}
+
+func (o *statOutput) writeHistograms(buf *bytes.Buffer, r *statReading) {
+	for i, col := range o.columns {
+		if col.form != "hist" {
+			continue
+		}
+		for _, row := range tableGroups(r.rows, o.sumProgs) {
+			if len(row.columns) == 0 {
+				continue
+			}
+			fmt.Fprintf(buf, "%s  POINT %s", col.name, statIDs(row.points))
+			if o.by != "" {
+				fmt.Fprintf(buf, "  %s %s", o.by, statKeyLabel(o.by, row.key))
+			}
+			buf.WriteByte('\n')
+			cells := [][]string{{"RANGE", "TOTAL", "DELTA"}}
+			for j, b := range row.columns[i].Buckets {
+				if b.Total.Sign() != 0 {
+					cells = append(cells, append([]string{statBucketName(j)}, b.cells()...))
+				}
+			}
+			if len(cells) == 1 {
+				buf.WriteString("  (empty)\n")
+			} else {
+				writeStatTable(buf, cells)
+			}
+		}
+	}
 }
 
 func statKeyLabel(by string, k *program.StatKey) string {
@@ -688,7 +759,7 @@ func (o *statOutput) jsonRow(r *statReading, row statRowReading) statRowJSON {
 	values := []statValueJSON{}
 	for i, c := range o.columns {
 		missing := *row.missing[i]
-		values = append(values, statValueJSON{Name: c.name, Form: "sum", Expr: c.expr, statCount: *row.columns[i], Missing: missing})
+		values = append(values, statValueJSON{Name: c.name, Form: c.operation(), Expr: c.expr, statCount: *row.columns[i], Missing: missing})
 	}
 	out.Values = &values
 	return out
@@ -781,6 +852,7 @@ func (r *observerRun) stat() error {
 		}
 		spec := program.StatSpec{Columns: t.columnNames(), By: t.by, Field: t.field}
 		for i, c := range t.columns {
+			spec.Forms = append(spec.Forms, c.operation())
 			if c.packet != nil {
 				spec.Values = append(spec.Values, program.StatValue{Column: i, Expr: c.packet})
 			}
@@ -911,9 +983,9 @@ func (req *statRequest) resolveArgs(t attach.Target) (map[int]filter.StatArg, er
 			err = fmt.Errorf("be%d needs %d bytes, got %d", c.be*8, c.be, p.Size)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("func %s (id=%d): --stat sum(%s): %w", t.FuncName, t.ProgID, c.expr, err)
+			return nil, fmt.Errorf("func %s (id=%d): --stat %s(%s): %w", t.FuncName, t.ProgID, c.operation(), c.expr, err)
 		}
-		if p.Size == 8 {
+		if p.Size == 8 && c.operation() == "sum" {
 			fmt.Fprintf(os.Stderr, "warning: stat: prog %d func %s: sum(%s) adds 64-bit values; overflow between readings cannot be detected\n", t.ProgID, t.FuncName, c.expr)
 		}
 		args[i] = filter.StatArg{Param: p, BigEndian: c.be != 0}
