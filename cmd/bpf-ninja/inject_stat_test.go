@@ -445,6 +445,26 @@ func TestInjectStatTableStatus(t *testing.T) {
 	}
 }
 
+func TestStatInventoryLostUpdates(t *testing.T) {
+	c, err := newCounter("h", []string{"lo=min(ipv4.ttl)", "calls"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &counterOwner{counters: []*ownedCounter{c}}
+	p := o.point(c, 42, 0)
+	p.linkID = 11
+	p.readStat = func(int) ([]program.StatSample, error) {
+		return []program.StatSample{
+			{Calls: []uint64{5}, Extremes: map[int]*program.StatExtreme{0: {Form: "min", Value: 3, Valid: true, Lost: []uint64{1}, Negative: []uint64{0}}}},
+			{Calls: []uint64{5}},
+		}, nil
+	}
+	r, err := o.request(follow.StatRequest{Op: "read"})
+	if err != nil || !strings.Contains(rowsOf(r), "h lo=min(ipv4.ttl) 1 5 incomplete") || !strings.Contains(rowsOf(r), "h calls 1 5 counting") || !strings.Contains(r.Diagnostic, "status=incomplete") {
+		t.Errorf("%v %+v", err, r)
+	}
+}
+
 func TestInjectStatTableRequests(t *testing.T) {
 	o := new(counterOwner)
 	// Direct requests must be checked even when they bypass the CLI.

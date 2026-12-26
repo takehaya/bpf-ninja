@@ -226,6 +226,7 @@ func (c *ownedCounter) inventory(r *statReading) []inventoryRow {
 	var list []inventoryRow
 	for i, spec := range c.req.specs() {
 		var total *big.Int
+		tableState := state
 		rows := r.rows
 		if i > 0 {
 			rows = r.more[i-1]
@@ -237,8 +238,11 @@ func (c *ownedCounter) inventory(r *statReading) []inventoryRow {
 				}
 				total.Add(total, row.calls.Total)
 			}
+			if !c.stopped && row.lostUpdates() {
+				tableState = "incomplete"
+			}
 		}
-		list = append(list, inventoryRow{Type: "table", Program: c.rule, Func: c.name, Counter: c.id, Stat: i + 1, Count: c.raw[i], MaxEntries: spec.KeyLimit(), Args: c.args, Filter: c.expr, State: state, Loaded: loaded, Calls: total})
+		list = append(list, inventoryRow{Type: "table", Program: c.rule, Func: c.name, Counter: c.id, Stat: i + 1, Count: c.raw[i], MaxEntries: spec.KeyLimit(), Args: c.args, Filter: c.expr, State: tableState, Loaded: loaded, Calls: total})
 	}
 	return list
 }

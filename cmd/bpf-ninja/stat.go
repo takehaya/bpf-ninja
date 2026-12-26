@@ -329,6 +329,10 @@ type statRowReading struct {
 	followGaps, followGapMs *statCount
 }
 
+func (r statRowReading) lostUpdates() bool {
+	return slices.ContainsFunc(r.columns, func(c *statCount) bool { return c.LostUpdates != nil && c.LostUpdates.Total.Sign() > 0 })
+}
+
 // statCount is a total and its change since the reading before, nil without
 // one. Totals can exceed 64 bits.
 type statCount struct {
@@ -470,9 +474,7 @@ func (s *statRows) collect(out *statReading, rows []*statRow, shown []statRow, s
 			if sample.Keys != nil {
 				keys = r.breakdown(&point, sample.Keys, out.hasPrev)
 			}
-			if slices.ContainsFunc(point.columns, func(c *statCount) bool { return c.LostUpdates != nil && c.LostUpdates.Total.Sign() > 0 }) {
-				s.lostUpdates = true
-			}
+			s.lostUpdates = s.lostUpdates || point.lostUpdates()
 			readings = append(readings, point)
 			readings = append(readings, keys...)
 		}
