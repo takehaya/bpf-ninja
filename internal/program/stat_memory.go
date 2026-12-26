@@ -33,21 +33,46 @@ func statMemory() (total, available uint64, err error) {
 	cg, _ := os.ReadFile("/proc/self/cgroup")
 	for line := range strings.Lines(string(cg)) {
 		if path, ok := strings.CutPrefix(strings.TrimSpace(line), "0::/"); ok {
-			for dir := filepath.Clean("/" + path); ; dir = filepath.Dir(dir) {
-				base := filepath.Join("/sys/fs/cgroup", dir)
-				if limit, ok := memoryBytes(base, "memory.max"); ok {
-					total = min(total, limit)
-					if used, ok := memoryBytes(base, "memory.current"); ok {
-						available = min(available, limit-min(used, limit))
-					}
-				}
-				if dir == "/" {
-					break
-				}
-			}
+			total, available = cgroupMemory("/sys/fs/cgroup", path, total, available)
 		}
 	}
 	return total, available, nil
+}
+
+// Apply the limit of every cgroup from path up to the root. The kernel can
+// drop the file cache charged to a cgroup, so subtract it from the usage.
+func cgroupMemory(root, path string, total, available uint64) (uint64, uint64) {
+	for dir := filepath.Clean("/" + path); ; dir = filepath.Dir(dir) {
+		base := filepath.Join(root, dir)
+		if limit, ok := memoryBytes(base, "memory.max"); ok {
+			total, available = min(total, limit), min(available, limit)
+			if used, ok := memoryBytes(base, "memory.current"); ok {
+				used -= min(used, fileCache(base))
+				available = min(available, limit-min(used, limit))
+			}
+		}
+		if dir == "/" {
+			return total, available
+		}
+	}
+}
+
+// Count only pages on the file LRU lists. The larger "file" value includes
+// tmpfs, which cannot be dropped. An unreadable value counts as no cache.
+func fileCache(dir string) uint64 {
+	var cache uint64
+	stat, _ := os.ReadFile(filepath.Join(dir, "memory.stat"))
+	for line := range strings.Lines(string(stat)) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if name == "inactive_file" || name == "active_file" {
+			n, err := strconv.ParseUint(value, 10, 64)
+			if err != nil {
+				return 0
+			}
+			cache += n
+		}
+	}
+	return cache
 }
 
 func memoryBytes(dir, name string) (uint64, bool) {
