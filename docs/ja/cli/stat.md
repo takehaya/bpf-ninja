@@ -101,6 +101,49 @@ static な関数の呼び出しでコンテキストを読み取れなかった�
 observer が動いている間は、表の数を同じ瞬間に読めません。そのため、`CALLS` と `bytes` は処理中の呼び出しの分だけずれることがあります。
 最後の表は observer を外してから読むので、正確な値になります。
 
+`--sum-progs` を付けると、同名の関数の行をプログラムをまたいで足します。
+観測点の番号とプログラム ID を並べ、状態はいちばん悪いものを表示します。
+`skipped*` は合計に入らなかった観測点があるという意味です。
+lookup の行は hook 名の組が同じときだけ足します。
+JSON の行はプログラムごとに分かれたままです。
+
+## map の lookup の hit 率を調べる
+
+`--lookup-stats MAP` は、[inject-run](../inject-run.md) がその map に追加した hit と miss の hook を選びます。
+`--func ninja_sessions --func ninja_sessions_miss --stat calls` を次のように書き換えると、プログラムごとの hit 率も分かります。
+
+```bash
+sudo bpf-ninja -p 42 --lookup-stats sessions
+```
+
+```
+POINT  PROG  MAP       STATE   HIT  DELTA  MISS  DELTA    HIT%   DELTA
+1,2    42    sessions  follow   90      3    10      1  90.00%  75.00%
+```
+
+hit 率は、条件に一致した呼び出しの `HIT / (HIT + MISS)` です。
+最後の列は前回の読み取りからの分だけで計算します。
+呼び出しがないときや片方の hook がないとき、割合は `-` になります。
+片方しかないときも、その回数は表示し、もう片方を `-` にします。
+両方を観測するには rule の `ops` に `lookup:any` を指定します。
+
+- 状態は 2 つのうち悪い方を表示します。
+  カーネルが呼び出しを飛ばしたり、追従に欠けがあったりすると割合が偏りうるため、割合の後ろに `*` が付きます。
+- 独自の名前を使う場合や名前が重なる場合は、同じロード時の `--hooks-json hooks.json` を渡します。
+  省略すると、既定の名前と生成した hook の引数を調べます。
+  reload 後も選んだ名前の hook を追います。
+- generic や dispatch の共通の hook では hit と miss を分けられません。
+  `--func HOOK --stat calls` に `--arg-filter 'value!=null'` と `--arg-filter 'value==null'` を付けて別々に実行します。
+  ほかの map や操作の呼び出しもこの hook に来ることがあります。
+- フィルタと間隔は `--stat` と同じように指定できます。
+  `--func`、`--site`、`--stat`、`-w` とは併用できません。
+
+`--json` では各観測点の `stat` 行に加えて、プログラムごとに `lookup` 行を出します。
+map 名、観測点の番号と、`hit`、`miss`、`hit_rate` の累計と前回からの分が入ります。
+割合は 0 から 1 までの値です。
+分からない回数や累計の割合は `null` で、区間の割合が分からないときは `delta` がありません。
+`incomplete` は呼び出しの取りこぼしや追従の欠けを示します。
+
 ## reload 後のプログラムを数える
 
 `STATE` は、その行が何を数えているかを表します。
