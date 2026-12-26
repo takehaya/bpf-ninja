@@ -26,8 +26,11 @@ type siteHooksProg struct {
 	Hooks  []struct {
 		Name      string `json:"name"`
 		Kind      string `json:"kind"`
+		Map       string `json:"map"`
+		When      string `json:"when"`
 		SiteParam bool   `json:"site_param"`
 		Sites     []struct {
+			Map   string `json:"map"`
 			PC    uint32 `json:"pc"`
 			Label string `json:"label"`
 			Kind  string `json:"kind"`
@@ -42,7 +45,7 @@ type siteHooksProg struct {
 func resolveSite(data []byte, path string, progID uint32, tag, site string) ([]string, uint32, error) {
 	prog, err := siteHooksProgram(data, path, progID, tag)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("--site: %w", err)
 	}
 	ref := parseSiteRef(site)
 	hooks, pc, err := ref.hooks(prog)
@@ -72,25 +75,25 @@ func resolveSite(data []byte, path string, progID uint32, tag, site string) ([]s
 func siteHooksProgram(data []byte, path string, progID uint32, tag string) (siteHooksProg, error) {
 	var file siteHooksFile
 	if err := json.Unmarshal(data, &file); err != nil {
-		return siteHooksProg{}, fmt.Errorf("--site: %s: %w", path, err)
+		return siteHooksProg{}, fmt.Errorf("%s: %w", path, err)
 	}
 	// Version 3 records site_param; an older file has no such field, so it
 	// would refuse every hook as one without a site parameter.
 	if file.Version < hooksJSONVersion {
-		return siteHooksProg{}, fmt.Errorf("--site: %s is a version %d hooks file, written by an older build without site_param; write it again with this build's inject-run --hooks-json", path, file.Version)
+		return siteHooksProg{}, fmt.Errorf("%s is a version %d hooks file, written by an older build without site_param; write it again with this build's inject-run --hooks-json", path, file.Version)
 	}
 	if file.Version > hooksJSONVersion {
-		return siteHooksProg{}, fmt.Errorf("--site: %s: unsupported version %d", path, file.Version)
+		return siteHooksProg{}, fmt.Errorf("%s: unsupported version %d", path, file.Version)
 	}
 	i := slices.IndexFunc(file.Programs, func(p siteHooksProg) bool {
 		return p.ProgID == progID
 	})
 	if i < 0 {
-		return siteHooksProg{}, fmt.Errorf("--site: %s has no program with prog_id %d", path, progID)
+		return siteHooksProg{}, fmt.Errorf("%s has no program with prog_id %d", path, progID)
 	}
 	prog := file.Programs[i]
 	if prog.Tag != tag {
-		return siteHooksProg{}, fmt.Errorf("--site: %s lists prog_id %d with tag %s but the loaded program has tag %s; the file is from another load", path, progID, prog.Tag, tag)
+		return siteHooksProg{}, fmt.Errorf("%s lists prog_id %d with tag %s but the loaded program has tag %s; the file is from another load", path, progID, prog.Tag, tag)
 	}
 	return prog, nil
 }
@@ -165,10 +168,10 @@ func siteCopies(prog siteHooksProg, site string) []string {
 func expandSite(cmd *cli.Command, infos []*attach.ProgInfo) error {
 	site, path := cmd.String("site"), cmd.String("hooks-json")
 	switch {
-	case site == "" && path == "":
+	case cmd.IsSet("lookup-stats"), site == "" && path == "":
 		return nil
 	case site == "":
-		return fmt.Errorf("--hooks-json needs --site")
+		return fmt.Errorf("--hooks-json needs --site or --lookup-stats")
 	case path == "":
 		return fmt.Errorf("--site needs --hooks-json, the file inject-run --hooks-json wrote")
 	case len(cmd.IntSlice("prog-id")) != 1 || len(infos) != 1:

@@ -9,7 +9,6 @@ import (
 	"math/big"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -364,10 +363,14 @@ type statOutput struct {
 	// follow gaps.
 	following bool
 	tables    int
+	sumProgs  bool
+	lookup    *lookupStats
+	warned    map[uint32]string
 }
 
 func (o *statOutput) reading(r *statReading) error {
 	var buf bytes.Buffer
+	pairs := o.lookups(r)
 	if o.json {
 		enc := json.NewEncoder(&buf)
 		enc.SetEscapeHTML(false)
@@ -376,11 +379,20 @@ func (o *statOutput) reading(r *statReading) error {
 				return err
 			}
 		}
+		for _, p := range pairs {
+			if err := enc.Encode(p); err != nil {
+				return err
+			}
+		}
 	} else {
 		if o.tables++; o.tables > 1 {
 			buf.WriteByte('\n')
 		}
-		writeStatTable(&buf, o.tableRows(r))
+		if o.lookup != nil {
+			writeStatTable(&buf, lookupTable(pairs, o.sumProgs))
+		} else {
+			writeStatTable(&buf, o.tableRows(r))
+		}
 	}
 	_, err := o.stdout.Write(buf.Bytes())
 	return err
@@ -408,12 +420,16 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 		head = append(head, "NOPKT", "DELTA")
 	}
 	out := [][]string{head}
-	for _, row := range r.rows {
-		cells := []string{strconv.Itoa(row.point), strconv.FormatUint(uint64(row.progID), 10), row.funcName, row.state}
+	for _, row := range tableGroups(r.rows, o.sumProgs) {
+		state := row.state
+		if o.sumProgs && state == statSkipped {
+			state += "*"
+		}
+		cells := []string{statIDs(row.points), statIDs(row.progs), row.funcName, state}
 		cells = append(cells, row.calls.cells()...)
 		for i := range o.columns {
 			var c *statCount
-			if row.columns != nil {
+			if len(row.columns) > 0 {
 				c = row.columns[i]
 			}
 			cells = append(cells, c.cells()...)
@@ -624,7 +640,7 @@ func (r *observerRun) stat() error {
 	if info := r.infos[0]; info.IfaceName != "" {
 		reader.replaced = interfaceReplaced(info.IfaceName, info.ProgID, os.Stderr)
 	}
-	out := &statOutput{stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: req.columns, following: following != nil}
+	out := &statOutput{stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: req.columns, following: following != nil, lookup: req.lookup, sumProgs: cmd.Bool("sum-progs")}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(stop)

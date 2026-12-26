@@ -336,8 +336,8 @@ func validateListingFlags(cmd *cli.Command) error {
 	// capture run it would silently do nothing while pcap still streamed to
 	// stdout. Reject it early so a JSON-consuming pipeline fails loudly
 	// instead.
-	if cmd.Bool("json") && !cmd.Bool("list-progs") && !cmd.Bool("list-funcs") && !cmd.Bool("list-params") && len(cmd.StringSlice("stat")) == 0 {
-		return fmt.Errorf("--json only applies to --list-progs / --list-funcs / --list-params / --stat")
+	if cmd.Bool("json") && !cmd.Bool("list-progs") && !cmd.Bool("list-funcs") && !cmd.Bool("list-params") && len(cmd.StringSlice("stat")) == 0 && !cmd.IsSet("lookup-stats") {
+		return fmt.Errorf("--json only applies to --list-progs / --list-funcs / --list-params / --stat / --lookup-stats")
 	}
 
 	if cmd.Bool("list-maps") && !cmd.Bool("list-progs") {

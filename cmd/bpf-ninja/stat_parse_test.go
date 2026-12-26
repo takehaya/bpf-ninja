@@ -87,6 +87,12 @@ func TestStatFlagChecks(t *testing.T) {
 		want string
 	}{
 		{[]string{"--stat", "calls"}, noTarget},
+		{[]string{"--lookup-stats", "pols", "--json", "--sum-progs", "--interval", "2"}, noTarget},
+		{[]string{"--lookup-stats", "pols", "--func", "a"}, "cannot be combined with --func"},
+		{[]string{"--lookup-stats", "pols", "--site", "a"}, "cannot be combined with --site"},
+		{[]string{"--lookup-stats", "pols", "--stat", "calls"}, "cannot be combined with --stat"},
+		{[]string{"--lookup-stats", "pols", "-w", "x"}, "cannot be combined with --write"},
+		{[]string{"--sum-progs"}, "--sum-progs needs"},
 		{[]string{"--stat", "(calls, bytes)", "--interval", "0", "--json"}, noTarget},
 		{[]string{"--stat", "bytes", "--mode", "exit", "eth/ipv4/tcp where action == XDP_DROP"}, noTarget},
 		{[]string{"--interval", "2"}, "--interval needs --stat"},

@@ -74,7 +74,7 @@ var docsLanguages = []docsLanguage{
 			"この文書を含むソースのコマンド定義と urfave/cli の help から生成しています。\n" +
 			"説明文は CLI と共通の英語です。各 flag の使い方は、[ドキュメントの入口](../../README.md)から目的のページへ進んで確認してください。\n\n" +
 			"表の必須列は flag metadata の Required を示します。\nAction 内の入力検査は表に含まれません。\n" +
-			"複数値列は slice/map flag が複数の値を受け付けるかを示します。\nmode などの組合せ条件は、各コマンドのページを確認してください。\n" +
+			"複数値列は slice/map flag が複数の値を受け付けるかを示します。\nmode などの組合せ条件は、各コマンドのページを確認してください。\n\n" +
 			"各表には、そのコマンドの公開 flag を記載します。\nhelp ブロックには、継承した flag を含む実際の help 出力を記録します。\n" +
 			"非表示の flag と completion command は一覧の対象外です。\n組込みの `help [command]` / `--help` も利用できます。\n\n",
 		flagTableHead: "| Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |\n",
@@ -90,7 +90,7 @@ var docsLanguages = []docsLanguage{
 			"It is generated from the command definitions and the urfave/cli help of the source tree that contains it.\n" +
 			"The descriptions are the English text the CLI prints. To learn how to use a flag, start at the [documentation home](../../README.md) and go to the page for your task.\n\n" +
 			"The Required column shows the Required setting in the flag metadata.\nChecks that a command makes on its input when it runs are not shown.\n" +
-			"The Multiple column shows whether a slice or map flag accepts more than one value.\nFor the flags that a mode or another flag requires, see the page of each command.\n" +
+			"The Multiple column shows whether a slice or map flag accepts more than one value.\nFor the flags that a mode or another flag requires, see the page of each command.\n\n" +
 			"Each table lists the public flags of its command.\nThe help block shows the actual help output, including inherited flags.\n" +
 			"Hidden flags and the completion command are not listed.\nThe built-in `help [command]` and `--help` are available as well.\n\n",
 		flagTableHead: "| Flag / aliases | Type | Default shown | Required | Multiple | Environment variables |\n",

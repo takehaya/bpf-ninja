@@ -22,6 +22,7 @@ type statColumn struct {
 // statRequest is what --stat and --interval ask for.
 type statRequest struct {
 	columns []statColumn
+	lookup  *lookupStats
 	// interval is the time between two readings; 0 reads only at the end.
 	interval time.Duration
 }
@@ -45,9 +46,26 @@ var statRefusedFlags = []string{"write", "count", "emit", "record", "snaplen", "
 // combined with them. It returns nil without --stat.
 func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	stats := cmd.StringSlice("stat")
+	var lookup *lookupStats
+	if cmd.IsSet("lookup-stats") {
+		name := cmd.String("lookup-stats")
+		if strings.TrimSpace(name) == "" {
+			return nil, fmt.Errorf("--lookup-stats needs a map name")
+		}
+		for _, flag := range []string{"func", "site", "stat", "write"} {
+			if cmd.IsSet(flag) {
+				return nil, fmt.Errorf("--lookup-stats cannot be combined with --%s", flag)
+			}
+		}
+		lookup = &lookupStats{name: name, roles: map[string]string{}}
+		stats = []string{"calls"}
+	}
 	if len(stats) == 0 {
+		if cmd.Bool("sum-progs") {
+			return nil, fmt.Errorf("--sum-progs needs --stat or --lookup-stats")
+		}
 		if cmd.IsSet("interval") {
-			return nil, fmt.Errorf("--interval needs --stat")
+			return nil, fmt.Errorf("--interval needs --stat or --lookup-stats")
 		}
 		return nil, nil
 	}
@@ -76,7 +94,7 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("--stat %q: %w", stats[0], err)
 	}
-	return &statRequest{columns: columns, interval: time.Duration(interval) * time.Second}, nil
+	return &statRequest{lookup: lookup, columns: columns, interval: time.Duration(interval) * time.Second}, nil
 }
 
 // hasCaptureClause reports whether a DSL filter has a capture clause. A filter

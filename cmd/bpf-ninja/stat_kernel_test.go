@@ -18,6 +18,7 @@ import (
 	"github.com/vishvananda/netlink"
 
 	"github.com/takehaya/bpf-ninja/internal/testutil"
+	"github.com/takehaya/bpf-ninja/pkg/inject"
 )
 
 const statTargetSource = `
@@ -48,6 +49,8 @@ type statLine struct {
 	Type, State, Status string
 	ProgID              uint32 `json:"prog_id"`
 	Calls               struct{ Total uint64 }
+	Hit, Miss           *statCount
+	Rate                lookupRate `json:"hit_rate"`
 	Values              []struct{ Total uint64 }
 }
 
@@ -187,5 +190,26 @@ func TestBpfStatInterfaceReplacedCLI(t *testing.T) {
 	}
 	if status.Status != "incomplete" {
 		t.Errorf("status %q, want incomplete; stderr:\n%s", status.Status, stderr)
+	}
+}
+
+// Exercise both sides of a real injected lookup, including the JSON
+// point rows that remain available with --sum-progs.
+func TestBpfStatLookupCLI(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	if err := rlimit.RemoveMemlock(); err != nil {
+		t.Fatal(err)
+	}
+	prog, id, _ := loadLookupGeneration(t, 1, "ninja", inject.LookupAny)
+	row, status, stderr := runStat(t, func(next func() statLine) {
+		a, b, p := next(), next(), next()
+		if a.Type != "stat" || b.Type != "stat" || p.Type != "lookup" || p.Rate.Total != nil {
+			t.Errorf("first reading: %+v %+v %+v", a, b, p)
+			return
+		}
+		sendPolicies(t, prog, 1, 2, 3, 4, 5)
+	}, "--lookup-stats", "pols", "--sum-progs", "--no-follow", "-p", fmt.Sprint(id))
+	if row.Type != "lookup" || row.ProgID != id || row.Hit == nil || row.Miss == nil || row.Hit.Total.String() != "3" || row.Miss.Total.String() != "2" || row.Rate.Total == nil || *row.Rate.Total != 0.6 || status.Status != "complete" {
+		t.Errorf("last reading: %+v %+v, %s", row, status, stderr)
 	}
 }
