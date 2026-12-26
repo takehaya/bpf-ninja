@@ -1,6 +1,7 @@
 package program
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -99,11 +100,22 @@ func tailCallAttachBugIn(major, minor, patch int, ok bool) bool {
 	}
 }
 
-// performsTailCall reports whether prog can reach a bpf_tail_call. It
-// reads the translated instructions when the kernel exposes them
-// (subprograms included) and otherwise falls back to "holds a
-// PROG_ARRAY", the map a tail call needs. Errors read as "no": the
-// guard must not turn a permission problem into a refused capture.
+// performsTailCall reports whether the kernel treats prog as a program that
+// tail-calls. It looks for a bpf_tail_call in the translated instructions
+// (subprograms included) and, when it finds none or the kernel hides the
+// instructions (kptr_restrict and friends), for a PROG_ARRAY, the map a
+// tail call needs. The map counts after a clean scan too: the verifier
+// marks a program as tail-calling before it removes dead code, so a tail
+// call behind a switch that is off is gone from the instructions while
+// the program is still treated as tail-calling. A program that holds a
+// prog array without calling into it is therefore counted as well.
+//
+// It misses a program whose loader also replaced the load of the unused
+// prog array: that program holds no PROG_ARRAY, and program info does not
+// expose the kernel's flag.
+//
+// Errors read as "no": the guard must not turn a permission problem into
+// a refused capture.
 func performsTailCall(prog *ebpf.Program) bool {
 	info, err := prog.Info()
 	if err != nil {
@@ -115,11 +127,7 @@ func performsTailCall(prog *ebpf.Program) bool {
 				return true
 			}
 		}
-		return false
 	}
-	// kptr_restrict and friends hide the instructions; fall back to the
-	// map, which over-refuses a program that holds a prog array without
-	// ever calling into it.
 	ids, ok := info.MapIDs()
 	if !ok {
 		return false
@@ -153,18 +161,32 @@ func checkGatedTailCallTarget(prog *ebpf.Program, funcName string) error {
 // t's program performs tail calls and t's function already has a tracing
 // link. An attach to such a function fails once it holds a fexit; the rule
 // is coarser and refuses any link, whatever its kind. Every link on the
-// function counts, this capture's own included (the same function given
-// twice); links on other functions of the program do not. attachTarget
-// calls it once per target, before the target's first observer, so the
-// target's own observers never count.
+// function counts, this capture's own included (a follower attached twice
+// to one function); links on other functions of the program do not.
+// attachTarget calls it once per target, before the target's first
+// observer, so the target's own observers never count. It returns the
+// reason for attachTarget with the error.
 //
-// The check cannot stop another tool from attaching to the function after
-// it, or after this capture's fexit is in place; that attach then fails as
+// A freplace link is a tracing link too. When the extension check refuses
+// the function, its error ("replaced by EXT program ...") is returned with
+// the reason that check has on other kernels, so the advice stays to
+// target the extension rather than to detach it.
+//
+// The check cannot stop another tool, or a second bpf-ninja capture
+// started at the same time, from attaching to the function after it, or
+// after this capture's fexit is in place; that attach then fails as
 // described above, and bpf-ninja cannot prevent it.
-func (p *Probe) checkTracedTailCallTarget(t attach.Target) error {
-	return tracedTailCallDecision(t.FuncName, kernelHasTailCallAttachBug(),
+func (p *Probe) checkTracedTailCallTarget(t attach.Target) (string, error) {
+	err := tracedTailCallDecision(t.FuncName, kernelHasTailCallAttachBug(),
 		func() bool { return performsTailCall(t.Program) },
 		func() (int, error) { return p.funcTracingLinks(t) })
+	if err == nil {
+		return "", nil
+	}
+	if extErr := p.extensionGuard.Check(t.Program, t.FuncName, t.AllowDispatcherSlot); extErr != nil {
+		return attach.TargetObserverLoadFailed, extErr
+	}
+	return attach.TargetTailCallGuardRefused, err
 }
 
 // tracedTailCallDecision is checkTracedTailCallTarget's decision, split out
@@ -179,7 +201,7 @@ func tracedTailCallDecision(funcName string, affected bool, tailCalls func() boo
 	switch {
 	case err != nil:
 		return fmt.Errorf("%s is in a program that performs tail calls, and the tracing links on it cannot be read (%w); %s. "+
-			"Use a kernel that carries the fix", funcName, err, risk)
+			"Run the command again, or use a kernel that carries the fix", funcName, err, risk)
 	case n > 0:
 		return fmt.Errorf("%s is in a program that performs tail calls, and another tracing program is already attached to it (%d tracing link(s)); %s. "+
 			"Detach the other tracer, or use a kernel that carries the fix", funcName, n, risk)
@@ -209,4 +231,17 @@ func (p *Probe) funcTracingLinks(t attach.Target) (int, error) {
 		return 0, err
 	}
 	return tracingLinksOn(uint32(id), btfID)
+}
+
+// tailCallBusyHint adds to an fentry/fexit attach error what EBUSY usually
+// means on a kernel with CVE-2026-92485 for a program that performs tail
+// calls: the function's trampoline was left broken by an earlier failed
+// attach. Split out so it can be checked without the kernel; tailCalls runs
+// only for an EBUSY on an affected kernel.
+func tailCallBusyHint(err error, affected bool, tailCalls func() bool) error {
+	if !errors.Is(err, unix.EBUSY) || !affected || !tailCalls() {
+		return err
+	}
+	return fmt.Errorf("%w (on this kernel this usually means an earlier attach to this function failed and left its trampoline broken, CVE-2026-92485; "+
+		"running the target can then crash the machine, and a reboot clears it)", err)
 }

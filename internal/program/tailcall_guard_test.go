@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/testutil"
 )
 
@@ -136,8 +137,43 @@ func TestTracedTailCallDecision(t *testing.T) {
 		}
 	}
 	err = tracedTailCallDecision("fn", true, tailCalls, func() (int, error) { return 0, unix.EAGAIN })
-	if err == nil || !errors.Is(err, unix.EAGAIN) || !strings.Contains(err.Error(), "CVE-2026-92485") {
-		t.Errorf("scan error: err = %v, want a refusal that wraps EAGAIN", err)
+	if err == nil || !errors.Is(err, unix.EAGAIN) || !strings.Contains(err.Error(), "CVE-2026-92485") ||
+		!strings.Contains(err.Error(), "Run the command again, or use a kernel that carries the fix") {
+		t.Errorf("scan error: err = %v, want a refusal that wraps EAGAIN and offers a retry", err)
+	}
+}
+
+// TestTailCallBusyHint pins when an attach error gets the broken-trampoline
+// hint: only for EBUSY, on an affected kernel, for a program that performs
+// tail calls. The tail-call test runs only when the other two hold.
+func TestTailCallBusyHint(t *testing.T) {
+	busy := fmt.Errorf("create tracing link: %w", unix.EBUSY)
+	unused := func(what string) func() bool {
+		return func() bool { t.Errorf("%s: tail calls read", what); return true }
+	}
+	for _, tc := range []struct {
+		name      string
+		err       error
+		affected  bool
+		tailCalls func() bool
+	}{
+		{"another errno", fmt.Errorf("create tracing link: %w", unix.EINVAL), true, unused("another errno")},
+		{"out of window", busy, false, unused("out of window")},
+		{"no tail call", busy, true, func() bool { return false }},
+	} {
+		if got := tailCallBusyHint(tc.err, tc.affected, tc.tailCalls); got != tc.err {
+			t.Errorf("%s: err = %v, want it unchanged", tc.name, got)
+		}
+	}
+	got := tailCallBusyHint(busy, true, func() bool { return true })
+	if !errors.Is(got, unix.EBUSY) {
+		t.Errorf("hint dropped the errno: %v", got)
+	}
+	for _, want := range []string{"device or resource busy", "earlier attach to this function failed", "trampoline broken",
+		"CVE-2026-92485", "crash the machine", "a reboot clears it"} {
+		if !strings.Contains(got.Error(), want) {
+			t.Errorf("hint %q does not mention %q", got, want)
+		}
 	}
 }
 
@@ -266,29 +302,162 @@ func (tg tailCallHookTarget) attachObserver(t *testing.T, funcName string, exit 
 	t.Cleanup(func() { _ = l.Close(); _ = prog.Close() })
 }
 
+// guardProbe is a probe with nothing attached, for calling the guard
+// directly.
+func guardProbe(t *testing.T) *Probe {
+	t.Helper()
+	guard, err := attach.NewExtensionGuard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Probe{extensionGuard: guard}
+}
+
+// requireGuardRefuses stops the test, before any capture attaches, when
+// the guard would let a capture attach to funcName.
+func (tg tailCallHookTarget) requireGuardRefuses(t *testing.T, funcName string) {
+	t.Helper()
+	if _, err := guardProbe(t).checkTracedTailCallTarget(tg.target(funcName)); err == nil {
+		t.Fatalf("the guard lets a capture attach to %s, a traced function of a tail-calling program; stopping before that attach", funcName)
+	}
+}
+
+// otherObserverExit is the kind of the other tool's observer that the
+// capture tests attach before they capture on the same function. In the
+// CVE-2026-92485 window it is an fentry, so a capture that the guard should
+// refuse, and that still attaches because the guard call or the companion
+// order regressed, makes only attaches after an fentry.
+func otherObserverExit() bool { return !kernelHasTailCallAttachBug() }
+
+func observerKind(exit bool) string {
+	if exit {
+		return "fexit"
+	}
+	return "fentry"
+}
+
+// observerNames lists the names of probe's observers in attach order.
+func observerNames(t *testing.T, probe *Probe) []string {
+	t.Helper()
+	var names []string
+	for _, pr := range probe.progs {
+		info, err := pr.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, info.Name)
+	}
+	return names
+}
+
+// requireCompanionFirst stops the test unless a flow-dissector --mode exit
+// capture attaches its companion fentry before its fexit. It checks on a
+// program without a tail call, where either order attaches safely, before
+// the test captures on a tail-calling one.
+func requireCompanionFirst(t *testing.T) {
+	t.Helper()
+	plain := loadDummyFlowDissector(t, "tcg_fd_plain", 0)
+	probe, err := LoadMultiPoint([]attach.Target{{Program: plain, FuncName: "tcg_fd_plain", Type: ebpf.FlowDissector}},
+		[]Stage{{IsFexit: true}}, nil, true, nil, EmitBoth)
+	if err != nil {
+		t.Fatalf("flow-dissector exit capture on a program without a tail call: %v", err)
+	}
+	defer func() { _ = probe.Close() }()
+	if names := observerNames(t, probe); !slices.Equal(names, []string{"bpf_ninja_nhoff", "bpf_ninja_exit"}) {
+		t.Fatalf("observers in attach order = %v, want the companion fentry first; stopping before a tail-calling target", names)
+	}
+}
+
+// loadDeadTailCallXDP loads an XDP program whose only tail call sits behind
+// a switch that is off in a frozen read-only map, which is what a
+// `const volatile` switch in .rodata compiles to. The verifier removes the
+// call as dead code.
+func loadDeadTailCallXDP(t *testing.T) *ebpf.Program {
+	t.Helper()
+	testutil.SkipIfNotRoot(t)
+	jmp, err := ebpf.NewMap(&ebpf.MapSpec{Name: "tcg_dead_jmp", Type: ebpf.ProgramArray, KeySize: 4, ValueSize: 4, MaxEntries: 1})
+	if err != nil {
+		t.Fatalf("prog array: %v", err)
+	}
+	t.Cleanup(func() { _ = jmp.Close() })
+	ro, err := ebpf.NewMap(&ebpf.MapSpec{Name: "tcg_dead_ro", Type: ebpf.Array, KeySize: 4, ValueSize: 4, MaxEntries: 1, Flags: unix.BPF_F_RDONLY_PROG})
+	if err != nil {
+		t.Fatalf("switch map: %v", err)
+	}
+	t.Cleanup(func() { _ = ro.Close() })
+	if err := ro.Put(uint32(0), uint32(0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ro.Freeze(); err != nil {
+		t.Fatal(err)
+	}
+	fn := &btf.Func{Name: "tcg_dead_main", Linkage: btf.GlobalFunc, Type: &btf.FuncProto{
+		Return: &btf.Int{Name: "int", Size: 4, Encoding: btf.Signed},
+		Params: []btf.FuncParam{{Name: "ctx", Type: &btf.Pointer{Target: &btf.Struct{Name: "xdp_md", Size: 24}}}},
+	}}
+	insns := asm.Instructions{
+		btf.WithFuncMetadata(asm.Mov.Reg(asm.R6, asm.R1).WithSymbol(fn.Name), fn),
+		asm.LoadMapValue(asm.R1, ro.FD(), 0),
+		asm.LoadMem(asm.R1, asm.R1, 0, asm.Word),
+		asm.JEq.Imm(asm.R1, 0, "off"),
+		asm.Mov.Reg(asm.R1, asm.R6),
+		asm.LoadMapPtr(asm.R2, jmp.FD()),
+		asm.Mov.Imm(asm.R3, 0),
+		asm.FnTailCall.Call(),
+		asm.Mov.Imm(asm.R0, 2).WithSymbol("off"),
+		asm.Return(),
+	}
+	prog, err := ebpf.NewProgram(&ebpf.ProgramSpec{Name: fn.Name, Type: ebpf.XDP, License: "GPL", Instructions: insns})
+	if err != nil {
+		t.Fatalf("target: %+v", err)
+	}
+	t.Cleanup(func() { _ = prog.Close() })
+	return prog
+}
+
+// TestBpfPerformsTailCallDeadCall pins performsTailCall on a program whose
+// only tail call the verifier removed as dead code. The kernel marks the
+// program as tail-calling before it removes the call, so the guards must
+// count it: no bpf_tail_call is left in its translated instructions, and
+// performsTailCall still reports it from its prog array. Nothing attaches.
+func TestBpfPerformsTailCallDeadCall(t *testing.T) {
+	prog := loadDeadTailCallXDP(t)
+	info, err := prog.Info()
+	if err != nil {
+		t.Fatal(err)
+	}
+	insns, err := info.Instructions()
+	if err != nil {
+		t.Fatalf("reading the translated instructions: %v", err)
+	}
+	for i := range insns {
+		if insns[i].IsBuiltinCall() && asm.BuiltinFunc(insns[i].Constant) == asm.FnTailCall {
+			t.Fatalf("the verifier kept the tail call at %d, so the fixture does not test a removed call", i)
+		}
+	}
+	if !performsTailCall(prog) {
+		t.Fatal("performsTailCall misses a program whose tail call the verifier removed as dead code")
+	}
+}
+
 // TestBpfFlowDissectorExitTailCall pins the order of a flow-dissector
 // --mode exit capture: its companion fentry goes in before the fexit, the
 // order every kernel accepts on a function of a tail-calling program. It
 // attaches, the target keeps its verdict and every run is captured, and
-// after the capture closes a fresh one attaches to the same function.
+// after the capture closes a fresh one attaches to the same function. The
+// order is checked first on a program without a tail call, and a failed
+// first capture stops the test before it attaches again.
 func TestBpfFlowDissectorExitTailCall(t *testing.T) {
+	requireCompanionFirst(t)
 	tg := loadTailCallHookTarget(t, ebpf.FlowDissector)
 	for round := 1; round <= 2; round++ {
-		t.Run(fmt.Sprintf("capture-%d", round), func(t *testing.T) {
+		ok := t.Run(fmt.Sprintf("capture-%d", round), func(t *testing.T) {
 			probe, err := LoadMultiPoint([]attach.Target{tg.target(tg.hookA)}, []Stage{{IsFexit: true}}, nil, true, nil, EmitBoth)
 			if err != nil {
 				t.Fatalf("flow-dissector exit capture: %v", err)
 			}
 			defer func() { _ = probe.Close() }()
-			var names []string
-			for _, pr := range probe.progs {
-				info, err := pr.Info()
-				if err != nil {
-					t.Fatal(err)
-				}
-				names = append(names, info.Name)
-			}
-			if !slices.Equal(names, []string{"bpf_ninja_nhoff", "bpf_ninja_exit"}) {
+			if names := observerNames(t, probe); !slices.Equal(names, []string{"bpf_ninja_nhoff", "bpf_ninja_exit"}) {
 				t.Fatalf("observers in attach order = %v, want the companion fentry first", names)
 			}
 			if n := tg.links(t, tg.hookA); n != 2 {
@@ -309,41 +478,49 @@ func TestBpfFlowDissectorExitTailCall(t *testing.T) {
 			}
 			tg.run(t)
 		})
+		if !ok {
+			break // the failed capture may have left the function's trampoline broken
+		}
 	}
 }
 
 // TestBpfTailCallTracedFunctionRefused pins the guard on a function of a
 // tail-calling program that another tracer already observes. On a kernel
 // with CVE-2026-92485 the capture refuses that function with
-// attach.TargetTailCallGuardRefused, whatever the other observer's kind,
-// and still attaches to the program's other hook; elsewhere it attaches to
-// both. On an affected kernel the test never makes the attach that fails.
+// attach.TargetTailCallGuardRefused and still attaches to the program's
+// other hook; elsewhere it attaches to both.
+//
+// What keeps an affected kernel safe even if the code regresses: the other
+// observer is an fentry there, so a capture that should be refused makes
+// only attaches after an fentry (measured to work for one more fentry or
+// fexit; the flow-dissector row would add fentry and fexit, safe by
+// inference). The guard is checked directly before each capture, the
+// companion order on a program without a tail call, and both stop the test
+// before it attaches. The guard against a fexit, the shape that fails, is
+// called directly and attaches nothing.
 func TestBpfTailCallTracedFunctionRefused(t *testing.T) {
 	major, minor, patch, _ := kernelVersion()
-	t.Logf("kernel %d.%d.%d, in the CVE-2026-92485 window: %v", major, minor, patch, kernelHasTailCallAttachBug())
+	affected := kernelHasTailCallAttachBug()
+	t.Logf("kernel %d.%d.%d, in the CVE-2026-92485 window: %v", major, minor, patch, affected)
+	otherExit := otherObserverExit()
 	for _, tc := range []struct {
-		name      string
+		capture   string
 		typ       ebpf.ProgramType
-		otherExit bool  // the other observer is a fexit
 		stage     Stage // the capture's one stage
 		perTarget int   // tracing links the capture puts on each function
 	}{
-		{"xdp-exit-after-fexit", ebpf.XDP, true, Stage{IsFexit: true}, 1},
-		{"flow-dissector-exit-after-fexit", ebpf.FlowDissector, true, Stage{IsFexit: true}, 2},
-		{"xdp-entry-after-fentry", ebpf.XDP, false, Stage{}, 1},
+		{"xdp-exit", ebpf.XDP, Stage{IsFexit: true}, 1},
+		{"flow-dissector-exit", ebpf.FlowDissector, Stage{IsFexit: true}, 2},
+		{"xdp-entry", ebpf.XDP, Stage{}, 1},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.capture+"-after-"+observerKind(otherExit), func(t *testing.T) {
+			if tc.typ == ebpf.FlowDissector {
+				requireCompanionFirst(t)
+			}
 			tg := loadTailCallHookTarget(t, tc.typ)
-			tg.attachObserver(t, tg.hookA, tc.otherExit)
-			affected := kernelHasTailCallAttachBug()
+			tg.attachObserver(t, tg.hookA, otherExit)
 			if affected {
-				guard, err := attach.NewExtensionGuard()
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := (&Probe{extensionGuard: guard}).checkTracedTailCallTarget(tg.target(tg.hookA)); err == nil {
-					t.Fatal("the guard lets a capture attach to a traced function of a tail-calling program; stopping before that attach")
-				}
+				tg.requireGuardRefuses(t, tg.hookA)
 			}
 			targets := []attach.Target{tg.target(tg.hookA), tg.target(tg.hookB)}
 			probe, err := LoadMultiPoint(targets, []Stage{tc.stage}, nil, true, nil, EmitBoth)
@@ -357,14 +534,14 @@ func TestBpfTailCallTracedFunctionRefused(t *testing.T) {
 				ds := probe.TargetDiagnostics
 				if len(ds) != 1 || ds[0].FuncName != tg.hookA || ds[0].Reason != attach.TargetTailCallGuardRefused || !ds[0].Skipped ||
 					!strings.Contains(ds[0].Detail, "already attached") {
-					t.Errorf("diagnostics = %+v, want %s refused with %s", ds, tg.hookA, attach.TargetTailCallGuardRefused)
+					t.Fatalf("diagnostics = %+v, want %s refused with %s", ds, tg.hookA, attach.TargetTailCallGuardRefused)
 				}
 			}
 			if !slices.Equal(probe.AttachedTargetIndices, wantAttached) {
-				t.Errorf("attached targets = %v, want %v", probe.AttachedTargetIndices, wantAttached)
+				t.Fatalf("attached targets = %v, want %v", probe.AttachedTargetIndices, wantAttached)
 			}
 			if a, b := tg.links(t, tg.hookA), tg.links(t, tg.hookB); a != wantLinksA || b != tc.perTarget {
-				t.Errorf("tracing links on %s and %s = %d and %d, want %d and %d", tg.hookA, tg.hookB, a, b, wantLinksA, tc.perTarget)
+				t.Fatalf("tracing links on %s and %s = %d and %d, want %d and %d", tg.hookA, tg.hookB, a, b, wantLinksA, tc.perTarget)
 			}
 			tg.run(t)
 			if !affected {
@@ -378,28 +555,35 @@ func TestBpfTailCallTracedFunctionRefused(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tg.hookA) || !strings.Contains(err.Error(), "already attached") ||
 				!strings.Contains(err.Error(), "CVE-2026-92485") {
-				t.Errorf("single-target capture: err = %v, want the tail call guard's refusal", err)
+				t.Fatalf("single-target capture: err = %v, want the tail call guard's refusal", err)
 			}
 		})
 	}
+	t.Run("guard-after-fexit", func(t *testing.T) {
+		tg := loadTailCallHookTarget(t, ebpf.XDP)
+		tg.attachObserver(t, tg.hookA, true)
+		reason, err := guardProbe(t).checkTracedTailCallTarget(tg.target(tg.hookA))
+		switch {
+		case affected && (reason != attach.TargetTailCallGuardRefused || err == nil || !strings.Contains(err.Error(), "already attached")):
+			t.Fatalf("guard on %s after a fexit: reason %q, err %v; want the refusal", tg.hookA, reason, err)
+		case !affected && (reason != "" || err != nil):
+			t.Fatalf("guard on %s after a fexit outside the window: reason %q, err %v; want no refusal", tg.hookA, reason, err)
+		}
+	})
 }
 
 // TestBpfArgEchoTailCallTracedFunctionRefused pins the same guard on
 // --arg-echo, which attaches outside the capture path: on a kernel with
 // CVE-2026-92485 it refuses a function of a tail-calling program that
-// another tracer already observes, and elsewhere it attaches.
+// another tracer already observes, and elsewhere it attaches. As in
+// TestBpfTailCallTracedFunctionRefused, the other observer is an fentry in
+// the window, and the guard is checked directly first.
 func TestBpfArgEchoTailCallTracedFunctionRefused(t *testing.T) {
 	tg := loadTailCallHookTarget(t, ebpf.XDP)
-	tg.attachObserver(t, tg.hookA, true)
+	tg.attachObserver(t, tg.hookA, otherObserverExit())
 	affected := kernelHasTailCallAttachBug()
 	if affected {
-		guard, err := attach.NewExtensionGuard()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := (&Probe{extensionGuard: guard}).checkTracedTailCallTarget(tg.target(tg.hookA)); err == nil {
-			t.Fatal("the guard lets --arg-echo attach to a traced function of a tail-calling program; stopping before that attach")
-		}
+		tg.requireGuardRefuses(t, tg.hookA)
 	}
 	params := []attach.FuncParamInfo{{Name: "ctx", Index: 0, Size: 8}}
 	probe, err := LoadArgEcho(tg.prog, tg.hookA, nil, params, false, false, attach.FuncAvailability{})
@@ -417,5 +601,86 @@ func TestBpfArgEchoTailCallTracedFunctionRefused(t *testing.T) {
 	}
 	if n := tg.links(t, tg.hookA); n != 1 {
 		t.Fatalf("tracing links on %s = %d, want only the other observer's", tg.hookA, n)
+	}
+}
+
+// TestBpfTailCallReplacedFunction pins the message for a function of a
+// tail-calling program that a freplace program replaced: on every kernel
+// the capture refuses it with the extension check's "replaced by EXT
+// program" and attach.TargetObserverLoadFailed, not with the tail call
+// guard's advice to detach the extension. The freplace link is the
+// function's only link, and the capture attaches nothing to it.
+func TestBpfTailCallReplacedFunction(t *testing.T) {
+	tg := loadTailCallHookTarget(t, ebpf.XDP)
+	fn := &btf.Func{Name: "tcg_ext", Linkage: btf.GlobalFunc, Type: &btf.FuncProto{
+		Return: &btf.Int{Name: "int", Size: 4, Encoding: btf.Signed},
+		Params: []btf.FuncParam{{Name: "ctx", Type: &btf.Pointer{Target: &btf.Struct{Name: "xdp_md", Size: 24}}}},
+	}}
+	ext, err := ebpf.NewProgram(&ebpf.ProgramSpec{Name: fn.Name, Type: ebpf.Extension, AttachTo: tg.hookA, AttachTarget: tg.prog, License: "GPL",
+		Instructions: asm.Instructions{btf.WithFuncMetadata(asm.Mov.Imm(asm.R0, 0).WithSymbol(fn.Name), fn), asm.Return()}})
+	if err != nil {
+		t.Fatalf("loading the extension: %+v", err)
+	}
+	t.Cleanup(func() { _ = ext.Close() })
+	l, err := link.AttachFreplace(nil, "", ext)
+	if err != nil {
+		t.Fatalf("replacing %s: %v", tg.hookA, err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+
+	// The other global function of an extended program reads as a
+	// possible freplace slot; this capture may attach there.
+	other := tg.target(tg.hookB)
+	other.AllowDispatcherSlot = true
+	probe, err := LoadMultiPoint([]attach.Target{tg.target(tg.hookA), other}, []Stage{{}}, nil, true, nil, EmitBoth)
+	if err != nil {
+		t.Fatalf("capture on %s and %s: %v", tg.hookA, tg.hookB, err)
+	}
+	defer func() { _ = probe.Close() }()
+	ds := probe.TargetDiagnostics
+	if len(ds) != 1 || ds[0].FuncName != tg.hookA || ds[0].Reason != attach.TargetObserverLoadFailed ||
+		!strings.Contains(ds[0].Detail, "replaced by EXT program") {
+		t.Fatalf("diagnostics = %+v, want %s refused by the extension check", ds, tg.hookA)
+	}
+	if !slices.Equal(probe.AttachedTargetIndices, []int{1}) {
+		t.Fatalf("attached targets = %v, want [1]", probe.AttachedTargetIndices)
+	}
+	if n := tg.links(t, tg.hookA); n != 1 {
+		t.Fatalf("tracing links on %s = %d, want only the freplace link", tg.hookA, n)
+	}
+}
+
+// TestBpfFollowerTailCallOwnLink attaches a follower twice to one function
+// of a tail-calling program. The second attach passes the program-level
+// check, since every link on the program is this capture's own; on a kernel
+// with CVE-2026-92485 the tail call guard then refuses it, because it counts
+// the capture's own link too. Elsewhere it attaches again. The capture is
+// in entry mode, so even a regressed guard makes only an fentry after an
+// fentry.
+func TestBpfFollowerTailCallOwnLink(t *testing.T) {
+	initial := loadTailCallHookTarget(t, ebpf.XDP)
+	probe, err := LoadMultiPoint([]attach.Target{initial.target(initial.hookA)}, []Stage{{}}, nil, true, nil, EmitBoth)
+	if err != nil {
+		t.Fatalf("entry capture: %v", err)
+	}
+	defer func() { _ = probe.Close() }()
+	later := loadTailCallHookTarget(t, ebpf.XDP)
+	id := progID(t, later.prog)
+	follower := followerTarget(t, id, later.hookA)
+	if _, err := probe.AttachFollower(0, follower, filter.TargetFilters{}, nil); err != nil {
+		t.Fatalf("first follow of %s: %v", later.hookA, err)
+	}
+	_, err = probe.AttachFollower(0, follower, filter.TargetFilters{}, nil)
+	wantLinks := 2
+	if kernelHasTailCallAttachBug() {
+		wantLinks = 1
+		if err == nil || errors.Is(err, ErrObservedByOther) || !strings.Contains(err.Error(), attach.TargetTailCallGuardRefused) {
+			t.Fatalf("second follow of %s: err = %v, want the tail call guard's refusal", later.hookA, err)
+		}
+	} else if err != nil {
+		t.Fatalf("second follow of %s outside the window: %v", later.hookA, err)
+	}
+	if got := probe.ObserverLinks(id); got != wantLinks {
+		t.Fatalf("observer links on the followed program = %d, want %d", got, wantLinks)
 	}
 }

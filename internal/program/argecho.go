@@ -90,7 +90,7 @@ func LoadArgEcho(
 	// probe's "bpf_ninja_entry"/"bpf_ninja_exit" and within the 15-char
 	// BPF name limit (so the distinguishing name isn't truncated away).
 	insns := buildArgEchoInsns(ring.FD(), argFilters, echoParams)
-	if err := probe.checkTracedTailCallTarget(attach.Target{Program: targetProg, FuncName: funcName}); err != nil {
+	if _, err := probe.checkTracedTailCallTarget(attach.Target{Program: targetProg, FuncName: funcName, AllowDispatcherSlot: allowDispatcherSlot}); err != nil {
 		_ = probe.Close()
 		return nil, err
 	}

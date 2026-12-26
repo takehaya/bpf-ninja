@@ -678,8 +678,8 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t a
 	site := plan.targetSite(slot, snapKey, tf, rec)
 	// Once, before the target's first observer, so the target's own
 	// observers never count.
-	if err = p.checkTracedTailCallTarget(t); err != nil {
-		return notes, attach.TargetTailCallGuardRefused, err
+	if reason, err = p.checkTracedTailCallTarget(t); err != nil {
+		return notes, reason, err
 	}
 	static, err := p.staticTarget(h, t)
 	if err != nil {
@@ -967,7 +967,8 @@ func tryAttachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcNam
 	l, err := link.AttachTracing(link.TracingOptions{Program: prog, AttachType: attachType})
 	if err != nil {
 		_ = prog.Close()
-		return fmt.Errorf("attaching %s to %s: %w", name, funcName, err)
+		busy := tailCallBusyHint(err, kernelHasTailCallAttachBug(), func() bool { return performsTailCall(targetProg) })
+		return fmt.Errorf("attaching %s to %s: %w", name, funcName, busy)
 	}
 	probe.progs = append(probe.progs, prog)
 	probe.links = append(probe.links, l)
