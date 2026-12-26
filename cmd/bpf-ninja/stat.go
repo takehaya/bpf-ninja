@@ -1,0 +1,700 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/internal/hook"
+	"github.com/takehaya/bpf-ninja/internal/program"
+	"github.com/takehaya/bpf-ninja/internal/record"
+)
+
+// A --stat run counts matching calls instead of capturing packets. Every
+// (program, function) pair is an observation point with a row of its own,
+// including the pairs of programs loaded later and the pairs that could not
+// be attached: a missing row could be read as a count of 0.
+
+// Row states.
+const (
+	statFollow   = "follow"   // attached; the same hook of later programs is attached too
+	statNoFollow = "nofollow" // attached; a reload of the program stops the count
+	statReplaced = "replaced" // the interface now runs another XDP program
+	statSkipped  = "skipped"  // not attached; has a reason and no counts
+)
+
+// statProbe is the part of program.Probe a counting run uses; tests replace
+// it.
+type statProbe interface {
+	AttachStatFollower(t attach.Target, tf filter.TargetFilters) (int, []attach.TargetDiagnostic, error)
+	DetachFollowers(progID uint32)
+	ObserverLinks(progID uint32) int
+	ReadStat(slot int) (program.StatSample, error)
+	Quiesce() error
+	Close() error
+}
+
+// statRow is one observation point. point, slot, progID and funcName do not
+// change. The follow manager changes the rest of the first group from its own
+// goroutine, under statRows.mu; the counters belong to the reader.
+type statRow struct {
+	point, slot int
+	progID      uint32
+	funcName    string
+	state       string
+	skipReason  string
+	hook        bool // the function is a hook inject-run generated
+	follower    bool // the program was loaded after the start
+	pending     bool // the program's other functions are still being attached
+	gaps, gapMs uint64
+
+	calls, noPacket, misses statCounter
+	columns                 []statCounter
+	followGaps, followGapMs statCounter
+}
+
+// followed reports whether the row is of a function the run follows, which has
+// follow gaps to show.
+func (r *statRow) followed() bool { return r.follower || r.state == statFollow }
+
+// statCounter accumulates a value that is counted per CPU and never reset. The
+// change of each CPU is taken modulo 2^64 and added up without a limit, so the
+// total stays right when one CPU's count wraps.
+type statCounter struct {
+	last         []uint64
+	total, delta big.Int
+}
+
+// update takes the next reading, one value per CPU.
+func (c *statCounter) update(values []uint64) {
+	if c.last == nil {
+		c.last = make([]uint64, len(values))
+	}
+	c.delta.SetUint64(0)
+	for i, v := range values {
+		c.delta.Add(&c.delta, new(big.Int).SetUint64(v-c.last[i]))
+	}
+	c.last = values
+	c.total.Add(&c.total, &c.delta)
+}
+
+// statRows is the table of a run. Rows are only added, so a point is its row's
+// index plus one.
+type statRows struct {
+	columns []statColumn
+	stderr  io.Writer
+
+	mu   sync.Mutex
+	rows []*statRow
+	// overLimit counts the functions of later programs that found no free
+	// slot. They have no row.
+	overLimit int
+}
+
+func (s *statRows) addLocked(r *statRow) *statRow {
+	r.point = len(s.rows) + 1
+	r.columns = make([]statCounter, len(s.columns))
+	s.rows = append(s.rows, r)
+	return r
+}
+
+// addInitial adds the rows of the targets selected at the start: first the
+// functions the resolver skipped, then each target, attached in the slot of
+// its index or refused.
+func (s *statRows) addInitial(resolved []attach.TargetDiagnostic, targets []attach.Target, refused []attach.TargetDiagnostic, attached []int, follow bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range resolved {
+		if d.Skipped {
+			s.addLocked(&statRow{progID: d.ProgID, funcName: d.FuncName, state: statSkipped, skipReason: d.String()})
+		}
+	}
+	isAttached := map[int]bool{}
+	for _, i := range attached {
+		isAttached[i] = true
+	}
+	for i, t := range targets {
+		r := &statRow{slot: i, progID: t.ProgID, funcName: t.FuncName, state: statNoFollow, hook: t.Generated}
+		if follow && t.Generated {
+			r.state = statFollow
+		}
+		if !isAttached[i] {
+			r.state = statSkipped
+			for _, d := range refused {
+				if d.Skipped && d.ProgID == t.ProgID && d.FuncName == t.FuncName {
+					r.skipReason = d.String()
+				}
+			}
+		}
+		s.addLocked(r)
+	}
+}
+
+// printStartNotices says on stderr what is easy to misread in the rows of the
+// start.
+func (s *statRows) printStartNotices() {
+	for _, r := range s.rows {
+		at := fmt.Sprintf("stat: point %d: prog %d func %s", r.point, r.progID, r.funcName)
+		if r.state == statNoFollow {
+			_, _ = fmt.Fprintf(s.stderr, "%s: not following reloads; if the program is replaced, counting stops\n", at)
+		}
+		if r.state != statSkipped && r.hook {
+			_, _ = fmt.Fprintf(s.stderr, "%s is a hook: CALLS counts calls, and one packet can call a hook several times\n", at)
+		}
+	}
+}
+
+func (s *statRows) followerRowLocked(progID uint32, funcName string) *statRow {
+	for _, r := range s.rows {
+		if r.follower && r.progID == progID && r.funcName == funcName {
+			return r
+		}
+	}
+	return nil
+}
+
+// followerAttached adds the row of a function of a later program. It is not
+// shown until programObserved.
+func (s *statRows) followerAttached(t attach.Target, slot int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.addLocked(&statRow{slot: slot, progID: t.ProgID, funcName: t.FuncName, state: statFollow, hook: true, follower: true, pending: true})
+}
+
+// programObserved shows the rows of a later program once every one of its
+// functions was attached or refused.
+func (s *statRows) programObserved(progID uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.rows {
+		if r.progID != progID || !r.pending {
+			continue
+		}
+		r.pending = false
+		if r.state != statSkipped {
+			_, _ = fmt.Fprintf(s.stderr, "stat: func %s: now also counting prog %d; rows of earlier programs stay and may stop increasing\n", r.funcName, progID)
+		}
+	}
+}
+
+// followGap adds a gap of the follow manager to the row of its function. Any
+// gap but a late attach leaves the function unobserved, so its row becomes
+// skipped, also when a rollback detached it again.
+func (s *statRows) followGap(progID uint32, funcName, reason string, ms uint64, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if errors.Is(err, program.ErrStatSlotsUsed) {
+		s.overLimit++
+		return
+	}
+	if funcName == followUnknownFunc {
+		_, _ = fmt.Fprintf(s.stderr, "stat: the follow gap of prog %d belongs to no row; it is only in the status\n", progID)
+		return
+	}
+	r := s.followerRowLocked(progID, funcName)
+	if r == nil {
+		r = s.addLocked(&statRow{progID: progID, funcName: funcName, hook: true, follower: true, pending: true, state: statSkipped})
+	}
+	r.gaps++
+	r.gapMs += ms
+	if reason != gapLate {
+		r.state, r.skipReason = statSkipped, fmt.Sprintf("%s: %v", reason, err)
+	}
+}
+
+// markReplaced marks the rows whose count stops with the interface's program.
+// A followed hook goes on in the new program.
+func (s *statRows) markReplaced() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.rows {
+		if r.state == statNoFollow {
+			r.state = statReplaced
+		}
+	}
+}
+
+// statProbeFollower lets the follow manager attach a later program to a slot
+// and a row of its own, where a capture shares the first target's site.
+type statProbeFollower struct {
+	statProbe
+	rows *statRows
+}
+
+func (p statProbeFollower) AttachFollower(_ int, t attach.Target, tf filter.TargetFilters, _ *record.Layout) ([]attach.TargetDiagnostic, error) {
+	slot, notes, err := p.AttachStatFollower(t, tf)
+	if err == nil {
+		p.rows.followerAttached(t, slot)
+	}
+	return notes, err
+}
+
+// statReading is a copy of the rows as one reading left them.
+type statReading struct {
+	at time.Time
+	// interval is the time since the reading before this one; there is no
+	// change to show without one.
+	interval time.Duration
+	hasPrev  bool
+	rows     []statRowReading
+}
+
+// statRowReading is one row of a reading. The counters are nil in a skipped
+// row, noPacket where a call cannot end without a packet, and the follow gaps
+// where the function is not followed.
+type statRowReading struct {
+	point, slot       int
+	progID            uint32
+	funcName          string
+	state, skipReason string
+
+	calls, noPacket, misses *statCount
+	columns                 []*statCount
+	followGaps, followGapMs *statCount
+}
+
+// statCount is a total and its change since the reading before, nil without
+// one. Totals can exceed 64 bits.
+type statCount struct {
+	Total *big.Int `json:"total"`
+	Delta *big.Int `json:"delta,omitempty"`
+}
+
+// statReader reads the rows' counters from the probe.
+type statReader struct {
+	probe statProbe
+	rows  *statRows
+	// replaced reports whether another program took the target's place on the
+	// interface; nil when the target was not selected by interface.
+	replaced func() bool
+	now      func() time.Time
+	lastAt   time.Time
+}
+
+// read reads every row that can be shown. An error leaves the counters as the
+// last good reading did, so the next one covers the longer time.
+func (rd *statReader) read() (*statReading, error) {
+	if rd.replaced != nil && rd.replaced() {
+		rd.rows.markReplaced()
+	}
+	// The follow manager can add a row or a gap at any time; what it adds
+	// after this copy is in the next reading.
+	rd.rows.mu.Lock()
+	var rows []*statRow
+	var shown []statRow
+	for _, r := range rd.rows.rows {
+		if !r.pending {
+			rows = append(rows, r)
+			shown = append(shown, statRow{state: r.state, skipReason: r.skipReason, gaps: r.gaps, gapMs: r.gapMs, follower: r.follower})
+		}
+	}
+	rd.rows.mu.Unlock()
+
+	samples := make([]program.StatSample, len(rows))
+	for i, r := range rows {
+		if shown[i].state == statSkipped {
+			continue
+		}
+		var err error
+		if samples[i], err = rd.probe.ReadStat(r.slot); err != nil {
+			return nil, fmt.Errorf("point %d: prog %d func %s: %w", r.point, r.progID, r.funcName, err)
+		}
+	}
+	out := &statReading{at: rd.now(), hasPrev: !rd.lastAt.IsZero()}
+	if out.hasPrev {
+		out.interval = out.at.Sub(rd.lastAt)
+	}
+	rd.lastAt = out.at
+	for i, r := range rows {
+		out.rows = append(out.rows, r.take(shown[i], samples[i], out.hasPrev))
+	}
+	return out, nil
+}
+
+// take adds a sample to the row's counters and returns what to show. seen
+// holds the fields the follow manager may since have changed.
+func (r *statRow) take(seen statRow, sample program.StatSample, hasPrev bool) statRowReading {
+	count := func(c *statCounter, values []uint64) *statCount {
+		c.update(values)
+		out := &statCount{Total: new(big.Int).Set(&c.total)}
+		if hasPrev {
+			out.Delta = new(big.Int).Set(&c.delta)
+		}
+		return out
+	}
+	out := statRowReading{point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, state: seen.state, skipReason: seen.skipReason}
+	if seen.followed() {
+		out.followGaps = count(&r.followGaps, []uint64{seen.gaps})
+		out.followGapMs = count(&r.followGapMs, []uint64{seen.gapMs})
+	}
+	if seen.state == statSkipped {
+		return out
+	}
+	out.calls = count(&r.calls, sample.Calls)
+	for i := range r.columns {
+		out.columns = append(out.columns, count(&r.columns[i], sample.Columns[i]))
+	}
+	if sample.NoPacket != nil {
+		out.noPacket = count(&r.noPacket, sample.NoPacket)
+	}
+	out.misses = count(&r.misses, []uint64{sample.RecursionMisses})
+	return out
+}
+
+// statOutput prints readings and the final status of a run: a table on stdout
+// and the status on stderr, or both as JSON Lines on stdout.
+type statOutput struct {
+	stdout, stderr io.Writer
+	json           bool
+	mode           string
+	columns        []statColumn
+	// following is set when the run follows a hook: the table then has the
+	// follow gaps.
+	following bool
+	tables    int
+}
+
+func (o *statOutput) reading(r *statReading) error {
+	var buf bytes.Buffer
+	if o.json {
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		for _, row := range r.rows {
+			if err := enc.Encode(o.jsonRow(r, row)); err != nil {
+				return err
+			}
+		}
+	} else {
+		if o.tables++; o.tables > 1 {
+			buf.WriteByte('\n')
+		}
+		writeStatTable(&buf, o.tableRows(r))
+	}
+	_, err := o.stdout.Write(buf.Bytes())
+	return err
+}
+
+// statTextColumns is the number of left-aligned columns: POINT, PROG, FUNC and
+// STATE.
+const statTextColumns = 4
+
+// tableRows lays a reading out as text cells, the headings first.
+func (o *statOutput) tableRows(r *statReading) [][]string {
+	noPacket := false
+	for _, row := range r.rows {
+		noPacket = noPacket || row.noPacket != nil
+	}
+	head := []string{"POINT", "PROG", "FUNC", "STATE", "CALLS", "DELTA"}
+	for _, c := range o.columns {
+		head = append(head, c.name, "DELTA")
+	}
+	head = append(head, "RMISS", "DELTA")
+	if o.following {
+		head = append(head, "GAPS", "DELTA", "GAP_MS")
+	}
+	if noPacket {
+		head = append(head, "NOPKT", "DELTA")
+	}
+	out := [][]string{head}
+	for _, row := range r.rows {
+		cells := []string{strconv.Itoa(row.point), strconv.FormatUint(uint64(row.progID), 10), row.funcName, row.state}
+		cells = append(cells, row.calls.cells()...)
+		for i := range o.columns {
+			var c *statCount
+			if row.columns != nil {
+				c = row.columns[i]
+			}
+			cells = append(cells, c.cells()...)
+		}
+		cells = append(cells, row.misses.cells()...)
+		if o.following {
+			cells = append(append(cells, row.followGaps.cells()...), row.followGapMs.cells()[0])
+		}
+		if noPacket {
+			cells = append(cells, row.noPacket.cells()...)
+		}
+		out = append(out, cells)
+	}
+	return out
+}
+
+// cells returns the total and the change as table cells, "-" for what there is
+// not.
+func (c *statCount) cells() []string {
+	out := []string{"-", "-"}
+	if c != nil {
+		out[0] = c.Total.String()
+		if c.Delta != nil {
+			out[1] = c.Delta.String()
+		}
+	}
+	return out
+}
+
+// writeStatTable writes rows in columns two spaces apart, the text columns
+// aligned left and the numbers right.
+func writeStatTable(w *bytes.Buffer, rows [][]string) {
+	widths := make([]int, len(rows[0]))
+	for _, row := range rows {
+		for i, cell := range row {
+			widths[i] = max(widths[i], len(cell))
+		}
+	}
+	for _, row := range rows {
+		for i, cell := range row {
+			if i > 0 {
+				w.WriteString("  ")
+			}
+			pad := strings.Repeat(" ", widths[i]-len(cell))
+			if i < statTextColumns {
+				w.WriteString(cell + pad)
+			} else {
+				w.WriteString(pad + cell)
+			}
+		}
+		w.WriteByte('\n')
+	}
+}
+
+// statRowJSON is one row of a reading as a JSON line. The field names and
+// meanings are documented in docs/en/cli/stat.md; new fields may be added, and
+// none is renamed.
+type statRowJSON struct {
+	Type            string           `json:"type"`
+	Time            string           `json:"time"`
+	IntervalMs      *int64           `json:"interval_ms,omitempty"`
+	Point           int              `json:"point"`
+	Slot            *int             `json:"slot,omitempty"`
+	ProgID          uint32           `json:"prog_id"`
+	Func            string           `json:"func"`
+	Mode            string           `json:"mode"`
+	State           string           `json:"state"`
+	SkipReason      string           `json:"skip_reason,omitempty"`
+	Calls           *statCount       `json:"calls,omitempty"`
+	Values          *[]statValueJSON `json:"values,omitempty"`
+	NoPacket        *statCount       `json:"no_packet,omitempty"`
+	RecursionMisses *statCount       `json:"recursion_misses,omitempty"`
+	FollowGaps      *statCount       `json:"follow_gaps,omitempty"`
+	FollowGapMs     *statCount       `json:"follow_gap_ms,omitempty"`
+}
+
+// statValueJSON is one summed column of a row.
+type statValueJSON struct {
+	Name string `json:"name"`
+	Form string `json:"form"`
+	Expr string `json:"expr"`
+	statCount
+	// Missing counts the matching calls whose value could not be read and is
+	// not in the sum. The packet length can always be read.
+	Missing statCount `json:"missing"`
+}
+
+func (o *statOutput) jsonRow(r *statReading, row statRowReading) statRowJSON {
+	out := statRowJSON{
+		Type: "stat", Time: r.at.UTC().Format(time.RFC3339), Point: row.point, ProgID: row.progID, Func: row.funcName,
+		Mode: o.mode, State: row.state, SkipReason: row.skipReason,
+		Calls: row.calls, NoPacket: row.noPacket, RecursionMisses: row.misses,
+		FollowGaps: row.followGaps, FollowGapMs: row.followGapMs,
+	}
+	if r.hasPrev {
+		ms := r.interval.Milliseconds()
+		out.IntervalMs = &ms
+	}
+	if row.state == statSkipped {
+		return out
+	}
+	out.Slot = &row.slot
+	values := []statValueJSON{}
+	for i, c := range o.columns {
+		missing := statCount{Total: new(big.Int)}
+		if r.hasPrev {
+			missing.Delta = new(big.Int)
+		}
+		values = append(values, statValueJSON{Name: c.name, Form: "sum", Expr: c.expr, statCount: *row.columns[i], Missing: missing})
+	}
+	out.Values = &values
+	return out
+}
+
+// statStatus says whether the counts of a run can be taken as they are.
+type statStatus struct {
+	complete        bool
+	recursionMisses *big.Int
+	follow          *followStats // nil when the run did not follow a hook
+	overLimit       int
+}
+
+// finalStatus sums the run up. readErr is the error of the last reading.
+func (s *statRows) finalStatus(follow *followStats, readErr error) statStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := statStatus{recursionMisses: new(big.Int), follow: follow, overLimit: s.overLimit}
+	replaced := false
+	for _, r := range s.rows {
+		st.recursionMisses.Add(st.recursionMisses, &r.misses.total)
+		replaced = replaced || r.state == statReplaced
+	}
+	st.complete = readErr == nil && !replaced && s.overLimit == 0 && st.recursionMisses.Sign() == 0 &&
+		(follow == nil || follow.gaps.Load() == 0)
+	return st
+}
+
+func (st statStatus) String() string {
+	if st.complete {
+		return "complete"
+	}
+	return "incomplete"
+}
+
+// statStatusJSON is the last line of --json output.
+type statStatusJSON struct {
+	Type            string   `json:"type"`
+	Status          string   `json:"status"`
+	RecursionMisses *big.Int `json:"recursion_misses"`
+	FollowAttached  *uint64  `json:"follow_attached,omitempty"`
+	FollowHeld      *uint64  `json:"follow_held,omitempty"`
+	FollowGaps      *uint64  `json:"follow_gaps,omitempty"`
+	FollowGapMs     *uint64  `json:"follow_gap_ms,omitempty"`
+	FollowOverLimit int      `json:"follow_over_limit,omitempty"`
+}
+
+func (o *statOutput) status(st statStatus) error {
+	if !o.json {
+		line := fmt.Sprintf("stat status=%s recursion_misses=%s", st, st.recursionMisses)
+		if st.follow != nil {
+			line += " " + st.follow.String()
+		}
+		if st.overLimit > 0 {
+			line += fmt.Sprintf(" follow_over_limit=%d", st.overLimit)
+		}
+		_, err := fmt.Fprintln(o.stderr, line)
+		return err
+	}
+	out := statStatusJSON{Type: "status", Status: st.String(), RecursionMisses: st.recursionMisses, FollowOverLimit: st.overLimit}
+	if f := st.follow; f != nil {
+		attached, held, gaps, gapMs := f.attached.Load(), f.held.Load(), f.gaps.Load(), f.gapMs.Load()
+		out.FollowAttached, out.FollowHeld, out.FollowGaps, out.FollowGapMs = &attached, &held, &gaps, &gapMs
+	}
+	line, err := json.Marshal(out)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(o.stdout, "%s\n", line)
+	return err
+}
+
+// stat attaches the counting observers to the resolved targets and prints
+// their counts until the run is stopped.
+func (r *observerRun) stat() error {
+	cmd, req := r.cmd, r.opts.stat
+	filters := r.filters.perTarget
+	follow := !cmd.Bool("no-follow")
+	probe, err := program.LoadStat(r.targets, captureStages(cmd, r.opts)[0], filters, resolveFilterSyntax(cmd), r.sets, req.columnNames(), follow)
+	if err != nil {
+		return err
+	}
+	printTargetDiagnostics(os.Stderr, probe.TargetDiagnostics)
+	printPartialCoverage(os.Stderr, len(r.targets), probe.AttachedTargetIndices)
+	printProbeWarnings(probe)
+	if !probe.StatTableHasBTF() {
+		logVerbose(cmd, "stat: the kernel took the counter map without its types; bpftool shows it without column names")
+	}
+	rows := &statRows{columns: req.columns, stderr: os.Stderr}
+	rows.addInitial(r.diagnostics, r.targets, probe.TargetDiagnostics, probe.AttachedTargetIndices, follow)
+	rows.printStartNotices()
+
+	var following *followManager
+	if follow {
+		h, _ := hook.ByProgramType(r.targets[0].EffectiveHookType()) // LoadStat took the type
+		following = r.follower(h, nil, statProbeFollower{probe, rows}, probe.AttachedTargetIndices, rows)
+	}
+	reader := &statReader{probe: probe, rows: rows, now: time.Now}
+	if info := r.infos[0]; info.IfaceName != "" {
+		reader.replaced = interfaceReplaced(info.IfaceName, info.ProgID, os.Stderr)
+	}
+	out := &statOutput{stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: req.columns, following: following != nil}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	return runStatLoop(reader, out, following, req.interval, stop)
+}
+
+// interfaceReplaced returns the check whether iface runs another XDP program
+// than progID. An interface without a program has not replaced it: nothing
+// runs that is not counted. A failed check is reported once.
+func interfaceReplaced(iface string, progID uint32, stderr io.Writer) func() bool {
+	reported := false
+	return func() bool {
+		state, err := attach.InspectInterface(iface)
+		if err != nil {
+			if !reported {
+				reported = true
+				_, _ = fmt.Fprintf(stderr, "warning: stat: cannot check whether %s still runs prog %d: %v\n", iface, progID, err)
+			}
+			return false
+		}
+		return state.Existing != nil && state.Existing.ProgID != progID
+	}
+}
+
+// runStatLoop prints a reading at each interval until stop, then detaches the
+// observers, prints the last reading and the status, and closes the probe. The
+// last reading has every counted call; failing to take it is an error.
+func runStatLoop(rd *statReader, out *statOutput, following *followManager, interval time.Duration, stop <-chan os.Signal) error {
+	var follow *followStats
+	if following != nil {
+		follow = &following.stats
+		following.start()
+	}
+	loopErr := printStatIntervals(rd, out, interval, stop)
+
+	following.stop()
+	quiesceErr := rd.probe.Quiesce()
+	last, readErr := rd.read()
+	if readErr != nil {
+		readErr = fmt.Errorf("reading the final counts: %w", readErr)
+	} else {
+		loopErr = errors.Join(loopErr, out.reading(last))
+	}
+	finalErr := errors.Join(quiesceErr, readErr)
+	return errors.Join(loopErr, out.status(rd.rows.finalStatus(follow, finalErr)), finalErr, rd.probe.Close())
+}
+
+// printStatIntervals prints a reading at each interval until stop. A reading
+// that fails is reported and left out. It returns an error when the output
+// cannot be written.
+func printStatIntervals(rd *statReader, out *statOutput, interval time.Duration, stop <-chan os.Signal) error {
+	if interval == 0 {
+		<-stop
+		return nil
+	}
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return nil
+		case <-tick.C:
+		}
+		r, err := rd.read()
+		if err != nil {
+			_, _ = fmt.Fprintf(rd.rows.stderr, "warning: stat: this reading is left out: %v\n", err)
+			continue
+		}
+		if err := out.reading(r); err != nil {
+			return fmt.Errorf("writing the counts: %w", err)
+		}
+	}
+}

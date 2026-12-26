@@ -30,6 +30,7 @@ type runOptions struct {
 	args []string
 	emit program.Emit
 	rec  recordRequest
+	stat *statRequest // nil without --stat
 }
 
 // runDSLHelp handles --dsl-help: the general DSL reference, or one
@@ -103,6 +104,9 @@ func parseRunOptions(cmd *cli.Command) (*runOptions, error) {
 	}
 
 	if err := validateMembersFlags(cmd); err != nil {
+		return nil, err
+	}
+	if o.stat, err = parseStatFlags(cmd, o); err != nil {
 		return nil, err
 	}
 	return o, nil
@@ -325,14 +329,15 @@ func runDumpAsm(cmd *cli.Command, scope string, o *runOptions) error {
 	return program.DumpAsm(os.Stdout, os.Stderr, program.DumpScope(scope), filterExpr, useDSL, o.mode, o.dumpHook)
 }
 
-// validateListingFlags checks the flags that only shape the --list-*
-// output.
+// validateListingFlags checks the flags that only shape the --list-* and
+// --stat output.
 func validateListingFlags(cmd *cli.Command) error {
-	// --json only shapes the --list-* output; on a normal capture run it
-	// would silently do nothing while pcap still streamed to stdout. Reject
-	// it early so a JSON-consuming pipeline fails loudly instead.
-	if cmd.Bool("json") && !cmd.Bool("list-progs") && !cmd.Bool("list-funcs") && !cmd.Bool("list-params") {
-		return fmt.Errorf("--json only applies to --list-progs / --list-funcs / --list-params")
+	// --json only shapes the --list-* and --stat output; on a normal
+	// capture run it would silently do nothing while pcap still streamed to
+	// stdout. Reject it early so a JSON-consuming pipeline fails loudly
+	// instead.
+	if cmd.Bool("json") && !cmd.Bool("list-progs") && !cmd.Bool("list-funcs") && !cmd.Bool("list-params") && len(cmd.StringSlice("stat")) == 0 {
+		return fmt.Errorf("--json only applies to --list-progs / --list-funcs / --list-params / --stat")
 	}
 
 	if cmd.Bool("list-maps") && !cmd.Bool("list-progs") {

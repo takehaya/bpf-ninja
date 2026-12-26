@@ -62,6 +62,10 @@ const (
 	gapObservedByOther  = "observed_by_other"
 )
 
+// followUnknownFunc is the function name in the gap of a program that could
+// not be read.
+const followUnknownFunc = "unknown"
+
 // followStats are the follow fields of the capture's status line.
 type followStats struct {
 	attached atomic.Uint64 // follower observers attached to other programs
@@ -121,9 +125,14 @@ type followConfig struct {
 	// leaves the capture to polling alone.
 	newClient func(hooks []string, handle follow.Handler) followClient
 	// lock serializes admission and attach with other capture processes.
-	lock   func() (func(), error)
-	stderr io.Writer
-	logf   func(format string, args ...any)
+	lock func() (func(), error)
+	// onGap and onObserved tell a --stat run about each gap and about each
+	// later program whose functions have all been attached or refused; nil
+	// for a capture.
+	onGap      func(progID uint32, funcName, reason string, ms uint64, err error)
+	onObserved func(progID uint32)
+	stderr     io.Writer
+	logf       func(format string, args ...any)
 }
 
 // followClient is the capture's follow.Client; tests replace it.
@@ -281,7 +290,7 @@ func (m *followManager) stop() {
 			m.settle(id, false)
 		}
 		for id, failure := range m.retry {
-			m.gap(id, "unknown", gapAttachFailed, failure.at, failure.err)
+			m.gap(id, followUnknownFunc, gapAttachFailed, failure.at, failure.err)
 			delete(m.retry, id)
 		}
 	})
@@ -315,6 +324,9 @@ func (m *followManager) scanUnobservedAtStop() {
 		}
 		for _, target := range p.targets {
 			m.observationGap(p, target.FuncName, gapAttachFailed, program.ErrProbeStopped)
+		}
+		if m.cfg.onObserved != nil {
+			m.cfg.onObserved(id)
 		}
 		p.close()
 		m.examined[id] = m.source.Now()
@@ -407,7 +419,7 @@ func (m *followManager) examine(id uint32) error {
 	p, err := m.source.Open(id, m.names)
 	if errors.Is(err, os.ErrNotExist) {
 		if failure := m.retry[id]; failure != nil {
-			m.gap(id, "unknown", gapAttachFailed, failure.at, failure.err)
+			m.gap(id, followUnknownFunc, gapAttachFailed, failure.at, failure.err)
 		}
 		m.examined[id] = m.source.Now()
 		return nil
@@ -421,6 +433,9 @@ func (m *followManager) examine(id uint32) error {
 	}
 	loadedAt := p.loadedAt
 	names := m.observe(p)
+	if m.cfg.onObserved != nil {
+		m.cfg.onObserved(id)
+	}
 	if len(names) == 0 {
 		return nil
 	}
@@ -581,6 +596,9 @@ func (m *followManager) reportGap(id uint32, funcName, reason string, ms uint64,
 		_, _ = fmt.Fprintf(m.cfg.stderr, "warning: following %s to program id=%d: %v\n", funcName, id, err)
 	}
 	_, _ = fmt.Fprintf(m.cfg.stderr, "warning: FOLLOW GAP: prog=%d func=%s reason=%s unobserved_ms=%d\n", id, funcName, reason, ms)
+	if m.cfg.onGap != nil {
+		m.cfg.onGap(id, funcName, reason, ms, err)
+	}
 }
 
 // bootNow reads CLOCK_BOOTTIME, the clock of a program's load time.

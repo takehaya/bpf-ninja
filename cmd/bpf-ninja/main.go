@@ -111,7 +111,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:  "json",
-			Usage: "emit --list-progs / --list-funcs / --list-params output as JSON on stdout instead of human-readable text on stderr",
+			Usage: "emit --list-progs / --list-funcs / --list-params output as JSON on stdout instead of human-readable text on stderr; with --stat, print the counts and the final status as JSON Lines on stdout instead of a table",
 		},
 		&cli.StringFlag{
 			Name:  "site",
@@ -144,6 +144,14 @@ func rootFlags() []cli.Flag {
 		&cli.BoolFlag{
 			Name:  "arg-echo",
 			Usage: "diagnostic: print integer args (or positional argument expressions, as for --arg-filter) for each call (gated by --arg-filter if set) instead of capturing packets; requires --func or an entry function with filterable parameters; combine with -c N to stop after N",
+		},
+		&cli.StringSliceFlag{
+			Name:  "stat",
+			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout instead of capturing packets: calls, bytes (short for sum(pkt_len())), or several columns in parentheses, as in '(calls, len=sum(pkt_len()))'. calls is always counted. A call is one run of the target function, not one packet",
+		},
+		&cli.IntFlag{
+			Name: "interval", Value: 1,
+			Usage: "with --stat, print the counts every N seconds (0 = only when the run ends)",
 		},
 		&cli.BoolFlag{
 			Name:  "cbpf",
@@ -475,7 +483,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	// selects matching BTF functions in every target program. Unavailable
 	// functions fail a single selection or are skipped in multi-selections;
 	// without --func each program contributes its entry function.
-	targets, err := resolveAttachTargets(cmd, infos)
+	targets, diagnostics, err := resolveAttachTargets(cmd, infos)
 	if err != nil {
 		return err
 	}
@@ -513,7 +521,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	observer := &observerRun{cmd: cmd, opts: opts, infos: infos, targets: targets, sets: sets, filters: filters,
+	observer := &observerRun{cmd: cmd, opts: opts, infos: infos, targets: targets, diagnostics: diagnostics, sets: sets, filters: filters,
 		startedAt: startedAt, boundaryID: boundaryID}
 
 	// --arg-echo: emit the function's integer args instead of capturing
@@ -522,6 +530,9 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	// references are not supported on this path in v1.
 	if cmd.Bool("arg-echo") {
 		return observer.argEcho()
+	}
+	if opts.stat != nil {
+		return observer.stat()
 	}
 	return observer.capture()
 }

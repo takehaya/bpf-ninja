@@ -1,0 +1,491 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/internal/program"
+)
+
+// fakeStatProbe counts nothing by itself: a test sets the samples. It gives a
+// later program the next slot, also when the attach then fails.
+type fakeStatProbe struct {
+	*fakeFollowProbe
+	next    int
+	limit   int
+	refuse  map[string]error // by function name
+	samples map[int]program.StatSample
+	readErr error
+	calls   []string // Quiesce, ReadStat and Close in order
+}
+
+func (p *fakeStatProbe) AttachStatFollower(t attach.Target, tf filter.TargetFilters) (int, []attach.TargetDiagnostic, error) {
+	if p.next >= p.limit {
+		return 0, nil, program.ErrStatSlotsUsed
+	}
+	slot := p.next
+	p.next++
+	if err := p.refuse[t.FuncName]; err != nil {
+		return slot, nil, err
+	}
+	notes, err := p.AttachFollower(slot, t, tf, nil)
+	return slot, notes, err
+}
+
+func (p *fakeStatProbe) ReadStat(slot int) (program.StatSample, error) {
+	p.calls = append(p.calls, "read")
+	if p.readErr != nil {
+		return program.StatSample{}, p.readErr
+	}
+	s, ok := p.samples[slot]
+	if !ok {
+		s = program.StatSample{Calls: []uint64{0}}
+	}
+	return s, nil
+}
+func (p *fakeStatProbe) Quiesce() error { p.calls = append(p.calls, "quiesce"); return nil }
+func (p *fakeStatProbe) Close() error   { p.calls = append(p.calls, "close"); return nil }
+
+func newFakeStatProbe(initial uint32, slots int) *fakeStatProbe {
+	return &fakeStatProbe{fakeFollowProbe: &fakeFollowProbe{observed: map[uint32]int{initial: 1}}, next: slots, limit: slots + 1024,
+		samples: map[int]program.StatSample{}}
+}
+
+// clock is a time source that moves a second at each reading.
+func clock() func() time.Time {
+	now := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	return func() time.Time { now = now.Add(time.Second); return now }
+}
+
+// rowText lists the rows as "point:prog/func@slot state".
+func rowText(s *statRows) []string {
+	var out []string
+	for _, r := range s.rows {
+		text := fmt.Sprintf("%d:%d/%s@%d %s", r.point, r.progID, r.funcName, r.slot, r.state)
+		if r.pending {
+			text += " pending"
+		}
+		out = append(out, text)
+	}
+	return out
+}
+
+func TestStatCounterWraps(t *testing.T) {
+	var c statCounter
+	c.update([]uint64{math.MaxUint64, 5})
+	if want := "18446744073709551620"; c.total.String() != want {
+		t.Fatalf("total %s, want %s", &c.total, want)
+	}
+	// CPU 0 counts on past 2^64, CPU 1 by one.
+	c.update([]uint64{1, 6})
+	if c.delta.String() != "3" || c.total.String() != "18446744073709551623" {
+		t.Fatalf("after the wrap: delta %s, total %s", &c.delta, &c.total)
+	}
+	c.update([]uint64{1, 6})
+	if c.delta.Sign() != 0 {
+		t.Fatalf("no change: delta %s", &c.delta)
+	}
+}
+
+// Every pair of a program and a function has a row, also the pairs the
+// resolver skipped and those the attach refused.
+func TestStatInitialRows(t *testing.T) {
+	var stderr bytes.Buffer
+	s := &statRows{stderr: &stderr}
+	resolved := []attach.TargetDiagnostic{
+		{ProgID: 41, FuncName: "inlined_fn", Reason: attach.FuncAbsent, Skipped: true},
+		{ProgID: 42, FuncName: "xdp_main", Reason: attach.TargetStaticCtxUnchecked},
+	}
+	targets := []attach.Target{
+		{ProgID: 42, FuncName: "xdp_main"}, {ProgID: 43, FuncName: "xdp_main"},
+		{ProgID: 43, FuncName: "ninja_sessions", Generated: true}, {ProgID: 44, FuncName: "busy_fn"},
+	}
+	refused := []attach.TargetDiagnostic{{ProgID: 44, FuncName: "busy_fn", Reason: attach.TargetTailCallGuardRefused, Detail: "already attached", Skipped: true}}
+	s.addInitial(resolved, targets, refused, []int{0, 1, 2}, true)
+	want := []string{
+		"1:41/inlined_fn@0 skipped", "2:42/xdp_main@0 nofollow", "3:43/xdp_main@1 nofollow",
+		"4:43/ninja_sessions@2 follow", "5:44/busy_fn@3 skipped",
+	}
+	if got := rowText(s); !slices.Equal(got, want) {
+		t.Fatalf("rows %q, want %q", got, want)
+	}
+	if s.rows[0].skipReason != resolved[0].String() || s.rows[4].skipReason != refused[0].String() {
+		t.Errorf("reasons %q and %q", s.rows[0].skipReason, s.rows[4].skipReason)
+	}
+	s.printStartNotices()
+	wantNotices := `stat: point 2: prog 42 func xdp_main: not following reloads; if the program is replaced, counting stops
+stat: point 3: prog 43 func xdp_main: not following reloads; if the program is replaced, counting stops
+stat: point 4: prog 43 func ninja_sessions is a hook: CALLS counts calls, and one packet can call a hook several times
+`
+	if stderr.String() != wantNotices {
+		t.Errorf("notices:\n%swant\n%s", &stderr, wantNotices)
+	}
+
+	noFollow := &statRows{stderr: io.Discard}
+	noFollow.addInitial(nil, targets[2:3], nil, []int{0}, false)
+	if got := rowText(noFollow); !slices.Equal(got, []string{"1:43/ninja_sessions@0 nofollow"}) {
+		t.Errorf("with --no-follow: %q", got)
+	}
+}
+
+// statFollow is a run that follows hook_a and hook_b of program 5, both
+// attached.
+func newStatFollow(progs map[uint32]*followProgram) (*fakeStatProbe, *fakeFollowSource, *statRows, *followManager, *bytes.Buffer) {
+	var stderr bytes.Buffer
+	probe := newFakeStatProbe(5, 2)
+	src := &fakeFollowSource{now: 10 * time.Second, maxID: 5, progs: progs, openErr: map[uint32]error{}}
+	targets := []attach.Target{followTarget(5, "hook_a"), followTarget(5, "hook_b")}
+	rows := &statRows{stderr: &stderr}
+	rows.addInitial(nil, targets, nil, []int{0, 1}, true)
+	m := newFollowManager(statProbeFollower{probe, rows}, src, targets, []int{0, 1}, followConfig{
+		stderr: &stderr, logf: func(string, ...any) {},
+		filters: func(attach.Target) (filter.TargetFilters, error) { return filter.TargetFilters{}, nil },
+		onGap:   rows.followGap, onObserved: rows.programObserved,
+	})
+	return probe, src, rows, m, &stderr
+}
+
+func laterProgram(id uint32) *followProgram {
+	return &followProgram{loadedAt: 9 * time.Second, targets: []attach.Target{followTarget(id, "hook_a"), followTarget(id, "hook_b")}}
+}
+
+func TestStatFollowRows(t *testing.T) {
+	initial := []string{"1:5/hook_a@0 follow", "2:5/hook_b@1 follow"}
+
+	t.Run("attached late", func(t *testing.T) {
+		_, src, rows, m, stderr := newStatFollow(map[uint32]*followProgram{6: laterProgram(6)})
+		src.maxID = 6
+		m.poll()
+		if got := rowText(rows); !slices.Equal(got, append(slices.Clone(initial), "3:6/hook_a@2 follow", "4:6/hook_b@3 follow")) {
+			t.Fatalf("rows %q", got)
+		}
+		m.settle(6, false)
+		if r := rows.rows[2]; r.gaps != 1 || r.gapMs != 1000 || r.state != statFollow {
+			t.Errorf("a late attach: row %+v", r)
+		}
+		if n := strings.Count(stderr.String(), "now also counting prog 6; rows of earlier programs stay and may stop increasing"); n != 2 {
+			t.Errorf("%d notices of prog 6, want one per function:\n%s", n, stderr)
+		}
+		if st := rows.finalStatus(&m.stats, nil); st.complete {
+			t.Error("complete after a gap")
+		}
+	})
+
+	// The second function is watched by someone else: the first is detached
+	// again. Neither has counts, and their slots are not used again.
+	t.Run("rolled back", func(t *testing.T) {
+		probe, src, rows, m, stderr := newStatFollow(map[uint32]*followProgram{6: laterProgram(6), 7: laterProgram(7)})
+		probe.refuse = map[string]error{"hook_b": program.ErrObservedByOther}
+		src.maxID = 6
+		m.poll()
+		if got := rowText(rows); !slices.Equal(got, append(slices.Clone(initial), "3:6/hook_a@2 skipped", "4:6/hook_b@0 skipped")) {
+			t.Fatalf("rows %q", got)
+		}
+		if !strings.HasPrefix(rows.rows[2].skipReason, "observed_by_other: ") || strings.Contains(stderr.String(), "now also counting") {
+			t.Errorf("reason %q, stderr:\n%s", rows.rows[2].skipReason, stderr)
+		}
+		rd := &statReader{probe: probe, rows: rows, now: clock()}
+		probe.samples[2] = program.StatSample{Calls: []uint64{7}}
+		r, err := rd.read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row := r.rows[2]; row.calls != nil || row.misses != nil || row.followGaps.Total.String() != "1" {
+			t.Errorf("the rolled back row shows counts: %+v", row)
+		}
+		probe.refuse = nil
+		src.maxID = 7
+		m.poll()
+		if got := rowText(rows)[4:]; !slices.Equal(got, []string{"5:7/hook_a@4 follow", "6:7/hook_b@5 follow"}) {
+			t.Errorf("rows of the next program %q", got)
+		}
+	})
+
+	// Rows of a program show up together, once all its functions are done.
+	t.Run("shown together", func(t *testing.T) {
+		probe, src, rows, m, _ := newStatFollow(map[uint32]*followProgram{6: laterProgram(6)})
+		rd := &statReader{probe: probe, rows: rows, now: clock()}
+		var during []int
+		m.cfg.filters = func(at attach.Target) (filter.TargetFilters, error) {
+			r, err := rd.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			during = append(during, len(r.rows))
+			if at.FuncName == "hook_a" {
+				return filter.TargetFilters{}, errors.New("no member port")
+			}
+			return filter.TargetFilters{}, nil
+		}
+		src.maxID = 6
+		m.poll()
+		if r, err := rd.read(); err != nil || !slices.Equal(during, []int{2, 2}) || len(r.rows) != 4 {
+			t.Errorf("%v rows while attaching, then %d (%v); want 2, 2, then 4", during, len(r.rows), err)
+		}
+		if got := rowText(rows)[2:]; !slices.Equal(got, []string{"3:6/hook_a@0 skipped", "4:6/hook_b@2 follow"}) {
+			t.Errorf("rows %q", got)
+		}
+	})
+
+	// A program that the poller has not reached at the stop is in the last
+	// reading too.
+	t.Run("found at the stop", func(t *testing.T) {
+		probe, src, rows, m, _ := newStatFollow(map[uint32]*followProgram{6: laterProgram(6)})
+		src.maxID = 6
+		close(m.done) // the poll goroutine never ran
+		m.stop()
+		r, err := (&statReader{probe: probe, rows: rows, now: clock()}).read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rowText(rows)[2:]; len(r.rows) != 4 || !slices.Equal(got, []string{"3:6/hook_a@0 skipped", "4:6/hook_b@0 skipped"}) {
+			t.Errorf("%d rows shown, want 4; later rows %q", len(r.rows), got)
+		}
+	})
+
+	t.Run("over the limit", func(t *testing.T) {
+		probe, src, rows, m, _ := newStatFollow(map[uint32]*followProgram{6: laterProgram(6)})
+		probe.limit = 3
+		src.maxID = 6
+		m.poll()
+		if got := rowText(rows); !slices.Equal(got, append(slices.Clone(initial), "3:6/hook_a@2 follow")) || rows.overLimit != 1 {
+			t.Errorf("rows %q and %d over the limit", got, rows.overLimit)
+		}
+		if st := rows.finalStatus(nil, nil); st.complete || st.overLimit != 1 {
+			t.Errorf("status %+v", st)
+		}
+	})
+
+	// A program that cannot be read has no function to give the gap to.
+	t.Run("unknown", func(t *testing.T) {
+		_, src, rows, m, stderr := newStatFollow(nil)
+		src.maxID, src.openErr[6] = 6, syscall.ENOMEM
+		m.poll()
+		src.openErr[6] = os.ErrNotExist
+		m.poll()
+		if got := rowText(rows); !slices.Equal(got, initial) || rows.rows[0].gaps != 0 {
+			t.Errorf("rows %q", got)
+		}
+		if n := strings.Count(stderr.String(), "stat: the follow gap of prog 6 belongs to no row; it is only in the status\n"); n != 1 {
+			t.Errorf("%d notices, want 1:\n%s", n, stderr)
+		}
+		if st := rows.finalStatus(&m.stats, nil); st.complete || m.stats.gaps.Load() != 1 {
+			t.Errorf("status %s with %s", st, &m.stats)
+		}
+	})
+}
+
+// newStatOutputTest is a run with a plain function, a hook and a refused
+// function.
+func newStatOutputTest(json bool) (*statReader, *statOutput, *fakeStatProbe, *bytes.Buffer, *bytes.Buffer) {
+	var stdout, stderr bytes.Buffer
+	columns := []statColumn{{"bytes", statPktLen}}
+	rows := &statRows{columns: columns, stderr: &stderr}
+	rows.addInitial(nil, []attach.Target{{ProgID: 42, FuncName: "xdp_main"}, followTarget(42, "ninja_sessions"), {ProgID: 43, FuncName: "f"}},
+		[]attach.TargetDiagnostic{{ProgID: 43, FuncName: "f", Reason: "observer_load_failed", Detail: "a <b>", Skipped: true}}, []int{0, 1}, true)
+	probe := newFakeStatProbe(42, 3)
+	sample := func(calls, size uint64, noPacket []uint64) program.StatSample {
+		return program.StatSample{Calls: []uint64{calls, 1}, Columns: [][]uint64{{calls * size, size}}, NoPacket: noPacket}
+	}
+	probe.samples[0], probe.samples[1] = sample(9, 100, nil), sample(3, 60, []uint64{0, 2})
+	rd := &statReader{probe: probe, rows: rows, now: clock()}
+	return rd, &statOutput{stdout: &stdout, stderr: &stderr, json: json, mode: "entry", columns: columns, following: true}, probe, &stdout, &stderr
+}
+
+func printTwoReadings(t *testing.T, rd *statReader, out *statOutput, probe *fakeStatProbe) {
+	t.Helper()
+	for range 2 {
+		r, err := rd.read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := out.reading(r); err != nil {
+			t.Fatal(err)
+		}
+		probe.samples[0] = program.StatSample{Calls: []uint64{19, 1}, Columns: [][]uint64{{1900, 100}}, RecursionMisses: 4}
+	}
+	stats := &followStats{}
+	stats.attached.Add(2)
+	stats.held.Add(2)
+	if err := out.status(rd.rows.finalStatus(stats, nil)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStatTable(t *testing.T) {
+	rd, out, probe, stdout, stderr := newStatOutputTest(false)
+	printTwoReadings(t, rd, out, probe)
+	want := `POINT  PROG  FUNC            STATE     CALLS  DELTA  bytes  DELTA  RMISS  DELTA  GAPS  DELTA  GAP_MS  NOPKT  DELTA
+1      42    xdp_main        nofollow     10      -   1000      -      0      -     -      -       -      -      -
+2      42    ninja_sessions  follow        4      -    240      -      0      -     0      -       0      2      -
+3      43    f               skipped       -      -      -      -      -      -     -      -       -      -      -
+
+POINT  PROG  FUNC            STATE     CALLS  DELTA  bytes  DELTA  RMISS  DELTA  GAPS  DELTA  GAP_MS  NOPKT  DELTA
+1      42    xdp_main        nofollow     20     10   2000   1000      4      4     -      -       -      -      -
+2      42    ninja_sessions  follow        4      0    240      0      0      0     0      0       0      2      0
+3      43    f               skipped       -      -      -      -      -      -     -      -       -      -      -
+`
+	if stdout.String() != want {
+		t.Errorf("table:\n%swant\n%s", stdout, want)
+	}
+	if want := "stat status=incomplete recursion_misses=4 follow_attached=2 follow_held=2 follow_gaps=0 follow_gap_ms=0\n"; stderr.String() != want {
+		t.Errorf("status %q, want %q", stderr, want)
+	}
+}
+
+// TestStatJSON pins the documented lines: field names, their order, and which
+// fields the first reading and a skipped row leave out.
+func TestStatJSON(t *testing.T) {
+	rd, out, probe, stdout, stderr := newStatOutputTest(true)
+	printTwoReadings(t, rd, out, probe)
+	want := `{"type":"stat","time":"2026-12-25T10:00:01Z","point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":10},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":1000,"missing":{"total":0}}],"recursion_misses":{"total":0}}
+{"type":"stat","time":"2026-12-25T10:00:01Z","point":2,"slot":1,"prog_id":42,"func":"ninja_sessions","mode":"entry","state":"follow","calls":{"total":4},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":240,"missing":{"total":0}}],"no_packet":{"total":2},"recursion_misses":{"total":0},"follow_gaps":{"total":0},"follow_gap_ms":{"total":0}}
+{"type":"stat","time":"2026-12-25T10:00:01Z","point":3,"prog_id":43,"func":"f","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"f\": observer_load_failed: a <b>"}
+{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":20,"delta":10},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":2000,"delta":1000,"missing":{"total":0,"delta":0}}],"recursion_misses":{"total":4,"delta":4}}
+{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":2,"slot":1,"prog_id":42,"func":"ninja_sessions","mode":"entry","state":"follow","calls":{"total":4,"delta":0},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":240,"delta":0,"missing":{"total":0,"delta":0}}],"no_packet":{"total":2,"delta":0},"recursion_misses":{"total":0,"delta":0},"follow_gaps":{"total":0,"delta":0},"follow_gap_ms":{"total":0,"delta":0}}
+{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":3,"prog_id":43,"func":"f","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"f\": observer_load_failed: a <b>"}
+{"type":"status","status":"incomplete","recursion_misses":4,"follow_attached":2,"follow_held":2,"follow_gaps":0,"follow_gap_ms":0}
+`
+	if stdout.String() != want {
+		t.Errorf("lines:\n%swant\n%s", stdout, want)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr %q, want nothing", stderr)
+	}
+}
+
+// Without --stat's packet columns a row still has an empty list of values.
+func TestStatJSONWithoutColumns(t *testing.T) {
+	out := &statOutput{mode: "exit"}
+	zero := &statCount{}
+	line := out.jsonRow(&statReading{}, statRowReading{point: 1, state: statNoFollow, calls: zero, misses: zero})
+	if line.Values == nil || len(*line.Values) != 0 {
+		t.Errorf("values %v, want an empty list", line.Values)
+	}
+}
+
+func TestStatFinalStatus(t *testing.T) {
+	gap := &followStats{}
+	gap.gaps.Add(1)
+	for _, tc := range []struct {
+		name    string
+		change  func(s *statRows)
+		follow  *followStats
+		readErr error
+		want    string
+	}{
+		{"plain", func(*statRows) {}, nil, nil, "complete"},
+		{"followed", func(*statRows) {}, &followStats{}, nil, "complete"},
+		{"recursion misses", func(s *statRows) { s.rows[0].misses.update([]uint64{1}) }, nil, nil, "incomplete"},
+		{"gap", func(*statRows) {}, gap, nil, "incomplete"},
+		{"replaced", (*statRows).markReplaced, nil, nil, "incomplete"},
+		{"over the limit", func(s *statRows) { s.overLimit = 1 }, nil, nil, "incomplete"},
+		{"last reading failed", func(*statRows) {}, nil, errors.New("no"), "incomplete"},
+	} {
+		s := &statRows{stderr: io.Discard}
+		s.addInitial(nil, []attach.Target{{ProgID: 1, FuncName: "f"}}, nil, []int{0}, true)
+		tc.change(s)
+		if got := s.finalStatus(tc.follow, tc.readErr).String(); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Only a target without a hook stops counting when the interface gets another
+// program; a followed hook goes on in the new one.
+func TestStatReplaced(t *testing.T) {
+	rows := &statRows{stderr: io.Discard}
+	rows.addInitial(nil, []attach.Target{{ProgID: 1, FuncName: "f"}, followTarget(1, "hook_a")}, nil, []int{0, 1}, true)
+	now := false
+	rd := &statReader{probe: newFakeStatProbe(1, 2), rows: rows, now: clock(), replaced: func() bool { return now }}
+	states := func() (out []string) {
+		r, err := rd.read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range r.rows {
+			out = append(out, row.state)
+		}
+		return out
+	}
+	if got := states(); !slices.Equal(got, []string{statNoFollow, statFollow}) {
+		t.Errorf("before: %q", got)
+	}
+	now = true
+	if got := states(); !slices.Equal(got, []string{statReplaced, statFollow}) {
+		t.Errorf("after: %q", got)
+	}
+	now = false
+	if got := states(); !slices.Equal(got, []string{statReplaced, statFollow}) {
+		t.Errorf("the calls of the time between are missing, but the state went back: %q", got)
+	}
+}
+
+func TestRunStatLoop(t *testing.T) {
+	stopped := make(chan os.Signal, 1)
+	stopped <- syscall.SIGINT
+
+	t.Run("reads after the detach", func(t *testing.T) {
+		rd, out, probe, stdout, _ := newStatOutputTest(true)
+		if err := runStatLoop(rd, out, nil, 0, stopped); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"quiesce", "read", "read", "close"}; !slices.Equal(probe.calls, want) {
+			t.Errorf("probe calls %q, want %q", probe.calls, want)
+		}
+		if n := strings.Count(stdout.String(), "\n"); n != 4 || !strings.HasSuffix(stdout.String(), `{"type":"status","status":"complete","recursion_misses":0}`+"\n") {
+			t.Errorf("output:\n%s", stdout)
+		}
+	})
+
+	t.Run("last reading fails", func(t *testing.T) {
+		rd, out, probe, stdout, _ := newStatOutputTest(true)
+		stopped <- syscall.SIGINT
+		probe.readErr = errors.New("lookup failed")
+		err := runStatLoop(rd, out, nil, 0, stopped)
+		if err == nil || !strings.Contains(err.Error(), "reading the final counts: point 1: prog 42 func xdp_main: lookup failed") {
+			t.Errorf("error %v", err)
+		}
+		if want := `{"type":"status","status":"incomplete","recursion_misses":0}` + "\n"; stdout.String() != want {
+			t.Errorf("output %q, want %q", stdout, want)
+		}
+		if probe.calls[len(probe.calls)-1] != "close" {
+			t.Errorf("probe calls %q, want a close at the end", probe.calls)
+		}
+	})
+
+	t.Run("a reading fails", func(t *testing.T) {
+		rd, out, probe, stdout, stderr := newStatOutputTest(true)
+		probe.readErr = errors.New("lookup failed")
+		stop := make(chan os.Signal)
+		reads := 0
+		rd.replaced = func() bool {
+			if reads++; reads == 2 {
+				probe.readErr = nil
+				go func() { stop <- syscall.SIGINT }()
+			}
+			return false
+		}
+		if err := runStatLoop(rd, out, nil, time.Millisecond, stop); err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(stderr.String(), "warning: stat: this reading is left out: point 1: prog 42 func xdp_main: lookup failed\n"); n != 1 {
+			t.Errorf("%d warnings, want 1:\n%s", n, stderr)
+		}
+		first, _, _ := strings.Cut(stdout.String(), "\n")
+		if !strings.Contains(first, `"calls":{"total":10}`) || strings.Contains(first, "interval_ms") {
+			t.Errorf("the first good reading is not the first one shown:\n%s", first)
+		}
+	})
+}
