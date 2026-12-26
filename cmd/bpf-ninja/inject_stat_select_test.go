@@ -218,6 +218,22 @@ func TestStatFallbackBeforeInjection(t *testing.T) {
 	}
 }
 
+func TestStatTopFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"stat", "--top", "-1", "h@*"},
+		{"stat", "--json", "--top", "2", "h@*"},
+		{"stat", "del", "h@*", "--top", "-2"},
+		{"stat", "--top", "0", "del", "--json", "h@*"},
+		{"stat", "reattach", "--top", "2"},
+		{"stat", "add", "--func", "h@*", "--stat", "calls", "--top", "1"},
+	} {
+		_, _, err := runRoot(t, args...)
+		if err == nil || !strings.Contains(err.Error(), "--top") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
 func TestStatWaitingOverlap(t *testing.T) {
 	var o counterOwner
 	add := func(selector, expr string) {

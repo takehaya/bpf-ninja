@@ -641,7 +641,7 @@ func TestStatCombinedKeys(t *testing.T) {
 			rows = append(rows, row)
 		}
 	}
-	grouped := tableGroups(rows, true)
+	grouped := tableGroups(rows)
 	if len(grouped) != 4 {
 		t.Fatalf("got %d groups want all, 0, 1 and other", len(grouped))
 	}
@@ -797,7 +797,7 @@ func TestStatRuntimeOrder(t *testing.T) {
 		}
 		rows = append(rows, got...)
 	}
-	groups := tableGroups(rows, true)
+	groups := tableGroups(rows)
 	if len(groups) != 4 {
 		t.Fatalf("got %d rows", len(groups))
 	}
@@ -1027,5 +1027,110 @@ func TestStatLargeText(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	if len(lines) != 4101 || !strings.Contains(lines[0], "NOPKT") || len(lines[1]) != len(lines[4100]) || !strings.Contains(lines[4100], "4099") {
 		t.Fatal(len(lines), lines[0], lines[1], lines[len(lines)-1])
+	}
+}
+
+// tableRows lays a reading out as text cells, the headings first.
+func (o *statOutput) tableRows(r *statReading) [][]string {
+	noPacket := false
+	for _, row := range r.rows {
+		noPacket = noPacket || row.noPacket != nil
+	}
+	return o.textRows(o.textGroups(r.rows), noPacket)
+}
+
+func TestStatTop(t *testing.T) {
+	count := func(n, d int64) *statCount { return &statCount{Total: big.NewInt(n), Delta: big.NewInt(d)} }
+	cols, err := parseStatColumns("(bytes, s=sum(ipv4.ttl), lo=min(ipv4.ttl), hi=max(ipv4.ttl), dist=hist(ipv4.ttl))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(key, n int64) statRowReading {
+		lo := &statCount{extreme: "min", Total: big.NewInt(10 - key), Negative: count(1, 1), LostUpdates: count(1, 0)}
+		hi := &statCount{extreme: "max", Total: big.NewInt(key + 10), Negative: count(1, 0), LostUpdates: count(2, 1)}
+		hist := &statCount{Buckets: []*statCount{count(n-2, 0), count(1, 1)}}
+		return statRowReading{point: 1, progID: 3, funcName: "f", state: statFollow, key: &program.StatKey{Value: key}, calls: count(n, 1),
+			columns: []*statCount{count(64*n, 64), count(-n, -1), lo, hi, hist}, missing: []*statCount{count(0, 0), count(1, 0), count(0, 0), count(0, 0), count(1, 0)}}
+	}
+	rows := []statRowReading{{point: 1, progID: 3, funcName: "f", state: statFollow}, row(1, 3), row(2, 8), row(3, 8), row(4, 4), row(0, 20)}
+	rows[5].key.Other = true
+	for _, r := range rows[1:] {
+		rows[0].addValues(r)
+	}
+	var b bytes.Buffer
+	o := statOutput{stdout: &b, columns: cols, by: "ipv4.protocol", top: 2}
+	reading := &statReading{rows: rows}
+	table := o.tableRows(reading)
+	if len(table) != 6 || table[1][4] != "(all)" || table[1][5] != "43" || table[2][4] != "2" || table[3][4] != "3" || table[5][4] != "other" || table[5][5] != "20" {
+		t.Fatal(table)
+	}
+	if got := strings.Join(table[4], " "); got != "1 3 f follow (2 more) 7 2 448 128 -7 -2 2 0 6 2 2 2 0 0 0 14 2 0 4 2 0 0 2 0 - -" {
+		t.Errorf("rest: %s", got)
+	}
+	if err := o.reading(reading); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(strings.Fields(b.String()), " ")
+	if !strings.Contains(text, "dist POINT 1 ipv4.protocol (2 more) RANGE TOTAL DELTA 0 3 0 1 2 2") || strings.Count(text, "dist POINT") != 5 {
+		t.Error(text)
+	}
+	for _, top := range []int{0, 3, 4, 5, math.MaxInt} {
+		o.top = top
+		if got := o.tableRows(reading); len(got) != 7 || got[5][4] != "1" || got[6][4] != "other" {
+			t.Errorf("top %d: %v", top, got)
+		}
+	}
+	o.top, o.json = 1, true
+	b.Reset()
+	if err := o.reading(reading); err != nil {
+		t.Fatal(err)
+	}
+	jsonRows := b.String()
+	b.Reset()
+	o.top = 0
+	if err := o.reading(reading); err != nil || b.String() != jsonRows || strings.Count(jsonRows, `"key":`) != 4 || strings.Contains(jsonRows, "more") {
+		t.Fatal(err, jsonRows)
+	}
+}
+
+func TestStatTopGroups(t *testing.T) {
+	var rows []statRowReading
+	for i, name := range []string{"f", "g", "f"} {
+		for j, val := range [][]int64{{17, 9, 7, 1, 0}, {7, 1, 2, 3, 1}, {14, 0, 7, 6, 1}}[i] {
+			r := statRowReading{point: i + 1, progID: uint32(i + 1), funcName: name, state: statFollow, calls: &statCount{Total: big.NewInt(val)}}
+			if j != 0 {
+				r.key = &program.StatKey{Value: int64(j), Other: j == 4}
+			}
+			rows = append(rows, r)
+		}
+	}
+	o := statOutput{top: 1, by: "arg:site"}
+	groups := o.textGroups(rows)
+	if len(groups) != 12 || groups[1].key.Value != 1 || groups[5].key.Value != 3 || groups[9].key.Value != 2 {
+		t.Fatal(groups)
+	}
+	o.sumProgs = true
+	groups = o.textGroups(rows)
+	if len(groups) != 8 || groups[1].key.Value != 2 || groups[1].calls.Total.Int64() != 14 || groups[2].moreKeys != 2 || groups[2].calls.Total.Int64() != 16 || groups[5].key.Value != 3 || groups[6].calls.Total.Int64() != 3 {
+		t.Fatal(groups)
+	}
+	var out bytes.Buffer
+	o.stdout = &out
+	o.more = []statTableRequest{{by: "arg:site"}}
+	if err := o.reading(&statReading{rows: rows, more: [][]statRowReading{rows}}); err != nil || strings.Count(out.String(), "(2 more)") != 4 {
+		t.Fatal(err, out.String())
+	}
+}
+
+func TestStatTopLarge(t *testing.T) {
+	var out bytes.Buffer
+	o := statOutput{stdout: &out, by: "arg:x", top: defaultTop}
+	rows := []statRowReading{{calls: &statCount{Total: big.NewInt(5000)}}}
+	for i := range 5000 {
+		rows = append(rows, statRowReading{dynamic: true, key: &program.StatKey{Value: int64(i)}, calls: &statCount{Total: big.NewInt(1)}})
+	}
+	rows = append(rows, statRowReading{key: &program.StatKey{Other: true}, calls: &statCount{Total: big.NewInt(0)}})
+	if err := o.reading(&statReading{rows: rows}); err != nil || strings.Count(out.String(), "\n") != 24 || !strings.Contains(out.String(), "(4980 more)") {
+		t.Fatal(err, out.Len())
 	}
 }

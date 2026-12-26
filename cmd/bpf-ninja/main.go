@@ -153,6 +153,7 @@ func rootFlags() []cli.Flag {
 			Name:  "sum-progs",
 			Usage: "add counts across programs for each function in the table, keeping JSON rows separate",
 		},
+		topFlag(),
 		&cli.IntFlag{
 			Name: "interval", Value: 1, Config: cli.IntegerConfig{Base: 10},
 			Usage: "with --stat, print the counts every N seconds (0 = only when the run ends)",

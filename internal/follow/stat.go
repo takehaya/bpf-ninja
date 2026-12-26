@@ -23,6 +23,7 @@ type StatRequest struct {
 	Command string `json:"-"`
 
 	Op     string   `json:"op"`
+	Top    *int     `json:"top,omitempty"`
 	ProgID uint32   `json:"prog_id,omitempty"`
 	JSON   bool     `json:"json,omitempty"`
 	Func   string   `json:"func,omitempty"`
@@ -124,6 +125,10 @@ func decodeRequest(line []byte) (StatRequest, bool) {
 		seen[key] = true
 		switch key {
 		case "op", "json", "func", "prog_id":
+		case "top":
+			if req.Top == nil || *req.Top < 0 || req.JSON || req.Op != "read" && req.Op != "del" {
+				return StatRequest{}, false
+			}
 		case "stream":
 			if req.Op != "read" && req.Op != "del" {
 				return StatRequest{}, false

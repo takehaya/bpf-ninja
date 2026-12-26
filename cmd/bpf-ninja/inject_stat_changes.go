@@ -83,6 +83,9 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	if o.stopping.Load() {
 		return follow.StatReply{}, errors.New("inject-run is stopping")
 	}
+	if req.Top != nil && (*req.Top < 0 || req.JSON || req.Op != "read" && req.Op != "del") {
+		return follow.StatReply{}, errors.New("invalid top value for stat request")
+	}
 	if req.Op != "reattach" && req.Hooks != nil {
 		return follow.StatReply{}, errors.New("only stat reattach accepts hooks")
 	}

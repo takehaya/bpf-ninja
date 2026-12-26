@@ -47,8 +47,9 @@ func worseState(a, b string) string {
 }
 
 type statGroup struct {
-	points []int
-	progs  []uint32
+	moreKeys int
+	points   []int
+	progs    []uint32
 	statRowReading
 }
 
@@ -117,7 +118,7 @@ func compareStatKeys(a, b statRowReading) int {
 	}
 }
 
-func tableGroups(rows []statRowReading, sum bool) []statGroup {
+func tableGroups(rows []statRowReading) []statGroup {
 	var groups []statGroup
 	// Labels may collide. Group on the numeric value, keeping zero, other
 	// and the point total distinct.
@@ -137,7 +138,7 @@ func tableGroups(rows []statRowReading, sum bool) []statGroup {
 			k.high, k.unsigned = row.key.High, row.key.Unsigned
 		}
 		i, ok := index[k]
-		if !sum || !ok {
+		if !ok {
 			i = len(groups)
 			index[k] = i
 			if row.key == nil {
@@ -149,13 +150,98 @@ func tableGroups(rows []statRowReading, sum bool) []statGroup {
 		}
 		groups[i].add(row)
 	}
-	if sum {
-		slices.SortStableFunc(groups, func(a, b statGroup) int {
-			if n := cmp.Compare(order[a.funcName], order[b.funcName]); n != 0 {
-				return n
-			}
-			return compareStatKeys(a.statRowReading, b.statRowReading)
-		})
-	}
+	slices.SortStableFunc(groups, func(a, b statGroup) int {
+		if n := cmp.Compare(order[a.funcName], order[b.funcName]); n != 0 {
+			return n
+		}
+		return compareStatKeys(a.statRowReading, b.statRowReading)
+	})
 	return groups
+}
+
+func (g statGroup) label(by string) string {
+	if g.moreKeys > 0 {
+		return "(" + strconv.Itoa(g.moreKeys) + " more)"
+	}
+	return statKeyLabel(by, g.key)
+}
+
+// Within each point (or summed function) the total comes first and
+// other comes last. Neither competes for a place among the top keys.
+func (o *statOutput) textGroups(rows []statRowReading) []statGroup {
+	size := len(rows)
+	group := func(i int) statGroup {
+		r := rows[i]
+		return statGroup{statRowReading: r}
+	}
+	if o.sumProgs {
+		groups := tableGroups(rows)
+		size = len(groups)
+		group = func(i int) statGroup { return groups[i] }
+	}
+	var shown []statGroup
+	for start := 0; start < size; {
+		total := group(start)
+		if !o.sumProgs {
+			total.points, total.progs = []int{total.point}, []uint32{total.progID}
+		}
+		shown = append(shown, total)
+		end := start + 1
+		for end < size && group(end).key != nil {
+			end++
+		}
+		if end > start+1 {
+			shown = appendKeys(shown, end-start-1, o.top, func(i int) statGroup {
+				g := group(start + 1 + i)
+				if !o.sumProgs {
+					g.points, g.progs = total.points, total.progs
+				}
+				return g
+			})
+		}
+		start = end
+	}
+	return shown
+}
+
+func appendKeys(shown []statGroup, size, top int, group func(int) statGroup) []statGroup {
+	total := shown[len(shown)-1]
+	n := size
+	if group(n - 1).key.Other {
+		n--
+	}
+	// Dynamic keys already have this order. Keep numeric ties stable for
+	// fixed keys as well, without changing the original JSON reading.
+	var order []int
+	if n > 1 && !group(0).dynamic {
+		order = make([]int, n)
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortStableFunc(order, func(a, b int) int { return group(b).calls.Total.Cmp(group(a).calls.Total) })
+	}
+	limit := n
+	if top > 0 && top < n-1 {
+		limit = top
+	}
+	rest := statGroup{points: total.points, progs: total.progs, moreKeys: n - limit}
+	rest.funcName, rest.state = total.funcName, total.state
+	for i := range n {
+		k := i
+		if order != nil {
+			k = order[i]
+		}
+		if i < limit {
+			shown = append(shown, group(k))
+		} else {
+			rest.addValues(group(k).statRowReading)
+		}
+	}
+	if rest.moreKeys > 0 {
+		shown = append(shown, rest)
+	}
+	if n < size {
+		shown = append(shown, group(n))
+	}
+	return shown
 }

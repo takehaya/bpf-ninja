@@ -445,3 +445,40 @@ func TestBpfStatSelect(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestBpfStatTop(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	var opts syscallhook.Options
+	stop, err := serveInjection(&opts, nil, t.Logf, "./loader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	p, id, _ := loadFollowGeneration(t, 1)
+	inj := counterInjection(t, p, id, "rec_pols")
+	inj.RuleProgram, inj.Program, inj.Func = "ingress", "ingress", "ingress"
+	opts.OnInject(inj)
+	const hook = "rec_pols@ingress"
+	statCLI(t, "add", "--func", hook, "--stat", "bytes by arg:key->policy_index max_entries 3")
+	sendPolicies(t, p, 1, 2, 2, 3, 3, 3)
+	short := statCLI(t, "--top", "1", hook)
+	t.Logf("top\n%s", short)
+	text := strings.Join(strings.Fields(short), " ")
+	for _, part := range []string{"(all) 6 - 384", "follow 3 3 - 192", "(2 more) 3 - 192", "other 0 - 0"} {
+		if !strings.Contains(text, part) {
+			t.Fatal(short)
+		}
+	}
+	for _, args := range [][]string{{"--top", "0", hook}, {"--top", "2", hook}, {hook}} {
+		out := statCLI(t, args...)
+		if strings.Contains(out, "more") || strings.Count(out, "follow") != 5 {
+			t.Fatal(out)
+		}
+	}
+	if out := statCLI(t, "--json", hook); strings.Count(out, `"key":`) != 3 {
+		t.Fatal(out)
+	}
+	if out := statCLI(t, "del", hook, "--top", "1"); out != short {
+		t.Fatalf("delete: %s, read: %s", out, short)
+	}
+}

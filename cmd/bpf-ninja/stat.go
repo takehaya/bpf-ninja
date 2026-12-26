@@ -590,6 +590,7 @@ func (r *statRow) breakdown(point *statRowReading, samples map[program.StatKey]p
 // statOutput prints readings and the final status of a run: a table on stdout
 // and the status on stderr, or both as JSON Lines on stdout.
 type statOutput struct {
+	top     int
 	pid     int
 	program string
 	counter int
@@ -651,44 +652,33 @@ func (o *statOutput) writeReading(buf *bufio.Writer, r *statReading) error {
 	return nil
 }
 
-// Measure column widths across the whole table but retain at most one
-// block of formatted cells. Cross-program sums need all points together.
+// Rank once for the table and its histograms, before formatting cells.
+// Large unabridged tables still format at most one block at a time.
 func (o *statOutput) writeText(buf *bufio.Writer, r *statReading) {
 	const block = 4096
-	if o.sumProgs || len(r.rows) <= block {
-		writeStatTable(buf, o.tableRows(r))
-		o.writeHistograms(buf, r)
-		return
+	groups := o.textGroups(r.rows)
+	noPacket := slices.ContainsFunc(groups, func(g statGroup) bool { return g.noPacket != nil })
+	if len(groups) <= block {
+		writeStatTable(buf, o.textRows(groups, noPacket))
+	} else {
+		var widths []int
+		for chunk := range slices.Chunk(groups, block) {
+			widths = statWidths(widths, o.textRows(chunk, noPacket))
+		}
+		start := 0
+		for chunk := range slices.Chunk(groups, block) {
+			writeStatRows(buf, o.textRows(chunk, noPacket)[start:], widths)
+			start = 1
+		}
 	}
-	noPacket := slices.ContainsFunc(r.rows, func(row statRowReading) bool { return row.noPacket != nil })
-	var widths []int
-	for chunk := range slices.Chunk(r.rows, block) {
-		widths = statWidths(widths, o.textRows(chunk, noPacket))
-	}
-	start := 0
-	for chunk := range slices.Chunk(r.rows, block) {
-		writeStatRows(buf, o.textRows(chunk, noPacket)[start:], widths)
-		start = 1
-	}
-	for chunk := range slices.Chunk(r.rows, block) {
-		o.writeHistograms(buf, &statReading{rows: chunk})
-	}
+	o.writeHistograms(buf, groups)
 }
 
 // statTextColumns is the number of left-aligned columns: POINT, PROG, FUNC and
 // STATE.
 const statTextColumns = 4
 
-// tableRows lays a reading out as text cells, the headings first.
-func (o *statOutput) tableRows(r *statReading) [][]string {
-	noPacket := false
-	for _, row := range r.rows {
-		noPacket = noPacket || row.noPacket != nil
-	}
-	return o.textRows(r.rows, noPacket)
-}
-
-func (o *statOutput) textRows(rows []statRowReading, noPacket bool) [][]string {
+func (o *statOutput) textRows(rows []statGroup, noPacket bool) [][]string {
 	head := []string{"POINT", "PROG", "FUNC", "STATE"}
 	if o.by != "" {
 		head = append(head, o.by)
@@ -712,14 +702,14 @@ func (o *statOutput) textRows(rows []statRowReading, noPacket bool) [][]string {
 		head = append(head, "NOPKT", "DELTA")
 	}
 	out := [][]string{head}
-	for _, row := range tableGroups(rows, o.sumProgs) {
+	for _, row := range rows {
 		state := row.state
 		if o.sumProgs && state == statSkipped {
 			state += "*"
 		}
 		cells := []string{statIDs(row.points), statIDs(row.progs), row.funcName, state}
 		if o.by != "" {
-			cells = append(cells, statKeyLabel(o.by, row.key))
+			cells = append(cells, row.label(o.by))
 		}
 		cells = append(cells, row.calls.cells()...)
 		cells = o.appendValues(cells, row)
@@ -775,18 +765,18 @@ func statBucketName(i int) string {
 	}
 }
 
-func (o *statOutput) writeHistograms(buf *bufio.Writer, r *statReading) {
+func (o *statOutput) writeHistograms(buf *bufio.Writer, groups []statGroup) {
 	for i, col := range o.columns {
 		if col.form != "hist" {
 			continue
 		}
-		for _, row := range tableGroups(r.rows, o.sumProgs) {
+		for _, row := range groups {
 			if len(row.columns) == 0 {
 				continue
 			}
 			_, _ = fmt.Fprintf(buf, "%s  POINT %s", col.name, statIDs(row.points))
 			if o.by != "" {
-				_, _ = fmt.Fprintf(buf, "  %s %s", o.by, statKeyLabel(o.by, row.key))
+				_, _ = fmt.Fprintf(buf, "  %s %s", o.by, row.label(o.by))
 			}
 			_ = buf.WriteByte('\n')
 			cells := [][]string{{"RANGE", "TOTAL", "DELTA"}}
@@ -1117,7 +1107,7 @@ func (r *observerRun) stat() error {
 		reader.boundaryID = r.boundaryID
 		reader.replacement = interfaceReplacement(info.IfaceName, info.ProgID, os.Stderr)
 	}
-	out := &statOutput{by: first.by, more: more, stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: first.columns, following: following != nil, sumProgs: cmd.Bool("sum-progs")}
+	out := &statOutput{top: cmd.Int("top"), by: first.by, more: more, stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: first.columns, following: following != nil, sumProgs: cmd.Bool("sum-progs")}
 	if cmd.IsSet("write") {
 		cfg := r.outputConfig(h, false, layouts, probe)
 		label := captureTargetLabel(attachedTargets(r.targets, probe.AttachedTargetIndices), "")

@@ -25,6 +25,7 @@ func newStatCommand() *cli.Command {
 	return &cli.Command{
 		Name: "stat", Usage: "list hooks and counters across inject-run processes or show matching tables (* matches any sequence)", ArgsUsage: "[HOOK[@PROGRAM]]",
 		Flags: []cli.Flag{
+			topFlag(),
 			&cli.IntFlag{Name: "pid", Usage: "select the inject-run process by PID when several are running"},
 			&cli.BoolFlag{Name: "json", Usage: "print results as JSON Lines"},
 		},
@@ -48,7 +49,7 @@ func newStatCommand() *cli.Command {
 // drop conditions such as --mode exit or --set on a counter request.
 func checkCounterFlags(cmd *cli.Command) error {
 	for _, name := range cmd.FlagNames() {
-		if name == "pid" || name == "json" && cmd.Name != "inject-run" {
+		if name == "top" && cmd.Name == "del" || name == "pid" || name == "json" && cmd.Name != "inject-run" {
 			continue
 		}
 		if !slices.ContainsFunc(cmd.Flags, func(f cli.Flag) bool { return slices.Contains(f.Names(), name) }) {
@@ -59,6 +60,12 @@ func checkCounterFlags(cmd *cli.Command) error {
 }
 
 func sendStatCommand(cmd *cli.Command, req follow.StatRequest) error {
+	if err := checkTop(cmd, req.Op == "read" || req.Op == "del"); err != nil {
+		return err
+	}
+	if cmd.IsSet("top") {
+		req.Top = new(cmd.Int("top"))
+	}
 	if err := checkCounterFlags(cmd); err != nil {
 		return err
 	}

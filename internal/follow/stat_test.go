@@ -57,6 +57,7 @@ func TestStatSocket(t *testing.T) {
 		t.Fatal("wrong pid")
 	}
 	for _, line := range []string{
+		`{"op":"read","top":-1}`, `{"op":"del","top":0,"json":true}`, `{"op":"add","top":1}`, `{"op":"read","top":null}`,
 		`{"op":"read","hooks":[]}`, `{"op":"reattach","hooks":null}`, `{"op":"reattach","args":[]}`,
 		`{"op":"read","bogus":1}`, `{"op":"add","op":"read"}`, `{"Op":"read"}`,
 		`{"op":"add","args":null}`, `{"op":"read"}{}`, `{"op":"add","stat":"calls","more_stats":null}`,

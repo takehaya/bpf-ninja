@@ -59,10 +59,34 @@ const statPktLen = "pkt_len()"
 // A combined run writes a file with the default capture settings.
 var statRefusedFlags = []string{"count", "emit", "record", "snaplen", "raw-dump", "split-by-tag", "max-bytes", "null-output", "arg-echo", "dump-asm"}
 
+const defaultTop = 20
+
+func topFlag() cli.Flag {
+	return &cli.IntFlag{Name: "top", Value: defaultTop, Config: cli.IntegerConfig{Base: 10}, Usage: "show the N keys with the most calls per group in text tables (0 shows all). Summarize remaining keys before other"}
+}
+
+func checkTop(cmd *cli.Command, allowed bool) error {
+	if !cmd.IsSet("top") {
+		return nil
+	}
+	switch {
+	case !allowed:
+		return fmt.Errorf("--top needs --stat, stat or stat del")
+	case cmd.Bool("json"):
+		return fmt.Errorf("--top cannot be combined with --json")
+	case cmd.Int("top") < 0:
+		return fmt.Errorf("--top must be nonnegative")
+	}
+	return nil
+}
+
 // parseStatFlags reads --stat and --interval and refuses what cannot be
 // combined with them. It returns nil without --stat.
 func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	stats := cmd.StringSlice("stat")
+	if err := checkTop(cmd, len(stats) > 0); err != nil {
+		return nil, err
+	}
 	if len(stats) == 0 {
 		if cmd.Bool("sum-progs") {
 			return nil, fmt.Errorf("--sum-progs needs --stat")

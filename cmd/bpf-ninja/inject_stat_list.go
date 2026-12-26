@@ -307,7 +307,11 @@ func (v counterView) write(req follow.StatRequest, hooks map[counterKey]string) 
 	if req.Output != nil {
 		w = req.Output
 	}
-	out := statOutput{stdout: w, stderr: &stderr, json: req.JSON, mode: "entry", following: true, pid: req.PID}
+	top := defaultTop
+	if req.Top != nil {
+		top = *req.Top
+	}
+	out := statOutput{top: top, stdout: w, stderr: &stderr, json: req.JSON, mode: "entry", following: true, pid: req.PID}
 	st := statStatus{complete: true, recursionMisses: new(big.Int), follow: new(followStats)}
 	retained := map[uint32]bool{}
 	inventory := req.Op == "read" && req.Func == ""

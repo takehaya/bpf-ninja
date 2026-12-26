@@ -14,6 +14,9 @@ import (
 // A listing without rules can use --stat as a template. In all other
 // cases the flags select explicit counters, independent of rule entries.
 func initialCounters(cmd *cli.Command, rules []syscallhook.Rule) (*counterOwner, []syscallhook.HookStat, error) {
+	if err := checkTop(cmd, false); err != nil {
+		return nil, nil, err
+	}
 	stats, names := cmd.StringSlice("stat"), cmd.StringSlice("func")
 	filters := cmd.IsSet("arg-filter") || cmd.IsSet("filter")
 	o := new(counterOwner)
