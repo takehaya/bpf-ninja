@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,7 @@ type ownedCounter struct {
 	points    []*ownedPoint
 	attempts  map[ebpf.ProgramType]int
 	overLimit int
+	stopped   bool // deleted and detached, final counts not yet delivered
 }
 
 type ownedPoint struct {
@@ -103,6 +105,7 @@ type counterOwner struct {
 	remembered  int            // hook identities kept for stat add
 	unknown     []injectedLoad // no usable ID, including earlier fallback loads
 	counters    []*ownedCounter
+	stopped     []*ownedCounter // deleted, kept until a client has the final counts
 	rules       map[string][]syscallhook.HookStat
 	changes     []counterChange
 	issues      map[counterKey]string
@@ -118,7 +121,7 @@ type counterOwner struct {
 func (o *counterOwner) close() error {
 	o.workers.Wait()
 	var err error
-	for _, c := range o.counters {
+	for _, c := range slices.Concat(o.counters, o.stopped) {
 		err = errors.Join(err, o.release(c))
 	}
 	return err

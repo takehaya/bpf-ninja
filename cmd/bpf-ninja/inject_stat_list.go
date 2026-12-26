@@ -66,7 +66,7 @@ func (o *counterOwner) view(s counterKey) counterView {
 			v.issues[k] = msg
 		}
 	}
-	for _, c := range o.counters {
+	for _, c := range slices.Concat(o.counters, o.stopped) {
 		if s.matches(c.counterKey) {
 			copy := *c
 			copy.probes = maps.Clone(c.probes)
@@ -116,6 +116,16 @@ func (o *counterOwner) fallbacks(s counterKey, v *counterView) {
 		}
 		v.issues[counterKey{rule: rule}] = reason
 	}
+}
+
+func (v counterView) inventory(c *ownedCounter, r *statReading) []inventoryRow {
+	items := c.inventory(r)
+	if _, bad := v.issues[c.counterKey]; !c.stopped && (bad || v.fellBack(c)) {
+		for i := range items {
+			items[i].State = "incomplete"
+		}
+	}
+	return items
 }
 
 // Whether c has no row for loads of its rule that fell back.
@@ -209,6 +219,9 @@ func (c *ownedCounter) inventory(r *statReading) []inventoryRow {
 		if p.state == statSkipped || p.gaps > 0 || p.misses.total.Sign() > 0 || c.overLimit != 0 {
 			state = "incomplete"
 		}
+	}
+	if c.stopped {
+		state = "stopped"
 	}
 	var list []inventoryRow
 	for i, spec := range c.req.specs() {
@@ -354,6 +367,10 @@ func (v counterView) write(req follow.StatRequest, hooks map[counterKey]string) 
 		if len(c.points) == 0 {
 			fmt.Fprintf(&stderr, "stat: waiting for hook %s\n", safeText(c.String()))
 		}
+		if c.stopped && req.Op == "read" {
+			name := safeText(c.String())
+			fmt.Fprintf(&stderr, "stat: %s is stopped with its final counts, run stat del '%s' to print and free them\n", name, name)
+		}
 		for _, probe := range c.probes {
 			program.WriteWarnings(&stderr, probe.Warnings)
 		}
@@ -362,13 +379,7 @@ func (v counterView) write(req follow.StatRequest, hooks map[counterKey]string) 
 			return follow.StatReply{}, err
 		}
 		if inventory {
-			items := c.inventory(r)
-			if _, bad := v.issues[c.counterKey]; bad || v.fellBack(c) {
-				for i := range items {
-					items[i].State = "incomplete"
-				}
-			}
-			list = append(list, items...)
+			list = append(list, v.inventory(c, r)...)
 		} else if len(c.points) > 0 {
 			if err := out.counterRows(c, r); err != nil {
 				return follow.StatReply{}, err

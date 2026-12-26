@@ -4,13 +4,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf"
+	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/follow"
 	"github.com/takehaya/bpf-ninja/internal/program"
 	"github.com/takehaya/bpf-ninja/pkg/inject"
@@ -174,11 +180,207 @@ func TestInjectStatShutdownDuringDelete(t *testing.T) {
 		t.Fatalf("client during shutdown: %v", err)
 	}
 	close(release)
-	if err := errors.Join(<-closed, o.close()); err != nil {
+	if err := <-closed; err != nil {
 		t.Fatal(err)
 	}
-	if len(o.counters) != 0 {
-		t.Fatal("counter still registered")
+	if len(o.counters) != 0 || len(o.stopped) != 1 {
+		t.Fatalf("%d counting, %d stopped", len(o.counters), len(o.stopped))
+	}
+	probe := new(program.Probe)
+	o.stopped[0].probes[ebpf.XDP] = probe
+	if err := o.close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := probe.AttachFollower(0, attach.Target{}, filter.TargetFilters{}, nil); !errors.Is(err, program.ErrProbeStopped) {
+		t.Fatalf("shutdown left the stopped counter open: %v", err)
+	}
+}
+
+// rawStat sends one request without the client's checks and confirmations.
+func rawStat(t *testing.T, address, request string) (net.Conn, *json.Decoder) {
+	t.Helper()
+	conn, err := net.Dial("unix", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	in := json.NewDecoder(conn)
+	var hello struct {
+		Type string `json:"type"`
+	}
+	if _, err := fmt.Fprintf(conn, `{"type":"stat","version":%d,"stat_version":4,"pid":%d}`+"\n", follow.Version, os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Decode(&hello); err != nil || hello.Type != "stat" {
+		t.Fatal(hello, err)
+	}
+	if _, err := fmt.Fprintln(conn, request); err != nil {
+		t.Fatal(err)
+	}
+	return conn, in
+}
+
+// A client that leaves the queue changes nothing.
+func TestStatDelClientGone(t *testing.T) {
+	c, err := newCounter("h", []string{"calls"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &counterOwner{counters: []*ownedCounter{c}}
+	server, opts := statServer(t, o)
+	o.commands.Lock()
+	for _, request := range []string{`{"op":"del","func":"h"}`, `{"op":"add","func":"x","stat":"calls"}`} {
+		conn, in := rawStat(t, fmt.Sprintf("@%s/%d", opts.Namespace, server.Slot()), request)
+		var reply follow.StatReply
+		if err := in.Decode(&reply); err != nil || !reply.Busy {
+			t.Fatalf("queued request: %+v %v", reply, err)
+		}
+		_ = conn.Close()
+	}
+	o.commands.Unlock()
+	// Closing the server waits for both handlers.
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(o.counters) != 1 || len(o.stopped) != 0 || len(o.changes) != 0 {
+		t.Fatalf("executed for nobody: %d counters, %d stopped, changes %+v", len(o.counters), len(o.stopped), o.changes)
+	}
+}
+
+func TestStatDelUnconfirmed(t *testing.T) {
+	c, err := newCounter("h", []string{"calls"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.rule = "p"
+	o := &counterOwner{counters: []*ownedCounter{c}}
+	o.point(c, 42, 0).readStat = func(int) ([]program.StatSample, error) {
+		return []program.StatSample{{Calls: []uint64{3}}}, nil
+	}
+	o.refuse(c.counterKey, errors.New("one table refused"))
+	server, opts := statServer(t, o)
+	conn, in := rawStat(t, fmt.Sprintf("@%s/%d", opts.Namespace, server.Slot()), `{"op":"del","func":"h@p"}`)
+	var first follow.StatReply
+	for !first.Snapshot {
+		if err := in.Decode(&first); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = conn.Close()
+	request := func(req follow.StatRequest) (follow.StatReply, error) { return opts.StatCommand(0, req) }
+
+	list, err := request(follow.StatRequest{Op: "read"})
+	if text := strings.Join(strings.Fields(list.Output), " "); err != nil || !strings.HasSuffix(text, "p h calls 0 3 stopped") || !strings.Contains(list.Diagnostic, "run stat del 'h@p'") {
+		t.Errorf("list: %+v %v", list, err)
+	}
+	read, err := request(follow.StatRequest{Op: "read", Func: "h"})
+	if err != nil || rowsOf(read) != rowsOf(first) || !strings.Contains(read.Diagnostic, "run stat del 'h@p'") {
+		t.Errorf("read: %+v, first %+v, %v", read, first, err)
+	}
+	if _, err := request(follow.StatRequest{Op: "add", Func: "h", Stat: "calls"}); err == nil || !strings.Contains(err.Error(), "h@p holds final counts, run stat del 'h@p' first") {
+		t.Errorf("add: %v", err)
+	}
+	if _, err := request(follow.StatRequest{Op: "reattach", Hooks: []string{"h"}}); err == nil || !strings.Contains(err.Error(), "no counter") {
+		t.Errorf("reattach: %v", err)
+	}
+	o.onInject(nil)(syscallhook.Injection{RuleProgram: "p", Hooks: []inject.LookupHook{{Name: "h"}}})
+	if len(c.points) != 1 || len(o.counters) != 0 || o.tableCount() != 1 {
+		t.Errorf("a load changed a stopped counter: %+v", o)
+	}
+	second, err := request(follow.StatRequest{Op: "del", Func: "h@p"})
+	if err != nil || !strings.Contains(rowsOf(second), "42 h follow 3") || rowsOf(second) != rowsOf(first) || second.Diagnostic != first.Diagnostic || !strings.Contains(first.Diagnostic, "follow_gaps=1") {
+		t.Errorf("second del: %+v, first %+v, %v", second, first, err)
+	}
+	if len(o.stopped) != 0 || o.tableCount() != 0 || len(o.issues) != 0 {
+		t.Errorf("not freed: %+v", o)
+	}
+	if _, err := request(follow.StatRequest{Op: "del", Func: "h@p"}); err == nil || !strings.Contains(err.Error(), "no counter") {
+		t.Errorf("third del: %v", err)
+	}
+	if _, err := request(follow.StatRequest{Op: "add", Func: "h@p", Stat: "calls"}); err == nil || !strings.Contains(err.Error(), errNoneCounted.Error()) || len(o.counters) != 1 {
+		t.Errorf("add after del: %v", err) // the load above had no program ID
+	}
+}
+
+func rowsOf(r follow.StatReply) string { return strings.Join(strings.Fields(r.Output), " ") }
+
+type blockedWriter struct {
+	entered, release chan struct{}
+	once             sync.Once
+	n                int
+}
+
+func (w *blockedWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.entered) })
+	<-w.release
+	w.n += len(p)
+	return len(p), nil
+}
+
+// Printing can take as long as the user looks at it. The supervisor has
+// already finished the request by then.
+func TestStatBlockedTerminal(t *testing.T) {
+	for _, op := range []string{"read", "del"} {
+		t.Run(op, func(t *testing.T) {
+			c, err := newCounter("h", []string{"calls"}, nil, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := &counterOwner{counters: []*ownedCounter{c}}
+			for i := range 1000 {
+				o.point(c, uint32(i+1), 0).skip(errors.New(strings.Repeat("x", 2000)))
+			}
+			_, opts := statServer(t, o)
+			out := &blockedWriter{entered: make(chan struct{}), release: make(chan struct{})}
+			opts.StatOutput = out
+			done := make(chan error, 1)
+			go func() {
+				_, err := opts.StatCommand(0, follow.StatRequest{Op: op, Func: "h", JSON: true})
+				done <- err
+			}()
+			select {
+			case <-out.entered:
+			case err := <-done:
+				t.Fatalf("no output: %v", err)
+			}
+			end := time.Now().Add(time.Second)
+			for !o.commands.TryLock() {
+				if time.Now().After(end) {
+					t.Fatal("the terminal holds the command queue")
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if want := map[string]int{"read": 1, "del": 0}[op]; len(o.counters) != want || len(o.stopped) != 0 {
+				t.Errorf("%d counting, %d stopped", len(o.counters), len(o.stopped))
+			}
+			o.commands.Unlock()
+			time.Sleep(3 * opts.Stall)
+			close(out.release)
+			if err := <-done; err != nil || out.n < 2_000_000 {
+				t.Errorf("%d bytes, %v", out.n, err)
+			}
+		})
+	}
+}
+
+func TestStatSlowTable(t *testing.T) {
+	c, err := newCounter("h", []string{"calls"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &counterOwner{counters: []*ownedCounter{c}}
+	_, opts := statServer(t, o)
+	o.point(c, 42, 0).readStat = func(int) ([]program.StatSample, error) {
+		time.Sleep(3 * opts.Stall)
+		return []program.StatSample{{Calls: []uint64{3}}}, nil
+	}
+	for _, op := range []string{"read", "del"} {
+		if r, err := opts.StatCommand(0, follow.StatRequest{Op: op, Func: "h", JSON: true}); err != nil || !strings.Contains(r.Output, `"calls":{"total":3}`) {
+			t.Errorf("%s: %+v %v", op, r, err)
+		}
+	}
+	if len(o.counters)+len(o.stopped) != 0 {
+		t.Error("counter left")
 	}
 }
 

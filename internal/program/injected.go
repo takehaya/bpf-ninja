@@ -78,7 +78,7 @@ func injectedStatGuard(fd int) asm.Instructions {
 }
 
 // StopInjectedStat stops increments and waits for observers that passed
-// the guard. Keep the links until the client has printed the final counts.
+// the guard. Keep the links until the client has the final counts.
 func (p *Probe) StopInjectedStat() error {
 	if err := p.InnerMaps[0].Update(uint32(0), uint32(1), ebpf.UpdateAny); err != nil {
 		return fmt.Errorf("stopping counters: %w", err)

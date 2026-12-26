@@ -336,3 +336,85 @@ func TestBpfInjectStatBudget(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// The client leaves with the final counts on the wire. They stay readable,
+// while the program versions that only the counter kept alive go away.
+func TestBpfStatDelUnconfirmed(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	o := new(counterOwner)
+	var opts syscallhook.Options
+	stop, err := startInjectionServer(&opts, o, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	base := counterMaps(t)
+	statCLI(t, "add", "--func", "rec_pols", "--stat", "bytes", "--stat", "calls by arg:key->policy_index")
+	a, aid, drop := loadFollowGeneration(t, 1)
+	opts.OnInject(counterInjection(t, a, aid, "rec_pols"))
+	sendPolicies(t, a, 1, 2, 3)
+	drop()
+	b, bid, _ := loadFollowGeneration(t, 2)
+	opts.OnInject(counterInjection(t, b, bid, "rec_pols"))
+	sendPolicies(t, b, 1, 1)
+	if prog, err := ebpf.NewProgramFromID(ebpf.ProgramID(aid)); err != nil {
+		t.Fatalf("the counter did not keep the first version: %v", err)
+	} else {
+		_ = prog.Close()
+	}
+
+	conn, in := rawStat(t, "@"+follow.DefaultNamespace+"/0", `{"op":"del","func":"rec_pols"}`)
+	var first follow.StatReply
+	for !first.Snapshot {
+		if err := in.Decode(&first); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Still attached, but no longer counting.
+	sendPolicies(t, b, 2)
+	_ = conn.Close()
+	if list := strings.Join(strings.Fields(statCLI(t)), " "); !strings.Contains(list, "rec_pols bytes 0 5 stopped") || !strings.Contains(list, "arg:key->policy_index 0 5 stopped") {
+		t.Errorf("list: %s", list)
+	}
+	if prog, err := ebpf.NewProgramFromID(ebpf.ProgramID(aid)); !errors.Is(err, os.ErrNotExist) {
+		if prog != nil {
+			_ = prog.Close()
+		}
+		t.Errorf("first version still loaded: %v", err)
+	}
+	c, cid, _ := loadFollowGeneration(t, 1)
+	opts.OnInject(counterInjection(t, c, cid, "rec_pols"))
+	sendPolicies(t, b, 3)
+	sendPolicies(t, c, 1, 2)
+	for _, id := range []uint32{bid, cid} {
+		if n := tracingLinksForProgram(t, id); n != 0 || len(o.links[id]) != 0 {
+			t.Errorf("program %d has %d links, index %v", id, n, o.links[id])
+		}
+	}
+	live := func() int {
+		n := 0
+		for id := range counterMaps(t) {
+			if !base[id] {
+				n++
+			}
+		}
+		return n
+	}
+	if live() == 0 {
+		t.Error("the counter's maps are gone")
+	}
+	second := statCLI(t, "del", "rec_pols")
+	if strings.Join(strings.Fields(second), " ") != rowsOf(first) || !strings.Contains(rowsOf(first), "rec_pols follow 3 - 192") || !strings.Contains(rowsOf(first), "rec_pols follow 2 - 128") {
+		t.Errorf("first\n%s\nsecond\n%s", first.Output, second)
+	}
+	for end := time.Now().Add(3 * time.Second); live() != 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("maps left after the confirmed deletion")
+		}
+	}
+	statCLI(t, "add", "--func", "rec_pols", "--stat", "bytes")
+	sendPolicies(t, c, 1)
+	if rows := statCLI(t, "--json", "*"); strings.Count(rows, `"calls":{"total":1}`) != 1 || strings.Count(rows, `"calls":{"total":0}`) != 1 {
+		t.Error(rows)
+	}
+}

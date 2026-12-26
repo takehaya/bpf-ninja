@@ -109,7 +109,7 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 		}
 	}
 	// Serialize commands. Loads can attach between versions during add
-	// and reattach, and while the terminal prints a deleted counter.
+	// and reattach, and while a client receives the final counts.
 	o.commands.Lock()
 	defer o.commands.Unlock()
 	if o.stopping.Load() {
@@ -225,7 +225,7 @@ func (o *counterOwner) refuse(k counterKey, err error) {
 
 func (o *counterOwner) tableCount() int {
 	n := 0
-	for _, c := range o.counters {
+	for _, c := range slices.Concat(o.counters, o.stopped) {
 		n += len(c.req.tables)
 	}
 	for _, ch := range o.changes {
@@ -288,6 +288,11 @@ func excluded(a, b counterKey, deletions []counterKey) bool {
 // Reject known conflicts before the first attach. A covering delete
 // cancels earlier adds for this selector, even before its first load.
 func (o *counterOwner) checkAdd(s counterKey, def *ownedCounter) (matched, duplicate bool, err error) {
+	for _, c := range o.stopped {
+		if s.matches(c.counterKey) {
+			return false, false, fmt.Errorf("%s holds final counts, run stat del '%s' first", c.counterKey, c.counterKey)
+		}
+	}
 	for _, c := range o.counters {
 		if !s.matches(c.counterKey) {
 			continue
@@ -483,16 +488,19 @@ func (o *counterOwner) pending(s counterKey) bool {
 	return false
 }
 
+// remove ends the counting of new loads. The counters move to the stopped
+// ones and are returned with those an earlier del could not deliver.
 func (o *counterOwner) remove(s counterKey) (counterView, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	var removed []*ownedCounter
-	for _, c := range o.counters {
-		if s.matches(c.counterKey) {
-			removed = append(removed, c)
+	matches := func(c *ownedCounter) bool { return s.matches(c.counterKey) }
+	v := counterView{issues: map[counterKey]string{}}
+	for _, c := range slices.Concat(o.stopped, o.counters) {
+		if matches(c) {
+			v.counters = append(v.counters, c)
 		}
 	}
-	if len(removed) == 0 && !o.pending(s) {
+	if len(v.counters) == 0 && !o.pending(s) {
 		return counterView{}, fmt.Errorf("%w %q", errNoCounter, s)
 	}
 	changes := slices.DeleteFunc(slices.Clone(o.changes), func(ch counterChange) bool {
@@ -501,20 +509,21 @@ func (o *counterOwner) remove(s counterKey) (counterView, error) {
 	if len(changes) >= maxCounterChanges {
 		return counterView{}, errors.New("too many counter selectors, restart inject-run")
 	}
-	v := counterView{counters: removed, issues: map[counterKey]string{}}
 	o.fallbacks(s, &v)
 	o.changes = append(changes, counterChange{selector: s})
-	o.counters = slices.DeleteFunc(o.counters, func(c *ownedCounter) bool { return s.matches(c.counterKey) })
+	o.stopped = append(slices.DeleteFunc(o.stopped, matches), v.counters...)
+	o.counters = slices.DeleteFunc(o.counters, matches)
 	for k, msg := range o.issues {
 		if k.name != "" && s.matches(k) {
 			v.issues[k] = msg
-			delete(o.issues, k)
 		}
 	}
 	return v, nil
 }
 
-func (o *counterOwner) del(req follow.StatRequest) (err error) {
+// del frees the counters only once the client has their final counts. After
+// any failure they stay stopped, and the next del prints the same counts.
+func (o *counterOwner) del(req follow.StatRequest) error {
 	s, err := parseSelector(req.Func)
 	if err != nil {
 		return err
@@ -523,25 +532,58 @@ func (o *counterOwner) del(req follow.StatRequest) (err error) {
 	if err != nil {
 		return err
 	}
-	removed := v.counters
-	defer func() {
-		for _, c := range removed {
-			err = errors.Join(err, o.release(c))
+	if err = v.deliver(req); err != nil && len(v.counters) > 0 {
+		for _, c := range v.counters {
+			err = errors.Join(err, o.park(c))
 		}
-	}()
-	for _, c := range removed {
+		return fmt.Errorf("final counts not delivered, counter kept stopped: %w", err)
+	}
+	o.mu.Lock()
+	o.stopped = slices.DeleteFunc(o.stopped, func(c *ownedCounter) bool { return slices.Contains(v.counters, c) })
+	for k := range v.issues {
+		if k.name != "" {
+			delete(o.issues, k)
+		}
+	}
+	o.mu.Unlock()
+	for _, c := range v.counters {
+		err = errors.Join(err, o.release(c))
+	}
+	return err
+}
+
+func (v counterView) deliver(req follow.StatRequest) error {
+	var err error
+	for _, c := range v.counters {
+		if c.stopped {
+			continue
+		}
 		for _, probe := range c.probes {
 			err = errors.Join(err, probe.StopInjectedStat())
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("counter removed, stopping failed: %w", err)
+		return err
 	}
 	reply, err := v.write(req, map[counterKey]string{})
 	if err != nil {
-		return fmt.Errorf("counter removed, final read: %w", err)
+		return err
 	}
 	return req.Final(reply)
+}
+
+// park closes the links so that old program versions can go away. The maps
+// stay open for the next reading.
+func (o *counterOwner) park(c *ownedCounter) error {
+	var err error
+	for _, probe := range c.probes {
+		err = errors.Join(err, probe.Quiesce())
+	}
+	for _, p := range c.points {
+		o.forgetLink(p)
+	}
+	c.stopped = true
+	return err
 }
 
 func (o *counterOwner) release(c *ownedCounter) error {
