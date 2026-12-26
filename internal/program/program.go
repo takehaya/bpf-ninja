@@ -197,6 +197,9 @@ func (p *Probe) Close() error {
 		for _, m := range p.maps {
 			errs = append(errs, m.Close())
 		}
+		if p.plan != nil && p.plan.stat != nil {
+			p.plan.stat.releaseBudget()
+		}
 		p.closeErr = errors.Join(errs...)
 	})
 	return p.closeErr
@@ -209,7 +212,8 @@ func (p *Probe) Close() error {
 // packet as the program left it (after adjust_head, encap, decap, …)
 // plus the verdict (`where action == …`).
 type Stage struct {
-	InjectedStat bool // allow stat del to stop additions before detaching
+	StatBudget   *StatBudget // shared by all counters of one inject-run
+	InjectedStat bool        // allow stat del to stop additions before detaching
 	IsFexit      bool
 	RawReturn    bool // explicit --func capture: keep raw return bits instead of collapsing non-zero actions
 	Expr         string

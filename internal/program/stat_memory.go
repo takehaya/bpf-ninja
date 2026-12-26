@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/cilium/ebpf"
 	"golang.org/x/sys/unix"
@@ -58,16 +59,36 @@ func memoryBytes(dir, name string) (uint64, bool) {
 	return n, err == nil
 }
 
-func (p *Probe) checkStatMemory(spec *ebpf.MapSpec) (string, error) {
+// StatBudget bounds both map storage and the cost of reading every
+// table in a supervisor, including probes awaiting a deletion acknowledgement.
+type StatBudget struct {
+	mu                  sync.Mutex
+	mapBytes, readBytes uint64
+}
+
+func (run *statRun) releaseBudget() {
+	if b := run.budget; b != nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.mapBytes -= run.mapBytes
+		b.readBytes -= run.readBytes
+	}
+}
+
+func (run *statRun) reserve(spec *ebpf.MapSpec) (string, uint64, error) {
 	cpus, err := ebpf.PossibleCPU()
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	total, available, err := statMemory()
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
-	size, bytes, err := p.plan.stat.tableSize(spec, cpus, total, available)
+	return run.tableSize(spec, cpus, total, available)
+}
+
+func (p *Probe) checkStatMemory(spec *ebpf.MapSpec) (string, error) {
+	size, bytes, err := p.plan.stat.reserve(spec)
 	if err != nil {
 		return "", err
 	}
@@ -90,8 +111,15 @@ func (run *statRun) tableSize(spec *ebpf.MapSpec, cpus int, total, available uin
 		// Allow for keys, bucket heads, links and per-CPU allocation metadata.
 		cost += rows * 128
 	}
-	if run.mapBytes+cost > total/4 {
-		return "", 0, fmt.Errorf("%s, estimated map storage across tables including overhead (%d bytes) exceeds a quarter of memory (%d bytes). Use fewer rows or columns", size, run.mapBytes+cost, total/4)
+	maps, reads := run.mapBytes, run.readBytes
+	b := run.budget
+	if b != nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		maps, reads = b.mapBytes, b.readBytes
+	}
+	if maps+cost > total/4 {
+		return "", 0, fmt.Errorf("%s, estimated map storage across tables including overhead (%d bytes) exceeds a quarter of memory (%d bytes). Use fewer rows or columns", size, maps+cost, total/4)
 	}
 	if cost > available/2 {
 		return "", 0, fmt.Errorf("%s, estimated map storage including overhead (%d bytes) exceeds half of available memory (%d bytes). Use fewer rows or columns", size, cost, available/2)
@@ -100,8 +128,12 @@ func (run *statRun) tableSize(spec *ebpf.MapSpec, cpus int, total, available uin
 	// arbitrary precision totals. Budget for the full table, including
 	// each histogram bucket. This is an estimate, not an allocator limit.
 	reading := rows*(2048+384*(row/8-1)) + 2*bytes
-	if run.readBytes+reading+run.mapBytes+cost > available-available/4 {
-		return "", 0, fmt.Errorf("%s, estimated %d bytes to read the tables plus %d bytes of map storage exceeds three quarters of available memory (%d bytes). Use fewer rows or columns", size, run.readBytes+reading, run.mapBytes+cost, available-available/4)
+	if reads+reading+maps+cost > available-available/4 {
+		return "", 0, fmt.Errorf("%s, estimated %d bytes to read the tables plus %d bytes of map storage exceeds three quarters of available memory (%d bytes). Use fewer rows or columns", size, reads+reading, maps+cost, available-available/4)
+	}
+	if b != nil {
+		b.mapBytes += cost
+		b.readBytes += reading
 	}
 	run.readBytes += reading
 	run.mapBytes += cost

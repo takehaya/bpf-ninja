@@ -18,6 +18,7 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/setmap"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
+	"golang.org/x/sys/unix"
 )
 
 // --stat counts the matching calls of each target in per-CPU maps. Every observed (program, function) has a slot, its
@@ -64,6 +65,7 @@ type statTable struct {
 	offsets        []int16
 	lost, negative []int16
 	initial        [][]byte
+	sparse         *ebpf.MapSpec // one userspace-seeded hash entry per injected load
 	group          *statGrouping
 	// args describes which columns sum arguments. The offsets, widths and
 	// signs themselves come from each target, including later loads.
@@ -91,6 +93,7 @@ type statRun struct {
 	copiesPacket bool // a scratch read can fail even if the prologue cannot exit
 	// next is the slot of the next follower, limit the number of slots.
 	next, limit int
+	budget      *StatBudget
 	mapBytes    uint64 // maximum per-CPU table storage, summed for the memory check
 
 	readBytes uint64 // estimated space for a full reading, including previous values
@@ -221,7 +224,7 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 	sites := slices.ContainsFunc(specs, func(s StatSpec) bool { return s.By == "arg:site" })
 	slots := recordSnapshotEntries(targets, following && (!sites || plan.stages[0].InjectedStat))
 	st := &statRun{
-		next: plan.slots, limit: slots, slots: map[int]*statSlot{},
+		budget: plan.stages[0].StatBudget, next: plan.slots, limit: slots, slots: map[int]*statSlot{},
 		packetFree:   plan.eventsFD == 0 && !readsPacket(plan.comp[0].out),
 		copiesPacket: needsScratch,
 	}
@@ -286,8 +289,18 @@ func (p *Probe) createStatTable(st *statTable, number, slots int) error {
 	spec.Name = fmt.Sprintf("ninja_table_%d", number)
 	if st.group != nil {
 		p.plan.stat.prepareGroup(st.group, spec)
+	} else if p.plan.stages[0].InjectedStat {
+		// Keep the slot limit, but allocate per-CPU values only as loads arrive.
+		spec.Type, spec.Flags = ebpf.PerCPUHash, unix.BPF_F_NO_PREALLOC
+		row := *spec
+		row.MaxEntries = 1
+		st.sparse = &row
 	}
-	size, err := p.checkStatMemory(spec)
+	estimate := *spec
+	if st.sparse != nil {
+		estimate.MaxEntries = uint32(p.plan.slots)
+	}
+	size, err := p.checkStatMemory(&estimate)
 	if err != nil {
 		return err
 	}
@@ -295,7 +308,7 @@ func (p *Probe) createStatTable(st *statTable, number, slots int) error {
 		return fmt.Errorf("%w (%s)", err, size)
 	}
 	st.tableFD = st.table.FD()
-	if slices.Contains(st.forms, "min") && !st.dynamic() {
+	if st.sparse != nil || slices.Contains(st.forms, "min") && !st.dynamic() {
 		cpus, err := ebpf.PossibleCPU()
 		if err != nil {
 			return err
@@ -322,7 +335,7 @@ func (p *Probe) createStatTable(st *statTable, number, slots int) error {
 	return nil
 }
 
-// Initialize an array slot exactly once, before the observer can run.
+// Initialize a slot exactly once, before the observer can run.
 func (st *statTable) initSlot(slot int) error {
 	if st.initial == nil {
 		return nil
@@ -335,9 +348,13 @@ func (p *Probe) createStatShared(slots int, needsScratch bool) error {
 	plan, st := p.plan, p.plan.stat
 	var err error
 	if !st.packetFree {
-		if st.aux, err = p.newStatMap(&ebpf.MapSpec{
-			Name: "ninja_table_aux", Type: ebpf.PerCPUArray, KeySize: 4, ValueSize: 8, MaxEntries: uint32(slots),
-		}); err != nil {
+		aux := &ebpf.MapSpec{Name: "ninja_table_aux", Type: ebpf.PerCPUArray, KeySize: 4, ValueSize: 8, MaxEntries: uint32(slots)}
+		if st.budget != nil {
+			if _, err = p.checkStatMemory(aux); err != nil {
+				return err
+			}
+		}
+		if st.aux, err = p.newStatMap(aux); err != nil {
 			return err
 		}
 		st.auxFD = st.aux.FD()

@@ -96,6 +96,7 @@ func parseCounter(name string, stats, args []string, expr string) (*ownedCounter
 // cross-process follower lock in a capture: a load can be waiting for that
 // lock. Link queries use a separate index published before unlocking.
 type counterOwner struct {
+	budget     program.StatBudget
 	commands   sync.Mutex
 	readers    atomic.Int32
 	stopping   atomic.Bool
@@ -302,7 +303,7 @@ func (o *counterOwner) bind(c *ownedCounter, p *ownedPoint, l injectedLoad, prog
 		return fmt.Errorf("%s: %w", gapFilterUnresolved, err)
 	}
 	tf := filter.TargetFilters{Args: args, StatArgs: sums}
-	if err := c.load(p, t, tf, l.hooks[c.name]); err != nil {
+	if err := c.load(p, t, tf, l.hooks[c.name], &o.budget); err != nil {
 		if errors.Is(err, program.ErrStatKeyUnresolved) {
 			return fmt.Errorf("%s: %w", gapFilterUnresolved, err)
 		}
@@ -319,14 +320,14 @@ func (o *counterOwner) bind(c *ownedCounter, p *ownedPoint, l injectedLoad, prog
 	return nil
 }
 
-func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilters, sites []uint32) error {
+func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilters, sites []uint32, budget *program.StatBudget) error {
 	kind := t.EffectiveHookType()
 	probe := c.probes[kind]
 	var err error
 	if p.readStat != nil {
 		err = probe.ReattachInjectedStat(p.slot, t, tf)
 	} else if probe == nil {
-		stage := program.Stage{Expr: c.expr, InjectedStat: true, Stats: c.req.specs(), StatSites: [][]uint32{sites}}
+		stage := program.Stage{StatBudget: budget, Expr: c.expr, InjectedStat: true, Stats: c.req.specs(), StatSites: [][]uint32{sites}}
 		probe, err = program.LoadStat([]attach.Target{t}, stage, []filter.TargetFilters{tf}, true, nil, true)
 		if err == nil {
 			c.probes[kind] = probe

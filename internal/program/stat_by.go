@@ -71,6 +71,17 @@ type statGrouping struct {
 	warned    map[uint32]bool
 }
 
+// KeyLimit returns the effective key limit, excluding per-point fallback rows.
+func (spec StatSpec) KeyLimit() int {
+	if spec.By == "" || spec.MaxEntries != 0 {
+		return spec.MaxEntries
+	}
+	if slices.Contains(spec.Forms, "hist") {
+		return defaultHistEntries
+	}
+	return defaultStatEntries
+}
+
 func (plan *attachPlan) statGrouping(spec StatSpec, keyIndex int, targets []attach.Target, filters []filter.TargetFilters) (*statGrouping, error) {
 	stage := plan.stages[0]
 	if spec.MaxEntries < 0 || spec.MaxEntries > MaxStatEntries || spec.MaxEntries != 0 && spec.By == "" {
@@ -79,13 +90,7 @@ func (plan *attachPlan) statGrouping(spec StatSpec, keyIndex int, targets []atta
 	if spec.By == "" {
 		return nil, nil
 	}
-	limit := spec.MaxEntries
-	if limit == 0 {
-		limit = defaultStatEntries
-		if slices.Contains(spec.Forms, "hist") {
-			limit = defaultHistEntries
-		}
-	}
+	limit := spec.KeyLimit()
 	g := &statGrouping{limit: limit, remaining: new(int64(limit)), by: spec.By, keyIndex: keyIndex, keys: make([]map[StatKey]bool, len(targets))}
 	for i := range targets {
 		g.keys[i] = map[StatKey]bool{{Other: true}: true}
@@ -269,6 +274,11 @@ func (run *statRun) initFollower(slot, source int, t attach.Target, sites []uint
 	var limited []int
 	for i, st := range run.tables {
 		if st.group == nil {
+			if st.sparse != nil {
+				if _, _, err := run.reserve(st.sparse); err != nil {
+					return nil, err
+				}
+			}
 			if err := st.initSlot(slot); err != nil {
 				return nil, err
 			}

@@ -449,3 +449,24 @@ func TestStatTableMemory(t *testing.T) {
 		}
 	}
 }
+
+func TestStatSharedBudget(t *testing.T) {
+	var budget StatBudget
+	first, second := statRun{budget: &budget}, statRun{budget: &budget}
+	m := &ebpf.MapSpec{Name: "table", Type: ebpf.PerCPUHash, MaxEntries: 50001, ValueSize: 8}
+	reserve := func(run *statRun) error { _, _, err := run.tableSize(m, 128, 400<<20, 400<<20); return err }
+	if err := reserve(&first); err != nil {
+		t.Fatal(err)
+	}
+	if err := reserve(&second); err == nil || !strings.Contains(err.Error(), "115202304 bytes") {
+		t.Fatalf("shared storage: %v", err)
+	}
+	first.releaseBudget()
+	if err := reserve(&second); err != nil {
+		t.Fatal(err)
+	}
+	second.releaseBudget()
+	if budget.mapBytes != 0 || budget.readBytes != 0 {
+		t.Fatal("leaked budget")
+	}
+}
