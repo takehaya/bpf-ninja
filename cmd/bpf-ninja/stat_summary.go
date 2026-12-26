@@ -221,7 +221,7 @@ func (o *statOutput) lookups(r *statReading) []lookupSummary {
 		} else {
 			p.Miss, p.names.miss = addStatCounts(p.Miss, row.calls), p.names.miss+","+row.funcName
 		}
-		if row.misses != nil && row.misses.Total.Sign() > 0 || row.followGaps != nil && row.followGaps.Total.Sign() > 0 {
+		if row.state == statReplaced || row.misses != nil && row.misses.Total.Sign() > 0 || row.followGaps != nil && row.followGaps.Total.Sign() > 0 {
 			p.Incomplete = true
 		}
 	}
@@ -245,6 +245,8 @@ func (o *statOutput) lookupNotice(p *lookupSummary) {
 		reason = `no hit hook (add "lookup:any" to the rule's ops); hit rate is not available`
 	case p.Miss == nil:
 		reason = `no miss hook (add "lookup:any" to the rule's ops); hit rate is not available`
+	case p.State == statReplaced:
+		reason = "* hit rate excludes calls on the replacement program"
 	case p.Incomplete:
 		reason = "* hit rate may be inaccurate because of recursion_misses or follow gaps"
 	}

@@ -56,6 +56,7 @@ type statLine struct {
 	Key                 *program.StatKey
 	Other               bool
 	Type, State, Status string
+	Incomplete          bool
 	SkipReason          string `json:"skip_reason"`
 	ProgID              uint32 `json:"prog_id"`
 	Calls               struct{ Total uint64 }
@@ -494,5 +495,37 @@ func TestBpfStatRuntimeFollowerCLI(t *testing.T) {
 	}, "--stat", "calls by arg:value->port", "--func", "rec_pols", "-p", fmt.Sprint(id))
 	if row.ProgID != later || row.State != statSkipped || !strings.Contains(row.SkipReason, "filter_unresolved") || !strings.Contains(row.SkipReason, "port") || status.Status != "incomplete" {
 		t.Errorf("last row %+v, status %+v\n%s", row, status, stderr)
+	}
+}
+
+// The replacement predates the poll cursor. Neither of its hooks is covered.
+func TestBpfStatPreloadedLookupCLI(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	if err := rlimit.RemoveMemlock(); err != nil {
+		t.Fatal(err)
+	}
+	devBoundNetNS(t)
+	lo, err := netlink.LinkByName("lo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, id, _ := loadLookupGeneration(t, 1, "ninja", inject.LookupAny)
+	second, _, _ := loadLookupGeneration(t, 2, "ninja", inject.LookupAny)
+	l, err := link.AttachXDP(link.XDPOptions{Program: first, Interface: lo.Attrs().Index, Flags: link.XDPGenericMode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	row, status, stderr := runStat(t, func(next func() statLine) {
+		next()
+		sendPolicies(t, first, 1, 2, 4, 5)
+		if err := l.Update(second); err != nil {
+			t.Error(err)
+			return
+		}
+		sendPolicies(t, second, 1, 1, 1, 1)
+	}, "--lookup-stats", "pols", "-i", "lo")
+	if row.ProgID != id || row.Type != "lookup" || row.Hit == nil || row.Miss == nil || row.Hit.Total.String() != "2" || row.Miss.Total.String() != "2" || row.State != statReplaced || !row.Incomplete || status.Status != "incomplete" {
+		t.Fatalf("last lookup %+v, status %+v\n%s", row, status, stderr)
 	}
 }

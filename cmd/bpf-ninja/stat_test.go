@@ -392,7 +392,7 @@ func TestStatFinalStatus(t *testing.T) {
 		{"followed", func(*statRows) {}, &followStats{}, nil, "complete"},
 		{"recursion misses", func(s *statRows) { s.rows[0].misses.update([]uint64{1}) }, nil, nil, "incomplete"},
 		{"gap", func(*statRows) {}, gap, nil, "incomplete"},
-		{"replaced", (*statRows).markReplaced, nil, nil, "incomplete"},
+		{"replaced", func(s *statRows) { s.rows[0].replaced = true }, nil, nil, "incomplete"},
 		{"over the limit", func(s *statRows) { s.overLimit = 1 }, nil, nil, "incomplete"},
 		{"last reading failed", func(*statRows) {}, nil, errors.New("no"), "incomplete"},
 	} {
@@ -405,14 +405,15 @@ func TestStatFinalStatus(t *testing.T) {
 	}
 }
 
-// Only a target without a hook stops counting when the interface gets another
-// program; a followed hook goes on in the new one.
+// A nofollow row is replaced immediately. A new program may still be
+// waiting for the follower to attach its hook.
 func TestStatReplaced(t *testing.T) {
 	rows := &statRows{stderr: io.Discard}
 	rows.addInitial(nil, []attach.Target{{ProgID: 1, FuncName: "f"}, followTarget(1, "hook_a")}, nil, []int{0, 1}, true)
-	now := false
-	rd := &statReader{probe: newFakeStatProbe(1, 2), rows: rows, now: clock(), replaced: func() bool { return now }}
+	var now uint32
+	rd := &statReader{probe: newFakeStatProbe(1, 2), rows: rows, now: clock(), replacement: func() uint32 { return now }}
 	states := func() (out []string) {
+		rd.checkReplacement(false)
 		r, err := rd.read()
 		if err != nil {
 			t.Fatal(err)
@@ -425,11 +426,11 @@ func TestStatReplaced(t *testing.T) {
 	if got := states(); !slices.Equal(got, []string{statNoFollow, statFollow}) {
 		t.Errorf("before: %q", got)
 	}
-	now = true
+	now = 2
 	if got := states(); !slices.Equal(got, []string{statReplaced, statFollow}) {
 		t.Errorf("after: %q", got)
 	}
-	now = false
+	now = 0
 	if got := states(); !slices.Equal(got, []string{statReplaced, statFollow}) {
 		t.Errorf("the calls of the time between are missing, but the state went back: %q", got)
 	}
@@ -473,12 +474,12 @@ func TestRunStatLoop(t *testing.T) {
 		probe.readErr = errors.New("lookup failed")
 		stop := make(chan os.Signal)
 		reads := 0
-		rd.replaced = func() bool {
+		rd.replacement = func() uint32 {
 			if reads++; reads == 2 {
 				probe.readErr = nil
 				go func() { stop <- syscall.SIGINT }()
 			}
-			return false
+			return 0
 		}
 		if err := runStatLoop(rd, out, nil, time.Millisecond, stop); err != nil {
 			t.Fatal(err)
@@ -916,5 +917,45 @@ func TestStatWriteFailure(t *testing.T) {
 		if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(w.buf.String(), `"status":"incomplete"`) {
 			t.Errorf("interval %v: %v, output %s", interval, err, w.buf.String())
 		}
+	}
+}
+
+func TestStatReplacementCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		id   uint32
+		want []string
+	}{
+		{"both attached", 6, []string{statFollow, statFollow}},
+		{"only hit attached", 7, []string{statFollow, statReplaced}},
+		{"preloaded", 4, []string{statReplaced, statReplaced}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe, _, rows, _, _ := newStatFollow(nil)
+			rd := statReader{rows: rows, probe: probe, now: clock(), boundaryID: 5, replacement: func() uint32 { return tc.id }}
+			rd.checkReplacement(false)
+			if rows.rows[0].replaced != (tc.id == 4) {
+				t.Error("wrong coverage before settlement")
+			}
+			rows.followerAttached(followTarget(6, "hook_a"), 2, false)
+			rows.followerAttached(followTarget(6, "hook_b"), 3, false)
+			rows.followerAttached(followTarget(7, "hook_a"), 4, false)
+			rows.followGap(7, "hook_b", gapFilterUnresolved, 1, errors.New("bad filter"))
+			rows.programObserved(6)
+			rows.programObserved(7)
+			rd.checkReplacement(true)
+			r, err := rd.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range tc.want {
+				if row := r.rows[i]; row.state != want || row.followGaps == nil {
+					t.Errorf("hook %d: %+v, want %s with gap counters", i, row, want)
+				}
+			}
+			if r.rows[2].state != statFollow || r.rows[3].state != statFollow || r.rows[5].state != statSkipped {
+				t.Errorf("changed a follower: %+v", r.rows)
+			}
+		})
 	}
 }

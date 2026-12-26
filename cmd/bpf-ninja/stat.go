@@ -58,6 +58,7 @@ type statRow struct {
 	hook        bool // the function is a hook inject-run generated
 	limited     bool // grouped tables have only other
 	follower    bool // the program was loaded after the start
+	replaced    bool // the interface switched to an uncovered program
 	pending     bool // the program's attach results or gaps are still pending
 	gaps, gapMs uint64
 
@@ -74,7 +75,7 @@ func (r *statRow) followed() bool { return r.follower || r.state == statFollow }
 
 // Copy the follow state without copying any live counters.
 func (r *statRow) visible() statRow {
-	return statRow{state: r.state, skipReason: r.skipReason, gaps: r.gaps, gapMs: r.gapMs, follower: r.follower}
+	return statRow{state: r.state, replaced: r.replaced, skipReason: r.skipReason, gaps: r.gaps, gapMs: r.gapMs, follower: r.follower}
 }
 
 // statCounter accumulates a value that is counted per CPU and never reset. The
@@ -248,14 +249,28 @@ func (s *statRows) followGap(progID uint32, funcName, reason string, ms uint64, 
 	}
 }
 
-// markReplaced marks the rows whose count stops with the interface's program.
-// A followed hook goes on in the new program.
-func (s *statRows) markReplaced() {
+// A preloaded replacement is outside the poller's range. For newer IDs
+// wait until following has stopped before deciding a hook is uncovered.
+func (rd *statReader) checkReplacement(final bool) {
+	if rd.replacement == nil {
+		return
+	}
+	id := rd.replacement()
+	if id == 0 {
+		return
+	}
+	s := rd.rows
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range s.rows {
-		if r.state == statNoFollow {
-			r.state = statReplaced
+		switch {
+		case r.state == statNoFollow:
+			r.replaced = true
+		case !r.follower && r.state == statFollow && (final || id <= rd.boundaryID):
+			f := s.followerRowLocked(id, r.funcName)
+			if f == nil || f.state != statFollow {
+				r.replaced = true
+			}
 		}
 	}
 }
@@ -320,11 +335,11 @@ type statReader struct {
 	probe       statProbe
 	rows        *statRows
 	refreshTags func() ([]string, error)
-	// replaced reports whether another program took the target's place on the
-	// interface; nil when the target was not selected by interface.
-	replaced func() bool
-	now      func() time.Time
-	lastAt   time.Time
+	// replacement returns the new program ID, or zero for no replacement.
+	replacement func() uint32
+	boundaryID  uint32
+	now         func() time.Time
+	lastAt      time.Time
 }
 
 // read reads every row that can be shown. An error leaves the counters as the
@@ -336,9 +351,6 @@ func (rd *statReader) read() (*statReading, error) {
 		if err != nil {
 			return nil, err
 		}
-	}
-	if rd.replaced != nil && rd.replaced() {
-		rd.rows.markReplaced()
 	}
 	// The follow manager can add a row or a gap at any time; what it adds
 	// after this copy is in the next reading.
@@ -407,6 +419,9 @@ func (s *statRows) collect(out *statReading, rows []*statRow, shown []statRow, s
 // holds the fields the follow manager may since have changed.
 func (r *statRow) take(seen statRow, sample program.StatSample, hasPrev bool) statRowReading {
 	out := statRowReading{dynamic: sample.Dynamic, point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, state: seen.state, skipReason: seen.skipReason}
+	if seen.replaced {
+		out.state = statReplaced
+	}
 	if seen.followed() {
 		out.followGaps = r.followGaps.count([]uint64{seen.gaps}, hasPrev)
 		out.followGapMs = r.followGapMs.count([]uint64{seen.gapMs}, hasPrev)
@@ -844,7 +859,7 @@ func (s *statRows) finalStatus(follow *followStats, finalErr error) statStatus {
 	replaced := false
 	for _, r := range s.rows {
 		st.recursionMisses.Add(st.recursionMisses, &r.misses.total)
-		replaced = replaced || r.state == statReplaced
+		replaced = replaced || r.replaced
 	}
 	st.complete = finalErr == nil && !s.lostUpdates && !replaced && s.overLimit == 0 && st.recursionMisses.Sign() == 0 &&
 		(follow == nil || follow.gaps.Load() == 0)
@@ -983,7 +998,8 @@ func (r *observerRun) stat() error {
 		reader.refreshTags = probe.RefreshStatTags
 	}
 	if info := r.infos[0]; info.IfaceName != "" {
-		reader.replaced = interfaceReplaced(info.IfaceName, info.ProgID, os.Stderr)
+		reader.boundaryID = r.boundaryID
+		reader.replacement = interfaceReplacement(info.IfaceName, info.ProgID, os.Stderr)
 	}
 	out := &statOutput{by: first.by, more: more, stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: first.columns, following: following != nil, lookup: req.lookup, sumProgs: cmd.Bool("sum-progs")}
 	if cmd.IsSet("write") {
@@ -997,21 +1013,23 @@ func (r *observerRun) stat() error {
 	return runStatLoop(reader, out, following, req.interval, stop)
 }
 
-// interfaceReplaced returns the check whether iface runs another XDP program
-// than progID. An interface without a program has not replaced it: nothing
-// runs that is not counted. A failed check is reported once.
-func interfaceReplaced(iface string, progID uint32, stderr io.Writer) func() bool {
+// interfaceReplacement checks which program replaced progID on iface.
+// No program means no uncounted calls. Report a failed check once.
+func interfaceReplacement(iface string, progID uint32, stderr io.Writer) func() uint32 {
 	reported := false
-	return func() bool {
+	return func() uint32 {
 		state, err := attach.InspectInterface(iface)
 		if err != nil {
 			if !reported {
 				reported = true
 				_, _ = fmt.Fprintf(stderr, "warning: stat: cannot check whether %s still runs prog %d: %v\n", iface, progID, err)
 			}
-			return false
+			return 0
 		}
-		return state.Existing != nil && state.Existing.ProgID != progID
+		if state.Existing != nil && state.Existing.ProgID != progID {
+			return state.Existing.ProgID
+		}
+		return 0
 	}
 }
 
@@ -1040,6 +1058,7 @@ type statPrinter struct {
 
 func (p *statPrinter) finish(follow *followStats, quiesceErr error) error {
 	rd, out := p.reader, p.out
+	rd.checkReplacement(true)
 	last, readErr := rd.read()
 	if readErr != nil {
 		readErr = fmt.Errorf("reading the final counts: %w", readErr)
@@ -1073,6 +1092,7 @@ func (p *statPrinter) wait(w captureWait) {
 			return
 		case <-tick.C:
 		}
+		rd.checkReplacement(false)
 		r, err := rd.read()
 		if err != nil {
 			_, _ = fmt.Fprintf(rd.rows.stderr, "warning: stat: this reading is left out: %v\n", err)
