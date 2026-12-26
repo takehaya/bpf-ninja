@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/takehaya/bpf-ninja/internal/follow"
+	"github.com/takehaya/bpf-ninja/internal/program"
 	"github.com/takehaya/bpf-ninja/pkg/inject"
 	"github.com/takehaya/bpf-ninja/pkg/syscallhook"
 	"github.com/urfave/cli/v3"
@@ -24,7 +25,9 @@ func TestInjectStatFlags(t *testing.T) {
 		{nil, 0}, {[]string{"--stat", "calls", "--func", "hook", "--mode", "exit"}, -1}, {[]string{"--func", "hook"}, -1}, {[]string{"--stat", "calls"}, -1},
 		{[]string{"--stat", "calls", "--func", "x", "--func", "y", "--func", "x"}, 2},
 		{[]string{"--stat", "(bytes, sum(arg:site))", "--func", "x", "--filter", "eth/ipv4", "--arg-filter", "site!=1"}, 1},
-		{[]string{"--stat", "calls", "--stat", "bytes", "--func", "hook"}, -1},
+		{[]string{"--stat", "calls", "--stat", "bytes", "--func", "hook"}, 1},
+		{[]string{"--stat", "calls", "--stat", "bytes by arg:site", "--func", "hook"}, -1},
+		{[]string{"--stat", "calls", "--func", "hook", "-w", "out.pcap"}, -1},
 		{[]string{"--stat", "calls", "--func", "x", "--arg-filter", "@set"}, -1},
 		{[]string{"--stat", "calls", "--func", "x", "--filter", "eth["}, -1},
 	} {
@@ -48,7 +51,7 @@ func TestInjectStatFlags(t *testing.T) {
 }
 
 func TestInjectStatSkipped(t *testing.T) {
-	c, err := newCounter("hook", "calls", nil, "")
+	c, err := newCounter("hook", []string{"calls"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +66,7 @@ func TestInjectStatSkipped(t *testing.T) {
 }
 
 func TestInjectStatHoldBound(t *testing.T) {
-	c, err := newCounter("hook", "calls", nil, "")
+	c, err := newCounter("hook", []string{"calls"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +134,7 @@ func TestInjectStatRequests(t *testing.T) {
 }
 
 func TestInjectStatShutdownDuringPrint(t *testing.T) {
-	c, err := newCounter("hook", "calls", nil, "")
+	c, err := newCounter("hook", []string{"calls"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,5 +177,44 @@ func TestInjectStatUnknownBeforeAdd(t *testing.T) {
 	reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
 	if err != nil || strings.Count(reply.Output, `"state":"skipped"`) != 1 || !strings.Contains(reply.Output, `"func":"h"`) || !strings.Contains(reply.Output, `"status":"incomplete"`) {
 		t.Fatalf("unknown program ID: %v %s", err, reply.Output)
+	}
+}
+
+func TestInjectStatTableStatus(t *testing.T) {
+	c, err := newCounter("hook", []string{"calls", "lo=min(ipv4.ttl)"}, nil, "eth/ipv4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &counterOwner{counters: []*ownedCounter{c}}
+	p := o.point(c, 42)
+	p.slot = 3
+	var misses uint64
+	p.readStat = func(slot int) ([]program.StatSample, error) {
+		if slot != 3 {
+			t.Fatalf("slot %d", slot)
+		}
+		return []program.StatSample{
+			{Calls: []uint64{5}, RecursionMisses: misses},
+			{Calls: []uint64{5}, RecursionMisses: misses, Missing: [][]uint64{{1}}, Extremes: map[int]*program.StatExtreme{
+				0: {Form: "min", Value: 3, Valid: true, Lost: []uint64{1}, Negative: []uint64{0}},
+			}},
+		}, nil
+	}
+	read := func() string {
+		reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply.Output
+	}
+	out := read()
+	if !strings.Contains(out, `"status":"incomplete"`) || !strings.Contains(out, `"lost_updates":{"total":1}`) || !strings.Contains(out, `"missing":{"total":1}`) || strings.Count(out, `"slot":3`) != 2 {
+		t.Fatal(out)
+	}
+	misses = 7
+	o.point(c, 43).skip(fmt.Errorf("attach failed"))
+	out = read()
+	if strings.Count(out, `"state":"skipped"`) != 2 || strings.Count(out, `"stat":2`) != 2 || !strings.Contains(out, `"recursion_misses":7`) || !strings.Contains(out, `"follow_gaps":1`) {
+		t.Fatal(out)
 	}
 }

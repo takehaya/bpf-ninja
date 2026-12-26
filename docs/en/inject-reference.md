@@ -20,7 +20,7 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `--lookups-json FILE` | Write every supported network or tunnel program (15 `ebpf.ProgramType`s across 11 hook kinds) the target loads, with its calls and a ready rule. Rules are then optional. See [Lookups file](#lookups-file). |
 | `--lookups-kinds KINDS` | With `--lookups-json`: the comma-separated kinds to list and to name in each rule, from `lookups`, `map_calls`, `helpers`, `kfuncs`, `tail_calls` and `entry`. The default is all of them. `lookups` alone writes a `hook` rule for the maps with lookups. |
 | `--stop-every-syscall` | Stop the target at the entry and exit of every syscall, not only at program and BTF loads. See [Choose how the target stops on syscalls](inject-operations.md#choose-how-the-target-stops-on-syscalls). |
-| `--func HOOK --stat COLUMNS` | [Count hook calls from load time](cli/stat.md#count-from-load-time-with-inject-run). Repeat `--func` for more hooks. |
+| `--func HOOK --stat COLUMNS` | [Count hook calls from load time](cli/stat.md#count-from-load-time-with-inject-run). Repeat `--func` to select more hooks and `--stat` to print separate tables. |
 | `--arg-filter EXPR`, `--filter DSL` | With `--stat`, match hook arguments and packets respectively. |
 | `--validate-regions` | Check each rewrite that the checker accepted with the region validator before it loads. See [Check rewrites with the region validator](inject-operations.md#check-rewrites-with-the-region-validator). |
 

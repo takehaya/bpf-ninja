@@ -25,7 +25,7 @@ import (
 )
 
 // Each hook has its own lifetime. Within a hook, all loads of the same
-// program type share a compiled plan and table, with a fresh slot per load.
+// program type share a compiled plan and tables, with a fresh slot per load.
 type ownedCounter struct {
 	name   string
 	req    statRequest
@@ -39,23 +39,28 @@ type ownedPoint struct {
 	statRow
 	linkID   uint32
 	existing bool // this program was already loaded at stat add
-	probe    *program.Probe
+	readStat func(int) ([]program.StatSample, error)
 }
 
 func validCounterName(name string) bool {
 	return name != "" && len(name) <= inject.MaxHookName && leadingIdent(name) == name && (name[0] < '0' || name[0] > '9')
 }
 
-func newCounter(name, stat string, args []string, expr string) (*ownedCounter, error) {
+func newCounter(name string, stats []string, args []string, expr string) (*ownedCounter, error) {
 	if !validCounterName(name) {
 		return nil, fmt.Errorf("invalid hook name %q", name)
 	}
-	table, err := parseStat(stat)
-	if err != nil {
-		return nil, fmt.Errorf("--stat: %w", err)
+	var req statRequest
+	if len(stats) == 0 {
+		return nil, errors.New("counting needs at least one --stat")
 	}
-	if table.by != "" || slices.ContainsFunc(table.columns, func(c statColumn) bool { return c.packet != nil || c.form != "" }) {
-		return nil, errors.New("inject-run supports only calls, bytes and argument sums")
+	if err := req.parseTables(stats, false); err != nil {
+		return nil, err
+	}
+	for _, table := range req.tables {
+		if table.by != "" {
+			return nil, errors.New("--stat grouping with by is unavailable for inject-run and stat add")
+		}
 	}
 	for _, arg := range args {
 		if _, err := filter.ParseArgFilter(arg); err != nil {
@@ -71,7 +76,7 @@ func newCounter(name, stat string, args []string, expr string) (*ownedCounter, e
 			return nil, errors.New("--filter cannot contain a capture clause")
 		}
 	}
-	return &ownedCounter{name: name, req: statRequest{columns: table.columns, tables: []statTableRequest{*table}}, args: args, expr: expr, probes: map[ebpf.ProgramType]*program.Probe{}}, nil
+	return &ownedCounter{name: name, req: req, args: args, expr: expr, probes: map[ebpf.ProgramType]*program.Probe{}}, nil
 }
 
 func initialCounters(cmd *cli.Command) (*counterOwner, error) {
@@ -79,8 +84,8 @@ func initialCounters(cmd *cli.Command) (*counterOwner, error) {
 	if len(stats) == 0 && len(names) == 0 && !cmd.IsSet("arg-filter") && !cmd.IsSet("filter") {
 		return nil, nil
 	}
-	if len(stats) != 1 || len(names) == 0 {
-		return nil, errors.New("counting needs one --stat and at least one --func HOOK")
+	if len(stats) == 0 || len(names) == 0 {
+		return nil, errors.New("counting needs at least one --stat and one or more --func HOOK flags")
 	}
 	if err := checkCounterFlags(cmd); err != nil {
 		return nil, err
@@ -90,7 +95,7 @@ func initialCounters(cmd *cli.Command) (*counterOwner, error) {
 		if slices.ContainsFunc(o.counters, func(c *ownedCounter) bool { return c.name == name }) {
 			continue
 		}
-		c, err := newCounter(name, stats[0], cmd.StringSlice("arg-filter"), cmd.String("filter"))
+		c, err := newCounter(name, stats, cmd.StringSlice("arg-filter"), cmd.String("filter"))
 		if err != nil {
 			return nil, err
 		}
@@ -126,8 +131,7 @@ func (o *counterOwner) close() error {
 
 func (o *counterOwner) point(c *ownedCounter, id uint32) *ownedPoint {
 	o.next++
-	n := len(c.req.columns)
-	p := &ownedPoint{statRow: statRow{point: o.next, progID: id, funcName: c.name, state: statFollow, follower: true, columns: make([]statCounter, n), missing: make([]statCounter, n)}}
+	p := &ownedPoint{statRow: statRow{point: o.next, progID: id, funcName: c.name, state: statFollow, follower: true}}
 	c.points = append(c.points, p)
 	return p
 }
@@ -270,19 +274,12 @@ func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, l injectedLoad) er
 	if err := c.load(p, t, tf); err != nil {
 		return fmt.Errorf("%s: %w", gapAttachFailed, err)
 	}
-	id, err := p.probe.CounterLinkID(p.progID)
-	if err != nil {
-		p.probe.DetachFollowers(p.progID)
-		p.probe = nil
-		return err
-	}
 	o.linksMu.Lock()
 	defer o.linksMu.Unlock()
 	if o.links == nil {
 		o.links = map[uint32][]uint32{}
 	}
-	p.linkID = id
-	o.links[p.progID] = append(o.links[p.progID], id)
+	o.links[p.progID] = append(o.links[p.progID], p.linkID)
 	return nil
 }
 
@@ -291,60 +288,89 @@ func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilt
 	probe := c.probes[kind]
 	var err error
 	if probe == nil {
-		probe, err = program.LoadStat([]attach.Target{t}, program.Stage{Expr: c.expr, InjectedStat: true, Stats: []program.StatSpec{{Columns: c.req.tables[0].columnNames()}}}, []filter.TargetFilters{tf}, true, nil, true)
+		stage := program.Stage{Expr: c.expr, InjectedStat: true, Stats: c.req.specs()}
+		probe, err = program.LoadStat([]attach.Target{t}, stage, []filter.TargetFilters{tf}, true, nil, true)
 		if err == nil {
 			c.probes[kind] = probe
 		}
 	} else {
 		p.slot, err = probe.AttachInjectedStat(t, tf)
 	}
-	if err == nil {
-		p.probe = probe
+	if err != nil {
+		return err
 	}
-	return err
+	p.linkID, err = probe.CounterLinkID(p.progID)
+	if err != nil {
+		probe.DetachFollowers(p.progID)
+		return err
+	}
+	p.readStat = probe.ReadStat
+	return nil
+}
+
+// Collect all tables together, but count gaps and misses once per observer.
+// A reader gets cumulative totals even if another reader just took a snapshot.
+func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr *bytes.Buffer) (*statReading, error) {
+	rows := statRows{columns: c.req.tables[0].columns, more: c.req.tables[1:]}
+	shown := make([]statRow, len(c.points))
+	samples := make([][]program.StatSample, len(c.points))
+	for i, p := range c.points {
+		if p.columns == nil {
+			rows.initColumns(&p.statRow)
+		}
+		rows.rows = append(rows.rows, &p.statRow)
+		shown[i] = p.visible()
+		st.follow.gaps.Add(p.gaps)
+		st.follow.gapMs.Add(p.gapMs)
+		if p.readStat == nil {
+			fmt.Fprintf(stderr, "stat: point %d: %s\n", p.point, p.skipReason)
+			continue
+		}
+		var err error
+		samples[i], err = p.readStat(p.slot)
+		if err != nil {
+			return nil, fmt.Errorf("reading point %d: %w", p.point, err)
+		}
+		retained[p.progID] = true
+		st.follow.attached.Add(1)
+		if p.gaps == 0 && !p.existing {
+			st.follow.held.Add(1)
+		}
+	}
+	r := &statReading{at: time.Now()}
+	rows.collect(r, rows.rows, shown, samples)
+	for _, row := range rows.rows {
+		st.recursionMisses.Add(st.recursionMisses, &row.misses.total)
+	}
+	st.complete = st.complete && !rows.lostUpdates
+	return r, nil
 }
 
 func snapshotCounters(counters []*ownedCounter, asJSON bool) (follow.StatReply, error) {
 	var stdout, stderr bytes.Buffer
 	out := statOutput{stdout: &stdout, stderr: &stderr, json: asJSON, mode: "entry", following: true}
-	st := statStatus{recursionMisses: new(big.Int), follow: new(followStats)}
+	st := statStatus{complete: true, recursionMisses: new(big.Int), follow: new(followStats)}
 	retained := map[uint32]bool{}
 	for _, c := range counters {
-		r := &statReading{}
-		for _, p := range c.points {
-			samples := make([]program.StatSample, 1)
-			if p.probe != nil {
-				var err error
-				samples, err = p.probe.ReadStat(p.slot)
-				if err != nil {
-					return follow.StatReply{}, fmt.Errorf("reading point %d: %w", p.point, err)
-				}
-				retained[p.progID] = true
-				st.follow.attached.Add(1)
-				if p.gaps == 0 && !p.existing {
-					st.follow.held.Add(1)
-				}
-			} else {
-				fmt.Fprintf(&stderr, "stat: point %d: %s\n", p.point, p.skipReason)
-			}
-			st.follow.gaps.Add(p.gaps)
-			st.follow.gapMs.Add(p.gapMs)
-			r.rows = append(r.rows, p.take(statRow{state: p.state, skipReason: p.skipReason, follower: true, gaps: p.gaps, gapMs: p.gapMs}, samples[0], false))
-			st.recursionMisses.Add(st.recursionMisses, &p.misses.total)
-		}
-		if len(r.rows) == 0 {
+		if len(c.points) == 0 {
 			fmt.Fprintf(&stderr, "stat: waiting for hook %s\n", c.name)
 			continue
 		}
-		r.at = time.Now()
-		out.columns = c.req.columns
+		for _, probe := range c.probes {
+			program.WriteWarnings(&stderr, probe.Warnings)
+		}
+		r, err := c.snapshot(&st, retained, &stderr)
+		if err != nil {
+			return follow.StatReply{}, err
+		}
+		out.columns, out.more = c.req.tables[0].columns, c.req.tables[1:]
 		if err := out.reading(r); err != nil {
 			return follow.StatReply{}, err
 		}
 	}
 	n := len(retained)
 	st.retained = &n
-	st.complete = st.follow.gaps.Load() == 0 && st.recursionMisses.Sign() == 0
+	st.complete = st.complete && st.follow.gaps.Load() == 0 && st.recursionMisses.Sign() == 0
 	if err := out.status(st); err != nil {
 		return follow.StatReply{}, err
 	}

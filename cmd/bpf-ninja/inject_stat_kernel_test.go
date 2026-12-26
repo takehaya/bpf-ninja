@@ -37,7 +37,7 @@ func counterInjection(t *testing.T, prog *ebpf.Program, id uint32, names ...stri
 
 func TestBpfInjectStat(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
-	c, err := newCounter("rec_pols", "bytes", []string{"value->pol_rc>=2"}, "")
+	c, err := newCounter("rec_pols", []string{"bytes"}, []string{"value->pol_rc>=2"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestBpfInjectStat(t *testing.T) {
 
 func TestBpfInjectStatCapture(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
-	c, err := newCounter("rec_pols", "calls", nil, "")
+	c, err := newCounter("rec_pols", []string{"calls"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,14 +164,14 @@ func TestBpfInjectStatLoader(t *testing.T) {
 		if err := cmd.Run(context.Background(), []string{"bpf-ninja", "stat", "--json"}); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out.String(), `"calls":{"total":1}`) || !strings.Contains(out.String(), `"status":"complete"`) {
+		if strings.Count(out.String(), `"calls":{"total":1}`) != 2 || !strings.Contains(out.String(), `"stat":2`) || !strings.Contains(out.String(), `"status":"complete"`) {
 			t.Fatalf("stat: %s", out.String())
 		}
 		return
 	}
 	t.Setenv("BPF_NINJA_STAT_CHILD", filepath.Join(t.TempDir(), "result"))
 	t.Setenv("BPF_NINJA_INJECT_CONFIG", `[{"program":"ready","map":"sessions","hook":"lookup_hook"}]`)
-	if err := newRootCommand().Run(context.Background(), []string{"bpf-ninja", "inject-run", "--stat", "(calls, bytes)", "--func", "lookup_hook", "--", os.Args[0], "-test.run=^TestBpfInjectStatLoader$"}); err != nil {
+	if err := newRootCommand().Run(context.Background(), []string{"bpf-ninja", "inject-run", "--stat", "(calls, bytes)", "--stat", "min(pkt_len())", "--func", "lookup_hook", "--", os.Args[0], "-test.run=^TestBpfInjectStatLoader$"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -188,7 +188,7 @@ func TestBpfInjectStatCrash(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c, err := newCounter("rec_pols", "calls", nil, "")
+		c, err := newCounter("rec_pols", []string{"calls"}, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -210,4 +210,75 @@ func TestBpfInjectStatCrash(t *testing.T) {
 		t.Fatalf("%d links after crash", n)
 	}
 	sendPolicies(t, prog, 1)
+}
+
+// The two generations have separate slots in both maps, with one observer
+// per program and shared follow diagnostics.
+func TestBpfInjectStatTables(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	tables := []string{"(bytes, ttl=sum(ipv4.ttl + 1))", "(rc=sum(arg:value->pol_rc), dist=hist(ipv4.ttl), lo=min(ipv4.ttl), hi=max(arg:value->pol_rc))"}
+	c, err := newCounter("rec_pols", tables, []string{"value->pol_rc>=2"}, "eth/ipv4[ttl>=2]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &counterOwner{counters: []*ownedCounter{c}}
+	var opts syscallhook.Options
+	stop, err := startInjectionServer(&opts, o, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	var ids []uint32
+	for i, ttls := range [][]byte{{4, 8, 16}, {2, 3}} {
+		prog, id, _ := loadFollowGeneration(t, i+1)
+		ids = append(ids, id)
+		opts.OnInject(counterInjection(t, prog, id, "rec_pols"))
+		if n := tracingLinksForProgram(t, id); n != 1 {
+			t.Fatalf("program %d has %d links: %s", id, n, statCLI(t, "--json"))
+		}
+		send := func(index, ttl byte) {
+			data := make([]byte, 64)
+			data[0], data[12], data[14], data[17], data[22] = index, 8, 0x45, 50, ttl
+			if _, err := prog.Run(&ebpf.RunOptions{Data: data}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		send(1, 64) // rejected by the argument filter
+		send(2, 1)  // rejected by the packet filter
+		for j, ttl := range ttls {
+			send(byte(2+j%2), ttl)
+		}
+	}
+	for _, args := range [][]string{{"--json"}, {"del", "--json", c.name}} {
+		out := statCLI(t, args...)
+		dec := json.NewDecoder(strings.NewReader(out))
+		for table := 1; table <= 2; table++ {
+			for i, id := range ids {
+				var row statRowJSON
+				if err := dec.Decode(&row); err != nil || row.Stat != table || row.ProgID != id || row.Point != i+1 || row.Slot == nil || *row.Slot != i || row.Calls.Total.Int64() != int64(3-i) {
+					t.Fatalf("table %d program %d: %v %s", table, id, err, out)
+				}
+				v := *row.Values
+				if table == 1 {
+					if len(v) != 2 || v[0].Total.Int64() != int64(64*(3-i)) || v[1].Total.Int64() != []int64{31, 7}[i] {
+						t.Fatal(out)
+					}
+					continue
+				}
+				if len(v) != 4 || v[0].Total.Int64() != []int64{7, 5}[i] || len(v[1].Buckets) != 66 || v[2].Total.Int64() != []int64{4, 2}[i] || v[3].Total.Int64() != 3 {
+					t.Fatal(out)
+				}
+				for k, bucket := range v[1].Buckets {
+					want := []map[int]int64{{3: 1, 4: 1, 5: 1}, {2: 2}}[i][k]
+					if bucket.Total.Int64() != want {
+						t.Fatalf("bucket %d: %s", k, out)
+					}
+				}
+			}
+		}
+		var st statStatusJSON
+		if err := dec.Decode(&st); err != nil || st.Status != "complete" || *st.FollowAttached != 2 || *st.FollowHeld != 2 || *st.Retained != 2 || strings.Contains(out, "delta") {
+			t.Fatalf("status: %v %s", err, out)
+		}
+	}
 }

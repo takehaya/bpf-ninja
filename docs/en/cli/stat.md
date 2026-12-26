@@ -461,10 +461,15 @@ sudo bpf-ninja stat
 sudo bpf-ninja stat --json
 ```
 
-Use `--func` once per hook and one `--stat` for all of them.
+Use `--func` once per hook. Each `--stat` adds a table to every selected hook.
+For example, to see IPv4 lengths and TTLs, replace `--stat calls` above with
+`--filter 'eth/ipv4' --stat '(bytes, hist(pkt_len()))' --stat '(min(ipv4.ttl), max(ipv4.ttl))'`.
+Each table accepts up to eight value columns. The tables share eight packet expressions.
+The JSON field `stat` numbers the tables from 1 for each hook.
+
 Counters run at hook entry, including at an injected `entry` hook.
 To narrow the selection, use `--arg-filter 'site==42'` or a Kunai filter such as `--filter 'eth/ipv4'`.
-Pinned sets are unavailable here.
+These counters do not support `by`, pinned sets, `-w` or a filter with a `capture` clause.
 One packet can call a hook several times.
 
 Both commands must run as root in the same network namespace.

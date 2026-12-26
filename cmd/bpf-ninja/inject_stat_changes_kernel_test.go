@@ -199,7 +199,7 @@ func TestBpfInjectStatAddDuringLoad(t *testing.T) {
 
 func TestBpfInjectStatRefused(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
-	c, err := newCounter("rec_pols", "calls", []string{"value->port==1001"}, "")
+	c, err := newCounter("rec_pols", []string{"calls"}, []string{"value->port==1001"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -106,8 +106,13 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 		return nil, fmt.Errorf("--interval must be between 0 and %d seconds (got %d)", math.MaxInt32, interval)
 	}
 	req := &statRequest{lookup: lookup, interval: time.Duration(interval) * time.Second}
-	if err := req.parseTables(stats, cmd, o); err != nil {
+	if err := req.parseTables(stats, cmd.Bool("cbpf")); err != nil {
 		return nil, err
+	}
+	for _, t := range req.tables {
+		if err := t.checkBy(cmd, o); err != nil {
+			return nil, err
+		}
 	}
 	return req, nil
 }
@@ -125,16 +130,13 @@ func statWritesStdout(path string) bool {
 	return err == nil && os.SameFile(dst, out)
 }
 
-func (req *statRequest) parseTables(stats []string, cmd *cli.Command, o *runOptions) error {
+func (req *statRequest) parseTables(stats []string, cbpf bool) error {
 	n := 0
 	tags := map[string]bool{}
 	for _, text := range stats {
 		t, err := parseStat(text)
 		if err != nil {
 			return fmt.Errorf("--stat %q: %w", text, err)
-		}
-		if err := t.checkBy(cmd, o); err != nil {
-			return err
 		}
 		if strings.HasPrefix(t.by, "@") {
 			tags[t.by] = true
@@ -156,7 +158,7 @@ func (req *statRequest) parseTables(stats []string, cmd *cli.Command, o *runOpti
 	if n > codegen.MaxValues {
 		return fmt.Errorf("--stat uses %d packet expressions including keys, at most %d across all tables", n, codegen.MaxValues)
 	}
-	if cmd.Bool("cbpf") && n > 0 {
+	if cbpf && n > 0 {
 		return fmt.Errorf("--stat packet expressions require the DSL, remove --cbpf")
 	}
 	return nil

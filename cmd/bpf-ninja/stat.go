@@ -72,6 +72,11 @@ type statRow struct {
 // follow gaps to show.
 func (r *statRow) followed() bool { return r.follower || r.state == statFollow }
 
+// Copy the follow state without copying any live counters.
+func (r *statRow) visible() statRow {
+	return statRow{state: r.state, skipReason: r.skipReason, gaps: r.gaps, gapMs: r.gapMs, follower: r.follower}
+}
+
 // statCounter accumulates a value that is counted per CPU and never reset. The
 // change of each CPU is taken modulo 2^64 and added up without a limit, so the
 // total stays right when one CPU's count wraps.
@@ -120,13 +125,17 @@ type statRows struct {
 
 func (s *statRows) addLocked(r *statRow) *statRow {
 	r.point = len(s.rows) + 1
+	s.initColumns(r)
+	s.rows = append(s.rows, r)
+	return r
+}
+
+func (s *statRows) initColumns(r *statRow) {
 	r.columns = make([]statCounter, len(s.columns))
 	r.missing = make([]statCounter, len(s.columns))
 	for _, t := range s.more {
 		r.additional = append(r.additional, statRow{point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, columns: make([]statCounter, len(t.columns)), missing: make([]statCounter, len(t.columns))})
 	}
-	s.rows = append(s.rows, r)
-	return r
 }
 
 // addInitial adds the rows of the targets selected at the start: first the
@@ -339,7 +348,7 @@ func (rd *statReader) read() (*statReading, error) {
 	for _, r := range rd.rows.rows {
 		if !r.pending {
 			rows = append(rows, r)
-			shown = append(shown, statRow{state: r.state, skipReason: r.skipReason, gaps: r.gaps, gapMs: r.gapMs, follower: r.follower})
+			shown = append(shown, r.visible())
 		}
 	}
 	rd.rows.mu.Unlock()
@@ -359,13 +368,13 @@ func (rd *statReader) read() (*statReading, error) {
 		out.interval = out.at.Sub(rd.lastAt)
 	}
 	rd.lastAt = out.at
-	rd.collect(out, rows, shown, samples)
+	rd.rows.collect(out, rows, shown, samples)
 	return out, nil
 }
 
 // Commit a complete reading only after every table and point was read.
-func (rd *statReader) collect(out *statReading, rows []*statRow, shown []statRow, samples [][]program.StatSample) {
-	for table := 0; table <= len(rd.rows.more); table++ {
+func (s *statRows) collect(out *statReading, rows []*statRow, shown []statRow, samples [][]program.StatSample) {
+	for table := 0; table <= len(s.more); table++ {
 		var readings []statRowReading
 		for i, r := range rows {
 			if table > 0 {
@@ -381,7 +390,7 @@ func (rd *statReader) collect(out *statReading, rows []*statRow, shown []statRow
 				keys = r.breakdown(&point, sample.Keys, out.hasPrev)
 			}
 			if slices.ContainsFunc(point.columns, func(c *statCount) bool { return c.LostUpdates != nil && c.LostUpdates.Total.Sign() > 0 }) {
-				rd.rows.lostUpdates = true
+				s.lostUpdates = true
 			}
 			readings = append(readings, point)
 			readings = append(readings, keys...)
@@ -890,6 +899,21 @@ func (o *statOutput) status(st statStatus) error {
 	return err
 }
 
+func (req *statRequest) specs() []program.StatSpec {
+	specs := make([]program.StatSpec, 0, len(req.tables))
+	for _, t := range req.tables {
+		spec := program.StatSpec{Columns: t.columnNames(), By: t.by, Field: t.field}
+		for i, c := range t.columns {
+			spec.Forms = append(spec.Forms, c.operation())
+			if c.packet != nil {
+				spec.Values = append(spec.Values, program.StatValue{Column: i, Expr: c.packet})
+			}
+		}
+		specs = append(specs, spec)
+	}
+	return specs
+}
+
 // stat attaches the counting observers to the resolved targets and prints
 // their counts until the run is stopped.
 func (r *observerRun) stat() error {
@@ -905,16 +929,7 @@ func (r *observerRun) stat() error {
 		}
 		stage.StatSites = sites
 	}
-	for _, t := range req.tables {
-		spec := program.StatSpec{Columns: t.columnNames(), By: t.by, Field: t.field}
-		for i, c := range t.columns {
-			spec.Forms = append(spec.Forms, c.operation())
-			if c.packet != nil {
-				spec.Values = append(spec.Values, program.StatValue{Column: i, Expr: c.packet})
-			}
-		}
-		stage.Stats = append(stage.Stats, spec)
-	}
+	stage.Stats = req.specs()
 	var probe *program.Probe
 	var layouts []*record.Layout
 	var err error

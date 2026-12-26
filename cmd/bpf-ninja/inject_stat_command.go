@@ -14,7 +14,7 @@ import (
 func counterFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.StringSliceFlag{Name: "func", Usage: "count at this injected hook (repeatable with inject-run)"},
-		&cli.StringSliceFlag{Name: "stat", Usage: "count matching hook calls and optional sums, e.g. '(calls, bytes)'"},
+		&cli.StringSliceFlag{Name: "stat", Usage: "count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len()))'. Grouping with by and capture are unavailable"},
 		&cli.StringSliceFlag{Name: "arg-filter", Usage: "match a hook argument, e.g. 'site==42' (repeatable)"},
 		&cli.StringFlag{Name: "filter", Usage: "match a Kunai packet filter at the hook"},
 	}

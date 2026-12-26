@@ -73,7 +73,7 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 		defer o.mu.Unlock()
 		return snapshotCounters(o.counters, req.JSON)
 	case req.Op == "add" && !req.JSON:
-		c, err := newCounter(req.Func, req.Stat, req.Args, req.Filter)
+		c, err := newCounter(req.Func, []string{req.Stat}, req.Args, req.Filter)
 		if err != nil {
 			return follow.StatReply{}, err
 		}
@@ -83,6 +83,15 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	default:
 		return follow.StatReply{}, errors.New("invalid stat request")
 	}
+}
+
+// Compare the parsed columns within each table. Packet ASTs are allocated
+// afresh on every request and are fully determined by the expression text.
+func sameCounterTable(a, b statTableRequest) bool {
+	return a.by == b.by && slices.EqualFunc(a.columns, b.columns, func(x, y statColumn) bool {
+		x.packet, y.packet = nil, nil
+		return x == y
+	})
 }
 
 // Register and copy the past loads in one critical section. Each OnInject
@@ -95,7 +104,7 @@ func (o *counterOwner) register(c *ownedCounter) ([]injectedLoad, error) {
 		if old.name != c.name {
 			continue
 		}
-		if slices.Equal(old.req.columns, c.req.columns) && slices.Equal(old.args, c.args) && old.expr == c.expr {
+		if slices.EqualFunc(old.req.tables, c.req.tables, sameCounterTable) && slices.Equal(old.args, c.args) && old.expr == c.expr {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("hook %s already has a different counter", c.name)

@@ -461,10 +461,15 @@ sudo bpf-ninja stat
 sudo bpf-ninja stat --json
 ```
 
-hook ごとに `--func` を指定し、全体で 1 つの `--stat` を渡します。
+hook ごとに `--func` を指定します。`--stat` を繰り返すと、選んだ各 hook に指定した順で表が増えます。
+たとえば IPv4 のパケット長と TTL を調べるには、上の `--stat calls` を
+`--filter 'eth/ipv4' --stat '(bytes, hist(pkt_len()))' --stat '(min(ipv4.ttl), max(ipv4.ttl))'` に替えます。
+値は 1 つの表に 8 列まで、パケットの式は全表で合計 8 個までです。
+JSON の `stat` は hook ごとに 1 から始まる表の番号です。
+
 追加した `entry` の hook も含め、hook の入口で数えます。
 条件は `--arg-filter 'site==42'` や Kunai の `--filter 'eth/ipv4'` で絞れます。
-ここでは pin した集合は使えません。
+ここでは `by`、pin した集合、`-w`、フィルタの `capture` 節は使えません。
 1 パケットが同じ hook を何度も呼ぶことがあります。
 
 両方のコマンドを同じ network namespace で root として実行してください。
