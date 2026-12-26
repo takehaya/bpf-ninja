@@ -644,8 +644,27 @@ func TestStatCombinedKeys(t *testing.T) {
 		t.Fatalf("got %d groups want all, 0, 1 and other", len(grouped))
 	}
 	for i, r := range grouped {
-		if r.calls.Total.Int64() != 3 || statKeyLabel(r.key) != []string{"(all)", "same (0)", "same (1)", "other"}[i] || !slices.Equal(r.points, []int{1, 2}) {
+		if r.calls.Total.Int64() != 3 || statKeyLabel("action", r.key) != []string{"(all)", "same (0)", "same (1)", "other"}[i] || !slices.Equal(r.points, []int{1, 2}) {
 			t.Errorf("group %d %+v", i, r)
+		}
+	}
+}
+
+func TestStatKeyNames(t *testing.T) {
+	for _, tc := range []struct {
+		by, name string
+		value    int64
+		label    string
+	}{
+		{"arg:status.ret", "EEXIST", -17, "-17 (EEXIST)"},
+		{"arg:status.ret", "ENOTSUPP", -524, "-524 (ENOTSUPP)"},
+		{"arg:status.ret", "", 0, "0"},
+		{"action", "TC_ACT_UNSPEC", -1, "TC_ACT_UNSPEC (-1)"},
+		{"ipv4.protocol", "", 17, "17"},
+	} {
+		k := &program.StatKey{Value: tc.value, Name: tc.name}
+		if got := statKeyLabel(tc.by, k); got != tc.label {
+			t.Errorf("%s: got %q want %q", tc.by, got, tc.label)
 		}
 	}
 }

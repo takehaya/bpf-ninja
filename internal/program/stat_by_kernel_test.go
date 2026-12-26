@@ -181,3 +181,82 @@ func TestBpfStatTagRefresh(t *testing.T) {
 	}
 	checkStatKeys(t, p, map[StatKey][]uint64{{Value: 42}: {2, 128}, {Other: true}: {2, 128}})
 }
+
+// Pass known results in the low word and nonzero flags in the high word,
+// including a kernel-only errno and two results outside the seeded set.
+func TestBpfStatByStatus(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	const src = `
+#include <linux/bpf.h>
+#include <bpf/bpf_helpers.h>
+__attribute__((noinline, btf_decl_tag("bpf-ninja:hook")))
+int report_status(struct xdp_md *ctx, __u64 status) {
+    asm volatile("" : : "r"(ctx), "r"(status));
+    return 0;
+}
+SEC("xdp")
+int status_target(struct xdp_md *ctx) {
+    unsigned char *p = (void *)(long)ctx->data;
+    if ((void *)(p+1) > (void *)(long)ctx->data_end) return XDP_ABORTED;
+    int ret = *p == 1 ? -17 : *p == 2 ? -524 : *p == 3 ? -134 : *p == 4 ? 1 : 0;
+    report_status(ctx, (3ULL << 32) | (__u32)ret);
+    return XDP_PASS;
+}
+char _license[] SEC("license") = "GPL";
+`
+	prog := loadXDPByName(t, src, "status_target")
+	target := followerTarget(t, progID(t, prog), "report_status")
+	tf := statArgs(t, target, "status.ret")
+	p := loadStatOrFail(t, []attach.Target{target}, Stage{StatBy: "arg:status.ret"}, []filter.TargetFilters{tf}, "ret")
+	if m := p.plan.stat.table; m.MaxEntries() != 136 || !p.StatTableHasBTF() || !p.plan.packetFree() {
+		t.Fatal("expected 135 results and other, without packet reads")
+	}
+	for _, v := range []byte{0, 1, 1, 2, 3, 4} {
+		runWithMarker(t, prog, v)
+	}
+	checkStatKeys(t, p, map[StatKey][]uint64{
+		{Value: 0}:                      {1, 0},
+		{Value: -17, Name: "EEXIST"}:    {2, ^uint64(33)},
+		{Value: -524, Name: "ENOTSUPP"}: {1, ^uint64(523)},
+		{Other: true}:                   {2, ^uint64(132)},
+	})
+}
+
+func TestBpfStatByField(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
+	for _, tc := range []struct {
+		field   string
+		entries uint32
+		want    map[StatKey][]uint64
+	}{
+		{"ip.protocol", 257, map[StatKey][]uint64{{Value: 6}: {3, 192, 5}, {Other: true}: {0, 0, 0}}},
+		{"ip.ihl", 17, map[StatKey][]uint64{{Value: 5}: {3, 192, 5}, {Other: true}: {0, 0, 0}}},
+		{"tag.tci[12:16]", 17, map[StatKey][]uint64{{Value: 0}: {1, 64, 0}, {Value: 5}: {1, 64, 5}, {Other: true}: {1, 64, 0}}},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			stage := Stage{Expr: "eth/vlan@tag?/ipv4@ip", StatBy: tc.field, StatField: statPacketValue(t, 0, tc.field).Expr, StatValues: []StatValue{statPacketValue(t, 1, "tag.tci")}}
+			p := loadStatOrFail(t, []attach.Target{target}, stage, nil, "bytes", "tag")
+			if m := p.plan.stat.table; m.MaxEntries() != tc.entries || !p.StatTableHasBTF() {
+				t.Fatalf("map: %v", m)
+			}
+			for _, v := range []int{-1, 0, 5} {
+				pkt := tcpPacket(1, 80, 443)
+				if v >= 0 {
+					pkt = slices.Insert(pkt[:60], 12, 0x81, 0, 0, byte(v))
+				}
+				if _, err := target.Program.Run(&ebpf.RunOptions{Data: pkt}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checkStatKeys(t, p, tc.want)
+			var missing uint64
+			for _, row := range readStatOrFail(t, p, 0).Keys {
+				missing += sumCPUs(row.Missing[1])
+			}
+			if missing != 1 {
+				t.Errorf("tag missing=%d want 1", missing)
+			}
+		})
+	}
+}

@@ -147,7 +147,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.StringSliceFlag{
 			Name:  "stat",
-			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout instead of capturing packets: calls, bytes (short for sum(pkt_len())), sum(arg:site), sum(ipv4.ttl). Group up to eight sums in parentheses. Append by action, by @NAME or by arg:site to split rows and disable following reloads. calls is always counted. A call is one run of the target function, not one packet",
+			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout instead of capturing packets: calls, bytes (short for sum(pkt_len())), sum(arg:site), sum(ipv4.ttl). Group up to eight sums in parentheses. Append by action, by @NAME, by arg:site, by arg:status.ret or by a packet field up to 8 bits to split rows and disable following reloads. calls is always counted. A call is one run of the target function, not one packet",
 		},
 		&cli.BoolFlag{
 			Name:  "sum-progs",

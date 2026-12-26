@@ -501,7 +501,7 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 		}
 		cells := []string{statIDs(row.points), statIDs(row.progs), row.funcName, state}
 		if o.by != "" {
-			cells = append(cells, statKeyLabel(row.key))
+			cells = append(cells, statKeyLabel(o.by, row.key))
 		}
 		cells = append(cells, row.calls.cells()...)
 		for i, col := range o.columns {
@@ -529,12 +529,14 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 	return out
 }
 
-func statKeyLabel(k *program.StatKey) string {
+func statKeyLabel(by string, k *program.StatKey) string {
 	switch {
 	case k == nil:
 		return "(all)"
 	case k.Other:
 		return "other"
+	case k.Name != "" && by == "arg:status.ret":
+		return fmt.Sprintf("%d (%s)", k.Value, k.Name)
 	case k.Name != "":
 		return fmt.Sprintf("%s (%d)", k.Name, k.Value)
 	default:
@@ -719,7 +721,7 @@ func (r *observerRun) stat() error {
 	filters := r.filters.perTarget
 	follow := req.by == "" && !cmd.Bool("no-follow")
 	stage := captureStages(cmd, r.opts)[0]
-	stage.StatBy = req.by
+	stage.StatBy, stage.StatField = req.by, req.field
 	if req.by == "arg:site" {
 		sites, err := statSites(cmd.String("hooks-json"), r.targets)
 		if err != nil {

@@ -12,6 +12,9 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/setmap"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
+	"golang.org/x/sys/unix"
 )
 
 const statKeyLimit = 1024 // per target, excluding other
@@ -32,6 +35,7 @@ func (k StatKey) words(slot int) [3]uint32 {
 }
 
 type statGrouping struct {
+	packet codegen.ValueSlots
 	member string
 	signed bool
 	keys   []map[StatKey]bool
@@ -61,20 +65,11 @@ func (plan *attachPlan) statGrouping(targets []attach.Target, filters []filter.T
 		}
 		g.addActions(actions)
 	case stage.StatBy == "arg:site":
-		g.member = "arg_site"
-		for i, t := range targets {
-			if len(stage.StatSites) != len(targets) || len(stage.StatSites[i]) == 0 {
-				return nil, fmt.Errorf("by arg:site: no sites for prog %d func %s", t.ProgID, t.FuncName)
-			}
-			if err := g.bindArg(t, "site"); err != nil {
-				return nil, err
-			}
-			for _, pc := range stage.StatSites[i] {
-				if len(g.keys[i]) <= statKeyLimit {
-					g.keys[i][StatKey{Value: int64(pc)}] = true
-				}
-			}
-		}
+		return g, g.addSites(stage, targets)
+	case stage.StatBy == "arg:status.ret":
+		return g, g.addStatus(targets)
+	case stage.StatField != nil:
+		return g, g.addField(stage, plan.comp[0].out.Values)
 	case strings.HasPrefix(stage.StatBy, "@"):
 		name := stage.StatBy[1:]
 		if err := plan.comp[0].selectStatTag(name, filters); err != nil {
@@ -222,6 +217,16 @@ func (g *statGrouping) emitLookup(fd, slot int, collapse bool) asm.Instructions 
 	const base = pktSetKeyFloor
 	var ins asm.Instructions
 	switch {
+	case g.packet.Present != 0:
+		// The key follows all packet sums. Force an absent value outside
+		// the unsigned field range, so it misses even when zero is a key.
+		i := len(g.packet.Offsets) - 1
+		ins = asm.Instructions{
+			asm.LoadMem(asm.R3, asm.R10, g.packet.Offsets[i], asm.DWord),
+			asm.LoadMem(asm.R2, asm.R10, g.packet.Present, asm.DWord),
+			asm.JSet.Imm(asm.R2, 1<<i, "stat_key"),
+			asm.Mov.Imm(asm.R3, -1),
+		}
 	case g.tags != nil:
 		ins = asm.Instructions{asm.LoadMem(asm.R3, asm.R10, tagSlot, asm.DWord)}
 	case g.args != nil:
@@ -232,7 +237,7 @@ func (g *statGrouping) emitLookup(fd, slot int, collapse bool) asm.Instructions 
 		ins = savedReturnFetcher{collapseNonZero: collapse}.EmitFetch(asm.R3)
 	}
 	lookup := asm.Instructions{asm.LoadMapPtr(asm.R1, fd), asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, int32(base)), asm.FnMapLookupElem.Call()}
-	ins = append(ins, asm.StoreImm(asm.R10, base, int64(slot), asm.Word), asm.StoreImm(asm.R10, base+4, 0, asm.Word), asm.StoreMem(asm.R10, base+8, asm.R3, asm.Word))
+	ins = append(ins, asm.StoreImm(asm.R10, base, int64(slot), asm.Word).WithSymbol("stat_key"), asm.StoreImm(asm.R10, base+4, 0, asm.Word), asm.StoreMem(asm.R10, base+8, asm.R3, asm.Word))
 	ins = append(ins, lookup...)
 	ins = append(ins, asm.JNE.Imm(asm.R0, 0, "stat_found"), asm.StoreImm(asm.R10, base+4, 1, asm.Word), asm.StoreImm(asm.R10, base+8, 0, asm.Word))
 	ins = append(ins, lookup...)
@@ -250,4 +255,54 @@ func (g *statGrouping) addActions(actions map[string]int32) {
 	for v, name := range names {
 		g.addFixed(StatKey{Value: int64(v), Name: name})
 	}
+}
+
+func (g *statGrouping) addSites(stage Stage, targets []attach.Target) error {
+	g.member = "arg_site"
+	for i, t := range targets {
+		if len(stage.StatSites) != len(targets) || len(stage.StatSites[i]) == 0 {
+			return fmt.Errorf("by arg:site: no sites for prog %d func %s", t.ProgID, t.FuncName)
+		}
+		if err := g.bindArg(t, "site"); err != nil {
+			return err
+		}
+		for _, pc := range stage.StatSites[i] {
+			if len(g.keys[i]) <= statKeyLimit {
+				g.keys[i][StatKey{Value: int64(pc)}] = true
+			}
+		}
+	}
+	return nil
+}
+
+func (g *statGrouping) addStatus(targets []attach.Target) error {
+	g.member, g.signed = "arg_status_ret", true
+	for _, t := range targets {
+		if err := g.bindArg(t, "status.ret"); err != nil {
+			return err
+		}
+	}
+	g.addFixed(StatKey{Value: 0})
+	for n := 1; n <= 133; n++ {
+		g.addFixed(StatKey{Value: -int64(n), Name: unix.ErrnoName(unix.Errno(n))})
+	}
+	// This kernel-only result is absent from the userspace errno table.
+	g.addFixed(StatKey{Value: -524, Name: "ENOTSUPP"})
+	return nil
+}
+
+func (g *statGrouping) addField(stage Stage, values codegen.ValueSlots) error {
+	width := values.MaxFieldBits[len(stage.StatValues)]
+	if stage.StatField.Kind != ast.ArithField || width > 8 {
+		return fmt.Errorf("by %s is not supported yet: use a packet field of at most 8 bits", stage.StatBy)
+	}
+	g.packet = values
+	g.member = "packet_" + strings.Join(stage.StatField.Field.Parts, "_")
+	// A layer quantified {0,0} has no resolved value. Only other can match.
+	if width > 0 {
+		for i := 0; i < 1<<width; i++ {
+			g.addFixed(StatKey{Value: int64(i)})
+		}
+	}
+	return nil
 }

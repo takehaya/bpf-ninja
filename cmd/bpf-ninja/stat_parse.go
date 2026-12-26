@@ -12,6 +12,8 @@ import (
 
 	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/dslvocab"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
 )
 
@@ -27,6 +29,7 @@ type statColumn struct {
 
 // statRequest is what --stat and --interval ask for.
 type statRequest struct {
+	field   *ast.ArithExpr
 	by      string
 	columns []statColumn
 	lookup  *lookupStats
@@ -104,7 +107,7 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("--stat %q: %w", stats[0], err)
 	}
-	if cmd.Bool("cbpf") && slices.ContainsFunc(req.columns, func(c statColumn) bool { return c.packet != nil }) {
+	if cmd.Bool("cbpf") && (req.field != nil || slices.ContainsFunc(req.columns, func(c statColumn) bool { return c.packet != nil })) {
 		return nil, fmt.Errorf("--stat packet expressions require the DSL, remove --cbpf")
 	}
 	if err := req.checkBy(cmd, o); err != nil {
@@ -153,6 +156,9 @@ func parseStat(s string) (*statRequest, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.field != nil && len(r.columns) == codegen.MaxValues && !slices.ContainsFunc(r.columns, func(c statColumn) bool { return c.packet == nil }) {
+		return nil, fmt.Errorf("by %s uses one of the %d packet value slots, leaving room for %d packet expressions", r.by, codegen.MaxValues, codegen.MaxValues-1)
+	}
 	return r, nil
 }
 
@@ -163,7 +169,7 @@ func (r *statRequest) parseKey() error {
 	switch key {
 	case "":
 		return errStatBy
-	case "action", "arg:site":
+	case "action", "arg:site", "arg:status.ret":
 		return nil
 	case "tag":
 		return fmt.Errorf("use by @NAME for the tag of a set")
@@ -182,7 +188,26 @@ func (r *statRequest) parseKey() error {
 		}
 		return nil
 	}
-	return fmt.Errorf("by %s is not supported yet", key)
+	field, err := parser.ParseValue(key)
+	if err != nil || field.Kind != ast.ArithField || len(field.Field.Parts) < 2 {
+		return fmt.Errorf("by %s is not supported yet", key)
+	}
+	// Diagnose wide primary fields even without a filter or a loaded target.
+	// The compiler checks resolved widths, including labels and slices.
+	path := field.Field
+	if len(path.Parts) == 2 && len(path.Indices) == 0 {
+		vocab, err := dslvocab.Bundled()
+		if err != nil {
+			return err
+		}
+		if p := vocab[path.Parts[0]]; p != nil {
+			if f, ok := p.FindField(path.Parts[1]); ok && f.Bits > 8 {
+				return fmt.Errorf("by %s is not supported yet: packet keys are limited to 8 bits", key)
+			}
+		}
+	}
+	r.field = field
+	return nil
 }
 
 // parseStatColumns returns the sums. Calls is always counted.

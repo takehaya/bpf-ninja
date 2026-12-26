@@ -2,7 +2,7 @@
 
 `--stat` はフィルタに一致した呼び出しの回数を数えます。
 パケットの値や関数の引数も合計できます。
-数はカーネル内の BPF map に加算し、パケットのコピーや書き出しは行いません。
+カーネル内の BPF map に加算し、ユーザー空間には数だけを渡します。
 lookup の hit と miss の回数や、破棄したパケットのバイト数のように、パケットの中身は要らず数だけを知りたいときに使います。
 target とフィルタの指定はキャプチャと同じです。[観測点と対象を選ぶ](capture.md) を参照してください。
 
@@ -64,7 +64,7 @@ sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat cal
 - キャプチャの方法や出力を決める指定とは併用できません。`-w`、`-c`、`--emit`、`--record`、`--snaplen`、`--raw-dump`、`--split-by-tag`、`--max-bytes`、`--null-output`、`--arg-echo`、`--dump-asm` が該当します。
 - `capture` 句のあるフィルタは、パケットを取得しないためエラーになります。
 
-列もフィルタもパケットを読まないときは、軽い observer を使います。
+列もキーもフィルタもパケットを読まないときは、軽い observer を使います。
 
 ### パケットの値を合計する
 
@@ -128,9 +128,9 @@ sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'ret=sum(arg:status.ret
 ### パケットのない呼び出し
 
 `sock-ops` のように、パケットがなくても呼ばれる種類の hook があります。
-列かフィルタがパケットを読む場合、そのような呼び出しは一致したかどうかを判定できません。
+列、キー、フィルタのどれかがパケットを読む場合、そのような呼び出しは一致したかどうかを判定できません。
 `CALLS` には入れず、`NOPKT` という列で別に数えます。
-列もフィルタもパケットを読まない場合は、通常の呼び出しとして `CALLS` に入ります。
+列もキーもフィルタもパケットを読まない場合は、通常の呼び出しとして `CALLS` に入ります。
 static な関数の呼び出しでコンテキストを読み取れなかったときも `NOPKT` に入ります。
 
 ## キーごとに数える
@@ -164,6 +164,22 @@ POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS
 呼び出しが 0 回のキーは省きますが、`other` は 0 回でも表示します。
 名前のない verdict や、観測点あたり 1,024 個の上限を超えたキーは `other` に入ります。
 `RMISS` と `NOPKT` は `(all)` にだけ表示します。
+
+### 結果コードやパケットのフィールドで分ける
+
+```bash
+sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'calls by arg:status.ret'
+sudo bpf-ninja -i eth0 --stat 'bytes by ipv4.protocol' 'eth/ipv4'
+```
+
+- `arg:status.ret` は生成した hook に渡された結果を入口で読めます。
+  既知のエラーは `-17 (EEXIST)` や `-524 (ENOTSUPP)` のように名前付きで表示します。
+  0、−1 から −133、−524 は個別に数え、ほかの値は `other` に入れます。
+- パケットのキーには、DSL フィルタの 8 bit までのフィールドやスライスを指定できます。ラベルも使えます。
+  キーを読めない場合は、呼び出しと合計を `other` に入れます。値が 0 のキーには専用の行があります。
+
+パケットのフィールドをキーにすると、値を置く 8 枠のうち 1 枠を使うため、パケットの式は 7 個までです。
+引数と `bytes` はこの枠を使いません。合計の列は合わせて 8 個までです。
 
 ### 集合のタグごとに数える
 

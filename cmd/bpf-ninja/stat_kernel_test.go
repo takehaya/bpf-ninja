@@ -59,7 +59,10 @@ type statLine struct {
 	Calls               struct{ Total uint64 }
 	Hit, Miss           *statCount
 	Rate                lookupRate `json:"hit_rate"`
-	Values              []struct{ Total uint64 }
+	Values              []struct {
+		Total   uint64
+		Missing struct{ Total uint64 }
+	}
 }
 
 // runStat runs a --stat --json command on this goroutine, whose thread may be
@@ -326,5 +329,34 @@ func TestBpfStatBySiteCLI(t *testing.T) {
 	}, "-p", fmt.Sprint(id), "--func", h.Name, "--hooks-json", path, "--stat", "calls by arg:site")
 	if !last.Other || last.Calls.Total != 0 || status.Status != "complete" || !strings.Contains(stderr, "not following reloads") {
 		t.Errorf("last %+v status %+v stderr %s", last, status, stderr)
+	}
+}
+
+func TestBpfStatByFieldCLI(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	if err := rlimit.RemoveMemlock(); err != nil {
+		t.Fatal(err)
+	}
+	prog, id := loadStatTarget(t)
+	last, status, _ := runStat(t, func(next func() statLine) {
+		next()
+		next()
+		for _, proto := range []byte{6, 17, 6} {
+			pkt := make([]byte, 64)
+			pkt[12], pkt[14], pkt[17], pkt[23] = 8, 0x45, 50, proto
+			if _, err := prog.Run(&ebpf.RunOptions{Data: pkt}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+		for i, n := range []uint64{3, 2, 1} {
+			row := next()
+			if row.By != "ipv4.protocol" || row.Calls.Total != n || len(row.Values) != 2 || row.Values[0].Total != 30*n || row.Values[1].Missing.Total != n || i > 0 && (row.Key == nil || row.Key.Value != []int64{0, 6, 17}[i]) {
+				t.Errorf("row %d: %+v", i, row)
+			}
+		}
+	}, "-p", fmt.Sprint(id), "--stat", "(payload=sum(ipv4.total_length - ipv4.ihl * 4),sum(vlan.tci)) by ipv4.protocol", "eth/vlan?/ipv4")
+	if !last.Other || last.Calls.Total != 0 || status.Status != "complete" {
+		t.Errorf("other %+v, status %+v", last, status)
 	}
 }

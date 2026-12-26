@@ -691,7 +691,8 @@ With `n` expressions, each can nest binary operators up to `15 − n` levels bec
 
 Kunai evaluates the expressions only on a match.
 If a layer or option is absent, or a read extends past the packet or its first 512 bytes, only that result is missing.
-For example, on an untagged packet matching `eth/vlan?/ipv4`, the host still gets `ipv4.ttl` even though `vlan.tci` is missing.
+For example, suppose the filter allows an optional VLAN tag before IPv4.
+When an untagged IPv4 packet matches, the host still gets `ipv4.ttl` even though `vlan.tci` is missing.
 
 `Output.Values` gives the stack offsets relative to R10.
 Bit `i` of the mask at `Present` tells the host whether the 64-bit word at `Offsets[i]` holds a result, counting from zero.

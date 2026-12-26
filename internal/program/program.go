@@ -202,9 +202,10 @@ type Stage struct {
 	IsFexit    bool
 	RawReturn  bool // explicit --func capture: keep raw return bits instead of collapsing non-zero actions
 	Expr       string
-	StatBy     string      // grouping key, empty for a single row per target
-	StatSites  [][]uint32  // known site PCs per target for by arg:site
-	StatValues []StatValue // packet expressions requested by LoadStat
+	StatField  *ast.ArithExpr // packet field key after the sum results
+	StatBy     string         // grouping key, empty for a single row per target
+	StatSites  [][]uint32     // known site PCs per target for by arg:site
+	StatValues []StatValue    // packet expressions requested by LoadStat
 }
 
 // LoadMultiExit observes the exit of each target with a shared filter.
@@ -436,6 +437,9 @@ func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets 
 		var values []*ast.ArithExpr
 		for _, v := range st.StatValues {
 			values = append(values, v.Expr)
+		}
+		if st.StatField != nil {
+			values = append(values, st.StatField)
 		}
 		out, err := compileFilterWithMode(st.Expr, useDSL, st.IsFexit, st.RawReturn, lenSrc, progType, slots, values...)
 		if slots != nil && slots.allocErr() != nil {

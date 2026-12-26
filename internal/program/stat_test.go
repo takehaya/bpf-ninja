@@ -308,3 +308,13 @@ func TestStatBySetErrors(t *testing.T) {
 		t.Errorf("duplicate: %v", err)
 	}
 }
+
+func TestStatByFieldWidth(t *testing.T) {
+	for _, field := range []string{"ip.dst", "ip.src[0:9]", "ip.total_length"} {
+		stage := Stage{Expr: "eth/ipv4@ip", StatBy: field, StatField: statPacketValue(t, 0, field).Expr}
+		plan := statPlan(t, ebpf.XDP, stage)
+		if _, err := plan.statGrouping([]attach.Target{{}}, nil); err == nil || !strings.Contains(err.Error(), "not supported yet") {
+			t.Errorf("by %s: %v", field, err)
+		}
+	}
+}

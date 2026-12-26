@@ -45,7 +45,11 @@ func TestParseStatRefuses(t *testing.T) {
 		{"calls by @bad-name", "identifier"},
 		{"calls by @1", "identifier"},
 		{"calls by arg:key[0]", later},
-		{"bytes by arg:status.ret", later},
+		{"bytes by ipv4.dst", later},
+		{"bytes by tcp.dport", later},
+		{"calls by pkt_len()", later},
+		{"calls by ipv4.ttl+1", later},
+		{"(a=sum(1),b=sum(2),c=sum(3),d=sum(4),e=sum(5),f=sum(6),g=sum(7),h=sum(8)) by ipv4.protocol", "packet value slots"},
 		{"hist(pkt_len())", later},
 		{"(calls, h=hist(pkt_len()))", later},
 		{"min(pkt_len())", later},
@@ -149,5 +153,22 @@ func TestStatPacketColumns(t *testing.T) {
 		if want := i >= 1 && i <= 3; c.canMiss() != want || (c.packet != nil) != want {
 			t.Errorf("column %d %+v packet=%v", i, c, want)
 		}
+	}
+}
+
+func TestParseStatBy(t *testing.T) {
+	for _, by := range []string{"action", "@by", "arg:site", "arg:status.ret", "ipv4.protocol", "ip.ttl", "tcp.dport[0:8]"} {
+		req, err := parseStat("(bytes,sum(arg:by)) by " + by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantField := strings.Contains(by, ".") && by != "arg:status.ret"
+		if req.by != by || len(req.columns) != 2 || (req.field != nil) != wantField {
+			t.Errorf("by %s: %+v", by, req)
+		}
+	}
+	req, err := parseStat("(bytes,a=sum(1),b=sum(2),c=sum(3),d=sum(4),e=sum(5),f=sum(6),g=sum(7)) by ipv4.protocol")
+	if err != nil || req.field == nil {
+		t.Fatalf("8 sums with 7 packet expressions and a key: %v", err)
 	}
 }

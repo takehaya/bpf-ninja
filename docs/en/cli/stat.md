@@ -1,7 +1,7 @@
 # Count calls and bytes
 
 `--stat` counts calls that match a filter and can sum packet expressions and function arguments.
-The counts are kept in a BPF map in the kernel, so no packet is copied or written.
+bpf-ninja keeps the counts in a kernel BPF map and reads them at each interval.
 Use it when you need the numbers and not the packets: how often a lookup hits or misses, or how many bytes a program drops.
 Targets and filters are the same as for a capture; see [Choose the capture point and the target](capture.md).
 
@@ -62,7 +62,7 @@ Quote it so that the shell leaves the parentheses alone.
 - It cannot be combined with the flags that shape a capture: `-w`, `-c`, `--emit`, `--record`, `--snaplen`, `--raw-dump`, `--split-by-tag`, `--max-bytes`, `--null-output`, `--arg-echo` and `--dump-asm`.
 - A filter with a `capture` clause is refused, because no packet is captured.
 
-When neither the columns nor the filter read the packet, bpf-ninja uses a smaller observer.
+When no column, key or filter reads the packet, bpf-ninja uses a smaller observer.
 
 ### Sum packet expressions
 
@@ -127,9 +127,9 @@ The unit is one matching call of the target function, not one packet.
 ### Calls without a packet
 
 Some hook kinds, such as `sock-ops`, also run without a packet.
-When a column or the filter reads the packet, these calls cannot be judged.
+When a column, key or filter reads the packet, these calls cannot be judged.
 They are not in `CALLS`; bpf-ninja counts them in the extra column `NOPKT`.
-When neither the columns nor the filter read the packet, these calls are in `CALLS`.
+When no column, key or filter reads the packet, these calls are in `CALLS`.
 A call of a static function whose context could not be read is also counted in `NOPKT`.
 
 ## Split the counts by a key
@@ -163,6 +163,22 @@ For each attached point, `(all)` sums the key rows and `other`.
 Only keys with calls appear, plus `other` even at zero.
 It includes unknown verdicts and keys beyond the limit of 1,024 per point.
 Only `(all)` carries `RMISS` and `NOPKT`.
+
+### Group by a result code or a packet field
+
+```bash
+sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'calls by arg:status.ret'
+sudo bpf-ninja -i eth0 --stat 'bytes by ipv4.protocol' 'eth/ipv4'
+```
+
+- `arg:status.ret` reads the result passed to the generated hook, available at entry.
+  The table names known errors, including `-17 (EEXIST)` and `-524 (ENOTSUPP)`.
+  It groups 0, −1 through −133 and −524 separately. All other results go to `other`.
+- A packet key can be a field or slice of at most eight bits from the DSL filter, including a labelled layer.
+  If the key is missing, the call and its sums go to `other`. A zero key has its own row.
+
+A packet key uses one of eight packet value slots, leaving seven for packet expressions.
+Arguments and `bytes` use no packet slots. The limit of eight sums still applies.
 
 ### Group by a set's tag
 
