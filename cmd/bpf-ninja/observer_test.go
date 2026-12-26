@@ -177,7 +177,7 @@ func TestResolveArgFilters(t *testing.T) {
 		var af *argFilters
 		_, _, err := withRootCommand(t, args, func(cmd *cli.Command) error {
 			var err error
-			af, err = resolveArgFilters(cmd, targets, nil)
+			af, err = resolveArgFilters(cmd, targets, nil, nil)
 			return err
 		})
 		return af, err

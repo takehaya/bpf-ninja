@@ -147,7 +147,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.StringSliceFlag{
 			Name:  "stat",
-			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout instead of capturing packets: calls, bytes (short for sum(pkt_len())), or several columns in parentheses, as in '(calls, len=sum(pkt_len()))'. calls is always counted. A call is one run of the target function, not one packet",
+			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout instead of capturing packets: calls, bytes (short for sum(pkt_len())), sum(arg:site), or up to eight sums as in '(bytes, port=sum(be16(arg:value->port)))'. calls is always counted. A call is one run of the target function, not one packet",
 		},
 		&cli.BoolFlag{
 			Name:  "sum-progs",
@@ -525,7 +525,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	// then validate and resolve both per target — the same param name can
 	// sit at a different arg index (or width) in different funcs, so each
 	// attach pair gets filters bound to its own BTF param layout.
-	filters, err := resolveArgFilters(cmd, targets, sets)
+	filters, err := resolveArgFilters(cmd, targets, sets, opts.stat)
 	if err != nil {
 		return err
 	}

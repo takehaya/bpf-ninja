@@ -9,17 +9,21 @@ import (
 func TestParseStat(t *testing.T) {
 	const length = "pkt_len()"
 	for in, want := range map[string][]statColumn{
-		"calls":                                  {},
-		"(calls)":                                {},
-		"bytes":                                  {{"bytes", length}},
-		" ( calls , bytes ) ":                    {{"bytes", length}},
-		"(bytes, calls)":                         {{"bytes", length}},
-		"sum(pkt_len())":                         {{"sum_pkt_len", length}},
-		"sum( pkt_len( ) )":                      {{"sum_pkt_len", "pkt_len( )"}},
-		"len=sum(pkt_len())":                     {{"len", length}},
-		"(calls, l1 = sum(pkt_len()))":           {{"l1", length}},
-		"(bytes, sum(pkt_len()))":                {{"bytes", length}, {"sum_pkt_len", length}},
-		"(a=sum(pkt_len()), by_=sum(pkt_len()))": {{"a", length}, {"by_", length}},
+		"calls":               {},
+		"sum(arg:status.ret)": {{name: "sum_arg_status_ret", expr: "arg:status.ret", arg: "status.ret"}},
+		"(bytes, a=sum(be16( arg:key->p[2] )), sum(arg:by))": {{name: "bytes", expr: length}, {name: "a", expr: "be16( arg:key->p[2] )", arg: "key->p[2]", be: 2}, {name: "sum_arg_by", expr: "arg:by", arg: "by"}},
+		"sum(be32(arg:x[0]))":                                {{name: "sum_be32_arg_x_0", expr: "be32(arg:x[0])", arg: "x[0]", be: 4}},
+		"sum(be64(arg:value->ts))":                           {{name: "sum_be64_arg_value_ts", expr: "be64(arg:value->ts)", arg: "value->ts", be: 8}},
+		"(calls)":                                            {},
+		"bytes":                                              {{name: "bytes", expr: length}},
+		" ( calls , bytes ) ":                                {{name: "bytes", expr: length}},
+		"(bytes, calls)":                                     {{name: "bytes", expr: length}},
+		"sum(pkt_len())":                                     {{name: "sum_pkt_len", expr: length}},
+		"sum( pkt_len( ) )":                                  {{name: "sum_pkt_len", expr: "pkt_len( )"}},
+		"len=sum(pkt_len())":                                 {{name: "len", expr: length}},
+		"(calls, l1 = sum(pkt_len()))":                       {{name: "l1", expr: length}},
+		"(bytes, sum(pkt_len()))":                            {{name: "bytes", expr: length}, {name: "sum_pkt_len", expr: length}},
+		"(a=sum(pkt_len()), by_=sum(pkt_len()))":             {{name: "a", expr: length}, {name: "by_", expr: length}},
 	} {
 		if got, err := parseStat(in); err != nil || !slices.Equal(got, want) {
 			t.Errorf("%q: %+v, %v; want %+v", in, got, err, want)
@@ -38,8 +42,13 @@ func TestParseStatRefuses(t *testing.T) {
 		{"(calls, h=hist(pkt_len()))", later},
 		{"min(pkt_len())", later},
 		{"max(arg:value->port)", later},
-		{"sum(arg:value->port)", later},
-		{"arg:value->port", later},
+		{"sum(arg:)", "expected one arg:"},
+		{"sum(arg:value->port + ipv4.ttl)", "expected one arg:"},
+		{"sum(be32(be16(arg:key[0])))", "expected one arg:"},
+		{"sum(be8(arg:foo))", "expected one arg:"},
+		{"(sum(arg:value->port),sum(arg:value->port_missing))", "two columns are named"},
+		{"(a=sum(arg:a),b=sum(arg:a),c=sum(arg:a),d=sum(arg:a),e=sum(arg:a),f=sum(arg:a),g=sum(arg:a),h=sum(arg:a),bytes)", "at most 8 sums"},
+		{"arg:value->port", "inside a sum"},
 		{"sum(pkt_len() - 14)", later},
 		{"sum(ipv4.ttl + ipv4.diffserv)", later},
 

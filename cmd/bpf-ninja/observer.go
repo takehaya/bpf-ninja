@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,19 +49,24 @@ type argFilters struct {
 	// resolve binds the expressions to one target's own BTF param layout.
 	resolve func(attach.Target) (filter.TargetFilters, error)
 	// perTarget holds resolve's result for each target, by target index;
-	// nil when no --arg-filter was given.
+	// nil without argument conditions or sums.
 	perTarget []filter.TargetFilters
 }
 
 // resolveArgFilters splits --arg-filter and resolves it against every
 // target.
-func resolveArgFilters(cmd *cli.Command, targets []attach.Target, sets []*setmap.Set) (*argFilters, error) {
+func resolveArgFilters(cmd *cli.Command, targets []attach.Target, sets []*setmap.Set, stat *statRequest) (*argFilters, error) {
 	af := &argFilters{}
 	af.setRefs, af.plainExprs = filter.SplitFilterExprs(cmd.StringSlice("arg-filter"))
+	hasSums := stat != nil && slices.ContainsFunc(stat.columns, func(c statColumn) bool { return c.arg != "" })
 	af.resolve = func(t attach.Target) (filter.TargetFilters, error) {
-		return resolveTargetFilters(cmd, af.plainExprs, af.setRefs, sets, t)
+		tf, err := resolveTargetFilters(cmd, af.plainExprs, af.setRefs, sets, t)
+		if err == nil && hasSums {
+			tf.StatArgs, err = stat.resolveArgs(t)
+		}
+		return tf, err
 	}
-	if len(af.plainExprs) > 0 || len(af.setRefs) > 0 {
+	if len(af.plainExprs) > 0 || len(af.setRefs) > 0 || hasSums {
 		af.perTarget = make([]filter.TargetFilters, len(targets))
 		for i, t := range targets {
 			var err error

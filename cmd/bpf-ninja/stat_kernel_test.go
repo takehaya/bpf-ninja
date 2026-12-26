@@ -47,6 +47,7 @@ func loadStatTarget(t *testing.T) (prog *ebpf.Program, id uint32) {
 // statLine has the fields of a --json line these tests compare.
 type statLine struct {
 	Type, State, Status string
+	SkipReason          string `json:"skip_reason"`
 	ProgID              uint32 `json:"prog_id"`
 	Calls               struct{ Total uint64 }
 	Hit, Miss           *statCount
@@ -211,5 +212,38 @@ func TestBpfStatLookupCLI(t *testing.T) {
 	}, "--lookup-stats", "pols", "--sum-progs", "--no-follow", "-p", fmt.Sprint(id))
 	if row.Type != "lookup" || row.ProgID != id || row.Hit == nil || row.Miss == nil || row.Hit.Total.String() != "3" || row.Miss.Total.String() != "2" || row.Rate.Total == nil || *row.Rate.Total != 0.6 || status.Status != "complete" {
 		t.Errorf("last reading: %+v %+v, %s", row, status, stderr)
+	}
+}
+
+// A member needed only for a sum must be resolved again after a reload.
+// The second program still has rec_pols, but its value has no port.
+func TestBpfStatArgFollowerCLI(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	if err := rlimit.RemoveMemlock(); err != nil {
+		t.Fatal(err)
+	}
+	first, id, _ := loadFollowGeneration(t, 1)
+	var later uint32
+	row, status, stderr := runStat(t, func(next func() statLine) {
+		next()
+		sendPolicies(t, first, 1, 2, 3, 4)
+		_, later, _ = loadFollowGeneration(t, 2)
+		for range 15 {
+			l := next()
+			if t.Failed() {
+				return
+			}
+			if l.ProgID == later {
+				return
+			}
+			if l.ProgID != id || l.Calls.Total != 3 || len(l.Values) != 1 || l.Values[0].Total != 3006 {
+				t.Errorf("first generation: %+v", l)
+				return
+			}
+		}
+		t.Error("no row for the second program")
+	}, "--stat", "sum(arg:value->port)", "--func", "rec_pols", "-p", fmt.Sprint(id))
+	if row.ProgID != later || row.State != statSkipped || !strings.Contains(row.SkipReason, "filter_unresolved") || !strings.Contains(row.SkipReason, "port") || status.Status != "incomplete" {
+		t.Errorf("last row %+v, status %+v\n%s", row, status, stderr)
 	}
 }

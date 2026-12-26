@@ -60,7 +60,7 @@ type statRow struct {
 	gaps, gapMs uint64
 
 	calls, noPacket, misses statCounter
-	columns                 []statCounter
+	columns, missing        []statCounter
 	followGaps, followGapMs statCounter
 }
 
@@ -72,6 +72,7 @@ func (r *statRow) followed() bool { return r.follower || r.state == statFollow }
 // change of each CPU is taken modulo 2^64 and added up without a limit, so the
 // total stays right when one CPU's count wraps.
 type statCounter struct {
+	signed       bool
 	last         []uint64
 	total, delta big.Int
 }
@@ -83,7 +84,14 @@ func (c *statCounter) update(values []uint64) {
 	}
 	c.delta.SetUint64(0)
 	for i, v := range values {
-		c.delta.Add(&c.delta, new(big.Int).SetUint64(v-c.last[i]))
+		// Subtract modulo 2^64 first. A negative change on one CPU
+		// must be sign-extended before adding the other CPUs.
+		d := v - c.last[i]
+		if c.signed {
+			c.delta.Add(&c.delta, big.NewInt(int64(d)))
+		} else {
+			c.delta.Add(&c.delta, new(big.Int).SetUint64(d))
+		}
 	}
 	c.last = values
 	c.total.Add(&c.total, &c.delta)
@@ -105,6 +113,7 @@ type statRows struct {
 func (s *statRows) addLocked(r *statRow) *statRow {
 	r.point = len(s.rows) + 1
 	r.columns = make([]statCounter, len(s.columns))
+	r.missing = make([]statCounter, len(s.columns))
 	s.rows = append(s.rows, r)
 	return r
 }
@@ -260,7 +269,7 @@ type statRowReading struct {
 	state, skipReason string
 
 	calls, noPacket, misses *statCount
-	columns                 []*statCount
+	columns, missing        []*statCount
 	followGaps, followGapMs *statCount
 }
 
@@ -343,7 +352,13 @@ func (r *statRow) take(seen statRow, sample program.StatSample, hasPrev bool) st
 	}
 	out.calls = count(&r.calls, sample.Calls)
 	for i := range r.columns {
+		r.columns[i].signed = sample.Signed != nil && sample.Signed[i]
 		out.columns = append(out.columns, count(&r.columns[i], sample.Columns[i]))
+		var missing []uint64
+		if sample.Missing != nil {
+			missing = sample.Missing[i]
+		}
+		out.missing = append(out.missing, count(&r.missing[i], missing))
 	}
 	if sample.NoPacket != nil {
 		out.noPacket = count(&r.noPacket, sample.NoPacket)
@@ -411,6 +426,9 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 	head := []string{"POINT", "PROG", "FUNC", "STATE", "CALLS", "DELTA"}
 	for _, c := range o.columns {
 		head = append(head, c.name, "DELTA")
+		if c.canMiss() {
+			head = append(head, c.name+"_missing", "DELTA")
+		}
 	}
 	head = append(head, "RMISS", "DELTA")
 	if o.following {
@@ -427,12 +445,18 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 		}
 		cells := []string{statIDs(row.points), statIDs(row.progs), row.funcName, state}
 		cells = append(cells, row.calls.cells()...)
-		for i := range o.columns {
-			var c *statCount
+		for i, col := range o.columns {
+			var c, miss *statCount
 			if len(row.columns) > 0 {
 				c = row.columns[i]
+				if col.canMiss() {
+					miss = row.missing[i]
+				}
 			}
 			cells = append(cells, c.cells()...)
+			if col.canMiss() {
+				cells = append(cells, miss.cells()...)
+			}
 		}
 		cells = append(cells, row.misses.cells()...)
 		if o.following {
@@ -534,10 +558,7 @@ func (o *statOutput) jsonRow(r *statReading, row statRowReading) statRowJSON {
 	out.Slot = &row.slot
 	values := []statValueJSON{}
 	for i, c := range o.columns {
-		missing := statCount{Total: new(big.Int)}
-		if r.hasPrev {
-			missing.Delta = new(big.Int)
-		}
+		missing := *row.missing[i]
 		values = append(values, statValueJSON{Name: c.name, Form: "sum", Expr: c.expr, statCount: *row.columns[i], Missing: missing})
 	}
 	out.Values = &values
@@ -713,4 +734,30 @@ func printStatIntervals(rd *statReader, out *statOutput, interval time.Duration,
 			return fmt.Errorf("writing the counts: %w", err)
 		}
 	}
+}
+
+// resolveArgs runs both at startup and on each later program. The same
+// member can have a different offset or signedness after a reload.
+func (req *statRequest) resolveArgs(t attach.Target) (map[int]filter.StatArg, error) {
+	args := map[int]filter.StatArg{}
+	for i, c := range req.columns {
+		if c.arg == "" {
+			continue
+		}
+		p, err := t.ResolveStatArg(c.arg)
+		switch {
+		case p.Bool:
+			err = fmt.Errorf("cannot sum a boolean")
+		case err == nil && c.be != 0 && p.Size != c.be:
+			err = fmt.Errorf("be%d needs %d bytes, got %d", c.be*8, c.be, p.Size)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("func %s (id=%d): --stat sum(%s): %w", t.FuncName, t.ProgID, c.expr, err)
+		}
+		if p.Size == 8 {
+			fmt.Fprintf(os.Stderr, "warning: stat: prog %d func %s: sum(%s) adds 64-bit values; overflow between readings cannot be detected\n", t.ProgID, t.FuncName, c.expr)
+		}
+		args[i] = filter.StatArg{Param: p, BigEndian: c.be != 0}
+	}
+	return args, nil
 }

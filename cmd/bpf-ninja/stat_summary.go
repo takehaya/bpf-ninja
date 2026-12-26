@@ -58,9 +58,11 @@ func (g *statGroup) add(r statRowReading) {
 	g.followGapMs = addStatCounts(g.followGapMs, r.followGapMs)
 	if g.columns == nil && len(r.columns) > 0 {
 		g.columns = make([]*statCount, len(r.columns))
+		g.missing = make([]*statCount, len(r.columns))
 	}
 	for i, c := range r.columns {
 		g.columns[i] = addStatCounts(g.columns[i], c)
+		g.missing[i] = addStatCounts(g.missing[i], r.missing[i])
 	}
 }
 

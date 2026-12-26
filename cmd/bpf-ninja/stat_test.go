@@ -290,7 +290,7 @@ func TestStatFollowRows(t *testing.T) {
 // function.
 func newStatOutputTest(json bool) (*statReader, *statOutput, *fakeStatProbe, *bytes.Buffer, *bytes.Buffer) {
 	var stdout, stderr bytes.Buffer
-	columns := []statColumn{{"bytes", statPktLen}}
+	columns := []statColumn{{name: "bytes", expr: statPktLen}}
 	rows := &statRows{columns: columns, stderr: &stderr}
 	rows.addInitial(nil, []attach.Target{{ProgID: 42, FuncName: "xdp_main"}, followTarget(42, "ninja_sessions"), {ProgID: 43, FuncName: "f"}},
 		[]attach.TargetDiagnostic{{ProgID: 43, FuncName: "f", Reason: "observer_load_failed", Detail: "a <b>", Skipped: true}}, []int{0, 1}, true)
@@ -488,4 +488,85 @@ func TestRunStatLoop(t *testing.T) {
 			t.Errorf("the first good reading is not the first one shown:\n%s", first)
 		}
 	})
+}
+
+func TestStatArgResolution(t *testing.T) {
+	targets := []attach.Target{
+		{ProgID: 4, FuncName: "first", Params: []attach.FuncParamInfo{{Name: "id", Size: 4, Index: 1, Signed: true}}},
+		{ProgID: 8, FuncName: "second", Params: []attach.FuncParamInfo{{Name: "id", Size: 2, Index: 2}}},
+	}
+	resolve := func(expr string) (*argFilters, error) {
+		cols, err := parseStat(expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resolveArgFilters(newRootCommand(), targets, nil, &statRequest{columns: cols})
+	}
+	af, err := resolve("(bytes,sum(arg:id))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tf := range af.perTarget {
+		if got := tf.StatArgs[1].Param; got != targets[i].Params[0] {
+			t.Errorf("target %d: %+v", i, got)
+		}
+	}
+	if _, err := resolve("sum(be32(arg:id))"); err == nil || !strings.Contains(err.Error(), "second (id=8)") || !strings.Contains(err.Error(), "be32 needs 4 bytes") {
+		t.Error(err)
+	}
+	targets[1].Params = nil
+	if _, err := resolve("sum(arg:id)"); err == nil || !strings.Contains(err.Error(), "second (id=8)") || !strings.Contains(err.Error(), `"id" not found`) {
+		t.Error(err)
+	}
+	if _, err := af.resolve(targets[1]); err == nil {
+		t.Error("accepted follower without id")
+	}
+	targets = targets[:1]
+	targets[0].Params[0].Bool = true
+	if _, err := resolve("sum(arg:id)"); err == nil || !strings.Contains(err.Error(), "boolean") {
+		t.Error(err)
+	}
+	targets[0].Params[0].Bool = false
+	targets[0].Params[0].Size = 8
+	_, stderr, err := captureStdio(t, func() error { _, err := resolve("sum(be64(arg:id))"); return err })
+	if err != nil || !strings.Contains(stderr, "overflow") {
+		t.Errorf("%v, stderr %q", err, stderr)
+	}
+}
+
+func TestStatArgReadings(t *testing.T) {
+	cols, err := parseStat("v=sum(arg:value->small)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := &statRows{columns: cols, stderr: io.Discard}
+	rows.addInitial(nil, []attach.Target{{ProgID: 1, FuncName: "f"}, {ProgID: 2, FuncName: "f"}}, nil, []int{0, 1}, false)
+	probe := newFakeStatProbe(1, 2)
+	rd := &statReader{rows: rows, probe: probe, now: clock()}
+	sample := func(a, b, n uint64) program.StatSample {
+		return program.StatSample{Calls: []uint64{n + 2, 1}, Columns: [][]uint64{{a, b}}, Missing: [][]uint64{{n, 0}}, Signed: []bool{true}}
+	}
+	probe.samples[0] = sample(^uint64(6), 3, 1)
+	probe.samples[1] = sample(1, ^uint64(2), 0)
+	r, err := rd.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := statOutput{columns: cols, sumProgs: true}
+	if got := strings.Join(o.tableRows(r)[1], " "); got != "1,2 1,2 f nofollow 7 - -6 - 1 - 0 -" {
+		t.Error(got)
+	}
+	// CPU 0 crosses zero (-7 to 2), CPU 1 drops by 10 (3 to -7).
+	probe.samples[0] = sample(2, ^uint64(6), 3)
+	r, err = rd.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(o.tableRows(r)[1], " "); got != "1,2 1,2 f nofollow 9 2 -7 -1 3 2 0 0" {
+		t.Error(got)
+	}
+	v := (*o.jsonRow(r, r.rows[0]).Values)[0]
+	if v.Total.String() != "-5" || v.Delta.String() != "-1" || v.Missing.Total.String() != "3" || v.Missing.Delta.String() != "2" {
+		t.Fatal(v)
+	}
 }

@@ -3,12 +3,14 @@ package main
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
 )
 
@@ -17,6 +19,8 @@ import (
 type statColumn struct {
 	name string
 	expr string // the summed value as the user wrote it
+	arg  string // argument expression without arg:, empty for pkt_len()
+	be   uint32 // required width in bytes, zero for native order
 }
 
 // statRequest is what --stat and --interval ask for.
@@ -35,7 +39,7 @@ func (r *statRequest) columnNames() []string {
 	return names
 }
 
-// statPktLen is the only value this version sums, and what bytes stands for.
+// statPktLen is what bytes stands for.
 const statPktLen = "pkt_len()"
 
 // statRefusedFlags are the flags that say how packets are captured, printed or
@@ -106,8 +110,10 @@ func hasCaptureClause(expr string) bool {
 
 // parseStat reads a --stat value:
 //
-//	STAT   := COLUMN | "(" COLUMN { "," COLUMN } ")"
-//	COLUMN := "calls" | "bytes" | [ NAME "=" ] "sum(pkt_len())"
+//		STAT   := COLUMN | "(" COLUMN { "," COLUMN } ")"
+//	 COLUMN := "calls" | "bytes" | [ NAME "=" ] "sum(" VALUE ")"
+//	 VALUE := "pkt_len()" | ARG | ("be16" | "be32" | "be64") "(" ARG ")"
+//	 ARG := "arg:" argument-expression
 //
 // and returns the columns after calls, which is counted whether written or
 // not. The rest of the planned syntax is recognised by its words and refused
@@ -135,9 +141,18 @@ func parseStat(s string) ([]statColumn, error) {
 			return nil, fmt.Errorf("two columns are named %s; name one of them with NAME=sum(...)", c.name)
 		}
 		seen[c.name] = true
+		if c.canMiss() {
+			if seen[c.name+"_missing"] {
+				return nil, fmt.Errorf("two columns are named %s_missing; name one with NAME=sum(...)", c.name)
+			}
+			seen[c.name+"_missing"] = true
+		}
 		if c.name != "calls" {
 			columns = append(columns, c)
 		}
+	}
+	if len(columns) > 8 {
+		return nil, fmt.Errorf("at most 8 sums per table, got %d", len(columns))
 	}
 	return columns, nil
 }
@@ -172,7 +187,7 @@ func cutStatBy(s string) (values string, found bool, err error) {
 // columns.
 func splitStatColumns(values string) ([]string, error) {
 	if values == "" {
-		return nil, fmt.Errorf("empty; give calls, bytes or sum(pkt_len())")
+		return nil, fmt.Errorf("empty; give calls, bytes or sum(...)")
 	}
 	list := values
 	inParens := values[0] == '('
@@ -182,7 +197,7 @@ func splitStatColumns(values string) ([]string, error) {
 			return nil, fmt.Errorf("one pair of parentheses goes around all the columns: '(calls, bytes)'")
 		}
 		if strings.TrimSpace(list) == "" {
-			return nil, fmt.Errorf("empty parentheses; give calls, bytes or sum(pkt_len())")
+			return nil, fmt.Errorf("empty parentheses; give calls, bytes or sum(...)")
 		}
 	}
 	var items []string
@@ -230,26 +245,46 @@ func parseStatColumn(item string) (statColumn, error) {
 	case form == "bytes":
 		return statColumn{name: "bytes", expr: statPktLen}, nil
 	case word == "hist" || word == "min" || word == "max":
-		return statColumn{}, fmt.Errorf("%s(...) is not supported yet; use calls, bytes or sum(pkt_len())", word)
+		return statColumn{}, fmt.Errorf("%s(...) is not supported yet; use calls, bytes or sum(...)", word)
 	case strings.HasPrefix(form, "arg:"):
-		return statColumn{}, fmt.Errorf("counting with arg: is not supported yet; use calls, bytes or sum(pkt_len())")
+		return statColumn{}, fmt.Errorf("put arg: inside a sum, as in sum(arg:site)")
 	case word != "sum" || !called || !strings.HasSuffix(arg, ")"):
-		return statColumn{}, fmt.Errorf("unknown column %q; use calls, bytes or sum(pkt_len())", item)
+		return statColumn{}, fmt.Errorf("unknown column %q; use calls, bytes or sum(...)", item)
 	}
 	expr := strings.TrimSpace(strings.TrimSuffix(arg, ")"))
-	switch {
-	case expr == "":
-		return statColumn{}, fmt.Errorf("sum() has no value; use sum(pkt_len())")
-	case strings.Contains(expr, "arg:"):
-		return statColumn{}, fmt.Errorf("sum(%s): summing arg: values is not supported yet; use sum(pkt_len())", expr)
-	case strings.Join(strings.Fields(expr), "") != statPktLen:
-		return statColumn{}, fmt.Errorf("sum(%s): summing other values than pkt_len() is not supported yet", expr)
-	}
 	if name == "" {
 		name = statAutoName(form)
 	}
-	return statColumn{name: name, expr: expr}, nil
+	c := statColumn{name: name, expr: expr}
+	switch {
+	case expr == "":
+		return statColumn{}, fmt.Errorf("sum() has no value; use sum(pkt_len()) or sum(arg:site)")
+	case strings.Join(strings.Fields(expr), "") == statPktLen:
+		return c, nil
+	case !strings.Contains(expr, "arg:"):
+		return statColumn{}, fmt.Errorf("sum(%s): packet expressions other than pkt_len() are not supported yet", expr)
+	}
+	value := expr
+	word = leadingIdent(expr)
+	if size := map[string]uint32{"be16": 2, "be32": 4, "be64": 8}[word]; size != 0 {
+		inner, ok := strings.CutPrefix(strings.TrimSpace(expr[len(word):]), "(")
+		if !ok || !strings.HasSuffix(inner, ")") {
+			return statColumn{}, fmt.Errorf("expected %s(arg:...)", word)
+		}
+		value = strings.TrimSpace(strings.TrimSuffix(inner, ")"))
+		c.be = size
+	}
+	parts := statArgExpr.FindStringSubmatch(value)
+	if parts == nil {
+		return statColumn{}, fmt.Errorf("sum(%s): expected one arg: expression, optionally inside be16, be32 or be64", expr)
+	}
+	c.arg = parts[1]
+	return c, nil
 }
+
+var statArgExpr = regexp.MustCompile(`^arg:\s*(` + attach.ArgExpressionPattern + `)$`)
+
+func (c statColumn) canMiss() bool { return strings.ContainsAny(c.arg, "[>") }
 
 // checkStatName checks a NAME= name. The name becomes a member of the table's
 // BTF struct, so it has to be a C identifier.

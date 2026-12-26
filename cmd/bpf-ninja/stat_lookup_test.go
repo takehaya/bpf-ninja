@@ -96,9 +96,9 @@ func statNumbers(total, delta int64) *statCount {
 
 func TestStatSumProgs(t *testing.T) {
 	r := &statReading{hasPrev: true, rows: []statRowReading{
-		{point: 1, progID: 42, funcName: "f", state: statFollow, calls: statNumbers(20, 7), columns: []*statCount{statNumbers(200, 70)}, misses: statNumbers(0, 0)},
-		{point: 2, progID: 42, funcName: "g", state: statFollow, calls: statNumbers(3, 3), columns: []*statCount{statNumbers(30, 30)}, misses: statNumbers(0, 0)},
-		{point: 3, progID: 57, funcName: "f", state: statNoFollow, calls: statNumbers(5, 2), columns: []*statCount{statNumbers(50, 20)}, misses: statNumbers(1, 0)},
+		{point: 1, progID: 42, funcName: "f", state: statFollow, calls: statNumbers(20, 7), missing: []*statCount{statNumbers(0, 0)}, columns: []*statCount{statNumbers(200, 70)}, misses: statNumbers(0, 0)},
+		{point: 2, progID: 42, funcName: "g", state: statFollow, calls: statNumbers(3, 3), missing: []*statCount{statNumbers(0, 0)}, columns: []*statCount{statNumbers(30, 30)}, misses: statNumbers(0, 0)},
+		{point: 3, progID: 57, funcName: "f", state: statNoFollow, calls: statNumbers(5, 2), missing: []*statCount{statNumbers(0, 0)}, columns: []*statCount{statNumbers(50, 20)}, misses: statNumbers(1, 0)},
 		{point: 4, progID: 58, funcName: "f", state: statSkipped},
 	}}
 	var out bytes.Buffer
