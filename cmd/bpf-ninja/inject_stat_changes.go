@@ -1,0 +1,191 @@
+//go:build linux && amd64
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/cilium/ebpf"
+	"github.com/takehaya/bpf-ninja/internal/follow"
+	"github.com/takehaya/bpf-ninja/pkg/syscallhook"
+)
+
+// Keep no program FD for stat add. The ID can be reused, even by a
+// program with the same tag. Its load time must precede this notification.
+type injectedLoad struct {
+	id        uint32
+	name, tag string
+	kind      ebpf.ProgramType
+	seen      time.Duration
+	hooks     []string
+}
+
+func loadIdentity(inj syscallhook.Injection) injectedLoad {
+	l := injectedLoad{id: inj.ProgID, name: inj.Program, tag: inj.Tag, kind: inj.Type, seen: bootNow()}
+	for _, h := range inj.Hooks {
+		l.hooks = append(l.hooks, h.Name)
+	}
+	return l
+}
+
+func (o *counterOwner) remember(l injectedLoad) {
+	if l.id == 0 {
+		if o.unknown == nil {
+			o.unknown = make(map[string]int)
+		}
+		for _, name := range l.hooks {
+			o.unknown[name]++
+		}
+		return
+	}
+	if o.loads == nil {
+		o.loads = make(map[uint32]injectedLoad)
+	}
+	o.loads[l.id] = l
+}
+
+func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error) {
+	if o.stopping.Load() {
+		return follow.StatReply{}, errors.New("inject-run is stopping")
+	}
+	definition := req.Stat != "" || len(req.Args) > 0 || req.Filter != ""
+	if req.Op == "links" && req.ProgID != 0 && !req.JSON && req.Func == "" && !definition {
+		o.linksMu.Lock()
+		defer o.linksMu.Unlock()
+		return follow.StatReply{Links: slices.Clone(o.links[req.ProgID])}, nil
+	}
+	if req.ProgID != 0 {
+		return follow.StatReply{}, errors.New("a stat command cannot select a program ID")
+	}
+	// Serialize commands, but let new loads attach during a long add and
+	// while the terminal prints a deleted counter.
+	o.commands.Lock()
+	defer o.commands.Unlock()
+	if o.stopping.Load() {
+		return follow.StatReply{}, errors.New("inject-run is stopping")
+	}
+	switch {
+	case req.Op == "read" && req.Func == "" && !definition:
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return snapshotCounters(o.counters, req.JSON)
+	case req.Op == "add" && !req.JSON:
+		c, err := newCounter(req.Func, req.Stat, req.Args, req.Filter)
+		if err != nil {
+			return follow.StatReply{}, err
+		}
+		return follow.StatReply{}, o.add(c)
+	case req.Op == "del" && !definition && validCounterName(req.Func) && req.Final != nil:
+		return follow.StatReply{}, o.del(req)
+	default:
+		return follow.StatReply{}, errors.New("invalid stat request")
+	}
+}
+
+// Register and copy the past loads in one critical section. Each OnInject
+// either recorded its load before this point, or sees the new counter and
+// handles the load itself. Never enumerate all programs in the kernel.
+func (o *counterOwner) register(c *ownedCounter) ([]injectedLoad, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, old := range o.counters {
+		if old.name != c.name {
+			continue
+		}
+		if slices.Equal(old.req.columns, c.req.columns) && slices.Equal(old.args, c.args) && old.expr == c.expr {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("hook %s already has a different counter", c.name)
+	}
+	o.counters = append(o.counters, c)
+	if n := o.unknown[c.name]; n != 0 {
+		p := o.point(c, 0)
+		p.skip(fmt.Errorf("cannot check %d earlier load(s) of %s without a program ID", n, c.name))
+		p.gaps = uint64(n)
+	}
+	var past []injectedLoad
+	for _, l := range o.loads {
+		if slices.Contains(l.hooks, c.name) {
+			past = append(past, l)
+		}
+	}
+	return past, nil
+}
+
+func (o *counterOwner) add(c *ownedCounter) error {
+	past, err := o.register(c)
+	if err != nil {
+		return err
+	}
+	for _, l := range past {
+		o.mu.Lock()
+		if o.stopping.Load() {
+			o.mu.Unlock()
+			return errors.New("inject-run is stopping")
+		}
+		if current, ok := o.loads[l.id]; ok && current.seen == l.seen {
+			p := o.point(c, l.id)
+			p.existing = true
+			err := o.attach(c, p, l)
+			switch {
+			case errors.Is(err, errLoadGone):
+				// An old load that is already gone isn't part of this request.
+				delete(o.loads, l.id)
+				c.points = c.points[:len(c.points)-1]
+			case err != nil:
+				p.skip(err)
+			}
+		}
+		o.mu.Unlock()
+	}
+	return nil
+}
+
+func (o *counterOwner) del(req follow.StatRequest) (err error) {
+	o.mu.Lock()
+	i := slices.IndexFunc(o.counters, func(c *ownedCounter) bool { return c.name == req.Func })
+	if i < 0 {
+		o.mu.Unlock()
+		return fmt.Errorf("no counter for hook %q", req.Func)
+	}
+	c := o.counters[i]
+	o.counters = slices.Delete(o.counters, i, i+1)
+	o.mu.Unlock()
+	// No load can add a point to c now. Even a lost connection or a
+	// failed last read must release every link and map.
+	defer func() { err = errors.Join(err, o.release(c)) }()
+	for _, p := range c.probes {
+		if err := p.StopInjectedStat(); err != nil {
+			return err
+		}
+	}
+	reply, err := snapshotCounters([]*ownedCounter{c}, req.JSON)
+	if err != nil {
+		return err
+	}
+	return req.Final(reply)
+}
+
+func (o *counterOwner) release(c *ownedCounter) error {
+	var err error
+	for _, probe := range c.probes {
+		err = errors.Join(err, probe.Close())
+	}
+	o.linksMu.Lock()
+	defer o.linksMu.Unlock()
+	for _, p := range c.points {
+		if p.linkID == 0 {
+			continue
+		}
+		ids := slices.DeleteFunc(o.links[p.progID], func(id uint32) bool { return id == p.linkID })
+		if len(ids) == 0 {
+			delete(o.links, p.progID)
+		} else {
+			o.links[p.progID] = ids
+		}
+	}
+	return err
+}

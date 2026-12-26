@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -21,15 +23,6 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/syscallhook"
 	"github.com/urfave/cli/v3"
 )
-
-func counterFlags() []cli.Flag {
-	return []cli.Flag{
-		&cli.StringSliceFlag{Name: "func", Usage: "count at this injected hook (repeatable)"},
-		&cli.StringSliceFlag{Name: "stat", Usage: "count matching hook calls and optional sums, e.g. '(calls, bytes)'"},
-		&cli.StringSliceFlag{Name: "arg-filter", Usage: "match a hook argument, e.g. 'site==42' (repeatable)"},
-		&cli.StringFlag{Name: "filter", Usage: "match a Kunai packet filter at the hook"},
-	}
-}
 
 // Each hook has its own lifetime. Within a hook, all loads of the same
 // program type share a compiled plan and table, with a fresh slot per load.
@@ -44,11 +37,17 @@ type ownedCounter struct {
 
 type ownedPoint struct {
 	statRow
-	probe *program.Probe
+	linkID   uint32
+	existing bool // this program was already loaded at stat add
+	probe    *program.Probe
+}
+
+func validCounterName(name string) bool {
+	return name != "" && len(name) <= inject.MaxHookName && leadingIdent(name) == name && (name[0] < '0' || name[0] > '9')
 }
 
 func newCounter(name, stat string, args []string, expr string) (*ownedCounter, error) {
-	if name == "" || len(name) > inject.MaxHookName || leadingIdent(name) != name || name[0] >= '0' && name[0] <= '9' {
+	if !validCounterName(name) {
 		return nil, fmt.Errorf("invalid hook name %q", name)
 	}
 	table, err := parseStat(stat)
@@ -83,6 +82,9 @@ func initialCounters(cmd *cli.Command) (*counterOwner, error) {
 	if len(stats) != 1 || len(names) == 0 {
 		return nil, errors.New("counting needs one --stat and at least one --func HOOK")
 	}
+	if err := checkCounterFlags(cmd); err != nil {
+		return nil, err
+	}
 	o := new(counterOwner)
 	for _, name := range names {
 		if slices.ContainsFunc(o.counters, func(c *ownedCounter) bool { return c.name == name }) {
@@ -101,7 +103,11 @@ func initialCounters(cmd *cli.Command) (*counterOwner, error) {
 // cross-process follower lock in a capture: a load can be waiting for that
 // lock. Link queries use a separate index published before unlocking.
 type counterOwner struct {
+	commands sync.Mutex
+	stopping atomic.Bool
 	mu       sync.Mutex
+	loads    map[uint32]injectedLoad
+	unknown  map[string]int // loads without a usable ID, by hook
 	counters []*ownedCounter
 	next     int
 	workers  sync.WaitGroup
@@ -113,9 +119,7 @@ func (o *counterOwner) close() error {
 	o.workers.Wait()
 	var err error
 	for _, c := range o.counters {
-		for _, p := range c.probes {
-			err = errors.Join(err, p.Close())
-		}
+		err = errors.Join(err, o.release(c))
 	}
 	return err
 }
@@ -155,6 +159,13 @@ func (o *counterOwner) refused(r syscallhook.Refusal) {
 	if r.Outcome != "original_loaded" {
 		return
 	}
+	if o.mu.TryLock() {
+		empty := len(o.counters) == 0
+		o.mu.Unlock()
+		if empty {
+			return
+		}
+	}
 	o.duringHold(func(time.Time) {
 		for _, c := range o.counters {
 			o.point(c, 0).skip(fmt.Errorf("program %q loaded without hooks: %s", r.Program, r.Reason))
@@ -164,13 +175,33 @@ func (o *counterOwner) refused(r syscallhook.Refusal) {
 
 func (o *counterOwner) onInject(next func(syscallhook.Injection)) func(syscallhook.Injection) {
 	return func(inj syscallhook.Injection) {
+		l := loadIdentity(inj)
+		announce := func() {
+			if next != nil {
+				next(inj)
+			}
+		}
+		// Without counters, remember only identities, without opening any
+		// program or waiting for a concurrent socket request.
+		if o.mu.TryLock() {
+			empty := len(o.counters) == 0
+			if empty {
+				o.remember(l)
+			}
+			o.mu.Unlock()
+			if empty {
+				announce()
+				return
+			}
+		}
 		o.duringHold(func(start time.Time) {
+			o.remember(l)
 			for _, c := range o.counters {
-				if !slices.ContainsFunc(inj.Hooks, func(h inject.LookupHook) bool { return h.Name == c.name }) {
+				if !slices.Contains(l.hooks, c.name) {
 					continue
 				}
-				p := o.point(c, inj.ProgID)
-				if err := o.attach(c, p, inj); err != nil {
+				p := o.point(c, l.id)
+				if err := o.attach(c, p, l); err != nil {
 					p.skip(err)
 				}
 				elapsed := time.Since(start)
@@ -181,30 +212,36 @@ func (o *counterOwner) onInject(next func(syscallhook.Injection)) func(syscallho
 					p.gapMs = uint64((elapsed + time.Millisecond - 1) / time.Millisecond)
 				}
 			}
-		}, func() {
-			if next != nil {
-				next(inj)
-			}
-		})
+		}, announce)
 	}
 }
 
-func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, inj syscallhook.Injection) error {
-	if inj.ProgID == 0 {
-		return fmt.Errorf("program %q: cannot read injected program ID", inj.Program)
+var errLoadGone = errors.New("injected program no longer exists")
+
+func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, l injectedLoad) error {
+	if o.stopping.Load() {
+		return errors.New("inject-run is stopping")
 	}
-	info, err := attach.FindBPFProgramByID(inj.ProgID)
+	if l.id == 0 {
+		return fmt.Errorf("program %q: cannot read injected program ID", l.name)
+	}
+	prog, err := ebpf.NewProgramFromID(ebpf.ProgramID(l.id))
+	if errors.Is(err, os.ErrNotExist) {
+		return errLoadGone
+	}
 	if err != nil {
 		return err
 	}
-	defer func() { _ = info.Program.Close() }()
-	pi, err := info.Program.Info()
+	defer func() { _ = prog.Close() }()
+	pi, err := prog.Info()
 	if err != nil {
 		return err
 	}
-	if pi.Tag != inj.Tag || info.Type != inj.Type {
-		return fmt.Errorf("program %d no longer matches the injected load", inj.ProgID)
+	loaded, ok := pi.LoadTime()
+	if !ok || loaded > l.seen || pi.Tag != l.tag || pi.Type != l.kind {
+		return fmt.Errorf("program %d no longer matches the injected load", l.id)
 	}
+	info := &attach.ProgInfo{Program: prog, ProgID: l.id, Type: pi.Type, HookType: pi.Type}
 	targets, _, err := attach.ResolveTargets([]*attach.ProgInfo{info}, []string{c.name}, false)
 	if err != nil {
 		return err
@@ -226,6 +263,9 @@ func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, inj syscallhook.In
 		return err
 	}
 	defer unlock()
+	if o.stopping.Load() {
+		return errors.New("inject-run is stopping")
+	}
 	tf := filter.TargetFilters{Args: args, StatArgs: sums}
 	if err := c.load(p, t, tf); err != nil {
 		return fmt.Errorf("%s: %w", gapAttachFailed, err)
@@ -241,6 +281,7 @@ func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, inj syscallhook.In
 	if o.links == nil {
 		o.links = map[uint32][]uint32{}
 	}
+	p.linkID = id
 	o.links[p.progID] = append(o.links[p.progID], id)
 	return nil
 }
@@ -250,7 +291,7 @@ func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilt
 	probe := c.probes[kind]
 	var err error
 	if probe == nil {
-		probe, err = program.LoadStat([]attach.Target{t}, program.Stage{Expr: c.expr, Stats: []program.StatSpec{{Columns: c.req.tables[0].columnNames()}}}, []filter.TargetFilters{tf}, true, nil, true)
+		probe, err = program.LoadStat([]attach.Target{t}, program.Stage{Expr: c.expr, InjectedStat: true, Stats: []program.StatSpec{{Columns: c.req.tables[0].columnNames()}}}, []filter.TargetFilters{tf}, true, nil, true)
 		if err == nil {
 			c.probes[kind] = probe
 		}
@@ -261,20 +302,6 @@ func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilt
 		p.probe = probe
 	}
 	return err
-}
-
-func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error) {
-	if req.Op == "links" && req.ProgID != 0 && !req.JSON {
-		o.linksMu.Lock()
-		defer o.linksMu.Unlock()
-		return follow.StatReply{Links: slices.Clone(o.links[req.ProgID])}, nil
-	}
-	if req.Op != "read" || req.ProgID != 0 {
-		return follow.StatReply{}, errors.New("invalid stat request")
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return snapshotCounters(o.counters, req.JSON)
 }
 
 func snapshotCounters(counters []*ownedCounter, asJSON bool) (follow.StatReply, error) {
@@ -294,7 +321,7 @@ func snapshotCounters(counters []*ownedCounter, asJSON bool) (follow.StatReply, 
 				}
 				retained[p.progID] = true
 				st.follow.attached.Add(1)
-				if p.gaps == 0 {
+				if p.gaps == 0 && !p.existing {
 					st.follow.held.Add(1)
 				}
 			} else {
@@ -302,7 +329,7 @@ func snapshotCounters(counters []*ownedCounter, asJSON bool) (follow.StatReply, 
 			}
 			st.follow.gaps.Add(p.gaps)
 			st.follow.gapMs.Add(p.gapMs)
-			r.rows = append(r.rows, p.take(p.statRow, samples[0], false))
+			r.rows = append(r.rows, p.take(statRow{state: p.state, skipReason: p.skipReason, follower: true, gaps: p.gaps, gapMs: p.gapMs}, samples[0], false))
 			st.recursionMisses.Add(st.recursionMisses, &p.misses.total)
 		}
 		if len(r.rows) == 0 {
@@ -325,35 +352,31 @@ func snapshotCounters(counters []*ownedCounter, asJSON bool) (follow.StatReply, 
 }
 
 func startInjectionServer(opts *syscallhook.Options, owner *counterOwner, logf func(string, ...any)) (func(), error) {
-	options := follow.Options{Logf: logf}
-	if owner != nil {
-		options.Stat = owner.request
+	configured := owner != nil
+	if owner == nil {
+		owner = new(counterOwner)
 	}
-	server, err := follow.Listen(options)
+	server, err := follow.Listen(follow.Options{Logf: logf, Stat: owner.request})
 	if err != nil {
-		if owner != nil {
+		if configured {
 			return nil, fmt.Errorf("cannot serve counters: %w", err)
 		}
 		logf("captures cannot follow this run's loads: %v", err)
 		return func() {}, nil
 	}
-	opts.OnInject = announceInjections(opts.OnInject, server, logf)
-	if owner != nil {
-		opts.OnInject = owner.onInject(opts.OnInject)
-		next := opts.OnRefuse
-		opts.OnRefuse = func(r syscallhook.Refusal) {
-			owner.refused(r)
-			if next != nil {
-				next(r)
-			}
+	opts.OnInject = owner.onInject(announceInjections(opts.OnInject, server, logf))
+	next := opts.OnRefuse
+	opts.OnRefuse = func(r syscallhook.Refusal) {
+		owner.refused(r)
+		if next != nil {
+			next(r)
 		}
 	}
 	return func() {
+		owner.stopping.Store(true)
 		_ = server.Close()
-		if owner != nil {
-			if err := owner.close(); err != nil {
-				logf("closing counters: %v", err)
-			}
+		if err := owner.close(); err != nil {
+			logf("closing counters: %v", err)
 		}
 	}, nil
 }

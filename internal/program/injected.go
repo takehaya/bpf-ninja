@@ -3,6 +3,9 @@ package program
 import (
 	"fmt"
 
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
+
 	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/filter"
 )
@@ -26,4 +29,23 @@ func (p *Probe) CounterLinkID(id uint32) (uint32, error) {
 		}
 	}
 	return 0, fmt.Errorf("no link for program %d", id)
+}
+
+// The existing barrier's inner array has a single word. Read it directly
+// so stopping a counter needs no extra map or helper on the hot path.
+func injectedStatGuard(fd int) asm.Instructions {
+	return asm.Instructions{
+		asm.LoadMapValue(asm.R0, fd, 0),
+		asm.LoadMem(asm.R0, asm.R0, 0, asm.Word),
+		asm.JNE.Imm(asm.R0, 0, "exit"),
+	}
+}
+
+// StopInjectedStat stops increments and waits for observers that passed
+// the guard. Keep the links until the client has printed the final counts.
+func (p *Probe) StopInjectedStat() error {
+	if err := p.InnerMaps[0].Update(uint32(0), uint32(1), ebpf.UpdateAny); err != nil {
+		return fmt.Errorf("stopping counters: %w", err)
+	}
+	return p.Barrier()
 }

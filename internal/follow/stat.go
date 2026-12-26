@@ -5,20 +5,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"time"
 )
 
-// StatRequest is a one-shot read. Only "links" accepts a program ID.
+// StatRequest is a single operation. Only "links" accepts a program ID.
 type StatRequest struct {
-	Op     string `json:"op"`
-	ProgID uint32 `json:"prog_id,omitempty"`
-	JSON   bool   `json:"json,omitempty"`
+	Op     string   `json:"op"`
+	ProgID uint32   `json:"prog_id,omitempty"`
+	JSON   bool     `json:"json,omitempty"`
+	Func   string   `json:"func,omitempty"`
+	Stat   string   `json:"stat,omitempty"`
+	Args   []string `json:"args,omitempty"`
+	Filter string   `json:"filter,omitempty"`
+
+	// Final is installed by the server for a deletion only.
+	Final func(StatReply) error `json:"-"`
 }
 
 // StatReply keeps the requesting terminal's output off the loader's streams.
 type StatReply struct {
+	Snapshot   bool     `json:"snapshot,omitempty"`
 	Output     string   `json:"output,omitempty"`
 	Diagnostic string   `json:"diagnostic,omitempty"`
 	Links      []uint32 `json:"links,omitempty"`
@@ -35,10 +42,8 @@ func (s *Server) serveStat(w *wire) {
 		return
 	}
 	// Scanner caps a request at 64 KiB. Check the whole line before dispatch.
-	var req StatRequest
-	dec := json.NewDecoder(bytes.NewReader(w.in.Bytes()))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
+	req, ok := decodeRequest(w.in.Bytes())
+	if !ok {
 		return
 	}
 	s.mu.Lock()
@@ -47,12 +52,63 @@ func (s *Server) serveStat(w *wire) {
 	if closed {
 		return
 	}
+	if req.Op == "del" {
+		req.Final = w.finalSnapshot
+	}
 	reply, err := s.opts.Stat(req)
 	if err != nil {
 		reply.Error = err.Error()
 	}
 	_ = w.conn.SetWriteDeadline(time.Now().Add(statTimeout))
 	_ = w.out.Encode(reply)
+}
+
+// encoding/json normally merges duplicate keys and accepts alternative
+// capitalizations. Do not let a second operation override the first.
+func decodeRequest(line []byte) (StatRequest, bool) {
+	var req StatRequest
+	if json.Unmarshal(line, &req) != nil || req.Op == "" {
+		return StatRequest{}, false
+	}
+	d := json.NewDecoder(bytes.NewReader(line))
+	_, _ = d.Token() // already verified as a complete object
+	seen := map[string]bool{}
+	for d.More() {
+		k, err := d.Token()
+		key, ok := k.(string)
+		if err != nil || !ok || seen[key] {
+			return StatRequest{}, false
+		}
+		seen[key] = true
+		switch key {
+		case "op", "json", "func", "stat", "filter", "args", "prog_id":
+		default:
+			return StatRequest{}, false
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil || string(value) == "null" {
+			return StatRequest{}, false
+		}
+	}
+	return req, true
+}
+
+func (w *wire) finalSnapshot(reply StatReply) error {
+	reply.Snapshot = true
+	if err := w.conn.SetWriteDeadline(time.Now().Add(statTimeout)); err != nil {
+		return err
+	}
+	if err := w.out.Encode(reply); err != nil {
+		return err
+	}
+	ack, err := w.receive(statTimeout)
+	if err != nil {
+		return err
+	}
+	if ack.Type != "printed" {
+		return errors.New("expected printed acknowledgement")
+	}
+	return nil
 }
 
 func (o Options) statConn(slot int, pid int) (*net.UnixConn, error) {
@@ -69,7 +125,7 @@ func (o Options) statConn(slot int, pid int) (*net.UnixConn, error) {
 	return conn, nil
 }
 
-func exchange(conn *net.UnixConn, req StatRequest, timeout time.Duration) (StatReply, error) {
+func (o Options) exchange(conn *net.UnixConn, req StatRequest, timeout time.Duration) (StatReply, error) {
 	w := newWire(conn)
 	if err := w.send(message{Type: typeStat, Version: Version}, handshakeTimeout); err != nil {
 		return StatReply{}, err
@@ -90,8 +146,24 @@ func exchange(conn *net.UnixConn, req StatRequest, timeout time.Duration) (StatR
 	// The server waits for our request before writing the reply, so the
 	// handshake scanner cannot have buffered any of it.
 	var reply StatReply
-	if err := json.NewDecoder(conn).Decode(&reply); err != nil {
+	dec := json.NewDecoder(conn)
+	if err := dec.Decode(&reply); err != nil {
 		return StatReply{}, err
+	}
+	if reply.Snapshot {
+		if req.Op != "del" || o.PrintFinal == nil {
+			return StatReply{}, errors.New("unexpected final snapshot")
+		}
+		if err := o.PrintFinal(reply); err != nil {
+			return StatReply{}, err
+		}
+		if err := w.send(message{Type: "printed"}, handshakeTimeout); err != nil {
+			return StatReply{}, err
+		}
+		reply = StatReply{}
+		if err := dec.Decode(&reply); err != nil {
+			return StatReply{}, err
+		}
 	}
 	if reply.Error != "" {
 		return reply, errors.New(reply.Error)
@@ -118,7 +190,7 @@ func (o Options) StatCommand(pid int, req StatRequest) (StatReply, error) {
 	if selected == nil {
 		return StatReply{}, errors.New("no matching inject-run in this network namespace (both commands must run as root)")
 	}
-	return exchange(selected, req, statTimeout)
+	return o.exchange(selected, req, statTimeout)
 }
 
 // CounterLinks returns only IDs vouched for by an authenticated supervisor.
@@ -130,7 +202,7 @@ func (o Options) CounterLinks(progID uint32) map[uint32]bool {
 		if err != nil {
 			continue
 		}
-		reply, err := exchange(conn, StatRequest{Op: "links", ProgID: progID}, handshakeTimeout)
+		reply, err := o.exchange(conn, StatRequest{Op: "links", ProgID: progID}, handshakeTimeout)
 		_ = conn.Close()
 		if err == nil {
 			for _, id := range reply.Links {

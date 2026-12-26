@@ -851,7 +851,6 @@ func (st statStatus) String() string {
 
 // statStatusJSON is the last line of --json output.
 type statStatusJSON struct {
-	Retained        *int     `json:"retained_programs,omitempty"`
 	Type            string   `json:"type"`
 	Status          string   `json:"status"`
 	RecursionMisses *big.Int `json:"recursion_misses"`
@@ -860,6 +859,7 @@ type statStatusJSON struct {
 	FollowGaps      *uint64  `json:"follow_gaps,omitempty"`
 	FollowGapMs     *uint64  `json:"follow_gap_ms,omitempty"`
 	FollowOverLimit int      `json:"follow_over_limit,omitempty"`
+	Retained        *int     `json:"retained_programs,omitempty"`
 }
 
 func (o *statOutput) status(st statStatus) error {

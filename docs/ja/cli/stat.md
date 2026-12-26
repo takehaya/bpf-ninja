@@ -480,9 +480,37 @@ stdout はローダーが使います。
   どちらもロードを拒否しません。
 - ルールに一致しても元のプログラムをロードした場合は、指定した hook の行を ID 0 で `skipped` とします。
   ID を読めなかったときも 0 です。
+  カウンタの追加時に、以前のロードで ID を読めなかった hook も `skipped` で知らせます。
   ロードを待っている hook は stderr に出ます。
 - status の `retained_programs` は、カウンタが保持するプログラムの数です。
   古いプログラムも再び動くことがあるため、map とともに残ります。
   hook ごとにプログラムの型別に、最初の 1 本と追加の 1,024 回分の枠があります。
 - [追従する capture](../inject-hook-capture.md) も同じプログラムに付けられます。
   カーネル 7.0 から 7.2.5 で tail call を使うプログラムでは、別の関数に付けられますが、同じ関数への 2 本目は拒否します。
+
+### ローダーの実行中にカウンタを追加・削除する
+
+カウンタを指定せずに `inject-run` を起動しても、あとから追加できます。
+数えたい hook はルールで入れておきます。
+たとえば miss の hook を追加するルールなら、別の端末で次のように実行します。
+
+```bash
+sudo bpf-ninja stat add --func ninja_sessions_miss --stat calls
+sudo bpf-ninja stat --json
+sudo bpf-ninja stat del ninja_sessions_miss
+```
+
+- `add` に hook 名と `--stat` を 1 つずつ渡します。フィルタは `inject-run` と同じです。
+  この `inject-run` がロードして今も対象の hook があるプログラムと、今後ロードするプログラムで数えます。
+- 既存のプログラムでは、attach した時点から数えます。それ以前の分は入りません。
+  `stat` で各行の状態を確認してください。
+- 同じ指定を繰り返しても数はそのままです。
+  列やフィルタを変えるには、まず削除します。
+  もう一度追加すると新しい観測点の番号で 0 から数えます。
+- `del` は加算を止め、実行中の呼び出しを待ち、最後の数を出してから、その hook の observer を外します。
+  JSON Lines で読むには `stat del --json HOOK` を使います。
+  最後の読み取りや出力に失敗しても削除します。
+  ほかのカウンタは数え続けます。
+- どちらのコマンドも `--pid PID` で `inject-run` を選べます。
+  変更できるのは、同じ network namespace の root だけです。
+  `inject-run` は attach の前にプログラムの ID、ロード時刻、型、tag、生成した hook を確認します。

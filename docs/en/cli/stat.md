@@ -480,6 +480,7 @@ When the loader exits, even immediately after loading, the counters disappear.
   Neither fails the load.
 - If a matched load falls back to the original program, the selected hooks get skipped rows with program ID 0.
   This ID also means the loaded ID could not be read.
+  When adding a counter, a skipped row also reports earlier loads of the hook whose IDs were unavailable.
   Check stderr for hooks still waiting for a matching load.
 - The status field `retained_programs` counts distinct programs held by these counters, including old generations.
   Even an idle program can run again.
@@ -488,3 +489,30 @@ When the loader exits, even immediately after loading, the counters disappear.
 - A [following capture](../inject-hook-capture.md) can share the program.
   On kernels 7.0 through 7.2.5, a program that uses tail calls can have observers on different functions.
   A second attachment to the same function is refused.
+
+### Add or remove a counter while the loader runs
+
+You can start `inject-run` without counters.
+The rules must already provide the hooks you want to count.
+For example, with a rule that adds the miss hook, run these commands in another terminal.
+
+```bash
+sudo bpf-ninja stat add --func ninja_sessions_miss --stat calls
+sudo bpf-ninja stat --json
+sudo bpf-ninja stat del ninja_sessions_miss
+```
+
+- `add` takes one hook name, one `--stat` and the same optional filters as `inject-run`.
+  It counts on programs this supervisor loaded that still have the hook, and on subsequent loads.
+- Existing programs start counting at attachment. Earlier calls are outside the count.
+  Read with `stat` to check each attachment.
+- Repeating the same request preserves the count.
+  To change the columns or filters, delete the counter first.
+  Adding it again starts at zero with new point numbers.
+- `del` stops increments, waits for calls in progress, prints the last counts and detaches the observers for that hook.
+  Use `stat del --json HOOK` for JSON Lines.
+  Deletion still releases the resources if the final read or output fails.
+  Other counters keep running.
+- Use `--pid PID` on either command to select a supervisor.
+  Only root in the same network namespace can request changes.
+  The supervisor checks the program ID, load time, type, tag and generated hook before attaching.

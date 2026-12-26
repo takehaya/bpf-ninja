@@ -77,6 +77,7 @@ type statTable struct {
 }
 
 type statRun struct {
+	stopFD    int // only inject-run needs a final snapshot while still attached
 	captureOn *ebpf.Map
 	tables    []*statTable
 	aux       *ebpf.Map // calls that ended in the packet prologue
@@ -362,6 +363,9 @@ func (p *Probe) createStatShared(slots int, needsScratch bool) error {
 		return err
 	}
 	p.EventsMap, p.InnerMaps = outer, []*ebpf.Map{innerMap}
+	if plan.stages[0].InjectedStat {
+		st.stopFD = innerMap.FD()
+	}
 	return nil
 }
 
@@ -491,6 +495,9 @@ func (plan *attachPlan) buildStatInsns(h *hook.Hook, c compiledStage, site targe
 			insns = append(insns, asm.Ja.Label("exit"))
 		}
 		insns = append(insns, count...)
+	}
+	if st.stopFD != 0 {
+		insns = append(injectedStatGuard(st.stopFD), insns...)
 	}
 	return finishProgram(insns, c.out, 0), nil
 }

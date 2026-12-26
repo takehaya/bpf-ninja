@@ -5,10 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/takehaya/bpf-ninja/internal/follow"
 	"github.com/urfave/cli/v3"
 )
+
+func counterFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringSliceFlag{Name: "func", Usage: "count at this injected hook (repeatable with inject-run)"},
+		&cli.StringSliceFlag{Name: "stat", Usage: "count matching hook calls and optional sums, e.g. '(calls, bytes)'"},
+		&cli.StringSliceFlag{Name: "arg-filter", Usage: "match a hook argument, e.g. 'site==42' (repeatable)"},
+		&cli.StringFlag{Name: "filter", Usage: "match a Kunai packet filter at the hook"},
+	}
+}
 
 func newStatCommand() *cli.Command {
 	return &cli.Command{
@@ -16,6 +26,10 @@ func newStatCommand() *cli.Command {
 		Flags: []cli.Flag{
 			&cli.IntFlag{Name: "pid", Usage: "select the inject-run process by PID when several are running"},
 			&cli.BoolFlag{Name: "json", Usage: "print counts and status as JSON Lines"},
+		},
+		Commands: []*cli.Command{
+			{Name: "add", Usage: "start counting one injected hook on current and future loads", Flags: counterFlags(), DisableSliceFlagSeparator: true, Action: addStatCommand},
+			{Name: "del", Usage: "print the last counts and remove one hook counter", ArgsUsage: "HOOK", Action: delStatCommand},
 		},
 		Action: func(_ context.Context, cmd *cli.Command) error {
 			if cmd.Args().Len() != 0 {
@@ -26,13 +40,48 @@ func newStatCommand() *cli.Command {
 	}
 }
 
+// urfave exposes root capture flags to subcommands. Do not silently
+// drop conditions such as --mode exit or --set on a counter request.
+func checkCounterFlags(cmd *cli.Command) error {
+	for _, name := range cmd.FlagNames() {
+		if name == "pid" || name == "json" && cmd.Name != "inject-run" {
+			continue
+		}
+		if !slices.ContainsFunc(cmd.Flags, func(f cli.Flag) bool { return slices.Contains(f.Names(), name) }) {
+			return fmt.Errorf("--%s is unavailable with %s", name, cmd.FullName())
+		}
+	}
+	return nil
+}
+
 func sendStatCommand(cmd *cli.Command, req follow.StatRequest) error {
+	if err := checkCounterFlags(cmd); err != nil {
+		return err
+	}
 	pid := cmd.Int("pid")
 	if cmd.IsSet("pid") && pid <= 0 {
 		return fmt.Errorf("--pid needs a positive process ID")
 	}
-	reply, err := (follow.Options{}).StatCommand(pid, req)
-	_, outErr := io.WriteString(cmd.Root().Writer, reply.Output)
-	_, diagErr := io.WriteString(cmd.Root().ErrWriter, reply.Diagnostic)
-	return errors.Join(err, outErr, diagErr)
+	printReply := func(reply follow.StatReply) error {
+		_, outErr := io.WriteString(cmd.Root().Writer, reply.Output)
+		_, diagErr := io.WriteString(cmd.Root().ErrWriter, reply.Diagnostic)
+		return errors.Join(outErr, diagErr)
+	}
+	reply, err := (follow.Options{PrintFinal: printReply}).StatCommand(pid, req)
+	return errors.Join(err, printReply(reply))
+}
+
+func addStatCommand(_ context.Context, cmd *cli.Command) error {
+	stats, names := cmd.StringSlice("stat"), cmd.StringSlice("func")
+	if cmd.Args().Len() != 0 || len(names) != 1 || len(stats) != 1 || cmd.Bool("json") {
+		return errors.New("stat add needs one --func HOOK and one --stat, without --json or positional arguments")
+	}
+	return sendStatCommand(cmd, follow.StatRequest{Op: "add", Func: names[0], Stat: stats[0], Args: cmd.StringSlice("arg-filter"), Filter: cmd.String("filter")})
+}
+
+func delStatCommand(_ context.Context, cmd *cli.Command) error {
+	if cmd.Args().Len() != 1 {
+		return errors.New("stat del needs one hook name")
+	}
+	return sendStatCommand(cmd, follow.StatRequest{Op: "del", Func: cmd.Args().First(), JSON: cmd.Bool("json")})
 }

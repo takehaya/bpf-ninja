@@ -24,7 +24,8 @@
 //	supervisor  resume{seq, held}         held: the loader waited for the ack
 //
 // A separate connection can instead exchange stat{version} in both
-// directions, then one StatRequest and one StatReply. These connections
+// directions, then one StatRequest and one StatReply. For del, a final snapshot
+// and a printed acknowledgement precede the reply. These connections
 // never subscribe or participate in holding a load.
 //
 // An ack only says the capture is done; a failed attach is the capture's to
@@ -75,6 +76,8 @@ type message struct {
 type Options struct {
 	// Stat handles one authenticated request on a separate connection.
 	Stat func(StatRequest) (StatReply, error)
+	// PrintFinal writes the final snapshot before acknowledging a deletion.
+	PrintFinal func(StatReply) error
 	// Namespace replaces DefaultNamespace, so tests do not meet a real
 	// supervisor.
 	Namespace string
