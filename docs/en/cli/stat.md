@@ -267,6 +267,7 @@ When following hooks, the kernel allocates hash entries as needed. The estimate 
 bpf-ninja checks the maximum size before creating the map and reports large allocations on stderr.
 It rejects a value over 32 KiB per CPU or tables estimated to need over a quarter of memory, including visible cgroup limits.
 It also checks available memory for the map and a full reading.
+The file cache of a cgroup counts as available.
 
 ### Group by verdict or call position
 
@@ -519,7 +520,10 @@ Here both programs call `rec_pols`, but only `ingress` counts bytes.
 
 A dash means there is no measurement.
 An `uncounted` hook is available for `stat add`.
-A `waiting` request has yet to match a load.
+A `waiting` request or rule entry has yet to match a load.
+If a load of its rule runs without hooks first, the row becomes `incomplete`.
+Each such load adds one to `follow_gaps`.
+A `stopped` counter holds final counts that no `stat del` has received yet.
 
 ### Read a selected table
 
@@ -540,7 +544,7 @@ Use separate entry rules to control them individually.
 - Qualify hooks named like commands, for example `stat 'add@*'` or `stat 'h@*'` (the help alias).
   A selector with no matches reports the list on stderr.
 - Use `stat --pid 60` to select one supervisor.
-  If a supervisor fails to answer, the others still print and the command exits with status 1.
+  If a supervisor sends nothing for five seconds, the others still print and the command exits with status 1.
 
 ### Add or delete counters
 
@@ -554,13 +558,22 @@ sudo bpf-ninja stat --pid 60 del 'rec_*@later*'
 
 `add` counts hooks already inserted by this supervisor and matching future loads.
 Existing programs start counting at attachment.
+stderr gives the reason for each program that cannot be counted.
+If that leaves no loaded program, `add` exits with status 1 and still counts later loads.
 An identical request keeps the totals.
 A conflict rejects the whole add.
 
-`del` stops the selected counters and prints their final counts before detaching.
+`del` stops the selected counters, receives the final counts, frees the counters and then prints the counts.
 The counters stay deleted across reloads until added again, including matches of older patterns and rules.
 Delete a waiting request with the same selector.
-Even if printing fails, deletion releases the resources.
+
+- Ctrl-C while `del` waits for another command changes nothing.
+- If the counts do not arrive completely, the list shows the counter as `stopped`.
+  It no longer counts or keeps old program versions loaded.
+  Run `stat del` again to print the same counts and free it.
+  Until then, `add` refuses that hook.
+- Once the counts have arrived, the counter is gone.
+  Quitting a pager early loses the rest of the output.
 
 ### Release unused program versions
 
@@ -579,8 +592,12 @@ POINT  PROG  FUNC      STATE   CALLS  DELTA  bytes  DELTA  RMISS  DELTA  GAPS  D
 
 The list now shows one attached copy and five calls.
 `gone` preserves the final count.
-A failed retry keeps earlier counts and reports `skipped`.
 The summary gives `freed`, `reattached`, `left_alone` and `skipped` per hook and program.
+
+If a counter cannot be attached again, its row keeps the earlier counts and becomes `skipped`.
+Run `reattach` again to retry it.
+One cause is another process that holds the old link open.
+Until it lets go, the old observer still counts, so the numbers of the `skipped` row can grow.
 
 ### Start counters with the loader
 
@@ -628,7 +645,7 @@ Neither resets the counters or reports intervals or deltas.
 
 ### Limits and gaps
 
-One supervisor accepts 256 tables, including a first set for each waiting request.
+One supervisor accepts 256 tables, including stopped counters and a first set for each waiting request.
 The memory check covers all probes together.
 Ungrouped tables allocate values per load.
 Grouped tables share `max_entries` across copies of the same rule, hook and program type.
@@ -638,6 +655,7 @@ Grouped tables share `max_entries` across copies of the same rule, hook and prog
   After 65,536 remembered hooks the list can be incomplete and new adds require a restart.
 - Requests fit in 65,536 bytes including JSON escaping and newline.
   The supervisor keeps up to 1,024 selectors and exclusions.
+- `stat` and `stat del` collect the output in an unnamed file under `$TMPDIR` or `/tmp` before printing it.
 - Refusals, missing hooks and late attachments leave the load running and mark affected counts incomplete.
   Program ID 0 indicates an unknown ID or fallback to the original program.
   Check stderr for the reason.
