@@ -461,6 +461,9 @@ func TestStatSharedBudget(t *testing.T) {
 	if err := reserve(&second); err == nil || !strings.Contains(err.Error(), "115202304 bytes") {
 		t.Fatalf("shared storage: %v", err)
 	}
+	if left := budget.Without([]*Probe{{plan: &attachPlan{stat: &first}}, {}}); left.mapBytes != 0 || left.readBytes != 0 || budget.mapBytes == 0 {
+		t.Fatal("wrong budget without the first table", left, &budget)
+	}
 	first.keepBudget(0, 0)
 	if err := reserve(&second); err != nil {
 		t.Fatal(err)

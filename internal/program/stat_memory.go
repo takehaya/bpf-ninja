@@ -91,6 +91,20 @@ type StatBudget struct {
 	mapBytes, readBytes uint64
 }
 
+// Without returns a copy of the budget as if the probes were closed already.
+func (b *StatBudget) Without(probes []*Probe) *StatBudget {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	left := &StatBudget{mapBytes: b.mapBytes, readBytes: b.readBytes}
+	for _, p := range probes {
+		if p.plan != nil && p.plan.stat != nil {
+			left.mapBytes -= p.plan.stat.mapBytes
+			left.readBytes -= p.plan.stat.readBytes
+		}
+	}
+	return left
+}
+
 // keepBudget gives back what run reserved beyond the given bytes.
 func (run *statRun) keepBudget(maps, reads uint64) {
 	if b := run.budget; b != nil {

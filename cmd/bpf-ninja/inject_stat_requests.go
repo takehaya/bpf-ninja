@@ -45,6 +45,14 @@ func (l requestList) changes() int {
 	return n
 }
 
+// before adds r as the first request, unless a later one covers it.
+func (l requestList) before(r *counterRequest) requestList {
+	if slices.ContainsFunc(l, func(q *counterRequest) bool { return q.selector.matches(r.selector) }) {
+		return l
+	}
+	return append(requestList{r}, l...)
+}
+
 // inPlay returns the requests that can decide for some hook of s, in order.
 // None before the last one that covers s can. The matching entries of a rule
 // decide together. For a single hook this is the add or del that decides, or
@@ -187,6 +195,26 @@ func (o *counterOwner) effects(r *counterRequest) []string {
 	return firstNotes(notes)
 }
 
+// keeps names what --skip-existing leaves as it is.
+func (o *counterOwner) keeps(r *counterRequest) []string {
+	var notes []string
+	add := func(k counterKey, text string) {
+		notes = append(notes, fmt.Sprintf("stat: keeps %s (%s)", k.label(), text))
+	}
+	for _, c := range o.conflicts(r) {
+		add(c.counterKey, c.describe())
+	}
+	from := o.origins()
+	for _, q := range o.requests.inPlay(r.selector) {
+		if q.def == nil {
+			add(q.selector, "deleted")
+		} else if !sameDefinition(q.def, r.def) && !from[q] {
+			add(q.selector, q.def.describe())
+		}
+	}
+	return firstNotes(notes)
+}
+
 func firstNotes(notes []string) []string {
 	const most = 8
 	if n := len(notes) - most; n > 0 {
@@ -212,7 +240,12 @@ func conflictError(found []*ownedCounter) error {
 	for _, c := range found {
 		fmt.Fprintf(&lines, "%s already counts \"%s\"\n", c.label(), c.describe())
 	}
-	return fmt.Errorf("nothing added: %sto change a counter: stat del '%s' (prints its final counts), then stat add with every --stat", lines.String(), found[0].label())
+	end := "that counter"
+	if len(found) > 1 {
+		end = "those counters"
+	}
+	return fmt.Errorf("nothing added: %sto change a counter: stat del '%s' (prints its final counts), then stat add with every --stat\n"+
+		"or add --skip-existing to count only the rest, or --replace to end %s", lines.String(), found[0].label(), end)
 }
 
 // redundant reports whether r changes nothing: the last request that overlaps
@@ -241,16 +274,21 @@ func (o *counterOwner) redundant(r *counterRequest) bool {
 }
 
 type pastHook struct {
-	l   injectedLoad
-	key counterKey
+	l    injectedLoad
+	key  counterKey
+	late bool // a request already covered this load when it came
 }
 
 // plan returns the list with r and the loaded hooks that r starts to count,
-// or why the add is refused. The caller holds mu. Nothing changes.
-func (o *counterOwner) plan(r *counterRequest) (requestList, []pastHook, error) {
+// or why the add is refused. ended are counters that make room for it. The
+// caller holds mu. Nothing changes.
+func (o *counterOwner) plan(r *counterRequest, skip bool, ended []*ownedCounter) (requestList, []pastHook, error) {
 	list := o.requests.with(r)
+	if skip {
+		list = o.requests.before(r)
+	}
 	for _, c := range o.stopped {
-		if r.selector.matches(c.counterKey) {
+		if !skip && r.selector.matches(c.counterKey) {
 			return nil, nil, fmt.Errorf("%s holds final counts, run stat del '%s' first", c.label(), c.label())
 		}
 	}
@@ -260,9 +298,10 @@ func (o *counterOwner) plan(r *counterRequest) (requestList, []pastHook, error) 
 	if o.remembered > maxRememberedHooks {
 		return nil, nil, fmt.Errorf("stat add: load history exceeded %d hooks, restart inject-run to count existing programs", maxRememberedHooks)
 	}
-	requests := o.requests
-	defer func() { o.requests = requests }()
+	requests, counters := o.requests, o.counters
+	defer func() { o.requests, o.counters = requests, counters }()
 	o.requests = list
+	o.counters = slices.DeleteFunc(slices.Clone(counters), func(c *ownedCounter) bool { return slices.Contains(ended, c) })
 	var work []pastHook
 	var keys []counterKey
 	starts := map[counterKey]bool{}

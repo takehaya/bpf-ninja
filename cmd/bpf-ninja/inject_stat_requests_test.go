@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/takehaya/bpf-ninja/internal/attach"
@@ -25,12 +26,14 @@ type fakeLoads struct {
 	o    *counterOwner
 	live map[uint32]string
 	last uint32
+	// These fail or observe an attach and the check before a replacement.
+	attaching, checking func(*ownedCounter, injectedLoad) error
 }
 
 func newFakeLoads(t *testing.T, o *counterOwner) *fakeLoads {
 	f := &fakeLoads{t: t, o: o, live: map[uint32]string{}}
-	attach0, open0, find0 := attachCounter, openLoad, findHook
-	t.Cleanup(func() { attachCounter, openLoad, findHook = attach0, open0, find0 })
+	attach0, check0, open0, find0 := attachCounter, checkCounter, openLoad, findHook
+	t.Cleanup(func() { attachCounter, checkCounter, openLoad, findHook = attach0, check0, open0, find0 })
 	openLoad = func(l *injectedLoad) (*ebpf.Program, error) {
 		if _, ok := f.live[l.id]; !ok {
 			return nil, errLoadGone
@@ -38,9 +41,23 @@ func newFakeLoads(t *testing.T, o *counterOwner) *fakeLoads {
 		return nil, nil
 	}
 	findHook = func(injectedLoad, *ebpf.Program, string) (attach.Target, error) { return attach.Target{}, nil }
+	checkCounter = func(c *ownedCounter, w pastHook, _ *program.StatBudget) error {
+		if _, err := openLoad(&w.l); err != nil {
+			return err
+		}
+		if f.checking != nil {
+			return f.checking(c, w.l)
+		}
+		return nil
+	}
 	attachCounter = func(_ *counterOwner, c *ownedCounter, p *ownedPoint, l injectedLoad) error {
 		if _, ok := f.live[l.id]; !ok {
 			return errLoadGone
+		}
+		if f.attaching != nil {
+			if err := f.attaching(c, l); err != nil {
+				return err
+			}
 		}
 		p.linkID, p.load = l.id, l.identity()
 		p.readStat = func(int) ([]program.StatSample, error) {
@@ -135,9 +152,14 @@ func (f *fakeLoads) run(line string) string {
 	case "add":
 		req = follow.StatRequest{Op: "add", Func: args[0]}
 		for _, a := range args[1:] {
-			if req.Stat == "" {
+			switch {
+			case a == "--skip-existing":
+				req.SkipExisting = true
+			case a == "--replace":
+				req.Replace, req.JSON, req.Final = true, true, final
+			case req.Stat == "":
 				req.Stat = strings.ReplaceAll(a, "_", " ")
-			} else {
+			default:
 				req.MoreStats = append(req.MoreStats, strings.ReplaceAll(a, "_", " "))
 			}
 		}
@@ -184,7 +206,8 @@ func (tc screenTest) run(t *testing.T) *fakeLoads {
 }
 
 const ways = `
-to change a counter: stat del 'rec_pols@ingress' (prints its final counts), then stat add with every --stat`
+to change a counter: stat del 'rec_pols@ingress' (prints its final counts), then stat add with every --stat
+or add --skip-existing to count only the rest, or --replace to end that counter`
 
 // The documented rule, command by command.
 func TestStatSequences(t *testing.T) {
@@ -376,7 +399,7 @@ func TestStatSelectionModel(t *testing.T) {
 			}
 			failed := false
 			update := func(k counterKey, h *hook) {}
-			switch pick(r, []string{"add", "add", "del", "load", "load", "load", "exit"}) {
+			switch pick(r, []string{"add", "add", "skip", "replace", "del", "load", "load", "load", "exit"}) {
 			case "load":
 				rule, name := pick(r, []string{"x", "x2", "x3", "y", "y2"}), pick(r, []string{"h", "ha", "h_m", "g", "g_m"})
 				line = "load " + rule + " " + name
@@ -399,6 +422,21 @@ func TestStatSelectionModel(t *testing.T) {
 			case "add":
 				line, failed = "add "+s+" "+def, conflict
 				update = func(k counterKey, h *hook) { h.decided, h.want = true, def }
+			case "skip":
+				line = "add " + s + " " + def + " --skip-existing"
+				update = func(k counterKey, h *hook) {
+					if !h.decided {
+						h.decided, h.want = true, def
+					}
+				}
+			case "replace":
+				line = "add " + s + " " + def + " --replace"
+				update = func(k counterKey, h *hook) {
+					h.decided, h.want = true, def
+					if h.counts != def {
+						h.counts, h.points, h.id = "", 0, 0
+					}
+				}
 			}
 			screen := f.run(line)
 			trace = append(trace, line+"\n"+screen)
@@ -448,6 +486,41 @@ func TestStatSelectionModel(t *testing.T) {
 	}
 }
 
+func TestStatSkipExisting(t *testing.T) {
+	f := screenTest{"", twoRules, [][2]string{
+		{"load ingress rec_pols rec_fib", ""},
+		{"add rec_a@later bytes", "stat: waiting for hook rec_a@later"},
+		{"add rec_b@later calls", "stat: waiting for hook rec_b@later"},
+		{"del rec_b@later", "stat: nothing to stop now, rec_b@later only affects later loads\nstat: deletes waiting rec_b@later (calls)\n" +
+			"stat: rec_b@later stays deleted on later loads until added again"},
+		// egress has a rule entry that asks for the same.
+		{"add rec_* calls --skip-existing", "stat: keeps rec_pols@ingress (bytes)\nstat: keeps rec_a@later (bytes)\nstat: keeps rec_b@later (deleted)"},
+		{"load later rec_a rec_b rec_c", ""},
+		{"load egress rec_pols", ""},
+		{"list", "egress rec_pols calls 1 1 counting\ningress rec_fib calls 1 1 counting\ningress rec_pols bytes 1 1 counting\n" +
+			"later rec_a bytes 1 1 counting\nlater rec_b - 0 - deleted\nlater rec_c calls 1 1 counting"},
+		{"add rec_c@later bytes --skip-existing", "stat: keeps rec_c@later (calls)\nstat: nothing added, every hook that matches rec_c@later is already decided"},
+	}}.run(t)
+	if o := f.o; len(o.requests) != 5 || o.requests[0].selector.name != "rec_*" {
+		t.Errorf("not in front: %+v", o.requests)
+	}
+}
+
+func TestStatReplace(t *testing.T) {
+	screenTest{"", twoRules, [][2]string{
+		{"load ingress rec_pols rec_fib", ""},
+		{"add rec_fib@ingress calls", ""},
+		{"add * calls --replace", "final rec_pols@ingress stat 1 calls 1"},
+		{"list", "ingress rec_fib calls 1 1 counting\ningress rec_pols calls 1 1 counting"},
+		{"load egress rec_pols", ""},
+		{"add rec_pols bytes calls --replace", "final rec_pols@egress stat 1 calls 1\nfinal rec_pols@ingress stat 1 calls 1"},
+		{"exit egress", ""},
+		{"add rec_pols@egress calls --replace", "final rec_pols@egress stat 1 calls 1\nfinal rec_pols@egress stat 2 calls 1\nstat: waiting for hook rec_pols@egress"},
+		{"add rec_plos calls --replace", "stat: waiting for hook rec_plos@*"},
+		{"list", "egress rec_pols calls 0 - waiting\ningress rec_fib calls 1 1 counting\ningress rec_pols bytes 1 1 counting\ningress rec_pols calls 1 1 counting"},
+	}}.run(t)
+}
+
 // Eight names are enough to see what a pattern does.
 func TestStatManyNotes(t *testing.T) {
 	o := new(counterOwner)
@@ -460,6 +533,111 @@ func TestStatManyNotes(t *testing.T) {
 	}
 	want = append(want[:8], "stat: and 3 more", "stat: *@* stays deleted on later loads until added again")
 	if got := f.run("del *"); !strings.HasSuffix(got, strings.Join(want, "\n")) || strings.Count(got, "\n") != 10 {
+		t.Error(got)
+	}
+}
+
+// replaceSetup counts rec_pols of ingress as bytes and rec_fib as calls. A
+// waiting request covers egress.
+func replaceSetup(t *testing.T) (*fakeLoads, *ownedCounter, *ownedCounter) {
+	f := screenTest{"", "", [][2]string{
+		{"load ingress rec_pols rec_fib", ""},
+		{"add rec_pols@egress sum(1)", "stat: waiting for hook rec_pols@egress"},
+		{"add rec_pols@ingress bytes", ""},
+		{"add rec_fib@ingress calls", ""},
+	}}.run(t)
+	return f, f.o.find(counterKey{"rec_pols", "ingress"}), f.o.find(counterKey{"rec_fib", "ingress"})
+}
+
+// Without delivery the old counter stays stopped and nothing is added. The
+// loads that came meanwhile follow the old requests, with a gap.
+func TestStatReplaceUndelivered(t *testing.T) {
+	f, old, same := replaceSetup(t)
+	o := f.o
+	lost := errors.New("client gone")
+	_, err := o.request(follow.StatRequest{Op: "add", Func: "rec_*", Stat: "calls", Replace: true, Final: func(follow.StatReply) error {
+		f.load("ingress", "rec_pols", "rec_fib")
+		f.load("egress", "rec_pols")
+		if c := o.find(counterKey{"rec_pols", "egress"}); c != nil {
+			t.Errorf("counted under a request that was about to go: %+v", c)
+		}
+		return lost
+	}})
+	if !errors.Is(err, lost) || !strings.HasPrefix(err.Error(), "nothing added: final counts not delivered, counter kept stopped") {
+		t.Fatal(err)
+	}
+	if !old.stopped || len(o.stopped) != 1 || len(old.points) != 1 || o.find(same.counterKey) != same || len(same.points) != 2 {
+		t.Errorf("old %+v, same %+v", old, same)
+	}
+	late := o.find(counterKey{"rec_pols", "egress"})
+	if late == nil || late.describe() != "sum(1)" || len(late.points) != 1 || late.points[0].gaps != 1 || late.points[0].linkID == 0 {
+		t.Errorf("window load: %+v", late)
+	}
+	const stopped = "rec_pols@ingress holds final counts, run stat del 'rec_pols@ingress' first"
+	for _, step := range [][2]string{
+		{"list", "egress rec_pols sum(1) 1 1 incomplete\ningress rec_fib calls 2 2 counting\ningress rec_pols bytes 0 1 stopped"},
+		{"add rec_* calls --replace", "error: " + stopped},
+		{"load ingress rec_pols", ""},
+		{"del rec_pols@ingress", "final rec_pols@ingress stat 1 calls 1\nstat: rec_pols@ingress stays deleted on later loads until added again"},
+	} {
+		if got := f.run(step[0]); got != step[1] {
+			t.Errorf("%s:\n%s\nwant:\n%s", step[0], got, step[1])
+		}
+	}
+}
+
+// A hook that is loaded while the client takes the counts is like any other
+// that was loaded before the add.
+func TestStatReplaceLoadMeanwhile(t *testing.T) {
+	f, old, same := replaceSetup(t)
+	_, err := f.o.request(follow.StatRequest{Op: "add", Func: "rec_*", Stat: "calls", Replace: true, Final: func(follow.StatReply) error {
+		f.load("ingress", "rec_pols")
+		f.load("egress", "rec_pols")
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rule, points := range map[string]int{"ingress": 2, "egress": 1} {
+		c := f.o.find(counterKey{"rec_pols", rule})
+		if c == nil || c == old || c.describe() != "calls" || len(c.points) != points {
+			t.Errorf("%s: %+v", rule, c)
+		}
+	}
+	if len(f.o.stopped) != 0 || f.o.find(same.counterKey) != same {
+		t.Errorf("%+v", f.o)
+	}
+}
+
+// What can refuse the new counter does so while the old one still counts.
+func TestStatReplaceRefused(t *testing.T) {
+	f, old, _ := replaceSetup(t)
+	f.checking = func(c *ownedCounter, _ injectedLoad) error {
+		if c.describe() == "sum(2)" {
+			return errors.New("no memory left")
+		}
+		return nil
+	}
+	many := " " + strings.TrimSpace(strings.Repeat("calls ", maxCounterTables/2))
+	for _, step := range [][2]string{
+		{"add rec_pols@ingress sum(2) --replace", `error: nothing replaced: rec_pols@ingress cannot count "sum(2)": no memory left`},
+		{"add rec_pols@ingress bogus --replace", ""},
+		{"add rec_*@ingress" + many + " --replace", ""},
+	} {
+		got := f.run(step[0])
+		if step[1] != "" && got != step[1] || !strings.HasPrefix(got, "error: ") || strings.Contains(got, "final") {
+			t.Errorf("%s:\n%s\nwant:\n%s", step[0], got, step[1])
+		}
+		if f.o.find(old.counterKey) != old || old.stopped || old.points[0].linkID == 0 || len(f.o.requests) != 3 {
+			t.Fatalf("%s changed something: %+v", step[0], f.o)
+		}
+	}
+	// A new failure at the attach leaves a counter that says so.
+	f.attaching = func(*ownedCounter, injectedLoad) error { return errors.New("verifier") }
+	if got := f.run("add rec_pols@ingress sum(3) --replace"); !strings.HasPrefix(got, "final rec_pols@ingress stat 1 calls 1\n") || !strings.Contains(got, errNoneCounted.Error()) || !strings.Contains(got, "verifier") {
+		t.Error(got)
+	}
+	if got := f.run("list"); !strings.Contains(got, "ingress rec_pols sum(3) 0 - incomplete") {
 		t.Error(got)
 	}
 }
@@ -526,5 +704,38 @@ func TestStatDelRefusalUndelivered(t *testing.T) {
 		if got := f.run("del h@p"); strings.Contains(got, "error: ") || strings.Contains(got, "different filters") != refused {
 			t.Errorf("del %d: %s", i+2, got)
 		}
+	}
+}
+
+// A load can wait for the lock while the replacement begins.
+func TestStatReplaceEarlierLoad(t *testing.T) {
+	f, _, _ := replaceSetup(t)
+	o := f.o
+	f.live[90] = "egress"
+	early := syscallhook.Injection{ProgID: 90, RuleProgram: "egress", Hooks: []inject.LookupHook{{Name: "rec_pols"}}}
+	l := loadIdentity(early)
+	_, err := o.request(follow.StatRequest{Op: "add", Func: "rec_*", Stat: "calls", Replace: true, Final: func(follow.StatReply) error {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.countLoad(early, l, time.Now())
+		return errors.New("client gone")
+	}})
+	if c := o.find(counterKey{"rec_pols", "egress"}); err == nil || c == nil || len(c.points) != 1 || c.points[0].gaps != 1 {
+		t.Errorf("%v %+v", err, c)
+	}
+}
+
+// Late trouble cannot bring the ended counter back. The error says so.
+func TestStatReplaceLateRefusal(t *testing.T) {
+	f, old, _ := replaceSetup(t)
+	_, err := f.o.request(follow.StatRequest{Op: "add", Func: "rec_pols", Stat: "calls", Replace: true, Final: func(follow.StatReply) error {
+		f.o.remembered = maxRememberedHooks + 1
+		return nil
+	}})
+	if err == nil || !strings.HasPrefix(err.Error(), "the counters were deleted, but nothing added: stat add: load history exceeded") {
+		t.Error(err)
+	}
+	if got := f.run("list"); f.o.find(old.counterKey) != nil || len(f.o.stopped) != 0 || !strings.Contains(got, "egress rec_pols sum(1) 0 - waiting") || !strings.Contains(got, "ingress rec_pols - 0 - deleted") {
+		t.Error(got)
 	}
 }

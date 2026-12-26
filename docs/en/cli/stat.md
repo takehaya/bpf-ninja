@@ -234,7 +234,7 @@ By default, text tables show the 20 keys with the most calls since counting star
 Each table ranks keys separately at each point, or per function with `--sum-progs`.
 Ties keep numeric key order.
 
-Use `--top N` with `--stat`, `stat` or `stat del`.
+Use `--top N` with `--stat`, `stat`, `stat del` or `stat add --replace`.
 For example, `sudo bpf-ninja stat rec_pols@ingress --top 1` shows the busiest policy (selected columns below).
 
 ```text
@@ -548,8 +548,7 @@ Use separate entry rules to control them individually.
 
 ### Add or delete counters
 
-With several supervisors, specify `--pid` for every change.
-Use the PID in the list, even when the loader runs as a child.
+With several supervisors, every change needs `--pid` with the PID in the list.
 
 ```bash
 sudo bpf-ninja stat --pid 60 add --func 'rec_*@later*' --stat calls
@@ -558,24 +557,18 @@ sudo bpf-ninja stat --pid 60 del 'rec_*@later*'
 
 `inject-run` keeps the requests in order: the `stat` entries of the rules, then `--func`, then every `stat add` and `stat del`.
 A hook without a counter, now or at a later load, is counted as the last request that matches it says, or not at all if that is a `del`.
-A counter that has started keeps its tables until `stat del` stops it and prints its final counts.
+A started counter keeps its tables until `stat del` or `stat add --replace` ends it and prints its final counts.
 
 - A bare `HOOK` means every program, loaded or not.
-- A later request replaces a `waiting` row that it covers, and stderr names that row.
-- An `add` that asks for the same leaves the counter and its totals alone.
-  One that asks for something else is refused whole.
-- To change a counter, run `stat del` and then `stat add` with every `--stat`.
-- Loaded programs count from attachment, and stderr says why one cannot be counted.
-  If none can, `add` exits with status 1 and still counts later loads.
-
-A counter is freed once the command has received its final counts.
-
-- Ctrl-C while the command waits for another one changes nothing.
-- If the counts do not arrive completely, the list shows the counter as `stopped`.
-  It no longer counts or keeps old program versions loaded.
+  A later request replaces the `waiting` rows it covers.
+- An `add` that asks a counter for something else is refused whole.
+  `--skip-existing` counts only hooks that no earlier request matches.
+  `--replace` ends the counters in the way and counts from zero.
+- Loaded programs count from attachment.
+  If none can be counted, `add` exits with status 1 and still counts later loads.
+- If the final counts do not arrive completely, the counter is `stopped`, and `--replace` adds nothing.
   Run `stat del` to print the same counts and free it.
   Until then, `add` refuses that hook.
-- Quitting a pager early loses the rest of the output.
 
 ### Release unused program versions
 

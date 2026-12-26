@@ -1171,6 +1171,8 @@ OPTIONS:
    --stat string [ --stat string ]              count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len())) by arg:site'. Repeat for separate tables with shared filters. Group by a packet field or integer argument. After the key, max_entries N sets the table total across loads (1 to 1000000, default 16384 or 1024 with hist). Each point gets an extra other row. Sites follow each load. No verdicts, pinned sets or capture
    --arg-filter string [ --arg-filter string ]  match a hook argument, e.g. 'site==42' (repeatable)
    --filter string                              match a Kunai packet filter at the hook
+   --skip-existing                              count only hooks that no counter, waiting request, rule entry or deletion covers, instead of refusing a conflict
+   --replace                                    end each matching counter that counts something else, print its final counts as stat del does, and count anew from zero
    --help, -h                                   show help
 
 GLOBAL OPTIONS:
@@ -1240,6 +1242,8 @@ GLOBAL OPTIONS:
 | <code>stat</code> | <code>string</code> | <code></code> | false | true | <code></code> |
 | <code>arg-filter</code> | <code>string</code> | <code></code> | false | true | <code></code> |
 | <code>filter</code> | <code>string</code> | <code></code> | false | false | <code></code> |
+| <code>skip-existing</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
+| <code>replace</code> | <code>bool</code> | <code></code> | false | false | <code></code> |
 | <code>help, h</code> | <code>bool</code> | <code>(not shown in help)</code> | false | false | <code></code> |
 
 ## bpf-ninja stat del

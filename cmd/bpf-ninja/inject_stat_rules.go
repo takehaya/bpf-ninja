@@ -64,7 +64,7 @@ func (o *counterOwner) addInitial(name string, stats, args []string, expr string
 	if err != nil {
 		return err
 	}
-	_, notes, err := o.register(&counterRequest{selector: s, def: def})
+	_, notes, err := o.register(&counterRequest{selector: s, def: def}, false)
 	for _, note := range notes {
 		if o.logf != nil {
 			o.logf("%s", note)

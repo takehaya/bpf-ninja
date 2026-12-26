@@ -245,6 +245,7 @@ var errLoadGone = errors.New("injected program no longer exists")
 // Tests without BPF replace these.
 var (
 	attachCounter = (*counterOwner).attach
+	checkCounter  = (*ownedCounter).check
 	openLoad      = (*injectedLoad).open
 	findHook      = injectedLoad.target
 )
@@ -343,6 +344,20 @@ func (c *ownedCounter) resolve(l injectedLoad, prog *ebpf.Program, name string) 
 		err = fmt.Errorf("%s: %w", gapFilterUnresolved, err)
 	}
 	return t, tf, err
+}
+
+// check finds out without a kernel object whether c could count a loaded hook.
+func (c *ownedCounter) check(w pastHook, budget *program.StatBudget) error {
+	prog, err := openLoad(&w.l)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = prog.Close() }()
+	t, tf, err := c.resolve(w.l, prog, w.key.name)
+	if err != nil {
+		return err
+	}
+	return program.CheckInjectedStat(t, c.stage(w.l.hooks[w.key.name], budget), tf)
 }
 
 func (c *ownedCounter) stage(sites []uint32, budget *program.StatBudget) program.Stage {

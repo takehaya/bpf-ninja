@@ -71,7 +71,7 @@ func checkTop(cmd *cli.Command, allowed bool) error {
 	}
 	switch {
 	case !allowed:
-		return fmt.Errorf("--top needs --stat, stat or stat del")
+		return fmt.Errorf("--top needs --stat, stat, stat del or stat add --replace")
 	case cmd.Bool("json"):
 		return fmt.Errorf("--top cannot be combined with --json")
 	case cmd.Int("top") < 0:

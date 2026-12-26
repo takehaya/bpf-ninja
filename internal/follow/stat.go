@@ -34,16 +34,27 @@ type StatRequest struct {
 	MoreStats []string `json:"more_stats,omitempty"`
 	Args      []string `json:"args,omitempty"`
 	Filter    string   `json:"filter,omitempty"`
+	// What add does about hooks that are counted otherwise. By default it is
+	// refused.
+	SkipExisting bool `json:"skip_existing,omitempty"`
+	Replace      bool `json:"replace,omitempty"`
 
 	// Stream is negotiated in the handshake. Only the server sets Output.
 	Stream bool      `json:"stream,omitempty"`
 	Output io.Writer `json:"-"`
-	// Final is installed by the server for a deletion only. It returns nil
-	// once the client has received the complete final counts.
+	// Final is installed by the server if EndsCounters. It returns nil once
+	// the client has received the complete final counts.
 	Final func(StatReply) error `json:"-"`
 	// Alive is installed by the server. It fails if the client has gone.
 	Alive func() error `json:"-"`
 }
+
+// EndsCounters reports whether the request can stop counters. Their final
+// counts then arrive as a snapshot that the client confirms.
+func (r StatRequest) EndsCounters() bool { return r.Op == "del" || r.Op == "add" && r.Replace }
+
+// Prints reports whether the reply can have counts.
+func (r StatRequest) Prints() bool { return r.Op == "read" || r.EndsCounters() }
 
 // StatReply keeps the requesting terminal's output off the loader's streams.
 type StatReply struct {
@@ -111,7 +122,7 @@ func (s *Server) serveStat(w *wire, hello message) {
 	if req.Stream {
 		req.Output = f
 	}
-	if req.Op == "del" {
+	if req.EndsCounters() {
 		req.Final = f.finalSnapshot
 	}
 	reply, err := s.opts.Stat(req)
@@ -142,18 +153,18 @@ func decodeRequest(line []byte) (StatRequest, bool) {
 		switch key {
 		case "op", "json", "func", "prog_id":
 		case "top":
-			if req.Top == nil || *req.Top < 0 || req.JSON || req.Op != "read" && req.Op != "del" {
+			if req.Top == nil || *req.Top < 0 || req.JSON || !req.Prints() {
 				return StatRequest{}, false
 			}
 		case "stream":
-			if req.Op != "read" && req.Op != "del" {
+			if !req.Prints() {
 				return StatRequest{}, false
 			}
 		case "hooks":
 			if req.Op != "reattach" {
 				return StatRequest{}, false
 			}
-		case "stat", "more_stats", "filter", "args":
+		case "stat", "more_stats", "filter", "args", "skip_existing", "replace":
 			if req.Op != "add" {
 				return StatRequest{}, false
 			}
@@ -316,7 +327,7 @@ func (o Options) sendStat(w *wire, req StatRequest, timeout time.Duration, strea
 	}
 	// Check the actual wire size before writing. Otherwise an oversized
 	// request may see only a broken pipe when the server stops scanning.
-	req.Stream = stream && o.StatOutput != nil && (req.Op == "read" || req.Op == "del")
+	req.Stream = stream && o.StatOutput != nil && req.Prints()
 	line, err := json.Marshal(req)
 	if err != nil {
 		return StatReply{}, err
@@ -331,37 +342,43 @@ func (o Options) sendStat(w *wire, req StatRequest, timeout time.Duration, strea
 	// handshake scanner cannot have buffered any of it.
 	dec := json.NewDecoder(conn)
 	reply, err := o.receiveStat(conn, dec, req.Stream, timeout)
-	if err == nil && reply.Error == "" && reply.Snapshot != (req.Op == "del") {
+	// An add with replace can find nothing to end.
+	if err == nil && reply.Error == "" && (reply.Snapshot && !req.EndsCounters() || !reply.Snapshot && req.Op == "del") {
 		err = errors.New("unexpected end of the reply")
 	}
 	switch {
-	case err != nil && req.Op == "del":
+	case err != nil && req.EndsCounters():
 		return StatReply{}, fmt.Errorf("no final counts received: %w; nothing was freed, see \"bpf-ninja stat\"", err)
 	case err != nil:
 		return StatReply{}, err
 	case reply.Error != "":
 		return reply, errors.New(reply.Error)
 	case reply.Snapshot:
-		reply.Diagnostic += o.confirm(w, dec, timeout)
+		last, err := o.confirm(w, dec, timeout)
+		reply.Diagnostic += last.Diagnostic
+		switch {
+		case err != nil && req.Op == "del":
+			reply.Diagnostic += fmt.Sprintf("stat: the final counts are complete, but the supervisor did not confirm the deletion, see \"bpf-ninja stat\": %v\n", err)
+		case err != nil:
+			// The counts are still printed, before this error.
+			reply.Error = fmt.Sprintf("the final counts are complete, but the new counter is not confirmed, see \"bpf-ninja stat\": %v", err)
+		}
 	}
 	return reply, nil
 }
 
-// confirm lets the supervisor free a deleted counter. This process now holds
+// confirm lets the supervisor free the ended counters. This process now holds
 // the complete final counts. Printing them can take long or fail without
 // holding up the supervisor.
-func (o Options) confirm(w *wire, dec *json.Decoder, timeout time.Duration) (warning string) {
-	err := w.send(message{Type: typeReceived}, timeout)
-	if err == nil {
-		var reply StatReply
-		if reply, err = o.receiveStat(w.conn, dec, false, timeout); err == nil && reply.Error != "" {
-			err = errors.New(reply.Error)
-		}
+func (o Options) confirm(w *wire, dec *json.Decoder, timeout time.Duration) (StatReply, error) {
+	if err := w.send(message{Type: typeReceived}, timeout); err != nil {
+		return StatReply{}, err
 	}
-	if err != nil {
-		return fmt.Sprintf("stat: the final counts are complete, but the supervisor did not confirm the deletion, see \"bpf-ninja stat\": %v\n", err)
+	reply, err := o.receiveStat(w.conn, dec, false, timeout)
+	if err == nil && reply.Error != "" {
+		err = errors.New(reply.Error)
 	}
-	return ""
+	return reply, err
 }
 
 // The timeout limits stalls, not the total duration of a progressing reply.
@@ -441,7 +458,7 @@ func (o Options) StatCommand(pid int, req StatRequest) (StatReply, error) {
 		wg.Go(func() {
 			defer func() { _ = p.conn.Close() }()
 			client := o
-			if o.StatOutput != nil && !ambiguous && (req.Op == "read" || req.Op == "del") {
+			if o.StatOutput != nil && !ambiguous && req.Prints() {
 				// Receive into a file. A slow terminal must neither hold the
 				// supervisor's command queue nor block the other readers.
 				p.spool, p.err = os.CreateTemp("", "bpf-ninja-stat-*")
@@ -490,6 +507,9 @@ func (o Options) combine(peers []*supervisor, ambiguous bool, selector string) (
 			result.Output += p.reply.Output
 			result.Diagnostic += p.reply.Diagnostic
 			result.Links = append(result.Links, p.reply.Links...)
+			if p.reply.Error != "" {
+				errs = errors.Join(errs, fmt.Errorf("%s: %s", p.label(), p.reply.Error))
+			}
 		}
 	}
 	if !matched && errs == nil && misses.Len() > 0 {

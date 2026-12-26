@@ -30,7 +30,10 @@ func newStatCommand() *cli.Command {
 			&cli.BoolFlag{Name: "json", Usage: "print results as JSON Lines"},
 		},
 		Commands: []*cli.Command{
-			{Name: "add", Usage: "count matching injected hooks on current and future loads", Flags: counterFlags(), DisableSliceFlagSeparator: true, Action: counterAction(addStatCommand)},
+			{Name: "add", Usage: "count matching injected hooks on current and future loads", Flags: append(counterFlags(),
+				&cli.BoolFlag{Name: "skip-existing", Usage: "count only hooks that no counter, waiting request, rule entry or deletion covers, instead of refusing a conflict"},
+				&cli.BoolFlag{Name: "replace", Usage: "end each matching counter that counts something else, print its final counts as stat del does, and count anew from zero"},
+			), DisableSliceFlagSeparator: true, Action: counterAction(addStatCommand)},
 			{Name: "del", Usage: "print final counts and remove matching counters, including waiting requests", ArgsUsage: "HOOK[@PROGRAM]", Action: counterAction(delStatCommand)},
 			{Name: "reattach", Usage: "release unused program versions and resume counting the rest without resetting totals", ArgsUsage: "[HOOK[@PROGRAM]...]", Action: counterAction(func(_ context.Context, cmd *cli.Command) error {
 				return sendStatCommand(cmd, follow.StatRequest{Op: "reattach", Hooks: cmd.Args().Slice(), JSON: cmd.Bool("json")})
@@ -95,7 +98,7 @@ func findFlag(cmd *cli.Command, name string) cli.Flag {
 }
 
 func sendStatCommand(cmd *cli.Command, req follow.StatRequest) error {
-	if err := checkTop(cmd, req.Op == "read" || req.Op == "del"); err != nil {
+	if err := checkTop(cmd, req.Prints()); err != nil {
 		return err
 	}
 	if cmd.IsSet("top") {
@@ -128,10 +131,16 @@ func sendStatCommand(cmd *cli.Command, req follow.StatRequest) error {
 
 func addStatCommand(_ context.Context, cmd *cli.Command) error {
 	stats, names := cmd.StringSlice("stat"), cmd.StringSlice("func")
-	if cmd.Args().Len() != 0 || len(names) != 1 || len(stats) == 0 || cmd.Bool("json") {
-		return errors.New("stat add needs one --func HOOK and at least one --stat, without --json or positional arguments")
+	skip, replace := cmd.Bool("skip-existing"), cmd.Bool("replace")
+	switch {
+	case cmd.Args().Len() != 0 || len(names) != 1 || len(stats) == 0:
+		return errors.New("stat add needs one --func HOOK and at least one --stat, without positional arguments")
+	case skip && replace:
+		return errors.New("--skip-existing cannot be combined with --replace")
+	case cmd.Bool("json") && !replace:
+		return errors.New("--json with stat add needs --replace, which prints final counts")
 	}
-	return sendStatCommand(cmd, follow.StatRequest{Op: "add", Func: names[0], Stat: stats[0], MoreStats: stats[1:], Args: cmd.StringSlice("arg-filter"), Filter: cmd.String("filter")})
+	return sendStatCommand(cmd, follow.StatRequest{Op: "add", Func: names[0], Stat: stats[0], MoreStats: stats[1:], Args: cmd.StringSlice("arg-filter"), Filter: cmd.String("filter"), SkipExisting: skip, Replace: replace, JSON: cmd.Bool("json")})
 }
 
 func delStatCommand(_ context.Context, cmd *cli.Command) error {

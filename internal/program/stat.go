@@ -152,21 +152,10 @@ func (e *StatExtreme) observe(v uint64) {
 // stage's filter and sum lengths, packet expressions or arguments. Target i counts in
 // slot i. Following site keys requires the site list of each injected load.
 func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilters, useDSL bool, sets []*setmap.Set, following bool) (*Probe, error) {
-	stages, _, err := checkCaptureShape(targets, []Stage{stage}, filters, nil)
+	probe, needsScratch, err := planStat(targets, stage, filters, useDSL, sets)
 	if err != nil {
 		return nil, err
 	}
-	progType := targets[0].EffectiveHookType()
-	h, err := sharedTargetHook(targets, progType)
-	if err != nil {
-		return nil, err
-	}
-	comp, isFexit, needsScratch, err := compileStages(stages, useDSL, progType, sets)
-	if err != nil {
-		return nil, err
-	}
-	probe := &Probe{IsFexit: isFexit, Warnings: comp[0].out.Warnings}
-	probe.plan = &attachPlan{hook: h, stages: stages, comp: comp, slots: len(targets)}
 	if err := probe.createStatMaps(targets, filters, following, needsScratch); err != nil {
 		_ = probe.Close()
 		return nil, err
@@ -180,6 +169,41 @@ func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilte
 		return nil, err
 	}
 	return probe, nil
+}
+
+// CheckInjectedStat reports what would stop LoadStat before it creates the
+// first map: the filter, the columns, the key and the memory. It reserves the
+// memory in the stage's budget, so pass a copy of the shared one.
+func CheckInjectedStat(t attach.Target, stage Stage, tf filter.TargetFilters) error {
+	targets, filters := []attach.Target{t}, []filter.TargetFilters{tf}
+	probe, needsScratch, err := planStat(targets, stage, filters, true, nil)
+	if err != nil {
+		return err
+	}
+	probe.plan.checkOnly = true
+	if err = probe.createStatMaps(targets, filters, true, needsScratch); err != nil && probe.plan.stat != nil {
+		probe.plan.stat.keepBudget(0, 0)
+	}
+	return err
+}
+
+func planStat(targets []attach.Target, stage Stage, filters []filter.TargetFilters, useDSL bool, sets []*setmap.Set) (*Probe, bool, error) {
+	stages, _, err := checkCaptureShape(targets, []Stage{stage}, filters, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	progType := targets[0].EffectiveHookType()
+	h, err := sharedTargetHook(targets, progType)
+	if err != nil {
+		return nil, false, err
+	}
+	comp, isFexit, needsScratch, err := compileStages(stages, useDSL, progType, sets)
+	if err != nil {
+		return nil, false, err
+	}
+	probe := &Probe{IsFexit: isFexit, Warnings: comp[0].out.Warnings}
+	probe.plan = &attachPlan{hook: h, stages: stages, comp: comp, slots: len(targets)}
+	return probe, needsScratch, nil
 }
 
 func (st *statTable) targetArgs(all map[int]filter.StatArg) map[int]filter.StatArg {
@@ -272,6 +296,9 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 			return fmt.Errorf("argument sum index %d outside %d columns", i, col)
 		}
 	}
+	if plan.checkOnly {
+		return p.createStatShared(slots, needsScratch)
+	}
 	if err := p.createKeyState(); err != nil {
 		return err
 	}
@@ -301,7 +328,7 @@ func (p *Probe) createStatTable(st *statTable, number, slots int) error {
 		estimate.MaxEntries = uint32(p.plan.slots)
 	}
 	size, err := p.checkStatMemory(&estimate)
-	if err != nil {
+	if err != nil || p.plan.checkOnly {
 		return err
 	}
 	if st.table, err = p.newStatMap(spec); err != nil {
@@ -347,13 +374,16 @@ func (st *statTable) initSlot(slot int) error {
 func (p *Probe) createStatShared(slots int, needsScratch bool) error {
 	plan, st := p.plan, p.plan.stat
 	var err error
-	if !st.packetFree {
-		aux := &ebpf.MapSpec{Name: "ninja_table_aux", Type: ebpf.PerCPUArray, KeySize: 4, ValueSize: 8, MaxEntries: uint32(slots)}
-		if st.budget != nil {
-			if _, err = p.checkStatMemory(aux); err != nil {
-				return err
-			}
+	aux := &ebpf.MapSpec{Name: "ninja_table_aux", Type: ebpf.PerCPUArray, KeySize: 4, ValueSize: 8, MaxEntries: uint32(slots)}
+	if !st.packetFree && st.budget != nil {
+		if _, err = p.checkStatMemory(aux); err != nil {
+			return err
 		}
+	}
+	if plan.checkOnly {
+		return nil
+	}
+	if !st.packetFree {
 		if st.aux, err = p.newStatMap(aux); err != nil {
 			return err
 		}

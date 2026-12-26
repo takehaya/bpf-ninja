@@ -65,6 +65,8 @@ func TestStatSocket(t *testing.T) {
 		`{"op":"add","stat":"calls","more_stats":[],"more_stats":[]}`,
 		`{"op":"add","stat":"bytes","more_stats":[{"op":"del"}]}`,
 		`{"op":"add","stat":"calls","write":"x"}`, `{"op":"read","more_stats":[]}`,
+		`{"op":"del","replace":true}`, `{"op":"read","skip_existing":true}`, `{"op":"add","replace":"yes"}`,
+		`{"op":"add","skip_existing":true,"top":1}`,
 	} {
 		w := rawPeer(t, opts, message{Type: typeStat, Version: Version, StatVersion: statVersion})
 		if _, err := w.receive(time.Second); err != nil {
@@ -458,5 +460,41 @@ func TestStatUnconfirmedDeletion(t *testing.T) {
 	out.Reset()
 	if _, err = opts.StatCommand(0, StatRequest{Op: "del", Func: "before"}); err == nil || !strings.Contains(err.Error(), "reading failed") || out.Len() != 0 {
 		t.Errorf("before the snapshot: %q %v", out.String(), err)
+	}
+}
+
+// An add that ends counters delivers their final counts like a deletion, and
+// says afterwards what became of the new counter.
+func TestStatReplacement(t *testing.T) {
+	opts := testOptions(t)
+	var out strings.Builder
+	opts.StatOutput = &out
+	opts.Stat = func(req StatRequest) (StatReply, error) {
+		last := StatReply{Diagnostic: "added\n"}
+		if req.Final == nil || req.Func == "none" {
+			return last, nil
+		}
+		if _, err := req.Output.Write([]byte("rows\n")); err != nil {
+			return StatReply{}, err
+		}
+		if err := req.Final(StatReply{Diagnostic: "status\n"}); err != nil || req.Func == "ended" {
+			return last, err
+		}
+		return StatReply{}, errors.New("not attached")
+	}
+	listen(t, opts)
+	for _, tc := range []struct{ name, output, diagnostic, err string }{
+		{"none", "", "added\n", ""},
+		{"ended", "rows\n", "status\nadded\n", ""},
+		{"lost", "rows\n", "status\n", `the final counts are complete, but the new counter is not confirmed, see "bpf-ninja stat": not attached`},
+	} {
+		out.Reset()
+		reply, err := opts.StatCommand(0, StatRequest{Op: "add", Func: tc.name, Replace: true})
+		if out.String() != tc.output || reply.Diagnostic != tc.diagnostic || (err == nil) != (tc.err == "") || err != nil && !strings.HasSuffix(err.Error(), tc.err) {
+			t.Errorf("%s: %q %+v %v", tc.name, out.String(), reply, err)
+		}
+	}
+	if reply, err := opts.StatCommand(0, StatRequest{Op: "add", Func: "ended"}); err != nil || reply.Diagnostic != "added\n" {
+		t.Errorf("plain add got a snapshot: %+v %v", reply, err)
 	}
 }

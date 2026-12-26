@@ -507,11 +507,20 @@ func TestBpfInjectedStatRefund(t *testing.T) {
 	first, later := statTagTarget(t, "first"), statTagTarget(t, "later")
 	var budget StatBudget
 	stage := Stage{Expr: "eth", InjectedStat: true, StatBudget: &budget, Stats: []StatSpec{{Columns: []string{"bytes"}}, {}}}
+	check := budget.Without(nil)
+	stage.StatBudget = check
+	if err := CheckInjectedStat(first, stage, filter.TargetFilters{}); err != nil {
+		t.Fatal(err)
+	}
+	stage.StatBudget = &budget
 	p, err := LoadStat([]attach.Target{first}, stage, []filter.TargetFilters{{}}, true, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = p.Close() }()
+	if check.mapBytes != budget.mapBytes || check.readBytes != budget.readBytes || check.mapBytes == 0 {
+		t.Errorf("checked for %d+%d bytes, used %d+%d", check.mapBytes, check.readBytes, budget.mapBytes, budget.readBytes)
+	}
 	rows := func() int {
 		n := 0
 		for _, st := range p.plan.stat.tables {

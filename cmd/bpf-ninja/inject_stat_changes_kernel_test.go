@@ -418,3 +418,78 @@ func TestBpfStatDelUnconfirmed(t *testing.T) {
 		t.Error(rows)
 	}
 }
+
+func TestBpfStatReplace(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	o := new(counterOwner)
+	var opts syscallhook.Options
+	stop, err := startInjectionServer(&opts, o, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	p, id, _ := loadLookupGeneration(t, 1, "rec", inject.LookupAny)
+	opts.OnInject(counterInjection(t, p, id, "rec_pols", "rec_pols_miss"))
+	statCLI(t, "add", "--func", "rec_pols", "--stat", "bytes")
+	sendPolicies(t, p, 1, 2)
+	refused := func(want string, args ...string) {
+		t.Helper()
+		var out strings.Builder
+		cmd := newRootCommand()
+		cmd.Writer = &out
+		err := cmd.Run(t.Context(), append([]string{"bpf-ninja", "stat", "add", "--func", "rec_*"}, args...))
+		if err == nil || !strings.Contains(err.Error(), want) || out.Len() != 0 {
+			t.Fatalf("%v: want %q, got %v, %s", args, want, err, out.String())
+		}
+		sendPolicies(t, p, 3)
+	}
+	refused(`rec_pols already counts "bytes"`, "--stat", "calls")
+	refused("bytes of counter values", "--replace", "--stat", "hist(pkt_len()) by arg:key->policy_index max_entries 1000000")
+	refused("filter_unresolved", "--replace", "--stat", "sum(arg:nothing)")
+	refused("nothing replaced: rec_pols cannot count", "--replace", "--stat", "calls", "--filter", "eth", "--arg-filter", "nothing==1")
+
+	// The counter went on through every refusal. Its last counts come first.
+	final := statCLI(t, "add", "--func", "rec_*", "--stat", "calls", "--replace", "--json")
+	if strings.Count(final, `"type":"stat"`) != 1 || !strings.Contains(final, `"calls":{"total":6}`) || !strings.Contains(final, `"total":384`) || !strings.Contains(final, `"status":"complete"`) {
+		t.Fatal(final)
+	}
+	sendPolicies(t, p, 1, 4)
+	read := func() string { return strings.Join(strings.Fields(statCLI(t)), " ") }
+	if got := read(); !strings.Contains(got, "rec_pols calls 1 1 counting") || !strings.Contains(got, "rec_pols_miss calls 1 1 counting") {
+		t.Fatal(got)
+	}
+	if n := tracingLinksForProgram(t, id); n != 2 {
+		t.Fatalf("%d links", n)
+	}
+
+	// The client leaves before it has the counts.
+	conn, in := rawStat(t, "@"+follow.DefaultNamespace+"/0", `{"op":"add","func":"rec_pols","stat":"bytes","replace":true}`)
+	var first follow.StatReply
+	for !first.Snapshot {
+		if err := in.Decode(&first); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = conn.Close()
+	statCLI(t, "add", "--func", "rec_pols_miss", "--stat", "bytes", "--skip-existing")
+	if got := read(); !strings.Contains(got, "rec_pols calls 0 1 stopped") || !strings.Contains(got, "rec_pols_miss calls 1 1 counting") {
+		t.Fatal(got)
+	}
+	if n := tracingLinksForProgram(t, id); n != 1 {
+		t.Fatalf("%d links beside a stopped counter", n)
+	}
+	if second := statCLI(t, "del", "rec_pols"); strings.Join(strings.Fields(second), " ") != rowsOf(first) {
+		t.Errorf("first\n%s\nsecond\n%s", first.Output, second)
+	}
+	other, otherID, _ := loadLookupGeneration(t, 1, "rec", inject.LookupAny)
+	opts.OnInject(counterInjection(t, other, otherID, "rec_pols", "rec_pols_miss"))
+	if n := tracingLinksForProgram(t, otherID); n != 1 {
+		t.Errorf("%d links on a later load, want only rec_pols_miss", n)
+	}
+	statCLI(t, "add", "--func", "rec_pols", "--stat", "bytes")
+	sendPolicies(t, p, 1)
+	sendPolicies(t, other, 1, 2)
+	if got := read(); !strings.Contains(got, "rec_pols bytes 2 3 counting") {
+		t.Fatal(got)
+	}
+}

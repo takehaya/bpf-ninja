@@ -82,13 +82,13 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	if o.stopping.Load() {
 		return follow.StatReply{}, errors.New("inject-run is stopping")
 	}
-	if req.Top != nil && (*req.Top < 0 || req.JSON || req.Op != "read" && req.Op != "del") {
+	if req.Top != nil && (*req.Top < 0 || req.JSON || !req.Prints()) {
 		return follow.StatReply{}, errors.New("invalid top value for stat request")
 	}
 	if req.Op != "reattach" && req.Hooks != nil {
 		return follow.StatReply{}, errors.New("only stat reattach accepts hooks")
 	}
-	definition := req.Stat != "" || req.MoreStats != nil || len(req.Args) > 0 || req.Filter != ""
+	definition := req.Stat != "" || req.MoreStats != nil || len(req.Args) > 0 || req.Filter != "" || req.SkipExisting || req.Replace
 	if req.Op == "links" && req.ProgID != 0 && !req.JSON && req.Func == "" && !definition {
 		o.linksMu.Lock()
 		defer o.linksMu.Unlock()
@@ -135,12 +135,12 @@ func (o *counterOwner) dispatch(req follow.StatRequest, definition bool) (follow
 		return o.reattach(req)
 	case req.Op == "read" && !definition:
 		return o.snapshot(req)
-	case req.Op == "add" && !req.JSON:
+	case req.Op == "add" && (req.Replace && !req.SkipExisting && req.Final != nil || !req.Replace && !req.JSON):
 		c, err := newCounter(req.Func, append([]string{req.Stat}, req.MoreStats...), req.Args, req.Filter)
 		if err != nil {
 			return follow.StatReply{}, err
 		}
-		return o.add(c)
+		return o.add(req, c)
 	case req.Op == "del" && !definition && req.Func != "" && req.Final != nil:
 		return follow.StatReply{}, o.del(req)
 	default:
@@ -212,15 +212,17 @@ func (o *counterOwner) start(key counterKey, def *ownedCounter) {
 // register puts r in the list and starts a counter at each loaded hook it
 // decides for. The caller holds mu and attaches the counters. A load that
 // comes meanwhile either is in the history or finds r in the list.
-func (o *counterOwner) register(r *counterRequest) ([]pastHook, []string, error) {
+func (o *counterOwner) register(r *counterRequest, skip bool) ([]pastHook, []string, error) {
 	if o.redundant(r) {
 		return nil, nil, nil
 	}
 	notes := o.effects(r)
-	if err := conflictError(o.conflicts(r)); err != nil {
+	if skip {
+		notes = o.keeps(r)
+	} else if err := conflictError(o.conflicts(r)); err != nil {
 		return nil, nil, err
 	}
-	list, work, err := o.plan(r)
+	list, work, err := o.plan(r, skip, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -238,16 +240,22 @@ var errNoneCounted = errors.New("none of the loaded programs is counted, the cou
 
 // The counter also covers later loads, so it stays registered even if every
 // attach fails. Only then is the request an error.
-func (o *counterOwner) add(def *ownedCounter) (follow.StatReply, error) {
+func (o *counterOwner) add(req follow.StatRequest, def *ownedCounter) (follow.StatReply, error) {
 	s, err := parseSelector(def.name)
 	if err != nil {
 		return follow.StatReply{}, err
 	}
 	r := &counterRequest{selector: s, def: def}
 	o.forgetGone(s)
-	o.mu.Lock()
-	work, notes, err := o.register(r)
-	o.mu.Unlock()
+	var work []pastHook
+	var notes []string
+	if req.Replace {
+		work, notes, err = o.replace(req, r)
+	} else {
+		o.mu.Lock()
+		work, notes, err = o.register(r, req.SkipExisting)
+		o.mu.Unlock()
+	}
 	if err != nil {
 		return follow.StatReply{}, err
 	}
@@ -285,18 +293,21 @@ func (o *counterOwner) outcome(r *counterRequest) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	listed := slices.Contains(o.requests, r)
+	same := !listed && o.redundant(r)
 	exists := slices.ContainsFunc(o.counters, func(c *ownedCounter) bool { return r.selector.matches(c.counterKey) })
 	switch {
 	case listed && o.origins()[r]:
 		return ""
-	case listed || !exists:
+	case listed || same && !exists:
 		return "stat: waiting for hook " + r.selector.label()
-	default:
+	case same:
 		return fmt.Sprintf("stat: nothing new, every hook that matches %s already counts this", r.selector.label())
+	default:
+		return fmt.Sprintf("stat: nothing added, every hook that matches %s is already decided", r.selector.label())
 	}
 }
 
-// addLoaded attaches the counters that register started. Loads can
+// addLoaded attaches the counters that register or restore started. Loads can
 // attach in between. A program that is gone gets no point, and a counter
 // without any goes too.
 func (o *counterOwner) addLoaded(work []pastHook) ([]*ownedPoint, error) {
@@ -333,7 +344,7 @@ func (o *counterOwner) addPoint(w pastHook) (*ownedPoint, error) {
 		return nil, nil
 	}
 	p.load = l.identity()
-	p.existing = true
+	p.existing = !w.late
 	err := attachCounter(o, c, p, l)
 	if errors.Is(err, errLoadGone) {
 		o.forget(l.id)
@@ -343,6 +354,9 @@ func (o *counterOwner) addPoint(w pastHook) (*ownedPoint, error) {
 	}
 	if err != nil {
 		p.skip(err)
+	}
+	if w.late {
+		p.gaps, p.gapMs = 1, uint64((bootNow()-l.seen+time.Millisecond-1)/time.Millisecond)
 	}
 	return p, nil
 }

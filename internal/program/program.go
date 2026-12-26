@@ -682,7 +682,9 @@ type attachPlan struct {
 	slots, maxFields int
 	records          []*record.Layout
 	// stat is the counter maps shared by the observers of a --stat run.
-	stat *statRun
+	// checkOnly plans and charges them without creating any.
+	stat      *statRun
+	checkOnly bool
 }
 
 // targetSite is what the observers of one target are built from beside the

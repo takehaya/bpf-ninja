@@ -108,7 +108,8 @@ func TestInjectStatRequests(t *testing.T) {
 		{Op: "add", Func: "x", Stat: "calls", ProgID: 3}, {Op: "add", Func: "x", Stat: "calls", JSON: true},
 		{Op: "add", Func: "x", Stat: "bogus"}, {Op: "add", Func: "not a hook", Stat: "calls"},
 		{Op: "add", Func: "x", Stat: "calls", Filter: "eth["}, {Op: "add", Func: "x", Stat: "calls", Args: []string{"@map"}},
-		{Op: "del", Func: "x", Stat: "calls"}, {Op: "del"},
+		{Op: "del", Func: "x", Stat: "calls"}, {Op: "del"}, {Op: "del", Func: "x", Replace: true, Final: gotFinal},
+		{Op: "add", Func: "x", Stat: "calls", Replace: true}, {Op: "add", Func: "x", Stat: "calls", SkipExisting: true, Replace: true, Final: gotFinal},
 	} {
 		if _, err := o.request(bad); err == nil || len(o.counters) != 0 {
 			t.Fatalf("accepted %+v", bad)
@@ -146,6 +147,8 @@ func TestInjectStatRequests(t *testing.T) {
 		t.Fatal("registered during shutdown")
 	}
 }
+
+func gotFinal(follow.StatReply) error { return nil }
 
 func statServer(t *testing.T, o *counterOwner) (*follow.Server, follow.Options) {
 	t.Helper()
