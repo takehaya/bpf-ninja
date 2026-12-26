@@ -50,7 +50,7 @@ func TestStatSocket(t *testing.T) {
 	if _, err := opts.StatCommand(os.Getpid()+1, StatRequest{Op: "read"}); err == nil {
 		t.Fatal("wrong pid")
 	}
-	for _, line := range []string{`{"op":"read","bogus":1}`, `{"op":"read"}{}`, strings.Repeat(" ", 65536) + `{"op":"read"}`} {
+	for _, line := range []string{`{"op":"read","bogus":1}`, `{"op":"add","op":"read"}`, `{"Op":"read"}`, `{"op":"read","args":null}`, `{"op":"read"}{}`, strings.Repeat(" ", 65536) + `{"op":"read"}`} {
 		w := rawPeer(t, opts, message{Type: typeStat, Version: Version})
 		if _, err := w.receive(time.Second); err != nil {
 			t.Fatal(err)
@@ -97,5 +97,19 @@ func TestStatServerShutdown(t *testing.T) {
 	close(release)
 	if err := <-closed; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStatServerRejectsWrongUser(t *testing.T) {
+	opts := testOptions(t)
+	opts.PeerUID++
+	opts.Stat = func(StatRequest) (StatReply, error) {
+		t.Error("unauthorized stat request reached handler")
+		return StatReply{}, nil
+	}
+	listen(t, opts)
+	opts.PeerUID--
+	if _, err := opts.StatCommand(0, StatRequest{Op: "add", Func: "hook", Stat: "calls"}); err == nil {
+		t.Fatal("server accepted another user")
 	}
 }

@@ -50,8 +50,18 @@ func TestBpfInjectStat(t *testing.T) {
 	stop = sync.OnceFunc(stop)
 	defer stop()
 	gen1, id1, drop1 := loadFollowGeneration(t, 1)
+	load1 := counterInjection(t, gen1, id1, "rec_pols")
+	var plain syscallhook.Options
+	end, err := startInjectionServer(&plain, nil, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
-	opts.OnInject(counterInjection(t, gen1, id1, "rec_pols"))
+	plain.OnInject(load1)
+	t.Logf("hold without a counter: %s", time.Since(start))
+	end()
+	start = time.Now()
+	opts.OnInject(load1)
 	t.Logf("first load hold with one counter: %s", time.Since(start))
 	sendPolicies(t, gen1, 1, 2, 3)
 	drop1()
@@ -64,8 +74,9 @@ func TestBpfInjectStat(t *testing.T) {
 	sendPolicies(t, old, 3)
 	_ = old.Close()
 	gen2, id2, _ := loadFollowGeneration(t, 2)
+	load2 := counterInjection(t, gen2, id2, "rec_pols")
 	start = time.Now()
-	opts.OnInject(counterInjection(t, gen2, id2, "rec_pols"))
+	opts.OnInject(load2)
 	t.Logf("reload hold with one counter: %s", time.Since(start))
 	sendPolicies(t, gen2, 2, 1, 2, 3, 3)
 	var wg sync.WaitGroup

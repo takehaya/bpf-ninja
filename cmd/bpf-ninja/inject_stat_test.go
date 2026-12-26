@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +21,7 @@ func TestInjectStatFlags(t *testing.T) {
 		args []string
 		want int
 	}{
-		{nil, 0}, {[]string{"--func", "hook"}, -1}, {[]string{"--stat", "calls"}, -1},
+		{nil, 0}, {[]string{"--stat", "calls", "--func", "hook", "--mode", "exit"}, -1}, {[]string{"--func", "hook"}, -1}, {[]string{"--stat", "calls"}, -1},
 		{[]string{"--stat", "calls", "--func", "x", "--func", "y", "--func", "x"}, 2},
 		{[]string{"--stat", "(bytes, sum(arg:site))", "--func", "x", "--filter", "eth/ipv4", "--arg-filter", "site!=1"}, 1},
 		{[]string{"--stat", "calls", "--stat", "bytes", "--func", "hook"}, -1},
@@ -81,5 +83,96 @@ func TestInjectStatHoldBound(t *testing.T) {
 	<-returned
 	if err := o.close(); err != nil || len(c.points) != 1 || c.points[0].gapMs < 1000 {
 		t.Fatalf("late worker: %v %+v", err, c.points)
+	}
+}
+
+func TestInjectStatRequests(t *testing.T) {
+	o := new(counterOwner)
+	for _, bad := range []follow.StatRequest{
+		{}, {Op: "read", Func: "rec"}, {Op: "read", ProgID: 2}, {Op: "links"}, {Op: "links", ProgID: 3, Stat: "calls"},
+		{Op: "add", Func: "x", Stat: "calls", ProgID: 3}, {Op: "add", Func: "x", Stat: "calls", JSON: true},
+		{Op: "add", Func: "x", Stat: "bogus"}, {Op: "add", Func: "not a hook", Stat: "calls"},
+		{Op: "add", Func: "x", Stat: "calls", Filter: "eth["}, {Op: "add", Func: "x", Stat: "calls", Args: []string{"@map"}},
+		{Op: "del", Func: "x", Stat: "calls"}, {Op: "del"},
+	} {
+		if _, err := o.request(bad); err == nil || len(o.counters) != 0 {
+			t.Fatalf("accepted %+v", bad)
+		}
+	}
+	add := follow.StatRequest{Op: "add", Func: "hook", Stat: "calls"}
+	for range 2 {
+		if _, err := o.request(add); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(o.counters) != 1 {
+		t.Fatal("duplicate counter")
+	}
+	for _, conflict := range []follow.StatRequest{
+		{Op: "add", Func: "hook", Stat: "bytes"},
+		{Op: "add", Func: "hook", Stat: "calls", Args: []string{"site==7"}},
+		{Op: "add", Func: "hook", Stat: "calls", Filter: "eth"},
+	} {
+		if _, err := o.request(conflict); err == nil {
+			t.Fatalf("accepted %+v", conflict)
+		}
+	}
+	del := follow.StatRequest{Op: "del", Func: "hook", Final: func(follow.StatReply) error { return context.Canceled }}
+	if _, err := o.request(del); err == nil || len(o.counters) != 0 {
+		t.Fatal("print failure did not finish removal")
+	}
+	if _, err := o.request(del); err == nil || !strings.Contains(err.Error(), "no counter") {
+		t.Fatalf("del twice: %v", err)
+	}
+	o.stopping.Store(true)
+	if _, err := o.request(add); err == nil || len(o.counters) != 0 {
+		t.Fatal("registered during shutdown")
+	}
+}
+
+func TestInjectStatShutdownDuringPrint(t *testing.T) {
+	c, err := newCounter("hook", "calls", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &counterOwner{counters: []*ownedCounter{c}}
+	opts := follow.Options{Namespace: fmt.Sprintf("test/inject-stop/%d", os.Getpid()), PeerUID: uint32(os.Getuid()), Stat: o.request}
+	server, err := follow.Listen(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	opts.PrintFinal = func(follow.StatReply) error { close(started); <-release; return nil }
+	done := make(chan error, 1)
+	go func() { _, err := opts.StatCommand(0, follow.StatRequest{Op: "del", Func: "hook"}); done <- err }()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("no snapshot: %v", err)
+	}
+	o.stopping.Store(true)
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("client reported a successful deletion during shutdown")
+	}
+	if len(o.counters) != 0 {
+		t.Fatal("counter still registered")
+	}
+}
+
+func TestInjectStatUnknownBeforeAdd(t *testing.T) {
+	o := new(counterOwner)
+	o.onInject(nil)(syscallhook.Injection{Hooks: []inject.LookupHook{{Name: "h"}}})
+	for _, name := range []string{"h", "other"} {
+		if _, err := o.request(follow.StatRequest{Op: "add", Func: name, Stat: "calls"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	if err != nil || strings.Count(reply.Output, `"state":"skipped"`) != 1 || !strings.Contains(reply.Output, `"func":"h"`) || !strings.Contains(reply.Output, `"status":"incomplete"`) {
+		t.Fatalf("unknown program ID: %v %s", err, reply.Output)
 	}
 }

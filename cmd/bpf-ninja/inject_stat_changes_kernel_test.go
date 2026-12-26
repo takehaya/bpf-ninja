@@ -1,0 +1,235 @@
+//go:build linux && amd64
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cilium/ebpf"
+	"github.com/takehaya/bpf-ninja/internal/follow"
+	"github.com/takehaya/bpf-ninja/internal/program"
+	"github.com/takehaya/bpf-ninja/internal/testutil"
+	"github.com/takehaya/bpf-ninja/pkg/inject"
+	"github.com/takehaya/bpf-ninja/pkg/syscallhook"
+)
+
+func statCLI(t *testing.T, args ...string) string {
+	t.Helper()
+	var out strings.Builder
+	cmd := newRootCommand()
+	cmd.Writer = &out
+	if err := cmd.Run(context.Background(), append([]string{"bpf-ninja", "stat"}, args...)); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+func counterMaps(t *testing.T) map[ebpf.MapID]bool {
+	t.Helper()
+	ids := map[ebpf.MapID]bool{}
+	var id ebpf.MapID
+	for {
+		next, err := ebpf.MapGetNextID(id)
+		if errors.Is(err, os.ErrNotExist) {
+			return ids
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		id = next
+		m, err := ebpf.NewMapFromID(id)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := m.Info()
+		_ = m.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(info.Name, "ninja_table") || strings.HasPrefix(info.Name, "ninja_stat_") {
+			ids[id] = true
+		}
+	}
+}
+
+func TestBpfInjectStatChange(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	var opts syscallhook.Options
+	stop, err := startInjectionServer(&opts, nil, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	base := counterMaps(t)
+	p, id, _ := loadLookupGeneration(t, 1, "rec", inject.LookupAny)
+	other, otherID, _ := loadLookupGeneration(t, 1, "rec", inject.LookupAny)
+	opts.OnInject(counterInjection(t, p, id, "rec_pols", "rec_pols_miss"))
+	sendPolicies(t, p, 1, 4)
+	if n := tracingLinksForProgram(t, id); n != 0 {
+		t.Fatal("attached without --stat")
+	}
+	add := []string{"add", "--pid", fmt.Sprint(os.Getpid()), "--func", "rec_pols", "--stat", "(calls, bytes)", "--arg-filter", "value->pol_rc>=2", "--filter", "eth"}
+	statCLI(t, add...)
+	maps := counterMaps(t)
+	if len(maps) <= len(base) {
+		t.Fatal("no counter maps")
+	}
+	sendPolicies(t, p, 1, 2, 3, 4)
+	statCLI(t, add...)
+	statCLI(t, "add", "--func", "rec_pols_miss", "--stat", "calls")
+	sendPolicies(t, p, 3, 4, 5)
+	sendPolicies(t, other, 2, 3)
+	if n := tracingLinksForProgram(t, otherID); n != 0 {
+		t.Fatalf("attached to unrelated program %d", otherID)
+	}
+	if n := tracingLinksForProgram(t, id); n != 2 {
+		t.Fatalf("got %d links, want 2", n)
+	}
+	read := statCLI(t, "--json")
+	if !strings.Contains(read, `"calls":{"total":3}`) || !strings.Contains(read, `"total":192`) || !strings.Contains(read, `"calls":{"total":2}`) {
+		t.Fatal(read)
+	}
+	del := statCLI(t, "del", "--json", "rec_pols")
+	if !strings.Contains(del, `"calls":{"total":3}`) || strings.Contains(del, "_miss\"") {
+		t.Fatal(del)
+	}
+	if n := tracingLinksForProgram(t, id); n != 1 {
+		t.Fatalf("links after del: %d", n)
+	}
+	sendPolicies(t, p, 2, 4)
+	if got := statCLI(t, "--json"); !strings.Contains(got, `"calls":{"total":3}`) || strings.Contains(got, `"func":"rec_pols"`) {
+		t.Fatal(got)
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		left := counterMaps(t)
+		found := false
+		for id := range maps {
+			found = found || !base[id] && left[id]
+		}
+		if !found {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("deleted counter's maps still live: %v of %v", left, maps)
+		}
+	}
+	statCLI(t, "del", "rec_pols_miss")
+	statCLI(t, add...)
+	if got := statCLI(t, "--json"); !strings.Contains(got, `"calls":{"total":0}`) || !strings.Contains(got, `"point":3`) {
+		t.Fatal(got)
+	}
+}
+
+func TestBpfInjectStatAddDuringLoad(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	o := new(counterOwner)
+	var opts syscallhook.Options
+	stop, err := startInjectionServer(&opts, o, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	p, id, _ := loadFollowGeneration(t, 1)
+	opts.OnInject(counterInjection(t, p, id, "rec_pols"))
+	p2, id2, _ := loadFollowGeneration(t, 2)
+	inj := counterInjection(t, p2, id2, "rec_pols")
+	// Hold backfill inside its first attach while the next load arrives.
+	unlock, err := program.LockFollowers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	added := make(chan error, 1)
+	go func() {
+		_, err := o.request(follow.StatRequest{Op: "add", Func: "rec_pols", Stat: "calls"})
+		added <- err
+	}()
+	for deadline := time.Now().Add(time.Second); o.mu.TryLock(); {
+		o.mu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("backfill did not start")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// Release only after this callback starts the competing worker.
+	o.onInject(func(syscallhook.Injection) { unlock() })(inj)
+	if err := <-added; err != nil {
+		t.Fatal(err)
+	}
+	sendPolicies(t, p, 1, 2)
+	sendPolicies(t, p2, 1, 2, 3)
+	for _, id := range []uint32{id, id2} {
+		if n := tracingLinksForProgram(t, id); n != 1 {
+			t.Fatalf("program %d has %d links", id, n)
+		}
+	}
+	// Run during the print. The links are still present, but the counts
+	// must already be stable.
+	c := o.counters[0]
+	printed := false
+	client := follow.Options{PrintFinal: func(reply follow.StatReply) error {
+		printed = true
+		if !strings.Contains(reply.Output, `"calls":{"total":2}`) || !strings.Contains(reply.Output, `"calls":{"total":3}`) || !strings.Contains(reply.Output, `"status":"complete"`) {
+			t.Fatal(reply.Output)
+		}
+		if tracingLinksForProgram(t, id) != 1 {
+			t.Fatal("detached before printing")
+		}
+		sendPolicies(t, p, 1)
+		again, err := snapshotCounters([]*ownedCounter{c}, true)
+		if err != nil || !strings.Contains(again.Output, `"calls":{"total":2}`) {
+			t.Fatalf("counter kept running: %v %s", err, again.Output)
+		}
+		return nil
+	}}
+	_, err = client.StatCommand(os.Getpid(), follow.StatRequest{Op: "del", Func: c.name, JSON: true})
+	if err != nil || !printed || tracingLinksForProgram(t, id) != 0 || tracingLinksForProgram(t, id2) != 0 {
+		t.Fatalf("del printed=%t: %v", printed, err)
+	}
+}
+
+func TestBpfInjectStatRefused(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	c, err := newCounter("rec_pols", "calls", []string{"value->port==1001"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &counterOwner{counters: []*ownedCounter{c}}
+	defer func() { _ = o.close() }()
+	prog, id, _ := loadFollowGeneration(t, 2)
+	inj := counterInjection(t, prog, id, "rec_pols")
+	o.onInject(nil)(inj)
+	sendPolicies(t, prog, 1, 2)
+	out, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	if err != nil || !strings.Contains(out.Output, `"state":"skipped"`) || !strings.Contains(out.Output, "filter_unresolved") || !strings.Contains(out.Output, `"status":"incomplete"`) {
+		t.Fatalf("%v: %s", err, out.Output)
+	}
+	for _, change := range []func(*injectedLoad){
+		func(l *injectedLoad) { l.tag = "wrong" },
+		func(l *injectedLoad) { l.seen = 0 },
+		func(l *injectedLoad) { l.kind = ebpf.SchedCLS },
+	} {
+		other := new(counterOwner)
+		l := loadIdentity(inj)
+		change(&l)
+		other.remember(l)
+		_, err := other.request(follow.StatRequest{Op: "add", Func: "rec_pols", Stat: "calls"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := other.request(follow.StatRequest{Op: "read", JSON: true})
+		if err != nil || !strings.Contains(out.Output, "no longer matches") || tracingLinksForProgram(t, id) != 0 {
+			t.Fatalf("%v: %s", err, out.Output)
+		}
+		_ = other.close()
+	}
+}
