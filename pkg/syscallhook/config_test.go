@@ -61,7 +61,8 @@ func TestRuleRequestForwardsOptions(t *testing.T) {
 		f.Set(reflect.Zero(f.Type()))
 		// HookPrefix wins over an equal or (refused) different Hook; TestConfigHookPrefix covers Hook alone.
 		// Sites becomes the request's Drop at load time (Sites.drop).
-		if forwarded := !reflect.DeepEqual(r.request(), want); forwarded != (name != "Program" && name != "MapBTF" && name != "StackLowestOffset" && name != "LegacyFrameRounding" && name != "Hook" && name != "Sites") {
+		// Stat selects observers after the rewrite and must leave it unchanged.
+		if forwarded := !reflect.DeepEqual(r.request(), want); forwarded != (name != "Program" && name != "MapBTF" && name != "StackLowestOffset" && name != "LegacyFrameRounding" && name != "Hook" && name != "Sites" && name != "Stat") {
 			t.Errorf("%s: forwarded=%v", name, forwarded)
 		}
 	}

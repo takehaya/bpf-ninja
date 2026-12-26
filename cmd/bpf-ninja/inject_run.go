@@ -48,11 +48,11 @@ func newInjectRunCommand() *cli.Command {
 		ArgsUsage:                 "-- <target> [args...]",
 		DisableSliceFlagSeparator: true,
 		Flags: append([]cli.Flag{
-			&cli.StringFlag{Name: "config", Usage: "JSON injection rules file (otherwise BPF_NINJA_INJECT_CONFIG contains JSON)"},
+			&cli.StringFlag{Name: "config", Usage: "JSON injection rules file, including optional stat entries for generated hooks (otherwise BPF_NINJA_INJECT_CONFIG contains JSON)"},
 			&cli.BoolFlag{Name: "fail-closed", Usage: "refuse matched loads when injection fails; default retries the original load"},
 			&cli.StringFlag{Name: "hooks-json", Usage: "write the injected programs' hooks and skipped sites as JSON to this file, rewritten after each injected load"},
 			&cli.BoolFlag{Name: "stop-every-syscall", Usage: "stop the target at every syscall, not only at program and BTF loads; the default falls back to this where its seccomp filter cannot be used"},
-			&cli.StringFlag{Name: "lookups-json", Usage: "write every loaded XDP, tc, cgroup_skb and netfilter program's lookups and maps, with a rule to edit, as JSON to this file; rules become optional"},
+			&cli.StringFlag{Name: "lookups-json", Usage: "write every loaded XDP, tc, cgroup_skb and netfilter program's lookups and maps, with a rule to edit, as JSON to this file. Without input rules or --func, each --stat adds a table for all hooks to each suggested rule"},
 			&cli.StringFlag{Name: "lookups-kinds", Usage: "with --lookups-json, the comma-separated kinds to list and name in each rule: lookups, map_calls, helpers, kfuncs, tail_calls, entry (default all); lookups alone writes a hook rule for the maps with lookups"},
 			&cli.BoolFlag{Name: "validate-regions", Usage: "validate each rewrite with the region validator (bpf-ninja regionval) before it loads; a rewrite it does not validate, or one the checker cannot be applied to, is treated as a checker rejection"},
 		}, counterFlags()...),
@@ -69,6 +69,10 @@ func newInjectRunCommand() *cli.Command {
 				}
 			}
 			kinds, err := injectRunLookupsKinds(cmd)
+			if err != nil {
+				return err
+			}
+			owner, stats, err := initialCounters(cmd, rules)
 			if err != nil {
 				return err
 			}
@@ -97,16 +101,12 @@ func newInjectRunCommand() *cli.Command {
 			logf := func(format string, args ...any) {
 				_, _ = fmt.Fprintf(os.Stderr, "inject-run: "+format+"\n", args...)
 			}
-			owner, err := initialCounters(cmd)
-			if err != nil {
-				return err
-			}
 			stop, err := startInjectionServer(&opts, owner, logf)
 			if err != nil {
 				return err
 			}
 			defer stop()
-			if err := files.writeLookups(cmd.String("lookups-json"), kinds, &opts); err != nil {
+			if err := files.writeLookups(cmd.String("lookups-json"), kinds, stats, &opts); err != nil {
 				return err
 			}
 			code, err := syscallhook.Run(ctx, cmd.Args().Slice(), opts)
@@ -193,7 +193,7 @@ func injectRunLookupsKinds(cmd *cli.Command) (map[string]bool, error) {
 
 // writeLookups, with a --lookups-json path, creates the file and makes opts
 // add every discovered load to it.
-func (f *injectRunFiles) writeLookups(path string, kinds map[string]bool, opts *syscallhook.Options) error {
+func (f *injectRunFiles) writeLookups(path string, kinds map[string]bool, stats []syscallhook.HookStat, opts *syscallhook.Options) error {
 	if path == "" {
 		return nil
 	}
@@ -201,6 +201,7 @@ func (f *injectRunFiles) writeLookups(path string, kinds map[string]bool, opts *
 	if err != nil {
 		return fmt.Errorf("--lookups-json: %w", err)
 	}
+	lookups.stats = stats
 	opts.OnDiscover = func(d syscallhook.Discovery) {
 		if err := lookups.add(d); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "inject-run: --lookups-json: %v\n", err)

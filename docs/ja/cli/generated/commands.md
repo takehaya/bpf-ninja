@@ -972,11 +972,11 @@ USAGE:
    bpf-ninja inject-run [options] -- <target> [args...]
 
 OPTIONS:
-   --config string                              JSON injection rules file (otherwise BPF_NINJA_INJECT_CONFIG contains JSON)
+   --config string                              JSON injection rules file, including optional stat entries for generated hooks (otherwise BPF_NINJA_INJECT_CONFIG contains JSON)
    --fail-closed                                refuse matched loads when injection fails; default retries the original load
    --hooks-json string                          write the injected programs' hooks and skipped sites as JSON to this file, rewritten after each injected load
    --stop-every-syscall                         stop the target at every syscall, not only at program and BTF loads; the default falls back to this where its seccomp filter cannot be used
-   --lookups-json string                        write every loaded XDP, tc, cgroup_skb and netfilter program's lookups and maps, with a rule to edit, as JSON to this file; rules become optional
+   --lookups-json string                        write every loaded XDP, tc, cgroup_skb and netfilter program's lookups and maps, with a rule to edit, as JSON to this file. Without input rules or --func, each --stat adds a table for all hooks to each suggested rule
    --lookups-kinds string                       with --lookups-json, the comma-separated kinds to list and name in each rule: lookups, map_calls, helpers, kfuncs, tail_calls, entry (default all); lookups alone writes a hook rule for the maps with lookups
    --validate-regions                           validate each rewrite with the region validator (bpf-ninja regionval) before it loads; a rewrite it does not validate, or one the checker cannot be applied to, is treated as a checker rejection
    --func string [ --func string ]              count at this injected hook (repeatable with inject-run)

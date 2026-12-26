@@ -22,13 +22,13 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/inject"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
 	"github.com/takehaya/bpf-ninja/pkg/syscallhook"
-	"github.com/urfave/cli/v3"
 )
 
 // Each hook has its own lifetime. Within a hook, all loads of the same
 // program type share a compiled plan and tables, with a fresh slot per load.
 type ownedCounter struct {
 	name      string
+	rules     map[string]bool // matching rule selectors, nil for explicit --func
 	req       statRequest
 	args      []string
 	expr      string
@@ -53,6 +53,11 @@ func newCounter(name string, stats []string, args []string, expr string) (*owned
 	if !validCounterName(name) {
 		return nil, fmt.Errorf("invalid hook name %q", name)
 	}
+	return parseCounter(name, stats, args, expr)
+}
+
+// Rules can check expressions before a concrete hook name exists.
+func parseCounter(name string, stats, args []string, expr string) (*ownedCounter, error) {
 	var req statRequest
 	if len(stats) == 0 {
 		return nil, errors.New("counting needs at least one --stat")
@@ -85,30 +90,6 @@ func newCounter(name string, stats []string, args []string, expr string) (*owned
 	return &ownedCounter{name: name, req: req, args: args, expr: expr, probes: map[ebpf.ProgramType]*program.Probe{}, attempts: map[ebpf.ProgramType]int{}}, nil
 }
 
-func initialCounters(cmd *cli.Command) (*counterOwner, error) {
-	stats, names := cmd.StringSlice("stat"), cmd.StringSlice("func")
-	if len(stats) == 0 && len(names) == 0 && !cmd.IsSet("arg-filter") && !cmd.IsSet("filter") {
-		return nil, nil
-	}
-	if len(stats) == 0 || len(names) == 0 {
-		return nil, errors.New("counting needs at least one --stat and one or more --func HOOK flags")
-	}
-	if err := checkCounterFlags(cmd); err != nil {
-		return nil, err
-	}
-	o := new(counterOwner)
-	for _, name := range names {
-		c, err := newCounter(name, stats, cmd.StringSlice("arg-filter"), cmd.String("filter"))
-		if err != nil {
-			return nil, err
-		}
-		if _, err := o.register(c); err != nil {
-			return nil, err
-		}
-	}
-	return o, nil
-}
-
 // mu serializes snapshots and loads. Never take it while holding the
 // cross-process follower lock in a capture: a load can be waiting for that
 // lock. Link queries use a separate index published before unlocking.
@@ -120,6 +101,10 @@ type counterOwner struct {
 	remembered int            // hook identities kept for stat add
 	unknown    map[string]int // loads without a usable ID, by hook
 	counters   []*ownedCounter
+	rules      map[string][]syscallhook.HookStat
+	deleted    map[string]bool // stat del suppresses later automatic registration
+	ruleErrors uint64
+	logf       func(string, ...any)
 	next       int
 	workers    sync.WaitGroup
 	linksMu    sync.Mutex
@@ -173,6 +158,7 @@ func (o *counterOwner) duringHold(work func(time.Time), next func()) {
 }
 
 func (o *counterOwner) refused(r syscallhook.Refusal) {
+	o.warnUnmatched(r.RuleProgram, nil)
 	if r.Outcome != "original_loaded" {
 		return
 	}
@@ -185,6 +171,9 @@ func (o *counterOwner) refused(r syscallhook.Refusal) {
 	}
 	o.duringHold(func(time.Time) {
 		for _, c := range o.counters {
+			if c.rules != nil && !c.rules[r.RuleProgram] {
+				continue
+			}
 			if p := o.point(c, 0, 0); p != nil {
 				p.skip(fmt.Errorf("program %q loaded without hooks: %s", r.Program, r.Reason))
 			}
@@ -202,7 +191,7 @@ func (o *counterOwner) onInject(next func(syscallhook.Injection)) func(syscallho
 		}
 		// Without counters, remember only identities, without opening any
 		// program or waiting for a concurrent socket request.
-		if o.mu.TryLock() {
+		if len(o.rules[inj.RuleProgram]) == 0 && o.mu.TryLock() {
 			empty := len(o.counters) == 0
 			if empty {
 				o.remember(l)
@@ -214,27 +203,32 @@ func (o *counterOwner) onInject(next func(syscallhook.Injection)) func(syscallho
 			}
 		}
 		o.duringHold(func(start time.Time) {
-			o.remember(l)
-			for _, c := range o.counters {
-				if _, ok := l.hooks[c.name]; !ok {
-					continue
-				}
-				p := o.point(c, l.id, l.kind)
-				if p == nil {
-					continue
-				}
-				if err := o.attach(c, p, l); err != nil {
-					p.skip(err)
-				}
-				elapsed := time.Since(start)
-				if elapsed >= follow.HoldDeadline {
-					p.gaps = 1
-				}
-				if p.gaps != 0 {
-					p.gapMs = uint64((elapsed + time.Millisecond - 1) / time.Millisecond)
-				}
-			}
+			o.countLoad(inj, l, start)
 		}, announce)
+	}
+}
+
+func (o *counterOwner) countLoad(inj syscallhook.Injection, l injectedLoad, start time.Time) {
+	o.registerRules(inj)
+	o.remember(l)
+	for _, c := range o.counters {
+		if _, ok := l.hooks[c.name]; !ok || c.rules != nil && !c.rules[inj.RuleProgram] {
+			continue
+		}
+		p := o.point(c, l.id, l.kind)
+		if p == nil {
+			continue
+		}
+		if err := o.attach(c, p, l); err != nil {
+			p.skip(err)
+		}
+		elapsed := time.Since(start)
+		if elapsed >= follow.HoldDeadline {
+			p.gaps = 1
+		}
+		if p.gaps != 0 {
+			p.gapMs = uint64((elapsed + time.Millisecond - 1) / time.Millisecond)
+		}
 	}
 }
 
@@ -377,10 +371,14 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 	return r, nil
 }
 
-func snapshotCounters(counters []*ownedCounter, asJSON bool) (follow.StatReply, error) {
+func snapshotCounters(counters []*ownedCounter, asJSON bool, ruleErrors uint64) (follow.StatReply, error) {
 	var stdout, stderr bytes.Buffer
 	out := statOutput{stdout: &stdout, stderr: &stderr, json: asJSON, mode: "entry", following: true}
 	st := statStatus{complete: true, recursionMisses: new(big.Int), follow: new(followStats)}
+	if ruleErrors != 0 {
+		st.follow.gaps.Add(ruleErrors)
+		fmt.Fprintf(&stderr, "stat: %d rule counter requests refused, see inject-run diagnostics\n", ruleErrors)
+	}
 	retained := map[uint32]bool{}
 	for _, c := range counters {
 		if len(c.points) == 0 {
@@ -413,6 +411,7 @@ func startInjectionServer(opts *syscallhook.Options, owner *counterOwner, logf f
 	if owner == nil {
 		owner = new(counterOwner)
 	}
+	owner.logf = logf
 	server, err := follow.Listen(follow.Options{Logf: logf, Stat: owner.request})
 	if err != nil {
 		if configured {

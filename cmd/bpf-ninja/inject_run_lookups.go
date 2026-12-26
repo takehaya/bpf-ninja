@@ -295,6 +295,7 @@ func discoveredSiteJSON(site inject.LookupSite) hookSiteJSON {
 type lookupsWriter struct {
 	path  string
 	kinds map[string]bool
+	stats []syscallhook.HookStat
 	file  lookupsFileJSON
 }
 
@@ -304,6 +305,10 @@ func newLookupsWriter(path string, kinds map[string]bool) (*lookupsWriter, error
 }
 
 func (w *lookupsWriter) add(d syscallhook.Discovery) error {
-	w.file.Programs = append(w.file.Programs, discoveryJSON(d, w.kinds))
+	prog := discoveryJSON(d, w.kinds)
+	if prog.Rule.Program != "" {
+		prog.Rule.Stat = w.stats
+	}
+	w.file.Programs = append(w.file.Programs, prog)
 	return writeJSONFile(w.path, w.file)
 }

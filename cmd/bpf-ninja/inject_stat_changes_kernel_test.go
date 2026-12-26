@@ -202,7 +202,7 @@ func TestBpfInjectStatAddDuringLoad(t *testing.T) {
 			t.Fatal("detached before printing")
 		}
 		sendPolicies(t, p, 1)
-		again, err := snapshotCounters([]*ownedCounter{c}, true)
+		again, err := snapshotCounters([]*ownedCounter{c}, true, 0)
 		if err != nil || strings.Count(again.Output, `"calls":{"total":2}`) != 2 || !strings.Contains(again.Output, `"total":128`) {
 			t.Fatalf("counter kept running: %v %s", err, again.Output)
 		}

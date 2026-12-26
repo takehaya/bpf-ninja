@@ -284,3 +284,89 @@ func TestBpfInjectStatTables(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the complete discovery -> config -> first call path, including
+// delivery of the supervisor's selected rule to the counter owner.
+func TestBpfRuleStatLoader(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	if path := os.Getenv("BPF_NINJA_RULE_STAT_CHILD"); path != "" {
+		loadReadyProgram(t, path)
+		out := statCLI(t, "--json")
+		if os.Getenv("BPF_NINJA_INJECT_CONFIG") == "" {
+			if strings.Contains(out, `"type":"stat"`) || !strings.Contains(out, `"retained_programs":0`) {
+				t.Fatal(out)
+			}
+			return
+		}
+		if strings.Count(out, `"calls":{"total":1}`) != 2 || !strings.Contains(out, `"stat":2`) ||
+			!strings.Contains(out, `"func":"ninja_sessions"`) || !strings.Contains(out, `"total":64`) ||
+			!strings.Contains(out, `"status":"complete"`) {
+			t.Fatal(out)
+		}
+		return
+	}
+	dir := t.TempDir()
+	t.Setenv("BPF_NINJA_RULE_STAT_CHILD", filepath.Join(dir, "result"))
+	t.Setenv("BPF_NINJA_INJECT_CONFIG", "")
+	listing := filepath.Join(dir, "listing.json")
+	run := func(flags ...string) {
+		args := append([]string{"bpf-ninja", "inject-run"}, flags...)
+		if err := newRootCommand().Run(context.Background(), append(args, "--", os.Args[0], "-test.run=^TestBpfRuleStatLoader$")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("--lookups-json", listing, "--lookups-kinds", "lookups", "--stat", "calls", "--stat", "bytes")
+	data, err := os.ReadFile(listing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Programs []struct{ Rule json.RawMessage }
+	}
+	if err := json.Unmarshal(data, &file); err != nil || len(file.Programs) != 1 {
+		t.Fatalf("%v %s", err, data)
+	}
+	t.Setenv("BPF_NINJA_INJECT_CONFIG", "["+string(file.Programs[0].Rule)+"]")
+	run()
+}
+
+func TestBpfRuleStatReload(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	o, _, err := ruleCounters(t, `[{"program":"p","auto":true,"hook":"rec","stat":[
+		{"func":"rec_*","count":"calls","arg_filter":["value->pol_rc>=2"],"filter":"eth"},
+		{"func":"*pols","count":"sum(arg:value->port)","arg_filter":["value->pol_rc>=2"],"filter":"eth"}]}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opts syscallhook.Options
+	stop, err := startInjectionServer(&opts, o, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	load := func(rule string, generation int) uint32 {
+		prog, id, _ := loadFollowGeneration(t, generation)
+		inj := counterInjection(t, prog, id, "rec_pols")
+		inj.RuleProgram = rule
+		opts.OnInject(inj)
+		sendPolicies(t, prog, 1, 2, 3)
+		return id
+	}
+	first := load("p", 1)
+	if id := load("unselected", 1); tracingLinksForProgram(t, id) != 0 {
+		t.Fatal("counter crossed rules")
+	}
+	load("p", 2) // the new value type has no port
+	statCLI(t, "add", "--func", "rec_pols", "--stat", "calls", "--stat", "sum(arg:value->port)", "--arg-filter", "value->pol_rc>=2", "--filter", "eth")
+	for _, args := range [][]string{{"--json"}, {"del", "--json", "rec_pols"}} {
+		out := statCLI(t, args...)
+		if strings.Count(out, `"calls":{"total":2}`) != 2 || !strings.Contains(out, `"total":2005`) ||
+			strings.Count(out, `"state":"skipped"`) != 2 || !strings.Contains(out, "port") || !strings.Contains(out, `"status":"incomplete"`) {
+			t.Fatal(out)
+		}
+	}
+	last := load("p", 1)
+	if tracingLinksForProgram(t, first) != 0 || tracingLinksForProgram(t, last) != 0 || strings.Contains(statCLI(t, "--json"), "rec_pols") {
+		t.Fatal("counter survived deletion or returned on reload")
+	}
+}

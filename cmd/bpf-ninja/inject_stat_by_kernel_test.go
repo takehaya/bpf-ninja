@@ -366,7 +366,7 @@ func TestBpfStatHelperResults(t *testing.T) {
 			}()
 			o.onInject(nil)(load)
 			sendPolicies(t, prog, 1)
-			reply, err := snapshotCounters(o.counters, true)
+			reply, err := snapshotCounters(o.counters, true, 0)
 			if err != nil || !strings.Contains(reply.Output, `"status":"complete"`) {
 				t.Fatalf("%v: %+v", err, reply)
 			}
@@ -380,7 +380,7 @@ func TestBpfStatHelperResults(t *testing.T) {
 				t.Logf("unsigned timestamp %s", values[0].Total)
 				return
 			}
-			table, err := snapshotCounters(o.counters, false)
+			table, err := snapshotCounters(o.counters, false, 0)
 			if err != nil || !strings.Contains(table.Output, "-22 (EINVAL)") {
 				t.Fatalf("%v: %s", err, table.Output)
 			}

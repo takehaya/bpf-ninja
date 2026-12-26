@@ -36,7 +36,7 @@ func TestInjectStatFlags(t *testing.T) {
 		root := newRootCommand()
 		got := -1
 		root.Command("inject-run").Action = func(_ context.Context, cmd *cli.Command) error {
-			o, err := initialCounters(cmd)
+			o, _, err := initialCounters(cmd, nil)
 			if err == nil {
 				got = 0
 				if o != nil {

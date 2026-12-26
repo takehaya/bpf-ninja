@@ -100,7 +100,7 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	case req.Op == "read" && req.Func == "" && !definition:
 		o.mu.Lock()
 		defer o.mu.Unlock()
-		return snapshotCounters(o.counters, req.JSON)
+		return snapshotCounters(o.counters, req.JSON, o.ruleErrors)
 	case req.Op == "add" && !req.JSON:
 		c, err := newCounter(req.Func, append([]string{req.Stat}, req.MoreStats...), req.Args, req.Filter)
 		if err != nil {
@@ -123,12 +123,9 @@ func sameCounterTable(a, b statTableRequest) bool {
 	})
 }
 
-// Register and copy the past loads in one critical section. Each OnInject
-// either recorded its load before this point, or sees the new counter and
-// handles the load itself. Never enumerate all programs in the kernel.
-func (o *counterOwner) register(c *ownedCounter) ([]injectedLoad, error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
+// registerLocked returns the existing counter for an identical request.
+// Rule counters start at this load, with no backfill from other rules.
+func (o *counterOwner) registerLocked(c *ownedCounter) (*ownedCounter, error) {
 	tables := len(c.req.tables)
 	for _, old := range o.counters {
 		tables += len(old.req.tables)
@@ -136,17 +133,30 @@ func (o *counterOwner) register(c *ownedCounter) ([]injectedLoad, error) {
 			continue
 		}
 		if slices.EqualFunc(old.req.tables, c.req.tables, sameCounterTable) && slices.Equal(old.args, c.args) && old.expr == c.expr {
-			return nil, nil
+			return old, nil
 		}
 		return nil, fmt.Errorf("hook %s already has a different counter", c.name)
 	}
 	if tables > maxCounterTables {
 		return nil, fmt.Errorf("inject-run accepts at most %d counter tables across all hooks, remove a counter with stat del", maxCounterTables)
 	}
-	if o.remembered > maxRememberedHooks {
+	if c.rules == nil && o.remembered > maxRememberedHooks {
 		return nil, fmt.Errorf("stat add: load history exceeded %d hooks, restart inject-run to count existing programs", maxRememberedHooks)
 	}
 	o.counters = append(o.counters, c)
+	return nil, nil
+}
+
+// Register and copy the past loads in one critical section. Each OnInject
+// either recorded its load before this point, or sees the new counter and
+// handles the load itself. Never enumerate all programs in the kernel.
+func (o *counterOwner) register(c *ownedCounter) ([]injectedLoad, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	old, err := o.registerLocked(c)
+	if err != nil || old != nil {
+		return nil, err
+	}
 	if n := o.unknown[c.name]; n != 0 {
 		p := o.point(c, 0, 0)
 		p.skip(fmt.Errorf("cannot check %d earlier load(s) of %s without a program ID", n, c.name))
@@ -208,6 +218,12 @@ func (o *counterOwner) del(req follow.StatRequest) (err error) {
 	}
 	c := o.counters[i]
 	o.counters = slices.Delete(o.counters, i, i+1)
+	if len(o.rules) != 0 {
+		if o.deleted == nil {
+			o.deleted = make(map[string]bool)
+		}
+		o.deleted[c.name] = true
+	}
 	o.mu.Unlock()
 	// No load can add a point to c now. Even a lost connection or a
 	// failed last read must release every link and map.
@@ -217,7 +233,7 @@ func (o *counterOwner) del(req follow.StatRequest) (err error) {
 			return err
 		}
 	}
-	reply, err := snapshotCounters([]*ownedCounter{c}, req.JSON)
+	reply, err := snapshotCounters([]*ownedCounter{c}, req.JSON, 0)
 	if err != nil {
 		return err
 	}
