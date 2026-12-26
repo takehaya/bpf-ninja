@@ -50,6 +50,48 @@ mergecap -w merged.pcap path.pcap.cpu*
 `sudo bpf-ninja ... | tcpdump -r -` で全 CPU 分を確認できます。
 stdout は対話的な確認向けです。高 rate の環境では `-w` を使ってください。
 
+## ファイルに残る capture の情報
+
+bpf-ninja が capture で書く pcap-ng には、section header にコメントが入ります。
+Wireshark では **Statistics** > **Capture File Properties** に表示され、`capinfos` でも読めます。
+
+```
+bpf-ninja capture
+clock=monotonic wall_offset_ns=1798324662360022550
+program id=42 hook=xdp name=xdp_entry func=xdp_entry
+```
+
+- `clock` は、パケットの時刻に使った時計です。
+
+  | 値 | 意味 |
+  |---|---|
+  | `monotonic` | `bpf_ktime_get_ns` (`CLOCK_MONOTONIC`) に `wall_offset_ns` を足した時刻です。既定です |
+  | `reader` | ユーザー空間が record を読んだときの wall clock です (`--legacy-timestamp`) |
+  | `rx-hwts` | NIC の受信時刻です (`--rx-hwts`) |
+
+- `wall_offset_ns` は、wall clock と `CLOCK_MONOTONIC` の差で、開始時に 1 回だけ測ります。時刻からこの値を引くと、カーネルの時刻に正確に戻せます。同じ `CLOCK_MONOTONIC` を使う別のツールの記録と、1 つの順序に並べるときに使います。
+- `program` の行は、開始時に attach した関数ごとに 1 行です。プログラムの ID、hook、プログラムの entry 関数、観測した関数を書きます。[`--record`](../inject-hook-capture.md) の capture では、pcap-ng の interface 名に入る番号も `site_id` として書きます。
+- tail call や freplace の先として、capture の途中で attach したプログラムは載りません。`--mode xdp` は観測するプログラムがないので、`program` の行がありません。
+- 一覧が pcap-ng の option に収まらないときは、省いたプログラムの数を `programs_omitted` に書きます。
+
+合算したファイルにも同じコメントが入ります。
+raw ファイルにはプログラムの情報がないので、`convert` が書くのは `clock` の行だけです。それも、入力がすべて同じ capture のファイルのときだけです。
+
+## パケットの buffer を識別する (`--record-ident`)
+
+`--record-ident` を付けると、各パケットのコメントに、パケットの buffer のカーネルアドレスが入ります。
+[Retis](https://github.com/retis-org/retis) のように、同じアドレスを記録する別のツールの記録と対応づけるときに使います。
+
+| hook の種類 | コメント |
+|---|---|
+| `xdp` | `data_hard_start=0x...`。パケットの buffer の先頭です |
+| `tc`、`cgroup-skb`、`netfilter`、`lwt`、`sk-reuseport`、`socket-filter`、`sk-skb` | `skb=0x... head=0x...`。`sk_buff` のアドレスと、その `skb->head` です |
+
+- 値はカーネルの生のアドレスです。カーネルのアドレスのランダム化を破る手がかりになるので、既定では書きません。この値が入ったファイルは公開しないでください。
+- カーネルは同じ buffer を後続のパケットに使い回します。アドレスだけでなく、時刻も合わせて対応づけてください。
+- ドライバが XDP のパケットをコピーせずに `sk_buff` にした場合、`data_hard_start` は `skb->head` と同じ値になります。ドライバがコピーした場合は一致しません。
+- `--mode xdp`、`--raw-dump`、`--arg-echo`、`--dump-asm`、および flow-dissector、sock-ops、sk-msg の target とは併用できません。
+
 ## raw-dump と `convert`
 
 - `--raw-dump -w session` は `session.W<offset>.cpu<N>.raw` を出力します。自動では合算しません。

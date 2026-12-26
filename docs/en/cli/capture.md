@@ -129,6 +129,7 @@ These flags set the output, the packet count at which to stop, and the amount of
 |---|---|
 | `-w PATH`, `--write PATH` | Write pcap-ng to PATH. Without it, bpf-ninja writes one pcap-ng stream to standard output. Shards and the merged file are explained in [Output formats, shards, merge and size limits](output.md) |
 | `-c N`, `--count N` | Stop after capturing N packets. 0 means no limit and is the default |
+| `--record-ident` | Add the kernel addresses of the packet's buffer to each packet's comment, to match it with the records of another tool. See [Identify the buffer of a packet](output.md#identify-the-buffer-of-a-packet---record-ident) |
 | `-v`, `--verbose` | Print more detail, such as the attached targets, to stderr |
 
 Send packets after bpf-ninja prints `capturing (...)...`.

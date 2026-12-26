@@ -16,6 +16,7 @@ var cgroupSKBHook = &Hook{
 	// and the L3-start host capabilities.
 	PacketPrologue: skbPacketPrologue,
 	Identity:       skbIdentity,
+	Ident:          IdentSkb,
 	EntryCaps:      cgskbhost.EntryCapabilities,
 	FexitCaps:      cgskbhost.FexitCapabilities,
 	// Mirrors cgskbhost.Actions; consistency is asserted by

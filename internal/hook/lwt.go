@@ -20,6 +20,7 @@ var lwtHook = &Hook{
 	// L3-start host capabilities.
 	PacketPrologue: skbPacketPrologue,
 	Identity:       skbIdentity,
+	Ident:          IdentSkb,
 	EntryCaps:      lwthost.EntryCapabilities,
 	FexitCaps:      lwthost.FexitCapabilities,
 	// Mirrors lwthost.Actions; consistency is asserted by

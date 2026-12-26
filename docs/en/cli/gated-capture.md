@@ -126,8 +126,9 @@ Entry and exit records of the same run carry the same value, and it contains no 
 | Stream to standard output | Each record carries an `epb_packetid` option |
 | Per-CPU shards (`path.pcap.cpuN` for `-w path.pcap`) | Each record carries an `epb_packetid` option |
 | Raw dump (`--raw-dump`) | 32-byte metadata stores packet id at offset 20 and original packet length at offset 28 |
-| Merged `path.pcap` at stop, `merge`, or `convert` pcap-ng | `epb_packetid` is not included |
+| Merged `path.pcap` at stop, or by `merge` | Each record keeps the `epb_packetid` option of its shard |
+| `convert` pcap-ng | `epb_packetid` is not included |
 
-When you need to match entry and exit, use the stream to standard output, the per-CPU shards or raw-dump.
+When you need to match entry and exit, use any of these outputs except the pcap-ng that `convert` writes.
 For raw-dump conversion, see [Convert and merge saved output](../examples/offline-output.md); for every metadata field, see [Read the RawSample layout](../capture-datapath.md#read-the-rawsample-layout).
 The implementation details are in [Capture data path](../capture-datapath.md).

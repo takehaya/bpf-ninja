@@ -433,6 +433,10 @@ const maxUintDigits = 20
 // prefix takes ahead of a comment.
 const ReturnPrefixLen = len("return=0x00000000 ")
 
+// IdentLen is the room the ident pairs of --record-ident take after a
+// comment, at their longest.
+const IdentLen = len(" skb=0x0000000000000000 head=0x0000000000000000")
+
 // MaxCommentLen is an upper bound on the comment Comment produces for any
 // block of this layout, so a caller can reject a layout whose worst-case
 // comment would not fit a pcapng option (65535 bytes) before capturing. It

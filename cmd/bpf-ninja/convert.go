@@ -103,7 +103,7 @@ func runConvert(ctx context.Context, cmd *cli.Command) error {
 	// Raw dumps carry no hook identity in their header today, so the
 	// offline convert always renders Ethernet framing (all raw-dump
 	// capable hooks are L2 hooks).
-	fastW, err := output.NewFastNgWriter(bw, layers.LinkTypeEthernet)
+	fastW, err := output.NewFastNgWriterComment(bw, layers.LinkTypeEthernet, rawDumpSession(files))
 	if err != nil {
 		return fmt.Errorf("creating pcap-ng writer: %w", err)
 	}
@@ -123,6 +123,35 @@ func runConvert(ctx context.Context, cmd *cli.Command) error {
 	fmt.Fprintf(os.Stderr, "converted %d records from %d file(s) → %s\n",
 		totalRecords, len(files), dest)
 	return nil
+}
+
+// rawDumpSession is the session comment for dumps that all come from one
+// run, going by the offset in their headers, and "" otherwise. A dump of a
+// run with --rx-hwts has the offset 0 and says nothing about its clock.
+func rawDumpSession(files []string) string {
+	var offset uint64
+	for i, path := range files {
+		got, err := rawDumpOffset(path)
+		if err != nil || got == 0 || i > 0 && got != offset {
+			return "" // convertFile reports a file it cannot read
+		}
+		offset = got
+	}
+	return output.Session{Clock: output.ClockMonotonic, WallOffsetNs: offset}.Comment()
+}
+
+// rawDumpOffset reads the wall offset from the header of a raw dump.
+func rawDumpOffset(path string) (uint64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+	hdr := make([]byte, output.RawDumpHeaderSize)
+	if _, err := io.ReadFull(f, hdr); err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint64(hdr[20:28]), nil
 }
 
 // convertFile reads one raw-dump file and emits each record as an

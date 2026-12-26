@@ -100,6 +100,18 @@ type Config struct {
 	// at fexit) first in every hook record's comment, since the hook layout
 	// has no per-verdict interfaces.
 	RecordReturn bool
+
+	// IdentNames, when set, names the values of Packet.Ident; every EPB's
+	// opt_comment gives them.
+	IdentNames []string
+
+	// SessionComment is the comment of the section header (Session.Comment).
+	// A merge without one takes it from its inputs.
+	SessionComment string
+
+	// epbOptions says that EPBs can have options, which gopacket's NgWriter
+	// cannot write, so every layout uses the fast writer.
+	epbOptions bool
 }
 
 // linkTypeOrDefault resolves the zero value to Ethernet.
@@ -148,6 +160,9 @@ func NewWriter(path string, cfg Config) (*Writer, error) {
 	if cfg.MultiPoint {
 		cfg.IsFexit = true
 	}
+	if len(cfg.IdentNames) > 0 {
+		cfg.epbOptions = true
+	}
 	if cfg.IsFexit && len(cfg.Actions) == 0 {
 		return nil, fmt.Errorf("exit-mode writer needs at least one action interface (Config.Actions)")
 	}
@@ -169,20 +184,23 @@ func NewWriter(path string, cfg Config) (*Writer, error) {
 	var err error
 	// FastNgWriter is the default hot-path writer (~18% faster per packet
 	// than gopacket's NgWriter, benchmarked); it emits packet-equivalent
-	// pcap-ng (see TestFastNgWriterEquivalent). Exit mode still needs the
-	// gopacket writer for its per-action multi-interface layout. Set
-	// BPF_NINJA_FAST_PCAPNG=0 to force the gopacket writer.
-	useFast := os.Getenv("BPF_NINJA_FAST_PCAPNG") != "0" && !cfg.IsFexit
+	// pcap-ng (see TestFastNgWriterEquivalent). Exit mode uses the gopacket
+	// writer for its per-action interfaces, unless its EPBs have options. Set
+	// BPF_NINJA_FAST_PCAPNG=0 to force the gopacket writer where there are
+	// no options.
+	useFast := cfg.epbOptions || os.Getenv("BPF_NINJA_FAST_PCAPNG") != "0"
 	if len(cfg.Hooks) > 0 {
 		err = w.initHooks(dest)
-	} else if cfg.MultiPoint {
-		err = w.initMultiPoint(dest)
-	} else if useFast {
-		w.fastWriter, err = NewFastNgWriter(dest, cfg.linkTypeOrDefault())
+	} else if cfg.MultiPoint || cfg.IsFexit && cfg.epbOptions {
+		err = w.initVerdicts(dest)
 	} else if cfg.IsFexit {
 		err = w.initExitMode(dest)
+	} else if useFast {
+		w.fastWriter, err = NewFastNgWriterComment(dest, cfg.linkTypeOrDefault(), cfg.SessionComment)
 	} else {
-		w.pcapWriter, err = pcapgo.NewNgWriter(dest, cfg.linkTypeOrDefault())
+		intf := pcapgo.DefaultNgInterface
+		intf.LinkType = cfg.linkTypeOrDefault()
+		w.pcapWriter, err = pcapgo.NewNgWriterInterface(dest, intf, w.ngOptions())
 	}
 	if err != nil {
 		if w.file != nil {
@@ -204,7 +222,7 @@ func NewWriter(path string, cfg Config) (*Writer, error) {
 // interface table across shards. Site ids are local to this capture, not ELF PCs.
 func (w *Writer) initHooks(dest io.Writer) error {
 	fw := &FastNgWriter{w: dest, linkType: uint16(w.cfg.linkTypeOrDefault())}
-	if err := fw.writeSHB(); err != nil {
+	if err := fw.writeSHB(w.cfg.SessionComment); err != nil {
 		return err
 	}
 	if len(w.cfg.Hooks) > 255 {
@@ -229,7 +247,7 @@ func (w *Writer) initHooks(dest io.Writer) error {
 // (e.g. xdp:ABORTED..xdp:REDIRECT, or tc:TC_ACT_UNSPEC..tc:TC_ACT_TRAP).
 func (w *Writer) initExitMode(dest io.Writer) error {
 	actions := w.cfg.Actions
-	pw, err := pcapgo.NewNgWriterInterface(dest, w.ngInterface(actions[0].Name), pcapgo.DefaultNgWriterOptions)
+	pw, err := pcapgo.NewNgWriterInterface(dest, w.ngInterface(actions[0].Name), w.ngOptions())
 	if err != nil {
 		return err
 	}
@@ -249,10 +267,10 @@ func (w *Writer) initExitMode(dest io.Writer) error {
 	return nil
 }
 
-// initMultiPoint creates the verdict interfaces plus an entry interface
-// on the fast writer (gopacket's NgWriter cannot emit EPB options, and
-// the pairing id is an EPB option).
-func (w *Writer) initMultiPoint(dest io.Writer) error {
+// initVerdicts creates the verdict interfaces, and an entry interface in the
+// multi-point layout, on the fast writer: gopacket's NgWriter cannot emit
+// EPB options such as the pairing id.
+func (w *Writer) initVerdicts(dest io.Writer) error {
 	names := make([]string, 0, len(w.cfg.Actions)+1)
 	w.actionToID = map[uint32]int{}
 	w.nameToID = map[string]int{}
@@ -261,12 +279,14 @@ func (w *Writer) initMultiPoint(dest io.Writer) error {
 		w.actionToID[a.Value] = i
 		w.nameToID[a.Name] = i
 	}
-	entryName := w.cfg.HookName + ":entry"
-	names = append(names, entryName)
-	w.entryID = len(names) - 1
-	w.nameToID[entryName] = w.entryID
+	if w.cfg.MultiPoint {
+		entryName := w.cfg.HookName + ":entry"
+		names = append(names, entryName)
+		w.entryID = len(names) - 1
+		w.nameToID[entryName] = w.entryID
+	}
 	fw := &FastNgWriter{w: dest, linkType: uint16(w.cfg.linkTypeOrDefault())}
-	if err := fw.writeSHB(); err != nil {
+	if err := fw.writeSHB(w.cfg.SessionComment); err != nil {
 		return err
 	}
 	for _, n := range names {
@@ -315,6 +335,13 @@ func (w *Writer) ngInterface(name string) pcapgo.NgInterface {
 		SnapLength:          0,
 		OS:                  runtime.GOOS,
 	}
+}
+
+// ngOptions is the section header gopacket's writer starts a file with.
+func (w *Writer) ngOptions() pcapgo.NgWriterOptions {
+	options := pcapgo.DefaultNgWriterOptions
+	options.SectionInfo.Comment = w.cfg.SessionComment
+	return options
 }
 
 // ifaceIDForAction maps a verdict value to its pcap-ng interface id,
@@ -369,10 +396,11 @@ func (w *Writer) Write(pkt capture.Packet) error {
 	return w.WriteBatch([]capture.Packet{pkt})
 }
 
-// writePacketIface writes one packet to an explicit pcap-ng interface
-// id, bypassing the verdict→interface mapping. Only the shard merge
-// uses this (it resolves interfaces by name via ifaceIDByName).
-func (w *Writer) writePacketIface(ts time.Time, data []byte, origLen uint32, ifaceID int) (err error) {
+// writeMerged writes one packet of a shard to an explicit pcap-ng interface
+// id, bypassing the verdict→interface mapping, with the options it had there.
+// Only the shard merge uses this (it resolves interfaces by name via
+// ifaceIDByName), on a Writer whose Config.epbOptions is set.
+func (w *Writer) writeMerged(it mergeItem, ifaceID int) (err error) {
 	w.flushMu.Lock()
 	defer w.flushMu.Unlock()
 	defer func() { err = w.remember(err) }()
@@ -382,19 +410,7 @@ func (w *Writer) writePacketIface(ts time.Time, data []byte, origLen uint32, ifa
 	if w.closed {
 		return os.ErrClosed
 	}
-	if w.fastWriter != nil {
-		return w.fastWriter.WritePacket(ts, data, origLen)
-	}
-	ci := gopacket.CaptureInfo{
-		Timestamp:      ts,
-		CaptureLength:  len(data),
-		Length:         int(origLength(data, origLen)),
-		InterfaceIndex: ifaceID,
-	}
-	if err := w.pcapWriter.WritePacket(ci, data); err != nil {
-		return fmt.Errorf("writing pcap packet: %w", err)
-	}
-	return nil
+	return w.fastWriter.writeOptions(it.ts, it.data, it.origLen, ifaceID, it.options)
 }
 
 // WriteBatch writes multiple packets in one call.
@@ -418,6 +434,8 @@ func (w *Writer) WriteBatch(pkts []capture.Packet) (err error) {
 		return w.writeGopacketBatch(pkts)
 	case len(w.cfg.Hooks) > 0:
 		return w.writeHookBatch(pkts)
+	case len(w.cfg.IdentNames) > 0:
+		return w.writeIdentBatch(pkts)
 	case w.cfg.MultiPoint:
 		return w.writeMultiPointBatch(pkts)
 	default:
@@ -463,6 +481,29 @@ func (w *Writer) writeMultiPointBatch(pkts []capture.Packet) error {
 			return w.failBatch(err)
 		}
 		batchBytes += uint64(EPBSizeID(len(p.Data)))
+	}
+	w.lastBatchBytes = batchBytes
+	return nil
+}
+
+// writeIdentBatch writes a batch in the plain, exit or multi-point layout
+// with the ident of every packet in its comment.
+func (w *Writer) writeIdentBatch(pkts []capture.Packet) error {
+	var batchBytes uint64
+	for i := range pkts {
+		p := &pkts[i]
+		ifaceID := 0
+		if w.cfg.IsFexit {
+			ifaceID = w.ifaceIDForPacket(p)
+			if w.failure != nil {
+				return w.failBatch(w.failure)
+			}
+		}
+		w.comment = w.appendIdent(w.comment[:0], p)
+		if err := w.fastWriter.WriteHookPacket(p.Timestamp, p.Data, p.OrigLen, ifaceID, p.PacketID, w.comment); err != nil {
+			return w.failBatch(err)
+		}
+		batchBytes += uint64(HookEPBSize(len(p.Data), p.PacketID != 0, len(w.comment)))
 	}
 	w.lastBatchBytes = batchBytes
 	return nil

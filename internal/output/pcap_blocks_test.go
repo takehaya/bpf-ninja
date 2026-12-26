@@ -34,7 +34,7 @@ func buildPcapOpt(code uint16, val []byte) []byte {
 func validSHBBytes() []byte {
 	var buf bytes.Buffer
 	fw := &FastNgWriter{w: &buf}
-	_ = fw.writeSHB()
+	_ = fw.writeSHB("")
 	return buf.Bytes()
 }
 

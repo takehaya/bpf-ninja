@@ -39,7 +39,7 @@ tcpdump -n -r out.7.pcap
 - `out.7.pcap` shows the output for tag=7.
 - A corrupt or truncated shard is an error.
 - The merge can succeed even when some shards are missing. The exit code alone does not tell you whether every packet is there.
-- The output of merge, convert and the automatic merge at stop carries no `epb_packetid`. To match entry with exit, keep the original shards or the raw files.
+- The merged file keeps the `epb_packetid` and the comment of every packet. The output of `convert` has no `epb_packetid`, so keep the raw files if you need to match entry with exit.
 
 Both commands exit on their own and do not delete the original data.
 After you check the result, clean up only the output this work created.

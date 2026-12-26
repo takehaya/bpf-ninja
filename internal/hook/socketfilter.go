@@ -13,6 +13,7 @@ var socketFilterHook = &Hook{
 	OuterVlanTag:          skbOuterVlanTag,
 	OuterVlanLenAdjust:    skbOuterVlanLenAdjust,
 	Identity:              skbIdentity,
+	Ident:                 IdentSkb,
 	EntryCaps:             skfhost.EntryCapabilities,
 	FexitCaps:             skfhost.FexitCapabilities,
 	CollapseNonZeroAction: true,

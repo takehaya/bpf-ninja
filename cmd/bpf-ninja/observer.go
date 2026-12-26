@@ -163,6 +163,10 @@ func (r *observerRun) capture() error {
 		return errors.Join(hook.UnsupportedTypeError(hookType), probe.Quiesce(), probe.Close())
 	}
 	cfg := r.outputConfig(h, multiPoint, layouts, probe)
+	cfg.SessionComment = r.session(h, probe.AttachedTargetIndices, layouts != nil).Comment()
+	if program.RecordIdent {
+		cfg.IdentNames = h.IdentNames()
+	}
 	var following *followManager
 	if followEnabled {
 		following = r.follower(h, layouts, probe)

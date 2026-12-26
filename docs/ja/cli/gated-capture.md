@@ -128,8 +128,9 @@ pcap-ng のインターフェースは exit モードと同じ判定ごとのイ
 | 標準出力へのストリーム | 各レコードに `epb_packetid` オプションが付く |
 | CPU ごとのシャード (`-w path.pcap` の `path.pcap.cpuN`) | 各レコードに `epb_packetid` オプションが付く |
 | raw-dump (`--raw-dump`) | 32 バイトのメタデータ中、オフセット 20 にパケット ID、オフセット 28 に元のパケット長が入る |
-| 停止時の合算 `path.pcap`、`merge`、`convert` の pcap-ng | `epb_packetid` は入らない |
+| 停止時や `merge` で合算した `path.pcap` | 元のシャードの `epb_packetid` オプションが各レコードに残る |
+| `convert` の pcap-ng | `epb_packetid` は入らない |
 
-入口と出口の対応づけが必要なときは、標準出力へのストリーム、CPU ごとのシャード、raw-dump のいずれかを使ってください。
+入口と出口の対応づけが必要なときは、`convert` の pcap-ng 以外を使ってください。
 raw-dump の変換は [保存した出力の変換と結合](../examples/offline-output.md) を、メタデータの全フィールドは [RawSample の layout を読む](../capture-datapath.md#rawsample-の-layout-を読む) を参照してください。
 実装の詳細は [入口と出口の両方で判定する](../capture-datapath.md#入口と出口の両方で判定する) にあります。

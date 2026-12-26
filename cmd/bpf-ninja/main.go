@@ -275,6 +275,10 @@ func rootFlags() []cli.Flag {
 			Name: "record-max", Value: record.DefaultMaxBytes,
 			Usage: fmt.Sprintf("with --record entry, record at most N bytes each of the key and the value (0..%d)", record.MaxBytesLimit),
 		},
+		&cli.BoolFlag{
+			Name:  "record-ident",
+			Usage: "add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump",
+		},
 	}
 }
 
@@ -1347,7 +1351,9 @@ func runXDPNative(cmd *cli.Command) error {
 	}
 	printProbeWarnings(probe)
 	xdpHook, _ := hook.ByName(hook.KindXDP)
-	return runCaptureLoop(cmd, probe, outputConfigFor(xdpHook, false), fmt.Sprintf("xdp-native on %s", ifaceName), sets, nil)
+	cfg := outputConfigFor(xdpHook, false)
+	cfg.SessionComment = captureClock().Comment()
+	return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("xdp-native on %s", ifaceName), sets, nil)
 }
 
 // validateXDPNativeFlags rejects flags that don't apply to --mode xdp

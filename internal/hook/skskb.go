@@ -11,6 +11,7 @@ var skSKBHook = &Hook{
 	ProgTypes:             []ebpf.ProgramType{ebpf.SkSKB},
 	PacketPrologue:        skbPacketPrologue,
 	Identity:              skbIdentity,
+	Ident:                 IdentSkb,
 	EntryCaps:             skskbhost.EntryCapabilities,
 	FexitCaps:             skskbhost.FexitCapabilities,
 	CollapseNonZeroAction: true,

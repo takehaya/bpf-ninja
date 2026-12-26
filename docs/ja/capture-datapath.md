@@ -148,6 +148,7 @@ tracing の命令列は次のレジスタの規約を共有します。
 | `codegen.KunaiStackTop` | -56 | これより下は、式の実行中に kunai が使います。 |
 | `recordValidSlot` | -64 | entry の record block の valid bit を集めます。 |
 | `gatedOrigLenStash` | -72 | gated capture の入口で `orig_len` を退避します。 |
+| `identSlots` | -96 から -80 | `--record-ident` のとき、ident block の 2 語を、予約した領域に書くまで持ちます。 |
 | `setKeyBase` | -120 | 引数から作る set の key を置きます。 |
 | `argMemberTmp` | -128 | pointer 引数の読み出しに使う一時領域です。 |
 
@@ -407,7 +408,7 @@ ring に書く 1 件の record を `RawSample` と呼びます。
 定義は [capture.go](../../internal/capture/capture.go) にあり、`ParseRawSample` が `capture.Packet` に変換します。
 
 ```
-RawSample = [ metadata 32 byte ] [ record block ] [ packet (caplen byte) ] [ 使わない残り ]
+RawSample = [ metadata 32 byte ] [ ident block 16 byte ] [ record block ] [ packet (caplen byte) ] [ 使わない残り ]
 ```
 
 metadata の field は次のとおりです。
@@ -417,7 +418,7 @@ metadata の field は次のとおりです。
 |:------:|:----:|:------|:-----|
 | 0 | 8 | `kernel_ts_ns` | `bpf_ktime_get_ns` の値です。gated capture の入口の record では、hold に保存した入口の時刻です。 |
 | 8 | 4 | `action` | fexit では target の戻り値です。単独の fentry は 0、XDP native は `XDP_PASS` の 2 を書きます。 |
-| 12 | 1 | `mode` | 下位 7 bit は 0 が入口、1 が出口、2 が XDP native です。`ModeRecordFlag` の `0x80` は record block が続くことを表します。 |
+| 12 | 1 | `mode` | 下位 6 bit は 0 が入口、1 が出口、2 が XDP native です。`ModeRecordFlag` の `0x80` は record block が、`ModeIdentFlag` の `0x40` は ident block が続くことを表します。 |
 | 13 | 1 | `site_id` | `--record` の capture で target ごとに振る 1 から 255 の番号です。それ以外では 0 です。 |
 | 14 | 2 | `caplen` | 続くパケットの有効な byte 数です。 |
 | 16 | 4 | `tag` | 一致した set の tag です。一致した set がなければ 0 です。 |
@@ -425,9 +426,25 @@ metadata の field は次のとおりです。
 | 28 | 4 | `orig_len` | snaplen で切る前のパケットの長さです。 |
 
 - `capture.MetadataSize` と `internal/program` の `metadataSize` は同じ 32 です。`TestMetadataSizeMatchesCapture` がこの一致を検査します。
-- 予約した領域のうち、producer が書くのは metadata、record block、`caplen` byte のパケットだけです。`ParseRawSample` は `caplen` の範囲だけを `Packet.Data` にします。
+- 予約した領域のうち、producer が書くのは metadata、ident block、record block、`caplen` byte のパケットだけです。`ParseRawSample` は `caplen` の範囲だけを `Packet.Data` にします。
 - `ParseRawSample` は、長さが足りない record と `mode` が 2 を超える record を error にします。reader はこれを `Malformed` に数えます。
 - gated capture では、入口の record は出口の判定のあとに書かれるので、`action` に最終の戻り値を持ちます。
+
+### ident block にパケットの識別子を書く
+
+`--record-ident` を付けると、すべての record が ident block を持ちます。
+ident block は 64 bit の 2 語で、パケットの buffer を識別するカーネルのアドレスです。
+[ident.go](../../internal/program/ident.go) が書きます。
+
+| `Hook.Ident` | 1 語目 | 2 語目 |
+|---|---|---|
+| `IdentXDP` | `xdp_buff->data_hard_start` | 0 |
+| `IdentSkb` | `sk_buff` のアドレス | `skb->head`。読めなければ 0 |
+
+- `emitIdentStash` は、フィルタのあと、予約の前に、2 語を `identSlots` へ読み出します。`emitIdentCopy` がそれを record に書きます。gated capture の入口では hold に書きます。
+- 2 語の名前は `Hook.IdentNames` が決めます。writer は各 EPB の `opt_comment` に、`data_hard_start=0x...` または `skb=0x... head=0x...` として書きます。
+- `Ident` が `IdentNone` の hook は、この flag を拒否します。flow-dissector、sock-ops、sk-msg などです。
+- flag を付けなければ、この命令はどのプログラムにも入らず、record にも block は付きません。
 
 ### record block に判断材料を書く
 
@@ -681,16 +698,19 @@ layout は 4 つあります。
 
 | layout | `Config` の条件 | interface | EPB の option | 初期化 |
 |---|---|---|---|---|
-| plain | どれにも当たらない | 1 つ | なし | `NewFastNgWriter` または `pcapgo.NewNgWriter` |
-| verdict ごと | `IsFexit` | `Actions` の verdict ごとに 1 つ | なし | `initExitMode` |
-| multi-point | `MultiPoint` | verdict ごとの interface と `<HookName>:entry` | `epb_packetid` | `initMultiPoint` |
+| plain | どれにも当たらない | 1 つ | なし (`--record-ident` では `opt_comment`) | `NewFastNgWriter` または `pcapgo.NewNgWriter` |
+| verdict ごと | `IsFexit` | `Actions` の verdict ごとに 1 つ | なし (`--record-ident` では `opt_comment`) | `initExitMode`。EPB に option が付きうるときは `initVerdicts` |
+| multi-point | `MultiPoint` | verdict ごとの interface と `<HookName>:entry` | `epb_packetid` (`--record-ident` では `opt_comment` も) | `initVerdicts` |
 | hook | `Hooks` が空でない | site ごとに 1 つ | `opt_comment` | `initHooks` |
 
 既定の writer は layout によって変わります。
 
 - plain は `FastNgWriter` を使います。環境変数 `BPF_NINJA_FAST_PCAPNG=0` を設定すると、gopacket の `pcapgo.NgWriter` を使います。
-- verdict ごとの layout は、常に `pcapgo.NgWriter` を使います。
-- multi-point と hook は、常に `FastNgWriter` を使います。EPB の option を書けるのがこの writer だけだからです。
+- verdict ごとの layout は、`pcapgo.NgWriter` を使います。
+- multi-point と hook は、常に `FastNgWriter` を使います。EPB の option を書けるのがこの writer だけだからです。残りの 2 つも、`--record-ident` のときと合算のときは、同じ理由で `FastNgWriter` を使います。
+
+どの layout でも、`Config.SessionComment` を section header のコメントに書きます。
+`observerRun.session` が、時刻に使った時計と、開始時に attach した target から作ります。形は [session.go](../../internal/output/session.go) が決めます。
 
 `Config` は `observerRun.outputConfig` が作ります。
 `outputConfigFor` が hook の `LinkType` と `Actions` をコピーします。
@@ -757,7 +777,7 @@ byte cap は、書いた pcap-ng の byte 数で出力を止めます。
 
 | 経路 | 起点の関数 | 対象 | 読み方 |
 |---|---|---|---|
-| gopacket による合算 | `MergeShardFiles` | plain と verdict ごとの layout の `path.cpu<N>` | `pcapgo.NgReader` でパケットを読み直します。 |
+| gopacket による合算 | `MergeShardFiles` | plain、verdict ごと、multi-point の layout の `path.cpu<N>` | `pcapgo.NgReader` でパケットを、`epbOptions` で option を読み直します。 |
 | block を保つ合算 | `mergeHookFiles` | hook layout の shard | EPB を block のままコピーします。 |
 | tag ごとの合算 | `MergeTagShards`、`MergeOneTagShards` | `--split-by-tag` の shard | tag ごとに上の 2 つのどちらかを使います。 |
 
@@ -770,14 +790,15 @@ byte cap は、書いた pcap-ng の byte 数で出力を止めます。
 - shard はそれぞれ時刻順なので、`mergeHeap` による k-way merge で全体を時刻順にします。
 - 入力は先に `validatePcapBlocks` で枠組みを検査します。壊れた shard があれば合算は失敗します。存在しない shard は skip します。
 - 出力は `<出力先>.merging` に書き、成功したら rename します。失敗したときに途中までのファイルを残しません。
+- 合算したファイルは、その capture の section のコメントを持ちます。あとから `bpf-ninja merge` を実行したときは、先頭の shard のコメントを引き継ぎます。
 - shard ファイルは残します。
 
 #### 経路ごとの合算処理
 
-gopacket による合算は、パケットを `shardMerge` で読み直して `Writer.writePacketIface` で書きます。
+gopacket による合算は、パケットを `shardMerge` で読み直して `Writer.writeMerged` で書きます。
 
-- `NgReader` は EPB の option を返さないので、合算したファイルは `epb_packetid` を持ちません。`mergeFiles` は `MultiPoint` を false にします。
-- verdict ごとの layout では、interface を番号ではなく名前で対応させます。shard ごとに追加した interface の番号が異なりうるためです。対応は `ifaceIDByName` が行います。
+- `NgReader` は EPB の option を返しません。そこで [epb_options.go](../../internal/output/epb_options.go) の `epbOptions` が、同じファイルを EPB 1 つずつ並行して読みます。合算は、`epb_packetid` と `opt_comment` を含む option をそのままコピーします。
+- verdict ごとの layout と multi-point の layout では、interface を番号ではなく名前で対応させます。shard ごとに追加した interface の番号が異なりうるためです。対応は `ifaceIDByName` が行います。
 - `Actions` が空の exit の合算では、`seedExitLayout` が先頭の shard の interface 表を使います。`bpf-ninja merge --fexit` がこれに当たります。
 
 block を保つ合算は、hook layout の `opt_comment` と `epb_packetid` を残します。

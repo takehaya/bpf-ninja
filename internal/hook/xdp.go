@@ -17,6 +17,7 @@ var xdpHook = &Hook{
 	EntryCaps: func() codegen.Capabilities { return codegen.Capabilities{} },
 	FexitCaps: xdphost.FexitCapabilities,
 	Identity:  xdpIdentity,
+	Ident:     IdentXDP,
 	// Interface names predate the registry ("xdp:DROP", not
 	// "xdp:XDP_DROP") — kept for pcap-consumer compatibility.
 	Actions: []ActionName{

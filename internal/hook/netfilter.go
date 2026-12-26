@@ -21,6 +21,7 @@ var netfilterHook = &Hook{
 	// (L3) header, hence LinkTypeRaw and the L3-start capabilities.
 	PacketPrologue: nfPacketPrologue,
 	Identity:       nfIdentity,
+	Ident:          IdentSkb,
 	EntryCaps:      nfhost.EntryCapabilities,
 	FexitCaps:      nfhost.FexitCapabilities,
 	// Mirrors nfhost.Actions; consistency is asserted by

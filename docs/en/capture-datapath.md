@@ -149,6 +149,7 @@ Some slots reuse the same offset at different times; before you change one, chec
 | `codegen.KunaiStackTop` | -56 | Below this, kunai uses the stack while the expression runs. |
 | `recordValidSlot` | -64 | Collects the valid bits of the entry record block. |
 | `gatedOrigLenStash` | -72 | Saves `orig_len` at the entry of a gated capture. |
+| `identSlots` | -96 to -80 | With `--record-ident`, holds the two words of the ident block until they are written into the reserved space. |
 | `setKeyBase` | -120 | Holds the set key built from arguments. |
 | `argMemberTmp` | -128 | Temporary space for reading pointer arguments. |
 
@@ -409,7 +410,7 @@ A record in the ring is called a `RawSample`.
 It is defined in [capture.go](../../internal/capture/capture.go), and `ParseRawSample` converts it to a `capture.Packet`.
 
 ```
-RawSample = [ metadata 32 byte ] [ record block ] [ packet (caplen byte) ] [ unused rest ]
+RawSample = [ metadata 32 byte ] [ ident block 16 byte ] [ record block ] [ packet (caplen byte) ] [ unused rest ]
 ```
 
 The following table lists the metadata fields.
@@ -419,7 +420,7 @@ All multi-byte fields are in host byte order, and the reader reads them with `bi
 |:------:|:----:|:------|:-----|
 | 0 | 8 | `kernel_ts_ns` | The value of `bpf_ktime_get_ns`. In the entry record of a gated capture, the entry time stored in the hold. |
 | 8 | 4 | `action` | At fexit, the return value of the target. A lone fentry writes 0, and XDP native writes 2, `XDP_PASS`. |
-| 12 | 1 | `mode` | In the low 7 bits, 0 is entry, 1 is exit and 2 is XDP native. `ModeRecordFlag`, `0x80`, means that a record block follows. |
+| 12 | 1 | `mode` | In the low 6 bits, 0 is entry, 1 is exit and 2 is XDP native. `ModeRecordFlag`, `0x80`, means that a record block follows, and `ModeIdentFlag`, `0x40`, an ident block. |
 | 13 | 1 | `site_id` | In a `--record` capture, a number from 1 to 255 given to each target. 0 otherwise. |
 | 14 | 2 | `caplen` | The number of valid packet bytes that follow. |
 | 16 | 4 | `tag` | The tag of the matched set. 0 when no set matched. |
@@ -427,9 +428,24 @@ All multi-byte fields are in host byte order, and the reader reads them with `bi
 | 28 | 4 | `orig_len` | The length of the packet before the snaplen cut. |
 
 - `capture.MetadataSize` and `metadataSize` in `internal/program` are both 32. `TestMetadataSizeMatchesCapture` checks that they agree.
-- Of the reserved space, the producer writes only the metadata, the record block and `caplen` bytes of packet. `ParseRawSample` turns only the `caplen` range into `Packet.Data`.
+- Of the reserved space, the producer writes only the metadata, the ident and record blocks and `caplen` bytes of packet. `ParseRawSample` turns only the `caplen` range into `Packet.Data`.
 - `ParseRawSample` returns an error for a record that is too short or whose `mode` is greater than 2. The reader counts these as `Malformed`.
 - The entry record of a gated capture is written after the exit decision, so its `action` holds the final return value.
+
+### Write the packet's identity into the ident block
+
+With `--record-ident`, every record has an ident block of two 64-bit words, the kernel addresses that identify the packet's buffer.
+[ident.go](../../internal/program/ident.go) writes it.
+
+| `Hook.Ident` | First word | Second word |
+|---|---|---|
+| `IdentXDP` | `xdp_buff->data_hard_start` | 0 |
+| `IdentSkb` | The address of the `sk_buff` | `skb->head`, or 0 if it could not be read |
+
+- `emitIdentStash` reads the words into `identSlots` after the filter and before the reserve, and `emitIdentCopy` writes them into the record. At the entry of a gated capture they go into the hold.
+- `Hook.IdentNames` gives the words their names. The writer puts them in the `opt_comment` of each EPB, as `data_hard_start=0x...` or `skb=0x... head=0x...`.
+- A hook whose `Ident` is `IdentNone`, which includes flow-dissector, sock-ops and sk-msg, refuses the flag.
+- Without the flag, no program contains these instructions and no record has the block.
 
 ### Write the decision data into the record block
 
@@ -683,16 +699,19 @@ There are four layouts.
 
 | Layout | Condition in `Config` | Interfaces | EPB options | Initialized by |
 |---|---|---|---|---|
-| plain | None of the others | One | None | `NewFastNgWriter` or `pcapgo.NewNgWriter` |
-| per verdict | `IsFexit` | One per verdict in `Actions` | None | `initExitMode` |
-| multi-point | `MultiPoint` | One per verdict, plus `<HookName>:entry` | `epb_packetid` | `initMultiPoint` |
+| plain | None of the others | One | None (`opt_comment` with `--record-ident`) | `NewFastNgWriter` or `pcapgo.NewNgWriter` |
+| per verdict | `IsFexit` | One per verdict in `Actions` | None (`opt_comment` with `--record-ident`) | `initExitMode`, or `initVerdicts` when EPBs can have options |
+| multi-point | `MultiPoint` | One per verdict, plus `<HookName>:entry` | `epb_packetid` (and `opt_comment` with `--record-ident`) | `initVerdicts` |
 | hook | `Hooks` is not empty | One per site | `opt_comment` | `initHooks` |
 
 The default writer depends on the layout.
 
 - plain uses `FastNgWriter`. With the environment variable `BPF_NINJA_FAST_PCAPNG=0`, it uses `pcapgo.NgWriter` of gopacket.
-- The per-verdict layout always uses `pcapgo.NgWriter`.
-- multi-point and hook always use `FastNgWriter`, because it is the only writer that can write EPB options.
+- The per-verdict layout uses `pcapgo.NgWriter`.
+- multi-point and hook always use `FastNgWriter`, because it is the only writer that can write EPB options. For the same reason, so do the other two with `--record-ident` and in a merge.
+
+Every layout writes `Config.SessionComment` as the comment of the section header.
+`observerRun.session` builds it from the clock of the timestamps and from the targets attached at the start; [session.go](../../internal/output/session.go) defines its form.
 
 `observerRun.outputConfig` builds the `Config`.
 `outputConfigFor` copies the hook's `LinkType` and `Actions`.
@@ -759,7 +778,7 @@ There are three merge paths.
 
 | Path | Entry point | Input | How it reads |
 |---|---|---|---|
-| Merge with gopacket | `MergeShardFiles` | `path.cpu<N>` of the plain and per-verdict layouts | Reads the packets again with `pcapgo.NgReader`. |
+| Merge with gopacket | `MergeShardFiles` | `path.cpu<N>` of the plain, per-verdict and multi-point layouts | Reads the packets again with `pcapgo.NgReader`, and their options with `epbOptions`. |
 | Block-preserving merge | `mergeHookFiles` | Shards of the hook layout | Copies EPBs as whole blocks. |
 | Per-tag merge | `MergeTagShards`, `MergeOneTagShards` | Shards of `--split-by-tag` | Uses one of the two above for each tag. |
 
@@ -771,14 +790,15 @@ The three paths have the following in common:
 - Each shard is in time order, so a k-way merge with `mergeHeap` puts the whole output in time order.
 - `validatePcapBlocks` first checks the framing of the inputs. If a shard is broken, the merge fails. Shards that do not exist are skipped.
 - The output is written to `<output>.merging` and renamed on success. A failure leaves no partial file.
+- The merged file has the section comment of the run, or that of the first shard when `bpf-ninja merge` runs later.
 - The shard files are kept.
 
 #### Merge behavior per path
 
-The merge with gopacket reads the packets again with `shardMerge` and writes them with `Writer.writePacketIface`.
+The merge with gopacket reads the packets again with `shardMerge` and writes them with `Writer.writeMerged`.
 
-- `NgReader` does not return EPB options, so the merged file has no `epb_packetid`. `mergeFiles` sets `MultiPoint` to false.
-- In the per-verdict layout, interfaces are matched by name, not by number, because each shard may have numbered the interfaces it added differently. `ifaceIDByName` does the matching.
+- `NgReader` does not return EPB options. `epbOptions` in [epb_options.go](../../internal/output/epb_options.go) reads the same file beside it, one EPB at a time, and the merge copies the options as they are, `epb_packetid` and `opt_comment` included.
+- In the per-verdict and multi-point layouts, interfaces are matched by name, not by number, because each shard may have numbered the interfaces it added differently. `ifaceIDByName` does the matching.
 - When merging exits with an empty `Actions`, `seedExitLayout` uses the interface table of the first shard. `bpf-ninja merge --fexit` is this case.
 
 The block-preserving merge keeps the `opt_comment` and `epb_packetid` of the hook layout.

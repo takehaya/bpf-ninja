@@ -50,6 +50,48 @@ Without `-w`, bpf-ninja combines the output of all CPUs into one pcap-ng stream 
 `sudo bpf-ninja ... | tcpdump -r -` shows the packets from all CPUs.
 stdout is for interactive checks. Use `-w` at high rates.
 
+## What the file says about the capture
+
+Every pcap-ng file that bpf-ninja captures has a comment in its section header.
+Wireshark shows it in **Statistics** > **Capture File Properties**, and `capinfos` prints it.
+
+```
+bpf-ninja capture
+clock=monotonic wall_offset_ns=1798324662360022550
+program id=42 hook=xdp name=xdp_entry func=xdp_entry
+```
+
+- `clock` is the clock of the packet timestamps.
+
+  | Value | Meaning |
+  |---|---|
+  | `monotonic` | `bpf_ktime_get_ns` (`CLOCK_MONOTONIC`) plus `wall_offset_ns`. This is the default |
+  | `reader` | The wall clock when user space read the record (`--legacy-timestamp`) |
+  | `rx-hwts` | The receive timestamp of the NIC (`--rx-hwts`) |
+
+- `wall_offset_ns` is the difference between the wall clock and `CLOCK_MONOTONIC`, measured once at the start. Subtract it from a timestamp to get the exact kernel time, for example to put the packets in one order with the records of another tool that also uses `CLOCK_MONOTONIC`.
+- Each `program` line is one function that bpf-ninja attached to at the start: the program ID, the hook, the entry function of the program, and the observed function. In a [`--record`](../inject-hook-capture.md) capture, `site_id` is the number in the name of its pcap-ng interface.
+- Programs that a capture attaches to only later, because a tail call or a freplace leads to them, are not listed. `--mode xdp` observes no program, so it has no `program` line.
+- If the list is longer than a pcap-ng option can hold, `programs_omitted` gives the number of programs left out.
+
+The merged file has the same comment.
+`convert` writes only the `clock` line, because a raw file does not name its programs, and only if all input files come from one run.
+
+## Identify the buffer of a packet (`--record-ident`)
+
+`--record-ident` adds the kernel addresses of the packet's buffer to the comment of every packet.
+Use it to match the packets with the records of another tool that writes the same addresses, such as [Retis](https://github.com/retis-org/retis).
+
+| Hook kind | Comment |
+|---|---|
+| `xdp` | `data_hard_start=0x...`, the start of the packet's buffer |
+| `tc`, `cgroup-skb`, `netfilter`, `lwt`, `sk-reuseport`, `socket-filter`, `sk-skb` | `skb=0x... head=0x...`, the address of the `sk_buff` and its `skb->head` |
+
+- These are raw kernel addresses. They help an attacker to get around the kernel's address randomization, so the flag is off by default. Do not publish a file that has them.
+- The kernel uses the same buffer again for later packets. Match by address and time together, not by address alone.
+- When a driver turns an XDP packet into an `sk_buff` without copying it, `data_hard_start` is equal to `skb->head`. If the driver copies the packet, the two differ.
+- It cannot be combined with `--mode xdp`, `--raw-dump`, `--arg-echo` or `--dump-asm`, or with a flow-dissector, sock-ops or sk-msg target.
+
 ## raw-dump and `convert`
 
 - `--raw-dump -w session` writes `session.W<offset>.cpu<N>.raw` and does not merge the files automatically.
