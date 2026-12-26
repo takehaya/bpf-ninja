@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Run as root inside a disposable VM. Uses only BPF_PROG_TEST_RUN.
 set -euo pipefail
-work=$(mktemp -d "$PWD/follow-results.XXXXXX")
+# The cases poll files that other processes are writing. In a VM the current
+# directory is shared with the host over 9p, which can lose such writes, so the
+# files stay in /tmp until the end.
+work=$(mktemp -d /tmp/follow-results.XXXXXX)
 pids=()
 cleanup() {
   local rc=$?
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
   wait 2>/dev/null || true
-  echo "Artifacts retained in $work (exit=$rc)"
+  cp -r "$work" "$PWD/" && rm -rf "$work"
+  echo "Artifacts retained in $PWD/${work##*/} (exit=$rc)"
   return "$rc"
 }
 trap cleanup EXIT
