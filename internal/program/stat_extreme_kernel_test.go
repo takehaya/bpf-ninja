@@ -1,6 +1,7 @@
 package program
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -183,5 +184,77 @@ func TestBpfStatExtremeFollower(t *testing.T) {
 	runWithMarker(t, second, 0)
 	if s := readStatOrFail(t, p, slot); !s.Extremes[0].Valid || s.Extremes[0].Value != 64 {
 		t.Fatal(s.Extremes[0])
+	}
+}
+
+func TestBpfStatEightGroupedTables(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	target := attach.Target{Program: loadDummyXDP(t), Type: ebpf.XDP, FuncName: xdpFuncName}
+	stage := Stage{Expr: "eth/ipv4/tcp"}
+	for _, by := range []string{"tcp.sport", "tcp.dport", "ipv4.src", "ipv4.dst", "eth.src", "eth.dst", "ipv4.total_length", "ipv4.src[0:16]"} {
+		stage.Stats = append(stage.Stats, StatSpec{
+			By: by, Field: statPacketValue(t, 0, by).Expr,
+			Columns: []string{"low", "high", "sizes", "bytes"}, Forms: []string{"min", "max", "hist", "sum"},
+		})
+	}
+	p, err := LoadStat([]attach.Target{target}, stage, nil, true, nil, false)
+	if err != nil {
+		t.Fatal(strings.SplitN(err.Error(), "\n", 2)[0])
+	}
+	defer func() { _ = p.Close() }()
+	checkGroupedLengths(t, target, p)
+}
+
+// With twice the columns and capture, some kernels reach their verifier
+// limit. A refusal must identify the combination and say how to reduce it.
+func TestBpfStatComplexCapture(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	target := attach.Target{Program: loadDummyXDP(t), Type: ebpf.XDP, FuncName: xdpFuncName}
+	stage := Stage{Expr: "eth/vlan?/ipv4/tcp", IsFexit: true}
+	for range 8 {
+		stage.Stats = append(stage.Stats, StatSpec{
+			By: "tcp.dport", Field: statPacketValue(t, 0, "tcp.dport").Expr,
+			Columns: []string{"lo", "hi", "sizes", "bytes", "lo2", "hi2", "sizes2", "bytes2"},
+			Forms:   []string{"min", "max", "hist", "sum", "min", "max", "hist", "sum"},
+		})
+	}
+	p, err := LoadMultiPoint([]attach.Target{target}, []Stage{stage}, nil, true, nil, EmitBoth)
+	if err != nil {
+		line, _, _ := strings.Cut(err.Error(), "\n")
+		var ve *ebpf.VerifierError
+		if !errors.As(err, &ve) || !strings.Contains(line, "--stat tables are too complex together") || !strings.Contains(line, "fewer tables or fewer min/max columns") {
+			t.Fatal(line)
+		}
+		t.Log(line)
+		return
+	}
+	defer func() { _ = p.Close() }()
+	checkGroupedLengths(t, target, p)
+}
+
+func checkGroupedLengths(t *testing.T, target attach.Target, p *Probe) {
+	t.Helper()
+	runTCP(t, target.Program, 1, 80, 443)
+	tables, err := p.ReadStat(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tables) != 8 {
+		t.Fatalf("got %d tables, want 8", len(tables))
+	}
+	for i, table := range tables {
+		if len(table.Keys) != 2 || sumCPUs(table.Keys[StatKey{Other: true}].Calls) != 0 {
+			t.Fatalf("table %d: want one key and empty other", i+1)
+		}
+		for k, row := range table.Keys {
+			if k.Other {
+				continue
+			}
+			for j := 0; j < len(row.Columns); j += 4 {
+				if sumCPUs(row.Calls) != 1 || row.Extremes[j].Value != 64 || row.Extremes[j+1].Value != 64 || sumCPUs(row.Buckets[j+2][7]) != 1 || sumCPUs(row.Columns[j+3]) != 64 {
+					t.Errorf("table %d: unexpected length counts for %v at column %d", i+1, k, j)
+				}
+			}
+		}
 	}
 }

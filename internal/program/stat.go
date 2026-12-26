@@ -684,10 +684,9 @@ func emitHistogram(base, src asm.Register, off int16, signed bool) asm.Instructi
 			asm.Neg.Imm(asm.R4, 0), asm.RSh.Imm(asm.R4, 63), asm.LSh.Imm(asm.R4, k),
 			asm.RSh.Reg(asm.R3, asm.R4), asm.Add.Reg(asm.R2, asm.R4))
 	}
-	// R3 now holds the last bit. Bound the byte offset for the verifier.
-	bounded := asm.JLE.Imm(asm.R2, HistBuckets-1, "")
-	bounded.Offset = 1
-	return append(ins, asm.Add.Reg(asm.R2, asm.R3), bounded, asm.Mov.Imm(asm.R2, HistBuckets-1),
+	// R2 is at most 63 plus the sign bit. Mask the final bit in R3
+	// so the verifier can bound the bucket at 65 without another branch.
+	return append(ins, asm.And.Imm(asm.R3, 1), asm.Add.Reg(asm.R2, asm.R3),
 		asm.LSh.Imm(asm.R2, 3), asm.Add.Reg(asm.R2, base), asm.Mov.Imm(asm.R4, 1), statAdd(asm.R2, asm.R4, off))
 }
 

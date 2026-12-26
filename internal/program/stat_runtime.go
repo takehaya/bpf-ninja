@@ -221,11 +221,16 @@ func (g *statGrouping) loadRuntimeKey(slot int, other string) asm.Instructions {
 			ins = asm.Instructions{asm.LoadMem(asm.R2, asm.R10, -48, asm.DWord)}
 			ins = append(ins, emitIntArgLoad(asm.R2, a.Index, a.Offset, a.Size, a.Signed)...)
 		}
+		ins = append(ins, asm.StoreImm(asm.R10, base+4, 0, asm.Word))
 	} else {
+		// Kunai zeroes both words of a missing field. Set Other from the
+		// presence bit so the first lookup finds the preseeded fallback.
+		// Branching here multiplies verifier paths across grouped tables.
 		i := g.keyIndex
 		ins = asm.Instructions{
 			asm.LoadMem(asm.R2, asm.R10, g.packet.Present, asm.DWord),
-			asm.And.Imm(asm.R2, 1<<i), asm.JEq.Imm(asm.R2, 0, other),
+			asm.RSh.Imm(asm.R2, int32(i)), asm.And.Imm(asm.R2, 1), asm.Xor.Imm(asm.R2, 1),
+			asm.StoreMem(asm.R10, base+4, asm.R2, asm.Word),
 			asm.LoadMem(asm.R3, asm.R10, g.packet.Offsets[i], asm.DWord),
 		}
 	}
@@ -234,7 +239,6 @@ func (g *statGrouping) loadRuntimeKey(slot int, other string) asm.Instructions {
 		high = asm.LoadMem(asm.R2, asm.R10, g.packet.HighOffsets[g.keyIndex], asm.DWord)
 	}
 	return append(ins,
-		asm.StoreImm(asm.R10, base+4, 0, asm.Word),
 		asm.StoreMem(asm.R10, base+8, asm.R3, asm.DWord),
 		high, asm.StoreMem(asm.R10, base+16, asm.R2, asm.DWord),
 	)

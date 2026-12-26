@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -1020,6 +1022,12 @@ func tryAttachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcNam
 		Instructions: insns, License: "GPL",
 	})
 	if err != nil {
+		var ve *ebpf.VerifierError
+		if run != nil && len(run.tables) > 1 && errors.As(err, &ve) && slices.ContainsFunc(ve.Log, func(line string) bool {
+			return strings.Contains(line, "BPF program is too large. Processed")
+		}) {
+			err = fmt.Errorf("--stat tables are too complex together. Use fewer tables or fewer min/max columns: %w", err)
+		}
 		return tracingLoadError(name, funcName, availability, err)
 	}
 
