@@ -31,6 +31,8 @@ var ErrCBPFUnavailable = errors.New("--cbpf is unavailable in this build; use th
 // progs/links は1要素、multi-attach (複数の (prog, func) ペア) では
 // 各ペアに1本ずつ載り、全プローブが同じ sharded ringbuf に emit する。
 type Probe struct {
+	// CounterLinks identifies inject-run's links for follower admission only.
+	CounterLinks func(uint32) map[uint32]bool
 	// EventsMap and InnerMaps are the sharded rings of a capture. A --stat
 	// probe has no rings; it puts the map-in-map Barrier updates here.
 	EventsMap *ebpf.Map

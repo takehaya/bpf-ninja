@@ -176,6 +176,7 @@ func (r *observerRun) capture() error {
 	cfg := r.outputConfig(h, multiPoint, layouts, probe)
 	var following *followManager
 	if followEnabled {
+		probe.CounterLinks = follow.Options{}.CounterLinks
 		following = r.follower(h, layouts, probe, probe.AttachedTargetIndices, nil)
 	}
 	return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("%s, mode=%s", label, o.mode), r.sets, following, nil)

@@ -98,8 +98,21 @@ func (plan *attachPlan) checkFollowerHook(t attach.Target) error {
 // as they are now, not as they were when the capture started. Called with
 // p.mu held.
 func (p *Probe) admitFollower(t attach.Target) error {
-	total, scanErr := tracingLinksOn(t.ProgID, 0)
-	if err := followerLinkDecision(total, p.observerLinksLocked(t.ProgID), scanErr); err != nil {
+	own := p.observerLinksLocked(t.ProgID)
+	total, scanErr := tracingLinksOnWith(func() (int, error) {
+		var ids []uint32
+		n, err := scanTracingLinksOn(t.ProgID, 0, &ids)
+		if err == nil && n > own && p.CounterLinks != nil {
+			counters := p.CounterLinks(t.ProgID)
+			for _, id := range ids {
+				if counters[id] {
+					n--
+				}
+			}
+		}
+		return n, err
+	})
+	if err := followerLinkDecision(total, own, scanErr); err != nil {
 		return err
 	}
 	guard, err := attach.NewExtensionGuard()
@@ -236,7 +249,7 @@ func followerLinkDecision(total, own int, scanErr error) error {
 // object's BTF. A link being published is retried; any unreadable walk fails
 // closed.
 func tracingLinksOn(progID uint32, btfID btf.TypeID) (int, error) {
-	return tracingLinksOnWith(func() (int, error) { return scanTracingLinksOn(progID, btfID) })
+	return tracingLinksOnWith(func() (int, error) { return scanTracingLinksOn(progID, btfID, nil) })
 }
 
 func tracingLinksOnWith(scan func() (int, error)) (int, error) {
@@ -255,7 +268,7 @@ func tracingLinksOnWith(scan func() (int, error)) (int, error) {
 	return 0, err
 }
 
-func scanTracingLinksOn(progID uint32, btfID btf.TypeID) (int, error) {
+func scanTracingLinksOn(progID uint32, btfID btf.TypeID, ids *[]uint32) (int, error) {
 	it := new(link.Iterator)
 	defer it.Close()
 	n := 0
@@ -273,6 +286,9 @@ func scanTracingLinksOn(progID uint32, btfID btf.TypeID) (int, error) {
 		}
 		tr := info.Tracing()
 		if tr != nil && tr.TargetObjectId == progID && (btfID == 0 || btf.TypeID(tr.TargetBtfId) == btfID) {
+			if ids != nil {
+				*ids = append(*ids, header.ID)
+			}
 			n++
 		}
 	}
