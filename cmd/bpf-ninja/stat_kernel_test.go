@@ -20,6 +20,7 @@ import (
 	"github.com/vishvananda/netlink"
 
 	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/follow"
 	"github.com/takehaya/bpf-ninja/internal/program"
 	"github.com/takehaya/bpf-ninja/internal/testutil"
 	"github.com/takehaya/bpf-ninja/pkg/inject"
@@ -419,5 +420,48 @@ func TestBpfStatCaptureCLI(t *testing.T) {
 	}
 	if n, err := countPcapPackets(path); err != nil || n != 3 {
 		t.Errorf("merged pcapng %d records, %v", n, err)
+	}
+}
+
+func TestBpfStatByHeldCLI(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	if err := rlimit.RemoveMemlock(); err != nil {
+		t.Fatal(err)
+	}
+	server, err := follow.Listen(follow.Options{Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = server.Close() }()
+	first, id, _ := loadFollowGeneration(t, 1)
+	_, status, stderr := runStat(t, func(next func() statLine) {
+		if r := next(); r.State != statFollow || !next().Other {
+			t.Errorf("first %+v", r)
+			return
+		}
+		sendPolicies(t, first, 1)
+		second, id2, _ := loadFollowGeneration(t, 1)
+		if n, h := server.Announce(id2, []string{"rec_pols"}); n != 1 || h != 1 {
+			t.Errorf("announced %d held %d", n, h)
+			return
+		}
+		sendPolicies(t, second, 2, 2, 4)
+		for range 12 {
+			r := next()
+			if r.Key == nil {
+				continue
+			}
+			if r.Key.Value != 0 || r.State != statFollow || r.ProgID == id && r.Calls.Total != 1 {
+				t.Errorf("key %+v", r)
+				return
+			}
+			if r.ProgID == id2 && r.Calls.Total == 2 {
+				return
+			}
+		}
+		t.Error("missing later key")
+	}, "--stat", "calls by eth.src[0:8]", "--func", "rec_pols", "-p", fmt.Sprint(id), "eth")
+	if status.Status != "complete" {
+		t.Errorf("status %+v stderr %s", status, stderr)
 	}
 }

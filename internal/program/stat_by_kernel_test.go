@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/cilium/ebpf"
 	"github.com/takehaya/bpf-ninja/internal/attach"
@@ -209,7 +212,7 @@ char _license[] SEC("license") = "GPL";
 	target := followerTarget(t, progID(t, prog), "report_status")
 	tf := statArgs(t, target, "status.ret")
 	p := loadStatOrFail(t, []attach.Target{target}, Stage{Stats: []StatSpec{{By: "arg:status.ret"}}}, []filter.TargetFilters{tf}, "ret")
-	if m := p.plan.stat.tables[0].table; m.MaxEntries() != 136 || !p.StatTableHasBTF() || !p.plan.packetFree() {
+	if m := p.plan.stat.tables[0].table; len(p.plan.stat.tables[0].group.keys[0]) != 136 || m.Flags()&unix.BPF_F_NO_PREALLOC == 0 || !p.StatTableHasBTF() || !p.plan.packetFree() {
 		t.Fatal("expected 135 results and other, without packet reads")
 	}
 	for _, v := range []byte{0, 1, 1, 2, 3, 4} {
@@ -302,5 +305,71 @@ func TestBpfStatTables(t *testing.T) {
 		if !slices.Equal(row.totals(), want) {
 			t.Errorf("table %d counts %v want %v", i, row.totals(), want)
 		}
+	}
+}
+
+func TestBpfStatByFollower(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	a := statSet(t, "ports", "port:u16")
+	for i := range uint32(statKeyLimit) {
+		addStatTag(t, a, i+1, i+1)
+	}
+	first := loadXDPByName(t, multiNoinlineSource("first"), "first")
+	second := loadXDPByName(t, multiNoinlineSource("second"), "second")
+	target := followerTarget(t, progID(t, first), "capture_pt")
+	target.Generated = true
+	later := followerTarget(t, progID(t, second), "capture_pt")
+	for _, exit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("exit=%v", exit), func(t *testing.T) {
+			stage := Stage{Expr: "eth/ipv4/tcp[dport in @ports]", IsFexit: exit, RawReturn: exit, Stats: []StatSpec{
+				{By: "@ports", Columns: []string{"low"}, Forms: []string{"min"}},
+				{By: "ipv4.protocol", Field: statPacketValue(t, 0, "ipv4.protocol").Expr},
+				{},
+			}}
+			p, err := LoadStat([]attach.Target{target}, stage, nil, true, []*setmap.Set{a}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = p.Close() }()
+			run := p.plan.stat
+			const perPoint = statKeyLimit + 256
+			if run.keyRows != statRunKeyLimit-perPoint || run.tables[0].table.Flags()&unix.BPF_F_NO_PREALLOC == 0 {
+				t.Fatalf("remaining=%d map=%v", run.keyRows, run.tables[0].table)
+			}
+			run.keyRows = perPoint
+			runTCP(t, first, 0, 80, 443)
+			for i := 1; i <= 2; i++ {
+				start := time.Now()
+				slot, notes, err := p.AttachStatFollower(0, later, filter.TargetFilters{}, nil)
+				elapsed := time.Since(start)
+				t.Logf("slot %d attach %s", slot, elapsed)
+				limited := slices.ContainsFunc(notes, func(n attach.TargetDiagnostic) bool { return n.Reason == StatKeyLimitReached })
+				if err != nil || slot != i || elapsed >= time.Second || limited != (i == 2) || run.keyRows != 0 {
+					t.Fatalf("slot %d notes %v err %v budget %d", slot, notes, err, run.keyRows)
+				}
+				runTCP(t, second, 0, 80, 443)
+				runTCP(t, second, 0, 80, 443)
+				if _, err := p.RefreshStatTags(); err != nil {
+					t.Fatal(err)
+				}
+				s, err := p.ReadStat(slot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for j, key := range []StatKey{{Value: 443}, {Value: 6}} {
+					if limited {
+						key = StatKey{Other: true}
+					}
+					row := s[j].Keys[key]
+					if sumCPUs(row.Calls) != 2 || sumCPUs(s[2].Calls) != 2 || limited && len(s[j].Keys) != 1 || j == 0 && row.Extremes[0].Value != 64 {
+						t.Fatalf("slot %d table %d calls %v keys %d", slot, j, row.Calls, len(s[j].Keys))
+					}
+				}
+				p.DetachFollowers(later.ProgID)
+			}
+			if got := sumCPUs(readStatOrFail(t, p, 0).Keys[StatKey{Value: 443}].Calls); got != 1 {
+				t.Fatalf("initial calls %d", got)
+			}
+		})
 	}
 }

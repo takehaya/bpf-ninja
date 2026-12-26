@@ -1,10 +1,12 @@
 package program
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
@@ -17,7 +19,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const statKeyLimit = 1024 // per target, excluding other
+const statKeyLimit = 1024     // per target, excluding other
+const statRunKeyLimit = 16384 // across all grouped tables, excluding other
+
+// StatKeyLimitReached marks a follower diagnostic for the whole run.
+const StatKeyLimitReached = "stat key row limit reached"
 
 // StatKey identifies one breakdown row within a point. Zero is a real key.
 type StatKey struct {
@@ -100,15 +106,22 @@ func (g *statGrouping) addFixed(key StatKey) {
 }
 
 func (g *statGrouping) bindArg(t attach.Target, name string) error {
+	p, err := g.resolveArg(t, name)
+	if err == nil {
+		g.args = append(g.args, p)
+	}
+	return err
+}
+
+func (g *statGrouping) resolveArg(t attach.Target, name string) (attach.FuncParamInfo, error) {
 	p, err := t.ResolveStatArg(name)
 	if err != nil {
-		return fmt.Errorf("by arg:%s: prog %d func %s: %w", name, t.ProgID, t.FuncName, err)
+		return p, fmt.Errorf("by arg:%s: prog %d func %s: %w", name, t.ProgID, t.FuncName, err)
 	}
 	if !t.Generated || p.Deref || p.Bool || p.Size != 4 || p.Signed != g.signed {
-		return fmt.Errorf("by arg:%s requires a generated hook with that argument (prog %d func %s)", name, t.ProgID, t.FuncName)
+		return p, fmt.Errorf("by arg:%s requires a generated hook with that argument (prog %d func %s)", name, t.ProgID, t.FuncName)
 	}
-	g.args = append(g.args, p)
-	return nil
+	return p, nil
 }
 
 // A plain capture exports the last lookup's tag. Reserve its low word
@@ -171,6 +184,68 @@ func (c compiledStage) selectStatTag(name string, filters []filter.TargetFilters
 	return c.slots.keepTag(name)
 }
 
+// Reserve space for other independently of the key budget. Only materialize
+// the rows for observers we actually attach. Failed slots are never reused.
+func (run *statRun) prepareGroup(g *statGrouping, spec *ebpf.MapSpec) error {
+	g.configure(spec)
+	for _, keys := range g.keys {
+		run.keyRows -= len(keys) - 1
+	}
+	if run.keyRows < 0 {
+		return fmt.Errorf("startup keys exceed the run limit of %d rows", statRunKeyLimit)
+	}
+	if n := run.limit - len(g.keys); n > 0 {
+		spec.Flags |= unix.BPF_F_NO_PREALLOC
+		spec.MaxEntries = uint32(run.limit + min(statRunKeyLimit, run.limit*g.limit))
+		g.keys = append(g.keys, make([]map[StatKey]bool, n)...)
+		if g.args != nil {
+			g.args = append(g.args, make([]attach.FuncParamInfo, n)...)
+		}
+	}
+	return nil
+}
+
+// Copy the keys known at the last reading. In particular, do not walk a
+// potentially large set while the loader is waiting for the observer.
+func (run *statRun) initFollower(slot int, t attach.Target) (bool, error) {
+	need := 0
+	for _, st := range run.tables {
+		if g := st.group; g != nil {
+			need += len(g.keys[0]) - 1
+			if g.args != nil {
+				p, err := g.resolveArg(t, strings.TrimPrefix(g.by, "arg:"))
+				if err != nil {
+					return false, err
+				}
+				g.args[slot] = p
+			}
+		}
+	}
+	limited := need > run.keyRows || run.keyRows == 0
+	if limited {
+		run.keyRows = 0 // no partial breakdown, including on subsequent tag refreshes
+	} else {
+		run.keyRows -= need
+	}
+	for _, st := range run.tables {
+		var err error
+		if g := st.group; g != nil {
+			keys := map[StatKey]bool{{Other: true}: true}
+			if !limited {
+				keys = maps.Clone(g.keys[0])
+			}
+			g.keys[slot] = keys
+			err = st.seedSlot(slot)
+		} else {
+			err = st.initSlot(slot)
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return limited, nil
+}
+
 func (g *statGrouping) configure(spec *ebpf.MapSpec) {
 	spec.Type, spec.KeySize, spec.MaxEntries = ebpf.PerCPUHash, 12, 0
 	for _, keys := range g.keys {
@@ -192,18 +267,34 @@ func (g *statGrouping) configure(spec *ebpf.MapSpec) {
 
 func (st *statTable) insert(slot int, k StatKey) error {
 	// cilium/ebpf pads a short per-CPU slice with zeros. Never reset a live row.
-	if err := st.table.Update(k.words(slot), st.initial, ebpf.UpdateNoExist); err != nil {
+	key := k.words(slot)
+	err := st.table.Update(key, st.initial, ebpf.UpdateNoExist)
+	// A burst of inserts into a non-preallocated per-CPU hash can
+	// temporarily exhaust the kernel's allocator. Give it time to refill
+	// before failing the attach. Never wait in the observer itself.
+	for retry := 0; retry < 3 && errors.Is(err, unix.ENOMEM); retry++ {
+		time.Sleep(time.Millisecond)
+		err = st.table.Update(key, st.initial, ebpf.UpdateNoExist)
+	}
+	if err != nil {
 		return fmt.Errorf("adding counter key %v in slot %d: %w", k, slot, err)
 	}
 	return nil
 }
 
 func (st *statTable) seed() error {
-	for slot, keys := range st.group.keys {
-		for k := range keys {
-			if err := st.insert(slot, k); err != nil {
-				return err
-			}
+	for slot := range st.group.keys {
+		if err := st.seedSlot(slot); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (st *statTable) seedSlot(slot int) error {
+	for k := range st.group.keys[slot] {
+		if err := st.insert(slot, k); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -216,7 +307,7 @@ func (p *Probe) RefreshStatTags() ([]string, error) {
 	defer p.mu.Unlock()
 	var warnings []string
 	for _, st := range p.plan.stat.tables {
-		w, err := st.refreshTags()
+		w, err := st.refreshTags(p.plan.stat)
 		warnings = append(warnings, w...)
 		if err != nil {
 			return warnings, err
@@ -225,7 +316,7 @@ func (p *Probe) RefreshStatTags() ([]string, error) {
 	return warnings, nil
 }
 
-func (st *statTable) refreshTags() ([]string, error) {
+func (st *statTable) refreshTags(run *statRun) ([]string, error) {
 	g := st.group
 	if g == nil || g.tags == nil {
 		return nil, nil
@@ -243,16 +334,21 @@ func (st *statTable) refreshTags() ([]string, error) {
 			g.warned[info.Tag] = true
 		}
 	}
-	for _, tag := range slices.Sorted(maps.Keys(tags)) {
-		k := StatKey{Value: int64(tag)}
-		for i, keys := range g.keys {
-			if keys[k] || len(keys) > g.limit {
+	ordered := slices.Sorted(maps.Keys(tags))
+	for i, keys := range g.keys[:run.next] {
+		for _, tag := range ordered {
+			if keys == nil || len(keys) > g.limit || run.keyRows == 0 {
+				break
+			}
+			k := StatKey{Value: int64(tag)}
+			if keys[k] {
 				continue
 			}
 			if err := st.insert(i, k); err != nil {
 				return warnings, err
 			}
 			keys[k] = true
+			run.keyRows--
 		}
 	}
 	return warnings, nil

@@ -56,6 +56,7 @@ type statRow struct {
 	state       string
 	skipReason  string
 	hook        bool // the function is a hook inject-run generated
+	limited     bool // grouped tables have only other
 	follower    bool // the program was loaded after the start
 	pending     bool // the program's other functions are still being attached
 	gaps, gapMs uint64
@@ -185,10 +186,10 @@ func (s *statRows) followerRowLocked(progID uint32, funcName string) *statRow {
 
 // followerAttached adds the row of a function of a later program. It is not
 // shown until programObserved.
-func (s *statRows) followerAttached(t attach.Target, slot int) {
+func (s *statRows) followerAttached(t attach.Target, slot int, limited bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.addLocked(&statRow{slot: slot, progID: t.ProgID, funcName: t.FuncName, state: statFollow, hook: true, follower: true, pending: true})
+	s.addLocked(&statRow{slot: slot, limited: limited, progID: t.ProgID, funcName: t.FuncName, state: statFollow, hook: true, follower: true, pending: true})
 }
 
 // programObserved shows the rows of a later program once every one of its
@@ -196,12 +197,18 @@ func (s *statRows) followerAttached(t attach.Target, slot int) {
 func (s *statRows) programObserved(progID uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	warned := false
 	for _, r := range s.rows {
 		if r.progID != progID || !r.pending {
 			continue
 		}
 		r.pending = false
-		if r.state != statSkipped {
+		if r.limited && r.state != statSkipped {
+			if !warned {
+				_, _ = fmt.Fprintf(s.stderr, "stat: prog %d: %s, affected hooks count only other in grouped tables\n", progID, program.StatKeyLimitReached)
+				warned = true
+			}
+		} else if r.state != statSkipped {
 			_, _ = fmt.Fprintf(s.stderr, "stat: func %s: now also counting prog %d; rows of earlier programs stay and may stop increasing\n", r.funcName, progID)
 		}
 	}
@@ -254,7 +261,9 @@ type statProbeFollower struct {
 func (p statProbeFollower) AttachFollower(site int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) ([]attach.TargetDiagnostic, error) {
 	slot, notes, err := p.AttachStatFollower(site, t, tf, rec)
 	if err == nil {
-		p.rows.followerAttached(t, slot)
+		n := len(notes)
+		notes = slices.DeleteFunc(notes, func(d attach.TargetDiagnostic) bool { return d.Reason == program.StatKeyLimitReached })
+		p.rows.followerAttached(t, slot, len(notes) != n)
 	}
 	return notes, err
 }
@@ -876,6 +885,7 @@ func (r *observerRun) stat() error {
 	follow := !cmd.Bool("no-follow")
 	stage := captureStages(cmd, r.opts)[0]
 	if req.hasKey("arg:site") {
+		follow = false
 		sites, err := statSites(cmd.String("hooks-json"), r.targets)
 		if err != nil {
 			return fmt.Errorf("by arg:site: %w", err)
@@ -883,9 +893,6 @@ func (r *observerRun) stat() error {
 		stage.StatSites = sites
 	}
 	for _, t := range req.tables {
-		if t.by != "" {
-			follow = false
-		}
 		spec := program.StatSpec{Columns: t.columnNames(), By: t.by, Field: t.field}
 		for i, c := range t.columns {
 			spec.Forms = append(spec.Forms, c.operation())
@@ -919,11 +926,8 @@ func (r *observerRun) stat() error {
 	first, more := req.tables[0], req.tables[1:]
 	rows := &statRows{columns: first.columns, more: more, stderr: os.Stderr}
 	rows.addInitial(r.diagnostics, r.targets, probe.TargetDiagnostics, probe.AttachedTargetIndices, follow)
-	for _, t := range req.tables {
-		if t.by != "" {
-			fmt.Fprintf(os.Stderr, "stat: by %s counts only programs selected at startup, including for generated hooks\n", t.by)
-			break
-		}
+	if req.hasKey("arg:site") {
+		fmt.Fprintln(os.Stderr, "stat: by arg:site counts only programs selected at startup")
 	}
 	rows.printStartNotices()
 

@@ -765,3 +765,16 @@ func TestStatExtremeOutput(t *testing.T) {
 		t.Errorf("%s %v", b, err)
 	}
 }
+
+func TestStatKeyLimitNotice(t *testing.T) {
+	var stderr bytes.Buffer
+	s := statRows{stderr: &stderr}
+	for i, fn := range []string{"hit", "miss"} {
+		s.followerAttached(attach.Target{ProgID: 42, FuncName: fn}, i, true)
+	}
+	s.programObserved(42)
+	s.programObserved(42)
+	if strings.Count(stderr.String(), "other") != 1 || !strings.Contains(stderr.String(), "prog 42") {
+		t.Fatal(stderr.String())
+	}
+}

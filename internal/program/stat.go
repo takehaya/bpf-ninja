@@ -87,6 +87,7 @@ type statRun struct {
 	packetFree bool
 	// next is the slot of the next follower, limit the number of slots.
 	next, limit int
+	keyRows     int // remaining breakdown rows across all tables, excluding other
 
 	slots map[int]*statSlot
 }
@@ -138,7 +139,7 @@ func (e *StatExtreme) observe(v uint64) {
 
 // LoadStat attaches observers that count the calls of each target that match
 // stage's filter and sum lengths, packet expressions or arguments. Target i counts in
-// slot i. Only ungrouped runs can reserve slots for later programs.
+// slot i. Only hooks with load-specific site keys cannot follow later programs.
 func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilters, useDSL bool, sets []*setmap.Set, following bool) (*Probe, error) {
 	stages, _, err := checkCaptureShape(targets, []Stage{stage}, filters, nil)
 	if err != nil {
@@ -206,9 +207,9 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 	if len(specs) == 0 {
 		return errors.New("no counter tables")
 	}
-	grouped := slices.ContainsFunc(specs, func(s StatSpec) bool { return s.By != "" })
-	slots := recordSnapshotEntries(targets, following && !grouped)
-	st := &statRun{next: plan.slots, limit: slots, slots: map[int]*statSlot{}, packetFree: plan.eventsFD == 0 && !readsPacket(plan.comp[0].out)}
+	sites := slices.ContainsFunc(specs, func(s StatSpec) bool { return s.By == "arg:site" })
+	slots := recordSnapshotEntries(targets, following && !sites)
+	st := &statRun{keyRows: statRunKeyLimit, next: plan.slots, limit: slots, slots: map[int]*statSlot{}, packetFree: plan.eventsFD == 0 && !readsPacket(plan.comp[0].out)}
 	plan.stat = st
 	if plan.eventsFD != 0 {
 		if err := plan.comp[0].keepCaptureTag(filters); err != nil {
@@ -265,7 +266,9 @@ func (p *Probe) createStatTable(st *statTable, number, slots int) error {
 	spec := st.mapSpec(slots)
 	spec.Name = fmt.Sprintf("ninja_table_%d", number)
 	if st.group != nil {
-		st.group.configure(spec)
+		if err := p.plan.stat.prepareGroup(st.group, spec); err != nil {
+			return err
+		}
 	}
 	var err error
 	if st.table, err = p.newStatMap(spec); err != nil {
@@ -739,14 +742,16 @@ func (p *Probe) AttachStatFollower(site int, t attach.Target, tf filter.TargetFi
 	}
 	slot := st.next
 	st.next++
-	for _, table := range st.tables {
-		if err := table.initSlot(slot); err != nil {
-			return slot, nil, fmt.Errorf("initializing counter slot %d: %w", slot, err)
-		}
+	limited, err := st.initFollower(slot, t)
+	if err != nil {
+		return slot, nil, fmt.Errorf("initializing counter slot %d: %w", slot, err)
 	}
 	notes, reason, err := p.attachTarget(p.plan, site, slot, slot, t, tf, rec)
 	if err != nil && reason != "" {
 		err = fmt.Errorf("%s: %w", reason, err)
+	}
+	if limited && err == nil {
+		notes = append(notes, attach.TargetDiagnostic{ProgID: t.ProgID, FuncName: t.FuncName, Reason: StatKeyLimitReached, Detail: "counting only other in grouped tables"})
 	}
 	return slot, notes, err
 }

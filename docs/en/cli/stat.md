@@ -88,7 +88,7 @@ sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action' --stat 'calls by ipv
 
 One observer checks the conditions once and updates a separate map for each table in command order.
 The tables appear as `STAT 1`, `STAT 2` and so on.
-If any table uses `by`, the whole run counts only programs selected at startup.
+If any table uses `by arg:site`, the whole run counts only programs selected at startup.
 If any table needs the packet, calls without a packet go to `NOPKT` in every table.
 
 All tables together can use up to eight packet expressions, counting each packet key.
@@ -205,8 +205,13 @@ A call of a static function whose context could not be read is also counted in `
 
 Write `by` once at the end of `--stat`.
 The word after `by` names the table key, which splits every column.
-Grouped runs count only the programs selected at startup, even for generated hooks.
-They print a notice on stderr and show `nofollow`.
+Grouped counters follow generated hooks across reloads unless you select a call position or use `--no-follow`.
+Each new point starts with its own rows for the known keys, including tags from the last set scan.
+
+All grouped tables and points share a limit of 16,384 key rows per run.
+The kernel allocates rows as needed for followed hooks. Each point has a separate `other` row outside the limit.
+If the next hook's keys no longer fit, that hook and later ones count only in `other` in grouped tables.
+A notice appears once per affected program. Existing rows stay in use.
 
 ```bash
 sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action'
