@@ -75,7 +75,7 @@ func (p *Probe) AttachFollower(slot int, t attach.Target, tf filter.TargetFilter
 	if err != nil {
 		return nil, err
 	}
-	if err := checkArgumentPositions(guard, t, argumentReads(tf, rec, nil)); err != nil {
+	if err := checkArgumentPositions(guard, t, tf, rec, nil); err != nil {
 		return nil, err
 	}
 	p.extensionGuard = guard

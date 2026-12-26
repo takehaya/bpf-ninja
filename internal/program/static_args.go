@@ -51,9 +51,12 @@ var kernelSymbols = sync.OnceValue(func() *attach.KernelSymbols {
 	return syms
 })
 
-// Check the whole prototype once, even if only one argument is requested.
-// Echo and callers that build their own targets may not have set Generated.
-func checkArgumentPositions(guard *attach.ExtensionGuard, t attach.Target, names []string) error {
+// checkArgumentPositions refuses to read arguments of t when a register may
+// not hold the parameter its BTF prototype puts there. It checks the whole
+// prototype once, even if only one argument is requested. Echo and callers
+// that build their own targets may not have set Generated.
+func checkArgumentPositions(guard *attach.ExtensionGuard, t attach.Target, tf filter.TargetFilters, rec *record.Layout, echo []attach.FuncParamInfo) error {
+	names := argumentReads(tf, rec, echo)
 	if len(names) == 0 || t.Generated {
 		return nil
 	}
@@ -70,10 +73,13 @@ func checkArgumentPositions(guard *attach.ExtensionGuard, t attach.Target, names
 			}
 		}
 	}
-	if err != nil {
-		return fmt.Errorf("function %q: cannot verify argument position for %q: %w. %s or filter on the packet", t.FuncName, strings.Join(names, ", "), err, remedy)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if echo == nil {
+		remedy += " or filter on the packet"
+	}
+	return fmt.Errorf("function %q: cannot verify argument position for %q: %w. %s", t.FuncName, strings.Join(names, ", "), err, remedy)
 }
 
 // checkOneRegisterParams refuses a prototype whose parameters are not in
@@ -93,9 +99,6 @@ func checkOneRegisterParams(fn *btf.Func) error {
 	return nil
 }
 
-// Clang can drop an unused middle parameter and shift the following
-// arguments down a register without changing BTF. Besides proving R1 holds
-// the context, require evidence that the last declared register is live.
 func checkStaticArgs(t attach.Target) error {
 	info, err := t.Program.Info()
 	if err != nil {
@@ -104,9 +107,6 @@ func checkStaticArgs(t attach.Target) error {
 	insns, err := info.Instructions()
 	if err != nil {
 		return fmt.Errorf("reading translated instructions: %w", err)
-	}
-	if err := checkStaticCtxInsns(insns, t.FuncName); err != nil {
-		return err
 	}
 	for i := range insns {
 		if insns[i].IsBuiltinCall() {
@@ -117,7 +117,10 @@ func checkStaticArgs(t attach.Target) error {
 }
 
 // checkLastArg requires evidence that the function's callers pass its last
-// declared parameter in that parameter's register.
+// declared parameter in that parameter's register. Clang can drop an unused
+// parameter of a static function, the first one included, and shift the
+// following ones down a register without changing BTF. Nothing is passed in
+// the last register then.
 func checkLastArg(insns asm.Instructions, name string) error {
 	start, n := -1, 0
 	for i := range insns {
@@ -128,7 +131,7 @@ func checkLastArg(insns asm.Instructions, name string) error {
 		}
 	}
 	if start < 0 || n < 2 || n > 5 {
-		return fmt.Errorf("expected a static function with a context and 1 to 4 additional register arguments")
+		return fmt.Errorf("expected a static function with 2 to 5 register arguments")
 	}
 	reads, err := ctxflow.CertainArgReads(insns, start)
 	if err != nil {

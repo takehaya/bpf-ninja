@@ -580,7 +580,7 @@ func (p *Probe) attachTargets(plan *attachPlan, targets []attach.Target, filters
 		if records != nil {
 			rec = records[i]
 		}
-		if err := checkArgumentPositions(p.extensionGuard, t, argumentReads(tf, rec, nil)); err != nil {
+		if err := checkArgumentPositions(p.extensionGuard, t, tf, rec, nil); err != nil {
 			return fmt.Errorf("program (id=%d): %w", t.ProgID, err)
 		}
 		sites[i] = plan.targetSite(i, i, tf, rec)

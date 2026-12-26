@@ -69,10 +69,6 @@ func TestBpfStaticArgumentPositions(t *testing.T) {
 		t.Fatal(err)
 	}
 	tf := filter.TargetFilters{Args: args}
-	echo, err := attach.ResolveEchoArgs([]string{"value"}, dropped.Params)
-	if err != nil {
-		t.Fatal(err)
-	}
 	m, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 4, ValueSize: 4, MaxEntries: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -100,8 +96,6 @@ func TestBpfStaticArgumentPositions(t *testing.T) {
 			requireArgRefusal(t, p, err, "unused")
 			p, err = LoadMultiPoint([]attach.Target{member}, stages, []filter.TargetFilters{{Args: memberArgs}}, true, nil, EmitBoth)
 			requireArgRefusal(t, p, err, "q->id")
-			p, err = LoadArgEcho(dropped.Program, dropped.FuncName, nil, echo, exit, false, dropped.Availability)
-			requireArgRefusal(t, p, err, "value")
 			p, err = LoadMultiPointRecord(targets, stages, nil, true, nil, EmitBoth, []*record.Layout{rec})
 			requireArgRefusal(t, p, err, "value")
 			p, err = LoadMultiPoint([]attach.Target{live, dropped}, stages, []filter.TargetFilters{tf, tf}, true, nil, EmitBoth)
@@ -141,6 +135,8 @@ const echoPositionSource = `
 struct pair { __u64 a, b; };
 struct small { __u32 a, b; };
 volatile int g = 7;
+static __noinline int no_context(__u64 id, int value) { return (id ^ value) & 1; }
+static __noinline int dropped_first(__u64 id, int value) { return value & 1; }
 static __noinline int one_register(struct xdp_md *ctx, struct small s, int value) {
     return ctx->ingress_ifindex + s.a + s.b + value;
 }
@@ -169,7 +165,7 @@ SEC("xdp")
 int arg_target(struct xdp_md *ctx) {
     struct small s = {g, g};
     struct pair p = {g + 1, g + 2};
-    int r = one_register(ctx, s, g) +
+    int r = no_context(g + 1, g) + dropped_first(g + 1, g) + one_register(ctx, s, g) +
             two_registers(ctx, p, g) + dropped_before_pair(ctx, g, p) +
             wide_integer(ctx, ((unsigned __int128)p.a << 64) | p.b, g + 3, g) + to_reader(ctx, g + 1, g);
     asm volatile("r3 = 1" ::: "r3");
@@ -183,6 +179,8 @@ func TestBpfArgEchoPositions(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 	id := progID(t, loadXDPByName(t, echoPositionSource, "arg_target"))
 	for _, tc := range []struct{ fn, refusal string }{
+		{"no_context", ""},
+		{"dropped_first", "certain read of incoming R2"},
 		{"one_register", ""},
 		{"two_registers", `"p" takes 16 bytes`},
 		{"dropped_before_pair", `"p" takes 16 bytes`},
@@ -203,7 +201,8 @@ func TestBpfArgEchoPositions(t *testing.T) {
 					if p != nil {
 						_ = p.Close()
 					}
-					if err == nil || !strings.Contains(err.Error(), tc.refusal) {
+					// Echo reads neither the context nor a packet.
+					if err == nil || !strings.Contains(err.Error(), tc.refusal) || strings.Contains(err.Error(), "context") || strings.Contains(err.Error(), "packet") {
 						t.Fatalf("want a refusal naming %q, got %v", tc.refusal, err)
 					}
 					return
@@ -225,5 +224,33 @@ func TestBpfArgEchoPositions(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A static function that gets another pointer as its context has its arguments
+// in place. A capture skips it for the context alone and keeps the others.
+func TestBpfStaticArgumentWithoutContext(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	load := func(src string) attach.Target {
+		return followerTarget(t, progID(t, loadXDPByName(t, src, "arg_target")), "classify")
+	}
+	live := strings.Replace(staticArgsSource, "value == 7", "unused == 8 && value == 7", 1)
+	other := strings.NewReplacer(
+		`asm volatile("" : : "r"(ctx));`, "unused += ctx->data;",
+		"return classify(ctx,", "struct xdp_md fake = {}; return classify(&fake,",
+	).Replace(live)
+	targets := []attach.Target{load(other), load(live)}
+	args, err := filter.ParseAndValidateFilters([]string{"value==7"}, targets[0].Params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tf := filter.TargetFilters{Args: args}
+	p, err := LoadMultiPoint(targets, []Stage{{}}, []filter.TargetFilters{tf, tf}, true, nil, EmitBoth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Close() }()
+	if len(p.TargetDiagnostics) != 1 || p.TargetDiagnostics[0].Reason != attach.TargetStaticCtxRefused || p.ObserverLinks(targets[1].ProgID) != 1 {
+		t.Fatalf("diagnostics %+v", p.TargetDiagnostics)
 	}
 }
