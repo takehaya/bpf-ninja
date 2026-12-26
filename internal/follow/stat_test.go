@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -175,12 +176,6 @@ func TestStatStream(t *testing.T) {
 	payload := strings.Repeat("長い行\n", 120000)
 	var printed strings.Builder
 	opts.StatOutput = &printed
-	opts.PrintFinal = func(r StatReply) error {
-		if printed.String() != payload || r.Diagnostic != "done" || r.Output != "" {
-			return errors.New("acknowledging partial snapshot")
-		}
-		return nil
-	}
 	opts.Stat = func(req StatRequest) (StatReply, error) {
 		if req.Output == nil {
 			return StatReply{}, errors.New("stream not negotiated")
@@ -198,7 +193,7 @@ func TestStatStream(t *testing.T) {
 	for _, op := range []string{"read", "del"} {
 		printed.Reset()
 		reply, err := opts.StatCommand(os.Getpid(), StatRequest{Op: op})
-		if err != nil || printed.String() != payload || reply.Output != "" || op == "read" && reply.Diagnostic != "done" {
+		if err != nil || printed.String() != payload || reply.Output != "" || reply.Diagnostic != "done" {
 			t.Fatalf("%s: received %d bytes, reply %+v, %v", op, printed.Len(), reply, err)
 		}
 	}
@@ -248,7 +243,7 @@ func TestStatStoppedSupervisor(t *testing.T) {
 	for _, op := range []string{"read", "add"} {
 		start := time.Now()
 		_, err := opts.StatCommand(0, StatRequest{Op: op})
-		if err == nil || !strings.Contains(err.Error(), fmt.Sprint(child.Process.Pid)) || !strings.Contains(err.Error(), "./paused") || strings.Contains(err.Error(), "private-argument") || time.Since(start) > readTimeout+time.Second {
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprint(child.Process.Pid)) || !strings.Contains(err.Error(), "./paused") || strings.Contains(err.Error(), "private-argument") || time.Since(start) > statStall+time.Second {
 			t.Fatalf("%s: %v", op, err)
 		}
 		if op == "add" && (!strings.Contains(err.Error(), "--pid") || !strings.Contains(err.Error(), "./active")) {
@@ -309,5 +304,159 @@ func TestStatVersions(t *testing.T) {
 	}()
 	if _, err := old.StatCommand(0, StatRequest{Op: "del", Func: "h"}); err == nil || !strings.Contains(err.Error(), "incompatible") || !<-done {
 		t.Fatal(err)
+	}
+}
+
+// A request can take much longer than the stall limit, before and between
+// chunks, as long as the supervisor shows that it runs.
+func TestStatBusy(t *testing.T) {
+	opts := testOptions(t)
+	opts.Stall = 400 * time.Millisecond
+	opts.Stat = func(req StatRequest) (StatReply, error) {
+		for range 2 {
+			time.Sleep(3 * opts.Stall)
+			if _, err := req.Output.Write([]byte("row\n")); err != nil {
+				return StatReply{}, err
+			}
+		}
+		if req.Final != nil {
+			err := req.Final(StatReply{})
+			time.Sleep(3 * opts.Stall)
+			return StatReply{}, err
+		}
+		return StatReply{}, req.Alive()
+	}
+	listen(t, opts)
+	for _, op := range []string{"read", "del"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			var out strings.Builder
+			opts := opts
+			opts.StatOutput = &out
+			if reply, err := opts.StatCommand(0, StatRequest{Op: op}); err != nil || reply.Diagnostic != "" || out.String() != "row\nrow\n" {
+				t.Fatalf("%+v %q %v", reply, out.String(), err)
+			}
+		})
+	}
+}
+
+// A supervisor that stops in the middle of a request sends nothing more.
+func TestStatSilentSupervisor(t *testing.T) {
+	opts := testOptions(t)
+	opts.Stall = 300 * time.Millisecond
+	ln, err := net.Listen("unix", opts.address(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			w := newWire(conn.(*net.UnixConn))
+			_, _ = w.receive(time.Second)
+			_ = w.send(message{Type: typeStat, Version: Version, StatVersion: statVersion, Stream: true}, time.Second)
+			_ = w.in.Scan()
+			time.Sleep(200 * time.Millisecond)
+			_ = w.out.Encode(StatReply{Busy: true})
+		}
+	}()
+	for op, want := range map[string]string{"read": "i/o timeout", "del": "no final counts received"} {
+		start := time.Now()
+		_, err := opts.StatCommand(0, StatRequest{Op: op})
+		if took := time.Since(start); err == nil || !strings.Contains(err.Error(), want) || took < 450*time.Millisecond || took > 2*time.Second {
+			t.Errorf("%s: %v after %s", op, err, took)
+		}
+	}
+}
+
+func TestStatClientGone(t *testing.T) {
+	opts := testOptions(t)
+	opts.Stall = 200 * time.Millisecond
+	results := make(chan error, 1)
+	entered, closed, resumed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	opts.Stat = func(req StatRequest) (StatReply, error) {
+		entered <- struct{}{}
+		<-closed
+		switch req.Func {
+		case "alive":
+			results <- req.Alive()
+		case "final":
+			results <- req.Final(StatReply{})
+		case "stalled":
+			if _, err := req.Output.Write(make([]byte, 4<<20)); err != nil {
+				// Part of a frame is on the wire. Even if the client reads
+				// again, no other frame may follow it.
+				resumed <- struct{}{}
+				time.Sleep(opts.Stall / 2)
+				results <- req.Alive()
+			} else {
+				results <- nil
+			}
+		}
+		return StatReply{}, nil
+	}
+	listen(t, opts)
+	for _, tc := range []struct {
+		name  string
+		leave bool
+	}{
+		{"alive", true},
+		{"final", true},
+		{"final", false},   // reads nothing and confirms nothing
+		{"stalled", false}, // reads nothing while chunks arrive
+	} {
+		w := rawPeer(t, opts, message{Type: typeStat, Version: Version, StatVersion: statVersion})
+		if _, err := w.receive(time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.out.Encode(StatRequest{Op: "del", Func: tc.name, Stream: true}); err != nil {
+			t.Fatal(err)
+		}
+		<-entered
+		if tc.leave {
+			_ = w.conn.Close()
+		}
+		closed <- struct{}{}
+		if tc.name == "stalled" {
+			<-resumed
+			go func() { _, _ = io.Copy(io.Discard, w.conn) }()
+		}
+		select {
+		case err := <-results:
+			if err == nil {
+				t.Errorf("%+v: no error", tc)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%+v: still waiting", tc)
+		}
+	}
+}
+
+// The final counts are complete once the client has them. What the
+// supervisor says afterwards is only a warning.
+func TestStatUnconfirmedDeletion(t *testing.T) {
+	opts := testOptions(t)
+	var out strings.Builder
+	opts.StatOutput = &out
+	opts.Stat = func(req StatRequest) (StatReply, error) {
+		if _, err := req.Output.Write([]byte("rows\n")); err != nil {
+			return StatReply{}, err
+		}
+		if req.Func == "before" {
+			return StatReply{}, errors.New("reading failed")
+		}
+		return StatReply{}, errors.Join(req.Final(StatReply{Diagnostic: "status\n"}), errors.New("closing failed"))
+	}
+	listen(t, opts)
+	reply, err := opts.StatCommand(0, StatRequest{Op: "del", Func: "after"})
+	if err != nil || out.String() != "rows\n" || !strings.HasPrefix(reply.Diagnostic, "status\n") || !strings.Contains(reply.Diagnostic, "closing failed") {
+		t.Errorf("after the snapshot: %+v %q %v", reply, out.String(), err)
+	}
+	out.Reset()
+	if _, err = opts.StatCommand(0, StatRequest{Op: "del", Func: "before"}); err == nil || !strings.Contains(err.Error(), "reading failed") || out.Len() != 0 {
+		t.Errorf("before the snapshot: %q %v", out.String(), err)
 	}
 }

@@ -136,33 +136,46 @@ func TestInjectStatRequests(t *testing.T) {
 	}
 }
 
-func TestInjectStatShutdownDuringPrint(t *testing.T) {
+func statServer(t *testing.T, o *counterOwner) (*follow.Server, follow.Options) {
+	t.Helper()
+	opts := follow.Options{Namespace: fmt.Sprintf("test/%s/%d", t.Name(), os.Getpid()), PeerUID: uint32(os.Getuid()), Stall: 500 * time.Millisecond, Logf: t.Logf, Stat: o.request}
+	server, err := follow.Listen(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	return server, opts
+}
+
+func TestInjectStatShutdownDuringDelete(t *testing.T) {
 	c, err := newCounter("hook", []string{"calls"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	o := &counterOwner{counters: []*ownedCounter{c}}
-	opts := follow.Options{Namespace: fmt.Sprintf("test/inject-stop/%d", os.Getpid()), PeerUID: uint32(os.Getuid()), Stat: o.request}
-	server, err := follow.Listen(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
 	started, release := make(chan struct{}), make(chan struct{})
-	opts.PrintFinal = func(follow.StatReply) error { close(started); <-release; return nil }
+	o.point(c, 42, 0).readStat = func(int) ([]program.StatSample, error) {
+		close(started)
+		<-release
+		return []program.StatSample{{Calls: []uint64{3}}}, nil
+	}
+	server, opts := statServer(t, o)
 	done := make(chan error, 1)
 	go func() { _, err := opts.StatCommand(0, follow.StatRequest{Op: "del", Func: "hook"}); done <- err }()
 	select {
 	case <-started:
 	case err := <-done:
-		t.Fatalf("no snapshot: %v", err)
+		t.Fatalf("no reading: %v", err)
 	}
 	o.stopping.Store(true)
-	if err := server.Close(); err != nil {
-		t.Fatal(err)
+	closed := make(chan error, 1)
+	go func() { closed <- server.Close() }()
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "no final counts received") {
+		t.Fatalf("client during shutdown: %v", err)
 	}
 	close(release)
-	if err := <-done; err == nil {
-		t.Fatal("client reported a successful deletion during shutdown")
+	if err := errors.Join(<-closed, o.close()); err != nil {
+		t.Fatal(err)
 	}
 	if len(o.counters) != 0 {
 		t.Fatal("counter still registered")

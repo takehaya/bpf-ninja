@@ -115,6 +115,12 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	if o.stopping.Load() {
 		return follow.StatReply{}, errors.New("inject-run is stopping")
 	}
+	// The client may have given up in the queue. Change nothing for it.
+	if req.Alive != nil {
+		if err := req.Alive(); err != nil {
+			return follow.StatReply{}, err
+		}
+	}
 	reply, err := o.dispatch(req, definition)
 	if errors.Is(err, errNoCounter) {
 		list, e := o.snapshot(follow.StatRequest{Op: "read", PID: req.PID, Command: req.Command})

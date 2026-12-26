@@ -188,18 +188,18 @@ func TestBpfInjectStatAddDuringLoad(t *testing.T) {
 			t.Fatalf("program %d has %d links", id, n)
 		}
 	}
-	// Run during the print. The links are still present, but the counts
-	// must already be stable.
+	// Run before the client confirms the final counts. The links are still
+	// present, but the counts must already be stable.
 	c := o.counters[0]
-	printed := false
-	client := follow.Options{PrintFinal: func(reply follow.StatReply) error {
-		printed = true
+	received := false
+	final := func(reply follow.StatReply) error {
+		received = true
 		if strings.Count(reply.Output, `"calls":{"total":2}`) != 2 || strings.Count(reply.Output, `"calls":{"total":3}`) != 2 ||
 			!strings.Contains(reply.Output, `"total":128`) || !strings.Contains(reply.Output, `"total":192`) || !strings.Contains(reply.Output, `"status":"complete"`) {
 			t.Fatal(reply.Output)
 		}
 		if tracingLinksForProgram(t, id) != 1 {
-			t.Fatal("detached before printing")
+			t.Fatal("detached before the client confirmed")
 		}
 		sendPolicies(t, p, 1)
 		again, err := (counterView{counters: []*ownedCounter{c}}).write(follow.StatRequest{JSON: true}, nil)
@@ -207,10 +207,10 @@ func TestBpfInjectStatAddDuringLoad(t *testing.T) {
 			t.Fatalf("counter kept running: %v %s", err, again.Output)
 		}
 		return nil
-	}}
-	_, err = client.StatCommand(os.Getpid(), follow.StatRequest{Op: "del", Func: c.name, JSON: true})
-	if err != nil || !printed || tracingLinksForProgram(t, id) != 0 || tracingLinksForProgram(t, id2) != 0 {
-		t.Fatalf("del printed=%t: %v", printed, err)
+	}
+	_, err = o.request(follow.StatRequest{Op: "del", Func: c.name, JSON: true, Final: final})
+	if err != nil || !received || tracingLinksForProgram(t, id) != 0 || tracingLinksForProgram(t, id2) != 0 {
+		t.Fatalf("del received=%t: %v", received, err)
 	}
 }
 

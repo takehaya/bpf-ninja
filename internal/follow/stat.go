@@ -38,13 +38,17 @@ type StatRequest struct {
 	// Stream is negotiated in the handshake. Only the server sets Output.
 	Stream bool      `json:"stream,omitempty"`
 	Output io.Writer `json:"-"`
-	// Final is installed by the server for a deletion only.
+	// Final is installed by the server for a deletion only. It returns nil
+	// once the client has received the complete final counts.
 	Final func(StatReply) error `json:"-"`
+	// Alive is installed by the server. It fails if the client has gone.
+	Alive func() error `json:"-"`
 }
 
 // StatReply keeps the requesting terminal's output off the loader's streams.
 type StatReply struct {
 	Miss bool `json:"miss,omitempty"` // diagnostic lists alternatives if no supervisor matched
+	Busy bool `json:"busy,omitempty"` // no content, the request is still queued or running
 
 	Chunk      []byte   `json:"chunk,omitempty"`
 	Snapshot   bool     `json:"snapshot,omitempty"`
@@ -54,11 +58,18 @@ type StatReply struct {
 	Error      string   `json:"error,omitempty"`
 }
 
-const statTimeout = 30 * time.Second
-
 // Capture subscriptions and link identification remain on Version.
-const statVersion = 3
-const readTimeout = 5 * time.Second
+const statVersion = 4
+
+// statStall limits the wait for the peer's next frame, not the whole request.
+const statStall = 5 * time.Second
+
+func (o Options) stall() time.Duration {
+	if o.Stall > 0 {
+		return o.Stall
+	}
+	return statStall
+}
 
 var errStatTooLarge = fmt.Errorf("stat request too large (limit %d bytes including JSON encoding and newline), shorten the filters or use fewer --stat tables", bufio.MaxScanTokenSize)
 
@@ -69,10 +80,10 @@ func (s *Server) serveStat(w *wire, hello message) {
 	if w.conn.SetReadDeadline(time.Now().Add(handshakeTimeout)) != nil {
 		return
 	}
+	f := &statFrames{wire: w, stall: s.opts.stall()}
 	if !w.in.Scan() {
 		if errors.Is(w.in.Err(), bufio.ErrTooLong) {
-			_ = w.conn.SetWriteDeadline(time.Now().Add(handshakeTimeout))
-			_ = w.out.Encode(StatReply{Error: errStatTooLarge.Error()})
+			_ = f.reply(StatReply{Error: errStatTooLarge.Error()})
 		}
 		return
 	}
@@ -87,23 +98,28 @@ func (s *Server) serveStat(w *wire, hello message) {
 	if closed {
 		return
 	}
-	if req.Op != "links" && hello.StatVersion != statVersion {
-		_ = w.out.Encode(StatReply{Error: "incompatible stat protocol, use matching bpf-ninja versions"})
-		return
+	stop := func() {}
+	if req.Op != "links" {
+		if hello.StatVersion != statVersion {
+			_ = f.reply(StatReply{Error: "incompatible stat protocol, use matching bpf-ninja versions"})
+			return
+		}
+		req.Alive = f.busy
+		stop = f.beat()
 	}
 	req.PID, req.Command = hello.PID, s.opts.Command
 	if req.Stream {
-		req.Output = statOutputWriter{w}
+		req.Output = f
 	}
 	if req.Op == "del" {
-		req.Final = w.finalSnapshot
+		req.Final = f.finalSnapshot
 	}
 	reply, err := s.opts.Stat(req)
+	stop()
 	if err != nil {
 		reply.Error = err.Error()
 	}
-	_ = w.conn.SetWriteDeadline(time.Now().Add(statTimeout))
-	_ = w.out.Encode(reply)
+	_ = f.reply(reply)
 }
 
 // encoding/json normally merges duplicate keys and accepts alternative
@@ -152,18 +168,56 @@ func decodeRequest(line []byte) (StatRequest, bool) {
 	return req, true
 }
 
+// statFrames writes the frames of one request. The handler and the heartbeat
+// share the connection.
+type statFrames struct {
+	*wire
+	mu    sync.Mutex
+	stall time.Duration
+}
+
+// A failed write can leave part of a frame behind. The encoder keeps its
+// error, so no other frame follows.
+func (f *statFrames) reply(r StatReply) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.conn.SetWriteDeadline(time.Now().Add(f.stall)); err != nil {
+		return err
+	}
+	return f.out.Encode(r)
+}
+
+func (f *statFrames) busy() error { return f.reply(StatReply{Busy: true}) }
+
+// beat sends busy frames until stop returns. They tell a client that waits
+// for a long request from one whose supervisor no longer runs.
+func (f *statFrames) beat() (stop func()) {
+	done, joined := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(joined)
+		tick := time.NewTicker(f.stall / 5)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				if f.busy() != nil {
+					return
+				}
+			}
+		}
+	}()
+	return func() { close(done); <-joined }
+}
+
 // Keep even a base64-encoded frame under 64 KiB. A chunk may split a
 // UTF-8 sequence or a JSON line. The reader writes the original bytes.
-type statOutputWriter struct{ *wire }
-
-func (w statOutputWriter) Write(p []byte) (int, error) {
+func (f *statFrames) Write(p []byte) (int, error) {
 	written := 0
 	for len(p) > 0 {
 		n := min(len(p), 32<<10)
-		if err := w.conn.SetWriteDeadline(time.Now().Add(statTimeout)); err != nil {
-			return written, err
-		}
-		if err := w.out.Encode(StatReply{Chunk: p[:n]}); err != nil {
+		if err := f.reply(StatReply{Chunk: p[:n]}); err != nil {
 			return written, err
 		}
 		written += n
@@ -172,20 +226,17 @@ func (w statOutputWriter) Write(p []byte) (int, error) {
 	return written, nil
 }
 
-func (w *wire) finalSnapshot(reply StatReply) error {
+func (f *statFrames) finalSnapshot(reply StatReply) error {
 	reply.Snapshot = true
-	if err := w.conn.SetWriteDeadline(time.Now().Add(statTimeout)); err != nil {
+	if err := f.reply(reply); err != nil {
 		return err
 	}
-	if err := w.out.Encode(reply); err != nil {
-		return err
-	}
-	ack, err := w.receive(statTimeout)
+	ack, err := f.receive(f.stall)
 	if err != nil {
 		return err
 	}
-	if ack.Type != "printed" {
-		return errors.New("expected printed acknowledgement")
+	if ack.Type != typeReceived {
+		return errors.New("the client did not confirm the final counts")
 	}
 	return nil
 }
@@ -260,7 +311,7 @@ func (o Options) exchange(p *supervisor, req StatRequest, timeout time.Duration,
 
 func (o Options) sendStat(w *wire, req StatRequest, timeout time.Duration, stream bool) (StatReply, error) {
 	conn := w.conn
-	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+	if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 		return StatReply{}, err
 	}
 	// Check the actual wire size before writing. Otherwise an oversized
@@ -280,38 +331,37 @@ func (o Options) sendStat(w *wire, req StatRequest, timeout time.Duration, strea
 	// handshake scanner cannot have buffered any of it.
 	dec := json.NewDecoder(conn)
 	reply, err := o.receiveStat(conn, dec, req.Stream, timeout)
-	if req.Op == "del" && err != nil {
-		return StatReply{}, fmt.Errorf("deletion may have succeeded: %w", err)
+	if err == nil && reply.Error == "" && reply.Snapshot != (req.Op == "del") {
+		err = errors.New("unexpected end of the reply")
 	}
-	if req.Op == "del" && !reply.Snapshot && reply.Error == "" {
-		return StatReply{}, errors.New("deletion may have succeeded, final snapshot unavailable")
-	}
-	if err != nil {
+	switch {
+	case err != nil && req.Op == "del":
+		return StatReply{}, fmt.Errorf("no final counts received: %w; nothing was freed, see \"bpf-ninja stat\"", err)
+	case err != nil:
 		return StatReply{}, err
-	}
-	if reply.Snapshot {
-		if req.Op != "del" || o.PrintFinal == nil {
-			return StatReply{}, errors.New("unexpected final snapshot")
-		}
-		if err := o.PrintFinal(reply); err != nil {
-			return StatReply{}, fmt.Errorf("deletion may have succeeded: %w", err)
-		}
-		if err := w.send(message{Type: "printed"}, handshakeTimeout); err != nil {
-			return StatReply{}, fmt.Errorf("deletion may have succeeded: %w", err)
-		}
-		reply, err = o.receiveStat(conn, dec, false, timeout)
-		if err != nil {
-			return StatReply{}, fmt.Errorf("deletion may have succeeded: %w", err)
-		}
-		if reply.Snapshot {
-			return StatReply{}, errors.New("duplicate final snapshot")
-		}
-
-	}
-	if reply.Error != "" {
+	case reply.Error != "":
 		return reply, errors.New(reply.Error)
+	case reply.Snapshot:
+		reply.Diagnostic += o.confirm(w, dec, timeout)
 	}
 	return reply, nil
+}
+
+// confirm lets the supervisor free a deleted counter. This process now holds
+// the complete final counts. Printing them can take long or fail without
+// holding up the supervisor.
+func (o Options) confirm(w *wire, dec *json.Decoder, timeout time.Duration) (warning string) {
+	err := w.send(message{Type: typeReceived}, timeout)
+	if err == nil {
+		var reply StatReply
+		if reply, err = o.receiveStat(w.conn, dec, false, timeout); err == nil && reply.Error != "" {
+			err = errors.New(reply.Error)
+		}
+	}
+	if err != nil {
+		return fmt.Sprintf("stat: the final counts are complete, but the supervisor did not confirm the deletion, see \"bpf-ninja stat\": %v\n", err)
+	}
+	return ""
 }
 
 // The timeout limits stalls, not the total duration of a progressing reply.
@@ -323,6 +373,9 @@ func (o Options) receiveStat(conn *net.UnixConn, dec *json.Decoder, stream bool,
 		var reply StatReply
 		if err := dec.Decode(&reply); err != nil {
 			return StatReply{}, err
+		}
+		if reply.Busy {
+			continue
 		}
 		if reply.Chunk == nil {
 			return reply, nil
@@ -372,7 +425,6 @@ func (o Options) discover(pid int) []*supervisor {
 }
 
 func (o Options) StatCommand(pid int, req StatRequest) (StatReply, error) {
-	deadline := time.Now().Add(readTimeout)
 	peers := o.discover(pid)
 	if len(peers) == 0 {
 		return StatReply{}, errors.New("no matching inject-run in this network namespace (both commands must run as root)")
@@ -389,24 +441,19 @@ func (o Options) StatCommand(pid int, req StatRequest) (StatReply, error) {
 		wg.Go(func() {
 			defer func() { _ = p.conn.Close() }()
 			client := o
-			if req.Op == "read" {
-				// One deadline even for a peer sending a trickle of chunks.
-				timer := time.AfterFunc(time.Until(deadline), func() { _ = p.conn.Close() })
-				defer timer.Stop()
-				if len(peers) > 1 && o.StatOutput != nil {
-					// Spool concurrently so a stalled lower PID cannot block another
-					// reader or require buffering all runs' JSON in memory.
-					p.spool, p.err = os.CreateTemp("", "bpf-ninja-stat-*")
-					if p.err != nil {
-						return
-					}
-					if p.err = os.Remove(p.spool.Name()); p.err != nil {
-						return
-					}
-					client.StatOutput = p.spool
+			if o.StatOutput != nil && !ambiguous && (req.Op == "read" || req.Op == "del") {
+				// Receive into a file. A slow terminal must neither hold the
+				// supervisor's command queue nor block the other readers.
+				p.spool, p.err = os.CreateTemp("", "bpf-ninja-stat-*")
+				if p.err != nil {
+					return
 				}
+				if p.err = os.Remove(p.spool.Name()); p.err != nil {
+					return
+				}
+				client.StatOutput = p.spool
 			}
-			p.reply, p.err = client.exchange(p, req, statTimeout, ambiguous)
+			p.reply, p.err = client.exchange(p, req, o.stall(), ambiguous)
 		})
 	}
 	wg.Wait()

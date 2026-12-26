@@ -84,17 +84,14 @@ func sendStatCommand(cmd *cli.Command, req follow.StatRequest) error {
 		return fmt.Errorf("--pid needs a positive process ID")
 	}
 	defer catchStatPipe()()
-	printReply := func(reply follow.StatReply) error {
-		_, outErr := io.WriteString(cmd.Root().Writer, reply.Output)
-		if outErr != nil {
-			// The supervisor formatted the status before the terminal write.
-			reply.Diagnostic = strings.Replace(reply.Diagnostic, "stat status=complete ", "stat status=incomplete ", 1)
-		}
-		_, diagErr := io.WriteString(cmd.Root().ErrWriter, reply.Diagnostic)
-		return errors.Join(outErr, diagErr)
+	reply, err := (follow.Options{StatOutput: cmd.Root().Writer}).StatCommand(pid, req)
+	_, outErr := io.WriteString(cmd.Root().Writer, reply.Output)
+	if outErr != nil {
+		// The supervisor formatted the status before the terminal write.
+		reply.Diagnostic = strings.Replace(reply.Diagnostic, "stat status=complete ", "stat status=incomplete ", 1)
 	}
-	reply, err := (follow.Options{PrintFinal: printReply, StatOutput: cmd.Root().Writer}).StatCommand(pid, req)
-	return errors.Join(err, printReply(reply))
+	_, diagErr := io.WriteString(cmd.Root().ErrWriter, reply.Diagnostic)
+	return errors.Join(err, outErr, diagErr)
 }
 
 func addStatCommand(_ context.Context, cmd *cli.Command) error {

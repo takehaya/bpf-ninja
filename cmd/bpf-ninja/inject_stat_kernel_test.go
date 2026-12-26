@@ -415,7 +415,7 @@ func TestBpfStatSelect(t *testing.T) {
 		t.Fatalf("%s\n%s", list, rows)
 	}
 	var third uint32
-	client := follow.Options{PrintFinal: func(reply follow.StatReply) error {
+	final := func(reply follow.StatReply) error {
 		if !strings.Contains(reply.Output, `"program":"ingress"`) || strings.Contains(reply.Output, `"egress"`) {
 			return fmt.Errorf("wrong deletion: %s", reply.Output)
 		}
@@ -424,8 +424,8 @@ func TestBpfStatSelect(t *testing.T) {
 		sendPolicies(t, p, 1)
 		sendPolicies(t, y, 1, 2, 3)
 		return nil
-	}}
-	_, err = client.StatCommand(os.Getpid(), follow.StatRequest{Op: "del", Func: "rec_pols@ingress", JSON: true})
+	}
+	_, err = o.request(follow.StatRequest{Op: "del", Func: "rec_pols@ingress", JSON: true, Final: final})
 	if err != nil {
 		t.Fatal(err)
 	}

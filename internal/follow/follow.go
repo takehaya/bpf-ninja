@@ -24,10 +24,11 @@
 //	supervisor  resume{seq, held}         held: the loader waited for the ack
 //
 // A separate connection can instead exchange stat{version} in both
-// directions, then one StatRequest and one StatReply. If negotiated, output
-// chunks precede the reply. For del, a final snapshot
-// and a printed acknowledgement precede the reply. These connections
-// never subscribe or participate in holding a load.
+// directions, then one StatRequest and one StatReply. Busy frames can come
+// at any time before the reply, except for links. If negotiated, output
+// chunks precede the reply. For del, a final snapshot and the client's
+// received{} precede it. These connections never subscribe or participate
+// in holding a load.
 //
 // An ack only says the capture is done; a failed attach is the capture's to
 // report and never delays or refuses the load.
@@ -63,6 +64,8 @@ const (
 	typeLoad   = "load"
 	typeAck    = "ack"
 	typeResume = "resume"
+	// A client has the complete final counts of a deletion.
+	typeReceived = "received"
 )
 
 type message struct {
@@ -88,8 +91,8 @@ type Options struct {
 	Stat func(StatRequest) (StatReply, error)
 	// StatOutput receives streamed read and delete output when supported.
 	StatOutput io.Writer
-	// PrintFinal writes the final snapshot before acknowledging a deletion.
-	PrintFinal func(StatReply) error
+	// Stall replaces statStall.
+	Stall time.Duration
 	// Namespace replaces DefaultNamespace, so tests do not meet a real
 	// supervisor.
 	Namespace string

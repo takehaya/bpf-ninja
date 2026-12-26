@@ -104,7 +104,7 @@ func TestBpfInjectStatBy(t *testing.T) {
 			if out := statCLI(t, "*"); !strings.Contains(out, "arg:site") || !strings.Contains(out, "-17 (EEXIST)") {
 				t.Fatal(out)
 			}
-			client := follow.Options{PrintFinal: func(reply follow.StatReply) error {
+			final := func(reply follow.StatReply) error {
 				checkInjectedGroups(t, loads, reply.Output)
 				for i, p := range programs {
 					point := c.points[i]
@@ -115,12 +115,12 @@ func TestBpfInjectStatBy(t *testing.T) {
 					sendPolicies(t, p, 1, 3) // change one existing key and insert a new key if still running
 					after, err := point.readStat(point.slot)
 					if err != nil || !reflect.DeepEqual(before, after) {
-						t.Fatalf("key or count changed during print: %v", err)
+						t.Fatalf("key or count changed before the client confirmed: %v", err)
 					}
 				}
 				return nil
-			}}
-			_, err = client.StatCommand(os.Getpid(), follow.StatRequest{Op: "del", Func: name, JSON: true})
+			}
+			_, err = o.request(follow.StatRequest{Op: "del", Func: name, JSON: true, Final: final})
 			if err != nil {
 				t.Fatal(err)
 			}
