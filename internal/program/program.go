@@ -20,6 +20,7 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/record"
 	"github.com/takehaya/bpf-ninja/internal/setmap"
 	"github.com/takehaya/bpf-ninja/pkg/kunai"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 )
 
@@ -198,9 +199,10 @@ func (p *Probe) Close() error {
 // packet as the program left it (after adjust_head, encap, decap, …)
 // plus the verdict (`where action == …`).
 type Stage struct {
-	IsFexit   bool
-	RawReturn bool // explicit --func capture: keep raw return bits instead of collapsing non-zero actions
-	Expr      string
+	IsFexit    bool
+	RawReturn  bool // explicit --func capture: keep raw return bits instead of collapsing non-zero actions
+	Expr       string
+	StatValues []StatValue // packet expressions requested by LoadStat
 }
 
 // LoadMultiExit observes the exit of each target with a shared filter.
@@ -429,7 +431,11 @@ func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets 
 		if gated && st.IsFexit {
 			lenSrc = pktLenGatedExitHold
 		}
-		out, err := compileFilterWithMode(st.Expr, useDSL, st.IsFexit, st.RawReturn, lenSrc, progType, slots)
+		var values []*ast.ArithExpr
+		for _, v := range st.StatValues {
+			values = append(values, v.Expr)
+		}
+		out, err := compileFilterWithMode(st.Expr, useDSL, st.IsFexit, st.RawReturn, lenSrc, progType, slots, values...)
 		if slots != nil && slots.allocErr() != nil {
 			return nil, false, false, slots.allocErr() // clearer than the downstream codegen error
 		}
@@ -1114,7 +1120,15 @@ func compileFilterWithSlotsRaw(expr string, useDSL, isFexit, rawReturn bool, pro
 	return compileFilterWithMode(expr, useDSL, isFexit, rawReturn, pktLenTracingR8, progType, slots)
 }
 
-func compileFilterWithMode(expr string, useDSL, isFexit, rawReturn bool, lenSrc pktLenSource, progType ebpf.ProgramType, slots *pktSetSlots) (codegen.Output, error) {
+func compileFilterWithMode(expr string, useDSL, isFexit, rawReturn bool, lenSrc pktLenSource, progType ebpf.ProgramType, slots *pktSetSlots, values ...*ast.ArithExpr) (codegen.Output, error) {
+	if len(values) > 0 {
+		if !useDSL {
+			return codegen.Output{}, errors.New("--stat packet expressions require the DSL, remove --cbpf")
+		}
+		if expr == "" {
+			expr = "where true"
+		}
+	}
 	// Empty expression == capture everything: no filter to compile,
 	// callers wrap the zero Output with their own prologue/epilogue.
 	// Centralised here so attach modes (entry/exit/xdp) don't
@@ -1127,7 +1141,7 @@ func compileFilterWithMode(expr string, useDSL, isFexit, rawReturn bool, lenSrc 
 	}
 	h, _ := hook.ByProgramType(progType)
 	caps, lenFetcher := buildFilterCaps(h, isFexit, rawReturn, lenSrc, slots)
-	out, err := kunai.Compile(expr, caps)
+	out, err := kunai.CompileWithValues(expr, values, caps)
 	if err != nil {
 		hint := dslHintFor(expr)
 		if h != nil && h.OuterVlanTag != nil && caps.Host.VlanInMetadata && vlanInMetadataError(err) {

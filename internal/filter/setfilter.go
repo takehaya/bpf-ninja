@@ -52,7 +52,7 @@ type StatArg struct {
 }
 
 // TargetFilters binds the argument conditions and sums to one target.
-// StatArgs is indexed by sum column. An absent index sums the packet length.
+// StatArgs is indexed by sum column. Other columns use lengths or Kunai results.
 type TargetFilters struct {
 	Args     []ArgFilter
 	Sets     []SetFilter

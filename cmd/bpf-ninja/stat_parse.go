@@ -11,16 +11,18 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
 )
 
 // statColumn is one sum of a --stat table. The call count is always there and
 // is not one of them.
 type statColumn struct {
-	name string
-	expr string // the summed value as the user wrote it
-	arg  string // argument expression without arg:, empty for pkt_len()
-	be   uint32 // required width in bytes, zero for native order
+	name   string
+	expr   string         // the summed value as the user wrote it
+	arg    string         // argument expression without arg:, empty for packet expressions
+	packet *ast.ArithExpr // nil for the length shorthand and arguments
+	be     uint32         // required width in bytes, zero for native order
 }
 
 // statRequest is what --stat and --interval ask for.
@@ -98,6 +100,9 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("--stat %q: %w", stats[0], err)
 	}
+	if cmd.Bool("cbpf") && slices.ContainsFunc(columns, func(c statColumn) bool { return c.packet != nil }) {
+		return nil, fmt.Errorf("--stat packet expressions require the DSL, remove --cbpf")
+	}
 	return &statRequest{lookup: lookup, columns: columns, interval: time.Duration(interval) * time.Second}, nil
 }
 
@@ -112,7 +117,7 @@ func hasCaptureClause(expr string) bool {
 //
 //		STAT   := COLUMN | "(" COLUMN { "," COLUMN } ")"
 //	 COLUMN := "calls" | "bytes" | [ NAME "=" ] "sum(" VALUE ")"
-//	 VALUE := "pkt_len()" | ARG | ("be16" | "be32" | "be64") "(" ARG ")"
+//	 VALUE := Kunai-integer-expression | ARG | ("be16" | "be32" | "be64") "(" ARG ")"
 //	 ARG := "arg:" argument-expression
 //
 // and returns the columns after calls, which is counted whether written or
@@ -262,7 +267,12 @@ func parseStatColumn(item string) (statColumn, error) {
 	case strings.Join(strings.Fields(expr), "") == statPktLen:
 		return c, nil
 	case !strings.Contains(expr, "arg:"):
-		return statColumn{}, fmt.Errorf("sum(%s): packet expressions other than pkt_len() are not supported yet", expr)
+		v, err := parser.ParseValue(expr)
+		if err != nil {
+			return statColumn{}, fmt.Errorf("sum(%s): %w", expr, err)
+		}
+		c.packet = v
+		return c, nil
 	}
 	value := expr
 	word = leadingIdent(expr)
@@ -284,7 +294,7 @@ func parseStatColumn(item string) (statColumn, error) {
 
 var statArgExpr = regexp.MustCompile(`^arg:\s*(` + attach.ArgExpressionPattern + `)$`)
 
-func (c statColumn) canMiss() bool { return strings.ContainsAny(c.arg, "[>") }
+func (c statColumn) canMiss() bool { return c.packet != nil || strings.ContainsAny(c.arg, "[>") }
 
 // checkStatName checks a NAME= name. The name becomes a member of the table's
 // BTF struct, so it has to be a C identifier.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cilium/ebpf"
@@ -239,5 +240,21 @@ func TestStatArgInstructions(t *testing.T) {
 	}
 	if reads != 2 || mapLoads(insns)[testTableFD] != 1 || references(insns, "stat_missing_0") != 3 {
 		t.Fatalf("want filter read, one table lookup and separate fallible read:\n%v", insns)
+	}
+}
+
+func TestStatValueCompilation(t *testing.T) {
+	stage := Stage{Expr: "eth/ipv6", StatValues: []StatValue{statPacketValue(t, 0, "ipv6.src[64:128]")}}
+	plan := statPlan(t, ebpf.XDP, stage, "src")
+	p := Probe{plan: plan}
+	if err := p.bindStatValues(); err != nil || len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "64-bit") {
+		t.Fatalf("warning %v err %v", p.Warnings, err)
+	}
+	if _, _, _, err := compileStages([]Stage{stage}, false, ebpf.XDP, nil); err == nil || !strings.Contains(err.Error(), "--cbpf") {
+		t.Errorf("cbpf: %v", err)
+	}
+	stage.Expr = "eth"
+	if _, _, _, err := compileStages([]Stage{stage}, true, ebpf.XDP, nil); err == nil || !strings.Contains(err.Error(), "ipv6") {
+		t.Errorf("absent layer: %v", err)
 	}
 }

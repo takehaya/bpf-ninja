@@ -1,6 +1,6 @@
 # Count calls and bytes
 
-`--stat` counts calls that match a filter and can sum packet lengths and function arguments.
+`--stat` counts calls that match a filter and can sum packet expressions and function arguments.
 The counts are kept in a BPF map in the kernel, so no packet is copied or written.
 Use it when you need the numbers and not the packets: how often a lookup hits or misses, or how many bytes a program drops.
 Targets and filters are the same as for a capture; see [Choose the capture point and the target](capture.md).
@@ -63,6 +63,25 @@ Quote it so that the shell leaves the parentheses alone.
 - A filter with a `capture` clause is refused, because no packet is captured.
 
 When neither the columns nor the filter read the packet, bpf-ninja uses a smaller observer.
+
+### Sum packet expressions
+
+To count IPv4 payload bytes, subtract the header length in bytes from the IPv4 total length.
+This excludes Ethernet padding.
+
+```bash
+sudo bpf-ninja -i eth0 --stat 'payload=sum(ipv4.total_length - ipv4.ihl * 4)' 'eth/ipv4'
+```
+
+Use the integer arithmetic of [Kunai filters](../dsl-semantics.md) and the layers and labels in the filter.
+Fields must fit in 64 bits, so slice wider fields, for example `ipv6.src[64:128]`.
+Packet expressions require the DSL and cannot contain `arg:`.
+Put arguments in separate sums.
+
+A field outside the first 512 bytes or in an absent optional layer increments only that sum's missing count.
+The call still counts.
+Subtraction and negative literals give signed totals.
+The change per CPU must fit in 64 bits between readings, and a 64-bit field triggers an overflow warning.
 
 ### Sum arguments and members
 

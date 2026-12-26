@@ -17,16 +17,19 @@ const MaxValues = 8
 // a result, stored at Offsets[i] in host byte order. A missing value's word
 // is zero. With no expressions the struct is zero and no slots are written.
 type ValueSlots struct {
-	Present int16
-	Offsets []int16
+	Present      int16
+	Offsets      []int16
+	MaxFieldBits []int // widest input field of each expression, after slicing
 }
 
-func valueSlots(n int) ValueSlots {
+func valueSlots(values []*ir.ArithExpr) ValueSlots {
+	n := len(values)
 	if n == 0 {
 		return ValueSlots{}
 	}
-	s := ValueSlots{Present: arithStackSlot(0), Offsets: make([]int16, n)}
+	s := ValueSlots{Present: arithStackSlot(0), Offsets: make([]int16, n), MaxFieldBits: make([]int, n)}
 	for i := range s.Offsets {
+		s.MaxFieldBits[i] = arithMaxFieldBits(values[i])
 		s.Offsets[i] = arithStackSlot(i + 1)
 	}
 	return s

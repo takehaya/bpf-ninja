@@ -638,7 +638,13 @@ func (r *observerRun) stat() error {
 	cmd, req := r.cmd, r.opts.stat
 	filters := r.filters.perTarget
 	follow := !cmd.Bool("no-follow")
-	probe, err := program.LoadStat(r.targets, captureStages(cmd, r.opts)[0], filters, resolveFilterSyntax(cmd), r.sets, req.columnNames(), follow)
+	stage := captureStages(cmd, r.opts)[0]
+	for i, c := range req.columns {
+		if c.packet != nil {
+			stage.StatValues = append(stage.StatValues, program.StatValue{Column: i, Expr: c.packet})
+		}
+	}
+	probe, err := program.LoadStat(r.targets, stage, filters, resolveFilterSyntax(cmd), r.sets, req.columnNames(), follow)
 	if err != nil {
 		return err
 	}

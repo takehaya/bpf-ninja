@@ -15,6 +15,7 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/testutil"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
 )
 
 func loadStatOrFail(t *testing.T, targets []attach.Target, stage Stage, filters []filter.TargetFilters, columns ...string) *Probe {
@@ -528,5 +529,60 @@ char _license[] SEC("license") = "GPL";
 		if got := readStatOrFail(t, probe, 0).totals(); !slices.Equal(got, want) {
 			t.Errorf("reinsert=%v: counts %v, want %v", reinsert, got, want)
 		}
+	}
+}
+
+func statPacketValue(t *testing.T, i int, expr string) StatValue {
+	t.Helper()
+	v, err := parser.ParseValue(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return StatValue{Column: i, Expr: v}
+}
+
+func TestBpfStatPacketSums(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
+	stage := Stage{Expr: "eth/vlan@tag?/ipv4@ip/tcp"}
+	for i, expr := range []string{"ip.total_length - ip.ihl * 4", "tag.tci", "tcp.dport", "pkt_len() - 14", "ip.ttl - 65", "ip.ihl", "ip.protocol", "tcp.sport"} {
+		stage.StatValues = append(stage.StatValues, statPacketValue(t, i, expr))
+	}
+	p := loadStatOrFail(t, []attach.Target{target}, stage, nil, "payload", "tag", "port", "length", "ttl", "ihl", "protocol", "sport")
+	// Grow the IP header on the second packet. Only the values need TCP's offset.
+	a := tcpPacket(0, 1234, 443)
+	a[17], a[22] = 50, 64
+	b := slices.Insert(slices.Clone(a), 34, 0, 0, 0, 0)
+	b[14], b[17] = 0x46, 54
+	b = slices.Insert(b, 12, 0x81, 0, 0, 7)
+	for _, pkt := range [][]byte{a, b, a, make([]byte, 64)} {
+		if _, err := target.Program.Run(&ebpf.RunOptions{Data: pkt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := readStatOrFail(t, p, 0)
+	if !slices.Equal(s.totals(), []uint64{3, 90, 7, 1329, 158, ^uint64(2), 16, 18, 3702}) || !slices.Equal(s.Signed, []bool{true, false, false, true, true, false, false, false}) {
+		t.Fatalf("totals %v signs %v", s.totals(), s.Signed)
+	}
+	for i, n := range []uint64{0, 2, 0, 0, 0, 0, 0, 0} {
+		if got := sumCPUs(s.Missing[i]); got != n {
+			t.Errorf("column %d missing %d want %d", i, got, n)
+		}
+	}
+}
+
+func TestBpfStatMixedSums(t *testing.T) {
+	f := loadArgIndexFixture(t)
+	target := f.targets["idx_sessions_update"]
+	tf := statArgs(t, target, "", "status.ret", "", "key[0]")
+	stage := Stage{StatValues: []StatValue{statPacketValue(t, 2, "pkt_len() - 14")}}
+	p := loadStatOrFail(t, []attach.Target{target}, stage, []filter.TargetFilters{tf}, "bytes", "ret", "data", "key")
+	f.resetSessions()
+	for _, k := range []byte{1, 1, 2} {
+		runWithMarker(t, target.Program, k)
+	}
+	s := readStatOrFail(t, p, 0)
+	if !slices.Equal(s.totals(), []uint64{3, 192, ^uint64(16), 150, 4}) || sumCPUs(s.Missing[2]) != 0 || sumCPUs(s.Missing[3]) != 0 {
+		t.Errorf("totals %v missing %v", s.totals(), s.Missing)
 	}
 }

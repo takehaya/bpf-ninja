@@ -14,6 +14,7 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/hook"
 	"github.com/takehaya/bpf-ninja/internal/setmap"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 )
 
@@ -34,14 +35,27 @@ const noPacketLabel = "stat_no_packet"
 // out.
 var ErrStatSlotsUsed = fmt.Errorf("all %d counter slots for functions of programs loaded later are used", statFollowerSlots)
 
+// StatValue assigns one Kunai result to a sum column.
+type StatValue struct {
+	Column int
+	Expr   *ast.ArithExpr
+}
+
+func signedValue(e *ast.ArithExpr) bool {
+	return e != nil && (e.Negative || e.Op == ast.ArithSub || signedValue(e.Left) || signedValue(e.Right))
+}
+
 // statTable is the counting side of a --stat probe.
 type statTable struct {
 	// columns names the sums after the call count.
 	columns []string
 	// args describes which columns sum arguments. The offsets, widths and
 	// signs themselves come from each target, including later loads.
-	args    map[int]filter.StatArg
-	missing []int16 // byte offset of each missing count, zero for infallible sums
+	args        map[int]filter.StatArg
+	values      codegen.ValueSlots
+	expressions []StatValue
+	packets     map[int]bool // which columns use Kunai results
+	missing     []int16      // byte offset of each missing count, zero for infallible sums
 	// table holds the calls and the columns of each slot, aux the calls that
 	// ended in the packet prologue. aux is nil when packetFree.
 	table, aux     *ebpf.Map
@@ -83,7 +97,7 @@ type StatSample struct {
 }
 
 // LoadStat attaches observers that count the calls of each target that match
-// stage's filter and sum packet lengths or arguments. Target i counts in
+// stage's filter and sum lengths, packet expressions or arguments. Target i counts in
 // slot i. following reserves slots for the programs AttachStatFollower adds.
 func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilters, useDSL bool, sets []*setmap.Set, columns []string, following bool) (*Probe, error) {
 	stages, _, err := checkCaptureShape(targets, []Stage{stage}, filters, nil)
@@ -120,6 +134,25 @@ func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilte
 	return probe, nil
 }
 
+func (p *Probe) bindStatValues() error {
+	st := p.plan.stat
+	st.values = p.plan.comp[0].out.Values
+	st.packets = make(map[int]bool)
+	st.expressions = p.plan.stages[0].StatValues
+	for j, v := range st.expressions {
+		i := v.Column
+		_, arg := st.args[i]
+		if i < 0 || i >= len(st.columns) || arg || st.packets[i] {
+			return fmt.Errorf("invalid packet sum index %d", i)
+		}
+		st.packets[i] = true
+		if st.values.MaxFieldBits[j] == 64 {
+			p.Warnings = append(p.Warnings, fmt.Sprintf("stat: %s adds 64-bit values; overflow between readings cannot be detected", st.columns[i]))
+		}
+	}
+	return nil
+}
+
 // createStatMaps creates the table with one entry per slot, the maps of
 // observers that read the packet, and the map Barrier waits on.
 func (p *Probe) createStatMaps(columns []string, args map[int]filter.StatArg, slots int, needsScratch bool) error {
@@ -132,6 +165,9 @@ func (p *Probe) createStatMaps(columns []string, args map[int]filter.StatArg, sl
 	st := &statTable{columns: columns, args: args, packetFree: len(columns) == len(args) && !readsPacket(plan.comp[0].out),
 		next: plan.slots, limit: slots, slots: map[int]*statSlot{}}
 	plan.stat = st
+	if err := p.bindStatValues(); err != nil {
+		return err
+	}
 	var err error
 	if st.table, err = p.newStatMap(statTableSpec(st.fields(), slots)); err != nil {
 		return err
@@ -265,7 +301,7 @@ func (st *statTable) fields() []string {
 	fields := slices.Clone(st.columns)
 	st.missing = make([]int16, len(st.columns))
 	for i, name := range st.columns {
-		if st.args[i].Param.Deref {
+		if st.packets[i] || st.args[i].Param.Deref {
 			st.missing[i] = int16(8 * (1 + len(fields)))
 			fields = append(fields, name+"_missing")
 		}
@@ -280,7 +316,7 @@ func (st *statTable) emitAdd(h *hook.Hook, isFexit bool, slot int, args map[int]
 	if len(args) != len(st.args) {
 		return nil, errors.New("wrong number of argument sums")
 	}
-	if len(st.columns) > len(args) {
+	if len(st.columns) > len(args)+len(st.packets) {
 		_, length := buildFilterCaps(h, isFexit, false, pktLenTracingR8, nil)
 		insns = append(insns, length.EmitFetch(asm.R1)...)
 		if length.err != nil {
@@ -288,9 +324,18 @@ func (st *statTable) emitAdd(h *hook.Hook, isFexit bool, slot int, args map[int]
 		}
 	}
 	for i := range st.columns {
-		if _, ok := st.args[i]; !ok {
+		if _, ok := st.args[i]; !ok && !st.packets[i] {
 			insns = append(insns, statAdd(asm.R0, asm.R1, int16(8*(i+1))))
 		}
+	}
+	for j, v := range st.expressions {
+		i := v.Column
+		// A missing word is zero. Add the inverted presence bit to missing.
+		insns = append(insns, asm.LoadMem(asm.R1, asm.R10, st.values.Offsets[j], asm.DWord),
+			statAdd(asm.R0, asm.R1, int16(8*(i+1))),
+			asm.LoadMem(asm.R1, asm.R10, st.values.Present, asm.DWord),
+			asm.RSh.Imm(asm.R1, int32(j)), asm.And.Imm(asm.R1, 1), asm.Xor.Imm(asm.R1, 1),
+			statAdd(asm.R0, asm.R1, st.missing[i]))
 	}
 	if len(args) == 0 {
 		return insns, nil
@@ -348,6 +393,9 @@ func (st *statTable) bind(slot int, observer *ebpf.Program, canExit bool, args m
 		return
 	}
 	signed := make([]bool, len(st.columns))
+	for _, v := range st.expressions {
+		signed[v.Column] = signedValue(v.Expr)
+	}
 	for i, a := range args {
 		signed[i] = a.Param.Signed
 	}

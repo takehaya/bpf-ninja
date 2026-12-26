@@ -419,7 +419,7 @@ func Gen(p *ir.Program, caps Capabilities) (Output, error) {
 		callbacks = append(callbacks, cb...)
 	}
 
-	slots := valueSlots(len(p.Values))
+	slots := valueSlots(p.Values)
 	// `where false` short-circuit: a filter whose where clause folds to
 	// constant false never accepts a packet, so after layer/predicate
 	// validation (sets, key widths, duplicate writes, chain limits)

@@ -49,8 +49,9 @@ func TestParseStatRefuses(t *testing.T) {
 		{"(sum(arg:value->port),sum(arg:value->port_missing))", "two columns are named"},
 		{"(a=sum(arg:a),b=sum(arg:a),c=sum(arg:a),d=sum(arg:a),e=sum(arg:a),f=sum(arg:a),g=sum(arg:a),h=sum(arg:a),bytes)", "at most 8 sums"},
 		{"arg:value->port", "inside a sum"},
-		{"sum(pkt_len() - 14)", later},
-		{"sum(ipv4.ttl + ipv4.diffserv)", later},
+		{"sum(ipv4.ttl == 5)", "integer"},
+		{"(sum(ipv4.ttl + ipv4.diffserv),sum(ipv4.ttl - ipv4.diffserv))", "two columns are named"},
+		{"(bytes,sum(arg:site),a=sum(1),b=sum(2),c=sum(3),d=sum(4),e=sum(5),f=sum(6),g=sum(7))", "at most 8 sums"},
 
 		{"", "empty"},
 		{"()", "empty parentheses"},
@@ -121,6 +122,21 @@ func TestStatFlagChecks(t *testing.T) {
 		_, _, err := runRoot(t, append(slices.Clone(noIface), tc.args...)...)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v: %v, want an error with %q", tc.args, err, tc.want)
+		}
+	}
+}
+
+func TestStatPacketColumns(t *testing.T) {
+	cols, err := parseStat("(bytes, sum(ipv4.ttl + ipv4.diffserv), payload=sum(ipv4.total_length - ipv4.ihl * 4), sum(pkt_len() - 14), sum(arg:site))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cols) != 5 || cols[1].name != "sum_ipv4_ttl_ipv4_diffserv" || cols[2].expr != "ipv4.total_length - ipv4.ihl * 4" || cols[2].name != "payload" {
+		t.Fatalf("columns %+v", cols)
+	}
+	for i, c := range cols {
+		if want := i >= 1 && i <= 3; c.canMiss() != want || (c.packet != nil) != want {
+			t.Errorf("column %d %+v packet=%v", i, c, want)
 		}
 	}
 }
