@@ -164,14 +164,14 @@ func TestBpfInjectStatLoader(t *testing.T) {
 		if err := cmd.Run(context.Background(), []string{"bpf-ninja", "stat", "--json"}); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Count(out.String(), `"calls":{"total":1}`) != 2 || !strings.Contains(out.String(), `"stat":2`) || !strings.Contains(out.String(), `"status":"complete"`) {
+		if strings.Count(out.String(), `"calls":{"total":1}`) != 3 || !strings.Contains(out.String(), `"by":"arg:site","key":`) || !strings.Contains(out.String(), `"stat":2`) || !strings.Contains(out.String(), `"status":"complete"`) {
 			t.Fatalf("stat: %s", out.String())
 		}
 		return
 	}
 	t.Setenv("BPF_NINJA_STAT_CHILD", filepath.Join(t.TempDir(), "result"))
-	t.Setenv("BPF_NINJA_INJECT_CONFIG", `[{"program":"ready","map":"sessions","hook":"lookup_hook"}]`)
-	if err := newRootCommand().Run(context.Background(), []string{"bpf-ninja", "inject-run", "--stat", "(calls, bytes)", "--stat", "min(pkt_len())", "--func", "lookup_hook", "--", os.Args[0], "-test.run=^TestBpfInjectStatLoader$"}); err != nil {
+	t.Setenv("BPF_NINJA_INJECT_CONFIG", `[{"program":"ready","auto":true,"hook":"lookup"}]`)
+	if err := newRootCommand().Run(context.Background(), []string{"bpf-ninja", "inject-run", "--stat", "(calls, bytes)", "--stat", "min(pkt_len()) by arg:site", "--func", "lookup_sessions", "--", os.Args[0], "-test.run=^TestBpfInjectStatLoader$"}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,12 +28,14 @@ import (
 // Each hook has its own lifetime. Within a hook, all loads of the same
 // program type share a compiled plan and tables, with a fresh slot per load.
 type ownedCounter struct {
-	name   string
-	req    statRequest
-	args   []string
-	expr   string
-	probes map[ebpf.ProgramType]*program.Probe
-	points []*ownedPoint
+	name      string
+	req       statRequest
+	args      []string
+	expr      string
+	probes    map[ebpf.ProgramType]*program.Probe
+	points    []*ownedPoint
+	attempts  map[ebpf.ProgramType]int
+	overLimit int
 }
 
 type ownedPoint struct {
@@ -58,8 +61,11 @@ func newCounter(name string, stats []string, args []string, expr string) (*owned
 		return nil, err
 	}
 	for _, table := range req.tables {
-		if table.by != "" {
-			return nil, errors.New("--stat grouping with by is unavailable for inject-run and stat add")
+		switch {
+		case table.by == "action":
+			return nil, errors.New("by action needs a program verdict, unavailable at hook entry")
+		case strings.HasPrefix(table.by, "@"):
+			return nil, fmt.Errorf("by %s needs a pinned set, unavailable with inject-run and stat add", table.by)
 		}
 	}
 	for _, arg := range args {
@@ -76,7 +82,7 @@ func newCounter(name string, stats []string, args []string, expr string) (*owned
 			return nil, errors.New("--filter cannot contain a capture clause")
 		}
 	}
-	return &ownedCounter{name: name, req: req, args: args, expr: expr, probes: map[ebpf.ProgramType]*program.Probe{}}, nil
+	return &ownedCounter{name: name, req: req, args: args, expr: expr, probes: map[ebpf.ProgramType]*program.Probe{}, attempts: map[ebpf.ProgramType]int{}}, nil
 }
 
 func initialCounters(cmd *cli.Command) (*counterOwner, error) {
@@ -92,14 +98,13 @@ func initialCounters(cmd *cli.Command) (*counterOwner, error) {
 	}
 	o := new(counterOwner)
 	for _, name := range names {
-		if slices.ContainsFunc(o.counters, func(c *ownedCounter) bool { return c.name == name }) {
-			continue
-		}
 		c, err := newCounter(name, stats, cmd.StringSlice("arg-filter"), cmd.String("filter"))
 		if err != nil {
 			return nil, err
 		}
-		o.counters = append(o.counters, c)
+		if _, err := o.register(c); err != nil {
+			return nil, err
+		}
 	}
 	return o, nil
 }
@@ -108,16 +113,17 @@ func initialCounters(cmd *cli.Command) (*counterOwner, error) {
 // cross-process follower lock in a capture: a load can be waiting for that
 // lock. Link queries use a separate index published before unlocking.
 type counterOwner struct {
-	commands sync.Mutex
-	stopping atomic.Bool
-	mu       sync.Mutex
-	loads    map[uint32]injectedLoad
-	unknown  map[string]int // loads without a usable ID, by hook
-	counters []*ownedCounter
-	next     int
-	workers  sync.WaitGroup
-	linksMu  sync.Mutex
-	links    map[uint32][]uint32
+	commands   sync.Mutex
+	stopping   atomic.Bool
+	mu         sync.Mutex
+	loads      map[uint32]injectedLoad
+	remembered int            // hook identities kept for stat add
+	unknown    map[string]int // loads without a usable ID, by hook
+	counters   []*ownedCounter
+	next       int
+	workers    sync.WaitGroup
+	linksMu    sync.Mutex
+	links      map[uint32][]uint32
 }
 
 func (o *counterOwner) close() error {
@@ -129,7 +135,14 @@ func (o *counterOwner) close() error {
 	return err
 }
 
-func (o *counterOwner) point(c *ownedCounter, id uint32) *ownedPoint {
+// Bound the point list even when every attach fails before obtaining a
+// map slot. No row is allocated for attempts beyond the follower limit.
+func (o *counterOwner) point(c *ownedCounter, id uint32, kind ebpf.ProgramType) *ownedPoint {
+	if c.attempts[kind] >= 1+program.StatFollowerSlots {
+		c.overLimit++
+		return nil
+	}
+	c.attempts[kind]++
 	o.next++
 	p := &ownedPoint{statRow: statRow{point: o.next, progID: id, funcName: c.name, state: statFollow, follower: true}}
 	c.points = append(c.points, p)
@@ -172,7 +185,9 @@ func (o *counterOwner) refused(r syscallhook.Refusal) {
 	}
 	o.duringHold(func(time.Time) {
 		for _, c := range o.counters {
-			o.point(c, 0).skip(fmt.Errorf("program %q loaded without hooks: %s", r.Program, r.Reason))
+			if p := o.point(c, 0, 0); p != nil {
+				p.skip(fmt.Errorf("program %q loaded without hooks: %s", r.Program, r.Reason))
+			}
 		}
 	}, func() {})
 }
@@ -201,10 +216,13 @@ func (o *counterOwner) onInject(next func(syscallhook.Injection)) func(syscallho
 		o.duringHold(func(start time.Time) {
 			o.remember(l)
 			for _, c := range o.counters {
-				if !slices.Contains(l.hooks, c.name) {
+				if _, ok := l.hooks[c.name]; !ok {
 					continue
 				}
-				p := o.point(c, l.id)
+				p := o.point(c, l.id, l.kind)
+				if p == nil {
+					continue
+				}
 				if err := o.attach(c, p, l); err != nil {
 					p.skip(err)
 				}
@@ -271,7 +289,10 @@ func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, l injectedLoad) er
 		return errors.New("inject-run is stopping")
 	}
 	tf := filter.TargetFilters{Args: args, StatArgs: sums}
-	if err := c.load(p, t, tf); err != nil {
+	if err := c.load(p, t, tf, l.hooks[c.name]); err != nil {
+		if errors.Is(err, program.ErrStatKeyUnresolved) {
+			return fmt.Errorf("%s: %w", gapFilterUnresolved, err)
+		}
 		return fmt.Errorf("%s: %w", gapAttachFailed, err)
 	}
 	o.linksMu.Lock()
@@ -283,18 +304,20 @@ func (o *counterOwner) attach(c *ownedCounter, p *ownedPoint, l injectedLoad) er
 	return nil
 }
 
-func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilters) error {
+func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilters, sites []uint32) error {
 	kind := t.EffectiveHookType()
 	probe := c.probes[kind]
 	var err error
 	if probe == nil {
-		stage := program.Stage{Expr: c.expr, InjectedStat: true, Stats: c.req.specs()}
+		stage := program.Stage{Expr: c.expr, InjectedStat: true, Stats: c.req.specs(), StatSites: [][]uint32{sites}}
 		probe, err = program.LoadStat([]attach.Target{t}, stage, []filter.TargetFilters{tf}, true, nil, true)
 		if err == nil {
 			c.probes[kind] = probe
 		}
 	} else {
-		p.slot, err = probe.AttachInjectedStat(t, tf)
+		var notes []attach.TargetDiagnostic
+		p.slot, notes, err = probe.AttachInjectedStat(t, tf, sites)
+		p.limited = slices.ContainsFunc(notes, func(d attach.TargetDiagnostic) bool { return d.Reason == program.StatKeyLimitReached })
 	}
 	if err != nil {
 		return err
@@ -311,6 +334,11 @@ func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilt
 // Collect all tables together, but count gaps and misses once per observer.
 // A reader gets cumulative totals even if another reader just took a snapshot.
 func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr *bytes.Buffer) (*statReading, error) {
+	if c.overLimit > 0 {
+		st.overLimit += c.overLimit
+		st.follow.gaps.Add(uint64(c.overLimit))
+		fmt.Fprintf(stderr, "stat: func %s: point limit reached, %d loads not counted\n", c.name, c.overLimit)
+	}
 	rows := statRows{columns: c.req.tables[0].columns, more: c.req.tables[1:]}
 	shown := make([]statRow, len(c.points))
 	samples := make([][]program.StatSample, len(c.points))
@@ -330,6 +358,9 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 		samples[i], err = p.readStat(p.slot)
 		if err != nil {
 			return nil, fmt.Errorf("reading point %d: %w", p.point, err)
+		}
+		if p.limited {
+			fmt.Fprintf(stderr, "stat: prog %d func %s: %s, counting only other in grouped tables\n", p.progID, c.name, program.StatKeyLimitReached)
 		}
 		retained[p.progID] = true
 		st.follow.attached.Add(1)
@@ -363,7 +394,7 @@ func snapshotCounters(counters []*ownedCounter, asJSON bool) (follow.StatReply, 
 		if err != nil {
 			return follow.StatReply{}, err
 		}
-		out.columns, out.more = c.req.tables[0].columns, c.req.tables[1:]
+		out.columns, out.by, out.more = c.req.tables[0].columns, c.req.tables[0].by, c.req.tables[1:]
 		if err := out.reading(r); err != nil {
 			return follow.StatReply{}, err
 		}

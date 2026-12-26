@@ -24,16 +24,16 @@ import (
 // reset, so a slot is not given to a second target, not even after a failed
 // attach or a rollback.
 
-// statFollowerSlots is the number of slots reserved for programs loaded after
+// StatFollowerSlots is the number of slots reserved for programs loaded after
 // the start, when the run follows a hook.
-const statFollowerSlots = followerSnapKeys
+const StatFollowerSlots = followerSnapKeys
 
 // noPacketLabel starts the block that counts a call without a packet.
 const noPacketLabel = "stat_no_packet"
 
 // ErrStatSlotsUsed is returned for a follower when every slot has been given
 // out.
-var ErrStatSlotsUsed = fmt.Errorf("all %d counter slots for functions of programs loaded later are used", statFollowerSlots)
+var ErrStatSlotsUsed = fmt.Errorf("all %d counter slots for functions of programs loaded later are used", StatFollowerSlots)
 
 // StatValue assigns one Kunai result to a sum column.
 type StatValue struct {
@@ -142,7 +142,7 @@ func (e *StatExtreme) observe(v uint64) {
 
 // LoadStat attaches observers that count the calls of each target that match
 // stage's filter and sum lengths, packet expressions or arguments. Target i counts in
-// slot i. Only hooks with load-specific site keys cannot follow later programs.
+// slot i. Following site keys requires the site list of each injected load.
 func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilters, useDSL bool, sets []*setmap.Set, following bool) (*Probe, error) {
 	stages, _, err := checkCaptureShape(targets, []Stage{stage}, filters, nil)
 	if err != nil {
@@ -214,7 +214,7 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 		return errors.New("no counter tables")
 	}
 	sites := slices.ContainsFunc(specs, func(s StatSpec) bool { return s.By == "arg:site" })
-	slots := recordSnapshotEntries(targets, following && !sites)
+	slots := recordSnapshotEntries(targets, following && (!sites || plan.stages[0].InjectedStat))
 	st := &statRun{keyRows: new(int64(statRunKeyLimit)), next: plan.slots, limit: slots, slots: map[int]*statSlot{}, packetFree: plan.eventsFD == 0 && !readsPacket(plan.comp[0].out)}
 	plan.stat = st
 	if plan.eventsFD != 0 {
@@ -734,10 +734,10 @@ func (st *statRun) bind(slot int, observer *ebpf.Program, canExit bool, args map
 // the start, and returns the slot they count in. A slot is used up by an
 // attach that fails.
 func (p *Probe) AttachStatFollower(site int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) (int, []attach.TargetDiagnostic, error) {
-	return p.attachStatFollower(site, t, tf, rec, false)
+	return p.attachStatFollower(site, t, tf, rec, false, nil)
 }
 
-func (p *Probe) attachStatFollower(site int, t attach.Target, tf filter.TargetFilters, rec *record.Layout, injected bool) (int, []attach.TargetDiagnostic, error) {
+func (p *Probe) attachStatFollower(site int, t attach.Target, tf filter.TargetFilters, rec *record.Layout, injected bool, sites []uint32) (int, []attach.TargetDiagnostic, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {
@@ -771,7 +771,7 @@ func (p *Probe) attachStatFollower(site int, t attach.Target, tf filter.TargetFi
 	}
 	slot := st.next
 	st.next++
-	limited, err := st.initFollower(slot, t)
+	limited, err := st.initFollower(slot, t, sites)
 	if err != nil {
 		return slot, nil, fmt.Errorf("initializing counter slot %d: %w", slot, err)
 	}

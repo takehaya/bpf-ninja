@@ -90,10 +90,10 @@ func TestBpfStatRuntimeConcurrent(t *testing.T) {
 	p := loadStatOrFail(t, []attach.Target{target}, stage, nil)
 	cpus := affinityCPUs(t)
 	var wg sync.WaitGroup
-	const count = statKeyLimit + 100
+	const count = StatKeyLimit + 100
 	// Leave room for in-flight reservations for the same key. Fill
 	// the last rows in order to make the exact cutoff deterministic.
-	const concurrent = statKeyLimit - 8
+	const concurrent = StatKeyLimit - 8
 	start, done := make(chan struct{}), make(chan struct{})
 	for i, cpu := range cpus[:min(len(cpus), 4)] {
 		wg.Go(func() {
@@ -163,7 +163,7 @@ func checkRuntimeTotals(t *testing.T, p *Probe, prev map[StatKey]uint64, workers
 	for k, row := range s[0].Keys {
 		n := sumCPUs(row.Calls)
 		all += n
-		if !k.Other && (n != workers || k.Value < 0 || k.Value >= statKeyLimit || row.Extremes[0].Value != 41-workers) {
+		if !k.Other && (n != workers || k.Value < 0 || k.Value >= StatKeyLimit || row.Extremes[0].Value != 41-workers) {
 			t.Fatalf("key %+v calls %d want %d, min %+v", k, n, workers, row.Extremes[0])
 		}
 		if n < prev[k] || n > 0 && (!row.Extremes[0].Valid || row.Extremes[0].Value < 41-workers || row.Extremes[0].Value > 40) {
@@ -172,7 +172,7 @@ func checkRuntimeTotals(t *testing.T, p *Probe, prev map[StatKey]uint64, workers
 	}
 	other := sumCPUs(s[0].Keys[StatKey{Other: true}].Calls)
 	t.Logf("keys %d other %d calls %d workers %d", len(s[0].Keys)-1, other, all, workers)
-	if all != workers*count || all != sumCPUs(s[1].Calls) || s[0].RecursionMisses != 0 || len(s[0].Keys) != statKeyLimit+1 || other != workers*(count-statKeyLimit) {
+	if all != workers*count || all != sumCPUs(s[1].Calls) || s[0].RecursionMisses != 0 || len(s[0].Keys) != StatKeyLimit+1 || other != workers*(count-StatKeyLimit) {
 		t.Fatal("wrong total or limit")
 	}
 }

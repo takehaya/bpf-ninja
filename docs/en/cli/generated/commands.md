@@ -991,7 +991,7 @@ OPTIONS:
    --lookups-kinds string                       with --lookups-json, the comma-separated kinds to list and name in each rule: lookups, map_calls, helpers, kfuncs, tail_calls, entry (default all); lookups alone writes a hook rule for the maps with lookups
    --validate-regions                           validate each rewrite with the region validator (bpf-ninja regionval) before it loads; a rewrite it does not validate, or one the checker cannot be applied to, is treated as a checker rejection
    --func string [ --func string ]              count at this injected hook (repeatable with inject-run)
-   --stat string [ --stat string ]              count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len()))'. Repeat for separate tables with shared filters. Grouping with by and capture are unavailable
+   --stat string [ --stat string ]              count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len())) by arg:site'. Repeat for separate tables with shared filters. Group by a packet field or integer argument. Sites follow each load. No verdicts, pinned sets or capture
    --arg-filter string [ --arg-filter string ]  match a hook argument, e.g. 'site==42' (repeatable)
    --filter string                              match a Kunai packet filter at the hook
    --help, -h                                   show help
@@ -1166,7 +1166,7 @@ USAGE:
 
 OPTIONS:
    --func string [ --func string ]              count at this injected hook (repeatable with inject-run)
-   --stat string [ --stat string ]              count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len()))'. Repeat for separate tables with shared filters. Grouping with by and capture are unavailable
+   --stat string [ --stat string ]              count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len())) by arg:site'. Repeat for separate tables with shared filters. Group by a packet field or integer argument. Sites follow each load. No verdicts, pinned sets or capture
    --arg-filter string [ --arg-filter string ]  match a hook argument, e.g. 'site==42' (repeatable)
    --filter string                              match a Kunai packet filter at the hook
    --help, -h                                   show help

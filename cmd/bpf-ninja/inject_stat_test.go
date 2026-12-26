@@ -26,7 +26,9 @@ func TestInjectStatFlags(t *testing.T) {
 		{[]string{"--stat", "calls", "--func", "x", "--func", "y", "--func", "x"}, 2},
 		{[]string{"--stat", "(bytes, sum(arg:site))", "--func", "x", "--filter", "eth/ipv4", "--arg-filter", "site!=1"}, 1},
 		{[]string{"--stat", "calls", "--stat", "bytes", "--func", "hook"}, 1},
-		{[]string{"--stat", "calls", "--stat", "bytes by arg:site", "--func", "hook"}, -1},
+		{[]string{"--stat", "calls", "--stat", "bytes by arg:site", "--func", "hook"}, 1},
+		{[]string{"--stat", "calls by action", "--func", "hook"}, -1},
+		{[]string{"--stat", "calls by @ports", "--func", "hook"}, -1},
 		{[]string{"--stat", "calls", "--func", "hook", "-w", "out.pcap"}, -1},
 		{[]string{"--stat", "calls", "--func", "x", "--arg-filter", "@set"}, -1},
 		{[]string{"--stat", "calls", "--func", "x", "--filter", "eth["}, -1},
@@ -66,7 +68,7 @@ func TestInjectStatSkipped(t *testing.T) {
 }
 
 func TestInjectStatHoldBound(t *testing.T) {
-	c, err := newCounter("hook", []string{"calls"}, nil, "")
+	c, err := newCounter("hook", []string{"calls by arg:site"}, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +188,7 @@ func TestInjectStatTableStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := &counterOwner{counters: []*ownedCounter{c}}
-	p := o.point(c, 42)
+	p := o.point(c, 42, 0)
 	p.slot = 3
 	var misses uint64
 	p.readStat = func(slot int) ([]program.StatSample, error) {
@@ -212,7 +214,7 @@ func TestInjectStatTableStatus(t *testing.T) {
 		t.Fatal(out)
 	}
 	misses = 7
-	o.point(c, 43).skip(fmt.Errorf("attach failed"))
+	o.point(c, 43, 0).skip(fmt.Errorf("attach failed"))
 	out = read()
 	if strings.Count(out, `"state":"skipped"`) != 2 || strings.Count(out, `"stat":2`) != 2 || !strings.Contains(out, `"recursion_misses":7`) || !strings.Contains(out, `"follow_gaps":1`) {
 		t.Fatal(out)
@@ -230,7 +232,9 @@ func TestInjectStatTableRequests(t *testing.T) {
 		{follow.StatRequest{Op: "links", ProgID: 1, MoreStats: []string{"calls"}}, "program ID"},
 		{follow.StatRequest{Op: "del", Func: "hook", MoreStats: []string{"calls"}, Final: func(follow.StatReply) error { return nil }}, "invalid stat request"},
 		{follow.StatRequest{Op: "add", Func: "hook", MoreStats: []string{"calls"}}, "empty"},
-		{follow.StatRequest{Op: "add", Func: "hook", Stat: "calls", MoreStats: []string{"bytes by arg:site"}}, "grouping with by"},
+		{follow.StatRequest{Op: "add", Func: "hook", Stat: "calls", MoreStats: []string{"bytes by action"}}, "verdict"},
+		{follow.StatRequest{Op: "add", Func: "hook", Stat: "calls by @ports"}, "pinned set"},
+		{follow.StatRequest{Op: "add", Func: "hook", Stat: "(sum(1),sum(2),sum(3),sum(4),sum(5),sum(6),sum(7),sum(8))", MoreStats: []string{"calls by ipv4.dst"}}, "across all tables"},
 		{follow.StatRequest{Op: "add", Func: "hook", Stat: "calls", MoreStats: []string{"(a=sum(1),a=min(1))"}}, "two columns"},
 		{follow.StatRequest{Op: "add", Func: "hook", Stat: "calls", MoreStats: []string{"(bytes,sum(1),sum(2),sum(3),sum(4),sum(5),sum(6),sum(7),sum(8))"}}, "8 value columns"},
 		{follow.StatRequest{Op: "add", Func: "hook", Stat: "(hist(1),min(2),max(3),sum(4))", MoreStats: []string{"(sum(1),sum(2),sum(3),sum(4))", "hist(5)"}}, "across all tables"},
@@ -246,7 +250,7 @@ func TestInjectStatTableRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	o = new(counterOwner)
-	add := follow.StatRequest{Op: "add", Func: "hook", Stat: "sum(ipv4.ttl)", MoreStats: []string{"(bytes,lo=min(ipv4.ttl))"}, Filter: "eth/ipv4"}
+	add := follow.StatRequest{Op: "add", Func: "hook", Stat: "sum(ipv4.ttl) by arg:status.ret", MoreStats: []string{"(bytes,lo=min(ipv4.ttl))"}, Filter: "eth/ipv4"}
 	if _, err := o.request(add); err != nil {
 		t.Fatal(err)
 	}
@@ -254,10 +258,55 @@ func TestInjectStatTableRequests(t *testing.T) {
 	if _, err := o.request(add); err != nil || len(o.counters) != 1 || o.counters[0] != first {
 		t.Fatalf("repeat replaced counter: %v", err)
 	}
-	for _, more := range [][]string{nil, {"bytes", "lo=min(ipv4.ttl)"}, {"(bytes,lo=max(ipv4.ttl))"}, {"(bytes,lo=min(ipv4.ttl + 1))"}, {"(bytes,lo=min(ipv4.ttl))", "calls"}} {
+	for _, more := range [][]string{nil, {"(bytes,lo=min(ipv4.ttl)) by ipv4.dst"}, {"bytes", "lo=min(ipv4.ttl)"}, {"(bytes,lo=max(ipv4.ttl))"}, {"(bytes,lo=min(ipv4.ttl + 1))"}, {"(bytes,lo=min(ipv4.ttl))", "calls"}} {
 		add.MoreStats = more
 		if _, err := o.request(add); err == nil || !strings.Contains(err.Error(), "different counter") || o.counters[0] != first {
 			t.Fatalf("accepted changed tables %v: %v", more, err)
 		}
+	}
+}
+
+func TestInjectStatLimits(t *testing.T) {
+	o := new(counterOwner)
+	add := follow.StatRequest{Op: "add", Func: "hook", Stat: "calls by arg:site", MoreStats: []string{"bytes by ipv4.dst"}}
+	for i := range maxCounterTables / 2 {
+		add.Func = fmt.Sprintf("hook%d", i)
+		if _, err := o.request(add); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := o.request(add); err != nil {
+		t.Fatalf("identical request at limit: %v", err)
+	}
+	add.Func = "more"
+	if _, err := o.request(add); err == nil || !strings.Contains(err.Error(), "tables across all hooks") {
+		t.Fatalf("table limit: %v", err)
+	}
+	if err := o.del(follow.StatRequest{Func: "hook0", Final: func(follow.StatReply) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.request(add); err != nil {
+		t.Fatalf("no capacity after del: %v", err)
+	}
+
+	// Failed loads must not grow the list of points forever.
+	o = new(counterOwner)
+	if _, err := o.request(add); err != nil {
+		t.Fatal(err)
+	}
+	for range 1 + program.StatFollowerSlots + 2 {
+		o.refused(syscallhook.Refusal{Outcome: "original_loaded", Reason: "rewrite failed"})
+	}
+	reply, err := o.request(follow.StatRequest{Op: "read", JSON: true})
+	if err != nil || len(o.counters[0].points) != 1+program.StatFollowerSlots ||
+		!strings.Contains(reply.Output, `"follow_over_limit":2`) || !strings.Contains(reply.Output, `"status":"incomplete"`) ||
+		!strings.Contains(reply.Diagnostic, "2 loads not counted") {
+		t.Fatalf("point limit: %v, %d points, %.300s", err, len(o.counters[0].points), reply.Diagnostic)
+	}
+	o.remembered = maxRememberedHooks
+	o.remember(injectedLoad{id: 10, hooks: map[string][]uint32{"other": {2}}})
+	add.Func = "other"
+	if _, err := o.request(add); err == nil || !strings.Contains(err.Error(), "load history") || len(o.loads) != 0 {
+		t.Fatalf("lost load not reported: %v", err)
 	}
 }

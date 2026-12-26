@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,7 +11,16 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/takehaya/bpf-ninja/internal/follow"
+	"github.com/takehaya/bpf-ninja/internal/program"
 	"github.com/takehaya/bpf-ninja/pkg/syscallhook"
+)
+
+// Each hook and program type has its own bounded set of maps. Bound the
+// number of tables requested across all hooks, including hooks still waiting
+// for a load. Load history is separate and also exists without counters.
+const (
+	maxCounterTables   = 32
+	maxRememberedHooks = 65536
 )
 
 // Keep no program FD for stat add. The ID can be reused, even by a
@@ -20,23 +30,42 @@ type injectedLoad struct {
 	name, tag string
 	kind      ebpf.ProgramType
 	seen      time.Duration
-	hooks     []string
+	hooks     map[string][]uint32 // PCs for hooks with a site parameter
 }
 
 func loadIdentity(inj syscallhook.Injection) injectedLoad {
 	l := injectedLoad{id: inj.ProgID, name: inj.Program, tag: inj.Tag, kind: inj.Type, seen: bootNow()}
+	l.hooks = make(map[string][]uint32)
 	for _, h := range inj.Hooks {
-		l.hooks = append(l.hooks, h.Name)
+		pcs := l.hooks[h.Name]
+		if siteParam(h) {
+			for _, site := range h.Sites {
+				if len(pcs) == program.StatKeyLimit {
+					break
+				}
+				pcs = append(pcs, site.SitePC)
+			}
+		}
+		l.hooks[h.Name] = pcs
 	}
 	return l
 }
 
 func (o *counterOwner) remember(l injectedLoad) {
+	// Once an identity is lost we cannot guarantee coverage of existing
+	// programs on a new add. Already registered hooks still see every load.
+	if o.remembered > maxRememberedHooks || len(l.hooks) == 0 {
+		return
+	}
+	o.remembered += len(l.hooks) - len(o.loads[l.id].hooks)
+	if o.remembered > maxRememberedHooks {
+		return
+	}
 	if l.id == 0 {
 		if o.unknown == nil {
 			o.unknown = make(map[string]int)
 		}
-		for _, name := range l.hooks {
+		for name := range l.hooks {
 			o.unknown[name]++
 		}
 		return
@@ -100,7 +129,9 @@ func sameCounterTable(a, b statTableRequest) bool {
 func (o *counterOwner) register(c *ownedCounter) ([]injectedLoad, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	tables := len(c.req.tables)
 	for _, old := range o.counters {
+		tables += len(old.req.tables)
 		if old.name != c.name {
 			continue
 		}
@@ -109,15 +140,21 @@ func (o *counterOwner) register(c *ownedCounter) ([]injectedLoad, error) {
 		}
 		return nil, fmt.Errorf("hook %s already has a different counter", c.name)
 	}
+	if tables > maxCounterTables {
+		return nil, fmt.Errorf("inject-run accepts at most %d counter tables across all hooks, remove a counter with stat del", maxCounterTables)
+	}
+	if o.remembered > maxRememberedHooks {
+		return nil, fmt.Errorf("stat add: load history exceeded %d hooks, restart inject-run to count existing programs", maxRememberedHooks)
+	}
 	o.counters = append(o.counters, c)
 	if n := o.unknown[c.name]; n != 0 {
-		p := o.point(c, 0)
+		p := o.point(c, 0, 0)
 		p.skip(fmt.Errorf("cannot check %d earlier load(s) of %s without a program ID", n, c.name))
 		p.gaps = uint64(n)
 	}
 	var past []injectedLoad
 	for _, l := range o.loads {
-		if slices.Contains(l.hooks, c.name) {
+		if _, ok := l.hooks[c.name]; ok {
 			past = append(past, l)
 		}
 	}
@@ -129,6 +166,7 @@ func (o *counterOwner) add(c *ownedCounter) error {
 	if err != nil {
 		return err
 	}
+	slices.SortFunc(past, func(a, b injectedLoad) int { return cmp.Compare(a.seen, b.seen) })
 	for _, l := range past {
 		o.mu.Lock()
 		if o.stopping.Load() {
@@ -136,13 +174,21 @@ func (o *counterOwner) add(c *ownedCounter) error {
 			return errors.New("inject-run is stopping")
 		}
 		if current, ok := o.loads[l.id]; ok && current.seen == l.seen {
-			p := o.point(c, l.id)
+			p := o.point(c, l.id, l.kind)
+			if p == nil {
+				o.mu.Unlock()
+				continue
+			}
 			p.existing = true
 			err := o.attach(c, p, l)
 			switch {
 			case errors.Is(err, errLoadGone):
 				// An old load that is already gone isn't part of this request.
+				if o.remembered <= maxRememberedHooks {
+					o.remembered -= len(l.hooks)
+				}
 				delete(o.loads, l.id)
+				c.attempts[l.kind]--
 				c.points = c.points[:len(c.points)-1]
 			case err != nil:
 				p.skip(err)

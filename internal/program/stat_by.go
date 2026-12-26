@@ -20,7 +20,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const statKeyLimit = 1024     // per target, excluding other
+// StatKeyLimit bounds distinct keys per point and table, excluding other.
+const StatKeyLimit = 1024
 const statRunKeyLimit = 16384 // across all grouped tables, excluding other
 
 // ErrStatKeyUnresolved means a later program lacks the requested argument.
@@ -68,7 +69,7 @@ func (plan *attachPlan) statGrouping(spec StatSpec, keyIndex int, targets []atta
 	if spec.By == "" {
 		return nil, nil
 	}
-	limit := statKeyLimit
+	limit := StatKeyLimit
 	if slices.Contains(spec.Forms, "hist") {
 		limit = 128
 	}
@@ -237,32 +238,45 @@ func (run *statRun) prepareGroup(g *statGrouping, spec *ebpf.MapSpec) error {
 
 // Copy the keys known at the last reading. In particular, do not walk a
 // potentially large set while the loader is waiting for the observer.
-func (run *statRun) initFollower(slot int, t attach.Target) (bool, error) {
+func (run *statRun) initFollower(slot int, t attach.Target, sites []uint32) (bool, error) {
+	for _, st := range run.tables {
+		g := st.group
+		if g == nil || g.args == nil {
+			continue
+		}
+		p, err := g.resolveArg(t, strings.TrimPrefix(g.by, "arg:"))
+		if err != nil {
+			return false, fmt.Errorf("%w: %w", ErrStatKeyUnresolved, err)
+		}
+		if g.by == "arg:site" && len(sites) == 0 {
+			return false, fmt.Errorf("%w: by arg:site: no sites for prog %d func %s", ErrStatKeyUnresolved, t.ProgID, t.FuncName)
+		}
+		g.args[slot] = p
+	}
 	need := 0
 	for _, st := range run.tables {
-		if g := st.group; g != nil {
-			if g.runtime == nil {
-				need += len(g.keys[0]) - 1
-			}
-			if g.args != nil {
-				p, err := g.resolveArg(t, strings.TrimPrefix(g.by, "arg:"))
-				if err != nil {
-					return false, fmt.Errorf("%w: %w", ErrStatKeyUnresolved, err)
-				}
-				g.args[slot] = p
-			}
+		g := st.group
+		if g == nil || g.runtime != nil {
+			continue
+		}
+		if g.by == "arg:site" {
+			// A reload can move, add or remove calls to the same hook.
+			g.keys[slot] = g.siteKeys(sites)
+			need += len(g.keys[slot]) - 1
+		} else {
+			need += len(g.keys[0]) - 1
 		}
 	}
 	limited := !run.reserveKeys(int64(need))
 	for _, st := range run.tables {
 		var err error
 		if g := st.group; g != nil {
-			keys := map[StatKey]bool{{Other: true}: true}
 			g.limited[slot] = limited
-			if g.runtime == nil && !limited {
-				keys = maps.Clone(g.keys[0])
+			if limited || g.runtime != nil {
+				g.keys[slot] = map[StatKey]bool{{Other: true}: true}
+			} else if g.by != "arg:site" {
+				g.keys[slot] = maps.Clone(g.keys[0])
 			}
-			g.keys[slot] = keys
 			err = st.seedSlot(slot)
 		} else {
 			err = st.initSlot(slot)
@@ -463,13 +477,20 @@ func (g *statGrouping) addSites(stage Stage, targets []attach.Target) error {
 		if err := g.bindArg(t, "site"); err != nil {
 			return err
 		}
-		for _, pc := range stage.StatSites[i] {
-			if len(g.keys[i]) <= g.limit {
-				g.keys[i][StatKey{Value: int64(pc)}] = true
-			}
-		}
+		g.keys[i] = g.siteKeys(stage.StatSites[i])
 	}
 	return nil
+}
+
+func (g *statGrouping) siteKeys(sites []uint32) map[StatKey]bool {
+	keys := map[StatKey]bool{{Other: true}: true}
+	for _, pc := range sites {
+		if len(keys) > g.limit {
+			break
+		}
+		keys[StatKey{Value: int64(pc)}] = true
+	}
+	return keys
 }
 
 func (g *statGrouping) addStatus(targets []attach.Target) error {

@@ -13,9 +13,8 @@ import (
 // AttachInjectedStat adds an entry counter under the follower lock. A
 // capture can already be present. attachTarget still applies the per-function
 // tail call guard, counting every tracing link including our own.
-func (p *Probe) AttachInjectedStat(t attach.Target, tf filter.TargetFilters) (int, error) {
-	slot, _, err := p.attachStatFollower(0, t, tf, nil, true)
-	return slot, err
+func (p *Probe) AttachInjectedStat(t attach.Target, tf filter.TargetFilters, sites []uint32) (int, []attach.TargetDiagnostic, error) {
+	return p.attachStatFollower(0, t, tf, nil, true, sites)
 }
 
 // CounterLinkID identifies the single fentry link of a counted hook.

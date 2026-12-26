@@ -175,12 +175,12 @@ func TestBpfStatTagRefresh(t *testing.T) {
 	refresh(1)
 	refresh(0)
 	checkStatKeys(t, p, map[StatKey][]uint64{{Value: 42}: {2, 128}, {Other: true}: {1, 64}})
-	for i := range uint32(statKeyLimit) {
+	for i := range uint32(StatKeyLimit) {
 		addStatTag(t, a, 1000+i, 1000+i)
 	}
 	refresh(0)
 	runTCP(t, target.Program, 0, 80, 2023)
-	if len(p.plan.stat.tables[0].group.keys[0]) != statKeyLimit+1 {
+	if len(p.plan.stat.tables[0].group.keys[0]) != StatKeyLimit+1 {
 		t.Fatal("wrong key limit")
 	}
 	checkStatKeys(t, p, map[StatKey][]uint64{{Value: 42}: {2, 128}, {Other: true}: {2, 128}})
@@ -311,7 +311,7 @@ func TestBpfStatTables(t *testing.T) {
 func TestBpfStatByFollower(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 	a := statSet(t, "ports", "port:u16")
-	for i := range uint32(statKeyLimit) {
+	for i := range uint32(StatKeyLimit) {
 		addStatTag(t, a, i+1, i+1)
 	}
 	first := loadXDPByName(t, multiNoinlineSource("first"), "first")
@@ -332,7 +332,7 @@ func TestBpfStatByFollower(t *testing.T) {
 			}
 			defer func() { _ = p.Close() }()
 			run := p.plan.stat
-			const perPoint = statKeyLimit + 256
+			const perPoint = StatKeyLimit + 256
 			if *run.keyRows != statRunKeyLimit-perPoint || run.tables[0].table.Flags()&unix.BPF_F_NO_PREALLOC == 0 {
 				t.Fatalf("remaining=%d map=%v", *run.keyRows, run.tables[0].table)
 			}
