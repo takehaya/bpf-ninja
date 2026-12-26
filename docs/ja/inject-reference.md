@@ -8,7 +8,7 @@
 `inject-run` のフラグは `--` の前に、target のコマンドと引数は `--` の後に書きます。
 
 ```text
-bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK --stat SPEC [--arg-filter EXPR] [--filter DSL] | --stat SPEC] -- TARGET [ARGS...]
+bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK[@PROGRAM] --stat SPEC [--arg-filter EXPR] [--filter DSL] | --stat SPEC] -- TARGET [ARGS...]
 ```
 
 | フラグ | 意味 |
@@ -19,7 +19,7 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `--lookups-json FILE` | target がロードする全 11 種別 (15 型) の対応プログラムを、呼び出し一覧と生成されたルールとともに書きます。このときルールは省略できます。[lookups file を読む](#lookups-file-を読む) を参照してください。 |
 | `--lookups-kinds KINDS` | `--lookups-json` と一緒に使い、一覧にして各ルールに書く種類をカンマ区切りで選びます。種類は `lookups`、`map_calls`、`helpers`、`kfuncs`、`tail_calls`、`entry` です。既定はすべてです。`lookups` だけを指定すると、lookup のある map に対する `hook` のルールを書きます。 |
 | `--stop-every-syscall` | プログラムと BTF のロードのときだけでなく、すべての syscall の入口と出口で target を止めます。[syscall での止め方を選ぶ](inject-operations.md#syscall-での止め方を選ぶ) を参照してください。 |
-| `--func HOOK --stat SPEC` | [ロード時から hook の呼び出しを数えます](cli/stat.md#inject-run-でロード時から数える)。`--func` で hook を追加し、`--stat` で表を追加できます。`by` でキーごとに分け、`bpf-ninja stat` で読みます。 |
+| `--func HOOK[@PROGRAM] --stat SPEC` | [ロード時から hook の呼び出しを数えます](cli/stat.md#inject-run-でロード時から数える)。`--func` で hook を追加し、`--stat` で表を追加できます。両側で `*` が使えます。`bpf-ninja stat` で一覧を、`bpf-ninja stat HOOK@PROGRAM` で表を読みます。 |
 | `--lookups-json FILE --stat SPEC` | 入力ルールも `--func` もないとき、生成する各ルールの `stat` に `--stat` ごとに `{"func":"*","count":"SPEC"}` を加えます。この実行では一覧を作るだけです。 |
 | `--arg-filter EXPR`、`--filter DSL` | `--func` と `--stat` と一緒に使い、それぞれ hook の引数とパケットで絞ります。 |
 | `--validate-regions` | checker が受け付けた書き換えを、ロードの前に region validator で検査します。[region validator で書き換えを検査する](inject-operations.md#region-validator-で書き換えを検査する) を参照してください。 |

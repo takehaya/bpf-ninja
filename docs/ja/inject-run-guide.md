@@ -63,12 +63,12 @@ miss 専用の hook や複数の操作で共有する hook は [hook の名前�
 `inject-run` は、起動したローダーと追跡中の子プロセスがすべて終了するまで動きます。
 ロード直後にローダーが終了すると、`inject-run` に指定した [カウンタ](cli/stat.md#inject-run-でロード時から数える) も `inject-run` の終了とともに消えます。
 プログラムがカーネルに残っている間は、挿入した hook も残ります。
-その hook で新たに数え始めるには `sudo bpf-ninja -p ID --func HOOK --stat calls` を使います。
+その hook で新たに数え始めるには `sudo bpf-ninja -p ID --func HOOK --stat calls --no-follow` を使います。
 
 ローダーが動き続けてプログラムを入れ替える場合、カウンタが付いている間は古いプログラムも map とともにカーネルに残ります。
 [`sudo bpf-ninja stat reattach`](cli/stat.md#使われなくなったプログラムを解放する) を使うと、それまでの数を残したまま、使われなくなったプログラムを解放できます。
 使用中のプログラムでは、カウンタを付け直す間だけ数えられません。
-`sudo bpf-ninja stat del HOOK` で最後の数を読むと、そのカウンタが保持していた全世代のプログラムへの参照が外れます。
+`sudo bpf-ninja stat del HOOK@PROGRAM` で最後の数を読むと、そのカウンタが保持していた全世代のプログラムへの参照が外れます。
 ほかに参照がなくなれば、カーネルはプログラムと map を解放できます。
 
 ## 3 つの手順で始める

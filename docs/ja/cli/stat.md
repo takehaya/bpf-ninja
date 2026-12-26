@@ -119,7 +119,7 @@ JSON では `form` が `hist` になり、`buckets` 配列の 66 要素に累計
 
 ヒストグラム 1 列は CPU 1 個、1 行あたり 528 バイトを使います。
 ヒストグラムを 1 列でも含む表では、キーに使える行数の既定値は表全体で 1,024 行です。
-キーなしで hook を追うと、さらに 1,024 行を予約します。CPU が 128 個なら 1 列あたり約 66 MiB です。
+前面でキーなしの hook を追うと、さらに 1,024 行を予約します。CPU が 128 個なら 1 列あたり約 66 MiB です。
 
 ### 最小値と最大値を見る
 
@@ -474,190 +474,144 @@ observer が付いていた期間に一致した呼び出しの本当の回数�
 
 ## inject-run でロード時から数える
 
-動き続けるローダーでは、[ルールファイル](../inject-reference.md#rule-の-key-を書く) の `stat` に何を数えるかを書きます。
-次の例を `rules.json` に保存すると、lookup の hit と miss、update を最初の呼び出しからそれぞれ数えられます。
-update の hook にはもう 1 つ表を作り、戻り値ごとの回数も出します。
+ローダーが動いている間に、別の端末で `sudo bpf-ninja stat` を実行します。
+同じ network namespace の全 `inject-run` について、カウンタと利用できる hook を一覧にします。
+どちらのコマンドにも root 権限が必要です。
 
-```json
-[{"program": "xdp_main", "auto": true, "ops": ["lookup:any", "update:any"], "hook": "ninja",
-  "stat": [
-    {"func": "*",        "count": "calls"},
-    {"func": "*_update", "count": "calls by arg:status.ret"}
-  ]}]
+```text
+PID  COMMAND   PROGRAM  FUNC      COUNT  LOADED  CALLS     STATE
+60   ./loader  egress   rec_pols  calls       1      2  counting
+60   ./loader  ingress  rec_pols  bytes       1      3  counting
+60   ./loader  later*   rec_*     calls       0      -   waiting
 ```
+
+一覧の 1 行が、1 つのルールの 1 つの hook に付けた表です。
+この例では、両方のプログラムが `rec_pols` を呼びますが、バイト数も数えるのは `ingress` だけです。
+`LOADED` は今カウンタが付いているプログラムの数です。
+`CALLS` は、すでに解放された分も含む全世代の合計です。
+
+`CALLS` の `-` は、測定値がないことを示します。
+`uncounted` の hook には `stat add` でカウンタを付けられます。
+`waiting` は条件に合う最初のロードを待っています。
+
+### 表を選んで読む
+
+```text
+$ sudo bpf-ninja stat rec_pols@ingress
+PID 60  rec_pols@ingress
+POINT  PROG  FUNC      STATE   CALLS  DELTA  bytes  DELTA  RMISS  DELTA  GAPS  DELTA  GAP_MS
+1      97    rec_pols  follow      3      -    192      -      0      -     0      -       0
+```
+
+`HOOK@PROGRAM` の `PROGRAM` には[ルール](../inject-reference.md)の `program` の値をそのまま書きます。
+複数の入口関数がカーネル上で同じ短い名前を持つ場合も、その名前のルールに一致したロードをすべて選びます。
+個別に操作するには、入口関数の名前ごとにルールを分けます。
+
+- `stat rec_pols` は各プログラムの表を別々に出します。
+  `stat '*@ingress'` や `stat 'rec_*'` のようにパターンは引用符で囲みます。
+  特殊文字は `*` だけで、両側で 0 文字以上に一致します。
+- コマンド名と同じ hook は `stat 'add@*'` のように指定します。
+  一致するものがなければ標準エラーに一覧を出します。
+- `stat --pid 60` で対象の `inject-run` を 1 つに絞れます。
+  応答しないプロセスがあると、ほかの結果を表示して終了コード 1 で終わります。
+
+### カウンタを追加、削除する
+
+`inject-run` が複数あるときは変更のたびに `--pid` が必要です。
+ローダーが子プロセスでも、一覧の PID を使います。
 
 ```bash
-sudo bpf-ninja inject-run --config rules.json -- ./my-loader
-
-# 別の端末で読む
-sudo bpf-ninja stat
-sudo bpf-ninja stat --json
+sudo bpf-ninja stat --pid 60 add --func 'rec_*@later*' --stat calls
+sudo bpf-ninja stat --pid 60 del 'rec_*@later*'
 ```
 
-- `func` は、このルールが生成した hook の名前全体と照合します。
-  特別な意味を持つのは `*` だけで、空文字を含む任意の文字列に一致します。
-  どの hook にも一致しなかった項目は、ロードごとに 1 回ずつ警告します。
-- 一致した項目ごとに、配列の順に表を 1 つ作ります。
-  `count` には `--stat` の式を 1 つ書きます。
-  省略できる `filter` は `--filter` と同じ文字列、`arg_filter` は `--arg-filter` に渡す文字列の配列です。
-  同じ hook に一致する項目では、フィルタの文字列と引数の条件を並び順まで揃えてください。
-- 一致する hook を初めてロードしたときにカウンタを作ります。
-  複数のルールが同じ名前の hook を選ぶと、表とフィルタが同じならカウンタを共有し、行はプログラムごとに分けます。
-  その hook を数える指定のないルールでは、同名の hook があっても数えません。
+`add` は、この `inject-run` がすでに挿入した hook と、今後挿入する hook を対象にします。
+既存のプログラムではカウンタを付けた時点から数えます。
+同じ定義を指定しても累計は残ります。
+定義が衝突すると、追加の要求全体を断ります。
 
-### カウンタ付きのルールを生成する
-
-`--config` も `BPF_NINJA_INJECT_CONFIG` も使わずに呼び出しを一覧にするとき、`--func` を省いて `--stat` を指定すると、生成する各ルールに式が入ります。
-この実行では一覧を作るだけです。
-上の例のように、できた `rules.json` を指定してローダーを起動すると集計が始まります。
-
-```bash
-sudo bpf-ninja inject-run --lookups-json lookups.json --stat calls --stat bytes -- ./my-loader
-jq '[.programs[].rule | values]' lookups.json > rules.json
-```
-
-各ルールの `stat` に `{"func":"*","count":"calls"}` と `{"func":"*","count":"bytes"}` が入ります。
-
-### 名前で hook を選ぶ
-
-ルールの `stat` の有無にかかわらず、hook ごとに `--func` で名前を指定することもできます。
-たとえばルールで `ninja_sessions` を作り、`stat` では選んでいないとき、次のコマンドで lookup の hit を数えます。
-
-```bash
-sudo bpf-ninja inject-run --config rules.json --func ninja_sessions --stat calls -- ./my-loader
-```
-
-どのルールで生成したかにかかわらず、`--func` で選んだ各 hook に `--stat` の数だけ表を作ります。
-同じ hook をルールでも指定すると、`--func` のカウンタが動き、ルールの要求は拒否されます。
-IPv4 の宛先ごとのパケット長と全体の TTL の範囲を調べるには、上の `--stat calls` を
-`--filter 'eth/ipv4' --stat '(bytes, hist(pkt_len())) by ipv4.dst' --stat '(min(ipv4.ttl), max(ipv4.ttl))'` に替えます。
-
-### 表の読み方
-
-値は 1 つの表に 8 列までです。パケットの式とキーは hook ごとに全表で 8 枠を共有します。
-64 bit を超えるキーは 2 枠を使います。
-JSON の `stat` は hook ごとに 1 から始まる表の番号です。
-
-追加した `entry` の hook も含め、hook の入口で数えます。
-条件は `--arg-filter 'site==42'` や Kunai の `--filter 'eth/ipv4'` で絞れます。
-1 パケットが同じ hook を何度も呼ぶことがあります。
-
-- パケットのフィールド、整数の引数、`arg:status.ret` などのメンバーごとに数えられます。
-- 引数 `site` がある hook では、`by arg:site` でロードごとの呼び出し位置に分けて数えます。
-  `stat add` でも `--hooks-json` は不要です。
-  位置が変わっても条件 `site==42` は常に番号 42 を選びます。
-- hook の入口では verdict が分からないため、`by action` は使えません。
-  `by @NAME` を含めて pin した集合は使えません。`-w` とフィルタの `capture` 節も指定できません。
-
-両方のコマンドを同じ network namespace で root として実行してください。
-複数の `inject-run` が動いているときは `stat --pid PID` で `inject-run` の PID を指定します。
-何人で読んでも、各コマンドは累計を 1 回だけ読み、数はリセットしません。
-JSON の `by`、`key`、`other` は `bpf-ninja --stat` と同じです。差と間隔は付きません。
-
-stdout はローダーが使います。
-ローダーと追跡中の子プロセスがすべて終了すると、カウンタも消えます。
-
-- 再ロード時に、指定した hook があれば観測点が増えます。
-  カウンタと追従する capture を合わせて最長 1 秒待ちます。
-  attach が遅れると gap が付き、失敗すると行は `skipped` になります。
-  どちらもロードを拒否しません。
-- ルールに一致しても元のプログラムをロードした場合は、指定した hook の行を ID 0 で `skipped` とします。
-  ID を読めなかったときも 0 です。
-  カウンタの追加時に、以前のロードで ID を読めなかった hook も `skipped` で知らせます。
-  ロードを待っている hook は stderr に出ます。
-- status の `retained_programs` は、カウンタが保持するプログラムの数です。
-  古いプログラムも再び動くことがあるため、map とともに残ります。
-- [追従する capture](../inject-hook-capture.md) も同じプログラムに付けられます。
-  カーネル 7.0 から 7.2.5 で tail call を使うプログラムでは、別の関数に付けられますが、同じ関数への 2 本目は拒否します。
+`del` は選んだカウンタを停止し、最後の数を出してから外します。
+以前のパターンやルールに一致しても、再び追加するまでロードし直しても復活しません。
+ロード待ちの要求も同じ指定で取り消せます。
+出力に失敗してもリソースは解放します。
 
 ### 使われなくなったプログラムを解放する
 
-ロードし直した後に `sudo bpf-ninja stat reattach` を実行すると、カウンタだけが保持しているプログラムをカーネルが解放できます。
-それまでの数は 0 に戻りません。
-プログラムを 1 つずつ処理し、指定したカウンタを外した後もプログラムが残っていれば、同じカウンタを付け直します。
-外れている間の呼び出しは数に入りません。
-
-たとえば、インターフェースのプログラムが 42 から 57 に替わり、42 を保持しているのは `ninja_sessions` のカウンタだけだとします。
-実行前後の表から関係する列を抜き出すと、次のようになります。
+ロードし直した後に `sudo bpf-ninja stat --pid 60 reattach rec_pols@ingress` を実行します。
+名前を省くと全カウンタが対象です。
+プログラムごとに選んだリンクをまとめて外し、ほかに参照が残っていれば付け直します。
+その間の呼び出しは数えられません。
 
 ```text
-$ sudo bpf-ninja stat
-POINT  PROG  FUNC            STATE   CALLS  GAPS  GAP_MS
-1      42    ninja_sessions  follow    120     0       0
-2      57    ninja_sessions  follow     30     0       0
-
-$ sudo bpf-ninja stat reattach ninja_sessions
-ninja_sessions freed=1 reattached=1 left_alone=0 skipped=0
-
-$ sudo bpf-ninja stat
-POINT  PROG  FUNC            STATE   CALLS  GAPS  GAP_MS
-1      42    ninja_sessions  gone      120     0       0
-2      57    ninja_sessions  follow     35     1       2
+$ sudo bpf-ninja stat rec_pols@ingress
+PID 60  rec_pols@ingress
+POINT  PROG  FUNC      STATE   CALLS  DELTA  bytes  DELTA  RMISS  DELTA  GAPS  DELTA  GAP_MS
+1      97    rec_pols  gone        3      -    192      -      0      -     0      -       0
+3      101   rec_pols  follow      2      -    128      -      0      -     1      -       1
 ```
 
-プログラム 42 と、それだけが使っていた map は解放できます。
-42 の行には 120 回という数が残り、`retained_programs` は 2 から 1 に減ります。
-57 では同じ行と map の同じスロットで、さらに 5 回を数えました。
-付け直すと `GAPS` が 1 増え、外れていた時間をミリ秒単位で切り上げて `GAP_MS` に加えます。
-このため status は `incomplete` になります。
+一覧では `LOADED` が 1、`CALLS` が 5 になります。
+`gone` の行には最後の数が残ります。
+付け直しに失敗した場合もそれまでの数を残し、`skipped` と表示します。
+結果は hook とプログラムごとに `freed`、`reattached`、`left_alone`、`skipped` に分けて表示します。
 
-- hook 名を省くと、その `inject-run` の全カウンタが対象になります。
-  複数の名前は空白で区切ります。
-  `--pid PID` で `inject-run` を選び、`--json` で hook ごとに 1 行の JSON を出せます。
-  指定しなかったカウンタ、キャプチャ、インターフェース、プログラム配列もプログラムを保持することがあります。
-- `left_alone` は、カウンタを外さずに数え続けたプログラムの数です。
-  カーネル 7.0 から 7.2.5 では、tail call を使うプログラムの同じ関数に別の tracing プログラムが付いている場合などが該当します。
-  理由は stderr に出ます。
-- プログラムが残っているのに付け直せないときは、もう一度試します。
-  2 回とも失敗すると行は `skipped` になり、それまでの数と理由が残ります。
-  次の `reattach` でも、対象はカウンタが付いているプログラムだけです。
-  行のスロットを解放したり、新たに使ったりすることはありません。
+### ローダーの起動時に指定する
 
-### ローダーの実行中に使える表と行の数
+ルールにカウンタを書くか、`inject-run` に `--func 'rec_pols@ingress' --stat bytes` を渡します。
+ルールの `func` には hook のパターンだけを書きます。
+一致した項目ごとに配列の順に表が増えます。
+`filter` と `arg_filter` は順序も含めて揃えます。
+定義が衝突するとフラグの指定が優先されます。
 
-- hook 名とプログラムの型の組ごとに、各表の[キーの行数](#キーごとに数える)を全ロードで共有します。
-  `--stat`、ルールの `count`、`stat add` のいずれでも、キーのあとに `max_entries N` を書けます。
-  たとえば `"count": "calls by arg:site max_entries 50000"` と指定します。
-- 大きな表は分割して受信します。読み取り中は次の 1 件まで待てます。
-  さらに読み取るには、先の読み取りが終わってから再試行してください。読み取り中も新しいプログラムに追従できます。
-- hook 名とプログラムの型の組ごとに、観測点は attach に失敗した分も含めて 1,025 個までです。
-  それ以降のロードには行を作りません。`follow_over_limit` と status の `incomplete` で確認できます。
-- 1 つの `inject-run` に登録できる表は、ロード待ちの hook も含めて全 hook で 32 個までです。
-  既存のカウンタと定義が異なる場合や上限を超える場合、その hook に新しい表を 1 つも追加せずにロードを続けます。
-  `inject-run` の診断と `stat` の status の `incomplete` で確認できます。
-  attach 時に引数が見つからない場合、その hook の各表で該当プログラムの行が `skipped` になります。
-- `stat add` のために、過去のロード分も含めて hook を延べ 65,536 個まで記録します。
-  上限を超えても既存のカウンタは動き続けます。新しく追加するには `inject-run` を再起動してください。
-
-### ローダーの実行中にカウンタを追加・削除する
-
-カウンタを指定せずに `inject-run` を起動しても、あとから追加できます。
-数えたい hook はルールで入れておきます。
-たとえば引数 `site` を持つ miss の hook を追加するルールなら、別の端末で次のように実行します。
+```json
+[{"program":"ingress","auto":true,"hook":"rec","stat":[{"func":"rec_pols","count":"bytes"}]},
+ {"program":"egress","auto":true,"hook":"rec","stat":[{"func":"rec_pols","count":"calls"}]}]
+```
 
 ```bash
-sudo bpf-ninja stat add --func ninja_sessions_miss --filter 'eth/ipv4' \
-  --stat '(bytes, hist(pkt_len())) by arg:site' --stat '(lo=min(ipv4.ttl), hi=max(ipv4.ttl))'
-sudo bpf-ninja stat --json
-sudo bpf-ninja stat del ninja_sessions_miss
+sudo bpf-ninja inject-run --config rules.json -- ./loader
 ```
 
-- `add` に hook 名を 1 つ、`--stat` を 1 つ以上渡します。フィルタは `inject-run` と同じです。
-  この `inject-run` がロードして今も対象の hook があるプログラムと、今後ロードするプログラムで数えます。
-- リクエスト全体の上限は、JSON のエスケープと末尾の改行を含めて 65,536 バイトです。
-  上限を超えると表は 1 つも追加されません。フィルタを短くするか、表の数を減らしてください。
-- 既存のプログラムでは、attach した時点から数えます。それ以前の分は入りません。
-  `stat` で各行の状態を確認してください。
-- 同じ指定を繰り返しても数と対象のルールはそのままです。
-  `max_entries`、表の数や順序、列、フィルタを変えるには、まず削除します。
-  再び追加すると全ルールが対象になり、新しい観測点の番号で 0 から数えます。
-- `del` はキーの追加と加算を止め、実行中の呼び出しを待ちます。
-  最後の数を出し、同名の hook の observer と表を全プログラム分解放します。
-  再ロードしてもカウンタは復活しません。
-- 最後の出力にはすべての表が並び、指定したヒストグラムや最小値、最大値も含まれます。
-  JSON Lines で読むには `stat del --json HOOK` を使います。
-  最後の読み取りや出力に失敗しても削除します。
-  ほかのカウンタは数え続けます。
-- どちらのコマンドも `--pid PID` で `inject-run` を選べます。
-  変更できるのは、同じ network namespace の root だけです。
-  `inject-run` は attach の前にプログラムの ID、ロード時刻、型、tag、生成した hook を確認します。
+入力ルールと `--func` を省いて `--lookups-json FILE --stat calls` を指定すると、各ルール案にカウンタのひな形が入ります。
+そのルールでローダーを起動して数えます。
+ローダーと追跡中の子プロセスが終了すると、カウンタも消えます。
+
+- hook の入口では `--filter` と、繰り返し指定できる `--arg-filter`、`--stat` を使えます。
+  `site` 引数があれば `by arg:site` で分けられます。
+  呼び出し位置はロードごとに変わり得ます。
+  判定結果、pin した集合、パケットの取得は使えません。
+- 1 回のロードだけを対象にするには `sudo bpf-ninja -p 97 --func rec_pols --stat calls --no-follow` を使います。
+  前面で追従すると、ほかの実行でプログラムの種類と hook 名が同じものにも付きます。
+
+### JSON Lines で一覧と表を読む
+
+`stat --json` は表と hook の一覧、`stat --json '*'` は測定した行と飛ばした行をすべて出します。
+どちらも数をリセットせず、間隔や差分も出しません。
+
+- `table` には `pid`、`command`、`program`、`func`、`state`、`loaded`、1 から始まる `stat`、元の式 `count` が入ります。
+  測定値があれば整数の `calls`、キーがあれば実際の上限 `max_entries` が入ります。
+  指定した条件は `filter` と `arg_filter` に入ります。
+  数えていない hook の型は `hook` です。
+- 表と `stat` の行は `pid`、`counter`、`stat` で対応します。
+  行を追うには `point` を加え、合計、`other`、`key.value`（あれば `key.value_hi` も）を区別します。
+  行には `program`、`func`、`prog_id` と、取得できた場合は `kernel_name`、`entry`、`program_type`、起動後のロード時刻 `load_ns` が入ります。
+- 付け直しても番号は変わりません。
+  削除して追加すると、カウンタと観測点に新しい番号が付きます。
+  PID は再利用されるので、再起動をまたいで比較しません。
+  一致した各プロセスの出力は `retained_programs` を含む `status` で終わります。
+
+### 上限と数え漏れ
+
+`inject-run` ごとに、ロード待ちの各要求の最初の 1 組を含めて 256 表まで登録できます。
+メモリは全 probe を合わせて検査します。
+キーなしの表はロードごとに値の領域を確保します。
+キーがある表の `max_entries` は、ルール、hook、プログラムの種類が同じ全世代で共有します。
+
+- この組ごとに、失敗を含めて 1,025 回まで試みます。
+  以降は `follow_over_limit` が増えます。
+  記録した hook が延べ 65,536 個を超えると一覧に漏れが生じ、追加には再起動が必要です。
+- 要求は JSON のエスケープと末尾の改行を含めて 65,536 バイトまでです。
+  選択と除外の指定は合わせて 1,024 件まで保持します。
+- カウンタの拒否、hook の欠落、取り付けの遅れがあってもロードは続き、影響を受けた数は `incomplete` になります。
+  ID が不明な場合や元のプログラムをロードした場合はプログラム ID が 0 になります。
+  理由は標準エラーで確認します。
