@@ -81,9 +81,8 @@ func checkStaticArgs(t attach.Target) error {
 	return checkLastArg(insns, t.FuncName)
 }
 
-// checkLastArg consumes a private copy of the translated instructions.
-// ArgReads overestimates implicit operands of calls and legacy packet loads.
-// End each path there so only an explicit read before a write counts.
+// checkLastArg requires evidence that the function's callers pass its last
+// declared parameter in that parameter's register.
 func checkLastArg(insns asm.Instructions, name string) error {
 	start, n := -1, 0
 	for i := range insns {
@@ -92,20 +91,16 @@ func checkLastArg(insns asm.Instructions, name string) error {
 				start, n = i, len(proto.Params)
 			}
 		}
-		op := insns[i].OpCode
-		if op.JumpOp() == asm.Call || op.Class() == asm.LdClass && op != asm.LoadImmOp(asm.DWord) {
-			insns[i] = asm.Return()
-		}
 	}
 	if start < 0 || n < 2 || n > 5 {
 		return fmt.Errorf("expected a static function with a context and 1 to 4 additional register arguments")
 	}
-	reads, err := ctxflow.ArgReads(insns, start)
+	reads, err := ctxflow.CertainArgReads(insns, start)
 	if err != nil {
 		return err
 	}
 	if reads&(1<<n) == 0 {
-		return fmt.Errorf("no explicit read of incoming R%d before a call or overwrite. The compiler may have dropped an unused parameter", n)
+		return fmt.Errorf("no certain read of incoming R%d before an overwrite. The compiler may have dropped an unused parameter", n)
 	}
 	return nil
 }

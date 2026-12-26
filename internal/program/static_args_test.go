@@ -20,6 +20,8 @@ func TestStaticLastArg(t *testing.T) {
 		{"overwritten", asm.Instructions{write, read}, false},
 		{"implicit helper arguments", asm.Instructions{asm.FnTracePrintk.Call(), read}, false},
 		{"legacy load", asm.Instructions{asm.LoadAbs(0, asm.Byte), read}, false},
+		{"sign-extending move over the register", asm.Instructions{asm.MovSX32.Reg(asm.R3, asm.R2), read}, false},
+		{"load-acquire over the register", asm.Instructions{asm.LoadAcquire(asm.R3, asm.R2, asm.DWord, 0), read}, false},
 		{"one path reads", asm.Instructions{asm.JEq.Imm(asm.R2, 0, "use"), write, read.WithSymbol("use")}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

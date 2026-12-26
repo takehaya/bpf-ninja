@@ -51,6 +51,9 @@ func TestArgReads(t *testing.T) {
 		{"written on both paths", asm.Instructions{skip(asm.JEq, asm.R0, 2), asm.Mov.Imm(asm.R5, 0), asm.Ja.Label(""), asm.Mov.Imm(asm.R5, 1), asm.Mov.Reg(asm.R0, asm.R5), asm.Return()}, 0},
 		{"branch reads its operand", asm.Instructions{skip(asm.JEq, asm.R3, 0), asm.Mov.Imm(asm.R0, 0), asm.Return()}, regs(asm.R3)},
 		{"atomic reads R0 and operands", asm.Instructions{asm.StoreXAdd(asm.R1, asm.R2, asm.DWord), asm.Return()}, regs(asm.R1, asm.R2)},
+		// injectcheck counts these two as reading R5 as well as writing it.
+		{"sign-extending move", asm.Instructions{asm.MovSX32.Reg(asm.R5, asm.R1), asm.Return()}, regs(asm.R1, asm.R5)},
+		{"load-acquire", asm.Instructions{asm.LoadAcquire(asm.R5, asm.R1, asm.DWord, 0), asm.Return()}, regs(asm.R1, asm.R5)},
 		{"legacy packet load", asm.Instructions{asm.LoadInd(asm.R0, asm.R4, 0, asm.Byte), asm.Mov.Reg(asm.R0, asm.R1), asm.Return()}, regs(asm.R1, asm.R2, asm.R3, asm.R4, asm.R5)},
 		{"subprogram reads what its callee reads", asm.Instructions{asm.Mov.Imm(asm.R1, 0), call(1), asm.Return(), asm.Mov.Reg(asm.R0, asm.R2), asm.Return()}, regs(asm.R2)},
 	} {
@@ -81,6 +84,58 @@ func TestArgReads(t *testing.T) {
 	}
 	if FreeArg(regs(asm.R1, asm.R5)) != asm.R4 || FreeArg(regs(asm.R1, asm.R2, asm.R3, asm.R4, asm.R5)) != 0 {
 		t.Error("FreeArg")
+	}
+}
+
+// A register CertainArgReads returns is evidence that the callers pass it, so
+// an instruction it does not know exactly must not count and must end the path.
+func TestCertainArgReads(t *testing.T) {
+	raw := func(op asm.OpCode, off int16, imm int64) asm.Instruction {
+		return asm.Instruction{OpCode: op, Dst: asm.R3, Src: asm.R3, Offset: off, Constant: imm}
+	}
+	alu, jump, stx := asm.OpCode(asm.ALU64Class), asm.OpCode(asm.JumpClass), asm.OpCode(asm.StXClass)|asm.OpCode(asm.DWord)
+	atomic := stx.SetMode(asm.AtomicMode)
+	read := asm.Mov.Reg(asm.R0, asm.R3)
+	for _, tc := range []struct {
+		name string
+		ins  asm.Instruction
+		want uint8 // before "r0 = r3; exit"
+	}{
+		{"add", asm.Add.Imm(asm.R3, 1), regs(asm.R3)},
+		{"signed division", asm.SDiv.Reg(asm.R3, asm.R2), regs(asm.R2, asm.R3)},
+		{"byte swap", asm.BSwap(asm.R3, asm.Word), regs(asm.R3)},
+		{"sign-extending move", asm.MovSX32.Reg(asm.R3, asm.R2), regs(asm.R2)},
+		{"load", asm.LoadMem(asm.R3, asm.R2, 0, asm.Word), regs(asm.R2)},
+		{"64-bit immediate", asm.LoadImm(asm.R3, 1, asm.DWord), 0},
+		{"store", asm.StoreMem(asm.R2, 0, asm.R4, asm.Word), regs(asm.R2, asm.R3, asm.R4)},
+		{"fetch-and-add", asm.FetchAdd.Mem(asm.R2, asm.R3, asm.DWord, 0), regs(asm.R2, asm.R3)},
+		{"exchange as the kernel dumps it", raw(atomic.SetAtomicOp(asm.Xchg), 0, 0xe1), regs(asm.R3)},
+		{"load-acquire", asm.LoadAcquire(asm.R3, asm.R2, asm.DWord, 0), regs(asm.R2)},
+		{"store-release", asm.StoreRelease(asm.R2, asm.R3, asm.DWord, 0), regs(asm.R2, asm.R3)},
+		{"comparison", asm.JEq.Reg(asm.R2, asm.R3, ""), regs(asm.R2, asm.R3)},
+
+		{"unknown ALU operation", raw(alu|0xe0, 0, 0), 0},
+		{"unknown variant of a move", raw(asm.Mov.Op(asm.RegSource), 64, 0), 0},
+		{"unknown atomic", raw(atomic|0x7000, 0, 0x70), 0},
+		{"unknown atomic outside the decoded bits", raw(atomic, 0, 0x200), 0},
+		{"unknown store mode", raw(stx|0xa0, 0, 0), 0},
+		{"speculation barrier", raw(asm.OpCode(asm.StClass).SetMode(asm.AtomicMode), 0, 0), 0},
+		{"unknown load mode", raw(asm.OpCode(asm.LdXClass)|0xa0, 0, 0), 0},
+		{"legacy packet load", asm.LoadInd(asm.R0, asm.R3, 0, asm.Byte), 0},
+		{"conditional jump without operands", raw(jump.SetJumpOp(asm.JCOND), 0, 0), 0},
+		{"unknown jump", raw(jump|0xf0, 0, 0), 0},
+		{"indirect jump", raw(jump|asm.OpCode(asm.RegSource), 0, 0), 0},
+		{"variadic helper", asm.FnTracePrintk.Call(), 0},
+		{"kfunc", asm.Instruction{OpCode: jump.SetJumpOp(asm.Call), Src: asm.PseudoKfuncCall, Constant: 1}, 0},
+	} {
+		insns := asm.Instructions{tc.ins, read, asm.Return()}
+		got, err := CertainArgReads(insns, 0)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: %06b, %v; want %06b", tc.name, got, err, tc.want)
+		}
+		if may, err := ArgReads(insns, 0); err == nil && got&^may != 0 {
+			t.Errorf("%s: certainly reads %06b, but may read only %06b", tc.name, got, may)
+		}
 	}
 }
 

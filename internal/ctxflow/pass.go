@@ -41,7 +41,22 @@ var helperArgs = "0" +
 // accepts at least what it accepts here. It fails on a jump or call that does
 // not resolve to an instruction.
 func ArgReads(insns asm.Instructions, start int) (uint8, error) {
-	a := argReader{insns: insns, pcs: make([]int, len(insns)), index: map[int]int{}, symbols: map[string]int{}, memo: map[int]uint8{}, busy: map[int]bool{}}
+	return argReads(insns, start, false)
+}
+
+// CertainArgReads is ArgReads erring the other way: a register it returns is
+// evidence that the function's callers pass it. The verifier lets a path read
+// a register only when it is initialized, and compiled code reads one it has
+// not written only to get an argument.
+//
+// A path ends at an instruction that exact does not know, which may write the
+// register it seems to read. That includes every call.
+func CertainArgReads(insns asm.Instructions, start int) (uint8, error) {
+	return argReads(insns, start, true)
+}
+
+func argReads(insns asm.Instructions, start int, certain bool) (uint8, error) {
+	a := argReader{certain: certain, insns: insns, pcs: make([]int, len(insns)), index: map[int]int{}, symbols: map[string]int{}, memo: map[int]uint8{}, busy: map[int]bool{}}
 	pc := 0
 	for i := range insns {
 		a.pcs[i], a.index[pc] = pc, i
@@ -54,9 +69,10 @@ func ArgReads(insns asm.Instructions, start int) (uint8, error) {
 	return r &^ 1, err
 }
 
-// argReader is the state of one ArgReads call: the program with its raw pcs
+// argReader is the state of one argReads call: the program with its raw pcs
 // and symbols, and what each function reached so far reads.
 type argReader struct {
+	certain bool // count only certain reads (CertainArgReads)
 	insns   asm.Instructions
 	pcs     []int          // raw pc of each decoded index
 	index   map[int]int    // decoded index of each raw pc
@@ -103,6 +119,9 @@ func (a *argReader) reads(start int) (uint8, error) {
 		if i < 0 || i >= len(a.insns) {
 			return 0, fmt.Errorf("control leaves the program at %d", i)
 		}
+		if a.certain && !exact(&a.insns[i]) {
+			continue
+		}
 		w := written[i]
 		use, def, err := a.operandsAt(i)
 		if err != nil {
@@ -128,7 +147,7 @@ func (a *argReader) reads(start int) (uint8, error) {
 // (see operands), with a bpf-to-bpf call's reads taken from its callee.
 func (a *argReader) operandsAt(i int) (use, def uint8, err error) {
 	ins := &a.insns[i]
-	use, def = operands(ins)
+	use, def = operands(ins, a.certain)
 	if !ins.IsFunctionCall() {
 		return use, def, nil
 	}
@@ -177,10 +196,47 @@ func narrowWritten(written map[int]uint8, s int, w uint8) bool {
 	return true
 }
 
+const (
+	loadAcquire  = asm.AtomicOp(0x100 << 8)
+	storeRelease = asm.AtomicOp(0x110 << 8)
+)
+
+// exact reports whether operands knows precisely which of R1-R5 ins reads and
+// writes. It lists what is known, so an instruction or a variant that a later
+// kernel adds is not exact.
+func exact(ins *asm.Instruction) bool {
+	op := ins.OpCode
+	switch cls := op.Class(); {
+	case cls.IsALU():
+		// An offset left after decoding selects an unknown variant.
+		return op.ALUOp()&0xf0 <= asm.Swap && ins.Offset == 0
+	case cls == asm.LdClass:
+		return op == asm.LoadImmOp(asm.DWord)
+	case cls == asm.LdXClass:
+		return op.Mode() == asm.MemMode || op.Mode() == asm.MemSXMode
+	case cls == asm.StXClass && op.Mode() == asm.AtomicMode:
+		switch op.AtomicOp() {
+		case asm.AddAtomic, asm.AndAtomic, asm.OrAtomic, asm.XorAtomic, asm.FetchAdd, asm.FetchAnd, asm.FetchOr, asm.FetchXor,
+			asm.Xchg, asm.CmpXchg, loadAcquire, storeRelease:
+			return ins.Constant&^0x1ff == 0 // the bits AtomicOp holds
+		}
+		return false
+	case cls.IsStore():
+		return op.Mode() == asm.MemMode
+	case op.JumpOp() == asm.Ja:
+		return op.Source() == asm.ImmSource
+	case op.JumpOp() == asm.Call:
+		return false
+	}
+	return op.JumpOp() <= asm.JSLE
+}
+
 // operands returns the registers R0-R5 an instruction reads and writes,
 // reading more and writing fewer when unsure. A bpf-to-bpf call's reads come
-// from its callee (see ArgReads).
-func operands(ins *asm.Instruction) (use, def uint8) {
+// from its callee (see ArgReads). A sign-extending move and a load-acquire only
+// write Dst, but they count as reading it unless certain: injectcheck counts
+// them so and would reject a context passed in that register.
+func operands(ins *asm.Instruction, certain bool) (use, def uint8) {
 	bit := func(r asm.Register) uint8 {
 		if r <= asm.R5 {
 			return 1 << r
@@ -194,6 +250,10 @@ func operands(ins *asm.Instruction) (use, def uint8) {
 	case cls.IsALU():
 		switch op.ALUOp() {
 		case asm.Mov:
+		case asm.MovSX8, asm.MovSX16, asm.MovSX32:
+			if !certain {
+				use = bit(ins.Dst)
+			}
 		case asm.Neg, asm.Swap:
 			src = false
 			use = bit(ins.Dst)
@@ -214,6 +274,8 @@ func operands(ins *asm.Instruction) (use, def uint8) {
 		return bit(ins.Dst), 0
 	case cls == asm.StXClass && op.Mode() == asm.MemMode:
 		return bit(ins.Dst) | bit(ins.Src), 0
+	case certain && op.AtomicOp() == loadAcquire:
+		return bit(ins.Src), bit(ins.Dst)
 	case cls == asm.StXClass:
 		return bit(ins.Dst) | bit(ins.Src) | 1, 0
 	case op.JumpOp() == asm.Exit:
