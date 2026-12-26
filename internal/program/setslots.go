@@ -227,11 +227,15 @@ func (p *pktSetSlots) tagStore(name string) asm.Instructions {
 	if p.tagSets[1] == "" {
 		return asm.Instructions{store}
 	}
-	word := asm.Mov.Reg32(asm.R1, asm.R1)
+	ins := asm.Instructions{asm.LoadMem(asm.R2, asm.R10, tagSlot, asm.DWord)}
 	if name == p.tagSets[1] {
-		word = asm.LSh.Imm(asm.R1, 32)
+		ins = append(ins, asm.LSh.Imm(asm.R1, 32))
+	} else {
+		// Capture uses the last lookup, even if an argument already
+		// matched the same set with a different tag.
+		ins = append(ins, asm.Mov.Reg32(asm.R1, asm.R1), asm.RSh.Imm(asm.R2, 32), asm.LSh.Imm(asm.R2, 32))
 	}
-	return asm.Instructions{word, asm.LoadMem(asm.R2, asm.R10, tagSlot, asm.DWord), asm.Or.Reg(asm.R1, asm.R2), store}
+	return append(ins, asm.Or.Reg(asm.R1, asm.R2), store)
 }
 
 // emitPktSetLookups emits one pinned-map membership check per referenced

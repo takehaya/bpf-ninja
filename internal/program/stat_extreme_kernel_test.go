@@ -148,12 +148,18 @@ func TestBpfStatExtremeArguments(t *testing.T) {
 		{Columns: []string{"small", "id", "bytes"}, Forms: []string{"hist", "min", "sum"}},
 	}}
 	p := loadStatOrFail(t, []attach.Target{target}, stage, []filter.TargetFilters{tf})
+	stage.Stats[1].Columns = stage.Stats[1].Columns[:2]
+	stage.Stats[1].Forms = stage.Stats[1].Forms[:2]
+	argsOnly := loadStatOrFail(t, []attach.Target{target}, stage, []filter.TargetFilters{tf})
 	for _, k := range []byte{0, 1, 0} {
 		runWithMarker(t, prog, k)
 	}
 	s, err := p.ReadStat(0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if a, err := argsOnly.ReadStat(0); err != nil || sumCPUs(a[1].Buckets[0][65]) != 2 || a[1].Extremes[1].Value != 5 {
+		t.Fatalf("argument tables: %v %v", a, err)
 	}
 	if e := s[0].Extremes[0]; e.Valid || sumCPUs(e.Negative) != 2 || sumCPUs(s[0].Missing[0]) != 1 || s[0].Extremes[1].Value != 5 {
 		t.Fatal(s[0])
@@ -170,7 +176,7 @@ func TestBpfStatExtremeFollower(t *testing.T) {
 	target := followerTarget(t, progID(t, first), "capture_pt")
 	target.Generated = true
 	p := loadStatOrFail(t, []attach.Target{target}, Stage{Stats: []StatSpec{{Columns: []string{"min"}, Forms: []string{"min"}}}}, nil)
-	slot, _, err := p.AttachStatFollower(followerTarget(t, progID(t, second), "capture_pt"), filter.TargetFilters{})
+	slot, _, err := p.AttachStatFollower(0, followerTarget(t, progID(t, second), "capture_pt"), filter.TargetFilters{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

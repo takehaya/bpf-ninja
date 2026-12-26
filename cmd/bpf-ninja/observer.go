@@ -178,7 +178,7 @@ func (r *observerRun) capture() error {
 	if followEnabled {
 		following = r.follower(h, layouts, probe, probe.AttachedTargetIndices, nil)
 	}
-	return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("%s, mode=%s", label, o.mode), r.sets, following)
+	return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("%s, mode=%s", label, o.mode), r.sets, following, nil)
 }
 
 // captureStages returns the capture stages of the run with their filters.

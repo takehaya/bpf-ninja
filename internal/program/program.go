@@ -342,6 +342,12 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 		slots: len(targets), maxFields: maxFields, records: records,
 	}
 	probe.plan = plan
+	if len(stages[0].Stats) > 0 {
+		if err := probe.createStatMaps(targets, filters, following, false); err != nil {
+			_ = probe.Close()
+			return nil, err
+		}
+	}
 	if err := probe.attachTargets(plan, targets, filters, records); err != nil {
 		_ = probe.Close()
 		return nil, err
@@ -364,6 +370,11 @@ func checkCaptureShape(targets []attach.Target, stages []Stage, filters []filter
 	}
 	gated := len(stages) > 1
 	if gated {
+		for _, s := range stages {
+			if len(s.Stats) > 0 {
+				return nil, false, errors.New("counters require a single stage")
+			}
+		}
 		var err error
 		if stages, err = gatedStages(targets, stages); err != nil {
 			return nil, false, err
@@ -664,6 +675,7 @@ type attachPlan struct {
 type targetSite struct {
 	filters filter.TargetFilters
 	slot    int            // the target writes site id slot+1
+	counter int            // a follower shares a capture site but has its own counter and snapshot key
 	rec     *record.Layout // nil records nothing
 	snap    *fieldSnap     // the snapshot of a filter-mode record's fields, nil without one
 }
@@ -675,7 +687,7 @@ func (plan *attachPlan) targetSite(slot, snapKey int, tf filter.TargetFilters, r
 	if rec != nil && rec.Mode == record.ModeFilter {
 		snap = &fieldSnap{fd: plan.snapFD, key: snapKey, layout: rec}
 	}
-	return targetSite{filters: tf, slot: slot, rec: rec, snap: snap}
+	return targetSite{filters: tf, slot: slot, counter: snapKey, rec: rec, snap: snap}
 }
 
 // attachTarget builds and attaches the observers of t, one per stage. slot
@@ -749,7 +761,7 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t a
 		if err = tryAttachTracingProbe(p, t.Program, fmt.Sprintf("bpf_ninja_%s", stLabel), t.FuncName, attachType, insns, t.AllowDispatcherSlot, t.Availability); err != nil {
 			return notes, attach.TargetObserverLoadFailed, err
 		}
-		plan.stat.bind(slot, p.progs[len(p.progs)-1], probeRead || h.PrologueCanExit, tf.StatArgs)
+		plan.stat.bind(site.counter, p.progs[len(p.progs)-1], probeRead || h.PrologueCanExit, tf.StatArgs)
 	}
 	return notes, "", nil
 }
@@ -921,7 +933,7 @@ func (plan *attachPlan) observerInsns(si int, site targetSite, targetHook *hook.
 	tf := site.filters
 	switch {
 	case plan.stat != nil:
-		return plan.buildStatInsns(targetHook, c, tf, st.IsFexit, returnOffset, site.slot)
+		return plan.buildStatInsns(targetHook, c, site, st.IsFexit, returnOffset)
 	case plan.gated && !st.IsFexit:
 		return buildGatedEntryInsns(targetHook, c.out, tf, plan.holdFD, plan.holdStopFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, plan.gateFD)
 	case plan.gated:

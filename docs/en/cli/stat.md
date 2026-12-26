@@ -2,7 +2,7 @@
 
 `--stat` counts calls that match a filter and can sum packet expressions and function arguments.
 bpf-ninja keeps the counts in a kernel BPF map and reads them at each interval.
-Use it when you need the numbers and not the packets: how often a lookup hits or misses, or how many bytes a program drops.
+Add `-w PATH` to save the matching packets too.
 Targets and filters are the same as for a capture; see [Choose the capture point and the target](capture.md).
 
 ## Try the smallest example
@@ -59,10 +59,26 @@ Quote it so that the shell leaves the parentheses alone.
   `calls`, `bytes` and names that end in `_missing` or `_lost` are reserved.
 - `--interval N` prints the counts every `N` seconds. The default is 1. With 0, bpf-ninja prints them only at the end.
 - `--stat` takes one `--mode`, `entry` or `exit`. It cannot be combined with `--mode xdp`.
-- It cannot be combined with the flags that shape a capture: `-w`, `-c`, `--emit`, `--record`, `--snaplen`, `--raw-dump`, `--split-by-tag`, `--max-bytes`, `--null-output`, `--arg-echo` and `--dump-asm`.
-- A filter with a `capture` clause is refused, because no packet is captured.
+- You cannot combine `--stat` with `-c`, `--emit`, `--record`, `--snaplen`, `--raw-dump`, `--split-by-tag`, `--max-bytes`, `--null-output`, `--arg-echo` and `--dump-asm`.
+- Filters with a `capture` clause are refused. Put the shared condition in `where`.
 
-When no column, key or filter reads the packet, bpf-ninja uses a smaller observer.
+Without `-w`, when no column, key or filter reads the packet, bpf-ninja uses a smaller observer.
+
+### Save the matching packets
+
+```bash
+sudo bpf-ninja -i eth0 --stat '(bytes,hist(pkt_len()))' --json -w hits.pcapng 'eth/ipv4/tcp[dport==443]'
+```
+
+One observer applies the same filters to the counts and the capture.
+It updates all tables before reserving ring space, so a full ring still counts the call.
+With capture enabled throughout, compare the final `calls` across all points in one table with
+`exported + ringbuf_reserve_fail + lookup_miss + copy_fail` in the capture report on stderr.
+Check both the capture and count statuses.
+
+- Give `-w` a file path. Stdout carries the tables or JSON Lines, so `-w -` is refused.
+- The capture uses the tag of the last set lookup. That tag and all `by @NAME` keys together can use up to two distinct sets.
+- Calls without a packet go to `NOPKT`, even with `--stat calls`.
 
 ### Print several tables
 
@@ -180,9 +196,9 @@ The unit is one matching call of the target function, not one packet.
 ### Calls without a packet
 
 Some hook kinds, such as `sock-ops`, also run without a packet.
-When a column, key or filter reads the packet, these calls cannot be judged.
+With `-w` or when a column, key or filter reads the packet, these calls cannot be judged.
 They are not in `CALLS`; bpf-ninja counts them in the extra column `NOPKT`.
-When no column, key or filter reads the packet, these calls are in `CALLS`.
+Without `-w`, when no column, key or filter reads the packet, these calls are in `CALLS`.
 A call of a static function whose context could not be read is also counted in `NOPKT`.
 
 ## Split the counts by a key

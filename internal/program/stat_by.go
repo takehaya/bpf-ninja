@@ -111,6 +111,32 @@ func (g *statGrouping) bindArg(t attach.Target, name string) error {
 	return nil
 }
 
+// A plain capture exports the last lookup's tag. Reserve its low word
+// before assigning table tags, including when the same set serves both.
+func (c compiledStage) keepCaptureTag(filters []filter.TargetFilters) error {
+	if c.slots == nil {
+		return nil
+	}
+	if n := len(c.pktRefs); n != 0 {
+		return c.slots.keepTag(c.pktRefs[n-1])
+	}
+	var last string
+	for i, tf := range filters {
+		name := ""
+		if n := len(tf.Sets); n != 0 {
+			name = tf.Sets[n-1].SetName
+		}
+		if i > 0 && name != last {
+			return fmt.Errorf("capture with counters needs the same last set for every target")
+		}
+		last = name
+	}
+	if last != "" {
+		return c.slots.keepTag(last)
+	}
+	return nil
+}
+
 // Both kinds of set lookups share tagSlot. Exactly one must supply the tag.
 func (c compiledStage) selectStatTag(name string, filters []filter.TargetFilters) error {
 	if c.slots == nil || c.slots.sets[name] == nil {

@@ -13,13 +13,13 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/hook"
+	"github.com/takehaya/bpf-ninja/internal/record"
 	"github.com/takehaya/bpf-ninja/internal/setmap"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 )
 
-// --stat counts the matching calls of each target in a per-CPU map instead
-// of capturing packets. Every observed (program, function) has a slot, its
+// --stat counts the matching calls of each target in per-CPU maps. Every observed (program, function) has a slot, its
 // key in the table, for as long as the probe lives. The values are never
 // reset, so a slot is not given to a second target, not even after a failed
 // attach or a rollback.
@@ -77,9 +77,10 @@ type statTable struct {
 }
 
 type statRun struct {
-	tables []*statTable
-	aux    *ebpf.Map // calls that ended in the packet prologue
-	auxFD  int
+	captureOn *ebpf.Map
+	tables    []*statTable
+	aux       *ebpf.Map // calls that ended in the packet prologue
+	auxFD     int
 	// packetFree is set when neither the filter nor a column reads the
 	// packet: the observers then skip the packet prologue and count calls
 	// without a packet too.
@@ -207,8 +208,13 @@ func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetF
 	}
 	grouped := slices.ContainsFunc(specs, func(s StatSpec) bool { return s.By != "" })
 	slots := recordSnapshotEntries(targets, following && !grouped)
-	st := &statRun{next: plan.slots, limit: slots, slots: map[int]*statSlot{}, packetFree: !readsPacket(plan.comp[0].out)}
+	st := &statRun{next: plan.slots, limit: slots, slots: map[int]*statSlot{}, packetFree: plan.eventsFD == 0 && !readsPacket(plan.comp[0].out)}
 	plan.stat = st
+	if plan.eventsFD != 0 {
+		if err := plan.comp[0].keepCaptureTag(filters); err != nil {
+			return err
+		}
+	}
 	var args map[int]filter.StatArg
 	if len(filters) > 0 {
 		args = filters[0].StatArgs
@@ -313,6 +319,14 @@ func (p *Probe) createStatShared(slots int, needsScratch bool) error {
 		}
 		st.auxFD = st.aux.FD()
 	}
+	if plan.eventsFD != 0 {
+		// The capture already owns the scratch, nhoff and barrier maps.
+		st.captureOn, err = p.newStatMap(&ebpf.MapSpec{Name: "ninja_capture_on", Type: ebpf.Array, KeySize: 4, ValueSize: 4, MaxEntries: 1})
+		if err != nil {
+			return err
+		}
+		return p.SetStatCapture(true)
+	}
 	if needsScratch {
 		label, _ := tracingLabel(p.IsFexit)
 		if plan.scratchFD, err = p.createScratch(label); err != nil {
@@ -338,6 +352,19 @@ func (p *Probe) createStatShared(slots int, needsScratch bool) error {
 	}
 	p.EventsMap, p.InnerMaps = outer, []*ebpf.Map{innerMap}
 	return nil
+}
+
+// SetStatCapture switches only record export. The same probes and
+// counters stay attached across changes.
+func (p *Probe) SetStatCapture(on bool) error {
+	if p.plan == nil || p.plan.stat == nil || p.plan.stat.captureOn == nil {
+		return errors.New("no capture with counters")
+	}
+	var value uint32
+	if on {
+		value = 1
+	}
+	return p.plan.stat.captureOn.Update(uint32(0), value, ebpf.UpdateAny)
 }
 
 func (p *Probe) newStatMap(spec *ebpf.MapSpec) (*ebpf.Map, error) {
@@ -415,8 +442,9 @@ func (plan *attachPlan) packetFree() bool { return plan.stat != nil && plan.stat
 
 // buildStatInsns builds the observer that counts the matching calls of the
 // target at slot.
-func (plan *attachPlan) buildStatInsns(h *hook.Hook, c compiledStage, tf filter.TargetFilters, isFexit bool, returnOffset int16, slot int) (asm.Instructions, error) {
+func (plan *attachPlan) buildStatInsns(h *hook.Hook, c compiledStage, site targetSite, isFexit bool, returnOffset int16) (asm.Instructions, error) {
 	st := plan.stat
+	tf, slot := site.filters, site.counter
 	// The packet-free head only saves the arguments pointer, for the argument
 	// filters and the return value.
 	insns := asm.Instructions{asm.StoreMem(asm.R10, -48, asm.R1, asm.DWord)}
@@ -431,22 +459,47 @@ func (plan *attachPlan) buildStatInsns(h *hook.Hook, c compiledStage, tf filter.
 	if isFexit {
 		insns = append(insns, loadSavedReturn(returnOffset)...)
 	}
-	body, err := buildFilterBody(h, c.out, tf, plan.scratchFD, c.slots, c.pktRefs, nil)
+	body, err := buildFilterBody(h, c.out, tf, plan.scratchFD, c.slots, c.pktRefs, site.snap)
 	if err != nil {
 		return nil, err
 	}
 	insns = append(insns, body...)
+	insns = append(insns, emitTagBarrier(plan.gateFD)...)
 	add, err := st.emitTables(h, isFexit, slot, tf.StatArgs)
 	if err != nil {
 		return nil, err
 	}
 	insns = append(insns, add...)
+	if st.captureOn != nil {
+		insns = append(insns, plan.emitStatCapture(c, site, isFexit)...)
+	}
 	if noPacket {
 		count := emitCounterInc(st.auxFD, uint32(slot), "exit")
 		count[0] = count[0].WithSymbol(noPacketLabel)
-		insns = append(append(insns, asm.Ja.Label("exit")), count...)
+		if st.captureOn == nil { // Capture terminals already jump to exit.
+			insns = append(insns, asm.Ja.Label("exit"))
+		}
+		insns = append(insns, count...)
 	}
 	return finishProgram(insns, c.out, 0), nil
+}
+
+// Count before checking the switch or reserving ring space. Every enabled
+// call reaches exactly one of the ordinary capture accounting terminals.
+func (plan *attachPlan) emitStatCapture(c compiledStage, site targetSite, isFexit bool) asm.Instructions {
+	ins := asm.Instructions{
+		asm.StoreImm(asm.R10, -16, 0, asm.Word),
+		asm.LoadMapPtr(asm.R1, plan.stat.captureOn.FD()),
+		asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, -16), asm.FnMapLookupElem.Call(),
+		asm.JEq.Imm(asm.R0, 0, "rb_lookup_fail"), asm.LoadMem(asm.R1, asm.R0, 0, asm.Word), asm.JNE.Imm(asm.R1, 1, "exit"),
+	}
+	var id uint8
+	if plan.recording {
+		id = uint8(site.slot + 1)
+	}
+	packetID := asm.Instructions{asm.Mov.Imm(asm.R1, 0)}
+	ins = append(ins, captureWithRecord(plan.eventsFD, plan.statsFD, isFexit, c.out.Capture.MaxCapLen, packetID, origLenFromR8, site.rec, id, site.snap)...)
+	return append(ins, emitExportTerminals(plan.statsFD)...)
 }
 
 // redirectPrologueExits returns a packet prologue whose jumps to "exit", the
@@ -470,7 +523,7 @@ func (run *statRun) emitTables(h *hook.Hook, exit bool, slot int, args map[int]f
 		if err != nil {
 			return nil, err
 		}
-		save := len(t.args) > 0 && i+1 < len(run.tables)
+		save := !run.packetFree && len(t.args) > 0 && (i+1 < len(run.tables) || run.captureOn != nil)
 		if save {
 			ins = append(ins, asm.StoreMem(asm.R10, -136, asm.R6, asm.DWord))
 		}
@@ -658,7 +711,7 @@ func (st *statRun) bind(slot int, observer *ebpf.Program, canExit bool, args map
 // AttachStatFollower attaches counting observers to t, a program loaded after
 // the start, and returns the slot they count in. A slot is used up by an
 // attach that fails.
-func (p *Probe) AttachStatFollower(t attach.Target, tf filter.TargetFilters) (int, []attach.TargetDiagnostic, error) {
+func (p *Probe) AttachStatFollower(site int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) (int, []attach.TargetDiagnostic, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {
@@ -669,6 +722,13 @@ func (p *Probe) AttachStatFollower(t attach.Target, tf filter.TargetFilters) (in
 	}
 	if err := p.plan.checkFollowerHook(t); err != nil {
 		return 0, nil, err
+	}
+	if p.plan.records != nil {
+		if site < 0 || site >= len(p.plan.records) || !record.SameComment(p.plan.records[site], rec) {
+			return 0, nil, ErrLayoutChanged
+		}
+	} else if rec != nil {
+		return 0, nil, ErrLayoutChanged
 	}
 	if err := p.admitFollower(t); err != nil {
 		return 0, nil, err
@@ -684,7 +744,7 @@ func (p *Probe) AttachStatFollower(t attach.Target, tf filter.TargetFilters) (in
 			return slot, nil, fmt.Errorf("initializing counter slot %d: %w", slot, err)
 		}
 	}
-	notes, reason, err := p.attachTarget(p.plan, slot, slot, slot, t, tf, nil)
+	notes, reason, err := p.attachTarget(p.plan, site, slot, slot, t, tf, rec)
 	if err != nil && reason != "" {
 		err = fmt.Errorf("%s: %w", reason, err)
 	}

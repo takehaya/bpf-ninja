@@ -147,7 +147,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.StringSliceFlag{
 			Name:  "stat",
-			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout instead of capturing packets: calls, bytes (short for sum(pkt_len())), sum(arg:site), sum(ipv4.ttl), hist(pkt_len()) for log2 buckets, min(pkt_len()), max(pkt_len()). Repeat for separate tables with shared filters. Group up to eight value columns per table in parentheses. All tables share eight packet expression slots including packet keys. Append by action, by @NAME, by arg:site, by arg:status.ret or by a packet field up to 8 bits to split rows and disable following reloads. calls is always counted. A call is one run of the target function, not one packet",
+			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout. Add -w PATH to capture the same matches to a file. Columns include calls, bytes (short for sum(pkt_len())), sum(arg:site), sum(ipv4.ttl), hist(pkt_len()) for log2 buckets, min(pkt_len()), max(pkt_len()). Repeat for separate tables with shared filters. Group up to eight value columns per table in parentheses. All tables share eight packet expression slots including packet keys. Append by action, by @NAME, by arg:site, by arg:status.ret or by a packet field up to 8 bits to split rows and disable following reloads. calls is always counted. A call is one run of the target function, not one packet",
 		},
 		&cli.BoolFlag{
 			Name:  "sum-progs",
@@ -747,8 +747,8 @@ func resolveFilterSyntax(cmd *cli.Command) bool {
 // capture; afterward output.MergeShardFiles merges them into a single
 // time-ordered pcap-ng at `path` (the shards are left in place). Integration
 // tests (run_pcap_test) read the `.cpuN` shards.
-func runCaptureLoop(cmd *cli.Command, probe *program.Probe, cfg output.Config, label string, sets []*setmap.Set, following *followManager) (retErr error) {
-	ctl := &captureControl{quiesce: probe.Quiesce, blockTag: probe.BlockTag, outputErr: newOutputFailure()}
+func runCaptureLoop(cmd *cli.Command, probe *program.Probe, cfg output.Config, label string, sets []*setmap.Set, following *followManager, counters *statPrinter) (retErr error) {
+	ctl := &captureControl{counters: counters, quiesce: probe.Quiesce, blockTag: probe.BlockTag, outputErr: newOutputFailure()}
 	if following != nil {
 		// No observer is attached once the capture starts to detach them.
 		ctl.follow = &following.stats
@@ -760,7 +760,12 @@ func runCaptureLoop(cmd *cli.Command, probe *program.Probe, cfg output.Config, l
 	}
 	defer func() {
 		following.stop()
-		retErr = errors.Join(retErr, probe.Quiesce())
+		quiesceErr := probe.Quiesce()
+		if counters != nil {
+			retErr = errors.Join(retErr, counters.finish(ctl.follow, quiesceErr))
+		} else {
+			retErr = errors.Join(retErr, quiesceErr)
+		}
 		kernel, statsErr := probe.ExportStats()
 		retErr = errors.Join(retErr, statsErr, probe.Close())
 		fmt.Fprintln(os.Stderr, captureReport(kernel, statsErr, retErr, ctl))
@@ -1052,7 +1057,10 @@ func pumpShards(cmd *cli.Command, inners []*ebpf.Map, label string, writeShard f
 	needSnapshot := exitWhenCapped || fin != nil || (caps != nil && caps.perTag)
 	needPoll := count > 0 || caps != nil || needSnapshot
 	wait := captureWait{sig: sig, reader: reader, failure: failure}
-	if needPoll {
+	var statErr error
+	if ctl.counters != nil {
+		statErr = ctl.counters.wait(wait)
+	} else if needPoll {
 		// Same 10 ms poll as -c; the set-map iteration costs syscalls,
 		// so one shared ~1s lifecycle tick handles the limit refresh,
 		// the state transitions, the exit decision, and the finalizer
@@ -1071,7 +1079,7 @@ func pumpShards(cmd *cli.Command, inners []*ebpf.Map, label string, writeShard f
 	if fin != nil {
 		return errors.Join(failure.err(), fin.Err())
 	}
-	return failure.err()
+	return errors.Join(statErr, failure.err())
 }
 
 // captureLoopShardedRaw is the --raw-dump variant: per-CPU goroutines
@@ -1366,7 +1374,7 @@ func runXDPNative(cmd *cli.Command) error {
 	}
 	printProbeWarnings(probe)
 	xdpHook, _ := hook.ByName(hook.KindXDP)
-	return runCaptureLoop(cmd, probe, outputConfigFor(xdpHook, false), fmt.Sprintf("xdp-native on %s", ifaceName), sets, nil)
+	return runCaptureLoop(cmd, probe, outputConfigFor(xdpHook, false), fmt.Sprintf("xdp-native on %s", ifaceName), sets, nil, nil)
 }
 
 // validateXDPNativeFlags rejects flags that don't apply to --mode xdp

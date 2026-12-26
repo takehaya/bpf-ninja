@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,18 +23,19 @@ import (
 type statColumn struct {
 	name   string
 	form   string         // empty for sum
-	expr   string         // the summed value as the user wrote it
+	expr   string         // the value as the user wrote it
 	arg    string         // argument expression without arg:, empty for packet expressions
 	packet *ast.ArithExpr // nil for the length shorthand and arguments
 	be     uint32         // required width in bytes, zero for native order
 }
 
-// statRequest is what --stat and --interval ask for.
 type statTableRequest struct {
 	field   *ast.ArithExpr
 	by      string
 	columns []statColumn
 }
+
+// statRequest is what --stat and --interval ask for.
 type statRequest struct {
 	tables  []statTableRequest
 	columns []statColumn // all operands in command order, for argument resolution
@@ -53,8 +55,7 @@ func (r *statTableRequest) columnNames() []string {
 // statPktLen is what bytes stands for.
 const statPktLen = "pkt_len()"
 
-// statRefusedFlags are the flags that say how packets are captured, printed or
-// limited, which a counting run does not do.
+// A combined run writes a file with the default capture settings.
 var statRefusedFlags = []string{"count", "emit", "record", "snaplen", "raw-dump", "split-by-tag", "max-bytes", "null-output", "arg-echo", "dump-asm"}
 
 // parseStatFlags reads --stat and --interval and refuses what cannot be
@@ -84,12 +85,12 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 		}
 		return nil, nil
 	}
-	if cmd.IsSet("write") {
-		return nil, fmt.Errorf("--stat cannot be combined with --write: simultaneous capture is not supported yet")
+	if cmd.IsSet("write") && statWritesStdout(cmd.String("write")) {
+		return nil, fmt.Errorf("--stat uses stdout for counts or --json; write pcap to a file with -w PATH")
 	}
 	for _, name := range statRefusedFlags {
 		if cmd.IsSet(name) {
-			return nil, fmt.Errorf("--stat counts instead of capturing packets and cannot be combined with --%s", name)
+			return nil, fmt.Errorf("--stat cannot be combined with --%s", name)
 		}
 	}
 	if o.isXDPNative {
@@ -99,7 +100,7 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 		return nil, fmt.Errorf("--stat takes a single --mode; counting calls that match at both entry and exit is not supported yet")
 	}
 	if !cmd.Bool("cbpf") && hasCaptureClause(strings.Join(o.args, " ")) {
-		return nil, fmt.Errorf("--stat does not take a filter with a capture clause: no packet is captured; move a condition in it to the filter's where")
+		return nil, fmt.Errorf("--stat does not take a filter with a capture clause: move a condition in it to the filter's where")
 	}
 	interval := cmd.Int("interval")
 	if interval < 0 || interval > math.MaxInt32 {
@@ -110,6 +111,19 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 		return nil, err
 	}
 	return req, nil
+}
+
+func statWritesStdout(path string) bool {
+	switch path {
+	case "", "-", "/dev/stdout", "/dev/fd/1", "/proc/self/fd/1":
+		return true
+	}
+	dst, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	out, err := os.Stdout.Stat()
+	return err == nil && os.SameFile(dst, out)
 }
 
 func (req *statRequest) parseTables(stats []string, cmd *cli.Command, o *runOptions) error {
@@ -246,7 +260,7 @@ func (r *statTableRequest) parseKey() error {
 	return nil
 }
 
-// parseStatColumns returns the sums. Calls is always counted.
+// parseStatColumns returns the value columns. Calls is always counted.
 func parseStatColumns(values string) ([]statColumn, error) {
 	items, err := splitStatColumns(strings.TrimSpace(values))
 	if err != nil {

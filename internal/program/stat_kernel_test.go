@@ -337,7 +337,7 @@ func TestBpfStatFollowerSlots(t *testing.T) {
 	}
 	follow := func(want int) {
 		t.Helper()
-		if slot, _, err := probe.AttachStatFollower(follower, filter.TargetFilters{}); err != nil || slot != want {
+		if slot, _, err := probe.AttachStatFollower(0, follower, filter.TargetFilters{}, nil); err != nil || slot != want {
 			t.Fatalf("AttachStatFollower: slot %d, %v; want slot %d", slot, err, want)
 		}
 	}
@@ -363,7 +363,7 @@ func TestBpfStatFollowerSlots(t *testing.T) {
 
 	missing := follower
 	missing.FuncName = "no_such_function"
-	if _, _, err := probe.AttachStatFollower(missing, filter.TargetFilters{}); err == nil {
+	if _, _, err := probe.AttachStatFollower(0, missing, filter.TargetFilters{}, nil); err == nil {
 		t.Fatal("attached to a function that does not exist")
 	}
 	follow(3)
@@ -373,7 +373,7 @@ func TestBpfStatFollowerSlots(t *testing.T) {
 	probe.plan.stat.next = probe.plan.stat.limit - 1
 	follow(probe.plan.stat.limit - 1)
 	links := probe.ObserverLinks(id2)
-	if _, _, err := probe.AttachStatFollower(follower, filter.TargetFilters{}); !errors.Is(err, ErrStatSlotsUsed) {
+	if _, _, err := probe.AttachStatFollower(0, follower, filter.TargetFilters{}, nil); !errors.Is(err, ErrStatSlotsUsed) {
 		t.Fatalf("beyond the last slot: %v, want ErrStatSlotsUsed", err)
 	}
 	if n := probe.ObserverLinks(id2); n != links {
@@ -383,7 +383,7 @@ func TestBpfStatFollowerSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("at the end", 4, 2, 0, 1)
-	if _, _, err := probe.AttachStatFollower(follower, filter.TargetFilters{}); !errors.Is(err, ErrProbeStopped) {
+	if _, _, err := probe.AttachStatFollower(0, follower, filter.TargetFilters{}, nil); !errors.Is(err, ErrProbeStopped) {
 		t.Fatalf("after Quiesce: %v, want ErrProbeStopped", err)
 	}
 }
@@ -406,6 +406,11 @@ func TestBpfStatSockOpsNoPacket(t *testing.T) {
 	target := attach.Target{Program: coll.Programs["sockops_test"], FuncName: "sockops_test", Type: ebpf.SockOps}
 	onlyCalls := loadStatOrFail(t, []attach.Target{target}, Stage{}, nil)
 	withBytes := loadStatOrFail(t, []attach.Target{target}, Stage{}, nil, "bytes")
+	combined, err := LoadMultiPoint([]attach.Target{target}, []Stage{{Stats: []StatSpec{{}}}}, nil, true, nil, EmitBoth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = combined.Close() })
 
 	lnk, err := link.AttachCgroup(link.CgroupOptions{Path: cgPath, Attach: ebpf.AttachCGroupSockOps, Program: target.Program})
 	if err != nil {
@@ -419,7 +424,7 @@ func TestBpfStatSockOpsNoPacket(t *testing.T) {
 	if err := lnk.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []*Probe{onlyCalls, withBytes} {
+	for _, p := range []*Probe{onlyCalls, withBytes, combined} {
 		if err := p.Quiesce(); err != nil {
 			t.Fatal(err)
 		}
@@ -435,6 +440,9 @@ func TestBpfStatSockOpsNoPacket(t *testing.T) {
 		t.Errorf("calls alone: %d calls, no packet %v; want %d calls and no such count", got, a.NoPacket, callbacks)
 	}
 	got, noPacket := b.totals(), sumCPUs(b.NoPacket)
+	if c := readStatOrFail(t, combined, 0); sumCPUs(c.NoPacket) != noPacket || sumCPUs(c.Calls) != got[0] {
+		t.Errorf("capture counts %v, want %d calls and %d without a packet", c, got[0], noPacket)
+	}
 	if got[0]+noPacket != callbacks {
 		t.Errorf("with bytes: %d calls and %d without a packet, want %d together", got[0], noPacket, callbacks)
 	}

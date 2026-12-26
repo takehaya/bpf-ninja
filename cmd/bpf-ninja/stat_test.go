@@ -18,6 +18,7 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/program"
+	"github.com/takehaya/bpf-ninja/internal/record"
 )
 
 // fakeStatProbe counts nothing by itself: a test sets the samples. It gives a
@@ -32,7 +33,7 @@ type fakeStatProbe struct {
 	calls   []string // Quiesce, ReadStat and Close in order
 }
 
-func (p *fakeStatProbe) AttachStatFollower(t attach.Target, tf filter.TargetFilters) (int, []attach.TargetDiagnostic, error) {
+func (p *fakeStatProbe) AttachStatFollower(site int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) (int, []attach.TargetDiagnostic, error) {
 	if p.next >= p.limit {
 		return 0, nil, program.ErrStatSlotsUsed
 	}

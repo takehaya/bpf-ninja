@@ -22,7 +22,7 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/record"
 )
 
-// A --stat run counts matching calls instead of capturing packets. Every
+// A --stat run counts matching calls, optionally capturing them with -w. Every
 // (program, function) pair is an observation point with a row of its own,
 // including the pairs of programs loaded later and the pairs that could not
 // be attached: a missing row could be read as a count of 0.
@@ -38,7 +38,7 @@ const (
 // statProbe is the part of program.Probe a counting run uses; tests replace
 // it.
 type statProbe interface {
-	AttachStatFollower(t attach.Target, tf filter.TargetFilters) (int, []attach.TargetDiagnostic, error)
+	AttachStatFollower(site int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) (int, []attach.TargetDiagnostic, error)
 	DetachFollowers(progID uint32)
 	ObserverLinks(progID uint32) int
 	ReadStat(slot int) ([]program.StatSample, error)
@@ -251,8 +251,8 @@ type statProbeFollower struct {
 	rows *statRows
 }
 
-func (p statProbeFollower) AttachFollower(_ int, t attach.Target, tf filter.TargetFilters, _ *record.Layout) ([]attach.TargetDiagnostic, error) {
-	slot, notes, err := p.AttachStatFollower(t, tf)
+func (p statProbeFollower) AttachFollower(site int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) ([]attach.TargetDiagnostic, error) {
+	slot, notes, err := p.AttachStatFollower(site, t, tf, rec)
 	if err == nil {
 		p.rows.followerAttached(t, slot)
 	}
@@ -761,7 +761,7 @@ type statRowJSON struct {
 	FollowGapMs     *statCount       `json:"follow_gap_ms,omitempty"`
 }
 
-// statValueJSON is one summed column of a row.
+// statValueJSON is one value column of a row.
 type statValueJSON struct {
 	Name string `json:"name"`
 	Form string `json:"form"`
@@ -895,7 +895,18 @@ func (r *observerRun) stat() error {
 		}
 		stage.Stats = append(stage.Stats, spec)
 	}
-	probe, err := program.LoadStat(r.targets, stage, filters, resolveFilterSyntax(cmd), r.sets, follow)
+	var probe *program.Probe
+	var layouts []*record.Layout
+	var err error
+	if cmd.IsSet("write") {
+		layouts, err = r.opts.rec.layouts(r.targets, filters)
+		if err != nil {
+			return err
+		}
+		probe, err = captureLoadProbe(follow)(r.targets, []program.Stage{stage}, filters, resolveFilterSyntax(cmd), r.sets, r.opts.emit, layouts)
+	} else {
+		probe, err = program.LoadStat(r.targets, stage, filters, resolveFilterSyntax(cmd), r.sets, follow)
+	}
 	if err != nil {
 		return err
 	}
@@ -917,9 +928,9 @@ func (r *observerRun) stat() error {
 	rows.printStartNotices()
 
 	var following *followManager
+	h, _ := hook.ByProgramType(r.targets[0].EffectiveHookType())
 	if follow {
-		h, _ := hook.ByProgramType(r.targets[0].EffectiveHookType()) // LoadStat took the type
-		following = r.follower(h, nil, statProbeFollower{probe, rows}, probe.AttachedTargetIndices, rows)
+		following = r.follower(h, layouts, statProbeFollower{probe, rows}, probe.AttachedTargetIndices, rows)
 	}
 	reader := &statReader{probe: probe, rows: rows, now: time.Now}
 	if slices.ContainsFunc(req.tables, func(t statTableRequest) bool { return strings.HasPrefix(t.by, "@") }) {
@@ -929,6 +940,11 @@ func (r *observerRun) stat() error {
 		reader.replaced = interfaceReplaced(info.IfaceName, info.ProgID, os.Stderr)
 	}
 	out := &statOutput{by: first.by, more: more, stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: first.columns, following: following != nil, lookup: req.lookup, sumProgs: cmd.Bool("sum-progs")}
+	if cmd.IsSet("write") {
+		cfg := r.outputConfig(h, false, layouts, probe)
+		label := captureTargetLabel(attachedTargets(r.targets, probe.AttachedTargetIndices), "")
+		return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("%s, mode=%s", label, r.opts.mode), r.sets, following, &statPrinter{reader, out, req.interval})
+	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(stop)
@@ -962,33 +978,49 @@ func runStatLoop(rd *statReader, out *statOutput, following *followManager, inte
 		follow = &following.stats
 		following.start()
 	}
-	loopErr := printStatIntervals(rd, out, interval, stop)
+	printer := statPrinter{rd, out, interval}
+	loopErr := printer.wait(captureWait{sig: stop, failure: newOutputFailure()})
 
 	following.stop()
-	quiesceErr := rd.probe.Quiesce()
+	return errors.Join(loopErr, printer.finish(follow, rd.probe.Quiesce()), rd.probe.Close())
+}
+
+type statPrinter struct {
+	reader   *statReader
+	out      *statOutput
+	interval time.Duration
+}
+
+func (p *statPrinter) finish(follow *followStats, quiesceErr error) error {
+	rd, out := p.reader, p.out
+	var writeErr error
 	last, readErr := rd.read()
 	if readErr != nil {
 		readErr = fmt.Errorf("reading the final counts: %w", readErr)
 	} else {
-		loopErr = errors.Join(loopErr, out.reading(last))
+		writeErr = out.reading(last)
 	}
 	finalErr := errors.Join(quiesceErr, readErr)
-	return errors.Join(loopErr, out.status(rd.rows.finalStatus(follow, finalErr)), finalErr, rd.probe.Close())
+	return errors.Join(writeErr, out.status(rd.rows.finalStatus(follow, finalErr)), finalErr)
 }
 
-// printStatIntervals prints a reading at each interval until stop. A reading
-// that fails is reported and left out. It returns an error when the output
-// cannot be written.
-func printStatIntervals(rd *statReader, out *statOutput, interval time.Duration, stop <-chan os.Signal) error {
-	if interval == 0 {
-		<-stop
+// Use the capture's signal and error channels when counting with -w.
+func (p *statPrinter) wait(w captureWait) error {
+	if p.interval == 0 {
+		w.block()
 		return nil
 	}
-	tick := time.NewTicker(interval)
+	tick := time.NewTicker(p.interval)
 	defer tick.Stop()
+	rd, out := p.reader, p.out
 	for {
 		select {
-		case <-stop:
+		case <-w.sig:
+			return nil
+		case <-w.reader.failures:
+			w.failure.record(w.reader.err())
+			return nil
+		case <-w.failure.done:
 			return nil
 		case <-tick.C:
 		}

@@ -45,14 +45,14 @@ type SetFilter struct {
 	StateOff int    // value state field offset, -1 = layout has none
 }
 
-// StatArg is a sum's operand resolved against one target's BTF.
+// StatArg is a counter operand resolved against one target's BTF.
 type StatArg struct {
 	Param     attach.FuncParamInfo
 	BigEndian bool
 }
 
 // TargetFilters binds the argument conditions and sums to one target.
-// StatArgs is indexed by sum column. Other columns use lengths or Kunai results.
+// StatArgs is indexed by value column across all tables in command order.
 type TargetFilters struct {
 	Args     []ArgFilter
 	Sets     []SetFilter
