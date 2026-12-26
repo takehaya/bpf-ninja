@@ -45,16 +45,16 @@ func (p *fakeStatProbe) AttachStatFollower(t attach.Target, tf filter.TargetFilt
 	return slot, notes, err
 }
 
-func (p *fakeStatProbe) ReadStat(slot int) (program.StatSample, error) {
+func (p *fakeStatProbe) ReadStat(slot int) ([]program.StatSample, error) {
 	p.calls = append(p.calls, "read")
 	if p.readErr != nil {
-		return program.StatSample{}, p.readErr
+		return nil, p.readErr
 	}
 	s, ok := p.samples[slot]
 	if !ok {
 		s = program.StatSample{Calls: []uint64{0}}
 	}
-	return s, nil
+	return []program.StatSample{s}, nil
 }
 func (p *fakeStatProbe) Quiesce() error { p.calls = append(p.calls, "quiesce"); return nil }
 func (p *fakeStatProbe) Close() error   { p.calls = append(p.calls, "close"); return nil }
@@ -351,12 +351,12 @@ POINT  PROG  FUNC            STATE     CALLS  DELTA  bytes  DELTA  RMISS  DELTA 
 func TestStatJSON(t *testing.T) {
 	rd, out, probe, stdout, stderr := newStatOutputTest(true)
 	printTwoReadings(t, rd, out, probe)
-	want := `{"type":"stat","time":"2026-12-25T10:00:01Z","point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":10},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":1000,"missing":{"total":0}}],"recursion_misses":{"total":0}}
-{"type":"stat","time":"2026-12-25T10:00:01Z","point":2,"slot":1,"prog_id":42,"func":"ninja_sessions","mode":"entry","state":"follow","calls":{"total":4},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":240,"missing":{"total":0}}],"no_packet":{"total":2},"recursion_misses":{"total":0},"follow_gaps":{"total":0},"follow_gap_ms":{"total":0}}
-{"type":"stat","time":"2026-12-25T10:00:01Z","point":3,"prog_id":43,"func":"f","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"f\": observer_load_failed: a <b>"}
-{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":20,"delta":10},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":2000,"delta":1000,"missing":{"total":0,"delta":0}}],"recursion_misses":{"total":4,"delta":4}}
-{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":2,"slot":1,"prog_id":42,"func":"ninja_sessions","mode":"entry","state":"follow","calls":{"total":4,"delta":0},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":240,"delta":0,"missing":{"total":0,"delta":0}}],"no_packet":{"total":2,"delta":0},"recursion_misses":{"total":0,"delta":0},"follow_gaps":{"total":0,"delta":0},"follow_gap_ms":{"total":0,"delta":0}}
-{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":3,"prog_id":43,"func":"f","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"f\": observer_load_failed: a <b>"}
+	want := `{"type":"stat","stat":1,"time":"2026-12-25T10:00:01Z","point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":10},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":1000,"missing":{"total":0}}],"recursion_misses":{"total":0}}
+{"type":"stat","stat":1,"time":"2026-12-25T10:00:01Z","point":2,"slot":1,"prog_id":42,"func":"ninja_sessions","mode":"entry","state":"follow","calls":{"total":4},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":240,"missing":{"total":0}}],"no_packet":{"total":2},"recursion_misses":{"total":0},"follow_gaps":{"total":0},"follow_gap_ms":{"total":0}}
+{"type":"stat","stat":1,"time":"2026-12-25T10:00:01Z","point":3,"prog_id":43,"func":"f","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"f\": observer_load_failed: a <b>"}
+{"type":"stat","stat":1,"time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":20,"delta":10},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":2000,"delta":1000,"missing":{"total":0,"delta":0}}],"recursion_misses":{"total":4,"delta":4}}
+{"type":"stat","stat":1,"time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":2,"slot":1,"prog_id":42,"func":"ninja_sessions","mode":"entry","state":"follow","calls":{"total":4,"delta":0},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":240,"delta":0,"missing":{"total":0,"delta":0}}],"no_packet":{"total":2,"delta":0},"recursion_misses":{"total":0,"delta":0},"follow_gaps":{"total":0,"delta":0},"follow_gap_ms":{"total":0,"delta":0}}
+{"type":"stat","stat":1,"time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":3,"prog_id":43,"func":"f","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"f\": observer_load_failed: a <b>"}
 {"type":"status","status":"incomplete","recursion_misses":4,"follow_attached":2,"follow_held":2,"follow_gaps":0,"follow_gap_ms":0}
 `
 	if stdout.String() != want {
@@ -666,5 +666,17 @@ func TestStatKeyNames(t *testing.T) {
 		if got := statKeyLabel(tc.by, k); got != tc.label {
 			t.Errorf("%s: got %q want %q", tc.by, got, tc.label)
 		}
+	}
+}
+
+func TestStatSeparateTables(t *testing.T) {
+	var buf bytes.Buffer
+	o := statOutput{stdout: &buf, more: []statTableRequest{{by: "action"}}}
+	r := statReading{rows: []statRowReading{{point: 1, funcName: "f"}}, more: [][]statRowReading{{{point: 1, funcName: "f"}}}}
+	if err := o.reading(&r); err != nil {
+		t.Fatal(err)
+	}
+	if s := buf.String(); !strings.HasPrefix(s, "STAT 1\nPOINT") || !strings.Contains(s, "\n\nSTAT 2\nPOINT") || strings.Count(s, "action") != 1 {
+		t.Fatalf("tables: %s", s)
 	}
 }

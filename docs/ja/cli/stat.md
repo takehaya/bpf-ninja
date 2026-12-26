@@ -55,7 +55,7 @@ sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat cal
 | `sum(arg:site)` | 引数 `site` の合計を `sum_arg_site` という名前の列に入れます |
 | `ports=sum(be16(arg:value->port))` | 16 bit のポート番号をネットワークバイト順から変換して合計します |
 
-- 1 つの `--stat` が 1 つの表になります。`--stat` は 1 回だけ指定できるので、複数の列は丸括弧の中に並べてください。
+- 1 つの `--stat` が 1 つの表になります。複数の列は丸括弧の中に並べてください。
   合計の列は `bytes` を含めて 8 個まで指定できます。
 - 名前に使えるのは英数字と `_` で、数字からは始められません。
   `calls`、`bytes` と、`_missing` または `_lost` で終わる名前は使えません。
@@ -65,6 +65,21 @@ sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat cal
 - `capture` 句のあるフィルタは、パケットを取得しないためエラーになります。
 
 列もキーもフィルタもパケットを読まないときは、軽い observer を使います。
+
+### 複数の表を出す
+
+```bash
+sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action' --stat 'calls by ipv4.protocol' 'eth/ipv4'
+```
+
+1 本の observer が条件を 1 回だけ調べ、指定した順に表ごとの map を更新します。
+表は `STAT 1`、`STAT 2` の順に出ます。
+どれかの表に `by` があれば、すべての表で開始時に選んだプログラムだけを数えます。
+どれかの表がパケットを読む場合、パケットのない呼び出しはすべての表で `NOPKT` に入ります。
+
+パケットの式は、キーに使うフィールドも含め、全表で 8 個までです。
+`pkt_len()` 単独の列や `bytes`、引数はこの枠を使いません。
+タグをキーに使える集合は 2 つまでです。
 
 ### パケットの値を合計する
 
@@ -179,7 +194,7 @@ sudo bpf-ninja -i eth0 --stat 'bytes by ipv4.protocol' 'eth/ipv4'
   キーを読めない場合は、呼び出しと合計を `other` に入れます。値が 0 のキーには専用の行があります。
 
 パケットのフィールドをキーにすると、値を置く 8 枠のうち 1 枠を使うため、パケットの式は 7 個までです。
-引数と `bytes` はこの枠を使いません。合計の列は合わせて 8 個までです。
+引数と `bytes` はこの枠を使いません。合計の列は表ごとに 8 個までです。
 
 ### 集合のタグごとに数える
 
@@ -316,8 +331,8 @@ stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow
 読み取るたびに行ごとの `stat` を出し、最後に `status` を 1 行出します。
 
 ```json
-{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":9804,"delta":4783},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":8020118,"delta":3909896,"missing":{"total":0,"delta":0}}],"recursion_misses":{"total":0,"delta":0}}
-{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":2,"prog_id":43,"func":"classify","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"classify\": observer_load_failed: ..."}
+{"type":"stat","stat":1,"time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":9804,"delta":4783},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":8020118,"delta":3909896,"missing":{"total":0,"delta":0}}],"recursion_misses":{"total":0,"delta":0}}
+{"type":"stat","stat":1,"time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":2,"prog_id":43,"func":"classify","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"classify\": observer_load_failed: ..."}
 {"type":"status","status":"complete","recursion_misses":0}
 ```
 
@@ -329,7 +344,8 @@ stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow
 | `by` | 指定したキーです。全体の行には `key` も `other` もありません |
 | `key` | キーごとの行に整数の `value` と、名前が分かれば `name` が入ります |
 | `other` | `other` の行だけに `true` が入ります |
-| `slot` | BPF map `ninja_table_1` での付け先の番号です。`bpftool map dump` の表示と対応します |
+| `stat` | 指定順に 1 から始まる表の番号です |
+| `slot` | 表 N の BPF map `ninja_table_N` での付け先の番号です。`bpftool map dump` の表示と対応します |
 | `mode` | `entry` か `exit` です |
 | `skip_reason` | `skipped` になった理由です |
 | `calls` | 一致した呼び出しの回数です |

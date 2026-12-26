@@ -30,7 +30,11 @@ func statPlan(t *testing.T, progType ebpf.ProgramType, stage Stage, columns ...s
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := &statTable{columns: columns, tableFD: testTableFD, slots: map[int]*statSlot{}}
+	table := &statTable{columns: columns, tableFD: testTableFD}
+	if len(stage.Stats) > 0 {
+		table.expressions = stage.Stats[0].Values
+	}
+	st := &statRun{tables: []*statTable{table}, slots: map[int]*statSlot{}}
 	if st.packetFree = len(columns) == 0 && !readsPacket(comp[0].out); !st.packetFree {
 		st.auxFD = testAuxFD
 	}
@@ -226,8 +230,8 @@ func TestStatArgInstructions(t *testing.T) {
 	plan := statPlan(t, ebpf.XDP, Stage{}, "value")
 	p := attach.FuncParamInfo{Name: "q->value", Index: 1, Size: 2, Deref: true, Signed: true}
 	args := map[int]filter.StatArg{0: {Param: p, BigEndian: true}}
-	plan.stat.args = args
-	plan.stat.fields()
+	plan.stat.tables[0].args = args
+	plan.stat.tables[0].fields()
 	plan.stat.packetFree = true
 	insns := plan.statInsns(t, filter.TargetFilters{StatArgs: args, Args: []filter.ArgFilter{{ParamName: p.Name, ParamIndex: p.Index, ParamSize: p.Size, Deref: true, Op: filter.OpEqual, Value: 1}}}, 0)
 	if err := checkObserverHelpers(insns); err != nil {
@@ -245,10 +249,10 @@ func TestStatArgInstructions(t *testing.T) {
 }
 
 func TestStatValueCompilation(t *testing.T) {
-	stage := Stage{Expr: "eth/ipv6", StatValues: []StatValue{statPacketValue(t, 0, "ipv6.src[64:128]")}}
+	stage := Stage{Expr: "eth/ipv6", Stats: []StatSpec{{Values: []StatValue{statPacketValue(t, 0, "ipv6.src[64:128]")}}}}
 	plan := statPlan(t, ebpf.XDP, stage, "src")
 	p := Probe{plan: plan}
-	if err := p.bindStatValues(); err != nil || len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "64-bit") {
+	if err := p.bindStatValues(plan.stat.tables[0]); err != nil || len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "64-bit") {
 		t.Fatalf("warning %v err %v", p.Warnings, err)
 	}
 	if _, _, _, err := compileStages([]Stage{stage}, false, ebpf.XDP, nil); err == nil || !strings.Contains(err.Error(), "--cbpf") {
@@ -268,12 +272,12 @@ func TestStatKeyLayout(t *testing.T) {
 		member string
 		size   uint32
 	}{
-		{ebpf.XDP, Stage{StatBy: "action", IsFexit: true}, "action", 12},
-		{ebpf.SocketFilter, Stage{StatBy: "action", IsFexit: true}, "action", 6},
-		{ebpf.XDP, Stage{StatBy: "arg:site", StatSites: [][]uint32{{1, 1, 8}, {4}}}, "arg_site", 5},
+		{ebpf.XDP, Stage{Stats: []StatSpec{{By: "action"}}, IsFexit: true}, "action", 12},
+		{ebpf.SocketFilter, Stage{Stats: []StatSpec{{By: "action"}}, IsFexit: true}, "action", 6},
+		{ebpf.XDP, Stage{Stats: []StatSpec{{By: "arg:site"}}, StatSites: [][]uint32{{1, 1, 8}, {4}}}, "arg_site", 5},
 	} {
 		plan := statPlan(t, tc.pt, tc.stage)
-		g, err := plan.statGrouping([]attach.Target{target, target}, nil)
+		g, err := plan.statGrouping(tc.stage.Stats[0], 0, []attach.Target{target, target}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +286,7 @@ func TestStatKeyLayout(t *testing.T) {
 		if spec.Type != ebpf.PerCPUHash || spec.MaxEntries != tc.size || spec.KeySize != 12 || spec.Key.(*btf.Struct).Members[2].Name != tc.member {
 			t.Fatalf("key %s spec %+v", tc.member, spec)
 		}
-		plan.stat.group = g
+		plan.stat.tables[0].group = g
 		ins := plan.statInsns(t, filter.TargetFilters{}, 0)
 		if err := checkObserverHelpers(ins); err != nil || mapLoads(ins)[testTableFD] != 2 {
 			t.Fatalf("lookups: %v %v", mapLoads(ins), err)
@@ -311,9 +315,9 @@ func TestStatBySetErrors(t *testing.T) {
 
 func TestStatByFieldWidth(t *testing.T) {
 	for _, field := range []string{"ip.dst", "ip.src[0:9]", "ip.total_length"} {
-		stage := Stage{Expr: "eth/ipv4@ip", StatBy: field, StatField: statPacketValue(t, 0, field).Expr}
+		stage := Stage{Expr: "eth/ipv4@ip", Stats: []StatSpec{{By: field, Field: statPacketValue(t, 0, field).Expr}}}
 		plan := statPlan(t, ebpf.XDP, stage)
-		if _, err := plan.statGrouping([]attach.Target{{}}, nil); err == nil || !strings.Contains(err.Error(), "not supported yet") {
+		if _, err := plan.statGrouping(stage.Stats[0], 0, []attach.Target{{}}, nil); err == nil || !strings.Contains(err.Error(), "not supported yet") {
 			t.Errorf("by %s: %v", field, err)
 		}
 	}

@@ -54,7 +54,7 @@ Quote it so that the shell leaves the parentheses alone.
 | `sum(arg:site)` | The sum of the `site` arguments in a column named `sum_arg_site` |
 | `ports=sum(be16(arg:value->port))` | The sum of the 16-bit ports converted from network byte order |
 
-- One `--stat` makes one table, and a run takes one `--stat`. Put up to eight sums in its parentheses, including `bytes`.
+- One `--stat` makes one table. Put up to eight sums in its parentheses, including `bytes`.
 - A name consists of letters, digits and `_`, and does not start with a digit.
   `calls`, `bytes` and names that end in `_missing` or `_lost` are reserved.
 - `--interval N` prints the counts every `N` seconds. The default is 1. With 0, bpf-ninja prints them only at the end.
@@ -63,6 +63,21 @@ Quote it so that the shell leaves the parentheses alone.
 - A filter with a `capture` clause is refused, because no packet is captured.
 
 When no column, key or filter reads the packet, bpf-ninja uses a smaller observer.
+
+### Print several tables
+
+```bash
+sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action' --stat 'calls by ipv4.protocol' 'eth/ipv4'
+```
+
+One observer checks the conditions once and updates a separate map for each table in command order.
+The tables appear as `STAT 1`, `STAT 2` and so on.
+If any table uses `by`, the whole run counts only programs selected at startup.
+If any table needs the packet, calls without a packet go to `NOPKT` in every table.
+
+All tables together can use up to eight packet expressions, counting each packet key.
+Lengths written as `pkt_len()`, `bytes` and arguments use no slots.
+You can group by tags from up to two different sets.
 
 ### Sum packet expressions
 
@@ -178,7 +193,7 @@ sudo bpf-ninja -i eth0 --stat 'bytes by ipv4.protocol' 'eth/ipv4'
   If the key is missing, the call and its sums go to `other`. A zero key has its own row.
 
 A packet key uses one of eight packet value slots, leaving seven for packet expressions.
-Arguments and `bytes` use no packet slots. The limit of eight sums still applies.
+Arguments and `bytes` use no packet slots. The limit of eight sums per table still applies.
 
 ### Group by a set's tag
 
@@ -314,8 +329,8 @@ With `--json`, stdout has only JSON, one object per line.
 Every reading prints one `stat` line per row, and the run ends with one `status` line.
 
 ```json
-{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":9804,"delta":4783},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":8020118,"delta":3909896,"missing":{"total":0,"delta":0}}],"recursion_misses":{"total":0,"delta":0}}
-{"type":"stat","time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":2,"prog_id":43,"func":"classify","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"classify\": observer_load_failed: ..."}
+{"type":"stat","stat":1,"time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":1,"slot":0,"prog_id":42,"func":"xdp_main","mode":"entry","state":"nofollow","calls":{"total":9804,"delta":4783},"values":[{"name":"bytes","form":"sum","expr":"pkt_len()","total":8020118,"delta":3909896,"missing":{"total":0,"delta":0}}],"recursion_misses":{"total":0,"delta":0}}
+{"type":"stat","stat":1,"time":"2026-12-25T10:00:02Z","interval_ms":1000,"point":2,"prog_id":43,"func":"classify","mode":"entry","state":"skipped","skip_reason":"program (id=43) function \"classify\": observer_load_failed: ..."}
 {"type":"status","status":"complete","recursion_misses":0}
 ```
 
@@ -327,7 +342,8 @@ Every reading prints one `stat` line per row, and the run ends with one `status`
 | `by` | Grouping key as written. The total has neither `key` nor `other` |
 | `key` | Integer `value` and, when known, `name` for a key row |
 | `other` | `true` only on the `other` row |
-| `slot` | Target number in the BPF map `ninja_table_1`, as `bpftool map dump` shows it |
+| `stat` | Table number in command order, starting at 1 |
+| `slot` | Target number in the BPF map `ninja_table_N` for table N, as `bpftool map dump` shows it |
 | `mode` | `entry` or `exit` |
 | `skip_reason` | Why the row is `skipped` |
 | `calls` | Matching calls |

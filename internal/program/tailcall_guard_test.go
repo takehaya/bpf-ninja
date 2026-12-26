@@ -336,11 +336,13 @@ func loadCapture(targets []attach.Target, stage Stage) (*Probe, error) {
 }
 
 func loadStatCalls(targets []attach.Target, stage Stage) (*Probe, error) {
-	return LoadStat(targets, stage, nil, true, nil, nil, false)
+	stage.Stats = []StatSpec{{}}
+	return LoadStat(targets, stage, nil, true, nil, false)
 }
 
 func loadStatBytes(targets []attach.Target, stage Stage) (*Probe, error) {
-	return LoadStat(targets, stage, nil, true, nil, []string{"bytes"}, false)
+	stage.Stats = []StatSpec{{Columns: []string{"bytes"}}}
+	return LoadStat(targets, stage, nil, true, nil, false)
 }
 
 func observerKind(exit bool) string {

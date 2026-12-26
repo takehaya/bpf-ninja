@@ -50,6 +50,7 @@ func loadStatTarget(t *testing.T) (prog *ebpf.Program, id uint32) {
 
 // statLine has the fields of a --json line these tests compare.
 type statLine struct {
+	Stat                int
 	By                  string
 	Key                 *program.StatKey
 	Other               bool
@@ -358,5 +359,37 @@ func TestBpfStatByFieldCLI(t *testing.T) {
 	}, "-p", fmt.Sprint(id), "--stat", "(payload=sum(ipv4.total_length - ipv4.ihl * 4),sum(vlan.tci)) by ipv4.protocol", "eth/vlan?/ipv4")
 	if !last.Other || last.Calls.Total != 0 || status.Status != "complete" {
 		t.Errorf("other %+v, status %+v", last, status)
+	}
+}
+
+func TestBpfStatTablesCLI(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	if err := rlimit.RemoveMemlock(); err != nil {
+		t.Fatal(err)
+	}
+	prog, id := loadStatTarget(t)
+	last, status, _ := runStat(t, func(next func() statLine) {
+		for _, stat := range []int{1, 2, 2, 3} {
+			if row := next(); row.Stat != stat {
+				t.Errorf("table %d: %+v", stat, row)
+			}
+		}
+		pkt := make([]byte, 64)
+		pkt[12], pkt[14], pkt[17], pkt[22], pkt[23] = 8, 0x45, 50, 64, 6
+		for range 3 {
+			if _, err := prog.Run(&ebpf.RunOptions{Data: pkt}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+		for i, want := range []uint64{150, 192, 192, 0, 18} {
+			row := next()
+			if row.Stat != []int{1, 2, 2, 2, 3}[i] || row.Calls.Total != []uint64{3, 3, 3, 0, 3}[i] || len(row.Values) != 1 || row.Values[0].Total != want {
+				t.Errorf("row %d: %+v", i, row)
+			}
+		}
+	}, "-p", fmt.Sprint(id), "--stat", "sum(ipv4.total_length)", "--stat", "bytes by ipv4.ttl", "--stat", "sum(ipv4.protocol)", "eth/ipv4")
+	if last.Stat != 3 || last.Calls.Total != 3 || status.Status != "complete" {
+		t.Fatalf("last %+v status %+v", last, status)
 	}
 }

@@ -37,7 +37,7 @@ func TestBpfStatByAction(t *testing.T) {
  return p[0];`, 1)
 	target := attach.Target{Program: loadXDPByName(t, src, "xdp_set_e2e_target"), FuncName: "xdp_set_e2e_target", Type: ebpf.XDP}
 	run := func(by string) *Probe {
-		p := loadStatOrFail(t, []attach.Target{target}, Stage{IsFexit: true, StatBy: by, Expr: "eth/ipv4/tcp", StatValues: []StatValue{statPacketValue(t, 1, "tcp.dport")}}, nil, "bytes", "port")
+		p := loadStatOrFail(t, []attach.Target{target}, Stage{IsFexit: true, Expr: "eth/ipv4/tcp", Stats: []StatSpec{{By: by, Values: []StatValue{statPacketValue(t, 1, "tcp.dport")}}}}, nil, "bytes", "port")
 		for _, v := range []byte{0, 1, 1, 2, 77, 77, 77} {
 			runTCP(t, target.Program, v, 80, 443)
 		}
@@ -48,7 +48,7 @@ func TestBpfStatByAction(t *testing.T) {
 	}
 	plain := readStatOrFail(t, run(""), 0).totals()
 	p := run("action")
-	if m := p.plan.stat.table; m.MaxEntries() != 6 || m.Type() != ebpf.PerCPUHash || !p.StatTableHasBTF() {
+	if m := p.plan.stat.tables[0].table; m.MaxEntries() != 6 || m.Type() != ebpf.PerCPUHash || !p.StatTableHasBTF() {
 		t.Fatalf("counter map %s, want typed hash with 6 entries", m)
 	}
 	checkStatKeys(t, p, map[StatKey][]uint64{
@@ -92,7 +92,8 @@ func addStatTag(t *testing.T, s *setmap.Set, port, tag uint32) {
 
 func loadStatSets(t *testing.T, target attach.Target, stage Stage, tf filter.TargetFilters, sets ...*setmap.Set) *Probe {
 	t.Helper()
-	p, err := LoadStat([]attach.Target{target}, stage, []filter.TargetFilters{tf}, true, sets, []string{"bytes"}, true)
+	stage.Stats[0].Columns = []string{"bytes"}
+	p, err := LoadStat([]attach.Target{target}, stage, []filter.TargetFilters{tf}, true, sets, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestBpfStatBySet(t *testing.T) {
 	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
 	for _, by := range []string{"@a", "@b"} {
 		t.Run(by, func(t *testing.T) {
-			p := loadStatSets(t, target, Stage{Expr: "eth/ipv4/tcp[sport in @a, dport in @b]", StatBy: by}, filter.TargetFilters{}, a, b)
+			p := loadStatSets(t, target, Stage{Expr: "eth/ipv4/tcp[sport in @a, dport in @b]", Stats: []StatSpec{{By: by}}}, filter.TargetFilters{}, a, b)
 			for _, port := range []uint16{80, 81, 82} {
 				runTCP(t, target.Program, 1, port, 443)
 			}
@@ -134,7 +135,7 @@ func TestBpfStatByMixedSets(t *testing.T) {
 	tf := filter.TargetFilters{Sets: []filter.SetFilter{{SetName: "a", Map: a.Def.Map, KeySize: 4, TagWidth: 4, StateOff: a.Def.StateOff(), Fields: []filter.SetKeyField{{ParamIdx: 1, ParamSize: 4, FieldSize: 4}}}}}
 	for _, by := range []string{"@a", "@b"} {
 		t.Run(by, func(t *testing.T) {
-			p := loadStatSets(t, target, Stage{Expr: "eth/ipv4/tcp[dport in @b]", StatBy: by}, tf, a, b)
+			p := loadStatSets(t, target, Stage{Expr: "eth/ipv4/tcp[dport in @b]", Stats: []StatSpec{{By: by}}}, tf, a, b)
 			for _, port := range []uint16{443, 444, 443} {
 				runTCP(t, prog, 1, 80, port)
 			}
@@ -148,7 +149,7 @@ func TestBpfStatTagRefresh(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 	a := statSet(t, "a", "port:u16")
 	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
-	p := loadStatSets(t, target, Stage{Expr: "eth/ipv4/tcp[dport in @a]", StatBy: "@a"}, filter.TargetFilters{}, a)
+	p := loadStatSets(t, target, Stage{Expr: "eth/ipv4/tcp[dport in @a]", Stats: []StatSpec{{By: "@a"}}}, filter.TargetFilters{}, a)
 	refresh := func(n int) {
 		t.Helper()
 		warnings, err := p.RefreshStatTags()
@@ -176,7 +177,7 @@ func TestBpfStatTagRefresh(t *testing.T) {
 	}
 	refresh(0)
 	runTCP(t, target.Program, 0, 80, 2023)
-	if len(p.plan.stat.group.keys[0]) != statKeyLimit+1 {
+	if len(p.plan.stat.tables[0].group.keys[0]) != statKeyLimit+1 {
 		t.Fatal("wrong key limit")
 	}
 	checkStatKeys(t, p, map[StatKey][]uint64{{Value: 42}: {2, 128}, {Other: true}: {2, 128}})
@@ -207,8 +208,8 @@ char _license[] SEC("license") = "GPL";
 	prog := loadXDPByName(t, src, "status_target")
 	target := followerTarget(t, progID(t, prog), "report_status")
 	tf := statArgs(t, target, "status.ret")
-	p := loadStatOrFail(t, []attach.Target{target}, Stage{StatBy: "arg:status.ret"}, []filter.TargetFilters{tf}, "ret")
-	if m := p.plan.stat.table; m.MaxEntries() != 136 || !p.StatTableHasBTF() || !p.plan.packetFree() {
+	p := loadStatOrFail(t, []attach.Target{target}, Stage{Stats: []StatSpec{{By: "arg:status.ret"}}}, []filter.TargetFilters{tf}, "ret")
+	if m := p.plan.stat.tables[0].table; m.MaxEntries() != 136 || !p.StatTableHasBTF() || !p.plan.packetFree() {
 		t.Fatal("expected 135 results and other, without packet reads")
 	}
 	for _, v := range []byte{0, 1, 1, 2, 3, 4} {
@@ -235,9 +236,9 @@ func TestBpfStatByField(t *testing.T) {
 		{"tag.tci[12:16]", 17, map[StatKey][]uint64{{Value: 0}: {1, 64, 0}, {Value: 5}: {1, 64, 5}, {Other: true}: {1, 64, 0}}},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
-			stage := Stage{Expr: "eth/vlan@tag?/ipv4@ip", StatBy: tc.field, StatField: statPacketValue(t, 0, tc.field).Expr, StatValues: []StatValue{statPacketValue(t, 1, "tag.tci")}}
+			stage := Stage{Expr: "eth/vlan@tag?/ipv4@ip", Stats: []StatSpec{{By: tc.field, Field: statPacketValue(t, 0, tc.field).Expr, Values: []StatValue{statPacketValue(t, 1, "tag.tci")}}}}
 			p := loadStatOrFail(t, []attach.Target{target}, stage, nil, "bytes", "tag")
-			if m := p.plan.stat.table; m.MaxEntries() != tc.entries || !p.StatTableHasBTF() {
+			if m := p.plan.stat.tables[0].table; m.MaxEntries() != tc.entries || !p.StatTableHasBTF() {
 				t.Fatalf("map: %v", m)
 			}
 			for _, v := range []int{-1, 0, 5} {
@@ -258,5 +259,48 @@ func TestBpfStatByField(t *testing.T) {
 				t.Errorf("tag missing=%d want 1", missing)
 			}
 		})
+	}
+}
+
+func TestBpfStatTables(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	a, b := statSet(t, "a", "port:u16"), statSet(t, "b", "port:u16")
+	addStatTag(t, a, 80, 10)
+	addStatTag(t, b, 443, 20)
+	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
+	stage := Stage{Expr: "eth/ipv4/tcp[sport in @a, dport in @b]", Stats: []StatSpec{
+		{By: "@a", Columns: []string{"src"}, Values: []StatValue{statPacketValue(t, 0, "tcp.sport")}},
+		{By: "@b", Columns: []string{"dst"}, Values: []StatValue{statPacketValue(t, 0, "tcp.dport")}},
+		{By: "ipv4.protocol", Field: statPacketValue(t, 0, "ipv4.protocol").Expr},
+		{Columns: []string{"bytes"}},
+	}}
+	p, err := LoadStat([]attach.Target{target}, stage, nil, true, []*setmap.Set{a, b}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Close() }()
+	for _, port := range []uint16{80, 81, 80} {
+		runTCP(t, target.Program, 1, port, 443)
+	}
+	runTCP(t, target.Program, 1, 80, 444)
+	if err := p.Quiesce(); err != nil {
+		t.Fatal(err)
+	}
+	samples, err := p.ReadStat(0)
+	if err != nil || len(samples) != 4 || !p.StatTableHasBTF() {
+		t.Fatalf("tables %d err %v", len(samples), err)
+	}
+	for i, want := range [][]uint64{{2, 160}, {2, 886}, {2}, {2, 128}} {
+		m, err := p.plan.stat.tables[i].table.Info()
+		if err != nil || m.Name != fmt.Sprintf("ninja_table_%d", i+1) {
+			t.Fatalf("map %v %v", m, err)
+		}
+		row := samples[i]
+		if i < 3 {
+			row = row.Keys[StatKey{Value: []int64{10, 20, 6}[i]}]
+		}
+		if !slices.Equal(row.totals(), want) {
+			t.Errorf("table %d counts %v want %v", i, row.totals(), want)
+		}
 	}
 }

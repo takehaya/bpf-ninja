@@ -45,22 +45,36 @@ func signedValue(e *ast.ArithExpr) bool {
 	return e != nil && (e.Negative || e.Op == ast.ArithSub || signedValue(e.Left) || signedValue(e.Right))
 }
 
-// statTable is the counting side of a --stat probe.
+// StatSpec describes one table. Column indices are local to the table.
+// StatArgs in the target filters numbers columns across all tables.
+type StatSpec struct {
+	Columns []string
+	By      string
+	Field   *ast.ArithExpr
+	Values  []StatValue
+}
+
 type statTable struct {
 	// columns names the sums after the call count.
 	columns []string
 	group   *statGrouping
 	// args describes which columns sum arguments. The offsets, widths and
 	// signs themselves come from each target, including later loads.
-	args        map[int]filter.StatArg
-	values      codegen.ValueSlots
-	expressions []StatValue
-	packets     map[int]bool // which columns use Kunai results
-	missing     []int16      // byte offset of each missing count, zero for infallible sums
-	// table holds the calls and the columns of each slot, aux the calls that
-	// ended in the packet prologue. aux is nil when packetFree.
-	table, aux     *ebpf.Map
-	tableFD, auxFD int
+	args                  map[int]filter.StatArg
+	values                codegen.ValueSlots
+	expressions           []StatValue
+	packets               map[int]bool // which columns use Kunai results
+	missing               []int16      // byte offset of each missing count, zero for infallible sums
+	table                 *ebpf.Map
+	tableFD               int
+	columnBase, valueBase int    // first argument index and first Kunai result
+	suffix                string // unique branch labels for later tables
+}
+
+type statRun struct {
+	tables []*statTable
+	aux    *ebpf.Map // calls that ended in the packet prologue
+	auxFD  int
 	// packetFree is set when neither the filter nor a column reads the
 	// packet: the observers then skip the packet prologue and count calls
 	// without a packet too.
@@ -76,7 +90,7 @@ type statSlot struct {
 	// observer counts the calls; nil once it was detached, and misses is then
 	// its last recursion_misses.
 	observer *ebpf.Program
-	signed   []bool
+	signed   [][]bool
 	misses   uint64
 	// noPacket is set when the packet prologue can end without a packet.
 	noPacket bool
@@ -102,7 +116,7 @@ type StatSample struct {
 // LoadStat attaches observers that count the calls of each target that match
 // stage's filter and sum lengths, packet expressions or arguments. Target i counts in
 // slot i. Only ungrouped runs can reserve slots for later programs.
-func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilters, useDSL bool, sets []*setmap.Set, columns []string, following bool) (*Probe, error) {
+func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilters, useDSL bool, sets []*setmap.Set, following bool) (*Probe, error) {
 	stages, _, err := checkCaptureShape(targets, []Stage{stage}, filters, nil)
 	if err != nil {
 		return nil, err
@@ -118,15 +132,7 @@ func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilte
 	}
 	probe := &Probe{IsFexit: isFexit, Warnings: comp[0].out.Warnings}
 	probe.plan = &attachPlan{hook: h, stages: stages, comp: comp, slots: len(targets)}
-	var args map[int]filter.StatArg
-	if filters != nil {
-		args = filters[0].StatArgs
-	}
-	group, err := probe.plan.statGrouping(targets, filters)
-	if err != nil {
-		return nil, err
-	}
-	if err := probe.createStatMaps(columns, args, recordSnapshotEntries(targets, following && group == nil), needsScratch, group); err != nil {
+	if err := probe.createStatMaps(targets, filters, following, needsScratch); err != nil {
 		_ = probe.Close()
 		return nil, err
 	}
@@ -141,11 +147,22 @@ func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilte
 	return probe, nil
 }
 
-func (p *Probe) bindStatValues() error {
-	st := p.plan.stat
+func (st *statTable) targetArgs(all map[int]filter.StatArg) map[int]filter.StatArg {
+	var args map[int]filter.StatArg
+	for i := range st.columns {
+		if a, ok := all[st.columnBase+i]; ok {
+			if args == nil {
+				args = make(map[int]filter.StatArg)
+			}
+			args[i] = a
+		}
+	}
+	return args
+}
+
+func (p *Probe) bindStatValues(st *statTable) error {
 	st.values = p.plan.comp[0].out.Values
 	st.packets = make(map[int]bool)
-	st.expressions = p.plan.stages[0].StatValues
 	for j, v := range st.expressions {
 		i := v.Column
 		_, arg := st.args[i]
@@ -153,47 +170,87 @@ func (p *Probe) bindStatValues() error {
 			return fmt.Errorf("invalid packet sum index %d", i)
 		}
 		st.packets[i] = true
-		if st.values.MaxFieldBits[j] == 64 {
+		if st.values.MaxFieldBits[st.valueBase+j] == 64 {
 			p.Warnings = append(p.Warnings, fmt.Sprintf("stat: %s adds 64-bit values; overflow between readings cannot be detected", st.columns[i]))
 		}
 	}
 	return nil
 }
 
-// createStatMaps creates the table, the maps of
-// observers that read the packet, and the map Barrier waits on.
-func (p *Probe) createStatMaps(columns []string, args map[int]filter.StatArg, slots int, needsScratch bool, group *statGrouping) error {
-	for i := range args {
-		if i < 0 || i >= len(columns) {
-			return fmt.Errorf("argument sum index %d outside %d columns", i, len(columns))
+func (p *Probe) createStatMaps(targets []attach.Target, filters []filter.TargetFilters, following, needsScratch bool) error {
+	plan := p.plan
+	specs := plan.stages[0].Stats
+	if len(specs) == 0 {
+		return errors.New("no counter tables")
+	}
+	grouped := slices.ContainsFunc(specs, func(s StatSpec) bool { return s.By != "" })
+	slots := recordSnapshotEntries(targets, following && !grouped)
+	st := &statRun{next: plan.slots, limit: slots, slots: map[int]*statSlot{}, packetFree: !readsPacket(plan.comp[0].out)}
+	plan.stat = st
+	var args map[int]filter.StatArg
+	if len(filters) > 0 {
+		args = filters[0].StatArgs
+	}
+	col, value := 0, 0
+	for i, spec := range specs {
+		t := &statTable{columns: spec.Columns, expressions: spec.Values, columnBase: col, valueBase: value}
+		t.args = t.targetArgs(args)
+		if i > 0 {
+			t.suffix = fmt.Sprintf("_t%d", i+1)
+		}
+		if err := p.bindStatValues(t); err != nil {
+			return err
+		}
+		col += len(spec.Columns)
+		value += len(spec.Values)
+		group, err := plan.statGrouping(spec, value, targets, filters)
+		if err != nil {
+			return err
+		}
+		if spec.Field != nil {
+			value++
+		}
+		t.group = group
+		st.packetFree = st.packetFree && len(t.columns) == len(t.args)
+		st.tables = append(st.tables, t)
+		if err := p.createStatTable(t, i+1, slots); err != nil {
+			return err
 		}
 	}
-	plan := p.plan
-	st := &statTable{group: group, columns: columns, args: args, packetFree: len(columns) == len(args) && !readsPacket(plan.comp[0].out),
-		next: plan.slots, limit: slots, slots: map[int]*statSlot{}}
-	plan.stat = st
-	if err := p.bindStatValues(); err != nil {
+	for i := range args {
+		if i < 0 || i >= col {
+			return fmt.Errorf("argument sum index %d outside %d columns", i, col)
+		}
+	}
+	warnings, err := p.RefreshStatTags()
+	if err != nil {
 		return err
 	}
-	var err error
+	p.Warnings = append(p.Warnings, warnings...)
+	return p.createStatShared(slots, needsScratch)
+}
+
+func (p *Probe) createStatTable(st *statTable, number, slots int) error {
 	spec := statTableSpec(st.fields(), slots)
-	if group != nil {
-		group.configure(spec)
+	spec.Name = fmt.Sprintf("ninja_table_%d", number)
+	if st.group != nil {
+		st.group.configure(spec)
 	}
+	var err error
 	if st.table, err = p.newStatMap(spec); err != nil {
 		return err
 	}
 	st.tableFD = st.table.FD()
-	if group != nil {
-		if err := st.seed(); err != nil {
-			return err
-		}
-		warnings, err := p.RefreshStatTags()
-		if err != nil {
-			return err
-		}
-		p.Warnings = append(p.Warnings, warnings...)
+	if st.group != nil {
+		return st.seed()
 	}
+	return nil
+}
+
+// All tables share a single packet prologue and quiescence barrier.
+func (p *Probe) createStatShared(slots int, needsScratch bool) error {
+	plan, st := p.plan, p.plan.stat
+	var err error
 	if !st.packetFree {
 		if st.aux, err = p.newStatMap(&ebpf.MapSpec{
 			Name: "ninja_table_aux", Type: ebpf.PerCPUArray, KeySize: 4, ValueSize: 8, MaxEntries: uint32(slots),
@@ -292,7 +349,7 @@ func (plan *attachPlan) buildStatInsns(h *hook.Hook, c compiledStage, tf filter.
 		return nil, err
 	}
 	insns = append(insns, body...)
-	add, err := st.emitAdd(h, isFexit, slot, tf.StatArgs)
+	add, err := st.emitTables(h, isFexit, slot, tf.StatArgs)
 	if err != nil {
 		return nil, err
 	}
@@ -330,6 +387,27 @@ func (st *statTable) fields() []string {
 	return fields
 }
 
+// Argument helpers need a callee-saved register for the map value.
+// Keep the context live for subsequent length reads (including tc VLAN).
+func (run *statRun) emitTables(h *hook.Hook, exit bool, slot int, args map[int]filter.StatArg) (asm.Instructions, error) {
+	var ins asm.Instructions
+	for i, t := range run.tables {
+		add, err := t.emitAdd(h, exit, slot, t.targetArgs(args))
+		if err != nil {
+			return nil, err
+		}
+		save := len(t.args) > 0 && i+1 < len(run.tables)
+		if save {
+			ins = append(ins, asm.StoreMem(asm.R10, -136, asm.R6, asm.DWord))
+		}
+		ins = append(ins, add...)
+		if save {
+			ins = append(ins, asm.LoadMem(asm.R6, asm.R10, -136, asm.DWord))
+		}
+	}
+	return ins, nil
+}
+
 // emitAdd shares the lookup across all columns. Fetch the length once, before any
 // helper calls for pointer members, while the prologue registers are live.
 func (st *statTable) emitAdd(h *hook.Hook, isFexit bool, slot int, args map[int]filter.StatArg) (asm.Instructions, error) {
@@ -337,7 +415,7 @@ func (st *statTable) emitAdd(h *hook.Hook, isFexit bool, slot int, args map[int]
 	if st.group == nil {
 		insns = emitCounterInc(st.tableFD, uint32(slot), "exit")
 	} else {
-		insns = st.group.emitLookup(st.tableFD, slot, h.CollapseNonZeroAction)
+		insns = st.group.emitLookup(st.tableFD, slot, h.CollapseNonZeroAction, st.suffix)
 	}
 	if len(args) != len(st.args) {
 		return nil, errors.New("wrong number of argument sums")
@@ -357,10 +435,10 @@ func (st *statTable) emitAdd(h *hook.Hook, isFexit bool, slot int, args map[int]
 	for j, v := range st.expressions {
 		i := v.Column
 		// A missing word is zero. Add the inverted presence bit to missing.
-		insns = append(insns, asm.LoadMem(asm.R1, asm.R10, st.values.Offsets[j], asm.DWord),
+		insns = append(insns, asm.LoadMem(asm.R1, asm.R10, st.values.Offsets[st.valueBase+j], asm.DWord),
 			statAdd(asm.R0, asm.R1, int16(8*(i+1))),
 			asm.LoadMem(asm.R1, asm.R10, st.values.Present, asm.DWord),
-			asm.RSh.Imm(asm.R1, int32(j)), asm.And.Imm(asm.R1, 1), asm.Xor.Imm(asm.R1, 1),
+			asm.RSh.Imm(asm.R1, int32(st.valueBase+j)), asm.And.Imm(asm.R1, 1), asm.Xor.Imm(asm.R1, 1),
 			statAdd(asm.R0, asm.R1, st.missing[i]))
 	}
 	if len(args) == 0 {
@@ -375,7 +453,7 @@ func (st *statTable) emitAdd(h *hook.Hook, isFexit bool, slot int, args map[int]
 			return nil, fmt.Errorf("inconsistent operand for sum %s", st.columns[i])
 		}
 		if ok {
-			insns = append(insns, emitStatArg(i, a, st.missing[i])...)
+			insns = append(insns, emitStatArg(i, a, st.missing[i], st.suffix)...)
 		}
 	}
 	return insns, nil
@@ -387,9 +465,9 @@ func statAdd(base, src asm.Register, offset int16) asm.Instruction {
 	return add
 }
 
-func emitStatArg(i int, a filter.StatArg, missing int16) asm.Instructions {
+func emitStatArg(i int, a filter.StatArg, missing int16, suffix string) asm.Instructions {
 	p := a.Param
-	fail := fmt.Sprintf("stat_missing_%d", i)
+	fail := fmt.Sprintf("stat_missing_%d", i) + suffix
 	var insns asm.Instructions
 	signed := p.Signed && !a.BigEndian
 	if p.Deref {
@@ -414,18 +492,22 @@ func emitStatArg(i int, a filter.StatArg, missing int16) asm.Instructions {
 
 // bind records the observer that counts in slot; st is nil in a capture.
 // canExit tells whether the packet prologue can end without a packet.
-func (st *statTable) bind(slot int, observer *ebpf.Program, canExit bool, args map[int]filter.StatArg) {
+func (st *statRun) bind(slot int, observer *ebpf.Program, canExit bool, args map[int]filter.StatArg) {
 	if st == nil {
 		return
 	}
-	signed := make([]bool, len(st.columns))
-	for _, v := range st.expressions {
-		signed[v.Column] = signedValue(v.Expr)
+	signs := make([][]bool, len(st.tables))
+	for j, t := range st.tables {
+		signed := make([]bool, len(t.columns))
+		for _, v := range t.expressions {
+			signed[v.Column] = signedValue(v.Expr)
+		}
+		for i, a := range t.targetArgs(args) {
+			signed[i] = a.Param.Signed
+		}
+		signs[j] = signed
 	}
-	for i, a := range args {
-		signed[i] = a.Param.Signed
-	}
-	st.slots[slot] = &statSlot{observer: observer, signed: signed, noPacket: canExit && !st.packetFree}
+	st.slots[slot] = &statSlot{observer: observer, signed: signs, noPacket: canExit && !st.packetFree}
 }
 
 // AttachStatFollower attaches counting observers to t, a program loaded after
@@ -513,43 +595,51 @@ func recursionMisses(observer *ebpf.Program) (uint64, error) {
 // ReadStat reads the counters of slot. The CPUs, and the calls and the
 // columns, are not read at one instant while the observers run; after Quiesce
 // they agree.
-func (p *Probe) ReadStat(slot int) (StatSample, error) {
+func (p *Probe) ReadStat(slot int) ([]StatSample, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	st := p.plan.stat
-	s := st.slots[slot]
+	run := p.plan.stat
+	s := run.slots[slot]
 	if s == nil {
-		return StatSample{}, fmt.Errorf("counter slot %d has no target", slot)
+		return nil, fmt.Errorf("counter slot %d has no target", slot)
 	}
-	var out StatSample
-	if st.group == nil {
+	var noPacket []uint64
+	if s.noPacket {
+		if err := run.aux.Lookup(uint32(slot), &noPacket); err != nil {
+			return nil, fmt.Errorf("reading the calls without a packet of slot %d: %w", slot, err)
+		}
+	}
+	misses := s.misses
+	if s.observer != nil {
 		var err error
-		out, err = st.readCounters(slot, uint32(slot))
+		if misses, err = recursionMisses(s.observer); err != nil {
+			return nil, err
+		}
+	}
+	samples := make([]StatSample, len(run.tables))
+	for i, t := range run.tables {
+		out, err := t.readSlot(slot, s.signed[i])
+		if err != nil {
+			return nil, fmt.Errorf("table %d: %w", i+1, err)
+		}
+		out.NoPacket, out.RecursionMisses, out.Signed = noPacket, misses, s.signed[i]
+		samples[i] = out
+	}
+	return samples, nil
+}
+
+func (st *statTable) readSlot(slot int, signed []bool) (StatSample, error) {
+	if st.group == nil {
+		return st.readCounters(slot, uint32(slot))
+	}
+	out := StatSample{Keys: make(map[StatKey]StatSample)}
+	for key := range st.group.keys[slot] {
+		row, err := st.readCounters(slot, key.words(slot))
 		if err != nil {
 			return StatSample{}, err
 		}
-	} else {
-		out.Keys = make(map[StatKey]StatSample)
-		for key := range st.group.keys[slot] {
-			row, err := st.readCounters(slot, key.words(slot))
-			if err != nil {
-				return StatSample{}, err
-			}
-			row.Signed = s.signed
-			out.Keys[key] = row
-		}
-	}
-	out.Signed, out.RecursionMisses = s.signed, s.misses
-	if s.noPacket {
-		if err := st.aux.Lookup(uint32(slot), &out.NoPacket); err != nil {
-			return StatSample{}, fmt.Errorf("reading the calls without a packet of slot %d: %w", slot, err)
-		}
-	}
-	if s.observer != nil {
-		var err error
-		if out.RecursionMisses, err = recursionMisses(s.observer); err != nil {
-			return StatSample{}, err
-		}
+		row.Signed = signed
+		out.Keys[key] = row
 	}
 	return out, nil
 }
@@ -575,10 +665,14 @@ func (st *statTable) readCounters(slot int, key any) (StatSample, error) {
 // StatTableHasBTF reports whether the kernel accepted the table's types, so
 // that bpftool shows the columns by name. Counting does not depend on it.
 func (p *Probe) StatTableHasBTF() bool {
-	info, err := p.plan.stat.table.Info()
-	if err != nil {
-		return false
+	for _, t := range p.plan.stat.tables {
+		info, err := t.table.Info()
+		if err != nil {
+			return false
+		}
+		if _, ok := info.BTFID(); !ok {
+			return false
+		}
 	}
-	_, ok := info.BTFID()
-	return ok
+	return true
 }

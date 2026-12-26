@@ -41,7 +41,7 @@ type statProbe interface {
 	AttachStatFollower(t attach.Target, tf filter.TargetFilters) (int, []attach.TargetDiagnostic, error)
 	DetachFollowers(progID uint32)
 	ObserverLinks(progID uint32) int
-	ReadStat(slot int) (program.StatSample, error)
+	ReadStat(slot int) ([]program.StatSample, error)
 	Quiesce() error
 	Close() error
 }
@@ -60,6 +60,7 @@ type statRow struct {
 	pending     bool // the program's other functions are still being attached
 	gaps, gapMs uint64
 
+	additional              []statRow
 	keys                    map[program.StatKey]*statRow
 	calls, noPacket, misses statCounter
 	columns, missing        []statCounter
@@ -103,6 +104,7 @@ func (c *statCounter) update(values []uint64) {
 // index plus one.
 type statRows struct {
 	columns []statColumn
+	more    []statTableRequest
 	stderr  io.Writer
 
 	mu   sync.Mutex
@@ -116,6 +118,9 @@ func (s *statRows) addLocked(r *statRow) *statRow {
 	r.point = len(s.rows) + 1
 	r.columns = make([]statCounter, len(s.columns))
 	r.missing = make([]statCounter, len(s.columns))
+	for _, t := range s.more {
+		r.additional = append(r.additional, statRow{point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, columns: make([]statCounter, len(t.columns)), missing: make([]statCounter, len(t.columns))})
+	}
 	s.rows = append(s.rows, r)
 	return r
 }
@@ -259,6 +264,7 @@ type statReading struct {
 	interval time.Duration
 	hasPrev  bool
 	rows     []statRowReading
+	more     [][]statRowReading
 }
 
 // statRowReading is one row of a reading. The counters are nil in a skipped
@@ -321,7 +327,7 @@ func (rd *statReader) read() (*statReading, error) {
 	}
 	rd.rows.mu.Unlock()
 
-	samples := make([]program.StatSample, len(rows))
+	samples := make([][]program.StatSample, len(rows))
 	for i, r := range rows {
 		if shown[i].state == statSkipped {
 			continue
@@ -336,14 +342,29 @@ func (rd *statReader) read() (*statReading, error) {
 		out.interval = out.at.Sub(rd.lastAt)
 	}
 	rd.lastAt = out.at
-	for i, r := range rows {
-		point := r.take(shown[i], samples[i], out.hasPrev)
-		var keys []statRowReading
-		if samples[i].Keys != nil {
-			keys = r.breakdown(&point, samples[i].Keys, out.hasPrev)
+	for table := 0; table <= len(rd.rows.more); table++ {
+		var readings []statRowReading
+		for i, r := range rows {
+			if table > 0 {
+				r = &r.additional[table-1]
+			}
+			var sample program.StatSample
+			if shown[i].state != statSkipped {
+				sample = samples[i][table]
+			}
+			point := r.take(shown[i], sample, out.hasPrev)
+			var keys []statRowReading
+			if sample.Keys != nil {
+				keys = r.breakdown(&point, sample.Keys, out.hasPrev)
+			}
+			readings = append(readings, point)
+			readings = append(readings, keys...)
 		}
-		out.rows = append(out.rows, point)
-		out.rows = append(out.rows, keys...)
+		if table == 0 {
+			out.rows = readings
+		} else {
+			out.more = append(out.more, readings)
+		}
 	}
 	return out, nil
 }
@@ -430,6 +451,8 @@ type statOutput struct {
 	// follow gaps.
 	following bool
 	tables    int
+	more      []statTableRequest
+	number    int
 	sumProgs  bool
 	lookup    *lookupStats
 	warned    map[uint32]string
@@ -437,9 +460,36 @@ type statOutput struct {
 
 func (o *statOutput) reading(r *statReading) error {
 	var buf bytes.Buffer
+	if o.tables++; o.tables > 1 && !o.json {
+		buf.WriteByte('\n')
+	}
+	for i := 0; i <= len(o.more); i++ {
+		table, reading := o, r
+		if i > 0 {
+			if !o.json {
+				buf.WriteByte('\n')
+			}
+			t, rr := *o, *r
+			t.columns, t.by = o.more[i-1].columns, o.more[i-1].by
+			rr.rows = r.more[i-1]
+			table, reading = &t, &rr
+		}
+		table.number = i + 1
+		if !o.json && len(o.more) > 0 {
+			fmt.Fprintf(&buf, "STAT %d\n", i+1)
+		}
+		if err := table.writeReading(&buf, reading); err != nil {
+			return err
+		}
+	}
+	_, err := o.stdout.Write(buf.Bytes())
+	return err
+}
+
+func (o *statOutput) writeReading(buf *bytes.Buffer, r *statReading) error {
 	pairs := o.lookups(r)
 	if o.json {
-		enc := json.NewEncoder(&buf)
+		enc := json.NewEncoder(buf)
 		enc.SetEscapeHTML(false)
 		for _, row := range r.rows {
 			if err := enc.Encode(o.jsonRow(r, row)); err != nil {
@@ -452,17 +502,13 @@ func (o *statOutput) reading(r *statReading) error {
 			}
 		}
 	} else {
-		if o.tables++; o.tables > 1 {
-			buf.WriteByte('\n')
-		}
 		if o.lookup != nil {
-			writeStatTable(&buf, lookupTable(pairs, o.sumProgs))
+			writeStatTable(buf, lookupTable(pairs, o.sumProgs))
 		} else {
-			writeStatTable(&buf, o.tableRows(r))
+			writeStatTable(buf, o.tableRows(r))
 		}
 	}
-	_, err := o.stdout.Write(buf.Bytes())
-	return err
+	return nil
 }
 
 // statTextColumns is the number of left-aligned columns: POINT, PROG, FUNC and
@@ -587,6 +633,7 @@ func writeStatTable(w *bytes.Buffer, rows [][]string) {
 // none is renamed.
 type statRowJSON struct {
 	Type            string           `json:"type"`
+	Stat            int              `json:"stat"`
 	Time            string           `json:"time"`
 	IntervalMs      *int64           `json:"interval_ms,omitempty"`
 	Point           int              `json:"point"`
@@ -620,7 +667,7 @@ type statValueJSON struct {
 
 func (o *statOutput) jsonRow(r *statReading, row statRowReading) statRowJSON {
 	out := statRowJSON{
-		By: o.by, Type: "stat", Time: r.at.UTC().Format(time.RFC3339), Point: row.point, ProgID: row.progID, Func: row.funcName,
+		By: o.by, Type: "stat", Stat: o.number, Time: r.at.UTC().Format(time.RFC3339), Point: row.point, ProgID: row.progID, Func: row.funcName,
 		Mode: o.mode, State: row.state, SkipReason: row.skipReason,
 		Calls: row.calls, NoPacket: row.noPacket, RecursionMisses: row.misses,
 		FollowGaps: row.followGaps, FollowGapMs: row.followGapMs,
@@ -719,22 +766,28 @@ func (o *statOutput) status(st statStatus) error {
 func (r *observerRun) stat() error {
 	cmd, req := r.cmd, r.opts.stat
 	filters := r.filters.perTarget
-	follow := req.by == "" && !cmd.Bool("no-follow")
+	follow := !cmd.Bool("no-follow")
 	stage := captureStages(cmd, r.opts)[0]
-	stage.StatBy, stage.StatField = req.by, req.field
-	if req.by == "arg:site" {
+	if req.hasKey("arg:site") {
 		sites, err := statSites(cmd.String("hooks-json"), r.targets)
 		if err != nil {
 			return fmt.Errorf("by arg:site: %w", err)
 		}
 		stage.StatSites = sites
 	}
-	for i, c := range req.columns {
-		if c.packet != nil {
-			stage.StatValues = append(stage.StatValues, program.StatValue{Column: i, Expr: c.packet})
+	for _, t := range req.tables {
+		if t.by != "" {
+			follow = false
 		}
+		spec := program.StatSpec{Columns: t.columnNames(), By: t.by, Field: t.field}
+		for i, c := range t.columns {
+			if c.packet != nil {
+				spec.Values = append(spec.Values, program.StatValue{Column: i, Expr: c.packet})
+			}
+		}
+		stage.Stats = append(stage.Stats, spec)
 	}
-	probe, err := program.LoadStat(r.targets, stage, filters, resolveFilterSyntax(cmd), r.sets, req.columnNames(), follow)
+	probe, err := program.LoadStat(r.targets, stage, filters, resolveFilterSyntax(cmd), r.sets, follow)
 	if err != nil {
 		return err
 	}
@@ -744,10 +797,14 @@ func (r *observerRun) stat() error {
 	if !probe.StatTableHasBTF() {
 		logVerbose(cmd, "stat: the kernel took the counter map without its types; bpftool shows it without column names")
 	}
-	rows := &statRows{columns: req.columns, stderr: os.Stderr}
+	first, more := req.tables[0], req.tables[1:]
+	rows := &statRows{columns: first.columns, more: more, stderr: os.Stderr}
 	rows.addInitial(r.diagnostics, r.targets, probe.TargetDiagnostics, probe.AttachedTargetIndices, follow)
-	if req.by != "" {
-		fmt.Fprintf(os.Stderr, "stat: by %s counts only programs selected at startup, including for generated hooks\n", req.by)
+	for _, t := range req.tables {
+		if t.by != "" {
+			fmt.Fprintf(os.Stderr, "stat: by %s counts only programs selected at startup, including for generated hooks\n", t.by)
+			break
+		}
 	}
 	rows.printStartNotices()
 
@@ -757,13 +814,13 @@ func (r *observerRun) stat() error {
 		following = r.follower(h, nil, statProbeFollower{probe, rows}, probe.AttachedTargetIndices, rows)
 	}
 	reader := &statReader{probe: probe, rows: rows, now: time.Now}
-	if strings.HasPrefix(req.by, "@") {
+	if slices.ContainsFunc(req.tables, func(t statTableRequest) bool { return strings.HasPrefix(t.by, "@") }) {
 		reader.refreshTags = probe.RefreshStatTags
 	}
 	if info := r.infos[0]; info.IfaceName != "" {
 		reader.replaced = interfaceReplaced(info.IfaceName, info.ProgID, os.Stderr)
 	}
-	out := &statOutput{by: req.by, stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: req.columns, following: following != nil, lookup: req.lookup, sumProgs: cmd.Bool("sum-progs")}
+	out := &statOutput{by: first.by, more: more, stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: first.columns, following: following != nil, lookup: req.lookup, sumProgs: cmd.Bool("sum-progs")}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(stop)

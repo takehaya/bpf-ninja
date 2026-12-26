@@ -20,7 +20,13 @@ import (
 
 func loadStatOrFail(t *testing.T, targets []attach.Target, stage Stage, filters []filter.TargetFilters, columns ...string) *Probe {
 	t.Helper()
-	probe, err := LoadStat(targets, stage, filters, true, nil, columns, true)
+	if len(stage.Stats) == 0 {
+		stage.Stats = []StatSpec{{}}
+	}
+	if columns != nil {
+		stage.Stats[0].Columns = columns
+	}
+	probe, err := LoadStat(targets, stage, filters, true, nil, true)
 	if err != nil {
 		var ve *ebpf.VerifierError
 		if errors.As(err, &ve) {
@@ -34,10 +40,11 @@ func loadStatOrFail(t *testing.T, targets []attach.Target, stage Stage, filters 
 
 func readStatOrFail(t *testing.T, probe *Probe, slot int) StatSample {
 	t.Helper()
-	s, err := probe.ReadStat(slot)
+	samples, err := probe.ReadStat(slot)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s := samples[0]
 	if s.RecursionMisses != 0 {
 		t.Fatalf("slot %d: recursion_misses %d, want 0", slot, s.RecursionMisses)
 	}
@@ -63,7 +70,7 @@ func (s StatSample) totals() []uint64 {
 // statColumnNames reads the names of the table's columns back from the kernel.
 func statColumnNames(t *testing.T, probe *Probe) []string {
 	t.Helper()
-	info, err := probe.plan.stat.table.Info()
+	info, err := probe.plan.stat.tables[0].table.Info()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +486,7 @@ func TestBpfStatStaticArgFilter(t *testing.T) {
 				filters = []filter.TargetFilters{{Args: args}}
 			}
 			if c.refused {
-				probe, err := LoadStat([]attach.Target{target}, Stage{}, filters, true, nil, nil, false)
+				probe, err := LoadStat([]attach.Target{target}, Stage{Stats: []StatSpec{{}}}, filters, true, nil, false)
 				if probe != nil {
 					_ = probe.Close()
 				}
@@ -544,9 +551,9 @@ func statPacketValue(t *testing.T, i int, expr string) StatValue {
 func TestBpfStatPacketSums(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
-	stage := Stage{Expr: "eth/vlan@tag?/ipv4@ip/tcp"}
+	stage := Stage{Expr: "eth/vlan@tag?/ipv4@ip/tcp", Stats: []StatSpec{{}}}
 	for i, expr := range []string{"ip.total_length - ip.ihl * 4", "tag.tci", "tcp.dport", "pkt_len() - 14", "ip.ttl - 65", "ip.ihl", "ip.protocol", "tcp.sport"} {
-		stage.StatValues = append(stage.StatValues, statPacketValue(t, i, expr))
+		stage.Stats[0].Values = append(stage.Stats[0].Values, statPacketValue(t, i, expr))
 	}
 	p := loadStatOrFail(t, []attach.Target{target}, stage, nil, "payload", "tag", "port", "length", "ttl", "ihl", "protocol", "sport")
 	// Grow the IP header on the second packet. Only the values need TCP's offset.
@@ -575,7 +582,7 @@ func TestBpfStatMixedSums(t *testing.T) {
 	f := loadArgIndexFixture(t)
 	target := f.targets["idx_sessions_update"]
 	tf := statArgs(t, target, "", "status.ret", "", "key[0]")
-	stage := Stage{StatValues: []StatValue{statPacketValue(t, 2, "pkt_len() - 14")}}
+	stage := Stage{Stats: []StatSpec{{Values: []StatValue{statPacketValue(t, 2, "pkt_len() - 14")}}}}
 	p := loadStatOrFail(t, []attach.Target{target}, stage, []filter.TargetFilters{tf}, "bytes", "ret", "data", "key")
 	f.resetSessions()
 	for _, k := range []byte{1, 1, 2} {

@@ -168,7 +168,7 @@ func siteCopies(prog siteHooksProg, site string) []string {
 func expandSite(cmd *cli.Command, infos []*attach.ProgInfo, stat *statRequest) error {
 	site, path := cmd.String("site"), cmd.String("hooks-json")
 	switch {
-	case cmd.IsSet("lookup-stats"), site == "" && path == "", site == "" && stat != nil && stat.by == "arg:site":
+	case cmd.IsSet("lookup-stats"), site == "" && path == "", site == "" && stat != nil && stat.hasKey("arg:site"):
 		return nil
 	case site == "":
 		return fmt.Errorf("--hooks-json needs --site or --lookup-stats or by arg:site")

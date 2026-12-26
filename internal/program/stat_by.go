@@ -35,26 +35,29 @@ func (k StatKey) words(slot int) [3]uint32 {
 }
 
 type statGrouping struct {
-	packet codegen.ValueSlots
-	member string
-	signed bool
-	keys   []map[StatKey]bool
-	args   []attach.FuncParamInfo
-	tags   *setmap.Definition
-	warned map[uint32]bool
+	packet   codegen.ValueSlots
+	keyIndex int
+	by       string
+	highTag  bool
+	member   string
+	signed   bool
+	keys     []map[StatKey]bool
+	args     []attach.FuncParamInfo
+	tags     *setmap.Definition
+	warned   map[uint32]bool
 }
 
-func (plan *attachPlan) statGrouping(targets []attach.Target, filters []filter.TargetFilters) (*statGrouping, error) {
+func (plan *attachPlan) statGrouping(spec StatSpec, keyIndex int, targets []attach.Target, filters []filter.TargetFilters) (*statGrouping, error) {
 	stage := plan.stages[0]
-	if stage.StatBy == "" {
+	if spec.By == "" {
 		return nil, nil
 	}
-	g := &statGrouping{keys: make([]map[StatKey]bool, len(targets))}
+	g := &statGrouping{by: spec.By, keyIndex: keyIndex, keys: make([]map[StatKey]bool, len(targets))}
 	for i := range targets {
 		g.keys[i] = map[StatKey]bool{{Other: true}: true}
 	}
 	switch {
-	case stage.StatBy == "action":
+	case spec.By == "action":
 		if !stage.IsFexit || stage.RawReturn {
 			return nil, fmt.Errorf("by action needs --mode exit without --func")
 		}
@@ -64,20 +67,21 @@ func (plan *attachPlan) statGrouping(targets []attach.Target, filters []filter.T
 			return nil, fmt.Errorf("by action: no named actions for %s", plan.hook.Kind)
 		}
 		g.addActions(actions)
-	case stage.StatBy == "arg:site":
+	case spec.By == "arg:site":
 		return g, g.addSites(stage, targets)
-	case stage.StatBy == "arg:status.ret":
+	case spec.By == "arg:status.ret":
 		return g, g.addStatus(targets)
-	case stage.StatField != nil:
-		return g, g.addField(stage, plan.comp[0].out.Values)
-	case strings.HasPrefix(stage.StatBy, "@"):
-		name := stage.StatBy[1:]
+	case spec.Field != nil:
+		return g, g.addField(spec, plan.comp[0].out.Values)
+	case strings.HasPrefix(spec.By, "@"):
+		name := spec.By[1:]
 		if err := plan.comp[0].selectStatTag(name, filters); err != nil {
 			return nil, err
 		}
+		g.highTag = plan.comp[0].slots.tagSets[1] == name
 		g.member, g.tags, g.warned = "tag_"+name, plan.comp[0].slots.sets[name].def, map[uint32]bool{}
 	default:
-		return nil, fmt.Errorf("by %s is not supported yet", stage.StatBy)
+		return nil, fmt.Errorf("by %s is not supported yet", spec.By)
 	}
 	return g, nil
 }
@@ -131,8 +135,7 @@ func (c compiledStage) selectStatTag(name string, filters []filter.TargetFilters
 			return fmt.Errorf("by @%s: the set is looked up more than once, so its tag is ambiguous", name)
 		}
 	}
-	c.slots.tagSet = name
-	return nil
+	return c.slots.keepTag(name)
 }
 
 func (g *statGrouping) configure(spec *ebpf.MapSpec) {
@@ -178,21 +181,32 @@ func (st *statTable) seed() error {
 func (p *Probe) RefreshStatTags() ([]string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	st := p.plan.stat
+	var warnings []string
+	for _, st := range p.plan.stat.tables {
+		w, err := st.refreshTags()
+		warnings = append(warnings, w...)
+		if err != nil {
+			return warnings, err
+		}
+	}
+	return warnings, nil
+}
+
+func (st *statTable) refreshTags() ([]string, error) {
 	g := st.group
 	if g == nil || g.tags == nil {
 		return nil, nil
 	}
 	infos, err := g.tags.TagInfos()
 	if err != nil {
-		return nil, fmt.Errorf("reading %s tags: %w", p.plan.stages[0].StatBy, err)
+		return nil, fmt.Errorf("reading %s tags: %w", g.by, err)
 	}
 	tags := map[uint32]bool{}
 	var warnings []string
 	for _, info := range infos {
 		tags[info.Tag] = true
 		if info.State != setmap.StateActive && !g.warned[info.Tag] {
-			warnings = append(warnings, fmt.Sprintf("stat: %s tag %d has an inactive entry (capped or finalized), calls for that entry are excluded", p.plan.stages[0].StatBy, info.Tag))
+			warnings = append(warnings, fmt.Sprintf("stat: %s tag %d has an inactive entry (capped or finalized), calls for that entry are excluded", g.by, info.Tag))
 			g.warned[info.Tag] = true
 		}
 	}
@@ -213,22 +227,25 @@ func (p *Probe) RefreshStatTags() ([]string, error) {
 
 // Reuse the packet set key buffer after all membership checks. A miss retries
 // with (slot, 1, 0), which was inserted before attachment and is never removed.
-func (g *statGrouping) emitLookup(fd, slot int, collapse bool) asm.Instructions {
+func (g *statGrouping) emitLookup(fd, slot int, collapse bool, suffix string) asm.Instructions {
 	const base = pktSetKeyFloor
 	var ins asm.Instructions
 	switch {
 	case g.packet.Present != 0:
 		// The key follows all packet sums. Force an absent value outside
 		// the unsigned field range, so it misses even when zero is a key.
-		i := len(g.packet.Offsets) - 1
+		i := g.keyIndex
 		ins = asm.Instructions{
 			asm.LoadMem(asm.R3, asm.R10, g.packet.Offsets[i], asm.DWord),
 			asm.LoadMem(asm.R2, asm.R10, g.packet.Present, asm.DWord),
-			asm.JSet.Imm(asm.R2, 1<<i, "stat_key"),
+			asm.JSet.Imm(asm.R2, 1<<i, "stat_key"+suffix),
 			asm.Mov.Imm(asm.R3, -1),
 		}
 	case g.tags != nil:
 		ins = asm.Instructions{asm.LoadMem(asm.R3, asm.R10, tagSlot, asm.DWord)}
+		if g.highTag {
+			ins = append(ins, asm.RSh.Imm(asm.R3, 32))
+		}
 	case g.args != nil:
 		a := g.args[slot]
 		ins = asm.Instructions{asm.LoadMem(asm.R2, asm.R10, -48, asm.DWord)}
@@ -237,11 +254,11 @@ func (g *statGrouping) emitLookup(fd, slot int, collapse bool) asm.Instructions 
 		ins = savedReturnFetcher{collapseNonZero: collapse}.EmitFetch(asm.R3)
 	}
 	lookup := asm.Instructions{asm.LoadMapPtr(asm.R1, fd), asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, int32(base)), asm.FnMapLookupElem.Call()}
-	ins = append(ins, asm.StoreImm(asm.R10, base, int64(slot), asm.Word).WithSymbol("stat_key"), asm.StoreImm(asm.R10, base+4, 0, asm.Word), asm.StoreMem(asm.R10, base+8, asm.R3, asm.Word))
+	ins = append(ins, asm.StoreImm(asm.R10, base, int64(slot), asm.Word).WithSymbol("stat_key"+suffix), asm.StoreImm(asm.R10, base+4, 0, asm.Word), asm.StoreMem(asm.R10, base+8, asm.R3, asm.Word))
 	ins = append(ins, lookup...)
-	ins = append(ins, asm.JNE.Imm(asm.R0, 0, "stat_found"), asm.StoreImm(asm.R10, base+4, 1, asm.Word), asm.StoreImm(asm.R10, base+8, 0, asm.Word))
+	ins = append(ins, asm.JNE.Imm(asm.R0, 0, "stat_found"+suffix), asm.StoreImm(asm.R10, base+4, 1, asm.Word), asm.StoreImm(asm.R10, base+8, 0, asm.Word))
 	ins = append(ins, lookup...)
-	return append(ins, asm.JEq.Imm(asm.R0, 0, "exit"), asm.Mov.Imm(asm.R1, 1).WithSymbol("stat_found"), asm.StoreXAdd(asm.R0, asm.R1, asm.DWord))
+	return append(ins, asm.JEq.Imm(asm.R0, 0, "exit"), asm.Mov.Imm(asm.R1, 1).WithSymbol("stat_found"+suffix), asm.StoreXAdd(asm.R0, asm.R1, asm.DWord))
 }
 
 func (g *statGrouping) addActions(actions map[string]int32) {
@@ -291,13 +308,13 @@ func (g *statGrouping) addStatus(targets []attach.Target) error {
 	return nil
 }
 
-func (g *statGrouping) addField(stage Stage, values codegen.ValueSlots) error {
-	width := values.MaxFieldBits[len(stage.StatValues)]
-	if stage.StatField.Kind != ast.ArithField || width > 8 {
-		return fmt.Errorf("by %s is not supported yet: use a packet field of at most 8 bits", stage.StatBy)
+func (g *statGrouping) addField(spec StatSpec, values codegen.ValueSlots) error {
+	width := values.MaxFieldBits[g.keyIndex]
+	if spec.Field.Kind != ast.ArithField || width > 8 {
+		return fmt.Errorf("by %s is not supported yet: use a packet field of at most 8 bits", spec.By)
 	}
 	g.packet = values
-	g.member = "packet_" + strings.Join(stage.StatField.Field.Parts, "_")
+	g.member = "packet_" + strings.Join(spec.Field.Field.Parts, "_")
 	// A layer quantified {0,0} has no resolved value. Only other can match.
 	if width > 0 {
 		for i := 0; i < 1<<width; i++ {

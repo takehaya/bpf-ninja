@@ -28,16 +28,20 @@ type statColumn struct {
 }
 
 // statRequest is what --stat and --interval ask for.
-type statRequest struct {
+type statTableRequest struct {
 	field   *ast.ArithExpr
 	by      string
 	columns []statColumn
+}
+type statRequest struct {
+	tables  []statTableRequest
+	columns []statColumn // all operands in command order, for argument resolution
 	lookup  *lookupStats
 	// interval is the time between two readings; 0 reads only at the end.
 	interval time.Duration
 }
 
-func (r *statRequest) columnNames() []string {
+func (r *statTableRequest) columnNames() []string {
 	names := make([]string, len(r.columns))
 	for i, c := range r.columns {
 		names[i] = c.name
@@ -79,9 +83,6 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 		}
 		return nil, nil
 	}
-	if len(stats) > 1 {
-		return nil, fmt.Errorf("--stat is given %d times; several tables in one run are not supported yet, so put the columns in one: --stat '(calls, bytes)'", len(stats))
-	}
 	if cmd.IsSet("write") {
 		return nil, fmt.Errorf("--stat cannot be combined with --write: simultaneous capture is not supported yet")
 	}
@@ -103,18 +104,52 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	if interval < 0 || interval > math.MaxInt32 {
 		return nil, fmt.Errorf("--interval must be between 0 and %d seconds (got %d)", math.MaxInt32, interval)
 	}
-	req, err := parseStat(stats[0])
-	if err != nil {
-		return nil, fmt.Errorf("--stat %q: %w", stats[0], err)
-	}
-	if cmd.Bool("cbpf") && (req.field != nil || slices.ContainsFunc(req.columns, func(c statColumn) bool { return c.packet != nil })) {
-		return nil, fmt.Errorf("--stat packet expressions require the DSL, remove --cbpf")
-	}
-	if err := req.checkBy(cmd, o); err != nil {
+	req := &statRequest{lookup: lookup, interval: time.Duration(interval) * time.Second}
+	if err := req.parseTables(stats, cmd, o); err != nil {
 		return nil, err
 	}
-	req.lookup, req.interval = lookup, time.Duration(interval)*time.Second
 	return req, nil
+}
+
+func (req *statRequest) parseTables(stats []string, cmd *cli.Command, o *runOptions) error {
+	n := 0
+	tags := map[string]bool{}
+	for _, text := range stats {
+		t, err := parseStat(text)
+		if err != nil {
+			return fmt.Errorf("--stat %q: %w", text, err)
+		}
+		if err := t.checkBy(cmd, o); err != nil {
+			return err
+		}
+		if strings.HasPrefix(t.by, "@") {
+			tags[t.by] = true
+		}
+		if t.field != nil {
+			n++
+		}
+		for _, c := range t.columns {
+			if c.packet != nil {
+				n++
+			}
+		}
+		req.tables = append(req.tables, *t)
+		req.columns = append(req.columns, t.columns...)
+	}
+	if len(tags) > 2 {
+		return fmt.Errorf("--stat can use at most two different set tags")
+	}
+	if n > codegen.MaxValues {
+		return fmt.Errorf("--stat uses %d packet expressions including keys, at most %d across all tables", n, codegen.MaxValues)
+	}
+	if cmd.Bool("cbpf") && n > 0 {
+		return fmt.Errorf("--stat packet expressions require the DSL, remove --cbpf")
+	}
+	return nil
+}
+
+func (req *statRequest) hasKey(by string) bool {
+	return slices.ContainsFunc(req.tables, func(t statTableRequest) bool { return t.by == by })
 }
 
 // hasCaptureClause reports whether a DSL filter has a capture clause. A filter
@@ -124,7 +159,7 @@ func hasCaptureClause(expr string) bool {
 	return err == nil && len(f.Captures) > 0
 }
 
-func (r *statRequest) checkBy(cmd *cli.Command, o *runOptions) error {
+func (r *statTableRequest) checkBy(cmd *cli.Command, o *runOptions) error {
 	switch {
 	case r.by == "action" && !o.isFexit:
 		return fmt.Errorf("by action requires --mode exit")
@@ -137,12 +172,12 @@ func (r *statRequest) checkBy(cmd *cli.Command, o *runOptions) error {
 }
 
 // parseStat splits off the single trailing key before parsing the columns.
-func parseStat(s string) (*statRequest, error) {
+func parseStat(s string) (*statTableRequest, error) {
 	values, grouped, err := cutStatBy(s)
 	if err != nil {
 		return nil, err
 	}
-	r := &statRequest{}
+	r := &statTableRequest{}
 	if grouped {
 		r.by = strings.TrimSpace(s[len(values)+2:])
 		if err := r.parseKey(); err != nil {
@@ -164,7 +199,7 @@ func parseStat(s string) (*statRequest, error) {
 
 var errStatBy = fmt.Errorf("write by once at the end, followed by one key")
 
-func (r *statRequest) parseKey() error {
+func (r *statTableRequest) parseKey() error {
 	key := r.by
 	switch key {
 	case "":

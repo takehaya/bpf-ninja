@@ -199,13 +199,11 @@ func (p *Probe) Close() error {
 // packet as the program left it (after adjust_head, encap, decap, …)
 // plus the verdict (`where action == …`).
 type Stage struct {
-	IsFexit    bool
-	RawReturn  bool // explicit --func capture: keep raw return bits instead of collapsing non-zero actions
-	Expr       string
-	StatField  *ast.ArithExpr // packet field key after the sum results
-	StatBy     string         // grouping key, empty for a single row per target
-	StatSites  [][]uint32     // known site PCs per target for by arg:site
-	StatValues []StatValue    // packet expressions requested by LoadStat
+	IsFexit   bool
+	RawReturn bool // explicit --func capture: keep raw return bits instead of collapsing non-zero actions
+	Expr      string
+	Stats     []StatSpec // one table per --stat
+	StatSites [][]uint32 // known site PCs per target for by arg:site
 }
 
 // LoadMultiExit observes the exit of each target with a shared filter.
@@ -435,11 +433,13 @@ func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets 
 			lenSrc = pktLenGatedExitHold
 		}
 		var values []*ast.ArithExpr
-		for _, v := range st.StatValues {
-			values = append(values, v.Expr)
-		}
-		if st.StatField != nil {
-			values = append(values, st.StatField)
+		for _, table := range st.Stats {
+			for _, v := range table.Values {
+				values = append(values, v.Expr)
+			}
+			if table.Field != nil {
+				values = append(values, table.Field)
+			}
 		}
 		out, err := compileFilterWithMode(st.Expr, useDSL, st.IsFexit, st.RawReturn, lenSrc, progType, slots, values...)
 		if slots != nil && slots.allocErr() != nil {
@@ -655,8 +655,8 @@ type attachPlan struct {
 	// the widest filter record the snapshot map holds.
 	slots, maxFields int
 	records          []*record.Layout
-	// stat is the counter table of a --stat run, nil when capturing packets.
-	stat *statTable
+	// stat is the counter maps shared by the observers of a --stat run.
+	stat *statRun
 }
 
 // targetSite is what the observers of one target are built from beside the
@@ -2099,7 +2099,7 @@ func emitSetFilters(sets []filter.SetFilter, snap *fieldSnap, written map[int16]
 			insns = append(insns, asm.StoreMem(asm.R10, int16(setKeyBase+int(f.FieldOff)), asm.R3, asmSizeFor(f.FieldSize)))
 		}
 
-		insns = append(insns, emitSetLookup(setMapFD(s.Map), setKeyBase, int(s.TagWidth), s.StateOff, slots.writesTag(s.SetName))...)
+		insns = append(insns, emitSetLookup(setMapFD(s.Map), setKeyBase, int(s.TagWidth), s.StateOff, slots.tagStore(s.SetName))...)
 	}
 	return insns
 }
@@ -2132,7 +2132,7 @@ func emitTagSlotZero() asm.Instructions {
 // carries a state field (stateOff >= 0), a non-active entry (state != 0,
 // i.e. capped/finalized) is treated as a miss too — the kernel stops
 // producing records the moment the capture process parks the entry,
-// without the entry being deleted. On a hit with writeTag it copies the tag (tagSize
+// without the entry being deleted. On a hit with a tag store it copies the tag (tagSize
 // bytes at value offset 0) into tagSlot so the capture epilogue can
 // carry it out; stacked lookups store in source order, so the last
 // matched set wins. tagSize is the value's tag field width (1/2/4/8);
@@ -2140,7 +2140,7 @@ func emitTagSlotZero() asm.Instructions {
 // when written to the u32 metadata field. Clobbers R0-R5. Shared by the
 // arg-based emitSetFilters and the packet-based emitPktSetLookups
 // (setslots.go).
-func emitSetLookup(mapFD int, keyOff int16, tagSize, stateOff int, writeTag bool) asm.Instructions {
+func emitSetLookup(mapFD int, keyOff int16, tagSize, stateOff int, tagStore asm.Instructions) asm.Instructions {
 	insns := asm.Instructions{
 		asm.LoadMapPtr(asm.R1, mapFD),
 		asm.Mov.Reg(asm.R2, asm.R10),
@@ -2154,7 +2154,7 @@ func emitSetLookup(mapFD int, keyOff int16, tagSize, stateOff int, writeTag bool
 			asm.JNE.Imm(asm.R1, 0, "exit"),
 		)
 	}
-	if !writeTag {
+	if len(tagStore) == 0 {
 		return insns
 	}
 	// R0 = value ptr (non-NULL past the jump). Read the tag only for the
@@ -2170,7 +2170,7 @@ func emitSetLookup(mapFD int, keyOff int16, tagSize, stateOff int, writeTag bool
 	default:
 		insns = append(insns, asm.Mov.Imm(asm.R1, 0))
 	}
-	insns = append(insns, asm.StoreMem(asm.R10, tagSlot, asm.R1, asm.DWord))
+	insns = append(insns, tagStore...)
 	return insns
 }
 

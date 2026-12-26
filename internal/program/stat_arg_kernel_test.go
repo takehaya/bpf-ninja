@@ -103,7 +103,9 @@ func TestBpfStatArgFault(t *testing.T) {
 	plan := statPlan(t, ebpf.XDP, Stage{})
 	p := &Probe{plan: plan}
 	defer func() { _ = p.Close() }()
-	if err := p.createStatMaps([]string{"imsi", "seid"}, tf.StatArgs, 1, false, nil); err != nil {
+	plan.slots = 1
+	plan.stages[0].Stats = []StatSpec{{Columns: []string{"imsi", "seid"}}}
+	if err := p.createStatMaps([]attach.Target{target}, []filter.TargetFilters{tf}, false, false); err != nil {
 		t.Fatal(err)
 	}
 	insns := plan.statInsns(t, tf, 0)
@@ -139,7 +141,7 @@ func TestBpfStatArgStatic(t *testing.T) {
 			prog := loadXDPByName(t, tc.src, "dead_ctx")
 			target := followerTarget(t, progID(t, prog), "classify")
 			tf := statArgs(t, target, "value")
-			p, err := LoadStat([]attach.Target{target}, Stage{}, []filter.TargetFilters{tf}, true, nil, []string{"v"}, false)
+			p, err := LoadStat([]attach.Target{target}, Stage{Stats: []StatSpec{{Columns: []string{"v"}}}}, []filter.TargetFilters{tf}, true, nil, false)
 			if p != nil {
 				defer func() { _ = p.Close() }()
 			}
