@@ -2,11 +2,13 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -17,6 +19,8 @@ import (
 	"github.com/cilium/ebpf/rlimit"
 	"github.com/vishvananda/netlink"
 
+	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/program"
 	"github.com/takehaya/bpf-ninja/internal/testutil"
 	"github.com/takehaya/bpf-ninja/pkg/inject"
 )
@@ -46,6 +50,9 @@ func loadStatTarget(t *testing.T) (prog *ebpf.Program, id uint32) {
 
 // statLine has the fields of a --json line these tests compare.
 type statLine struct {
+	By                  string
+	Key                 *program.StatKey
+	Other               bool
 	Type, State, Status string
 	SkipReason          string `json:"skip_reason"`
 	ProgID              uint32 `json:"prog_id"`
@@ -245,5 +252,79 @@ func TestBpfStatArgFollowerCLI(t *testing.T) {
 	}, "--stat", "sum(arg:value->port)", "--func", "rec_pols", "-p", fmt.Sprint(id))
 	if row.ProgID != later || row.State != statSkipped || !strings.Contains(row.SkipReason, "filter_unresolved") || !strings.Contains(row.SkipReason, "port") || status.Status != "incomplete" {
 		t.Errorf("last row %+v, status %+v\n%s", row, status, stderr)
+	}
+}
+
+func TestBpfStatBySiteCLI(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	if err := rlimit.RemoveMemlock(); err != nil {
+		t.Fatal(err)
+	}
+	src := strings.Replace(followFixture(1), "return XDP_PASS;", `
+ p=bpf_map_lookup_elem(&pols,&key);
+ return p ? XDP_PASS : XDP_DROP;`, 1)
+	elf, err := os.ReadFile(testutil.CompileBPFSource(t, src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := inject.TransformLookup(elf, inject.LookupRequest{
+		ELFSHA256: fmt.Sprintf("%x", sha256.Sum256(elf)), ProgramName: "follow_target", Auto: true, HookName: "rec", Stack: inject.StackAudit{LowestOffset: -64},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := result.Hooks[0]
+	if len(h.Sites) != 2 {
+		t.Fatalf("sites %v", h.Sites)
+	}
+	coll, err := ebpf.NewCollection(result.Spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coll.Close()
+	prog := coll.Programs["follow_target"]
+	if err := coll.Maps["pols"].Put(uint32(1), [2]uint32{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := prog.Info()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := info.ID()
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	file := hooksFileJSON{Version: hooksJSONVersion, Programs: []injectedProgJSON{{ProgID: uint32(id), Tag: "wrong", Hooks: []hookJSON{
+		newHookJSON(h, h.When, []hookSiteJSON{siteJSON(h.Kind, h.Sites[0]), siteJSON(h.Kind, h.Sites[1])}),
+	}}}}
+	if err := writeJSONFile(path, file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := statSites(path, []attach.Target{{Program: prog, ProgID: uint32(id), FuncName: h.Name}}); err == nil || !strings.Contains(err.Error(), "another load") {
+		t.Fatalf("wrong tag: %v", err)
+	}
+	file.Programs[0].Tag = info.Tag
+	if err := writeJSONFile(path, file); err != nil {
+		t.Fatal(err)
+	}
+	last, status, stderr := runStat(t, func(next func() statLine) {
+		first, other := next(), next()
+		if first.By != "arg:site" || first.State != statNoFollow || !other.Other || other.Calls.Total != 0 {
+			t.Errorf("first: %+v %+v", first, other)
+			return
+		}
+		sendPolicies(t, prog, 1, 2, 1, 1)
+		all := next()
+		if all.Key != nil || all.Other || all.Calls.Total != 6 {
+			t.Errorf("total: %+v", all)
+			return
+		}
+		for _, site := range h.Sites {
+			row := next()
+			if row.Key == nil || row.Key.Value != int64(site.SitePC) || row.Calls.Total != 3 {
+				t.Errorf("site %d: %+v", site.SitePC, row)
+			}
+		}
+	}, "-p", fmt.Sprint(id), "--func", h.Name, "--hooks-json", path, "--stat", "calls by arg:site")
+	if !last.Other || last.Calls.Total != 0 || status.Status != "complete" || !strings.Contains(stderr, "not following reloads") {
+		t.Errorf("last %+v status %+v stderr %s", last, status, stderr)
 	}
 }

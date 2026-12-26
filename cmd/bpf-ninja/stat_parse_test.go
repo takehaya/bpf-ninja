@@ -25,7 +25,7 @@ func TestParseStat(t *testing.T) {
 		"(bytes, sum(pkt_len()))":                            {{name: "bytes", expr: length}, {name: "sum_pkt_len", expr: length}},
 		"(a=sum(pkt_len()), by_=sum(pkt_len()))":             {{name: "a", expr: length}, {name: "by_", expr: length}},
 	} {
-		if got, err := parseStat(in); err != nil || !slices.Equal(got, want) {
+		if got, err := parseStatColumns(in); err != nil || !slices.Equal(got, want) {
 			t.Errorf("%q: %+v, %v; want %+v", in, got, err, want)
 		}
 	}
@@ -35,8 +35,16 @@ func TestParseStatRefuses(t *testing.T) {
 	const later = "not supported yet"
 	for _, tc := range []struct{ in, want string }{
 		// Planned forms are told apart from mistakes.
-		{"calls by action", later},
-		{"(calls, bytes) by @teid", later},
+		{"calls by (action,@t)", later},
+		{"by action", "once at the end"},
+		{"calls by", "once at the end"},
+		{"calls by @a by action", "once at the end"},
+		{"(calls by @a, bytes)", "once at the end"},
+		{"calls by tag", "by @NAME"},
+		{"calls by verdict", "by action"},
+		{"calls by @bad-name", "identifier"},
+		{"calls by @1", "identifier"},
+		{"calls by arg:key[0]", later},
 		{"bytes by arg:status.ret", later},
 		{"hist(pkt_len())", later},
 		{"(calls, h=hist(pkt_len()))", later},
@@ -108,7 +116,10 @@ func TestStatFlagChecks(t *testing.T) {
 		{[]string{"--interval", "2"}, "--interval needs --stat"},
 		{[]string{"--stat", "calls", "--interval", "-1"}, "--interval must be between 0 and"},
 		{[]string{"--stat", "calls", "--stat", "bytes"}, "several tables in one run are not supported yet"},
-		{[]string{"--stat", "calls by action"}, "not supported yet"},
+		{[]string{"--stat", "calls by action"}, "--mode exit"},
+		{[]string{"--stat", "calls by action", "--mode", "exit", "--func", "x"}, "cannot use --func"},
+		{[]string{"--stat", "calls by arg:site"}, "requires --hooks-json"},
+		{[]string{"--stat", "calls by action", "--mode", "exit"}, noTarget},
 		{[]string{"--stat", "calls", "--mode", "entry", "--mode", "exit"}, "both entry and exit is not supported yet"},
 		{[]string{"--stat", "calls", "--mode", "xdp"}, "--stat counts with an observer"},
 		{[]string{"--stat", "calls", "-w", "x.pcap"}, "cannot be combined with --write"},
@@ -127,7 +138,7 @@ func TestStatFlagChecks(t *testing.T) {
 }
 
 func TestStatPacketColumns(t *testing.T) {
-	cols, err := parseStat("(bytes, sum(ipv4.ttl + ipv4.diffserv), payload=sum(ipv4.total_length - ipv4.ihl * 4), sum(pkt_len() - 14), sum(arg:site))")
+	cols, err := parseStatColumns("(bytes, sum(ipv4.ttl + ipv4.diffserv), payload=sum(ipv4.total_length - ipv4.ihl * 4), sum(pkt_len() - 14), sum(arg:site))")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -119,7 +119,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:  "hooks-json",
-			Usage: "with --site or --lookup-stats, the file inject-run --hooks-json wrote; its entry for -p must have the loaded program's tag",
+			Usage: "with --site, --lookup-stats or by arg:site, the file inject-run --hooks-json wrote; its entry for -p must have the loaded program's tag",
 		},
 		&cli.StringSliceFlag{
 			Name:  "arg-filter",
@@ -147,7 +147,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.StringSliceFlag{
 			Name:  "stat",
-			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout instead of capturing packets: calls, bytes (short for sum(pkt_len())), sum(arg:site), sum(ipv4.ttl). Group up to eight sums in parentheses. calls is always counted. A call is one run of the target function, not one packet",
+			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout instead of capturing packets: calls, bytes (short for sum(pkt_len())), sum(arg:site), sum(ipv4.ttl). Group up to eight sums in parentheses. Append by action, by @NAME or by arg:site to split rows and disable following reloads. calls is always counted. A call is one run of the target function, not one packet",
 		},
 		&cli.BoolFlag{
 			Name:  "sum-progs",
@@ -465,7 +465,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 			_ = in.Program.Close()
 		}
 	}()
-	if err := expandSite(cmd, infos); err != nil {
+	if err := expandSite(cmd, infos, opts.stat); err != nil {
 		return err
 	}
 

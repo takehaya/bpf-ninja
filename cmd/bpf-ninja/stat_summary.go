@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"math/big"
 	"slices"
@@ -51,11 +52,16 @@ func (g *statGroup) add(r statRowReading) {
 	g.progs = append(g.progs, r.progID)
 	g.funcName = r.funcName
 	g.state = worseState(g.state, r.state)
-	g.calls = addStatCounts(g.calls, r.calls)
+	g.key = r.key
+	g.addValues(r)
 	g.misses = addStatCounts(g.misses, r.misses)
 	g.noPacket = addStatCounts(g.noPacket, r.noPacket)
 	g.followGaps = addStatCounts(g.followGaps, r.followGaps)
 	g.followGapMs = addStatCounts(g.followGapMs, r.followGapMs)
+}
+
+func (g *statRowReading) addValues(r statRowReading) {
+	g.calls = addStatCounts(g.calls, r.calls)
 	if g.columns == nil && len(r.columns) > 0 {
 		g.columns = make([]*statCount, len(r.columns))
 		g.missing = make([]*statCount, len(r.columns))
@@ -66,17 +72,60 @@ func (g *statGroup) add(r statRowReading) {
 	}
 }
 
+func compareStatKeys(a, b statRowReading) int {
+	switch {
+	case a.key == nil && b.key == nil:
+		return 0
+	case a.key == nil:
+		return -1
+	case b.key == nil:
+		return 1
+	case a.key.Other != b.key.Other:
+		if a.key.Other {
+			return 1
+		}
+		return -1
+	default:
+		return cmp.Compare(a.key.Value, b.key.Value)
+	}
+}
+
 func tableGroups(rows []statRowReading, sum bool) []statGroup {
 	var groups []statGroup
-	byFunc := map[string]int{}
+	// Labels may collide. Group on the numeric value, keeping zero, other
+	// and the point total distinct.
+	type id struct {
+		fn           string
+		keyed, other bool
+		value        int64
+	}
+	index := map[id]int{}
+	order := map[string]int{}
 	for _, row := range rows {
-		i, ok := byFunc[row.funcName]
+		k := id{fn: row.funcName}
+		if row.key != nil {
+			k.keyed, k.other, k.value = true, row.key.Other, row.key.Value
+		}
+		i, ok := index[k]
 		if !sum || !ok {
 			i = len(groups)
-			byFunc[row.funcName] = i
+			index[k] = i
+			if row.key == nil {
+				if _, seen := order[row.funcName]; !seen {
+					order[row.funcName] = i
+				}
+			}
 			groups = append(groups, statGroup{})
 		}
 		groups[i].add(row)
+	}
+	if sum {
+		slices.SortStableFunc(groups, func(a, b statGroup) int {
+			if n := cmp.Compare(order[a.funcName], order[b.funcName]); n != 0 {
+				return n
+			}
+			return compareStatKeys(a.statRowReading, b.statRowReading)
+		})
 	}
 	return groups
 }

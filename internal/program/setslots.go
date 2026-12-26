@@ -42,6 +42,7 @@ const (
 // the sets the DSL actually extracts fields from consume the 16-byte
 // budget (arg-filter-only sets, matched separately, cost nothing here).
 type pktSetSlots struct {
+	tagSet string // by @name lets only that set write tagSlot
 	sets   map[string]*setSlot
 	cursor int16 // next free offset, allocated downward from pktSetKeyTop
 	err    error // first over-budget allocation, surfaced by allocErr()
@@ -203,6 +204,10 @@ func (p *pktSetSlots) emitPktSetKeyZeroing(referenced []string) asm.Instructions
 	return insns
 }
 
+func (p *pktSetSlots) writesTag(name string) bool {
+	return p == nil || p.tagSet == "" || p.tagSet == name
+}
+
 // emitPktSetLookups emits one pinned-map membership check per referenced
 // set, against the key buffer kunai populated during the filter. A miss
 // jumps to "exit" (skip capture); all sets AND together, and AND with the
@@ -211,7 +216,7 @@ func (p *pktSetSlots) emitPktSetLookups(referenced []string) asm.Instructions {
 	var insns asm.Instructions
 	for _, name := range referenced {
 		s := p.sets[name]
-		insns = append(insns, emitSetLookup(setMapFD(s.def.Map), s.base, int(s.def.TagWidth()), s.def.StateOff())...)
+		insns = append(insns, emitSetLookup(setMapFD(s.def.Map), s.base, int(s.def.TagWidth()), s.def.StateOff(), p.writesTag(name))...)
 	}
 	return insns
 }

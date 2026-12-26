@@ -1,0 +1,253 @@
+package program
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
+	"github.com/cilium/ebpf/btf"
+	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/internal/setmap"
+)
+
+const statKeyLimit = 1024 // per target, excluding other
+
+// StatKey identifies one breakdown row within a point. Zero is a real key.
+type StatKey struct {
+	Value int64  `json:"value"`
+	Name  string `json:"name,omitempty"`
+	Other bool   `json:"-"`
+}
+
+// The three words match the BTF key and the stores in emitLookup.
+func (k StatKey) words(slot int) [3]uint32 {
+	if k.Other {
+		return [3]uint32{uint32(slot), 1, 0}
+	}
+	return [3]uint32{uint32(slot), 0, uint32(k.Value)}
+}
+
+type statGrouping struct {
+	member string
+	signed bool
+	keys   []map[StatKey]bool
+	args   []attach.FuncParamInfo
+	tags   *setmap.Definition
+	warned map[uint32]bool
+}
+
+func (plan *attachPlan) statGrouping(targets []attach.Target, filters []filter.TargetFilters) (*statGrouping, error) {
+	stage := plan.stages[0]
+	if stage.StatBy == "" {
+		return nil, nil
+	}
+	g := &statGrouping{keys: make([]map[StatKey]bool, len(targets))}
+	for i := range targets {
+		g.keys[i] = map[StatKey]bool{{Other: true}: true}
+	}
+	switch {
+	case stage.StatBy == "action":
+		if !stage.IsFexit || stage.RawReturn {
+			return nil, fmt.Errorf("by action needs --mode exit without --func")
+		}
+		g.member, g.signed = "action", true
+		actions := plan.hook.FexitCaps().Lang.Action
+		if len(actions) == 0 {
+			return nil, fmt.Errorf("by action: no named actions for %s", plan.hook.Kind)
+		}
+		g.addActions(actions)
+	case stage.StatBy == "arg:site":
+		g.member = "arg_site"
+		for i, t := range targets {
+			if len(stage.StatSites) != len(targets) || len(stage.StatSites[i]) == 0 {
+				return nil, fmt.Errorf("by arg:site: no sites for prog %d func %s", t.ProgID, t.FuncName)
+			}
+			if err := g.bindArg(t, "site"); err != nil {
+				return nil, err
+			}
+			for _, pc := range stage.StatSites[i] {
+				if len(g.keys[i]) <= statKeyLimit {
+					g.keys[i][StatKey{Value: int64(pc)}] = true
+				}
+			}
+		}
+	case strings.HasPrefix(stage.StatBy, "@"):
+		name := stage.StatBy[1:]
+		if err := plan.comp[0].selectStatTag(name, filters); err != nil {
+			return nil, err
+		}
+		g.member, g.tags, g.warned = "tag_"+name, plan.comp[0].slots.sets[name].def, map[uint32]bool{}
+	default:
+		return nil, fmt.Errorf("by %s is not supported yet", stage.StatBy)
+	}
+	return g, nil
+}
+
+func (g *statGrouping) addFixed(key StatKey) {
+	for _, keys := range g.keys {
+		keys[key] = true
+	}
+}
+
+func (g *statGrouping) bindArg(t attach.Target, name string) error {
+	p, err := t.ResolveStatArg(name)
+	if err != nil {
+		return fmt.Errorf("by arg:%s: prog %d func %s: %w", name, t.ProgID, t.FuncName, err)
+	}
+	if !t.Generated || p.Deref || p.Bool || p.Size != 4 || p.Signed != g.signed {
+		return fmt.Errorf("by arg:%s requires a generated hook with that argument (prog %d func %s)", name, t.ProgID, t.FuncName)
+	}
+	g.args = append(g.args, p)
+	return nil
+}
+
+// Both kinds of set lookups share tagSlot. Exactly one must supply the tag.
+func (c compiledStage) selectStatTag(name string, filters []filter.TargetFilters) error {
+	if c.slots == nil || c.slots.sets[name] == nil {
+		return fmt.Errorf("by @%s needs --set %s=PATH", name, name)
+	}
+	switch c.slots.sets[name].def.TagWidth() {
+	case 1, 2, 4, 8:
+	default:
+		return fmt.Errorf("by @%s requires a 1, 2, 4 or 8 byte tag", name)
+	}
+	packet := slices.Contains(c.pktRefs, name)
+	if len(filters) == 0 {
+		filters = []filter.TargetFilters{{}}
+	}
+	for _, tf := range filters {
+		n := 0
+		if packet {
+			n++
+		}
+		for _, s := range tf.Sets {
+			if s.SetName == name {
+				n++
+			}
+		}
+		if n == 0 {
+			return fmt.Errorf("by @%s: use the set in the filter (field in @%s) or --arg-filter @%s", name, name, name)
+		}
+		if n > 1 {
+			return fmt.Errorf("by @%s: the set is looked up more than once, so its tag is ambiguous", name)
+		}
+	}
+	c.slots.tagSet = name
+	return nil
+}
+
+func (g *statGrouping) configure(spec *ebpf.MapSpec) {
+	spec.Type, spec.KeySize, spec.MaxEntries = ebpf.PerCPUHash, 12, 0
+	for _, keys := range g.keys {
+		n := len(keys)
+		if g.tags != nil {
+			n = statKeyLimit + 1
+		}
+		spec.MaxEntries += uint32(n)
+	}
+	u32 := spec.Key
+	value := u32
+	if g.signed {
+		value = &btf.Int{Name: "__s32", Size: 4, Encoding: btf.Signed}
+	}
+	spec.Key = &btf.Struct{Name: "ninja_stat_key", Size: 12, Members: []btf.Member{
+		{Name: "target", Type: u32}, {Name: "other", Type: u32, Offset: 32}, {Name: g.member, Type: value, Offset: 64},
+	}}
+}
+
+func (st *statTable) insert(slot int, k StatKey) error {
+	// cilium/ebpf pads a short per-CPU slice with zeros. Never reset a live row.
+	if err := st.table.Update(k.words(slot), [][]byte{}, ebpf.UpdateNoExist); err != nil {
+		return fmt.Errorf("adding counter key %v in slot %d: %w", k, slot, err)
+	}
+	return nil
+}
+
+func (st *statTable) seed() error {
+	for slot, keys := range st.group.keys {
+		for k := range keys {
+			if err := st.insert(slot, k); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// RefreshStatTags rescans the named set once per reading. Keep old keys even
+// after deletion so totals never decrease. Calls before insertion stay in other.
+func (p *Probe) RefreshStatTags() ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.plan.stat
+	g := st.group
+	if g == nil || g.tags == nil {
+		return nil, nil
+	}
+	infos, err := g.tags.TagInfos()
+	if err != nil {
+		return nil, fmt.Errorf("reading %s tags: %w", p.plan.stages[0].StatBy, err)
+	}
+	tags := map[uint32]bool{}
+	var warnings []string
+	for _, info := range infos {
+		tags[info.Tag] = true
+		if info.State != setmap.StateActive && !g.warned[info.Tag] {
+			warnings = append(warnings, fmt.Sprintf("stat: %s tag %d has an inactive entry (capped or finalized), calls for that entry are excluded", p.plan.stages[0].StatBy, info.Tag))
+			g.warned[info.Tag] = true
+		}
+	}
+	for _, tag := range slices.Sorted(maps.Keys(tags)) {
+		k := StatKey{Value: int64(tag)}
+		for i, keys := range g.keys {
+			if keys[k] || len(keys) > statKeyLimit {
+				continue
+			}
+			if err := st.insert(i, k); err != nil {
+				return warnings, err
+			}
+			keys[k] = true
+		}
+	}
+	return warnings, nil
+}
+
+// Reuse the packet set key buffer after all membership checks. A miss retries
+// with (slot, 1, 0), which was inserted before attachment and is never removed.
+func (g *statGrouping) emitLookup(fd, slot int, collapse bool) asm.Instructions {
+	const base = pktSetKeyFloor
+	var ins asm.Instructions
+	switch {
+	case g.tags != nil:
+		ins = asm.Instructions{asm.LoadMem(asm.R3, asm.R10, tagSlot, asm.DWord)}
+	case g.args != nil:
+		a := g.args[slot]
+		ins = asm.Instructions{asm.LoadMem(asm.R2, asm.R10, -48, asm.DWord)}
+		ins = append(ins, emitIntArgLoad(asm.R2, a.Index, a.Offset, a.Size, a.Signed)...)
+	default:
+		ins = savedReturnFetcher{collapseNonZero: collapse}.EmitFetch(asm.R3)
+	}
+	lookup := asm.Instructions{asm.LoadMapPtr(asm.R1, fd), asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, int32(base)), asm.FnMapLookupElem.Call()}
+	ins = append(ins, asm.StoreImm(asm.R10, base, int64(slot), asm.Word), asm.StoreImm(asm.R10, base+4, 0, asm.Word), asm.StoreMem(asm.R10, base+8, asm.R3, asm.Word))
+	ins = append(ins, lookup...)
+	ins = append(ins, asm.JNE.Imm(asm.R0, 0, "stat_found"), asm.StoreImm(asm.R10, base+4, 1, asm.Word), asm.StoreImm(asm.R10, base+8, 0, asm.Word))
+	ins = append(ins, lookup...)
+	return append(ins, asm.JEq.Imm(asm.R0, 0, "exit"), asm.Mov.Imm(asm.R1, 1).WithSymbol("stat_found"), asm.StoreXAdd(asm.R0, asm.R1, asm.DWord))
+}
+
+func (g *statGrouping) addActions(actions map[string]int32) {
+	// If two names alias a verdict, pick the first spelling deterministically.
+	names := map[int32]string{}
+	for name, v := range actions {
+		if old, ok := names[v]; !ok || name < old {
+			names[v] = name
+		}
+	}
+	for v, name := range names {
+		g.addFixed(StatKey{Value: int64(v), Name: name})
+	}
+}

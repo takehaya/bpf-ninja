@@ -27,6 +27,7 @@ type statColumn struct {
 
 // statRequest is what --stat and --interval ask for.
 type statRequest struct {
+	by      string
 	columns []statColumn
 	lookup  *lookupStats
 	// interval is the time between two readings; 0 reads only at the end.
@@ -46,7 +47,7 @@ const statPktLen = "pkt_len()"
 
 // statRefusedFlags are the flags that say how packets are captured, printed or
 // limited, which a counting run does not do.
-var statRefusedFlags = []string{"write", "count", "emit", "record", "snaplen", "raw-dump", "split-by-tag", "max-bytes", "null-output", "arg-echo", "dump-asm"}
+var statRefusedFlags = []string{"count", "emit", "record", "snaplen", "raw-dump", "split-by-tag", "max-bytes", "null-output", "arg-echo", "dump-asm"}
 
 // parseStatFlags reads --stat and --interval and refuses what cannot be
 // combined with them. It returns nil without --stat.
@@ -78,6 +79,9 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	if len(stats) > 1 {
 		return nil, fmt.Errorf("--stat is given %d times; several tables in one run are not supported yet, so put the columns in one: --stat '(calls, bytes)'", len(stats))
 	}
+	if cmd.IsSet("write") {
+		return nil, fmt.Errorf("--stat cannot be combined with --write: simultaneous capture is not supported yet")
+	}
 	for _, name := range statRefusedFlags {
 		if cmd.IsSet(name) {
 			return nil, fmt.Errorf("--stat counts instead of capturing packets and cannot be combined with --%s", name)
@@ -96,14 +100,18 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	if interval < 0 || interval > math.MaxInt32 {
 		return nil, fmt.Errorf("--interval must be between 0 and %d seconds (got %d)", math.MaxInt32, interval)
 	}
-	columns, err := parseStat(stats[0])
+	req, err := parseStat(stats[0])
 	if err != nil {
 		return nil, fmt.Errorf("--stat %q: %w", stats[0], err)
 	}
-	if cmd.Bool("cbpf") && slices.ContainsFunc(columns, func(c statColumn) bool { return c.packet != nil }) {
+	if cmd.Bool("cbpf") && slices.ContainsFunc(req.columns, func(c statColumn) bool { return c.packet != nil }) {
 		return nil, fmt.Errorf("--stat packet expressions require the DSL, remove --cbpf")
 	}
-	return &statRequest{lookup: lookup, columns: columns, interval: time.Duration(interval) * time.Second}, nil
+	if err := req.checkBy(cmd, o); err != nil {
+		return nil, err
+	}
+	req.lookup, req.interval = lookup, time.Duration(interval)*time.Second
+	return req, nil
 }
 
 // hasCaptureClause reports whether a DSL filter has a capture clause. A filter
@@ -113,24 +121,72 @@ func hasCaptureClause(expr string) bool {
 	return err == nil && len(f.Captures) > 0
 }
 
-// parseStat reads a --stat value:
-//
-//		STAT   := COLUMN | "(" COLUMN { "," COLUMN } ")"
-//	 COLUMN := "calls" | "bytes" | [ NAME "=" ] "sum(" VALUE ")"
-//	 VALUE := Kunai-integer-expression | ARG | ("be16" | "be32" | "be64") "(" ARG ")"
-//	 ARG := "arg:" argument-expression
-//
-// and returns the columns after calls, which is counted whether written or
-// not. The rest of the planned syntax is recognised by its words and refused
-// as not supported yet, apart from what is simply wrong.
-func parseStat(s string) ([]statColumn, error) {
+func (r *statRequest) checkBy(cmd *cli.Command, o *runOptions) error {
+	switch {
+	case r.by == "action" && !o.isFexit:
+		return fmt.Errorf("by action requires --mode exit")
+	case r.by == "action" && (cmd.IsSet("func") || cmd.IsSet("site")):
+		return fmt.Errorf("by action cannot use --func or --site: a function return is not a program verdict")
+	case r.by == "arg:site" && cmd.String("hooks-json") == "":
+		return fmt.Errorf("by arg:site requires --hooks-json from this load")
+	}
+	return nil
+}
+
+// parseStat splits off the single trailing key before parsing the columns.
+func parseStat(s string) (*statRequest, error) {
 	values, grouped, err := cutStatBy(s)
 	if err != nil {
 		return nil, err
 	}
+	r := &statRequest{}
 	if grouped {
-		return nil, fmt.Errorf(`"by", which splits the table by a key, is not supported yet`)
+		r.by = strings.TrimSpace(s[len(values)+2:])
+		if err := r.parseKey(); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(values) == "" {
+			return nil, errStatBy
+		}
 	}
+	r.columns, err = parseStatColumns(values)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+var errStatBy = fmt.Errorf("write by once at the end, followed by one key")
+
+func (r *statRequest) parseKey() error {
+	key := r.by
+	switch key {
+	case "":
+		return errStatBy
+	case "action", "arg:site":
+		return nil
+	case "tag":
+		return fmt.Errorf("use by @NAME for the tag of a set")
+	case "verdict":
+		return fmt.Errorf("use by action for the program verdict")
+	}
+	if strings.Contains(key, ",") {
+		return fmt.Errorf("multiple keys are not supported yet")
+	}
+	if len(strings.Fields(key)) != 1 {
+		return errStatBy
+	}
+	if name, ok := strings.CutPrefix(key, "@"); ok {
+		if name == "" || leadingIdent(name) != name || name[0] >= '0' && name[0] <= '9' {
+			return fmt.Errorf("by %s needs a set name that is an identifier", key)
+		}
+		return nil
+	}
+	return fmt.Errorf("by %s is not supported yet", key)
+}
+
+// parseStatColumns returns the sums. Calls is always counted.
+func parseStatColumns(values string) ([]statColumn, error) {
 	items, err := splitStatColumns(strings.TrimSpace(values))
 	if err != nil {
 		return nil, err
@@ -198,7 +254,9 @@ func splitStatColumns(values string) ([]string, error) {
 	inParens := values[0] == '('
 	if inParens {
 		list = values[1 : len(values)-1]
-		if _, _, err := cutStatBy(list); err != nil || values[len(values)-1] != ')' {
+		if _, inside, err := cutStatBy(list); inside {
+			return nil, errStatBy
+		} else if err != nil || values[len(values)-1] != ')' {
 			return nil, fmt.Errorf("one pair of parentheses goes around all the columns: '(calls, bytes)'")
 		}
 		if strings.TrimSpace(list) == "" {

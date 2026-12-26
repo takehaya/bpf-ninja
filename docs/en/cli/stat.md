@@ -132,14 +132,62 @@ They are not in `CALLS`; bpf-ninja counts them in the extra column `NOPKT`.
 When neither the columns nor the filter read the packet, these calls are in `CALLS`.
 A call of a static function whose context could not be read is also counted in `NOPKT`.
 
+## Split the counts by a key
+
+Write `by` once at the end of `--stat`.
+The word after `by` names the table key, which splits every column.
+Grouped runs count only the programs selected at startup, even for generated hooks.
+They print a notice on stderr and show `nofollow`.
+
+```bash
+sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action'
+sudo bpf-ninja -p 42 --func ninja_sessions --hooks-json hooks.json --stat 'calls by arg:site'
+```
+
+- `by action` groups by program verdict at exit.
+  Use `--mode exit` without `--func` or `--site`.
+  Names and the treatment of nonzero results match Kunai's `action`.
+- `by arg:site` groups by call position in a generated hook's `site` argument.
+  Supply the [hooks file](../inject-hook-capture.md) for that load.
+  The program ID and kernel tag must match. Positions can change on reload.
+
+```text
+POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS  DELTA
+1      42    xdp_main  nofollow  (all)             5      -    320      -      0      -
+1      42    xdp_main  nofollow  XDP_DROP (1)      2      -    128      -      -      -
+1      42    xdp_main  nofollow  XDP_PASS (2)      3      -    192      -      -      -
+1      42    xdp_main  nofollow  other             0      -      0      -      -      -
+```
+
+For each attached point, `(all)` sums the key rows and `other`.
+Only keys with calls appear, plus `other` even at zero.
+It includes unknown verdicts and keys beyond the limit of 1,024 per point.
+Only `(all)` carries `RMISS` and `NOPKT`.
+
+### Group by a set's tag
+
+```bash
+sudo bpf-ninja -i eth0 --set "ports=$PIN" --stat 'bytes by @ports' 'eth/ipv4/tcp[dport in @ports]'
+```
+
+Use a [set](sets.md) with an identifier as its name.
+Look it up once in the packet filter or with `--arg-filter @ports`.
+All sets must match, and only the named set supplies the tag.
+Entries with the same tag share a row. The default tag is 1.
+
+At each reading, bpf-ninja adds new tags to the counter map.
+Earlier matches stay in `other`. With `--interval 0`, tags added after startup contribute only to `other`.
+Removing an entry keeps its counts and does not free a key.
+Capped and finalized entries stop matching. A warning appears once per affected tag.
+
 ## Read the table
 
-Each pair of a program and a function is one observation point and has one row.
+Each pair of a program and a function is one observation point and has one total row.
 Functions with the same name in two programs have two rows.
 
 | Column | Meaning |
 |---|---|
-| `POINT` | Number of the row. It is given out in order and never used again in the same run |
+| `POINT` | Number of the observation point. It is given out in order and never used again in the same run |
 | `PROG`, `FUNC` | ID of the program and name of the function |
 | `STATE` | Whether the row is counting; see the next section |
 | `CALLS` and the named columns | Totals since the observer was attached |
@@ -260,7 +308,10 @@ Every reading prints one `stat` line per row, and the run ends with one `status`
 | `time` | Time of the reading, in UTC |
 | `interval_ms` | Milliseconds since the previous reading. Missing in the first one |
 | `point`, `prog_id`, `func`, `state` | The columns `POINT`, `PROG`, `FUNC` and `STATE` |
-| `slot` | Key of the row in the BPF map `ninja_table_1`, as `bpftool map dump` shows it |
+| `by` | Grouping key as written. The total has neither `key` nor `other` |
+| `key` | Integer `value` and, when known, `name` for a key row |
+| `other` | `true` only on the `other` row |
+| `slot` | Target number in the BPF map `ninja_table_1`, as `bpftool map dump` shows it |
 | `mode` | `entry` or `exit` |
 | `skip_reason` | Why the row is `skipped` |
 | `calls` | Matching calls |
@@ -281,7 +332,7 @@ Every reading prints one `stat` line per row, and the run ends with one `status`
 - The names and meanings of these fields do not change. Later versions only add fields and values of `state`, so ignore what you do not know.
 - `interval_ms` and `delta` are there only when the same output has an earlier reading.
 - A row is printed while the run holds its observer, and once more with the final values after the observer was detached.
-- `point` is unique in one run. `slot` may be used again for another row in later versions, and nothing else about the map is promised.
+- `point` identifies one observation point in a run. `slot` may be used again for another row in later versions, and nothing else about the map is promised.
 - Numbers are written in decimal and can exceed 2^53. Read them with a parser that keeps large integers.
 
 ## Know the limits

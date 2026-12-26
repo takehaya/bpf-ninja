@@ -18,7 +18,7 @@ import (
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 )
 
-// --stat counts the matching calls of each target in a per-CPU array instead
+// --stat counts the matching calls of each target in a per-CPU map instead
 // of capturing packets. Every observed (program, function) has a slot, its
 // key in the table, for as long as the probe lives. The values are never
 // reset, so a slot is not given to a second target, not even after a failed
@@ -49,6 +49,7 @@ func signedValue(e *ast.ArithExpr) bool {
 type statTable struct {
 	// columns names the sums after the call count.
 	columns []string
+	group   *statGrouping
 	// args describes which columns sum arguments. The offsets, widths and
 	// signs themselves come from each target, including later loads.
 	args        map[int]filter.StatArg
@@ -84,6 +85,8 @@ type statSlot struct {
 // StatSample is one reading of a slot. Each slice has one value per possible
 // CPU.
 type StatSample struct {
+	// With by, Keys holds the per-key counters instead of Calls, Columns and Missing.
+	Keys    map[StatKey]StatSample
 	Calls   []uint64
 	Columns [][]uint64 // in the order of the columns given to LoadStat
 	Missing [][]uint64 // per column, nil at columns that cannot fail
@@ -98,7 +101,7 @@ type StatSample struct {
 
 // LoadStat attaches observers that count the calls of each target that match
 // stage's filter and sum lengths, packet expressions or arguments. Target i counts in
-// slot i. following reserves slots for the programs AttachStatFollower adds.
+// slot i. Only ungrouped runs can reserve slots for later programs.
 func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilters, useDSL bool, sets []*setmap.Set, columns []string, following bool) (*Probe, error) {
 	stages, _, err := checkCaptureShape(targets, []Stage{stage}, filters, nil)
 	if err != nil {
@@ -119,7 +122,11 @@ func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilte
 	if filters != nil {
 		args = filters[0].StatArgs
 	}
-	if err := probe.createStatMaps(columns, args, recordSnapshotEntries(targets, following), needsScratch); err != nil {
+	group, err := probe.plan.statGrouping(targets, filters)
+	if err != nil {
+		return nil, err
+	}
+	if err := probe.createStatMaps(columns, args, recordSnapshotEntries(targets, following && group == nil), needsScratch, group); err != nil {
 		_ = probe.Close()
 		return nil, err
 	}
@@ -153,26 +160,40 @@ func (p *Probe) bindStatValues() error {
 	return nil
 }
 
-// createStatMaps creates the table with one entry per slot, the maps of
+// createStatMaps creates the table, the maps of
 // observers that read the packet, and the map Barrier waits on.
-func (p *Probe) createStatMaps(columns []string, args map[int]filter.StatArg, slots int, needsScratch bool) error {
+func (p *Probe) createStatMaps(columns []string, args map[int]filter.StatArg, slots int, needsScratch bool, group *statGrouping) error {
 	for i := range args {
 		if i < 0 || i >= len(columns) {
 			return fmt.Errorf("argument sum index %d outside %d columns", i, len(columns))
 		}
 	}
 	plan := p.plan
-	st := &statTable{columns: columns, args: args, packetFree: len(columns) == len(args) && !readsPacket(plan.comp[0].out),
+	st := &statTable{group: group, columns: columns, args: args, packetFree: len(columns) == len(args) && !readsPacket(plan.comp[0].out),
 		next: plan.slots, limit: slots, slots: map[int]*statSlot{}}
 	plan.stat = st
 	if err := p.bindStatValues(); err != nil {
 		return err
 	}
 	var err error
-	if st.table, err = p.newStatMap(statTableSpec(st.fields(), slots)); err != nil {
+	spec := statTableSpec(st.fields(), slots)
+	if group != nil {
+		group.configure(spec)
+	}
+	if st.table, err = p.newStatMap(spec); err != nil {
 		return err
 	}
 	st.tableFD = st.table.FD()
+	if group != nil {
+		if err := st.seed(); err != nil {
+			return err
+		}
+		warnings, err := p.RefreshStatTags()
+		if err != nil {
+			return err
+		}
+		p.Warnings = append(p.Warnings, warnings...)
+	}
 	if !st.packetFree {
 		if st.aux, err = p.newStatMap(&ebpf.MapSpec{
 			Name: "ninja_table_aux", Type: ebpf.PerCPUArray, KeySize: 4, ValueSize: 8, MaxEntries: uint32(slots),
@@ -309,10 +330,15 @@ func (st *statTable) fields() []string {
 	return fields
 }
 
-// emitAdd uses a single table lookup. Fetch the length once, before any
+// emitAdd shares the lookup across all columns. Fetch the length once, before any
 // helper calls for pointer members, while the prologue registers are live.
 func (st *statTable) emitAdd(h *hook.Hook, isFexit bool, slot int, args map[int]filter.StatArg) (asm.Instructions, error) {
-	insns := emitCounterInc(st.tableFD, uint32(slot), "exit")
+	var insns asm.Instructions
+	if st.group == nil {
+		insns = emitCounterInc(st.tableFD, uint32(slot), "exit")
+	} else {
+		insns = st.group.emitLookup(st.tableFD, slot, h.CollapseNonZeroAction)
+	}
 	if len(args) != len(st.args) {
 		return nil, errors.New("wrong number of argument sums")
 	}
@@ -495,20 +521,25 @@ func (p *Probe) ReadStat(slot int) (StatSample, error) {
 	if s == nil {
 		return StatSample{}, fmt.Errorf("counter slot %d has no target", slot)
 	}
-	out := StatSample{Columns: make([][]uint64, len(st.columns)), Missing: make([][]uint64, len(st.columns)), Signed: s.signed, RecursionMisses: s.misses}
-	var values [][]byte
-	if err := st.table.Lookup(uint32(slot), &values); err != nil {
-		return StatSample{}, fmt.Errorf("reading counter slot %d: %w", slot, err)
-	}
-	for _, v := range values {
-		out.Calls = append(out.Calls, binary.NativeEndian.Uint64(v))
-		for i := range st.columns {
-			out.Columns[i] = append(out.Columns[i], binary.NativeEndian.Uint64(v[8*(i+1):]))
-			if off := st.missing[i]; off != 0 {
-				out.Missing[i] = append(out.Missing[i], binary.NativeEndian.Uint64(v[off:]))
+	var out StatSample
+	if st.group == nil {
+		var err error
+		out, err = st.readCounters(slot, uint32(slot))
+		if err != nil {
+			return StatSample{}, err
+		}
+	} else {
+		out.Keys = make(map[StatKey]StatSample)
+		for key := range st.group.keys[slot] {
+			row, err := st.readCounters(slot, key.words(slot))
+			if err != nil {
+				return StatSample{}, err
 			}
+			row.Signed = s.signed
+			out.Keys[key] = row
 		}
 	}
+	out.Signed, out.RecursionMisses = s.signed, s.misses
 	if s.noPacket {
 		if err := st.aux.Lookup(uint32(slot), &out.NoPacket); err != nil {
 			return StatSample{}, fmt.Errorf("reading the calls without a packet of slot %d: %w", slot, err)
@@ -518,6 +549,24 @@ func (p *Probe) ReadStat(slot int) (StatSample, error) {
 		var err error
 		if out.RecursionMisses, err = recursionMisses(s.observer); err != nil {
 			return StatSample{}, err
+		}
+	}
+	return out, nil
+}
+
+func (st *statTable) readCounters(slot int, key any) (StatSample, error) {
+	out := StatSample{Columns: make([][]uint64, len(st.columns)), Missing: make([][]uint64, len(st.columns))}
+	var values [][]byte
+	if err := st.table.Lookup(key, &values); err != nil {
+		return StatSample{}, fmt.Errorf("reading counter slot %d: %w", slot, err)
+	}
+	for _, v := range values {
+		out.Calls = append(out.Calls, binary.NativeEndian.Uint64(v))
+		for i := range st.columns {
+			out.Columns[i] = append(out.Columns[i], binary.NativeEndian.Uint64(v[8*(i+1):]))
+			if off := st.missing[i]; off != 0 {
+				out.Missing[i] = append(out.Missing[i], binary.NativeEndian.Uint64(v[off:]))
+			}
 		}
 	}
 	return out, nil

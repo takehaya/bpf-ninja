@@ -103,7 +103,7 @@ func TestBpfStatArgFault(t *testing.T) {
 	plan := statPlan(t, ebpf.XDP, Stage{})
 	p := &Probe{plan: plan}
 	defer func() { _ = p.Close() }()
-	if err := p.createStatMaps([]string{"imsi", "seid"}, tf.StatArgs, 1, false); err != nil {
+	if err := p.createStatMaps([]string{"imsi", "seid"}, tf.StatArgs, 1, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	insns := plan.statInsns(t, tf, 0)

@@ -165,13 +165,13 @@ func siteCopies(prog siteHooksProg, site string) []string {
 // expandSite turns --site and --hooks-json into --func for the hooks that
 // report the site and --arg-filter site==PC, ANDed with the user's filters,
 // and --no-follow.
-func expandSite(cmd *cli.Command, infos []*attach.ProgInfo) error {
+func expandSite(cmd *cli.Command, infos []*attach.ProgInfo, stat *statRequest) error {
 	site, path := cmd.String("site"), cmd.String("hooks-json")
 	switch {
-	case cmd.IsSet("lookup-stats"), site == "" && path == "":
+	case cmd.IsSet("lookup-stats"), site == "" && path == "", site == "" && stat != nil && stat.by == "arg:site":
 		return nil
 	case site == "":
-		return fmt.Errorf("--hooks-json needs --site or --lookup-stats")
+		return fmt.Errorf("--hooks-json needs --site or --lookup-stats or by arg:site")
 	case path == "":
 		return fmt.Errorf("--site needs --hooks-json, the file inject-run --hooks-json wrote")
 	case len(cmd.IntSlice("prog-id")) != 1 || len(infos) != 1:
@@ -202,4 +202,43 @@ func expandSite(cmd *cli.Command, infos []*attach.ProgInfo) error {
 		return err
 	}
 	return cmd.Set("arg-filter", fmt.Sprintf("site==%d", pc))
+}
+
+// statSites binds the PCs to each selected hook, including when several
+// programs have a hook with the same name.
+func statSites(path string, targets []attach.Target) ([][]uint32, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	sites := make([][]uint32, len(targets))
+	programs := map[uint32]siteHooksProg{}
+	for i, t := range targets {
+		prog, ok := programs[t.ProgID]
+		if !ok {
+			info, err := t.Program.Info()
+			if err != nil {
+				return nil, err
+			}
+			prog, err = siteHooksProgram(data, path, t.ProgID, info.Tag)
+			if err != nil {
+				return nil, err
+			}
+			programs[t.ProgID] = prog
+		}
+		for _, h := range prog.Hooks {
+			if h.Name != t.FuncName || !h.SiteParam {
+				continue
+			}
+			for _, s := range h.Sites {
+				if s.Kind != "entry" {
+					sites[i] = append(sites[i], s.PC)
+				}
+			}
+		}
+		if len(sites[i]) == 0 {
+			return nil, fmt.Errorf("%s has no call sites with a site parameter for prog %d func %s", path, t.ProgID, t.FuncName)
+		}
+	}
+	return sites, nil
 }

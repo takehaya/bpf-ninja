@@ -133,14 +133,62 @@ sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'ret=sum(arg:status.ret
 列もフィルタもパケットを読まない場合は、通常の呼び出しとして `CALLS` に入ります。
 static な関数の呼び出しでコンテキストを読み取れなかったときも `NOPKT` に入ります。
 
+## キーごとに数える
+
+`--stat` の最後に `by` を 1 回書きます。
+`by` のあとが表のキーです。すべての列をこのキーごとに分けます。
+`by` を付けると、生成した hook でも起動時に選んだプログラムだけを数えます。
+追従しないことを stderr で知らせ、表には `nofollow` と表示します。
+
+```bash
+sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action'
+sudo bpf-ninja -p 42 --func ninja_sessions --hooks-json hooks.json --stat 'calls by arg:site'
+```
+
+- `by action` はプログラムの出口で verdict ごとに分けます。
+  `--mode exit` を指定し、`--func` と `--site` は付けません。
+  名前と 0 以外の値の扱いは Kunai の `action` と同じです。
+- `by arg:site` は生成した hook の引数 `site` が示す呼び出し位置ごとに分けます。
+  ロード時の [hooks ファイル](../inject-hook-capture.md) を渡してください。
+  プログラム ID とカーネルのタグが一致する必要があります。ロードし直すと位置が変わることがあります。
+
+```text
+POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS  DELTA
+1      42    xdp_main  nofollow  (all)             5      -    320      -      0      -
+1      42    xdp_main  nofollow  XDP_DROP (1)      2      -    128      -      -      -
+1      42    xdp_main  nofollow  XDP_PASS (2)      3      -    192      -      -      -
+1      42    xdp_main  nofollow  other             0      -      0      -      -      -
+```
+
+観測点ごとに、キーの行と `other` の合計を `(all)` に表示します。
+呼び出しが 0 回のキーは省きますが、`other` は 0 回でも表示します。
+名前のない verdict や、観測点あたり 1,024 個の上限を超えたキーは `other` に入ります。
+`RMISS` と `NOPKT` は `(all)` にだけ表示します。
+
+### 集合のタグごとに数える
+
+```bash
+sudo bpf-ninja -i eth0 --set "ports=$PIN" --stat 'bytes by @ports' 'eth/ipv4/tcp[dport in @ports]'
+```
+
+[集合](sets.md) の名前には識別子を使います。
+パケットのフィルタか `--arg-filter @ports` で、その集合を 1 回だけ引いてください。
+すべての集合に一致した呼び出しを、指定した集合のタグで分けます。
+同じタグのエントリーは 1 行にまとまります。タグの既定値は 1 です。
+
+読み取りのたびに新しいタグをカウンタの map に加えます。
+それまでの分は `other` に残ります。`--interval 0` では起動後に追加したタグの分はすべて `other` に入ります。
+エントリーを削除しても数は残り、キーの枠は空きません。
+状態が `capped` か `finalized` になると、そのエントリーは一致しなくなります。タグごとに 1 回警告を出します。
+
 ## 表を読む
 
-プログラムと関数の組が 1 つの観測点で、それぞれに 1 行を使います。
+プログラムと関数の組が 1 つの観測点で、それぞれに合計の行があります。
 2 つのプログラムに同じ名前の関数があれば、2 行になります。
 
 | 列 | 意味 |
 |---|---|
-| `POINT` | 行の番号です。順に割り当て、同じ実行の中では使い回しません |
+| `POINT` | 観測点の番号です。順に割り当て、同じ実行の中では使い回しません |
 | `PROG`、`FUNC` | プログラムの ID と関数名です |
 | `STATE` | 行の状態です。次の節で説明します |
 | `CALLS` と名前の付いた列 | observer を付けてからの累計です |
@@ -262,7 +310,10 @@ stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow
 | `time` | 読み取った時刻 (UTC) です |
 | `interval_ms` | 前の読み取りからの時間（ミリ秒）です。最初の読み取りにはありません |
 | `point`、`prog_id`、`func`、`state` | 表の `POINT`、`PROG`、`FUNC`、`STATE` と同じです |
-| `slot` | BPF map `ninja_table_1` でのこの行のキーです。`bpftool map dump` の表示と対応します |
+| `by` | 指定したキーです。全体の行には `key` も `other` もありません |
+| `key` | キーごとの行に整数の `value` と、名前が分かれば `name` が入ります |
+| `other` | `other` の行だけに `true` が入ります |
+| `slot` | BPF map `ninja_table_1` での付け先の番号です。`bpftool map dump` の表示と対応します |
 | `mode` | `entry` か `exit` です |
 | `skip_reason` | `skipped` になった理由です |
 | `calls` | 一致した呼び出しの回数です |
@@ -283,7 +334,7 @@ stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow
 - フィールドの名前と意味は変えません。今後のバージョンではフィールドと `state` の値を足すだけなので、知らないものは無視してください。
 - `interval_ms` と `delta` があるのは、同じ出力に前の読み取りがあるときだけです。
 - 行を出すのは observer を付けている間と、外した後の最後の 1 回だけです。
-- `point` は 1 回の実行の中で重複しません。`slot` は、今後のバージョンで別の行に使い回すことがあります。map について、このほかの約束はありません。
+- `point` は 1 回の実行の中で観測点を識別します。`slot` は、今後のバージョンで別の行に使い回すことがあります。map について、このほかの約束はありません。
 - 数は 10 進数で書き、2^53 を超えることがあります。大きな整数を正確に扱えるパーサーで読んでください。
 
 ## 制限を知る

@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"os"
 	"slices"
 	"strings"
@@ -496,7 +498,7 @@ func TestStatArgResolution(t *testing.T) {
 		{ProgID: 8, FuncName: "second", Params: []attach.FuncParamInfo{{Name: "id", Size: 2, Index: 2}}},
 	}
 	resolve := func(expr string) (*argFilters, error) {
-		cols, err := parseStat(expr)
+		cols, err := parseStatColumns(expr)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -535,7 +537,7 @@ func TestStatArgResolution(t *testing.T) {
 }
 
 func TestStatArgReadings(t *testing.T) {
-	cols, err := parseStat("v=sum(arg:value->small)")
+	cols, err := parseStatColumns("v=sum(arg:value->small)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -568,5 +570,82 @@ func TestStatArgReadings(t *testing.T) {
 	v := (*o.jsonRow(r, r.rows[0]).Values)[0]
 	if v.Total.String() != "-5" || v.Delta.String() != "-1" || v.Missing.Total.String() != "3" || v.Missing.Delta.String() != "2" {
 		t.Fatal(v)
+	}
+}
+
+func TestStatBreakdown(t *testing.T) {
+	cols, err := parseStatColumns("sum(ipv4.ttl - 65)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	rows := &statRows{columns: cols, stderr: &stderr}
+	rows.addInitial(nil, []attach.Target{{ProgID: 42, FuncName: "f"}}, nil, []int{0}, false)
+	probe := newFakeStatProbe(42, 1)
+	rd := statReader{probe: probe, rows: rows, now: clock()}
+	out := statOutput{by: "action", columns: cols, stdout: &stdout, stderr: &stderr}
+	sample := func(c, v, m uint64) program.StatSample {
+		return program.StatSample{Calls: []uint64{c}, Columns: [][]uint64{{v}}, Missing: [][]uint64{{m}}, Signed: []bool{true}}
+	}
+	drop, other := program.StatKey{Value: 1, Name: "XDP_DROP"}, program.StatKey{Other: true}
+	keys := map[program.StatKey]program.StatSample{
+		drop: sample(2, ^uint64(0), 1), other: sample(0, 0, 0), {Value: 2, Name: "XDP_PASS"}: sample(0, 0, 0),
+	}
+	probe.samples[0] = program.StatSample{Keys: keys, NoPacket: []uint64{9}, RecursionMisses: 4}
+	first, err := rd.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out.tableRows(first); len(got) != 4 || got[0][4] != "action" || got[1][4] != "(all)" || got[2][4] != "XDP_DROP (1)" || got[3][4] != "other" || got[3][5] != "0" || got[3][6] != "-" {
+		t.Fatalf("first table %v", got)
+	}
+	keys[drop] = sample(4, ^uint64(2), 1)
+	keys[other] = sample(3, 7, 2)
+	second, err := rd.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := out.tableRows(second)
+	if !slices.Equal(table[1][4:], []string{"(all)", "7", "5", "4", "5", "3", "2", "4", "0", "9", "0"}) || table[2][8] != "-2" || table[2][11] != "-" || table[3][13] != "-" {
+		t.Errorf("second table %v", table)
+	}
+	out.json = true
+	if err := out.reading(second); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatal(stdout.String())
+	}
+	for i, line := range lines {
+		var v statRowJSON
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			t.Fatal(err)
+		}
+		if v.By != "action" || v.Point != 1 || v.Slot == nil || *v.Slot != 0 || (v.RecursionMisses != nil) != (i == 0) || (v.NoPacket != nil) != (i == 0) || (v.Key != nil) != (i == 1) || v.Other != (i == 2) {
+			t.Errorf("row %d: %s", i, line)
+		}
+		if i == 1 && (v.Key == nil || *v.Key != drop || v.Calls.Total.Int64() != 4 || (*v.Values)[0].Missing.Total.Int64() != 1) {
+			t.Error(line)
+		}
+	}
+}
+
+func TestStatCombinedKeys(t *testing.T) {
+	var rows []statRowReading
+	for i := 1; i <= 2; i++ {
+		for _, key := range []*program.StatKey{nil, {Value: 0, Name: "same"}, {Value: 1, Name: "same"}, {Other: true}} {
+			row := statRowReading{point: i, progID: uint32(i), funcName: "f", state: statNoFollow, key: key, calls: &statCount{Total: big.NewInt(int64(i))}}
+			rows = append(rows, row)
+		}
+	}
+	grouped := tableGroups(rows, true)
+	if len(grouped) != 4 {
+		t.Fatalf("got %d groups want all, 0, 1 and other", len(grouped))
+	}
+	for i, r := range grouped {
+		if r.calls.Total.Int64() != 3 || statKeyLabel(r.key) != []string{"(all)", "same (0)", "same (1)", "other"}[i] || !slices.Equal(r.points, []int{1, 2}) {
+			t.Errorf("group %d %+v", i, r)
+		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/hook"
+	"github.com/takehaya/bpf-ninja/internal/setmap"
 )
 
 const testTableFD, testAuxFD = 21, 22
@@ -256,5 +257,54 @@ func TestStatValueCompilation(t *testing.T) {
 	stage.Expr = "eth"
 	if _, _, _, err := compileStages([]Stage{stage}, true, ebpf.XDP, nil); err == nil || !strings.Contains(err.Error(), "ipv6") {
 		t.Errorf("absent layer: %v", err)
+	}
+}
+
+func TestStatKeyLayout(t *testing.T) {
+	target := attach.Target{Generated: true, Params: []attach.FuncParamInfo{{Name: "site", Index: 1, Size: 4}}}
+	for _, tc := range []struct {
+		pt     ebpf.ProgramType
+		stage  Stage
+		member string
+		size   uint32
+	}{
+		{ebpf.XDP, Stage{StatBy: "action", IsFexit: true}, "action", 12},
+		{ebpf.SocketFilter, Stage{StatBy: "action", IsFexit: true}, "action", 6},
+		{ebpf.XDP, Stage{StatBy: "arg:site", StatSites: [][]uint32{{1, 1, 8}, {4}}}, "arg_site", 5},
+	} {
+		plan := statPlan(t, tc.pt, tc.stage)
+		g, err := plan.statGrouping([]attach.Target{target, target}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := statTableSpec(nil, 2)
+		g.configure(spec)
+		if spec.Type != ebpf.PerCPUHash || spec.MaxEntries != tc.size || spec.KeySize != 12 || spec.Key.(*btf.Struct).Members[2].Name != tc.member {
+			t.Fatalf("key %s spec %+v", tc.member, spec)
+		}
+		plan.stat.group = g
+		ins := plan.statInsns(t, filter.TargetFilters{}, 0)
+		if err := checkObserverHelpers(ins); err != nil || mapLoads(ins)[testTableFD] != 2 {
+			t.Fatalf("lookups: %v %v", mapLoads(ins), err)
+		}
+		if tc.pt == ebpf.SocketFilter && !slices.Contains(ins, asm.Mov.Imm(asm.R3, 1)) {
+			t.Error("nonzero return not collapsed")
+		}
+	}
+}
+
+func TestStatBySetErrors(t *testing.T) {
+	def := &setmap.Definition{ValFields: []setmap.KeyField{{Size: 4}}}
+	c := compiledStage{slots: newPktSetSlots([]*setmap.Set{{SpecRef: setmap.SpecRef{Name: "a"}, Def: def}})}
+	if err := c.selectStatTag("b", nil); err == nil || !strings.Contains(err.Error(), "--set") {
+		t.Errorf("undeclared: %v", err)
+	}
+	if err := c.selectStatTag("a", nil); err == nil || !strings.Contains(err.Error(), "--arg-filter") {
+		t.Errorf("unused: %v", err)
+	}
+	c.pktRefs = []string{"a"}
+	filters := []filter.TargetFilters{{Sets: []filter.SetFilter{{SetName: "a"}}}}
+	if err := c.selectStatTag("a", filters); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Errorf("duplicate: %v", err)
 	}
 }

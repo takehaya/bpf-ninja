@@ -202,6 +202,8 @@ type Stage struct {
 	IsFexit    bool
 	RawReturn  bool // explicit --func capture: keep raw return bits instead of collapsing non-zero actions
 	Expr       string
+	StatBy     string      // grouping key, empty for a single row per target
+	StatSites  [][]uint32  // known site PCs per target for by arg:site
 	StatValues []StatValue // packet expressions requested by LoadStat
 }
 
@@ -1475,7 +1477,7 @@ func buildFilterBody(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFil
 			}
 		}
 	}
-	insns = append(insns, emitSetFilters(tf.Sets, snap, written)...)
+	insns = append(insns, emitSetFilters(tf.Sets, snap, written, slots)...)
 	// DSL `field in @set`: zero the packet-key buffer, run the filter
 	// (kunai extracts fields into it), then look each referenced set up
 	// (miss → skip capture). ANDs with arg filters and the kunai verdict.
@@ -2047,7 +2049,7 @@ const setKeyBase = -120
 // re-read, so every field is read exactly once and the recorded value is the
 // one the key used. written tracks which slots already hold their single
 // read; emitSetFilters adds to it.
-func emitSetFilters(sets []filter.SetFilter, snap *fieldSnap, written map[int16]bool) asm.Instructions {
+func emitSetFilters(sets []filter.SetFilter, snap *fieldSnap, written map[int16]bool, slots *pktSetSlots) asm.Instructions {
 	var insns asm.Instructions
 	for _, s := range sets {
 		// Only zero the key buffer when the fields leave padding gaps: hash
@@ -2093,7 +2095,7 @@ func emitSetFilters(sets []filter.SetFilter, snap *fieldSnap, written map[int16]
 			insns = append(insns, asm.StoreMem(asm.R10, int16(setKeyBase+int(f.FieldOff)), asm.R3, asmSizeFor(f.FieldSize)))
 		}
 
-		insns = append(insns, emitSetLookup(setMapFD(s.Map), setKeyBase, int(s.TagWidth), s.StateOff)...)
+		insns = append(insns, emitSetLookup(setMapFD(s.Map), setKeyBase, int(s.TagWidth), s.StateOff, slots.writesTag(s.SetName))...)
 	}
 	return insns
 }
@@ -2126,7 +2128,7 @@ func emitTagSlotZero() asm.Instructions {
 // carries a state field (stateOff >= 0), a non-active entry (state != 0,
 // i.e. capped/finalized) is treated as a miss too — the kernel stops
 // producing records the moment the capture process parks the entry,
-// without the entry being deleted. On a hit it copies the tag (tagSize
+// without the entry being deleted. On a hit with writeTag it copies the tag (tagSize
 // bytes at value offset 0) into tagSlot so the capture epilogue can
 // carry it out; stacked lookups store in source order, so the last
 // matched set wins. tagSize is the value's tag field width (1/2/4/8);
@@ -2134,7 +2136,7 @@ func emitTagSlotZero() asm.Instructions {
 // when written to the u32 metadata field. Clobbers R0-R5. Shared by the
 // arg-based emitSetFilters and the packet-based emitPktSetLookups
 // (setslots.go).
-func emitSetLookup(mapFD int, keyOff int16, tagSize, stateOff int) asm.Instructions {
+func emitSetLookup(mapFD int, keyOff int16, tagSize, stateOff int, writeTag bool) asm.Instructions {
 	insns := asm.Instructions{
 		asm.LoadMapPtr(asm.R1, mapFD),
 		asm.Mov.Reg(asm.R2, asm.R10),
@@ -2147,6 +2149,9 @@ func emitSetLookup(mapFD int, keyOff int16, tagSize, stateOff int) asm.Instructi
 			asm.LoadMem(asm.R1, asm.R0, int16(stateOff), asm.Byte),
 			asm.JNE.Imm(asm.R1, 0, "exit"),
 		)
+	}
+	if !writeTag {
+		return insns
 	}
 	// R0 = value ptr (non-NULL past the jump). Read the tag only for the
 	// exact loadable widths; an externally-pinned map with an odd value

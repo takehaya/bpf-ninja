@@ -218,7 +218,7 @@ func TestStatusFieldLoadCodegen(t *testing.T) {
 		t.Error("recording filter does not shift status.flags")
 	}
 	sets := []filter.SetFilter{{KeySize: 4, Fields: []filter.SetKeyField{{FieldSize: 4, ParamIdx: 3, ParamSize: 4, Offset: 4}}}}
-	if !shifted(emitSetFilters(sets, nil, nil)) {
+	if !shifted(emitSetFilters(sets, nil, nil, nil)) {
 		t.Error("set key does not shift status.flags")
 	}
 }

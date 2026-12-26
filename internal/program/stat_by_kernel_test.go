@@ -1,0 +1,183 @@
+package program
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/cilium/ebpf"
+	"github.com/takehaya/bpf-ninja/internal/attach"
+	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/internal/setmap"
+	"github.com/takehaya/bpf-ninja/internal/testutil"
+)
+
+func checkStatKeys(t *testing.T, p *Probe, want map[StatKey][]uint64) {
+	t.Helper()
+	s := readStatOrFail(t, p, 0)
+	for k, counts := range want {
+		if row, ok := s.Keys[k]; !ok || !slices.Equal(row.totals(), counts) {
+			t.Errorf("key %+v: present %v totals %v want %v", k, ok, row.totals(), counts)
+		}
+	}
+	for k, row := range s.Keys {
+		if want[k] == nil && sumCPUs(row.Calls) != 0 {
+			t.Errorf("unexpected key %+v totals %v", k, row.totals())
+		}
+	}
+}
+
+func TestBpfStatByAction(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	src := strings.Replace(dslSetTargetSrc, "return 2;", `
+ unsigned char *p = (void *)(long)ctx->data;
+ if ((void *)(p+1) > (void *)(long)ctx->data_end) return XDP_ABORTED;
+ return p[0];`, 1)
+	target := attach.Target{Program: loadXDPByName(t, src, "xdp_set_e2e_target"), FuncName: "xdp_set_e2e_target", Type: ebpf.XDP}
+	run := func(by string) *Probe {
+		p := loadStatOrFail(t, []attach.Target{target}, Stage{IsFexit: true, StatBy: by, Expr: "eth/ipv4/tcp", StatValues: []StatValue{statPacketValue(t, 1, "tcp.dport")}}, nil, "bytes", "port")
+		for _, v := range []byte{0, 1, 1, 2, 77, 77, 77} {
+			runTCP(t, target.Program, v, 80, 443)
+		}
+		if err := p.Quiesce(); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	plain := readStatOrFail(t, run(""), 0).totals()
+	p := run("action")
+	if m := p.plan.stat.table; m.MaxEntries() != 6 || m.Type() != ebpf.PerCPUHash || !p.StatTableHasBTF() {
+		t.Fatalf("counter map %s, want typed hash with 6 entries", m)
+	}
+	checkStatKeys(t, p, map[StatKey][]uint64{
+		{Value: 0, Name: "XDP_ABORTED"}: {1, 64, 443},
+		{Value: 1, Name: "XDP_DROP"}:    {2, 128, 886},
+		{Value: 2, Name: "XDP_PASS"}:    {1, 64, 443},
+		{Other: true}:                   {3, 192, 1329},
+	})
+	all := make([]uint64, len(plain))
+	for _, row := range readStatOrFail(t, p, 0).Keys {
+		for i, v := range row.totals() {
+			all[i] += v
+		}
+	}
+	if !slices.Equal(all, plain) || !slices.Equal(all, []uint64{7, 448, 3101}) {
+		t.Fatalf("all %v, plain %v", all, plain)
+	}
+}
+
+func statSet(t *testing.T, name, schema string) *setmap.Set {
+	t.Helper()
+	pin := fmt.Sprintf("/sys/fs/bpf/ninja_stat_%d_%s", os.Getpid(), name)
+	if err := setmap.Create(pin, schema, "", 2048); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(pin) })
+	s, err := setmap.OpenSet(setmap.SpecRef{Name: name, Path: pin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Def.Close)
+	return s
+}
+
+func addStatTag(t *testing.T, s *setmap.Set, port, tag uint32) {
+	t.Helper()
+	if err := s.Def.Add(map[string]string{"port": fmt.Sprint(port)}, setmap.EntryValue{Tag: uint64(tag)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func loadStatSets(t *testing.T, target attach.Target, stage Stage, tf filter.TargetFilters, sets ...*setmap.Set) *Probe {
+	t.Helper()
+	p, err := LoadStat([]attach.Target{target}, stage, []filter.TargetFilters{tf}, true, sets, []string{"bytes"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	if p.plan.stat.limit != 1 {
+		t.Fatal("grouped run reserved follower slots")
+	}
+	return p
+}
+
+func TestBpfStatBySet(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	a, b := statSet(t, "a", "port:u16"), statSet(t, "b", "port:u16")
+	addStatTag(t, a, 80, 10)
+	addStatTag(t, a, 81, 10)
+	addStatTag(t, b, 443, 20)
+	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
+	for _, by := range []string{"@a", "@b"} {
+		t.Run(by, func(t *testing.T) {
+			p := loadStatSets(t, target, Stage{Expr: "eth/ipv4/tcp[sport in @a, dport in @b]", StatBy: by}, filter.TargetFilters{}, a, b)
+			for _, port := range []uint16{80, 81, 82} {
+				runTCP(t, target.Program, 1, port, 443)
+			}
+			runTCP(t, target.Program, 1, 80, 444)
+			tag := map[string]int64{"@a": 10, "@b": 20}[by]
+			checkStatKeys(t, p, map[StatKey][]uint64{{Value: tag}: {2, 128}, {Other: true}: {0, 0}})
+		})
+	}
+}
+
+func TestBpfStatByMixedSets(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	a, b := statSet(t, "a", "port:u32"), statSet(t, "b", "port:u16")
+	addStatTag(t, a, 7, 31)
+	addStatTag(t, b, 443, 32)
+	src := strings.Replace(statDeadCtxSource, "KEEP", `asm volatile("" : : "r"(ctx));`, 1)
+	prog := loadXDPByName(t, src, "dead_ctx")
+	target := followerTarget(t, progID(t, prog), "classify")
+	tf := filter.TargetFilters{Sets: []filter.SetFilter{{SetName: "a", Map: a.Def.Map, KeySize: 4, TagWidth: 4, StateOff: a.Def.StateOff(), Fields: []filter.SetKeyField{{ParamIdx: 1, ParamSize: 4, FieldSize: 4}}}}}
+	for _, by := range []string{"@a", "@b"} {
+		t.Run(by, func(t *testing.T) {
+			p := loadStatSets(t, target, Stage{Expr: "eth/ipv4/tcp[dport in @b]", StatBy: by}, tf, a, b)
+			for _, port := range []uint16{443, 444, 443} {
+				runTCP(t, prog, 1, 80, port)
+			}
+			tag := map[string]int64{"@a": 31, "@b": 32}[by]
+			checkStatKeys(t, p, map[StatKey][]uint64{{Value: tag}: {2, 128}, {Other: true}: {0, 0}})
+		})
+	}
+}
+
+func TestBpfStatTagRefresh(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	a := statSet(t, "a", "port:u16")
+	target := attach.Target{Program: loadDummyXDP(t), FuncName: xdpFuncName, Type: ebpf.XDP}
+	p := loadStatSets(t, target, Stage{Expr: "eth/ipv4/tcp[dport in @a]", StatBy: "@a"}, filter.TargetFilters{}, a)
+	refresh := func(n int) {
+		t.Helper()
+		warnings, err := p.RefreshStatTags()
+		if err != nil || len(warnings) != n || n == 1 && !strings.Contains(warnings[0], "tag 42") {
+			t.Fatalf("refresh: %v %v", warnings, err)
+		}
+	}
+	send := func() { runTCP(t, target.Program, 0, 80, 443) }
+	send() // set miss
+	addStatTag(t, a, 443, 42)
+	send() // tag not yet known
+	refresh(0)
+	send()
+	refresh(0)
+	send()
+	if n, err := a.Def.SetState(42, setmap.StateCapped); err != nil || n != 1 {
+		t.Fatalf("cap %d: %v", n, err)
+	}
+	send()
+	refresh(1)
+	refresh(0)
+	checkStatKeys(t, p, map[StatKey][]uint64{{Value: 42}: {2, 128}, {Other: true}: {1, 64}})
+	for i := range uint32(statKeyLimit) {
+		addStatTag(t, a, 1000+i, 1000+i)
+	}
+	refresh(0)
+	runTCP(t, target.Program, 0, 80, 2023)
+	if len(p.plan.stat.group.keys[0]) != statKeyLimit+1 {
+		t.Fatal("wrong key limit")
+	}
+	checkStatKeys(t, p, map[StatKey][]uint64{{Value: 42}: {2, 128}, {Other: true}: {2, 128}})
+}

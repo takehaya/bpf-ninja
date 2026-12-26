@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -59,6 +60,7 @@ type statRow struct {
 	pending     bool // the program's other functions are still being attached
 	gaps, gapMs uint64
 
+	keys                    map[program.StatKey]*statRow
 	calls, noPacket, misses statCounter
 	columns, missing        []statCounter
 	followGaps, followGapMs statCounter
@@ -268,6 +270,7 @@ type statRowReading struct {
 	funcName          string
 	state, skipReason string
 
+	key                     *program.StatKey
 	calls, noPacket, misses *statCount
 	columns, missing        []*statCount
 	followGaps, followGapMs *statCount
@@ -282,8 +285,9 @@ type statCount struct {
 
 // statReader reads the rows' counters from the probe.
 type statReader struct {
-	probe statProbe
-	rows  *statRows
+	probe       statProbe
+	rows        *statRows
+	refreshTags func() ([]string, error)
 	// replaced reports whether another program took the target's place on the
 	// interface; nil when the target was not selected by interface.
 	replaced func() bool
@@ -294,6 +298,13 @@ type statReader struct {
 // read reads every row that can be shown. An error leaves the counters as the
 // last good reading did, so the next one covers the longer time.
 func (rd *statReader) read() (*statReading, error) {
+	if rd.refreshTags != nil {
+		warnings, err := rd.refreshTags()
+		program.WriteWarnings(rd.rows.stderr, warnings)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if rd.replaced != nil && rd.replaced() {
 		rd.rows.markReplaced()
 	}
@@ -326,7 +337,13 @@ func (rd *statReader) read() (*statReading, error) {
 	}
 	rd.lastAt = out.at
 	for i, r := range rows {
-		out.rows = append(out.rows, r.take(shown[i], samples[i], out.hasPrev))
+		point := r.take(shown[i], samples[i], out.hasPrev)
+		var keys []statRowReading
+		if samples[i].Keys != nil {
+			keys = r.breakdown(&point, samples[i].Keys, out.hasPrev)
+		}
+		out.rows = append(out.rows, point)
+		out.rows = append(out.rows, keys...)
 	}
 	return out, nil
 }
@@ -334,43 +351,78 @@ func (rd *statReader) read() (*statReading, error) {
 // take adds a sample to the row's counters and returns what to show. seen
 // holds the fields the follow manager may since have changed.
 func (r *statRow) take(seen statRow, sample program.StatSample, hasPrev bool) statRowReading {
-	count := func(c *statCounter, values []uint64) *statCount {
-		c.update(values)
-		out := &statCount{Total: new(big.Int).Set(&c.total)}
-		if hasPrev {
-			out.Delta = new(big.Int).Set(&c.delta)
-		}
-		return out
-	}
 	out := statRowReading{point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, state: seen.state, skipReason: seen.skipReason}
 	if seen.followed() {
-		out.followGaps = count(&r.followGaps, []uint64{seen.gaps})
-		out.followGapMs = count(&r.followGapMs, []uint64{seen.gapMs})
+		out.followGaps = r.followGaps.count([]uint64{seen.gaps}, hasPrev)
+		out.followGapMs = r.followGapMs.count([]uint64{seen.gapMs}, hasPrev)
 	}
 	if seen.state == statSkipped {
 		return out
 	}
-	out.calls = count(&r.calls, sample.Calls)
+	if sample.Keys == nil {
+		r.takeValues(&out, sample, hasPrev)
+	}
+	if sample.NoPacket != nil {
+		out.noPacket = r.noPacket.count(sample.NoPacket, hasPrev)
+	}
+	out.misses = r.misses.count([]uint64{sample.RecursionMisses}, hasPrev)
+	return out
+}
+
+func (c *statCounter) count(values []uint64, hasPrev bool) *statCount {
+	c.update(values)
+	out := &statCount{Total: new(big.Int).Set(&c.total)}
+	if hasPrev {
+		out.Delta = new(big.Int).Set(&c.delta)
+	}
+	return out
+}
+
+func (r *statRow) takeValues(out *statRowReading, sample program.StatSample, hasPrev bool) {
+	out.calls = r.calls.count(sample.Calls, hasPrev)
 	for i := range r.columns {
 		r.columns[i].signed = sample.Signed != nil && sample.Signed[i]
-		out.columns = append(out.columns, count(&r.columns[i], sample.Columns[i]))
+		out.columns = append(out.columns, r.columns[i].count(sample.Columns[i], hasPrev))
 		var missing []uint64
 		if sample.Missing != nil {
 			missing = sample.Missing[i]
 		}
-		out.missing = append(out.missing, count(&r.missing[i], missing))
+		out.missing = append(out.missing, r.missing[i].count(missing, hasPrev))
 	}
-	if sample.NoPacket != nil {
-		out.noPacket = count(&r.noPacket, sample.NoPacket)
+}
+
+// Subtract per CPU and key before adding rows. Adding raw CPU snapshots
+// first could wrap even when each individual change fits in 64 bits.
+func (r *statRow) breakdown(point *statRowReading, samples map[program.StatKey]program.StatSample, hasPrev bool) []statRowReading {
+	if r.keys == nil {
+		r.keys = make(map[program.StatKey]*statRow)
 	}
-	out.misses = count(&r.misses, []uint64{sample.RecursionMisses})
-	return out
+	var rows []statRowReading
+	for key, sample := range samples {
+		child := r.keys[key]
+		if child == nil {
+			// Do not advance a sum before the first visible call. A live
+			// snapshot may see the sum change just after reading calls.
+			if !key.Other && !slices.ContainsFunc(sample.Calls, func(n uint64) bool { return n != 0 }) {
+				continue
+			}
+			child = &statRow{columns: make([]statCounter, len(r.columns)), missing: make([]statCounter, len(r.columns))}
+			r.keys[key] = child
+		}
+		row := statRowReading{point: r.point, slot: r.slot, progID: r.progID, funcName: r.funcName, state: point.state, key: &key}
+		child.takeValues(&row, sample, hasPrev)
+		point.addValues(row)
+		rows = append(rows, row)
+	}
+	slices.SortFunc(rows, compareStatKeys)
+	return rows
 }
 
 // statOutput prints readings and the final status of a run: a table on stdout
 // and the status on stderr, or both as JSON Lines on stdout.
 type statOutput struct {
 	stdout, stderr io.Writer
+	by             string
 	json           bool
 	mode           string
 	columns        []statColumn
@@ -423,7 +475,11 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 	for _, row := range r.rows {
 		noPacket = noPacket || row.noPacket != nil
 	}
-	head := []string{"POINT", "PROG", "FUNC", "STATE", "CALLS", "DELTA"}
+	head := []string{"POINT", "PROG", "FUNC", "STATE"}
+	if o.by != "" {
+		head = append(head, o.by)
+	}
+	head = append(head, "CALLS", "DELTA")
 	for _, c := range o.columns {
 		head = append(head, c.name, "DELTA")
 		if c.canMiss() {
@@ -444,6 +500,9 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 			state += "*"
 		}
 		cells := []string{statIDs(row.points), statIDs(row.progs), row.funcName, state}
+		if o.by != "" {
+			cells = append(cells, statKeyLabel(row.key))
+		}
 		cells = append(cells, row.calls.cells()...)
 		for i, col := range o.columns {
 			var c, miss *statCount
@@ -468,6 +527,19 @@ func (o *statOutput) tableRows(r *statReading) [][]string {
 		out = append(out, cells)
 	}
 	return out
+}
+
+func statKeyLabel(k *program.StatKey) string {
+	switch {
+	case k == nil:
+		return "(all)"
+	case k.Other:
+		return "other"
+	case k.Name != "":
+		return fmt.Sprintf("%s (%d)", k.Name, k.Value)
+	default:
+		return fmt.Sprint(k.Value)
+	}
 }
 
 // cells returns the total and the change as table cells, "-" for what there is
@@ -522,6 +594,9 @@ type statRowJSON struct {
 	Mode            string           `json:"mode"`
 	State           string           `json:"state"`
 	SkipReason      string           `json:"skip_reason,omitempty"`
+	By              string           `json:"by,omitempty"`
+	Key             *program.StatKey `json:"key,omitempty"`
+	Other           bool             `json:"other,omitempty"`
 	Calls           *statCount       `json:"calls,omitempty"`
 	Values          *[]statValueJSON `json:"values,omitempty"`
 	NoPacket        *statCount       `json:"no_packet,omitempty"`
@@ -543,7 +618,7 @@ type statValueJSON struct {
 
 func (o *statOutput) jsonRow(r *statReading, row statRowReading) statRowJSON {
 	out := statRowJSON{
-		Type: "stat", Time: r.at.UTC().Format(time.RFC3339), Point: row.point, ProgID: row.progID, Func: row.funcName,
+		By: o.by, Type: "stat", Time: r.at.UTC().Format(time.RFC3339), Point: row.point, ProgID: row.progID, Func: row.funcName,
 		Mode: o.mode, State: row.state, SkipReason: row.skipReason,
 		Calls: row.calls, NoPacket: row.noPacket, RecursionMisses: row.misses,
 		FollowGaps: row.followGaps, FollowGapMs: row.followGapMs,
@@ -554,6 +629,11 @@ func (o *statOutput) jsonRow(r *statReading, row statRowReading) statRowJSON {
 	}
 	if row.state == statSkipped {
 		return out
+	}
+	if row.key != nil && row.key.Other {
+		out.Other = true
+	} else {
+		out.Key = row.key
 	}
 	out.Slot = &row.slot
 	values := []statValueJSON{}
@@ -637,8 +717,16 @@ func (o *statOutput) status(st statStatus) error {
 func (r *observerRun) stat() error {
 	cmd, req := r.cmd, r.opts.stat
 	filters := r.filters.perTarget
-	follow := !cmd.Bool("no-follow")
+	follow := req.by == "" && !cmd.Bool("no-follow")
 	stage := captureStages(cmd, r.opts)[0]
+	stage.StatBy = req.by
+	if req.by == "arg:site" {
+		sites, err := statSites(cmd.String("hooks-json"), r.targets)
+		if err != nil {
+			return fmt.Errorf("by arg:site: %w", err)
+		}
+		stage.StatSites = sites
+	}
 	for i, c := range req.columns {
 		if c.packet != nil {
 			stage.StatValues = append(stage.StatValues, program.StatValue{Column: i, Expr: c.packet})
@@ -656,6 +744,9 @@ func (r *observerRun) stat() error {
 	}
 	rows := &statRows{columns: req.columns, stderr: os.Stderr}
 	rows.addInitial(r.diagnostics, r.targets, probe.TargetDiagnostics, probe.AttachedTargetIndices, follow)
+	if req.by != "" {
+		fmt.Fprintf(os.Stderr, "stat: by %s counts only programs selected at startup, including for generated hooks\n", req.by)
+	}
 	rows.printStartNotices()
 
 	var following *followManager
@@ -664,10 +755,13 @@ func (r *observerRun) stat() error {
 		following = r.follower(h, nil, statProbeFollower{probe, rows}, probe.AttachedTargetIndices, rows)
 	}
 	reader := &statReader{probe: probe, rows: rows, now: time.Now}
+	if strings.HasPrefix(req.by, "@") {
+		reader.refreshTags = probe.RefreshStatTags
+	}
 	if info := r.infos[0]; info.IfaceName != "" {
 		reader.replaced = interfaceReplaced(info.IfaceName, info.ProgID, os.Stderr)
 	}
-	out := &statOutput{stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: req.columns, following: following != nil, lookup: req.lookup, sumProgs: cmd.Bool("sum-progs")}
+	out := &statOutput{by: req.by, stdout: os.Stdout, stderr: os.Stderr, json: cmd.Bool("json"), mode: r.opts.mode, columns: req.columns, following: following != nil, lookup: req.lookup, sumProgs: cmd.Bool("sum-progs")}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(stop)
