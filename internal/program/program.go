@@ -676,9 +676,23 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t a
 	startProgs, startLinks := len(p.progs), len(p.links)
 	defer func() { p.settleTarget(t, startProgs, startLinks, err) }()
 	site := plan.targetSite(slot, snapKey, tf, rec)
+	// Once, before the target's first observer, so the target's own
+	// observers never count.
+	if reason, err = p.checkTracedTailCallTarget(t); err != nil {
+		return notes, reason, err
+	}
 	static, err := p.staticTarget(h, t)
 	if err != nil {
 		return notes, attach.TargetStaticCtxRefused, err
+	}
+	// A standalone flow-dissector fexit gets its companion fentry first. On a
+	// kernel with CVE-2026-92485 an attach to a function of a tail-calling
+	// program that already holds a fexit fails and breaks the trampoline,
+	// while a fexit attached after an fentry works (tailcall_guard.go).
+	if h.Kind == hook.KindFlowDissector && !plan.gated && len(plan.stages) == 1 && plan.stages[0].IsFexit {
+		if reason, err = p.attachFlowDissectorNhoffEntry(plan, nhoffSlot, t, static); err != nil {
+			return notes, reason, err
+		}
 	}
 	// Gated: stages are ordered entry, exit; attach the fexit first
 	// so no fentry can fill the hold before its consumer exists
@@ -720,11 +734,6 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t a
 			return notes, attach.TargetObserverLoadFailed, err
 		}
 	}
-	if h.Kind == hook.KindFlowDissector && !plan.gated && len(plan.stages) == 1 && plan.stages[0].IsFexit {
-		if reason, err = p.attachFlowDissectorNhoffEntry(plan, nhoffSlot, t, static); err != nil {
-			return notes, reason, err
-		}
-	}
 	return notes, "", nil
 }
 
@@ -737,7 +746,11 @@ func flowDissectorStageHook(h *hook.Hook, probeRead, isFexit bool, nhoffFD int, 
 
 // attachFlowDissectorNhoffEntry attaches a companion fentry probe for a
 // standalone flow-dissector fexit capture so the validated entry L3 offset is
-// stashed before the target mutates flow_keys->nhoff.
+// stashed before the target mutates flow_keys->nhoff. attachTarget attaches
+// it before the fexit. Either order is safe for the stash: the fentry clears
+// valid before it stores the ctx pointer, the offset and valid = 1, and the
+// fexit uses the stash only when the ctx pointer matches and valid is 1, and
+// clears it; otherwise it falls back to the skb's network header.
 func (p *Probe) attachFlowDissectorNhoffEntry(plan *attachPlan, nhoffSlot int, t attach.Target, static bool) (string, error) {
 	entryProbeRead := false
 	if static {
@@ -954,7 +967,8 @@ func tryAttachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcNam
 	l, err := link.AttachTracing(link.TracingOptions{Program: prog, AttachType: attachType})
 	if err != nil {
 		_ = prog.Close()
-		return fmt.Errorf("attaching %s to %s: %w", name, funcName, err)
+		busy := tailCallBusyHint(err, kernelHasTailCallAttachBug(), func() bool { return performsTailCall(targetProg) })
+		return fmt.Errorf("attaching %s to %s: %w", name, funcName, busy)
 	}
 	probe.progs = append(probe.progs, prog)
 	probe.links = append(probe.links, l)

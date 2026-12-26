@@ -52,7 +52,7 @@ site を dead とするのは、その site の生成 hook がすべてない場
 
 ## 複数の関数や program を指定する
 
-program と関数の組を一つだけ指定した要求は、その関数が使えなければ詳しい診断を出して失敗します。同じ `--func` の名前を繰り返しても同様に失敗します。異なる複数の `--func` の名前や複数の program を指定した場合、bpf-ninja は使えない対象をスキップします。static context の証明やカーネルが拒否した対象も個別にスキップし、ほかの対象へすでに attach した observer は残します。
+program と関数の組を一つだけ指定した要求は、その関数が使えなければ詳しい診断を出して失敗します。同じ `--func` の名前を繰り返しても同様に失敗します。異なる複数の `--func` の名前や複数の program を指定した場合、bpf-ninja は使えない対象をスキップします。static context の証明、tail call の guard、カーネルが拒否した対象も個別にスキップし、ほかの対象へすでに attach した observer は残します。
 
 選んだ program の一部で BTF にない名前 (`missing_btf_func`) は警告なしでスキップし、後述の stderr の集計行にも含めません。選んだどの program にもない名前はエラーになります。どの対象も attach できない場合もコマンドは失敗し、observer の検査を弱めたり、拒否された context を安全だと推測したりはしません。
 
@@ -60,8 +60,8 @@ program と関数の組を一つだけ指定した要求は、その関数が使
 
 | 出力先と表示 | 内容 |
 |---|---|
-| stderr の集計行 (`Skipped N target(s): ...`) | `func_info` にない関数 (`absent_from_loaded_func_info`)、外部宣言 (`not_in_target_program`)、static context の拒否、observer のロード失敗に分けた件数を示します。 |
-| stderr の coverage 警告 (`warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`) | static context の証明かカーネルがロード時に対象を拒否したときに出します。スクリプトで読める安定した key/value の行で、続く `capturing (...)` の行には attach した対象だけが並びます。 |
+| stderr の集計行 (`Skipped N target(s): ...`) | `func_info` にない関数 (`absent_from_loaded_func_info`)、外部宣言 (`not_in_target_program`)、static context の拒否、tail call の guard の拒否 ([`tail_call_guard_refused`](cli/gated-capture.md#使えない組み合わせを確かめる))、observer のロード失敗に分けた件数を示します。 |
+| stderr の coverage 警告 (`warning: PARTIAL COVERAGE: coverage=partial requested=N attached=N skipped=N`) | static context の証明、tail call の guard、またはカーネルがロード時に対象を拒否したときに出します。スクリプトで読める安定した key/value の行で、続く `capturing (...)` の行には attach した対象だけが並びます。 |
 | `--record` の pcapng interface 名 (`SKIPPED:` で始まる名前) | 拒否した対象も pcapng の interface slot を残し、後の対象の site ID が変わらないようにします。 |
 
 `--list-params --json` は attach できる対象の配列を出力し、各要素は `func`、`id`、`params` を持ちます。スキップした対象は stderr の警告にだけ出ます。`--json` は一覧の表示だけに適用され、capture の出力はパケットデータのままです。

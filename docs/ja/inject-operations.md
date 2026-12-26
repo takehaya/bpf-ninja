@@ -460,6 +460,6 @@ callback の site の hook は untrusted な pointer を取ります。key が c
 | fentry とカーネルの BTF | hook での `--func` の capture と observer | カーネルの BTF として `/sys/kernel/btf/vmlinux` が必要です |
 | `bpf_get_func_arg` | hook での pointer の member に対する `--arg-filter` | 5.17 以降です |
 | `bpf_get_func_ret` | `bpf_probe_read_kernel` で ctx を読む static な hook での exit の capture と gated capture | 5.17 以降です |
-| tail call を使うプログラムへの複数の tracing の attach | そのプログラムへの複数の observer または capture | 7.0 以上 7.2.5 以下を除くカーネルです。その範囲では `dispatch` を使います |
+| tail call を使うプログラムの同じ関数への複数の tracing の attach | 1 つの hook での複数の observer や capture、または gated capture | 7.0 以上 7.2.5 以下を除くカーネルです。その範囲では、すでに fexit がある関数への attach は失敗し、マシンがクラッシュすることがあります。bpf-ninja はすでに観測されている関数を capture しませんが、自作の observer やほかのツールの attach は止められません。別の hook の observer は使えます |
 
 CI は `pkg/inject` の hook の test を 6.1、6.6、6.12、6.15、6.18、7.0、7.1、7.2、7.3-rc4 で実行します。
