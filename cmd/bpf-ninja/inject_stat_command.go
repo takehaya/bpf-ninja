@@ -30,30 +30,65 @@ func newStatCommand() *cli.Command {
 			&cli.BoolFlag{Name: "json", Usage: "print results as JSON Lines"},
 		},
 		Commands: []*cli.Command{
-			{Name: "add", Usage: "count matching injected hooks on current and future loads", Flags: counterFlags(), DisableSliceFlagSeparator: true, Action: addStatCommand},
-			{Name: "del", Usage: "print final counts and remove matching counters, including waiting requests", ArgsUsage: "HOOK[@PROGRAM]", Action: delStatCommand},
-			{Name: "reattach", Usage: "release unused program versions and resume counting the rest without resetting totals", ArgsUsage: "[HOOK[@PROGRAM]...]", Action: func(_ context.Context, cmd *cli.Command) error {
+			{Name: "add", Usage: "count matching injected hooks on current and future loads", Flags: counterFlags(), DisableSliceFlagSeparator: true, Action: counterAction(addStatCommand)},
+			{Name: "del", Usage: "print final counts and remove matching counters, including waiting requests", ArgsUsage: "HOOK[@PROGRAM]", Action: counterAction(delStatCommand)},
+			{Name: "reattach", Usage: "release unused program versions and resume counting the rest without resetting totals", ArgsUsage: "[HOOK[@PROGRAM]...]", Action: counterAction(func(_ context.Context, cmd *cli.Command) error {
 				return sendStatCommand(cmd, follow.StatRequest{Op: "reattach", Hooks: cmd.Args().Slice(), JSON: cmd.Bool("json")})
-			}},
+			})},
 		},
-		Action: func(_ context.Context, cmd *cli.Command) error {
+		Action: counterAction(func(_ context.Context, cmd *cli.Command) error {
 			if cmd.Args().Len() > 1 || cmd.Args().Len() == 1 && cmd.Args().First() == "" {
 				return fmt.Errorf("stat takes at most one nonempty HOOK[@PROGRAM]")
 			}
 			return sendStatCommand(cmd, follow.StatRequest{Op: "read", Func: cmd.Args().First(), JSON: cmd.Bool("json")})
-		},
+		}),
 	}
 }
 
-// urfave exposes root capture flags to subcommands. Do not silently
-// drop conditions such as --mode exit or --set on a counter request.
+// counterAction checks the flags given too early before run looks for them.
+func counterAction(run cli.ActionFunc) cli.ActionFunc {
+	return func(ctx context.Context, cmd *cli.Command) error {
+		if err := checkCounterFlags(cmd); err != nil {
+			return err
+		}
+		return run(ctx, cmd)
+	}
+}
+
+// checkCounterFlags refuses the capture flags of bpf-ninja itself. stat and
+// inject-run would silently drop them, such as a filter on a counter request.
 func checkCounterFlags(cmd *cli.Command) error {
-	for _, name := range cmd.FlagNames() {
-		if name == "top" && cmd.Name == "del" || name == "pid" || name == "json" && cmd.Name != "inject-run" {
+	lineage := cmd.Lineage()
+	root := lineage[len(lineage)-1]
+	for _, f := range root.Flags {
+		name := f.Names()[0]
+		if !f.IsSet() || name == "no-async-preempt-off" { // main reads it from the arguments
 			continue
 		}
-		if !slices.ContainsFunc(cmd.Flags, func(f cli.Flag) bool { return slices.Contains(f.Names(), name) }) {
+		own := findFlag(cmd, name)
+		if own == nil {
 			return fmt.Errorf("--%s is unavailable with %s", name, cmd.FullName())
+		}
+		value := " ..."
+		if _, ok := own.(*cli.BoolFlag); ok {
+			value = ""
+		}
+		return fmt.Errorf("--%s is given before %q and would be ignored, write: %s --%s%s", name, lineage[len(lineage)-2].Name, cmd.FullName(), name, value)
+	}
+	return nil
+}
+
+// findFlag returns the flag that a subcommand of bpf-ninja uses itself.
+func findFlag(cmd *cli.Command, name string) cli.Flag {
+	if name == "top" && cmd.Name == "reattach" {
+		return nil
+	}
+	lineage := cmd.Lineage()
+	for _, c := range lineage[:len(lineage)-1] {
+		for _, f := range c.Flags {
+			if slices.Contains(f.Names(), name) {
+				return f
+			}
 		}
 	}
 	return nil
@@ -65,9 +100,6 @@ func sendStatCommand(cmd *cli.Command, req follow.StatRequest) error {
 	}
 	if cmd.IsSet("top") {
 		req.Top = new(cmd.Int("top"))
-	}
-	if err := checkCounterFlags(cmd); err != nil {
-		return err
 	}
 	if req.Func != "" || req.Op == "add" || req.Op == "del" {
 		if _, err := parseSelector(req.Func); err != nil {

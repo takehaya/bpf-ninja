@@ -272,3 +272,35 @@ func TestStatWaitingOverlap(t *testing.T) {
 		t.Fatal(o.changes, o.counters)
 	}
 }
+
+func TestStatGlobalFlags(t *testing.T) {
+	for _, tc := range []struct{ args, want string }{
+		{"--arg-filter site==99 stat add --func rec --stat calls", `"stat" stat add --arg-filter ...`},
+		{"--func rec --stat calls stat add", `"stat" stat add --func ...`},
+		{"--stat calls stat add --func rec", `"stat" stat add --stat ...`},
+		{"--json stat", `"stat" stat --json`},
+		{"--json stat rec", `"stat" stat --json`},
+		{"--json stat del rec", `"stat" stat del --json`},
+		{"--json stat reattach", `"stat" stat reattach --json`},
+		{"--top 3 stat rec", `"stat" stat --top ...`},
+		{"--top -1 stat --json rec", `"stat" stat --top ...`},
+		{"--top 3 stat del rec", `"stat" stat del --top ...`},
+		{"--func rec inject-run -- true", `"inject-run" inject-run --func ...`},
+		{"--arg-filter site==1 inject-run --func rec --stat calls -- true", `"inject-run" inject-run --arg-filter ...`},
+		{"--mode exit stat", "--mode is unavailable with bpf-ninja stat"},
+		{"--mode exit stat del rec", "--mode is unavailable with bpf-ninja stat del"},
+		{"--func rec stat reattach", "--func is unavailable with bpf-ninja stat reattach"},
+		{"--top 3 stat reattach", "--top is unavailable with bpf-ninja stat reattach"},
+		{"--mode exit inject-run -- true", "--mode is unavailable with bpf-ninja inject-run"},
+	} {
+		want := tc.want
+		if want[0] == '"' {
+			before, spelling, _ := strings.Cut(want, " ")
+			flag := strings.TrimSuffix(spelling, " ...")
+			want = flag[strings.LastIndex(flag, "--"):] + " is given before " + before + " and would be ignored, write: bpf-ninja " + spelling
+		}
+		if _, _, err := runRoot(t, strings.Fields(tc.args)...); err == nil || err.Error() != want {
+			t.Errorf("%s:\n%v\nwant:\n%s", tc.args, err, want)
+		}
+	}
+}

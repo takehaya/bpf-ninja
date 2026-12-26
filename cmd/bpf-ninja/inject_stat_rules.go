@@ -14,9 +14,6 @@ import (
 // A listing without rules can use --stat as a template. In all other
 // cases the flags select explicit counters, independent of rule entries.
 func initialCounters(cmd *cli.Command, rules []syscallhook.Rule) (*counterOwner, []syscallhook.HookStat, error) {
-	if err := checkTop(cmd, false); err != nil {
-		return nil, nil, err
-	}
 	stats, names := cmd.StringSlice("stat"), cmd.StringSlice("func")
 	filters := cmd.IsSet("arg-filter") || cmd.IsSet("filter")
 	o := new(counterOwner)
@@ -37,9 +34,6 @@ func initialCounters(cmd *cli.Command, rules []syscallhook.Rule) (*counterOwner,
 	explicit := len(stats) != 0 || len(names) != 0 || filters
 	if !explicit && len(o.rules) == 0 {
 		return nil, nil, nil
-	}
-	if err := checkCounterFlags(cmd); err != nil {
-		return nil, nil, err
 	}
 	if len(stats) != 0 && len(names) == 0 && len(rules) == 0 && cmd.String("lookups-json") != "" && !filters {
 		if _, err := parseCounter("", stats, nil, ""); err != nil {

@@ -57,6 +57,9 @@ func newInjectRunCommand() *cli.Command {
 			&cli.BoolFlag{Name: "validate-regions", Usage: "validate each rewrite with the region validator (bpf-ninja regionval) before it loads; a rewrite it does not validate, or one the checker cannot be applied to, is treated as a checker rejection"},
 		}, counterFlags()...),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if err := checkCounterFlags(cmd); err != nil {
+				return err
+			}
 			input, closeInput, err := injectRunConfig(cmd)
 			if err != nil {
 				return err
