@@ -266,6 +266,15 @@ type pastCounter struct {
 	c *ownedCounter
 }
 
+// A deletion can cover just the intersection, e.g. h*@x between
+// an older h* and a new *@x.
+func excluded(a, b counterKey, deletions []counterKey) bool {
+	return slices.ContainsFunc(deletions, func(d counterKey) bool {
+		return (matchesHook(d.name, a.name) || matchesHook(d.name, b.name)) &&
+			(matchesHook(d.rule, a.rule) || matchesHook(d.rule, b.rule))
+	})
+}
+
 // Reject known conflicts before the first attach. A covering delete
 // cancels earlier adds for this selector, even before its first load.
 func (o *counterOwner) checkAdd(s counterKey, def *ownedCounter) (matched, duplicate bool, err error) {
@@ -291,7 +300,7 @@ func (o *counterOwner) checkAdd(s counterKey, def *ownedCounter) (matched, dupli
 			exclusions = append(exclusions, ch.selector)
 			continue
 		}
-		if slices.ContainsFunc(exclusions, func(k counterKey) bool { return k.matches(ch.selector) }) {
+		if excluded(s, ch.selector, exclusions) {
 			continue
 		}
 		if !sameDefinition(ch.def, def) {
@@ -317,7 +326,12 @@ func (o *counterOwner) register(def *ownedCounter) ([]pastCounter, error) {
 	if err != nil || duplicate {
 		return nil, err
 	}
-	if len(o.changes) >= maxCounterChanges {
+	// A wider identical add takes over covered requests, including
+	// their waiting reservations. Keep deletions to suppress old rules.
+	changes := slices.DeleteFunc(slices.Clone(o.changes), func(ch counterChange) bool {
+		return ch.def != nil && s.matches(ch.selector)
+	})
+	if len(changes) >= maxCounterChanges {
 		return nil, errors.New("too many counter selectors, restart inject-run")
 	}
 	if o.remembered > maxRememberedHooks {
@@ -338,7 +352,10 @@ func (o *counterOwner) register(def *ownedCounter) ([]pastCounter, error) {
 	if wait {
 		n++
 	}
+	before := o.changes
+	o.changes = changes
 	if o.tableCount()+n*len(def.req.tables) > maxCounterTables {
+		o.changes = before
 		return nil, counterLimit()
 	}
 	o.changes = append(o.changes, counterChange{selector: s, def: def, matched: !wait})
@@ -405,19 +422,22 @@ func (o *counterOwner) forget(id uint32) {
 }
 
 func (o *counterOwner) pending(s counterKey) bool {
+	var exclusions []counterKey
 	for i := len(o.changes) - 1; i >= 0; i-- {
 		ch := o.changes[i]
 		if ch.def == nil {
 			if ch.selector == s || ch.selector.matches(s) {
 				return false
 			}
-		} else if s.overlaps(ch.selector) {
+			exclusions = append(exclusions, ch.selector)
+		} else if s.overlaps(ch.selector) && !excluded(s, ch.selector, exclusions) {
 			return true
 		}
 	}
 	for rule, entries := range o.rules {
 		for _, e := range entries {
-			if s.overlaps(counterKey{e.Func, rule}) {
+			key := counterKey{e.Func, rule}
+			if s.overlaps(key) && !excluded(s, key, exclusions) {
 				return true
 			}
 		}

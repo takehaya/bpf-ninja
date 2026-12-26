@@ -61,12 +61,14 @@ func parseCounter(name string, stats, args []string, expr string) (*ownedCounter
 	if err := req.parseTables(stats, false); err != nil {
 		return nil, err
 	}
-	for _, table := range req.tables {
+	// Compare effective limits while keeping the original spelling for the list.
+	for i, table := range req.specs() {
+		req.tables[i].maxEntries = table.KeyLimit()
 		switch {
-		case table.by == "action":
+		case table.By == "action":
 			return nil, errors.New("by action needs a program verdict, unavailable at hook entry")
-		case strings.HasPrefix(table.by, "@"):
-			return nil, fmt.Errorf("by %s needs a pinned set, unavailable with inject-run and stat add", table.by)
+		case strings.HasPrefix(table.By, "@"):
+			return nil, fmt.Errorf("by %s needs a pinned set, unavailable with inject-run and stat add", table.By)
 		}
 	}
 	for _, arg := range args {

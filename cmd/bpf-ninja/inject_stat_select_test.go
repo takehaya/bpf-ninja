@@ -217,3 +217,38 @@ func TestStatFallbackBeforeInjection(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestStatWaitingOverlap(t *testing.T) {
+	var o counterOwner
+	add := func(selector, expr string) {
+		t.Helper()
+		if _, err := o.request(follow.StatRequest{Op: "add", Func: selector, Stat: expr}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	del := func(selector string) {
+		t.Helper()
+		s, err := parseSelector(selector)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := o.remove(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("h*", "calls by ipv4.dst")
+	del("h@x")
+	add("h*", "calls by ipv4.dst")
+	if n := o.tableCount(); n != 1 {
+		t.Errorf("repeated waiting add reserved %d tables", n)
+	}
+	add("h@x", "calls by ipv4.dst max_entries 16384")
+	del("h*@x")
+	add("*@x", "bytes")
+	for _, rule := range []string{"x", "y"} {
+		o.onInject(nil)(syscallhook.Injection{RuleProgram: rule, Hooks: []inject.LookupHook{{Name: "h"}}})
+	}
+	if o.tableCount() != 2 || o.find(counterKey{"h", "x"}).raw[0] != "bytes" || o.find(counterKey{"h", "y"}).raw[0] != "calls by ipv4.dst" {
+		t.Fatal(o.changes, o.counters)
+	}
+}

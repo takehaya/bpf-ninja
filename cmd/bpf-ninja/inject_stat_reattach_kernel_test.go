@@ -68,7 +68,7 @@ func TestBpfStatReattach(t *testing.T) {
 	b, bid, _ := loadFollowGeneration(t, 2)
 	opts.OnInject(counterInjection(t, b, bid, "rec_pols"))
 	sendPolicies(t, b, 1, 2, 3)
-	if got := statCLI(t, "reattach", "rec_pols_miss", "--pid", fmt.Sprint(os.Getpid())); got != "rec_pols_miss freed=0 reattached=1 left_alone=0 skipped=0\n" {
+	if got := statCLI(t, "reattach", "rec_pols_miss", "--pid", fmt.Sprint(os.Getpid())); got != fmt.Sprintf("PID %d  rec_pols_miss freed=0 reattached=1 left_alone=0 skipped=0\n", os.Getpid()) {
 		t.Fatal(got)
 	}
 	// The hit counter alone kept the old version alive.

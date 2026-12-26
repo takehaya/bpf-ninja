@@ -109,6 +109,9 @@ func (o *counterOwner) reattach(req follow.StatRequest) (follow.StatReply, error
 				return follow.StatReply{}, err
 			}
 		} else {
+			if req.PID > 0 {
+				fmt.Fprintf(&out, "PID %d  ", req.PID)
+			}
 			fmt.Fprintf(&out, "%s freed=%d reattached=%d left_alone=%d skipped=%d\n", safeText(counterKey{r.Func, r.Program}.String()), r.Freed, r.Reattached, r.LeftAlone, r.Skipped)
 		}
 	}
