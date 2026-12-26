@@ -502,19 +502,23 @@ The rules must already provide the hooks you want to count.
 For example, with a rule that adds the miss hook, run these commands in another terminal.
 
 ```bash
-sudo bpf-ninja stat add --func ninja_sessions_miss --stat calls
+sudo bpf-ninja stat add --func ninja_sessions_miss --filter 'eth/ipv4' \
+  --stat '(bytes, hist(pkt_len()))' --stat '(lo=min(ipv4.ttl), hi=max(ipv4.ttl))'
 sudo bpf-ninja stat --json
 sudo bpf-ninja stat del ninja_sessions_miss
 ```
 
-- `add` takes one hook name, one `--stat` and the same optional filters as `inject-run`.
+- `add` takes one hook name, one or more `--stat` options and the same optional filters as `inject-run`.
   It counts on programs this supervisor loaded that still have the hook, and on subsequent loads.
+- The entire request must fit in 65,536 bytes, including JSON escaping and the final newline.
+  If it is too large, shorten the filters or request fewer tables. No part of a rejected request takes effect.
 - Existing programs start counting at attachment. Earlier calls are outside the count.
   Read with `stat` to check each attachment.
 - Repeating the same request preserves the count.
-  To change the columns or filters, delete the counter first.
+  To change the tables, their order, columns or filters, delete the counter first.
   Adding it again starts at zero with new point numbers.
 - `del` stops increments, waits for calls in progress, prints the last counts and detaches the observers for that hook.
+- The final output includes every table, with histograms and the minimum and maximum values you requested.
   Use `stat del --json HOOK` for JSON Lines.
   Deletion still releases the resources if the final read or output fails.
   Other counters keep running.

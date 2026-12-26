@@ -51,7 +51,7 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	if o.stopping.Load() {
 		return follow.StatReply{}, errors.New("inject-run is stopping")
 	}
-	definition := req.Stat != "" || len(req.Args) > 0 || req.Filter != ""
+	definition := req.Stat != "" || req.MoreStats != nil || len(req.Args) > 0 || req.Filter != ""
 	if req.Op == "links" && req.ProgID != 0 && !req.JSON && req.Func == "" && !definition {
 		o.linksMu.Lock()
 		defer o.linksMu.Unlock()
@@ -73,7 +73,7 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 		defer o.mu.Unlock()
 		return snapshotCounters(o.counters, req.JSON)
 	case req.Op == "add" && !req.JSON:
-		c, err := newCounter(req.Func, []string{req.Stat}, req.Args, req.Filter)
+		c, err := newCounter(req.Func, append([]string{req.Stat}, req.MoreStats...), req.Args, req.Filter)
 		if err != nil {
 			return follow.StatReply{}, err
 		}

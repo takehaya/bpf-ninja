@@ -1,6 +1,7 @@
 package follow
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -11,13 +12,16 @@ import (
 
 // StatRequest is a single operation. Only "links" accepts a program ID.
 type StatRequest struct {
-	Op     string   `json:"op"`
-	ProgID uint32   `json:"prog_id,omitempty"`
-	JSON   bool     `json:"json,omitempty"`
-	Func   string   `json:"func,omitempty"`
-	Stat   string   `json:"stat,omitempty"`
-	Args   []string `json:"args,omitempty"`
-	Filter string   `json:"filter,omitempty"`
+	Op     string `json:"op"`
+	ProgID uint32 `json:"prog_id,omitempty"`
+	JSON   bool   `json:"json,omitempty"`
+	Func   string `json:"func,omitempty"`
+	// Keep a single table compatible with existing supervisors. A peer
+	// that does not understand more_stats rejects the whole operation.
+	Stat      string   `json:"stat,omitempty"`
+	MoreStats []string `json:"more_stats,omitempty"`
+	Args      []string `json:"args,omitempty"`
+	Filter    string   `json:"filter,omitempty"`
 
 	// Final is installed by the server for a deletion only.
 	Final func(StatReply) error `json:"-"`
@@ -34,11 +38,20 @@ type StatReply struct {
 
 const statTimeout = 30 * time.Second
 
+var errStatTooLarge = fmt.Errorf("stat request too large (limit %d bytes including JSON encoding and newline), shorten the filters or use fewer --stat tables", bufio.MaxScanTokenSize)
+
 func (s *Server) serveStat(w *wire) {
 	if w.send(message{Type: typeStat, Version: Version}, handshakeTimeout) != nil {
 		return
 	}
-	if w.conn.SetReadDeadline(time.Now().Add(handshakeTimeout)) != nil || !w.in.Scan() {
+	if w.conn.SetReadDeadline(time.Now().Add(handshakeTimeout)) != nil {
+		return
+	}
+	if !w.in.Scan() {
+		if errors.Is(w.in.Err(), bufio.ErrTooLong) {
+			_ = w.conn.SetWriteDeadline(time.Now().Add(handshakeTimeout))
+			_ = w.out.Encode(StatReply{Error: errStatTooLarge.Error()})
+		}
 		return
 	}
 	// Scanner caps a request at 64 KiB. Check the whole line before dispatch.
@@ -81,7 +94,11 @@ func decodeRequest(line []byte) (StatRequest, bool) {
 		}
 		seen[key] = true
 		switch key {
-		case "op", "json", "func", "stat", "filter", "args", "prog_id":
+		case "op", "json", "func", "prog_id":
+		case "stat", "more_stats", "filter", "args":
+			if req.Op != "add" {
+				return StatRequest{}, false
+			}
 		default:
 			return StatRequest{}, false
 		}
@@ -140,7 +157,16 @@ func (o Options) exchange(conn *net.UnixConn, req StatRequest, timeout time.Dura
 	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 		return StatReply{}, err
 	}
-	if err := w.out.Encode(req); err != nil {
+	// Check the actual wire size before writing. Otherwise an oversized
+	// request may see only a broken pipe when the server stops scanning.
+	line, err := json.Marshal(req)
+	if err != nil {
+		return StatReply{}, err
+	}
+	if len(line)+1 > bufio.MaxScanTokenSize {
+		return StatReply{}, errStatTooLarge
+	}
+	if _, err := conn.Write(append(line, '\n')); err != nil {
 		return StatReply{}, err
 	}
 	// The server waits for our request before writing the reply, so the

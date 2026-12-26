@@ -14,7 +14,7 @@ import (
 func counterFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.StringSliceFlag{Name: "func", Usage: "count at this injected hook (repeatable with inject-run)"},
-		&cli.StringSliceFlag{Name: "stat", Usage: "count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len()))'. Grouping with by and capture are unavailable"},
+		&cli.StringSliceFlag{Name: "stat", Usage: "count matching hook calls with optional bytes, sum, hist, min and max columns, e.g. '(bytes, hist(pkt_len()))'. Repeat for separate tables with shared filters. Grouping with by and capture are unavailable"},
 		&cli.StringSliceFlag{Name: "arg-filter", Usage: "match a hook argument, e.g. 'site==42' (repeatable)"},
 		&cli.StringFlag{Name: "filter", Usage: "match a Kunai packet filter at the hook"},
 	}
@@ -73,10 +73,10 @@ func sendStatCommand(cmd *cli.Command, req follow.StatRequest) error {
 
 func addStatCommand(_ context.Context, cmd *cli.Command) error {
 	stats, names := cmd.StringSlice("stat"), cmd.StringSlice("func")
-	if cmd.Args().Len() != 0 || len(names) != 1 || len(stats) != 1 || cmd.Bool("json") {
-		return errors.New("stat add needs one --func HOOK and one --stat, without --json or positional arguments")
+	if cmd.Args().Len() != 0 || len(names) != 1 || len(stats) == 0 || cmd.Bool("json") {
+		return errors.New("stat add needs one --func HOOK and at least one --stat, without --json or positional arguments")
 	}
-	return sendStatCommand(cmd, follow.StatRequest{Op: "add", Func: names[0], Stat: stats[0], Args: cmd.StringSlice("arg-filter"), Filter: cmd.String("filter")})
+	return sendStatCommand(cmd, follow.StatRequest{Op: "add", Func: names[0], Stat: stats[0], MoreStats: stats[1:], Args: cmd.StringSlice("arg-filter"), Filter: cmd.String("filter")})
 }
 
 func delStatCommand(_ context.Context, cmd *cli.Command) error {

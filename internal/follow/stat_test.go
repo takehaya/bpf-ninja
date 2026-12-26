@@ -1,6 +1,9 @@
 package follow
 
 import (
+	"bufio"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -50,7 +53,13 @@ func TestStatSocket(t *testing.T) {
 	if _, err := opts.StatCommand(os.Getpid()+1, StatRequest{Op: "read"}); err == nil {
 		t.Fatal("wrong pid")
 	}
-	for _, line := range []string{`{"op":"read","bogus":1}`, `{"op":"add","op":"read"}`, `{"Op":"read"}`, `{"op":"read","args":null}`, `{"op":"read"}{}`, strings.Repeat(" ", 65536) + `{"op":"read"}`} {
+	for _, line := range []string{
+		`{"op":"read","bogus":1}`, `{"op":"add","op":"read"}`, `{"Op":"read"}`,
+		`{"op":"add","args":null}`, `{"op":"read"}{}`, `{"op":"add","stat":"calls","more_stats":null}`,
+		`{"op":"add","stat":"calls","more_stats":[],"more_stats":[]}`,
+		`{"op":"add","stat":"bytes","more_stats":[{"op":"del"}]}`,
+		`{"op":"add","stat":"calls","write":"x"}`, `{"op":"read","more_stats":[]}`,
+	} {
 		w := rawPeer(t, opts, message{Type: typeStat, Version: Version})
 		if _, err := w.receive(time.Second); err != nil {
 			t.Fatal(err)
@@ -111,5 +120,44 @@ func TestStatServerRejectsWrongUser(t *testing.T) {
 	opts.PeerUID--
 	if _, err := opts.StatCommand(0, StatRequest{Op: "add", Func: "hook", Stat: "calls"}); err == nil {
 		t.Fatal("server accepted another user")
+	}
+}
+
+func TestStatRequestSize(t *testing.T) {
+	opts := testOptions(t)
+	var calls atomic.Int32
+	opts.Stat = func(r StatRequest) (StatReply, error) {
+		calls.Add(1)
+		if r.Stat != "calls" || len(r.MoreStats) != 2 || r.MoreStats[0] != "hist(pkt_len())" || !strings.HasSuffix(r.MoreStats[1], "min(arg:value->rc)") {
+			t.Error("tables changed in transit")
+		}
+		return StatReply{}, nil
+	}
+	listen(t, opts)
+	// Include JSON escaping of the arrow and the trailing newline.
+	req := StatRequest{Op: "add", Func: "hook", Stat: "calls", MoreStats: []string{"hist(pkt_len())", "min(arg:value->rc)"}}
+	line, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.MoreStats[1] = strings.Repeat(" ", bufio.MaxScanTokenSize-len(line)-1) + req.MoreStats[1]
+	if _, err := opts.StatCommand(0, req); err != nil {
+		t.Fatal(err)
+	}
+	req.MoreStats[1] = " " + req.MoreStats[1]
+	if _, err := opts.StatCommand(0, req); !errors.Is(err, errStatTooLarge) {
+		t.Fatalf("client size check: %v", err)
+	}
+	// A peer can bypass the client check. The handler must never see it.
+	w := rawPeer(t, opts, message{Type: typeStat, Version: Version})
+	if _, err := w.receive(time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.out.Encode(req); err != nil {
+		t.Fatal(err)
+	}
+	var reply StatReply
+	if err := json.NewDecoder(w.conn).Decode(&reply); err != nil || reply.Error != errStatTooLarge.Error() || calls.Load() != 1 {
+		t.Fatalf("server size check: %v %+v, %d calls", err, reply, calls.Load())
 	}
 }

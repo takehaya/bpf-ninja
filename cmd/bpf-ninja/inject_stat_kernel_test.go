@@ -249,6 +249,8 @@ func TestBpfInjectStatTables(t *testing.T) {
 			send(byte(2+j%2), ttl)
 		}
 	}
+	// Re-adding a startup definition must preserve every generation.
+	statCLI(t, "add", "--func", c.name, "--arg-filter", c.args[0], "--filter", c.expr, "--stat", tables[0], "--stat", tables[1])
 	for _, args := range [][]string{{"--json"}, {"del", "--json", c.name}} {
 		out := statCLI(t, args...)
 		dec := json.NewDecoder(strings.NewReader(out))

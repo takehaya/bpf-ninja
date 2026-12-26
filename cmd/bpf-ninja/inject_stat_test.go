@@ -218,3 +218,46 @@ func TestInjectStatTableStatus(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestInjectStatTableRequests(t *testing.T) {
+	o := new(counterOwner)
+	// Direct requests must be checked even when they bypass the CLI.
+	for _, tc := range []struct {
+		req  follow.StatRequest
+		want string
+	}{
+		{follow.StatRequest{Op: "read", MoreStats: []string{"calls"}}, "invalid stat request"},
+		{follow.StatRequest{Op: "links", ProgID: 1, MoreStats: []string{"calls"}}, "program ID"},
+		{follow.StatRequest{Op: "del", Func: "hook", MoreStats: []string{"calls"}, Final: func(follow.StatReply) error { return nil }}, "invalid stat request"},
+		{follow.StatRequest{Op: "add", Func: "hook", MoreStats: []string{"calls"}}, "empty"},
+		{follow.StatRequest{Op: "add", Func: "hook", Stat: "calls", MoreStats: []string{"bytes by arg:site"}}, "grouping with by"},
+		{follow.StatRequest{Op: "add", Func: "hook", Stat: "calls", MoreStats: []string{"(a=sum(1),a=min(1))"}}, "two columns"},
+		{follow.StatRequest{Op: "add", Func: "hook", Stat: "calls", MoreStats: []string{"(bytes,sum(1),sum(2),sum(3),sum(4),sum(5),sum(6),sum(7),sum(8))"}}, "8 value columns"},
+		{follow.StatRequest{Op: "add", Func: "hook", Stat: "(hist(1),min(2),max(3),sum(4))", MoreStats: []string{"(sum(1),sum(2),sum(3),sum(4))", "hist(5)"}}, "across all tables"},
+		{follow.StatRequest{Op: "add", Func: "hook", Stat: "calls", MoreStats: []string{"bytes"}, Filter: "eth capture headers"}, "capture clause"},
+	} {
+		if _, err := o.request(tc.req); err == nil || !strings.Contains(err.Error(), tc.want) || len(o.counters) != 0 {
+			t.Errorf("%+v: got %v, want %q", tc.req, err, tc.want)
+		}
+	}
+	// Lengths and arguments do not use any of the eight packet slots.
+	full := "(bytes, sum(arg:site), sum(1), hist(2), min(3), max(4))"
+	if _, err := o.request(follow.StatRequest{Op: "add", Func: "full", Stat: full, MoreStats: []string{full}}); err != nil {
+		t.Fatal(err)
+	}
+	o = new(counterOwner)
+	add := follow.StatRequest{Op: "add", Func: "hook", Stat: "sum(ipv4.ttl)", MoreStats: []string{"(bytes,lo=min(ipv4.ttl))"}, Filter: "eth/ipv4"}
+	if _, err := o.request(add); err != nil {
+		t.Fatal(err)
+	}
+	first := o.counters[0]
+	if _, err := o.request(add); err != nil || len(o.counters) != 1 || o.counters[0] != first {
+		t.Fatalf("repeat replaced counter: %v", err)
+	}
+	for _, more := range [][]string{nil, {"bytes", "lo=min(ipv4.ttl)"}, {"(bytes,lo=max(ipv4.ttl))"}, {"(bytes,lo=min(ipv4.ttl + 1))"}, {"(bytes,lo=min(ipv4.ttl))", "calls"}} {
+		add.MoreStats = more
+		if _, err := o.request(add); err == nil || !strings.Contains(err.Error(), "different counter") || o.counters[0] != first {
+			t.Fatalf("accepted changed tables %v: %v", more, err)
+		}
+	}
+}

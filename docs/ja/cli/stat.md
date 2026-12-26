@@ -500,19 +500,23 @@ stdout はローダーが使います。
 たとえば miss の hook を追加するルールなら、別の端末で次のように実行します。
 
 ```bash
-sudo bpf-ninja stat add --func ninja_sessions_miss --stat calls
+sudo bpf-ninja stat add --func ninja_sessions_miss --filter 'eth/ipv4' \
+  --stat '(bytes, hist(pkt_len()))' --stat '(lo=min(ipv4.ttl), hi=max(ipv4.ttl))'
 sudo bpf-ninja stat --json
 sudo bpf-ninja stat del ninja_sessions_miss
 ```
 
-- `add` に hook 名と `--stat` を 1 つずつ渡します。フィルタは `inject-run` と同じです。
+- `add` に hook 名を 1 つ、`--stat` を 1 つ以上渡します。フィルタは `inject-run` と同じです。
   この `inject-run` がロードして今も対象の hook があるプログラムと、今後ロードするプログラムで数えます。
+- リクエスト全体の上限は、JSON のエスケープと末尾の改行を含めて 65,536 バイトです。
+  上限を超えると表は 1 つも追加されません。フィルタを短くするか、表の数を減らしてください。
 - 既存のプログラムでは、attach した時点から数えます。それ以前の分は入りません。
   `stat` で各行の状態を確認してください。
 - 同じ指定を繰り返しても数はそのままです。
-  列やフィルタを変えるには、まず削除します。
+  表の数や順序、列、フィルタを変えるには、まず削除します。
   もう一度追加すると新しい観測点の番号で 0 から数えます。
 - `del` は加算を止め、実行中の呼び出しを待ち、最後の数を出してから、その hook の observer を外します。
+- 最後の出力にはすべての表が並び、指定したヒストグラムや最小値、最大値も含まれます。
   JSON Lines で読むには `stat del --json HOOK` を使います。
   最後の読み取りや出力に失敗しても削除します。
   ほかのカウンタは数え続けます。

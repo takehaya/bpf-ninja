@@ -77,7 +77,10 @@ func TestBpfInjectStatChange(t *testing.T) {
 	if n := tracingLinksForProgram(t, id); n != 0 {
 		t.Fatal("attached without --stat")
 	}
-	add := []string{"add", "--pid", fmt.Sprint(os.Getpid()), "--func", "rec_pols", "--stat", "(calls, bytes)", "--arg-filter", "value->pol_rc>=2", "--filter", "eth"}
+	add := []string{"add", "--pid", fmt.Sprint(os.Getpid()), "--func", "rec_pols",
+		"--stat", "(bytes, field=sum(eth.ethertype + 5))",
+		"--stat", "(lo=min(arg:value->pol_rc), hi=max(arg:value->pol_rc), dist=hist(pkt_len()))",
+		"--arg-filter", "value->pol_rc>=2", "--filter", "eth"}
 	statCLI(t, add...)
 	maps := counterMaps(t)
 	if len(maps) <= len(base) {
@@ -95,12 +98,16 @@ func TestBpfInjectStatChange(t *testing.T) {
 		t.Fatalf("got %d links, want 2", n)
 	}
 	read := statCLI(t, "--json")
-	if !strings.Contains(read, `"calls":{"total":3}`) || !strings.Contains(read, `"total":192`) || !strings.Contains(read, `"calls":{"total":2}`) {
+	if strings.Count(read, `"calls":{"total":3}`) != 2 || strings.Count(read, `"stat":2`) != 1 ||
+		!strings.Contains(read, `"total":192`) || !strings.Contains(read, `"total":15`) || !strings.Contains(read, `"calls":{"total":2}`) {
 		t.Fatal(read)
 	}
-	del := statCLI(t, "del", "--json", "rec_pols")
-	if !strings.Contains(del, `"calls":{"total":3}`) || strings.Contains(del, "_miss\"") {
-		t.Fatal(del)
+	del := statCLI(t, "del", "rec_pols")
+	text := strings.Join(strings.Fields(del), " ")
+	for _, want := range []string{"STAT 1", "STAT 2", "rec_pols follow 3 - 192 - 15", "rec_pols follow 3 - 2 0 - 0 - 0 - 3", "dist POINT 1 RANGE TOTAL DELTA 64..127 3 -"} {
+		if !strings.Contains(text, want) || strings.Contains(text, "rec_pols_miss") {
+			t.Fatalf("want %q in %s", want, del)
+		}
 	}
 	if n := tracingLinksForProgram(t, id); n != 1 {
 		t.Fatalf("links after del: %d", n)
@@ -150,7 +157,10 @@ func TestBpfInjectStatAddDuringLoad(t *testing.T) {
 	defer unlock()
 	added := make(chan error, 1)
 	go func() {
-		_, err := o.request(follow.StatRequest{Op: "add", Func: "rec_pols", Stat: "calls"})
+		_, err := o.request(follow.StatRequest{
+			Op: "add", Func: "rec_pols", Stat: "calls",
+			MoreStats: []string{"(bytes, min(arg:value->pol_rc), max(arg:value->pol_rc), hist(pkt_len()))"},
+		})
 		added <- err
 	}()
 	for deadline := time.Now().Add(time.Second); o.mu.TryLock(); {
@@ -178,7 +188,8 @@ func TestBpfInjectStatAddDuringLoad(t *testing.T) {
 	printed := false
 	client := follow.Options{PrintFinal: func(reply follow.StatReply) error {
 		printed = true
-		if !strings.Contains(reply.Output, `"calls":{"total":2}`) || !strings.Contains(reply.Output, `"calls":{"total":3}`) || !strings.Contains(reply.Output, `"status":"complete"`) {
+		if strings.Count(reply.Output, `"calls":{"total":2}`) != 2 || strings.Count(reply.Output, `"calls":{"total":3}`) != 2 ||
+			!strings.Contains(reply.Output, `"total":128`) || !strings.Contains(reply.Output, `"total":192`) || !strings.Contains(reply.Output, `"status":"complete"`) {
 			t.Fatal(reply.Output)
 		}
 		if tracingLinksForProgram(t, id) != 1 {
@@ -186,7 +197,7 @@ func TestBpfInjectStatAddDuringLoad(t *testing.T) {
 		}
 		sendPolicies(t, p, 1)
 		again, err := snapshotCounters([]*ownedCounter{c}, true)
-		if err != nil || !strings.Contains(again.Output, `"calls":{"total":2}`) {
+		if err != nil || strings.Count(again.Output, `"calls":{"total":2}`) != 2 || !strings.Contains(again.Output, `"total":128`) {
 			t.Fatalf("counter kept running: %v %s", err, again.Output)
 		}
 		return nil
