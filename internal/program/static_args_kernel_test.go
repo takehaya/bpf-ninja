@@ -134,11 +134,25 @@ func TestBpfStaticArgumentPositions(t *testing.T) {
 }
 
 // Each function gets 7 in its argument value, whose register is known only
-// when no parameter before it was dropped.
+// when no parameter before it was dropped or takes a second register.
 const echoPositionSource = `
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
+struct pair { __u64 a, b; };
+struct small { __u32 a, b; };
 volatile int g = 7;
+static __noinline int one_register(struct xdp_md *ctx, struct small s, int value) {
+    return ctx->ingress_ifindex + s.a + s.b + value;
+}
+static __noinline int two_registers(struct xdp_md *ctx, struct pair p, int value) {
+    return ctx->ingress_ifindex + p.a + p.b + value;
+}
+static __noinline int dropped_before_pair(struct xdp_md *ctx, int value, struct pair p) {
+    return ctx->ingress_ifindex + p.a + p.b;
+}
+__noinline int wide_integer(struct xdp_md *ctx, unsigned __int128 p, int next, int value) {
+    return ctx->ingress_ifindex + (int)p + (int)(p >> 64) + next;
+}
 __noinline int reads(struct xdp_md *ctx, int a, int b) { return ctx->ingress_ifindex + a + b; }
 __noinline int ignores(struct xdp_md *ctx, int a, int b) { return ctx->ingress_ifindex + a; }
 static __noinline int to_reader(struct xdp_md *ctx, int a, int value) {
@@ -153,7 +167,11 @@ static __noinline int to_helper(struct xdp_md *ctx, int value) {
 }
 SEC("xdp")
 int arg_target(struct xdp_md *ctx) {
-    int r = to_reader(ctx, g + 1, g);
+    struct small s = {g, g};
+    struct pair p = {g + 1, g + 2};
+    int r = one_register(ctx, s, g) +
+            two_registers(ctx, p, g) + dropped_before_pair(ctx, g, p) +
+            wide_integer(ctx, ((unsigned __int128)p.a << 64) | p.b, g + 3, g) + to_reader(ctx, g + 1, g);
     asm volatile("r3 = 1" ::: "r3");
     r += to_ignorer(ctx, g + 1, g);
     return (r + to_helper(ctx, g)) & 1;
@@ -165,6 +183,10 @@ func TestBpfArgEchoPositions(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 	id := progID(t, loadXDPByName(t, echoPositionSource, "arg_target"))
 	for _, tc := range []struct{ fn, refusal string }{
+		{"one_register", ""},
+		{"two_registers", `"p" takes 16 bytes`},
+		{"dropped_before_pair", `"p" takes 16 bytes`},
+		{"wide_integer", `"p" takes 16 bytes`},
 		{"to_reader", ""},
 		{"to_ignorer", "certain read of incoming R3"},
 		{"to_helper", ""},

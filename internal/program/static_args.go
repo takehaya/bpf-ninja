@@ -57,16 +57,38 @@ func checkArgumentPositions(guard *attach.ExtensionGuard, t attach.Target, names
 	if len(names) == 0 || t.Generated {
 		return nil
 	}
+	remedy := "Make the function global"
 	spec, err := guard.Spec(t.Program)
 	if err == nil {
 		var fn *btf.Func
 		err = spec.TypeByName(t.FuncName, &fn)
-		if err == nil && fn.Linkage == btf.StaticFunc && !attach.IsGeneratedHook(spec, t.FuncName) {
-			err = checkStaticArgs(t)
+		if err == nil && !attach.IsGeneratedHook(spec, t.FuncName) {
+			if err = checkOneRegisterParams(fn); err != nil {
+				remedy = "Pass that parameter by pointer"
+			} else if fn.Linkage == btf.StaticFunc {
+				err = checkStaticArgs(t)
+			}
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("function %q: cannot verify argument position for %q: %w. Make the function global or filter on the packet", t.FuncName, strings.Join(names, ", "), err)
+		return fmt.Errorf("function %q: cannot verify argument position for %q: %w. %s or filter on the packet", t.FuncName, strings.Join(names, ", "), err, remedy)
+	}
+	return nil
+}
+
+// checkOneRegisterParams refuses a prototype whose parameters are not in
+// consecutive registers. A struct or an integer of 9 to 16 bytes takes two and
+// an empty struct none. The verifier accepts such an integer even in a global
+// function, where the kernel's own argument slots are unreliable as well.
+func checkOneRegisterParams(fn *btf.Func) error {
+	proto, ok := fn.Type.(*btf.FuncProto)
+	if !ok {
+		return fmt.Errorf("no BTF prototype")
+	}
+	for _, p := range proto.Params {
+		if size, err := btf.Sizeof(p.Type); err != nil || size < 1 || size > 8 {
+			return fmt.Errorf("parameter %q takes %d bytes, not one argument register", p.Name, size)
+		}
 	}
 	return nil
 }
