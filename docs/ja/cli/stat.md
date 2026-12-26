@@ -89,7 +89,8 @@ sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action' --stat 'calls by ipv
 
 1 本の observer が条件を 1 回だけ調べ、指定した順に表ごとの map を更新します。
 表は `STAT 1`、`STAT 2` の順に出ます。
-どれかの表に `by arg:site` があれば、すべての表で開始時に選んだプログラムだけを数えます。
+起動済みのプログラムを `bpf-ninja --stat` で数える場合、どれかの表に `by arg:site` があれば、すべての表で開始時に選んだプログラムだけを数えます。
+[inject-run で数える場合](#inject-run-でロード時から数える)は、このキーを使ってもロードし直したプログラムに追従します。
 どれかの表がパケットを読む場合、パケットのない呼び出しはすべての表で `NOPKT` に入ります。
 
 パケットの式とキーには、すべての表で合わせて 8 枠を使えます。
@@ -206,12 +207,12 @@ static な関数の呼び出しでコンテキストを読み取れなかった�
 
 `--stat` の最後に `by` を 1 回書きます。
 `by` のあとが表のキーです。すべての列をこのキーごとに分けます。
-呼び出し位置や `--no-follow` を指定しない限り、キーで分けても生成した hook に追従します。
+起動済みのプログラムを `bpf-ninja --stat` で数える場合、`by arg:site` や `--no-follow` を指定しない限り、生成した hook に追従します。
 新しい観測点では、直近に集合から読んだタグなど、分かっているキーの行を用意してから数え始めます。
 
-キーの行は、すべての表と観測点を合わせて 1 回の実行で 16,384 行までです。
+`bpf-ninja --stat` のキーの行は、すべての表と観測点を合わせて 1 回の実行で 16,384 行までです。
 追従する場合、カーネルは必要になった行からメモリを確保します。各観測点の `other` は別枠です。
-次の hook のキーが入りきらなくなると、その hook 以降はキーで分ける表の `other` だけに数えます。
+次の hook のキーが入りきらなくなると、その hook ではキーで分ける表の `other` だけに数えます。
 対象のプログラムごとに 1 回知らせます。すでにある行はそのまま使います。
 
 ```bash
@@ -223,7 +224,7 @@ sudo bpf-ninja -p 42 --func ninja_sessions --hooks-json hooks.json --stat 'calls
   `--mode exit` を指定し、`--func` と `--site` は付けません。
   名前と 0 以外の値の扱いは Kunai の `action` と同じです。
 - `by arg:site` は生成した hook の引数 `site` が示す呼び出し位置ごとに分けます。
-  ロード時の [hooks ファイル](../inject-hook-capture.md) を渡してください。
+  起動済みのプログラムを `bpf-ninja --stat` で数える場合は、ロード時の [hooks ファイル](../inject-hook-capture.md) を渡してください。
   プログラム ID とカーネルのタグが一致する必要があります。ロードし直すと位置が変わることがあります。
 
 ```text
@@ -237,7 +238,7 @@ POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS
 観測点ごとに、キーの行と `other` の合計を `(all)` に表示します。
 呼び出しが 0 回のキーは省きますが、`other` は 0 回でも表示します。
 名前のない verdict や、観測点あたり 1,024 個（ヒストグラムを含む表では 128 個）の上限を超えたキーは `other` に入ります。
-`RMISS` と `NOPKT` は `(all)` にだけ表示します。
+`RMISS`、`NOPKT`、追従の欠けは `(all)` にだけ表示します。
 
 ### 引数やパケットのフィールドで分ける
 
@@ -251,7 +252,8 @@ sudo bpf-ninja -p 42 --func rec_pols --stat 'calls by arg:value->port'
 
 - `arg:status.ret` は生成した hook に渡された結果を入口で読めます。
   既知のエラーは `-17 (EEXIST)` や `-524 (ENOTSUPP)` のように名前付きで表示します。
-  0、−1 から −133、−524 は個別に数え、ほかの値は `other` に入れます。
+  0、−1 から −133、−524（ヒストグラムを含む表では 0 から −127）を個別に数えます。
+  残りは `other` に入れます。
 - ほかの整数の引数やメンバーは `sum(arg:...)` と同じ規則で指定します。キーには `arg:` の式を 1 つ書き、ホストのバイト順で読みます。
   ポインタが NULL の場合やメンバーを読めない場合は、呼び出しを `other` に入れます。値が 0 のキーには専用の行があります。
 - パケットのキーには、DSL フィルタの 128 bit までのフィールドやスライスを指定できます。ラベルも使えます。
@@ -385,11 +387,12 @@ stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow
 
 - `recursion_misses` が 0 ではありません。同じ CPU ですでに動いている observer を、カーネルは重ねて動かしません。
 - 追えなかった期間があります。後からロードされたプログラムが、observer のない状態で動いたか、動いた可能性があります。
+- 最小値か最大値の `lost_updates` が 0 ではありません。
 - `replaced` の行があります。
 - 追える数を超えるプログラムがロードされました。このときは `follow_over_limit=N` が付き、数えなかった関数の数を示します。
 - 最後の読み取りに失敗しました。終了コードが 1 になるのは、この場合と出力を書き込めない場合だけです。それ以外は `incomplete` でも 0 で終わります。
 
-一致した呼び出しの本当の回数は、`calls` 以上、`calls + recursion_misses` 以下です。
+observer が付いていた期間に一致した呼び出しの本当の回数は、`calls` 以上、`calls + recursion_misses` 以下です。
 この範囲に `NOPKT` の呼び出しは含みません。合計の列については、このような範囲を示せません。
 
 途中の読み取りに失敗すると、その回は表示せずに警告を出し、次の回が長い間隔の分を示します。
@@ -463,24 +466,33 @@ sudo bpf-ninja stat --json
 ```
 
 hook ごとに `--func` を指定します。`--stat` を繰り返すと、選んだ各 hook に指定した順で表が増えます。
-たとえば IPv4 のパケット長と TTL を調べるには、上の `--stat calls` を
-`--filter 'eth/ipv4' --stat '(bytes, hist(pkt_len()))' --stat '(min(ipv4.ttl), max(ipv4.ttl))'` に替えます。
-値は 1 つの表に 8 列まで、パケットの式は全表で合計 8 個までです。
+たとえば IPv4 の宛先ごとのパケット長と全体の TTL の範囲を調べるには、上の `--stat calls` を
+`--filter 'eth/ipv4' --stat '(bytes, hist(pkt_len())) by ipv4.dst' --stat '(min(ipv4.ttl), max(ipv4.ttl))'` に替えます。
+
+値は 1 つの表に 8 列までです。パケットの式とキーは hook ごとに全表で 8 枠を共有します。
+64 bit を超えるキーは 2 枠を使います。
 JSON の `stat` は hook ごとに 1 から始まる表の番号です。
 
 追加した `entry` の hook も含め、hook の入口で数えます。
 条件は `--arg-filter 'site==42'` や Kunai の `--filter 'eth/ipv4'` で絞れます。
-ここでは `by`、pin した集合、`-w`、フィルタの `capture` 節は使えません。
 1 パケットが同じ hook を何度も呼ぶことがあります。
+
+- パケットのフィールド、整数の引数、`arg:status.ret` などのメンバーごとに数えられます。
+- 引数 `site` がある hook では、`by arg:site` でロードごとの呼び出し位置に分けて数えます。
+  `stat add` でも `--hooks-json` は不要です。
+  位置が変わっても条件 `site==42` は常に番号 42 を選びます。
+- hook の入口では verdict が分からないため、`by action` は使えません。
+  `by @NAME` を含めて pin した集合は使えません。`-w` とフィルタの `capture` 節も指定できません。
 
 両方のコマンドを同じ network namespace で root として実行してください。
 複数の `inject-run` が動いているときは `stat --pid PID` で `inject-run` の PID を指定します。
 何人で読んでも、各コマンドは累計を 1 回だけ読み、数はリセットしません。
-JSON に差と間隔は付きません。
+JSON の `by`、`key`、`other` は `bpf-ninja --stat` と同じです。差と間隔は付きません。
+
 stdout はローダーが使います。
 ロード直後に終わる場合も含め、ローダーが終わるとカウンタも消えます。
 
-- ロードし直すたびに、新しいプログラムにある指定の hook ごとに行が増えます。
+- 再ロード時に、指定した hook があれば観測点が増えます。
   カウンタと追従する capture を合わせて最長 1 秒待ちます。
   attach が遅れると gap が付き、失敗すると行は `skipped` になります。
   どちらもロードを拒否しません。
@@ -490,19 +502,31 @@ stdout はローダーが使います。
   ロードを待っている hook は stderr に出ます。
 - status の `retained_programs` は、カウンタが保持するプログラムの数です。
   古いプログラムも再び動くことがあるため、map とともに残ります。
-  hook ごとにプログラムの型別に、最初の 1 本と追加の 1,024 回分の枠があります。
 - [追従する capture](../inject-hook-capture.md) も同じプログラムに付けられます。
   カーネル 7.0 から 7.2.5 で tail call を使うプログラムでは、別の関数に付けられますが、同じ関数への 2 本目は拒否します。
+
+### ローダーの実行中に使える表と行の数
+
+- hook 名とプログラムの型の組ごとに、全表と全ロードを合わせて `other` を除く 16,384 行までです。
+  各表では観測点あたり 1,024 個、ヒストグラムを含む表では 128 個までです。
+  新しい観測点で既知のキーが入りきらない場合、その観測点ではキーで分ける全表で `other` だけに数えます。
+  読み取るたびに対象のプログラムと hook を stderr に出します。
+- hook 名とプログラムの型の組ごとに、失敗も含めて 1,025 回まで attach を試みます。
+  それ以降のロードには行を作りません。`follow_over_limit` と status の `incomplete` で確認できます。
+- 1 つの `inject-run` に登録できる表は、ロード待ちの hook も含めて全 hook で 32 個までです。
+  `stat del` でその hook の表の分だけ空きが戻ります。
+- `stat add` のために、過去のロード分も含めて hook を延べ 65,536 個まで記録します。
+  上限を超えても既存のカウンタは動き続けます。新しく追加するには `inject-run` を再起動してください。
 
 ### ローダーの実行中にカウンタを追加・削除する
 
 カウンタを指定せずに `inject-run` を起動しても、あとから追加できます。
 数えたい hook はルールで入れておきます。
-たとえば miss の hook を追加するルールなら、別の端末で次のように実行します。
+たとえば引数 `site` を持つ miss の hook を追加するルールなら、別の端末で次のように実行します。
 
 ```bash
 sudo bpf-ninja stat add --func ninja_sessions_miss --filter 'eth/ipv4' \
-  --stat '(bytes, hist(pkt_len()))' --stat '(lo=min(ipv4.ttl), hi=max(ipv4.ttl))'
+  --stat '(bytes, hist(pkt_len())) by arg:site' --stat '(lo=min(ipv4.ttl), hi=max(ipv4.ttl))'
 sudo bpf-ninja stat --json
 sudo bpf-ninja stat del ninja_sessions_miss
 ```
@@ -516,7 +540,8 @@ sudo bpf-ninja stat del ninja_sessions_miss
 - 同じ指定を繰り返しても数はそのままです。
   表の数や順序、列、フィルタを変えるには、まず削除します。
   もう一度追加すると新しい観測点の番号で 0 から数えます。
-- `del` は加算を止め、実行中の呼び出しを待ち、最後の数を出してから、その hook の observer を外します。
+- `del` はキーの追加と加算を止め、実行中の呼び出しを待ちます。
+  最後の数を出してから、その hook の observer を外します。
 - 最後の出力にはすべての表が並び、指定したヒストグラムや最小値、最大値も含まれます。
   JSON Lines で読むには `stat del --json HOOK` を使います。
   最後の読み取りや出力に失敗しても削除します。

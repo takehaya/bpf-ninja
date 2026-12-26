@@ -33,7 +33,7 @@ Native XDP capture with `--mode xdp` loads an XDP program, not a tracing observe
 ## What the check rules out
 
 The check blocks a new helper that replaces a map entry, writes user memory, redirects packets, overrides a return value, or tail-calls another program.
-`TestObserverHelpersRejectStateChangingAndUnknownCalls` checks that `bpf_map_update_elem`, `bpf_map_delete_elem`, `bpf_tail_call`, `bpf_redirect`, `bpf_override_return`, `bpf_probe_write_user`, `bpf_get_prandom_u32`, an unknown helper number, and a kfunc call are refused.
+`TestObserverHelpersRejectStateChangingAndUnknownCalls` checks that an observer without counters cannot call `bpf_map_update_elem`. It also checks that `bpf_map_delete_elem`, `bpf_tail_call`, `bpf_redirect`, `bpf_override_return`, `bpf_probe_write_user`, `bpf_get_prandom_u32`, an unknown helper number, and a kfunc call are refused.
 
 For insertion, the check requires the flag and table descriptor immediately before the helper call.
 It rejects branches into the middle of that sequence. `TestObserverInsertOnlyIntoOwnTable` checks these restrictions.
@@ -54,7 +54,7 @@ When a generator starts to call a helper that is not on the list, every capture 
 Make these changes together:
 
 1. Add the helper to the `switch` in `checkObserverHelpers`.
-2. Add it to the list at the end of `TestObserverFormsUseAllowedHelpers`. That test builds the entry, exit, gated entry, gated exit, static exit, recording, and `--arg-echo` observer forms and checks each against the allow-list. It fails when none of those forms emits a listed helper.
+2. Add it to the list at the end of `TestObserverFormsUseAllowedHelpers`. That test builds the entry, exit, gated entry, gated exit, static exit, recording, `--stat` and `--arg-echo` observer forms and checks each against the allow-list. It fails when none of those forms emits a listed helper.
 3. Add a row to the table on this page.
 
 ## Related pages

@@ -253,7 +253,7 @@ The capture learns of a new program in two ways:
 
 | Discovery method | How it works |
 |---|---|
-| Notification from `inject-run` | The capture subscribes to every `inject-run` in its network namespace at start and every two seconds after. `inject-run` announces each rewritten program and holds the loader until subscribed captures attach, so it cannot run unobserved. Without `--fail-closed`, a fallback to the original program is not announced; use `--fail-closed` to require hooks or refusal. |
+| Notification from `inject-run` | The capture subscribes to every `inject-run` in its network namespace at start and every two seconds after. `inject-run` announces each rewritten program and holds the loader for up to one second while subscribed captures and counters attach. Without `--fail-closed`, a fallback to the original program is not announced; use `--fail-closed` to require hooks or refusal. |
 | Polling program IDs every 20 ms | Finds programs of an unreachable `inject-run`, such as one in another network namespace or one with all 32 sockets taken. If none is reachable at start, the capture prints `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...`. |
 
 Following behavior and scope:
@@ -263,7 +263,7 @@ Following behavior and scope:
 - `--no-follow` restricts the capture to the programs named at start.
 - A capture with `--site` does not follow reloaded programs either.
 
-`inject-run` holds that load for at most one second, counting all captures together. After that, the load continues and the capture reports the attach as late. After a timeout, `inject-run` closes the connection, and the capture reconnects on its two-second scan. The next load after reconnection waits up to one second for the capture again.
+`inject-run` holds that load for at most one second, shared by all captures and counters. After that, the load continues and the capture reports the attach as late. After a timeout, `inject-run` closes the connection, and the capture reconnects on its two-second scan. The next load after reconnection waits up to one second for the capture again.
 
 The wait runs on `inject-run`'s single tracing thread. Another target thread keeps running until it reaches a stop that the supervisor handles: a program or BTF load, a signal, or any syscall under `--stop-every-syscall`. It then waits until the held load is released, so a wave of loads can add up one hold per load.
 

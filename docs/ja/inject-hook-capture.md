@@ -250,7 +250,7 @@ loader が datapath を reload すると新しいプログラムがロードさ�
 
 | 見つけ方 | 動作 |
 |---|---|
-| `inject-run` からの通知 | capture は開始時とその後 2 秒ごとに、同じ network namespace のすべての `inject-run` に接続します。`inject-run` は hook を追加したプログラムを通知し、attach が終わるまで loader を止めるため、observer が付く前には動きません。`--fail-closed` なしで元のプログラムへ戻したロードは通知されないため、拒否が必要なら `--fail-closed` を付けます。 |
+| `inject-run` からの通知 | capture は開始時とその後 2 秒ごとに、同じ network namespace のすべての `inject-run` に接続します。`inject-run` は hook を追加したプログラムを通知し、capture とカウンタの attach を待つ間、最長 1 秒間 loader を止めます。`--fail-closed` なしで元のプログラムへ戻したロードは通知されないため、拒否が必要なら `--fail-closed` を付けます。 |
 | 20 ms ごとのプログラム ID の監視 | 別の network namespace にある `inject-run` や、32 個のソケットがすべて使われていた `inject-run` のプログラムはこの方法で見つけます。開始時に接続できる `inject-run` がなければ、capture は `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...` を出力します。 |
 
 追跡の動作と対象範囲には次の決まりがあります。
@@ -260,7 +260,7 @@ loader が datapath を reload すると新しいプログラムがロードさ�
 - `--no-follow` を付けると、開始時に指定したプログラムだけに観測範囲を制限します。
 - `--site` を付けた capture も、reload 後のプログラムを追いません。
 
-`inject-run` がロードを保持するのは、1 回のロードにつき全 capture の合計で 1 秒までです。1 秒を過ぎるとロードを先に進め、capture はその attach を遅れとして報告します。タイムアウトの後は接続を閉じ、capture は 2 秒ごとの走査で再接続します。再接続後の次のロードでは、その capture を再び 1 秒まで待ちます。
+`inject-run` がロードを保持するのは、1 回のロードにつきすべての capture とカウンタを合わせて 1 秒までです。1 秒を過ぎるとロードを先に進め、capture はその attach を遅れとして報告します。タイムアウトの後は接続を閉じ、capture は 2 秒ごとの走査で再接続します。再接続後の次のロードでは、その capture を再び 1 秒まで待ちます。
 
 この待機は `inject-run` の単一の tracing スレッド上で直列に実行されます。target の他スレッドは、停止点 (program または BTF のロード、signal、`--stop-every-syscall` でのシステムコール) まで動き続けます。そこに達すると、保持中のロードが解放されるまで待ちます。複数のロードが続くと、ロードごとの待機時間が累積します。
 

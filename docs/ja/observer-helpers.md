@@ -34,7 +34,7 @@ bpf-ninja が attach する tracing のプログラムはすべてここを通�
 
 この一覧があるため、生成処理の変更で一覧外の helper が誤って紛れ込むのを防げます。
 たとえば、map の既存の値の置き換え、ユーザーメモリへの書き込み、パケットの redirect、戻り値の上書き、別のプログラムへの tail call を行う helper を防げます。
-`TestObserverHelpersRejectStateChangingAndUnknownCalls` は、`bpf_map_update_elem`、`bpf_map_delete_elem`、`bpf_tail_call`、`bpf_redirect`、`bpf_override_return`、`bpf_probe_write_user`、`bpf_get_prandom_u32`、未知の helper の番号、kfunc の呼び出しが拒否されることを検証します。
+`TestObserverHelpersRejectStateChangingAndUnknownCalls` は、カウンタがない場合に `bpf_map_update_elem` が拒否されることを検証します。`bpf_map_delete_elem`、`bpf_tail_call`、`bpf_redirect`、`bpf_override_return`、`bpf_probe_write_user`、`bpf_get_prandom_u32`、未知の helper の番号、kfunc の呼び出しが拒否されることを検証します。
 
 キーを追加する場合は、helper の呼び出しの直前にフラグと表のファイル記述子を指定する命令が必要です。
 この命令列の途中への分岐も拒否します。`TestObserverInsertOnlyIntoOwnTable` がこれらの制約を検証します。
@@ -55,7 +55,7 @@ bpf-ninja が attach する tracing のプログラムはすべてここを通�
 次の変更を併せて行います。
 
 1. `checkObserverHelpers` の `switch` に helper を追加します。
-2. `TestObserverFormsUseAllowedHelpers` の末尾の一覧に追加します。このテストは、entry、exit、gated の entry、gated の exit、static の exit、記録、`--arg-echo` の各形式を組み立てて一覧と照合します。一覧にある helper のうち、どの形式も出力しないものが 1 つでもあると失敗します。
+2. `TestObserverFormsUseAllowedHelpers` の末尾の一覧に追加します。このテストは、entry、exit、gated の entry、gated の exit、static の exit、記録、`--stat`、`--arg-echo` の各形式を組み立てて一覧と照合します。一覧にある helper のうち、どの形式も出力しないものが 1 つでもあると失敗します。
 3. このページの表に行を追加します。
 
 ## 関連する文書を読む

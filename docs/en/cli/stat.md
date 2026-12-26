@@ -88,7 +88,8 @@ sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action' --stat 'calls by ipv
 
 One observer checks the conditions once and updates a separate map for each table in command order.
 The tables appear as `STAT 1`, `STAT 2` and so on.
-If any table uses `by arg:site`, the whole run counts only programs selected at startup.
+In a foreground run, `by arg:site` limits all tables to the programs selected at startup.
+[Counting inside inject-run](#count-from-load-time-with-inject-run) follows new loads even with this key.
 If any table needs the packet, calls without a packet go to `NOPKT` in every table.
 
 All tables share eight slots for packet expressions and packet keys.
@@ -207,12 +208,12 @@ A call of a static function whose context could not be read is also counted in `
 
 Write `by` once at the end of `--stat`.
 The word after `by` names the table key, which splits every column.
-Grouped counters follow generated hooks across reloads unless you select a call position or use `--no-follow`.
+The foreground command follows generated hooks across reloads unless you group by `arg:site` or use `--no-follow`.
 Each new point starts with its own rows for the known keys, including tags from the last set scan.
 
-All grouped tables and points share a limit of 16,384 key rows per run.
+All grouped tables and points in a foreground run share a limit of 16,384 key rows.
 The kernel allocates rows as needed for followed hooks. Each point has a separate `other` row outside the limit.
-If the next hook's keys no longer fit, that hook and later ones count only in `other` in grouped tables.
+If the next hook's keys no longer fit, that hook counts only in `other` in grouped tables.
 A notice appears once per affected program. Existing rows stay in use.
 
 ```bash
@@ -224,7 +225,7 @@ sudo bpf-ninja -p 42 --func ninja_sessions --hooks-json hooks.json --stat 'calls
   Use `--mode exit` without `--func` or `--site`.
   Names and the treatment of nonzero results match Kunai's `action`.
 - `by arg:site` groups by call position in a generated hook's `site` argument.
-  Supply the [hooks file](../inject-hook-capture.md) for that load.
+  For a foreground run, supply the [hooks file](../inject-hook-capture.md) for that load.
   The program ID and kernel tag must match. Positions can change on reload.
 
 ```text
@@ -238,7 +239,7 @@ POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS
 For each attached point, `(all)` sums the key rows and `other`.
 Only keys with calls appear, plus `other` even at zero.
 It includes unknown verdicts and keys beyond the limit of 1,024 per point, or 128 for a table with a histogram.
-Only `(all)` carries `RMISS` and `NOPKT`.
+Only `(all)` carries `RMISS`, `NOPKT` and the follow gap counts.
 
 ### Group by an argument or a packet field
 
@@ -252,7 +253,8 @@ sudo bpf-ninja -p 42 --func rec_pols --stat 'calls by arg:value->port'
 
 - `arg:status.ret` reads the result passed to the generated hook, available at entry.
   The table names known errors, including `-17 (EEXIST)` and `-524 (ENOTSUPP)`.
-  It groups 0, −1 through −133 and −524 separately. All other results go to `other`.
+  It groups 0, −1 through −133 and −524 separately, or just 0 through −127 with a histogram.
+  Remaining results go to `other`.
 - Other integer arguments and members follow the same rules as in `sum(arg:...)`. Use a single `arg:` expression in host byte order.
   A null pointer or an unreadable member sends the call to `other`. Zero has its own row.
 - A packet key can be a field or slice of up to 128 bits from the DSL filter, including a labelled layer.
@@ -385,11 +387,12 @@ The status is `incomplete` when at least one of these holds:
 
 - `recursion_misses` is not 0. The kernel skips an observer that is already running on the same CPU.
 - There was a follow gap: a later program ran, or may have run, without the observer.
+- A minimum or maximum has nonzero `lost_updates`.
 - A row is `replaced`.
 - More programs were loaded than can be followed. The line then has `follow_over_limit=N`, the number of functions left out.
 - The last reading failed. Only then, or when the output cannot be written, is the exit code 1; otherwise an `incomplete` run ends with 0.
 
-The true number of matching calls is at least `calls` and at most `calls + recursion_misses`.
+During periods covered by the observer, the true number of matching calls is at least `calls` and at most `calls + recursion_misses`.
 This range does not include the calls in `NOPKT`, and it says nothing about the sums.
 
 A reading that fails while the run goes on is left out with a warning, and the next one covers the longer time.
@@ -463,24 +466,32 @@ sudo bpf-ninja stat --json
 ```
 
 Use `--func` once per hook. Each `--stat` adds a table to every selected hook.
-For example, to see IPv4 lengths and TTLs, replace `--stat calls` above with
-`--filter 'eth/ipv4' --stat '(bytes, hist(pkt_len()))' --stat '(min(ipv4.ttl), max(ipv4.ttl))'`.
-Each table accepts up to eight value columns. The tables share eight packet expressions.
+For example, to see lengths by IPv4 destination and the overall TTL range, replace `--stat calls` above with
+`--filter 'eth/ipv4' --stat '(bytes, hist(pkt_len())) by ipv4.dst' --stat '(min(ipv4.ttl), max(ipv4.ttl))'`.
+
+Each table accepts up to eight value columns. Packet expressions and packet keys share eight slots across the tables for each hook.
+A key wider than 64 bits uses two slots.
 The JSON field `stat` numbers the tables from 1 for each hook.
 
 Counters run at hook entry, including at an injected `entry` hook.
 To narrow the selection, use `--arg-filter 'site==42'` or a Kunai filter such as `--filter 'eth/ipv4'`.
-These counters do not support `by`, pinned sets, `-w` or a filter with a `capture` clause.
 One packet can call a hook several times.
+
+- Group by a packet field, an integer argument or a member such as `arg:status.ret`.
+- For a hook with a `site` parameter, `by arg:site` uses the call positions of each load.
+  Both `inject-run` and `stat add` know these positions without `--hooks-json`.
+  Positions can change on reload. The filter `site==42` always selects the number 42.
+- Hook entry has no program verdict, so `by action` is unavailable.
+  Pinned sets (including `by @NAME`), `-w` and a `capture` clause are also unavailable.
 
 Both commands must run as root in the same network namespace.
 If several supervisors are running, use `stat --pid PID` with the PID of `inject-run`.
 Each reader gets one snapshot without resetting any counts.
-JSON has no deltas or interval.
+JSON uses the same `by`, `key` and `other` fields as a foreground run, without deltas or intervals.
 The loader keeps stdout.
 When the loader exits, even immediately after loading, the counters disappear.
 
-- Each reload adds a row for each selected hook present in the new program.
+- Each reload adds a point for each selected hook present in the new program.
   The counter and following captures share a one-second wait.
   A late attachment has a gap, and a failed attachment has a `skipped` row.
   Neither fails the load.
@@ -491,20 +502,32 @@ When the loader exits, even immediately after loading, the counters disappear.
 - The status field `retained_programs` counts distinct programs held by these counters, including old generations.
   Even an idle program can run again.
   Its maps stay loaded while the counter holds it.
-  Each hook has room for the first program and 1,024 more attachments per program type.
 - A [following capture](../inject-hook-capture.md) can share the program.
   On kernels 7.0 through 7.2.5, a program that uses tail calls can have observers on different functions.
   A second attachment to the same function is refused.
+
+### Limits for a running loader
+
+- Each combination of hook name and program type has 16,384 key rows across all its tables and loads, excluding `other`.
+  Each table allows 1,024 keys per point, or 128 with a histogram.
+  When the known keys for a new point do not fit, all its grouped tables count only in `other`, preserving totals.
+  Each read identifies the affected program and hook on stderr.
+- For each combination of hook name and program type, the loader tries to attach up to 1,025 times, including failures.
+  Further loads get no row. Check `follow_over_limit` and the `incomplete` status.
+- One `inject-run` accepts 32 tables across all hooks, including those waiting for a match.
+  `stat del` frees the tables for that hook.
+- For `stat add`, the loader remembers up to 65,536 hooks across loads, including earlier versions.
+  If that history overflows, existing counters keep running. Restart `inject-run` before adding a new counter.
 
 ### Add or remove a counter while the loader runs
 
 You can start `inject-run` without counters.
 The rules must already provide the hooks you want to count.
-For example, with a rule that adds the miss hook, run these commands in another terminal.
+For example, with a rule that adds a miss hook with a `site` parameter, run these commands in another terminal.
 
 ```bash
 sudo bpf-ninja stat add --func ninja_sessions_miss --filter 'eth/ipv4' \
-  --stat '(bytes, hist(pkt_len()))' --stat '(lo=min(ipv4.ttl), hi=max(ipv4.ttl))'
+  --stat '(bytes, hist(pkt_len())) by arg:site' --stat '(lo=min(ipv4.ttl), hi=max(ipv4.ttl))'
 sudo bpf-ninja stat --json
 sudo bpf-ninja stat del ninja_sessions_miss
 ```
@@ -518,7 +541,8 @@ sudo bpf-ninja stat del ninja_sessions_miss
 - Repeating the same request preserves the count.
   To change the tables, their order, columns or filters, delete the counter first.
   Adding it again starts at zero with new point numbers.
-- `del` stops increments, waits for calls in progress, prints the last counts and detaches the observers for that hook.
+- `del` stops both new keys and increments, then waits for calls in progress.
+  It prints the last counts before detaching the observers for that hook.
 - The final output includes every table, with histograms and the minimum and maximum values you requested.
   Use `stat del --json HOOK` for JSON Lines.
   Deletion still releases the resources if the final read or output fails.
