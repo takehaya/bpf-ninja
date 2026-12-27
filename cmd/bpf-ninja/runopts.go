@@ -149,9 +149,16 @@ func applyReaderFlags(cmd *cli.Command) error {
 	return nil
 }
 
-// validateOutputFlags checks which output paths --in-memory-buffer,
-// --split-by-tag and --max-bytes can be combined with.
+// validateOutputFlags checks which output options can be combined.
 func validateOutputFlags(cmd *cli.Command) error {
+	// Check these before suggesting -w or a second --mode for capture.
+	if cmd.IsSet("stat") {
+		for _, name := range []string{"split-by-tag", "emit"} {
+			if cmd.IsSet(name) {
+				return fmt.Errorf("--stat cannot be combined with --%s", name)
+			}
+		}
+	}
 	if mib := cmd.Int("in-memory-buffer"); mib > 0 {
 		if !cmd.Bool("raw-dump") {
 			return fmt.Errorf("--in-memory-buffer requires --raw-dump")

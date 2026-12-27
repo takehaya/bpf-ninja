@@ -54,8 +54,10 @@ func TestStatSocket(t *testing.T) {
 	if _, err := bad.StatCommand(0, StatRequest{Op: "read"}); err == nil {
 		t.Fatal("client accepted a different UID")
 	}
-	if _, err := opts.StatCommand(os.Getpid()+1, StatRequest{Op: "read"}); err == nil {
-		t.Fatal("wrong pid")
+	missing := os.Getpid() + 1
+	want := fmt.Sprintf("no inject-run with PID %d in this network namespace (both commands must run as root). Run 'bpf-ninja stat' to list PIDs", missing)
+	if _, err := opts.StatCommand(missing, StatRequest{Op: "read"}); err == nil || err.Error() != want {
+		t.Errorf("wrong PID: %v, want %q", err, want)
 	}
 	for _, line := range []string{
 		`{"op":"read","top":-1}`, `{"op":"del","top":0,"json":true}`, `{"op":"add","top":1}`, `{"op":"read","top":null}`,
@@ -106,8 +108,9 @@ func TestStatServerShutdown(t *testing.T) {
 	<-started
 	closed := make(chan error, 1)
 	go func() { closed <- s.Close() }()
-	if err := <-done; err == nil {
-		t.Fatal("read succeeded after shutdown")
+	if err := <-done; err == nil || !strings.Contains(err.Error(), fmt.Sprintf("PID %d ", os.Getpid())) ||
+		!strings.Contains(err.Error(), "connection closed before the full snapshot arrived. Check whether inject-run is still running") {
+		t.Errorf("shutdown during read: %v", err)
 	}
 	select {
 	case err := <-closed:
@@ -200,6 +203,36 @@ func TestStatStream(t *testing.T) {
 		}
 	}
 }
+
+func TestStatStreamOutputFailure(t *testing.T) {
+	opts := testOptions(t)
+	opts.StatOutput = failedStatOutput{}
+	opts.Stat = func(req StatRequest) (StatReply, error) {
+		if _, err := io.WriteString(req.Output, "counts\n"); err != nil {
+			return StatReply{}, err
+		}
+		reply := StatReply{Diagnostic: "stat status=complete recursion_misses=0\n"}
+		if req.Final == nil {
+			return reply, nil
+		}
+		return StatReply{Diagnostic: "replaced\n"}, req.Final(reply)
+	}
+	listen(t, opts)
+	for _, op := range []string{"read", "add"} {
+		reply, err := opts.StatCommand(os.Getpid(), StatRequest{Op: op, Replace: op == "add"})
+		want := "stat status=incomplete recursion_misses=0\n"
+		if op == "add" {
+			want += "replaced\n"
+		}
+		if !errors.Is(err, syscall.ENOSPC) || reply.Diagnostic != want {
+			t.Errorf("%s: %v, diagnostic %q, want %q", op, err, reply.Diagnostic, want)
+		}
+	}
+}
+
+type failedStatOutput struct{}
+
+func (failedStatOutput) Write([]byte) (int, error) { return 0, syscall.ENOSPC }
 
 func TestStatStoppedSupervisor(t *testing.T) {
 	opts := testOptions(t)

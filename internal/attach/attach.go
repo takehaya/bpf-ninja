@@ -63,12 +63,26 @@ func FindXDPProgramByID(progID uint32) (*ProgInfo, error) {
 	return info, nil
 }
 
+type programLookupError struct {
+	id  uint32
+	err error
+}
+
+func (e *programLookupError) Error() string {
+	if errors.Is(e.err, os.ErrNotExist) {
+		return fmt.Sprintf("no loaded BPF program has ID %d", e.id)
+	}
+	return fmt.Sprintf("getting program (id=%d): %v", e.id, e.err)
+}
+
+func (e *programLookupError) Unwrap() error { return e.err }
+
 // FindBPFProgramByID gets a supported packet program, including an attached
 // EXT. The entry function and BTF always belong to the actual program.
 func FindBPFProgramByID(progID uint32) (*ProgInfo, error) {
 	prog, err := ebpf.NewProgramFromID(ebpf.ProgramID(progID))
 	if err != nil {
-		return nil, fmt.Errorf("getting program (id=%d): %w", progID, err)
+		return nil, &programLookupError{progID, err}
 	}
 
 	progInfo, err := prog.Info()

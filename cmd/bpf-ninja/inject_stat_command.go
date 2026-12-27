@@ -120,10 +120,11 @@ func sendStatCommand(cmd *cli.Command, req follow.StatRequest) error {
 	}
 	defer catchStatPipe()()
 	reply, err := (follow.Options{StatOutput: cmd.Root().Writer}).StatCommand(pid, req)
-	_, outErr := io.WriteString(cmd.Root().Writer, reply.Output)
-	if outErr != nil {
-		// The supervisor formatted the status before the terminal write.
-		reply.Diagnostic = strings.Replace(reply.Diagnostic, "stat status=complete ", "stat status=incomplete ", 1)
+	var outErr error
+	if reply.Output != "" {
+		if _, outErr = io.WriteString(cmd.Root().Writer, reply.Output); outErr != nil {
+			reply.MarkOutputFailed()
+		}
 	}
 	_, diagErr := io.WriteString(cmd.Root().ErrWriter, reply.Diagnostic)
 	return errors.Join(err, outErr, diagErr)
@@ -133,7 +134,16 @@ func addStatCommand(_ context.Context, cmd *cli.Command) error {
 	stats, names := cmd.StringSlice("stat"), cmd.StringSlice("func")
 	skip, replace := cmd.Bool("skip-existing"), cmd.Bool("replace")
 	switch {
-	case cmd.Args().Len() != 0 || len(names) != 1 || len(stats) == 0:
+	case cmd.Args().Len() != 0:
+		example := "calls by arg:site"
+		if len(stats) > 0 {
+			expr := stats[len(stats)-1] + " " + strings.Join(cmd.Args().Slice(), " ")
+			if !strings.ContainsAny(expr, "'\r\n") && !strings.Contains(expr, " --") {
+				example = safeText(expr)
+			}
+		}
+		return fmt.Errorf("stat add takes no positional arguments. Quote the whole expression, for example --stat '%s'", example)
+	case len(names) != 1 || len(stats) == 0:
 		return errors.New("stat add needs one --func HOOK and at least one --stat, without positional arguments")
 	case skip && replace:
 		return errors.New("--skip-existing cannot be combined with --replace")

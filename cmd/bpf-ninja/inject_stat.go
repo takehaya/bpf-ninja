@@ -137,7 +137,7 @@ func (o *counterOwner) close() error {
 	defer catchStatPipe()()
 	var err error
 	for _, c := range slices.Concat(o.counters, o.stopped) {
-		if slices.ContainsFunc(c.points, func(p *ownedPoint) bool { return p.readStat != nil }) {
+		if len(c.points) > 0 {
 			fmt.Fprintf(os.Stderr, "stat: %s ended with inject-run, %s\n", c.label(), c.finalCalls())
 		}
 		err = errors.Join(err, o.release(c))
@@ -416,6 +416,9 @@ func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilt
 // Include released versions and the other key. Use each key's previous
 // per-CPU reading so a wrap between snapshots does not lose calls.
 func (c *ownedCounter) finalCalls() string {
+	if !slices.ContainsFunc(c.points, func(p *ownedPoint) bool { return p.readStat != nil }) {
+		return "no counts available: " + diagnosticLine(c.points[len(c.points)-1].skipReason)
+	}
 	samples, err := c.readSamples((*program.Probe).FinalStatCalls)
 	if err != nil {
 		return "read failed: " + diagnosticLine(err.Error())

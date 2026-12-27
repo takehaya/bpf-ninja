@@ -1224,6 +1224,12 @@ func compileFilterWithMode(expr string, useDSL, isFexit, rawReturn bool, lenSrc 
 	out, err := kunai.CompileWithValues(expr, values, caps)
 	if err != nil {
 		hint := dslHintFor(expr)
+		// Kunai reports --stat expressions separately as "value N".
+		// Prefixing the implicit "where true" with a layer is invalid.
+		if len(values) > 0 && strings.HasPrefix(err.Error(), "value ") {
+			hint = "check the fields and labels in --stat against the filter. " +
+				"For ipv4.src on XDP or tc, try 'eth/ipv4'. See 'bpf-ninja --dsl-help ipv4' for fields"
+		}
 		if h != nil && h.OuterVlanTag != nil && caps.Host.VlanInMetadata && vlanInMetadataError(err) {
 			hint = "the outer VLAN tag is in skb metadata at this hook; --tc-vlan-reinsert puts it back so the filter can match it"
 		}

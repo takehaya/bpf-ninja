@@ -144,6 +144,8 @@ func TestStatFlagChecks(t *testing.T) {
 		{[]string{"--stat", "calls", "--json", "--write="}, "stdout"},
 		{[]string{"--stat", "calls", "--json", "-w", "/dev/stdout"}, "stdout"},
 		{[]string{"--stat", "calls", "-w", "/proc/self/fd/1"}, "stdout"},
+		{[]string{"--stat", "calls", "--split-by-tag"}, "--stat cannot be combined with --split-by-tag"},
+		{[]string{"--stat", "calls", "--emit", "entry"}, "--stat cannot be combined with --emit"},
 		{[]string{"--stat", "calls", "-c", "5"}, "cannot be combined with --count"},
 		{[]string{"--stat", "calls", "--snaplen", "128"}, "cannot be combined with --snaplen"},
 		{[]string{"--stat", "calls", "--null-output"}, "cannot be combined with --null-output"},

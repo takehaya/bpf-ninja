@@ -56,8 +56,9 @@ func (r *statTableRequest) columnNames() []string {
 // statPktLen is what bytes stands for.
 const statPktLen = "pkt_len()"
 
-// Flags unavailable even when saving packets with -w.
-var statRefusedFlags = []string{"count", "emit", "snaplen", "raw-dump", "split-by-tag", "max-bytes", "null-output", "arg-echo", "dump-asm"}
+// Flags unavailable even when saving packets with -w. validateOutputFlags
+// checks --split-by-tag and --emit earlier.
+var statRefusedFlags = []string{"count", "snaplen", "raw-dump", "max-bytes", "null-output", "arg-echo", "dump-asm"}
 
 const defaultTop = 20
 
