@@ -680,3 +680,19 @@ parser F(packet_in pkt, out foo_h h, out ext_h[9] s) {
 		})
 	}
 }
+
+// TestLookaheadAdvanceOfZeroRejected: an advance by a lookahead byte must
+// move past that byte (D-028), outside a loop too.
+func TestLookaheadAdvanceOfZeroRejected(t *testing.T) {
+	runSelectKeyFrames(t, "eth/foo/bar", `
+header foo_h { bit<8> a; bit<8> b; }
+parser F(packet_in pkt, out foo_h h) {
+    state start { pkt.extract(h); transition skip; }
+    state skip { pkt.advance(((bit<32>)pkt.lookahead<bit<8>>()[7:0]) << 3); transition accept; }
+}
+`, []selectKeyFrame{
+		{"1 byte", ethFoo(0, 0, 1, 0x77), true},
+		{"2 bytes", ethFoo(0, 0, 2, 9, 0x77), true},
+		{"0 bytes", ethFoo(0, 0, 0, 0x77), false},
+	})
+}

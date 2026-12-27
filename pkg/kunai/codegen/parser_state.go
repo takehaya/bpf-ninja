@@ -842,6 +842,9 @@ func (b *inlineStateBody) advances() error {
 			if err := b.variableSkip(0, vt); err != nil {
 				return err
 			}
+			// It must move past the length byte (D-028); R5 still holds
+			// the length.
+			b.insns = append(b.insns, asm.JLE.Imm(asm.R5, int32(vt.LenFieldByteOff), dslReject))
 		case vocab.AdvanceOpLiteral:
 			b.insns = append(b.insns, emitBounds(adv.LiteralBytes, dslReject)...)
 			b.insns = append(b.insns, emitAdvance(adv.LiteralBytes))
