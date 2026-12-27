@@ -465,7 +465,8 @@ The check does not detect every change that Clang makes.
 At `-O3`, Clang can pass the values a pointer argument points to instead of the pointer in a static function.
 Compile with `-O2`, or make the function global.
 A shared BPF function may read a register only for some callers.
-If another caller leaves it unset, for example by passing an uninitialized variable, the check can still count that read and miss a shifted argument.
+Another caller may leave it unset, for example when it passes an uninitialized variable or a union whose active member is empty.
+The check can still count that read and miss a shifted argument.
 
 ## How reads work and their limits
 
