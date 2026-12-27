@@ -22,14 +22,14 @@ import (
 
 // resolveAttachTargets resolves the concrete (program, func) attach pairs
 // of the run, printing the resolver's diagnostics on stderr.
-func resolveAttachTargets(cmd *cli.Command, infos []*attach.ProgInfo) ([]attach.Target, []attach.TargetDiagnostic, error) {
+func resolveAttachTargets(cmd *cli.Command, infos []*attach.ProgInfo, stat *statRequest) ([]attach.Target, []attach.TargetDiagnostic, error) {
 	funcNames := cmd.StringSlice("func")
 	targets, diagnostics, err := attach.ResolveTargets(infos, funcNames, cmd.Bool("allow-dispatcher-slot"))
 	printTargetDiagnostics(os.Stderr, diagnostics)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := validateImplicitEntryParams(cmd, targets); err != nil {
+	if err := validateImplicitEntryParams(cmd, targets, stat); err != nil {
 		return nil, nil, err
 	}
 	for _, t := range targets {

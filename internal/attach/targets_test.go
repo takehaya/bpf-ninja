@@ -237,7 +237,7 @@ func TestStatEnumParam(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := ts[0].ResolveStatArg("code")
-	if err != nil || p.Index != 1 || !p.Signed || p.Size != 4 || len(ts[0].Params) != 0 {
+	if err != nil || p.Index != 1 || !p.Signed || p.Size != 4 || !ts[0].HasStatParams() || len(ts[0].Params) != 0 {
 		t.Fatalf("enum %+v, filter parameters %v, err %v", p, ts[0].Params, err)
 	}
 }

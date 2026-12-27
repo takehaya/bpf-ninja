@@ -488,7 +488,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	// selects matching BTF functions in every target program. Unavailable
 	// functions fail a single selection or are skipped in multi-selections;
 	// without --func each program contributes its entry function.
-	targets, diagnostics, err := resolveAttachTargets(cmd, infos)
+	targets, diagnostics, err := resolveAttachTargets(cmd, infos, opts.stat)
 	if err != nil {
 		return err
 	}
@@ -1571,7 +1571,7 @@ func logVerbose(cmd *cli.Command, format string, args ...any) {
 
 // validateImplicitEntryParams runs after target resolution so EXT entry
 // parameters are available without requiring an explicit --func.
-func validateImplicitEntryParams(cmd *cli.Command, targets []attach.Target) error {
+func validateImplicitEntryParams(cmd *cli.Command, targets []attach.Target, stat *statRequest) error {
 	if len(cmd.StringSlice("func")) > 0 {
 		return nil
 	}
@@ -1583,10 +1583,19 @@ func validateImplicitEntryParams(cmd *cli.Command, targets []attach.Target) erro
 		option = "--arg-echo"
 	case len(cmd.StringSlice("arg-filter")) > 0:
 		option = "--arg-filter"
+	case stat != nil && (slices.ContainsFunc(stat.columns, func(c statColumn) bool { return c.arg != "" }) ||
+		slices.ContainsFunc(stat.tables, func(t statTableRequest) bool { return strings.HasPrefix(t.by, "arg:") })):
+		option = "--stat"
 	default:
 		return nil
 	}
 	for _, target := range targets {
+		if option == "--stat" {
+			if !target.HasStatParams() {
+				return fmt.Errorf("--stat with arg: requires --func or an entry function with parameters, entry %q (program id=%d) has none", target.FuncName, target.ProgID)
+			}
+			continue
+		}
 		if len(target.Params) == 0 {
 			return fmt.Errorf("%s requires --func or an entry function with filterable parameters; entry %q (program id=%d) has none", option, target.FuncName, target.ProgID)
 		}

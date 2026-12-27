@@ -177,6 +177,9 @@ func (r *targetResolver) funcParams(info *ProgInfo, target *Target) error {
 	return nil
 }
 
+// HasStatParams includes enum parameters that only counters can use.
+func (t Target) HasStatParams() bool { return len(t.Params)+len(t.enumParams) > 0 }
+
 // ResolveStatArg also accepts named enum parameters, which are absent
 // from the parameters available to filters and captures.
 func (t Target) ResolveStatArg(expr string) (FuncParamInfo, error) {
