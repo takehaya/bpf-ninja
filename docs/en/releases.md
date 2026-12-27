@@ -1,0 +1,73 @@
+# Release history
+
+What changed for users in each release since 0.33.0, newest first.
+For earlier releases and the full list of commits, see [GitHub Releases](https://github.com/takehaya/bpf-ninja/releases).
+
+## 0.36.0 (2026-12-27)
+
+- `--stat` counts calls and bytes in a BPF map without saving packets. `inject-run` can count from the moment a program is loaded. See [Count calls and bytes](cli/stat.md).
+- Filters know 18 more protocols: AH, BFD, BGP, DHCP, DNS, IS-IS, LACP, LLC, LLDP, OSPF, PIM, PPPoED, PPPoES, RARP, SNAP, STP, VRRP and WireGuard. See [All bundled protocols](cli/generated/protocols.md).
+- Filters accept `pkt_len()` for the packet length and named constants such as `icmp[type == ECHO_REQUEST]`.
+- A pcapng file records the clock and the observed programs, and `merge` keeps the packet options that pair entry with exit.
+
+Changed behavior:
+
+- A filter that ends at `ipv6` or `gtp` no longer matches a packet whose extension headers are truncated or malformed.
+- bpf-ninja refuses a tracing load that can panic Linux 6.19 to 7.2.5 when the target performs tail calls (CVE-2026-92485). It also refuses functions with an `__int128` parameter on x86 kernels that handle them incorrectly.
+- `--arg-filter`, `--arg-echo` and `--record` refuse a function whose argument positions cannot be verified. Earlier versions could read the wrong argument of a static function without a warning.
+
+[All changes in 0.36.0](https://github.com/takehaya/bpf-ninja/releases/tag/v0.36.0)
+
+## 0.35.0 (2026-12-16)
+
+- Capture and `inject-run` support more program types: flow dissector, LWT, sk_reuseport, socket filter, sock_ops, sk_skb and sk_msg. See [Choose the capture point and the target](cli/capture.md).
+- `--netns` selects the flow dissector of a network namespace, and `--sockmap` selects the programs attached to a sockmap.
+
+Changed behavior:
+
+- A filter refuses a decimal number with a leading zero, such as `tcp.dport == 010`, which used to mean 8. Write octal numbers with `0o`.
+
+[All changes in 0.35.0](https://github.com/takehaya/bpf-ninja/releases/tag/v0.35.0)
+
+## 0.34.2 (2026-12-08)
+
+- `merge` keeps the interface of every verdict in files captured at program exit.
+- `merge` reports a damaged pcapng block as an error. Some damaged files used to crash it.
+
+[All changes in 0.34.2](https://github.com/takehaya/bpf-ninja/releases/tag/v0.34.2)
+
+## 0.34.1 (2026-12-02)
+
+- `inject-run --validate-regions` no longer waits past its time limit for the output of a validator.
+
+[All changes in 0.34.1](https://github.com/takehaya/bpf-ninja/releases/tag/v0.34.1)
+
+## 0.34.0 (2026-12-01)
+
+- `inject-run --validate-regions` runs a second, independent check on each rewritten program before loading it. If the check fails, the original program is loaded by default. See [Diagnostics, checks and limits](inject-operations.md).
+
+[All changes in 0.34.0](https://github.com/takehaya/bpf-ninja/releases/tag/v0.34.0)
+
+## 0.33.1 (2026-11-24)
+
+Changed behavior:
+
+- `--ringbuf-size` accepts only powers of two from 1 to 2048 (MiB). Larger values used to wrap to a small buffer without a message, and 0 or a negative value used to select the default.
+
+[All changes in 0.33.1](https://github.com/takehaya/bpf-ninja/releases/tag/v0.33.1)
+
+## 0.33.0 (2026-11-22)
+
+- `inject-run` can hook calls to helpers and kernel functions. It lists every call of a program and writes a rule that is ready to use. See [Add hooks at load time with inject-run](inject-run.md).
+- `inject-run` supports cgroup_skb, netfilter and device-bound XDP programs.
+- A capture at a generated hook follows the hook to programs loaded later, and saves the values that `--arg-filter` tested as packet comments. See [Capture packets at a generated hook](inject-hook-capture.md).
+- `--arg-filter` can compare struct members behind a pointer argument, such as `q->imsi`.
+- Filters know PFCP, SCTP, ARP, NSH, ERSPAN and IGMP.
+
+Changed behavior:
+
+- Rules that contain `stack_lowest_offset` or `frame_rounding` are refused. Remove these keys; `inject-run` now derives the values.
+- `inject-run` stops the loader only when it loads a program or BTF. `--stop-every-syscall` restores the earlier behavior.
+- A pcapng file records the original length of a packet that `--snaplen` cut short.
+
+[All changes in 0.33.0](https://github.com/takehaya/bpf-ninja/releases/tag/v0.33.0)
