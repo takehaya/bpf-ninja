@@ -155,13 +155,15 @@ func callSiteArgSizes(group lookupGroup, row *CallRow) (sizes []uint32, typed bo
 // prototype and an empty body. A pointer result is always const void *ret,
 // tagged arg:untrusted or, with StaticUntrusted, static with an empty body;
 // when retTypeOf knows the struct behind it, a ret_type decl tag names it
-// (the verifier does not interpret func decl tags). A narrow scalar result
-// carries its size and sign tags on every path, with or without an arg.
+// (the verifier does not interpret func decl tags). Scalar results carry their sign and, for narrow
+// results, their size on every path, with or without an arg.
 func callHook(group lookupGroup, typ ebpf.ProgramType, ctx btf.Type, req LookupRequest) (asm.Instructions, LookupHook) {
 	hook, plan := callHookBody(group, typ, ctx, req)
-	if row := group.call; !row.RetPtr && row.RetSize != 0 {
+	if row := group.call; !row.RetPtr {
 		fn := btf.FuncMetadata(&hook[0])
-		fn.Tags = append(fn.Tags, hookabi.SizeTag("ret", row.RetSize))
+		if row.RetSize != 0 {
+			fn.Tags = append(fn.Tags, hookabi.SizeTag("ret", row.RetSize))
+		}
 		if row.RetSigned {
 			fn.Tags = append(fn.Tags, hookabi.RetSignedTag)
 		}

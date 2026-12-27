@@ -434,6 +434,22 @@ func (tg tailCallHookTarget) requireGuardRefuses(t *testing.T, funcName string) 
 	}
 }
 
+// loadCapture, loadStatCalls and loadStatBytes attach the observers of a
+// capture and of the two kinds of --stat run.
+func loadCapture(targets []attach.Target, stage Stage) (*Probe, error) {
+	return LoadMultiPoint(targets, []Stage{stage}, nil, true, nil, EmitBoth)
+}
+
+func loadStatCalls(targets []attach.Target, stage Stage) (*Probe, error) {
+	stage.Stats = []StatSpec{{}}
+	return LoadStat(targets, stage, nil, true, nil, false)
+}
+
+func loadStatBytes(targets []attach.Target, stage Stage) (*Probe, error) {
+	stage.Stats = []StatSpec{{Columns: []string{"bytes"}}}
+	return LoadStat(targets, stage, nil, true, nil, false)
+}
+
 // observerNames lists the names of probe's observers in attach order.
 func observerNames(t *testing.T, probe *Probe) []string {
 	t.Helper()
@@ -599,17 +615,22 @@ func TestBpfTailCallTracedFunction(t *testing.T) {
 		typ       ebpf.ProgramType
 		stage     Stage // the capture's one stage
 		perTarget int   // tracing links the capture puts on each function
+		load      func(targets []attach.Target, stage Stage) (*Probe, error)
 	}{
-		{"xdp-exit", ebpf.XDP, Stage{IsFexit: true}, 1},
-		{"flow-dissector-exit", ebpf.FlowDissector, Stage{IsFexit: true}, 2},
-		{"xdp-entry", ebpf.XDP, Stage{}, 1},
+		{"xdp-exit", ebpf.XDP, Stage{IsFexit: true}, 1, loadCapture},
+		{"flow-dissector-exit", ebpf.FlowDissector, Stage{IsFexit: true}, 2, loadCapture},
+		{"xdp-entry", ebpf.XDP, Stage{}, 1, loadCapture},
+		{"stat-xdp-exit", ebpf.XDP, Stage{IsFexit: true}, 1, loadStatCalls},
+		{"stat-flow-dissector-exit-calls", ebpf.FlowDissector, Stage{IsFexit: true}, 1, loadStatCalls},
+		{"stat-flow-dissector-exit-bytes", ebpf.FlowDissector, Stage{IsFexit: true}, 2, loadStatBytes},
+		{"stat-xdp-entry", ebpf.XDP, Stage{}, 1, loadStatCalls},
 	} {
 		t.Run(tc.capture+"-beside-fentry", func(t *testing.T) {
 			tg := loadTailCallHookTarget(t, tc.typ)
 			closeFirst := tg.attachObserver(t, tg.hookA, ebpf.AttachTraceFEntry)
 			tg.attachObserver(t, tg.hookA, ebpf.AttachTraceFEntry)
 			for round := range 2 {
-				probe, err := LoadMultiPoint([]attach.Target{tg.target(tg.hookA)}, []Stage{tc.stage}, nil, true, nil, EmitBoth)
+				probe, err := tc.load([]attach.Target{tg.target(tg.hookA)}, tc.stage)
 				if err != nil {
 					t.Fatalf("round %d: capture beside fentry links: %v", round, err)
 				}
@@ -620,8 +641,14 @@ func TestBpfTailCallTracedFunction(t *testing.T) {
 				if err := probe.Quiesce(); err != nil {
 					t.Fatal(err)
 				}
-				got := readCapture(t, probe)
-				if n := len(got[0]) + len(got[1]); n != 2*tailCallGuardRuns {
+				var n int
+				if probe.plan.stat != nil {
+					n = int(sumCPUs(readStatOrFail(t, probe, 0).Calls))
+				} else {
+					got := readCapture(t, probe)
+					n = len(got[0]) + len(got[1])
+				}
+				if n != 2*tailCallGuardRuns {
 					t.Fatalf("round %d: %d records, want %d", round, n, 2*tailCallGuardRuns)
 				}
 				if n := tg.links(t, tg.hookA); n != 1 {
@@ -637,7 +664,7 @@ func TestBpfTailCallTracedFunction(t *testing.T) {
 				tg.requireGuardRefuses(t, tg.hookA)
 			}
 			targets := []attach.Target{tg.target(tg.hookA), tg.target(tg.hookB)}
-			probe, err := LoadMultiPoint(targets, []Stage{tc.stage}, nil, true, nil, EmitBoth)
+			probe, err := tc.load(targets, tc.stage)
 			if err != nil {
 				t.Fatalf("capture on %s and %s: %v", tg.hookA, tg.hookB, err)
 			}
@@ -663,14 +690,17 @@ func TestBpfTailCallTracedFunction(t *testing.T) {
 			}
 			// With the function as the only target, the refusal is the
 			// capture's error, for a gated capture too.
-			for _, stages := range [][]Stage{{tc.stage}, {{}, {IsFexit: true}}} {
-				single, err := LoadMultiPoint(targets[:1], stages, nil, true, nil, EmitBoth)
+			gated := func(targets []attach.Target, _ Stage) (*Probe, error) {
+				return LoadMultiPoint(targets, []Stage{{}, {IsFexit: true}}, nil, true, nil, EmitBoth)
+			}
+			for i, load := range []func([]attach.Target, Stage) (*Probe, error){tc.load, gated} {
+				single, err := load(targets[:1], tc.stage)
 				if single != nil {
 					_ = single.Close()
 				}
 				if err == nil || !strings.Contains(err.Error(), tg.hookA) || !strings.Contains(err.Error(), "already attached") ||
 					!strings.Contains(err.Error(), "CVE-2026-92485") {
-					t.Fatalf("single-target capture of %d stage(s): err = %v, want the tail call guard's refusal", len(stages), err)
+					t.Fatalf("single-target capture %d: err = %v, want the tail call guard's refusal", i, err)
 				}
 			}
 		})

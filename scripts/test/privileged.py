@@ -278,7 +278,7 @@ def follow_scenario(kernel):
         result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True)
         print(result.stdout, end="", flush=True)
-        passed = result.returncode == 0 and "PASS cases=4" in result.stdout.splitlines()
+        passed = result.returncode == 0 and "PASS cases=7" in result.stdout.splitlines()
         if not passed:
             case_dirs = [case for results in Path(out).glob("follow-results.*")
                          for case in results.iterdir() if case.is_dir()]

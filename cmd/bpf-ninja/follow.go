@@ -62,6 +62,9 @@ const (
 	gapObservedByOther  = "observed_by_other"
 )
 
+// An unreadable program has no function name. "unknown" can be a real hook.
+const followUnknownFunc = ""
+
 // followStats are the follow fields of the capture's status line.
 type followStats struct {
 	attached atomic.Uint64 // follower observers attached to other programs
@@ -121,9 +124,14 @@ type followConfig struct {
 	// leaves the capture to polling alone.
 	newClient func(hooks []string, handle follow.Handler) followClient
 	// lock serializes admission and attach with other capture processes.
-	lock   func() (func(), error)
-	stderr io.Writer
-	logf   func(format string, args ...any)
+	lock func() (func(), error)
+	// onGap and onObserved tell a --stat run about each gap and about each
+	// later program whose functions have all been attached or refused; nil
+	// for a capture.
+	onGap      func(progID uint32, funcName, reason string, ms uint64, err error)
+	onObserved func(progID uint32)
+	stderr     io.Writer
+	logf       func(format string, args ...any)
 }
 
 // followClient is the capture's follow.Client; tests replace it.
@@ -281,7 +289,7 @@ func (m *followManager) stop() {
 			m.settle(id, false)
 		}
 		for id, failure := range m.retry {
-			m.gap(id, "unknown", gapAttachFailed, failure.at, failure.err)
+			m.gap(id, followUnknownFunc, gapAttachFailed, failure.at, failure.err)
 			delete(m.retry, id)
 		}
 	})
@@ -315,6 +323,9 @@ func (m *followManager) scanUnobservedAtStop() {
 		}
 		for _, target := range p.targets {
 			m.observationGap(p, target.FuncName, gapAttachFailed, program.ErrProbeStopped)
+		}
+		if m.cfg.onObserved != nil {
+			m.cfg.onObserved(id)
 		}
 		p.close()
 		m.examined[id] = m.source.Now()
@@ -407,7 +418,7 @@ func (m *followManager) examine(id uint32) error {
 	p, err := m.source.Open(id, m.names)
 	if errors.Is(err, os.ErrNotExist) {
 		if failure := m.retry[id]; failure != nil {
-			m.gap(id, "unknown", gapAttachFailed, failure.at, failure.err)
+			m.gap(id, followUnknownFunc, gapAttachFailed, failure.at, failure.err)
 		}
 		m.examined[id] = m.source.Now()
 		return nil
@@ -422,6 +433,9 @@ func (m *followManager) examine(id uint32) error {
 	loadedAt := p.loadedAt
 	names := m.observe(p)
 	if len(names) == 0 {
+		if m.cfg.onObserved != nil {
+			m.cfg.onObserved(id)
+		}
 		return nil
 	}
 	m.stats.attached.Add(uint64(len(names)))
@@ -460,6 +474,10 @@ func (m *followManager) settle(id uint32, held bool) {
 		}
 		m.reportGap(id, funcName, gapLate, p.ms, nil)
 	}
+	// Publish all rows together, after accounting for follow gaps.
+	if m.cfg.onObserved != nil {
+		m.cfg.onObserved(id)
+	}
 }
 
 // expirePending counts as late the attaches the poller made for which no
@@ -488,29 +506,29 @@ func (m *followManager) observe(p *followProgram) (attachedNames []string) {
 			if errors.Is(err, program.ErrFollowerLockTimeout) {
 				reason = gapObservedByOther
 			}
-			for _, target := range p.targets {
-				m.observationGap(p, target.FuncName, reason, err)
-			}
+			m.reportTargetGaps(p, p.targets, reason, err)
 			return nil
 		}
 		defer unlock()
 	}
 	for i, t := range p.targets {
 		if m.stopped() {
-			m.reportStoppedTargets(p, p.targets[i:])
+			m.reportTargetGaps(p, p.targets[i:], gapAttachFailed, program.ErrProbeStopped)
 			return attachedNames
 		}
 		reason, err := m.attach(t)
 		if errors.Is(err, program.ErrProbeStopped) {
-			m.reportStoppedTargets(p, p.targets[i:])
+			m.reportTargetGaps(p, p.targets[i:], gapAttachFailed, program.ErrProbeStopped)
 			return attachedNames
 		}
 		if err != nil {
 			if reason == gapObservedByOther {
 				m.probe.DetachFollowers(p.id)
-				for _, target := range p.targets {
-					m.observationGap(p, target.FuncName, reason, err)
+				// Earlier failures already have a gap and a specific reason.
+				for _, name := range attachedNames {
+					m.observationGap(p, name, reason, err)
 				}
+				m.reportTargetGaps(p, p.targets[i:], reason, err)
 				return nil
 			}
 			m.observationGap(p, t.FuncName, reason, err)
@@ -521,9 +539,9 @@ func (m *followManager) observe(p *followProgram) (attachedNames []string) {
 	return attachedNames
 }
 
-func (m *followManager) reportStoppedTargets(p *followProgram, targets []attach.Target) {
+func (m *followManager) reportTargetGaps(p *followProgram, targets []attach.Target, reason string, err error) {
 	for _, target := range targets {
-		m.observationGap(p, target.FuncName, gapAttachFailed, program.ErrProbeStopped)
+		m.observationGap(p, target.FuncName, reason, err)
 	}
 }
 
@@ -555,6 +573,8 @@ func (m *followManager) attach(t attach.Target) (string, error) {
 	switch {
 	case err == nil:
 		return "", nil
+	case errors.Is(err, program.ErrStatKeyUnresolved):
+		return gapFilterUnresolved, err
 	case errors.Is(err, program.ErrLayoutChanged):
 		return gapLayoutChanged, err
 	case errors.Is(err, program.ErrObservedByOther):
@@ -577,10 +597,17 @@ func (m *followManager) gap(id uint32, funcName, reason string, since time.Durat
 func (m *followManager) reportGap(id uint32, funcName, reason string, ms uint64, err error) {
 	m.stats.gaps.Add(1)
 	m.stats.gapMs.Add(ms)
-	if err != nil {
-		_, _ = fmt.Fprintf(m.cfg.stderr, "warning: following %s to program id=%d: %v\n", funcName, id, err)
+	label := funcName
+	if label == followUnknownFunc {
+		label = "unknown"
 	}
-	_, _ = fmt.Fprintf(m.cfg.stderr, "warning: FOLLOW GAP: prog=%d func=%s reason=%s unobserved_ms=%d\n", id, funcName, reason, ms)
+	if err != nil {
+		_, _ = fmt.Fprintf(m.cfg.stderr, "warning: following %s to program id=%d: %v\n", label, id, err)
+	}
+	_, _ = fmt.Fprintf(m.cfg.stderr, "warning: FOLLOW GAP: prog=%d func=%s reason=%s unobserved_ms=%d\n", id, label, reason, ms)
+	if m.cfg.onGap != nil {
+		m.cfg.onGap(id, funcName, reason, ms, err)
+	}
 }
 
 // bootNow reads CLOCK_BOOTTIME, the clock of a program's load time.

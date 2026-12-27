@@ -88,6 +88,13 @@ For a VM without clang, compile the two generations of `followFixture` in
 `cmd/bpf-ninja/follow_kernel_test.go` and set `BPF_NINJA_FOLLOW_OBJECT_1` and
 `BPF_NINJA_FOLLOW_OBJECT_2` to the objects' paths.
 
+`TestBpfStat*` in internal/program compare the counts of `--stat` with a known
+number of `BPF_PROG_TEST_RUN` calls. They cover several hook kinds, all CPUs at
+once, a detach while the program runs, programs added later, and sock-ops
+callbacks without a packet. `TestBpfStatReloadCLI` and
+`TestBpfStatInterfaceReplacedCLI` in cmd/bpf-ninja check the row state after the
+target was loaded again and after the interface got another program.
+
 `TestIntegrationInjectHold` in pkg/syscallhook (build tag `integration`, run by
 `--syscallhook-binary`) checks that a load does not return to the loader while
 `OnInject` runs, and that the injected program can already be opened by ID.

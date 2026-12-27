@@ -223,3 +223,21 @@ func TestGetFuncParamsFromSpecSkips(t *testing.T) {
 		t.Errorf("absent function: %v", err)
 	}
 }
+
+func TestStatEnumParam(t *testing.T) {
+	info := hookFuncInfo(t)
+	info.Spec = specFrom(t, &btf.Func{Name: "classify", Linkage: btf.GlobalFunc, Type: &btf.FuncProto{
+		Return: &btf.Int{Size: 4}, Params: []btf.FuncParam{
+			{Name: "ctx", Type: &btf.Pointer{Target: &btf.Void{}}},
+			{Name: "code", Type: &btf.Enum{Name: "result", Size: 4, Signed: true, Values: []btf.EnumValue{{Name: "bad", Value: ^uint64(0)}}}},
+		},
+	}})
+	ts, _, err := ResolveTargets([]*ProgInfo{info}, []string{"classify"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := ts[0].ResolveStatArg("code")
+	if err != nil || p.Index != 1 || !p.Signed || p.Size != 4 || !ts[0].HasStatParams() || len(ts[0].Params) != 0 {
+		t.Fatalf("enum %+v, filter parameters %v, err %v", p, ts[0].Params, err)
+	}
+}

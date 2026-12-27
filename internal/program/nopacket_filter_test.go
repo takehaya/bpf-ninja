@@ -33,7 +33,7 @@ func TestNoPacketReadSkipsScratch(t *testing.T) {
 		t.Fatalf("NoPacketRead = false, want true")
 	}
 
-	body, err := buildFilterBody(&hook.Hook{Kind: hook.KindXDP}, comp[0].out, filter.TargetFilters{}, 0, nil, nil, nil)
+	body, err := buildFilterBody(&hook.Hook{Kind: hook.KindXDP}, comp[0].out, filter.TargetFilters{}, 0, nil, nil, nil, "")
 	if err != nil {
 		t.Fatalf("buildFilterBody: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestNoPacketReadPktLenSkipsScratchAndModes(t *testing.T) {
 		defer func() { TCVlanReinsert = prev }()
 		wireOut := comp[0].out
 		wireOut.WireFrame = true
-		if _, err := buildFilterBody(staticTCHook(tc, "static_hook"), wireOut, filter.TargetFilters{}, 0, nil, nil, nil); err == nil {
+		if _, err := buildFilterBody(staticTCHook(tc, "static_hook"), wireOut, filter.TargetFilters{}, 0, nil, nil, nil, ""); err == nil {
 			t.Fatalf("staticTCHook accepted NoPacketRead=true wire-frame filter under TCVlanReinsert")
 		}
 	}
@@ -175,7 +175,7 @@ func TestBuildFilterCapsLazyOuterVlanLenAdjust(t *testing.T) {
 		t.Fatalf("OuterVlanLenAdjust invoked for action-only filter: calls=%d err=%v", calls, exitLF.err)
 	}
 	exitOut.WireFrame = true
-	if _, err := buildFilterBody(&h, exitOut, filter.TargetFilters{}, 0, nil, nil, nil); err != nil {
+	if _, err := buildFilterBody(&h, exitOut, filter.TargetFilters{}, 0, nil, nil, nil, ""); err != nil {
 		t.Fatalf("buildFilterBody(global tc action-only wire-frame): %v", err)
 	}
 	if calls != 0 {

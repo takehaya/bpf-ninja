@@ -166,6 +166,9 @@ func goldenText(out codegen.Output) (code, meta string) {
 	for _, e := range out.Extractions {
 		fmt.Fprintf(&m, "%s %s off=%d size=%d\n", e.SetName, e.FieldName, e.StackOff, e.StoreSize)
 	}
+	if out.Values.Present != 0 || len(out.Values.Offsets) > 0 {
+		fmt.Fprintf(&m, "== Values present=%d offsets=%v\n", out.Values.Present, out.Values.Offsets)
+	}
 	m.WriteString("== Warnings\n")
 	for _, w := range out.Warnings {
 		m.WriteString(w + "\n")
@@ -311,7 +314,7 @@ func hostRegsKept(main asm.Instructions) error {
 
 func TestGolden(t *testing.T) {
 	// goldenText must cover every field the host reads.
-	if n := reflect.TypeFor[codegen.Output]().NumField(); n != 6 {
+	if n := reflect.TypeFor[codegen.Output]().NumField(); n != 7 {
 		t.Fatalf("codegen.Output has %d fields; render the new one in goldenText and update this count", n)
 	}
 	corpus := goldenCorpus(t)

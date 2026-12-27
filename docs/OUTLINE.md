@@ -15,6 +15,7 @@
 
 - [観測点と対象を選ぶ](docs/ja/cli/capture.md) | 観測モードの選び方と、プログラムや関数を指定する方法
 - [入口と出口の両方で絞り込む](docs/ja/cli/gated-capture.md) | 二つの `--mode` で同じパケットの処理前後を比較し、`--emit` で出力を選択
+- [呼び出しとバイト数を数える](docs/ja/cli/stat.md) | `--stat` で一致した呼び出しとバイト数を BPF map で数え、表、行の状態、JSON Lines を読む
 - [関数の引数とメンバーで絞り込む](docs/ja/arg-member-filter.md) | `--arg-filter` と `--arg-echo` で、整数の引数とポインター引数のメンバーを比べる
 - [フィルタ用の set を作成して更新する](docs/ja/cli/sets.md) | `@set` で参照する map の作成、キーの追加と削除、容量の変更
 - [出力の分割、結合とサイズ制限](docs/ja/cli/output.md) | pcap-ng と raw の使い分け、tag ごとの分割と出力サイズの上限

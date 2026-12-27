@@ -638,6 +638,7 @@ type FuncParamInfo struct {
 	Index    int      // 0-based index in the parameter list
 	Size     uint32   // Size in bytes
 	Signed   bool     // true if signed integer
+	Bool     bool     // has BTF boolean encoding
 	Kind     string   // Pointer kind (ptr-struct/ptr-union/ptr); empty for integers
 	TypeName string   // Pointee name
 	Type     btf.Type // Original parameter type, from the target BTF
@@ -657,7 +658,7 @@ type FuncParamInfo struct {
 	// upper bytes are not part of the result, so Size and Signed already
 	// describe the result (RetSize and RetSigned). Zero otherwise.
 	RetSize uint32
-	// RetSigned marks that narrow result as signed (hookabi.RetSignedTag).
+	// RetSigned marks a generated call result as signed (hookabi.RetSignedTag).
 	RetSigned bool
 	// StatusWord marks a generated hook's u64 status argument, which is
 	// (u32)ret | flags << 32 and so has the fields status.ret and status.flags.
@@ -687,14 +688,20 @@ func GetFuncParams(prog *ebpf.Program, funcName string) ([]FuncParamInfo, error)
 
 // GetFuncParamsFromSpec extracts function parameters from a BTF spec.
 func GetFuncParamsFromSpec(spec *btf.Spec, funcName string) ([]FuncParamInfo, error) {
+	params, _, err := funcParamsFromSpec(spec, funcName)
+	return params, err
+}
+
+// Keep enum parameters separate so only argument sums can select them.
+func funcParamsFromSpec(spec *btf.Spec, funcName string) (params, enums []FuncParamInfo, err error) {
 	var fn *btf.Func
 	if err := spec.TypeByName(funcName, &fn); err != nil {
-		return nil, fmt.Errorf("function %q not found in BTF: %w", funcName, err)
+		return nil, nil, fmt.Errorf("function %q not found in BTF: %w", funcName, err)
 	}
 
 	proto, ok := fn.Type.(*btf.FuncProto)
 	if !ok {
-		return nil, fmt.Errorf("function %q has unexpected type %T (expected FuncProto)", funcName, fn.Type)
+		return nil, nil, fmt.Errorf("function %q has unexpected type %T (expected FuncProto)", funcName, fn.Type)
 	}
 
 	src := paramSource{fn: fn}
@@ -702,7 +709,6 @@ func GetFuncParamsFromSpec(spec *btf.Spec, funcName string) ([]FuncParamInfo, er
 	if slices.Contains(fn.Tags, hookabi.HookTag) {
 		src.voidSize = hookabi.SizeTags(fn.Tags)
 	}
-	var params []FuncParamInfo
 	for i, p := range proto.Params {
 		// Skip first parameter (xdp_md/xdp_buff pointer)
 		if i == 0 {
@@ -721,6 +727,10 @@ func GetFuncParamsFromSpec(spec *btf.Spec, funcName string) ([]FuncParamInfo, er
 			params = append(params, src.pointerParam(i, p, ptr))
 			continue
 		}
+		if e, ok := underlying.(*btf.Enum); ok && validScalarWidth(e.Size) {
+			enums = append(enums, FuncParamInfo{Name: p.Name, Index: i, Size: e.Size, Signed: e.Signed})
+			continue
+		}
 		intType, ok := underlying.(*btf.Int)
 		if !ok || !validScalarWidth(intType.Size) {
 			continue
@@ -728,7 +738,7 @@ func GetFuncParamsFromSpec(spec *btf.Spec, funcName string) ([]FuncParamInfo, er
 		params = append(params, src.intParam(i, p, intType))
 	}
 
-	return params, nil
+	return params, enums, nil
 }
 
 // paramSource is the function GetFuncParamsFromSpec describes the parameters
@@ -772,14 +782,19 @@ func (s paramSource) intParam(i int, p btf.FuncParam, intType *btf.Int) FuncPara
 		Index:      i,
 		Size:       intType.Size,
 		Signed:     intType.Encoding&btf.Signed != 0,
+		Bool:       intType.Encoding&btf.Bool != 0,
 		StatusWord: p.Name == "status" && intType.Size == 8 && slices.Contains(s.fn.Tags, hookabi.HookTag),
 	}
-	if retSize := s.voidSize["ret"]; p.Name == "ret" && intType.Size == 8 && (retSize == 1 || retSize == 2 || retSize == 4) {
-		info.RetSize = retSize
+	if p.Name == "ret" && intType.Size == 8 && s.voidSize != nil {
+		// Helper results use the full register. Only narrow kernel
+		// function results also need a width tag.
+		if n := s.voidSize["ret"]; n == 1 || n == 2 || n == 4 {
+			info.RetSize, info.Size = n, n
+		}
 		info.RetSigned = slices.Contains(s.fn.Tags, hookabi.RetSignedTag)
-		// The parameter is the result: every reader (listing, echo,
-		// filter, record) sees its width and signedness.
-		info.Size, info.Signed = info.RetSize, info.RetSigned
+		if info.RetSize != 0 || info.RetSigned {
+			info.Signed = info.RetSigned
+		}
 	}
 	return info
 }

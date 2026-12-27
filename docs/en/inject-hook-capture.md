@@ -254,7 +254,7 @@ The capture learns of a new program in two ways:
 
 | Discovery method | How it works |
 |---|---|
-| Notification from `inject-run` | The capture subscribes to every `inject-run` in its network namespace at start and every two seconds after. `inject-run` announces each rewritten program and holds the loader until subscribed captures attach, so it cannot run unobserved. Without `--fail-closed`, a fallback to the original program is not announced; use `--fail-closed` to require hooks or refusal. |
+| Notification from `inject-run` | The capture subscribes to every `inject-run` in its network namespace at start and every two seconds after. `inject-run` announces each rewritten program and holds the loader for up to one second while subscribed captures and counters attach. Without `--fail-closed`, a fallback to the original program is not announced; use `--fail-closed` to require hooks or refusal. |
 | Polling program IDs every 20 ms | Finds programs of an unreachable `inject-run`, such as one in another network namespace or one with all 32 sockets taken. If none is reachable at start, the capture prints `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...`. |
 
 Following behavior and scope:
@@ -264,15 +264,21 @@ Following behavior and scope:
 - `--no-follow` restricts the capture to the programs named at start.
 - A capture with `--site` does not follow reloaded programs either.
 
-`inject-run` holds that load for at most one second, counting all captures together. After that, the load continues and the capture reports the attach as late. After a timeout, `inject-run` closes the connection, and the capture reconnects on its two-second scan. The next load after reconnection waits up to one second for the capture again.
+`inject-run` holds that load for at most one second, shared by all captures and counters. After that, the load continues and the capture reports the attach as late. After a timeout, `inject-run` closes the connection, and the capture reconnects on its two-second scan. The next load after reconnection waits up to one second for the capture again.
 
-The wait runs on `inject-run`'s single tracing thread. Another target thread keeps running until it reaches a stop that the supervisor handles: a program or BTF load, a signal, or any syscall under `--stop-every-syscall`. It then waits until the held load is released, so a wave of loads can add up one hold per load.
+The wait runs on `inject-run`'s single tracing thread. Another target thread keeps running until it reaches a stop that `inject-run` handles, such as a program or BTF load, a signal, or any syscall under `--stop-every-syscall`. It then waits until the held load is released, so a wave of loads can add up one hold per load.
 
 ### Exclude other observers
 
-A follower is attached only when every tracing link already on the program belongs to the same capture.
+A capture or foreground `--stat` run checks the tracing links on each new program.
+It ignores the exact link IDs that a reachable `inject-run` identifies as its own [counters](cli/stat.md).
+It follows the program only if every remaining link belongs to the same run.
 A link list that cannot be read completely counts as another observer.
 Before reading the links, the capture takes an exclusive advisory lock on `/run/bpf-ninja/follow.lock`, and holds it through all of that capture's attaches to the program.
+
+On kernels 6.19 through 7.2.5, bpf-ninja also checks each function of a program that uses tail calls.
+The counters of `inject-run` observe entry only (fentry), so they allow a capture on that hook.
+While a capture observes its exit with `--mode exit`, `stat reattach` and `stat add --replace` leave that hook alone.
 
 Following requires a writable `/run/bpf-ninja` directory.
 The capture waits at most one second for the lock; if it cannot take the lock, it attaches nothing and reports an `observed_by_other` gap.
@@ -287,7 +293,7 @@ Use one capture to follow all hooks of one program.
 ### Find the programs a capture missed
 
 Polling cannot stop the loader, so a program found that way may run before its observer is attached.
-Polling also cannot see a program that is loaded and removed between two polls; only the supervisor's hold covers such a short-lived program.
+Polling also misses a program loaded and removed between two polls. Only `inject-run` can hold that load for the capture.
 The capture reports each late attach, and each program it cannot observe for the reasons below, on stderr, one line each, and its final `capture status` is `incomplete`.
 
 ```

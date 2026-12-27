@@ -13,7 +13,7 @@
 | 失敗した tail call の直後 | `tail_calls` |
 | 選んだ helper と kernel 関数の呼び出しの直後 | `calls` |
 
-hook には bpf-ninja の capture を `--func` で付けるか、自作の fentry observer をアタッチします。
+hook では [呼び出しを数える](cli/stat.md#inject-run-でロード時から数える) ほか、`--func` でパケットを取得したり、自作の fentry observer を付けたりできます。
 lookup が使った key、失敗した update、route lookup の結果など、プログラムが map と呼び出しで何をしているかを確認できます。
 ローダーやそのソース、オブジェクトファイルを変更する必要はありません。
 ローダーは `bpf(2)` を直接呼ぶ Go プログラムでも、C のローダーでも構いません。
@@ -33,6 +33,43 @@ lookup が使った key、失敗した update、route lookup の結果など、�
 | 診断を読み、失敗時の動作、検証、制約、kernel の要件を確かめる | [失敗を診断し、検証と制約を確かめる](inject-operations.md) |
 | BTF のない map の hook 引数に型を補う | [Loader の ELF から map の型を補う](inject-map-types.md) |
 | flag、rule の key、hooks file、lookups file の全項目を調べる | [inject-run のリファレンスを引く](inject-reference.md) |
+
+## なぜ hook を挿入するのか
+
+fentry は関数の入口に、fexit は出口にしか付けられません。
+関数の途中の 1 行や、特定の呼び出しだけを選んで付けることはできません。
+そこで `inject-run` は、選んだ呼び出しの直後に、空の関数と同じ働きをする hook の呼び出しを挿入します。
+その hook の入口に observer を付けると、直前の呼び出しの結果を引数から読めます。
+
+たとえば `auto` で名前の先頭を `ninja` にしたとき、lookup が hit した場合の処理を C で表すと次のようになります。
+
+```c
+// 挿入前
+value = bpf_map_lookup_elem(&sessions, &key);
+
+// 挿入後
+value = bpf_map_lookup_elem(&sessions, &key);
+if (value)
+    ninja_sessions(ctx, 42, &key, value);
+```
+
+`42` は元の呼び出しの命令番号で、引数 `site` に渡します。
+2 か所で `sessions` を lookup すると、hit したときにどちらも `ninja_sessions` を呼び、`site` の値で場所を区別できます。
+通常、`auto` では map と操作の組ごとに、`calls` では呼び出し先ごとに hook に名前が付きます。
+miss 専用の hook や複数の操作で共有する hook は [hook の名前と引数](inject-reference.md#hook-の名前と引数を知る) を参照してください。
+
+## hook とカウンタはいつまで残るか
+
+`inject-run` は、起動したローダーと追跡中の子プロセスがすべて終了するまで動きます。
+ロード直後にローダーが終了すると、`inject-run` に指定した [カウンタ](cli/stat.md#inject-run-でロード時から数える) も `inject-run` の終了とともに消えます。
+プログラムがカーネルに残っている間は、挿入した hook も残ります。
+その hook で新たに数え始めるには `sudo bpf-ninja -p ID --func HOOK --stat calls --no-follow` を使います。
+
+ローダーが動き続けてプログラムを入れ替える場合、カウンタが付いている間は古いプログラムも map とともにカーネルに残ります。
+[`sudo bpf-ninja stat reattach`](cli/stat.md#使われなくなったプログラムを解放する) を使うと、それまでの数を残したまま、使われなくなったプログラムを解放できます。
+使用中のプログラムでは、カウンタを付け直す間だけ数えられません。
+`sudo bpf-ninja stat del HOOK@PROGRAM` で最後の数を読むと、そのカウンタが保持していた全世代のプログラムへの参照が外れます。
+ほかに参照がなくなれば、カーネルはプログラムと map を解放できます。
 
 ## 3 つの手順で始める
 

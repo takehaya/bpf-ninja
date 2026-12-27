@@ -9,10 +9,11 @@
 //     rather than here so the resolver tests can read the embed
 //     without importing this package)
 //
-// Compile is the single entry point callers need.
+// Compile builds a filter. CompileWithValues also returns packet values.
 package kunai
 
 import (
+	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/dslvocab"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
@@ -43,22 +44,36 @@ import (
 // DSL the MVP codegen has not yet emitted, codegen.ErrVlanInMetadata
 // for a mandatory vlan or qinq layer at a host that keeps the tag in metadata).
 func Compile(expr string, caps codegen.Capabilities) (codegen.Output, error) {
+	return CompileWithValues(expr, nil, caps)
+}
+
+// CompileWithValues compiles a filter together with expressions from parser.ParseValue.
+// Up to codegen.MaxValues result words are available. With Host.WideValues,
+// fields wider than 64 bits take two words. Values share the filter's layers
+// and labels. On a match, Output.Values locates the results on the stack.
+func CompileWithValues(expr string, values []*ast.ArithExpr, caps codegen.Capabilities) (codegen.Output, error) {
 	v, err := dslvocab.Bundled()
 	if err != nil {
 		return codegen.Output{}, err
 	}
-	return CompileWithVocab(expr, v, caps)
+	return compile(expr, v, values, caps)
 }
 
 // CompileWithVocab is Compile against a caller-supplied vocabulary
 // map — primarily a test-helper for exercising codegen shapes on
 // synthetic .p4 inputs. Production code should prefer Compile.
 func CompileWithVocab(expr string, v map[string]*vocab.ProtocolSpec, caps codegen.Capabilities) (codegen.Output, error) {
+	return compile(expr, v, nil, caps)
+}
+
+func compile(expr string, v map[string]*vocab.ProtocolSpec, values []*ast.ArithExpr, caps codegen.Capabilities) (codegen.Output, error) {
 	f, err := parser.Parse(expr, "", reservedLabels(caps))
 	if err != nil {
 		return codegen.Output{}, err
 	}
 	prog, err := resolve.ResolveWithOptions(f, v, caps.Lang.Action, resolve.Options{
+		Values:                values,
+		WideValues:            caps.Host.WideValues,
 		PacketStartsAtL3:      caps.Host.PacketStartsAtL3,
 		PacketStartsAtPayload: caps.Host.PacketStartsAtPayload,
 	})

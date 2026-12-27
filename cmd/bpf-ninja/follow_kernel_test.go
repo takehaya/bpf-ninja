@@ -64,6 +64,11 @@ char _license[] SEC("license") = "GPL";
 // without clang.
 func loadFollowGeneration(t *testing.T, generation int) (*ebpf.Program, uint32, func()) {
 	t.Helper()
+	return loadLookupGeneration(t, generation, "rec", "")
+}
+
+func loadLookupGeneration(t *testing.T, generation int, prefix string, when inject.LookupWhen) (*ebpf.Program, uint32, func()) {
+	t.Helper()
 	obj := os.Getenv(fmt.Sprintf("BPF_NINJA_FOLLOW_OBJECT_%d", generation))
 	if obj == "" {
 		obj = testutil.CompileBPFSource(t, followFixture(generation))
@@ -74,7 +79,7 @@ func loadFollowGeneration(t *testing.T, generation int) (*ebpf.Program, uint32, 
 	}
 	res, err := inject.TransformLookup(elf, inject.LookupRequest{
 		ELFSHA256: fmt.Sprintf("%x", sha256.Sum256(elf)), ProgramName: "follow_target", Auto: true,
-		HookName: "rec", Stack: inject.StackAudit{LowestOffset: -64},
+		HookName: prefix, Lookups: when, Stack: inject.StackAudit{LowestOffset: -64},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -45,7 +45,7 @@ The conditions for reading a static function are in [Target a static function](c
 ## Filter on integer arguments
 
 Write the name of an argument that `--list-params` printed, followed by a comparison operator and a number.
-Quote the whole expression so that the shell does not take `>` as a redirection.
+Quote the whole expression so that the shell does not take `<` or `>` as a redirection.
 The argument filter has its own syntax, separate from the packet DSL.
 
 | Expression | Condition |
@@ -53,6 +53,7 @@ The argument filter has its own syntax, separate from the packet DSL.
 | `teid=3` | Equal to 3. `==` means the same |
 | `teid!=3` | Not equal to 3 |
 | `teid>=3` | 3 or greater |
+| `ret<0` | Less than zero |
 | `teid<=9` | 9 or less |
 | `teid=3..9` | From 3 to 9, inclusive |
 
@@ -60,7 +61,7 @@ Write numbers in decimal or in hexadecimal with `0x`.
 Signed arguments and members also accept negative decimal numbers.
 For an enum, give the number, not the enumerator name, and use a value that fits the width and signedness of the type.
 When you repeat `--arg-filter`, a call must meet every condition.
-The strict comparisons `<` and `>` are not supported.
+For values greater than 3, write `teid>=4`.
 The same operators work on the members, array elements and `status.ret` described below.
 
 ## Print argument values to check them
@@ -315,7 +316,7 @@ The unsigned integer in the parentheses is converted to network byte order befor
 Its width must match the BTF argument or member, so `be32(443)` on a 16-bit port is an error.
 For a signed leaf, the stored bits are sign-extended before the comparison.
 Only `=`, `==` and `!=` are supported.
-Byte-order conversion does not preserve numeric order, so bpf-ninja rejects ranges such as `be16(1000)..be16(2000)` and `1000..be16(2000)`, and `>=` and `<=` with `beNN`.
+Byte-order conversion does not preserve numeric order, so bpf-ninja rejects ranges such as `be16(1000)..be16(2000)` and `1000..be16(2000)`, and ordering comparisons with `beNN`.
 A plain number means the value read from memory as a native integer.
 
 ## Test for NULL and read scalar pointers

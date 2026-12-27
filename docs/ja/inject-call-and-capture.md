@@ -156,10 +156,13 @@ hooks ファイルはその幅を `ret_size` に示し、capture はその byte 
 filter もその byte だけを比較し、結果が符号付きであれば符号拡張します。
 失敗した `int` の結果は `--arg-filter 'ret==-22'` で選べ、符号なしの結果にはその幅の符号なしの数値を書きます。
 
-8 byte の結果は符号なしで比較します。
-helper の結果と `long` を返すカーネル関数の結果がこれに当たるため、`ret<=-1` はすべての呼び出しに一致します。
-capture は幅の狭い符号付きの結果を `ret=-22` のように符号付きの 10 進数で書きます。
-8 byte の結果も `ret=-1` のように符号付き 64 bit の 10 進数で書きますが、filter は符号なしで比較します。
+helper の場合、`--arg-filter`、`--arg-echo`、`--stat` は宣言された戻り値の符号を使います。
+たとえば `bpf_fib_lookup` で `--arg-filter 'ret<0'` を指定すると、負のエラーだけを選び、正の結果コードは除きます。
+hooks ファイルでは `ret_size` がなくても、符号付きの戻り値に `ret_signed` が付きます。
+
+`bpf_ktime_get_ns` と `bpf_get_socket_cookie` の戻り値は符号なしです。
+カーネル関数の 8 byte の戻り値も符号なしで比較します。
+capture のコメントでは、8 byte の結果をすべて符号付きの 10 進数で表示します。符号なしでも最上位ビットが 1 なら負の数に見えます。
 
 pointer の `ret` は `null` と比較でき、型のある `ret` は `ret->FIELD` でも比較できます。
 pointer の address は記録しません。

@@ -55,8 +55,8 @@ func (p *Probe) AttachFollower(slot int, t attach.Target, tf filter.TargetFilter
 	case slot < 0 || slot >= plan.slots:
 		return nil, fmt.Errorf("site %d is not one of the capture's %d sites", slot, plan.slots)
 	}
-	if h, ok := hook.ByProgramType(t.EffectiveHookType()); !ok || h != plan.hook {
-		return nil, fmt.Errorf("program (id=%d) is not a %s program", t.ProgID, plan.hook.Kind)
+	if err := plan.checkFollowerHook(t); err != nil {
+		return nil, err
 	}
 	var slotRec *record.Layout
 	if plan.records != nil {
@@ -65,20 +65,12 @@ func (p *Probe) AttachFollower(slot int, t attach.Target, tf filter.TargetFilter
 	if !record.SameComment(slotRec, rec) {
 		return nil, ErrLayoutChanged
 	}
-	links, scanErr := tracingLinksOn(t.ProgID, 0)
-	if err := followerLinkDecision(len(links), p.observerLinksLocked(t.ProgID), scanErr); err != nil {
+	if err := p.admitFollower(t); err != nil {
 		return nil, err
 	}
-	// The freplace checks need the links as they are now, not as they were
-	// when the capture started.
-	guard, err := attach.NewExtensionGuard()
-	if err != nil {
+	if err := checkArgumentPositions(p.extensionGuard, t, tf, rec, nil, nil); err != nil {
 		return nil, err
 	}
-	if err := checkArgumentPositions(guard, t, tf, rec, nil); err != nil {
-		return nil, err
-	}
-	p.extensionGuard = guard
 
 	snapKey, ownKey, nhoffSlot, ownNhoff, err := p.allocFollowerSlots(plan, slot, rec)
 	if err != nil {
@@ -95,6 +87,44 @@ func (p *Probe) AttachFollower(slot int, t attach.Target, tf filter.TargetFilter
 	}
 	p.bindFollowerSlots(startProgs, snapKey, ownKey, nhoffSlot, ownNhoff)
 	return notes, nil
+}
+
+func (plan *attachPlan) checkFollowerHook(t attach.Target) error {
+	if h, ok := hook.ByProgramType(t.EffectiveHookType()); !ok || h != plan.hook {
+		return fmt.Errorf("program (id=%d) is not a %s program", t.ProgID, plan.hook.Kind)
+	}
+	return nil
+}
+
+// admitFollower refuses t when an observer that is not this probe's is on its
+// program. It takes a new extension guard: the freplace checks need the links
+// as they are now, not as they were when the capture started. Called with
+// p.mu held.
+func (p *Probe) admitFollower(t attach.Target) error {
+	own := p.observerLinksLocked(t.ProgID)
+	total, scanErr := tracingLinksOnWith(func() (int, error) {
+		var ids []uint32
+		kinds, err := scanTracingLinksOn(t.ProgID, 0, &ids)
+		n := len(kinds)
+		if err == nil && n > own && p.CounterLinks != nil {
+			counters := p.CounterLinks(t.ProgID)
+			for _, id := range ids {
+				if counters[id] {
+					n--
+				}
+			}
+		}
+		return n, err
+	})
+	if err := followerLinkDecision(total, own, scanErr); err != nil {
+		return err
+	}
+	guard, err := attach.NewExtensionGuard()
+	if err != nil {
+		return err
+	}
+	p.extensionGuard = guard
+	return nil
 }
 
 func (p *Probe) allocFollowerSlots(plan *attachPlan, slot int, rec *record.Layout) (snapKey int, ownKey bool, nhoffSlot int, ownNhoff bool, err error) {
@@ -162,6 +192,10 @@ func (p *Probe) DetachFollowers(progID uint32) {
 	if p.detached {
 		return
 	}
+	if p.plan != nil && p.plan.stat != nil {
+		p.detachStatObservers(progID)
+		return
+	}
 	for i := len(p.progs) - 1; i >= 0; i-- {
 		pr := p.progs[i]
 		if p.owner[pr] != progID {
@@ -219,26 +253,28 @@ func followerLinkDecision(total, own int, scanErr error) error {
 // that BTF ID in the object's BTF. A link being published is retried; any
 // unreadable walk fails closed.
 func tracingLinksOn(progID uint32, btfID btf.TypeID) ([]ebpf.AttachType, error) {
-	return tracingLinksOnWith(func() ([]ebpf.AttachType, error) { return scanTracingLinksOn(progID, btfID) })
+	return tracingLinksOnWith(func() ([]ebpf.AttachType, error) { return scanTracingLinksOn(progID, btfID, nil) })
 }
 
-func tracingLinksOnWith(scan func() ([]ebpf.AttachType, error)) ([]ebpf.AttachType, error) {
+func tracingLinksOnWith[T any](scan func() (T, error)) (T, error) {
+	var none T
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
-		var kinds []ebpf.AttachType
-		kinds, err = scan()
+		var links T
+		links, err = scan()
 		if err == nil {
-			return kinds, nil
+			return links, nil
 		}
 		if !errors.Is(err, unix.EAGAIN) {
-			return nil, err
+			return none, err
 		}
 		time.Sleep(time.Millisecond)
 	}
-	return nil, err
+	return none, err
 }
 
-func scanTracingLinksOn(progID uint32, btfID btf.TypeID) ([]ebpf.AttachType, error) {
+// ids, unless nil, gets the ID of each link found.
+func scanTracingLinksOn(progID uint32, btfID btf.TypeID, ids *[]uint32) ([]ebpf.AttachType, error) {
 	it := new(link.Iterator)
 	defer it.Close()
 	var kinds []ebpf.AttachType
@@ -260,6 +296,9 @@ func scanTracingLinksOn(progID uint32, btfID btf.TypeID) ([]ebpf.AttachType, err
 		}
 		if tr.TargetObjectId == progID && (btfID == 0 || btf.TypeID(tr.TargetBtfId) == btfID) {
 			kinds = append(kinds, ebpf.AttachType(tr.AttachType))
+			if ids != nil {
+				*ids = append(*ids, header.ID)
+			}
 		}
 	}
 	if it.Err() != nil {

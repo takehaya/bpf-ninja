@@ -18,19 +18,40 @@ import (
 // Capabilities.Action so a host's action symbols cannot collide with
 // labels); pass nil to allow any label name.
 func Parse(expr string, file string, reservedLabels map[string]bool) (*ast.Filter, error) {
+	p, err := newParser(expr, file, reservedLabels)
+	if err != nil {
+		return nil, err
+	}
+	return p.parseFilter()
+}
+
+// ParseValue parses one integer expression using where precedence, without
+// converting the result to Boolean. SyntaxError positions refer to expr.
+func ParseValue(expr string) (*ast.ArithExpr, error) {
+	p, err := newParser(expr, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	v, err := p.parseWhereExpr(precOr)
+	if err != nil {
+		return nil, err
+	}
+	if p.cur.Kind != lexer.TokEOF {
+		return nil, p.errorf(p.cur.Pos, "unexpected trailing token %s (%q)", p.cur.Kind, p.cur.Text)
+	}
+	if v.arith == nil {
+		return nil, p.errorf(v.pos, "expected an integer value expression")
+	}
+	return v.arith, nil
+}
+
+func newParser(expr, file string, reservedLabels map[string]bool) (*parser, error) {
 	p := &parser{
 		lex:            lexer.New([]byte(expr), file),
 		file:           file,
 		reservedLabels: reservedLabels,
 	}
-	// Seed preCurSnap so the speculative LHS-literal probe in
-	// parseCmpOrBoolAtom has a defined snapshot even before the very
-	// first p.advance().
-	p.preCurSnap = p.lex.Save()
-	if err := p.advance(); err != nil {
-		return nil, err
-	}
-	return p.parseFilter()
+	return p, p.advance()
 }
 
 type parser struct {

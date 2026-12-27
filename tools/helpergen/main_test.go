@@ -443,3 +443,32 @@ func TestResolveRetTypesDeterministicErrorOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestHelperReturnSigns(t *testing.T) {
+	hs := []helper{
+		{Name: "fib_lookup", Kind: kindScalar}, {Name: "get_retval", Kind: kindScalar},
+		{Name: "csum_diff", Kind: kindScalar}, {Name: "ktime_get_ns", Kind: kindScalar},
+		{Name: "get_prandom_u32", Kind: kindScalar}, {Name: "task_pt_regs", Kind: kindPointer},
+		{Name: "unknown", Kind: kindScalar},
+	}
+	setRetSigns(hs, `
+ * long bpf_fib_lookup(void *ctx, struct bpf_fib_lookup *params, int plen, u32 flags)
+ * int bpf_get_retval(void)
+ * s64 bpf_csum_diff(__be32 *from, u32 from_size, __be32 *to, u32 to_size, __wsum seed)
+ * u64 bpf_ktime_get_ns(void)
+ * u32 bpf_get_prandom_u32(void)
+ * long bpf_task_pt_regs(struct task_struct *task)
+`)
+	for i, h := range hs {
+		if h.RetSigned != (i < 3) {
+			t.Errorf("%s: signed = %t", h.Name, h.RetSigned)
+		}
+	}
+	src, err := render(hs, "1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := compare(kindsOnly(hs), parseTable(string(src))); len(d) != 0 {
+		t.Error(d)
+	}
+}

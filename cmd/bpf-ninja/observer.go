@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,20 +22,20 @@ import (
 
 // resolveAttachTargets resolves the concrete (program, func) attach pairs
 // of the run, printing the resolver's diagnostics on stderr.
-func resolveAttachTargets(cmd *cli.Command, infos []*attach.ProgInfo) ([]attach.Target, error) {
+func resolveAttachTargets(cmd *cli.Command, infos []*attach.ProgInfo, stat *statRequest) ([]attach.Target, []attach.TargetDiagnostic, error) {
 	funcNames := cmd.StringSlice("func")
 	targets, diagnostics, err := attach.ResolveTargets(infos, funcNames, cmd.Bool("allow-dispatcher-slot"))
 	printTargetDiagnostics(os.Stderr, diagnostics)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := validateImplicitEntryParams(cmd, targets); err != nil {
-		return nil, err
+	if err := validateImplicitEntryParams(cmd, targets, stat); err != nil {
+		return nil, nil, err
 	}
 	for _, t := range targets {
 		logVerbose(cmd, "attach target: prog id=%d func=%q", t.ProgID, t.FuncName)
 	}
-	return targets, nil
+	return targets, diagnostics, nil
 }
 
 // argFilters is the --arg-filter list, split into "@NAME" set references
@@ -45,19 +46,24 @@ type argFilters struct {
 	// resolve binds the expressions to one target's own BTF param layout.
 	resolve func(attach.Target) (filter.TargetFilters, error)
 	// perTarget holds resolve's result for each target, by target index;
-	// nil when no --arg-filter was given.
+	// nil without argument conditions or sums.
 	perTarget []filter.TargetFilters
 }
 
 // resolveArgFilters splits --arg-filter and resolves it against every
 // target.
-func resolveArgFilters(cmd *cli.Command, targets []attach.Target, sets []*setmap.Set) (*argFilters, error) {
+func resolveArgFilters(cmd *cli.Command, targets []attach.Target, sets []*setmap.Set, stat *statRequest) (*argFilters, error) {
 	af := &argFilters{}
 	af.setRefs, af.plainExprs = filter.SplitFilterExprs(cmd.StringSlice("arg-filter"))
+	hasSums := stat != nil && slices.ContainsFunc(stat.columns, func(c statColumn) bool { return c.arg != "" })
 	af.resolve = func(t attach.Target) (filter.TargetFilters, error) {
-		return resolveTargetFilters(cmd, af.plainExprs, af.setRefs, sets, t)
+		tf, err := resolveTargetFilters(cmd, af.plainExprs, af.setRefs, sets, t)
+		if err == nil && hasSums {
+			tf.StatArgs, err = stat.resolveArgs(t)
+		}
+		return tf, err
 	}
-	if len(af.plainExprs) > 0 || len(af.setRefs) > 0 {
+	if len(af.plainExprs) > 0 || len(af.setRefs) > 0 || hasSums {
 		af.perTarget = make([]filter.TargetFilters, len(targets))
 		for i, t := range targets {
 			var err error
@@ -70,14 +76,16 @@ func resolveArgFilters(cmd *cli.Command, targets []attach.Target, sets []*setmap
 }
 
 // observerRun is one fentry/fexit run against resolved targets: the
-// packet capture, or the --arg-echo diagnostic.
+// packet capture, the --stat counters, or the --arg-echo diagnostic.
 type observerRun struct {
 	cmd     *cli.Command
 	opts    *runOptions
 	infos   []*attach.ProgInfo
 	targets []attach.Target
-	sets    []*setmap.Set
-	filters *argFilters
+	// diagnostics are the resolver's, with the functions it skipped.
+	diagnostics []attach.TargetDiagnostic
+	sets        []*setmap.Set
+	filters     *argFilters
 	// startedAt and boundaryID mark where capture startup began, for
 	// following programs loaded after it.
 	startedAt  time.Duration
@@ -163,15 +171,12 @@ func (r *observerRun) capture() error {
 		return errors.Join(hook.UnsupportedTypeError(hookType), probe.Quiesce(), probe.Close())
 	}
 	cfg := r.outputConfig(h, multiPoint, layouts, probe)
-	cfg.SessionComment = r.sessionComment(h, probe.AttachedTargetIndices, layouts != nil)
-	if program.RecordIdent {
-		cfg.IdentNames = h.IdentNames()
-	}
 	var following *followManager
 	if followEnabled {
-		following = r.follower(h, layouts, probe)
+		probe.CounterLinks = follow.Options{}.CounterLinks
+		following = r.follower(h, layouts, probe, probe.AttachedTargetIndices, nil)
 	}
-	return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("%s, mode=%s", label, o.mode), r.sets, following)
+	return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("%s, mode=%s", label, o.mode), r.sets, following, nil)
 }
 
 // captureStages returns the capture stages of the run with their filters.
@@ -238,22 +243,29 @@ func (r *observerRun) outputConfig(h *hook.Hook, multiPoint bool, layouts []*rec
 			}
 		}
 	}
+	cfg.SessionComment = r.sessionComment(h, probe.AttachedTargetIndices, layouts != nil)
+	if program.RecordIdent {
+		cfg.IdentNames = h.IdentNames()
+	}
 	return cfg
 }
 
-// follower builds the manager that attaches the capture to programs
-// loaded after startup; it is nil when no attached target is a generated
-// hook.
-func (r *observerRun) follower(h *hook.Hook, layouts []*record.Layout, probe *program.Probe) *followManager {
+// follower builds the manager that attaches the run to programs loaded
+// after startup; it is nil when no attached target is a generated hook.
+// stat takes what a --stat run shows per function; a capture has none.
+func (r *observerRun) follower(h *hook.Hook, layouts []*record.Layout, probe followProbe, attached []int, stat *statRows) *followManager {
 	cmd := r.cmd
 	fc := followConfig{filters: r.filters.resolve, stderr: os.Stderr, boundaryID: r.boundaryID, startedAt: r.startedAt,
 		lock: program.LockFollowers, logf: func(format string, args ...any) { logVerbose(cmd, format, args...) }}
 	if layouts != nil {
 		fc.layout = r.opts.rec.layout
 	}
+	if stat != nil {
+		fc.onGap, fc.onObserved = stat.followGap, stat.programObserved
+	}
 	fc.newClient = func(hooks []string, handle follow.Handler) followClient {
 		return follow.NewClient(hooks, handle, follow.Options{Logf: fc.logf})
 	}
 	return newFollowManager(probe, &kernelFollowSource{hook: h, allowSlot: cmd.Bool("allow-dispatcher-slot")},
-		r.targets, probe.AttachedTargetIndices, fc)
+		r.targets, attached, fc)
 }

@@ -45,11 +45,18 @@ type SetFilter struct {
 	StateOff int    // value state field offset, -1 = layout has none
 }
 
-// TargetFilters is everything --arg-filter produced for one attach
-// target: plain scalar compares plus set lookups, all ANDed.
+// StatArg is a counter operand resolved against one target's BTF.
+type StatArg struct {
+	Param     attach.FuncParamInfo
+	BigEndian bool
+}
+
+// TargetFilters binds the argument conditions and sums to one target.
+// StatArgs is indexed by value column across all tables in command order.
 type TargetFilters struct {
-	Args []ArgFilter
-	Sets []SetFilter
+	Args     []ArgFilter
+	Sets     []SetFilter
+	StatArgs map[int]StatArg
 }
 
 // Empty reports whether the target has no filters at all.

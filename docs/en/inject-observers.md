@@ -299,7 +299,8 @@ An observer reads these fields as follows:
 
 - Read each argument as a `u64` with `bpf_get_func_arg`. `site` is argument 1, then `arg` when the hook has one, then `ret`.
 - `arg` is the address of the callee's argument as the call left it. Read `arg_size` bytes through it with `bpf_probe_read_kernel`.
-- A scalar `ret` is the result itself. When the hooks file gives `ret_size`, only that many low bytes are the result; sign-extend them when `ret_signed` is true.
+- A scalar `ret` is the result itself. When the hooks file gives `ret_size`, use only that many low bytes.
+  When `ret_signed` is true, read a signed integer of that width, or 8 bytes if `ret_size` is absent.
 - A pointer `ret` is NULL when the call failed. It points to the kernel struct named by `ret_type`; read its fields with `bpf_probe_read_kernel`.
 - A hook with a pointer, and a hook whose `arg` cannot be typed, take `const void *` pointers under `arg:untrusted`. On kernels that do not know that tag, and in a rule with `static_untrusted`, such a hook is static.
 

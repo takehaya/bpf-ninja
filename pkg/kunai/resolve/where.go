@@ -81,6 +81,34 @@ func (r *resolver) resolveWherePair(left, right *ast.WhereExpr) (*ir.Condition, 
 	return l, rt, nil
 }
 
+// resolveValue binds the same fields and named constants as one arithmetic
+// atom. There is no comparison operand to set the width of a bare literal.
+func (r *resolver) resolveValue(a *ast.ArithExpr) (*ir.ArithExpr, error) {
+	var sc constScope
+	e, err := r.resolveArith(a, &sc)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.bindNamedConsts(&sc); err != nil {
+		return nil, err
+	}
+	if bits := exprMaxFieldBits(e); bits > 64 && (!r.opts.WideValues || e.Kind != ast.ArithField || bits > 128) {
+		return nil, errorf(e.Pos, "value uses a %d-bit operand, maximum 64 bits (slice a wider field with field[lo:hi])", bits)
+	}
+	if err := checkArithExpr(e, 64); err != nil {
+		return nil, err
+	}
+	if r.opts.StrictArithLint {
+		if err := lintArithExpr(e); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.bindQuantifiers(&ir.Condition{Kind: ast.WAtomArith, ArithL: e, Pos: e.Pos}, nil); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
 // resolveWhereArith resolves an arithmetic comparison atom into c and
 // type-checks it. It returns c, or the desugared condition that replaces
 // it when the comparison is a mid-width slice cmp.

@@ -15,8 +15,9 @@ import (
 
 // Filter records snapshot the filter reads. Entry records can read additional
 // arguments, except for key/value slots whose byte limit is zero. Default
-// recording applies only to generated hooks, which have a fixed ABI.
-func argumentReads(tf filter.TargetFilters, rec *record.Layout, echo []attach.FuncParamInfo) []string {
+// recording applies only to generated hooks, which have a fixed ABI. A counter
+// can also read arguments as columns and as its key.
+func argumentReads(tf filter.TargetFilters, rec *record.Layout, stat *statRun, echo []attach.FuncParamInfo) []string {
 	var names []string
 	for _, a := range tf.Args {
 		names = append(names, a.ParamName)
@@ -26,6 +27,10 @@ func argumentReads(tf filter.TargetFilters, rec *record.Layout, echo []attach.Fu
 			names = append(names, k.ParamName)
 		}
 	}
+	for _, a := range tf.StatArgs {
+		names = append(names, a.Param.Name)
+	}
+	names = append(names, stat.argKeys()...)
 	for _, p := range echo {
 		names = append(names, p.Name)
 	}
@@ -55,8 +60,8 @@ var kernelSymbols = sync.OnceValue(func() *attach.KernelSymbols {
 // not hold the parameter its BTF prototype puts there. It checks the whole
 // prototype once, even if only one argument is requested. Echo and callers
 // that build their own targets may not have set Generated.
-func checkArgumentPositions(guard *attach.ExtensionGuard, t attach.Target, tf filter.TargetFilters, rec *record.Layout, echo []attach.FuncParamInfo) error {
-	names := argumentReads(tf, rec, echo)
+func checkArgumentPositions(guard *attach.ExtensionGuard, t attach.Target, tf filter.TargetFilters, rec *record.Layout, stat *statRun, echo []attach.FuncParamInfo) error {
+	names := argumentReads(tf, rec, stat, echo)
 	if len(names) == 0 || t.Generated {
 		return nil
 	}

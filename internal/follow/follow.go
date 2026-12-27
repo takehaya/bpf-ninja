@@ -23,6 +23,13 @@
 //	capture     ack{seq}                  its observers are attached, or failed
 //	supervisor  resume{seq, held}         held: the loader waited for the ack
 //
+// A separate connection can instead exchange stat{version} in both
+// directions, then one StatRequest and one StatReply. Busy frames can come
+// at any time before the reply, except for links. If negotiated, output
+// chunks precede the reply. For del, a final snapshot and the client's
+// received{} precede it. These connections never subscribe or participate
+// in holding a load.
+//
 // An ack only says the capture is done; a failed attach is the capture's to
 // report and never delays or refuses the load.
 package follow
@@ -31,6 +38,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"time"
 
@@ -39,7 +47,7 @@ import (
 
 const (
 	// Version is the protocol version; peers with another are not used.
-	Version = 1
+	Version = 2
 	// Slots is the number of supervisors one network namespace can hold.
 	Slots = 32
 	// HoldDeadline is how long one load waits for all captures together.
@@ -51,13 +59,21 @@ const (
 )
 
 const (
+	typeStat   = "stat"
 	typeHello  = "hello"
 	typeLoad   = "load"
 	typeAck    = "ack"
 	typeResume = "resume"
+	// A client has the complete final counts of a deletion.
+	typeReceived = "received"
 )
 
 type message struct {
+	StatVersion int    `json:"stat_version,omitempty"`
+	PID         int    `json:"pid,omitempty"`
+	Command     string `json:"command,omitempty"`
+
+	Stream  bool     `json:"stream,omitempty"`
 	Type    string   `json:"type"`
 	Version int      `json:"version,omitempty"`
 	Hooks   []string `json:"hooks,omitempty"`
@@ -68,6 +84,15 @@ type message struct {
 
 // Options are shared by both ends. The zero value is the production setup.
 type Options struct {
+	// Command is the supervised executable, without arguments.
+	Command string
+
+	// Stat handles one authenticated request on a separate connection.
+	Stat func(StatRequest) (StatReply, error)
+	// StatOutput receives streamed read and delete output when supported.
+	StatOutput io.Writer
+	// Stall replaces statStall.
+	Stall time.Duration
 	// Namespace replaces DefaultNamespace, so tests do not meet a real
 	// supervisor.
 	Namespace string

@@ -241,6 +241,10 @@ func TestArgFilterString(t *testing.T) {
 			want:   "flags>=100",
 		},
 		{
+			filter: ArgFilter{ParamName: "ret", Op: OpLess, Signed: true},
+			want:   "ret<0",
+		},
+		{
 			filter: ArgFilter{ParamName: "count", Op: OpLessEqual, Value: 1000},
 			want:   "count<=1000",
 		},

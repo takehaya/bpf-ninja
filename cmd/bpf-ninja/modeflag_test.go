@@ -13,6 +13,7 @@ import (
 // case must fail on the named validation (or, for the negative case,
 // on anything but it) before a target is ever looked up.
 func TestModeFlagValidation(t *testing.T) {
+	restoreRunGlobals(t) // --rx-hwts resolves its kfunc into a global
 	cases := []struct {
 		name    string
 		args    []string

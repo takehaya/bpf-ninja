@@ -85,6 +85,7 @@ sudo bpf-ninja --cbpf -i eth0 "host 10.0.0.1 and tcp port 80" | tcpdump -n -r -
 | Run six automated checks with ICMP in a disposable VM | [Test captures in isolated network namespaces](docs/en/examples/netns-capture.md) |
 | Compare packets before and after a test XDP program runs | [Test XDP capture manually](docs/en/handtest.md) |
 | Choose the capture point (`--mode`) and the target (`-i`, `-p`, `--cgroup`, `--netns`, `--sockmap`, `--func`) | [Choose the capture point and the target](docs/en/cli/capture.md) |
+| Count matches without saving packets (`--stat`) | [Count calls and bytes](docs/en/cli/stat.md) |
 | Run minimal end-to-end examples for all 11 hook kinds | [Hook capture examples](examples/hooks/README.md) |
 | Capture on entry and exit together, and keep only the packets that match both | [Capture packets that match at entry and exit](docs/en/cli/gated-capture.md) |
 | Learn what the filter DSL can express | [Introduction to the Kunai filter DSL](docs/en/dsl-introduction.md) |
@@ -101,7 +102,7 @@ sudo bpf-ninja --cbpf -i eth0 "host 10.0.0.1 and tcp port 80" | tcpdump -n -r -
 | Look up a flag | [All CLI commands and flags](docs/en/cli/generated/commands.md) |
 | Look up a protocol and its fields | [Bundled protocol reference](docs/en/cli/generated/protocols.md) |
 
-The Japanese pages are listed in [docs/ja/README.md](docs/ja/README.md).
+See the [Japanese documentation](docs/ja/README.md) for the same guides in Japanese.
 
 ## Requirements
 
@@ -116,7 +117,7 @@ Some features need a newer kernel or a program already loaded.
 ## Development
 
 `make build` builds the default binary, and `make test` runs the unit tests.
-[CONTRIBUTING.md](CONTRIBUTING.md) describes the privileged and integration tests, the kernel matrix and the checks a change must pass.
+[The contribution guide](CONTRIBUTING.md) describes the privileged and integration tests, the kernel matrix and the checks a change must pass.
 
 ## Publications
 

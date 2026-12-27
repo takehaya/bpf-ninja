@@ -1,6 +1,9 @@
 package inject
 
 import (
+	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -91,4 +94,37 @@ func TestHelperByID(t *testing.T) {
 			t.Errorf("helperByID(%d) = %v, true; want false", id, row)
 		}
 	}
+}
+
+// Cross-check the generated UAPI signs against libbpf when installed.
+// Older headers may omit helpers introduced after their release.
+func TestHelperReturnSigns(t *testing.T) {
+	header, err := os.ReadFile("/usr/include/bpf/bpf_helper_defs.h")
+	if os.IsNotExist(err) {
+		t.Skip("libbpf headers not installed")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl := regexp.MustCompile(`(?m)^static (?:__bpf_fastcall )?(.+?) *\(\* *(?:const )?(bpf_\w+)\).* = \(void \*\) (\d+);`)
+	seen := 0
+	for _, m := range decl.FindAllStringSubmatch(string(header), -1) {
+		id, err := strconv.Atoi(m[3])
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, ok := helperByID(int64(id))
+		if !ok || h.Ret != RetScalar {
+			continue
+		}
+		seen++
+		want := m[1] == "long" || m[1] == "int" || m[1] == "__s64"
+		if h.Name != m[2] || h.RetSigned != want {
+			t.Errorf("helper %d: %+v, header declares %s %s", id, h, m[1], m[2])
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no scalar prototypes found")
+	}
+	t.Logf("checked %d scalar helpers", seen)
 }

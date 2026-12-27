@@ -25,8 +25,8 @@ func SizeTag(name string, size uint32) string {
 	return fmt.Sprintf("%s%s_size=%d", sizePrefix, name, size)
 }
 
-// RetSignedTag is the func-level decl tag of a call hook whose narrow
-// integer ret (the ret SizeTag) is signed.
+// RetSignedTag is the func-level decl tag of a call hook whose integer
+// ret is signed, with or without a ret SizeTag.
 const RetSignedTag = sizePrefix + "ret_signed"
 
 // RetTypeTag is the func-level decl tag naming the kernel struct or union

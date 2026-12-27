@@ -116,6 +116,7 @@ type Discovery struct {
 // a listing of the same load gives them (inject.CallDiscovery); both are
 // empty when the listing failed.
 type Injection struct {
+	RuleProgram   string // Program of the rule selected at load entry
 	HookForm      HookForm
 	Program, Func string
 	Type          ebpf.ProgramType
@@ -150,6 +151,7 @@ type Injection struct {
 // program as well) or "load_refused" (the supervisor refused the load: with
 // FailClosed, or for a map rule whose stack audit the kernel cannot give).
 type Refusal struct {
+	RuleProgram           string // empty for ambiguous selectors
 	Program, Func, Reason string
 	Cause, Outcome        string
 }
@@ -915,7 +917,7 @@ func (s *supervisor) progLoadEntry(pid int, t *thread, regs unix.PtraceRegs, att
 			s.log("program %q: lookup discovery skipped: %v", name, err)
 			return nil
 		}
-		return s.skipMatched(pid, t, regs, Refusal{Program: name, Func: entryName, Reason: err.Error(), Cause: "transform"})
+		return s.skipMatched(pid, t, regs, Refusal{RuleProgram: rule.Program, Program: name, Func: entryName, Reason: err.Error(), Cause: "transform"})
 	}
 	r, err := beginRemote(pid, regs, true)
 	if err != nil {
@@ -1115,7 +1117,7 @@ func (s *supervisor) loadWithoutHooks(m *matchedLoad, summary string) error {
 	}
 	m.ret = ret
 	if s.options.OnRefuse != nil {
-		s.options.OnRefuse(Refusal{Program: m.name, Func: cmp.Or(m.entry, m.entryName), Reason: m.err.Error(),
+		s.options.OnRefuse(Refusal{RuleProgram: m.rule.Program, Program: m.name, Func: cmp.Or(m.entry, m.entryName), Reason: m.err.Error(),
 			Cause: m.cause, Outcome: refusalOutcome(refuse, ret)})
 	}
 	return nil
@@ -1144,6 +1146,7 @@ func (s *supervisor) reportInjection(m *matchedLoad, result *inject.LookupResult
 	if m.r.broken != nil {
 		return m.r.broken
 	}
+	inj.RuleProgram = m.rule.Program
 	s.options.OnInject(inj)
 	return nil
 }

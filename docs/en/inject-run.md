@@ -11,7 +11,7 @@ The rewritten program calls a hook function at the places the rule selects:
 | Right after a failed tail call | `tail_calls` |
 | Right after a call of a selected helper or kernel function | `calls` |
 
-You then capture packets at a hook with bpf-ninja's `--func`, or attach your own fentry observer.
+You can [count calls](cli/stat.md#count-from-load-time-with-inject-run), capture packets at a hook with `--func`, or attach your own fentry observer.
 Use it to see what a program does with its maps and calls, such as which key a lookup used, which update failed, or what a route lookup returned.
 You do not change the loader, its source or its object files.
 The loader can be a Go program that calls `bpf(2)` directly or a C loader.
@@ -31,6 +31,44 @@ The next steps are on these pages:
 | Read the diagnostics, and check the behavior on failure, the checks, the limits and the kernel requirements | [Diagnose failures and check the validation and limits](inject-operations.md) |
 | Supply types for the hook arguments of a map without BTF | [Supply map types from a loader ELF](inject-map-types.md) |
 | Look up every flag, rule key, hooks-file field and lookups-file field | [inject-run reference](inject-reference.md) |
+
+## Why insert a hook?
+
+An fentry observer runs at the start of a function and an fexit observer runs at its end.
+Neither can attach to a line of code or a single call inside that function.
+So `inject-run` inserts a call to a hook right after the selected call.
+The hook acts like an empty function.
+The program passes the result to the hook so an observer can read it at the hook's entry.
+
+For example, with `auto` and the prefix `ninja`, a lookup hit looks like this in C.
+
+```c
+// Before
+value = bpf_map_lookup_elem(&sessions, &key);
+
+// After
+value = bpf_map_lookup_elem(&sessions, &key);
+if (value)
+    ninja_sessions(ctx, 42, &key, value);
+```
+
+Here `42` is the `site` argument, the instruction index of the original call.
+Two lookups of `sessions` call the same `ninja_sessions` hook on a hit, with different values of `site`.
+By default, `auto` names hooks by map and operation, and `calls` names them by callee.
+For separate miss hooks and shared hooks, see [Hook names and arguments](inject-reference.md#hook-names-and-arguments).
+
+## How long do hooks and counters last?
+
+`inject-run` runs until the loader it started and any children it traces exit.
+If the loader exits right after loading, its [counters](cli/stat.md#count-from-load-time-with-inject-run) disappear when `inject-run` exits.
+The hooks stay in the program for as long as it remains loaded.
+To start a fresh count on a program that is still running, use `sudo bpf-ninja -p ID --func HOOK --stat calls --no-follow`.
+
+If the loader keeps running and replaces its programs, an attached counter keeps each old version and its maps in the kernel.
+Use [`sudo bpf-ninja stat reattach`](cli/stat.md#release-unused-program-versions) to release unused versions and keep the totals.
+Versions still in use have a brief gap in counting.
+Run `sudo bpf-ninja stat del HOOK@PROGRAM` to read the final counts and release that counter's references to all versions.
+The kernel can free them once no other references remain.
 
 ## Get started in three steps
 

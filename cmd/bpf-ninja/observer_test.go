@@ -36,8 +36,9 @@ func TestValidateListingFlags(t *testing.T) {
 		{[]string{"--json", "--list-progs"}, ""},
 		{[]string{"--json", "--list-funcs"}, ""},
 		{[]string{"--json", "--list-params"}, ""},
+		{[]string{"--json", "--stat", "calls"}, ""},
 		{[]string{"--list-progs", "--list-maps", "--lookups-json", "l.json"}, ""},
-		{[]string{"--json", "--list-maps", "--lookups-json", "l.json"}, "--json only applies to --list-progs / --list-funcs / --list-params"},
+		{[]string{"--json", "--list-maps", "--lookups-json", "l.json"}, "--json only applies to --list-progs / --list-funcs / --list-params / --stat"},
 		{[]string{"--list-maps", "--lookups-json", "l.json"}, "--list-maps needs --list-progs"},
 		{[]string{"--list-funcs", "--list-maps"}, "--list-maps needs --list-progs"},
 		{[]string{"--list-progs", "--lookups-json", "l.json"}, "--lookups-json needs --list-maps"},
@@ -175,7 +176,7 @@ func TestResolveArgFilters(t *testing.T) {
 		var af *argFilters
 		_, _, err := withRootCommand(t, args, func(cmd *cli.Command) error {
 			var err error
-			af, err = resolveArgFilters(cmd, targets, nil)
+			af, err = resolveArgFilters(cmd, targets, nil, nil)
 			return err
 		})
 		return af, err
@@ -250,7 +251,9 @@ func TestObserverOutputConfig(t *testing.T) {
 			if err != nil || stderr != "" {
 				t.Fatalf("err=%v stderr=%q", err, stderr)
 			}
-			if want := tc.want(); !reflect.DeepEqual(got, want) {
+			want := tc.want()
+			want.SessionComment = output.SessionComment(captureClock(), nil)
+			if !reflect.DeepEqual(got, want) {
 				t.Errorf("config = %+v\nwant     %+v", got, want)
 			}
 		})

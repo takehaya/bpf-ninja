@@ -20,6 +20,7 @@ const (
 	OpLessEqual                       // param<=value
 	OpRange                           // param=min..max
 	OpNotEqual                        // param!=value
+	OpLess                            // param<value
 )
 
 // ArgFilter represents a single argument filter condition.
@@ -57,6 +58,8 @@ func (f *ArgFilter) String() string {
 		return fmt.Sprintf("%s!=%s", f.ParamName, fmtVal(f.Value))
 	case OpGreaterEqual:
 		return fmt.Sprintf("%s>=%s", f.ParamName, fmtVal(f.Value))
+	case OpLess:
+		return fmt.Sprintf("%s<%s", f.ParamName, fmtVal(f.Value))
 	case OpLessEqual:
 		return fmt.Sprintf("%s<=%s", f.ParamName, fmtVal(f.Value))
 	case OpRange:
@@ -77,7 +80,7 @@ type ParsedFilter struct {
 }
 
 // filterPattern accepts any argument expression before the comparison.
-var filterPattern = regexp.MustCompile(`^(` + attach.ArgExpressionPattern + `)(==|!=|>=|<=|=)(.+)$`)
+var filterPattern = regexp.MustCompile(`^(` + attach.ArgExpressionPattern + `)(==|!=|>=|<=|<|=)(.+)$`)
 var networkValuePattern = regexp.MustCompile(`^be(16|32|64)\((.+)\)$`)
 
 // ParseArgFilter parses an integer/member/scalar-pointee comparison or a
@@ -85,7 +88,7 @@ var networkValuePattern = regexp.MustCompile(`^be(16|32|64)\((.+)\)$`)
 func ParseArgFilter(expr string) (ParsedFilter, error) {
 	m := filterPattern.FindStringSubmatch(expr)
 	if m == nil {
-		return ParsedFilter{}, fmt.Errorf("invalid filter expression: %q (expected EXPR=value, EXPR!=value, EXPR>=value, EXPR<=value, or EXPR=min..max, where EXPR is param, param->member[N].member, param[0][N].member, or status.ret/status.flags)", expr)
+		return ParsedFilter{}, fmt.Errorf("invalid filter expression: %q (expected EXPR=value, EXPR!=value, EXPR>=value, EXPR<=value, EXPR<value, or EXPR=min..max, where EXPR is param, param->member[N].member, param[0][N].member, or status.ret/status.flags)", expr)
 	}
 	pf := ParsedFilter{ParamName: m[1]}
 	switch m[2] {
@@ -95,6 +98,8 @@ func ParseArgFilter(expr string) (ParsedFilter, error) {
 		pf.Op = OpNotEqual
 	case ">=":
 		pf.Op = OpGreaterEqual
+	case "<":
+		pf.Op = OpLess
 	case "<=":
 		pf.Op = OpLessEqual
 	}
@@ -119,7 +124,7 @@ func ParseArgFilter(expr string) (ParsedFilter, error) {
 			return pf, fmt.Errorf("invalid value in %q: %w", expr, err)
 		}
 		if width != 0 && pf.Op != OpEqual && pf.Op != OpNotEqual {
-			return pf, fmt.Errorf("%q: beNN literals only support equality (=, ==, !=); network byte order does not preserve numeric ordering for ranges or >=/<=", expr)
+			return pf, fmt.Errorf("%q: beNN literals only support equality (=, ==, !=); network byte order does not preserve numeric ordering", expr)
 		}
 		if i == 0 {
 			pf.Value, pf.BigEndian = v, width

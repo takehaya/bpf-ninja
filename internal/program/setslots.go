@@ -42,9 +42,10 @@ const (
 // the sets the DSL actually extracts fields from consume the 16-byte
 // budget (arg-filter-only sets, matched separately, cost nothing here).
 type pktSetSlots struct {
-	sets   map[string]*setSlot
-	cursor int16 // next free offset, allocated downward from pktSetKeyTop
-	err    error // first over-budget allocation, surfaced by allocErr()
+	tagSets [2]string // low and high words of tagSlot when two tags are needed
+	sets    map[string]*setSlot
+	cursor  int16 // next free offset, allocated downward from pktSetKeyTop
+	err     error // first over-budget allocation, surfaced by allocErr()
 }
 
 type setSlot struct {
@@ -203,6 +204,40 @@ func (p *pktSetSlots) emitPktSetKeyZeroing(referenced []string) asm.Instructions
 	return insns
 }
 
+func (p *pktSetSlots) keepTag(name string) error {
+	for i, old := range p.tagSets {
+		if old == "" || old == name {
+			p.tagSets[i] = name
+			return nil
+		}
+	}
+	return fmt.Errorf("at most two different set tags can be used in one run")
+}
+
+// Keep full-width spills and fills for 6.1. When two tags are selected,
+// each lookup contributes its low u32 to one half of the zeroed slot.
+func (p *pktSetSlots) tagStore(name string) asm.Instructions {
+	store := asm.StoreMem(asm.R10, tagSlot, asm.R1, asm.DWord)
+	if p == nil || p.tagSets[0] == "" {
+		return asm.Instructions{store}
+	}
+	if name != p.tagSets[0] && name != p.tagSets[1] {
+		return nil
+	}
+	if p.tagSets[1] == "" {
+		return asm.Instructions{store}
+	}
+	ins := asm.Instructions{asm.LoadMem(asm.R2, asm.R10, tagSlot, asm.DWord)}
+	if name == p.tagSets[1] {
+		ins = append(ins, asm.LSh.Imm(asm.R1, 32))
+	} else {
+		// Capture uses the last lookup, even if an argument already
+		// matched the same set with a different tag.
+		ins = append(ins, asm.Mov.Reg32(asm.R1, asm.R1), asm.RSh.Imm(asm.R2, 32), asm.LSh.Imm(asm.R2, 32))
+	}
+	return append(ins, asm.Or.Reg(asm.R1, asm.R2), store)
+}
+
 // emitPktSetLookups emits one pinned-map membership check per referenced
 // set, against the key buffer kunai populated during the filter. A miss
 // jumps to "exit" (skip capture); all sets AND together, and AND with the
@@ -211,7 +246,7 @@ func (p *pktSetSlots) emitPktSetLookups(referenced []string) asm.Instructions {
 	var insns asm.Instructions
 	for _, name := range referenced {
 		s := p.sets[name]
-		insns = append(insns, emitSetLookup(setMapFD(s.def.Map), s.base, int(s.def.TagWidth()), s.def.StateOff())...)
+		insns = append(insns, emitSetLookup(setMapFD(s.def.Map), s.base, int(s.def.TagWidth()), s.def.StateOff(), p.tagStore(name))...)
 	}
 	return insns
 }

@@ -68,7 +68,7 @@ func LoadArgEcho(
 		return nil, hook.UnsupportedTypeError(typ)
 	}
 	target := attach.Target{Program: targetProg, FuncName: funcName, AllowDispatcherSlot: allowDispatcherSlot}
-	if err := checkArgumentPositions(guard, target, filter.TargetFilters{Args: argFilters}, nil, echoParams); err != nil {
+	if err := checkArgumentPositions(guard, target, filter.TargetFilters{Args: argFilters}, nil, nil, echoParams); err != nil {
 		return nil, err
 	}
 	label, attachType := tracingLabel(isFexit)

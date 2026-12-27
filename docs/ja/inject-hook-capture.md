@@ -251,7 +251,7 @@ loader が datapath を reload すると新しいプログラムがロードさ�
 
 | 見つけ方 | 動作 |
 |---|---|
-| `inject-run` からの通知 | capture は開始時とその後 2 秒ごとに、同じ network namespace のすべての `inject-run` に接続します。`inject-run` は hook を追加したプログラムを通知し、attach が終わるまで loader を止めるため、observer が付く前には動きません。`--fail-closed` なしで元のプログラムへ戻したロードは通知されないため、拒否が必要なら `--fail-closed` を付けます。 |
+| `inject-run` からの通知 | capture は開始時とその後 2 秒ごとに、同じ network namespace のすべての `inject-run` に接続します。`inject-run` は hook を追加したプログラムを通知し、capture とカウンタの attach を待つ間、最長 1 秒間 loader を止めます。`--fail-closed` なしで元のプログラムへ戻したロードは通知されないため、拒否が必要なら `--fail-closed` を付けます。 |
 | 20 ms ごとのプログラム ID の監視 | 別の network namespace にある `inject-run` や、32 個のソケットがすべて使われていた `inject-run` のプログラムはこの方法で見つけます。開始時に接続できる `inject-run` がなければ、capture は `following N generated hook(s) by polling: no inject-run is reachable in this network namespace, ...` を出力します。 |
 
 追跡の動作と対象範囲には次の決まりがあります。
@@ -261,15 +261,21 @@ loader が datapath を reload すると新しいプログラムがロードさ�
 - `--no-follow` を付けると、開始時に指定したプログラムだけに観測範囲を制限します。
 - `--site` を付けた capture も、reload 後のプログラムを追いません。
 
-`inject-run` がロードを保持するのは、1 回のロードにつき全 capture の合計で 1 秒までです。1 秒を過ぎるとロードを先に進め、capture はその attach を遅れとして報告します。タイムアウトの後は接続を閉じ、capture は 2 秒ごとの走査で再接続します。再接続後の次のロードでは、その capture を再び 1 秒まで待ちます。
+`inject-run` がロードを保持するのは、1 回のロードにつきすべての capture とカウンタを合わせて 1 秒までです。1 秒を過ぎるとロードを先に進め、capture はその attach を遅れとして報告します。タイムアウトの後は接続を閉じ、capture は 2 秒ごとの走査で再接続します。再接続後の次のロードでは、その capture を再び 1 秒まで待ちます。
 
 この待機は `inject-run` の単一の tracing スレッド上で直列に実行されます。target の他スレッドは、停止点 (program または BTF のロード、signal、`--stop-every-syscall` でのシステムコール) まで動き続けます。そこに達すると、保持中のロードが解放されるまで待ちます。複数のロードが続くと、ロードごとの待機時間が累積します。
 
 ### 別の observer と排他にする
 
-follower を attach できるのは、プログラム上の tracing link がすべて同じ capture の所有物である場合だけです。
+capture もフォアグラウンドの `--stat` も、新しいプログラムごとに tracing link を調べます。
+接続できた `inject-run` が自分の[カウンタ](cli/stat.md)のものとして返した ID の link を除きます。
+残りがすべて自分の link である場合だけ、そのプログラムに追従します。
 link の一覧を完全に読み取れない場合は、別の observer があるものとして扱います。
 capture は link を読む前に `/run/bpf-ninja/follow.lock` の排他 advisory lock を取り、そのプログラムに対する同じ capture の attach がすべて終わるまで保持します。
+
+カーネル 6.19 から 7.2.5 では、tail call を使うプログラムに対して、関数ごとの検査も行います。
+`inject-run` のカウンタは入口だけを観測するので（fentry）、同じ hook で capture できます。
+`--mode exit` の capture がその hook の出口を観測している間は、`stat reattach` も `stat add --replace` もその hook のカウンタを外しません。
 
 following には書き込み可能な `/run/bpf-ninja` ディレクトリが必要です。
 ロックの待機上限は 1 秒であり、取得できなければ何も attach せず、`observed_by_other` の gap を報告します。
@@ -284,7 +290,7 @@ following には書き込み可能な `/run/bpf-ninja` ディレクトリが必�
 ### 追えなかったプログラムを知る
 
 ID の監視では loader を止められないため、この方法で見つけたプログラムは observer が付く前に動くことがあります。
-2 回の監視の間にロードと解放が終わった短命なプログラムも見つけられず、この場合を観測できるのは supervisor がロードを保持したときだけです。
+2 回の監視の間にロードと解放が終わった短命なプログラムも見つけられず、この場合を観測できるのは `inject-run` がロードを保持したときだけです。
 capture は、遅れた attach と下の表の理由で観測できないプログラムを stderr に 1 行ずつ報告し、終了時の `capture status` は `incomplete` になります。
 
 ```

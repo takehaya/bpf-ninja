@@ -40,6 +40,7 @@ XDP、tc、cgroup-skb、netfilter、LWT、flow-dissector、ソケット・sockma
 - [XDP キャプチャを手動で試す](handtest.md)
 - [観測点と対象を選ぶ](cli/capture.md)
 - [入口と出口の両方で絞り込む](cli/gated-capture.md)
+- [呼び出しとバイト数を数える](cli/stat.md)
 
 ### 出力と性能
 

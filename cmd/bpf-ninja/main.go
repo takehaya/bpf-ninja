@@ -111,7 +111,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:  "json",
-			Usage: "emit --list-progs / --list-funcs / --list-params output as JSON on stdout instead of human-readable text on stderr",
+			Usage: "emit --list-progs / --list-funcs / --list-params output as JSON on stdout instead of human-readable text on stderr; with --stat, print the counts and the final status as JSON Lines on stdout instead of a table",
 		},
 		&cli.StringFlag{
 			Name:  "site",
@@ -119,11 +119,11 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:  "hooks-json",
-			Usage: "with --site, the file inject-run --hooks-json wrote; its entry for -p must have the loaded program's tag",
+			Usage: "with --site or by arg:site, use the file written by inject-run --hooks-json. Each selected program's ID and kernel tag must match",
 		},
 		&cli.StringSliceFlag{
 			Name:  "arg-filter",
-			Usage: "filter by function argument value (requires --func or an entry function with filterable parameters); format: param=value (or ==), param!=value, param>=val, param<=val, param=min..max; also param->member.member with constant array indexes as in param->member[N].member, param[0], status.ret and status.flags at a generated hook, be16/32/64(value) for equality, pointer=null/!=null, or @NAME to match against a --set pinned-map set",
+			Usage: "filter by function argument value (requires --func or an entry function with filterable parameters); format: param=value (or ==), param!=value, param>=val, param<=val, param<val, param=min..max; also param->member.member with constant array indexes as in param->member[N].member, param[0], status.ret and status.flags at a generated hook, be16/32/64(value) for equality, pointer=null/!=null, or @NAME to match against a --set pinned-map set",
 		},
 		&cli.StringSliceFlag{
 			Name:  "set",
@@ -144,6 +144,19 @@ func rootFlags() []cli.Flag {
 		&cli.BoolFlag{
 			Name:  "arg-echo",
 			Usage: "diagnostic: print integer args (or positional argument expressions, as for --arg-filter) for each call (gated by --arg-filter if set) instead of capturing packets; requires --func or an entry function with filterable parameters; combine with -c N to stop after N",
+		},
+		&cli.StringSliceFlag{
+			Name:  "stat",
+			Usage: "count the matching calls of each target in a BPF map and print the counts on stdout. Add -w PATH to capture the same matches to a file. Columns include calls, bytes (short for sum(pkt_len())), sum(arg:site), sum(ipv4.ttl), hist(pkt_len()) for log2 buckets, min(pkt_len()), max(pkt_len()). Repeat for separate tables with shared filters. Group up to eight value columns per table in parentheses. All tables share eight packet expression slots. Group by action, by @NAME, by an integer argument such as arg:site or by a packet field such as ipv4.dst. After the key, max_entries N sets the table total across targets and reloads (1 to 1000000, default 16384 or 1024 with hist). Each target gets an extra other row. Packet keys use one slot through 64 bits and two through 128 bits. Only by arg:site disables following reloads. calls is always counted. A call is one run of the target function, not one packet",
+		},
+		&cli.BoolFlag{
+			Name:  "sum-progs",
+			Usage: "add counts across programs for each function in the table, keeping JSON rows separate",
+		},
+		topFlag(),
+		&cli.IntFlag{
+			Name: "interval", Value: 1, Config: cli.IntegerConfig{Base: 10},
+			Usage: "with --stat, print the counts every N seconds (0 = only when the run ends)",
 		},
 		&cli.BoolFlag{
 			Name:  "cbpf",
@@ -277,7 +290,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:  "record-ident",
-			Usage: "add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump",
+			Usage: "add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump",
 		},
 	}
 }
@@ -398,7 +411,7 @@ Examples:
   bpf-ninja -i eth0 -w out.pcap`,
 		Flags:                 rootFlags(),
 		Action:                run,
-		Commands:              []*cli.Command{newConvertCommand(), newSetCommand(), newMergeCommand(), newInjectRunCommand(), newRegionvalCommand()},
+		Commands:              []*cli.Command{newConvertCommand(), newSetCommand(), newMergeCommand(), newInjectRunCommand(), newStatCommand(), newRegionvalCommand()},
 		EnableShellCompletion: true,
 		// Do not split slice-flag values on commas. --set carries a key
 		// mapping whose own syntax uses commas
@@ -453,7 +466,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 			_ = in.Program.Close()
 		}
 	}()
-	if err := expandSite(cmd, infos); err != nil {
+	if err := expandSite(cmd, infos, opts.stat); err != nil {
 		return err
 	}
 
@@ -479,7 +492,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	// selects matching BTF functions in every target program. Unavailable
 	// functions fail a single selection or are skipped in multi-selections;
 	// without --func each program contributes its entry function.
-	targets, err := resolveAttachTargets(cmd, infos)
+	targets, diagnostics, err := resolveAttachTargets(cmd, infos, opts.stat)
 	if err != nil {
 		return err
 	}
@@ -513,11 +526,11 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	// then validate and resolve both per target — the same param name can
 	// sit at a different arg index (or width) in different funcs, so each
 	// attach pair gets filters bound to its own BTF param layout.
-	filters, err := resolveArgFilters(cmd, targets, sets)
+	filters, err := resolveArgFilters(cmd, targets, sets, opts.stat)
 	if err != nil {
 		return err
 	}
-	observer := &observerRun{cmd: cmd, opts: opts, infos: infos, targets: targets, sets: sets, filters: filters,
+	observer := &observerRun{cmd: cmd, opts: opts, infos: infos, targets: targets, diagnostics: diagnostics, sets: sets, filters: filters,
 		startedAt: startedAt, boundaryID: boundaryID}
 
 	// --arg-echo: emit the function's integer args instead of capturing
@@ -526,6 +539,9 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	// references are not supported on this path in v1.
 	if cmd.Bool("arg-echo") {
 		return observer.argEcho()
+	}
+	if opts.stat != nil {
+		return observer.stat()
 	}
 	return observer.capture()
 }
@@ -732,8 +748,8 @@ func resolveFilterSyntax(cmd *cli.Command) bool {
 // capture; afterward output.MergeShardFiles merges them into a single
 // time-ordered pcap-ng at `path` (the shards are left in place). Integration
 // tests (run_pcap_test) read the `.cpuN` shards.
-func runCaptureLoop(cmd *cli.Command, probe *program.Probe, cfg output.Config, label string, sets []*setmap.Set, following *followManager) (retErr error) {
-	ctl := &captureControl{quiesce: probe.Quiesce, blockTag: probe.BlockTag, outputErr: newOutputFailure()}
+func runCaptureLoop(cmd *cli.Command, probe *program.Probe, cfg output.Config, label string, sets []*setmap.Set, following *followManager, counters *statPrinter) (retErr error) {
+	ctl := &captureControl{counters: counters, quiesce: probe.Quiesce, blockTag: probe.BlockTag, outputErr: newOutputFailure()}
 	if following != nil {
 		// No observer is attached once the capture starts to detach them.
 		ctl.follow = &following.stats
@@ -745,10 +761,15 @@ func runCaptureLoop(cmd *cli.Command, probe *program.Probe, cfg output.Config, l
 	}
 	defer func() {
 		following.stop()
-		retErr = errors.Join(retErr, probe.Quiesce())
+		quiesceErr := probe.Quiesce()
+		var statErr error
+		if counters != nil {
+			statErr = counters.finish(ctl.follow, quiesceErr)
+		}
 		kernel, statsErr := probe.ExportStats()
-		retErr = errors.Join(retErr, statsErr, probe.Close())
+		retErr = errors.Join(retErr, quiesceErr, statsErr, probe.Close())
 		fmt.Fprintln(os.Stderr, captureReport(kernel, statsErr, retErr, ctl))
+		retErr = errors.Join(retErr, statErr)
 	}()
 
 	if len(probe.InnerMaps) == 0 {
@@ -1037,7 +1058,10 @@ func pumpShards(cmd *cli.Command, inners []*ebpf.Map, label string, writeShard f
 	needSnapshot := exitWhenCapped || fin != nil || (caps != nil && caps.perTag)
 	needPoll := count > 0 || caps != nil || needSnapshot
 	wait := captureWait{sig: sig, reader: reader, failure: failure}
-	if needPoll {
+	if ctl.counters != nil {
+		// A count output failure stops the run, but healthy shards still merge.
+		ctl.counters.wait(wait)
+	} else if needPoll {
 		// Same 10 ms poll as -c; the set-map iteration costs syscalls,
 		// so one shared ~1s lifecycle tick handles the limit refresh,
 		// the state transitions, the exit decision, and the finalizer
@@ -1353,7 +1377,7 @@ func runXDPNative(cmd *cli.Command) error {
 	xdpHook, _ := hook.ByName(hook.KindXDP)
 	cfg := outputConfigFor(xdpHook, false)
 	cfg.SessionComment = output.SessionComment(captureClock(), nil)
-	return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("xdp-native on %s", ifaceName), sets, nil)
+	return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("xdp-native on %s", ifaceName), sets, nil, nil)
 }
 
 // validateXDPNativeFlags rejects flags that don't apply to --mode xdp
@@ -1553,7 +1577,7 @@ func logVerbose(cmd *cli.Command, format string, args ...any) {
 
 // validateImplicitEntryParams runs after target resolution so EXT entry
 // parameters are available without requiring an explicit --func.
-func validateImplicitEntryParams(cmd *cli.Command, targets []attach.Target) error {
+func validateImplicitEntryParams(cmd *cli.Command, targets []attach.Target, stat *statRequest) error {
 	if len(cmd.StringSlice("func")) > 0 {
 		return nil
 	}
@@ -1565,10 +1589,19 @@ func validateImplicitEntryParams(cmd *cli.Command, targets []attach.Target) erro
 		option = "--arg-echo"
 	case len(cmd.StringSlice("arg-filter")) > 0:
 		option = "--arg-filter"
+	case stat != nil && (slices.ContainsFunc(stat.columns, func(c statColumn) bool { return c.arg != "" }) ||
+		slices.ContainsFunc(stat.tables, func(t statTableRequest) bool { return strings.HasPrefix(t.by, "arg:") })):
+		option = "--stat"
 	default:
 		return nil
 	}
 	for _, target := range targets {
+		if option == "--stat" {
+			if !target.HasStatParams() {
+				return fmt.Errorf("--stat with arg: requires --func or an entry function with parameters, entry %q (program id=%d) has none", target.FuncName, target.ProgID)
+			}
+			continue
+		}
 		if len(target.Params) == 0 {
 			return fmt.Errorf("%s requires --func or an entry function with filterable parameters; entry %q (program id=%d) has none", option, target.FuncName, target.ProgID)
 		}

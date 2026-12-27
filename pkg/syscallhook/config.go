@@ -52,6 +52,8 @@ import (
 //
 // Sites narrows a hook_prefix rule to sites of one listing (see Sites); it
 // does not combine with map, func, line, all_matches or site_pcs.
+// Stat is interpreted by inject-run on the hooks of this rule. It does
+// not change the requested rewrite.
 type Rule struct {
 	Program             string          `json:"program"`
 	Auto                bool            `json:"auto,omitempty"`
@@ -71,9 +73,19 @@ type Rule struct {
 	SitePCs             []uint32        `json:"site_pcs,omitempty"`
 	Hook                string          `json:"hook,omitempty"`
 	HookPrefix          string          `json:"hook_prefix,omitempty"`
+	Stat                []HookStat      `json:"stat,omitempty"`
 	Sites               *Sites          `json:"sites,omitempty"`
 	StackLowestOffset   json.RawMessage `json:"stack_lowest_offset,omitempty"`
 	LegacyFrameRounding json.RawMessage `json:"frame_rounding,omitempty"`
+}
+
+// HookStat requests one counter table for each matching generated hook.
+// Only * is special in Func. Count is one inject-run --stat expression.
+type HookStat struct {
+	Func      string   `json:"func"`
+	Count     string   `json:"count"`
+	Filter    string   `json:"filter,omitempty"`
+	ArgFilter []string `json:"arg_filter,omitempty"`
 }
 
 // MapBTF pins the ELF supplying missing map BTF types to a SHA-256 digest.
@@ -239,6 +251,17 @@ func (r Rule) checkCombinations(i int) error {
 // checkDistinct holds the checks Validate runs once per program, on rule i,
 // r, the first for its program: an identical later rule is not checked again.
 func (r Rule) checkDistinct(i int) error {
+	if strings.ContainsAny(r.Program, "@*") {
+		return fmt.Errorf("rule %d: program %q contains reserved @ or *", i, r.Program)
+	}
+	for j, stat := range r.Stat {
+		if strings.Contains(stat.Func, "@") {
+			return fmt.Errorf("rule %d: stat[%d] func takes only a hook pattern, omit @PROGRAM", i, j)
+		}
+		if stat.Func == "" || stat.Count == "" {
+			return fmt.Errorf("rule %d: stat[%d] requires func and count", i, j)
+		}
+	}
 	if r.AllMatches && len(r.SitePCs) > 0 {
 		return fmt.Errorf("rule %d: all_matches and site_pcs are mutually exclusive", i)
 	}

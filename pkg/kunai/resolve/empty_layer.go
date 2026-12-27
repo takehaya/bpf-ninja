@@ -43,6 +43,13 @@ func dropEmptyLayers(p *ir.Program) error {
 	}
 	p.Layers = kept
 	p.Where = foldDroppedLayerAtoms(p.Where, dropped)
+	for i, e := range p.Values {
+		ir.WalkArithFieldRefs(e, func(f *ir.FieldRef) {
+			if dropped[f.Layer] != nil {
+				p.Values[i] = nil
+			}
+		})
+	}
 	for _, c := range p.Captures {
 		c.Where = foldDroppedLayerAtoms(c.Where, dropped)
 		if c.Kind != ast.CapToLayer {

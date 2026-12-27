@@ -18,7 +18,7 @@ func TestImplicitEntryParamFlags(t *testing.T) {
 	pointerEntry := attach.Target{ProgID: 45, FuncName: "pointer_replacement", Type: ebpf.Extension, Params: []attach.FuncParamInfo{{Name: "q", Index: 1, Size: 8, Kind: "ptr-struct"}}}
 	ctxEntry := attach.Target{ProgID: 43, FuncName: "entry", Type: ebpf.XDP}
 	ctxExtension := attach.Target{ProgID: 44, FuncName: "ctx_replacement", Type: ebpf.Extension}
-	for _, flag := range []string{"--arg-filter", "--list-params", "--arg-echo"} {
+	for _, flag := range []string{"--arg-filter", "--list-params", "--arg-echo", "sum(arg:orig_ret)", "calls by arg:orig_ret"} {
 		for _, tc := range []struct {
 			name     string
 			targets  []attach.Target
@@ -36,9 +36,20 @@ func TestImplicitEntryParamFlags(t *testing.T) {
 				cmd := newRootCommand()
 				// Inject resolved targets: actual resolution requires live BPF programs.
 				cmd.Action = func(_ context.Context, c *cli.Command) error {
-					return validateImplicitEntryParams(c, tc.targets)
+					stat, err := parseStatFlags(c, &runOptions{modes: []string{"entry"}})
+					if err != nil {
+						return err
+					}
+					return validateImplicitEntryParams(c, tc.targets, stat)
 				}
-				args := []string{"bpf-ninja", "-p", "42", flag}
+				args := []string{"bpf-ninja", "-p", "42"}
+				want := flag + " requires --func or an entry function with filterable parameters"
+				if strings.Contains(flag, "arg:") {
+					args = append(args, "--stat", "bytes", "--stat", flag)
+					want = "--stat with arg: requires --func"
+				} else {
+					args = append(args, flag)
+				}
 				if flag == "--arg-filter" {
 					args = append(args, "orig_ret=2")
 				}
@@ -47,7 +58,7 @@ func TestImplicitEntryParamFlags(t *testing.T) {
 				}
 				err := cmd.Run(context.Background(), args)
 				if tc.wantErr {
-					if err == nil || !strings.Contains(err.Error(), flag+" requires --func or an entry function with filterable parameters") || !strings.Contains(err.Error(), "has none") {
+					if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "has none") {
 						t.Fatalf("unexpected validation error: %v", err)
 					}
 				} else if err != nil {
@@ -56,7 +67,7 @@ func TestImplicitEntryParamFlags(t *testing.T) {
 			})
 		}
 	}
-	if err := validateImplicitEntryParams(newRootCommand(), []attach.Target{ctxEntry}); err != nil {
+	if err := validateImplicitEntryParams(newRootCommand(), []attach.Target{ctxEntry}, nil); err != nil {
 		t.Fatalf("capture without argument options: %v", err)
 	}
 }

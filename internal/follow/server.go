@@ -98,6 +98,10 @@ func (s *Server) serve(conn *net.UnixConn) {
 	}
 	w := newWire(conn)
 	hello, err := w.receive(handshakeTimeout)
+	if err == nil && hello.Type == typeStat && hello.Version == Version && s.opts.Stat != nil {
+		s.serveStat(w, hello)
+		return
+	}
 	if err == nil && (hello.Type != typeHello || hello.Version != Version) {
 		err = fmt.Errorf("it speaks protocol version %d, this inject-run version %d", hello.Version, Version)
 	}

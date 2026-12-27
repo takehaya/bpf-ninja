@@ -72,8 +72,8 @@ func computeCapture(p *ir.Program, topWhere *ir.Condition) (CaptureInfo, *ir.Con
 	// FilterMinPrefix bounds the bytes the *filter* itself must read,
 	// independent of the payload's MaxCapLen above. It's the max of
 	// (a) the chain's natural header prefix sum (covers dispatch reads
-	// through every layer), and (b) the folded merged where condition's
-	// rightmost field-byte offset. The tracing host uses this to size
+	// through every layer), and (b) the last byte read by the folded
+	// where condition or a value expression. The host uses this to size
 	// its scratch probe_read_kernel. Optimisation-only: on any analysis
 	// bail (quantified chain, het-alt, unresolved alt spec) leave it
 	// at zero so the host keeps the conservative ScratchBufSize.
@@ -186,7 +186,7 @@ func captureLength(c *ir.CaptureClause, p *ir.Program) (int, error) {
 }
 
 // inferMinCapLenFromWhere derives the smallest packet prefix length
-// the where condition's field references demand. Returns 0 (= "use
+// the where condition and host values demand. Returns 0 (= "use
 // the host default") when:
 //   - the condition has no field references (e.g. action-only fexit
 //     filters like `where action == XDP_DROP`),
@@ -283,6 +283,9 @@ func inferMinCapLenFromWhere(p *ir.Program, where *ir.Condition) (int, error) {
 		}
 	}
 	ir.WalkConditionFieldRefs(where, visit)
+	for _, e := range p.Values {
+		ir.WalkArithFieldRefs(e, visit)
+	}
 	// Bracket predicates read their fields too: the load window of a
 	// slice of a field off a byte boundary can reach past the layer's
 	// header.

@@ -59,7 +59,7 @@ type readyResult struct {
 // callees, bpf_get_numa_node_id, which has no row, and where the kernel has
 // it bpf_dynptr_from_xdp(ctx, 1, fp-24), which fails, then returns the value
 // at key 0 of sessions. It writes a readyResult to path.
-func loadReadyProgram(t *testing.T, path string) {
+func loadReadyProgram(t *testing.T, path string, extra ...asm.Instruction) {
 	u32 := &btf.Int{Name: "u32", Size: 4}
 	m, err := ebpf.NewMap(&ebpf.MapSpec{Name: "sessions", Type: ebpf.Hash, KeySize: 4, ValueSize: 4, MaxEntries: 1, Key: u32, Value: u32})
 	if err != nil {
@@ -82,6 +82,7 @@ func loadReadyProgram(t *testing.T, path string) {
 		asm.Mov.Reg(asm.R1, asm.R6), asm.FnXdpGetBuffLen.Call(),
 		asm.Mov.Imm(asm.R9, 0), asm.FnGetNumaNodeId.Call(),
 	}
+	insns = append(insns, extra...)
 	if id, ok := readyKfunc(); ok {
 		insns = append(insns, asm.Mov.Reg(asm.R1, asm.R6), asm.Mov.Imm(asm.R2, 1), asm.Mov.Reg(asm.R3, asm.RFP), asm.Add.Imm(asm.R3, -24),
 			asm.Instruction{OpCode: asm.OpCode(asm.JumpClass).SetJumpOp(asm.Call), Src: asm.PseudoKfuncCall, Constant: id})
@@ -247,5 +248,86 @@ func TestBpfReadyRuleRoundTrip(t *testing.T) {
 	fewer, fewerHooks := load("edited", edited)
 	if len(fewerHooks) >= len(hooks) || len(fewer.Funcs) != len(ready.Funcs)-1 || slices.Contains(fewer.Funcs, "ninja_bpf_jiffies64") {
 		t.Errorf("after deleting bpf_jiffies64: %d hooks (was %d), funcs %v", len(fewerHooks), len(hooks), fewer.Funcs)
+	}
+}
+
+// The oversized head adjustment and, where available, the invalid flags
+// on bpf_dynptr_from_xdp both give -EINVAL. Check each hook independently.
+func TestBpfInjectStatCallResult(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root and BPF privileges")
+	}
+	_, hasKfunc := readyKfunc()
+	if path := os.Getenv("BPF_NINJA_STAT_CALL_CHILD"); path != "" {
+		loadReadyProgram(t, path, asm.Mov.Reg(asm.R1, asm.R6), asm.Mov.Imm(asm.R2, 4096), asm.FnXdpAdjustHead.Call())
+		text := strings.Join(strings.Fields(statCLI(t, "*")), " ")
+		data := statCLI(t, "--json", "*")
+		if !strings.Contains(text, "ninja_bpf_xdp_get_buff_len follow 64 1 - 64") {
+			t.Errorf("missing unsigned result: %s", text)
+		}
+		want := map[string]bool{"ninja_bpf_xdp_adjust_head": true}
+		if hasKfunc {
+			want["ninja_bpf_dynptr_from_xdp"] = true
+		}
+		for name := range want {
+			if !strings.Contains(text, name+" follow -22 (EINVAL) 1 - -22") {
+				t.Errorf("missing signed result for %s: %s", name, text)
+			}
+		}
+		if !strings.Contains(text, "negative 1 -") {
+			t.Errorf("missing negative bucket: %s", text)
+		}
+		for line := range strings.SplitSeq(data, "\n") {
+			var row struct {
+				Key *struct {
+					Value json.Number
+					Name  string
+				}
+				Func   string
+				Values []statCount
+			}
+			if line == "" {
+				continue
+			}
+			if err := json.Unmarshal([]byte(line), &row); err != nil {
+				t.Fatal(err)
+			}
+			if !want[row.Func] || row.Key == nil {
+				continue
+			}
+			v := row.Values
+			if row.Key.Value.String() != "-22" || row.Key.Name != "EINVAL" || len(v) != 4 || v[0].Total.String() != "-22" || v[1].Buckets[65].Total.String() != "1" ||
+				v[2].Total != nil || v[3].Total != nil || v[2].Negative.Total.String() != "1" || v[3].Negative.Total.String() != "1" {
+				t.Errorf("result: %s", line)
+			}
+			delete(want, row.Func)
+		}
+		if len(want) != 0 {
+			t.Fatalf("missing result rows: %v", want)
+		}
+		return
+	}
+	calls := []string{"bpf_xdp_get_buff_len", "bpf_xdp_adjust_head"}
+	if hasKfunc {
+		calls = append(calls, "bpf_dynptr_from_xdp")
+	}
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "rules.json")
+	rules, err := json.Marshal([]map[string]any{{"program": "ready", "auto": true, "calls": calls, "hook_prefix": "ninja"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, rules, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BPF_NINJA_INJECT_CONFIG", "")
+	t.Setenv("BPF_NINJA_STAT_CALL_CHILD", filepath.Join(dir, "result"))
+	args := []string{"bpf-ninja", "inject-run", "--config", cfg, "--stat", "(sum(arg:ret),hist(arg:ret),min(arg:ret),max(arg:ret)) by arg:ret"}
+	for _, name := range calls {
+		args = append(args, "--func", "ninja_"+name)
+	}
+	args = append(args, "--", os.Args[0], "-test.run=^TestBpfInjectStatCallResult$")
+	if err := newRootCommand().Run(t.Context(), args); err != nil {
+		t.Fatal(err)
 	}
 }

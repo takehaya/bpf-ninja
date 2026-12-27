@@ -434,7 +434,7 @@ func buildGatedExitInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targe
 		asm.JNE.Reg(asm.R1, asm.R2, "hold_unpaired"), // written by another invocation: count and drop it
 	)
 
-	body, err := buildFilterBody(h, filterOut, tf, scratchFD, slots, pktRefs, nil)
+	body, err := buildFilterBody(h, filterOut, tf, scratchFD, slots, pktRefs, nil, "")
 	if err != nil {
 		return nil, err
 	}

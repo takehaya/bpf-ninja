@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/record"
 	"github.com/takehaya/bpf-ninja/internal/setmap"
 	"github.com/takehaya/bpf-ninja/pkg/kunai"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 )
 
@@ -30,6 +33,10 @@ var ErrCBPFUnavailable = errors.New("--cbpf is unavailable in this build; use th
 // progs/links は1要素、multi-attach (複数の (prog, func) ペア) では
 // 各ペアに1本ずつ載り、全プローブが同じ sharded ringbuf に emit する。
 type Probe struct {
+	// CounterLinks identifies inject-run's links for follower admission only.
+	CounterLinks func(uint32) map[uint32]bool
+	// EventsMap and InnerMaps are the sharded rings of a capture. A --stat
+	// probe has no rings; it puts the map-in-map Barrier updates here.
 	EventsMap *ebpf.Map
 	InnerMaps []*ebpf.Map // non-nil only in per-CPU sharded mode
 	// StatsMap contains per-CPU export outcome counters (see ExportStats).
@@ -50,6 +57,7 @@ type Probe struct {
 	EchoRing   *ebpf.Map
 	EchoParams []attach.FuncParamInfo
 
+	statReadMu sync.Mutex // protect map lifetime during readings, independent of follower admission
 	detachOnce sync.Once
 	detachErr  error
 	quiesced   atomic.Bool
@@ -175,14 +183,22 @@ func (p *Probe) Barrier() error {
 
 func (p *Probe) Close() error {
 	p.closeOnce.Do(func() {
+		p.statReadMu.Lock()
+		defer p.statReadMu.Unlock()
 		errs := []error{p.Quiesce()}
 		p.mu.Lock()
 		for _, pr := range p.progs {
 			errs = append(errs, pr.Close())
 		}
+		if p.plan != nil && p.plan.stat != nil && p.plan.stat.keyState != nil {
+			errs = append(errs, p.plan.stat.closeKeyState())
+		}
 		p.mu.Unlock()
 		for _, m := range p.maps {
 			errs = append(errs, m.Close())
+		}
+		if p.plan != nil && p.plan.stat != nil {
+			p.plan.stat.keepBudget(0, 0)
 		}
 		p.closeErr = errors.Join(errs...)
 	})
@@ -196,9 +212,13 @@ func (p *Probe) Close() error {
 // packet as the program left it (after adjust_head, encap, decap, …)
 // plus the verdict (`where action == …`).
 type Stage struct {
-	IsFexit   bool
-	RawReturn bool // explicit --func capture: keep raw return bits instead of collapsing non-zero actions
-	Expr      string
+	StatBudget   *StatBudget // shared by all counters of one inject-run
+	InjectedStat bool        // allow stat del to stop additions before detaching
+	IsFexit      bool
+	RawReturn    bool // explicit --func capture: keep raw return bits instead of collapsing non-zero actions
+	Expr         string
+	Stats        []StatSpec // one table per --stat
+	StatSites    [][]uint32 // known site PCs per target for by arg:site
 }
 
 // LoadMultiExit observes the exit of each target with a shared filter.
@@ -340,6 +360,12 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 		slots: len(targets), maxFields: maxFields, records: records,
 	}
 	probe.plan = plan
+	if len(stages[0].Stats) > 0 {
+		if err := probe.createStatMaps(targets, filters, following, anyScratch); err != nil {
+			_ = probe.Close()
+			return nil, err
+		}
+	}
 	if err := probe.attachTargets(plan, targets, filters, records); err != nil {
 		_ = probe.Close()
 		return nil, err
@@ -362,6 +388,11 @@ func checkCaptureShape(targets []attach.Target, stages []Stage, filters []filter
 	}
 	gated := len(stages) > 1
 	if gated {
+		for _, s := range stages {
+			if len(s.Stats) > 0 {
+				return nil, false, errors.New("counters require a single stage")
+			}
+		}
 		var err error
 		if stages, err = gatedStages(targets, stages); err != nil {
 			return nil, false, err
@@ -427,7 +458,16 @@ func compileStages(stages []Stage, useDSL bool, progType ebpf.ProgramType, sets 
 		if gated && st.IsFexit {
 			lenSrc = pktLenGatedExitHold
 		}
-		out, err := compileFilterWithMode(st.Expr, useDSL, st.IsFexit, st.RawReturn, lenSrc, progType, slots)
+		var values []*ast.ArithExpr
+		for _, table := range st.Stats {
+			for _, v := range table.Values {
+				values = append(values, v.Expr)
+			}
+			if table.Field != nil {
+				values = append(values, table.Field)
+			}
+		}
+		out, err := compileFilterWithMode(st.Expr, useDSL, st.IsFexit, st.RawReturn, lenSrc, progType, slots, values...)
 		if slots != nil && slots.allocErr() != nil {
 			return nil, false, false, slots.allocErr() // clearer than the downstream codegen error
 		}
@@ -580,7 +620,7 @@ func (p *Probe) attachTargets(plan *attachPlan, targets []attach.Target, filters
 		if records != nil {
 			rec = records[i]
 		}
-		if err := checkArgumentPositions(p.extensionGuard, t, tf, rec, nil); err != nil {
+		if err := checkArgumentPositions(p.extensionGuard, t, tf, rec, plan.stat, nil); err != nil {
 			return fmt.Errorf("program (id=%d): %w", t.ProgID, err)
 		}
 		sites[i] = plan.targetSite(i, i, tf, rec)
@@ -650,6 +690,10 @@ type attachPlan struct {
 	// the widest filter record the snapshot map holds.
 	slots, maxFields int
 	records          []*record.Layout
+	// stat is the counter maps shared by the observers of a --stat run.
+	// checkOnly plans and charges them without creating any.
+	stat      *statRun
+	checkOnly bool
 }
 
 // targetSite is what the observers of one target are built from beside the
@@ -657,6 +701,7 @@ type attachPlan struct {
 type targetSite struct {
 	filters filter.TargetFilters
 	slot    int            // the target writes site id slot+1
+	counter int            // a follower shares a capture site but has its own counter and snapshot key
 	rec     *record.Layout // nil records nothing
 	snap    *fieldSnap     // the snapshot of a filter-mode record's fields, nil without one
 }
@@ -668,7 +713,7 @@ func (plan *attachPlan) targetSite(slot, snapKey int, tf filter.TargetFilters, r
 	if rec != nil && rec.Mode == record.ModeFilter {
 		snap = &fieldSnap{fd: plan.snapFD, key: snapKey, layout: rec}
 	}
-	return targetSite{filters: tf, slot: slot, rec: rec, snap: snap}
+	return targetSite{filters: tf, slot: slot, counter: snapKey, rec: rec, snap: snap}
 }
 
 // attachTarget builds and attaches the observers of t, one per stage.
@@ -694,25 +739,25 @@ func (p *Probe) attachTarget(plan *attachPlan, nhoffSlot int, t attach.Target, s
 	// A standalone flow-dissector fexit gets its companion fentry first:
 	// nothing may be loaded for the function once its fexit is attached
 	// (tailcall_guard.go).
-	if h.Kind == hook.KindFlowDissector && !plan.gated && len(plan.stages) == 1 && plan.stages[0].IsFexit {
+	if plan.needsNhoffEntry() {
 		if reason, err = p.attachFlowDissectorNhoffEntry(plan, nhoffSlot, t, static); err != nil {
 			return notes, reason, err
 		}
 	}
 	// Load every stage before the first attach, for the same reason.
 	firstObserver := len(p.progs)
-	generatedCtxUnchecked := false
+	generatedCtxUnchecked, canExit := false, false
 	for si := len(plan.stages) - 1; si >= 0; si-- {
 		st := plan.stages[si]
 		stLabel, attachType := tracingLabel(st.IsFexit)
 		targetHook := h
 		probeRead := false
 		if static {
-			probeRead, err = staticCtxProbeRead(h, t, attachType)
+			probeRead, err = plan.staticProbeRead(t, site.filters, attachType)
 			if err != nil {
 				return notes, attach.TargetStaticCtxRefused, err
 			}
-			if probeRead {
+			if probeRead && !plan.packetFree() {
 				if t.Generated && skipGeneratedCtxProof && !generatedCtxUnchecked {
 					notes = append(notes, generatedCtxUncheckedNote(t))
 					generatedCtxUnchecked = true
@@ -736,11 +781,19 @@ func (p *Probe) attachTarget(plan *attachPlan, nhoffSlot int, t attach.Target, s
 		if err = loadTracingProbe(p, t.Program, fmt.Sprintf("bpf_ninja_%s", stLabel), t.FuncName, attachType, insns, t.AllowDispatcherSlot, t.Availability); err != nil {
 			return notes, attach.TargetObserverLoadFailed, err
 		}
+		canExit = probeRead || h.PrologueCanExit
 	}
 	if err = p.attachStages(plan, p.progs[firstObserver:], t); err != nil {
 		return notes, attach.TargetObserverLoadFailed, err
 	}
+	plan.stat.bind(site.counter, p.progs[len(p.progs)-1], canExit, site.filters.StatArgs) // --stat has one stage
 	return notes, "", nil
+}
+
+// needsNhoffEntry reports whether the observer reads the packet at a
+// flow-dissector's exit without an entry stage of its own.
+func (plan *attachPlan) needsNhoffEntry() bool {
+	return plan.hook.Kind == hook.KindFlowDissector && !plan.gated && len(plan.stages) == 1 && plan.stages[0].IsFexit && !plan.packetFree()
 }
 
 // attachStages attaches progs, which attachTarget loaded from the last stage
@@ -839,6 +892,18 @@ func staticCtxProbeRead(h *hook.Hook, t attach.Target, attachType ebpf.AttachTyp
 	return probeRead, err
 }
 
+// A packet-free count without arguments can skip the context check. At exit
+// the return slot still depends on the prototype.
+func (plan *attachPlan) staticProbeRead(t attach.Target, tf filter.TargetFilters, attachType ebpf.AttachType) (bool, error) {
+	switch {
+	case !plan.packetFree() || !tf.Empty() || len(tf.StatArgs) > 0:
+		return staticCtxProbeRead(plan.hook, t, attachType)
+	case attachType == ebpf.AttachTraceFEntry:
+		return false, nil
+	}
+	return staticNeedsProbeRead(plan.hook, t.Program, t.FuncName, attachType, t.Availability)
+}
+
 // generatedCtxUncheckedNote is the diagnostic of a generated hook whose
 // context argument was not proven (skipGeneratedCtxProof).
 func generatedCtxUncheckedNote(t attach.Target) attach.TargetDiagnostic {
@@ -901,6 +966,8 @@ func (plan *attachPlan) observerInsns(si int, site targetSite, targetHook *hook.
 	st, c := plan.stages[si], plan.comp[si]
 	tf := site.filters
 	switch {
+	case plan.stat != nil:
+		return plan.buildStatInsns(targetHook, c, site, st.IsFexit, returnOffset)
 	case plan.gated && !st.IsFexit:
 		return buildGatedEntryInsns(targetHook, c.out, tf, plan.holdFD, plan.holdStopFD, plan.statsFD, plan.scratchFD, c.slots, c.pktRefs, plan.emit, plan.entryCapLen, plan.gateFD)
 	case plan.gated:
@@ -965,7 +1032,11 @@ func tryAttachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcNam
 // loadTracingProbe checks and loads insns, then appends the program to
 // probe without attaching it.
 func loadTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcName string, attachType ebpf.AttachType, insns asm.Instructions, allowDispatcherSlot bool, availability attach.FuncAvailability) error {
-	if err := checkObserverHelpers(insns); err != nil {
+	var run *statRun
+	if probe.plan != nil {
+		run = probe.plan.stat
+	}
+	if err := checkObserverHelpers(insns, run); err != nil {
 		return err
 	}
 	if err := codegen.ValidateJumpDisplacements(insns); err != nil {
@@ -993,6 +1064,12 @@ func loadTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcName str
 		Instructions: insns, License: "GPL",
 	})
 	if err != nil {
+		var ve *ebpf.VerifierError
+		if run != nil && len(run.tables) > 1 && errors.As(err, &ve) && slices.ContainsFunc(ve.Log, func(line string) bool {
+			return strings.Contains(line, "BPF program is too large. Processed")
+		}) {
+			err = fmt.Errorf("--stat tables are too complex together. Use fewer tables or fewer min/max columns: %w", err)
+		}
 		return tracingLoadError(name, funcName, availability, err)
 	}
 	probe.progs = append(probe.progs, prog)
@@ -1122,7 +1199,15 @@ func compileFilterWithSlotsRaw(expr string, useDSL, isFexit, rawReturn bool, pro
 	return compileFilterWithMode(expr, useDSL, isFexit, rawReturn, pktLenTracingR8, progType, slots)
 }
 
-func compileFilterWithMode(expr string, useDSL, isFexit, rawReturn bool, lenSrc pktLenSource, progType ebpf.ProgramType, slots *pktSetSlots) (codegen.Output, error) {
+func compileFilterWithMode(expr string, useDSL, isFexit, rawReturn bool, lenSrc pktLenSource, progType ebpf.ProgramType, slots *pktSetSlots, values ...*ast.ArithExpr) (codegen.Output, error) {
+	if len(values) > 0 {
+		if !useDSL {
+			return codegen.Output{}, errors.New("--stat packet expressions require the DSL, remove --cbpf")
+		}
+		if expr == "" {
+			expr = "where true"
+		}
+	}
 	// Empty expression == capture everything: no filter to compile,
 	// callers wrap the zero Output with their own prologue/epilogue.
 	// Centralised here so attach modes (entry/exit/xdp) don't
@@ -1135,7 +1220,8 @@ func compileFilterWithMode(expr string, useDSL, isFexit, rawReturn bool, lenSrc 
 	}
 	h, _ := hook.ByProgramType(progType)
 	caps, lenFetcher := buildFilterCaps(h, isFexit, rawReturn, lenSrc, slots)
-	out, err := kunai.Compile(expr, caps)
+	caps.Host.WideValues = len(values) > 0
+	out, err := kunai.CompileWithValues(expr, values, caps)
 	if err != nil {
 		hint := dslHintFor(expr)
 		if h != nil && h.OuterVlanTag != nil && caps.Host.VlanInMetadata && vlanInMetadataError(err) {
@@ -1445,7 +1531,7 @@ func buildFilterGate(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFil
 	if isFexit {
 		insns = append(insns, loadSavedReturn(returnOffset)...)
 	}
-	body, err := buildFilterBody(h, filterOut, tf, scratchFD, slots, pktRefs, snap)
+	body, err := buildFilterBody(h, filterOut, tf, scratchFD, slots, pktRefs, snap, "")
 	if err != nil {
 		return nil, err
 	}
@@ -1455,8 +1541,9 @@ func buildFilterGate(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFil
 // buildFilterBody is the filter part of the gate (no prologue): tag
 // reset, arg filters, set filters, the kunai/cBPF filter and the DSL set
 // lookups. Assumes R6=ctx, R7=data, R8=orig_len, R9=len from the prologue
-// and leaves R6-R9 as they are.
-func buildFilterBody(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFilters, scratchFD int, slots *pktSetSlots, pktRefs []string, snap *fieldSnap) (asm.Instructions, error) {
+// and leaves R6-R9 as they are. A nonempty copyFail names the counter
+// terminal for a packet that could not be copied.
+func buildFilterBody(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFilters, scratchFD int, slots *pktSetSlots, pktRefs []string, snap *fieldSnap, copyFail string) (asm.Instructions, error) {
 	var insns asm.Instructions
 	// Default the tag to 0 before any set lookup can overwrite it, so a
 	// captured packet that matched no set (or a set-less filter) reports 0.
@@ -1473,7 +1560,7 @@ func buildFilterBody(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFil
 			}
 		}
 	}
-	insns = append(insns, emitSetFilters(tf.Sets, snap, written)...)
+	insns = append(insns, emitSetFilters(tf.Sets, snap, written, slots)...)
 	// DSL `field in @set`: zero the packet-key buffer, run the filter
 	// (kunai extracts fields into it), then look each referenced set up
 	// (miss → skip capture). ANDs with arg filters and the kunai verdict.
@@ -1493,7 +1580,7 @@ func buildFilterBody(h *hook.Hook, filterOut codegen.Output, tf filter.TargetFil
 				return nil, err
 			}
 		}
-		insns = append(insns, runFilter(filterOut.Main, scratchFD, filterScanLen(filterOut), vlan)...)
+		insns = append(insns, runFilter(filterOut.Main, scratchFD, filterScanLen(filterOut), vlan, copyFail)...)
 	}
 	if slots != nil {
 		insns = append(insns, slots.emitPktSetLookups(pktRefs)...)
@@ -1577,7 +1664,7 @@ func runFilterNoPacket(filter asm.Instructions) asm.Instructions {
 // frame: the MAC addresses, the 4-byte tag, then the bytes from the
 // ethertype on, so the filter's R1 bound grows by 4. R9 stays the
 // length of the bytes in the packet (capture copies those).
-func runFilter(filter asm.Instructions, scratchFD, scanLen int, vlan asm.Instructions) asm.Instructions {
+func runFilter(filter asm.Instructions, scratchFD, scanLen int, vlan asm.Instructions, copyFail string) asm.Instructions {
 	if len(filter) == 0 {
 		return nil
 	}
@@ -1594,8 +1681,12 @@ func runFilter(filter asm.Instructions, scratchFD, scanLen int, vlan asm.Instruc
 		asm.JEq.Imm(asm.R0, 0, "exit"),
 		asm.StoreMem(asm.R10, -24, asm.R0, asm.DWord),
 	}
+	var checkCopy asm.Instructions
+	if copyFail != "" {
+		checkCopy = asm.Instructions{asm.JNE.Imm(asm.R0, 0, copyFail)}
+	}
 	if vlan != nil {
-		insns = append(insns, wireFrameCopy(vlan, scanLen)...)
+		insns = append(insns, wireFrameCopy(vlan, scanLen, checkCopy)...)
 	}
 	insns = append(insns, asm.Instructions{
 		// ヘッダコピー: bpf_probe_read_kernel(scratch, min(pkt_len, scanLen), data)。
@@ -1611,7 +1702,9 @@ func runFilter(filter asm.Instructions, scratchFD, scanLen int, vlan asm.Instruc
 		asm.Mov.Imm(asm.R2, int32(scanLen)),
 		asm.Mov.Reg(asm.R3, asm.R7).WithSymbol("copy_len_ok"),
 		asm.FnProbeReadKernel.Call(),
-
+	}...)
+	insns = append(insns, checkCopy...)
+	insns = append(insns, asm.Instructions{
 		// R0 = scratch 先頭, R1 = scratch + min(pkt_len, scanLen)
 		asm.LoadMem(asm.R0, asm.R10, -24, asm.DWord),
 		asm.Mov.Reg(asm.R1, asm.R9),
@@ -1631,7 +1724,7 @@ func runFilter(filter asm.Instructions, scratchFD, scanLen int, vlan asm.Instruc
 // R1 = min(len + 4, scanLen) and joins runFilter at "len_ok". Without a
 // tag, or with a packet shorter than the MAC addresses, it falls through
 // to the plain copy at "plain_copy".
-func wireFrameCopy(vlan asm.Instructions, scanLen int) asm.Instructions {
+func wireFrameCopy(vlan asm.Instructions, scanLen int, checkCopy asm.Instructions) asm.Instructions {
 	insns := append(asm.Instructions{}, vlan...)
 	insns = append(insns,
 		asm.JEq.Imm(asm.R2, 0, "plain_copy"),
@@ -1645,6 +1738,7 @@ func wireFrameCopy(vlan asm.Instructions, scanLen int) asm.Instructions {
 		asm.Mov.Reg(asm.R3, asm.R7),
 		asm.FnProbeReadKernel.Call(),
 	)
+	insns = append(insns, checkCopy...)
 	if rest := int32(scanLen - 16); rest > 0 {
 		// bpf_probe_read_kernel(scratch + 16, min(len - 12, scanLen - 16), data + 12)
 		insns = append(insns,
@@ -1658,6 +1752,7 @@ func wireFrameCopy(vlan asm.Instructions, scanLen int) asm.Instructions {
 			asm.Add.Imm(asm.R3, 12),
 			asm.FnProbeReadKernel.Call(),
 		)
+		insns = append(insns, checkCopy...)
 	}
 	return append(insns,
 		asm.LoadMem(asm.R0, asm.R10, -24, asm.DWord),
@@ -1845,6 +1940,10 @@ func captureWithRecord(eventsFD, statsFD int, isFexit bool, maxCapLen int, packe
 // lives in one place.
 func emitArgLoad(dst, base asm.Register, offset int16, size uint32, signed bool) asm.Instructions {
 	insns := asm.Instructions{asm.LoadMem(dst, base, offset, asmSizeFor(size))}
+	return extendArg(insns, dst, size, signed)
+}
+
+func extendArg(insns asm.Instructions, dst asm.Register, size uint32, signed bool) asm.Instructions {
 	if signed && size < 8 {
 		shift := int32((8 - size) * 8)
 		insns = append(insns, asm.LSh.Imm(dst, shift), asm.ArSh.Imm(dst, shift))
@@ -1949,9 +2048,9 @@ func buildArgFilter(filters []filter.ArgFilter, snap *fieldSnap) asm.Instruction
 // emitArgCompare jumps to "exit" when R3 (the loaded argument value) fails
 // filter f. R3 is preserved.
 func emitArgCompare(f filter.ArgFilter) asm.Instructions {
-	jLT, jGT := asm.JLT, asm.JGT
+	jLT, jGT, jGE := asm.JLT, asm.JGT, asm.JGE
 	if f.Signed {
-		jLT, jGT = asm.JSLT, asm.JSGT
+		jLT, jGT, jGE = asm.JSLT, asm.JSGT, asm.JSGE
 	}
 	var insns asm.Instructions
 	switch f.Op {
@@ -1961,6 +2060,8 @@ func emitArgCompare(f filter.ArgFilter) asm.Instructions {
 		insns = appendCmpJump(insns, asm.JEq, f.Value)
 	case filter.OpGreaterEqual:
 		insns = appendCmpJump(insns, jLT, f.Value)
+	case filter.OpLess:
+		insns = appendCmpJump(insns, jGE, f.Value)
 	case filter.OpLessEqual:
 		insns = appendCmpJump(insns, jGT, f.Value)
 	case filter.OpRange:
@@ -2044,7 +2145,7 @@ const setKeyBase = -120
 // re-read, so every field is read exactly once and the recorded value is the
 // one the key used. written tracks which slots already hold their single
 // read; emitSetFilters adds to it.
-func emitSetFilters(sets []filter.SetFilter, snap *fieldSnap, written map[int16]bool) asm.Instructions {
+func emitSetFilters(sets []filter.SetFilter, snap *fieldSnap, written map[int16]bool, slots *pktSetSlots) asm.Instructions {
 	var insns asm.Instructions
 	for _, s := range sets {
 		// Only zero the key buffer when the fields leave padding gaps: hash
@@ -2090,7 +2191,7 @@ func emitSetFilters(sets []filter.SetFilter, snap *fieldSnap, written map[int16]
 			insns = append(insns, asm.StoreMem(asm.R10, int16(setKeyBase+int(f.FieldOff)), asm.R3, asmSizeFor(f.FieldSize)))
 		}
 
-		insns = append(insns, emitSetLookup(setMapFD(s.Map), setKeyBase, int(s.TagWidth), s.StateOff)...)
+		insns = append(insns, emitSetLookup(setMapFD(s.Map), setKeyBase, int(s.TagWidth), s.StateOff, slots.tagStore(s.SetName))...)
 	}
 	return insns
 }
@@ -2123,7 +2224,7 @@ func emitTagSlotZero() asm.Instructions {
 // carries a state field (stateOff >= 0), a non-active entry (state != 0,
 // i.e. capped/finalized) is treated as a miss too — the kernel stops
 // producing records the moment the capture process parks the entry,
-// without the entry being deleted. On a hit it copies the tag (tagSize
+// without the entry being deleted. On a hit with a tag store it copies the tag (tagSize
 // bytes at value offset 0) into tagSlot so the capture epilogue can
 // carry it out; stacked lookups store in source order, so the last
 // matched set wins. tagSize is the value's tag field width (1/2/4/8);
@@ -2131,7 +2232,7 @@ func emitTagSlotZero() asm.Instructions {
 // when written to the u32 metadata field. Clobbers R0-R5. Shared by the
 // arg-based emitSetFilters and the packet-based emitPktSetLookups
 // (setslots.go).
-func emitSetLookup(mapFD int, keyOff int16, tagSize, stateOff int) asm.Instructions {
+func emitSetLookup(mapFD int, keyOff int16, tagSize, stateOff int, tagStore asm.Instructions) asm.Instructions {
 	insns := asm.Instructions{
 		asm.LoadMapPtr(asm.R1, mapFD),
 		asm.Mov.Reg(asm.R2, asm.R10),
@@ -2144,6 +2245,9 @@ func emitSetLookup(mapFD int, keyOff int16, tagSize, stateOff int) asm.Instructi
 			asm.LoadMem(asm.R1, asm.R0, int16(stateOff), asm.Byte),
 			asm.JNE.Imm(asm.R1, 0, "exit"),
 		)
+	}
+	if len(tagStore) == 0 {
+		return insns
 	}
 	// R0 = value ptr (non-NULL past the jump). Read the tag only for the
 	// exact loadable widths; an externally-pinned map with an odd value
@@ -2158,7 +2262,7 @@ func emitSetLookup(mapFD int, keyOff int16, tagSize, stateOff int) asm.Instructi
 	default:
 		insns = append(insns, asm.Mov.Imm(asm.R1, 0))
 	}
-	insns = append(insns, asm.StoreMem(asm.R10, tagSlot, asm.R1, asm.DWord))
+	insns = append(insns, tagStore...)
 	return insns
 }
 

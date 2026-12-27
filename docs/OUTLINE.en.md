@@ -22,6 +22,7 @@ a page that links to the Japanese page.
 
 - [Choose the capture point and the target](docs/en/cli/capture.md) | Choose a mode and identify target programs and functions for each hook
 - [Capture packets that match at entry and exit](docs/en/cli/gated-capture.md) | Compare the same packet before and after processing and select records with `--emit`
+- [Count calls and bytes](docs/en/cli/stat.md) | Count matching calls and bytes in a BPF map with `--stat`, and read the table, the row states and the JSON Lines
 - [Filtering on arguments and struct members](docs/en/arg-member-filter.md) | Comparing integer arguments and pointer members with `--arg-filter` and `--arg-echo`
 - [Create and update set maps](docs/en/cli/sets.md) | Create a map for `@set`, add or remove keys and change its capacity
 - [Output formats, shards, merge and size limits](docs/en/cli/output.md) | Choose pcap-ng or raw output, split by tag and limit output size

@@ -317,7 +317,8 @@ call hook では、`Call`、`ArgReg`、`ArgType`、`ArgSize`、`RetPtr`、`RetSi
 | `bpf-ninja:hook` | 生成するすべての hook | 生成した hook であることを示します。ライブラリ API の `Transform` が作る hook には付けません |
 | `bpf-ninja:key_size=N`、`bpf-ninja:value_size=N` | untrusted の map ごとの hook | key と value の byte 数です。generic hook と dispatch hook には付けません |
 | `bpf-ninja:arg_size=N` | untrusted の `arg` を受け取る call hook | 引数の byte 数です |
-| `bpf-ninja:ret_size=N`、`bpf-ninja:ret_signed` | 8 byte より狭い整数を返す kernel 関数の call hook | 結果の幅と符号です。`ret` の下位 N byte だけが結果です |
+| `bpf-ninja:ret_size=N` | 8 byte より狭い整数を返す kernel 関数の call hook | `ret` の下位 N byte だけが結果です |
+| `bpf-ninja:ret_signed` | helper の符号付きの結果と、kernel 関数の幅の狭い符号付きの結果を受け取る call hook | `ret` を符号付きで読みます。幅のタグがなければ 8 byte です |
 | `bpf-ninja:ret_type=NAME` | pointer の結果の型が分かる call hook | `ret` が指す kernel の struct か union の名前です |
 
 大きさの tag を付けるのは、型のすべての byte が `hookabi.Plain` の意味で単純なデータのときだけです。

@@ -42,7 +42,7 @@ type siteHooksProg struct {
 func resolveSite(data []byte, path string, progID uint32, tag, site string) ([]string, uint32, error) {
 	prog, err := siteHooksProgram(data, path, progID, tag)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("--site: %w", err)
 	}
 	ref := parseSiteRef(site)
 	hooks, pc, err := ref.hooks(prog)
@@ -72,25 +72,25 @@ func resolveSite(data []byte, path string, progID uint32, tag, site string) ([]s
 func siteHooksProgram(data []byte, path string, progID uint32, tag string) (siteHooksProg, error) {
 	var file siteHooksFile
 	if err := json.Unmarshal(data, &file); err != nil {
-		return siteHooksProg{}, fmt.Errorf("--site: %s: %w", path, err)
+		return siteHooksProg{}, fmt.Errorf("%s: %w", path, err)
 	}
 	// Version 3 records site_param; an older file has no such field, so it
 	// would refuse every hook as one without a site parameter.
 	if file.Version < hooksJSONVersion {
-		return siteHooksProg{}, fmt.Errorf("--site: %s is a version %d hooks file, written by an older build without site_param; write it again with this build's inject-run --hooks-json", path, file.Version)
+		return siteHooksProg{}, fmt.Errorf("%s is a version %d hooks file, written by an older build without site_param; write it again with this build's inject-run --hooks-json", path, file.Version)
 	}
 	if file.Version > hooksJSONVersion {
-		return siteHooksProg{}, fmt.Errorf("--site: %s: unsupported version %d", path, file.Version)
+		return siteHooksProg{}, fmt.Errorf("%s: unsupported version %d", path, file.Version)
 	}
 	i := slices.IndexFunc(file.Programs, func(p siteHooksProg) bool {
 		return p.ProgID == progID
 	})
 	if i < 0 {
-		return siteHooksProg{}, fmt.Errorf("--site: %s has no program with prog_id %d", path, progID)
+		return siteHooksProg{}, fmt.Errorf("%s has no program with prog_id %d", path, progID)
 	}
 	prog := file.Programs[i]
 	if prog.Tag != tag {
-		return siteHooksProg{}, fmt.Errorf("--site: %s lists prog_id %d with tag %s but the loaded program has tag %s; the file is from another load", path, progID, prog.Tag, tag)
+		return siteHooksProg{}, fmt.Errorf("%s lists prog_id %d with tag %s but the loaded program has tag %s; the file is from another load", path, progID, prog.Tag, tag)
 	}
 	return prog, nil
 }
@@ -162,13 +162,13 @@ func siteCopies(prog siteHooksProg, site string) []string {
 // expandSite turns --site and --hooks-json into --func for the hooks that
 // report the site and --arg-filter site==PC, ANDed with the user's filters,
 // and --no-follow.
-func expandSite(cmd *cli.Command, infos []*attach.ProgInfo) error {
+func expandSite(cmd *cli.Command, infos []*attach.ProgInfo, stat *statRequest) error {
 	site, path := cmd.String("site"), cmd.String("hooks-json")
 	switch {
-	case site == "" && path == "":
+	case site == "" && (path == "" || stat != nil && stat.hasKey("arg:site")):
 		return nil
 	case site == "":
-		return fmt.Errorf("--hooks-json needs --site")
+		return fmt.Errorf("--hooks-json needs --site or by arg:site")
 	case path == "":
 		return fmt.Errorf("--site needs --hooks-json, the file inject-run --hooks-json wrote")
 	case len(cmd.IntSlice("prog-id")) != 1 || len(infos) != 1:
@@ -199,4 +199,43 @@ func expandSite(cmd *cli.Command, infos []*attach.ProgInfo) error {
 		return err
 	}
 	return cmd.Set("arg-filter", fmt.Sprintf("site==%d", pc))
+}
+
+// statSites binds the PCs to each selected hook, including when several
+// programs have a hook with the same name.
+func statSites(path string, targets []attach.Target) ([][]uint32, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	sites := make([][]uint32, len(targets))
+	programs := map[uint32]siteHooksProg{}
+	for i, t := range targets {
+		prog, ok := programs[t.ProgID]
+		if !ok {
+			info, err := t.Program.Info()
+			if err != nil {
+				return nil, err
+			}
+			prog, err = siteHooksProgram(data, path, t.ProgID, info.Tag)
+			if err != nil {
+				return nil, err
+			}
+			programs[t.ProgID] = prog
+		}
+		for _, h := range prog.Hooks {
+			if h.Name != t.FuncName || !h.SiteParam {
+				continue
+			}
+			for _, s := range h.Sites {
+				if s.Kind != "entry" {
+					sites[i] = append(sites[i], s.PC)
+				}
+			}
+		}
+		if len(sites[i]) == 0 {
+			return nil, fmt.Errorf("%s has no call sites with a site parameter for prog %d func %s", path, t.ProgID, t.FuncName)
+		}
+	}
+	return sites, nil
 }

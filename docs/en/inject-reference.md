@@ -7,9 +7,11 @@ For the steps, see [Add hooks at load time with inject-run](inject-run.md); for 
 ## Command line
 
 Put the flags of `inject-run` before `--` and the target's command and arguments after it.
+A flag before the name `inject-run` is refused, as in `bpf-ninja -v inject-run`.
 
 ```text
-bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] -- TARGET [ARGS...]
+bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK[@PROGRAM] --stat SPEC [--arg-filter EXPR] [--filter DSL]] -- TARGET [ARGS...]
+bpf-ninja inject-run --lookups-json FILE [--lookups-kinds KINDS] --stat SPEC [--stop-every-syscall] -- TARGET [ARGS...]
 ```
 
 | Flag | Meaning |
@@ -20,12 +22,15 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `--lookups-json FILE` | Write every supported network or tunnel program (15 `ebpf.ProgramType`s across 11 hook kinds) the target loads, with its calls and a ready rule. Rules are then optional. See [Lookups file](#lookups-file). |
 | `--lookups-kinds KINDS` | With `--lookups-json`: the comma-separated kinds to list and to name in each rule, from `lookups`, `map_calls`, `helpers`, `kfuncs`, `tail_calls` and `entry`. The default is all of them. `lookups` alone writes a `hook` rule for the maps with lookups. |
 | `--stop-every-syscall` | Stop the target at the entry and exit of every syscall, not only at program and BTF loads. See [Choose how the target stops on syscalls](inject-operations.md#choose-how-the-target-stops-on-syscalls). |
+| `--func HOOK[@PROGRAM] --stat SPEC` | [Count hook calls from load time](cli/stat.md#count-from-load-time-with-inject-run). Repeat `--func` to select more hooks and `--stat` for separate tables. Use `*` on either side. List with `bpf-ninja stat` and read a table with `bpf-ninja stat HOOK@PROGRAM`. |
+| `--lookups-json FILE --stat SPEC` | Without input rules or `--func`, add one `{"func":"*","count":"SPEC"}` entry per `--stat` to each generated rule. This run only lists calls. |
+| `--arg-filter EXPR`, `--filter DSL` | With `--func` and `--stat`, match hook arguments and packets respectively. |
 | `--validate-regions` | Check each rewrite that the checker accepted with the region validator before it loads. See [Check rewrites with the region validator](inject-operations.md#check-rewrites-with-the-region-validator). |
 
 - `--config` takes precedence over `BPF_NINJA_INJECT_CONFIG`.
   Without either, `--lookups-json` is required.
 - The target inherits stdin, stdout and stderr.
-  `inject-run` writes its diagnostics to stderr, prefixed with `inject-run:`.
+  `inject-run` writes diagnostics to stderr with the prefix `inject-run:` and final counter totals with the prefix `stat:`.
 - The exit status is the target's, or 128 plus the signal number if a signal killed the target.
   A nonzero target status also prints `target exited with status N`.
 - `inject-run` exits with status 1 and prints an `error: ...` line when its configuration is invalid, when `inject-run` itself fails, or when SIGINT or SIGTERM stops it. It does the same if writing the hooks or lookups file fails after the target succeeds.
@@ -38,7 +43,8 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 The configuration is a JSON array of rules.
 Before the target starts, `inject-run` refuses unknown keys, trailing data after the array, an empty array, two different rules for the same `program`, and files over 1 MiB.
 At the same point it checks the rules against the table below, which catches most errors.
-The rest, such as a selector that matches no call, surface only when the program loads, and the injection of that load fails.
+Some errors, such as a selector that matches no call, can prevent injection at load time.
+A counter error at load time leaves the injection in place.
 A rule whose `program` never loads produces no diagnostic at all.
 
 | Key | Type | Default | Meaning | Constraints |
@@ -62,6 +68,7 @@ A rule whose `program` never loads produces no diagnostic at all.
 | `static_untrusted` | bool | false (decided by the probe) | Make the hooks that would take `arg:untrusted` pointers static, without probing. | |
 | `map_btf` | object | None | Key and value types for a map created without BTF. | See [Supply map types from a loader ELF](inject-map-types.md). |
 | `sites` | object | None | `{"build": FINGERPRINT, "only": [...]}` or `{"build": FINGERPRINT, "except": [...]}`: keep or remove sites by label or `pc`, bound to the listing's `build`; see [Choose sites from the listing](inject-run.md#choose-sites-from-the-listing). | Needs `hook_prefix`. Exactly one of `only` and `except`. Not with `map`, `func`, `line`, `all_matches` or `site_pcs`. |
+| `stat` | Array of objects | None | [Count generated hooks](cli/stat.md#count-from-load-time-with-inject-run). Each entry takes a whole hook name pattern in `func` (only `*` is special) and one `--stat` expression in `count`. | Optional `filter` (string) and `arg_filter` (string array) must agree, including array order, wherever `func` patterns overlap. Each match adds a table in array order. |
 
 ## Stack floor
 
@@ -252,7 +259,7 @@ If a rewrite fails, `inject-run` reports it on stderr and keeps running the targ
 | `hooks[].ret_type` | On a `pointer` call hook, the kernel struct or union `ret` points to, such as `nf_conn`; a capture reads `ret->member` through it. Absent when `ret` is untyped and compared with NULL only. |
 | `hooks[].arg_reason` | Why a `call` hook for a callee in the call table has no `arg` in this program. Either its sites use more than one argument size, or the size is not a constant set in the call's basic block. Absent otherwise. |
 | `hooks[].ret_size` | On the `scalar` call hook of a kernel function whose integer result is narrower than 8 bytes: the result's width in bytes. Only the low `ret_size` bytes of `ret` are the result. |
-| `hooks[].ret_signed` | `true` when that narrow result is signed. Absent otherwise. |
+| `hooks[].ret_signed` | `true` for a signed helper result or a signed kernel function result narrower than 8 bytes. Absent otherwise. |
 | `stack` | The trial load's verifier accounting, and the exact per-function floors this injection used. |
 | `hooks[].sites` | Calls that invoke the hook, in instruction order, with `kind`, `pc`, `map`, `call`, `func`, `file`, `line`, `ctx_source`, `frame`, `floor`, `label`, and `wrapper`. A dispatch hook lists the entry call first as `pc` 4294967295. See below the table for field details. |
 | `hooks[].untrusted` | The hook takes `arg:untrusted` pointers: its key and value are `const void *`. |

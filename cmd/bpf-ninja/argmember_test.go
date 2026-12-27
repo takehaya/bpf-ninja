@@ -36,3 +36,13 @@ func TestFormatEchoMembers(t *testing.T) {
 		t.Fatalf("echo: %s", got)
 	}
 }
+
+func TestFormatEchoHelperResult(t *testing.T) {
+	raw := binary.NativeEndian.AppendUint64(nil, 1<<64-22)
+	for signed, want := range map[bool]string{true: "-22", false: "18446744073709551594"} {
+		params := []attach.FuncParamInfo{{Name: "ret", Size: 8, Signed: signed}}
+		if got := formatEchoArgs("hook", params, raw); got != "hook: ret="+want+" (0xffffffffffffffea)" {
+			t.Error(got)
+		}
+	}
+}

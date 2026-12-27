@@ -6,9 +6,11 @@
 ## コマンドラインを指定する
 
 `inject-run` のフラグは `--` の前に、target のコマンドと引数は `--` の後に書きます。
+`bpf-ninja -v inject-run` のように `inject-run` より前に書いたフラグは、エラーになります。
 
 ```text
-bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] -- TARGET [ARGS...]
+bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK[@PROGRAM] --stat SPEC [--arg-filter EXPR] [--filter DSL]] -- TARGET [ARGS...]
+bpf-ninja inject-run --lookups-json FILE [--lookups-kinds KINDS] --stat SPEC [--stop-every-syscall] -- TARGET [ARGS...]
 ```
 
 | フラグ | 意味 |
@@ -19,12 +21,15 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `--lookups-json FILE` | target がロードする全 11 種別 (15 型) の対応プログラムを、呼び出し一覧と生成されたルールとともに書きます。このときルールは省略できます。[lookups file を読む](#lookups-file-を読む) を参照してください。 |
 | `--lookups-kinds KINDS` | `--lookups-json` と一緒に使い、一覧にして各ルールに書く種類をカンマ区切りで選びます。種類は `lookups`、`map_calls`、`helpers`、`kfuncs`、`tail_calls`、`entry` です。既定はすべてです。`lookups` だけを指定すると、lookup のある map に対する `hook` のルールを書きます。 |
 | `--stop-every-syscall` | プログラムと BTF のロードのときだけでなく、すべての syscall の入口と出口で target を止めます。[syscall での止め方を選ぶ](inject-operations.md#syscall-での止め方を選ぶ) を参照してください。 |
+| `--func HOOK[@PROGRAM] --stat SPEC` | [ロード時から hook の呼び出しを数えます](cli/stat.md#inject-run-でロード時から数える)。`--func` で hook を追加し、`--stat` で表を追加できます。両側で `*` が使えます。`bpf-ninja stat` で一覧を、`bpf-ninja stat HOOK@PROGRAM` で表を読みます。 |
+| `--lookups-json FILE --stat SPEC` | 入力ルールも `--func` もないとき、生成する各ルールの `stat` に `--stat` ごとに `{"func":"*","count":"SPEC"}` を加えます。この実行では一覧を作るだけです。 |
+| `--arg-filter EXPR`、`--filter DSL` | `--func` と `--stat` と一緒に使い、それぞれ hook の引数とパケットで絞ります。 |
 | `--validate-regions` | checker が受け付けた書き換えを、ロードの前に region validator で検査します。[region validator で書き換えを検査する](inject-operations.md#region-validator-で書き換えを検査する) を参照してください。 |
 
 - `--config` は `BPF_NINJA_INJECT_CONFIG` より優先します。
   どちらもないときは `--lookups-json` が必要です。
 - target は stdin、stdout、stderr を受け継ぎます。
-  `inject-run` は診断の先頭に `inject-run:` を付けて stderr に書きます。
+  `inject-run` は診断の先頭に `inject-run:`、終了時のカウンタの合計には `stat:` を付けて stderr に書きます。
 - 終了ステータスは target のものです。target が signal で終了したときは、128 に signal の番号を足した値です。
   target のステータスが 0 でないときは、`target exited with status N` も表示します。
 - 次のときは `inject-run` がステータス 1 と `error: ...` の行で終了します。設定が不正なとき、`inject-run` 自身が失敗したとき、SIGINT か SIGTERM で止められたとき、target は成功したが hooks file か lookups file の書き込みに失敗したときです。
@@ -37,7 +42,8 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 設定はルールを並べた JSON の配列です。
 `inject-run` は、未知の key、配列の後ろの余分なデータ、空の配列、同じ `program` に対する内容の違う 2 つのルール、1 MiB を超えるファイルを、target の起動前に拒否します。
 下の表の指定の誤りも、多くはこの時点で見つかります。
-一致する呼び出しのない指定のような残りの誤りは、プログラムがロードされたときに初めて分かり、そのロードの injection が失敗します。
+指定に一致する呼び出しがないなど、ロード時に初めて分かる誤りで injection が失敗することもあります。
+ロード時にカウンタを付けられなくても、挿入した hook は残ります。
 `program` が一度もロードされないルールについては、診断は何も出ません。
 
 | Key | 型 | 既定 | 意味 | 制約 |
@@ -61,6 +67,7 @@ bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--look
 | `static_untrusted` | bool | false (probe で決める) | `arg:untrusted` の pointer を取ることになる hook を、probe せずに static にします。 | |
 | `map_btf` | object | なし | BTF なしで作られた map の key と value の型です。 | [Loader の ELF から map の型を補う](inject-map-types.md) を参照してください。 |
 | `sites` | object | なし | `{"build": FINGERPRINT, "only": [...]}` か `{"build": FINGERPRINT, "except": [...]}` です。label か `pc` で site を残すか外すかを決め、一覧の `build` に結び付きます。[一覧から site を選ぶ](inject-run-guide.md#一覧から-site-を選ぶ) を参照してください。 | `hook_prefix` が必要です。`only` と `except` のどちらか一方だけを書きます。`map`、`func`、`line`、`all_matches`、`site_pcs` とは併用できません。 |
+| `stat` | オブジェクトの配列 | なし | [生成した hook の呼び出しを数えます](cli/stat.md#inject-run-でロード時から数える)。各項目の `func` に hook 名全体と照合するパターン (特殊文字は `*` のみ)、`count` に `--stat` の式を 1 つ書きます。 | `filter` (文字列) と `arg_filter` (文字列の配列) は省略できます。`func` のパターンが重なる項目では、配列の順序も含めて両方の指定を揃えます。一致した項目ごとに配列の順で表を作ります。 |
 
 ## スタック下限を知る
 
@@ -251,7 +258,7 @@ verifier が到達できない hook を取り除いたときは、後で attach 
 | `hooks[].ret_type` | `pointer` の call hook で、`ret` が指す kernel の構造体か共用体です。たとえば `nf_conn` です。capture はこれを通して `ret->member` を読みます。`ret` に型がなく、NULL とだけ比べられるときはありません。 |
 | `hooks[].arg_reason` | 呼び出しの表に行のある呼び出し先の `call` の hook で、このプログラムでは `arg` がないときの理由です。site の間で引数の大きさが複数あるか、大きさが呼び出しの basic block で設定した定数でないかのどちらかです。それ以外ではありません。 |
 | `hooks[].ret_size` | 整数の結果が 8 byte より狭い kernel 関数の `scalar` の call hook で、結果の幅の byte 数です。`ret` の下位 `ret_size` byte だけが結果です。 |
-| `hooks[].ret_signed` | その狭い結果が符号付きのとき `true` です。それ以外ではありません。 |
+| `hooks[].ret_signed` | helper の符号付きの結果と、8 byte より狭い kernel 関数の符号付きの結果に `true` が付きます。それ以外では省略します。 |
 | `stack` | 試行ロードでの verifier の計算と、この injection が使った関数ごとの正確な下限です。 |
 | `hooks[].sites` | hook を呼ぶ呼び出しで、命令の順に並びます。`kind`、`pc`、`map`、`call`、`func`、`file`、`line`、`ctx_source`、`frame`、`floor`、`label`、`wrapper` を持ちます。dispatch hook では entry の呼び出しが最初に `pc` 4294967295 で載ります。各 field の詳細は表の下にまとめます。 |
 | `hooks[].untrusted` | hook が `arg:untrusted` の pointer を取ります。key と value は `const void *` です。 |

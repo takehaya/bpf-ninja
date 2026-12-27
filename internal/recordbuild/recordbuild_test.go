@@ -102,6 +102,7 @@ func TestEntryCallHooks(t *testing.T) {
 		keyLen uint32
 		want   string
 	}{
+		{"signed helper", []string{hookabi.RetSignedTag}, []btf.FuncParam{{Name: "ret", Type: u64}}, 256, 0, "site=3 ret=-22"},
 		{"result only", nil, []btf.FuncParam{{Name: "ret", Type: u64}}, 256, 0, "site=3 ret=-22"},
 		{"typed arg", nil, []btf.FuncParam{{Name: "arg", Type: fib("fib_params")}, {Name: "ret", Type: u64}}, 256, 8,
 			"site=3 ret=-22 arg->family=2 arg->ifindex=7"},
@@ -223,6 +224,7 @@ func TestFilterCallHooks(t *testing.T) {
 		want   string
 	}{
 		{"ret=-22", typed, 1<<64 - 22, "ret=-22"},
+		{"ret<0", callHook(t, []string{hookabi.RetSignedTag}, btf.FuncParam{Name: "ret", Type: u64}), 1<<64 - 22, "ret=-22"},
 		{"ret!=null", pointer, 0xffff888812345678, "ret!=null"},
 		{"arg->ifindex=7", typed, 7, "arg->ifindex=7"},
 	} {

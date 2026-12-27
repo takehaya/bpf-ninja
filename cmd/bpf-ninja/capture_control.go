@@ -12,6 +12,7 @@ import (
 
 // One control belongs to one probe/capture, including all its shards.
 type captureControl struct {
+	counters    *statPrinter
 	written     atomic.Uint64
 	limited     atomic.Uint64
 	nullRecords atomic.Uint64
