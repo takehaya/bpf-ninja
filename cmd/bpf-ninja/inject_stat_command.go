@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 
 	"github.com/takehaya/bpf-ninja/internal/follow"
 	"github.com/urfave/cli/v3"
@@ -120,10 +119,11 @@ func sendStatCommand(cmd *cli.Command, req follow.StatRequest) error {
 	}
 	defer catchStatPipe()()
 	reply, err := (follow.Options{StatOutput: cmd.Root().Writer}).StatCommand(pid, req)
-	_, outErr := io.WriteString(cmd.Root().Writer, reply.Output)
-	if outErr != nil {
-		// The supervisor formatted the status before the terminal write.
-		reply.Diagnostic = strings.Replace(reply.Diagnostic, "stat status=complete ", "stat status=incomplete ", 1)
+	var outErr error
+	if reply.Output != "" {
+		if _, outErr = io.WriteString(cmd.Root().Writer, reply.Output); outErr != nil {
+			reply.MarkOutputFailed()
+		}
 	}
 	_, diagErr := io.WriteString(cmd.Root().ErrWriter, reply.Diagnostic)
 	return errors.Join(err, outErr, diagErr)

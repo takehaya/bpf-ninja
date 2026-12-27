@@ -201,6 +201,36 @@ func TestStatStream(t *testing.T) {
 	}
 }
 
+func TestStatStreamOutputFailure(t *testing.T) {
+	opts := testOptions(t)
+	opts.StatOutput = failedStatOutput{}
+	opts.Stat = func(req StatRequest) (StatReply, error) {
+		if _, err := io.WriteString(req.Output, "counts\n"); err != nil {
+			return StatReply{}, err
+		}
+		reply := StatReply{Diagnostic: "stat status=complete recursion_misses=0\n"}
+		if req.Final == nil {
+			return reply, nil
+		}
+		return StatReply{Diagnostic: "replaced\n"}, req.Final(reply)
+	}
+	listen(t, opts)
+	for _, op := range []string{"read", "add"} {
+		reply, err := opts.StatCommand(os.Getpid(), StatRequest{Op: op, Replace: op == "add"})
+		want := "stat status=incomplete recursion_misses=0\n"
+		if op == "add" {
+			want += "replaced\n"
+		}
+		if !errors.Is(err, syscall.ENOSPC) || reply.Diagnostic != want {
+			t.Errorf("%s: %v, diagnostic %q, want %q", op, err, reply.Diagnostic, want)
+		}
+	}
+}
+
+type failedStatOutput struct{}
+
+func (failedStatOutput) Write([]byte) (int, error) { return 0, syscall.ENOSPC }
+
 func TestStatStoppedSupervisor(t *testing.T) {
 	opts := testOptions(t)
 	opts.Command = "./active"

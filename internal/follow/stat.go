@@ -71,6 +71,11 @@ type StatReply struct {
 	Error      string   `json:"error,omitempty"`
 }
 
+// MarkOutputFailed corrects the status formatted before the terminal write.
+func (r *StatReply) MarkOutputFailed() {
+	r.Diagnostic = strings.Replace(r.Diagnostic, "stat status=complete ", "stat status=incomplete ", 1)
+}
+
 // Capture subscriptions and link identification remain on Version.
 const statVersion = 4
 
@@ -479,6 +484,21 @@ func (o Options) StatCommand(pid int, req StatRequest) (StatReply, error) {
 	return o.combine(peers, ambiguous, req.Func)
 }
 
+func (p *supervisor) printSpool(w io.Writer) error {
+	if p.spool == nil {
+		return nil
+	}
+	defer func() { _ = p.spool.Close() }()
+	if p.err != nil {
+		return nil // Never print a partial reply.
+	}
+	if _, err := p.spool.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	_, err := io.Copy(w, p.spool)
+	return err
+}
+
 func (o Options) combine(peers []*supervisor, ambiguous bool, selector string) (StatReply, error) {
 	var result StatReply
 	var errs error
@@ -488,14 +508,11 @@ func (o Options) combine(peers []*supervisor, ambiguous bool, selector string) (
 		errs = errors.New("multiple inject-run processes, select one with --pid")
 	}
 	for _, p := range peers {
-		if p.spool != nil {
-			if p.err == nil {
-				_, p.err = p.spool.Seek(0, io.SeekStart)
-			}
-			if p.err == nil {
-				_, p.err = io.Copy(o.StatOutput, p.spool)
-			}
-			_ = p.spool.Close()
+		if err := p.printSpool(o.StatOutput); err != nil {
+			// A failed terminal write does not undo a change. Keep
+			// the diagnostics, including the outcome of a del or replace.
+			p.reply.MarkOutputFailed()
+			errs = errors.Join(errs, fmt.Errorf("%s: %w", p.label(), err))
 		}
 		switch {
 		case p.err != nil:

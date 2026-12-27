@@ -590,9 +590,12 @@ A started counter keeps its tables until `stat del` or `stat add --replace` ends
   If a program loads while the final counts are being delivered, a late attachment adds a gap and marks its count `incomplete`.
 - Loaded programs count from attachment.
   If none can be counted, `add` exits with status 1 and still counts later loads.
-- If the final counts do not arrive completely, the counter is `stopped`, and `--replace` adds nothing.
+- If `stat` cannot receive the complete final counts into its temporary file, the counter is `stopped`, and `--replace` adds nothing.
   Run `stat del` to print the same counts and free it.
   Until then, `add` refuses that hook.
+- Once `stat` receives the counts, it confirms delivery before writing to stdout.
+  If that write fails, deletion or replacement can still take effect and you cannot retrieve the old counts again.
+  Check stderr and run `bpf-ninja stat` to see which counters remain.
 
 ### Release unused program versions
 
