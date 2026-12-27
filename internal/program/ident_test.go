@@ -3,6 +3,7 @@ package program
 import (
 	"bytes"
 	"maps"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -107,8 +108,16 @@ func TestBpfRecordIdentWithRecord(t *testing.T) {
 		Dispatch: true, StaticUntrusted: true, HookName: "rec", Stack: inject.StackAudit{LowestOffset: -448}})
 	seedRecordMaps(t, id)
 	recordIdent(t)
-	_, epbs := recordRun(t, id, []string{res.Hooks[0].Name}, recordbuild.Options{Mode: record.ModeEntry, MaxBytes: 256})
-	if got, want := noteCounts(epbs), dispatchWant(res); !maps.Equal(got, want) {
+	_, epbs := recordRun(t, id, []string{res.Hooks[0].Name}, recordbuild.Options{Mode: record.ModeEntry, MaxBytes: 256, Ident: true})
+	for i, epb := range epbs {
+		note, addr, _ := strings.Cut(epb.note, " data_hard_start=0x")
+		v, err := strconv.ParseUint(addr, 16, 64)
+		if err != nil || v>>63 != 1 {
+			t.Fatalf("missing XDP buffer address in %q", epb.note)
+		}
+		epbs[i].note = note
+	}
+	if got, want := noteCounts(epbs), dispatchWant(res); len(want) != 6 || !maps.Equal(got, want) {
 		t.Fatalf("records %v, want %v", got, want)
 	}
 }
