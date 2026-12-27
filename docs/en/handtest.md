@@ -2,7 +2,7 @@
 
 <a id="manual-test-bpf-ninja-packet-capture"></a>Build a small XDP program in a disposable Linux VM and send pings to compare packets before and after processing.
 For a first run, build bpf-ninja and complete [Part 1](#part-1-fentry-and-fexit-on-the-entry-function).
-You will check matching and non-matching filters, read a pcap file and clean up the test environment.
+You will check matching and non-matching filters, read a pcap file, count matching packets and clean up the test environment.
 
 - [Part 2](#part-2-subfunction-probes-with---func) selects a subprogram with `--func`.
 - [Part 3](#part-3-subfunction-probes-with-tail-calls) observes the target of a tail call.
@@ -136,7 +136,21 @@ tcpdump -n -r /tmp/capture.pcap
 
 Expected: A pcap-ng file is generated and tcpdump can read it (`-w` always writes pcap-ng regardless of the filename extension).
 
-### 1.7 Clean up
+### 1.7 Count only
+
+Count matching calls and bytes in a kernel BPF map without saving packets.
+
+```bash
+sudo ./bpf-ninja -i vtest0 --stat '(calls, bytes)' "eth/ipv4/icmp"
+# In another terminal, after the first table appears:
+# sudo ip netns exec nstest ping -c 5 10.77.0.1
+```
+
+After sending, press Ctrl-C in terminal 1.
+Expected: The XDP program on `vtest0` sees the 5 incoming echo requests from `nstest`, so `CALLS` is `5`, `bytes` is `490` and stderr shows `stat status=complete`.
+See [Count calls and bytes](cli/stat.md) for the meaning of `RMISS`, `NOPKT` and the other columns.
+
+### 1.8 Clean up
 
 ```bash
 sudo ip link set dev vtest0 xdp off

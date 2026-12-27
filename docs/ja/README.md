@@ -10,6 +10,7 @@
 # bpf-ninja <span>ドキュメント</span>
 
 BPF プログラムを変更せずに、処理前後のパケットと判定を pcap-ng に記録します。
+全パケットの保存が重いときや件数だけが必要なときは、`--stat` で一致した呼び出しとバイト数をカーネル内で数えます。
 XDP、tc、cgroup-skb、netfilter、LWT、flow-dissector、ソケット・sockmap など 11 種のフックに対応しています。
 
 [クイックスタート](getting-started.md)
@@ -23,6 +24,8 @@ XDP、tc、cgroup-skb、netfilter、LWT、flow-dissector、ソケット・sockma
 
 - <i class="fa fa-exchange" aria-hidden="true"></i> [定番キャプチャレシピ](examples/capture-recipes.md)\
   送信元、ポート番号、XDP の判定など、目的に合うコマンドを選びます。
+- <i class="fa fa-bar-chart" aria-hidden="true"></i> [定番カウントレシピ](examples/stat-recipes.md)\
+  パケットを保存せずに、`--stat` で件数やバイト数、判定やポート別の内訳を数えます。
 - <i class="fa fa-filter" aria-hidden="true"></i> [フィルタを書く](dsl-introduction.md)\
   Kunai でポート番号やトンネル内のヘッダーを条件に指定します。
 - <i class="fa fa-code-fork" aria-hidden="true"></i> [呼び出しを観測する](inject-run-guide.md)\
@@ -34,13 +37,14 @@ XDP、tc、cgroup-skb、netfilter、LWT、flow-dissector、ソケット・sockma
 
 ## 実例とリファレンス
 
-### キャプチャ
+### キャプチャとカウント
 
 - [netns でキャプチャを自動検証する](examples/netns-capture.md)
 - [XDP キャプチャを手動で試す](handtest.md)
 - [観測点と対象を選ぶ](cli/capture.md)
-- [入口と出口の両方で絞り込む](cli/gated-capture.md)
 - [呼び出しとバイト数を数える](cli/stat.md)
+- [定番カウントレシピ](examples/stat-recipes.md)
+- [入口と出口の両方で絞り込む](cli/gated-capture.md)
 
 ### 出力と性能
 

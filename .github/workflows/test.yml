@@ -135,3 +135,6 @@ jobs:
 
       - name: Documentation capture examples
         run: sudo bash scripts/test/docs-capture.sh
+
+      - name: Documentation stat examples
+        run: sudo bash scripts/test/docs-stat.sh

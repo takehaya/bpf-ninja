@@ -42,6 +42,7 @@ class ChapterGroup:
     title: str
     staged_path: str
     pages: list[PageEntry] = field(default_factory=list)
+    intro: str = ""  # Markdown between the heading and the first page
 
 
 @dataclass
@@ -152,7 +153,10 @@ def parse_text(text: str, lang: str, exists: Callable[[str], bool]) -> Outline:
 
     for line in lines[1:]:
         stripped = line.strip()
+        in_intro = current_chapter is not None and not current_chapter.pages
         if not stripped:
+            if in_intro and current_chapter.intro:
+                current_chapter.intro += "\n"
             continue
 
         if current_part is None and intro is None:
@@ -190,6 +194,9 @@ def parse_text(text: str, lang: str, exists: Callable[[str], bool]) -> Outline:
             else:
                 current_part.pages.append(page)
             continue
+
+        if in_intro and not stripped.startswith(("#", "- ")):
+            current_chapter.intro += stripped + "\n"
 
     if intro is None:
         raise ValueError(f"{name} missing intro entry [title](path)")

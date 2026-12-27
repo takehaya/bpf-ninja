@@ -36,3 +36,7 @@ For a VM scenario that replaces a program under a running capture, see the [foll
 
 For an isolated VM check of `inject-run` map type supplementation without interface attachment, see the [map type fixture](../../pkg/syscallhook/testdata/maptypes/README.md).
 It uses the default libpcap-free build and `BPF_PROG_TEST_RUN`.
+
+`scripts/test/docs-capture.sh` and `scripts/test/docs-stat.sh` run the documented capture and `--stat` counting commands inside temporary network namespaces.
+`docs-capture.sh` requires the `enable_libpcap` build because it exercises `--cbpf`.
+`docs-stat.sh` uses the default libpcap-free build, compiles `scripts/test/stat_demo.c` with clang in its output directory, checks `--stat` counts and completion status against sent traffic, and runs the `inject-run` counter workflow on x86_64.

@@ -458,6 +458,57 @@ check(en, '55-expand-any-and-all', null, false);
         with self.assertRaisesRegex(ValueError, "Duplicate chapter path.*part1-ch1"):
             outline.parse_text(text, "en", lambda path: True)
 
+    def test_chapter_introduction_renders_above_page_table(self):
+        text = """# Book outline
+[Home](docs/en/README.md)
+## Part 1: Usage
+### 1. First chapter
+
+### 2. Packet capture and counting
+
+Start with [capture](en/cli/capture.md) to save packets.
+Use [counting](en/cli/stat.md) with `--stat` for numbers.
+
+Both can run together.
+
+- [Capture](docs/en/cli/capture.md) | save packets
+- [Stat](docs/en/cli/stat.md) | count calls
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in ("docs/en/README.md", "docs/en/cli/capture.md", "docs/en/cli/stat.md"):
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("# Page\n", encoding="utf-8")
+            book = outline.parse_text(text, "en", lambda p: (root / p).is_file())
+            self.assertEqual(book.chapters()[0].intro, "")
+            self.assertEqual(
+                book.chapters()[1].intro.strip(),
+                "Start with [capture](en/cli/capture.md) to save packets.\n"
+                "Use [counting](en/cli/stat.md) with `--stat` for numbers.\n\n"
+                "Both can run together.",
+            )
+            links = build.Links(lang="en", own={p.repo_path: p.staged_path for p in book.pages()})
+            src = build.Source(root=root, ref="main")
+            ch1_md = build.chapter_markdown(book.chapters()[0], "en", {}, links, src)
+            self.assertEqual(
+                ch1_md,
+                "# 1. First chapter\n\n## In this chapter\n\n| Page | Summary |\n|---|---|\n",
+            )
+            ch2_md = build.chapter_markdown(book.chapters()[1], "en", {}, links, src)
+            self.assertEqual(
+                ch2_md,
+                "# 2. Packet capture and counting\n\n"
+                "Start with [capture](cli/capture.md) to save packets.\n"
+                "Use [counting](cli/stat.md) with `--stat` for numbers.\n\n"
+                "Both can run together.\n\n"
+                "## In this chapter\n\n"
+                "| Page | Summary |\n"
+                "|---|---|\n"
+                "| [Capture](cli/capture.md) | save packets |\n"
+                "| [Stat](cli/stat.md) | count calls |\n",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

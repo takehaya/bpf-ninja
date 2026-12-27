@@ -19,11 +19,17 @@ a page that links to the Japanese page.
 - [All CLI commands and flags](docs/en/cli/generated/commands.md) | Generated reference of commands and flags
 - [Release history](docs/en/releases.md) | New features and changed behavior in each release
 
-### 2. Packet capture and observation points
+### 2. Packet capture and counting
+
+Packet capture saves the packets that match a filter, before and after a BPF program runs, so that you can read their contents. [Choose the capture point and the target](en/cli/capture.md) covers where to capture, and [Output formats, shards, merge and size limits](en/cli/output.md) covers the files.
+
+Saving packets does not fit every situation. With heavy traffic the file keeps growing, and packets go missing when the reader falls behind. To learn how many packets were dropped, or which port is busiest, you still have to aggregate the file afterwards.
+
+Use `--stat` in those cases. It counts matching calls and bytes in the kernel without saving packets. Add `-w` to save them as well. See [Count calls and bytes](en/cli/stat.md) for the options and [Common counting recipes](en/examples/stat-recipes.md) for examples by goal.
 
 - [Choose the capture point and the target](docs/en/cli/capture.md) | Choose a mode and identify target programs and functions for each hook
-- [Capture packets that match at entry and exit](docs/en/cli/gated-capture.md) | Compare the same packet before and after processing and select records with `--emit`
 - [Count calls and bytes](docs/en/cli/stat.md) | Count matching calls and bytes in a BPF map with `--stat`, and read the table, the row states and the JSON Lines
+- [Capture packets that match at entry and exit](docs/en/cli/gated-capture.md) | Compare the same packet before and after processing and select records with `--emit`
 - [Filtering on arguments and struct members](docs/en/arg-member-filter.md) | Comparing integer arguments and pointer members with `--arg-filter` and `--arg-echo`
 - [Create and update set maps](docs/en/cli/sets.md) | Create a map for `@set`, add or remove keys and change its capacity
 - [Output formats, shards, merge and size limits](docs/en/cli/output.md) | Choose pcap-ng or raw output, split by tag and limit output size
@@ -42,6 +48,7 @@ a page that links to the Japanese page.
 ### 4. Example recipes, operation and troubleshooting <!-- page: part1-ch5 -->
 
 - [Common capture recipes](docs/en/examples/capture-recipes.md) | Filter by port, source address or XDP verdict, then display or save the results
+- [Common counting recipes](docs/en/examples/stat-recipes.md) | Count packets and bytes, group by XDP verdict or port, inspect sizes and print JSON
 - [Filters for tunnels and stacked headers](docs/en/examples/tunnel-filters.md) | Check inner VXLAN and GTP-U headers and capture traffic with VLAN or MPLS headers
 - [Update a set during a capture](docs/en/examples/runtime-sets.md) | Change the ICMP filter during capture and finalize files by tag
 - [Check a filter without loading it](docs/en/examples/inspect-filter.md) | Inspect the syntax and generated instructions with `--dsl-help` and `--dump-asm`

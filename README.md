@@ -9,12 +9,14 @@
 
 bpf-ninja captures packets at 11 BPF network hook kinds (15 `ebpf.ProgramType`s): `xdp`, `tc` (`sched_cls`/`sched_act`), `cgroup-skb`, `netfilter`, `lwt` (`lwt_in`/`lwt_out`/`lwt_xmit`/`lwt_seg6local`), `flow-dissector`, `sk-reuseport`, `socket-filter`, `sock-ops`, `sk-skb`, and `sk-msg`.
 tcpdump cannot show what an XDP or tc program did to a packet, and cBPF filters cannot read the inner headers of VXLAN, GTP, MPLS or SRv6.
+When saving every packet is too much or you only need numbers, `--stat` counts matching calls and bytes in the kernel with the same filter.
 
 - It attaches fentry or fexit to a running program without modifying it, so you see the packet the program received, or the packet and the verdict it produced.
 - `--mode xdp` captures on a netdev with no XDP program.
 - Target selectors cover `-i` (XDP netdev), `-p` (any supported program ID), `--cgroup` (`cgroup-skb` and `sock-ops`), `--netns` (`flow-dissector`), and `--sockmap` (`sk-skb` and `sk-msg`).
 - Filters use a built-in DSL that walks through encapsulations, such as `eth/ipv4/udp/vxlan/eth/ipv4/tcp`.
-- Output is pcap-ng, written to stdout or to per-CPU files.
+- Capture output is pcap-ng, written to stdout or to per-CPU files.
+- `--stat` counts matching calls, bytes and per-key breakdowns (`by action`, `by udp.dport`) in BPF maps without saving packets, or alongside `-w`, and prints tables or JSON Lines.
 - The tcpdump syntax (`--cbpf`, through [cbpfc](https://github.com/cloudflare/cbpfc)) remains for compatibility in an optional libpcap build and is slated for removal.
 - The experimental [`inject-run`](docs/en/inject-run.md) adds hooks after map, helper and kernel-function calls in selected network BPF programs while an unmodified loader loads them. It runs on Linux x86-64.
 
@@ -73,6 +75,9 @@ sudo bpf-ninja --sockmap /sys/fs/bpf/my_sockmap --mode exit "where action == SK_
 # Write to files and stop after 100 packets
 sudo bpf-ninja -i eth0 -w capture.pcap -c 100
 
+# Count matching packets and bytes by verdict in the kernel without saving packets
+sudo bpf-ninja -i eth0 --mode exit --stat '(calls, bytes) by action' "eth/ipv4"
+
 # Legacy tcpdump syntax (libpcap build only)
 sudo bpf-ninja --cbpf -i eth0 "host 10.0.0.1 and tcp port 80" | tcpdump -n -r -
 ```
@@ -82,6 +87,7 @@ sudo bpf-ninja --cbpf -i eth0 "host 10.0.0.1 and tcp port 80" | tcpdump -n -r -
 | What you want to do | Page |
 |---|---|
 | Find a command for a port, source address or XDP verdict | [Common capture recipes](docs/en/examples/capture-recipes.md) |
+| Find a counting command for totals, verdicts, ports or packet sizes | [Common counting recipes](docs/en/examples/stat-recipes.md) |
 | Run six automated checks with ICMP in a disposable VM | [Test captures in isolated network namespaces](docs/en/examples/netns-capture.md) |
 | Compare packets before and after a test XDP program runs | [Test XDP capture manually](docs/en/handtest.md) |
 | Choose the capture point (`--mode`) and the target (`-i`, `-p`, `--cgroup`, `--netns`, `--sockmap`, `--func`) | [Choose the capture point and the target](docs/en/cli/capture.md) |

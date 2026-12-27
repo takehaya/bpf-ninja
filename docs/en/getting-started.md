@@ -97,6 +97,19 @@ sudo bpf-ninja -i eth0 -c 10 \
   | tcpdump -n -r -
 ```
 
+## First count
+
+When matching traffic is too heavy to save every packet or you only need totals, `--stat` updates counters in the kernel instead.
+`--stat` cannot be combined with `--mode xdp`, so target an interface that already runs an XDP program with BTF (or select a program with `-p`).
+
+```sh
+sudo bpf-ninja -i eth0 --stat '(calls, bytes)' \
+  'eth/ipv4/tcp[dport==443]'
+```
+
+bpf-ninja prints a table of totals and changes every second, and prints the final reading and `stat status=complete` when you press Ctrl-C.
+See [Common counting recipes](examples/stat-recipes.md) for goal-oriented examples and [Count calls and bytes](cli/stat.md) for column and status details.
+
 ## What to read next
 
 - Choose a command from [Common capture recipes](examples/capture-recipes.md).
