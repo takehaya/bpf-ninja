@@ -165,7 +165,7 @@ static __noinline int same_condition(struct xdp_md *ctx, int unused, int value) 
     sink[3] = queue ^ 4;
     return value > 0 ? local + value == 9 : 1;
 }
-static __noinline int updated_in_loop(struct xdp_md *ctx, int a, int value) {
+static __noinline int updated_in_loop(struct xdp_md *ctx, int a, __u32 value) {
     for (int i = 0; i < 300; i++)
         value = (value ^ (a + i)) * 31;
     return ctx->ingress_ifindex + value;
@@ -202,9 +202,12 @@ int arg_target(struct xdp_md *ctx) {
     int r = no_context(g + 1, g) + dropped_first(g + 1, g) + one_register(ctx, s, g) +
             two_registers(ctx, p, g) + dropped_before_pair(ctx, g, p) +
             wide_integer(ctx, ((unsigned __int128)p.a << 64) | p.b, g + 3, g) + to_reader(ctx, g + 1, g);
+    // The verifier checks R3 at the call to the global ignores, even
+    // though neither to_ignorer nor ignores reads it.
     asm volatile("r3 = 1" ::: "r3");
+    r += to_ignorer(ctx, g + 1, g);
     vector v = {g + 1, g + 2};
-    r += after_vector(ctx, v, g) + to_ignorer(ctx, g + 1, g) + to_adder(ctx, g + 1, g) + updated_in_loop(ctx, g + 1, g) + after_cpu(ctx, g + 1, g);
+    r += after_vector(ctx, v, g) + to_adder(ctx, g + 1, g) + updated_in_loop(ctx, g + 1, g) + after_cpu(ctx, g + 1, g);
     asm volatile("r3 = 1" ::: "r3");
     r += same_condition(ctx, g + 1, g);
     return (r + to_helper(ctx, g)) & 1;
@@ -214,7 +217,9 @@ char _license[] SEC("license") = "GPL";
 
 func TestBpfArgEchoPositions(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
-	id := progID(t, loadXDPByName(t, echoPositionSource, "arg_target"))
+	// With v2, Clang can compare different copies of value in same_condition
+	// and the verifier cannot tell that local has been initialized.
+	id := progID(t, loadXDPByName(t, echoPositionSource, "arg_target", "-mcpu=v3"))
 	for _, tc := range []struct{ fn, refusal string }{
 		{"no_context", ""},
 		{"dropped_first", "certain read of incoming R2"},

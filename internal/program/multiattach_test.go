@@ -57,9 +57,9 @@ char _license[] SEC("license") = "GPL";
 }
 
 // loadXDPByName compiles src and loads the program named entryName.
-func loadXDPByName(t *testing.T, src, entryName string) *ebpf.Program {
+func loadXDPByName(t *testing.T, src, entryName string, flags ...string) *ebpf.Program {
 	t.Helper()
-	spec, err := ebpf.LoadCollectionSpec(testutil.CompileBPFSource(t, src))
+	spec, err := ebpf.LoadCollectionSpec(testutil.CompileBPFSource(t, src, flags...))
 	if err != nil {
 		t.Fatalf("loading collection spec: %v", err)
 	}
