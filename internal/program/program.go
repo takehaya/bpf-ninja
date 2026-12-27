@@ -605,7 +605,9 @@ func (p *Probe) createFlowDissectorNhoff(initialTargets int) (int, error) {
 // records which targets attached and which were refused. It fails when a
 // target fails the whole load or when no target attached.
 func (p *Probe) attachTargets(plan *attachPlan, targets []attach.Target, filters []filter.TargetFilters, records []*record.Layout) error {
-	var results targetAttachResults
+	// Validate every requested argument before attaching even the first
+	// observer. A bad filter must not turn into a partial capture.
+	sites := make([]targetSite, len(targets))
 	for i, t := range targets {
 		var tf filter.TargetFilters
 		if filters != nil {
@@ -615,7 +617,14 @@ func (p *Probe) attachTargets(plan *attachPlan, targets []attach.Target, filters
 		if records != nil {
 			rec = records[i]
 		}
-		notes, reason, err := p.attachTarget(plan, i, i, i, t, tf, rec)
+		if err := checkArgumentPositions(p.extensionGuard, t, tf, rec, plan.stat, nil); err != nil {
+			return fmt.Errorf("program (id=%d): %w", t.ProgID, err)
+		}
+		sites[i] = plan.targetSite(i, i, tf, rec)
+	}
+	var results targetAttachResults
+	for i, t := range targets {
+		notes, reason, err := p.attachTarget(plan, i, t, sites[i])
 		results.diagnostics = append(results.diagnostics, notes...)
 		if err != nil && reason == "" {
 			return err
@@ -704,21 +713,17 @@ func (plan *attachPlan) targetSite(slot, snapKey int, tf filter.TargetFilters, r
 	return targetSite{filters: tf, slot: slot, counter: snapKey, rec: rec, snap: snap}
 }
 
-// attachTarget builds and attaches the observers of t, one per stage. slot
-// is the target's site: it writes site id slot+1. It snapshots filter fields
-// under snapKey (the slot for an initial target); rec is its record layout
-// (nil records nothing).
+// attachTarget builds and attaches the observers of t, one per stage.
 //
 // A non-empty reason means this target was refused and the capture can go
 // on without it; an error with an empty reason fails the whole load. Either
 // way the observers this call attached are closed again. notes are
 // diagnostics that do not refuse the target.
-func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) (notes []attach.TargetDiagnostic, reason string, err error) {
+func (p *Probe) attachTarget(plan *attachPlan, nhoffSlot int, t attach.Target, site targetSite) (notes []attach.TargetDiagnostic, reason string, err error) {
 	h := plan.hook
 	startProgs, startLinks := len(p.progs), len(p.links)
 	unlock := func() {}
 	defer func() { p.settleTarget(t, startProgs, startLinks, err); unlock() }()
-	site := plan.targetSite(slot, snapKey, tf, rec)
 	// Once, before the target's first observer, so the target's own
 	// observers never count.
 	if unlock, reason, err = p.checkTracedTailCallTarget(t); err != nil {
@@ -745,7 +750,7 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t a
 		targetHook := h
 		probeRead := false
 		if static {
-			probeRead, err = plan.staticProbeRead(t, tf, attachType)
+			probeRead, err = plan.staticProbeRead(t, site.filters, attachType)
 			if err != nil {
 				return notes, attach.TargetStaticCtxRefused, err
 			}
@@ -778,7 +783,7 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t a
 	if err = p.attachStages(plan, p.progs[firstObserver:], t); err != nil {
 		return notes, attach.TargetObserverLoadFailed, err
 	}
-	plan.stat.bind(site.counter, p.progs[len(p.progs)-1], canExit, tf.StatArgs) // --stat has one stage
+	plan.stat.bind(site.counter, p.progs[len(p.progs)-1], canExit, site.filters.StatArgs) // --stat has one stage
 	return notes, "", nil
 }
 
@@ -884,16 +889,10 @@ func staticCtxProbeRead(h *hook.Hook, t attach.Target, attachType ebpf.AttachTyp
 	return probeRead, err
 }
 
-// A counting observer that uses arguments must also rule out a dropped
-// middle parameter. A packet-free count without arguments can skip the
-// context check. At exit the return slot still depends on the prototype.
+// A packet-free count without arguments can skip the context check. At exit
+// the return slot still depends on the prototype.
 func (plan *attachPlan) staticProbeRead(t attach.Target, tf filter.TargetFilters, attachType ebpf.AttachType) (bool, error) {
 	switch {
-	case plan.stat != nil && !t.Generated && (!tf.Empty() || len(tf.StatArgs) > 0 || plan.stat.hasArgKey()):
-		if err := checkStaticStatArgs(t); err != nil {
-			return false, err
-		}
-		return staticNeedsProbeRead(plan.hook, t.Program, t.FuncName, attachType, t.Availability)
 	case !plan.packetFree() || !tf.Empty() || len(tf.StatArgs) > 0:
 		return staticCtxProbeRead(plan.hook, t, attachType)
 	case attachType == ebpf.AttachTraceFEntry:
@@ -1051,6 +1050,9 @@ func loadTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcName str
 		}
 	}
 	if err := probe.extensionGuard.Check(targetProg, funcName, allowDispatcherSlot); err != nil {
+		return err
+	}
+	if err := checkWideArgTarget(probe.extensionGuard, targetProg, funcName); err != nil {
 		return err
 	}
 	prog, err := ebpf.NewProgram(&ebpf.ProgramSpec{

@@ -32,15 +32,17 @@ type runtimeKeys struct {
 
 func (st *statTable) dynamic() bool { return st.group != nil && st.group.runtime != nil }
 
-func (run *statRun) hasArgKey() bool {
-	if run != nil {
-		for _, st := range run.tables {
-			if st.group != nil && st.group.args != nil {
-				return true
-			}
+// argKeys returns the arguments that the tables use as their key.
+func (run *statRun) argKeys() (names []string) {
+	if run == nil {
+		return nil
+	}
+	for _, st := range run.tables {
+		if st.group != nil && st.group.args != nil {
+			names = append(names, strings.TrimPrefix(st.group.by, "arg:"))
 		}
 	}
-	return false
+	return names
 }
 
 func (p *Probe) createKeyState() error {

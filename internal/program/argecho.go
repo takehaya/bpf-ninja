@@ -67,6 +67,10 @@ func LoadArgEcho(
 	if _, ok := hook.ByProgramType(typ); !ok {
 		return nil, hook.UnsupportedTypeError(typ)
 	}
+	target := attach.Target{Program: targetProg, FuncName: funcName, AllowDispatcherSlot: allowDispatcherSlot}
+	if err := checkArgumentPositions(guard, target, filter.TargetFilters{Args: argFilters}, nil, nil, echoParams); err != nil {
+		return nil, err
+	}
 	label, attachType := tracingLabel(isFexit)
 
 	// Keep names within the 15-char BPF object-name limit so bpftool shows
@@ -90,7 +94,7 @@ func LoadArgEcho(
 	// probe's "bpf_ninja_entry"/"bpf_ninja_exit" and within the 15-char
 	// BPF name limit (so the distinguishing name isn't truncated away).
 	insns := buildArgEchoInsns(ring.FD(), argFilters, echoParams)
-	unlock, _, err := probe.checkTracedTailCallTarget(attach.Target{Program: targetProg, FuncName: funcName, AllowDispatcherSlot: allowDispatcherSlot})
+	unlock, _, err := probe.checkTracedTailCallTarget(target)
 	defer unlock()
 	if err != nil {
 		_ = probe.Close()

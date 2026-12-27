@@ -241,9 +241,14 @@ func (p *flowProgram) proveCallbacks(out map[int]Proof) {
 	}
 }
 
-// CallsRefusal reports why calls to name are not proved to pass the program
-// context in R1. The target's first BTF parameter supplies the context type.
+// CallsRefusal reports why calls to name in a loaded program are not proved to
+// pass the program context in R1. The target's first BTF parameter supplies the
+// context type.
 func CallsRefusal(insns asm.Instructions, name string) string {
+	insns, known := ResolveCalls(insns)
+	if !known {
+		return "the kernel does not show which function every call reaches"
+	}
 	target, ctxStruct, found := -1, btf.Type(nil), false
 	for it := insns.Iterate(); it.Next(); {
 		fn := btf.FuncMetadata(it.Ins)

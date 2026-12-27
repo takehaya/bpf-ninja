@@ -20,7 +20,7 @@ func SkipIfNotRoot(t testing.TB) {
 // CompileBPFSource compiles a BPF C source string to an object file with BTF.
 // Missing clang is optional locally, but a failure in CI. Compilation failures
 // are always test failures, including an installed compiler without BPF support.
-func CompileBPFSource(t testing.TB, source string) string {
+func CompileBPFSource(t testing.TB, source string, flags ...string) string {
 	t.Helper()
 	clang, err := exec.LookPath("clang")
 	if err != nil {
@@ -36,7 +36,8 @@ func CompileBPFSource(t testing.TB, source string) string {
 		t.Fatalf("writing source: %v", err)
 	}
 
-	out, err := exec.Command(clang, "-O2", "-g", "-target", "bpf", "-c", srcFile, "-o", objFile).CombinedOutput()
+	args := []string{"-O2", "-g", "-target", "bpf", "-c", srcFile, "-o", objFile}
+	out, err := exec.Command(clang, append(args, flags...)...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("compiling BPF source: %v\n%s", err, out)
 	}

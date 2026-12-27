@@ -6,8 +6,6 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
-	"github.com/cilium/ebpf/btf"
-	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/ctxflow"
 )
 
@@ -78,40 +76,4 @@ func hidesHelperIDs(insns asm.Instructions) bool {
 		}
 	}
 	return false
-}
-
-// A live context alone does not establish the other arguments' positions.
-// Clang can drop an unused middle parameter while BTF keeps the original
-// prototype. Require evidence for the last register too: after compaction
-// there are fewer input registers. Generated hooks have an explicit ABI.
-func checkStaticStatArgs(t attach.Target) error {
-	info, err := t.Program.Info()
-	if err != nil {
-		return err
-	}
-	insns, err := info.Instructions()
-	if err != nil {
-		return err
-	}
-	if err := checkStaticCtxInsns(insns, t.FuncName); err != nil {
-		return err
-	}
-	start, n := -1, 0
-	for i := range insns {
-		if fn := btf.FuncMetadata(&insns[i]); fn != nil && fn.Name == t.FuncName {
-			start, n = i, len(fn.Type.(*btf.FuncProto).Params)
-		}
-		// ArgReads can overestimate a call's implicit arguments. Only an
-		// explicit use before the first call is evidence of a live input.
-		if insns[i].OpCode.JumpOp() == asm.Call {
-			insns[i] = asm.Return()
-		}
-	}
-	if start >= 0 && n > 1 && n <= 5 {
-		reads, err := ctxflow.ArgReads(insns, start)
-		if err == nil && reads&(1<<n) != 0 {
-			return nil
-		}
-	}
-	return fmt.Errorf("static function %q: cannot verify argument registers for --stat; the compiler may have dropped an unused parameter", t.FuncName)
 }

@@ -161,6 +161,7 @@ inject した hook で取得するとき、その hook がどのような値で�
 - 既定では、`inject-run` が生成した hook だけで記録します。
   生成された hook には BTF の decl tag `bpf-ninja:hook` が付いているため、引数名が同じだけの通常の関数は通常の形のままになります。
 - `--record filter` または `--record entry` を明示すると、すべての `--func` の対象で記録します。
+  通常の static 関数で [引数の位置](arg-member-filter.md#引数がレジスターから落ちていないか確かめる) を確認できない場合は、attach 前にエラーになります。
 - `-v` を付けると、記録する対象を表示します。
 - gated capture、`--raw-dump`、`--arg-echo`、`--mode xdp`、`--dump-asm` では使用できません。
   明示するとエラーになり、既定値は自動で無効になります。

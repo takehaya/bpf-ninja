@@ -50,7 +50,7 @@ func (p *Probe) ReattachInjectedStat(slot int, t attach.Target, tf filter.Target
 		return err
 	}
 	p.extensionGuard = guard
-	_, _, err = p.attachTarget(p.plan, 0, slot, slot, t, tf, nil)
+	_, _, err = p.attachTarget(p.plan, slot, t, p.plan.targetSite(0, slot, tf, nil))
 	return err
 }
 

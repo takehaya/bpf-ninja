@@ -160,6 +160,7 @@ A capture at an injected hook writes the values that the hook's call was decided
 - By default, recording happens only at hooks that `inject-run` generated.
   Generated hooks carry the BTF decl tag `bpf-ninja:hook`, so an ordinary function keeps the plain layout even when its parameters have the same names.
 - An explicit `--record filter` or `--record entry` records at every `--func` target.
+  If bpf-ninja cannot [verify an argument position](arg-member-filter.md#check-that-arguments-stay-in-registers) at an ordinary static function, the capture fails before attachment.
 - `-v` logs where recording is enabled.
 - `--record` cannot be used with gated capture, `--raw-dump`, `--arg-echo`, `--mode xdp` or `--dump-asm`.
   An explicit `--record` is refused in those cases, and the default turns itself off.

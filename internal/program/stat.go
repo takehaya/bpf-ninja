@@ -862,6 +862,9 @@ func (p *Probe) attachStatFollower(site int, t attach.Target, tf filter.TargetFi
 		return 0, nil, err
 	}
 	st := p.plan.stat
+	if err := checkArgumentPositions(p.extensionGuard, t, tf, rec, st, nil); err != nil {
+		return 0, nil, err
+	}
 	if st.next >= st.limit {
 		return 0, nil, ErrStatSlotsUsed
 	}
@@ -874,7 +877,7 @@ func (p *Probe) attachStatFollower(site int, t attach.Target, tf filter.TargetFi
 		st.abandon(slot, maps, reads)
 		return slot, nil, fmt.Errorf("initializing counter slot %d: %w", slot, err)
 	}
-	notes, reason, err := p.attachTarget(p.plan, site, slot, slot, t, tf, rec)
+	notes, reason, err := p.attachTarget(p.plan, slot, t, p.plan.targetSite(site, slot, tf, rec))
 	if err != nil {
 		st.abandon(slot, maps, reads)
 	}
