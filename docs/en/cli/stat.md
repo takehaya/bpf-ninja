@@ -640,8 +640,9 @@ Without input rules or `--func`, `--lookups-json FILE --stat calls` adds a count
 Start the loader with those rules to count.
 
 When the loader and its traced children exit, `inject-run` writes one line per counter to stderr with the total calls across all keys and program versions.
+If the counter never attached, the line reports the last reason it was skipped.
 If the final read fails, the line reports the error in place of the total.
-Neither changes the exit status.
+Neither failure changes the exit status.
 
 ```text
 stat: rec_pols@ingress ended with inject-run, calls=1234

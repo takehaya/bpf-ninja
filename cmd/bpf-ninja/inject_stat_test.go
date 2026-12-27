@@ -91,6 +91,16 @@ func TestInjectStatEnd(t *testing.T) {
 	}
 	check(o, "stat: bad@p ended with inject-run, read failed: reading point 1: map closed\n"+
 		"stat: good@p ended with inject-run, calls=2\n")
+
+	o = new(counterOwner)
+	f = newFakeLoads(t, o)
+	f.run("add miss@p calls")
+	f.attaching = func(_ *ownedCounter, l injectedLoad) error {
+		return fmt.Errorf("load %d:\nmissing parameter", l.id)
+	}
+	f.load("p", "miss")
+	f.load("p", "miss")
+	check(o, "stat: miss@p ended with inject-run, no counts available: load 2:\\nmissing parameter\n")
 }
 
 func TestInjectStatSkipped(t *testing.T) {
