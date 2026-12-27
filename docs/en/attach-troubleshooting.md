@@ -44,6 +44,14 @@ For a program that joins a running capture, it is reported as a [gap](inject-hoo
 Follow the remedy in the message: make the function global, pass the vector or large parameter by pointer, or remove the argument reads and filter on the packet.
 See [Check that arguments stay in registers](arg-member-filter.md#check-that-arguments-stay-in-registers).
 
+## A function with an __int128 parameter
+
+On affected x86 kernels, an fentry or fexit on a function that takes an `__int128` by value can corrupt the running program or panic the machine.
+bpf-ninja does not attach to such a function there. With several targets it skips that one, unless the capture reads arguments or the return value.
+[The fix](https://github.com/torvalds/linux/commit/814cba835ef648e0c5eb79505c96c0493b29eea6) is in 6.1.191, 6.6.160, 6.12.110, 6.18.52, 7.2.6 and 7.3.
+bpf-ninja compares the version in `uname -r`, so it also refuses on a distribution kernel that carries the fix under an older version.
+Pass the parameter by pointer, capture at the caller, or update the kernel.
+
 ## A function absent from func_info
 
 The reason alone cannot tell these two causes apart:

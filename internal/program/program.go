@@ -984,6 +984,9 @@ func loadTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcName str
 	if err := probe.extensionGuard.Check(targetProg, funcName, allowDispatcherSlot); err != nil {
 		return err
 	}
+	if err := checkWideArgTarget(probe.extensionGuard, targetProg, funcName); err != nil {
+		return err
+	}
 	prog, err := ebpf.NewProgram(&ebpf.ProgramSpec{
 		Name: name, Type: ebpf.Tracing, AttachType: attachType,
 		AttachTo: funcName, AttachTarget: targetProg,
