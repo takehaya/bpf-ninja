@@ -3,7 +3,9 @@ package output
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -224,8 +226,8 @@ func TestIdentComments(t *testing.T) {
 	}
 }
 
-// epbOptions stays in step with NgReader over blocks without options, other
-// blocks, and packets of another link type, which NgReader skips.
+// epbOptions stays in step with NgReader over blocks without options and
+// other blocks; a packet of another link type fails the merge.
 func TestEPBOptionsStayInStep(t *testing.T) {
 	var b bytes.Buffer
 	fw, err := NewFastNgWriter(&b, layers.LinkTypeEthernet, "")
@@ -241,13 +243,13 @@ func TestEPBOptionsStayInStep(t *testing.T) {
 	}
 	write(0, "a", "first")
 	write(0, "b", "")
+	b.Write(buildPcapBlock(0x0bad, []byte{1, 2, 3, 4}))
+	write(0, "c", "third")
 	fw.linkType = uint16(layers.LinkTypeRaw)
 	if _, err := fw.AddInterface("other"); err != nil {
 		t.Fatal(err)
 	}
-	b.Write(buildPcapBlock(0x0bad, []byte{1, 2, 3, 4}))
-	write(1, "skipped", "of the other link type")
-	write(0, "c", "third")
+	write(1, "d", "of the other link type")
 
 	path := filepath.Join(t.TempDir(), "x")
 	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
@@ -258,17 +260,61 @@ func TestEPBOptionsStayInStep(t *testing.T) {
 	if err := in.open(path); err != nil {
 		t.Fatal(err)
 	}
+	var buf []byte
 	for _, want := range [][2]string{{"a", "first"}, {"b", ""}, {"c", "third"}} {
-		data, _, options, err := in.shards[0].read()
+		it, err := nextItem(in.shards[0], 0, &buf)
 		if err != nil {
 			t.Fatal(err)
 		}
 		comment := ""
-		if len(options) > 0 {
-			comment = string(options[4 : 4+binary.LittleEndian.Uint16(options[2:])])
+		if len(it.options) > 0 {
+			comment = string(it.options[4 : 4+binary.LittleEndian.Uint16(it.options[2:])])
 		}
-		if string(data) != want[0] || comment != want[1] {
-			t.Errorf("packet %q with comment %q, want %q", data, comment, want)
+		if string(it.data) != want[0] || comment != want[1] {
+			t.Errorf("packet %q with comment %q, want %q", it.data, comment, want)
 		}
+	}
+	if _, err := nextItem(in.shards[0], 0, &buf); !errors.Is(err, pcapgo.ErrNgLinkTypeMismatch) {
+		t.Errorf("packet of another link type: %v", err)
+	}
+}
+
+func writeSections(t *testing.T, links ...layers.LinkType) string {
+	t.Helper()
+	var b bytes.Buffer
+	for i, link := range links {
+		fw, err := NewFastNgWriter(&b, link, SessionComment(fmt.Sprintf("clock=monotonic wall_offset_ns=%d", i+1), nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fw.WriteHookPacket(time.Unix(int64(i), 0), []byte{byte(i)}, 1, 0, 0, []byte{byte('a' + i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(base+".cpu0", b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return base
+}
+
+func TestMergeRejectsMixedSections(t *testing.T) {
+	base := writeSections(t, layers.LinkTypeEthernet, layers.LinkTypeRaw, layers.LinkTypeEthernet)
+	if err := MergeShardFiles(base, 1, Config{}); !errors.Is(err, pcapgo.ErrNgLinkTypeMismatch) {
+		t.Fatalf("mixed sections: %v", err)
+	}
+}
+
+func TestMergeRejectsEarlyOptionEOF(t *testing.T) {
+	var in mergeInputs
+	defer in.close()
+	if err := in.open(writeSections(t, layers.LinkTypeEthernet) + ".cpu0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.shards[0].options.next(); err != nil {
+		t.Fatal(err)
+	}
+	if err := newShardMerge(in.shards, nil, false).advance(0); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("missing packet options: %v", err)
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/google/gopacket"
 	"github.com/google/gopacket/pcapgo"
 )
 
@@ -162,8 +161,8 @@ func (in *mergeInputs) open(p string) error {
 		_ = f.Close()
 		return err
 	}
-	// A packet of another link type is an error instead of skipped unseen, so
-	// that the options stay in step (read skips it).
+	// A packet of another link type, which no layout writes, fails the merge
+	// instead of being skipped unseen, so that the options stay in step.
 	options := pcapgo.DefaultNgReaderOptions
 	options.ErrorOnMismatchingLinkType = true
 	r, err := pcapgo.NewNgReader(f, options)
@@ -316,30 +315,18 @@ func (m *shardMerge) outIface(rIdx, srcIdx int) int {
 	return id
 }
 
-// read returns the next packet with its options, which are valid until the
-// next call. It skips packets of another link type than the first
-// interface's, as NgReader does by default.
-func (r shardReader) read() ([]byte, gopacket.CaptureInfo, []byte, error) {
-	for {
-		data, ci, err := r.ReadPacketData()
-		if err != nil && !errors.Is(err, pcapgo.ErrNgLinkTypeMismatch) {
-			return nil, ci, nil, err
-		}
-		options, oerr := r.options.next()
-		if oerr != nil {
-			return nil, ci, nil, oerr
-		}
-		if err == nil {
-			return data, ci, options, nil
-		}
-	}
-}
-
 // nextItem reads the next packet from a shard reader into the shard's
 // reusable buffer *buf (grown as needed), preserving EOF and read errors. Bytes are
 // copied out because pcapgo reuses its own internal read buffer.
 func nextItem(r shardReader, idx int, buf *[]byte) (mergeItem, error) {
-	data, ci, options, err := r.read()
+	data, ci, err := r.ReadPacketData()
+	if err != nil {
+		return mergeItem{}, err
+	}
+	options, err := r.options.next()
+	if errors.Is(err, io.EOF) {
+		return mergeItem{}, io.ErrUnexpectedEOF
+	}
 	if err != nil {
 		return mergeItem{}, err
 	}
