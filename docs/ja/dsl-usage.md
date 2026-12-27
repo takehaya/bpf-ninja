@@ -80,7 +80,7 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `ospf` | OSPF (IP protocol 89) の共通 14 B と `v2` (認証 10 B) / `v3` (instance_id 等 2 B) の aux です。version 2・3 以外は reject します。 | `ospf[version == V2, type == HELLO]` のように書きます。 |
 | `dhcp` | DHCPv4 / BOOTP (UDP dport 67 / 68) の先頭 44 B (`chaddr_mac` まで) です。`sname`、`file`、DHCP Option 列は読みません。 | `dhcp[op == BOOTREPLY]`、`where dhcp.flags & BROADCAST != 0` のように書きます。 |
 | `bgp` | BGP-4 (TCP 179) の共通 19 B (`marker`、`length`、`type` 1〜5) と `open` / `notif` の aux です (TCP セグメント単位のステートレス解析)。 | `bgp[open.my_as == 65001]`、`bgp[notif.error_code == CEASE]` のように書きます。 |
-| `quic` | QUIC over UDP (port 443) の先頭 1 B (`form`、`fixed`、生の 2 bit の `long_type`) です。long header には `quic.long` (`version`、`dcid_len`) と、宛先 connection ID の後ろにある `quic.scid` (`len`) が続きます。connection ID とその先は読みません。 | QUIC v1 の Initial は `quic[form == LONG, long_type == 0, long.version == 1]` と書きます。`long_type` の番号は version によって変わります。 |
+| `quic` | QUIC over UDP (port 443) の先頭 1 B (`form`、`fixed`、生の 2 bit の `long_type`) です。long header には `quic.long` (`version`、`dcid_len`)、`quic.dcid` (`id`。宛先 connection ID が 8 byte のときだけ)、宛先 connection ID の後ろにある `quic.scid` (`len`) が続きます。送信元 connection ID とその先は読みません。 | QUIC v1 の Initial は `quic[form == LONG, long_type == 0, long.version == 1]` と書きます。`long_type` の番号は version によって変わります。 |
 
 ### Quantifier
 

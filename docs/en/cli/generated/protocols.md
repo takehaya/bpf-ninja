@@ -1066,6 +1066,9 @@ Fields (bit width, running byte offset):
   protected            bit<4>    @0+4b
 
 Aux headers:
+  dcid (quic_dcid_h, 8 bytes where the parser extracts it)
+    id                   bit<64>   @0
+    use: quic.dcid.<field>  or  quic[dcid.<field> == X]
   long (quic_long_h, 5 bytes @ +1 from layer start) (gated: (byte@0 & 0x80) == 0x80)
     version              bit<32>   @0
     dcid_len             bit<8>    @4

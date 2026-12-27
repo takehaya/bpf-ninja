@@ -2988,6 +2988,7 @@ def quicL : List Layer := [P "eth", P "ipv4", P "udp", P "quic"]
 def quicW (w : Where) : Filter := { layers := quicL, cond := some w }
 def quicPred (ps : List Predicate) : Filter := { layers := [P "eth", P "ipv4", P "udp", .proto { name := "quic", preds := ps }] }
 def quicScidLen := fa ["quic", "scid", "len"]
+def quicDcidId := fa ["quic", "dcid", "id"]
 
 vector quicLongDport := {
   id := "quic-long-dport-443",
@@ -3035,6 +3036,29 @@ vector quicVersionAbsent := {
 vector quicDcidTrunc := {
   id := "quic-dcid-truncated", ast := { layers := quicL }, packet := quicPkt.take 54, expected := .reject,
   note := "a long header whose destination connection ID is cut short is not a QUIC layer" }
+vector quicDcidIdEq := {
+  id := "quic-dcid-id", ast := quicW (cmp quicDcidId .eq (k 0x0102030405060708)),
+  packet := quicPkt (quicLong (scid := [])), expected := .accept [],
+  note := "D-069: a destination connection ID of 8 bytes" }
+vector quicDcidIdBracket := {
+  id := "quic-dcid-id-bracket", ast := quicPred [.cmp (fp ["dcid", "id"]) .eq (.int 0x0102030405060709)],
+  packet := quicPkt, expected := .reject }
+vector quicDcidIdOtherLen := {
+  id := "quic-dcid-id-20-bytes", ast := quicW (cmp quicDcidId .eq (k 0x0909090909090909)),
+  packet := quicPkt (quicLong (dcid := List.replicate 20 9)), expected := .reject,
+  note := "D-069: a connection ID of another length is not exposed" }
+vector quicDcidIdOtherLenNot := {
+  id := "quic-dcid-absent-20-bytes", ast := quicW (.not (.fieldExists (fp ["quic", "dcid"]))),
+  packet := quicPkt (quicLong (dcid := List.replicate 20 9)), expected := .accept [] }
+vector quicDcidIdShort := {
+  id := "quic-dcid-absent-on-short", ast := quicW (.fieldExists (fp ["quic", "dcid"])),
+  packet := quicPkt quicShort, expected := .reject }
+vector quicDcidLongTrunc := {
+  id := "quic-dcid-20-bytes-truncated", ast := { layers := quicL },
+  packet := (quicPkt (quicLong (dcid := List.replicate 20 9))).take 60, expected := .reject }
+vector quicScidTrunc := {
+  id := "quic-scid-truncated", ast := { layers := quicL }, packet := quicPkt.take 60, expected := .accept [],
+  note := "D-069: the layer ends at the length of the source connection ID" }
 vector typQuicNotSelfVal := {
   id := "typ-quic-not-selfvalidating", ast := { layers := [P "eth", P "ipv4", P "quic"] },
   packet := quicPkt, expected := .illTyped "no dispatch constant for quic under ipv4" }
@@ -3045,7 +3069,9 @@ vector typQuicTerminal := {
 def quicVectors : List Vector := [
   quicLongDport, quicShortSport, quicPortMiss, quicDcidLen, quicScidBehindDcid, quicScidNoDcid,
   quicScidMiss, quicScidBracket, quicScidLongDcid, quicScidAbsent, quicScidAbsentNot,
-  quicScidLenAbsentNot, quicVersionAbsent, quicDcidTrunc, typQuicNotSelfVal, typQuicTerminal]
+  quicScidLenAbsentNot, quicVersionAbsent, quicDcidTrunc,
+  quicDcidIdEq, quicDcidIdBracket, quicDcidIdOtherLen, quicDcidIdOtherLenNot, quicDcidIdShort,
+  quicDcidLongTrunc, quicScidTrunc, typQuicNotSelfVal, typQuicTerminal]
 
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors

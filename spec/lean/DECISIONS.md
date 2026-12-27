@@ -584,9 +584,9 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 
 ## D-069: QUIC の vocab
 - 論点: QUIC の long header (RFC 8999) では、送信元 connection ID の長さが 0〜255 byte の宛先 connection ID の後ろにある。short header は長さを持たない。filter から何を読めるようにするか。
-- 決定: 先頭 1 byte を primary `quic_h` (`form`, `fixed`, `long_type`, `protected`) とし、`udp.dport == 443 || udp.sport == 443` で dispatch する。`form` が 1 なら aux `long` (`version`, `dcid_len`) を抽出し、宛先 connection ID を可変 tail として読み飛ばし、aux `scid` (`len`) を抽出する。
-- 帰結: 仕様は machine が抽出した位置の `scid` を読む。Go は walk の途中でその位置を stack slot に記録する (`quic-scid-len-behind-dcid`, `quic-scid-len-255-byte-dcid`)。QUIC v1 と v2 (RFC 9369) で packet type の番号が違うため、`long_type` は生の 2 bit とする。`fixed` bit は検査しない (RFC 9287) ので、`quic` は self-validating ではない。
-- 省いたもの: connection ID そのもの。8 byte のものだけなら `select(long.dcid_len)` の先の aux にできるが、それ以外の長さを読み飛ばすには loop の外で aux の field による `pkt.advance` が要り、codegen にはない。送信元 connection ID の欠けや途切れ (layer は長さの byte で終わる)、token、packet number、暗号化された部分も扱わない。
+- 決定: 先頭 1 byte を primary `quic_h` (`form`, `fixed`, `long_type`, `protected`) とし、`udp.dport == 443 || udp.sport == 443` で dispatch する。`form` が 1 なら aux `long` (`version`, `dcid_len`) を抽出する。宛先 connection ID は、8 byte なら aux `dcid` (`id`) として抽出し、ほかの長さなら読み飛ばす。続けて aux `scid` (`len`) を抽出する。
+- 帰結: 仕様は machine が抽出した位置の `scid` を読む。Go は walk の途中でその位置を stack slot に記録する (`quic-scid-len-behind-dcid`, `quic-scid-len-255-byte-dcid`)。`dcid.id` を読む atom は、ほかの長さでは false になる (`quic-dcid-id-20-bytes`)。`long_type` と `protected` は生の bit とする。QUIC v1 と v2 (RFC 9369) で packet type の番号が違い、Version Negotiation には type がなく、Version Negotiation と Retry には header protection がないためである。`fixed` bit は検査しない (RFC 9287) ので、`quic` は self-validating ではない。
+- 省いたもの: 送信元 connection ID。8 byte のものを抽出すると、その途中で切れたパケットが、それを読まない filter でも `quic` に一致しなくなる (`quic-scid-truncated`)。8 byte 以外の宛先 connection ID、token、packet number、暗号化された部分も扱わない。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/quic.p4`, vectors `quic-*`, `typ-quic-*`
 

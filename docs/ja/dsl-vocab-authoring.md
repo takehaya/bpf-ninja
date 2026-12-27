@@ -422,7 +422,7 @@ aux を読む filter は、パケットがその aux を持つかどうかを調
 
 gating の鍵は primary header のフィールドで、全鍵が同一 byte 内に収まり、どの経路でも aux が同じ offset にある必要があります。すべてのパケットが通る state の aux には検査が要りません。
 
-ほかの形の aux も読めます。`pkt.advance` や `@kunai_variable_tail` の後ろにある aux、入口から select を 2 回以上たどる aux、長さの違う経路が合流した先の aux、複数の state で extract する aux が当たります。この場合、filter は walk が extract した位置を stack slot に記録し、extract しなかったパケットでは aux がないものとして扱います。quic.p4 の `scid` はこの形で、長さがパケットごとに違う connection ID の後ろにあります。slot は stack の 8 byte の slot 36 個のうち 1 個を使い、確保するのは filter が aux を読むときだけです。
+ほかの形の aux も読めます。`pkt.advance` や `@kunai_variable_tail` の後ろにある aux、入口から select を 2 回以上たどる aux、長さの違う経路が合流した先の aux、複数の state で extract する aux が当たります。この場合、filter は walk が extract した位置を stack slot に記録し、extract しなかったパケットでは aux がないものとして扱います。quic.p4 の `scid` はこの形で、長さがパケットごとに違う connection ID の後ろにあります。slot は stack の 8 byte の slot 36 個のうち 1 個を使い、確保するのは filter が aux を読むときだけです。quic.p4 は同じ仕組みで `select(long.dcid_len)` を使い、8 byte の connection ID を `dcid` として見せ、ほかの長さは読み飛ばします。
 
 header stack も、可変長の読み飛ばしの後ろや、長さの違う経路が合流した先から始められます。それを読む filter は、先頭の要素の位置を slot 1 個に記録してそこから数え、要素数にも slot を 1 個使います。要素に `@kunai_variable_tail` がある場合と、loop が要素の間でほかの byte を消費する場合は、要素ごとに slot が要ります。定数の添字なら 1 個、`s[h.i]`、`any`、`all` では walk が push しうる要素の数だけ使います。
 

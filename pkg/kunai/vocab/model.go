@@ -316,15 +316,20 @@ func (p *ProtocolSpec) HasVariableLayout() bool {
 // block's pkt.advance template — or nil when no state declares
 // one. By convention each protocol declares at most one such
 // trailer; subsequent advances are reserved for option-walk style
-// uses and skipped here.
+// uses and skipped here. An advance by a field of an aux header is no
+// trailer of the primary.
 func (p *ProtocolSpec) PrimaryAdvanceSkip() *HeaderLength {
 	if p.ParseStateMachine == nil {
 		return nil
 	}
 	for _, st := range p.ParseStateMachine.States {
-		if len(st.Advances) > 0 {
-			return st.Advances[0].Skip
+		if len(st.Advances) == 0 {
+			continue
 		}
+		if adv := st.Advances[0]; p.ParseStateMachine.AuxLayouts[adv.Target] == nil {
+			return adv.Skip
+		}
+		return nil
 	}
 	return nil
 }

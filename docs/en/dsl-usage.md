@@ -80,7 +80,7 @@ Each layer is a lowercase protocol name defined in the vocabulary. The bundled v
 | `ospf` | Shared 14 B OSPF prefix (IP protocol 89) plus `v2` (10 B auth) / `v3` (2 B instance ID) aux headers. Rejects other versions | Match OSPFv2 or OSPFv3 with `ospf[version == V2, type == HELLO]` |
 | `dhcp` | First 44 B of DHCPv4 / BOOTP (UDP dport 67 / 68) through `chaddr_mac`. Excludes `sname`, `file`, and DHCP Option TLVs | Match replies and flags with `dhcp[op == BOOTREPLY]` or `where dhcp.flags & BROADCAST != 0` |
 | `bgp` | 19 B BGP-4 header (`marker`, `length`, `type` 1..5) plus `open` / `notif` aux headers over TCP 179 (stateless per-segment) | Match messages with `bgp[open.my_as == 65001]` or `bgp[notif.error_code == CEASE]` |
-| `quic` | First byte of a QUIC packet over UDP 443 (`form`, `fixed`, raw 2-bit `long_type`). Long headers add `quic.long` (`version`, `dcid_len`) and `quic.scid` (`len`), which lies behind the destination connection ID. The connection IDs and what follows them are not read | Match the first packets of QUIC v1 with `quic[form == LONG, long_type == 0, long.version == 1]`. The numbers of `long_type` depend on the version |
+| `quic` | First byte of a QUIC packet over UDP 443 (`form`, `fixed`, raw 2-bit `long_type`). Long headers add `quic.long` (`version`, `dcid_len`), `quic.dcid` (`id`, only when the destination connection ID is 8 bytes long) and `quic.scid` (`len`), which lies behind the destination connection ID. The source connection ID and what follows it are not read | Match the first packets of QUIC v1 with `quic[form == LONG, long_type == 0, long.version == 1]`. The numbers of `long_type` depend on the version |
 
 ### Quantifier
 
