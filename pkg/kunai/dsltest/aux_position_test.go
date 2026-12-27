@@ -286,6 +286,24 @@ func TestRecordedAuxInChains(t *testing.T) {
 	}
 }
 
+// TestStackBehindLiteralAdvance: a header stack's entries are counted from
+// where the first one lies, not from the end of the header before it.
+func TestStackBehindLiteralAdvance(t *testing.T) {
+	const src = auxPositionHeaders + `
+const bit<8> FOO_MAX_DEPTH = 3;
+parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
+    state start { pkt.extract(h); pkt.advance(16); transition more; }
+    state more { pkt.extract(s.next); transition select(s.last.pad) { 1: more; default: accept; } }
+}
+`
+	two := ethFoo(0, 0, 5, 1, 6, 1, 7, 0)
+	runSelectKeyFrames(t, "eth/foo where foo.s[1].k == 7", src, []selectKeyFrame{
+		{"second entry", two, true},
+		{"only one entry", ethFoo(0, 0, 5, 1, 6, 0, 7, 0), false},
+	})
+	runSelectKeyFrames(t, "eth/foo where any(foo.s.k == 5)", src, []selectKeyFrame{{"5 in the skipped bytes", two, false}})
+}
+
 // TestAuxPositionShapesRefused: the shapes the walk cannot place correctly
 // are refused with the state to change, never read at a wrong offset.
 func TestAuxPositionShapesRefused(t *testing.T) {
@@ -341,6 +359,16 @@ parser F(packet_in pkt, out foo_h h) {
     state check { transition select(pkt.lookahead<bit<8>>()) { 1: accept; default: reject; } }
 }
 `, []string{`state "check" only selects on a lookahead`}},
+		{"region with skipped faults behind an advance", "eth/foo where foo.n.v == 2", counterExtern + auxPositionHeaders + `
+header n_h { bit<8> kind; bit<8> v; }
+parser F(packet_in pkt, out foo_h h, out n_h n) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition skip; }
+    state skip { pkt.advance(((bit<32>)(h.a - 0)) << 3); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 5): opt; (false, _): reject; } }
+    state opt { pkt.extract(n); pc.decrement(2); transition walk; }
+}
+`, []string{`option region walked by state "walk" starts at no fixed offset`, "on_fault=fail"}},
 		{"advance by a field of a header extracted twice", "eth/foo", auxPositionTailHeaders + `
 parser F(packet_in pkt, out foo_h h) {
     state start { pkt.extract(h); transition select(h.b) { 1: again; default: skip; } }
