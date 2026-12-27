@@ -28,6 +28,7 @@ const (
 // program with the same tag. Its load time must precede this notification.
 type injectedLoad struct {
 	id                               uint32
+	seq                              uint64
 	rule, entry, name, tag, fallback string
 	loaded                           time.Duration
 	kind                             ebpf.ProgramType
@@ -59,6 +60,8 @@ func (o *counterOwner) remember(l injectedLoad) {
 	if o.remembered > maxRememberedHooks {
 		return
 	}
+	o.loadSeq++
+	l.seq = o.loadSeq
 	o.remembered += max(1, len(l.hooks))
 	if old, ok := o.loads[l.id]; ok {
 		o.remembered -= max(1, len(old.hooks))
@@ -265,23 +268,15 @@ func (o *counterOwner) add(req follow.StatRequest, r *counterRequest) (follow.St
 	if err != nil {
 		return follow.StatReply{}, err
 	}
-	points, err := o.addLoaded(work)
+	skipped, counted, err := o.addLoaded(work)
 	if err != nil {
 		return follow.StatReply{}, err
 	}
-	counted, skipped := false, false
-	for _, p := range points {
-		if p.state != statSkipped {
-			counted = true
-			continue
-		}
-		skipped = true
-		notes = append(notes, fmt.Sprintf("stat: %s point %d: %s", counterKey{p.funcName, p.load.rule}.label(), p.point, safeText(p.skipReason)))
-	}
+	notes = append(notes, skipped...)
 	if note := o.outcome(r, req.SkipExisting); note != "" {
 		notes = append(notes, note)
 	}
-	if skipped && !counted {
+	if len(skipped) > 0 && !counted {
 		return follow.StatReply{}, fmt.Errorf("%w\n%s", errNoneCounted, strings.Join(notes, "\n"))
 	}
 	return follow.StatReply{Diagnostic: noteLines(notes)}, nil
@@ -316,15 +311,19 @@ func (o *counterOwner) outcome(r *counterRequest, skip bool) string {
 // addLoaded attaches the counters that register or restore started. Loads can
 // attach in between. A program that is gone gets no point, and a counter
 // without any goes too.
-func (o *counterOwner) addLoaded(work []pastHook) ([]*ownedPoint, error) {
-	var points []*ownedPoint
+func (o *counterOwner) addLoaded(work []pastHook) (skipped []string, counted bool, err error) {
 	for _, w := range work {
 		p, err := o.addPoint(w)
 		if err != nil {
-			return nil, err
+			return skipped, counted, err
 		}
-		if p != nil {
-			points = append(points, p)
+		if p == nil {
+			continue
+		}
+		if p.state == statSkipped {
+			skipped = append(skipped, fmt.Sprintf("stat: %s point %d: %s", w.key.label(), p.point, safeText(p.skipReason)))
+		} else {
+			counted = true
 		}
 	}
 	o.mu.Lock()
@@ -332,7 +331,7 @@ func (o *counterOwner) addLoaded(work []pastHook) ([]*ownedPoint, error) {
 	o.counters = slices.DeleteFunc(o.counters, func(c *ownedCounter) bool {
 		return len(c.points) == 0 && c.overLimit == 0 && slices.ContainsFunc(work, func(w pastHook) bool { return w.key == c.counterKey })
 	})
-	return points, nil
+	return skipped, counted, nil
 }
 
 func (o *counterOwner) addPoint(w pastHook) (*ownedPoint, error) {

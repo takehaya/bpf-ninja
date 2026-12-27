@@ -42,7 +42,7 @@ func newFakeLoads(t *testing.T, o *counterOwner) *fakeLoads {
 		return nil, nil
 	}
 	findHook = func(injectedLoad, *ebpf.Program, string) (attach.Target, error) { return attach.Target{}, nil }
-	checkCounter = func(c *ownedCounter, w pastHook, _ *program.StatBudget) error {
+	checkCounter = func(c *ownedCounter, w pastHook, _ *program.InjectedStatCheck) error {
 		if _, err := openLoad(&w.l); err != nil {
 			return err
 		}
@@ -682,8 +682,7 @@ func TestStatReplaceUndelivered(t *testing.T) {
 	}
 }
 
-// A hook that is loaded while the client takes the counts is like any other
-// that was loaded before the add.
+// Only loads that arrived during delivery missed part of the new count.
 func TestStatReplaceLoadMeanwhile(t *testing.T) {
 	f, old, same := replaceSetup(t)
 	_, err := f.o.request(follow.StatRequest{Op: "add", Func: "rec_*", Stat: "calls", Replace: true, Final: func(follow.StatReply) error {
@@ -699,6 +698,10 @@ func TestStatReplaceLoadMeanwhile(t *testing.T) {
 		if c == nil || c == old || c.describe() != "calls" || len(c.points) != points {
 			t.Errorf("%s: %+v", rule, c)
 		}
+	}
+	r, err := f.o.request(follow.StatRequest{Op: "read", Func: "rec_pols"})
+	if err != nil || !strings.Contains(r.Diagnostic, "status=incomplete") || !strings.Contains(r.Diagnostic, "follow_gaps=2 ") {
+		t.Errorf("delivery gaps: %s %v", r.Diagnostic, err)
 	}
 	if len(f.o.stopped) != 0 || f.o.find(same.counterKey) != same {
 		t.Errorf("%+v", f.o)
@@ -902,6 +905,48 @@ func TestStatFallbackInventory(t *testing.T) {
 	check("x*") // The stopped counter has no row for this load.
 	f.load("a", "x2")
 	check("y") // Now x2 has a skipped row, but y still missed the load.
+}
+
+func TestStatReplaceChecksEachLoad(t *testing.T) {
+	for _, when := range []string{"before", "during", "new conflict"} {
+		t.Run(when, func(t *testing.T) {
+			f, old, _ := replaceSetup(t)
+			if when == "before" {
+				f.load("ingress", "rec_pols")
+			}
+			f.checking = func(_ *ownedCounter, l injectedLoad) error {
+				if l.id != 1 {
+					return errors.New("missing argument")
+				}
+				if f.last == 1 {
+					rule := "ingress"
+					if when == "new conflict" {
+						rule = "egress"
+					}
+					f.load(rule, "rec_pols")
+				}
+				return nil
+			}
+			got := f.run("add rec_pols calls --replace")
+			if !strings.HasPrefix(got, "error: nothing replaced") || !strings.Contains(got, "missing argument") ||
+				f.o.find(old.counterKey) != old || old.points[0].linkID == 0 {
+				t.Fatalf("old counter must keep counting: %s", got)
+			}
+		})
+	}
+}
+
+func TestStatRestoreReportsFailedAttach(t *testing.T) {
+	f, _, _ := replaceSetup(t)
+	f.attaching = func(*ownedCounter, injectedLoad) error { return errors.New("attach refused") }
+	lost := errors.New("client gone")
+	_, err := f.o.request(follow.StatRequest{Op: "add", Func: "rec_pols", Stat: "calls", Replace: true, Final: func(follow.StatReply) error {
+		f.load("egress", "rec_pols")
+		return lost
+	}})
+	if !errors.Is(err, lost) || !strings.Contains(err.Error(), "rec_pols@egress point 3: attach refused") {
+		t.Fatal(err)
+	}
 }
 
 func TestStatWaitingAdd(t *testing.T) {

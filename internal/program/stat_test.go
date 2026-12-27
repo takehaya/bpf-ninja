@@ -512,3 +512,30 @@ func TestStatIPv4Keys(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckInjectedStatLoads(t *testing.T) {
+	target := attach.Target{FuncName: "rec", HookType: ebpf.XDP, Generated: true, Params: []attach.FuncParamInfo{{Name: "site", Size: 4}}}
+	budget := new(StatBudget)
+	check := InjectedStatCheck{Stage: Stage{StatBudget: budget, InjectedStat: true, Expr: "eth",
+		Stats: []StatSpec{{}, {By: "arg:site", MaxEntries: 4}}}}
+	if err := check.Check(target, filter.TargetFilters{}, []uint32{1}); err != nil {
+		t.Fatal(err)
+	}
+	before := budget.Without(nil)
+	if err := check.Check(target, filter.TargetFilters{}, nil); err == nil || !strings.Contains(err.Error(), "no sites") {
+		t.Fatalf("missing sites: %v", err)
+	}
+	if err := check.Check(target, filter.TargetFilters{}, []uint32{2}); err != nil {
+		t.Fatal(err)
+	}
+	// Only the successful follower adds an ungrouped row. The grouped and
+	// auxiliary maps already include every slot.
+	row := new(StatBudget)
+	single := InjectedStatCheck{Stage: Stage{StatBudget: row, InjectedStat: true, Stats: []StatSpec{{}}}}
+	if err := single.Check(target, filter.TargetFilters{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if budget.mapBytes != before.mapBytes+row.mapBytes || budget.readBytes != before.readBytes+row.readBytes {
+		t.Fatalf("second load charged %d+%d bytes, want %d+%d", budget.mapBytes-before.mapBytes, budget.readBytes-before.readBytes, row.mapBytes, row.readBytes)
+	}
+}

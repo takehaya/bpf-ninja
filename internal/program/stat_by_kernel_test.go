@@ -509,7 +509,8 @@ func TestBpfInjectedStatRefund(t *testing.T) {
 	stage := Stage{Expr: "eth", InjectedStat: true, StatBudget: &budget, Stats: []StatSpec{{Columns: []string{"bytes"}}, {}}}
 	check := budget.Without(nil)
 	stage.StatBudget = check
-	if err := CheckInjectedStat(first, stage, filter.TargetFilters{}); err != nil {
+	planned := InjectedStatCheck{Stage: stage}
+	if err := planned.Check(first, filter.TargetFilters{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	stage.StatBudget = &budget
@@ -550,6 +551,12 @@ func TestBpfInjectedStatRefund(t *testing.T) {
 	slot, _, err := p.AttachInjectedStat(later, filter.TargetFilters{}, nil)
 	if err != nil || budget.mapBytes <= maps || rows() <= before {
 		t.Fatalf("slot %d: %v, %d bytes", slot, err, budget.mapBytes)
+	}
+	if err := planned.Check(later, filter.TargetFilters{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if check.mapBytes != budget.mapBytes || check.readBytes != budget.readBytes {
+		t.Errorf("checked for %d+%d bytes with follower, used %d+%d", check.mapBytes, check.readBytes, budget.mapBytes, budget.readBytes)
 	}
 	runTCP(t, later.Program, 0, 1, 80)
 	if s, err := p.ReadStat(slot); err != nil || sumCPUs(s[0].Calls) != 1 || sumCPUs(s[1].Calls) != 1 {

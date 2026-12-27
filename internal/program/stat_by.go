@@ -274,31 +274,39 @@ func (run *statRun) abandon(slot int, maps, reads uint64) {
 	run.keepBudget(maps, reads)
 }
 
-// Copy the keys known at the last reading. In particular, do not walk a
-// potentially large set while the loader is waiting for the observer.
-func (run *statRun) initFollower(slot, source int, t attach.Target, sites []uint32) ([]int, error) {
+// Resolve the keys and charge each new sparse row before touching any maps.
+func (run *statRun) prepareFollower(slot int, t attach.Target, sites []uint32) error {
 	for _, st := range run.tables {
+		if st.sparse != nil {
+			if _, _, err := run.reserve(st.sparse); err != nil {
+				return err
+			}
+		}
 		g := st.group
 		if g == nil || g.args == nil {
 			continue
 		}
 		p, err := g.resolveArg(t, strings.TrimPrefix(g.by, "arg:"))
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrStatKeyUnresolved, err)
+			return fmt.Errorf("%w: %w", ErrStatKeyUnresolved, err)
 		}
 		if g.by == "arg:site" && len(sites) == 0 {
-			return nil, fmt.Errorf("%w: by arg:site: no sites for prog %d func %s", ErrStatKeyUnresolved, t.ProgID, t.FuncName)
+			return fmt.Errorf("%w: by arg:site: no sites for prog %d func %s", ErrStatKeyUnresolved, t.ProgID, t.FuncName)
 		}
 		g.args[slot] = p
+	}
+	return nil
+}
+
+// Copy the keys known at the last reading. In particular, do not walk a
+// potentially large set while the loader is waiting for the observer.
+func (run *statRun) initFollower(slot, source int, t attach.Target, sites []uint32) ([]int, error) {
+	if err := run.prepareFollower(slot, t, sites); err != nil {
+		return nil, err
 	}
 	var limited []int
 	for i, st := range run.tables {
 		if st.group == nil {
-			if st.sparse != nil {
-				if _, _, err := run.reserve(st.sparse); err != nil {
-					return nil, err
-				}
-			}
 			if err := st.initSlot(slot); err != nil {
 				return nil, err
 			}

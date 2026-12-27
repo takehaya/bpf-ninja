@@ -107,6 +107,7 @@ type counterOwner struct {
 	stopping    atomic.Bool
 	mu          sync.Mutex
 	loads       map[uint32]injectedLoad
+	loadSeq     uint64         // order in which loads reached the request list under mu
 	remembered  int            // hook identities kept for stat add
 	unknown     []injectedLoad // no usable ID, including earlier fallback loads
 	counters    []*ownedCounter
@@ -358,7 +359,7 @@ func (c *ownedCounter) resolve(l injectedLoad, prog *ebpf.Program, name string) 
 }
 
 // check finds out without a kernel object whether c could count a loaded hook.
-func (c *ownedCounter) check(w pastHook, budget *program.StatBudget) error {
+func (c *ownedCounter) check(w pastHook, check *program.InjectedStatCheck) error {
 	prog, err := openLoad(&w.l)
 	if err != nil {
 		return err
@@ -368,7 +369,7 @@ func (c *ownedCounter) check(w pastHook, budget *program.StatBudget) error {
 	if err != nil {
 		return err
 	}
-	return program.CheckInjectedStat(t, c.stage(w.l.hooks[w.key.name], budget), tf)
+	return check.Check(t, tf, w.l.hooks[w.key.name])
 }
 
 func (c *ownedCounter) stage(sites []uint32, budget *program.StatBudget) program.Stage {

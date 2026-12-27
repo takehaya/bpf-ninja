@@ -19,20 +19,17 @@ import (
 // place of r. A hook that r matches then starts under the outcome, not under
 // a request that is about to go.
 func (o *counterOwner) replace(req follow.StatRequest, r *counterRequest) ([]pastHook, []string, error) {
-	if err := o.checkReplace(r); err != nil {
+	o.mu.Lock()
+	ended, err := o.checkReplace(r, req.Done)
+	if err != nil {
+		o.mu.Unlock()
 		return nil, nil, err
 	}
-	o.mu.Lock()
-	ended := o.conflicts(r)
 	if len(ended) == 0 {
 		defer o.mu.Unlock()
 		return o.register(r, false)
 	}
-	// A load can have changed the numbers since the check.
-	if _, _, err := o.plan(r, false, ended); err != nil {
-		o.mu.Unlock()
-		return nil, nil, err
-	}
+	cutoff := o.loadSeq
 	notes := o.effects(r)
 	before := o.requests
 	o.requests = before.with(&counterRequest{selector: r.selector})
@@ -40,7 +37,7 @@ func (o *counterOwner) replace(req follow.StatRequest, r *counterRequest) ([]pas
 	o.mu.Unlock()
 
 	failed := "nothing added"
-	err := o.conclude(req, v)
+	err = o.conclude(req, v)
 	if err == nil {
 		failed = "the counters were deleted, but nothing added"
 		if err := o.free(v); err != nil {
@@ -52,6 +49,9 @@ func (o *counterOwner) replace(req follow.StatRequest, r *counterRequest) ([]pas
 		work, _, err = o.register(r, false)
 		o.mu.Unlock()
 		if err == nil {
+			for i := range work {
+				work[i].late = work[i].l.seq > cutoff
+			}
 			return work, notes, nil
 		}
 	}
@@ -82,54 +82,63 @@ func (o *counterOwner) restore(before requestList, ended []*ownedCounter) error 
 		}
 	}
 	o.mu.Unlock()
-	_, err := o.addLoaded(work)
+	skipped, _, err := o.addLoaded(work)
+	if len(skipped) > 0 {
+		return errors.Join(err, errors.New(strings.Join(skipped, "\n")))
+	}
 	return err
 }
 
-// checkReplace refuses a replacement that would leave a counted hook without
-// a counter, as far as that is known before the old one stops: the limits,
-// the arguments, the filter and the memory. The verifier has its say later.
-func (o *counterOwner) checkReplace(r *counterRequest) error {
-	o.mu.Lock()
-	ended := o.conflicts(r)
-	_, work, err := o.plan(r, false, ended)
-	counting := map[counterKey]bool{}
-	var probes []*program.Probe
-	for _, c := range ended {
-		counting[c.counterKey] = slices.ContainsFunc(c.points, func(p *ownedPoint) bool { return p.linkID != 0 })
-		probes = slices.AppendSeq(probes, maps.Values(c.probes))
+// checkReplace runs with mu held, dropping it for the expensive checks.
+// A load can start another conflicting counter, add a slot to one already
+// checked or consume some of the shared budget. In each case check again
+// before stopping anything.
+func (o *counterOwner) checkReplace(r *counterRequest, done <-chan struct{}) ([]*ownedCounter, error) {
+	for {
+		ended := o.conflicts(r)
+		if len(ended) == 0 {
+			return nil, nil
+		}
+		_, work, err := o.plan(r, false, ended)
+		if err != nil {
+			return nil, err
+		}
+		var probes []*program.Probe
+		for _, c := range ended {
+			probes = slices.AppendSeq(probes, maps.Values(c.probes))
+		}
+		budget := o.budget.Without(probes)
+		seq := o.loadSeq
+		o.mu.Unlock()
+		err = checkLoads(r.def, work, budget)
+		o.mu.Lock()
+		select {
+		case <-done:
+			return nil, errors.New("stat client disconnected")
+		default:
+		}
+		if seq == o.loadSeq {
+			return ended, err
+		}
 	}
-	o.mu.Unlock()
-	if err != nil || len(ended) == 0 {
-		return err
-	}
+}
+
+// Even a load that disappears with the old links can pass the check. Each
+// other load must pass independently before any counter gives up its links.
+func checkLoads(def *ownedCounter, work []pastHook, budget *program.StatBudget) error {
 	type table struct {
 		counterKey
 		kind ebpf.ProgramType
 	}
-	budget := o.budget.Without(probes)
-	fits := map[table]bool{}
-	reasons := map[counterKey]string{}
+	checks := map[table]*program.InjectedStatCheck{}
 	for _, w := range work {
 		k := table{w.key, w.l.kind}
-		if fits[k] {
-			continue // later loads share the tables
+		if checks[k] == nil {
+			checks[k] = &program.InjectedStatCheck{Stage: def.stage(nil, budget)}
 		}
-		switch err := checkCounter(r.def, w, budget); {
-		case err == nil:
-			fits[k], counting[w.key] = true, false
-		case !errors.Is(err, errLoadGone):
-			reasons[w.key] = err.Error()
+		if err := checkCounter(def, w, checks[k]); err != nil && !errors.Is(err, errLoadGone) {
+			return fmt.Errorf("nothing replaced: %s cannot count \"%s\": %s", w.key.label(), def.describe(), safeText(err.Error()))
 		}
-	}
-	var lost []string
-	for _, c := range ended {
-		if reason := reasons[c.counterKey]; counting[c.counterKey] && reason != "" {
-			lost = append(lost, fmt.Sprintf("%s cannot count \"%s\": %s", c.label(), r.def.describe(), safeText(reason)))
-		}
-	}
-	if len(lost) > 0 {
-		return fmt.Errorf("nothing replaced: %s", strings.Join(lost, "\n"))
 	}
 	return nil
 }

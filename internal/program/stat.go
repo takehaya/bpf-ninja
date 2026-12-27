@@ -171,20 +171,48 @@ func LoadStat(targets []attach.Target, stage Stage, filters []filter.TargetFilte
 	return probe, nil
 }
 
-// CheckInjectedStat reports what would stop LoadStat before it creates the
-// first map: the filter, the columns, the key and the memory. It reserves the
-// memory in the stage's budget, so pass a copy of the shared one.
-func CheckInjectedStat(t attach.Target, stage Stage, tf filter.TargetFilters) error {
+// InjectedStatCheck models one probe during replacement, without creating
+// kernel objects. Give all probes a copy of the same supervisor budget.
+type InjectedStatCheck struct {
+	Stage Stage
+	plan  *attachPlan
+}
+
+// Check validates one load. The first pays for the shared maps. Later loads
+// resolve their own keys and reserve one row per sparse table.
+func (c *InjectedStatCheck) Check(t attach.Target, tf filter.TargetFilters, sites []uint32) error {
+	if c.plan != nil {
+		if err := c.plan.checkFollowerHook(t); err != nil {
+			return err
+		}
+		run := c.plan.stat
+		if run.next >= run.limit {
+			return ErrStatSlotsUsed
+		}
+		maps, reads := run.mapBytes, run.readBytes
+		if err := run.prepareFollower(run.next, t, sites); err != nil {
+			run.keepBudget(maps, reads)
+			return err
+		}
+		run.next++
+		return nil
+	}
+	stage := c.Stage
+	stage.StatSites = [][]uint32{sites}
 	targets, filters := []attach.Target{t}, []filter.TargetFilters{tf}
 	probe, needsScratch, err := planStat(targets, stage, filters, true, nil)
 	if err != nil {
 		return err
 	}
 	probe.plan.checkOnly = true
-	if err = probe.createStatMaps(targets, filters, true, needsScratch); err != nil && probe.plan.stat != nil {
-		probe.plan.stat.keepBudget(0, 0)
+	if err = probe.createStatMaps(targets, filters, true, needsScratch); err != nil {
+		if probe.plan.stat != nil {
+			probe.plan.stat.keepBudget(0, 0)
+		}
+		return err
 	}
-	return err
+	c.plan = probe.plan
+	return nil
 }
 
 func planStat(targets []attach.Target, stage Stage, filters []filter.TargetFilters, useDSL bool, sets []*setmap.Set) (*Probe, bool, error) {
