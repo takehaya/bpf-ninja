@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.36.1](https://github.com/takehaya/bpf-ninja/compare/v0.36.0...v0.36.1) (2026-12-27)
+
+
+### 🐛 Bug Fixes
+
+* preserve stat diagnostics when writing streamed counts fails ([62b4b6e](https://github.com/takehaya/bpf-ninja/commit/62b4b6e321da97ffea3bc56820ccd680bb0f4306))
+* report inject-run counters that never attached on shutdown ([d1cce7a](https://github.com/takehaya/bpf-ninja/commit/d1cce7a6ac51c277a3414e29d7f5e9f1dfc6988e))
+* **stat:** explain flag conflicts, missing targets and interrupted snapshots ([d3f295a](https://github.com/takehaya/bpf-ninja/commit/d3f295a6ec402d598b15cc77f0eb2f9f68390e3a))
+* **stat:** report counters that never attached and clarify error messages ([7348d87](https://github.com/takehaya/bpf-ninja/commit/7348d87e5a686ee5cd7de7767ad8ea1e9fc18f19))
+* **stat:** suggest a valid filter for unresolved packet fields ([01ac7c8](https://github.com/takehaya/bpf-ninja/commit/01ac7c8f5be6c3835b812cf6d371c64bdc62e4ac))
+
+
+### 📝 Documentation
+
+* add 0.36.1 to the release history ([b58e734](https://github.com/takehaya/bpf-ninja/commit/b58e734d78f48486121a4b1aaef5112590f08a26))
+* add 0.36.1 to the release history ([e48923c](https://github.com/takehaya/bpf-ninja/commit/e48923cabbe75799cf11e010bcab5466334f47b2))
+* add a release history for users ([a3b81fe](https://github.com/takehaya/bpf-ninja/commit/a3b81fe6375745043a2313a1786188a20bcc47cb))
+* add a release history for users ([6781524](https://github.com/takehaya/bpf-ninja/commit/6781524c8da5837b03be22b8194a812b81a69e7e))
+* **stat:** explain row limits, status output and reattaching shared versions ([4c4ff3c](https://github.com/takehaya/bpf-ninja/commit/4c4ff3c579cc9fb7dad6a087be9999c7d2f477b1))
+
 ## [0.36.0](https://github.com/takehaya/bpf-ninja/compare/v0.35.0...v0.36.0) (2026-12-27)
 
 
