@@ -11,9 +11,6 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/google/gopacket/layers"
-	"github.com/google/gopacket/pcapgo"
 )
 
 // Hook shards have a fixed, identical interface table. Preserve complete EPBs,
@@ -25,62 +22,35 @@ const (
 	hookEPBHeaderSize     = 28
 )
 
-func detectHookLayout(paths []string) ([]string, layers.LinkType, error) {
-	var linkType layers.LinkType
-	var hooks []string
-	var legacy bool
-	for _, path := range paths {
-		names, lt, err := readHookLayout(path)
-		if errors.Is(err, os.ErrNotExist) {
+// detectHookLayout takes the hook table from the first shard when the
+// caller supplied none. checkHookHeader checks every table against it.
+func (in *mergeInputs) detectHookLayout(cfg *Config) error {
+	for i, r := range in.shards {
+		first, err := r.Interface(0)
+		if err != nil {
+			return err
+		}
+		hook := strings.HasPrefix(first.Description, hookDescriptionPrefix)
+		if i > 0 && hook != (len(cfg.Hooks) > 0) {
+			return fmt.Errorf("cannot merge legacy and hook capture shards (%s)", in.files[i].Name())
+		}
+		if !hook || i > 0 {
 			continue
 		}
-		if err != nil {
-			return nil, 0, fmt.Errorf("reading shard %s layout: %w", path, err)
+		// NgReader reads the remaining interfaces on the first packet.
+		if _, _, err := r.ReadPacketData(); err != nil && !errors.Is(err, io.EOF) {
+			return err
 		}
-		if len(names) == 0 {
-			legacy = true
-		} else if len(hooks) == 0 {
-			hooks, linkType = names, lt
+		cfg.LinkType = first.LinkType
+		for j := range r.NInterfaces() {
+			intf, err := r.Interface(j)
+			if err != nil {
+				return err
+			}
+			cfg.Hooks = append(cfg.Hooks, intf.Name)
 		}
-		if legacy && len(hooks) > 0 {
-			return nil, 0, fmt.Errorf("cannot merge legacy and hook capture shards (%s)", path)
-		}
 	}
-	return hooks, linkType, nil
-}
-
-func readHookLayout(path string) ([]string, layers.LinkType, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = f.Close() }()
-	if err := validatePcapBlocks(f); err != nil {
-		return nil, 0, err
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, 0, err
-	}
-	r, err := pcapgo.NewNgReader(f, pcapgo.DefaultNgReaderOptions)
-	if err != nil {
-		return nil, 0, err
-	}
-	first, err := r.Interface(0)
-	if err != nil || !strings.HasPrefix(first.Description, hookDescriptionPrefix) {
-		return nil, 0, nil
-	}
-	if _, _, err := r.ReadPacketData(); err != nil && !errors.Is(err, io.EOF) {
-		return nil, 0, err
-	}
-	names := make([]string, r.NInterfaces())
-	for i := range names {
-		intf, err := r.Interface(i)
-		if err != nil {
-			return nil, 0, err
-		}
-		names[i] = intf.Name
-	}
-	return names, first.LinkType, nil
+	return nil
 }
 
 // readHookBlock bounds allocation to one MiB, including headers and options. A malformed/truncated shard remains available on failure.
@@ -107,39 +77,54 @@ func readHookBlock(r io.Reader) ([]byte, error) {
 	return b, nil
 }
 
-func mergeHookFiles(paths []string, outPath string, cfg Config) (err error) {
+// checkHookHeader reads the section header and the interface table of a hook
+// shard. The table has to be the one in want, the header of the merged file.
+// The section comments can differ: a merge of two runs has none.
+func checkHookHeader(r io.Reader, want []byte) (string, error) {
+	section, err := readHookBlock(r)
+	if err != nil {
+		return "", fmt.Errorf("header: %w", err)
+	}
+	if len(section) < 28 || binary.LittleEndian.Uint32(section) != blkSHB {
+		return "", errors.New("invalid hook section header")
+	}
+	table := want[binary.LittleEndian.Uint32(want[4:]):]
+	got := make([]byte, len(table))
+	if _, err := io.ReadFull(r, got); err != nil {
+		return "", fmt.Errorf("header: %w", err)
+	}
+	if !bytes.Equal(section[8:24], want[8:24]) || !bytes.Equal(got, table) {
+		return "", errors.New("interface table differs")
+	}
+	var comment string
+	err = validatePcapOptions(section[24:len(section)-4], binary.LittleEndian, func(code uint16, value []byte) error {
+		if code == epbOptComment {
+			comment = string(value)
+		}
+		return nil
+	})
+	return comment, err
+}
+
+func mergeHookFiles(files []*os.File, outPath string, cfg Config) (err error) {
 	var header bytes.Buffer
 	w := &Writer{cfg: cfg}
 	if err := w.initHooks(&header); err != nil {
 		return err
 	}
-	var files []*os.File
+	table := header.Bytes()[binary.LittleEndian.Uint32(header.Bytes()[4:]):]
 	var readers []*bufio.Reader
-	var readerPaths []string
-	defer func() {
-		for _, f := range files {
-			err = errors.Join(err, f.Close())
-		}
-	}()
-	for _, path := range paths {
-		f, err := os.Open(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+	for i, f := range files {
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		files = append(files, f)
 		r := bufio.NewReaderSize(f, 64<<10)
-		got := make([]byte, header.Len())
-		if _, err := io.ReadFull(r, got); err != nil {
-			return fmt.Errorf("hook shard %s header: %w", path, err)
+		comment, err := checkHookHeader(r, header.Bytes())
+		if err != nil {
+			return fmt.Errorf("hook shard %s %w", f.Name(), err)
 		}
-		if !bytes.Equal(got, header.Bytes()) {
-			return fmt.Errorf("hook shard %s interface table differs", path)
-		}
+		cfg.SessionComment = commonSession(cfg.SessionComment, comment, i == 0)
 		readers = append(readers, r)
-		readerPaths = append(readerPaths, path)
 	}
 	out, err := os.Create(outPath + ".merging")
 	if err != nil {
@@ -155,7 +140,10 @@ func mergeHookFiles(paths []string, outPath string, cfg Config) (err error) {
 		}
 	}()
 	dest := bufio.NewWriterSize(out, fileBufSize)
-	if _, err := dest.Write(header.Bytes()); err != nil {
+	if err := (&FastNgWriter{w: dest}).writeSHB(cfg.SessionComment); err != nil {
+		return err
+	}
+	if _, err := dest.Write(table); err != nil {
 		return err
 	}
 	// runIDs latches on the first EPB whether these shards carry epb_packetid;
@@ -192,7 +180,7 @@ func mergeHookFiles(paths []string, outPath string, cfg Config) (err error) {
 		if err == nil {
 			heap.Push(h, it)
 		} else if !errors.Is(err, io.EOF) {
-			return fmt.Errorf("reading hook shard %s: %w", readerPaths[i], err)
+			return fmt.Errorf("reading hook shard %s: %w", files[i].Name(), err)
 		}
 	}
 	for h.Len() > 0 {
@@ -204,7 +192,7 @@ func mergeHookFiles(paths []string, outPath string, cfg Config) (err error) {
 		if err == nil {
 			heap.Push(h, n)
 		} else if !errors.Is(err, io.EOF) {
-			return fmt.Errorf("reading hook shard %s: %w", readerPaths[it.idx], err)
+			return fmt.Errorf("reading hook shard %s: %w", files[it.idx].Name(), err)
 		}
 	}
 	if err := dest.Flush(); err != nil {

@@ -103,7 +103,7 @@ func runConvert(ctx context.Context, cmd *cli.Command) error {
 	// Raw dumps carry no hook identity in their header today, so the
 	// offline convert always renders Ethernet framing (all raw-dump
 	// capable hooks are L2 hooks).
-	fastW, err := output.NewFastNgWriter(bw, layers.LinkTypeEthernet)
+	fastW, err := output.NewFastNgWriter(bw, layers.LinkTypeEthernet, "")
 	if err != nil {
 		return fmt.Errorf("creating pcap-ng writer: %w", err)
 	}

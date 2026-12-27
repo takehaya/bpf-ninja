@@ -148,6 +148,7 @@ tracing の命令列は次のレジスタの規約を共有します。
 | `codegen.KunaiStackTop` | -56 | これより下は、式の実行中に kunai が使います。 |
 | `recordValidSlot` | -64 | entry の record block の valid bit を集めます。 |
 | `gatedOrigLenStash` | -72 | gated capture の入口で `orig_len` を退避します。 |
+| `identSlots` | -96 から -80 | `--record-ident` のとき、ident block の 2 語を、予約した領域に書くまで持ちます。 |
 | `setKeyBase` | -120 | 引数から作る set の key を置きます。 |
 | `argMemberTmp` | -128 | pointer 引数の読み出しに使う一時領域です。 |
 
@@ -371,7 +372,7 @@ epilogue は次の順で動きます。
 1. `bpf_ktime_get_ns` で時刻を取得し、stack に退避します。XDP native では、`--rx-hwts` で `HWTimestampKfuncID` が解決済みなら `bpf_xdp_metadata_rx_timestamp` を先に呼び、0 以外が返ったときだけ `bpf_ktime_get_ns` に進みます。
 2. `bpf_get_smp_processor_id` で CPU 番号を取得し、`emitShardedRBReserve` がその番号で outer map から inner の ring を lookup します。
 3. `emitWakeFlag` が submit に渡すフラグを決めます。
-4. `bpf_ringbuf_reserve` で固定長の領域を予約します。長さは `metadataSize`、record block の大きさ、`maxCapLen` の和です。
+4. `bpf_ringbuf_reserve` で固定長の領域を予約します。長さは `metadataSize`、`identSize()`、record block の大きさ、`maxCapLen` の和です。`--record-ident` を指定すると ident block の分だけ 16 バイト増えます。
 5. `--record` の capture では `emitRecordBlock` が record block を書きます。
 6. metadata の各 field を書きます。
 7. パケットを `min(R9, maxCapLen)` byte だけ領域にコピーします。tracing は `bpf_probe_read_kernel` を、XDP native は `bpf_xdp_load_bytes` を使います。
@@ -407,7 +408,7 @@ ring に書く 1 件の record を `RawSample` と呼びます。
 定義は [capture.go](../../internal/capture/capture.go) にあり、`ParseRawSample` が `capture.Packet` に変換します。
 
 ```
-RawSample = [ metadata 32 byte ] [ record block ] [ packet (caplen byte) ] [ 使わない残り ]
+RawSample = [ metadata 32 byte ] [ ident block 16 byte ] [ record block ] [ packet (caplen byte) ] [ 使わない残り ]
 ```
 
 metadata の field は次のとおりです。
@@ -417,7 +418,7 @@ metadata の field は次のとおりです。
 |:------:|:----:|:------|:-----|
 | 0 | 8 | `kernel_ts_ns` | `bpf_ktime_get_ns` の値です。gated capture の入口の record では、hold に保存した入口の時刻です。 |
 | 8 | 4 | `action` | fexit では target の戻り値です。単独の fentry は 0、XDP native は `XDP_PASS` の 2 を書きます。 |
-| 12 | 1 | `mode` | 下位 7 bit は 0 が入口、1 が出口、2 が XDP native です。`ModeRecordFlag` の `0x80` は record block が続くことを表します。 |
+| 12 | 1 | `mode` | 下位 6 bit は 0 が入口、1 が出口、2 が XDP native です。`ModeRecordFlag` の `0x80` は record block が、`ModeIdentFlag` の `0x40` は ident block が続くことを表します。 |
 | 13 | 1 | `site_id` | `--record` の capture で target ごとに振る 1 から 255 の番号です。それ以外では 0 です。 |
 | 14 | 2 | `caplen` | 続くパケットの有効な byte 数です。 |
 | 16 | 4 | `tag` | 一致した set の tag です。一致した set がなければ 0 です。 |
@@ -425,9 +426,25 @@ metadata の field は次のとおりです。
 | 28 | 4 | `orig_len` | snaplen で切る前のパケットの長さです。 |
 
 - `capture.MetadataSize` と `internal/program` の `metadataSize` は同じ 32 です。`TestMetadataSizeMatchesCapture` がこの一致を検査します。
-- 予約した領域のうち、producer が書くのは metadata、record block、`caplen` byte のパケットだけです。`ParseRawSample` は `caplen` の範囲だけを `Packet.Data` にします。
+- 予約した領域のうち、producer が書くのは metadata、ident block、record block、`caplen` byte のパケットだけです。`ParseRawSample` は `caplen` の範囲だけを `Packet.Data` にします。
 - `ParseRawSample` は、長さが足りない record と `mode` が 2 を超える record を error にします。reader はこれを `Malformed` に数えます。
 - gated capture では、入口の record は出口の判定のあとに書かれるので、`action` に最終の戻り値を持ちます。
+
+### ident block にパケットの識別子を書く
+
+`--record-ident` を付けると、すべての record が ident block を持ちます。
+ident block は 64 bit の 2 語で、パケットの buffer を識別するカーネルのアドレスです。
+[ident.go](../../internal/program/ident.go) が書きます。
+
+| `Hook.IdentNames` | 1 語目 | 2 語目 |
+|---|---|---|
+| `data_hard_start`（xdp） | `xdp_buff->data_hard_start` | 0 |
+| `skb`、`head`（`sk_buff` の hook） | `sk_buff` のアドレス | `skb->head`。読めなければ 0 |
+
+- `emitIdentStash` は、フィルタのあと、予約の前に、2 語を `identSlots` へ読み出します。`emitIdentCopy` がそれを record に書きます。gated capture の入口では hold に書きます。
+- writer は各 EPB の `opt_comment` に、`data_hard_start=0x...` または `skb=0x... head=0x...` として書きます。
+- `IdentNames` が nil の hook は、この flag を拒否します。flow-dissector、sock-ops、sk-msg などです。
+- flag を付けなければ、この命令はどのプログラムにも入らず、record にも block は付きません。
 
 ### record block に判断材料を書く
 
@@ -479,7 +496,7 @@ target の index に 1 を足した値で、`checkCaptureShape` が target を 2
 
 user space では次の順で処理します。
 
-1. `ParseRawSample` が `ModeRecordFlag` を見て、metadata の直後の u16 から block の長さを読みます。block は `Packet.Record` に入り、パケットはそのあとから始まります。
+1. `ModeIdentFlag` が立っていれば、`ParseRawSample` は metadata の直後の 16 バイトを `Packet.Ident` に読み込みます。`ModeRecordFlag` が立っていれば、次の u16 が `Packet.Record` に入る block の長さを表します。パケットはそのあとから始まります。
 2. `recordOutput` が出力を hook layout に切り替え、target ごとに 1 つの interface を作ります。
 3. `Writer.recordComment` が `SiteID` で layout を選び、`Layout.AppendComment` が block を `NAME=VALUE` の並びに変換します。
 4. `FastNgWriter.WriteHookPacket` が、その文字列を EPB の `opt_comment` として書きます。
@@ -506,7 +523,10 @@ hold を消費するプログラムがないうちに fentry が hold を書か�
 hold は `ninja_gated_hold` という `PerCPUArray` です。
 entry は `holdSlots` 個です。`holdSlots` は定数 `maxHoldSlots` (10) で初期化する変数で、テストから上限を下げられます。
 index は、その CPU で入れ子になった呼び出しの深さです。
-value の大きさは header の `holdHdr` に入口の capture 長を足した値で、`--emit exit` では header だけになります。
+
+各 slot の先頭には `holdHdr`（232 バイト）があり、`--record-ident` を指定すると、その直後に 16 バイトの ident block が続きます。
+`holdBytes()` はこの合計を返します。
+`--emit exit` 以外では、そのあとに入口のパケットを保存します。
 
 slot の主な field は次のとおりです。
 
@@ -549,7 +569,8 @@ fexit の `buildGatedExitInsns` は次の順で動きます。
 8. `--emit` に従って record を書きます。`captureFromHold` が hold から `mode` 0 の入口の record を書き、`captureWithRingbuf` が `mode` 1 の出口の record を書きます。
 
 identity は `Hook.Identity` が読む値で、同じ呼び出しの入口と出口で変わりません。
-kernel の中の照合だけに使い、record には書きません。
+既定では kernel 内の照合にだけ使います。
+`--record-ident` を指定すると、ident block の 1 語目にも書き込みます。
 
 入口の record と出口の record は、同じ `packet_id` と同じ `action` を持ち、同じ shard に入口、出口の順で入ります。
 `--emit` は `ParseEmit` が `EmitBoth`、`EmitEntry`、`EmitExit` に変換します。
@@ -638,6 +659,8 @@ reader の CPU は `readerCPUs` と `planReaderCPUs` が決めます。
 `WallOffsetNs` は、package の初期化で 1 回測った wall clock と `CLOCK_MONOTONIC` の差です。
 `--legacy-timestamp` では、reader が record を読んだ時点の `time.Now()` で置き換えます。
 `--rx-hwts` で kfunc を解決できたときは、`WallOffsetNs` を 0 にします。
+そのため、`clock=rx-hwts` のファイルには、NIC の受信時刻と、受信時刻が取れなかったパケットの `bpf_ktime_get_ns` の値が混在することがあります。
+どちらの時刻を使ったかはパケットごとには記録しません。
 
 `ParseRawSample` が返す `Packet.Data` と `Packet.Record` は、読み出し元の buffer を指しています。
 この buffer は次の読み出しで上書きされます。
@@ -681,16 +704,19 @@ layout は 4 つあります。
 
 | layout | `Config` の条件 | interface | EPB の option | 初期化 |
 |---|---|---|---|---|
-| plain | どれにも当たらない | 1 つ | なし | `NewFastNgWriter` または `pcapgo.NewNgWriter` |
-| verdict ごと | `IsFexit` | `Actions` の verdict ごとに 1 つ | なし | `initExitMode` |
-| multi-point | `MultiPoint` | verdict ごとの interface と `<HookName>:entry` | `epb_packetid` | `initMultiPoint` |
+| plain | どれにも当たらない | 1 つ | なし (`--record-ident` では `opt_comment`) | `NewFastNgWriter` または `pcapgo.NewNgWriter` |
+| verdict ごと | `IsFexit` | `Actions` の verdict ごとに 1 つ | なし (`--record-ident` では `opt_comment`) | `initExitMode`。EPB に option が付きうるときは `initVerdicts` |
+| multi-point | `MultiPoint` | verdict ごとの interface と `<HookName>:entry` | `epb_packetid` (`--record-ident` では `opt_comment` も) | `initVerdicts` |
 | hook | `Hooks` が空でない | site ごとに 1 つ | `opt_comment` | `initHooks` |
 
 既定の writer は layout によって変わります。
 
 - plain は `FastNgWriter` を使います。環境変数 `BPF_NINJA_FAST_PCAPNG=0` を設定すると、gopacket の `pcapgo.NgWriter` を使います。
-- verdict ごとの layout は、常に `pcapgo.NgWriter` を使います。
-- multi-point と hook は、常に `FastNgWriter` を使います。EPB の option を書けるのがこの writer だけだからです。
+- verdict ごとの layout は、`pcapgo.NgWriter` を使います。
+- multi-point と hook は、常に `FastNgWriter` を使います。EPB の option を書けるのがこの writer だけだからです。残りの 2 つも、`--record-ident` のときと合算のときは、同じ理由で `FastNgWriter` を使います。
+
+どの layout でも、`Config.SessionComment` を section header のコメントに書きます。
+`observerRun.sessionComment` が、時刻に使った時計と、開始時に attach した target から作ります。形は [session.go](../../internal/output/session.go) が決めます。
 
 `Config` は `observerRun.outputConfig` が作ります。
 `outputConfigFor` が hook の `LinkType` と `Actions` をコピーします。
@@ -757,32 +783,33 @@ byte cap は、書いた pcap-ng の byte 数で出力を止めます。
 
 | 経路 | 起点の関数 | 対象 | 読み方 |
 |---|---|---|---|
-| gopacket による合算 | `MergeShardFiles` | plain と verdict ごとの layout の `path.cpu<N>` | `pcapgo.NgReader` でパケットを読み直します。 |
+| gopacket による合算 | `MergeShardFiles` | plain、verdict ごと、multi-point の layout の `path.cpu<N>` | `pcapgo.NgReader` でパケットを、`epbOptions` で option を読み直します。 |
 | block を保つ合算 | `mergeHookFiles` | hook layout の shard | EPB を block のままコピーします。 |
 | tag ごとの合算 | `MergeTagShards`、`MergeOneTagShards` | `--split-by-tag` の shard | tag ごとに上の 2 つのどちらかを使います。 |
 
 3 つとも `mergeFiles` を経由します。
-`mergeFiles` は `detectHookLayout` で shard の先頭の interface を調べます。
+呼び出し元から hook の一覧が渡されなければ、`detectHookLayout` が各 shard の先頭の interface を調べます。
 `if_description` が `hookDescriptionPrefix` で始まれば hook layout とみなし、`mergeHookFiles` に進みます。
 
 共通の性質は次のとおりです。
 
 - shard はそれぞれ時刻順なので、`mergeHeap` による k-way merge で全体を時刻順にします。
-- 入力は先に `validatePcapBlocks` で枠組みを検査します。壊れた shard があれば合算は失敗します。存在しない shard は skip します。
+- hook の一覧があれば、コピーしながら各 block を検査します。それ以外は layout の判定前に `validatePcapBlocks` で枠組みを検査します。存在しない shard は読み飛ばします。
 - 出力は `<出力先>.merging` に書き、成功したら rename します。失敗したときに途中までのファイルを残しません。
+- 各 shard の section が 1 つで、すべてに同じ bpf-ninja の capture コメントがあれば、合算したファイルにもそのコメントを書きます。
 - shard ファイルは残します。
 
 #### 経路ごとの合算処理
 
-gopacket による合算は、パケットを `shardMerge` で読み直して `Writer.writePacketIface` で書きます。
+gopacket による合算は、パケットを `shardMerge` で読み直して `Writer.writeMerged` で書きます。
 
-- `NgReader` は EPB の option を返さないので、合算したファイルは `epb_packetid` を持ちません。`mergeFiles` は `MultiPoint` を false にします。
-- verdict ごとの layout では、interface を番号ではなく名前で対応させます。shard ごとに追加した interface の番号が異なりうるためです。対応は `ifaceIDByName` が行います。
+- `NgReader` は EPB の option を返しません。[epbOptions](../../internal/output/epb_options.go) が同じファイルからパケットごとに読み取ります。リトルエンディアンの EPB では、`epb_packetid` や `opt_comment` を含む option を 1 MiB までそのままコピーします。リンクタイプが混在するか、パケットより先に option が尽きると、合算は失敗します。
+- verdict ごとの layout と multi-point の layout では、interface を番号ではなく名前で対応させます。shard ごとに追加した interface の番号が異なりうるためです。対応は `ifaceIDByName` が行います。
 - `Actions` が空の exit の合算では、`seedExitLayout` が先頭の shard の interface 表を使います。`bpf-ninja merge --fexit` がこれに当たります。
 
 block を保つ合算は、hook layout の `opt_comment` と `epb_packetid` を残します。
 
-- 各 shard の先頭は、`initHooks` が同じ `Config` から作る header と byte 単位で一致する必要があります。
+- 各 shard の interface 表は、`initHooks` が同じ `Config` から作るものと byte 単位で一致する必要があります。
 - `readHookBlock` が block を読み、`checkHookOptions` が option の並びを検査します。
 - `epb_packetid` の有無は、合算する全 EPB で一致している必要があります。
 
@@ -1093,7 +1120,7 @@ flow-dissector の `--mode exit` は fentry を fexit より先に attach する
 | `--observer-prefetch` | `program.ObserverPrefetch` | 1 | scratch へ常に 512 byte をコピーします。 |
 | `--emit` | `program.Emit` | 2 | gated capture が書く record を選びます。 |
 | `--record`、`--record-max` | `recordbuild.Options` | 2 | record block の layout を決めます。 |
-| `--rx-hwts` | `program.HWTimestampKfuncID` | 2 | `--mode xdp` で NIC の時刻を使います。 |
+| `--rx-hwts` | `program.HWTimestampKfuncID` | 2 | `--mode xdp` で NIC の時刻を使い、取得できないパケットには `bpf_ktime_get_ns` を使います。 |
 | `--ringbuf-size N` | `program.RingbufSize` | 3 | ring の合計の大きさを MiB で決めます。 |
 | `--fast-reader` | reader の選択 | 4 | `FastShardedReader` を使います。 |
 | `--no-wakeup` | `capture.NoWakeup` | 2、4 | producer が reader を起こさず、reader が 1 ms ごとに読みます。 |

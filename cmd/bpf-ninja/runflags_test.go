@@ -34,10 +34,12 @@ func restoreRunGlobals(t *testing.T) {
 	legacy, noAffinity, busy, rxCores := capture.LegacyTimestamp, capture.DisableCPUAffinity, capture.BusyPoll, capture.SplitCoreRX
 	noWakeup, period, wall := capture.NoWakeup, capture.LatencySamplePeriod, capture.WallOffsetNs
 	ringbuf, snaplen, prefetch, vlan := program.RingbufSize, program.SnaplenOverride, program.ObserverPrefetch, program.TCVlanReinsert
+	ident, hwts := program.RecordIdent, program.HWTimestampKfuncID
 	t.Cleanup(func() {
 		capture.LegacyTimestamp, capture.DisableCPUAffinity, capture.BusyPoll, capture.SplitCoreRX = legacy, noAffinity, busy, rxCores
 		capture.NoWakeup, capture.LatencySamplePeriod, capture.WallOffsetNs = noWakeup, period, wall
 		program.RingbufSize, program.SnaplenOverride, program.ObserverPrefetch, program.TCVlanReinsert = ringbuf, snaplen, prefetch, vlan
+		program.RecordIdent, program.HWTimestampKfuncID = ident, hwts
 	})
 }
 
@@ -115,6 +117,12 @@ func TestRunFlagCheckOrder(t *testing.T) {
 		{"record before rx-hwts", []string{"--record", "bogus", "--rx-hwts"}, recordErr.Error()},
 		{"rx-hwts before members", []string{"--rx-hwts", "--members"},
 			"--rx-hwts requires --mode xdp (kfunc only available on XDP-native)"},
+		{"rx-hwts before record-ident", []string{"--rx-hwts", "--record-ident", "--raw-dump"},
+			"--rx-hwts requires --mode xdp (kfunc only available on XDP-native)"},
+		{"record-ident before members", []string{"--record-ident", "--raw-dump", "--members"},
+			"--record-ident does not apply to --raw-dump, whose format has no field for it"},
+		{"record-ident with xdp", []string{"--mode", "xdp", "--record-ident", "--members"},
+			"--record-ident does not apply to --mode xdp: an XDP program cannot read the address of its packet buffer"},
 		{"members before dump-asm", []string{"--members", "--dump-asm", "full", "--record", "filter"},
 			"--members requires --list-params"},
 		{"dump-asm record before site", []string{"--dump-asm", "full", "--record", "filter", "--site", "2"},

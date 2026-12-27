@@ -101,14 +101,14 @@ func TestWriteBatchLastBytes(t *testing.T) {
 			case c.cfg.MultiPoint:
 				w.cfg.IsFexit = true
 				w.bufWriter = bufio.NewWriterSize(sink, 64)
-				err = w.initMultiPoint(w.bufWriter)
+				err = w.initVerdicts(w.bufWriter)
 			case c.cfg.IsFexit:
 				err = w.initExitMode(sink)
 			case c.std:
 				w.pcapWriter, err = pcapgo.NewNgWriter(sink, c.cfg.linkTypeOrDefault())
 			default:
 				w.bufWriter = bufio.NewWriterSize(sink, 64)
-				w.fastWriter, err = NewFastNgWriter(w.bufWriter, c.cfg.linkTypeOrDefault())
+				w.fastWriter, err = NewFastNgWriter(w.bufWriter, c.cfg.linkTypeOrDefault(), "")
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -192,7 +192,7 @@ func TestWriteBatchMultiPointInterfaceFailure(t *testing.T) {
 		cfg.IsFexit = true
 		cfg.OnError = func(err error) { reported = append(reported, err) }
 		w := &Writer{cfg: cfg}
-		if err := w.initMultiPoint(sink); err != nil {
+		if err := w.initVerdicts(sink); err != nil {
 			t.Fatal(err)
 		}
 		initial := []capture.Packet{sized(5, capture.Packet{Mode: 1, Action: 1, PacketID: 1})}
@@ -223,7 +223,7 @@ func TestWriteBatchMultiPointInterfaceFailure(t *testing.T) {
 		cfg.IsFexit = true
 		cfg.OnError = func(err error) { reported = append(reported, err) }
 		w := &Writer{cfg: cfg, bufWriter: bufio.NewWriterSize(sink, 128)}
-		if err := w.initMultiPoint(w.bufWriter); err != nil {
+		if err := w.initVerdicts(w.bufWriter); err != nil {
 			t.Fatal(err)
 		}
 		initial := []capture.Packet{sized(5, capture.Packet{Mode: 1, Action: 1, PacketID: 1})}

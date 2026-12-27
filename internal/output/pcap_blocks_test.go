@@ -34,7 +34,7 @@ func buildPcapOpt(code uint16, val []byte) []byte {
 func validSHBBytes() []byte {
 	var buf bytes.Buffer
 	fw := &FastNgWriter{w: &buf}
-	_ = fw.writeSHB()
+	_ = fw.writeSHB("")
 	return buf.Bytes()
 }
 
@@ -156,7 +156,7 @@ func TestValidatePcapBlocksMalformedOptionsAndLengths(t *testing.T) {
 		{"epb-caplen-exceeds-block", oversizedEPB},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := validatePcapBlocks(bytes.NewReader(tc.data)); err == nil {
+			if _, err := validatePcapBlocks(bytes.NewReader(tc.data)); err == nil {
 				t.Fatalf("validatePcapBlocks accepted %s", tc.name)
 			}
 		})

@@ -89,7 +89,8 @@ bpf-ninja は入口の条件に一致したパケットをこのスロットに�
 出口では、呼び出し番号とフックごとのパケット識別子を照合し、コピーが同じ呼び出しのものかを確認します。
 XDP では `xdp_buff->data_hard_start`、`sk_buff` 系 (`tc`、`cgroup-skb`、`lwt`、`socket-filter`、`sk-skb`、`netfilter`、`sk-reuseport`) では `sk_buff` のアドレスを使います。
 `flow-dissector` では `ctx->data`、`sock-ops` と `sk-msg` ではコンテキストのアドレスを使います。
-この識別子がカーネルの外に出ることはありません。
+既定では、この識別子はカーネル内での照合にだけ使います。
+XDP と `sk_buff` 系のフックで `--record-ident` を指定すると、各パケットのコメントにも書き込みます。
 
 ### 終了時の集計カウンタで取りこぼしを確かめる
 
@@ -128,8 +129,10 @@ pcap-ng のインターフェースは exit モードと同じ判定ごとのイ
 | 標準出力へのストリーム | 各レコードに `epb_packetid` オプションが付く |
 | CPU ごとのシャード (`-w path.pcap` の `path.pcap.cpuN`) | 各レコードに `epb_packetid` オプションが付く |
 | raw-dump (`--raw-dump`) | 32 バイトのメタデータ中、オフセット 20 にパケット ID、オフセット 28 に元のパケット長が入る |
-| 停止時の合算 `path.pcap`、`merge`、`convert` の pcap-ng | `epb_packetid` は入らない |
+| 停止時に合算した `path.pcap` | 元のシャードの `epb_packetid` オプションが各レコードに残る |
+| `convert` の pcap-ng | `epb_packetid` は入らない |
 
-入口と出口の対応づけが必要なときは、標準出力へのストリーム、CPU ごとのシャード、raw-dump のいずれかを使ってください。
+`bpf-ninja merge` が扱うのは `--split-by-tag` のシャードだけです。
+gated capture ではこのフラグを指定できません。
 raw-dump の変換は [保存した出力の変換と結合](../examples/offline-output.md) を、メタデータの全フィールドは [RawSample の layout を読む](../capture-datapath.md#rawsample-の-layout-を読む) を参照してください。
 実装の詳細は [入口と出口の両方で判定する](../capture-datapath.md#入口と出口の両方で判定する) にあります。

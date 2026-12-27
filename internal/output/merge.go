@@ -20,6 +20,7 @@ type mergeItem struct {
 	ts       time.Time
 	data     []byte
 	origLen  uint32 // EPB Original Packet Length
+	options  []byte // the EPB's option area, copied as it is
 	block    []byte // complete hook EPB, including options
 	srcIface int    // source-file interface index; mapped to the output by name (fexit)
 	idx      int    // which shard reader to pull the next packet from
@@ -71,31 +72,24 @@ func MergeOneTagShards(basePath string, numShards int, tag uint32, cfg Config) e
 // merge without publishing a partial output. Inputs are left in
 // place. Shared by MergeShardFiles, the tag-split merge, and the `merge`
 // subcommand.
-func mergeFiles(inPaths []string, outPath string, cfg Config) error {
-	if len(cfg.Hooks) == 0 {
-		hooks, linkType, err := detectHookLayout(inPaths)
-		if err != nil {
-			return err
+func mergeFiles(inPaths []string, outPath string, cfg Config) (err error) {
+	var in mergeInputs
+	defer func() { err = errors.Join(err, in.close()) }()
+	for _, path := range inPaths {
+		if err := in.open(path, len(cfg.Hooks) > 0); err != nil {
+			return fmt.Errorf("reading shard %s layout: %w", path, err)
 		}
-		cfg.Hooks = hooks
-		if len(hooks) > 0 {
-			cfg.LinkType = linkType
-		}
+	}
+	if err := in.detectHookLayout(&cfg); err != nil {
+		return err
 	}
 	if len(cfg.Hooks) > 0 {
-		return mergeHookFiles(inPaths, outPath, cfg)
+		return mergeHookFiles(in.files, outPath, cfg)
 	}
-
-	// Inputs are re-read through gopacket, which drops EPB options, so
-	// a merged file never carries packet ids: use the plain layout.
-	cfg.MultiPoint = false
-	var in mergeInputs
-	defer in.close()
-	for _, p := range inPaths {
-		if err := in.open(p); err != nil {
-			return err
-		}
+	if len(in.files) > 0 {
+		cfg.SessionComment = in.comment
 	}
+	cfg.epbOptions = true // copied from the inputs
 	cfg = seedExitLayout(cfg, in.files)
 
 	// Write to a temp file and rename on success so a mid-merge failure
@@ -114,7 +108,7 @@ func mergeFiles(inPaths []string, outPath string, cfg Config) error {
 		}
 	}()
 
-	if err := newShardMerge(in.readers, out, cfg.IsFexit).run(); err != nil {
+	if err := newShardMerge(in.shards, out, cfg.IsFexit).run(); err != nil {
 		return err
 	}
 
@@ -134,42 +128,60 @@ func mergeFiles(inPaths []string, outPath string, cfg Config) error {
 // reader the merge pulls its packets from.
 type mergeInputs struct {
 	files   []*os.File
-	readers []*pcapgo.NgReader
+	shards  []shardReader
+	comment string
 }
 
-// open validates the shard at p and adds it with a reader at its first
-// packet. A missing shard is skipped.
-func (in *mergeInputs) open(p string) error {
+// shardReader reads the packets of one shard, and beside it the options that
+// NgReader drops.
+type shardReader struct {
+	*pcapgo.NgReader
+	options *epbOptions
+}
+
+// open keeps the same file for validation, layout detection and merging.
+// A known hook layout checks each block as it copies it.
+func (in *mergeInputs) open(p string, hooks bool) error {
 	f, err := os.Open(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("opening shard %s: %w", p, err)
-	}
-	if err := validatePcapBlocks(f); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("validating shard %s: %w", p, err)
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		_ = f.Close()
 		return err
 	}
-	r, err := pcapgo.NewNgReader(f, pcapgo.DefaultNgReaderOptions)
-	if err != nil {
-		_ = f.Close()
-		return fmt.Errorf("reading shard %s header: %w", p, err)
-	}
 	in.files = append(in.files, f)
-	in.readers = append(in.readers, r)
+	if hooks {
+		return nil
+	}
+	sections, err := validatePcapBlocks(io.NewSectionReader(f, 0, math.MaxInt64))
+	if err != nil {
+		return err
+	}
+	// A skipped packet would put the two readers out of step.
+	options := pcapgo.DefaultNgReaderOptions
+	options.ErrorOnMismatchingLinkType = true
+	r, err := pcapgo.NewNgReader(f, options)
+	if err != nil {
+		return err
+	}
+	if len(in.shards) > 0 && r.LinkType() != in.shards[0].LinkType() {
+		return pcapgo.ErrNgLinkTypeMismatch
+	}
+	if sections == 1 {
+		in.comment = commonSession(in.comment, r.SectionInfo().Comment, len(in.shards) == 0)
+	} else {
+		in.comment = ""
+	}
+	in.shards = append(in.shards, shardReader{r, newEPBOptions(f)})
 	return nil
 }
 
 // close closes every shard open added.
-func (in *mergeInputs) close() {
+func (in *mergeInputs) close() (err error) {
 	for _, f := range in.files {
-		_ = f.Close()
+		err = errors.Join(err, f.Close())
 	}
+	return err
 }
 
 // seedExitLayout gives an exit-mode merge that has no verdict interfaces a
@@ -192,7 +204,7 @@ func seedExitLayout(cfg Config, files []*os.File) Config {
 		// so there are no packets either: drop to the plain single-
 		// interface layout and still produce a valid empty pcap-ng at
 		// outPath, matching the non-fexit readerless behavior.
-		cfg = Config{LinkType: cfg.LinkType}
+		cfg = Config{LinkType: cfg.LinkType, SessionComment: cfg.SessionComment, epbOptions: true}
 	}
 	return cfg
 }
@@ -224,7 +236,7 @@ func seedFromShard(cfg Config, f *os.File) Config {
 // of each shard's next packet, and the writer the packets go to in
 // timestamp order.
 type shardMerge struct {
-	readers []*pcapgo.NgReader
+	readers []shardReader
 	out     *Writer
 	isFexit bool
 	// One reusable buffer per shard. The heap holds at most one item per
@@ -242,7 +254,7 @@ type shardMerge struct {
 
 // newShardMerge prepares the merge of readers into out; isFexit maps each
 // packet's interface by name, otherwise all go to interface 0.
-func newShardMerge(readers []*pcapgo.NgReader, out *Writer, isFexit bool) *shardMerge {
+func newShardMerge(readers []shardReader, out *Writer, isFexit bool) *shardMerge {
 	return &shardMerge{
 		readers:  readers,
 		out:      out,
@@ -262,7 +274,7 @@ func (m *shardMerge) run() error {
 	}
 	for m.h.Len() > 0 {
 		it := heap.Pop(m.h).(mergeItem)
-		if err := m.out.writePacketIface(it.ts, it.data, it.origLen, m.outIface(it.idx, it.srcIface)); err != nil {
+		if err := m.out.writeMerged(it, m.outIface(it.idx, it.srcIface)); err != nil {
 			return fmt.Errorf("writing merged packet: %w", err)
 		}
 		if err := m.advance(it.idx); err != nil {
@@ -308,8 +320,15 @@ func (m *shardMerge) outIface(rIdx, srcIdx int) int {
 // nextItem reads the next packet from a shard reader into the shard's
 // reusable buffer *buf (grown as needed), preserving EOF and read errors. Bytes are
 // copied out because pcapgo reuses its own internal read buffer.
-func nextItem(r *pcapgo.NgReader, idx int, buf *[]byte) (mergeItem, error) {
+func nextItem(r shardReader, idx int, buf *[]byte) (mergeItem, error) {
 	data, ci, err := r.ReadPacketData()
+	if err != nil {
+		return mergeItem{}, err
+	}
+	options, err := r.options.next()
+	if errors.Is(err, io.EOF) {
+		return mergeItem{}, io.ErrUnexpectedEOF
+	}
 	if err != nil {
 		return mergeItem{}, err
 	}
@@ -319,5 +338,5 @@ func nextItem(r *pcapgo.NgReader, idx int, buf *[]byte) (mergeItem, error) {
 		*buf = (*buf)[:len(data)]
 	}
 	copy(*buf, data)
-	return mergeItem{ts: ci.Timestamp, data: *buf, origLen: uint32(ci.Length), srcIface: ci.InterfaceIndex, idx: idx}, nil
+	return mergeItem{ts: ci.Timestamp, data: *buf, options: options, origLen: uint32(ci.Length), srcIface: ci.InterfaceIndex, idx: idx}, nil
 }

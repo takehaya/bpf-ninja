@@ -17,6 +17,7 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/capture"
 	"github.com/takehaya/bpf-ninja/internal/capture/fastrb"
 	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/internal/hook"
 	"github.com/takehaya/bpf-ninja/internal/output"
 	"github.com/takehaya/bpf-ninja/internal/record"
 	"github.com/takehaya/bpf-ninja/internal/recordbuild"
@@ -444,7 +445,17 @@ func recordRun(t *testing.T, id uint32, names []string, opt recordbuild.Options)
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "r.pcapng")
-	w, err := output.NewWriter(path, output.Config{Hooks: names, Records: layouts, NoRunIDs: true})
+	cfg := output.Config{Hooks: names, Records: layouts, NoRunIDs: true}
+	if opt.Ident {
+		h, _ := hook.ByName(hook.KindXDP)
+		cfg.IdentNames = h.IdentNames()
+		for _, p := range pkts {
+			if p.Ident[0]>>63 != 1 || p.Ident[1] != 0 {
+				t.Fatalf("decoded XDP ident %#x", p.Ident)
+			}
+		}
+	}
+	w, err := output.NewWriter(path, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

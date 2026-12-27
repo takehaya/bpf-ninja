@@ -303,6 +303,38 @@ func TestParseRecordBlock(t *testing.T) {
 	}
 }
 
+func TestParseIdentBlock(t *testing.T) {
+	raw := make([]byte, MetadataSize+IdentSize+16+2)
+	raw[OffsetMode] = 1 | ModeIdentFlag
+	binary.NativeEndian.PutUint16(raw[OffsetCapLen:], 2)
+	binary.NativeEndian.PutUint64(raw[MetadataSize:], 0xffff888001020300)
+	binary.NativeEndian.PutUint64(raw[MetadataSize+8:], 0xffff888004050600)
+	want := [2]uint64{0xffff888001020300, 0xffff888004050600}
+
+	alone := bytes.Clone(raw)
+	alone[MetadataSize+IdentSize] = 0xaa
+	if p, err := ParseRawSample(alone); err != nil || p.Mode != 1 || p.Ident != want || p.Record != nil || len(p.Data) != 2 || p.Data[0] != 0xaa {
+		t.Fatalf("ident alone: packet=%+v err=%v", p, err)
+	}
+
+	both := bytes.Clone(raw)
+	both[OffsetMode] |= ModeRecordFlag
+	binary.NativeEndian.PutUint16(both[MetadataSize+IdentSize:], 16)
+	both[MetadataSize+IdentSize+16] = 0xbb
+	if p, err := ParseRawSample(both); err != nil || p.Mode != 1 || p.Ident != want || len(p.Record) != 16 || len(p.Data) != 2 || p.Data[0] != 0xbb {
+		t.Fatalf("ident and record: packet=%+v err=%v", p, err)
+	}
+
+	for _, n := range []int{MetadataSize, MetadataSize + IdentSize - 1, MetadataSize + IdentSize + 1} {
+		if _, err := ParseRawSample(alone[:n]); err == nil {
+			t.Errorf("sample cut to %d bytes accepted", n)
+		}
+	}
+	if _, err := ParseRawSample(both[:MetadataSize+IdentSize+4]); err == nil {
+		t.Error("record block cut after the ident accepted")
+	}
+}
+
 func TestBatchBuilderCopiesRecord(t *testing.T) {
 	var got []Packet
 	b := newBatchBuilder(0, func(_ int, pkts []Packet) error {
