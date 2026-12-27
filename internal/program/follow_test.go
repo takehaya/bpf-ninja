@@ -48,23 +48,23 @@ func TestFollowerSnapshotEntries(t *testing.T) {
 
 func TestTracingLinksRetriesAndFailsClosed(t *testing.T) {
 	calls := 0
-	if got, err := tracingLinksOnWith(func() (int, error) {
+	if got, err := tracingLinksOnWith(func() ([]ebpf.AttachType, error) {
 		calls++
 		if calls < 3 {
-			return 0, unix.EAGAIN
+			return nil, unix.EAGAIN
 		}
-		return 0, nil
-	}); got != 0 || err != nil || calls != 3 {
-		t.Fatalf("transient EAGAIN: links=%d err=%v calls=%d, want 0, nil, 3", got, err, calls)
+		return nil, nil
+	}); len(got) != 0 || err != nil || calls != 3 {
+		t.Fatalf("transient EAGAIN: links=%v err=%v calls=%d, want none, nil, 3", got, err, calls)
 	}
 	calls = 0
-	if got, err := tracingLinksOnWith(func() (int, error) {
+	if got, err := tracingLinksOnWith(func() ([]ebpf.AttachType, error) {
 		calls++
-		return 0, unix.EAGAIN
+		return nil, unix.EAGAIN
 	}); err == nil || calls != 3 {
-		t.Fatalf("persistent EAGAIN: links=%d err=%v calls=%d, want error after 3 attempts", got, err, calls)
+		t.Fatalf("persistent EAGAIN: links=%v err=%v calls=%d, want error after 3 attempts", got, err, calls)
 	}
-	if _, err := tracingLinksOnWith(func() (int, error) { return 0, unix.EIO }); err == nil {
+	if _, err := tracingLinksOnWith(func() ([]ebpf.AttachType, error) { return nil, unix.EIO }); err == nil {
 		t.Fatal("non-EAGAIN link read error was discarded")
 	}
 }

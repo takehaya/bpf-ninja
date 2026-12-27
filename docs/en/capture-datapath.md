@@ -74,7 +74,7 @@ Both loaders call `loadMultiPointRecord`, which works in this order:
 3. `compileStages` compiles the filter once per stage. All targets share the result.
 4. `createShardedRingbuf` creates the rings, and `initExportStats` creates the counter map.
 5. `createGatedHold`, `createScratch`, `createRecordSnapshot` and `createSetGate` create only the helper maps that are needed.
-6. `attachTargets` calls `attachTarget` for each target. For each stage, `attachTarget` builds the instructions with `attachPlan.observerInsns`, then loads and attaches them with `tryAttachTracingProbe`.
+6. `attachTargets` calls `attachTarget` for each target. For each stage, `attachTarget` builds the instructions with `attachPlan.observerInsns` and loads them with `loadTracingProbe`. After the last load it attaches them with `attachLoadedProbe`.
 
 `observerInsns` selects the builder according to the following table.
 
@@ -90,12 +90,12 @@ Every single-stage instruction sequence therefore comes from `buildRecordingInsn
 All targets share the filter and the maps; only the instructions are built per target.
 The per-target differences are the argument offsets, the way the context of a static function is read, and the position of the fexit return value.
 
-Before loading, `tryAttachTracingProbe` checks the helper calls in the instructions with `checkObserverHelpers`.
+Before loading, `loadTracingProbe` checks the helper calls in the instructions with `checkObserverHelpers`.
 An observer may call only the helpers on that function's list, so a change that uses a new helper must also update the list.
 [Helpers that generated observers may call](observer-helpers.md) gives the list and what the check covers.
 The program names are `bpf_ninja_entry` and `bpf_ninja_exit`.
 
-Before it attaches a target's first observer, `attachTarget` calls `checkTracedTailCallTarget`, which [Check the tail call guard](#check-the-tail-call-guard) describes.
+Before it loads anything for a target, `attachTarget` calls `checkTracedTailCallTarget`, which [Check the tail call guard](#check-the-tail-call-guard) describes.
 When `attachTarget` returns a target with a reason, that target is skipped and the capture continues with the others.
 An error without a reason fails the whole load.
 If no target can be attached, the load fails with `no target attached`.
@@ -103,7 +103,7 @@ The results go into `Probe.TargetDiagnostics` and `Probe.AttachedTargetIndices`.
 
 For a flow-dissector `--mode exit` capture, `attachFlowDissectorNhoffEntry` attaches a companion fentry, `bpf_ninja_nhoff`, to the same function before the stage's fexit.
 The fentry saves the L3 offset in the map `ninja_fd_nhoff` before the target changes `flow_keys->nhoff`, and the fexit uses the saved value.
-The fentry goes first because, on kernels with CVE-2026-92485, an attach to a function of a tail-calling program fails once that function has a fexit.
+The fentry goes first because nothing may be loaded for a function of a tail-calling program after its fexit is attached; see [Check the tail call guard](#check-the-tail-call-guard).
 
 The saved value does not depend on the attach order.
 The fentry sets `valid` to 0 and then writes the ctx pointer, the L3 offset and `valid = 1`.
@@ -514,10 +514,10 @@ The entry packet cannot go to the ring before the decision, so fentry keeps it i
 
 - There is exactly one entry stage and one exit stage.
 - The target is one function.
-- `checkGatedTailCallTarget` does not refuse the target. The conditions are in [Check the tail call guard](#check-the-tail-call-guard).
 
-In a gated capture, `attachTarget` attaches fexit first.
-This keeps fentry from writing holds while no program consumes them.
+In a gated capture, `attachTarget` loads both programs and then attaches fexit first.
+This keeps fentry from taking a depth or writing holds while no program consumes them.
+With fentry attached first, a busy target loses records at the start, and the capture ends as `incomplete`.
 
 ### Hold map layout and fentry and fexit steps
 
@@ -1059,7 +1059,7 @@ A program that a capture observed therefore stays loaded until the capture ends.
 
 ## Check the tail call guard
 
-Three guards concern tail calls, and each narrows where a capture can attach.
+Two guards concern tail calls, and each narrows where a capture can attach.
 
 The first is in the rewrite of `inject-run`.
 `introducesTailCallReachabilityLoss` in [tailcall_guard.go in pkg/inject](../../pkg/inject/tailcall_guard.go) decides whether adding a hook call produces a shape that loses the information showing that a tail call is reachable.
@@ -1070,40 +1070,50 @@ A skipped site has no generated hook function, so a capture cannot attach there.
 A capture can still attach to the hooks of the remaining sites.
 The implementation is in [lookup_transform.go](../../pkg/inject/lookup_transform.go), and the user-facing description is in [Functions missing from a loaded program](attach-troubleshooting.md).
 
-The second and the third are in [tailcall_guard.go in internal/program](../../internal/program/tailcall_guard.go), and both act only when these two are true:
+The second is in [tailcall_guard.go in internal/program](../../internal/program/tailcall_guard.go), and it acts only when these two are true:
 
-- `kernelHasTailCallAttachBug` is true. This is the case for kernels from 7.0 up to, but not including, 7.2.6, and when the release cannot be read.
+- `kernelHasTailCallAttachBug` is true. This is the case for kernels from 6.19 up to, but not including, 7.2.6, and when the release cannot be read.
 - `performsTailCall` is true. This is the case when the translated instructions of the target contain a call to `bpf_tail_call`, or when the program has a `PROG_ARRAY` map. The map counts even when the instructions hold no call, because the kernel marks a program as tail-calling before the verifier removes a dead tail call.
 
-Kernels in this range have CVE-2026-92485. Once a function of a program that does tail calls has a fexit, the next fentry or fexit attach to that function fails with `EBUSY`.
-After that, the first link can no longer be detached correctly, the trampoline stays broken, and the next run of the target can panic the machine.
-A second attach to a function that has only fentry links works, and so does an attach to another function of the same program.
+### Load every observer before the fexit is attached
 
-The second guard is at the start of a gated capture.
-`checkGatedTailCallTarget`, called by `gatedStages`, refuses a gated capture when the two conditions above are true.
-A gated capture always attaches fentry and fexit to the same function, so it stops before trying.
+Kernels in this range have CVE-2026-92485.
+A function with a fexit enters its trampoline with a `jmp`. A function with only fentry links uses a `call`.
+Loading a tracing program for a function of a program that does tail calls clears the flag that tells them apart. The kernel then assumes a `call`.
 
-### Refuse a function that is already traced
+With a fexit in place, the next attach or detach then fails with `EBUSY`.
+When a detach fails, the kernel frees the trampoline while the function still jumps to it, and the next run of the target can panic the machine.
 
-The third guard applies to every target of every capture.
-Before it attaches a target's first observer, `attachTarget` calls `checkTracedTailCallTarget`.
-When the two conditions above are true and the target's function already has a tracing link, the target is refused with the reason `tail_call_guard_refused`.
-A flow-dissector `--mode exit` capture attaches its fentry before its fexit, so it needs no refusal of its own.
-`LoadArgEcho` makes the same check before it attaches the `--arg-echo` observer, and fails when the check refuses.
+- The load alone does the damage, even when the program is never attached or the verifier refuses it.
+- With only fentry links in place, every load, attach and detach works.
+- Programs loaded before the fexit was attached can be attached and detached in any order.
+- Other functions of the same program are not affected.
 
+`attachTarget` therefore loads all observers of a target before it attaches the fexit, on every kernel.
+On affected kernels it also holds the lock `/run/bpf-ninja/tailcall.lock` from the check of the links to the last attach. Two bpf-ninja processes therefore never check and load for such a function at the same time.
+This order lets a gated capture and a flow-dissector `--mode exit` capture work on affected kernels too.
+
+### Refuse a function that has a fexit
+
+The guard applies to every target of every capture.
+Before it loads anything for a target, `attachTarget` calls `checkTracedTailCallTarget`.
+When the two conditions above are true and the target's function has a tracing link other than an fentry, the target is refused with the reason `tail_call_guard_refused`.
+`LoadArgEcho` makes the same check before it loads the `--arg-echo` observer, and fails when the check refuses.
+
+- The target is also refused when the lock cannot be taken within five seconds.
 - A link counts when its target object is the program's ID and its target BTF ID is the function's ID in the program's BTF. Links on other functions do not count.
-- The kind of link does not matter, so a function with only fentry links is refused as well.
-- This capture's own links count too. The check runs once per target, before its first attach.
-- A link list that cannot be read refuses the target as well.
+- A link is an fentry when its attach type is `BPF_TRACE_FENTRY`. Every other type refuses the target, and so does a link list that cannot be read.
+- This capture's own links count too, so a function followed twice in exit mode is refused.
 - A function replaced by a freplace program keeps the message of the extension check, `replaced by EXT program`, and the reason `observer_load_failed`.
 - With one target the capture fails; with several it continues with the rest.
 - For a follow target, another tool's link on the program is reported as `observed_by_other` by the earlier program-level check. The `attach_failed` gap appears only when a link appears, or the scan fails, between the two scans.
 
 ### Know what the tail call guards miss
 
-- Another tool, or a second bpf-ninja capture started at the same time, can still attach to the function after the check, or after this capture's fexit is in place. bpf-ninja cannot prevent that.
+- Another tool can still load a program for the function while this capture's fexit is in place. Detaching the fexit then fails. bpf-ninja cannot prevent that.
+- The kernel does not protect a load from an attach or detach that runs at the same moment. The lock covers the attaches of bpf-ninja, but not a detach or another tool.
 - A loader can remove a dead tail call and also replace the load of the unused prog array. The program then holds no `PROG_ARRAY`, and program info does not show that the kernel treats it as tail-calling, so the guards let it through.
-- On these kernels, an `EBUSY` from an attach to a function of a tail-calling program gets a note in the error. The note says that an earlier attach to that function has usually failed and left its trampoline broken. Running the target can then crash the machine, and a reboot clears it.
+- On these kernels, an `EBUSY` from an attach to a function of a tail-calling program gets a note in the error. The note says that something was usually loaded for that function while another program was attached at its exit. The machine can panic once the tool that holds the exit stops, so the note advises leaving it running and rebooting.
 
 ## Look up the related flags
 

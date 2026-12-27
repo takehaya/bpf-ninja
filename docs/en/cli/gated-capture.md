@@ -57,17 +57,11 @@ A gated capture is unavailable or prints a warning with the following combinatio
 - On a PREEMPT_RT kernel, bpf-ninja prints a warning at startup, and records of a pair can be lost.
 - An empty entry expression holds every packet, so bpf-ninja prints a warning. With `--emit exit` there is no warning.
 
-For a program that uses tail calls (such as the inline decapsulation in Cilium or Katran), kernels 7.0 up to and including 7.2.5 reject the second attach.
-A failed attach can corrupt the trampoline and panic the machine, so bpf-ninja does not attempt it; it prints an explanation and stops.
+On kernels 6.19 up to and including 7.2.5, two tracing tools on one function of a program that uses tail calls (such as Cilium or Katran) can panic the machine.
 The problem is CVE-2026-92485; it is fixed in 7.2.6 and 7.3-rc1.
-bpf-ninja also stops when it cannot read the kernel version.
-On an affected kernel, use one `--mode` at a time or use a fixed kernel.
 
-On the same kernels, even a capture with one `--mode` may not attach to a function of a program that uses tail calls.
-It does not attach when another tracing program (fentry or fexit) is already attached to that function.
-A second attach to such a function can also corrupt the trampoline and panic the machine.
-With one target function, bpf-ninja prints an explanation and stops; with several, it skips that function with a `tail_call_guard_refused` warning.
-On an affected kernel, detach the other tool's tracing program from that function or use a fixed kernel.
+- No capture, with one `--mode` or two, attaches to such a function while it has a tracing program other than an fentry, such as the fexit of another `--mode exit` capture. With one target function, bpf-ninja prints an explanation and stops; with several, it skips that function with a `tail_call_guard_refused` warning. Detach the other program or use a fixed kernel. When bpf-ninja cannot read the kernel version, it does the same.
+- Do not start another tracing tool on such a function while a capture with `--mode exit` starts or runs. bpf-ninja cannot prevent that, and the machine can panic after the capture ends.
 
 ## How images are held and lost
 
