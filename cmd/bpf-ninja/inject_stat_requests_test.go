@@ -936,6 +936,27 @@ func TestStatReplaceChecksEachLoad(t *testing.T) {
 	}
 }
 
+// A program that the old counter could not count either does not stand in the
+// way of a replacement.
+func TestStatReplaceUncountedLoad(t *testing.T) {
+	f, _, _ := replaceSetup(t)
+	refuse := func(_ *ownedCounter, l injectedLoad) error {
+		if l.id == 2 {
+			return errors.New("missing argument")
+		}
+		return nil
+	}
+	f.attaching, f.checking = refuse, refuse
+	f.load("ingress", "rec_pols")
+	got := f.run("add rec_pols calls --replace")
+	if strings.HasPrefix(got, "error") || !strings.Contains(got, "missing argument") {
+		t.Fatalf("replace: %s", got)
+	}
+	if list := f.run("list"); !strings.Contains(list, "ingress rec_pols calls 1 1 incomplete") {
+		t.Fatalf("list: %s", list)
+	}
+}
+
 func TestStatRestoreReportsFailedAttach(t *testing.T) {
 	f, _, _ := replaceSetup(t)
 	f.attaching = func(*ownedCounter, injectedLoad) error { return errors.New("attach refused") }

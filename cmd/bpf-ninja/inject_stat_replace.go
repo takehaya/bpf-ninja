@@ -104,13 +104,19 @@ func (o *counterOwner) checkReplace(r *counterRequest, done <-chan struct{}) ([]
 			return nil, err
 		}
 		var probes []*program.Probe
+		counted := map[countedHook]bool{}
 		for _, c := range ended {
 			probes = slices.AppendSeq(probes, maps.Values(c.probes))
+			for _, p := range c.points {
+				if p.linkID != 0 {
+					counted[countedHook{c.counterKey, p.load.id}] = true
+				}
+			}
 		}
 		budget := o.budget.Without(probes)
 		seq := o.loadSeq
 		o.mu.Unlock()
-		err = checkLoads(r.def, work, budget)
+		err = checkLoads(r.def, work, counted, budget)
 		o.mu.Lock()
 		select {
 		case <-done:
@@ -123,9 +129,16 @@ func (o *counterOwner) checkReplace(r *counterRequest, done <-chan struct{}) ([]
 	}
 }
 
+// countedHook is a hook in one loaded program.
+type countedHook struct {
+	counterKey
+	id uint32
+}
+
 // Even a load that disappears with the old links can pass the check. Each
-// other load must pass independently before any counter gives up its links.
-func checkLoads(def *ownedCounter, work []pastHook, budget *program.StatBudget) error {
+// other load that is counted must pass independently before any counter gives
+// up its links. One that is not counted loses nothing: add reports it.
+func checkLoads(def *ownedCounter, work []pastHook, counted map[countedHook]bool, budget *program.StatBudget) error {
 	type table struct {
 		counterKey
 		kind ebpf.ProgramType
@@ -136,7 +149,7 @@ func checkLoads(def *ownedCounter, work []pastHook, budget *program.StatBudget) 
 		if checks[k] == nil {
 			checks[k] = &program.InjectedStatCheck{Stage: def.stage(nil, budget)}
 		}
-		if err := checkCounter(def, w, checks[k]); err != nil && !errors.Is(err, errLoadGone) {
+		if err := checkCounter(def, w, checks[k]); err != nil && !errors.Is(err, errLoadGone) && counted[countedHook{w.key, w.l.id}] {
 			return fmt.Errorf("nothing replaced: %s cannot count \"%s\": %s", w.key.label(), def.describe(), safeText(err.Error()))
 		}
 	}

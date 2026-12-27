@@ -583,7 +583,7 @@ A started counter keeps its tables until `stat del` or `stat add --replace` ends
 - An `add` that asks a counter for something else is refused whole.
   `--skip-existing` counts only hooks that no earlier request matches.
   The `stat: keeps` lines name the requests that still apply, including patterns that already matched another program.
-- `--replace` checks each loaded copy before ending the conflicting counters and counting from zero.
+- `--replace` checks every program that is counted now before ending the conflicting counters and counting from zero.
   If a program loads while the final counts are being delivered, a late attachment adds a gap and marks its count `incomplete`.
 - Loaded programs count from attachment.
   If none can be counted, `add` exits with status 1 and still counts later loads.
