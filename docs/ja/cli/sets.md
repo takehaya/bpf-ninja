@@ -89,6 +89,7 @@ value の既定の型は `tag:u32,state:u8,max_bytes:u64` の struct です。
 
 `--set "NAME=/sys/fs/bpf/path"` で set に名前を付け、`--arg-filter "@NAME"` で参照します。
 キーは fentry の引数から作ります。
+static 関数では、名前で自動的に対応させる場合も `arg:` で明示する場合も、[引数の位置を確認できること](../arg-member-filter.md#引数がレジスターから落ちていないか確かめる) が必要です。
 
 - 既定ではキーの BTF フィールド名と同じ名前の引数を対応させます。
 - 名前が異なる場合は `--set "flows=/sys/fs/bpf/flows,key(imsi=arg:subscriber,teid=arg:teid)"` のように明示します。

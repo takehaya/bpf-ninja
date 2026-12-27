@@ -38,7 +38,9 @@ int scalar_capture(struct xdp_md *ctx, const __u32 *value, __u32 n) {
 union scalar_choice { __u64 number; };
 __attribute__((noinline))
 static int scalar_hook(struct xdp_md *ctx, const __u32 *value, const void *opaque, union scalar_choice *choice, __u64 n) {
-    asm volatile("" : : "r"(ctx), "r"(value), "r"(opaque), "r"(choice), "r"(n));
+    // Leave a visible read of R5 even though the caller ignores the return.
+    volatile __u64 saved = n;
+    asm volatile("" : : "r"(ctx), "r"(value), "r"(opaque), "r"(choice));
     return 0;
 }
 SEC("xdp")

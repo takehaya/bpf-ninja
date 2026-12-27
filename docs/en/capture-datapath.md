@@ -74,7 +74,7 @@ Both loaders call `loadMultiPointRecord`, which works in this order:
 3. `compileStages` compiles the filter once per stage. All targets share the result.
 4. `createShardedRingbuf` creates the rings, and `initExportStats` creates the counter map.
 5. `createGatedHold`, `createScratch`, `createRecordSnapshot` and `createSetGate` create only the helper maps that are needed.
-6. `attachTargets` calls `attachTarget` for each target. For each stage, `attachTarget` builds the instructions with `attachPlan.observerInsns` and loads them with `loadTracingProbe`. After the last load it attaches them with `attachLoadedProbe`.
+6. `attachTargets` checks argument positions for all targets before calling `attachTarget` for each one. For each stage, `attachTarget` builds the instructions with `attachPlan.observerInsns` and loads them with `loadTracingProbe`. After the last load it attaches them with `attachLoadedProbe`.
 
 `observerInsns` selects the builder according to the following table.
 

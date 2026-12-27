@@ -33,6 +33,17 @@ For static generated hooks, which carry the `bpf-ninja:hook` tag, bpf-ninja skip
 The hook's first argument comes from the context slot reserved below the original function's stack floor, so the capture prints `N generated hook(s): context check rests on the stack floor.` instead of running that proof.
 Untagged static functions keep the ordinary proof and refusal behavior.
 
+## An argument whose position cannot be verified
+
+`cannot verify argument position` means that bpf-ninja cannot establish which register holds the named argument.
+Clang can remove an unused parameter of a static function even when `--list-params` shows it.
+Passing a vector or a value larger than 8 bytes can shift later arguments.
+When a capture starts, the error stops all of it before attachment, including when several targets were selected.
+For a program that joins a running capture, it is reported as a [gap](inject-hook-capture.md#find-the-programs-a-capture-missed) and the capture goes on.
+
+Follow the remedy in the message: make the function global, pass the vector or large parameter by pointer, or remove the argument reads and filter on the packet.
+See [Check that arguments stay in registers](arg-member-filter.md#check-that-arguments-stay-in-registers).
+
 ## A function absent from func_info
 
 The reason alone cannot tell these two causes apart:
@@ -52,7 +63,7 @@ If the check cannot be completed, bpf-ninja records `dead_check_error` and does 
 
 ## Several functions or programs
 
-A request for one distinct program and function fails with the full diagnostic when that function is unavailable, even if the same `--func` name is repeated. With several distinct `--func` names or several programs, bpf-ninja skips unavailable targets. It also skips an individual target that the static-context proof or the tail call guard refuses, or whose observer the kernel rejects. Observers already attached to other targets stay.
+A request for one distinct program and function fails with the full diagnostic when that function is unavailable, even if the same `--func` name is repeated. With several distinct `--func` names or several programs, bpf-ninja skips unavailable targets. It also skips an individual target that the static-context proof or the tail call guard refuses, or whose observer the kernel rejects. Observers already attached to other targets stay. An [argument whose position cannot be verified](#an-argument-whose-position-cannot-be-verified) is not skipped: it stops the whole capture before any target is attached.
 
 A name missing from the BTF of some selected programs (`missing_btf_func`) is skipped without a warning and is not counted in the stderr summary line below. A name missing from every selected program is an error. If no target attaches, the command fails; it never weakens an observer or guesses that a refused context is safe.
 

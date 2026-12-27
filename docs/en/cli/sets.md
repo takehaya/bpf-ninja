@@ -89,6 +89,7 @@ By default, the value is a struct of type `tag:u32,state:u8,max_bytes:u64`.
 
 Name a set with `--set "NAME=/sys/fs/bpf/path"` and refer to it with `--arg-filter "@NAME"`.
 The key is built from the fentry arguments.
+For static functions, both implicit keys and explicit `arg:` mappings require [verifiable argument positions](../arg-member-filter.md#check-that-arguments-stay-in-registers).
 
 - By default, each BTF field of the key takes the argument with the same name.
 - When the names differ, map them explicitly, as in `--set "flows=/sys/fs/bpf/flows,key(imsi=arg:subscriber,teid=arg:teid)"`.
