@@ -565,12 +565,7 @@ func lengthByteOptionLoop(states []*vocab.ParseState, sel *vocab.SelectOp) bool 
 	if sel == nil {
 		return false
 	}
-	idx := sel.Default
-	for _, cs := range sel.Cases {
-		if len(cs.Values) == 2 && cs.Values[1].IsWildcard && !cs.Values[0].IsWildcard && cs.Values[0].IsBool && !cs.Values[0].Bool {
-			idx = cs.Target
-		}
-	}
+	_, idx := sel.KindArms(false)
 	if idx < 0 || idx >= len(states) {
 		return false
 	}

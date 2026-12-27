@@ -86,7 +86,6 @@ func genParserMachineIter(layer *ir.LayerInstance, layerIdx int, all []*ir.Layer
 		absorbed:     map[int]bool{},
 		r4IsRange:    r4IsRange,
 		queried:      qo,
-		queriedAuxes: buildQueriedAuxNames(qo, layer),
 		accPlan:      plan,
 		pc:           pc,
 	}
@@ -224,12 +223,6 @@ type pmCtx struct {
 	prePredsEmitted bool
 	// dispatchFail is where a failed parent dispatch jumps (genParserMachineOn).
 	dispatchFail string
-	// queriedAuxes is the OutParam-name set for c.queried.of(c.layer)
-	// — built once at pmCtx construction and consulted by the
-	// TLV-walk dispatch elision predicate (caseRedundantWithDefault)
-	// without rebuilding per dispatch site. nil when no options are
-	// queried for this layer.
-	queriedAuxes map[string]bool
 	// accPlan, when non-nil and targeting this layer, switches the
 	// multi-option TLV walk from the per-option position-recording path
 	// (which the verifier rejects for >=2 options) to the accumulator

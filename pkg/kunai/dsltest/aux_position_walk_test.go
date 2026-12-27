@@ -550,6 +550,25 @@ parser F(packet_in pkt, out foo_h h, out o_h o) {
     state skip { pc.decrement(1); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
 }
 `,
+	"cases in an order that hides some of them": counterExtern + auxPositionHeaders + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, 1): reject; (false, 2): opt; (_, 0): reject; (true, _): accept; (false, 2): reject; (false, _): step; (false, 1): opt; } }
+    state opt { pkt.extract(o); pc.decrement(2); transition walk; }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`,
+	"kind that rejects at the end of a region with skipped faults": counterExtern + auxPositionHeaders + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, 1): reject; (true, 2): accept; (true, 3): reject; (true, _): accept; (false, 1): opt; (false, _): step; } }
+    state opt { pkt.extract(o); pc.decrement(2); transition walk; }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`,
 	"write-backs without a tail": `
 header foo_h { bit<8> a; bit<8> b; }
 @kunai_writeback[source=k, parent=foo.b]

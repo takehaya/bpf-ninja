@@ -1477,11 +1477,8 @@ func IsMultiStateLoopSibling(states []*ParseState, idx int) bool {
 
 // dispatchKindsForSibling lists the kind values with which the multi-state
 // loop entry's transition select dispatches to sibling state `siblingIdx`.
-// others is set when the sibling is also reached without a specific kind:
-// as the default target, or by a case whose kind slot is wildcard
-// (catch-all branches like `(false, _)` in the 2-key counter+lookahead
-// shape). A case that is never taken, behind one with the same values or
-// behind the wildcard of a lookahead-only select, names no kind.
+// others is set when the sibling is also reached without a specific kind
+// (SelectOp.KindArms).
 //
 // Drives AuxLayout.Kinds so codegen's demand-driven slot store prelude can
 // match the kind byte against the queried option without re-deriving the
@@ -1500,24 +1497,16 @@ func dispatchKindsForSibling(states []*ParseState, siblingIdx int) (kinds []uint
 	if entry.Trans.Kind != TransSelect || entry.Trans.Select == nil {
 		return nil, false
 	}
-	sel := entry.Trans.Select
-	kindIdx := multiStateLoopKindKeyIndex(sel)
-	if kindIdx < 0 {
+	if multiStateLoopKindKeyIndex(entry.Trans.Select) < 0 {
 		return nil, false
 	}
-	others = sel.Default == siblingIdx
-	for i, c := range sel.Cases {
-		switch {
-		case c.Target != siblingIdx || kindIdx >= len(c.Values):
-		case c.Values[kindIdx].IsWildcard:
-			others = true
-		case !slices.ContainsFunc(sel.Cases[:i], func(prev SelectCase) bool {
-			return slices.Equal(prev.Values, c.Values) || (len(sel.Keys) == 1 && prev.Values[0].IsWildcard)
-		}):
-			kinds = append(kinds, c.Values[kindIdx].Value)
+	arms, rest := entry.Trans.Select.KindArms(false)
+	for _, a := range arms {
+		if a.Target == siblingIdx {
+			kinds = append(kinds, a.Kind)
 		}
 	}
-	return kinds, others
+	return kinds, rest == siblingIdx
 }
 
 // MultiStateLoopAbsorbedStates returns the set of sibling state

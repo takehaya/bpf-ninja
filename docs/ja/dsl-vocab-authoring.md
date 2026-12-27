@@ -450,6 +450,8 @@ kind byte で dispatch する TLV 列です。形状の要件は `IsMultiStateLo
 - select の鍵は `pkt.lookahead<bit<N>>()` 単独、`<counter>.is_zero()` 単独、その 2 本のタプルのいずれかです。N は 8、16、24 のいずれかです。
 - 各 case の遷移先は accept / reject か、entry に戻る sibling state です。sibling は直接戻るほかに、extract したヘッダのフィールドを `select` で検証し、正常なら entry、不正なら `default: reject;` に遷移できます。
 
+複数の case に当てはまるときは、P4 と同じく先に書いた case に進みます。`(false, _)` より後ろにある同じ counter 状態の case や、同じ kind の 2 つ目の case は効果がありません。counter が 0 のときの case でも `(true, 5): reject` のように kind を書けます。この場合は領域の直後の byte と比較し、遷移先は accept か reject に限ります。
+
 sibling の書き方には次の 3 パターンがあります。以下は `tcp.p4` からの抜粋で、`pc` は TCP options の残り byte 数を管理する ParserCounter です (§7.8)。`pkt.extract(mss)` は宣言されたヘッダ長の 4 byte を読み進めますが、パケット中の `mss.length` が 4 であることまでは保証しないため、続く `select` で検証します。
 
 ```p4

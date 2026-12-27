@@ -450,6 +450,8 @@ This is a list of TLVs dispatched by a kind byte. `IsMultiStateLoopEntry` define
 - The select key is `pkt.lookahead<bit<N>>()` alone, `<counter>.is_zero()` alone, or a tuple of the two. N is 8, 16 or 24.
 - Each case leads to accept / reject or to a sibling state that returns to the entry. A sibling either returns directly or validates an extracted header field with a `select`. When valid, it returns to the entry; otherwise it goes to `default: reject;`.
 
+The first case that matches is taken, as in P4: a case behind `(false, _)` for the same counter state, or a second case for the same kind, has no effect. Cases for a counter that has reached zero can name a kind too, such as `(true, 5): reject`; they compare the byte behind the region and lead to accept or reject only.
+
 Siblings are written in three patterns. The following is an excerpt of `tcp.p4`; `pc` is the ParserCounter that tracks the remaining bytes of the TCP options (§7.8). `pkt.extract(mss)` advances by the declared header length (4 bytes) but does not guarantee that `mss.length` in the packet is 4, so the `select` that follows checks it.
 
 ```p4

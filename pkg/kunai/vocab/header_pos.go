@@ -316,6 +316,36 @@ func (t TransitionOp) EmittedTargets() []int {
 	return targets
 }
 
+// KindArm is what a loop does at an option of one kind.
+type KindArm struct {
+	Kind   uint64
+	Target int
+}
+
+// KindArms resolves the select of a loop on a lookahead kind, alone or
+// behind a counter, for a counter that is zero or not: the kinds that have
+// a case of their own, in order, and the target for any other kind and for
+// one the packet is too short for. The first case that matches is the one
+// taken, so a case behind another for the same kind, or behind the one for
+// any kind, names nothing.
+func (sel *SelectOp) KindArms(zero bool) (arms []KindArm, rest int) {
+	for _, kase := range sel.Cases {
+		kind := kase.Values[len(kase.Values)-1]
+		counter := MatchVal{IsWildcard: true}
+		if len(kase.Values) == 2 {
+			counter = kase.Values[0]
+		}
+		switch {
+		case !counter.IsWildcard && counter.Bool != zero:
+		case kind.IsWildcard:
+			return arms, kase.Target
+		case !slices.ContainsFunc(arms, func(a KindArm) bool { return a.Kind == kind.Value }):
+			arms = append(arms, KindArm{kind.Value, kase.Target})
+		}
+	}
+	return arms, sel.Default
+}
+
 // CounterIsZeroTarget picks the dispatch target of an is_zero() select for
 // one outcome, falling back to the default when no explicit case matches.
 // The loader has already validated that the select has two-arm shape.

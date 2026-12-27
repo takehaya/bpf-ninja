@@ -1,6 +1,8 @@
 package codegen
 
 import (
+	"slices"
+
 	"github.com/cilium/ebpf/asm"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
 )
@@ -10,7 +12,12 @@ import (
 // region end, avoiding two correlated mutable quantities in the verifier.
 func (c *pmCtx) cursorCounter(entry *vocab.ParseState) string {
 	sel := entry.Trans.Select
-	if !hasCounterAndKindKeys(sel) || counterTrueTargetFor2Key(sel) != vocab.StateAccept {
+	if !hasCounterAndKindKeys(sel) {
+		return ""
+	}
+	// Whatever follows the region, the walk ends well.
+	arms, rest := sel.KindArms(true)
+	if slices.ContainsFunc(append(armTargets(arms), rest), func(target int) bool { return target != vocab.StateAccept }) {
 		return ""
 	}
 	for i, st := range c.machine.States {
