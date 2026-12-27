@@ -681,7 +681,7 @@ The memory check covers all counters of one `inject-run` process together.
 Ungrouped tables allocate values per load.
 Grouped tables share `max_entries` across copies of the same rule, hook and program type.
 
-- Each combination allows 1,025 attempts, including failures.
+- Each combination of rule, hook and program type allows 1,025 attempts, including failures.
   Later loads increase `follow_over_limit`.
   After 65,536 remembered hooks the list can be incomplete and new adds require a restart.
 - Requests fit in 65,536 bytes including JSON escaping and newline.
