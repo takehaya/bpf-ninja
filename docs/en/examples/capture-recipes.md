@@ -4,6 +4,7 @@ Replace `eth0` with a test interface running an XDP program with BTF.
 By default, bpf-ninja captures packets at program entry.
 To observe another program or function, [choose the capture point and the target](../cli/capture.md).
 If you have no program to observe yet, [run the automated checks in isolated namespaces](netns-capture.md).
+When saving every packet is too much or you only need counts and breakdowns, see [Common counting recipes](stat-recipes.md).
 
 The `-c` flag counts matching records.
 Press Ctrl-C to stop early.

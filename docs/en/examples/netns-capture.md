@@ -6,6 +6,7 @@ It leaves existing interfaces and XDP programs untouched.
 
 To compare packets at entry and exit yourself, [test XDP capture manually](../handtest.md).
 For individual commands, see [Common capture recipes](capture-recipes.md).
+To run the automated checks for `--stat` counting commands in the same way, see [Common counting recipes](stat-recipes.md#run-the-automated-checks).
 
 ## Requirements
 

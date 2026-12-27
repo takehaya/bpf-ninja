@@ -3,6 +3,7 @@
 `--stat` counts matching calls in a kernel BPF map without saving packets.
 It can also sum packet fields and function arguments.
 Add `-w PATH` to save the matching packets too.
+Find commands and output by goal in [Common counting recipes](../examples/stat-recipes.md).
 
 The target must be a loaded BPF program with type information (BTF).
 `-i eth0` selects the XDP program on `eth0`.

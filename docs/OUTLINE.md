@@ -12,11 +12,17 @@
 - [CLI コマンドとフラグの一覧](docs/ja/cli/generated/commands.md) | コマンドとフラグの自動生成リファレンス
 - [リリース履歴](docs/ja/releases.md) | 各リリースの新機能と、動作の変更
 
-### 2. パケットキャプチャと観測点
+### 2. パケットキャプチャとカウント
+
+パケットキャプチャは、フィルタに一致したパケットを BPF プログラムの処理の前後で保存し、中身を確かめる機能です。どこで取るかは[観測点と対象を選ぶ](ja/cli/capture.md)、保存の形式は[出力の分割、結合とサイズ制限](ja/cli/output.md)で説明します。
+
+ただし、保存するだけでは困る場面もあります。通信が多いとファイルは増え続け、読み出しが追いつかなければパケットが欠けます。破棄された数や、多い宛先ポートを知りたいときは、保存したあとに集計する手間もかかります。
+
+そのようなときは `--stat` を使います。パケットを保存せずに、フィルタに一致した呼び出しとバイト数をカーネル内で数えます。`-w` を付ければ、保存も同時にできます。使い方は[呼び出しとバイト数を数える](ja/cli/stat.md)、目的別の例は[定番カウントレシピ](ja/examples/stat-recipes.md)を参照してください。
 
 - [観測点と対象を選ぶ](docs/ja/cli/capture.md) | 観測モードの選び方と、プログラムや関数を指定する方法
-- [入口と出口の両方で絞り込む](docs/ja/cli/gated-capture.md) | 二つの `--mode` で同じパケットの処理前後を比較し、`--emit` で出力を選択
 - [呼び出しとバイト数を数える](docs/ja/cli/stat.md) | `--stat` で一致した呼び出しとバイト数を BPF map で数え、表、行の状態、JSON Lines を読む
+- [入口と出口の両方で絞り込む](docs/ja/cli/gated-capture.md) | 二つの `--mode` で同じパケットの処理前後を比較し、`--emit` で出力を選択
 - [関数の引数とメンバーで絞り込む](docs/ja/arg-member-filter.md) | `--arg-filter` と `--arg-echo` で、整数の引数とポインター引数のメンバーを比べる
 - [フィルタ用の set を作成して更新する](docs/ja/cli/sets.md) | `@set` で参照する map の作成、キーの追加と削除、容量の変更
 - [出力の分割、結合とサイズ制限](docs/ja/cli/output.md) | pcap-ng と raw の使い分け、tag ごとの分割と出力サイズの上限
@@ -35,6 +41,7 @@
 ### 4. 使用例とトラブル対応 <!-- page: part1-ch5 -->
 
 - [定番キャプチャレシピ](docs/ja/examples/capture-recipes.md) | ポートや送信元、XDP の判定による絞り込みと、出力の保存方法
+- [定番カウントレシピ](docs/ja/examples/stat-recipes.md) | パケット数やバイト数、XDP の判定、宛先ポート、パケット長の集計と JSON 出力
 - [トンネルと多段ヘッダーのフィルタ例](docs/ja/examples/tunnel-filters.md) | VXLAN や GTP-U の内側の条件、VLAN や MPLS の式と取得例
 - [実行中の set を更新する](docs/ja/examples/runtime-sets.md) | ICMP の取得条件を途中で変え、tag ごとにファイルを完成させる
 - [フィルタをロードせず確認する](docs/ja/examples/inspect-filter.md) | `--dsl-help` と `--dump-asm` で構文と生成された命令を確認

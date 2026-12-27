@@ -10,6 +10,7 @@
 # bpf-ninja <span>documentation</span>
 
 Capture packets before and after a running BPF program processes them, and save its verdict in pcap-ng.
+When saving every packet is too much or you only need numbers, `--stat` counts matching calls and bytes in the kernel.
 Works across 11 network and tunnel hook kinds without changing the target program.
 
 [Quick start](getting-started.md)
@@ -23,6 +24,8 @@ Works across 11 network and tunnel hook kinds without changing the target progra
 
 - <i class="fa fa-exchange" aria-hidden="true"></i> [Common capture recipes](examples/capture-recipes.md)\
   Find a command to filter by source address, port or XDP verdict.
+- <i class="fa fa-bar-chart" aria-hidden="true"></i> [Common counting recipes](examples/stat-recipes.md)\
+  Count matching packets and bytes or group by verdict and port with `--stat`, without saving packets.
 - <i class="fa fa-filter" aria-hidden="true"></i> [Write a filter](dsl-introduction.md)\
   Use Kunai to match ports or headers inside a tunnel.
 - <i class="fa fa-code-fork" aria-hidden="true"></i> [Trace calls](inject-run.md)\
@@ -34,13 +37,14 @@ Works across 11 network and tunnel hook kinds without changing the target progra
 
 ## Examples and reference
 
-### Packet capture
+### Packet capture and counting
 
 - [Test captures in isolated network namespaces](examples/netns-capture.md)
 - [Test XDP capture manually](handtest.md)
 - [Choose the capture point and the target](cli/capture.md)
-- [Capture packets that match at entry and exit](cli/gated-capture.md)
 - [Count calls and bytes](cli/stat.md)
+- [Common counting recipes](examples/stat-recipes.md)
+- [Capture packets that match at entry and exit](cli/gated-capture.md)
 
 ### Output and performance
 

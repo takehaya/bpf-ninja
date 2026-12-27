@@ -2,7 +2,7 @@
 
 <a id="bpf-ninja-のパケットキャプチャを手で試す"></a>検証用の Linux VM に小さな XDP プログラムを用意し、ping を送って処理前後のパケットを比べます。
 初めて試す場合は、ビルド後に [Part 1](#part-1-エントリ関数に-fentry-と-fexit-を付ける) を最後まで進めてください。
-フィルタの一致と不一致を確かめ、pcap を読み、作成した環境を片付けるところまで試せます。
+フィルタの一致と不一致を確かめ、pcap を読み、件数だけを数え、作成した環境を片付けるところまで試せます。
 
 - [Part 2](#part-2---func-でサブ関数をプローブする) では `--func` でサブ関数を選びます。
 - [Part 3](#part-3-tail-call-の先でサブ関数をプローブする) では tail call の呼び出し先を観測します。
@@ -131,7 +131,22 @@ tcpdump -n -r /tmp/capture.pcap
 
 pcap-ng 形式のファイルが生成され、tcpdump で読み取れることを確認します。`-w` は拡張子にかかわらず pcap-ng 形式で書き出します。
 
-### 1.7 後片付けをする
+### 1.7 件数だけを数える
+
+パケットを保存せず、一致した呼び出しとバイト数だけをカーネル内の BPF map で数えます。
+
+```bash
+sudo ./bpf-ninja -i vtest0 --stat '(calls, bytes)' "eth/ipv4/icmp"
+# 最初の表が表示されてから、別のターミナルで実行します
+# sudo ip netns exec nstest ping -c 5 10.77.0.1
+```
+
+送信後にターミナル 1 で Ctrl-C を押します。
+`vtest0` の XDP プログラムは `nstest` から届いた Echo Request だけを処理します。
+5 回の ping で `CALLS` が `5`、`bytes` が `490`、stderr に `stat status=complete` が出ることを確認します。
+`RMISS` や `NOPKT` などの列の意味は[呼び出しとバイト数を数える](cli/stat.md)を参照してください。
+
+### 1.8 後片付けをする
 
 ```bash
 sudo ip link set dev vtest0 xdp off

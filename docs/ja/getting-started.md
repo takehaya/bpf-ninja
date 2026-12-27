@@ -97,6 +97,19 @@ sudo bpf-ninja -i eth0 -c 10 \
   | tcpdump -n -r -
 ```
 
+## 最初のカウント
+
+一致する通信が多く全パケットを保存しにくいときや、件数とバイト数だけを知りたいときは `--stat` でカーネル内のカウンタを更新します。
+`--stat` は `--mode xdp` と併用できないため、BTF 付きの XDP プログラムが動いているインターフェース（または `-p` で指定したプログラム）を対象にします。
+
+```sh
+sudo bpf-ninja -i eth0 --stat '(calls, bytes)' \
+  'eth/ipv4/tcp[dport==443]'
+```
+
+1 秒ごとに累計と増分の表を表示し、Ctrl-C で停止すると最後の集計と `stat status=complete` を出力します。
+目的別の例は[定番カウントレシピ](examples/stat-recipes.md)、列や終了状態の意味は[呼び出しとバイト数を数える](cli/stat.md)を参照してください。
+
 ## 次に読む資料を選ぶ
 
 - [定番キャプチャレシピ](examples/capture-recipes.md)で、目的に合うコマンドを選びます。
