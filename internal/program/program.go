@@ -605,7 +605,7 @@ func (p *Probe) createFlowDissectorNhoff(initialTargets int) (int, error) {
 // records which targets attached and which were refused. It fails when a
 // target fails the whole load or when no target attached.
 func (p *Probe) attachTargets(plan *attachPlan, targets []attach.Target, filters []filter.TargetFilters, records []*record.Layout) error {
-	// Validate every requested argument before attaching even the first
+	// Validate every requested argument before loading even the first
 	// observer. A bad filter must not turn into a partial capture.
 	sites := make([]targetSite, len(targets))
 	for i, t := range targets {
@@ -717,7 +717,7 @@ func (plan *attachPlan) targetSite(slot, snapKey int, tf filter.TargetFilters, r
 //
 // A non-empty reason means this target was refused and the capture can go
 // on without it; an error with an empty reason fails the whole load. Either
-// way the observers this call attached are closed again. notes are
+// way we close all programs and links added by this call. notes are
 // diagnostics that do not refuse the target.
 func (p *Probe) attachTarget(plan *attachPlan, nhoffSlot int, t attach.Target, site targetSite) (notes []attach.TargetDiagnostic, reason string, err error) {
 	h := plan.hook
@@ -842,8 +842,8 @@ func (p *Probe) attachFlowDissectorNhoffEntry(plan *attachPlan, nhoffSlot int, t
 }
 
 // settleTarget ends an attachTarget call that started with startProgs
-// programs and startLinks links: after an error it closes the observers the
-// call attached, otherwise it records t's program as their owner.
+// programs and startLinks links. On error it closes new links and programs,
+// including any loaded but never attached. On success it records their owner.
 func (p *Probe) settleTarget(t attach.Target, startProgs, startLinks int, err error) {
 	if err != nil {
 		p.links = closeTargetResources(p.links, startLinks)
@@ -1007,7 +1007,7 @@ func tracingLabel(isFexit bool) (string, ebpf.AttachType) {
 // attaches it to funcName on targetProg, and appends prog+link to probe.
 // Callable multiple times to build up a multi-attach probe; on failure it
 // closes probe (unwinding maps and any attaches already made).
-// Shared by loadMulti (capture) and LoadArgEcho (diagnostic).
+// LoadArgEcho uses this wrapper for its single observer.
 func attachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcName string, attachType ebpf.AttachType, insns asm.Instructions, allowDispatcherSlot bool, availability attach.FuncAvailability) error {
 	if err := tryAttachTracingProbe(probe, targetProg, name, funcName, attachType, insns, allowDispatcherSlot, availability); err != nil {
 		_ = probe.Close()
@@ -1026,8 +1026,8 @@ func tryAttachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcNam
 	return attachLoadedProbe(probe, probe.progs[len(probe.progs)-1], targetProg, name, funcName, attachType)
 }
 
-// loadTracingProbe loads insns as tryAttachTracingProbe does and appends the
-// program to probe without attaching it.
+// loadTracingProbe checks and loads insns, then appends the program to
+// probe without attaching it.
 func loadTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcName string, attachType ebpf.AttachType, insns asm.Instructions, allowDispatcherSlot bool, availability attach.FuncAvailability) error {
 	var run *statRun
 	if probe.plan != nil {

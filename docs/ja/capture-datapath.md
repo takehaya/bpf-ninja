@@ -74,7 +74,7 @@ loader は `program.LoadMultiPointRecord` か `program.LoadMultiPointRecordFollo
 3. `compileStages` が stage ごとに 1 回フィルタをコンパイルします。結果は全 target で共有します。
 4. `createShardedRingbuf` が ring を作り、`initExportStats` が計数の map を作ります。
 5. `createGatedHold`、`createScratch`、`createRecordSnapshot`、`createSetGate` が、必要な補助 map だけを作ります。
-6. `attachTargets` が target ごとに `attachTarget` を呼びます。`attachTarget` は stage ごとに `attachPlan.observerInsns` で命令列を作り、`tryAttachTracingProbe` でロードして attach します。
+6. `attachTargets` は全 target の引数の位置を確認してから、target ごとに `attachTarget` を呼びます。`attachTarget` は stage ごとに `attachPlan.observerInsns` で命令列を作り、`loadTracingProbe` でロードします。全 stage のロードが済むと、`attachLoadedProbe` で順に attach します。
 
 `observerInsns` は次の表のとおり builder を選びます。
 

@@ -6,7 +6,7 @@ bpf-ninja は capture、`--stat`、`--arg-echo` のために fentry と fexit �
 
 ## 検査が行われる場所を知る
 
-検査は、`tryAttachTracingProbe` が tracing のプログラムをロードする前に行います。
+検査は、`loadTracingProbe` が tracing のプログラムをロードする前に行います。
 bpf-ninja が attach する tracing のプログラムはすべてここを通ります。
 
 - `--mode entry` と `--mode exit` の capture のプログラムと、gated capture、記録、[reload 後のプログラム](inject-hook-capture.md#reload-後のプログラムを追う) に capture が付ける observer

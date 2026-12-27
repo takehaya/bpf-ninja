@@ -6,7 +6,7 @@ This page lists those helpers, explains what the check rules out and what it doe
 
 ## Where the check runs
 
-`tryAttachTracingProbe` runs the check before it loads a tracing program.
+`loadTracingProbe` runs the check before it loads a tracing program.
 Every tracing program that bpf-ninja attaches goes through it:
 
 - the capture programs of `--mode entry` and `--mode exit`, including gated capture, recording, and the observers a capture attaches to [reloaded programs](inject-hook-capture.md#follow-a-hook-across-reloads)
