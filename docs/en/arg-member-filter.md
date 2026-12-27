@@ -426,8 +426,8 @@ Then `--list-params` still lists `unused` in the second position, but testing R2
 
 Before attaching at entry or exit, bpf-ninja checks static functions with two to five parameters for a read of the last declared argument register (R3 here).
 If Clang simply drops a parameter and shifts the others down, the caller has no argument to pass in that register.
-A read counts only if no path from the start of the function to that instruction writes the register first.
-The read may be conditional. A write on a previous loop iteration can rule it out.
+A read counts only if no path from the start of the function to that instruction writes the register before first reading it.
+The read may be conditional, and the argument may be updated afterwards, as in a loop with `hash ^= x`.
 
 Forwarding in the same register counts if the called BPF function passes the same read check or a recognized fixed-arity helper takes the argument.
 If the kernel leaves the destination of a distant call ambiguous, the call supplies no evidence. An earlier read can still count.

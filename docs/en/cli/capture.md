@@ -301,7 +301,7 @@ A static function that accepts direct reads is read directly.
 ### Check argument positions
 
 When `--arg-filter`, `--arg-echo` or `--record` reads arguments, bpf-ninja checks the function's BTF prototype.
-A static function must declare two to five parameters and read the last argument register at an instruction that no path reaches after writing that register.
+A static function must declare two to five parameters, and an instruction must read the last argument register. No path to that instruction may write the register before first reading it.
 In a global function too, a vector, or a struct or integer of more than 8 bytes, passed by value is an error.
 If the check fails when the capture starts, bpf-ninja attaches to no target. See [Check that arguments stay in registers](../arg-member-filter.md#check-that-arguments-stay-in-registers) for the remedies.
 Hooks tagged by `inject-run` skip this check.

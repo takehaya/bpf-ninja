@@ -45,10 +45,12 @@ func ArgReads(insns asm.Instructions, start int) (uint8, error) {
 }
 
 // CertainArgReads looks for evidence that a loaded function receives a
-// register as an argument. A read counts only if no path from entry to that
-// instruction writes the register, including paths around a loop. Otherwise
-// a local set and used under the same condition can look like an argument.
-// This assumes the verifier removed or neutralized unreachable reads.
+// register as an argument. An instruction that reads it counts only if no path
+// in the graph writes the register before first reading it. The verifier
+// keeps an instruction only if it reached it, on one of these paths, and there
+// the first access was a read of what the caller passed. An update in a loop
+// (hash ^= x) therefore counts, while a local variable that is set and used
+// under the same condition does not.
 //
 // A fixed-arity helper reads its arguments. A BPF call counts the reads
 // found in its callee by the same rule. This assumes the caller supplies
@@ -106,6 +108,12 @@ func (a *argReader) target(i int) (int, error) {
 	return 0, fmt.Errorf("instruction %d targets no instruction", i)
 }
 
+// access is what the paths to an instruction did with R0-R5 before it.
+type access struct {
+	fresh uint8 // some path neither read nor wrote it
+	lost  uint8 // some path wrote it before reading it
+}
+
 // reads returns the registers R0-R5 that some path from the function at start
 // reads before writing, or those it certainly reads (see CertainArgReads).
 func (a *argReader) reads(start int) (uint8, error) {
@@ -117,20 +125,16 @@ func (a *argReader) reads(start int) (uint8, error) {
 	}
 	a.busy[start] = true
 	defer delete(a.busy, start)
-	// For ArgReads, written[i] contains registers written on every path
-	// to i. For CertainArgReads, a write on any path suffices. Record the
-	// reads per instruction until all joins have settled, since visiting a
-	// second predecessor can invalidate a read.
-	written, uses, work := map[int]uint8{start: 0}, map[int]uint8{}, []int{start}
+	before, uses, work := map[int]access{start: {fresh: 0b111111}}, map[int]uint8{}, []int{start}
 	for len(work) > 0 {
 		i := work[len(work)-1]
 		work = work[:len(work)-1]
 		if i < 0 || i >= len(a.insns) {
 			return 0, fmt.Errorf("control leaves the program at %d", i)
 		}
-		w := written[i]
+		s := before[i]
 		if op := a.insns[i].OpCode; a.certain && op.Class().IsJump() && op.JumpOp() != asm.Call && !exact(&a.insns[i]) {
-			// An unknown jump could bring a write back to any read.
+			// It may lead to any instruction.
 			a.memo[start] = 0
 			return 0, nil
 		}
@@ -138,40 +142,32 @@ func (a *argReader) reads(start int) (uint8, error) {
 		if err != nil {
 			return 0, err
 		}
-		uses[i] = use &^ w
-		w |= def
+		uses[i] = use
+		s.fresh &^= use
+		s.lost |= s.fresh & def
+		s.fresh &^= def
 		succ, err := a.successors(i)
 		if err != nil {
 			return 0, err
 		}
 		for _, n := range succ {
-			if a.mergeWritten(written, n, w) {
+			old, seen := before[n]
+			if both := (access{old.fresh | s.fresh, old.lost | s.lost}); !seen || both != old {
+				before[n] = both
 				work = append(work, n)
 			}
 		}
 	}
 	out := uint8(0)
-	for _, use := range uses {
-		out |= use
+	for i, use := range uses {
+		if a.certain {
+			out |= use &^ before[i].lost
+		} else {
+			out |= use & before[i].fresh
+		}
 	}
 	a.memo[start] = out
 	return out, nil
-}
-
-// mergeWritten reports whether the successor needs another visit.
-func (a *argReader) mergeWritten(written map[int]uint8, n int, w uint8) bool {
-	if old, seen := written[n]; seen {
-		if a.certain {
-			w |= old
-		} else {
-			w &= old
-		}
-		if w == old {
-			return false
-		}
-	}
-	written[n] = w
-	return true
 }
 
 // operandsAt returns the registers R0-R5 the instruction at i reads and writes

@@ -233,7 +233,7 @@ func TestBpfArgEchoPositions(t *testing.T) {
 		{"to_adder", ""},
 		{"after_vector", `"p" is a vector`},
 		{"same_condition", "certain read of incoming R3"},
-		{"updated_in_loop", "certain read of incoming R3"},
+		{"updated_in_loop", ""},
 		{"after_cpu", ""},
 	} {
 		for _, exit := range []bool{false, true} {
