@@ -519,6 +519,8 @@ parser IPv4Parser(packet_in pkt, out ipv4_h hdr, ...) {
 
 `decrement` の引数には 3 つの形があります。literal の `pc.decrement(4)`、aux フィールドの `pc.decrement(opt.length)`、lookahead slice の `pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0])` です。aux フィールド形は byte-aligned な 8 bit フィールドに限り、primary は使えません。`set` の対象は primary のフィールドのみです。
 
+`decrement` が読む値は、0 を含めて counter の残り以下なら何でも構いません。lookahead で読んだ長さによる `pkt.advance` は、読んだ byte より先に進む必要があります。長さがそれより小さいパケットは reject され、領域の中なら不正な領域として扱われます。
+
 ## 8. @kunai_* アノテーション
 
 annotation はすべて structured 形式 `@name[k=v, ...]` で書きます。未知の annotation 名は将来の予約として無視されますが、既知の annotation にある未知のキーは reject されます。typo に気付かないまま no-op になるのを防ぐためです。header と parser の annotation の定義は `vocab/header_annotations.go` にあります。

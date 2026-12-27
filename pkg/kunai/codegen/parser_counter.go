@@ -131,7 +131,6 @@ func (c *pmCtx) emitCounterOp(op vocab.CounterOp, at headerAt, env counterEnv, f
 			insns = append(insns, foldOffsetIntoScalar(env.scratchB, env.offset, loadByteOff, failLabel)...)
 			insns = append(insns, boundedScalarLoad(env.scratchA, env.scratchStart, env.scratchB, env.scratchEnd, asm.Byte, failLabel)...)
 			insns = append(insns,
-				asm.JLT.Imm(env.scratchA, int32(op.DecrementLookaheadByteOff+1), failLabel),
 				asm.LoadMem(env.scratchB, env.stackBase, resolvedSlot, asm.DWord),
 				asm.JLT.Reg(env.scratchB, env.scratchA, failLabel),
 				asm.Sub.Reg(env.scratchB, env.scratchA),

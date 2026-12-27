@@ -763,9 +763,9 @@ func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cb
 // read, to the end of the region a counter declares: the entry's region
 // counter (the region ends at an absolute cursor; a cursor already there
 // breaks), or the remaining-bytes counter of a (counter, kind) select
-// (the region ends that many bytes past the cursor; zero bytes left
-// takes the select's terminal counter-true target). It emits nothing for
-// an entry with neither.
+// (the region ends that many bytes past the cursor). Zero left takes the
+// terminal counter-true target of such a select, whatever its counter
+// counts. It emits nothing for an entry with neither.
 func (c *pmCtx) emitCallbackRegionEnd(entry *vocab.ParseState, breakLabel, rejectLabel string) (asm.Instructions, error) {
 	if c.regionCounter != "" {
 		slot, err := c.counterSlot(c.regionCounter)
@@ -796,16 +796,21 @@ func (c *pmCtx) emitCallbackRegionEnd(entry *vocab.ParseState, breakLabel, rejec
 	if err != nil {
 		return nil, err
 	}
-	return asm.Instructions{
+	insns := asm.Instructions{
 		asm.LoadMem(asm.R1, asm.R2, mainStackOffsetFromCb(slot), asm.DWord),
 		asm.JEq.Imm(asm.R1, 0, zeroLabel),
+	}
+	if !c.isByteRegion(slices.Index(c.machine.States, entry)) {
+		return insns, nil
+	}
+	return append(insns,
 		asm.JGT.Imm(asm.R1, ScratchBufSize, rejectLabel),
 		asm.Add.Reg(asm.R1, asm.R3),
 		asm.JGT.Imm(asm.R1, ScratchBufSize, rejectLabel),
 		asm.Add.Reg(asm.R1, asm.R4),
 		asm.JGT.Reg(asm.R1, asm.R5, rejectLabel),
 		asm.Mov.Reg(asm.R5, asm.R1),
-	}, nil
+	), nil
 }
 
 // boundRegionChecksByPacketEnd returns the callback's instructions with
@@ -1387,6 +1392,11 @@ func (c *pmCtx) emitSiblingCallbackBody(sib *vocab.ParseState, addr *selectAddr,
 			}
 			addr.dist.Move(vocab.UnknownDist)
 			insns = append(insns, tail...)
+			if !c.checksLengthAtCounter(sib, adv) {
+				// It must move past the length byte (D-028); R1 still
+				// holds the length.
+				insns = append(insns, asm.JLE.Imm(asm.R1, int32(vt.LenFieldByteOff), breakLabel))
+			}
 		case vocab.AdvanceOpLiteral:
 			n := int32(adv.LiteralBytes)
 			insns = append(insns,
@@ -1406,7 +1416,18 @@ func (c *pmCtx) emitSiblingCallbackBody(sib *vocab.ParseState, addr *selectAddr,
 	return insns, nil
 }
 
-// emitSiblingCounters lowers the counter ops of emitSiblingCallbackBody.
+// checksLengthAtCounter reports whether emitSiblingCounters checks that adv,
+// a lookahead advance of sib, moves past its length byte (D-028): the
+// region's counter is decremented by the same byte.
+func (c *pmCtx) checksLengthAtCounter(sib *vocab.ParseState, adv vocab.AdvanceOp) bool {
+	return slices.ContainsFunc(sib.Counters, func(op vocab.CounterOp) bool {
+		return op.Counter == c.regionCounter && op.DecrementLookaheadByteOffR && op.DecrementLookaheadByteOff == adv.Skip.LenByteOff
+	})
+}
+
+// emitSiblingCounters lowers the counter ops of emitSiblingCallbackBody. A
+// decrement of the region's counter moves with the cursor and needs no
+// code, except for the check on the length of the advance beside it.
 func (c *pmCtx) emitSiblingCounters(sib *vocab.ParseState, addr *selectAddr, breakLabel string) (asm.Instructions, error) {
 	var insns asm.Instructions
 	for _, op := range sib.Counters {

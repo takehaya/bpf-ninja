@@ -519,6 +519,8 @@ parser IPv4Parser(packet_in pkt, out ipv4_h hdr, ...) {
 
 The argument to `decrement` has three forms: a literal, `pc.decrement(4)`; an aux field, `pc.decrement(opt.length)`; and a lookahead slice, `pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0])`. The aux field form is limited to byte-aligned 8-bit fields and cannot use the primary header. `set` reads only fields of the primary header.
 
+A decrement may read any value up to what the counter holds, including 0. An advance by a peeked length must move past the byte it reads, so the packet is refused, or the region is malformed, when that length is too small.
+
 ## 8. @kunai_* annotations
 
 All annotations use the structured form `@name[k=v, ...]`. Unknown annotation names are ignored as reserved for future use, but unknown keys of a known annotation are rejected, so that a typo does not silently become a no-op. The header and parser annotations are defined in `vocab/header_annotations.go`.

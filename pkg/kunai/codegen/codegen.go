@@ -1432,6 +1432,7 @@ func variableTailSkipFromHeaderLength(vs *vocab.HeaderLength) variableTailSkip {
 		LenMask:         vs.LenMask,
 		LenShift:        vs.LenShift,
 		Scale:           vs.Scale,
+		Base:            vs.Addend,
 		MinimumTotal:    vs.Base,
 	}
 }

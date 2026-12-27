@@ -222,16 +222,7 @@ func emitVariableTrail(at headerAt, vt variableTailSkip, env trailEnv, failLabel
 // Base. `shift` is log2(vt.Scale), validated by the caller. Shared by the
 // parser's advance (emitVariableTrail) and the where-side entry walk
 // (emitStaticStackEntryAddress) so both measure an entry the same way.
-//
-// vt.MinValue would naturally emit a `JLT reg, MinValue, fail` guard
-// before the bounds compute. In the bpf_loop callback path
-// (parse_options self-loop) the extra branch inflates verifier state IDs
-// across MAX_DEPTH iterations and trips the 1M insn limit on kernels 6.1
-// / 6.6 / 6.12 / 6.18. Termination is still bounded by MAX_DEPTH, so a
-// length=0/1 byte just costs MAX_DEPTH wasted iterations rather than
-// spinning indefinitely; the guard is a polish item we defer until the
-// callback can carry a tight early-exit label that won't accumulate
-// scalar IDs.
+// A lookahead advance checks for itself that it moves past its length byte.
 func emitTailLengthScalar(vt variableTailSkip, shift int, reg asm.Register, failLabel string) asm.Instructions {
 	var insns asm.Instructions
 	if vt.LenMask != 0 {
