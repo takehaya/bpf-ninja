@@ -196,7 +196,7 @@ func NewWriter(path string, cfg Config) (*Writer, error) {
 	} else if cfg.IsFexit {
 		err = w.initExitMode(dest)
 	} else if useFast {
-		w.fastWriter, err = NewFastNgWriterComment(dest, cfg.linkTypeOrDefault(), cfg.SessionComment)
+		w.fastWriter, err = NewFastNgWriter(dest, cfg.linkTypeOrDefault(), cfg.SessionComment)
 	} else {
 		intf := pcapgo.DefaultNgInterface
 		intf.LinkType = cfg.linkTypeOrDefault()

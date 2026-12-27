@@ -1352,7 +1352,7 @@ func runXDPNative(cmd *cli.Command) error {
 	printProbeWarnings(probe)
 	xdpHook, _ := hook.ByName(hook.KindXDP)
 	cfg := outputConfigFor(xdpHook, false)
-	cfg.SessionComment = captureClock().Comment()
+	cfg.SessionComment = output.SessionComment(captureClock(), nil)
 	return runCaptureLoop(cmd, probe, cfg, fmt.Sprintf("xdp-native on %s", ifaceName), sets, nil)
 }
 

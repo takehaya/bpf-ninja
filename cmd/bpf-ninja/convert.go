@@ -103,7 +103,7 @@ func runConvert(ctx context.Context, cmd *cli.Command) error {
 	// Raw dumps carry no hook identity in their header today, so the
 	// offline convert always renders Ethernet framing (all raw-dump
 	// capable hooks are L2 hooks).
-	fastW, err := output.NewFastNgWriterComment(bw, layers.LinkTypeEthernet, rawDumpSession(files))
+	fastW, err := output.NewFastNgWriter(bw, layers.LinkTypeEthernet, rawDumpSession(files))
 	if err != nil {
 		return fmt.Errorf("creating pcap-ng writer: %w", err)
 	}
@@ -137,7 +137,7 @@ func rawDumpSession(files []string) string {
 		}
 		offset = got
 	}
-	return output.Session{Clock: output.ClockMonotonic, WallOffsetNs: offset}.Comment()
+	return output.SessionComment(fmt.Sprintf("clock=monotonic wall_offset_ns=%d", offset), nil)
 }
 
 // rawDumpOffset reads the wall offset from the header of a raw dump.

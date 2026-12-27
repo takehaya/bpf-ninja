@@ -25,17 +25,27 @@ const (
 	hookEPBHeaderSize     = 28
 )
 
-func detectHookLayout(paths []string) ([]string, layers.LinkType, error) {
-	var linkType layers.LinkType
-	var hooks []string
+// detectHookLayout returns the hook layout of the existing paths, if they
+// have one, and the session comment they share: none when one of them has
+// none or another, as the files of two runs do. found is false when no path
+// exists.
+func detectHookLayout(paths []string) (hooks []string, linkType layers.LinkType, comment string, found bool, err error) {
 	var legacy bool
 	for _, path := range paths {
-		names, lt, err := readHookLayout(path)
+		names, lt, c, err := readHookLayout(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, 0, fmt.Errorf("reading shard %s layout: %w", path, err)
+			return nil, 0, "", false, fmt.Errorf("reading shard %s layout: %w", path, err)
+		}
+		if !strings.HasPrefix(c, sessionCommentPrefix) {
+			c = ""
+		}
+		if !found {
+			comment, found = c, true
+		} else if c != comment {
+			comment = ""
 		}
 		if len(names) == 0 {
 			legacy = true
@@ -43,44 +53,45 @@ func detectHookLayout(paths []string) ([]string, layers.LinkType, error) {
 			hooks, linkType = names, lt
 		}
 		if legacy && len(hooks) > 0 {
-			return nil, 0, fmt.Errorf("cannot merge legacy and hook capture shards (%s)", path)
+			return nil, 0, "", false, fmt.Errorf("cannot merge legacy and hook capture shards (%s)", path)
 		}
 	}
-	return hooks, linkType, nil
+	return hooks, linkType, comment, found, nil
 }
 
-func readHookLayout(path string) ([]string, layers.LinkType, error) {
+func readHookLayout(path string) ([]string, layers.LinkType, string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	defer func() { _ = f.Close() }()
 	if err := validatePcapBlocks(f); err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	r, err := pcapgo.NewNgReader(f, pcapgo.DefaultNgReaderOptions)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
+	comment := r.SectionInfo().Comment
 	first, err := r.Interface(0)
 	if err != nil || !strings.HasPrefix(first.Description, hookDescriptionPrefix) {
-		return nil, 0, nil
+		return nil, 0, comment, nil
 	}
 	if _, _, err := r.ReadPacketData(); err != nil && !errors.Is(err, io.EOF) {
-		return nil, 0, err
+		return nil, 0, "", err
 	}
 	names := make([]string, r.NInterfaces())
 	for i := range names {
 		intf, err := r.Interface(i)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, "", err
 		}
 		names[i] = intf.Name
 	}
-	return names, first.LinkType, nil
+	return names, first.LinkType, comment, nil
 }
 
 // readHookBlock bounds allocation to one MiB, including headers and options. A malformed/truncated shard remains available on failure.

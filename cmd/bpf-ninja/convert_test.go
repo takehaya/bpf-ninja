@@ -26,7 +26,7 @@ func TestConvertRejectsV1(t *testing.T) {
 	if err := os.WriteFile(path, hdr, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fw, err := output.NewFastNgWriter(&bytes.Buffer{}, layers.LinkTypeEthernet)
+	fw, err := output.NewFastNgWriter(&bytes.Buffer{}, layers.LinkTypeEthernet, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestConvertOriginalLength(t *testing.T) {
 			}
 		}
 		var buf bytes.Buffer
-		fw, err := output.NewFastNgWriter(&buf, layers.LinkTypeEthernet)
+		fw, err := output.NewFastNgWriter(&buf, layers.LinkTypeEthernet, "")
 		if err != nil {
 			t.Fatal(err)
 		}

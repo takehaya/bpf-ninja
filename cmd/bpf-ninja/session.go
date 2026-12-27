@@ -11,35 +11,35 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/program"
 )
 
-// captureClock is the clock of the run's timestamps, without its programs.
-// The flags that choose it have been applied.
-func captureClock() output.Session {
+// captureClock is the clock line of the run's session comment. The flags
+// that choose the clock have been applied.
+func captureClock() string {
 	switch {
 	case capture.LegacyTimestamp:
-		return output.Session{Clock: output.ClockReader}
+		return "clock=reader"
 	case program.HWTimestampKfuncID != 0:
-		return output.Session{Clock: output.ClockRxHWTS}
+		return "clock=rx-hwts"
 	}
-	return output.Session{Clock: output.ClockMonotonic, WallOffsetNs: capture.WallOffsetNs}
+	return fmt.Sprintf("clock=monotonic wall_offset_ns=%d", capture.WallOffsetNs)
 }
 
-// session describes an observer run for its files: the clock, and the
-// attached targets. bySite numbers them as the hook layout does.
-func (r *observerRun) session(h *hook.Hook, attached []int, bySite bool) output.Session {
+// sessionComment describes an observer run for its files: the clock, and
+// the attached targets. bySite numbers them as the hook layout does.
+func (r *observerRun) sessionComment(h *hook.Hook, attached []int, bySite bool) string {
 	names := map[uint32]string{}
 	for _, info := range r.infos {
 		names[info.ProgID] = info.FuncName
 	}
-	s := captureClock()
+	var programs []string
 	for _, i := range attached {
 		t := r.targets[i]
-		p := output.SessionProgram{ID: t.ProgID, Hook: string(h.Kind), Name: names[t.ProgID], Func: t.FuncName}
+		p := fmt.Sprintf("id=%d hook=%s name=%s func=%s", t.ProgID, h.Kind, names[t.ProgID], t.FuncName)
 		if bySite {
-			p.SiteID = i + 1
+			p = fmt.Sprintf("site_id=%d %s", i+1, p)
 		}
-		s.Programs = append(s.Programs, p)
+		programs = append(programs, p)
 	}
-	return s
+	return output.SessionComment(captureClock(), programs)
 }
 
 // applyRecordIdent handles --record-ident. Only the pcap-ng of an observer

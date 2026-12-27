@@ -167,7 +167,7 @@ func TestEPBOriginalLength(t *testing.T) {
 	for name, write := range writers {
 		for orig, want := range map[uint32]int{1500: 1500, 129: 129, 128: 128, 127: 128, 0: 128, 64: 128, 1 << 20: 1 << 20} {
 			var buf bytes.Buffer
-			fw, err := NewFastNgWriter(&buf, layers.LinkTypeEthernet)
+			fw, err := NewFastNgWriter(&buf, layers.LinkTypeEthernet, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -194,7 +194,7 @@ func TestEPBOriginalLength(t *testing.T) {
 // padding remainder.
 func TestEPBSizeMatchesWritePacket(t *testing.T) {
 	var buf bytes.Buffer
-	fw, err := NewFastNgWriter(&buf, layers.LinkTypeEthernet)
+	fw, err := NewFastNgWriter(&buf, layers.LinkTypeEthernet, "")
 	if err != nil {
 		t.Fatalf("NewFastNgWriter: %v", err)
 	}

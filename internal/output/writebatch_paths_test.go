@@ -108,7 +108,7 @@ func TestWriteBatchLastBytes(t *testing.T) {
 				w.pcapWriter, err = pcapgo.NewNgWriter(sink, c.cfg.linkTypeOrDefault())
 			default:
 				w.bufWriter = bufio.NewWriterSize(sink, 64)
-				w.fastWriter, err = NewFastNgWriter(w.bufWriter, c.cfg.linkTypeOrDefault())
+				w.fastWriter, err = NewFastNgWriter(w.bufWriter, c.cfg.linkTypeOrDefault(), "")
 			}
 			if err != nil {
 				t.Fatal(err)

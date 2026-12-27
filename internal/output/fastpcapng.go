@@ -74,16 +74,11 @@ type FastNgWriter struct {
 	rec []byte
 }
 
-// NewFastNgWriter creates a writer with SHB + a single IDB written.
+// NewFastNgWriter creates a writer with SHB (with comment, if any) + a single IDB written.
 // Caller writes packets via WritePacket. The IDB has timestamp
 // resolution = nanoseconds (matches gopacket pcapgo default of
 // TimestampResolution: 9).
-func NewFastNgWriter(w io.Writer, linkType layers.LinkType) (*FastNgWriter, error) {
-	return NewFastNgWriterComment(w, linkType, "")
-}
-
-// NewFastNgWriterComment is NewFastNgWriter with a comment on the section.
-func NewFastNgWriterComment(w io.Writer, linkType layers.LinkType, comment string) (*FastNgWriter, error) {
+func NewFastNgWriter(w io.Writer, linkType layers.LinkType, comment string) (*FastNgWriter, error) {
 	fw := &FastNgWriter{w: w, linkType: uint16(linkType)}
 	if err := fw.writeSHB(comment); err != nil {
 		return nil, err

@@ -710,7 +710,7 @@ layout は 4 つあります。
 - multi-point と hook は、常に `FastNgWriter` を使います。EPB の option を書けるのがこの writer だけだからです。残りの 2 つも、`--record-ident` のときと合算のときは、同じ理由で `FastNgWriter` を使います。
 
 どの layout でも、`Config.SessionComment` を section header のコメントに書きます。
-`observerRun.session` が、時刻に使った時計と、開始時に attach した target から作ります。形は [session.go](../../internal/output/session.go) が決めます。
+`observerRun.sessionComment` が、時刻に使った時計と、開始時に attach した target から作ります。形は [session.go](../../internal/output/session.go) が決めます。
 
 `Config` は `observerRun.outputConfig` が作ります。
 `outputConfigFor` が hook の `LinkType` と `Actions` をコピーします。

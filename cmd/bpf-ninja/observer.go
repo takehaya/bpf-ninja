@@ -163,7 +163,7 @@ func (r *observerRun) capture() error {
 		return errors.Join(hook.UnsupportedTypeError(hookType), probe.Quiesce(), probe.Close())
 	}
 	cfg := r.outputConfig(h, multiPoint, layouts, probe)
-	cfg.SessionComment = r.session(h, probe.AttachedTargetIndices, layouts != nil).Comment()
+	cfg.SessionComment = r.sessionComment(h, probe.AttachedTargetIndices, layouts != nil)
 	if program.RecordIdent {
 		cfg.IdentNames = h.IdentNames()
 	}

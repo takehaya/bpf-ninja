@@ -711,7 +711,7 @@ The default writer depends on the layout.
 - multi-point and hook always use `FastNgWriter`, because it is the only writer that can write EPB options. For the same reason, so do the other two with `--record-ident` and in a merge.
 
 Every layout writes `Config.SessionComment` as the comment of the section header.
-`observerRun.session` builds it from the clock of the timestamps and from the targets attached at the start; [session.go](../../internal/output/session.go) defines its form.
+`observerRun.sessionComment` builds it from the clock of the timestamps and from the targets attached at the start; [session.go](../../internal/output/session.go) defines its form.
 
 `observerRun.outputConfig` builds the `Config`.
 `outputConfigFor` copies the hook's `LinkType` and `Actions`.

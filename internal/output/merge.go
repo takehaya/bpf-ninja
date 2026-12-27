@@ -74,18 +74,15 @@ func MergeOneTagShards(basePath string, numShards int, tag uint32, cfg Config) e
 // place. Shared by MergeShardFiles, the tag-split merge, and the `merge`
 // subcommand.
 func mergeFiles(inPaths []string, outPath string, cfg Config) error {
-	if comment, ok := sessionCommentOf(inPaths); ok {
+	hooks, linkType, comment, found, err := detectHookLayout(inPaths)
+	if err != nil {
+		return err
+	}
+	if found {
 		cfg.SessionComment = comment
 	}
-	if len(cfg.Hooks) == 0 {
-		hooks, linkType, err := detectHookLayout(inPaths)
-		if err != nil {
-			return err
-		}
-		cfg.Hooks = hooks
-		if len(hooks) > 0 {
-			cfg.LinkType = linkType
-		}
+	if len(cfg.Hooks) == 0 && len(hooks) > 0 {
+		cfg.Hooks, cfg.LinkType = hooks, linkType
 	}
 	if len(cfg.Hooks) > 0 {
 		return mergeHookFiles(inPaths, outPath, cfg)

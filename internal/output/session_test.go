@@ -17,37 +17,21 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/capture"
 )
 
-func testSession() Session {
-	return Session{Clock: ClockMonotonic, WallOffsetNs: 1700000000123456789, Programs: []SessionProgram{
-		{ID: 42, Hook: "xdp", Name: "xdp_entry", Func: "xdp_entry"},
-		{SiteID: 2, ID: 43, Hook: "xdp", Name: "xdp_entry", Func: "parse"},
-	}}
-}
-
-func TestSessionComment(t *testing.T) {
-	want := "bpf-ninja capture\nclock=monotonic wall_offset_ns=1700000000123456789\n" +
-		"program id=42 hook=xdp name=xdp_entry func=xdp_entry\n" +
-		"program site_id=2 id=43 hook=xdp name=xdp_entry func=parse"
-	if got := testSession().Comment(); got != want {
-		t.Errorf("comment %q, want %q", got, want)
-	}
-	// Only the monotonic clock has an offset that can be taken off again.
-	if got, want := (Session{Clock: ClockReader, WallOffsetNs: 5}).Comment(), "bpf-ninja capture\nclock=reader"; got != want {
-		t.Errorf("comment %q, want %q", got, want)
-	}
+func testSession() string {
+	return SessionComment("clock=monotonic wall_offset_ns=1700000000123456789", []string{"id=42", "id=43"})
 }
 
 func TestSessionCommentFitsOption(t *testing.T) {
-	s := testSession()
-	for i := range 3000 {
-		s.Programs = append(s.Programs, SessionProgram{ID: uint32(i), Hook: "tc", Name: "name", Func: "func"})
+	programs := make([]string, 3000)
+	for i := range programs {
+		programs[i] = fmt.Sprintf("id=%d hook=tc name=name func=func", i)
 	}
-	got := s.Comment()
-	if len(got) > maxSessionComment {
+	got := SessionComment("clock=reader", programs)
+	if len(got) > 65535 {
 		t.Fatalf("%d bytes do not fit in an option", len(got))
 	}
 	shown := strings.Count(got, "\nprogram ")
-	if want := fmt.Sprintf("\nprograms_omitted=%d", len(s.Programs)-shown); !strings.HasSuffix(got, want) {
+	if want := fmt.Sprintf("\nprograms_omitted=%d", len(programs)-shown); !strings.HasSuffix(got, want) {
 		t.Fatalf("ends in %q, want %q", got[len(got)-40:], want)
 	}
 }
@@ -62,7 +46,7 @@ func TestSessionCommentInEveryLayout(t *testing.T) {
 		for _, fast := range []string{"0", "1"} {
 			t.Run(name+" fast="+fast, func(t *testing.T) {
 				t.Setenv("BPF_NINJA_FAST_PCAPNG", fast)
-				cfg.SessionComment = testSession().Comment()
+				cfg.SessionComment = testSession()
 				base := filepath.Join(t.TempDir(), "out.pcapng")
 				w, err := NewWriter(base+".cpu0", cfg)
 				if err != nil {
@@ -79,7 +63,7 @@ func TestSessionCommentInEveryLayout(t *testing.T) {
 						t.Fatalf("%s: %v", merge, err)
 					}
 					for _, path := range []string{base + ".cpu0", base} {
-						if got := sectionComment(t, path); got != testSession().Comment() {
+						if got := sectionComment(t, path); got != testSession() {
 							t.Errorf("%s: %s has comment %q", merge, filepath.Base(path), got)
 						}
 					}
@@ -118,15 +102,14 @@ func TestMergeIgnoresForeignSectionComment(t *testing.T) {
 // A merge of two runs has no comment, since neither offset is right for all
 // packets, and not that of the run which asks for the merge.
 func TestMergeOfTwoRunsHasNoComment(t *testing.T) {
-	first, second := testSession(), testSession()
-	second.WallOffsetNs++
+	first, second := testSession(), SessionComment("clock=reader", nil)
 	for name, cfg := range map[string]Config{
 		"plain": {},
 		"hook":  {Hooks: []string{"a", "b"}},
 	} {
 		base := filepath.Join(t.TempDir(), "out.pcapng")
-		for cpu, s := range []Session{first, second} {
-			cfg.SessionComment = s.Comment()
+		for cpu, s := range []string{first, second} {
+			cfg.SessionComment = s
 			writeTaggedShard(t, fmt.Sprintf("%s.cpu%d", base, cpu), cfg, nil)
 		}
 		if err := MergeShardFiles(base, 2, cfg); err != nil {
@@ -245,7 +228,7 @@ func TestIdentComments(t *testing.T) {
 // blocks, and packets of another link type, which NgReader skips.
 func TestEPBOptionsStayInStep(t *testing.T) {
 	var b bytes.Buffer
-	fw, err := NewFastNgWriter(&b, layers.LinkTypeEthernet)
+	fw, err := NewFastNgWriter(&b, layers.LinkTypeEthernet, "")
 	if err != nil {
 		t.Fatal(err)
 	}

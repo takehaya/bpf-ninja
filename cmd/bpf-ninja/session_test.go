@@ -33,7 +33,7 @@ func TestObserverSession(t *testing.T) {
 		{"by site", true, "bpf-ninja capture\nclock=monotonic wall_offset_ns=1000\n" +
 			"program site_id=1 id=7 hook=xdp name=first func=decap\nprogram site_id=3 id=9 hook=xdp name=second func=second"},
 	} {
-		if got := r.session(h, []int{0, 2}, tc.bySite).Comment(); got != tc.want {
+		if got := r.sessionComment(h, []int{0, 2}, tc.bySite); got != tc.want {
 			t.Errorf("%s: comment = %q\nwant %q", tc.name, got, tc.want)
 		}
 	}
@@ -44,15 +44,15 @@ func TestCaptureClock(t *testing.T) {
 	for _, tc := range []struct {
 		legacy bool
 		kfunc  uint32
-		want   output.Session
+		want   string
 	}{
-		{false, 0, output.Session{Clock: output.ClockMonotonic, WallOffsetNs: 1000}},
-		{true, 0, output.Session{Clock: output.ClockReader}},
-		{false, 5, output.Session{Clock: output.ClockRxHWTS}},
+		{false, 0, "clock=monotonic wall_offset_ns=1000"},
+		{true, 0, "clock=reader"},
+		{false, 5, "clock=rx-hwts"},
 	} {
 		capture.LegacyTimestamp, capture.WallOffsetNs, program.HWTimestampKfuncID = tc.legacy, 1000, tc.kfunc
-		if got := captureClock(); got.Comment() != tc.want.Comment() {
-			t.Errorf("legacy=%v kfunc=%d: %q, want %q", tc.legacy, tc.kfunc, got.Comment(), tc.want.Comment())
+		if got := captureClock(); got != tc.want {
+			t.Errorf("legacy=%v kfunc=%d: %q, want %q", tc.legacy, tc.kfunc, got, tc.want)
 		}
 	}
 }
