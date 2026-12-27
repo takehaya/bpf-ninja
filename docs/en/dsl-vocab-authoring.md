@@ -257,7 +257,7 @@ A `transition select` without `default` also rejects implicitly. The P4-16 spec 
 
 | Statement | Meaning | Restrictions |
 |---|---|---|
-| `pkt.extract(<out>)` | Consumes an aux or the primary header and advances R4 | The header must be byte-aligned. The same aux cannot be extracted in several states |
+| `pkt.extract(<out>)` | Consumes an aux or the primary header and advances R4 | The header must be byte-aligned. When several states extract the same aux, a filter reads the last one the packet reached; an aux of a TLV walk must have one state |
 | `pkt.extract(<stack>.next)` | Pushes one element onto a stack | At most one push per state |
 | `pkt.advance(...)` | Skips bytes. The three templates are in §7.1 | An advance driven by a primary field cannot share a state with an extract, so put it in its own state. Advances driven by an aux, a lookahead or a literal can share it |
 | `pc.set(...)` / `pc.decrement(...)` | ParserCounter operations (§7.8) | The field that `set` reads must be in the primary header |
@@ -322,7 +322,7 @@ The restrictions are in `buildAdvance*` in `parser_machine.go`.
 - The codegen can advance only by whole bytes, so the shift needs `S >= 3`. A step can be at most 512 bytes, so `S <= 12`.
 - In (c), the lookahead width M is a multiple of 8 and at most 4096 (the 512-byte window a filter reads). The slice `[hi:lo]` must be exactly 8 bits and start on a byte boundary.
 - The mask also helps the verifier. Capping the value, as with `& 0x0F`, lets the verifier prove a static bound. ipv6.p4 uses a cap for the same purpose in `@kunai_variable_tail[..., mask=0xff]` (§8). For examples of raw advances, see the comments in ipv4.p4 / tcp.p4.
-- An advance of form (b) on the primary header assumes that R4 is fixed at the end of the primary header, so it cannot share a state with the extract. Put it in its own state.
+- An advance of form (b) on the primary header cannot share a state with an extract. Put it in its own state. It may follow another variable-length skip, as long as the parser extracts the primary header once, at the start.
 
 ### 7.2 MPLS-style chain self-loop
 
@@ -415,12 +415,14 @@ state parse_opt {
 }
 ```
 
-In the MVP, the loader's `computeAuxLayouts` and `computeAuxGating` recognize only two gating forms:
+A filter that reads the aux checks whether the packet has it. In two forms the loader (`computeAuxLayouts`) turns that check into one compare on the primary header, and the aux costs nothing to locate:
 
 1. The default→aux form. As in the GTP example above, there is exactly one explicit case, with all values 0, and default points to the aux state.
 2. The explicit form. The only explicit case points to the aux state, with a single key and a concrete value.
 
-The gating keys are fields of the primary header, and all keys must fit within the same byte. Any other form is an error; the loader does not silently accept it as an aux that is always present.
+The gating keys are fields of the primary header, all keys must fit within the same byte, and the aux must lie at the same offset on every path. A state that every packet reaches needs no check.
+
+Any other form works as well: an aux behind `pkt.advance` or a `@kunai_variable_tail`, two or more selects away from the entry, on paths of different length, or extracted by several states. The filter then keeps the position in a stack slot that the walk fills at the extract, and takes the aux as absent when no extract ran. quic.p4 reads `scid` this way, behind a connection ID whose length the packet decides. The slot takes one of the 36 8-byte slots of the stack, and only when the filter reads the aux. A header stack does not work this way: its first entry must lie at a fixed offset, and its entries must follow each other.
 
 ### 7.6 GRE-style flag-triggered optional
 
@@ -579,9 +581,7 @@ Next, the errors from the parser machine in `vocab/parser_machine.go`.
 | `select arm N does not fit key K, which is bit<W>` / `select arm true for key K` / `select arm N for a <counter>.is_zero() key` | A number must fit the key, and `true` / `false` go only with a `<counter>.is_zero()` key (§6.4) |
 | `state "X" pushes N stack entries; MVP allows at most one` | One push per state |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | Move the primary-driven advance to its own state |
-| `aux "X" extracted by multiple states` | Extract each aux in exactly one state |
-| `state "X" is reachable at two distinct byte offsets` | The static offset is ambiguous. Review the state graph |
-| `aux gating shape unsupported` / `keys span multiple bytes` | Use one of the two MVP forms of §7.5 |
+| `aux "X" extracted by multiple states (...), one of them inside an option walk` | A filter finds an option by its kind byte, so extract an aux of a TLV walk in exactly one state |
 | `has no start state` | The `state start` that P4-16 requires is missing |
 
 Finally, the errors from the resolver and codegen when a DSL expression is compiled.
@@ -595,6 +595,12 @@ Finally, the errors from the resolver and codegen when a DSL expression is compi
 | `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` / `loops on itself on a lookahead key` | The bpf_loop walk of a single-state self-loop can only continue, accept or reject, and replays only the extracts and the transition. Keep such a state to extracts and a select on a field of what it extracted, targeting itself, accept or reject, and let the next layer dispatch after accept. No loop form exits to another state. For a counter or `pkt.advance`, use the TLV walk of §7.7 or the ParserCounter walk of §7.8 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` iterate `<SELF>_MAX_DEPTH` times, and the limit is 32. Lower `<SELF>_MAX_DEPTH`, or make the bound explicit with `foo{n,m}` |
 | `select key h.f at L:C: the distance from h to the cursor is not fixed in this state` | The key names a header from an earlier state, and a variable-length skip lies in between, or the paths into the state (a loop included) differ. Move the select into the state that extracts the header |
+| `stack "s" of protocol "foo" starts at no fixed offset` / `the entries of stack "s" of protocol "foo" do not follow each other` | A filter indexes a header stack from a fixed base. Push it before any variable-length skip, and consume nothing else in the loop that pushes it (§7.5) |
+| `state "S" reads the length of counter "C" from a header field after it skipped the variable tail of H` | Move `pc.set`, or the decrement by a field, to a state that extracts no header with a `@kunai_variable_tail` |
+| `state "S" extracts X, whose header has a variable tail, inside the loop of state "L"` | A TLV walk does not skip the tail of an option. Skip it with `pkt.advance` (§7.7) |
+| `state "S" only selects on a lookahead or a counter and every arm accepts or rejects` | Move the select into the state before it |
+| `state "S" advances by a field of h, whose latest extract lies at no fixed distance` | Extract the primary header once, first in the parser |
+| `the option region walked by state "S" starts at no fixed offset` | A malformed region cannot be stepped over there. Add `@kunai_option_region[on_fault=fail]` (§8) |
 | `select key h.f at L:C: no state on the way here extracts h` | The key names a header that is not extracted before the select. Extract it first |
 | `select key h.f at L:C: @kunai_writeback replaces this field, and codegen does not keep the new value here` | The header that replaces `h.f` has no `@kunai_variable_tail` or is extracted in a TLV walk, or some path extracts `h` again or does not extract it. Select on the `source` field of that header |
 | `@kunai_writeback on "X" targets P.F, but another header of the protocol writes back to P.G; a protocol may write back to one field only` | A layer keeps one write-back byte. Write back to one field of the parent only |

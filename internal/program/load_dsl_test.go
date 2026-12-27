@@ -366,6 +366,11 @@ var dslEntryExprs = []string{
 	"eth/ipv4/tcp/bgp[type == OPEN, open.my_as == 65001]",
 	"eth/ipv6/tcp/bgp[notif.error_code == CEASE]",
 	"eth/ipv4/tcp/bgp where tcp.options.MSS.value == 1460 and bgp.type == OPEN",
+	// QUIC (D-069): scid's position is recorded during the parser walk.
+	"eth/ipv4/udp/quic[form == LONG, long.version == 1]",
+	"eth/ipv4/udp/quic[scid.len == 8]",
+	"eth/ipv6/udp/quic where quic.long.dcid_len >= 8 and quic.scid.len <= 20",
+	"eth/ipv4/udp/quic where not quic.scid.exists",
 }
 
 // dslExitExprs covers fexit-specific constructs (action atoms) plus a

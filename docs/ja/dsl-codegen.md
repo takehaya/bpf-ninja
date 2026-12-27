@@ -114,13 +114,14 @@ layer-entry slot は、長さが実行時に決まる層の先頭位置を保持
 読む前に上書きしないよう、`parser_state.go` の `emitState` は dispatch のあとに slot へ書き込みます。
 
 stack plan は式によって数の変わる slot を `stackPlanTop` から下へ順に詰めます。
-`planStack` は次の 5 種類を、この順に置きます。
+`planStack` は次の 6 種類を、この順に置きます。
 
 1. `NeedsRuntimeOffset` の立った層の entry slot です。`LayerPos` ごとに 1 つで、alternation の選択肢は同じ slot を共有します。
 2. 層ごとの dynamic aux slot です。walk が見つけた option の位置や、push した要素の数を持ちます。数は `collectQueriedOptions` が集めた必要数で決まります。
 3. 一致した選択肢の番号が参照される alternation の matched-member slot です。
 4. `.options.valid` が読む層の option-validity slot です。
 5. `@kunai_writeback` を宣言した protocol の層の write-back slot です。
+6. 層ごとの recorded aux slot です。式が読む aux header のうち、定数の offset で決まらないもの (`AuxLayout.Recorded`) の位置を持ちます。`emitRecordedAuxInit` が walk の前に「ない」を表す値で埋め、`emitRecordAux` が extract のたびに R4 を書き込みます。
 
 必要な分だけ slot を確保するため、層の数そのものに上限はありません。
 合計が 36 個を超えると、`stackPlanner.take` が `ErrNotImplemented` を返します。

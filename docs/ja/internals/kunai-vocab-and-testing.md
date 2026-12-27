@@ -197,8 +197,8 @@ parser block が無いファイルでは nil を返します。
 5. `buildState` が state ごとに statement と遷移を `ParseState` に変換します。select のキーは最大 3 つで、上限は `parserMachineMaxKeys` です。lookahead のキーは 8、16、24 bit のいずれかです。1 つの state で push できるのは 1 回までです。
 6. `validateStateGraph` が遷移の形を検証します。
 7. `isTrivialMachine` が真なら nil を返します。`start` だけの state が primary を取り出して accept する形であり、codegen では固定長の経路として扱います。
-8. `assignStateOffsets` が state ごとに層の先頭からの位置を決めます。1 つの state に 2 つの位置から到達する形は拒みます。
-9. `computeAuxLayouts` が aux header の位置と gating を決め、`resolveOwnedStacks` が option 内の stack の所有者を決めます。
+8. `resolveHeaderPositions` がすべての経路をたどり、各 header がカーソルからどれだけ後ろにあるかと、各 state と extract が層のどこから始まるかを決めます。可変長の読み飛ばしで変わる距離や、経路によって違う距離は `UnknownDist` です。codegen も select の鍵と advance でこの結果を使います。
+9. `computeAuxLayouts` がこの結果から、aux header ごとに定数の offset と gating を決めます。定数で決まらない aux には `Recorded` を付け、filter が walk の途中で位置を記録します。`resolveOwnedStacks` は option 内の stack の所有者を決めます。
 
 `vocab.IsMultiStateLoopEntry` と `vocab.MultiStateLoopAbsorbedStates` は、TLV の walk の入口と、その callback に取り込む state を codegen に知らせます。
 loader は extern の宣言を読みません。

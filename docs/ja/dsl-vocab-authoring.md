@@ -257,7 +257,7 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 
 | statement | 意味 | 制約 |
 |---|---|---|
-| `pkt.extract(<out>)` | aux や primary を取り込み、R4 を進めます。 | 対象の header は byte-aligned である必要があります。同じ aux を複数の state で extract できません。 |
+| `pkt.extract(<out>)` | aux や primary を取り込み、R4 を進めます。 | 対象の header は byte-aligned である必要があります。同じ aux を複数の state で extract すると、filter はパケットが最後に通った extract の位置を読みます。TLV walk の aux を extract する state は 1 つに限ります。 |
 | `pkt.extract(<stack>.next)` | スタックに 1 要素を push します。 | push は 1 つの state につき 1 回までです。 |
 | `pkt.advance(...)` | byte 単位でスキップします。テンプレートは §7.1 の 3 種です。 | primary フィールドで駆動する advance は extract と同じ state に置けないため、専用の state に分けます。aux 駆動、lookahead、literal の advance は同じ state に置けます。 |
 | `pc.set(...)` / `pc.decrement(...)` | ParserCounter の操作 (§7.8) | set の対象にできるフィールドは primary の中に限ります。 |
@@ -322,7 +322,7 @@ pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); // (c) lookahead 形
 - codegen は byte 単位でしか進められないため、shift は `S >= 3` が必要です。1 歩は 512 byte までなので `S <= 12` です。
 - (c) の lookahead 幅 M は 8 の倍数で 4096 以下 (filter が読む 512 byte の窓) です。slice `[hi:lo]` はちょうど 8 bit かつ byte 境界から始まる必要があります。
 - mask は verifier 対策を兼ねます。`& 0x0F` のように上限を抑えておくと、verifier が静的上限を証明できます。同じ目的のキャップは ipv6.p4 の `@kunai_variable_tail[..., mask=0xff]` (§8) でも使われています。raw advance の実例は ipv4.p4 / tcp.p4 のコメントを参照してください。
-- (b) で primary を対象にする advance は、R4 が primary 末尾に固定されている前提のため、extract と同じ state には書けません。専用の state に分けます。
+- (b) で primary を対象にする advance は、extract と同じ state には書けません。専用の state に分けます。primary header の extract が parser の先頭の 1 回だけなら、ほかの可変長の読み飛ばしの後ろにも置けます。
 
 ### 7.2 MPLS 型の chain self-loop
 
@@ -415,12 +415,14 @@ state parse_opt {
 }
 ```
 
-loader の `computeAuxLayouts` と `computeAuxGating` が認識する gating は、MVP では次の 2 形だけです。
+aux を読む filter は、パケットがその aux を持つかどうかを調べます。次の 2 形では、loader の `computeAuxLayouts` がこの検査を primary header との 1 回の比較に直すため、aux の位置を調べる命令は増えません。
 
 1. default→aux 形は上記 GTP のように明示 case がちょうど 1 個でその値がすべて 0 になり、default が aux state を指す形です。
 2. explicit 形は aux state を指す唯一の明示 case があり、鍵が 1 本で具体値である形です。
 
-gating の鍵は primary header のフィールドで、全鍵が同一 byte 内に収まる必要があります。これ以外の形は常に存在する aux としてそのまま通さず、error にします。
+gating の鍵は primary header のフィールドで、全鍵が同一 byte 内に収まり、どの経路でも aux が同じ offset にある必要があります。すべてのパケットが通る state の aux には検査が要りません。
+
+ほかの形の aux も読めます。`pkt.advance` や `@kunai_variable_tail` の後ろにある aux、入口から select を 2 回以上たどる aux、長さの違う経路が合流した先の aux、複数の state で extract する aux が当たります。この場合、filter は walk が extract した位置を stack slot に記録し、extract しなかったパケットでは aux がないものとして扱います。quic.p4 の `scid` はこの形で、長さがパケットごとに違う connection ID の後ろにあります。slot は stack の 8 byte の slot 36 個のうち 1 個を使い、確保するのは filter が aux を読むときだけです。header stack はこの方法では読めません。先頭の要素が固定の offset にあり、要素どうしが隣り合っている必要があります。
 
 ### 7.6 GRE 型の flag-triggered optional
 
@@ -579,9 +581,7 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `select arm N does not fit key K, which is bit<W>` / `select arm true for key K` / `select arm N for a <counter>.is_zero() key` | 数値は鍵の幅に収め、`true` と `false` は `<counter>.is_zero()` の鍵にだけ書きます (§6.4)。 |
 | `state "X" pushes N stack entries; MVP allows at most one` | push は 1 つの state に 1 回までです。 |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | primary 駆動の advance を専用の state に分離します。 |
-| `aux "X" extracted by multiple states` | extract する state を一意にします。 |
-| `state "X" is reachable at two distinct byte offsets` | 静的 offset が多義になっています。state graph を見直します。 |
-| `aux gating shape unsupported` / `keys span multiple bytes` | §7.5 の MVP の 2 形に収めます。 |
+| `aux "X" extracted by multiple states (...), one of them inside an option walk` | filter は option を kind byte で見つけるため、TLV walk の aux を extract する state を 1 つにします。 |
 | `has no start state` | P4-16 で必須の `state start` がありません。 |
 
 最後に、DSL 式のコンパイル時に resolver と codegen が出すエラーです。
@@ -595,6 +595,12 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` / `loops on itself on a lookahead key` | 1 状態の self-loop が繰り返すのは extract と、取り出したフィールドで選ぶ自分自身・accept・reject への遷移だけです。accept のあとは次の layer の dispatch に任せます。ほかの状態へ抜けるループはどの形でも書けません。counter や `pkt.advance` には §7.7 の TLV walk か §7.8 の ParserCounter walk を使います。 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` の反復は `<SELF>_MAX_DEPTH` 回で、上限は 32 です。`<SELF>_MAX_DEPTH` を下げるか、`foo{n,m}` で上限を明示します。 |
 | `select key h.f at L:C: the distance from h to the cursor is not fixed in this state` | 鍵が前の state で extract した header を指し、その間に可変長の読み飛ばしがあるか、state に入る経路 (loop を含む) によって位置が変わります。その header を extract する state に select を移します。 |
+| `stack "s" of protocol "foo" starts at no fixed offset` / `the entries of stack "s" of protocol "foo" do not follow each other` | filter は header stack を固定の先頭位置から数えます。可変長の読み飛ばしより前で push し、push する loop ではほかの byte を消費しないようにします (§7.5)。 |
+| `state "S" reads the length of counter "C" from a header field after it skipped the variable tail of H` | `pc.set` や field による decrement を、`@kunai_variable_tail` 付きの header を extract しない state に移します。 |
+| `state "S" extracts X, whose header has a variable tail, inside the loop of state "L"` | TLV walk は option の tail を読み飛ばしません。`pkt.advance` で進めます (§7.7)。 |
+| `state "S" only selects on a lookahead or a counter and every arm accepts or rejects` | その select を 1 つ前の state に移します。 |
+| `state "S" advances by a field of h, whose latest extract lies at no fixed distance` | primary header の extract を parser の先頭の 1 回だけにします。 |
+| `the option region walked by state "S" starts at no fixed offset` | この位置では壊れた領域を読み飛ばせません。`@kunai_option_region[on_fault=fail]` を付けます (§8)。 |
 | `select key h.f at L:C: no state on the way here extracts h` | 鍵が指す header は、select より前に extract されていません。先に extract します。 |
 | `select key h.f at L:C: @kunai_writeback replaces this field, and codegen does not keep the new value here` | `h.f` を置き換える header に `@kunai_variable_tail` がないか、その header を TLV walk で extract しています。または、途中の経路が `h` をもう一度 extract しているか、extract していません。その header の `source` の field で select します。 |
 | `@kunai_writeback on "X" targets P.F, but another header of the protocol writes back to P.G; a protocol may write back to one field only` | layer が保持する write-back の byte は 1 つです。write-back の対象は親の 1 つの field にします。 |

@@ -371,7 +371,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 論点: ERSPAN type II と type III (GRE 上) を 1 つの protocol にするか 2 つにするか。type III の platform-specific subheader (O bit) をどう扱うか。
 - 決定: 1 つの protocol `erspan` にする。先頭 4 byte (`version`, `vlan`, `cos`, `en`, `t`, `session_id`) は両者で同じ位置なので primary とし、`version` で後半を選ぶ: 1 (type II) は aux `v2` (`reserved`, `index`)、2 (type III) は aux `v3` (`timestamp`, `sgt`, `p`, `ft`, `hw_id`, `d`, `gra`, `o`)。それ以外の version は reject。dispatch は gre の protocol_type 0x88BE (type II) と `_ALT_TYPE3` の 0x22EB (type III) に加えて、GRE の sequence-number bit を要求する。type III は FT = 0 の Ethernet payload だけを許す。子は `eth` (`KUNAI_ETH_ERSPAN_NO_CHECK`)。type II の `en` は type III では BSO で、同じ bit を同じ名前で読む。
 - 帰結: GRE の sequence-number bit により、同じ protocol type 0x88BE の type I と type II を packet から識別する。layout を決めるのは GRE の protocol type ではなく version で、0x88BE に version 2 が載っていれば type III として読む (vector `erspan-version-over-gre-type`)。start state の default が reject なので erspan は self-validating (`requires version ∈ {1, 2}`)。
-- 省いたもの: type III の platform-specific subheader の中身。O = 1 のとき 8 byte を `pkt.advance(64)` で読み飛ばすだけで抽出しない。aux の gate は entry state から 1 hop の select だけが書け (`computeAuxGating`)、subheader は v3 の O bit の先 (2 hop) にあるため。type I (ERSPAN header 無し、GRE 0x88BE で sequence-number bit 無し) と type III の FT が 0 以外の payload も表さない。
+- 省いたもの: type III の platform-specific subheader の中身。O = 1 のとき 8 byte を `pkt.advance(64)` で読み飛ばすだけで抽出しない。subheader は v3 の O bit の先、entry state から select 2 回の位置にあり、決定の時点の loader はこの形を扱えなかったため。type I (ERSPAN header 無し、GRE 0x88BE で sequence-number bit 無し) と type III の FT が 0 以外の payload も表さない。
 - 現行 Go 実装の挙動: `v2.index` (bit 12 から 20 bit) を読む式は `ErrNotImplemented` ("read through bytes [1,5), past its 4-byte entry"、D-036 追記の「窓が entry を越える aux field」)。他の field と O = 1 の skip は compile できる。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/erspan.p4`, `eth.p4` の `KUNAI_ETH_ERSPAN_NO_CHECK`, vectors `erspan*` (`erspan2-index` は goStatus notImplemented)
@@ -380,7 +380,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 論点: IGMP v2 (RFC 2236) と v3 (RFC 9776) は先頭 8 byte の形を共有するが、v3 report では後半 4 byte の意味が違い、v3 query は v2 query と同じ type で後ろに拡張部を持つ。何を表すか。
 - 決定: 共通の 8 byte (`type`, `max_resp_code`, `checksum`, `group`) だけを primary とする。v3 report (type 0x22) では `max_resp_code` は RFC 9776 section 4.2.3 の Flags を読み、`group` は Reserved (16) + Number of Group Records (16) を読む。dispatch は `ipv4.protocol == 2`。group record は抽出しない。
 - 帰結: record 数が 0 の v3 report は padding の有無にかかわらず共通 header として accept する (vectors `igmp-v3-report-no-records`, `igmp-v3-report-no-records-padding`)。padding を存在しない record として公開しない。
-- 省いたもの: v3 query の拡張部 (S, QRV, QQIC, source 数, source list) と v3 report の group record。v3 query は v2 query と同じ type 0x11 で、区別は IP payload の長さ (12 byte 以上) だけで、parser の select からは見えない。group record は record 数が 16 bit で、aux の gate が primary の 1 byte の mask (`computeAuxGating` / `mergeBitFieldsToMask`) しか見られないため、存在を正しく判定できない。v1 (RFC 1112) の type 0x12 は v2 と同じ 8 byte として読める。
+- 省いたもの: v3 query の拡張部 (S, QRV, QQIC, source 数, source list) と v3 report の group record。v3 query は v2 query と同じ type 0x11 で、区別は IP payload の長さ (12 byte 以上) だけで、parser の select からは見えない。group record は record 数が 16 bit で、決定の時点の loader は aux の gate として primary の 1 byte の mask しか扱えなかったため、存在を正しく判定できない。v1 (RFC 1112) の type 0x12 は v2 と同じ 8 byte として読める。
 - 現行 Go 実装の挙動: すべての vector が compile できる。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/igmp.p4`, vectors `igmp-*`
@@ -579,6 +579,14 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 省いたもの: TCP ストリーム再構築、OPEN Optional Parameters、UPDATE Path Attributes / NLRI 列。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/bgp.p4`, vectors `bgp-*`, `typ-bgp-terminal`
+
+## D-069: QUIC の vocab
+- 論点: QUIC の long header (RFC 8999) では、送信元 connection ID の長さが 0〜255 byte の宛先 connection ID の後ろにある。short header は長さを持たない。filter から何を読めるようにするか。
+- 決定: 先頭 1 byte を primary `quic_h` (`form`, `fixed`, `long_type`, `protected`) とし、`udp.dport == 443 || udp.sport == 443` で dispatch する。`form` が 1 なら aux `long` (`version`, `dcid_len`) を抽出し、宛先 connection ID を可変 tail として読み飛ばし、aux `scid` (`len`) を抽出する。
+- 帰結: 仕様は machine が抽出した位置の `scid` を読む。Go は walk の途中でその位置を stack slot に記録する (`quic-scid-len-behind-dcid`, `quic-scid-len-255-byte-dcid`)。QUIC v1 と v2 (RFC 9369) で packet type の番号が違うため、`long_type` は生の 2 bit とする。`fixed` bit は検査しない (RFC 9287) ので、`quic` は self-validating ではない。
+- 省いたもの: connection ID そのもの。8 byte のものだけなら `select(long.dcid_len)` の先の aux にできるが、それ以外の長さを読み飛ばすには loop の外で aux の field による `pkt.advance` が要り、codegen にはない。送信元 connection ID の欠けや途切れ (layer は長さの byte で終わる)、token、packet number、暗号化された部分も扱わない。
+- 状態: 決定
+- 反映先: `pkg/kunai/protocols/quic.p4`, vectors `quic-*`, `typ-quic-*`
 
 ## Go 側への issue 候補 (この作業では変更しない)
 

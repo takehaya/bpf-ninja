@@ -373,7 +373,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Question: should ERSPAN type II and type III (over GRE) be one protocol or two? How should the platform-specific subheader of type III (the O bit) be handled?
 - Decision: one protocol, `erspan`. The first 4 bytes (`version`, `vlan`, `cos`, `en`, `t`, `session_id`) are in the same position in both, so they are the primary, and `version` selects the second half: 1 (type II) is the aux `v2` (`reserved`, `index`), 2 (type III) is the aux `v3` (`timestamp`, `sgt`, `p`, `ft`, `hw_id`, `d`, `gra`, `o`). Other versions are rejected. Dispatch is the gre protocol_type 0x88BE (type II) and 0x22EB of `_ALT_TYPE3` (type III), and in addition requires the GRE sequence-number bit. Type III allows only an Ethernet payload with FT = 0. The child is `eth` (`KUNAI_ETH_ERSPAN_NO_CHECK`). The `en` of type II is BSO in type III, and the same bit is read under the same name.
 - Consequence: the GRE sequence-number bit distinguishes type I and type II, which share protocol type 0x88BE, in the packet. What decides the layout is the version, not the GRE protocol type: version 2 on 0x88BE is read as type III (vector `erspan-version-over-gre-type`). The default of the start state is reject, so erspan is self-validating (`requires version ∈ {1, 2}`).
-- Left out: the contents of the type III platform-specific subheader. When O = 1, `pkt.advance(64)` skips its 8 bytes without extracting them. An aux gate can only be a select one hop from the entry state (`computeAuxGating`), and the subheader lies beyond the O bit of v3 (two hops). Type I (no ERSPAN header, GRE 0x88BE without the sequence-number bit) and type III payloads with FT other than 0 are not represented either.
+- Left out: the contents of the type III platform-specific subheader. When O = 1, `pkt.advance(64)` skips its 8 bytes without extracting them. The subheader lies beyond the O bit of v3, two selects from the entry state, which the loader did not support when this was decided. Type I (no ERSPAN header, GRE 0x88BE without the sequence-number bit) and type III payloads with FT other than 0 are not represented either.
 - Current Go behavior: expressions that read `v2.index` (20 bits from bit 12) are `ErrNotImplemented` ("read through bytes [1,5), past its 4-byte entry", the "aux field whose window extends past the entry" of the D-036 addendum). The other fields and the skip with O = 1 compile.
 - Status: Proposed
 - Reflected in: `pkg/kunai/protocols/erspan.p4`, `KUNAI_ETH_ERSPAN_NO_CHECK` in `eth.p4`, vectors `erspan*` (`erspan2-index` is goStatus notImplemented)
@@ -382,7 +382,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Question: IGMP v2 (RFC 2236) and IGMP v3 (RFC 9776) share a layout for the first 8 bytes, but in a v3 report the last 4 bytes have a different meaning, and a v3 query has the same type as a v2 query, with an extension after it. What should be represented?
 - Decision: only the common 8 bytes (`type`, `max_resp_code`, `checksum`, `group`) form the primary header. In a v3 report (type 0x22), `max_resp_code` holds the Flags from RFC 9776 section 4.2.3, and `group` holds Reserved (16) + Number of Group Records (16). Dispatch is `ipv4.protocol == 2`. Group records are not extracted.
 - Consequence: a v3 report with 0 records is accepted as the common header, with or without padding (vectors `igmp-v3-report-no-records`, `igmp-v3-report-no-records-padding`). Padding is not exposed as records.
-- Left out: the v3 query extension (S, QRV, QQIC, number of sources, source list) and the group records of a v3 report. A v3 query has the same type, 0x11, as a v2 query; the only difference is the IP payload length (12 bytes or more), which the parser's select cannot see. The group-record count is 16 bits, but an aux gate can see only a 1-byte mask of the primary (`computeAuxGating` / `mergeBitFieldsToMask`), so it cannot correctly decide whether any records exist. A v1 (RFC 1112) type 0x12 reads as the same 8 bytes as v2.
+- Left out: the v3 query extension (S, QRV, QQIC, number of sources, source list) and the group records of a v3 report. A v3 query has the same type, 0x11, as a v2 query; the only difference is the IP payload length (12 bytes or more), which the parser's select cannot see. The group-record count is 16 bits, and the loader took only a 1-byte mask of the primary as an aux gate when this was decided, so it could not correctly decide whether any records exist. A v1 (RFC 1112) type 0x12 reads as the same 8 bytes as v2.
 - Current Go behavior: all vectors compile.
 - Status: Proposed
 - Reflected in: `pkg/kunai/protocols/igmp.p4`, vectors `igmp-*`
@@ -582,6 +582,14 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/bgp.p4`, vectors `bgp-*`, `typ-bgp-terminal`
 
+## D-069: the QUIC vocabulary
+- Question: A QUIC long header (RFC 8999) puts the source connection ID's length behind a destination connection ID of 0 to 255 bytes, and a short header carries no length at all. What can a filter read?
+- Decision: Model the first byte as primary `quic_h` (`form`, `fixed`, `long_type`, `protected`), dispatched on `udp.dport == 443 || udp.sport == 443`. When `form` is 1, extract aux `long` (`version`, `dcid_len`), skip the destination connection ID as its variable tail, and extract aux `scid` (`len`).
+- Consequence: The spec reads `scid` where the machine extracted it; Go records that position in a stack slot during the walk (`quic-scid-len-behind-dcid`, `quic-scid-len-255-byte-dcid`). `long_type` is the raw two bits, because QUIC v1 and v2 (RFC 9369) number the packet types differently. The `fixed` bit is not checked (RFC 9287), so `quic` is not self-validating.
+- Left out: The connection IDs. An 8-byte one could be an aux of its own behind `select(long.dcid_len)`, but the other lengths then need a `pkt.advance` driven by an aux field outside a loop, which codegen does not have. Also left out: a missing or cut source connection ID (the layer ends at its length byte), the token, the packet number and everything encrypted.
+- Status: Decided
+- Reflected in: `pkg/kunai/protocols/quic.p4`, vectors `quic-*`, `typ-quic-*`
+
 ## Candidate issues on the Go side (not changed in this work)
 
 The items below were handled in `fix/kunai-spec-conformance`; the text of the other findings is in `issues/`.
@@ -623,4 +631,12 @@ Remaining: repeating a protocol without a self edge (`srv6{0,2}`, `gre*`) is a t
 
     The loader refuses a protocol whose `@kunai_writeback`s name different parent fields, because the layer keeps one write-back byte. Before, which of them a select key, a `where` or the next dispatch read changed from one compile to the next.
 
-22. Recorded, not fixed; no bundled protocol has these shapes. `postExtractOffset` (`pkg/kunai/vocab/parser_machine.go`) adds up extract sizes only and ignores `pkt.advance` and variable tails, so the entry offset of a later state comes out too small. Two reads use that offset and get the wrong bytes: a `where` on an aux header extracted in a state after a literal `pkt.advance` or a variable tail, and a field `pkt.advance` in a state after a literal one. Separately, a state that only selects on a lookahead and whose cases all accept or reject is compiled as a TLV walk without siblings (`IsMultiStateLoopEntry`), and the kernel refuses to load it ("unreachable insn").
+22. An aux header is read where the parser extracted it, and is absent when the packet did not extract it. An aux at one constant offset whose presence one byte of the primary header decides keeps that offset and compare. Any other one is recorded in a stack slot during the walk (`vocab.AuxLayout.Recorded`): behind a literal `pkt.advance` or a variable tail, where the wrong bytes were read before, and behind a field or lookahead advance, two selects from the entry, on paths of different length or extracted twice, where the vocabulary did not load (`TestAuxAtRecordedPosition`, `TestRecordedAuxMatchesWalk`). A field `pkt.advance` and `pc.set` behind a variable-length skip read the primary header at the layer's start (`TestPrimaryReadAfterVariableSkip`), and an advance of zero bytes by a lookahead rejects outside a loop too (D-028, `TestLookaheadAdvanceOfZeroRejected`).
+
+    Go still refuses these shapes, where the spec evaluates them (`TestAuxPositionShapesRefused`). No bundled protocol has them.
+    - A filter reads an entry of a header stack that starts behind a variable-length skip or on paths of different length, or whose loop consumes other bytes between two entries.
+    - `pc.set`, or a decrement by a field, in the state that skips a variable tail.
+    - An option of a TLV walk whose header has a `@kunai_variable_tail`.
+    - A state that only selects on a lookahead or a counter and whose arms all accept or reject. Before, it compiled to a walk without siblings that the kernel refused to load.
+    - `pkt.advance` by a field of an aux header outside a TLV walk, or of a primary header extracted again.
+    - A region whose faults are skipped (D-029) and that starts at no fixed offset.

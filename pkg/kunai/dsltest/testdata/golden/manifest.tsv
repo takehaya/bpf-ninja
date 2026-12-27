@@ -432,6 +432,17 @@ xdp_entry	eth/ipv4/udp/pfcp[sess.seid != 0]	-	code=f67ad97b2ff31e21 meta=5ee214e
 xdp_entry	eth/ipv4/udp/pfcp[sess.seid == 1234605616436508552]	-	code=cb30512e44386b73 meta=5ee214e8b4c27377 main=136 cb=0
 xdp_entry	eth/ipv4/udp/pfcp[sess.seq == 9]	-	code=57c7488850fc700d meta=5ee214e8b4c27377 main=139 cb=0
 xdp_entry	eth/ipv4/udp/pfcp[sess.seq in @seqs]	seqs:32	code=651e1b4921b15a1a meta=b88d8a67096b5b54 main=139 cb=0
+xdp_entry	eth/ipv4/udp/quic	-	code=58d80ae2b2b2f7ba meta=5ee214e8b4c27377 main=150 cb=0
+xdp_entry	eth/ipv4/udp/quic where not (quic.scid.len == 5)	-	code=40f03ce4f90ae0fd meta=5ee214e8b4c27377 main=169 cb=0
+xdp_entry	eth/ipv4/udp/quic where not quic.scid.exists	-	code=965cbd3f73a663c8 meta=5ee214e8b4c27377 main=158 cb=0
+xdp_entry	eth/ipv4/udp/quic where quic.long.dcid_len == 20	-	code=043f2a9bc09ea69f meta=5ee214e8b4c27377 main=170 cb=0
+xdp_entry	eth/ipv4/udp/quic where quic.scid.exists	-	code=b5b480d80d29b906 meta=5ee214e8b4c27377 main=156 cb=0
+xdp_entry	eth/ipv4/udp/quic where quic.scid.len == 5	-	code=9d38c6439603e78c meta=5ee214e8b4c27377 main=167 cb=0
+xdp_entry	eth/ipv4/udp/quic where quic.scid.len == 9	-	code=f3f79297dae2cf13 meta=5ee214e8b4c27377 main=167 cb=0
+xdp_entry	eth/ipv4/udp/quic[form == LONG, long_type == 2, long.version == 1]	-	code=182725b7200672b9 meta=5ee214e8b4c27377 main=184 cb=0
+xdp_entry	eth/ipv4/udp/quic[form == SHORT]	-	code=bd16255d15dd4e57 meta=5ee214e8b4c27377 main=159 cb=0
+xdp_entry	eth/ipv4/udp/quic[long.version == 16909060]	-	code=4d86f06f8044ee52 meta=5ee214e8b4c27377 main=166 cb=0
+xdp_entry	eth/ipv4/udp/quic[scid.len == 0]	-	code=cdebb4225fc6eda1 meta=5ee214e8b4c27377 main=171 cb=0
 xdp_entry	eth/ipv4/udp/vxlan	-	code=172c0b0b87b839a1 meta=5ee214e8b4c27377 main=91 cb=0
 xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp	-	code=b935861f364e4de9 meta=5ee214e8b4c27377 main=234 cb=0
 xdp_entry	eth/ipv4/udp/vxlan/eth/ipv4/tcp capture headers	-	code=b935861f364e4de9 meta=1c8e57e8d007e351 main=234 cb=0

@@ -30,7 +30,7 @@ func TestLoadBundledCount(t *testing.T) {
 		"ah", "pim", "vrrp", "rarp", "pppoed", "pppoes",
 		"llc", "snap", "stp", "isis",
 		"lldp", "lacp", "bfd",
-		"dns", "wireguard", "ospf", "dhcp", "bgp",
+		"dns", "wireguard", "ospf", "dhcp", "bgp", "quic",
 	}
 	for _, name := range want {
 		if _, ok := specs[name]; !ok {
@@ -254,6 +254,26 @@ func TestLoadBundledIcmpAuxAndEspNatT(t *testing.T) {
 	d, ok := indexByName(esp.Consts)["KUNAI_ESP_UDP"]
 	if !ok || d.Type != DispatchField || d.Parent != "udp" || len(d.Clauses) != 2 {
 		t.Errorf("KUNAI_ESP_UDP = %+v (ok=%v); want 2 DNF clauses (dport==4500 || sport==4500)", d, ok)
+	}
+}
+
+// TestLoadBundledQuic pins where a filter finds quic's aux headers: long at
+// a constant offset behind one compare on the form bit, scid where the
+// walk extracts it, since a connection ID of any length lies in between.
+func TestLoadBundledQuic(t *testing.T) {
+	quic := loadBundled(t)["quic"]
+	if quic.IsSelfValidating() {
+		t.Error("quic must not be self-validating: it accepts every first byte")
+	}
+	if d := indexByName(quic.Consts)["KUNAI_QUIC_UDP"]; d.Type != DispatchField || d.Parent != "udp" || len(d.Clauses) != 2 {
+		t.Errorf("KUNAI_QUIC_UDP = %+v; want 2 DNF clauses (dport==443 || sport==443)", d)
+	}
+	auxes := quic.ParseStateMachine.AuxLayouts
+	if long := auxes["long"]; long.Recorded || long.OffsetInLayer != 1 || long.Gating == nil || long.Gating.Mask != 0x80 {
+		t.Errorf("long = %+v; want offset 1, gated on the form bit", long)
+	}
+	if scid := auxes["scid"]; !scid.Recorded || scid.OffsetInLayer != UnknownDist {
+		t.Errorf("scid = %+v; want a recorded position", scid)
 	}
 }
 

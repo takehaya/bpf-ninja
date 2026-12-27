@@ -10,7 +10,7 @@ Read the notes on offsets and variable-length structures together with the field
 For how to write expressions and for the details of types, see the [DSL grammar](../../dsl-grammar.md) and the [type reference](../../dsl-types.md).
 
 ```text
-Bundled protocols (41):
+Bundled protocols (42):
   ah       12 B  from ipv4, ipv6, srv6
   arp      28 B  from eth, qinq, snap, vlan
   bfd      24 B  from udp
@@ -41,6 +41,7 @@ Bundled protocols (41):
   pppoed    6 B  from eth, qinq, vlan
   pppoes    8 B  from eth, qinq, vlan
   qinq      4 B  from eth, vlan
+  quic      1 B  from udp
   rarp     28 B  from eth, qinq, snap, vlan
   sctp     12 B  from ah, ipv4, ipv6, srv6
   snap      5 B  from llc
@@ -1051,6 +1052,34 @@ Dispatches to:
   via ethertype    -> arp, ipv4, ipv6, lacp, llc, lldp, mpls, nsh, pppoed, pppoes, rarp, vlan
 ```
 
+## quic
+
+```text
+quic — header 1 bytes minimum (variable layout, see Notes)
+
+Fields (bit width, running byte offset):
+  form                 bit<1>    @0
+    SHORT                    = 0     (0x0)
+    LONG                     = 1     (0x1)
+  fixed                bit<1>    @0+1b
+  long_type            bit<2>    @0+2b
+  protected            bit<4>    @0+4b
+
+Aux headers:
+  long (quic_long_h, 5 bytes @ +1 from layer start) (gated: (byte@0 & 0x80) == 0x80)
+    version              bit<32>   @0
+    dcid_len             bit<8>    @4
+    use: quic.long.<field>  or  quic[long.<field> == X]
+  scid (quic_scid_h, 1 bytes where the parser extracts it)
+    len                  bit<8>    @0
+    use: quic.scid.<field>  or  quic[scid.<field> == X]
+
+Dispatched from: udp
+
+Notes:
+  parser state machine (variable extension headers or self-validation)
+```
+
 ## rarp
 
 ```text
@@ -1332,7 +1361,7 @@ Fields (bit width, running byte offset):
 Dispatched from: ah, ipv4, ipv6, srv6
 Dispatches to:
   via dport        -> bfd, dhcp, geneve, gtp, pfcp, vxlan
-  via dport, sport -> dns, esp, wireguard
+  via dport, sport -> dns, esp, quic, wireguard
 ```
 
 ## vlan
