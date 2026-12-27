@@ -40,7 +40,7 @@ func TestIdentHookRefused(t *testing.T) {
 		t.Run(string(kind), func(t *testing.T) {
 			recordIdent(t)
 			err := checkIdentHook(h)
-			if refused := err != nil; refused != (h.Ident == hook.IdentNone) {
+			if refused := err != nil; refused != (h.IdentNames() == nil) {
 				t.Errorf("refused = %v (%v)", refused, err)
 			}
 		})

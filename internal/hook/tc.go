@@ -16,7 +16,6 @@ var tcHook = &Hook{
 	OuterVlanTag:       skbOuterVlanTag,
 	OuterVlanLenAdjust: skbOuterVlanLenAdjust,
 	Identity:           skbIdentity,
-	Ident:              IdentSkb,
 	// The kernel strips the outer VLAN tag into skb metadata before
 	// either attach point runs, so the caps carry VlanInMetadata. With
 	// program.TCVlanReinsert the compile clears it and OuterVlanTag puts

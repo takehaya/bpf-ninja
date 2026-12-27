@@ -434,9 +434,7 @@ func (w *Writer) WriteBatch(pkts []capture.Packet) (err error) {
 		return w.writeGopacketBatch(pkts)
 	case len(w.cfg.Hooks) > 0:
 		return w.writeHookBatch(pkts)
-	case len(w.cfg.IdentNames) > 0:
-		return w.writeIdentBatch(pkts)
-	case w.cfg.MultiPoint:
+	case w.cfg.MultiPoint || len(w.cfg.IdentNames) > 0:
 		return w.writeMultiPointBatch(pkts)
 	default:
 		return w.writePlainBatch(pkts)
@@ -467,28 +465,11 @@ func (w *Writer) writeHookBatch(pkts []capture.Packet) error {
 	return nil
 }
 
-// writeMultiPointBatch writes a batch in the multi-point layout: every
-// record on its entry or verdict interface, with its packet id.
+// writeMultiPointBatch writes a batch in the multi-point layout, or with
+// --record-ident in any but the hook layout: every record on its entry or
+// verdict interface (0 in the plain layout), with its packet id and its ident
+// as the comment.
 func (w *Writer) writeMultiPointBatch(pkts []capture.Packet) error {
-	var batchBytes uint64
-	for i := range pkts {
-		p := &pkts[i]
-		ifaceID := w.ifaceIDForPacket(p)
-		if w.failure != nil {
-			return w.failBatch(w.failure)
-		}
-		if err := w.fastWriter.WritePacketID(p.Timestamp, p.Data, p.OrigLen, ifaceID, p.PacketID); err != nil {
-			return w.failBatch(err)
-		}
-		batchBytes += uint64(EPBSizeID(len(p.Data)))
-	}
-	w.lastBatchBytes = batchBytes
-	return nil
-}
-
-// writeIdentBatch writes a batch in the plain, exit or multi-point layout
-// with the ident of every packet in its comment.
-func (w *Writer) writeIdentBatch(pkts []capture.Packet) error {
 	var batchBytes uint64
 	for i := range pkts {
 		p := &pkts[i]

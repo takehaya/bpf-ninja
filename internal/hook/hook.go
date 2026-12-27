@@ -107,10 +107,6 @@ type Hook struct {
 	// for it with --record-ident. Must not clobber R0 or R6..R9.
 	Identity func(dst asm.Register) (asm.Instructions, error)
 
-	// Ident tells what Identity loads. IdentNone for a hook where it is not
-	// the address of a packet buffer, which --record-ident then refuses.
-	Ident Ident
-
 	// Actions lists the hook's verdict values in pcap-ng interface
 	// creation order, with their display names (exit mode writes one
 	// interface per verdict so Wireshark shows the verdict as the

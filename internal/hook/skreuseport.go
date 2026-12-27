@@ -23,9 +23,8 @@ var skReuseportHook = &Hook{
 	PrologueCanExit: true,
 	GatedEarlySkip:  skReuseportGatedEarlySkip,
 	Identity:        skReuseportIdentity,
-	Ident:           IdentSkb,
-	EntryCaps:       srhost.EntryCapabilities,
-	FexitCaps:       srhost.FexitCapabilities,
+	EntryCaps:      srhost.EntryCapabilities,
+	FexitCaps:      srhost.FexitCapabilities,
 	// Mirrors srhost.Actions; consistency is asserted by
 	// TestHookActionsMatchHostVocab.
 	Actions: []ActionName{

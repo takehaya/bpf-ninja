@@ -437,14 +437,14 @@ All multi-byte fields are in host byte order, and the reader reads them with `bi
 With `--record-ident`, every record has an ident block of two 64-bit words, the kernel addresses that identify the packet's buffer.
 [ident.go](../../internal/program/ident.go) writes it.
 
-| `Hook.Ident` | First word | Second word |
+| `Hook.IdentNames` | First word | Second word |
 |---|---|---|
-| `IdentXDP` | `xdp_buff->data_hard_start` | 0 |
-| `IdentSkb` | The address of the `sk_buff` | `skb->head`, or 0 if it could not be read |
+| `data_hard_start` (xdp) | `xdp_buff->data_hard_start` | 0 |
+| `skb`, `head` (the hooks of an `sk_buff`) | The address of the `sk_buff` | `skb->head`, or 0 if it could not be read |
 
 - `emitIdentStash` reads the words into `identSlots` after the filter and before the reserve, and `emitIdentCopy` writes them into the record. At the entry of a gated capture they go into the hold.
-- `Hook.IdentNames` gives the words their names. The writer puts them in the `opt_comment` of each EPB, as `data_hard_start=0x...` or `skb=0x... head=0x...`.
-- A hook whose `Ident` is `IdentNone`, which includes flow-dissector, sock-ops and sk-msg, refuses the flag.
+- The writer puts them in the `opt_comment` of each EPB, as `data_hard_start=0x...` or `skb=0x... head=0x...`.
+- A hook for which `IdentNames` is nil, which includes flow-dissector, sock-ops and sk-msg, refuses the flag.
 - Without the flag, no program contains these instructions and no record has the block.
 
 ### Write the decision data into the record block

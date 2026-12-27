@@ -64,7 +64,7 @@ func emitIdentStash(h *hook.Hook) (asm.Instructions, error) {
 	insns := asm.Instructions{asm.Mov.Imm(asm.R0, 0), asm.Mov.Imm(asm.R2, 0)}
 	insns = append(insns, identity...)
 	insns = append(insns, asm.StoreMem(asm.R10, identSlots, asm.R1, asm.DWord))
-	if h.Ident != hook.IdentSkb {
+	if len(h.IdentNames()) < 2 { // no sk_buff, so no head
 		return append(insns, asm.Mov.Imm(asm.R1, 0), asm.StoreMem(asm.R10, identSlots+8, asm.R1, asm.DWord)), nil
 	}
 	head, _, err := hook.SkBuffL3Offsets()

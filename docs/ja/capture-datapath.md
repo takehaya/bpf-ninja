@@ -436,14 +436,14 @@ metadata の field は次のとおりです。
 ident block は 64 bit の 2 語で、パケットの buffer を識別するカーネルのアドレスです。
 [ident.go](../../internal/program/ident.go) が書きます。
 
-| `Hook.Ident` | 1 語目 | 2 語目 |
+| `Hook.IdentNames` | 1 語目 | 2 語目 |
 |---|---|---|
-| `IdentXDP` | `xdp_buff->data_hard_start` | 0 |
-| `IdentSkb` | `sk_buff` のアドレス | `skb->head`。読めなければ 0 |
+| `data_hard_start`（xdp） | `xdp_buff->data_hard_start` | 0 |
+| `skb`、`head`（`sk_buff` の hook） | `sk_buff` のアドレス | `skb->head`。読めなければ 0 |
 
 - `emitIdentStash` は、フィルタのあと、予約の前に、2 語を `identSlots` へ読み出します。`emitIdentCopy` がそれを record に書きます。gated capture の入口では hold に書きます。
-- 2 語の名前は `Hook.IdentNames` が決めます。writer は各 EPB の `opt_comment` に、`data_hard_start=0x...` または `skb=0x... head=0x...` として書きます。
-- `Ident` が `IdentNone` の hook は、この flag を拒否します。flow-dissector、sock-ops、sk-msg などです。
+- writer は各 EPB の `opt_comment` に、`data_hard_start=0x...` または `skb=0x... head=0x...` として書きます。
+- `IdentNames` が nil の hook は、この flag を拒否します。flow-dissector、sock-ops、sk-msg などです。
 - flag を付けなければ、この命令はどのプログラムにも入らず、record にも block は付きません。
 
 ### record block に判断材料を書く
