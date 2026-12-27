@@ -121,7 +121,7 @@ func TestHookInvalidRecords(t *testing.T) {
 }
 
 func TestHookMergeRejectsDamage(t *testing.T) {
-	for _, damage := range []string{"truncated", "header-only", "interface", "id", "option", "block-type", "short-epb", "caplen", "caplen-size", "option-size", "option-end", "trailer", "unaligned", "oversize"} {
+	for _, damage := range []string{"short-section", "truncated", "header-only", "interface", "id", "option", "block-type", "short-epb", "caplen", "caplen-size", "option-size", "option-end", "trailer", "unaligned", "oversize"} {
 		t.Run(damage, func(t *testing.T) {
 			base := filepath.Join(t.TempDir(), "bad.pcapng")
 			cfg := Config{Hooks: []string{"a"}}
@@ -141,6 +141,8 @@ func TestHookMergeRejectsDamage(t *testing.T) {
 			}
 			epb := len(b) - EPBSizeID(1)
 			switch damage {
+			case "short-section":
+				b = append(buildPcapBlock(blkSHB, []byte{77, 60, 43, 26}), b[binary.LittleEndian.Uint32(b[4:]):]...)
 			case "block-type":
 				binary.LittleEndian.PutUint32(b[epb:], blkIDB)
 			case "short-epb":

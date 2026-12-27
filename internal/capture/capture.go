@@ -90,7 +90,7 @@ type Packet struct {
 	Timestamp time.Time
 	Data      []byte
 	Action    uint32 // hook verdict: XDP action / TC verdict (fexit only)
-	Mode      uint8  // 0=entry, 1=exit, 2=xdp-native; high bit (ModeRecordFlag) marks a record block
+	Mode      uint8  // 0=entry, 1=exit, 2=xdp-native; the high bits (ModeRecordFlag, ModeIdentFlag) mark the blocks before the packet
 	CapLen    uint16 // bytes the BPF side actually copied into Data
 	OrigLen   uint32 // packet length before the snaplen cut: skb->len, or data_end - data at XDP
 	Tag       uint32 // set-map value of the matched entry (0 when no set matched)
@@ -103,6 +103,9 @@ type Packet struct {
 	// Record is the decision-state block written before the packet bytes
 	// (ModeRecordFlag set); nil otherwise. See internal/record.
 	Record []byte
+	// Ident holds the kernel addresses of the packet's buffer (ModeIdentFlag
+	// set), in the order of hook.Hook.IdentNames; zero otherwise.
+	Ident [2]uint64
 }
 
 // Reader reads captured packets from the ringbuf.
@@ -135,18 +138,20 @@ func NewReader(eventsMap *ebpf.Map, _ int) (*Reader, error) {
 
 // Ringbuf record layout emitted by captureWithRingbuf / captureXDPNative:
 //
-//	RawSample = [metadata (32B)] [record block] [packet bytes (caplen B)] [trailing slack]
+//	RawSample = [metadata (32B)] [ident (16B)] [record block] [packet bytes (caplen B)] [trailing slack]
 //	metadata:
 //	  u64 kernel_ts_ns (offset 0)  — bpf_ktime_get_ns() at packet ingest
 //	  u32 action       (offset 8)
-//	  u8  mode         (offset 12) — ModeRecordFlag: a record block follows
+//	  u8  mode         (offset 12) — ModeIdentFlag: an ident block follows,
+//	                                 ModeRecordFlag: a record block follows
 //	  u8  site_id      (offset 13)
 //	  u16 caplen       (offset 14)
 //	  u32 tag          (offset 16) — set-map value of the matched entry, 0 if none
 //	  u64 packet_id    (offset 20) — see Packet.PacketID
 //	  u32 orig_len     (offset 28) — see Packet.OrigLen
 //
-// The record block, present only with ModeRecordFlag, starts with its own
+// The ident block, present only with ModeIdentFlag, is two u64 (see
+// Packet.Ident). The record block, present only with ModeRecordFlag, starts with its own
 // u16 length (internal/record documents the rest).
 //
 // All multi-byte fields are host-endian: BPF stores via asm.StoreMem
@@ -163,6 +168,10 @@ const (
 	OffsetOrigLen  = 28
 	// ModeRecordFlag in the mode byte marks a record block after the metadata.
 	ModeRecordFlag = 0x80
+	// ModeIdentFlag in the mode byte marks an ident block of IdentSize bytes
+	// right after the metadata, before a record block.
+	ModeIdentFlag = 0x40
+	IdentSize     = 16
 	// RecordHeaderSize is the smallest valid record block.
 	RecordHeaderSize = 8
 )
@@ -277,17 +286,27 @@ func ParseRawSample(raw []byte) (Packet, error) {
 	caplen := RecordCapLen(raw)
 	mode := raw[OffsetMode]
 	start := MetadataSize
+	var ident [2]uint64
+	if mode&ModeIdentFlag != 0 {
+		mode &^= ModeIdentFlag
+		if len(raw) < start+IdentSize {
+			return Packet{}, fmt.Errorf("sample too short for an ident block: %d bytes", len(raw))
+		}
+		ident[0] = binary.NativeEndian.Uint64(raw[start:])
+		ident[1] = binary.NativeEndian.Uint64(raw[start+8:])
+		start += IdentSize
+	}
 	var block []byte
 	if mode&ModeRecordFlag != 0 {
 		mode &^= ModeRecordFlag
-		if len(raw) < MetadataSize+RecordHeaderSize {
+		if len(raw) < start+RecordHeaderSize {
 			return Packet{}, fmt.Errorf("sample too short for a record block: %d bytes", len(raw))
 		}
-		n := int(binary.NativeEndian.Uint16(raw[MetadataSize:]))
-		if n < RecordHeaderSize || MetadataSize+n > len(raw) {
-			return Packet{}, fmt.Errorf("record block length %d exceeds sample %d", n, len(raw)-MetadataSize)
+		n := int(binary.NativeEndian.Uint16(raw[start:]))
+		if n < RecordHeaderSize || start+n > len(raw) {
+			return Packet{}, fmt.Errorf("record block length %d exceeds sample %d", n, len(raw)-start)
 		}
-		block = raw[MetadataSize : MetadataSize+n]
+		block = raw[start : start+n]
 		start += n
 	}
 	end := start + int(caplen)
@@ -308,6 +327,7 @@ func ParseRawSample(raw []byte) (Packet, error) {
 		PacketID:  binary.NativeEndian.Uint64(raw[OffsetPacketID : OffsetPacketID+8]),
 		Data:      raw[start:end],
 		Record:    block,
+		Ident:     ident,
 	}, nil
 }
 

@@ -68,14 +68,15 @@ func emitSnapLoad(fd, key int, off int16) asm.Instructions {
 	}
 }
 
-// emitRecordBlock writes l's block at metadataSize in the reservation.
+// emitRecordBlock writes l's block in the reservation, after the metadata
+// and the ident block.
 // It expects R0 = the reservation (also saved at reservedSlot) and leaves
 // R0 = the reservation; R6-R9 are preserved. A filter block copies the
 // values the gate snapshotted (snap), so every field is valid once the
 // gate matched. An entry block reads site, status, key and value through
 // the member filter's path, clearing a field's valid bit on a failed read.
 func emitRecordBlock(l *record.Layout, snap *fieldSnap) asm.Instructions {
-	base := int16(metadataSize)
+	base := int16(metadataSize + identSize())
 	insns := asm.Instructions{
 		asm.StoreImm(asm.R0, base+record.OffLen, int64(l.Size()), asm.Half),
 		asm.StoreImm(asm.R0, base+record.OffVersion, record.BlockVersion, asm.Byte),

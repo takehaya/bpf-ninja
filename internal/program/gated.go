@@ -82,6 +82,9 @@ import (
 //	72  u64 enter_j[maxHoldSlots]    slot 0 only: jiffies at each depth's fentry
 //	152 u64 enter_inv[maxHoldSlots]  slot 0 only: invocation number at each depth
 //	232 u8  bytes[entryCapLen]  (absent when only the exit image is emitted)
+//
+// With RecordIdent, the packet's ident at entry (u64[2]) is at 232 and the
+// bytes follow it.
 
 // packetIDCPUShift places the CPU id above the per-CPU sequence in a
 // gated record's packet id: cpu << packetIDCPUShift | seq.
@@ -135,6 +138,9 @@ const (
 	holdEnterI  = holdEnterJ + 8*maxHoldSlots // slot 0 only: u64 invocation number at each depth
 	holdHdr     = holdEnterI + 8*maxHoldSlots
 )
+
+// holdBytes is where the entry bytes start in a hold slot.
+func holdBytes() int32 { return holdHdr + identSize() }
 
 // gatedOrigLenStash keeps the fentry's orig_len from its filter to the
 // hold write. Only that stretch of fixed code runs in between (map
@@ -246,6 +252,11 @@ func buildGatedEntryInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targ
 	}
 	insns = append(insns, gate...)
 	insns = append(insns, asm.StoreMem(asm.R10, gatedOrigLenStash, asm.R8, asm.Word))
+	ident, err := emitIdentStash(h)
+	if err != nil {
+		return nil, err
+	}
+	insns = append(insns, ident...)
 	insns = append(insns, emitTagBarrier(gateFD)...)
 	identity, err := h.Identity(asm.R1)
 	if err != nil {
@@ -319,10 +330,11 @@ func buildGatedEntryInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targ
 		asm.LoadMem(asm.R1, asm.R10, gatedOrigLenStash, asm.Word),
 		asm.StoreMem(asm.R8, holdOrigLen, asm.R1, asm.Word),
 	)
+	insns = append(insns, emitIdentCopy(asm.R8, holdHdr, asm.R10, identSlots)...)
 	if emit != EmitExit {
 		insns = append(insns,
-			// bpf_probe_read_kernel(hold + holdHdr, caplen, data)
-			asm.Mov.Reg(asm.R1, asm.R8), asm.Add.Imm(asm.R1, holdHdr),
+			// bpf_probe_read_kernel(hold + holdBytes, caplen, data)
+			asm.Mov.Reg(asm.R1, asm.R8), asm.Add.Imm(asm.R1, holdBytes()),
 			asm.Mov.Reg(asm.R2, asm.R3),
 			asm.Mov.Reg(asm.R3, asm.R7),
 			asm.FnProbeReadKernel.Call(),
@@ -440,6 +452,12 @@ func buildGatedExitInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targe
 		insns = append(insns, asm.LoadMem(asm.R1, asm.R8, holdCopyErr, asm.Word), asm.JNE.Imm(asm.R1, 0, "rb_copy_count"))
 	}
 
+	ident, err := emitIdentStash(h)
+	if err != nil {
+		return nil, err
+	}
+	insns = append(insns, ident...)
+
 	// --- packet id for both records: cpu << packetIDCPUShift | hold.seq, parked in
 	// R6 (ctx is not read again after the filter) ---
 	insns = append(insns,
@@ -480,7 +498,8 @@ func buildGatedExitInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targe
 // captureWithRingbuf (stack[-16] cpu key, stack[-24] submit flag,
 // stack[-32] reserved slot).
 func captureFromHold(eventsFD, statsFD, entryCapLen int, packetID asm.Instructions) asm.Instructions {
-	reserveSize := int32(metadataSize + entryCapLen)
+	dataOff := metadataSize + identSize()
+	reserveSize := dataOff + int32(entryCapLen)
 	insns := asm.Instructions{
 		asm.FnGetSmpProcessorId.Call(),
 		asm.StoreMem(asm.R10, -16, asm.R0, asm.Word),
@@ -493,7 +512,7 @@ func captureFromHold(eventsFD, statsFD, entryCapLen int, packetID asm.Instructio
 		// action = args[1] (the verdict this fexit sees), mode = 0 (entry image)
 		asm.LoadMem(asm.R2, asm.R10, savedReturnSlot, asm.Word),
 		asm.StoreMem(asm.R0, 8, asm.R2, asm.Word),
-		asm.StoreImm(asm.R0, 12, 0, asm.Byte),
+		asm.StoreImm(asm.R0, 12, identMode(0), asm.Byte),
 		asm.StoreImm(asm.R0, 13, 0, asm.Byte),
 		// caplen = min(hold.caplen, entryCapLen) (the clamp keeps the
 		// verifier's copy-size bound; hold.caplen never exceeds it)
@@ -508,13 +527,14 @@ func captureFromHold(eventsFD, statsFD, entryCapLen int, packetID asm.Instructio
 		asm.LoadMem(asm.R1, asm.R8, holdOrigLen, asm.Word),
 		asm.StoreMem(asm.R0, 28, asm.R1, asm.Word),
 	)
+	insns = append(insns, emitIdentCopy(asm.R0, metadataSize, asm.R8, holdHdr)...)
 	insns = append(insns, packetID...)
 	insns = append(insns,
 		asm.StoreMem(asm.R0, 20, asm.R1, asm.DWord),
-		// bpf_probe_read_kernel(slot + metadataSize, caplen, hold + holdHdr)
-		asm.Mov.Reg(asm.R1, asm.R0), asm.Add.Imm(asm.R1, int32(metadataSize)),
+		// bpf_probe_read_kernel(slot + dataOff, caplen, hold + holdBytes)
+		asm.Mov.Reg(asm.R1, asm.R0), asm.Add.Imm(asm.R1, dataOff),
 		asm.Mov.Reg(asm.R2, asm.R3),
-		asm.Mov.Reg(asm.R3, asm.R8), asm.Add.Imm(asm.R3, holdHdr),
+		asm.Mov.Reg(asm.R3, asm.R8), asm.Add.Imm(asm.R3, holdBytes()),
 		asm.FnProbeReadKernel.Call(),
 		asm.JNE.Imm(asm.R0, 0, "rb_copy_fail"),
 		// submit

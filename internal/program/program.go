@@ -264,6 +264,9 @@ func loadMultiPointRecord(targets []attach.Target, stages []Stage, filters []fil
 	if err != nil {
 		return nil, err
 	}
+	if err := checkIdentHook(h); err != nil {
+		return nil, err
+	}
 	comp, anyFexit, anyScratch, err := compileStages(stages, useDSL, progType, sets)
 	if err != nil {
 		return nil, err
@@ -493,7 +496,7 @@ func (p *Probe) createGatedHold(entryMaxCapLen int, emit Emit) (holdFD, holdStop
 	if err := validateCapLen(entryCapLen); err != nil {
 		return 0, 0, 0, err
 	}
-	holdSize := holdHdr
+	holdSize := int(holdBytes())
 	if emit != EmitExit {
 		holdSize += entryCapLen
 	}
@@ -1404,10 +1407,9 @@ func emitWakeFlag(reserveSize int32) asm.Instructions {
 	}
 }
 
-// HWTimestampKfuncID, when non-zero, makes captureXDPNative emit a
-// call to bpf_xdp_metadata_rx_timestamp(ctx, &ts) for the per-packet
-// timestamp instead of bpf_ktime_get_ns(). Populated by
-// ResolveHWTimestampKfunc when --rx-hwts is set.
+// HWTimestampKfuncID is set when --rx-hwts resolves bpf_xdp_metadata_rx_timestamp.
+// The probe falls back to bpf_ktime_get_ns for each packet the NIC leaves
+// unstamped. Neither timestamp gets a wall-clock offset in this mode.
 var HWTimestampKfuncID uint32
 
 // emitKfuncCall assembles a BPF call instruction targeting the kfunc
@@ -1488,6 +1490,11 @@ func buildRecordingInsns(h *hook.Hook, filterOut codegen.Output, tf filter.Targe
 		return nil, err
 	}
 	insns = append(insns, emitTagBarrier(gateFD)...)
+	ident, err := emitIdentStash(h)
+	if err != nil {
+		return nil, err
+	}
+	insns = append(insns, ident...)
 	// Single-stage records carry packet id 0; the prologue left orig_len in R8.
 	packetID := asm.Instructions{asm.Mov.Imm(asm.R1, 0)}
 	insns = append(insns, captureWithRecord(eventsFD, statsFD, isFexit, filterOut.Capture.MaxCapLen, packetID, origLenFromR8, rec, siteID, snap)...)
@@ -1804,12 +1811,13 @@ func captureWithRingbuf(eventsFD, statsFD int, isFexit bool, maxCapLen int, pack
 // with a non-nil rec, the block (fixed by rec) goes between the metadata
 // and the packet bytes, the mode byte carries capture.ModeRecordFlag and
 // siteID goes into metadata byte 13. A nil rec and zero siteID emit
-// exactly captureWithRingbuf's instructions.
+// exactly captureWithRingbuf's instructions. With RecordIdent the ident
+// block (see emitIdentStash, which the caller ran) goes before the record's.
 func captureWithRecord(eventsFD, statsFD int, isFexit bool, maxCapLen int, packetID, origLen asm.Instructions, rec *record.Layout, siteID uint8, snap *fieldSnap) asm.Instructions {
 	if maxCapLen <= 0 {
 		maxCapLen = defaultCapLen
 	}
-	dataOff := int32(metadataSize)
+	dataOff := metadataSize + identSize()
 	if rec != nil {
 		dataOff += int32(rec.Size())
 	}
@@ -1834,6 +1842,7 @@ func captureWithRecord(eventsFD, statsFD int, isFexit bool, maxCapLen int, packe
 	if rec != nil {
 		insns = append(insns, emitRecordBlock(rec, snap)...)
 	}
+	insns = append(insns, emitIdentCopy(asm.R0, metadataSize, asm.R10, identSlots)...)
 	insns = append(insns,
 		// --- Write kernel_ts_ns into slot[0..8] ---
 		asm.LoadMem(asm.R1, asm.R10, -56, asm.DWord),
@@ -1852,6 +1861,7 @@ func captureWithRecord(eventsFD, statsFD int, isFexit bool, maxCapLen int, packe
 	if rec != nil {
 		mode = recordMode(uint8(mode))
 	}
+	mode = identMode(mode)
 	if isFexit {
 		insns = append(insns,
 			asm.LoadMem(asm.R2, asm.R10, savedReturnSlot, asm.Word),

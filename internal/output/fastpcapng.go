@@ -74,13 +74,13 @@ type FastNgWriter struct {
 	rec []byte
 }
 
-// NewFastNgWriter creates a writer with SHB + a single IDB written.
+// NewFastNgWriter creates a writer with SHB (with comment, if any) + a single IDB written.
 // Caller writes packets via WritePacket. The IDB has timestamp
 // resolution = nanoseconds (matches gopacket pcapgo default of
 // TimestampResolution: 9).
-func NewFastNgWriter(w io.Writer, linkType layers.LinkType) (*FastNgWriter, error) {
+func NewFastNgWriter(w io.Writer, linkType layers.LinkType, comment string) (*FastNgWriter, error) {
 	fw := &FastNgWriter{w: w, linkType: uint16(linkType)}
-	if err := fw.writeSHB(); err != nil {
+	if err := fw.writeSHB(comment); err != nil {
 		return nil, err
 	}
 	if err := fw.writeIDB(uint16(linkType), ""); err != nil {
@@ -102,27 +102,37 @@ func (fw *FastNgWriter) AddInterface(name string) (int, error) {
 	return id, nil
 }
 
-// writeSHB emits a Section Header Block with no options.
+// writeSHB emits a Section Header Block, with comment as its only option
+// unless it is empty.
 //
 //	Block Type:        0x0A0D0D0A   (4 B)
-//	Block Total Length: 28           (4 B)
+//	Block Total Length: 28, plus the options (4 B)
 //	Byte-Order Magic:   0x1A2B3C4D   (4 B)
 //	Major Version:      1            (2 B)
 //	Minor Version:      0            (2 B)
 //	Section Length:     -1 (= unknown) (8 B, signed)
-//	Block Total Length: 28           (4 B, repeated)
-//	Total: 28 bytes
-func (fw *FastNgWriter) writeSHB() error {
-	var b [28]byte
+//	opt_comment and opt_endofopt, when there is a comment
+//	Block Total Length:              (4 B, repeated)
+func (fw *FastNgWriter) writeSHB(comment string) error {
+	if len(comment) > 65535 {
+		return fmt.Errorf("section comment exceeds pcapng option length")
+	}
+	b := make([]byte, 24, 28)
 	binary.LittleEndian.PutUint32(b[0:4], blkSHB)
-	binary.LittleEndian.PutUint32(b[4:8], 28)
 	binary.LittleEndian.PutUint32(b[8:12], shbByteOrderMagic)
 	binary.LittleEndian.PutUint16(b[12:14], shbVersionMajor)
 	binary.LittleEndian.PutUint16(b[14:16], shbVersionMinor)
 	// Section Length = -1 (8 bytes signed)
 	binary.LittleEndian.PutUint64(b[16:24], 0xFFFFFFFFFFFFFFFF)
-	binary.LittleEndian.PutUint32(b[24:28], 28)
-	_, err := fw.w.Write(b[:])
+	if comment != "" {
+		b = binary.LittleEndian.AppendUint32(b, epbOptComment|uint32(len(comment))<<16)
+		b = append(append(b, comment...), epbZeroPad[:(4-len(comment)%4)%4]...)
+		b = binary.LittleEndian.AppendUint32(b, optEndOfOpt)
+	}
+	total := uint32(len(b) + 4)
+	binary.LittleEndian.PutUint32(b[4:8], total)
+	b = binary.LittleEndian.AppendUint32(b, total)
+	_, err := fw.w.Write(b)
 	return err
 }
 

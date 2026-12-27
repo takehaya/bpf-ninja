@@ -103,8 +103,8 @@ type Hook struct {
 	// data_hard_start is not moved by adjust_head; an sk_buff object is
 	// not replaced while its program runs). The gated capture uses it
 	// in-kernel to check that the hold slot written at entry belongs to
-	// the current invocation; it never leaves the kernel. Must not
-	// clobber R0 or R6..R9.
+	// the current invocation; it leaves the kernel only when the user asks
+	// for it with --record-ident. Must not clobber R0 or R6..R9.
 	Identity func(dst asm.Register) (asm.Instructions, error)
 
 	// Actions lists the hook's verdict values in pcap-ng interface

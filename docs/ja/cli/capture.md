@@ -141,6 +141,7 @@ sudo bpf-ninja -p <EXT_ID> --list-params
 |---|---|
 | `-w PATH`、`--write PATH` | pcap-ng を PATH に書きます。指定しないと、1 本の pcap-ng ストリームを標準出力に書きます。shard と合算は [出力の分割、結合とサイズ制限](output.md) で説明します |
 | `-c N`、`--count N` | N 個のパケットを取得したら停止します。0 は上限なしを意味し、既定値です |
+| `--record-ident` | パケットの buffer のカーネルアドレスを各パケットのコメントに書き、別のツールの記録と対応づけられるようにします。[パケットの buffer を識別する](output.md#パケットの-buffer-を識別する---record-ident)を参照してください |
 | `-v`、`--verbose` | attach した target などの詳しい情報を stderr に出します |
 
 起動後に `capturing (...)...` と表示されてから、パケットを送ります。

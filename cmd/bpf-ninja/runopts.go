@@ -108,6 +108,10 @@ func parseRunOptions(cmd *cli.Command) (*runOptions, error) {
 		return nil, err
 	}
 
+	if err := applyRecordIdent(cmd, o.isXDPNative); err != nil {
+		return nil, err
+	}
+	o.rec.opt.Ident = program.RecordIdent
 	if err := validateMembersFlags(cmd); err != nil {
 		return nil, err
 	}

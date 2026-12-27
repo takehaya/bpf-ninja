@@ -8,6 +8,7 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/capture"
 )
 
+// epbOptComment is opt_comment, which every block type can have.
 const epbOptComment = 1
 
 // HookEPBSize is the on-disk size of an EPB that WriteHookPacket writes.
@@ -59,6 +60,25 @@ func (fw *FastNgWriter) WriteHookPacket(ts time.Time, data []byte, origLen uint3
 	return nil
 }
 
+// writeOptions writes one EPB on ifaceID with options, a complete option area
+// ending in opt_endofopt, or none when it is empty.
+func (fw *FastNgWriter) writeOptions(ts time.Time, data []byte, origLen uint32, ifaceID int, options []byte) error {
+	total := uint32(EPBSize(len(data)) + len(options))
+	tsNs := uint64(ts.UnixNano())
+	b := fw.rec[:0]
+	for _, v := range []uint32{blkEPB, total, uint32(ifaceID), uint32(tsNs >> 32), uint32(tsNs), uint32(len(data)), origLength(data, origLen)} {
+		b = binary.LittleEndian.AppendUint32(b, v)
+	}
+	b = append(append(b, data...), epbZeroPad[:(4-len(data)%4)%4]...)
+	b = append(b, options...)
+	b = binary.LittleEndian.AppendUint32(b, total)
+	fw.rec = b
+	if _, err := fw.w.Write(b); err != nil {
+		return fmt.Errorf("EPB: %w", err)
+	}
+	return nil
+}
+
 // recordComment renders a hook record's block with its site's layout into
 // the writer's reusable buffer, so the hot path allocates nothing per packet.
 func (w *Writer) recordComment(p *capture.Packet) ([]byte, error) {
@@ -72,15 +92,27 @@ func (w *Writer) recordComment(p *capture.Packet) ([]byte, error) {
 		if p.Record != nil {
 			return nil, fmt.Errorf("site_id=%d records nothing but carries a record block", p.SiteID)
 		}
-		w.comment = b
-		return b, nil
+		w.comment = w.appendIdent(b, p)
+		return w.comment, nil
 	}
 	if p.Record == nil {
 		return nil, fmt.Errorf("site_id=%d record has no record block", p.SiteID)
 	}
 	b, err := w.cfg.Records[i].AppendComment(b, p.Record)
-	w.comment = b
-	return b, err
+	w.comment = w.appendIdent(b, p)
+	return w.comment, err
+}
+
+// appendIdent appends the packet's ident block as NAME=0x... pairs.
+func (w *Writer) appendIdent(b []byte, p *capture.Packet) []byte {
+	for i, name := range w.cfg.IdentNames {
+		if len(b) > 0 {
+			b = append(b, ' ')
+		}
+		b = append(append(b, name...), "=0x"...)
+		b = appendHex32(appendHex32(b, uint32(p.Ident[i]>>32)), uint32(p.Ident[i]))
+	}
+	return b
 }
 
 // appendHex32 appends v as eight lowercase hex digits.

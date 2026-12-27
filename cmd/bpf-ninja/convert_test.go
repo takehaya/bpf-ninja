@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,17 +23,19 @@ import (
 func TestConvertRejectsV1(t *testing.T) {
 	hdr := make([]byte, output.RawDumpHeaderSize)
 	copy(hdr, "XNINJA-RAW-V1\x00\x00\x00")
-	path := filepath.Join(t.TempDir(), "old.cpu0.raw")
-	if err := os.WriteFile(path, hdr, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	fw, err := output.NewFastNgWriter(&bytes.Buffer{}, layers.LinkTypeEthernet)
+	// A pipe cannot be reopened to read the header a second time.
+	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = convertFile(path, fw)
+	defer func() { _ = r.Close() }()
+	if _, err := w.Write(hdr); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	err = newConvertCommand().Run(t.Context(), []string{"convert", "-r", fmt.Sprintf("/proc/self/fd/%d", r.Fd()), "-o", filepath.Join(t.TempDir(), "out")})
 	if err == nil || !strings.Contains(err.Error(), "format V1") || !strings.Contains(err.Error(), "0.25") {
-		t.Fatalf("convertFile(V1) error = %v, want a 'format V1' rejection naming 0.25", err)
+		t.Fatalf("convert(V1 pipe) error = %v, want a 'format V1' rejection naming 0.25", err)
 	}
 }
 
@@ -72,7 +75,7 @@ func TestConvertOriginalLength(t *testing.T) {
 			}
 		}
 		var buf bytes.Buffer
-		fw, err := output.NewFastNgWriter(&buf, layers.LinkTypeEthernet)
+		fw, err := output.NewFastNgWriter(&buf, layers.LinkTypeEthernet, "")
 		if err != nil {
 			t.Fatal(err)
 		}

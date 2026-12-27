@@ -21,6 +21,8 @@ type Options struct {
 	// or quietly turns off.
 	Explicit bool
 	MaxBytes int
+	// Ident says that the packet's ident follows in the same comment.
+	Ident bool
 }
 
 // Generated reports whether the target is a hook inject-run generated: its
@@ -51,10 +53,14 @@ func Build(t attach.Target, tf filter.TargetFilters, opt Options) (*record.Layou
 	if err != nil || l == nil {
 		return l, err
 	}
-	// A comment, with the exit-mode return= prefix, must fit one pcapng
+	// A comment, with the exit-mode return= prefix and the ident, must fit one pcapng
 	// option. Refuse an explicit request whose worst case would not; a
 	// default turns itself off.
-	if n := l.MaxCommentLen() + record.ReturnPrefixLen; n > record.MaxCommentBytes {
+	n := l.MaxCommentLen() + record.ReturnPrefixLen
+	if opt.Ident {
+		n += record.IdentLen
+	}
+	if n > record.MaxCommentBytes {
 		if !opt.Explicit {
 			return nil, nil
 		}
