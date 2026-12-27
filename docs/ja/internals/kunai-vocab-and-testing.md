@@ -62,8 +62,8 @@ CI では本物の P4 コンパイラによる検査と、Lean の仕様との�
 4. `buildParseStateMachine` が parser block を state machine にします。§2.5 で説明します。
 5. `buildFlagTriggers` が `OPT_TRIGGER_<NAME>` と `OPT_LEN_<NAME>` を組にします。
 6. `readHeaderAnnotations`、`readParserOptionSegment`、`readParserOptionRegion`、`readParserParamLayouts` が annotation を読みます。
-7. `loadStackCounts` が stack の要素の数の求め方を決めます。`@kunai_stack_count` は `readParserParamCounts` で読み、無ければ `deriveStackCountsFromCounters` で求めます。
-8. `ProtocolSpec` を組み立て、`resolveStackLayouts` が宣言だけの stack の位置を決めます。
+7. `readParserParamCounts` が、`@kunai_stack_count` で宣言された要素の数を読みます。
+8. `ProtocolSpec` を組み立て、`resolvePushedStackCounts` が parser の push する stack の要素の数の求め方を決め、`resolveStackLayouts` が宣言だけの stack の位置を決めます。
 9. `validateLoadedSpec` が組み立てた spec を検査します。
 10. `computeSelfValidating` と `computeRequires` が、自己検証の有無と、自己検証で調べる primary の field を計算して保持します。resolver は前者で `DispatchSelfValidating` を選び、codegen は後者で optional な層の有無を調べます。
 
@@ -220,9 +220,9 @@ loader が意味を持たせる annotation は、`header_annotations.go` の定�
 知らない名前の annotation は読み飛ばします。知っている annotation に知らないキーがあれば、`requireKnownKeys` が拒否します。
 各キーの意味は [P4 で新しいプロトコルを追加する §8](../dsl-vocab-authoring.md#8-kunai_-アノテーション) にあります。
 
-stack の要素数は、`loadStackCounts` が 2 つの方法で決めます。
-`@kunai_stack_count` があれば `readParserParamCounts` で読み、無ければ `deriveStackCountsFromCounters` が parser machine の形から求めます。
-後者は、同じ state で要素を push し、要素ごとに counter を減らす walk を見つけて、counter を設定する field とそこに足す値から要素数を求めます。
+宣言だけの stack の要素数は、`@kunai_stack_count` で与えた値です。
+parser が push する stack では、filter が実行時に push の回数を数えます。ただし、primary の field が示す数とちょうど同じ数の要素を push する parser だと `countedPushWalk` が判定したときは別です。
+このとき `resolvePushedStackCounts` は、`@kunai_stack_count` が別の field を指定していない限り、その field と足す値から要素数を求めます。
 同梱の srv6.p4 はこの方法で `last_entry + 1` を要素数にします。
 
 ### 2.7 stack の容量を検査する

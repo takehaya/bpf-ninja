@@ -147,7 +147,7 @@ loop の後ろでは、cursor が `ScratchBufSize` を超えていれば main �
 スタックの要素の位置は、静的な添字なら `emitStaticStackEntryAddress`、実行時の添字なら `emitStackEntryAddress` が求めます。
 実行時の添字は、読んだ値をスタックの容量と要素の数の両方と比較してから使います。
 SRv6 の segment は `pc.set((bit<8>)(hdr.last_entry + 1))` で要素の数を数え、`consume_seg` が 1 つずつ push します。
-loader の `deriveStackCountsFromCounters` がこの形から要素の数を求めるので、`any` と `all` は `last_entry + 1` を要素の数として使います。
+loader の `countedPushWalk` が、counter の値とちょうど同じ数の要素を push する walk としてこの形を見分けるので、`any` と `all` は `last_entry + 1` を要素の数として使います。
 walk のあと、`emitAuxWalkTailReanchor` が R4 を `layer_entry + 8 + (last_entry + 1) * 16` に置き直します。
 TLV を持つ SRH では segment の列の末尾が次の header にならないので、その後ろの層には届きません。
 

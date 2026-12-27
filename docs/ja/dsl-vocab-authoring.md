@@ -395,6 +395,8 @@ parser SRv6Parser(packet_in pkt,
 
 `pc.set((bit<8>)(hdr.<F> + K))` の bare-cast add 形 (scale=1) が walk を element-driven にします。1 セグメントを push するごとに counter が 1 減るため、loader は `any` / `all` の要素数を seed フィールド `last_entry` と addend `+1` から導出し、`@kunai_stack_count` は不要です。`consume_seg` がスタックへ push するため `@kunai_layout` も不要で、スタックの base は push state の layer-entry offset (`sizeof(srv6_h)` = 8) から決まります。
 
+seed が要素数になるのは、walk が次の形にちょうど当てはまるときだけです。entry state は primary を extract して counter を設定し、ループに進むか reject します。ループは counter だけで終わります。sibling は 1 つで、variable tail も write-back も無い要素を 1 個 push し、counter を 1 減らしてループに戻ります。`<SELF>_MAX_DEPTH` はスタックの容量以上です。終端マーカーがある、push した要素を検査する、深さの上限が容量より小さいといったほかの walk では、filter が実行時に push の回数を数え、レイヤは walk が終わった位置で終わります。
+
 同じ count から next-header 位置も決まります。walk の収束後、codegen は R4 を `layer_entry + 8 + (last_entry+1)*16` へ再アンカーします。これは TLV を持たない SRH では segment list の末尾がそのまま next header になるという RFC 8754 の性質を使っています。そのため Padding や HMAC などの末尾 TLV を持つ SRH を越えて `eth/ipv6/srv6/tcp` のように別レイヤを繋ぐのは非対応です。RFC 8754 Section 2 で TLV は optional のため規約準拠の制限であり、`srv6.segments[N]` や `any` / `all` は末尾 TLV の有無に関わらず動きます。
 
 `routing_type 4` は `SRV6_ROUTING_TYPE` という value-only const で名付けます。phantom parent の `ROUTING` なので `KUNAI_` は付けません。詳しくは §5 を参照してください。loader は select arm に畳み込むだけで dispatch edge とは扱いません。
@@ -532,7 +534,7 @@ annotation はすべて structured 形式 `@name[k=v, ...]` で書きます。�
 | `@kunai_option_segment` | parser | `name` 必須 | DSL の option セグメント名を `options` から変更します。 |
 | `@kunai_option_region` | parser | `on_fault` 必須 (`skip` / `fail`) | header が長さを宣言する counter 区切りの walk で、parse 失敗時の扱いを `skip` か `fail` で決めます。省略時は `skip` ですが、byte で数えない領域では `fail` の明示が必要です (spec D-029)。詳細と条件は表の下を参照してください。 |
 | `@kunai_layout` | parser param の `out X[N]` | `after` 必須。値は `primary` または他 stack 名 | declare-only スタックの base offset を anchor し、push されない top-level スタックには必須です。SRv6 は §7.4 の element-driven walk を使い base が push state から決まるため、bundled vocab では現在使われていません。loader は引き続きサポートします。 |
-| `@kunai_stack_count` | parser param の `out X[N]` | `field` 必須、`offset` | `any` / `all` quantifier 用の実行時要素数を、primary の `field` 値 + `offset` で与えます。`field` は byte-aligned な 8 bit です。SRv6 は parser counter から要素数を導出するため、bundled vocab では現在使われていません。loader は引き続きサポートし、明示的な宣言を counter 由来の導出より優先します。 |
+| `@kunai_stack_count` | parser param の `out X[N]` | `field` 必須、`offset` | `any` / `all` quantifier 用の実行時要素数を、primary の `field` 値 + `offset` で与えます。`field` は byte-aligned な 8 bit です。SRv6 は parser counter から要素数を導出するため、bundled vocab では現在使われていません。loader は引き続きサポートし、明示的な宣言を counter 由来の導出 (§7.4) より優先します。parser が push するほかの stack では walk が要素を数えるので、宣言しても効果はありません。 |
 
 `@kunai_option_region` の動作と制約は次のとおりです。
 

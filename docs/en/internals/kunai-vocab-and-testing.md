@@ -62,8 +62,8 @@ This set decides whether the parent named in a const is a real protocol.
 4. `buildParseStateMachine` turns the parser block into a state machine. §2.5 describes this.
 5. `buildFlagTriggers` pairs `OPT_TRIGGER_<NAME>` with `OPT_LEN_<NAME>`.
 6. `readHeaderAnnotations`, `readParserOptionSegment`, `readParserOptionRegion`, and `readParserParamLayouts` read the annotations.
-7. `loadStackCounts` decides how each stack's element count is found, calling `readParserParamCounts` for `@kunai_stack_count` and `deriveStackCountsFromCounters` otherwise.
-8. It assembles the `ProtocolSpec`, and `resolveStackLayouts` decides the positions of stacks that are only declared.
+7. `readParserParamCounts` reads the element counts that `@kunai_stack_count` declares.
+8. It assembles the `ProtocolSpec`, `resolvePushedStackCounts` settles the element counts of the stacks the parser pushes onto, and `resolveStackLayouts` decides the positions of stacks that are only declared.
 9. `validateLoadedSpec` checks the assembled spec.
 10. `computeSelfValidating` and `computeRequires` compute and store whether the protocol validates itself and which primary fields that self-validation checks. The resolver uses the first to choose `DispatchSelfValidating`, and codegen uses the second to check whether an optional layer is present.
 
@@ -220,9 +220,9 @@ The constants in `header_annotations.go` name the annotations that carry meaning
 Annotations with unknown names are skipped; `requireKnownKeys` refuses unknown keys in a known annotation.
 Each key's meaning is documented in [vocabulary authoring guide §8](../dsl-vocab-authoring.md#8-kunai_-annotations).
 
-`loadStackCounts` finds a stack's element count in one of two ways.
-It calls `readParserParamCounts` to read `@kunai_stack_count`, and otherwise `deriveStackCountsFromCounters` derives the count from the shape of the parser machine.
-The latter looks for a walk that pushes an element and decrements the counter once per element in the same state. It then takes the field that sets the counter and the added value as the number of elements.
+The element count of a stack that is only declared is the one `@kunai_stack_count` gives.
+For a stack the parser pushes onto, the filter counts the pushes at run time, except when `countedPushWalk` finds that the parser pushes exactly as many elements as a primary field says.
+`resolvePushedStackCounts` then takes that field and the added value as the number of elements, unless `@kunai_stack_count` names another one.
 The bundled srv6.p4 gets `last_entry + 1` as its element count this way.
 
 ### 2.7 Check stack capacities

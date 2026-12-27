@@ -124,7 +124,7 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if err != nil {
 		return nil, err
 	}
-	stackCounts, err := loadStackCounts(file, fields, machine, p)
+	stackCounts, err := readParserParamCounts(file, fields, p)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +149,9 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if err := spec.resolveHeaderPositions(primary); err != nil {
 		return nil, err
 	}
-	spec.dropWalkedStackCounts()
+	if err := spec.resolvePushedStackCounts(); err != nil {
+		return nil, err
+	}
 	if err := resolveStackLayouts(spec); err != nil {
 		return nil, err
 	}
@@ -205,33 +207,6 @@ func findPrimaryHeader(file *p4lite.File, protoName, source string) (*p4lite.Hea
 		return nil, fmt.Errorf("%s: missing primary header %q (declared headers: %v)", source, primaryName, names)
 	}
 	return primary, nil
-}
-
-// loadStackCounts resolves the runtime element count of each aux stack:
-// the @kunai_stack_count annotations first, then the counts derived
-// from the parser machine for the stacks left without one.
-func loadStackCounts(file *p4lite.File, fields []Field, machine *ParseStateMachine, source string) (map[string]*StackCountSpec, error) {
-	stackCounts, err := readParserParamCounts(file, fields, source)
-	if err != nil {
-		return nil, err
-	}
-	// Derive element counts for aux stacks driven by an element-granular
-	// ParserCounter walk (the annotation-free SRv6 segment path). The
-	// explicit @kunai_stack_count annotation, when present, wins.
-	derivedCounts, err := deriveStackCountsFromCounters(machine, source)
-	if err != nil {
-		return nil, err
-	}
-	for stack, spec := range derivedCounts {
-		if _, annotated := stackCounts[stack]; annotated {
-			continue
-		}
-		if stackCounts == nil {
-			stackCounts = make(map[string]*StackCountSpec)
-		}
-		stackCounts[stack] = spec
-	}
-	return stackCounts, nil
 }
 
 // validateLoadedSpec runs the load-time checks that need the assembled
