@@ -130,6 +130,9 @@ func checkHookHeader(r io.Reader, want []byte) error {
 	if err != nil {
 		return fmt.Errorf("header: %w", err)
 	}
+	if len(section) < 28 || binary.LittleEndian.Uint32(section) != blkSHB {
+		return errors.New("invalid hook section header")
+	}
 	table := want[binary.LittleEndian.Uint32(want[4:]):]
 	got := make([]byte, len(table))
 	if _, err := io.ReadFull(r, got); err != nil {
