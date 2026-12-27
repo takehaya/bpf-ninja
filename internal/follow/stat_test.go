@@ -240,6 +240,12 @@ func TestStatStoppedSupervisor(t *testing.T) {
 	if err = child.Process.Signal(syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
+	// The signal is sent before every thread of the child has stopped. Until
+	// then it can still answer the first request.
+	var status syscall.WaitStatus
+	if _, err = syscall.Wait4(child.Process.Pid, &status, syscall.WUNTRACED, nil); err != nil || !status.Stopped() {
+		t.Fatal(status, err)
+	}
 	var out strings.Builder
 	opts.StatOutput = &out
 	for _, op := range []string{"read", "add"} {
