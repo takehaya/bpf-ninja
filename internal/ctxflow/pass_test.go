@@ -90,9 +90,6 @@ func TestArgReads(t *testing.T) {
 // A register CertainArgReads returns is evidence that the callers pass it, so
 // an instruction it does not know exactly must not count and must end the path.
 func TestCertainArgReads(t *testing.T) {
-	call := func(off int16, imm int64) asm.Instruction {
-		return asm.Instruction{OpCode: asm.OpCode(asm.JumpClass).SetJumpOp(asm.Call), Src: asm.PseudoCall, Offset: off, Constant: imm}
-	}
 	callee := func(linkage btf.FuncLinkage, ins asm.Instruction) asm.Instruction {
 		return btf.WithFuncMetadata(ins, &btf.Func{Name: "callee", Linkage: linkage, Type: &btf.FuncProto{Params: make([]btf.FuncParam, 3)}})
 	}
@@ -121,7 +118,7 @@ func TestCertainArgReads(t *testing.T) {
 		{"comparison", asm.JEq.Reg(asm.R2, asm.R3, ""), regs(asm.R2, asm.R3)},
 		{"fixed-arity helper", asm.FnXdpLoadBytes.Call(), regs(asm.R1, asm.R2, asm.R3, asm.R4)},
 		{"helper with fewer arguments", asm.FnRedirect.Call(), regs(asm.R1, asm.R2)},
-		{"static callee as loaded", call(0, 2), regs(asm.R3)},
+		{"static callee", loadedCall(2, 1), regs(asm.R3)},
 
 		{"unknown ALU operation", raw(alu|0xe0, 0, 0), 0},
 		{"unknown variant of a move", raw(asm.Mov.Op(asm.RegSource), 64, 0), 0},
@@ -149,25 +146,21 @@ func TestCertainArgReads(t *testing.T) {
 		}
 	}
 
-	// A JIT-ed program is dumped with the target in off and the subprogram's
-	// number in imm. A global callee counts by its body: Clang leaves R3 unset
-	// at a call to one that ignores it.
+	// A global callee counts by its body: Clang leaves R3 unset at a call to one
+	// that ignores it.
 	ignore := asm.Mov.Imm(asm.R0, 0)
 	for _, tc := range []struct {
 		name  string
 		insns asm.Instructions
 		want  uint8
 	}{
-		{"JIT-ed call", asm.Instructions{call(3, 1), asm.Return(), ignore, asm.Return(), callee(btf.StaticFunc, read), asm.Return()}, regs(asm.R3)},
-		{"global callee reads", asm.Instructions{call(0, 1), asm.Return(), callee(btf.GlobalFunc, read), asm.Return()}, regs(asm.R3)},
-		{"global callee ignores", asm.Instructions{call(0, 1), asm.Return(), callee(btf.GlobalFunc, ignore), asm.Return()}, 0},
+		{"global callee reads", asm.Instructions{loadedCall(1, 1), asm.Return(), callee(btf.GlobalFunc, read), asm.Return()}, regs(asm.R3)},
+		{"global callee ignores", asm.Instructions{loadedCall(1, 1), asm.Return(), callee(btf.GlobalFunc, ignore), asm.Return()}, 0},
+		{"unknown call after the read", asm.Instructions{asm.Mov.Reg(asm.R6, asm.R3), loadedCall(7, 1), asm.Mov.Reg(asm.R0, asm.R4), asm.Return()}, regs(asm.R3)},
 	} {
 		if got, err := CertainArgReads(tc.insns, 0); err != nil || got != tc.want {
 			t.Errorf("%s: %06b, %v; want %06b", tc.name, got, err, tc.want)
 		}
-	}
-	if got, err := CertainArgReads(asm.Instructions{call(0, 1), asm.Return(), read, asm.Return()}, 0); err == nil {
-		t.Errorf("a call that reaches no function start: %06b", got)
 	}
 }
 

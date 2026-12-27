@@ -39,13 +39,9 @@ func TestAnalyzeXlatedFunctions(t *testing.T) {
 		ins.Src = asm.PseudoFunc
 		return ins
 	}
-	// A JIT-ed dump has the target in off and the subprogram index in imm; the
-	// interpreter's has the target in imm.
-	jitCall := func(rel int16) asm.Instruction {
+	// A dump has the target in off and, if JIT-ed, the subprogram index in imm.
+	call := func(rel int16) asm.Instruction {
 		return asm.Instruction{OpCode: asm.OpCode(asm.JumpClass).SetJumpOp(asm.Call), Src: asm.PseudoCall, Offset: rel, Constant: 1}
-	}
-	interpreterCall := func(rel int64) asm.Instruction {
-		return asm.Instruction{OpCode: asm.OpCode(asm.JumpClass).SetJumpOp(asm.Call), Src: asm.PseudoCall, Constant: rel}
 	}
 	branch := asm.JEq.Imm(asm.R6, 0, "")
 	branch.Offset = 1
@@ -59,8 +55,8 @@ func TestAnalyzeXlatedFunctions(t *testing.T) {
 		xlatedMapLoad(asm.R1, 7, asm.PseudoMapFD), // pc 5: reaches a helper without a symbol
 		xlatedHelperCall(9),                       // pc 7
 		xlatedHelperCall(2),                       // pc 8: no pointer is left for the update
-		jitCall(22),                               // pc 9: sub, at pc 32
-		interpreterCall(21),                       // pc 10: sub again
+		call(22),                                  // pc 9: sub, at pc 32
+		call(21),                                  // pc 10: sub again
 		xlatedMapLoad(asm.R1, 8, asm.PseudoMapFD), // pc 11: dropped at the branch
 		branch, // pc 13
 		xlatedMapLoad(asm.R1, 8, asm.PseudoMapFD),     // pc 14: overwritten
@@ -83,7 +79,7 @@ func TestAnalyzeXlatedFunctions(t *testing.T) {
 		xlatedHelperCall(3),                                     // pc 38
 		xlatedMapLoad(asm.R1, 7, asm.PseudoMapFD),               // pc 39: a helper that is no map operation
 		xlatedHelperCall(4),                                     // pc 41
-		jitCall(1),                                              // pc 42: cb
+		call(1),                                                 // pc 42: cb
 		asm.Return(),                                            // pc 43
 		// cb, at pc 44.
 		start("cb", asm.Mov.Imm(asm.R0, 0)),       // pc 44
@@ -91,7 +87,7 @@ func TestAnalyzeXlatedFunctions(t *testing.T) {
 		// tail, at pc 47.
 		start("tail", xlatedHelperCall(3)),         // pc 47
 		funcLoad(asm.R4, -4),                       // pc 48: pc 45 starts no function
-		interpreterCall(-5),                        // pc 50: nor does pc 46
+		call(-5),                                   // pc 50: nor does pc 46
 		xlatedMapLoad(asm.R1, 99, asm.PseudoMapFD), // pc 51: a map that cannot be opened
 		asm.Return(),                               // pc 53
 	}

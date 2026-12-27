@@ -44,10 +44,10 @@ func ArgReads(insns asm.Instructions, start int) (uint8, error) {
 	return argReads(insns, start, false)
 }
 
-// CertainArgReads is ArgReads erring the other way: a register it returns is
-// evidence that the function's callers pass it. The verifier lets a path read
-// a register only when it is initialized, and compiled code reads one it has
-// not written only to get an argument.
+// CertainArgReads is ArgReads for a loaded program, erring the other way: a
+// register it returns is evidence that the function's callers pass it. The
+// verifier lets a path read a register only when it is initialized, and
+// compiled code reads one it has not written only to get an argument.
 //
 // A path ends at an instruction that exact does not know, which may write the
 // register it seems to read. A call that forwards a register in place reads it
@@ -57,6 +57,7 @@ func ArgReads(insns asm.Instructions, start int) (uint8, error) {
 // when the callee ignores that parameter. Helper calls need their IDs, which a
 // loaded program's instructions do not carry.
 func CertainArgReads(insns asm.Instructions, start int) (uint8, error) {
+	insns, _ = ResolveCalls(insns)
 	return argReads(insns, start, true)
 }
 
@@ -161,11 +162,7 @@ func (a *argReader) operandsAt(i int) (use, def uint8, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	fn := btf.FuncMetadata(&a.insns[t])
-	switch {
-	case a.certain && fn == nil:
-		return 0, 0, fmt.Errorf("the call at instruction %d reaches no function start", i)
-	case !a.certain && fn != nil && fn.Linkage != btf.StaticFunc:
+	if fn := btf.FuncMetadata(&a.insns[t]); !a.certain && fn != nil && fn.Linkage != btf.StaticFunc {
 		return 0b111110, def, nil
 	}
 	use, err = a.reads(t)

@@ -11,6 +11,7 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
+	"github.com/takehaya/bpf-ninja/internal/ctxflow"
 )
 
 // Map operations MapUse.Op reports besides helper names.
@@ -180,6 +181,7 @@ var inlinedLookupKinds = map[ebpf.MapType]bool{ebpf.Array: true, ebpf.PerCPUArra
 // helpers, R2 for bpf_tail_call. A pointer that is used otherwise keeps
 // MapOpRef, except the arithmetic an inlined array lookup starts with.
 func analyzeXlated(insns asm.Instructions, progName string, lookup func(uint32) mapIdentity, helper func(int64) string) []FuncMaps {
+	insns, _ = ctxflow.ResolveCalls(insns)
 	w := xlatedWalk{starts: map[int]int{}, pending: map[asm.Register]int{}, lookup: lookup, helper: helper}
 	it := insns.Iterate()
 	for it.Next() {
@@ -240,13 +242,7 @@ func (w *xlatedWalk) step(pc int, ins *asm.Instruction) {
 	case ins.OpCode == asm.LoadImmOp(asm.DWord) && ins.Src == asm.PseudoFunc:
 		fn.Callbacks = w.addCall(fn.Callbacks, pc, int64(int32(ins.Constant)))
 	case ins.IsFunctionCall():
-		// JIT-ed programs dump the subprogram index in imm and the
-		// relative target in off; the interpreter keeps it in imm.
-		rel := int64(ins.Offset)
-		if rel == 0 {
-			rel = ins.Constant
-		}
-		fn.Calls = w.addCall(fn.Calls, pc, rel)
+		fn.Calls = w.addCall(fn.Calls, pc, ins.Constant)
 	case ins.IsBuiltinCall():
 		w.helperCall(fn, ins)
 	}

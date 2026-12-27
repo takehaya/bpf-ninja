@@ -128,7 +128,9 @@ func TestBpfStaticArgumentPositions(t *testing.T) {
 }
 
 // Each function gets 7 in its argument value, whose register is known only
-// when no parameter before it was dropped or takes a second register.
+// when no parameter before it was dropped or takes a second register. ignores is
+// so long that the distance from to_reader to reads, which follows it, does not
+// fit in 16 bits.
 const echoPositionSource = `
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
@@ -150,7 +152,14 @@ __noinline int wide_integer(struct xdp_md *ctx, unsigned __int128 p, int next, i
     return ctx->ingress_ifindex + (int)p + (int)(p >> 64) + next;
 }
 __noinline int reads(struct xdp_md *ctx, int a, int b) { return ctx->ingress_ifindex + a + b; }
-__noinline int ignores(struct xdp_md *ctx, int a, int b) { return ctx->ingress_ifindex + a; }
+__noinline int ignores(struct xdp_md *ctx, int a, int b) {
+    asm volatile(".rept 33000; r0 = 0; .endr" ::: "r0");
+    return ctx->ingress_ifindex + a;
+}
+static __noinline int adds(struct xdp_md *ctx, int a, int b) { return ctx->ingress_ifindex + a + b + 1; }
+static __noinline int to_adder(struct xdp_md *ctx, int a, int value) {
+    return a == 1 ? 0 : adds(ctx, a, value);
+}
 static __noinline int to_reader(struct xdp_md *ctx, int a, int value) {
     return a == 1 ? 0 : reads(ctx, a, value);
 }
@@ -169,7 +178,7 @@ int arg_target(struct xdp_md *ctx) {
             two_registers(ctx, p, g) + dropped_before_pair(ctx, g, p) +
             wide_integer(ctx, ((unsigned __int128)p.a << 64) | p.b, g + 3, g) + to_reader(ctx, g + 1, g);
     asm volatile("r3 = 1" ::: "r3");
-    r += to_ignorer(ctx, g + 1, g);
+    r += to_ignorer(ctx, g + 1, g) + to_adder(ctx, g + 1, g);
     return (r + to_helper(ctx, g)) & 1;
 }
 char _license[] SEC("license") = "GPL";
@@ -188,6 +197,7 @@ func TestBpfArgEchoPositions(t *testing.T) {
 		{"to_reader", ""},
 		{"to_ignorer", "certain read of incoming R3"},
 		{"to_helper", ""},
+		{"to_adder", ""},
 	} {
 		for _, exit := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/exit=%v", tc.fn, exit), func(t *testing.T) {
