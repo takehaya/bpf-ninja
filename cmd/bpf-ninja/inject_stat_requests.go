@@ -91,9 +91,6 @@ func (l requestList) definition(name string) (*ownedCounter, error) {
 	}
 	var stats []string
 	for _, r := range l {
-		if r.def.expr != first.def.expr || !slices.Equal(r.def.args, first.def.args) {
-			return nil, fmt.Errorf("stat[%d] func %q and stat[%d] func %q have different filters", first.entry-1, first.selector.name, r.entry-1, r.selector.name)
-		}
 		stats = append(stats, r.def.raw...)
 	}
 	return parseCounter(name, stats, first.def.args, first.def.expr)

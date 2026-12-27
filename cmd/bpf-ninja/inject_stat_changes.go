@@ -189,7 +189,7 @@ func (o *counterOwner) find(k counterKey) *ownedCounter {
 
 func (o *counterOwner) refuse(k counterKey, err error) {
 	if o.logf != nil {
-		o.logf("rule %q: refusing stat for hook %q: %v", k.rule, k.name, err)
+		o.logf("rule %q: refusing stat for hook %q: %s", k.rule, k.name, diagnosticLine(err.Error()))
 	}
 	if o.issues == nil {
 		o.issues = map[counterKey]string{}
@@ -275,6 +275,8 @@ func (o *counterOwner) add(req follow.StatRequest, r *counterRequest) (follow.St
 	notes = append(notes, skipped...)
 	if note := o.outcome(r, req.SkipExisting); note != "" {
 		notes = append(notes, note)
+	} else if req.Replace && counted {
+		notes = append(notes, fmt.Sprintf("stat: %s now counts %s", r.selector.label(), r.def.describe()))
 	}
 	if len(skipped) > 0 && !counted {
 		return follow.StatReply{}, fmt.Errorf("%w\n%s", errNoneCounted, strings.Join(notes, "\n"))

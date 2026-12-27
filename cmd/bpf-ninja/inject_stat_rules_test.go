@@ -83,7 +83,7 @@ func TestRuleStatScope(t *testing.T) {
 		{"program":"a","auto":true,"hook":"h","stat":[
 			{"func":"*","count":"calls","filter":"eth","arg_filter":["site!=0"]},
 			{"func":"*_update","count":"bytes by arg:status.ret","filter":"eth","arg_filter":["site!=0"]},
-			{"func":"none","count":"calls"}]},
+			{"func":"none","count":"calls","filter":"eth","arg_filter":["site!=0"]}]},
 		{"program":"b","auto":true,"hook":"h"},
 		{"program":"c","auto":true,"hook":"h","stat":[{"func":"h_map","count":"calls","filter":"eth","arg_filter":["site!=0"]}]},
 		{"program":"d","auto":true,"hook":"h","stat":[{"func":"h_map","count":"bytes"}]}
@@ -121,26 +121,22 @@ func TestRuleStatScope(t *testing.T) {
 
 func TestRuleStatConflict(t *testing.T) {
 	for _, other := range []string{`"filter":"eth"`, `"arg_filter":["site==1"]`} {
-		o, _, err := ruleCounters(t, `[{"program":"a","auto":true,"hook":"h","stat":[
-			{"func":"*","count":"calls"},{"func":"*_update","count":"bytes",`+other+`}]}]`, "--func", "h_cli", "--stat", "bytes")
-		if err != nil {
-			t.Fatal(err)
+		_, _, err := ruleCounters(t, `[{"program":"a","auto":true,"hook":"h","stat":[
+			{"func":"rec_*","count":"calls"},{"func":"other","count":"calls"},
+			{"func":"*_update","count":"bytes",`+other+`}]}]`)
+		if err == nil {
+			t.Errorf("accepted overlapping patterns with %s", other)
+			continue
 		}
-		var log strings.Builder
-		o.logf = func(f string, args ...any) { fmt.Fprintf(&log, f+"\n", args...) }
-		o.registerLoad(syscallhook.Injection{RuleProgram: "a", Hooks: []inject.LookupHook{{Name: "h_cli"}, {Name: "h_update"}, {Name: "h_other"}}})
-		for _, want := range []string{`stat[0] func "*"`, `stat[1] func "*_update"`, "different filters"} {
-			if !strings.Contains(log.String(), want) {
-				t.Errorf("missing %q in %s", want, log.String())
+		for _, want := range []string{`rule "a"`, `stat[0] func "rec_*"`, `stat[2] func "*_update"`, "same filter", "arg_filter"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("missing %q in %v", want, err)
 			}
 		}
-		if len(o.counters) != 2 || o.counters[0].name != "h_cli" || o.counters[0].req.columns[0].name != "bytes" || o.counters[1].name != "h_other" {
-			t.Fatalf("wrong counters %+v", o.counters)
-		}
-		reply, err := o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
-		if err != nil || !strings.Contains(reply.Output, `"status":"incomplete"`) || !strings.Contains(reply.Diagnostic, "different filters") {
-			t.Fatalf("missing refusal: %+v %v", reply, err)
-		}
+	}
+	if _, _, err := ruleCounters(t, `[{"program":"a","auto":true,"hook":"h","stat":[
+		{"func":"rec_*","count":"calls"},{"func":"other*","count":"bytes","filter":"eth"}]}]`); err != nil {
+		t.Errorf("disjoint patterns: %v", err)
 	}
 }
 

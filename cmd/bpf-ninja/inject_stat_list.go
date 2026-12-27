@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/takehaya/bpf-ninja/internal/follow"
@@ -40,6 +41,19 @@ type inventoryRow struct {
 func safeText(s string) string {
 	q := strconv.Quote(s)
 	return q[1 : len(q)-1]
+}
+
+// Diagnostics already quote names with %q. Escape only nonprinting characters.
+func diagnosticLine(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strconv.IsPrint(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteString(safeText(string(r)))
+		}
+	}
+	return b.String()
 }
 
 func compareKeys(a, b counterKey) int {
@@ -77,7 +91,7 @@ func (o *counterOwner) view(s counterKey) counterView {
 	}
 	from := o.origins()
 	for _, r := range o.requests.inPlay(s) {
-		if r.def != nil && !from[r] {
+		if r.def != nil && !from[r] && v.issues[r.selector] == "" {
 			copy := *r.def
 			copy.counterKey = r.selector
 			v.counters = append(v.counters, &copy)
@@ -351,7 +365,7 @@ func (v counterView) hookRows(hooks map[counterKey]string, inventory bool, st *s
 			gaps = max(1, v.fallbacks[k.rule])
 		}
 		st.follow.gaps.Add(uint64(gaps))
-		fmt.Fprintf(stderr, "stat: %s: %s\n", safeText(k.String()), safeText(v.issues[k]))
+		fmt.Fprintf(stderr, "stat: %s: %s\n", k.label(), diagnosticLine(v.issues[k]))
 		if k.name != "" && !slices.ContainsFunc(v.counters, func(c *ownedCounter) bool { return c.counterKey == k }) {
 			hooks[k] = "refused"
 		}

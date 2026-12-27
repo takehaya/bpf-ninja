@@ -606,10 +606,10 @@ func TestStatReplace(t *testing.T) {
 	screenTest{"", twoRules, [][2]string{
 		{"load ingress rec_pols rec_fib", ""},
 		{"add rec_fib@ingress calls", ""},
-		{"add * calls --replace", "final rec_pols@ingress stat 1 calls 1"},
+		{"add * calls --replace", "final rec_pols@ingress stat 1 calls 1\nstat: *@* now counts calls"},
 		{"list", "ingress rec_fib calls 1 1 counting\ningress rec_pols calls 1 1 counting"},
 		{"load egress rec_pols", ""},
-		{"add rec_pols bytes calls --replace", "final rec_pols@egress stat 1 calls 1\nfinal rec_pols@ingress stat 1 calls 1"},
+		{"add rec_pols bytes calls --replace", "final rec_pols@egress stat 1 calls 1\nfinal rec_pols@ingress stat 1 calls 1\nstat: rec_pols@* now counts bytes, calls"},
 		{"exit egress", ""},
 		{"add rec_pols@egress calls --replace", "final rec_pols@egress stat 1 calls 1\nfinal rec_pols@egress stat 2 calls 1\nstat: waiting for hook rec_pols@egress"},
 		{"add rec_plos calls --replace", "stat: waiting for hook rec_plos@*"},
@@ -788,19 +788,47 @@ func TestStatFallbackSelected(t *testing.T) {
 	}
 }
 
-// A refusal is kept until a client has read it, also without a counter.
-func TestStatDelRefusalUndelivered(t *testing.T) {
-	o, _, err := ruleCounters(t, `[{"program":"p","auto":true,"hook":"h","stat":[{"func":"*","count":"calls"},{"func":"h","count":"bytes","filter":"eth"}]}]`)
+// Each table fits on its own. Together they exceed the expression limit.
+func refusedHook(t *testing.T) *fakeLoads {
+	t.Helper()
+	o, _, err := ruleCounters(t, `[{"program":"p","auto":true,"hook":"h","stat":[
+		{"func":"*","count":"sum(ipv4.ttl)"},
+		{"func":"h","count":"(a=sum(1),b=sum(2),c=sum(3),d=sum(4),e=sum(5),f=sum(6),g=sum(7),i=sum(8))"}]}]`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := newFakeLoads(t, o)
 	f.load("p", "h")
+	return f
+}
+
+func TestStatRefusedHook(t *testing.T) {
+	o := refusedHook(t).o
+	for _, name := range []string{"", "h@p"} {
+		r, err := o.request(follow.StatRequest{Op: "read", Func: name, JSON: true})
+		if err != nil || !strings.Contains(r.Output, `"status":"incomplete"`) ||
+			!strings.Contains(r.Diagnostic, "9 packet expressions") || strings.Contains(r.Diagnostic, "waiting for hook h@p") {
+			t.Errorf("%q: %+v %v", name, r, err)
+		}
+		if name == "" && (strings.Count(r.Output, `"func":"h"`) != 1 || !strings.Contains(r.Output, `"state":"refused"`)) {
+			t.Error(r.Output)
+		}
+	}
+	o.refuse(counterKey{"h", "p"}, fmt.Errorf("refused %q\nreason", "h"))
+	if r, err := o.request(follow.StatRequest{Op: "read"}); err != nil || !strings.Contains(r.Diagnostic, `refused "h"\nreason`) {
+		t.Errorf("%+v %v", r, err)
+	}
+}
+
+// A refusal is kept until a client has read it, also without a counter.
+func TestStatDelRefusalUndelivered(t *testing.T) {
+	f := refusedHook(t)
+	o := f.o
 	if _, err := o.request(follow.StatRequest{Op: "del", Func: "h@p", Final: func(follow.StatReply) error { return errors.New("client gone") }}); err == nil || len(o.counters)+len(o.stopped) != 0 {
 		t.Fatal(err, o.counters)
 	}
 	for i, refused := range []bool{true, false} {
-		if got := f.run("del h@p"); strings.Contains(got, "error: ") || strings.Contains(got, "different filters") != refused {
+		if got := f.run("del h@p"); strings.Contains(got, "error: ") || strings.Contains(got, "9 packet expressions") != refused {
 			t.Errorf("del %d: %s", i+2, got)
 		}
 	}
@@ -1031,12 +1059,8 @@ func TestStatDelAtRequestLimit(t *testing.T) {
 }
 
 func TestStatAddAfterRefusal(t *testing.T) {
-	o, _, err := ruleCounters(t, `[{"program":"p","auto":true,"hook":"h","stat":[{"func":"*","count":"calls"},{"func":"h","count":"bytes","filter":"eth"}]}]`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := newFakeLoads(t, o)
-	f.load("p", "h")
+	f := refusedHook(t)
+	o := f.o
 	f.exit("p")
 	f.run("add h calls --skip-existing")
 	if o.issues[counterKey{"h", "p"}] == "" {

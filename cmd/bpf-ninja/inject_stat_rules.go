@@ -19,13 +19,8 @@ func initialCounters(cmd *cli.Command, rules []syscallhook.Rule, logf func(strin
 	filters := cmd.IsSet("arg-filter") || cmd.IsSet("filter")
 	o := &counterOwner{logf: logf}
 	for _, rule := range rules {
-		for i, entry := range rule.Stat {
-			r, err := newCounterRequest(entry.Func, []string{entry.Count}, entry.ArgFilter, entry.Filter)
-			if err != nil {
-				return nil, nil, fmt.Errorf("rule %q stat[%d] func %q: %w", rule.Program, i, entry.Func, err)
-			}
-			r.selector.rule, r.entry = rule.Program, i+1
-			o.requests = append(o.requests, r)
+		if err := o.addRule(rule); err != nil {
+			return nil, nil, err
 		}
 	}
 	explicit := len(stats) != 0 || len(names) != 0 || filters
@@ -54,6 +49,23 @@ func initialCounters(cmd *cli.Command, rules []syscallhook.Rule, logf func(strin
 		}
 	}
 	return o, nil, nil
+}
+
+func (o *counterOwner) addRule(rule syscallhook.Rule) error {
+	for i, entry := range rule.Stat {
+		r, err := newCounterRequest(entry.Func, []string{entry.Count}, entry.ArgFilter, entry.Filter)
+		if err != nil {
+			return fmt.Errorf("rule %q stat[%d] func %q: %w", rule.Program, i, entry.Func, err)
+		}
+		for j, prev := range rule.Stat[:i] {
+			if (prev.Filter != entry.Filter || !slices.Equal(prev.ArgFilter, entry.ArgFilter)) && overlap(prev.Func, entry.Func) {
+				return fmt.Errorf("rule %q: stat[%d] func %q and stat[%d] func %q overlap but have different filters. Use the same filter and ordered arg_filter values or narrow the patterns", rule.Program, j, prev.Func, i, entry.Func)
+			}
+		}
+		r.selector.rule, r.entry = rule.Program, i+1
+		o.requests = append(o.requests, r)
+	}
+	return nil
 }
 
 func (o *counterOwner) addInitial(name string, stats, args []string, expr string) error {
