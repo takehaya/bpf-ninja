@@ -179,8 +179,8 @@ slot に書く値が kind のバイトだけで決まるので、verifier はど
 
 walk の中で長さの不正を見つけると、callback は拒否の値を書いて終了します。
 header が長さを宣言する領域の walk では、拒否を `<layer>_malformed_<state>` の landing で受け取ります。
-この landing は R4 を walk の入口に戻し、option の slot を -1 に戻し、option-validity slot を 0 にして、宣言された長さだけ進みます。
-宣言された長さそのものの検査は walk の前に残るので、そちらの失敗は拒否です。
+この landing は option の slot を -1 に戻し、option-validity slot を 0 にして、R4 を領域の終わりに置きます。
+領域はパケットが loop に入った位置から始まり、そのときの counter の値だけ続きます (`emitRegionEnd`)。パケットに収まるかどうかの検査は walk の前に残るので、そちらの失敗は拒否です。
 
 ### Mechanism 8 で ParserCounter が数える領域を walk する
 
@@ -198,7 +198,7 @@ entry の select のキーは、`pc.is_zero()` だけか、`pc.is_zero()` と lo
 `emitMultiStateDispatch` は、前者を `emitMultiStateCounterDispatch` に、後者を `emitMultiStateCounterKindDispatch` に振り分けます。
 
 counter をキーに持つ walk で、その層の option を読む式が 1 つもなければ、`canFallbackToBulkAdvance` が真になります。
-このとき `emitCounterDrivenBulkAdvance` は bpf_loop を呼ばずに、`pc.set` と同じ式で計算した長さだけ R4 を進めます。
+このとき `emitCounterDrivenBulkAdvance` は bpf_loop を呼ばずに、`pc.set` と同じ式で計算した長さだけ R4 を進めます。 parser が `pc.set` と loop の間で extract、読み飛ばし、decrement のいずれかをする場合は、counter の値だけ進めます。
 `.options.valid` を読む層と、失敗を拒否にする領域を持つ層では、walk の結果が必要なのでこの置き換えをしません。
 要素の数を数える SRv6 の walk は例外で、置き換えたうえで `emitAuxWalkTailReanchor` が R4 を決めます。
 

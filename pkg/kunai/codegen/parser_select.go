@@ -155,6 +155,8 @@ type selectKeyShape struct {
 	// slot is the main-frame stack slot that holds the key's byte, 0 for
 	// a key read from the packet.
 	slot int16
+	// lookahead is set for a key read at the cursor.
+	lookahead bool
 }
 
 // resolveSelectKey resolves a key read at a point where the extracted
@@ -169,7 +171,7 @@ func (c *pmCtx) resolveSelectKey(sk vocab.SelectKey, dist vocab.HeaderDist) (sel
 		if c.writtenBack(sk.Field, pos) {
 			slot, ok := c.queried.writeBackSlot(c.layer)
 			if !ok || pos.NoSlot {
-				return selectKeyShape{}, fmt.Errorf("%w: parser %s: select key %s at %s: @kunai_writeback replaces this field, and codegen does not keep the new value here (the header that replaces it has no @kunai_variable_tail or is extracted in a TLV walk, or some path extracts %s again); select on the field it is copied from", ErrNotImplemented, c.spec.Name, selectKeyName(sk.Field), sk.Pos, sk.Field.OutParam)
+				return selectKeyShape{}, fmt.Errorf("%w: parser %s: select key %s at %s: @kunai_writeback replaces this field, and codegen does not keep the new value here (some path extracts %s again); select on the field it is copied from", ErrNotImplemented, c.spec.Name, selectKeyName(sk.Field), sk.Pos, sk.Field.OutParam)
 			}
 			shape, err := resolveFieldSelectKey(sk.Field, 0)
 			shape.slot = slot
@@ -199,6 +201,7 @@ func (c *pmCtx) resolveSelectKey(sk vocab.SelectKey, dist vocab.HeaderDist) (sel
 			mask:             0,
 			shift:            uint(loadBytes*8 - sk.Bits),
 			bits:             sk.Bits,
+			lookahead:        true,
 		}, nil
 	default:
 		return selectKeyShape{}, fmt.Errorf("%w: unknown SelectKey kind %d", ErrNotImplemented, sk.Kind)
@@ -334,6 +337,7 @@ type selectAddr struct {
 	offsetIsConst bool
 	stashed       map[int]bool                     // keys, by index, read from R10[stashKeySlots[i]] instead of computing the byte
 	dist          vocab.HeaderDist                 // where the field keys that are not stashed find their header
+	inLoop        bool                             // a lookahead key past the packet fails the walk, not just its case
 	loadSlot      func(slot int16) asm.Instruction // loads a main-frame stack slot into dst
 }
 
@@ -341,7 +345,7 @@ type selectAddr struct {
 // forgets the saved keys whose value it changed: those of the header just
 // extracted again, and one its write-back replaced.
 func (c *pmCtx) extracted(addr *selectAddr, sel *vocab.SelectOp, ex vocab.ExtractOp) {
-	c.spec.TrackExtract(addr.dist, ex, false)
+	c.spec.TrackExtract(addr.dist, ex)
 	maps.DeleteFunc(addr.stashed, func(i int, _ bool) bool {
 		k := sel.Keys[i].Field
 		return k.OutParam == ex.OutParam || c.writtenBack(k, addr.dist[k.OutParam])
@@ -372,6 +376,7 @@ func callbackSelectAddr(labelTag, breakLabel string) selectAddr {
 		scratchEnd:   asm.R5,
 		pktFailLabel: breakLabel,
 		labelTag:     labelTag,
+		inLoop:       true,
 		loadSlot: func(slot int16) asm.Instruction {
 			return asm.LoadMem(asm.R0, asm.R2, mainStackOffsetFromCb(slot), asm.DWord)
 		},
@@ -392,14 +397,15 @@ var stashKeySlots = [3]int16{-56, -64, -72}
 //   - offsetIsConst: offsetReg is a verifier-known constant scalar
 //     (no preceding variable advance), so the verifier admits direct
 //     PTR_TO_PACKET arithmetic — emit Mov dst,scratchStart; Add
-//     dst,offsetReg; LoadMem dst,dst,byteOff,Byte (3 insns). A
-//     lookahead key first checks its bytes against scratchEnd.
+//     dst,offsetReg; LoadMem dst,dst,byteOff,Byte (3 insns).
 //   - default (range offsetReg): emit foldOffsetIntoScalar +
 //     boundedScalarLoad so the verifier accepts the load even when
 //     offsetReg has accumulated a range from a preceding pkt.advance.
 //
 // caseSkip is the per-case fall-through (next case or default).
-// addr.pktFailLabel receives bounds failures.
+// addr.pktFailLabel receives the bounds failures of a field key; a
+// lookahead key past the packet matches no value (spec D-033), so its
+// case is skipped (emitLookaheadKey).
 func emitKeyCompare(addr selectAddr, shape selectKeyShape, keyIdx int, value uint64, caseSkip string) asm.Instructions {
 	if value >= 1<<uint(shape.bits) {
 		return asm.Instructions{asm.Ja.Label(caseSkip)}
@@ -411,44 +417,55 @@ func emitKeyCompare(addr selectAddr, shape selectKeyShape, keyIdx int, value uin
 		}
 	}
 	var insns asm.Instructions
-	if shape.slot != 0 {
+	switch {
+	case shape.lookahead && !addr.inLoop:
+		return append(emitLookaheadKey(addr, shape, caseSkip), asm.JNE.Imm(addr.dst, int32(value), caseSkip))
+	case shape.slot != 0:
 		insns = append(insns, addr.loadSlot(shape.slot))
-	} else if addr.offsetIsConst {
+	case addr.offsetIsConst:
 		insns = append(insns,
 			asm.Mov.Reg(addr.dst, addr.scratchStart),
 			asm.Add.Reg(addr.dst, addr.offsetReg),
+			asm.LoadMem(addr.dst, addr.dst, int16(shape.byteOffsetFromR4), shape.loadSize),
 		)
-		if shape.byteOffsetFromR4 >= 0 {
-			// A lookahead key reads bytes no extract has checked; past
-			// the packet the scratch buffer holds a previous packet's.
-			// Check the key's own bytes: a 24-bit key that ends the
-			// frame matches, so it is read as 2 + 1 bytes, not a word.
-			keyBytes := int32(shape.bits+7) / 8
-			insns = append(insns,
-				asm.Add.Imm(addr.dst, int32(shape.byteOffsetFromR4)+keyBytes),
-				asm.JGT.Reg(addr.dst, addr.scratchEnd, addr.pktFailLabel),
-			)
-			if keyBytes == 3 {
-				return append(insns,
-					asm.LoadMem(addr.scalarReg, addr.dst, -1, asm.Byte),
-					asm.LoadMem(addr.dst, addr.dst, -3, asm.Half),
-					asm.HostTo(asm.BE, addr.dst, asm.Half),
-					asm.LSh.Imm(addr.dst, 8),
-					asm.Or.Reg(addr.dst, addr.scalarReg),
-					asm.JNE.Imm(addr.dst, int32(value), caseSkip),
-				)
-			}
-			insns = append(insns, asm.LoadMem(addr.dst, addr.dst, int16(-keyBytes), shape.loadSize))
-		} else {
-			insns = append(insns, asm.LoadMem(addr.dst, addr.dst, int16(shape.byteOffsetFromR4), shape.loadSize))
-		}
-	} else {
+	default:
 		insns = append(insns, foldOffsetIntoScalar(addr.scalarReg, addr.offsetReg, int32(shape.byteOffsetFromR4), addr.pktFailLabel)...)
 		insns = append(insns, boundedScalarLoad(addr.dst, addr.scratchStart, addr.scalarReg, addr.scratchEnd, shape.loadSize, addr.pktFailLabel)...)
 	}
 	insns = append(insns, shape.normalize(addr.dst)...)
 	insns = append(insns, asm.JNE.Imm(addr.dst, int32(value), caseSkip))
 	return insns
+}
+
+// emitLookaheadKey leaves the value of the lookahead key at the cursor in
+// addr.dst, or jumps to unreadable when the packet ends before the key
+// does. It checks and reads the key's own bytes only: a 24-bit key that
+// ends the frame is there, so it is read as 2 + 1 bytes, not as a word.
+func emitLookaheadKey(addr selectAddr, shape selectKeyShape, unreadable string) asm.Instructions {
+	n := int32(shape.bits+7) / 8
+	var insns asm.Instructions
+	if addr.offsetIsConst {
+		insns = append(insns,
+			asm.Mov.Reg(addr.dst, addr.scratchStart),
+			asm.Add.Reg(addr.dst, addr.offsetReg),
+			asm.Add.Imm(addr.dst, n),
+			asm.JGT.Reg(addr.dst, addr.scratchEnd, unreadable),
+		)
+	} else {
+		insns = append(insns, asm.Mov.Reg(addr.scalarReg, addr.offsetReg))
+		insns = append(insns, boundedScalarEnd(addr.dst, addr.scratchStart, addr.scalarReg, addr.scratchEnd, n, unreadable)...)
+	}
+	if n == 3 {
+		return append(insns,
+			asm.LoadMem(addr.scalarReg, addr.dst, -1, asm.Byte),
+			asm.LoadMem(addr.dst, addr.dst, -3, asm.Half),
+			asm.HostTo(asm.BE, addr.dst, asm.Half),
+			asm.LSh.Imm(addr.dst, 8),
+			asm.Or.Reg(addr.dst, addr.scalarReg),
+		)
+	}
+	insns = append(insns, asm.LoadMem(addr.dst, addr.dst, int16(-n), shape.loadSize))
+	return append(insns, shape.normalize(addr.dst)...)
 }
 
 // normalize turns a freshly-loaded key in dst into the right-aligned

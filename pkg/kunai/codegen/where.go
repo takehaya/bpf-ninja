@@ -2721,6 +2721,15 @@ func (c *whereCtx) stackEntryAddress(ref *ir.FieldRef, base layerAnchor, failLab
 		default:
 			bound.hdr = src.Hdr
 		}
+		if isRecordedStack(ref) {
+			for _, name := range recordedNames(ref) {
+				slot, ok := c.queried.recordedSlot(ref.Layer, name)
+				if !ok {
+					return nil, fmt.Errorf("codegen: position of %s.%s not in demand set", ref.Layer.Spec.Name, name)
+				}
+				bound.entries = append(bound.entries, slot)
+			}
+		}
 	}
 	return emitStackEntryAddress(ref, base, bound, failLabel, c.queried.labels)
 }
@@ -2738,9 +2747,11 @@ func (c *whereCtx) absent() string {
 // dynamicOffsetAuxByteOff is the field's byte offset from the option
 // base the parser machine recorded in a dynamic-aux slot (the slot holds
 // the absolute scratch offset of the option's first byte; the sentinel
-// -1 means the option was not extracted on this packet). Two addressing
+// -1 means the option was not extracted on this packet). Three addressing
 // modes fold into it:
-//   - Single aux: FieldBitOff/8.
+//   - Single aux, or a stack entry with a slot of its own: FieldBitOff/8.
+//   - Entry of a recorded stack whose entries follow each other:
+//     Static*ElemSize + FieldBitOff/8. The slot holds entry 0's position.
 //   - Owner-bound stack: OffsetAfterOwner + Static*ElemSize +
 //     FieldBitOff/8. The slot holds the OWNER option's base; the element
 //     offset is folded here at codegen time. Iterator indices are rebound
@@ -2756,7 +2767,8 @@ func dynamicOffsetAuxByteOff(f *ir.FieldRef) (int, error) {
 
 // dynamicOffsetAuxEntryOff is the byte offset of f's entry from the
 // option base in the slot: 0 for a single aux, OffsetAfterOwner +
-// Static*ElemSize for an owner-bound stack element. Scalar readers add
+// Static*ElemSize for an owner-bound stack element, Static*ElemSize for one
+// found from entry 0 (recordedNames). Scalar readers add
 // the field's window (auxFieldWindow), which may start off a byte
 // boundary.
 func dynamicOffsetAuxEntryOff(f *ir.FieldRef) (int, error) {
@@ -2770,6 +2782,8 @@ func dynamicOffsetAuxEntryOff(f *ir.FieldRef) (int, error) {
 			return 0, fmt.Errorf("%w: owner-bound aux %q with non-static index is not yet supported", ErrNotImplemented, f.Aux.OutParam)
 		}
 		byteOff += f.Aux.OffsetAfterOwner + int(stack.Static)*f.Aux.HeaderSize
+	} else if isRecordedStack(f) && !entrySlots(f.Layer.Spec, f.Aux.OutParam) {
+		byteOff = int(f.Aux.Stack.Static) * f.Aux.HeaderSize
 	}
 	return byteOff, nil
 }

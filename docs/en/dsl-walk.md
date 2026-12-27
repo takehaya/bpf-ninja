@@ -178,8 +178,8 @@ For equality comparisons of two or more options, `emitAccPrelude` collects the r
 
 When the callback finds an invalid length during the walk, it writes the reject value and ends.
 For a walk over a region whose length the header declares, the landing `<layer>_malformed_<state>` receives the reject.
-This landing resets R4 to the entry of the walk, resets the option slots to -1, sets the option-validity slot to 0, and advances by the declared length.
-The check of the declared length itself stays before the walk, and a failure there is a reject.
+This landing resets the option slots to -1, sets the option-validity slot to 0, and puts R4 at the end of the region.
+The region starts where the packet enters the loop and holds the bytes its counter then says (`emitRegionEnd`). The check that it fits in the packet stays before the walk, and a failure there is a reject.
 
 ### Mechanism 8: a region counted by ParserCounter
 
@@ -197,7 +197,7 @@ The entry's select key is either `pc.is_zero()` alone or `pc.is_zero()` together
 `emitMultiStateDispatch` routes the first to `emitMultiStateCounterDispatch` and the second to `emitMultiStateCounterKindDispatch`.
 
 For a walk keyed on the counter, `canFallbackToBulkAdvance` is true when the expression reads none of that layer's options.
-`emitCounterDrivenBulkAdvance` then advances R4 by the length computed with the same expression as `pc.set`, without calling bpf_loop.
+`emitCounterDrivenBulkAdvance` then advances R4 by the length computed with the same expression as `pc.set`, without calling bpf_loop. When the parser extracts, skips or decrements anything between `pc.set` and the loop, it advances by the value of the counter instead.
 The replacement is not made for layers that `.options.valid` reads or for layers with regions whose failures are rejects, because both need the result of the walk.
 The SRv6 walk, which counts elements, is an exception: it is replaced, and `emitAuxWalkTailReanchor` sets R4.
 

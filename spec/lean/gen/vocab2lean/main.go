@@ -105,6 +105,9 @@ func protoLean(s *vocab.ProtocolSpec) string {
 	}
 	if loop, ok := s.RegionLoopState(); ok {
 		parts = append(parts, fmt.Sprintf("regionLoop := some %d", loop))
+		if c, _, ok := s.RegionByteCounter(); ok {
+			parts = append(parts, "regionCounter := some "+str(c))
+		}
 		if _, skip := s.SkipsRegionFault(); skip {
 			parts = append(parts, "regionSkips := true")
 		}
@@ -124,15 +127,12 @@ func protoLean(s *vocab.ProtocolSpec) string {
 }
 
 // declaredLength is the primary header's declared-length rule: the
-// trailer skip when the loader exposes one, else the byte length of the
-// header-declared region (vocab.ProtocolSpec.RegionLengthBytes, the same
-// value codegen skips past). An element-counted region (srv6) has none.
+// trailer skip when the loader exposes one, or the extent of an
+// element-counted region (srv6 segments). The end of a region counted in
+// bytes comes from its counter (regionCounter) when the walk reaches it.
 func declaredLength(s *vocab.ProtocolSpec) *vocab.HeaderLength {
 	if s.ParseStateMachine == nil {
 		return s.PrimaryAdvanceSkip()
-	}
-	if hl := s.RegionLengthBytes(); hl != nil {
-		return hl
 	}
 	// An element-counted region (srv6 segments) ends at count × element
 	// size past the primary header, the same end codegen re-anchors to.

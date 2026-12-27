@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/takehaya/bpf-ninja/pkg/kunai"
-	"github.com/takehaya/bpf-ninja/pkg/kunai/codegen"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/protocols"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
 )
@@ -155,23 +153,10 @@ parser F(packet_in pkt, out foo_h h) {
 	})
 }
 
-// chainVocab is the bundled vocabulary plus sfc, a layer whose aux headers
-// both need a recorded position, between eth and ipv4 or another sfc. o
-// follows a variable tail; p follows o when o.pad is 1.
-func chainVocab(t *testing.T) map[string]*vocab.ProtocolSpec {
+// bundledSources returns the bundled .p4 files by protocol name.
+func bundledSources(t *testing.T) map[string]string {
 	t.Helper()
-	srcs := map[string]string{"sfc": `
-const bit<16> KUNAI_SFC_ETH_ETHERTYPE = 0x88b5;
-const bit<8> KUNAI_SFC_SFC_NEXT = 1;
-@kunai_variable_tail[len_field=len, scale=1]
-header sfc_h { bit<8> len; bit<8> next; }
-header o_h { bit<8> k; bit<8> pad; }
-parser F(packet_in pkt, out sfc_h h, out o_h o, out o_h p) {
-    state start { pkt.extract(h); transition parse_o; }
-    state parse_o { pkt.extract(o); transition select(o.pad) { 1: parse_p; default: accept; } }
-    state parse_p { pkt.extract(p); transition accept; }
-}
-`}
+	srcs := map[string]string{}
 	files, err := fs.Glob(protocols.FS, "*.p4")
 	if err != nil {
 		t.Fatal(err)
@@ -183,6 +168,27 @@ parser F(packet_in pkt, out sfc_h h, out o_h o, out o_h p) {
 		}
 		srcs[strings.TrimSuffix(f, ".p4")] = string(b)
 	}
+	return srcs
+}
+
+// chainVocab is the bundled vocabulary plus sfc, a layer whose aux headers
+// both need a recorded position, between eth and ipv4 or another sfc. o
+// follows a variable tail; p follows o when o.pad is 1.
+func chainVocab(t *testing.T) map[string]*vocab.ProtocolSpec {
+	t.Helper()
+	srcs := bundledSources(t)
+	srcs["sfc"] = `
+const bit<16> KUNAI_SFC_ETH_ETHERTYPE = 0x88b5;
+const bit<8> KUNAI_SFC_SFC_NEXT = 1;
+@kunai_variable_tail[len_field=len, scale=1]
+header sfc_h { bit<8> len; bit<8> next; }
+header o_h { bit<8> k; bit<8> pad; }
+parser F(packet_in pkt, out sfc_h h, out o_h o, out o_h p) {
+    state start { pkt.extract(h); transition parse_o; }
+    state parse_o { pkt.extract(o); transition select(o.pad) { 1: parse_p; default: accept; } }
+    state parse_p { pkt.extract(p); transition accept; }
+}
+`
 	srcs["ipv4"] += "\nconst bit<8> KUNAI_IPV4_SFC_NEXT = 4;\n"
 	return loadVocab(t, srcs)
 }
@@ -302,91 +308,4 @@ parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
 		{"only one entry", ethFoo(0, 0, 5, 1, 6, 0, 7, 0), false},
 	})
 	runSelectKeyFrames(t, "eth/foo where any(foo.s.k == 5)", src, []selectKeyFrame{{"5 in the skipped bytes", two, false}})
-}
-
-// TestAuxPositionShapesRefused: the shapes the walk cannot place correctly
-// are refused with the state to change, never read at a wrong offset.
-func TestAuxPositionShapesRefused(t *testing.T) {
-	const depth = "const bit<8> FOO_MAX_DEPTH = 3;"
-	for _, tc := range []struct {
-		name, expr, foo string
-		want            []string
-	}{
-		{"repeated header behind a tail", "eth/foo where foo.s[0].k == 1", auxPositionTailHeaders + depth + `
-parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
-    state start { pkt.extract(h); transition more; }
-    state more { pkt.extract(s.next); transition select(s.last.pad) { 1: more; default: accept; } }
-}
-`, []string{`stack "s" of protocol "foo" starts at no fixed offset`, `state "more"`}},
-		{"any over a repeated header behind a tail", "eth/foo where any(foo.s.k == 1)", auxPositionTailHeaders + depth + `
-parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
-    state start { pkt.extract(h); transition more; }
-    state more { pkt.extract(s.next); transition select(s.last.pad) { 1: more; default: accept; } }
-}
-`, []string{`stack "s" of protocol "foo" starts at no fixed offset`}},
-		{"repeated header with bytes between", "eth/foo where foo.s[1].k == 1", auxPositionHeaders + depth + `
-parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
-    state start { pkt.extract(h); transition walk; }
-    state walk { transition select(pkt.lookahead<bit<8>>()) { 5: push; 6: skip; default: accept; } }
-    state push { pkt.extract(s.next); transition walk; }
-    state skip { pkt.advance(8); transition walk; }
-}
-`, []string{`the entries of stack "s" of protocol "foo" do not follow each other`, `state "push"`}},
-		{"counter set in the state that skips a tail", "eth/foo", counterExtern + auxPositionTailHeaders + `
-@kunai_option_region[on_fault=fail]
-parser F(packet_in pkt, out foo_h h) {
-    ParserCounter() pc;
-    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition walk; }
-    state walk { transition select(pc.is_zero()) { true: accept; false: step; } }
-    state step { pkt.advance(8); pc.decrement(1); transition walk; }
-}
-`, []string{`state "start"`, `counter "pc"`, "variable tail of foo_h"}},
-		{"option with a tail", "eth/foo", `
-header foo_h { bit<8> a; bit<8> b; }
-@kunai_variable_tail[len_field=len, scale=1]
-header t_h { bit<8> kind; bit<8> len; }
-header n_h { bit<8> kind; }
-parser F(packet_in pkt, out foo_h h, out t_h t, out n_h n) {
-    state start { pkt.extract(h); transition walk; }
-    state walk { transition select(pkt.lookahead<bit<8>>()) { 5: opt; 6: nop; default: accept; } }
-    state opt { pkt.extract(t); transition walk; }
-    state nop { pkt.extract(n); transition walk; }
-}
-`, []string{`state "opt" extracts t`, "variable tail", `loop of state "walk"`}},
-		{"state that only selects on a lookahead", "eth/foo", auxPositionHeaders + `
-parser F(packet_in pkt, out foo_h h) {
-    state start { pkt.extract(h); transition check; }
-    state check { transition select(pkt.lookahead<bit<8>>()) { 1: accept; default: reject; } }
-}
-`, []string{`state "check" only selects on a lookahead`}},
-		{"region with skipped faults behind an advance", "eth/foo where foo.n.v == 2", counterExtern + auxPositionHeaders + `
-header n_h { bit<8> kind; bit<8> v; }
-parser F(packet_in pkt, out foo_h h, out n_h n) {
-    ParserCounter() pc;
-    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition skip; }
-    state skip { pkt.advance(((bit<32>)(h.a - 0)) << 3); transition walk; }
-    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 5): opt; (false, _): reject; } }
-    state opt { pkt.extract(n); pc.decrement(2); transition walk; }
-}
-`, []string{`option region walked by state "walk" starts at no fixed offset`, "on_fault=fail"}},
-		{"advance by a field of a header extracted twice", "eth/foo", auxPositionTailHeaders + `
-parser F(packet_in pkt, out foo_h h) {
-    state start { pkt.extract(h); transition select(h.b) { 1: again; default: skip; } }
-    state again { pkt.extract(h); transition skip; }
-    state skip { pkt.advance(((bit<32>)(h.b - 0)) << 3); transition accept; }
-}
-`, []string{`state "skip" advances by a field of h`, "no fixed distance"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := kunai.CompileWithVocab(tc.expr, selectKeyVocab(t, tc.foo), codegen.Capabilities{})
-			if err == nil {
-				t.Fatal("compiled; want a refusal")
-			}
-			for _, w := range tc.want {
-				if !strings.Contains(err.Error(), w) {
-					t.Errorf("err = %v; want it to contain %q", err, w)
-				}
-			}
-		})
-	}
 }

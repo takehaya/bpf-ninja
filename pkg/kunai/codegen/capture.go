@@ -245,7 +245,7 @@ func inferMinCapLenFromWhere(p *ir.Program, where *ir.Condition) (int, error) {
 		// Field-end byte offset within the layer.
 		var startBit int
 		switch {
-		case recordedAuxLayoutOf(fr) != nil:
+		case recordedNames(fr) != nil:
 			bailed = true // it lies wherever the walk extracts it
 			return
 		case fr.Aux != nil:

@@ -22,15 +22,19 @@ structure MState where
   /-- Stacks that filled up inside the declared region: further entries
   were stepped over, not kept. -/
   truncated : List String := []
+  /-- Where the declared region ends, once the walk has entered it and a
+  counter measures it in bytes (`ProtoSpec.regionCounter`). -/
+  regionEnd : Option Nat := none
   deriving Repr, BEq, DecidableEq
 
 /-- Reasons a machine run stops without accepting. `regionFault` is a
 reject reached once the walk entered the header-declared region
 (`ProtoSpec.regionLoop`); `extractBody` skips it or rejects according to
-the region's `on_fault` (D-029). -/
+the region's `on_fault` (D-029). It carries the region's end when a
+counter gave one. -/
 inductive MFail
   | reject
-  | regionFault
+  | regionFault (regionEnd : Option Nat)
   | illTyped (reason : String)
   deriving Repr, BEq, DecidableEq
 
@@ -186,17 +190,28 @@ def step (P : Packet) (m : Machine) (layerOff : Nat) (inRegion : Bool) (ψ : MSt
   | .goto t => pure (ψ, t)
   | .select sel => selectTarget P m ψ sel
 
+/-- The declared region starts at the cursor the walk first enters its loop
+state with, and ends as many bytes further as its counter then holds
+(D-029). A region that ends past the packet rejects. -/
+private def enterRegion (P : Packet) (counter : Option String) (ψ : MState) : Except MFail MState :=
+  match counter with
+  | none => pure ψ
+  | some c =>
+    let e := ψ.cursor + ψ.counter c
+    if e > P.length then throw .reject else pure { ψ with regionEnd := some e }
+
 /-- Runs the machine from `layerOff`. `depth` is `MAX_DEPTH`: each transition
 to the same or an earlier state consumes one, and exhausting it accepts
 (D-026). `fuel` is a structural bound on state entries. -/
-def run (P : Packet) (m : Machine) (layerOff : Nat) (region : Option Nat) :
+def run (P : Packet) (m : Machine) (layerOff : Nat) (region : Option Nat) (counter : Option String) :
     Bool → Nat → Nat → MState → Except MFail MState
   | _, 0, _, _ => throw (.illTyped "parser machine exceeded its step budget")
   | inRegion, fuel + 1, depth, ψ => do
     let some s := m.states[ψ.state]? | throw (.illTyped s!"parser state {ψ.state} does not exist")
     -- the walk is inside the declared region from the region's loop state on
+    let ψ ← if !inRegion && region == some ψ.state then enterRegion P counter ψ else pure ψ
     let inRegion := inRegion || region == some ψ.state
-    let fault : MFail := if inRegion then .regionFault else .reject
+    let fault : MFail := if inRegion then .regionFault ψ.regionEnd else .reject
     let (ψ', t) ← match step P m layerOff inRegion ψ s with
       | .ok r => pure r
       | .error .reject => throw fault
@@ -208,12 +223,12 @@ def run (P : Packet) (m : Machine) (layerOff : Nat) (region : Option Nat) :
       if i ≤ ψ.state then
         match depth with
         | 0 => pure ψ'
-        | d + 1 => run P m layerOff region inRegion fuel d { ψ' with state := i }
-      else run P m layerOff region inRegion fuel depth { ψ' with state := i }
+        | d + 1 => run P m layerOff region counter inRegion fuel d { ψ' with state := i }
+      else run P m layerOff region counter inRegion fuel depth { ψ' with state := i }
 
 /-- `aux-extract(p, π, P, α)` (§14.4) for a layer starting at `layerOff`. -/
 def runMachine (P : Packet) (spec : ProtoSpec) (m : Machine) (layerOff : Nat) : Except MFail MState :=
-  run P m layerOff spec.regionLoop false (m.states.length * (spec.maxDepth + 2) + 1) spec.maxDepth { state := m.entry, cursor := layerOff }
+  run P m layerOff spec.regionLoop spec.regionCounter false (m.states.length * (spec.maxDepth + 2) + 1) spec.maxDepth { state := m.entry, cursor := layerOff }
 
 /-! A reject counts as a region fault only once the run has reached the
 region's loop state (D-029). A fault in a state before it — a header the
@@ -230,11 +245,31 @@ private def failOf : Except MFail MState → Option MFail
   | .error f => some f
   | .ok _ => none
 
-example : failOf (run [] (twoStates (.goto .reject)) 0 (some 1) false 4 4 { state := 0, cursor := 0 }) = some .reject := by
+example : failOf (run [] (twoStates (.goto .reject)) 0 (some 1) none false 4 4 { state := 0, cursor := 0 }) = some .reject := by
   decide
-example : failOf (run [] (twoStates (.goto (.state 1))) 0 (some 1) false 4 4 { state := 0, cursor := 0 }) = some .regionFault := by
+example : failOf (run [] (twoStates (.goto (.state 1))) 0 (some 1) none false 4 4 { state := 0, cursor := 0 }) = some (.regionFault none) := by
   decide
-example : failOf (run [] (twoStates (.goto (.state 1))) 0 none false 4 4 { state := 0, cursor := 0 }) = some .reject := by
+example : failOf (run [] (twoStates (.goto (.state 1))) 0 none none false 4 4 { state := 0, cursor := 0 }) = some .reject := by
+  decide
+
+/-! A region counted in bytes ends where its counter says when the walk
+enters it, whatever changed the counter or moved the cursor before. The
+machine sets `c` from the first byte, extracts a two-byte header and walks
+to a reject, so its region fault carries that end. With the header counted
+in, 4 declared bytes end at offset 5; with the header left out, at 7. A
+region that ends past the packet is not entered. -/
+
+private def countedRegion (mid : List CounterOp) : Machine :=
+  { states := [{ name := "start", extracts := [⟨"h", "h", 1, false⟩], counters := [.set "c" ⟨0, 255, 0, 1, 0, 0⟩], advances := [], trans := .goto (.state 1) },
+               { name := "mid", extracts := [⟨"o", "o", 2, false⟩], counters := mid, advances := [], trans := .goto (.state 2) },
+               { name := "walk", extracts := [], counters := [], advances := [], trans := .goto .reject }],
+    entry := 0, headers := [], stacks := [], tails := [], writebacks := [] }
+
+example : failOf (run [4, 1, 1, 1, 1, 1, 1] (countedRegion [.decLiteral "c" 2]) 0 (some 2) (some "c") false 4 4 { state := 0, cursor := 0 }) = some (.regionFault (some 5)) := by
+  decide
+example : failOf (run [4, 1, 1, 1, 1, 1, 1] (countedRegion []) 0 (some 2) (some "c") false 4 4 { state := 0, cursor := 0 }) = some (.regionFault (some 7)) := by
+  decide
+example : failOf (run [4, 1, 1, 1, 1, 1] (countedRegion []) 0 (some 2) (some "c") false 4 4 { state := 0, cursor := 0 }) = some .reject := by
   decide
 
 /-! A full stack inside the declared region steps over the entry and
@@ -252,9 +287,9 @@ private def truncatedOf : Except MFail MState → Option (List String)
   | .ok ψ => some ψ.truncated
   | .error _ => none
 
-example : failOf (run [1, 2] pushTwice 0 none false 4 4 { state := 0, cursor := 0 }) = some .reject := by
+example : failOf (run [1, 2] pushTwice 0 none none false 4 4 { state := 0, cursor := 0 }) = some .reject := by
   decide
-example : truncatedOf (run [1, 2] pushTwice 0 (some 0) false 4 4 { state := 0, cursor := 0 }) = some ["s"] := by
+example : truncatedOf (run [1, 2] pushTwice 0 (some 0) none false 4 4 { state := 0, cursor := 0 }) = some ["s"] := by
   decide
 
 end Kunai

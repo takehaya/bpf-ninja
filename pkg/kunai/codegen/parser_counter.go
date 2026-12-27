@@ -102,28 +102,12 @@ func callbackCounterEnv() counterEnv {
 	}
 }
 
-// counterHeaderDistance anchors field decrements to the named extraction,
-// which may follow the primary header or another auxiliary extraction.
-func counterHeaderDistance(op vocab.CounterOp, extracts []vocab.ExtractOp, primaryDistance int) (int, error) {
-	if op.Kind != vocab.CounterOpDecrement || op.DecrementFieldName == "" {
-		return primaryDistance, nil
-	}
-	distance := 0
-	for i := len(extracts) - 1; i >= 0; i-- {
-		distance += extracts[i].HeaderSize / 8
-		if extracts[i].OutParam == op.DecrementTarget {
-			return distance, nil
-		}
-	}
-	return 0, fmt.Errorf("%w: counter decrement target %q must be extracted in the same state", ErrNotImplemented, op.DecrementTarget)
-}
-
 // emitCounterOp lowers one CounterOp under a given register/ABI env.
-// fixedHs is the byte distance from the just-extracted header start
-// to the current cursor (primary header for set, named aux for decrement);
-// a set takes vocab.UnknownDist and reads off the layer-entry slot. failLabel is the destination on bounds-check failure
-// (dslReject inline, breakLabel inside a callback).
-func (c *pmCtx) emitCounterOp(op vocab.CounterOp, fixedHs int, env counterEnv, failLabel string) (asm.Instructions, error) {
+// at is where the header the op reads lies (the primary header for a set,
+// the named one for a field decrement; the other forms read no header).
+// failLabel is the destination on bounds-check failure (dslReject inline,
+// breakLabel inside a callback).
+func (c *pmCtx) emitCounterOp(op vocab.CounterOp, at headerAt, env counterEnv, failLabel string) (asm.Instructions, error) {
 	slot, err := c.counterSlot(op.Counter)
 	if err != nil {
 		return nil, err
@@ -131,7 +115,7 @@ func (c *pmCtx) emitCounterOp(op vocab.CounterOp, fixedHs int, env counterEnv, f
 	resolvedSlot := env.resolveSlot(slot)
 	switch op.Kind {
 	case vocab.CounterOpSet:
-		body, err := emitCounterSetValue(fixedHs, op.Skip, env, failLabel)
+		body, err := emitCounterSetValue(at, op.Skip, env, failLabel)
 		if err != nil {
 			return nil, err
 		}
@@ -155,13 +139,11 @@ func (c *pmCtx) emitCounterOp(op vocab.CounterOp, fixedHs int, env counterEnv, f
 			)
 			return insns, nil
 		case op.DecrementFieldName != "":
-			// Field-expr form: load the aux byte at R3 + (-fixedHs +
-			// DecrementByteOff) into scratchA, then Sub.Reg into the
-			// counter slot loaded into scratchB. scratchB is clobbered
-			// by the address fold then reused for the slot.
-			loadByteOff := int32(-fixedHs + op.DecrementByteOff)
-			var insns asm.Instructions
-			insns = append(insns, foldOffsetIntoScalar(env.scratchB, env.offset, loadByteOff, failLabel)...)
+			// Field-expr form: load the header's byte into scratchA,
+			// then Sub.Reg into the counter slot loaded into scratchB.
+			// scratchB is clobbered by the address fold then reused for
+			// the slot.
+			insns := at.foldByte(env.scratchB, env.offset, op.DecrementByteOff, failLabel)
 			insns = append(insns, boundedScalarLoad(env.scratchA, env.scratchStart, env.scratchB, env.scratchEnd, asm.Byte, failLabel)...)
 			insns = append(insns,
 				asm.LoadMem(env.scratchB, env.stackBase, resolvedSlot, asm.DWord),
@@ -188,7 +170,7 @@ func (c *pmCtx) emitCounterOp(op vocab.CounterOp, fixedHs int, env counterEnv, f
 // consuming it. The bare-cast add form (Scale=1, Base=0, Addend>0)
 // yields an element count (SRH segments = last_entry + 1); the shifted
 // forms yield a byte count (Base subtract, Addend=0).
-func emitCounterSetValue(fixedHs int, vt *vocab.HeaderLength, env counterEnv, failLabel string) (asm.Instructions, error) {
+func emitCounterSetValue(at headerAt, vt *vocab.HeaderLength, env counterEnv, failLabel string) (asm.Instructions, error) {
 	if vt == nil {
 		return nil, fmt.Errorf("%w: counter set with nil HeaderLength", ErrNotImplemented)
 	}
@@ -196,14 +178,7 @@ func emitCounterSetValue(fixedHs int, vt *vocab.HeaderLength, env counterEnv, fa
 	if shift < 0 {
 		return nil, fmt.Errorf("%w: counter set scale %d is not a power of two", ErrNotImplemented, vt.Scale)
 	}
-	var insns asm.Instructions
-	if fixedHs == vocab.UnknownDist {
-		insns = append(insns, asm.LoadMem(env.scratchB, env.stackBase, env.resolveSlot(bpfLoopCtxLayerEntrySlot), asm.DWord))
-		insns = append(insns, foldOffsetIntoScalar(env.scratchB, env.scratchB, int32(vt.LenByteOff), failLabel)...)
-	} else {
-		loadByteOff := int32(-fixedHs + vt.LenByteOff)
-		insns = append(insns, foldOffsetIntoScalar(env.scratchB, env.offset, loadByteOff, failLabel)...)
-	}
+	insns := at.foldByte(env.scratchB, env.offset, vt.LenByteOff, failLabel)
 	insns = append(insns, boundedScalarLoad(env.scratchA, env.scratchStart, env.scratchB, env.scratchEnd, asm.Byte, failLabel)...)
 	if vt.LenMask != 0 {
 		insns = append(insns, asm.And.Imm(env.scratchA, int32(vt.LenMask)))

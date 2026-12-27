@@ -223,6 +223,11 @@ func genBundled(t *testing.T, expr string) Output {
 	if err != nil {
 		t.Fatalf("dslvocab.Bundled: %v", err)
 	}
+	return genWith(t, specs, expr)
+}
+
+func genWith(t *testing.T, specs map[string]*vocab.ProtocolSpec, expr string) Output {
+	t.Helper()
 	f, err := parser.Parse(expr, "", nil)
 	if err != nil {
 		t.Fatalf("parser.Parse(%q): %v", expr, err)

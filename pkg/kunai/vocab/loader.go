@@ -149,6 +149,7 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if err := spec.resolveHeaderPositions(primary); err != nil {
 		return nil, err
 	}
+	spec.dropWalkedStackCounts()
 	if err := resolveStackLayouts(spec); err != nil {
 		return nil, err
 	}

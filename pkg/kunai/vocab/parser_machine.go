@@ -52,6 +52,9 @@ func (ctx *buildCtx) hasCounter(name string) bool {
 // at the "start" state. The header positions and AuxLayouts depend on the
 // header annotations; resolveHeaderPositions fills them in once the spec
 // is assembled.
+//
+// The states are kept in walk order (walkOrder), whatever order the source
+// declares them in.
 func buildParseStateMachine(file *p4lite.File, primary *p4lite.Header, source string) (*ParseStateMachine, error) {
 	switch n := len(file.Parsers); n {
 	case 0:
@@ -60,8 +63,10 @@ func buildParseStateMachine(file *p4lite.File, primary *p4lite.Header, source st
 	default:
 		return nil, fmt.Errorf("%s: %d parser blocks declared; MVP supports at most one", source, n)
 	}
-	p := file.Parsers[0]
+	return buildMachine(file.Parsers[0], file, primary, source)
+}
 
+func buildMachine(p *p4lite.Parser, file *p4lite.File, primary *p4lite.Header, source string) (*ParseStateMachine, error) {
 	headerRefs, stackRefs, err := resolveParserParams(p, file, source)
 	if err != nil {
 		return nil, err
@@ -102,6 +107,15 @@ func buildParseStateMachine(file *p4lite.File, primary *p4lite.Header, source st
 		return nil, nil
 	}
 
+	if order := walkOrder(states, entryIdx); !slices.IsSorted(order) {
+		sorted := *p
+		sorted.States = make([]*p4lite.State, len(order))
+		for i, idx := range order {
+			sorted.States[i] = p.States[idx]
+		}
+		return buildMachine(&sorted, file, primary, source)
+	}
+
 	return &ParseStateMachine{
 		States:     states,
 		StateIdx:   stateIdx,
@@ -110,6 +124,51 @@ func buildParseStateMachine(file *p4lite.File, primary *p4lite.Header, source st
 		StackRefs:  stackRefs,
 		Counters:   counters,
 	}, nil
+}
+
+// walkOrder lists the state indices with the entry first and every other
+// state behind the ones that lead to it, in declaration order otherwise. A
+// loop's back edges lead nowhere new: its entry goes before its body. Then
+// only a loop iteration goes to the same or an earlier state, which is what
+// MAX_DEPTH counts (spec D-026), and codegen emits the entry first.
+func walkOrder(states []*ParseState, entryIdx int) []int {
+	reach := make([]map[int]bool, len(states))
+	for i := range states {
+		reach[i] = map[int]bool{}
+		for work := stateSuccessors(states[i]); len(work) > 0; work = work[1:] {
+			if !reach[i][work[0]] {
+				reach[i][work[0]] = true
+				work = append(work, stateSuccessors(states[work[0]])...)
+			}
+		}
+	}
+	// after reports whether state j must come behind state i.
+	after := func(i, j int) bool {
+		switch {
+		case i == j || j == entryIdx:
+			return false
+		case i == entryIdx:
+			return true
+		case !slices.Contains(stateSuccessors(states[i]), j):
+			return false
+		}
+		return !reach[j][i] || IsMultiStateLoopEntry(states, i)
+	}
+	order := make([]int, 0, len(states))
+	placed := map[int]bool{}
+	for len(order) < len(states) {
+		for j := range states {
+			ready := !placed[j]
+			for i := range states {
+				ready = ready && (placed[i] || !after(i, j))
+			}
+			if ready {
+				order, placed[j] = append(order, j), true
+				break
+			}
+		}
+	}
+	return order
 }
 
 // resolveCounters lifts the parser block's ParserCounter instances
@@ -195,22 +254,19 @@ func computeAuxLayouts(p *ProtocolSpec, primary *p4lite.Header) (map[string]*Aux
 		}
 		layout.Extracted = true
 		// Auxes extracted inside a multi-state self-loop sibling
-		// (TLV walk) live at a per-packet dynamic offset. Mark the
-		// layout eligible for dynamic-slot recording and recover the
-		// kind byte that dispatches to this aux's sibling state.
-		// Codegen later allocates a stack slot only when a where /
-		// capture clause queries the aux (the demand walker in
-		// pkg/kunai/codegen drives slot allocation).
-		if i := slices.IndexFunc(extractors, func(e int) bool { return IsMultiStateLoopSibling(m.States, e) }); i >= 0 {
-			state := m.States[extractors[i]]
-			if len(extractors) > 1 {
-				return nil, fmt.Errorf("%s:%s: aux %q extracted by multiple states (%q and %q), one of them inside an option walk; an option requires a unique extractor", p.Source, state.Pos, outName, m.States[extractors[0]].Name, m.States[extractors[1]].Name)
-			}
+		// (TLV walk) live at a per-packet dynamic offset. When one kind
+		// byte identifies the aux, mark the layout eligible for
+		// dynamic-slot recording: codegen allocates a stack slot when a
+		// where / capture clause queries it and stores the cursor on that
+		// kind byte. Otherwise the extract itself records the position.
+		if slices.ContainsFunc(extractors, func(e int) bool { return IsMultiStateLoopSibling(m.States, e) }) {
+			state := m.States[extractors[0]]
 			kind, ok := dispatchKindForSibling(m.States, extractors[0])
-			if !ok {
-				return nil, fmt.Errorf("%s:%s: aux %q is extracted by sibling state %q but no parser-block transition select case targets that sibling — TLV-walk vocab invariant violated", p.Source, state.Pos, outName, state.Name)
+			if ok && len(extractors) == 1 && state.Extracts[0].OutParam == outName {
+				layout.IsDynamicEligible, layout.DynamicKindByte = true, kind
+			} else {
+				layout.Recorded, layout.OffsetInLayer = true, UnknownDist
 			}
-			layout.IsDynamicEligible, layout.DynamicKindByte = true, kind
 			continue
 		}
 		offset, gating, ok := constantAuxPosition(p, outName, primary, extractors)
@@ -414,7 +470,7 @@ func auxPresence(p *ProtocolSpec, extractIdx int, primary *p4lite.Header) (gatin
 	}
 	// The gating reads the byte of the packet at the layer's start; the
 	// select must read the same one.
-	dist := p.runState(entry, false)
+	dist := p.runState(entry)
 	for _, k := range entry.Trans.Select.Keys {
 		if pos := dist[k.Field.OutParam]; k.Kind != SelectKeyField || !pos.First || pos.Patched {
 			return nil, false
@@ -1417,8 +1473,8 @@ func IsMultiStateLoopSibling(states []*ParseState, idx int) bool {
 // dispatchKindForSibling looks up the kind value the multi-state
 // loop entry's transition select uses to dispatch to sibling state
 // `siblingIdx`. Returns (0, false) when the sibling is the default
-// target, when no case targets it, or when the matching case's kind
-// slot is wildcard (catch-all branches like `(false, _)` in the
+// target, when no case or more than one targets it, or when the matching
+// case's kind slot is wildcard (catch-all branches like `(false, _)` in the
 // 2-key counter+lookahead shape don't pin a specific kind).
 //
 // Drives AuxLayout.DynamicKindByte so codegen's demand-driven slot
@@ -1443,38 +1499,17 @@ func dispatchKindForSibling(states []*ParseState, siblingIdx int) (uint64, bool)
 	if kindIdx < 0 {
 		return 0, false
 	}
+	kind, found := uint64(0), false
 	for _, c := range entry.Trans.Select.Cases {
 		if c.Target != siblingIdx {
 			continue
 		}
-		if kindIdx >= len(c.Values) || c.Values[kindIdx].IsWildcard {
+		if found || kindIdx >= len(c.Values) || c.Values[kindIdx].IsWildcard {
 			return 0, false
 		}
-		return c.Values[kindIdx].Value, true
+		kind, found = c.Values[kindIdx].Value, true
 	}
-	return 0, false
-}
-
-// CounterSetSkipForCounter returns the HeaderLength expression a
-// CounterOpSet stores into the named counter slot — i.e. the byte
-// count the counter is initialised with. Used by codegen to derive
-// a Mechanism-1-equivalent bulk advance when no per-option query
-// reaches into the multi-state walk's siblings, sidestepping the
-// bpf_loop subprogram entirely.
-//
-// The MVP assumes one set op per counter (typical: pc.set in start,
-// pc.decrement in siblings); returns the first match. Returns nil
-// when no set is found (= the counter is read but never written, an
-// invalid vocab the loader rejects upstream).
-func CounterSetSkipForCounter(states []*ParseState, counterName string) *HeaderLength {
-	for _, s := range states {
-		for _, op := range s.Counters {
-			if op.Kind == CounterOpSet && op.Counter == counterName {
-				return op.Skip
-			}
-		}
-	}
-	return nil
+	return kind, found && entry.Trans.Select.Default != siblingIdx
 }
 
 // MultiStateLoopAbsorbedStates returns the set of sibling state

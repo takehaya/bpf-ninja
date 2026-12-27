@@ -194,10 +194,10 @@ For a file with no parser block, it returns nil.
 2. `resolveParserParams` splits the out parameters into headers and stacks.
 3. `indexStates` numbers the states and makes `start` the entry. A machine can have at most `parserMachineMaxStates`, 16 states.
 4. `resolveCounters` collects the `ParserCounter` declarations.
-5. `buildState` turns the statements and transitions of each state into a `ParseState`. Each select has at most `parserMachineMaxKeys`, 3 keys, and each lookahead key is 8, 16 or 24 bits. A state can push at most once.
+5. `walkOrder` puts the entry state first and every other state behind the ones that lead to it, whatever order the source declares them in. `buildState` turns the statements and transitions of each state into a `ParseState`. Each select has at most `parserMachineMaxKeys`, 3 keys, and each lookahead key is 8, 16 or 24 bits. A state can push at most once.
 6. `validateStateGraph` checks the shape of the transitions.
 7. If `isTrivialMachine` is true, it returns nil. This is the shape where the only state, `start`, extracts the primary header and accepts; codegen handles it on the fixed-length path.
-8. `resolveHeaderPositions` follows every path and decides how far each header lies behind the cursor, and where each state and extract starts in the layer. A distance that a variable-length skip changes, or that differs between two paths, is `UnknownDist`. Codegen reads the same result for select keys and advances.
+8. `resolveHeaderPositions` follows every path and decides how far each header lies behind the cursor, and where each state and extract starts in the layer. A distance that a variable-length skip changes, or that differs between two paths, is `UnknownDist`. Codegen reads the same result for select keys, advances and counters. It also gives each header stack the offset of entry 0, or `UnknownDist` (`resolveStackBases`), and lists the headers whose position the walk itself must keep (`resolvePositionReads`).
 9. From that result `computeAuxLayouts` gives each aux header a constant offset and a gating, or marks it `Recorded`, so that the filter records its position during the walk. `resolveOwnedStacks` decides who owns the stacks inside options.
 
 `vocab.IsMultiStateLoopEntry` and `vocab.MultiStateLoopAbsorbedStates` tell codegen the entry of a TLV walk and the states to absorb into its callback.

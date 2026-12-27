@@ -425,9 +425,23 @@ func deriveStackCountsFromCounters(machine *ParseStateMachine, source string) (m
 	return out, nil
 }
 
+// dropWalkedStackCounts keeps the declared count of a pushed stack only
+// when the layer ends at count × entry size (AuxWalkSegmentTail). The walk
+// itself counts the entries it pushed onto any other stack (spec D-031).
+func (p *ProtocolSpec) dropWalkedStackCounts() {
+	kept, _ := p.pushedAuxStackName()
+	if _, _, ok := p.AuxWalkSegmentTail(); !ok {
+		kept = ""
+	}
+	for name := range p.StackCounts {
+		if name != kept && stackHasPush(p.ParseStateMachine.States, name) {
+			delete(p.StackCounts, name)
+		}
+	}
+}
+
 // counterSetOp returns the CounterOpSet for the named counter, or nil.
-// Mirrors CounterSetSkipForCounter but returns the whole op so the
-// caller can read both the seed field offset and the addend.
+// The caller reads both the seed field offset and the addend off it.
 func counterSetOp(states []*ParseState, counterName string) *CounterOp {
 	for _, s := range states {
 		for i := range s.Counters {

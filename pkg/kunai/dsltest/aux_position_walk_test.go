@@ -17,14 +17,22 @@ import (
 // walker runs a parser block on a packet the way the spec does
 // (spec/lean/Kunai/Eval/Machine.lean, `run`): the reference for where a
 // header lies. It leaves out what the vocabularies here do not use:
-// header stacks, write-backs, and options found without an extract.
+// options found without an extract, stacks that can fill up, and declared
+// lengths.
 type walker struct {
 	spec     *vocab.ProtocolSpec
 	pkt      []byte
 	layer    int // offset of the layer
 	cursor   int
-	views    map[string]int // latest offset of each out parameter
+	views    map[string]int   // latest offset of each out parameter
+	stacks   map[string][]int // offset of each entry
+	patches  map[int]byte     // written-back bytes, by offset
 	counters map[string]int
+	// pastEnd is set when a loop over several states selected on a lookahead
+	// past the packet: the filter rejects there, the spec goes on with the
+	// wildcard arms (docs/en/spec/lean-decisions.md, item 20).
+	pastEnd bool
+	region  int // where the declared region ends, -1 before the walk enters it
 	// atExtract sees every extract, with the state it is in and its index.
 	atExtract func(state *vocab.ParseState, i int)
 }
@@ -68,8 +76,14 @@ func (w *walker) extract(state *vocab.ParseState, i int) error {
 	if err := w.advance(ex.HeaderSize / 8); err != nil {
 		return err
 	}
+	if ex.IsStackPush {
+		w.stacks[ex.OutParam] = append(w.stacks[ex.OutParam], at)
+	}
 	w.views[ex.OutParam] = at
 	ann := w.spec.HeaderAnnotations[ex.HeaderName]
+	if ann != nil && ann.WriteBack != nil {
+		defer func() { w.patches[w.layer+ann.WriteBack.ParentByteOff] = w.pkt[at+ann.WriteBack.SourceByteOff] }()
+	}
 	if ann == nil || ann.VariableTail == nil {
 		return nil
 	}
@@ -93,7 +107,11 @@ func (w *walker) count(op vocab.CounterOp) error {
 		w.counters[op.Counter], err = w.length(w.layer, op.Skip)
 		return err
 	case op.DecrementFieldName != "":
-		n, err = w.byteAt(w.views[op.DecrementTarget] + op.DecrementByteOff)
+		at, ok := w.views[op.DecrementTarget]
+		if !ok {
+			return errWalkReject
+		}
+		n, err = w.byteAt(at + op.DecrementByteOff)
 	case op.DecrementLookaheadByteOffR:
 		n, err = w.byteAt(w.cursor + op.DecrementLookaheadByteOff)
 	default:
@@ -112,7 +130,10 @@ func (w *walker) skip(adv vocab.AdvanceOp) error {
 	}
 	base := w.cursor
 	if adv.Kind == vocab.AdvanceOpField {
-		base = w.views[adv.Target]
+		var ok bool
+		if base, ok = w.views[adv.Target]; !ok {
+			return errWalkReject
+		}
 	}
 	n, err := w.length(base, adv.Skip)
 	if err != nil {
@@ -143,7 +164,20 @@ func (w *walker) key(k vocab.SelectKey) (v uint64, ok bool, err error) {
 		}
 		return 0, false, errWalkReject
 	}
-	return bitsAt(w.pkt, bitOff, width), true, nil
+	return bitsAt(w.patched(k.Kind == vocab.SelectKeyField), bitOff, width), true, nil
+}
+
+// patched is the packet with the write-backs applied, which is how a field
+// is read.
+func (w *walker) patched(field bool) []byte {
+	if !field || len(w.patches) == 0 {
+		return w.pkt
+	}
+	pkt := bytes.Clone(w.pkt)
+	for off, b := range w.patches {
+		pkt[off] = b
+	}
+	return pkt
 }
 
 func bitsAt(pkt []byte, bitOff, width int) (v uint64) {
@@ -153,7 +187,8 @@ func bitsAt(pkt []byte, bitOff, width int) (v uint64) {
 	return v
 }
 
-func (w *walker) next(t vocab.TransitionOp) (int, error) {
+func (w *walker) next(s *vocab.ParseState) (int, error) {
+	t := s.Trans
 	switch t.Kind {
 	case vocab.TransAccept:
 		return vocab.StateAccept, nil
@@ -168,6 +203,7 @@ func (w *walker) next(t vocab.TransitionOp) (int, error) {
 		if vals[i], readable[i], err = w.key(k); err != nil {
 			return 0, err
 		}
+		w.pastEnd = w.pastEnd || !readable[i] && inLoop(w.spec, s)
 	}
 	for _, c := range t.Select.Cases {
 		if !slices.ContainsFunc(c.Values, func(m vocab.MatchVal) bool {
@@ -204,16 +240,40 @@ func (w *walker) step(s *vocab.ParseState) (int, error) {
 			return 0, err
 		}
 	}
-	return w.next(s.Trans)
+	return w.next(s)
 }
 
 // run walks the parser from the layer's start and reports whether it
-// accepted the packet.
+// accepted the packet. The cursor is then where the layer ends.
 func (w *walker) run() bool {
+	w.region, w.pastEnd = -1, false
+	accepted := w.walk()
+	if !accepted && w.region >= 0 {
+		// A fault in the declared region leaves the layer with no aux
+		// headers, and the next layer behind the region (D-029).
+		if _, skips := w.spec.SkipsRegionFault(); skips {
+			accepted, w.cursor = true, w.region
+			w.views, w.stacks, w.patches = nil, nil, nil
+		}
+	}
+	w.cursor = max(w.cursor, w.region)
+	return accepted
+}
+
+func (w *walker) walk() bool {
 	m := w.spec.ParseStateMachine
 	w.cursor, w.views, w.counters = w.layer, map[string]int{}, map[string]int{}
+	w.stacks, w.patches = map[string][]int{}, map[int]byte{}
+	counter, loop, counted := w.spec.RegionByteCounter()
 	depth := w.spec.ChainDepth()
 	for idx := m.EntryIdx; ; {
+		if counted && idx == loop && w.region < 0 {
+			end := w.cursor + w.counters[counter]
+			if end > len(w.pkt) {
+				return false
+			}
+			w.region = end
+		}
 		next, err := w.step(m.States[idx])
 		if err != nil || next == vocab.StateReject {
 			return false
@@ -276,13 +336,200 @@ parser F(packet_in pkt, out foo_h h, out one_h m, out o_h o) {
 	for _, s := range auxPositionShapes {
 		shapes[s.name] = s.foo
 	}
+	for name, s := range walkReadShapes {
+		shapes[name] = s
+	}
 	return shapes
+}
+
+const tlvHeaders = `
+@kunai_variable_tail[len_field=len, scale=1, min_total=2]
+header t_h { bit<8> kind; bit<8> len; }
+header n_h { bit<8> kind; bit<8> v; }
+`
+
+// walkReadShapes are the parsers whose walk itself reads a header at no
+// fixed distance, or whose layer ends where a counter says.
+var walkReadShapes = map[string]string{
+	"counter set in the state that skips the tail": counterExtern + auxPositionTailHeaders + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition parse_o; }
+    state parse_o { pkt.extract(o); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: step; } }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`,
+	"counter decremented by a field of a header with a tail": counterExtern + `
+header foo_h { bit<8> a; bit<8> b; }
+@kunai_variable_tail[len_field=pad, scale=1]
+header o_h { bit<8> k; bit<8> pad; }
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition parse_o; }
+    state parse_o { pkt.extract(o); pc.decrement(o.pad); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: step; } }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`,
+	"advance by a field of an aux header": auxPositionHeaders + `
+parser F(packet_in pkt, out foo_h h, out one_h m, out o_h o) {
+    state start { pkt.extract(h); transition select(h.b) { 0: accept; default: parse_m; } }
+    state parse_m { pkt.extract(m); pkt.advance(((bit<32>)(m.v - 0)) << 3); transition parse_o; }
+    state parse_o { pkt.extract(o); transition accept; }
+}
+`,
+	"advance by a field of an aux header behind a tail": auxPositionTailHeaders + `
+parser F(packet_in pkt, out foo_h h, out one_h m, out one_h x, out o_h o) {
+    state start { pkt.extract(h); transition select(h.b) { 0: parse_m; default: parse_x; } }
+    state parse_x { pkt.extract(x); pkt.advance(((bit<32>)(x.v - 0)) << 3); transition parse_m; }
+    state parse_m { pkt.extract(m); transition select(m.v) { 1: skip; default: parse_o; } }
+    state skip { pkt.advance(((bit<32>)(h.b - 0)) << 3); transition again; }
+    state again { pkt.advance(((bit<32>)(m.v - 0)) << 3); transition parse_o; }
+    state parse_o { pkt.extract(o); transition accept; }
+}
+`,
+	"advance by a field of a header extracted twice": auxPositionTailHeaders + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition select(h.b) { 1: again; default: skip; } }
+    state again { pkt.extract(h); transition skip; }
+    state skip { pkt.advance(((bit<32>)(h.b - 0)) << 3); transition parse_o; }
+    state parse_o { pkt.extract(o); transition accept; }
+}
+`,
+	"a loop that skips by a field of a header in front of it": auxPositionTailHeaders + `
+parser F(packet_in pkt, out foo_h h, out one_h m, out o_h o) {
+    state start { pkt.extract(h); transition select(h.b) { 1: parse_m; default: walk; } }
+    state parse_m { pkt.extract(m); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: opt; 2: skip; 3: reject; default: accept; } }
+    state opt { pkt.extract(o); transition walk; }
+    state skip { pkt.advance(((bit<32>)(h.a - 0)) << 3); transition walk; }
+}
+`,
+	"options with a tail": auxPositionHeaders + tlvHeaders + `
+parser F(packet_in pkt, out foo_h h, out t_h t, out o_h o) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: opt; 2: tail; 3: reject; default: accept; } }
+    state opt { pkt.extract(o); transition walk; }
+    state tail { pkt.extract(t); transition walk; }
+}
+`,
+	"options with a checked tail": auxPositionHeaders + tlvHeaders + `
+parser F(packet_in pkt, out foo_h h, out t_h t, out o_h o) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: opt; 2: tail; 3: reject; default: accept; } }
+    state opt { pkt.extract(o); transition walk; }
+    state tail { pkt.extract(t); transition select(t.len) { 2: walk; 3: walk; default: reject; } }
+}
+`,
+	"options with a tail in a region": counterExtern + auxPositionHeaders + tlvHeaders + `
+parser F(packet_in pkt, out foo_h h, out t_h t, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, 1): opt; (false, 2): tail; (false, _): reject; } }
+    state opt { pkt.extract(o); pc.decrement(2); transition walk; }
+    state tail { pkt.extract(t); pc.decrement(t.len); transition walk; }
+}
+`,
+	"state that only selects on a lookahead": auxPositionHeaders + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition parse_o; }
+    state parse_o { pkt.extract(o); transition check; }
+    state check { transition select(pkt.lookahead<bit<8>>()) { 1: accept; 2: reject; default: accept; } }
+}
+`,
+	"state that only selects on a lookahead behind a tail": auxPositionTailHeaders + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition check; }
+    state check { transition select(pkt.lookahead<bit<16>>()) { 0x0101: parse_o; 0x0202: reject; default: accept; } }
+    state parse_o { pkt.extract(o); transition accept; }
+}
+`,
+	"state that only selects on a counter": counterExtern + auxPositionHeaders + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition parse_o; }
+    state parse_o { pkt.extract(o); transition check; }
+    state check { transition select(pc.is_zero()) { true: accept; false: reject; } }
+}
+`,
+	"region with skipped faults behind an advance": counterExtern + auxPositionHeaders + tlvHeaders + `
+parser F(packet_in pkt, out foo_h h, out n_h n, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition skip; }
+    state skip { pkt.advance(((bit<32>)(h.a - 0)) << 3); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, 1): opt; (false, 2): other; (false, _): reject; } }
+    state opt { pkt.extract(o); pc.decrement(2); transition walk; }
+    state other { pkt.extract(n); pc.decrement(2); transition walk; }
+}
+`,
+	"region with skipped faults behind another header": counterExtern + auxPositionHeaders + tlvHeaders + `
+parser F(packet_in pkt, out foo_h h, out one_h m, out n_h n, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition select(h.a) { 1: parse_m; 2: walk; default: parse_o; } }
+    state parse_m { pkt.extract(m); transition walk; }
+    state parse_o { pkt.extract(o); pc.decrement(2); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, 2): other; (false, _): reject; } }
+    state other { pkt.extract(n); pc.decrement(2); transition walk; }
+}
+`,
+	"counted region of one kind behind another header": counterExtern + auxPositionHeaders + `
+parser F(packet_in pkt, out foo_h h, out one_h m, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pkt.extract(o); pc.set((bit<8>)(h.b + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: step; } }
+    state step { pkt.extract(m); pc.decrement(1); transition select(m.v) { 0: walk; 1: walk; 2: walk; default: reject; } }
+}
+`,
+	"write-backs without a tail": `
+header foo_h { bit<8> a; bit<8> b; }
+@kunai_writeback[source=k, parent=foo.b]
+header o_h { bit<8> k; bit<8> pad; }
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition select(h.b) { 0: accept; default: parse_o; } }
+    state parse_o { pkt.extract(o); transition select(h.b) { 1: parse_o; 2: parse_o; 3: reject; default: accept; } }
+}
+`,
+	"write-backs of a header with a tail in a loop over several states": `
+header foo_h { bit<8> a; bit<8> b; }
+@kunai_variable_tail[len_field=pad, scale=1]
+@kunai_writeback[source=k, parent=foo.b]
+header o_h { bit<8> k; bit<8> pad; }
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: opt; 2: opt; 3: reject; default: accept; } }
+    state opt { pkt.extract(o); transition walk; }
+}
+`,
+	"write-backs in a region": counterExtern + `
+header foo_h { bit<8> a; bit<8> b; }
+@kunai_writeback[source=pad, parent=foo.a]
+header o_h { bit<8> k; bit<8> pad; }
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, 1): opt; (false, 2): opt; (false, _): reject; } }
+    state opt { pkt.extract(o); pc.decrement(2); transition walk; }
+}
+`,
+	"states declared in front of the entry": auxPositionTailHeaders + `
+parser F(packet_in pkt, out foo_h h, out one_h m, out o_h o) {
+    state parse_o { pkt.extract(o); transition accept; }
+    state parse_m { pkt.extract(m); transition select(m.v) { 1: parse_o; default: accept; } }
+    state start { pkt.extract(h); transition select(h.b) { 1: parse_m; 2: parse_o; default: accept; } }
+}
+`,
 }
 
 // walkPacket is an eth/foo frame that takes a random path: small bytes in
 // front, where the parsers select and count, then bytes that all differ
 // from them, cut at a random place.
 func walkPacket(rnd *rand.Rand) []byte {
+	if rnd.IntN(2) == 0 {
+		return stackPacket(rnd)
+	}
 	foo := make([]byte, 24)
 	for i := range foo {
 		if foo[i] = byte(rnd.IntN(6)); i >= 6 {
@@ -337,6 +584,26 @@ func TestConstantOffsetsMatchWalk(t *testing.T) {
 	}
 }
 
+// checkLayerEnd checks that eth/foo/bar reads bar, whose byte must be 0x77,
+// at the byte behind foo.
+func checkLayerEnd(t *testing.T, chain *Runner, w *walker, accepted bool) {
+	t.Helper()
+	pkt := bytes.Clone(w.pkt)
+	fits := accepted && w.cursor < len(pkt)
+	for _, bar := range []byte{0x77, 0x76} {
+		if fits {
+			pkt[w.cursor] = bar
+		}
+		// The byte may also be one the walk read.
+		again := walker{spec: w.spec, layer: w.layer, pkt: pkt}
+		ok := again.run()
+		want := ok && again.cursor < len(pkt) && pkt[again.cursor] == 0x77
+		if got := chain.Match(t, pkt); !again.pastEnd && got != want {
+			t.Fatalf("%s on % x: match %t, want %t (foo ends at %d)", chain.expr, pkt[w.layer:], got, want, again.cursor-w.layer)
+		}
+	}
+}
+
 func gatedIn(g *vocab.AuxGating, layer []byte) bool {
 	if g == nil {
 		return true
@@ -352,7 +619,8 @@ func gatedIn(g *vocab.AuxGating, layer []byte) bool {
 func inLoop(spec *vocab.ProtocolSpec, s *vocab.ParseState) bool {
 	m := spec.ParseStateMachine
 	i := slices.Index(m.States, s)
-	return slices.Contains(s.Trans.EmittedTargets(), i) || vocab.IsMultiStateLoopSibling(m.States, i)
+	return slices.Contains(s.Trans.EmittedTargets(), i) || vocab.IsMultiStateLoopSibling(m.States, i) ||
+		len(vocab.MultiStateLoopAbsorbedStates(m.States, i)) > 0
 }
 
 // TestRecordedAuxMatchesWalk compares the filters with the walk on random
@@ -378,11 +646,15 @@ func TestRecordedAuxMatchesWalk(t *testing.T) {
 				missing := compile("eth/foo where not foo.o.exists")
 				unequal := compile("eth/foo where foo.o.k != 1")
 				values := compile("eth/foo", "foo.o.k", "foo.o.pad", "foo.o.k + foo.b")
+				chain := compile("eth/foo/bar")
 				rnd := rand.New(rand.NewPCG(3, 4))
 				present := 0
 				for range packets {
 					w := walker{spec: v["foo"], layer: 14, pkt: walkPacket(rnd)}
 					accepted := w.run()
+					if w.pastEnd {
+						continue
+					}
 					at, extracted := w.views["o"]
 					for _, c := range []struct {
 						r    *Runner
@@ -396,6 +668,7 @@ func TestRecordedAuxMatchesWalk(t *testing.T) {
 							t.Fatalf("%s on % x: match %t, want %t", c.r.expr, w.pkt, got, c.want)
 						}
 					}
+					checkLayerEnd(t, chain, &w, accepted)
 					if !accepted {
 						values.MustReject(t, w.pkt, fmt.Sprintf("% x", w.pkt))
 						continue
@@ -406,9 +679,9 @@ func TestRecordedAuxMatchesWalk(t *testing.T) {
 					}
 					present++
 					k, pad := uint64(w.pkt[at]), uint64(w.pkt[at+1])
-					values.checkValues(t, w.pkt, 7, k, pad, k+uint64(w.pkt[15]))
+					values.checkValues(t, w.pkt, 7, k, pad, k+uint64(w.patched(true)[15]))
 				}
-				if present < packets/50 {
+				if present < packets/150 {
 					t.Fatalf("only %d of %d packets have the aux", present, packets)
 				}
 			}

@@ -2694,9 +2694,9 @@ func auxLoadEmitter(ref *ir.FieldRef, anchor layerAnchor, resolveSlot resolveAux
 		if !ok {
 			return nil, nil, fmt.Errorf("codegen: aux %q not in demand set for layer %q", aux.OutParam, ref.Layer.Spec.Name)
 		}
-		elemOff := 0
-		if aux.OwnerOption != nil {
-			elemOff = aux.OffsetAfterOwner + int(aux.Stack.Static)*aux.HeaderSize
+		elemOff, err := dynamicOffsetAuxEntryOff(ref)
+		if err != nil {
+			return nil, nil, err
 		}
 		// Prelude: R5 = slot + elemOff (a SCALAR, not a pointer). It
 		// survives boundedScalarLoad's clobber set so per-chunk loads
@@ -2942,9 +2942,13 @@ func dynamicIndexSource(ref *ir.FieldRef) (int, error) {
 // (ipv6.exts, gtp.exts), or a byte of the layer's primary header for a
 // stack declared with a count field (srv6.segments: last_entry + 1,
 // vocab.StackCountSpec). The zero value bounds by capacity alone.
+//
+// entries holds the slots of a recorded stack's positions, in the order of
+// recordedNames; it is set for such a stack only.
 type indexBound struct {
-	slot *int16
-	hdr  *vocab.StackCountSpec
+	slot    *int16
+	hdr     *vocab.StackCountSpec
+	entries []int16
 }
 
 // emitDynamicIndexRead reads a dynamic stack index into R3 through the
@@ -3066,6 +3070,40 @@ func emitDynamicVarTailStackAddress(ref *ir.FieldRef, base layerAnchor, idxBound
 	return append(insns, emitExposeEntry(ref, failLabel)...), nil
 }
 
+// emitRecordedStackAddress is emitDynamicStackAddressCounted for a stack
+// whose positions the parser recorded: the entry lies the index times the
+// entry size behind entry 0, or where its own slot says (entrySlots). The
+// count bound makes every slot it reads one the parser wrote; base only
+// locates the index and the count.
+func emitRecordedStackAddress(ref *ir.FieldRef, base layerAnchor, bound indexBound, failLabel string) (asm.Instructions, error) {
+	if len(bound.entries) == 0 {
+		return nil, fmt.Errorf("codegen: positions of stack %s.%s not in the demand set", ref.Layer.Spec.Name, ref.Aux.OutParam)
+	}
+	idxByteOff, err := dynamicIndexSource(ref)
+	if err != nil {
+		return nil, err
+	}
+	insns := emitDynamicIndexRead(ref, base, idxByteOff, bound, failLabel)
+	if !entrySlots(ref.Layer.Spec, ref.Aux.OutParam) {
+		insns = append(insns,
+			asm.Mul.Imm(asm.R3, int32(ref.Aux.HeaderSize)),
+			asm.LoadMem(asm.R5, asm.R10, bound.entries[0], asm.DWord),
+			asm.Add.Reg(asm.R3, asm.R5),
+		)
+		return append(insns, emitExposeEntry(ref, failLabel)...), nil
+	}
+	// The slots lie next to each other, entry 0 lowest (recordedEntry). There
+	// is one for each entry the walk can push, maybe fewer than the capacity.
+	insns = append(insns,
+		asm.JGE.Imm(asm.R3, int32(len(bound.entries)), failLabel),
+		asm.LSh.Imm(asm.R3, 3),
+		asm.Mov.Reg(asm.R5, asm.R10),
+		asm.Add.Reg(asm.R5, asm.R3),
+		asm.LoadMem(asm.R3, asm.R5, bound.entries[0], asm.DWord),
+	)
+	return append(insns, emitExposeEntry(ref, failLabel)...), nil
+}
+
 // emitStackEntryAddress leaves R5 = the start of the stack entry `ref`
 // names and R3 = R5 + HeaderSize (proved inside the window), for entries
 // whose offset is not a compile-time constant (needsEntryAddress):
@@ -3075,7 +3113,9 @@ func emitDynamicVarTailStackAddress(ref *ir.FieldRef, base layerAnchor, idxBound
 //     push count),
 //   - a dynamic index into fixed-size entries (emitDynamicStackAddressCounted),
 //   - a dynamic index into variable-length entries, unrolled up to the
-//     push bound (emitDynamicVarTailStackAddress).
+//     push bound (emitDynamicVarTailStackAddress),
+//   - a dynamic index into a stack whose positions the parser recorded
+//     (emitRecordedStackAddress).
 //
 // A dynamic index into a push-counted stack needs `bound.slot`: without
 // the pushed count the walk would read entries the parser never pushed
@@ -3091,6 +3131,9 @@ func emitStackEntryAddress(ref *ir.FieldRef, base layerAnchor, bound indexBound,
 	if bound.slot == nil && needsPushCount(ref) {
 		return nil, fmt.Errorf("codegen: dynamic index into the push-counted stack %s.%s without its count slot (D-031)", ref.Layer.Spec.Name, ref.Aux.OutParam)
 	}
+	if isRecordedStack(ref) {
+		return emitRecordedStackAddress(ref, base, bound, failLabel)
+	}
 	if isVarTailStack(ref) {
 		return emitDynamicVarTailStackAddress(ref, base, bound, failLabel, labels)
 	}
@@ -3103,6 +3146,9 @@ func emitStackEntryAddress(ref *ir.FieldRef, base layerAnchor, bound indexBound,
 func needsEntryAddress(ref *ir.FieldRef) bool {
 	if ref == nil || ref.Aux == nil || ref.Aux.Stack == nil {
 		return false
+	}
+	if isRecorded(ref) {
+		return false // read off its recorded position (locatedBySlot)
 	}
 	// Entry 0 of a variable-length stack still starts at the stack base.
 	return !ref.Aux.Stack.IsStatic || (ref.Aux.Stack.Static > 0 && isVarTailStack(ref))

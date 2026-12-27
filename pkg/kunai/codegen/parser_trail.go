@@ -123,6 +123,37 @@ type trailEnv struct {
 	storeOffsetBack asm.Instructions
 }
 
+// headerAt is where a reader of a length byte finds its header: behind
+// bytes before the cursor, or, with behind vocab.UnknownDist, off bytes past
+// the offset held in the main frame's slot, which base addresses at
+// slotOff.
+type headerAt struct {
+	behind  int
+	base    asm.Register
+	slotOff int16
+	off     int
+	// recorded is set for the header's own position (emitRecordAux), as
+	// against the layer's start.
+	recorded bool
+}
+
+// behindCursor is the header that starts n bytes before the cursor.
+func behindCursor(n int) headerAt { return headerAt{behind: n} }
+
+// foldByte leaves in dst the scratch offset of the header's byte byteOff;
+// cursor holds the running offset.
+func (h headerAt) foldByte(dst, cursor asm.Register, byteOff int, failLabel string) asm.Instructions {
+	if h.behind != vocab.UnknownDist {
+		return foldOffsetIntoScalar(dst, cursor, int32(byteOff-h.behind), failLabel)
+	}
+	insns := asm.Instructions{asm.LoadMem(dst, h.base, h.slotOff, asm.DWord)}
+	if h.recorded {
+		// The slot holds dynamicAuxSentinel until the walk extracts it.
+		insns = append(insns, asm.JGT.Imm(dst, ScratchBufSize, failLabel))
+	}
+	return append(insns, foldOffsetIntoScalar(dst, dst, int32(h.off+byteOff), failLabel)...)
+}
+
 // emitVariableTrail emits the shared "consume the variable trailer
 // of the just-extracted header" sequence. Both the inline and
 // callback sites compute identical work modulo register choice and
@@ -146,7 +177,7 @@ type trailEnv struct {
 //     non-NULL on callback entry — verifier accepts the deref
 //     without an explicit null check. The inline path uses R0/R1
 //     which the host wrapper already proved live.
-func emitVariableTrail(fixedHs int, vt variableTailSkip, env trailEnv, failLabel string) (asm.Instructions, error) {
+func emitVariableTrail(at headerAt, vt variableTailSkip, env trailEnv, failLabel string) (asm.Instructions, error) {
 	shift := log2PowerOfTwo(vt.Scale)
 	if shift < 0 {
 		return nil, fmt.Errorf("%w: variable-trail scale %d is not a power of two", ErrNotImplemented, vt.Scale)
@@ -154,32 +185,22 @@ func emitVariableTrail(fixedHs int, vt variableTailSkip, env trailEnv, failLabel
 
 	var insns asm.Instructions
 	if wb := vt.WriteBack; wb != nil {
-		// Source byte lives at R0 + R4 + (-fixedHs + SourceByteOff).
-		// R4 is post-advance so the offset is negative — fold to
+		// The source byte lies in the header; fold its offset to a
 		// non-negative scalar (in lenReg, overwritten by the load),
 		// then bound-load into addrReg and keep it in the layer's
 		// write-back slot; nothing is written into the packet.
 		if wb.Slot >= 0 || env.storeSlot == nil {
 			return nil, fmt.Errorf("codegen: write-back into parent byte %d has no stack slot bound (pmCtx.bindWriteBackSlot)", wb.ParentByteOff)
 		}
-		wbByteOff := int32(-fixedHs + wb.SourceByteOff)
-		insns = append(insns, foldOffsetIntoScalar(env.lenReg, env.offset, wbByteOff, failLabel)...)
+		insns = append(insns, at.foldByte(env.lenReg, env.offset, wb.SourceByteOff, failLabel)...)
 		insns = append(insns, boundedScalarLoad(env.addrReg, env.scratchStart, env.lenReg, env.scratchEnd, asm.Byte, failLabel)...)
 		insns = append(insns, env.storeSlot(wb.Slot, env.addrReg))
 	}
 
-	// Length byte lives at R0 + R4 + (-fixedHs + LenFieldByteOff).
-	// R4 has been pre-advanced past the fixed header (emitAdvance),
-	// so the byte offset is negative — fold into a non-negative
-	// scalar before the bounded load. With fixedHs unknown (inline only)
-	// the header is the one at the layer's start.
-	if fixedHs == vocab.UnknownDist {
-		insns = append(insns, asm.LoadMem(env.addrReg, asm.R10, bpfLoopCtxLayerEntrySlot, asm.DWord))
-		insns = append(insns, foldOffsetIntoScalar(env.addrReg, env.addrReg, int32(vt.LenFieldByteOff), failLabel)...)
-	} else {
-		loadByteOff := int32(-fixedHs + vt.LenFieldByteOff)
-		insns = append(insns, foldOffsetIntoScalar(env.addrReg, env.offset, loadByteOff, failLabel)...)
-	}
+	// The cursor is already past the fixed header (emitAdvance), so the
+	// length byte's offset from it is negative — fold into a non-negative
+	// scalar before the bounded load.
+	insns = append(insns, at.foldByte(env.addrReg, env.offset, vt.LenFieldByteOff, failLabel)...)
 	insns = append(insns, boundedScalarLoad(env.lenReg, env.scratchStart, env.addrReg, env.scratchEnd, asm.Byte, failLabel)...)
 	insns = append(insns, emitTailLengthScalar(vt, shift, env.lenReg, failLabel)...)
 	insns = append(insns,
@@ -238,8 +259,8 @@ func emitTailLengthScalar(vt variableTailSkip, shift int, reg asm.Register, fail
 // emitVariableTrail: scratch_start=R0, offset=offsetBase(R4),
 // scratch_end=R1, scratchA(len)=R5, scratchB(addr)=R3, layer_entry
 // from the R10 stack slot.
-func emitVariableTrailInline(fixedHs int, vt variableTailSkip, failLabel string) (asm.Instructions, error) {
-	return emitVariableTrail(fixedHs, vt, trailEnv{
+func emitVariableTrailInline(at headerAt, vt variableTailSkip, failLabel string) (asm.Instructions, error) {
+	return emitVariableTrail(at, vt, trailEnv{
 		scratchStart: asm.R0,
 		offset:       offsetBase,
 		scratchEnd:   asm.R1,
@@ -255,8 +276,8 @@ func emitVariableTrailInline(fixedHs int, vt variableTailSkip, failLabel string)
 // callback ABI puts scratch_start in R4, scratch_end in R5, the
 // running offset in R3, and the ctx pointer in R2 — so the role
 // each register plays is permuted relative to the inline path.
-func emitVariableTrailCallback(fixedHs int, vt variableTailSkip, breakLabel string) (asm.Instructions, error) {
-	return emitVariableTrail(fixedHs, vt, trailEnv{
+func emitVariableTrailCallback(at headerAt, vt variableTailSkip, breakLabel string) (asm.Instructions, error) {
+	return emitVariableTrail(at, vt, trailEnv{
 		scratchStart: asm.R4,
 		offset:       asm.R3,
 		scratchEnd:   asm.R5,

@@ -565,7 +565,7 @@ func inSetFieldWindow(ref *ir.FieldRef) (fieldOff, bytes int, is128 bool, err er
 	// read off its recorded position, after the walk too, a 16-byte aux
 	// field as raw bytes like a constant one. No variable-length stack
 	// and no option carries a 16-byte field.
-	if recordedAuxLayoutOf(ref) != nil && ref.Aux.FieldBitWidth == 128 && ref.EffectiveBits() == 128 {
+	if isRecorded(ref) && ref.Aux.FieldBitWidth == 128 && ref.EffectiveBits() == 128 {
 		return 0, 16, true, nil
 	}
 	if needsEntryAddress(ref) || locatedBySlot(ref) {

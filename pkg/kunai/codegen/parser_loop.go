@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
@@ -65,12 +66,15 @@ func (c *pmCtx) emitSelfLoop(state *vocab.ParseState, stateIdx int) (asm.Instruc
 //     alone or next to a lookahead key. Lookahead-only walks
 //     (Mechanism 7, TCP options) need a kind dispatch on every
 //     iteration and have no static bulk-skip equivalent.
-//  2. The program reads neither `<layer>.options.valid` nor, when a
-//     fault is skipped, a recorded aux: both need the outcome of the walk.
-//  3. If this entry is the loop whose region faults reject
+//  2. The loop walks the declared region, counted in bytes
+//     (ProtocolSpec.RegionByteCounter), or is an aux-stack walk.
+//  3. Nothing depends on the outcome of the walk: the program reads no
+//     `<layer>.options.valid`, no push count, and, when a fault is
+//     skipped, no recorded position and no written-back byte.
+//  4. If this entry is the loop whose region faults reject
 //     (ProtocolSpec.FailsRegionFault), the walk is an aux-stack walk
 //     (srv6 segments), whose re-anchor already rejects those faults.
-//  4. No options of this layer are queried:
+//  5. No options of this layer are queried:
 //     `len(c.queried.optionDemand(c.layer)) == 0` (push count slots do
 //     not count: nothing records a position for them). Then no
 //     per-option position is recorded, and the walk's only job is to
@@ -86,80 +90,99 @@ func (c *pmCtx) canFallbackToBulkAdvance(stateIdx int) bool {
 	if sel == nil {
 		return false
 	}
-	hasCounter := false
-	for _, k := range sel.Keys {
-		if k.Kind == vocab.SelectKeyCounterIsZero {
-			hasCounter = true
-			break
-		}
-	}
-	if !hasCounter {
+	_, _, aux := c.spec.AuxWalkSegmentTail()
+	if !selectsOnCounter(sel) || (!aux && !c.isByteRegion(stateIdx)) {
 		return false
 	}
 	if _, ok := c.queried.validSlot(c.layer); ok {
 		return false // `.options.valid` needs the walk's outcome
 	}
-	if c.skipsRegionFaultAt(stateIdx) && len(c.queried.recorded[c.layer]) > 0 {
-		return false // a fault leaves the layer with no aux headers (D-029)
+	// A fault leaves the layer with no aux headers and no write-back (D-029).
+	if c.skipsRegionFaultAt(stateIdx) && (len(c.queried.recorded[c.layer]) > 0 || writeBackOf(c.spec) != nil) {
+		return false
 	}
 	// A region whose faults reject must be walked to see them, unless
 	// the walk is an aux-stack walk (srv6 segments), whose re-anchor
 	// already rejects the faults such a walk can have (a count over
 	// capacity, a list past the packet end).
-	if loop, ok := c.spec.FailsRegionFault(); ok && loop == stateIdx {
-		if _, _, aux := c.spec.AuxWalkSegmentTail(); !aux {
-			return false
-		}
+	if loop, ok := c.spec.FailsRegionFault(); ok && loop == stateIdx && !aux {
+		return false
 	}
-	return len(c.queried.optionDemand(c.layer)) == 0
+	return len(c.queried.of(c.layer)) == 0 // no option, no push count
+}
+
+// selectsOnCounter reports whether one of sel's keys is `<counter>.is_zero()`.
+func selectsOnCounter(sel *vocab.SelectOp) bool {
+	return sel != nil && slices.ContainsFunc(sel.Keys, func(k vocab.SelectKey) bool { return k.Kind == vocab.SelectKeyCounterIsZero })
+}
+
+// isByteRegion reports whether the loop entered at stateIdx walks the
+// declared region and a counter measures what is left of it in bytes: the
+// region then ends that many bytes past the cursor the loop starts with,
+// however the counter came to its value, and so does the layer.
+func (c *pmCtx) isByteRegion(stateIdx int) bool {
+	_, loop, ok := c.spec.RegionByteCounter()
+	return ok && loop == stateIdx
 }
 
 // emitCounterDrivenBulkAdvance lowers a counter-driven multi-state
-// loop entry as a Mechanism-1-equivalent variable-trail advance —
-// no bpf_loop, no per-iter callback. The byte expression comes from
-// the matching CounterOpSet's Skip, which encodes the same five-
-// tuple (LenByteOff / mask / shift / scale / base) as
-// AdvanceField. R4 advances by exactly that count, the (queried-
-// option-free) walk's only observable side effect.
+// loop entry as an advance over the whole region — no bpf_loop, no
+// per-iter callback. R4 advances by the counter's value, the (queried-
+// option-free) walk's only observable side effect. When that value is a
+// plain expression over the primary header (vocab RegionLengthBytes) it is
+// computed from the header's byte, else it is read from the counter's slot.
 //
 // Caller must have gated this through canFallbackToBulkAdvance so
 // the entry is known counter-driven and the layer has no demand
 // slots that would force a real walk.
 func (c *pmCtx) emitCounterDrivenBulkAdvance(state *vocab.ParseState, stateIdx int) (asm.Instructions, asm.Instructions, error) {
-	sel := state.Trans.Select
-	var counterName string
-	for _, k := range sel.Keys {
-		if k.Kind == vocab.SelectKeyCounterIsZero {
-			counterName = k.Counter
-			break
-		}
-	}
-	if counterName == "" {
-		return nil, nil, fmt.Errorf("%w: bulk-advance fallback called on entry without counter key", ErrNotImplemented)
-	}
 	// Aux-stack walks (SRv6) drive R4 from the segment-count re-anchor
 	// emitted after the machine, not from the (element-granular) counter
 	// set. Skip the bulk advance here so R4 is not double-advanced;
 	// emitAuxWalkTailReanchor at the done landing sets the final
 	// next-header offset (region = (last_entry+1)*16; chaining past a
 	// TLV-bearing SRH is unsupported per RFC 8754).
+	c.r4IsRange = true
 	if _, _, ok := c.spec.AuxWalkSegmentTail(); ok {
-		c.r4IsRange = true
 		return asm.Instructions{asm.Ja.Label(c.doneLabel)}, nil, nil
 	}
-	skip := vocab.CounterSetSkipForCounter(c.machine.States, counterName)
-	if skip == nil {
-		return nil, nil, fmt.Errorf("%w: counter %q has no set op; cannot derive bulk-skip expression", ErrNotImplemented, counterName)
+	if skip := c.spec.RegionLengthBytes(); skip != nil {
+		vt := variableTailSkipFromHeaderLength(skip)
+		insns, err := emitVariableTrailInline(behindCursor(state.OffsetAtEntry), vt, dslReject)
+		if err != nil {
+			return nil, nil, err
+		}
+		return append(insns, asm.Ja.Label(c.doneLabel)), nil, nil
 	}
-	vt := variableTailSkipFromHeaderLength(skip)
-	tail, err := emitVariableTrailInline(state.OffsetAtEntry, vt, dslReject)
+	end, err := c.emitRegionEnd(offsetBase)
 	if err != nil {
 		return nil, nil, err
 	}
-	insns := append(asm.Instructions{}, tail...)
-	insns = append(insns, asm.Ja.Label(c.doneLabel))
-	c.r4IsRange = true
-	return insns, nil, nil
+	return append(end, asm.Ja.Label(c.doneLabel)), nil, nil
+}
+
+// emitRegionEnd leaves in dst (R3 or offsetBase) the offset at which the
+// declared region ends, with the cursor at its start: the cursor plus the
+// bytes its counter holds. A region that ends past the packet rejects. R5
+// is clobbered.
+func (c *pmCtx) emitRegionEnd(dst asm.Register) (asm.Instructions, error) {
+	counter, _, _ := c.spec.RegionByteCounter()
+	slot, err := c.counterSlot(counter)
+	if err != nil {
+		return nil, err
+	}
+	insns := asm.Instructions{
+		asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord),
+		asm.JGT.Imm(asm.R3, ScratchBufSize, dslReject),
+		asm.Add.Reg(asm.R3, offsetBase),
+		asm.JGT.Imm(asm.R3, ScratchBufSize, dslReject),
+		asm.Mov.Reg(asm.R5, asm.R0), asm.Add.Reg(asm.R5, asm.R3),
+		asm.JGT.Reg(asm.R5, asm.R1, dslReject),
+	}
+	if dst != asm.R3 {
+		insns = append(insns, asm.Mov.Reg(dst, asm.R3))
+	}
+	return insns, nil
 }
 
 // emitAuxWalkTailReanchor absolutely re-anchors R4 to the next-header
@@ -265,6 +288,18 @@ func (c *pmCtx) emitMultiStateSelfLoop(state *vocab.ParseState, stateIdx int) (a
 	// walkFail, which resets the option slots and advances past the
 	// declared region like the bulk advance does when nothing is
 	// queried. Without a declared region the failure rejects.
+	//
+	// The region's end is known before the walk (isByteRegion). It is kept
+	// in the counter's own slot when the walk needs only the end
+	// (cursorCounter), else in a select-key stash slot, which the main
+	// frame does not use while the loop runs.
+	regionCounter := c.cursorCounter(state)
+	endSlot := stashKeySlots[len(stashKeySlots)-1]
+	if regionCounter != "" {
+		if endSlot, err = c.counterSlot(regionCounter); err != nil {
+			return nil, nil, err
+		}
+	}
 	walkFail := dslReject
 	var malformed asm.Instructions
 	if c.skipsRegionFaultAt(stateIdx) {
@@ -277,45 +312,43 @@ func (c *pmCtx) emitMultiStateSelfLoop(state *vocab.ParseState, stateIdx int) (a
 		if err != nil {
 			return nil, nil, err
 		}
-		if state.OffsetAtEntry == vocab.UnknownDist {
-			return nil, nil, fmt.Errorf("%w: parser %s: the option region walked by state %q starts at no fixed offset, so a malformed region cannot be stepped over; add @kunai_option_region[on_fault=fail] to the parser", ErrNotImplemented, c.spec.Name, state.Name)
-		}
-		bulk, _, err := c.emitCounterDrivenBulkAdvance(state, stateIdx)
-		if err != nil {
-			return nil, nil, err
-		}
-		// The loop left R4 at the reject marker; the bulk advance reads
-		// the declared length relative to the walk's entry, so put R4
-		// back there (layer entry + the bytes before the walk). R0/R1
-		// were reloaded after the loop.
-		malformed = asm.Instructions{
-			asm.LoadMem(offsetBase, asm.R10, bpfLoopCtxLayerEntrySlot, asm.DWord).WithSymbol(walkFail),
-			asm.JGT.Imm(offsetBase, ScratchBufSize, dslReject),
-			asm.Add.Imm(offsetBase, int32(state.OffsetAtEntry)),
-			asm.JGT.Imm(offsetBase, ScratchBufSize, dslReject),
+		var bulk asm.Instructions
+		if c.spec.RegionLengthBytes() != nil && regionCounter != "" {
+			if bulk, _, err = c.emitCounterDrivenBulkAdvance(state, stateIdx); err != nil {
+				return nil, nil, err
+			}
+			// The loop left R4 at the reject marker; the bulk advance reads
+			// the declared length relative to the walk's entry, so put R4
+			// back there (layer entry + the bytes before the walk). R0/R1
+			// were reloaded after the loop.
+			malformed = asm.Instructions{
+				asm.LoadMem(offsetBase, asm.R10, bpfLoopCtxLayerEntrySlot, asm.DWord).WithSymbol(walkFail),
+				asm.JGT.Imm(offsetBase, ScratchBufSize, dslReject),
+				asm.Add.Imm(offsetBase, int32(state.OffsetAtEntry)),
+				asm.JGT.Imm(offsetBase, ScratchBufSize, dslReject),
+			}
+		} else {
+			malformed = asm.Instructions{asm.LoadMem(offsetBase, asm.R10, endSlot, asm.DWord).WithSymbol(walkFail)}
+			bulk = asm.Instructions{asm.Ja.Label(c.doneLabel)}
 		}
 		malformed = append(malformed, reset...)
 		malformed = append(malformed, recReset...)
 		malformed = append(malformed, c.emitValidFlag(0)...)
+		if wb := writeBackOf(c.spec); wb != nil {
+			slot, _ := c.queried.writeBackSlot(c.layer)
+			malformed = append(malformed, emitFieldLoad(slotAnchor(bpfLoopCtxLayerEntrySlot), wb.ParentByteOff, asm.Byte)...)
+			malformed = append(malformed, asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord))
+		}
 		malformed = append(malformed, bulk...)
 	}
 
 	var insns asm.Instructions
-	regionCounter := c.cursorCounter(state)
-	if regionCounter != "" {
-		slot, err := c.counterSlot(regionCounter)
+	if c.isByteRegion(stateIdx) {
+		end, err := c.emitRegionEnd(asm.R3)
 		if err != nil {
 			return nil, nil, err
 		}
-		insns = append(insns,
-			asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord),
-			asm.JGT.Imm(asm.R3, ScratchBufSize, dslReject),
-			asm.Add.Reg(asm.R3, offsetBase),
-			asm.JGT.Imm(asm.R3, ScratchBufSize, dslReject),
-			asm.Mov.Reg(asm.R5, asm.R0), asm.Add.Reg(asm.R5, asm.R3),
-			asm.JGT.Reg(asm.R5, asm.R1, dslReject),
-			asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord),
-		)
+		insns = append(end, asm.StoreMem(asm.R10, endSlot, asm.R3, asm.DWord))
 	}
 	insns = append(insns,
 		asm.StoreMem(asm.R10, bpfLoopCtxOffsetSlot, offsetBase, asm.DWord),
@@ -329,23 +362,10 @@ func (c *pmCtx) emitMultiStateSelfLoop(state *vocab.ParseState, stateIdx int) (a
 		asm.LoadMem(asm.R1, asm.R10, bpfLoopCtxScratchEndSlot, asm.DWord),
 		asm.JGT.Imm(offsetBase, ScratchBufSize, walkFail),
 	)
-	if hasCounterAndKindKeys(state.Trans.Select) {
-		slot, err := c.counterSlot(state.Trans.Select.Keys[0].Counter)
-		if err != nil {
-			return nil, nil, err
-		}
-		if regionCounter != "" {
-			insns = append(insns, asm.LoadMem(offsetBase, asm.R10, slot, asm.DWord))
-		} else {
-			insns = append(insns,
-				asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord),
-				asm.JGT.Imm(asm.R3, ScratchBufSize, dslReject),
-				asm.Add.Reg(offsetBase, asm.R3),
-				asm.JGT.Imm(offsetBase, ScratchBufSize, dslReject),
-				asm.Mov.Reg(asm.R3, asm.R0), asm.Add.Reg(asm.R3, offsetBase),
-				asm.JGT.Reg(asm.R3, asm.R1, dslReject),
-			)
-		}
+	if c.isByteRegion(stateIdx) {
+		// The layer ends no earlier than its region, also when an arm or
+		// MAX_DEPTH ends the walk before the counter does.
+		insns = append(insns, asm.LoadMem(offsetBase, asm.R10, endSlot, asm.DWord))
 	}
 	insns = append(insns, asm.Ja.Label(c.doneLabel))
 	insns = append(insns, malformed...)
@@ -421,7 +441,7 @@ func (c *pmCtx) emitAccPrelude(sel *vocab.SelectOp, atoms []accAtom, breakLabel 
 			asm.LoadMem(asm.R0, asm.R10, kindSlot, asm.DWord),
 			asm.JNE.Imm(asm.R0, int32(atom.layout.DynamicKindByte), skip),
 			asm.LoadMem(asm.R0, asm.R2, mainStackOffsetFromCb(slot), asm.DWord),
-			asm.And.Imm(asm.R0, int32(^(uint32(1)<<uint(atom.bit)))),
+			asm.And.Imm(asm.R0, int32(^(uint32(1) << uint(atom.bit)))),
 			asm.StoreMem(asm.R2, mainStackOffsetFromCb(slot), asm.R0, asm.DWord),
 		)
 		// Read the option field at cursor + fieldByteOff (width bytes).
@@ -712,8 +732,10 @@ func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cb
 	}
 	insns = append(insns, dispatch...)
 
+	if referencesLabel(insns, continueLabel) { // not when every arm ends the walk
+		insns = append(insns, asm.Mov.Imm(asm.R0, 0).WithSymbol(continueLabel), asm.Return())
+	}
 	insns = append(insns,
-		asm.Mov.Imm(asm.R0, 0).WithSymbol(continueLabel), asm.Return(),
 		asm.Mov.Imm(asm.R0, -1).WithSymbol(rejectLabel),
 		asm.StoreMem(asm.R2, bpfLoopCbCtxOffsetField, asm.R0, asm.DWord),
 		asm.Mov.Imm(asm.R0, 1).WithSymbol(breakLabel), asm.Return(),
@@ -914,7 +936,8 @@ func (c *pmCtx) defaultIsLengthByteAdvance(defaultIdx int) bool {
 //   - Target has no manual advance and at most one literal counter decrement
 //     equal to its extraction size.
 //   - Target has at least one ExtractOp; no extract is a stack push;
-//     no extracted aux is in c.queriedAuxes.
+//     no extracted aux is in c.queriedAuxes, has a recorded position, or
+//     has a variable tail or a write-back.
 //
 // Exclusions: EOL (target == StateAccept), NOP (literal advance),
 // queried kinds, and parse_unknown_opt-equivalent siblings (no
@@ -960,11 +983,21 @@ func (c *pmCtx) caseRedundantWithDefault(targetIdx int) bool {
 		if ex.IsStackPush {
 			return false
 		}
-		if c.queriedAuxes[ex.OutParam] {
+		if c.queriedAuxes[ex.OutParam] || !c.onlyMovesCursor(ex) {
 			return false
 		}
 	}
 	return true
+}
+
+// onlyMovesCursor reports whether the walk needs nothing of ex but its fixed
+// size: no variable tail, no write-back, no recorded position.
+func (c *pmCtx) onlyMovesCursor(ex vocab.ExtractOp) bool {
+	if ann := c.spec.HeaderAnnotations[ex.HeaderName]; ann != nil && (ann.VariableTail != nil || ann.WriteBack != nil) {
+		return false
+	}
+	_, recorded := c.queried.recordedSlot(c.layer, ex.OutParam)
+	return !recorded
 }
 
 // hasCounterAndKindKeys reports whether sel uses the canonical TNA
@@ -1227,16 +1260,13 @@ func (c *pmCtx) emitMultiStateCaseBody(target, entryIdx int, breakLabel, continu
 		return asm.Instructions{asm.Ja.Label(breakLabel)}, nil
 	}
 	sib := c.machine.States[target]
-	body, err := c.emitSiblingCallbackBody(sib, c.selfLoopCbSym(entryIdx)+"_reject")
+	addr := callbackSelectAddr("validate", c.selfLoopCbSym(entryIdx)+"_reject")
+	addr.dist = distAtEntry(sib)
+	body, err := c.emitSiblingCallbackBody(sib, &addr, c.selfLoopCbSym(entryIdx)+"_reject")
 	if err != nil {
 		return nil, err
 	}
 	if sib.Trans.Kind == vocab.TransSelect {
-		addr := callbackSelectAddr("validate", c.selfLoopCbSym(entryIdx)+"_reject")
-		addr.dist = distAtEntry(sib)
-		for _, ex := range sib.Extracts {
-			c.spec.TrackExtract(addr.dist, ex, true)
-		}
 		trans, err := c.emitSelectGeneric(sib.Trans.Select, addr, func(target int) string {
 			if target == entryIdx {
 				return continueLabel
@@ -1253,30 +1283,132 @@ func (c *pmCtx) emitMultiStateCaseBody(target, entryIdx int, breakLabel, continu
 	return body, nil
 }
 
-// emitSiblingCallbackBody lowers a sibling state's extracts and
-// advances using the callback ABI (R3 = offset, R4 = scratchStart,
-// R5 = scratchEnd, R0/R1 = scratch). Each iteration of the multi-
-// state self-loop runs exactly one sibling.
-func (c *pmCtx) emitSiblingCallbackBody(sib *vocab.ParseState, breakLabel string) (asm.Instructions, error) {
-	var insns asm.Instructions
-	totalHs := 0
-	dist := distAtEntry(sib)
-	for _, ex := range sib.Extracts {
-		c.spec.TrackExtract(dist, ex, true)
-		if ex.HeaderSize%8 != 0 {
-			return nil, fmt.Errorf("%w: multi-state callback extract on %q is %d bits (not byte-aligned)", ErrNotImplemented, ex.HeaderName, ex.HeaderSize)
-		}
-		hs := ex.HeaderSize / 8
-		insns = append(insns,
-			asm.Mov.Reg(asm.R0, asm.R4),
-			asm.Add.Reg(asm.R0, asm.R3),
-			asm.Add.Imm(asm.R0, int32(hs)),
-			asm.JGT.Reg(asm.R0, asm.R5, breakLabel),
-			asm.Add.Imm(asm.R3, int32(hs)),
-		)
-		insns = append(insns, storeCallbackCursor(asm.R0)...)
-		totalHs += hs
+// emitCallbackExtract lowers one extract of `state` and its variable tail
+// inside a bpf_loop callback (R2 = ctx, R3 = cursor, R4 = scratchStart, R5
+// = scratchEnd, R0/R1 = scratch), and keeps addr, which the state's select
+// will read, up to date.
+func (c *pmCtx) emitCallbackExtract(state *vocab.ParseState, ex vocab.ExtractOp, addr *selectAddr, rejectLabel string) (asm.Instructions, error) {
+	if ex.HeaderSize%8 != 0 {
+		return nil, fmt.Errorf("%w: parser machine loop extract on %q is %d bits (not byte-aligned)", ErrNotImplemented, ex.HeaderName, ex.HeaderSize)
 	}
+	hs := ex.HeaderSize / 8
+	insns := asm.Instructions{
+		asm.Mov.Reg(asm.R0, asm.R4),
+		asm.Add.Reg(asm.R0, asm.R3),
+		asm.Add.Imm(asm.R0, int32(hs)),
+		asm.JGT.Reg(asm.R0, asm.R5, rejectLabel),
+	}
+	wb, err := c.emitWriteBack(ex, callbackCounterEnv(), rejectLabel)
+	if err != nil {
+		return nil, err
+	}
+	insns = append(insns, wb...)
+	insns = append(insns, c.emitRecordAux(ex, callbackCounterEnv())...)
+	insns = append(insns, asm.Add.Imm(asm.R3, int32(hs)))
+	insns = append(insns, storeCallbackCursor(asm.R0)...)
+	c.extracted(addr, state.Trans.Select, ex)
+	if vt, ok := variableTailFor(c.spec, ex.HeaderName); ok {
+		if err := c.bindWriteBackSlot(&vt); err != nil {
+			return nil, err
+		}
+		if state.Trans.Kind == vocab.TransSelect {
+			// Callback ABI: R0/R1 are free here (R1 = bpf_loop idx
+			// is already past use), R3 = current offset, R4/R5 =
+			// scratchStart/End. Use R0 as the load destination /
+			// pointer scratch and R1 as the scalar scratch.
+			stashInsns, err := c.emitStashSelectKeys(state.Trans.Select, addr, stashEnv{
+				addrReg:      asm.R0,
+				scalarReg:    asm.R1,
+				offset:       asm.R3,
+				scratchStart: asm.R4,
+				scratchEnd:   asm.R5,
+			}, rejectLabel)
+			if err != nil {
+				return nil, err
+			}
+			insns = append(insns, stashInsns...)
+		}
+		tail, err := emitVariableTrailCallback(behindCursor(hs), vt, rejectLabel)
+		if err != nil {
+			return nil, err
+		}
+		insns = append(insns, tail...)
+		addr.dist.Move(vocab.UnknownDist)
+	}
+	// Count the push once the whole entry (fixed part and tail) is in
+	// bounds, so a truncated last entry is not counted as present.
+	return append(insns, c.emitStackPushCount(ex, asm.R0,
+		func(slot int16) asm.Instruction {
+			return asm.LoadMem(asm.R0, asm.R2, mainStackOffsetFromCb(slot), asm.DWord)
+		},
+		func(slot int16) asm.Instruction {
+			return asm.StoreMem(asm.R2, mainStackOffsetFromCb(slot), asm.R0, asm.DWord)
+		})...), nil
+}
+
+// emitSiblingCallbackBody lowers a sibling state's extracts, counter ops
+// and advances using the callback ABI (emitCallbackExtract). Each iteration
+// of the multi-state self-loop runs exactly one sibling.
+func (c *pmCtx) emitSiblingCallbackBody(sib *vocab.ParseState, addr *selectAddr, breakLabel string) (asm.Instructions, error) {
+	var insns asm.Instructions
+	for _, ex := range sib.Extracts {
+		body, err := c.emitCallbackExtract(sib, ex, addr, breakLabel)
+		if err != nil {
+			return nil, err
+		}
+		insns = append(insns, body...)
+	}
+	counters, err := c.emitSiblingCounters(sib, addr, breakLabel)
+	if err != nil {
+		return nil, err
+	}
+	insns = append(insns, counters...)
+	for _, adv := range sib.Advances {
+		switch adv.Kind {
+		case vocab.AdvanceOpField:
+			// Used by IPv4 RR's `pkt.advance((rr.length - 3) << 3)` after
+			// `pkt.extract(rr)` to drain the trailing addrs[] tail.
+			at, err := c.headerAt(sib, adv.Target, addr.dist, callbackCounterEnv())
+			if err != nil {
+				return nil, err
+			}
+			vt := variableTailSkipFromHeaderLength(adv.Skip)
+			tail, err := emitVariableTrailCallback(at, vt, breakLabel)
+			if err != nil {
+				return nil, err
+			}
+			addr.dist.Move(vocab.UnknownDist)
+			insns = append(insns, tail...)
+		case vocab.AdvanceOpLookahead:
+			vt := variableTailSkipFromHeaderLength(adv.Skip)
+			tail, err := emitVariableTrailCallback(behindCursor(0), vt, breakLabel)
+			if err != nil {
+				return nil, err
+			}
+			addr.dist.Move(vocab.UnknownDist)
+			insns = append(insns, tail...)
+		case vocab.AdvanceOpLiteral:
+			n := int32(adv.LiteralBytes)
+			insns = append(insns,
+				asm.Mov.Reg(asm.R0, asm.R4),
+				asm.Add.Reg(asm.R0, asm.R3),
+				asm.Add.Imm(asm.R0, n),
+				asm.JGT.Reg(asm.R0, asm.R5, breakLabel),
+				asm.Add.Imm(asm.R3, n),
+			)
+			insns = append(insns, storeCallbackCursor(asm.R0)...)
+			addr.dist.Move(int(n))
+		default:
+			return nil, fmt.Errorf("%w: multi-state callback sibling advance kind %d not yet supported", ErrNotImplemented, adv.Kind)
+		}
+	}
+
+	return insns, nil
+}
+
+// emitSiblingCounters lowers the counter ops of emitSiblingCallbackBody.
+func (c *pmCtx) emitSiblingCounters(sib *vocab.ParseState, addr *selectAddr, breakLabel string) (asm.Instructions, error) {
+	var insns asm.Instructions
 	for _, op := range sib.Counters {
 		if op.Counter == c.regionCounter && op.Kind == vocab.CounterOpDecrement {
 			if op.DecrementLookaheadByteOffR {
@@ -1295,55 +1427,19 @@ func (c *pmCtx) emitSiblingCallbackBody(sib *vocab.ParseState, breakLabel string
 		if op.Kind == vocab.CounterOpSet {
 			return nil, fmt.Errorf("%w: counter set inside multi-state self-loop sibling %q is not supported (declare it in the loop's pre-entry state)", ErrNotImplemented, sib.Name)
 		}
-		distance, err := counterHeaderDistance(op, sib.Extracts, totalHs)
-		if err != nil {
-			return nil, err
+		var at headerAt
+		if op.DecrementFieldName != "" {
+			var err error
+			if at, err = c.headerAt(sib, op.DecrementTarget, addr.dist, callbackCounterEnv()); err != nil {
+				return nil, err
+			}
 		}
-		body, err := c.emitCounterOp(op, distance, callbackCounterEnv(), breakLabel)
+		body, err := c.emitCounterOp(op, at, callbackCounterEnv(), breakLabel)
 		if err != nil {
 			return nil, err
 		}
 		insns = append(insns, body...)
 	}
-	for _, adv := range sib.Advances {
-		switch adv.Kind {
-		case vocab.AdvanceOpField:
-			// Aux-targeted: emitVariableTrail reads the length byte at
-			// R3 - behind + LenByteOff. Used by IPv4 RR's
-			// `pkt.advance((rr.length - 3) << 3)` after
-			// `pkt.extract(rr)` to drain the trailing addrs[] tail.
-			pos, ok := dist[adv.Target]
-			if !ok || pos.Behind == vocab.UnknownDist {
-				return nil, fmt.Errorf("%w: parser %s: state %q advances by a field of %s inside a loop, where %s lies at no fixed distance; advance by a field of a header the state extracts itself", ErrNotImplemented, c.spec.Name, sib.Name, adv.Target, adv.Target)
-			}
-			vt := variableTailSkipFromHeaderLength(adv.Skip)
-			tail, err := emitVariableTrailCallback(pos.Behind, vt, breakLabel)
-			if err != nil {
-				return nil, err
-			}
-			insns = append(insns, tail...)
-		case vocab.AdvanceOpLookahead:
-			vt := variableTailSkipFromHeaderLength(adv.Skip)
-			tail, err := emitVariableTrailCallback(0, vt, breakLabel)
-			if err != nil {
-				return nil, err
-			}
-			insns = append(insns, tail...)
-		case vocab.AdvanceOpLiteral:
-			n := int32(adv.LiteralBytes)
-			insns = append(insns,
-				asm.Mov.Reg(asm.R0, asm.R4),
-				asm.Add.Reg(asm.R0, asm.R3),
-				asm.Add.Imm(asm.R0, n),
-				asm.JGT.Reg(asm.R0, asm.R5, breakLabel),
-				asm.Add.Imm(asm.R3, n),
-			)
-			insns = append(insns, storeCallbackCursor(asm.R0)...)
-		default:
-			return nil, fmt.Errorf("%w: multi-state callback sibling advance kind %d not yet supported", ErrNotImplemented, adv.Kind)
-		}
-	}
-
 	return insns, nil
 }
 
@@ -1379,60 +1475,14 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 	addr := callbackSelectAddr("cb_case", rejectLabel)
 	addr.dist = distAtEntry(state)
 	for _, ex := range state.Extracts {
-		if ex.HeaderSize%8 != 0 {
-			return nil, fmt.Errorf("%w: parser machine self-loop extract on %q is %d bits (not byte-aligned)", ErrNotImplemented, ex.HeaderName, ex.HeaderSize)
+		body, err := c.emitCallbackExtract(state, ex, &addr, rejectLabel)
+		if err != nil {
+			return nil, err
 		}
-		hs := ex.HeaderSize / 8
-		insns = append(insns,
-			asm.Mov.Reg(asm.R0, asm.R4),
-			asm.Add.Reg(asm.R0, asm.R3),
-			asm.Add.Imm(asm.R0, int32(hs)),
-			asm.JGT.Reg(asm.R0, asm.R5, rejectLabel),
-		)
-		insns = append(insns, c.emitRecordAux(ex, func(slot int16) asm.Instruction {
-			return asm.StoreMem(asm.R2, mainStackOffsetFromCb(slot), asm.R3, asm.DWord)
-		})...)
-		insns = append(insns, asm.Add.Imm(asm.R3, int32(hs)))
-		insns = append(insns, storeCallbackCursor(asm.R0)...)
-		c.extracted(&addr, state.Trans.Select, ex)
-		if vt, ok := variableTailFor(c.spec, ex.HeaderName); ok && !c.spec.DefersPrimaryTail(ex.HeaderName) {
-			if err := c.bindWriteBackSlot(&vt); err != nil {
-				return nil, err
-			}
-			if state.Trans.Kind == vocab.TransSelect {
-				// Callback ABI: R0/R1 are free here (R1 = bpf_loop idx
-				// is already past use), R3 = current offset, R4/R5 =
-				// scratchStart/End. Use R0 as the load destination /
-				// pointer scratch and R1 as the scalar scratch.
-				stashInsns, err := c.emitStashSelectKeys(state.Trans.Select, &addr, stashEnv{
-					addrReg:      asm.R0,
-					scalarReg:    asm.R1,
-					offset:       asm.R3,
-					scratchStart: asm.R4,
-					scratchEnd:   asm.R5,
-				}, rejectLabel)
-				if err != nil {
-					return nil, err
-				}
-				insns = append(insns, stashInsns...)
-				addr.labelTag = "vcb_case"
-			}
-			tail, err := emitVariableTrailCallback(hs, vt, rejectLabel)
-			if err != nil {
-				return nil, err
-			}
-			insns = append(insns, tail...)
-			addr.dist.Move(vocab.UnknownDist)
+		insns = append(insns, body...)
+		if c.spec.HasVariableTail(ex.HeaderName) && state.Trans.Kind == vocab.TransSelect {
+			addr.labelTag = "vcb_case"
 		}
-		// Count the push once the whole entry (fixed part and tail) is in
-		// bounds, so a truncated last entry is not counted as present.
-		insns = append(insns, c.emitStackPushCount(ex, asm.R0,
-			func(slot int16) asm.Instruction {
-				return asm.LoadMem(asm.R0, asm.R2, mainStackOffsetFromCb(slot), asm.DWord)
-			},
-			func(slot int16) asm.Instruction {
-				return asm.StoreMem(asm.R2, mainStackOffsetFromCb(slot), asm.R0, asm.DWord)
-			})...)
 	}
 
 	transInsns, err := c.emitCallbackTransition(state.Trans, stateIdx, breakLabel, continueLabel, rejectLabel, addr)
@@ -1580,7 +1630,7 @@ func (c *pmCtx) fixedOptionLengthCheck(idx, fallback int) bool {
 	if st.Extracts[0].IsStackPush || len(def.Advances) != 1 {
 		return false
 	}
-	if _, ok := variableTailFor(c.spec, st.Extracts[0].HeaderName); ok {
+	if !c.onlyMovesCursor(st.Extracts[0]) {
 		return false
 	}
 	adv := def.Advances[0]

@@ -618,15 +618,6 @@ parser F(packet_in pkt, out foo_h h, out opt_h[4] o) {
 // refused where the write-back slot may not hold the value the spec reads.
 func TestFieldSelectOnWrittenBackFieldRefused(t *testing.T) {
 	for name, src := range map[string]string{
-		"extension without a variable tail": `
-header foo_h { bit<8> nh; bit<8> b; }
-@kunai_writeback[source=nh, parent=foo.nh]
-header we_h { bit<8> nh; bit<8> len; }
-parser F(packet_in pkt, out foo_h h, out we_h o) {
-    state start { pkt.extract(h); transition n; }
-    state n { pkt.extract(o); transition select(h.nh) { 1: accept; default: reject; } }
-}
-`,
 		"header extracted again on one path": writeBackHeaders + `
 header opt_h { bit<8> k; bit<8> v; }
 parser F(packet_in pkt, out foo_h h, out we_h[4] e, out opt_h[4] o) {
@@ -643,17 +634,6 @@ parser F(packet_in pkt, out foo_h h, out opt_h[4] o, out we_h[4] e) {
     state a { pkt.extract(h); transition n; }
     state b { pkt.extract(o.next); transition n; }
     state n { pkt.extract(e.next); transition select(h.nh) { 2: accept; default: reject; } }
-}
-`,
-		"extension extracted in a TLV walk": `
-header foo_h { bit<8> nh; bit<8> b; }
-@kunai_writeback[source=nh, parent=foo.nh]
-header we_h { bit<8> nh; bit<8> len; }
-parser F(packet_in pkt, out foo_h h, out we_h[9] e, out foo_h[9] p) {
-    state start { pkt.extract(h); transition walk; }
-    state walk { transition select(pkt.lookahead<bit<8>>()) { 5: ext; 6: again; default: accept; } }
-    state ext { pkt.extract(e.next); transition walk; }
-    state again { pkt.extract(p.next); transition select(h.nh) { 5: walk; default: reject; } }
 }
 `,
 	} {

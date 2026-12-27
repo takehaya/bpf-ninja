@@ -257,7 +257,7 @@ A `transition select` without `default` also rejects implicitly. The P4-16 spec 
 
 | Statement | Meaning | Restrictions |
 |---|---|---|
-| `pkt.extract(<out>)` | Consumes an aux or the primary header and advances R4 | The header must be byte-aligned. When several states extract the same aux, a filter reads the last one the packet reached; an aux of a TLV walk must have one state |
+| `pkt.extract(<out>)` | Consumes an aux or the primary header and advances R4 | The header must be byte-aligned. When several states extract the same aux, a filter reads the last one the packet reached |
 | `pkt.extract(<stack>.next)` | Pushes one element onto a stack | At most one push per state |
 | `pkt.advance(...)` | Skips bytes. The three templates are in §7.1 | An advance driven by a primary field cannot share a state with an extract, so put it in its own state. Advances driven by an aux, a lookahead or a literal can share it |
 | `pc.set(...)` / `pc.decrement(...)` | ParserCounter operations (§7.8) | The field that `set` reads must be in the primary header |
@@ -322,7 +322,7 @@ The restrictions are in `buildAdvance*` in `parser_machine.go`.
 - The codegen can advance only by whole bytes, so the shift needs `S >= 3`. A step can be at most 512 bytes, so `S <= 12`.
 - In (c), the lookahead width M is a multiple of 8 and at most 4096 (the 512-byte window a filter reads). The slice `[hi:lo]` must be exactly 8 bits and start on a byte boundary.
 - The mask also helps the verifier. Capping the value, as with `& 0x0F`, lets the verifier prove a static bound. ipv6.p4 uses a cap for the same purpose in `@kunai_variable_tail[..., mask=0xff]` (§8). For examples of raw advances, see the comments in ipv4.p4 / tcp.p4.
-- An advance of form (b) on the primary header cannot share a state with an extract. Put it in its own state. It may follow another variable-length skip, as long as the parser extracts the primary header once, at the start.
+- An advance of form (b) on the primary header cannot share a state with an extract. Put it in its own state. It may follow another variable-length skip. The field may also belong to an aux header extracted earlier (`target` is then the aux).
 
 ### 7.2 MPLS-style chain self-loop
 
@@ -422,7 +422,9 @@ A filter that reads the aux checks whether the packet has it. In two forms the l
 
 The gating keys are fields of the primary header, all keys must fit within the same byte, and the aux must lie at the same offset on every path. A state that every packet reaches needs no check.
 
-Any other form works as well: an aux behind `pkt.advance` or a `@kunai_variable_tail`, two or more selects away from the entry, on paths of different length, or extracted by several states. The filter then keeps the position in a stack slot that the walk fills at the extract, and takes the aux as absent when no extract ran. quic.p4 reads `scid` this way, behind a connection ID whose length the packet decides. The slot takes one of the 36 8-byte slots of the stack, and only when the filter reads the aux. A header stack does not work this way: its first entry must lie at a fixed offset, and its entries must follow each other.
+Any other form works as well: an aux behind `pkt.advance` or a `@kunai_variable_tail`, two or more selects away from the entry, on paths of different length, or extracted by several states. The filter then keeps the position in a stack slot that the walk fills at the extract, and takes the aux as absent when no extract ran. quic.p4 reads `scid` this way, behind a connection ID whose length the packet decides. The slot takes one of the 36 8-byte slots of the stack, and only when the filter reads the aux.
+
+A header stack may start behind a variable-length skip or on paths of different length as well. A filter that reads it keeps the position of entry 0 in one slot and counts from there, plus one slot for the number of entries. When the entries have a `@kunai_variable_tail`, or the loop consumes other bytes between two of them, each entry needs a slot of its own: one for a constant index, one per entry the walk can push for `s[h.i]`, `any` and `all`.
 
 ### 7.6 GRE-style flag-triggered optional
 
@@ -472,6 +474,8 @@ state parse_sack {                            // (3) advance only
 (3) is the dispatched-but-not-extracted form. When you name the state `parse_<aux>`, the loader binds the dispatch case's kind value to an out parameter such as `out tcp_opt_sack_h sack`. The DSL can then refer to `tcp.options.SACK.kind` and similar fields even without an extract.
 
 Before the loop callback's kind dispatch, codegen emits a short sequence called the slot prelude. It checks the kind byte and records R3 in a stack slot as the option base. This form is easier for the verifier than an extract paired with a field-driven advance. For details, see the comment on `parse_sack` in tcp.p4.
+
+An option header may also carry a `@kunai_variable_tail`; the walk then skips the tail after the extract. For the region to count in bytes, the length byte must be the size of the whole option: use `min_total` for the fixed part and decrement the counter by that byte, as in `pc.decrement(opt.length)`. When several kind bytes, or several states, lead to the same option, the filter records its position at the extract instead of in the prelude.
 
 For an option followed by an array of fixed-length elements, such as SACK blocks or IPv4 RR addresses, use a declare-only stack such as `out tcp_sack_block_h[4] blocks`. The loader's `resolveOwnedStacks` binds it automatically to its owner: a state with one extract and one advance driven by that aux, or an advance-only `parse_<aux>` state. The DSL reaches it with a five-part path such as `tcp.options.SACK.blocks[0].left`.
 
@@ -531,7 +535,7 @@ All annotations use the structured form `@name[k=v, ...]`. Unknown annotation na
 `@kunai_option_region` follows these rules:
 
 - Under `skip`, the layer has no aux from that walk and moves past the declared length, and `<proto>.<option segment>.valid` reads the failure. Under `fail`, the packet is rejected, and the region is walked even when the filter does not read it, which adds instructions.
-- A region is recognized as a multi-state loop whose select ends with `counter.is_zero()` and whose other branches all return to the loop. The counter must be set from a header field in the entry state; a single-state counter loop is not a region.
+- A region is recognized as a multi-state loop whose select ends with `counter.is_zero()` and whose other branches all return to the loop. The counter is set from a header field before the loop; a single-state counter loop is not a region. A region counted in bytes starts where the packet enters the loop and holds as many bytes as the counter then says, whatever was extracted, skipped or decremented before. When a header lies between the length field and the options and the declared length covers it, decrement the counter by its size.
 - A walk whose region is not declared in bytes, such as an element counter, cannot be `skip` in the current implementation and needs an explicit `fail` (spec D-029). Putting the annotation on a parser without a region, writing it twice, or using an unknown key is a loader error.
 
 For usage examples, see ipv6.p4, which uses `variable_tail` and `writeback`. The former `@kunai_dispatch_require` annotation used by erspan.p4 has been removed in favor of `const bool KUNAI_ERSPAN_GRE = ...;` (§5.1). `@kunai_layout` / `@kunai_stack_count` have no users in the bundled vocabulary at present, but the loader still interprets both annotations.
@@ -568,7 +572,7 @@ After you write a vocabulary, `go test ./pkg/kunai/vocab/...` is your first gate
 | `CHAIN_END const "X" references unknown field` | `<FIELD>` is not in the primary header |
 | `@kunai_option_region is missing required key on_fault` / `on_fault must be skip or fail` / `given twice` | As §8 says, write `on_fault=skip` or `on_fault=fail` in the annotation, exactly once |
 | `@kunai_option_region on a parser with no header-bounded region` | The annotation sits on a parser without a region. Remove it, as §8 explains |
-| `the region walked by state "X" is not counted in bytes` / `the counter "C" that ends the region ... is not set in the parser's entry state` | A region whose failures cannot be `skip`. As §8 and spec D-029 describe, decrement the counter in bytes and set it in the entry state, or add `@kunai_option_region[on_fault=fail]` |
+| `the region walked by state "X" is not counted in bytes` | A region whose failures cannot be `skip`. As §8 and spec D-029 describe, decrement the counter in bytes on every path of the loop, or add `@kunai_option_region[on_fault=fail]` |
 
 Next, the errors from the parser machine in `vocab/parser_machine.go`.
 
@@ -581,7 +585,6 @@ Next, the errors from the parser machine in `vocab/parser_machine.go`.
 | `select arm N does not fit key K, which is bit<W>` / `select arm true for key K` / `select arm N for a <counter>.is_zero() key` | A number must fit the key, and `true` / `false` go only with a `<counter>.is_zero()` key (§6.4) |
 | `state "X" pushes N stack entries; MVP allows at most one` | One push per state |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | Move the primary-driven advance to its own state |
-| `aux "X" extracted by multiple states (...), one of them inside an option walk` | A filter finds an option by its kind byte, so extract an aux of a TLV walk in exactly one state |
 | `has no start state` | The `state start` that P4-16 requires is missing |
 
 Finally, the errors from the resolver and codegen when a DSL expression is compiled.
@@ -595,14 +598,9 @@ Finally, the errors from the resolver and codegen when a DSL expression is compi
 | `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` / `loops on itself on a lookahead key` | The bpf_loop walk of a single-state self-loop can only continue, accept or reject, and replays only the extracts and the transition. Keep such a state to extracts and a select on a field of what it extracted, targeting itself, accept or reject, and let the next layer dispatch after accept. No loop form exits to another state. For a counter or `pkt.advance`, use the TLV walk of §7.7 or the ParserCounter walk of §7.8 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` iterate `<SELF>_MAX_DEPTH` times, and the limit is 32. Lower `<SELF>_MAX_DEPTH`, or make the bound explicit with `foo{n,m}` |
 | `select key h.f at L:C: the distance from h to the cursor is not fixed in this state` | The key names a header from an earlier state, and a variable-length skip lies in between, or the paths into the state (a loop included) differ. Move the select into the state that extracts the header |
-| `stack "s" of protocol "foo" starts at no fixed offset` / `the entries of stack "s" of protocol "foo" do not follow each other` | A filter indexes a header stack from a fixed base. Push it before any variable-length skip, and consume nothing else in the loop that pushes it (§7.5) |
-| `state "S" reads the length of counter "C" from a header field after it skipped the variable tail of H` | Move `pc.set`, or the decrement by a field, to a state that extracts no header with a `@kunai_variable_tail` |
-| `state "S" extracts X, whose header has a variable tail, inside the loop of state "L"` | A TLV walk does not skip the tail of an option. Skip it with `pkt.advance` (§7.7) |
-| `state "S" only selects on a lookahead or a counter and every arm accepts or rejects` | Move the select into the state before it |
-| `state "S" advances by a field of h, whose latest extract lies at no fixed distance` | Extract the primary header once, first in the parser |
-| `the option region walked by state "S" starts at no fixed offset` | A malformed region cannot be stepped over there. Add `@kunai_option_region[on_fault=fail]` (§8) |
+| `state "S" reads a field of h, which no state on the way here extracts` | `pkt.advance`, or a counter decrement, uses a header that some path into the state does not extract. Extract it on every path |
 | `select key h.f at L:C: no state on the way here extracts h` | The key names a header that is not extracted before the select. Extract it first |
-| `select key h.f at L:C: @kunai_writeback replaces this field, and codegen does not keep the new value here` | The header that replaces `h.f` has no `@kunai_variable_tail` or is extracted in a TLV walk, or some path extracts `h` again or does not extract it. Select on the `source` field of that header |
+| `select key h.f at L:C: @kunai_writeback replaces this field, and codegen does not keep the new value here` | Some path extracts `h` again or does not extract it. Select on the `source` field of the header that replaces `h.f` |
 | `@kunai_writeback on "X" targets P.F, but another header of the protocol writes back to P.G; a protocol may write back to one field only` | A layer keeps one write-back byte. Write back to one field of the parent only |
 
 ## 10. Tests and checklist

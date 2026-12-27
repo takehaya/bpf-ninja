@@ -31,7 +31,7 @@ func TestVariableTrailWriteBackStoresToSlot(t *testing.T) {
 		return out
 	}
 
-	inline, err := emitVariableTrailInline(8, vt(-240), "fail")
+	inline, err := emitVariableTrailInline(behindCursor(8), vt(-240), "fail")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestVariableTrailWriteBackStoresToSlot(t *testing.T) {
 		t.Fatalf("inline stores = %v; want one DWord store of R3 to R10-240", got)
 	}
 
-	cb, err := emitVariableTrailCallback(8, vt(-240), "break")
+	cb, err := emitVariableTrailCallback(behindCursor(8), vt(-240), "break")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestVariableTrailWriteBackStoresToSlot(t *testing.T) {
 		t.Fatalf("callback stores = %v; want a DWord store of R0 to R2%+d", got, mainStackOffsetFromCb(-240))
 	}
 
-	if _, err := emitVariableTrailInline(8, vt(0), "fail"); err == nil || !strings.Contains(err.Error(), "no stack slot bound") {
+	if _, err := emitVariableTrailInline(behindCursor(8), vt(0), "fail"); err == nil || !strings.Contains(err.Error(), "no stack slot bound") {
 		t.Fatalf("unbound write-back slot: err = %v", err)
 	}
 }

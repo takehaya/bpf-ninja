@@ -371,6 +371,8 @@ func (p *ProtocolSpec) pushedAuxStackName() (string, bool) {
 // Returns (nil, 0, false) for any protocol without a pushed aux stack or
 // without a derived stack count: ipv6 / gtp ext stacks self-terminate on
 // next_header and carry no count, so they keep their own tail handling.
+// So does a counted stack that does not start right behind the primary
+// header; the parser walks that one like any other region.
 func (p *ProtocolSpec) AuxWalkSegmentTail() (*VariableTailSpec, int, bool) {
 	stack, ok := p.pushedAuxStackName()
 	if !ok {
@@ -385,7 +387,7 @@ func (p *ProtocolSpec) AuxWalkSegmentTail() (*VariableTailSpec, int, bool) {
 		return nil, 0, false
 	}
 	bits := SumBits(p.Fields)
-	if bits%8 != 0 {
+	if bits%8 != 0 || st.Offset != bits/8 {
 		return nil, 0, false
 	}
 	// LenMask records the largest index the stack keeps (Capacity-1).
@@ -440,26 +442,45 @@ func (p *ProtocolSpec) regionCounter(loopIdx int) string {
 	return ""
 }
 
-// RegionLengthBytes is the header's declared region length in bytes: the
-// set expression the entry state seeds the region loop's own counter with
-// (`pc.set(((bit<8>)(hdr.data_offset - 5)) << 5)`), when that counter
-// measures bytes (RegionCounterTracksBytes). nil otherwise: no region, a
-// counter set elsewhere, or one that counts elements (srv6 segments).
-// The spec's declared length (vocab2lean lenRule) and codegen's skip past
-// the region both come from here.
-func (p *ProtocolSpec) RegionLengthBytes() *HeaderLength {
-	loop, ok := p.RegionLoopState()
+// RegionByteCounter is the counter that measures, in bytes, what is left of
+// the declared region while the walk is in its loop state loop
+// (RegionCounterTracksBytes). The region then ends that many bytes past the
+// cursor the walk first enters the loop with, and the layer ends no earlier
+// (spec D-029, vocab2lean regionCounter). ok is false without a region and
+// for one that counts elements (srv6 segments).
+func (p *ProtocolSpec) RegionByteCounter() (counter string, loop int, ok bool) {
+	loop, ok = p.RegionLoopState()
 	if !ok || !p.RegionCounterTracksBytes(loop) {
+		return "", 0, false
+	}
+	return p.regionCounter(loop), loop, true
+}
+
+// RegionLengthBytes is the region's length as an expression over the primary
+// header, when that is all there is to RegionByteCounter: the entry state
+// sets the counter (`pc.set(((bit<8>)(hdr.data_offset - 5)) << 5)`), nothing
+// else changes it before the loop, and the loop starts at a constant offset.
+// nil otherwise.
+func (p *ProtocolSpec) RegionLengthBytes() *HeaderLength {
+	name, loop, ok := p.RegionByteCounter()
+	m := p.ParseStateMachine
+	if !ok || m.States[loop].OffsetAtEntry == UnknownDist {
 		return nil
 	}
-	m := p.ParseStateMachine
-	name := p.regionCounter(loop)
-	for _, c := range m.States[m.EntryIdx].Counters {
-		if c.Kind == CounterOpSet && c.Counter == name && c.Skip != nil {
-			return c.Skip
+	var set *HeaderLength
+	siblings := MultiStateLoopAbsorbedStates(m.States, loop)
+	for i, s := range m.States {
+		for _, c := range s.Counters {
+			switch {
+			case c.Counter != name || siblings[i]:
+			case i != m.EntryIdx || c.Kind != CounterOpSet || set != nil:
+				return nil
+			default:
+				set = c.Skip
+			}
 		}
 	}
-	return nil
+	return set
 }
 
 // SkipsRegionFault reports whether a fault inside the protocol's declared
@@ -490,11 +511,12 @@ func (p *ProtocolSpec) FailsRegionFault() (int, bool) {
 
 // RegionCounterTracksBytes reports whether every way out of the region
 // loop at loopIdx either ends the walk or decrements the loop's counter
-// by exactly the bytes it consumes (fixed extracts and literal advances,
-// or a lookahead-length advance matched by a lookahead-length
-// decrement). The counter then measures the bytes left in the region, so
-// the region's end is known before the walk and a fault inside it can be
-// stepped over. A stack push (srv6 segments) counts elements, not bytes.
+// by exactly the bytes it consumes: a constant for fixed extracts and
+// literal advances, or the length byte that a lookahead advance, or the
+// variable part of an extracted header, brings the whole arm to. The
+// counter then measures the bytes left in the region, so the region's end
+// is known before the walk and a fault inside it can be stepped over. An
+// srv6 segment, 16 bytes for a count of one, is not such an arm.
 func (p *ProtocolSpec) RegionCounterTracksBytes(loopIdx int) bool {
 	if p == nil || p.ParseStateMachine == nil || loopIdx < 0 || loopIdx >= len(p.ParseStateMachine.States) {
 		return false
@@ -536,26 +558,39 @@ func (p *ProtocolSpec) RegionCounterTracksBytes(loopIdx int) bool {
 			v := adv.Skip
 			return adv.Kind == AdvanceOpLookahead && v != nil && v.LenByteOff == op.DecrementLookaheadByteOff && v.LenMask == 0xff && v.LenShift == 0 && v.Scale == 1 && v.Base == 0 && v.Addend == 0
 		}
-		if op.DecrementFieldName != "" || op.LiteralBytes <= 0 {
-			return false
+		// size is the constant part of what the arm consumes; lengths
+		// counts the parts read off a length byte, and exact those that
+		// add the decremented byte itself.
+		size, lengths, exact := 0, 0, 0
+		length := func(target string, byteOff, mask, shift, scale int) {
+			lengths++
+			if target == op.DecrementTarget && byteOff == op.DecrementByteOff && mask == 0xff && shift == 0 && scale == 1 {
+				exact++
+			}
 		}
-		size := 0
 		for _, ex := range st.Extracts {
-			if ex.IsStackPush {
-				return false
-			}
-			if ann, ok := p.HeaderAnnotations[ex.HeaderName]; ok && ann != nil && ann.VariableTail != nil {
-				return false
-			}
 			size += ex.HeaderSize / 8
+			if ann := p.HeaderAnnotations[ex.HeaderName]; ann != nil && ann.VariableTail != nil {
+				t := ann.VariableTail
+				length(ex.OutParam, t.LenFieldByteOff, t.LenMask, t.LenShift, t.Scale)
+				size += t.Base - t.MinTotal
+			}
 		}
 		for _, adv := range st.Advances {
-			if adv.Kind != AdvanceOpLiteral {
+			switch v := adv.Skip; adv.Kind {
+			case AdvanceOpLiteral:
+				size += adv.LiteralBytes
+			case AdvanceOpField:
+				length(adv.Target, v.LenByteOff, v.LenMask, v.LenShift, v.Scale)
+				size += v.Addend - v.Base
+			default:
 				return false
 			}
-			size += adv.LiteralBytes
 		}
-		return size == op.LiteralBytes
+		if op.DecrementFieldName != "" {
+			return lengths == 1 && exact == 1 && size == 0
+		}
+		return lengths == 0 && op.LiteralBytes > 0 && size == op.LiteralBytes
 	}
 	if !check(sel.Default) {
 		return false
@@ -702,12 +737,8 @@ func validateOptionRegion(p *ProtocolSpec) error {
 	if _, skip := p.SkipsRegionFault(); !skip {
 		return nil
 	}
-	state := p.ParseStateMachine.States[loop].Name
-	switch {
-	case !p.RegionCounterTracksBytes(loop):
-		return fmt.Errorf("%s: the region walked by state %q is not counted in bytes (an arm does not decrement %q by the bytes it consumes), so a fault inside it cannot be skipped yet; add @kunai_option_region[on_fault=fail] to the parser", p.Source, state, p.regionCounter(loop))
-	case p.RegionLengthBytes() == nil:
-		return fmt.Errorf("%s: the counter %q that ends the region walked by state %q is not set in the parser's entry state, so the region's end is not known up front; set it there or add @kunai_option_region[on_fault=fail] to the parser", p.Source, p.regionCounter(loop), state)
+	if !p.RegionCounterTracksBytes(loop) {
+		return fmt.Errorf("%s: the region walked by state %q is not counted in bytes (an arm does not decrement %q by the bytes it consumes), so a fault inside it cannot be skipped yet; add @kunai_option_region[on_fault=fail] to the parser", p.Source, p.ParseStateMachine.States[loop].Name, p.regionCounter(loop))
 	}
 	return nil
 }
@@ -1070,6 +1101,11 @@ type ParseStateMachine struct {
 	// gating condition. nil entries are absent — a missing key means
 	// the corresponding out parameter is a stack (StackRefs).
 	AuxLayouts map[string]*AuxLayout
+	// PositionReads names the out parameters whose latest header the walk
+	// reads (a field advance, a counter decrement) where it lies at no
+	// constant distance from the cursor or the layer's start; codegen
+	// records their positions whatever the program reads.
+	PositionReads []string
 }
 
 // CounterInst is the in-machine handle for one ParserCounter
@@ -1170,6 +1206,14 @@ type HeaderStack struct {
 	HeaderRef  *p4lite.Header
 	Capacity   int
 	ElemSize   int // bytes; matches the referenced header's byte-aligned size
+	// Offset is the byte distance from the layer's start to entry 0 of a
+	// stack the parser pushes onto, or UnknownDist when only the walk knows
+	// it: behind a variable-length skip, on paths of different length, or
+	// with Gaps. Codegen then records the position at the push.
+	Offset int
+	// Gaps is true when other bytes may lie between two entries, so entry
+	// N is not to be found from entry 0.
+	Gaps bool
 	// OwnerOption names the AuxLayout this stack rides past — set
 	// when the stack is declared but never extracted, and a sibling
 	// state has the option-with-trailing-array shape (`extract(aux);

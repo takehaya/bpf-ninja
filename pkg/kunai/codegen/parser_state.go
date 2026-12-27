@@ -561,7 +561,10 @@ func (c *pmCtx) emitSelfEdgeDispatch() (asm.Instructions, error) {
 // select itself, at the cursor the whole state body left.
 func (c *pmCtx) emitStateBody(state *vocab.ParseState, stateIdx int, isEntry bool) (asm.Instructions, asm.Instructions, error) {
 	selfLoop := transitionRefsState(state.Trans, stateIdx)
-	if vocab.IsMultiStateLoopEntry(c.machine.States, stateIdx) {
+	// Without a sibling to come back from it is a plain select, unless its
+	// counter bounds the declared region, whose end the loop lowering knows.
+	if vocab.IsMultiStateLoopEntry(c.machine.States, stateIdx) &&
+		(selectsOnCounter(state.Trans.Select) || len(vocab.MultiStateLoopAbsorbedStates(c.machine.States, stateIdx)) > 0) {
 		return c.emitMultiStateLoopEntry(state, stateIdx)
 	}
 
@@ -617,9 +620,6 @@ func (c *pmCtx) emitStateBody(state *vocab.ParseState, stateIdx int, isEntry boo
 // otherwise the combined bpf_loop, after rejecting the option demand the
 // verifier cannot follow.
 func (c *pmCtx) emitMultiStateLoopEntry(state *vocab.ParseState, stateIdx int) (asm.Instructions, asm.Instructions, error) {
-	if err := c.checkLoopSiblings(state, stateIdx); err != nil {
-		return nil, nil, err
-	}
 	if c.canFallbackToBulkAdvance(stateIdx) {
 		return c.emitCounterDrivenBulkAdvance(state, stateIdx)
 	}
@@ -658,26 +658,6 @@ func (c *pmCtx) emitMultiStateLoopEntry(state *vocab.ParseState, stateIdx int) (
 	return c.emitMultiStateSelfLoop(state, stateIdx)
 }
 
-// checkLoopSiblings refuses the loops the callback would walk to a wrong
-// place: one without a body, whose entry only selects, and one whose body
-// extracts a header with a variable tail, which emitSiblingCallbackBody
-// does not skip. It looks at every sibling, before the dispatch elides
-// the ones nothing reads.
-func (c *pmCtx) checkLoopSiblings(state *vocab.ParseState, stateIdx int) error {
-	siblings := vocab.MultiStateLoopAbsorbedStates(c.machine.States, stateIdx)
-	if len(siblings) == 0 {
-		return fmt.Errorf("%w: parser %s: state %q only selects on a lookahead or a counter and every arm accepts or rejects; move the select into the state before it", ErrNotImplemented, c.spec.Name, state.Name)
-	}
-	for _, i := range slices.Sorted(maps.Keys(siblings)) {
-		for _, ex := range c.machine.States[i].Extracts {
-			if c.spec.SkipsTailAtExtract(ex.HeaderName) {
-				return fmt.Errorf("%w: parser %s: state %q extracts %s, whose header has a variable tail, inside the loop of state %q, which does not skip the tail; advance past it with pkt.advance instead of @kunai_variable_tail", ErrNotImplemented, c.spec.Name, c.machine.States[i].Name, ex.OutParam, state.Name)
-			}
-		}
-	}
-	return nil
-}
-
 // inlineStateBody accumulates the inline lowering of one state's
 // extracts, counter ops and advances for emitStateBody, in that order.
 type inlineStateBody struct {
@@ -693,9 +673,6 @@ type inlineStateBody struct {
 	// post-bounds Add.Imm; the Counters block reads the post-extract
 	// value to anchor primary-header byte loads.
 	fixedHs int
-	// tail is the header whose variable tail this state skipped, "" when
-	// it skipped none.
-	tail string
 }
 
 // extract emits one extract of the state: its bounds check, the advance
@@ -722,19 +699,22 @@ func (b *inlineStateBody) extract(ex vocab.ExtractOp, firstOfEntry bool) error {
 		b.insns = append(b.insns, preds...)
 	}
 	hs := ex.HeaderSize / 8
-	b.insns = append(b.insns, c.emitRecordAux(ex, func(slot int16) asm.Instruction {
-		return asm.StoreMem(asm.R10, slot, offsetBase, asm.DWord)
-	})...)
+	wb, err := c.emitWriteBack(ex, inlineCounterEnv(), dslReject)
+	if err != nil {
+		return err
+	}
+	b.insns = append(b.insns, wb...)
+	b.insns = append(b.insns, c.emitRecordAux(ex, inlineCounterEnv())...)
 	b.insns = append(b.insns, emitAdvance(hs))
 	if b.fixedHs != vocab.UnknownDist {
 		b.fixedHs += hs
 	}
 	c.extracted(&b.addr, b.state.Trans.Select, ex)
-	if vt, ok := variableTailFor(c.spec, ex.HeaderName); ok && !c.spec.DefersPrimaryTail(ex.HeaderName) {
+	if vt, ok := variableTailFor(c.spec, ex.HeaderName); ok {
 		if err := b.variableTail(hs, vt); err != nil {
 			return err
 		}
-		b.tail, b.fixedHs = ex.HeaderName, vocab.UnknownDist
+		b.fixedHs = vocab.UnknownDist
 	}
 	// Count the push once the whole entry (fixed part and tail) is in
 	// bounds — the same point the self-loop callback counts at.
@@ -756,7 +736,7 @@ func (b *inlineStateBody) variableTail(hs int, vt variableTailSkip) error {
 			return err
 		}
 	}
-	return b.variableSkip(hs, vt)
+	return b.variableSkip(behindCursor(hs), vt)
 }
 
 // stashKeys saves the select's field keys that can be read here, before
@@ -782,11 +762,10 @@ func (b *inlineStateBody) stashKeys() error {
 }
 
 // variableSkip emits the variable-length advance `vt`, whose length byte
-// is addressed from `hs` bytes behind R4, or from the layer's start when
-// hs is vocab.UnknownDist. No header is at a known
-// distance behind R4 after it.
-func (b *inlineStateBody) variableSkip(hs int, vt variableTailSkip) error {
-	skip, err := emitVariableTrailInline(hs, vt, dslReject)
+// lies in the header at `at`. No header is at a known distance behind R4
+// after it.
+func (b *inlineStateBody) variableSkip(at headerAt, vt variableTailSkip) error {
+	skip, err := emitVariableTrailInline(at, vt, dslReject)
 	if err != nil {
 		return err
 	}
@@ -798,20 +777,19 @@ func (b *inlineStateBody) variableSkip(hs int, vt variableTailSkip) error {
 
 // counters emits the state's counter ops.
 //
-// Counter ops precede advances, matching the supported source order. fixedHs is
-// the byte distance from layer-entry to R4 — counter set loads
-// the count from a primary-header byte at `R4 - fixedHs +
-// LenByteOff`, or off the layer-entry slot when that is unknown.
+// Counter ops precede advances, matching the supported source order. A
+// set reads its length off the primary header, at the layer's start.
 func (b *inlineStateBody) counters() error {
+	env := inlineCounterEnv()
 	for _, op := range b.state.Counters {
-		if b.tail != "" && (op.Kind == vocab.CounterOpSet || op.DecrementFieldName != "") {
-			return fmt.Errorf("%w: parser %s: state %q reads the length of counter %q from a header field after it skipped the variable tail of %s; move the counter operation to a state that skips no tail", ErrNotImplemented, b.c.spec.Name, b.state.Name, op.Counter, b.tail)
+		at := headerAt{behind: b.fixedHs, base: env.stackBase, slotOff: env.resolveSlot(bpfLoopCtxLayerEntrySlot)}
+		if op.Kind == vocab.CounterOpDecrement && op.DecrementFieldName != "" {
+			var err error
+			if at, err = b.c.headerAt(b.state, op.DecrementTarget, b.addr.dist, env); err != nil {
+				return err
+			}
 		}
-		distance, err := counterHeaderDistance(op, b.state.Extracts, b.fixedHs)
-		if err != nil {
-			return err
-		}
-		body, err := b.c.emitCounterOp(op, distance, inlineCounterEnv(), dslReject)
+		body, err := b.c.emitCounterOp(op, at, env, dslReject)
 		if err != nil {
 			return err
 		}
@@ -825,7 +803,7 @@ func (b *inlineStateBody) counters() error {
 // Per-AdvanceOp emit: pkt.advance(...) has three template
 // variants the loader has already lowered. Field and Lookahead
 // templates share the variableTailSkip path; they differ only in
-// the "bytes already advanced" arg (primaryDist vs 0).
+// where the length byte lies (headerAt vs the cursor).
 // Literal templates are a fixed bounds-checked Add.Imm.
 func (b *inlineStateBody) advances() error {
 	c := b.c
@@ -838,27 +816,17 @@ func (b *inlineStateBody) advances() error {
 		}
 		switch adv.Kind {
 		case vocab.AdvanceOpField:
-			// The loader admits aux-targeted advance for the SACK / RR
-			// option-with-trailing-array shape, but that form must live
-			// in a multi-state loop sibling, which never reaches this
-			// inline path; reject loudly rather than emit a silently
-			// mis-anchored load.
-			if c.machine.AuxLayouts[adv.Target] != nil {
-				return fmt.Errorf("%w: pkt.advance via aux-header field (target=%q) outside a multi-state loop sibling is not supported", ErrNotImplemented, adv.Target)
-			}
-			hs, err := b.primaryDist(adv.Target)
+			at, err := c.headerAt(b.state, adv.Target, b.addr.dist, inlineCounterEnv())
 			if err != nil {
 				return err
 			}
 			vt := variableTailSkipFromHeaderLength(adv.Skip)
-			if err := b.variableSkip(hs, vt); err != nil {
+			if err := b.variableSkip(at, vt); err != nil {
 				return err
 			}
 		case vocab.AdvanceOpLookahead:
-			// LenByteOff is R4-relative; pass hs=0 to skip the
-			// layer-entry adjustment emitVariableTrail folds in.
 			vt := variableTailSkipFromHeaderLength(adv.Skip)
-			if err := b.variableSkip(0, vt); err != nil {
+			if err := b.variableSkip(behindCursor(0), vt); err != nil {
 				return err
 			}
 			// It must move past the length byte (D-028); R5 still holds
@@ -875,53 +843,113 @@ func (b *inlineStateBody) advances() error {
 	return nil
 }
 
-// primaryDist is the distance from the start of the primary header,
-// extracted into `param`, to R4. It is vocab.UnknownDist when only the
-// layer-entry slot locates the header, which it does as long as the
-// machine extracts the header once, at the layer's start.
-func (b *inlineStateBody) primaryDist(param string) (int, error) {
-	if pos, ok := b.addr.dist[param]; ok && pos.Behind != vocab.UnknownDist {
-		return pos.Behind, nil
+// headerAt locates the latest header of param for a reader of one of its
+// bytes, where the headers lie as dist says (vocab Locate): behind the
+// cursor, off the layer's entry slot, or at its recorded position
+// (vocab.ParseStateMachine.PositionReads).
+func (c *pmCtx) headerAt(state *vocab.ParseState, param string, dist vocab.HeaderDist, env counterEnv) (headerAt, error) {
+	if _, ok := dist[param]; !ok {
+		return headerAt{}, fmt.Errorf("%w: parser %s: state %q reads a field of %s, which no state on the way here extracts", ErrNotImplemented, c.spec.Name, state.Name, param)
 	}
-	m := b.c.machine
-	extracts := 0
-	for _, s := range m.States {
-		for _, ex := range s.Extracts {
-			if ex.OutParam == param {
-				extracts++
-			}
+	behind, off := c.machine.Locate(dist, param)
+	if behind != vocab.UnknownDist {
+		return behindCursor(behind), nil
+	}
+	at := headerAt{behind: vocab.UnknownDist, base: env.stackBase, off: off}
+	slot := bpfLoopCtxLayerEntrySlot
+	if off == vocab.UnknownDist {
+		var ok bool
+		if slot, ok = c.queried.recordedSlot(c.layer, param); !ok {
+			return headerAt{}, fmt.Errorf("codegen: state %q of %s reads a field of %s, whose position has no planned slot", state.Name, c.layer.DisplayName(), param)
 		}
+		at.off, at.recorded = 0, true
 	}
-	entry := m.States[m.EntryIdx].Extracts
-	if extracts != 1 || len(entry) == 0 || entry[0].OutParam != param {
-		return 0, fmt.Errorf("%w: parser %s: state %q advances by a field of %s, whose latest extract lies at no fixed distance; extract %s once, first in the parser", ErrNotImplemented, b.c.spec.Name, b.state.Name, param, param)
-	}
-	return vocab.UnknownDist, nil
+	at.slotOff = env.resolveSlot(slot)
+	return at, nil
 }
 
-// emitRecordedAuxInit marks each recorded aux the program reads as absent
-// before the machine runs; the extracts overwrite it (emitRecordAux).
+// emitRecordedAuxInit marks each recorded position as absent before the
+// machine runs; the extracts overwrite it (emitRecordAux).
 func (c *pmCtx) emitRecordedAuxInit() (asm.Instructions, error) {
-	auxes := c.queried.recorded[c.layer]
-	return emitFillStackSlots(dynamicAuxSentinel, len(auxes), func(i int) (int16, error) {
-		slot, ok := c.queried.recordedSlot(c.layer, auxes[i].OutParam)
+	names := c.queried.recorded[c.layer]
+	return emitFillStackSlots(dynamicAuxSentinel, len(names), func(i int) (int16, error) {
+		slot, ok := c.queried.recordedSlot(c.layer, names[i])
 		if !ok {
-			return 0, fmt.Errorf("codegen: aux %s of %s has no planned slot", auxes[i].OutParam, c.layer.DisplayName())
+			return 0, fmt.Errorf("codegen: %s of %s has no planned slot", names[i], c.layer.DisplayName())
 		}
 		return slot, nil
 	})
 }
 
 // emitRecordAux stores the cursor as the position of the header `ex`
-// extracts, when the program reads it and no constant locates it. It runs
-// after the extract's bounds check and before the cursor moves; `store`
-// writes the cursor into a main-frame slot. A later extract of the same
-// parameter overwrites it: the spec reads the latest view.
-func (c *pmCtx) emitRecordAux(ex vocab.ExtractOp, store func(int16) asm.Instruction) asm.Instructions {
-	if slot, ok := c.queried.recordedSlot(c.layer, ex.OutParam); ok {
-		return asm.Instructions{store(slot)}
+// extracts, when something reads it there (recordedNames). It runs after
+// the extract's bounds check and before the cursor moves. A later extract
+// of the same parameter overwrites it: the spec reads the latest view. A
+// push records entry k when the stack holds k entries; env.scratchA and
+// env.scratchB are clobbered.
+func (c *pmCtx) emitRecordAux(ex vocab.ExtractOp, env counterEnv) asm.Instructions {
+	store := func(slot int16) asm.Instruction {
+		return asm.StoreMem(env.stackBase, env.resolveSlot(slot), env.offset, asm.DWord)
 	}
-	return nil
+	var insns asm.Instructions
+	if slot, ok := c.queried.recordedSlot(c.layer, ex.OutParam); ok {
+		insns = append(insns, store(slot))
+	}
+	count, ok := c.queried.stackCountSlot(c.layer, ex.OutParam)
+	if !ex.IsStackPush || !ok {
+		return insns
+	}
+	recorded := map[int]int16{}
+	for k := range c.machine.StackRefs[ex.OutParam].Capacity {
+		if slot, ok := c.queried.recordedSlot(c.layer, recordedEntry(ex.OutParam, k)); ok {
+			recorded[k] = slot
+		}
+	}
+	if len(recorded) == 0 {
+		return insns
+	}
+	loadCount := asm.LoadMem(env.scratchB, env.stackBase, env.resolveSlot(count), asm.DWord)
+	skip := fmt.Sprintf("%s_entry_skip_%d", c.labelNS, c.selectCounter())
+	first, all := recorded[0]
+	if n := len(recorded); n > 1 && all && recorded[n-1] == first+int16(8*(n-1)) {
+		// Every entry has a slot: compute its address, for a branch per
+		// slot would double the walk's states at each of them. The guard
+		// bounds the store to the n slots, which it names for emitLoopCall.
+		entry := asm.StoreMem(env.scratchA, env.resolveSlot(first), env.offset, asm.DWord)
+		entry.Metadata.Set(storedSlotsKey{}, slotRange{first, n})
+		return append(insns,
+			loadCount,
+			asm.JGE.Imm(env.scratchB, int32(n), skip),
+			asm.LSh.Imm(env.scratchB, 3),
+			asm.Mov.Reg(env.scratchA, env.stackBase),
+			asm.Add.Reg(env.scratchA, env.scratchB),
+			entry,
+			landingNoop(skip),
+		)
+	}
+	for _, k := range slices.Sorted(maps.Keys(recorded)) {
+		next := fmt.Sprintf("%s_%d", skip, k)
+		insns = append(insns, loadCount, asm.JNE.Imm(env.scratchB, int32(k), next), store(recorded[k]), landingNoop(next))
+	}
+	return insns
+}
+
+// emitWriteBack keeps the byte that the header at the cursor writes back
+// into the primary header (@kunai_writeback) in the layer's slot, for a
+// header without a variable tail; with one, emitVariableTrail does.
+// env.scratchA and env.scratchB are clobbered.
+func (c *pmCtx) emitWriteBack(ex vocab.ExtractOp, env counterEnv, failLabel string) (asm.Instructions, error) {
+	ann := c.spec.HeaderAnnotations[ex.HeaderName]
+	if ann == nil || ann.WriteBack == nil || ann.VariableTail != nil {
+		return nil, nil
+	}
+	slot, ok := c.queried.writeBackSlot(c.layer)
+	if !ok {
+		return nil, fmt.Errorf("codegen: %s declares a write-back but no slot was planned", c.layer.DisplayName())
+	}
+	insns := foldOffsetIntoScalar(env.scratchB, env.offset, int32(ann.WriteBack.SourceByteOff), failLabel)
+	insns = append(insns, boundedScalarLoad(env.scratchA, env.scratchStart, env.scratchB, env.scratchEnd, asm.Byte, failLabel)...)
+	return append(insns, asm.StoreMem(env.stackBase, env.resolveSlot(slot), env.scratchA, asm.DWord)), nil
 }
 
 // emitExtract emits the bounds check for one ExtractOp. The actual

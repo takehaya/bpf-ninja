@@ -15,6 +15,9 @@ type HeaderPos struct {
 	First   bool // it is the header at the layer's start
 	Patched bool // a write-back replaced its byte
 	NoSlot  bool // the write-back slot does not hold that byte
+	// Gap holds, for a stack, when other bytes lie on some path between the
+	// end of its latest entry and the cursor.
+	Gap bool
 }
 
 // UnknownDist is the distance of a header that lies at no compile-time
@@ -44,6 +47,7 @@ func (d HeaderDist) Move(n int) {
 		} else if pos.Behind != UnknownDist {
 			pos.Behind += n
 		}
+		pos.Gap = true
 		d[param] = pos
 	}
 	d[atCursor] = HeaderPos{NoSlot: true}
@@ -70,59 +74,43 @@ func (d HeaderDist) merge(o HeaderDist) bool {
 		pos.First = pos.First || other.First
 		pos.Patched = pos.Patched || other.Patched
 		pos.NoSlot = pos.NoSlot || other.NoSlot
+		pos.Gap = pos.Gap || other.Gap
 		d[param] = pos
 	}
 	return !maps.Equal(before, d)
 }
 
 // TrackExtract records an extract in d, without the variable tail of its
-// header. absorbed is set for a state inlined into a loop callback.
-func (p *ProtocolSpec) TrackExtract(d HeaderDist, ex ExtractOp, absorbed bool) {
+// header.
+func (p *ProtocolSpec) TrackExtract(d HeaderDist, ex ExtractOp) {
 	pos := d[atCursor]
 	d.Move(ex.HeaderSize / 8)
 	pos.Behind = ex.HeaderSize / 8
+	pos.Gap = false
 	d[ex.OutParam] = pos
 
-	ann := p.HeaderAnnotations[ex.HeaderName]
-	if ann == nil || ann.WriteBack == nil {
+	if ann := p.HeaderAnnotations[ex.HeaderName]; ann == nil || ann.WriteBack == nil {
 		return
 	}
-	// Only the emit of a variable tail stores the byte, and an absorbed
-	// state emits none.
-	stored := p.SkipsTailAtExtract(ex.HeaderName) && !absorbed
 	for param, pos := range d {
 		pos.Patched = pos.Patched || pos.First
-		pos.NoSlot = pos.NoSlot || !stored
 		d[param] = pos
 	}
 }
 
-// DefersPrimaryTail reports whether the variable_tail on headerName is
-// applied as a post-machine absolute re-anchor of the cursor instead of
-// inline at extract. True only for the primary header of an aux-stack
-// walk (SRv6): the element-driven segment walk must read the variable
-// region intact, so advancing the cursor by the full region at extract
-// time would push the walk's first segment read past the segments.
-func (p *ProtocolSpec) DefersPrimaryTail(headerName string) bool {
-	if headerName != p.HeaderName {
-		return false
-	}
-	_, _, ok := p.AuxWalkSegmentTail()
-	return ok
-}
-
-// SkipsTailAtExtract reports whether extracting headerName also skips a
+// HasVariableTail reports whether extracting headerName also skips a
 // variable tail behind it.
-func (p *ProtocolSpec) SkipsTailAtExtract(headerName string) bool {
+func (p *ProtocolSpec) HasVariableTail(headerName string) bool {
 	ann := p.HeaderAnnotations[headerName]
-	return ann != nil && ann.VariableTail != nil && !p.DefersPrimaryTail(headerName)
+	return ann != nil && ann.VariableTail != nil
 }
 
 // resolveHeaderPositions computes the header positions at the entry of
 // every state (HeadersAtEntry), over all paths into it (a loop's back edge
 // is one of them), the distance of every state's entry and every extract
-// from the layer's start, and from these the aux layouts. It is the only
-// place that decides whether a distance is a compile-time constant.
+// from the layer's start, and from these the aux layouts, the bases of the
+// header stacks and the headers the walk reads at no known distance. It is
+// the only place that decides whether a distance is a compile-time constant.
 func (p *ProtocolSpec) resolveHeaderPositions(primary *p4lite.Header) error {
 	m := p.ParseStateMachine
 	if m == nil {
@@ -136,7 +124,7 @@ func (p *ProtocolSpec) resolveHeaderPositions(primary *p4lite.Header) error {
 	m.States[m.EntryIdx].HeadersAtEntry = HeaderDist{atCursor: {First: true}, layerStart: {}}
 	for work := []int{m.EntryIdx}; len(work) > 0; work = work[1:] {
 		idx := work[0]
-		out := p.runState(m.States[idx], absorbed[idx])
+		out := p.runState(m.States[idx])
 		targets := m.States[idx].Trans.EmittedTargets()
 		selfLoop := slices.Contains(targets, idx)
 		for _, succ := range targets {
@@ -163,48 +151,126 @@ func (p *ProtocolSpec) resolveHeaderPositions(primary *p4lite.Header) error {
 	if m.AuxLayouts, err = computeAuxLayouts(p, primary); err != nil {
 		return err
 	}
+	m.resolveStackBases()
+	p.resolvePositionReads()
 	return resolveOwnedStacks(m.States, m.StackRefs, m.AuxLayouts, p.Source)
 }
 
 // runState records the offsets of s and of its extracts, and returns the
 // header positions after its body.
-func (p *ProtocolSpec) runState(s *ParseState, absorbed bool) HeaderDist {
+func (p *ProtocolSpec) runState(s *ParseState) HeaderDist {
 	out := maps.Clone(s.HeadersAtEntry)
 	s.OffsetAtEntry = out[layerStart].Behind
 	for i := range s.Extracts {
 		ex := &s.Extracts[i]
 		ex.Offset = out[layerStart].Behind
-		p.TrackExtract(out, *ex, absorbed)
-		if p.SkipsTailAtExtract(ex.HeaderName) {
+		if ex.IsStackPush && out[ex.OutParam].Gap {
+			p.ParseStateMachine.StackRefs[ex.OutParam].Gaps = true
+		}
+		p.TrackExtract(out, *ex)
+		if p.HasVariableTail(ex.HeaderName) {
 			out.Move(UnknownDist)
+			pos := out[ex.OutParam]
+			pos.Gap = false // the next entry starts behind the tail
+			out[ex.OutParam] = pos
 		}
 	}
 	for _, adv := range s.Advances {
-		if adv.Kind == AdvanceOpLiteral {
-			out.Move(adv.LiteralBytes)
-		} else {
-			out.Move(UnknownDist)
-		}
+		out.advance(adv)
 	}
 	return out
 }
 
-// PushesWithGaps reports whether the loop that runs state idx, which
-// pushes a stack entry, consumes other bytes between two entries.
-func (m *ParseStateMachine) PushesWithGaps(idx int) bool {
-	s := m.States[idx]
-	consumes := func(s *ParseState) int { return len(s.Extracts) + len(s.Advances) }
-	if slices.Contains(s.Trans.EmittedTargets(), idx) {
-		return consumes(s) > 1
+// advance records a pkt.advance.
+func (d HeaderDist) advance(adv AdvanceOp) {
+	if adv.Kind == AdvanceOpLiteral {
+		d.Move(adv.LiteralBytes)
+	} else {
+		d.Move(UnknownDist)
 	}
-	if !IsMultiStateLoopSibling(m.States, idx) {
-		return false
+}
+
+// resolveStackBases finds where entry 0 of every pushed stack lies
+// (HeaderStack.Offset). It is a constant only when all of the stack's
+// first pushes lie there; with a gap before an entry, an iteration that
+// pushes nothing may also precede entry 0.
+func (m *ParseStateMachine) resolveStackBases() {
+	pushed := map[string]bool{}
+	for _, s := range m.States {
+		if s.HeadersAtEntry == nil {
+			continue
+		}
+		for _, ex := range s.Extracts {
+			if !ex.IsStackPush {
+				continue
+			}
+			st := m.StackRefs[ex.OutParam]
+			if st.Gaps || (pushed[ex.OutParam] && st.Offset != ex.Offset) {
+				st.Offset = UnknownDist
+			} else {
+				st.Offset = ex.Offset
+			}
+			pushed[ex.OutParam] = true
+		}
 	}
-	n := 0
-	for sib := range MultiStateLoopAbsorbedStates(m.States, LoopSiblingTarget(s)) {
-		n += consumes(m.States[sib])
+}
+
+// Locate says how a reader finds the latest header of param where the
+// headers lie as d says: behind the cursor, or, with behind UnknownDist, at
+// a constant offset from the layer's start, or, with both UnknownDist, only
+// at the position recorded when it was extracted.
+func (m *ParseStateMachine) Locate(d HeaderDist, param string) (behind, offset int) {
+	if pos, ok := d[param]; ok && pos.Behind != UnknownDist {
+		return pos.Behind, UnknownDist
 	}
-	return n > 1
+	offset = UnknownDist
+	if at := auxExtractors(m.States, param); len(at) == 1 && !m.inLoop(at[0]) {
+		for _, ex := range m.States[at[0]].Extracts {
+			if ex.OutParam == param {
+				offset = ex.Offset
+			}
+		}
+	}
+	return UnknownDist, offset
+}
+
+// inLoop reports whether the walk may run state idx more than once.
+func (m *ParseStateMachine) inLoop(idx int) bool {
+	return slices.Contains(m.States[idx].Trans.EmittedTargets(), idx) || IsMultiStateLoopSibling(m.States, idx)
+}
+
+// resolvePositionReads lists the headers whose recorded position the walk
+// itself reads (PositionReads).
+func (p *ProtocolSpec) resolvePositionReads() {
+	m := p.ParseStateMachine
+	read := func(d HeaderDist, param string) {
+		if behind, offset := m.Locate(d, param); behind == UnknownDist && offset == UnknownDist && !slices.Contains(m.PositionReads, param) {
+			m.PositionReads = append(m.PositionReads, param)
+		}
+	}
+	for _, s := range m.States {
+		if s.HeadersAtEntry == nil {
+			continue
+		}
+		d := maps.Clone(s.HeadersAtEntry)
+		for _, ex := range s.Extracts {
+			p.TrackExtract(d, ex)
+			if p.HasVariableTail(ex.HeaderName) {
+				d.Move(UnknownDist)
+			}
+		}
+		for _, op := range s.Counters {
+			if op.Kind == CounterOpDecrement && op.DecrementFieldName != "" {
+				read(d, op.DecrementTarget)
+			}
+		}
+		for _, adv := range s.Advances {
+			if adv.Kind == AdvanceOpField {
+				read(d, adv.Target)
+			}
+			d.advance(adv)
+		}
+	}
 }
 
 // IsCounterIsZero reports whether the select's keys are a single

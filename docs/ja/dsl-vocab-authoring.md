@@ -257,7 +257,7 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 
 | statement | 意味 | 制約 |
 |---|---|---|
-| `pkt.extract(<out>)` | aux や primary を取り込み、R4 を進めます。 | 対象の header は byte-aligned である必要があります。同じ aux を複数の state で extract すると、filter はパケットが最後に通った extract の位置を読みます。TLV walk の aux を extract する state は 1 つに限ります。 |
+| `pkt.extract(<out>)` | aux や primary を取り込み、R4 を進めます。 | 対象の header は byte-aligned である必要があります。同じ aux を複数の state で extract すると、filter はパケットが最後に通った extract の位置を読みます。 |
 | `pkt.extract(<stack>.next)` | スタックに 1 要素を push します。 | push は 1 つの state につき 1 回までです。 |
 | `pkt.advance(...)` | byte 単位でスキップします。テンプレートは §7.1 の 3 種です。 | primary フィールドで駆動する advance は extract と同じ state に置けないため、専用の state に分けます。aux 駆動、lookahead、literal の advance は同じ state に置けます。 |
 | `pc.set(...)` / `pc.decrement(...)` | ParserCounter の操作 (§7.8) | set の対象にできるフィールドは primary の中に限ります。 |
@@ -322,7 +322,7 @@ pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); // (c) lookahead 形
 - codegen は byte 単位でしか進められないため、shift は `S >= 3` が必要です。1 歩は 512 byte までなので `S <= 12` です。
 - (c) の lookahead 幅 M は 8 の倍数で 4096 以下 (filter が読む 512 byte の窓) です。slice `[hi:lo]` はちょうど 8 bit かつ byte 境界から始まる必要があります。
 - mask は verifier 対策を兼ねます。`& 0x0F` のように上限を抑えておくと、verifier が静的上限を証明できます。同じ目的のキャップは ipv6.p4 の `@kunai_variable_tail[..., mask=0xff]` (§8) でも使われています。raw advance の実例は ipv4.p4 / tcp.p4 のコメントを参照してください。
-- (b) で primary を対象にする advance は、extract と同じ state には書けません。専用の state に分けます。primary header の extract が parser の先頭の 1 回だけなら、ほかの可変長の読み飛ばしの後ろにも置けます。
+- (b) で primary を対象にする advance は、extract と同じ state には書けません。専用の state に分けます。ほかの可変長の読み飛ばしの後ろにも置けます。先に extract した aux のフィールドで進めることもでき、そのときの `target` は aux です。
 
 ### 7.2 MPLS 型の chain self-loop
 
@@ -422,7 +422,9 @@ aux を読む filter は、パケットがその aux を持つかどうかを調
 
 gating の鍵は primary header のフィールドで、全鍵が同一 byte 内に収まり、どの経路でも aux が同じ offset にある必要があります。すべてのパケットが通る state の aux には検査が要りません。
 
-ほかの形の aux も読めます。`pkt.advance` や `@kunai_variable_tail` の後ろにある aux、入口から select を 2 回以上たどる aux、長さの違う経路が合流した先の aux、複数の state で extract する aux が当たります。この場合、filter は walk が extract した位置を stack slot に記録し、extract しなかったパケットでは aux がないものとして扱います。quic.p4 の `scid` はこの形で、長さがパケットごとに違う connection ID の後ろにあります。slot は stack の 8 byte の slot 36 個のうち 1 個を使い、確保するのは filter が aux を読むときだけです。header stack はこの方法では読めません。先頭の要素が固定の offset にあり、要素どうしが隣り合っている必要があります。
+ほかの形の aux も読めます。`pkt.advance` や `@kunai_variable_tail` の後ろにある aux、入口から select を 2 回以上たどる aux、長さの違う経路が合流した先の aux、複数の state で extract する aux が当たります。この場合、filter は walk が extract した位置を stack slot に記録し、extract しなかったパケットでは aux がないものとして扱います。quic.p4 の `scid` はこの形で、長さがパケットごとに違う connection ID の後ろにあります。slot は stack の 8 byte の slot 36 個のうち 1 個を使い、確保するのは filter が aux を読むときだけです。
+
+header stack も、可変長の読み飛ばしの後ろや、長さの違う経路が合流した先から始められます。それを読む filter は、先頭の要素の位置を slot 1 個に記録してそこから数え、要素数にも slot を 1 個使います。要素に `@kunai_variable_tail` がある場合と、loop が要素の間でほかの byte を消費する場合は、要素ごとに slot が要ります。定数の添字なら 1 個、`s[h.i]`、`any`、`all` では walk が push しうる要素の数だけ使います。
 
 ### 7.6 GRE 型の flag-triggered optional
 
@@ -472,6 +474,8 @@ state parse_sack {                            // (3) advance-only 形
 (3) は dispatched-but-not-extracted 形です。state 名を `parse_<aux>` にしておくと、loader が dispatch case の kind 値と `out tcp_opt_sack_h sack` のような out param を関連付けます。これにより、extract 無しでも DSL から `tcp.options.SACK.kind` などを参照できます。
 
 codegen はループの callback の kind dispatch の前に、slot prelude と呼ぶ短い命令列を出力します。この命令列が kind byte を調べ、そのときの R3 を option base として stack slot に記録します。extract と field 駆動 advance の組よりも verifier に優しい形です。詳細は tcp.p4 の `parse_sack` コメントを参照してください。
+
+option の header に `@kunai_variable_tail` を付けることもできます。walk は extract の後で tail を読み飛ばします。領域を byte 単位で数えるには、長さの byte が option 全体のサイズを表す必要があります。固定部を `min_total` に書き、`pc.decrement(opt.length)` のようにその byte で counter を減らします。複数の kind byte や複数の state から同じ option に進む場合、filter は prelude ではなく extract の時点で位置を記録します。
 
 SACK blocks や IPv4 RR addrs のように、option の後ろに固定長要素の配列がぶら下がる形では、`out tcp_sack_block_h[4] blocks` のように宣言だけのスタックを並べておきます。loader の `resolveOwnedStacks` が owner を自動で束ねます。owner になるのは、extract 1 個とその aux 駆動の advance 1 個を持つ state、または `parse_<aux>` の advance-only state です。DSL からは `tcp.options.SACK.blocks[0].left` のような 5-part path で届きます。
 
@@ -531,7 +535,7 @@ annotation はすべて structured 形式 `@name[k=v, ...]` で書きます。�
 `@kunai_option_region` の動作と制約は次のとおりです。
 
 - `skip` では layer はその walk の aux を持たず宣言された長さの先へ進み、失敗は `<proto>.<option セグメント>.valid` で確認できます。`fail` ではパケットを reject し、filter が読まなくても walk するため命令数が増えます。
-- 領域として認識されるのは、select が `counter.is_zero()` で終わり他の枝がすべて loop に戻る multi-state loop です。counter は entry state で header field から設定します。1 状態の counter loop は対象外です。
+- 領域として認識されるのは、select が `counter.is_zero()` で終わり他の枝がすべて loop に戻る multi-state loop です。counter は loop に入る前に header field から設定します。1 状態の counter loop は対象外です。byte 単位で数える領域は、パケットが loop に入った位置から始まり、そのときの counter の値だけ続きます。それまでに何を extract し、読み飛ばし、decrement したかは問いません。長さのフィールドと option の間に header があり、宣言された長さがその header を含むときは、header のサイズだけ counter を decrement します。
 - spec D-029 のとおり、要素数を数える counter のように byte 単位で宣言されない walk は `skip` にできず、`fail` の明示が必要です。領域の無い parser に書く、2 回書く、未知の key を書く場合はいずれも loader エラーになります。
 
 使用例は `variable_tail` と `writeback` を使う ipv6.p4 にあります。以前 erspan.p4 で使っていた `@kunai_dispatch_require` は撤廃され、現在は `const bool KUNAI_ERSPAN_GRE = ...;` (§5.1) で記述します。`@kunai_layout` / `@kunai_stack_count` は現在 bundled vocab に使用者はいませんが、loader は両方の annotation を引き続き解釈します。
@@ -568,7 +572,7 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `CHAIN_END const "X" references unknown field` | `<FIELD>` が primary にありません。 |
 | `@kunai_option_region is missing required key on_fault` / `on_fault must be skip or fail` / `given twice` | §8 のとおり、annotation には `on_fault=skip` か `on_fault=fail` を 1 回だけ書きます。 |
 | `@kunai_option_region on a parser with no header-bounded region` | 領域を持たない parser に annotation を書いています。§8 を参照して annotation を外します。 |
-| `the region walked by state "X" is not counted in bytes` / `the counter "C" that ends the region ... is not set in the parser's entry state` | 失敗を `skip` できない領域です。§8 と spec D-029 のとおり、counter を byte 単位で減らして entry state で設定するか、`@kunai_option_region[on_fault=fail]` を付けます。 |
+| `the region walked by state "X" is not counted in bytes` | 失敗を `skip` できない領域です。§8 と spec D-029 のとおり、loop のどの経路でも counter を byte 単位で減らすか、`@kunai_option_region[on_fault=fail]` を付けます。 |
 
 次に、`vocab/parser_machine.go` の parser machine が出すエラーです。
 
@@ -581,7 +585,6 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `select arm N does not fit key K, which is bit<W>` / `select arm true for key K` / `select arm N for a <counter>.is_zero() key` | 数値は鍵の幅に収め、`true` と `false` は `<counter>.is_zero()` の鍵にだけ書きます (§6.4)。 |
 | `state "X" pushes N stack entries; MVP allows at most one` | push は 1 つの state に 1 回までです。 |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | primary 駆動の advance を専用の state に分離します。 |
-| `aux "X" extracted by multiple states (...), one of them inside an option walk` | filter は option を kind byte で見つけるため、TLV walk の aux を extract する state を 1 つにします。 |
 | `has no start state` | P4-16 で必須の `state start` がありません。 |
 
 最後に、DSL 式のコンパイル時に resolver と codegen が出すエラーです。
@@ -595,14 +598,9 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` / `loops on itself on a lookahead key` | 1 状態の self-loop が繰り返すのは extract と、取り出したフィールドで選ぶ自分自身・accept・reject への遷移だけです。accept のあとは次の layer の dispatch に任せます。ほかの状態へ抜けるループはどの形でも書けません。counter や `pkt.advance` には §7.7 の TLV walk か §7.8 の ParserCounter walk を使います。 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` の反復は `<SELF>_MAX_DEPTH` 回で、上限は 32 です。`<SELF>_MAX_DEPTH` を下げるか、`foo{n,m}` で上限を明示します。 |
 | `select key h.f at L:C: the distance from h to the cursor is not fixed in this state` | 鍵が前の state で extract した header を指し、その間に可変長の読み飛ばしがあるか、state に入る経路 (loop を含む) によって位置が変わります。その header を extract する state に select を移します。 |
-| `stack "s" of protocol "foo" starts at no fixed offset` / `the entries of stack "s" of protocol "foo" do not follow each other` | filter は header stack を固定の先頭位置から数えます。可変長の読み飛ばしより前で push し、push する loop ではほかの byte を消費しないようにします (§7.5)。 |
-| `state "S" reads the length of counter "C" from a header field after it skipped the variable tail of H` | `pc.set` や field による decrement を、`@kunai_variable_tail` 付きの header を extract しない state に移します。 |
-| `state "S" extracts X, whose header has a variable tail, inside the loop of state "L"` | TLV walk は option の tail を読み飛ばしません。`pkt.advance` で進めます (§7.7)。 |
-| `state "S" only selects on a lookahead or a counter and every arm accepts or rejects` | その select を 1 つ前の state に移します。 |
-| `state "S" advances by a field of h, whose latest extract lies at no fixed distance` | primary header の extract を parser の先頭の 1 回だけにします。 |
-| `the option region walked by state "S" starts at no fixed offset` | この位置では壊れた領域を読み飛ばせません。`@kunai_option_region[on_fault=fail]` を付けます (§8)。 |
+| `state "S" reads a field of h, which no state on the way here extracts` | `pkt.advance` や counter の decrement が、state に入る経路のどれかで extract されない header を使っています。すべての経路で extract します。 |
 | `select key h.f at L:C: no state on the way here extracts h` | 鍵が指す header は、select より前に extract されていません。先に extract します。 |
-| `select key h.f at L:C: @kunai_writeback replaces this field, and codegen does not keep the new value here` | `h.f` を置き換える header に `@kunai_variable_tail` がないか、その header を TLV walk で extract しています。または、途中の経路が `h` をもう一度 extract しているか、extract していません。その header の `source` の field で select します。 |
+| `select key h.f at L:C: @kunai_writeback replaces this field, and codegen does not keep the new value here` | どれかの経路が `h` をもう一度 extract するか、extract しません。`h.f` を置き換える header の `source` のフィールドで select します。 |
 | `@kunai_writeback on "X" targets P.F, but another header of the protocol writes back to P.G; a protocol may write back to one field only` | layer が保持する write-back の byte は 1 つです。write-back の対象は親の 1 つの field にします。 |
 
 ## 10. テストとチェックリスト

@@ -21,7 +21,8 @@ structure ProtoSpec where
   fields : List FieldSpec
   /-- Byte length of the fixed header (`SumBits / 8`). -/
   fixedLen : Nat
-  /-- Declared total length minus the fixed header (ipv4 IHL, tcp data offset):
+  /-- Declared total length minus the fixed header (udp-like trailers, srv6
+  segments; a region counted in bytes declares its end by `regionCounter`):
   `vocab.HeaderLength`, applied to a byte of the primary header. -/
   lenRule : Option LenExpr := none
   /-- Self-validation of the start state (`select(version) { 4: …; default: reject }`):
@@ -42,6 +43,10 @@ structure ProtoSpec where
   same, which is where the implementation catches a fault. `none` when the
   parser has no such region. -/
   regionLoop : Option Nat := none
+  /-- The counter `regionLoop` ends on, when it measures what is left of the
+  region in bytes: the region then ends that many bytes past the cursor the
+  walk first reaches `regionLoop` with, and the layer ends no earlier. -/
+  regionCounter : Option String := none
   /-- `@kunai_option_region[on_fault=skip]` (the default): a fault inside
   the region leaves the layer with no aux headers instead of rejecting. -/
   regionSkips : Bool := false

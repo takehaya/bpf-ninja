@@ -2,18 +2,46 @@ package codegen
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
+
+	"github.com/takehaya/bpf-ninja/pkg/kunai/dslvocab"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
 )
 
 // TestLoopStateHiddenBeforeCall pins that the instructions right before
 // every bpf_loop call negate each main-frame slot the callback stores to
 // twice (emitLoopCall), for every emitter that starts a loop.
 func TestLoopStateHiddenBeforeCall(t *testing.T) {
+	specs, err := vocab.Load(fstest.MapFS{
+		"vocab/eth.p4": {Data: []byte("header eth_h { bit<48> dst; bit<48> src; bit<16> type; }\nparser E(packet_in pkt, out eth_h h) { state start { pkt.extract(h); transition accept; } }")},
+		"vocab/var.p4": {Data: []byte(`
+const bit<16> KUNAI_VAR_ETH_ETHERTYPE = 0x88b6;
+const bit<8> VAR_MAX_DEPTH = 3;
+@kunai_variable_tail[len_field=n, scale=1]
+header var_h { bit<8> n; }
+@kunai_variable_tail[len_field=pad, scale=1]
+header e_h { bit<8> k; bit<8> pad; }
+parser V(packet_in pkt, out var_h h, out e_h[4] s) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 0: accept; default: push; } }
+    state push { pkt.extract(s.next); transition walk; }
+}`)},
+	}, "vocab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundled, err := dslvocab.Bundled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	maps.Copy(specs, bundled)
 	for _, tc := range []struct {
 		expr string
 		want []int // slots each loop of the filter hides, in program order
@@ -28,16 +56,30 @@ func TestLoopStateHiddenBeforeCall(t *testing.T) {
 		{"eth/ipv4/tcp[mss.value == 1460, ws.shift == 7]", []int{2}},                            // the cursor and the accumulator
 		{"eth/ipv6/srv6 where any(srv6.segments.addr == fc00::1)", []int{2, 1}},                 // the ipv6 walk, then the flag of any()
 		{"eth/ipv6/srv6 where all(srv6.segments.addr == fc00::1)", []int{2, 1}},                 // and of all()
+		{"eth/var where var.s[1].k == 7", []int{3}},                                             // the cursor, the push count and one entry
+		{"eth/var where var.s[0].k == 7 or any(var.s.k == 8)", []int{6}},                        // the four entries, stored through one computed address
 	} {
-		out := genBundled(t, tc.expr)
+		out := genWith(t, specs, tc.expr)
 		stored := map[string][]int16{} // callback name -> main-frame slots it stores to
 		var cb string
-		for _, ins := range out.Callbacks {
+		for i, ins := range out.Callbacks {
 			if fn := btf.FuncMetadata(&ins); fn != nil {
 				cb = fn.Name
 			}
-			if ins.OpCode.Class().IsStore() && ins.Dst != asm.R10 {
-				stored[cb] = append(stored[cb], ins.Offset+bpfLoopCtxOffsetSlot)
+			if !ins.OpCode.Class().IsStore() || ins.Dst == asm.R10 {
+				continue
+			}
+			n := int64(1)
+			if ins.Dst != asm.R2 {
+				// slot n of the entries of a stack: if n >= N skip; n <<= 3; addr = R2; addr += n
+				guard := out.Callbacks[i-4]
+				if guard.OpCode.JumpOp() != asm.JGE || guard.Dst != out.Callbacks[i-1].Src || out.Callbacks[i-2].Src != asm.R2 {
+					t.Fatalf("%s: %v stores to an unknown slot", tc.expr, ins)
+				}
+				n = guard.Constant
+			}
+			for k := range n {
+				stored[cb] = append(stored[cb], ins.Offset+bpfLoopCtxOffsetSlot+int16(8*k))
 			}
 		}
 		var got []int
@@ -78,6 +120,7 @@ func TestLoopWrittenSlotsRefusesOtherStores(t *testing.T) {
 	for _, ins := range []asm.Instruction{
 		asm.StoreMem(asm.R6, 0, asm.R0, asm.DWord),
 		asm.StoreMem(asm.R2, 0, asm.R0, asm.Word),
+		asm.StoreMem(asm.R1, 0, asm.R0, asm.DWord), // a computed address without its slots
 	} {
 		if slots, err := loopWrittenSlots(asm.Instructions{ins}); err == nil {
 			t.Errorf("%v: slots %v, want an error", ins, slots)

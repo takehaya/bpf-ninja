@@ -1083,8 +1083,7 @@ func TestParseStateMachineGtp(t *testing.T) {
 	// runs after gtp_h (8 B); parse_ext runs after gtp_h + gtp_opt_h (12 B)
 	// on the first iteration. Subsequent iterations of the parse_ext
 	// self-loop have a dynamic per-iteration offset that the static model
-	// does not capture; assignStateOffsets keeps the first-arrival value
-	// since the conflict only arises on the self-edge.
+	// does not capture: the first arrival counts.
 	if got := machine.States[idx["start"]].OffsetAtEntry; got != 0 {
 		t.Errorf("start.OffsetAtEntry = %d, want 0", got)
 	}
@@ -3207,9 +3206,9 @@ parser F(packet_in pkt, out foo_h h) { state start { pkt.extract(h); transition 
 }
 
 // TestOptionRegionByteMeasure pins each clause of the skip eligibility:
-// every arm decrements the loop's counter by the bytes it consumes, and
-// the entry state seeds that counter. One positive case loads at the
-// default skip.
+// every arm decrements the loop's counter by the bytes it consumes. The
+// region's length is an expression over the primary header only when the
+// entry state alone gives the counter its value (RegionLengthBytes).
 func TestOptionRegionByteMeasure(t *testing.T) {
 	const head = `
 extern ParserCounter {
@@ -3220,7 +3219,12 @@ extern ParserCounter {
 }
 header foo_h { bit<8> n; bit<8> m; }
 header opt_h { bit<8> kind; bit<8> length; bit<16> v; }
-parser F(packet_in pkt, out foo_h h, out opt_h o) {
+@kunai_variable_tail[len_field=length, scale=1, min_total=2]
+header tail_h { bit<8> kind; bit<8> length; }
+@kunai_variable_tail[len_field=length, scale=1]
+header more_h { bit<8> kind; bit<8> length; }
+const bit<8> FOO_MAX_DEPTH = 3;
+parser F(packet_in pkt, out foo_h h, out opt_h o, out tail_h t, out more_h m) {
     ParserCounter() pc;
 `
 	walk := `
@@ -3238,12 +3242,19 @@ parser F(packet_in pkt, out foo_h h, out opt_h o) {
 		name, body, wantErr string
 	}{
 		{"bytes", seeded + walk + "    state parse_opt { pkt.extract(o); pc.decrement(4); transition walk; }\n}\n", ""},
+		{"length that counts the tail", seeded + walk + "    state parse_opt { pkt.extract(t); pc.decrement(t.length); transition walk; }\n}\n", ""},
+		{"length without the fixed part", seeded + walk + "    state parse_opt { pkt.extract(m); pc.decrement(m.length); transition walk; }\n}\n", "not counted in bytes"},
+		{"stack push", seeded + walk + "    state parse_opt { pkt.extract(s.next); pc.decrement(4); transition walk; }\n}\n", ""},
 		{"short decrement", seeded + walk + "    state parse_opt { pkt.extract(o); pc.decrement(3); transition walk; }\n}\n", "not counted in bytes"},
 		{"field decrement", seeded + walk + "    state parse_opt { pkt.extract(o); pc.decrement(o.length); transition walk; }\n}\n", "not counted in bytes"},
-		{"seeded late", "    state start { pkt.extract(h); transition prep; }\n    state prep { pc.set(((bit<8>)(h.n - 0)) << 5); transition walk; }\n" + walk + "    state parse_opt { pkt.extract(o); pc.decrement(4); transition walk; }\n}\n", "not set in the parser's entry state"},
+		{"seeded late", "    state start { pkt.extract(h); transition prep; }\n    state prep { pc.set(((bit<8>)(h.n - 0)) << 5); transition walk; }\n" + walk + "    state parse_opt { pkt.extract(o); pc.decrement(4); transition walk; }\n}\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fsys := fstest.MapFS{"vocab/foo.p4": &fstest.MapFile{Data: []byte(head + tc.body)}}
+			src := head + tc.body
+			if strings.Contains(src, "s.next") {
+				src = strings.Replace(src, "out more_h m)", "out more_h m, out opt_h[4] s)", 1)
+			}
+			fsys := fstest.MapFS{"vocab/foo.p4": &fstest.MapFile{Data: []byte(src)}}
 			specs, err := Load(fsys, "vocab")
 			if tc.wantErr == "" {
 				if err != nil {
@@ -3252,8 +3263,8 @@ parser F(packet_in pkt, out foo_h h, out opt_h o) {
 				if loop, ok := specs["foo"].SkipsRegionFault(); !ok || specs["foo"].ParseStateMachine.States[loop].Name != "walk" {
 					t.Errorf("SkipsRegionFault = %d, %v; want the walk state", loop, ok)
 				}
-				if specs["foo"].RegionLengthBytes() == nil {
-					t.Errorf("RegionLengthBytes = nil; want the seed")
+				if got, want := specs["foo"].RegionLengthBytes() != nil, tc.name != "seeded late"; got != want {
+					t.Errorf("RegionLengthBytes is the seed: %t; want %t", got, want)
 				}
 				return
 			}
