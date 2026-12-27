@@ -523,6 +523,7 @@ hold を消費するプログラムがないうちに fentry が hold を書か�
 hold は `ninja_gated_hold` という `PerCPUArray` です。
 entry は `holdSlots` 個です。`holdSlots` は定数 `maxHoldSlots` (10) で初期化する変数で、テストから上限を下げられます。
 index は、その CPU で入れ子になった呼び出しの深さです。
+
 各 slot の先頭には `holdHdr`（232 バイト）があり、`--record-ident` を指定すると、その直後に 16 バイトの ident block が続きます。
 `holdBytes()` はこの合計を返します。
 `--emit exit` 以外では、そのあとに入口のパケットを保存します。
@@ -802,7 +803,7 @@ byte cap は、書いた pcap-ng の byte 数で出力を止めます。
 
 gopacket による合算は、パケットを `shardMerge` で読み直して `Writer.writeMerged` で書きます。
 
-- `NgReader` は EPB の option を返しません。そこで [epb_options.go](../../internal/output/epb_options.go) の `epbOptions` が、同じファイルを 1 パケットずつ並行して読みます。リトルエンディアンの EPB では、`epb_packetid` や `opt_comment` を含む option を 1 MiB までそのままコピーします。リンクタイプが混在していたり、パケットより先に option の読み出しが終わったりすると、合算は失敗します。
+- `NgReader` は EPB の option を返しません。[epbOptions](../../internal/output/epb_options.go) が同じファイルからパケットごとに読み取ります。リトルエンディアンの EPB では、`epb_packetid` や `opt_comment` を含む option を 1 MiB までそのままコピーします。リンクタイプが混在するか、パケットより先に option が尽きると、合算は失敗します。
 - verdict ごとの layout と multi-point の layout では、interface を番号ではなく名前で対応させます。shard ごとに追加した interface の番号が異なりうるためです。対応は `ifaceIDByName` が行います。
 - `Actions` が空の exit の合算では、`seedExitLayout` が先頭の shard の interface 表を使います。`bpf-ninja merge --fexit` がこれに当たります。
 
