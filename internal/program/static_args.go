@@ -85,13 +85,18 @@ func checkArgumentPositions(guard *attach.ExtensionGuard, t attach.Target, tf fi
 // checkOneRegisterParams refuses a prototype whose parameters are not in
 // consecutive registers. A struct or an integer of 9 to 16 bytes takes two and
 // an empty struct none. The verifier accepts such an integer even in a global
-// function, where the kernel's own argument slots are unreliable as well.
+// function, where the kernel's own argument slots are unreliable as well. BTF
+// describes a vector as an array, and each element takes a register; an array
+// parameter in C is a pointer.
 func checkOneRegisterParams(fn *btf.Func) error {
 	proto, ok := fn.Type.(*btf.FuncProto)
 	if !ok {
 		return fmt.Errorf("no BTF prototype")
 	}
 	for _, p := range proto.Params {
+		if _, ok := btf.UnderlyingType(p.Type).(*btf.Array); ok {
+			return fmt.Errorf("parameter %q is a vector, which takes a register for each element", p.Name)
+		}
 		if size, err := btf.Sizeof(p.Type); err != nil || size < 1 || size > 8 {
 			return fmt.Errorf("parameter %q takes %d bytes, not one argument register", p.Name, size)
 		}

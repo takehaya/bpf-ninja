@@ -7,6 +7,28 @@ import (
 	"github.com/cilium/ebpf/btf"
 )
 
+func TestOneRegisterParams(t *testing.T) {
+	word := &btf.Int{Name: "int", Size: 4}
+	for _, tc := range []struct {
+		name string
+		typ  btf.Type
+		ok   bool
+	}{
+		{"integer", word, true},
+		{"struct of 8 bytes", &btf.Struct{Size: 8}, true},
+		{"struct of 9 bytes", &btf.Struct{Size: 9}, false},
+		{"empty struct", &btf.Struct{}, false},
+		{"128-bit integer", &btf.Int{Size: 16}, false},
+		{"pointer to an array", &btf.Pointer{Target: &btf.Array{Type: word, Nelems: 2}}, true},
+		{"vector of 8 bytes", &btf.Typedef{Name: "v2si", Type: &btf.Array{Type: word, Nelems: 2}}, false},
+	} {
+		fn := &btf.Func{Type: &btf.FuncProto{Params: []btf.FuncParam{{Name: "p", Type: tc.typ}}}}
+		if err := checkOneRegisterParams(fn); (err == nil) != tc.ok {
+			t.Errorf("%s: accepted=%v, want %v, err=%v", tc.name, err == nil, tc.ok, err)
+		}
+	}
+}
+
 func TestStaticLastArg(t *testing.T) {
 	read := asm.Mov.Reg(asm.R0, asm.R3)
 	write := asm.Mov.Imm(asm.R3, 7)

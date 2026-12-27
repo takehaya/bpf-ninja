@@ -136,6 +136,7 @@ const echoPositionSource = `
 #include <bpf/bpf_helpers.h>
 struct pair { __u64 a, b; };
 struct small { __u32 a, b; };
+typedef int vector __attribute__((vector_size(8)));
 volatile int g = 7;
 volatile __u64 sink[4];
 static __noinline int no_context(__u64 id, int value) { return (id ^ value) & 1; }
@@ -148,6 +149,9 @@ static __noinline int two_registers(struct xdp_md *ctx, struct pair p, int value
 }
 static __noinline int dropped_before_pair(struct xdp_md *ctx, int value, struct pair p) {
     return ctx->ingress_ifindex + p.a + p.b;
+}
+static __noinline int after_vector(struct xdp_md *ctx, vector p, int value) {
+    return ctx->ingress_ifindex + p[0] + p[1] + value;
 }
 // Clang keeps local in R3, where value would be.
 static __noinline int same_condition(struct xdp_md *ctx, int unused, int value) {
@@ -196,7 +200,8 @@ int arg_target(struct xdp_md *ctx) {
             two_registers(ctx, p, g) + dropped_before_pair(ctx, g, p) +
             wide_integer(ctx, ((unsigned __int128)p.a << 64) | p.b, g + 3, g) + to_reader(ctx, g + 1, g);
     asm volatile("r3 = 1" ::: "r3");
-    r += to_ignorer(ctx, g + 1, g) + to_adder(ctx, g + 1, g) + updated_in_loop(ctx, g + 1, g);
+    vector v = {g + 1, g + 2};
+    r += after_vector(ctx, v, g) + to_ignorer(ctx, g + 1, g) + to_adder(ctx, g + 1, g) + updated_in_loop(ctx, g + 1, g);
     asm volatile("r3 = 1" ::: "r3");
     r += same_condition(ctx, g + 1, g);
     return (r + to_helper(ctx, g)) & 1;
@@ -218,6 +223,7 @@ func TestBpfArgEchoPositions(t *testing.T) {
 		{"to_ignorer", "certain read of incoming R3"},
 		{"to_helper", ""},
 		{"to_adder", ""},
+		{"after_vector", `"p" is a vector`},
 		{"same_condition", "certain read of incoming R3"},
 		{"updated_in_loop", ""},
 	} {
