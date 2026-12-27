@@ -171,9 +171,15 @@ func emitVariableTrail(fixedHs int, vt variableTailSkip, env trailEnv, failLabel
 	// Length byte lives at R0 + R4 + (-fixedHs + LenFieldByteOff).
 	// R4 has been pre-advanced past the fixed header (emitAdvance),
 	// so the byte offset is negative — fold into a non-negative
-	// scalar before the bounded load.
-	loadByteOff := int32(-fixedHs + vt.LenFieldByteOff)
-	insns = append(insns, foldOffsetIntoScalar(env.addrReg, env.offset, loadByteOff, failLabel)...)
+	// scalar before the bounded load. With fixedHs unknown (inline only)
+	// the header is the one at the layer's start.
+	if fixedHs == vocab.UnknownDist {
+		insns = append(insns, asm.LoadMem(env.addrReg, asm.R10, bpfLoopCtxLayerEntrySlot, asm.DWord))
+		insns = append(insns, foldOffsetIntoScalar(env.addrReg, env.addrReg, int32(vt.LenFieldByteOff), failLabel)...)
+	} else {
+		loadByteOff := int32(-fixedHs + vt.LenFieldByteOff)
+		insns = append(insns, foldOffsetIntoScalar(env.addrReg, env.offset, loadByteOff, failLabel)...)
+	}
 	insns = append(insns, boundedScalarLoad(env.lenReg, env.scratchStart, env.addrReg, env.scratchEnd, asm.Byte, failLabel)...)
 	insns = append(insns, emitTailLengthScalar(vt, shift, env.lenReg, failLabel)...)
 	insns = append(insns,

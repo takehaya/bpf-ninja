@@ -146,6 +146,9 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 		File:              file,
 		Source:            p,
 	}
+	if err := spec.resolveHeaderPositions(primary); err != nil {
+		return nil, err
+	}
 	if err := resolveStackLayouts(spec); err != nil {
 		return nil, err
 	}

@@ -25,7 +25,13 @@ type queriedOptions struct {
 	// (TCP declares four eligible options; a program that only reads
 	// tcp.options.MSS pays for one slot, not four).
 	demand map[*ir.LayerInstance][]*vocab.AuxLayout
-	plan   *stackPlan
+	// recorded maps each LayerInstance to the auxes outside an option walk
+	// the program reads at a position its parser records at the extract
+	// (vocab.AuxLayout.Recorded), sorted by name. They share the options'
+	// readers (locatedBySlot) and nothing else: no kind byte dispatches
+	// them, and the accumulator never folds them.
+	recorded map[*ir.LayerInstance][]*vocab.AuxLayout
+	plan     *stackPlan
 	// labels numbers the labels of this compile; every copy shares it.
 	labels *labeler
 	// members maps each alternation member to its index in its group
@@ -122,7 +128,7 @@ func (qo queriedOptions) readsAltMember() bool {
 // reference, then plans the stack slots.
 func collectQueriedOptions(p *ir.Program) (queriedOptions, error) {
 	if p == nil {
-		return queriedOptions{demand: map[*ir.LayerInstance][]*vocab.AuxLayout{}}, nil
+		return queriedOptions{demand: map[*ir.LayerInstance][]*vocab.AuxLayout{}, recorded: map[*ir.LayerInstance][]*vocab.AuxLayout{}}, nil
 	}
 	merged := p.Where
 	for _, cap := range p.Captures {
@@ -139,7 +145,7 @@ func collectQueriedOptions(p *ir.Program) (queriedOptions, error) {
 // Preserves sort-by-kind-byte ordering so slot indices stay stable
 // across compiles regardless of source order.
 func collectQueriedOptionsWithWhere(p *ir.Program, where *ir.Condition) (queriedOptions, error) {
-	qo := queriedOptions{demand: map[*ir.LayerInstance][]*vocab.AuxLayout{}}
+	qo := queriedOptions{demand: map[*ir.LayerInstance][]*vocab.AuxLayout{}, recorded: map[*ir.LayerInstance][]*vocab.AuxLayout{}}
 	if p == nil {
 		return qo, nil
 	}
@@ -166,7 +172,7 @@ func collectQueriedOptionsWithWhere(p *ir.Program, where *ir.Condition) (queried
 			qo.whereOnlyGroups[pos] = true
 		}
 	}
-	plan, err := planStack(p.Layers, qo.demand, readGroups, validReadLayers(p, where))
+	plan, err := planStack(p.Layers, qo.demand, readGroups, validReadLayers(p, where), qo.recorded)
 	if err != nil {
 		return queriedOptions{}, err
 	}
@@ -176,6 +182,11 @@ func collectQueriedOptionsWithWhere(p *ir.Program, where *ir.Condition) (queried
 	for layer := range qo.demand {
 		if _, ok := plan.aux[layer]; !ok {
 			return queriedOptions{}, fmt.Errorf("codegen: %s has queried options but is not a layer of the program", layer.DisplayName())
+		}
+	}
+	for layer := range qo.recorded {
+		if _, ok := plan.recorded[layer]; !ok {
+			return queriedOptions{}, fmt.Errorf("codegen: %s has queried auxes but is not a layer of the program", layer.DisplayName())
 		}
 	}
 	qo.plan = plan
@@ -254,6 +265,9 @@ func (qo queriedOptions) sortDemand() {
 			return layouts[i].OutParam < layouts[j].OutParam
 		})
 		qo.demand[layer] = layouts
+	}
+	for _, layouts := range qo.recorded {
+		sort.Slice(layouts, func(i, j int) bool { return layouts[i].OutParam < layouts[j].OutParam })
 	}
 }
 
@@ -349,11 +363,39 @@ func dynamicAuxLayoutOf(f *ir.FieldRef) *vocab.AuxLayout {
 	return layout
 }
 
+// recordedAuxLayoutOf returns the AuxLayout of the aux f refers to when
+// its position is the one the parser records at the extract
+// (vocab.AuxLayout.Recorded), nil otherwise.
+func recordedAuxLayoutOf(f *ir.FieldRef) *vocab.AuxLayout {
+	if f == nil || f.Aux == nil || f.Layer == nil || f.Layer.Spec == nil || f.Layer.Spec.ParseStateMachine == nil {
+		return nil
+	}
+	layout := f.Layer.Spec.ParseStateMachine.AuxLayouts[f.Aux.OutParam]
+	if layout == nil || !layout.Recorded {
+		return nil
+	}
+	return layout
+}
+
+// locatedBySlot reports whether f reads an aux through a slot its parser
+// walk filled: an option, a stack bound to one, or a recorded aux. Every
+// value reader asks here: the slot's sentinel stands in for the gating,
+// there is no constant offset, and the read must run after the walk.
+func locatedBySlot(f *ir.FieldRef) bool {
+	return dynamicAuxLayoutOf(f) != nil || recordedAuxLayoutOf(f) != nil
+}
+
 // record adds a dynamic-eligible aux reference to the layer's
 // demand list, deduping. Static auxes and primary-header refs are
 // silently dropped — they ride the static-offset path. A reference
 // into a push-counted stack records that stack's count slot instead.
 func (qo queriedOptions) record(f *ir.FieldRef) {
+	if layout := recordedAuxLayoutOf(f); layout != nil {
+		if !slices.Contains(qo.recorded[f.Layer], layout) {
+			qo.recorded[f.Layer] = append(qo.recorded[f.Layer], layout)
+		}
+		return
+	}
 	layout := dynamicAuxLayoutOf(f)
 	if layout == nil {
 		layout = qo.stackCountLayout(f)
@@ -439,6 +481,32 @@ func (qo queriedOptions) stackCountSlot(layer *ir.LayerInstance, stack string) (
 	return 0, false
 }
 
+// recordedSlot is the slot holding where `layer`'s parser extracted the
+// recorded aux `param`, when the program reads it.
+func (qo queriedOptions) recordedSlot(layer *ir.LayerInstance, param string) (int16, bool) {
+	for i, l := range qo.recorded[layer] {
+		if l.OutParam == param && qo.plan != nil {
+			base, ok := qo.plan.recorded[layer]
+			return base - int16(i)*8, ok
+		}
+	}
+	return 0, false
+}
+
+// auxSlotFor is the slot holding where the walk found f's aux (an option,
+// the option a stack is bound to, or a recorded aux), when f reads one the
+// walk locates (locatedBySlot) and the demand set has it.
+func (qo queriedOptions) auxSlotFor(f *ir.FieldRef) (int16, bool) {
+	if layout := recordedAuxLayoutOf(f); layout != nil {
+		return qo.recordedSlot(f.Layer, layout.OutParam)
+	}
+	layout := dynamicAuxLayoutOf(f)
+	if layout == nil {
+		return 0, false
+	}
+	return qo.dynamicAuxSlotForLayout(f.Layer, layout)
+}
+
 // dynamicAuxSlotForLayout returns the stack slot reserved for a
 // given (layer, queried-aux) pair. The per-layer demand list is
 // kind-byte-sorted; the layout's index in that list times 8 plus
@@ -448,17 +516,6 @@ func (qo queriedOptions) stackCountSlot(layer *ir.LayerInstance, stack string) (
 // set — indicates the caller is reaching for a slot that wasn't
 // allocated, which means the where / capture walker missed a
 // reference. Caller should fall back or fail loudly.
-// optionSlotFor is the slot holding where the walk found f's option (an
-// option, or the option a stack is bound to), when f reads one the walk
-// locates and the demand set has it.
-func (qo queriedOptions) optionSlotFor(f *ir.FieldRef) (int16, bool) {
-	layout := dynamicAuxLayoutOf(f)
-	if layout == nil {
-		return 0, false
-	}
-	return qo.dynamicAuxSlotForLayout(f.Layer, layout)
-}
-
 func (qo queriedOptions) dynamicAuxSlotForLayout(layer *ir.LayerInstance, layout *vocab.AuxLayout) (int16, bool) {
 	if layer == nil || layout == nil {
 		return 0, false

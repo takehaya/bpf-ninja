@@ -81,10 +81,9 @@ func TestCallbackTransitionRoutesTerminals(t *testing.T) {
 	// other targets.
 	m := specs["ipv6"].ParseStateMachine
 	ctx := &pmCtx{spec: specs["ipv6"], machine: m, labelNS: "dsl_test"}
-	ctx.headerDists = ctx.entryDists()
 	addr := callbackSelectAddr("cb_case", "addrfail")
 	// As emitSelfLoopCallback does: the select reads the entry just extracted.
-	addr.dist = ctx.distAtEntry(1)
+	addr.dist = distAtEntry(m.States[1])
 	ctx.extracted(&addr, m.States[1].Trans.Select, m.States[1].Extracts[0])
 	sel := func(first, def int) vocab.TransitionOp {
 		s := *m.States[1].Trans.Select

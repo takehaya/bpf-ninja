@@ -112,7 +112,7 @@ func isAlwaysExtractedExists(ref *FieldRef, mandatory map[*LayerInstance]bool) b
 		return false
 	}
 	layout := m.AuxLayouts[ref.Aux.OutParam]
-	return layout != nil && layout.Extracted && !layout.IsDynamicEligible && layout.Gating == nil
+	return layout != nil && layout.Extracted && !layout.IsDynamicEligible && !layout.Recorded && layout.Gating == nil
 }
 
 // HasRuntimeStackCount reports whether the aux stack ref indexes has a

@@ -645,7 +645,10 @@ parser F(packet_in pkt, out foo_h h, out opt_h[4] o, out we_h[4] e) {
     state n { pkt.extract(e.next); transition select(h.nh) { 2: accept; default: reject; } }
 }
 `,
-		"extension extracted in a TLV walk": writeBackHeaders + `
+		"extension extracted in a TLV walk": `
+header foo_h { bit<8> nh; bit<8> b; }
+@kunai_writeback[source=nh, parent=foo.nh]
+header we_h { bit<8> nh; bit<8> len; }
 parser F(packet_in pkt, out foo_h h, out we_h[9] e, out foo_h[9] p) {
     state start { pkt.extract(h); transition walk; }
     state walk { transition select(pkt.lookahead<bit<8>>()) { 5: ext; 6: again; default: accept; } }

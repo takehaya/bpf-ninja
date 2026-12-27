@@ -35,6 +35,20 @@ func valueRunner(t *testing.T, filter string, values ...string) *Runner {
 	return NewFromOutput(t, filter, out, 0)
 }
 
+// compileValues compiles filter with host values against the vocabulary v.
+func compileValues(t *testing.T, filter string, v map[string]*vocab.ProtocolSpec, values ...string) (codegen.Output, error) {
+	t.Helper()
+	f, err := parser.Parse(filter, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := resolve.ResolveWithOptions(f, v, nil, resolve.Options{Values: parseValues(t, values...)})
+	if err != nil {
+		return codegen.Output{}, err
+	}
+	return codegen.Gen(p, codegen.Capabilities{})
+}
+
 // checkValues checks the mask separately from the results so a missing
 // field cannot pass for a zero. Return the words for aggregate checks.
 func (r *Runner) checkValues(t *testing.T, pkt []byte, mask uint64, want ...uint64) []uint64 {

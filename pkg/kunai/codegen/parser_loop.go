@@ -65,8 +65,8 @@ func (c *pmCtx) emitSelfLoop(state *vocab.ParseState, stateIdx int) (asm.Instruc
 //     alone or next to a lookahead key. Lookahead-only walks
 //     (Mechanism 7, TCP options) need a kind dispatch on every
 //     iteration and have no static bulk-skip equivalent.
-//  2. The program does not read `<layer>.options.valid`, which needs
-//     the outcome of the walk.
+//  2. The program reads neither `<layer>.options.valid` nor, when a
+//     fault is skipped, a recorded aux: both need the outcome of the walk.
 //  3. If this entry is the loop whose region faults reject
 //     (ProtocolSpec.FailsRegionFault), the walk is an aux-stack walk
 //     (srv6 segments), whose re-anchor already rejects those faults.
@@ -98,6 +98,9 @@ func (c *pmCtx) canFallbackToBulkAdvance(stateIdx int) bool {
 	}
 	if _, ok := c.queried.validSlot(c.layer); ok {
 		return false // `.options.valid` needs the walk's outcome
+	}
+	if c.skipsRegionFaultAt(stateIdx) && len(c.queried.recorded[c.layer]) > 0 {
+		return false // a fault leaves the layer with no aux headers (D-029)
 	}
 	// A region whose faults reject must be walked to see them, unless
 	// the walk is an aux-stack walk (srv6 segments), whose re-anchor
@@ -147,9 +150,6 @@ func (c *pmCtx) emitCounterDrivenBulkAdvance(state *vocab.ParseState, stateIdx i
 	skip := vocab.CounterSetSkipForCounter(c.machine.States, counterName)
 	if skip == nil {
 		return nil, nil, fmt.Errorf("%w: counter %q has no set op; cannot derive bulk-skip expression", ErrNotImplemented, counterName)
-	}
-	if state.OffsetAtEntry < 0 {
-		return nil, nil, fmt.Errorf("%w: bulk-advance fallback at state %q with dynamic R4 offset", ErrNotImplemented, state.Name)
 	}
 	vt := variableTailSkipFromHeaderLength(skip)
 	tail, err := emitVariableTrailInline(state.OffsetAtEntry, vt, dslReject)
@@ -273,12 +273,16 @@ func (c *pmCtx) emitMultiStateSelfLoop(state *vocab.ParseState, stateIdx int) (a
 		if err != nil {
 			return nil, nil, err
 		}
-		bulk, _, err := c.emitCounterDrivenBulkAdvance(state, stateIdx)
+		recReset, err := c.emitRecordedAuxInit()
 		if err != nil {
 			return nil, nil, err
 		}
-		if state.OffsetAtEntry < 0 {
-			return nil, nil, fmt.Errorf("%w: option walk at state %q with dynamic R4 offset", ErrNotImplemented, state.Name)
+		if state.OffsetAtEntry == vocab.UnknownDist {
+			return nil, nil, fmt.Errorf("%w: parser %s: the option region walked by state %q starts at no fixed offset, so a malformed region cannot be stepped over; add @kunai_option_region[on_fault=fail] to the parser", ErrNotImplemented, c.spec.Name, state.Name)
+		}
+		bulk, _, err := c.emitCounterDrivenBulkAdvance(state, stateIdx)
+		if err != nil {
+			return nil, nil, err
 		}
 		// The loop left R4 at the reject marker; the bulk advance reads
 		// the declared length relative to the walk's entry, so put R4
@@ -291,6 +295,7 @@ func (c *pmCtx) emitMultiStateSelfLoop(state *vocab.ParseState, stateIdx int) (a
 			asm.JGT.Imm(offsetBase, ScratchBufSize, dslReject),
 		}
 		malformed = append(malformed, reset...)
+		malformed = append(malformed, recReset...)
 		malformed = append(malformed, c.emitValidFlag(0)...)
 		malformed = append(malformed, bulk...)
 	}
@@ -416,7 +421,7 @@ func (c *pmCtx) emitAccPrelude(sel *vocab.SelectOp, atoms []accAtom, breakLabel 
 			asm.LoadMem(asm.R0, asm.R10, kindSlot, asm.DWord),
 			asm.JNE.Imm(asm.R0, int32(atom.layout.DynamicKindByte), skip),
 			asm.LoadMem(asm.R0, asm.R2, mainStackOffsetFromCb(slot), asm.DWord),
-			asm.And.Imm(asm.R0, int32(^(uint32(1) << uint(atom.bit)))),
+			asm.And.Imm(asm.R0, int32(^(uint32(1)<<uint(atom.bit)))),
 			asm.StoreMem(asm.R2, mainStackOffsetFromCb(slot), asm.R0, asm.DWord),
 		)
 		// Read the option field at cursor + fieldByteOff (width bytes).
@@ -813,7 +818,7 @@ func (c *pmCtx) emitMultiStateDispatch(entry *vocab.ParseState, entryIdx int, ad
 	if hasCounterAndKindKeys(sel) {
 		return c.emitMultiStateCounterKindDispatch(entry, entryIdx, addr, breakLabel, continueLabel)
 	}
-	if isCounterIsZeroSelect(sel) {
+	if sel.IsCounterIsZero() {
 		return c.emitMultiStateCounterDispatch(entry, entryIdx, breakLabel, continueLabel)
 	}
 	// Single key, single byte (validated by vocab.IsMultiStateLoopEntry).
@@ -1153,7 +1158,7 @@ func (a *counterKindArms) fixedLengthCaseBody(target int) (asm.Instructions, err
 		return asm.Instructions{asm.Mov.Imm(asm.R7, int32(sib.Extracts[0].HeaderSize/8)), asm.Ja.Label(a.sharedLengthLabel)}, nil
 	}
 	// The cursor is still at the start of the option.
-	shape, err := a.c.resolveSelectKey(sib.Trans.Select.Keys[0], headerDist{sib.Extracts[0].OutParam: {}})
+	shape, err := a.c.resolveSelectKey(sib.Trans.Select.Keys[0], vocab.HeaderDist{sib.Extracts[0].OutParam: {}})
 	if err != nil {
 		return nil, err
 	}
@@ -1173,7 +1178,7 @@ func (a *counterKindArms) emitDefaultBody() (asm.Instructions, error) {
 // counterTrueTargetFor2Key picks the counter-true target for a 2-key
 // dispatch. Looks for the first case whose counter slot is `true` or
 // wildcard; falls back to sel.Default. Mirrors the 1-key
-// counterIsZeroTrueTarget but indexes the counter slot at 0 of the
+// CounterIsZeroTarget but indexes the counter slot at 0 of the
 // 2-key tuple.
 func counterTrueTargetFor2Key(sel *vocab.SelectOp) int {
 	for _, kase := range sel.Cases {
@@ -1198,41 +1203,17 @@ func (c *pmCtx) emitMultiStateCounterDispatch(entry *vocab.ParseState, entryIdx 
 	if err != nil {
 		return nil, err
 	}
-	falseBody, err := c.emitMultiStateCaseBody(counterIsZeroFalseTarget(sel), entryIdx, breakLabel, continueLabel)
+	falseBody, err := c.emitMultiStateCaseBody(sel.CounterIsZeroTarget(false), entryIdx, breakLabel, continueLabel)
 	if err != nil {
 		return nil, err
 	}
-	trueBody, err := c.emitMultiStateCaseBody(counterIsZeroTrueTarget(sel), entryIdx, breakLabel, continueLabel)
+	trueBody, err := c.emitMultiStateCaseBody(sel.CounterIsZeroTarget(true), entryIdx, breakLabel, continueLabel)
 	if err != nil {
 		return nil, err
 	}
 	insns := append(probe, falseBody...)
 	insns = append(insns, landingNoop(trueLandingLabel))
 	return append(insns, trueBody...), nil
-}
-
-// counterIsZeroTrueTarget / counterIsZeroFalseTarget pick the
-// dispatch target for the matching boolean arm, falling back to the
-// default when no explicit case matches. The vocab loader has
-// already validated that the select has two-arm shape.
-func counterIsZeroTrueTarget(sel *vocab.SelectOp) int {
-	for _, kase := range sel.Cases {
-		mv := kase.Values[0]
-		if (mv.IsBool && mv.Bool) || mv.IsWildcard {
-			return kase.Target
-		}
-	}
-	return sel.Default
-}
-
-func counterIsZeroFalseTarget(sel *vocab.SelectOp) int {
-	for _, kase := range sel.Cases {
-		mv := kase.Values[0]
-		if (mv.IsBool && !mv.Bool) || mv.IsWildcard {
-			return kase.Target
-		}
-	}
-	return sel.Default
 }
 
 // emitMultiStateCaseBody emits the action a single dispatch arm
@@ -1252,9 +1233,9 @@ func (c *pmCtx) emitMultiStateCaseBody(target, entryIdx int, breakLabel, continu
 	}
 	if sib.Trans.Kind == vocab.TransSelect {
 		addr := callbackSelectAddr("validate", c.selfLoopCbSym(entryIdx)+"_reject")
-		addr.dist = c.distAtEntry(target)
+		addr.dist = distAtEntry(sib)
 		for _, ex := range sib.Extracts {
-			c.trackExtract(addr.dist, ex, true)
+			c.spec.TrackExtract(addr.dist, ex, true)
 		}
 		trans, err := c.emitSelectGeneric(sib.Trans.Select, addr, func(target int) string {
 			if target == entryIdx {
@@ -1279,7 +1260,9 @@ func (c *pmCtx) emitMultiStateCaseBody(target, entryIdx int, breakLabel, continu
 func (c *pmCtx) emitSiblingCallbackBody(sib *vocab.ParseState, breakLabel string) (asm.Instructions, error) {
 	var insns asm.Instructions
 	totalHs := 0
+	dist := distAtEntry(sib)
 	for _, ex := range sib.Extracts {
+		c.spec.TrackExtract(dist, ex, true)
 		if ex.HeaderSize%8 != 0 {
 			return nil, fmt.Errorf("%w: multi-state callback extract on %q is %d bits (not byte-aligned)", ErrNotImplemented, ex.HeaderName, ex.HeaderSize)
 		}
@@ -1325,13 +1308,16 @@ func (c *pmCtx) emitSiblingCallbackBody(sib *vocab.ParseState, breakLabel string
 	for _, adv := range sib.Advances {
 		switch adv.Kind {
 		case vocab.AdvanceOpField:
-			// Aux-targeted: the byte sits at offset R3 - totalHs +
-			// LenByteOff. emitVariableTrail folds totalHs via fixedHs
-			// so the load lands at R3 + (-totalHs + LenByteOff). Used
-			// by IPv4 RR's `pkt.advance((rr.length - 3) << 3)` after
+			// Aux-targeted: emitVariableTrail reads the length byte at
+			// R3 - behind + LenByteOff. Used by IPv4 RR's
+			// `pkt.advance((rr.length - 3) << 3)` after
 			// `pkt.extract(rr)` to drain the trailing addrs[] tail.
+			pos, ok := dist[adv.Target]
+			if !ok || pos.Behind == vocab.UnknownDist {
+				return nil, fmt.Errorf("%w: parser %s: state %q advances by a field of %s inside a loop, where %s lies at no fixed distance; advance by a field of a header the state extracts itself", ErrNotImplemented, c.spec.Name, sib.Name, adv.Target, adv.Target)
+			}
 			vt := variableTailSkipFromHeaderLength(adv.Skip)
-			tail, err := emitVariableTrailCallback(totalHs, vt, breakLabel)
+			tail, err := emitVariableTrailCallback(pos.Behind, vt, breakLabel)
 			if err != nil {
 				return nil, err
 			}
@@ -1391,7 +1377,7 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 	}
 
 	addr := callbackSelectAddr("cb_case", rejectLabel)
-	addr.dist = c.distAtEntry(stateIdx)
+	addr.dist = distAtEntry(state)
 	for _, ex := range state.Extracts {
 		if ex.HeaderSize%8 != 0 {
 			return nil, fmt.Errorf("%w: parser machine self-loop extract on %q is %d bits (not byte-aligned)", ErrNotImplemented, ex.HeaderName, ex.HeaderSize)
@@ -1402,11 +1388,14 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 			asm.Add.Reg(asm.R0, asm.R3),
 			asm.Add.Imm(asm.R0, int32(hs)),
 			asm.JGT.Reg(asm.R0, asm.R5, rejectLabel),
-			asm.Add.Imm(asm.R3, int32(hs)),
 		)
+		insns = append(insns, c.emitRecordAux(ex, func(slot int16) asm.Instruction {
+			return asm.StoreMem(asm.R2, mainStackOffsetFromCb(slot), asm.R3, asm.DWord)
+		})...)
+		insns = append(insns, asm.Add.Imm(asm.R3, int32(hs)))
 		insns = append(insns, storeCallbackCursor(asm.R0)...)
 		c.extracted(&addr, state.Trans.Select, ex)
-		if vt, ok := variableTailFor(c.spec, ex.HeaderName); ok && !c.deferPrimaryTail(ex.HeaderName) {
+		if vt, ok := variableTailFor(c.spec, ex.HeaderName); ok && !c.spec.DefersPrimaryTail(ex.HeaderName) {
 			if err := c.bindWriteBackSlot(&vt); err != nil {
 				return nil, err
 			}
@@ -1433,7 +1422,7 @@ func (c *pmCtx) emitSelfLoopCallback(state *vocab.ParseState, stateIdx int, cbSy
 				return nil, err
 			}
 			insns = append(insns, tail...)
-			addr.dist.move(unknownDist)
+			addr.dist.Move(vocab.UnknownDist)
 		}
 		// Count the push once the whole entry (fixed part and tail) is in
 		// bounds, so a truncated last entry is not counted as present.
@@ -1486,7 +1475,7 @@ func (c *pmCtx) emitCallbackTransition(t vocab.TransitionOp, fromState int, brea
 		}
 		return nil, c.selfLoopTargetErr(fromState, t.Target)
 	case vocab.TransSelect:
-		if isCounterIsZeroSelect(t.Select) {
+		if t.Select.IsCounterIsZero() {
 			if err := c.validateSelfLoopSelectTargets(t.Select, fromState); err != nil {
 				return nil, err
 			}

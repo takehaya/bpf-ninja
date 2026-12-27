@@ -170,15 +170,16 @@ func (c *whereCtx) genBoolExists(w *ir.Condition, failLabel string) (asm.Instruc
 	if w == nil || w.BoolField == nil || w.BoolField.Aux == nil {
 		return nil, fmt.Errorf("codegen: bool exists atom lacks aux reference")
 	}
-	// A TLV option exists iff the walk recorded its offset (slot ≠ sentinel).
+	// An option or a recorded aux exists iff the walk recorded its offset
+	// (slot ≠ sentinel).
 	if slot, ok := c.dynamicOffsetSlotFor(w.BoolField); ok {
 		return asm.Instructions{
 			asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord),
 			asm.JEq.Imm(asm.R3, dynamicAuxSentinel, failLabel),
 		}, nil
 	}
-	if dynamicAuxLayoutOf(w.BoolField) != nil {
-		return nil, fmt.Errorf("codegen: option %s.%s has no offset slot for .exists", w.BoolField.Layer.Spec.Name, w.BoolField.Aux.OutParam)
+	if locatedBySlot(w.BoolField) {
+		return nil, fmt.Errorf("codegen: aux %s.%s has no offset slot for .exists", w.BoolField.Layer.Spec.Name, w.BoolField.Aux.OutParam)
 	}
 	anchor, err := c.layerAnchorFor(w.BoolField.Layer)
 	if err != nil {
@@ -1901,11 +1902,11 @@ func (c *whereCtx) genArithFieldLoad(f *ir.FieldRef) (asm.Instructions, error) {
 		return nil, err
 	}
 	insns, bytes, size, err := emitScalarFieldLoad(f, fieldLoadSite{
-		gate:       anchor,
-		load:       anchor,
-		entryAddr:  c.stackEntryAddress,
-		optionSlot: c.dynamicOffsetSlotFor,
-		fail:       c.absent(),
+		gate:      anchor,
+		load:      anchor,
+		entryAddr: c.stackEntryAddress,
+		auxSlot:   c.dynamicOffsetSlotFor,
+		fail:      c.absent(),
 	})
 	if err != nil {
 		return nil, err
@@ -2200,7 +2201,7 @@ func (c *whereCtx) genLiteralCompare(w *ir.Condition, failLabel string) (asm.Ins
 	if sliceNeedsScalarLoad(ref) {
 		return c.genLiteralScalarCompare(w, failLabel)
 	}
-	if dynamicAuxLayoutOf(ref) != nil {
+	if locatedBySlot(ref) {
 		return c.genOptionLiteralCompare(w, failLabel)
 	}
 	if needsEntryAddress(ref) {
@@ -2284,11 +2285,11 @@ func (c *whereCtx) genLiteralScalarCompare(w *ir.Condition, failLabel string) (a
 		return nil, err
 	}
 	insns, bytes, size, err := emitScalarFieldLoad(ref, fieldLoadSite{
-		gate:       anchor,
-		load:       anchor,
-		entryAddr:  c.stackEntryAddress,
-		optionSlot: c.dynamicOffsetSlotFor,
-		fail:       failLabel,
+		gate:      anchor,
+		load:      anchor,
+		entryAddr: c.stackEntryAddress,
+		auxSlot:   c.dynamicOffsetSlotFor,
+		fail:      failLabel,
 	})
 	if err != nil {
 		return nil, err
@@ -2333,7 +2334,11 @@ func unslicedLiteralFieldOffset(ref *ir.FieldRef) (int, int, error) {
 	if aux.FieldBitOff%8 != 0 || aux.FieldBitWidth%8 != 0 {
 		return 0, 0, fmt.Errorf("%w: aux field %s.%s.%s not byte-aligned", ErrNotImplemented, ref.Layer.Spec.Name, aux.OutParam, ref.Field.Name)
 	}
-	off := aux.OffsetInLayer + aux.FieldBitOff/8
+	base, err := auxBaseOffset(aux)
+	if err != nil {
+		return 0, 0, err
+	}
+	off := base + aux.FieldBitOff/8
 	if aux.Stack != nil {
 		if !aux.Stack.IsStatic {
 			return 0, 0, fmt.Errorf("%w: dynamic stack index requires runtime offset emit", ErrNotImplemented)
@@ -2523,7 +2528,7 @@ func (c *whereCtx) genDynamicCIDRv6(w *ir.Condition, ref *ir.FieldRef, fieldByte
 }
 
 // genOptionLiteralCompare emits a literal compare against a field of an
-// option the parser walk located (tcp.ts.tsval), or of a static entry
+// option or aux the parser walk located (tcp.ts.tsval), or of a static entry
 // in a stack bound to one (ipv4.options.RR.addrs[N]). The
 // auxLoadEmitter prelude loads the option's per-packet base from its
 // dynamic-aux slot, sentinel-checks (option absent → fail), and lands
@@ -2687,7 +2692,7 @@ func (c *whereCtx) genOwnerBoundCIDRv6(w *ir.Condition, prelude asm.Instructions
 // callback wrote the per-packet offset to). Callers fall through
 // to other where paths when the aux isn't dynamic-eligible.
 func (c *whereCtx) dynamicOffsetSlotFor(f *ir.FieldRef) (int16, bool) {
-	return c.queried.optionSlotFor(f)
+	return c.queried.auxSlotFor(f)
 }
 
 // stackEntryAddress is the where-side emitStackEntryAddress: a dynamic

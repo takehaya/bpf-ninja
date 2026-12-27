@@ -77,7 +77,7 @@ func TestPlanStackWriteBackSlot(t *testing.T) {
 	m2 := &ir.LayerInstance{LayerPos: 1, Spec: wb}
 	group := &ir.LayerInstance{LayerPos: 1, Spec: plain, Alternation: []*ir.LayerInstance{m1, m2}}
 	b := &ir.LayerInstance{LayerPos: 2, Spec: wb}
-	plan, err := planStack([]*ir.LayerInstance{a, group, b}, nil, nil, nil)
+	plan, err := planStack([]*ir.LayerInstance{a, group, b}, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2241,7 +2241,11 @@ func fieldRefByteOffset(ref *ir.FieldRef) (int, int, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	off := ref.Aux.OffsetInLayer + start
+	base, err := auxBaseOffset(ref.Aux)
+	if err != nil {
+		return 0, 0, err
+	}
+	off := base + start
 	if ref.Aux.Stack != nil {
 		// Entries whose offset is only known at run time (a dynamic index,
 		// or a static index behind variable-length entries) have no
@@ -2252,6 +2256,17 @@ func fieldRefByteOffset(ref *ir.FieldRef) (int, int, error) {
 		off += int(ref.Aux.Stack.Static) * ref.Aux.HeaderSize
 	}
 	return off, size, nil
+}
+
+// auxBaseOffset is the constant offset of an aux header (or of a stack's
+// first entry) from its layer's start. An aux the parser walk locates has
+// none: its readers go through its slot (locatedBySlot), and one that got
+// here anyway is a codegen bug, reported instead of read at a wrong place.
+func auxBaseOffset(aux *ir.AuxRef) (int, error) {
+	if aux.OffsetInLayer < 0 {
+		return 0, fmt.Errorf("codegen: aux %q has no constant offset; it must be read through its slot", aux.OutParam)
+	}
+	return aux.OffsetInLayer, nil
 }
 
 // auxFieldWindow is the load window of an aux field inside its entry:
@@ -2629,10 +2644,10 @@ func emitRuntimeAuxElementAddrOwner(target *ir.QuantTarget, offsetAfterOwner, fi
 type auxLoadAt func(chunkOff int, size asm.Size) asm.Instructions
 
 // resolveAuxSlot returns the dynamic-aux offset slot for an option the
-// parser walk locates (dynamicAuxLayoutOf: an option, or a stack bound
-// to one), or ok=false when the option is not in the demand set or the
+// parser walk locates (locatedBySlot: an option, a stack bound to one, or
+// a recorded aux), or ok=false when the option is not in the demand set or the
 // caller runs where no slot is final. Where-form callers pass
-// (whereCtx).dynamicOffsetSlotFor, bracket-form ones (predCtx).optionSlotFor.
+// (whereCtx).dynamicOffsetSlotFor, bracket-form ones (predCtx).auxSlotFor.
 type resolveAuxSlot func(*ir.FieldRef) (int16, bool)
 
 // auxLoadEmitter prepares a multi-byte literal load against an aux
@@ -2668,7 +2683,7 @@ func auxLoadEmitter(ref *ir.FieldRef, anchor layerAnchor, resolveSlot resolveAux
 		return nil, nil, err
 	}
 
-	if layout := dynamicAuxLayoutOf(ref); layout != nil {
+	if locatedBySlot(ref) {
 		if aux.OwnerOption != nil && (aux.Stack == nil || !aux.Stack.IsStatic) {
 			return nil, nil, fmt.Errorf("%w: owner-bound aux %q requires a static stack index", ErrNotImplemented, aux.OutParam)
 		}
@@ -2677,7 +2692,7 @@ func auxLoadEmitter(ref *ir.FieldRef, anchor layerAnchor, resolveSlot resolveAux
 		}
 		slot, ok := resolveSlot(ref)
 		if !ok {
-			return nil, nil, fmt.Errorf("codegen: option %q not in demand set for layer %q", layout.OutParam, ref.Layer.Spec.Name)
+			return nil, nil, fmt.Errorf("codegen: aux %q not in demand set for layer %q", aux.OutParam, ref.Layer.Spec.Name)
 		}
 		elemOff := 0
 		if aux.OwnerOption != nil {
@@ -2726,7 +2741,11 @@ func auxLoadEmitter(ref *ir.FieldRef, anchor layerAnchor, resolveSlot resolveAux
 		}, nil
 	}
 
-	totalOff := aux.OffsetInLayer + fieldByteOff
+	totalOff, err := auxBaseOffset(aux)
+	if err != nil {
+		return nil, nil, err
+	}
+	totalOff += fieldByteOff
 	if aux.Stack != nil && aux.Stack.IsStatic {
 		totalOff += int(aux.Stack.Static) * aux.HeaderSize
 	}
@@ -3154,8 +3173,18 @@ func emitStaticStackEntryAddress(ref *ir.FieldRef, base layerAnchor, failLabel s
 type fieldLoadSite struct {
 	gate, load layerAnchor
 	entryAddr  func(ref *ir.FieldRef, base layerAnchor, failLabel string) (asm.Instructions, error)
-	optionSlot func(*ir.FieldRef) (int16, bool)
+	auxSlot    func(*ir.FieldRef) (int16, bool)
 	fail       string
+}
+
+// slotOf is the slot of an aux the walk located (locatedBySlot).
+func (site fieldLoadSite) slotOf(ref *ir.FieldRef) (int16, error) {
+	if site.auxSlot != nil {
+		if slot, ok := site.auxSlot(ref); ok {
+			return slot, nil
+		}
+	}
+	return 0, fmt.Errorf("codegen: aux %s.%s not in the demand set", ref.Layer.Spec.Name, ref.Aux.OutParam)
 }
 
 // predicateLoadSite is the site of a bracket predicate: gating off R4 at
@@ -3168,19 +3197,19 @@ func predicateLoadSite(pc *predCtx) fieldLoadSite {
 		entryAddr: func(ref *ir.FieldRef, base layerAnchor, failLabel string) (asm.Instructions, error) {
 			return emitStackEntryAddress(ref, base, indexBound{}, failLabel, pc.labelsOrNil())
 		},
-		optionSlot: pc.optionSlotFor,
-		fail:       dslReject,
+		auxSlot: pc.auxSlotFor,
+		fail:    dslReject,
 	}
 }
 
 // scalarFieldWindow is the byte offset and width of the window a scalar
-// read of ref covers: from the option's recorded position for an option
-// the walk locates (dynamicAuxLayoutOf), from the entry start for a
+// read of ref covers: from the recorded position for an option or aux
+// the walk locates (locatedBySlot), from the entry start for a
 // runtime-offset stack entry, from the layer otherwise. A slice narrows
 // the window in every case.
 func scalarFieldWindow(ref *ir.FieldRef) (off, bytes int, err error) {
 	switch {
-	case dynamicAuxLayoutOf(ref) != nil:
+	case locatedBySlot(ref):
 		base, err := dynamicOffsetAuxEntryOff(ref)
 		if err != nil {
 			return 0, 0, err
@@ -3196,7 +3225,7 @@ func scalarFieldWindow(ref *ir.FieldRef) (off, bytes int, err error) {
 // emitScalarFieldLoad reads the window covering a field of at most 8
 // bytes, or a slice straddling 9 (below), into R3, little-endian and
 // unnormalised, and returns its width and the size of the load into R3.
-// An option the walk located is read off its recorded position
+// An option or aux the walk located is read off its recorded position
 // (emitDynamicAuxEnd: the sentinel means absent). A field at a
 // runtime offset (a dynamic index, or an entry past variable-length
 // ones) goes through site.entryAddr, which leaves R5 at the entry start
@@ -3235,14 +3264,10 @@ func emitScalarFieldLoad(ref *ir.FieldRef, site fieldLoadSite) (asm.Instructions
 	var insns asm.Instructions
 	base, baseOff := asm.R3, -bytes
 	switch {
-	case dynamicAuxLayoutOf(ref) != nil:
-		var slot int16
-		ok := false
-		if site.optionSlot != nil {
-			slot, ok = site.optionSlot(ref)
-		}
-		if !ok {
-			return nil, 0, 0, fmt.Errorf("codegen: option %s.%s not in the demand set", ref.Layer.Spec.Name, ref.Aux.OutParam)
+	case locatedBySlot(ref):
+		slot, err := site.slotOf(ref)
+		if err != nil {
+			return nil, 0, 0, err
 		}
 		insns = emitDynamicAuxEnd(slot, off, int32(bytes), site.fail)
 	case needsEntryAddress(ref):
@@ -3299,11 +3324,18 @@ func fieldLoadChunks(bytes int) (lead, tail asm.Size, err error) {
 // at off, straddles 9 bytes: the ninth byte into R2, then the first 8
 // into R3. The window lies inside the field, so an entry the walk
 // proved whole covers it. No option carries a field wider than 8 bytes,
-// and an option's read uses R2 as its pointer, so one stays refused.
+// so a slot aux here is a recorded one.
 func emitSplitSliceLoad(ref *ir.FieldRef, site fieldLoadSite, off int) (asm.Instructions, int, asm.Size, error) {
 	switch {
-	case dynamicAuxLayoutOf(ref) != nil:
-		return nil, 0, 0, fmt.Errorf("%w: bit-slice [%d:%d] of option field %s.%s straddles 9 bytes", ErrNotImplemented, ref.Slice.Lo, ref.Slice.Hi, ref.Layer.Spec.Name, ref.Field.Name)
+	case locatedBySlot(ref):
+		slot, err := site.slotOf(ref)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		return append(emitDynamicAuxEnd(slot, off, sliceSplitWindow, site.fail),
+			asm.LoadMem(asm.R2, asm.R3, -1, asm.Byte),
+			asm.LoadMem(asm.R3, asm.R3, -sliceSplitWindow, asm.DWord),
+		), 8, asm.DWord, nil
 	case needsEntryAddress(ref):
 		addr, err := site.entryAddr(ref, site.gate, site.fail)
 		if err != nil {

@@ -2,6 +2,7 @@ package vocab
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab/p4lite"
@@ -48,7 +49,9 @@ func (ctx *buildCtx) hasCounter(name string) bool {
 // does not support; the constraint list lives next to each check.
 // The input file.Parsers[0].States slice is left unmodified; the
 // resulting ParseStateMachine carries an EntryIdx field that points
-// at the "start" state.
+// at the "start" state. The header positions and AuxLayouts depend on the
+// header annotations; resolveHeaderPositions fills them in once the spec
+// is assembled.
 func buildParseStateMachine(file *p4lite.File, primary *p4lite.Header, source string) (*ParseStateMachine, error) {
 	switch n := len(file.Parsers); n {
 	case 0:
@@ -99,19 +102,6 @@ func buildParseStateMachine(file *p4lite.File, primary *p4lite.Header, source st
 		return nil, nil
 	}
 
-	if err := assignStateOffsets(states, entryIdx, source); err != nil {
-		return nil, err
-	}
-
-	auxLayouts, err := computeAuxLayouts(states, entryIdx, headerRefs, primary, source)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := resolveOwnedStacks(states, stackRefs, auxLayouts, source); err != nil {
-		return nil, err
-	}
-
 	return &ParseStateMachine{
 		States:     states,
 		StateIdx:   stateIdx,
@@ -119,7 +109,6 @@ func buildParseStateMachine(file *p4lite.File, primary *p4lite.Header, source st
 		HeaderRefs: headerRefs,
 		StackRefs:  stackRefs,
 		Counters:   counters,
-		AuxLayouts: auxLayouts,
 	}, nil
 }
 
@@ -149,38 +138,39 @@ func primaryOutParam(states []*ParseState, primary *p4lite.Header) string {
 	return ""
 }
 
-// computeAuxLayouts walks the state machine to derive each aux header's
-// byte offset within the layer and (when the aux is conditionally
-// extracted) the gating predicate that decides whether the aux is
-// present on a given packet's path. Stacks (out param tracked in
-// stackRefs, not headerRefs) are deliberately skipped — they are
-// addressed by aux header stack index access (PR-B), not single aux
+// computeAuxLayouts derives, for each aux header, where it lies in the
+// layer and what decides its presence (AuxLayout). Stacks (out param
+// tracked in stackRefs, not headerRefs) are deliberately skipped — they
+// are addressed by aux header stack index access (PR-B), not single aux
 // predicates.
 //
-// MVP scope for gating: the extracting state is either the entry
-// state (= unconditional, gating nil) or a direct one-hop successor
-// of the entry state via a tuple-select whose explicit case's values
-// are all concrete zero with a default targeting the extracting
-// state. That covers GTP's opt (E|S|PN gate). Other shapes return a
-// build error so they cannot silently land as "always-present" auxes.
-func computeAuxLayouts(states []*ParseState, entryIdx int, headerRefs map[string]*p4lite.Header, primary *p4lite.Header, source string) (map[string]*AuxLayout, error) {
-	if len(headerRefs) == 0 {
+// The offset is a constant only when every path extracts the aux there
+// (ExtractOp.Offset) and its presence is a condition on the primary
+// header (auxPresence). Everything else is Recorded: the parser walk
+// stores the position of the aux it extracted.
+func computeAuxLayouts(p *ProtocolSpec, primary *p4lite.Header) (map[string]*AuxLayout, error) {
+	m := p.ParseStateMachine
+	if len(m.HeaderRefs) == 0 {
 		return nil, nil
 	}
-	primaryOut := primaryOutParam(states, primary)
+	primaryOut := primaryOutParam(m.States, primary)
 	out := map[string]*AuxLayout{}
-	for outName, hdr := range headerRefs {
+	for outName, hdr := range m.HeaderRefs {
 		// The primary header's extracted `out` param is always one of
 		// headerRefs. It is not an aux from the predicate codegen
 		// perspective — primary fields are accessed via the 2-part path.
 		if outName == primaryOut || (primaryOut == "" && hdr == primary) {
 			continue
 		}
-		extractStateIdx, headerSizeBits, err := findUniqueAuxExtractor(states, outName, hdr, source)
-		if err != nil {
-			return nil, err
+		layout := &AuxLayout{
+			OutParam:   outName,
+			HeaderName: hdr.Name,
+			HeaderRef:  hdr,
+			HeaderSize: totalBits(hdr) / 8,
 		}
-		if extractStateIdx < 0 {
+		out[outName] = layout
+		extractors := auxExtractors(m.States, outName)
+		if len(extractors) == 0 {
 			// Aux declared but never extracted. Two cases:
 			//
 			//   (a) `parse_<outName>` is a sibling state whose body is
@@ -196,27 +186,14 @@ func computeAuxLayouts(states []*ParseState, entryIdx int, headerRefs map[string
 			//       Record as always-fail gating so user-written
 			//       predicates produce a clear error rather than a
 			//       silent miss.
-			if kind, ok := dispatchedAuxKind(states, outName); ok {
-				out[outName] = &AuxLayout{
-					OutParam:          outName,
-					HeaderName:        hdr.Name,
-					HeaderRef:         hdr,
-					HeaderSize:        headerSizeBits / 8,
-					IsDynamicEligible: true,
-					DynamicKindByte:   kind,
-				}
+			if kind, ok := dispatchedAuxKind(m.States, outName); ok {
+				layout.IsDynamicEligible, layout.DynamicKindByte = true, kind
 				continue
 			}
-			out[outName] = &AuxLayout{
-				OutParam:   outName,
-				HeaderName: hdr.Name,
-				HeaderRef:  hdr,
-				HeaderSize: headerSizeBits / 8,
-				Gating:     &AuxGating{Never: true},
-			}
+			layout.Gating = &AuxGating{Never: true}
 			continue
 		}
-		state := states[extractStateIdx]
+		layout.Extracted = true
 		// Auxes extracted inside a multi-state self-loop sibling
 		// (TLV walk) live at a per-packet dynamic offset. Mark the
 		// layout eligible for dynamic-slot recording and recover the
@@ -224,40 +201,46 @@ func computeAuxLayouts(states []*ParseState, entryIdx int, headerRefs map[string
 		// Codegen later allocates a stack slot only when a where /
 		// capture clause queries the aux (the demand walker in
 		// pkg/kunai/codegen drives slot allocation).
-		if IsMultiStateLoopSibling(states, extractStateIdx) {
-			kind, ok := dispatchKindForSibling(states, extractStateIdx)
+		if i := slices.IndexFunc(extractors, func(e int) bool { return IsMultiStateLoopSibling(m.States, e) }); i >= 0 {
+			state := m.States[extractors[i]]
+			if len(extractors) > 1 {
+				return nil, fmt.Errorf("%s:%s: aux %q extracted by multiple states (%q and %q), one of them inside an option walk; an option requires a unique extractor", p.Source, state.Pos, outName, m.States[extractors[0]].Name, m.States[extractors[1]].Name)
+			}
+			kind, ok := dispatchKindForSibling(m.States, extractors[0])
 			if !ok {
-				return nil, fmt.Errorf("%s:%s: aux %q is extracted by sibling state %q but no parser-block transition select case targets that sibling — TLV-walk vocab invariant violated", source, state.Pos, outName, state.Name)
+				return nil, fmt.Errorf("%s:%s: aux %q is extracted by sibling state %q but no parser-block transition select case targets that sibling — TLV-walk vocab invariant violated", p.Source, state.Pos, outName, state.Name)
 			}
-			out[outName] = &AuxLayout{
-				OutParam:          outName,
-				HeaderName:        hdr.Name,
-				HeaderRef:         hdr,
-				HeaderSize:        headerSizeBits / 8,
-				IsDynamicEligible: true,
-				DynamicKindByte:   kind,
-				Extracted:         true,
-			}
+			layout.IsDynamicEligible, layout.DynamicKindByte = true, kind
 			continue
 		}
-		if state.OffsetAtEntry < 0 {
-			return nil, fmt.Errorf("%s:%s: aux %q extracted at state %q whose static byte offset is undefined (stack-cycle path); single aux predicates require a unique offset", source, state.Pos, outName, state.Name)
+		offset, gating, ok := constantAuxPosition(p, outName, primary, extractors)
+		if !ok {
+			layout.Recorded, layout.OffsetInLayer = true, UnknownDist
+			continue
 		}
-		gating, err := computeAuxGating(states, entryIdx, extractStateIdx, primary, source)
-		if err != nil {
-			return nil, err
-		}
-		out[outName] = &AuxLayout{
-			OutParam:      outName,
-			HeaderName:    hdr.Name,
-			HeaderRef:     hdr,
-			OffsetInLayer: state.OffsetAtEntry,
-			HeaderSize:    headerSizeBits / 8,
-			Gating:        gating,
-			Extracted:     true,
-		}
+		layout.OffsetInLayer, layout.Gating = offset, gating
 	}
 	return out, nil
+}
+
+// constantAuxPosition returns the offset of the aux outName and its
+// gating when both are the same for every packet; ok is false when only
+// the parser walk knows them.
+func constantAuxPosition(p *ProtocolSpec, outName string, primary *p4lite.Header, extractors []int) (int, *AuxGating, bool) {
+	m := p.ParseStateMachine
+	if len(extractors) != 1 {
+		return 0, nil, false // the latest extract is read
+	}
+	if _, skips := p.SkipsRegionFault(); skips {
+		return 0, nil, false // a fault in the region leaves no aux (D-029)
+	}
+	extracts := m.States[extractors[0]].Extracts
+	ex := extracts[slices.IndexFunc(extracts, func(ex ExtractOp) bool { return ex.OutParam == outName })]
+	if ex.Offset == UnknownDist {
+		return 0, nil, false
+	}
+	gating, ok := auxPresence(p, extractors[0], primary)
+	return ex.Offset, gating, ok
 }
 
 // resolveOwnedStacks binds each `out H[N] x` parser-stack parameter
@@ -391,139 +374,118 @@ func dispatchedAuxKind(states []*ParseState, outName string) (uint64, bool) {
 	return dispatchKindForSibling(states, idx)
 }
 
-// findUniqueAuxExtractor scans all states for the (sole) state that
-// performs `pkt.extract(<outName>)` against a non-stack out parameter.
-// Returns (-1, headerSizeBits, nil) when the aux is declared but
-// never extracted; an error when extracted by more than one state.
-func findUniqueAuxExtractor(states []*ParseState, outName string, hdr *p4lite.Header, source string) (int, int, error) {
-	idx := -1
+// auxExtractors returns the states that perform `pkt.extract(<outName>)`
+// against a non-stack out parameter, one entry per extract.
+func auxExtractors(states []*ParseState, outName string) []int {
+	var out []int
 	for i, s := range states {
 		for _, ex := range s.Extracts {
-			if ex.IsStackPush {
-				continue
-			}
-			if ex.OutParam == outName {
-				if idx >= 0 {
-					return -1, 0, fmt.Errorf("%s:%s: aux %q extracted by multiple states (%q and %q); single aux predicates require a unique extractor", source, s.Pos, outName, states[idx].Name, s.Name)
-				}
-				idx = i
+			if !ex.IsStackPush && ex.OutParam == outName {
+				out = append(out, i)
 			}
 		}
 	}
-	return idx, totalBits(hdr), nil
+	return out
 }
 
-// computeAuxGating derives the AuxGating that decides whether the
-// extract state is reached on a given packet. Returns nil (no
-// gating) when the extract state is the entry state. MVP only
-// understands the GTP pattern: a one-hop tuple-select edge from
-// entry where every explicit case value is the zero literal and
-// the default targets the aux state. Anything else is an error so
-// silent "always-present" landings are impossible.
-func computeAuxGating(states []*ParseState, entryIdx, extractIdx int, primary *p4lite.Header, source string) (*AuxGating, error) {
-	if extractIdx == entryIdx {
-		return nil, nil
-	}
-	entry := states[entryIdx]
-	switch entry.Trans.Kind {
-	case TransDirect:
-		if entry.Trans.Target == extractIdx {
-			// Unconditional one-hop: no gating beyond the dispatch
-			// that already gated entry into this layer.
-			return nil, nil
-		}
-		return nil, fmt.Errorf("%s:%s: aux state %q is not reachable in one direct hop from entry; multi-hop gating not supported by MVP", source, entry.Pos, states[extractIdx].Name)
-	case TransSelect:
-		return gatingFromSelect(entry.Trans.Select, extractIdx, primary, source, entry.Pos)
-	}
-	return nil, fmt.Errorf("%s:%s: entry state transition kind %v cannot derive aux gating", source, entry.Pos, entry.Trans.Kind)
-}
-
-// gatingFromSelect handles the entry-state select shape. MVP
-// pattern: the extract state is the default target and exactly one
-// explicit case targets a non-extract state with all-zero values.
-// (Symmetric pattern: extract state is the only explicit case with
-// concrete values, default elsewhere.) Other shapes return an
-// error.
-func gatingFromSelect(sel *SelectOp, extractIdx int, primary *p4lite.Header, source string, pos p4lite.Position) (*AuxGating, error) {
-	var explicit []SelectCase
-	for _, c := range sel.Cases {
-		if c.Target == extractIdx {
-			explicit = append(explicit, c)
+// auxPresence derives the AuxGating that decides whether the state
+// extractIdx is reached on a given packet, nil when it always is. ok is
+// false when one byte of the primary header does not decide it: another
+// state than the entry leads there, or the entry's select has none of the
+// shapes gatingFromSelect understands.
+func auxPresence(p *ProtocolSpec, extractIdx int, primary *p4lite.Header) (gating *AuxGating, ok bool) {
+	m := p.ParseStateMachine
+	for i, s := range m.States {
+		if i != m.EntryIdx && slices.Contains(s.Trans.EmittedTargets(), extractIdx) {
+			return nil, false
 		}
 	}
-	defaultTargetsExtract := sel.Default == extractIdx
+	entry := m.States[m.EntryIdx]
+	reentered := slices.Contains(entry.Trans.EmittedTargets(), m.EntryIdx)
 	switch {
-	case defaultTargetsExtract && len(explicit) == 0:
-		// Extract is the default branch. Gating: NOT (any explicit
-		// case matches). MVP requires exactly one explicit case
-		// whose values are all concrete zero, so the negation is
-		// "the OR of the keys' bit-fields is non-zero".
-		if len(sel.Cases) != 1 {
-			return nil, fmt.Errorf("%s:%s: aux gating via default: MVP supports exactly one explicit case (got %d)", source, pos, len(sel.Cases))
+	case reentered:
+		return nil, false
+	case extractIdx == m.EntryIdx:
+		return nil, true
+	case entry.Trans.Kind == TransDirect:
+		return nil, entry.Trans.Target == extractIdx
+	case entry.Trans.Kind != TransSelect:
+		return nil, false
+	}
+	// The gating reads the byte of the packet at the layer's start; the
+	// select must read the same one.
+	dist := p.runState(entry, false)
+	for _, k := range entry.Trans.Select.Keys {
+		if pos := dist[k.Field.OutParam]; k.Kind != SelectKeyField || !pos.First || pos.Patched {
+			return nil, false
 		}
-		c := sel.Cases[0]
-		if len(c.Values) != len(sel.Keys) {
-			return nil, fmt.Errorf("%s:%s: aux gating: case value count %d != key count %d", source, pos, len(c.Values), len(sel.Keys))
+	}
+	return gatingFromSelect(entry.Trans.Select, extractIdx, primary)
+}
+
+// gatingFromSelect handles the entry-state select shapes one compare on
+// one byte covers:
+//
+//   - the extract state is the default target and the one explicit case
+//     has all-zero values (GTP's opt, gated on E|S|PN): the gating is "the
+//     OR of the keys' bit-fields is non-zero";
+//   - the extract state is the target of one explicit case with a single
+//     concrete value that no earlier case takes.
+func gatingFromSelect(sel *SelectOp, extractIdx int, primary *p4lite.Header) (*AuxGating, bool) {
+	cases, hasDefault := sel.EmittedCases()
+	at := -1
+	for i, c := range cases {
+		if c.Target != extractIdx {
+			continue
 		}
-		for _, v := range c.Values {
+		if at >= 0 {
+			return nil, false
+		}
+		at = i
+	}
+	if hasDefault && sel.Default == extractIdx {
+		if at >= 0 || len(cases) != 1 {
+			return nil, false
+		}
+		for _, v := range cases[0].Values {
 			if v.IsWildcard || v.Value != 0 {
-				return nil, fmt.Errorf("%s:%s: aux gating via default requires explicit case all-zero, got %+v", source, pos, c.Values)
+				return nil, false
 			}
 		}
-		return mergeBitFieldsToMask(sel.Keys, primary, GatingNe, 0, source, pos)
-	case !defaultTargetsExtract && len(explicit) == 1:
-		// Symmetric: extract is the unique explicit case. Gating
-		// values must all be concrete (no wildcard).
-		c := explicit[0]
-		if len(c.Values) != len(sel.Keys) {
-			return nil, fmt.Errorf("%s:%s: aux gating: case value count %d != key count %d", source, pos, len(c.Values), len(sel.Keys))
-		}
-		// MVP: single key with concrete value, single byte field.
-		if len(sel.Keys) != 1 {
-			return nil, fmt.Errorf("%s:%s: aux gating via explicit case: MVP supports a single key (got %d)", source, pos, len(sel.Keys))
-		}
-		if c.Values[0].IsWildcard {
-			return nil, fmt.Errorf("%s:%s: aux gating via explicit case requires concrete value", source, pos)
-		}
-		return mergeBitFieldsToMask(sel.Keys, primary, GatingEq, c.Values[0].Value, source, pos)
+		return mergeBitFieldsToMask(sel.Keys, primary, GatingNe, 0)
 	}
-	return nil, fmt.Errorf("%s:%s: aux gating shape unsupported (default→extract:%v, explicit cases:%d)", source, pos, defaultTargetsExtract, len(explicit))
+	if at < 0 || len(sel.Keys) != 1 || cases[at].Values[0].IsWildcard {
+		return nil, false
+	}
+	value := cases[at].Values[0].Value
+	for _, c := range cases[:at] {
+		if c.Values[0].Value == value {
+			return nil, false
+		}
+	}
+	return mergeBitFieldsToMask(sel.Keys, primary, GatingEq, value)
 }
 
 // mergeBitFieldsToMask folds a tuple of single-byte primary-header
 // keys into one (byteOffset, mask) pair so codegen can emit a single
-// byte read followed by an AND + compare. All keys must live in the
-// primary header within the same byte, with no straddle. Lookahead
-// keys are rejected — the aux-gating model needs an extracted field
-// the gating predicate can name, and a lookahead peeks unconsumed
-// bytes that don't bind to an aux's presence.
-func mergeBitFieldsToMask(keys []SelectKey, primary *p4lite.Header, op GatingOp, value uint64, source string, pos p4lite.Position) (*AuxGating, error) {
-	if len(keys) == 0 {
-		return nil, fmt.Errorf("%s:%s: aux gating: no select keys", source, pos)
-	}
+// byte read followed by an AND + compare. ok is false when the keys do
+// not all live in one byte of the primary header, or overlap.
+func mergeBitFieldsToMask(keys []SelectKey, primary *p4lite.Header, op GatingOp, value uint64) (*AuxGating, bool) {
 	byteOff := -1
 	var mask uint64
-	for i, sk := range keys {
-		if sk.Kind != SelectKeyField {
-			return nil, fmt.Errorf("%s:%s: aux gating key %d is a `pkt.lookahead<...>()` peek; aux gating requires a field reference", source, pos, i)
-		}
+	for _, sk := range keys {
 		k := sk.Field
-		if k.HeaderName != primary.Name {
-			return nil, fmt.Errorf("%s:%s: aux gating key %d (%s.%s) is not in the primary header %q", source, pos, i, k.HeaderName, k.FieldName, primary.Name)
-		}
-		if k.IsStackLast {
-			return nil, fmt.Errorf("%s:%s: aux gating key %d uses stack.last; MVP does not support that", source, pos, i)
+		if sk.Kind != SelectKeyField || k.HeaderName != primary.Name || k.IsStackLast {
+			return nil, false
 		}
 		bitInByte := k.BitOffset % 8
 		if bitInByte+k.BitWidth > 8 {
-			return nil, fmt.Errorf("%s:%s: aux gating key %s straddles a byte boundary (bit-off %d, width %d)", source, pos, k.FieldName, k.BitOffset, k.BitWidth)
+			return nil, false
 		}
-		keyByte := k.BitOffset / 8
 		if byteOff < 0 {
-			byteOff = keyByte
-		} else if byteOff != keyByte {
-			return nil, fmt.Errorf("%s:%s: aux gating keys span multiple bytes (%d vs %d); MVP requires a single byte", source, pos, byteOff, keyByte)
+			byteOff = k.BitOffset / 8
+		} else if byteOff != k.BitOffset/8 {
+			return nil, false
 		}
 		// Within the byte, the field's most-significant bit sits at
 		// bitInByte (counting from the byte's MSB). Network/P4 byte
@@ -534,92 +496,11 @@ func mergeBitFieldsToMask(keys []SelectKey, primary *p4lite.Header, op GatingOp,
 			value <<= 8 - bitInByte - k.BitWidth
 		}
 		if keyMask&mask != 0 {
-			return nil, fmt.Errorf("%s:%s: aux gating keys overlap (mask collision %#x)", source, pos, keyMask&mask)
+			return nil, false
 		}
 		mask |= keyMask
 	}
-	if mask == 0 || mask > 0xFF {
-		return nil, fmt.Errorf("%s:%s: aux gating mask %#x out of single-byte range", source, pos, mask)
-	}
-	return &AuxGating{ByteOff: byteOff, Mask: mask, Op: op, Value: value}, nil
-}
-
-// assignStateOffsets populates ParseState.OffsetAtEntry for every
-// reachable state by DFS from the entry state. Edges that would push
-// a stack header (gtp ext, ipv6 ext, srv6 segments) leave the
-// destination's per-iteration offset undefined — those states keep
-// OffsetAtEntry == -1 so predicate codegen routes through the
-// loop-aware path instead of treating offsets as static. Conflicts
-// (a state reached via two paths with different cumulative byte
-// distances) are surfaced as build errors so silent miscomputes
-// cannot ride into codegen.
-func assignStateOffsets(states []*ParseState, entryIdx int, source string) error {
-	for _, s := range states {
-		s.OffsetAtEntry = -1
-	}
-	type frame struct{ idx, off int }
-	stack := []frame{{entryIdx, 0}}
-	for len(stack) > 0 {
-		fr := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if fr.idx < 0 || fr.idx >= len(states) {
-			continue
-		}
-		s := states[fr.idx]
-		if s.OffsetAtEntry >= 0 {
-			if s.OffsetAtEntry != fr.off {
-				return fmt.Errorf("%s:%s: state %q is reachable at two distinct byte offsets (%d vs %d); aux predicate static offsets undefined", source, s.Pos, s.Name, s.OffsetAtEntry, fr.off)
-			}
-			continue
-		}
-		s.OffsetAtEntry = fr.off
-		// Cumulative byte advance after this state's extracts. Stack
-		// pushes (gtp_ext_h.next, ipv6_ext_h.next, ...) advance the
-		// physical R4, but successors that are themselves the same
-		// state (= self-loop) are deliberately skipped from offset
-		// propagation: each iteration starts at the prior iteration's
-		// post-extract position, which is dynamic — the static
-		// offset model cannot capture it. Same edge taken by direct
-		// transitions keeps the linear accumulation valid.
-		nextOff, hasStackPush := postExtractOffset(s, fr.off)
-		for _, succ := range stateSuccessors(s) {
-			if hasStackPush && succ == fr.idx {
-				// Self-loop on a stack-pushing state: don't propagate
-				// the post-extract offset back to itself, the next
-				// iteration's entry offset is dynamic.
-				continue
-			}
-			if succ >= 0 && succ < len(states) && IsMultiStateLoopEntry(states, succ) &&
-				IsMultiStateLoopSibling(states, fr.idx) && LoopSiblingTarget(s) == succ {
-				// Multi-state self-loop entry (TLV walk parse_options
-				// shape): a direct edge from a sibling back to the
-				// entry is the per-iteration loop-back, which the
-				// bpf_loop callback handles dynamically. The first
-				// edge into the entry comes from outside the cycle
-				// (e.g. start → parse_options) and still propagates
-				// normally.
-				continue
-			}
-			stack = append(stack, frame{succ, nextOff})
-		}
-	}
-	return nil
-}
-
-// postExtractOffset returns the byte distance from layer entry to R4
-// after running a state's Extracts. The bool reports whether any of
-// the extracts is a stack push (= variable / loop-driven advance from
-// the perspective of static offset tracking).
-func postExtractOffset(s *ParseState, entryOff int) (int, bool) {
-	off := entryOff
-	hasStackPush := false
-	for _, ex := range s.Extracts {
-		off += ex.HeaderSize / 8
-		if ex.IsStackPush {
-			hasStackPush = true
-		}
-	}
-	return off, hasStackPush
+	return &AuxGating{ByteOff: byteOff, Mask: mask, Op: op, Value: value}, mask != 0
 }
 
 // resolveParserParams binds each `out <type> <var>` (or `out <type>[N]
@@ -1421,9 +1302,9 @@ func LoopSiblingTarget(s *ParseState) int {
 //     field-select validation with a reject default. Sibling bodies inline
 //     into the callback.
 //
-// Loader and codegen both branch on this shape — the loader to skip
-// cycle-internal edges in assignStateOffsets and to relax the gating
-// model for sibling auxes, the codegen to absorb sibling bodies into
+// Loader and codegen both branch on this shape — the loader to keep the
+// loop's back edges out of the state offsets (resolveHeaderPositions) and
+// to mark sibling auxes as options, the codegen to absorb sibling bodies into
 // the loop callback.
 func IsMultiStateLoopEntry(states []*ParseState, idx int) bool {
 	if idx < 0 || idx >= len(states) {

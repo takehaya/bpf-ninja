@@ -120,7 +120,8 @@ func counterHeaderDistance(op vocab.CounterOp, extracts []vocab.ExtractOp, prima
 
 // emitCounterOp lowers one CounterOp under a given register/ABI env.
 // fixedHs is the byte distance from the just-extracted header start
-// to the current cursor (primary header for set, named aux for decrement). failLabel is the destination on bounds-check failure
+// to the current cursor (primary header for set, named aux for decrement);
+// a set takes vocab.UnknownDist and reads off the layer-entry slot. failLabel is the destination on bounds-check failure
 // (dslReject inline, breakLabel inside a callback).
 func (c *pmCtx) emitCounterOp(op vocab.CounterOp, fixedHs int, env counterEnv, failLabel string) (asm.Instructions, error) {
 	slot, err := c.counterSlot(op.Counter)
@@ -195,9 +196,14 @@ func emitCounterSetValue(fixedHs int, vt *vocab.HeaderLength, env counterEnv, fa
 	if shift < 0 {
 		return nil, fmt.Errorf("%w: counter set scale %d is not a power of two", ErrNotImplemented, vt.Scale)
 	}
-	loadByteOff := int32(-fixedHs + vt.LenByteOff)
 	var insns asm.Instructions
-	insns = append(insns, foldOffsetIntoScalar(env.scratchB, env.offset, loadByteOff, failLabel)...)
+	if fixedHs == vocab.UnknownDist {
+		insns = append(insns, asm.LoadMem(env.scratchB, env.stackBase, env.resolveSlot(bpfLoopCtxLayerEntrySlot), asm.DWord))
+		insns = append(insns, foldOffsetIntoScalar(env.scratchB, env.scratchB, int32(vt.LenByteOff), failLabel)...)
+	} else {
+		loadByteOff := int32(-fixedHs + vt.LenByteOff)
+		insns = append(insns, foldOffsetIntoScalar(env.scratchB, env.offset, loadByteOff, failLabel)...)
+	}
 	insns = append(insns, boundedScalarLoad(env.scratchA, env.scratchStart, env.scratchB, env.scratchEnd, asm.Byte, failLabel)...)
 	if vt.LenMask != 0 {
 		insns = append(insns, asm.And.Imm(env.scratchA, int32(vt.LenMask)))

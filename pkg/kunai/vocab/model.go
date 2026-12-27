@@ -1085,17 +1085,22 @@ type AuxLayout struct {
 	OutParam      string         // parser out parameter name (e.g. "opt")
 	HeaderName    string         // referenced header type name (e.g. "gtp_opt_h")
 	HeaderRef     *p4lite.Header // pointer into File.Headers (do not mutate)
-	OffsetInLayer int            // bytes from layer-entry slot to aux start
+	OffsetInLayer int            // bytes from layer-entry slot to aux start; UnknownDist when Recorded
 	HeaderSize    int            // bytes; byte-aligned (mirrors ExtractOp.HeaderSize/8)
 	// Gating describes the runtime condition that decides whether the
 	// aux is present on this packet. nil means "extracted
-	// unconditionally on every accepted path". The MVP only models
-	// gating reachable from a single tuple-select at the entry state
-	// where each key is a single-bit (or otherwise narrow) field of
-	// the primary header — that covers GTP's E/S/PN tuple. Other
-	// shapes are surfaced as build errors so they cannot silently
-	// land as "always-present" auxes.
+	// unconditionally on every accepted path" (unless Recorded). It only
+	// models what one compare on one byte of the primary header decides
+	// at the entry state's select — that covers GTP's E/S/PN tuple.
 	Gating *AuxGating
+	// Recorded is true when only the parser walk knows where the aux
+	// lies or whether it was extracted: it is behind a variable-length
+	// skip, on several paths, or gated by more than Gating models. Codegen
+	// records the position in a per-LayerInstance stack slot at the
+	// extract (allocated only when the program reads the aux); a slot
+	// still at its initial value means the aux is absent. OffsetInLayer
+	// and Gating are not set.
+	Recorded bool
 	// IsDynamicEligible is true for auxes extracted by a TLV-walk
 	// sibling state (parse_mss / parse_ws / ... in tcp.p4): the
 	// option's start position varies per packet, so the static
@@ -1186,20 +1191,22 @@ type HeaderStack struct {
 //
 // OffsetAtEntry is the byte distance from the layer's primary header
 // start (= layer-entry slot) to where R4 points when control arrives
-// at this state. Computed by walking the state graph from "start"
-// (where OffsetAtEntry == 0) and accumulating extract sizes along
-// each direct/select edge. -1 means "not on a non-cyclic path from
-// start" or "the state participates in a stack-push cycle whose
-// per-iteration offset is not a single value" — predicate codegen
-// must route those through the bpf_loop machinery, not static reads.
+// at this state, or UnknownDist when it is no compile-time constant: a
+// variable-length skip lies in between, or the paths into the state
+// differ. Inside a loop it is the distance of the first iteration.
+//
+// HeadersAtEntry holds where the headers extracted on the way here lie
+// behind R4, over every iteration of a loop; nil for a state no path
+// reaches. Both are computed by resolveHeaderPositions.
 type ParseState struct {
-	Name          string
-	Extracts      []ExtractOp
-	Advances      []AdvanceOp
-	Counters      []CounterOp
-	Trans         TransitionOp
-	OffsetAtEntry int
-	Pos           p4lite.Position
+	Name           string
+	Extracts       []ExtractOp
+	Advances       []AdvanceOp
+	Counters       []CounterOp
+	Trans          TransitionOp
+	OffsetAtEntry  int
+	HeadersAtEntry HeaderDist
+	Pos            p4lite.Position
 }
 
 // ExtractOp is one `obj.extract(<var>)` or `obj.extract(<stack>.next)`
@@ -1212,6 +1219,7 @@ type ExtractOp struct {
 	IsStackPush bool           // true when target is `<stack>.next`
 	OutParam    string         // parser out-param name (== StackName when IsStackPush)
 	StackName   string         // when IsStackPush, the stack parameter name
+	Offset      int            // bytes from the layer's start, UnknownDist when no constant (see ParseState.OffsetAtEntry)
 	Pos         p4lite.Position
 }
 

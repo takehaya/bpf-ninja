@@ -872,10 +872,11 @@ func (r *resolver) resolveAuxStackField(layer *ir.LayerInstance, stackName strin
 // shapes are recognised:
 //
 //   - The stack is pushed inside a single parser-machine state. We
-//     use that state's OffsetAtEntry — already populated by the
-//     vocab pass — as the stack's base position. Used by gtp.exts
-//     and ipv6.exts whose parser blocks describe the per-iteration
-//     extract.
+//     use the push's Offset — already populated by the vocab pass —
+//     as the stack's base position. Used by gtp.exts and ipv6.exts
+//     whose parser blocks describe the per-iteration extract. A push
+//     behind a variable-length skip, or one that leaves other bytes
+//     between two entries, has no base the readers can index from.
 //   - The stack is declared but never pushed by the parser block;
 //     codegen handles the post-primary advance via a variable-trail
 //     skip (= knownVariableTails entry) and the stack starts
@@ -892,13 +893,19 @@ func stackBaseOffsetInLayer(spec *vocab.ProtocolSpec, stackName string, fp *ast.
 		return 0, errorf(fp.Pos, "protocol %q has no parser machine to locate stack %q", spec.Name, stackName)
 	}
 	offset := -1
-	for _, st := range psm.States {
+	for i, st := range psm.States {
 		for _, ex := range st.Extracts {
 			if ex.IsStackPush && ex.StackName == stackName {
-				if offset >= 0 && offset != st.OffsetAtEntry {
-					return 0, errorf(fp.Pos, "stack %q is pushed by states at distinct byte offsets (%d vs %d); ambiguous base", stackName, offset, st.OffsetAtEntry)
+				if ex.Offset == vocab.UnknownDist {
+					return 0, errorf(fp.Pos, "stack %q of protocol %q starts at no fixed offset (state %q pushes it behind a variable-length skip, or on paths of different length); reading its entries is not supported", stackName, spec.Name, st.Name)
 				}
-				offset = st.OffsetAtEntry
+				if psm.PushesWithGaps(i) {
+					return 0, errorf(fp.Pos, "the entries of stack %q of protocol %q do not follow each other (the loop of state %q consumes other bytes between them); reading its entries is not supported", stackName, spec.Name, st.Name)
+				}
+				if offset >= 0 && offset != ex.Offset {
+					return 0, errorf(fp.Pos, "stack %q is pushed by states at distinct byte offsets (%d vs %d); ambiguous base", stackName, offset, ex.Offset)
+				}
+				offset = ex.Offset
 			}
 		}
 	}

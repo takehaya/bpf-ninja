@@ -48,15 +48,16 @@ func genPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, error) {
 	// declared count field (srv6.segments: last_entry + 1) reads that byte
 	// of the primary header, which sits at layer entry (R4) both before and
 	// after the walk; the where clause's emitCountGuard reads the same byte.
-	// An option extracted by a TLV walk (tcp.ts, ipv4.options.RR) has no
-	// constant offset: the walk records where it found it in a dynamic-aux
-	// slot (the demand walker registers bracket references too), and
-	// splitPredicates runs the predicate after the walk, where pc carries
-	// the slot. Anywhere else the option cannot be read; an absent option
-	// makes the predicate false (D-027).
-	if dynamicAuxLayoutOf(pred.Field) != nil {
-		if _, ok := pc.optionSlotFor(pred.Field); !ok {
-			return nil, fmt.Errorf("%w: bracket predicate on %s.%s, an option located by the parser's walk, here runs where the walk has not recorded it; move it to a where clause", ErrNotImplemented, pred.Field.Layer.Spec.Name, pred.Field.Aux.OutParam)
+	// An option extracted by a TLV walk (tcp.ts, ipv4.options.RR), or an
+	// aux whose position varies (vocab.AuxLayout.Recorded), has no constant
+	// offset: the walk records where it found it in a slot (the demand
+	// walker registers bracket references too), and splitPredicates runs
+	// the predicate after the walk, where pc carries the slot. Anywhere
+	// else it cannot be read; an absent one makes the predicate false
+	// (D-027).
+	if locatedBySlot(pred.Field) {
+		if _, ok := pc.auxSlotFor(pred.Field); !ok {
+			return nil, fmt.Errorf("%w: bracket predicate on %s.%s, a header located by the parser's walk, here runs where the walk has not recorded it; move it to a where clause", ErrNotImplemented, pred.Field.Layer.Spec.Name, pred.Field.Aux.OutParam)
 		}
 	}
 	var guard asm.Instructions
@@ -90,7 +91,7 @@ func genPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, error) {
 		if src == nil || src.Owner == nil {
 			return nil, fmt.Errorf("codegen: stack %s.%s inside an option has no count source", pred.Field.Layer.Spec.Name, pred.Field.Aux.OutParam)
 		}
-		slot, _ := pc.optionSlotFor(pred.Field)
+		slot, _ := pc.auxSlotFor(pred.Field)
 		guard = emitOwnerCountGuard(slot, src, int(pred.Field.Aux.Stack.Static), dslReject)
 	}
 
@@ -324,11 +325,11 @@ type predCtx struct {
 	// run after the parser walk (splitPredicates), since the count is final
 	// only then; nil means such an index cannot be guarded.
 	stackCount func(*ir.FieldRef) (int16, bool)
-	// optionSlot resolves the slot where the parser walk recorded an
-	// option's position (dynamicAuxLayoutOf). Set only where the
-	// predicates run after the walk; nil means an option field cannot be
+	// auxSlot resolves the slot where the parser walk recorded an
+	// option's or aux's position (locatedBySlot). Set only where the
+	// predicates run after the walk; nil means such a field cannot be
 	// read.
-	optionSlot func(*ir.FieldRef) (int16, bool)
+	auxSlot func(*ir.FieldRef) (int16, bool)
 	// validSlot resolves a layer's option-validity slot, for
 	// `[options.valid]`. Set with stackCount, after the walk.
 	validSlot func(*ir.LayerInstance) (int16, bool)
@@ -367,13 +368,13 @@ func (pc *predCtx) fieldAnchor() layerAnchor {
 	return r4Anchor()
 }
 
-// optionSlotFor is the slot holding where the walk found ref's option,
+// auxSlotFor is the slot holding where the walk found ref's aux,
 // when pc runs after the walk.
-func (pc *predCtx) optionSlotFor(ref *ir.FieldRef) (int16, bool) {
-	if pc == nil || pc.optionSlot == nil {
+func (pc *predCtx) auxSlotFor(ref *ir.FieldRef) (int16, bool) {
+	if pc == nil || pc.auxSlot == nil {
 		return 0, false
 	}
-	return pc.optionSlot(ref)
+	return pc.auxSlot(ref)
 }
 
 // dispatchDone reports whether `l`'s parent dispatch already ran as its
@@ -425,7 +426,11 @@ func auxStaticByteOffset(aux *ir.AuxRef) (int, error) {
 	if aux.FieldBitOff%8 != 0 {
 		return 0, fmt.Errorf("%w: aux field %s (%s) starts at bit %d (not byte-aligned)", ErrNotImplemented, aux.OutParam, aux.HeaderName, aux.FieldBitOff)
 	}
-	off := aux.OffsetInLayer + aux.FieldBitOff/8
+	base, err := auxBaseOffset(aux)
+	if err != nil {
+		return 0, err
+	}
+	off := base + aux.FieldBitOff/8
 	if aux.Stack != nil {
 		if !aux.Stack.IsStatic {
 			return 0, fmt.Errorf("%w: dynamic aux stack index needs a runtime offset (use a constant index)", ErrNotImplemented)
@@ -459,7 +464,7 @@ func emitInSetPredicate(pred *ir.Predicate, pc *predCtx) (asm.Instructions, erro
 	}
 	switch {
 	case k.is128:
-		return k.emitRaw128(), nil
+		return k.emitRaw128()
 	case k.window != 0:
 		return k.emitWindowed()
 	default:
@@ -556,10 +561,14 @@ func inSetFieldWindow(ref *ir.FieldRef) (fieldOff, bytes int, is128 bool, err er
 	// (emitScalarFieldLoad leaves R5 = entry start), the same read the
 	// `==` and `in [...]` predicates use. The push-count guard genPredicate
 	// prepends makes the entry present, and splitPredicates has placed
-	// the predicate after the walk. An option the walk located is read off
-	// its recorded position, after the walk too. No variable-length stack
+	// the predicate after the walk. An option or aux the walk located is
+	// read off its recorded position, after the walk too, a 16-byte aux
+	// field as raw bytes like a constant one. No variable-length stack
 	// and no option carries a 16-byte field.
-	if needsEntryAddress(ref) || dynamicAuxLayoutOf(ref) != nil {
+	if recordedAuxLayoutOf(ref) != nil && ref.Aux.FieldBitWidth == 128 && ref.EffectiveBits() == 128 {
+		return 0, 16, true, nil
+	}
+	if needsEntryAddress(ref) || locatedBySlot(ref) {
 		_, bytes, err = scalarFieldWindow(ref)
 		return 0, bytes, false, err
 	}
@@ -636,7 +645,25 @@ func (k *inSetKey) record(storeSize int) {
 }
 
 // emitRaw128 stores a 16-byte field as two DWords of raw wire bytes.
-func (k *inSetKey) emitRaw128() asm.Instructions {
+func (k *inSetKey) emitRaw128() (asm.Instructions, error) {
+	if ref := k.pred.Field; locatedBySlot(ref) {
+		slot, err := predicateLoadSite(k.pc).slotOf(ref)
+		if err != nil {
+			return nil, err
+		}
+		off, err := dynamicOffsetAuxByteOff(ref)
+		if err != nil {
+			return nil, err
+		}
+		insns := append(emitDynamicAuxEnd(slot, off, 16, dslReject),
+			asm.LoadMem(asm.R2, asm.R3, -16, asm.DWord),
+			asm.StoreMem(asm.R10, k.slotOff, asm.R2, asm.DWord),
+			asm.LoadMem(asm.R2, asm.R3, -8, asm.DWord),
+			asm.StoreMem(asm.R10, k.slotOff+8, asm.R2, asm.DWord),
+		)
+		k.record(16)
+		return insns, nil
+	}
 	var insns asm.Instructions
 	// 16-byte (IPv6 address / SID): store the raw network-order bytes. A
 	// walked entry never consults field128RawOffset, so a 16-byte field in
@@ -662,7 +689,7 @@ func (k *inSetKey) emitRaw128() asm.Instructions {
 	insns = append(insns, emitBoundedLoad(asm.R3, int16(k.fieldOff+8), asm.DWord, dslReject)...)
 	insns = append(insns, asm.StoreMem(asm.R10, k.slotOff+8, asm.R3, asm.DWord))
 	k.record(16)
-	return insns
+	return insns, nil
 }
 
 // emitWindowed stores a 3-, 5-, 6- or 7-byte primary field through its
@@ -815,16 +842,16 @@ func emitOrderedWireCmpTo(loadAt auxLoadAt, chunks []wireChunk, op ast.CmpOp, co
 }
 
 // bracketAuxLoad is auxLoadEmitter for a bracket predicate: gating (an
-// aux the walk extracts in place) or the option slot (an option the walk
+// aux at a constant offset) or the slot (an option or aux the walk
 // located, readable only after the walk) ahead of the addressing
 // prelude, R4 at layer entry, dslReject when absent.
 func bracketAuxLoad(ref *ir.FieldRef, pc *predCtx) (asm.Instructions, auxLoadAt, error) {
-	prelude, loadAt, err := auxLoadEmitter(ref, r4Anchor(), pc.optionSlotFor, dslReject, pc.labelsOrNil())
+	prelude, loadAt, err := auxLoadEmitter(ref, r4Anchor(), pc.auxSlotFor, dslReject, pc.labelsOrNil())
 	if err != nil {
 		return nil, nil, err
 	}
 	var insns asm.Instructions
-	if dynamicAuxLayoutOf(ref) == nil {
+	if !locatedBySlot(ref) {
 		insns = append(insns, emitAuxGating(ref.Aux.Gating, r4Anchor(), dslReject)...)
 	}
 	return append(insns, prelude...), loadAt, nil
