@@ -170,6 +170,9 @@ static __noinline int updated_in_loop(struct xdp_md *ctx, int a, int value) {
         value = (value ^ (a + i)) * 31;
     return ctx->ingress_ifindex + value;
 }
+static __noinline int after_cpu(struct xdp_md *ctx, __u32 a, int value) {
+    return bpf_get_smp_processor_id() == a + ctx->ingress_ifindex + 1000 ? 0 : value == 1;
+}
 __noinline int wide_integer(struct xdp_md *ctx, unsigned __int128 p, int next, int value) {
     return ctx->ingress_ifindex + (int)p + (int)(p >> 64) + next;
 }
@@ -201,7 +204,7 @@ int arg_target(struct xdp_md *ctx) {
             wide_integer(ctx, ((unsigned __int128)p.a << 64) | p.b, g + 3, g) + to_reader(ctx, g + 1, g);
     asm volatile("r3 = 1" ::: "r3");
     vector v = {g + 1, g + 2};
-    r += after_vector(ctx, v, g) + to_ignorer(ctx, g + 1, g) + to_adder(ctx, g + 1, g) + updated_in_loop(ctx, g + 1, g);
+    r += after_vector(ctx, v, g) + to_ignorer(ctx, g + 1, g) + to_adder(ctx, g + 1, g) + updated_in_loop(ctx, g + 1, g) + after_cpu(ctx, g + 1, g);
     asm volatile("r3 = 1" ::: "r3");
     r += same_condition(ctx, g + 1, g);
     return (r + to_helper(ctx, g)) & 1;
@@ -226,6 +229,7 @@ func TestBpfArgEchoPositions(t *testing.T) {
 		{"after_vector", `"p" is a vector`},
 		{"same_condition", "certain read of incoming R3"},
 		{"updated_in_loop", ""},
+		{"after_cpu", ""},
 	} {
 		for _, exit := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/exit=%v", tc.fn, exit), func(t *testing.T) {

@@ -228,8 +228,9 @@ func exact(ins *asm.Instruction) bool {
 	op := ins.OpCode
 	switch cls := op.Class(); {
 	case cls.IsALU():
-		// An offset left after decoding selects an unknown variant.
-		return op.ALUOp()&0xf0 <= asm.Swap && ins.Offset == 0
+		// An offset left after decoding selects an unknown variant, except -1:
+		// the verifier's move that adds the CPU's per-CPU offset.
+		return op.ALUOp()&0xf0 <= asm.Swap && (ins.Offset == 0 || ins.Offset == -1 && op == asm.Mov.Op(asm.RegSource))
 	case cls == asm.LdClass:
 		return op == asm.LoadImmOp(asm.DWord)
 	case cls == asm.LdXClass:

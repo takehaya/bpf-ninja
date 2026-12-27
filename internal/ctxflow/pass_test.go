@@ -119,6 +119,7 @@ func TestCertainArgReads(t *testing.T) {
 		{"fixed-arity helper", asm.FnXdpLoadBytes.Call(), regs(asm.R1, asm.R2, asm.R3, asm.R4)},
 		{"helper with fewer arguments", asm.FnRedirect.Call(), regs(asm.R1, asm.R2)},
 		{"static callee", loadedCall(2, 1), regs(asm.R3)},
+		{"move that adds the per-CPU offset", asm.Instruction{OpCode: asm.Mov.Op(asm.RegSource), Dst: asm.R3, Src: asm.R2, Offset: -1}, regs(asm.R2)},
 
 		{"unknown ALU operation", raw(alu|0xe0, 0, 0), 0},
 		{"unknown variant of a move", raw(asm.Mov.Op(asm.RegSource), 64, 0), 0},
