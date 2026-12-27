@@ -19,6 +19,19 @@ import (
 
 const testTableFD, testAuxFD = 21, 22
 
+func TestStatPacketFieldHint(t *testing.T) {
+	key := statPacketValue(t, 0, "ipv4.src").Expr
+	for _, expr := range []string{"", "where true", "eth"} {
+		_, err := compileFilterWithMode(expr, true, false, false, pktLenTracingR8, ebpf.XDP, nil, key)
+		if err == nil || !strings.Contains(err.Error(), "'eth/ipv4'") {
+			t.Errorf("filter %q: want a usable IPv4 filter for the missing layer, got %v", expr, err)
+		}
+	}
+	if _, err := compileFilterWithMode("eth/ipv4", true, false, false, pktLenTracingR8, ebpf.XDP, nil, key); err != nil {
+		t.Fatalf("suggested filter: %v", err)
+	}
+}
+
 // statPlan is the plan of a counting run with one stage, without its maps.
 func statPlan(t *testing.T, progType ebpf.ProgramType, stage Stage, columns ...string) *attachPlan {
 	t.Helper()
