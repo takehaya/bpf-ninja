@@ -161,7 +161,7 @@ func TestStatPrologueExitsMatchHook(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", h.Kind, err)
 				}
-				if _, found := redirectPrologueExits(prologue); found != (probeRead || h.PrologueCanExit) {
+				if _, found := redirectStatExits(prologue, noPacketLabel); found != (probeRead || h.PrologueCanExit) {
 					t.Errorf("%s fexit=%v static=%v: prologue exits found: %v, expected %v", h.Kind, isFexit, probeRead, found, !found)
 				}
 			}

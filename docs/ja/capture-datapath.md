@@ -58,8 +58,8 @@ gated capture はステージ 1 と 2 を fentry と fexit の 2 本のプログ
 
 この節は CLI の引数から BPF プログラムと map ができるまでの呼び出し順を示します。
 
-tracing の capture は `observerRun.capture` から始まります。
-この関数は `captureStages` で `--mode` ごとの `program.Stage` を作り、`captureLoadProbe` が選んだ loader を呼びます。
+tracing の capture は、通常は `observerRun.capture` から、[`--stat`](cli/stat.md) と `-w PATH` を併用するときは `observerRun.stat` から始まります。
+どちらも `captureStages` で `--mode` ごとの `program.Stage` を作り、`captureLoadProbe` が選んだ loader を呼びます。
 loader は `program.LoadMultiPointRecord` か `program.LoadMultiPointRecordFollow` です。
 後者は follow が有効な capture で選ばれ、follower 用の snapshot key を予約します。
 `--mode xdp` では、`runXDPNative` が `program.LoadXDPNative` を呼びます。
@@ -70,7 +70,7 @@ loader は `program.LoadMultiPointRecord` か `program.LoadMultiPointRecordFollo
 2 つの loader は `loadMultiPointRecord` を呼び、この関数が次の順で処理します。
 
 1. `checkCaptureShape` が target、stage、フィルタ、record layout の組み合わせを検査します。stage が 2 つあれば gated capture とし、`gatedStages` が入口、出口の順に並べます。
-2. `sharedTargetHook` が全 target に共通の `*hook.Hook` を求めます。
+2. `sharedTargetHook` が全 target に共通の `*hook.Hook` を求めます。パケットの buffer を識別できない hook では `checkIdentHook` が `--record-ident` を拒否します。
 3. `compileStages` が stage ごとに 1 回フィルタをコンパイルします。結果は全 target で共有します。
 4. `createShardedRingbuf` が ring を作り、`initExportStats` が計数の map を作ります。
 5. `createGatedHold`、`createScratch`、`createRecordSnapshot`、`createSetGate` が、必要な補助 map だけを作ります。
@@ -80,13 +80,15 @@ loader は `program.LoadMultiPointRecord` か `program.LoadMultiPointRecordFollo
 
 | 条件 | builder |
 |---|---|
+| `--stat` | `buildStatInsns` |
 | gated capture の入口 | `buildGatedEntryInsns` |
 | gated capture の出口 | `buildGatedExitInsns` |
 | record layout を持つ capture | `buildRecordingInsns` |
 | それ以外 | `buildTracingInsnsForHook` |
 
 `buildTracingInsnsForHook` は record layout を nil にして `buildRecordingInsns` を呼びます。
-そのため、単一 stage の命令列はすべて `buildRecordingInsns` が作ります。
+`--stat -w PATH` では、[`buildStatInsns`](../../internal/program/stat.go) が作る命令列が全表を更新したあと、`emitStatCapture` の命令列が `ninja_capture_on` を調べ、`captureWithRecord` で record を書きます。
+`-w` がなければ `observerRun.stat` は `LoadStat` を使い、observer は集計を終えると終了します。
 フィルタと map は全 target で共有し、命令列だけを target ごとに作ります。
 target ごとに変わるのは、引数の offset、static 関数の context の読み方、fexit の戻り値の位置です。
 
@@ -442,6 +444,7 @@ ident block は 64 bit の 2 語で、パケットの buffer を識別するカ�
 | `skb`、`head`（`sk_buff` の hook） | `sk_buff` のアドレス | `skb->head`。読めなければ 0 |
 
 - `emitIdentStash` は、フィルタのあと、予約の前に、2 語を `identSlots` へ読み出します。`emitIdentCopy` がそれを record に書きます。gated capture の入口では hold に書きます。
+- `--stat -w PATH` では、パケットから得た値もスタックの同じ 2 か所（-96 と -88）を使うことがあります。全表が値を読み終え、記録が有効だと確認してから、observer が識別子を読み出します。
 - writer は各 EPB の `opt_comment` に、`data_hard_start=0x...` または `skb=0x... head=0x...` として書きます。
 - `IdentNames` が nil の hook は、この flag を拒否します。flow-dissector、sock-ops、sk-msg などです。
 - flag を付けなければ、この命令はどのプログラムにも入らず、record にも block は付きません。
@@ -875,7 +878,7 @@ BPF プログラムは `emitExportCounter` か `emitCounterInc` で 1 を足し�
 | `Submitted` | `statSubmitted` | `bpf_ringbuf_submit` のあとの `rb_submitted` です。gated capture の `EmitBoth` では、入口の record のあとにも数えます。 |
 | `ReserveFail` | `statReserveFail` | `bpf_ringbuf_reserve` が NULL を返したときの `rb_fail` です。 |
 | `LookupMiss` | `statLookupMiss` | outer map の lookup が NULL を返したときの `rb_lookup_fail` です。 |
-| `CopyFail` | `statCopyFail` | discard のあとの `rb_copy_count` です。gated capture で入口のコピーが失敗していた場合も、ここに数えます。 |
+| `CopyFail` | `statCopyFail` | discard のあとの `rb_copy_count` です。gated capture での入口のコピー失敗や、`--stat -w PATH` での予約前の識別子の読み出し失敗もここに数えます。 |
 | `HoldOverwrite`、`HoldUnpaired`、`HoldOverflow`、`HoldResync` | `statHoldOverwrite` ほか | [入口と出口の両方で判定する](#入口と出口の両方で判定する) の表の場面です。 |
 
 `Probe.ExportStats` は key ごとに全 CPU の値を足します。

@@ -125,7 +125,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
    --help, -h                                       show help
    --version, -V                                    print the version
 ```
@@ -280,7 +280,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
@@ -386,7 +386,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
@@ -469,7 +469,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
@@ -552,7 +552,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
@@ -632,7 +632,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
@@ -712,7 +712,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
@@ -792,7 +792,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
@@ -881,7 +881,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
@@ -975,7 +975,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
@@ -1063,7 +1063,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
@@ -1160,7 +1160,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |
@@ -1244,7 +1244,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
    --top int                                        show the N keys with the most calls per group in text tables (0 shows all). Summarize remaining keys before other (default: 20 for reads, all for stat del and stat add --replace)
    --pid int                                        select the inject-run process by PID when several are running (default: 0)
    --json                                           print results as JSON Lines
@@ -1331,7 +1331,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
    --top int                                        show the N keys with the most calls per group in text tables (0 shows all). Summarize remaining keys before other (default: 20 for reads, all for stat del and stat add --replace)
    --pid int                                        select the inject-run process by PID when several are running (default: 0)
    --json                                           print results as JSON Lines
@@ -1412,7 +1412,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
    --top int                                        show the N keys with the most calls per group in text tables (0 shows all). Summarize remaining keys before other (default: 20 for reads, all for stat del and stat add --replace)
    --pid int                                        select the inject-run process by PID when several are running (default: 0)
    --json                                           print results as JSON Lines
@@ -1495,7 +1495,7 @@ GLOBAL OPTIONS:
    --latency-sample-output string                   with --latency-sample-period, also write every latency sample to this file, one integer (ns) per line; the summary (p50/p90/p99/p99.9/p99.99/max) is printed to stderr either way
    --record string                                  at an injected hook, write decision state as each packet's pcapng comment: filter (the arguments and members --arg-filter and --set keys read), entry (site, status, key and value bytes where the hook has them; only site and info at a generic or dispatch hook) or none. The default records only at hooks inject-run generated (which carry its bpf-ninja:hook BTF tag); an explicit value records at every --func target (default: "filter")
    --record-max int                                 with --record entry, record at most N bytes each of the key and the value (0..4096) (default: 256)
-   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump
+   --record-ident                                   add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump
 ```
 
 | Flag / aliases | 型 | 既定値の表示 | 必須 | 複数値 | 環境変数 |

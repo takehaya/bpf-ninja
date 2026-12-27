@@ -171,10 +171,6 @@ func (r *observerRun) capture() error {
 		return errors.Join(hook.UnsupportedTypeError(hookType), probe.Quiesce(), probe.Close())
 	}
 	cfg := r.outputConfig(h, multiPoint, layouts, probe)
-	cfg.SessionComment = r.sessionComment(h, probe.AttachedTargetIndices, layouts != nil)
-	if program.RecordIdent {
-		cfg.IdentNames = h.IdentNames()
-	}
 	var following *followManager
 	if followEnabled {
 		probe.CounterLinks = follow.Options{}.CounterLinks
@@ -246,6 +242,10 @@ func (r *observerRun) outputConfig(h *hook.Hook, multiPoint bool, layouts []*rec
 				logVerbose(cmd, "record %s at %s (id=%d)", l.Mode, targets[i].FuncName, targets[i].ProgID)
 			}
 		}
+	}
+	cfg.SessionComment = r.sessionComment(h, probe.AttachedTargetIndices, layouts != nil)
+	if program.RecordIdent {
+		cfg.IdentNames = h.IdentNames()
 	}
 	return cfg
 }

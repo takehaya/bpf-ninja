@@ -99,8 +99,10 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	if cmd.IsSet("write") && statWritesStdout(cmd.String("write")) {
 		return nil, fmt.Errorf("--stat uses stdout for counts or --json; write pcap to a separate file instead of %q", cmd.String("write"))
 	}
-	if cmd.IsSet("record") && !cmd.IsSet("write") {
-		return nil, fmt.Errorf("--record with --stat requires -w PATH")
+	for _, name := range []string{"record", "record-ident"} {
+		if cmd.IsSet(name) && !cmd.IsSet("write") {
+			return nil, fmt.Errorf("--%s with --stat requires -w PATH", name)
+		}
 	}
 	for _, name := range statRefusedFlags {
 		if cmd.IsSet(name) {

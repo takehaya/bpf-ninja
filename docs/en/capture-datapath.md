@@ -58,8 +58,8 @@ The following table maps each mechanism to its code and to the section of this p
 
 This section shows the order of calls that turns the CLI arguments into BPF programs and maps.
 
-A tracing capture starts in `observerRun.capture`.
-This function builds one `program.Stage` per `--mode` with `captureStages` and calls the loader that `captureLoadProbe` selects.
+A tracing capture starts in `observerRun.capture` or, with [`--stat`](cli/stat.md) and `-w PATH`, in `observerRun.stat`.
+Each builds one `program.Stage` per `--mode` with `captureStages` and calls the loader that `captureLoadProbe` selects.
 The loader is `program.LoadMultiPointRecord` or `program.LoadMultiPointRecordFollow`.
 The second is selected for captures that follow reloaded programs and reserves a snapshot key for followers.
 With `--mode xdp`, `runXDPNative` calls `program.LoadXDPNative`.
@@ -70,7 +70,7 @@ Every path passes the resulting `*program.Probe` to `runCaptureLoop`.
 Both loaders call `loadMultiPointRecord`, which works in this order:
 
 1. `checkCaptureShape` checks the combination of targets, stages, filters and record layouts. With two stages the capture is a gated capture, and `gatedStages` orders them entry first, exit second.
-2. `sharedTargetHook` finds the `*hook.Hook` that all targets share.
+2. `sharedTargetHook` finds the `*hook.Hook` that all targets share. `checkIdentHook` rejects `--record-ident` if that hook cannot identify a packet buffer.
 3. `compileStages` compiles the filter once per stage. All targets share the result.
 4. `createShardedRingbuf` creates the rings, and `initExportStats` creates the counter map.
 5. `createGatedHold`, `createScratch`, `createRecordSnapshot` and `createSetGate` create only the helper maps that are needed.
@@ -80,13 +80,15 @@ Both loaders call `loadMultiPointRecord`, which works in this order:
 
 | Condition | Builder |
 |---|---|
+| `--stat` | `buildStatInsns` |
 | Entry of a gated capture | `buildGatedEntryInsns` |
 | Exit of a gated capture | `buildGatedExitInsns` |
 | Capture with a record layout | `buildRecordingInsns` |
 | Anything else | `buildTracingInsnsForHook` |
 
 `buildTracingInsnsForHook` calls `buildRecordingInsns` with a nil record layout.
-Every single-stage instruction sequence therefore comes from `buildRecordingInsns`.
+With `--stat -w PATH`, [`buildStatInsns`](../../internal/program/stat.go) updates all tables before `emitStatCapture` checks `ninja_capture_on` and writes the record through `captureWithRecord`.
+Without `-w`, `observerRun.stat` uses `LoadStat` and the observer stops after counting.
 All targets share the filter and the maps; only the instructions are built per target.
 The per-target differences are the argument offsets, the way the context of a static function is read, and the position of the fexit return value.
 
@@ -443,6 +445,7 @@ With `--record-ident`, every record has an ident block of two 64-bit words, the 
 | `skb`, `head` (the hooks of an `sk_buff`) | The address of the `sk_buff` | `skb->head`, or 0 if it could not be read |
 
 - `emitIdentStash` reads the words into `identSlots` after the filter and before the reserve, and `emitIdentCopy` writes them into the record. At the entry of a gated capture they go into the hold.
+- With `--stat -w PATH`, packet values can occupy the same two stack slots at offsets -96 and -88. The observer reads the identity only after all tables have consumed those values and the capture switch is on.
 - The writer puts them in the `opt_comment` of each EPB, as `data_hard_start=0x...` or `skb=0x... head=0x...`.
 - A hook for which `IdentNames` is nil, which includes flow-dissector, sock-ops and sk-msg, refuses the flag.
 - Without the flag, no program contains these instructions and no record has the block.
@@ -871,7 +874,7 @@ The additions are atomic, so nested runs on the same CPU do not lose counts.
 | `Submitted` | `statSubmitted` | `rb_submitted`, after `bpf_ringbuf_submit`. With `EmitBoth` in a gated capture, it is also counted after the entry record. |
 | `ReserveFail` | `statReserveFail` | `rb_fail`, when `bpf_ringbuf_reserve` returns NULL. |
 | `LookupMiss` | `statLookupMiss` | `rb_lookup_fail`, when the outer map lookup returns NULL. |
-| `CopyFail` | `statCopyFail` | `rb_copy_count`, after the discard. A failed entry copy in a gated capture is counted here too. |
+| `CopyFail` | `statCopyFail` | `rb_copy_count`, after the discard. This also counts a failed gated entry copy or, with `--stat -w PATH`, a failed identity read before reservation. |
 | `HoldOverwrite`, `HoldUnpaired`, `HoldOverflow`, `HoldResync` | `statHoldOverwrite` and the others | The cases in the table of [Decide at both entry and exit](#decide-at-both-entry-and-exit). |
 
 `Probe.ExportStats` adds up the values of all CPUs for each key.

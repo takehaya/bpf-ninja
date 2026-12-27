@@ -290,7 +290,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:  "record-ident",
-			Usage: "add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses; not with --mode xdp or --raw-dump",
+			Usage: "add the kernel addresses that identify the packet's buffer to each packet's pcapng comment, to match it with the records of another tool: data_hard_start at XDP, skb and head (skb->head) at the hooks that get an sk_buff. The file then holds raw kernel addresses. With --stat, requires -w PATH. Unavailable with --mode xdp or --raw-dump",
 		},
 	}
 }

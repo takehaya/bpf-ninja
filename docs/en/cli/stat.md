@@ -94,6 +94,9 @@ Check both the capture and count statuses.
   Keep stdout separate from `PATH`, the per-CPU files `PATH.cpuN` and the temporary merge file `PATH.merging`.
 - At generated hooks, `-w` defaults to `--record filter` to save argument values used in filtering as packet comments.
   Use `--record none` to omit them.
+- The [pcapng section comment](output.md) lists the clock used for timestamps and the targets attached at startup.
+  Add `--record-ident` to include raw kernel addresses for the packet buffer in each packet comment, even with `--record none`.
+  Keep these files private. Both `--record` and `--record-ident` require `-w PATH` with `--stat`.
 - If writing counts fails, bpf-ninja stops, drains the capture and merges the files if the capture succeeded.
   A broken pipe can prevent the final JSON status from reaching the reader.
 - The capture uses the tag of the last set lookup. That tag and all `by @NAME` keys together can use up to two distinct sets.

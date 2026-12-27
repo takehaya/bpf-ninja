@@ -555,7 +555,7 @@ func (plan *attachPlan) buildStatInsns(h *hook.Hook, c compiledStage, site targe
 		if err != nil {
 			return nil, err
 		}
-		insns, noPacket = redirectPrologueExits(prologue)
+		insns, noPacket = redirectStatExits(prologue, noPacketLabel)
 	}
 	if isFexit {
 		insns = append(insns, loadSavedReturn(returnOffset)...)
@@ -572,7 +572,13 @@ func (plan *attachPlan) buildStatInsns(h *hook.Hook, c compiledStage, site targe
 	}
 	insns = append(insns, add...)
 	if st.captureOn != nil {
-		insns = append(insns, plan.emitStatCapture(c, site, isFexit)...)
+		ident, err := emitIdentStash(h)
+		if err != nil {
+			return nil, err
+		}
+		// A failed identity read loses a counted packet before reservation.
+		ident, _ = redirectStatExits(ident, "rb_copy_count")
+		insns = append(insns, plan.emitStatCapture(c, site, isFexit, ident)...)
 	}
 	if noPacket || st.copiesPacket {
 		count := emitCounterInc(st.auxFD, uint32(slot), "exit")
@@ -590,13 +596,15 @@ func (plan *attachPlan) buildStatInsns(h *hook.Hook, c compiledStage, site targe
 
 // Count before checking the switch or reserving ring space. Every enabled
 // call reaches exactly one of the ordinary capture accounting terminals.
-func (plan *attachPlan) emitStatCapture(c compiledStage, site targetSite, isFexit bool) asm.Instructions {
+func (plan *attachPlan) emitStatCapture(c compiledStage, site targetSite, isFexit bool, ident asm.Instructions) asm.Instructions {
 	ins := asm.Instructions{
 		asm.StoreImm(asm.R10, -16, 0, asm.Word),
 		asm.LoadMapPtr(asm.R1, plan.stat.captureOn.FD()),
 		asm.Mov.Reg(asm.R2, asm.R10), asm.Add.Imm(asm.R2, -16), asm.FnMapLookupElem.Call(),
 		asm.JEq.Imm(asm.R0, 0, "rb_lookup_fail"), asm.LoadMem(asm.R1, asm.R0, 0, asm.Word), asm.JNE.Imm(asm.R1, 1, "exit"),
 	}
+	// The tables have consumed the packet values that overlap identSlots.
+	ins = append(ins, ident...)
 	var id uint8
 	if plan.recording {
 		id = uint8(site.slot + 1)
@@ -606,13 +614,12 @@ func (plan *attachPlan) emitStatCapture(c compiledStage, site targetSite, isFexi
 	return append(ins, emitExportTerminals(plan.statsFD)...)
 }
 
-// redirectPrologueExits returns a packet prologue whose jumps to "exit", the
-// calls without a packet, go to noPacketLabel, and whether it has any.
-func redirectPrologueExits(prologue asm.Instructions) (asm.Instructions, bool) {
-	out, found := slices.Clone(prologue), false
+// redirectStatExits sends early exits to the counter for this stage.
+func redirectStatExits(insns asm.Instructions, label string) (asm.Instructions, bool) {
+	out, found := slices.Clone(insns), false
 	for i := range out {
 		if out[i].Reference() == "exit" {
-			out[i], found = out[i].WithReference(noPacketLabel), true
+			out[i], found = out[i].WithReference(label), true
 		}
 	}
 	return out, found

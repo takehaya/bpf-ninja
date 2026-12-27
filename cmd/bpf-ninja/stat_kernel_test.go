@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -418,10 +420,15 @@ func TestBpfStatTablesCLI(t *testing.T) {
 func TestBpfStatCaptureCLI(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
 	t.Run("default", func(t *testing.T) { checkStatCapture(t, 3) })
+	t.Run("ident", func(t *testing.T) { checkStatCapture(t, 3, "--record-ident") })
 	t.Run("none", func(t *testing.T) { checkStatCapture(t, 0, "--record", "none") })
+	t.Run("exit-ident", func(t *testing.T) {
+		checkStatCapture(t, 0, "--mode", "exit", "--record", "none", "--record-ident", "--legacy-timestamp")
+	})
 }
 
 func checkStatCapture(t *testing.T, wantPorts int, flags ...string) {
+	restoreRunGlobals(t)
 	if err := rlimit.RemoveMemlock(); err != nil {
 		t.Fatal(err)
 	}
@@ -449,6 +456,25 @@ func checkStatCapture(t *testing.T, wantPorts int, flags ...string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	site := ""
+	if wantPorts != 0 {
+		site = "site_id=1 "
+	}
+	target := fmt.Sprintf("\nprogram %sid=%d hook=xdp name=follow_target func=rec_pols", site, id)
+	clock := "clock=monotonic wall_offset_ns="
+	if slices.Contains(flags, "--legacy-timestamp") {
+		clock = "clock=reader"
+	}
+	if !strings.Contains(string(data), "bpf-ninja capture\n"+clock) || !strings.Contains(string(data), target) {
+		t.Errorf("%v: missing clock or target %q in session comment", flags, target)
+	}
+	wantIdent := 0
+	if slices.Contains(flags, "--record-ident") {
+		wantIdent = 3
+	}
+	if got := len(regexp.MustCompile(`data_hard_start=0x[89a-f][0-9a-f]{15}`).FindAll(data, -1)); got != wantIdent {
+		t.Errorf("%v: found %d packet identities, want %d", flags, got, wantIdent)
 	}
 	if got := strings.Count(string(data), "value->port="); got != wantPorts {
 		t.Errorf("%v: found %d recorded port values", flags, got)

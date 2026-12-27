@@ -288,6 +288,8 @@ func TestStatGlobalFlags(t *testing.T) {
 		{"--func rec inject-run -- true", `"inject-run" inject-run --func ...`},
 		{"--arg-filter site==1 inject-run --func rec --stat calls -- true", `"inject-run" inject-run --arg-filter ...`},
 		{"--mode exit stat", "--mode is unavailable with bpf-ninja stat"},
+		{"--record-ident stat del rec", "--record-ident is unavailable with bpf-ninja stat del"},
+		{"--record-ident inject-run --func rec --stat calls -- true", "--record-ident is unavailable with bpf-ninja inject-run"},
 		{"--mode exit stat del rec", "--mode is unavailable with bpf-ninja stat del"},
 		{"--func rec stat reattach", "--func is unavailable with bpf-ninja stat reattach"},
 		{"--top 3 stat reattach", "--top is unavailable with bpf-ninja stat reattach"},

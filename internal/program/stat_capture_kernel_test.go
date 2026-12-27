@@ -84,6 +84,14 @@ func TestBpfStatCaptureFullRing(t *testing.T) {
 
 func TestBpfStatCaptureToggle(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
+	t.Run("plain", checkStatCaptureToggle)
+	t.Run("ident", func(t *testing.T) {
+		recordIdent(t)
+		checkStatCaptureToggle(t)
+	})
+}
+
+func checkStatCaptureToggle(t *testing.T) {
 	prog := loadDummyXDP(t)
 	target := attach.Target{Program: prog, FuncName: xdpFuncName, Type: ebpf.XDP}
 	a, b := statSet(t, "a", "port:u16"), statSet(t, "b", "port:u16")
@@ -117,7 +125,15 @@ func TestBpfStatCaptureToggle(t *testing.T) {
 	if err := p.Quiesce(); err != nil {
 		t.Fatal(err)
 	}
-	tags := drainMarkerTags(t, p, 2)
+	// The fourth and fifth packet values use the same slots as the ident.
+	got := readCapture(t, p)
+	tags := map[byte]uint32{}
+	for _, pkt := range got[1] {
+		if len(pkt.Data) != 64 || (pkt.Ident[0]>>63 == 1) != RecordIdent || pkt.Ident[1] != 0 {
+			t.Fatalf("exit capture: %d bytes, ident %#x", len(pkt.Data), pkt.Ident)
+		}
+		tags[pkt.Data[0]] = pkt.Tag
+	}
 	if len(tags) != 2 || tags[1] != 22 || tags[3] != 22 {
 		t.Fatalf("captured tags %v", tags)
 	}
@@ -148,6 +164,14 @@ func TestBpfStatCaptureToggle(t *testing.T) {
 	ins, err := plan.observerInsns(0, plan.targetSite(0, 0, filter.TargetFilters{}, nil), plan.hook, 8, false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if RecordIdent {
+		// A static context read can fail after the tables have been updated.
+		static := staticProbeReadHook(plan.hook, xdpFuncName, true)
+		insns, err := plan.observerInsns(0, plan.targetSite(0, 0, filter.TargetFilters{}, nil), static, 8, true)
+		if err != nil || references(insns, "rb_copy_count") != 1 {
+			t.Fatalf("static ident read failure must count as a copy failure: %v", err)
+		}
 	}
 	obs, err := ebpf.NewProgramWithOptions(&ebpf.ProgramSpec{Type: ebpf.Tracing, AttachType: ebpf.AttachTraceFExit, AttachTo: xdpFuncName, AttachTarget: prog, Instructions: ins, License: "GPL"}, ebpf.ProgramOptions{LogLevel: ebpf.LogLevelStats, LogSizeStart: 1 << 20})
 	if err != nil {

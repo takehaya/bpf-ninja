@@ -251,7 +251,9 @@ func TestObserverOutputConfig(t *testing.T) {
 			if err != nil || stderr != "" {
 				t.Fatalf("err=%v stderr=%q", err, stderr)
 			}
-			if want := tc.want(); !reflect.DeepEqual(got, want) {
+			want := tc.want()
+			want.SessionComment = output.SessionComment(captureClock(), nil)
+			if !reflect.DeepEqual(got, want) {
 				t.Errorf("config = %+v\nwant     %+v", got, want)
 			}
 		})
