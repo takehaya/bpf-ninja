@@ -88,7 +88,7 @@ func TestArgReads(t *testing.T) {
 }
 
 // A register CertainArgReads returns is evidence that the callers pass it, so
-// an instruction it does not know exactly must not count and must end the path.
+// an unknown instruction must not supply evidence or let it through.
 func TestCertainArgReads(t *testing.T) {
 	callee := func(linkage btf.FuncLinkage, ins asm.Instruction) asm.Instruction {
 		return btf.WithFuncMetadata(ins, &btf.Func{Name: "callee", Linkage: linkage, Type: &btf.FuncProto{Params: make([]btf.FuncParam, 3)}})
@@ -149,8 +149,7 @@ func TestCertainArgReads(t *testing.T) {
 	}
 
 	// A global callee counts by its body: Clang leaves R3 unset at a call to one
-	// that ignores it. A read counts only if no path writes the register first,
-	// whatever the branches depend on and whatever a path does after the read.
+	// that ignores it. Even a loop back edge can bring a write to the read.
 	ignore, write := asm.Mov.Imm(asm.R0, 0), asm.Mov.Reg(asm.R3, asm.R1)
 	skip := func(op asm.JumpOp, off int16) asm.Instruction {
 		return asm.Instruction{OpCode: jump.SetJumpOp(op), Dst: asm.R2, Offset: off}
@@ -165,10 +164,12 @@ func TestCertainArgReads(t *testing.T) {
 		{"callee writes on one path", asm.Instructions{loadedCall(1, 1), asm.Return(), callee(btf.StaticFunc, skip(asm.JEq, 1)), write, read, asm.Return()}, regs(asm.R1, asm.R2)},
 		{"set and used under one condition", asm.Instructions{skip(asm.JEq, 1), write, ignore, skip(asm.JEq, 1), read, asm.Return()}, regs(asm.R1, asm.R2)},
 		{"read under a condition", asm.Instructions{skip(asm.JEq, 1), read, write, asm.Return()}, regs(asm.R1, asm.R2, asm.R3)},
-		{"updated in a loop", asm.Instructions{asm.Add.Reg(asm.R3, asm.R2), skip(asm.JNE, -2), asm.Return()}, regs(asm.R2, asm.R3)},
-		{"set in one turn of a loop and used in the next", asm.Instructions{skip(asm.JEq, 1), read, write, asm.Add.Imm(asm.R2, 1), skip(asm.JNE, -5), asm.Return()}, regs(asm.R1, asm.R2)},
+		{"updated in a loop", asm.Instructions{asm.Add.Reg(asm.R3, asm.R2), skip(asm.JNE, -2), asm.Return()}, regs(asm.R2)},
+		{"fetch updates its source in a loop", asm.Instructions{asm.FetchAdd.Mem(asm.R1, asm.R3, asm.DWord, 0), skip(asm.JNE, -2), asm.Return()}, regs(asm.R1, asm.R2)},
+		{"read before a loop", asm.Instructions{read, asm.Add.Reg(asm.R3, asm.R2), skip(asm.JNE, -2), asm.Return()}, regs(asm.R2, asm.R3)},
+		{"set in one turn of a loop and used in the next", asm.Instructions{skip(asm.JEq, 1), read, write, asm.Add.Imm(asm.R2, 1), skip(asm.JNE, -5), asm.Return()}, regs(asm.R1)},
 		{"unknown instruction on one path", asm.Instructions{skip(asm.JEq, 1), raw(alu|0xe0, 0, 0), read, asm.Return()}, regs(asm.R2)},
-		{"unknown jump on one path", asm.Instructions{skip(asm.JEq, 1), raw(jump|asm.OpCode(asm.RegSource), 0, 0), read, asm.Return()}, regs(asm.R2)},
+		{"unknown jump on one path", asm.Instructions{skip(asm.JEq, 1), raw(jump|asm.OpCode(asm.RegSource), 0, 0), read, asm.Return()}, 0},
 		{"unknown call after the read", asm.Instructions{asm.Mov.Reg(asm.R6, asm.R3), loadedCall(7, 1), asm.Mov.Reg(asm.R0, asm.R4), asm.Return()}, regs(asm.R3)},
 	} {
 		if got, err := CertainArgReads(tc.insns, 0); err != nil || got != tc.want {
