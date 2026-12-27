@@ -382,9 +382,6 @@ func gatedStages(targets []attach.Target, stages []Stage) ([]Stage, error) {
 	if len(targets) != 1 {
 		return nil, fmt.Errorf("a gated (entry + exit) capture takes exactly one target function; the per-CPU hold cannot follow nested or multi-stage targets")
 	}
-	if err := checkGatedTailCallTarget(targets[0].Program, targets[0].FuncName); err != nil {
-		return nil, err
-	}
 	return stages, nil
 }
 
@@ -674,30 +671,28 @@ func (plan *attachPlan) targetSite(slot, snapKey int, tf filter.TargetFilters, r
 func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t attach.Target, tf filter.TargetFilters, rec *record.Layout) (notes []attach.TargetDiagnostic, reason string, err error) {
 	h := plan.hook
 	startProgs, startLinks := len(p.progs), len(p.links)
-	defer func() { p.settleTarget(t, startProgs, startLinks, err) }()
+	unlock := func() {}
+	defer func() { p.settleTarget(t, startProgs, startLinks, err); unlock() }()
 	site := plan.targetSite(slot, snapKey, tf, rec)
 	// Once, before the target's first observer, so the target's own
 	// observers never count.
-	if reason, err = p.checkTracedTailCallTarget(t); err != nil {
+	if unlock, reason, err = p.checkTracedTailCallTarget(t); err != nil {
 		return notes, reason, err
 	}
 	static, err := p.staticTarget(h, t)
 	if err != nil {
 		return notes, attach.TargetStaticCtxRefused, err
 	}
-	// A standalone flow-dissector fexit gets its companion fentry first. On a
-	// kernel with CVE-2026-92485 an attach to a function of a tail-calling
-	// program that already holds a fexit fails and breaks the trampoline,
-	// while a fexit attached after an fentry works (tailcall_guard.go).
+	// A standalone flow-dissector fexit gets its companion fentry first:
+	// nothing may be loaded for the function once its fexit is attached
+	// (tailcall_guard.go).
 	if h.Kind == hook.KindFlowDissector && !plan.gated && len(plan.stages) == 1 && plan.stages[0].IsFexit {
 		if reason, err = p.attachFlowDissectorNhoffEntry(plan, nhoffSlot, t, static); err != nil {
 			return notes, reason, err
 		}
 	}
-	// Gated: stages are ordered entry, exit; attach the fexit first
-	// so no fentry can fill the hold before its consumer exists
-	// (otherwise the first fexit after attach could pair a stale
-	// entry image with a later packet).
+	// Load every stage before the first attach, for the same reason.
+	firstObserver := len(p.progs)
 	generatedCtxUnchecked := false
 	for si := len(plan.stages) - 1; si >= 0; si-- {
 		st := plan.stages[si]
@@ -730,11 +725,27 @@ func (p *Probe) attachTarget(plan *attachPlan, slot, snapKey, nhoffSlot int, t a
 		if err != nil {
 			return notes, "", err
 		}
-		if err = tryAttachTracingProbe(p, t.Program, fmt.Sprintf("bpf_ninja_%s", stLabel), t.FuncName, attachType, insns, t.AllowDispatcherSlot, t.Availability); err != nil {
+		if err = loadTracingProbe(p, t.Program, fmt.Sprintf("bpf_ninja_%s", stLabel), t.FuncName, attachType, insns, t.AllowDispatcherSlot, t.Availability); err != nil {
 			return notes, attach.TargetObserverLoadFailed, err
 		}
 	}
+	if err = p.attachStages(plan, p.progs[firstObserver:], t); err != nil {
+		return notes, attach.TargetObserverLoadFailed, err
+	}
 	return notes, "", nil
+}
+
+// attachStages attaches progs, which attachTarget loaded from the last stage
+// to the first. A gated capture so attaches its fexit first: no fentry can
+// take a depth or fill the hold before its consumer exists.
+func (p *Probe) attachStages(plan *attachPlan, progs []*ebpf.Program, t attach.Target) error {
+	for i, prog := range progs {
+		label, attachType := tracingLabel(plan.stages[len(plan.stages)-1-i].IsFexit)
+		if err := attachLoadedProbe(p, prog, t.Program, fmt.Sprintf("bpf_ninja_%s", label), t.FuncName, attachType); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func flowDissectorStageHook(h *hook.Hook, probeRead, isFexit bool, nhoffFD int, slot uint32) *hook.Hook {
@@ -934,8 +945,18 @@ func attachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcName s
 }
 
 // tryAttachTracingProbe leaves existing attachments intact on failure so a
-// multi-target capture can skip only the target the kernel refused.
+// multi-target capture can skip only the target the kernel refused. The
+// caller closes what it added to probe (settleTarget, or Probe.Close).
 func tryAttachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcName string, attachType ebpf.AttachType, insns asm.Instructions, allowDispatcherSlot bool, availability attach.FuncAvailability) error {
+	if err := loadTracingProbe(probe, targetProg, name, funcName, attachType, insns, allowDispatcherSlot, availability); err != nil {
+		return err
+	}
+	return attachLoadedProbe(probe, probe.progs[len(probe.progs)-1], targetProg, name, funcName, attachType)
+}
+
+// loadTracingProbe loads insns as tryAttachTracingProbe does and appends the
+// program to probe without attaching it.
+func loadTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcName string, attachType ebpf.AttachType, insns asm.Instructions, allowDispatcherSlot bool, availability attach.FuncAvailability) error {
 	if err := checkObserverHelpers(insns); err != nil {
 		return err
 	}
@@ -963,14 +984,18 @@ func tryAttachTracingProbe(probe *Probe, targetProg *ebpf.Program, name, funcNam
 	if err != nil {
 		return tracingLoadError(name, funcName, availability, err)
 	}
+	probe.progs = append(probe.progs, prog)
+	return nil
+}
 
+// attachLoadedProbe attaches prog, which loadTracingProbe appended to probe,
+// and appends its link.
+func attachLoadedProbe(probe *Probe, prog, targetProg *ebpf.Program, name, funcName string, attachType ebpf.AttachType) error {
 	l, err := link.AttachTracing(link.TracingOptions{Program: prog, AttachType: attachType})
 	if err != nil {
-		_ = prog.Close()
 		busy := tailCallBusyHint(err, kernelHasTailCallAttachBug(), func() bool { return performsTailCall(targetProg) })
 		return fmt.Errorf("attaching %s to %s: %w", name, funcName, busy)
 	}
-	probe.progs = append(probe.progs, prog)
 	probe.links = append(probe.links, l)
 	return nil
 }

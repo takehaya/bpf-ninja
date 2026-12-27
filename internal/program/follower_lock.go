@@ -15,25 +15,38 @@ const (
 	// FollowerLockPath serializes follower admission and attach across captures.
 	FollowerLockPath = "/run/bpf-ninja/follow.lock"
 	followerLockWait = time.Second
+
+	// tailCallLockPath serializes the link check, loads and attaches of one
+	// target at a time across bpf-ninja processes (tailcall_guard.go). It is
+	// not FollowerLockPath: a follower's attach runs with that one held, and a
+	// second flock of the same file would wait for itself.
+	tailCallLockPath = "/run/bpf-ninja/tailcall.lock"
+	tailCallLockWait = 5 * time.Second
 )
 
-// ErrFollowerLockTimeout is returned when another capture holds the follower
-// lock for the full wait bound.
-var ErrFollowerLockTimeout = errors.New("timed out waiting for the follower lock")
+// ErrFollowerLockTimeout is returned when another capture holds the lock for
+// the full wait bound.
+var ErrFollowerLockTimeout = errors.New("timed out waiting for another bpf-ninja to attach")
 
 // LockFollowers takes the process-shared lock used around one program's
 // follower admission and attaches.
 func LockFollowers() (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(FollowerLockPath), 0o755); err != nil {
-		return nil, fmt.Errorf("create follower lock directory: %w", err)
-	}
-	return lockFollowers(FollowerLockPath, followerLockWait)
+	return lockFile(FollowerLockPath, followerLockWait)
 }
 
-func lockFollowers(path string, wait time.Duration) (func(), error) {
+// lockTailCallTarget takes the lock that attachTarget and LoadArgEcho hold
+// for a function that checkTracedTailCallTarget has to check.
+func lockTailCallTarget() (func(), error) {
+	return lockFile(tailCallLockPath, tailCallLockWait)
+}
+
+func lockFile(path string, wait time.Duration) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("create lock directory: %w", err)
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("open follower lock %s: %w", path, err)
+		return nil, fmt.Errorf("open lock %s: %w", path, err)
 	}
 	deadline := time.Now().Add(wait)
 	for {
@@ -49,7 +62,7 @@ func lockFollowers(path string, wait time.Duration) (func(), error) {
 		}
 		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EAGAIN) {
 			_ = f.Close()
-			return nil, fmt.Errorf("lock follower file %s: %w", path, err)
+			return nil, fmt.Errorf("lock %s: %w", path, err)
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
