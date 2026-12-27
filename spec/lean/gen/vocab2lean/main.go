@@ -386,11 +386,11 @@ func optionsLean(m *vocab.ParseStateMachine) []string {
 	var options []string
 	for _, on := range sortedKeys(m.AuxLayouts) {
 		a := m.AuxLayouts[on]
-		kind := "none"
-		if a.IsDynamicEligible {
-			kind = fmt.Sprintf("some %d", a.DynamicKindByte)
+		kinds := make([]string, len(a.Kinds))
+		for i, k := range a.Kinds {
+			kinds[i] = fmt.Sprintf("%d", k)
 		}
-		options = append(options, fmt.Sprintf("{ outParam := %s, header := %s, kindByte := %s }", str(on), str(a.HeaderName), kind))
+		options = append(options, fmt.Sprintf("{ outParam := %s, header := %s, kinds := [%s] }", str(on), str(a.HeaderName), strings.Join(kinds, ", ")))
 	}
 	return options
 }

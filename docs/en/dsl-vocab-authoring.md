@@ -473,11 +473,11 @@ state parse_sack {                            // (3) advance only
 }
 ```
 
-(3) is the dispatched-but-not-extracted form. When you name the state `parse_<aux>`, the loader binds the dispatch case's kind value to an out parameter such as `out tcp_opt_sack_h sack`. The DSL can then refer to `tcp.options.SACK.kind` and similar fields even without an extract.
+(3) is the dispatched-but-not-extracted form. When you name the state `parse_<aux>`, the loader binds the kind values of the dispatch cases that lead to it to an out parameter such as `out tcp_opt_sack_h sack`. The DSL can then refer to `tcp.options.SACK.kind` and similar fields even without an extract. A kind that reaches the state only through the default is not that option.
 
 Before the loop callback's kind dispatch, codegen emits a short sequence called the slot prelude. It checks the kind byte and records R3 in a stack slot as the option base. This form is easier for the verifier than an extract paired with a field-driven advance. For details, see the comment on `parse_sack` in tcp.p4.
 
-An option header may also carry a `@kunai_variable_tail`; the walk then skips the tail after the extract. For the region to count in bytes, the length byte must be the size of the whole option: use `min_total` for the fixed part and decrement the counter by that byte, as in `pc.decrement(opt.length)`. When several kind bytes, or several states, lead to the same option, the filter records its position at the extract instead of in the prelude.
+An option header may also carry a `@kunai_variable_tail`; the walk then skips the tail after the extract. For the region to count in bytes, the length byte must be the size of the whole option: use `min_total` for the fixed part and decrement the counter by that byte, as in `pc.decrement(opt.length)`. When several kind bytes, or several states, lead to an option that is extracted, the filter records its position at the extract instead of in the prelude.
 
 For an option followed by an array of fixed-length elements, such as SACK blocks or IPv4 RR addresses, use a declare-only stack such as `out tcp_sack_block_h[4] blocks`. The loader's `resolveOwnedStacks` binds it automatically to its owner: a state with one extract and one advance driven by that aux, or an advance-only `parse_<aux>` state. The DSL reaches it with a five-part path such as `tcp.options.SACK.blocks[0].left`.
 

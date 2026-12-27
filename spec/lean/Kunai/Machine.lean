@@ -130,13 +130,14 @@ structure WriteBack where
   parentByteOff : Nat
   deriving Repr, BEq, DecidableEq
 
-/-- An aux out parameter (`vocab.AuxLayout`). `kindByte` is set for TLV
-options: the walk records the option when its lookahead kind byte matches,
-even where the parser state advances by length instead of extracting. -/
+/-- An aux out parameter (`vocab.AuxLayout`). `kinds` are the kind bytes
+that lead to a TLV option, empty for any other aux: the walk records the
+option when its lookahead kind byte is one of them, even where the parser
+state advances by length instead of extracting. -/
 structure OptionDecl where
   outParam : String
   header : String
-  kindByte : Option Nat := none
+  kinds : List Nat := []
   deriving Repr, BEq, DecidableEq
 
 structure Machine where

@@ -117,7 +117,7 @@ func (c *whereCtx) genQuantBpfLoop(w *ir.Condition, failLabel string, anySemanti
 
 	var ownerSlot int16
 	if countSrc.Owner != nil {
-		slot, ok := c.queried.dynamicAuxSlotForLayout(countSrc.Layer, countSrc.Owner)
+		slot, ok := c.queried.ownerSlot(countSrc.Layer, countSrc.Owner)
 		if !ok {
 			return nil, fmt.Errorf("codegen: aux walk owner option %q not in demand set for layer %q", countSrc.Owner.OutParam, countSrc.Layer.Spec.Name)
 		}

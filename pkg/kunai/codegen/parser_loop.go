@@ -437,9 +437,9 @@ func (c *pmCtx) emitAccPrelude(sel *vocab.SelectOp, atoms []accAtom, breakLabel 
 		// A matching option clears the atom's bit before the compare: when
 		// the option occurs more than once the last occurrence decides, as
 		// it does for the position slot (the spec reads the latest view).
+		insns = append(insns, asm.LoadMem(asm.R0, asm.R10, kindSlot, asm.DWord))
+		insns = append(insns, emitKindMatch(asm.R0, atom.layout.Kinds, skip)...)
 		insns = append(insns,
-			asm.LoadMem(asm.R0, asm.R10, kindSlot, asm.DWord),
-			asm.JNE.Imm(asm.R0, int32(atom.layout.DynamicKindByte), skip),
 			asm.LoadMem(asm.R0, asm.R2, mainStackOffsetFromCb(slot), asm.DWord),
 			asm.And.Imm(asm.R0, int32(^(uint32(1) << uint(atom.bit)))),
 			asm.StoreMem(asm.R2, mainStackOffsetFromCb(slot), asm.R0, asm.DWord),
@@ -628,13 +628,27 @@ func (c *pmCtx) emitDynamicAuxSlotPrelude(sel *vocab.SelectOp, breakLabel string
 			return nil, err
 		}
 		skip := fmt.Sprintf("%s_pre_skip_%d", c.labelNS, c.selectCounter())
+		insns = append(insns, emitKindMatch(asm.R1, layout.Kinds, skip)...)
 		insns = append(insns,
-			asm.JNE.Imm(asm.R1, int32(layout.DynamicKindByte), skip),
 			asm.StoreMem(asm.R2, mainStackOffsetFromCb(slot), asm.R3, asm.DWord),
 			landingNoop(skip),
 		)
 	}
 	return insns, nil
+}
+
+// emitKindMatch jumps to skip unless reg holds one of an option's kinds.
+func emitKindMatch(reg asm.Register, kinds []uint64, skip string) asm.Instructions {
+	last := len(kinds) - 1
+	if last == 0 {
+		return asm.Instructions{asm.JNE.Imm(reg, int32(kinds[0]), skip)}
+	}
+	var insns asm.Instructions
+	hit := skip + "_hit"
+	for _, k := range kinds[:last] {
+		insns = append(insns, asm.JEq.Imm(reg, int32(k), hit))
+	}
+	return append(insns, asm.JNE.Imm(reg, int32(kinds[last]), skip), landingNoop(hit))
 }
 
 // emitMultiStateCallback emits the bpf_loop callback for an indirect
@@ -925,7 +939,7 @@ func (c *pmCtx) defaultIsLengthByteAdvance(defaultIdx int) bool {
 	// vocab/parser_machine.go's isAdvanceOnlySibling — duplicated
 	// here so the elision contract doesn't require a cross-package
 	// vocab export. Vocab-internal callers (ownerCandidate /
-	// dispatchedAuxKind) keep using the lowercase predicate.
+	// dispatchedAuxKinds) keep using the lowercase predicate.
 	return len(def.Extracts) == 0 && len(def.Advances) == 1 && def.Advances[0].Kind == vocab.AdvanceOpLookahead
 }
 

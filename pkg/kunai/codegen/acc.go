@@ -13,7 +13,7 @@ import (
 // accAtom is one leaf of an accumulator plan: a single
 // `<option.field> == <const>` equality on a dynamic-eligible TCP
 // option. The TLV-walk callback reloads the option's kind byte at the
-// live cursor, and when it matches DynamicKindByte, reads the field at
+// live cursor, and when it matches one of its Kinds, reads the field at
 // cursor+fieldByteOff (width bytes, network byte order), compares it to
 // cmpVal, and on equality ORs (1<<bit) into the single accumulator
 // slot.

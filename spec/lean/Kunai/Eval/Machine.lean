@@ -165,7 +165,7 @@ private def sightOptions (m : Machine) (ψ : MState) (hit : SelectCase) (keys : 
     match k, v with
     | .lookahead _, .val n =>
       -- an option whose target state extracts it gets its view from the extract
-      match m.options.find? fun o => o.kindByte == some n && !extractsIt o with
+      match m.options.find? fun o => o.kinds.contains n && !extractsIt o with
       | some o =>
         let bytes := ((m.header? o.header).map (·.bytes)).getD 0
         { ψ with views := ψ.views ++ [{ outParam := o.outParam, header := o.header, off := ψ.cursor, len := bytes }] }
@@ -290,6 +290,24 @@ private def truncatedOf : Except MFail MState → Option (List String)
 example : failOf (run [1, 2] pushTwice 0 none none false 4 4 { state := 0, cursor := 0 }) = some .reject := by
   decide
 example : truncatedOf (run [1, 2] pushTwice 0 (some 0) none false 4 4 { state := 0, cursor := 0 }) = some ["s"] := by
+  decide
+
+/-! An option that several kinds lead to and no state extracts (D-030) is
+sighted at the cursor for each of them, the latest sighting last, and not
+for a kind that only the default sends to its state. -/
+
+private def twoKinds : Machine :=
+  { states := [{ name := "walk", extracts := [], counters := [], advances := [],
+                 trans := .select { keys := [.lookahead 8], cases := [⟨[.val 0], .accept⟩, ⟨[.val 2], .state 1⟩, ⟨[.val 3], .state 1⟩], default := .state 1 } },
+               { name := "parse_a", extracts := [], counters := [], advances := [.lookahead ⟨1, 255, 0, 1, 0, 0⟩], trans := .goto (.state 0) }],
+    entry := 0, headers := [⟨"a_h", [], 2⟩], options := [{ outParam := "a", header := "a_h", kinds := [2, 3] }], stacks := [],
+    tails := [], writebacks := [] }
+
+private def sightedAt : Except MFail MState → Option (List Nat)
+  | .ok ψ => some (ψ.views.map (·.off))
+  | .error _ => none
+
+example : sightedAt (run [2, 2, 3, 3, 9, 4, 2, 0] twoKinds 0 none none false 9 9 { state := 0, cursor := 0 }) = some [0, 2] := by
   decide
 
 end Kunai

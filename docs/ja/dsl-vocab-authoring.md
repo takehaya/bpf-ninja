@@ -473,11 +473,11 @@ state parse_sack {                            // (3) advance-only 形
 }
 ```
 
-(3) は dispatched-but-not-extracted 形です。state 名を `parse_<aux>` にしておくと、loader が dispatch case の kind 値と `out tcp_opt_sack_h sack` のような out param を関連付けます。これにより、extract 無しでも DSL から `tcp.options.SACK.kind` などを参照できます。
+(3) は dispatched-but-not-extracted 形です。state 名を `parse_<aux>` にしておくと、loader が、その state に進む dispatch case の kind 値と `out tcp_opt_sack_h sack` のような out param を関連付けます。これにより、extract 無しでも DSL から `tcp.options.SACK.kind` などを参照できます。default だけを通ってその state に進む kind は、この option として扱いません。
 
 codegen はループの callback の kind dispatch の前に、slot prelude と呼ぶ短い命令列を出力します。この命令列が kind byte を調べ、そのときの R3 を option base として stack slot に記録します。extract と field 駆動 advance の組よりも verifier に優しい形です。詳細は tcp.p4 の `parse_sack` コメントを参照してください。
 
-option の header に `@kunai_variable_tail` を付けることもできます。walk は extract の後で tail を読み飛ばします。領域を byte 単位で数えるには、長さの byte が option 全体のサイズを表す必要があります。固定部を `min_total` に書き、`pc.decrement(opt.length)` のようにその byte で counter を減らします。複数の kind byte や複数の state から同じ option に進む場合、filter は prelude ではなく extract の時点で位置を記録します。
+option の header に `@kunai_variable_tail` を付けることもできます。walk は extract の後で tail を読み飛ばします。領域を byte 単位で数えるには、長さの byte が option 全体のサイズを表す必要があります。固定部を `min_total` に書き、`pc.decrement(opt.length)` のようにその byte で counter を減らします。extract する option に複数の kind byte や複数の state から進む場合、filter は prelude ではなく extract の時点で位置を記録します。
 
 SACK blocks や IPv4 RR addrs のように、option の後ろに固定長要素の配列がぶら下がる形では、`out tcp_sack_block_h[4] blocks` のように宣言だけのスタックを並べておきます。loader の `resolveOwnedStacks` が owner を自動で束ねます。owner になるのは、extract 1 個とその aux 駆動の advance 1 個を持つ state、または `parse_<aux>` の advance-only state です。DSL からは `tcp.options.SACK.blocks[0].left` のような 5-part path で届きます。
 

@@ -172,7 +172,7 @@ There is no inline first iteration, so the iteration limit is `MAX_DEPTH + 1`; a
 The entry of the bundled tcp.p4 branches on the pair of `pc.is_zero()` and the lookahead, so the counter handling of Mechanism 8 applies as well.
 
 The callback places `emitDynamicAuxSlotPrelude` before branching on the kind.
-This prelude reads the kind byte and, if it matches the kind of an option that is read, writes the current cursor to that option's dynamic aux slot.
+This prelude reads the kind byte and, if it matches one of the kinds of an option that is read, writes the current cursor to that option's dynamic aux slot.
 The value written to a slot depends only on the kind byte, so the verifier does not track, per iteration, which case was taken and which slot was written.
 For equality comparisons of two or more options, `emitAccPrelude` collects the result bits in one slot instead of the prelude.
 

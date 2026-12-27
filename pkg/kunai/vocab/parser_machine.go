@@ -233,8 +233,8 @@ func computeAuxLayouts(p *ProtocolSpec, primary *p4lite.Header) (map[string]*Aux
 			// Aux declared but never extracted. Two cases:
 			//
 			//   (a) `parse_<outName>` is a sibling state whose body is
-			//       advance-only (no extract). The dispatch case that
-			//       targets it pins the kind byte just like a standard
+			//       advance-only (no extract). The dispatch cases that
+			//       target it pin the kind bytes just like a standard
 			//       TLV walk sibling, and the slot prelude records R3
 			//       at sack_start before dispatching. Predicate codegen
 			//       reads kind / length / blocks at slot+0 / slot+1 /
@@ -245,8 +245,8 @@ func computeAuxLayouts(p *ProtocolSpec, primary *p4lite.Header) (map[string]*Aux
 			//       Record as always-fail gating so user-written
 			//       predicates produce a clear error rather than a
 			//       silent miss.
-			if kind, ok := dispatchedAuxKind(m.States, outName); ok {
-				layout.IsDynamicEligible, layout.DynamicKindByte = true, kind
+			if layout.Kinds = dispatchedAuxKinds(m.States, outName); layout.IsOption() {
+				layout.IsDynamicEligible = true
 				continue
 			}
 			layout.Gating = &AuxGating{Never: true}
@@ -260,10 +260,14 @@ func computeAuxLayouts(p *ProtocolSpec, primary *p4lite.Header) (map[string]*Aux
 		// where / capture clause queries it and stores the cursor on that
 		// kind byte. Otherwise the extract itself records the position.
 		if slices.ContainsFunc(extractors, func(e int) bool { return IsMultiStateLoopSibling(m.States, e) }) {
-			state := m.States[extractors[0]]
-			kind, ok := dispatchKindForSibling(m.States, extractors[0])
-			if ok && len(extractors) == 1 && state.Extracts[0].OutParam == outName {
-				layout.IsDynamicEligible, layout.DynamicKindByte = true, kind
+			only := false
+			for _, e := range slices.Compact(slices.Clone(extractors)) {
+				kinds, others := dispatchKindsForSibling(m.States, e)
+				layout.Kinds = append(layout.Kinds, kinds...)
+				only = len(kinds) == 1 && !others && m.States[e].Extracts[0].OutParam == outName
+			}
+			if only && len(extractors) == 1 {
+				layout.IsDynamicEligible = true
 			} else {
 				layout.Recorded, layout.OffsetInLayer = true, UnknownDist
 			}
@@ -394,7 +398,7 @@ func ownerCandidate(s *ParseState, auxLayouts map[string]*AuxLayout) string {
 		}
 	case isAdvanceOnlySibling(s) && strings.HasPrefix(s.Name, parseAuxStatePrefix):
 		// The slot prelude only fires for IsDynamicEligible auxes —
-		// dispatchedAuxKind is what marks them so, so this branch
+		// dispatchedAuxKinds is what marks them so, so this branch
 		// runs second and trusts that pre-pass.
 		auxName := strings.TrimPrefix(s.Name, parseAuxStatePrefix)
 		if layout, ok := auxLayouts[auxName]; ok && layout.IsDynamicEligible {
@@ -416,18 +420,19 @@ func stackHasPush(states []*ParseState, stackName string) bool {
 	return false
 }
 
-// dispatchedAuxKind reports the kind-byte dispatch case that targets
-// the `parse_<outName>` advance-only sibling, if any. Used to mark a
+// dispatchedAuxKinds lists the kinds whose dispatch cases target the
+// `parse_<outName>` advance-only sibling, if any. Used to mark a
 // declared-but-not-extracted aux as queryable: the slot prelude
 // records R3 at sibling entry as the option's per-packet base, and
 // predicate codegen reads kind/length/blocks at slot+0/+1/+2 without
 // an explicit extract.
-func dispatchedAuxKind(states []*ParseState, outName string) (uint64, bool) {
+func dispatchedAuxKinds(states []*ParseState, outName string) []uint64 {
 	target, idx := findStateByName(states, parseAuxStatePrefix+outName)
 	if target == nil || !isAdvanceOnlySibling(target) {
-		return 0, false
+		return nil
 	}
-	return dispatchKindForSibling(states, idx)
+	kinds, _ := dispatchKindsForSibling(states, idx)
+	return kinds
 }
 
 // auxExtractors returns the states that perform `pkt.extract(<outName>)`
@@ -1470,46 +1475,49 @@ func IsMultiStateLoopSibling(states []*ParseState, idx int) bool {
 	return entry.Trans.Select.Default == idx
 }
 
-// dispatchKindForSibling looks up the kind value the multi-state
-// loop entry's transition select uses to dispatch to sibling state
-// `siblingIdx`. Returns (0, false) when the sibling is the default
-// target, when no case or more than one targets it, or when the matching
-// case's kind slot is wildcard (catch-all branches like `(false, _)` in the
-// 2-key counter+lookahead shape don't pin a specific kind).
+// dispatchKindsForSibling lists the kind values with which the multi-state
+// loop entry's transition select dispatches to sibling state `siblingIdx`.
+// others is set when the sibling is also reached without a specific kind:
+// as the default target, or by a case whose kind slot is wildcard
+// (catch-all branches like `(false, _)` in the 2-key counter+lookahead
+// shape). A case that is never taken, behind one with the same values or
+// behind the wildcard of a lookahead-only select, names no kind.
 //
-// Drives AuxLayout.DynamicKindByte so codegen's demand-driven slot
-// store prelude can match the kind byte against the queried option
-// without re-deriving the cascade structure. Counter-only entries
-// (no lookahead key) return false — they have no kind byte to
-// record.
-func dispatchKindForSibling(states []*ParseState, siblingIdx int) (uint64, bool) {
+// Drives AuxLayout.Kinds so codegen's demand-driven slot store prelude can
+// match the kind byte against the queried option without re-deriving the
+// cascade structure. Counter-only entries (no lookahead key) have no kind
+// byte to record.
+func dispatchKindsForSibling(states []*ParseState, siblingIdx int) (kinds []uint64, others bool) {
 	if siblingIdx < 0 || siblingIdx >= len(states) {
-		return 0, false
+		return nil, false
 	}
 	s := states[siblingIdx]
 	entryIdx := LoopSiblingTarget(s)
 	if entryIdx < 0 || entryIdx >= len(states) {
-		return 0, false
+		return nil, false
 	}
 	entry := states[entryIdx]
 	if entry.Trans.Kind != TransSelect || entry.Trans.Select == nil {
-		return 0, false
+		return nil, false
 	}
-	kindIdx := multiStateLoopKindKeyIndex(entry.Trans.Select)
+	sel := entry.Trans.Select
+	kindIdx := multiStateLoopKindKeyIndex(sel)
 	if kindIdx < 0 {
-		return 0, false
+		return nil, false
 	}
-	kind, found := uint64(0), false
-	for _, c := range entry.Trans.Select.Cases {
-		if c.Target != siblingIdx {
-			continue
+	others = sel.Default == siblingIdx
+	for i, c := range sel.Cases {
+		switch {
+		case c.Target != siblingIdx || kindIdx >= len(c.Values):
+		case c.Values[kindIdx].IsWildcard:
+			others = true
+		case !slices.ContainsFunc(sel.Cases[:i], func(prev SelectCase) bool {
+			return slices.Equal(prev.Values, c.Values) || (len(sel.Keys) == 1 && prev.Values[0].IsWildcard)
+		}):
+			kinds = append(kinds, c.Values[kindIdx].Value)
 		}
-		if found || kindIdx >= len(c.Values) || c.Values[kindIdx].IsWildcard {
-			return 0, false
-		}
-		kind, found = c.Values[kindIdx].Value, true
 	}
-	return kind, found && entry.Trans.Select.Default != siblingIdx
+	return kinds, others
 }
 
 // MultiStateLoopAbsorbedStates returns the set of sibling state

@@ -441,7 +441,7 @@ func writeOptionsWalk(w io.Writer, protoName string, pm *vocab.ParseStateMachine
 	}
 	var opts []opt
 	for _, layout := range pm.AuxLayouts {
-		if !layout.IsDynamicEligible {
+		if !layout.IsOption() {
 			continue
 		}
 		opts = append(opts, opt{name: strings.ToUpper(layout.OutParam), layout: layout})

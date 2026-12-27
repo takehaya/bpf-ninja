@@ -18,7 +18,7 @@ import (
 type queriedOptions struct {
 	// demand maps each LayerInstance to the dynamic-eligible AuxLayouts
 	// that the program's where clauses (top-level + per-layer brackets +
-	// per-capture) actually reference, sorted by DynamicKindByte for
+	// per-capture) actually reference, sorted by their kinds for
 	// deterministic codegen. The TLV-walk callback writes one stack slot
 	// per (layer, queried option) pair, not per spec-eligible aux, so the
 	// per-iteration verifier state cost follows what the program needs
@@ -30,8 +30,8 @@ type queriedOptions struct {
 	// the program reads (vocab.AuxLayout.Recorded, a stack of unknown
 	// vocab.HeaderStack.Offset) and those the walk itself reads
 	// (vocab.ParseStateMachine.PositionReads). They share the options'
-	// readers (locatedBySlot) and nothing else: no kind byte dispatches
-	// them, and the accumulator never folds them.
+	// readers (locatedBySlot) and nothing else: the walk does not find
+	// them by a kind byte, and the accumulator never folds them.
 	recorded map[*ir.LayerInstance][]string
 	plan     *stackPlan
 	// labels numbers the labels of this compile; every copy shares it.
@@ -269,8 +269,8 @@ func (qo queriedOptions) recordRead(f *ir.FieldRef, groups map[int]bool) {
 func (qo queriedOptions) sortDemand() {
 	for layer, layouts := range qo.demand {
 		sort.Slice(layouts, func(i, j int) bool {
-			if layouts[i].DynamicKindByte != layouts[j].DynamicKindByte {
-				return layouts[i].DynamicKindByte < layouts[j].DynamicKindByte
+			if c := slices.Compare(layouts[i].Kinds, layouts[j].Kinds); c != 0 {
+				return c < 0
 			}
 			return layouts[i].OutParam < layouts[j].OutParam
 		})
@@ -360,8 +360,11 @@ func dynamicAuxLayoutOf(f *ir.FieldRef) *vocab.AuxLayout {
 	// Owner-bound stacks ride past their option's per-packet base.
 	// The slot the demand walker records is the owner's, not the
 	// stack's — the stack header itself has no AuxLayout entry.
-	if f.Aux.OwnerOption != nil {
-		return f.Aux.OwnerOption
+	if owner := f.Aux.OwnerOption; owner != nil {
+		if owner.Recorded {
+			return nil
+		}
+		return owner
 	}
 	machine := f.Layer.Spec.ParseStateMachine
 	if machine == nil {
@@ -375,20 +378,25 @@ func dynamicAuxLayoutOf(f *ir.FieldRef) *vocab.AuxLayout {
 }
 
 // recordedNames lists the recorded positions a read of f needs, nil when f
-// lies at a constant offset or in an option:
+// lies at a constant offset or in an option the walk finds by its kind byte
+// (dynamicAuxLayoutOf):
 //
 //   - an aux whose position the parser records (vocab.AuxLayout.Recorded)
-//     has one, under its own name;
+//     has one, under its own name, and so has a stack bound to such an
+//     option;
 //   - an entry of a stack whose base only the walk knows
 //     (vocab.HeaderStack.Offset) is found from entry 0 when the entries
 //     follow each other and are of one size. Otherwise each entry has its
 //     own position (entrySlots): a constant index needs one, a dynamic one
 //     or an iterator all that can be pushed.
 func recordedNames(f *ir.FieldRef) []string {
-	if f == nil || f.Aux == nil || f.Aux.OwnerOption != nil || f.Layer == nil || f.Layer.Spec == nil || f.Layer.Spec.ParseStateMachine == nil {
+	if f == nil || f.Aux == nil || f.Layer == nil || f.Layer.Spec == nil || f.Layer.Spec.ParseStateMachine == nil {
 		return nil
 	}
 	name := f.Aux.OutParam
+	if f.Aux.OwnerOption != nil {
+		name = f.Aux.OwnerOption.OutParam
+	}
 	if layout := f.Layer.Spec.ParseStateMachine.AuxLayouts[name]; layout != nil {
 		if layout.Recorded {
 			return []string{name}
@@ -433,9 +441,10 @@ func entrySlots(spec *vocab.ProtocolSpec, stack string) bool {
 }
 
 // isRecorded reports whether f names one header whose position the parser
-// records: a recorded aux, or a constant index into a recorded stack.
+// records: a recorded aux, the recorded option a stack is bound to, or a
+// constant index into a recorded stack.
 func isRecorded(f *ir.FieldRef) bool {
-	return len(recordedNames(f)) == 1 && (f.Aux.Stack == nil || f.Aux.Stack.IsStatic)
+	return len(recordedNames(f)) == 1 && (f.Aux.Stack == nil || f.Aux.OwnerOption != nil || f.Aux.Stack.IsStatic)
 }
 
 // locatedBySlot reports whether f reads an aux through a slot its parser
@@ -573,6 +582,15 @@ func (qo queriedOptions) auxSlotFor(f *ir.FieldRef) (int16, bool) {
 		return 0, false
 	}
 	return qo.dynamicAuxSlotForLayout(f.Layer, layout)
+}
+
+// ownerSlot is the slot holding where the walk found owner, an option that
+// a stack is bound to.
+func (qo queriedOptions) ownerSlot(layer *ir.LayerInstance, owner *vocab.AuxLayout) (int16, bool) {
+	if owner.Recorded {
+		return qo.recordedSlot(layer, owner.OutParam)
+	}
+	return qo.dynamicAuxSlotForLayout(layer, owner)
 }
 
 // dynamicAuxSlotForLayout returns the stack slot reserved for a

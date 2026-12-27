@@ -255,9 +255,10 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 ## D-030: "sighting" options, and duplicates
 - Question: `parse_sack` / `parse_rr` do not `extract`; they advance by the length with a lookahead, so the α of §14 has no SACK / RR view. Yet `tcp.options.SACK.blocks[0]` can be referenced.
 - Current Go behavior: it records the position where the kind byte matched (prelude). When the same option appears more than once, the last one wins.
-- Recommendation: place the option's view at the cursor when the lookahead key matches the option's kind byte (`OptionDecl.kindByte`). For duplicates, the last one wins. An owner-bound stack (blocks, addrs) takes its element count from the owner's length byte.
+- Recommendation: place the option's view at the cursor when the lookahead key matches one of the option's kind bytes (`OptionDecl.kinds`). For duplicates, the last one wins. An owner-bound stack (blocks, addrs) takes its element count from the owner's length byte.
 - Status: Approved (2026-10-01, in bulk)
 - Reflected in: `Eval/Machine.lean` `sightOptions`, `Eval/Where.lean` `stackEntries`, vectors `tcp-opt-sack-*`, `ipv4-rr-*`, `tcp-opt-mss-duplicate-last-wins`
+- Addendum (2026-12-28): an option that several kind bytes lead to is sighted for each of them. `OptionDecl` held at most one kind, so such an option had none and was never sighted. The kinds are those the dispatch cases name; a kind that only the default sends to the state is not that option. `<proto>.options.NAME` names any aux with a kind, whether its state extracts it or not. The bundled options have one kind each, so none of their vectors changes. Go: `AuxLayout.Kinds`.
 
 ## D-031: the number of stack elements and out-of-range indexes
 - Question: the iteration range of `any`/`all` when only 1 element was extracted for `ipv6.exts[1]`.

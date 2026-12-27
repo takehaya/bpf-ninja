@@ -742,7 +742,7 @@ func (c *whereCtx) emitCountGuard(countSrc *quantCountSource, idx int, skipLabel
 		}, nil
 	}
 	if countSrc.Owner != nil {
-		slot, ok := c.queried.dynamicAuxSlotForLayout(countSrc.Layer, countSrc.Owner)
+		slot, ok := c.queried.ownerSlot(countSrc.Layer, countSrc.Owner)
 		if !ok {
 			return nil, fmt.Errorf("codegen: quantifier owner option %q not in demand set", countSrc.Owner.OutParam)
 		}

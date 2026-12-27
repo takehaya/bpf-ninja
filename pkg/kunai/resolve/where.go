@@ -647,9 +647,8 @@ func checkOptionPathSegmentIndices(fp *ast.FieldPath) error {
 // resolveOptionField handles `<qualifier>.options.<NAME>.<field>` and
 // `<qualifier>.options.<NAME>.exists`. NAME maps to a parser-block
 // out parameter via lower-casing (`MSS` → `mss`); the corresponding
-// AuxLayout must be IsDynamicEligible (i.e. extracted by a TLV-walk
-// sibling) so the parser machine records the option's per-packet
-// offset for where-time access.
+// AuxLayout must be an option of a TLV walk (AuxLayout.IsOption), whose
+// per-packet offset the parser machine records for where-time access.
 func resolveOptionField(layer *ir.LayerInstance, optName, tail string, fp *ast.FieldPath) (*ir.FieldRef, error) {
 	machine := layer.Spec.ParseStateMachine
 	if machine == nil || len(machine.AuxLayouts) == 0 {
@@ -657,10 +656,10 @@ func resolveOptionField(layer *ir.LayerInstance, optName, tail string, fp *ast.F
 	}
 	outName := strings.ToLower(optName)
 	layout, ok := machine.AuxLayouts[outName]
-	if !ok || !layout.IsDynamicEligible {
+	if !ok || !layout.IsOption() {
 		names := make([]string, 0, len(machine.AuxLayouts))
 		for _, l := range machine.AuxLayouts {
-			if !l.IsDynamicEligible {
+			if !l.IsOption() {
 				continue
 			}
 			names = append(names, strings.ToUpper(l.OutParam))
@@ -712,7 +711,7 @@ func (r *resolver) resolveOptionStackField(layer *ir.LayerInstance, optName, sta
 	}
 	owner := strings.ToLower(optName)
 	layout, ok := machine.AuxLayouts[owner]
-	if !ok || !layout.IsDynamicEligible {
+	if !ok || !layout.IsOption() {
 		return nil, errorf(fp.Pos, "protocol %q has no option named %q (or it is not queryable via the option-walk slot)", layer.Spec.Name, optName)
 	}
 	stack, ok := machine.StackRefs[stackName]

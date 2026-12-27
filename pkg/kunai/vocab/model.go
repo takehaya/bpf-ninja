@@ -1151,18 +1151,22 @@ type AuxLayout struct {
 	// aux — see the demand walker in pkg/kunai/codegen) and where-
 	// time access reads the slot back.
 	IsDynamicEligible bool
-	// DynamicKindByte is the kind value the multi-state loop entry's
-	// transition select uses to dispatch to this aux's sibling state.
+	// Kinds are the kind values with which the multi-state loop entry's
+	// transition select dispatches to this aux's sibling states.
 	// Recovered from the parser block at vocab load time (= the
-	// `2: parse_mss` case label pins MSS_KIND = 2). Zero when
-	// IsDynamicEligible is false.
-	DynamicKindByte uint64
+	// `2: parse_mss` case label pins MSS_KIND = 2). A Recorded aux of a
+	// TLV walk has them too. Empty for every other aux.
+	Kinds []uint64
 	// Extracted is true iff the parser state machine contains an
 	// explicit `extract(<outParam>)` op for this aux header. False for
 	// advance-only TLV options (e.g. RR, SACK) and for declared-but-
 	// never-extracted non-dispatched `out` parameters.
 	Extracted bool
 }
+
+// IsOption reports whether the aux is an option of a TLV walk, which
+// `<proto>.options.<NAME>` names.
+func (a *AuxLayout) IsOption() bool { return len(a.Kinds) > 0 }
 
 // AuxGating expresses "the aux is extracted iff (primary[ByteOff] &
 // Mask) <Op> Value", or (when Never is true) that the aux is declared
