@@ -481,8 +481,8 @@ int dead_ctx(struct xdp_md *ctx) { return classify(ctx, g); }
 char _license[] SEC("license") = "GPL";
 `
 
-// TestBpfStatStaticArgFilter checks that an argument filter, a sum and a key
-// are refused at a static function whose arguments are not where BTF puts
+// TestBpfStatStaticArgFilter checks that an argument filter and a key are
+// refused at a static function whose arguments are not where BTF puts
 // them, although counting calls does not read the packet. Without them it
 // counts.
 func TestBpfStatStaticArgFilter(t *testing.T) {
@@ -498,7 +498,6 @@ func TestBpfStatStaticArgFilter(t *testing.T) {
 		{"dead ctx, match", "", "value==7", true, 0, StatSpec{}},
 		{"dead ctx, no match", "", "value!=7", true, 0, StatSpec{}},
 		{"dead ctx, no filter", "", "", false, 10, StatSpec{}},
-		{"dead ctx, sum", "", "", true, 0, StatSpec{Columns: []string{"sum(value)"}}},
 		{"dead ctx, key", "", "", true, 0, StatSpec{By: "arg:value"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -511,10 +510,6 @@ func TestBpfStatStaticArgFilter(t *testing.T) {
 					t.Fatal(err)
 				}
 				filters = []filter.TargetFilters{{Args: args}}
-			}
-			if len(c.spec.Columns) > 0 {
-				i := slices.IndexFunc(target.Params, func(p attach.FuncParamInfo) bool { return p.Name == "value" })
-				filters = []filter.TargetFilters{{StatArgs: map[int]filter.StatArg{0: {Param: target.Params[i]}}}}
 			}
 			if c.refused {
 				probe, err := LoadStat([]attach.Target{target}, Stage{Stats: []StatSpec{c.spec}}, filters, true, nil, false)

@@ -172,17 +172,20 @@ func TestBpfStatArgStatic(t *testing.T) {
 					if probe != nil {
 						_ = probe.Close()
 					}
-					if err == nil || !strings.Contains(err.Error(), "argument registers") {
-						t.Errorf("%s exit=%t columns=%v: got %v, want refusal about argument registers", tc.name, exit, columns, err)
+					if err == nil || !strings.Contains(err.Error(), "cannot verify argument position") {
+						t.Errorf("%s exit=%t columns=%v: got %v, want refusal about the argument position", tc.name, exit, columns, err)
 					}
 				}
 			}
 		}
 	})
-	for _, tc := range []struct{ name, src, reason string }{
-		{"live", live, ""},
-		{"dead ctx", strings.Replace(statDeadCtxSource, "KEEP", "", 1), "program context"},
-		{"dead middle", middle, "argument registers"},
+	for _, tc := range []struct {
+		name, src string
+		refused   bool
+	}{
+		{"live", live, false},
+		{"dead ctx", strings.Replace(statDeadCtxSource, "KEEP", "", 1), true},
+		{"dead middle", middle, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prog := loadXDPByName(t, tc.src, "dead_ctx")
@@ -192,9 +195,9 @@ func TestBpfStatArgStatic(t *testing.T) {
 			if p != nil {
 				defer func() { _ = p.Close() }()
 			}
-			if tc.reason != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.reason) {
-					t.Errorf("got %v, want refusal mentioning %q", err, tc.reason)
+			if tc.refused {
+				if err == nil || !strings.Contains(err.Error(), `cannot verify argument position for "value"`) {
+					t.Errorf("got %v, want refusal about the argument position", err)
 				}
 				return
 			}
