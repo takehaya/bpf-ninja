@@ -62,7 +62,7 @@ var statRefusedFlags = []string{"count", "emit", "snaplen", "raw-dump", "split-b
 const defaultTop = 20
 
 func topFlag() cli.Flag {
-	return &cli.IntFlag{Name: "top", Value: defaultTop, Config: cli.IntegerConfig{Base: 10}, Usage: "show the N keys with the most calls per group in text tables (0 shows all). Summarize remaining keys before other"}
+	return &cli.IntFlag{Name: "top", Value: defaultTop, DefaultText: "20 for reads, all for stat del and stat add --replace", Config: cli.IntegerConfig{Base: 10}, Usage: "show the N keys with the most calls per group in text tables (0 shows all). Summarize remaining keys before other"}
 }
 
 func checkTop(cmd *cli.Command, allowed bool) error {

@@ -40,6 +40,7 @@ Works across 11 network and tunnel hook kinds without changing the target progra
 - [Test XDP capture manually](handtest.md)
 - [Choose the capture point and the target](cli/capture.md)
 - [Capture packets that match at entry and exit](cli/gated-capture.md)
+- [Count calls and bytes](cli/stat.md)
 
 ### Output and performance
 

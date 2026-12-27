@@ -8,7 +8,8 @@
 `inject-run` のフラグは `--` の前に、target のコマンドと引数は `--` の後に書きます。
 
 ```text
-bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK[@PROGRAM] --stat SPEC [--arg-filter EXPR] [--filter DSL] | --stat SPEC] -- TARGET [ARGS...]
+bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK[@PROGRAM] --stat SPEC [--arg-filter EXPR] [--filter DSL]] -- TARGET [ARGS...]
+bpf-ninja inject-run --lookups-json FILE [--lookups-kinds KINDS] --stat SPEC [--stop-every-syscall] -- TARGET [ARGS...]
 ```
 
 | フラグ | 意味 |

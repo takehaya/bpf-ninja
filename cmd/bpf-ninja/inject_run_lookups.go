@@ -1,8 +1,7 @@
 //go:build linux && amd64
 
-// JSON shape of inject-run --lookups-json: the lookups and maps of every XDP,
-// tc and cgroup_skb program the target loads, with a rule to start from, so the maps to
-// instrument can be picked before a second run.
+// inject-run --lookups-json lists lookups and maps for each supported
+// program the target loads and suggests rules for a second run.
 package main
 
 import (

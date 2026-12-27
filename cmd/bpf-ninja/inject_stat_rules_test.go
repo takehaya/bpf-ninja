@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/takehaya/bpf-ninja/internal/follow"
 	"github.com/takehaya/bpf-ninja/pkg/inject"
+	"github.com/takehaya/bpf-ninja/pkg/kunai/parser"
 	"github.com/takehaya/bpf-ninja/pkg/syscallhook"
 	"github.com/urfave/cli/v3"
 )
@@ -334,5 +336,69 @@ func TestRuleFallbackSelection(t *testing.T) {
 	o.refused(syscallhook.Refusal{RuleProgram: "b", Program: "b", Outcome: "original_loaded", Reason: "too large"})
 	if r := request(follow.StatRequest{Op: "read", Func: "z"}); !strings.Contains(before.Diagnostic, "follow_gaps=2 ") || !strings.Contains(r.Diagnostic, "follow_gaps=3 ") || !strings.Contains(r.Diagnostic, "too large") {
 		t.Errorf("before %+v, after %+v", before, r)
+	}
+}
+
+// Parse the guide's simple quoted arguments without running a shell or any
+// command action. The examples use whole-word quotes and line continuations.
+func TestStatDocumentation(t *testing.T) {
+	restoreRunGlobals(t)
+	for _, lang := range []string{"en", "ja"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", "docs", lang, "cli", "stat.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		text := strings.ReplaceAll(string(data), "\\\n", "")
+		for i, block := range strings.Split(text, "```") {
+			if i%2 == 0 {
+				continue
+			}
+			for line := range strings.Lines(block) {
+				line = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(line), "$ "), "sudo ")
+				if !strings.HasPrefix(line, "bpf-ninja ") {
+					continue
+				}
+				n++
+				words := csv.NewReader(strings.NewReader(strings.ReplaceAll(line, "'", `"`)))
+				words.Comma, words.TrimLeadingSpace = ' ', true
+				args, err := words.Read()
+				if err != nil {
+					t.Fatalf("%s: %s: %v", lang, line, err)
+				}
+				root := newRootCommand()
+				_ = root.Walk(func(c *cli.Command) error { c.Action = parseStatExample; return nil })
+				if err := root.Run(t.Context(), args); err != nil {
+					t.Errorf("%s: %s: %v", lang, line, err)
+				}
+			}
+		}
+		if n == 0 {
+			t.Fatalf("no commands in %s", lang)
+		}
+	}
+}
+
+func parseStatExample(_ context.Context, c *cli.Command) error {
+	if c == c.Root() {
+		opts, err := parseRunOptions(c)
+		if err == nil && len(opts.args) > 0 {
+			_, err = parser.Parse(strings.Join(opts.args, " "), "", nil)
+		}
+		return err
+	}
+	if err := checkCounterFlags(c); err != nil {
+		return err
+	}
+	switch c.Name {
+	case "inject-run":
+		_, _, err := initialCounters(c, nil, nil)
+		return err
+	case "add":
+		_, err := newCounter(strings.Join(c.StringSlice("func"), " "), c.StringSlice("stat"), c.StringSlice("arg-filter"), c.String("filter"))
+		return err
+	default:
+		_, err := parseSelector(strings.Join(c.Args().Slice(), " "))
+		return err
 	}
 }

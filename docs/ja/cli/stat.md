@@ -1,9 +1,14 @@
 # 呼び出しとバイト数を数える
 
-`--stat` はフィルタに一致した呼び出しの回数を数えます。
-パケットの値や関数の引数も合計できます。
-カーネル内の BPF map に集計します。`-w PATH` を付けると、一致したパケットも保存できます。
-target とフィルタの指定はキャプチャと同じです。[観測点と対象を選ぶ](capture.md) を参照してください。
+`--stat` はパケットを保存せずに、フィルタに一致した呼び出しの回数をカーネル内の BPF map に集計します。
+パケットのフィールドや関数の引数も合計できます。
+一致したパケットも保存するには `-w PATH` を付けます。
+
+対象は、型情報（BTF）を持つロード済みの BPF プログラムです。
+`-i eth0` は `eth0` に付いている XDP プログラムを選びます。
+tc では `-p ID` で指定します（[ほかの選び方](capture.md)）。
+[Kunai のフィルタ](../dsl-usage.md)は、XDP や tc では `eth` から、`--cgroup` のように IP ヘッダーから読み始める場合は `ipv4` か `ipv6` から書きます。
+`bpf-ninja --dsl-help` でプロトコルの一覧を、`bpf-ninja --dsl-help ipv4` で IPv4 のフィールドを確認できます。
 
 ## 最小の例を試す
 
@@ -22,14 +27,21 @@ POINT  PROG  FUNC      STATE     CALLS  DELTA    bytes    DELTA  RMISS  DELTA
 1      42    xdp_main  nofollow   9804   4783  8020118  3909896      0      0
 ```
 
+観測点（`POINT`）1 はプログラム 42 の関数 `xdp_main` です。
+`CALLS` と `bytes` は開始からの累計、`DELTA` は前の表からの増分で、初回は `-` です。
+`STATE` が `nofollow` なので、プログラムを入れ替えてもこのカウンタは元の 42 だけを数えます。
+`RMISS`（`recursion_misses`）は、同じ CPU で集計用の BPF プログラム（observer）がすでに動いていて、カーネルが再実行を見送った回数です。
+
 通知、警告、終了時の status は stderr に出ます。
+この例の `complete` は、数え漏れや更新の失敗が検出されなかったことを示します。
 
 ```
 stat: point 1: prog 42 func xdp_main: not following reloads; if the program is replaced, counting stops
 stat status=complete recursion_misses=0
 ```
 
-ほかによく使う形は次の 2 つです。
+1 つ目のコマンドはプログラムの出口で破棄したパケットを数え、2 つ目は 2 つの hook で map の検索結果を数えます。
+hook は [inject-run](../inject-run-guide.md) がロード時に挿入する観測用の関数です。
 
 ```bash
 # プログラムが破棄したパケットの数とバイト数を数え、終了時にだけ表示する
@@ -44,6 +56,8 @@ sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat cal
 
 `--stat` には、列を 1 つ、または丸括弧で囲んだ複数の列を渡します。
 丸括弧をシェルに解釈させないよう、引用符で囲んでください。
+1 パケットで何回も呼び出される場合や、`bytes` が回線上のバイト数と異なる場合があります。
+詳しくは[1 回の数え方を知る](#1-回の数え方を知る)を参照してください。
 
 | 列 | 数えるもの |
 |---|---|
@@ -60,7 +74,7 @@ sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat cal
   `calls`、`bytes` と、`_missing` または `_lost` で終わる名前は使えません。
 - `--interval N` は、`N` 秒ごとに数を表示します。先頭に 0 があっても 10 進数で読み、`010` は 10 秒です。既定は 1 です。0 では終了時にだけ表示します。
 - `--mode` は `entry` か `exit` を 1 つだけ指定できます。`--mode xdp` とは併用できません。
-- 次の指定とは併用できません。`-c`、`--emit`、`--record`、`--snaplen`、`--raw-dump`、`--split-by-tag`、`--max-bytes`、`--null-output`、`--arg-echo`、`--dump-asm` が該当します。
+- 次の指定とは併用できません。`-c`、`--emit`、`--snaplen`、`--raw-dump`、`--split-by-tag`、`--max-bytes`、`--null-output`、`--arg-echo`、`--dump-asm` が該当します。
 - `capture` 句は使えません。共通の条件は `where` に書いてください。
 
 `-w` がなく、列もキーもフィルタもパケットを読まないときは、軽い observer を使います。
@@ -79,6 +93,8 @@ stderr のキャプチャ報告にある `exported + ringbuf_reserve_fail + look
 
 - `-w` にはファイルのパスを渡してください。stdout には表か JSON Lines を出すため、`-w -` は使えません。
   stdout を `PATH`、CPU ごとの `PATH.cpuN`、結合用の一時ファイル `PATH.merging` にリダイレクトしないでください。
+- 生成した hook で `-w` を使うと、既定の `--record filter` が絞り込みに使った引数の値をパケットのコメントに記録します。
+  記録しない場合は `--record none` を指定します。
 - 集計結果を書き込めない場合も、キャプチャを止めてリングに残ったパケットを読み出し、保存に成功すればファイルを結合します。
   パイプが閉じると、最後の JSON の status が届かないことがあります。
 - 記録するタグは最後に引いた集合のものです。その集合と `by @名前` に使う集合は合わせて 2 つまでです。
@@ -99,6 +115,7 @@ sudo bpf-ninja -i eth0 --mode exit --stat 'bytes by action' --stat 'calls by ipv
 パケットの式とキーには、すべての表で合わせて 8 枠を使えます。
 それぞれ 1 枠を使い、64 bit を超えるキーだけは 2 枠を使います。
 `pkt_len()` 単独の列や `bytes`、引数はこの枠を使いません。
+`sum(pkt_len() - 14)` のような計算式は 1 枠使います。
 タグをキーに使える集合は 2 つまでです。
 
 ### 値の分布を見る
@@ -157,7 +174,7 @@ sudo bpf-ninja -i eth0 --stat 'payload=sum(ipv4.total_length - ipv4.ihl * 4)' 'e
 
 ### 引数やメンバを合計する
 
-[引数の式](../arg-member-filter.md) の先頭に `arg:` を付けます。
+`--func` で関数を選び、[引数の式](../arg-member-filter.md)の先頭に `arg:` を付けます。
 たとえば、次の例で update が 2 回とも `-17` を返すと、`ret` の合計は `-34` になります。
 
 ```bash
@@ -165,6 +182,7 @@ sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'ret=sum(arg:status.ret
 ```
 
 - 1、2、4、8 バイトの整数か enum を指定します。
+  enum 型の引数は `--list-params` に表示されず、`--arg-filter` や `--arg-echo` では使えませんが、`--stat` では直接指定できます。
   `arg:key[0]` や `arg:value->items[2].size` のように、ポインタを 1 回たどってメンバや配列の要素を指定できます。
   真偽値、ビットフィールド、配列や構造体の全体は指定できません。
 - 既定ではホストのバイト順で読みます。
@@ -187,8 +205,6 @@ sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'ret=sum(arg:status.ret
 `--interval 0` では、起動から終了までが 1 区間です。
 
 ## 1 回の数え方を知る
-
-数える単位は、target の関数の呼び出し 1 回です。パケット 1 個ではありません。
 
 - 1 個のパケットが hook を何回も呼ぶことがあります。プログラムが map を 2 つ引く場合やループする場合です。hook の `bytes` は呼び出しのたびにパケット長を足すため、通信量とは一致しません。
 - プログラムの入口と出口では、1 回の呼び出しが 1 個のパケットを処理します。カーネルが 1 つの `sk_buff` にまとめた GSO や GRO のパケットは 1 回と数えます。
@@ -223,19 +239,22 @@ sudo bpf-ninja -i eth0 --stat 'calls by ipv4.dst max_entries 50000' 'eth/ipv4'
 - `--stat` ごとに map が 1 つあり、行数の上限も別々です。既定値は 16,384 行で、`hist` を含む表では 1,024 行です。
 - 同じ表で数える全関数、全プログラム、再ロード後のプログラムでこの行数を共有します。
   同じ宛先でも観測点が 2 つなら 2 行を使います。各観測点の `other` は別枠です。
-- 表が満杯になると、新しいキーは `other` に入ります。既存の行は残り、合計にはすべての一致が含まれます。
+- 一度行を確保したキーは、集計が終わるまで入れ替わりません。
+  表が埋まると、後から現れたキーは呼び出しがいくら多くても `other` に入り、合計の `(all)` にも含まれます。
   再ロード後のプログラムで既知のキーが入りきらないときは、その表に限り、新しい観測点では `other` だけに数えます。
 
-stderr に通知が出ます。行を増やすには、`max_entries` を大きくして数え直してください。
+表が埋まると stderr に通知が出ます。
+行を増やすには、`max_entries` を大きくして数え直してください。
 
 ### 呼び出し回数が多いキーを表示する
 
-テキストの表には、計測開始からの呼び出し回数が多い順に、既定で上位 20 件のキーを表示します。
+`--stat` と `stat HOOK` のテキスト出力では、開始からの呼び出し回数が多いキーを既定で 20 件表示します。
+`stat del` と `stat add --replace` では、古い集計結果が消えるため、既定ですべてのキーを表示します。
 表ごとに、観測点別に順位を付けます。
 `--sum-progs` を使うと関数別になります。
 同じ回数ならキーの数値順です。
 
-`--stat`、`stat`、`stat del`、`stat add --replace` で `--top N` を指定すると、表示件数を変えられます。
+どちらも `--top N` で表示件数を変えられます。
 次は `sudo bpf-ninja stat rec_pols@ingress --top 1` で最も呼び出し回数が多いポリシーを表示した例です（一部の列を抜粋）。
 
 ```text
@@ -285,11 +304,11 @@ sudo bpf-ninja -p 42 --func ninja_sessions --hooks-json hooks.json --stat 'calls
   プログラム ID とカーネルのタグが一致する必要があります。ロードし直すと位置が変わることがあります。
 
 ```text
-POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS  DELTA
-1      42    xdp_main  nofollow  (all)             5      -    320      -      0      -
+POINT  PROG  FUNC      STATE           action  CALLS  DELTA  bytes  DELTA  RMISS  DELTA
+1      42    xdp_main  nofollow         (all)      5      -    320      -      0      -
 1      42    xdp_main  nofollow  XDP_PASS (2)      3      -    192      -      -      -
 1      42    xdp_main  nofollow  XDP_DROP (1)      2      -    128      -      -      -
-1      42    xdp_main  nofollow  other             0      -      0      -      -      -
+1      42    xdp_main  nofollow         other      0      -      0      -      -      -
 ```
 
 観測点ごとに、キーの行と `other` の合計を `(all)` に表示します。
@@ -325,8 +344,6 @@ sudo bpf-ninja -p 42 --func rec_pols --stat 'calls by arg:value->port'
   IPv4、IPv6、MAC のアドレス全体を指定すると、アドレスの形式で表示します。フィールドを読めない場合は `other` に入れます。
 
 8 bit を超えるパケットのキーと、`site`、`status.ret` 以外の引数では、observer が初めて値を読んだときに行を追加します。
-`(all)` の次に、呼び出しの累計が多い順に並べます。同数ならキーの数値が小さい順です。最後は `other` です。
-あとからもっと頻繁に現れるキーがあっても、先に確保した行は残ります。
 
 最後の行をほかの CPU が予約中の場合やメモリを確保できない場合に、キーが表になければ `other` に数えます。
 表が満杯になると、新しいキーを検索して見つからなければ、空きを 1 回確認し、行を追加せずに `other` を検索します。
@@ -378,7 +395,7 @@ JSON の行はプログラムごとに分かれたままです。
 
 ## map の lookup の hit と miss を数える
 
-[inject-run](../inject-run.md) の rule の `ops` に `lookup:any` を指定すると、hit と miss に別々の hook が付きます。
+[inject-run](../inject-run-guide.md) の rule の `ops` に `lookup:any` を指定すると、hit と miss に別々の hook が付きます。
 既定の接頭辞で `sessions` という map を調べる場合は、次のように両方の hook を選びます。
 
 ```bash
@@ -397,6 +414,7 @@ hook 名を変えた場合は、`--list-funcs` に表示される名前を使い
 | `follow` | `inject-run` が生成した hook です。後からロードされた、同じ hook を持つプログラムも、それぞれ別の行で数えます |
 | `nofollow` | このプログラムだけに observer が付いています。プログラムが置き換わると数は増えなくなります |
 | `replaced` | `--prog-name` なしで `-i` を指定したときだけの状態です。インターフェースの XDP プログラムが替わり、交代後のプログラムではこの関数を観測できませんでした |
+| `stopped` | 最後の数が届かなかったため、次の `stat del` で受け取れるように残しています |
 | `gone` | `stat reattach` でカーネルがプログラムを解放しました。行には最後の数が残ります |
 | `skipped` | observer を付けられませんでした。理由は stderr と JSON の `skip_reason` に出ます。付け直しに失敗した場合は、それまでの数が残ります |
 
@@ -433,7 +451,7 @@ stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow
 
 次のどれかに当てはまると、status は `incomplete` になります。
 
-- `recursion_misses` が 0 ではありません。同じ CPU ですでに動いている observer を、カーネルは重ねて動かしません。
+- `recursion_misses` が 0 ではありません。表の `RMISS` で確認できます。
 - 追えなかった期間があります。後からロードされたプログラムが、observer のない状態で動いたか、動いた可能性があります。
 - 最小値か最大値の `lost_updates` が 0 ではありません。
 - `replaced` の行があります。
@@ -513,17 +531,17 @@ PID  COMMAND   PROGRAM  FUNC      COUNT  LOADED  CALLS     STATE
 60   ./loader  later*   rec_*     calls       0      -   waiting
 ```
 
-一覧の 1 行が、1 つのルールの 1 つの hook に付けた表です。
-この例では、両方のプログラムが `rec_pols` を呼びますが、バイト数も数えるのは `ingress` だけです。
-`LOADED` は今カウンタが付いているプログラムの数です。
-`CALLS` は、すでに解放された分も含む全世代の合計です。
+`counting` の各行は、あるルールの 1 つの hook で集計している表です。
+`LOADED` は今カウンタが付いているプログラムの数、`CALLS` はすでに解放された分も含む全世代の合計です。
+`COUNT` の `-` はカウンタがないことを、`CALLS` の `-` は測定値がないことを示します。
 
-`CALLS` の `-` は、測定値がないことを示します。
-`uncounted` の hook には `stat add` でカウンタを付けられ、`deleted` の hook は `stat del` で止めたものです。
-`waiting` の要求やルールの項目は、条件に合う最初のロードを待っています。
-その前に同じルールのロードが hook なしで動くと、行は `incomplete` になります。
-このとき、ロード 1 回につき `follow_gaps` が 1 増えます。
-`stopped` のカウンタには、まだ `stat del` が受け取っていない最後の数が残っています。
+- `uncounted` の hook には `stat add` でカウンタを付けられます。
+  `deleted` は `stat del` で止めたものです。
+  カウンタを付ける要求が拒否されると `refused`、ロード済みのプログラムに関数がなければ `unavailable`、プログラムを確認できなければ `unknown` です。
+- `waiting` は条件に合うロードを待っています。
+  そのルールで hook なしのプログラムが動くと `incomplete` になり、ロード 1 回につき `follow_gaps` が 1 増えます。
+- `gone` は `stat reattach` で最後の世代まで解放した状態です。
+  `stopped` のカウンタにはまだ受け取っていない集計結果が残っています。
 
 ### 表を選んで読む
 
@@ -537,6 +555,7 @@ POINT  PROG  FUNC      STATE   CALLS  DELTA  bytes  DELTA  RMISS  DELTA  GAPS  D
 `HOOK@PROGRAM` の `PROGRAM` には[ルール](../inject-reference.md)の `program` の値をそのまま書きます。
 複数の入口関数がカーネル上で同じ短い名前を持つ場合も、その名前のルールに一致したロードをすべて選びます。
 個別に操作するには、入口関数の名前ごとにルールを分けます。
+カーネル上の名前か入口関数名がルールの名前と違う場合は、表の前の `POINT` 行でプログラムを確認できます。
 
 - `stat rec_pols` は各プログラムの表を別々に出します。
   `stat '*@ingress'` や `stat 'rec_*'` のようにパターンは引用符で囲みます。
@@ -544,6 +563,7 @@ POINT  PROG  FUNC      STATE   CALLS  DELTA  bytes  DELTA  RMISS  DELTA  GAPS  D
 - コマンド名と同じ hook は `stat 'add@*'` や `stat 'h@*'`（ヘルプの別名）のように指定します。
   一致するものがなければ標準エラーに一覧を出します。
 - `stat --pid 60` で対象の `inject-run` を 1 つに絞れます。
+  1 つの `inject-run` が同時に受け付ける読み取りは 2 件までで、3 件目は再試行を求められます。
   5 秒間何も送ってこないプロセスがあると、ほかの結果を表示して終了コード 1 で終わります。
 
 ### カウンタを追加、削除する
@@ -572,7 +592,7 @@ sudo bpf-ninja stat --pid 60 del 'rec_*@later*'
 ### 使われなくなったプログラムを解放する
 
 ロードし直した後に `sudo bpf-ninja stat --pid 60 reattach rec_pols@ingress` を実行します。
-名前を省くと全カウンタが対象です。
+名前は複数指定でき、省くと全カウンタが対象です。
 プログラムごとに選んだリンクをまとめて外し、ほかに参照が残っていれば付け直します。
 その間の呼び出しは数えられません。
 
@@ -625,11 +645,14 @@ sudo bpf-ninja inject-run --config rules.json -- ./loader
 
 `stat --json` は表と hook の一覧、`stat --json '*'` は測定した行と飛ばした行をすべて出します。
 どちらも数をリセットせず、間隔や差分も出しません。
+`stat del` と `stat add --replace` も `--json` で最後の集計結果を出せます。
+`stat reattach --json` はカウンタごとの要約だけを出し、`type` も末尾の `status` も付きません。
 
 - `table` には `pid`、`command`、`program`、`func`、`state`、`loaded`、1 から始まる `stat`、元の式 `count` が入ります。
+  hook が決まると、カウンタの番号 `counter` が付きます。
   測定値があれば整数の `calls`、キーがあれば実際の上限 `max_entries` が入ります。
   指定した条件は `filter` と `arg_filter` に入ります。
-  カウンタのない hook の型は `hook` です。
+- カウンタのない hook の型は `hook` で、`loaded` は 0 です。
 - 表と `stat` の行は `pid`、`counter`、`stat` で対応します。
   行を追うには `point` を加え、合計、`other`、`key.value`（あれば `key.value_hi` も）を区別します。
   行には `program`、`func`、`prog_id` と、取得できた場合は `kernel_name`、`entry`、`program_type`、起動後のロード時刻 `load_ns` が入ります。
@@ -650,7 +673,7 @@ sudo bpf-ninja inject-run --config rules.json -- ./loader
   記録した hook が延べ 65,536 個を超えると一覧に漏れが生じ、追加には再起動が必要です。
 - 要求は JSON のエスケープと末尾の改行を含めて 65,536 バイトまでです。
   ルールのほかに 1,024 件までの要求を保持します。後の要求で置き換わったものは数えません。
-- `stat` と `stat del` の出力は、`$TMPDIR` か `/tmp` の下に作る名前のないファイルにためてから表示します。
+- `stat`、`stat del`、`stat add --replace` の出力は、`$TMPDIR` か `/tmp` の下に作る名前のないファイルにためてから表示します。
 - カウンタの拒否、hook の欠落、取り付けの遅れがあってもロードは続き、影響を受けた数は `incomplete` になります。
   ID が不明な場合や元のプログラムをロードした場合はプログラム ID が 0 になります。
   理由は標準エラーで確認します。

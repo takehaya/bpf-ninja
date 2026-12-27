@@ -119,7 +119,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:  "hooks-json",
-			Usage: "with --site or by arg:site, the file inject-run --hooks-json wrote; its entry for -p must have the loaded program's tag",
+			Usage: "with --site or by arg:site, use the file written by inject-run --hooks-json. Each selected program's ID and kernel tag must match",
 		},
 		&cli.StringSliceFlag{
 			Name:  "arg-filter",

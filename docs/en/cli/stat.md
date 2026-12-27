@@ -1,9 +1,14 @@
 # Count calls and bytes
 
-`--stat` counts calls that match a filter and can sum packet expressions and function arguments.
-bpf-ninja keeps the counts in a kernel BPF map and reads them at each interval.
+`--stat` counts matching calls in a kernel BPF map without saving packets.
+It can also sum packet fields and function arguments.
 Add `-w PATH` to save the matching packets too.
-Targets and filters are the same as for a capture; see [Choose the capture point and the target](capture.md).
+
+The target must be a loaded BPF program with type information (BTF).
+`-i eth0` selects the XDP program on `eth0`.
+Use `-p ID` for tc and see [how to select other targets](capture.md).
+Start a [Kunai filter](../dsl-usage.md) with `eth` for XDP and tc, or `ipv4` or `ipv6` when the packet starts at the IP header, as with `--cgroup`.
+Run `bpf-ninja --dsl-help` to list protocols and `bpf-ninja --dsl-help ipv4` to see fields.
 
 ## Try the smallest example
 
@@ -22,14 +27,21 @@ POINT  PROG  FUNC      STATE     CALLS  DELTA    bytes    DELTA  RMISS  DELTA
 1      42    xdp_main  nofollow   9804   4783  8020118  3909896      0      0
 ```
 
+At `POINT` 1 (program 42, function `xdp_main`), `CALLS` and `bytes` are totals since startup.
+`DELTA` shows the change since the previous table, so the first table has dashes.
+`STATE` is `nofollow` because this counter stays with program 42 across reloads.
+`RMISS` (`recursion_misses`) counts calls the kernel skipped because the observer (the BPF program that counts calls) was already running on the same CPU.
+
 Notices, warnings and the final status go to stderr.
+Here `complete` means bpf-ninja detected no missed calls or lost updates.
 
 ```
 stat: point 1: prog 42 func xdp_main: not following reloads; if the program is replaced, counting stops
 stat status=complete recursion_misses=0
 ```
 
-Two more common uses:
+The first example below counts drops at program exit.
+The second uses two hooks, functions that [inject-run](../inject-run.md) inserts when a program loads.
 
 ```bash
 # Count the packets and bytes the program drops, and print them only at the end
@@ -44,6 +56,8 @@ sudo bpf-ninja -p 42 --func ninja_sessions --func ninja_sessions_miss --stat cal
 
 The value of `--stat` is one column, or several columns in parentheses.
 Quote it so that the shell leaves the parentheses alone.
+One packet can trigger several calls, and `bytes` can differ from the length on the wire.
+See [what one count means](#know-what-one-count-means).
 
 | Column | What it counts |
 |---|---|
@@ -59,7 +73,7 @@ Quote it so that the shell leaves the parentheses alone.
   `calls`, `bytes` and names that end in `_missing` or `_lost` are reserved.
 - `--interval N` prints the counts every `N` seconds. Leading zeros are decimal, so `010` means ten seconds. The default is 1. With 0, bpf-ninja prints them only at the end.
 - `--stat` takes one `--mode`, `entry` or `exit`. It cannot be combined with `--mode xdp`.
-- You cannot combine `--stat` with `-c`, `--emit`, `--record`, `--snaplen`, `--raw-dump`, `--split-by-tag`, `--max-bytes`, `--null-output`, `--arg-echo` and `--dump-asm`.
+- You cannot combine `--stat` with `-c`, `--emit`, `--snaplen`, `--raw-dump`, `--split-by-tag`, `--max-bytes`, `--null-output`, `--arg-echo` and `--dump-asm`.
 - Filters with a `capture` clause are refused. Put the shared condition in `where`.
 
 Without `-w`, when no column, key or filter reads the packet, bpf-ninja uses a smaller observer.
@@ -78,6 +92,8 @@ Check both the capture and count statuses.
 
 - Give `-w` a file path. Stdout carries the tables or JSON Lines, so `-w -` is refused.
   Keep stdout separate from `PATH`, the per-CPU files `PATH.cpuN` and the temporary merge file `PATH.merging`.
+- At generated hooks, `-w` defaults to `--record filter` to save argument values used in filtering as packet comments.
+  Use `--record none` to omit them.
 - If writing counts fails, bpf-ninja stops, drains the capture and merges the files if the capture succeeded.
   A broken pipe can prevent the final JSON status from reaching the reader.
 - The capture uses the tag of the last set lookup. That tag and all `by @NAME` keys together can use up to two distinct sets.
@@ -97,7 +113,8 @@ If any table needs the packet, calls without a packet go to `NOPKT` in every tab
 
 All tables share eight slots for packet expressions and packet keys.
 Each uses one slot, except that a key wider than 64 bits uses two.
-Lengths written as `pkt_len()`, `bytes` and arguments use no slots.
+Arguments, `bytes` and `pkt_len()` alone use no slots.
+Arithmetic such as `sum(pkt_len() - 14)` uses one.
 You can group by tags from up to two different sets.
 
 ### See the distribution of values
@@ -157,7 +174,7 @@ The change per CPU must fit in 64 bits between readings, and a 64-bit field trig
 
 ### Sum arguments and members
 
-Prefix an [argument expression](../arg-member-filter.md) with `arg:`.
+Use `--func` to select the function and prefix an [argument expression](../arg-member-filter.md) with `arg:`.
 For example, two updates that each return `-17` contribute `-34` to `ret`.
 
 ```bash
@@ -165,6 +182,7 @@ sudo bpf-ninja -p 42 --func ninja_sessions_update --stat 'ret=sum(arg:status.ret
 ```
 
 - Use an integer or enum of 1, 2, 4 or 8 bytes.
+  Direct enum parameters work in `--stat` even though `--list-params` omits them and `--arg-filter` and `--arg-echo` reject them.
   You can follow one pointer and select a member or array element, as in `arg:key[0]` or `arg:value->items[2].size`.
   Booleans, bit fields and whole arrays or structures are excluded.
 - Values use the host byte order by default.
@@ -187,8 +205,6 @@ Overflow in that interval is undetectable, so bpf-ninja warns when you sum a 64-
 With `--interval 0`, the interval spans the entire run.
 
 ## Know what one count means
-
-The unit is one matching call of the target function, not one packet.
 
 - One packet can call a hook several times, for example when a program looks up two maps or loops. At a hook, `bytes` adds the packet length once per call, so it is not the traffic volume.
 - At the entry or exit of a program, one call handles one packet. A GSO or GRO packet that the kernel passes on as one `sk_buff` is one call.
@@ -223,18 +239,20 @@ sudo bpf-ninja -i eth0 --stat 'calls by ipv4.dst max_entries 50000' 'eth/ipv4'
 - Each `--stat` has its own map and limit. The default is 16,384 rows, or 1,024 if any column uses `hist`.
 - All functions, programs and later versions in that map share the rows.
   The same destination at two points uses two rows. Each point gets an extra `other` row.
-- When the table fills, new keys go to `other`. Existing keys keep their rows and the totals still include every match.
+- Keys keep their rows for the entire run.
+  Once the table fills, even a busier new key goes to `other` and still contributes to `(all)`.
   If the known keys of a later version do not fit, that version counts only in `other` in the affected table.
 
-Check stderr for a notice. To keep more keys, start the counter again with a larger `max_entries`.
+Check stderr for a full-table notice. To keep more keys, start the counter again with a larger `max_entries`.
 
 ### Show the busiest keys
 
-By default, text tables show the 20 keys with the most calls since counting started.
+In text output, `--stat` and `stat HOOK` default to the 20 keys with the most calls since counting started.
+`stat del` and `stat add --replace` print all keys by default because the old counts are then discarded.
 Each table ranks keys separately at each point, or per function with `--sum-progs`.
 Ties keep numeric key order.
 
-Use `--top N` with `--stat`, `stat`, `stat del` or `stat add --replace`.
+Use `--top N` to change either limit.
 For example, `sudo bpf-ninja stat rec_pols@ingress --top 1` shows the busiest policy (selected columns below).
 
 ```text
@@ -284,11 +302,11 @@ sudo bpf-ninja -p 42 --func ninja_sessions --hooks-json hooks.json --stat 'calls
   The program ID and kernel tag must match. Positions can change on reload.
 
 ```text
-POINT  PROG  FUNC      STATE     action        CALLS  DELTA  bytes  DELTA  RMISS  DELTA
-1      42    xdp_main  nofollow  (all)             5      -    320      -      0      -
+POINT  PROG  FUNC      STATE           action  CALLS  DELTA  bytes  DELTA  RMISS  DELTA
+1      42    xdp_main  nofollow         (all)      5      -    320      -      0      -
 1      42    xdp_main  nofollow  XDP_PASS (2)      3      -    192      -      -      -
 1      42    xdp_main  nofollow  XDP_DROP (1)      2      -    128      -      -      -
-1      42    xdp_main  nofollow  other             0      -      0      -      -      -
+1      42    xdp_main  nofollow         other      0      -      0      -      -      -
 ```
 
 For each attached point, `(all)` sums the key rows and `other`.
@@ -325,8 +343,6 @@ sudo bpf-ninja -p 42 --func rec_pols --stat 'calls by arg:value->port'
   Whole IPv4, IPv6 and MAC addresses appear as addresses. A missing field sends the call to `other`.
 
 For packet keys wider than eight bits and arguments other than `site` and `status.ret`, the observer adds a row when it first sees a value.
-After `(all)`, these rows appear in descending order of total calls, with ties in numeric key order. The last row is `other`.
-The first keys to get rows keep them, even if a later key occurs more often.
 
 If the last row is already reserved or allocation fails, the call goes to `other` when the key is still absent.
 Once the table is full, a new key costs a failed lookup, one capacity check and a lookup of `other`. The observer skips insertion.
@@ -397,6 +413,7 @@ If you chose different hook names, use the names shown by `--list-funcs`.
 | `follow` | The function is a hook generated by `inject-run`. Later programs with the same hook are counted too, each in a row of its own |
 | `nofollow` | The observer is attached to this program only. If the program is replaced, the count stands still |
 | `replaced` | Only with `-i` without `--prog-name`: the interface switched to an XDP program without an observer for this function |
+| `stopped` | A client failed to receive the final counts. The row keeps them for the next `stat del` |
 | `gone` | The kernel released the program during `stat reattach`. The final counts stay in the row |
 | `skipped` | Attachment failed. See stderr or `skip_reason` in JSON. A failed reattachment keeps the counts collected before the gap |
 
@@ -433,7 +450,7 @@ stat status=incomplete recursion_misses=0 follow_attached=2 follow_held=0 follow
 
 The status is `incomplete` when at least one of these holds:
 
-- `recursion_misses` is not 0. The kernel skips an observer that is already running on the same CPU.
+- `recursion_misses` is not 0. See `RMISS` in the table.
 - There was a follow gap: a later program ran, or may have run, without the observer.
 - A minimum or maximum has nonzero `lost_updates`.
 - A row is `replaced`.
@@ -513,17 +530,16 @@ PID  COMMAND   PROGRAM  FUNC      COUNT  LOADED  CALLS     STATE
 60   ./loader  later*   rec_*     calls       0      -   waiting
 ```
 
-Each row describes one table for a hook in one rule.
-Here both programs call `rec_pols`, but only `ingress` counts bytes.
-`LOADED` counts attached copies.
-`CALLS` includes every copy the counter has measured, even after the kernel frees one.
+Each `counting` row describes one table for a hook in a rule.
+`LOADED` counts attached copies and `CALLS` includes every copy measured, even after the kernel frees one.
+A dash in `COUNT` means no counter is set, and a dash in `CALLS` means no measurement is available.
 
-A dash means there is no measurement.
-An `uncounted` hook is available for `stat add`, and a `deleted` one was ended by `stat del`.
-A `waiting` request or rule entry has yet to match a load.
-If a load of its rule runs without hooks first, the row becomes `incomplete`.
-Each such load adds one to `follow_gaps`.
-A `stopped` counter holds final counts that no `stat del` has received yet.
+- An `uncounted` hook is available for `stat add`, and a `deleted` hook stays off after `stat del`.
+  A hook shows `refused` if the supervisor rejected its counter, `unavailable` if the loaded program lacks the function, or `unknown` if the supervisor cannot verify the program.
+- A `waiting` request has yet to match a load.
+  If its rule runs without hooks, the row becomes `incomplete` and `follow_gaps` grows by one per such load.
+- `gone` means `stat reattach` released the last copy.
+  A `stopped` counter still holds undelivered counts.
 
 ### Read a selected table
 
@@ -537,6 +553,7 @@ POINT  PROG  FUNC      STATE   CALLS  DELTA  bytes  DELTA  RMISS  DELTA  GAPS  D
 Use `HOOK@PROGRAM` with the exact `program` from the [rule](../inject-reference.md#rule-keys).
 One rule covers all its loads, even if several entry names share a short kernel name.
 Use separate entry rules to control them individually.
+If the kernel name or entry function differs from the rule name, an extra `POINT` line identifies the program before the table.
 
 - `stat rec_pols` shows each program separately.
   Quote wildcards as in `stat '*@ingress'` or `stat 'rec_*'`.
@@ -544,6 +561,7 @@ Use separate entry rules to control them individually.
 - Qualify hooks named like commands, for example `stat 'add@*'` or `stat 'h@*'` (the help alias).
   A selector with no matches reports the list on stderr.
 - Use `stat --pid 60` to select one supervisor.
+  A supervisor accepts two concurrent reads and asks a third reader to retry.
   If a supervisor sends nothing for five seconds, the others still print and the command exits with status 1.
 
 ### Add or delete counters
@@ -573,7 +591,7 @@ A started counter keeps its tables until `stat del` or `stat add --replace` ends
 ### Release unused program versions
 
 Run `sudo bpf-ninja stat --pid 60 reattach rec_pols@ingress` after a reload.
-Omit the selector for all counters.
+Give one or more selectors, or omit them for all counters.
 This drops the selected links together on each program and reattaches if another reference keeps it alive.
 Calls during the gap go uncounted.
 
@@ -625,11 +643,13 @@ Counters end when the loader and traced children exit.
 `stat --json` lists tables and hooks.
 `stat --json '*'` prints all measured and skipped rows.
 Neither resets the counters or reports intervals or deltas.
+With `--json`, `stat del` and `stat add --replace` print final snapshots, while `stat reattach` prints one summary per counter without `type` or a final `status`.
 
 - Each `table` has `pid`, `command`, `program`, `func`, `state`, `loaded`, one-based `stat`, the original `count` and, when available, integer `calls`.
+  A table gets a `counter` ID when its hook is resolved.
   Grouped tables include the effective `max_entries`.
   Filters appear as `filter` and `arg_filter` when set.
-  Hooks without a counter have type `hook`.
+- Hooks without a counter have type `hook` and `loaded: 0`.
 - Join a concrete table to its `stat` rows by `pid`, `counter` and `stat`.
   Track a row by adding `point` and distinguishing the total, `other` or `key.value` with `key.value_hi` when present.
   Rows include `program`, `func`, `prog_id` and, when known, `kernel_name`, `entry`, `program_type` and `load_ns` since boot.
@@ -650,7 +670,7 @@ Grouped tables share `max_entries` across copies of the same rule, hook and prog
   After 65,536 remembered hooks the list can be incomplete and new adds require a restart.
 - Requests fit in 65,536 bytes including JSON escaping and newline.
   The supervisor keeps up to 1,024 requests besides the rules, without those that a later one covers.
-- `stat` and `stat del` collect the output in an unnamed file under `$TMPDIR` or `/tmp` before printing it.
+- `stat`, `stat del` and `stat add --replace` collect the output in an unnamed file under `$TMPDIR` or `/tmp` before printing it.
 - Refusals, missing hooks and late attachments leave the load running and mark affected counts incomplete.
   Program ID 0 indicates an unknown ID or fallback to the original program.
   Check stderr for the reason.

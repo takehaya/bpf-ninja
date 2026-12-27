@@ -101,6 +101,7 @@ sudo bpf-ninja -i eth0 -c 10 \
 
 - Choose a command from [Common capture recipes](examples/capture-recipes.md).
 - [Choose the capture point and the target](cli/capture.md) to observe a specific program or function.
+- [Count calls and bytes](cli/stat.md) without saving packets.
 - [Introduction to the Kunai filter DSL](dsl-introduction.md): get an overview of the filter syntax and decide which page to read next.
 - [inject-run](inject-run.md), with a worked example: use `--list-progs --list-maps` to look up map operations and add observation hooks at load time. This is an experimental feature for Linux x86-64.
 - [What a stop means](../capture-lifecycle.md): what to check after a capture stops.
