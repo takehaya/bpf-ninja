@@ -306,7 +306,6 @@ char _license[] SEC("license") = "GPL";
 
 func TestBpfStatHelperResults(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
-	devBoundNetNS(t)
 	elf, err := os.ReadFile(testutil.CompileBPFSource(t, helperResultSource))
 	if err != nil {
 		t.Fatal(err)
@@ -349,6 +348,12 @@ func TestBpfStatHelperResults(t *testing.T) {
 		{"rec_bpf_ktime_get_ns", "", 1},
 	} {
 		t.Run(strings.TrimSpace(tc.hook+" "+tc.filter), func(t *testing.T) {
+			// The program runs in this goroutine's namespace. A new one copies the
+			// host's setting, and bpf_fib_lookup must report that forwarding is off.
+			devBoundNetNS(t)
+			if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("0"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			var filters []string
 			if tc.filter != "" {
 				filters = []string{tc.filter}
