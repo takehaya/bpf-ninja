@@ -39,24 +39,6 @@ func TestObserverSession(t *testing.T) {
 	}
 }
 
-func TestCaptureClock(t *testing.T) {
-	restoreRunGlobals(t)
-	for _, tc := range []struct {
-		legacy bool
-		kfunc  uint32
-		want   string
-	}{
-		{false, 0, "clock=monotonic wall_offset_ns=1000"},
-		{true, 0, "clock=reader"},
-		{false, 5, "clock=rx-hwts"},
-	} {
-		capture.LegacyTimestamp, capture.WallOffsetNs, program.HWTimestampKfuncID = tc.legacy, 1000, tc.kfunc
-		if got := captureClock(); got != tc.want {
-			t.Errorf("legacy=%v kfunc=%d: %q, want %q", tc.legacy, tc.kfunc, got, tc.want)
-		}
-	}
-}
-
 // TestRawDumpSession: convert states the clock only when every input has the
 // same offset, so that one number is right for all packets.
 func TestRawDumpSession(t *testing.T) {

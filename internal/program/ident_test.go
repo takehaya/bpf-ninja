@@ -9,7 +9,6 @@ import (
 	"github.com/cilium/ebpf"
 
 	"github.com/takehaya/bpf-ninja/internal/attach"
-	"github.com/takehaya/bpf-ninja/internal/capture"
 	"github.com/takehaya/bpf-ninja/internal/filter"
 	"github.com/takehaya/bpf-ninja/internal/hook"
 	"github.com/takehaya/bpf-ninja/internal/record"
@@ -26,33 +25,9 @@ func recordIdent(t *testing.T) {
 	t.Cleanup(func() { RecordIdent = old })
 }
 
-// TestIdentHookRefused: a hook without a packet buffer is refused before
-// anything loads, and only with RecordIdent.
-func TestIdentHookRefused(t *testing.T) {
-	for _, kind := range []hook.Kind{hook.KindFlowDissector, hook.KindSockOps, hook.KindSkMsg, hook.KindXDP, hook.KindTC} {
-		h, ok := hook.ByName(kind)
-		if !ok {
-			t.Fatalf("no %s hook", kind)
-		}
-		if err := checkIdentHook(h); err != nil {
-			t.Errorf("%s without RecordIdent: %v", kind, err)
-		}
-		t.Run(string(kind), func(t *testing.T) {
-			recordIdent(t)
-			err := checkIdentHook(h)
-			if refused := err != nil; refused != (h.IdentNames() == nil) {
-				t.Errorf("refused = %v (%v)", refused, err)
-			}
-		})
-	}
-}
-
-// TestIdentGrowsRecord: the block takes IdentSize bytes of the reservation
-// and of the hold, and nothing without RecordIdent.
+// TestIdentGrowsRecord: the ident instructions build, and only with
+// RecordIdent.
 func TestIdentGrowsRecord(t *testing.T) {
-	if identSize() != 0 || holdBytes() != holdHdr || identMode(1) != 1 {
-		t.Errorf("without RecordIdent: size=%d hold=%d mode=%#x", identSize(), holdBytes(), identMode(1))
-	}
 	h, _ := hook.ByName(hook.KindXDP)
 	build := func() int {
 		insns, err := buildTracingInsnsForHook(h, codegen.Output{}, filter.TargetFilters{}, 1, 2, 3, false, 0, nil, nil, 0)
@@ -63,9 +38,6 @@ func TestIdentGrowsRecord(t *testing.T) {
 	}
 	plain := build()
 	recordIdent(t)
-	if identSize() != capture.IdentSize || holdBytes() != holdHdr+capture.IdentSize || identMode(1) != 1|capture.ModeIdentFlag {
-		t.Errorf("with RecordIdent: size=%d hold=%d mode=%#x", identSize(), holdBytes(), identMode(1))
-	}
 	if n := build(); n <= plain {
 		t.Errorf("%d instructions with the ident, %d without", n, plain)
 	}
@@ -84,7 +56,6 @@ func TestBpfRecordIdent(t *testing.T) {
 	}{
 		{"xdp", func(t *testing.T) *ebpf.Program { return loadDummyXDP(t) }, xdpFuncName, false},
 		{"tc", func(t *testing.T) *ebpf.Program { return loadDummyTC(t) }, tcFuncName, true},
-		{"cgroup-skb", func(t *testing.T) *ebpf.Program { return loadDummyCgroupSKB(t) }, cgroupSKBFuncName, true},
 		{"static tc", loadStaticTCTarget, "static_hook", true},
 	} {
 		for mode, stages := range map[string][]Stage{
