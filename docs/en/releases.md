@@ -3,6 +3,15 @@
 What changed for users in each release since 0.33.0, newest first.
 For earlier releases and the full list of commits, see [GitHub Releases](https://github.com/takehaya/bpf-ninja/releases).
 
+## 0.36.2 (2026-12-28)
+
+The commands work as they did in 0.36.1. This release adds documentation.
+
+- [Common counting recipes](examples/stat-recipes.md) shows commands that count calls and bytes without saving packets, each with its output.
+- Chapter 2 of the usage guide explains when to capture packets and when to count them.
+
+[All changes in 0.36.2](https://github.com/takehaya/bpf-ninja/releases/tag/v0.36.2)
+
 ## 0.36.1 (2026-12-27)
 
 - `inject-run` tells you why a counter that never attached has no counts.
