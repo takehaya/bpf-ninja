@@ -374,7 +374,7 @@ The epilogue runs in this order:
 1. It takes the time with `bpf_ktime_get_ns` and saves it on the stack. In XDP native mode, when `--rx-hwts` has resolved `HWTimestampKfuncID`, it calls `bpf_xdp_metadata_rx_timestamp` first and goes on to `bpf_ktime_get_ns` only when that returns nonzero.
 2. It takes the CPU number with `bpf_get_smp_processor_id`, and `emitShardedRBReserve` looks up the inner ring in the outer map with that number.
 3. `emitWakeFlag` chooses the flag to pass to submit.
-4. `bpf_ringbuf_reserve` reserves space of a fixed length: the sum of `metadataSize`, the size of the record block, and `maxCapLen`.
+4. `bpf_ringbuf_reserve` reserves `metadataSize + identSize() + record block size + maxCapLen` bytes. The ident block adds 16 bytes with `--record-ident`.
 5. For a `--record` capture, `emitRecordBlock` writes the record block.
 6. It writes each field of the metadata.
 7. It copies `min(R9, maxCapLen)` bytes of the packet into the space. Tracing uses `bpf_probe_read_kernel`, and XDP native uses `bpf_xdp_load_bytes`.
@@ -497,7 +497,7 @@ In a recording capture, targets without a layout also write their own site id.
 
 User space processes the block in this order:
 
-1. `ParseRawSample` sees `ModeRecordFlag` and reads the length of the block from the u16 right after the metadata. The block goes into `Packet.Record`, and the packet starts after it.
+1. After the metadata, `ParseRawSample` reads 16 bytes into `Packet.Ident` if `ModeIdentFlag` is set. With `ModeRecordFlag`, the next u16 gives the length of the block for `Packet.Record`. The packet follows the block.
 2. `recordOutput` switches the output to the hook layout and creates one interface per target.
 3. `Writer.recordComment` selects the layout by `SiteID`, and `Layout.AppendComment` turns the block into a sequence of `NAME=VALUE`.
 4. `FastNgWriter.WriteHookPacket` writes that string as the `opt_comment` of the EPB.
@@ -524,7 +524,8 @@ This keeps fentry from writing holds while no program consumes them.
 The hold is a `PerCPUArray` named `ninja_gated_hold`.
 It has `holdSlots` entries; `holdSlots` is a variable initialized to the constant `maxHoldSlots`, 10, so tests can lower the limit.
 The index is the depth of nested calls on that CPU.
-The value size is the header, `holdHdr`, plus the entry capture length; with `--emit exit` it is the header only.
+Each slot starts with `holdHdr` (232 bytes) and, with `--record-ident`, a 16-byte ident block.
+`holdBytes()` gives their combined size. The entry bytes follow unless `--emit exit` is set.
 
 The main fields of a slot are:
 
@@ -567,7 +568,7 @@ The main fields of a slot are:
 8. It writes records according to `--emit`. `captureFromHold` writes the entry record, with `mode` 0, from the hold, and `captureWithRingbuf` writes the exit record, with `mode` 1.
 
 The identity is the value that `Hook.Identity` reads, and it is the same at the entry and the exit of one call.
-It is used only for matching inside the kernel and is not written to the record.
+By default the kernel uses it only for matching. With `--record-ident`, it also goes into the first word of the ident block.
 
 The entry record and the exit record have the same `packet_id` and the same `action`, and go into the same shard, entry first.
 `ParseEmit` turns `--emit` into `EmitBoth`, `EmitEntry` or `EmitExit`.
@@ -784,22 +785,22 @@ There are three merge paths.
 | Block-preserving merge | `mergeHookFiles` | Shards of the hook layout | Copies EPBs as whole blocks. |
 | Per-tag merge | `MergeTagShards`, `MergeOneTagShards` | Shards of `--split-by-tag` | Uses one of the two above for each tag. |
 
-All three go through `mergeFiles`, which checks the first interface of the shard with `detectHookLayout`.
+All three go through `mergeFiles`. When the caller supplies no hook table, `detectHookLayout` checks the first interface of each shard.
 If its `if_description` starts with `hookDescriptionPrefix`, the shard is taken to be in the hook layout and the merge goes to `mergeHookFiles`.
 
 The three paths have the following in common:
 
 - Each shard is in time order, so a k-way merge with `mergeHeap` puts the whole output in time order.
-- `validatePcapBlocks` first checks the framing of the inputs. If a shard is broken, the merge fails. Shards that do not exist are skipped.
+- A known hook layout checks blocks as it copies them. Otherwise `validatePcapBlocks` checks framing before layout detection. Missing shards are skipped.
 - The output is written to `<output>.merging` and renamed on success. A failure leaves no partial file.
-- The merged file has the section comment of its shards. If they differ, because they come from two runs, it has none.
+- The merge keeps a bpf-ninja capture comment only if each input has a single section and the comments match.
 - The shard files are kept.
 
 #### Merge behavior per path
 
 The merge with gopacket reads the packets again with `shardMerge` and writes them with `Writer.writeMerged`.
 
-- `NgReader` does not return EPB options. `epbOptions` in [epb_options.go](../../internal/output/epb_options.go) reads the same file beside it, one EPB at a time, and the merge copies the options as they are, `epb_packetid` and `opt_comment` included.
+- `NgReader` does not return EPB options. `epbOptions` in [epb_options.go](../../internal/output/epb_options.go) reads the same file beside it, one packet at a time. The merge copies little-endian EPB options up to 1 MiB, including `epb_packetid` and `opt_comment`. Mixed link types or an early end of the option stream fail the merge.
 - In the per-verdict and multi-point layouts, interfaces are matched by name, not by number, because each shard may have numbered the interfaces it added differently. `ifaceIDByName` does the matching.
 - When merging exits with an empty `Actions`, `seedExitLayout` uses the interface table of the first shard. `bpf-ninja merge --fexit` is this case.
 

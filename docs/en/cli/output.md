@@ -70,12 +70,12 @@ program id=42 hook=xdp name=xdp_entry func=xdp_entry
   | `rx-hwts` | With `--rx-hwts`, the NIC receive time or, for each packet without one, `bpf_ktime_get_ns` with no wall offset. Both clocks can occur in one file |
 
 - `wall_offset_ns` is the difference between the wall clock and `CLOCK_MONOTONIC`, measured once at the start. Subtract it from a timestamp to get the exact kernel time, for example to put the packets in one order with the records of another tool that also uses `CLOCK_MONOTONIC`.
-- Each `program` line is one function that bpf-ninja attached to at the start: the program ID, the hook, the entry function of the program, and the observed function. In a [`--record`](../inject-hook-capture.md) capture, `site_id` is the number in the name of its pcap-ng interface.
+- Each `program` line is one function that bpf-ninja attached to at the start: the program ID, the hook, the entry function of the program, and the observed function. In a [`--record`](../inject-hook-capture.md) capture, `site_id` is the number in the pcap-ng interface description (`if_description`).
 - Programs that a capture attaches to only later, because a tail call or a freplace leads to them, are not listed. `--mode xdp` observes no program, so it has no `program` line.
 - If the list is longer than a pcap-ng option can hold, `programs_omitted` gives the number of programs left out.
 
-The merged file has the same comment, unless the merged files come from different runs. Then it has none, because no single offset is right for all packets.
-`convert` writes no comment: the offset of a raw file is in its name, `W<offset>`, and in its header.
+A merge keeps the capture comment only if each input has one section and all the comments match.
+`convert` omits the comment. The raw file carries its offset in its name (`W<offset>`) and header.
 
 ## Identify the buffer of a packet (`--record-ident`)
 

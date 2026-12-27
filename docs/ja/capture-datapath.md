@@ -372,7 +372,7 @@ epilogue は次の順で動きます。
 1. `bpf_ktime_get_ns` で時刻を取得し、stack に退避します。XDP native では、`--rx-hwts` で `HWTimestampKfuncID` が解決済みなら `bpf_xdp_metadata_rx_timestamp` を先に呼び、0 以外が返ったときだけ `bpf_ktime_get_ns` に進みます。
 2. `bpf_get_smp_processor_id` で CPU 番号を取得し、`emitShardedRBReserve` がその番号で outer map から inner の ring を lookup します。
 3. `emitWakeFlag` が submit に渡すフラグを決めます。
-4. `bpf_ringbuf_reserve` で固定長の領域を予約します。長さは `metadataSize`、record block の大きさ、`maxCapLen` の和です。
+4. `bpf_ringbuf_reserve` で固定長の領域を予約します。長さは `metadataSize`、`identSize()`、record block の大きさ、`maxCapLen` の和です。`--record-ident` を指定すると ident block の分だけ 16 バイト増えます。
 5. `--record` の capture では `emitRecordBlock` が record block を書きます。
 6. metadata の各 field を書きます。
 7. パケットを `min(R9, maxCapLen)` byte だけ領域にコピーします。tracing は `bpf_probe_read_kernel` を、XDP native は `bpf_xdp_load_bytes` を使います。
@@ -496,7 +496,7 @@ target の index に 1 を足した値で、`checkCaptureShape` が target を 2
 
 user space では次の順で処理します。
 
-1. `ParseRawSample` が `ModeRecordFlag` を見て、metadata の直後の u16 から block の長さを読みます。block は `Packet.Record` に入り、パケットはそのあとから始まります。
+1. `ModeIdentFlag` が立っていれば、`ParseRawSample` は metadata の直後の 16 バイトを `Packet.Ident` に読み込みます。`ModeRecordFlag` が立っていれば、次の u16 が `Packet.Record` に入る block の長さを表します。パケットはそのあとから始まります。
 2. `recordOutput` が出力を hook layout に切り替え、target ごとに 1 つの interface を作ります。
 3. `Writer.recordComment` が `SiteID` で layout を選び、`Layout.AppendComment` が block を `NAME=VALUE` の並びに変換します。
 4. `FastNgWriter.WriteHookPacket` が、その文字列を EPB の `opt_comment` として書きます。
@@ -523,7 +523,9 @@ hold を消費するプログラムがないうちに fentry が hold を書か�
 hold は `ninja_gated_hold` という `PerCPUArray` です。
 entry は `holdSlots` 個です。`holdSlots` は定数 `maxHoldSlots` (10) で初期化する変数で、テストから上限を下げられます。
 index は、その CPU で入れ子になった呼び出しの深さです。
-value の大きさは header の `holdHdr` に入口の capture 長を足した値で、`--emit exit` では header だけになります。
+各 slot の先頭には `holdHdr`（232 バイト）があり、`--record-ident` を指定すると、その直後に 16 バイトの ident block が続きます。
+`holdBytes()` はこの合計を返します。
+`--emit exit` 以外では、そのあとに入口のパケットを保存します。
 
 slot の主な field は次のとおりです。
 
@@ -566,7 +568,8 @@ fexit の `buildGatedExitInsns` は次の順で動きます。
 8. `--emit` に従って record を書きます。`captureFromHold` が hold から `mode` 0 の入口の record を書き、`captureWithRingbuf` が `mode` 1 の出口の record を書きます。
 
 identity は `Hook.Identity` が読む値で、同じ呼び出しの入口と出口で変わりません。
-kernel の中の照合だけに使い、record には書きません。
+既定では kernel 内の照合にだけ使います。
+`--record-ident` を指定すると、ident block の 1 語目にも書き込みます。
 
 入口の record と出口の record は、同じ `packet_id` と同じ `action` を持ち、同じ shard に入口、出口の順で入ります。
 `--emit` は `ParseEmit` が `EmitBoth`、`EmitEntry`、`EmitExit` に変換します。
@@ -784,22 +787,22 @@ byte cap は、書いた pcap-ng の byte 数で出力を止めます。
 | tag ごとの合算 | `MergeTagShards`、`MergeOneTagShards` | `--split-by-tag` の shard | tag ごとに上の 2 つのどちらかを使います。 |
 
 3 つとも `mergeFiles` を経由します。
-`mergeFiles` は `detectHookLayout` で shard の先頭の interface を調べます。
+呼び出し元から hook の一覧が渡されなければ、`detectHookLayout` が各 shard の先頭の interface を調べます。
 `if_description` が `hookDescriptionPrefix` で始まれば hook layout とみなし、`mergeHookFiles` に進みます。
 
 共通の性質は次のとおりです。
 
 - shard はそれぞれ時刻順なので、`mergeHeap` による k-way merge で全体を時刻順にします。
-- 入力は先に `validatePcapBlocks` で枠組みを検査します。壊れた shard があれば合算は失敗します。存在しない shard は skip します。
+- hook の一覧があれば、コピーしながら各 block を検査します。それ以外は layout の判定前に `validatePcapBlocks` で枠組みを検査します。存在しない shard は読み飛ばします。
 - 出力は `<出力先>.merging` に書き、成功したら rename します。失敗したときに途中までのファイルを残しません。
-- 合算したファイルは、shard の section のコメントを引き継ぎます。別々の capture の shard が混ざってコメントが一致しないときは、コメントを書きません。
+- 各 shard の section が 1 つで、すべてに同じ bpf-ninja の capture コメントがあれば、合算したファイルにもそのコメントを書きます。
 - shard ファイルは残します。
 
 #### 経路ごとの合算処理
 
 gopacket による合算は、パケットを `shardMerge` で読み直して `Writer.writeMerged` で書きます。
 
-- `NgReader` は EPB の option を返しません。そこで [epb_options.go](../../internal/output/epb_options.go) の `epbOptions` が、同じファイルを EPB 1 つずつ並行して読みます。合算は、`epb_packetid` と `opt_comment` を含む option をそのままコピーします。
+- `NgReader` は EPB の option を返しません。そこで [epb_options.go](../../internal/output/epb_options.go) の `epbOptions` が、同じファイルを 1 パケットずつ並行して読みます。リトルエンディアンの EPB では、`epb_packetid` や `opt_comment` を含む option を 1 MiB までそのままコピーします。リンクタイプが混在していたり、パケットより先に option の読み出しが終わったりすると、合算は失敗します。
 - verdict ごとの layout と multi-point の layout では、interface を番号ではなく名前で対応させます。shard ごとに追加した interface の番号が異なりうるためです。対応は `ifaceIDByName` が行います。
 - `Actions` が空の exit の合算では、`seedExitLayout` が先頭の shard の interface 表を使います。`bpf-ninja merge --fexit` がこれに当たります。
 
