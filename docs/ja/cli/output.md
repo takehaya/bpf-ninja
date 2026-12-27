@@ -67,7 +67,7 @@ program id=42 hook=xdp name=xdp_entry func=xdp_entry
   |---|---|
   | `monotonic` | `bpf_ktime_get_ns` (`CLOCK_MONOTONIC`) に `wall_offset_ns` を足した時刻です。既定です |
   | `reader` | ユーザー空間が record を読んだときの wall clock です (`--legacy-timestamp`) |
-  | `rx-hwts` | NIC の受信時刻です (`--rx-hwts`) |
+  | `rx-hwts` | `--rx-hwts` で NIC の受信時刻を使います。受信時刻が取れないパケットには、時差を加えずに `bpf_ktime_get_ns` の値を使うため、1 つのファイルに両方の時刻が混在することがあります |
 
 - `wall_offset_ns` は、wall clock と `CLOCK_MONOTONIC` の差で、開始時に 1 回だけ測ります。時刻からこの値を引くと、カーネルの時刻に正確に戻せます。同じ `CLOCK_MONOTONIC` を使う別のツールの記録と、1 つの順序に並べるときに使います。
 - `program` の行は、開始時に attach した関数ごとに 1 行です。プログラムの ID、hook、プログラムの entry 関数、観測した関数を書きます。[`--record`](../inject-hook-capture.md) の capture では、pcap-ng の interface 名に入る番号も `site_id` として書きます。

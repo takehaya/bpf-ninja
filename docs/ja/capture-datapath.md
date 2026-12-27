@@ -655,6 +655,8 @@ reader の CPU は `readerCPUs` と `planReaderCPUs` が決めます。
 `WallOffsetNs` は、package の初期化で 1 回測った wall clock と `CLOCK_MONOTONIC` の差です。
 `--legacy-timestamp` では、reader が record を読んだ時点の `time.Now()` で置き換えます。
 `--rx-hwts` で kfunc を解決できたときは、`WallOffsetNs` を 0 にします。
+そのため、`clock=rx-hwts` のファイルには、NIC の受信時刻と、受信時刻が取れなかったパケットの `bpf_ktime_get_ns` の値が混在することがあります。
+どちらの時刻を使ったかはパケットごとには記録しません。
 
 `ParseRawSample` が返す `Packet.Data` と `Packet.Record` は、読み出し元の buffer を指しています。
 この buffer は次の読み出しで上書きされます。
@@ -1114,7 +1116,7 @@ flow-dissector の `--mode exit` は fentry を fexit より先に attach する
 | `--observer-prefetch` | `program.ObserverPrefetch` | 1 | scratch へ常に 512 byte をコピーします。 |
 | `--emit` | `program.Emit` | 2 | gated capture が書く record を選びます。 |
 | `--record`、`--record-max` | `recordbuild.Options` | 2 | record block の layout を決めます。 |
-| `--rx-hwts` | `program.HWTimestampKfuncID` | 2 | `--mode xdp` で NIC の時刻を使います。 |
+| `--rx-hwts` | `program.HWTimestampKfuncID` | 2 | `--mode xdp` で NIC の時刻を使い、取得できないパケットには `bpf_ktime_get_ns` を使います。 |
 | `--ringbuf-size N` | `program.RingbufSize` | 3 | ring の合計の大きさを MiB で決めます。 |
 | `--fast-reader` | reader の選択 | 4 | `FastShardedReader` を使います。 |
 | `--no-wakeup` | `capture.NoWakeup` | 2、4 | producer が reader を起こさず、reader が 1 ms ごとに読みます。 |

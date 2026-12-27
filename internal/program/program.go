@@ -1288,10 +1288,9 @@ func emitWakeFlag(reserveSize int32) asm.Instructions {
 	}
 }
 
-// HWTimestampKfuncID, when non-zero, makes captureXDPNative emit a
-// call to bpf_xdp_metadata_rx_timestamp(ctx, &ts) for the per-packet
-// timestamp instead of bpf_ktime_get_ns(). Populated by
-// ResolveHWTimestampKfunc when --rx-hwts is set.
+// HWTimestampKfuncID is set when --rx-hwts resolves bpf_xdp_metadata_rx_timestamp.
+// The probe falls back to bpf_ktime_get_ns for each packet the NIC leaves
+// unstamped. Neither timestamp gets a wall-clock offset in this mode.
 var HWTimestampKfuncID uint32
 
 // emitKfuncCall assembles a BPF call instruction targeting the kfunc

@@ -67,7 +67,7 @@ program id=42 hook=xdp name=xdp_entry func=xdp_entry
   |---|---|
   | `monotonic` | `bpf_ktime_get_ns` (`CLOCK_MONOTONIC`) plus `wall_offset_ns`. This is the default |
   | `reader` | The wall clock when user space read the record (`--legacy-timestamp`) |
-  | `rx-hwts` | The receive timestamp of the NIC (`--rx-hwts`) |
+  | `rx-hwts` | With `--rx-hwts`, the NIC receive time or, for each packet without one, `bpf_ktime_get_ns` with no wall offset. Both clocks can occur in one file |
 
 - `wall_offset_ns` is the difference between the wall clock and `CLOCK_MONOTONIC`, measured once at the start. Subtract it from a timestamp to get the exact kernel time, for example to put the packets in one order with the records of another tool that also uses `CLOCK_MONOTONIC`.
 - Each `program` line is one function that bpf-ninja attached to at the start: the program ID, the hook, the entry function of the program, and the observed function. In a [`--record`](../inject-hook-capture.md) capture, `site_id` is the number in the name of its pcap-ng interface.

@@ -247,7 +247,7 @@ func rootFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:  "rx-hwts",
-			Usage: "use NIC hardware timestamps (bpf_xdp_metadata_rx_timestamp kfunc, Linux 6.8+); --mode xdp only; software fallback if kfunc / driver unsupported",
+			Usage: "use NIC receive timestamps with --mode xdp (bpf_xdp_metadata_rx_timestamp, Linux 6.8+). Fall back to bpf_ktime_get_ns if the kfunc is unavailable or the NIC gives no time for a packet",
 		},
 		&cli.BoolFlag{
 			Name:  "tc-vlan-reinsert",

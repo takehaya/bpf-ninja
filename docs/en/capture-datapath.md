@@ -656,6 +656,8 @@ Every shard always has one reader, so packets that arrive on an unexpected CPU a
 `WallOffsetNs` is the difference between the wall clock and `CLOCK_MONOTONIC`, measured once when the package is initialized.
 With `--legacy-timestamp`, the time is replaced with `time.Now()` at the moment the reader reads the record.
 When `--rx-hwts` resolves the kfunc, `WallOffsetNs` is set to 0.
+A file marked `clock=rx-hwts` can mix NIC receive times with unadjusted `bpf_ktime_get_ns` values for packets that lack a hardware timestamp.
+The file does not distinguish the two sources per packet.
 
 `Packet.Data` and `Packet.Record` returned by `ParseRawSample` point into the buffer that was read.
 The next read overwrites that buffer.
@@ -1113,7 +1115,7 @@ The following table lists the flags that change the behavior of the data path an
 | `--observer-prefetch` | `program.ObserverPrefetch` | 1 | Always copies 512 bytes to scratch. |
 | `--emit` | `program.Emit` | 2 | Selects the records that a gated capture writes. |
 | `--record`, `--record-max` | `recordbuild.Options` | 2 | Determines the layout of the record block. |
-| `--rx-hwts` | `program.HWTimestampKfuncID` | 2 | Uses the NIC time with `--mode xdp`. |
+| `--rx-hwts` | `program.HWTimestampKfuncID` | 2 | Requests NIC time with `--mode xdp` and falls back to `bpf_ktime_get_ns` per packet. |
 | `--ringbuf-size N` | `program.RingbufSize` | 3 | Sets the total size of the rings in MiB. |
 | `--fast-reader` | Reader selection | 4 | Uses `FastShardedReader`. |
 | `--no-wakeup` | `capture.NoWakeup` | 2, 4 | The producer does not wake the reader, and the reader reads every 1 ms. |

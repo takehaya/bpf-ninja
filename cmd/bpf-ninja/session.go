@@ -18,6 +18,7 @@ func captureClock() string {
 	case capture.LegacyTimestamp:
 		return "clock=reader"
 	case program.HWTimestampKfuncID != 0:
+		// The NIC may leave individual packets on bpf_ktime_get_ns.
 		return "clock=rx-hwts"
 	}
 	return fmt.Sprintf("clock=monotonic wall_offset_ns=%d", capture.WallOffsetNs)
