@@ -2,15 +2,25 @@ package attach
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
 	"github.com/takehaya/bpf-ninja/internal/testutil"
 )
+
+func TestProgramLookupError(t *testing.T) {
+	err := &programLookupError{42, fmt.Errorf("get program by id: %w", syscall.ENOENT)}
+	if err.Error() != "no loaded BPF program has ID 42" || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing program: %v", err)
+	}
+}
 
 func TestFindXDPProgramNoInterface(t *testing.T) {
 	_, err := FindXDPProgram("nonexistent_iface_xyz")

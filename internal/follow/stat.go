@@ -349,6 +349,9 @@ func (o Options) sendStat(w *wire, req StatRequest, timeout time.Duration, strea
 	// handshake scanner cannot have buffered any of it.
 	dec := json.NewDecoder(conn)
 	reply, err := o.receiveStat(conn, dec, req.Stream, timeout)
+	if req.Prints() && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
+		err = errors.New("connection closed before the full snapshot arrived. Check whether inject-run is still running")
+	}
 	// An add with replace can find nothing to end.
 	if err == nil && reply.Error == "" && (reply.Snapshot && !req.EndsCounters() || !reply.Snapshot && req.Op == "del") {
 		err = errors.New("unexpected end of the reply")
@@ -451,6 +454,9 @@ func (o Options) discover(pid int) []*supervisor {
 func (o Options) StatCommand(pid int, req StatRequest) (StatReply, error) {
 	peers := o.discover(pid)
 	if len(peers) == 0 {
+		if pid != 0 {
+			return StatReply{}, fmt.Errorf("no inject-run with PID %d in this network namespace (both commands must run as root). Run 'bpf-ninja stat' to list PIDs", pid)
+		}
 		return StatReply{}, errors.New("no matching inject-run in this network namespace (both commands must run as root)")
 	}
 	ambiguous := req.Op != "read" && len(peers) > 1

@@ -294,6 +294,7 @@ func TestStatGlobalFlags(t *testing.T) {
 		{"--func rec stat reattach", "--func is unavailable with bpf-ninja stat reattach"},
 		{"--top 3 stat reattach", "--top is unavailable with bpf-ninja stat reattach"},
 		{"--mode exit inject-run -- true", "--mode is unavailable with bpf-ninja inject-run"},
+		{"stat add --func rec --stat bytes by arg:site", "stat add takes no positional arguments. Quote the whole expression, for example --stat 'bytes by arg:site'"},
 		{"stat --json add --func rec --stat calls", "--json with stat add needs --replace, which prints final counts"},
 		{"stat add --func rec --stat calls --replace --skip-existing", "--skip-existing cannot be combined with --replace"},
 	} {

@@ -54,8 +54,10 @@ func TestStatSocket(t *testing.T) {
 	if _, err := bad.StatCommand(0, StatRequest{Op: "read"}); err == nil {
 		t.Fatal("client accepted a different UID")
 	}
-	if _, err := opts.StatCommand(os.Getpid()+1, StatRequest{Op: "read"}); err == nil {
-		t.Fatal("wrong pid")
+	missing := os.Getpid() + 1
+	want := fmt.Sprintf("no inject-run with PID %d in this network namespace (both commands must run as root). Run 'bpf-ninja stat' to list PIDs", missing)
+	if _, err := opts.StatCommand(missing, StatRequest{Op: "read"}); err == nil || err.Error() != want {
+		t.Errorf("wrong PID: %v, want %q", err, want)
 	}
 	for _, line := range []string{
 		`{"op":"read","top":-1}`, `{"op":"del","top":0,"json":true}`, `{"op":"add","top":1}`, `{"op":"read","top":null}`,
@@ -106,8 +108,9 @@ func TestStatServerShutdown(t *testing.T) {
 	<-started
 	closed := make(chan error, 1)
 	go func() { closed <- s.Close() }()
-	if err := <-done; err == nil {
-		t.Fatal("read succeeded after shutdown")
+	if err := <-done; err == nil || !strings.Contains(err.Error(), fmt.Sprintf("PID %d ", os.Getpid())) ||
+		!strings.Contains(err.Error(), "connection closed before the full snapshot arrived. Check whether inject-run is still running") {
+		t.Errorf("shutdown during read: %v", err)
 	}
 	select {
 	case err := <-closed:

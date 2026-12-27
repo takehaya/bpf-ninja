@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/takehaya/bpf-ninja/internal/follow"
 	"github.com/urfave/cli/v3"
@@ -133,7 +134,16 @@ func addStatCommand(_ context.Context, cmd *cli.Command) error {
 	stats, names := cmd.StringSlice("stat"), cmd.StringSlice("func")
 	skip, replace := cmd.Bool("skip-existing"), cmd.Bool("replace")
 	switch {
-	case cmd.Args().Len() != 0 || len(names) != 1 || len(stats) == 0:
+	case cmd.Args().Len() != 0:
+		example := "calls by arg:site"
+		if len(stats) > 0 {
+			expr := stats[len(stats)-1] + " " + strings.Join(cmd.Args().Slice(), " ")
+			if !strings.ContainsAny(expr, "'\r\n") && !strings.Contains(expr, " --") {
+				example = safeText(expr)
+			}
+		}
+		return fmt.Errorf("stat add takes no positional arguments. Quote the whole expression, for example --stat '%s'", example)
+	case len(names) != 1 || len(stats) == 0:
 		return errors.New("stat add needs one --func HOOK and at least one --stat, without positional arguments")
 	case skip && replace:
 		return errors.New("--skip-existing cannot be combined with --replace")
