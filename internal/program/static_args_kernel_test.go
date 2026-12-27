@@ -137,6 +137,7 @@ const echoPositionSource = `
 struct pair { __u64 a, b; };
 struct small { __u32 a, b; };
 volatile int g = 7;
+volatile __u64 sink[4];
 static __noinline int no_context(__u64 id, int value) { return (id ^ value) & 1; }
 static __noinline int dropped_first(__u64 id, int value) { return value & 1; }
 static __noinline int one_register(struct xdp_md *ctx, struct small s, int value) {
@@ -147,6 +148,23 @@ static __noinline int two_registers(struct xdp_md *ctx, struct pair p, int value
 }
 static __noinline int dropped_before_pair(struct xdp_md *ctx, int value, struct pair p) {
     return ctx->ingress_ifindex + p.a + p.b;
+}
+// Clang keeps local in R3, where value would be.
+static __noinline int same_condition(struct xdp_md *ctx, int unused, int value) {
+    __u64 local;
+    if (value > 0)
+        local = ctx->ingress_ifindex + 1;
+    __u64 queue = ctx->rx_queue_index;
+    sink[0] = queue ^ 1;
+    sink[1] = queue ^ 2;
+    sink[2] = queue ^ 3;
+    sink[3] = queue ^ 4;
+    return value > 0 ? local + value == 9 : 1;
+}
+static __noinline int updated_in_loop(struct xdp_md *ctx, int a, int value) {
+    for (int i = 0; i < 300; i++)
+        value = (value ^ (a + i)) * 31;
+    return ctx->ingress_ifindex + value;
 }
 __noinline int wide_integer(struct xdp_md *ctx, unsigned __int128 p, int next, int value) {
     return ctx->ingress_ifindex + (int)p + (int)(p >> 64) + next;
@@ -178,7 +196,9 @@ int arg_target(struct xdp_md *ctx) {
             two_registers(ctx, p, g) + dropped_before_pair(ctx, g, p) +
             wide_integer(ctx, ((unsigned __int128)p.a << 64) | p.b, g + 3, g) + to_reader(ctx, g + 1, g);
     asm volatile("r3 = 1" ::: "r3");
-    r += to_ignorer(ctx, g + 1, g) + to_adder(ctx, g + 1, g);
+    r += to_ignorer(ctx, g + 1, g) + to_adder(ctx, g + 1, g) + updated_in_loop(ctx, g + 1, g);
+    asm volatile("r3 = 1" ::: "r3");
+    r += same_condition(ctx, g + 1, g);
     return (r + to_helper(ctx, g)) & 1;
 }
 char _license[] SEC("license") = "GPL";
@@ -198,6 +218,8 @@ func TestBpfArgEchoPositions(t *testing.T) {
 		{"to_ignorer", "certain read of incoming R3"},
 		{"to_helper", ""},
 		{"to_adder", ""},
+		{"same_condition", "certain read of incoming R3"},
+		{"updated_in_loop", ""},
 	} {
 		for _, exit := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/exit=%v", tc.fn, exit), func(t *testing.T) {

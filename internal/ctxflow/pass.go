@@ -45,17 +45,21 @@ func ArgReads(insns asm.Instructions, start int) (uint8, error) {
 }
 
 // CertainArgReads is ArgReads for a loaded program, erring the other way: a
-// register it returns is evidence that the function's callers pass it. The
-// verifier lets a path read a register only when it is initialized, and
-// compiled code reads one it has not written only to get an argument.
+// register it returns is evidence that the function's callers pass it. It
+// returns those that an instruction reads and that no path to it writes before
+// reading them. The verifier keeps an instruction only if it reached it, on one
+// of these paths, with the register initialized. So the function got it from
+// its caller, and compiled code reads such a register only as an argument.
+// Without the condition on every path, a local variable would count that is set
+// and used under the same condition.
 //
-// A path ends at an instruction that exact does not know, which may write the
-// register it seems to read. A call that forwards a register in place reads it
-// like any instruction: a helper takes all its fixed arguments, and a
-// bpf-to-bpf callee those its own body certainly reads. A global callee's
-// prototype is no evidence, because Clang leaves a register unset at a call
-// when the callee ignores that parameter. Helper calls need their IDs, which a
-// loaded program's instructions do not carry.
+// An instruction that exact does not know reads nothing and may write every
+// register. A call that forwards a register in place reads it like any
+// instruction: a helper takes all its fixed arguments, and a bpf-to-bpf callee
+// those its own body certainly reads. A global callee's prototype is no
+// evidence, because Clang leaves a register unset at a call when the callee
+// ignores that parameter. Helper calls need their IDs, which a loaded program's
+// instructions do not carry.
 func CertainArgReads(insns asm.Instructions, start int) (uint8, error) {
 	insns, _ = ResolveCalls(insns)
 	return argReads(insns, start, true)
@@ -107,8 +111,14 @@ func (a *argReader) target(i int) (int, error) {
 	return 0, fmt.Errorf("instruction %d targets no instruction", i)
 }
 
+// access is what the paths to an instruction did with R0-R5 before it.
+type access struct {
+	fresh uint8 // some path neither read nor wrote it
+	lost  uint8 // some path wrote it before reading it
+}
+
 // reads returns the registers R0-R5 that some path from the function at start
-// reads before writing.
+// reads before writing, or those it certainly reads (see CertainArgReads).
 func (a *argReader) reads(start int) (uint8, error) {
 	if r, ok := a.memo[start]; ok {
 		return r, nil
@@ -118,32 +128,45 @@ func (a *argReader) reads(start int) (uint8, error) {
 	}
 	a.busy[start] = true
 	defer delete(a.busy, start)
-	// written[i] is the set every path from start has written before i.
-	written, work, out := map[int]uint8{start: 0}, []int{start}, uint8(0)
+	before, uses, work := map[int]access{start: {fresh: 0b111111}}, map[int]uint8{}, []int{start}
+	lost := uint8(0) // at a jump that may lead to any instruction
 	for len(work) > 0 {
 		i := work[len(work)-1]
 		work = work[:len(work)-1]
 		if i < 0 || i >= len(a.insns) {
 			return 0, fmt.Errorf("control leaves the program at %d", i)
 		}
-		if a.certain && !exact(&a.insns[i]) {
+		s := before[i]
+		if op := a.insns[i].OpCode; a.certain && op.Class().IsJump() && op.JumpOp() != asm.Call && !exact(&a.insns[i]) {
+			lost |= s.fresh | s.lost
 			continue
 		}
-		w := written[i]
 		use, def, err := a.operandsAt(i)
 		if err != nil {
 			return 0, err
 		}
-		out |= use &^ w
-		w |= def
+		uses[i] = use
+		s.fresh &^= use
+		s.lost |= s.fresh & def
+		s.fresh &^= def
 		succ, err := a.successors(i)
 		if err != nil {
 			return 0, err
 		}
-		for _, s := range succ {
-			if narrowWritten(written, s, w) {
-				work = append(work, s)
+		for _, n := range succ {
+			old, seen := before[n]
+			if both := (access{old.fresh | s.fresh, old.lost | s.lost}); !seen || both != old {
+				before[n] = both
+				work = append(work, n)
 			}
+		}
+	}
+	out := uint8(0)
+	for i, use := range uses {
+		if a.certain {
+			out |= use &^ (before[i].lost | lost)
+		} else {
+			out |= use & before[i].fresh
 		}
 	}
 	a.memo[start] = out
@@ -154,6 +177,9 @@ func (a *argReader) reads(start int) (uint8, error) {
 // (see operands), with a bpf-to-bpf call's reads taken from its callee.
 func (a *argReader) operandsAt(i int) (use, def uint8, err error) {
 	ins := &a.insns[i]
+	if a.certain && !exact(ins) {
+		return 0, 0b111111, nil
+	}
 	use, def = operands(ins, a.certain)
 	if !ins.IsFunctionCall() {
 		return use, def, nil
@@ -188,19 +214,6 @@ func (a *argReader) successors(i int) ([]int, error) {
 		return []int{t}, nil
 	}
 	return []int{i + 1}, nil
-}
-
-// narrowWritten records that a path reaches instruction s with the registers
-// w written. It reports whether s must be walked: on its first visit, or
-// again when this path leaves out a register every earlier one had written.
-func narrowWritten(written map[int]uint8, s int, w uint8) bool {
-	if old, seen := written[s]; seen {
-		if w &= old; w == old {
-			return false
-		}
-	}
-	written[s] = w
-	return true
 }
 
 const (
