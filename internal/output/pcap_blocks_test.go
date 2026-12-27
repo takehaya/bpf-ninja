@@ -156,7 +156,7 @@ func TestValidatePcapBlocksMalformedOptionsAndLengths(t *testing.T) {
 		{"epb-caplen-exceeds-block", oversizedEPB},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := validatePcapBlocks(bytes.NewReader(tc.data)); err == nil {
+			if _, err := validatePcapBlocks(bytes.NewReader(tc.data)); err == nil {
 				t.Fatalf("validatePcapBlocks accepted %s", tc.name)
 			}
 		})

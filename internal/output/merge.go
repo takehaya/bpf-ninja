@@ -153,7 +153,7 @@ func (in *mergeInputs) open(p string) error {
 		}
 		return fmt.Errorf("opening shard %s: %w", p, err)
 	}
-	if err := validatePcapBlocks(f); err != nil {
+	if _, err := validatePcapBlocks(f); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("validating shard %s: %w", p, err)
 	}

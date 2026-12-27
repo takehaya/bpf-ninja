@@ -318,3 +318,20 @@ func TestMergeRejectsEarlyOptionEOF(t *testing.T) {
 		t.Fatalf("missing packet options: %v", err)
 	}
 }
+
+func TestMergeMultipleSections(t *testing.T) {
+	base := writeSections(t, layers.LinkTypeEthernet, layers.LinkTypeEthernet)
+	if err := MergeShardFiles(base, 1, Config{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sectionComment(t, base); got != "" {
+		t.Errorf("merged section claims %q", got)
+	}
+	raw, err := os.ReadFile(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := epbComments(t, raw); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("packet comments %q", got)
+	}
+}

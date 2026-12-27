@@ -18,11 +18,12 @@ const (
 	maxControlBlockSize = 1 << 20
 )
 
-// validatePcapBlocks verifies framing and option bounds before publishing a
-// merge. NgReader can return io.EOF for both a clean end and a truncated
+// validatePcapBlocks counts sections and verifies framing and option bounds
+// before a merge. NgReader can return io.EOF for both a clean end and a truncated
 // packet/trailer, and its IDB and ISB parsers panic on out-of-range timestamp
 // resolutions or short options.
-func validatePcapBlocks(src io.Reader) error {
+func validatePcapBlocks(src io.Reader) (int, error) {
+	sections := 0
 	r := bufio.NewReaderSize(src, 64<<10)
 	var order binary.ByteOrder
 	var header [12]byte
@@ -30,27 +31,30 @@ func validatePcapBlocks(src io.Reader) error {
 	for {
 		_, err := io.ReadFull(r, header[:8])
 		if err == io.EOF {
-			return nil
+			return sections, nil
 		}
 		if err != nil {
-			return err
+			return 0, err
 		}
 		typ, used, err := readBlockOrder(r, &header, &order)
 		if err != nil {
-			return err
+			return 0, err
+		}
+		if typ == blkSHB {
+			sections++
 		}
 		n := order.Uint32(header[4:8])
 		if n < used+4 || n%4 != 0 {
-			return fmt.Errorf("invalid pcap-ng block length %d", n)
+			return 0, fmt.Errorf("invalid pcap-ng block length %d", n)
 		}
 		if err := validateBlockBody(r, typ, n, used, order); err != nil {
-			return err
+			return 0, err
 		}
 		if _, err := io.ReadFull(r, trailer[:]); err != nil {
-			return fmt.Errorf("truncated pcap-ng trailer: %w", err)
+			return 0, fmt.Errorf("truncated pcap-ng trailer: %w", err)
 		}
 		if order.Uint32(trailer[:]) != n {
-			return fmt.Errorf("pcap-ng block lengths disagree")
+			return 0, fmt.Errorf("pcap-ng block lengths disagree")
 		}
 	}
 }

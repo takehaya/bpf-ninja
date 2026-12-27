@@ -65,7 +65,8 @@ func readHookLayout(path string) ([]string, layers.LinkType, string, error) {
 		return nil, 0, "", err
 	}
 	defer func() { _ = f.Close() }()
-	if err := validatePcapBlocks(f); err != nil {
+	sections, err := validatePcapBlocks(f)
+	if err != nil {
 		return nil, 0, "", err
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -75,7 +76,10 @@ func readHookLayout(path string) ([]string, layers.LinkType, string, error) {
 	if err != nil {
 		return nil, 0, "", err
 	}
-	comment := r.SectionInfo().Comment
+	var comment string
+	if sections == 1 {
+		comment = r.SectionInfo().Comment
+	}
 	first, err := r.Interface(0)
 	if err != nil || !strings.HasPrefix(first.Description, hookDescriptionPrefix) {
 		return nil, 0, comment, nil
