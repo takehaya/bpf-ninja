@@ -67,6 +67,33 @@ parser F(packet_in pkt, out foo_h h, out one_h m, out o_h[4] s) {
     state skip { pkt.advance(8); pc.decrement(1); transition walk; }
 }
 `},
+	{"counted by a field, with an end marker", counterExtern + auxPositionHeaders + stackDepth + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, _): push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}
+`},
+	{"counted by a field, on some paths", counterExtern + auxPositionHeaders + stackDepth + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition select(h.a) { 0: accept; default: walk; } }
+    state walk { transition select(pc.is_zero()) { true: accept; false: push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}
+`},
+	{"counted by a field, up to the depth limit", counterExtern + auxPositionHeaders + stackDepth + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}
+`},
 }
 
 // stackPacket is an eth/foo frame of mostly small bytes, so that the walks

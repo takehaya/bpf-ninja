@@ -29,6 +29,47 @@ header foo_h { bit<8> next; bit<8> n; }
 @kunai_writeback[source=k, parent=foo.next]
 header o_h { bit<8> k; }
 `
+	const counted = counterExtern + `
+header foo_h { bit<8> next; bit<8> n; }
+header o_h { bit<8> k; }
+`
+	const skipByLength = `
+    state parse_a { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+}
+`
+	const twoKinds = `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 2: parse_o; 3: parse_o; default: accept; } }
+    state parse_o { pkt.extract(o); transition walk; }
+}
+`
+	const ownerOfTwoKinds = `
+header a_h { bit<8> kind; bit<8> length; }
+parser F(packet_in pkt, out foo_h h, out a_h a, out o_h[4] blocks) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 2): parse_a; (false, 3): parse_a; (false, _): reject; } }
+    state parse_a { pkt.extract(a); pc.decrement(a.length); pkt.advance(((bit<32>)(a.length - 2)) << 3); transition walk; }
+}
+`
+	const onePerByte = `
+const bit<8> FOO_MAX_DEPTH = 1;
+parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, 9): reject; (false, _): push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}
+`
+	const countedPush = `
+parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}
+`
 	for _, tc := range []struct {
 		name, expr, foo string
 		frames          []selectKeyFrame
@@ -279,6 +320,298 @@ parser F(packet_in pkt, out foo_h h) {
 `, []selectKeyFrame{
 			{"no byte", ethFoo(0, 0), true},
 			{"1", ethFoo(0, 0, 1), false},
+		}},
+		{"advance-only option of two kinds", "eth/foo where foo.a.length == 2", counted + `
+header a_h { bit<8> kind; bit<8> length; }
+parser F(packet_in pkt, out foo_h h, out a_h a) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 2): parse_a; (false, 3): parse_a; (false, _): reject; } }` + skipByLength, []selectKeyFrame{
+			{"the first kind", ethFoo(0, 2, 2, 2), true},
+			{"the second kind", ethFoo(0, 2, 3, 2), true},
+			{"the last one counts", ethFoo(0, 5, 2, 2, 3, 3, 2), false},
+			{"the last one counts, the other way round", ethFoo(0, 5, 3, 3, 2, 2, 2), true},
+			{"none", ethFoo(0, 0, 2, 2), false},
+			{"a fault behind it", ethFoo(0, 3, 2, 2, 9), false},
+		}},
+		{"advance-only option that is also the default", "eth/foo where foo.options.A.length == 2", counted + `
+header a_h { bit<8> kind; bit<8> length; }
+parser F(packet_in pkt, out foo_h h, out a_h a) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 2): parse_a; (false, _): parse_a; } }` + skipByLength, []selectKeyFrame{
+			{"its kind", ethFoo(0, 2, 2, 2), true},
+			{"another kind is no a", ethFoo(0, 2, 3, 2), false},
+			{"another kind behind it", ethFoo(0, 5, 2, 2, 3, 3, 9), true},
+		}},
+		{"two advance-only options, one of two kinds", "eth/foo where foo.options.A.length == 2 and foo.options.B.length == 3", counted + `
+header a_h { bit<8> kind; bit<8> length; }
+parser F(packet_in pkt, out foo_h h, out a_h a, out a_h b) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 2): parse_a; (false, 3): parse_a; (false, 4): parse_b; (false, _): reject; } }
+    state parse_b { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }` + skipByLength, []selectKeyFrame{
+			{"the first kind", ethFoo(0, 5, 2, 2, 4, 3, 9), true},
+			{"the second kind", ethFoo(0, 5, 4, 3, 9, 3, 2), true},
+			{"a later a", ethFoo(0, 8, 2, 2, 4, 3, 9, 3, 3, 9), false},
+			{"no b", ethFoo(0, 2, 2, 2), false},
+		}},
+		{"stack in an advance-only option of two kinds", "eth/foo where foo.options.A.blocks[1].k == 7", counted + `
+header a_h { bit<8> kind; bit<8> length; }
+parser F(packet_in pkt, out foo_h h, out a_h a, out o_h[4] blocks) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 2): parse_a; (false, 3): parse_a; (false, _): reject; } }` + skipByLength, []selectKeyFrame{
+			{"the first kind", ethFoo(0, 4, 2, 4, 6, 7), true},
+			{"the second kind", ethFoo(0, 4, 3, 4, 6, 7), true},
+			{"one block", ethFoo(0, 4, 3, 3, 6, 7), false},
+		}},
+		{"extracted option of two kinds by its option name", "eth/foo where foo.options.O.k == 2", counted + twoKinds, []selectKeyFrame{
+			{"the first kind", ethFoo(0, 0, 2, 0), true},
+			{"the second kind", ethFoo(0, 0, 3, 0), false},
+			{"the last one counts", ethFoo(0, 0, 3, 2, 0), true},
+			{"none", ethFoo(0, 0, 0, 2), false},
+		}},
+		{"presence of an extracted option of two kinds", "eth/foo where foo.options.O.exists", counted + twoKinds, []selectKeyFrame{
+			{"the second kind", ethFoo(0, 0, 3, 0), true},
+			{"none", ethFoo(0, 0, 0, 2), false},
+		}},
+		{"bracket on an extracted option of two kinds", "eth/foo[options.O.k == 3]", counted + twoKinds, []selectKeyFrame{
+			{"the second kind", ethFoo(0, 0, 3, 0), true},
+			{"the first kind", ethFoo(0, 0, 2, 0), false},
+			{"none", ethFoo(0, 0, 0, 3), false},
+		}},
+		{"stack in an extracted option of two kinds", "eth/foo where foo.options.a.blocks[0].k == 7", counted + ownerOfTwoKinds, []selectKeyFrame{
+			{"the first kind", ethFoo(0, 3, 2, 3, 7), true},
+			{"the second kind", ethFoo(0, 3, 3, 3, 7), true},
+			{"no block", ethFoo(0, 2, 2, 2, 7), false},
+			{"the last option counts", ethFoo(0, 6, 2, 3, 7, 3, 3, 6), false},
+		}},
+		{"any over a stack in an extracted option of two kinds", "eth/foo where any(foo.options.a.blocks.k == 7)", counted + ownerOfTwoKinds, []selectKeyFrame{
+			{"the second block", ethFoo(0, 4, 3, 4, 6, 7), true},
+			{"behind the only block", ethFoo(0, 4, 3, 3, 6, 7), false},
+			{"no option", ethFoo(0, 0, 3, 3, 7), false},
+		}},
+		{"bracket on a stack in an extracted option of two kinds", "eth/foo[options.a.blocks[1].k == 7]", counted + ownerOfTwoKinds, []selectKeyFrame{
+			{"the second block", ethFoo(0, 4, 3, 4, 6, 7), true},
+			{"one block", ethFoo(0, 4, 3, 3, 6, 7), false},
+		}},
+		{"region of one more byte than a field says", "eth/foo", counted + `
+parser F(packet_in pkt, out foo_h h) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 1)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 2): step; (false, _): reject; } }
+    state step { pc.decrement(1); pkt.advance(8); transition walk; }
+}
+`, []selectKeyFrame{
+			{"one byte short", ethFoo(0, 0), false},
+			{"all of it", ethFoo(0, 0, 9), true},
+			{"two of three", ethFoo(0, 2, 2, 2), false},
+			{"three of three", ethFoo(0, 2, 2, 2, 2), true},
+		}},
+		{"next layer behind a region of one more byte than a field says", "eth/foo/bar", counted + `
+parser F(packet_in pkt, out foo_h h) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 1)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 2): step; (false, _): reject; } }
+    state step { pc.decrement(1); pkt.advance(8); transition walk; }
+}
+`, []selectKeyFrame{
+			{"behind it", ethFoo(0, 1, 2, 2, 0x77), true},
+			{"in it", ethFoo(0, 1, 2, 0x77, 9), false},
+		}},
+		{"fault in a region of one more byte than a field says", "eth/foo@f{2} where f.n == 1", counterExtern + "const bit<8> KUNAI_FOO_FOO_NEXT = 1;" + writeBack + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 1)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 2): step; (false, _): reject; } }
+    state step { pkt.extract(o); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"the second foo behind the region", ethFoo(1, 1, 2, 9, 0, 1, 2, 2), true},
+			{"one byte early", ethFoo(1, 1, 2, 9, 1, 0, 2, 2), false},
+		}},
+		{"walk that the depth limit ends inside a region", "eth/foo where foo.s[2].k == 7", counted + onePerByte, []selectKeyFrame{
+			{"two of three entries pushed", ethFoo(2, 3, 1, 1, 7), false},
+		}},
+		{"runtime index past the entries of a walk that the depth limit ends", "eth/foo where foo.s[foo.next].k == 7", counted + onePerByte, []selectKeyFrame{
+			{"entry 2", ethFoo(2, 3, 1, 1, 7), false},
+			{"entry 1", ethFoo(1, 3, 1, 7, 1), true},
+		}},
+		{"any over a walk that the depth limit or an end marker ends", "eth/foo where any(foo.s.k == 7)", counted + onePerByte, []selectKeyFrame{
+			{"behind the last entry", ethFoo(2, 3, 1, 1, 7), false},
+			{"behind the end marker", ethFoo(2, 3, 1, 0, 7), false},
+			{"the last entry", ethFoo(2, 3, 1, 7, 1), true},
+		}},
+		{"all over a walk that the depth limit or an end marker ends", "eth/foo where all(foo.s.k == 1)", counted + onePerByte, []selectKeyFrame{
+			{"behind the last entry", ethFoo(2, 3, 1, 1, 7), true},
+			{"behind the end marker", ethFoo(2, 3, 1, 0, 7), true},
+			{"the last entry", ethFoo(2, 3, 1, 7, 1), false},
+		}},
+		{"walk that pushes what its counter says", "eth/foo where all(foo.s.k == 1)", counted + "const bit<8> FOO_MAX_DEPTH = 4;" + countedPush, []selectKeyFrame{
+			{"every entry", ethFoo(0, 2, 1, 1, 7), true},
+			{"the last entry", ethFoo(0, 2, 1, 7, 1), false},
+			{"more than the stack holds", ethFoo(0, 5, 1, 1, 1, 1, 1), false},
+			{"past the frame", ethFoo(0, 3, 1, 1), false},
+		}},
+		{"walk that the depth limit ends short of its counter", "eth/foo where any(foo.s.k == 7)", counted + "const bit<8> FOO_MAX_DEPTH = 2;" + countedPush, []selectKeyFrame{
+			{"the third entry", ethFoo(0, 4, 1, 1, 7, 1), true},
+			{"behind it", ethFoo(0, 4, 1, 1, 1, 7), false},
+		}},
+		{"counted walk that some packets skip", "eth/foo where foo.s[0].k == 7", counted + "const bit<8> FOO_MAX_DEPTH = 3;" + `
+header e_h { bit<8> k; bit<8> v; }
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out e_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition select(h.next) { 0: accept; default: walk; } }
+    state walk { transition select(pc.is_zero()) { true: accept; false: push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"walked", ethFoo(1, 1, 7, 0), true},
+			{"skipped", ethFoo(0, 1, 7, 0), false},
+		}},
+		{"counted walk that some packets skip, and the next layer", "eth/foo/bar", counted + "const bit<8> FOO_MAX_DEPTH = 3;" + `
+header e_h { bit<8> k; bit<8> v; }
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out e_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition select(h.next) { 0: accept; default: walk; } }
+    state walk { transition select(pc.is_zero()) { true: accept; false: push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"walked", ethFoo(1, 1, 7, 0, 0x77), true},
+			{"skipped", ethFoo(0, 1, 0x77, 0, 9), true},
+			{"skipped, 0x77 where the walk would end", ethFoo(0, 1, 9, 0, 0x77), false},
+		}},
+		{"counted walk with an end marker", "eth/foo where any(foo.s.v == 7)", counted + "const bit<8> FOO_MAX_DEPTH = 3;" + `
+header e_h { bit<8> k; bit<8> v; }
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out e_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, _): push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"in front of the marker", ethFoo(0, 3, 1, 7, 0, 0, 1, 1), true},
+			{"behind it", ethFoo(0, 3, 1, 1, 0, 0, 1, 7), false},
+		}},
+		{"counted walk that refuses an entry", "eth/foo", counted + "const bit<8> FOO_MAX_DEPTH = 3;" + `
+header e_h { bit<8> k; bit<8> v; }
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out e_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition select(s.last.k) { 1: walk; default: reject; } }
+}
+`, []selectKeyFrame{
+			{"none refused", ethFoo(0, 2, 1, 0, 1, 0), true},
+			{"the second", ethFoo(0, 2, 1, 0, 9, 0), false},
+		}},
+		{"counted walk over entries with a tail", "eth/foo where foo.s[1].k == 7", counted + "const bit<8> FOO_MAX_DEPTH = 3;" + `
+@kunai_variable_tail[len_field=v, scale=1]
+header e_h { bit<8> k; bit<8> v; }
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out e_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"behind the tail", ethFoo(0, 2, 1, 1, 9, 7, 0), true},
+			{"in the tail", ethFoo(0, 2, 1, 1, 7, 9, 0), false},
+			{"one entry", ethFoo(0, 1, 1, 1, 9, 7, 0), false},
+		}},
+		{"next layer behind counted entries with a tail", "eth/foo/bar", counted + "const bit<8> FOO_MAX_DEPTH = 3;" + `
+@kunai_variable_tail[len_field=v, scale=1]
+header e_h { bit<8> k; bit<8> v; }
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out e_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"behind the tail", ethFoo(0, 1, 1, 1, 9, 0x77), true},
+			{"in the tail", ethFoo(0, 1, 1, 1, 0x77, 9), false},
+		}},
+		{"counter set and changed before the walk", "eth/foo where foo.s[1].k == 7", counted + "const bit<8> FOO_MAX_DEPTH = 3;" + `
+header e_h { bit<8> k; bit<8> v; }
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out e_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); pc.decrement(1); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"two of three", ethFoo(0, 3, 1, 0, 7, 0), true},
+			{"one of two", ethFoo(0, 2, 1, 0, 7, 0), false},
+		}},
+		{"declared stack on a parser of one state", "eth/foo", counted + `
+parser F(packet_in pkt, out foo_h h, @kunai_layout[after=primary] @kunai_stack_count[field=n] out o_h[4] s) {
+    state start { pkt.extract(h); transition accept; }
+}
+`, []selectKeyFrame{
+			{"no entry", ethFoo(0, 0), true},
+			{"cut short", ethFoo(0), false},
+		}},
+		{"counter decremented by a peeked byte of 1", "eth/foo/bar", counted + `
+parser F(packet_in pkt, out foo_h h) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition mid; }
+    state mid { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: step; } }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"by 1", ethFoo(0, 4, 9, 1, 9, 0x77), true},
+			{"by 0", ethFoo(0, 2, 9, 0, 0x77), true},
+			{"by 2", ethFoo(0, 4, 9, 2, 0x77), true},
+			{"by more than it holds", ethFoo(0, 1, 9, 2, 0x77), false},
+		}},
+		{"counter decremented by a peeked byte of 1 in a loop", "eth/foo/bar", counted + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, _): step; } }
+    state step { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(16); transition walk; }
+}
+`, []selectKeyFrame{
+			{"by 1", ethFoo(0, 2, 9, 1, 9, 1, 0x77), true},
+			{"by 2", ethFoo(0, 2, 9, 2, 0x77), true},
+			{"by more than it holds", ethFoo(0, 1, 9, 2, 0x77), false},
+		}},
+		{"advance by a peeked length in a loop with another counter step", "eth/foo/bar", counted + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, _): step; } }
+    state step { pc.decrement(1); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+}
+`, []selectKeyFrame{
+			{"by 3", ethFoo(0, 1, 9, 3, 9, 0x77), true},
+			{"by 0", ethFoo(0, 1, 0x77, 0, 9), false},
+			{"by 1", ethFoo(0, 1, 9, 1, 9), false},
+			{"by 0 with 0x77 everywhere", ethFoo(0, 1, 0x77, 0, 0x77, 0x77), false},
+		}},
+		{"advance by a peeked length in a loop without a counter", "eth/foo", counted + `
+parser F(packet_in pkt, out foo_h h) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 0: accept; default: step; } }
+    state step { pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+}
+`, []selectKeyFrame{
+			{"by 3", ethFoo(0, 0, 9, 3, 9, 0), true},
+			{"by 0", ethFoo(0, 0, 9, 0, 0), false},
+			{"by 1", ethFoo(0, 0, 9, 1, 0), false},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

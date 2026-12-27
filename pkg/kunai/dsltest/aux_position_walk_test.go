@@ -16,9 +16,8 @@ import (
 
 // walker runs a parser block on a packet the way the spec does
 // (spec/lean/Kunai/Eval/Machine.lean, `run`): the reference for where a
-// header lies. It leaves out what the vocabularies here do not use:
-// options found without an extract, stacks that can fill up, and declared
-// lengths.
+// header lies. It leaves out what the vocabularies here do not use: stacks
+// that can fill up, and declared lengths.
 type walker struct {
 	spec     *vocab.ProtocolSpec
 	pkt      []byte
@@ -217,10 +216,30 @@ func (w *walker) next(s *vocab.ParseState) (int, error) {
 			}
 			return !m.IsWildcard && (!readable[i] || vals[i] != want)
 		}) {
+			w.sight(t.Select, c)
 			return c.Target, nil
 		}
 	}
 	return t.Select.Default, nil
+}
+
+// sight places an option at the cursor when the matched case names one of
+// its kinds and the state it leads to does not extract it (D-030).
+func (w *walker) sight(sel *vocab.SelectOp, hit vocab.SelectCase) {
+	m := w.spec.ParseStateMachine
+	if hit.Target < 0 {
+		return
+	}
+	for i, k := range sel.Keys {
+		if k.Kind != vocab.SelectKeyLookahead || hit.Values[i].IsWildcard {
+			continue
+		}
+		for name, aux := range m.AuxLayouts {
+			if slices.Contains(aux.Kinds, hit.Values[i].Value) && !slices.ContainsFunc(m.States[hit.Target].Extracts, func(ex vocab.ExtractOp) bool { return ex.OutParam == name }) {
+				w.views[name] = w.cursor
+			}
+		}
+	}
 }
 
 // step runs one state and returns the next.
@@ -481,6 +500,54 @@ parser F(packet_in pkt, out foo_h h, out one_h m, out o_h o) {
     state start { pkt.extract(h); pkt.extract(o); pc.set((bit<8>)(h.b + 0)); transition walk; }
     state walk { transition select(pc.is_zero()) { true: accept; false: step; } }
     state step { pkt.extract(m); pc.decrement(1); transition select(m.v) { 0: walk; 1: walk; 2: walk; default: reject; } }
+}
+`,
+	"option of two kinds skipped by its length": counterExtern + auxPositionHeaders + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, 1): parse_o; (false, 2): parse_o; (false, 3): other; (false, _): reject; } }
+    state parse_o { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+    state other { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`,
+	"option skipped by its length like the ones without a name": auxPositionHeaders + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 0: accept; 1: parse_o; 5: reject; default: parse_o; } }
+    state parse_o { pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+}
+`,
+	"region of two more bytes than a field says": counterExtern + `
+header foo_h { bit<8> a; bit<8> b; }
+@kunai_writeback[source=pad, parent=foo.a]
+header o_h { bit<8> k; bit<8> pad; }
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 2)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, 1): opt; (false, 2): opt; (false, _): reject; } }
+    state opt { pkt.extract(o); pc.decrement(2); transition walk; }
+}
+`,
+	"counter decremented by a peeked byte in front of the region": counterExtern + auxPositionHeaders + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition mid; }
+    state mid { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); transition parse_o; }
+    state parse_o { pkt.extract(o); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: step; } }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`,
+	"counter that counts options": counterExtern + auxPositionHeaders + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, 1): opt; (false, _): skip; } }
+    state opt { pkt.extract(o); pc.decrement(1); transition walk; }
+    state skip { pc.decrement(1); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
 }
 `,
 	"write-backs without a tail": `
