@@ -300,8 +300,8 @@ A static function that accepts direct reads is read directly.
 
 ### Check argument positions
 
-When `--arg-filter`, `--arg-echo` or `--record` reads arguments, bpf-ninja checks that each one is in the register its BTF prototype gives.
-In a static function, an instruction must read the last argument register, and no path to that instruction may overwrite the register without reading it first.
+When `--arg-filter`, `--arg-echo` or `--record` reads arguments, bpf-ninja checks the function's BTF prototype.
+A static function must declare two to five parameters and read the last argument register at an instruction that no path reaches after writing that register.
 In a global function too, a vector, or a struct or integer of more than 8 bytes, passed by value is an error.
 If the check fails when the capture starts, bpf-ninja attaches to no target. See [Check that arguments stay in registers](../arg-member-filter.md#check-that-arguments-stay-in-registers) for the remedies.
 Hooks tagged by `inject-run` skip this check.
@@ -321,7 +321,7 @@ The check rejects these cases:
 - The saved context overlaps or lies above a stack buffer passed to a helper or kfunc. Before it is reloaded, there is a call or a write through a non-stack pointer.
 - The context is saved before a call to a helper or kfunc that receives both a stack pointer and a value that may be a function pointer. Such a call is passed a callback that may write to the frame.
 - Stack arguments are stored through r11, the register that Linux 7.2 and later use for the sixth and later arguments.
-- The program has more than 32767 instructions, and the kernel does not show which function one of its calls reaches.
+- The kernel's output leaves the destination of a BPF call ambiguous, for example when its offset exceeds 16 bits.
 - On a host other than x86-64, the translated instructions hide the helper IDs. You can avoid this by granting CAP_SYSLOG and keeping `kernel.kptr_restrict` below 2.
 
 When the check rejects a target, capture at a caller or at a global function.
