@@ -3,6 +3,7 @@ package dsltest
 import (
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/google/gopacket/layers"
@@ -343,4 +344,37 @@ func TestBracketTwoOptionAccumulator(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestRepeatedLayerBracketNotFolded: the brackets of a repeated layer hold
+// on every header. Two option equalities in one are checked once, behind
+// the chain, so such a filter is refused, also with a where clause on the
+// layer.
+func TestRepeatedLayerBracketNotFolded(t *testing.T) {
+	v := selectKeyVocab(t, counterExtern+`
+const bit<8> KUNAI_FOO_FOO_NEXT = 1;
+header foo_h { bit<8> next; bit<8> n; }
+header a_h { bit<8> kind; bit<8> length; }
+header b_h { bit<8> kind; bit<8> length; }
+parser F(packet_in pkt, out foo_h h, out a_h a, out b_h b) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 2): parse_a; (false, 3): parse_b; (false, _): skip; } }
+    state parse_a { pkt.extract(a); pc.decrement(2); transition select(a.length) { 2: walk; default: reject; } }
+    state parse_b { pkt.extract(b); pc.decrement(2); transition select(b.length) { 2: walk; default: reject; } }
+    state skip { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+}
+`)
+	for _, expr := range []string{
+		"eth/foo@f[a.length == 2, b.length == 2]{2}",
+		"eth/foo@f[a.length == 2, b.length == 2]{2} where f.next == 0",
+		"eth/foo@f[a.length == 2, b.length == 2]{1,2} where f.options.valid",
+	} {
+		if _, err := kunai.CompileWithVocab(expr, v, codegen.Capabilities{}); err == nil || !strings.Contains(err.Error(), "the folded check runs once") {
+			t.Errorf("%s: err = %v; want a refusal", expr, err)
+		}
+	}
+	r := NewWithVocab(t, "eth/foo@f[a.length == 2]{2} where f.next == 0", v)
+	r.MustMatch(t, ethFoo(1, 2, 2, 2, 0, 2, 2, 2), "a in both")
+	r.MustReject(t, ethFoo(1, 0, 0, 2, 2, 2), "a in the last only")
 }

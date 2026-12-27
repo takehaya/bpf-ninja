@@ -83,8 +83,7 @@ type accPlan struct {
 // when something else still reads one of the layer's options (a bracket
 // predicate other than `== <integer>`, or a rest conjunct, capture field
 // or capture condition naming the option), or when a layer that repeats
-// has its brackets folded and no where conjunct on it. It is also refused
-// when two or more layers each query two or more options, or when the
+// has its brackets folded. It is also refused when two or more layers each query two or more options, or when the
 // equalities exceed accMaxAtoms. Without a candidate layer it returns nil
 // and no reason.
 //
@@ -123,13 +122,12 @@ func buildAccPlan(p *ir.Program, where *ir.Condition, qo queriedOptions) (*accPl
 	if !b.coversDemand() {
 		return nil, ""
 	}
-	if len(plan.folded) > 0 && !b.whereOnLayer && !accLayerAlwaysPresent(layer, qo) {
+	if len(plan.folded) > 0 && layer.CanRepeat() {
 		// One check per instance would need the accumulator reset between
-		// instances. Defence only: the resolver refuses a repeated tcp, the
-		// one protocol with a length-byte option walk today.
-		if layer.CanRepeat() {
-			return nil, fmt.Sprintf("%s may match several headers, each running its bracket, but the folded check runs once; add a where term on it, such as `%s.options.valid`", layer.DisplayName(), layer.DisplayName())
-		}
+		// instances; the check after the chain sees the last one only.
+		return nil, fmt.Sprintf("%s may match several headers, each running its bracket, but the folded check runs once; keep one option in the bracket", layer.DisplayName())
+	}
+	if len(plan.folded) > 0 && !b.whereOnLayer && !accLayerAlwaysPresent(layer, qo) {
 		plan.inLayer = true
 	}
 	// Cap the total number of option-field equality atoms. All atoms lower

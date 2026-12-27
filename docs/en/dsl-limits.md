@@ -15,7 +15,7 @@ This section lists the forms that are well typed but that the generator does not
 |---|---|
 | Predicates | Bracket predicates that read options found by the walk, or elements of a stack counted by pushes, are not generated where they would be evaluated before the recording. Move them to the where clause to have them evaluated. |
 | Predicates | `in @set` is generated only when the host passes `Lang.SetSlots`. |
-| Options | An expression that reads two or more options of one TLV layer is generated only when every read is `<option>.<field> == <const>`. Each read must be inside brackets or in a top-level `and` of the where clause. At most `accMaxAtoms`, 16, equalities can be folded. |
+| Options | An expression that reads two or more options of one TLV layer is generated only when every read is `<option>.<field> == <const>`. Each read must be inside brackets or in a top-level `and` of the where clause. At most `accMaxAtoms`, 16, equalities can be folded. The brackets of a repeated layer hold one such equality only, because the folded check runs once, after the chain. |
 | where | Arithmetic nests at most `maxArithDepth`, 16 levels. `Bool == Bool` uses one level per nesting, and `Bool == Bool` itself nests at most 11 levels. |
 | where | `in` can be used only inside brackets. In the where clause, write a chain of `or`. |
 | capture | Captures that take a list of fields are not generated. |
