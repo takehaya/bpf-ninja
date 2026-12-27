@@ -48,11 +48,16 @@ type ownedPoint struct {
 	readStat func(int) ([]program.StatSample, error)
 }
 
-func newCounter(name string, stats []string, args []string, expr string) (*ownedCounter, error) {
-	if _, err := parseSelector(name); err != nil {
+func newCounterRequest(name string, stats, args []string, expr string) (*counterRequest, error) {
+	s, err := parseSelector(name)
+	if err != nil {
 		return nil, err
 	}
-	return parseCounter(name, stats, args, expr)
+	def, err := parseCounter(s.name, stats, args, expr)
+	if err != nil {
+		return nil, err
+	}
+	return &counterRequest{selector: s, def: def}, nil
 }
 
 // Rules can check expressions before a concrete hook name exists.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -344,6 +345,67 @@ func TestStatSequences(t *testing.T) {
 	}
 }
 
+// Keep the command list separately from the decisions for individual hooks.
+// A request without a winning hook still needs its own row in the inventory.
+type modelRequest struct {
+	selector counterKey
+	count    string
+	rule     bool
+}
+
+type modelRequests []modelRequest
+
+func (list modelRequests) change(op string, s counterKey, count string, counting bool) modelRequests {
+	switch op {
+	case "skip":
+		for _, q := range list {
+			if q.selector.matches(s) {
+				return list
+			}
+		}
+		return append(modelRequests{{s, count, false}}, list...)
+	case "del":
+		count = ""
+	case "add", "replace":
+		// A narrower request can be omitted only when it would count
+		// the same hooks and would not have its own waiting row.
+		var last *modelRequest
+		rules := 0
+		for i, q := range list {
+			if s.overlaps(q.selector) {
+				last = &list[i]
+				if q.rule {
+					rules++
+				}
+			}
+		}
+		if counting && last != nil && last.count == count && last.selector.matches(s) && (!last.rule || rules == 1) {
+			return list
+		}
+	default:
+		return list
+	}
+	list = slices.DeleteFunc(list, func(q modelRequest) bool { return s.matches(q.selector) })
+	return append(list, modelRequest{s, count, false})
+}
+
+// A rule can supply multiple tables. An add or a del decides on its own.
+func (list modelRequests) markWinners(k counterKey, used map[int]bool) {
+	rule := false
+	for i, q := range slices.Backward(list) {
+		if rule && !q.rule {
+			return
+		}
+		if q.selector.matches(k) {
+			used[i] = true
+			if !q.rule {
+				return
+			}
+			rule = true
+		}
+	}
+}
+
 // Random commands against the rule written out for each single hook. The
 // hooks and programs differ in every way that the patterns can tell apart.
 func TestStatSelectionModel(t *testing.T) {
@@ -371,11 +433,13 @@ func TestStatSelectionModel(t *testing.T) {
 			keys[k] = new(hook)
 		}
 		o := new(counterOwner)
+		var requests modelRequests
 		if seed%2 == 1 { // two entries of a rule add up at h_m
 			var err error
 			if o, _, err = ruleCounters(t, `[{"program":"x","auto":true,"hook":"h","stat":[{"func":"h*","count":"calls"},{"func":"*_m","count":"bytes"}]}]`); err != nil {
 				t.Fatal(err)
 			}
+			requests = modelRequests{{counterKey{"h*", "x"}, "calls", true}, {counterKey{"*_m", "x"}, "bytes", true}}
 			for k, h := range keys {
 				if k.rule == "x" {
 					h.want = map[string]string{"h": "calls", "ha": "calls", "h_m": "calls, bytes", "g_m": "bytes"}[k.name]
@@ -389,17 +453,19 @@ func TestStatSelectionModel(t *testing.T) {
 			var line string
 			s, def := pick(r, selectors), pick(r, []string{"calls", "bytes"})
 			selected, _ := parseSelector(s)
-			conflict, stops, wanted := false, false, false
+			conflict, stops, wanted, kept := false, false, false, false
 			for k, h := range keys {
 				if selected.matches(k) {
 					conflict = conflict || h.counts != "" && h.counts != def
 					stops = stops || h.counts != ""
 					wanted = wanted || h.want != ""
+					kept = kept || h.decided && h.want != def
 				}
 			}
 			failed := false
 			update := func(k counterKey, h *hook) {}
-			switch pick(r, []string{"add", "add", "skip", "replace", "del", "load", "load", "load", "exit"}) {
+			op := pick(r, []string{"add", "add", "skip", "replace", "del", "load", "load", "load", "exit"})
+			switch op {
 			case "load":
 				rule, name := pick(r, []string{"x", "x2", "x3", "y", "y2"}), pick(r, []string{"h", "ha", "h_m", "g", "g_m"})
 				line = "load " + rule + " " + name
@@ -447,7 +513,20 @@ func TestStatSelectionModel(t *testing.T) {
 			if refused != failed {
 				t.Fatalf("seed %d: refused %t, want %t\n%s", seed, refused, failed, strings.Join(trace, "\n"))
 			}
-			waits := false
+			if op == "skip" && kept && !strings.Contains(screen, "stat: keeps ") {
+				t.Fatalf("seed %d: silent skip\n%s", seed, strings.Join(trace, "\n"))
+			}
+			if strings.Contains(screen, "stat: waiting for hook ") {
+				read, err := o.request(follow.StatRequest{Op: "read", Func: s})
+				if err != nil || read.Miss {
+					t.Fatalf("seed %d: waiting selector %s missing: %v\n%s", seed, s, err, strings.Join(trace, "\n"))
+				}
+			}
+			if !failed {
+				requests = requests.change(op, selected, def, stops && !conflict)
+			}
+			used := map[int]bool{}
+			tables := 0
 			for k, h := range keys {
 				if !failed && selected.matches(k) {
 					update(k, h)
@@ -471,7 +550,10 @@ func TestStatSelectionModel(t *testing.T) {
 				default:
 					h.id = c.id
 				}
-				waits = waits || h.want != ""
+				if h.counts != "" {
+					requests.markWinners(k, used)
+					tables += 1 + strings.Count(h.counts, ", ")
+				}
 			}
 			list := f.run("list")
 			for k, h := range keys {
@@ -479,8 +561,22 @@ func TestStatSelectionModel(t *testing.T) {
 					t.Fatalf("seed %d: %s deleted %t, want %+v\n%s\n%s", seed, k, deleted, h, strings.Join(trace, "\n"), list)
 				}
 			}
-			if waits && len(o.counters) == 0 && !strings.Contains(list, "waiting") {
-				t.Fatalf("seed %d: nothing waits\n%s", seed, strings.Join(trace, "\n"))
+			waiting := 0
+			for i, q := range requests {
+				if q.count == "" || used[i] {
+					continue
+				}
+				waiting++
+				if !q.rule {
+					tables++
+				}
+				row := fmt.Sprintf("%s %s %s 0 - waiting", q.selector.rule, q.selector.name, q.count)
+				if !slices.Contains(strings.Split(list, "\n"), row) {
+					t.Fatalf("seed %d: missing %s\n%s\n%s", seed, row, strings.Join(trace, "\n"), list)
+				}
+			}
+			if strings.Count(list, " - waiting") != waiting || o.tableCount(o.origins()) != tables {
+				t.Fatalf("seed %d: want %d waiting rows and %d tables\n%s\n%s", seed, waiting, tables, strings.Join(trace, "\n"), list)
 			}
 		}
 	}
@@ -494,12 +590,12 @@ func TestStatSkipExisting(t *testing.T) {
 		{"del rec_b@later", "stat: nothing to stop now, rec_b@later only affects later loads\nstat: deletes waiting rec_b@later (calls)\n" +
 			"stat: rec_b@later stays deleted on later loads until added again"},
 		// egress has a rule entry that asks for the same.
-		{"add rec_* calls --skip-existing", "stat: keeps rec_pols@ingress (bytes)\nstat: keeps rec_a@later (bytes)\nstat: keeps rec_b@later (deleted)"},
+		{"add rec_* calls --skip-existing", "stat: keeps rec_pols@ingress (bytes)\nstat: keeps rec_pols@egress (calls)\nstat: keeps rec_a@later (bytes)\nstat: keeps rec_b@later (deleted)"},
 		{"load later rec_a rec_b rec_c", ""},
 		{"load egress rec_pols", ""},
 		{"list", "egress rec_pols calls 1 1 counting\ningress rec_fib calls 1 1 counting\ningress rec_pols bytes 1 1 counting\n" +
 			"later rec_a bytes 1 1 counting\nlater rec_b - 0 - deleted\nlater rec_c calls 1 1 counting"},
-		{"add rec_c@later bytes --skip-existing", "stat: keeps rec_c@later (calls)\nstat: nothing added, every hook that matches rec_c@later is already decided"},
+		{"add rec_c@later bytes --skip-existing", "stat: keeps rec_c@later (calls)\nstat: keeps rec_*@* (calls)\nstat: nothing added, every hook that matches rec_c@later is already decided"},
 	}}.run(t)
 	if o := f.o; len(o.requests) != 5 || o.requests[0].selector.name != "rec_*" {
 		t.Errorf("not in front: %+v", o.requests)
@@ -517,7 +613,7 @@ func TestStatReplace(t *testing.T) {
 		{"exit egress", ""},
 		{"add rec_pols@egress calls --replace", "final rec_pols@egress stat 1 calls 1\nfinal rec_pols@egress stat 2 calls 1\nstat: waiting for hook rec_pols@egress"},
 		{"add rec_plos calls --replace", "stat: waiting for hook rec_plos@*"},
-		{"list", "egress rec_pols calls 0 - waiting\ningress rec_fib calls 1 1 counting\ningress rec_pols bytes 1 1 counting\ningress rec_pols calls 1 1 counting"},
+		{"list", "* rec_plos calls 0 - waiting\negress rec_pols calls 0 - waiting\ningress rec_fib calls 1 1 counting\ningress rec_pols bytes 1 1 counting\ningress rec_pols calls 1 1 counting"},
 	}}.run(t)
 }
 
@@ -806,4 +902,116 @@ func TestStatFallbackInventory(t *testing.T) {
 	check("x*") // The stopped counter has no row for this load.
 	f.load("a", "x2")
 	check("y") // Now x2 has a skipped row, but y still missed the load.
+}
+
+func TestStatWaitingAdd(t *testing.T) {
+	for _, start := range []string{"pattern", "rule", "startup"} {
+		t.Run(start, func(t *testing.T) {
+			var flags []string
+			if start == "startup" {
+				flags = []string{"--func", "rec_pols@egress", "--stat", "calls"}
+			}
+			o, _, err := ruleCounters(t, twoRules, flags...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := newFakeLoads(t, o)
+			if start == "pattern" {
+				f.load("ingress", "rec_fib")
+				f.run("add rec_* calls")
+			}
+			if start != "startup" {
+				f.run("add rec_pols@egress calls")
+			}
+			rep, err := o.request(follow.StatRequest{Op: "read", Func: "rec_pols@egress"})
+			if err != nil || rep.Miss || !strings.Contains(f.run("list"), "egress rec_pols calls 0 - waiting") {
+				t.Errorf("waiting selector missing: %+v %v", rep, err)
+			}
+			if got := o.tableCount(o.origins()); got != len(o.counters)+1 {
+				t.Errorf("charged %d tables for %d counters and one waiting add", got, len(o.counters))
+			}
+		})
+	}
+}
+
+func TestStatDelAtRequestLimit(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		o := new(counterOwner)
+		f := newFakeLoads(t, o)
+		f.load("p", "h1", "h2")
+		f.run("add h* calls")
+		for i := range maxCounterRequests - 1 {
+			o.requests = append(o.requests, &counterRequest{selector: counterKey{fmt.Sprintf("h%d", i+3), "x"}})
+		}
+		if got := f.run("del h3@p"); !strings.Contains(got, errTooManyRequests.Error()) {
+			t.Fatalf("pure exclusion at limit: %s", got)
+		}
+		if replace {
+			_, err := o.request(follow.StatRequest{Op: "add", Func: "h*", Stat: "bytes", Replace: true,
+				Final: func(follow.StatReply) error { return errors.New("client gone") }})
+			if err == nil || len(o.stopped) != 2 {
+				t.Fatal(err, o.stopped)
+			}
+		}
+		for _, name := range []string{"h1", "h2"} {
+			if got := f.run("del " + name + "@p"); !strings.HasPrefix(got, "final "+name+"@p stat 1 calls 1\n") {
+				t.Errorf("replace %t: %s", replace, got)
+			}
+		}
+		if len(o.counters)+len(o.stopped) != 0 {
+			t.Error("counters left after del")
+		}
+	}
+}
+
+func TestStatAddAfterRefusal(t *testing.T) {
+	o, _, err := ruleCounters(t, `[{"program":"p","auto":true,"hook":"h","stat":[{"func":"*","count":"calls"},{"func":"h","count":"bytes","filter":"eth"}]}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeLoads(t, o)
+	f.load("p", "h")
+	f.exit("p")
+	f.run("add h calls --skip-existing")
+	if o.issues[counterKey{"h", "p"}] == "" {
+		t.Fatal("skip-existing cleared an earlier refusal")
+	}
+	f.run("add h@p calls")
+	if got := f.run("list"); !strings.Contains(got, "p h calls 0 - waiting") {
+		t.Error(got)
+	}
+	f.load("p", "h")
+	if got := f.run("list"); !strings.Contains(got, "p h calls 1 1 counting") {
+		t.Error(got)
+	}
+}
+
+func TestStatSkipExistingPattern(t *testing.T) {
+	f := newFakeLoads(t, new(counterOwner))
+	f.load("ingress", "rec_pols")
+	f.run("add rec_* bytes")
+	if got := f.run("add *@egress calls --skip-existing"); !strings.Contains(got, "stat: keeps rec_*@* (bytes)") {
+		t.Error(got)
+	}
+}
+
+func TestStatFallbackAfterDel(t *testing.T) {
+	f := newFakeLoads(t, new(counterOwner))
+	f.load("p", "h1", "h2")
+	f.run("add h* calls")
+	f.run("add other bytes")
+	f.run("del h2@p")
+	f.run("del other@p")
+	f.run("add waiting@p calls")
+	f.o.refused(syscallhook.Refusal{RuleProgram: "p", Program: "p", Outcome: "original_loaded", Reason: "unsupported"})
+	got := f.run("list")
+	if !strings.Contains(got, "* other bytes 0 - waiting") || !strings.Contains(got, "p waiting calls 0 - incomplete") {
+		t.Error(got)
+	}
+	for name, gaps := range map[string]string{"h2@p": "0", "h1@p": "1", "waiting@p": "1", "*": "1"} {
+		r, err := f.o.request(follow.StatRequest{Op: "read", Func: name})
+		if err != nil || r.Miss || !strings.Contains(r.Diagnostic, "follow_gaps="+gaps+" ") {
+			t.Errorf("%s: %+v %v", name, r, err)
+		}
+	}
 }

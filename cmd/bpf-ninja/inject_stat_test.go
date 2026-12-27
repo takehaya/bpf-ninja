@@ -24,6 +24,15 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
+// Construct a concrete counter without a rule for tests of a single hook.
+func newCounter(name string, stats, args []string, expr string) (*ownedCounter, error) {
+	r, err := newCounterRequest(name, stats, args, expr)
+	if err != nil {
+		return nil, err
+	}
+	return r.def, nil
+}
+
 func TestInjectStatFlags(t *testing.T) {
 	for _, tc := range []struct {
 		args []string

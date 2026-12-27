@@ -141,11 +141,11 @@ func (o *counterOwner) dispatch(req follow.StatRequest, definition bool) (follow
 	case req.Op == "read" && !definition:
 		return o.snapshot(req)
 	case req.Op == "add" && (req.Replace && !req.SkipExisting && req.Final != nil || !req.Replace && !req.JSON):
-		c, err := newCounter(req.Func, append([]string{req.Stat}, req.MoreStats...), req.Args, req.Filter)
+		r, err := newCounterRequest(req.Func, append([]string{req.Stat}, req.MoreStats...), req.Args, req.Filter)
 		if err != nil {
 			return follow.StatReply{}, err
 		}
-		return o.add(req, c)
+		return o.add(req, r)
 	case req.Op == "del" && !definition && req.Func != "" && req.Final != nil:
 		return follow.StatReply{}, o.del(req)
 	default:
@@ -218,24 +218,29 @@ func (o *counterOwner) start(key counterKey, def *ownedCounter) {
 // decides for. The caller holds mu and attaches the counters. A load that
 // comes meanwhile either is in the history or finds r in the list.
 func (o *counterOwner) register(r *counterRequest, skip bool) ([]pastHook, []string, error) {
-	if o.redundant(r) {
+	if !skip && o.redundant(r) {
 		return nil, nil, nil
 	}
-	notes := o.effects(r)
+	var notes []string
 	if skip {
 		notes = o.keeps(r)
-	} else if err := conflictError(o.conflicts(r)); err != nil {
-		return nil, nil, err
+	} else {
+		if err := conflictError(o.conflicts(r)); err != nil {
+			return nil, nil, err
+		}
+		notes = o.effects(r)
 	}
 	list, work, err := o.plan(r, skip, nil)
 	if err != nil {
 		return nil, nil, err
 	}
 	o.requests = list
+	maps.DeleteFunc(o.issues, func(k counterKey, _ string) bool {
+		return k.name != "" && r.selector.matches(k) && o.find(k) == nil && slices.Contains(list.inPlay(k), r)
+	})
 	for _, w := range work {
 		if o.find(w.key) == nil {
 			o.start(w.key, r.def)
-			delete(o.issues, w.key)
 		}
 	}
 	return work, notes, nil
@@ -245,13 +250,9 @@ var errNoneCounted = errors.New("none of the loaded programs is counted, the cou
 
 // The counter also covers later loads, so it stays registered even if every
 // attach fails. Only then is the request an error.
-func (o *counterOwner) add(req follow.StatRequest, def *ownedCounter) (follow.StatReply, error) {
-	s, err := parseSelector(def.name)
-	if err != nil {
-		return follow.StatReply{}, err
-	}
-	r := &counterRequest{selector: s, def: def}
-	o.forgetGone(s)
+func (o *counterOwner) add(req follow.StatRequest, r *counterRequest) (follow.StatReply, error) {
+	o.forgetGone(r.selector)
+	var err error
 	var work []pastHook
 	var notes []string
 	if req.Replace {
@@ -277,7 +278,7 @@ func (o *counterOwner) add(req follow.StatRequest, def *ownedCounter) (follow.St
 		skipped = true
 		notes = append(notes, fmt.Sprintf("stat: %s point %d: %s", counterKey{p.funcName, p.load.rule}.label(), p.point, safeText(p.skipReason)))
 	}
-	if note := o.outcome(r); note != "" {
+	if note := o.outcome(r, req.SkipExisting); note != "" {
 		notes = append(notes, note)
 	}
 	if skipped && !counted {
@@ -294,11 +295,11 @@ func noteLines(notes []string) string {
 }
 
 // outcome says so if an add started no counter.
-func (o *counterOwner) outcome(r *counterRequest) string {
+func (o *counterOwner) outcome(r *counterRequest, skip bool) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	listed := slices.Contains(o.requests, r)
-	same := !listed && o.redundant(r)
+	same := !listed && !skip
 	exists := slices.ContainsFunc(o.counters, func(c *ownedCounter) bool { return r.selector.matches(c.counterKey) })
 	switch {
 	case listed && o.origins()[r]:
@@ -427,7 +428,8 @@ func (o *counterOwner) remove(s counterKey) (counterView, error) {
 	}
 	r := &counterRequest{selector: s}
 	list := o.requests.with(r)
-	if list.changes() > maxCounterRequests {
+	// Stopping a counter or collecting final counts must always be possible.
+	if len(found)+len(issues) == 0 && list.changes() > maxCounterRequests {
 		return counterView{}, errTooManyRequests
 	}
 	var notes []string

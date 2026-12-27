@@ -579,8 +579,10 @@ A started counter keeps its tables until `stat del` or `stat add --replace` ends
 
 - A bare `HOOK` means every program, loaded or not.
   A later request replaces the `waiting` rows it covers.
+  If a narrower `add` matches no counter, it gets its own `waiting` row even when a wider pattern asks for the same counts.
 - An `add` that asks a counter for something else is refused whole.
   `--skip-existing` counts only hooks that no earlier request matches.
+  The `stat: keeps` lines name the requests that still apply, including patterns that already matched another program.
   `--replace` ends the counters in the way and counts from zero.
 - Loaded programs count from attachment.
   If none can be counted, `add` exits with status 1 and still counts later loads.
@@ -669,7 +671,8 @@ Grouped tables share `max_entries` across copies of the same rule, hook and prog
   Later loads increase `follow_over_limit`.
   After 65,536 remembered hooks the list can be incomplete and new adds require a restart.
 - Requests fit in 65,536 bytes including JSON escaping and newline.
-  The supervisor keeps up to 1,024 requests besides the rules, without those that a later one covers.
+  The limit of 1,024 requests excludes rules and requests that a later one covers.
+  Even at the limit, `stat del` can stop counters, retrieve final counts and clear refusals.
 - `stat`, `stat del` and `stat add --replace` collect the output in an unnamed file under `$TMPDIR` or `/tmp` before printing it.
 - Refusals, missing hooks and late attachments leave the load running and mark affected counts incomplete.
   Program ID 0 indicates an unknown ID or fallback to the original program.

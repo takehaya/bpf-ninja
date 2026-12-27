@@ -138,7 +138,7 @@ func (v counterView) inventory(c *ownedCounter, r *statReading) []inventoryRow {
 // Whether c has no row for loads of its rule that fell back.
 func (v counterView) fellBack(c *ownedCounter) bool {
 	for rule := range v.fallbacks {
-		if len(c.points) == 0 && matchesHook(c.rule, rule) {
+		if len(c.points) == 0 && matchesHook(c.rule, rule) && v.requests.counts(c.name, rule) {
 			return true
 		}
 	}

@@ -20,11 +20,12 @@ func initialCounters(cmd *cli.Command, rules []syscallhook.Rule, logf func(strin
 	o := &counterOwner{logf: logf}
 	for _, rule := range rules {
 		for i, entry := range rule.Stat {
-			def, err := newCounter(entry.Func, []string{entry.Count}, entry.ArgFilter, entry.Filter)
+			r, err := newCounterRequest(entry.Func, []string{entry.Count}, entry.ArgFilter, entry.Filter)
 			if err != nil {
 				return nil, nil, fmt.Errorf("rule %q stat[%d] func %q: %w", rule.Program, i, entry.Func, err)
 			}
-			o.requests = append(o.requests, &counterRequest{selector: counterKey{entry.Func, rule.Program}, def: def, entry: i + 1})
+			r.selector.rule, r.entry = rule.Program, i+1
+			o.requests = append(o.requests, r)
 		}
 	}
 	explicit := len(stats) != 0 || len(names) != 0 || filters
@@ -56,15 +57,11 @@ func initialCounters(cmd *cli.Command, rules []syscallhook.Rule, logf func(strin
 }
 
 func (o *counterOwner) addInitial(name string, stats, args []string, expr string) error {
-	def, err := newCounter(name, stats, args, expr)
+	r, err := newCounterRequest(name, stats, args, expr)
 	if err != nil {
 		return err
 	}
-	s, err := parseSelector(name)
-	if err != nil {
-		return err
-	}
-	_, notes, err := o.register(&counterRequest{selector: s, def: def}, false)
+	_, notes, err := o.register(r, false)
 	for _, note := range notes {
 		if o.logf != nil {
 			o.logf("%s", note)

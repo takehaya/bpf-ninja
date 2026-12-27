@@ -107,14 +107,7 @@ func (l requestList) deleted(k counterKey) bool {
 
 // counts reports whether a request still counts hooks like name in a rule.
 func (l requestList) counts(name, rule string) bool {
-	for i, r := range l {
-		at := counterKey{r.selector.name, rule}
-		if r.def != nil && r.selector.matches(at) && overlap(name, at.name) &&
-			!slices.ContainsFunc(l[i+1:], func(q *counterRequest) bool { return q.entry == 0 && q.selector.matches(at) }) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(l.inPlay(counterKey{name, rule}), func(r *counterRequest) bool { return r.def != nil })
 }
 
 // origins returns the requests that the counters came from, including the
@@ -201,18 +194,21 @@ func (o *counterOwner) keeps(r *counterRequest) []string {
 	add := func(k counterKey, text string) {
 		notes = append(notes, fmt.Sprintf("stat: keeps %s (%s)", k.label(), text))
 	}
+	// A concrete request may already be named by its counter. A pattern
+	// can still decide for other hooks even after one match.
+	named := map[counterKey]*ownedCounter{}
 	for _, c := range o.conflicts(r) {
 		add(c.counterKey, c.describe())
+		named[c.counterKey] = c
 	}
-	from := o.origins()
 	for _, q := range o.requests.inPlay(r.selector) {
 		if q.def == nil {
 			add(q.selector, "deleted")
-		} else if !sameDefinition(q.def, r.def) && !from[q] {
+		} else if c := named[q.selector]; c == nil || !sameDefinition(c, q.def) {
 			add(q.selector, q.def.describe())
 		}
 	}
-	return firstNotes(notes)
+	return notes
 }
 
 func firstNotes(notes []string) []string {
@@ -263,14 +259,30 @@ func (o *counterOwner) redundant(r *counterRequest) bool {
 	if last.entry != 0 && len(from) > 1 && from[len(from)-2].entry != 0 {
 		return false
 	}
-	return !slices.ContainsFunc(o.history(), func(l injectedLoad) bool {
+	// A waiting add has its own row and reserves its first set of tables.
+	duplicate := last.entry == 0 && last.selector == r.selector && slices.Equal(last.def.raw, r.def.raw)
+	if !duplicate && !slices.ContainsFunc(o.counters, func(c *ownedCounter) bool { return r.selector.matches(c.counterKey) }) {
+		return false
+	}
+	for k := range o.issues {
+		if k.name != "" && r.selector.matches(k) && o.find(k) == nil {
+			return false
+		}
+	}
+	hasUncounted := func(l injectedLoad) bool {
 		for name := range l.hooks {
 			if k := (counterKey{name, l.rule}); r.selector.matches(k) && o.find(k) == nil {
 				return true
 			}
 		}
 		return false
-	})
+	}
+	for _, l := range o.loads {
+		if hasUncounted(l) {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(o.unknown, hasUncounted)
 }
 
 type pastHook struct {
