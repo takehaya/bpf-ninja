@@ -47,6 +47,8 @@ type StatRequest struct {
 	Final func(StatReply) error `json:"-"`
 	// Alive is installed by the server. It fails if the client has gone.
 	Alive func() error `json:"-"`
+	// Done closes when the heartbeat detects a disconnected client.
+	Done <-chan struct{} `json:"-"`
 }
 
 // EndsCounters reports whether the request can stop counters. Their final
@@ -116,7 +118,7 @@ func (s *Server) serveStat(w *wire, hello message) {
 			return
 		}
 		req.Alive = f.busy
-		stop = f.beat()
+		req.Done, stop = f.beat()
 	}
 	req.PID, req.Command = hello.PID, s.opts.Command
 	if req.Stream {
@@ -202,7 +204,7 @@ func (f *statFrames) busy() error { return f.reply(StatReply{Busy: true}) }
 
 // beat sends busy frames until stop returns. They tell a client that waits
 // for a long request from one whose supervisor no longer runs.
-func (f *statFrames) beat() (stop func()) {
+func (f *statFrames) beat() (<-chan struct{}, func()) {
 	done, joined := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(joined)
@@ -219,7 +221,7 @@ func (f *statFrames) beat() (stop func()) {
 			}
 		}
 	}()
-	return func() { close(done); <-joined }
+	return joined, func() { close(done); <-joined }
 }
 
 // Keep even a base64-encoded frame under 64 KiB. A chunk may split a

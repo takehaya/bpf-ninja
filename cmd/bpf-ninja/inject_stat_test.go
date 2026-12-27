@@ -228,6 +228,27 @@ func rawStat(t *testing.T, address, request string) (net.Conn, *json.Decoder) {
 	return conn, in
 }
 
+func TestStatQueuedReaderLeaves(t *testing.T) {
+	o := new(counterOwner)
+	server, opts := statServer(t, o)
+	queue := o.commandQueue()
+	queue <- struct{}{}
+	defer func() { <-queue }()
+	conn, in := rawStat(t, fmt.Sprintf("@%s/%d", opts.Namespace, server.Slot()), `{"op":"read"}`)
+	var reply follow.StatReply
+	if err := in.Decode(&reply); err != nil || !reply.Busy || o.readers.Load() != 1 {
+		t.Fatalf("queued reader: %+v %v", reply, err)
+	}
+	_ = conn.Close()
+	end := time.Now().Add(2 * opts.Stall)
+	for o.readers.Load() != 0 {
+		if time.Now().After(end) {
+			t.Fatal("departed client still holds its slot")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // A client that leaves the queue changes nothing.
 func TestStatDelClientGone(t *testing.T) {
 	c, err := newCounter("h", []string{"calls"}, nil, "")
@@ -236,7 +257,8 @@ func TestStatDelClientGone(t *testing.T) {
 	}
 	o := &counterOwner{counters: []*ownedCounter{c}}
 	server, opts := statServer(t, o)
-	o.commands.Lock()
+	queue := o.commandQueue()
+	queue <- struct{}{}
 	for _, request := range []string{`{"op":"del","func":"h"}`, `{"op":"add","func":"x","stat":"calls"}`} {
 		conn, in := rawStat(t, fmt.Sprintf("@%s/%d", opts.Namespace, server.Slot()), request)
 		var reply follow.StatReply
@@ -245,7 +267,7 @@ func TestStatDelClientGone(t *testing.T) {
 		}
 		_ = conn.Close()
 	}
-	o.commands.Unlock()
+	<-queue
 	// Closing the server waits for both handlers.
 	if err := server.Close(); err != nil {
 		t.Fatal(err)
@@ -351,17 +373,16 @@ func TestStatBlockedTerminal(t *testing.T) {
 			case err := <-done:
 				t.Fatalf("no output: %v", err)
 			}
-			end := time.Now().Add(time.Second)
-			for !o.commands.TryLock() {
-				if time.Now().After(end) {
-					t.Fatal("the terminal holds the command queue")
-				}
-				time.Sleep(time.Millisecond)
+			queue := o.commandQueue()
+			select {
+			case queue <- struct{}{}:
+			case <-time.After(time.Second):
+				t.Fatal("the terminal holds the command queue")
 			}
 			if want := map[string]int{"read": 1, "del": 0}[op]; len(o.counters) != want || len(o.stopped) != 0 {
 				t.Errorf("%d counting, %d stopped", len(o.counters), len(o.stopped))
 			}
-			o.commands.Unlock()
+			<-queue
 			time.Sleep(3 * opts.Stall)
 			close(out.release)
 			if err := <-done; err != nil || out.n < 2_000_000 {

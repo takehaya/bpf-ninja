@@ -96,7 +96,8 @@ func parseCounter(name string, stats, args []string, expr string) (*ownedCounter
 // lock. Link queries use a separate index published before unlocking.
 type counterOwner struct {
 	budget      program.StatBudget
-	commands    sync.Mutex
+	commands    chan struct{}
+	queueOnce   sync.Once
 	readers     atomic.Int32
 	stopping    atomic.Bool
 	mu          sync.Mutex
@@ -114,6 +115,11 @@ type counterOwner struct {
 	workers sync.WaitGroup
 	linksMu sync.Mutex
 	links   map[uint32][]uint32
+}
+
+func (o *counterOwner) commandQueue() chan struct{} {
+	o.queueOnce.Do(func() { o.commands = make(chan struct{}, 1) })
+	return o.commands
 }
 
 func (o *counterOwner) close() error {

@@ -108,8 +108,13 @@ func (o *counterOwner) request(req follow.StatRequest) (follow.StatReply, error)
 	}
 	// Serialize commands. Loads can attach between versions during add
 	// and reattach, and while a client receives the final counts.
-	o.commands.Lock()
-	defer o.commands.Unlock()
+	queue := o.commandQueue()
+	select {
+	case queue <- struct{}{}:
+		defer func() { <-queue }()
+	case <-req.Done:
+		return follow.StatReply{}, errors.New("stat client disconnected")
+	}
 	if o.stopping.Load() {
 		return follow.StatReply{}, errors.New("inject-run is stopping")
 	}
