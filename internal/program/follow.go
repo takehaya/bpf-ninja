@@ -101,7 +101,8 @@ func (p *Probe) admitFollower(t attach.Target) error {
 	own := p.observerLinksLocked(t.ProgID)
 	total, scanErr := tracingLinksOnWith(func() (int, error) {
 		var ids []uint32
-		n, err := scanTracingLinksOn(t.ProgID, 0, &ids)
+		kinds, err := scanTracingLinksOn(t.ProgID, 0, &ids)
+		n := len(kinds)
 		if err == nil && n > own && p.CounterLinks != nil {
 			counters := p.CounterLinks(t.ProgID)
 			for _, id := range ids {
@@ -244,56 +245,61 @@ func followerLinkDecision(total, own int, scanErr error) error {
 	return nil
 }
 
-// tracingLinksOn counts the tracing links whose target object has the given
-// ID and, unless btfID is 0, whose target function has that BTF ID in the
-// object's BTF. A link being published is retried; any unreadable walk fails
-// closed.
-func tracingLinksOn(progID uint32, btfID btf.TypeID) (int, error) {
-	return tracingLinksOnWith(func() (int, error) { return scanTracingLinksOn(progID, btfID, nil) })
+// tracingLinksOn returns the attach type of every tracing link whose target
+// object has the given ID and, unless btfID is 0, whose target function has
+// that BTF ID in the object's BTF. A link being published is retried; any
+// unreadable walk fails closed.
+func tracingLinksOn(progID uint32, btfID btf.TypeID) ([]ebpf.AttachType, error) {
+	return tracingLinksOnWith(func() ([]ebpf.AttachType, error) { return scanTracingLinksOn(progID, btfID, nil) })
 }
 
-func tracingLinksOnWith(scan func() (int, error)) (int, error) {
+func tracingLinksOnWith[T any](scan func() (T, error)) (T, error) {
+	var none T
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
-		var n int
-		n, err = scan()
+		var links T
+		links, err = scan()
 		if err == nil {
-			return n, nil
+			return links, nil
 		}
 		if !errors.Is(err, unix.EAGAIN) {
-			return 0, err
+			return none, err
 		}
 		time.Sleep(time.Millisecond)
 	}
-	return 0, err
+	return none, err
 }
 
-func scanTracingLinksOn(progID uint32, btfID btf.TypeID, ids *[]uint32) (int, error) {
+// ids, unless nil, gets the ID of each link found.
+func scanTracingLinksOn(progID uint32, btfID btf.TypeID, ids *[]uint32) ([]ebpf.AttachType, error) {
 	it := new(link.Iterator)
 	defer it.Close()
-	n := 0
+	var kinds []ebpf.AttachType
 	for it.Next() {
 		header, err := attach.LinkHeader(it.Link)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		if header.Type != link.TracingType {
 			continue
 		}
 		info, err := it.Link.Info()
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		tr := info.Tracing()
-		if tr != nil && tr.TargetObjectId == progID && (btfID == 0 || btf.TypeID(tr.TargetBtfId) == btfID) {
+		if tr == nil {
+			return nil, fmt.Errorf("tracing link %d: no target in its info", header.ID)
+		}
+		if tr.TargetObjectId == progID && (btfID == 0 || btf.TypeID(tr.TargetBtfId) == btfID) {
+			kinds = append(kinds, ebpf.AttachType(tr.AttachType))
 			if ids != nil {
 				*ids = append(*ids, header.ID)
 			}
-			n++
 		}
 	}
 	if it.Err() != nil {
-		return 0, it.Err()
+		return nil, it.Err()
 	}
-	return n, nil
+	return kinds, nil
 }

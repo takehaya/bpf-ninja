@@ -26,7 +26,7 @@ func TestBpfStatCaptureFullRing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = p.Close() }()
-	if n, err := tracingLinksOn(progID(t, prog), 0); err != nil || n != 1 {
+	if n, err := tracingLinksOn(progID(t, prog), 0); err != nil || len(n) != 1 {
 		t.Fatalf("links %d, want 1: %v", n, err)
 	}
 	unpin, err := pinThread(affinityCPUs(t)[0])

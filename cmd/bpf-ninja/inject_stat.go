@@ -369,6 +369,9 @@ func (c *ownedCounter) check(w pastHook, check *program.InjectedStatCheck) error
 	if err != nil {
 		return err
 	}
+	if err := program.CheckInjectedAttach(prog, w.key.name); err != nil {
+		return err
+	}
 	return check.Check(t, tf, w.l.hooks[w.key.name])
 }
 

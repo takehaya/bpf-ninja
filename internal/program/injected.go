@@ -12,26 +12,26 @@ import (
 
 // AttachInjectedStat adds an entry counter under the follower lock. A
 // capture can already be present. attachTarget still applies the per-function
-// tail call guard, counting every tracing link including our own.
+// tail call guard.
 func (p *Probe) AttachInjectedStat(t attach.Target, tf filter.TargetFilters, sites []uint32) (int, []attach.TargetDiagnostic, error) {
 	return p.attachStatFollower(0, t, tf, nil, true, sites)
 }
 
-// CheckInjectedStatReattach checks the links that would remain after
-// closing this counter. The actual attach checks again, with no exclusions.
-func CheckInjectedStatReattach(prog *ebpf.Program, name string, linkID uint32) error {
+// CheckInjectedAttach reports, before a counter's link closes, what would
+// refuse the counter that comes in its place. The link itself is an fentry,
+// which the tail call guard allows. The actual attach checks again.
+func CheckInjectedAttach(prog *ebpf.Program, name string) error {
 	guard, err := attach.NewExtensionGuard()
 	if err != nil {
 		return err
 	}
-	if err := guard.Check(prog, name, false); err != nil {
+	p := Probe{extensionGuard: guard}
+	unlock, _, err := p.checkTracedTailCallTarget(attach.Target{Program: prog, FuncName: name})
+	unlock()
+	if err != nil {
 		return err
 	}
-	p := Probe{extensionGuard: guard}
-	t := attach.Target{Program: prog, FuncName: name}
-	return tracedTailCallDecision(name, kernelHasTailCallAttachBug(),
-		func() bool { return performsTailCall(prog) },
-		func() (int, error) { return p.funcTracingLinksExcept(t, linkID) })
+	return guard.Check(prog, name, false)
 }
 
 // ReattachInjectedStat resumes a detached point of the same verified load.

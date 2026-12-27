@@ -104,7 +104,8 @@ func emitBatchedProbeReads(ptrReg asm.Register, stackTop int16, maxSpan uint32, 
 // ctx-only helpers accept direct loads on all of them. This is target
 // dependent, so a tiny, unattached load probe preserves working targets'
 // existing codegen and handles backports without guessing a version boundary.
-// Other errors propagate.
+// Other errors propagate. The load counts for the rule in tailcall_guard.go:
+// call this only after the guard and before the fexit is attached.
 func staticNeedsProbeRead(h *hook.Hook, target *ebpf.Program, name string, attachType ebpf.AttachType, availability attach.FuncAvailability) (bool, error) {
 	if availability.Unavailable() {
 		return false, fmt.Errorf("function %q: %s", name, availability.Explain())

@@ -15,26 +15,29 @@ import (
 	"github.com/takehaya/bpf-ninja/internal/attach"
 )
 
-// On an affected kernel, an fentry/fexit attach to a function of a program
-// that performs a tail call fails with EBUSY once that function holds a
-// fexit, and releasing the first link then fails its trampoline unlink
-// (WARN_ON_ONCE in bpf_tracing_link_release), after which the next
-// execution of the target can fault in __bpf_prog_enter_recur. A second
-// attach to a function that holds only fentry links works, and different
-// functions of the program do not affect each other. Kernels outside the
-// window attach every combination fine.
+// On an affected kernel, loading a tracing or freplace program for a function
+// of a program that performs tail calls makes the kernel forget how that
+// function enters its trampoline: by a jmp once the function has a fexit, by
+// a call while it has only fentry links. It then assumes a call. With only
+// fentry links that is right, and every later attach and close works. With a
+// fexit it is wrong: the next attach fails with EBUSY, and so does the next
+// close, which frees the trampoline while the function still jumps to it
+// (WARN_ON_ONCE in bpf_tracing_link_release), so the next run can crash the
+// machine. The load alone does it, even one the verifier refuses. Attaching
+// and closing programs that were loaded before the fexit was attached is
+// safe in any order. Other functions of the program are not affected.
 //
-// Upstream is CVE-2026-92485: the verifier assigned
+// Upstream is CVE-2026-92485: check_attach_btf_id assigned
 // tr->flags = BPF_TRAMP_F_TAIL_CALL_CTX without preserving
-// BPF_TRAMP_F_CALL_ORIG, so the trampoline poked the target's nop with
-// a jmp instead of a call and could not restore it. Fixed in 7.2.6 and
-// 7.3-rc1 (48a0209d8da0, 61aaa8782bec).
+// BPF_TRAMP_F_CALL_ORIG, from which bpf_trampoline_use_jmp derives the
+// instruction. Fixed in 7.2.6 and 7.3-rc1 (48a0209d8da0, 61aaa8782bec).
 //
-// So on an affected kernel bpf-ninja refuses, up front rather than walking
-// into the failure, a gated capture (it always attaches fentry and fexit to
-// one function; checkGatedTailCallTarget) and any target whose function
-// already has a tracing link (checkTracedTailCallTarget). A standalone
-// flow-dissector fexit attaches its companion fentry first (attachTarget).
+// So on an affected kernel bpf-ninja loads nothing for a function that holds
+// a link other than an fentry (checkTracedTailCallTarget), and holds a lock
+// from that check to the last attach, so that two bpf-ninja processes cannot
+// load for the function between each other's check and attach. On every
+// kernel attachTarget loads all observers of a target before it attaches
+// the fexit.
 
 // leadingInt reads the digits at the start of s ("2" from "2-rc2",
 // "0" from "0-btf-fixed+"). ok is false when there are none.
@@ -76,10 +79,10 @@ func kernelVersion() (major, minor, patch int, ok bool) {
 }
 
 // kernelHasTailCallAttachBug reports whether the running kernel carries
-// CVE-2026-92485. The window is 7.0 up to the 7.2.6 / 7.3-rc1 fix:
-// below 7.0 both attaches were measured to work, and a release that
-// cannot be parsed counts as affected, since the failure mode here is a
-// kernel panic.
+// CVE-2026-92485. The window is 6.19, where functions began to enter their
+// trampoline by a jmp, up to the 7.2.6 / 7.3-rc1 fix. A release that cannot
+// be parsed counts as affected, since the failure mode here is a kernel
+// panic.
 func kernelHasTailCallAttachBug() bool {
 	return tailCallAttachBugIn(kernelVersion())
 }
@@ -90,14 +93,14 @@ func tailCallAttachBugIn(major, minor, patch int, ok bool) bool {
 	switch {
 	case !ok:
 		return true
-	case major < 7:
-		return false
-	case major > 7, minor > 2:
+	case major < 6, major == 6 && minor < 19:
+		return false // no jmp into a trampoline yet
+	case major > 7, major == 7 && minor > 2:
 		return false // 7.3-rc1 and later carry the fix
-	case minor == 2 && patch >= 6:
+	case major == 7 && minor == 2 && patch >= 6:
 		return false // 7.2.6 and later carry the fix
 	default:
-		return true // 7.0, 7.1, 7.2.0 .. 7.2.5
+		return true // 6.19, 7.0, 7.1, 7.2.0 .. 7.2.5
 	}
 }
 
@@ -147,116 +150,102 @@ func performsTailCall(prog *ebpf.Program) bool {
 	return false
 }
 
-// checkGatedTailCallTarget refuses a gated capture whose target can
-// tail-call on a kernel where the second attach is rejected.
-func checkGatedTailCallTarget(prog *ebpf.Program, funcName string) error {
-	if !kernelHasTailCallAttachBug() || !performsTailCall(prog) {
-		return nil
-	}
-	return fmt.Errorf("%s performs tail calls, and this kernel rejects the second fentry/fexit attach such a program needs for a gated (entry + exit) capture (CVE-2026-92485, fixed in 7.2.6 and 7.3-rc1); "+
-		"the failure can leave the trampoline inconsistent and panic the machine, so bpf-ninja stops here. "+
-		"Capture one point at a time (a single --mode), or use a kernel that carries the fix", funcName)
-}
-
 // checkTracedTailCallTarget refuses t on a kernel with CVE-2026-92485 when
-// t's program performs tail calls and t's function already has a tracing
-// link. An attach to such a function fails once it holds a fexit; the rule
-// is coarser and refuses any link, whatever its kind. Every link on the
-// function counts, this capture's own included (a follower attached twice
-// to one function); links on other functions of the program do not.
-// attachTarget calls it once per target, before the target's first
-// observer, so the target's own observers never count. It returns the
-// reason for attachTarget with the error.
+// t's program performs tail calls and t's function holds a tracing link
+// other than an fentry. Every link on the function counts, this capture's
+// own included (a function given twice in exit mode); links on other
+// functions of the program do not. attachTarget calls it once per target,
+// before it loads anything for the function. It returns the reason for
+// attachTarget with the error.
+//
+// unlock is never nil. The caller calls it after the target's last attach,
+// or after closing what it attached when that failed.
 //
 // A freplace link is a tracing link too. When the extension check refuses
 // the function, its error ("replaced by EXT program ...") is returned with
 // the reason that check has on other kernels, so the advice stays to
 // target the extension rather than to detach it.
 //
-// The check cannot stop another tool, or a second bpf-ninja capture
-// started at the same time, from attaching to the function after it, or
-// after this capture's fexit is in place; that attach then fails as
+// The check cannot stop another tool from loading a program for the function
+// while this capture's fexit is attached; closing that fexit then fails as
 // described above, and bpf-ninja cannot prevent it.
-func (p *Probe) checkTracedTailCallTarget(t attach.Target) (string, error) {
-	err := tracedTailCallDecision(t.FuncName, kernelHasTailCallAttachBug(),
-		func() bool { return performsTailCall(t.Program) },
-		func() (int, error) { return p.funcTracingLinks(t) })
+func (p *Probe) checkTracedTailCallTarget(t attach.Target) (unlock func(), reason string, err error) {
+	unlock, err = tracedTailCallDecision(t.FuncName, kernelHasTailCallAttachBug(),
+		func() bool { return performsTailCall(t.Program) }, lockTailCallTarget,
+		func() ([]ebpf.AttachType, error) { return p.funcTracingLinks(t) })
 	if err == nil {
-		return "", nil
+		return unlock, "", nil
 	}
 	if extErr := p.extensionGuard.Check(t.Program, t.FuncName, t.AllowDispatcherSlot); extErr != nil {
-		return attach.TargetObserverLoadFailed, extErr
+		return unlock, attach.TargetObserverLoadFailed, extErr
 	}
-	return attach.TargetTailCallGuardRefused, err
+	return unlock, attach.TargetTailCallGuardRefused, err
 }
 
 // tracedTailCallDecision is checkTracedTailCallTarget's decision, split out
-// so it can be checked without the kernel. tailCalls and links run only
-// when they matter, and a links error refuses too.
-func tracedTailCallDecision(funcName string, affected bool, tailCalls func() bool, links func() (int, error)) error {
+// so it can be checked without the kernel. tailCalls, lock and links run
+// only when they matter, in this order; links returns the attach type of
+// each link. An error of lock or links refuses too, and a refusal releases
+// the lock.
+func tracedTailCallDecision(funcName string, affected bool, tailCalls func() bool, lock func() (func(), error), links func() ([]ebpf.AttachType, error)) (unlock func(), err error) {
+	unlock = func() {}
 	if !affected || !tailCalls() {
-		return nil
+		return unlock, nil
 	}
-	const risk = "on this kernel a second fentry/fexit attach to such a function can break the kernel's trampoline and panic the machine (CVE-2026-92485, fixed in 7.2.6 and 7.3-rc1), so bpf-ninja does not attach to it"
-	n, err := links()
-	switch {
-	case err != nil:
-		return fmt.Errorf("%s is in a program that performs tail calls, and the tracing links on it cannot be read (%w); %s. "+
+	const risk = "on this kernel another observer on such a function can break the kernel's trampoline and panic the machine (CVE-2026-92485, fixed in 7.2.6 and 7.3-rc1), so bpf-ninja does not attach to it"
+	release, err := lock()
+	if err != nil {
+		return unlock, fmt.Errorf("%s is in a program that performs tail calls, and bpf-ninja cannot make sure that no other bpf-ninja attaches to it at the same time (%w); %s. "+
 			"Run the command again, or use a kernel that carries the fix", funcName, err, risk)
-	case n > 0:
-		return fmt.Errorf("%s is in a program that performs tail calls, and another tracing program is already attached to it (%d tracing link(s)); %s. "+
-			"Detach the other tracer, or use a kernel that carries the fix", funcName, n, risk)
 	}
-	return nil
+	kinds, err := links()
+	if err != nil {
+		release()
+		return unlock, fmt.Errorf("%s is in a program that performs tail calls, and the tracing links on it cannot be read (%w); %s. "+
+			"Run the command again, or use a kernel that carries the fix", funcName, err, risk)
+	}
+	if slices.ContainsFunc(kinds, func(k ebpf.AttachType) bool { return k != ebpf.AttachTraceFEntry }) {
+		release()
+		return unlock, fmt.Errorf("%s is in a program that performs tail calls, and a fexit or another tracing program that is not an fentry is already attached to it; %s. "+
+			"Detach that program, or use a kernel that carries the fix. A function named twice in this command counts too", funcName, risk)
+	}
+	return release, nil
 }
 
-// funcTracingLinks counts the tracing links on t's function: those whose
-// target is t's program and whose target BTF ID is the function's ID in
-// that program's BTF, the ID an fentry or fexit on it attaches through.
-func (p *Probe) funcTracingLinks(t attach.Target) (int, error) {
-	return p.funcTracingLinksExcept(t, 0)
-}
-
-func (p *Probe) funcTracingLinksExcept(t attach.Target, exclude uint32) (int, error) {
+// funcTracingLinks returns the attach types of the tracing links on t's
+// function: those whose target is t's program and whose target BTF ID is the
+// function's ID in that program's BTF, the ID an fentry or fexit on it
+// attaches through.
+func (p *Probe) funcTracingLinks(t attach.Target) ([]ebpf.AttachType, error) {
 	info, err := t.Program.Info()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	id, _ := info.ID()
 	spec, err := p.extensionGuard.Spec(t.Program)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var fn *btf.Func
 	if err := spec.TypeByName(t.FuncName, &fn); err != nil {
-		return 0, err
+		return nil, err
 	}
 	btfID, err := spec.TypeID(fn)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	if exclude == 0 {
-		return tracingLinksOn(uint32(id), btfID)
-	}
-	return tracingLinksOnWith(func() (int, error) {
-		var ids []uint32
-		n, err := scanTracingLinksOn(uint32(id), btfID, &ids)
-		if slices.Contains(ids, exclude) {
-			n--
-		}
-		return n, err
-	})
+	return tracingLinksOn(uint32(id), btfID)
 }
 
 // tailCallBusyHint adds to an fentry/fexit attach error what EBUSY usually
 // means on a kernel with CVE-2026-92485 for a program that performs tail
-// calls: the function's trampoline was left broken by an earlier failed
-// attach. Split out so it can be checked without the kernel; tailCalls runs
+// calls: something was loaded for the function while a fexit was attached,
+// so the program that holds the fexit cannot detach it cleanly. Split out so it can be checked without the kernel; tailCalls runs
 // only for an EBUSY on an affected kernel.
 func tailCallBusyHint(err error, affected bool, tailCalls func() bool) error {
 	if !errors.Is(err, unix.EBUSY) || !affected || !tailCalls() {
 		return err
 	}
-	return fmt.Errorf("%w (on this kernel this usually means an earlier attach to this function failed and left its trampoline broken, CVE-2026-92485; "+
-		"running the target can then crash the machine, and a reboot clears it)", err)
+	return fmt.Errorf("%w (on this kernel this usually means that a tracing program was loaded for this function while another one was attached at its exit, CVE-2026-92485; "+
+		"the machine can panic once the tool that holds the exit stops, so leave that tool running and reboot)", err)
 }

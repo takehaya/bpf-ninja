@@ -129,7 +129,7 @@ func checkReattach(points []reattachPoint) error {
 	}
 	defer func() { _ = prog.Close() }()
 	for _, p := range points {
-		if err := program.CheckInjectedStatReattach(prog, p.funcName, p.oldLink); err != nil {
+		if err := program.CheckInjectedAttach(prog, p.funcName); err != nil {
 			return err
 		}
 	}
