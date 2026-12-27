@@ -198,157 +198,161 @@ dsl_pm_gtp_3_0_parse_ext_loop:
 	184: StXMemDW dst: rfp src: r4 off: -208 imm: 0
 	185: StXMemDW dst: rfp src: r0 off: -200 imm: 0
 	186: StXMemDW dst: rfp src: r1 off: -192 imm: 0
-	187: MovImm dst: r1 imm: 8
-	188: LdImmDW dst: r2 imm: -1 <dsl_pm_gtp_3_0_parse_ext_cb>
-	190: MovReg dst: r3 src: rfp
-	191: AddImm dst: r3 imm: -208
-	192: MovImm dst: r4 imm: 0
-	193: Call FnLoop
-	194: LdXMemDW dst: r4 src: rfp off: -208 imm: 0
-	195: LdXMemDW dst: r0 src: rfp off: -200 imm: 0
-	196: LdXMemDW dst: r1 src: rfp off: -192 imm: 0
-	197: JGTImm dst: r4 off: -1 imm: 512 <dsl_reject>
-	198: Ja off: -1 <dsl_pm_gtp_3_0_done>
+	187: LdXMemDW dst: r3 src: rfp off: -208 imm: 0
+	188: NegImm dst: r3 imm: 0
+	189: NegImm dst: r3 imm: 0
+	190: StXMemDW dst: rfp src: r3 off: -208 imm: 0
+	191: MovImm dst: r1 imm: 8
+	192: LdImmDW dst: r2 imm: -1 <dsl_pm_gtp_3_0_parse_ext_cb>
+	194: MovReg dst: r3 src: rfp
+	195: AddImm dst: r3 imm: -208
+	196: MovImm dst: r4 imm: 0
+	197: Call FnLoop
+	198: LdXMemDW dst: r4 src: rfp off: -208 imm: 0
+	199: LdXMemDW dst: r0 src: rfp off: -200 imm: 0
+	200: LdXMemDW dst: r1 src: rfp off: -192 imm: 0
+	201: JGTImm dst: r4 off: -1 imm: 512 <dsl_reject>
+	202: Ja off: -1 <dsl_pm_gtp_3_0_done>
 dsl_pm_gtp_3_0_done:
-	199: MovReg dst: r0 src: r0
-	200: StXMemDW dst: rfp src: r4 off: -184 imm: 0
-	201: MovImm dst: r3 imm: 0
-	202: StXMemDW dst: rfp src: r3 off: -216 imm: 0
-	203: MovReg dst: r3 src: r0
-	204: AddReg dst: r3 src: r4
-	205: AddImm dst: r3 imm: 20
-	206: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
-	207: AddImm dst: r4 imm: 20
-	208: JLTImm dst: r4 off: -1 imm: 20 <dsl_reject>
-	209: MovReg dst: r3 src: r4
-	210: SubImm dst: r3 imm: 20
-	211: JGTImm dst: r3 off: -1 imm: 511 <dsl_reject>
-	212: MovReg dst: r5 src: r0
-	213: AddReg dst: r5 src: r3
-	214: AddImm dst: r5 imm: 1
-	215: JGTReg dst: r5 off: -1 src: r1 <dsl_reject>
-	216: LdXMemB dst: r5 src: r5 off: -1 imm: 0
-	217: AndImm dst: r5 imm: 15
-	218: LShImm dst: r5 imm: 2
-	219: JLTImm dst: r5 off: -1 imm: 20 <dsl_reject>
-	220: SubImm dst: r5 imm: 20
-	221: StXMemDW dst: rfp src: r5 off: -216 imm: 0
-	222: JLTImm dst: r4 off: -1 imm: 20 <dsl_reject>
-	223: MovReg dst: r5 src: r4
+	203: MovReg dst: r0 src: r0
+	204: StXMemDW dst: rfp src: r4 off: -184 imm: 0
+	205: MovImm dst: r3 imm: 0
+	206: StXMemDW dst: rfp src: r3 off: -216 imm: 0
+	207: MovReg dst: r3 src: r0
+	208: AddReg dst: r3 src: r4
+	209: AddImm dst: r3 imm: 20
+	210: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
+	211: AddImm dst: r4 imm: 20
+	212: JLTImm dst: r4 off: -1 imm: 20 <dsl_reject>
+	213: MovReg dst: r3 src: r4
+	214: SubImm dst: r3 imm: 20
+	215: JGTImm dst: r3 off: -1 imm: 511 <dsl_reject>
+	216: MovReg dst: r5 src: r0
+	217: AddReg dst: r5 src: r3
+	218: AddImm dst: r5 imm: 1
+	219: JGTReg dst: r5 off: -1 src: r1 <dsl_reject>
+	220: LdXMemB dst: r5 src: r5 off: -1 imm: 0
+	221: AndImm dst: r5 imm: 15
+	222: LShImm dst: r5 imm: 2
+	223: JLTImm dst: r5 off: -1 imm: 20 <dsl_reject>
 	224: SubImm dst: r5 imm: 20
-	225: JGTImm dst: r5 off: -1 imm: 511 <dsl_reject>
-	226: MovReg dst: r3 src: r0
-	227: AddReg dst: r3 src: r5
-	228: AddImm dst: r3 imm: 1
-	229: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
-	230: LdXMemB dst: r3 src: r3 off: -1 imm: 0
-	231: RShImm dst: r3 imm: 4
-	232: AndImm dst: r3 imm: 15
-	233: JNEImm dst: r3 off: -1 imm: 4 <dsl_pm_ipv4_4_1_case_1_skip>
-	234: Ja off: -1 <dsl_pm_ipv4_4_1_walk>
+	225: StXMemDW dst: rfp src: r5 off: -216 imm: 0
+	226: JLTImm dst: r4 off: -1 imm: 20 <dsl_reject>
+	227: MovReg dst: r5 src: r4
+	228: SubImm dst: r5 imm: 20
+	229: JGTImm dst: r5 off: -1 imm: 511 <dsl_reject>
+	230: MovReg dst: r3 src: r0
+	231: AddReg dst: r3 src: r5
+	232: AddImm dst: r3 imm: 1
+	233: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
+	234: LdXMemB dst: r3 src: r3 off: -1 imm: 0
+	235: RShImm dst: r3 imm: 4
+	236: AndImm dst: r3 imm: 15
+	237: JNEImm dst: r3 off: -1 imm: 4 <dsl_pm_ipv4_4_1_case_1_skip>
+	238: Ja off: -1 <dsl_pm_ipv4_4_1_walk>
 dsl_pm_ipv4_4_1_case_1_skip:
-	235: MovReg dst: r3 src: r3
-	236: Ja off: -1 <dsl_reject>
+	239: MovReg dst: r3 src: r3
+	240: Ja off: -1 <dsl_reject>
 dsl_pm_ipv4_4_1_walk:
-	237: MovReg dst: r3 src: r3
-	238: JLTImm dst: r4 off: -1 imm: 20 <dsl_reject>
-	239: MovReg dst: r3 src: r4
-	240: SubImm dst: r3 imm: 20
-	241: JGTImm dst: r3 off: -1 imm: 511 <dsl_reject>
-	242: MovReg dst: r5 src: r0
-	243: AddReg dst: r5 src: r3
-	244: AddImm dst: r5 imm: 1
-	245: JGTReg dst: r5 off: -1 src: r1 <dsl_reject>
-	246: LdXMemB dst: r5 src: r5 off: -1 imm: 0
-	247: AndImm dst: r5 imm: 15
-	248: LShImm dst: r5 imm: 2
-	249: JLTImm dst: r5 off: -1 imm: 20 <dsl_reject>
-	250: SubImm dst: r5 imm: 20
-	251: AddReg dst: r4 src: r5
-	252: JGTImm dst: r4 off: -1 imm: 512 <dsl_reject>
-	253: MovReg dst: r3 src: r0
-	254: AddReg dst: r3 src: r4
-	255: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
-	256: Ja off: -1 <dsl_pm_ipv4_4_1_done>
+	241: MovReg dst: r3 src: r3
+	242: JLTImm dst: r4 off: -1 imm: 20 <dsl_reject>
+	243: MovReg dst: r3 src: r4
+	244: SubImm dst: r3 imm: 20
+	245: JGTImm dst: r3 off: -1 imm: 511 <dsl_reject>
+	246: MovReg dst: r5 src: r0
+	247: AddReg dst: r5 src: r3
+	248: AddImm dst: r5 imm: 1
+	249: JGTReg dst: r5 off: -1 src: r1 <dsl_reject>
+	250: LdXMemB dst: r5 src: r5 off: -1 imm: 0
+	251: AndImm dst: r5 imm: 15
+	252: LShImm dst: r5 imm: 2
+	253: JLTImm dst: r5 off: -1 imm: 20 <dsl_reject>
+	254: SubImm dst: r5 imm: 20
+	255: AddReg dst: r4 src: r5
+	256: JGTImm dst: r4 off: -1 imm: 512 <dsl_reject>
+	257: MovReg dst: r3 src: r0
+	258: AddReg dst: r3 src: r4
+	259: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
+	260: Ja off: -1 <dsl_pm_ipv4_4_1_done>
 dsl_pm_ipv4_4_1_done:
-	257: MovReg dst: r0 src: r0
-	258: LdXMemDW dst: r3 src: rfp off: -184 imm: 0
-	259: MovReg dst: r5 src: r3
-	260: AddImm dst: r5 imm: 9
-	261: JGTImm dst: r5 off: -1 imm: 511 <dsl_reject>
-	262: MovReg dst: r3 src: r0
-	263: AddReg dst: r3 src: r5
-	264: AddImm dst: r3 imm: 1
-	265: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
-	266: LdXMemB dst: r3 src: r3 off: -1 imm: 0
-	267: JNEImm dst: r3 off: -1 imm: 6 <dsl_reject>
-	268: StXMemDW dst: rfp src: r4 off: -184 imm: 0
-	269: MovImm dst: r3 imm: 0
-	270: StXMemDW dst: rfp src: r3 off: -216 imm: 0
-	271: MovReg dst: r3 src: r0
-	272: AddReg dst: r3 src: r4
-	273: AddImm dst: r3 imm: 20
-	274: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
-	275: AddImm dst: r4 imm: 20
-	276: JLTImm dst: r4 off: -1 imm: 8 <dsl_reject>
-	277: MovReg dst: r3 src: r4
-	278: SubImm dst: r3 imm: 8
-	279: JGTImm dst: r3 off: -1 imm: 511 <dsl_reject>
-	280: MovReg dst: r5 src: r0
-	281: AddReg dst: r5 src: r3
-	282: AddImm dst: r5 imm: 1
-	283: JGTReg dst: r5 off: -1 src: r1 <dsl_reject>
-	284: LdXMemB dst: r5 src: r5 off: -1 imm: 0
-	285: AndImm dst: r5 imm: 240
-	286: RShImm dst: r5 imm: 4
-	287: LShImm dst: r5 imm: 2
-	288: JLTImm dst: r5 off: -1 imm: 20 <dsl_reject>
-	289: SubImm dst: r5 imm: 20
-	290: StXMemDW dst: rfp src: r5 off: -216 imm: 0
-	291: JLTImm dst: r4 off: -1 imm: 8 <dsl_reject>
-	292: MovReg dst: r5 src: r4
-	293: SubImm dst: r5 imm: 8
-	294: JGTImm dst: r5 off: -1 imm: 511 <dsl_reject>
-	295: MovReg dst: r3 src: r0
-	296: AddReg dst: r3 src: r5
-	297: AddImm dst: r3 imm: 1
-	298: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
-	299: LdXMemB dst: r3 src: r3 off: -1 imm: 0
-	300: RShImm dst: r3 imm: 4
-	301: AndImm dst: r3 imm: 15
-	302: JNEImm dst: r3 off: -1 imm: 5 <dsl_pm_tcp_5_0_case_1_skip>
-	303: Ja off: -1 <dsl_pm_tcp_5_0_done>
+	261: MovReg dst: r0 src: r0
+	262: LdXMemDW dst: r3 src: rfp off: -184 imm: 0
+	263: MovReg dst: r5 src: r3
+	264: AddImm dst: r5 imm: 9
+	265: JGTImm dst: r5 off: -1 imm: 511 <dsl_reject>
+	266: MovReg dst: r3 src: r0
+	267: AddReg dst: r3 src: r5
+	268: AddImm dst: r3 imm: 1
+	269: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
+	270: LdXMemB dst: r3 src: r3 off: -1 imm: 0
+	271: JNEImm dst: r3 off: -1 imm: 6 <dsl_reject>
+	272: StXMemDW dst: rfp src: r4 off: -184 imm: 0
+	273: MovImm dst: r3 imm: 0
+	274: StXMemDW dst: rfp src: r3 off: -216 imm: 0
+	275: MovReg dst: r3 src: r0
+	276: AddReg dst: r3 src: r4
+	277: AddImm dst: r3 imm: 20
+	278: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
+	279: AddImm dst: r4 imm: 20
+	280: JLTImm dst: r4 off: -1 imm: 8 <dsl_reject>
+	281: MovReg dst: r3 src: r4
+	282: SubImm dst: r3 imm: 8
+	283: JGTImm dst: r3 off: -1 imm: 511 <dsl_reject>
+	284: MovReg dst: r5 src: r0
+	285: AddReg dst: r5 src: r3
+	286: AddImm dst: r5 imm: 1
+	287: JGTReg dst: r5 off: -1 src: r1 <dsl_reject>
+	288: LdXMemB dst: r5 src: r5 off: -1 imm: 0
+	289: AndImm dst: r5 imm: 240
+	290: RShImm dst: r5 imm: 4
+	291: LShImm dst: r5 imm: 2
+	292: JLTImm dst: r5 off: -1 imm: 20 <dsl_reject>
+	293: SubImm dst: r5 imm: 20
+	294: StXMemDW dst: rfp src: r5 off: -216 imm: 0
+	295: JLTImm dst: r4 off: -1 imm: 8 <dsl_reject>
+	296: MovReg dst: r5 src: r4
+	297: SubImm dst: r5 imm: 8
+	298: JGTImm dst: r5 off: -1 imm: 511 <dsl_reject>
+	299: MovReg dst: r3 src: r0
+	300: AddReg dst: r3 src: r5
+	301: AddImm dst: r3 imm: 1
+	302: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
+	303: LdXMemB dst: r3 src: r3 off: -1 imm: 0
+	304: RShImm dst: r3 imm: 4
+	305: AndImm dst: r3 imm: 15
+	306: JNEImm dst: r3 off: -1 imm: 5 <dsl_pm_tcp_5_0_case_1_skip>
+	307: Ja off: -1 <dsl_pm_tcp_5_0_done>
 dsl_pm_tcp_5_0_case_1_skip:
-	304: MovReg dst: r3 src: r3
-	305: Ja off: -1 <dsl_pm_tcp_5_0_parse_options>
+	308: MovReg dst: r3 src: r3
+	309: Ja off: -1 <dsl_pm_tcp_5_0_parse_options>
 dsl_pm_tcp_5_0_parse_options:
-	306: MovReg dst: r3 src: r3
-	307: JLTImm dst: r4 off: -1 imm: 8 <dsl_reject>
-	308: MovReg dst: r3 src: r4
-	309: SubImm dst: r3 imm: 8
-	310: JGTImm dst: r3 off: -1 imm: 511 <dsl_reject>
-	311: MovReg dst: r5 src: r0
-	312: AddReg dst: r5 src: r3
-	313: AddImm dst: r5 imm: 1
-	314: JGTReg dst: r5 off: -1 src: r1 <dsl_reject>
-	315: LdXMemB dst: r5 src: r5 off: -1 imm: 0
-	316: AndImm dst: r5 imm: 240
-	317: RShImm dst: r5 imm: 4
-	318: LShImm dst: r5 imm: 2
-	319: JLTImm dst: r5 off: -1 imm: 20 <dsl_reject>
-	320: SubImm dst: r5 imm: 20
-	321: AddReg dst: r4 src: r5
-	322: JGTImm dst: r4 off: -1 imm: 512 <dsl_reject>
-	323: MovReg dst: r3 src: r0
-	324: AddReg dst: r3 src: r4
-	325: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
-	326: Ja off: -1 <dsl_pm_tcp_5_0_done>
+	310: MovReg dst: r3 src: r3
+	311: JLTImm dst: r4 off: -1 imm: 8 <dsl_reject>
+	312: MovReg dst: r3 src: r4
+	313: SubImm dst: r3 imm: 8
+	314: JGTImm dst: r3 off: -1 imm: 511 <dsl_reject>
+	315: MovReg dst: r5 src: r0
+	316: AddReg dst: r5 src: r3
+	317: AddImm dst: r5 imm: 1
+	318: JGTReg dst: r5 off: -1 src: r1 <dsl_reject>
+	319: LdXMemB dst: r5 src: r5 off: -1 imm: 0
+	320: AndImm dst: r5 imm: 240
+	321: RShImm dst: r5 imm: 4
+	322: LShImm dst: r5 imm: 2
+	323: JLTImm dst: r5 off: -1 imm: 20 <dsl_reject>
+	324: SubImm dst: r5 imm: 20
+	325: AddReg dst: r4 src: r5
+	326: JGTImm dst: r4 off: -1 imm: 512 <dsl_reject>
+	327: MovReg dst: r3 src: r0
+	328: AddReg dst: r3 src: r4
+	329: JGTReg dst: r3 off: -1 src: r1 <dsl_reject>
+	330: Ja off: -1 <dsl_pm_tcp_5_0_done>
 dsl_pm_tcp_5_0_done:
-	327: MovReg dst: r0 src: r0
-	328: MovImm dst: r2 imm: 1
-	329: Ja off: -1 <filter_result>
+	331: MovReg dst: r0 src: r0
+	332: MovImm dst: r2 imm: 1
+	333: Ja off: -1 <filter_result>
 dsl_reject:
-	330: MovImm dst: r2 imm: 0
+	334: MovImm dst: r2 imm: 0
 == Callbacks
 dsl_pm_gtp_3_0_parse_ext_cb:
 	  0: LdXMemDW dst: r3 src: r2 off: 0 imm: 0
@@ -410,7 +414,7 @@ dsl_pm_gtp_3_0_parse_ext_cb_break:
 	 52: MovImm dst: r0 imm: 1
 	 53: Exit
 == Funcs
-330: dsl_pm_gtp_3_0_parse_ext_cb
+334: dsl_pm_gtp_3_0_parse_ext_cb
 == Capture MaxCapLen=0 FilterMinPrefix=0
 == WireFrame false
 == Extractions

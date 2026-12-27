@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/cilium/ebpf/asm"
 	"github.com/cilium/ebpf/btf"
@@ -114,6 +115,69 @@ func mainStackOffsetFromCb(slot int16) int16 {
 	return slot - bpfLoopCtxOffsetSlot
 }
 
+// emitLoopCall emits the bpf_loop call that runs `callback` (labelled
+// cbSym) up to maxIter times on the ctx the caller stored. R0..R5 are
+// clobbered.
+//
+// Linux before 6.7 (and 6.6.y before 6.6.15) verifies the callback for a
+// single iteration: behind the loop it takes a main-frame slot for what one
+// iteration makes of its value from before the loop. When that first value
+// is a constant the verifier knows (a push count 0, an absent option's -1,
+// the cursor behind fixed-length headers), it removes the branches that
+// only a second iteration makes true as dead code, and the filter loads
+// with a wrong verdict. So every slot the callback writes starts the loop
+// as a value the verifier does not know: what one iteration makes of an
+// arbitrary value covers what the last of any number of iterations makes
+// of the value before it.
+//
+// Negating the value twice does that: these kernels track no bounds across
+// BPF_NEG. A later kernel may keep the constant, because it verifies the
+// callback for any number of iterations. The slots come from the callback's
+// own stores, so a callback that starts to write another slot needs no
+// change here.
+func emitLoopCall(maxIter int32, cbSym string, callback asm.Instructions) (asm.Instructions, error) {
+	slots, err := loopWrittenSlots(callback)
+	if err != nil {
+		return nil, fmt.Errorf("codegen: loop callback %s: %w", cbSym, err)
+	}
+	var insns asm.Instructions
+	for _, slot := range slots {
+		insns = append(insns,
+			asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord),
+			asm.Neg.Imm(asm.R3, 0),
+			asm.Neg.Imm(asm.R3, 0),
+			asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord),
+		)
+	}
+	return append(insns,
+		asm.Mov.Imm(asm.R1, maxIter),
+		loadFunctionRef(asm.R2, cbSym),
+		asm.Mov.Reg(asm.R3, asm.R10),
+		asm.Add.Imm(asm.R3, bpfLoopCtxBaseOffset),
+		asm.Mov.Imm(asm.R4, 0),
+		asm.FnLoop.Call(),
+	), nil
+}
+
+// loopWrittenSlots lists the main-frame stack slots a bpf_loop callback
+// stores to, in ascending order. A callback reaches the main frame only
+// through its ctx pointer R2 (mainStackOffsetFromCb); its R10 is a frame of
+// its own.
+func loopWrittenSlots(callback asm.Instructions) ([]int16, error) {
+	var slots []int16
+	for _, ins := range callback {
+		if !ins.OpCode.Class().IsStore() || ins.Dst == asm.R10 {
+			continue
+		}
+		if ins.Dst != asm.R2 || ins.OpCode.Size() != asm.DWord {
+			return nil, fmt.Errorf("store %v is not a DWord through the ctx pointer R2", ins)
+		}
+		slots = append(slots, ins.Offset+bpfLoopCtxOffsetSlot)
+	}
+	slices.Sort(slots)
+	return slices.Compact(slots), nil
+}
+
 // bpfLoopChainCap bounds any user-declared or vocab-declared
 // iteration count to something the verifier will accept without
 // drama. Tighten if a lower number proves necessary on older kernels.
@@ -221,6 +285,10 @@ func genBpfLoopChain(layer *ir.LayerInstance, index int, all []*ir.LayerInstance
 	// with (max_iter, &cb, &ctx, flags=0). R0..R5 are caller-saved
 	// across the helper so we must restore them from ctx afterwards.
 	loopIter := int32(maxIter - 1)
+	loopCall, err := emitLoopCall(loopIter, cbSym, callback)
+	if err != nil {
+		return nil, nil, err
+	}
 	mainInsns = append(mainInsns,
 		asm.StoreMem(asm.R10, bpfLoopCtxOffsetSlot, offsetBase, asm.DWord),
 		// Pre-loop offset, for the RangeMin floor below. Chain layers are
@@ -230,13 +298,8 @@ func genBpfLoopChain(layer *ir.LayerInstance, index int, all []*ir.LayerInstance
 		asm.StoreMem(asm.R10, bpfLoopCtxLayerEntrySlot, offsetBase, asm.DWord),
 		asm.StoreMem(asm.R10, bpfLoopCtxScratchStartSlot, asm.R0, asm.DWord),
 		asm.StoreMem(asm.R10, bpfLoopCtxScratchEndSlot, asm.R1, asm.DWord),
-		asm.Mov.Imm(asm.R1, loopIter),
-		loadFunctionRef(asm.R2, cbSym),
-		asm.Mov.Reg(asm.R3, asm.R10),
-		asm.Add.Imm(asm.R3, bpfLoopCtxBaseOffset),
-		asm.Mov.Imm(asm.R4, 0),
-		asm.FnLoop.Call(),
 	)
+	mainInsns = append(mainInsns, loopCall...)
 
 	// Reload the registers the helper clobbered. ctx.offset holds the
 	// advanced offsetBase; scratch_start/end are unchanged but must be

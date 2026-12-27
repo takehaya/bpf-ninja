@@ -133,6 +133,10 @@ func (c *whereCtx) genQuantBpfLoop(w *ir.Condition, failLabel string, anySemanti
 		return nil, err
 	}
 	c.callbacks = append(c.callbacks, cb...)
+	loopCall, err := emitLoopCall(int32(target.Capacity), cbSym, cb)
+	if err != nil {
+		return nil, err
+	}
 
 	// Seed ctx: scratchStart (R0) / scratchEnd (R1) / layerEntry, and
 	// zero the flag (reused offset slot). Then bpf_loop(max_iter=Capacity,
@@ -169,13 +173,8 @@ func (c *whereCtx) genQuantBpfLoop(w *ir.Condition, failLabel string, anySemanti
 	}
 	main = append(main,
 		asm.StoreMem(asm.R10, bpfLoopCtxLayerEntrySlot, asm.R3, asm.DWord),
-		asm.Mov.Imm(asm.R1, int32(target.Capacity)),
-		loadFunctionRef(asm.R2, cbSym),
-		asm.Mov.Reg(asm.R3, asm.R10),
-		asm.Add.Imm(asm.R3, bpfLoopCtxBaseOffset),
-		asm.Mov.Imm(asm.R4, 0),
-		asm.FnLoop.Call(),
 	)
+	main = append(main, loopCall...)
 	// Restore the scratch-window pointers the helper dropped, then read
 	// the flag and branch. offsetBase is not restored: the where clause
 	// addresses fields via scratchStart (R0) + a static/slot offset, not
