@@ -1,0 +1,73 @@
+# リリース履歴
+
+0.33.0 以降の各リリースで、利用者に関わる変更を新しい順に並べています。
+それより前のリリースと、すべてのコミットの一覧は [GitHub Releases](https://github.com/takehaya/bpf-ninja/releases) にあります。
+
+## 0.36.0 (2026-12-27)
+
+- `--stat` で、パケットを保存せずに呼び出し回数とバイト数を BPF map で数えられます。`inject-run` を使うと、プログラムをロードした時点から数えます。[呼び出し回数とバイト数を数える](cli/stat.md)を参照してください。
+- フィルタで使えるプロトコルが 18 個増えました。AH、BFD、BGP、DHCP、DNS、IS-IS、LACP、LLC、LLDP、OSPF、PIM、PPPoED、PPPoES、RARP、SNAP、STP、VRRP、WireGuard です。[同梱プロトコルの一覧](cli/generated/protocols.md)を参照してください。
+- フィルタに、パケットの長さを表す `pkt_len()` と、`icmp[type == ECHO_REQUEST]` のような名前付きの定数を書けます。
+- pcapng に、時刻の基準となる時計と観測したプログラムを記録します。`merge` は、入口と出口のパケットを対応付けるオプションを残します。
+
+動作の変更:
+
+- `ipv6` か `gtp` で終わるフィルタは、拡張ヘッダーが途中で切れているパケットや、形式が正しくないパケットに一致しなくなりました。
+- tail call を行うプログラムの観測で Linux 6.19 から 7.2.5 がパニックするおそれのあるロード（CVE-2026-92485）を断ります。`__int128` の引数を持つ関数も、正しく扱えない x86 カーネルでは断ります。
+- 引数の位置を確認できない関数では、`--arg-filter`、`--arg-echo`、`--record` を断ります。以前は、static 関数で警告なしに別の引数を読むことがありました。
+
+[0.36.0 のすべての変更](https://github.com/takehaya/bpf-ninja/releases/tag/v0.36.0)
+
+## 0.35.0 (2026-12-16)
+
+- キャプチャと `inject-run` の対象に、flow dissector、LWT、sk_reuseport、socket filter、sock_ops、sk_skb、sk_msg が加わりました。[観測点と対象を選ぶ](cli/capture.md)を参照してください。
+- `--netns` でネットワーク名前空間の flow dissector を、`--sockmap` で sockmap に付いたプログラムを選べます。
+
+動作の変更:
+
+- フィルタは、`tcp.dport == 010` のように 0 で始まる 10 進数を断ります。以前は 8 進数として読み、8 と比べていました。8 進数は `0o` を付けて書きます。
+
+[0.35.0 のすべての変更](https://github.com/takehaya/bpf-ninja/releases/tag/v0.35.0)
+
+## 0.34.2 (2026-12-08)
+
+- プログラムの出口で保存したファイルを `merge` で結合しても、すべての verdict のインターフェースが残ります。
+- `merge` は、壊れた pcapng ブロックをエラーとして報告します。以前は、壊れ方によってはクラッシュしました。
+
+[0.34.2 のすべての変更](https://github.com/takehaya/bpf-ninja/releases/tag/v0.34.2)
+
+## 0.34.1 (2026-12-02)
+
+- `inject-run --validate-regions` が、制限時間を過ぎても検証プログラムの出力を待ち続けることがなくなりました。
+
+[0.34.1 のすべての変更](https://github.com/takehaya/bpf-ninja/releases/tag/v0.34.1)
+
+## 0.34.0 (2026-12-01)
+
+- `inject-run --validate-regions` は、書き換えたプログラムをロードする前に、もう 1 つの独立した検査にかけます。検査を通らなければ、既定では元のプログラムをロードします。[診断・検証・制約](inject-operations.md)を参照してください。
+
+[0.34.0 のすべての変更](https://github.com/takehaya/bpf-ninja/releases/tag/v0.34.0)
+
+## 0.33.1 (2026-11-24)
+
+動作の変更:
+
+- `--ringbuf-size` に指定できるのは、1 から 2048（MiB）までの 2 のべき乗だけです。以前は、大きすぎる値が何も知らせずに小さいバッファになり、0 や負の値は既定値になっていました。
+
+[0.33.1 のすべての変更](https://github.com/takehaya/bpf-ninja/releases/tag/v0.33.1)
+
+## 0.33.0 (2026-11-22)
+
+- `inject-run` で、helper とカーネル関数の呼び出しにも hook を付けられます。プログラムの呼び出しをすべて一覧にし、そのまま使えるルールも書き出します。[inject-run の基本とルールの書き方](inject-run-guide.md)を参照してください。
+- `inject-run` の対象に、cgroup_skb、netfilter、デバイスに結び付いた XDP プログラムが加わりました。
+- 生成した hook でのキャプチャは、後からロードされたプログラムの同じ hook も追います。`--arg-filter` が比べた値は、パケットのコメントに残ります。[生成したフックでパケットを取得する](inject-hook-capture.md)を参照してください。
+- `--arg-filter` で、`q->imsi` のように、ポインター引数が指す構造体のメンバーを比べられます。
+- フィルタで PFCP、SCTP、ARP、NSH、ERSPAN、IGMP を使えます。
+
+動作の変更:
+
+- `stack_lowest_offset` か `frame_rounding` を含むルールを断ります。この 2 つのキーは削除してください。値は `inject-run` が求めます。
+- `inject-run` がローダーを止めるのは、プログラムか BTF をロードするときだけになりました。`--stop-every-syscall` を付けると、以前の動作に戻ります。
+- `--snaplen` で短くしたパケットでも、pcapng に元の長さを記録します。
+
+[0.33.0 のすべての変更](https://github.com/takehaya/bpf-ninja/releases/tag/v0.33.0)

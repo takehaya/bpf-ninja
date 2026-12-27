@@ -10,6 +10,7 @@
 - [netns でキャプチャを自動検証する](docs/ja/examples/netns-capture.md) | 検証用 VM で ICMP を送信し、フィルタと出力を 6 通りの条件で確認
 - [XDP キャプチャを手動で試す](docs/ja/handtest.md) | テスト用の XDP プログラムで入口と出口、サブ関数、tail call、引数の絞り込みを確認
 - [CLI コマンドとフラグの一覧](docs/ja/cli/generated/commands.md) | コマンドとフラグの自動生成リファレンス
+- [リリース履歴](docs/ja/releases.md) | 各リリースの新機能と、動作の変更
 
 ### 2. パケットキャプチャと観測点
 

@@ -17,6 +17,7 @@ a page that links to the Japanese page.
 - [Test captures in isolated network namespaces](docs/en/examples/netns-capture.md) | Run six checks on ICMP traffic, filters and output in a disposable VM
 - [Test XDP capture manually](docs/en/handtest.md) | Build a test program to check entry and exit, subprograms, tail calls and argument filters
 - [All CLI commands and flags](docs/en/cli/generated/commands.md) | Generated reference of commands and flags
+- [Release history](docs/en/releases.md) | New features and changed behavior in each release
 
 ### 2. Packet capture and observation points
 
