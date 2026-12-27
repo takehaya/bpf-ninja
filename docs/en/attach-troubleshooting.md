@@ -36,10 +36,12 @@ Untagged static functions keep the ordinary proof and refusal behavior.
 ## An argument whose position cannot be verified
 
 `cannot verify argument position` means that bpf-ninja cannot establish which register holds the named argument.
-Clang can remove an unused parameter of a static function even when `--list-params` shows it, and a parameter of more than 8 bytes passed by value moves the later ones.
-The error stops the entire capture before attachment, including when several targets were selected.
+Clang can remove an unused parameter of a static function even when `--list-params` shows it.
+A vector, or a parameter of more than 8 bytes, passed by value moves the later ones.
+When a capture starts, the error stops all of it before attachment, including when several targets were selected.
+For a program that joins a running capture, it is reported as a [gap](inject-hook-capture.md#find-the-programs-a-capture-missed) and the capture goes on.
 
-Follow the remedy in the message: make the function global, pass the large parameter by pointer, or remove the argument reads and filter on the packet.
+Follow the remedy in the message: make the function global, pass the vector or large parameter by pointer, or remove the argument reads and filter on the packet.
 See [Check that arguments stay in registers](arg-member-filter.md#check-that-arguments-stay-in-registers).
 
 ## A function absent from func_info
