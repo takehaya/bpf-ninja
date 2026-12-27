@@ -127,7 +127,7 @@ stat_run() {
                 grep -q '"type":"stat"' "$out" && { ready=1; break; }
                 ;;
             text)
-                grep -q '^POINT  PROG  FUNC' "$out" && { ready=1; break; }
+                grep -qE '^POINT +PROG +FUNC' "$out" && { ready=1; break; }
                 ;;
             capture)
                 grep -q '^capturing (.*)\.\.\.$' "$err" && { ready=1; break; }
@@ -335,7 +335,7 @@ check_json case5 "$OUT/case5.out"
 # (6) Count while saving packets (-w): check both that the text table is printed
 # once (with --interval 0) and that --json calls equal the packets in the file.
 stat_run "$OUT/case6_text" capture traffic_ping5 -i doc0 --stat '(calls, bytes)' --interval 0 -w "$OUT/hits.pcapng" 'eth/ipv4/icmp[type==ECHO_REQUEST]'
-[[ $(grep -c '^POINT  PROG  FUNC' "$OUT/case6_text.out") -eq 1 ]] || {
+[[ $(grep -cE '^POINT +PROG +FUNC' "$OUT/case6_text.out") -eq 1 ]] || {
     echo "expected text table header exactly once in $OUT/case6_text.out" >&2
     cat "$OUT/case6_text.out" >&2
     exit 1
