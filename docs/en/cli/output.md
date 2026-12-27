@@ -75,7 +75,7 @@ program id=42 hook=xdp name=xdp_entry func=xdp_entry
 - If the list is longer than a pcap-ng option can hold, `programs_omitted` gives the number of programs left out.
 
 The merged file has the same comment, unless the merged files come from different runs. Then it has none, because no single offset is right for all packets.
-`convert` writes only the `clock` line, because a raw file does not name its programs, and only if all input files come from one run.
+`convert` writes no comment: the offset of a raw file is in its name, `W<offset>`, and in its header.
 
 ## Identify the buffer of a packet (`--record-ident`)
 

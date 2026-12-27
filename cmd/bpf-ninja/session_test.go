@@ -1,13 +1,11 @@
 package main
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/capture"
 	"github.com/takehaya/bpf-ninja/internal/hook"
-	"github.com/takehaya/bpf-ninja/internal/output"
 	"github.com/takehaya/bpf-ninja/internal/program"
 )
 
@@ -35,37 +33,6 @@ func TestObserverSession(t *testing.T) {
 	} {
 		if got := r.sessionComment(h, []int{0, 2}, tc.bySite); got != tc.want {
 			t.Errorf("%s: comment = %q\nwant %q", tc.name, got, tc.want)
-		}
-	}
-}
-
-// TestRawDumpSession: convert states the clock only when every input has the
-// same offset, so that one number is right for all packets.
-func TestRawDumpSession(t *testing.T) {
-	dump := func(name string, offset uint64) string {
-		path := filepath.Join(t.TempDir(), name)
-		w, err := output.NewRawDumpWriter(path, offset)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := w.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	a, b, other, none := dump("a", 1000), dump("b", 1000), dump("other", 2000), dump("none", 0)
-	for _, tc := range []struct {
-		name  string
-		files []string
-		want  string
-	}{
-		{"one run", []string{a, b}, "bpf-ninja capture\nclock=monotonic wall_offset_ns=1000"},
-		{"two runs", []string{a, other}, ""},
-		{"no offset", []string{none}, ""},
-		{"missing file", []string{a, filepath.Join(t.TempDir(), "missing")}, ""},
-	} {
-		if got := rawDumpSession(tc.files); got != tc.want {
-			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

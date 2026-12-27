@@ -76,7 +76,7 @@ program id=42 hook=xdp name=xdp_entry func=xdp_entry
 
 合算したファイルにも同じコメントが入ります。
 ただし、別々の capture のファイルを合算すると、1 つの差では全パケットの時刻を戻せないので、コメントは入りません。
-raw ファイルにはプログラムの情報がないので、`convert` が書くのは `clock` の行だけです。それも、入力がすべて同じ capture のファイルのときだけです。
+`convert` はコメントを書きません。raw ファイルの offset は、ファイル名の `W<offset>` とヘッダにあります。
 
 ## パケットの buffer を識別する (`--record-ident`)
 
