@@ -32,6 +32,7 @@ const (
 	statFollow   = "follow"   // attached; the same hook of later programs is attached too
 	statNoFollow = "nofollow" // attached; a reload of the program stops the count
 	statReplaced = "replaced" // the interface now runs another XDP program
+	statStopped  = "stopped"  // detached, awaiting delivery of final counts
 	statGone     = "gone"     // released by stat reattach, final counts retained
 	statSkipped  = "skipped"  // attach failed, possibly after counting
 )

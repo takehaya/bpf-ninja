@@ -404,7 +404,7 @@ func TestBpfStatDelUnconfirmed(t *testing.T) {
 		t.Error("the counter's maps are gone")
 	}
 	second := statCLI(t, "del", "rec_pols")
-	if strings.Join(strings.Fields(second), " ") != rowsOf(first) || !strings.Contains(rowsOf(first), "rec_pols follow 3 - 192") || !strings.Contains(rowsOf(first), "rec_pols follow 2 - 128") {
+	if strings.Join(strings.Fields(second), " ") != strings.ReplaceAll(rowsOf(first), "rec_pols follow ", "rec_pols stopped ") || !strings.Contains(rowsOf(first), "rec_pols follow 3 - 192") || !strings.Contains(rowsOf(first), "rec_pols follow 2 - 128") {
 		t.Errorf("first\n%s\nsecond\n%s", first.Output, second)
 	}
 	for end := time.Now().Add(3 * time.Second); live() != 0; time.Sleep(20 * time.Millisecond) {
@@ -478,7 +478,7 @@ func TestBpfStatReplace(t *testing.T) {
 	if n := tracingLinksForProgram(t, id); n != 1 {
 		t.Fatalf("%d links beside a stopped counter", n)
 	}
-	if second := statCLI(t, "del", "rec_pols"); strings.Join(strings.Fields(second), " ") != rowsOf(first) {
+	if second := statCLI(t, "del", "rec_pols"); strings.Join(strings.Fields(second), " ") != strings.ReplaceAll(rowsOf(first), "rec_pols follow ", "rec_pols stopped ") {
 		t.Errorf("first\n%s\nsecond\n%s", first.Output, second)
 	}
 	other, otherID, _ := loadLookupGeneration(t, 1, "rec", inject.LookupAny)

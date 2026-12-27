@@ -739,3 +739,71 @@ func TestStatReplaceLateRefusal(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestStatFinalKeys(t *testing.T) {
+	for _, op := range []string{"read", "del", "add"} {
+		for _, top := range []*int{nil, new(1)} {
+			o := new(counterOwner)
+			f := newFakeLoads(t, o)
+			f.load("p", "hook")
+			if _, err := o.request(follow.StatRequest{Op: "add", Func: "hook", Stat: "calls by arg:site"}); err != nil {
+				t.Fatal(err)
+			}
+			keys := map[program.StatKey]program.StatSample{{Other: true}: {Calls: []uint64{0}}}
+			for i := range 50 {
+				keys[program.StatKey{Value: int64(i)}] = program.StatSample{Calls: []uint64{1}}
+			}
+			o.counters[0].points[0].readStat = func(int) ([]program.StatSample, error) {
+				return []program.StatSample{{Keys: keys}}, nil
+			}
+			req := follow.StatRequest{Op: op, Func: "hook", Top: top}
+			if op == "add" {
+				req.Replace, req.Stat = true, "bytes"
+			}
+			var final follow.StatReply
+			req.Final = func(r follow.StatReply) error { final = r; return nil }
+			r, err := o.request(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := 20
+			if req.EndsCounters() {
+				r, want = final, 50
+			}
+			if top != nil {
+				want = *top
+			}
+			text := rowsOf(r)
+			for i := range 50 {
+				key := fmt.Sprintf("hook follow %d 1 -", i)
+				if strings.Contains(text, key) != (i < want) {
+					t.Fatalf("%s: expected keys 0..%d, mismatch at %d\n%s", op, want-1, i, r.Output)
+				}
+			}
+		}
+	}
+}
+
+func TestStatFallbackInventory(t *testing.T) {
+	o, _, err := ruleCounters(t, `[{"program":"a","auto":true,"hook":"h","stat":[{"func":"x*","count":"calls"},{"func":"y","count":"calls"}]}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeLoads(t, o)
+	f.load("a", "x1")
+	_, err = o.request(follow.StatRequest{Op: "del", Func: "x1@a", Final: func(follow.StatReply) error { return errors.New("client gone") }})
+	if err == nil || len(o.stopped) != 1 {
+		t.Fatal("expected a stopped counter", err)
+	}
+	o.refused(syscallhook.Refusal{RuleProgram: "a", Program: "a", Outcome: "original_loaded", Reason: "rewrite failed"})
+	check := func(hook string) {
+		t.Helper()
+		list, err := o.request(follow.StatRequest{Op: "read"})
+		if err != nil || !strings.Contains(rowsOf(list), hook+" calls 0 - incomplete") || !strings.Contains(list.Diagnostic, "follow_gaps=1 ") {
+			t.Errorf("%s: %+v %v", hook, list, err)
+		}
+	}
+	check("x*") // The stopped counter has no row for this load.
+	f.load("a", "x2")
+	check("y") // Now x2 has a skipped row, but y still missed the load.
+}

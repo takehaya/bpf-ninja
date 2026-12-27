@@ -304,8 +304,12 @@ func TestStatDelUnconfirmed(t *testing.T) {
 		t.Errorf("list: %+v %v", list, err)
 	}
 	read, err := request(follow.StatRequest{Op: "read", Func: "h"})
-	if err != nil || rowsOf(read) != rowsOf(first) || !strings.Contains(read.Diagnostic, "run stat del 'h@p'") {
+	stopped := strings.Replace(rowsOf(first), "42 h follow 3", "42 h stopped 3", 1)
+	if err != nil || rowsOf(read) != stopped || !strings.Contains(read.Diagnostic, "run stat del 'h@p'") {
 		t.Errorf("read: %+v, first %+v, %v", read, first, err)
+	}
+	if r, err := request(follow.StatRequest{Op: "read", Func: "h", JSON: true}); err != nil || !strings.Contains(r.Output, `"state":"stopped"`) || !strings.Contains(r.Output, `"calls":{"total":3}`) {
+		t.Errorf("stopped JSON: %+v %v", r, err)
 	}
 	if _, err := request(follow.StatRequest{Op: "add", Func: "h", Stat: "calls"}); err == nil || !strings.Contains(err.Error(), "h@p holds final counts, run stat del 'h@p' first") {
 		t.Errorf("add: %v", err)
@@ -318,7 +322,7 @@ func TestStatDelUnconfirmed(t *testing.T) {
 		t.Errorf("a load changed a stopped counter: %+v", o)
 	}
 	second, err := request(follow.StatRequest{Op: "del", Func: "h@p"})
-	if err != nil || !strings.Contains(rowsOf(second), "42 h follow 3") || rowsOf(second) != rowsOf(first) || second.Diagnostic != first.Diagnostic || !strings.Contains(first.Diagnostic, "follow_gaps=1") {
+	if err != nil || !strings.Contains(rowsOf(second), "42 h stopped 3") || rowsOf(second) != stopped || second.Diagnostic != first.Diagnostic || !strings.Contains(first.Diagnostic, "follow_gaps=1") {
 		t.Errorf("second del: %+v, first %+v, %v", second, first, err)
 	}
 	if len(o.stopped) != 0 || o.tableCount(o.origins()) != 0 || len(o.issues) != 0 {

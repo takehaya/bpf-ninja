@@ -53,7 +53,7 @@ type counterView struct {
 	overflow bool
 	requests requestList
 
-	fallbacks   map[string]int // loads per rule that no row accounts for
+	fallbacks   map[string]int // loads per rule that ran without hooks
 	notes, last string         // printed before and after everything else on stderr
 }
 
@@ -110,8 +110,15 @@ func (o *counterOwner) fallbacks(s counterKey, v *counterView) {
 		}
 	}
 	for rule, reason := range last {
-		if !o.requests.counts(s.name, rule) || slices.ContainsFunc(v.counters, func(c *ownedCounter) bool { return c.rule == rule && len(c.points) > 0 }) {
+		if !o.requests.counts(s.name, rule) {
 			delete(v.fallbacks, rule)
+			continue
+		}
+		// A live counter already reports these gaps on skipped rows.
+		// Keep the history for other requests still waiting in this rule.
+		if slices.ContainsFunc(v.counters, func(c *ownedCounter) bool {
+			return !c.stopped && c.rule == rule && len(c.points) > 0
+		}) {
 			continue
 		}
 		v.issues[counterKey{rule: rule}] = reason
@@ -225,7 +232,7 @@ func (c *ownedCounter) inventory(r *statReading) []inventoryRow {
 		}
 	}
 	if c.stopped {
-		state = "stopped"
+		state = statStopped
 	}
 	var list []inventoryRow
 	for i, spec := range c.req.specs() {
@@ -322,7 +329,11 @@ func (out *statOutput) counterRows(c *ownedCounter, r *statReading) error {
 	}
 	for _, p := range c.points {
 		l := p.load
-		out.loads[p.point] = statLoadJSON{KernelName: l.name, Entry: l.entry, ProgramType: l.kind.String(), LoadNS: int64(l.loaded)}
+		load := statLoadJSON{KernelName: l.name, Entry: l.entry, LoadNS: int64(l.loaded)}
+		if l.kind != 0 {
+			load.ProgramType = l.kind.String()
+		}
+		out.loads[p.point] = load
 		if !out.json && l.rule != "" && (l.name != l.rule || l.entry != l.rule) {
 			if _, err := fmt.Fprintf(out.stdout, "POINT %d  kernel=%s entry=%s type=%s load_ns=%d\n", p.point, safeText(l.name), safeText(l.entry), l.kind, l.loaded.Nanoseconds()); err != nil {
 				return err
@@ -363,6 +374,9 @@ func (v counterView) write(req follow.StatRequest, hooks map[counterKey]string) 
 		w = req.Output
 	}
 	top := defaultTop
+	if req.EndsCounters() {
+		top = 0 // The client cannot ask for the remaining keys later.
+	}
 	if req.Top != nil {
 		top = *req.Top
 	}

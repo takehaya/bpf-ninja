@@ -285,7 +285,7 @@ func TestRuleFirstLoadFallback(t *testing.T) {
 		t.Errorf("%+v %v", r, err)
 	}
 	r, err = o.request(follow.StatRequest{Op: "read", Func: "*", JSON: true})
-	if err != nil || strings.Count(r.Output, `"state":"skipped"`) != 3 || strings.Count(r.Output, `"prog_id":0`) != 3 || strings.Count(r.Output, "rewrite failed") != 2 {
+	if err != nil || strings.Count(r.Output, `"state":"skipped"`) != 3 || strings.Count(r.Output, `"prog_id":0`) != 3 || strings.Count(r.Output, "rewrite failed") != 2 || strings.Contains(r.Output, `"program_type"`) {
 		t.Errorf("%+v %v", r, err)
 	}
 }

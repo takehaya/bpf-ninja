@@ -447,6 +447,9 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 		}
 		rows.rows = append(rows.rows, &p.statRow)
 		shown[i] = p.visible()
+		if c.stopped && shown[i].state == statFollow {
+			shown[i].state = statStopped
+		}
 		st.follow.gaps.Add(p.gaps)
 		st.follow.gapMs.Add(p.gapMs)
 		if p.state == statSkipped {
