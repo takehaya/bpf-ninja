@@ -72,29 +72,24 @@ func MergeOneTagShards(basePath string, numShards int, tag uint32, cfg Config) e
 // merge without publishing a partial output. Inputs are left in
 // place. Shared by MergeShardFiles, the tag-split merge, and the `merge`
 // subcommand.
-func mergeFiles(inPaths []string, outPath string, cfg Config) error {
-	hooks, linkType, comment, found, err := detectHookLayout(inPaths)
-	if err != nil {
-		return err
-	}
-	if found {
-		cfg.SessionComment = comment
-	}
-	if len(cfg.Hooks) == 0 && len(hooks) > 0 {
-		cfg.Hooks, cfg.LinkType = hooks, linkType
-	}
-	if len(cfg.Hooks) > 0 {
-		return mergeHookFiles(inPaths, outPath, cfg)
-	}
-
-	cfg.epbOptions = true // copied from the inputs
+func mergeFiles(inPaths []string, outPath string, cfg Config) (err error) {
 	var in mergeInputs
-	defer in.close()
-	for _, p := range inPaths {
-		if err := in.open(p); err != nil {
-			return err
+	defer func() { err = errors.Join(err, in.close()) }()
+	for _, path := range inPaths {
+		if err := in.open(path, len(cfg.Hooks) > 0); err != nil {
+			return fmt.Errorf("reading shard %s layout: %w", path, err)
 		}
 	}
+	if err := in.detectHookLayout(&cfg); err != nil {
+		return err
+	}
+	if len(cfg.Hooks) > 0 {
+		return mergeHookFiles(in.files, outPath, cfg)
+	}
+	if len(in.files) > 0 {
+		cfg.SessionComment = in.comment
+	}
+	cfg.epbOptions = true // copied from the inputs
 	cfg = seedExitLayout(cfg, in.files)
 
 	// Write to a temp file and rename on success so a mid-merge failure
@@ -132,8 +127,9 @@ func mergeFiles(inPaths []string, outPath string, cfg Config) error {
 // mergeInputs is the shard files of one merge that exist, each with the
 // reader the merge pulls its packets from.
 type mergeInputs struct {
-	files  []*os.File
-	shards []shardReader
+	files   []*os.File
+	shards  []shardReader
+	comment string
 }
 
 // shardReader reads the packets of one shard, and beside it the options that
@@ -143,43 +139,49 @@ type shardReader struct {
 	options *epbOptions
 }
 
-// open validates the shard at p and adds it with a reader at its first
-// packet. A missing shard is skipped.
-func (in *mergeInputs) open(p string) error {
+// open keeps the same file for validation, layout detection and merging.
+// A known hook layout checks each block as it copies it.
+func (in *mergeInputs) open(p string, hooks bool) error {
 	f, err := os.Open(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("opening shard %s: %w", p, err)
-	}
-	if _, err := validatePcapBlocks(f); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("validating shard %s: %w", p, err)
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		_ = f.Close()
 		return err
 	}
-	// A packet of another link type, which no layout writes, fails the merge
-	// instead of being skipped unseen, so that the options stay in step.
+	in.files = append(in.files, f)
+	if hooks {
+		return nil
+	}
+	sections, err := validatePcapBlocks(io.NewSectionReader(f, 0, math.MaxInt64))
+	if err != nil {
+		return err
+	}
+	// A skipped packet would put the two readers out of step.
 	options := pcapgo.DefaultNgReaderOptions
 	options.ErrorOnMismatchingLinkType = true
 	r, err := pcapgo.NewNgReader(f, options)
 	if err != nil {
-		_ = f.Close()
-		return fmt.Errorf("reading shard %s header: %w", p, err)
+		return err
 	}
-	in.files = append(in.files, f)
+	if len(in.shards) > 0 && r.LinkType() != in.shards[0].LinkType() {
+		return pcapgo.ErrNgLinkTypeMismatch
+	}
+	if sections == 1 {
+		in.comment = commonSession(in.comment, r.SectionInfo().Comment, len(in.shards) == 0)
+	} else {
+		in.comment = ""
+	}
 	in.shards = append(in.shards, shardReader{r, newEPBOptions(f)})
 	return nil
 }
 
 // close closes every shard open added.
-func (in *mergeInputs) close() {
+func (in *mergeInputs) close() (err error) {
 	for _, f := range in.files {
-		_ = f.Close()
+		err = errors.Join(err, f.Close())
 	}
+	return err
 }
 
 // seedExitLayout gives an exit-mode merge that has no verdict interfaces a

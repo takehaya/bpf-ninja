@@ -13,9 +13,11 @@ import (
 // NgReader that decodes them, and returns what NgReader drops: the options
 // of each block. The file must have passed validatePcapBlocks.
 type epbOptions struct {
-	r     *bufio.Reader
-	order binary.ByteOrder
-	buf   []byte
+	r      *bufio.Reader
+	order  binary.ByteOrder
+	buf    []byte
+	header [12]byte
+	fixed  [20]byte
 }
 
 // newEPBOptions reads f from its start, through a reader of its own so that
@@ -30,15 +32,14 @@ func newEPBOptions(f *os.File) *epbOptions {
 // returned: their values could not be copied as they are.
 func (o *epbOptions) next() ([]byte, error) {
 	for {
-		var header [12]byte
-		if _, err := io.ReadFull(o.r, header[:8]); err != nil {
+		if _, err := io.ReadFull(o.r, o.header[:8]); err != nil {
 			return nil, err
 		}
-		typ, used, err := readBlockOrder(o.r, &header, &o.order)
+		typ, used, err := readBlockOrder(o.r, &o.header, &o.order)
 		if err != nil {
 			return nil, err
 		}
-		n := o.order.Uint32(header[4:8])
+		n := o.order.Uint32(o.header[4:8])
 		switch typ {
 		case blkEPB:
 			return o.options(int(n - used))
@@ -55,14 +56,13 @@ func (o *epbOptions) next() ([]byte, error) {
 // options reads the rest of an EPB, rest bytes with its trailer, and returns
 // its option area.
 func (o *epbOptions) options(rest int) ([]byte, error) {
-	var fixed [20]byte
-	if _, err := io.ReadFull(o.r, fixed[:]); err != nil {
+	if _, err := io.ReadFull(o.r, o.fixed[:]); err != nil {
 		return nil, err
 	}
-	data := int(o.order.Uint32(fixed[12:16])+3) &^ 3
-	size := rest - len(fixed) - data - 4
+	data := int(o.order.Uint32(o.fixed[12:16])+3) &^ 3
+	size := rest - len(o.fixed) - data - 4
 	if size <= 0 || o.order != binary.LittleEndian {
-		_, err := o.r.Discard(rest - len(fixed))
+		_, err := o.r.Discard(rest - len(o.fixed))
 		return nil, err
 	}
 	if size > maxControlBlockSize {

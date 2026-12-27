@@ -29,3 +29,11 @@ func SessionComment(clock string, programs []string) string {
 	}
 	return b.String()
 }
+
+// commonSession keeps only a bpf-ninja comment shared by every input.
+func commonSession(previous, next string, first bool) string {
+	if strings.HasPrefix(next, sessionCommentPrefix) && (first || next == previous) {
+		return next
+	}
+	return ""
+}

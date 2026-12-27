@@ -105,7 +105,7 @@ type Config struct {
 	// opt_comment gives them.
 	IdentNames []string
 
-	// SessionComment is the comment of the section header (Session.Comment).
+	// SessionComment is the comment of the section header.
 	// A merge takes it from its inputs, if they agree on one.
 	SessionComment string
 

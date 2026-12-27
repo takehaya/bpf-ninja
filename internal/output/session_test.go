@@ -256,8 +256,8 @@ func TestEPBOptionsStayInStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	var in mergeInputs
-	defer in.close()
-	if err := in.open(path); err != nil {
+	defer func() { _ = in.close() }()
+	if err := in.open(path, false); err != nil {
 		t.Fatal(err)
 	}
 	var buf []byte
@@ -307,8 +307,8 @@ func TestMergeRejectsMixedSections(t *testing.T) {
 
 func TestMergeRejectsEarlyOptionEOF(t *testing.T) {
 	var in mergeInputs
-	defer in.close()
-	if err := in.open(writeSections(t, layers.LinkTypeEthernet) + ".cpu0"); err != nil {
+	defer func() { _ = in.close() }()
+	if err := in.open(writeSections(t, layers.LinkTypeEthernet) + ".cpu0", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := in.shards[0].options.next(); err != nil {
@@ -333,5 +333,14 @@ func TestMergeMultipleSections(t *testing.T) {
 	}
 	if got := epbComments(t, raw); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("packet comments %q", got)
+	}
+}
+
+func TestMergeRejectsMixedShards(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "out")
+	writeTaggedShard(t, base+".cpu0", Config{}, nil)
+	writeTaggedShard(t, base+".cpu1", Config{LinkType: layers.LinkTypeRaw}, nil)
+	if err := MergeShardFiles(base, 2, Config{}); !errors.Is(err, pcapgo.ErrNgLinkTypeMismatch) {
+		t.Fatalf("mixed shards: %v", err)
 	}
 }
