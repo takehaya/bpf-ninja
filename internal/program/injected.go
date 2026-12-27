@@ -85,3 +85,21 @@ func (p *Probe) StopInjectedStat() error {
 	}
 	return p.Barrier()
 }
+
+// FinalStatCalls reuses Close's detach and barrier, leaving the maps open
+// for one last read. Every table counts the same calls. Read just the first
+// and skip decoding its value columns, especially histogram buckets.
+func (p *Probe) FinalStatCalls(slots []int) (map[int][]StatSample, error) {
+	p.statReadMu.Lock()
+	defer p.statReadMu.Unlock()
+	if err := p.Quiesce(); err != nil {
+		return nil, err
+	}
+	table := *p.plan.stat.tables[0]
+	table.columns = nil
+	samples := make(map[int][]StatSample, len(slots))
+	for _, slot := range slots {
+		samples[slot] = make([]StatSample, 1)
+	}
+	return samples, table.readTable(0, samples)
+}

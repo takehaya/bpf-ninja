@@ -71,6 +71,28 @@ func TestInjectStatFlags(t *testing.T) {
 	}
 }
 
+func TestInjectStatEnd(t *testing.T) {
+	check := func(o *counterOwner, want string) {
+		t.Helper()
+		out, stderr, err := captureStdio(t, o.close)
+		if err != nil || out != "" || stderr != want {
+			t.Errorf("close: %v, stdout %q, stderr %q, want %q", err, out, stderr, want)
+		}
+	}
+	check(new(counterOwner), "")
+	o := new(counterOwner)
+	f := newFakeLoads(t, o)
+	f.run("add *@p calls")
+	f.load("p", "bad", "good")
+	f.exit("p")
+	f.load("p", "good")
+	o.counters[0].points[0].readStat = func(int) ([]program.StatSample, error) {
+		return nil, errors.New("map closed")
+	}
+	check(o, "stat: bad@p ended with inject-run, read failed: reading point 1: map closed\n"+
+		"stat: good@p ended with inject-run, calls=2\n")
+}
+
 func TestInjectStatSkipped(t *testing.T) {
 	c, err := newCounter("hook", []string{"calls"}, nil, "")
 	if err != nil {
@@ -177,8 +199,9 @@ func TestInjectStatShutdownDuringDelete(t *testing.T) {
 	}
 	o := &counterOwner{counters: []*ownedCounter{c}}
 	started, release := make(chan struct{}), make(chan struct{})
+	start := sync.OnceFunc(func() { close(started) })
 	o.point(c, 42, 0).readStat = func(int) ([]program.StatSample, error) {
-		close(started)
+		start()
 		<-release
 		return []program.StatSample{{Calls: []uint64{3}}}, nil
 	}
@@ -205,8 +228,8 @@ func TestInjectStatShutdownDuringDelete(t *testing.T) {
 	}
 	probe := new(program.Probe)
 	o.stopped[0].probes[ebpf.XDP] = probe
-	if err := o.close(); err != nil {
-		t.Fatal(err)
+	if _, stderr, err := captureStdio(t, o.close); err != nil || stderr != "stat: hook ended with inject-run, calls=3\n" {
+		t.Fatalf("stopped counter: %q %v", stderr, err)
 	}
 	if _, err := probe.AttachFollower(0, attach.Target{}, filter.TargetFilters{}, nil); !errors.Is(err, program.ErrProbeStopped) {
 		t.Fatalf("shutdown left the stopped counter open: %v", err)

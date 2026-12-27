@@ -17,6 +17,7 @@ import (
 
 	"github.com/takehaya/bpf-ninja/internal/attach"
 	"github.com/takehaya/bpf-ninja/internal/filter"
+	"github.com/takehaya/bpf-ninja/internal/follow"
 	"github.com/takehaya/bpf-ninja/internal/hook"
 	"github.com/takehaya/bpf-ninja/internal/program"
 	"github.com/takehaya/bpf-ninja/internal/record"
@@ -1049,10 +1050,10 @@ func (r *observerRun) stat() error {
 	defer catchStatPipe()()
 	cmd, req := r.cmd, r.opts.stat
 	filters := r.filters.perTarget
-	follow := !cmd.Bool("no-follow")
+	followEnabled := !cmd.Bool("no-follow")
 	stage := captureStages(cmd, r.opts)[0]
 	if req.hasKey("arg:site") {
-		follow = false
+		followEnabled = false
 		sites, err := statSites(cmd.String("hooks-json"), r.targets)
 		if err != nil {
 			return fmt.Errorf("by arg:site: %w", err)
@@ -1068,9 +1069,9 @@ func (r *observerRun) stat() error {
 		if err != nil {
 			return err
 		}
-		probe, err = captureLoadProbe(follow)(r.targets, []program.Stage{stage}, filters, resolveFilterSyntax(cmd), r.sets, r.opts.emit, layouts)
+		probe, err = captureLoadProbe(followEnabled)(r.targets, []program.Stage{stage}, filters, resolveFilterSyntax(cmd), r.sets, r.opts.emit, layouts)
 	} else {
-		probe, err = program.LoadStat(r.targets, stage, filters, resolveFilterSyntax(cmd), r.sets, follow)
+		probe, err = program.LoadStat(r.targets, stage, filters, resolveFilterSyntax(cmd), r.sets, followEnabled)
 	}
 	if err != nil {
 		return err
@@ -1088,7 +1089,7 @@ func (r *observerRun) stat() error {
 	}
 	first, more := req.tables[0], req.tables[1:]
 	rows := &statRows{columns: first.columns, more: more, stderr: os.Stderr}
-	rows.addInitial(r.diagnostics, r.targets, probe.TargetDiagnostics, probe.AttachedTargetIndices, follow)
+	rows.addInitial(r.diagnostics, r.targets, probe.TargetDiagnostics, probe.AttachedTargetIndices, followEnabled)
 	if req.hasKey("arg:site") {
 		fmt.Fprintln(os.Stderr, "stat: by arg:site counts only programs selected at startup")
 	}
@@ -1096,7 +1097,8 @@ func (r *observerRun) stat() error {
 
 	var following *followManager
 	h, _ := hook.ByProgramType(r.targets[0].EffectiveHookType())
-	if follow {
+	if followEnabled {
+		probe.CounterLinks = follow.Options{}.CounterLinks
 		following = r.follower(h, layouts, statProbeFollower{probe, rows}, probe.AttachedTargetIndices, rows)
 	}
 	reader := &statReader{probe: probe, rows: rows, now: time.Now}

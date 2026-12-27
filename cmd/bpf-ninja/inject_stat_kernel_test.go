@@ -152,6 +152,50 @@ func TestBpfInjectStatCapture(t *testing.T) {
 	}
 }
 
+func TestBpfInjectStatForeground(t *testing.T) {
+	testutil.SkipIfNotRoot(t)
+	o, _, err := ruleCounters(t, `[{"program":"ingress","auto":true,"hook":"rec","stat":[
+		{"func":"rec_pols","count":"calls by arg:key->policy_index max_entries 1"},
+		{"func":"rec_pols","count":"bytes"}]}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := follow.Listen(follow.Options{Stat: o.request, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = server.Close()
+		start := time.Now()
+		_, stderr, err := captureStdio(t, o.close)
+		t.Logf("shutdown with two tables across two loads: %s", time.Since(start))
+		if err != nil || stderr != "stat: rec_pols@ingress ended with inject-run, calls=5\n" {
+			t.Errorf("shutdown: %v %q", err, stderr)
+		}
+	}()
+	load := func(gen int) (*ebpf.Program, uint32) {
+		prog, id, _ := loadFollowGeneration(t, gen)
+		inj := counterInjection(t, prog, id, "rec_pols")
+		inj.RuleProgram = "ingress"
+		// Attach the counter first so the foreground follower must identify its link.
+		o.onInject(nil)(inj)
+		return prog, id
+	}
+	first, id := load(1)
+	var later uint32
+	row, status, stderr := runStat(t, func(next func() statLine) {
+		next()
+		sendPolicies(t, first, 1, 2)
+		second, id2 := load(2)
+		later = id2
+		server.Announce(id2, []string{"rec_pols"})
+		sendPolicies(t, second, 1, 2, 3)
+	}, "--stat", "calls", "--func", "rec_pols", "-p", fmt.Sprint(id))
+	if row.ProgID != later || row.State != statFollow || row.Calls.Total != 3 || status.Status != "complete" {
+		t.Errorf("last row %+v, status %q\n%s", row, status.Status, stderr)
+	}
+}
+
 // The loader makes its first test run before calling stat. Its stdout
 // and stderr stay separate from the supervisor's counter output.
 func TestBpfInjectStatLoader(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"slices"
 	"strings"
@@ -130,8 +131,15 @@ func (o *counterOwner) commandQueue() chan struct{} {
 
 func (o *counterOwner) close() error {
 	o.workers.Wait()
+	if len(o.counters)+len(o.stopped) == 0 {
+		return nil
+	}
+	defer catchStatPipe()()
 	var err error
 	for _, c := range slices.Concat(o.counters, o.stopped) {
+		if slices.ContainsFunc(c.points, func(p *ownedPoint) bool { return p.readStat != nil }) {
+			fmt.Fprintf(os.Stderr, "stat: %s ended with inject-run, %s\n", c.label(), c.finalCalls())
+		}
 		err = errors.Join(err, o.release(c))
 	}
 	return err
@@ -405,7 +413,37 @@ func (c *ownedCounter) load(p *ownedPoint, t attach.Target, tf filter.TargetFilt
 	return nil
 }
 
-func (c *ownedCounter) readSamples() ([][]program.StatSample, error) {
+// Include released versions and the other key. Use each key's previous
+// per-CPU reading so a wrap between snapshots does not lose calls.
+func (c *ownedCounter) finalCalls() string {
+	samples, err := c.readSamples((*program.Probe).FinalStatCalls)
+	if err != nil {
+		return "read failed: " + diagnosticLine(err.Error())
+	}
+	var total big.Int
+	for i, tables := range samples {
+		if tables == nil {
+			continue // never attached
+		}
+		p, sample := c.points[i], tables[0]
+		if sample.Keys == nil {
+			p.calls.update(sample.Calls)
+			total.Add(&total, &p.calls.total)
+			continue
+		}
+		for key, row := range sample.Keys {
+			v := p.keys[key]
+			if v == nil {
+				v = new(statValues)
+			}
+			v.calls.update(row.Calls)
+			total.Add(&total, &v.calls.total)
+		}
+	}
+	return "calls=" + total.String()
+}
+
+func (c *ownedCounter) readSamples(read func(*program.Probe, []int) (map[int][]program.StatSample, error)) ([][]program.StatSample, error) {
 	samples := make([][]program.StatSample, len(c.points))
 	slots := make(map[ebpf.ProgramType][]int)
 	for i, p := range c.points {
@@ -423,7 +461,7 @@ func (c *ownedCounter) readSamples() ([][]program.StatSample, error) {
 		}
 	}
 	for kind, ids := range slots {
-		batch, err := c.probes[kind].ReadStats(ids)
+		batch, err := read(c.probes[kind], ids)
 		if err != nil {
 			return nil, fmt.Errorf("reading hook %s: %w", c.name, err)
 		}
@@ -446,7 +484,7 @@ func (c *ownedCounter) snapshot(st *statStatus, retained map[uint32]bool, stderr
 	}
 	rows := statRows{stderr: stderr, injected: true, columns: c.req.tables[0].columns, more: c.req.tables[1:]}
 	shown := make([]statRow, len(c.points))
-	samples, err := c.readSamples()
+	samples, err := c.readSamples((*program.Probe).ReadStats)
 	if err != nil {
 		return nil, err
 	}
