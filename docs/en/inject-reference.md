@@ -7,6 +7,7 @@ For the steps, see [Add hooks at load time with inject-run](inject-run.md); for 
 ## Command line
 
 Put the flags of `inject-run` before `--` and the target's command and arguments after it.
+A flag before the name `inject-run` is refused, as in `bpf-ninja -v inject-run`.
 
 ```text
 bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK[@PROGRAM] --stat SPEC [--arg-filter EXPR] [--filter DSL]] -- TARGET [ARGS...]

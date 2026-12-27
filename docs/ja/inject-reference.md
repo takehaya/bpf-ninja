@@ -6,6 +6,7 @@
 ## コマンドラインを指定する
 
 `inject-run` のフラグは `--` の前に、target のコマンドと引数は `--` の後に書きます。
+`bpf-ninja -v inject-run` のように `inject-run` より前に書いたフラグは、エラーになります。
 
 ```text
 bpf-ninja inject-run [--config FILE] [--fail-closed] [--hooks-json FILE] [--lookups-json FILE [--lookups-kinds KINDS]] [--stop-every-syscall] [--validate-regions] [--func HOOK[@PROGRAM] --stat SPEC [--arg-filter EXPR] [--filter DSL]] -- TARGET [ARGS...]
