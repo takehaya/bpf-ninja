@@ -515,7 +515,7 @@ Every reading prints one `stat` line per row, and the run ends with one `status`
 - In a foreground run, the rows of replaced programs stay in the output, and their programs and maps stay loaded until the run ends. For counters held by `inject-run`, see [Release unused program versions](#release-unused-program-versions).
 - A run follows at most 1,024 functions of later programs. Functions beyond that are not counted and have no row.
 - Counts start at 0 in every run. The map is freed when the run ends.
-- On kernels 7.0 to 7.2.5, bpf-ninja does not attach to a function of a program that uses tail calls when another tracing program is already attached to it. The row is `skipped`; with a single target the run stops. See [Check the combinations that cannot be used](gated-capture.md#check-the-combinations-that-cannot-be-used).
+- On kernels 6.19 to 7.2.5, bpf-ninja does not attach to a function of a program that uses tail calls while another tool observes its exit. The row is `skipped`; with a single target the run stops. See [Check the combinations that cannot be used](gated-capture.md#check-the-combinations-that-cannot-be-used).
 
 ## Count from load time with inject-run
 
