@@ -252,7 +252,16 @@ func TestBpfStatReattachDuringLoad(t *testing.T) {
 
 // Use only fentry observers, as in the tail-call guard tests. The ordinary
 // attach path keeps its independent check even if preflight regresses.
+// A counter on a tail-calling program is reattached beside another tool's
+// fentry on every kernel, and left alone beside its fexit where loading a
+// program for that function breaks the kernel's trampoline (CVE-2026-92485).
 func TestBpfStatReattachGuard(t *testing.T) {
+	for _, other := range []ebpf.AttachType{ebpf.AttachTraceFEntry, ebpf.AttachTraceFExit} {
+		t.Run(other.String(), func(t *testing.T) { testStatReattachGuard(t, other) })
+	}
+}
+
+func testStatReattachGuard(t *testing.T, kind ebpf.AttachType) {
 	o := reattachOwner(t, "mark")
 	const src = `
 #include <linux/bpf.h>
@@ -283,13 +292,13 @@ char _license[] SEC("license")="GPL";`
 	p := o.counters[0].points[0]
 	old := p.linkID
 	sendPolicies(t, prog, 1, 2)
-	other, err := ebpf.NewProgram(&ebpf.ProgramSpec{Name: "other_entry", Type: ebpf.Tracing, AttachType: ebpf.AttachTraceFEntry, AttachTo: "mark", AttachTarget: prog, License: "GPL",
+	other, err := ebpf.NewProgram(&ebpf.ProgramSpec{Name: "other_tool", Type: ebpf.Tracing, AttachType: kind, AttachTo: "mark", AttachTarget: prog, License: "GPL",
 		Instructions: asm.Instructions{asm.Mov.Imm(asm.R0, 0), asm.Return()}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = other.Close() }()
-	l, err := link.AttachTracing(link.TracingOptions{Program: other, AttachType: ebpf.AttachTraceFEntry})
+	l, err := link.AttachTracing(link.TracingOptions{Program: other, AttachType: kind})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,8 +316,9 @@ char _license[] SEC("license")="GPL";`
 	if n, _ := fmt.Sscanf(unix.ByteSliceToString(uts.Release[:]), "%d.%d.%d", &major, &minor, &patch); n < 2 {
 		t.Fatal("unknown kernel")
 	}
-	if major == 7 && (minor < 2 || minor == 2 && patch < 6) {
-		if old == 0 || p.linkID != old || p.gaps != 0 || !strings.Contains(reply.Output, "left_alone=1") || !strings.Contains(reply.Diagnostic, "another tracing program") {
+	affected := major == 6 && minor == 19 || major == 7 && (minor < 2 || minor == 2 && patch < 6)
+	if affected && kind == ebpf.AttachTraceFExit {
+		if old == 0 || p.linkID != old || p.gaps != 0 || !strings.Contains(reply.Output, "left_alone=1") || !strings.Contains(reply.Diagnostic, "already attached") {
 			t.Fatalf("guard: %+v %+v", reply, p)
 		}
 	} else if p.linkID == old || p.gaps != 1 || !strings.Contains(reply.Output, "reattached=1") {
