@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.36.2](https://github.com/takehaya/bpf-ninja/compare/v0.36.1...v0.36.2) (2026-12-27)
+
+
+### 📝 Documentation
+
+* add 0.36.2 to the release history ([d41787f](https://github.com/takehaya/bpf-ninja/commit/d41787f091c07265a90cc4b4ee5c4ab0dee96b25))
+* add 0.36.2 to the release history ([0462a94](https://github.com/takehaya/bpf-ninja/commit/0462a942c1f099815741c0197af6bf2930c3ed4d))
+* introduce counting beside packet capture and add counting recipes ([8e4cf13](https://github.com/takehaya/bpf-ninja/commit/8e4cf136ea7baccd9fa6f2db65092a8e1939b375))
+* introduce counting beside packet capture and test the examples ([e1c55c8](https://github.com/takehaya/bpf-ninja/commit/e1c55c82857386459124c354e2e179cf6ee65bba))
+* **site:** let a chapter have an introduction above its page table ([97c4591](https://github.com/takehaya/bpf-ninja/commit/97c459186f3bdab1081130988686fdeaf4a75a80))
+
 ## [0.36.1](https://github.com/takehaya/bpf-ninja/compare/v0.36.0...v0.36.1) (2026-12-27)
 
 
