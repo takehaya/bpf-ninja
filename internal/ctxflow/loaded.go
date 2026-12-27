@@ -24,6 +24,9 @@ func ResolveCalls(insns asm.Instructions) (asm.Instructions, bool) {
 			starts = append(starts, int(it.Offset))
 		}
 	}
+	// A short program cannot contain a far call. Only then can a zero
+	// Offset with a nonzero Constant be read as an ELF relative call.
+	short := insns.Size() <= (1<<15)*asm.InstructionSize
 	known := true
 	for it := insns.Iterate(); it.Next(); {
 		ins := it.Ins
@@ -34,7 +37,10 @@ func ResolveCalls(insns asm.Instructions) (asm.Instructions, bool) {
 		for n, start := range starts {
 			rel := start - int(it.Offset) - 1
 			far := rel != int(int16(rel))
-			if ins.Offset != 0 && ins.Offset == int16(rel) || ins.Offset == 0 && far && n > 0 && ins.Constant == int64(n) {
+			switch {
+			case ins.Offset != 0 && ins.Offset == int16(rel),
+				ins.Offset == 0 && far && n > 0 && ins.Constant == int64(n),
+				ins.Offset == 0 && short && rel != 0 && ins.Constant == int64(rel):
 				callees = append(callees, rel)
 			}
 		}
