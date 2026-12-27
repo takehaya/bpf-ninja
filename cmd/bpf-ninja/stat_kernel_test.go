@@ -417,6 +417,11 @@ func TestBpfStatTablesCLI(t *testing.T) {
 
 func TestBpfStatCaptureCLI(t *testing.T) {
 	testutil.SkipIfNotRoot(t)
+	t.Run("default", func(t *testing.T) { checkStatCapture(t, 3) })
+	t.Run("none", func(t *testing.T) { checkStatCapture(t, 0, "--record", "none") })
+}
+
+func checkStatCapture(t *testing.T, wantPorts int, flags ...string) {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		t.Fatal(err)
 	}
@@ -434,12 +439,19 @@ func TestBpfStatCaptureCLI(t *testing.T) {
 		if l.Stat != 1 || l.Calls.Total != 3 || len(l.Values) != 3 || l.Values[0].Total != 1001 || l.Values[1].Total != 1003 || l.Values[2].Total != 3006 {
 			t.Errorf("values %+v", l)
 		}
-	}, "-p", fmt.Sprint(id), "--func", "rec_pols", "--arg-filter", "value->port>=1001", "--stat", "(min(arg:value->port),max(arg:value->port),sum(arg:value->port))", "--stat", "(bytes,hist(pkt_len()))", "-w", path)
+	}, append(flags, "-p", fmt.Sprint(id), "--func", "rec_pols", "--arg-filter", "value->port>=1001", "--stat", "(min(arg:value->port),max(arg:value->port),sum(arg:value->port))", "--stat", "(bytes,hist(pkt_len()))", "-w", path)...)
 	if status.Status != "complete" || row.Stat != 2 || row.Calls.Total != 3 || len(row.Values) != 2 || row.Values[0].Total != 192 || !strings.Contains(stderr, "capture status=complete selected=3 exported=3") {
 		t.Errorf("row %+v status %+v\n%s", row, status, stderr)
 	}
 	if n, err := countPcapPackets(path); err != nil || n != 3 {
 		t.Errorf("merged pcapng %d records, %v", n, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(data), "value->port="); got != wantPorts {
+		t.Errorf("%v: found %d recorded port values", flags, got)
 	}
 }
 

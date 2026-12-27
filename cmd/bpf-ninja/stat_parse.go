@@ -56,8 +56,8 @@ func (r *statTableRequest) columnNames() []string {
 // statPktLen is what bytes stands for.
 const statPktLen = "pkt_len()"
 
-// A combined run writes a file with the default capture settings.
-var statRefusedFlags = []string{"count", "emit", "record", "snaplen", "raw-dump", "split-by-tag", "max-bytes", "null-output", "arg-echo", "dump-asm"}
+// Flags unavailable even when saving packets with -w.
+var statRefusedFlags = []string{"count", "emit", "snaplen", "raw-dump", "split-by-tag", "max-bytes", "null-output", "arg-echo", "dump-asm"}
 
 const defaultTop = 20
 
@@ -98,6 +98,9 @@ func parseStatFlags(cmd *cli.Command, o *runOptions) (*statRequest, error) {
 	}
 	if cmd.IsSet("write") && statWritesStdout(cmd.String("write")) {
 		return nil, fmt.Errorf("--stat uses stdout for counts or --json; write pcap to a separate file instead of %q", cmd.String("write"))
+	}
+	if cmd.IsSet("record") && !cmd.IsSet("write") {
+		return nil, fmt.Errorf("--record with --stat requires -w PATH")
 	}
 	for _, name := range statRefusedFlags {
 		if cmd.IsSet(name) {
