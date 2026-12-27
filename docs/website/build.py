@@ -41,7 +41,7 @@ import density
 import history
 import parity
 import sitepages
-from outline import LANGS, OUTLINE_FILES, Outline, PageEntry, check_files, has_outline, parse_outline
+from outline import LANGS, OUTLINE_FILES, ChapterGroup, Outline, PageEntry, check_files, has_outline, parse_outline
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO_URL = "https://github.com/takehaya/bpf-ninja"
@@ -576,6 +576,39 @@ def stub_markdown(
     return "\n".join(lines) + "\n"
 
 
+def chapter_markdown(
+    ch: ChapterGroup,
+    lang: str,
+    fig_index: dict[str, tuple[str, str]],
+    links: Links,
+    src: Source,
+) -> str:
+    """Landing page of a chapter: optional outline introduction above its page table."""
+    strings = STRINGS[lang]
+    ch_lines = [f"# {ch.title}", ""]
+    if ch.intro:
+        rendered_intro = transform_markdown(
+            ch.intro,
+            OUTLINE_FILES[lang],
+            ch.staged_path,
+            fig_index,
+            links,
+            src,
+        ).rstrip("\n")
+        ch_lines.extend([rendered_intro, ""])
+    ch_lines.extend([
+        f"## {strings['chapter_contents']}",
+        "",
+        f"| {strings['page']} | {strings['summary']} |",
+        "|---|---|",
+    ])
+    for page in ch.pages:
+        rel_link = posix_relpath(page.staged_path, ch.staged_path)
+        ch_lines.append(f"| [{page.title}]({rel_link}) | {page.summary} |")
+    ch_lines.append("")
+    return "\n".join(ch_lines)
+
+
 def build_book(
     src: Source,
     outline: Outline,
@@ -676,21 +709,12 @@ def build_book(
 
     # Generate chapter overview landing pages
     for ch in outline.chapters():
-        ch_lines = [
-            f"# {ch.title}",
-            "",
-            f"## {strings['chapter_contents']}",
-            "",
-            f"| {strings['page']} | {strings['summary']} |",
-            "|---|---|",
-        ]
-        for page in ch.pages:
-            rel_link = posix_relpath(page.staged_path, ch.staged_path)
-            ch_lines.append(f"| [{page.title}]({rel_link}) | {page.summary} |")
-        ch_lines.append("")
         dest = src_dir / ch.staged_path
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text("\n".join(ch_lines), encoding="utf-8")
+        dest.write_text(
+            chapter_markdown(ch, lang, fig_index, links, src),
+            encoding="utf-8",
+        )
 
     # Copy custom CSS, and the menu-bar switches with this book's settings
     for asset in THEME_FILES:
