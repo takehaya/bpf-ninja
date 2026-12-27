@@ -201,7 +201,7 @@ func (g *statGrouping) decodeKey(raw runtimeKey) StatKey {
 		return k
 	}
 	switch g.runtime.protocol {
-	case "ipv4", "dhcp", "arp", "rarp":
+	case "ipv4", "dhcp", "arp", "rarp", "icmp", "igmp":
 		if g.runtime.width == 32 && (g.runtime.protocol != "dhcp" || strings.HasSuffix(g.by, "addr")) {
 			k.Address = netip.AddrFrom4([4]byte(b[12:])).String()
 		}

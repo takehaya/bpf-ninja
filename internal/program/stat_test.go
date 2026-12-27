@@ -498,3 +498,17 @@ func TestStatBudgetManyHooks(t *testing.T) {
 		t.Errorf("separate budgets admitted %d tables, want 16", n)
 	}
 }
+
+func TestStatIPv4Keys(t *testing.T) {
+	for _, tc := range []struct{ proto, field, want string }{
+		{"icmp", "icmp.redirect.gateway", "192.0.2.1"},
+		{"igmp", "igmp.group", "192.0.2.1"},
+		{"igmp", "igmp.group[0:32]", ""},
+		{"dhcp", "dhcp.xid", ""},
+	} {
+		g := statGrouping{by: tc.field, runtime: &runtimeKeys{protocol: tc.proto, width: 32}}
+		if got := g.decodeKey(runtimeKey{Low: 0xc0000201}); got.Address != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.field, got.Address, tc.want)
+		}
+	}
+}
