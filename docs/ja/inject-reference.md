@@ -28,7 +28,7 @@ bpf-ninja inject-run --lookups-json FILE [--lookups-kinds KINDS] --stat SPEC [--
 - `--config` は `BPF_NINJA_INJECT_CONFIG` より優先します。
   どちらもないときは `--lookups-json` が必要です。
 - target は stdin、stdout、stderr を受け継ぎます。
-  `inject-run` は診断の先頭に `inject-run:` を付けて stderr に書きます。
+  `inject-run` は診断の先頭に `inject-run:`、終了時のカウンタの合計には `stat:` を付けて stderr に書きます。
 - 終了ステータスは target のものです。target が signal で終了したときは、128 に signal の番号を足した値です。
   target のステータスが 0 でないときは、`target exited with status N` も表示します。
 - 次のときは `inject-run` がステータス 1 と `error: ...` の行で終了します。設定が不正なとき、`inject-run` 自身が失敗したとき、SIGINT か SIGTERM で止められたとき、target は成功したが hooks file か lookups file の書き込みに失敗したときです。
@@ -66,7 +66,7 @@ bpf-ninja inject-run --lookups-json FILE [--lookups-kinds KINDS] --stat SPEC [--
 | `static_untrusted` | bool | false (probe で決める) | `arg:untrusted` の pointer を取ることになる hook を、probe せずに static にします。 | |
 | `map_btf` | object | なし | BTF なしで作られた map の key と value の型です。 | [Loader の ELF から map の型を補う](inject-map-types.md) を参照してください。 |
 | `sites` | object | なし | `{"build": FINGERPRINT, "only": [...]}` か `{"build": FINGERPRINT, "except": [...]}` です。label か `pc` で site を残すか外すかを決め、一覧の `build` に結び付きます。[一覧から site を選ぶ](inject-run-guide.md#一覧から-site-を選ぶ) を参照してください。 | `hook_prefix` が必要です。`only` と `except` のどちらか一方だけを書きます。`map`、`func`、`line`、`all_matches`、`site_pcs` とは併用できません。 |
-| `stat` | オブジェクトの配列 | なし | [生成した hook の呼び出しを数えます](cli/stat.md#inject-run-でロード時から数える)。各項目の `func` に hook 名全体と照合するパターン (特殊文字は `*` のみ)、`count` に `--stat` の式を 1 つ書きます。 | `filter` (文字列) と `arg_filter` (文字列の配列) は省略できます。同じ hook に一致する項目では両方の指定を揃えます。一致した項目ごとに配列の順で表を作ります。 |
+| `stat` | オブジェクトの配列 | なし | [生成した hook の呼び出しを数えます](cli/stat.md#inject-run-でロード時から数える)。各項目の `func` に hook 名全体と照合するパターン (特殊文字は `*` のみ)、`count` に `--stat` の式を 1 つ書きます。 | `filter` (文字列) と `arg_filter` (文字列の配列) は省略できます。`func` のパターンが重なる項目では、配列の順序も含めて両方の指定を揃えます。一致した項目ごとに配列の順で表を作ります。 |
 
 ## スタック下限を知る
 

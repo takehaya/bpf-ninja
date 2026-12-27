@@ -29,7 +29,7 @@ bpf-ninja inject-run --lookups-json FILE [--lookups-kinds KINDS] --stat SPEC [--
 - `--config` takes precedence over `BPF_NINJA_INJECT_CONFIG`.
   Without either, `--lookups-json` is required.
 - The target inherits stdin, stdout and stderr.
-  `inject-run` writes its diagnostics to stderr, prefixed with `inject-run:`.
+  `inject-run` writes diagnostics to stderr with the prefix `inject-run:` and final counter totals with the prefix `stat:`.
 - The exit status is the target's, or 128 plus the signal number if a signal killed the target.
   A nonzero target status also prints `target exited with status N`.
 - `inject-run` exits with status 1 and prints an `error: ...` line when its configuration is invalid, when `inject-run` itself fails, or when SIGINT or SIGTERM stops it. It does the same if writing the hooks or lookups file fails after the target succeeds.
@@ -67,7 +67,7 @@ A rule whose `program` never loads produces no diagnostic at all.
 | `static_untrusted` | bool | false (decided by the probe) | Make the hooks that would take `arg:untrusted` pointers static, without probing. | |
 | `map_btf` | object | None | Key and value types for a map created without BTF. | See [Supply map types from a loader ELF](inject-map-types.md). |
 | `sites` | object | None | `{"build": FINGERPRINT, "only": [...]}` or `{"build": FINGERPRINT, "except": [...]}`: keep or remove sites by label or `pc`, bound to the listing's `build`; see [Choose sites from the listing](inject-run.md#choose-sites-from-the-listing). | Needs `hook_prefix`. Exactly one of `only` and `except`. Not with `map`, `func`, `line`, `all_matches` or `site_pcs`. |
-| `stat` | Array of objects | None | [Count generated hooks](cli/stat.md#count-from-load-time-with-inject-run). Each entry takes a whole hook name pattern in `func` (only `*` is special) and one `--stat` expression in `count`. | Optional `filter` (string) and `arg_filter` (string array) must agree for all entries matching one hook. Each match adds a table in array order. |
+| `stat` | Array of objects | None | [Count generated hooks](cli/stat.md#count-from-load-time-with-inject-run). Each entry takes a whole hook name pattern in `func` (only `*` is special) and one `--stat` expression in `count`. | Optional `filter` (string) and `arg_filter` (string array) must agree, including array order, wherever `func` patterns overlap. Each match adds a table in array order. |
 
 ## Stack floor
 

@@ -594,7 +594,8 @@ sudo bpf-ninja stat --pid 60 del 'rec_*@later*'
 
 ### 使われなくなったプログラムを解放する
 
-ロードし直した後に `sudo bpf-ninja stat --pid 60 reattach rec_pols@ingress` を実行します。
+ステータス行の `pid` は `inject-run` のプロセス ID、`retained_programs` は選んだカウンタがロードしたまま保持しているプログラムの世代数です。
+ロードし直した後も古い世代が残っていたら、`sudo bpf-ninja stat --pid 60 reattach rec_pols@ingress` を実行します。
 名前は複数指定でき、省くと全カウンタが対象です。
 プログラムごとに選んだリンクをまとめて外し、ほかに参照が残っていれば付け直します。
 その間の呼び出しは数えられません。
@@ -621,7 +622,8 @@ POINT  PROG  FUNC      STATE   CALLS  DELTA  bytes  DELTA  RMISS  DELTA  GAPS  D
 ルールにカウンタを書くか、`inject-run` に `--func 'rec_pols@ingress' --stat bytes` を渡します。
 ルールの `func` には hook のパターンだけを書きます。
 一致した項目ごとに配列の順に表が増えます。
-`filter` と `arg_filter` は順序も含めて揃えます。
+同じ hook 名に一致しうる項目では、`filter` と `arg_filter` を順序も含めて揃えます。
+実際に両方に一致する hook がなくても、パターンが重なり、条件が異なると、`inject-run` はローダーの起動前にそのルールを拒否します。
 ルールと `--func` の両方に一致する hook は、`--func` の指定だけに従います。
 
 ```json
@@ -635,7 +637,18 @@ sudo bpf-ninja inject-run --config rules.json -- ./loader
 
 入力ルールと `--func` を省いて `--lookups-json FILE --stat calls` を指定すると、各ルール案にカウンタのひな形が入ります。
 そのルールでローダーを起動して数えます。
-ローダーと追跡中の子プロセスが終了すると、カウンタも消えます。
+
+ローダーと追跡中の子プロセスが終了すると、`inject-run` は全キー、全世代の呼び出し回数の合計をカウンタごとに 1 行ずつ標準エラーに出します。
+最後の読み取りに失敗したときは、合計の代わりにエラーを表示します。
+どちらの場合も終了コードは変わりません。
+
+```text
+stat: rec_pols@ingress ended with inject-run, calls=1234
+```
+
+ロード直後にローダーが終了すると、後から `bpf-ninja stat` で読めるカウンタは残りません。
+プログラムがロードされたままなら、`sudo bpf-ninja -p 97 --func rec_pols --stat calls` をフォアグラウンドで実行します。
+カウンタを付けた時点から数えます。
 
 - hook の入口では `--filter` と、繰り返し指定できる `--arg-filter`、`--stat` を使えます。
   `site` 引数があれば `by arg:site` で分けられます。
@@ -662,12 +675,12 @@ sudo bpf-ninja inject-run --config rules.json -- ./loader
 - 付け直しても番号は変わりません。
   削除して追加すると、カウンタと観測点に新しい番号が付きます。
   PID は再利用されるので、再起動をまたいで比較しません。
-  一致した各プロセスの出力は `retained_programs` を含む `status` で終わります。
+  一致した各 `inject-run` プロセスの出力は `retained_programs` を含む `status` で終わります。
 
 ### 上限と数え漏れ
 
 `inject-run` ごとに、停止したカウンタと、ロード待ちの各 `add` と `--func` の最初の 1 組を含めて 256 表まで登録できます。
-メモリは全 probe を合わせて検査します。
+メモリ使用量は 1 つの `inject-run` が持つ全カウンタの合計で検査します。
 キーなしの表はロードごとに値の領域を確保します。
 キーがある表の `max_entries` は、ルール、hook、プログラムの種類が同じ全世代で共有します。
 

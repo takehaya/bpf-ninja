@@ -535,7 +535,7 @@ Each `counting` row describes one table for a hook in a rule.
 A dash in `COUNT` means no counter is set, and a dash in `CALLS` means no measurement is available.
 
 - An `uncounted` hook is available for `stat add`, and a `deleted` hook stays off after `stat del`.
-  A hook shows `refused` if the supervisor rejected its counter, `unavailable` if the loaded program lacks the function, or `unknown` if the supervisor cannot verify the program.
+  A hook shows `refused` if `inject-run` rejected its counter, `unavailable` if the loaded program lacks the function, or `unknown` if `inject-run` cannot verify the program.
 - A `waiting` request has yet to match a load.
   If its rule runs without hooks, the row becomes `incomplete` and `follow_gaps` grows by one per such load.
 - `gone` means `stat reattach` released the last copy.
@@ -560,13 +560,13 @@ If the kernel name or entry function differs from the rule name, an extra `POINT
   Only `*` is special and matches zero or more characters on either side.
 - Qualify hooks named like commands, for example `stat 'add@*'` or `stat 'h@*'` (the help alias).
   A selector with no matches reports the list on stderr.
-- Use `stat --pid 60` to select one supervisor.
-  A supervisor accepts two concurrent reads and asks a third reader to retry.
-  If a supervisor sends nothing for five seconds, the others still print and the command exits with status 1.
+- Use `stat --pid 60` to select one `inject-run` process.
+  Each process accepts two concurrent reads and asks a third reader to retry.
+  If one process sends nothing for five seconds, `stat` prints the other results and exits with status 1.
 
 ### Add or delete counters
 
-With several supervisors, every change needs `--pid` with the PID in the list.
+When several `inject-run` processes are running, specify the PID from the list with `--pid` for every change.
 
 ```bash
 sudo bpf-ninja stat --pid 60 add --func 'rec_*@later*' --stat calls
@@ -593,7 +593,8 @@ A started counter keeps its tables until `stat del` or `stat add --replace` ends
 
 ### Release unused program versions
 
-Run `sudo bpf-ninja stat --pid 60 reattach rec_pols@ingress` after a reload.
+In the status line, `pid` identifies the `inject-run` process and `retained_programs` counts the distinct program versions that the selected counters keep loaded.
+If old versions remain after a reload, run `sudo bpf-ninja stat --pid 60 reattach rec_pols@ingress`.
 Give one or more selectors, or omit them for all counters.
 This drops the selected links together on each program and reattaches if another reference keeps it alive.
 Calls during the gap go uncounted.
@@ -620,6 +621,7 @@ Until it lets go, the old observer still counts, so the numbers of the `skipped`
 Put counters in the rule or pass `--func 'rec_pols@ingress' --stat bytes` to `inject-run`.
 A rule's `func` takes only a hook pattern.
 Matching entries add tables in order and must share the same `filter` and ordered `arg_filter` values.
+Before starting the loader, `inject-run` rejects conflicting filters on overlapping patterns even if no actual hook matches both.
 For a hook that both match, `--func` decides instead of the rule.
 
 ```json
@@ -633,7 +635,18 @@ sudo bpf-ninja inject-run --config rules.json -- ./loader
 
 Without input rules or `--func`, `--lookups-json FILE --stat calls` adds a counter template to each suggested rule.
 Start the loader with those rules to count.
-Counters end when the loader and traced children exit.
+
+When the loader and its traced children exit, `inject-run` writes one line per counter to stderr with the total calls across all keys and program versions.
+If the final read fails, the line reports the error in place of the total.
+Neither changes the exit status.
+
+```text
+stat: rec_pols@ingress ended with inject-run, calls=1234
+```
+
+A loader that exits immediately after loading leaves no counters for `bpf-ninja stat` to read later.
+If the program stays loaded, start a foreground count with `sudo bpf-ninja -p 97 --func rec_pols --stat calls`.
+It counts from attachment.
 
 - Hook entry supports `--filter`, repeated `--arg-filter` and `--stat`, including `by arg:site` where the hook has that parameter.
   Sites can change on reload.
@@ -659,12 +672,12 @@ With `--json`, `stat del` and `stat add --replace` print final snapshots, while 
 - Reattachment preserves identity.
   Delete and add start new counters and points.
   Stop comparing after a restart because PIDs can be reused.
-  Each matching supervisor ends a snapshot with its own `status` and `retained_programs`.
+  Each matching `inject-run` process ends its snapshot with a `status` line that includes `retained_programs`.
 
 ### Limits and gaps
 
-One supervisor accepts 256 tables, including stopped counters and a first set for each waiting `add` or `--func`.
-The memory check covers all probes together.
+Each `inject-run` process accepts 256 tables, including stopped counters and a first set for each waiting `add` or `--func`.
+The memory check covers all counters of one `inject-run` process together.
 Ungrouped tables allocate values per load.
 Grouped tables share `max_entries` across copies of the same rule, hook and program type.
 
