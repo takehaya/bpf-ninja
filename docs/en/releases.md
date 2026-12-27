@@ -3,6 +3,14 @@
 What changed for users in each release since 0.33.0, newest first.
 For earlier releases and the full list of commits, see [GitHub Releases](https://github.com/takehaya/bpf-ninja/releases).
 
+## 0.36.1 (2026-12-27)
+
+- `inject-run` tells you why a counter that never attached has no counts.
+- `stat del` and `stat add --replace` still report which counters changed, and that the counts are incomplete, when the output cannot be written.
+- `--stat` errors say how to fix the command. For example, an expression that uses a packet field without a filter now gets a filter you can use as is.
+
+[All changes in 0.36.1](https://github.com/takehaya/bpf-ninja/releases/tag/v0.36.1)
+
 ## 0.36.0 (2026-12-27)
 
 - `--stat` counts calls and bytes in a BPF map without saving packets. `inject-run` can count from the moment a program is loaded. See [Count calls and bytes](cli/stat.md).
