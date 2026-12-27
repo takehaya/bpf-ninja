@@ -355,6 +355,8 @@ func TestStatDocumentation(t *testing.T) {
 				if !strings.HasPrefix(line, "bpf-ninja ") {
 					continue
 				}
+				// The narrow-screen example pipes the output to jq on the next line.
+				line = strings.TrimSuffix(line, " |")
 				n++
 				words := csv.NewReader(strings.NewReader(strings.ReplaceAll(line, "'", `"`)))
 				words.Comma, words.TrimLeadingSpace = ' ', true

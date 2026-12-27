@@ -32,12 +32,19 @@ At `POINT` 1 (program 42, function `xdp_main`), `CALLS` and `bytes` are totals s
 `STATE` is `nofollow` because this counter stays with program 42 across reloads.
 `RMISS` (`recursion_misses`) counts calls the kernel skipped because the observer (the BPF program that counts calls) was already running on the same CPU.
 
-Notices, warnings and the final status go to stderr.
+In text mode, notices, warnings and the final status go to stderr.
 Here `complete` means bpf-ninja detected no missed calls or lost updates.
 
 ```
 stat: point 1: prog 42 func xdp_main: not following reloads; if the program is replaced, counting stops
 stat status=complete recursion_misses=0
+```
+
+On a narrow screen, use `jq` to show each reading as `[calls, bytes]` and the final status on its own line.
+
+```bash
+sudo bpf-ninja -i eth0 --json --stat '(calls, bytes)' |
+  jq -c '.status // [.calls.total, .values[0].total]'
 ```
 
 The first example below counts drops at program exit.
@@ -246,6 +253,11 @@ sudo bpf-ninja -i eth0 --stat 'calls by ipv4.dst max_entries 50000' 'eth/ipv4'
   Once the table fills, even a busier new key goes to `other` and still contributes to `(all)`.
   If the known keys of a later version do not fit, that version counts only in `other` in the affected table.
 
+For packet fields up to eight bits wide, bpf-ninja reserves rows in numeric order from zero, even for values that never occur.
+With `by ipv4.protocol max_entries 2`, only protocols 0 and 1 get rows, so all traffic can end up in `other`.
+Allow 256 rows per point for all IPv4 protocols.
+`by action` reserves rows in order of verdict value, starting at 0 for XDP and −1 for tc.
+
 Check stderr for a full-table notice. To keep more keys, start the counter again with a larger `max_entries`.
 
 ### Show the busiest keys
@@ -444,7 +456,9 @@ POINT  PROG  FUNC                 STATE    CALLS  DELTA  RMISS  DELTA  GAPS  DEL
 
 ## Judge whether the counts are complete
 
-The run ends with a status line on stderr.
+In text mode, read the final count status on stderr.
+With `--json`, read the last object on stdout.
+The capture report stays on stderr.
 A run that follows a hook adds the follow fields of a [capture status](../../capture-lifecycle.md).
 
 ```
@@ -601,7 +615,8 @@ A started counter keeps its tables until `stat del` or `stat add --replace` ends
 
 In the status line, `pid` identifies the `inject-run` process and `retained_programs` counts the distinct program versions that the selected counters keep loaded.
 If old versions remain after a reload, run `sudo bpf-ninja stat --pid 60 reattach rec_pols@ingress`.
-Give one or more selectors, or omit them for all counters.
+To release a version held by several hooks, select all of them in one command.
+To include all counters, omit the selectors as in `sudo bpf-ninja stat --pid 60 reattach`.
 This drops the selected links together on each program and reattaches if another reference keeps it alive.
 Calls during the gap go uncounted.
 

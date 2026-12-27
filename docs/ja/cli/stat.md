@@ -32,12 +32,19 @@ POINT  PROG  FUNC      STATE     CALLS  DELTA    bytes    DELTA  RMISS  DELTA
 `STATE` が `nofollow` なので、プログラムを入れ替えてもこのカウンタは元の 42 だけを数えます。
 `RMISS`（`recursion_misses`）は、同じ CPU で集計用の BPF プログラム（observer）がすでに動いていて、カーネルが再実行を見送った回数です。
 
-通知、警告、終了時の status は stderr に出ます。
+テキスト出力では、通知、警告、終了時の status は stderr に出ます。
 この例の `complete` は、数え漏れや更新の失敗が検出されなかったことを示します。
 
 ```
 stat: point 1: prog 42 func xdp_main: not following reloads; if the program is replaced, counting stops
 stat status=complete recursion_misses=0
+```
+
+画面が狭いときは、次のように `jq` を使うと、読み取りごとに `[呼び出し回数, バイト数]` が、最後の行に status が表示されます。
+
+```bash
+sudo bpf-ninja -i eth0 --json --stat '(calls, bytes)' |
+  jq -c '.status // [.calls.total, .values[0].total]'
 ```
 
 1 つ目のコマンドはプログラムの出口で破棄したパケットを数え、2 つ目は 2 つの hook で map の検索結果を数えます。
@@ -246,6 +253,12 @@ sudo bpf-ninja -i eth0 --stat 'calls by ipv4.dst max_entries 50000' 'eth/ipv4'
   表が埋まると、後から現れたキーは呼び出しがいくら多くても `other` に入り、合計の `(all)` にも含まれます。
   再ロード後のプログラムで既知のキーが入りきらないときは、その表に限り、新しい観測点では `other` だけに数えます。
 
+8 ビット以下のパケットフィールドでは、実際に現れない値も含めて 0 から数値順に行を確保します。
+`by ipv4.protocol max_entries 2` で行があるのはプロトコル番号 0 と 1 だけなので、すべてのパケットが `other` に入ることもあります。
+IPv4 の全プロトコルを区別するには、観測点ごとに 256 行が必要です。
+`by action` では verdict の値が小さい順に行を確保します。
+最初の値は XDP では 0、tc では −1 です。
+
 表が埋まると stderr に通知が出ます。
 行を増やすには、`max_entries` を大きくして数え直してください。
 
@@ -445,7 +458,8 @@ POINT  PROG  FUNC                 STATE    CALLS  DELTA  RMISS  DELTA  GAPS  DEL
 
 ## 数がそろっているかを確かめる
 
-終了時に status の行を stderr に出します。
+集計終了時の status は、テキスト出力では stderr に、`--json` では stdout の最後のオブジェクトに出ます。
+キャプチャ報告はどちらでも stderr に出ます。
 hook を追う実行では、[capture status](../capture-lifecycle.md) と同じ follow のフィールドが付きます。
 
 ```
@@ -602,7 +616,8 @@ sudo bpf-ninja stat --pid 60 del 'rec_*@later*'
 
 ステータス行の `pid` は `inject-run` のプロセス ID、`retained_programs` は選んだカウンタがロードしたまま保持しているプログラムの世代数です。
 ロードし直した後も古い世代が残っていたら、`sudo bpf-ninja stat --pid 60 reattach rec_pols@ingress` を実行します。
-名前は複数指定でき、省くと全カウンタが対象です。
+複数の hook が同じ世代を保持している場合、その世代を解放するには該当する hook をすべて同時に指定します。
+`sudo bpf-ninja stat --pid 60 reattach` のように名前を省くと、全カウンタが対象になります。
 プログラムごとに選んだリンクをまとめて外し、ほかに参照が残っていれば付け直します。
 その間の呼び出しは数えられません。
 
