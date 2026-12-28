@@ -116,6 +116,7 @@ parser F(packet_in pkt, out foo_h h) {
     state step { pkt.advance(8); pc.decrement(1); transition walk; }
 }
 `
+	regionOfRejects := strings.Replace(regionToReject, "false: step;", "false: reject;", 1)
 	for _, tc := range []struct {
 		name, expr, foo string
 		frames          []selectKeyFrame
@@ -1161,6 +1162,21 @@ parser F(packet_in pkt, out foo_h h, out x_h x) {
 		}},
 		{"region walk that ends in reject, options valid", "eth/foo where foo.options.valid", regionToReject, []selectKeyFrame{
 			{"region of 1", ethFoo(1, 3), false},
+		}},
+		{"region walk of rejects", "eth/foo", regionOfRejects, []selectKeyFrame{
+			{"region of 1", ethFoo(1, 3), true},
+			{"region past the packet", ethFoo(2, 1), false},
+			{"no region", ethFoo(0), true},
+		}},
+		{"region walk of rejects, options not valid", "eth/foo where not foo.options.valid", regionOfRejects, []selectKeyFrame{
+			{"region of 1", ethFoo(1, 3), true},
+			{"region past the packet", ethFoo(2, 1), false},
+			{"no region", ethFoo(0), true},
+		}},
+		{"region walk of rejects, options valid", "eth/foo where foo.options.valid", regionOfRejects, []selectKeyFrame{
+			{"region of 1", ethFoo(1, 3), false},
+			{"region past the packet", ethFoo(2, 1), false},
+			{"no region", ethFoo(0), false},
 		}},
 		{"region walk that ends in reject or at the depth limit", "eth/foo", "const bit<8> FOO_MAX_DEPTH = 1;" + strings.Replace(regionToReject, "parser F", "@kunai_option_region[on_fault=fail]\nparser F", 1), []selectKeyFrame{
 			{"region of 1", ethFoo(1, 3), false},

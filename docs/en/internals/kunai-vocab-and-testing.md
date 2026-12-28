@@ -236,6 +236,7 @@ The bundled srv6.p4 gets `last_entry + 1` as its element count this way.
 
 | Function | Check |
 |---|---|
+| `validateExits` | The parser can end without a reject, and only after the bytes of the primary header. |
 | `validateOptionRegion` | The region whose failures are skipped is counted in bytes, and the entry state decides its length. |
 | `validateStackCapacity` | Each stack can hold as many elements as the parser can push. |
 | `validateDeclareOnlyStacks` | A top-level stack that is never pushed has `@kunai_layout`. |

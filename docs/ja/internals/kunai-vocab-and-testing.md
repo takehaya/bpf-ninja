@@ -235,6 +235,7 @@ parser が push する stack では、filter が実行時に push の回数を�
 
 | 関数 | 検査 |
 |---|---|
+| `validateExits` | reject 以外で終わる経路があり、どの経路も primary header の長さ以上を読んでから終わることを検証します。 |
 | `validateOptionRegion` | 失敗を読み飛ばす領域が byte 単位で数えられることと、入口の state で長さが決まることを検証します。 |
 | `validateStackCapacity` | parser が push しうる要素数を stack が保持できることを検証します。 |
 | `validateDeclareOnlyStacks` | push されない top level の stack に `@kunai_layout` があることを検証します。 |

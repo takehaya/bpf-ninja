@@ -729,6 +729,78 @@ func validateStackCapacity(p *ProtocolSpec) error {
 	return nil
 }
 
+// validateExits checks how the walk can end without a reject: at an accept,
+// at an edge back once MAX_DEPTH is used up (spec D-026), or in a region
+// whose faults are skipped (D-029), no earlier than where the walk enters it.
+// There must be such an end, and each must lie behind the bytes of the
+// primary header: the spec takes them as the least a layer holds.
+func validateExits(p *ProtocolSpec) error {
+	m := p.ParseStateMachine
+	if m == nil {
+		return nil
+	}
+	// least is the fewest bytes consumed on a way into each state, -1 for none.
+	least := slices.Repeat([]int{-1}, len(m.States))
+	least[m.EntryIdx] = 0
+	for changed := true; changed; {
+		changed = false
+		for i, s := range m.States {
+			for _, t := range TransitionTargets(s.Trans) {
+				if n := least[i] + leastConsumed(s); least[i] >= 0 && t >= 0 && (least[t] < 0 || n < least[t]) {
+					least[t], changed = n, true
+				}
+			}
+		}
+	}
+
+	parser, header := p.File.Parsers[0], SumBits(p.Fields)/8
+	ends := false
+	check := func(s *ParseState, n int) error {
+		ends = true
+		if n < header {
+			return fmt.Errorf("%s:%s: parser %q can end in state %q after %d bytes, but %s has %d; extract it on every path to accept", p.Source, s.Pos, parser.Name, s.Name, n, p.HeaderName, header)
+		}
+		return nil
+	}
+	if loop, ok := p.SkipsRegionFault(); ok {
+		if err := check(m.States[loop], least[loop]); err != nil {
+			return err
+		}
+	}
+	for i, s := range m.States {
+		if least[i] < 0 { // no path reaches it
+			continue
+		}
+		ending := func(t int) bool { return t == StateAccept || t >= 0 && t <= i }
+		if s.Trans.IsAccept() || slices.ContainsFunc(TransitionTargets(s.Trans), ending) {
+			if err := check(s, least[i]+leastConsumed(s)); err != nil {
+				return err
+			}
+		}
+	}
+	if !ends {
+		return fmt.Errorf("%s:%s: no packet leads parser %q to accept", p.Source, parser.Pos, parser.Name)
+	}
+	return nil
+}
+
+// leastConsumed is the fewest bytes the body of s consumes.
+func leastConsumed(s *ParseState) int {
+	n := 0
+	for _, ex := range s.Extracts {
+		n += ex.HeaderSize / 8
+	}
+	for _, adv := range s.Advances {
+		switch adv.Kind {
+		case AdvanceOpLiteral:
+			n += adv.LiteralBytes
+		case AdvanceOpLookahead: // must move past its length byte (spec D-028)
+			n += adv.Skip.LenByteOff + 1
+		}
+	}
+	return n
+}
+
 // validateOptionRegion checks that a region whose faults are skipped is
 // measured in bytes, so "go on past the region" is defined. That is a
 // limit of the current implementation; an element-counted region (srv6)

@@ -630,7 +630,7 @@ parser IPv4Parser(packet_in pkt, out ipv4_h hdr, ...) {
 }
 ```
 
-`decrement` の引数には 3 つの形があります。literal の `pc.decrement(4)`、aux フィールドの `pc.decrement(opt.length)`、lookahead slice の `pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0])` です。aux フィールド形は byte-aligned な 8 bit フィールドに限り、primary は使えません。`set` の対象は primary のフィールドのみです。
+`decrement` の引数には 3 つの形があります。literal の `pc.decrement(4)`、aux フィールドの `pc.decrement(opt.length)`、lookahead slice の `pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0])` です。aux フィールド形は byte-aligned な 8 bit フィールドに限り、primary は使えません。`set` が読むのは 1 byte 以内のフィールドです。primary のほか、state に至るすべての経路で extract した aux のフィールドも読めます。
 
 `decrement` が読む値は、0 を含めて counter の残り以下なら何でも構いません。lookahead で読んだ長さによる `pkt.advance` は、読んだ byte より先に進む必要があります。長さがそれより小さいパケットは reject され、領域の中なら不正な領域として扱われます。
 
@@ -702,7 +702,8 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `state "X" pushes N stack entries; MVP allows at most one` | push は 1 つの state に 1 回までです。 |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | primary 駆動の advance を専用の state に分離します。 |
 | `has no start state` | P4-16 で必須の `state start` がありません。 |
-| `no packet leads parser "P" to accept` | すべての経路が reject で終わり、ループもないので、どのフィルタも一致しません。先に書いた `_` の case に隠れている case がないか確かめます。 |
+| `no packet leads parser "P" to accept` | すべての経路が reject で終わるので、どのフィルタも一致しません。深さの上限で終わりうるループと、`on_fault=skip` の領域は、accept で終わるものとして数えます。先に書いた `_` の case に隠れている case がないか確かめます。 |
+| `parser "P" can end in state "S" after N bytes, but foo_h has M` | 層の長さは、primary header の長さ以上です。reject で終わらない経路では、必ず primary header を extract します。ループや領域があれば、その手前で extract します。 |
 | `@kunai_stack_count gives stack "X" F + K entries, but the parser pushes G + L of them` | 要素数が annotation と `pc.set` で食い違っています (§7.4)。annotation を消します。 |
 | `state "S" belongs to the loop of state "L" and is also entered from state "T"` | TLV の loop に属する state は、その loop の中でだけ動きます (§7.7)。`T` からの経路には、同じ内容の別の state を用意します。 |
 | `the parser starts in state "S", which the loop of state "L" also runs` | 開始 state は loop の一部にできません。loop には専用の state を用意します。 |

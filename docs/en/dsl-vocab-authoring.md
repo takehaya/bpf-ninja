@@ -630,7 +630,7 @@ parser IPv4Parser(packet_in pkt, out ipv4_h hdr, ...) {
 }
 ```
 
-The argument to `decrement` has three forms: a literal, `pc.decrement(4)`; an aux field, `pc.decrement(opt.length)`; and a lookahead slice, `pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0])`. The aux field form is limited to byte-aligned 8-bit fields and cannot use the primary header. `set` reads only fields of the primary header.
+The argument to `decrement` has three forms: a literal, `pc.decrement(4)`; an aux field, `pc.decrement(opt.length)`; and a lookahead slice, `pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0])`. The aux field form is limited to byte-aligned 8-bit fields and cannot use the primary header. `set` reads a field of at most one byte, of the primary header or of an aux header that every path to the state has extracted.
 
 A decrement may read any value up to what the counter holds, including 0. An advance by a peeked length must move past the byte it reads, so the packet is refused, or the region is malformed, when that length is too small.
 
@@ -702,7 +702,8 @@ Next, the errors from the parser machine in `vocab/parser_machine.go`.
 | `state "X" pushes N stack entries; MVP allows at most one` | One push per state |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | Move the primary-driven advance to its own state |
 | `has no start state` | The `state start` that P4-16 requires is missing |
-| `no packet leads parser "P" to accept` | Every path ends in reject and the parser has no loop, so no filter could match. Look for a case that an earlier `_` hides |
+| `no packet leads parser "P" to accept` | Every path ends in reject, so no filter could match. A loop that can end at the depth limit and a region with `on_fault=skip` count as accepting. Look for a case that an earlier `_` hides |
+| `parser "P" can end in state "S" after N bytes, but foo_h has M` | A layer is at least as long as its primary header. Extract the primary header on every path that does not end in reject, and before any loop or region |
 | `@kunai_stack_count gives stack "X" F + K entries, but the parser pushes G + L of them` | The annotation and `pc.set` disagree on the number of entries (§7.4). Drop the annotation |
 | `state "S" belongs to the loop of state "L" and is also entered from state "T"` | A state of a TLV loop runs inside the loop only (§7.7). Give the path from `T` a copy of the state |
 | `the parser starts in state "S", which the loop of state "L" also runs` | The start state cannot be part of a loop. Give the loop a state of its own |

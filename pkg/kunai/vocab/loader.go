@@ -214,6 +214,9 @@ func findPrimaryHeader(file *p4lite.File, protoName, source string) (*p4lite.Hea
 // validateLoadedSpec runs the load-time checks that need the assembled
 // spec, after its stack layouts are resolved.
 func validateLoadedSpec(spec *ProtocolSpec) error {
+	if err := validateExits(spec); err != nil {
+		return err
+	}
 	if err := validateOptionRegion(spec); err != nil {
 		return err
 	}

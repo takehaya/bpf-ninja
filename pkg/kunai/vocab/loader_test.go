@@ -3495,7 +3495,8 @@ parser F(packet_in pkt, out foo_h h, out o_h one, out o_h two, out o_h skipped, 
 }
 
 // TestParserWithoutAccept: a parser that rejects every packet is refused;
-// the kernel would refuse the filter for its unreachable code.
+// the kernel would refuse the filter for its unreachable code. The faults of
+// a region reject here, or the walk could end in one.
 func TestParserWithoutAccept(t *testing.T) {
 	for name, states := range map[string]string{
 		"reject": `state start { pkt.extract(h); transition reject; }`,
@@ -3505,12 +3506,45 @@ func TestParserWithoutAccept(t *testing.T) {
 		"accept in a state no packet reaches": `state start { pkt.extract(h); transition select(h.n) { _: reject; 1: other; } }
     state other { transition accept; }`,
 	} {
-		_, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte("header foo_h { bit<8> n; }\n" + parserCounterExtern + `parser P(packet_in pkt, out foo_h h) {
+		_, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte("header foo_h { bit<8> n; }\n" + parserCounterExtern + `@kunai_option_region[on_fault=fail]
+parser P(packet_in pkt, out foo_h h) {
     ParserCounter() pc;
     ` + states + `
 }`)}}, "vocab")
 		if err == nil || !strings.Contains(err.Error(), `no packet leads parser "P" to accept`) {
 			t.Errorf("%s: err = %v, want a refusal", name, err)
+		}
+	}
+}
+
+// TestExitBeforePrimaryHeader: a walk that can end without a reject before it
+// has consumed the bytes of the primary header is refused, whatever ends it.
+func TestExitBeforePrimaryHeader(t *testing.T) {
+	for _, tc := range []struct{ name, params, states, refused string }{
+		{"nothing consumed", "", `state start { transition accept; }`, `state "start" after 0 bytes`},
+		{"a shorter header", ", out x_h x", `state start { pkt.extract(x); transition accept; }`, `state "start" after 1 bytes`},
+		{"a shorter advance", "", `state start { pkt.advance(8); transition accept; }`, `state "start" after 1 bytes`},
+		{"one path only", ", out x_h x", `state start { pkt.extract(x); pc.set((bit<8>)(x.n + 0)); transition select(pc.is_zero()) { true: accept; default: more; } }
+    state more { pkt.extract(h); transition accept; }`, `state "start" after 1 bytes`},
+		{"a region whose faults are skipped", ", out x_h x", `state start { pkt.extract(x); pc.set((bit<8>)(x.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: reject; false: reject; } }`, `state "walk" after 1 bytes`},
+		{"the depth limit", "", `state start { pkt.advance(8); transition select(pkt.lookahead<bit<8>>()) { 1: start; default: last; } }
+    state last { pkt.extract(h); transition accept; }`, `state "start" after 1 bytes`},
+		{"a shorter header, then a reject", ", out x_h x", `state start { pkt.extract(x); transition select(x.n) { 1: more; default: reject; } }
+    state more { pkt.extract(h); transition accept; }`, ""},
+		{"another header of the same length", ", out y_h y", `state start { pkt.extract(y); transition accept; }`, ""},
+		{"an advance over the primary header", "", `state start { pkt.advance(16); transition accept; }`, ""},
+		{"an advance by a peeked length behind its byte", "", `state start { pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition accept; }`, ""},
+	} {
+		_, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(`header foo_h { bit<16> word; }
+header x_h { bit<8> n; }
+header y_h { bit<8> n; bit<8> m; }
+` + parserCounterExtern + `parser P(packet_in pkt, out foo_h h` + tc.params + `) {
+    ParserCounter() pc;
+    ` + tc.states + `
+}`)}}, "vocab")
+		if tc.refused == "" && err != nil || tc.refused != "" && (err == nil || !strings.Contains(err.Error(), `parser "P" can end in `+tc.refused+", but foo_h has 2")) {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.refused)
 		}
 	}
 }

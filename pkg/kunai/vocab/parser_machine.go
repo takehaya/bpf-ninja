@@ -119,13 +119,6 @@ func buildMachine(p *p4lite.Parser, file *p4lite.File, primary *p4lite.Header, s
 	if err := checkLoopBodies(states, source); err != nil {
 		return nil, err
 	}
-	// A loop may also end at MAX_DEPTH, which accepts (spec D-026), or in a
-	// region fault that is skipped (D-029).
-	if !hasLoop(states) && !slices.ContainsFunc(states, func(s *ParseState) bool {
-		return s.Trans.Kind == TransAccept || slices.Contains(TransitionTargets(s.Trans), StateAccept)
-	}) {
-		return nil, fmt.Errorf("%s:%s: no packet leads parser %q to accept", source, p.Pos, p.Name)
-	}
 
 	return &ParseStateMachine{
 		States:     states,
