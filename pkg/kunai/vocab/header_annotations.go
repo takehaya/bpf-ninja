@@ -181,6 +181,9 @@ func validateDeclareOnlyStacks(spec *ProtocolSpec) error {
 	if spec.File == nil {
 		return nil
 	}
+	if m := spec.ParseStateMachine; m != nil && m.Pruned {
+		return nil // a state that no packet reaches may own the stack; a read of the stack is refused
+	}
 	pushed := pushedStackNames(spec)
 	owned := ownerBoundStackNames(spec)
 	for _, par := range spec.File.Parsers {
@@ -362,7 +365,7 @@ func (p *ProtocolSpec) resolvePushedStackCounts() error {
 	}
 	counted, seed := p.countedPushWalk()
 	for name := range p.StackCounts {
-		if name != counted && stackHasPush(p.ParseStateMachine.States, name) {
+		if name != counted && p.ParseStateMachine.StackRefs[name].Pushed {
 			delete(p.StackCounts, name)
 		}
 	}

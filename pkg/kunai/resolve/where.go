@@ -879,12 +879,8 @@ func stackBaseOffsetInLayer(spec *vocab.ProtocolSpec, stackName string, fp *ast.
 	if psm == nil {
 		return 0, errorf(fp.Pos, "protocol %q has no parser machine to locate stack %q", spec.Name, stackName)
 	}
-	for _, st := range psm.States {
-		for _, ex := range st.Extracts {
-			if ex.IsStackPush && ex.StackName == stackName {
-				return psm.StackRefs[stackName].Offset, nil
-			}
-		}
+	if stack := psm.StackRefs[stackName]; stack.Pushed {
+		return stack.Offset, nil
 	}
 	// No state pushes the stack: the spec must carry a @kunai_layout
 	// annotation that anchored the base at load-time. Otherwise the

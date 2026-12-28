@@ -682,6 +682,28 @@ parser F(packet_in pkt, out foo_h h, out opt_h o) {
 	}
 }
 
+// TestLoopSiblingSelectsAnotherHeader: an option's state that checks a byte
+// of another header, here of the option's own type, does not check the
+// option's length.
+func TestLoopSiblingSelectsAnotherHeader(t *testing.T) {
+	v := selectKeyVocab(t, counterExtern+`
+header foo_h { bit<8> k; bit<8> n; }
+parser F(packet_in pkt, out foo_h h, out foo_h a) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 1): parse_a; (false, _): skip; } }
+    state parse_a { pkt.extract(a); pc.decrement(2); transition select(h.n) { 2: walk; default: reject; } }
+    state skip { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+}
+`)
+	for _, expr := range []string{"eth/foo where foo.options.valid", "eth/foo where foo.a.exists"} {
+		_, err := kunai.CompileWithVocab(expr, v, codegen.Capabilities{})
+		if !errors.Is(err, codegen.ErrNotImplemented) || !strings.Contains(err.Error(), "the distance from h to the cursor is not fixed") {
+			t.Errorf("%s: err = %v; want the select key refused", expr, err)
+		}
+	}
+}
+
 // TestCounterInTupleRefused: outside the entry of a TLV loop a counter is
 // tested alone, and the message says what to write instead.
 func TestCounterInTupleRefused(t *testing.T) {

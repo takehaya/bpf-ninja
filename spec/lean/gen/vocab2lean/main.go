@@ -209,10 +209,9 @@ func target(t int) string {
 
 func machineLean(s *vocab.ProtocolSpec) string {
 	m := s.ParseStateMachine
-	outParam := headerOutParams(m)
 	var states []string
 	for _, st := range m.States {
-		states = append(states, stateLean(st, outParam))
+		states = append(states, stateLean(st))
 	}
 	tails, wbs := tailsAndWritebacksLean(s)
 	return fmt.Sprintf("{\n          states := [\n            %s],\n          entry := %d,\n          headers := [%s],\n          options := [%s],\n          stacks := [%s],\n          tails := [%s],\n          writebacks := [%s] }",
@@ -220,33 +219,11 @@ func machineLean(s *vocab.ProtocolSpec) string {
 		strings.Join(stacksLean(m), ", "), strings.Join(tails, ", "), strings.Join(wbs, ", "))
 }
 
-// headerOutParams maps each header type name of the machine to the out
-// parameter it is read through.
-func headerOutParams(m *vocab.ParseStateMachine) map[string]string {
-	// header type name → out parameter, from extracts and aux layouts.
-	outParam := map[string]string{}
-	for _, st := range m.States {
-		for _, e := range st.Extracts {
-			if e.IsStackPush {
-				outParam[e.HeaderName] = e.StackName
-			} else {
-				outParam[e.HeaderName] = e.OutParam
-			}
-		}
-	}
-	for _, name := range sortedKeys(m.AuxLayouts) {
-		if a := m.AuxLayouts[name]; outParam[a.HeaderName] == "" {
-			outParam[a.HeaderName] = name
-		}
-	}
-	return outParam
-}
-
 // stateLean renders one parser state: its extracts, counter ops,
 // advances and transition.
-func stateLean(st *vocab.ParseState, outParam map[string]string) string {
+func stateLean(st *vocab.ParseState) string {
 	return fmt.Sprintf("{ name := %s, extracts := [%s], counters := [%s], advances := [%s], trans := %s }",
-		str(st.Name), strings.Join(extractsLean(st), ", "), strings.Join(countersLean(st), ", "), strings.Join(advancesLean(st), ", "), transLean(st.Trans, outParam))
+		str(st.Name), strings.Join(extractsLean(st), ", "), strings.Join(countersLean(st), ", "), strings.Join(advancesLean(st), ", "), transLean(st.Trans))
 }
 
 // extractsLean renders the state's extracts.
@@ -296,9 +273,8 @@ func advancesLean(st *vocab.ParseState) []string {
 	return ad
 }
 
-// transLean renders a state's transition; outParam is the machine's
-// headerOutParams.
-func transLean(t vocab.TransitionOp, outParam map[string]string) string {
+// transLean renders a state's transition.
+func transLean(t vocab.TransitionOp) string {
 	switch t.Kind {
 	case vocab.TransAccept:
 		return ".goto .accept"
@@ -313,22 +289,18 @@ func transLean(t vocab.TransitionOp, outParam map[string]string) string {
 			cases = append(cases, selectCaseLean(c))
 		}
 		return fmt.Sprintf(".select { keys := [%s], cases := [%s], default := %s }",
-			strings.Join(selectKeysLean(sel, outParam), ", "), strings.Join(cases, ", "), target(sel.Default))
+			strings.Join(selectKeysLean(sel), ", "), strings.Join(cases, ", "), target(sel.Default))
 	}
 	return ""
 }
 
 // selectKeysLean renders the keys of a select transition.
-func selectKeysLean(sel *vocab.SelectOp, outParam map[string]string) []string {
+func selectKeysLean(sel *vocab.SelectOp) []string {
 	var keys []string
 	for _, k := range sel.Keys {
 		switch k.Kind {
 		case vocab.SelectKeyField:
-			tgt := k.Field.StackName
-			if !k.Field.IsStackLast {
-				tgt = outParam[k.Field.HeaderName]
-			}
-			keys = append(keys, fmt.Sprintf(".field %s %v %d %d", str(tgt), k.Field.IsStackLast, k.Field.BitOffset, k.Field.BitWidth))
+			keys = append(keys, fmt.Sprintf(".field %s %v %d %d", str(k.Field.OutParam), k.Field.IsStackLast, k.Field.BitOffset, k.Field.BitWidth))
 		case vocab.SelectKeyLookahead:
 			keys = append(keys, fmt.Sprintf(".lookahead %d", k.Bits))
 		case vocab.SelectKeyCounterIsZero:

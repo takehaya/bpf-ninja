@@ -1,6 +1,7 @@
 package vocab
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -3513,6 +3514,58 @@ func TestParserWithoutAccept(t *testing.T) {
 }`)}}, "vocab")
 		if err == nil || !strings.Contains(err.Error(), `no packet leads parser "P" to accept`) {
 			t.Errorf("%s: err = %v, want a refusal", name, err)
+		}
+	}
+}
+
+// TestSelfValidatingBySelect: a parser validates itself when its first
+// select rejects by a field of the header at the start of the layer; a case
+// no packet takes says nothing.
+func TestSelfValidatingBySelect(t *testing.T) {
+	for _, tc := range []struct {
+		body, cases string
+		want        []Requirement
+	}{
+		{"pkt.extract(h);", "transition select(h.n) { 1: accept; default: reject; }", []Requirement{{"n", []uint64{1}}}},
+		{"pkt.extract(h);", "transition select(h.n) { 1: accept; _: reject; default: accept; }", []Requirement{{"n", []uint64{1}}}},
+		{"pkt.extract(h);", "transition select(h.n) { _: accept; default: accept; }", nil},
+		{"pkt.extract(h);", "transition select(h.n) { _: accept; default: reject; }", nil},
+		{"pkt.extract(h);", "transition select(h.n) { default: accept; 1: reject; }", nil},
+		{"pkt.extract(h); pkt.extract(h);", "transition select(h.n) { 1: accept; default: reject; }", nil},
+		{"pkt.extract(h); pkt.extract(a);", "transition select(a.n) { 1: accept; default: reject; }", nil},
+		{"pkt.extract(h); pkt.extract(a);", "transition select(h.n) { 1: accept; default: reject; }", []Requirement{{"n", []uint64{1}}}},
+	} {
+		v, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte("header foo_h { bit<8> n; }\nparser P(packet_in pkt, out foo_h h, out foo_h a) { state start { " + tc.body + tc.cases + " } }")}}, "vocab")
+		if err != nil {
+			t.Fatal(err)
+		}
+		foo := v["foo"]
+		if got := foo.Requires(); foo.IsSelfValidating() != (tc.want != nil) || fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("%s %s: self-validating = %v, Requires() = %v, want %v", tc.body, tc.cases, foo.IsSelfValidating(), got, tc.want)
+		}
+	}
+}
+
+// TestStateNoPacketReaches: a vocabulary loads although the state that fills
+// a stack, owns it or walks the region is one that no packet reaches.
+func TestStateNoPacketReaches(t *testing.T) {
+	const (
+		skip   = `pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk;`
+		start  = `ParserCounter() pc; state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); `
+		option = ` state parse_o { ` + skip + ` } `
+	)
+	for name, parser := range map[string]string{
+		"push": `parser P(packet_in pkt, out foo_h h, out o_h[1] s) {
+    state start { pkt.extract(h); transition select(h.n) { 1: accept; 1: push; default: accept; } }
+    state push { pkt.extract(s.next); transition accept; } }`,
+		"owner of a stack": `parser P(packet_in pkt, out foo_h h, out o_h o, out o_h[1] s) { ` + start + `transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 1): skip; (false, 1): parse_o; (false, _): skip; } }
+    state skip { ` + skip + ` }` + option + `}`,
+		"region": `@kunai_option_region[on_fault=skip] parser P(packet_in pkt, out foo_h h, out o_h o) { ` + start + `transition select(h.n) { 1: accept; 1: walk; default: accept; } }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, _): parse_o; } }` + option + `}`,
+	} {
+		if _, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte("header foo_h { bit<8> n; }\nheader o_h { bit<8> kind; bit<8> length; }\n" + parserCounterExtern + parser)}}, "vocab"); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

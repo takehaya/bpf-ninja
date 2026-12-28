@@ -216,15 +216,15 @@ header foo_opt_h { bit<8> data; }
 
 // TestBuildSelectKeysAndCases pins the SelectOp built from a select
 // that mixes the three key kinds: keys and cases stay in source order
-// and the default case sets Default wherever it is written.
+// and the default case sets Default.
 func TestBuildSelectKeysAndCases(t *testing.T) {
 	src := `header foo_h { bit<8> length; bit<8> kind; }
 ` + parserCounterExtern + `parser P(packet_in pkt, out foo_h hdr) { ParserCounter() pc;
  state start { pkt.extract(hdr);
   transition select(pc.is_zero(), hdr.kind, pkt.lookahead<bit<16>>()) {
    (true, 1, _): accept;
-   default: next;
    (false, 2, 7): next;
+   default: next;
   }
  }
  state next { transition accept; }

@@ -437,10 +437,10 @@ func (c *pmCtx) emitAccPrelude(entry *vocab.ParseState, atoms []accAtom, breakLa
 		)
 		// Read the option field at cursor + fieldByteOff (width bytes). The
 		// walk may step over the option by a length shorter than its header;
-		// then the packet bounds the field, not the region. Without the
-		// length byte the walk has a fault anyway.
+		// then the packet bounds what lies behind its length byte, not the
+		// region. Without the length byte the walk has a fault anyway.
 		end := asm.R5
-		if hasCounterAndKindKeys(sel) && !atom.layout.Extracted && atom.fieldByteOff >= 2 {
+		if hasCounterAndKindKeys(sel) && !atom.layout.Extracted && atom.fieldByteOff+atom.width > 2 {
 			end = asm.R6 // boundRegionChecksByPacketEnd
 		}
 		insns = append(insns, foldOffsetIntoScalar(asm.R1, asm.R3, int32(atom.fieldByteOff), breakLabel)...)
@@ -1582,5 +1582,5 @@ func (c *pmCtx) fixedOptionLengthCheck(idx, fallback int) bool {
 	}
 	k := sel.Keys[0]
 	v := sel.Cases[0].Values[0]
-	return k.Kind == vocab.SelectKeyField && k.Field.BitWidth == 8 && k.Field.BitOffset%8 == 0 && k.Field.BitOffset/8 == dop.DecrementLookaheadByteOff && !v.IsWildcard && !v.IsBool && v.Value == uint64(hs)
+	return k.Kind == vocab.SelectKeyField && k.Field.OutParam == st.Extracts[0].OutParam && k.Field.BitWidth == 8 && k.Field.BitOffset%8 == 0 && k.Field.BitOffset/8 == dop.DecrementLookaheadByteOff && !v.IsWildcard && !v.IsBool && v.Value == uint64(hs)
 }

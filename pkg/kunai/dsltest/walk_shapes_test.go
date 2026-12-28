@@ -1052,6 +1052,27 @@ parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
 			{"1, 2, 1", ethFoo(0, 0, 1, 2, 1), false},
 			{"1, 2", ethFoo(0, 0, 1, 3, 2), false},
 		}},
+		{"default in front of a case", "eth/foo", `
+header foo_h { bit<8> n; }
+parser F(packet_in pkt, out foo_h h) {
+    state start { pkt.extract(h); transition select(h.n) { 2: reject; default: accept; 1: reject; } }
+}
+`, []selectKeyFrame{
+			{"the case in front", ethFoo(2), false},
+			{"the case behind", ethFoo(1), true},
+			{"no case", ethFoo(3), true},
+		}},
+		{"stack pushed where no packet gets", "eth/foo where not any(foo.s.k == 7)", `
+header foo_h { bit<8> n; }
+header o_h { bit<8> k; }
+parser F(packet_in pkt, out foo_h h, @kunai_stack_count[field=n] out o_h[1] s) {
+    state start { pkt.extract(h); transition select(h.n) { 1: accept; 1: push; default: reject; } }
+    state push { pkt.extract(s.next); transition accept; }
+}
+`, []selectKeyFrame{
+			{"1", ethFoo(1, 7), true},
+			{"2", ethFoo(2, 7), false},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runSelectKeyFrames(t, tc.expr, tc.foo, tc.frames)
@@ -1148,6 +1169,14 @@ parser F(packet_in pkt, out foo_h h, out a_h a, out r_h r) {
 			{"inside", ethFoo(0, 5, 1, 7, 2, 3, 5), true},
 			{"behind the region", ethFoo(0, 4, 1, 7, 2, 2, 5), true},
 			{"another value behind the region", ethFoo(0, 4, 1, 7, 2, 2, 6), false},
+			{"behind the packet", ethFoo(0, 4, 1, 7, 2, 2), false},
+		})
+	}
+	wide := strings.Replace(foo, "header r_h { bit<8> kind; bit<8> length; bit<8> v; }", "header r_h { bit<8> kind; bit<16> v; }", 1)
+	for _, expr := range []string{"eth/foo where foo.r.v == 0x0205", "eth/foo where foo.a.v == 7 and foo.r.v == 0x0205"} {
+		runSelectKeyFrames(t, expr, wide, []selectKeyFrame{
+			{"the length byte is part of the field", ethFoo(0, 4, 1, 7, 2, 2, 5), true},
+			{"another value", ethFoo(0, 4, 1, 7, 2, 2, 6), false},
 			{"behind the packet", ethFoo(0, 4, 1, 7, 2, 2), false},
 		})
 	}

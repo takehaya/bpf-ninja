@@ -121,8 +121,8 @@ def vocab : Vocab :=
         machine := some {
           states := [
             { name := "start", extracts := [⟨"gtp", "gtp_h", 8, false⟩], counters := [], advances := [], trans := .select { keys := [.field "gtp" false 5 1, .field "gtp" false 6 1, .field "gtp" false 7 1], cases := [⟨[.val 0, .val 0, .val 0], .accept⟩], default := (.state 1) } },
-            { name := "parse_opt", extracts := [⟨"opt", "gtp_opt_h", 4, false⟩], counters := [], advances := [], trans := .select { keys := [.field "opt" false 24 8], cases := [⟨[.val 0], .accept⟩, ⟨[.wild], (.state 2)⟩], default := .reject } },
-            { name := "parse_ext", extracts := [⟨"exts", "gtp_ext_h", 4, true⟩], counters := [], advances := [], trans := .select { keys := [.field "exts" true 24 8], cases := [⟨[.val 0], .accept⟩, ⟨[.wild], (.state 2)⟩], default := .reject } }],
+            { name := "parse_opt", extracts := [⟨"opt", "gtp_opt_h", 4, false⟩], counters := [], advances := [], trans := .select { keys := [.field "opt" false 24 8], cases := [⟨[.val 0], .accept⟩, ⟨[.wild], (.state 2)⟩], default := (.state 2) } },
+            { name := "parse_ext", extracts := [⟨"exts", "gtp_ext_h", 4, true⟩], counters := [], advances := [], trans := .select { keys := [.field "exts" true 24 8], cases := [⟨[.val 0], .accept⟩, ⟨[.wild], (.state 2)⟩], default := (.state 2) } }],
           entry := 0,
           headers := [⟨"gtp_h", [⟨"version", 0, 3, []⟩, ⟨"pt", 3, 1, []⟩, ⟨"reserved", 4, 1, []⟩, ⟨"e", 5, 1, []⟩, ⟨"s", 6, 1, []⟩, ⟨"pn", 7, 1, []⟩, ⟨"msg_type", 8, 8, [("ECHO_REQUEST", 1), ("ECHO_RESPONSE", 2), ("ERROR_INDICATION", 26), ("END_MARKER", 254), ("G_PDU", 255)]⟩, ⟨"length", 16, 16, []⟩, ⟨"teid", 32, 32, []⟩], 8⟩, ⟨"gtp_ext_h", [⟨"ext_length", 0, 8, []⟩, ⟨"ext_type", 8, 16, []⟩, ⟨"next_ext", 24, 8, [("NONE", 0), ("UDP_PORT", 64), ("RAN_CONTAINER", 129), ("NR_RAN_CONTAINER", 132), ("PDU_SESSION_CONTAINER", 133), ("PDCP_PDU_NUMBER", 192)]⟩], 4⟩, ⟨"gtp_opt_h", [⟨"seq", 0, 16, []⟩, ⟨"npdu", 16, 8, []⟩, ⟨"next_ext", 24, 8, [("NONE", 0), ("UDP_PORT", 64), ("RAN_CONTAINER", 129), ("NR_RAN_CONTAINER", 132), ("PDU_SESSION_CONTAINER", 133), ("PDCP_PDU_NUMBER", 192)]⟩], 4⟩],
           options := [{ outParam := "opt", header := "gtp_opt_h", kinds := [] }],
@@ -356,7 +356,7 @@ def vocab : Vocab :=
         machine := some {
           states := [
             { name := "start", extracts := [⟨"hdr", "srv6_h", 8, false⟩], counters := [.set "pc" { byteOff := 4, mask := 255, shift := 0, scale := 1, base := 0, addend := 1 }], advances := [], trans := .select { keys := [.field "hdr" false 16 8], cases := [⟨[.val 4], (.state 1)⟩], default := .reject } },
-            { name := "walk", extracts := [], counters := [], advances := [], trans := .select { keys := [.counterIsZero "pc"], cases := [⟨[.bool true], .accept⟩, ⟨[.bool false], (.state 2)⟩], default := .reject } },
+            { name := "walk", extracts := [], counters := [], advances := [], trans := .select { keys := [.counterIsZero "pc"], cases := [⟨[.bool true], .accept⟩, ⟨[.bool false], (.state 2)⟩], default := (.state 2) } },
             { name := "consume_seg", extracts := [⟨"segments", "srv6_seg_h", 16, true⟩], counters := [.decLiteral "pc" 1], advances := [], trans := .goto (.state 1) }],
           entry := 0,
           headers := [⟨"srv6_h", [⟨"next_header", 0, 8, []⟩, ⟨"hdr_ext_len", 8, 8, []⟩, ⟨"routing_type", 16, 8, []⟩, ⟨"segments_left", 24, 8, []⟩, ⟨"last_entry", 32, 8, []⟩, ⟨"flags", 40, 8, []⟩, ⟨"tag", 48, 16, []⟩], 8⟩, ⟨"srv6_seg_h", [⟨"addr", 0, 128, []⟩], 16⟩],
@@ -386,7 +386,7 @@ def vocab : Vocab :=
         machine := some {
           states := [
             { name := "start", extracts := [⟨"hdr", "tcp_h", 20, false⟩], counters := [.set "pc" { byteOff := 12, mask := 240, shift := 4, scale := 4, base := 20, addend := 0 }], advances := [], trans := .select { keys := [.field "hdr" false 96 4], cases := [⟨[.val 5], .accept⟩], default := (.state 1) } },
-            { name := "parse_options", extracts := [], counters := [], advances := [], trans := .select { keys := [.counterIsZero "pc", .lookahead 8], cases := [⟨[.bool true, .wild], .accept⟩, ⟨[.bool false, .val 0], .accept⟩, ⟨[.bool false, .val 1], (.state 2)⟩, ⟨[.bool false, .val 2], (.state 3)⟩, ⟨[.bool false, .val 3], (.state 4)⟩, ⟨[.bool false, .val 4], (.state 5)⟩, ⟨[.bool false, .val 5], (.state 7)⟩, ⟨[.bool false, .val 8], (.state 6)⟩, ⟨[.bool false, .wild], (.state 8)⟩], default := .reject } },
+            { name := "parse_options", extracts := [], counters := [], advances := [], trans := .select { keys := [.counterIsZero "pc", .lookahead 8], cases := [⟨[.bool true, .wild], .accept⟩, ⟨[.bool false, .val 0], .accept⟩, ⟨[.bool false, .val 1], (.state 2)⟩, ⟨[.bool false, .val 2], (.state 3)⟩, ⟨[.bool false, .val 3], (.state 4)⟩, ⟨[.bool false, .val 4], (.state 5)⟩, ⟨[.bool false, .val 5], (.state 7)⟩, ⟨[.bool false, .val 8], (.state 6)⟩, ⟨[.bool false, .wild], (.state 8)⟩], default := (.state 8) } },
             { name := "parse_nop", extracts := [], counters := [.decLiteral "pc" 1], advances := [.literal 1], trans := .goto (.state 1) },
             { name := "parse_mss", extracts := [⟨"mss", "tcp_opt_mss_h", 4, false⟩], counters := [.decLiteral "pc" 4], advances := [], trans := .select { keys := [.field "mss" false 8 8], cases := [⟨[.val 4], (.state 1)⟩], default := .reject } },
             { name := "parse_ws", extracts := [⟨"ws", "tcp_opt_ws_h", 3, false⟩], counters := [.decLiteral "pc" 3], advances := [], trans := .select { keys := [.field "ws" false 8 8], cases := [⟨[.val 3], (.state 1)⟩], default := .reject } },

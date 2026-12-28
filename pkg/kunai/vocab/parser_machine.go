@@ -107,6 +107,10 @@ func buildMachine(p *p4lite.Parser, file *p4lite.File, primary *p4lite.Header, s
 		return nil, nil
 	}
 
+	for name, st := range stackRefs {
+		st.Pushed = stackHasPush(states, name)
+	}
+	declared := len(states)
 	states, entryIdx = renumberStates(states, walkOrder(states, entryIdx)), 0
 	clear(stateIdx)
 	for i, s := range states {
@@ -123,6 +127,7 @@ func buildMachine(p *p4lite.Parser, file *p4lite.File, primary *p4lite.Header, s
 
 	return &ParseStateMachine{
 		States:     states,
+		Pruned:     len(states) < declared,
 		StateIdx:   stateIdx,
 		EntryIdx:   entryIdx,
 		HeaderRefs: headerRefs,
@@ -368,7 +373,7 @@ func constantAuxPosition(p *ProtocolSpec, outName string, primary *p4lite.Header
 // / IPv6 ext shape where the trail begins right after the primary).
 func resolveOwnedStacks(states []*ParseState, stackRefs map[string]*HeaderStack, auxLayouts map[string]*AuxLayout, source string) error {
 	for stackName, stack := range stackRefs {
-		if stackHasPush(states, stackName) {
+		if stack.Pushed {
 			continue // stack data comes from per-iteration extracts
 		}
 		// Find candidate owner siblings. Two shapes:
@@ -1173,7 +1178,9 @@ func buildTransition(t *p4lite.Transition, ctx *buildCtx) (TransitionOp, error) 
 // headers; each case's value tuple length must equal the key count.
 // Default is StateReject when no explicit `default` case is present:
 // the P4-16 spec leaves that scenario unspecified, and reject gives
-// codegen a deterministic fall-through.
+// codegen a deterministic fall-through. P4-16 takes the first case that
+// matches and `default` matches everything, so the cases behind it are
+// checked but not kept.
 func buildSelect(sel *p4lite.Select, ctx *buildCtx) (*SelectOp, error) {
 	if len(sel.Keys) == 0 {
 		return nil, fmt.Errorf("%s:%s: `transition select` with no keys", ctx.source, sel.Pos)
@@ -1218,7 +1225,9 @@ func buildSelect(sel *p4lite.Select, ctx *buildCtx) (*SelectOp, error) {
 			}
 			vals[i] = MatchVal{IsWildcard: m.IsWildcard, IsBool: m.IsBool, Bool: m.Bool, Value: m.Value}
 		}
-		out.Cases = append(out.Cases, SelectCase{Values: vals, Target: target, Pos: c.Pos})
+		if !defaultSeen {
+			out.Cases = append(out.Cases, SelectCase{Values: vals, Target: target, Pos: c.Pos})
+		}
 	}
 	out.dropDeadCases()
 	return out, nil
@@ -1226,8 +1235,10 @@ func buildSelect(sel *p4lite.Select, ctx *buildCtx) (*SelectOp, error) {
 
 // dropDeadCases removes the cases that no packet takes, because the ones
 // before them match all that they match (P4-16 takes the first that
-// matches), and makes a default that no packet takes StateReject. The rest of
-// the compiler then sees only transitions that a packet can take.
+// matches). When the cases left match everything, the last one takes all
+// that the others leave, which is what Default says; the source's default
+// is dead. The rest of the compiler then sees only transitions that a packet
+// can take.
 func (sel *SelectOp) dropDeadCases() {
 	cases := sel.Cases
 	sel.Cases = nil
@@ -1237,7 +1248,7 @@ func (sel *SelectOp) dropDeadCases() {
 		}
 	}
 	if sel.matched(slices.Repeat([]MatchVal{{IsWildcard: true}}, len(sel.Keys))) {
-		sel.Default = StateReject
+		sel.Default = sel.Cases[len(sel.Cases)-1].Target
 	}
 }
 
@@ -1432,11 +1443,8 @@ func LoopSiblingTarget(s *ParseState) int {
 		return -1
 	}
 	sel := s.Trans.Select
-	if sel.Default != StateReject {
-		return -1
-	}
 	for _, k := range sel.Keys {
-		if k.Kind != SelectKeyField || k.Field.HeaderName != s.Extracts[0].HeaderName {
+		if k.Kind != SelectKeyField {
 			return -1
 		}
 	}
@@ -1446,6 +1454,9 @@ func LoopSiblingTarget(s *ParseState) int {
 			return -1
 		}
 		target = c.Target
+	}
+	if sel.Default != StateReject && sel.Default != target {
+		return -1
 	}
 	return target
 }

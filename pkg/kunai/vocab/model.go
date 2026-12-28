@@ -734,7 +734,7 @@ func validateStackCapacity(p *ProtocolSpec) error {
 func validateOptionRegion(p *ProtocolSpec) error {
 	loop, ok := p.RegionLoopState()
 	if !ok {
-		if p.OptionRegionFault != "" {
+		if p.OptionRegionFault != "" && (p.ParseStateMachine == nil || !p.ParseStateMachine.Pruned) {
 			return fmt.Errorf("%s: @kunai_option_region on a parser with no header-bounded region (a loop state whose select ends on counter.is_zero(), every other arm returning to it)", p.Source)
 		}
 		return nil
@@ -786,18 +786,14 @@ type Requirement struct {
 func (p *ProtocolSpec) Requires() []Requirement { return p.requires }
 
 func computeRequires(p *ProtocolSpec) []Requirement {
-	m := p.ParseStateMachine
-	if m == nil || !p.selfValidating {
+	if !p.selfValidating {
 		return nil
 	}
-	st := m.States[m.EntryIdx]
-	if st.Trans.Kind != TransSelect || st.Trans.Select == nil || st.Trans.Select.Default != StateReject {
-		return nil
-	}
+	st := p.ParseStateMachine.States[p.ParseStateMachine.EntryIdx]
 	sel := st.Trans.Select
 	var reqs []Requirement
 	for i, k := range sel.Keys {
-		if k.Kind != SelectKeyField || k.Field.IsStackLast || k.Field.HeaderName != p.HeaderName {
+		if !p.readsFixedHeader(st, k) {
 			continue
 		}
 		// A key constrains the header only if every accepting case names a value for it.
@@ -843,15 +839,21 @@ func computeSelfValidating(p *ProtocolSpec) bool {
 	if start.Trans.Select.Default != StateReject {
 		return false
 	}
-	for _, k := range start.Trans.Select.Keys {
-		// Lookahead keys peek at unconsumed bytes; they cannot
-		// reference an extracted field so they don't contribute to
-		// self-validation by definition.
-		if k.Kind == SelectKeyField && k.Field.HeaderName == p.HeaderName {
+	for i, k := range start.Trans.Select.Keys {
+		if p.readsFixedHeader(start, k) && start.Trans.Select.ComparesKey(i) {
 			return true
 		}
 	}
 	return false
+}
+
+// readsFixedHeader reports whether key k of the entry state's select reads
+// the header at the start of the layer: the first one the state extracts,
+// unless it extracts another into the same parameter behind it. Lookahead
+// keys peek at unconsumed bytes, so they never do.
+func (p *ProtocolSpec) readsFixedHeader(entry *ParseState, k SelectKey) bool {
+	pos := p.runState(entry)[k.Field.OutParam]
+	return k.Kind == SelectKeyField && k.Field.HeaderName == p.HeaderName && pos.First
 }
 
 // FindField returns the named header field and true when present.
@@ -1089,6 +1091,7 @@ const (
 // sentinels above.
 type ParseStateMachine struct {
 	States     []*ParseState
+	Pruned     bool           // the source has states that no packet reaches, which are not in States
 	StateIdx   map[string]int // state name → index in States
 	EntryIdx   int            // index of the "start" state
 	HeaderRefs map[string]*p4lite.Header
@@ -1218,6 +1221,9 @@ type HeaderStack struct {
 	HeaderRef  *p4lite.Header
 	Capacity   int
 	ElemSize   int // bytes; matches the referenced header's byte-aligned size
+	// Pushed is true when a state of the source pushes onto the stack. When
+	// no packet reaches such a state, the stack is always empty.
+	Pushed bool
 	// Offset is the byte distance from the layer's start to entry 0 of a
 	// stack the parser pushes onto, or UnknownDist when only the walk knows
 	// it: behind a variable-length skip, on paths of different length, or
@@ -1387,7 +1393,8 @@ type TransitionOp struct {
 // SelectOp is a tuple match. Each Case's Values length equals
 // len(Keys); on the first case where every key matches (with `_`
 // counting as match), control moves to that case's Target.
-// Default fires when no case matches.
+// Default fires when no case matches; when the cases match everything it is
+// the target of the last one.
 type SelectOp struct {
 	Keys    []SelectKey
 	Cases   []SelectCase
