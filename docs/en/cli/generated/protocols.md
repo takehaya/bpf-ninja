@@ -27,8 +27,8 @@ Bundled protocols (42):
   icmp      4 B  from ah, ipv4
   icmp6     4 B  from ah, ipv6, srv6
   igmp      8 B  from ah, ipv4
-  ipv4     20 B  from ah, eth, gre, nsh, pppoes, qinq, snap, srv6, vlan
-  ipv6     40 B  from ah, eth, gre, nsh, pppoes, qinq, snap, vlan
+  ipv4     20 B  from ah, eth, gre, ipv6, llc, nsh, pppoes, qinq, snap, srv6, vlan
+  ipv6     40 B  from ah, eth, gre, ipv4, nsh, pppoes, qinq, snap, srv6, vlan
   isis      8 B  from llc
   lacp     46 B  from eth, qinq, snap, vlan
   llc       3 B  from eth, qinq, vlan
@@ -649,9 +649,9 @@ Options walk (parsed by parser block, 2 named options):
     pointer              bit<8>    @2
     use: ipv4.options.RR.<field>
 
-Dispatched from: ah, eth, gre, nsh, pppoes, qinq, snap, srv6, vlan
+Dispatched from: ah, eth, gre, ipv6, llc, nsh, pppoes, qinq, snap, srv6, vlan
 Dispatches to:
-  via protocol     -> ah, esp, gre, icmp, igmp, ospf, pim, sctp, tcp, udp, vrrp
+  via protocol     -> ah, esp, gre, icmp, igmp, ipv6, ospf, pim, sctp, tcp, udp, vrrp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -681,9 +681,9 @@ Aux header stacks:
          where any(ipv6.exts.<field> == X)  quantifier (∃)
          where all(ipv6.exts.<field> == X)  quantifier (∀)
 
-Dispatched from: ah, eth, gre, nsh, pppoes, qinq, snap, vlan
+Dispatched from: ah, eth, gre, ipv4, nsh, pppoes, qinq, snap, srv6, vlan
 Dispatches to:
-  via next_header  -> ah, esp, gre, icmp6, ospf, pim, sctp, srv6, tcp, udp, vrrp
+  via next_header  -> ah, esp, gre, icmp6, ipv4, ospf, pim, sctp, srv6, tcp, udp, vrrp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -808,7 +808,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: eth, qinq, vlan
 Dispatches to:
-  via dsap, ssap, ctrl -> isis, snap, stp
+  via dsap, ssap, ctrl -> ipv4, isis, snap, stp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -1185,7 +1185,7 @@ Aux header stacks:
 
 Dispatched from: ipv6
 Dispatches to:
-  via next_header  -> ah, esp, gre, icmp6, ipv4, ospf, pim, sctp, tcp, udp
+  via next_header  -> ah, esp, gre, icmp6, ipv4, ipv6, ospf, pim, sctp, tcp, udp
 
 Notes:
   parser state machine (variable extension headers or self-validation)

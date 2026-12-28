@@ -56,6 +56,12 @@ const bit<16> KUNAI_IPV6_PPPOES_PPP_PROTO = 0x0057;
 // handled correctly.
 const bit<8>  KUNAI_IPV6_IPV6_NEXT_HEADER = 41;
 
+// IPv6-in-IPv4 tunneling (6in4, RFC 4213): the outer ipv4's protocol is 41.
+const bit<8>  KUNAI_IPV6_IPV4_PROTOCOL = 41;
+
+// SRv6 carrying IPv6 (RFC 8986): the SRH next_header is 41.
+const bit<8>  KUNAI_IPV6_SRV6_NEXT_HEADER = 41;
+
 // IPv6 extension-header next_header values (IANA protocol numbers)
 // that the parser chains into ext parsing. These are value-only
 // select-match consts (no inter-layer dispatch role) because their

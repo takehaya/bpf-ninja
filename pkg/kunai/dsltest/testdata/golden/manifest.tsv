@@ -653,7 +653,7 @@ xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[srv6.segments_left].addr != fc00
 xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[srv6.segments_left].addr == 0000:0000:0000:0000:0000:0000:0000:0000/0	-	code=16bdf0b23ff5d2af meta=5ee214e8b4c27377 main=304 cb=70
 xdp_entry	eth/ipv6/srv6/tcp where srv6.segments[srv6.segments_left].addr == fc00:0000:0000:0000:0000:0000:0000:0002	-	code=f2ccd28208776b4c meta=5ee214e8b4c27377 main=310 cb=70
 xdp_entry	eth/ipv6/srv6/tcp where tcp.dport == 80	-	code=61b6f799906f0b55 meta=5ee214e8b4c27377 main=289 cb=70
-xdp_entry	eth/ipv6/srv6?/ipv4?	-	code=a35f252f1a031837 meta=5ee214e8b4c27377 main=296 cb=70
+xdp_entry	eth/ipv6/srv6?/ipv4?	-	code=32b42f4dd9feee8c meta=5ee214e8b4c27377 main=286 cb=70
 xdp_entry	eth/ipv6/srv6?/tcp	-	code=3445a52420833454 meta=5ee214e8b4c27377 main=287 cb=70
 xdp_entry	eth/ipv6/srv6?/tcp where all((srv6.segments.addr == fc00:0000:0000:0000:0000:0000:0000:0001) or true)	-	code=bafff2fc8f7086df meta=5ee214e8b4c27377 main=381 cb=70
 xdp_entry	eth/ipv6/srv6?/tcp where all(srv6.segments.addr != fc00:0000:0000:0000:0000:0000:0000:0001)	-	code=c108c997193b5391 meta=5ee214e8b4c27377 main=541 cb=70
@@ -891,7 +891,7 @@ xdp_entry	eth/llc/snap/lacp	-	code=888e4fd08644b057 meta=5ee214e8b4c27377 main=1
 xdp_entry	eth/llc/snap/lldp	-	code=cbed575a77ac18b4 meta=5ee214e8b4c27377 main=86 cb=0
 xdp_entry	eth/llc/snap/rarp	-	code=55e3025c5cf51d88 meta=5ee214e8b4c27377 main=111 cb=0
 xdp_entry	eth/llc/snap/vlan/ipv4/tcp	-	code=e7a5f7e4d4956882 meta=5ee214e8b4c27377 main=224 cb=0
-xdp_entry	eth/llc/snap?/ipv4	-	code=3b5bf9e0318d24b6 meta=5ee214e8b4c27377 main=148 cb=0
+xdp_entry	eth/llc/snap?/ipv4	-	code=e696172cbff8b46a meta=5ee214e8b4c27377 main=160 cb=0
 xdp_entry	eth/llc/snap[oui == CISCO, pid == 8192]	-	code=842f0bb1959df925 meta=5ee214e8b4c27377 main=68 cb=0
 xdp_entry	eth/llc/stp	-	code=0227743540696429 meta=5ee214e8b4c27377 main=90 cb=0
 xdp_entry	eth/llc/stp where (stp.cfg.flags & TC) != 0	-	code=41ddbd6eb71ca19e meta=5ee214e8b4c27377 main=116 cb=0
@@ -907,7 +907,7 @@ xdp_entry	eth/llc/stp[bpdu_type == TCN]	-	code=8800e9e9aedc4d80 meta=5ee214e8b4c
 xdp_entry	eth/llc/stp[cfg.root_mac == 00:11:22:33:44:55]	-	code=4accce41e8c553c6 meta=5ee214e8b4c27377 main=117 cb=0
 xdp_entry	eth/llc/stp[version == RSTP, bpdu_type == RST]	-	code=77145b670a7f621f meta=5ee214e8b4c27377 main=106 cb=0
 xdp_entry	eth/llc?	-	code=dc091267747acd68 meta=5ee214e8b4c27377 main=33 cb=0
-xdp_entry	eth/llc?/ipv4/tcp where tcp.dport == 80	-	code=759ff10c6f0e02d1 meta=5ee214e8b4c27377 main=192 cb=0
+xdp_entry	eth/llc?/ipv4/tcp where tcp.dport == 80	-	code=b085a6c7db77f2ce meta=5ee214e8b4c27377 main=204 cb=0
 xdp_entry	eth/llc[dsap == NETBIOS, ssap == NETBIOS]	-	code=233545b99f642008 meta=5ee214e8b4c27377 main=47 cb=0
 xdp_entry	eth/llc[dsap == SNAP]	-	code=7f72779e8748daa2 meta=5ee214e8b4c27377 main=39 cb=0
 xdp_entry	eth/lldp	-	code=96c53b8b8d4d6236 meta=eb356b2d84e3f4f9 main=18 cb=0

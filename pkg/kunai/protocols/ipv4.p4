@@ -73,6 +73,12 @@ const bit<8>  KUNAI_IPV4_SRV6_NEXT_HEADER = 4;
 // inner ipv4 are handled correctly.
 const bit<8>  KUNAI_IPV4_IPV4_PROTOCOL = 4;
 
+// IPv4-in-IPv6 tunneling (RFC 2473): the outer ipv6's next_header is 4.
+const bit<8>  KUNAI_IPV4_IPV6_NEXT_HEADER = 4;
+
+// LLC names IPv4 with the SAP 0x06 (IEEE 802 Numbers) in a UI frame.
+const bool KUNAI_IPV4_LLC = llc.dsap == 0x06 && llc.ssap == 0x06 && llc.ctrl == 0x03;
+
 // Under GRE, the protocol_type field carries the EtherType of the
 // payload — IPv4 uses the well-known 0x0800.
 const bit<16> KUNAI_IPV4_GRE_PROTOCOL_TYPE = 0x0800;
