@@ -800,6 +800,65 @@ parser F(packet_in pkt, out foo_h h, out o_h o) {
 			{"o is 0", ethFoo(1, 9, 0), true},
 			{"no o", ethFoo(0, 9, 0), false},
 		}},
+		{"16-bit kind behind a counter", "eth/foo", counted + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<16>>()) { (true, _): accept; (false, 0): accept; (false, 0x0909): reject; (false, 0x0102): parse_o; (false, _): step; } }
+    state parse_o { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"the kind reaches past the region", ethFoo(0, 1, 9, 9), false},
+			{"any other kind there", ethFoo(0, 1, 9, 8), true},
+			{"packet ends in the kind", ethFoo(0, 1, 9), true},
+			{"whole kinds", ethFoo(0, 3, 7, 7, 7, 7), true},
+			{"0 past the region", ethFoo(0, 1, 0, 0), true},
+			{"region past the packet", ethFoo(0, 2, 7), false},
+		}},
+		{"16-bit kind behind a counter, other kinds reject", "eth/foo", counted + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<16>>()) { (true, _): accept; (false, 0): accept; (false, 0x0909): reject; (false, 0x0102): parse_o; (false, _): reject; } }
+    state parse_o { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+}
+`, []selectKeyFrame{
+			{"0 past the region", ethFoo(0, 1, 0, 0), true},
+			{"packet ends in the kind", ethFoo(0, 1, 0), false},
+			{"another kind", ethFoo(0, 1, 9, 8), false},
+		}},
+		{"option of a 16-bit kind", "eth/foo where foo.options.O.k == 1", counted + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<16>>()) { (true, _): accept; (false, 0): accept; (false, 0x0909): reject; (false, 0x0102): parse_o; (false, _): step; } }
+    state parse_o { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"the option", ethFoo(0, 2, 1, 2), true},
+			{"the option, then one byte", ethFoo(0, 3, 1, 2, 7), true},
+			{"one byte", ethFoo(0, 1, 7), false},
+			{"one byte in front", ethFoo(0, 3, 7, 1, 2), true},
+			{"its kind reaches past the region", ethFoo(0, 1, 1, 2), false},
+		}},
+		{"no option of a 16-bit kind", "eth/foo where not foo.options.O.exists", counted + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<16>>()) { (true, _): accept; (false, 0): accept; (false, 0x0909): reject; (false, 0x0102): parse_o; (false, _): step; } }
+    state parse_o { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"one byte at the end of the packet", ethFoo(0, 1, 1), true},
+			{"the option", ethFoo(0, 2, 1, 2), false},
+		}},
 		{"advance by a peeked length in a loop without a counter", "eth/foo", counted + `
 parser F(packet_in pkt, out foo_h h) {
     state start { pkt.extract(h); transition walk; }

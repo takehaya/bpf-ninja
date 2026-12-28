@@ -624,7 +624,14 @@ Remaining: repeating a protocol without a self edge (`srv6{0,2}`, `gre*`) is a t
 
 20. A lookahead key that runs past the packet matches only a wildcard (D-033), in a select outside a walk as well: the next arm is tried, and `default` is taken at the end. At a constant offset the key was read without a bounds check, from bytes a previous packet left in the scratch buffer (`TestLookaheadSelectPastFrameEnd`). A 24-bit key needs its 3 bytes only, also at an offset that is not constant.
 
-    Remaining in Go, where the spec takes the wildcard arm: a TLV walk keyed on the lookahead alone rejects at the end of the packet, a 24-bit key of a walk is read as a 4-byte word and rejects when only 3 bytes are left, and a state that loops on itself on a lookahead key is refused (`ErrNotImplemented`). Every bundled lookahead select is a `(<counter>.is_zero(), lookahead)` walk with an 8-bit key, which follows D-033.
+    The end of a declared region does not limit a lookahead: a 16-bit kind of a `(<counter>.is_zero(), lookahead)` walk with one byte of the region left is read across that end.
+
+    Remaining in Go, where the spec takes the wildcard arm:
+    - A TLV walk keyed on the lookahead alone rejects at the end of the packet. So does a `(<counter>.is_zero(), lookahead)` walk with an 8-bit kind while the counter is not zero.
+    - A 24-bit key of a walk is read as a 4-byte word. It rejects when fewer than 4 bytes are left in the packet or in the declared region.
+    - A state that loops on itself on a lookahead key is refused (`ErrNotImplemented`).
+
+    No bundled parser meets them: ipv4 and tcp have an 8-bit kind and a counter of bytes, so the kind lies in the region while the counter is not zero, and geneve's region is a multiple of 4 bytes, as are its options.
 
 21. Codegen reads a field select key at its header's distance behind the cursor. These shapes read the wrong bytes before and now follow the spec: a field key of a header extracted before another one (`TestFieldSelectOnEarlierHeader`), one of a header extracted again behind a variable tail (`TestFieldSelectOnReextractedHeader`), one in a state that runs `pkt.advance` (`TestFieldSelectAfterAdvance`), and a lookahead key in a state that extracts a `@kunai_variable_tail` header (`TestLookaheadSelectAfterVariableTail`). A key on the field a `@kunai_writeback` replaces reads the layer's write-back slot, so it sees the new value as `evalKey` does (`TestFieldSelectOnWrittenBackField`).
 

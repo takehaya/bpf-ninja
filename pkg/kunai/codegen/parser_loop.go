@@ -422,8 +422,8 @@ func (c *pmCtx) emitAccPrelude(sel *vocab.SelectOp, atoms []accAtom, breakLabel 
 	// stash, reused before the dispatch cascade starts, and
 	// the prelude runs before the dispatch cascade, so it never collides.
 	kindSlot := stashKeySlots[0]
-	insns := boundedScalarLoad(asm.R0, asm.R4, asm.R3, asm.R5, shape.loadSize, breakLabel)
-	insns = append(insns, shape.normalize(asm.R0)...)
+	noKind := breakLabel + "_no_kind" // unique per callback, as breakLabel is
+	insns := emitKindLoad(asm.R0, sel, shape, noKind, breakLabel)
 	insns = append(insns, asm.StoreMem(asm.R10, kindSlot, asm.R0, asm.DWord))
 
 	for _, atom := range atoms {
@@ -471,6 +471,7 @@ func (c *pmCtx) emitAccPrelude(sel *vocab.SelectOp, atoms []accAtom, breakLabel 
 			landingNoop(skip),
 		)
 	}
+	insns = landAt(insns, noKind)
 	// Canonicalize the accumulator once per iteration: XOR it twice with a
 	// u64 scratch salt (a runtime identity, x^s^s == x) so its precise
 	// bit history collapses to a conservative envelope at the loop head.
@@ -616,8 +617,8 @@ func (c *pmCtx) emitDynamicAuxSlotPrelude(sel *vocab.SelectOp, breakLabel string
 	if err != nil {
 		return nil, err
 	}
-	insns := boundedScalarLoad(asm.R1, asm.R4, asm.R3, asm.R5, shape.loadSize, breakLabel)
-	insns = append(insns, shape.normalize(asm.R1)...)
+	noKind := breakLabel + "_no_kind" // unique per callback, as breakLabel is
+	insns := emitKindLoad(asm.R1, sel, shape, noKind, breakLabel)
 	for idx, layout := range demand {
 		if isStackCountLayout(c.layer, layout) {
 			continue // counted at the push, not dispatched on a kind byte
@@ -633,7 +634,28 @@ func (c *pmCtx) emitDynamicAuxSlotPrelude(sel *vocab.SelectOp, breakLabel string
 			landingNoop(skip),
 		)
 	}
-	return insns, nil
+	return landAt(insns, noKind), nil
+}
+
+// emitKindLoad reads the kind of the option at a walk callback's cursor
+// into dst. A 16-bit kind behind a counter can reach past the region, which
+// R5 ends: it is read up to the packet's end (R6, see
+// boundRegionChecksByPacketEnd), and unreadable is taken when that comes
+// first. Any other kind that does not fit rejects.
+func emitKindLoad(dst asm.Register, sel *vocab.SelectOp, shape selectKeyShape, unreadable, rejectLabel string) asm.Instructions {
+	end, fail := asm.R5, rejectLabel
+	if hasCounterAndKindKeys(sel) && shape.bits == 16 {
+		end, fail = asm.R6, unreadable
+	}
+	return append(boundedScalarLoad(dst, asm.R4, asm.R3, end, shape.loadSize, fail), shape.normalize(dst)...)
+}
+
+// landAt puts label behind insns when one of them jumps there.
+func landAt(insns asm.Instructions, label string) asm.Instructions {
+	if !referencesLabel(insns, label) {
+		return insns
+	}
+	return append(insns, landingNoop(label))
 }
 
 // emitKindMatch jumps to skip unless reg holds one of an option's kinds.
@@ -996,14 +1018,13 @@ func (c *pmCtx) emitMultiStateCounterKindDispatch(entry *vocab.ParseState, entry
 	if c.regionCounter == "" {
 		insns = append(insns, probe...)
 	}
-	// All arms inspect the same discriminator; read it once with bounds.
-	insns = append(insns, boundedScalarLoad(asm.R0, asm.R4, asm.R3, asm.R5, kindShape.loadSize, c.selfLoopCbSym(entryIdx)+"_reject")...)
-	insns = append(insns, kindShape.normalize(asm.R0)...)
-	insns = append(insns, asm.StoreMem(asm.R10, stashKeySlots[kindIdx], asm.R0, asm.DWord))
-
 	kindArms, counterFalseDefaultTarget := sel.KindArms(false)
 	defaultSkips := c.defaultIsLengthByteAdvance(counterFalseDefaultTarget)
 	defaultLabel := fmt.Sprintf("%s_default_%d", c.labelNS, c.selectCounter())
+	// All arms inspect the same discriminator; read it once with bounds. One
+	// that cannot be read takes the arm of any other kind (D-033).
+	insns = append(insns, emitKindLoad(asm.R0, sel, kindShape, defaultLabel, c.selfLoopCbSym(entryIdx)+"_reject")...)
+	insns = append(insns, asm.StoreMem(asm.R10, stashKeySlots[kindIdx], asm.R0, asm.DWord))
 	arms := &counterKindArms{
 		c:                 c,
 		entryIdx:          entryIdx,

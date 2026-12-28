@@ -28,8 +28,8 @@ type walker struct {
 	patches  map[int]byte     // written-back bytes, by offset
 	counters map[string]int
 	// pastEnd is set when a loop over several states selected on a lookahead
-	// past the packet: the filter rejects there, the spec goes on with the
-	// wildcard arms (docs/en/spec/lean-decisions.md, item 20).
+	// past the packet and the filter rejects there: the spec goes on with
+	// the wildcard arms (docs/en/spec/lean-decisions.md, item 20).
 	pastEnd bool
 	region  int // where the declared region ends, -1 before the walk enters it
 	// atExtract sees every extract, with the state it is in and its index.
@@ -202,7 +202,10 @@ func (w *walker) next(s *vocab.ParseState) (int, error) {
 		if vals[i], readable[i], err = w.key(k); err != nil {
 			return 0, err
 		}
-		w.pastEnd = w.pastEnd || !readable[i] && inLoop(w.spec, s)
+		// Behind a counter the filter follows the spec, except on an 8-bit
+		// kind while the counter is not zero.
+		behindCounter := i == 1 && (vals[0] == 1 || k.Bits == 16)
+		w.pastEnd = w.pastEnd || !readable[i] && !behindCounter && inLoop(w.spec, s)
 	}
 	for _, c := range t.Select.Cases {
 		if !slices.ContainsFunc(c.Values, func(m vocab.MatchVal) bool {
@@ -607,6 +610,16 @@ header o_h { bit<8> k; bit<8> pad; }
 parser F(packet_in pkt, out foo_h h, out o_h o) {
     state start { pkt.extract(h); transition select(h.b) { 0: accept; default: parse_o; } }
     state parse_o { pkt.extract(o); transition accept; }
+}
+`,
+	"kinds of two bytes in a region": counterExtern + auxPositionHeaders + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<16>>()) { (true, _): accept; (false, 0x0203): reject; (false, 0x0102): opt; (false, 0x0201): opt; (false, 0x0005): accept; (false, _): step; } }
+    state opt { pkt.extract(o); pc.decrement(2); transition walk; }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
 }
 `,
 	"states declared in front of the entry": auxPositionTailHeaders + `
