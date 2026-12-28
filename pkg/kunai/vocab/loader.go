@@ -155,6 +155,7 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if err := spec.resolvePushedStackCounts(); err != nil {
 		return nil, err
 	}
+	spec.regionLength = computeRegionLength(spec)
 	if err := resolveStackLayouts(spec); err != nil {
 		return nil, err
 	}

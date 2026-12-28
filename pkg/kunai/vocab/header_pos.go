@@ -151,6 +151,10 @@ func (p *ProtocolSpec) resolveHeaderPositions(primary *p4lite.Header) error {
 		}
 	}
 
+	for _, s := range m.States {
+		p.resolveOffsets(s)
+	}
+
 	var err error
 	if m.AuxLayouts, err = computeAuxLayouts(p, primary); err != nil {
 		return err
@@ -160,24 +164,40 @@ func (p *ProtocolSpec) resolveHeaderPositions(primary *p4lite.Header) error {
 	return resolveOwnedStacks(m.States, m.StackRefs, m.AuxLayouts, p.Source)
 }
 
-// runState records the offsets of s and of its extracts, and returns the
-// header positions after its body.
-func (p *ProtocolSpec) runState(s *ParseState) HeaderDist {
-	out := maps.Clone(s.HeadersAtEntry)
-	s.OffsetAtEntry = out[layerStart].Behind
+// resolveOffsets records the offsets of s and of its extracts, and the
+// stacks it pushes onto behind a gap.
+func (p *ProtocolSpec) resolveOffsets(s *ParseState) {
+	if s.HeadersAtEntry == nil { // no path reaches it
+		return
+	}
+	d := maps.Clone(s.HeadersAtEntry)
+	s.OffsetAtEntry = d[layerStart].Behind
 	for i := range s.Extracts {
 		ex := &s.Extracts[i]
-		ex.Offset = out[layerStart].Behind
-		if ex.IsStackPush && out[ex.OutParam].Gap {
+		ex.Offset = d[layerStart].Behind
+		if ex.IsStackPush && d[ex.OutParam].Gap {
 			p.ParseStateMachine.StackRefs[ex.OutParam].Gaps = true
 		}
-		p.TrackExtract(out, *ex)
-		if p.HasVariableTail(ex.HeaderName) {
-			out.Move(UnknownDist)
-			pos := out[ex.OutParam]
-			pos.Gap = false // the next entry starts behind the tail
-			out[ex.OutParam] = pos
-		}
+		p.moveExtract(d, *ex)
+	}
+}
+
+// moveExtract records an extract in d, with the variable tail of its header.
+func (p *ProtocolSpec) moveExtract(d HeaderDist, ex ExtractOp) {
+	p.TrackExtract(d, ex)
+	if p.HasVariableTail(ex.HeaderName) {
+		d.Move(UnknownDist)
+		pos := d[ex.OutParam]
+		pos.Gap = false // the next entry starts behind the tail
+		d[ex.OutParam] = pos
+	}
+}
+
+// runState returns the header positions after the body of s.
+func (p *ProtocolSpec) runState(s *ParseState) HeaderDist {
+	out := maps.Clone(s.HeadersAtEntry)
+	for _, ex := range s.Extracts {
+		p.moveExtract(out, ex)
 	}
 	for _, adv := range s.Advances {
 		out.advance(adv)
@@ -272,10 +292,7 @@ func (p *ProtocolSpec) resolvePositionReads() {
 		}
 		d := maps.Clone(s.HeadersAtEntry)
 		for _, ex := range s.Extracts {
-			p.TrackExtract(d, ex)
-			if p.HasVariableTail(ex.HeaderName) {
-				d.Move(UnknownDist)
-			}
+			p.moveExtract(d, ex)
 		}
 		for _, op := range s.Counters {
 			if op.Kind == CounterOpSet {

@@ -88,10 +88,13 @@ type ProtocolSpec struct {
 	// OnFaultFail rejects the packet. Empty when the parser carries no
 	// annotation, which means skip.
 	OptionRegionFault string
-	// requires caches Requires(), computed once at vocab load.
-	requires []Requirement
-	File     *p4lite.File // full AST (for resolver/codegen later)
-	Source   string       // original file path, for diagnostics
+	// requires and regionLength cache Requires() and RegionLengthBytes(),
+	// computed once at vocab load. Compiles share the spec, so nothing
+	// writes to it after that.
+	requires     []Requirement
+	regionLength *HeaderLength
+	File         *p4lite.File // full AST (for resolver/codegen later)
+	Source       string       // original file path, for diagnostics
 }
 
 // StackLayoutSpec captures the @kunai_layout[after=...] decorator on
@@ -460,7 +463,9 @@ func (p *ProtocolSpec) RegionByteCounter() (counter string, loop int, ok bool) {
 // sets the counter (`pc.set(((bit<8>)(hdr.data_offset - 5)) << 5)`), nothing
 // else changes it before the loop, and the loop starts at a constant offset.
 // nil otherwise.
-func (p *ProtocolSpec) RegionLengthBytes() *HeaderLength {
+func (p *ProtocolSpec) RegionLengthBytes() *HeaderLength { return p.regionLength }
+
+func computeRegionLength(p *ProtocolSpec) *HeaderLength {
 	name, loop, ok := p.RegionByteCounter()
 	m := p.ParseStateMachine
 	if !ok || m.States[loop].OffsetAtEntry == UnknownDist {
