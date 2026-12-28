@@ -610,6 +610,13 @@ vector ipv6ExtsDynamicLongLastMiss := {
   ast := { layers := ipv6L, cond := some (cmp extsHop .eq (k 60)) },
   packet := eth 0x86DD ++ ipv6 0 (hopLimit := 4) ++ fiveExts ++ tcp 12345 80 ++ payload 5, expected := .reject,
   note := "the walk lands on entry 4 (next_header 6), not on one of the earlier entries (60)" }
+def exts4 := Arith.field ⟨[("ipv6", none), ("exts", some (.nat 4)), ("next_header", none)]⟩
+vector ipv6ExtsIndex4 := {
+  id := "ipv6-exts-index-4", ast := { layers := ipv6L, cond := some (cmp exts4 .eq (k 6)) }, packet := ipv6With 0 fiveExts,
+  expected := .accept [], note := "entry 4 exists only after four loop iterations, the depth cap" }
+vector ipv6ExtsIndex4Not := {
+  id := "ipv6-exts-index-4-not", ast := { layers := ipv6L, cond := some (.not (cmp exts4 .eq (k 6))) }, packet := ipv6With 0 fiveExts,
+  expected := .reject, note := "a verifier that covers one loop iteration only takes entry 4 for absent and accepts" }
 vector ipv6ExtsDynamicLongBeyond := {
   id := "ipv6-exts-dynamic-index-var-len-beyond",
   ast := { layers := ipv6L, cond := some (cmp extsHop .eq (k 60)) },
@@ -1263,7 +1270,7 @@ def auxVectors : List Vector := [
   geneveOvnHit, geneveMalformedAfter, geneveMalformedBefore, geneveMalformedChainOn,
   geneveOvnIngress, geneveOvnIngressMiss, geneveOvnIngressBehind, geneveOvnRsv, geneveOvnRsvClear, geneveOvnIngressSlice,
   geneveOvnIngressAbsentNe, geneveOvnBracketIngress, geneveOvnBracketRsv, geneveRegionPastEnd, geneveValidEmpty, typOptsValidNoRegion,
-  ipv6Hbh, ipv6TwoExts, ipv6ExtLong, ipv6ExtTooLong, ipv6ExtsIndex, ipv6ExtsIndex1, ipv6ExtsIndexAfterLong, ipv6ExtsAnyAfterLong, ipv6ExtsDynamicLong, ipv6ExtsDynamicLongSecond, ipv6ExtsDynamicLongAbsent, ipv6ExtsDynamicLongLast, ipv6ExtsDynamicLongLastMiss, ipv6ExtsDynamicLongBeyond, ipv6ExtsDynamicLongSlot, ipv6ExtsDynamicLongSlotAbsent,
+  ipv6Hbh, ipv6TwoExts, ipv6ExtLong, ipv6ExtTooLong, ipv6ExtsIndex, ipv6ExtsIndex1, ipv6ExtsIndexAfterLong, ipv6ExtsAnyAfterLong, ipv6ExtsDynamicLong, ipv6ExtsDynamicLongSecond, ipv6ExtsDynamicLongAbsent, ipv6ExtsDynamicLongLast, ipv6ExtsDynamicLongLastMiss, ipv6ExtsIndex4, ipv6ExtsIndex4Not, ipv6ExtsDynamicLongBeyond, ipv6ExtsDynamicLongSlot, ipv6ExtsDynamicLongSlotAbsent,
   ipv6ExtsBracket, ipv6ExtsBracketAbsent, ipv6ExtsBracketLong, ipv6ExtsBracketDynamic, ipv6ExtsBracketIter, ipv6ExtsBracketInAbsent, ipv6ExtsBracketInLong, predInSetExtsWalked, predInSetExtsAbsent, typPredInSetExtsWidth, ipv6ExtsSliceLong, ipv6ExtsBracketSliceLong, gtpExtsBracket, gtpExtsBracketAbsent, gtpExtsBracketNone, gtpExtsBracketMixed, gtpExtsBracketMixedMiss, predInSetGtpExtsWalked, predInSetGeneveVni, ipv6ExtsIndexAbsent,
   ipv6NextHeaderWhere, ipv6NextHeaderBracket, altIPv6MemberWriteBack, altIPv6MemberWriteBackWhere, altIPv6MemberWriteBackMiss, ipv6FiveExts, ipv6SixExts, ipv6AnyExts, ipv6AllExts,
   ipv6SecondExtTruncated, ipv6SecondExtTailTruncated, ipv6ExtsOptsUnalignedFrameEnd, ipv6ExtsOptsUnalignedSecond,

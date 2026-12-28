@@ -34,17 +34,18 @@ func (c *pmCtx) emitSelfLoop(state *vocab.ParseState, stateIdx int) (asm.Instruc
 	if err != nil {
 		return nil, nil, err
 	}
+	loopCall, err := emitLoopCall(int32(maxIter), cbSym, callback)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	insns := asm.Instructions{
 		asm.StoreMem(asm.R10, bpfLoopCtxOffsetSlot, offsetBase, asm.DWord),
 		asm.StoreMem(asm.R10, bpfLoopCtxScratchStartSlot, asm.R0, asm.DWord),
 		asm.StoreMem(asm.R10, bpfLoopCtxScratchEndSlot, asm.R1, asm.DWord),
-		asm.Mov.Imm(asm.R1, int32(maxIter)),
-		loadFunctionRef(asm.R2, cbSym),
-		asm.Mov.Reg(asm.R3, asm.R10),
-		asm.Add.Imm(asm.R3, bpfLoopCtxBaseOffset),
-		asm.Mov.Imm(asm.R4, 0),
-		asm.FnLoop.Call(),
+	}
+	insns = append(insns, loopCall...)
+	insns = append(insns,
 		asm.LoadMem(offsetBase, asm.R10, bpfLoopCtxOffsetSlot, asm.DWord),
 		asm.LoadMem(asm.R0, asm.R10, bpfLoopCtxScratchStartSlot, asm.DWord),
 		asm.LoadMem(asm.R1, asm.R10, bpfLoopCtxScratchEndSlot, asm.DWord),
@@ -52,7 +53,7 @@ func (c *pmCtx) emitSelfLoop(state *vocab.ParseState, stateIdx int) (asm.Instruc
 		// unsigned; exhausting maxIter leaves a valid cursor <= ScratchBufSize (accept per D-026).
 		asm.JGT.Imm(offsetBase, int32(ScratchBufSize), dslReject),
 		asm.Ja.Label(c.doneLabel),
-	}
+	)
 	return insns, callback, nil
 }
 
@@ -254,6 +255,10 @@ func (c *pmCtx) emitMultiStateSelfLoop(state *vocab.ParseState, stateIdx int) (a
 	if err != nil {
 		return nil, nil, err
 	}
+	loopCall, err := emitLoopCall(int32(maxIter), cbSym, callback)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	// A walk that fails inside a declared option region (D-029) leaves
 	// the layer with no options: the callback's reject lands on
@@ -311,12 +316,9 @@ func (c *pmCtx) emitMultiStateSelfLoop(state *vocab.ParseState, stateIdx int) (a
 		asm.StoreMem(asm.R10, bpfLoopCtxOffsetSlot, offsetBase, asm.DWord),
 		asm.StoreMem(asm.R10, bpfLoopCtxScratchStartSlot, asm.R0, asm.DWord),
 		asm.StoreMem(asm.R10, bpfLoopCtxScratchEndSlot, asm.R1, asm.DWord),
-		asm.Mov.Imm(asm.R1, int32(maxIter)),
-		loadFunctionRef(asm.R2, cbSym),
-		asm.Mov.Reg(asm.R3, asm.R10),
-		asm.Add.Imm(asm.R3, bpfLoopCtxBaseOffset),
-		asm.Mov.Imm(asm.R4, 0),
-		asm.FnLoop.Call(),
+	)
+	insns = append(insns, loopCall...)
+	insns = append(insns,
 		asm.LoadMem(offsetBase, asm.R10, bpfLoopCtxOffsetSlot, asm.DWord),
 		asm.LoadMem(asm.R0, asm.R10, bpfLoopCtxScratchStartSlot, asm.DWord),
 		asm.LoadMem(asm.R1, asm.R10, bpfLoopCtxScratchEndSlot, asm.DWord),
