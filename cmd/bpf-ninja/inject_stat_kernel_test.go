@@ -190,6 +190,9 @@ func TestBpfInjectStatForeground(t *testing.T) {
 		later = id2
 		server.Announce(id2, []string{"rec_pols"})
 		sendPolicies(t, second, 1, 2, 3)
+		// The row appears once stat knows the load was held. An earlier stop counts as a gap.
+		for next().ProgID != id2 && !t.Failed() {
+		}
 	}, "--stat", "calls", "--func", "rec_pols", "-p", fmt.Sprint(id))
 	if row.ProgID != later || row.State != statFollow || row.Calls.Total != 3 || status.Status != "complete" {
 		t.Errorf("last row %+v, status %q\n%s", row, status.Status, stderr)
