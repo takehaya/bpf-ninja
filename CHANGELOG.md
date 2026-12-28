@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.36.3](https://github.com/takehaya/bpf-ninja/compare/v0.36.2...v0.36.3) (2026-12-28)
+
+
+### 🐛 Bug Fixes
+
+* **kunai:** correct the verdict of filters with a loop on Linux 6.1 ([#485](https://github.com/takehaya/bpf-ninja/issues/485)) ([1b64733](https://github.com/takehaya/bpf-ninja/commit/1b6473360c6e9906b1a7510c4a6e59c609305cfa))
+
+
+### 📝 Documentation
+
+* add 0.36.3 to the release history ([a1a5da4](https://github.com/takehaya/bpf-ninja/commit/a1a5da46312729772973795ba0d952b0d41d82e8))
+* add 0.36.3 to the release history ([418d8c3](https://github.com/takehaya/bpf-ninja/commit/418d8c30231a755efb95824646ed1416b7319b00))
+
 ## [0.36.2](https://github.com/takehaya/bpf-ninja/compare/v0.36.1...v0.36.2) (2026-12-27)
 
 
