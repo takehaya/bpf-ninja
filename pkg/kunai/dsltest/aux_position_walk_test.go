@@ -219,7 +219,7 @@ func (w *walker) next(s *vocab.ParseState) (int, error) {
 }
 
 // sight places an option at the cursor when the matched case names one of
-// its kinds and the state it leads to does not extract it (D-030).
+// its kinds and leads to its state, which does not extract it (D-030).
 func (w *walker) sight(sel *vocab.SelectOp, hit vocab.SelectCase) {
 	m := w.spec.ParseStateMachine
 	if hit.Target < 0 {
@@ -230,7 +230,7 @@ func (w *walker) sight(sel *vocab.SelectOp, hit vocab.SelectCase) {
 			continue
 		}
 		for name, aux := range m.AuxLayouts {
-			if slices.Contains(aux.Kinds, hit.Values[i].Value) && !slices.ContainsFunc(m.States[hit.Target].Extracts, func(ex vocab.ExtractOp) bool { return ex.OutParam == name }) {
+			if slices.Contains(aux.Kinds, hit.Values[i].Value) && !aux.Extracted && aux.State == hit.Target {
 				w.views[name] = w.cursor
 			}
 		}
@@ -771,7 +771,7 @@ func gatedIn(g *vocab.AuxGating, layer []byte) bool {
 func inLoop(spec *vocab.ProtocolSpec, s *vocab.ParseState) bool {
 	m := spec.ParseStateMachine
 	i := slices.Index(m.States, s)
-	return slices.Contains(s.Trans.EmittedTargets(), i) || vocab.IsMultiStateLoopSibling(m.States, i) ||
+	return slices.Contains(vocab.TransitionTargets(s.Trans), i) || vocab.IsMultiStateLoopSibling(m.States, i) ||
 		len(vocab.MultiStateLoopAbsorbedStates(m.States, i)) > 0
 }
 

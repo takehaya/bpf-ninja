@@ -416,7 +416,7 @@ func (p *ProtocolSpec) countedPushWalk() (string, *HeaderLength) {
 	}
 	name := st.Extracts[0].StackName
 	stack, set, dec := m.StackRefs[name], start.Counters[0], st.Counters[0]
-	if set.Kind != CounterOpSet || dec.Kind != CounterOpDecrement || dec.LiteralBytes != 1 || set.Counter != dec.Counter || set.Skip.Scale != 1 || set.Skip.Base != 0 {
+	if set.Kind != CounterOpSet || dec.Kind != CounterOpDecrement || dec.LiteralBytes != 1 || set.Counter != dec.Counter || set.Counter != sel.Keys[0].Counter || set.Skip.Scale != 1 || set.Skip.Base != 0 {
 		return "", nil
 	}
 	if p.HeaderAnnotations[stack.HeaderName] != nil || p.HeaderAnnotations[p.HeaderName] != nil || p.ChainDepth() < stack.Capacity {

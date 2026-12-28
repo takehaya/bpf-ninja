@@ -636,7 +636,7 @@ func (c *pmCtx) emitMultiStateLoopEntry(state *vocab.ParseState, stateIdx int) (
 	// time with a clear diagnostic rather than emit bytecode the
 	// verifier will refuse. One option per filter still works on the
 	// normal path.
-	if options := c.queried.optionDemand(c.layer); c.isLengthByteOptionLoop(stateIdx) && len(options) >= 2 && c.accPlan.atomsFor(c.layer) == nil {
+	if options := c.loopOptions(stateIdx); c.isLengthByteOptionLoop(stateIdx) && len(options) >= 2 && c.accPlan.atomsFor(c.layer) == nil {
 		if c.pc != nil && c.pc.accWhy != "" {
 			return nil, nil, fmt.Errorf("%w: %q reads %d distinct options, and they cannot fold into one accumulator: %s", ErrNotImplemented, c.spec.Name, len(options), c.pc.accWhy)
 		}
@@ -841,8 +841,8 @@ func (b *inlineStateBody) advances() error {
 // cursor, off the layer's entry slot, or at its recorded position
 // (vocab.ParseStateMachine.PositionReads).
 func (c *pmCtx) headerAt(state *vocab.ParseState, param string, dist vocab.HeaderDist, env counterEnv) (headerAt, error) {
-	if _, ok := dist[param]; !ok {
-		return headerAt{}, fmt.Errorf("%w: parser %s: state %q reads a field of %s, which no state on the way here extracts", ErrNotImplemented, c.spec.Name, state.Name, param)
+	if pos, ok := dist[param]; !ok || pos.Missed {
+		return headerAt{}, fmt.Errorf("%w: parser %s: state %q reads a field of %s, which some path to it does not extract", ErrNotImplemented, c.spec.Name, state.Name, param)
 	}
 	behind, off := c.machine.Locate(dist, param)
 	if behind != vocab.UnknownDist {

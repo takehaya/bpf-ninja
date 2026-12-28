@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/cilium/ebpf/asm"
 
@@ -125,7 +126,7 @@ func buildAccPlan(p *ir.Program, where *ir.Condition, qo queriedOptions) (*accPl
 	if len(plan.folded) > 0 && layer.CanRepeat() {
 		// One check per instance would need the accumulator reset between
 		// instances; the check after the chain sees the last one only.
-		return nil, fmt.Sprintf("%s may match several headers, each running its bracket, but the folded check runs once; keep one option in the bracket", layer.DisplayName())
+		return nil, fmt.Sprintf("%s may match several headers, each running its bracket, but the folded check runs once; read one option of it in the whole filter, or write each header out instead of repeating it", layer.DisplayName())
 	}
 	if len(plan.folded) > 0 && !b.whereOnLayer && !accLayerAlwaysPresent(layer, qo) {
 		plan.inLayer = true
@@ -358,11 +359,9 @@ func layerOptionWalkHasLengthByte(layer *ir.LayerInstance) bool {
 		if !vocab.IsMultiStateLoopEntry(states, i) {
 			continue
 		}
-		sel := states[i].Trans.Select
-		if sel == nil {
-			return false
+		if lengthByteOptionLoop(states, states[i].Trans.Select) {
+			return true
 		}
-		return lengthByteOptionLoop(states, sel)
 	}
 	return false
 }
@@ -502,11 +501,11 @@ func fieldToAtom(f *ir.FieldRef, qo queriedOptions) (accAtom, bool) {
 }
 
 // accSlot returns the single stack slot the accumulator uses for the
-// plan's layer (slot index 1 — the same allocator the per-option
-// position slots would have used, but here it holds the result bitmask
-// instead of an option position).
+// plan's layer: the one planned for the position of the layer's first
+// option, which holds the result bitmask instead.
 func (p *accPlan) accSlot(qo queriedOptions) (int16, error) {
-	return qo.slotForLayer(p.layer, 1)
+	i := slices.IndexFunc(qo.demand[p.layer], func(l *vocab.AuxLayout) bool { return !isStackCountLayout(p.layer, l) })
+	return qo.slotForLayer(p.layer, i+1)
 }
 
 // emitAccMaskCheck loads the accumulator slot and rejects when not every

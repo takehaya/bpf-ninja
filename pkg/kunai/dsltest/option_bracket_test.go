@@ -347,9 +347,10 @@ func TestBracketTwoOptionAccumulator(t *testing.T) {
 }
 
 // TestRepeatedLayerBracketNotFolded: the brackets of a repeated layer hold
-// on every header. Two option equalities in one are checked once, behind
-// the chain, so such a filter is refused, also with a where clause on the
-// layer.
+// on every header. The equalities of a filter that reads two options are
+// checked once, behind the chain, so such a filter is refused, also with one
+// of the options in a where clause. One option, or the headers written out,
+// compiles.
 func TestRepeatedLayerBracketNotFolded(t *testing.T) {
 	v := selectKeyVocab(t, counterExtern+`
 const bit<8> KUNAI_FOO_FOO_NEXT = 1;
@@ -369,6 +370,7 @@ parser F(packet_in pkt, out foo_h h, out a_h a, out b_h b) {
 		"eth/foo@f[a.length == 2, b.length == 2]{2}",
 		"eth/foo@f[a.length == 2, b.length == 2]{2} where f.next == 0",
 		"eth/foo@f[a.length == 2, b.length == 2]{1,2} where f.options.valid",
+		"eth/foo@f[a.length == 2]{2} where f.b.length == 2",
 	} {
 		if _, err := kunai.CompileWithVocab(expr, v, codegen.Capabilities{}); err == nil || !strings.Contains(err.Error(), "the folded check runs once") {
 			t.Errorf("%s: err = %v; want a refusal", expr, err)
@@ -377,4 +379,7 @@ parser F(packet_in pkt, out foo_h h, out a_h a, out b_h b) {
 	r := NewWithVocab(t, "eth/foo@f[a.length == 2]{2} where f.next == 0", v)
 	r.MustMatch(t, ethFoo(1, 2, 2, 2, 0, 2, 2, 2), "a in both")
 	r.MustReject(t, ethFoo(1, 0, 0, 2, 2, 2), "a in the last only")
+	r = NewWithVocab(t, "eth/foo[a.length == 2]/foo[a.length == 2, b.length == 2]", v)
+	r.MustMatch(t, ethFoo(1, 2, 2, 2, 0, 4, 3, 2, 2, 2), "a in both, b in the last")
+	r.MustReject(t, ethFoo(1, 4, 3, 2, 2, 2, 0, 2, 2, 2), "b in the first only")
 }

@@ -390,7 +390,11 @@ func optionsLean(m *vocab.ParseStateMachine) []string {
 		for i, k := range a.Kinds {
 			kinds[i] = fmt.Sprintf("%d", k)
 		}
-		options = append(options, fmt.Sprintf("{ outParam := %s, header := %s, kinds := [%s] }", str(on), str(a.HeaderName), strings.Join(kinds, ", ")))
+		state := ""
+		if a.IsDynamicEligible && !a.Extracted {
+			state = fmt.Sprintf(", state := some %d", a.State)
+		}
+		options = append(options, fmt.Sprintf("{ outParam := %s, header := %s, kinds := [%s]%s }", str(on), str(a.HeaderName), strings.Join(kinds, ", "), state))
 	}
 	return options
 }

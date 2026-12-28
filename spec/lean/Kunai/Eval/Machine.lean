@@ -150,22 +150,17 @@ private def valMatches : MatchVal → Option KeyVal → Bool
   | _, _ => false
 
 /-- TLV option sighting (D-030): when the walk dispatches on a lookahead
-kind byte — the matched case names that kind (`(false, 5): parse_sack`) —
-the option's view starts at the cursor, whether or not the target state
-extracts it (`sack`, `rr` advance by length instead). A lookahead taken
-after the counter ran out (`(true, _)`) sights nothing. The latest sighting
-wins. -/
+kind byte — the matched case names that kind and leads to the option's state
+(`(false, 5): parse_sack`), which advances by length — the option's view
+starts at the cursor. An option whose state extracts it gets its view from
+the extract. The same kind in a case that leads elsewhere, in another loop,
+is not that option. A lookahead taken after the counter ran out
+(`(true, _)`) sights nothing. The latest sighting wins. -/
 private def sightOptions (m : Machine) (ψ : MState) (hit : SelectCase) (keys : List SelectKey) : MState :=
-  -- only a transition into a state consumes the option; `accept`/`reject` arms sight nothing
-  let extractsIt (o : OptionDecl) : Bool :=
-    match hit.target with
-    | .state i => (m.states[i]?.map fun s => s.extracts.any (·.outParam == o.outParam)).getD false
-    | _ => true
   (keys.zip hit.values).foldl (fun ψ (k, v) =>
     match k, v with
     | .lookahead _, .val n =>
-      -- an option whose target state extracts it gets its view from the extract
-      match m.options.find? fun o => o.kinds.contains n && !extractsIt o with
+      match m.options.find? fun o => o.kinds.contains n && o.state.any (hit.target == .state ·) with
       | some o =>
         let bytes := ((m.header? o.header).map (·.bytes)).getD 0
         { ψ with views := ψ.views ++ [{ outParam := o.outParam, header := o.header, off := ψ.cursor, len := bytes }] }
@@ -300,7 +295,7 @@ private def twoKinds : Machine :=
   { states := [{ name := "walk", extracts := [], counters := [], advances := [],
                  trans := .select { keys := [.lookahead 8], cases := [⟨[.val 0], .accept⟩, ⟨[.val 2], .state 1⟩, ⟨[.val 3], .state 1⟩], default := .state 1 } },
                { name := "parse_a", extracts := [], counters := [], advances := [.lookahead ⟨1, 255, 0, 1, 0, 0⟩], trans := .goto (.state 0) }],
-    entry := 0, headers := [⟨"a_h", [], 2⟩], options := [{ outParam := "a", header := "a_h", kinds := [2, 3] }], stacks := [],
+    entry := 0, headers := [⟨"a_h", [], 2⟩], options := [{ outParam := "a", header := "a_h", kinds := [2, 3], state := some 1 }], stacks := [],
     tails := [], writebacks := [] }
 
 private def sightedAt : Except MFail MState → Option (List Nat)
@@ -308,6 +303,17 @@ private def sightedAt : Except MFail MState → Option (List Nat)
   | .error _ => none
 
 example : sightedAt (run [2, 2, 3, 3, 9, 4, 2, 0] twoKinds 0 none none false 9 9 { state := 0, cursor := 0 }) = some [0, 2] := by
+  decide
+
+/-- The same kinds lead to another state from the loop at 2. -/
+private def otherLoop : Machine :=
+  { twoKinds with
+    states := twoKinds.states ++
+      [{ name := "other", extracts := [], counters := [], advances := [],
+         trans := .select { keys := [.lookahead 8], cases := [⟨[.val 2], .state 3⟩], default := .accept } },
+       { name := "next", extracts := [], counters := [], advances := [.literal 1], trans := .goto (.state 2) }] }
+
+example : sightedAt (run [2, 2, 0] otherLoop 0 none none false 9 9 { state := 2, cursor := 0 }) = some [] := by
   decide
 
 end Kunai

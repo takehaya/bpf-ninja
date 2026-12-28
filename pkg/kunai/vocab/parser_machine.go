@@ -107,13 +107,18 @@ func buildMachine(p *p4lite.Parser, file *p4lite.File, primary *p4lite.Header, s
 		return nil, nil
 	}
 
-	if order := walkOrder(states, entryIdx); !slices.IsSorted(order) {
-		sorted := *p
-		sorted.States = make([]*p4lite.State, len(order))
-		for i, idx := range order {
-			sorted.States[i] = p.States[idx]
-		}
-		return buildMachine(&sorted, file, primary, source)
+	states, entryIdx = renumberStates(states, walkOrder(states, entryIdx)), 0
+	clear(stateIdx)
+	for i, s := range states {
+		stateIdx[s.Name] = i
+	}
+	if err := checkLoopBodies(states, source); err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(states, func(s *ParseState) bool {
+		return s.Trans.Kind == TransAccept || slices.Contains(TransitionTargets(s.Trans), StateAccept)
+	}) {
+		return nil, fmt.Errorf("%s:%s: no packet leads parser %q to accept", source, p.Pos, p.Name)
 	}
 
 	return &ParseStateMachine{
@@ -126,10 +131,51 @@ func buildMachine(p *p4lite.Parser, file *p4lite.File, primary *p4lite.Header, s
 	}, nil
 }
 
-// walkOrder lists the state indices with the entry first and every other
-// state behind the ones that lead to it, in declaration order otherwise. A
-// loop's back edges lead nowhere new: its entry goes before its body. Then
-// only a loop iteration goes to the same or an earlier state, which is what
+// renumberStates returns the states that order lists, in that order, with
+// their transitions renumbered.
+func renumberStates(states []*ParseState, order []int) []*ParseState {
+	at := map[int]int{StateAccept: StateAccept, StateReject: StateReject}
+	out := make([]*ParseState, len(order))
+	for i, idx := range order {
+		at[idx], out[i] = i, states[idx]
+	}
+	for _, s := range out {
+		s.Trans.Target = at[s.Trans.Target]
+		if sel := s.Trans.Select; sel != nil {
+			sel.Default = at[sel.Default]
+			for i := range sel.Cases {
+				sel.Cases[i].Target = at[sel.Cases[i].Target]
+			}
+		}
+	}
+	return out
+}
+
+// checkLoopBodies refuses a state that a loop runs in its callback and that
+// is also entered from outside the loop, by the parser's start (state 0) or
+// by a state in front of the loop: codegen has no code for it there.
+func checkLoopBodies(states []*ParseState, source string) error {
+	for i, s := range states {
+		if !IsMultiStateLoopSibling(states, i) {
+			continue
+		}
+		loop := LoopSiblingTarget(s)
+		if i == 0 {
+			return fmt.Errorf("%s:%s: the parser starts in state %q, which the loop of state %q also runs; give the loop a state of its own", source, s.Pos, s.Name, states[loop].Name)
+		}
+		for j, from := range states {
+			if j != loop && slices.Contains(stateSuccessors(from), i) {
+				return fmt.Errorf("%s:%s: state %q belongs to the loop of state %q and is also entered from state %q; give the path from %q a copy of the state", source, s.Pos, s.Name, states[loop].Name, from.Name, from.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// walkOrder lists the states that the entry leads to, with the entry first
+// and every other state behind the ones that lead to it, in declaration
+// order otherwise. A loop's back edges lead nowhere new: its entry goes
+// before its body. Then only a loop iteration goes to the same or an earlier state, which is what
 // MAX_DEPTH counts (spec D-026), and codegen emits the entry first.
 func walkOrder(states []*ParseState, entryIdx int) []int {
 	reach := make([]map[int]bool, len(states))
@@ -154,13 +200,15 @@ func walkOrder(states []*ParseState, entryIdx int) []int {
 		}
 		return !reach[j][i] || IsMultiStateLoopEntry(states, i)
 	}
-	order := make([]int, 0, len(states))
+	live := reach[entryIdx]
+	live[entryIdx] = true
+	order := make([]int, 0, len(live))
 	placed := map[int]bool{}
-	for len(order) < len(states) {
+	for len(order) < len(live) {
 		for j := range states {
-			ready := !placed[j]
+			ready := live[j] && !placed[j]
 			for i := range states {
-				ready = ready && (placed[i] || !after(i, j))
+				ready = ready && (!live[i] || placed[i] || !after(i, j))
 			}
 			if ready {
 				order, placed[j] = append(order, j), true
@@ -245,7 +293,7 @@ func computeAuxLayouts(p *ProtocolSpec, primary *p4lite.Header) (map[string]*Aux
 			//       Record as always-fail gating so user-written
 			//       predicates produce a clear error rather than a
 			//       silent miss.
-			if layout.Kinds = dispatchedAuxKinds(m.States, outName); layout.IsOption() {
+			if layout.Kinds, layout.State = dispatchedAuxKinds(m.States, outName); layout.IsOption() {
 				layout.IsDynamicEligible = true
 				continue
 			}
@@ -267,7 +315,7 @@ func computeAuxLayouts(p *ProtocolSpec, primary *p4lite.Header) (map[string]*Aux
 				only = len(kinds) == 1 && !others && m.States[e].Extracts[0].OutParam == outName
 			}
 			if only && len(extractors) == 1 {
-				layout.IsDynamicEligible = true
+				layout.IsDynamicEligible, layout.State = true, extractors[0]
 			} else {
 				layout.Recorded, layout.OffsetInLayer = true, UnknownDist
 			}
@@ -351,8 +399,19 @@ func resolveOwnedStacks(states []*ParseState, stackRefs map[string]*HeaderStack,
 		if owner == "" {
 			continue // top-level stack (srv6.segments etc.)
 		}
+		for _, s := range states {
+			if s.Name != ownerStateName && slices.ContainsFunc(s.Extracts, func(ex ExtractOp) bool { return ex.OutParam == owner }) {
+				return fmt.Errorf("%s:%s: state %q extracts option %q without skipping the entries of stack %q behind it, as state %q does", source, s.Pos, s.Name, owner, stackName, ownerStateName)
+			}
+		}
 		stack.OwnerOption = owner
 		stack.OffsetAfterOwner = auxLayouts[owner].HeaderSize
+		hdr := auxLayouts[owner].HeaderRef
+		bitOff, bits, ok := findFieldBitWindow(hdr, "length")
+		if !ok || bits != 8 || bitOff%8 != 0 {
+			return fmt.Errorf("%s:%s: stack %q lies behind option %q, whose header %q has no byte-aligned `bit<8> length` field to count its entries by", source, stack.HeaderRef.Pos, stackName, owner, hdr.Name)
+		}
+		stack.OwnerLenByteOff = bitOff / 8
 	}
 	return nil
 }
@@ -421,18 +480,18 @@ func stackHasPush(states []*ParseState, stackName string) bool {
 }
 
 // dispatchedAuxKinds lists the kinds whose dispatch cases target the
-// `parse_<outName>` advance-only sibling, if any. Used to mark a
-// declared-but-not-extracted aux as queryable: the slot prelude
+// `parse_<outName>` advance-only sibling, if any, and that state. Used to
+// mark a declared-but-not-extracted aux as queryable: the slot prelude
 // records R3 at sibling entry as the option's per-packet base, and
 // predicate codegen reads kind/length/blocks at slot+0/+1/+2 without
 // an explicit extract.
-func dispatchedAuxKinds(states []*ParseState, outName string) []uint64 {
+func dispatchedAuxKinds(states []*ParseState, outName string) ([]uint64, int) {
 	target, idx := findStateByName(states, parseAuxStatePrefix+outName)
 	if target == nil || !isAdvanceOnlySibling(target) {
-		return nil
+		return nil, 0
 	}
 	kinds, _ := dispatchKindsForSibling(states, idx)
-	return kinds
+	return kinds, idx
 }
 
 // auxExtractors returns the states that perform `pkt.extract(<outName>)`
@@ -457,12 +516,12 @@ func auxExtractors(states []*ParseState, outName string) []int {
 func auxPresence(p *ProtocolSpec, extractIdx int, primary *p4lite.Header) (gating *AuxGating, ok bool) {
 	m := p.ParseStateMachine
 	for i, s := range m.States {
-		if i != m.EntryIdx && slices.Contains(s.Trans.EmittedTargets(), extractIdx) {
+		if i != m.EntryIdx && slices.Contains(TransitionTargets(s.Trans), extractIdx) {
 			return nil, false
 		}
 	}
 	entry := m.States[m.EntryIdx]
-	reentered := slices.Contains(entry.Trans.EmittedTargets(), m.EntryIdx)
+	reentered := slices.Contains(TransitionTargets(entry.Trans), m.EntryIdx)
 	switch {
 	case reentered:
 		return nil, false
@@ -493,7 +552,7 @@ func auxPresence(p *ProtocolSpec, extractIdx int, primary *p4lite.Header) (gatin
 //   - the extract state is the target of one explicit case with a single
 //     concrete value that no earlier case takes.
 func gatingFromSelect(sel *SelectOp, extractIdx int, primary *p4lite.Header) (*AuxGating, bool) {
-	cases, hasDefault := sel.EmittedCases()
+	cases := sel.Cases
 	at := -1
 	for i, c := range cases {
 		if c.Target != extractIdx {
@@ -504,7 +563,7 @@ func gatingFromSelect(sel *SelectOp, extractIdx int, primary *p4lite.Header) (*A
 		}
 		at = i
 	}
-	if hasDefault && sel.Default == extractIdx {
+	if sel.Default == extractIdx {
 		if at >= 0 || len(cases) != 1 {
 			return nil, false
 		}
@@ -1161,7 +1220,53 @@ func buildSelect(sel *p4lite.Select, ctx *buildCtx) (*SelectOp, error) {
 		}
 		out.Cases = append(out.Cases, SelectCase{Values: vals, Target: target, Pos: c.Pos})
 	}
+	out.dropDeadCases()
 	return out, nil
+}
+
+// dropDeadCases removes the cases that no packet takes, because the ones
+// before them match all that they match (P4-16 takes the first that
+// matches), and makes a default that no packet takes StateReject. The rest of
+// the compiler then sees only transitions that a packet can take.
+func (sel *SelectOp) dropDeadCases() {
+	cases := sel.Cases
+	sel.Cases = nil
+	for _, c := range cases {
+		if !sel.matched(c.Values) {
+			sel.Cases = append(sel.Cases, c)
+		}
+	}
+	if sel.matched(slices.Repeat([]MatchVal{{IsWildcard: true}}, len(sel.Keys))) {
+		sel.Default = StateReject
+	}
+}
+
+// matched reports whether the cases of sel match everything vals matches.
+func (sel *SelectOp) matched(vals []MatchVal) bool {
+	if slices.ContainsFunc(sel.Cases, func(c SelectCase) bool {
+		return covers(c.Values, vals)
+	}) {
+		return true
+	}
+	// A counter is zero or it is not.
+	for i, k := range sel.Keys {
+		if k.Kind == SelectKeyCounterIsZero && vals[i].IsWildcard {
+			zero, more := slices.Clone(vals), slices.Clone(vals)
+			zero[i], more[i] = MatchVal{IsBool: true, Bool: true}, MatchVal{IsBool: true}
+			return sel.matched(zero) && sel.matched(more)
+		}
+	}
+	return false
+}
+
+// covers reports whether the values a match everything the values b match.
+func covers(a, b []MatchVal) bool {
+	for i := range a {
+		if !a[i].IsWildcard && a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // checkEnumMatch types an `<Enum>.<MEMBER>` select arm against its key

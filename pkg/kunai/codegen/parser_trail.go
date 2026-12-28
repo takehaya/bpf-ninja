@@ -148,7 +148,8 @@ func (h headerAt) foldByte(dst, cursor asm.Register, byteOff int, failLabel stri
 	}
 	insns := asm.Instructions{asm.LoadMem(dst, h.base, h.slotOff, asm.DWord)}
 	if h.recorded {
-		// The slot holds dynamicAuxSentinel until the walk extracts it.
+		// Every path here has stored it (vocab.HeaderPos.Missed); the
+		// verifier does not know that.
 		insns = append(insns, asm.JGT.Imm(dst, ScratchBufSize, failLabel))
 	}
 	return append(insns, foldOffsetIntoScalar(dst, dst, int32(h.off+byteOff), failLabel)...)

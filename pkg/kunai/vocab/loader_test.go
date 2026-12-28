@@ -3493,6 +3493,122 @@ parser F(packet_in pkt, out foo_h h, out o_h one, out o_h two, out o_h skipped, 
 	}
 }
 
+// TestParserWithoutAccept: a parser that rejects every packet is refused;
+// the kernel would refuse the filter for its unreachable code.
+func TestParserWithoutAccept(t *testing.T) {
+	for name, states := range map[string]string{
+		"reject": `state start { pkt.extract(h); transition reject; }`,
+		"accept in a case no packet takes": `state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { _: reject; true: accept; false: step; } }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }`,
+		"accept in a state no packet reaches": `state start { pkt.extract(h); transition select(h.n) { _: reject; 1: other; } }
+    state other { transition accept; }`,
+		"loop that ends in reject": `state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: reject; false: step; } }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }`,
+	} {
+		_, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte("header foo_h { bit<8> n; }\n" + parserCounterExtern + `parser P(packet_in pkt, out foo_h h) {
+    ParserCounter() pc;
+    ` + states + `
+}`)}}, "vocab")
+		if err == nil || !strings.Contains(err.Error(), `no packet leads parser "P" to accept`) {
+			t.Errorf("%s: err = %v, want a refusal", name, err)
+		}
+	}
+}
+
+// TestLoopBodyEnteredFromOutside: a loop runs its other states in its
+// callback, so no other path may enter one of them.
+func TestLoopBodyEnteredFromOutside(t *testing.T) {
+	for _, tc := range []struct{ name, states, want string }{
+		{"from the entry state", `state start { pkt.extract(h); transition select(h.n) { 1: more; default: walk; } }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: more; default: accept; } }
+    state more { pkt.extract(o); transition walk; }`, `state "more" belongs to the loop of state "walk" and is also entered from state "start"`},
+		{"by the parser's start", `state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: start; default: accept; } }`, `the parser starts in state "start", which the loop of state "walk" also runs`},
+		{"in a case no packet takes", `state start { pkt.extract(h); transition select(h.n) { _: walk; 1: more; } }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: more; default: accept; } }
+    state more { pkt.extract(o); transition walk; }`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(`header foo_h { bit<8> n; }
+header o_h { bit<8> v; }
+parser P(packet_in pkt, out foo_h h, out o_h o) {
+    ` + tc.states + `
+}`)}}, "vocab")
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestOwnedStackNeedsLengthField: the option's `length` field counts the
+// entries behind it, so an option without one is refused.
+func TestOwnedStackNeedsLengthField(t *testing.T) {
+	for _, tc := range []struct {
+		fields string
+		off    int // of the length, -1 when refused
+	}{
+		{"bit<8> kind; bit<8> length;", 1},
+		{"bit<8> kind; bit<8> flags; bit<8> length;", 2},
+		{"bit<8> kind; bit<8> len;", -1},
+		{"bit<8> kind; bit<16> length;", -1},
+		{"bit<4> kind; bit<8> length; bit<4> flags;", -1},
+	} {
+		field := "length"
+		if !strings.Contains(tc.fields, field) {
+			field = "len"
+		}
+		if strings.Contains(tc.fields, "bit<16>") || strings.Contains(tc.fields, "bit<4>") {
+			field = "l"
+			tc.fields += " bit<8> l;"
+		}
+		specs, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(`header foo_h { bit<8> n; }
+header a_h { ` + tc.fields + ` }
+header b_h { bit<8> v; }
+parser P(packet_in pkt, out foo_h h, out a_h a, out b_h[4] blocks) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: parse_a; default: accept; } }
+    state parse_a { pkt.extract(a); pkt.advance(((bit<32>)(a.` + field + ` - 2)) << 3); transition walk; }
+}`)}}, "vocab")
+		if tc.off < 0 {
+			if err == nil || !strings.Contains(err.Error(), "has no byte-aligned `bit<8> length` field") {
+				t.Errorf("%s: err = %v, want the missing length", tc.fields, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := specs["foo"].ParseStateMachine.StackRefs["blocks"].OwnerLenByteOff; got != tc.off {
+			t.Errorf("%s: length at byte %d, want %d", tc.fields, got, tc.off)
+		}
+	}
+}
+
+// TestOwnerExtractedWithoutItsStack: every state that extracts the option
+// must step over the entries behind it, or they lie in what follows.
+func TestOwnerExtractedWithoutItsStack(t *testing.T) {
+	_, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(`header foo_h { bit<8> n; }
+header a_h { bit<8> kind; bit<8> length; }
+header b_h { bit<8> v; }
+parser P(packet_in pkt, out foo_h h, out a_h a, out b_h[4] blocks) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: parse_a; 2: bare; default: accept; } }
+    state parse_a { pkt.extract(a); pkt.advance(((bit<32>)(a.length - 2)) << 3); transition walk; }
+    state bare { pkt.extract(a); transition walk; }
+}`)}}, "vocab")
+	const want = `state "bare" extracts option "a" without skipping the entries of stack "blocks" behind it, as state "parse_a" does`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want it to contain %q", err, want)
+	}
+}
+
 // TestCountedPushWalk: a field of the primary header is the element count
 // of a pushed stack only when the parser pushes exactly that many entries.
 // Any other stack is counted by its pushes and must hold all of them.
@@ -3515,8 +3631,8 @@ parser P(packet_in pkt, out foo_h h, out seg_h[4] s) {
 		{"the entry state rejects some packets", "transition walk; }\n    state walk", "transition select(h.next) { 4: walk; default: reject; } }\n    state walk", true},
 		{"the entry state accepts some packets", "transition walk; }\n    state walk", "transition select(h.next) { 4: accept; default: walk; } }\n    state walk", false},
 		{"counter changed in the entry state", "(h.n + 1));", "(h.n + 1)); pc.decrement(1);", false},
+		{"the loop tests another counter", "ParserCounter() pc;\n    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 1)); transition walk; }\n    state walk { transition select(pc.", "ParserCounter() pc;\n    ParserCounter() other;\n    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 1)); transition walk; }\n    state walk { transition select(other.", false},
 		{"end marker", "select(pc.is_zero()) { true: accept; false: push; }", "select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, _): push; }", false},
-		{"a zero counter rejects", "select(pc.is_zero()) { true: accept; false: push; }", "select(pc.is_zero()) { true: reject; false: push; }", false},
 		{"entries checked", "pc.decrement(1); transition walk;", "pc.decrement(1); transition select(s.last.k) { 1: walk; default: reject; }", false},
 		{"bytes between the entries", "pc.decrement(1);", "pc.decrement(1); pkt.advance(8);", false},
 		{"counter in steps of two", "pc.decrement(1);", "pc.decrement(2);", false},

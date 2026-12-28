@@ -1157,6 +1157,9 @@ type AuxLayout struct {
 	// `2: parse_mss` case label pins MSS_KIND = 2). A Recorded aux of a
 	// TLV walk has them too. Empty for every other aux.
 	Kinds []uint64
+	// State is the state those kinds lead to when IsDynamicEligible is set.
+	// Only the loop it belongs to finds the option.
+	State int
 	// Extracted is true iff the parser state machine contains an
 	// explicit `extract(<outParam>)` op for this aux header. False for
 	// advance-only TLV options (e.g. RR, SACK) and for declared-but-
@@ -1237,6 +1240,10 @@ type HeaderStack struct {
 	// avoids a second map lookup per access. Zero when OwnerOption
 	// is empty.
 	OffsetAfterOwner int
+	// OwnerLenByteOff is where the owner's `length` field lies in its
+	// header: the bytes of the option, its header included, which say how
+	// many elements follow.
+	OwnerLenByteOff int
 }
 
 // ParseState is a single state in the machine. Extracts run in

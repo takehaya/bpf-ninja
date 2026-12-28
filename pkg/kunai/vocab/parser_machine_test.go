@@ -59,7 +59,7 @@ header foo_opt_h { bit<8> data; }
 		{"default arm behind two cases", headers + body("", "state start { pkt.extract(hdr); transition select(hdr.flags) { 0: accept; 1: accept; default: parse_opt; } }"+parseOpt), UnknownDist, nil},
 		{"default arm behind a non-zero case", headers + body("", "state start { pkt.extract(hdr); transition select(hdr.flags) { 1: accept; default: parse_opt; } }"+parseOpt), UnknownDist, nil},
 		{"two explicit arms", headers + body("", "state start { pkt.extract(hdr); transition select(hdr.flags) { 1: parse_opt; 2: parse_opt; default: accept; } }"+parseOpt), UnknownDist, nil},
-		{"an arm an earlier one shadows", headers + body("", "state start { pkt.extract(hdr); transition select(hdr.flags) { 1: accept; 1: parse_opt; default: accept; } }"+parseOpt), UnknownDist, nil},
+		{"an arm an earlier one shadows", headers + body("", "state start { pkt.extract(hdr); transition select(hdr.flags) { 1: accept; 1: parse_opt; default: accept; } }"+parseOpt), 0, &AuxGating{Never: true}},
 		{"key across a byte boundary", headers + body("", "state start { pkt.extract(hdr); transition select(hdr.straddler) { 0: accept; default: parse_opt; } }"+parseOpt), UnknownDist, nil},
 		{"keys in two bytes", headers + body("", "state start { pkt.extract(hdr); transition select(hdr.pad, hdr.flags) { (0, 0): accept; default: parse_opt; } }"+parseOpt), UnknownDist, nil},
 		{"key is a lookahead", headers + body("", "state start { pkt.extract(hdr); transition select(pkt.lookahead<bit<8>>()) { 1: parse_opt; default: accept; } }"+parseOpt), UnknownDist, nil},

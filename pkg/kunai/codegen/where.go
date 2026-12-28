@@ -696,9 +696,9 @@ func (c *whereCtx) withStackGuards(w *ir.Condition, failLabel string, body func(
 
 // refCountSource derives the runtime element count of the stack a
 // reference indexes. Option-internal arrays (SACK blocks, RR addrs) use
-// the owner option's length byte: it sits at byte 1 by RFC convention
-// (kind = byte 0), SubBefore = OffsetAfterOwner (the option's fixed
-// prefix) is subtracted, and the residue divides by the element size:
+// the owner option's length byte (vocab.HeaderStack.OwnerLenByteOff):
+// SubBefore = OffsetAfterOwner (the option's fixed prefix) is
+// subtracted, and the residue divides by the element size:
 //
 //	SACK (OffsetAfterOwner=2, ElemSize=8): (length-2) >> 3 = 0..4 blocks
 //	RR   (OffsetAfterOwner=3, ElemSize=4): (length-3) >> 2 = 0..9 addrs
@@ -713,7 +713,8 @@ func refCountSource(ref *ir.FieldRef) (*quantCountSource, error) {
 		if shift < 0 {
 			return nil, fmt.Errorf("codegen: stack element size %d is not a power of two (cannot derive count via shift)", ref.Aux.HeaderSize)
 		}
-		return &quantCountSource{Layer: ref.Layer, Owner: ref.Aux.OwnerOption, ByteOff: 1, SubBefore: ref.Aux.OffsetAfterOwner, RShAfter: shift}, nil
+		lenOff := ref.Layer.Spec.ParseStateMachine.StackRefs[ref.Aux.OutParam].OwnerLenByteOff
+		return &quantCountSource{Layer: ref.Layer, Owner: ref.Aux.OwnerOption, ByteOff: lenOff, SubBefore: ref.Aux.OffsetAfterOwner, RShAfter: shift}, nil
 	}
 	if cnt := ref.Layer.Spec.StackCounts[ref.Aux.OutParam]; cnt != nil {
 		return &quantCountSource{Layer: ref.Layer, Hdr: cnt}, nil

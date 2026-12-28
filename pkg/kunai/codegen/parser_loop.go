@@ -283,7 +283,7 @@ func (c *pmCtx) emitMultiStateSelfLoop(state *vocab.ParseState, stateIdx int) (a
 	// in the counter's own slot when the walk needs only the end
 	// (cursorCounter), else in a select-key stash slot, which the main
 	// frame does not use while the loop runs.
-	regionCounter := c.cursorCounter(state)
+	regionCounter := c.cursorCounter(stateIdx)
 	endSlot := stashKeySlots[len(stashKeySlots)-1]
 	if regionCounter != "" {
 		if endSlot, err = c.counterSlot(regionCounter); err != nil {
@@ -397,7 +397,8 @@ func (c *pmCtx) isLengthByteOptionLoop(stateIdx int) bool {
 // accumulator slot. One recorded slot (the bitmask) survives the loop, so
 // the walk converges where N position slots would not. Callback ABI:
 // R3=cursor, R4=scratchStart, R5=scratchEnd, R2=ctx, R0/R1 scratch.
-func (c *pmCtx) emitAccPrelude(sel *vocab.SelectOp, atoms []accAtom, breakLabel string) (asm.Instructions, error) {
+func (c *pmCtx) emitAccPrelude(entry *vocab.ParseState, atoms []accAtom, breakLabel string) (asm.Instructions, error) {
+	sel := entry.Trans.Select
 	slot, err := c.accPlan.accSlot(c.queried)
 	if err != nil {
 		return nil, err
@@ -434,9 +435,16 @@ func (c *pmCtx) emitAccPrelude(sel *vocab.SelectOp, atoms []accAtom, breakLabel 
 			asm.And.Imm(asm.R0, int32(^(uint32(1) << uint(atom.bit)))),
 			asm.StoreMem(asm.R2, mainStackOffsetFromCb(slot), asm.R0, asm.DWord),
 		)
-		// Read the option field at cursor + fieldByteOff (width bytes).
+		// Read the option field at cursor + fieldByteOff (width bytes). The
+		// walk may step over the option by a length shorter than its header;
+		// then the packet bounds the field, not the region. Without the
+		// length byte the walk has a fault anyway.
+		end := asm.R5
+		if hasCounterAndKindKeys(sel) && !atom.layout.Extracted && atom.fieldByteOff >= 2 {
+			end = asm.R6 // boundRegionChecksByPacketEnd
+		}
 		insns = append(insns, foldOffsetIntoScalar(asm.R1, asm.R3, int32(atom.fieldByteOff), breakLabel)...)
-		insns = append(insns, boundedScalarLoad(asm.R0, asm.R4, asm.R1, asm.R5, size, breakLabel)...)
+		insns = append(insns, boundedScalarLoad(asm.R0, asm.R4, asm.R1, end, size, breakLabel)...)
 		// On-wire fields are big-endian; bring multi-byte values to host
 		// integer order so the JNE against the natural constant matches.
 		if atom.width > 1 {
@@ -468,14 +476,26 @@ func (c *pmCtx) emitAccPrelude(sel *vocab.SelectOp, atoms []accAtom, breakLabel 
 	// bit history collapses to a conservative envelope at the loop head.
 	// Together with the cursor forget this makes the combined callback
 	// converge regardless of how many option bits it sets, so one bpf_loop
-	// carries every queried option in a single TLV re-scan. The salt is a
-	// u64 (must leave every result bit unknown) loaded from scratch[0]
-	// (bounds-checked); the acc lives in the main frame, reached via R2.
+	// carries every queried option in a single TLV re-scan. The salt must
+	// leave every result bit unknown. It is a u64 loaded from scratch[0]
+	// (bounds-checked) where the walk starts at least that far into the
+	// layer. Elsewhere the packet or the region may end before, and it is
+	// the first byte, repeated over the accMaxAtoms bits. The acc lives in
+	// the main frame, reached via R2.
+	salt := asm.DWord
+	if entry.OffsetAtEntry < salt.Sizeof() {
+		salt = asm.Byte
+	}
 	insns = append(insns,
 		asm.Mov.Reg(asm.R1, asm.R4),
-		asm.Add.Imm(asm.R1, 8),
+		asm.Add.Imm(asm.R1, int32(salt.Sizeof())),
 		asm.JGT.Reg(asm.R1, asm.R5, breakLabel),
-		asm.LoadMem(asm.R0, asm.R4, 0, asm.DWord),
+		asm.LoadMem(asm.R0, asm.R4, 0, salt),
+	)
+	if salt == asm.Byte {
+		insns = append(insns, asm.Mul.Imm(asm.R0, 0x0101))
+	}
+	insns = append(insns,
 		asm.LoadMem(asm.R1, asm.R2, mainStackOffsetFromCb(slot), asm.DWord),
 		asm.Xor.Reg(asm.R1, asm.R0),
 		asm.Xor.Reg(asm.R1, asm.R0),
@@ -587,36 +607,34 @@ func emitFillStackSlots(initImm int32, n int, resolve func(int) (int16, error)) 
 // rejects the load as out of packet range. boundedScalarLoad re-runs
 // the end-pointer check on the load register itself, which both hosts
 // accept; the extra check is redundant on the map-value path.
-func (c *pmCtx) emitDynamicAuxSlotPrelude(sel *vocab.SelectOp, breakLabel string) (asm.Instructions, error) {
+func (c *pmCtx) emitDynamicAuxSlotPrelude(entryIdx int, breakLabel string) (asm.Instructions, error) {
+	options := c.loopOptions(entryIdx)
+	if len(options) == 0 {
+		return nil, nil
+	}
+	entry := c.machine.States[entryIdx]
 	// Accumulator path: when an accPlan targets this layer, collect a
 	// result bit per option into a single slot instead of recording N
 	// option positions into N slots (the shape the verifier rejects for
 	// >=2 options). See acc.go and emitAccPrelude.
 	if atoms := c.accPlan.atomsFor(c.layer); atoms != nil {
-		return c.emitAccPrelude(sel, atoms, breakLabel)
-	}
-	demand := c.queried.of(c.layer)
-	if len(c.queried.optionDemand(c.layer)) == 0 {
-		return nil, nil
+		return c.emitAccPrelude(entry, slices.DeleteFunc(slices.Clone(atoms), func(a accAtom) bool { return !slices.Contains(options, a.layout) }), breakLabel)
 	}
 	// R1 = the dispatch kind at scratchStart(R4) + cursor(R3); R3/R4/R5
 	// survive. Read it exactly as the dispatch does so the per-option
 	// JNE below compares against the same normalized value — a wide
 	// (e.g. 24-bit Geneve class+type) key needs a multi-byte load and
 	// byte-swap, not a single-byte LDX.
-	shape, err := c.lookaheadKindShape(sel)
+	shape, err := c.lookaheadKindShape(entry.Trans.Select)
 	if err != nil {
 		return nil, err
 	}
 	noKind := breakLabel + "_no_kind" // unique per callback, as breakLabel is
-	insns := c.emitKindLoad(asm.R1, sel, shape, noKind, breakLabel)
-	for idx, layout := range demand {
-		if isStackCountLayout(c.layer, layout) {
-			continue // counted at the push, not dispatched on a kind byte
-		}
-		slot, err := c.queried.slotForLayer(c.layer, idx+1)
-		if err != nil {
-			return nil, err
+	insns := c.emitKindLoad(asm.R1, entry.Trans.Select, shape, noKind, breakLabel)
+	for _, layout := range options {
+		slot, ok := c.queried.dynamicAuxSlotForLayout(c.layer, layout)
+		if !ok {
+			return nil, fmt.Errorf("codegen: %s of %s has no planned slot", layout.OutParam, c.layer.DisplayName())
 		}
 		skip := fmt.Sprintf("%s_pre_skip_%d", c.labelNS, c.selectCounter())
 		insns = append(insns, emitKindMatch(asm.R1, layout.Kinds, skip)...)
@@ -626,6 +644,14 @@ func (c *pmCtx) emitDynamicAuxSlotPrelude(sel *vocab.SelectOp, breakLabel string
 		)
 	}
 	return landAt(insns, noKind), nil
+}
+
+// loopOptions is the queried options that the loop entered at entryIdx
+// finds. A kind names an option in that loop only.
+func (c *pmCtx) loopOptions(entryIdx int) []*vocab.AuxLayout {
+	return slices.DeleteFunc(c.queried.optionDemand(c.layer), func(l *vocab.AuxLayout) bool {
+		return vocab.LoopSiblingTarget(c.machine.States[l.State]) != entryIdx
+	})
 }
 
 // emitKindLoad reads the kind of the option at a walk callback's cursor
@@ -640,8 +666,7 @@ func (c *pmCtx) emitKindLoad(dst asm.Register, sel *vocab.SelectOp, shape select
 		addr.scalarReg = asm.R0
 	}
 	if hasCounterAndKindKeys(sel) {
-		loop := slices.IndexFunc(c.machine.States, func(s *vocab.ParseState) bool { return s.Trans.Select == sel })
-		if shape.bits == 8 && c.isByteRegion(loop) {
+		if shape.bits == 8 && c.regionCounter != "" {
 			return append(boundedScalarLoad(dst, asm.R4, asm.R3, asm.R5, shape.loadSize, rejectLabel), shape.normalize(dst)...)
 		}
 		addr.scratchEnd = asm.R6
@@ -677,7 +702,7 @@ func emitKindMatch(reg asm.Register, kinds []uint64, skip string) asm.Instructio
 // breaks (accept / reject / EOL → return 1).
 func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cbSym string) (asm.Instructions, error) {
 	previousCounter := c.regionCounter
-	c.regionCounter = c.cursorCounter(entry)
+	c.regionCounter = c.cursorCounter(entryIdx)
 	defer func() { c.regionCounter = previousCounter }()
 
 	// Labels derive from cbSym (== selfLoopCbSym(entryIdx)), matching
@@ -744,7 +769,7 @@ func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cb
 	// function of the kind byte alone so the verifier doesn't track
 	// "which case ran × which slot was written" across iters. See
 	// docs/ja/dsl-walk.md §6.5 Mechanism 7.
-	prelude, err := c.emitDynamicAuxSlotPrelude(entry.Trans.Select, rejectLabel)
+	prelude, err := c.emitDynamicAuxSlotPrelude(entryIdx, rejectLabel)
 	if err != nil {
 		return nil, err
 	}
@@ -782,13 +807,11 @@ func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cb
 	return insns, nil
 }
 
-// emitCallbackRegionEnd narrows R5, the end of the bytes the callback may
-// read, to the end of the region a counter declares: the entry's region
-// counter (the region ends at an absolute cursor), or the remaining-bytes
-// counter of a (counter, kind) select (the region ends that many bytes past
-// the cursor). Zero left takes the terminal counter-true target of such a
-// select, whatever its counter counts. It emits nothing for an entry with
-// neither.
+// emitCallbackRegionEnd ends a (counter, kind) walk whose counter is zero:
+// it takes the terminal counter-true target. Where the counter measures the
+// declared region (cursorCounter), its slot holds the cursor the region ends
+// at, and R5, the end of the bytes the callback may read, is narrowed to it.
+// It emits nothing for any other entry.
 func (c *pmCtx) emitCallbackRegionEnd(entry *vocab.ParseState, breakLabel, rejectLabel string) (asm.Instructions, error) {
 	if c.regionCounter != "" {
 		slot, err := c.counterSlot(c.regionCounter)
@@ -822,18 +845,7 @@ func (c *pmCtx) emitCallbackRegionEnd(entry *vocab.ParseState, breakLabel, rejec
 	if err != nil {
 		return nil, err
 	}
-	insns = append(insns, zero...)
-	if !c.isByteRegion(slices.Index(c.machine.States, entry)) {
-		return insns, nil
-	}
-	return append(insns,
-		asm.JGT.Imm(asm.R1, ScratchBufSize, rejectLabel),
-		asm.Add.Reg(asm.R1, asm.R3),
-		asm.JGT.Imm(asm.R1, ScratchBufSize, rejectLabel),
-		asm.Add.Reg(asm.R1, asm.R4),
-		asm.JGT.Reg(asm.R1, asm.R5, rejectLabel),
-		asm.Mov.Reg(asm.R5, asm.R1),
-	), nil
+	return append(insns, zero...), nil
 }
 
 // emitCounterZeroArms takes the counter-true arms of a (counter, kind)
@@ -984,39 +996,26 @@ func hasCounterAndKindKeys(sel *vocab.SelectOp) bool {
 }
 
 // emitMultiStateCounterKindDispatch lowers the 2-key (counter,
-// lookahead) tuple. Probe the counter first (zero → branch to the
-// `(true, _)` body); otherwise cascade over the `(false, K)` cases'
-// kind-byte JNE checks, falling back to the `(false, _)` arm or
-// the explicit default. The counter-true body lives at the tail
-// behind a landing label so the false-arm fall-through doesn't reach
-// it accidentally.
+// lookahead) tuple for a counter that is not zero (emitCallbackRegionEnd
+// has taken the other arms): it cascades over the `(false, K)` cases'
+// kind-byte JNE checks, falling back to the `(false, _)` arm or the
+// explicit default.
 func (c *pmCtx) emitMultiStateCounterKindDispatch(entry *vocab.ParseState, entryIdx int, addr selectAddr, breakLabel, continueLabel string) (asm.Instructions, error) {
 	sel := entry.Trans.Select
-	const (
-		counterIdx = 0
-		kindIdx    = 1
-	)
+	const kindIdx = 1
 
-	counterTrueLabel := fmt.Sprintf("%s_ctr_true_%d", c.labelNS, c.selectCounter())
-	probe, err := c.emitCounterIsZeroProbe(sel.Keys[counterIdx].Counter, counterTrueLabel, callbackCounterEnv())
-	if err != nil {
-		return nil, err
-	}
 	kindShape, err := c.resolveSelectKey(sel.Keys[kindIdx], nil)
 	if err != nil {
 		return nil, err
 	}
 
-	var insns asm.Instructions
-	if c.regionCounter == "" {
-		insns = append(insns, probe...)
-	}
 	kindArms, counterFalseDefaultTarget := sel.KindArms(false)
 	defaultSkips := c.defaultIsLengthByteAdvance(counterFalseDefaultTarget)
+	c.selectCounter() // no label has this number; without the call every golden's labels move
 	defaultLabel := fmt.Sprintf("%s_default_%d", c.labelNS, c.selectCounter())
 	// All arms inspect the same discriminator; read it once with bounds. One
 	// that cannot be read takes the arm of any other kind (D-033).
-	insns = append(insns, c.emitKindLoad(asm.R0, sel, kindShape, defaultLabel, c.selfLoopCbSym(entryIdx)+"_reject")...)
+	insns := c.emitKindLoad(asm.R0, sel, kindShape, defaultLabel, c.selfLoopCbSym(entryIdx)+"_reject")
 	insns = append(insns, asm.StoreMem(asm.R10, stashKeySlots[kindIdx], asm.R0, asm.DWord))
 	arms := &counterKindArms{
 		c:                 c,
@@ -1045,19 +1044,7 @@ func (c *pmCtx) emitMultiStateCounterKindDispatch(entry *vocab.ParseState, entry
 	if err != nil {
 		return nil, err
 	}
-	insns = append(insns, defaultBody...)
-
-	if c.regionCounter != "" {
-		return insns, nil
-	}
-	insns = append(insns, landingNoop(counterTrueLabel))
-	_, trueTarget := sel.KindArms(true)
-	trueBody, err := c.emitMultiStateCaseBody(trueTarget, entryIdx, breakLabel, continueLabel)
-	if err != nil {
-		return nil, err
-	}
-	insns = append(insns, trueBody...)
-	return insns, nil
+	return append(insns, defaultBody...), nil
 }
 
 // counterKindArms emits the counter-false arms of a 2-key (counter,

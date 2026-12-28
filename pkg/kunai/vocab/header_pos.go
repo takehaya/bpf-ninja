@@ -18,6 +18,9 @@ type HeaderPos struct {
 	// Gap holds, for a stack, when other bytes lie on some path between the
 	// end of its latest entry and the cursor.
 	Gap bool
+	// Missed is set when some path did not extract it. Behind may still be a
+	// constant then, relative to the layer's start (Locate).
+	Missed bool
 }
 
 // UnknownDist is the distance of a header that lies at no compile-time
@@ -59,7 +62,7 @@ func (d HeaderDist) merge(o HeaderDist) bool {
 	before := maps.Clone(d)
 	for param := range o {
 		if _, ok := d[param]; !ok {
-			d[param] = HeaderPos{Behind: UnknownDist, NoSlot: true}
+			d[param] = HeaderPos{Behind: UnknownDist, NoSlot: true, Missed: true}
 		}
 	}
 	for param, pos := range d {
@@ -69,12 +72,13 @@ func (d HeaderDist) merge(o HeaderDist) bool {
 		}
 		// A path that never extracts the header gives the slot no value for it.
 		if !ok {
-			pos.NoSlot = true
+			pos.NoSlot, pos.Missed = true, true
 		}
 		pos.First = pos.First || other.First
 		pos.Patched = pos.Patched || other.Patched
 		pos.NoSlot = pos.NoSlot || other.NoSlot
 		pos.Gap = pos.Gap || other.Gap
+		pos.Missed = pos.Missed || other.Missed
 		d[param] = pos
 	}
 	return !maps.Equal(before, d)
@@ -125,7 +129,7 @@ func (p *ProtocolSpec) resolveHeaderPositions(primary *p4lite.Header) error {
 	for work := []int{m.EntryIdx}; len(work) > 0; work = work[1:] {
 		idx := work[0]
 		out := p.runState(m.States[idx])
-		targets := m.States[idx].Trans.EmittedTargets()
+		targets := TransitionTargets(m.States[idx].Trans)
 		selfLoop := slices.Contains(targets, idx)
 		for _, succ := range targets {
 			if succ < 0 { // accept or reject
@@ -236,7 +240,7 @@ func (m *ParseStateMachine) Locate(d HeaderDist, param string) (behind, offset i
 
 // inLoop reports whether the walk may run state idx more than once.
 func (m *ParseStateMachine) inLoop(idx int) bool {
-	return slices.Contains(m.States[idx].Trans.EmittedTargets(), idx) || IsMultiStateLoopSibling(m.States, idx)
+	return slices.Contains(TransitionTargets(m.States[idx].Trans), idx) || IsMultiStateLoopSibling(m.States, idx)
 }
 
 // resolvePositionReads lists the headers whose recorded position the walk
@@ -279,41 +283,9 @@ func (sel *SelectOp) IsCounterIsZero() bool {
 	return sel != nil && len(sel.Keys) == 1 && sel.Keys[0].Kind == SelectKeyCounterIsZero
 }
 
-// EmittedCases returns the cases codegen emits for a select on packet
-// bytes, and whether the default follows them: a case of wildcards only
-// always matches, so what comes after it is dead.
-func (sel *SelectOp) EmittedCases() ([]SelectCase, bool) {
-	for i, kase := range sel.Cases {
-		if !slices.ContainsFunc(kase.Values, func(v MatchVal) bool { return !v.IsWildcard }) {
-			return sel.Cases[:i+1], false
-		}
-	}
-	return sel.Cases, true
-}
-
-// ComparesKey reports whether an emitted case compares key i.
+// ComparesKey reports whether a case compares key i.
 func (sel *SelectOp) ComparesKey(i int) bool {
-	cases, _ := sel.EmittedCases()
-	return slices.ContainsFunc(cases, func(kase SelectCase) bool { return !kase.Values[i].IsWildcard })
-}
-
-// EmittedTargets returns the targets of the branches codegen emits for t.
-func (t TransitionOp) EmittedTargets() []int {
-	if t.Kind != TransSelect {
-		return []int{t.Target}
-	}
-	if t.Select.IsCounterIsZero() {
-		return []int{t.Select.CounterIsZeroTarget(true), t.Select.CounterIsZeroTarget(false)}
-	}
-	var targets []int
-	cases, hasDefault := t.Select.EmittedCases()
-	for _, kase := range cases {
-		targets = append(targets, kase.Target)
-	}
-	if hasDefault {
-		targets = append(targets, t.Select.Default)
-	}
-	return targets
+	return slices.ContainsFunc(sel.Cases, func(kase SelectCase) bool { return !kase.Values[i].IsWildcard })
 }
 
 // KindArm is what a loop does at an option of one kind.

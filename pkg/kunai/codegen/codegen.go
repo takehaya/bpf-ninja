@@ -2717,6 +2717,10 @@ func auxLoadEmitter(ref *ir.FieldRef, anchor layerAnchor, resolveSlot resolveAux
 		if elemOff != 0 {
 			prelude = append(prelude, asm.Add.Imm(asm.R5, int32(elemOff)))
 		}
+		if steppedOver(ref) {
+			start := aux.FieldBitOff / 8
+			prelude = append(emitDynamicAuxEnd(slot, start, int32(aux.FieldBitWidth/8), failLabel), prelude...)
+		}
 		return prelude, func(chunkOff int, size asm.Size) asm.Instructions {
 			delta := int32(fieldByteOff + chunkOff)
 			insns := asm.Instructions{
@@ -3318,7 +3322,8 @@ func emitScalarFieldLoad(ref *ir.FieldRef, site fieldLoadSite) (asm.Instructions
 		if err != nil {
 			return nil, 0, 0, err
 		}
-		insns = emitDynamicAuxEnd(slot, off, int32(bytes), site.fail)
+		n := provedBytes(ref, off, bytes)
+		insns, baseOff = emitDynamicAuxEnd(slot, off, int32(n), site.fail), -n
 	case needsEntryAddress(ref):
 		insns, err = site.entryAddr(ref, site.gate, site.fail)
 		if err != nil {
@@ -3338,6 +3343,23 @@ func emitScalarFieldLoad(ref *ir.FieldRef, site fieldLoadSite) (asm.Instructions
 		insns = append(insns, asm.LoadMem(asm.R2, base, int16(baseOff+bytes-tail.Sizeof()), tail))
 	}
 	return append(insns, asm.LoadMem(asm.R3, base, int16(baseOff), lead)), bytes, lead, nil
+}
+
+// steppedOver reports whether the walk passes ref's option by its length
+// without extracting it. The packet may then end inside the option's
+// header, so a read of a part of a field proves the whole field (D-006).
+func steppedOver(ref *ir.FieldRef) bool {
+	l := ref.Layer.Spec.ParseStateMachine.AuxLayouts[ref.Aux.OutParam]
+	return l != nil && l.IsOption() && !l.Extracted
+}
+
+// provedBytes is how many bytes from off a read of the `bytes` there proves
+// to lie in the packet.
+func provedBytes(ref *ir.FieldRef, off, bytes int) int {
+	if !steppedOver(ref) {
+		return bytes
+	}
+	return max(bytes, (ref.Aux.FieldBitOff+ref.Aux.FieldBitWidth+7)/8-off)
 }
 
 // isMultiChunkBytes reports whether a byte-aligned field of this many
@@ -3372,8 +3394,7 @@ func fieldLoadChunks(bytes int) (lead, tail asm.Size, err error) {
 // emitSplitSliceLoad is emitScalarFieldLoad for a slice whose window,
 // at off, straddles 9 bytes: the ninth byte into R2, then the first 8
 // into R3. The window lies inside the field, so an entry the walk
-// proved whole covers it. No option carries a field wider than 8 bytes,
-// so a slot aux here is a recorded one.
+// proved whole covers it.
 func emitSplitSliceLoad(ref *ir.FieldRef, site fieldLoadSite, off int) (asm.Instructions, int, asm.Size, error) {
 	switch {
 	case locatedBySlot(ref):
@@ -3381,9 +3402,10 @@ func emitSplitSliceLoad(ref *ir.FieldRef, site fieldLoadSite, off int) (asm.Inst
 		if err != nil {
 			return nil, 0, 0, err
 		}
-		return append(emitDynamicAuxEnd(slot, off, sliceSplitWindow, site.fail),
-			asm.LoadMem(asm.R2, asm.R3, -1, asm.Byte),
-			asm.LoadMem(asm.R3, asm.R3, -sliceSplitWindow, asm.DWord),
+		n := provedBytes(ref, off, sliceSplitWindow)
+		return append(emitDynamicAuxEnd(slot, off, int32(n), site.fail),
+			asm.LoadMem(asm.R2, asm.R3, int16(8-n), asm.Byte),
+			asm.LoadMem(asm.R3, asm.R3, int16(-n), asm.DWord),
 		), 8, asm.DWord, nil
 	case needsEntryAddress(ref):
 		addr, err := site.entryAddr(ref, site.gate, site.fail)

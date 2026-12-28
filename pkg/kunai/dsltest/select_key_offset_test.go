@@ -643,6 +643,57 @@ parser F(packet_in pkt, out foo_h h, out opt_h[4] o, out we_h[4] e) {
 	}
 }
 
+// TestReadOfHeaderMissedOnOnePathRefused: a walk that reads a field of a
+// header which some path did not extract is refused, also where the header
+// would lie at a constant offset or in an earlier iteration of the loop.
+func TestReadOfHeaderMissedOnOnePathRefused(t *testing.T) {
+	const headers = counterExtern + `
+header foo_h { bit<8> a; bit<8> b; }
+header opt_h { bit<8> k; bit<8> v; }
+`
+	for name, src := range map[string]string{
+		"advance": `
+parser F(packet_in pkt, out foo_h h, out opt_h o) {
+    state start { pkt.extract(h); transition select(h.a) { 1: read; default: skip; } }
+    state read { pkt.extract(o); transition skip; }
+    state skip { pkt.advance(((bit<32>)(o.k - 0)) << 3); transition accept; }
+}
+`,
+		"decrement": `
+parser F(packet_in pkt, out foo_h h, out opt_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition select(h.a) { 1: read; default: skip; } }
+    state read { pkt.extract(o); transition skip; }
+    state skip { pc.decrement(o.k); transition accept; }
+}
+`,
+		"advance in a loop": `
+parser F(packet_in pkt, out foo_h h, out opt_h o) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: read; 2: skip; default: accept; } }
+    state read { pkt.extract(o); transition walk; }
+    state skip { pkt.advance(((bit<32>)(o.v - 0)) << 3); transition walk; }
+}
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			checkSelectKeyRefused(t, headers+src, `state "skip" reads a field of o, which some path to it does not extract`)
+		})
+	}
+}
+
+// TestCounterInTupleRefused: outside the entry of a TLV loop a counter is
+// tested alone, and the message says what to write instead.
+func TestCounterInTupleRefused(t *testing.T) {
+	checkSelectKeyRefused(t, counterExtern+`
+header foo_h { bit<8> a; bit<8> b; }
+parser F(packet_in pkt, out foo_h h) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.a + 0)); transition select(pc.is_zero(), h.b) { (true, 0): accept; default: reject; } }
+}
+`, "select key pc.is_zero() at 8:80", "test the counter and the other keys in separate states")
+}
+
 // TestSelfLoopWithAdvanceOrCounterRefused: the bpf_loop callback of a
 // self-loop runs neither, so the state is refused.
 func TestSelfLoopWithAdvanceOrCounterRefused(t *testing.T) {

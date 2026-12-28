@@ -133,11 +133,13 @@ structure WriteBack where
 /-- An aux out parameter (`vocab.AuxLayout`). `kinds` are the kind bytes
 that lead to a TLV option, empty for any other aux: the walk records the
 option when its lookahead kind byte is one of them, even where the parser
-state advances by length instead of extracting. -/
+state advances by length instead of extracting. `state` is that state, `none`
+for an aux that is extracted. -/
 structure OptionDecl where
   outParam : String
   header : String
   kinds : List Nat := []
+  state : Option Nat := none
   deriving Repr, BEq, DecidableEq
 
 structure Machine where

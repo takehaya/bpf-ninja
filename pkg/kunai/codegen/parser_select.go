@@ -76,8 +76,8 @@ func (c *pmCtx) emitSelectWithAddr(sel *vocab.SelectOp, fromState int, selfLabel
 // callback select lowerings:
 //   - each case JNE-skips on every non-wildcard key, then Ja-jumps to
 //     branch(kase.Target);
-//   - an all-wildcard case is unconditional: every later case and the
-//     default become dead code, so emission stops there;
+//   - an all-wildcard case is unconditional and the last one the loader
+//     keeps; the default behind it is dead code, so emission stops there;
 //   - the trailing default fires when no case fully matched.
 //
 // addr supplies the addressing (which register receives the byte and
@@ -208,6 +208,8 @@ func (c *pmCtx) resolveSelectKey(sk vocab.SelectKey, dist vocab.HeaderDist) (sel
 			bits:             sk.Bits,
 			lookahead:        true,
 		}, nil
+	case vocab.SelectKeyCounterIsZero:
+		return selectKeyShape{}, fmt.Errorf("%w: parser %s: select key %s.is_zero() at %s: a select tests a counter alone, or together with one pkt.lookahead key where a TLV loop starts; test the counter and the other keys in separate states", ErrNotImplemented, c.spec.Name, sk.Counter, sk.Pos)
 	default:
 		return selectKeyShape{}, fmt.Errorf("%w: unknown SelectKey kind %d", ErrNotImplemented, sk.Kind)
 	}
