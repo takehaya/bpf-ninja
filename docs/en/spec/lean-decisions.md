@@ -268,6 +268,14 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Approved (2026-10-01, in bulk)
 - Reflected in: `Eval/Where.lean` `stackEntries` / `refView`, `Eval/Layer.lean` `evalPred` (brackets follow the same rule), vectors `ipv6-exts-index-absent`, `ipv6-exts-all`, `srv6-segments-index-absent`, `ipv6-exts-bracket-index-absent`, `gtp-exts-bracket-absent` (Go agrees after #120/#121/conformance-4)
 - Addendum (2026-10-10): for a stack with a count field (srv6.segments), a dynamic index (`segments[srv6.segments_left]`) and a static index in a bracket (`srv6[segments[1].addr != …]`) did not look at the count in Go, and for an index at or above the count read and compared the following bytes (the tcp header). Fixed so that `emitDynamicIndexRead` (on the where side) and `genPredicate` (on the bracket side) guard with the count byte (`last_entry + 1`). Vectors `srv6-segments-dynamic-at-count`, `srv6-segments-dynamic-last`, `srv6-segments-bracket-index-absent`, `srv6-segments-bracket-index`.
+- Addendum 2 (2026-12-28): where the count of a pushed stack comes from. In general it is the number of entries the walk pushed, and the layer ends where the walk ends (a region counted in bytes: at the region's end, D-029). The count and the layer's end come from a field of the primary header instead only for a parser that does nothing but push as many entries as that field says, which is the shape of srv6. All of these must hold:
+  - The parser has three states: the entry, the loop and the state that pushes. No header has a tail or a write-back.
+  - The entry state extracts the primary header, sets the counter with `pc.set((bit<N>)(hdr.<F> + K))` and nothing else, and goes to the loop or rejects. A path from the entry straight to accept is outside the shape.
+  - The loop selects on `pc.is_zero()` alone: true accepts, false goes to the state that pushes.
+  - That state pushes one entry, decrements the counter by the literal 1 and goes back to the loop without a condition.
+  - `MAX_DEPTH` is at least the stack's capacity, so that a count above the capacity is a truncated stack (D-029) and no smaller one is cut.
+
+  The count is then `hdr.<F> + K`, and the layer ends that many entries behind the primary header, also when it is above the capacity and `MAX_DEPTH` ends the walk early, which is the only case where the two readings differ. In this shape `@kunai_stack_count` can name the field and the addend explicitly; on a stack pushed by any other parser it has no effect. For those parsers, reading the field would give a wrong count or a wrong end as soon as a path skips the loop, an arm ends it early or an entry is longer than its header.
 
 ## D-032: bracket predicates and write-back
 - Question: in `ipv6[next_header == 6]/tcp` with extension headers present, does the predicate see the value before or after write-back?

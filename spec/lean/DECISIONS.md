@@ -268,6 +268,14 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 承認済 (2026-10-01、一括)
 - 反映先: `Eval/Where.lean` `stackEntries` / `refView`, `Eval/Layer.lean` `evalPred` (bracket も同じ規則), vectors `ipv6-exts-index-absent`, `ipv6-exts-all`, `srv6-segments-index-absent`, `ipv6-exts-bracket-index-absent`, `gtp-exts-bracket-absent` (Go は #120/#121/conformance-4 で一致)
 - 追記 (2026-10-10): count field を持つ stack (srv6.segments) の動的 index (`segments[srv6.segments_left]`) と bracket の静的 index (`srv6[segments[1].addr != …]`) は Go が count を見ておらず、count 以上の index で後続 byte (tcp header) を読んで比較していた。where 側は `emitDynamicIndexRead` が count byte (`last_entry + 1`) で、bracket 側は `genPredicate` が同じ byte で guard するよう修正。vectors `srv6-segments-dynamic-at-count`, `srv6-segments-dynamic-last`, `srv6-segments-bracket-index-absent`, `srv6-segments-bracket-index`。
+- 追記 2 (2026-12-28): push される stack の要素数をどこから取るか。原則は walk が実際に push した個数で、layer は walk が終わった位置で終わる (byte 数で数える領域では領域の終端、D-029)。要素数と layer の終端を primary header の field から取るのは、その field の値と同じ個数を push するだけの parser、つまり srv6 の形に限る。次をすべて満たすことが条件になる。
+  - 状態は entry、loop、push する状態の 3 つだけ。どの header にも tail と write-back がない。
+  - entry は primary header を抽出し、`pc.set((bit<N>)(hdr.<F> + K))` で counter を設定する以外のことをせず、loop へ進むか reject する。entry から直接 accept へ進む経路があれば、この形には当たらない。
+  - loop は `pc.is_zero()` だけで分岐する。true は accept、false は push する状態へ進む。
+  - push する状態は要素を 1 個 push し、counter をリテラル 1 だけ減らし、無条件で loop へ戻る。
+  - `MAX_DEPTH` は stack の capacity 以上。capacity を超える個数は切り詰められた stack (D-029) として扱われ、それ以下の個数が途中で切れることはない。
+
+  このとき要素数は `hdr.<F> + K` で、layer は primary header の後ろにその個数分の要素を置いた位置で終わる。個数が capacity を超え、walk が `MAX_DEPTH` で先に止まった場合も同じで、2 つの数え方に差が出るのはその場合だけである。この形では、`@kunai_stack_count` で field と加算値を明示することもできる。ほかの parser が push する stack では、この注釈は効かない。そうした parser では、loop を通らない経路、loop を途中で終える arm、header より長い要素のどれかがあると、field から読んだ個数や終端は誤りになる。
 
 ## D-032: bracket predicate と write-back
 - 論点: `ipv6[next_header == 6]/tcp` で拡張ヘッダがあるとき、predicate は write-back 前後どちらの値を見るか。
