@@ -601,6 +601,11 @@ parser F(packet_in pkt, out foo_h h, out opt_h o) {
     state start { pkt.extract(h); transition select(o.k) { 1: accept; default: reject; } }
 }
 `},
+		{"never, and no case compares it", "o.k", `
+parser F(packet_in pkt, out foo_h h, out opt_h o) {
+    state start { pkt.extract(h); transition select(o.k) { _: accept; } }
+}
+`},
 		{"later", "o.last.k", `
 parser F(packet_in pkt, out foo_h h, out opt_h[4] o) {
     state start { pkt.extract(h); transition select(o.last.k) { 1: n; default: reject; } }

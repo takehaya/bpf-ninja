@@ -1073,6 +1073,21 @@ parser F(packet_in pkt, out foo_h h, @kunai_stack_count[field=n] out o_h[1] s) {
 			{"1", ethFoo(1, 7), true},
 			{"2", ethFoo(2, 7), false},
 		}},
+		{"stack pushed where no packet gets, next to an option", "eth/foo where foo.options.a.length == 3 and not any(foo.s.k == 7)", counterExtern + `
+header foo_h { bit<8> next; bit<8> n; }
+header a_h { bit<8> kind; bit<8> length; }
+header o_h { bit<8> k; }
+parser F(packet_in pkt, out foo_h h, out a_h a, out o_h[1] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition select(h.next) { 0: walk; _: accept; 1: push; } }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 1): parse_a; (false, _): reject; } }
+    state parse_a { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+    state push { pkt.extract(s.next); transition accept; }
+}
+`, []selectKeyFrame{
+			{"option", ethFoo(0, 3, 1, 3, 7), true},
+			{"no option", ethFoo(1, 3, 1, 3, 7), false},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runSelectKeyFrames(t, tc.expr, tc.foo, tc.frames)

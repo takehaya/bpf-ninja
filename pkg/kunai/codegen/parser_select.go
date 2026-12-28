@@ -89,7 +89,9 @@ func (c *pmCtx) emitSelectGeneric(sel *vocab.SelectOp, addr selectAddr, branch f
 	}
 	keyShapes := make([]selectKeyShape, len(sel.Keys))
 	for i, k := range sel.Keys {
-		if !sel.ComparesKey(i) {
+		// A key no case compares needs no load, but its header must be there.
+		pos, extracted := addr.dist[k.Field.OutParam]
+		if !sel.ComparesKey(i) && (k.Kind != vocab.SelectKeyField || extracted && !pos.Missed) {
 			continue
 		}
 		if addr.stashed[i] {
