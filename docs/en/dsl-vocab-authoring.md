@@ -280,6 +280,8 @@ The keys form a tuple of at most 3. A key is one of three kinds:
 - `pkt.lookahead<bit<N>>()`, which peeks at the first N unconsumed bits. N is 8, 16 or 24.
 - `<counter>.is_zero()`, which tests whether a ParserCounter is exhausted. Its case values are `true` or `false`.
 
+A `<counter>.is_zero()` key must be the only key of its select. The one exception is the entry state of a TLV loop (§7.7), where one lookahead key can follow it. To test a counter and a field, use two states.
+
 A case value is an integer literal, a named const declared in the same file, an enum member of the form `<enum>.<MEMBER>`, the wildcard `_`, or a bool. When the key field has an enum type, write the member, as `gtp.p4` does with `gtp_ext_type_t.NONE: accept;`. You cannot write range matches. A named const gives the identifying value a name: define a value-only const (§5) and write `SRV6_ROUTING_TYPE: walk;`, as srv6.p4 does, with a comment that cites the RFC. When you write an integer literal inline, leave a comment that gives the source of the value.
 
 An enum member fits a key of its own enum, or a `bit<N>` key of the enum's width.
@@ -532,6 +534,7 @@ state parse_options {
 - The entry state, such as `parse_options`, has an empty body and only a `transition select`.
 - The select key is `pkt.lookahead<bit<N>>()` alone, `<counter>.is_zero()` alone, or a tuple of the two. N is 8, 16 or 24. A kind that the end of the packet cuts short takes the case of any other kind.
 - Each case leads to accept / reject or to a sibling state that returns to the entry. A sibling either returns directly or validates an extracted header field with a `select`. When valid, it returns to the entry; otherwise it goes to `default: reject;`.
+- Only the entry state leads to a sibling. When another state needs the same body, write a copy of the sibling for it. The parser's `start` cannot be a sibling either.
 
 The first case that matches is taken, as in P4: a case behind `(false, _)` for the same counter state, or a second case for the same kind, has no effect. Cases for a counter that has reached zero can name a kind too, such as `(true, 5): reject`; they compare the byte behind the region and lead to accept or reject only.
 
@@ -582,6 +585,8 @@ Several kind bytes or several states may lead to one extracted option. The filte
 #### Arrays behind an option
 
 For an option followed by an array of fixed-length elements, such as SACK blocks or IPv4 RR addresses, use a declare-only stack such as `out tcp_sack_block_h[4] blocks`. The loader's `resolveOwnedStacks` binds it automatically to its owner: a state with one extract and one advance driven by that aux, or an advance-only `parse_<aux>` state. The DSL reaches it with a five-part path such as `tcp.options.SACK.blocks[0].left`.
+
+The owner's header must have a byte-aligned `bit<8> length` field that counts the bytes of the whole option, its own header included. The number of elements is computed from it.
 
 The DSL reference name is `<proto>.options.<OUT_PARAM name>.<field>`. `@kunai_option_segment` changes the segment name `options`. Out parameter names resolve case-insensitively, so the DSL can use uppercase names such as `MSS` and `SACK`.
 
@@ -693,6 +698,11 @@ Next, the errors from the parser machine in `vocab/parser_machine.go`.
 | `state "X" pushes N stack entries; MVP allows at most one` | One push per state |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | Move the primary-driven advance to its own state |
 | `has no start state` | The `state start` that P4-16 requires is missing |
+| `no packet leads parser "P" to accept` | Every path ends in reject, so no filter could match. Look for a case that an earlier `_` hides |
+| `state "S" belongs to the loop of state "L" and is also entered from state "T"` | A state of a TLV loop runs inside the loop only (§7.7). Give the path from `T` a copy of the state |
+| `the parser starts in state "S", which the loop of state "L" also runs` | The start state cannot be part of a loop. Give the loop a state of its own |
+| `` stack "X" lies behind option "Y", whose header "Y_h" has no byte-aligned `bit<8> length` field `` | The number of elements behind an option comes from its `length` field (§7.7). Declare the length byte under that name |
+| `state "S" extracts option "Y" without skipping the entries of stack "X" behind it, as state "T" does` | Every state that extracts the option must advance past its entries. Send the kind to `T` |
 
 Finally, the errors from the resolver and codegen when a DSL expression is compiled.
 
@@ -705,7 +715,8 @@ Finally, the errors from the resolver and codegen when a DSL expression is compi
 | `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` | The bpf_loop walk of a single-state self-loop replays only the extracts and the transition. Limit the state to extracts and a select on an extracted field or on `pkt.lookahead`, targeting itself, accept or reject; the next layer dispatches after accept. No loop form exits to another state. For a counter or `pkt.advance`, use the TLV walk of §7.7 or the ParserCounter walk of §7.8 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` iterate `<SELF>_MAX_DEPTH` times, and the limit is 32. Lower `<SELF>_MAX_DEPTH`, or make the bound explicit with `foo{n,m}` |
 | `select key h.f at L:C: the distance from h to the cursor is not fixed in this state` | The key names a header from an earlier state, and a variable-length skip lies in between, or the paths into the state (a loop included) differ. Move the select into the state that extracts the header |
-| `state "S" reads a field of h, which no state on the way here extracts` | `pkt.advance`, or a counter decrement, uses a header that some path into the state does not extract. Extract it on every path |
+| `state "S" reads a field of h, which some path to it does not extract` | `pkt.advance`, or a counter operation, uses a header that some path into the state does not extract. Extract it on every path, or give the paths that extract it a state of their own |
+| `select key pc.is_zero() at L:C: a select tests a counter alone, or together with one pkt.lookahead key where a TLV loop starts` | The select tests a counter and another key (§6.4). Test the counter in one state and the other keys in the next |
 | `select key h.f at L:C: no state on the way here extracts h` | The key names a header that is not extracted before the select. Extract it first |
 | `select key h.f at L:C: @kunai_writeback replaces this field, and codegen does not keep the new value here` | Some path extracts `h` again or does not extract it. Select on the `source` field of the header that replaces `h.f` |
 | `@kunai_writeback on "X" targets P.F, but another header of the protocol writes back to P.G; a protocol may write back to one field only` | A layer keeps one write-back byte. Write back to one field of the parent only |

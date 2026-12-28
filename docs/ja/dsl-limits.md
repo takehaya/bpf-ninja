@@ -15,7 +15,8 @@
 |---|---|
 | 述語 | 角括弧の述語のうち、walk が見つける option や push で数える stack の要素を読むものは、記録の前に評価する場所では生成しません。where 節に移せば評価できます。 |
 | 述語 | `in @set` は host が `Lang.SetSlots` を渡したときだけ生成します。 |
-| option | 1 つの TLV の層で 2 つ以上の option を読む式は、すべての読み出しが `<option>.<field> == <const>` という等値の形で、かつ角括弧か where 節の最上位の `and` にあるときだけ生成します。畳める等値は `accMaxAtoms` の 16 個までです。繰り返す層の角括弧に書ける等値比較は 1 つだけです。まとめた検査は chain の後で 1 回しか走らないためです。 |
+| option | この行と次の行の制限は、知らない option を長さの byte で読み飛ばす walk だけのものです。TCP が当てはまり、IPv4 と Geneve は当てはまりません。このような層で 2 つ以上の option を読む式は、すべての読み出しが `<option>.<field> == <const>` という等値の形で、かつ角括弧か where 節の最上位の `and` にあるときだけ生成します。畳める等値は `accMaxAtoms` の 16 個までです。 |
+| option | このような walk を持つ層を繰り返すとき、2 つ以上の option を読む式では、角括弧に option の条件を書けません。まとめた検査は chain の後で 1 回しか走らないためです。読む option を 1 つにするか、`foo[...]/foo[...]` のように層を並べて書きます。 |
 | where | 算術の入れ子は `maxArithDepth` の 16 段までです。`Bool == Bool` は入れ子ごとに 1 段を使い、`Bool == Bool` 自身の入れ子は 11 段までです。 |
 | where | `in` は角括弧の中だけで使えます。where 節では `or` の列で書きます。 |
 | capture | フィールドの列を取る capture は生成しません。 |

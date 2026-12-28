@@ -82,6 +82,14 @@ Each layer is a lowercase protocol name defined in the vocabulary. The bundled v
 | `bgp` | 19 B BGP-4 header (`marker`, `length`, `type` 1..5) plus `open` / `notif` aux headers over TCP 179 (stateless per-segment) | Match messages with `bgp[open.my_as == 65001]` or `bgp[notif.error_code == CEASE]` |
 | `quic` | First byte of a QUIC packet over UDP 443 (`form`, `fixed`, raw 2-bit `long_type`). Long headers add `quic.long` (`version`, `dcid_len`), `quic.dcid` (`id`, only when the destination connection ID is 8 bytes long) and `quic.scid` (`len`), which lies behind the destination connection ID. The source connection ID and what follows it are not read | Match the first packets of QUIC v1 with `quic[form == LONG, long_type == 0, long.version == 1]`. The numbers of `long_type` depend on the version |
 
+The `quic` layer recognizes QUIC by the UDP port only, so a filter can match other traffic by mistake.
+
+- Either port is enough. Any UDP packet whose source or destination port is 443 can match.
+- A short header needs one payload byte. Every payload whose first bit is 0 counts as one, so `quic[form == SHORT]` also matches traffic that is not QUIC.
+- The `fixed` bit is not checked. Adding `fixed == 1` leaves out some of the other traffic. Endpoints that agreed on RFC 9287 may clear the bit, and then you miss their packets.
+- Version 0 (`long.version == 0`) is a Version Negotiation packet. Its `long_type` does not name a packet type.
+- The 20-byte limit of v1 and v2 on connection IDs is not checked, and nothing behind `quic.scid.len` is read. A packet that ends inside the source connection ID still matches.
+
 ### Quantifier
 
 A quantifier follows a layer and expresses consecutive occurrences.

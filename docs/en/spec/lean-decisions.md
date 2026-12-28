@@ -258,7 +258,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Recommendation: place the option's view at the cursor when the lookahead key matches one of the option's kind bytes (`OptionDecl.kinds`). For duplicates, the last one wins. An owner-bound stack (blocks, addrs) takes its element count from the owner's length byte.
 - Status: Approved (2026-10-01, in bulk)
 - Reflected in: `Eval/Machine.lean` `sightOptions`, `Eval/Where.lean` `stackEntries`, vectors `tcp-opt-sack-*`, `ipv4-rr-*`, `tcp-opt-mss-duplicate-last-wins`
-- Addendum (2026-12-28): an option that several kind bytes lead to is sighted for each of them. `OptionDecl` held at most one kind, so such an option had none and was never sighted. The kinds are those the dispatch cases name; a kind that only the default sends to the state is not that option. `<proto>.options.NAME` names any aux with a kind, whether its state extracts it or not. The bundled options have one kind each, so none of their vectors changes. Go: `AuxLayout.Kinds`.
+- Addendum (2026-12-28): an option that several kind bytes lead to is sighted for each of them. `OptionDecl` held at most one kind, so such an option had none and was never sighted. The kinds are those the dispatch cases name; a kind that only the default sends to the state is not that option. `<proto>.options.NAME` names any aux with a kind, whether its state extracts it or not. The bundled options have one kind each, so none of their vectors changes. Go: `AuxLayout.Kinds`. The case must also lead to the option's own state (`OptionDecl.state`, Go `AuxLayout.State`): the same kind in another loop of the parser is not that option.
 
 ## D-031: the number of stack elements and out-of-range indexes
 - Question: the iteration range of `any`/`all` when only 1 element was extracted for `ipv6.exts[1]`.
@@ -655,5 +655,9 @@ Remaining: repeating a protocol without a self edge (`srv6{0,2}`, `gre*`) is a t
     - A state that loops on itself with a counter operation or a `pkt.advance`, or that leaves its loop to a state other than accept or reject.
     - A loop over several states other than the TLV walk of [dsl-vocab-authoring](../dsl-vocab-authoring.md) §7.7, for example one with a state that selects on a lookahead behind an extract. It is a load error.
     - A select on `<counter>.is_zero()` together with another key, anywhere but in the entry of a TLV walk.
-    - Two or more option equalities in the bracket of a repeated layer, when they are folded into one check behind the chain (`TestRepeatedLayerBracketNotFolded`).
+    - An option predicate in the bracket of a repeated layer, when the filter reads two or more options of the layer and the walk skips unknown options by a length byte: their equalities are folded into one check behind the chain (`TestRepeatedLayerBracketNotFolded`).
+    - A state of a TLV loop that another state also enters, or in which the parser starts. It is a load error (`TestLoopBodyEnteredFromOutside`).
+    - An advance or a counter operation that reads a header some path to the state did not extract (`TestReadOfHeaderMissedOnOnePathRefused`).
+    - A stack behind an option whose header has no `length` byte (`TestOwnedStackNeedsLengthField`), or that another state extracts without stepping over the entries (`TestOwnerExtractedWithoutItsStack`). It is a load error.
+    - A parser that no packet can take to accept. It is a load error (`TestParserWithoutAccept`).
     - A header stack that a count of entries bounds (`srv6.segments`) and that starts at no fixed offset must hold every entry the walk can push. At a fixed offset it may be smaller and is then truncated (D-029).

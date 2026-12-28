@@ -280,6 +280,8 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 - `pkt.lookahead<bit<N>>()` です。未消費の先頭 N bit を覗きます。N は 8、16、24 のいずれかです。
 - `<counter>.is_zero()` です。ParserCounter の残量を判定します。case 値は `true` または `false` です。
 
+`<counter>.is_zero()` は単独で使います。例外は TLV の loop の entry state (§7.7) で、lookahead の鍵を 1 つだけ続けて書けます。counter とフィールドの両方を調べるときは、state を 2 つに分けます。
+
 case 値は整数 literal、同一ファイルで宣言した named const、`<enum>.<MEMBER>` の形の enum の member、wildcard の `_`、bool のいずれかです。鍵の field の型が enum なら、`gtp.p4` の `gtp_ext_type_t.NONE: accept;` のように member で書けます。範囲 match は書けません。named const を使うと識別値に名前が付くので、srv6.p4 の `SRV6_ROUTING_TYPE: walk;` のように value-only const (§5) を立てて、コメントで RFC を引きながら書けます。整数 literal を inline で書く場合は、その値の出典をコメントで残します。
 
 enum の member を書けるのは、その enum を型にした鍵か、enum と同じ幅の `bit<N>` の鍵です。
@@ -532,6 +534,7 @@ state parse_options {
 - `parse_options` のような entry state は本体が空で、`transition select` だけを持ちます。
 - select の鍵は `pkt.lookahead<bit<N>>()` 単独、`<counter>.is_zero()` 単独、その 2 本のタプルのいずれかです。N は 8、16、24 のいずれかです。kind の途中でパケットが終わるときは、ほかの kind と同じ case に進みます。
 - 各 case の遷移先は accept / reject か、entry に戻る sibling state です。sibling は直接戻るほかに、extract したヘッダのフィールドを `select` で検証し、正常なら entry、不正なら `default: reject;` に遷移できます。
+- sibling に入れるのは entry state からだけです。ほかの state でも同じ処理が必要なら、sibling と同じ内容の state を別に書きます。parser の `start` も sibling にはできません。
 
 複数の case に当てはまるときは、P4 と同じく先に書いた case に進みます。`(false, _)` より後ろにある同じ counter 状態の case や、同じ kind の 2 つ目の case は効果がありません。counter が 0 のときの case でも `(true, 5): reject` のように kind を書けます。この場合は領域の直後の byte と比較し、遷移先は accept か reject に限ります。
 
@@ -582,6 +585,8 @@ extract する 1 つの option に、複数の kind byte や複数の state か�
 #### option の後ろに配列を置く
 
 SACK blocks や IPv4 RR addrs のように、option の後ろに固定長要素の配列がぶら下がる形では、`out tcp_sack_block_h[4] blocks` のように宣言だけのスタックを並べておきます。loader の `resolveOwnedStacks` が owner を自動で束ねます。owner になるのは、extract 1 個とその aux 駆動の advance 1 個を持つ state、または `parse_<aux>` の advance-only state です。DSL からは `tcp.options.SACK.blocks[0].left` のような 5-part path で届きます。
+
+owner の header には、byte 境界から始まる `bit<8> length` が必要です。この値は option 全体の byte 数で、option 自身の header も含みます。要素の数はこの値から計算します。
 
 DSL 上の参照名は `<proto>.options.<OUT_PARAM 名>.<field>` です。`options` セグメント名は `@kunai_option_segment` で変更できます。out param 名は case-insensitive に解決されるため、DSL では `MSS` や `SACK` のような大文字表記が使えます。
 
@@ -693,6 +698,11 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `state "X" pushes N stack entries; MVP allows at most one` | push は 1 つの state に 1 回までです。 |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | primary 駆動の advance を専用の state に分離します。 |
 | `has no start state` | P4-16 で必須の `state start` がありません。 |
+| `no packet leads parser "P" to accept` | すべての経路が reject で終わるので、どのフィルタも一致しません。先に書いた `_` の case に隠れている case がないか確かめます。 |
+| `state "S" belongs to the loop of state "L" and is also entered from state "T"` | TLV の loop に属する state は、その loop の中でだけ動きます (§7.7)。`T` からの経路には、同じ内容の別の state を用意します。 |
+| `the parser starts in state "S", which the loop of state "L" also runs` | 開始 state は loop の一部にできません。loop には専用の state を用意します。 |
+| `` stack "X" lies behind option "Y", whose header "Y_h" has no byte-aligned `bit<8> length` field `` | option の後ろに並ぶ要素の数は、その option の `length` から求めます (§7.7)。長さの byte をこの名前で宣言します。 |
+| `state "S" extracts option "Y" without skipping the entries of stack "X" behind it, as state "T" does` | option を extract する state は、どれも後ろの要素を advance で読み飛ばす必要があります。その kind の遷移先を `T` にします。 |
 
 最後に、DSL 式のコンパイル時に resolver と codegen が出すエラーです。
 
@@ -705,7 +715,8 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` | 1 状態の self-loop が繰り返すのは extract と、取り出したフィールドか `pkt.lookahead` で選ぶ自分自身・accept・reject への遷移だけです。accept のあとは次の layer の dispatch に任せます。ほかの状態へ抜けるループはどの形でも書けません。counter や `pkt.advance` には §7.7 の TLV walk か §7.8 の ParserCounter walk を使います。 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` の反復は `<SELF>_MAX_DEPTH` 回で、上限は 32 です。`<SELF>_MAX_DEPTH` を下げるか、`foo{n,m}` で上限を明示します。 |
 | `select key h.f at L:C: the distance from h to the cursor is not fixed in this state` | 鍵が前の state で extract した header を指し、その間に可変長の読み飛ばしがあるか、state に入る経路 (loop を含む) によって位置が変わります。その header を extract する state に select を移します。 |
-| `state "S" reads a field of h, which no state on the way here extracts` | `pkt.advance` や counter の decrement が、state に入る経路のどれかで extract されない header を使っています。すべての経路で extract します。 |
+| `state "S" reads a field of h, which some path to it does not extract` | `pkt.advance` や counter の操作が、state に入る経路のどれかで extract されない header を使っています。すべての経路で extract するか、extract する経路だけが入る state に分けます。 |
+| `select key pc.is_zero() at L:C: a select tests a counter alone, or together with one pkt.lookahead key where a TLV loop starts` | 1 つの select が counter とほかの鍵を調べています (§6.4)。counter を調べる state と、ほかの鍵を調べる state に分けます。 |
 | `select key h.f at L:C: no state on the way here extracts h` | 鍵が指す header は、select より前に extract されていません。先に extract します。 |
 | `select key h.f at L:C: @kunai_writeback replaces this field, and codegen does not keep the new value here` | どれかの経路が `h` をもう一度 extract するか、extract しません。`h.f` を置き換える header の `source` のフィールドで select します。 |
 | `@kunai_writeback on "X" targets P.F, but another header of the protocol writes back to P.G; a protocol may write back to one field only` | layer が保持する write-back の byte は 1 つです。write-back の対象は親の 1 つの field にします。 |

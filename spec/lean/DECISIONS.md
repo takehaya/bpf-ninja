@@ -258,7 +258,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 推奨: lookahead key が option の kind byte のどれかと一致した時点でその option の view を cursor に置く (`OptionDecl.kinds`)。重複は最後が勝つ。owner-bound stack (blocks, addrs) は owner の length byte から要素数を得る。
 - 状態: 承認済 (2026-10-01、一括)
 - 反映先: `Eval/Machine.lean` `sightOptions`, `Eval/Where.lean` `stackEntries`, vectors `tcp-opt-sack-*`, `ipv4-rr-*`, `tcp-opt-mss-duplicate-last-wins`
-- 追記 (2026-12-28): 複数の kind byte から進む option は、そのどれでも視認する。`OptionDecl` は kind を 1 つしか持てず、このような option は kind 無しになって視認されなかった。kind は dispatch の case が名指しするものに限り、default だけを通って state に進む kind はその option としない。`<proto>.options.NAME` は、state が extract するかどうかに関わらず、kind を持つ aux を指す。bundled の option は kind が 1 つずつなので vectors は変わらない。Go は `AuxLayout.Kinds`。
+- 追記 (2026-12-28): 複数の kind byte から進む option は、そのどれでも視認する。`OptionDecl` は kind を 1 つしか持てず、このような option は kind 無しになって視認されなかった。kind は dispatch の case が名指しするものに限り、default だけを通って state に進む kind はその option としない。`<proto>.options.NAME` は、state が extract するかどうかに関わらず、kind を持つ aux を指す。bundled の option は kind が 1 つずつなので vectors は変わらない。Go は `AuxLayout.Kinds`。kind を名指しする case は、その option の state に進むものに限る (`OptionDecl.state`、Go は `AuxLayout.State`)。parser の別の loop に同じ kind があっても、その option とはしない。
 
 ## D-031: stack の要素数と範囲外 index
 - 論点: `ipv6.exts[1]` で 1 個しか抽出していないとき、`any`/`all` の反復範囲。
