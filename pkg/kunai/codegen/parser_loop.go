@@ -774,25 +774,31 @@ func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cb
 
 // emitCallbackRegionEnd narrows R5, the end of the bytes the callback may
 // read, to the end of the region a counter declares: the entry's region
-// counter (the region ends at an absolute cursor; a cursor already there
-// breaks), or the remaining-bytes counter of a (counter, kind) select
-// (the region ends that many bytes past the cursor). Zero left takes the
-// terminal counter-true target of such a select, whatever its counter
-// counts. It emits nothing for an entry with neither.
+// counter (the region ends at an absolute cursor), or the remaining-bytes
+// counter of a (counter, kind) select (the region ends that many bytes past
+// the cursor). Zero left takes the terminal counter-true target of such a
+// select, whatever its counter counts. It emits nothing for an entry with
+// neither.
 func (c *pmCtx) emitCallbackRegionEnd(entry *vocab.ParseState, breakLabel, rejectLabel string) (asm.Instructions, error) {
 	if c.regionCounter != "" {
 		slot, err := c.counterSlot(c.regionCounter)
 		if err != nil {
 			return nil, err
 		}
-		return asm.Instructions{
+		zero, err := c.emitCounterZeroArms(entry.Trans.Select, asm.JEq.Reg(asm.R3, asm.R1, ""), breakLabel, rejectLabel)
+		if err != nil {
+			return nil, err
+		}
+		insns := asm.Instructions{
 			asm.LoadMem(asm.R1, asm.R2, mainStackOffsetFromCb(slot), asm.DWord),
 			asm.JGT.Imm(asm.R1, ScratchBufSize, rejectLabel),
 			asm.JGT.Reg(asm.R3, asm.R1, rejectLabel),
-			asm.JEq.Reg(asm.R3, asm.R1, breakLabel),
+		}
+		insns = append(insns, zero...)
+		return append(insns,
 			asm.Add.Reg(asm.R1, asm.R4),
 			asm.Mov.Reg(asm.R5, asm.R1),
-		}, nil
+		), nil
 	}
 	if !hasCounterAndKindKeys(entry.Trans.Select) {
 		return nil, nil
@@ -802,7 +808,7 @@ func (c *pmCtx) emitCallbackRegionEnd(entry *vocab.ParseState, breakLabel, rejec
 		return nil, err
 	}
 	insns := asm.Instructions{asm.LoadMem(asm.R1, asm.R2, mainStackOffsetFromCb(slot), asm.DWord)}
-	zero, err := c.emitCounterZeroArms(entry.Trans.Select, breakLabel, rejectLabel)
+	zero, err := c.emitCounterZeroArms(entry.Trans.Select, asm.JEq.Imm(asm.R1, 0, ""), breakLabel, rejectLabel)
 	if err != nil {
 		return nil, err
 	}
@@ -821,9 +827,9 @@ func (c *pmCtx) emitCallbackRegionEnd(entry *vocab.ParseState, breakLabel, rejec
 }
 
 // emitCounterZeroArms takes the counter-true arms of a (counter, kind)
-// select when R1, the counter, is zero. One of a kind reads the byte behind
-// the region, where the packet may end. R0 is scratch.
-func (c *pmCtx) emitCounterZeroArms(sel *vocab.SelectOp, breakLabel, rejectLabel string) (asm.Instructions, error) {
+// select when isZero, a jump on R1, says the counter is zero. One of a kind
+// reads the byte behind the region, where the packet may end. R0 is scratch.
+func (c *pmCtx) emitCounterZeroArms(sel *vocab.SelectOp, isZero asm.Instruction, breakLabel, rejectLabel string) (asm.Instructions, error) {
 	label := map[int]string{vocab.StateAccept: breakLabel, vocab.StateReject: rejectLabel}
 	arms, rest := sel.KindArms(true)
 	for _, target := range append(armTargets(arms), rest) {
@@ -832,14 +838,15 @@ func (c *pmCtx) emitCounterZeroArms(sel *vocab.SelectOp, breakLabel, rejectLabel
 		}
 	}
 	if !slices.ContainsFunc(arms, func(a vocab.KindArm) bool { return a.Target != rest }) {
-		return asm.Instructions{asm.JEq.Imm(asm.R1, 0, label[rest])}, nil
+		return asm.Instructions{isZero.WithReference(label[rest])}, nil
 	}
 	shape, err := c.resolveSelectKey(sel.Keys[1], nil)
 	if err != nil {
 		return nil, err
 	}
-	more := fmt.Sprintf("%s_ctr_more_%d", c.labelNS, c.selectCounter())
-	insns := asm.Instructions{asm.JNE.Imm(asm.R1, 0, more)}
+	n := c.selectCounter()
+	zero, more := fmt.Sprintf("%s_ctr_zero_%d", c.labelNS, n), fmt.Sprintf("%s_ctr_more_%d", c.labelNS, n)
+	insns := asm.Instructions{isZero.WithReference(zero), asm.Ja.Label(more), landingNoop(zero)}
 	insns = append(insns, emitLookaheadKey(callbackSelectAddr("zero", rejectLabel), shape, label[rest])...)
 	for _, a := range arms {
 		insns = append(insns, asm.JEq.Imm(asm.R0, int32(a.Kind), label[a.Target]))
@@ -1006,7 +1013,7 @@ func (c *pmCtx) emitMultiStateCounterKindDispatch(entry *vocab.ParseState, entry
 		breakLabel:        breakLabel,
 		continueLabel:     continueLabel,
 		defaultTarget:     counterFalseDefaultTarget,
-		defaultSkips:   defaultSkips,
+		defaultSkips:      defaultSkips,
 		defaultLabel:      defaultLabel,
 		sharedLengthLabel: defaultLabel + "_length",
 		shareLength:       c.regionCounter != "" && defaultSkips,
@@ -1055,9 +1062,9 @@ type counterKindArms struct {
 	// defaultTarget is the counter-false default state and defaultLabel
 	// the landing in front of its body; defaultSkips is set when that
 	// state is a length-byte advance.
-	defaultTarget   int
-	defaultSkips bool
-	defaultLabel    string
+	defaultTarget int
+	defaultSkips  bool
+	defaultLabel  string
 	// shareLength is set when the arms that only differ in their length
 	// jump into one shared advance at sharedLengthLabel.
 	shareLength       bool
