@@ -600,6 +600,15 @@ parser F(packet_in pkt, out foo_h h, out o_h o) {
     state opt { pkt.extract(o); pc.decrement(2); transition walk; }
 }
 `,
+	"write-back of the byte that selects the header": `
+header foo_h { bit<8> a; bit<8> b; }
+@kunai_writeback[source=k, parent=foo.b]
+header o_h { bit<8> k; bit<8> pad; }
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition select(h.b) { 0: accept; default: parse_o; } }
+    state parse_o { pkt.extract(o); transition accept; }
+}
+`,
 	"states declared in front of the entry": auxPositionTailHeaders + `
 parser F(packet_in pkt, out foo_h h, out one_h m, out o_h o) {
     state parse_o { pkt.extract(o); transition accept; }

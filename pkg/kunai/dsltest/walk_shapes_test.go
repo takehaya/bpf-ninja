@@ -736,6 +736,70 @@ parser F(packet_in pkt, out foo_h h, out o_h o) {
 `, []selectKeyFrame{
 			{"a 1", ethFoo(0, 0, 1, 2, 0x77), true},
 		}},
+		{"presence of a header that writes back the byte it is selected by", "eth/foo where foo.o.exists", writeBack + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition select(h.next) { 0: accept; default: s1; } }
+    state s1 { pkt.extract(o); transition accept; }
+}
+`, []selectKeyFrame{
+			{"o is 0", ethFoo(1, 9, 0), true},
+			{"no o", ethFoo(0, 9, 0), false},
+		}},
+		{"compare with a header that writes back the byte it is selected by", "eth/foo where foo.o.k == 0", writeBack + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition select(h.next) { 0: accept; default: s1; } }
+    state s1 { pkt.extract(o); transition accept; }
+}
+`, []selectKeyFrame{
+			{"o is 0", ethFoo(1, 9, 0), true},
+			{"no o", ethFoo(0, 9, 0), false},
+		}},
+		{"arithmetic on a header that writes back the byte it is selected by", "eth/foo where foo.o.k + 1 == 1", writeBack + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition select(h.next) { 0: accept; default: s1; } }
+    state s1 { pkt.extract(o); transition accept; }
+}
+`, []selectKeyFrame{
+			{"o is 0", ethFoo(1, 9, 0), true},
+			{"no o", ethFoo(0, 9, 0), false},
+		}},
+		{"field compare with a header that writes back the byte it is selected by", "eth/foo where foo.o.k == foo.next", writeBack + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition select(h.next) { 0: accept; default: s1; } }
+    state s1 { pkt.extract(o); transition accept; }
+}
+`, []selectKeyFrame{
+			{"o is 0", ethFoo(1, 9, 0), true},
+			{"no o", ethFoo(0, 9, 0), false},
+		}},
+		{"no header that writes back the byte it is selected by", "eth/foo where not foo.o.exists", writeBack + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition select(h.next) { 0: accept; default: s1; } }
+    state s1 { pkt.extract(o); transition accept; }
+}
+`, []selectKeyFrame{
+			{"o is 0", ethFoo(1, 9, 0), false},
+			{"no o", ethFoo(0, 9, 0), true},
+		}},
+		{"header selected by one value of the byte it writes back", "eth/foo where foo.o.exists", writeBack + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition select(h.next) { 2: s1; default: accept; } }
+    state s1 { pkt.extract(o); transition accept; }
+}
+`, []selectKeyFrame{
+			{"o is 0", ethFoo(2, 9, 0), true},
+			{"o is 2", ethFoo(2, 9, 2), true},
+			{"no o", ethFoo(1, 9, 2), false},
+		}},
+		{"bracket on a header that writes back the byte it is selected by", "eth/foo[o.k == 0]", writeBack + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition select(h.next) { 0: accept; default: s1; } }
+    state s1 { pkt.extract(o); transition accept; }
+}
+`, []selectKeyFrame{
+			{"o is 0", ethFoo(1, 9, 0), true},
+			{"no o", ethFoo(0, 9, 0), false},
+		}},
 		{"advance by a peeked length in a loop without a counter", "eth/foo", counted + `
 parser F(packet_in pkt, out foo_h h) {
     state start { pkt.extract(h); transition walk; }

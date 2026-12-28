@@ -2494,8 +2494,9 @@ func slicePostAdjust(ref *ir.FieldRef, loadBytes int) (shift int, mask uint64) {
 // comparison disagrees. The byte address is computed via base —
 // predicate-time callers pass r4Anchor() (R4 still equals layer
 // entry); where-clause callers pass the anchor from
-// c.layerAnchorFor(layer) (slot or absolute). nil gating emits no
-// instructions.
+// c.layerAnchorFor(layer) (slot or absolute). The byte is the packet's
+// own: the walk selected on it before any header wrote back over it. nil
+// gating emits no instructions.
 func emitAuxGating(g *vocab.AuxGating, base layerAnchor, failLabel string) asm.Instructions {
 	if g == nil {
 		return nil
@@ -2503,6 +2504,7 @@ func emitAuxGating(g *vocab.AuxGating, base layerAnchor, failLabel string) asm.I
 	if g.Never {
 		return constantFail(failLabel)
 	}
+	base.WriteBack = false
 	insns := emitFieldLoad(base, g.ByteOff, asm.Byte)
 	insns = append(insns, asm.And.Imm(asm.R3, int32(g.Mask)))
 	switch g.Op {
