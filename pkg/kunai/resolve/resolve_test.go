@@ -353,8 +353,8 @@ func TestResolveGtpChainUsesSelfValidating(t *testing.T) {
 		t.Errorf("gtp dispatch = %+v", gtp)
 	}
 	innerIPv4 := p.Layers[4].Dispatch
-	if innerIPv4 == nil || innerIPv4.Type != vocab.DispatchSelfValidating || innerIPv4.Const != nil {
-		t.Errorf("inner ipv4 dispatch = %+v, want DispatchSelfValidating with nil Const", innerIPv4)
+	if innerIPv4 == nil || innerIPv4.Type != vocab.DispatchSelfValidating || innerIPv4.Const == nil || innerIPv4.Const.Name != "KUNAI_IPV4_GTP_NO_CHECK" {
+		t.Errorf("inner ipv4 dispatch = %+v, want DispatchSelfValidating via KUNAI_IPV4_GTP_NO_CHECK", innerIPv4)
 	}
 }
 
@@ -1102,12 +1102,8 @@ func TestResolveAllExamples(t *testing.T) {
 		{"cidr", "eth/ipv4[src==10.0.0.0/8]/tcp", false, ""},
 		{"vlan_opt", "eth/vlan?/ipv4/tcp", false, ""},
 		{"mpls_stack", "eth/mpls{1,8}/ipv4/tcp", false, ""},
-		// VXLAN's payload is always Ethernet, but ipv4's self-validating
-		// parser block lets the chain resolve; at runtime its
-		// `transition select(version)` rejects non-IPv4 payloads.
-		{"vxlan_with_labels", "eth/ipv4@outer/udp/vxlan[vni==100]/ipv4@inner/tcp[dport==80]", false, ""},
-		// srv6 chain resolves dispatch via ipv6's self-validating parser,
-		// but hits the MVP label cap (max 2 labeled instances).
+		{"vxlan_with_labels", "eth/ipv4@outer/udp/vxlan[vni==100]/eth/ipv4@inner/tcp[dport==80]", false, ""},
+		// Three labeled IPv6 instances exceed the label cap.
 		{"srv6_three_stage", "eth/ipv6@transit/srv6/ipv6@service/srv6/ipv6@user/tcp", true, "3 labeled instances"},
 		{"gtp", "eth/ipv4/udp/gtp[teid==0x12345]/ipv4/tcp[dport==443]", false, ""},
 		{"l3vpn", "eth/mpls+/ipv4/tcp", false, ""},
@@ -1702,5 +1698,23 @@ func TestResolvePktLenTyping(t *testing.T) {
 		if _, err := ResolveWithOptions(f, v, nil, Options{StrictArithLint: true}); err != nil {
 			t.Errorf("ResolveWithOptions(%q, StrictArithLint): unexpected error: %v", expr, err)
 		}
+	}
+}
+
+func TestMissingDispatchMessage(t *testing.T) {
+	const guidance = "arp can follow eth, qinq, snap, vlan. To allow ipv4/arp, declare KUNAI_ARP_IPV4_<FIELD> or KUNAI_ARP_IPV4_NO_CHECK in arp.p4"
+	for _, expr := range []string{"eth/ipv4/arp", "eth/(ipv4|ipv6)/arp"} {
+		resolveErr(t, expr, nil, `no dispatch constant for "arp" under "ipv4". `+guidance)
+	}
+	resolveErr(t, "eth/ipv4/udp/geneve?/eth", nil, `no dispatch constant for "eth" under "udp" (eth follows udp when geneve? is absent)`)
+	resolveErr(t, "eth/(ipv4|ipv6)/udp?/dns", nil, `no dispatch constant for "dns" under "ipv4" (dns follows ipv4 when udp? is absent)`)
+	resolveErr(t, "eth/ipv4/udp?/(dns|gtp)", nil, `no dispatch constant for "dns" under "ipv4" (dns follows ipv4 when udp? is absent)`)
+}
+
+// Each alternative needs a field under every parent, even when the
+// first parent uses a field and the second uses a child probe.
+func TestAlternativesNeedFieldsUnderAllParents(t *testing.T) {
+	for _, parents := range []string{"(geneve|gtp)", "(gtp|geneve)"} {
+		resolveErr(t, "eth/ipv4/udp/"+parents+"/(ipv4|ipv6)", nil, "alternative ipv4 needs a field dispatch under gtp")
 	}
 }

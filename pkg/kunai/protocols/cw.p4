@@ -3,7 +3,8 @@
 // identifying field to dispatch on — an EoMPLS deployment either
 // inserts a CW or does not — so the child relationship is expressed
 // with KUNAI_<SELF>_<PARENT>_NO_CHECK (KUNAI_ marks the inter-layer
-// dispatch edge) and the user opts in by writing the DSL with `cw?`.
+// dispatch edge). Write `cw` when present. With no way to detect
+// absence, `cw?` is a type error.
 header cw_h {
     bit<4>  first_nibble;   // typically 0 on RFC 4385 pseudowires
     bit<4>  flags;

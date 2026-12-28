@@ -1240,7 +1240,7 @@ vector srv6OptBroken := {
 vector srv6OptThenIPv4Opt := {
   id := "srv6-opt-then-ipv4-opt", ast := { layers := [P "eth", P "ipv6", Pq "srv6" .opt, Pq "ipv4" .opt] },
   packet := ipv6TCP, expected := .accept [],
-  note := "D-017: srv6 absent, so ipv4? faces ipv6, which has no constant for it; the tcp bytes fail ipv4's self-validation, a miss" }
+  note := "D-070: with srv6 absent, ipv4? skips because ipv6.next_header names TCP" }
 vector tcpOptAccAbsent := {
   id := "tcp-opt-acc-absent-layer",
   ast := { layers := [P "eth", P "ipv4", Pq "tcp" .opt],

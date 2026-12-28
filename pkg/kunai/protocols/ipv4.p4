@@ -83,6 +83,19 @@ const bool KUNAI_IPV4_LLC = llc.dsap == 0x06 && llc.ssap == 0x06 && llc.ctrl == 
 // payload — IPv4 uses the well-known 0x0800.
 const bit<16> KUNAI_IPV4_GRE_PROTOCOL_TYPE = 0x0800;
 
+// Geneve identifies a direct IP payload by EtherType.
+const bit<16> KUNAI_IPV4_GENEVE_PROTOCOL_TYPE = 0x0800;
+
+// MPLS and GTP-U carry no IP version tag. Direct IP over UDP has no
+// fixed port. Use the IP parser's version check on these three edges.
+const bool KUNAI_IPV4_MPLS_NO_CHECK = true;
+const bool KUNAI_IPV4_GTP_NO_CHECK  = true;
+const bool KUNAI_IPV4_UDP_NO_CHECK  = true;
+
+// Only Destination Unreachable and Redirect consume the second word
+// before the quoted IPv4 packet in IcmpParser.
+const bool KUNAI_IPV4_ICMP = icmp.type == 3 || icmp.type == 5;
+
 // Under NSH, next_proto 1 names IPv4 (RFC 8300 §2.2).
 const bit<8>  KUNAI_IPV4_NSH_NEXT_PROTO = 1;
 
@@ -140,10 +153,8 @@ extern ParserCounter {
     bool is_zero();
 }
 
-// Self-validating parser: the start state's tuple-select rejects on
-// version != 4. Resolver allows ipv4 under any parent (MPLS, GTP-U,
-// VXLAN inner Ethernet, ...) via DispatchSelfValidating; the runtime
-// version reject happens here.
+// The parser rejects version != 4. Under MPLS, GTP-U and UDP the
+// declared NO_CHECK edges also use this test to detect absence.
 //
 // Options walk shape — Mechanism 8 in dsl-walk.md §6.5:
 // ParserCounter pc records remaining-trailer-bytes after the fixed

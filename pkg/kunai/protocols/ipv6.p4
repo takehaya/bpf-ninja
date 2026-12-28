@@ -39,6 +39,19 @@ const bool KUNAI_IPV6_SNAP = snap.oui == 0x000000 && snap.pid == 0x86DD;
 // Under GRE, dispatch on the EtherType-shaped protocol_type field.
 const bit<16> KUNAI_IPV6_GRE_PROTOCOL_TYPE = 0x86DD;
 
+// Geneve identifies a direct IP payload by EtherType.
+const bit<16> KUNAI_IPV6_GENEVE_PROTOCOL_TYPE = 0x86DD;
+
+// MPLS and GTP-U carry no IP version tag. Direct IP over UDP has no
+// fixed port. Use the IP parser's version check on these three edges.
+const bool KUNAI_IPV6_MPLS_NO_CHECK = true;
+const bool KUNAI_IPV6_GTP_NO_CHECK  = true;
+const bool KUNAI_IPV6_UDP_NO_CHECK  = true;
+
+// Packet Too Big is the only error for which Icmp6Parser consumes
+// the second word before the quoted IPv6 packet.
+const bit<8> KUNAI_IPV6_ICMP6_TYPE = 2;
+
 // Under NSH, next_proto 2 names IPv6 (RFC 8300 §2.2).
 const bit<8>  KUNAI_IPV6_NSH_NEXT_PROTO = 2;
 
@@ -80,11 +93,9 @@ const bit<8>  IPV6_NH_DEST_OPTS  = 60; // Destination Options (RFC 8200)
 // `ipv6{n,}` stand for (one parser machine per instance, at most 8).
 const bit<8> IPV6_MAX_DEPTH = 4;
 
-// Self-validating parser: the start state's tuple-select rejects on
-// version != 6, replacing the per-parent SANITY const family. Resolver
-// allows ipv6 under any parent (e.g. MPLS, GTP-U) via
-// DispatchSelfValidating; the runtime version reject happens here.
-// next_header dispatching is unchanged from the pre-migration shape:
+// The parser rejects version != 6. Under MPLS, GTP-U and UDP the
+// declared NO_CHECK edges also use this test to detect absence.
+// The next_header field selects extension headers.
 // 0 / 44 / 60 walk into ext-chain parsing, anything else accepts the
 // primary header and lets the outer chain pick the next protocol.
 parser IPv6Parser(packet_in pkt,

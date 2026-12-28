@@ -1517,19 +1517,13 @@ func genParentDispatch(current *ir.LayerInstance, index int, all []*ir.LayerInst
 }
 
 // dispatchVia emits the dispatch of `current` against a specific runtime
-// parent: the constant the vocabulary declares for that parent, or
-// nothing when the layer self-validates (the resolver's
-// checkRuntimeParents guarantees one of the two).
+// parent, using the same declared edge as the resolver.
 func dispatchVia(current, parent *ir.LayerInstance, qo queriedOptions, r4IsRange, parentEntryIsRange bool, failLabel string) (asm.Instructions, error) {
-	var choice *ir.DispatchChoice
-	if c := current.Spec.SelectDispatchConst(parent.Spec.Name); c != nil {
-		choice = &ir.DispatchChoice{Type: c.Type, Const: c}
-	} else if current.Spec.IsSelfValidating() {
-		choice = &ir.DispatchChoice{Type: vocab.DispatchSelfValidating}
-	} else {
+	c := current.Spec.SelectDispatch(parent.Spec.Name)
+	if c == nil {
 		return nil, fmt.Errorf("codegen: no dispatch constant for %q under %q (resolver bug)", current.Spec.Name, parent.Spec.Name)
 	}
-	via := &ir.LayerInstance{Spec: current.Spec, Dispatch: choice}
+	via := &ir.LayerInstance{Spec: current.Spec, Dispatch: &ir.DispatchChoice{Type: c.Type, Const: c}}
 	hs, err := headerSize(parent.Spec)
 	if err != nil {
 		return nil, err
@@ -1543,8 +1537,7 @@ func dispatchVia(current, parent *ir.LayerInstance, qo queriedOptions, r4IsRange
 // its own block that bounds-checks the next layer, dispatches it against
 // the grandparent (the actual runtime parent, §13.4 parent_dispatch(p, σ,
 // P)), and joins the next layer past its static dispatch; the present
-// path skips that block. When the next layer has no dispatch constant for
-// the grandparent and does not self-validate, the absent path rejects.
+// path skips that block. The resolver requires both edges.
 func withAbsentEdge(present asm.Instructions, peekFail string, index int, all []*ir.LayerInstance, qo queriedOptions) (asm.Instructions, error) {
 	if !ir.AbsentEdgeApplies(all, index) {
 		return nil, fmt.Errorf("codegen: absent edge of layer %d does not apply (chain codegen bug)", index)
@@ -1572,7 +1565,7 @@ func withAbsentEdge(present asm.Instructions, peekFail string, index int, all []
 // optionalLayerGuard lists the absentable shapes codegen cannot express.
 // It is shared by `?`, `{0,m}` and `*` (chain.go, bpfloop.go). A layer
 // needs a parent dispatch to tell absence by; a layer that self-validates
-// under its parent has its required fields probed instead (D-017), so it
+// on a NO_CHECK edge has its required fields probed (D-070), so it
 // needs a parser that constrains one. A variable-length layer may be
 // optional (one header: genOptionalMachineLayer runs its parser machine,
 // emitPeekedIterZero its flag triggers) but not repeated, and not with a
@@ -1686,7 +1679,7 @@ func genDispatch(current, parent *ir.LayerInstance, parentHS int, qo queriedOpti
 		// machine validates the layer via its `transition select(...) {
 		// ...; default: reject; }`. An optional one must tell a miss from
 		// a reject before the machine runs, so it probes the fields that
-		// select requires (D-017).
+		// select requires (D-070).
 		if missIsNotReject(failLabel) {
 			edge, err = emitSelfValidationProbe(current.Spec, failLabel, qo.labels)
 		}
@@ -1708,8 +1701,8 @@ func genDispatch(current, parent *ir.LayerInstance, parentHS int, qo queriedOpti
 // reach the probe.
 func missIsNotReject(failLabel string) bool { return failLabel != dslReject }
 
-// emitSelfValidationProbe is the dispatch of an optional layer that no
-// parent constant names (spec D-017, Layer.lean `dispatch`): it reads the
+// emitSelfValidationProbe handles an optional layer on a declared
+// NO_CHECK edge (spec D-070, Layer.lean `dispatch`). It reads the
 // primary-header fields the parser's entry select requires
 // (vocab.Requires) at R4 and jumps to missLabel when one holds a value the
 // select would reject, before anything of the layer is consumed. A field
@@ -1805,7 +1798,7 @@ func genLayerDispatch(current, prev *ir.LayerInstance, qo queriedOptions, r4IsRa
 }
 
 // genFieldDispatchAltDiverged emits per-alt dispatch for a layer
-// whose alt parents disagree on the dispatch field — e.g. `(ipv4|ipv6)
+// whose alt parents use different fields or a field and a child probe — e.g. `(ipv4|ipv6)
 // /tcp` where IPv4 reads `protocol` at byte 9 and IPv6 reads
 // `next_header` at byte 6. Each alt branch is gated on
 // `matchedAltReg == i` (set by genAlternation as the alt block falls
@@ -1846,7 +1839,11 @@ func genFieldDispatchAltDiverged(current *ir.LayerInstance, altParents []*ir.Lay
 		if selfEdgeWithChainEnd(current, altParent) {
 			return nil, fmt.Errorf("%w: %q follows a diverged alternation member %q with a chain-end signal", ErrNotImplemented, current.Spec.Name, altParent.Spec.Name)
 		}
-		if wbSlot, ok := writeBackDispatchSlot(altParent, consts[i], qo); ok {
+		if consts[i].Type == vocab.DispatchSelfValidating {
+			if missIsNotReject(failLabel) {
+				check, err = emitSelfValidationProbe(current.Spec, failLabel, qo.labels)
+			}
+		} else if wbSlot, ok := writeBackDispatchSlot(altParent, consts[i], qo); ok {
 			check, err = emitSlotDispatchCheck(consts[i], wbSlot, failLabel, qo.labels)
 		} else if altParent.Spec.HasVariableLayout() {
 			wbOff, wbSlot := parentWriteBackInfo(altParent, qo)

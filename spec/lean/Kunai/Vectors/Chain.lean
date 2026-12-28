@@ -257,7 +257,7 @@ vector quantPredAllHold := {
 vector quantSelfValidSkip := {
   id := "quant-selfvalidating-skip", ast := { layers := [P "eth", P "mpls", Pq "ipv4" .opt] },
   packet := eth 0x8847 ++ mpls 5 1 ++ ipv6 6 ++ tcp 1 80, expected := .accept [],
-  note := "D-017: no parent constant for ipv4 under mpls, so version = 6 is a dispatch miss and ipv4? skips (Go: a probe of the fields the parser's select requires)" }
+  note := "D-070: ipv4 declares NO_CHECK under mpls, so version = 6 is a dispatch miss and ipv4? skips (Go: a probe of the fields the parser's select requires)" }
 def mplsOptIPv4 : List Layer := [P "eth", P "mpls", Pq "ipv4" .opt]
 vector quantSelfValidPresent := {
   id := "quant-selfvalidating-present", ast := { layers := mplsOptIPv4 },
@@ -277,7 +277,7 @@ vector quantSelfValidEmpty := {
 vector quantSelfValidCascade := {
   id := "quant-selfvalidating-cascade", ast := { layers := [P "eth", Pq "vlan" .opt, Pq "mpls" .opt, Pq "ipv4" .opt] },
   packet := eth 0x8847 ++ mpls 5 1 ++ ipv6 6 ++ tcp 1 80, expected := .accept [],
-  note := "ipv4? under the runtime parent mpls (no constant: probe) or vlan / eth (ethertype)" }
+  note := "ipv4? under the runtime parent mpls (NO_CHECK probe) or vlan / eth (ethertype)" }
 vector quantSelfValidCascadeEth := {
   id := "quant-selfvalidating-cascade-eth", ast := { layers := [P "eth", Pq "vlan" .opt, Pq "mpls" .opt, Pq "ipv4" .opt] },
   expected := .accept [], note := "both optionals absent: ipv4 dispatches on eth.ethertype" }

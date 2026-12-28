@@ -68,16 +68,11 @@ func dropEmptyLayers(p *ir.Program) error {
 
 // redispatch chooses l's dispatch, or each member's for a group, against
 // parent, the layer l follows once the `{0,0}` layers between them are
-// gone. checkRuntimeParents has already required that edge for a plain
-// parent; after a group it has not, and a missing edge is the type error
-// here. The rule for an absentable layer on a no-check dispatch
+// gone. checkRuntimeParents has already required that edge. The rule
+// for an absentable layer on a no-check dispatch
 // (checkChainShape) runs again against the new parent.
 func redispatch(l, parent *ir.LayerInstance) error {
-	members := []*ir.LayerInstance{l}
-	if l.Alternation != nil {
-		members = l.Alternation
-	}
-	for _, m := range members {
+	for _, m := range layerMembers(l) {
 		var (
 			choice *ir.DispatchChoice
 			err    error
@@ -93,7 +88,7 @@ func redispatch(l, parent *ir.LayerInstance) error {
 		m.Dispatch = choice
 	}
 	if l.Alternation == nil {
-		return checkNoCheckAbsence(l, parent)
+		return checkNoCheckAbsence(l, parent, l.Dispatch.Type)
 	}
 	return nil
 }

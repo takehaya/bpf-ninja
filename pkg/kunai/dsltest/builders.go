@@ -556,11 +556,8 @@ func BuildEthIPv4UDPVXLANPort(t testing.TB, vni uint32, dport uint16) []byte {
 	return buf.Bytes()
 }
 
-// BuildVXLANInnerIPv4TCP builds eth/ipv4/udp(4789)/VXLAN/ipv4/tcp.
-// The vxlan vocab parser extracts the fixed 8-byte header and accepts,
-// transitioning straight to the next network header (no inner
-// Ethernet), so the inner IPv4/TCP sits immediately after the VXLAN
-// header. innerDst and innerDstPort drive the fields the F00/F03
+// BuildVXLANInnerIPv4TCP builds eth/ipv4/udp(4789)/vxlan/eth/ipv4/tcp.
+// innerDst and innerDstPort drive the fields the F00/F03
 // corpus filters read; nil/zero fall back to 10.0.0.1 / port 80.
 func BuildVXLANInnerIPv4TCP(t testing.TB, innerDst net.IP, innerDstPort uint16) []byte {
 	t.Helper()
@@ -597,7 +594,7 @@ func BuildVXLANInnerIPv4TCP(t testing.TB, innerDst net.IP, innerDstPort uint16) 
 	buf := gopacket.NewSerializeBuffer()
 	if err := gopacket.SerializeLayers(buf, gopacket.SerializeOptions{
 		ComputeChecksums: true, FixLengths: true,
-	}, eth, outer, udp, vx, inner, itcp); err != nil {
+	}, eth, outer, udp, vx, eth, inner, itcp); err != nil {
 		t.Fatalf("gopacket.SerializeLayers (vxlan inner): %v", err)
 	}
 	return buf.Bytes()

@@ -152,11 +152,11 @@ func TestParseInSetCompositeCommaList(t *testing.T) {
 }
 
 func TestParseLabel(t *testing.T) {
-	f := mustParse(t, "eth/ipv4@outer/udp/vxlan[vni==100]/ipv4@inner/tcp[dport==80]")
+	f := mustParse(t, "eth/ipv4@outer/udp/vxlan[vni==100]/eth/ipv4@inner/tcp[dport==80]")
 	if got := f.Layers[1].Label; got != "outer" {
 		t.Errorf("outer label = %q", got)
 	}
-	if got := f.Layers[4].Label; got != "inner" {
+	if got := f.Layers[5].Label; got != "inner" {
 		t.Errorf("inner label = %q", got)
 	}
 }
@@ -348,7 +348,7 @@ func TestParseWhereActionAtom(t *testing.T) {
 }
 
 func TestParseWhereArithEquality(t *testing.T) {
-	expr := "eth/ipv4@outer/udp/vxlan/ipv4@inner/tcp where outer.total_length == inner.total_length + 36"
+	expr := "eth/ipv4@outer/udp/vxlan/eth/ipv4@inner/tcp where outer.total_length == inner.total_length + 50"
 	f := mustParse(t, expr)
 	w := f.Where
 	if w == nil || w.Kind != ast.WAtomArith || w.Op != ast.CmpEq {
@@ -360,7 +360,7 @@ func TestParseWhereArithEquality(t *testing.T) {
 	if w.ArithR.Kind != ast.ArithBinOp || w.ArithR.Op != ast.ArithAdd {
 		t.Errorf("right = %+v", w.ArithR)
 	}
-	if w.ArithR.Left.Field.String() != "inner.total_length" || w.ArithR.Right.Const != 36 {
+	if w.ArithR.Left.Field.String() != "inner.total_length" || w.ArithR.Right.Const != 50 {
 		t.Errorf("right inner = %+v / %+v", w.ArithR.Left, w.ArithR.Right)
 	}
 }
@@ -694,13 +694,13 @@ func TestParseAllExamples(t *testing.T) {
 		"eth/ipv4[src==10.0.0.0/8]/tcp",
 		"eth/vlan?/ipv4/tcp",
 		"eth/mpls{1,8}/ipv4/tcp",
-		"eth/ipv4@outer/udp/vxlan[vni==100]/ipv4@inner/tcp[dport==80]",
+		"eth/ipv4@outer/udp/vxlan[vni==100]/eth/ipv4@inner/tcp[dport==80]",
 		"eth/ipv6@transit/srv6/ipv6@service/srv6/ipv6@user/tcp",
 		"eth/ipv4/udp/gtp[teid==0x12345]/ipv4/tcp[dport==443]",
 		"eth/mpls+/ipv4/tcp",
 		"eth/mpls+/eth@inner/ipv4/tcp",
 		"eth/mpls+/cw?/eth@inner/ipv4/tcp",
-		"eth/ipv4@outer/udp/vxlan/ipv4@inner/tcp where outer.total_length == inner.total_length + 36",
+		"eth/ipv4@outer/udp/vxlan/eth/ipv4@inner/tcp where outer.total_length == inner.total_length + 50",
 		"eth/ipv4/tcp where action == XDP_DROP",
 		"eth/ipv4/tcp[dport==443] capture headers+64",
 		"eth/ipv4/tcp[dport==443] capture headers where action == XDP_PASS capture all where action == XDP_DROP",

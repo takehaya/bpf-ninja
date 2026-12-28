@@ -241,11 +241,12 @@ vector arpOptBroken := {
   note := "D-017 (c): the parent constant names arp, a failed self-validation rejects instead of skipping" }
 vector arpUnderMpls := {
   id := "arp-under-mpls-selfvalidating", ast := { layers := [P "eth", P "mpls", P "arp"] },
-  packet := eth 0x8847 ++ mpls 5 1 ++ arpHdr, expected := .accept [],
-  note := "D-042: the hlen/plen check makes arp self-validating, so like ipv4 it may follow a parent without an edge" }
+  packet := eth 0x8847 ++ mpls 5 1 ++ arpHdr, expected := .illTyped "no dispatch constant for arp under mpls",
+  note := "D-070: arp declares no MPLS edge, so the packet is never inspected" }
 vector arpUnderMplsBroken := {
   id := "arp-under-mpls-selfvalidating-miss", ast := { layers := [P "eth", P "mpls", P "arp"] },
-  packet := mpls1, expected := .reject, note := "the ipv4 header after the label is not hlen 6 / plen 4" }
+  packet := mpls1, expected := .illTyped "no dispatch constant for arp under mpls",
+  note := "D-070: arp declares no MPLS edge, so the packet is never inspected" }
 vector arpExact := {
   id := "arp-exact-fit", ast := { layers := arpL }, packet := eth 0x0806 ++ arpHdr, expected := .accept [] }
 vector arpTrunc := {
@@ -923,8 +924,8 @@ vector rarpOperNotValidated := {
   note := "D-049: oper is not checked" }
 vector rarpUnderMpls := {
   id := "rarp-under-mpls-selfvalidating", ast := { layers := [P "eth", P "mpls", P "rarp"] },
-  packet := eth 0x8847 ++ mpls 5 1 ++ rarpHdr, expected := .accept [],
-  note := "D-049: self-validating like arp, so it may follow a parent without an edge" }
+  packet := eth 0x8847 ++ mpls 5 1 ++ rarpHdr, expected := .illTyped "no dispatch constant for rarp under mpls",
+  note := "D-070: rarp declares no MPLS edge, so the packet is never inspected" }
 vector rarpExact := {
   id := "rarp-exact-fit", ast := { layers := rarpL }, packet := eth 0x8035 ++ rarpHdr, expected := .accept [] }
 vector rarpTrunc := {
@@ -2218,11 +2219,11 @@ vector snapOptPresent := {
 vector snapOptAbsent := {
   id := "snap-opt-absent-selfval", ast := { layers := [P "eth", P "llc", Pq "snap" .opt, P "ipv4"] },
   packet := llcPkt 0x06 0x06 0x03 (body := ipv4 6 ++ tcp 12345 80 ++ payload 5), expected := .accept [],
-  note := "when snap? is absent, self-validating ipv4 matches directly after llc" }
+  note := "when snap? is absent, the LLC UI frame selects ipv4 by SAP 0x06" }
 vector typSnapAfterOptLlc := {
   id := "typ-snap-after-opt-llc", ast := { layers := [P "eth", Pq "llc" .opt, Pq "snap" .opt, P "ipv4", P "tcp"] },
   packet := ethIPv4TCP, expected := .illTyped "no dispatch constant for snap under eth",
-  note := "D-034: if llc? is absent, snap has no dispatch edge under eth and is not self-validating" }
+  note := "D-034: if llc? is absent, snap has no dispatch edge under eth" }
 vector llcOptIPv4Absent := {
   id := "llc-opt-ipv4-absent", ast := { layers := [P "eth", Pq "llc" .opt, P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
   packet := ethIPv4TCP, expected := .accept [],
@@ -2230,7 +2231,7 @@ vector llcOptIPv4Absent := {
 vector llcOptIPv4Present := {
   id := "llc-opt-ipv4-present", ast := { layers := [P "eth", Pq "llc" .opt, P "ipv4", P "tcp"], cond := some (cmp dport .eq (k 80)) },
   packet := llcPkt 0x06 0x06 0x03 (body := ipv4 6 ++ tcp 12345 80 ++ payload 5), expected := .accept [],
-  note := "D-034: present llc? hands off to self-validating ipv4" }
+  note := "D-034: present llc? selects ipv4 by its SAP and control fields" }
 vector snapTrunc := {
   id := "snap-truncated", ast := { layers := snapL }, packet := (snapPkt 0x000000 0x0800).take 21, expected := .reject }
 vector snapExact := {
@@ -2421,14 +2422,16 @@ vector isisPredLspReservedNonzero := {
   note := "pdu_type is the low 5 bits of octet 5, independent of the upper 3 reserved bits" }
 vector isisUnderMplsSelfVal := {
   id := "isis-under-mpls-selfvalidating", ast := { layers := [P "eth", P "mpls", P "isis"] },
-  packet := eth 0x8847 ++ mpls 5 1 ++ isisHdr 18, expected := .accept [] }
+  packet := eth 0x8847 ++ mpls 5 1 ++ isisHdr 18, expected := .illTyped "no dispatch constant for isis under mpls",
+  note := "D-070: isis declares no MPLS edge, so the packet is never inspected" }
 vector isisUnderMplsMiss := {
   id := "isis-under-mpls-selfvalidating-miss", ast := { layers := [P "eth", P "mpls", P "isis"] },
-  packet := eth 0x8847 ++ mpls 5 1 ++ isisHdr 18 (nlpid := 0x81), expected := .reject }
+  packet := eth 0x8847 ++ mpls 5 1 ++ isisHdr 18 (nlpid := 0x81), expected := .illTyped "no dispatch constant for isis under mpls",
+  note := "D-070: isis declares no MPLS edge, so the packet is never inspected" }
 vector isisUnderMplsOptSkip := {
   id := "isis-under-mpls-opt-skip", ast := { layers := [P "eth", P "mpls", Pq "isis" .opt] },
-  packet := eth 0x8847 ++ mpls 5 1 ++ isisHdr 18 (nlpid := 0x81), expected := .accept [],
-  note := "D-017: without a parent constant, a failed nlpid probe skips optional isis?" }
+  packet := eth 0x8847 ++ mpls 5 1 ++ isisHdr 18 (nlpid := 0x81), expected := .illTyped "no dispatch constant for isis under mpls",
+  note := "D-070: isis declares no MPLS edge, so the packet is never inspected" }
 vector isisTrunc := {
   id := "isis-truncated", ast := { layers := isisL }, packet := (isisPkt 18).take 24, expected := .reject }
 vector isisExact := {
@@ -2583,11 +2586,12 @@ vector lacpWhereExpiredMiss := {
   packet := lacpPkt, expected := .reject }
 vector lacpUnderMplsSelfVal := {
   id := "lacp-under-mpls-selfvalidating", ast := { layers := [P "eth", P "mpls", P "lacp"] },
-  packet := eth 0x8847 ++ mpls 5 1 ++ lacpHdr, expected := .accept [] }
+  packet := eth 0x8847 ++ mpls 5 1 ++ lacpHdr, expected := .illTyped "no dispatch constant for lacp under mpls",
+  note := "D-070: lacp declares no MPLS edge, so the packet is never inspected" }
 vector lacpUnderMplsOptSkip := {
   id := "lacp-under-mpls-opt-skip", ast := { layers := [P "eth", P "mpls", Pq "lacp" .opt] },
-  packet := eth 0x8847 ++ mpls 5 1 ++ lacpHdr (subtype := 2), expected := .accept [],
-  note := "D-017: without a parent constant, a failed subtype probe skips optional lacp?" }
+  packet := eth 0x8847 ++ mpls 5 1 ++ lacpHdr (subtype := 2), expected := .illTyped "no dispatch constant for lacp under mpls",
+  note := "D-070: lacp declares no MPLS edge, so the packet is never inspected" }
 vector lacpTrunc := {
   id := "lacp-truncated", ast := { layers := lacpL }, packet := lacpPkt.take 59, expected := .reject }
 vector lacpExact := {
@@ -2828,8 +2832,8 @@ vector wgTypeReject := {
 vector wgUnderMplsSelfVal := {
   id := "wireguard-under-mpls-selfvalidating",
   ast := { layers := [P "eth", P "mpls", P "wireguard"] },
-  packet := eth 0x8847 ++ mpls 5 1 ++ [1, 0, 0, 0] ++ be 4 0x01020304, expected := .accept [],
-  note := "D-065: self-validating wireguard works under a parent without a wireguard dispatch constant" }
+  packet := eth 0x8847 ++ mpls 5 1 ++ [1, 0, 0, 0] ++ be 4 0x01020304, expected := .illTyped "no dispatch constant for wireguard under mpls",
+  note := "D-070: wireguard declares no MPLS edge, so the packet is never inspected" }
 vector wgDataTrunc := {
   id := "wireguard-data-truncated", ast := { layers := wgL },
   packet := (wgPkt (typ := 4) (body := be 4 1 ++ be 8 42)).take 57, expected := .reject }
@@ -3073,6 +3077,169 @@ def quicVectors : List Vector := [
   quicDcidIdEq, quicDcidIdBracket, quicDcidIdOtherLen, quicDcidIdOtherLenNot, quicDcidIdShort,
   quicDcidLongTrunc, quicScidTrunc, typQuicNotSelfVal, typQuicTerminal]
 
+-- Declared parent edges (D-070) ---------------------------------------------
+
+def directUdp (port : Nat) : Packet := eth 0x0800 ++ ipv4 17 ++ udp 1234 port
+def directGeneve (proto : Nat) : Packet := directUdp 6081 ++ [0, 0] ++ be 2 proto ++ be 4 0
+
+vector edgeMpls4 := {
+  id := "edge-mpls4", ast := { layers := [P "eth", P "mpls", P "ipv4"] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ ipv4 6, expected := .accept [] }
+vector edgeMpls4Miss := {
+  id := "edge-mpls4-miss", ast := { layers := [P "eth", P "mpls", P "ipv4"] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ ipv6 6, expected := .reject }
+vector edgeGtp4 := {
+  id := "edge-gtp4", ast := { layers := [P "eth", P "ipv4", P "udp", P "gtp", P "ipv4"] },
+  packet := directUdp 2152 ++ gtpHdr 0 ++ ipv4 6, expected := .accept [] }
+vector edgeGtp4Miss := {
+  id := "edge-gtp4-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "gtp", P "ipv4"] },
+  packet := directUdp 2152 ++ gtpHdr 0 ++ ipv6 6, expected := .reject }
+vector edgeUdp4 := {
+  id := "edge-udp4", ast := { layers := [P "eth", P "ipv4", P "udp", P "ipv4"] },
+  packet := directUdp 9999 ++ ipv4 6, expected := .accept [] }
+vector edgeUdp4Miss := {
+  id := "edge-udp4-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "ipv4"] },
+  packet := directUdp 9999 ++ ipv6 6, expected := .reject }
+vector edgeGeneve4 := {
+  id := "edge-geneve4", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "ipv4"] },
+  packet := directGeneve 0x0800 ++ ipv4 6, expected := .accept [] }
+vector edgeGeneve4Miss := {
+  id := "edge-geneve4-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "ipv4"] },
+  packet := directGeneve 0x6558 ++ ipv4 6, expected := .reject }
+vector edgeMpls6 := {
+  id := "edge-mpls6", ast := { layers := [P "eth", P "mpls", P "ipv6"] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ ipv6 6, expected := .accept [] }
+vector edgeMpls6Miss := {
+  id := "edge-mpls6-miss", ast := { layers := [P "eth", P "mpls", P "ipv6"] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ ipv4 6, expected := .reject }
+vector edgeGtp6 := {
+  id := "edge-gtp6", ast := { layers := [P "eth", P "ipv4", P "udp", P "gtp", P "ipv6"] },
+  packet := directUdp 2152 ++ gtpHdr 0 ++ ipv6 6, expected := .accept [] }
+vector edgeGtp6Miss := {
+  id := "edge-gtp6-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "gtp", P "ipv6"] },
+  packet := directUdp 2152 ++ gtpHdr 0 ++ ipv4 6, expected := .reject }
+vector edgeUdp6 := {
+  id := "edge-udp6", ast := { layers := [P "eth", P "ipv4", P "udp", P "ipv6"] },
+  packet := directUdp 9999 ++ ipv6 6, expected := .accept [] }
+vector edgeUdp6Miss := {
+  id := "edge-udp6-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "ipv6"] },
+  packet := directUdp 9999 ++ ipv4 6, expected := .reject }
+vector edgeGeneve6 := {
+  id := "edge-geneve6", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "ipv6"] },
+  packet := directGeneve 0x86dd ++ ipv6 6, expected := .accept [] }
+vector edgeGeneve6Miss := {
+  id := "edge-geneve6-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "ipv6"] },
+  packet := directGeneve 0x6558 ++ ipv6 6, expected := .reject }
+vector edgeQuote4 := {
+  id := "edge-quote4", ast := { layers := [P "eth", P "ipv4", P "icmp", P "ipv4"] },
+  packet := icmpAuxPkt 3 ++ ipv4 6, expected := .accept [] }
+vector edgeQuote4Miss := {
+  id := "edge-quote4-miss", ast := { layers := [P "eth", P "ipv4", P "icmp", P "ipv4"] },
+  packet := icmpAuxPkt 8 ++ ipv4 6, expected := .reject }
+vector edgeRedirect4 := {
+  id := "edge-redirect4", ast := { layers := [P "eth", P "ipv4", P "icmp", P "ipv4"] },
+  packet := icmpAuxPkt 5 ++ ipv4 6, expected := .accept [] }
+vector edgeQuote6 := {
+  id := "edge-quote6", ast := { layers := [P "eth", P "ipv6", P "icmp6", P "ipv6"] },
+  packet := icmp6AuxPkt 2 0 (be 4 1280) ++ ipv6 6, expected := .accept [] }
+vector edgeQuote6Miss := {
+  id := "edge-quote6-miss", ast := { layers := [P "eth", P "ipv6", P "icmp6", P "ipv6"] },
+  packet := icmp6AuxPkt 128 0 (be 4 0) ++ ipv6 6, expected := .reject }
+vector edgeIp4In6 := {
+  id := "edge-ip4-in6", ast := { layers := [P "eth", P "ipv6", P "ipv4"] },
+  packet := eth 0x86dd ++ ipv6 4 ++ ipv4 6, expected := .accept [] }
+vector edgeIp4In6Miss := {
+  id := "edge-ip4-in6-miss", ast := { layers := [P "eth", P "ipv6", P "ipv4"] },
+  packet := eth 0x86dd ++ ipv6 6 ++ ipv4 6, expected := .reject }
+vector edgeIp6In4 := {
+  id := "edge-ip6-in4", ast := { layers := [P "eth", P "ipv4", P "ipv6"] },
+  packet := eth 0x0800 ++ ipv4 41 ++ ipv6 6, expected := .accept [] }
+vector edgeIp6In4Miss := {
+  id := "edge-ip6-in4-miss", ast := { layers := [P "eth", P "ipv4", P "ipv6"] },
+  packet := eth 0x0800 ++ ipv4 6 ++ ipv6 6, expected := .reject }
+vector edgeSrh6 := {
+  id := "edge-srh6", ast := { layers := [P "eth", P "ipv6", P "srv6", P "ipv6"] },
+  packet := eth 0x86dd ++ ipv6 43 ++ srv6Hdr1 41 ++ ipv6 6, expected := .accept [] }
+vector edgeSrh6Miss := {
+  id := "edge-srh6-miss", ast := { layers := [P "eth", P "ipv6", P "srv6", P "ipv6"] },
+  packet := eth 0x86dd ++ ipv6 43 ++ srv6Hdr1 6 ++ ipv6 6, expected := .reject }
+vector edgeLlc4 := {
+  id := "edge-llc4", ast := { layers := [P "eth", P "llc", P "ipv4"] },
+  packet := llcPkt 6 6 3 (body := ipv4 6), expected := .accept [] }
+vector edgeLlc4Miss := {
+  id := "edge-llc4-miss", ast := { layers := [P "eth", P "llc", P "ipv4"] },
+  packet := llcPkt 6 7 3 (body := ipv4 6), expected := .reject }
+vector edgeUdpOptPresent := {
+  id := "edge-udp-opt-present", ast := { layers := [P "eth", P "ipv4", P "udp", Pq "ipv4" .opt] },
+  packet := directUdp 9999 ++ ipv4 6, expected := .accept [] }
+vector edgeMplsOptPresent := {
+  id := "edge-mpls-opt-present", ast := { layers := [P "eth", P "mpls", Pq "ipv4" .opt] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ ipv4 6, expected := .accept [] }
+vector edgeUdpOptAbsent := {
+  id := "edge-udp-opt-absent", ast := { layers := [P "eth", P "ipv4", P "udp", Pq "ipv4" .opt] },
+  packet := directUdp 9999 ++ ipv6 6, expected := .accept [] }
+vector edgeMplsOptAbsent := {
+  id := "edge-mpls-opt-absent", ast := { layers := [P "eth", P "mpls", Pq "ipv4" .opt] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ ipv6 6, expected := .accept [] }
+vector edgeGtpOptPresent := {
+  id := "edge-gtp-opt-present", ast := { layers := [P "eth", P "ipv4", P "udp", Pq "gtp" .opt, P "ipv4"] },
+  packet := directUdp 2152 ++ gtpHdr 0 ++ ipv4 6, expected := .accept [] }
+vector edgeGtpOptAbsent := {
+  id := "edge-gtp-opt-absent", ast := { layers := [P "eth", P "ipv4", P "udp", Pq "gtp" .opt, P "ipv4"] },
+  packet := directUdp 9999 ++ ipv4 6, expected := .accept [] }
+vector edgeAltIp := {
+  id := "edge-alt-ip", ast := { layers := [P "eth", .alt [{ name := "ipv4" }, { name := "ipv6" }], P "ipv4"] },
+  packet := eth 0x86dd ++ ipv6 4 ++ ipv4 6, expected := .accept [] }
+vector edgeAltIpMiss := {
+  id := "edge-alt-ip-miss", ast := { layers := [P "eth", .alt [{ name := "ipv4" }, { name := "ipv6" }], P "ipv4"] },
+  packet := eth 0x0800 ++ ipv4 6 ++ ipv4 6, expected := .reject }
+vector edgeAltProbe := {
+  id := "edge-alt-probe", ast := { layers := [P "eth", .alt [{ name := "mpls" }, { name := "ipv4" }], Pq "ipv4" .opt] },
+  packet := eth 0x8847 ++ mpls 5 1 ++ ipv6 6, expected := .accept [] }
+vector edgeAltField := {
+  id := "edge-alt-field", ast := { layers := [P "eth", .alt [{ name := "mpls" }, { name := "ipv4" }], Pq "ipv4" .opt] },
+  packet := eth 0x0800 ++ ipv4 4 ++ ipv6 6, expected := .reject }
+vector edgeTcpGeneve := {
+  id := "edge-tcp-geneve", ast := { layers := [P "eth", P "ipv4", P "tcp", P "geneve"] },
+  packet := ethIPv4TCP, expected := .illTyped "no dispatch constant for geneve under tcp" }
+vector edgeArpIp := {
+  id := "edge-arp-ip", ast := { layers := [P "eth", P "arp", P "ipv4"] },
+  packet := ethIPv4TCP, expected := .illTyped "no dispatch constant for ipv4 under arp" }
+vector edgeDnsIp := {
+  id := "edge-dns-ip", ast := { layers := [P "eth", P "ipv4", P "udp", P "dns", P "ipv4"] },
+  packet := ethIPv4TCP, expected := .illTyped "no dispatch constant for ipv4 under dns" }
+vector edgeVxlanIp := {
+  id := "edge-vxlan-ip", ast := { layers := [P "eth", P "ipv4", P "udp", P "vxlan", P "ipv4"] },
+  packet := ethIPv4TCP, expected := .illTyped "no dispatch constant for ipv4 under vxlan" }
+vector edgeAltMissing := {
+  id := "edge-alt-missing", ast := { layers := [P "eth", .alt [{ name := "ipv4" }, { name := "arp" }], P "ipv4"] },
+  packet := ethIPv4TCP, expected := .illTyped "no dispatch constant for ipv4 under arp" }
+vector edgeOptMissing := {
+  id := "edge-opt-missing", ast := { layers := [P "eth", P "ipv4", P "udp", Pq "geneve" .opt, P "eth"] },
+  packet := ethIPv4TCP, expected := .illTyped "no dispatch constant for eth under udp" }
+
+vector edgeAltNeedsField := {
+  id := "edge-alt-needs-field",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .alt [{ name := "geneve" }, { name := "gtp" }],
+                      .alt [{ name := "ipv4" }, { name := "ipv6" }]] },
+  packet := directUdp 2152 ++ gtpHdr 0 ++ ipv4 6,
+  expected := .illTyped "alternative ipv4 needs a field dispatch under gtp" }
+
+def parentEdgeVectors : List Vector := [
+  edgeAltNeedsField,
+  edgeMpls4, edgeMpls4Miss, edgeGtp4, edgeGtp4Miss,
+  edgeUdp4, edgeUdp4Miss, edgeGeneve4, edgeGeneve4Miss,
+  edgeMpls6, edgeMpls6Miss, edgeGtp6, edgeGtp6Miss,
+  edgeUdp6, edgeUdp6Miss, edgeGeneve6, edgeGeneve6Miss,
+  edgeQuote4, edgeQuote4Miss, edgeRedirect4, edgeQuote6,
+  edgeQuote6Miss, edgeIp4In6, edgeIp4In6Miss, edgeIp6In4,
+  edgeIp6In4Miss, edgeSrh6, edgeSrh6Miss, edgeLlc4,
+  edgeLlc4Miss, edgeUdpOptPresent, edgeMplsOptPresent, edgeUdpOptAbsent,
+  edgeMplsOptAbsent, edgeGtpOptPresent, edgeGtpOptAbsent, edgeAltIp,
+  edgeAltIpMiss, edgeAltProbe, edgeAltField, edgeTcpGeneve,
+  edgeArpIp, edgeDnsIp, edgeVxlanIp, edgeAltMissing,
+  edgeOptMissing]
+
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
     ++ ahVectors ++ pimVectors ++ vrrpVectors ++ rarpVectors ++ pppoeVectors ++ qinqStackVectors
@@ -3081,6 +3248,6 @@ def protocolVectors : List Vector :=
     ++ edgeExtVectors ++ lldpVectors ++ lacpVectors ++ bfdVectors
     ++ icmpAuxAndNatTVectors
     ++ dnsVectors ++ wireguardVectors ++ ospfVectors ++ dhcpVectors ++ bgpVectors
-    ++ quicVectors
+    ++ quicVectors ++ parentEdgeVectors
 
 end Kunai
