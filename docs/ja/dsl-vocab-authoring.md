@@ -280,6 +280,8 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 - `pkt.lookahead<bit<N>>()` です。未消費の先頭 N bit を覗きます。N は 8、16、24 のいずれかです。
 - `<counter>.is_zero()` です。ParserCounter の残量を判定します。case 値は `true` または `false` です。
 
+複数の case に当てはまるときは、先に書いた case に進みます。`default` は何にでも一致するので、その後ろに書いた case は効果がありません。
+
 `<counter>.is_zero()` は単独で使います。例外は TLV の loop の entry state (§7.7) で、lookahead の鍵を 1 つだけ続けて書けます。counter とフィールドの両方を調べるときは、state を 2 つに分けます。
 
 case 値は整数 literal、同一ファイルで宣言した named const、`<enum>.<MEMBER>` の形の enum の member、wildcard の `_`、bool のいずれかです。鍵の field の型が enum なら、`gtp.p4` の `gtp_ext_type_t.NONE: accept;` のように member で書けます。範囲 match は書けません。named const を使うと識別値に名前が付くので、srv6.p4 の `SRV6_ROUTING_TYPE: walk;` のように value-only const (§5) を立てて、コメントで RFC を引きながら書けます。整数 literal を inline で書く場合は、その値の出典をコメントで残します。
@@ -769,27 +771,28 @@ make docs-update
 ## 11. 実例として WireGuard を追加する
 
 UDP 上のプロトコルで、msg_type が 1..4 のいずれかであるという自己検証も働かせる例です。
+同梱の `wireguard.p4` がポート 51820 の WireGuard を扱っているので、この短い版には別の名前とポートを付けます。
 
 ```p4
-// pkg/kunai/protocols/wg.p4
+// pkg/kunai/protocols/mywg.p4
 //
 // WireGuard transport (https://www.wireguard.com/protocol/).
 // 全 message type 共通の先頭 4 byte: type (1 byte) + reserved (3 byte)。
-header wg_h {
+header mywg_h {
     bit<8>  msg_type;
     bit<24> reserved;
 }
 
-// 慣習的な listen port で識別する Field dispatch。この検査は
-// eth/ipv4/udp/wg と書いたとき必ず emit される点に注意。WireGuard の
+// listen port で識別する Field dispatch。この検査は
+// eth/ipv4/udp/mywg と書いたとき必ず emit される点に注意。WireGuard の
 // ように port が運用で変わるプロトコルでは、Field dispatch を宣言せず
 // 自己検証 (下記 parser block) だけに頼る選択もある。
-const bit<16> KUNAI_WG_UDP_DPORT = 51820;
+const bit<16> KUNAI_MYWG_UDP_DPORT = 51821;
 
 // 自己検証: msg_type 1..4 (handshake init / response / cookie / data)
 // 以外は reject。これにより資格のある親の下なら dispatch const 無し
 // でも chain を許可される (DispatchSelfValidating)。
-parser WgParser(packet_in pkt, out wg_h hdr) {
+parser MyWgParser(packet_in pkt, out mywg_h hdr) {
     state start {
         pkt.extract(hdr);
         transition select(hdr.msg_type) {
@@ -813,14 +816,14 @@ make p4c-check                                          # P4-16 互換
 `internal/program/load_dsl_test.go` の `dslEntryExprs` に次を追加します。
 
 ```go
-"eth/ipv4/udp/wg",
-"eth/ipv4/udp/wg where wg.msg_type == 4",
+"eth/ipv4/udp/mywg",
+"eth/ipv4/udp/mywg where mywg.msg_type == 4",
 ```
 
 `make test-bpf` で verifier を通過させ、`pkg/kunai/dsltest/` に gopacket でフレームを組み立てる accept / reject テストを追加します。既存の `runner_test.go` のパターンを踏襲してください。これで次のように WireGuard パケットを絞り込めます。
 
 ```sh
-sudo bpf-ninja -i eth0 'eth/ipv4/udp/wg where wg.msg_type == 1'
+sudo bpf-ninja -i eth0 'eth/ipv4/udp/mywg where mywg.msg_type == 1'
 ```
 
 ## 関連ドキュメント

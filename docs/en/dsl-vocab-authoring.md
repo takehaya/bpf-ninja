@@ -280,6 +280,8 @@ The keys form a tuple of at most 3. A key is one of three kinds:
 - `pkt.lookahead<bit<N>>()`, which peeks at the first N unconsumed bits. N is 8, 16 or 24.
 - `<counter>.is_zero()`, which tests whether a ParserCounter is exhausted. Its case values are `true` or `false`.
 
+The first case that matches is taken. `default` matches everything, so a case behind it has no effect.
+
 A `<counter>.is_zero()` key must be the only key of its select. The one exception is the entry state of a TLV loop (§7.7), where one lookahead key can follow it. To test a counter and a field, use two states.
 
 A case value is an integer literal, a named const declared in the same file, an enum member of the form `<enum>.<MEMBER>`, the wildcard `_`, or a bool. When the key field has an enum type, write the member, as `gtp.p4` does with `gtp_ext_type_t.NONE: accept;`. You cannot write range matches. A named const gives the identifying value a name: define a value-only const (§5) and write `SRV6_ROUTING_TYPE: walk;`, as srv6.p4 does, with a comment that cites the RFC. When you write an integer literal inline, leave a comment that gives the source of the value.
@@ -769,27 +771,28 @@ Use this checklist before release:
 ## 11. Example: adding WireGuard
 
 This example adds a protocol over UDP that also self-validates msg_type as one of 1..4.
+The bundled `wireguard.p4` already covers WireGuard on port 51820, so this shorter version has a name and a port of its own.
 
 ```p4
-// pkg/kunai/protocols/wg.p4
+// pkg/kunai/protocols/mywg.p4
 //
 // WireGuard transport (https://www.wireguard.com/protocol/).
 // The first 4 bytes of every message type: type (1 byte) + reserved (3 bytes).
-header wg_h {
+header mywg_h {
     bit<8>  msg_type;
     bit<24> reserved;
 }
 
-// Field dispatch by the customary listen port. Note that this check is
-// always emitted when you write eth/ipv4/udp/wg. For a protocol such as
+// Field dispatch by the listen port. Note that this check is
+// always emitted when you write eth/ipv4/udp/mywg. For a protocol such as
 // WireGuard, whose port changes with the deployment, you can also declare
 // no Field dispatch and rely only on self-validation (parser block below).
-const bit<16> KUNAI_WG_UDP_DPORT = 51820;
+const bit<16> KUNAI_MYWG_UDP_DPORT = 51821;
 
 // Self-validation: reject anything but msg_type 1..4 (handshake init /
 // response / cookie / data). Under an eligible parent, this allows the
 // chain even without a dispatch const (DispatchSelfValidating).
-parser WgParser(packet_in pkt, out wg_h hdr) {
+parser MyWgParser(packet_in pkt, out mywg_h hdr) {
     state start {
         pkt.extract(hdr);
         transition select(hdr.msg_type) {
@@ -813,14 +816,14 @@ make p4c-check                                          # P4-16 compatibility
 Add the following to `dslEntryExprs` in `internal/program/load_dsl_test.go`.
 
 ```go
-"eth/ipv4/udp/wg",
-"eth/ipv4/udp/wg where wg.msg_type == 4",
+"eth/ipv4/udp/mywg",
+"eth/ipv4/udp/mywg where mywg.msg_type == 4",
 ```
 
 Pass the verifier with `make test-bpf`, and add accept/reject tests that build frames with gopacket to `pkg/kunai/dsltest/`. Follow the pattern in the existing `runner_test.go`. You can then filter WireGuard packets as follows:
 
 ```sh
-sudo bpf-ninja -i eth0 'eth/ipv4/udp/wg where wg.msg_type == 1'
+sudo bpf-ninja -i eth0 'eth/ipv4/udp/mywg where mywg.msg_type == 1'
 ```
 
 ## Related documents
