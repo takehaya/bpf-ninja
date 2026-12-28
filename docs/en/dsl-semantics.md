@@ -405,18 +405,16 @@ Even if that branch fails, evaluation stops (D-004, D-010).
 
 </div>
 
-`parent_dispatch(p, σ, P)` first returns miss when the previous header is p itself and carries p's end mark (`<SELF>_CHAIN_END_<FIELD>`, such as the MPLS s-bit = 1).
+The chain root needs no dispatch.
+For every other layer, the child's vocabulary must declare an edge from each possible parent, including each alternative and any parent exposed by skipping layers (D-070).
+A missing edge is a type error, even if the child validates its own header.
+
+`parent_dispatch(p, σ, P)` returns `miss` when the previous header is p itself and carries p's end mark (`<SELF>_CHAIN_END_<FIELD>`, such as the MPLS s-bit = 1).
 This check runs before the dispatch constant kind is inspected.
-Otherwise, it decides as follows (D-017):
 
-- If the parent layer's dispatch const is a Field, that parent field's value decides.
-- `NO_CHECK` returns `ok` unless the end mark has already caused a `miss`.
-- If there is no const and p is self-validating (its parser block has `default: reject`), p's own header check (such as `version == 4` for ipv4) decides.
-
-If a parent const exists and p's own header check fails, the result is [E-Layer-Proto-1-Fail-Pred], not miss.
-A `NO_CHECK` edge usually cannot detect absence, so `?`, `*` and `{0,m}` are type errors.
-An edge back to the same protocol is an exception when its header carries an end mark.
-For example, `s = 1` on the first MPLS label causes the next `mpls?` to be skipped.
+- A Field edge tests the parent's fields. A mismatch is a `miss`. Once the field selects the child, failure of its own check rejects the packet.
+- A `NO_CHECK` edge from a different protocol uses the child's required primary fields, if any. A readable value outside the allowed set gives a `miss`, so `mpls/ipv4?` skips a different version. An unreadable field falls through to the header bounds check.
+- Other `NO_CHECK` edges return `ok` after the end-mark check. They cannot detect absence, so a zero lower bound is a type error unless the edge is a self edge with an end mark. In `mpls/mpls?`, the first label's `s = 1` skips the second label.
 
 ### 13.5 Quantifiers
 

@@ -303,7 +303,7 @@ The loader classifies dispatch constants by name, using the regexes in `vocab/lo
 |---|---|---|
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | Dispatch to this protocol when the parent's `field` has this value |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | Another accepted value for the same edge. The loader merges it into the `AltValues` of the base constant, and the dispatch fires on any of the values. `<NAME>` records where the value comes from, such as `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472`. The numbered form `_ALT<n>` is an error, and `_alt` is reserved at the end of a field name |
-| `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | Blind cast without a check |
+| `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | Declares the pair without testing a parent field. A different child protocol can supply its own check. |
 | `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | The number of instances an open quantifier (`+`, `*`, `{n,}`) stands for, and the iteration bound of the protocol's parser loops. The default is 8. The loader accepts at most 64, and the code generator sets lower limits for each use, listed in [Read the Kunai compiler pipeline (§6.6)](./dsl-walk.md#66-iteration-limits) |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | Condition that ends the chain (for example the MPLS s-bit) |
 

@@ -168,7 +168,10 @@ sudo bpf-ninja --cbpf --mode xdp -i eth0 "tcp port 443"
 
 `--mode xdp` can load both DSL and `--cbpf` filters.
 The filter runs directly on the packet, so reads at variable offsets are bounds-checked against the end of the packet.
-You can use IPv4 and IPv6 chains, dispatch with IPv6 as the parent (`eth/ipv6/ipv6/tcp`, `eth/ipv4/ipv6/tcp`), and repeats such as `ipv4{1,2}` and `ipv6{1,2}`.
+
+IPv4 and IPv6 can each carry either IP version, as in `eth/ipv4/ipv6/tcp` and `eth/ipv6/ipv4/tcp`.
+The outer protocol or next-header field selects the inner version (4 for IPv4, 41 for IPv6).
+Repeats such as `ipv4{1,2}` and `ipv6{1,2}` use the same checks.
 You can also use the optional words of gre, alternation, quantifiers, the capture clause, and the where clause.
 IPv6 extension header values are kept on the stack, so `--mode xdp` passes the received frame through unchanged.
 

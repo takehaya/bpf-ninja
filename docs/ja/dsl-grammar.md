@@ -303,7 +303,7 @@ Dispatch の命名規約は次のとおりです。loader が `vocab/loader.go` 
 |---|---|---|
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `reField` | 親の `field` がこの値のとき、自分にディスパッチします。 |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `reField` + `reAltDispatch` | 同じ edge の追加の受理値です。base const の `AltValues` にマージされ、いずれかの値に一致すればディスパッチします。`<NAME>` は値の出自を示す説明で、たとえば `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` のように付けます。番号形式の `_ALT<n>` はエラーになり、`_alt` はフィールド名の末尾として予約されています。 |
-| `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | 検査せずに blind cast します。 |
+| `KUNAI_<SELF>_<PARENT>_NO_CHECK = true` | `reNoCheck` | 親のフィールドを検査せずに組み合わせを許可します。親と異なる子の自己検証を使えます。 |
 | `<SELF>_MAX_DEPTH = N` | `reMaxDepth` | open な quantifier (`+`、`*`、`{n,}`) が表す instance の数と、その protocol の parser loop の反復の上限です。既定は 8 です。loader が受け付ける最大は 64 で、codegen は用途ごとにそれより低い上限を設けます。上限の一覧は [Kunai コンパイラのパイプラインを読む (§6.6)](./dsl-walk.md#66-反復の上限を一覧する) にあります。 |
 | `<SELF>_CHAIN_END_<FIELD> = V` | `reChainEnd` | MPLS の s-bit のような chain の終了条件です。 |
 

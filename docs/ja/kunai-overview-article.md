@@ -43,10 +43,12 @@ header ipv4_h {
 const bit<16> KUNAI_IPV4_ETH_ETHERTYPE  = 0x0800;
 const bit<16> KUNAI_IPV4_VLAN_ETHERTYPE = 0x0800;
 const bit<16> KUNAI_IPV4_QINQ_ETHERTYPE = 0x0800;
+const bool KUNAI_IPV4_MPLS_NO_CHECK = true;
+const bool KUNAI_IPV4_GTP_NO_CHECK  = true;
+const bool KUNAI_IPV4_UDP_NO_CHECK  = true;
 
 // IHL が示す option 領域は ParserCounter で残りを数えながら歩く
-//   - 自己検証 (version == 4) — 親に Field dispatch がない場合 (MPLS / GTP-U
-//     の下) でも、 version=4 を確認することで chain を許可
+//   - NO_CHECK を宣言した組み合わせでは version == 4 で判定する
 //   - walk state が option を 1 つずつ読み、counter が 0 になるか EOL に達したら終える
 parser IPv4Parser(packet_in pkt,
                   out ipv4_h                  hdr,
@@ -80,5 +82,7 @@ vocabulary をデータとして持つため、Kunai のコードを編集しな
 
 同梱されているプロトコルは 42 個です。eth、ipv4、ipv6、tcp、udp、icmp、icmp6、vlan、qinq、cw、mpls、gre を含みます。さらに vxlan、geneve、gtp、srv6、esp、pfcp、sctp、arp、nsh、erspan、igmp も同梱しています。ah、pim、vrrp、rarp、pppoed、pppoes、llc、snap、stp、isis、lldp、lacp、bfd も使えます。さらに dns、wireguard、ospf、dhcp、bgp、quic も同梱しています。
 
-親のフィールドを持たない箇所で子プロトコルをどう識別するかは、子の parser ブロックの `transition select` が自ら検証します。
+子のプロトコルが、親として許可するプロトコルごとに定数を宣言します。
+たとえば `KUNAI_IPV4_MPLS_NO_CHECK` が `mpls/ipv4` を許可し、IPv4 の parser が version を検査します。
+VXLAN が運ぶのは Ethernet フレームなので、`vxlan/eth/ipv4` と書きます。
 この仕組みは [層を vocab に束ねて dispatch を選ぶ](dsl-resolver.md#33-層を-vocab-に束ねて-dispatch-を選ぶ) と [自己検証](dsl-vocab-authoring.md#62-自己検証) で説明しています。

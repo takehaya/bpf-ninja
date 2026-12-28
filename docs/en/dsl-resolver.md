@@ -41,21 +41,21 @@ Warnings go into `Program.Warnings`, and codegen copies them to `Output.Warnings
 It then resolves the bracket predicates with `resolveBracketPredicate` and selects the dispatch when there is a parent.
 
 A dispatch is the check made when moving from a parent layer to a child layer.
-`selectDispatch` calls the child's `SelectDispatchConst(parentName)` to find a const that names the parent.
-`SelectDispatchConst` prefers a Field dispatch over a NoCheck dispatch.
-If there is no const and the child's `IsSelfValidating` is true, it synthesizes `DispatchSelfValidating`.
-If none applies, the error is `no dispatch constant for`.
+The child's `SelectDispatch(parentName)` calls `SelectDispatchConst`, which prefers Field over NoCheck.
+The resolver reports an error if any possible parent lacks a declaration.
+On a NoCheck edge from a different protocol, the resolver selects `DispatchSelfValidating` if the child's `IsSelfValidating()` returns true.
 
 | `vocab.DispatchType` | Meaning | Instructions at the boundary |
 |---|---|---|
-| `DispatchField` | Checks that a field of the parent equals the const value. | A load of the parent field and a comparison. |
+| `DispatchField` | Tests the condition declared on the parent's fields. | Loads and comparisons for the fields in the condition. |
 | `DispatchNoCheck` | Takes the next layer as given, with no check. | None. |
 | `DispatchSelfValidating` | The select of the child's parser block validates it. | None for a required layer. For an optional layer, `emitSelfValidationProbe` checks the validating field first. |
 
 When the parent is an alternation, `selectAltParentDispatch` collects each alternative's const.
 If the kind, DNF dispatch clauses, and parent-tail field positions and widths all agree, one check is enough and `IsAltDiverged` is false.
 If they do not agree, it sets `IsAltDiverged`, and codegen chooses the check by the number of the alternative that matched.
-In that case, if any alternative has a dispatch other than a Field dispatch, the error is `alternation alts disagree on dispatch`.
+A branch can check a parent field while another probes the child, as in `eth/(mpls|ipv4)/ipv4?`.
+A plain NoCheck branch cannot participate in a diverged dispatch.
 
 `flattenAltMembers` flattens nested alternations.
 An inner alternation with a quantifier is not flattened, and `checkChainShape` refuses it.
@@ -148,7 +148,7 @@ Program
 └─ LabelTable  outer, inner, eth#0, ipv4#0, ipv4#1, udp#0, gtp#0, tcp#0
 ```
 
-gtp has no const that names ipv4, so the inner ipv4 gets `DispatchSelfValidating` through `transition select(hdr.version)` in its parser block.
+The inner ipv4 declares `KUNAI_IPV4_GTP_NO_CHECK`, so its parser's version check supplies the dispatch.
 The outer ipv4 and gtp have parser machines, so their lengths are known only at run time.
 The inner ipv4, which the where clause reads, therefore has `NeedsRuntimeOffset` set, and codegen saves the start of this layer in a stack slot.
 The position of the outer ipv4 is known statically, so it is not marked.
@@ -180,10 +180,10 @@ Typical messages from the resolver:
 | Gist of the message | Meaning |
 |---|---|
 | `unknown protocol "foo"` | The protocol name is not in the vocabulary. |
-| `no dispatch constant for "foo" under "udp"` | There is no Field or NoCheck const from the parent to the child, and the child does not validate itself. If the parent is an alternation, the message says `under alternative "..."`. |
+| `no dispatch constant for "foo" under "udp"` | The message lists the parents declared in `foo.p4` and explains which optional layers expose this pair. The same rule applies to every alternative. |
 | `repeated foo needs a dispatch constant under itself` | A quantifier that can repeat two or more times has no dispatch to itself. |
 | `chain depth N on vlan exceeds 32` | The repetition of a layer exceeds `ChainCap`, 32. |
-| `alternation alts disagree on dispatch for "tcp" and at least one alt uses ... dispatch` | The dispatches of the alternatives do not agree, and one of them is not a Field dispatch. |
+| `alternation alts disagree on dispatch for "tcp" and at least one alt uses ... dispatch` | The alternatives need different checks and one uses plain NoCheck. |
 | `label "x" collides with protocol name`, `duplicate label "x"` | The label equals a protocol name, or is used twice. |
 | `protocol "ipv4" has 3 labeled instances; MVP supports up to 2` | One protocol has too many labels. |
 | `unknown label or protocol "x"`, `protocol "x" is ambiguous` | The head of a field path in the where clause does not identify one layer. |

@@ -70,7 +70,10 @@ After reading all files, `Load` runs the steps that need more than one file:
 
 - It refuses two files with the same protocol name.
 - `resolveHeaderWritebackTargets` checks the fields that `@kunai_writeback` writes back to.
-- `computeRequires` stores the primary fields that the parser requires a value of. A protocol with such a field validates itself: the resolver may choose `DispatchSelfValidating`, and codegen checks these fields to tell whether an optional layer is present.
+- `computeRequires` records the primary fields whose values the parser constrains.
+  `ProtocolSpec.SelectDispatch` first looks for a constant naming the parent.
+  Only a declared `NO_CHECK` from a different protocol can use these fields for `DispatchSelfValidating`.
+  Codegen probes them before consuming an optional layer.
 - `resolveDispatchExprs` validates `const bool KUNAI_<SELF>_<PARENT> = <expr>;` expressions against the parent header and lowers them to DNF clauses.
 - `checkDispatchCollisions` checks that no two children can match the same packet on shared constrained parent fields.
 
