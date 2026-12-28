@@ -107,6 +107,15 @@ parser F(packet_in pkt, out foo_h h, out a_h a, out o_h[4] blocks) {
     state parse_a { pkt.extract(a); pkt.advance(((bit<32>)(a.length - 3)) << 3); transition walk; }
 }
 `
+	const regionToReject = counterExtern + `
+header foo_h { bit<8> n; }
+parser F(packet_in pkt, out foo_h h) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: reject; false: step; } }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`
 	for _, tc := range []struct {
 		name, expr, foo string
 		frames          []selectKeyFrame
@@ -1088,6 +1097,109 @@ parser F(packet_in pkt, out foo_h h, out a_h a, out o_h[1] s) {
 			{"option", ethFoo(0, 3, 1, 3, 7), true},
 			{"no option", ethFoo(1, 3, 1, 3, 7), false},
 		}},
+		{"counter set from a header of the primary's type behind an advance", "eth/foo", counterExtern + `
+header foo_h { bit<8> n; }
+parser F(packet_in pkt, out foo_h h, out foo_h a) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); transition skip; }
+    state skip { pkt.advance(((bit<32>)(h.n - 0)) << 3); transition after; }
+    state after { pkt.extract(a); pc.set((bit<8>)(a.n + 0)); transition select(pc.is_zero()) { true: accept; default: reject; } }
+}
+`, []selectKeyFrame{
+			{"0 behind one byte", ethFoo(1, 9, 0), true},
+			{"1 behind one byte", ethFoo(1, 9, 1), false},
+			{"1 behind nothing", ethFoo(0, 1), false},
+		}},
+		{"counter set from the primary extracted again", "eth/foo", counterExtern + `
+header foo_h { bit<8> n; }
+parser F(packet_in pkt, out foo_h h) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition select(pc.is_zero()) { true: accept; default: reject; } }
+}
+`, []selectKeyFrame{
+			{"the second is 0", ethFoo(1, 0), true},
+			{"the first is 0", ethFoo(0, 1), false},
+		}},
+		{"counter set from a header at a recorded position", "eth/foo", counterExtern + `
+header foo_h { bit<8> n; }
+header x_h { bit<8> len; bit<8> n; }
+parser F(packet_in pkt, out foo_h h, out x_h x) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); transition select(h.n) { 0: near; default: far; } }
+    state near { pkt.extract(x); transition skip; }
+    state far { pkt.advance(8); transition more; }
+    state more { pkt.extract(x); transition skip; }
+    state skip { pkt.advance(((bit<32>)(x.len - 0)) << 3); transition last; }
+    state last { pc.set((bit<8>)(x.n + 0)); transition select(pc.is_zero()) { true: accept; default: reject; } }
+}
+`, []selectKeyFrame{
+			{"near, 0", ethFoo(0, 1, 0, 7), true},
+			{"near, 1", ethFoo(0, 0, 1), false},
+			{"far, 0", ethFoo(1, 9, 1, 0, 7), true},
+			{"far, 1", ethFoo(1, 9, 0, 1), false},
+		}},
+		{"region counted by the second header of the entry state", "eth/foo/bar", counterExtern + `
+header foo_h { bit<8> n; }
+header x_h { bit<8> v; bit<8> n; }
+parser F(packet_in pkt, out foo_h h, out x_h x) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pkt.extract(x); pc.set((bit<8>)(x.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: step; } }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`, []selectKeyFrame{
+			{"region of 1", ethFoo(0, 0, 1, 9, 0x77), true},
+			{"region of 0", ethFoo(1, 1, 0, 9, 0x77), false},
+		}},
+		{"region walk that ends in reject", "eth/foo", regionToReject, []selectKeyFrame{
+			{"region of 1", ethFoo(1, 3), true},
+			{"region past the packet", ethFoo(2, 1), false},
+		}},
+		{"region walk that ends in reject, options not valid", "eth/foo where not foo.options.valid", regionToReject, []selectKeyFrame{
+			{"region of 1", ethFoo(1, 3), true},
+			{"region past the packet", ethFoo(2, 1), false},
+		}},
+		{"region walk that ends in reject, options valid", "eth/foo where foo.options.valid", regionToReject, []selectKeyFrame{
+			{"region of 1", ethFoo(1, 3), false},
+		}},
+		{"region walk that ends in reject or at the depth limit", "eth/foo", "const bit<8> FOO_MAX_DEPTH = 1;" + strings.Replace(regionToReject, "parser F", "@kunai_option_region[on_fault=fail]\nparser F", 1), []selectKeyFrame{
+			{"region of 1", ethFoo(1, 3), false},
+			{"region of 2", ethFoo(2, 3, 3), true},
+		}},
+		{"loop of one state without an accept", "eth/foo", `
+const bit<8> FOO_MAX_DEPTH = 1;
+header foo_h { bit<8> n; }
+parser F(packet_in pkt, out foo_h h) {
+    state start { pkt.extract(h); transition select(h.n) { 1: start; default: reject; } }
+}
+`, []selectKeyFrame{
+			{"past the depth limit", ethFoo(1, 1), true},
+			{"one iteration", ethFoo(1, 0), false},
+			{"none", ethFoo(0, 1), false},
+		}},
+		{"loop on a kind without an accept", "eth/foo", `
+const bit<8> FOO_MAX_DEPTH = 1;
+header foo_h { bit<8> n; }
+parser F(packet_in pkt, out foo_h h) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: step; default: reject; } }
+    state step { pkt.advance(8); transition walk; }
+}
+`, []selectKeyFrame{
+			{"past the depth limit", ethFoo(0, 1, 1), true},
+			{"one iteration", ethFoo(0, 1, 0), false},
+			{"none", ethFoo(0, 0), false},
+		}},
+		{"loop that only the depth limit ends", "eth/foo", `
+const bit<8> FOO_MAX_DEPTH = 1;
+header foo_h { bit<8> n; }
+parser F(packet_in pkt, out foo_h h) {
+    state start { pkt.extract(h); transition start; }
+}
+`, []selectKeyFrame{
+			{"two headers", ethFoo(0, 0), true},
+			{"one header", ethFoo(0), false},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runSelectKeyFrames(t, tc.expr, tc.foo, tc.frames)
@@ -1193,6 +1305,31 @@ parser F(packet_in pkt, out foo_h h, out a_h a, out r_h r) {
 			{"the length byte is part of the field", ethFoo(0, 4, 1, 7, 2, 2, 5), true},
 			{"another value", ethFoo(0, 4, 1, 7, 2, 2, 6), false},
 			{"behind the packet", ethFoo(0, 4, 1, 7, 2, 2), false},
+		})
+	}
+}
+
+// TestFoldedOptionWithLengthInItsFirstByte: the bytes behind the length byte
+// are read as far as the packet goes also where that is the first byte.
+func TestFoldedOptionWithLengthInItsFirstByte(t *testing.T) {
+	const foo = counterExtern + `
+header foo_h { bit<8> n; }
+header a_h { bit<8> k; bit<8> v; }
+header r_h { bit<8> length; bit<8> v; }
+parser F(packet_in pkt, out foo_h h, out a_h a, out r_h r) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 2): parse_a; (false, 1): parse_r; (false, _): skip; } }
+    state parse_a { pkt.extract(a); pc.decrement(2); transition walk; }
+    state parse_r { pc.decrement((bit<8>)pkt.lookahead<bit<8>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<8>>()[7:0]) << 3); transition walk; }
+    state skip { pc.decrement((bit<8>)pkt.lookahead<bit<8>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<8>>()[7:0]) << 3); transition walk; }
+}
+`
+	for _, expr := range []string{"eth/foo where foo.r.v == 9", "eth/foo where foo.a.v == 7 and foo.r.v == 9"} {
+		runSelectKeyFrames(t, expr, foo, []selectKeyFrame{
+			{"behind the region", ethFoo(3, 2, 7, 1, 9), true},
+			{"another value behind the region", ethFoo(3, 2, 7, 1, 8), false},
+			{"behind the packet", ethFoo(3, 2, 7, 1), false},
 		})
 	}
 }

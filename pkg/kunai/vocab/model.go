@@ -88,13 +88,7 @@ type ProtocolSpec struct {
 	// OnFaultFail rejects the packet. Empty when the parser carries no
 	// annotation, which means skip.
 	OptionRegionFault string
-	// selfValidating caches whether the parser block proves the
-	// protocol's identity itself (start-state `transition select(...)
-	// { ...; default: reject; }` keyed on a primary-header field).
-	// Computed once at vocab load (loader.go) and queried per Compile
-	// via IsSelfValidating().
-	selfValidating bool
-	// requires caches Requires(), computed with selfValidating.
+	// requires caches Requires(), computed once at vocab load.
 	requires []Requirement
 	File     *p4lite.File // full AST (for resolver/codegen later)
 	Source   string       // original file path, for diagnostics
@@ -478,7 +472,7 @@ func (p *ProtocolSpec) RegionLengthBytes() *HeaderLength {
 		for _, c := range s.Counters {
 			switch {
 			case c.Counter != name || siblings[i]:
-			case i != m.EntryIdx || c.Kind != CounterOpSet || set != nil:
+			case i != m.EntryIdx || c.Kind != CounterOpSet || set != nil || !p.runState(s)[c.Target].First:
 				return nil
 			default:
 				set = c.Skip
@@ -655,14 +649,7 @@ func (p *ProtocolSpec) StackPushBound(stack string) int {
 	if m == nil {
 		return 0
 	}
-	loops := false
-	for i, st := range m.States {
-		for _, t := range TransitionTargets(st.Trans) {
-			if t >= 0 && t <= i {
-				loops = true
-			}
-		}
-	}
+	loops := hasLoop(m.States)
 	n := 0
 	for _, st := range m.States {
 		for _, ex := range st.Extracts {
@@ -675,6 +662,16 @@ func (p *ProtocolSpec) StackPushBound(stack string) int {
 		}
 	}
 	return n
+}
+
+// hasLoop reports whether a state goes back to itself or to an earlier one.
+func hasLoop(states []*ParseState) bool {
+	for i, st := range states {
+		if slices.ContainsFunc(TransitionTargets(st.Trans), func(t int) bool { return t >= 0 && t <= i }) {
+			return true
+		}
+	}
+	return false
 }
 
 // truncatesInsideRegion reports whether `stack` is pushed by a state the
@@ -749,9 +746,8 @@ func validateOptionRegion(p *ProtocolSpec) error {
 }
 
 // IsSelfValidating reports whether the parser block proves the
-// protocol's identity itself — i.e. its `start` state's transition
-// is `select(...) { ...; default: reject; }` keyed on at least one
-// primary-header field. When true, a parent that lacks a Field
+// protocol's identity itself, i.e. whether it requires a value of at least
+// one primary-header field (Requires). When true, a parent that lacks a Field
 // dispatch can still chain to this protocol because the parser
 // machine's transition select rejects packets that don't match the
 // expected shape (e.g. ipv4's `transition select(hdr.version) { 4:
@@ -760,9 +756,9 @@ func validateOptionRegion(p *ProtocolSpec) error {
 // Resolver uses this to decide whether to allow `mpls/ipv4`-shaped
 // chains without an explicit dispatch const: if the child is
 // self-validating, no boundary emit is needed (the parser machine
-// validates internally). Cached at vocab load via computeSelfValidating.
+// validates internally).
 func (p *ProtocolSpec) IsSelfValidating() bool {
-	return p.selfValidating
+	return len(p.requires) > 0
 }
 
 // Requirement is one primary-header field the parser entry state's select
@@ -778,22 +774,29 @@ type Requirement struct {
 // key for which every accepting case names a concrete value must take one
 // of those values (ipv4: version ∈ {4}). A tuple select is projected per
 // key, and only keys on the primary header count (a key on an auxiliary
-// header is not a field of the header being dispatched). Nil for a
-// protocol that does not self-validate. Codegen probes these fields to
-// tell an absent optional layer from a present one, and the Lean
-// vocabulary (spec/lean/gen/vocab2lean) carries the same list. Cached by
-// the loader, like IsSelfValidating.
+// header is not a field of the header being dispatched, nor is a byte that
+// a write-back replaced). Nil for a protocol that does not self-validate.
+// Codegen probes these fields to tell an absent optional layer from a
+// present one, and the Lean vocabulary (spec/lean/gen/vocab2lean) carries
+// the same list. Cached by the loader.
 func (p *ProtocolSpec) Requires() []Requirement { return p.requires }
 
 func computeRequires(p *ProtocolSpec) []Requirement {
-	if !p.selfValidating {
+	if p.ParseStateMachine == nil {
 		return nil
 	}
 	st := p.ParseStateMachine.States[p.ParseStateMachine.EntryIdx]
 	sel := st.Trans.Select
+	if sel == nil || sel.Default != StateReject {
+		return nil
+	}
+	pos := p.runState(st)
 	var reqs []Requirement
 	for i, k := range sel.Keys {
-		if !p.readsFixedHeader(st, k) {
+		// The header at the start of the layer is the first one the state
+		// extracts, unless it extracts another into the same parameter
+		// behind it.
+		if at := pos[k.Field.OutParam]; k.Kind != SelectKeyField || k.Field.HeaderName != p.HeaderName || !at.First || p.WrittenBack(k.Field, at) {
 			continue
 		}
 		// A key constrains the header only if every accepting case names a value for it.
@@ -818,42 +821,6 @@ func computeRequires(p *ProtocolSpec) []Requirement {
 		}
 	}
 	return reqs
-}
-
-// computeSelfValidating walks the parser machine to detect the
-// "self-validating" shape. Called once per spec from the vocab loader
-// (after buildParseStateMachine) so the per-Compile IsSelfValidating
-// query is a single field load.
-func computeSelfValidating(p *ProtocolSpec) bool {
-	if p.ParseStateMachine == nil {
-		return false
-	}
-	m := p.ParseStateMachine
-	if m.EntryIdx < 0 || m.EntryIdx >= len(m.States) {
-		return false
-	}
-	start := m.States[m.EntryIdx]
-	if start.Trans.Kind != TransSelect || start.Trans.Select == nil {
-		return false
-	}
-	if start.Trans.Select.Default != StateReject {
-		return false
-	}
-	for i, k := range start.Trans.Select.Keys {
-		if p.readsFixedHeader(start, k) && start.Trans.Select.ComparesKey(i) {
-			return true
-		}
-	}
-	return false
-}
-
-// readsFixedHeader reports whether key k of the entry state's select reads
-// the header at the start of the layer: the first one the state extracts,
-// unless it extracts another into the same parameter behind it. Lookahead
-// keys peek at unconsumed bytes, so they never do.
-func (p *ProtocolSpec) readsFixedHeader(entry *ParseState, k SelectKey) bool {
-	pos := p.runState(entry)[k.Field.OutParam]
-	return k.Kind == SelectKeyField && k.Field.HeaderName == p.HeaderName && pos.First
 }
 
 // FindField returns the named header field and true when present.
@@ -1344,7 +1311,7 @@ const (
 type CounterOp struct {
 	Kind         CounterOpKind
 	Counter      string
-	Target       string        // CounterOpSet only
+	Target       string        // CounterOpSet only — the out parameter FieldName is read from
 	FieldName    string        // CounterOpSet only
 	Skip         *HeaderLength // CounterOpSet only
 	LiteralBytes int           // CounterOpDecrement only — literal form

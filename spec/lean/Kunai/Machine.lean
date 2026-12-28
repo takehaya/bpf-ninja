@@ -53,8 +53,8 @@ inductive AdvanceOp
   deriving Repr, BEq, DecidableEq
 
 inductive CounterOp
-  /-- `c.set(((hdr.f - K) << S))`: `byteOff` is within the primary header. -/
-  | set (counter : String) (len : LenExpr)
+  /-- `c.set(((target.f - K) << S))` with `byteOff` within `target`'s view. -/
+  | set (counter target : String) (len : LenExpr)
   | decLiteral (counter : String) (bytes : Nat)
   /-- `c.decrement(target.f)` with an 8-bit field at `byteOff` of `target`'s view. -/
   | decField (counter target : String) (byteOff : Nat)

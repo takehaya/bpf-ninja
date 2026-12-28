@@ -238,6 +238,20 @@ func (m *ParseStateMachine) Locate(d HeaderDist, param string) (behind, offset i
 	return UnknownDist, offset
 }
 
+// WrittenBack reports whether k, a field of the header at pos, is the byte a
+// write-back replaced (spec evalKey reads the patched packet).
+func (p *ProtocolSpec) WrittenBack(k FieldRef, pos HeaderPos) bool {
+	if !pos.Patched {
+		return false
+	}
+	for _, ann := range p.HeaderAnnotations {
+		if ann != nil && ann.WriteBack != nil { // all of them name one byte
+			return k.BitOffset/8 == ann.WriteBack.ParentByteOff
+		}
+	}
+	return false
+}
+
 // inLoop reports whether the walk may run state idx more than once.
 func (m *ParseStateMachine) inLoop(idx int) bool {
 	return slices.Contains(TransitionTargets(m.States[idx].Trans), idx) || IsMultiStateLoopSibling(m.States, idx)
@@ -264,7 +278,9 @@ func (p *ProtocolSpec) resolvePositionReads() {
 			}
 		}
 		for _, op := range s.Counters {
-			if op.Kind == CounterOpDecrement && op.DecrementFieldName != "" {
+			if op.Kind == CounterOpSet {
+				read(d, op.Target)
+			} else if op.DecrementFieldName != "" {
 				read(d, op.DecrementTarget)
 			}
 		}

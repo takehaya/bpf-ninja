@@ -65,12 +65,12 @@ This set decides whether the parent named in a const is a real protocol.
 7. `readParserParamCounts` reads the element counts that `@kunai_stack_count` declares.
 8. It assembles the `ProtocolSpec`, `resolvePushedStackCounts` settles the element counts of the stacks the parser pushes onto, and `resolveStackLayouts` decides the positions of stacks that are only declared.
 9. `validateLoadedSpec` checks the assembled spec.
-10. `computeSelfValidating` and `computeRequires` compute and store whether the protocol validates itself and which primary fields that self-validation checks. The resolver uses the first to choose `DispatchSelfValidating`, and codegen uses the second to check whether an optional layer is present.
 
-After reading all files, `Load` runs the checks across files:
+After reading all files, `Load` runs the steps that need more than one file:
 
 - It refuses two files with the same protocol name.
 - `resolveHeaderWritebackTargets` checks the fields that `@kunai_writeback` writes back to.
+- `computeRequires` stores the primary fields that the parser requires a value of. A protocol with such a field validates itself: the resolver may choose `DispatchSelfValidating`, and codegen checks these fields to tell whether an optional layer is present.
 - `resolveDispatchExprs` validates `const bool KUNAI_<SELF>_<PARENT> = <expr>;` expressions against the parent header and lowers them to DNF clauses.
 - `checkDispatchCollisions` checks that no two children can match the same packet on shared constrained parent fields.
 
@@ -227,7 +227,7 @@ Each key's meaning is documented in [vocabulary authoring guide §8](../dsl-voca
 The element count of a stack that is only declared is the one `@kunai_stack_count` gives.
 For a stack the parser pushes onto, the filter counts the pushes at run time.
 The exception is a parser that pushes exactly as many elements as a primary field says, which `countedPushWalk` recognizes.
-`resolvePushedStackCounts` then takes that field and the added value as the number of elements, unless `@kunai_stack_count` names another one.
+`resolvePushedStackCounts` then takes that field and the added value as the number of elements, and refuses a `@kunai_stack_count` that says something else.
 The bundled srv6.p4 gets `last_entry + 1` as its element count this way.
 
 ### 2.7 Check stack capacities

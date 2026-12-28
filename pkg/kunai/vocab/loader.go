@@ -59,6 +59,9 @@ func Load(fsys fs.FS, root string) (map[string]*ProtocolSpec, error) {
 	if err := resolveHeaderWritebackTargets(out); err != nil {
 		return nil, err
 	}
+	for _, spec := range out {
+		spec.requires = computeRequires(spec)
+	}
 	if err := resolveDispatchExprs(out); err != nil {
 		return nil, err
 	}
@@ -158,8 +161,6 @@ func loadFile(fsys fs.FS, p string, knownProtos map[string]bool) (*ProtocolSpec,
 	if err := validateLoadedSpec(spec); err != nil {
 		return nil, err
 	}
-	spec.selfValidating = computeSelfValidating(spec)
-	spec.requires = computeRequires(spec)
 	return spec, nil
 }
 

@@ -275,7 +275,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
   - push する状態は要素を 1 個 push し、counter をリテラル 1 だけ減らし、無条件で loop へ戻る。
   - `MAX_DEPTH` は stack の capacity 以上。capacity を超える個数は切り詰められた stack (D-029) として扱われ、それ以下の個数が途中で切れることはない。
 
-  このとき要素数は `hdr.<F> + K` で、layer は primary header の後ろにその個数分の要素を置いた位置で終わる。個数が capacity を超え、walk が `MAX_DEPTH` で先に止まった場合も同じで、2 つの数え方に差が出るのはその場合だけである。この形では、`@kunai_stack_count` で field と加算値を明示することもできる。ほかの parser が push する stack では、この注釈は効かない。そうした parser では、loop を通らない経路、loop を途中で終える arm、header より長い要素のどれかがあると、field から読んだ個数や終端は誤りになる。
+  このとき要素数は `hdr.<F> + K` で、layer は primary header の後ろにその個数分の要素を置いた位置で終わる。個数が capacity を超え、walk が `MAX_DEPTH` で先に止まった場合も同じで、2 つの数え方に差が出るのはその場合だけである。この形で、`@kunai_stack_count` の field か加算値がこれと異なれば、エラーにする。ほかの parser が push する stack では、この注釈は効かない。そうした parser では、loop を通らない経路、loop を途中で終える arm、header より長い要素のどれかがあると、field から読んだ個数や終端は誤りになる。
 
 ## D-032: bracket predicate と write-back
 - 論点: `ipv6[next_header == 6]/tcp` で拡張ヘッダがあるとき、predicate は write-back 前後どちらの値を見るか。

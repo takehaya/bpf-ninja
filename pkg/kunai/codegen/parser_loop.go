@@ -440,7 +440,7 @@ func (c *pmCtx) emitAccPrelude(entry *vocab.ParseState, atoms []accAtom, breakLa
 		// then the packet bounds what lies behind its length byte, not the
 		// region. Without the length byte the walk has a fault anyway.
 		end := asm.R5
-		if hasCounterAndKindKeys(sel) && !atom.layout.Extracted && atom.fieldByteOff+atom.width > 2 {
+		if hasCounterAndKindKeys(sel) && !atom.layout.Extracted && atom.fieldByteOff+atom.width > c.machine.States[atom.layout.State].Advances[0].Skip.LenByteOff+1 {
 			end = asm.R6 // boundRegionChecksByPacketEnd
 		}
 		insns = append(insns, foldOffsetIntoScalar(asm.R1, asm.R3, int32(atom.fieldByteOff), breakLabel)...)
@@ -1342,12 +1342,8 @@ func (c *pmCtx) emitSiblingCounters(sib *vocab.ParseState, addr *selectAddr, bre
 			}
 			continue
 		}
-		// CounterOpSet reads a primary-header byte at fixedHs-relative
-		// offset; sibling iterations run with R3 anchored at the
-		// per-iter cursor, not at primary-end, so a set here would
-		// silently mis-anchor the load. The MVP rejects it loudly so
-		// future migrations have to put pc.set in the start (or pre-
-		// loop) state where the anchor is well-defined.
+		// The region's end is taken from the counter once, before the
+		// loop, so a set in an iteration has no lowering.
 		if op.Kind == vocab.CounterOpSet {
 			return nil, fmt.Errorf("%w: counter set inside multi-state self-loop sibling %q is not supported (declare it in the loop's pre-entry state)", ErrNotImplemented, sib.Name)
 		}

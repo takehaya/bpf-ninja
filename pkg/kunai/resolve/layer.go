@@ -33,7 +33,7 @@ func (r *resolver) resolveLayer(al *ast.Layer, parent *ir.LayerInstance) (*ir.La
 
 	if al.Label != "" {
 		if _, conflict := r.vocab[al.Label]; conflict {
-			return nil, errorf(al.Pos, "label %q collides with protocol name", al.Label)
+			return nil, errorf(al.Pos, "label %q collides with protocol name; choose another label", al.Label)
 		}
 		if _, dup := r.labels[al.Label]; dup {
 			return nil, errorf(al.Pos, "duplicate label %q", al.Label)

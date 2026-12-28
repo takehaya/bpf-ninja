@@ -93,9 +93,9 @@ private def doExtract (P : Packet) (m : Machine) (layerOff : Nat) (inRegion : Bo
     patches := patches ++ [(layerOff + wb.parentByteOff, v)]   -- in order: the last extension wins
   pure { ψ with cursor, views := ψ.views ++ [view], patches }
 
-private def doCounter (P : Packet) (layerOff : Nat) (ψ : MState) : CounterOp → Except MFail MState
-  | .set c len => do
-    let b ← byteAt P (layerOff + len.byteOff)
+private def doCounter (P : Packet) (ψ : MState) : CounterOp → Except MFail MState
+  | .set c target len => do
+    let b ← viewByte P ψ.views target len.byteOff
     match len.apply b with
     | some v => pure (ψ.setCounter c v)
     | none => throw .reject
@@ -179,7 +179,7 @@ advances), then the transition. -/
 def step (P : Packet) (m : Machine) (layerOff : Nat) (inRegion : Bool) (ψ : MState) (s : ParseState) : Except MFail (MState × Target) := do
   let mut ψ := ψ
   for e in s.extracts do ψ ← doExtract P m layerOff inRegion ψ e
-  for c in s.counters do ψ ← doCounter P layerOff ψ c
+  for c in s.counters do ψ ← doCounter P ψ c
   for a in s.advances do ψ ← doAdvance P ψ a
   match s.trans with
   | .goto t => pure (ψ, t)
@@ -255,7 +255,7 @@ in, 4 declared bytes end at offset 5; with the header left out, at 7. A
 region that ends past the packet is not entered. -/
 
 private def countedRegion (mid : List CounterOp) : Machine :=
-  { states := [{ name := "start", extracts := [⟨"h", "h", 1, false⟩], counters := [.set "c" ⟨0, 255, 0, 1, 0, 0⟩], advances := [], trans := .goto (.state 1) },
+  { states := [{ name := "start", extracts := [⟨"h", "h", 1, false⟩], counters := [.set "c" "h" ⟨0, 255, 0, 1, 0, 0⟩], advances := [], trans := .goto (.state 1) },
                { name := "mid", extracts := [⟨"o", "o", 2, false⟩], counters := mid, advances := [], trans := .goto (.state 2) },
                { name := "walk", extracts := [], counters := [], advances := [], trans := .goto .reject }],
     entry := 0, headers := [], stacks := [], tails := [], writebacks := [] }

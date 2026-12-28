@@ -561,7 +561,7 @@ func (c *pmCtx) emitStateBody(state *vocab.ParseState, stateIdx int, isEntry boo
 		return c.emitMultiStateLoopEntry(state, stateIdx)
 	}
 
-	b := inlineStateBody{c: c, state: state, addr: inlineSelectAddr, fixedHs: state.OffsetAtEntry}
+	b := inlineStateBody{c: c, state: state, addr: inlineSelectAddr}
 	b.addr.dist = distAtEntry(state)
 	for i, ex := range state.Extracts {
 		if err := b.extract(ex, isEntry && i == 0); err != nil {
@@ -661,11 +661,6 @@ type inlineStateBody struct {
 	// off R4, except for the field keys a variable-length skip forced into
 	// the stash slots. Its dist follows the cursor through the state.
 	addr selectAddr
-	// Running byte distance from layer-entry to R4, vocab.UnknownDist
-	// behind a variable-length skip. Updated as each extract emits its
-	// post-bounds Add.Imm; the Counters block reads the post-extract
-	// value to anchor primary-header byte loads.
-	fixedHs int
 }
 
 // extract emits one extract of the state: its bounds check, the advance
@@ -699,15 +694,11 @@ func (b *inlineStateBody) extract(ex vocab.ExtractOp, firstOfEntry bool) error {
 	b.insns = append(b.insns, wb...)
 	b.insns = append(b.insns, c.emitRecordAux(ex, inlineCounterEnv())...)
 	b.insns = append(b.insns, emitAdvance(hs))
-	if b.fixedHs != vocab.UnknownDist {
-		b.fixedHs += hs
-	}
 	c.extracted(&b.addr, b.state.Trans.Select, ex)
 	if vt, ok := variableTailFor(c.spec, ex.HeaderName); ok {
 		if err := b.variableTail(hs, vt); err != nil {
 			return err
 		}
-		b.fixedHs = vocab.UnknownDist
 	}
 	// Count the push once the whole entry (fixed part and tail) is in
 	// bounds — the same point the self-loop callback counts at.
@@ -770,15 +761,18 @@ func (b *inlineStateBody) variableSkip(at headerAt, vt variableTailSkip) error {
 
 // counters emits the state's counter ops.
 //
-// Counter ops precede advances, matching the supported source order. A
-// set reads its length off the primary header, at the layer's start.
+// Counter ops precede advances, matching the supported source order.
 func (b *inlineStateBody) counters() error {
 	env := inlineCounterEnv()
 	for _, op := range b.state.Counters {
-		at := headerAt{behind: b.fixedHs, base: env.stackBase, slotOff: env.resolveSlot(bpfLoopCtxLayerEntrySlot)}
-		if op.Kind == vocab.CounterOpDecrement && op.DecrementFieldName != "" {
+		target := op.DecrementTarget
+		if op.Kind == vocab.CounterOpSet {
+			target = op.Target
+		}
+		var at headerAt
+		if target != "" {
 			var err error
-			if at, err = b.c.headerAt(b.state, op.DecrementTarget, b.addr.dist, env); err != nil {
+			if at, err = b.c.headerAt(b.state, target, b.addr.dist, env); err != nil {
 				return err
 			}
 		}

@@ -1589,12 +1589,6 @@ func optionalLayerGuard(layer *ir.LayerInstance, index int, all []*ir.LayerInsta
 		if !selfEdgeWithChainEnd(layer, all[index-1]) {
 			return fmt.Errorf("%w: optional %q with no-check dispatch cannot detect absence", ErrNotImplemented, layer.Spec.Name)
 		}
-	case vocab.DispatchSelfValidating:
-		// With no parent constant, self-validation is the dispatch
-		// (D-017): the probe of the required fields tells absence.
-		if len(layer.Spec.Requires()) == 0 {
-			return fmt.Errorf("%w: optional %q is self-validating under its parent, but its parser constrains no primary field to tell absence by", ErrNotImplemented, layer.Spec.Name)
-		}
 	}
 	// One optional header of a variable-length protocol is lowered by
 	// genOptionalMachineLayer (parser machine) or emitPeekedIterZero (flag

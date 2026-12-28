@@ -3504,9 +3504,6 @@ func TestParserWithoutAccept(t *testing.T) {
     state step { pkt.advance(8); pc.decrement(1); transition walk; }`,
 		"accept in a state no packet reaches": `state start { pkt.extract(h); transition select(h.n) { _: reject; 1: other; } }
     state other { transition accept; }`,
-		"loop that ends in reject": `state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
-    state walk { transition select(pc.is_zero()) { true: reject; false: step; } }
-    state step { pkt.advance(8); pc.decrement(1); transition walk; }`,
 	} {
 		_, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte("header foo_h { bit<8> n; }\n" + parserCounterExtern + `parser P(packet_in pkt, out foo_h h) {
     ParserCounter() pc;
@@ -3519,8 +3516,9 @@ func TestParserWithoutAccept(t *testing.T) {
 }
 
 // TestSelfValidatingBySelect: a parser validates itself when its first
-// select rejects by a field of the header at the start of the layer; a case
-// no packet takes says nothing.
+// select requires a value of a field of the header at the start of the
+// layer; a case no packet takes says nothing, nor does a byte that a
+// write-back replaced.
 func TestSelfValidatingBySelect(t *testing.T) {
 	for _, tc := range []struct {
 		body, cases string
@@ -3534,8 +3532,11 @@ func TestSelfValidatingBySelect(t *testing.T) {
 		{"pkt.extract(h); pkt.extract(h);", "transition select(h.n) { 1: accept; default: reject; }", nil},
 		{"pkt.extract(h); pkt.extract(a);", "transition select(a.n) { 1: accept; default: reject; }", nil},
 		{"pkt.extract(h); pkt.extract(a);", "transition select(h.n) { 1: accept; default: reject; }", []Requirement{{"n", []uint64{1}}}},
+		{"pkt.extract(h);", "transition select(h.n, h.v) { (1, _): accept; (_, 1): accept; (_, _): reject; default: accept; }", nil},
+		{"pkt.extract(h); pkt.extract(w);", "transition select(h.n) { 1: accept; default: reject; }", nil},
+		{"pkt.extract(h); pkt.extract(w);", "transition select(h.n, h.v) { (1, 2): accept; default: reject; }", []Requirement{{"v", []uint64{2}}}},
 	} {
-		v, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte("header foo_h { bit<8> n; }\nparser P(packet_in pkt, out foo_h h, out foo_h a) { state start { " + tc.body + tc.cases + " } }")}}, "vocab")
+		v, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte("header foo_h { bit<8> n; bit<8> v; }\n@kunai_writeback[source=k, parent=foo.n]\nheader w_h { bit<8> k; }\nparser P(packet_in pkt, out foo_h h, out foo_h a, out w_h w) { state start { " + tc.body + tc.cases + " } }")}}, "vocab")
 		if err != nil {
 			t.Fatal(err)
 		}

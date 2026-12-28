@@ -65,12 +65,12 @@ CI では本物の P4 コンパイラによる検査と、Lean の仕様との�
 7. `readParserParamCounts` が、`@kunai_stack_count` で宣言された要素の数を読みます。
 8. `ProtocolSpec` を組み立て、`resolvePushedStackCounts` が parser の push する stack の要素の数の求め方を決め、`resolveStackLayouts` が宣言だけの stack の位置を決めます。
 9. `validateLoadedSpec` が組み立てた spec を検査します。
-10. `computeSelfValidating` と `computeRequires` が、自己検証の有無と、自己検証で調べる primary の field を計算して保持します。resolver は前者で `DispatchSelfValidating` を選び、codegen は後者で optional な層の有無を調べます。
 
-すべてのファイルを読んだあと、`Load` はファイルをまたぐ検査をします。
+すべてのファイルを読んだあと、`Load` はほかのファイルも必要な処理をします。
 
 - 同じ protocol 名のファイルが 2 つあれば拒みます。
 - `resolveHeaderWritebackTargets` が `@kunai_writeback` の書き戻し先の field を確かめます。
+- `computeRequires` が、parser が値を要求する primary の field を求めて保持します。そのような field がある protocol は自己検証をします。resolver は `DispatchSelfValidating` を選べるようになり、codegen はこれらの field で optional な層の有無を調べます。
 - `resolveDispatchExprs` が `const bool KUNAI_<SELF>_<PARENT> = <expr>;` の条件式を親の header に照らして検証し、DNF の条件節へ展開します。
 - `checkDispatchCollisions` が、2 つの子が同じ親の共有フィールド上で同じパケットに一致しないかを確かめます。
 
@@ -226,7 +226,7 @@ loader が意味を持たせる annotation は、`header_annotations.go` の定�
 
 宣言だけの stack の要素数は、`@kunai_stack_count` で与えた値です。
 parser が push する stack では、filter が実行時に push の回数を数えます。ただし、primary の field が示す数とちょうど同じ数の要素を push する parser だと `countedPushWalk` が判定したときは別です。
-このとき `resolvePushedStackCounts` は、`@kunai_stack_count` が別の field を指定していない限り、その field と足す値から要素数を求めます。
+このとき `resolvePushedStackCounts` は、その field と足す値から要素数を求めます。`@kunai_stack_count` の指定がこれと異なれば拒否します。
 同梱の srv6.p4 はこの方法で `last_entry + 1` を要素数にします。
 
 ### 2.7 stack の容量を検査する

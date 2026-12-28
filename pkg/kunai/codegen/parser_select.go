@@ -174,7 +174,7 @@ func (c *pmCtx) resolveSelectKey(sk vocab.SelectKey, dist vocab.HeaderDist) (sel
 		if !extracted {
 			return selectKeyShape{}, fmt.Errorf("%w: parser %s: select key %s at %s: no state on the way here extracts %s", ErrNotImplemented, c.spec.Name, selectKeyName(sk.Field), sk.Pos, sk.Field.OutParam)
 		}
-		if c.writtenBack(sk.Field, pos) {
+		if c.spec.WrittenBack(sk.Field, pos) {
 			slot, ok := c.queried.writeBackSlot(c.layer)
 			if !ok || pos.NoSlot {
 				return selectKeyShape{}, fmt.Errorf("%w: parser %s: select key %s at %s: @kunai_writeback replaces this field, and codegen does not keep the new value here (some path extracts %s again); select on the field it is copied from", ErrNotImplemented, c.spec.Name, selectKeyName(sk.Field), sk.Pos, sk.Field.OutParam)
@@ -275,12 +275,6 @@ func loadBytesForBits(bits int) int {
 	return nextLDXSize((bits + 7) / 8)
 }
 
-// writtenBack reports whether k, a field of the header at pos, is the
-// byte a write-back replaced (spec evalKey reads the patched packet).
-func (c *pmCtx) writtenBack(k vocab.FieldRef, pos vocab.HeaderPos) bool {
-	return pos.Patched && k.BitOffset/8 == writeBackOf(c.spec).ParentByteOff
-}
-
 // distAtEntry returns a copy of the state's entry positions for the
 // emitters to update; it is empty for a state no path reaches.
 func distAtEntry(state *vocab.ParseState) vocab.HeaderDist {
@@ -340,7 +334,7 @@ func (c *pmCtx) extracted(addr *selectAddr, sel *vocab.SelectOp, ex vocab.Extrac
 	c.spec.TrackExtract(addr.dist, ex)
 	maps.DeleteFunc(addr.stashed, func(i int, _ bool) bool {
 		k := sel.Keys[i].Field
-		return k.OutParam == ex.OutParam || c.writtenBack(k, addr.dist[k.OutParam])
+		return k.OutParam == ex.OutParam || c.spec.WrittenBack(k, addr.dist[k.OutParam])
 	})
 }
 
@@ -542,7 +536,7 @@ func (c *pmCtx) emitStashSelectKeys(sel *vocab.SelectOp, addr *selectAddr, env s
 			continue
 		}
 		pos, known := addr.dist[k.Field.OutParam]
-		if k.Kind == vocab.SelectKeyField && (!known || pos.Behind == vocab.UnknownDist || c.writtenBack(k.Field, pos)) {
+		if k.Kind == vocab.SelectKeyField && (!known || pos.Behind == vocab.UnknownDist || c.spec.WrittenBack(k.Field, pos)) {
 			continue
 		}
 		shape, err := c.resolveSelectKey(k, addr.dist)

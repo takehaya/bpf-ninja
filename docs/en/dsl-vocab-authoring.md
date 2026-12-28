@@ -251,6 +251,8 @@ parser SRv6Parser(packet_in pkt, out srv6_h hdr, ...) {
 
 When the start state's `transition select(<primary field>)` has `default: reject`, the resolver synthesizes `DispatchSelfValidating` and allows the chain even without a dispatch const on the parent side. The reject check runs at run time. To accept several values, list the cases, as in `1: accept; 2: accept; ...`.
 
+At least one primary field must have a value in every case that does not reject. A select on two fields with the cases `(1, _): accept;` and `(_, 1): accept;` has no such field, so the parent needs a dispatch const. A field that a write-back replaces in the start state does not count.
+
 A `transition select` without `default` also rejects implicitly. The P4-16 spec leaves this case unspecified, but the codegen fixes it to reject for determinism.
 
 ### 6.3 Statements in a state body
@@ -260,7 +262,7 @@ A `transition select` without `default` also rejects implicitly. The P4-16 spec 
 | `pkt.extract(<out>)` | Consumes an aux or the primary header and advances R4 | The header must be byte-aligned. When several states extract the same aux, a filter reads the last one the packet reached |
 | `pkt.extract(<stack>.next)` | Pushes one element onto a stack | At most one push per state |
 | `pkt.advance(...)` | Skips bytes. The three templates are in §7.1 | An advance driven by a primary field cannot share a state with an extract, so put it in its own state. Advances driven by an aux, a lookahead or a literal can share it |
-| `pc.set(...)` / `pc.decrement(...)` | ParserCounter operations (§7.8) | The field that `set` reads must be in the primary header |
+| `pc.set(...)` / `pc.decrement(...)` | ParserCounter operations (§7.8) | `set` reads a field of at most one byte. Every path to the state must have extracted its header |
 
 Within one state, the rule is to write `extract`, then counter operations, then `advance`.
 
@@ -643,7 +645,7 @@ All annotations use the structured form `@name[k=v, ...]`. Unknown annotation na
 | `@kunai_option_segment` | parser | `name` required | Changes the DSL option segment name from `options` |
 | `@kunai_option_region` | parser | `on_fault` required (`skip` / `fail`) | Sets what happens when parsing fails inside a header-bounded walk delimited by a counter: `skip` or `fail`. Omitting it defaults to `skip`, except that regions not counted in bytes require an explicit `fail` (spec D-029). See below the table for recognition rules and details |
 | `@kunai_layout` | parser parameter `out X[N]` | `after` required; the value is `primary` or the name of another stack | Anchors the base offset of a declare-only stack. Required for a top-level stack that is never pushed. Not used by the bundled vocabulary at present (SRv6 moved to the element-driven walk of §7.4, where the base follows from the push state), but the loader still supports it |
-| `@kunai_stack_count` | parser parameter `out X[N]` | `field` required, `offset` | Gives the run-time element count for `any` / `all` quantifiers as the primary `field` value plus `offset`. `field` must be a byte-aligned 8-bit field. The declaration takes precedence over a count derived from the counter (§7.4). It has no effect on any other stack the parser pushes onto, whose entries the walk counts |
+| `@kunai_stack_count` | parser parameter `out X[N]` | `field` required, `offset` | Gives the run-time element count for `any` / `all` quantifiers as the primary `field` value plus `offset`. `field` must be a byte-aligned 8-bit field. For a stack whose count comes from the counter (§7.4), a declaration that differs from the seed is an error. It has no effect on any other stack the parser pushes onto, whose entries the walk counts |
 
 `@kunai_option_region` follows these rules:
 
@@ -700,7 +702,8 @@ Next, the errors from the parser machine in `vocab/parser_machine.go`.
 | `state "X" pushes N stack entries; MVP allows at most one` | One push per state |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | Move the primary-driven advance to its own state |
 | `has no start state` | The `state start` that P4-16 requires is missing |
-| `no packet leads parser "P" to accept` | Every path ends in reject, so no filter could match. Look for a case that an earlier `_` hides |
+| `no packet leads parser "P" to accept` | Every path ends in reject and the parser has no loop, so no filter could match. Look for a case that an earlier `_` hides |
+| `@kunai_stack_count gives stack "X" F + K entries, but the parser pushes G + L of them` | The annotation and `pc.set` disagree on the number of entries (§7.4). Drop the annotation |
 | `state "S" belongs to the loop of state "L" and is also entered from state "T"` | A state of a TLV loop runs inside the loop only (§7.7). Give the path from `T` a copy of the state |
 | `the parser starts in state "S", which the loop of state "L" also runs` | The start state cannot be part of a loop. Give the loop a state of its own |
 | `` stack "X" lies behind option "Y", whose header "Y_h" has no byte-aligned `bit<8> length` field `` | The number of elements behind an option comes from its `length` field (§7.7). Declare the length byte under that name |

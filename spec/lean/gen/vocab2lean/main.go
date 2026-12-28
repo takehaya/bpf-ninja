@@ -84,6 +84,9 @@ func lenExpr(h *vocab.HeaderLength) string {
 }
 
 func protoLean(s *vocab.ProtocolSpec) string {
+	if len(s.StackLayouts) > 0 {
+		panic(s.Source + ": the spec has no stack placed by @kunai_layout")
+	}
 	var parts []string
 	parts = append(parts, "name := "+str(s.Name))
 	parts = append(parts, "fields := "+fieldsLean(s.Fields))
@@ -163,6 +166,9 @@ func edgesLean(s *vocab.ProtocolSpec) []string {
 	var out []string
 	for i := range s.Consts {
 		c := &s.Consts[i]
+		if s.SelectDispatchConst(c.Parent) != c {
+			continue // a field dispatch wins over NO_CHECK; Vocab.edge? takes the first
+		}
 		switch c.Type {
 		case vocab.DispatchField:
 			clauses := c.EffectiveClauses()
@@ -245,7 +251,7 @@ func countersLean(st *vocab.ParseState) []string {
 	for _, c := range st.Counters {
 		switch {
 		case c.Kind == vocab.CounterOpSet:
-			cn = append(cn, fmt.Sprintf(".set %s %s", str(c.Counter), lenExpr(c.Skip)))
+			cn = append(cn, fmt.Sprintf(".set %s %s %s", str(c.Counter), str(c.Target), lenExpr(c.Skip)))
 		case c.DecrementLookaheadByteOffR:
 			cn = append(cn, fmt.Sprintf(".decLookahead %s %d", str(c.Counter), c.DecrementLookaheadByteOff))
 		case c.DecrementTarget != "":

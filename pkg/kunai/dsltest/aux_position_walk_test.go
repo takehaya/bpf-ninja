@@ -99,7 +99,11 @@ func (w *walker) count(op vocab.CounterOp) error {
 	var err error
 	switch {
 	case op.Kind == vocab.CounterOpSet:
-		w.counters[op.Counter], err = w.length(w.layer, op.Skip)
+		at, ok := w.views[op.Target]
+		if !ok {
+			return errWalkReject
+		}
+		w.counters[op.Counter], err = w.length(at, op.Skip)
 		return err
 	case op.DecrementFieldName != "":
 		at, ok := w.views[op.DecrementTarget]
@@ -200,17 +204,15 @@ func (w *walker) next(s *vocab.ParseState) (int, error) {
 		}
 	}
 	for _, c := range t.Select.Cases {
-		if !slices.ContainsFunc(c.Values, func(m vocab.MatchVal) bool {
-			i := slices.Index(c.Values, m)
+		match := true
+		for i, m := range c.Values {
 			want := m.Value
-			if m.IsBool {
-				want = 0
-				if m.Bool {
-					want = 1
-				}
+			if m.Bool {
+				want = 1
 			}
-			return !m.IsWildcard && (!readable[i] || vals[i] != want)
-		}) {
+			match = match && (m.IsWildcard || readable[i] && vals[i] == want)
+		}
+		if match {
 			w.sight(t.Select, c)
 			return c.Target, nil
 		}
@@ -337,6 +339,23 @@ parser F(packet_in pkt, out foo_h h, out one_h m, out o_h o) {
     state start { pkt.extract(h); transition select(h.b) { 1: parse_m; default: skip; } }
     state parse_m { pkt.extract(m); transition skip; }
     state skip { pkt.advance(((bit<32>)(h.a - 0)) << 3); transition parse_o; }
+    state parse_o { pkt.extract(o); transition accept; }
+}
+`,
+		"counted by a header behind an advance": counterExtern + auxPositionHeaders + `
+@kunai_option_region[on_fault=fail]
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); transition skip; }
+    state skip { pkt.advance(((bit<32>)(h.a - 0)) << 3); transition parse_o; }
+    state parse_o { pkt.extract(o); pc.set((bit<8>)(o.k + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: step; } }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }
+}
+`,
+		"behind a select on two fields with one value": auxPositionHeaders + `
+parser F(packet_in pkt, out foo_h h, out o_h o) {
+    state start { pkt.extract(h); transition select(h.a, h.b) { (1, 1): parse_o; default: accept; } }
     state parse_o { pkt.extract(o); transition accept; }
 }
 `,

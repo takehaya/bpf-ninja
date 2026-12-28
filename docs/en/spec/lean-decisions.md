@@ -275,7 +275,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
   - That state pushes one entry, decrements the counter by the literal 1 and goes back to the loop without a condition.
   - `MAX_DEPTH` is at least the stack's capacity, so that a count above the capacity is a truncated stack (D-029) and no smaller one is cut.
 
-  The count is then `hdr.<F> + K`, and the layer ends that many entries behind the primary header, also when it is above the capacity and `MAX_DEPTH` ends the walk early, which is the only case where the two readings differ. In this shape `@kunai_stack_count` can name the field and the addend explicitly; on a stack pushed by any other parser it has no effect. For those parsers, reading the field would give a wrong count or a wrong end as soon as a path skips the loop, an arm ends it early or an entry is longer than its header.
+  The count is then `hdr.<F> + K`, and the layer ends that many entries behind the primary header, also when it is above the capacity and `MAX_DEPTH` ends the walk early, which is the only case where the two readings differ. In this shape a `@kunai_stack_count` that names another field or addend is an error; on a stack pushed by any other parser it has no effect. For those parsers, reading the field would give a wrong count or a wrong end as soon as a path skips the loop, an arm ends it early or an entry is longer than its header.
 
 ## D-032: bracket predicates and write-back
 - Question: in `ipv6[next_header == 6]/tcp` with extension headers present, does the predicate see the value before or after write-back?

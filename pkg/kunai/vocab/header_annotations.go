@@ -357,8 +357,8 @@ func readParserParamCounts(file *p4lite.File, primaryFields []Field, source stri
 // D-031), so no declared count applies to them. Only a walk that pushes
 // exactly as many entries as a header field says takes that field as the
 // count: srv6 segments (countedPushWalk), whose layer then also ends at
-// count × entry size (AuxWalkSegmentTail). There an explicit
-// @kunai_stack_count wins over the counter's seed.
+// count × entry size (AuxWalkSegmentTail). An explicit
+// @kunai_stack_count there must say the same as the counter's seed.
 func (p *ProtocolSpec) resolvePushedStackCounts() error {
 	if p.ParseStateMachine == nil {
 		return nil
@@ -369,7 +369,7 @@ func (p *ProtocolSpec) resolvePushedStackCounts() error {
 			delete(p.StackCounts, name)
 		}
 	}
-	if seed == nil || p.StackCounts[counted] != nil {
+	if seed == nil {
 		return nil
 	}
 	// The count is read from the seed byte whole (AuxWalkSegmentTail and
@@ -379,11 +379,25 @@ func (p *ProtocolSpec) resolvePushedStackCounts() error {
 	if seed.LenShift != 0 || seed.LenMask != 0xFF {
 		return fmt.Errorf("%s: the counter seeding aux stack %q must read a whole-byte element count, but its seed field is sub-byte (byte %d, mask 0x%x, shift %d); use a byte-aligned bit<8> count field", p.Source, counted, seed.LenByteOff, seed.LenMask, seed.LenShift)
 	}
+	count := StackCountSpec{ByteOff: seed.LenByteOff, Addend: seed.Addend}
+	if said := p.StackCounts[counted]; said != nil && *said != count {
+		return fmt.Errorf("%s: @kunai_stack_count gives stack %q %s entries, but the parser pushes %s of them; drop the annotation, which such a stack does not need", p.Source, counted, p.countExpr(*said), p.countExpr(count))
+	}
 	if p.StackCounts == nil {
 		p.StackCounts = make(map[string]*StackCountSpec)
 	}
-	p.StackCounts[counted] = &StackCountSpec{ByteOff: seed.LenByteOff, Addend: seed.Addend}
+	p.StackCounts[counted] = &count
 	return nil
+}
+
+// countExpr writes c, which reads a whole field of the primary header, as
+// `<field> + <addend>` for an error message.
+func (p *ProtocolSpec) countExpr(c StackCountSpec) string {
+	i := slices.IndexFunc(p.Fields, func(f Field) bool {
+		off, _, _ := BitOffsetIn(p.Fields, f.Name)
+		return off == c.ByteOff*8
+	})
+	return fmt.Sprintf("%s + %d", p.Fields[i].Name, c.Addend)
 }
 
 // countedPushWalk recognises the parser that does nothing but push as many
@@ -419,7 +433,7 @@ func (p *ProtocolSpec) countedPushWalk() (string, *HeaderLength) {
 	}
 	name := st.Extracts[0].StackName
 	stack, set, dec := m.StackRefs[name], start.Counters[0], st.Counters[0]
-	if set.Kind != CounterOpSet || dec.Kind != CounterOpDecrement || dec.LiteralBytes != 1 || set.Counter != dec.Counter || set.Counter != sel.Keys[0].Counter || set.Skip.Scale != 1 || set.Skip.Base != 0 {
+	if set.Kind != CounterOpSet || start.Extracts[0].HeaderName != p.HeaderName || set.Target != start.Extracts[0].OutParam || dec.Kind != CounterOpDecrement || dec.LiteralBytes != 1 || set.Counter != dec.Counter || set.Counter != sel.Keys[0].Counter || set.Skip.Scale != 1 || set.Skip.Base != 0 {
 		return "", nil
 	}
 	if p.HeaderAnnotations[stack.HeaderName] != nil || p.HeaderAnnotations[p.HeaderName] != nil || p.ChainDepth() < stack.Capacity {

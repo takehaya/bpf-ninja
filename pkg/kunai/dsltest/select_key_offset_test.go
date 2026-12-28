@@ -672,6 +672,14 @@ parser F(packet_in pkt, out foo_h h, out opt_h o) {
     state skip { pc.decrement(o.k); transition accept; }
 }
 `,
+		"set": `
+parser F(packet_in pkt, out foo_h h, out opt_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); transition select(h.a) { 1: read; default: skip; } }
+    state read { pkt.extract(o); transition skip; }
+    state skip { pc.set((bit<8>)(o.k + 0)); transition select(pc.is_zero()) { true: accept; default: reject; } }
+}
+`,
 		"advance in a loop": `
 parser F(packet_in pkt, out foo_h h, out opt_h o) {
     state start { pkt.extract(h); transition walk; }

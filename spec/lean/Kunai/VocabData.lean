@@ -96,7 +96,7 @@ def vocab : Vocab :=
         maxDepth := 4,
         machine := some {
           states := [
-            { name := "start", extracts := [⟨"hdr", "geneve_h", 8, false⟩], counters := [.set "pc" { byteOff := 0, mask := 63, shift := 0, scale := 4, base := 0, addend := 0 }], advances := [], trans := .select { keys := [.field "hdr" false 0 2], cases := [⟨[.val 0], (.state 1)⟩], default := .reject } },
+            { name := "start", extracts := [⟨"hdr", "geneve_h", 8, false⟩], counters := [.set "pc" "hdr" { byteOff := 0, mask := 63, shift := 0, scale := 4, base := 0, addend := 0 }], advances := [], trans := .select { keys := [.field "hdr" false 0 2], cases := [⟨[.val 0], (.state 1)⟩], default := .reject } },
             { name := "walk", extracts := [], counters := [], advances := [], trans := .select { keys := [.counterIsZero "pc", .lookahead 24], cases := [⟨[.bool true, .wild], .accept⟩, ⟨[.bool false, .val 66176], (.state 2)⟩, ⟨[.bool false, .val 67587], (.state 3)⟩, ⟨[.bool false, .wild], .reject⟩], default := .reject } },
             { name := "parse_ovn", extracts := [⟨"ovn", "geneve_opt_ovn_h", 8, false⟩], counters := [.decLiteral "pc" 8], advances := [], trans := .goto (.state 1) },
             { name := "parse_gwlb", extracts := [⟨"gwlb", "geneve_opt_gwlb_h", 8, false⟩], counters := [.decLiteral "pc" 8], advances := [], trans := .goto (.state 1) }],
@@ -172,7 +172,7 @@ def vocab : Vocab :=
         requires := [("version", [4])],
         machine := some {
           states := [
-            { name := "start", extracts := [⟨"hdr", "ipv4_h", 20, false⟩], counters := [.set "pc" { byteOff := 0, mask := 15, shift := 0, scale := 4, base := 20, addend := 0 }], advances := [], trans := .select { keys := [.field "hdr" false 0 4], cases := [⟨[.val 4], (.state 1)⟩], default := .reject } },
+            { name := "start", extracts := [⟨"hdr", "ipv4_h", 20, false⟩], counters := [.set "pc" "hdr" { byteOff := 0, mask := 15, shift := 0, scale := 4, base := 20, addend := 0 }], advances := [], trans := .select { keys := [.field "hdr" false 0 4], cases := [⟨[.val 4], (.state 1)⟩], default := .reject } },
             { name := "walk", extracts := [], counters := [], advances := [], trans := .select { keys := [.counterIsZero "pc", .lookahead 8], cases := [⟨[.bool true, .wild], .accept⟩, ⟨[.bool false, .val 0], .accept⟩, ⟨[.bool false, .val 1], (.state 2)⟩, ⟨[.bool false, .val 7], (.state 4)⟩, ⟨[.bool false, .val 148], (.state 3)⟩, ⟨[.bool false, .wild], .reject⟩], default := .reject } },
             { name := "parse_nop", extracts := [], counters := [.decLiteral "pc" 1], advances := [.literal 1], trans := .goto (.state 1) },
             { name := "parse_router_alert", extracts := [⟨"router_alert", "ipv4_opt_router_alert_h", 4, false⟩], counters := [.decLiteral "pc" 4], advances := [], trans := .goto (.state 1) },
@@ -355,7 +355,7 @@ def vocab : Vocab :=
         requires := [("routing_type", [4])],
         machine := some {
           states := [
-            { name := "start", extracts := [⟨"hdr", "srv6_h", 8, false⟩], counters := [.set "pc" { byteOff := 4, mask := 255, shift := 0, scale := 1, base := 0, addend := 1 }], advances := [], trans := .select { keys := [.field "hdr" false 16 8], cases := [⟨[.val 4], (.state 1)⟩], default := .reject } },
+            { name := "start", extracts := [⟨"hdr", "srv6_h", 8, false⟩], counters := [.set "pc" "hdr" { byteOff := 4, mask := 255, shift := 0, scale := 1, base := 0, addend := 1 }], advances := [], trans := .select { keys := [.field "hdr" false 16 8], cases := [⟨[.val 4], (.state 1)⟩], default := .reject } },
             { name := "walk", extracts := [], counters := [], advances := [], trans := .select { keys := [.counterIsZero "pc"], cases := [⟨[.bool true], .accept⟩, ⟨[.bool false], (.state 2)⟩], default := (.state 2) } },
             { name := "consume_seg", extracts := [⟨"segments", "srv6_seg_h", 16, true⟩], counters := [.decLiteral "pc" 1], advances := [], trans := .goto (.state 1) }],
           entry := 0,
@@ -385,7 +385,7 @@ def vocab : Vocab :=
         maxDepth := 40,
         machine := some {
           states := [
-            { name := "start", extracts := [⟨"hdr", "tcp_h", 20, false⟩], counters := [.set "pc" { byteOff := 12, mask := 240, shift := 4, scale := 4, base := 20, addend := 0 }], advances := [], trans := .select { keys := [.field "hdr" false 96 4], cases := [⟨[.val 5], .accept⟩], default := (.state 1) } },
+            { name := "start", extracts := [⟨"hdr", "tcp_h", 20, false⟩], counters := [.set "pc" "hdr" { byteOff := 12, mask := 240, shift := 4, scale := 4, base := 20, addend := 0 }], advances := [], trans := .select { keys := [.field "hdr" false 96 4], cases := [⟨[.val 5], .accept⟩], default := (.state 1) } },
             { name := "parse_options", extracts := [], counters := [], advances := [], trans := .select { keys := [.counterIsZero "pc", .lookahead 8], cases := [⟨[.bool true, .wild], .accept⟩, ⟨[.bool false, .val 0], .accept⟩, ⟨[.bool false, .val 1], (.state 2)⟩, ⟨[.bool false, .val 2], (.state 3)⟩, ⟨[.bool false, .val 3], (.state 4)⟩, ⟨[.bool false, .val 4], (.state 5)⟩, ⟨[.bool false, .val 5], (.state 7)⟩, ⟨[.bool false, .val 8], (.state 6)⟩, ⟨[.bool false, .wild], (.state 8)⟩], default := (.state 8) } },
             { name := "parse_nop", extracts := [], counters := [.decLiteral "pc" 1], advances := [.literal 1], trans := .goto (.state 1) },
             { name := "parse_mss", extracts := [⟨"mss", "tcp_opt_mss_h", 4, false⟩], counters := [.decLiteral "pc" 4], advances := [], trans := .select { keys := [.field "mss" false 8 8], cases := [⟨[.val 4], (.state 1)⟩], default := .reject } },

@@ -251,6 +251,8 @@ parser SRv6Parser(packet_in pkt, out srv6_h hdr, ...) {
 
 start state の `transition select(<primary field>)` に `default: reject` を持たせると、resolver が `DispatchSelfValidating` を合成し、親側に dispatch const が無くても chain を許可します。実行時には reject の判定が走ります。複数値を許容する場合は `1: accept; 2: accept; ...` のように case を並べます。
 
+reject しない case のすべてで値が決まる primary のフィールドが、少なくとも 1 つ必要です。2 つのフィールドの select に `(1, _): accept;` と `(_, 1): accept;` を並べた場合は、そのようなフィールドがないので、親に対する dispatch const を宣言します。start state の write-back が書き換えるフィールドは、これに数えません。
+
 なお、`transition select` に `default` を書かなかった場合も暗黙に reject になります。P4-16 の spec ではこのケースは未規定ですが、codegen の決定性を保つため reject に固定しています。
 
 ### 6.3 state 本体に statement を書く
@@ -260,7 +262,7 @@ start state の `transition select(<primary field>)` に `default: reject` を�
 | `pkt.extract(<out>)` | aux や primary を取り込み、R4 を進めます。 | 対象の header は byte-aligned である必要があります。同じ aux を複数の state で extract すると、filter はパケットが最後に通った extract の位置を読みます。 |
 | `pkt.extract(<stack>.next)` | スタックに 1 要素を push します。 | push は 1 つの state につき 1 回までです。 |
 | `pkt.advance(...)` | byte 単位でスキップします。テンプレートは §7.1 の 3 種です。 | primary フィールドで駆動する advance は extract と同じ state に置けないため、専用の state に分けます。aux 駆動、lookahead、literal の advance は同じ state に置けます。 |
-| `pc.set(...)` / `pc.decrement(...)` | ParserCounter の操作 (§7.8) | set の対象にできるフィールドは primary の中に限ります。 |
+| `pc.set(...)` / `pc.decrement(...)` | ParserCounter の操作 (§7.8) | `set` が読むフィールドは 1 byte 以内です。その header は、state に至るすべての経路で extract しておきます。 |
 
 1 つの state の中では `extract`、counter 操作、`advance` の順に書くのが基本です。
 
@@ -643,7 +645,7 @@ annotation はすべて structured 形式 `@name[k=v, ...]` で書きます。�
 | `@kunai_option_segment` | parser | `name` 必須 | DSL の option セグメント名を `options` から変更します。 |
 | `@kunai_option_region` | parser | `on_fault` 必須 (`skip` / `fail`) | header が長さを宣言する counter 区切りの walk で、parse 失敗時の扱いを `skip` か `fail` で決めます。省略時は `skip` ですが、byte で数えない領域では `fail` の明示が必要です (spec D-029)。詳細と条件は表の下を参照してください。 |
 | `@kunai_layout` | parser param の `out X[N]` | `after` 必須。値は `primary` または他 stack 名 | declare-only スタックの base offset を anchor し、push されない top-level スタックには必須です。SRv6 は §7.4 の element-driven walk を使い base が push state から決まるため、bundled vocab では現在使われていません。loader は引き続きサポートします。 |
-| `@kunai_stack_count` | parser param の `out X[N]` | `field` 必須、`offset` | `any` / `all` quantifier 用の実行時要素数を、primary の `field` 値 + `offset` で与えます。`field` は byte-aligned な 8 bit です。counter から導出した要素数 (§7.4) より、この宣言を優先します。parser が push するほかの stack では walk が要素を数えるので、宣言しても効果はありません。 |
+| `@kunai_stack_count` | parser param の `out X[N]` | `field` 必須、`offset` | `any` / `all` quantifier 用の実行時要素数を、primary の `field` 値 + `offset` で与えます。`field` は byte-aligned な 8 bit です。要素数を counter から導出する stack (§7.4) では、seed と異なる宣言はエラーになります。parser が push するほかの stack では walk が要素を数えるので、宣言しても効果はありません。 |
 
 `@kunai_option_region` の動作と制約は次のとおりです。
 
@@ -700,7 +702,8 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `state "X" pushes N stack entries; MVP allows at most one` | push は 1 つの state に 1 回までです。 |
 | `state "X" mixes pkt.extract with primary-targeted pkt.advance` | primary 駆動の advance を専用の state に分離します。 |
 | `has no start state` | P4-16 で必須の `state start` がありません。 |
-| `no packet leads parser "P" to accept` | すべての経路が reject で終わるので、どのフィルタも一致しません。先に書いた `_` の case に隠れている case がないか確かめます。 |
+| `no packet leads parser "P" to accept` | すべての経路が reject で終わり、ループもないので、どのフィルタも一致しません。先に書いた `_` の case に隠れている case がないか確かめます。 |
+| `@kunai_stack_count gives stack "X" F + K entries, but the parser pushes G + L of them` | 要素数が annotation と `pc.set` で食い違っています (§7.4)。annotation を消します。 |
 | `state "S" belongs to the loop of state "L" and is also entered from state "T"` | TLV の loop に属する state は、その loop の中でだけ動きます (§7.7)。`T` からの経路には、同じ内容の別の state を用意します。 |
 | `the parser starts in state "S", which the loop of state "L" also runs` | 開始 state は loop の一部にできません。loop には専用の state を用意します。 |
 | `` stack "X" lies behind option "Y", whose header "Y_h" has no byte-aligned `bit<8> length` field `` | option の後ろに並ぶ要素の数は、その option の `length` から求めます (§7.7)。長さの byte をこの名前で宣言します。 |

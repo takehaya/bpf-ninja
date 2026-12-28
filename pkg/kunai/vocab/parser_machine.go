@@ -119,7 +119,9 @@ func buildMachine(p *p4lite.Parser, file *p4lite.File, primary *p4lite.Header, s
 	if err := checkLoopBodies(states, source); err != nil {
 		return nil, err
 	}
-	if !slices.ContainsFunc(states, func(s *ParseState) bool {
+	// A loop may also end at MAX_DEPTH, which accepts (spec D-026), or in a
+	// region fault that is skipped (D-029).
+	if !hasLoop(states) && !slices.ContainsFunc(states, func(s *ParseState) bool {
 		return s.Trans.Kind == TransAccept || slices.Contains(TransitionTargets(s.Trans), StateAccept)
 	}) {
 		return nil, fmt.Errorf("%s:%s: no packet leads parser %q to accept", source, p.Pos, p.Name)
@@ -826,15 +828,9 @@ func buildCounter(cs *p4lite.CounterCallStmt, ctx *buildCtx) (CounterOp, error) 
 		// counter.set permits the bare-cast scale=1 add form
 		// (`(bit<N>)(hdr.<F> + K)`) for element counts, so allow a
 		// sub-byte scale here (pkt.advance keeps the S ≥ 3 requirement).
-		skip, h, err := lowerCastShiftSkip(cs.Target, cs.FieldName, cs.BaseWords, cs.Mask, cs.ScaleLog2, cs.Addend, true, cs.Counter+".set", ctx, cs.Pos)
+		skip, err := lowerCastShiftSkip(cs.Target, cs.FieldName, cs.BaseWords, cs.Mask, cs.ScaleLog2, cs.Addend, true, cs.Counter+".set", ctx, cs.Pos)
 		if err != nil {
 			return CounterOp{}, err
-		}
-		// Counter set stores its byte expression into a layer-entry-
-		// anchored slot, so the source field must live in the primary
-		// header. Aux counters would need a different anchoring path.
-		if h != ctx.primary {
-			return CounterOp{}, fmt.Errorf("%s:%s: %s.set target %q is not the primary header %q", ctx.source, cs.Pos, cs.Counter, h.Name, ctx.primary.Name)
 		}
 		return CounterOp{
 			Kind:      CounterOpSet,
@@ -1006,27 +1002,22 @@ func lookupAuxFieldByteOffset(target, fieldName string, ctx *buildCtx, pos p4lit
 // (subtract form, userMask=0) or `((bit<N>)(hdr.<F> & MASK)) << S`
 // (mask form, baseWords=0, userMask=MASK) AdvanceField
 // template — shared by `pkt.advance` (AdvanceField) and
-// `<counter>.set` — into a HeaderLength five-tuple plus the resolved
-// header pointer. variableTailSkip consumes the tuple to drive a
-// trailer skip; the counter-set path stores the same byte count into
-// a stack slot. opName labels the source-level construct so error
-// diagnostics still name what the user wrote. The returned header
-// lets callers apply their own primary-only check — counter.set
-// always wants primary (the layer-entry slot anchors the load),
-// pkt.advance permits aux for the SACK-style option-with-trailing-
-// array shape.
-func lowerCastShiftSkip(target, fieldName string, baseWords, userMask, scaleLog2, addend int, allowSubByteScale bool, opName string, ctx *buildCtx, pos p4lite.Position) (*HeaderLength, *p4lite.Header, error) {
+// `<counter>.set` — into a HeaderLength five-tuple. variableTailSkip
+// consumes the tuple to drive a trailer skip; the counter-set path stores
+// the same byte count into a stack slot. opName labels the source-level
+// construct so error diagnostics still name what the user wrote.
+func lowerCastShiftSkip(target, fieldName string, baseWords, userMask, scaleLog2, addend int, allowSubByteScale bool, opName string, ctx *buildCtx, pos p4lite.Position) (*HeaderLength, error) {
 	h, ok := ctx.headerRefs[target]
 	if !ok {
-		return nil, nil, fmt.Errorf("%s:%s: %s target %q is not an `out` header parameter", ctx.source, pos, opName, target)
+		return nil, fmt.Errorf("%s:%s: %s target %q is not an `out` header parameter", ctx.source, pos, opName, target)
 	}
 	bitOff, fieldBits, ok := findFieldBitWindow(h, fieldName)
 	if !ok {
-		return nil, nil, fmt.Errorf("%s:%s: %s references unknown field %q in header %q", ctx.source, pos, opName, fieldName, h.Name)
+		return nil, fmt.Errorf("%s:%s: %s references unknown field %q in header %q", ctx.source, pos, opName, fieldName, h.Name)
 	}
 	bitInByte := bitOff % 8
 	if bitInByte+fieldBits > 8 {
-		return nil, nil, fmt.Errorf("%s:%s: %s field %q crosses a byte boundary (bits [%d,%d) — only single-byte fields are supported)", ctx.source, pos, opName, fieldName, bitOff, bitOff+fieldBits)
+		return nil, fmt.Errorf("%s:%s: %s field %q crosses a byte boundary (bits [%d,%d) — only single-byte fields are supported)", ctx.source, pos, opName, fieldName, bitOff, bitOff+fieldBits)
 	}
 	// pkt.advance moves R4 in whole bytes, so a sub-byte scale has no
 	// lowering there (require S ≥ 3 = scale ≥ 8). counter.set stores a
@@ -1040,10 +1031,10 @@ func lowerCastShiftSkip(target, fieldName string, baseWords, userMask, scaleLog2
 	// to scale=1, so any masked/subtracting shifted form below S=3 stays a
 	// loud reject even when allowSubByteScale is set.
 	if scaleLog2 < 3 && (!allowSubByteScale || scaleLog2 != 0 || userMask != 0 || baseWords != 0) {
-		return nil, nil, fmt.Errorf("%s:%s: %s shift S=%d is sub-byte (scale must be a whole byte: use S ≥ 3, or the shift-free bare-cast `(bit<N>)(hdr.<F> + K)` element-count form)", ctx.source, pos, opName, scaleLog2)
+		return nil, fmt.Errorf("%s:%s: %s shift S=%d is sub-byte (scale must be a whole byte: use S ≥ 3, or the shift-free bare-cast `(bit<N>)(hdr.<F> + K)` element-count form)", ctx.source, pos, opName, scaleLog2)
 	}
 	if baseWords != 0 && userMask != 0 {
-		return nil, nil, fmt.Errorf("%s:%s: %s combines subtract (-K) and mask (& MASK) forms; only one is supported at a time", ctx.source, pos, opName)
+		return nil, fmt.Errorf("%s:%s: %s combines subtract (-K) and mask (& MASK) forms; only one is supported at a time", ctx.source, pos, opName)
 	}
 	scaleBytes := 1
 	if scaleLog2 >= 3 {
@@ -1056,7 +1047,7 @@ func lowerCastShiftSkip(target, fieldName string, baseWords, userMask, scaleLog2
 		// that doesn't fit so the byte-shifted mask stays inside the
 		// field's own bit window. Parser already rejects userMask=0.
 		if userMask >= (1 << fieldBits) {
-			return nil, nil, fmt.Errorf("%s:%s: %s mask MASK=0x%x exceeds the %d-bit field %q (max 0x%x)", ctx.source, pos, opName, userMask, fieldBits, fieldName, (1<<fieldBits)-1)
+			return nil, fmt.Errorf("%s:%s: %s mask MASK=0x%x exceeds the %d-bit field %q (max 0x%x)", ctx.source, pos, opName, userMask, fieldBits, fieldName, (1<<fieldBits)-1)
 		}
 		mask = userMask << lsbShift
 	}
@@ -1067,11 +1058,11 @@ func lowerCastShiftSkip(target, fieldName string, baseWords, userMask, scaleLog2
 		Scale:      scaleBytes,
 		Base:       baseWords * scaleBytes,
 		Addend:     addend,
-	}, h, nil
+	}, nil
 }
 
 func buildAdvanceField(as *p4lite.AdvanceStmt, ctx *buildCtx) (AdvanceOp, error) {
-	skip, _, err := lowerCastShiftSkip(as.Target, as.FieldName, as.BaseWords, as.Mask, as.ScaleLog2, 0, false, "pkt.advance", ctx, as.Pos)
+	skip, err := lowerCastShiftSkip(as.Target, as.FieldName, as.BaseWords, as.Mask, as.ScaleLog2, 0, false, "pkt.advance", ctx, as.Pos)
 	if err != nil {
 		return AdvanceOp{}, err
 	}

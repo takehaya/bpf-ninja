@@ -103,8 +103,8 @@ func callbackCounterEnv() counterEnv {
 }
 
 // emitCounterOp lowers one CounterOp under a given register/ABI env.
-// at is where the header the op reads lies (the primary header for a set,
-// the named one for a field decrement; the other forms read no header).
+// at is where the header the op reads lies (a set and a field decrement name
+// one; the other forms read no header).
 // failLabel is the destination on bounds-check failure (dslReject inline,
 // breakLabel inside a callback).
 func (c *pmCtx) emitCounterOp(op vocab.CounterOp, at headerAt, env counterEnv, failLabel string) (asm.Instructions, error) {
