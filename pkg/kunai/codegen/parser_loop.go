@@ -20,15 +20,6 @@ func (c *pmCtx) emitSelfLoop(state *vocab.ParseState, stateIdx int) (asm.Instruc
 	if len(state.Counters) > 0 || len(state.Advances) > 0 {
 		return nil, nil, fmt.Errorf("%w: parser-machine state %q of %s loops on itself with counter operations or pkt.advance, which the bpf_loop walk does not replay", ErrNotImplemented, state.Name, c.spec.Name)
 	}
-	// A lookahead past the packet takes the select's default arm (spec
-	// D-033); the walk would reject the packet instead.
-	if sel := state.Trans.Select; sel != nil {
-		for _, k := range sel.Keys {
-			if k.Kind == vocab.SelectKeyLookahead {
-				return nil, nil, fmt.Errorf("%w: parser-machine state %q of %s loops on itself on a lookahead key, which the bpf_loop walk cannot read past the packet as the spec does", ErrNotImplemented, state.Name, c.spec.Name)
-			}
-		}
-	}
 	cbSym := c.selfLoopCbSym(stateIdx)
 	callback, err := c.emitSelfLoopCallback(state, stateIdx, cbSym)
 	if err != nil {
@@ -423,7 +414,7 @@ func (c *pmCtx) emitAccPrelude(sel *vocab.SelectOp, atoms []accAtom, breakLabel 
 	// the prelude runs before the dispatch cascade, so it never collides.
 	kindSlot := stashKeySlots[0]
 	noKind := breakLabel + "_no_kind" // unique per callback, as breakLabel is
-	insns := emitKindLoad(asm.R0, sel, shape, noKind, breakLabel)
+	insns := c.emitKindLoad(asm.R0, sel, shape, noKind, breakLabel)
 	insns = append(insns, asm.StoreMem(asm.R10, kindSlot, asm.R0, asm.DWord))
 
 	for _, atom := range atoms {
@@ -618,7 +609,7 @@ func (c *pmCtx) emitDynamicAuxSlotPrelude(sel *vocab.SelectOp, breakLabel string
 		return nil, err
 	}
 	noKind := breakLabel + "_no_kind" // unique per callback, as breakLabel is
-	insns := emitKindLoad(asm.R1, sel, shape, noKind, breakLabel)
+	insns := c.emitKindLoad(asm.R1, sel, shape, noKind, breakLabel)
 	for idx, layout := range demand {
 		if isStackCountLayout(c.layer, layout) {
 			continue // counted at the push, not dispatched on a kind byte
@@ -638,16 +629,24 @@ func (c *pmCtx) emitDynamicAuxSlotPrelude(sel *vocab.SelectOp, breakLabel string
 }
 
 // emitKindLoad reads the kind of the option at a walk callback's cursor
-// into dst. A 16-bit kind behind a counter can reach past the region, which
-// R5 ends: it is read up to the packet's end (R6, see
-// boundRegionChecksByPacketEnd), and unreadable is taken when that comes
-// first. Any other kind that does not fit rejects.
-func emitKindLoad(dst asm.Register, sel *vocab.SelectOp, shape selectKeyShape, unreadable, rejectLabel string) asm.Instructions {
-	end, fail := asm.R5, rejectLabel
-	if hasCounterAndKindKeys(sel) && shape.bits == 16 {
-		end, fail = asm.R6, unreadable
+// into dst (R0 or R1; the other one is scratch), or jumps to unreadable when
+// the packet ends before the kind does. The end of a counted region, R5
+// behind a counter, does not limit the kind; the packet's end is R6 there
+// (boundRegionChecksByPacketEnd). In a region counted in bytes one byte is
+// left while the counter is not zero, so an 8-bit kind always fits.
+func (c *pmCtx) emitKindLoad(dst asm.Register, sel *vocab.SelectOp, shape selectKeyShape, unreadable, rejectLabel string) asm.Instructions {
+	addr := callbackSelectAddr("kind", rejectLabel)
+	if addr.dst = dst; dst == addr.scalarReg {
+		addr.scalarReg = asm.R0
 	}
-	return append(boundedScalarLoad(dst, asm.R4, asm.R3, end, shape.loadSize, fail), shape.normalize(dst)...)
+	if hasCounterAndKindKeys(sel) {
+		loop := slices.IndexFunc(c.machine.States, func(s *vocab.ParseState) bool { return s.Trans.Select == sel })
+		if shape.bits == 8 && c.isByteRegion(loop) {
+			return append(boundedScalarLoad(dst, asm.R4, asm.R3, asm.R5, shape.loadSize, rejectLabel), shape.normalize(dst)...)
+		}
+		addr.scratchEnd = asm.R6
+	}
+	return emitLookaheadKey(addr, shape, unreadable)
 }
 
 // landAt puts label behind insns when one of them jumps there.
@@ -724,6 +723,10 @@ func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cb
 	// otherwise makes every iteration precise on Linux 6.6 and 6.15.
 	// Counter-only (Geneve) callbacks do not need it.
 	if c.accPlan.atomsFor(c.layer) != nil || c.regionCounter != "" {
+		last := int32(ScratchBufSize) // a kind there is unreadable, which is no fault
+		if c.regionCounter != "" {
+			last-- // the region has not ended at the cursor
+		}
 		insns = append(insns,
 			asm.Mov.Reg(asm.R0, asm.R4),
 			asm.Add.Imm(asm.R0, 1),
@@ -731,25 +734,10 @@ func (c *pmCtx) emitMultiStateCallback(entry *vocab.ParseState, entryIdx int, cb
 			asm.LoadMem(asm.R0, asm.R4, 0, asm.Byte),
 			asm.Xor.Reg(asm.R3, asm.R0),
 			asm.Xor.Reg(asm.R3, asm.R0),
-			asm.JGT.Imm(asm.R3, int32(ScratchBufSize)-1, rejectLabel),
+			asm.JGT.Imm(asm.R3, last, rejectLabel),
 		)
 	}
-	// Per-case dispatch over the lookahead<bit<N>>() key. Use the
-	// existing emitSelectGeneric machinery with a callback-flavoured
-	// selectAddr that materialises the bytes at R4+R3.
 	addr := callbackSelectAddr("tlvcb", rejectLabel)
-	// Bound-check the peek (the widest lookahead key's load) before any
-	// case body runs. The per-case bounded load re-checks, but this
-	// coarse guard keeps the cascade off a short tail.
-	if !hasCounterAndKindKeys(entry.Trans.Select) {
-		peekBytes := selectPeekBytes(entry.Trans.Select)
-		insns = append(insns,
-			asm.Mov.Reg(asm.R0, asm.R4),
-			asm.Add.Reg(asm.R0, asm.R3),
-			asm.Add.Imm(asm.R0, int32(peekBytes)),
-			asm.JGT.Reg(asm.R0, asm.R5, rejectLabel),
-		)
-	}
 
 	// Slot-store prelude must run BEFORE the dispatch cascade, not
 	// inside the case bodies — the per-iter slot value has to be a
@@ -919,13 +907,17 @@ func (c *pmCtx) emitMultiStateDispatch(entry *vocab.ParseState, entryIdx int, ad
 	if sel.IsCounterIsZero() {
 		return c.emitMultiStateCounterDispatch(entry, entryIdx, breakLabel, continueLabel)
 	}
-	// Single key, single byte (validated by vocab.IsMultiStateLoopEntry).
+	// A single lookahead key (validated by vocab.IsMultiStateLoopEntry). One
+	// that cannot be read takes the arm of any other kind (D-033).
 	shape, err := c.resolveSelectKey(sel.Keys[0], nil)
 	if err != nil {
 		return nil, err
 	}
 	kindArms, rest := sel.KindArms(false)
-	var insns asm.Instructions
+	restLabel := fmt.Sprintf("%s_rest_%d", c.labelNS, c.selectCounter())
+	insns := c.emitKindLoad(asm.R0, sel, shape, restLabel, c.selfLoopCbSym(entryIdx)+"_reject")
+	insns = append(insns, asm.StoreMem(asm.R10, stashKeySlots[0], asm.R0, asm.DWord))
+	addr.stashed = map[int]bool{0: true}
 	for _, arm := range kindArms {
 		caseSkip := fmt.Sprintf("%s_%s_%d_skip", c.labelNS, addr.labelTag, c.selectCounter())
 		insns = append(insns, emitKeyCompare(addr, shape, 0, arm.Kind, caseSkip)...)
@@ -936,6 +928,7 @@ func (c *pmCtx) emitMultiStateDispatch(entry *vocab.ParseState, entryIdx int, ad
 		insns = append(insns, body...)
 		insns = append(insns, landingNoop(caseSkip))
 	}
+	insns = append(insns, landingNoop(restLabel))
 	body, err := c.emitMultiStateCaseBody(rest, entryIdx, breakLabel, continueLabel)
 	if err != nil {
 		return nil, err
@@ -1023,7 +1016,7 @@ func (c *pmCtx) emitMultiStateCounterKindDispatch(entry *vocab.ParseState, entry
 	defaultLabel := fmt.Sprintf("%s_default_%d", c.labelNS, c.selectCounter())
 	// All arms inspect the same discriminator; read it once with bounds. One
 	// that cannot be read takes the arm of any other kind (D-033).
-	insns = append(insns, emitKindLoad(asm.R0, sel, kindShape, defaultLabel, c.selfLoopCbSym(entryIdx)+"_reject")...)
+	insns = append(insns, c.emitKindLoad(asm.R0, sel, kindShape, defaultLabel, c.selfLoopCbSym(entryIdx)+"_reject")...)
 	insns = append(insns, asm.StoreMem(asm.R10, stashKeySlots[kindIdx], asm.R0, asm.DWord))
 	arms := &counterKindArms{
 		c:                 c,
@@ -1530,9 +1523,14 @@ func (c *pmCtx) emitCallbackSelect(sel *vocab.SelectOp, fromState int, breakLabe
 	if err := c.validateSelfLoopSelectTargets(sel, fromState); err != nil {
 		return nil, err
 	}
-	return c.emitSelectGeneric(sel, addr, func(target int) string {
+	keys, err := c.emitStashLookaheadKeys(sel, &addr)
+	if err != nil {
+		return nil, err
+	}
+	insns, err := c.emitSelectGeneric(sel, addr, func(target int) string {
 		return callbackSelectTarget(target, fromState, breakLabel, continueLabel, rejectLabel)
 	})
+	return append(keys, insns...), err
 }
 
 // transitionRefsState reports whether the transition has any branch

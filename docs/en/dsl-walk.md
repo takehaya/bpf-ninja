@@ -139,7 +139,7 @@ The callback emits the state's extracts and its transitions.
 A transition back to itself returns 0 to continue, and accept returns 1.
 Reject, a header cut by the end of the packet and a malformed length write -1 to the ctx `offset` and return 1.
 After the loop, the main instructions reject the packet when the cursor is above `ScratchBufSize`, and otherwise jump to the done landing.
-A self-looping state that also transitions to another state, has counter operations or `pkt.advance`, or selects on a lookahead does not compile (`ErrNotImplemented`).
+A self-looping state that also transitions to another state, or has counter operations or `pkt.advance`, does not compile (`ErrNotImplemented`).
 
 ### Mechanism 4: a stack of aux headers
 
@@ -168,6 +168,7 @@ The entry state branches on the lookahead kind, and each sibling state extracts 
 `vocab.IsMultiStateLoopEntry` finds this shape, and `vocab.MultiStateLoopAbsorbedStates` absorbs the siblings into the callback of the entry.
 `emitMultiStateSelfLoop` calls bpf_loop, and `emitMultiStateCallback` builds the callback.
 
+`emitKindLoad` reads exactly the bytes of the kind, up to the end of the packet. A kind that does not fit takes the branch of any other kind.
 There is no inline first iteration, so the iteration limit is `MAX_DEPTH + 1`; above `parserTLVLoopCap`, 64, it is `ErrNotImplemented`.
 The entry of the bundled tcp.p4 branches on the pair of `pc.is_zero()` and the lookahead, so the counter handling of Mechanism 8 applies as well.
 

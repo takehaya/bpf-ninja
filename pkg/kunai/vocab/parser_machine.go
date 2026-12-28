@@ -1234,9 +1234,9 @@ func buildSelectKey(k p4lite.SelectKey, ctx *buildCtx) (SelectKey, error) {
 		}
 		return SelectKey{Kind: SelectKeyField, Field: ref, Pos: k.Pos}, nil
 	case p4lite.SelectKeyLookahead:
-		// Codegen loads a lookahead key as the next power-of-two
-		// LDX, byte-swaps, and shifts/masks to the key width. It
-		// supports byte-multiple widths up to 24 bits (e.g. a
+		// Codegen loads exactly the bytes of a lookahead key and
+		// brings them to host order. It supports byte-multiple
+		// widths up to 24 bits (e.g. a
 		// Geneve option class+type discriminator); a 24-bit value
 		// still fits a JNE.Imm case compare.
 		if !allowedLookaheadBits(k.Bits) {
@@ -1405,8 +1405,7 @@ func IsMultiStateLoopEntry(states []*ParseState, idx int) bool {
 
 // allowedLookaheadBits reports whether a lookahead select-key width is
 // one codegen can lower: byte-multiple up to 24 bits (8 = TLV kind
-// byte, 24 = Geneve option class+type). The value is loaded as the
-// next power-of-two LDX, byte-swapped, then shifted/masked.
+// byte, 24 = Geneve option class+type).
 func allowedLookaheadBits(bits int) bool {
 	return bits == 8 || bits == 16 || bits == 24
 }

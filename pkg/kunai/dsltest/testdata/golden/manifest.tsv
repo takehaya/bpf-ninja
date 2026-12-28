@@ -373,18 +373,18 @@ xdp_entry	eth/ipv4/udp/esp[spi != 0]	-	code=ae1f411da3c756be meta=5ee214e8b4c273
 xdp_entry	eth/ipv4/udp/esp[spi == 287454020]	-	code=09c6c1a676d191e2 meta=5ee214e8b4c27377 main=111 cb=0
 xdp_entry	eth/ipv4/udp/geneve where (geneve.flags & C) != 0	-	code=8666823d584f64d1 meta=5ee214e8b4c27377 main=155 cb=0
 xdp_entry	eth/ipv4/udp/geneve where (geneve.flags & O) != 0	-	code=00d3a166c15b44bd meta=5ee214e8b4c27377 main=155 cb=0
-xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.exists	-	code=32ab6157772c971e meta=5ee214e8b4c27377 main=180 cb=75
-xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.ingress_port != 7	-	code=eb8c55859c02d7bb meta=5ee214e8b4c27377 main=194 cb=75
-xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.ingress_port == 7	-	code=015b139ee0c7a582 meta=5ee214e8b4c27377 main=194 cb=75
-xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.ingress_port > 16384	-	code=88bf6eee699d204a meta=5ee214e8b4c27377 main=194 cb=75
-xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.ingress_port[0:7] == 64	-	code=1d3f0456f8550f54 meta=5ee214e8b4c27377 main=193 cb=75
-xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.rsv == 1	-	code=3603b2b681985c80 meta=5ee214e8b4c27377 main=194 cb=75
-xdp_entry	eth/ipv4/udp/geneve where geneve.options.valid	-	code=becf6568bf038af8 meta=5ee214e8b4c27377 main=176 cb=63
-xdp_entry	eth/ipv4/udp/geneve where not geneve.options.valid	-	code=7959d9b2f67de530 meta=5ee214e8b4c27377 main=178 cb=63
+xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.exists	-	code=e579dc91b84feb9e meta=5ee214e8b4c27377 main=180 cb=80
+xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.ingress_port != 7	-	code=124453ec730fba32 meta=5ee214e8b4c27377 main=194 cb=80
+xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.ingress_port == 7	-	code=3bb4697405540011 meta=5ee214e8b4c27377 main=194 cb=80
+xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.ingress_port > 16384	-	code=29ac2d742fa47ef7 meta=5ee214e8b4c27377 main=194 cb=80
+xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.ingress_port[0:7] == 64	-	code=220a27bfaccf445e meta=5ee214e8b4c27377 main=193 cb=80
+xdp_entry	eth/ipv4/udp/geneve where geneve.options.OVN.rsv == 1	-	code=409e5157350b67ab meta=5ee214e8b4c27377 main=194 cb=80
+xdp_entry	eth/ipv4/udp/geneve where geneve.options.valid	-	code=c4ac131fa38d8683 meta=5ee214e8b4c27377 main=176 cb=65
+xdp_entry	eth/ipv4/udp/geneve where not geneve.options.valid	-	code=8f8e0ab724a87788 meta=5ee214e8b4c27377 main=178 cb=65
 xdp_entry	eth/ipv4/udp/geneve where udp.dport == 6081	-	code=439380ba098b17e2 meta=5ee214e8b4c27377 main=151 cb=0
-xdp_entry	eth/ipv4/udp/geneve[options.valid]	-	code=8c490cedf3d85fd4 meta=5ee214e8b4c27377 main=183 cb=63
-xdp_entry	eth/ipv4/udp/geneve[ovn.ingress_port == 32767]	-	code=bfe918c52e52d4a8 meta=5ee214e8b4c27377 main=198 cb=75
-xdp_entry	eth/ipv4/udp/geneve[ovn.rsv == 1]	-	code=94651687fd12d916 meta=5ee214e8b4c27377 main=198 cb=75
+xdp_entry	eth/ipv4/udp/geneve[options.valid]	-	code=de74608f738d89e3 meta=5ee214e8b4c27377 main=183 cb=65
+xdp_entry	eth/ipv4/udp/geneve[ovn.ingress_port == 32767]	-	code=2881ae7295a81b29 meta=5ee214e8b4c27377 main=198 cb=80
+xdp_entry	eth/ipv4/udp/geneve[ovn.rsv == 1]	-	code=50de32fcb1c9bcb8 meta=5ee214e8b4c27377 main=198 cb=80
 xdp_entry	eth/ipv4/udp/geneve[vni == 100]	-	code=4cfa086548887ea1 meta=5ee214e8b4c27377 main=150 cb=0
 xdp_entry	eth/ipv4/udp/geneve[vni == 101]	-	code=5da814a9ab766d27 meta=5ee214e8b4c27377 main=150 cb=0
 xdp_entry	eth/ipv4/udp/geneve[vni in @vnis]	vnis:32	code=450859acdf1fa48a meta=2a1a4735196b7583 main=148 cb=0

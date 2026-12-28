@@ -49,6 +49,12 @@ parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
     state skip { pkt.advance(8); transition walk; }
 }
 `},
+	{"loop selected on a lookahead", auxPositionTailHeaders + stackDepth + `
+parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
+    state start { pkt.extract(h); transition select(h.b) { 0: accept; default: more; } }
+    state more { pkt.extract(s.next); transition select(pkt.lookahead<bit<8>>()) { 1: more; 2: more; 0: reject; default: accept; } }
+}
+`},
 	{"pushed state by state", auxPositionHeaders + stackDepth + `
 parser F(packet_in pkt, out foo_h h, out o_h[4] s) {
     state start { pkt.extract(h); transition select(h.b) { 0: second; default: first; } }
@@ -169,9 +175,6 @@ func TestStackEntriesMatchWalk(t *testing.T) {
 				for range 600 {
 					w := walker{spec: v["foo"], layer: 14, pkt: stackPacket(rnd)}
 					accepted := w.run()
-					if w.pastEnd {
-						continue
-					}
 					var e entries
 					for _, off := range w.stacks["s"] {
 						e.k, e.pad = append(e.k, uint64(w.pkt[off])), append(e.pad, uint64(w.pkt[off+1]))

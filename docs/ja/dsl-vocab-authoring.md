@@ -447,7 +447,7 @@ const bit<8> GRE_OPT_LEN_K             = 4;
 kind byte で dispatch する TLV 列です。形状の要件は `IsMultiStateLoopEntry` が定義しており、次のとおりです。
 
 - `parse_options` のような entry state は本体が空で、`transition select` だけを持ちます。
-- select の鍵は `pkt.lookahead<bit<N>>()` 単独、`<counter>.is_zero()` 単独、その 2 本のタプルのいずれかです。N は 8、16、24 のいずれかです。
+- select の鍵は `pkt.lookahead<bit<N>>()` 単独、`<counter>.is_zero()` 単独、その 2 本のタプルのいずれかです。N は 8、16、24 のいずれかです。kind の途中でパケットが終わるときは、ほかの kind と同じ case に進みます。
 - 各 case の遷移先は accept / reject か、entry に戻る sibling state です。sibling は直接戻るほかに、extract したヘッダのフィールドを `select` で検証し、正常なら entry、不正なら `default: reject;` に遷移できます。
 
 複数の case に当てはまるときは、P4 と同じく先に書いた case に進みます。`(false, _)` より後ろにある同じ counter 状態の case や、同じ kind の 2 つ目の case は効果がありません。counter が 0 のときの case でも `(true, 5): reject` のように kind を書けます。この場合は領域の直後の byte と比較し、遷移先は accept か reject に限ります。
@@ -601,7 +601,7 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 | `repeated foo needs a dispatch constant under itself` | 2 回以上繰り返せる quantifier、つまり `+`、`*`、上限が 2 以上の `{n,m}` には self-dispatch が要ります。§5.3 と spec D-037 のとおり `KUNAI_FOO_FOO_*` を宣言します。self-dispatch が無い protocol には `?` までしか付けられません。 |
 | `alternation alts disagree on dispatch for "tcp"` | dispatch が alt 間で揃わないこと自体はかまいません。Field dispatch でない alt が混ざったときに出るので、全 alt に Field const を宣言します。 |
 | `parser machine P self-loop depth N exceeds cap M` / `multi-state self-loop depth N exceeds cap M` | `<SELF>_MAX_DEPTH` を下げます。既定は 8 です。1 状態の self-loop は 32 まで、TLV walk のような multi-state loop は反復が `MAX_DEPTH` + 1 回で上限が 64 なので、`MAX_DEPTH` は 63 までです。 |
-| `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` / `loops on itself on a lookahead key` | 1 状態の self-loop が繰り返すのは extract と、取り出したフィールドで選ぶ自分自身・accept・reject への遷移だけです。accept のあとは次の layer の dispatch に任せます。ほかの状態へ抜けるループはどの形でも書けません。counter や `pkt.advance` には §7.7 の TLV walk か §7.8 の ParserCounter walk を使います。 |
+| `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` | 1 状態の self-loop が繰り返すのは extract と、取り出したフィールドか `pkt.lookahead` で選ぶ自分自身・accept・reject への遷移だけです。accept のあとは次の layer の dispatch に任せます。ほかの状態へ抜けるループはどの形でも書けません。counter や `pkt.advance` には §7.7 の TLV walk か §7.8 の ParserCounter walk を使います。 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` の反復は `<SELF>_MAX_DEPTH` 回で、上限は 32 です。`<SELF>_MAX_DEPTH` を下げるか、`foo{n,m}` で上限を明示します。 |
 | `select key h.f at L:C: the distance from h to the cursor is not fixed in this state` | 鍵が前の state で extract した header を指し、その間に可変長の読み飛ばしがあるか、state に入る経路 (loop を含む) によって位置が変わります。その header を extract する state に select を移します。 |
 | `state "S" reads a field of h, which no state on the way here extracts` | `pkt.advance` や counter の decrement が、state に入る経路のどれかで extract されない header を使っています。すべての経路で extract します。 |

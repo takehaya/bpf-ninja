@@ -140,7 +140,7 @@ callback は state の extract と遷移を生成します。
 reject、パケットの末尾で切れた header、不正な長さでは、ctx の `offset` に -1 を書いて 1 を返します。
 
 loop の後ろでは、cursor が `ScratchBufSize` を超えていれば main の命令列がパケットを reject し、そうでなければ done landing へ跳びます。
-ほかの state へも遷移する self-loop、counter 操作や `pkt.advance` を持つ self-loop、lookahead で select する self-loop はコンパイルできません (`ErrNotImplemented`)。
+ほかの state へも遷移する self-loop、counter 操作や `pkt.advance` を持つ self-loop はコンパイルできません (`ErrNotImplemented`)。
 
 ### Mechanism 4 で aux header の stack を読む
 
@@ -169,6 +169,7 @@ entry の state が lookahead の kind で分岐し、各 sibling の state が 
 `vocab.IsMultiStateLoopEntry` がこの形を見つけ、`vocab.MultiStateLoopAbsorbedStates` が sibling を entry の callback に取り込みます。
 `emitMultiStateSelfLoop` は bpf_loop を呼び、`emitMultiStateCallback` が callback を作ります。
 
+`emitKindLoad` は kind のバイト数だけをパケットの末尾まで読み、収まらない kind はほかの kind と同じ分岐に進みます。
 inline の 1 回目が無いので、反復の上限は `MAX_DEPTH + 1` で、`parserTLVLoopCap` の 64 を超えると `ErrNotImplemented` になります。
 同梱の tcp.p4 の entry は `pc.is_zero()` と lookahead の組で分岐するので、Mechanism 8 の counter の扱いも当てはまります。
 

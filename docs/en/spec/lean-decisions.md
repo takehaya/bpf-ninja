@@ -634,12 +634,7 @@ Remaining: repeating a protocol without a self edge (`srv6{0,2}`, `gre*`) is a t
 
     The end of a declared region does not limit a lookahead: a 16-bit kind of a `(<counter>.is_zero(), lookahead)` walk with one byte of the region left is read across that end.
 
-    Remaining in Go, where the spec takes the wildcard arm:
-    - A TLV walk keyed on the lookahead alone rejects at the end of the packet. So does a `(<counter>.is_zero(), lookahead)` walk with an 8-bit kind while the counter is not zero.
-    - A 24-bit key of a walk is read as a 4-byte word. It rejects when fewer than 4 bytes are left in the packet or in the declared region.
-    - A state that loops on itself on a lookahead key is refused (`ErrNotImplemented`).
-
-    No bundled parser meets them: ipv4 and tcp have an 8-bit kind and a counter of bytes, so the kind lies in the region while the counter is not zero, and geneve's region is a multiple of 4 bytes, as are its options.
+    The loops do the same: a TLV walk keyed on the lookahead alone or together with a counter, and a state that loops on itself on a lookahead key. Each iteration reads exactly the 1, 2 or 3 bytes of the key, up to the end of the packet (`TestLookaheadKeyAtFrameEnd`, `TestLookaheadKeyAtWindowEnd`).
 
 21. Codegen reads a field select key at its header's distance behind the cursor. These shapes read the wrong bytes before and now follow the spec: a field key of a header extracted before another one (`TestFieldSelectOnEarlierHeader`), one of a header extracted again behind a variable tail (`TestFieldSelectOnReextractedHeader`), one in a state that runs `pkt.advance` (`TestFieldSelectAfterAdvance`), and a lookahead key in a state that extracts a `@kunai_variable_tail` header (`TestLookaheadSelectAfterVariableTail`). A key on the field a `@kunai_writeback` replaces reads the layer's write-back slot, so it sees the new value as `evalKey` does (`TestFieldSelectOnWrittenBackField`).
 
@@ -658,5 +653,7 @@ Remaining: repeating a protocol without a self edge (`srv6{0,2}`, `gre*`) is a t
 
     Go still refuses these shapes, where the spec evaluates them. No bundled protocol has them.
     - A state that loops on itself with a counter operation or a `pkt.advance`, or that leaves its loop to a state other than accept or reject.
+    - A loop over several states other than the TLV walk of [dsl-vocab-authoring](../dsl-vocab-authoring.md) §7.7, for example one with a state that selects on a lookahead behind an extract. It is a load error.
+    - A select on `<counter>.is_zero()` together with another key, anywhere but in the entry of a TLV walk.
     - Two or more option equalities in the bracket of a repeated layer, when they are folded into one check behind the chain (`TestRepeatedLayerBracketNotFolded`).
     - A header stack that a count of entries bounds (`srv6.segments`) and that starts at no fixed offset must hold every entry the walk can push. At a fixed offset it may be smaller and is then truncated (D-029).

@@ -93,7 +93,10 @@ func (c *pmCtx) emitSelectGeneric(sel *vocab.SelectOp, addr selectAddr, branch f
 			continue
 		}
 		if addr.stashed[i] {
-			keyShapes[i] = selectKeyShape{bits: k.Field.BitWidth}
+			keyShapes[i] = selectKeyShape{bits: k.Bits}
+			if k.Kind == vocab.SelectKeyField {
+				keyShapes[i].bits = k.Field.BitWidth
+			}
 			continue
 		}
 		shape, err := c.resolveSelectKey(k, addr.dist)
@@ -139,8 +142,9 @@ type selectKeyShape struct {
 	// bytes from the cursor forward).
 	byteOffsetFromR4 int
 	// loadSize is the LDX width used to read the key (Byte for fields
-	// and 8-bit lookaheads; Half/Word for wider lookaheads, where the
-	// load reads the next power-of-two ≥ ceil(bits/8) bytes).
+	// and 8-bit lookaheads; Half/Word for wider lookaheads).
+	// emitLookaheadKey reads a 24-bit key in two loads instead, so that
+	// it reads no byte behind the key.
 	loadSize asm.Size
 	// bigEndian requests a HostTo(BE) byte-swap after a multi-byte
 	// load so the wire value lands right-aligned in the register.
@@ -187,6 +191,7 @@ func (c *pmCtx) resolveSelectKey(sk vocab.SelectKey, dist vocab.HeaderDist) (sel
 		// right-shift so the key's bits land in the LSBs. Allowed
 		// widths are gated in vocab/parser_machine.go::buildSelectKey
 		// (8/16/24); the value (≤ 0xFFFFFF) still fits a JNE.Imm.
+		// emitLookaheadKey splits the load of a 24-bit key.
 		loadBytes := loadBytesForBits(sk.Bits)
 		loadSize, err := asmSizeFor(loadBytes)
 		if err != nil {
@@ -258,22 +263,6 @@ func (c *pmCtx) lookaheadKindShape(sel *vocab.SelectOp) (selectKeyShape, error) 
 	return selectKeyShape{}, fmt.Errorf("%w: dynamic-aux slot prelude with no lookahead select key", ErrNotImplemented)
 }
 
-// selectPeekBytes returns how many bytes the widest lookahead key in a
-// select tuple loads, so the pre-dispatch bounds check covers it.
-// Non-lookahead keys read no cursor bytes, so a counter-only select
-// peeks 0 and a region that ends where the counter drains still accepts.
-func selectPeekBytes(sel *vocab.SelectOp) int {
-	n := 0
-	for _, k := range sel.Keys {
-		if k.Kind == vocab.SelectKeyLookahead {
-			if b := loadBytesForBits(k.Bits); b > n {
-				n = b
-			}
-		}
-	}
-	return n
-}
-
 // loadBytesForBits returns the LDX width (1/2/4 bytes) that holds a
 // lookahead key of the given bit width: the next power of two ≥
 // ceil(bits/8). The power-of-two policy lives in nextLDXSize; widths
@@ -303,10 +292,10 @@ func distAtEntry(state *vocab.ParseState) vocab.HeaderDist {
 //     scalarReg=R5, dst=R3.
 //  2. Callback: scratchStart=R4, scratchEnd=R5, offsetReg=R3,
 //     scalarReg=R1, dst=R0.
-//  3. Stash: read the pre-loaded byte from R10[stashKeySlots[i]] (used
+//  3. Stash: read the pre-loaded key from R10[stashKeySlots[i]] (used
 //     when a preceding variable-length skip already moved offsetBase
-//     past the header the key references). Chosen per key: a lookahead
-//     key of the same select is still read at the cursor.
+//     past the header the key references, and for the lookahead keys of a
+//     loop, which are read once per iteration). Chosen per key.
 //
 // Computed strategies use foldOffsetIntoScalar + boundedScalarLoad
 // rather than direct PTR_TO_PACKET arithmetic so the load survives
@@ -337,7 +326,6 @@ type selectAddr struct {
 	offsetIsConst bool
 	stashed       map[int]bool                     // keys, by index, read from R10[stashKeySlots[i]] instead of computing the byte
 	dist          vocab.HeaderDist                 // where the field keys that are not stashed find their header
-	inLoop        bool                             // a lookahead key past the packet fails the walk, not just its case
 	loadSlot      func(slot int16) asm.Instruction // loads a main-frame stack slot into dst
 }
 
@@ -376,7 +364,6 @@ func callbackSelectAddr(labelTag, breakLabel string) selectAddr {
 		scratchEnd:   asm.R5,
 		pktFailLabel: breakLabel,
 		labelTag:     labelTag,
-		inLoop:       true,
 		loadSlot: func(slot int16) asm.Instruction {
 			return asm.LoadMem(asm.R0, asm.R2, mainStackOffsetFromCb(slot), asm.DWord)
 		},
@@ -390,9 +377,8 @@ var stashKeySlots = [3]int16{-56, -64, -72}
 
 // emitKeyCompare emits the per-case load + compare. Four shapes:
 //
-//   - stashed: the key byte was pre-loaded into a stack slot before
-//     a preceding variable skip moved offsetReg; just LDX the slot
-//     and JNE caseSkip.
+//   - stashed: the key was pre-loaded into a stack slot; just LDX the
+//     slot and JNE caseSkip.
 //   - slot: the key's byte is in the layer's write-back slot.
 //   - offsetIsConst: offsetReg is a verifier-known constant scalar
 //     (no preceding variable advance), so the verifier admits direct
@@ -418,7 +404,7 @@ func emitKeyCompare(addr selectAddr, shape selectKeyShape, keyIdx int, value uin
 	}
 	var insns asm.Instructions
 	switch {
-	case shape.lookahead && !addr.inLoop:
+	case shape.lookahead:
 		return append(emitLookaheadKey(addr, shape, caseSkip), asm.JNE.Imm(addr.dst, int32(value), caseSkip))
 	case shape.slot != 0:
 		insns = append(insns, addr.loadSlot(shape.slot))
@@ -466,6 +452,35 @@ func emitLookaheadKey(addr selectAddr, shape selectKeyShape, unreadable string) 
 	}
 	insns = append(insns, asm.LoadMem(addr.dst, addr.dst, int16(-n), shape.loadSize))
 	return append(insns, shape.normalize(addr.dst)...)
+}
+
+// emitStashLookaheadKeys reads the lookahead keys that sel compares once,
+// at the cursor, and stashes them for its cases. A key that the packet cuts
+// short is stashed as -1, which no value of a case equals (spec D-033). Keys
+// without a slot are left to emitKeyCompare.
+func (c *pmCtx) emitStashLookaheadKeys(sel *vocab.SelectOp, addr *selectAddr) (asm.Instructions, error) {
+	if addr.stashed == nil {
+		addr.stashed = map[int]bool{}
+	}
+	var insns asm.Instructions
+	for i, k := range sel.Keys {
+		if k.Kind != vocab.SelectKeyLookahead || !sel.ComparesKey(i) || i >= len(stashKeySlots) {
+			continue
+		}
+		shape, err := c.resolveSelectKey(k, nil)
+		if err != nil {
+			return nil, err
+		}
+		unreadable := fmt.Sprintf("%s_%s_%d_no_key", c.labelNS, addr.labelTag, c.selectCounter())
+		insns = append(insns,
+			asm.Mov.Imm(addr.dst, -1),
+			asm.StoreMem(asm.R10, stashKeySlots[i], addr.dst, asm.DWord),
+		)
+		insns = append(insns, emitLookaheadKey(*addr, shape, unreadable)...)
+		insns = append(insns, asm.StoreMem(asm.R10, stashKeySlots[i], addr.dst, asm.DWord), landingNoop(unreadable))
+		addr.stashed[i] = true
+	}
+	return insns, nil
 }
 
 // normalize turns a freshly-loaded key in dst into the right-aligned
