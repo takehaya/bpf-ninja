@@ -3,6 +3,16 @@
 What changed for users in each release since 0.33.0, newest first.
 For earlier releases and the full list of commits, see [GitHub Releases](https://github.com/takehaya/bpf-ninja/releases).
 
+## 0.37.0 (2026-12-29)
+
+- Kunai has a new protocol, `quic`. A filter can read the version and the connection ID lengths of a long header, as in `eth/ipv4/udp/quic[form == LONG, long.version == 1]`. The layer recognizes QUIC by UDP port 443 only, so other traffic on that port can match.
+- `quic` can no longer be a label. Write `eth/ipv4/udp@q where q.dport == 443` instead of `eth/ipv4/udp@quic where quic.dport == 443`.
+- For your own `.p4` definitions:
+  - A filter now reads a header at the right place when a part of varying length comes before it. Earlier versions read the wrong bytes without an error. The bundled protocols were not affected.
+  - Some definitions that used to load are now refused, and the error says what to change. For example, the parser must extract the protocol's own header on every path that does not end in `reject`.
+
+[All changes in 0.37.0](https://github.com/takehaya/bpf-ninja/releases/tag/v0.37.0)
+
 ## 0.36.3 (2026-12-28)
 
 - Some filters now give the right verdict on Linux before 6.6.15. Earlier versions could miss packets that match, and accept packets that do not when the condition was inside `not (...)`, without an error. Captures and counts taken on those kernels with one of these filters may be wrong:
