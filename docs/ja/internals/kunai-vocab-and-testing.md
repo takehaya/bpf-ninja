@@ -62,15 +62,15 @@ CI では本物の P4 コンパイラによる検査と、Lean の仕様との�
 4. `buildParseStateMachine` が parser block を state machine にします。§2.5 で説明します。
 5. `buildFlagTriggers` が `OPT_TRIGGER_<NAME>` と `OPT_LEN_<NAME>` を組にします。
 6. `readHeaderAnnotations`、`readParserOptionSegment`、`readParserOptionRegion`、`readParserParamLayouts` が annotation を読みます。
-7. `loadStackCounts` が stack の要素の数の求め方を決めます。`@kunai_stack_count` は `readParserParamCounts` で読み、無ければ `deriveStackCountsFromCounters` で求めます。
-8. `ProtocolSpec` を組み立て、`resolveStackLayouts` が宣言だけの stack の位置を決めます。
+7. `readParserParamCounts` が、`@kunai_stack_count` で宣言された要素の数を読みます。
+8. `ProtocolSpec` を組み立て、`resolvePushedStackCounts` が parser の push する stack の要素の数の求め方を決め、`resolveStackLayouts` が宣言だけの stack の位置を決めます。
 9. `validateLoadedSpec` が組み立てた spec を検査します。
-10. `computeSelfValidating` と `computeRequires` が、自己検証の有無と、自己検証で調べる primary の field を計算して保持します。resolver は前者で `DispatchSelfValidating` を選び、codegen は後者で optional な層の有無を調べます。
 
-すべてのファイルを読んだあと、`Load` はファイルをまたぐ検査をします。
+すべてのファイルを読んだあと、`Load` はほかのファイルも必要な処理をします。
 
 - 同じ protocol 名のファイルが 2 つあれば拒みます。
 - `resolveHeaderWritebackTargets` が `@kunai_writeback` の書き戻し先の field を確かめます。
+- `computeRequires` が、parser が値を要求する primary の field を求めて保持します。そのような field がある protocol は自己検証をします。resolver は `DispatchSelfValidating` を選べるようになり、codegen はこれらの field で optional な層の有無を調べます。
 - `resolveDispatchExprs` が `const bool KUNAI_<SELF>_<PARENT> = <expr>;` の条件式を親の header に照らして検証し、DNF の条件節へ展開します。
 - `checkDispatchCollisions` が、2 つの子が同じ親の共有フィールド上で同じパケットに一致しないかを確かめます。
 
@@ -194,11 +194,15 @@ parser block が無いファイルでは nil を返します。
 2. `resolveParserParams` が out 引数を header と stack に分けます。
 3. `indexStates` が state に番号を振り、`start` を入口にします。state の数は最大 16 で、上限は `parserMachineMaxStates` です。
 4. `resolveCounters` が `ParserCounter` の宣言を集めます。
-5. `buildState` が state ごとに statement と遷移を `ParseState` に変換します。select のキーは最大 3 つで、上限は `parserMachineMaxKeys` です。lookahead のキーは 8、16、24 bit のいずれかです。1 つの state で push できるのは 1 回までです。
+5. `walkOrder` が、入口の state を先頭に置き、ほかの state をそこへ至る state の後ろに並べます。宣言の順は問いません。続いて `buildState` が、state ごとに statement と遷移を `ParseState` に変換します。
 6. `validateStateGraph` が遷移の形を検証します。
 7. `isTrivialMachine` が真なら nil を返します。`start` だけの state が primary を取り出して accept する形であり、codegen では固定長の経路として扱います。
-8. `assignStateOffsets` が state ごとに層の先頭からの位置を決めます。1 つの state に 2 つの位置から到達する形は拒みます。
-9. `computeAuxLayouts` が aux header の位置と gating を決め、`resolveOwnedStacks` が option 内の stack の所有者を決めます。
+8. `resolveHeaderPositions` が、各 header がカーソルからどれだけ後ろにあるかと、各 state と extract が層のどこから始まるかを決めます。
+9. `computeAuxLayouts` が、aux header ごとに定数の offset と gating を決めます。定数で決まらない aux には `Recorded` を付け、filter が walk の途中で位置を記録します。`resolveOwnedStacks` は option 内の stack の所有者を決めます。
+
+`buildState` が受け付ける select のキーは最大 3 つで、上限は `parserMachineMaxKeys` です。lookahead のキーは 8、16、24 bit のいずれかです。1 つの state で push できるのは 1 回までです。
+
+`resolveHeaderPositions` はすべての経路をたどります。可変長の読み飛ばしで変わる距離や、経路によって違う距離は `UnknownDist` です。codegen も select の鍵、advance、counter でこの結果を使います。`resolveStackBases` は、各 header stack で先頭の要素が始まる offset を、同じ方法で決めます。walk 自身が位置を覚えておく必要のある header は、`resolvePositionReads` が洗い出します。
 
 `vocab.IsMultiStateLoopEntry` と `vocab.MultiStateLoopAbsorbedStates` は、TLV の walk の入口と、その callback に取り込む state を codegen に知らせます。
 loader は extern の宣言を読みません。
@@ -220,9 +224,9 @@ loader が意味を持たせる annotation は、`header_annotations.go` の定�
 知らない名前の annotation は読み飛ばします。知っている annotation に知らないキーがあれば、`requireKnownKeys` が拒否します。
 各キーの意味は [P4 で新しいプロトコルを追加する §8](../dsl-vocab-authoring.md#8-kunai_-アノテーション) にあります。
 
-stack の要素数は、`loadStackCounts` が 2 つの方法で決めます。
-`@kunai_stack_count` があれば `readParserParamCounts` で読み、無ければ `deriveStackCountsFromCounters` が parser machine の形から求めます。
-後者は、同じ state で要素を push し、要素ごとに counter を減らす walk を見つけて、counter を設定する field とそこに足す値から要素数を求めます。
+宣言だけの stack の要素数は、`@kunai_stack_count` で与えた値です。
+parser が push する stack では、filter が実行時に push の回数を数えます。ただし、primary の field が示す数とちょうど同じ数の要素を push する parser だと `countedPushWalk` が判定したときは別です。
+このとき `resolvePushedStackCounts` は、その field と足す値から要素数を求めます。`@kunai_stack_count` の指定がこれと異なれば拒否します。
 同梱の srv6.p4 はこの方法で `last_entry + 1` を要素数にします。
 
 ### 2.7 stack の容量を検査する
@@ -231,6 +235,7 @@ stack の要素数は、`loadStackCounts` が 2 つの方法で決めます。
 
 | 関数 | 検査 |
 |---|---|
+| `validateExits` | reject 以外で終わる経路があり、どの経路も primary header の長さ以上を読んでから終わることを検証します。 |
 | `validateOptionRegion` | 失敗を読み飛ばす領域が byte 単位で数えられることと、入口の state で長さが決まることを検証します。 |
 | `validateStackCapacity` | parser が push しうる要素数を stack が保持できることを検証します。 |
 | `validateDeclareOnlyStacks` | push されない top level の stack に `@kunai_layout` があることを検証します。 |

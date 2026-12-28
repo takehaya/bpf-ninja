@@ -80,6 +80,15 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `ospf` | OSPF (IP protocol 89) の共通 14 B と `v2` (認証 10 B) / `v3` (instance_id 等 2 B) の aux です。version 2・3 以外は reject します。 | `ospf[version == V2, type == HELLO]` のように書きます。 |
 | `dhcp` | DHCPv4 / BOOTP (UDP dport 67 / 68) の先頭 44 B (`chaddr_mac` まで) です。`sname`、`file`、DHCP Option 列は読みません。 | `dhcp[op == BOOTREPLY]`、`where dhcp.flags & BROADCAST != 0` のように書きます。 |
 | `bgp` | BGP-4 (TCP 179) の共通 19 B (`marker`、`length`、`type` 1〜5) と `open` / `notif` の aux です (TCP セグメント単位のステートレス解析)。 | `bgp[open.my_as == 65001]`、`bgp[notif.error_code == CEASE]` のように書きます。 |
+| `quic` | QUIC over UDP (port 443) の先頭 1 B (`form`、`fixed`、生の 2 bit の `long_type`) です。long header には `quic.long` (`version`、`dcid_len`)、`quic.dcid` (`id`。宛先 connection ID が 8 byte のときだけ)、宛先 connection ID の後ろにある `quic.scid` (`len`) が続きます。送信元 connection ID とその先は読みません。 | QUIC v1 の Initial は `quic[form == LONG, long_type == 0, long.version == 1]` と書きます。`long_type` の番号は version によって変わります。 |
+
+`quic` の層は UDP の port だけで QUIC と判断するので、フィルタが QUIC 以外の通信に一致することがあります。
+
+- port はどちらか片方で足ります。送信元か宛先の port が 443 の UDP パケットは、どれも一致する可能性があります。
+- short header は payload が 1 byte あれば成立します。先頭の bit が 0 の payload はすべて short header とみなすので、`quic[form == SHORT]` は QUIC でない通信にも一致します。
+- `fixed` の bit は検査しません。`fixed == 1` を加えると、QUIC 以外の通信の一部を除けます。ただし、RFC 9287 に合意した端点はこの bit を 0 にすることがあり、そのパケットには一致しなくなります。
+- version が 0 (`long.version == 0`) のパケットは Version Negotiation です。このとき `long_type` はパケットの種類を表しません。
+- v1 と v2 が定める connection ID の 20 byte の上限は検査しません。`quic.scid.len` より後ろは読まないので、送信元 connection ID の途中で終わるパケットにも一致します。
 
 ### Quantifier
 

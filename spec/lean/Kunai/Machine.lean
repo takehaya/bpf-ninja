@@ -53,8 +53,8 @@ inductive AdvanceOp
   deriving Repr, BEq, DecidableEq
 
 inductive CounterOp
-  /-- `c.set(((hdr.f - K) << S))`: `byteOff` is within the primary header. -/
-  | set (counter : String) (len : LenExpr)
+  /-- `c.set(((target.f - K) << S))` with `byteOff` within `target`'s view. -/
+  | set (counter target : String) (len : LenExpr)
   | decLiteral (counter : String) (bytes : Nat)
   /-- `c.decrement(target.f)` with an 8-bit field at `byteOff` of `target`'s view. -/
   | decField (counter target : String) (byteOff : Nat)
@@ -130,13 +130,16 @@ structure WriteBack where
   parentByteOff : Nat
   deriving Repr, BEq, DecidableEq
 
-/-- An aux out parameter (`vocab.AuxLayout`). `kindByte` is set for TLV
-options: the walk records the option when its lookahead kind byte matches,
-even where the parser state advances by length instead of extracting. -/
+/-- An aux out parameter (`vocab.AuxLayout`). `kinds` are the kind bytes
+that lead to a TLV option, empty for any other aux: the walk records the
+option when its lookahead kind byte is one of them, even where the parser
+state advances by length instead of extracting. `state` is that state, `none`
+for an aux that is extracted. -/
 structure OptionDecl where
   outParam : String
   header : String
-  kindByte : Option Nat := none
+  kinds : List Nat := []
+  state : Option Nat := none
   deriving Repr, BEq, DecidableEq
 
 structure Machine where

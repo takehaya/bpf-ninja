@@ -139,14 +139,15 @@ The callback emits the state's extracts and its transitions.
 A transition back to itself returns 0 to continue, and accept returns 1.
 Reject, a header cut by the end of the packet and a malformed length write -1 to the ctx `offset` and return 1.
 After the loop, the main instructions reject the packet when the cursor is above `ScratchBufSize`, and otherwise jump to the done landing.
-A self-looping state that also transitions to another state, has counter operations or `pkt.advance`, or selects on a lookahead does not compile (`ErrNotImplemented`).
+A self-looping state that also transitions to another state, or has counter operations or `pkt.advance`, does not compile (`ErrNotImplemented`).
 
 ### Mechanism 4: a stack of aux headers
 
 `emitStaticStackEntryAddress` finds the position of a stack element for a static index, and `emitStackEntryAddress` does the same for a run-time index.
 The code compares a run-time index with both the stack capacity and the number of elements before using it.
+
 SRv6 segments count the elements with `pc.set((bit<8>)(hdr.last_entry + 1))`, and `consume_seg` pushes them one by one.
-The loader's `deriveStackCountsFromCounters` derives the element count from this shape, so `any` and `all` use `last_entry + 1` as the number of elements.
+The loader's `countedPushWalk` recognizes a walk that pushes exactly as many elements as the counter says, so `any` and `all` use `last_entry + 1` as the number of elements.
 After the walk, `emitAuxWalkTailReanchor` resets R4 to `layer_entry + 8 + (last_entry + 1) * 16`.
 In an SRH with TLVs, the end of the segment list is not the start of the next header, so the layers after it cannot be reached.
 
@@ -168,18 +169,19 @@ The entry state branches on the lookahead kind, and each sibling state extracts 
 `vocab.IsMultiStateLoopEntry` finds this shape, and `vocab.MultiStateLoopAbsorbedStates` absorbs the siblings into the callback of the entry.
 `emitMultiStateSelfLoop` calls bpf_loop, and `emitMultiStateCallback` builds the callback.
 
+`emitKindLoad` reads exactly the bytes of the kind, up to the end of the packet. A kind that does not fit takes the branch of any other kind.
 There is no inline first iteration, so the iteration limit is `MAX_DEPTH + 1`; above `parserTLVLoopCap`, 64, it is `ErrNotImplemented`.
 The entry of the bundled tcp.p4 branches on the pair of `pc.is_zero()` and the lookahead, so the counter handling of Mechanism 8 applies as well.
 
 The callback places `emitDynamicAuxSlotPrelude` before branching on the kind.
-This prelude reads the kind byte and, if it matches the kind of an option that is read, writes the current cursor to that option's dynamic aux slot.
+This prelude reads the kind byte and, if it matches one of the kinds of an option that is read, writes the current cursor to that option's dynamic aux slot.
 The value written to a slot depends only on the kind byte, so the verifier does not track, per iteration, which case was taken and which slot was written.
 For equality comparisons of two or more options, `emitAccPrelude` collects the result bits in one slot instead of the prelude.
 
 When the callback finds an invalid length during the walk, it writes the reject value and ends.
 For a walk over a region whose length the header declares, the landing `<layer>_malformed_<state>` receives the reject.
-This landing resets R4 to the entry of the walk, resets the option slots to -1, sets the option-validity slot to 0, and advances by the declared length.
-The check of the declared length itself stays before the walk, and a failure there is a reject.
+This landing resets the option slots to -1, sets the option-validity slot to 0, and puts R4 at the end of the region.
+The region starts where the packet enters the loop and holds the bytes its counter then says (`emitRegionEnd`). The check that it fits in the packet stays before the walk, and a failure there is a reject.
 
 ### Mechanism 8: a region counted by ParserCounter
 
@@ -197,7 +199,7 @@ The entry's select key is either `pc.is_zero()` alone or `pc.is_zero()` together
 `emitMultiStateDispatch` routes the first to `emitMultiStateCounterDispatch` and the second to `emitMultiStateCounterKindDispatch`.
 
 For a walk keyed on the counter, `canFallbackToBulkAdvance` is true when the expression reads none of that layer's options.
-`emitCounterDrivenBulkAdvance` then advances R4 by the length computed with the same expression as `pc.set`, without calling bpf_loop.
+`emitCounterDrivenBulkAdvance` then advances R4 by the length computed with the same expression as `pc.set`, without calling bpf_loop. When the parser extracts, skips or decrements anything between `pc.set` and the loop, it advances by the value of the counter instead.
 The replacement is not made for layers that `.options.valid` reads or for layers with regions whose failures are rejects, because both need the result of the walk.
 The SRv6 walk, which counts elements, is an exception: it is replaced, and `emitAuxWalkTailReanchor` sets R4.
 

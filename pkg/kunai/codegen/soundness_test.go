@@ -48,8 +48,7 @@ func TestEmitSelfLoopRejectsFailureAndTracksCursorBound(t *testing.T) {
 
 // TestEmitSelfLoopRefusesCountersAndAdvances pins that a self-looping
 // state with counter operations or pkt.advance is refused (the callback
-// replays only the extracts and the transition), and so is one selecting
-// on a lookahead (past the packet the spec takes the default arm).
+// replays only the extracts and the transition).
 func TestEmitSelfLoopRefusesCountersAndAdvances(t *testing.T) {
 	specs, err := dslvocab.Bundled()
 	if err != nil {
@@ -59,9 +58,6 @@ func TestEmitSelfLoopRefusesCountersAndAdvances(t *testing.T) {
 	for _, st := range []*vocab.ParseState{
 		{Name: "parse_ent", Counters: []vocab.CounterOp{{}}},
 		{Name: "parse_ent", Advances: []vocab.AdvanceOp{{}}},
-		{Name: "parse_ent", Trans: vocab.TransitionOp{Kind: vocab.TransSelect, Select: &vocab.SelectOp{
-			Keys: []vocab.SelectKey{{Kind: vocab.SelectKeyLookahead}}, Default: vocab.StateAccept,
-		}}},
 	} {
 		if _, _, err := ctx.emitSelfLoop(st, 1); !errors.Is(err, ErrNotImplemented) {
 			t.Errorf("%+v: got %v, want ErrNotImplemented", st, err)
@@ -81,10 +77,9 @@ func TestCallbackTransitionRoutesTerminals(t *testing.T) {
 	// other targets.
 	m := specs["ipv6"].ParseStateMachine
 	ctx := &pmCtx{spec: specs["ipv6"], machine: m, labelNS: "dsl_test"}
-	ctx.headerDists = ctx.entryDists()
 	addr := callbackSelectAddr("cb_case", "addrfail")
 	// As emitSelfLoopCallback does: the select reads the entry just extracted.
-	addr.dist = ctx.distAtEntry(1)
+	addr.dist = distAtEntry(m.States[1])
 	ctx.extracted(&addr, m.States[1].Trans.Select, m.States[1].Extracts[0])
 	sel := func(first, def int) vocab.TransitionOp {
 		s := *m.States[1].Trans.Select
@@ -224,6 +219,11 @@ func genBundled(t *testing.T, expr string) Output {
 	if err != nil {
 		t.Fatalf("dslvocab.Bundled: %v", err)
 	}
+	return genWith(t, specs, expr)
+}
+
+func genWith(t *testing.T, specs map[string]*vocab.ProtocolSpec, expr string) Output {
+	t.Helper()
 	f, err := parser.Parse(expr, "", nil)
 	if err != nil {
 		t.Fatalf("parser.Parse(%q): %v", expr, err)

@@ -2,6 +2,7 @@ package vocab
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab/p4lite"
 )
@@ -180,6 +181,9 @@ func validateDeclareOnlyStacks(spec *ProtocolSpec) error {
 	if spec.File == nil {
 		return nil
 	}
+	if m := spec.ParseStateMachine; m != nil && m.Pruned {
+		return nil // a state that no packet reaches may own the stack; a read of the stack is refused
+	}
 	pushed := pushedStackNames(spec)
 	owned := ownerBoundStackNames(spec)
 	for _, par := range spec.File.Parsers {
@@ -348,96 +352,94 @@ func readParserParamCounts(file *p4lite.File, primaryFields []Field, source stri
 	return out, nil
 }
 
-// deriveStackCountsFromCounters synthesises StackCountSpec entries for
-// aux stacks whose runtime element count falls out of an element-driven
-// ParserCounter walk — the mechanism that replaces the explicit
-// @kunai_stack_count annotation. The shape it recognises is fully
-// generic (no protocol name): a state that pushes `extract(<stack>.next)`
-// AND decrements a counter by one element per push, where that counter
-// was seeded by the bare-cast add form `pc.set((bit<N>)(hdr.<F> + K))`
-// (Scale==1). The seed field's byte gives the per-element count base and
-// K the addend (SRH: field=last_entry, K=1 → count = last_entry + 1).
-//
-// Byte-driven counters (Scale==8, e.g. a region-length walk) are
-// skipped: their count is a byte length, not an element count, so they
-// carry no per-stack element semantics. Returns nil when no stack
-// qualifies. Entries here are merged under annotation priority by the
-// caller, so an explicit @kunai_stack_count always wins.
-//
-// The derived count reads the seed byte WHOLE — downstream
-// AuxWalkSegmentTail and the bpf_loop count guard scale a full-byte
-// value, keeping only ByteOff and Addend. A sub-byte or masked seed field
-// (LenShift != 0 || LenMask != 0xFF) would be silently mis-counted (the
-// whole byte read instead of the intended bit slice), yielding a wrong
-// element count and a wrong next-header re-anchor, so it is a loud
-// load-time reject rather than a silent miscompile — consistent with the
-// sub-byte counter.set shift reject in lowerCastShiftSkip.
-func deriveStackCountsFromCounters(machine *ParseStateMachine, source string) (map[string]*StackCountSpec, error) {
-	if machine == nil {
-		return nil, nil
+// resolvePushedStackCounts settles the element counts of the stacks the
+// parser pushes onto. The walk itself counts the entries it pushed (spec
+// D-031), so no declared count applies to them. Only a walk that pushes
+// exactly as many entries as a header field says takes that field as the
+// count: srv6 segments (countedPushWalk), whose layer then also ends at
+// count × entry size (AuxWalkSegmentTail). An explicit
+// @kunai_stack_count there must say the same as the counter's seed.
+func (p *ProtocolSpec) resolvePushedStackCounts() error {
+	if p.ParseStateMachine == nil {
+		return nil
 	}
-	var out map[string]*StackCountSpec
-	for _, st := range machine.States {
-		// Find a stack push and an element-granular decrement in the
-		// same state (the canonical `consume_seg` shape). The decrement
-		// must subtract exactly one (LiteralBytes==1) so the counter
-		// counts elements, not bytes.
-		var stackName, counterName string
-		for _, ex := range st.Extracts {
-			if ex.IsStackPush {
-				stackName = ex.StackName
-				break
-			}
-		}
-		if stackName == "" {
-			continue
-		}
-		for _, op := range st.Counters {
-			if op.Kind == CounterOpDecrement && op.LiteralBytes == 1 {
-				counterName = op.Counter
-				break
-			}
-		}
-		if counterName == "" {
-			continue
-		}
-		// The seeding set op (typically in `start`) for this counter
-		// carries the element-count expression. Require the bare-cast
-		// add form (Scale==1, no Base subtract) so a byte-driven set is
-		// never mistaken for an element count.
-		set := counterSetOp(machine.States, counterName)
-		if set == nil || set.Skip == nil || set.Skip.Scale != 1 || set.Skip.Base != 0 {
-			continue
-		}
-		// The count is read from the seed byte whole; a sub-byte/masked
-		// seed field would be silently mis-counted. Reject it loudly.
-		if set.Skip.LenShift != 0 || set.Skip.LenMask != 0xFF {
-			return nil, fmt.Errorf("%s: counter %q seeding aux stack %q must read a whole-byte element count, but its seed field is sub-byte (byte %d, mask 0x%x, shift %d); use a byte-aligned bit<8> count field", source, counterName, stackName, set.Skip.LenByteOff, set.Skip.LenMask, set.Skip.LenShift)
-		}
-		if out == nil {
-			out = make(map[string]*StackCountSpec)
-		}
-		out[stackName] = &StackCountSpec{
-			ByteOff: set.Skip.LenByteOff,
-			Addend:  set.Skip.Addend,
+	counted, seed := p.countedPushWalk()
+	for name := range p.StackCounts {
+		if name != counted && p.ParseStateMachine.StackRefs[name].Pushed {
+			delete(p.StackCounts, name)
 		}
 	}
-	return out, nil
+	if seed == nil {
+		return nil
+	}
+	// The count is read from the seed byte whole (AuxWalkSegmentTail and
+	// the bpf_loop count guard keep only ByteOff and Addend); a
+	// sub-byte/masked seed field would be silently mis-counted. Reject it
+	// loudly.
+	if seed.LenShift != 0 || seed.LenMask != 0xFF {
+		return fmt.Errorf("%s: the counter seeding aux stack %q must read a whole-byte element count, but its seed field is sub-byte (byte %d, mask 0x%x, shift %d); use a byte-aligned bit<8> count field", p.Source, counted, seed.LenByteOff, seed.LenMask, seed.LenShift)
+	}
+	count := StackCountSpec{ByteOff: seed.LenByteOff, Addend: seed.Addend}
+	if said := p.StackCounts[counted]; said != nil && *said != count {
+		return fmt.Errorf("%s: @kunai_stack_count gives stack %q %s entries, but the parser pushes %s of them; drop the annotation, which such a stack does not need", p.Source, counted, p.countExpr(*said), p.countExpr(count))
+	}
+	if p.StackCounts == nil {
+		p.StackCounts = make(map[string]*StackCountSpec)
+	}
+	p.StackCounts[counted] = &count
+	return nil
 }
 
-// counterSetOp returns the CounterOpSet for the named counter, or nil.
-// Mirrors CounterSetSkipForCounter but returns the whole op so the
-// caller can read both the seed field offset and the addend.
-func counterSetOp(states []*ParseState, counterName string) *CounterOp {
-	for _, s := range states {
-		for i := range s.Counters {
-			op := &s.Counters[i]
-			if op.Kind == CounterOpSet && op.Counter == counterName {
-				return op
-			}
-		}
+// countExpr writes c, which reads a whole field of the primary header, as
+// `<field> + <addend>` for an error message.
+func (p *ProtocolSpec) countExpr(c StackCountSpec) string {
+	i := slices.IndexFunc(p.Fields, func(f Field) bool {
+		off, _, _ := BitOffsetIn(p.Fields, f.Name)
+		return off == c.ByteOff*8
+	})
+	return fmt.Sprintf("%s + %d", p.Fields[i].Name, c.Addend)
+}
+
+// countedPushWalk recognises the parser that does nothing but push as many
+// entries onto one stack as a field of the primary header says, and returns
+// the stack and the expression that seeds the counter; nil when anything in
+// the parser can make the two differ:
+//
+//   - the entry state extracts the primary header, sets the counter by the
+//     bare-cast add form `pc.set((bit<N>)(hdr.<F> + K))` and goes to the
+//     loop or rejects;
+//   - the loop ends on the counter alone (a kind arm could end it early);
+//   - its one sibling pushes an entry without a tail or a write-back,
+//     decrements the counter by one, and always goes back;
+//   - the stack is full before MAX_DEPTH ends the walk, so that a count
+//     above the capacity is a truncated stack (spec D-029) and no smaller
+//     one is cut.
+func (p *ProtocolSpec) countedPushWalk() (string, *HeaderLength) {
+	m := p.ParseStateMachine
+	loop, ok := p.RegionLoopState()
+	if !ok || len(m.States) != 3 || loop == m.EntryIdx {
+		return "", nil
 	}
-	return nil
+	sel := m.States[loop].Trans.Select
+	if !sel.IsCounterIsZero() || sel.CounterIsZeroTarget(true) != StateAccept || sel.CounterIsZeroTarget(false) < 0 {
+		return "", nil
+	}
+	start, st := m.States[m.EntryIdx], m.States[sel.CounterIsZeroTarget(false)]
+	if len(start.Extracts) != 1 || len(start.Advances) != 0 || len(start.Counters) != 1 || slices.ContainsFunc(TransitionTargets(start.Trans), func(t int) bool { return t != loop && t != StateReject }) {
+		return "", nil
+	}
+	if len(st.Extracts) != 1 || !st.Extracts[0].IsStackPush || len(st.Advances) != 0 || len(st.Counters) != 1 || st.Trans.Kind != TransDirect {
+		return "", nil
+	}
+	name := st.Extracts[0].StackName
+	stack, set, dec := m.StackRefs[name], start.Counters[0], st.Counters[0]
+	if set.Kind != CounterOpSet || start.Extracts[0].HeaderName != p.HeaderName || set.Target != start.Extracts[0].OutParam || dec.Kind != CounterOpDecrement || dec.LiteralBytes != 1 || set.Counter != dec.Counter || set.Counter != sel.Keys[0].Counter || set.Skip.Scale != 1 || set.Skip.Base != 0 {
+		return "", nil
+	}
+	if p.HeaderAnnotations[stack.HeaderName] != nil || p.HeaderAnnotations[p.HeaderName] != nil || p.ChainDepth() < stack.Capacity {
+		return "", nil
+	}
+	return name, set.Skip
 }
 
 // readParserOptionRegion scans the parser block's @-decorators for

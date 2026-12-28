@@ -785,7 +785,7 @@ The cursor is relative to the start of the layer.
 | All other paths to `⟨reject⟩` | `⊥` |
 
 In the second case, the layer has no options, and partially extracted options are dropped as well.
-The next layer starts at the declared length, which is the end of the region set by the header's length field.
+The next layer starts at the end of the declared region. The region starts where the walk enters the loop and holds as many bytes as its counter then says.
 The flag `ok(inst)` is recorded on the instance and read by `[E-Pred-Valid]` and `[E-W-Valid]`.
 The `α'` of `[E-Layer-Proto-1]` is the first element of this pair.
 
@@ -810,7 +810,7 @@ The symbol `⊥` denotes failure. See §14.4 for how its location affects the re
 | `MAX_DEPTH` | each transition to the same or an earlier state counts as one iteration; accept after `MAX_DEPTH` of them (D-026) |
 | a lookahead that reads the kind byte of an option | add to α a view of that option that starts at the cursor π, so that where can read the option although `parse_sack` and `parse_rr` do not extract it (D-030). For duplicates, the last option wins |
 | length of the layer | `max(declared length, length the machine consumed)` (D-025) |
-| ⊥ inside a declared option region (the IHL of ipv4, the data_offset of tcp, the opt_len of geneve) | the layer is not rejected and has no options (as if the region were empty). The chain continues after the declared length (D-029). If the declared length itself is invalid (data_offset < 5 and so on) or the region does not fit in the packet, reject |
+| ⊥ inside a declared option region (the IHL of ipv4, the data_offset of tcp, the opt_len of geneve) | the layer is not rejected and has no options (as if the region were empty). The chain continues after the declared length (D-029). If the declared length itself is invalid (data_offset < 5 and so on) or the region does not fit in the packet when the walk enters it, reject |
 
 In a `where` expression, an atom that references an unextracted option or an out-of-range stack index evaluates to false (D-027, D-031). `any` and `all` range over the number of extracted elements. For an owner-bound stack, that number is given by the owner's length byte.
 

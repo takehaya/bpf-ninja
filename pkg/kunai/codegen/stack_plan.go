@@ -22,7 +22,8 @@ const bpfStackBottom = int16(-512)
 // every layer's dynamic-aux demand (option positions, push counts), packed
 // in chain order from stackPlanTop downward, then one matched-member slot
 // per alternation group whose matched member something reads (a where /
-// capture clause on a member, or the next layer's per-member dispatch).
+// capture clause on a member, or the next layer's per-member dispatch),
+// then the option-validity, write-back and recorded-aux slots.
 // Positions that need no slot take no space, so the only bound is the BPF
 // stack itself.
 //
@@ -46,20 +47,23 @@ type stackPlan struct {
 	// slot that byte lives in. The packet is never written; the layer's
 	// next dispatch and every read of the field use the slot (D-032).
 	writeBack map[*ir.LayerInstance]int16
+	// recorded holds, per layer, the first slot of the positions the parser
+	// records (queriedOptions.recorded).
+	recorded map[*ir.LayerInstance]int16
 }
 
 // planStack lays out `layers`, their demand and the alternation groups
 // in `readGroups` (chain positions of the groups whose matched member is
 // read); it fails when the plan would run past the BPF stack.
-func planStack(layers []*ir.LayerInstance, demand map[*ir.LayerInstance][]*vocab.AuxLayout, readGroups map[int]bool, validRead map[*ir.LayerInstance]bool) (*stackPlan, error) {
+func planStack(layers []*ir.LayerInstance, demand map[*ir.LayerInstance][]*vocab.AuxLayout, readGroups map[int]bool, validRead map[*ir.LayerInstance]bool, recorded map[*ir.LayerInstance][]string) (*stackPlan, error) {
 	p := &stackPlanner{
-		plan:   &stackPlan{entry: map[int]int16{}, aux: map[*ir.LayerInstance]int16{}, matched: map[int]int16{}, valid: map[*ir.LayerInstance]int16{}, writeBack: map[*ir.LayerInstance]int16{}},
+		plan:   &stackPlan{entry: map[int]int16{}, aux: map[*ir.LayerInstance]int16{}, matched: map[int]int16{}, valid: map[*ir.LayerInstance]int16{}, writeBack: map[*ir.LayerInstance]int16{}, recorded: map[*ir.LayerInstance]int16{}},
 		cursor: int(stackPlanTop),
 	}
 	if err := p.placeEntrySlots(layers); err != nil {
 		return nil, err
 	}
-	if err := p.placeAuxSlots(layers, demand); err != nil {
+	if err := placeAuxSlots(p, layers, demand, p.plan.aux, "the dynamic aux slots"); err != nil {
 		return nil, err
 	}
 	if err := p.placeMatchedSlots(layers, readGroups); err != nil {
@@ -69,6 +73,9 @@ func planStack(layers []*ir.LayerInstance, demand map[*ir.LayerInstance][]*vocab
 		return nil, err
 	}
 	if err := p.placeWriteBackSlots(layers); err != nil {
+		return nil, err
+	}
+	if err := placeAuxSlots(p, layers, recorded, p.plan.recorded, "the recorded aux slots"); err != nil {
 		return nil, err
 	}
 	return p.plan, nil
@@ -113,20 +120,20 @@ func (p *stackPlanner) placeEntrySlots(layers []*ir.LayerInstance) error {
 	return nil
 }
 
-// placeAuxSlots gives every layer and alternation member with dynamic-aux
-// demand one slot per demanded layout.
-func (p *stackPlanner) placeAuxSlots(layers []*ir.LayerInstance, demand map[*ir.LayerInstance][]*vocab.AuxLayout) error {
+// placeAuxSlots gives every layer and alternation member with aux demand
+// one slot per demanded entry, recording the first in `into`.
+func placeAuxSlots[T any](p *stackPlanner, layers []*ir.LayerInstance, demand map[*ir.LayerInstance][]T, into map[*ir.LayerInstance]int16, what string) error {
 	for _, l := range layers {
 		if l == nil {
 			continue
 		}
 		for _, m := range append([]*ir.LayerInstance{l}, l.Alternation...) {
 			if n := len(demand[m]); m != nil && n > 0 {
-				slot, err := p.take(m, n, "the dynamic aux slots")
+				slot, err := p.take(m, n, what)
 				if err != nil {
 					return err
 				}
-				p.plan.aux[m] = slot
+				into[m] = slot
 			}
 		}
 	}

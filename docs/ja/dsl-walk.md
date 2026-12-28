@@ -140,14 +140,15 @@ callback は state の extract と遷移を生成します。
 reject、パケットの末尾で切れた header、不正な長さでは、ctx の `offset` に -1 を書いて 1 を返します。
 
 loop の後ろでは、cursor が `ScratchBufSize` を超えていれば main の命令列がパケットを reject し、そうでなければ done landing へ跳びます。
-ほかの state へも遷移する self-loop、counter 操作や `pkt.advance` を持つ self-loop、lookahead で select する self-loop はコンパイルできません (`ErrNotImplemented`)。
+ほかの state へも遷移する self-loop、counter 操作や `pkt.advance` を持つ self-loop はコンパイルできません (`ErrNotImplemented`)。
 
 ### Mechanism 4 で aux header の stack を読む
 
 スタックの要素の位置は、静的な添字なら `emitStaticStackEntryAddress`、実行時の添字なら `emitStackEntryAddress` が求めます。
 実行時の添字は、読んだ値をスタックの容量と要素の数の両方と比較してから使います。
+
 SRv6 の segment は `pc.set((bit<8>)(hdr.last_entry + 1))` で要素の数を数え、`consume_seg` が 1 つずつ push します。
-loader の `deriveStackCountsFromCounters` がこの形から要素の数を求めるので、`any` と `all` は `last_entry + 1` を要素の数として使います。
+loader の `countedPushWalk` が、counter の値とちょうど同じ数の要素を push する walk としてこの形を見分けるので、`any` と `all` は `last_entry + 1` を要素の数として使います。
 walk のあと、`emitAuxWalkTailReanchor` が R4 を `layer_entry + 8 + (last_entry + 1) * 16` に置き直します。
 TLV を持つ SRH では segment の列の末尾が次の header にならないので、その後ろの層には届きません。
 
@@ -169,6 +170,7 @@ entry の state が lookahead の kind で分岐し、各 sibling の state が 
 `vocab.IsMultiStateLoopEntry` がこの形を見つけ、`vocab.MultiStateLoopAbsorbedStates` が sibling を entry の callback に取り込みます。
 `emitMultiStateSelfLoop` は bpf_loop を呼び、`emitMultiStateCallback` が callback を作ります。
 
+`emitKindLoad` は kind のバイト数だけをパケットの末尾まで読み、収まらない kind はほかの kind と同じ分岐に進みます。
 inline の 1 回目が無いので、反復の上限は `MAX_DEPTH + 1` で、`parserTLVLoopCap` の 64 を超えると `ErrNotImplemented` になります。
 同梱の tcp.p4 の entry は `pc.is_zero()` と lookahead の組で分岐するので、Mechanism 8 の counter の扱いも当てはまります。
 
@@ -179,8 +181,8 @@ slot に書く値が kind のバイトだけで決まるので、verifier はど
 
 walk の中で長さの不正を見つけると、callback は拒否の値を書いて終了します。
 header が長さを宣言する領域の walk では、拒否を `<layer>_malformed_<state>` の landing で受け取ります。
-この landing は R4 を walk の入口に戻し、option の slot を -1 に戻し、option-validity slot を 0 にして、宣言された長さだけ進みます。
-宣言された長さそのものの検査は walk の前に残るので、そちらの失敗は拒否です。
+この landing は option の slot を -1 に戻し、option-validity slot を 0 にして、R4 を領域の終わりに置きます。
+領域はパケットが loop に入った位置から始まり、そのときの counter の値だけ続きます (`emitRegionEnd`)。パケットに収まるかどうかの検査は walk の前に残るので、そちらの失敗は拒否です。
 
 ### Mechanism 8 で ParserCounter が数える領域を walk する
 
@@ -199,6 +201,7 @@ entry の select のキーは、`pc.is_zero()` だけか、`pc.is_zero()` と lo
 
 counter をキーに持つ walk で、その層の option を読む式が 1 つもなければ、`canFallbackToBulkAdvance` が真になります。
 このとき `emitCounterDrivenBulkAdvance` は bpf_loop を呼ばずに、`pc.set` と同じ式で計算した長さだけ R4 を進めます。
+parser が `pc.set` と loop の間で extract、読み飛ばし、decrement のいずれかをする場合は、counter の値だけ進めます。
 `.options.valid` を読む層と、失敗を拒否にする領域を持つ層では、walk の結果が必要なのでこの置き換えをしません。
 要素の数を数える SRv6 の walk は例外で、置き換えたうえで `emitAuxWalkTailReanchor` が R4 を決めます。
 

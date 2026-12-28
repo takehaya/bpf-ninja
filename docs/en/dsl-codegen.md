@@ -114,13 +114,14 @@ The next layer's dispatch reads the parent's start from the slot, then writes it
 To avoid overwriting the slot before it is read, `emitState` in `parser_state.go` writes it after the dispatch.
 
 The stack plan packs slots downward from `stackPlanTop`; how many it packs depends on the expression.
-`planStack` places five kinds of slot, in this order:
+`planStack` places six kinds of slot, in this order:
 
 1. The entry slots of layers with `NeedsRuntimeOffset`. One per `LayerPos`; the alternatives of an alternation share that slot.
 2. The dynamic aux slots of each layer. They hold the positions of options found by the walk or the number of elements pushed. The demand collected by `collectQueriedOptions` decides how many there are.
 3. The matched-member slots of alternations whose matched alternative is read.
 4. The option-validity slots of layers that `.options.valid` reads.
 5. The write-back slots of layers of protocols that declare `@kunai_writeback`.
+6. The recorded position slots of each layer: where the parser extracted the headers that the expression or the walk itself reads and no constant locates (`recordedNames`, `ParseStateMachine.PositionReads`). A header stack takes one for entry 0, or one per entry when the entries do not lie one entry size apart. `emitRecordedAuxInit` marks them absent before the walk, and `emitRecordAux` stores the cursor at each extract.
 
 Only the slots that are needed take space, so the number of layers is not limited as such.
 If the total exceeds 36 slots, `stackPlanner.take` returns `ErrNotImplemented`.

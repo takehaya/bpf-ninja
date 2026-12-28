@@ -213,9 +213,9 @@ def resolveRest (c : Ctx) (proto : String) (spec : ProtoSpec)
     | [(seg, none), (name, none), (fieldName, fIdx)] =>
       if seg != spec.optionSegment then throw (unsupported ())
       let opt := lowerAscii name
-      -- `<proto>.options.NAME` names a TLV option (one with a kind byte).
+      -- `<proto>.options.NAME` names a TLV option (one that kind bytes lead to).
       let some o := option? m opt | throw (.illTyped s!"unknown option {proto}.{seg}.{name}")
-      if o.kindByte.isNone then throw (.illTyped s!"{proto}.{seg}.{name} is not a TLV option")
+      if o.kinds.isEmpty then throw (.illTyped s!"{proto}.{seg}.{name} is not a TLV option")
       let fs ← fieldOf m o.header fieldName
       pure { aux := .option opt, field := fs, slice := ← applySlice fs fIdx }
     | [(seg, none), (name, none), (stack, sIdx), (fieldName, fIdx)] =>
@@ -260,7 +260,7 @@ def resolveExists (c : Ctx) (f : FieldPath) : Except Stop (String × String) := 
     | _ => throw (.illTyped s!"unsupported: {f.text}.exists")
   if (m.stack? opt).isSome then throw (.illTyped s!"{proto}.{opt} is a stack; use any/all")
   let some o := option? m opt | throw (.illTyped s!"unknown auxiliary header {proto}.{opt}")
-  if rest.length == 2 && o.kindByte.isNone then throw (.illTyped s!"{proto}.{opt} is not a TLV option")
+  if rest.length == 2 && o.kinds.isEmpty then throw (.illTyped s!"{proto}.{opt} is not a TLV option")
   pure (head, opt)
 
 /-- `head.options.valid` → head. The layer must declare an option region

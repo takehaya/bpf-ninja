@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -25,6 +26,37 @@ import (
 func compileForTest(expr string) (asm.Instructions, error) {
 	out, err := Compile(expr, codegen.Capabilities{})
 	return out.Instructions(), err
+}
+
+// TestCompileConcurrently compiles filters of the bundled protocols at the
+// same time; they share one loaded vocabulary, which no compile may write to.
+// It proves this under `go test -race`.
+func TestCompileConcurrently(t *testing.T) {
+	exprs := []string{
+		"eth/ipv4",
+		"eth/ipv4/tcp where tcp.options.MSS.value == 1460",
+		"eth/ipv4/tcp where tcp.options.valid and tcp.options.SACK.length == 10",
+		"eth/ipv6/srv6 where srv6.segments[0].addr == fc00::1",
+		"eth/ipv6/tcp",
+		"eth/vlan/ipv4/udp/vxlan/eth/ipv4",
+		"eth/ipv4/udp/gtp/ipv4",
+		"eth/ipv4/udp/geneve/eth",
+		"eth/ipv4/gre/ipv4",
+		"eth/mpls/ipv4",
+		"eth/ipv4/ah/esp",
+		"eth/arp",
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for _, expr := range exprs {
+				if _, err := compileForTest(expr); err != nil {
+					t.Errorf("Compile(%q): %v", expr, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // runCompileExprCases asserts that each expression compiles cleanly

@@ -1,6 +1,8 @@
 package vocab
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -30,7 +32,7 @@ func TestLoadBundledCount(t *testing.T) {
 		"ah", "pim", "vrrp", "rarp", "pppoed", "pppoes",
 		"llc", "snap", "stp", "isis",
 		"lldp", "lacp", "bfd",
-		"dns", "wireguard", "ospf", "dhcp", "bgp",
+		"dns", "wireguard", "ospf", "dhcp", "bgp", "quic",
 	}
 	for _, name := range want {
 		if _, ok := specs[name]; !ok {
@@ -254,6 +256,26 @@ func TestLoadBundledIcmpAuxAndEspNatT(t *testing.T) {
 	d, ok := indexByName(esp.Consts)["KUNAI_ESP_UDP"]
 	if !ok || d.Type != DispatchField || d.Parent != "udp" || len(d.Clauses) != 2 {
 		t.Errorf("KUNAI_ESP_UDP = %+v (ok=%v); want 2 DNF clauses (dport==4500 || sport==4500)", d, ok)
+	}
+}
+
+// TestLoadBundledQuic pins where a filter finds quic's aux headers: long at
+// a constant offset behind one compare on the form bit, scid where the
+// walk extracts it, since a connection ID of any length lies in between.
+func TestLoadBundledQuic(t *testing.T) {
+	quic := loadBundled(t)["quic"]
+	if quic.IsSelfValidating() {
+		t.Error("quic must not be self-validating: it accepts every first byte")
+	}
+	if d := indexByName(quic.Consts)["KUNAI_QUIC_UDP"]; d.Type != DispatchField || d.Parent != "udp" || len(d.Clauses) != 2 {
+		t.Errorf("KUNAI_QUIC_UDP = %+v; want 2 DNF clauses (dport==443 || sport==443)", d)
+	}
+	auxes := quic.ParseStateMachine.AuxLayouts
+	if long := auxes["long"]; long.Recorded || long.OffsetInLayer != 1 || long.Gating == nil || long.Gating.Mask != 0x80 {
+		t.Errorf("long = %+v; want offset 1, gated on the form bit", long)
+	}
+	if scid := auxes["scid"]; !scid.Recorded || scid.OffsetInLayer != UnknownDist {
+		t.Errorf("scid = %+v; want a recorded position", scid)
 	}
 }
 
@@ -534,13 +556,13 @@ func TestComputeAuxLayoutsTcpKindBytes(t *testing.T) {
 	if tcp == nil || tcp.ParseStateMachine == nil {
 		t.Fatal("tcp.ParseStateMachine missing")
 	}
-	want := map[string]uint64{"mss": 2, "ws": 3, "sack_perm": 4, "sack": 5, "ts": 8}
-	got := map[string]uint64{}
+	want := map[string][]uint64{"mss": {2}, "ws": {3}, "sack_perm": {4}, "sack": {5}, "ts": {8}}
+	got := map[string][]uint64{}
 	for outName, layout := range tcp.ParseStateMachine.AuxLayouts {
 		if !layout.IsDynamicEligible {
 			t.Errorf("aux %q has IsDynamicEligible = false; TLV-walk siblings should always be eligible", outName)
 		}
-		got[outName] = layout.DynamicKindByte
+		got[outName] = layout.Kinds
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d eligible auxes, want %d (got: %v)", len(got), len(want), got)
@@ -551,8 +573,8 @@ func TestComputeAuxLayoutsTcpKindBytes(t *testing.T) {
 			t.Errorf("missing aux %q", name)
 			continue
 		}
-		if gotKind != kind {
-			t.Errorf("aux %q DynamicKindByte = %d, want %d", name, gotKind, kind)
+		if !slices.Equal(gotKind, kind) {
+			t.Errorf("aux %q Kinds = %d, want %d", name, gotKind, kind)
 		}
 	}
 }
@@ -1063,8 +1085,7 @@ func TestParseStateMachineGtp(t *testing.T) {
 	// runs after gtp_h (8 B); parse_ext runs after gtp_h + gtp_opt_h (12 B)
 	// on the first iteration. Subsequent iterations of the parse_ext
 	// self-loop have a dynamic per-iteration offset that the static model
-	// does not capture; assignStateOffsets keeps the first-arrival value
-	// since the conflict only arises on the self-edge.
+	// does not capture: the first arrival counts.
 	if got := machine.States[idx["start"]].OffsetAtEntry; got != 0 {
 		t.Errorf("start.OffsetAtEntry = %d, want 0", got)
 	}
@@ -1675,7 +1696,7 @@ func specNames(s map[string]*ProtocolSpec) []string {
 // omitted here too.
 func TestVariableTrailAbsentForFixedProtocols(t *testing.T) {
 	specs := loadBundled(t)
-	for _, name := range []string{"eth", "ipv4", "ipv6", "udp", "gtp", "vlan", "qinq", "mpls", "gre", "vxlan", "icmp", "icmp6", "cw"} {
+	for _, name := range []string{"eth", "ipv4", "ipv6", "udp", "gtp", "vlan", "qinq", "mpls", "gre", "vxlan", "icmp", "icmp6", "cw", "quic"} {
 		if vs := specs[name].PrimaryAdvanceSkip(); vs != nil {
 			t.Errorf("%s should not declare a variable trailer (got %+v)", name, *vs)
 		}
@@ -2602,7 +2623,7 @@ parser B(packet_in pkt, out bar_h h) { state start { pkt.extract(h); transition 
 
 // TestLoadParserCounterRejectsSubByteCountSeed pins that an element-driven
 // stack walk (push + decrement(1)) whose counter is seeded from a SUB-BYTE
-// field is a loud load-time reject. deriveStackCountsFromCounters reads the
+// field is a loud load-time reject. resolvePushedStackCounts reads the
 // seed byte whole (keeps only ByteOff+Addend), so a nibble-wide count would
 // be silently mis-derived (the whole byte read instead of the nibble) and
 // produce a wrong element count + next-header re-anchor. The bare-cast seed
@@ -2682,7 +2703,7 @@ parser B(packet_in pkt, out bar_h h) { state start { pkt.extract(h); transition 
 // TestLoadParserCounterTupleSelect pins the 2-key
 // (counter.is_zero, lookahead<bit<8>>()) tuple shape that drives the
 // canonical TNA byte-bounded TLV walk. The loader must recognise the
-// entry as a multi-state self-loop entry, and dispatchKindForSibling
+// entry as a multi-state self-loop entry, and dispatchKindsForSibling
 // must read the kind value from the tuple's second slot.
 func TestLoadParserCounterTupleSelect(t *testing.T) {
 	fsys := fstest.MapFS{
@@ -2743,7 +2764,7 @@ parser B(packet_in pkt, out bar_h h) { state start { pkt.extract(h); transition 
 		t.Errorf("walk should register as a multi-state loop entry (2-key counter+lookahead shape)")
 	}
 	// Router Alert sibling must be reachable via kind=148. Confirms
-	// dispatchKindForSibling reads the kind from the tuple's second
+	// dispatchKindsForSibling reads the kind from the tuple's second
 	// slot, not the counter slot.
 	layout, ok := psm.AuxLayouts["ra"]
 	if !ok || layout == nil {
@@ -2752,8 +2773,8 @@ parser B(packet_in pkt, out bar_h h) { state start { pkt.extract(h); transition 
 	if !layout.IsDynamicEligible {
 		t.Errorf("ra should be IsDynamicEligible (extracted by sibling of multi-state loop)")
 	}
-	if layout.DynamicKindByte != 148 {
-		t.Errorf("ra DynamicKindByte = %d, want 148", layout.DynamicKindByte)
+	if !slices.Equal(layout.Kinds, []uint64{148}) {
+		t.Errorf("ra Kinds = %d, want [148]", layout.Kinds)
 	}
 }
 
@@ -3187,9 +3208,9 @@ parser F(packet_in pkt, out foo_h h) { state start { pkt.extract(h); transition 
 }
 
 // TestOptionRegionByteMeasure pins each clause of the skip eligibility:
-// every arm decrements the loop's counter by the bytes it consumes, and
-// the entry state seeds that counter. One positive case loads at the
-// default skip.
+// every arm decrements the loop's counter by the bytes it consumes. The
+// region's length is an expression over the primary header only when the
+// entry state alone gives the counter its value (RegionLengthBytes).
 func TestOptionRegionByteMeasure(t *testing.T) {
 	const head = `
 extern ParserCounter {
@@ -3200,7 +3221,12 @@ extern ParserCounter {
 }
 header foo_h { bit<8> n; bit<8> m; }
 header opt_h { bit<8> kind; bit<8> length; bit<16> v; }
-parser F(packet_in pkt, out foo_h h, out opt_h o) {
+@kunai_variable_tail[len_field=length, scale=1, min_total=2]
+header tail_h { bit<8> kind; bit<8> length; }
+@kunai_variable_tail[len_field=length, scale=1]
+header more_h { bit<8> kind; bit<8> length; }
+const bit<8> FOO_MAX_DEPTH = 3;
+parser F(packet_in pkt, out foo_h h, out opt_h o, out tail_h t, out more_h m) {
     ParserCounter() pc;
 `
 	walk := `
@@ -3218,12 +3244,19 @@ parser F(packet_in pkt, out foo_h h, out opt_h o) {
 		name, body, wantErr string
 	}{
 		{"bytes", seeded + walk + "    state parse_opt { pkt.extract(o); pc.decrement(4); transition walk; }\n}\n", ""},
+		{"length that counts the tail", seeded + walk + "    state parse_opt { pkt.extract(t); pc.decrement(t.length); transition walk; }\n}\n", ""},
+		{"length without the fixed part", seeded + walk + "    state parse_opt { pkt.extract(m); pc.decrement(m.length); transition walk; }\n}\n", "not counted in bytes"},
+		{"stack push", seeded + walk + "    state parse_opt { pkt.extract(s.next); pc.decrement(4); transition walk; }\n}\n", ""},
 		{"short decrement", seeded + walk + "    state parse_opt { pkt.extract(o); pc.decrement(3); transition walk; }\n}\n", "not counted in bytes"},
 		{"field decrement", seeded + walk + "    state parse_opt { pkt.extract(o); pc.decrement(o.length); transition walk; }\n}\n", "not counted in bytes"},
-		{"seeded late", "    state start { pkt.extract(h); transition prep; }\n    state prep { pc.set(((bit<8>)(h.n - 0)) << 5); transition walk; }\n" + walk + "    state parse_opt { pkt.extract(o); pc.decrement(4); transition walk; }\n}\n", "not set in the parser's entry state"},
+		{"seeded late", "    state start { pkt.extract(h); transition prep; }\n    state prep { pc.set(((bit<8>)(h.n - 0)) << 5); transition walk; }\n" + walk + "    state parse_opt { pkt.extract(o); pc.decrement(4); transition walk; }\n}\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fsys := fstest.MapFS{"vocab/foo.p4": &fstest.MapFile{Data: []byte(head + tc.body)}}
+			src := head + tc.body
+			if strings.Contains(src, "s.next") {
+				src = strings.Replace(src, "out more_h m)", "out more_h m, out opt_h[4] s)", 1)
+			}
+			fsys := fstest.MapFS{"vocab/foo.p4": &fstest.MapFile{Data: []byte(src)}}
 			specs, err := Load(fsys, "vocab")
 			if tc.wantErr == "" {
 				if err != nil {
@@ -3232,8 +3265,8 @@ parser F(packet_in pkt, out foo_h h, out opt_h o) {
 				if loop, ok := specs["foo"].SkipsRegionFault(); !ok || specs["foo"].ParseStateMachine.States[loop].Name != "walk" {
 					t.Errorf("SkipsRegionFault = %d, %v; want the walk state", loop, ok)
 				}
-				if specs["foo"].RegionLengthBytes() == nil {
-					t.Errorf("RegionLengthBytes = nil; want the seed")
+				if got, want := specs["foo"].RegionLengthBytes() != nil, tc.name != "seeded late"; got != want {
+					t.Errorf("RegionLengthBytes is the seed: %t; want %t", got, want)
 				}
 				return
 			}
@@ -3377,5 +3410,350 @@ func TestDispatchEquivalentForChainEndSelfValidating(t *testing.T) {
 	}
 	if eq, err := mid.DispatchEquivalentFor(foo, bar); err != nil || !eq {
 		t.Fatalf("mid.DispatchEquivalentFor(foo, bar) = (%v, %v); want (true, nil)", eq, err)
+	}
+}
+
+// TestAnnotationsWithoutStateMachine loads every annotation on a parser that
+// only extracts its primary header, which has no ParseStateMachine.
+func TestAnnotationsWithoutStateMachine(t *testing.T) {
+	const headers = `
+header foo_h { bit<8> next; bit<8> n; }
+header o_h { bit<8> k; bit<8> len; }
+`
+	const tail = "@kunai_variable_tail[len_field=len, scale=1] @kunai_writeback[source=k, parent=foo.next] header o_h"
+	const stack = "@kunai_layout[after=primary] @kunai_stack_count[field=n, offset=1] out o_h[4] s"
+	for _, tc := range []struct{ name, headers, before, param, wantErr string }{
+		{"stack count", headers, "", ", " + stack, ""},
+		{"stack count and a depth", headers, "const bit<8> FOO_MAX_DEPTH = 3;", ", " + stack, ""},
+		{"stack count of entries with a tail and a write-back", strings.Replace(headers, "header o_h", tail, 1), "", ", " + stack, ""},
+		{"stack count without a layout", headers, "", ", @kunai_stack_count[field=n] out o_h[4] s", "has no @kunai_layout annotation"},
+		{"layout", headers, "", ", @kunai_layout[after=primary] out o_h[4] s", ""},
+		{"tail and write-back of an aux", strings.Replace(headers, "header o_h", tail, 1), "", ", out o_h o", ""},
+		{"option segment", headers, "@kunai_option_segment[name=tlv]", "", ""},
+		{"option region", headers, "@kunai_option_region[on_fault=fail]", "", "with no header-bounded region"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := tc.headers + tc.before + "\nparser F(packet_in pkt, out foo_h h" + tc.param + ") { state start { pkt.extract(h); transition accept; } }"
+			specs, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(src)}}, "vocab")
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			foo := specs["foo"]
+			if foo.ParseStateMachine != nil {
+				t.Fatal("the parser has a state machine; the test needs one without")
+			}
+			if strings.Contains(tc.param, stack) {
+				if cnt := foo.StackCounts["s"]; cnt == nil || *cnt != (StackCountSpec{ByteOff: 1, Addend: 1}) {
+					t.Errorf("StackCounts[s] = %+v, want n + 1", cnt)
+				}
+			}
+		})
+	}
+}
+
+// TestOptionKinds pins the kinds that make an aux an option of the walk:
+// those of the cases that can lead to its states, whether the aux is
+// extracted there or found by the kind byte.
+func TestOptionKinds(t *testing.T) {
+	src := `
+header foo_h { bit<8> a; }
+header o_h { bit<8> k; bit<8> len; }
+parser F(packet_in pkt, out foo_h h, out o_h one, out o_h two, out o_h skipped, out o_h rest) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) {
+        0: accept; 1: parse_one; 2: parse_two; 3: again; 4: parse_skipped; 5: parse_skipped; 1: parse_skipped; default: parse_rest; } }
+    state parse_one { pkt.extract(one); transition walk; }
+    state parse_two { pkt.extract(two); transition walk; }
+    state again { pkt.extract(two); transition walk; }
+    state parse_skipped { pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+    state parse_rest { pkt.extract(rest); transition walk; }
+}`
+	specs, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(src)}}, "vocab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]struct {
+		kinds    []uint64
+		recorded bool
+	}{
+		"one":     {[]uint64{1}, false},
+		"two":     {[]uint64{2, 3}, true},
+		"skipped": {[]uint64{4, 5}, false},
+		"rest":    {nil, true},
+	} {
+		l := specs["foo"].ParseStateMachine.AuxLayouts[name]
+		if !slices.Equal(l.Kinds, want.kinds) || l.Recorded != want.recorded || l.IsDynamicEligible == want.recorded {
+			t.Errorf("%s: kinds %v, recorded %t, by kind %t; want %+v", name, l.Kinds, l.Recorded, l.IsDynamicEligible, want)
+		}
+	}
+}
+
+// TestParserWithoutAccept: a parser that rejects every packet is refused;
+// the kernel would refuse the filter for its unreachable code. The faults of
+// a region reject here, or the walk could end in one.
+func TestParserWithoutAccept(t *testing.T) {
+	for name, states := range map[string]string{
+		"reject": `state start { pkt.extract(h); transition reject; }`,
+		"accept in a case no packet takes": `state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { _: reject; true: accept; false: step; } }
+    state step { pkt.advance(8); pc.decrement(1); transition walk; }`,
+		"accept in a state no packet reaches": `state start { pkt.extract(h); transition select(h.n) { _: reject; 1: other; } }
+    state other { transition accept; }`,
+	} {
+		_, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte("header foo_h { bit<8> n; }\n" + parserCounterExtern + `@kunai_option_region[on_fault=fail]
+parser P(packet_in pkt, out foo_h h) {
+    ParserCounter() pc;
+    ` + states + `
+}`)}}, "vocab")
+		if err == nil || !strings.Contains(err.Error(), `no packet leads parser "P" to accept`) {
+			t.Errorf("%s: err = %v, want a refusal", name, err)
+		}
+	}
+}
+
+// TestExitBeforePrimaryHeader: a walk that can end without a reject before it
+// has consumed the bytes of the primary header is refused, whatever ends it.
+func TestExitBeforePrimaryHeader(t *testing.T) {
+	for _, tc := range []struct{ name, params, states, refused string }{
+		{"nothing consumed", "", `state start { transition accept; }`, `state "start" after 0 bytes`},
+		{"a shorter header", ", out x_h x", `state start { pkt.extract(x); transition accept; }`, `state "start" after 1 bytes`},
+		{"a shorter advance", "", `state start { pkt.advance(8); transition accept; }`, `state "start" after 1 bytes`},
+		{"one path only", ", out x_h x", `state start { pkt.extract(x); pc.set((bit<8>)(x.n + 0)); transition select(pc.is_zero()) { true: accept; default: more; } }
+    state more { pkt.extract(h); transition accept; }`, `state "start" after 1 bytes`},
+		{"a region whose faults are skipped", ", out x_h x", `state start { pkt.extract(x); pc.set((bit<8>)(x.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: reject; false: reject; } }`, `state "walk" after 1 bytes`},
+		{"the depth limit", "", `state start { pkt.advance(8); transition select(pkt.lookahead<bit<8>>()) { 1: start; default: last; } }
+    state last { pkt.extract(h); transition accept; }`, `state "start" after 1 bytes`},
+		{"a shorter header, then a reject", ", out x_h x", `state start { pkt.extract(x); transition select(x.n) { 1: more; default: reject; } }
+    state more { pkt.extract(h); transition accept; }`, ""},
+		{"another header of the same length", ", out y_h y", `state start { pkt.extract(y); transition accept; }`, ""},
+		{"an advance over the primary header", "", `state start { pkt.advance(16); transition accept; }`, ""},
+		{"an advance by a peeked length behind its byte", "", `state start { pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition accept; }`, ""},
+	} {
+		_, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(`header foo_h { bit<16> word; }
+header x_h { bit<8> n; }
+header y_h { bit<8> n; bit<8> m; }
+` + parserCounterExtern + `parser P(packet_in pkt, out foo_h h` + tc.params + `) {
+    ParserCounter() pc;
+    ` + tc.states + `
+}`)}}, "vocab")
+		if tc.refused == "" && err != nil || tc.refused != "" && (err == nil || !strings.Contains(err.Error(), `parser "P" can end in `+tc.refused+", but foo_h has 2")) {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.refused)
+		}
+	}
+}
+
+// TestSelfValidatingBySelect: a parser validates itself when its first
+// select requires a value of a field of the header at the start of the
+// layer; a case no packet takes says nothing, nor does a byte that a
+// write-back replaced.
+func TestSelfValidatingBySelect(t *testing.T) {
+	for _, tc := range []struct {
+		body, cases string
+		want        []Requirement
+	}{
+		{"pkt.extract(h);", "transition select(h.n) { 1: accept; default: reject; }", []Requirement{{"n", []uint64{1}}}},
+		{"pkt.extract(h);", "transition select(h.n) { 1: accept; _: reject; default: accept; }", []Requirement{{"n", []uint64{1}}}},
+		{"pkt.extract(h);", "transition select(h.n) { _: accept; default: accept; }", nil},
+		{"pkt.extract(h);", "transition select(h.n) { _: accept; default: reject; }", nil},
+		{"pkt.extract(h);", "transition select(h.n) { default: accept; 1: reject; }", nil},
+		{"pkt.extract(h); pkt.extract(h);", "transition select(h.n) { 1: accept; default: reject; }", nil},
+		{"pkt.extract(h); pkt.extract(a);", "transition select(a.n) { 1: accept; default: reject; }", nil},
+		{"pkt.extract(h); pkt.extract(a);", "transition select(h.n) { 1: accept; default: reject; }", []Requirement{{"n", []uint64{1}}}},
+		{"pkt.extract(h);", "transition select(h.n, h.v) { (1, _): accept; (_, 1): accept; (_, _): reject; default: accept; }", nil},
+		{"pkt.extract(h); pkt.extract(w);", "transition select(h.n) { 1: accept; default: reject; }", nil},
+		{"pkt.extract(h); pkt.extract(w);", "transition select(h.n, h.v) { (1, 2): accept; default: reject; }", []Requirement{{"v", []uint64{2}}}},
+	} {
+		v, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte("header foo_h { bit<8> n; bit<8> v; }\n@kunai_writeback[source=k, parent=foo.n]\nheader w_h { bit<8> k; }\nparser P(packet_in pkt, out foo_h h, out foo_h a, out w_h w) { state start { " + tc.body + tc.cases + " } }")}}, "vocab")
+		if err != nil {
+			t.Fatal(err)
+		}
+		foo := v["foo"]
+		if got := foo.Requires(); foo.IsSelfValidating() != (tc.want != nil) || fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("%s %s: self-validating = %v, Requires() = %v, want %v", tc.body, tc.cases, foo.IsSelfValidating(), got, tc.want)
+		}
+	}
+}
+
+// TestStateNoPacketReaches: a vocabulary loads although the state that fills
+// a stack, owns it or walks the region is one that no packet reaches.
+func TestStateNoPacketReaches(t *testing.T) {
+	const (
+		skip   = `pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk;`
+		start  = `ParserCounter() pc; state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); `
+		option = ` state parse_o { ` + skip + ` } `
+	)
+	for name, parser := range map[string]string{
+		"push": `parser P(packet_in pkt, out foo_h h, out o_h[1] s) {
+    state start { pkt.extract(h); transition select(h.n) { 1: accept; 1: push; default: accept; } }
+    state push { pkt.extract(s.next); transition accept; } }`,
+		"owner of a stack": `parser P(packet_in pkt, out foo_h h, out o_h o, out o_h[1] s) { ` + start + `transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 1): skip; (false, 1): parse_o; (false, _): skip; } }
+    state skip { ` + skip + ` }` + option + `}`,
+		"region": `@kunai_option_region[on_fault=skip] parser P(packet_in pkt, out foo_h h, out o_h o) { ` + start + `transition select(h.n) { 1: accept; 1: walk; default: accept; } }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, _): parse_o; } }` + option + `}`,
+	} {
+		if _, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte("header foo_h { bit<8> n; }\nheader o_h { bit<8> kind; bit<8> length; }\n" + parserCounterExtern + parser)}}, "vocab"); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestLoopBodyEnteredFromOutside: a loop runs its other states in its
+// callback, so no other path may enter one of them.
+func TestLoopBodyEnteredFromOutside(t *testing.T) {
+	for _, tc := range []struct{ name, states, want string }{
+		{"from the entry state", `state start { pkt.extract(h); transition select(h.n) { 1: more; default: walk; } }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: more; default: accept; } }
+    state more { pkt.extract(o); transition walk; }`, `state "more" belongs to the loop of state "walk" and is also entered from state "start"`},
+		{"by the parser's start", `state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: start; default: accept; } }`, `the parser starts in state "start", which the loop of state "walk" also runs`},
+		{"in a case no packet takes", `state start { pkt.extract(h); transition select(h.n) { _: walk; 1: more; } }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: more; default: accept; } }
+    state more { pkt.extract(o); transition walk; }`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(`header foo_h { bit<8> n; }
+header o_h { bit<8> v; }
+parser P(packet_in pkt, out foo_h h, out o_h o) {
+    ` + tc.states + `
+}`)}}, "vocab")
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestOwnedStackNeedsLengthField: the option's `length` field counts the
+// entries behind it, so an option without one is refused.
+func TestOwnedStackNeedsLengthField(t *testing.T) {
+	for _, tc := range []struct {
+		fields string
+		off    int // of the length, -1 when refused
+	}{
+		{"bit<8> kind; bit<8> length;", 1},
+		{"bit<8> kind; bit<8> flags; bit<8> length;", 2},
+		{"bit<8> kind; bit<8> len;", -1},
+		{"bit<8> kind; bit<16> length;", -1},
+		{"bit<4> kind; bit<8> length; bit<4> flags;", -1},
+	} {
+		field := "length"
+		if !strings.Contains(tc.fields, field) {
+			field = "len"
+		}
+		if strings.Contains(tc.fields, "bit<16>") || strings.Contains(tc.fields, "bit<4>") {
+			field = "l"
+			tc.fields += " bit<8> l;"
+		}
+		specs, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(`header foo_h { bit<8> n; }
+header a_h { ` + tc.fields + ` }
+header b_h { bit<8> v; }
+parser P(packet_in pkt, out foo_h h, out a_h a, out b_h[4] blocks) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: parse_a; default: accept; } }
+    state parse_a { pkt.extract(a); pkt.advance(((bit<32>)(a.` + field + ` - 2)) << 3); transition walk; }
+}`)}}, "vocab")
+		if tc.off < 0 {
+			if err == nil || !strings.Contains(err.Error(), "has no byte-aligned `bit<8> length` field") {
+				t.Errorf("%s: err = %v, want the missing length", tc.fields, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := specs["foo"].ParseStateMachine.StackRefs["blocks"].OwnerLenByteOff; got != tc.off {
+			t.Errorf("%s: length at byte %d, want %d", tc.fields, got, tc.off)
+		}
+	}
+}
+
+// TestOwnerExtractedWithoutItsStack: every state that extracts the option
+// must step over the entries behind it, or they lie in what follows.
+func TestOwnerExtractedWithoutItsStack(t *testing.T) {
+	_, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(`header foo_h { bit<8> n; }
+header a_h { bit<8> kind; bit<8> length; }
+header b_h { bit<8> v; }
+parser P(packet_in pkt, out foo_h h, out a_h a, out b_h[4] blocks) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: parse_a; 2: bare; default: accept; } }
+    state parse_a { pkt.extract(a); pkt.advance(((bit<32>)(a.length - 2)) << 3); transition walk; }
+    state bare { pkt.extract(a); transition walk; }
+}`)}}, "vocab")
+	const want = `state "bare" extracts option "a" without skipping the entries of stack "blocks" behind it, as state "parse_a" does`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want it to contain %q", err, want)
+	}
+}
+
+// TestCountedPushWalk: a field of the primary header is the element count
+// of a pushed stack only when the parser pushes exactly that many entries.
+// Any other stack is counted by its pushes and must hold all of them.
+func TestCountedPushWalk(t *testing.T) {
+	const walk = `header foo_h { bit<8> next; bit<8> n; }
+header seg_h { bit<8> k; bit<8> len; }
+` + parserCounterExtern + `const bit<8> FOO_MAX_DEPTH = 4;
+@kunai_option_region[on_fault=fail]
+parser P(packet_in pkt, out foo_h h, out seg_h[4] s) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 1)); transition walk; }
+    state walk { transition select(pc.is_zero()) { true: accept; false: push; } }
+    state push { pkt.extract(s.next); pc.decrement(1); transition walk; }
+}`
+	for _, tc := range []struct {
+		name, from, to string
+		counted        bool
+	}{
+		{"the counter alone", "", "", true},
+		{"the entry state rejects some packets", "transition walk; }\n    state walk", "transition select(h.next) { 4: walk; default: reject; } }\n    state walk", true},
+		{"the entry state accepts some packets", "transition walk; }\n    state walk", "transition select(h.next) { 4: accept; default: walk; } }\n    state walk", false},
+		{"counter changed in the entry state", "(h.n + 1));", "(h.n + 1)); pc.decrement(1);", false},
+		{"the loop tests another counter", "ParserCounter() pc;\n    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 1)); transition walk; }\n    state walk { transition select(pc.", "ParserCounter() pc;\n    ParserCounter() other;\n    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 1)); transition walk; }\n    state walk { transition select(other.", false},
+		{"end marker", "select(pc.is_zero()) { true: accept; false: push; }", "select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 0): accept; (false, _): push; }", false},
+		{"entries checked", "pc.decrement(1); transition walk;", "pc.decrement(1); transition select(s.last.k) { 1: walk; default: reject; }", false},
+		{"bytes between the entries", "pc.decrement(1);", "pc.decrement(1); pkt.advance(8);", false},
+		{"counter in steps of two", "pc.decrement(1);", "pc.decrement(2);", false},
+		{"entries with a tail", "header seg_h", "@kunai_variable_tail[len_field=len, scale=1]\nheader seg_h", false},
+		{"entries written back", "header seg_h", "@kunai_writeback[source=k, parent=foo.next]\nheader seg_h", false},
+		{"depth below the capacity", "seg_h[4]", "seg_h[5]", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := strings.Replace(walk, tc.from, tc.to, 1)
+			if tc.from != "" && src == walk {
+				t.Fatal("the variant changes nothing")
+			}
+			load := func(src string) (*ProtocolSpec, error) {
+				specs, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(src)}}, "vocab")
+				return specs["foo"], err
+			}
+			foo, err := load(src)
+			if !tc.counted && tc.from != "seg_h[4]" {
+				if err == nil || !strings.Contains(err.Error(), "the parser can push 5 entries onto s but it holds 4") {
+					t.Fatalf("err = %v, want the capacity error", err)
+				}
+				foo, err = load(strings.Replace(src, "seg_h[4]", "seg_h[5]", 1))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, tail := foo.AuxWalkSegmentTail()
+			if cnt := foo.StackCounts["s"]; (cnt != nil) != tc.counted || tail != tc.counted {
+				t.Errorf("StackCounts[s] = %+v, layer end by the count: %t; want both: %t", cnt, tail, tc.counted)
+			}
+			if tc.counted && *foo.StackCounts["s"] != (StackCountSpec{ByteOff: 1, Addend: 1}) {
+				t.Errorf("StackCounts[s] = %+v, want n + 1", *foo.StackCounts["s"])
+			}
+		})
 	}
 }

@@ -173,7 +173,7 @@ func TestCollectQueriedOptionsCapture(t *testing.T) {
 
 // TestCollectQueriedOptionsDeterministicOrder pins the kind-byte
 // sort: regardless of the order in which references are encountered,
-// the per-layer demand slice is sorted by DynamicKindByte. This
+// the per-layer demand slice is sorted by their kinds. This
 // means slot index → option mapping is stable across compiles.
 func TestCollectQueriedOptionsDeterministicOrder(t *testing.T) {
 	specs, err := dslvocab.Bundled()
@@ -267,7 +267,7 @@ func TestDynamicAuxSlotCumulativeOffset(t *testing.T) {
 		priorLayer:   {tsLayout, sackPermLayout},
 		currentLayer: {mssLayout},
 	}
-	plan, err := planStack([]*ir.LayerInstance{priorLayer, nil, currentLayer}, demand, nil, nil)
+	plan, err := planStack([]*ir.LayerInstance{priorLayer, nil, currentLayer}, demand, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

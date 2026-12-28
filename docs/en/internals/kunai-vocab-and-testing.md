@@ -62,15 +62,15 @@ This set decides whether the parent named in a const is a real protocol.
 4. `buildParseStateMachine` turns the parser block into a state machine. §2.5 describes this.
 5. `buildFlagTriggers` pairs `OPT_TRIGGER_<NAME>` with `OPT_LEN_<NAME>`.
 6. `readHeaderAnnotations`, `readParserOptionSegment`, `readParserOptionRegion`, and `readParserParamLayouts` read the annotations.
-7. `loadStackCounts` decides how each stack's element count is found, calling `readParserParamCounts` for `@kunai_stack_count` and `deriveStackCountsFromCounters` otherwise.
-8. It assembles the `ProtocolSpec`, and `resolveStackLayouts` decides the positions of stacks that are only declared.
+7. `readParserParamCounts` reads the element counts that `@kunai_stack_count` declares.
+8. It assembles the `ProtocolSpec`, `resolvePushedStackCounts` settles the element counts of the stacks the parser pushes onto, and `resolveStackLayouts` decides the positions of stacks that are only declared.
 9. `validateLoadedSpec` checks the assembled spec.
-10. `computeSelfValidating` and `computeRequires` compute and store whether the protocol validates itself and which primary fields that self-validation checks. The resolver uses the first to choose `DispatchSelfValidating`, and codegen uses the second to check whether an optional layer is present.
 
-After reading all files, `Load` runs the checks across files:
+After reading all files, `Load` runs the steps that need more than one file:
 
 - It refuses two files with the same protocol name.
 - `resolveHeaderWritebackTargets` checks the fields that `@kunai_writeback` writes back to.
+- `computeRequires` stores the primary fields that the parser requires a value of. A protocol with such a field validates itself: the resolver may choose `DispatchSelfValidating`, and codegen checks these fields to tell whether an optional layer is present.
 - `resolveDispatchExprs` validates `const bool KUNAI_<SELF>_<PARENT> = <expr>;` expressions against the parent header and lowers them to DNF clauses.
 - `checkDispatchCollisions` checks that no two children can match the same packet on shared constrained parent fields.
 
@@ -194,11 +194,15 @@ For a file with no parser block, it returns nil.
 2. `resolveParserParams` splits the out parameters into headers and stacks.
 3. `indexStates` numbers the states and makes `start` the entry. A machine can have at most `parserMachineMaxStates`, 16 states.
 4. `resolveCounters` collects the `ParserCounter` declarations.
-5. `buildState` turns the statements and transitions of each state into a `ParseState`. Each select has at most `parserMachineMaxKeys`, 3 keys, and each lookahead key is 8, 16 or 24 bits. A state can push at most once.
+5. `walkOrder` puts the entry state first and every other state behind the ones that lead to it. The order of the declarations does not matter. `buildState` then turns the statements and transitions of each state into a `ParseState`.
 6. `validateStateGraph` checks the shape of the transitions.
 7. If `isTrivialMachine` is true, it returns nil. This is the shape where the only state, `start`, extracts the primary header and accepts; codegen handles it on the fixed-length path.
-8. `assignStateOffsets` decides each state's position from the start of the layer. It refuses a state that can be reached at two different positions.
-9. `computeAuxLayouts` decides the positions and gating of the aux headers, and `resolveOwnedStacks` decides who owns the stacks inside options.
+8. `resolveHeaderPositions` decides how far each header lies behind the cursor, and where each state and extract starts in the layer.
+9. `computeAuxLayouts` gives each aux header a constant offset and a gating. An aux that they cannot describe is marked `Recorded`, so that the filter records its position during the walk. `resolveOwnedStacks` decides who owns the stacks inside options.
+
+`buildState` accepts at most `parserMachineMaxKeys`, 3 select keys. Each lookahead key is 8, 16 or 24 bits, and a state can push at most once.
+
+`resolveHeaderPositions` follows every path. A distance that a variable-length skip changes, or that differs between two paths, is `UnknownDist`. Codegen reads the same result for select keys, advances and counters. `resolveStackBases` gives each header stack the offset of entry 0 in the same way. `resolvePositionReads` lists the headers whose position the walk itself must keep.
 
 `vocab.IsMultiStateLoopEntry` and `vocab.MultiStateLoopAbsorbedStates` tell codegen the entry of a TLV walk and the states to absorb into its callback.
 The loader does not read extern declarations.
@@ -220,9 +224,10 @@ The constants in `header_annotations.go` name the annotations that carry meaning
 Annotations with unknown names are skipped; `requireKnownKeys` refuses unknown keys in a known annotation.
 Each key's meaning is documented in [vocabulary authoring guide §8](../dsl-vocab-authoring.md#8-kunai_-annotations).
 
-`loadStackCounts` finds a stack's element count in one of two ways.
-It calls `readParserParamCounts` to read `@kunai_stack_count`, and otherwise `deriveStackCountsFromCounters` derives the count from the shape of the parser machine.
-The latter looks for a walk that pushes an element and decrements the counter once per element in the same state. It then takes the field that sets the counter and the added value as the number of elements.
+The element count of a stack that is only declared is the one `@kunai_stack_count` gives.
+For a stack the parser pushes onto, the filter counts the pushes at run time.
+The exception is a parser that pushes exactly as many elements as a primary field says, which `countedPushWalk` recognizes.
+`resolvePushedStackCounts` then takes that field and the added value as the number of elements, and refuses a `@kunai_stack_count` that says something else.
 The bundled srv6.p4 gets `last_entry + 1` as its element count this way.
 
 ### 2.7 Check stack capacities
@@ -231,6 +236,7 @@ The bundled srv6.p4 gets `last_entry + 1` as its element count this way.
 
 | Function | Check |
 |---|---|
+| `validateExits` | The parser can end without a reject, and only after the bytes of the primary header. |
 | `validateOptionRegion` | The region whose failures are skipped is counted in bytes, and the entry state decides its length. |
 | `validateStackCapacity` | Each stack can hold as many elements as the parser can push. |
 | `validateDeclareOnlyStacks` | A top-level stack that is never pushed has `@kunai_layout`. |

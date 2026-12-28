@@ -601,6 +601,11 @@ parser F(packet_in pkt, out foo_h h, out opt_h o) {
     state start { pkt.extract(h); transition select(o.k) { 1: accept; default: reject; } }
 }
 `},
+		{"never, and no case compares it", "o.k", `
+parser F(packet_in pkt, out foo_h h, out opt_h o) {
+    state start { pkt.extract(h); transition select(o.k) { _: accept; } }
+}
+`},
 		{"later", "o.last.k", `
 parser F(packet_in pkt, out foo_h h, out opt_h[4] o) {
     state start { pkt.extract(h); transition select(o.last.k) { 1: n; default: reject; } }
@@ -618,15 +623,6 @@ parser F(packet_in pkt, out foo_h h, out opt_h[4] o) {
 // refused where the write-back slot may not hold the value the spec reads.
 func TestFieldSelectOnWrittenBackFieldRefused(t *testing.T) {
 	for name, src := range map[string]string{
-		"extension without a variable tail": `
-header foo_h { bit<8> nh; bit<8> b; }
-@kunai_writeback[source=nh, parent=foo.nh]
-header we_h { bit<8> nh; bit<8> len; }
-parser F(packet_in pkt, out foo_h h, out we_h o) {
-    state start { pkt.extract(h); transition n; }
-    state n { pkt.extract(o); transition select(h.nh) { 1: accept; default: reject; } }
-}
-`,
 		"header extracted again on one path": writeBackHeaders + `
 header opt_h { bit<8> k; bit<8> v; }
 parser F(packet_in pkt, out foo_h h, out we_h[4] e, out opt_h[4] o) {
@@ -645,19 +641,92 @@ parser F(packet_in pkt, out foo_h h, out opt_h[4] o, out we_h[4] e) {
     state n { pkt.extract(e.next); transition select(h.nh) { 2: accept; default: reject; } }
 }
 `,
-		"extension extracted in a TLV walk": writeBackHeaders + `
-parser F(packet_in pkt, out foo_h h, out we_h[9] e, out foo_h[9] p) {
-    state start { pkt.extract(h); transition walk; }
-    state walk { transition select(pkt.lookahead<bit<8>>()) { 5: ext; 6: again; default: accept; } }
-    state ext { pkt.extract(e.next); transition walk; }
-    state again { pkt.extract(p.next); transition select(h.nh) { 5: walk; default: reject; } }
-}
-`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			checkSelectKeyRefused(t, src, "select key h.nh at ", "@kunai_writeback replaces this field", "select on the field it is copied from")
 		})
 	}
+}
+
+// TestReadOfHeaderMissedOnOnePathRefused: a walk that reads a field of a
+// header which some path did not extract is refused, also where the header
+// would lie at a constant offset or in an earlier iteration of the loop.
+func TestReadOfHeaderMissedOnOnePathRefused(t *testing.T) {
+	const headers = counterExtern + `
+header foo_h { bit<8> a; bit<8> b; }
+header opt_h { bit<8> k; bit<8> v; }
+`
+	for name, src := range map[string]string{
+		"advance": `
+parser F(packet_in pkt, out foo_h h, out opt_h o) {
+    state start { pkt.extract(h); transition select(h.a) { 1: read; default: skip; } }
+    state read { pkt.extract(o); transition skip; }
+    state skip { pkt.advance(((bit<32>)(o.k - 0)) << 3); transition accept; }
+}
+`,
+		"decrement": `
+parser F(packet_in pkt, out foo_h h, out opt_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.b + 0)); transition select(h.a) { 1: read; default: skip; } }
+    state read { pkt.extract(o); transition skip; }
+    state skip { pc.decrement(o.k); transition accept; }
+}
+`,
+		"set": `
+parser F(packet_in pkt, out foo_h h, out opt_h o) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); transition select(h.a) { 1: read; default: skip; } }
+    state read { pkt.extract(o); transition skip; }
+    state skip { pc.set((bit<8>)(o.k + 0)); transition select(pc.is_zero()) { true: accept; default: reject; } }
+}
+`,
+		"advance in a loop": `
+parser F(packet_in pkt, out foo_h h, out opt_h o) {
+    state start { pkt.extract(h); transition walk; }
+    state walk { transition select(pkt.lookahead<bit<8>>()) { 1: read; 2: skip; default: accept; } }
+    state read { pkt.extract(o); transition walk; }
+    state skip { pkt.advance(((bit<32>)(o.v - 0)) << 3); transition walk; }
+}
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			checkSelectKeyRefused(t, headers+src, `state "skip" reads a field of o, which some path to it does not extract`)
+		})
+	}
+}
+
+// TestLoopSiblingSelectsAnotherHeader: an option's state that checks a byte
+// of another header, here of the option's own type, does not check the
+// option's length.
+func TestLoopSiblingSelectsAnotherHeader(t *testing.T) {
+	v := selectKeyVocab(t, counterExtern+`
+header foo_h { bit<8> k; bit<8> n; }
+parser F(packet_in pkt, out foo_h h, out foo_h a) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.n + 0)); transition walk; }
+    state walk { transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) { (true, _): accept; (false, 1): parse_a; (false, _): skip; } }
+    state parse_a { pkt.extract(a); pc.decrement(2); transition select(h.n) { 2: walk; default: reject; } }
+    state skip { pc.decrement((bit<8>)pkt.lookahead<bit<16>>()[7:0]); pkt.advance(((bit<32>)pkt.lookahead<bit<16>>()[7:0]) << 3); transition walk; }
+}
+`)
+	for _, expr := range []string{"eth/foo where foo.options.valid", "eth/foo where foo.a.exists"} {
+		_, err := kunai.CompileWithVocab(expr, v, codegen.Capabilities{})
+		if !errors.Is(err, codegen.ErrNotImplemented) || !strings.Contains(err.Error(), "the distance from h to the cursor is not fixed") {
+			t.Errorf("%s: err = %v; want the select key refused", expr, err)
+		}
+	}
+}
+
+// TestCounterInTupleRefused: outside the entry of a TLV loop a counter is
+// tested alone, and the message says what to write instead.
+func TestCounterInTupleRefused(t *testing.T) {
+	checkSelectKeyRefused(t, counterExtern+`
+header foo_h { bit<8> a; bit<8> b; }
+parser F(packet_in pkt, out foo_h h) {
+    ParserCounter() pc;
+    state start { pkt.extract(h); pc.set((bit<8>)(h.a + 0)); transition select(pc.is_zero(), h.b) { (true, 0): accept; default: reject; } }
+}
+`, "select key pc.is_zero() at 8:80", "test the counter and the other keys in separate states")
 }
 
 // TestSelfLoopWithAdvanceOrCounterRefused: the bpf_loop callback of a
@@ -679,4 +748,20 @@ parser F(packet_in pkt, out foo_h h, out ext_h[9] s) {
 `, `state "walk" of foo loops on itself with counter operations or pkt.advance`)
 		})
 	}
+}
+
+// TestLookaheadAdvanceOfZeroRejected: an advance by a lookahead byte must
+// move past that byte (D-028), outside a loop too.
+func TestLookaheadAdvanceOfZeroRejected(t *testing.T) {
+	runSelectKeyFrames(t, "eth/foo/bar", `
+header foo_h { bit<8> a; bit<8> b; }
+parser F(packet_in pkt, out foo_h h) {
+    state start { pkt.extract(h); transition skip; }
+    state skip { pkt.advance(((bit<32>)pkt.lookahead<bit<8>>()[7:0]) << 3); transition accept; }
+}
+`, []selectKeyFrame{
+		{"1 byte", ethFoo(0, 0, 1, 0x77), true},
+		{"2 bytes", ethFoo(0, 0, 2, 9, 0x77), true},
+		{"0 bytes", ethFoo(0, 0, 0, 0x77), false},
+	})
 }

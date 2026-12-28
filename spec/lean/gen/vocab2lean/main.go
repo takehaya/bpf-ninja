@@ -84,6 +84,9 @@ func lenExpr(h *vocab.HeaderLength) string {
 }
 
 func protoLean(s *vocab.ProtocolSpec) string {
+	if len(s.StackLayouts) > 0 {
+		panic(s.Source + ": the spec has no stack placed by @kunai_layout")
+	}
 	var parts []string
 	parts = append(parts, "name := "+str(s.Name))
 	parts = append(parts, "fields := "+fieldsLean(s.Fields))
@@ -105,6 +108,9 @@ func protoLean(s *vocab.ProtocolSpec) string {
 	}
 	if loop, ok := s.RegionLoopState(); ok {
 		parts = append(parts, fmt.Sprintf("regionLoop := some %d", loop))
+		if c, _, ok := s.RegionByteCounter(); ok {
+			parts = append(parts, "regionCounter := some "+str(c))
+		}
 		if _, skip := s.SkipsRegionFault(); skip {
 			parts = append(parts, "regionSkips := true")
 		}
@@ -124,15 +130,12 @@ func protoLean(s *vocab.ProtocolSpec) string {
 }
 
 // declaredLength is the primary header's declared-length rule: the
-// trailer skip when the loader exposes one, else the byte length of the
-// header-declared region (vocab.ProtocolSpec.RegionLengthBytes, the same
-// value codegen skips past). An element-counted region (srv6) has none.
+// trailer skip when the loader exposes one, or the extent of an
+// element-counted region (srv6 segments). The end of a region counted in
+// bytes comes from its counter (regionCounter) when the walk reaches it.
 func declaredLength(s *vocab.ProtocolSpec) *vocab.HeaderLength {
 	if s.ParseStateMachine == nil {
 		return s.PrimaryAdvanceSkip()
-	}
-	if hl := s.RegionLengthBytes(); hl != nil {
-		return hl
 	}
 	// An element-counted region (srv6 segments) ends at count × element
 	// size past the primary header, the same end codegen re-anchors to.
@@ -163,6 +166,9 @@ func edgesLean(s *vocab.ProtocolSpec) []string {
 	var out []string
 	for i := range s.Consts {
 		c := &s.Consts[i]
+		if s.SelectDispatchConst(c.Parent) != c {
+			continue // a field dispatch wins over NO_CHECK; Vocab.edge? takes the first
+		}
 		switch c.Type {
 		case vocab.DispatchField:
 			clauses := c.EffectiveClauses()
@@ -209,10 +215,9 @@ func target(t int) string {
 
 func machineLean(s *vocab.ProtocolSpec) string {
 	m := s.ParseStateMachine
-	outParam := headerOutParams(m)
 	var states []string
 	for _, st := range m.States {
-		states = append(states, stateLean(st, outParam))
+		states = append(states, stateLean(st))
 	}
 	tails, wbs := tailsAndWritebacksLean(s)
 	return fmt.Sprintf("{\n          states := [\n            %s],\n          entry := %d,\n          headers := [%s],\n          options := [%s],\n          stacks := [%s],\n          tails := [%s],\n          writebacks := [%s] }",
@@ -220,33 +225,11 @@ func machineLean(s *vocab.ProtocolSpec) string {
 		strings.Join(stacksLean(m), ", "), strings.Join(tails, ", "), strings.Join(wbs, ", "))
 }
 
-// headerOutParams maps each header type name of the machine to the out
-// parameter it is read through.
-func headerOutParams(m *vocab.ParseStateMachine) map[string]string {
-	// header type name → out parameter, from extracts and aux layouts.
-	outParam := map[string]string{}
-	for _, st := range m.States {
-		for _, e := range st.Extracts {
-			if e.IsStackPush {
-				outParam[e.HeaderName] = e.StackName
-			} else {
-				outParam[e.HeaderName] = e.OutParam
-			}
-		}
-	}
-	for _, name := range sortedKeys(m.AuxLayouts) {
-		if a := m.AuxLayouts[name]; outParam[a.HeaderName] == "" {
-			outParam[a.HeaderName] = name
-		}
-	}
-	return outParam
-}
-
 // stateLean renders one parser state: its extracts, counter ops,
 // advances and transition.
-func stateLean(st *vocab.ParseState, outParam map[string]string) string {
+func stateLean(st *vocab.ParseState) string {
 	return fmt.Sprintf("{ name := %s, extracts := [%s], counters := [%s], advances := [%s], trans := %s }",
-		str(st.Name), strings.Join(extractsLean(st), ", "), strings.Join(countersLean(st), ", "), strings.Join(advancesLean(st), ", "), transLean(st.Trans, outParam))
+		str(st.Name), strings.Join(extractsLean(st), ", "), strings.Join(countersLean(st), ", "), strings.Join(advancesLean(st), ", "), transLean(st.Trans))
 }
 
 // extractsLean renders the state's extracts.
@@ -268,7 +251,7 @@ func countersLean(st *vocab.ParseState) []string {
 	for _, c := range st.Counters {
 		switch {
 		case c.Kind == vocab.CounterOpSet:
-			cn = append(cn, fmt.Sprintf(".set %s %s", str(c.Counter), lenExpr(c.Skip)))
+			cn = append(cn, fmt.Sprintf(".set %s %s %s", str(c.Counter), str(c.Target), lenExpr(c.Skip)))
 		case c.DecrementLookaheadByteOffR:
 			cn = append(cn, fmt.Sprintf(".decLookahead %s %d", str(c.Counter), c.DecrementLookaheadByteOff))
 		case c.DecrementTarget != "":
@@ -296,9 +279,8 @@ func advancesLean(st *vocab.ParseState) []string {
 	return ad
 }
 
-// transLean renders a state's transition; outParam is the machine's
-// headerOutParams.
-func transLean(t vocab.TransitionOp, outParam map[string]string) string {
+// transLean renders a state's transition.
+func transLean(t vocab.TransitionOp) string {
 	switch t.Kind {
 	case vocab.TransAccept:
 		return ".goto .accept"
@@ -313,22 +295,18 @@ func transLean(t vocab.TransitionOp, outParam map[string]string) string {
 			cases = append(cases, selectCaseLean(c))
 		}
 		return fmt.Sprintf(".select { keys := [%s], cases := [%s], default := %s }",
-			strings.Join(selectKeysLean(sel, outParam), ", "), strings.Join(cases, ", "), target(sel.Default))
+			strings.Join(selectKeysLean(sel), ", "), strings.Join(cases, ", "), target(sel.Default))
 	}
 	return ""
 }
 
 // selectKeysLean renders the keys of a select transition.
-func selectKeysLean(sel *vocab.SelectOp, outParam map[string]string) []string {
+func selectKeysLean(sel *vocab.SelectOp) []string {
 	var keys []string
 	for _, k := range sel.Keys {
 		switch k.Kind {
 		case vocab.SelectKeyField:
-			tgt := k.Field.StackName
-			if !k.Field.IsStackLast {
-				tgt = outParam[k.Field.HeaderName]
-			}
-			keys = append(keys, fmt.Sprintf(".field %s %v %d %d", str(tgt), k.Field.IsStackLast, k.Field.BitOffset, k.Field.BitWidth))
+			keys = append(keys, fmt.Sprintf(".field %s %v %d %d", str(k.Field.OutParam), k.Field.IsStackLast, k.Field.BitOffset, k.Field.BitWidth))
 		case vocab.SelectKeyLookahead:
 			keys = append(keys, fmt.Sprintf(".lookahead %d", k.Bits))
 		case vocab.SelectKeyCounterIsZero:
@@ -386,11 +364,15 @@ func optionsLean(m *vocab.ParseStateMachine) []string {
 	var options []string
 	for _, on := range sortedKeys(m.AuxLayouts) {
 		a := m.AuxLayouts[on]
-		kind := "none"
-		if a.IsDynamicEligible {
-			kind = fmt.Sprintf("some %d", a.DynamicKindByte)
+		kinds := make([]string, len(a.Kinds))
+		for i, k := range a.Kinds {
+			kinds[i] = fmt.Sprintf("%d", k)
 		}
-		options = append(options, fmt.Sprintf("{ outParam := %s, header := %s, kindByte := %s }", str(on), str(a.HeaderName), kind))
+		state := ""
+		if a.IsDynamicEligible && !a.Extracted {
+			state = fmt.Sprintf(", state := some %d", a.State)
+		}
+		options = append(options, fmt.Sprintf("{ outParam := %s, header := %s, kinds := [%s]%s }", str(on), str(a.HeaderName), strings.Join(kinds, ", "), state))
 	}
 	return options
 }

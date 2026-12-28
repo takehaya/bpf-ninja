@@ -159,14 +159,31 @@ func emitLoopCall(maxIter int32, cbSym string, callback asm.Instructions) (asm.I
 	), nil
 }
 
+// storedSlotsKey is the metadata key under which a store through a computed
+// address names the main-frame slots it can reach, as a slotRange.
+type storedSlotsKey struct{}
+
+// slotRange is n adjacent DWord stack slots; first is the lowest.
+type slotRange struct {
+	first int16
+	n     int
+}
+
 // loopWrittenSlots lists the main-frame stack slots a bpf_loop callback
 // stores to, in ascending order. A callback reaches the main frame only
 // through its ctx pointer R2 (mainStackOffsetFromCb); its R10 is a frame of
-// its own.
+// its own. A store through an address computed from R2 counts for every
+// slot it names (storedSlotsKey); one that names none is refused.
 func loopWrittenSlots(callback asm.Instructions) ([]int16, error) {
 	var slots []int16
 	for _, ins := range callback {
 		if !ins.OpCode.Class().IsStore() || ins.Dst == asm.R10 {
+			continue
+		}
+		if r, ok := ins.Metadata.Get(storedSlotsKey{}).(slotRange); ok {
+			for k := range r.n {
+				slots = append(slots, r.first+int16(8*k))
+			}
 			continue
 		}
 		if ins.Dst != asm.R2 || ins.OpCode.Size() != asm.DWord {

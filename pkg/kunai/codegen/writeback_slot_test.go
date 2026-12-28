@@ -31,7 +31,7 @@ func TestVariableTrailWriteBackStoresToSlot(t *testing.T) {
 		return out
 	}
 
-	inline, err := emitVariableTrailInline(8, vt(-240), "fail")
+	inline, err := emitVariableTrailInline(behindCursor(8), vt(-240), "fail")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestVariableTrailWriteBackStoresToSlot(t *testing.T) {
 		t.Fatalf("inline stores = %v; want one DWord store of R3 to R10-240", got)
 	}
 
-	cb, err := emitVariableTrailCallback(8, vt(-240), "break")
+	cb, err := emitVariableTrailCallback(behindCursor(8), vt(-240), "break")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestVariableTrailWriteBackStoresToSlot(t *testing.T) {
 		t.Fatalf("callback stores = %v; want a DWord store of R0 to R2%+d", got, mainStackOffsetFromCb(-240))
 	}
 
-	if _, err := emitVariableTrailInline(8, vt(0), "fail"); err == nil || !strings.Contains(err.Error(), "no stack slot bound") {
+	if _, err := emitVariableTrailInline(behindCursor(8), vt(0), "fail"); err == nil || !strings.Contains(err.Error(), "no stack slot bound") {
 		t.Fatalf("unbound write-back slot: err = %v", err)
 	}
 }
@@ -77,7 +77,7 @@ func TestPlanStackWriteBackSlot(t *testing.T) {
 	m2 := &ir.LayerInstance{LayerPos: 1, Spec: wb}
 	group := &ir.LayerInstance{LayerPos: 1, Spec: plain, Alternation: []*ir.LayerInstance{m1, m2}}
 	b := &ir.LayerInstance{LayerPos: 2, Spec: wb}
-	plan, err := planStack([]*ir.LayerInstance{a, group, b}, nil, nil, nil)
+	plan, err := planStack([]*ir.LayerInstance{a, group, b}, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

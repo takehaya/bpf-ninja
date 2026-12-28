@@ -170,15 +170,16 @@ func (c *whereCtx) genBoolExists(w *ir.Condition, failLabel string) (asm.Instruc
 	if w == nil || w.BoolField == nil || w.BoolField.Aux == nil {
 		return nil, fmt.Errorf("codegen: bool exists atom lacks aux reference")
 	}
-	// A TLV option exists iff the walk recorded its offset (slot ≠ sentinel).
+	// An option or a recorded aux exists iff the walk recorded its offset
+	// (slot ≠ sentinel).
 	if slot, ok := c.dynamicOffsetSlotFor(w.BoolField); ok {
 		return asm.Instructions{
 			asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord),
 			asm.JEq.Imm(asm.R3, dynamicAuxSentinel, failLabel),
 		}, nil
 	}
-	if dynamicAuxLayoutOf(w.BoolField) != nil {
-		return nil, fmt.Errorf("codegen: option %s.%s has no offset slot for .exists", w.BoolField.Layer.Spec.Name, w.BoolField.Aux.OutParam)
+	if locatedBySlot(w.BoolField) {
+		return nil, fmt.Errorf("codegen: aux %s.%s has no offset slot for .exists", w.BoolField.Layer.Spec.Name, w.BoolField.Aux.OutParam)
 	}
 	anchor, err := c.layerAnchorFor(w.BoolField.Layer)
 	if err != nil {
@@ -695,9 +696,9 @@ func (c *whereCtx) withStackGuards(w *ir.Condition, failLabel string, body func(
 
 // refCountSource derives the runtime element count of the stack a
 // reference indexes. Option-internal arrays (SACK blocks, RR addrs) use
-// the owner option's length byte: it sits at byte 1 by RFC convention
-// (kind = byte 0), SubBefore = OffsetAfterOwner (the option's fixed
-// prefix) is subtracted, and the residue divides by the element size:
+// the owner option's length byte (vocab.HeaderStack.OwnerLenByteOff):
+// SubBefore = OffsetAfterOwner (the option's fixed prefix) is
+// subtracted, and the residue divides by the element size:
 //
 //	SACK (OffsetAfterOwner=2, ElemSize=8): (length-2) >> 3 = 0..4 blocks
 //	RR   (OffsetAfterOwner=3, ElemSize=4): (length-3) >> 2 = 0..9 addrs
@@ -712,7 +713,8 @@ func refCountSource(ref *ir.FieldRef) (*quantCountSource, error) {
 		if shift < 0 {
 			return nil, fmt.Errorf("codegen: stack element size %d is not a power of two (cannot derive count via shift)", ref.Aux.HeaderSize)
 		}
-		return &quantCountSource{Layer: ref.Layer, Owner: ref.Aux.OwnerOption, ByteOff: 1, SubBefore: ref.Aux.OffsetAfterOwner, RShAfter: shift}, nil
+		lenOff := ref.Layer.Spec.ParseStateMachine.StackRefs[ref.Aux.OutParam].OwnerLenByteOff
+		return &quantCountSource{Layer: ref.Layer, Owner: ref.Aux.OwnerOption, ByteOff: lenOff, SubBefore: ref.Aux.OffsetAfterOwner, RShAfter: shift}, nil
 	}
 	if cnt := ref.Layer.Spec.StackCounts[ref.Aux.OutParam]; cnt != nil {
 		return &quantCountSource{Layer: ref.Layer, Hdr: cnt}, nil
@@ -741,7 +743,7 @@ func (c *whereCtx) emitCountGuard(countSrc *quantCountSource, idx int, skipLabel
 		}, nil
 	}
 	if countSrc.Owner != nil {
-		slot, ok := c.queried.dynamicAuxSlotForLayout(countSrc.Layer, countSrc.Owner)
+		slot, ok := c.queried.ownerSlot(countSrc.Layer, countSrc.Owner)
 		if !ok {
 			return nil, fmt.Errorf("codegen: quantifier owner option %q not in demand set", countSrc.Owner.OutParam)
 		}
@@ -1901,11 +1903,11 @@ func (c *whereCtx) genArithFieldLoad(f *ir.FieldRef) (asm.Instructions, error) {
 		return nil, err
 	}
 	insns, bytes, size, err := emitScalarFieldLoad(f, fieldLoadSite{
-		gate:       anchor,
-		load:       anchor,
-		entryAddr:  c.stackEntryAddress,
-		optionSlot: c.dynamicOffsetSlotFor,
-		fail:       c.absent(),
+		gate:      anchor,
+		load:      anchor,
+		entryAddr: c.stackEntryAddress,
+		auxSlot:   c.dynamicOffsetSlotFor,
+		fail:      c.absent(),
 	})
 	if err != nil {
 		return nil, err
@@ -2200,7 +2202,7 @@ func (c *whereCtx) genLiteralCompare(w *ir.Condition, failLabel string) (asm.Ins
 	if sliceNeedsScalarLoad(ref) {
 		return c.genLiteralScalarCompare(w, failLabel)
 	}
-	if dynamicAuxLayoutOf(ref) != nil {
+	if locatedBySlot(ref) {
 		return c.genOptionLiteralCompare(w, failLabel)
 	}
 	if needsEntryAddress(ref) {
@@ -2284,11 +2286,11 @@ func (c *whereCtx) genLiteralScalarCompare(w *ir.Condition, failLabel string) (a
 		return nil, err
 	}
 	insns, bytes, size, err := emitScalarFieldLoad(ref, fieldLoadSite{
-		gate:       anchor,
-		load:       anchor,
-		entryAddr:  c.stackEntryAddress,
-		optionSlot: c.dynamicOffsetSlotFor,
-		fail:       failLabel,
+		gate:      anchor,
+		load:      anchor,
+		entryAddr: c.stackEntryAddress,
+		auxSlot:   c.dynamicOffsetSlotFor,
+		fail:      failLabel,
 	})
 	if err != nil {
 		return nil, err
@@ -2333,7 +2335,11 @@ func unslicedLiteralFieldOffset(ref *ir.FieldRef) (int, int, error) {
 	if aux.FieldBitOff%8 != 0 || aux.FieldBitWidth%8 != 0 {
 		return 0, 0, fmt.Errorf("%w: aux field %s.%s.%s not byte-aligned", ErrNotImplemented, ref.Layer.Spec.Name, aux.OutParam, ref.Field.Name)
 	}
-	off := aux.OffsetInLayer + aux.FieldBitOff/8
+	base, err := auxBaseOffset(aux)
+	if err != nil {
+		return 0, 0, err
+	}
+	off := base + aux.FieldBitOff/8
 	if aux.Stack != nil {
 		if !aux.Stack.IsStatic {
 			return 0, 0, fmt.Errorf("%w: dynamic stack index requires runtime offset emit", ErrNotImplemented)
@@ -2523,7 +2529,7 @@ func (c *whereCtx) genDynamicCIDRv6(w *ir.Condition, ref *ir.FieldRef, fieldByte
 }
 
 // genOptionLiteralCompare emits a literal compare against a field of an
-// option the parser walk located (tcp.ts.tsval), or of a static entry
+// option or aux the parser walk located (tcp.ts.tsval), or of a static entry
 // in a stack bound to one (ipv4.options.RR.addrs[N]). The
 // auxLoadEmitter prelude loads the option's per-packet base from its
 // dynamic-aux slot, sentinel-checks (option absent → fail), and lands
@@ -2687,7 +2693,7 @@ func (c *whereCtx) genOwnerBoundCIDRv6(w *ir.Condition, prelude asm.Instructions
 // callback wrote the per-packet offset to). Callers fall through
 // to other where paths when the aux isn't dynamic-eligible.
 func (c *whereCtx) dynamicOffsetSlotFor(f *ir.FieldRef) (int16, bool) {
-	return c.queried.optionSlotFor(f)
+	return c.queried.auxSlotFor(f)
 }
 
 // stackEntryAddress is the where-side emitStackEntryAddress: a dynamic
@@ -2716,6 +2722,15 @@ func (c *whereCtx) stackEntryAddress(ref *ir.FieldRef, base layerAnchor, failLab
 		default:
 			bound.hdr = src.Hdr
 		}
+		if isRecordedStack(ref) {
+			for _, name := range recordedNames(ref) {
+				slot, ok := c.queried.recordedSlot(ref.Layer, name)
+				if !ok {
+					return nil, fmt.Errorf("codegen: position of %s.%s not in demand set", ref.Layer.Spec.Name, name)
+				}
+				bound.entries = append(bound.entries, slot)
+			}
+		}
 	}
 	return emitStackEntryAddress(ref, base, bound, failLabel, c.queried.labels)
 }
@@ -2733,9 +2748,11 @@ func (c *whereCtx) absent() string {
 // dynamicOffsetAuxByteOff is the field's byte offset from the option
 // base the parser machine recorded in a dynamic-aux slot (the slot holds
 // the absolute scratch offset of the option's first byte; the sentinel
-// -1 means the option was not extracted on this packet). Two addressing
+// -1 means the option was not extracted on this packet). Three addressing
 // modes fold into it:
-//   - Single aux: FieldBitOff/8.
+//   - Single aux, or a stack entry with a slot of its own: FieldBitOff/8.
+//   - Entry of a recorded stack whose entries follow each other:
+//     Static*ElemSize + FieldBitOff/8. The slot holds entry 0's position.
 //   - Owner-bound stack: OffsetAfterOwner + Static*ElemSize +
 //     FieldBitOff/8. The slot holds the OWNER option's base; the element
 //     offset is folded here at codegen time. Iterator indices are rebound
@@ -2751,7 +2768,8 @@ func dynamicOffsetAuxByteOff(f *ir.FieldRef) (int, error) {
 
 // dynamicOffsetAuxEntryOff is the byte offset of f's entry from the
 // option base in the slot: 0 for a single aux, OffsetAfterOwner +
-// Static*ElemSize for an owner-bound stack element. Scalar readers add
+// Static*ElemSize for an owner-bound stack element, Static*ElemSize for one
+// found from entry 0 (recordedNames). Scalar readers add
 // the field's window (auxFieldWindow), which may start off a byte
 // boundary.
 func dynamicOffsetAuxEntryOff(f *ir.FieldRef) (int, error) {
@@ -2765,6 +2783,8 @@ func dynamicOffsetAuxEntryOff(f *ir.FieldRef) (int, error) {
 			return 0, fmt.Errorf("%w: owner-bound aux %q with non-static index is not yet supported", ErrNotImplemented, f.Aux.OutParam)
 		}
 		byteOff += f.Aux.OffsetAfterOwner + int(stack.Static)*f.Aux.HeaderSize
+	} else if isRecordedStack(f) && !entrySlots(f.Layer.Spec, f.Aux.OutParam) {
+		byteOff = int(f.Aux.Stack.Static) * f.Aux.HeaderSize
 	}
 	return byteOff, nil
 }

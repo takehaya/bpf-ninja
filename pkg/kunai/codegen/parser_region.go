@@ -8,20 +8,12 @@ import (
 // cursorCounter proves that a byte counter decreases by exactly the cursor
 // advance on every iteration. Such a counter can be represented as an immutable
 // region end, avoiding two correlated mutable quantities in the verifier.
-func (c *pmCtx) cursorCounter(entry *vocab.ParseState) string {
-	sel := entry.Trans.Select
-	if !hasCounterAndKindKeys(sel) || counterTrueTargetFor2Key(sel) != vocab.StateAccept {
+func (c *pmCtx) cursorCounter(entryIdx int) string {
+	sel := c.machine.States[entryIdx].Trans.Select
+	if !hasCounterAndKindKeys(sel) || !c.isByteRegion(entryIdx) {
 		return ""
 	}
-	for i, st := range c.machine.States {
-		if st == entry {
-			if !c.spec.RegionCounterTracksBytes(i) {
-				return ""
-			}
-			return sel.Keys[0].Counter
-		}
-	}
-	return ""
+	return sel.Keys[0].Counter
 }
 
 // sameLengthAdvance identifies sibling aliases of the proven region advance.

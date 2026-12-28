@@ -28,7 +28,8 @@ const staticAuxCap = 2
 // (primary/owner) are both handled by the callback, so any future P4
 // protocol declaring a large counted list gets the flat lowering for
 // free. Richer inner conditions (or/not, !=, ordered, integer arith),
-// a slice off byte boundaries and push-counted stacks (gtp.exts/ipv6.exts,
+// a slice off byte boundaries, a stack at no constant offset and
+// push-counted stacks (gtp.exts/ipv6.exts,
 // whose count lives in a main-frame slot) stay on the unroll path, which already supports
 // them, so no shape regresses to a hard error.
 func useBpfLoopAuxWalk(w *ir.Condition) (bool, error) {
@@ -41,7 +42,7 @@ func useBpfLoopAuxWalk(w *ir.Condition) (bool, error) {
 		return false, nil
 	}
 	ref := in.LiteralField
-	if ref == nil || ref.Aux == nil || ref.Aux.Stack == nil || !ref.Aux.Stack.IsIterator {
+	if ref == nil || ref.Aux == nil || ref.Aux.Stack == nil || !ref.Aux.Stack.IsIterator || isRecordedStack(ref) {
 		return false, nil
 	}
 	// The callback compares whole bytes: the field, or its slice, must
@@ -116,7 +117,7 @@ func (c *whereCtx) genQuantBpfLoop(w *ir.Condition, failLabel string, anySemanti
 
 	var ownerSlot int16
 	if countSrc.Owner != nil {
-		slot, ok := c.queried.dynamicAuxSlotForLayout(countSrc.Layer, countSrc.Owner)
+		slot, ok := c.queried.ownerSlot(countSrc.Layer, countSrc.Owner)
 		if !ok {
 			return nil, fmt.Errorf("codegen: aux walk owner option %q not in demand set for layer %q", countSrc.Owner.OutParam, countSrc.Layer.Spec.Name)
 		}

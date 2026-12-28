@@ -88,16 +88,13 @@ type ProtocolSpec struct {
 	// OnFaultFail rejects the packet. Empty when the parser carries no
 	// annotation, which means skip.
 	OptionRegionFault string
-	// selfValidating caches whether the parser block proves the
-	// protocol's identity itself (start-state `transition select(...)
-	// { ...; default: reject; }` keyed on a primary-header field).
-	// Computed once at vocab load (loader.go) and queried per Compile
-	// via IsSelfValidating().
-	selfValidating bool
-	// requires caches Requires(), computed with selfValidating.
-	requires []Requirement
-	File     *p4lite.File // full AST (for resolver/codegen later)
-	Source   string       // original file path, for diagnostics
+	// requires and regionLength cache Requires() and RegionLengthBytes(),
+	// computed once at vocab load. Compiles share the spec, so nothing
+	// writes to it after that.
+	requires     []Requirement
+	regionLength *HeaderLength
+	File         *p4lite.File // full AST (for resolver/codegen later)
+	Source       string       // original file path, for diagnostics
 }
 
 // StackLayoutSpec captures the @kunai_layout[after=...] decorator on
@@ -316,15 +313,20 @@ func (p *ProtocolSpec) HasVariableLayout() bool {
 // block's pkt.advance template — or nil when no state declares
 // one. By convention each protocol declares at most one such
 // trailer; subsequent advances are reserved for option-walk style
-// uses and skipped here.
+// uses and skipped here. An advance by a field of an aux header is no
+// trailer of the primary.
 func (p *ProtocolSpec) PrimaryAdvanceSkip() *HeaderLength {
 	if p.ParseStateMachine == nil {
 		return nil
 	}
 	for _, st := range p.ParseStateMachine.States {
-		if len(st.Advances) > 0 {
-			return st.Advances[0].Skip
+		if len(st.Advances) == 0 {
+			continue
 		}
+		if adv := st.Advances[0]; p.ParseStateMachine.AuxLayouts[adv.Target] == nil {
+			return adv.Skip
+		}
+		return nil
 	}
 	return nil
 }
@@ -371,6 +373,8 @@ func (p *ProtocolSpec) pushedAuxStackName() (string, bool) {
 // Returns (nil, 0, false) for any protocol without a pushed aux stack or
 // without a derived stack count: ipv6 / gtp ext stacks self-terminate on
 // next_header and carry no count, so they keep their own tail handling.
+// So does a counted stack that does not start right behind the primary
+// header; the parser walks that one like any other region.
 func (p *ProtocolSpec) AuxWalkSegmentTail() (*VariableTailSpec, int, bool) {
 	stack, ok := p.pushedAuxStackName()
 	if !ok {
@@ -385,7 +389,7 @@ func (p *ProtocolSpec) AuxWalkSegmentTail() (*VariableTailSpec, int, bool) {
 		return nil, 0, false
 	}
 	bits := SumBits(p.Fields)
-	if bits%8 != 0 {
+	if bits%8 != 0 || st.Offset != bits/8 {
 		return nil, 0, false
 	}
 	// LenMask records the largest index the stack keeps (Capacity-1).
@@ -440,26 +444,47 @@ func (p *ProtocolSpec) regionCounter(loopIdx int) string {
 	return ""
 }
 
-// RegionLengthBytes is the header's declared region length in bytes: the
-// set expression the entry state seeds the region loop's own counter with
-// (`pc.set(((bit<8>)(hdr.data_offset - 5)) << 5)`), when that counter
-// measures bytes (RegionCounterTracksBytes). nil otherwise: no region, a
-// counter set elsewhere, or one that counts elements (srv6 segments).
-// The spec's declared length (vocab2lean lenRule) and codegen's skip past
-// the region both come from here.
-func (p *ProtocolSpec) RegionLengthBytes() *HeaderLength {
-	loop, ok := p.RegionLoopState()
+// RegionByteCounter is the counter that measures, in bytes, what is left of
+// the declared region while the walk is in its loop state loop
+// (RegionCounterTracksBytes). The region then ends that many bytes past the
+// cursor the walk first enters the loop with, and the layer ends no earlier
+// (spec D-029, vocab2lean regionCounter). ok is false without a region and
+// for one that counts elements (srv6 segments).
+func (p *ProtocolSpec) RegionByteCounter() (counter string, loop int, ok bool) {
+	loop, ok = p.RegionLoopState()
 	if !ok || !p.RegionCounterTracksBytes(loop) {
+		return "", 0, false
+	}
+	return p.regionCounter(loop), loop, true
+}
+
+// RegionLengthBytes is the region's length as an expression over the primary
+// header, when that is all there is to RegionByteCounter: the entry state
+// sets the counter (`pc.set(((bit<8>)(hdr.data_offset - 5)) << 5)`), nothing
+// else changes it before the loop, and the loop starts at a constant offset.
+// nil otherwise.
+func (p *ProtocolSpec) RegionLengthBytes() *HeaderLength { return p.regionLength }
+
+func computeRegionLength(p *ProtocolSpec) *HeaderLength {
+	name, loop, ok := p.RegionByteCounter()
+	m := p.ParseStateMachine
+	if !ok || m.States[loop].OffsetAtEntry == UnknownDist {
 		return nil
 	}
-	m := p.ParseStateMachine
-	name := p.regionCounter(loop)
-	for _, c := range m.States[m.EntryIdx].Counters {
-		if c.Kind == CounterOpSet && c.Counter == name && c.Skip != nil {
-			return c.Skip
+	var set *HeaderLength
+	siblings := MultiStateLoopAbsorbedStates(m.States, loop)
+	for i, s := range m.States {
+		for _, c := range s.Counters {
+			switch {
+			case c.Counter != name || siblings[i]:
+			case i != m.EntryIdx || c.Kind != CounterOpSet || set != nil || !p.runState(s)[c.Target].First:
+				return nil
+			default:
+				set = c.Skip
+			}
 		}
 	}
-	return nil
+	return set
 }
 
 // SkipsRegionFault reports whether a fault inside the protocol's declared
@@ -490,11 +515,12 @@ func (p *ProtocolSpec) FailsRegionFault() (int, bool) {
 
 // RegionCounterTracksBytes reports whether every way out of the region
 // loop at loopIdx either ends the walk or decrements the loop's counter
-// by exactly the bytes it consumes (fixed extracts and literal advances,
-// or a lookahead-length advance matched by a lookahead-length
-// decrement). The counter then measures the bytes left in the region, so
-// the region's end is known before the walk and a fault inside it can be
-// stepped over. A stack push (srv6 segments) counts elements, not bytes.
+// by exactly the bytes it consumes: a constant for fixed extracts and
+// literal advances, or the length byte that a lookahead advance, or the
+// variable part of an extracted header, brings the whole arm to. The
+// counter then measures the bytes left in the region, so the region's end
+// is known before the walk and a fault inside it can be stepped over. An
+// srv6 segment, 16 bytes for a count of one, is not such an arm.
 func (p *ProtocolSpec) RegionCounterTracksBytes(loopIdx int) bool {
 	if p == nil || p.ParseStateMachine == nil || loopIdx < 0 || loopIdx >= len(p.ParseStateMachine.States) {
 		return false
@@ -536,26 +562,39 @@ func (p *ProtocolSpec) RegionCounterTracksBytes(loopIdx int) bool {
 			v := adv.Skip
 			return adv.Kind == AdvanceOpLookahead && v != nil && v.LenByteOff == op.DecrementLookaheadByteOff && v.LenMask == 0xff && v.LenShift == 0 && v.Scale == 1 && v.Base == 0 && v.Addend == 0
 		}
-		if op.DecrementFieldName != "" || op.LiteralBytes <= 0 {
-			return false
+		// size is the constant part of what the arm consumes; lengths
+		// counts the parts read off a length byte, and exact those that
+		// add the decremented byte itself.
+		size, lengths, exact := 0, 0, 0
+		length := func(target string, byteOff, mask, shift, scale int) {
+			lengths++
+			if target == op.DecrementTarget && byteOff == op.DecrementByteOff && mask == 0xff && shift == 0 && scale == 1 {
+				exact++
+			}
 		}
-		size := 0
 		for _, ex := range st.Extracts {
-			if ex.IsStackPush {
-				return false
-			}
-			if ann, ok := p.HeaderAnnotations[ex.HeaderName]; ok && ann != nil && ann.VariableTail != nil {
-				return false
-			}
 			size += ex.HeaderSize / 8
+			if ann := p.HeaderAnnotations[ex.HeaderName]; ann != nil && ann.VariableTail != nil {
+				t := ann.VariableTail
+				length(ex.OutParam, t.LenFieldByteOff, t.LenMask, t.LenShift, t.Scale)
+				size += t.Base - t.MinTotal
+			}
 		}
 		for _, adv := range st.Advances {
-			if adv.Kind != AdvanceOpLiteral {
+			switch v := adv.Skip; adv.Kind {
+			case AdvanceOpLiteral:
+				size += adv.LiteralBytes
+			case AdvanceOpField:
+				length(adv.Target, v.LenByteOff, v.LenMask, v.LenShift, v.Scale)
+				size += v.Addend - v.Base
+			default:
 				return false
 			}
-			size += adv.LiteralBytes
 		}
-		return size == op.LiteralBytes
+		if op.DecrementFieldName != "" {
+			return lengths == 1 && exact == 1 && size == 0
+		}
+		return lengths == 0 && op.LiteralBytes > 0 && size == op.LiteralBytes
 	}
 	if !check(sel.Default) {
 		return false
@@ -615,14 +654,7 @@ func (p *ProtocolSpec) StackPushBound(stack string) int {
 	if m == nil {
 		return 0
 	}
-	loops := false
-	for i, st := range m.States {
-		for _, t := range TransitionTargets(st.Trans) {
-			if t >= 0 && t <= i {
-				loops = true
-			}
-		}
-	}
+	loops := hasLoop(m.States)
 	n := 0
 	for _, st := range m.States {
 		for _, ex := range st.Extracts {
@@ -635,6 +667,16 @@ func (p *ProtocolSpec) StackPushBound(stack string) int {
 		}
 	}
 	return n
+}
+
+// hasLoop reports whether a state goes back to itself or to an earlier one.
+func hasLoop(states []*ParseState) bool {
+	for i, st := range states {
+		if slices.ContainsFunc(TransitionTargets(st.Trans), func(t int) bool { return t >= 0 && t <= i }) {
+			return true
+		}
+	}
+	return false
 }
 
 // truncatesInsideRegion reports whether `stack` is pushed by a state the
@@ -687,6 +729,78 @@ func validateStackCapacity(p *ProtocolSpec) error {
 	return nil
 }
 
+// validateExits checks how the walk can end without a reject: at an accept,
+// at an edge back once MAX_DEPTH is used up (spec D-026), or in a region
+// whose faults are skipped (D-029), no earlier than where the walk enters it.
+// There must be such an end, and each must lie behind the bytes of the
+// primary header: the spec takes them as the least a layer holds.
+func validateExits(p *ProtocolSpec) error {
+	m := p.ParseStateMachine
+	if m == nil {
+		return nil
+	}
+	// least is the fewest bytes consumed on a way into each state, -1 for none.
+	least := slices.Repeat([]int{-1}, len(m.States))
+	least[m.EntryIdx] = 0
+	for changed := true; changed; {
+		changed = false
+		for i, s := range m.States {
+			for _, t := range TransitionTargets(s.Trans) {
+				if n := least[i] + leastConsumed(s); least[i] >= 0 && t >= 0 && (least[t] < 0 || n < least[t]) {
+					least[t], changed = n, true
+				}
+			}
+		}
+	}
+
+	parser, header := p.File.Parsers[0], SumBits(p.Fields)/8
+	ends := false
+	check := func(s *ParseState, n int) error {
+		ends = true
+		if n < header {
+			return fmt.Errorf("%s:%s: parser %q can end in state %q after %d bytes, but %s has %d; extract it on every path to accept", p.Source, s.Pos, parser.Name, s.Name, n, p.HeaderName, header)
+		}
+		return nil
+	}
+	if loop, ok := p.SkipsRegionFault(); ok {
+		if err := check(m.States[loop], least[loop]); err != nil {
+			return err
+		}
+	}
+	for i, s := range m.States {
+		if least[i] < 0 { // no path reaches it
+			continue
+		}
+		ending := func(t int) bool { return t == StateAccept || t >= 0 && t <= i }
+		if s.Trans.IsAccept() || slices.ContainsFunc(TransitionTargets(s.Trans), ending) {
+			if err := check(s, least[i]+leastConsumed(s)); err != nil {
+				return err
+			}
+		}
+	}
+	if !ends {
+		return fmt.Errorf("%s:%s: no packet leads parser %q to accept", p.Source, parser.Pos, parser.Name)
+	}
+	return nil
+}
+
+// leastConsumed is the fewest bytes the body of s consumes.
+func leastConsumed(s *ParseState) int {
+	n := 0
+	for _, ex := range s.Extracts {
+		n += ex.HeaderSize / 8
+	}
+	for _, adv := range s.Advances {
+		switch adv.Kind {
+		case AdvanceOpLiteral:
+			n += adv.LiteralBytes
+		case AdvanceOpLookahead: // must move past its length byte (spec D-028)
+			n += adv.Skip.LenByteOff + 1
+		}
+	}
+	return n
+}
+
 // validateOptionRegion checks that a region whose faults are skipped is
 // measured in bytes, so "go on past the region" is defined. That is a
 // limit of the current implementation; an element-counted region (srv6)
@@ -694,7 +808,7 @@ func validateStackCapacity(p *ProtocolSpec) error {
 func validateOptionRegion(p *ProtocolSpec) error {
 	loop, ok := p.RegionLoopState()
 	if !ok {
-		if p.OptionRegionFault != "" {
+		if p.OptionRegionFault != "" && (p.ParseStateMachine == nil || !p.ParseStateMachine.Pruned) {
 			return fmt.Errorf("%s: @kunai_option_region on a parser with no header-bounded region (a loop state whose select ends on counter.is_zero(), every other arm returning to it)", p.Source)
 		}
 		return nil
@@ -702,20 +816,15 @@ func validateOptionRegion(p *ProtocolSpec) error {
 	if _, skip := p.SkipsRegionFault(); !skip {
 		return nil
 	}
-	state := p.ParseStateMachine.States[loop].Name
-	switch {
-	case !p.RegionCounterTracksBytes(loop):
-		return fmt.Errorf("%s: the region walked by state %q is not counted in bytes (an arm does not decrement %q by the bytes it consumes), so a fault inside it cannot be skipped yet; add @kunai_option_region[on_fault=fail] to the parser", p.Source, state, p.regionCounter(loop))
-	case p.RegionLengthBytes() == nil:
-		return fmt.Errorf("%s: the counter %q that ends the region walked by state %q is not set in the parser's entry state, so the region's end is not known up front; set it there or add @kunai_option_region[on_fault=fail] to the parser", p.Source, p.regionCounter(loop), state)
+	if !p.RegionCounterTracksBytes(loop) {
+		return fmt.Errorf("%s: the region walked by state %q is not counted in bytes (an arm does not decrement %q by the bytes it consumes), so a fault inside it cannot be skipped yet; add @kunai_option_region[on_fault=fail] to the parser", p.Source, p.ParseStateMachine.States[loop].Name, p.regionCounter(loop))
 	}
 	return nil
 }
 
 // IsSelfValidating reports whether the parser block proves the
-// protocol's identity itself — i.e. its `start` state's transition
-// is `select(...) { ...; default: reject; }` keyed on at least one
-// primary-header field. When true, a parent that lacks a Field
+// protocol's identity itself, i.e. whether it requires a value of at least
+// one primary-header field (Requires). When true, a parent that lacks a Field
 // dispatch can still chain to this protocol because the parser
 // machine's transition select rejects packets that don't match the
 // expected shape (e.g. ipv4's `transition select(hdr.version) { 4:
@@ -724,9 +833,9 @@ func validateOptionRegion(p *ProtocolSpec) error {
 // Resolver uses this to decide whether to allow `mpls/ipv4`-shaped
 // chains without an explicit dispatch const: if the child is
 // self-validating, no boundary emit is needed (the parser machine
-// validates internally). Cached at vocab load via computeSelfValidating.
+// validates internally).
 func (p *ProtocolSpec) IsSelfValidating() bool {
-	return p.selfValidating
+	return len(p.requires) > 0
 }
 
 // Requirement is one primary-header field the parser entry state's select
@@ -742,26 +851,29 @@ type Requirement struct {
 // key for which every accepting case names a concrete value must take one
 // of those values (ipv4: version ∈ {4}). A tuple select is projected per
 // key, and only keys on the primary header count (a key on an auxiliary
-// header is not a field of the header being dispatched). Nil for a
-// protocol that does not self-validate. Codegen probes these fields to
-// tell an absent optional layer from a present one, and the Lean
-// vocabulary (spec/lean/gen/vocab2lean) carries the same list. Cached by
-// the loader, like IsSelfValidating.
+// header is not a field of the header being dispatched, nor is a byte that
+// a write-back replaced). Nil for a protocol that does not self-validate.
+// Codegen probes these fields to tell an absent optional layer from a
+// present one, and the Lean vocabulary (spec/lean/gen/vocab2lean) carries
+// the same list. Cached by the loader.
 func (p *ProtocolSpec) Requires() []Requirement { return p.requires }
 
 func computeRequires(p *ProtocolSpec) []Requirement {
-	m := p.ParseStateMachine
-	if m == nil || !p.selfValidating {
+	if p.ParseStateMachine == nil {
 		return nil
 	}
-	st := m.States[m.EntryIdx]
-	if st.Trans.Kind != TransSelect || st.Trans.Select == nil || st.Trans.Select.Default != StateReject {
-		return nil
-	}
+	st := p.ParseStateMachine.States[p.ParseStateMachine.EntryIdx]
 	sel := st.Trans.Select
+	if sel == nil || sel.Default != StateReject {
+		return nil
+	}
+	pos := p.runState(st)
 	var reqs []Requirement
 	for i, k := range sel.Keys {
-		if k.Kind != SelectKeyField || k.Field.IsStackLast || k.Field.HeaderName != p.HeaderName {
+		// The header at the start of the layer is the first one the state
+		// extracts, unless it extracts another into the same parameter
+		// behind it.
+		if at := pos[k.Field.OutParam]; k.Kind != SelectKeyField || k.Field.HeaderName != p.HeaderName || !at.First || p.WrittenBack(k.Field, at) {
 			continue
 		}
 		// A key constrains the header only if every accepting case names a value for it.
@@ -786,36 +898,6 @@ func computeRequires(p *ProtocolSpec) []Requirement {
 		}
 	}
 	return reqs
-}
-
-// computeSelfValidating walks the parser machine to detect the
-// "self-validating" shape. Called once per spec from the vocab loader
-// (after buildParseStateMachine) so the per-Compile IsSelfValidating
-// query is a single field load.
-func computeSelfValidating(p *ProtocolSpec) bool {
-	if p.ParseStateMachine == nil {
-		return false
-	}
-	m := p.ParseStateMachine
-	if m.EntryIdx < 0 || m.EntryIdx >= len(m.States) {
-		return false
-	}
-	start := m.States[m.EntryIdx]
-	if start.Trans.Kind != TransSelect || start.Trans.Select == nil {
-		return false
-	}
-	if start.Trans.Select.Default != StateReject {
-		return false
-	}
-	for _, k := range start.Trans.Select.Keys {
-		// Lookahead keys peek at unconsumed bytes; they cannot
-		// reference an extracted field so they don't contribute to
-		// self-validation by definition.
-		if k.Kind == SelectKeyField && k.Field.HeaderName == p.HeaderName {
-			return true
-		}
-	}
-	return false
 }
 
 // FindField returns the named header field and true when present.
@@ -1053,6 +1135,7 @@ const (
 // sentinels above.
 type ParseStateMachine struct {
 	States     []*ParseState
+	Pruned     bool           // the source has states that no packet reaches, which are not in States
 	StateIdx   map[string]int // state name → index in States
 	EntryIdx   int            // index of the "start" state
 	HeaderRefs map[string]*p4lite.Header
@@ -1070,6 +1153,11 @@ type ParseStateMachine struct {
 	// gating condition. nil entries are absent — a missing key means
 	// the corresponding out parameter is a stack (StackRefs).
 	AuxLayouts map[string]*AuxLayout
+	// PositionReads names the out parameters whose latest header the walk
+	// reads (a field advance, a counter decrement) where it lies at no
+	// constant distance from the cursor or the layer's start; codegen
+	// records their positions whatever the program reads.
+	PositionReads []string
 }
 
 // CounterInst is the in-machine handle for one ParserCounter
@@ -1085,17 +1173,22 @@ type AuxLayout struct {
 	OutParam      string         // parser out parameter name (e.g. "opt")
 	HeaderName    string         // referenced header type name (e.g. "gtp_opt_h")
 	HeaderRef     *p4lite.Header // pointer into File.Headers (do not mutate)
-	OffsetInLayer int            // bytes from layer-entry slot to aux start
+	OffsetInLayer int            // bytes from layer-entry slot to aux start; UnknownDist when Recorded
 	HeaderSize    int            // bytes; byte-aligned (mirrors ExtractOp.HeaderSize/8)
 	// Gating describes the runtime condition that decides whether the
 	// aux is present on this packet. nil means "extracted
-	// unconditionally on every accepted path". The MVP only models
-	// gating reachable from a single tuple-select at the entry state
-	// where each key is a single-bit (or otherwise narrow) field of
-	// the primary header — that covers GTP's E/S/PN tuple. Other
-	// shapes are surfaced as build errors so they cannot silently
-	// land as "always-present" auxes.
+	// unconditionally on every accepted path" (unless Recorded). It only
+	// models what one compare on one byte of the primary header decides
+	// at the entry state's select — that covers GTP's E/S/PN tuple.
 	Gating *AuxGating
+	// Recorded is true when only the parser walk knows where the aux
+	// lies or whether it was extracted: it is behind a variable-length
+	// skip, on several paths, or gated by more than Gating models. Codegen
+	// records the position in a per-LayerInstance stack slot at the
+	// extract (allocated only when the program reads the aux); a slot
+	// still at its initial value means the aux is absent. OffsetInLayer
+	// and Gating are not set.
+	Recorded bool
 	// IsDynamicEligible is true for auxes extracted by a TLV-walk
 	// sibling state (parse_mss / parse_ws / ... in tcp.p4): the
 	// option's start position varies per packet, so the static
@@ -1105,18 +1198,25 @@ type AuxLayout struct {
 	// aux — see the demand walker in pkg/kunai/codegen) and where-
 	// time access reads the slot back.
 	IsDynamicEligible bool
-	// DynamicKindByte is the kind value the multi-state loop entry's
-	// transition select uses to dispatch to this aux's sibling state.
+	// Kinds are the kind values with which the multi-state loop entry's
+	// transition select dispatches to this aux's sibling states.
 	// Recovered from the parser block at vocab load time (= the
-	// `2: parse_mss` case label pins MSS_KIND = 2). Zero when
-	// IsDynamicEligible is false.
-	DynamicKindByte uint64
+	// `2: parse_mss` case label pins MSS_KIND = 2). A Recorded aux of a
+	// TLV walk has them too. Empty for every other aux.
+	Kinds []uint64
+	// State is the state those kinds lead to when IsDynamicEligible is set.
+	// Only the loop it belongs to finds the option.
+	State int
 	// Extracted is true iff the parser state machine contains an
 	// explicit `extract(<outParam>)` op for this aux header. False for
 	// advance-only TLV options (e.g. RR, SACK) and for declared-but-
 	// never-extracted non-dispatched `out` parameters.
 	Extracted bool
 }
+
+// IsOption reports whether the aux is an option of a TLV walk, which
+// `<proto>.options.<NAME>` names.
+func (a *AuxLayout) IsOption() bool { return len(a.Kinds) > 0 }
 
 // AuxGating expresses "the aux is extracted iff (primary[ByteOff] &
 // Mask) <Op> Value", or (when Never is true) that the aux is declared
@@ -1165,6 +1265,17 @@ type HeaderStack struct {
 	HeaderRef  *p4lite.Header
 	Capacity   int
 	ElemSize   int // bytes; matches the referenced header's byte-aligned size
+	// Pushed is true when a state of the source pushes onto the stack. When
+	// no packet reaches such a state, the stack is always empty.
+	Pushed bool
+	// Offset is the byte distance from the layer's start to entry 0 of a
+	// stack the parser pushes onto, or UnknownDist when only the walk knows
+	// it: behind a variable-length skip, on paths of different length, or
+	// with Gaps. Codegen then records the position at the push.
+	Offset int
+	// Gaps is true when other bytes may lie between two entries, so entry
+	// N is not to be found from entry 0.
+	Gaps bool
 	// OwnerOption names the AuxLayout this stack rides past — set
 	// when the stack is declared but never extracted, and a sibling
 	// state has the option-with-trailing-array shape (`extract(aux);
@@ -1179,6 +1290,10 @@ type HeaderStack struct {
 	// avoids a second map lookup per access. Zero when OwnerOption
 	// is empty.
 	OffsetAfterOwner int
+	// OwnerLenByteOff is where the owner's `length` field lies in its
+	// header: the bytes of the option, its header included, which say how
+	// many elements follow.
+	OwnerLenByteOff int
 }
 
 // ParseState is a single state in the machine. Extracts run in
@@ -1186,20 +1301,22 @@ type HeaderStack struct {
 //
 // OffsetAtEntry is the byte distance from the layer's primary header
 // start (= layer-entry slot) to where R4 points when control arrives
-// at this state. Computed by walking the state graph from "start"
-// (where OffsetAtEntry == 0) and accumulating extract sizes along
-// each direct/select edge. -1 means "not on a non-cyclic path from
-// start" or "the state participates in a stack-push cycle whose
-// per-iteration offset is not a single value" — predicate codegen
-// must route those through the bpf_loop machinery, not static reads.
+// at this state, or UnknownDist when it is no compile-time constant: a
+// variable-length skip lies in between, or the paths into the state
+// differ. Inside a loop it is the distance of the first iteration.
+//
+// HeadersAtEntry holds where the headers extracted on the way here lie
+// behind R4, over every iteration of a loop; nil for a state no path
+// reaches. Both are computed by resolveHeaderPositions.
 type ParseState struct {
-	Name          string
-	Extracts      []ExtractOp
-	Advances      []AdvanceOp
-	Counters      []CounterOp
-	Trans         TransitionOp
-	OffsetAtEntry int
-	Pos           p4lite.Position
+	Name           string
+	Extracts       []ExtractOp
+	Advances       []AdvanceOp
+	Counters       []CounterOp
+	Trans          TransitionOp
+	OffsetAtEntry  int
+	HeadersAtEntry HeaderDist
+	Pos            p4lite.Position
 }
 
 // ExtractOp is one `obj.extract(<var>)` or `obj.extract(<stack>.next)`
@@ -1212,6 +1329,7 @@ type ExtractOp struct {
 	IsStackPush bool           // true when target is `<stack>.next`
 	OutParam    string         // parser out-param name (== StackName when IsStackPush)
 	StackName   string         // when IsStackPush, the stack parameter name
+	Offset      int            // bytes from the layer's start, UnknownDist when no constant (see ParseState.OffsetAtEntry)
 	Pos         p4lite.Position
 }
 
@@ -1270,7 +1388,7 @@ const (
 type CounterOp struct {
 	Kind         CounterOpKind
 	Counter      string
-	Target       string        // CounterOpSet only
+	Target       string        // CounterOpSet only — the out parameter FieldName is read from
 	FieldName    string        // CounterOpSet only
 	Skip         *HeaderLength // CounterOpSet only
 	LiteralBytes int           // CounterOpDecrement only — literal form
@@ -1319,7 +1437,8 @@ type TransitionOp struct {
 // SelectOp is a tuple match. Each Case's Values length equals
 // len(Keys); on the first case where every key matches (with `_`
 // counting as match), control moves to that case's Target.
-// Default fires when no case matches.
+// Default fires when no case matches; when the cases match everything it is
+// the target of the last one.
 type SelectOp struct {
 	Keys    []SelectKey
 	Cases   []SelectCase

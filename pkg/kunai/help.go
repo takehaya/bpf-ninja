@@ -370,6 +370,8 @@ func writeAuxHeaders(w io.Writer, protoName string, pm *vocab.ParseStateMachine)
 		where := fmt.Sprintf("@ +%d from layer start", aux.OffsetInLayer)
 		if aux.IsDynamicEligible {
 			where = "found by the option walk"
+		} else if aux.Recorded {
+			where = "where the parser extracts it"
 		}
 		if _, err := fmt.Fprintf(w, "  %s (%s, %d bytes %s)%s\n", name, aux.HeaderName, aux.HeaderSize, where, gating); err != nil {
 			return err
@@ -439,7 +441,7 @@ func writeOptionsWalk(w io.Writer, protoName string, pm *vocab.ParseStateMachine
 	}
 	var opts []opt
 	for _, layout := range pm.AuxLayouts {
-		if !layout.IsDynamicEligible {
+		if !layout.IsOption() {
 			continue
 		}
 		opts = append(opts, opt{name: strings.ToUpper(layout.OutParam), layout: layout})

@@ -647,9 +647,8 @@ func checkOptionPathSegmentIndices(fp *ast.FieldPath) error {
 // resolveOptionField handles `<qualifier>.options.<NAME>.<field>` and
 // `<qualifier>.options.<NAME>.exists`. NAME maps to a parser-block
 // out parameter via lower-casing (`MSS` → `mss`); the corresponding
-// AuxLayout must be IsDynamicEligible (i.e. extracted by a TLV-walk
-// sibling) so the parser machine records the option's per-packet
-// offset for where-time access.
+// AuxLayout must be an option of a TLV walk (AuxLayout.IsOption), whose
+// per-packet offset the parser machine records for where-time access.
 func resolveOptionField(layer *ir.LayerInstance, optName, tail string, fp *ast.FieldPath) (*ir.FieldRef, error) {
 	machine := layer.Spec.ParseStateMachine
 	if machine == nil || len(machine.AuxLayouts) == 0 {
@@ -657,10 +656,10 @@ func resolveOptionField(layer *ir.LayerInstance, optName, tail string, fp *ast.F
 	}
 	outName := strings.ToLower(optName)
 	layout, ok := machine.AuxLayouts[outName]
-	if !ok || !layout.IsDynamicEligible {
+	if !ok || !layout.IsOption() {
 		names := make([]string, 0, len(machine.AuxLayouts))
 		for _, l := range machine.AuxLayouts {
-			if !l.IsDynamicEligible {
+			if !l.IsOption() {
 				continue
 			}
 			names = append(names, strings.ToUpper(l.OutParam))
@@ -712,7 +711,7 @@ func (r *resolver) resolveOptionStackField(layer *ir.LayerInstance, optName, sta
 	}
 	owner := strings.ToLower(optName)
 	layout, ok := machine.AuxLayouts[owner]
-	if !ok || !layout.IsDynamicEligible {
+	if !ok || !layout.IsOption() {
 		return nil, errorf(fp.Pos, "protocol %q has no option named %q (or it is not queryable via the option-walk slot)", layer.Spec.Name, optName)
 	}
 	stack, ok := machine.StackRefs[stackName]
@@ -867,43 +866,21 @@ func (r *resolver) resolveAuxStackField(layer *ir.LayerInstance, stackName strin
 	}, nil
 }
 
-// stackBaseOffsetInLayer locates the byte offset (relative to the
-// layer-entry slot) at which the aux header stack starts. Two
-// shapes are recognised:
+// stackBaseOffsetInLayer is the byte offset, from the layer's start, of
+// entry 0 of the stack:
 //
-//   - The stack is pushed inside a single parser-machine state. We
-//     use that state's OffsetAtEntry — already populated by the
-//     vocab pass — as the stack's base position. Used by gtp.exts
-//     and ipv6.exts whose parser blocks describe the per-iteration
-//     extract.
-//   - The stack is declared but never pushed by the parser block;
-//     codegen handles the post-primary advance via a variable-trail
-//     skip (= knownVariableTails entry) and the stack starts
-//     immediately after the primary header. Used by srv6.segments
-//     where the SRH wrapper carries a length field that drives the
-//     opaque skip.
-//
-// Multiple stack pushes of the same stack across distinct states
-// aren't expected in the bundled vocab and are surfaced as build
-// errors so silent miscomputes can't slip in.
+//   - for a stack the parser pushes onto (gtp.exts, ipv6.exts,
+//     srv6.segments), where the vocabulary found the first push
+//     (vocab.HeaderStack.Offset). It is vocab.UnknownDist when only the
+//     walk knows: codegen then reads the recorded position.
+//   - for one it never pushes, where the @kunai_layout annotation says.
 func stackBaseOffsetInLayer(spec *vocab.ProtocolSpec, stackName string, fp *ast.FieldPath) (int, error) {
 	psm := spec.ParseStateMachine
 	if psm == nil {
 		return 0, errorf(fp.Pos, "protocol %q has no parser machine to locate stack %q", spec.Name, stackName)
 	}
-	offset := -1
-	for _, st := range psm.States {
-		for _, ex := range st.Extracts {
-			if ex.IsStackPush && ex.StackName == stackName {
-				if offset >= 0 && offset != st.OffsetAtEntry {
-					return 0, errorf(fp.Pos, "stack %q is pushed by states at distinct byte offsets (%d vs %d); ambiguous base", stackName, offset, st.OffsetAtEntry)
-				}
-				offset = st.OffsetAtEntry
-			}
-		}
-	}
-	if offset >= 0 {
-		return offset, nil
+	if stack := psm.StackRefs[stackName]; stack.Pushed {
+		return stack.Offset, nil
 	}
 	// No state pushes the stack: the spec must carry a @kunai_layout
 	// annotation that anchored the base at load-time. Otherwise the

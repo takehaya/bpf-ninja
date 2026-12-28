@@ -216,15 +216,15 @@ header foo_opt_h { bit<8> data; }
 
 // TestBuildSelectKeysAndCases pins the SelectOp built from a select
 // that mixes the three key kinds: keys and cases stay in source order
-// and the default case sets Default wherever it is written.
+// and the default case sets Default.
 func TestBuildSelectKeysAndCases(t *testing.T) {
 	src := `header foo_h { bit<8> length; bit<8> kind; }
 ` + parserCounterExtern + `parser P(packet_in pkt, out foo_h hdr) { ParserCounter() pc;
  state start { pkt.extract(hdr);
   transition select(pc.is_zero(), hdr.kind, pkt.lookahead<bit<16>>()) {
    (true, 1, _): accept;
-   default: next;
    (false, 2, 7): next;
+   default: next;
   }
  }
  state next { transition accept; }
@@ -412,10 +412,10 @@ parser P(packet_in pkt, out foo_h hdr, ` + tc.params + `) {
 	}
 }
 
-// TestStackCountAnnotationWinsOverCounterWalk pins the merge in
-// loadFile: a stack with an explicit @kunai_stack_count keeps it, and a
-// stack without one gets the count derived from its ParserCounter walk.
-func TestStackCountAnnotationWinsOverCounterWalk(t *testing.T) {
+// TestStackCountOfCounterWalk: a stack that the parser fills by a counter
+// gets its count from what seeds the counter, and an explicit
+// @kunai_stack_count that says something else is refused.
+func TestStackCountOfCounterWalk(t *testing.T) {
 	const walk = `header foo_h { bit<8> next; bit<8> left; bit<8> last; bit<8> pad; }
 header seg_h { bit<128> addr; }
 ` + parserCounterExtern + `@kunai_option_region[on_fault=fail]
@@ -427,14 +427,20 @@ parser P(packet_in pkt, out foo_h hdr, ANNOTATION out seg_h[8] segments) { Parse
 	cases := []struct {
 		name       string
 		annotation string
-		want       StackCountSpec
+		refusal    string
 	}{
-		{"derived", ``, StackCountSpec{ByteOff: 2, Addend: 1}},
-		{"annotated", `@kunai_stack_count[field=left, offset=3]`, StackCountSpec{ByteOff: 1, Addend: 3}},
+		{"derived", ``, ""},
+		{"the same", `@kunai_stack_count[field=last, offset=1]`, ""},
+		{"another field", `@kunai_stack_count[field=left, offset=1]`, `vocab/foo.p4: @kunai_stack_count gives stack "segments" left + 1 entries, but the parser pushes last + 1 of them; drop the annotation, which such a stack does not need`},
+		{"another offset", `@kunai_stack_count[field=last]`, `vocab/foo.p4: @kunai_stack_count gives stack "segments" last + 0 entries, but the parser pushes last + 1 of them; drop the annotation, which such a stack does not need`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			src := strings.Replace(walk, "ANNOTATION", tc.annotation, 1)
+			if tc.refusal != "" {
+				requireLoadError(t, src, tc.refusal)
+				return
+			}
 			v, err := Load(fstest.MapFS{"vocab/foo.p4": {Data: []byte(src)}}, "vocab")
 			if err != nil {
 				t.Fatal(err)
@@ -443,8 +449,8 @@ parser P(packet_in pkt, out foo_h hdr, ANNOTATION out seg_h[8] segments) { Parse
 			if len(counts) != 1 || counts["segments"] == nil {
 				t.Fatalf("StackCounts = %+v, want one entry for segments", counts)
 			}
-			if *counts["segments"] != tc.want {
-				t.Errorf("StackCounts[segments] = %+v, want %+v", *counts["segments"], tc.want)
+			if want := (StackCountSpec{ByteOff: 2, Addend: 1}); *counts["segments"] != want {
+				t.Errorf("StackCounts[segments] = %+v, want %+v", *counts["segments"], want)
 			}
 		})
 	}

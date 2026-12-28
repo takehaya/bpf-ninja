@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/cilium/ebpf/asm"
 
@@ -13,7 +14,7 @@ import (
 // accAtom is one leaf of an accumulator plan: a single
 // `<option.field> == <const>` equality on a dynamic-eligible TCP
 // option. The TLV-walk callback reloads the option's kind byte at the
-// live cursor, and when it matches DynamicKindByte, reads the field at
+// live cursor, and when it matches one of its Kinds, reads the field at
 // cursor+fieldByteOff (width bytes, network byte order), compares it to
 // cmpVal, and on equality ORs (1<<bit) into the single accumulator
 // slot.
@@ -83,8 +84,7 @@ type accPlan struct {
 // when something else still reads one of the layer's options (a bracket
 // predicate other than `== <integer>`, or a rest conjunct, capture field
 // or capture condition naming the option), or when a layer that repeats
-// has its brackets folded and no where conjunct on it. It is also refused
-// when two or more layers each query two or more options, or when the
+// has its brackets folded. It is also refused when two or more layers each query two or more options, or when the
 // equalities exceed accMaxAtoms. Without a candidate layer it returns nil
 // and no reason.
 //
@@ -123,13 +123,12 @@ func buildAccPlan(p *ir.Program, where *ir.Condition, qo queriedOptions) (*accPl
 	if !b.coversDemand() {
 		return nil, ""
 	}
-	if len(plan.folded) > 0 && !b.whereOnLayer && !accLayerAlwaysPresent(layer, qo) {
+	if len(plan.folded) > 0 && layer.CanRepeat() {
 		// One check per instance would need the accumulator reset between
-		// instances. Defence only: the resolver refuses a repeated tcp, the
-		// one protocol with a length-byte option walk today.
-		if layer.CanRepeat() {
-			return nil, fmt.Sprintf("%s may match several headers, each running its bracket, but the folded check runs once; add a where term on it, such as `%s.options.valid`", layer.DisplayName(), layer.DisplayName())
-		}
+		// instances; the check after the chain sees the last one only.
+		return nil, fmt.Sprintf("%s may match several headers, each running its bracket, but the folded check runs once; read one option of it in the whole filter, or write each header out instead of repeating it", layer.DisplayName())
+	}
+	if len(plan.folded) > 0 && !b.whereOnLayer && !accLayerAlwaysPresent(layer, qo) {
 		plan.inLayer = true
 	}
 	// Cap the total number of option-field equality atoms. All atoms lower
@@ -360,11 +359,9 @@ func layerOptionWalkHasLengthByte(layer *ir.LayerInstance) bool {
 		if !vocab.IsMultiStateLoopEntry(states, i) {
 			continue
 		}
-		sel := states[i].Trans.Select
-		if sel == nil {
-			return false
+		if lengthByteOptionLoop(states, states[i].Trans.Select) {
+			return true
 		}
-		return lengthByteOptionLoop(states, sel)
 	}
 	return false
 }
@@ -504,11 +501,11 @@ func fieldToAtom(f *ir.FieldRef, qo queriedOptions) (accAtom, bool) {
 }
 
 // accSlot returns the single stack slot the accumulator uses for the
-// plan's layer (slot index 1 — the same allocator the per-option
-// position slots would have used, but here it holds the result bitmask
-// instead of an option position).
+// plan's layer: the one planned for the position of the layer's first
+// option, which holds the result bitmask instead.
 func (p *accPlan) accSlot(qo queriedOptions) (int16, error) {
-	return qo.slotForLayer(p.layer, 1)
+	i := slices.IndexFunc(qo.demand[p.layer], func(l *vocab.AuxLayout) bool { return !isStackCountLayout(p.layer, l) })
+	return qo.slotForLayer(p.layer, i+1)
 }
 
 // emitAccMaskCheck loads the accumulator slot and rejects when not every
@@ -567,12 +564,7 @@ func lengthByteOptionLoop(states []*vocab.ParseState, sel *vocab.SelectOp) bool 
 	if sel == nil {
 		return false
 	}
-	idx := sel.Default
-	for _, cs := range sel.Cases {
-		if len(cs.Values) == 2 && cs.Values[1].IsWildcard && !cs.Values[0].IsWildcard && cs.Values[0].IsBool && !cs.Values[0].Bool {
-			idx = cs.Target
-		}
-	}
+	_, idx := sel.KindArms(false)
 	if idx < 0 || idx >= len(states) {
 		return false
 	}

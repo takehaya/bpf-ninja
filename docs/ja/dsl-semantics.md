@@ -818,7 +818,7 @@ Kunai はフィルタに一致したときだけ式を評価します。
 | それ以外の `→* ⟨reject⟩` | `⊥` |
 
 2 番目の場合、その layer は途中まで抽出した option も含めて option を 1 つも持たないものとして扱われます。
-次の layer は宣言長、すなわち header の長さ field から決まる領域の終わりから始まります。
+次の layer は宣言された領域の終わりから始まります。領域は walk が loop に入った位置から始まり、そのときの counter の値だけ続きます。
 flag (`ok(inst)`) は instance に記録され、`[E-Pred-Valid]` / `[E-W-Valid]` が読みます。
 `[E-Layer-Proto-1]` の `α'` はこの組の 1 番目です。
 
@@ -846,7 +846,7 @@ option 領域を持たない layer、`on_fault=fail` を宣言した layer (bund
 | `MAX_DEPTH` | 同じか手前の状態への遷移を 1 反復と数え、`MAX_DEPTH` 回で accept します (D-026)。 |
 | lookahead で option の kind byte を読んだ | cursor π から始まるその option の view を α に加えます。D-030 の規則で、`parse_sack` / `parse_rr` が extract しない option を where から読めるようにするためのものです。重複は最後が勝ちます。 |
 | layer の長さ | `max(宣言長, machine が消費した長さ)` (D-025) |
-| 宣言された option 領域 (ipv4 の IHL、tcp の data_offset、geneve の opt_len) の中で ⊥ | layer は reject されず、領域が空だった場合と同じく option を 1 つも持ちません。chain は D-029 のとおり宣言長の先へ進みます。宣言長そのものが data_offset < 5 のように不正な場合と、領域が packet に収まらない場合は reject です。 |
+| 宣言された option 領域 (ipv4 の IHL、tcp の data_offset、geneve の opt_len) の中で ⊥ | layer は reject されず、領域が空だった場合と同じく option を 1 つも持ちません。chain は D-029 のとおり宣言長の先へ進みます。宣言長そのものが data_offset < 5 のように不正な場合と、loop に入る時点で領域が packet に収まらない場合は reject です。 |
 
 where 側では、D-027 / D-031 のとおり、抽出されなかった option や範囲外の stack index を含む atom は false です。`any`/`all` は抽出した要素数を範囲とし、owner-bound stack の要素数は owner の length byte から決めます。
 

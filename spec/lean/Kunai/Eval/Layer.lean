@@ -134,8 +134,9 @@ def extractBody (c : Ctx) (st : State) (name : String) (spec : ProtoSpec) :
       | some flags => pure (ts.foldl (fun acc t => if flags &&& t.bitMask != 0 then acc + t.lenBytes else acc) len)
   if st.cursor + len > c.P.length then throw .bounds
   -- aux-extract(p, π, P, α) (§14.4): the parser machine walks options,
-  -- extension headers, and stacks. The layer spans the declared length or
-  -- whatever the machine consumed, whichever is longer. ⊥ is Fail-Pred,
+  -- extension headers, and stacks. The layer spans the declared length,
+  -- its declared region (`regionCounter`) or whatever the machine consumed,
+  -- whichever is longest. ⊥ is Fail-Pred,
   -- except inside a header-declared region whose faults are skipped
   -- (`regionLoop`, D-029): the region's length is known and in the packet,
   -- so a walk that fails there leaves the layer with no aux headers, as if
@@ -144,8 +145,9 @@ def extractBody (c : Ctx) (st : State) (name : String) (spec : ProtoSpec) :
     | none => pure (len, [], [], true, [])
     | some m =>
       match runMachine c.P spec m st.cursor with
-      | .ok ψ => pure (max len (ψ.cursor - st.cursor), ψ.views, ψ.patches, true, ψ.truncated)
-      | .error .regionFault => if spec.regionSkips then pure (len, [], [], false, []) else throw .pred
+      | .ok ψ => pure (max len (max ψ.cursor (ψ.regionEnd.getD 0) - st.cursor), ψ.views, ψ.patches, true, ψ.truncated)
+      | .error (.regionFault e) =>
+        if spec.regionSkips then pure (max len (e.getD 0 - st.cursor), [], [], false, []) else throw .pred
       | .error .reject => throw .pred
       | .error (.illTyped r) => throw (.illTyped r)
 

@@ -398,7 +398,7 @@ func TestResolveDuplicateLabelRejected(t *testing.T) {
 
 func TestResolveLabelCollidesWithProto(t *testing.T) {
 	// "ipv4" is a protocol name; using it as a label must fail.
-	resolveErr(t, "eth/udp@ipv4/tcp", nil, "collides with protocol")
+	resolveErr(t, "eth/udp@ipv4/tcp", nil, `label "ipv4" collides with protocol name; choose another label`)
 }
 
 func TestResolveMvpLabelCap(t *testing.T) {
