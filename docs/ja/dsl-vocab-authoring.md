@@ -365,6 +365,7 @@ parser IPv6Parser(packet_in pkt, out ipv6_h hdr, out ipv6_ext_h[8] exts) {
 SRv6 の segment list は ParserCounter をセグメント数で seed し、1 要素ずつ push する element-driven walk で表現します。bundled srv6.p4 は `@kunai_layout` / `@kunai_stack_count` / `@kunai_variable_tail` を一切使いません。要素数も next-header 位置もこの walk の形から loader と codegen が導出します。
 
 ```p4
+@kunai_option_region[on_fault=fail]      // 要素数で数える walk には必須 (§8)
 parser SRv6Parser(packet_in pkt,
                     out srv6_h        hdr,
                     out srv6_seg_h[8] segments) {
@@ -395,7 +396,27 @@ parser SRv6Parser(packet_in pkt,
 
 `pc.set((bit<8>)(hdr.<F> + K))` の bare-cast add 形 (scale=1) が walk を element-driven にします。1 セグメントを push するごとに counter が 1 減るため、loader は `any` / `all` の要素数を seed フィールド `last_entry` と addend `+1` から導出し、`@kunai_stack_count` は不要です。`consume_seg` がスタックへ push するため `@kunai_layout` も不要で、スタックの base は push state の layer-entry offset (`sizeof(srv6_h)` = 8) から決まります。
 
-seed が要素数になるのは、walk が次の形にちょうど当てはまるときだけです。entry state は primary を extract して counter を設定し、ループに進むか reject します。ループは counter だけで終わります。sibling は 1 つで、variable tail も write-back も無い要素を 1 個 push し、counter を 1 減らしてループに戻ります。`<SELF>_MAX_DEPTH` はスタックの容量以上です。終端マーカーがある、push した要素を検査する、深さの上限が容量より小さいといったほかの walk では、filter が実行時に push の回数を数え、レイヤは walk が終わった位置で終わります。
+ほかの walk では、seed の値と push の回数が一致するとは限りません。次の walk は、counter が 0 になる前に終端マーカーで終わることがあります。
+
+```p4
+state walk {
+    transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) {
+        (true,  _): accept;
+        (false, 0): accept;        // 終端マーカー
+        (false, _): consume_seg;
+    }
+}
+```
+
+このような walk では、filter が実行時に push の回数を数えます。レイヤは walk が終わった位置で終わります。スタックには、walk が push しうる要素の数である `<SELF>_MAX_DEPTH` + 1 個以上の容量が必要です。
+
+seed の値を要素数として使うのは、parser が srv6.p4 と同じ形のときだけです。条件は次のとおりです。
+
+- entry state は primary を extract して counter を設定し、ループに進むか reject します。
+- ループは counter だけで終わります。
+- 1 つだけの sibling は、要素を 1 個 push し、counter を 1 減らしてループに戻ります。
+- primary header にも要素にも、variable tail と write-back がありません。
+- `<SELF>_MAX_DEPTH` はスタックの容量以上です。
 
 同じ count から next-header 位置も決まります。walk の収束後、codegen は R4 を `layer_entry + 8 + (last_entry+1)*16` へ再アンカーします。これは TLV を持たない SRH では segment list の末尾がそのまま next header になるという RFC 8754 の性質を使っています。そのため Padding や HMAC などの末尾 TLV を持つ SRH を越えて `eth/ipv6/srv6/tcp` のように別レイヤを繋ぐのは非対応です。RFC 8754 Section 2 で TLV は optional のため規約準拠の制限であり、`srv6.segments[N]` や `any` / `all` は末尾 TLV の有無に関わらず動きます。
 
@@ -417,16 +438,65 @@ state parse_opt {
 }
 ```
 
-aux を読む filter は、パケットがその aux を持つかどうかを調べます。次の 2 形では、loader の `computeAuxLayouts` がこの検査を primary header との 1 回の比較に直すため、aux の位置を調べる命令は増えません。
+aux を読む filter は、パケットがその aux を持つかどうかを調べます。次の 2 つの形では、primary header との 1 回の比較で済みます。
 
-1. default→aux 形は上記 GTP のように明示 case がちょうど 1 個でその値がすべて 0 になり、default が aux state を指す形です。
-2. explicit 形は aux state を指す唯一の明示 case があり、鍵が 1 本で具体値である形です。
+1. default→aux 形は、上の GTP の例の形です。明示した case がちょうど 1 個で、その値がすべて 0 です。default は aux state を指します。
+2. explicit 形では、1 個の明示した case が aux state を指します。鍵は 1 本で、値は具体値です。quic.p4 はこの形で `long` に進みます。
 
-gating の鍵は primary header のフィールドで、全鍵が同一 byte 内に収まり、どの経路でも aux が同じ offset にある必要があります。すべてのパケットが通る state の aux には検査が要りません。
+   ```p4
+   transition select(hdr.form) {
+       quic_form_t.LONG: parse_long;
+       default:          accept;
+   }
+   ```
 
-ほかの形の aux も読めます。`pkt.advance` や `@kunai_variable_tail` の後ろにある aux、入口から select を 2 回以上たどる aux、長さの違う経路が合流した先の aux、複数の state で extract する aux が当たります。この場合、filter は walk が extract した位置を stack slot に記録し、extract しなかったパケットでは aux がないものとして扱います。quic.p4 の `scid` はこの形で、長さがパケットごとに違う connection ID の後ろにあります。slot は stack の 8 byte の slot 36 個のうち 1 個を使い、確保するのは filter が aux を読むときだけです。quic.p4 は同じ仕組みで `select(long.dcid_len)` を使い、8 byte の connection ID を `dcid` として見せ、ほかの長さは読み飛ばします。
+gating の鍵は primary header のフィールドで、全鍵が同一 byte 内に収まる必要があります。aux はどの経路でも同じ offset に置きます。すべてのパケットが通る state の aux には検査が要りません。
 
-header stack も、可変長の読み飛ばしの後ろや、長さの違う経路が合流した先から始められます。それを読む filter は、先頭の要素の位置を slot 1 個に記録してそこから数え、要素数にも slot を 1 個使います。要素に `@kunai_variable_tail` がある場合と、loop が要素の間でほかの byte を消費する場合は、要素ごとに slot が要ります。定数の添字なら 1 個、`s[h.i]`、`any`、`all` では walk が push しうる要素の数だけ使います。
+#### walk が aux の位置を記録する
+
+```p4
+state skip_dcid {
+    pkt.advance(((bit<32>)(long.dcid_len - 0)) << 3);
+    transition parse_scid;
+}
+state parse_scid {
+    pkt.extract(scid);             // 位置はパケットごとに変わる
+    transition accept;
+}
+```
+
+quic.p4 の `scid` は、長さがパケットごとに違う connection ID の後ろにあります。このような aux では、walk が extract した位置を stack slot に記録し、filter がそれを読みます。extract しなかったパケットは、その aux を持たないものとして扱います。
+
+記録のための宣言は要りません。§7.7 の option を除き、上の 2 つの形に当てはまらない aux は、どれも位置を記録します。たとえば次のような aux です。
+
+- 可変長の `pkt.advance` や `@kunai_variable_tail` の後ろにある aux
+- entry state から select を 2 回以上たどる aux
+- 長さの違う経路が合流した先にある aux
+- 複数の state で extract する aux
+
+記録する aux は、8 byte の slot 36 個のうち 1 個を使います。slot を使うのは、filter がその aux を読むときだけです。
+
+#### 長さが違う要素をスタックに積む
+
+```p4
+@kunai_variable_tail[len_field=ext_length, scale=4, min_total=4]
+header gtp_ext_h { bit<8> ext_length; bit<16> ext_type; gtp_ext_type_t next_ext; }
+
+state parse_ext {
+    pkt.extract(exts.next);        // 次の要素はこの要素の tail の後ろから始まる
+    transition select(exts.last.next_ext) {
+        gtp_ext_type_t.NONE: accept;
+        _:                   parse_ext;
+    }
+}
+```
+
+gtp.p4 の拡張ヘッダは variable tail を持つため、要素と要素の間隔が決まりません。このようなスタックでは、filter が読む要素ごとに slot が要ります。ループが要素の間でほかの byte を消費する場合も同じです。
+
+- 定数の添字は slot を 1 個使います。
+- `s[h.i]`、`any`、`all` は、walk が push しうる要素の数だけ slot を使います。
+
+長さが固定の要素も、可変長の読み飛ばしの後ろや、長さの違う経路が合流した先から始められます。この場合は、先頭の要素の位置に slot を 1 個、要素数に 1 個使います。
 
 ### 7.6 GRE 型の flag-triggered optional
 
@@ -444,7 +514,20 @@ const bit<8> GRE_OPT_LEN_K             = 4;
 
 ### 7.7 TCP 型の TLV options walk
 
-kind byte で dispatch する TLV 列です。形状の要件は `IsMultiStateLoopEntry` が定義しており、次のとおりです。
+kind byte で dispatch する TLV 列です。`tcp.p4` の entry state は次の形です。ここでは kind の多くを省きました。
+
+```p4
+state parse_options {
+    transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) {
+        (true,  _): accept;               // option の byte が残っていない
+        (false, 1): parse_nop;
+        (false, 2): parse_mss;
+        (false, _): parse_unknown_opt;
+    }
+}
+```
+
+形状の要件は `IsMultiStateLoopEntry` が定義しており、次のとおりです。
 
 - `parse_options` のような entry state は本体が空で、`transition select` だけを持ちます。
 - select の鍵は `pkt.lookahead<bit<N>>()` 単独、`<counter>.is_zero()` 単独、その 2 本のタプルのいずれかです。N は 8、16、24 のいずれかです。kind の途中でパケットが終わるときは、ほかの kind と同じ case に進みます。
@@ -479,7 +562,24 @@ state parse_sack {                            // (3) advance-only 形
 
 codegen はループの callback の kind dispatch の前に、slot prelude と呼ぶ短い命令列を出力します。この命令列が kind byte を調べ、そのときの R3 を option base として stack slot に記録します。extract と field 駆動 advance の組よりも verifier に優しい形です。詳細は tcp.p4 の `parse_sack` コメントを参照してください。
 
-option の header に `@kunai_variable_tail` を付けることもできます。walk は extract の後で tail を読み飛ばします。領域を byte 単位で数えるには、長さの byte が option 全体のサイズを表す必要があります。固定部を `min_total` に書き、`pc.decrement(opt.length)` のようにその byte で counter を減らします。extract する option に複数の kind byte や複数の state から進む場合、filter は prelude ではなく extract の時点で位置を記録します。
+#### option header に variable tail を付ける
+
+```p4
+@kunai_variable_tail[len_field=length, scale=1, min_total=2]
+header tcp_opt_tfo_h { bit<8> kind; bit<8> length; }
+
+state parse_tfo {
+    pkt.extract(tfo);              // 2 byte を読み、tail を飛ばす
+    pc.decrement(tfo.length);      // option 全体の長さ
+    transition parse_options;
+}
+```
+
+上の例は TCP Fast Open (kind 34) の option で、同梱の tcp.p4 にはありません。header に `@kunai_variable_tail` を付けると、walk は extract の後で tail を読み飛ばします。`length` は option 全体の長さなので、header の 2 byte を `min_total` で差し引きます。counter も同じ `length` で減らします。このような byte が無ければ、領域を byte 単位で数えられません。
+
+extract する 1 つの option に、複数の kind byte や複数の state から進んでも構いません。この場合、filter は prelude ではなく extract の時点で位置を記録します。
+
+#### option の後ろに配列を置く
 
 SACK blocks や IPv4 RR addrs のように、option の後ろに固定長要素の配列がぶら下がる形では、`out tcp_sack_block_h[4] blocks` のように宣言だけのスタックを並べておきます。loader の `resolveOwnedStacks` が owner を自動で束ねます。owner になるのは、extract 1 個とその aux 駆動の advance 1 個を持つ state、または `parse_<aux>` の advance-only state です。DSL からは `tcp.options.SACK.blocks[0].left` のような 5-part path で届きます。
 
@@ -536,12 +636,13 @@ annotation はすべて structured 形式 `@name[k=v, ...]` で書きます。�
 | `@kunai_option_segment` | parser | `name` 必須 | DSL の option セグメント名を `options` から変更します。 |
 | `@kunai_option_region` | parser | `on_fault` 必須 (`skip` / `fail`) | header が長さを宣言する counter 区切りの walk で、parse 失敗時の扱いを `skip` か `fail` で決めます。省略時は `skip` ですが、byte で数えない領域では `fail` の明示が必要です (spec D-029)。詳細と条件は表の下を参照してください。 |
 | `@kunai_layout` | parser param の `out X[N]` | `after` 必須。値は `primary` または他 stack 名 | declare-only スタックの base offset を anchor し、push されない top-level スタックには必須です。SRv6 は §7.4 の element-driven walk を使い base が push state から決まるため、bundled vocab では現在使われていません。loader は引き続きサポートします。 |
-| `@kunai_stack_count` | parser param の `out X[N]` | `field` 必須、`offset` | `any` / `all` quantifier 用の実行時要素数を、primary の `field` 値 + `offset` で与えます。`field` は byte-aligned な 8 bit です。SRv6 は parser counter から要素数を導出するため、bundled vocab では現在使われていません。loader は引き続きサポートし、明示的な宣言を counter 由来の導出 (§7.4) より優先します。parser が push するほかの stack では walk が要素を数えるので、宣言しても効果はありません。 |
+| `@kunai_stack_count` | parser param の `out X[N]` | `field` 必須、`offset` | `any` / `all` quantifier 用の実行時要素数を、primary の `field` 値 + `offset` で与えます。`field` は byte-aligned な 8 bit です。counter から導出した要素数 (§7.4) より、この宣言を優先します。parser が push するほかの stack では walk が要素を数えるので、宣言しても効果はありません。 |
 
 `@kunai_option_region` の動作と制約は次のとおりです。
 
 - `skip` では layer はその walk の aux を持たず宣言された長さの先へ進み、失敗は `<proto>.<option セグメント>.valid` で確認できます。`fail` ではパケットを reject し、filter が読まなくても walk するため命令数が増えます。
-- 領域として認識されるのは、select が `counter.is_zero()` で終わり他の枝がすべて loop に戻る multi-state loop です。counter は loop に入る前に header field から設定します。1 状態の counter loop は対象外です。byte 単位で数える領域は、パケットが loop に入った位置から始まり、そのときの counter の値だけ続きます。それまでに何を extract し、読み飛ばし、decrement したかは問いません。長さのフィールドと option の間に header があり、宣言された長さがその header を含むときは、header のサイズだけ counter を decrement します。
+- 領域として認識されるのは、select が `counter.is_zero()` で終わり他の枝がすべて loop に戻る multi-state loop です。counter は loop に入る前に header field から設定します。1 状態の counter loop は対象外です。
+- byte 単位で数える領域は、パケットが loop に入った位置から始まり、そのときの counter の値だけ続きます。それまでに何を extract し、読み飛ばし、decrement したかは問いません。長さのフィールドと option の間に header があり、宣言された長さがその header を含むときは、header のサイズだけ counter を decrement します。
 - spec D-029 のとおり、要素数を数える counter のように byte 単位で宣言されない walk は `skip` にできず、`fail` の明示が必要です。領域の無い parser に書く、2 回書く、未知の key を書く場合はいずれも loader エラーになります。
 
 使用例は `variable_tail` と `writeback` を使う ipv6.p4 にあります。以前 erspan.p4 で使っていた `@kunai_dispatch_require` は撤廃され、現在は `const bool KUNAI_ERSPAN_GRE = ...;` (§5.1) で記述します。`@kunai_layout` / `@kunai_stack_count` は現在 bundled vocab に使用者はいませんが、loader は両方の annotation を引き続き解釈します。

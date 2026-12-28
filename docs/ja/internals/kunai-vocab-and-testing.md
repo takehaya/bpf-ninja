@@ -194,11 +194,15 @@ parser block が無いファイルでは nil を返します。
 2. `resolveParserParams` が out 引数を header と stack に分けます。
 3. `indexStates` が state に番号を振り、`start` を入口にします。state の数は最大 16 で、上限は `parserMachineMaxStates` です。
 4. `resolveCounters` が `ParserCounter` の宣言を集めます。
-5. `walkOrder` が、宣言の順にかかわらず、入口の state を先頭に置き、ほかの state をそこへ至る state の後ろに並べます。`buildState` が state ごとに statement と遷移を `ParseState` に変換します。select のキーは最大 3 つで、上限は `parserMachineMaxKeys` です。lookahead のキーは 8、16、24 bit のいずれかです。1 つの state で push できるのは 1 回までです。
+5. `walkOrder` が、入口の state を先頭に置き、ほかの state をそこへ至る state の後ろに並べます。宣言の順は問いません。続いて `buildState` が、state ごとに statement と遷移を `ParseState` に変換します。
 6. `validateStateGraph` が遷移の形を検証します。
 7. `isTrivialMachine` が真なら nil を返します。`start` だけの state が primary を取り出して accept する形であり、codegen では固定長の経路として扱います。
-8. `resolveHeaderPositions` がすべての経路をたどり、各 header がカーソルからどれだけ後ろにあるかと、各 state と extract が層のどこから始まるかを決めます。可変長の読み飛ばしで変わる距離や、経路によって違う距離は `UnknownDist` です。codegen も select の鍵、advance、counter でこの結果を使います。header stack ごとの先頭の要素の offset も決め、定まらなければ `UnknownDist` にします (`resolveStackBases`)。walk 自身が位置を覚えておく必要のある header も、ここで洗い出します (`resolvePositionReads`)。
-9. `computeAuxLayouts` がこの結果から、aux header ごとに定数の offset と gating を決めます。定数で決まらない aux には `Recorded` を付け、filter が walk の途中で位置を記録します。`resolveOwnedStacks` は option 内の stack の所有者を決めます。
+8. `resolveHeaderPositions` が、各 header がカーソルからどれだけ後ろにあるかと、各 state と extract が層のどこから始まるかを決めます。
+9. `computeAuxLayouts` が、aux header ごとに定数の offset と gating を決めます。定数で決まらない aux には `Recorded` を付け、filter が walk の途中で位置を記録します。`resolveOwnedStacks` は option 内の stack の所有者を決めます。
+
+`buildState` が受け付ける select のキーは最大 3 つで、上限は `parserMachineMaxKeys` です。lookahead のキーは 8、16、24 bit のいずれかです。1 つの state で push できるのは 1 回までです。
+
+`resolveHeaderPositions` はすべての経路をたどります。可変長の読み飛ばしで変わる距離や、経路によって違う距離は `UnknownDist` です。codegen も select の鍵、advance、counter でこの結果を使います。`resolveStackBases` は、各 header stack で先頭の要素が始まる offset を、同じ方法で決めます。walk 自身が位置を覚えておく必要のある header は、`resolvePositionReads` が洗い出します。
 
 `vocab.IsMultiStateLoopEntry` と `vocab.MultiStateLoopAbsorbedStates` は、TLV の walk の入口と、その callback に取り込む state を codegen に知らせます。
 loader は extern の宣言を読みません。

@@ -145,6 +145,7 @@ A self-looping state that also transitions to another state, or has counter oper
 
 `emitStaticStackEntryAddress` finds the position of a stack element for a static index, and `emitStackEntryAddress` does the same for a run-time index.
 The code compares a run-time index with both the stack capacity and the number of elements before using it.
+
 SRv6 segments count the elements with `pc.set((bit<8>)(hdr.last_entry + 1))`, and `consume_seg` pushes them one by one.
 The loader's `countedPushWalk` recognizes a walk that pushes exactly as many elements as the counter says, so `any` and `all` use `last_entry + 1` as the number of elements.
 After the walk, `emitAuxWalkTailReanchor` resets R4 to `layer_entry + 8 + (last_entry + 1) * 16`.

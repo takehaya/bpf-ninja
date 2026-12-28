@@ -121,7 +121,7 @@ stack plan は式によって数の変わる slot を `stackPlanTop` から下�
 3. 一致した選択肢の番号が参照される alternation の matched-member slot です。
 4. `.options.valid` が読む層の option-validity slot です。
 5. `@kunai_writeback` を宣言した protocol の層の write-back slot です。
-6. 層ごとの recorded position slot です。式や walk 自身が読む header のうち、定数の offset で決まらないものについて、parser が extract した位置を持ちます (`recordedNames`、`ParseStateMachine.PositionReads`)。header stack は先頭の要素の分を 1 個使い、要素が要素長の間隔で並ばないときは要素ごとに 1 個使います。`emitRecordedAuxInit` が walk の前に「ない」を表す値で埋め、`emitRecordAux` が extract のたびにカーソルを書き込みます。
+6. 層ごとの recorded position slot です。式や walk 自身が読む header のうち、定数の offset で決まらないものについて、parser が extract した位置を持ちます (`recordedNames`、`ParseStateMachine.PositionReads`)。header stack は先頭の要素の分を 1 個使い、要素が要素長の間隔で並ばないときは要素ごとに 1 個使います。`emitRecordedAuxInit` が walk の前に未記録の値で埋め、`emitRecordAux` が extract のたびにカーソルを書き込みます。
 
 必要な分だけ slot を確保するため、層の数そのものに上限はありません。
 合計が 36 個を超えると、`stackPlanner.take` が `ErrNotImplemented` を返します。

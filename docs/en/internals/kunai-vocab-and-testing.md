@@ -194,11 +194,15 @@ For a file with no parser block, it returns nil.
 2. `resolveParserParams` splits the out parameters into headers and stacks.
 3. `indexStates` numbers the states and makes `start` the entry. A machine can have at most `parserMachineMaxStates`, 16 states.
 4. `resolveCounters` collects the `ParserCounter` declarations.
-5. `walkOrder` puts the entry state first and every other state behind the ones that lead to it, whatever order the source declares them in. `buildState` turns the statements and transitions of each state into a `ParseState`. Each select has at most `parserMachineMaxKeys`, 3 keys, and each lookahead key is 8, 16 or 24 bits. A state can push at most once.
+5. `walkOrder` puts the entry state first and every other state behind the ones that lead to it. The order of the declarations does not matter. `buildState` then turns the statements and transitions of each state into a `ParseState`.
 6. `validateStateGraph` checks the shape of the transitions.
 7. If `isTrivialMachine` is true, it returns nil. This is the shape where the only state, `start`, extracts the primary header and accepts; codegen handles it on the fixed-length path.
-8. `resolveHeaderPositions` follows every path and decides how far each header lies behind the cursor, and where each state and extract starts in the layer. A distance that a variable-length skip changes, or that differs between two paths, is `UnknownDist`. Codegen reads the same result for select keys, advances and counters. It also gives each header stack the offset of entry 0, or `UnknownDist` (`resolveStackBases`), and lists the headers whose position the walk itself must keep (`resolvePositionReads`).
-9. From that result `computeAuxLayouts` gives each aux header a constant offset and a gating, or marks it `Recorded`, so that the filter records its position during the walk. `resolveOwnedStacks` decides who owns the stacks inside options.
+8. `resolveHeaderPositions` decides how far each header lies behind the cursor, and where each state and extract starts in the layer.
+9. `computeAuxLayouts` gives each aux header a constant offset and a gating. An aux that they cannot describe is marked `Recorded`, so that the filter records its position during the walk. `resolveOwnedStacks` decides who owns the stacks inside options.
+
+`buildState` accepts at most `parserMachineMaxKeys`, 3 select keys. Each lookahead key is 8, 16 or 24 bits, and a state can push at most once.
+
+`resolveHeaderPositions` follows every path. A distance that a variable-length skip changes, or that differs between two paths, is `UnknownDist`. Codegen reads the same result for select keys, advances and counters. `resolveStackBases` gives each header stack the offset of entry 0 in the same way. `resolvePositionReads` lists the headers whose position the walk itself must keep.
 
 `vocab.IsMultiStateLoopEntry` and `vocab.MultiStateLoopAbsorbedStates` tell codegen the entry of a TLV walk and the states to absorb into its callback.
 The loader does not read extern declarations.
@@ -221,7 +225,8 @@ Annotations with unknown names are skipped; `requireKnownKeys` refuses unknown k
 Each key's meaning is documented in [vocabulary authoring guide §8](../dsl-vocab-authoring.md#8-kunai_-annotations).
 
 The element count of a stack that is only declared is the one `@kunai_stack_count` gives.
-For a stack the parser pushes onto, the filter counts the pushes at run time, except when `countedPushWalk` finds that the parser pushes exactly as many elements as a primary field says.
+For a stack the parser pushes onto, the filter counts the pushes at run time.
+The exception is a parser that pushes exactly as many elements as a primary field says, which `countedPushWalk` recognizes.
 `resolvePushedStackCounts` then takes that field and the added value as the number of elements, unless `@kunai_stack_count` names another one.
 The bundled srv6.p4 gets `last_entry + 1` as its element count this way.
 

@@ -146,6 +146,7 @@ loop の後ろでは、cursor が `ScratchBufSize` を超えていれば main �
 
 スタックの要素の位置は、静的な添字なら `emitStaticStackEntryAddress`、実行時の添字なら `emitStackEntryAddress` が求めます。
 実行時の添字は、読んだ値をスタックの容量と要素の数の両方と比較してから使います。
+
 SRv6 の segment は `pc.set((bit<8>)(hdr.last_entry + 1))` で要素の数を数え、`consume_seg` が 1 つずつ push します。
 loader の `countedPushWalk` が、counter の値とちょうど同じ数の要素を push する walk としてこの形を見分けるので、`any` と `all` は `last_entry + 1` を要素の数として使います。
 walk のあと、`emitAuxWalkTailReanchor` が R4 を `layer_entry + 8 + (last_entry + 1) * 16` に置き直します。
@@ -199,7 +200,8 @@ entry の select のキーは、`pc.is_zero()` だけか、`pc.is_zero()` と lo
 `emitMultiStateDispatch` は、前者を `emitMultiStateCounterDispatch` に、後者を `emitMultiStateCounterKindDispatch` に振り分けます。
 
 counter をキーに持つ walk で、その層の option を読む式が 1 つもなければ、`canFallbackToBulkAdvance` が真になります。
-このとき `emitCounterDrivenBulkAdvance` は bpf_loop を呼ばずに、`pc.set` と同じ式で計算した長さだけ R4 を進めます。 parser が `pc.set` と loop の間で extract、読み飛ばし、decrement のいずれかをする場合は、counter の値だけ進めます。
+このとき `emitCounterDrivenBulkAdvance` は bpf_loop を呼ばずに、`pc.set` と同じ式で計算した長さだけ R4 を進めます。
+parser が `pc.set` と loop の間で extract、読み飛ばし、decrement のいずれかをする場合は、counter の値だけ進めます。
 `.options.valid` を読む層と、失敗を拒否にする領域を持つ層では、walk の結果が必要なのでこの置き換えをしません。
 要素の数を数える SRv6 の walk は例外で、置き換えたうえで `emitAuxWalkTailReanchor` が R4 を決めます。
 

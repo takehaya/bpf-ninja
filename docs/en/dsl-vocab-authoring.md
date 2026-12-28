@@ -365,6 +365,7 @@ parser IPv6Parser(packet_in pkt, out ipv6_h hdr, out ipv6_ext_h[8] exts) {
 The SRv6 segment list is an element-driven walk that seeds a ParserCounter with the number of segments and pushes one element at a time. The bundled srv6.p4 uses none of `@kunai_layout` / `@kunai_stack_count` / `@kunai_variable_tail`. The loader and the codegen derive both the number of elements and the position of the next header from the shape of this walk.
 
 ```p4
+@kunai_option_region[on_fault=fail]      // required for a count of elements (§8)
 parser SRv6Parser(packet_in pkt,
                     out srv6_h        hdr,
                     out srv6_seg_h[8] segments) {
@@ -395,7 +396,27 @@ parser SRv6Parser(packet_in pkt,
 
 The bare-cast add form `pc.set((bit<8>)(hdr.<F> + K))` (scale=1) makes the walk element-driven. Because the counter drops by 1 for each pushed segment, the loader derives the element count for `any` / `all` from `last_entry` and `+1`, so `@kunai_stack_count` is not needed. Because `consume_seg` pushes onto the stack, `@kunai_layout` is not needed either; the stack base follows from the push state's layer-entry offset (`sizeof(srv6_h)` = 8).
 
-The seed counts the elements only in this exact shape: the entry state extracts the primary header, sets the counter and goes to the loop or rejects; the loop ends on the counter alone; its one sibling pushes one element, without a variable tail or a write-back, decrements by 1 and goes back; and `<SELF>_MAX_DEPTH` is at least the capacity of the stack. In any other walk (an end marker, a check of the pushed element, a depth limit below the capacity) the filter counts the pushes at run time, and the layer ends where the walk ends.
+In another walk the seed and the number of pushes can differ. The following one may stop at an end marker before the counter reaches zero:
+
+```p4
+state walk {
+    transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) {
+        (true,  _): accept;
+        (false, 0): accept;        // an end marker
+        (false, _): consume_seg;
+    }
+}
+```
+
+For such a walk the filter counts the pushes at run time, and the layer ends where the walk ends. The stack must hold every element the walk can push, `<SELF>_MAX_DEPTH` + 1.
+
+The filter takes the count from the seed only when the parser has the shape of srv6.p4:
+
+- The entry state extracts the primary header, sets the counter, and goes to the loop or rejects.
+- The loop ends on the counter alone.
+- The one sibling pushes one element, decrements by 1 and goes back.
+- Neither the primary header nor the element has a variable tail or a write-back.
+- `<SELF>_MAX_DEPTH` is at least the capacity of the stack.
 
 The same count determines where the next header starts. After the walk converges, codegen re-anchors R4 at `layer_entry + 8 + (last_entry+1)*16`, using the RFC 8754 property that in an SRH without TLVs the end of the segment list is the next header. Chaining past an SRH with trailing TLVs such as Padding or HMAC is unsupported because R4 stops at the end of the segment list, so `eth/ipv6/srv6/tcp` misses the next header. Because TLVs are optional in RFC 8754 Section 2, this limit conforms to the standard, and `srv6.segments[N]` and `any` / `all` work regardless of trailing TLVs.
 
@@ -417,16 +438,65 @@ state parse_opt {
 }
 ```
 
-A filter that reads the aux checks whether the packet has it. In two forms the loader (`computeAuxLayouts`) turns that check into one compare on the primary header, and the aux costs nothing to locate:
+A filter that reads the aux checks whether the packet has it. In two forms, one compare on the primary header is enough:
 
-1. The default→aux form. As in the GTP example above, there is exactly one explicit case, with all values 0, and default points to the aux state.
-2. The explicit form. The only explicit case points to the aux state, with a single key and a concrete value.
+1. The default→aux form, as in the GTP example above. There is exactly one explicit case, with all values 0, and default points to the aux state.
+2. The explicit form. One explicit case with a single key and a concrete value points to the aux state. quic.p4 reaches `long` this way:
 
-The gating keys are fields of the primary header, all keys must fit within the same byte, and the aux must lie at the same offset on every path. A state that every packet reaches needs no check.
+   ```p4
+   transition select(hdr.form) {
+       quic_form_t.LONG: parse_long;
+       default:          accept;
+   }
+   ```
 
-Any other form works as well: an aux behind `pkt.advance` or a `@kunai_variable_tail`, two or more selects away from the entry, on paths of different length, or extracted by several states. The filter then keeps the position in a stack slot that the walk fills at the extract, and takes the aux as absent when no extract ran. quic.p4 reads `scid` this way, behind a connection ID whose length the packet decides. The slot takes one of the 36 8-byte slots of the stack, and only when the filter reads the aux. quic.p4 uses `select(long.dcid_len)` the same way, to expose a connection ID of 8 bytes as `dcid` and step over any other.
+The gating keys are fields of the primary header, and all keys must fit within the same byte. The aux must lie at the same offset on every path. A state that every packet reaches needs no check.
 
-A header stack may start behind a variable-length skip or on paths of different length as well. A filter that reads it keeps the position of entry 0 in one slot and counts from there, plus one slot for the number of entries. When the entries have a `@kunai_variable_tail`, or the loop consumes other bytes between two of them, each entry needs a slot of its own: one for a constant index, one per entry the walk can push for `s[h.i]`, `any` and `all`.
+#### An aux whose position the walk records
+
+```p4
+state skip_dcid {
+    pkt.advance(((bit<32>)(long.dcid_len - 0)) << 3);
+    transition parse_scid;
+}
+state parse_scid {
+    pkt.extract(scid);             // its position differs from packet to packet
+    transition accept;
+}
+```
+
+In quic.p4, `scid` lies behind a connection ID whose length the packet decides. The filter keeps the position of such an aux in a stack slot, which the walk fills at the extract. The aux is absent when no extract ran.
+
+The vocabulary declares nothing for this. Outside the options of §7.7, the filter records every aux that the two forms above do not cover, for example:
+
+- one behind a variable-length `pkt.advance` or a `@kunai_variable_tail`;
+- one that is two or more selects away from the entry;
+- one that paths of different length lead to;
+- one that several states extract.
+
+Each recorded aux takes one of the 36 8-byte slots of the stack, and only when the filter reads it.
+
+#### A stack whose entries differ in length
+
+```p4
+@kunai_variable_tail[len_field=ext_length, scale=4, min_total=4]
+header gtp_ext_h { bit<8> ext_length; bit<16> ext_type; gtp_ext_type_t next_ext; }
+
+state parse_ext {
+    pkt.extract(exts.next);        // the next entry starts behind the tail of this one
+    transition select(exts.last.next_ext) {
+        gtp_ext_type_t.NONE: accept;
+        _:                   parse_ext;
+    }
+}
+```
+
+The extension headers of gtp.p4 have a variable tail, so nothing fixes the distance between two entries. Each entry that the filter reads then needs a slot of its own. The same holds when the loop consumes other bytes between two entries.
+
+- A constant index takes one slot.
+- `s[h.i]`, `any` and `all` take one slot per entry that the walk can push.
+
+Entries of a fixed length may also start behind a variable-length skip, or on paths of different length. One slot then holds the position of entry 0, and one more the number of entries.
 
 ### 7.6 GRE-style flag-triggered optional
 
@@ -444,7 +514,20 @@ The declaration order follows the order of appearance on the wire, and the codeg
 
 ### 7.7 TCP-style TLV options walk
 
-This is a list of TLVs dispatched by a kind byte. `IsMultiStateLoopEntry` defines what the shape requires:
+This is a list of TLVs dispatched by a kind byte. The entry state of `tcp.p4` looks like this, with most kinds left out:
+
+```p4
+state parse_options {
+    transition select(pc.is_zero(), pkt.lookahead<bit<8>>()) {
+        (true,  _): accept;               // no bytes of the options left
+        (false, 1): parse_nop;
+        (false, 2): parse_mss;
+        (false, _): parse_unknown_opt;
+    }
+}
+```
+
+`IsMultiStateLoopEntry` defines what the shape requires:
 
 - The entry state, such as `parse_options`, has an empty body and only a `transition select`.
 - The select key is `pkt.lookahead<bit<N>>()` alone, `<counter>.is_zero()` alone, or a tuple of the two. N is 8, 16 or 24. A kind that the end of the packet cuts short takes the case of any other kind.
@@ -479,7 +562,24 @@ state parse_sack {                            // (3) advance only
 
 Before the loop callback's kind dispatch, codegen emits a short sequence called the slot prelude. It checks the kind byte and records R3 in a stack slot as the option base. This form is easier for the verifier than an extract paired with a field-driven advance. For details, see the comment on `parse_sack` in tcp.p4.
 
-An option header may also carry a `@kunai_variable_tail`; the walk then skips the tail after the extract. For the region to count in bytes, the length byte must be the size of the whole option: use `min_total` for the fixed part and decrement the counter by that byte, as in `pc.decrement(opt.length)`. When several kind bytes, or several states, lead to an option that is extracted, the filter records its position at the extract instead of in the prelude.
+#### An option header with a variable tail
+
+```p4
+@kunai_variable_tail[len_field=length, scale=1, min_total=2]
+header tcp_opt_tfo_h { bit<8> kind; bit<8> length; }
+
+state parse_tfo {
+    pkt.extract(tfo);              // 2 bytes, then the tail
+    pc.decrement(tfo.length);      // the length of the whole option
+    transition parse_options;
+}
+```
+
+The example is the TCP Fast Open option (kind 34), which the bundled tcp.p4 does not have. With a `@kunai_variable_tail` on the header, the walk skips the tail after the extract. Here `length` is the size of the whole option, so `min_total` subtracts the 2 bytes of the header. The counter goes down by the same `length`. Without such a byte, the region does not count in bytes.
+
+Several kind bytes or several states may lead to one extracted option. The filter then records its position at the extract, not in the prelude.
+
+#### Arrays behind an option
 
 For an option followed by an array of fixed-length elements, such as SACK blocks or IPv4 RR addresses, use a declare-only stack such as `out tcp_sack_block_h[4] blocks`. The loader's `resolveOwnedStacks` binds it automatically to its owner: a state with one extract and one advance driven by that aux, or an advance-only `parse_<aux>` state. The DSL reaches it with a five-part path such as `tcp.options.SACK.blocks[0].left`.
 
@@ -536,12 +636,13 @@ All annotations use the structured form `@name[k=v, ...]`. Unknown annotation na
 | `@kunai_option_segment` | parser | `name` required | Changes the DSL option segment name from `options` |
 | `@kunai_option_region` | parser | `on_fault` required (`skip` / `fail`) | Sets what happens when parsing fails inside a header-bounded walk delimited by a counter: `skip` or `fail`. Omitting it defaults to `skip`, except that regions not counted in bytes require an explicit `fail` (spec D-029). See below the table for recognition rules and details |
 | `@kunai_layout` | parser parameter `out X[N]` | `after` required; the value is `primary` or the name of another stack | Anchors the base offset of a declare-only stack. Required for a top-level stack that is never pushed. Not used by the bundled vocabulary at present (SRv6 moved to the element-driven walk of §7.4, where the base follows from the push state), but the loader still supports it |
-| `@kunai_stack_count` | parser parameter `out X[N]` | `field` required, `offset` | Gives the run-time element count for `any` / `all` quantifiers as the primary `field` value plus `offset`. `field` must be a byte-aligned 8-bit field. The bundled vocabulary does not use it at present because SRv6 derives the count from the parser counter. The loader still supports it, and an explicit declaration takes precedence over a counter-derived count (§7.4). It has no effect on any other stack the parser pushes onto, whose entries the walk counts |
+| `@kunai_stack_count` | parser parameter `out X[N]` | `field` required, `offset` | Gives the run-time element count for `any` / `all` quantifiers as the primary `field` value plus `offset`. `field` must be a byte-aligned 8-bit field. The declaration takes precedence over a count derived from the counter (§7.4). It has no effect on any other stack the parser pushes onto, whose entries the walk counts |
 
 `@kunai_option_region` follows these rules:
 
 - Under `skip`, the layer has no aux from that walk and moves past the declared length, and `<proto>.<option segment>.valid` reads the failure. Under `fail`, the packet is rejected, and the region is walked even when the filter does not read it, which adds instructions.
-- A region is recognized as a multi-state loop whose select ends with `counter.is_zero()` and whose other branches all return to the loop. The counter is set from a header field before the loop; a single-state counter loop is not a region. A region counted in bytes starts where the packet enters the loop and holds as many bytes as the counter then says, whatever was extracted, skipped or decremented before. When a header lies between the length field and the options and the declared length covers it, decrement the counter by its size.
+- A region is a multi-state loop whose select ends with `counter.is_zero()` and whose other branches all return to the loop. The counter is set from a header field before the loop. A single-state counter loop is not a region.
+- A region counted in bytes starts where the packet enters the loop and holds as many bytes as the counter then says. What was extracted, skipped or decremented before does not matter. When a header lies between the length field and the options and the declared length covers it, decrement the counter by its size.
 - A walk whose region is not declared in bytes, such as an element counter, cannot be `skip` in the current implementation and needs an explicit `fail` (spec D-029). Putting the annotation on a parser without a region, writing it twice, or using an unknown key is a loader error.
 
 For usage examples, see ipv6.p4, which uses `variable_tail` and `writeback`. The former `@kunai_dispatch_require` annotation used by erspan.p4 has been removed in favor of `const bool KUNAI_ERSPAN_GRE = ...;` (§5.1). `@kunai_layout` / `@kunai_stack_count` have no users in the bundled vocabulary at present, but the loader still interprets both annotations.
@@ -601,7 +702,7 @@ Finally, the errors from the resolver and codegen when a DSL expression is compi
 | `repeated foo needs a dispatch constant under itself` | A quantifier that can repeat two or more times (`+`, `*`, `{n,m}` with an upper bound of 2 or more) needs a self-dispatch. Declare `KUNAI_FOO_FOO_*` as §5.3 and spec D-037 describe. A protocol without a self-dispatch can take at most `?` |
 | `alternation alts disagree on dispatch for "tcp"` | Dispatches may differ between alternatives. The error appears when an alternative that is not a Field dispatch is mixed in, so declare a Field const for every alternative |
 | `parser machine P self-loop depth N exceeds cap M` / `multi-state self-loop depth N exceeds cap M` | Lower `<SELF>_MAX_DEPTH` (default 8). A single-state self-loop allows up to 32. A multi-state loop such as a TLV walk iterates `MAX_DEPTH` + 1 times against a cap of 64, so `MAX_DEPTH` can be at most 63 |
-| `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` | The bpf_loop walk of a single-state self-loop can only continue, accept or reject, and replays only the extracts and the transition. Keep such a state to extracts and a select on a field of what it extracted or on `pkt.lookahead`, targeting itself, accept or reject, and let the next layer dispatch after accept. No loop form exits to another state. For a counter or `pkt.advance`, use the TLV walk of §7.7 or the ParserCounter walk of §7.8 |
+| `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` | The bpf_loop walk of a single-state self-loop replays only the extracts and the transition. Limit the state to extracts and a select on an extracted field or on `pkt.lookahead`, targeting itself, accept or reject; the next layer dispatches after accept. No loop form exits to another state. For a counter or `pkt.advance`, use the TLV walk of §7.7 or the ParserCounter walk of §7.8 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` iterate `<SELF>_MAX_DEPTH` times, and the limit is 32. Lower `<SELF>_MAX_DEPTH`, or make the bound explicit with `foo{n,m}` |
 | `select key h.f at L:C: the distance from h to the cursor is not fixed in this state` | The key names a header from an earlier state, and a variable-length skip lies in between, or the paths into the state (a loop included) differ. Move the select into the state that extracts the header |
 | `state "S" reads a field of h, which no state on the way here extracts` | `pkt.advance`, or a counter decrement, uses a header that some path into the state does not extract. Extract it on every path |
