@@ -3,6 +3,15 @@
 What changed for users in each release since 0.33.0, newest first.
 For earlier releases and the full list of commits, see [GitHub Releases](https://github.com/takehaya/bpf-ninja/releases).
 
+## 0.36.3 (2026-12-28)
+
+- Some filters now give the right verdict on Linux before 6.6.15. Earlier versions could miss packets that match, and accept packets that do not when the condition was inside `not (...)`, without an error. Captures and counts taken on those kernels with one of these filters may be wrong:
+  - an index of 2 or more into the IPv6 or GTP extension headers, such as `ipv6.exts[2].next_header == 60`, and `any()` or `all()` over them
+  - two IPv4 or Geneve options in one filter, such as `ipv4.options.ROUTER_ALERT.exists and ipv4.options.RR.exists`
+  - a repeated header with a minimum, such as `mpls{4,8}`
+
+[All changes in 0.36.3](https://github.com/takehaya/bpf-ninja/releases/tag/v0.36.3)
+
 ## 0.36.2 (2026-12-28)
 
 The commands work as they did in 0.36.1. This release adds documentation.
