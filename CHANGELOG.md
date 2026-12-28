@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.37.0](https://github.com/takehaya/bpf-ninja/compare/v0.36.3...v0.37.0) (2026-12-28)
+
+
+### 🎉 Features
+
+* **kunai:** read headers where the parser extracts them, and add QUIC ([#488](https://github.com/takehaya/bpf-ninja/issues/488)) ([48bcadf](https://github.com/takehaya/bpf-ninja/commit/48bcadfa528e9874d7de7cf4f4670f895ddd4241))
+
+
+### 📝 Documentation
+
+* add 0.37.0 to the release history ([#490](https://github.com/takehaya/bpf-ninja/issues/490)) ([febac38](https://github.com/takehaya/bpf-ninja/commit/febac3827f97a586274d65eb1b995f12e69d031f))
+
 ## [0.36.3](https://github.com/takehaya/bpf-ninja/compare/v0.36.2...v0.36.3) (2026-12-28)
 
 
