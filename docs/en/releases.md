@@ -3,6 +3,21 @@
 What changed for users in each release since 0.33.0, newest first.
 For earlier releases and the full list of commits, see [GitHub Releases](https://github.com/takehaya/bpf-ninja/releases).
 
+## 0.38.0 (2026-12-29)
+
+- Filters for an IP packet inside another IP packet no longer match other traffic. `eth/ipv4/ipv6`, `eth/ipv6/ipv4` and `eth/ipv6/srv6/ipv6` checked only the IP version of the inner header, so some TCP packets matched, for example those with source port 24576 for `eth/ipv4/ipv6`. They now check the protocol number of the outer header. Captures and counts taken with one of these filters may include such packets.
+- A filter with an optional layer right behind a repeated one, such as `eth/vlan*/mpls?`, now loads on Linux 6.1 to 6.15.
+
+Changed behavior:
+
+- A filter can chain two protocols only when Kunai defines the inner one under the outer one. Earlier versions accepted some undefined pairs, which matched nothing or matched by chance. The error lists the protocols that can come before the inner one.
+  - VXLAN carries Ethernet, so write `vxlan/eth/ipv4` instead of `vxlan/ipv4`.
+  - `esp/ipv4`, `esp/ipv6` and `geneve/nsh` are errors too, although such packets exist. Kunai has no definition for them yet.
+- `icmp/ipv4` reads the packet quoted in an ICMP error only for types 3 and 5, and `icmp6/ipv6` only for type 2. For other types the filter does not match.
+- Your own `.p4` definition needs one constant for each protocol that can come before it. `KUNAI_<CHILD>_<PARENT>_NO_CHECK = true` accepts the pair as before. See [Add a new protocol in P4](dsl-vocab-authoring.md).
+
+[All changes in 0.38.0](https://github.com/takehaya/bpf-ninja/releases/tag/v0.38.0)
+
 ## 0.37.0 (2026-12-29)
 
 - Kunai has a new protocol, `quic`. A filter can read the version and the connection ID lengths of a long header, as in `eth/ipv4/udp/quic[form == LONG, long.version == 1]`. The layer recognizes QUIC by UDP port 443 only, so other traffic on that port can match.
