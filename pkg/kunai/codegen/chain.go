@@ -336,7 +336,9 @@ func genStaticMachineChain(layer *ir.LayerInstance, index int, all []*ir.LayerIn
 // the grandparent (D-034).
 func chainLanding(insns asm.Instructions, layer *ir.LayerInstance, optional bool, chainDone, absentLabel string, index int, all []*ir.LayerInstance, qo queriedOptions) (asm.Instructions, error) {
 	if (layer.RangeMax > 1 && layer.RangeMin < layer.RangeMax) || (optional && absentLabel == chainDone) {
-		insns = append(insns, landingNoop(chainDone))
+		// R0, not landingNoop's R3: a bpf_loop of an earlier layer leaves R3
+		// unset, and the skip can land here before anything writes it.
+		insns = append(insns, asm.Mov.Reg(asm.R0, asm.R0).WithSymbol(chainDone))
 	}
 	if optional && absentLabel != chainDone {
 		return withAbsentEdge(insns, absentLabel, index, all, qo)

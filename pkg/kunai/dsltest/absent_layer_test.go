@@ -54,3 +54,24 @@ func TestWhereOnLabelledRepeatedMpls(t *testing.T) {
 	starNot.MustMatch(t, mpls(), "no labels: not(false)")
 	starNot.MustReject(t, mpls(16), "one label 16")
 }
+
+// TestOptionalAfterLoopedLayer loads filters whose optional layer is skipped
+// right behind the bpf_loop call of a repeated one. The landing of the skip
+// must not read R3, which the call leaves unset: the verifier up to Linux
+// 6.15 refuses that.
+func TestOptionalAfterLoopedLayer(t *testing.T) {
+	packet := func(vlans []uint16, labels ...uint32) []byte {
+		o := Defaults()
+		o.VLAN, o.MPLS = vlans, labels
+		return Build(t, o)
+	}
+	for _, expr := range []string{"eth/vlan*/mpls[label == 16]?", "eth/vlan{0,8}/mpls[label == 16]?", "eth/vlan+/mpls[label == 16]?"} {
+		r := New(t, expr)
+		r.MustMatch(t, packet([]uint16{1, 2}), expr+": no mpls")
+		r.MustMatch(t, packet([]uint16{1, 2}, 16), expr+": label 16")
+		r.MustReject(t, packet([]uint16{1, 2}, 17), expr+": label 17")
+	}
+	r := New(t, "eth/vlan+/mpls?")
+	r.MustMatch(t, packet([]uint16{1}), "one tag")
+	r.MustReject(t, packet(nil), "no tag")
+}
