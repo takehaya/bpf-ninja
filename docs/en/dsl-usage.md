@@ -50,14 +50,14 @@ See [All bundled protocols](cli/generated/protocols.md) for the declared pairs a
 | Name | Use | Notes |
 |---|---|---|
 | `eth` | Ethernet II | DIX format, 14 bytes |
-| `ipv4`, `ipv6` | L3 | Both IP versions can follow `ipv4`, `ipv6` or `srv6` (protocol 4 or 41), and `mpls`, `gtp` or `udp` (version check) |
+| `ipv4`, `ipv6` | L3 | Both IP versions can follow `ipv4`, `ipv6` or `srv6` (protocol 4 or 41), and `mpls`, `gtp`, `udp` or `esp` (version check) |
 | `tcp`, `udp` | L4 | |
 | `icmp`, `icmp6` | Type/code filters plus message-specific aux headers (`echo_req` / `echo_rep`, ICMPv4 `unreach` / `redirect`, ICMPv6 `ptb` / `ns` / `na` / `ra`) | Match NDP targets with `icmp6[ns.target == fe80::1]` or Echo IDs with `icmp[echo_req.id == 0x1234]`. The parser reaches the quoted packet after eight bytes for `icmp/ipv4` (types 3 and 5) and `icmp6/ipv6` (type 2) only. |
 | `vlan`, `qinq` | 802.1Q / 802.1ad | `qinq` tags can be stacked, as in `eth/qinq/qinq` and `eth/vlan/qinq` |
 | `cw` | EoMPLS control word | |
 | `mpls` | Label stack (details below) | |
 | `gre`, `vxlan`, `geneve` | Encapsulation | Use `vxlan/eth/ipv4` for VXLAN. Direct `geneve/ipv4` and `geneve/ipv6` require `protocol_type` 0x0800 and 0x86DD respectively. |
-| `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6 / AH / the SRH, or UDP port 4500 NAT-T) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). Use `esp[spi != 0]` on UDP/4500 to exclude IKEv2 Non-ESP Markers, and end the chain at `esp` |
+| `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6 / AH / the SRH, or UDP port 4500 NAT-T) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). Use `esp[spi != 0]` on UDP/4500 to exclude IKEv2 Non-ESP Markers. End the chain at `esp` when the payload is encrypted. `esp/ipv4` and `esp/ipv6` read a tunnel without encryption (see [ESP without encryption](#esp-without-encryption)) |
 | `gtp` | GTP-U (fixed 8 B, plus an optional 4 B selected by the E/S/PN flags and a list of extension headers) | |
 | `srv6` | SRH (fixed 8 B plus the segment list). The segment list is available as an aux header stack, `srv6.segments[N]` | |
 | `pfcp` | PFCP (UDP 8805). After the fixed 4 B, the S flag selects an aux header in node form (`pfcp.node`, 4 B) or session form (`pfcp.sess`, 12 B with the SEID). IEs are not parsed | |
@@ -93,6 +93,19 @@ The `quic` layer recognizes QUIC by the UDP port only, so a filter can match oth
 - The `fixed` bit is not checked. Adding `fixed == 1` leaves out some of the other traffic. Endpoints that agreed on RFC 9287 may clear the bit, and then you miss their packets.
 - Version 0 (`long.version == 0`) is a Version Negotiation packet. Its `long_type` does not name a packet type.
 - The 20-byte limit of v1 and v2 on connection IDs is not checked, and nothing behind `quic.scid.len` is read. A packet that ends inside the source connection ID still matches.
+
+#### ESP without encryption
+
+`esp/ipv4` and `esp/ipv6` read the inner packet of an ESP tunnel that authenticates without encrypting (NULL encryption, RFC 2410).
+The ESP header does not say whether the payload is encrypted, so Kunai checks only the inner IP header.
+Encrypted payloads can pass that check by chance.
+With AES-CBC, that is about 1 packet in 20.
+With AES-GCM on Linux, the first bytes stay the same within a tunnel, so in about 1 tunnel in 20 every packet passes.
+
+- Select the tunnel by its SPI, as in `eth/ipv4/esp[spi == 0x1001]/ipv4/tcp`. The SPI names one security association, and `ip xfrm state` shows its algorithm.
+- If you do not know the SPI, compare the two lengths: `eth/ipv4@outer/esp/ipv4@inner where outer.total_length - inner.total_length < 80`. This leaves out almost all encrypted packets. It also leaves out packets with long padding.
+- AES-GMAC (RFC 4543) puts 8 bytes in front of the inner packet. Kunai does not skip them, so it does not find the inner packet.
+- Transport mode (`esp/tcp`, `esp/udp`) is an error, because nothing in front of the payload identifies it.
 
 ### Quantifier
 
@@ -564,6 +577,9 @@ sudo bpf-ninja -i veth0 "eth/ipv4/udp/vxlan/eth/ipv4/tcp"
 # GTP-U inner IP, labelled outer/inner
 sudo bpf-ninja -i veth0 \
   "eth/ipv4@outer/udp/gtp/ipv4@inner/tcp where outer.src == 0xc0a80001"
+
+# TCP inside an ESP tunnel without encryption, SPI 0x1001
+sudo bpf-ninja -i veth0 "eth/ipv4/esp[spi == 0x1001]/ipv4/tcp"
 ```
 
 ### Combining where and capture

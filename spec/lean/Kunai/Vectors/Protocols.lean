@@ -3077,6 +3077,66 @@ def quicVectors : List Vector := [
   quicDcidIdEq, quicDcidIdBracket, quicDcidIdOtherLen, quicDcidIdOtherLenNot, quicDcidIdShort,
   quicDcidLongTrunc, quicScidTrunc, typQuicNotSelfVal, typQuicTerminal]
 
+-- ESP with NULL encryption (D-071) ------------------------------------------
+
+/-- ESP trailer: no padding, pad length 0, next header, 96-bit ICV. -/
+def espTail (nh : Nat) : Packet := [0, UInt8.ofNat nh] ++ List.replicate 12 0xaa
+/-- An outer IPv4 packet of `len` bytes that carries ESP. -/
+def espIn4 (len : Nat) : Packet := eth 0x0800 ++ ipv4 50 (totalLength := len) ++ espHdr1 0x1001 7
+def espL (inner : String) : List Layer := [P "eth", P "ipv4", P "esp", P inner]
+def espLenL : List Layer :=
+  [P "eth", .proto { name := "ipv4", label := some "outer" }, P "esp",
+   .proto { name := "ipv4", label := some "inner" }]
+def espLenC : Where :=
+  cmp (.bin .sub (fld "outer" "total_length") (fld "inner" "total_length")) .lt (k 80)
+/-- 20 bytes of ciphertext that read as IPv4 version 4, IHL 5 and total length `len`. -/
+def espCipherLikeIpv4 (len : Nat) : Packet :=
+  [0x45, 0x9c] ++ be 2 len ++ List.replicate 16 0x3b
+
+vector espNull4 := {
+  id := "edge-esp4", ast := { layers := espL "ipv4" ++ [P "tcp"] },
+  packet := espIn4 82 ++ ipv4 6 ++ tcp 1234 443 ++ espTail 4, expected := .accept [] }
+vector espNull4Miss := {
+  id := "edge-esp4-miss", ast := { layers := espL "ipv4" },
+  packet := espIn4 82 ++ ipv6 6 ++ espTail 41, expected := .reject }
+vector espNull6 := {
+  id := "edge-esp6", ast := { layers := espL "ipv6" ++ [P "tcp"] },
+  packet := espIn4 102 ++ ipv6 6 ++ tcp 1234 443 ++ espTail 41, expected := .accept [] }
+vector espNull6Miss := {
+  id := "edge-esp6-miss", ast := { layers := espL "ipv6" },
+  packet := espIn4 82 ++ ipv4 6 ++ espTail 4, expected := .reject }
+vector espNullNatT := {
+  id := "edge-esp4-natt", ast := { layers := [P "eth", P "ipv4", P "udp", P "esp", P "ipv4", P "tcp"] },
+  packet := natTPkt 4500 4500 0x1001 ++ ipv4 6 ++ tcp 1234 443 ++ espTail 4, expected := .accept [] }
+vector espNullTrunc := {
+  id := "edge-esp4-truncated", ast := { layers := espL "ipv4" },
+  packet := (espIn4 82 ++ ipv4 6).take 61, expected := .reject }
+vector espNullOptAbsent := {
+  id := "edge-esp4-optional-absent", ast := { layers := [P "eth", P "ipv4", P "esp", Pq "ipv4" .opt] },
+  packet := espIn4 82 ++ ipv6 6 ++ espTail 41, expected := .accept [] }
+vector espNullByChance := {
+  id := "edge-esp4-ciphertext-by-chance", ast := { layers := espL "ipv4" },
+  packet := espIn4 1000 ++ espCipherLikeIpv4 0x3b3b, expected := .accept [],
+  note := "D-071: nothing in front of the payload tells ciphertext from an IPv4 header" }
+vector espNullLen := {
+  id := "edge-esp4-length", ast := { layers := espLenL, cond := some espLenC },
+  packet := espIn4 82 ++ ipv4 6 ++ tcp 1234 443 ++ espTail 4, expected := .accept [] }
+vector espNullLenLong := {
+  id := "edge-esp4-length-ciphertext-long", ast := { layers := espLenL, cond := some espLenC },
+  packet := espIn4 1000 ++ espCipherLikeIpv4 0x3b3b, expected := .reject,
+  note := "the difference is negative and wraps to a large unsigned value" }
+vector espNullLenShort := {
+  id := "edge-esp4-length-ciphertext-short", ast := { layers := espLenL, cond := some espLenC },
+  packet := espIn4 1000 ++ espCipherLikeIpv4 40, expected := .reject }
+vector typEspTcp := {
+  id := "typ-esp-tcp", ast := { layers := espL "tcp" },
+  packet := espIn4 62 ++ tcp 1234 443 ++ espTail 6, expected := .illTyped "no dispatch constant for tcp under esp",
+  note := "D-071: a transport-mode payload has nothing that identifies it" }
+
+def espNullVectors : List Vector := [
+  espNull4, espNull4Miss, espNull6, espNull6Miss, espNullNatT, espNullTrunc, espNullOptAbsent,
+  espNullByChance, espNullLen, espNullLenLong, espNullLenShort, typEspTcp]
+
 -- Declared parent edges (D-070) ---------------------------------------------
 
 def directUdp (port : Nat) : Packet := eth 0x0800 ++ ipv4 17 ++ udp 1234 port
@@ -3248,6 +3308,6 @@ def protocolVectors : List Vector :=
     ++ edgeExtVectors ++ lldpVectors ++ lacpVectors ++ bfdVectors
     ++ icmpAuxAndNatTVectors
     ++ dnsVectors ++ wireguardVectors ++ ospfVectors ++ dhcpVectors ++ bgpVectors
-    ++ quicVectors ++ parentEdgeVectors
+    ++ quicVectors ++ espNullVectors ++ parentEdgeVectors
 
 end Kunai

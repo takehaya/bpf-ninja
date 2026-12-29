@@ -622,6 +622,13 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - **Status** Decided
 - **Reflected in** `ProtocolSpec.SelectDispatch`, `Eval/Check.lean` `checkEdge`, `Eval/Layer.lean` `dispatch`, vectors `edge-*` and `*-under-mpls-*`.
 
+## D-071: IP inside ESP without encryption (`esp` → `ipv4` / `ipv6`)
+- **Question** ESP with NULL encryption (RFC 2410) carries a readable inner packet in tunnel mode, but its header names neither the encryption nor the payload protocol. `next_header` is in the trailer, behind a payload and in front of an ICV of unknown length.
+- **Decision** Declare `NO_CHECK` edges for both IP versions, as under UDP. The inner IP parser's version check selects the child. Declare no edge for a transport-mode payload, because TCP and UDP headers have nothing that identifies them.
+- **Consequences** Ciphertext matches `esp/ipv4` when its first byte reads as version 4 with an IHL of 5 or more, 11 of 256 values, and `esp/ipv6` for 16 of 256. These are odds per packet for a random IV (AES-CBC). The AES-GCM IV on Linux is a per-SA salt XORed with the sequence number, so its first bytes stay constant and either all packets of an SA match or none. `esp[spi == N]` selects the security association. `where outer.total_length - inner.total_length < 80` rejects most ciphertext without the SPI. The 8-byte IV of ENCR_NULL_AUTH_AES_GMAC (RFC 4543) is not skipped.
+- **Status** Decided
+- **Reflected in** `pkg/kunai/protocols/{esp,ipv4,ipv6}.p4`, vectors `edge-esp*`, `typ-esp-tcp`.
+
 ## Candidate issues on the Go side (not changed in this work)
 
 The items below were handled in `fix/kunai-spec-conformance`; the text of the other findings is in `issues/`.

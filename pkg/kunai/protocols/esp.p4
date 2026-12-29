@@ -1,10 +1,13 @@
 // ESP (RFC 4303): IPsec Encapsulating Security Payload. The 8-byte
 // fixed header (SPI + Sequence Number) is always plaintext, so we
-// can match on it; everything past byte 8 is encrypted (or
-// integrity-protected) and inaccessible without IKE state, so kunai
-// treats ESP as a TERMINAL layer — chains may end on
-// `eth/ipv4/esp` or `eth/ipv6/esp` but cannot dispatch into an
-// inner protocol.
+// can match on it. Past byte 8 the payload is readable only when the
+// SA does not encrypt (NULL encryption, RFC 2410). ipv4.p4 and
+// ipv6.p4 declare that tunnel-mode case (`esp/ipv4`, `esp/ipv6`).
+// ESP states neither the encryption nor the payload protocol in front
+// of the payload: next_header is in the trailer. The inner IP version
+// is the only check, so encrypted payloads can match by chance; select
+// the SA with `esp[spi == N]` (spec D-071). The 8-byte IV of
+// ENCR_NULL_AUTH_AES_GMAC (RFC 4543) is not skipped.
 //
 // Use case: ACL / capture for tunnel-mode ESP (`spi == 0x12345678`,
 // `seq > N` etc.) — predicate work lands later when aux/primary
