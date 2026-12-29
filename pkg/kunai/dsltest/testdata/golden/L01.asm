@@ -109,7 +109,7 @@ dsl_pred_match_3:
 	 98: AndImm dst: r5 imm: 1
 	 99: JNEImm dst: r5 off: -1 imm: 1 <dsl_reject>
 dsl_chain_done_1:
-	100: MovReg dst: r3 src: r3
+	100: MovReg dst: r0 src: r0
 	101: StXMemDW dst: rfp src: r4 off: -184 imm: 0
 	102: MovImm dst: r3 imm: 0
 	103: StXMemDW dst: rfp src: r3 off: -216 imm: 0

@@ -974,9 +974,9 @@ func boundedScalarEnd(dst, scratchStart, scalar, scratchEnd asm.Register, n int3
 
 // landingNoop builds a self-Mov that carries `label` so a Ja into
 // `label` lands on a real instruction without changing register state.
-// The verifier accepts a Mov R3,R3 as a no-op; it's the canonical
-// idiom for marker labels (genOptionalLayer's `?`-skip, where.go's
-// not/or landings, multiWordRoute's `!=` match landing).
+// The Mov reads R3, so R3 must be set on every path to the label. A
+// helper call such as bpf_loop unsets it: behind one, land on R0, which
+// is reloaded with the packet start (see chainLanding).
 func landingNoop(label string) asm.Instruction {
 	return asm.Mov.Reg(asm.R3, asm.R3).WithSymbol(label)
 }
