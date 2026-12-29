@@ -87,10 +87,13 @@ const bit<16> KUNAI_IPV4_GRE_PROTOCOL_TYPE = 0x0800;
 const bit<16> KUNAI_IPV4_GENEVE_PROTOCOL_TYPE = 0x0800;
 
 // MPLS and GTP-U carry no IP version tag. Direct IP over UDP has no
-// fixed port. Use the IP parser's version check on these three edges.
+// fixed port. ESP with NULL encryption (RFC 2410) names the payload
+// only in its trailer (spec D-071). Use the IP parser's version check
+// on these four edges.
 const bool KUNAI_IPV4_MPLS_NO_CHECK = true;
 const bool KUNAI_IPV4_GTP_NO_CHECK  = true;
 const bool KUNAI_IPV4_UDP_NO_CHECK  = true;
+const bool KUNAI_IPV4_ESP_NO_CHECK  = true;
 
 // Only Destination Unreachable and Redirect consume the second word
 // before the quoted IPv4 packet in IcmpParser.
@@ -153,7 +156,7 @@ extern ParserCounter {
     bool is_zero();
 }
 
-// The parser rejects version != 4. Under MPLS, GTP-U and UDP the
+// The parser rejects version != 4. Under MPLS, GTP-U, UDP and ESP the
 // declared NO_CHECK edges also use this test to detect absence.
 //
 // Options walk shape — Mechanism 8 in dsl-walk.md §6.5:

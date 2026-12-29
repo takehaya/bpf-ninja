@@ -43,10 +43,13 @@ const bit<16> KUNAI_IPV6_GRE_PROTOCOL_TYPE = 0x86DD;
 const bit<16> KUNAI_IPV6_GENEVE_PROTOCOL_TYPE = 0x86DD;
 
 // MPLS and GTP-U carry no IP version tag. Direct IP over UDP has no
-// fixed port. Use the IP parser's version check on these three edges.
+// fixed port. ESP with NULL encryption (RFC 2410) names the payload
+// only in its trailer (spec D-071). Use the IP parser's version check
+// on these four edges.
 const bool KUNAI_IPV6_MPLS_NO_CHECK = true;
 const bool KUNAI_IPV6_GTP_NO_CHECK  = true;
 const bool KUNAI_IPV6_UDP_NO_CHECK  = true;
+const bool KUNAI_IPV6_ESP_NO_CHECK  = true;
 
 // Packet Too Big is the only error for which Icmp6Parser consumes
 // the second word before the quoted IPv6 packet.
@@ -93,7 +96,7 @@ const bit<8>  IPV6_NH_DEST_OPTS  = 60; // Destination Options (RFC 8200)
 // `ipv6{n,}` stand for (one parser machine per instance, at most 8).
 const bit<8> IPV6_MAX_DEPTH = 4;
 
-// The parser rejects version != 6. Under MPLS, GTP-U and UDP the
+// The parser rejects version != 6. Under MPLS, GTP-U, UDP and ESP the
 // declared NO_CHECK edges also use this test to detect absence.
 // The next_header field selects extension headers.
 // 0 / 44 / 60 walk into ext-chain parsing, anything else accepts the

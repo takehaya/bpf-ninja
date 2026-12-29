@@ -27,8 +27,8 @@ Bundled protocols (42):
   icmp      4 B  from ah, ipv4
   icmp6     4 B  from ah, ipv6, srv6
   igmp      8 B  from ah, ipv4
-  ipv4     20 B  from ah, eth, geneve, gre, gtp, icmp, ipv6, llc, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
-  ipv6     40 B  from ah, eth, geneve, gre, gtp, icmp6, ipv4, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
+  ipv4     20 B  from ah, esp, eth, geneve, gre, gtp, icmp, ipv6, llc, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
+  ipv6     40 B  from ah, esp, eth, geneve, gre, gtp, icmp6, ipv4, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
   isis      8 B  from llc
   lacp     46 B  from eth, qinq, snap, vlan
   llc       3 B  from eth, qinq, vlan
@@ -308,6 +308,8 @@ Fields (bit width, running byte offset):
   seq                  bit<32>   @4
 
 Dispatched from: ah, ipv4, ipv6, srv6, udp
+Dispatches to:
+  via              -> ipv4, ipv6
 ```
 
 ## eth
@@ -656,7 +658,7 @@ Options walk (parsed by parser block, 2 named options):
     pointer              bit<8>    @2
     use: ipv4.options.RR.<field>
 
-Dispatched from: ah, eth, geneve, gre, gtp, icmp, ipv6, llc, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
+Dispatched from: ah, esp, eth, geneve, gre, gtp, icmp, ipv6, llc, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
 Dispatches to:
   via protocol     -> ah, esp, gre, icmp, igmp, ipv6, ospf, pim, sctp, tcp, udp, vrrp
 
@@ -688,7 +690,7 @@ Aux header stacks:
          where any(ipv6.exts.<field> == X)  quantifier (∃)
          where all(ipv6.exts.<field> == X)  quantifier (∀)
 
-Dispatched from: ah, eth, geneve, gre, gtp, icmp6, ipv4, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
+Dispatched from: ah, esp, eth, geneve, gre, gtp, icmp6, ipv4, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
 Dispatches to:
   via next_header  -> ah, esp, gre, icmp6, ipv4, ospf, pim, sctp, srv6, tcp, udp, vrrp
 

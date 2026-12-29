@@ -354,6 +354,12 @@ var dslEntryExprs = []string{
 	"eth/ipv6/icmp6 where icmp6.ra.flags & MANAGED != 0 and icmp6.ra.router_lifetime > 0",
 	"eth/ipv4/udp/esp[spi != 0]",
 	"eth/ipv6/udp/esp[spi == 0x11223344]",
+	// The inner packet of ESP with NULL encryption (D-071).
+	"eth/ipv4/esp[spi == 0x1001]/ipv4/tcp",
+	"eth/ipv6/esp/ipv6/tcp[dport == 443]",
+	"eth/ipv4/udp/esp/ipv6/tcp",
+	"eth/ipv4/esp/ipv4?",
+	"eth/ipv4@outer/esp/ipv4@inner/tcp where outer.total_length - inner.total_length < 80 capture headers+64",
 	// DNS, WireGuard, OSPF, DHCP, and BGP (D-064..D-068).
 	"eth/ipv4/udp/dns[qr == 1, rcode == NXDOMAIN]",
 	"eth/ipv6/udp/dns[opcode == QUERY]",

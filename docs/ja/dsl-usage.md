@@ -50,14 +50,14 @@ UDP の直後ではポート番号に関係なく IP バージョンを調べま
 | 名前 | 用途 | 補足 |
 |---|---|---|
 | `eth` | Ethernet II | DIX 形式、14 byte |
-| `ipv4`、`ipv6` | L3 | `ipv4`、`ipv6`、`srv6` の後ではプロトコル番号（4 または 41）、`mpls`、`gtp`、`udp` の後では version で IPv4 と IPv6 を識別します。 |
+| `ipv4`、`ipv6` | L3 | `ipv4`、`ipv6`、`srv6` の後ではプロトコル番号（4 または 41）、`mpls`、`gtp`、`udp`、`esp` の後では version で IPv4 と IPv6 を識別します。 |
 | `tcp`、`udp` | L4 | |
 | `icmp`、`icmp6` | type/code のフィルタや型別の aux ヘッダ (`echo_req` / `echo_rep`、ICMPv4 の `unreach` / `redirect`、ICMPv6 の `ptb` / `ns` / `na` / `ra`) に使えます。 | `icmp6[ns.target == fe80::1]` や `icmp[echo_req.id == 0x1234]` のように参照できます。8 バイトのヘッダーに続く引用パケットを読めるのは `icmp/ipv4`（タイプ 3 と 5）と `icmp6/ipv6`（タイプ 2）だけです。 |
 | `vlan`、`qinq` | 802.1Q / 802.1ad | `qinq` は `eth/qinq/qinq` や `eth/vlan/qinq` のように重ねて書けます。 |
 | `cw` | EoMPLS Control Word | |
 | `mpls` | label stack です。詳細は後で説明します。 | |
 | `gre`、`vxlan`、`geneve` | encapsulation | VXLAN では `vxlan/eth/ipv4` と書きます。`geneve/ipv4` は `protocol_type` が 0x0800、`geneve/ipv6` は 0x86DD の場合に一致します。 |
-| `esp` | IPsec ESP (IPv4 / IPv6 / AH / SRH の protocol 50、または UDP 4500 の NAT-T) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。UDP 4500 で IKEv2 Non-ESP Marker を除外するには `esp[spi != 0]` を使い、暗号化されるため chain は `esp` で終えます。 |
+| `esp` | IPsec ESP (IPv4 / IPv6 / AH / SRH の protocol 50、または UDP 4500 の NAT-T) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。UDP 4500 で IKEv2 Non-ESP Marker を除外するには `esp[spi != 0]` を使います。中身が暗号化されている場合、chain は `esp` で終えます。暗号化しないトンネルは `esp/ipv4` と `esp/ipv6` で読めます（[暗号化しない ESP](#暗号化しない-esp)）。 |
 | `gtp` | GTP-U (固定 8 B + E/S/PN flag で optional 4 B + ext header 列) | |
 | `srv6` | SRH (固定 8 B + segment list) です。segment list は `srv6.segments[N]` で aux header stack として参照できます。 | |
 | `pfcp` | PFCP (UDP 8805) です。固定 4 B の後に、S flag によって node 形式 (`pfcp.node`、4 B) か session 形式 (`pfcp.sess`、SEID 付き 12 B) の aux header が続きます。IE は解析しません。 | |
@@ -93,6 +93,19 @@ UDP の直後ではポート番号に関係なく IP バージョンを調べま
 - `fixed` の bit は検査しません。`fixed == 1` を加えると、QUIC 以外の通信の一部を除けます。ただし、RFC 9287 に合意した端点はこの bit を 0 にすることがあり、そのパケットには一致しなくなります。
 - version が 0 (`long.version == 0`) のパケットは Version Negotiation です。このとき `long_type` はパケットの種類を表しません。
 - v1 と v2 が定める connection ID の 20 byte の上限は検査しません。`quic.scid.len` より後ろは読まないので、送信元 connection ID の途中で終わるパケットにも一致します。
+
+#### 暗号化しない ESP
+
+`esp/ipv4` と `esp/ipv6` は、認証だけを行い暗号化しない ESP トンネル（NULL encryption、RFC 2410）の内側を読みます。
+ESP のヘッダーには中身が暗号化されているかどうかの情報がないので、Kunai は内側の IP ヘッダーの形だけを調べます。
+暗号化された中身も、偶然この検査を通ることがあります。
+AES-CBC では、パケット 20 個に 1 個ほどが通ります。
+Linux の AES-GCM では先頭の数バイトがトンネルごとに固定なので、トンネル 20 本に 1 本ほどで全パケットが通ります。
+
+- トンネルは `eth/ipv4/esp[spi == 0x1001]/ipv4/tcp` のように SPI で絞ります。SPI はセキュリティアソシエーションを表す番号で、使っているアルゴリズムは `ip xfrm state` で確認できます。
+- SPI が分からないときは、`eth/ipv4@outer/esp/ipv4@inner where outer.total_length - inner.total_length < 80` のように外側と内側の長さを比べます。暗号化されたパケットはほぼ除けますが、長いパディングが付いたパケットも外れます。
+- AES-GMAC（RFC 4543）は内側のパケットの前に 8 バイトを置きます。Kunai はこれを読み飛ばさないので、内側のパケットを見つけられません。
+- トランスポートモード（`esp/tcp`、`esp/udp`）はエラーです。中身を見分ける手がかりがヘッダーにありません。
 
 ### Quantifier
 
@@ -564,6 +577,9 @@ sudo bpf-ninja -i veth0 "eth/ipv4/udp/vxlan/eth/ipv4/tcp"
 # GTP-U inner IP, ラベル付き outer/inner
 sudo bpf-ninja -i veth0 \
   "eth/ipv4@outer/udp/gtp/ipv4@inner/tcp where outer.src == 0xc0a80001"
+
+# 暗号化しない ESP トンネル（SPI 0x1001）の内側の TCP
+sudo bpf-ninja -i veth0 "eth/ipv4/esp[spi == 0x1001]/ipv4/tcp"
 ```
 
 ### where と capture の組合せ

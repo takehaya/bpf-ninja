@@ -620,6 +620,13 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - **状態** 決定
 - **反映先** `ProtocolSpec.SelectDispatch`、`Eval/Check.lean` の `checkEdge`、`Eval/Layer.lean` の `dispatch`、vectors `edge-*`、`*-under-mpls-*`。
 
+## D-071: 暗号化しない ESP の中の IP (`esp` → `ipv4` / `ipv6`)
+- **論点** NULL encryption (RFC 2410) の ESP は、トンネルモードなら内側のパケットを読める。しかし ESP のヘッダーには暗号の種類も中身のプロトコルも書かれていない。`next_header` は末尾にあり、その後ろの ICV の長さも分からない。
+- **決定** UDP 直下と同じく、IPv4 と IPv6 に `NO_CHECK` を宣言する。内側の IP の parser が version を検査する。トランスポートモードの中身には宣言しない。TCP と UDP のヘッダーには識別できる値がない。
+- **帰結** 暗号文の先頭 1 byte が version 4、IHL 5 以上と読めれば `esp/ipv4` に一致する (256 通りのうち 11)。`esp/ipv6` は 256 通りのうち 16 である。IV が乱数の AES-CBC では、これはパケットごとの確率になる。Linux の AES-GCM の IV は SA ごとの salt と sequence number の XOR なので、先頭の byte が変わらず、SA の全パケットが一致するか、1 つも一致しないかになる。`esp[spi == N]` でセキュリティアソシエーションを絞れる。SPI が分からなければ `where outer.total_length - inner.total_length < 80` で大半を除ける。ENCR_NULL_AUTH_AES_GMAC (RFC 4543) の 8 byte の IV は読み飛ばさない。
+- **状態** 決定
+- **反映先** `pkg/kunai/protocols/{esp,ipv4,ipv6}.p4`, vectors `edge-esp*`, `typ-esp-tcp`。
+
 ## Go 側への issue 候補 (この作業では変更しない)
 
 `fix/kunai-spec-conformance` で対応済みのものは ✅、残りは `issues/` に本文がある。
