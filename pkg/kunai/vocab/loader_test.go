@@ -463,17 +463,16 @@ func TestLoadSrv6Header(t *testing.T) {
 
 func TestLoadIpv4DispatchClassification(t *testing.T) {
 	ipv4 := loadBundled(t)["ipv4"]
-	// After SANITY removal, ipv4 self-validates via the parser block.
-	// SelectDispatchConst returns Field for eth/vlan/qinq parents, and
-	// nil for parents without a Field declaration; resolver synthesises
-	// DispatchSelfValidating in that case.
 	eth := ipv4.SelectDispatchConst("eth")
 	if eth == nil || eth.Type != DispatchField {
 		t.Errorf("SelectDispatchConst(\"eth\") = %+v, want Field dispatch", eth)
 	}
-	for _, parent := range []string{"gtp", "mpls"} {
-		if got := ipv4.SelectDispatchConst(parent); got != nil {
-			t.Errorf("SelectDispatchConst(%q) = %+v, want nil (resolver falls back to self-validation)", parent, got)
+	for _, parent := range []string{"gtp", "mpls", "udp"} {
+		if got := ipv4.SelectDispatchConst(parent); got == nil || got.Type != DispatchNoCheck {
+			t.Errorf("SelectDispatchConst(%q) = %+v, want NO_CHECK", parent, got)
+		}
+		if got := ipv4.SelectDispatch(parent); got == nil || got.Type != DispatchSelfValidating {
+			t.Errorf("SelectDispatch(%q) = %+v, want self-validation", parent, got)
 		}
 	}
 	if !ipv4.IsSelfValidating() {
@@ -3392,6 +3391,12 @@ func TestDispatchEquivalentForChainEndSelfValidating(t *testing.T) {
 	foo := &ProtocolSpec{
 		Name:     "foo",
 		Fields:   []Field{{Name: "nxt", Bits: 8}, {Name: "end", Bits: 1}, {Name: "pad", Bits: 7}},
+		requires: []Requirement{{Field: "nxt", Values: []uint64{1}}},
+		Consts: []DispatchConst{
+			{Parent: "foo", Type: DispatchNoCheck, Bool: true},
+			{Parent: "mid", Type: DispatchNoCheck, Bool: true},
+			{Parent: "bar", Type: DispatchNoCheck, Bool: true},
+		},
 		ChainEnd: &ChainEndConst{Name: "FOO_CHAIN_END_END", FieldName: "end", Bits: 1, Value: 1},
 	}
 	mid := &ProtocolSpec{
@@ -3401,6 +3406,9 @@ func TestDispatchEquivalentForChainEndSelfValidating(t *testing.T) {
 	bar := &ProtocolSpec{
 		Name:   "bar",
 		Fields: []Field{{Name: "nxt", Bits: 8}},
+	}
+	if got := foo.SelectDispatch("foo"); got == nil || got.Type != DispatchNoCheck {
+		t.Fatalf("self edge = %+v, want plain NO_CHECK", got)
 	}
 	if eq, err := mid.DispatchEquivalentFor(foo, foo); err != nil || eq {
 		t.Fatalf("mid.DispatchEquivalentFor(foo, foo) = (%v, %v); want (false, nil)", eq, err)

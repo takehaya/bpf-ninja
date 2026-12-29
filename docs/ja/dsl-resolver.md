@@ -41,21 +41,21 @@
 続けて角括弧の述語を `resolveBracketPredicate` で解決し、親があれば dispatch を選びます。
 
 dispatch は親の層から子の層へ移るときの検査です。
-`selectDispatch` は子の `SelectDispatchConst(parentName)` を呼び、親の名前を持つ const を探します。
-`SelectDispatchConst` は Field dispatch を NoCheck dispatch より優先します。
-const が無く、子の `IsSelfValidating` が真なら、`DispatchSelfValidating` を合成します。
-どれも無ければ `no dispatch constant for` のエラーにします。
+子の `SelectDispatch(parentName)` は `SelectDispatchConst` を呼び、NoCheck より Field を優先します。
+親になりうる層が 1 つでも定数の宣言から漏れているとエラーです。
+異なるプロトコルからの NoCheck で、子の parser が primary のフィールドの値を制限する場合は、`IsSelfValidating` が真になり `DispatchSelfValidating` を選びます。
 
 | `vocab.DispatchType` | 意味 | 境界で出す命令 |
 |---|---|---|
-| `DispatchField` | 親の field が const の値と等しいことを検証します。 | 親の field を load して比較します。 |
+| `DispatchField` | 親のフィールドが宣言した条件を満たすか調べます。 | 条件に含まれるフィールドを読み、値を比較します。 |
 | `DispatchNoCheck` | 検査せずに次の層とみなします。 | 出しません。 |
 | `DispatchSelfValidating` | 子の parser block の select が自分で検証します。 | 必須の層では出しません。optional な層では `emitSelfValidationProbe` が検証の field を先に調べます。 |
 
 親が alternation のときは `selectAltParentDispatch` が、選択肢ごとの const を集めます。
 種類と DNF の条件節、および親末尾からのビット位置・幅がすべて一致すれば、1 つの検査で済む選択になり、`IsAltDiverged` は偽になります。
 一致しなければ `IsAltDiverged` を立て、codegen は一致した選択肢の番号で検査を選びます。
-このとき、Field dispatch 以外の選択肢が混じると、`alternation alts disagree on dispatch` のエラーになります。
+たとえば `eth/(mpls|ipv4)/ipv4?` では、MPLS なら子の version を調べ、IPv4 なら親の protocol を調べます。
+検査のない NoCheck は、このように分岐ごとに検査が異なる場合には使えません。
 
 alternation の入れ子は `flattenAltMembers` が平らにします。
 量化子の付いた内側の alternation は平らにせず、`checkChainShape` が拒みます。
@@ -148,7 +148,7 @@ Program
 └─ LabelTable  outer, inner, eth#0, ipv4#0, ipv4#1, udp#0, gtp#0, tcp#0
 ```
 
-gtp は ipv4 を指す const を持たないので、内側の ipv4 は parser block の `transition select(hdr.version)` による `DispatchSelfValidating` になります。
+内側の ipv4 は `KUNAI_IPV4_GTP_NO_CHECK` を宣言しているため、parser の version 検査が dispatch になります。
 外側の ipv4 と gtp は parser machine を持ち、長さは実行時に決まります。
 そのため where 節が読む内側の ipv4 には `NeedsRuntimeOffset` が立ち、codegen はこの層の先頭位置を stack の slot に保存します。
 外側の ipv4 は位置が静的に決まるので、印は立ちません。
@@ -180,10 +180,10 @@ resolver が返す典型的なメッセージは次のとおりです。
 | メッセージの要旨 | 意味 |
 |---|---|
 | `unknown protocol "foo"` | vocab に無い protocol 名です。 |
-| `no dispatch constant for "foo" under "udp"` | 親から子への Field と NoCheck の const がなく、子の自己検証もありません。親が alternation なら `under alternative "..."` になります。 |
+| `no dispatch constant for "foo" under "udp"` | `foo.p4` で宣言した親の一覧と、どの層を省略すればこの組み合わせになるかが表示されます。各選択肢にも同じ規則を適用します。 |
 | `repeated foo needs a dispatch constant under itself` | 2 回以上繰り返せる量化子に、自分自身への dispatch がありません。 |
 | `chain depth N on vlan exceeds 32` | 層の繰り返しが `ChainCap` の 32 を超えました。 |
-| `alternation alts disagree on dispatch for "tcp" and at least one alt uses ... dispatch` | 選択肢ごとの dispatch が揃わず、Field dispatch 以外が混じっています。 |
+| `alternation alts disagree on dispatch for "tcp" and at least one alt uses ... dispatch` | 選択肢ごとの検査が異なり、検査のない NoCheck が混じっています。 |
 | `label "x" collides with protocol name`、`duplicate label "x"` | label の名前が protocol 名と同じか、重複しています。 |
 | `protocol "ipv4" has 3 labeled instances; MVP supports up to 2` | 1 つの protocol に付けた label が多すぎます。 |
 | `unknown label or protocol "x"`、`protocol "x" is ambiguous` | where 節の field path の先頭を 1 つの層に特定できません。 |

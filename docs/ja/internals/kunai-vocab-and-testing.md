@@ -70,7 +70,10 @@ CI では本物の P4 コンパイラによる検査と、Lean の仕様との�
 
 - 同じ protocol 名のファイルが 2 つあれば拒みます。
 - `resolveHeaderWritebackTargets` が `@kunai_writeback` の書き戻し先の field を確かめます。
-- `computeRequires` が、parser が値を要求する primary の field を求めて保持します。そのような field がある protocol は自己検証をします。resolver は `DispatchSelfValidating` を選べるようになり、codegen はこれらの field で optional な層の有無を調べます。
+- `computeRequires` は parser が値を制限する primary のフィールドを記録します。
+  `ProtocolSpec.SelectDispatch` は、まず親を指定した定数を探します。
+  別のプロトコルを親とする `NO_CHECK` の宣言があれば、このフィールドを `DispatchSelfValidating` に使います。
+  codegen は optional な層を消費する前に値を調べます。
 - `resolveDispatchExprs` が `const bool KUNAI_<SELF>_<PARENT> = <expr>;` の条件式を親の header に照らして検証し、DNF の条件節へ展開します。
 - `checkDispatchCollisions` が、2 つの子が同じ親の共有フィールド上で同じパケットに一致しないかを確かめます。
 

@@ -41,18 +41,22 @@ eth/ipv4/udp/vxlan/eth/ipv4/tcp     # 内側 Ethernet を再度展開
 eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 ```
 
-各レイヤは vocab で定義された lowercase の protocol 名です。バンドル済みの vocab は次のとおりです。field の一覧は [同梱プロトコル全一覧](cli/generated/protocols.md) にあります。
+レイヤごとに、親として指定できるプロトコルが vocab で決まっています。
+たとえば `udp/gtp?/ipv4` では GTP-U の直後にも UDP の直後にも IPv4 を指定できます。
+UDP の直後ではポート番号に関係なく IP バージョンを調べます。
+ポートを絞るには UDP に述語を付けます。
+組み合わせとフィールドは [同梱プロトコル全一覧](cli/generated/protocols.md) にあります。
 
 | 名前 | 用途 | 補足 |
 |---|---|---|
 | `eth` | Ethernet II | DIX 形式、14 byte |
-| `ipv4`、`ipv6` | L3 | |
+| `ipv4`、`ipv6` | L3 | `ipv4`、`ipv6`、`srv6` の後ではプロトコル番号（4 または 41）、`mpls`、`gtp`、`udp` の後では version で IPv4 と IPv6 を識別します。 |
 | `tcp`、`udp` | L4 | |
-| `icmp`、`icmp6` | type/code のフィルタや型別の aux ヘッダ (`echo_req` / `echo_rep`、ICMPv4 の `unreach` / `redirect`、ICMPv6 の `ptb` / `ns` / `na` / `ra`) に使えます。 | `icmp6[ns.target == fe80::1]` や `icmp[echo_req.id == 0x1234]` のように参照できます。 |
+| `icmp`、`icmp6` | type/code のフィルタや型別の aux ヘッダ (`echo_req` / `echo_rep`、ICMPv4 の `unreach` / `redirect`、ICMPv6 の `ptb` / `ns` / `na` / `ra`) に使えます。 | `icmp6[ns.target == fe80::1]` や `icmp[echo_req.id == 0x1234]` のように参照できます。8 バイトのヘッダーに続く引用パケットを読めるのは `icmp/ipv4`（タイプ 3 と 5）と `icmp6/ipv6`（タイプ 2）だけです。 |
 | `vlan`、`qinq` | 802.1Q / 802.1ad | `qinq` は `eth/qinq/qinq` や `eth/vlan/qinq` のように重ねて書けます。 |
 | `cw` | EoMPLS Control Word | |
 | `mpls` | label stack です。詳細は後で説明します。 | |
-| `gre`、`vxlan`、`geneve` | encapsulation | |
+| `gre`、`vxlan`、`geneve` | encapsulation | VXLAN では `vxlan/eth/ipv4` と書きます。`geneve/ipv4` は `protocol_type` が 0x0800、`geneve/ipv6` は 0x86DD の場合に一致します。 |
 | `esp` | IPsec ESP (IPv4 / IPv6 / AH / SRH の protocol 50、または UDP 4500 の NAT-T) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。UDP 4500 で IKEv2 Non-ESP Marker を除外するには `esp[spi != 0]` を使い、暗号化されるため chain は `esp` で終えます。 |
 | `gtp` | GTP-U (固定 8 B + E/S/PN flag で optional 4 B + ext header 列) | |
 | `srv6` | SRH (固定 8 B + segment list) です。segment list は `srv6.segments[N]` で aux header stack として参照できます。 | |
@@ -68,7 +72,7 @@ eth/ipv4/udp/gtp/ipv4/tcp           # GTP-U の内側 IP
 | `rarp` | RARP (28 B、eth / vlan / qinq の ethertype 0x8035) です。形は `arp` と同じで、hlen = 6 かつ plen = 4 でなければ reject します。 | request は `rarp[oper == 3]`、reply は `rarp[oper == 4]` です。 |
 | `pppoed` | PPPoE discovery (ethertype 0x8863) の 6 B (`version`、`type`、`code`、`session_id`、`length`) です。tag は読みません。 | PADI は `pppoed[code == 0x09]` です。 |
 | `pppoes` | PPPoE session (ethertype 0x8864) です。PPPoE の 6 B と PPP の Protocol field (`ppp_proto`、16 bit) を合わせた 8 B を読みます。`ppp_proto` によって ipv4 / ipv6 / mpls へ進みます。 | LCP などの制御 protocol は `pppoes[ppp_proto == 0xc021]` と書きます。1 byte に圧縮された `ppp_proto` は認識しません。 |
-| `llc` | IEEE 802.2 LLC (802.3 長さ <= 0x05DC) の共通 3 B (`dsap`、`ssap`、`ctrl`) です。Novell raw 802.3 (0xFFFF) は reject します。`snap` / `stp` / `isis` へ進みます。 | U / S / I 判定は `where llc.ctrl & 0xef == UI` や `llc.ctrl & 0x0f == RR` のように `ctrl` をマスクします。 |
+| `llc` | IEEE 802.2 LLC (802.3 長さ <= 0x05DC) の共通 3 B (`dsap`、`ssap`、`ctrl`) です。Novell raw 802.3 (0xFFFF) は reject します。`snap` / `stp` / `isis` / `ipv4`（両 SAP が 0x06、ctrl が 0x03）へ進みます。 | U / S / I 判定は `where llc.ctrl & 0xef == UI` や `llc.ctrl & 0x0f == RR` のように `ctrl` をマスクします。 |
 | `snap` | IEEE 802.2 SNAP (LLC UI SAP 0xAA) の 5 B (`oui`、`pid`) です。OUI 0x000000 の `pid` から ipv4 / ipv6 / arp / rarp / vlan / lldp / lacp へ進みます。 | Cisco CDP などは `snap[oui == CISCO, pid == 0x2000]` と書きます。 |
 | `stp` | Spanning Tree BPDU (LLC UI SAP 0x42) です。共通 4 B の後に CONFIG は `stp.cfg` (31 B)、RST / MST は `stp.rst` (32 B) を読みます。TCN は 4 B のみです。 | フラグや MAC は `stp[cfg.root_mac == ...]`、`where stp.rst.flags & PROPOSAL != 0` のように書きます。 |
 | `isis` | IS-IS (LLC UI SAP 0xFE、NLPID 0x83) の共通 8 B です。`nlpid == 0x83` 以外 (CLNP / ES-IS など) は reject します。PDU 本体と TLV は読みません。 | L1 フィルタは `isis[pdu_type in [L1_LAN_IIH, PTP_IIH, L1_LSP, L1_CSNP, L1_PSNP]]` のように書きます。 |

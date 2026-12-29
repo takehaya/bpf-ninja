@@ -113,14 +113,11 @@ private def checkEdge (V : Vocab) (child parent : String) (alt optional : Bool) 
   | some ⟨_, _, .noCheck⟩, spec? =>
     -- A NO_CHECK self-edge with a CHAIN_END rule (mpls `s == 1`) does detect absence.
     let selfEnd := child == parent && (spec?.bind (·.chainEnd)).isSome
+    let probe := child != parent && spec?.any (fun s => !s.requires.isEmpty)
     if alt then throw s!"alternative {child} needs a field dispatch under {parent}"
-    else if optional && !selfEnd then throw s!"optional {child} with no-check dispatch cannot detect absence"
+    else if optional && !selfEnd && !probe then throw s!"optional {child} with no-check dispatch cannot detect absence"
     else pure ()
-  | none, some spec =>
-    if alt then throw s!"alternative {child} needs a field dispatch under {parent}"
-    else if spec.requires.isEmpty then throw s!"no dispatch constant for {child} under {parent}"
-    else pure ()
-  | none, none => throw s!"unknown protocol {child}"
+  | none, _ => throw s!"no dispatch constant for {child} under {parent}"
 
 /-- Layer `i` of the chain is an outer VLAN tag position (D-008): the root
 is `eth` and every layer between them is a tag (an alternation of tags

@@ -3,10 +3,8 @@
 // the vocabulary. The resolver:
 //
 //   - Looks up each protocol leaf in the vocabulary
-//   - Selects a dispatch for each adjacent (parent, child) pair: the
-//     child's Field const for that parent, else its NoCheck const
-//     (vocab.ProtocolSpec.SelectDispatchConst), else self-validation
-//     when the child's parser block rejects by default (selectDispatch)
+//   - Requires a field or NO_CHECK constant for each possible parent
+//     and selects the effective dispatch (vocab.ProtocolSpec.SelectDispatch)
 //   - Tracks @label assignments, auto-indexes repeated protocols
 //     without labels, and enforces the cap of MaxLabelInstancesPerProto
 //     labeled instances per protocol
@@ -162,7 +160,7 @@ func (r *resolver) resolveFilter(f *ast.Filter) (*ir.Program, error) {
 		p.Values = append(p.Values, e)
 	}
 	addChainRootWarning(p, f, r.opts)
-	if err := checkRuntimeParents(p, f); err != nil {
+	if err := checkRuntimeParents(p.Layers); err != nil {
 		return nil, err
 	}
 	if err := dropEmptyLayers(p); err != nil {
@@ -240,7 +238,7 @@ func checkChainShape(layers []*ir.LayerInstance) error {
 		if i == 0 {
 			continue
 		}
-		if err := checkNoCheckAbsence(l, layers[i-1]); err != nil {
+		if err := checkNoCheckAbsence(l, layers[i-1], l.Dispatch.Type); err != nil {
 			return err
 		}
 	}
@@ -249,16 +247,14 @@ func checkChainShape(layers []*ir.LayerInstance) error {
 
 // checkAlternatives refuses a member of the alternation group at
 // layers[i] that carries a quantifier or nests a group, or that has no
-// field dispatch under a layer that can precede the group at run time.
+// field dispatch under the static parent.
 func checkAlternatives(layers []*ir.LayerInstance, i int) error {
 	for _, alt := range layers[i].Alternation {
 		if alt.Alternation != nil || alt.Quant != ast.QuantOne {
 			return errorf(alt.Pos, "alternatives cannot carry quantifiers or nest alternation groups")
 		}
-		for _, parent := range runtimeParents(layers, i) {
-			if c := alt.Spec.SelectDispatchConst(parent.Spec.Name); c == nil || c.Type != vocab.DispatchField {
-				return errorf(alt.Pos, "alternative %s needs a field dispatch under %s (to be told apart from the other alternatives)", alt.Spec.Name, parent.Spec.Name)
-			}
+		if err := checkParent(alt, layers[i-1], nil, true); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -311,8 +307,8 @@ func checkOpenBound(l *ir.LayerInstance) error {
 // checkNoCheckAbsence refuses an absentable layer whose dispatch under
 // prev is no-check: nothing tells its header from the next layer's, unless
 // it follows itself and its protocol marks the end of the chain.
-func checkNoCheckAbsence(l, prev *ir.LayerInstance) error {
-	if !l.Absentable() || l.Dispatch == nil || l.Dispatch.Type != vocab.DispatchNoCheck {
+func checkNoCheckAbsence(l, prev *ir.LayerInstance, dispatch vocab.DispatchType) error {
+	if !l.Absentable() || dispatch != vocab.DispatchNoCheck {
 		return nil
 	}
 	selfEnd := prev.Alternation == nil && prev.Spec == l.Spec && l.Spec.ChainEnd != nil
@@ -322,50 +318,44 @@ func checkNoCheckAbsence(l, prev *ir.LayerInstance) error {
 	return nil
 }
 
-// runtimeParents lists the non-alternation layers that can precede layer
-// `i` at run time: its static predecessor, then each earlier layer while
-// the one after it may be absent. An alternation group ends the walk
-// (its members keep the static rule).
-func runtimeParents(layers []*ir.LayerInstance, i int) []*ir.LayerInstance {
-	var out []*ir.LayerInstance
-	for j := i - 1; j >= 0; j-- {
-		prev := layers[j]
-		if prev.Alternation != nil {
-			break
-		}
-		out = append(out, prev)
-		if !prev.Absentable() {
-			break
-		}
-	}
-	return out
-}
-
-// checkRuntimeParents requires a dispatch (constant or self-validation)
-// from every layer that can precede a layer at run time, not only from
-// its static predecessor: §13.4 evaluates parent_dispatch against σ, and
-// an absentable predecessor leaves the layer before it as the parent.
-// Alternation groups keep the static rule.
-func checkRuntimeParents(p *ir.Program, f *ast.Filter) error {
-	for i := 2; i < len(p.Layers) && i < len(f.Layers); i++ {
-		cur := p.Layers[i]
-		if cur.Alternation != nil || !p.Layers[i-1].Absentable() {
-			continue
-		}
-		for j := i - 2; j >= 0; j-- {
-			prev := p.Layers[j]
-			if prev.Alternation != nil {
-				break
-			}
-			if _, err := selectDispatch(cur.Spec, prev.Spec.Name, f.Layers[i].Pos); err != nil {
-				return err
-			}
-			if !prev.Absentable() {
-				break
+// checkRuntimeParents checks the additional edges exposed by absent
+// layers (§13.4), including every member of an alternation on either side.
+func checkRuntimeParents(layers []*ir.LayerInstance) error {
+	for i := 2; i < len(layers); i++ {
+		for j := i - 2; j >= 0 && layers[j+1].Absentable(); j-- {
+			for _, child := range layerMembers(layers[i]) {
+				if err := checkParent(child, layers[j], layers[j+1:i], layers[i].Alternation != nil); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	return nil
+}
+
+// checkParent checks each possible predecessor separately. The first
+// member's dispatch need not represent the whole alternation.
+func checkParent(child, prev *ir.LayerInstance, skipped []*ir.LayerInstance, alternative bool) error {
+	for _, parent := range layerMembers(prev) {
+		c := child.Spec.SelectDispatch(parent.Spec.Name)
+		if c == nil {
+			return missingDispatch(child.Spec, parent.Spec.Name, child.Pos, skipped)
+		}
+		if alternative && c.Type != vocab.DispatchField {
+			return errorf(child.Pos, "alternative %s needs a field dispatch under %s (to be told apart from the other alternatives)", child.Spec.Name, parent.Spec.Name)
+		}
+		if err := checkNoCheckAbsence(child, parent, c.Type); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func layerMembers(l *ir.LayerInstance) []*ir.LayerInstance {
+	if l.Alternation != nil {
+		return l.Alternation
+	}
+	return []*ir.LayerInstance{l}
 }
 
 // addUnreachableChainWarning flags a quantified layer immediately

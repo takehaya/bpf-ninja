@@ -145,7 +145,7 @@ loader はこの規約を強制します。実在する親への Field / NO_CHEC
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `bit<N>` | 単一値の Field dispatch です。親の `field` がこの値のとき、自分として展開します。 |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `bit<N>`、base と同幅 | 同じ edge で追加で受理する値で、base の `AltValues` にマージされていずれかに一致すれば展開します。`<NAME>` は値の由来を表す説明で、複数並べるときは名前で区別します。base が無い、幅が異なる、値が重複する、番号形式の `_ALT<n>` を使う場合はロードエラーになります。たとえば `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` は、Cilium / flannel における Linux の旧来のポートを表します。 |
 | `KUNAI_<SELF>_<PARENT>` | `bool`（条件式） | 式ベースの Field dispatch です。親の primary header フィールドに対する比較（`==`、`!=`、`<`、`<=`、`>`、`>=`）、ビットマスク（`&`）、論理演算（`&&`、`||`、`!`、括弧）をそのまま書けます。範囲判定、複数フィールドの AND、OR 条件、ビットマスク付き条件を 1 行で表現できます (§5.1)。 |
-| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `bool`、true 固定 | NoCheck dispatch です。検査せずに blind cast します。 |
+| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `bool`、true 固定 | 親のフィールドを調べません。子の自己検証を使える場合があります (§5.2)。 |
 | `<SELF>_MAX_DEPTH` | `bit<N>`、1..64 | chain quantifier や parser self-loop など、bpf_loop 系の反復の上限です。宣言しない場合は既定の 8 になります。 |
 | `<SELF>_CHAIN_END_<FIELD>` | `bit<N>` | chain の終了条件で、1 プロトコルに 1 個まで宣言できます。`<FIELD>` は primary に存在している必要があります。 |
 | `<SELF>_OPT_FLAGS_BYTE_OFFSET` | `bit<N>` | flag-triggered optional (§7.6) のフラグバイトの位置で、primary 内に限られます。 |
@@ -181,16 +181,24 @@ const bool KUNAI_ERSPAN_GRE = (gre.flags & 0x1000) == 0x1000
 - `const bool KUNAI_<SELF>_<PARENT> = <expr>;` では、`==`、`!=`、`<`、`<=`、`>`、`>=`、`&`、`&&`、`||`、`!`、`()` を使えます。対象は親 primary header の 8 / 16 / 24 / 32 bit（byte-aligned）と、4 byte 窓に収まる sub-byte フィールドです。
 - 演算子優先順位は P4-16 に従い、`&` は比較演算子より強く結合します。式はロード時に DNF（最大 64 節）へ正規化され、恒偽または無条件真の式はエラーになります。無条件遷移には `NO_CHECK` を使います。
 - 親が複数ある場合は、上記のように同じ条件でも親ごとに別の const として 1 行ずつ宣言します。
-- `(ipv4|ipv6)/tcp` のような alternation の直後に置くレイヤは、各 alt に対する dispatch const を 1 つずつ宣言しておく必要があります。各 alt の条件と親末尾からのビット位置・幅が揃っていれば単一のチェックに展開されます。異なっていても、全 alt が Field dispatch であれば alt ごとの diverged dispatch として codegen されます。
+- `(ipv4|ipv6)/tcp` のような alternation の直後に置くレイヤは、各 alt に対する dispatch const を 1 つずつ宣言しておく必要があります。各 alt の条件と親末尾からのビット位置・幅が揃っていれば単一のチェックに展開されます。検査が異なる場合は、一致した選択肢に応じて親のフィールドか子のヘッダーを調べます（§5.2）。
 
 ### 5.2 NoCheck dispatch
 
 ```p4
+const bool KUNAI_IPV4_MPLS_NO_CHECK = true;   // IPv4 version
 const bool KUNAI_ETH_VXLAN_NO_CHECK = true;   // VXLAN inner Ethernet
 const bool KUNAI_MPLS_MPLS_NO_CHECK = true;   // MPLS label stack (区切り無し)
 ```
 
-親との境界に識別フィールドが無いときの最後の手段です。ユーザーが one-liner に書いた順序だけを信じて blind cast します。`= true` のみ有効で、`false` の宣言は禁止されています。
+親のフィールドから子を識別できない組み合わせを許可するときは、`NO_CHECK = true` を宣言します。
+`false` はロードエラーです。
+`mpls/ipv4?` では IPv4 の parser が version に 4 を要求するため、別の値なら `ipv4?` を読み飛ばします。
+`vxlan/eth` の Ethernet にはこの検査がないため、フィルターに書いた順に読みます。
+そのため `vxlan/eth?` は不在を判定できず、型エラーになります。
+
+同じプロトコルが続く場合は、parser が自己検証しても NoCheck のままです。
+`mpls/mpls?` では直前のラベルの終端ビットで停止を判定します。
 
 ### 5.3 chain quantifier 用の self-dispatch
 
@@ -209,13 +217,14 @@ const bit<1> MPLS_CHAIN_END_S = 1;   // bottom-of-stack ビット
 
 ### 5.4 dispatch type の選び方
 
-同じ親の下で複数の形が当てはまるとき、resolver は Field > NoCheck > SelfValidating の順に選びます。resolver は const に基づく形を parser block の自己検証より優先します。新しいプロトコルでどの形を書くかは、次の手順で選びます。
+子のファイルで、許可する親ごとに定数を宣言します。
+途中の層を省略したときに親になるプロトコルも対象です。
+たとえば `udp/gtp?/ipv4` には `KUNAI_IPV4_GTP_NO_CHECK` と `KUNAI_IPV4_UDP_NO_CHECK` の両方が必要です。
+宣言が足りないと `no dispatch constant for ...` というエラーになります。
 
-1. 親に次プロトコルを示すフィールドがある場合は、Field を使います。
-2. 親にそれが無くても、自分の primary header に識別可能なフィールドがある場合は、parser block で自己検証します (§6.2)。IPv4 / IPv6 の version、SRv6 の routing_type、WireGuard の msg_type などがこれに当たります。const は不要です。
-3. encapsulation の inner Ethernet のように、どちらも無い場合は NO_CHECK を使います。
-
-どの形にも当てはまらないと、resolver は `no dispatch constant for ...` で reject します。
+1. Geneve の `protocol_type` のように親がペイロードを識別できる場合は Field を使います。Field は NoCheck より優先されます。
+2. 親で識別できない場合は `NO_CHECK` を宣言し、子に識別用のフィールドがあれば parser で検査します (§6.2)。
+3. どちらでも識別できない場合は、VXLAN 内の Ethernet のようにペイロードが分かっている組み合わせだけに `NO_CHECK` を使います。
 
 ## 6. Parser block を実行コードに落とす
 
@@ -249,9 +258,14 @@ parser SRv6Parser(packet_in pkt, out srv6_h hdr, ...) {
 }
 ```
 
-start state の `transition select(<primary field>)` に `default: reject` を持たせると、resolver が `DispatchSelfValidating` を合成し、親側に dispatch const が無くても chain を許可します。実行時には reject の判定が走ります。複数値を許容する場合は `1: accept; 2: accept; ...` のように case を並べます。
+start state の `transition select` で primary header のフィールドに許す値を列挙し、`default: reject` でほかの値を拒否できます。
+別のプロトコルを親とする `NO_CHECK` の宣言があると、resolver はこの検査を `DispatchSelfValidating` として使います。
+optional な層で、読み取れた値が条件から外れればその層を読み飛ばします。
+Field dispatch ですでにヘッダーを選んだ場合は、`srv6?` のように省略できる層でも検査の失敗でパケットを拒否します。
 
-reject しない case のすべてで値が決まる primary のフィールドが、少なくとも 1 つ必要です。2 つのフィールドの select に `(1, _): accept;` と `(_, 1): accept;` を並べた場合は、そのようなフィールドがないので、親に対する dispatch const を宣言します。start state の write-back が書き換えるフィールドは、これに数えません。
+reject しないすべての case で値を制限する primary のフィールドが少なくとも 1 つ必要です。
+`(1, _): accept;` と `(_, 1): accept;` には共通の制限対象がないため、不在を判定できません。
+start state の write-back が書き換えるフィールドは数えません。
 
 なお、`transition select` に `default` を書かなかった場合も暗黙に reject になります。P4-16 の spec ではこのケースは未規定ですが、codegen の決定性を保つため reject に固定しています。
 
@@ -714,9 +728,9 @@ vocab を書いたら、まず `go test ./pkg/kunai/vocab/...` で確認しま�
 
 | エラーの要旨 | 原因と対処 |
 |---|---|
-| `no dispatch constant for "foo" under "udp"` | §5.4 のいずれかを宣言します。const なら `KUNAI_FOO_UDP_<FIELD\|NO_CHECK>` です。 |
+| `no dispatch constant for "foo" under "udp"` | 途中の層を省略した場合も含め、`foo` の親を確認します。`udp/foo` を許可するには `foo.p4` に `KUNAI_FOO_UDP_<FIELD>`、`KUNAI_FOO_UDP`、`KUNAI_FOO_UDP_NO_CHECK` のいずれかを宣言します (§5.4)。 |
 | `repeated foo needs a dispatch constant under itself` | 2 回以上繰り返せる quantifier、つまり `+`、`*`、上限が 2 以上の `{n,m}` には self-dispatch が要ります。§5.3 と spec D-037 のとおり `KUNAI_FOO_FOO_*` を宣言します。self-dispatch が無い protocol には `?` までしか付けられません。 |
-| `alternation alts disagree on dispatch for "tcp"` | dispatch が alt 間で揃わないこと自体はかまいません。Field dispatch でない alt が混ざったときに出るので、全 alt に Field const を宣言します。 |
+| `alternation alts disagree on dispatch for "tcp"` | 選択肢ごとの検査が異なり、検査のない NoCheck が混じっています。その枝で親のフィールドを調べるか、子の parser でヘッダーを識別できるようにします。 |
 | `parser machine P self-loop depth N exceeds cap M` / `multi-state self-loop depth N exceeds cap M` | `<SELF>_MAX_DEPTH` を下げます。既定は 8 です。1 状態の self-loop は 32 まで、TLV walk のような multi-state loop は反復が `MAX_DEPTH` + 1 回で上限が 64 なので、`MAX_DEPTH` は 63 までです。 |
 | `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` | 1 状態の self-loop が繰り返すのは extract と、取り出したフィールドか `pkt.lookahead` で選ぶ自分自身・accept・reject への遷移だけです。accept のあとは次の layer の dispatch に任せます。ほかの状態へ抜けるループはどの形でも書けません。counter や `pkt.advance` には §7.7 の TLV walk か §7.8 の ParserCounter walk を使います。 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` の反復は `<SELF>_MAX_DEPTH` 回で、上限は 32 です。`<SELF>_MAX_DEPTH` を下げるか、`foo{n,m}` で上限を明示します。 |
@@ -760,7 +774,7 @@ make docs-update
 リリース前のチェックリストを示します。
 
 - [ ] primary header 名が `<ファイル名>_h` で、全 header が byte-aligned です。
-- [ ] dispatch const を親ごとに `KUNAI_` 付きで宣言しました。自己検証 parser や NO_CHECK でもかまいませんが、NO_CHECK は最終手段です。
+- [ ] 子が自己検証する場合も、親ごとに `KUNAI_` 付きの定数を宣言しました。ヘッダーを識別できる組み合わせでは、一致する場合としない場合をテストしました。
 - [ ] quantifier に対応させる必要があれば self-dispatch を宣言し、必要に応じて CHAIN_END と MAX_DEPTH も宣言しました。
 - [ ] 可変長は §7 の 8 機構から選び、OPT_* と parser machine を混ぜていません。
 - [ ] `pkt.advance` の mask で、verifier 向けの静的上限を確保しています (§7.1)。
@@ -787,15 +801,13 @@ header mywg_h {
     bit<24> reserved;
 }
 
-// listen port で識別する Field dispatch。この検査は
-// eth/ipv4/udp/mywg と書いたとき必ず emit される点に注意。WireGuard の
-// ように port が運用で変わるプロトコルでは、Field dispatch を宣言せず
-// 自己検証 (下記 parser block) だけに頼る選択もある。
+// 待ち受けポートを検査します。ポートを固定しない運用では、
+// この宣言を次の行の宣言に置き換えます。
+// const bool KUNAI_MYWG_UDP_NO_CHECK = true;
 const bit<16> KUNAI_MYWG_UDP_DPORT = 51821;
 
-// 自己検証: msg_type 1..4 (handshake init / response / cookie / data)
-// 以外は reject。これにより資格のある親の下なら dispatch const 無し
-// でも chain を許可される (DispatchSelfValidating)。
+// msg_type は 1〜4 だけを許します。NO_CHECK を宣言した場合は
+// この検査で mywg? の有無も判定します。
 parser MyWgParser(packet_in pkt, out mywg_h hdr) {
     state start {
         pkt.extract(hdr);

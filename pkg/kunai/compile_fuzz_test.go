@@ -73,7 +73,7 @@ func FuzzCompile(f *testing.F) {
 		"eth/ipv4/tcp capture ipv4.src, tcp.dport",
 		"eth/ipv4/tcp capture absolute 96",
 		// Encapsulated / multi-label chains.
-		"eth/ipv4@outer/udp/vxlan[vni==100]/ipv4@inner/tcp[dport==80]",
+		"eth/ipv4@outer/udp/vxlan[vni==100]/eth/ipv4@inner/tcp[dport==80]",
 		"eth/ipv4/udp/gtp/ipv4/tcp where gtp.opt.exists",
 		// Negative / malformed seeds — exercise error paths cleanly.
 		"eth/ipv4/",

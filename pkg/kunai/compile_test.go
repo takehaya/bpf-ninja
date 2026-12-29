@@ -1847,7 +1847,7 @@ func TestCompileConsecutiveOptionals(t *testing.T) {
 // TestCompileOptionalVariableLayers pins `?` / `{0,1}` on a variable-length
 // layer: the parser machine (or the flag-trigger emit) runs with a failed
 // dispatch routed to the absent path, the dispatch being the parent's
-// constant or, with none, the self-validation probe. Repeating such a
+// field constant or a NO_CHECK self-validation probe. Repeating such a
 // layer stays refused.
 func TestCompileOptionalVariableLayers(t *testing.T) {
 	for _, expr := range []string{
@@ -1858,7 +1858,7 @@ func TestCompileOptionalVariableLayers(t *testing.T) {
 		"eth/ipv4/gre?/ipv4/tcp",
 		"eth/ipv4/ipv4?/ipv4?/tcp",
 		"eth/vlan?/ipv4?",
-		"eth/mpls/ipv4?",        // no parent constant: self-validation probe
+		"eth/mpls/ipv4?",        // NO_CHECK: self-validation probe
 		"eth/vlan?/mpls?/ipv4?", // probe under mpls, ethertype under vlan / eth
 	} {
 		if _, err := compileForTest(expr); err != nil {
@@ -3206,6 +3206,9 @@ header root_h {
 `)},
 		"vocab/foo.p4": &fstest.MapFile{Data: []byte(`
 const bit<8> KUNAI_FOO_ROOT_PROTO = 1;
+const bool KUNAI_FOO_FOO_NO_CHECK = true;
+const bool KUNAI_FOO_BAR_NO_CHECK = true;
+const bool KUNAI_FOO_MID_NO_CHECK = true;
 const bit<1> FOO_CHAIN_END_END = 1;
 
 header foo_h {

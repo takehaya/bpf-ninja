@@ -41,18 +41,22 @@ eth/ipv4/udp/vxlan/eth/ipv4/tcp     # expands the inner Ethernet again
 eth/ipv4/udp/gtp/ipv4/tcp           # inner IP of GTP-U
 ```
 
-Each layer is a lowercase protocol name defined in the vocabulary. The bundled vocabulary provides the following protocols. Their fields are listed in [All bundled protocols](cli/generated/protocols.md).
+Each child must declare every parent it can follow in the vocabulary.
+For example, `udp/gtp?/ipv4` allows IPv4 after GTP-U and directly after UDP.
+The direct UDP form checks the IP version on any port.
+Add a UDP port predicate to narrow it.
+See [All bundled protocols](cli/generated/protocols.md) for the declared pairs and fields.
 
 | Name | Use | Notes |
 |---|---|---|
 | `eth` | Ethernet II | DIX format, 14 bytes |
-| `ipv4`, `ipv6` | L3 | |
+| `ipv4`, `ipv6` | L3 | Both IP versions can follow `ipv4`, `ipv6` or `srv6` (protocol 4 or 41), and `mpls`, `gtp` or `udp` (version check) |
 | `tcp`, `udp` | L4 | |
-| `icmp`, `icmp6` | Type/code filters plus message-specific aux headers (`echo_req` / `echo_rep`, ICMPv4 `unreach` / `redirect`, ICMPv6 `ptb` / `ns` / `na` / `ra`) | Match NDP targets with `icmp6[ns.target == fe80::1]` or Echo IDs with `icmp[echo_req.id == 0x1234]` |
+| `icmp`, `icmp6` | Type/code filters plus message-specific aux headers (`echo_req` / `echo_rep`, ICMPv4 `unreach` / `redirect`, ICMPv6 `ptb` / `ns` / `na` / `ra`) | Match NDP targets with `icmp6[ns.target == fe80::1]` or Echo IDs with `icmp[echo_req.id == 0x1234]`. The parser reaches the quoted packet after eight bytes for `icmp/ipv4` (types 3 and 5) and `icmp6/ipv6` (type 2) only. |
 | `vlan`, `qinq` | 802.1Q / 802.1ad | `qinq` tags can be stacked, as in `eth/qinq/qinq` and `eth/vlan/qinq` |
 | `cw` | EoMPLS control word | |
 | `mpls` | Label stack (details below) | |
-| `gre`, `vxlan`, `geneve` | Encapsulation | |
+| `gre`, `vxlan`, `geneve` | Encapsulation | Use `vxlan/eth/ipv4` for VXLAN. Direct `geneve/ipv4` and `geneve/ipv6` require `protocol_type` 0x0800 and 0x86DD respectively. |
 | `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6 / AH / the SRH, or UDP port 4500 NAT-T) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). Use `esp[spi != 0]` on UDP/4500 to exclude IKEv2 Non-ESP Markers, and end the chain at `esp` |
 | `gtp` | GTP-U (fixed 8 B, plus an optional 4 B selected by the E/S/PN flags and a list of extension headers) | |
 | `srv6` | SRH (fixed 8 B plus the segment list). The segment list is available as an aux header stack, `srv6.segments[N]` | |
@@ -68,7 +72,7 @@ Each layer is a lowercase protocol name defined in the vocabulary. The bundled v
 | `rarp` | RARP (28 B, ethertype 0x8035 after eth / vlan / qinq). The layout is that of `arp`. Rejected unless hlen = 6 and plen = 4 | A request is `rarp[oper == 3]`, and a reply is `rarp[oper == 4]` |
 | `pppoed` | The 6 B of PPPoE discovery (ethertype 0x8863): `version`, `type`, `code`, `session_id`, `length`. The tags are not read | A PADI is `pppoed[code == 0x09]` |
 | `pppoes` | PPPoE session (ethertype 0x8864). Reads 8 B: the 6 B PPPoE header and the PPP Protocol field (`ppp_proto`, 16 bits). `ppp_proto` leads to ipv4 / ipv6 / mpls | For LCP and other control protocols, write `pppoes[ppp_proto == 0xc021]`. A `ppp_proto` compressed to 1 byte is not recognized |
-| `llc` | Common 3 B (`dsap`, `ssap`, `ctrl`) of IEEE 802.2 LLC (802.3 length <= 0x05DC). Rejects Novell raw 802.3 (0xFFFF). Leads to `snap`, `stp`, and `isis` | Mask `ctrl` for U / S / I checks, such as `where llc.ctrl & 0xef == UI` or `llc.ctrl & 0x0f == RR` |
+| `llc` | Common 3 B (`dsap`, `ssap`, `ctrl`) of IEEE 802.2 LLC (802.3 length <= 0x05DC). Rejects Novell raw 802.3 (0xFFFF). Leads to `snap`, `stp`, `isis` and `ipv4` (both SAPs 0x06 and control 0x03) | Mask `ctrl` for U / S / I checks, such as `where llc.ctrl & 0xef == UI` or `llc.ctrl & 0x0f == RR` |
 | `snap` | 5 B (`oui`, `pid`) of IEEE 802.2 SNAP under LLC UI SAP 0xAA. For OUI 0x000000, `pid` leads to ipv4, ipv6, arp, rarp, vlan, lldp, and lacp | Match Cisco CDP and other non-zero OUIs with predicates such as `snap[oui == CISCO, pid == 0x2000]` |
 | `stp` | Spanning Tree BPDU under LLC UI SAP 0x42. Reads the common 4 B, plus `stp.cfg` (31 B) for CONFIG or `stp.rst` (32 B) for RST / MST. TCN is 4 B only | Match flags and MACs with `stp[cfg.root_mac == ...]` or `where stp.rst.flags & PROPOSAL != 0` |
 | `isis` | Common 8 B of IS-IS (LLC UI SAP 0xFE, NLPID 0x83). Rejects other NLPIDs such as CLNP and ES-IS. PDU bodies and TLVs are not read | Match L1 traffic with `isis[pdu_type in [L1_LAN_IIH, PTP_IIH, L1_LSP, L1_CSNP, L1_PSNP]]` |

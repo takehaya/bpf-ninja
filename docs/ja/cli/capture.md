@@ -180,7 +180,11 @@ sudo bpf-ninja --cbpf --mode xdp -i eth0 "tcp port 443"
 
 `--mode xdp` では、DSL と `--cbpf` のどちらのフィルタもロードできます。
 フィルタはパケット上で直接動作するため、可変オフセットで読み出すときはパケット末尾との境界を比較します。
-IPv4 と IPv6 の chain、IPv6 を親にした dispatch (`eth/ipv6/ipv6/tcp`、`eth/ipv4/ipv6/tcp`)、`ipv4{1,2}` や `ipv6{1,2}` の繰り返しを使えます。
+
+IPv4 と IPv6 はどちらも内側に IPv4 または IPv6 を指定できます。
+たとえば `eth/ipv4/ipv6/tcp` や `eth/ipv6/ipv4/tcp` です。
+外側の `protocol` または `next_header` で内側の IP を識別します（IPv4 は 4、IPv6 は 41）。
+`ipv4{1,2}` や `ipv6{1,2}` の繰り返しでも同じ値を調べます。
 gre の optional word、alternation、quantifier、capture 句、where 句も使用できます。
 IPv6 拡張ヘッダの値はスタックに保持するため、`--mode xdp` は受け取ったフレームを書き換えずにそのまま通します。
 

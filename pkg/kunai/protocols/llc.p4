@@ -2,7 +2,7 @@
 // IEEE 802.3 length-framed Ethernet (length <= 1500 / 0x05DC).
 //
 // Models the 3-octet common header (DSAP, SSAP, first Control octet).
-// All bundled child layers over LLC (snap, stp, isis) use Unnumbered
+// All bundled child layers over LLC (ipv4, snap, stp, isis) use Unnumbered
 // Information (UI, ctrl == 0x03), whose header is 3 octets. I-format
 // ((ctrl & 0x01) == 0) and S-format ((ctrl & 0x03) == 0x01) frames carry
 // a second control octet after ctrl; that octet is not extracted (spec

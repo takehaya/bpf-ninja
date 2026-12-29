@@ -14,10 +14,6 @@ inductive Disp
   | miss
   | illTyped (reason : String)
 
-/-- `parent_dispatch(p, σ, P)`: the previous instance's dispatch edge admits
-`p`. The chain root has no parent. A self-chain ends after a header whose
-`CHAIN_END` field matches (mpls `s == 1`). A protocol with no edge from
-this parent is admitted only if it self-validates (`requires ≠ []`). -/
 def evalEdgePred (c : Ctx) (parent : Inst) (p : EdgePred) : Except String Bool :=
   match (c.V.proto? parent.proto).bind (·.field? p.field) |>.bind (readField c.P parent) with
   | some v =>
@@ -40,35 +36,41 @@ def evalEdgeClauses (c : Ctx) (parent : Inst) : List (List EdgePred) → Disp
     | .ok false => evalEdgeClauses c parent cls
     | .error msg => .illTyped msg
 
+/-- `parent_dispatch(p, σ, P)`: the previous instance's dispatch edge admits
+`p`. The chain root has no parent. A self-chain ends after a header whose
+`CHAIN_END` field matches (mpls `s == 1`). Every non-root layer needs an edge. On a
+non-self NO_CHECK edge, the child can supply the probe (D-070). -/
 def dispatch (c : Ctx) (st : State) (child : String) : Disp :=
   match st.insts.getLast? with
   | none => .ok
   | some parent =>
-    let ended := parent.proto == child &&
-      match c.V.proto? child with
-      | some spec =>
-        match spec.chainEnd with
-        | some (f, v) => ((spec.field? f).bind (readField c.P parent)) == some v
-        | none => false
-      | none => false
-    if ended then .miss else
     match c.V.edge? child parent.proto with
-    | some ⟨_, _, .noCheck⟩ => .ok
-    | some ⟨_, _, .clauses dnf⟩ => evalEdgeClauses c parent dnf
-    | none =>
-      match c.V.proto? child with
-      | some spec =>
-        if spec.requires.isEmpty then .illTyped s!"no dispatch constant for {child} under {parent.proto}"
-        else
-          -- D-017: with no parent constant, self-validation is the dispatch. A readable
-          -- header that fails it is a miss; an unreadable one falls through to bounds.
-          let probe : Inst := { proto := child, off := st.cursor, len := spec.fixedLen }
-          let failed := spec.requires.any fun (f, vs) =>
-            match (spec.field? f).bind (readField c.P probe) with
-            | some n => !vs.contains n
-            | none => false
-          if failed then .miss else .ok
-      | none => .illTyped s!"unknown protocol {child}"
+    | none => .illTyped s!"no dispatch constant for {child} under {parent.proto}"
+    | some edge =>
+      let ended := parent.proto == child &&
+        match c.V.proto? child with
+        | some spec =>
+          match spec.chainEnd with
+          | some (f, v) => ((spec.field? f).bind (readField c.P parent)) == some v
+          | none => false
+        | none => false
+      if ended then .miss else
+      match edge.kind with
+      | .clauses dnf => evalEdgeClauses c parent dnf
+      | .noCheck =>
+        match c.V.proto? child with
+        | some spec =>
+          if child == parent.proto || spec.requires.isEmpty then .ok
+          else
+            -- D-070: the declared edge uses the child's own check. A readable
+            -- header that fails it is a miss; an unreadable one falls through to bounds.
+            let probe : Inst := { proto := child, off := st.cursor, len := spec.fixedLen }
+            let failed := spec.requires.any fun (f, vs) =>
+              match (spec.field? f).bind (readField c.P probe) with
+              | some n => !vs.contains n
+              | none => false
+            if failed then .miss else .ok
+        | none => .illTyped s!"unknown protocol {child}"
 
 /-- E-Pred-Cmp, plus `in [...]` (D-011) and `in @set` (D-036: membership in
 the host-declared set, decided by the host's lookup after the filter). The
@@ -108,8 +110,8 @@ def extractBody (c : Ctx) (st : State) (name : String) (spec : ProtoSpec) :
   -- [E-Layer-Proto-1-Fail-Bounds] on the fixed header
   if st.cursor + spec.fixedLen > c.P.length then throw .bounds
   let fixed : Inst := { proto := name, off := st.cursor, len := spec.fixedLen }
-  -- parser-block self validation under a parent constant: the parent already named this
-  -- protocol, so a failing header is broken, not absent (D-017: Fail-Pred, like D-005)
+  -- Once dispatch succeeds, a failed parser check rejects even an optional
+  -- layer (D-017). A NO_CHECK probe has already handled absence (D-070).
   for (f, vs) in spec.requires do
     match (spec.field? f).bind (readField c.P fixed) with
     | some n => if !vs.contains n then throw .pred

@@ -145,7 +145,7 @@ The loader enforces this convention. A const shaped like a dispatch to a real pa
 | `KUNAI_<SELF>_<PARENT>_<FIELD>` | `bit<N>` | Single-value Field dispatch. When the parent's `field` has this value, expand as this protocol |
 | `KUNAI_<SELF>_<PARENT>_<FIELD>_ALT[_NAME]` | `bit<N>`, same width as the base | An extra accepted value for the same edge, merged into the base's `AltValues` so matching any of them expands the layer. `<NAME>` says where the value comes from and keeps multiple entries distinct. A missing base, a different width, a duplicate value, or the numbered form `_ALT<n>` is a load error. For example, `KUNAI_VXLAN_UDP_DPORT_ALT_LINUX_LEGACY = 8472` is the legacy Linux port used by Cilium / flannel |
 | `KUNAI_<SELF>_<PARENT>` | `bool` (expression) | Expression-based Field dispatch. Write comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), bit masks (`&`), and boolean operators (`&&`, `||`, `!`, `()`) against the parent's primary header fields. Ranges, multi-field AND, OR branches, and masked checks fit in one declaration (§5.1) |
-| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `bool`, always true | NoCheck dispatch. A blind cast with no check |
+| `KUNAI_<SELF>_<PARENT>_NO_CHECK` | `bool`, always true | Skip the parent field check. The child may identify itself (§5.2) |
 | `<SELF>_MAX_DEPTH` | `bit<N>`, 1..64 | The iteration limit for bpf_loop-based constructs such as chain quantifiers and parser self-loops. Defaults to 8 when not declared |
 | `<SELF>_CHAIN_END_<FIELD>` | `bit<N>` | The chain end condition. At most one per protocol, and `<FIELD>` must exist in the primary header |
 | `<SELF>_OPT_FLAGS_BYTE_OFFSET` | `bit<N>` | The position of the flag byte for a flag-triggered optional (§7.6). It must lie within the primary header |
@@ -181,16 +181,24 @@ const bool KUNAI_ERSPAN_GRE = (gre.flags & 0x1000) == 0x1000
 - In `const bool KUNAI_<SELF>_<PARENT> = <expr>;`, you can use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `&&`, `||`, `!`, and `()`. It supports byte-aligned 8/16/24/32-bit parent primary fields and sub-byte fields inside a 4-byte window.
 - Operator precedence follows P4-16, where `&` binds tighter than comparisons. The loader normalizes expressions to DNF (at most 64 clauses) and rejects unsatisfiable or always-true expressions. Use `NO_CHECK` for an unconditional edge.
 - With several parents, declare a separate const for each parent, one per line as above, even when the condition is the same.
-- A layer right after an alternation such as `(ipv4|ipv6)/tcp` needs one dispatch const for each alternative. If the clauses and parent-tail bit positions and widths agree across alternatives, the codegen emits a single check. If they differ but every alternative is a Field dispatch, it emits a per-alternative diverged dispatch.
+- A layer right after an alternation such as `(ipv4|ipv6)/tcp` needs one dispatch const for each alternative. If the clauses and parent-tail bit positions and widths agree across alternatives, the codegen emits a single check. If the checks differ, the matched alternative selects a parent field check or a probe of the child (§5.2).
 
 ### 5.2 NoCheck dispatch
 
 ```p4
+const bool KUNAI_IPV4_MPLS_NO_CHECK = true;   // IPv4 version
 const bool KUNAI_ETH_VXLAN_NO_CHECK = true;   // VXLAN inner Ethernet
 const bool KUNAI_MPLS_MPLS_NO_CHECK = true;   // MPLS label stack (no separator)
 ```
 
-This is the last resort when no identifying field exists at the boundary with the parent. It trusts only the order the user wrote in the one-liner and casts blindly. Only `= true` is valid; declaring `false` is not allowed.
+Use `NO_CHECK = true` when the payload can follow this parent but no parent field identifies it.
+The loader rejects `false`.
+For `mpls/ipv4?`, the IPv4 parser requires version 4, so a different version skips the optional layer.
+In `vxlan/eth`, Ethernet has no such check and the filter trusts the declared order.
+That makes `vxlan/eth?` a type error.
+
+A self edge keeps plain NoCheck dispatch even if the parser validates its header.
+For `mpls/mpls?`, the previous label's end bit tells the filter when to stop.
 
 ### 5.3 Self-dispatch for chain quantifiers
 
@@ -209,13 +217,13 @@ const bit<1> MPLS_CHAIN_END_S = 1;   // bottom-of-stack bit
 
 ### 5.4 Choose a dispatch type
 
-When more than one form applies under the same parent, the resolver picks them in the order Field > NoCheck > SelfValidating. It prefers the const-based forms over self-validation in the parser block. To choose which form to write for a new protocol, follow these steps.
+Declare a constant in the child's file for every allowed parent, including each possible parent when a layer is optional.
+For example, `udp/gtp?/ipv4` needs both `KUNAI_IPV4_GTP_NO_CHECK` and `KUNAI_IPV4_UDP_NO_CHECK`.
+A missing declaration produces `no dispatch constant for ...`.
 
-1. If the parent has a field that names the next protocol, use Field.
-2. If the parent has none, check whether your own primary header has an identifying field. Examples are the version of IPv4 / IPv6, the routing_type of SRv6, and the msg_type of WireGuard. In that case, self-validate in the parser block (§6.2); no const is needed.
-3. If neither exists, as with the inner Ethernet of an encapsulation, use NO_CHECK.
-
-Without any of these forms, the resolver rejects the expression with `no dispatch constant for ...`.
+1. Use Field when the parent identifies the payload, as with Geneve's `protocol_type`. Field takes precedence over NoCheck.
+2. Otherwise, declare `NO_CHECK` and use the child's parser to check an identifying field when available (§6.2).
+3. Without either check, reserve `NO_CHECK` for a known payload such as Ethernet inside VXLAN.
 
 ## 6. Parser blocks become running code
 
@@ -249,9 +257,15 @@ parser SRv6Parser(packet_in pkt, out srv6_h hdr, ...) {
 }
 ```
 
-When the start state's `transition select(<primary field>)` has `default: reject`, the resolver synthesizes `DispatchSelfValidating` and allows the chain even without a dispatch const on the parent side. The reject check runs at run time. To accept several values, list the cases, as in `1: accept; 2: accept; ...`.
+The start state's `transition select` can require one or more values of a primary field.
+For example, list the accepted cases and end with `default: reject`.
+On a declared `NO_CHECK` edge from a different protocol, this yields `DispatchSelfValidating`.
+An optional layer skips a readable value outside that set.
+If a Field dispatch already selected the header, the same failure rejects the packet, even for `srv6?`.
 
-At least one primary field must have a value in every case that does not reject. A select on two fields with the cases `(1, _): accept;` and `(_, 1): accept;` has no such field, so the parent needs a dispatch const. A field that a write-back replaces in the start state does not count.
+At least one primary field must be constrained in every non-rejecting case.
+The cases `(1, _): accept;` and `(_, 1): accept;` constrain no common field, so they cannot detect absence.
+A field overwritten in the start state does not count.
 
 A `transition select` without `default` also rejects implicitly. The P4-16 spec leaves this case unspecified, but the codegen fixes it to reject for determinism.
 
@@ -714,9 +728,9 @@ Finally, the errors from the resolver and codegen when a DSL expression is compi
 
 | Gist of the error | Cause and fix |
 |---|---|
-| `no dispatch constant for "foo" under "udp"` | Declare one of the forms of §5.4. As a const, `KUNAI_FOO_UDP_<FIELD\|NO_CHECK>` |
+| `no dispatch constant for "foo" under "udp"` | Check which parents `foo` can follow, including when an optional layer is absent. To allow `udp/foo`, declare `KUNAI_FOO_UDP_<FIELD>`, `KUNAI_FOO_UDP` or `KUNAI_FOO_UDP_NO_CHECK` in `foo.p4` (§5.4). |
 | `repeated foo needs a dispatch constant under itself` | A quantifier that can repeat two or more times (`+`, `*`, `{n,m}` with an upper bound of 2 or more) needs a self-dispatch. Declare `KUNAI_FOO_FOO_*` as §5.3 and spec D-037 describe. A protocol without a self-dispatch can take at most `?` |
-| `alternation alts disagree on dispatch for "tcp"` | Dispatches may differ between alternatives. The error appears when an alternative that is not a Field dispatch is mixed in, so declare a Field const for every alternative |
+| `alternation alts disagree on dispatch for "tcp"` | The checks differ and one branch has plain NoCheck. Use a parent field or a child parser that can identify the header on that branch. |
 | `parser machine P self-loop depth N exceeds cap M` / `multi-state self-loop depth N exceeds cap M` | Lower `<SELF>_MAX_DEPTH` (default 8). A single-state self-loop allows up to 32. A multi-state loop such as a TLV walk iterates `MAX_DEPTH` + 1 times against a cap of 64, so `MAX_DEPTH` can be at most 63 |
 | `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` | The bpf_loop walk of a single-state self-loop replays only the extracts and the transition. Limit the state to extracts and a select on an extracted field or on `pkt.lookahead`, targeting itself, accept or reject; the next layer dispatches after accept. No loop form exits to another state. For a counter or `pkt.advance`, use the TLV walk of §7.7 or the ParserCounter walk of §7.8 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` iterate `<SELF>_MAX_DEPTH` times, and the limit is 32. Lower `<SELF>_MAX_DEPTH`, or make the bound explicit with `foo{n,m}` |
@@ -760,7 +774,7 @@ In step 4, `vimto` is the VM test runner documented in [privileged tests](../pri
 Use this checklist before release:
 
 - [ ] The primary header is named `<file name>_h`, and every header is byte-aligned
-- [ ] Declare a dispatch const with `KUNAI_` for each parent. A self-validating parser or NO_CHECK also works, but use NO_CHECK only as a last resort
+- [ ] Declare a `KUNAI_` constant for each parent, even when the parser validates the child. Test each edge with a match and a miss where the header can be identified.
 - [ ] If you need quantifiers to work, declare a self-dispatch, with CHAIN_END and MAX_DEPTH as needed
 - [ ] For variable-length parts, use one of the eight mechanisms in §7, and do not mix OPT_* with a parser machine
 - [ ] The mask of `pkt.advance` gives the verifier a static bound (§7.1)
@@ -787,15 +801,13 @@ header mywg_h {
     bit<24> reserved;
 }
 
-// Field dispatch by the listen port. Note that this check is
-// always emitted when you write eth/ipv4/udp/mywg. For a protocol such as
-// WireGuard, whose port changes with the deployment, you can also declare
-// no Field dispatch and rely only on self-validation (parser block below).
+// Match the listening port. For deployments without a fixed port,
+// replace this declaration with the following one.
+// const bool KUNAI_MYWG_UDP_NO_CHECK = true;
 const bit<16> KUNAI_MYWG_UDP_DPORT = 51821;
 
-// Self-validation: reject anything but msg_type 1..4 (handshake init /
-// response / cookie / data). Under an eligible parent, this allows the
-// chain even without a dispatch const (DispatchSelfValidating).
+// Only message types 1..4 are valid. With NO_CHECK this test also
+// detects whether an optional mywg header is present.
 parser MyWgParser(packet_in pkt, out mywg_h hdr) {
     state start {
         pkt.extract(hdr);

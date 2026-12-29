@@ -113,6 +113,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 内容: ipv6 拡張ヘッダ (next_header ∈ {0,44,60} で Go は `ipv6_ext_h` を walk し cursor が進む)、ipv4 options の kind 検査 (Go は EOL/NOP/RR/RA 以外を reject; Lean は IHL 分を読み飛ばすだけ)、tcp options の walk (Go は MSS/WS/SACK/TS の length 検査で reject しうる)、srv6/gre/gtp/geneve/qinq/esp/icmp。vector はこれらの経路を踏まないパケットだけを用いる (ipv4 options は NOP、tcp options は NOP)。
 - 状態: 承認済 (2026-10-01、一括) (Phase 5 で解消)
 - 反映先: `Vocab.lean`
+- Geneve 直下の IP の識別は D-070 を参照。
 
 ## D-013: 同一 proto が複数ある chain での無ラベル参照
 - 論点: `eth/ipv4/ipv4/tcp where ipv4.ttl` や `eth/mpls{1,8}/… where mpls.label` の解決。
@@ -149,6 +150,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 推奨: (c)。`mpls/ipv4?` では version が「次は ipv4 か」を判定する唯一の材料なので miss (skip) が自然。`eth/ipv4?` では ethertype がすでに ipv4 を示しているので、version≠4 は破損であり D-005 と同じく ✗。
 - 状態: 承認済 (2026-10-01、案 c)
 - 反映先: `Eval/Layer.lean` `dispatch` (edge 無し + `requires` を dispatch 段階で検査), `extract` (`requires`), vectors `quant-selfvalidating-skip`, `quant-selfvalidating-present`, `quant-selfvalidating-short-v4` / `-short-v6` / `-empty`, `quant-selfvalidating-cascade`, `quant-selfvalidating-broken`, `typ-no-dispatch-after-skip` (Go は親定数の無い場合、parser の entry select が要求する field を probe する), `dsl-types.md` §13.5
+- 自己検証を使う分岐は D-070 で別の親からの `NO_CHECK` に限定した。
 
 ## D-018: quantified layer のラベル再束縛
 - 論点: `mpls@m{1,8}` は反復ごとに `m` を束縛し直す。
@@ -251,6 +253,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 追記 2 (2026-10-07、ユーザー決定): 宣言された領域の中で stack が容量に達したら、P-Extract-Stack-Full (⊥) ではなく、その要素を積まずに読み飛ばし (cursor と counter は進む)、instance に「切り詰め」の印を付ける (`MState.truncated` → `Inst.truncated`)。`all` は切り詰められた stack に対して false (見ていない要素を確かめられない)、`any` と index 参照は残った要素だけを見る。領域の外 (自己終端の chain) では従来どおり ⊥。動機は 9 個以上の segment を持つ RFC 上正当な SRH (容量 8)。on_fault とは独立 (容量超過は壊れた領域ではない)。そのため spec は「宣言された領域の loop」(`ProtoSpec.regionLoop`、方針によらない) とその失敗を skip するか (`regionSkips`) を分けて持つ。Go: srv6 の次 header への再 anchor は last_entry を容量で reject せず (mask もせず) そのまま使い、scratch 範囲の検査で止める。`all` は header 由来の個数が容量を超えると false (`truncatedStackGuard`)。F8 pin 333→332。 レビュー後の追加: (1) srv6 のような要素数で数える領域にも spec の宣言長を持たせた (`lenRule` = count × 要素長、Go の再 anchor と同じ式)。これが無いと walk が MAX_DEPTH で止まった位置を次の header としてしまい、10 個以上の segment で Go と食い違った。(2) Go の定数畳み込みは本体が true の `any` / `all` を畳まない (不在 layer の D-003、切り詰めの D-029 は実行時に決まる)。(3) 領域の外の stack は、walk が push しうる数 (1 + MAX_DEPTH) をすべて保持できなければ loader エラー (push が満杯の stack に当たると reject のはずだが、生成コードは数えていないため、到達しないことで保証する)。gtp.p4 の `exts` を 9 にした (以前は 9 個目の拡張ヘッダで Go accept / spec reject が食い違っていた)。(4) 2026-12-14 更新。ホストの読み取り上限 `Host.filterBytes` に `codegen.ScratchBufSize` を指定して照合する。`eth/ipv6/srv6/tcp` では 26 セグメントなら 498 バイトで TCP ヘッダーが収まり、27 セグメントでは 514 バイト必要になる。512 バイトの上限では後者を拒否する。30 セグメントの `srv6-past-scratch-window` も照合対象に含める。 (5) loader の容量規則の例外は、領域の中で push され、かつ個数を header から読む stack (Go が切り詰めを判定できるもの、`AuxWalkSegmentTail`) に限る。gtp の容量を 9 にしたので `gtp.exts[8]` が書けるようになり、`any` / `all` の展開は 9 回になった。owner-bound stack (ipv4 RR の addrs、tcp SACK の blocks) は option 領域の最大長 (40 byte) の中では容量を超えない。vectors `srv6-over-capacity*`。 (1) の宣言長が当てはまるのは D-031 の追記 2 が条件を定める形の parser だけで、要素数で数えるすべての領域ではない。
 
 - 追記 3 (2026-12-28): byte で数える領域がどこから始まるか。`lenRule` は primary header の末尾から測っていたが、これが正しいのは、parser が counter を設定してからそのまま loop に入る場合だけである。間に header や読み飛ばしがあるとき、領域は walk が loop に入った位置から始まり、そのときの counter の値だけ続く (`ProtoSpec.regionCounter`, `MState.regionEnd`)。宣言長が option の前の header を含む形式では、parser がその分を counter から引く。領域の終わりがパケットを越えるときは、loop に入る時点で reject する。layer の長さは、消費した長さとこの終わりの大きいほうとする。ipv4、tcp、geneve では間に何もないので、vector は変わらない。Go: `RegionByteCounter`、`emitRegionEnd`。bulk advance、walk の前の検査、malformed landing が同じ終わりを使う。
+- Geneve 直下の IP の識別は D-070 を参照。
 
 ## D-030: option の「視認」と重複
 - 論点: `parse_sack` / `parse_rr` は `extract` せず lookahead で長さ分 advance するため、§14 の α には SACK / RR の view が入らない。しかし `tcp.options.SACK.blocks[0]` は参照できる。
@@ -299,6 +302,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 推奨: 実行時の直前 layer (σ の最後の instance)。§13.4 の `parent_dispatch(p, σ, P)` は σ に依存する関数として書かれており、Lean もそう実装している。Go は issue。
 - 状態: 承認済 (2026-10-01、一括)
 - 反映先: `Eval/Layer.lean` `dispatch`, generated vectors `quant-mpls-star-zero/flip12`, `/flip13` (`fix/kunai-spec-conformance-2` で Go も一致)。Go 側の grandparent dispatch は「optional layer が 1 つ、その親が optional でなく、次の layer が量化なし」の形。optional が連続する形は静的な親に対する dispatch をそのまま使い、それが実行時のどの親でも同じ読み (同じ定数、親末尾からの同じ位置) になる場合だけ受け付ける (`eth/qinq?/vlan?/ipv4`: ethertype は eth/qinq/vlan いずれも末尾 2 byte)。そうでない形 (`eth/vlan?/mpls?/ipv4`: ipv4 は mpls の下では self-validating、vlan の下では ethertype) は `ErrNotImplemented` (vectors `absent-consecutive-*`)。
+- D-070 では MPLS を含むすべての親に対して宣言を要求する。
 
 ## D-035: 64 bit を超える算術
 - 論点: §13.9 は Int<64> で計算すると書き (D-015)、Int<128> (ipv6 src/dst) を含む算術は Lean では illTyped にしていた。Go は `+` `-` を 128 bit (64 bit 2 つ、桁上がり・借り付き) で計算し、比較も 128 bit で行う。`*` は dsl-types §9.1 で廃止 (bit slice で代替)、`/` `%` bitwise shift は codegen 無し (`ErrNotImplemented`)。
@@ -368,6 +372,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 現行 Go 実装の挙動: すべての vector が compile できる。48 bit の `sha` / `tha` は MAC リテラルのほか、整数や別の field との比較と算術にも使える (D-036 の 2026-12-19 の追記)。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/arp.p4`, vectors `arp-*`
+- D-070 により `mpls/arp` は型エラーになる。宣言した親の下では引き続きヘッダーを検査する。
 
 ## D-043: NSH の vocab
 - 論点: NSH (RFC 8300) は MD type により context header の形が違う (type 1 は固定 16 byte、type 2 は可変長 TLV)。どこまで表すか。
@@ -377,6 +382,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 現行 Go 実装の挙動: すべての vector が compile できる。24 bit の `spi` は bracket でも where でもそのまま読める (D-036 の 2026-12-19 の追記)。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/nsh.p4` と `eth.p4` / `ipv4.p4` / `ipv6.p4` / `mpls.p4` の `KUNAI_*_NSH_NEXT_PROTO`, vectors `nsh-*`
+- D-070 でも宣言した組み合わせで MD type を検査する。この検査だけではほかの親を許可できない。
 
 ## D-044: ERSPAN の vocab
 - 論点: ERSPAN type II と type III (GRE 上) を 1 つの protocol にするか 2 つにするか。type III の platform-specific subheader (O bit) をどう扱うか。
@@ -430,6 +436,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 現行 Go 実装の挙動: すべての vector が compile できる。48 bit の `sha` / `tha` を整数と比べる式も D-042 と同じく compile できる (vectors `rarp-where-tha-int*`)。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/rarp.p4`, vectors `rarp-*`, `arp-rarp-packet-reject`
+- D-070 により `mpls/rarp` は型エラーになる。宣言した親の下では引き続きヘッダーを検査する。
 
 ## D-050: PPPoE discovery と session の vocab
 - 論点: PPPoE (RFC 2516) は discovery stage (ethertype 0x8863) と session stage (0x8864) が同じ 6 byte の header を使う。session stage はその後ろに PPP frame が続き、PPP の Protocol field が中身を決める。1 つの protocol にするか、PPP を別の layer にするか。
@@ -460,6 +467,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 現行 Go 実装の挙動: すべての vector が compile できる。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/llc.p4`, vectors `llc-*`, `typ-llc-not-selfvalidating`
+- LLC 直下の IPv4 を識別する SAP と制御値は D-070 を参照。
 
 ## D-053: SNAP の vocab と子 edge
 - 論点: IEEE 802.2 SNAP (5 byte: 24 bit OUI + 16 bit PID) を独立 layer にするか `llc` に含めるか。OUI 0x000000 の EtherType をどこまで子 edge に繋ぐか。
@@ -487,6 +495,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 現行 Go 実装の挙動: すべての vector が compile できる。5 bit の `pdu_type` は名前付き定数の `in [...]` で L1 / L2 / IIH / LSP / SNP を書ける。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/isis.p4`, vectors `isis-*`, `llc-alt-snap-stp-isis-*`, `typ-isis-terminal`
+- D-070 により `mpls/isis` は型エラーになる。宣言した親の下では引き続きヘッダーを検査する。
 
 ## D-056: `pkt_len()` 組み込み関数 (パケット長)
 - 論点: pcap-filter の `len` / `less` / `greater` 相当としてパケット長を `where` 式で扱いたい。名前がプロトコル側のフィールド名 (`pkt_len`、`len`) と衝突せず、512 byte の scratch 窓や線形ヘッド長で切り詰められない値をどう定義するか。
@@ -519,6 +528,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 省いたもの: Collector reserved 12 byte、Terminator / v2 追加 TLV、Marker / OAM / ESMC の個別 vocab。`lacp` は終端 layer である (`typ-lacp-terminal`)。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/lacp.p4`, vectors `lacp-*`, `typ-lacp-terminal`
+- D-070 により `mpls/lacp` は型エラーになる。宣言した親の下では引き続きヘッダーを検査する。
 
 ## D-060: BFD の vocab
 - 論点: BFD Control (RFC 5880) は Single-Hop が UDP 3784 (RFC 5881)、Multihop が UDP 4784 (RFC 5883) を使う一方、UDP 3785 の BFD Echo は payload 形式が実装依存である。どう dispatch しどこまで読むか。
@@ -535,6 +545,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 省いたもの: Destination Unreachable / Time Exceeded に続く内側 IP パケットや ICMP 拡張。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/icmp.p4`, vectors `icmp-aux-*`, `icmp-default-other-type-4b`
+- タイプ 3 と 5 に続く引用 IPv4 パケットは D-070 を参照。
 
 ## D-062: ICMPv6 の aux ヘッダ
 - 論点: 既存の `icmp6` は先頭 4 byte のみで、Echo の `id`/`seq`、Packet Too Big の `mtu`、NDP (NS / NA / RA) の `target` (128 bit) やフラグが参照できなかった。
@@ -543,6 +554,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 省いたもの: 固定ヘッダ以降の可変長 NDP Option TLV (Source/Target Link-Layer Address 等) と RS / Redirect の個別 body。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/icmp6.p4`, vectors `icmp6-aux-*`, `icmp6-default-other-type-4b`
+- Packet Too Big に続く引用 IPv6 パケットは D-070 を参照。
 
 ## D-063: UDP 上の IPsec NAT-T (`udp` → `esp`)
 - 論点: RFC 3948 の IPsec NAT-Traversal は UDP port 4500 上で ESP と IKEv2 (先頭 4 byte が 0 の Non-ESP Marker) を多重化する。
@@ -566,6 +578,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 省いたもの: 暗号化された Noise payload、ephemeral 公開鍵・MAC 領域、終端より先の下位層。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/wireguard.p4`, vectors `wireguard-*`, `typ-wireguard-terminal`
+- D-070 により `mpls/wireguard` は型エラーになる。宣言した親の下では引き続きヘッダーを検査する。
 
 ## D-066: OSPF (OSPFv2 / OSPFv3) の vocab
 - 論点: OSPFv2 (RFC 2328, 24 B) と OSPFv3 (RFC 5340, 16 B) はともに IP protocol 89 を使い、先頭 14 byte (`version`..`checksum`) を共有し後半だけが異なる。
@@ -598,6 +611,14 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 省いたもの: 送信元 connection ID。8 byte のものを抽出すると、その途中で切れたパケットが、それを読まない filter でも `quic` に一致しなくなる (`quic-scid-truncated`)。8 byte 以外の宛先 connection ID、token、packet number、暗号化された部分も扱わない。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/quic.p4`, vectors `quic-*`, `typ-quic-*`
+
+## D-070: 親ごとの宣言と自己検証
+- **論点** 一部のヘッダーを拒否する parser なら、任意の親の下でそのプロトコルを識別できるか。
+- **決定** 子の側に、親になりうる層ごとの定数を要求する。選択肢の各層と、途中の層を省略したときの親も含める。Field を優先し、異なる親からの `NO_CHECK` では子の `requires` が空でなければその検査を使う。読めた値が条件から外れれば optional な子を読み飛ばす。Field で選んだ子のヘッダーに誤りがあればパケットを拒否する。自己辺は NoCheck のままで、終端の印を使える。
+- **理由** parser だけで親子関係を推定すると、TCP の送信元ポートを内側の IP バージョンと誤認し、`tcp/geneve` なども許してしまう。組み合わせの宣言とパケットの識別方法を分ける。
+- **帰結** IP と SRv6 はプロトコル番号 4 と 41、LLC は両 SAP と UI の制御値、Geneve は `protocol_type` で内側の IP を識別する。LLC 直下は IPv4 だけを扱う。MPLS、GTP-U、UDP 直下の IPv4 と IPv6 には `NO_CHECK` を宣言する。引用した IP の直前まで 2 語目を読むのは ICMP のタイプ 3 と 5、ICMPv6 のタイプ 2 だけである。VXLAN は Ethernet を運ぶ。
+- **状態** 決定
+- **反映先** `ProtocolSpec.SelectDispatch`、`Eval/Check.lean` の `checkEdge`、`Eval/Layer.lean` の `dispatch`、vectors `edge-*`、`*-under-mpls-*`。
 
 ## Go 側への issue 候補 (この作業では変更しない)
 

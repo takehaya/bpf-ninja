@@ -43,10 +43,12 @@ header ipv4_h {
 const bit<16> KUNAI_IPV4_ETH_ETHERTYPE  = 0x0800;
 const bit<16> KUNAI_IPV4_VLAN_ETHERTYPE = 0x0800;
 const bit<16> KUNAI_IPV4_QINQ_ETHERTYPE = 0x0800;
+const bool KUNAI_IPV4_MPLS_NO_CHECK = true;
+const bool KUNAI_IPV4_GTP_NO_CHECK  = true;
+const bool KUNAI_IPV4_UDP_NO_CHECK  = true;
 
 // walk the option area that IHL gives, counting what remains with ParserCounter
-//   - self-validation (version == 4): even where the parent has no Field dispatch
-//     (under MPLS or GTP-U), checking version=4 allows the chain
+//   - the declared NO_CHECK edges use the version == 4 check
 //   - the walk state reads one option at a time and stops when the counter reaches 0 or at EOL
 parser IPv4Parser(packet_in pkt,
                   out ipv4_h                  hdr,
@@ -80,5 +82,7 @@ Because the vocabulary is data, you can add a new protocol by dropping in one `.
 
 Kunai bundles 42 protocols: eth, ipv4, ipv6, tcp, udp, icmp, icmp6, vlan, qinq, cw, mpls, gre, vxlan, geneve, gtp, srv6, esp, pfcp, sctp, arp, nsh, erspan and igmp. It also bundles ah, pim, vrrp, rarp, pppoed, pppoes, llc, snap, stp, isis, lldp, lacp and bfd. Routing, VPN and control protocols dns, wireguard, ospf, dhcp and bgp, and the transport quic, are included as well.
 
-When the parent has no field that identifies the child protocol, the `transition select` in the child's parser block validates the child itself.
+The child declares a constant for each parent it can follow.
+For example, `KUNAI_IPV4_MPLS_NO_CHECK` allows `mpls/ipv4`, and the IPv4 parser checks the version.
+The same parser cannot authorize `vxlan/ipv4`. VXLAN carries Ethernet, so write `vxlan/eth/ipv4`.
 See [Bind layers to the vocabulary and select the dispatch](dsl-resolver.md#33-bind-layers-to-the-vocabulary-and-select-the-dispatch) and [Self-validation](dsl-vocab-authoring.md#62-self-validation).

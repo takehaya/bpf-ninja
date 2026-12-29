@@ -822,18 +822,9 @@ func validateOptionRegion(p *ProtocolSpec) error {
 	return nil
 }
 
-// IsSelfValidating reports whether the parser block proves the
-// protocol's identity itself, i.e. whether it requires a value of at least
-// one primary-header field (Requires). When true, a parent that lacks a Field
-// dispatch can still chain to this protocol because the parser
-// machine's transition select rejects packets that don't match the
-// expected shape (e.g. ipv4's `transition select(hdr.version) { 4:
-// accept; default: reject; }`).
-//
-// Resolver uses this to decide whether to allow `mpls/ipv4`-shaped
-// chains without an explicit dispatch const: if the child is
-// self-validating, no boundary emit is needed (the parser machine
-// validates internally).
+// IsSelfValidating reports whether the parser requires a value of at
+// least one primary-header field (Requires). On a declared NO_CHECK edge
+// from a different protocol, those fields can detect an absent header.
 func (p *ProtocolSpec) IsSelfValidating() bool {
 	return len(p.requires) > 0
 }
@@ -952,11 +943,8 @@ const (
 	// payload of MPLS in EoMPLS), named as
 	// KUNAI_<SELF>_<PARENT>_NO_CHECK = true.
 	DispatchNoCheck
-	// DispatchSelfValidating: parent has no Field/NoCheck, but the child's
-	// parser block validates itself via `transition select(...) { ...;
-	// default: reject; }` (see ProtocolSpec.IsSelfValidating). No const
-	// declaration is required and no boundary instructions are emitted —
-	// the parser machine's transition select rejects mismatched packets.
+	// DispatchSelfValidating: a non-self NO_CHECK edge uses the child's
+	// parser requirements. An optional layer probes them before parsing.
 	DispatchSelfValidating
 )
 
@@ -1517,9 +1505,7 @@ type FieldRef struct {
 // SelectDispatchConst returns the strongest dispatch const whose
 // Parent matches parentName. Preference: Field > NoCheck.
 //
-// Returns nil when no const matches; the resolver then checks
-// IsSelfValidating to decide whether to synthesize a
-// DispatchSelfValidating choice or surface a "no dispatch" error.
+// Returns nil when no const matches.
 func (s *ProtocolSpec) SelectDispatchConst(parentName string) *DispatchConst {
 	var field, nocheck *DispatchConst
 	for i := range s.Consts {
@@ -1547,6 +1533,19 @@ func (s *ProtocolSpec) SelectDispatchConst(parentName string) *DispatchConst {
 	return nil
 }
 
+// SelectDispatch returns the declared edge with its effective dispatch
+// type, or nil for an undeclared pair. A self edge keeps NO_CHECK because
+// repeated headers use the protocol's chain-end rule, not a parser probe.
+func (s *ProtocolSpec) SelectDispatch(parentName string) *DispatchConst {
+	c := s.SelectDispatchConst(parentName)
+	if c != nil && c.Type == DispatchNoCheck && parentName != s.Name && s.IsSelfValidating() {
+		probe := *c // the vocabulary is shared by concurrent compilations
+		probe.Type = DispatchSelfValidating
+		return &probe
+	}
+	return c
+}
+
 // DispatchEquivalentFor reports whether `child` dispatches the same way
 // under this (fixed-layout) parent and under `other`: both
 // self-validating, both no-check, or the same field constant read at the
@@ -1558,9 +1557,9 @@ func (s *ProtocolSpec) DispatchEquivalentFor(child, other *ProtocolSpec) (bool, 
 	if child.ChainEnd != nil && (s == child) != (other == child) {
 		return false, nil
 	}
-	ca, cb := child.SelectDispatchConst(s.Name), child.SelectDispatchConst(other.Name)
+	ca, cb := child.SelectDispatch(s.Name), child.SelectDispatch(other.Name)
 	if ca == nil || cb == nil {
-		return ca == nil && cb == nil, nil
+		return false, nil
 	}
 	if ca.Type != cb.Type {
 		return false, nil

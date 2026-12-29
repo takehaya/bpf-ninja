@@ -120,10 +120,10 @@ var VerifierCorpus = []struct {
 	{"E03", "eth/((vlan|qinq)|ipv4)"},
 
 	// @label disambiguation in multi-encap chains.
-	{"F00", "eth/ipv4@outer/udp/vxlan/ipv4@inner/tcp where inner.dst == 10.0.0.1"},
+	{"F00", "eth/ipv4@outer/udp/vxlan/eth/ipv4@inner/tcp where inner.dst == 10.0.0.1"},
 	{"F01", "eth/ipv4@outer/udp/geneve/eth/ipv4@inner/tcp where inner.dst == 10.0.0.1"},
 	{"F02", "eth/ipv4@outer/udp/gtp/ipv4@inner/tcp where inner.dst == 10.0.0.1"},
-	{"F03", "eth/ipv4@outer/udp/vxlan/ipv4@inner/tcp[dport==80]"},
+	{"F03", "eth/ipv4@outer/udp/vxlan/eth/ipv4@inner/tcp[dport==80]"},
 
 	// SRv6 / TCP options aux-walk — quantifier-bearing structures.
 	{"G00", "eth/ipv6/srv6 where any(srv6.segments.addr == fc00::1)"},

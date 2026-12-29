@@ -5,12 +5,9 @@ header eth_h {
     bit<16> ethertype;
 }
 
-// Dispatch from a parent is identified by KUNAI_<SELF>_<PARENT>_<FIELD>.
-// When eth has no identifying field in the parent (L2VPN-over-MPLS or
-// Ethernet-over-PWE3 Control Word, VXLAN, Geneve), we declare the
-// boundary as KUNAI_<SELF>_<PARENT>_NO_CHECK and rely on the user's
-// explicit ordering in the one-liner DSL. KUNAI_ marks these as
-// inter-layer dispatch edges.
+// These edges rely on the order in the filter. In particular,
+// geneve/eth does not test protocol_type, while geneve/ipv4 and
+// geneve/ipv6 have their own EtherType checks.
 const bool KUNAI_ETH_MPLS_NO_CHECK   = true;
 const bool KUNAI_ETH_CW_NO_CHECK     = true;
 const bool KUNAI_ETH_VXLAN_NO_CHECK  = true;

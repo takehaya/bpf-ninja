@@ -113,6 +113,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Contents: the ipv6 extension headers (for next_header ∈ {0,44,60} Go walks `ipv6_ext_h` and the cursor advances), the kind check of ipv4 options (Go rejects anything other than EOL/NOP/RR/RA; Lean only skips the IHL length), the tcp options walk (Go can reject on the length checks of MSS/WS/SACK/TS), and srv6/gre/gtp/geneve/qinq/esp/icmp. The vectors use only packets that avoid these (ipv4 options are NOP, tcp options are NOP).
 - Status: Approved (2026-10-01, in bulk) (resolved in Phase 5)
 - Reflected in: `Vocab.lean`
+- D-070 specifies how Geneve selects a direct IP payload.
 
 ## D-013: unlabelled references in a chain with the same proto more than once
 - Question: resolving `eth/ipv4/ipv4/tcp where ipv4.ttl` and `eth/mpls{1,8}/… where mpls.label`.
@@ -149,6 +150,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Recommendation: (c). In `mpls/ipv4?` the version is the only evidence for "is the next layer ipv4", so a miss (skip) is natural. In `eth/ipv4?` the ethertype already says ipv4, so version≠4 is corruption and gives ✗, as in D-005.
 - Status: Approved (2026-10-01, option c)
 - Reflected in: `Eval/Layer.lean` `dispatch` (no edge + `requires` checked at the dispatch stage), `extract` (`requires`), vectors `quant-selfvalidating-skip`, `quant-selfvalidating-present`, `quant-selfvalidating-short-v4` / `-short-v6` / `-empty`, `quant-selfvalidating-cascade`, `quant-selfvalidating-broken`, `typ-no-dispatch-after-skip` (without a parent constant, Go probes the fields that the parser's entry select requires), `dsl-types.md` §13.5
+- D-070 restricts the parser probe to declared non-self `NO_CHECK` edges.
 
 ## D-018: rebinding the label of a quantified layer
 - Question: `mpls@m{1,8}` rebinds `m` on every iteration.
@@ -251,6 +253,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Addendum 2 (2026-10-07, owner's decision): when a stack reaches its capacity inside a declared region, instead of P-Extract-Stack-Full (⊥), the element is skipped without being pushed (the cursor and the counter advance), and the instance is marked as truncated (`MState.truncated` → `Inst.truncated`). `all` is false on a truncated stack (the elements not seen cannot be checked); `any` and index references look only at the remaining elements. Outside a region (in a self-terminating chain) it is still ⊥. The motivation is SRHs with 9 or more segments (capacity 8), which RFC allows. This is independent of on_fault (exceeding the capacity is not a broken region). The spec therefore keeps "the loop of a declared region" (`ProtoSpec.regionLoop`, independent of the policy) separate from whether its failures are skipped (`regionSkips`). Go: the re-anchor to the header after srv6 uses last_entry as is, without rejecting it against the capacity (and without masking it), and stops at the scratch range check. `all` is false when the count from the header exceeds the capacity (`truncatedStackGuard`). F8 pin 333→332. Added after review: (1) a region counted by number of elements, such as srv6, also gets a declared length in the spec (`lenRule` = count × element length, the same expression as Go's re-anchor). Without it, the position where the walk stopped at MAX_DEPTH was taken as the next header, and Go disagreed with 10 or more segments. (2) Go's constant folding does not fold an `any` / `all` whose body is true (absent layers in D-003 and truncation in D-029 are decided at run time). (3) A stack outside a region must be able to hold every element the walk can push (1 + MAX_DEPTH), or the loader fails (a push onto a full stack should reject, but the generated code does not count, so this is guaranteed by making it unreachable). The `exts` of gtp.p4 became 9 (before, a ninth extension header made Go accept and the spec reject). (4) Updated 2026-12-14. The BPF tests set `Host.filterBytes` to `codegen.ScratchBufSize`. In `eth/ipv6/srv6/tcp` the TCP header ends at byte 498 with 26 segments and byte 514 with 27. A 512-byte limit rejects the latter. The tests also check the 30-segment vector `srv6-past-scratch-window`. (5) The exception to the loader's capacity rule is limited to stacks pushed inside a region whose count is read from the header (those whose truncation Go can detect, `AuxWalkSegmentTail`). With gtp's capacity at 9, `gtp.exts[8]` can be written, and `any` / `all` unroll 9 times. Owner-bound stacks (the addrs of ipv4 RR, the blocks of tcp SACK) do not exceed their capacity within the maximum option region length (40 bytes). Vectors `srv6-over-capacity*`. The declared length of (1) applies to the parser shape that addendum 2 of D-031 defines, not to every region counted in elements.
 
 - Addendum 3 (2026-12-28): where a region counted in bytes starts. The `lenRule` measured it from the end of the primary header, which is right only when the parser sets the counter and enters the loop with nothing in between. With a header or a skip in between, the region starts where the walk enters the loop and holds the bytes its counter then says (`ProtoSpec.regionCounter`, `MState.regionEnd`): a parser whose declared length covers a header in front of the options decrements the counter by it, as the length expression of the wire format does. A region that ends past the packet rejects at that point. The layer length is the maximum of the consumed length and that end. ipv4, tcp and geneve have nothing in between, so none of their vectors changes. Go: `RegionByteCounter`, `emitRegionEnd`; the bulk advance, the check before the walk and the malformed landing use the same end.
+- D-070 specifies how Geneve selects a direct IP payload.
 
 ## D-030: "sighting" options, and duplicates
 - Question: `parse_sack` / `parse_rr` do not `extract`; they advance by the length with a lookahead, so the α of §14 has no SACK / RR view. Yet `tcp.options.SACK.blocks[0]` can be referenced.
@@ -299,6 +302,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Recommendation: the preceding layer at run time (the last instance in σ). `parent_dispatch(p, σ, P)` in §13.4 is written as a function of σ, and Lean implements it that way. Go: an issue.
 - Status: Approved (2026-10-01, in bulk)
 - Reflected in: `Eval/Layer.lean` `dispatch`, generated vectors `quant-mpls-star-zero/flip12`, `/flip13` (Go agrees after `fix/kunai-spec-conformance-2`). Go's grandparent dispatch covers the shape "one optional layer, whose parent is not optional, followed by an unquantified layer". For consecutive optionals Go uses the dispatch against the static parent as is, and accepts the shape only when that dispatch reads the same for every possible run-time parent (the same constant at the same position from the parent's end) (`eth/qinq?/vlan?/ipv4`: the ethertype is the last 2 bytes of eth, qinq and vlan alike). Other shapes (`eth/vlan?/mpls?/ipv4`: ipv4 is self-validating under mpls, but has an ethertype under vlan) are `ErrNotImplemented` (vectors `absent-consecutive-*`).
+- D-070 requires a declaration for every possible parent, including MPLS.
 
 ## D-035: arithmetic wider than 64 bits
 - Question: §13.9 says computation is in Int<64> (D-015), and Lean made arithmetic with Int<128> (ipv6 src/dst) illTyped. Go computes `+` `-` in 128 bits (two 64-bit halves with carry and borrow) and also compares in 128 bits. `*` was removed in dsl-types §9.1 (bit slices replace it), and `/` `%` bitwise and shift have no codegen (`ErrNotImplemented`).
@@ -370,6 +374,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Current Go behavior: all vectors compile. The 48-bit `sha` / `tha` compare with MAC literals, and also with integers and other fields, and take part in arithmetic (the 2026-12-19 addendum to D-036).
 - Status: Proposed
 - Reflected in: `pkg/kunai/protocols/arp.p4`, vectors `arp-*`
+- D-070 makes `mpls/arp` ill-typed. The child still validates its header under declared parents.
 
 ## D-043: the NSH vocabulary
 - Question: NSH (RFC 8300) has context headers whose shape depends on the MD type (type 1 is a fixed 16 bytes, type 2 is variable-length TLVs). How much to represent?
@@ -379,6 +384,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Current Go behavior: all vectors compile. The 24-bit `spi` reads as is in a bracket and in `where` (the 2026-12-19 addendum to D-036).
 - Status: Proposed
 - Reflected in: `pkg/kunai/protocols/nsh.p4` and `KUNAI_*_NSH_NEXT_PROTO` in `eth.p4` / `ipv4.p4` / `ipv6.p4` / `mpls.p4`, vectors `nsh-*`
+- D-070 retains the MD type check on declared edges. It cannot authorize another parent.
 
 ## D-044: the ERSPAN vocabulary
 - Question: should ERSPAN type II and type III (over GRE) be one protocol or two? How should the platform-specific subheader of type III (the O bit) be handled?
@@ -432,6 +438,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Current Go behavior: all vectors compile. Expressions that compare the 48-bit `sha` / `tha` with an integer compile as in D-042 (vectors `rarp-where-tha-int*`).
 - Status: Proposed
 - Reflected in: `pkg/kunai/protocols/rarp.p4`, vectors `rarp-*`, `arp-rarp-packet-reject`
+- D-070 makes `mpls/rarp` ill-typed. The child still validates its header under declared parents.
 
 ## D-050: the PPPoE discovery and session vocabulary
 - Question: PPPoE (RFC 2516) uses the same 6-byte header in the discovery stage (ethertype 0x8863) and the session stage (0x8864). In the session stage a PPP frame follows, and the PPP Protocol field decides its contents. Should this be one protocol, and should PPP be a separate layer?
@@ -462,6 +469,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Current Go behavior: all vectors compile.
 - Status: Proposed
 - Reflected in: `pkg/kunai/protocols/llc.p4`, vectors `llc-*`, `typ-llc-not-selfvalidating`
+- See D-070 for the SAP and control values that select IPv4 directly under LLC.
 
 ## D-053: the SNAP vocabulary and child edges
 - Question: should IEEE 802.2 SNAP (5 bytes: 24-bit OUI + 16-bit PID) be a separate layer or part of `llc`? Which OUI `0x000000` EtherTypes should connect as child edges?
@@ -489,6 +497,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Current Go behavior: all vectors compile. The 5-bit `pdu_type` supports `in [...]` with named constants for L1 / L2 / IIH / LSP / SNP groups.
 - Status: Proposed
 - Reflected in: `pkg/kunai/protocols/isis.p4`, vectors `isis-*`, `llc-alt-snap-stp-isis-*`, `typ-isis-terminal`
+- D-070 makes `mpls/isis` ill-typed. The child still validates its header under declared parents.
 
 ## D-056: the `pkt_len()` builtin (packet length)
 - Question: Filters need packet length in `where` clauses (like pcap-filter's `len`, `less`, and `greater`). How should it avoid colliding with protocol field names (`pkt_len`, `len`) and avoid truncation by the 512-byte scratch window or linear head length?
@@ -521,6 +530,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Left out: The 12-byte Collector reserved area, Terminator / v2 trailing TLVs, and separate vocabularies for Marker / OAM / ESMC. `lacp` is a terminal layer (`typ-lacp-terminal`).
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/lacp.p4`, vectors `lacp-*`, `typ-lacp-terminal`
+- D-070 makes `mpls/lacp` ill-typed. The child still validates its header under declared parents.
 
 ## D-060: the BFD vocabulary
 - Question: BFD Control (RFC 5880) uses UDP 3784 for Single-Hop (RFC 5881) and UDP 4784 for Multihop (RFC 5883), while UDP 3785 (BFD Echo) has an implementation-defined payload. How should BFD be dispatched and bounded?
@@ -537,6 +547,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Left out: Embedded inner IP packets after error messages and ICMP multi-part extensions.
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/icmp.p4`, vectors `icmp-aux-*`, `icmp-default-other-type-4b`
+- See D-070 for the quoted IPv4 packet after types 3 and 5.
 
 ## D-062: ICMPv6 aux headers
 - Question: `icmp6` previously exposed only the 4-byte common header, leaving Echo `id`/`seq`, Packet Too Big `mtu`, and NDP (NS / NA / RA) target addresses and flags unreachable.
@@ -545,6 +556,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Left out: Trailing NDP option TLVs (link-layer address options, etc.) and separate bodies for RS / Redirect.
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/icmp6.p4`, vectors `icmp6-aux-*`, `icmp6-default-other-type-4b`
+- See D-070 for the quoted IPv6 packet after Packet Too Big.
 
 ## D-063: IPsec NAT-T over UDP (`udp` → `esp`)
 - Question: RFC 3948 multiplexes ESP and IKEv2 (whose leading 4-byte Non-ESP Marker is zero) over UDP port 4500.
@@ -568,6 +580,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Left out: Encrypted Noise payloads, ephemeral public keys, MAC tags, and encapsulated inner packets.
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/wireguard.p4`, vectors `wireguard-*`, `typ-wireguard-terminal`
+- D-070 makes `mpls/wireguard` ill-typed. The child still validates its header under declared parents.
 
 ## D-066: the OSPF (OSPFv2 / OSPFv3) vocabulary
 - Question: OSPFv2 (RFC 2328, 24 B) and OSPFv3 (RFC 5340, 16 B) share IP protocol 89 and an identical 14-byte prefix (`version`..`checksum`), diverging only in the trailing octets.
@@ -600,6 +613,14 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Left out: The source connection ID. Extracting an 8-byte one would make a packet cut inside it stop matching `quic`, also for filters that do not read it (`quic-scid-truncated`). Also left out: destination connection IDs of other lengths, the token, the packet number and everything encrypted.
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/quic.p4`, vectors `quic-*`, `typ-quic-*`
+
+## D-070: Declared parent edges and self-validation
+- **Question** Can a parser that rejects some headers identify its protocol under any parent?
+- **Decision** Require a constant in the child for each possible parent, including alternation members and parents exposed when optional layers are absent. Field dispatch takes precedence. A non-self `NO_CHECK` edge uses the child's `requires` when nonempty. A readable mismatch skips an optional child. Once a field selects the child, a malformed header rejects. A self edge keeps plain NoCheck and can use a chain-end mark.
+- **Reason** Inferring an edge from the parser alone let a TCP source port look like an inner IP version. It also admitted unrelated pairs such as `tcp/geneve`. A declaration separates which pairs exist from how a packet selects one.
+- **Consequences** IP and SRv6 use protocol numbers 4 and 41. LLC selects IPv4 by both SAPs and UI control. Geneve selects IP by `protocol_type`. MPLS, GTP-U and direct UDP use explicit `NO_CHECK` edges for both IP versions. Only ICMP types 3 and 5 and ICMPv6 type 2 consume the second word before a quoted IP packet. VXLAN carries Ethernet.
+- **Status** Decided
+- **Reflected in** `ProtocolSpec.SelectDispatch`, `Eval/Check.lean` `checkEdge`, `Eval/Layer.lean` `dispatch`, vectors `edge-*` and `*-under-mpls-*`.
 
 ## Candidate issues on the Go side (not changed in this work)
 

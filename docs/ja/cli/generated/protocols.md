@@ -27,8 +27,8 @@ Bundled protocols (42):
   icmp      4 B  from ah, ipv4
   icmp6     4 B  from ah, ipv6, srv6
   igmp      8 B  from ah, ipv4
-  ipv4     20 B  from ah, eth, gre, nsh, pppoes, qinq, snap, srv6, vlan
-  ipv6     40 B  from ah, eth, gre, nsh, pppoes, qinq, snap, vlan
+  ipv4     20 B  from ah, eth, geneve, gre, gtp, icmp, ipv6, llc, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
+  ipv6     40 B  from ah, eth, geneve, gre, gtp, icmp6, ipv4, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
   isis      8 B  from llc
   lacp     46 B  from eth, qinq, snap, vlan
   llc       3 B  from eth, qinq, vlan
@@ -375,6 +375,7 @@ Options walk (parsed by parser block, 2 named options):
 Dispatched from: udp
 Dispatches to:
   via              -> eth
+  via protocol_type -> ipv4, ipv6
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -449,6 +450,8 @@ Aux header stacks:
          where all(gtp.exts.<field> == X)  quantifier (∀)
 
 Dispatched from: udp
+Dispatches to:
+  via              -> ipv4, ipv6
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -497,6 +500,8 @@ Aux headers:
     use: icmp.unreach.<field>  or  icmp[unreach.<field> == X]
 
 Dispatched from: ah, ipv4
+Dispatches to:
+  via type         -> ipv4
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -572,6 +577,8 @@ Aux headers:
     use: icmp6.ra.<field>  or  icmp6[ra.<field> == X]
 
 Dispatched from: ah, ipv6, srv6
+Dispatches to:
+  via type         -> ipv6
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -649,9 +656,9 @@ Options walk (parsed by parser block, 2 named options):
     pointer              bit<8>    @2
     use: ipv4.options.RR.<field>
 
-Dispatched from: ah, eth, gre, nsh, pppoes, qinq, snap, srv6, vlan
+Dispatched from: ah, eth, geneve, gre, gtp, icmp, ipv6, llc, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
 Dispatches to:
-  via protocol     -> ah, esp, gre, icmp, igmp, ospf, pim, sctp, tcp, udp, vrrp
+  via protocol     -> ah, esp, gre, icmp, igmp, ipv6, ospf, pim, sctp, tcp, udp, vrrp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -681,9 +688,9 @@ Aux header stacks:
          where any(ipv6.exts.<field> == X)  quantifier (∃)
          where all(ipv6.exts.<field> == X)  quantifier (∀)
 
-Dispatched from: ah, eth, gre, nsh, pppoes, qinq, snap, vlan
+Dispatched from: ah, eth, geneve, gre, gtp, icmp6, ipv4, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
 Dispatches to:
-  via next_header  -> ah, esp, gre, icmp6, ospf, pim, sctp, srv6, tcp, udp, vrrp
+  via next_header  -> ah, esp, gre, icmp6, ipv4, ospf, pim, sctp, srv6, tcp, udp, vrrp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -808,7 +815,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: eth, qinq, vlan
 Dispatches to:
-  via dsap, ssap, ctrl -> isis, snap, stp
+  via dsap, ssap, ctrl -> ipv4, isis, snap, stp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -849,7 +856,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: eth, gre, nsh, pppoes, qinq, vlan
 Dispatches to:
-  via              -> cw, eth
+  via              -> cw, eth, ipv4, ipv6
 ```
 
 ## nsh
@@ -1185,7 +1192,7 @@ Aux header stacks:
 
 Dispatched from: ipv6
 Dispatches to:
-  via next_header  -> ah, esp, gre, icmp6, ipv4, ospf, pim, sctp, tcp, udp
+  via next_header  -> ah, esp, gre, icmp6, ipv4, ipv6, ospf, pim, sctp, tcp, udp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -1363,6 +1370,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: ah, ipv4, ipv6, srv6
 Dispatches to:
+  via              -> ipv4, ipv6
   via dport        -> bfd, dhcp, geneve, gtp, pfcp, vxlan
   via dport, sport -> dns, esp, quic, wireguard
 ```

@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ast"
@@ -132,21 +133,38 @@ func flattenAltMembers(members []*ast.Layer) []*ast.Layer {
 	return out
 }
 
-// selectDispatch finds the strongest matching DispatchConst on spec
-// whose Parent equals parentName and wraps it in an ir.DispatchChoice.
-// When no const matches but the child's parser block self-validates
-// (e.g. ipv4 / ipv6 with `transition select(version) { ...; default:
-// reject; }`), we synthesize a DispatchSelfValidating choice — the
-// boundary emits nothing and the parser machine handles the check.
+// selectDispatch resolves a declared edge from the static parent.
 func selectDispatch(spec *vocab.ProtocolSpec, parentName string, pos ast.Position) (*ir.DispatchChoice, error) {
-	c := spec.SelectDispatchConst(parentName)
+	c := spec.SelectDispatch(parentName)
 	if c == nil {
-		if spec.IsSelfValidating() {
-			return &ir.DispatchChoice{Type: vocab.DispatchSelfValidating}, nil
-		}
-		return nil, errorf(pos, "no dispatch constant for %q under %q (declare KUNAI_%s_%s_<FIELD> or KUNAI_%s_%s_NO_CHECK in %s.p4, or have %s.p4 self-validate via a parser-block `transition select(...) { ...; default: reject; }`)", spec.Name, parentName, strings.ToUpper(spec.Name), strings.ToUpper(parentName), strings.ToUpper(spec.Name), strings.ToUpper(parentName), spec.Name, spec.Name)
+		return nil, missingDispatch(spec, parentName, pos, nil)
 	}
 	return &ir.DispatchChoice{Type: c.Type, Const: c}, nil
+}
+
+func missingDispatch(spec *vocab.ProtocolSpec, parent string, pos ast.Position, skipped []*ir.LayerInstance) error {
+	var parents []string
+	for _, c := range spec.Consts {
+		if c.Parent != "" {
+			parents = append(parents, c.Parent)
+		}
+	}
+	slices.Sort(parents)
+	allowed := spec.Name + " can only start a chain"
+	if len(parents) != 0 {
+		allowed = spec.Name + " can follow " + strings.Join(slices.Compact(parents), ", ")
+	}
+	var context string
+	if len(skipped) > 0 {
+		var names []string
+		for _, l := range skipped {
+			names = append(names, l.DisplayName()+l.QuantText())
+		}
+		context = fmt.Sprintf(" (%s follows %s when %s is absent)", spec.Name, parent, strings.Join(names, "/"))
+	}
+	prefix := "KUNAI_" + strings.ToUpper(spec.Name+"_"+parent)
+	return errorf(pos, "no dispatch constant for %q under %q%s. %s. To allow %s/%s, declare %s_<FIELD> or %s_NO_CHECK in %s.p4",
+		spec.Name, parent, context, allowed, parent, spec.Name, prefix, prefix, spec.Name)
 }
 
 // selectAltParentDispatch handles the case where this layer's parent
@@ -171,9 +189,9 @@ func selectAltParentDispatch(spec *vocab.ProtocolSpec, alts []*ir.LayerInstance,
 	var representative *vocab.DispatchConst
 	var repSpec *vocab.ProtocolSpec
 	for _, alt := range alts {
-		c := spec.SelectDispatchConst(alt.Spec.Name)
+		c := spec.SelectDispatch(alt.Spec.Name)
 		if c == nil {
-			return nil, errorf(pos, "no dispatch constant for %q under alternative %q (declare KUNAI_%s_%s_<FIELD> or KUNAI_%s_%s_NO_CHECK in %s.p4, or have %s.p4 self-validate via a parser-block `transition select(...) { ...; default: reject; }`)", spec.Name, alt.Spec.Name, strings.ToUpper(spec.Name), strings.ToUpper(alt.Spec.Name), strings.ToUpper(spec.Name), strings.ToUpper(alt.Spec.Name), spec.Name, spec.Name)
+			return nil, missingDispatch(spec, alt.Spec.Name, pos, nil)
 		}
 		altConsts = append(altConsts, c)
 		if representative == nil {
@@ -195,15 +213,12 @@ func selectAltParentDispatch(spec *vocab.ProtocolSpec, alts []*ir.LayerInstance,
 		AltConsts:     altConsts,
 		IsAltDiverged: diverged,
 	}
-	// Codegen for diverged dispatch only handles DispatchField (the
-	// per-alt offset / value pair fits the single LDX + JNE shape).
-	// NoCheck alts are already rejected by validateAlternatives, and
-	// SelfValidating + diverged-shape would need parser-machine
-	// integration that isn't planned.
+	// Codegen's matched-member switch emits a field check or a child
+	// probe per member; it has no branch for a plain no-check member.
 	if diverged {
 		for _, c := range altConsts {
-			if c.Type != vocab.DispatchField {
-				return nil, errorf(pos, "alternation alts disagree on dispatch for %q and at least one alt uses %s dispatch — codegen only handles diverged Field dispatch (per-alt JNE check)", spec.Name, c.Type)
+			if c.Type == vocab.DispatchNoCheck {
+				return nil, errorf(pos, "alternation alts disagree on dispatch for %q and at least one alt uses %s dispatch: codegen only mixes parent field checks and child header checks", spec.Name, c.Type)
 			}
 		}
 	}
