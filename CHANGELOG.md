@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.39.0](https://github.com/takehaya/bpf-ninja/compare/v0.38.0...v0.39.0) (2026-12-29)
+
+
+### 🎉 Features
+
+* **kunai:** read the inner IP packet of ESP without encryption ([#496](https://github.com/takehaya/bpf-ninja/issues/496)) ([ae6d909](https://github.com/takehaya/bpf-ninja/commit/ae6d90977a03071b4321eef469c1feb23c5d2aad))
+
+
+### 📝 Documentation
+
+* add 0.39.0 to the release history ([#498](https://github.com/takehaya/bpf-ninja/issues/498)) ([2a6d6e0](https://github.com/takehaya/bpf-ninja/commit/2a6d6e03c6faa874718e4078934f5c42903818b6))
+
 ## [0.38.0](https://github.com/takehaya/bpf-ninja/compare/v0.37.0...v0.38.0) (2026-12-29)
 
 
