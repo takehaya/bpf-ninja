@@ -362,9 +362,9 @@ func genBpfLoopChain(layer *ir.LayerInstance, index int, all []*ir.LayerInstance
 		// peek-miss path, and the pre-loop chain-end skip above. The
 		// no-op must use a register whose verifier type agrees on both
 		// paths: the skip paths never entered the helper, so R0 retains
-		// the scratch_start PTR_TO_MAP_VALUE; the bpf_loop path just
-		// reloaded it from ctx. R3 is caller-saved and would land as
-		// !read_ok on the miss path.
+		// the packet start pointer; the bpf_loop path just reloaded it
+		// from ctx. R3 is caller-saved and would land as !read_ok on the
+		// bpf_loop path.
 		mainInsns = append(mainInsns, asm.Mov.Reg(asm.R0, asm.R0).WithSymbol(chainDone))
 	}
 	if absentLabel != chainDone {
