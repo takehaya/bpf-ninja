@@ -213,12 +213,12 @@ func selectAltParentDispatch(spec *vocab.ProtocolSpec, alts []*ir.LayerInstance,
 		AltConsts:     altConsts,
 		IsAltDiverged: diverged,
 	}
-	// A field check and a child probe can share the matched-member
-	// switch. A blind cast still cannot distinguish absence.
+	// Codegen's matched-member switch emits a field check or a child
+	// probe per member; it has no branch for a plain no-check member.
 	if diverged {
 		for _, c := range altConsts {
 			if c.Type == vocab.DispatchNoCheck {
-				return nil, errorf(pos, "alternation alts disagree on dispatch for %q and at least one alt uses %s dispatch", spec.Name, c.Type)
+				return nil, errorf(pos, "alternation alts disagree on dispatch for %q and at least one alt uses %s dispatch: codegen only mixes parent field checks and child header checks", spec.Name, c.Type)
 			}
 		}
 	}
