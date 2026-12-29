@@ -3,6 +3,12 @@
 What changed for users in each release since 0.33.0, newest first.
 For earlier releases and the full list of commits, see [GitHub Releases](https://github.com/takehaya/bpf-ninja/releases).
 
+## 0.39.0 (2026-12-30)
+
+- A filter can read the IP packet inside an ESP tunnel that does not encrypt (NULL encryption), as in `eth/ipv4/esp[spi == 0x1001]/ipv4/tcp`. `esp/ipv4` and `esp/ipv6` were errors in 0.38.0. Select the tunnel by its SPI, because without it some encrypted packets match by chance. See [ESP without encryption](dsl-usage.md#esp-without-encryption).
+
+[All changes in 0.39.0](https://github.com/takehaya/bpf-ninja/releases/tag/v0.39.0)
+
 ## 0.38.0 (2026-12-29)
 
 - Filters for an IP packet inside another IP packet no longer match other traffic. `eth/ipv4/ipv6`, `eth/ipv6/ipv4` and `eth/ipv6/srv6/ipv6` checked only the IP version of the inner header, so some TCP packets matched, for example those with source port 24576 for `eth/ipv4/ipv6`. They now check the protocol number of the outer header. Captures and counts taken with one of these filters may include such packets.
