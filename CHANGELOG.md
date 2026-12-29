@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.38.0](https://github.com/takehaya/bpf-ninja/compare/v0.37.0...v0.38.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **kunai:** undeclared protocol pairs such as `vxlan/ipv4`, `mpls/arp`, `geneve/nsh` and `esp/ipv4` are errors. A custom protocol needs one constant for each protocol it can follow; `KUNAI_<CHILD>_<PARENT>_NO_CHECK = true` gives the old behaviour.
+
+### 🐛 Bug Fixes
+
+* **kunai:** load an optional layer behind a repeated one on Linux 6.1 to 6.15 ([#494](https://github.com/takehaya/bpf-ninja/issues/494)) ([11fb83f](https://github.com/takehaya/bpf-ninja/commit/11fb83f3d0a050590bc7296489a04e4f918f887a))
+* **kunai:** only chain protocols the vocabulary declares ([#492](https://github.com/takehaya/bpf-ninja/issues/492)) ([8493075](https://github.com/takehaya/bpf-ninja/commit/8493075e78a5fd09494f5a8ae951445ad34c1a3d))
+
+
+### 📝 Documentation
+
+* add 0.38.0 to the release history ([#495](https://github.com/takehaya/bpf-ninja/issues/495)) ([2000cfe](https://github.com/takehaya/bpf-ninja/commit/2000cfe779d197e37227269cc8a57b6228f102e8))
+
 ## [0.37.0](https://github.com/takehaya/bpf-ninja/compare/v0.36.3...v0.37.0) (2026-12-28)
 
 
