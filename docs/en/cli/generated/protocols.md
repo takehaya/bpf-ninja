@@ -376,8 +376,7 @@ Options walk (parsed by parser block, 2 named options):
 
 Dispatched from: udp
 Dispatches to:
-  via              -> eth
-  via protocol_type -> ipv4, ipv6, mpls, nsh
+  via protocol_type -> eth, ipv4, ipv6, mpls, nsh
 
 Notes:
   parser state machine (variable extension headers or self-validation)

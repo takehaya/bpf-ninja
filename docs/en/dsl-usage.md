@@ -56,7 +56,7 @@ See [All bundled protocols](cli/generated/protocols.md) for the declared pairs a
 | `vlan`, `qinq` | 802.1Q / 802.1ad | `qinq` tags can be stacked, as in `eth/qinq/qinq` and `eth/vlan/qinq` |
 | `cw` | EoMPLS control word | |
 | `mpls` | Label stack (details below) | Protocol 137 after `ipv4`, `ipv6`, `srv6` or `ah`. `udp/mpls` uses destination port 6635. `geneve/mpls` requires `protocol_type` 0x8847. |
-| `gre`, `vxlan`, `geneve` | Encapsulation | `udp/gre` uses destination port 4754. Use `vxlan/eth/ipv4` for VXLAN. Direct `geneve/ipv4` and `geneve/ipv6` require `protocol_type` 0x0800 and 0x86DD respectively. |
+| `gre`, `vxlan`, `geneve` | Encapsulation | `udp/gre` uses destination port 4754. Use `vxlan/eth/ipv4` for VXLAN. Geneve selects the payload by `protocol_type`: `geneve/eth` requires 0x6558, `geneve/ipv4` 0x0800 and `geneve/ipv6` 0x86DD. |
 | `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6 / AH / the SRH, or UDP port 4500 NAT-T) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). Use `esp[spi != 0]` on UDP/4500 to exclude IKEv2 Non-ESP Markers. End the chain at `esp` when the payload is encrypted. `esp/ipv4` and `esp/ipv6` read a tunnel without encryption (see [ESP without encryption](#esp-without-encryption)) |
 | `gtp` | GTP-U (fixed 8 B, plus an optional 4 B selected by the E/S/PN flags and a list of extension headers) | |
 | `srv6` | SRH (fixed 8 B plus the segment list). The segment list is available as an aux header stack, `srv6.segments[N]` | |
@@ -590,6 +590,9 @@ sudo bpf-ninja -i veth0 "eth/ipv4/udp/mpls+/ipv4/tcp[dport == 443]"
 
 # VXLAN inner Ethernet/IP/TCP
 sudo bpf-ninja -i veth0 "eth/ipv4/udp/vxlan/eth/ipv4/tcp"
+
+# Ethernet inside Geneve, with an inner IPv4 destination
+sudo bpf-ninja -i veth0 "eth/ipv4/udp/geneve/eth/ipv4[dst == 10.0.0.1]"
 
 # GTP-U inner IP, labelled outer/inner
 sudo bpf-ninja -i veth0 \

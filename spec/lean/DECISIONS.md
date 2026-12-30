@@ -623,6 +623,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - **状態** 決定
 - **反映先** `ProtocolSpec.SelectDispatch`、`Eval/Check.lean` の `checkEdge`、`Eval/Layer.lean` の `dispatch`、vectors `edge-*`、`*-under-mpls-*`。
 - 引用パケットを読むほかのエラーのタイプは D-073 を参照。
+- Geneve 直下の Ethernet は D-074 を参照。
 
 ## D-071: 暗号化しない ESP の中の IP (`esp` → `ipv4` / `ipv6`)
 - **論点** NULL encryption (RFC 2410) の ESP は、トンネルモードなら内側のパケットを読める。しかし ESP のヘッダーには暗号の種類も中身のプロトコルも書かれていない。`next_header` は末尾にあり、その後ろの ICV の長さも分からない。
@@ -648,6 +649,13 @@ vector id は `Kunai/Vectors/*.lean` を指します。
   そのため、内側の IP ヘッダーが条件を満たさないとフィルタはパケットを拒否する。
 - **状態** 決定
 - **反映先** `pkg/kunai/protocols/{icmp,icmp6,ipv4,ipv6}.p4`、vectors `quoteVectors`、`icmp-default-other-type-4b`、`icmp6-default-other-type-4b`。
+
+## D-074: Geneve 直下の Ethernet
+- **論点** Geneve にはペイロードの種類を表す `protocol_type` があるにもかかわらず、`geneve/eth` は `NO_CHECK` を使っていた。
+- **決定** 親にペイロードの種類を表すフィールドがあるときは常に子でそれを検査し、`NO_CHECK` はそのようなフィールドを持たない親だけに残す。`geneve/eth` には `geneve.protocol_type == 0x6558` (Transparent Ethernet Bridging、RFC 8926 §3.4) を要求し、`vxlan/eth` は `NO_CHECK` のままとする。
+- **帰結** `protocol_type` が 0x6558 でない Geneve パケットは、IP を直接運ぶものやフィールドを 0 のまま送る実装を含め、`geneve/eth` に一致しなくなる。`udp/(vxlan|geneve)/eth` のように alternation の直後で検査が分岐する dispatch にも、`NO_CHECK` の選択肢を含められる。
+- **状態** 決定
+- **反映先** `pkg/kunai/protocols/eth.p4`、`pkg/kunai/resolve/layer.go`、`pkg/kunai/codegen/codegen.go`、vectors `edge-geneve-eth*`、`edge-alt-*geneve*eth*`。
 
 ## Go 側への issue 候補 (この作業では変更しない)
 

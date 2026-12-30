@@ -625,6 +625,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - **Status** Decided
 - **Reflected in** `ProtocolSpec.SelectDispatch`, `Eval/Check.lean` `checkEdge`, `Eval/Layer.lean` `dispatch`, vectors `edge-*` and `*-under-mpls-*`.
 - See D-073 for the other error types that carry a quoted packet.
+- See D-074 for Ethernet under Geneve.
 
 ## D-071: IP inside ESP without encryption (`esp` → `ipv4` / `ipv6`)
 - **Question** ESP with NULL encryption (RFC 2410) carries a readable inner packet in tunnel mode, but its header names neither the encryption nor the payload protocol. `next_header` is in the trailer, behind a payload and in front of an ICV of unknown length.
@@ -650,6 +651,13 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
   A failed predicate rejects the packet where the filter previously treated the optional layer as absent.
 - **Status** Decided
 - **Reflected in** `pkg/kunai/protocols/{icmp,icmp6,ipv4,ipv6}.p4`, vectors `quoteVectors`, `icmp-default-other-type-4b` and `icmp6-default-other-type-4b`.
+
+## D-074: Ethernet under Geneve
+- **Question** `geneve/eth` used `NO_CHECK`, even though Geneve carries `protocol_type` to name its payload.
+- **Decision** A child checks the parent's payload-type field whenever the parent has one; `NO_CHECK` remains for parents without such a field. Require `geneve.protocol_type == 0x6558` (Transparent Ethernet Bridging, RFC 8926 §3.4) for `geneve/eth`, while `vxlan/eth` keeps `NO_CHECK`.
+- **Consequences** A Geneve packet whose `protocol_type` is not 0x6558 no longer matches `geneve/eth`, including direct IP payloads and senders that leave the field 0. A diverged dispatch after an alternation such as `udp/(vxlan|geneve)/eth` may now contain `NO_CHECK` members alongside checked members.
+- **Status** Decided
+- **Reflected in** `pkg/kunai/protocols/eth.p4`, `pkg/kunai/resolve/layer.go`, `pkg/kunai/codegen/codegen.go`, vectors `edge-geneve-eth*` and `edge-alt-*geneve*eth*`.
 
 ## Candidate issues on the Go side (not changed in this work)
 

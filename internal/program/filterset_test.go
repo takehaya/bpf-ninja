@@ -66,7 +66,7 @@ var FilterSet = []FilterSpec{
 	{ID: "F8", Expr: "eth/ipv6/srv6 where any(srv6.segments.addr == fc00::1)",
 		WantInsns: 356, Notes: "SRv6 segment-list any-quantifier (5G/SDN); element-driven segment walk (count = last_entry+1, derived) + post-walk R4 re-anchor to next-header at (last_entry+1)*16 from the same count (no annotations), any() read lowered to a bpf_loop callback"},
 	{ID: "F9", Expr: "eth/ipv4@outer/udp/geneve/eth/ipv4@inner/tcp where inner.dst == 10.0.0.1",
-		WantInsns: 292, Notes: "Geneve inner IPv4 dst (Cilium overlay / cloud VPC); inner offset resolved past the opt_len*4 options section via the counter-driven bulk-advance fallback"},
+		WantInsns: 302, Notes: "Geneve inner IPv4 dst (Cilium overlay / cloud VPC); inner offset resolved past the opt_len*4 options section via the counter-driven bulk-advance fallback"},
 	{ID: "F10", Expr: "eth/ipv4/tcp where tcp.options.MSS.value == 1460",
 		WantInsns: 295, Notes: "TCP option MSS via parser-counter walk"},
 }

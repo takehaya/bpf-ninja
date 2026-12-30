@@ -857,6 +857,8 @@ func TestResolveAlternationMixedNoCheckDispatch(t *testing.T) {
 	}{
 		{"eth/ipv4/udp/(gre|vxlan)/eth", 4, []vocab.DispatchType{vocab.DispatchField, vocab.DispatchNoCheck}},
 		{"eth/ipv4/udp/(vxlan|gre)/eth", 4, []vocab.DispatchType{vocab.DispatchNoCheck, vocab.DispatchField}},
+		{"eth/ipv4/udp/(geneve|vxlan)/eth", 4, []vocab.DispatchType{vocab.DispatchField, vocab.DispatchNoCheck}},
+		{"eth/ipv4/udp/(vxlan|geneve)/eth", 4, []vocab.DispatchType{vocab.DispatchNoCheck, vocab.DispatchField}},
 		{"eth/(nsh|mpls)/mpls{0,0}/eth", 2, []vocab.DispatchType{vocab.DispatchField, vocab.DispatchNoCheck}},
 		{"eth/(mpls|nsh)/mpls{0,0}/eth", 2, []vocab.DispatchType{vocab.DispatchNoCheck, vocab.DispatchField}},
 		{"eth/ipv4/udp/(geneve|mpls)/ipv4", 4, []vocab.DispatchType{vocab.DispatchField, vocab.DispatchSelfValidating}},

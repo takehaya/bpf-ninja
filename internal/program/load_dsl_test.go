@@ -289,6 +289,8 @@ var dslEntryExprs = []string{
 	"eth/ipv4@outer/udp/vxlan[vni==100]/eth/ipv4@inner/tcp[dport==80]",
 	"eth/ipv4/udp/vxlan[vni > 100]",
 	"eth/ipv4/udp/vxlan where vxlan.vni + 1 == 101",
+	"eth/ipv4/udp/geneve/eth",
+	"eth/ipv4/udp/(vxlan|geneve)/eth/ipv4/tcp",
 	"eth/ipv4/udp/geneve[vni in [100, 200..300]]",
 	"eth/nsh[spi==100]/ipv4/tcp",
 	"eth/ipv4/udp/pfcp[sess.seq == 9]",

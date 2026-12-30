@@ -3498,13 +3498,69 @@ vector edgeAltGeneveMplsIpv4Miss := {
   ast := { layers := [P "eth", P "ipv4", P "udp", .alt [{ name := "geneve" }, { name := "mpls" }], P "ipv4"] },
   packet := tunnelGeneve 0x86dd tunnelTcp, expected := .reject }
 
+-- Geneve Transparent Ethernet Bridging (D-074) -------------------------------
+
+def tunnelVxlan (body : Packet) : Packet :=
+  tunnelUdp 4789 (vxlan 100 ++ body)
+def tunnelInnerEthTo (dst : Nat) : Packet :=
+  eth 0x0800 ++ ipv4 6 (dst := dst) (totalLength := 45) ++ tcp 12345 80 ++ payload 5
+def tunnelGeneveOpt (proto : Nat) (body : Packet) : Packet :=
+  tunnelUdp 6081 ([2, 0] ++ be 2 proto ++ be 4 0 ++ [0x01, 0x02, 0x80, 0x01, 0, 0, 0, 42] ++ body)
+def altVxlanGeneveEthTcpL : List Layer :=
+  [P "eth", P "ipv4", P "udp", .alt [{ name := "vxlan" }, { name := "geneve" }], P "eth", P "ipv4", P "tcp"]
+def altGeneveVxlanEthTcpL : List Layer :=
+  [P "eth", P "ipv4", P "udp", .alt [{ name := "geneve" }, { name := "vxlan" }], P "eth", P "ipv4", P "tcp"]
+def altVxlanGeneveEthInnerL : List Layer :=
+  [P "eth", P "ipv4", P "udp", .alt [{ name := "vxlan" }, { name := "geneve" }], P "eth",
+   .proto { name := "ipv4", label := some "inner" }, P "tcp"]
+
+vector edgeGeneveEth := {
+  id := "edge-geneve-eth", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "eth"] },
+  packet := tunnelGeneve 0x6558 ethIPv4TCP, expected := .accept [] }
+vector edgeGeneveEthMiss := {
+  id := "edge-geneve-eth-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "eth"] },
+  packet := tunnelGeneve 0x0800 ethIPv4TCP, expected := .reject }
+vector edgeGeneveEthDirectIp := {
+  id := "edge-geneve-eth-direct-ip", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "eth"] },
+  packet := tunnelGeneve 0x0800 tunnelTcp, expected := .reject }
+vector edgeAltVxlanGeneveEthVxlan := {
+  id := "edge-alt-vxlan-geneve-eth-vxlan", ast := { layers := altVxlanGeneveEthTcpL },
+  packet := tunnelVxlan ethIPv4TCP, expected := .accept [] }
+vector edgeAltVxlanGeneveEthGeneve := {
+  id := "edge-alt-vxlan-geneve-eth-geneve", ast := { layers := altVxlanGeneveEthTcpL },
+  packet := tunnelGeneve 0x6558 ethIPv4TCP, expected := .accept [] }
+vector edgeAltVxlanGeneveEthMiss := {
+  id := "edge-alt-vxlan-geneve-eth-miss", ast := { layers := altVxlanGeneveEthTcpL },
+  packet := tunnelGeneve 0x0800 ethIPv4TCP, expected := .reject }
+vector edgeAltGeneveVxlanEthVxlan := {
+  id := "edge-alt-geneve-vxlan-eth-vxlan", ast := { layers := altGeneveVxlanEthTcpL },
+  packet := tunnelVxlan ethIPv4TCP, expected := .accept [] }
+vector edgeAltGeneveVxlanEthGeneve := {
+  id := "edge-alt-geneve-vxlan-eth-geneve", ast := { layers := altGeneveVxlanEthTcpL },
+  packet := tunnelGeneve 0x6558 ethIPv4TCP, expected := .accept [] }
+vector edgeAltGeneveVxlanEthMiss := {
+  id := "edge-alt-geneve-vxlan-eth-miss", ast := { layers := altGeneveVxlanEthTcpL },
+  packet := tunnelGeneve 0x0800 ethIPv4TCP, expected := .reject }
+vector edgeAltVxlanGeneveEthWhere := {
+  id := "edge-alt-vxlan-geneve-eth-where",
+  ast := { layers := altVxlanGeneveEthInnerL, cond := some (.litCmp (ff "inner" "dst") .eq (.ipv4 0xc0000201)) },
+  packet := tunnelGeneveOpt 0x6558 (tunnelInnerEthTo 0xc0000201), expected := .accept [] }
+vector edgeAltVxlanGeneveEthWhereMiss := {
+  id := "edge-alt-vxlan-geneve-eth-where-miss",
+  ast := { layers := altVxlanGeneveEthInnerL, cond := some (.litCmp (ff "inner" "dst") .eq (.ipv4 0xc0000201)) },
+  packet := tunnelGeneveOpt 0x6558 (tunnelInnerEthTo 0xc0000202), expected := .reject }
+
 def tunnelEdgeVectors : List Vector := [
   edgeGeneveNsh, edgeGeneveNshMiss, edgeNshNsh, edgeNshNshMiss,
   edgeGeneveMpls, edgeGeneveMplsMiss, edgeIpv4Mpls, edgeIpv4MplsMiss,
   edgeIpv6Mpls, edgeIpv6MplsMiss, edgeSrv6Mpls, edgeSrv6MplsMiss,
   edgeAhMpls, edgeAhMplsMiss, edgeUdpMpls, edgeUdpMplsMiss,
   edgeUdpGre, edgeUdpGreMiss, edgeNshPlus, edgeAltVlanMpls, edgeAltGeneveMpls,
-  edgeAltGeneveMplsIpv4Geneve, edgeAltGeneveMplsIpv4Mpls, edgeAltGeneveMplsIpv4Miss]
+  edgeAltGeneveMplsIpv4Geneve, edgeAltGeneveMplsIpv4Mpls, edgeAltGeneveMplsIpv4Miss,
+  edgeGeneveEth, edgeGeneveEthMiss, edgeGeneveEthDirectIp,
+  edgeAltVxlanGeneveEthVxlan, edgeAltVxlanGeneveEthGeneve, edgeAltVxlanGeneveEthMiss,
+  edgeAltGeneveVxlanEthVxlan, edgeAltGeneveVxlanEthGeneve, edgeAltGeneveVxlanEthMiss,
+  edgeAltVxlanGeneveEthWhere, edgeAltVxlanGeneveEthWhereMiss]
 
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors

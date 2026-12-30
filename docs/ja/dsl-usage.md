@@ -56,7 +56,7 @@ UDP の直後ではポート番号に関係なく IP バージョンを調べま
 | `vlan`、`qinq` | 802.1Q / 802.1ad | `qinq` は `eth/qinq/qinq` や `eth/vlan/qinq` のように重ねて書けます。 |
 | `cw` | EoMPLS Control Word | |
 | `mpls` | ラベルスタック（詳細は後述） | `ipv4`、`ipv6`、`srv6`、`ah` の直後ではプロトコル番号 137、`udp/mpls` では宛先ポート 6635、`geneve/mpls` では `protocol_type` 0x8847 に一致します。 |
-| `gre`、`vxlan`、`geneve` | encapsulation | `udp/gre` は宛先ポート 4754 に一致します。VXLAN では `vxlan/eth/ipv4` と書きます。`geneve/ipv4` は `protocol_type` が 0x0800、`geneve/ipv6` は 0x86DD の場合に一致します。 |
+| `gre`、`vxlan`、`geneve` | encapsulation | `udp/gre` は宛先ポート 4754 に一致します。VXLAN では `vxlan/eth/ipv4` と書きます。Geneve の `protocol_type` が 0x6558 なら `geneve/eth`、0x0800 なら `geneve/ipv4`、0x86DD なら `geneve/ipv6` と書きます。 |
 | `esp` | IPsec ESP (IPv4 / IPv6 / AH / SRH の protocol 50、または UDP 4500 の NAT-T) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。UDP 4500 で IKEv2 Non-ESP Marker を除外するには `esp[spi != 0]` を使います。中身が暗号化されている場合、chain は `esp` で終えます。暗号化しないトンネルは `esp/ipv4` と `esp/ipv6` で読めます（[暗号化しない ESP](#暗号化しない-esp)）。 |
 | `gtp` | GTP-U (固定 8 B + E/S/PN flag で optional 4 B + ext header 列) | |
 | `srv6` | SRH (固定 8 B + segment list) です。segment list は `srv6.segments[N]` で aux header stack として参照できます。 | |
@@ -590,6 +590,9 @@ sudo bpf-ninja -i veth0 "eth/ipv4/udp/mpls+/ipv4/tcp[dport == 443]"
 
 # VXLAN inner Ethernet/IP/TCP
 sudo bpf-ninja -i veth0 "eth/ipv4/udp/vxlan/eth/ipv4/tcp"
+
+# Geneve 内の Ethernet フレームを内側の IPv4 宛先で絞る
+sudo bpf-ninja -i veth0 "eth/ipv4/udp/geneve/eth/ipv4[dst == 10.0.0.1]"
 
 # GTP-U inner IP, ラベル付き outer/inner
 sudo bpf-ninja -i veth0 \
