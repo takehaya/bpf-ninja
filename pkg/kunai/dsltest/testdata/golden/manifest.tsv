@@ -176,6 +176,7 @@ xdp_entry	eth/ipv4/icmp where icmp.type == 8	-	code=4e32d32768604919 meta=5ee214
 xdp_entry	eth/ipv4/icmp where icmp.type == ECHO_REQUEST	-	code=4e32d32768604919 meta=5ee214e8b4c27377 main=202 cb=0
 xdp_entry	eth/ipv4/icmp/ipv4	-	code=5fcb685ecceacbd4 meta=5ee214e8b4c27377 main=292 cb=0
 xdp_entry	eth/ipv4/icmp/ipv4[dst == 192.0.2.1]	-	code=7e6967927d0b6802 meta=5ee214e8b4c27377 main=301 cb=0
+xdp_entry	eth/ipv4/icmp/ipv4[dst == 192.0.2.1]?	-	code=d16370d978df0cd9 meta=5ee214e8b4c27377 main=302 cb=0
 xdp_entry	eth/ipv4/icmp[echo_rep.id == 4660, echo_rep.seq == 6]	-	code=cf6936706b5f076b meta=5ee214e8b4c27377 main=223 cb=0
 xdp_entry	eth/ipv4/icmp[echo_req.id == 4660, echo_req.seq == 5]	-	code=6cdfe17e5241940b meta=5ee214e8b4c27377 main=223 cb=0
 xdp_entry	eth/ipv4/icmp[echo_req.id == 4660]	-	code=8ddd9841c252d4f8 meta=5ee214e8b4c27377 main=207 cb=0
@@ -605,6 +606,7 @@ xdp_entry	eth/ipv6/icmp6 where ((icmp6.na.flags & ROUTER) != 0) and (icmp6.na.ta
 xdp_entry	eth/ipv6/icmp6 where ((icmp6.ra.flags & MANAGED) != 0) and (icmp6.ra.router_lifetime == 1800)	-	code=709de4e10763ffd9 meta=5ee214e8b4c27377 main=372 cb=70
 xdp_entry	eth/ipv6/icmp6/ipv6	-	code=546e918eb7398c21 meta=5ee214e8b4c27377 main=548 cb=140
 xdp_entry	eth/ipv6/icmp6/ipv6[dst == 2001:0db8:0000:0000:0000:0000:0000:0001]	-	code=2b7e1fe74a295a9c meta=5ee214e8b4c27377 main=574 cb=140
+xdp_entry	eth/ipv6/icmp6/ipv6[dst == 2001:0db8:0000:0000:0000:0000:0000:0001]?	-	code=42c064b8fe78025b meta=5ee214e8b4c27377 main=577 cb=140
 xdp_entry	eth/ipv6/icmp6[echo_rep.seq == 9]	-	code=7472932896c4a0b2 meta=5ee214e8b4c27377 main=341 cb=70
 xdp_entry	eth/ipv6/icmp6[echo_req.id == 43981, echo_req.seq == 9]	-	code=1d49f8d369804404 meta=5ee214e8b4c27377 main=357 cb=70
 xdp_entry	eth/ipv6/icmp6[ns.target == fc00:0000:0000:0000:0000:0000:0000:0002]	-	code=482d7b7d972e980d meta=5ee214e8b4c27377 main=351 cb=70

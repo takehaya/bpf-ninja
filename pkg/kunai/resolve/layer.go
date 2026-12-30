@@ -60,7 +60,7 @@ func (r *resolver) resolveLayer(al *ast.Layer, parent *ir.LayerInstance) (*ir.La
 			err    error
 		)
 		if parent.Alternation != nil {
-			choice, err = selectAltParentDispatch(spec, parent.Alternation, al.Pos)
+			choice, err = selectAltParentDispatch(li, parent.Alternation)
 		} else {
 			choice, err = selectDispatch(spec, parent.Spec.Name, al.Pos)
 		}
@@ -183,7 +183,8 @@ func missingDispatch(spec *vocab.ProtocolSpec, parent string, pos ast.Position, 
 // Per-alt missing dispatch (the alt has no `<self>_<altname>_<field>`
 // const at all) is still a hard error — a divergence means each alt
 // resolves to a *different* const, not "no const for some alt".
-func selectAltParentDispatch(spec *vocab.ProtocolSpec, alts []*ir.LayerInstance, pos ast.Position) (*ir.DispatchChoice, error) {
+func selectAltParentDispatch(child *ir.LayerInstance, alts []*ir.LayerInstance) (*ir.DispatchChoice, error) {
+	spec, pos := child.Spec, child.Pos
 	altConsts := make([]*vocab.DispatchConst, 0, len(alts))
 	diverged := false
 	var representative *vocab.DispatchConst
@@ -218,7 +219,8 @@ func selectAltParentDispatch(spec *vocab.ProtocolSpec, alts []*ir.LayerInstance,
 	if diverged {
 		for _, c := range altConsts {
 			if c.Type == vocab.DispatchNoCheck {
-				return nil, errorf(pos, "alternation alts disagree on dispatch for %q and at least one alt uses %s dispatch: codegen only mixes parent field checks and child header checks", spec.Name, c.Type)
+				child.Unsupported = fmt.Sprintf("dispatch to %q mixes checked and unchecked alternatives. Write one filter per alternative", spec.Name)
+				break
 			}
 		}
 	}

@@ -98,8 +98,9 @@ UDP の直後ではポート番号に関係なく IP バージョンを調べま
 
 元のパケットの宛先でエラーを絞り込むには、内側の IP ヘッダーを指定します。
 例えば、192.0.2.1 宛ての traceroute に対する Time Exceeded 応答は `eth/ipv4/icmp[type == TIME_EXCEEDED]/ipv4[dst == 192.0.2.1]` で抽出できます。
-表に挙げたエラーのタイプでは、ICMP ヘッダーが 8 バイト必要です。
-メッセージがそれより短いと、`icmp[type == 11]` のようにタイプだけを指定しても一致しません。
+表に挙げたエラーのタイプでは、キャプチャしたパケットに ICMP メッセージの先頭から少なくとも 8 バイトが必要です。
+IPv4 の全長や IPv6 のペイロード長を参照しないため、リンク層のパディングも数えます。
+例えば、4 バイトの Time Exceeded メッセージでも、直後に Ethernet のパディングが 4 バイト以上残っていれば `icmp[type == 11]` に一致します。
 
 Parameter Problem の場合、`icmp.param.pointer`（8 ビット）と `icmp6.param.pointer`（32 ビット）は、元のパケットの先頭から問題の箇所までのバイト数を表します。
 
@@ -124,10 +125,10 @@ Linux の AES-GCM では先頭の数バイトがトンネルごとに固定な�
 |---|---|
 | (なし) | 必ず 1 回 |
 | `?` | 0 または 1 回 (optional) |
-| `+` | 1 回以上です。固定長 layer は bpf_loop で展開します。self edge を持つ parser-machine の layer (ipv4、ipv6) は、`<PROTO>_MAX_DEPTH` 個まで instance ごとに parser を展開し、その数は ipv4 が 8、ipv6 が 4 です。 |
+| `+` | 1 回以上です。固定長 layer は bpf_loop で展開します。self edge を持つ parser-machine の layer は instance ごとに parser を展開します。上限の `<PROTO>_MAX_DEPTH` は ipv4 と nsh が 8、ipv6 が 4 です。 |
 | `*` | 0 回以上で、先頭を peek して該当しなければスキップします。上限は `+` と同じです。 |
 | `{n}` | ちょうど n 回で、静的にアンロールし、`{n,n}` と等価です。chain-end 信号を持たない proto で `{1,1}` ≡ `1` であることは、`spec/lean/Kunai/Laws.lean` の `one_eq_range_layer` として Lean で保証しています。mpls では `{1,1}` がスタックの終端も要求します。 |
-| `{n,m}` | n〜m 回です。固定長 layer は m≤4 なら静的にアンロールし、それより大きければ bpf_loop を使います。self edge を持つ parser-machine の layer (ipv4、ipv6) は m≤8 まで書け、instance ごとに parser が動作します。 |
+| `{n,m}` | n〜m 回です。固定長 layer は m≤4 なら静的にアンロールし、それより大きければ bpf_loop を使います。self edge を持つ parser-machine の layer (ipv4、ipv6、nsh) は m≤8 まで書け、instance ごとに parser が動作します。 |
 | `{n,}` | n 回以上です。上限は `+` と同じで、n が `<PROTO>_MAX_DEPTH` を超える式は型エラーになります。 |
 
 - `{n,m}` で明示した m は `<PROTO>_MAX_DEPTH` に制限されません。`<PROTO>_MAX_DEPTH` が上限になるのは `+`、`*`、`{n,}` だけです。
@@ -538,6 +539,10 @@ codegen が enforce する MVP 制約は次のとおりです。
 - ネストした alt group は flatten され、`(a|b|c|d)` と等価に扱われます。
 - header size は alt 間で異なっていても構いません。サイズが異なる場合、後続 layer の field 参照は実行時 offset 経由になります。
 - alt 後の layer は各 alt に対する dispatch const を持っている必要があります。VLAN/QinQ → IPv4 のように全 alt で揃っていれば単一チェックになります。IPv4/IPv6 → TCP のように field が異なる場合も、alt ごとの dispatch (diverged dispatch) として動きます。
+
+直後の層に進むときに、検査する分岐と検査のない NoCheck の分岐が混じっていると、Go は `ErrNotImplemented` を返します。
+選択肢ごとにフィルタを分けてください。
+例えば、`eth/ipv4/udp/(geneve|mpls)/mpls+` は `eth/ipv4/udp/geneve/mpls+` と `eth/ipv4/udp/mpls/mpls+` に分けます。
 
 alternation は親の dispatch が一致した最初の alt を採用します。その alt の predicate や bounds が失敗しても、次の alt を試しません。この規則は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-004 で定めたもので、`dsl-types.md` の [E-Layer-Alt-First] にあたります。
 

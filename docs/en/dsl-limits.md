@@ -22,6 +22,7 @@ This section lists the forms that are well typed but that the generator does not
 | capture | Captures that take a list of fields are not generated. |
 | Alternation | From 2 to `altCountCap`, 4, alternatives. Alternations with a quantifier are not generated. |
 | Alternation | Cannot be the first layer. Cannot follow an optional layer whose dispatches do not agree. |
+| Alternation | The next layer cannot mix plain NoCheck with a parent field check or a child header check. For `eth/(vlan\|mpls)/mpls+`, write one filter per alternative. |
 | Repetition | A layer repeats at most `ChainCap`, 32 times (a resolver error). A layer with a parser machine repeats at most `staticMachineChainCap`, 8 instances. |
 | Repetition | A variable-length layer without a parser machine cannot repeat. Neither can a layer with a parser machine that has a chain-end rule. |
 | Parser machine | The depth of a single-state self-loop is at most 32, and a multi-state loop iterates at most 64 times. |

@@ -643,7 +643,11 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 ## D-073: Quoted packets in ICMP errors
 - **Question** Time Exceeded, Parameter Problem and ICMPv6 Destination Unreachable stopped at the common header. The quoted IP packet starts four bytes later.
 - **Decision** Read two words before `icmp/ipv4` for types 3, 5, 11 and 12 (RFC 792) and before `icmp6/ipv6` for types 1 through 4 (RFC 4443 §3). Skip the unused word with `pkt.advance(32)` as in the ERSPAN parser's fixed skip. Parameter Problem exposes `param.pointer` as 8 bits for ICMPv4 and 32 bits for ICMPv6.
-- **Consequences** Even when the filter ends at ICMP, types 11 and 12 in IPv4 and 1, 3 and 4 in IPv6 now require eight bytes. A shorter message fails even `icmp[type == 11]`. A complete header matches without a quote unless the filter asks for the inner packet. The default branch still accepts four bytes.
+- **Consequences** ICMPv4 types 11 and 12 and ICMPv6 types 1, 3 and 4 now require 8 bytes from the start of the ICMP message in the captured packet, even for a filter such as `icmp[type == 11]`.
+  Kunai ignores the IPv4 total length and IPv6 payload length, so link-layer padding counts.
+  The header alone suffices if the filter ends at ICMP. The default branch still accepts 4 bytes.
+  For these newly recognized types, `icmp/ipv4[...]?` and `icmp6/ipv6[...]?` now treat the quoted packet as present.
+  A failed predicate rejects the packet where the filter previously treated the optional layer as absent.
 - **Status** Decided
 - **Reflected in** `pkg/kunai/protocols/{icmp,icmp6,ipv4,ipv6}.p4`, vectors `quoteVectors`, `icmp-default-other-type-4b` and `icmp6-default-other-type-4b`.
 

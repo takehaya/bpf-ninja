@@ -78,7 +78,7 @@ func redispatch(l, parent *ir.LayerInstance) error {
 			err    error
 		)
 		if parent.Alternation != nil {
-			choice, err = selectAltParentDispatch(m.Spec, parent.Alternation, m.Pos)
+			choice, err = selectAltParentDispatch(m, parent.Alternation)
 		} else {
 			choice, err = selectDispatch(m.Spec, parent.Spec.Name, m.Pos)
 		}

@@ -183,7 +183,6 @@ Typical messages from the resolver:
 | `no dispatch constant for "foo" under "udp"` | The message lists the parents declared in `foo.p4` and explains which optional layers expose this pair. The same rule applies to every alternative. |
 | `repeated foo needs a dispatch constant under itself` | A quantifier that can repeat two or more times has no dispatch to itself. |
 | `chain depth N on vlan exceeds 32` | The repetition of a layer exceeds `ChainCap`, 32. |
-| `alternation alts disagree on dispatch for "tcp" and at least one alt uses ... dispatch` | The alternatives need different checks and one uses plain NoCheck. |
 | `label "x" collides with protocol name`, `duplicate label "x"` | The label equals a protocol name, or is used twice. |
 | `protocol "ipv4" has 3 labeled instances; MVP supports up to 2` | One protocol has too many labels. |
 | `unknown label or protocol "x"`, `protocol "x" is ambiguous` | The head of a field path in the where clause does not identify one layer. |
@@ -209,6 +208,7 @@ The limit values are in the table in [§7.1](dsl-limits.md#71-limits-and-errnoti
 | Gist of the message | Meaning |
 |---|---|
 | `alternation with N alts exceeds MVP cap 4` | The alternatives exceed `altCountCap`. |
+| `dispatch to "mpls" mixes checked and unchecked alternatives` | The next layer uses plain NoCheck after one alternative and a check after another. Write one filter per alternative. |
 | `{1,9} on "ipv4" unrolls to 9 parser machines, more than the 8 supported` | The repetition of a layer with a parser machine exceeds `staticMachineChainCap`. |
 | `parser machine P self-loop depth N exceeds cap M`, `multi-state self-loop depth N exceeds cap M` | The iterations of a parser machine loop exceed the limit. |
 | `callback "..." has N branch instructions (threshold 64)` | The branches of a bpf_loop callback exceed `callbackBranchThreshold`. |

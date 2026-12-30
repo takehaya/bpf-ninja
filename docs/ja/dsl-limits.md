@@ -22,6 +22,7 @@
 | capture | フィールドの列を取る capture は生成しません。 |
 | alternation | 選択肢の数は 2 から `altCountCap` の 4 までです。量化子を付けた alternation は生成しません。 |
 | alternation | 先頭の層には置けません。dispatch が揃わない optional な層の後ろにも置けません。 |
+| alternation | 直後の層では、検査のない NoCheck と、親のフィールドや子のヘッダーを検査する分岐を併用できません。`eth/(vlan\|mpls)/mpls+` は選択肢ごとにフィルタを分けます。 |
 | 繰り返し | 層の繰り返しは `ChainCap` の 32 回までです (resolver のエラー)。parser machine の層の繰り返しは `staticMachineChainCap` の 8 instance までです。 |
 | 繰り返し | parser machine を持たない可変長の層は繰り返せません。chain-end のルールを持つ parser machine の層も繰り返せません。 |
 | parser machine | 1 つの state の self-loop の深さは 32、multi-state loop の反復回数は 64 までです。 |

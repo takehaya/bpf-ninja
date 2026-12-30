@@ -98,8 +98,9 @@ The `quic` layer recognizes QUIC by the UDP port only, so a filter can match oth
 
 Use the inner IP header to filter errors by the destination of the original packet.
 For example, `eth/ipv4/icmp[type == TIME_EXCEEDED]/ipv4[dst == 192.0.2.1]` matches Time Exceeded replies to traceroute probes sent to 192.0.2.1.
-For all the error types in the table, Kunai requires the full eight-byte ICMP header.
-Even `icmp[type == 11]` fails to match a shorter message.
+For each error type in the table, Kunai needs at least 8 bytes from the start of the ICMP message in the captured packet.
+It ignores the IPv4 total length and IPv6 payload length, so link-layer padding counts.
+For example, a 4-byte Time Exceeded message matches `icmp[type == 11]` if the capture includes at least 4 bytes of Ethernet padding after it.
 
 For Parameter Problem, `icmp.param.pointer` (8 bits) and `icmp6.param.pointer` (32 bits) give the byte offset of the error from the start of the original packet.
 
@@ -124,10 +125,10 @@ A quantifier follows a layer and expresses consecutive occurrences.
 |---|---|
 | (none) | Exactly once |
 | `?` | 0 or 1 times (optional) |
-| `+` | 1 or more times. Fixed-length layers expand with bpf_loop. Parser-machine layers with a self edge (ipv4, ipv6) expand once per instance up to `<PROTO>_MAX_DEPTH` (8 for ipv4, 4 for ipv6) |
+| `+` | 1 or more times. Fixed-length layers expand with bpf_loop. Parser-machine layers with a self edge (ipv4, ipv6, nsh) expand once per instance up to `<PROTO>_MAX_DEPTH` (8 for ipv4 and nsh, 4 for ipv6) |
 | `*` | 0 or more times (skipped by a peek at the start). The bound is the same as for `+` |
 | `{n}` | Exactly n times (static unroll, equivalent to `{n,n}`). `{1,1}` ≡ `1` is proved in Lean for protocols without a chain-end signal: `spec/lean/Kunai/Laws.lean: one_eq_range_layer`. For mpls, `{1,1}` also requires the end of the stack |
-| `{n,m}` | n to m times. Fixed-length layers unroll statically for m≤4 and use bpf_loop above that. Parser-machine layers with a self edge (ipv4, ipv6) accept m≤8, running the parser once per instance |
+| `{n,m}` | n to m times. Fixed-length layers unroll statically for m≤4 and use bpf_loop above that. Parser-machine layers with a self edge (ipv4, ipv6, nsh) accept m≤8, running the parser once per instance |
 | `{n,}` | n or more times. The bound is the same as for `+`, and an expression whose n exceeds `<PROTO>_MAX_DEPTH` is a type error |
 
 - An explicit `m` in `{n,m}` is not limited by `<PROTO>_MAX_DEPTH`. That bound applies only to `+`, `*`, and `{n,}`.
@@ -538,6 +539,10 @@ The codegen enforces these MVP restrictions:
 - Nested alternation groups are flattened and treated as equivalent to `(a|b|c|d)`
 - Header sizes may differ between alternatives. When they do, field references in later layers use run-time offsets
 - The layer after the alternation must have a dispatch const for each alternative. When all alternatives share it (VLAN/QinQ → IPv4), it uses a single check. When the field differs (IPv4/IPv6 → TCP), it uses a per-alternative dispatch (diverged dispatch).
+
+If the next layer needs a check after one alternative and uses plain NoCheck after another, Go returns `ErrNotImplemented`.
+Write one filter per alternative.
+For example, split `eth/ipv4/udp/(geneve|mpls)/mpls+` into `eth/ipv4/udp/geneve/mpls+` and `eth/ipv4/udp/mpls/mpls+`.
 
 An alternation takes the first alternative whose parent dispatch matches. It does not try the next one, even if that alternative's predicate or bounds check fails. This rule comes from D-004 in [Kunai semantics decision log](spec/lean-decisions.md) and corresponds to [E-Layer-Alt-First] in `dsl-types.md`.
 

@@ -2694,7 +2694,7 @@ vector icmpEchoTrunc := {
 vector icmpOtherDefault4B := {
   id := "icmp-default-other-type-4b",
   ast := { layers := [P "eth", P "ipv4", .proto { name := "icmp", preds := [.cmp (f "type") .eq (.ident "TIME_EXCEEDED")] }] },
-  packet := eth 0x0800 ++ ipv4 1 ++ [11, 0, 0, 0], expected := .reject,
+  packet := eth 0x0800 ++ ipv4 1 (totalLength := 24) ++ [11, 0, 0, 0], expected := .reject,
   note := "D-073: Time Exceeded requires the second word even for a type-only filter" }
 
 vector icmp6EchoReqAux := {
@@ -3079,20 +3079,20 @@ def quicVectors : List Vector := [
 
 -- IP packets quoted in ICMP errors (D-073) ----------------------------------
 
-def quote4Dst : Filter :=
-  { layers := icmpL ++ [.proto { name := "ipv4", preds := [.cmp (f "dst") .eq (.ipv4 0xc0000201)] }] }
-def quote6Dst : Filter :=
+def quote4Dst (q : Quant := .one) : Filter :=
+  { layers := icmpL ++ [.proto { name := "ipv4", quant := q, preds := [.cmp (f "dst") .eq (.ipv4 0xc0000201)] }] }
+def quote6Dst (q : Quant := .one) : Filter :=
   { layers := [P "eth", P "ipv6", P "icmp6",
-               .proto { name := "ipv6", preds := [.cmp (f "dst") .eq (.ipv6 0x20010db8000000000000000000000001)] }] }
+               .proto { name := "ipv6", quant := q, preds := [.cmp (f "dst") .eq (.ipv6 0x20010db8000000000000000000000001)] }] }
 /-- The invoking UDP probe, starting after the two words of the error. -/
 def probe4 (dst : Nat := 0xc0000201) : Packet := ipv4 17 (dst := dst) (totalLength := 28) ++ udp 1234 33434
 def probe6 (dst : Nat := 0x20010db8000000000000000000000001) : Packet :=
   ipv6 17 (dst := dst) (payloadLength := 8) ++ udp 1234 33434
 
-def quoted4 (typ : Nat) (word : Nat := 0) : Packet :=
-  eth 0x0800 ++ ipv4 1 (totalLength := 56) ++ [UInt8.ofNat typ, 0, 0, 0] ++ be 4 word
-def quoted6 (typ : Nat) (word : Nat := 0) : Packet :=
-  eth 0x86dd ++ ipv6 58 (payloadLength := 56) ++ [UInt8.ofNat typ, 0, 0, 0] ++ be 4 word
+def quoted4 (typ : Nat) (word : Nat := 0) (quoteLen : Nat := 28) : Packet :=
+  eth 0x0800 ++ ipv4 1 (totalLength := 28 + quoteLen) ++ [UInt8.ofNat typ, 0, 0, 0] ++ be 4 word
+def quoted6 (typ : Nat) (word : Nat := 0) (quoteLen : Nat := 48) : Packet :=
+  eth 0x86dd ++ ipv6 58 (payloadLength := 8 + quoteLen) ++ [UInt8.ofNat typ, 0, 0, 0] ++ be 4 word
 
 vector quoteTime4 := {
   id := "quote-time4", ast := quote4Dst,
@@ -3103,6 +3103,10 @@ vector quoteTime4Miss := {
 vector quoteOtherDst4 := {
   id := "quote-other-dst4", ast := quote4Dst,
   packet := quoted4 11 ++ probe4 0xc0000202, expected := .reject }
+vector quoteOptionalOtherDst4 := {
+  id := "quote-optional-other-dst4", ast := quote4Dst .opt,
+  packet := quoteOtherDst4.packet, expected := .reject,
+  note := "D-073: the quote is present, so the destination must match" }
 vector quoteParam4 := {
   id := "quote-param4", ast := quote4Dst,
   packet := quoted4 12 0x09000000 ++ probe4, expected := .accept [] }
@@ -3118,6 +3122,10 @@ vector quoteTime6Miss := {
 vector quoteOtherDst6 := {
   id := "quote-other-dst6", ast := quote6Dst,
   packet := quoted6 3 ++ probe6 0x20010db8000000000000000000000002, expected := .reject }
+vector quoteOptionalOtherDst6 := {
+  id := "quote-optional-other-dst6", ast := quote6Dst .opt,
+  packet := quoteOtherDst6.packet, expected := .reject,
+  note := "D-073: the quote is present, so the destination must match" }
 vector quoteParam6 := {
   id := "quote-param6", ast := quote6Dst,
   packet := quoted6 4 6 ++ probe6, expected := .accept [] }
@@ -3125,22 +3133,26 @@ vector quoteParam6 := {
 -- The same second word is required even when the chain ends at ICMP.
 vector icmpTimestamp4B := {
   id := "icmp-timestamp-4b", ast := icmpPred (.cmp (f "type") .eq (.ident "TIMESTAMP_REQUEST")),
-  packet := eth 0x0800 ++ ipv4 1 ++ [13, 0, 0, 0], expected := .accept [] }
+  packet := eth 0x0800 ++ ipv4 1 (totalLength := 24) ++ [13, 0, 0, 0], expected := .accept [] }
 vector icmpTimeFull := {
   id := "icmp-time-full", ast := icmpPred (.cmp (f "type") .eq (.ident "TIME_EXCEEDED")),
-  packet := icmpAuxPkt 11, expected := .accept [] }
+  packet := quoted4 11 0 0, expected := .accept [] }
+vector icmpTimePadded := {
+  id := "icmp-time-padded", ast := icmpOtherDefault4B.ast,
+  packet := icmpOtherDefault4B.packet ++ List.replicate 22 0, expected := .accept [],
+  note := "D-073: Ethernet padding supplies the second word beyond the IPv4 total length" }
 vector icmpParamShort := {
   id := "icmp-param-short", ast := { layers := icmpL },
-  packet := (icmpAuxPkt 12 0 0x09000000).take 41, expected := .reject }
+  packet := (quoted4 12 0x09000000 0).take 41, expected := .reject }
 vector icmp6UnreachShort := {
   id := "icmp6-unreach-short", ast := { layers := [P "eth", P "ipv6", P "icmp6"] },
   packet := icmp6AuxPkt 1 0 (be 3 0), expected := .reject }
 vector icmp6RS4B := {
   id := "icmp6-rs-4b", ast := icmp6Pred (.cmp (f "type") .eq (.ident "ROUTER_SOLICIT")),
-  packet := icmp6AuxPkt 133, expected := .accept [] }
+  packet := eth 0x86dd ++ ipv6 58 (payloadLength := 4) ++ [133, 0, 0, 0], expected := .accept [] }
 vector icmp6TimeFull := {
   id := "icmp6-time-full", ast := icmp6Pred (.cmp (f "type") .eq (.ident "TIME_EXCEEDED")),
-  packet := icmp6AuxPkt 3 0 (be 4 0), expected := .accept [] }
+  packet := quoted6 3 0 0, expected := .accept [] }
 vector icmp6ParamShort := {
   id := "icmp6-param-short", ast := { layers := [P "eth", P "ipv6", P "icmp6"] },
   packet := icmp6AuxPkt 4 0 (be 3 0), expected := .reject }
@@ -3148,28 +3160,28 @@ vector icmp6ParamShort := {
 def paramPointer (n : Nat) : Predicate := .cmp (fp ["param", "pointer"]) .eq (.int n)
 vector icmpParamPointer := {
   id := "icmp-param-pointer", ast := icmpPred (paramPointer 9),
-  packet := icmpAuxPkt 12 0 0x09000000, expected := .accept [] }
+  packet := quoted4 12 0x09000000 0, expected := .accept [] }
 vector icmpParamPointerMiss := {
   id := "icmp-param-pointer-miss", ast := icmpPred (paramPointer 9),
-  packet := icmpAuxPkt 5 0 0x09000000, expected := .reject }
+  packet := quoted4 5 0x09000000 0, expected := .reject }
 vector icmpParamOtherPointer := {
   id := "icmp-param-other-pointer", ast := icmpPred (paramPointer 9),
-  packet := icmpAuxPkt 12 0 0x08000000, expected := .reject }
+  packet := quoted4 12 0x08000000 0, expected := .reject }
 vector icmp6ParamPointer := {
   id := "icmp6-param-pointer", ast := icmp6Pred (paramPointer 260),
-  packet := icmp6AuxPkt 4 0 (be 4 260), expected := .accept [] }
+  packet := quoted6 4 260 0, expected := .accept [] }
 vector icmp6ParamPointerMiss := {
   id := "icmp6-param-pointer-miss", ast := icmp6Pred (paramPointer 260),
-  packet := icmp6AuxPkt 2 0 (be 4 260), expected := .reject }
+  packet := quoted6 2 260 0, expected := .reject }
 vector icmp6ParamOtherPointer := {
   id := "icmp6-param-other-pointer", ast := icmp6Pred (paramPointer 260),
-  packet := icmp6AuxPkt 4 0 (be 4 0x01000104), expected := .reject,
+  packet := quoted6 4 0x01000104 0, expected := .reject,
   note := "Only the high byte of the 32-bit pointer differs" }
 
 def quoteVectors : List Vector := [
-  quoteTime4, quoteTime4Miss, quoteOtherDst4, quoteParam4,
-  quoteUnreach6, quoteTime6, quoteTime6Miss, quoteOtherDst6, quoteParam6,
-  icmpTimestamp4B, icmpTimeFull, icmpParamShort, icmp6UnreachShort, icmp6RS4B, icmp6TimeFull,
+  quoteTime4, quoteTime4Miss, quoteOtherDst4, quoteOptionalOtherDst4, quoteParam4,
+  quoteUnreach6, quoteTime6, quoteTime6Miss, quoteOtherDst6, quoteOptionalOtherDst6, quoteParam6,
+  icmpTimestamp4B, icmpTimeFull, icmpTimePadded, icmpParamShort, icmp6UnreachShort, icmp6RS4B, icmp6TimeFull,
   icmp6ParamShort, icmpParamPointer, icmpParamPointerMiss, icmpParamOtherPointer,
   icmp6ParamPointer, icmp6ParamPointerMiss, icmp6ParamOtherPointer]
 
@@ -3398,70 +3410,88 @@ def parentEdgeVectors : List Vector := [
 
 -- Encapsulation by EtherType, next protocol or UDP port (D-072) -------------
 
+def tunnelUdp (port : Nat) (body : Packet) : Packet :=
+  eth 0x0800 ++ ipv4 17 (totalLength := 28 + body.length) ++ udp 1234 port (8 + body.length) ++ body
+def tunnelGeneve (proto : Nat) (body : Packet) : Packet :=
+  tunnelUdp 6081 ([0, 0] ++ be 2 proto ++ be 4 0 ++ body)
+def tunnelTcp : Packet := ipv4 6 (totalLength := 45) ++ tcp 12345 80 ++ payload 5
+def tunnelMpls : Packet := mpls 100 1 ++ probe4
+
 vector edgeGeneveNsh := {
   id := "edge-geneve-nsh", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "nsh"] },
-  packet := directGeneve 0x894f ++ nshMd1 1 ++ nshInner, expected := .accept [] }
+  packet := tunnelGeneve 0x894f (nshMd1 1 ++ tunnelTcp), expected := .accept [] }
 vector edgeGeneveNshMiss := {
   id := "edge-geneve-nsh-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "nsh"] },
-  packet := directGeneve 0x0800 ++ nshMd1 1 ++ nshInner, expected := .reject }
+  packet := tunnelGeneve 0x0800 (nshMd1 1 ++ tunnelTcp), expected := .reject }
 vector edgeNshNsh := {
   id := "edge-nsh-nsh", ast := { layers := [P "eth", P "nsh", P "nsh"] },
-  packet := nshPkt (nshMd1 4 ++ nshHdr 2 1 2), expected := .accept [] }
+  packet := nshPkt (nshMd1 4 ++ nshHdr 2 1 2) tunnelTcp, expected := .accept [] }
 vector edgeNshNshMiss := {
   id := "edge-nsh-nsh-miss", ast := { layers := [P "eth", P "nsh", P "nsh"] },
-  packet := nshPkt (nshMd1 1 ++ nshHdr 2 1 2), expected := .reject }
+  packet := nshPkt (nshMd1 1 ++ nshHdr 2 1 2) tunnelTcp, expected := .reject }
 vector edgeNshPlus := {
   id := "edge-nsh-plus", ast := { layers := [P "eth", Pq "nsh" .plus, P "ipv4", P "tcp"] },
-  packet := nshPkt (nshMd1 4 ++ nshHdr 2 1 2), expected := .accept [] }
+  packet := nshPkt (nshMd1 4 ++ nshHdr 2 1 2) tunnelTcp, expected := .accept [] }
 vector edgeGeneveMpls := {
   id := "edge-geneve-mpls", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "mpls"] },
-  packet := directGeneve 0x8847 ++ mpls 100 1, expected := .accept [] }
+  packet := tunnelGeneve 0x8847 tunnelMpls, expected := .accept [] }
 vector edgeGeneveMplsMiss := {
   id := "edge-geneve-mpls-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "mpls"] },
-  packet := directGeneve 0x0800 ++ mpls 100 1, expected := .reject }
+  packet := tunnelGeneve 0x0800 tunnelMpls, expected := .reject }
 vector edgeIpv4Mpls := {
   id := "edge-ipv4-mpls", ast := { layers := [P "eth", P "ipv4", P "mpls"] },
-  packet := eth 0x0800 ++ ipv4 137 ++ mpls 100 1, expected := .accept [] }
+  packet := eth 0x0800 ++ ipv4 137 (totalLength := 52) ++ tunnelMpls, expected := .accept [] }
 vector edgeIpv4MplsMiss := {
   id := "edge-ipv4-mpls-miss", ast := { layers := [P "eth", P "ipv4", P "mpls"] },
-  packet := eth 0x0800 ++ ipv4 47 ++ mpls 100 1, expected := .reject }
+  packet := eth 0x0800 ++ ipv4 47 (totalLength := 52) ++ tunnelMpls, expected := .reject }
 vector edgeIpv6Mpls := {
   id := "edge-ipv6-mpls", ast := { layers := [P "eth", P "ipv6", P "mpls"] },
-  packet := eth 0x86dd ++ ipv6 137 ++ mpls 100 1, expected := .accept [] }
+  packet := eth 0x86dd ++ ipv6 137 (payloadLength := 32) ++ tunnelMpls, expected := .accept [] }
 vector edgeIpv6MplsMiss := {
   id := "edge-ipv6-mpls-miss", ast := { layers := [P "eth", P "ipv6", P "mpls"] },
-  packet := eth 0x86dd ++ ipv6 47 ++ mpls 100 1, expected := .reject }
+  packet := eth 0x86dd ++ ipv6 47 (payloadLength := 32) ++ tunnelMpls, expected := .reject }
 vector edgeSrv6Mpls := {
   id := "edge-srv6-mpls", ast := { layers := [P "eth", P "ipv6", P "srv6", P "mpls"] },
-  packet := eth 0x86dd ++ ipv6 43 ++ srv6Hdr1 137 ++ mpls 100 1, expected := .accept [] }
+  packet := eth 0x86dd ++ ipv6 43 (payloadLength := 56) ++ srv6Hdr1 137 ++ tunnelMpls, expected := .accept [] }
 vector edgeSrv6MplsMiss := {
   id := "edge-srv6-mpls-miss", ast := { layers := [P "eth", P "ipv6", P "srv6", P "mpls"] },
-  packet := eth 0x86dd ++ ipv6 43 ++ srv6Hdr1 47 ++ mpls 100 1, expected := .reject }
+  packet := eth 0x86dd ++ ipv6 43 (payloadLength := 56) ++ srv6Hdr1 47 ++ tunnelMpls, expected := .reject }
 vector edgeAhMpls := {
   id := "edge-ah-mpls", ast := { layers := [P "eth", P "ipv4", P "ah", P "mpls"] },
-  packet := ahPkt (ahHdr 137 4) (mpls 100 1), expected := .accept [] }
+  packet := eth 0x0800 ++ ipv4 51 (totalLength := 76) ++ ahHdr 137 4 ++ tunnelMpls, expected := .accept [] }
 vector edgeAhMplsMiss := {
   id := "edge-ah-mpls-miss", ast := { layers := [P "eth", P "ipv4", P "ah", P "mpls"] },
-  packet := ahPkt (ahHdr 47 4) (mpls 100 1), expected := .reject }
+  packet := eth 0x0800 ++ ipv4 51 (totalLength := 76) ++ ahHdr 47 4 ++ tunnelMpls, expected := .reject }
 vector edgeUdpMpls := {
   id := "edge-udp-mpls", ast := { layers := [P "eth", P "ipv4", P "udp", P "mpls"] },
-  packet := directUdp 6635 ++ mpls 100 1, expected := .accept [] }
+  packet := tunnelUdp 6635 tunnelMpls, expected := .accept [] }
 vector edgeUdpMplsMiss := {
   id := "edge-udp-mpls-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "mpls"] },
-  packet := directUdp 6636 ++ mpls 100 1, expected := .reject }
+  packet := tunnelUdp 6636 tunnelMpls, expected := .reject }
 vector edgeUdpGre := {
   id := "edge-udp-gre", ast := { layers := [P "eth", P "ipv4", P "udp", P "gre"] },
-  packet := directUdp 4754 ++ greHdr1 0x0800 ++ ipv4 6, expected := .accept [] }
+  packet := tunnelUdp 4754 (greHdr1 0x0800 ++ tunnelTcp), expected := .accept [] }
 vector edgeUdpGreMiss := {
   id := "edge-udp-gre-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "gre"] },
-  packet := directUdp 4755 ++ greHdr1 0x0800 ++ ipv4 6, expected := .reject }
+  packet := tunnelUdp 4755 (greHdr1 0x0800 ++ tunnelTcp), expected := .reject }
+
+vector edgeAltVlanMpls := {
+  id := "edge-alt-vlan-mpls",
+  ast := { layers := [P "eth", .alt [{ name := "vlan" }, { name := "mpls" }], Pq "mpls" .plus] },
+  packet := eth 0x8100 ++ vlan 1 0x8847 ++ tunnelMpls, expected := .accept [],
+  goStatus := .notImplemented, note := "Go cannot combine the VLAN EtherType check with MPLS self-dispatch" }
+vector edgeAltGeneveMpls := {
+  id := "edge-alt-geneve-mpls",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .alt [{ name := "geneve" }, { name := "mpls" }], Pq "mpls" .plus] },
+  packet := tunnelUdp 6635 (mpls 99 0 ++ tunnelMpls), expected := .accept [],
+  goStatus := .notImplemented, note := "Go cannot combine the Geneve protocol check with MPLS self-dispatch" }
 
 def tunnelEdgeVectors : List Vector := [
   edgeGeneveNsh, edgeGeneveNshMiss, edgeNshNsh, edgeNshNshMiss,
   edgeGeneveMpls, edgeGeneveMplsMiss, edgeIpv4Mpls, edgeIpv4MplsMiss,
   edgeIpv6Mpls, edgeIpv6MplsMiss, edgeSrv6Mpls, edgeSrv6MplsMiss,
   edgeAhMpls, edgeAhMplsMiss, edgeUdpMpls, edgeUdpMplsMiss,
-  edgeUdpGre, edgeUdpGreMiss, edgeNshPlus]
+  edgeUdpGre, edgeUdpGreMiss, edgeNshPlus, edgeAltVlanMpls, edgeAltGeneveMpls]
 
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors

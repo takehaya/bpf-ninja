@@ -641,7 +641,11 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 ## D-073: ICMP エラーが引用するパケット
 - **論点** Time Exceeded、Parameter Problem、ICMPv6 の Destination Unreachable では共通ヘッダーまでしか読んでいなかった。引用された IP パケットはその 4 バイト後に始まる。
 - **決定** `icmp/ipv4` はタイプ 3、5、11、12 (RFC 792)、`icmp6/ipv6` はタイプ 1〜4 (RFC 4443 §3) で 2 語目まで読んでから IP に進む。未使用の語は ERSPAN の固定長部分と同様に `pkt.advance(32)` で読み飛ばす。Parameter Problem では `param.pointer` を ICMPv4 は 8 ビット、ICMPv6 は 32 ビットで読む。
-- **帰結** ICMP で終わるフィルタでも、ICMPv4 のタイプ 11、12 と ICMPv6 のタイプ 1、3、4 には 8 バイトが必要になる。例えば `icmp[type == 11]` でも 8 バイト未満なら一致しない。内側のパケットを指定しなければヘッダーだけで一致する。既定の分岐は引き続き 4 バイトで受理する。
+- **帰結** ICMPv4 のタイプ 11、12 と ICMPv6 のタイプ 1、3、4 では、`icmp[type == 11]` のようなフィルタでも、キャプチャしたパケットに ICMP メッセージの先頭から 8 バイトが必要になる。
+  IPv4 の全長や IPv6 のペイロード長を参照しないため、リンク層のパディングも数える。
+  ICMP で終わるフィルタならヘッダーだけで一致する。既定の分岐は引き続き 4 バイトで受理する。
+  これらのタイプでは、`icmp/ipv4[...]?` と `icmp6/ipv6[...]?` が、従来は不在とみなしていた引用パケットを読み取る。
+  そのため、内側の IP ヘッダーが条件を満たさないとフィルタはパケットを拒否する。
 - **状態** 決定
 - **反映先** `pkg/kunai/protocols/{icmp,icmp6,ipv4,ipv6}.p4`、vectors `quoteVectors`、`icmp-default-other-type-4b`、`icmp6-default-other-type-4b`。
 
