@@ -385,6 +385,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Proposed
 - Reflected in: `pkg/kunai/protocols/nsh.p4` and `KUNAI_*_NSH_NEXT_PROTO` in `eth.p4` / `ipv4.p4` / `ipv6.p4` / `mpls.p4`, vectors `nsh-*`
 - D-070 retains the MD type check on declared edges. It cannot authorize another parent.
+- See D-072 for `geneve/nsh` and `nsh/nsh`.
 
 ## D-044: the ERSPAN vocabulary
 - Question: should ERSPAN type II and type III (over GRE) be one protocol or two? How should the platform-specific subheader of type III (the O bit) be handled?
@@ -628,6 +629,13 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - **Consequences** Ciphertext matches `esp/ipv4` when its first byte reads as version 4 with an IHL of 5 or more, 11 of 256 values, and `esp/ipv6` for 16 of 256. These are odds per packet for a random IV (AES-CBC). The AES-GCM IV on Linux is a per-SA salt XORed with the sequence number, so its first bytes stay constant and either all packets of an SA match or none. `esp[spi == N]` selects the security association. `where outer.total_length - inner.total_length < 80` rejects most ciphertext without the SPI. The 8-byte IV of ENCR_NULL_AUTH_AES_GMAC (RFC 4543) is not skipped.
 - **Status** Decided
 - **Reflected in** `pkg/kunai/protocols/{esp,ipv4,ipv6}.p4`, vectors `edge-esp*`, `typ-esp-tcp`.
+
+## D-072: NSH, MPLS and GRE encapsulation
+- **Question** Which parent fields identify NSH, MPLS and GRE on the wire?
+- **Decision** Geneve carries the EtherType for NSH (0x894F) or MPLS (0x8847). NSH `next_proto` 4 selects another NSH (RFC 8300 §2.2). Protocol 137 selects MPLS (RFC 4023) after IPv4, IPv6, SRv6 or AH. UDP destination ports 6635 (RFC 7510) and 4754 (RFC 8086) select MPLS and GRE respectively.
+- **Consequences** Each pair uses one field constant in the child (D-070). Repeated NSH headers use the same field check after each context (D-037).
+- **Status** Decided
+- **Reflected in** `pkg/kunai/protocols/{nsh,mpls,gre}.p4`, vectors `tunnelEdgeVectors`.
 
 ## Candidate issues on the Go side (not changed in this work)
 

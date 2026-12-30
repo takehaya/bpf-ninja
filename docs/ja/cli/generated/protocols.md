@@ -22,7 +22,7 @@ Bundled protocols (42):
   esp       8 B  from ah, ipv4, ipv6, srv6, udp
   eth      14 B  from cw, erspan, geneve, gre, mpls, nsh, vxlan
   geneve    8 B  from udp
-  gre       4 B  from ah, ipv4, ipv6, srv6
+  gre       4 B  from ah, ipv4, ipv6, srv6, udp
   gtp       8 B  from udp
   icmp      4 B  from ah, ipv4
   icmp6     4 B  from ah, ipv6, srv6
@@ -33,8 +33,8 @@ Bundled protocols (42):
   lacp     46 B  from eth, qinq, snap, vlan
   llc       3 B  from eth, qinq, vlan
   lldp      2 B  from eth, qinq, snap, vlan
-  mpls      4 B  from eth, gre, nsh, pppoes, qinq, vlan
-  nsh       8 B  from eth, gre, qinq, vlan
+  mpls      4 B  from ah, eth, geneve, gre, ipv4, ipv6, nsh, pppoes, qinq, srv6, udp, vlan
+  nsh       8 B  from eth, geneve, gre, qinq, vlan
   ospf     14 B  from ah, ipv4, ipv6, srv6
   pfcp      4 B  from udp
   pim       4 B  from ah, ipv4, ipv6, srv6
@@ -69,7 +69,7 @@ Fields (bit width, running byte offset):
 
 Dispatched from: ipv4, ipv6, srv6
 Dispatches to:
-  via next_header  -> esp, gre, icmp, icmp6, igmp, ipv4, ipv6, ospf, pim, sctp, tcp, udp, vrrp
+  via next_header  -> esp, gre, icmp, icmp6, igmp, ipv4, ipv6, mpls, ospf, pim, sctp, tcp, udp, vrrp
 
 Notes:
   variable trailer: ((byte@1 & 0xff) >> 0) * 4 - 4 bytes past fixed header
@@ -377,7 +377,7 @@ Options walk (parsed by parser block, 2 named options):
 Dispatched from: udp
 Dispatches to:
   via              -> eth
-  via protocol_type -> ipv4, ipv6
+  via protocol_type -> ipv4, ipv6, mpls, nsh
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -392,7 +392,7 @@ Fields (bit width, running byte offset):
   flags                bit<16>   @0
   protocol_type        bit<16>   @2
 
-Dispatched from: ah, ipv4, ipv6, srv6
+Dispatched from: ah, ipv4, ipv6, srv6, udp
 Dispatches to:
   via flags, protocol_type -> erspan
   via protocol_type -> eth, ipv4, ipv6, mpls, nsh
@@ -660,7 +660,7 @@ Options walk (parsed by parser block, 2 named options):
 
 Dispatched from: ah, esp, eth, geneve, gre, gtp, icmp, ipv6, llc, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
 Dispatches to:
-  via protocol     -> ah, esp, gre, icmp, igmp, ipv6, ospf, pim, sctp, tcp, udp, vrrp
+  via protocol     -> ah, esp, gre, icmp, igmp, ipv6, mpls, ospf, pim, sctp, tcp, udp, vrrp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -692,7 +692,7 @@ Aux header stacks:
 
 Dispatched from: ah, esp, eth, geneve, gre, gtp, icmp6, ipv4, mpls, nsh, pppoes, qinq, snap, srv6, udp, vlan
 Dispatches to:
-  via next_header  -> ah, esp, gre, icmp6, ipv4, ospf, pim, sctp, srv6, tcp, udp, vrrp
+  via next_header  -> ah, esp, gre, icmp6, ipv4, mpls, ospf, pim, sctp, srv6, tcp, udp, vrrp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -856,7 +856,7 @@ Fields (bit width, running byte offset):
   s                    bit<1>    @2+7b
   ttl                  bit<8>    @3
 
-Dispatched from: eth, gre, nsh, pppoes, qinq, vlan
+Dispatched from: ah, eth, geneve, gre, ipv4, ipv6, nsh, pppoes, qinq, srv6, udp, vlan
 Dispatches to:
   via              -> cw, eth, ipv4, ipv6
 ```
@@ -888,7 +888,7 @@ Aux headers:
     ctx4                 bit<32>   @12
     use: nsh.md1.<field>  or  nsh[md1.<field> == X]
 
-Dispatched from: eth, gre, qinq, vlan
+Dispatched from: eth, geneve, gre, qinq, vlan
 Dispatches to:
   via next_proto   -> eth, ipv4, ipv6, mpls
 
@@ -1194,7 +1194,7 @@ Aux header stacks:
 
 Dispatched from: ipv6
 Dispatches to:
-  via next_header  -> ah, esp, gre, icmp6, ipv4, ipv6, ospf, pim, sctp, tcp, udp
+  via next_header  -> ah, esp, gre, icmp6, ipv4, ipv6, mpls, ospf, pim, sctp, tcp, udp
 
 Notes:
   parser state machine (variable extension headers or self-validation)
@@ -1373,7 +1373,7 @@ Fields (bit width, running byte offset):
 Dispatched from: ah, ipv4, ipv6, srv6
 Dispatches to:
   via              -> ipv4, ipv6
-  via dport        -> bfd, dhcp, geneve, gtp, pfcp, vxlan
+  via dport        -> bfd, dhcp, geneve, gre, gtp, mpls, pfcp, vxlan
   via dport, sport -> dns, esp, quic, wireguard
 ```
 

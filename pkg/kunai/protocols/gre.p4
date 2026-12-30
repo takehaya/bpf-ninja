@@ -21,6 +21,9 @@ const bit<8> KUNAI_GRE_IPV6_NEXT_HEADER = 47;
 const bit<8> KUNAI_GRE_SRV6_NEXT_HEADER = 47;
 const bit<8> KUNAI_GRE_AH_NEXT_HEADER   = 47;
 
+// GRE-in-UDP (RFC 8086).
+const bit<16> KUNAI_GRE_UDP_DPORT = 4754;
+
 // Flag-triggered optional sub-headers. The flag byte sits at offset 0
 // of gre_h; declaration order (C → K → S) matches the wire layout so
 // codegen advances R4 in the correct sequence. The codegen drives

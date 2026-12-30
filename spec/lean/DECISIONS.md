@@ -383,6 +383,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/nsh.p4` と `eth.p4` / `ipv4.p4` / `ipv6.p4` / `mpls.p4` の `KUNAI_*_NSH_NEXT_PROTO`, vectors `nsh-*`
 - D-070 でも宣言した組み合わせで MD type を検査する。この検査だけではほかの親を許可できない。
+- `geneve/nsh` と `nsh/nsh` は D-072 を参照。
 
 ## D-044: ERSPAN の vocab
 - 論点: ERSPAN type II と type III (GRE 上) を 1 つの protocol にするか 2 つにするか。type III の platform-specific subheader (O bit) をどう扱うか。
@@ -626,6 +627,13 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - **帰結** 暗号文の先頭 1 byte が version 4、IHL 5 以上と読めれば `esp/ipv4` に一致する (256 通りのうち 11)。`esp/ipv6` は 256 通りのうち 16 である。IV が乱数の AES-CBC では、これはパケットごとの確率になる。Linux の AES-GCM の IV は SA ごとの salt と sequence number の XOR なので、先頭の byte が変わらず、SA の全パケットが一致するか、1 つも一致しないかになる。`esp[spi == N]` でセキュリティアソシエーションを絞れる。SPI が分からなければ `where outer.total_length - inner.total_length < 80` で大半を除ける。ENCR_NULL_AUTH_AES_GMAC (RFC 4543) の 8 byte の IV は読み飛ばさない。
 - **状態** 決定
 - **反映先** `pkg/kunai/protocols/{esp,ipv4,ipv6}.p4`, vectors `edge-esp*`, `typ-esp-tcp`。
+
+## D-072: NSH、MPLS、GRE のカプセル化
+- **論点** NSH、MPLS、GRE を親のどのフィールドで識別するか。
+- **決定** Geneve では EtherType で NSH (0x894F) と MPLS (0x8847) を識別する。NSH の `next_proto` が 4 なら次の NSH に進む (RFC 8300 §2.2)。IPv4、IPv6、SRv6、AH の直後ではプロトコル番号 137 が MPLS を表す (RFC 4023)。UDP の宛先ポートが 6635 なら MPLS (RFC 7510)、4754 なら GRE (RFC 8086) に進む。
+- **帰結** 組み合わせごとに子に定数を 1 つ宣言する (D-070)。NSH の繰り返しでも、コンテキストを読んだ後に同じフィールドを検査する (D-037)。
+- **状態** 決定
+- **反映先** `pkg/kunai/protocols/{nsh,mpls,gre}.p4`、vectors `tunnelEdgeVectors`。
 
 ## Go 側への issue 候補 (この作業では変更しない)
 

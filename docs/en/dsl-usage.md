@@ -55,15 +55,15 @@ See [All bundled protocols](cli/generated/protocols.md) for the declared pairs a
 | `icmp`, `icmp6` | Type/code filters plus message-specific aux headers (`echo_req` / `echo_rep`, ICMPv4 `unreach` / `redirect`, ICMPv6 `ptb` / `ns` / `na` / `ra`) | Match NDP targets with `icmp6[ns.target == fe80::1]` or Echo IDs with `icmp[echo_req.id == 0x1234]`. The parser reaches the quoted packet after eight bytes for `icmp/ipv4` (types 3 and 5) and `icmp6/ipv6` (type 2) only. |
 | `vlan`, `qinq` | 802.1Q / 802.1ad | `qinq` tags can be stacked, as in `eth/qinq/qinq` and `eth/vlan/qinq` |
 | `cw` | EoMPLS control word | |
-| `mpls` | Label stack (details below) | |
-| `gre`, `vxlan`, `geneve` | Encapsulation | Use `vxlan/eth/ipv4` for VXLAN. Direct `geneve/ipv4` and `geneve/ipv6` require `protocol_type` 0x0800 and 0x86DD respectively. |
+| `mpls` | Label stack (details below) | Protocol 137 after `ipv4`, `ipv6`, `srv6` or `ah`. `udp/mpls` uses destination port 6635. `geneve/mpls` requires `protocol_type` 0x8847. |
+| `gre`, `vxlan`, `geneve` | Encapsulation | `udp/gre` uses destination port 4754. Use `vxlan/eth/ipv4` for VXLAN. Direct `geneve/ipv4` and `geneve/ipv6` require `protocol_type` 0x0800 and 0x86DD respectively. |
 | `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6 / AH / the SRH, or UDP port 4500 NAT-T) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). Use `esp[spi != 0]` on UDP/4500 to exclude IKEv2 Non-ESP Markers. End the chain at `esp` when the payload is encrypted. `esp/ipv4` and `esp/ipv6` read a tunnel without encryption (see [ESP without encryption](#esp-without-encryption)) |
 | `gtp` | GTP-U (fixed 8 B, plus an optional 4 B selected by the E/S/PN flags and a list of extension headers) | |
 | `srv6` | SRH (fixed 8 B plus the segment list). The segment list is available as an aux header stack, `srv6.segments[N]` | |
 | `pfcp` | PFCP (UDP 8805). After the fixed 4 B, the S flag selects an aux header in node form (`pfcp.node`, 4 B) or session form (`pfcp.sess`, 12 B with the SEID). IEs are not parsed | |
 | `sctp` | SCTP. Reads the 12 B common header and the header of the first chunk (`sctp.chunk`, 4 B). Later chunks are not read | |
 | `arp` | ARP for IPv4 (28 B, ethertype 0x0806 after eth / vlan / qinq). Rejected unless hlen = 6 and plen = 4. htype and ptype are not checked | |
-| `nsh` | NSH (8 B of base and service path header). For MD type 1, the 16 B context can be read as `nsh.md1`. For MD type 2, the TLVs are skipped by length. next_proto leads to ipv4 / ipv6 / eth / mpls | |
+| `nsh` | NSH (8 B of base and service path header). For MD type 1, the 16 B context can be read as `nsh.md1`. For MD type 2, the TLVs are skipped by length. | `geneve/nsh` requires `protocol_type` 0x894F. `next_proto` selects IPv4 (1), IPv6 (2), Ethernet (3), another NSH (4) or MPLS (5). |
 | `erspan` | ERSPAN type II (protocol type 0x88BE) and type III (0x22EB) over GRE. Type I is not covered, because the GRE sequence-number bit is required. After the common 4 B, the version selects `erspan.v2` (4 B) or `erspan.v3` (8 B; the O bit skips the 8 B platform subheader). Type III handles only Ethernet payloads with FT = 0 | |
 | `igmp` | The common 8 B of IGMP v2 / v3 (`type`, `max_resp_code`, `checksum`, `group`). In a v3 report, `max_resp_code` is read as the Flags. The group records of a v3 report and the extension of a v3 query are not read | |
 | `ah` | IPsec AH (protocol 51 of IPv4 / IPv6 / the SRH). Reads the fixed 12 B (`next_header`, `payload_len`, `reserved`, `spi`, `seq`) and skips `(payload_len - 1) * 4` ICV bytes. The chain continues to the next layer, as in `eth/ipv4/ah/tcp` | Write tunnel mode as `eth/ipv4/ah/ipv4/tcp`. `ah` cannot directly follow `ah` |
@@ -570,6 +570,9 @@ sudo bpf-ninja -i veth0 "eth/(vlan|qinq)/ipv4/tcp"
 
 # MPLS stack (ended by the s-bit, IPv4 payload)
 sudo bpf-ninja -i veth0 "eth/mpls+/ipv4/tcp"
+
+# TCP port 443 inside MPLS over UDP
+sudo bpf-ninja -i veth0 "eth/ipv4/udp/mpls+/ipv4/tcp[dport == 443]"
 
 # VXLAN inner Ethernet/IP/TCP
 sudo bpf-ninja -i veth0 "eth/ipv4/udp/vxlan/eth/ipv4/tcp"

@@ -360,6 +360,16 @@ var dslEntryExprs = []string{
 	"eth/ipv4/udp/esp/ipv6/tcp",
 	"eth/ipv4/esp/ipv4?",
 	"eth/ipv4@outer/esp/ipv4@inner/tcp where outer.total_length - inner.total_length < 80 capture headers+64",
+	// Encapsulation by EtherType, next protocol or UDP port (D-072).
+	"eth/ipv4/udp/geneve/nsh",
+	"eth/nsh/nsh",
+	"eth/ipv4/udp/geneve/mpls",
+	"eth/ipv4/mpls",
+	"eth/ipv6/mpls",
+	"eth/ipv6/srv6/mpls",
+	"eth/ipv4/ah/mpls",
+	"eth/ipv4/udp/mpls",
+	"eth/ipv4/udp/gre",
 	// DNS, WireGuard, OSPF, DHCP, and BGP (D-064..D-068).
 	"eth/ipv4/udp/dns[qr == 1, rcode == NXDOMAIN]",
 	"eth/ipv6/udp/dns[opcode == QUERY]",

@@ -3300,6 +3300,73 @@ def parentEdgeVectors : List Vector := [
   edgeArpIp, edgeDnsIp, edgeVxlanIp, edgeAltMissing,
   edgeOptMissing]
 
+-- Encapsulation by EtherType, next protocol or UDP port (D-072) -------------
+
+vector edgeGeneveNsh := {
+  id := "edge-geneve-nsh", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "nsh"] },
+  packet := directGeneve 0x894f ++ nshMd1 1 ++ nshInner, expected := .accept [] }
+vector edgeGeneveNshMiss := {
+  id := "edge-geneve-nsh-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "nsh"] },
+  packet := directGeneve 0x0800 ++ nshMd1 1 ++ nshInner, expected := .reject }
+vector edgeNshNsh := {
+  id := "edge-nsh-nsh", ast := { layers := [P "eth", P "nsh", P "nsh"] },
+  packet := nshPkt (nshMd1 4 ++ nshHdr 2 1 2), expected := .accept [] }
+vector edgeNshNshMiss := {
+  id := "edge-nsh-nsh-miss", ast := { layers := [P "eth", P "nsh", P "nsh"] },
+  packet := nshPkt (nshMd1 1 ++ nshHdr 2 1 2), expected := .reject }
+vector edgeNshPlus := {
+  id := "edge-nsh-plus", ast := { layers := [P "eth", Pq "nsh" .plus, P "ipv4", P "tcp"] },
+  packet := nshPkt (nshMd1 4 ++ nshHdr 2 1 2), expected := .accept [] }
+vector edgeGeneveMpls := {
+  id := "edge-geneve-mpls", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "mpls"] },
+  packet := directGeneve 0x8847 ++ mpls 100 1, expected := .accept [] }
+vector edgeGeneveMplsMiss := {
+  id := "edge-geneve-mpls-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "geneve", P "mpls"] },
+  packet := directGeneve 0x0800 ++ mpls 100 1, expected := .reject }
+vector edgeIpv4Mpls := {
+  id := "edge-ipv4-mpls", ast := { layers := [P "eth", P "ipv4", P "mpls"] },
+  packet := eth 0x0800 ++ ipv4 137 ++ mpls 100 1, expected := .accept [] }
+vector edgeIpv4MplsMiss := {
+  id := "edge-ipv4-mpls-miss", ast := { layers := [P "eth", P "ipv4", P "mpls"] },
+  packet := eth 0x0800 ++ ipv4 47 ++ mpls 100 1, expected := .reject }
+vector edgeIpv6Mpls := {
+  id := "edge-ipv6-mpls", ast := { layers := [P "eth", P "ipv6", P "mpls"] },
+  packet := eth 0x86dd ++ ipv6 137 ++ mpls 100 1, expected := .accept [] }
+vector edgeIpv6MplsMiss := {
+  id := "edge-ipv6-mpls-miss", ast := { layers := [P "eth", P "ipv6", P "mpls"] },
+  packet := eth 0x86dd ++ ipv6 47 ++ mpls 100 1, expected := .reject }
+vector edgeSrv6Mpls := {
+  id := "edge-srv6-mpls", ast := { layers := [P "eth", P "ipv6", P "srv6", P "mpls"] },
+  packet := eth 0x86dd ++ ipv6 43 ++ srv6Hdr1 137 ++ mpls 100 1, expected := .accept [] }
+vector edgeSrv6MplsMiss := {
+  id := "edge-srv6-mpls-miss", ast := { layers := [P "eth", P "ipv6", P "srv6", P "mpls"] },
+  packet := eth 0x86dd ++ ipv6 43 ++ srv6Hdr1 47 ++ mpls 100 1, expected := .reject }
+vector edgeAhMpls := {
+  id := "edge-ah-mpls", ast := { layers := [P "eth", P "ipv4", P "ah", P "mpls"] },
+  packet := ahPkt (ahHdr 137 4) (mpls 100 1), expected := .accept [] }
+vector edgeAhMplsMiss := {
+  id := "edge-ah-mpls-miss", ast := { layers := [P "eth", P "ipv4", P "ah", P "mpls"] },
+  packet := ahPkt (ahHdr 47 4) (mpls 100 1), expected := .reject }
+vector edgeUdpMpls := {
+  id := "edge-udp-mpls", ast := { layers := [P "eth", P "ipv4", P "udp", P "mpls"] },
+  packet := directUdp 6635 ++ mpls 100 1, expected := .accept [] }
+vector edgeUdpMplsMiss := {
+  id := "edge-udp-mpls-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "mpls"] },
+  packet := directUdp 6636 ++ mpls 100 1, expected := .reject }
+vector edgeUdpGre := {
+  id := "edge-udp-gre", ast := { layers := [P "eth", P "ipv4", P "udp", P "gre"] },
+  packet := directUdp 4754 ++ greHdr1 0x0800 ++ ipv4 6, expected := .accept [] }
+vector edgeUdpGreMiss := {
+  id := "edge-udp-gre-miss", ast := { layers := [P "eth", P "ipv4", P "udp", P "gre"] },
+  packet := directUdp 4755 ++ greHdr1 0x0800 ++ ipv4 6, expected := .reject }
+
+def tunnelEdgeVectors : List Vector := [
+  edgeGeneveNsh, edgeGeneveNshMiss, edgeNshNsh, edgeNshNshMiss,
+  edgeGeneveMpls, edgeGeneveMplsMiss, edgeIpv4Mpls, edgeIpv4MplsMiss,
+  edgeIpv6Mpls, edgeIpv6MplsMiss, edgeSrv6Mpls, edgeSrv6MplsMiss,
+  edgeAhMpls, edgeAhMplsMiss, edgeUdpMpls, edgeUdpMplsMiss,
+  edgeUdpGre, edgeUdpGreMiss, edgeNshPlus]
+
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
     ++ ahVectors ++ pimVectors ++ vrrpVectors ++ rarpVectors ++ pppoeVectors ++ qinqStackVectors
@@ -3308,6 +3375,6 @@ def protocolVectors : List Vector :=
     ++ edgeExtVectors ++ lldpVectors ++ lacpVectors ++ bfdVectors
     ++ icmpAuxAndNatTVectors
     ++ dnsVectors ++ wireguardVectors ++ ospfVectors ++ dhcpVectors ++ bgpVectors
-    ++ quicVectors ++ espNullVectors ++ parentEdgeVectors
+    ++ quicVectors ++ espNullVectors ++ parentEdgeVectors ++ tunnelEdgeVectors
 
 end Kunai
