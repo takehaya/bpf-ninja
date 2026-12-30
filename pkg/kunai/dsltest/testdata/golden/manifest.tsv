@@ -77,6 +77,8 @@ xdp_entry	eth/(ipv4|ipv6)/tcp where ipv6.dst[60:124] == 1193046	-	code=198966572
 xdp_entry	eth/(ipv4|ipv6)/tcp where ipv6.next_header == 6	-	code=a82f6ecd2a3fdb14 meta=5ee214e8b4c27377 main=291 cb=70
 xdp_entry	eth/(ipv4|ipv6)/udp	-	code=9b8ea7be2be79910 meta=5ee214e8b4c27377 main=229 cb=70
 xdp_entry	eth/(llc|ipv4)	-	code=b36ab8baae80e4ca meta=5ee214e8b4c27377 main=90 cb=0
+xdp_entry	eth/(mpls[label == 100]|mpls[label == 200])/mpls*/ipv4	-	code=b70cd538708878c2 meta=3a8669b6b2d577d4 main=164 cb=29
+xdp_entry	eth/(mpls[label == 100]|mpls[label == 200])/mpls?/ipv4	-	code=30420cc079510646 meta=3a8669b6b2d577d4 main=135 cb=0
 xdp_entry	eth/(mpls|ipv4)/ipv4?	-	code=09f91292c0fe46bd meta=5ee214e8b4c27377 main=160 cb=0
 xdp_entry	eth/(vlan@v|qinq)/ipv4/tcp where not (v.tci == 100)	-	code=db99a34b98b783d2 meta=5ee214e8b4c27377 main=184 cb=0
 xdp_entry	eth/(vlan@v|qinq)/ipv4/tcp where v.tci == 100	-	code=3050c96dc4efc138 meta=5ee214e8b4c27377 main=182 cb=0

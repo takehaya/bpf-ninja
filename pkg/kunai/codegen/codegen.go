@@ -1613,7 +1613,9 @@ func optionalNoCheckGuard(layer, prev *ir.LayerInstance) error {
 		}
 		return nil
 	}
-	if layer.Dispatch.Type == vocab.DispatchNoCheck && !selfEdgeWithChainEnd(layer, prev) {
+	// A group whose members agree is represented by its first member,
+	// as in genLayerDispatch.
+	if layer.Dispatch.Type == vocab.DispatchNoCheck && !selfEdgeWithChainEnd(layer, dispatchParent(prev)) {
 		return fmt.Errorf("%w: optional %q with no-check dispatch cannot detect absence", ErrNotImplemented, layer.Spec.Name)
 	}
 	return nil

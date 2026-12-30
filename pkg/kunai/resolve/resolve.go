@@ -345,6 +345,10 @@ func checkParent(child, prev *ir.LayerInstance, skipped []*ir.LayerInstance, alt
 			return errorf(child.Pos, "alternative %s needs a field dispatch under %s (to be told apart from the other alternatives)", child.Spec.Name, parent.Spec.Name)
 		}
 		if err := checkNoCheckAbsence(child, parent, c.Type); err != nil {
+			if len(skipped) == 0 && prev.Alternation != nil {
+				// The static predecessor is named as the user wrote it.
+				return errorf(child.Pos, "optional %s with no-check dispatch cannot detect absence (under %s)", child.Spec.Name, prev.DisplayName())
+			}
 			return err
 		}
 	}

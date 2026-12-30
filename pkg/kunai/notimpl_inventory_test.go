@@ -120,6 +120,8 @@ func TestNotImplementedBoundaries(t *testing.T) {
 		{"alt-chain-end-geneve-mpls", "eth/ipv4/udp/(geneve|mpls)/mpls+", nil, "mixes a self edge with other parents", "dsl-limits.md 7.1"},
 		{"alt-mixed-nocheck-eth", "eth/ipv4/udp/(gre|vxlan)/eth", nil, "", "dsl-limits.md 7.1"},
 		{"alt-mixed-probe-ipv4", "eth/ipv4/udp/(geneve|mpls)/ipv4", nil, "", "dsl-limits.md 7.1"},
+		{"alt-same-proto-self-edge-opt", "eth/(mpls[label == 100]|mpls[label == 200])/mpls?/ipv4", nil, "", "dsl-limits.md 7.1"},
+		{"alt-same-proto-self-edge-star", "eth/(mpls[label == 100]|mpls[label == 200])/mpls*/ipv4", nil, "", "dsl-limits.md 7.1"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -894,6 +894,14 @@ func TestResolveAlternationMixedNoCheckDispatch(t *testing.T) {
 	} {
 		resolveErr(t, expr, nil, "cannot detect absence")
 	}
+
+	// The error names the group as written, also when every member is
+	// unchecked.
+	resolveErr(t, "eth/ipv4/udp/(mpls|vxlan)/eth?", nil, "cannot detect absence (under (mpls|vxlan))")
+	resolveErr(t, "eth/ipv4/udp/(vxlan|gre)/eth?", nil, "cannot detect absence (under (vxlan|gre))")
+
+	// A chain-end self edge under every member can be absent.
+	resolveOK(t, "eth/(mpls[label == 100]|mpls[label == 200])/mpls?/ipv4", nil)
 }
 
 func TestResolveCaptureBasic(t *testing.T) {

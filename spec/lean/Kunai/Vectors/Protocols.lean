@@ -3550,6 +3550,29 @@ vector edgeAltVxlanGeneveEthWhereMiss := {
   ast := { layers := altVxlanGeneveEthInnerL, cond := some (.litCmp (ff "inner" "dst") .eq (.ipv4 0xc0000201)) },
   packet := tunnelGeneveOpt 0x6558 (tunnelInnerEthTo 0xc0000202), expected := .reject }
 
+-- A chain-end self edge after a group whose members are all the same protocol ----
+
+def altMplsLabelsL (q : Quant) : List Layer :=
+  [P "eth", .alt [{ name := "mpls", preds := [.cmp (f "label") .eq (.int 100)] },
+                  { name := "mpls", preds := [.cmp (f "label") .eq (.int 200)] }], Pq "mpls" q, P "ipv4"]
+
+vector edgeAltMplsSelfOptAbsent := {
+  id := "edge-alt-mpls-self-opt-absent", ast := { layers := altMplsLabelsL .opt },
+  packet := eth 0x8847 ++ mpls 100 1 ++ probe4, expected := .accept [] }
+vector edgeAltMplsSelfOptPresent := {
+  id := "edge-alt-mpls-self-opt-present", ast := { layers := altMplsLabelsL .opt },
+  packet := eth 0x8847 ++ mpls 100 0 ++ mpls 5 1 ++ probe4, expected := .accept [] }
+vector edgeAltMplsSelfOptMiss := {
+  id := "edge-alt-mpls-self-opt-miss", ast := { layers := altMplsLabelsL .opt },
+  packet := eth 0x8847 ++ mpls 200 0 ++ mpls 5 1 ++ probe4, expected := .reject,
+  note := "the first member is committed on its dispatch (D-004), so its failed predicate rejects" }
+vector edgeAltMplsSelfOptDeep := {
+  id := "edge-alt-mpls-self-opt-deep", ast := { layers := altMplsLabelsL .opt },
+  packet := eth 0x8847 ++ mpls 100 0 ++ mpls 5 0 ++ mpls 6 1 ++ probe4, expected := .reject }
+vector edgeAltMplsSelfStar := {
+  id := "edge-alt-mpls-self-star", ast := { layers := altMplsLabelsL .star },
+  packet := eth 0x8847 ++ mpls 100 0 ++ mpls 5 0 ++ mpls 6 1 ++ probe4, expected := .accept [] }
+
 def tunnelEdgeVectors : List Vector := [
   edgeGeneveNsh, edgeGeneveNshMiss, edgeNshNsh, edgeNshNshMiss,
   edgeGeneveMpls, edgeGeneveMplsMiss, edgeIpv4Mpls, edgeIpv4MplsMiss,
@@ -3560,7 +3583,9 @@ def tunnelEdgeVectors : List Vector := [
   edgeGeneveEth, edgeGeneveEthMiss, edgeGeneveEthDirectIp,
   edgeAltVxlanGeneveEthVxlan, edgeAltVxlanGeneveEthGeneve, edgeAltVxlanGeneveEthMiss,
   edgeAltGeneveVxlanEthVxlan, edgeAltGeneveVxlanEthGeneve, edgeAltGeneveVxlanEthMiss,
-  edgeAltVxlanGeneveEthWhere, edgeAltVxlanGeneveEthWhereMiss]
+  edgeAltVxlanGeneveEthWhere, edgeAltVxlanGeneveEthWhereMiss,
+  edgeAltMplsSelfOptAbsent, edgeAltMplsSelfOptPresent, edgeAltMplsSelfOptMiss,
+  edgeAltMplsSelfOptDeep, edgeAltMplsSelfStar]
 
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors
