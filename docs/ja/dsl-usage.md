@@ -52,7 +52,7 @@ UDP の直後ではポート番号に関係なく IP バージョンを調べま
 | `eth` | Ethernet II | DIX 形式、14 byte |
 | `ipv4`、`ipv6` | L3 | `ipv4`、`ipv6`、`srv6` の後ではプロトコル番号（4 または 41）、`mpls`、`gtp`、`udp`、`esp` の後では version で IPv4 と IPv6 を識別します。 |
 | `tcp`、`udp` | L4 | |
-| `icmp`、`icmp6` | type/code のフィルタや型別の aux ヘッダ (`echo_req` / `echo_rep`、ICMPv4 の `unreach` / `redirect`、ICMPv6 の `ptb` / `ns` / `na` / `ra`) に使えます。 | `icmp6[ns.target == fe80::1]` や `icmp[echo_req.id == 0x1234]` のように参照できます。8 バイトのヘッダーに続く引用パケットを読めるのは `icmp/ipv4`（タイプ 3 と 5）と `icmp6/ipv6`（タイプ 2）だけです。 |
+| `icmp`、`icmp6` | タイプ、コード、メッセージ別の aux ヘッダーを読めます。`echo_req`、`echo_rep`、`param` は共通です。ICMPv4 には `unreach` と `redirect`、ICMPv6 には `ptb`、`ns`、`na`、`ra` もあります。 | `icmp/ipv4`（タイプ 3、5、11、12）と `icmp6/ipv6`（タイプ 1〜4）は 8 バイトのヘッダーに続く引用パケットを読みます。Echo の ID は `icmp[echo_req.id == 0x1234]`、NDP のターゲットは `icmp6[ns.target == fe80::1]` で指定できます。 |
 | `vlan`、`qinq` | 802.1Q / 802.1ad | `qinq` は `eth/qinq/qinq` や `eth/vlan/qinq` のように重ねて書けます。 |
 | `cw` | EoMPLS Control Word | |
 | `mpls` | ラベルスタック（詳細は後述） | `ipv4`、`ipv6`、`srv6`、`ah` の直後ではプロトコル番号 137、`udp/mpls` では宛先ポート 6635、`geneve/mpls` では `protocol_type` 0x8847 に一致します。 |
@@ -93,6 +93,15 @@ UDP の直後ではポート番号に関係なく IP バージョンを調べま
 - `fixed` の bit は検査しません。`fixed == 1` を加えると、QUIC 以外の通信の一部を除けます。ただし、RFC 9287 に合意した端点はこの bit を 0 にすることがあり、そのパケットには一致しなくなります。
 - version が 0 (`long.version == 0`) のパケットは Version Negotiation です。このとき `long_type` はパケットの種類を表しません。
 - v1 と v2 が定める connection ID の 20 byte の上限は検査しません。`quic.scid.len` より後ろは読まないので、送信元 connection ID の途中で終わるパケットにも一致します。
+
+#### ICMP エラーが引用するパケット
+
+元のパケットの宛先でエラーを絞り込むには、内側の IP ヘッダーを指定します。
+例えば、192.0.2.1 宛ての traceroute に対する Time Exceeded 応答は `eth/ipv4/icmp[type == TIME_EXCEEDED]/ipv4[dst == 192.0.2.1]` で抽出できます。
+表に挙げたエラーのタイプでは、ICMP ヘッダーが 8 バイト必要です。
+メッセージがそれより短いと、`icmp[type == 11]` のようにタイプだけを指定しても一致しません。
+
+Parameter Problem の場合、`icmp.param.pointer`（8 ビット）と `icmp6.param.pointer`（32 ビット）は、元のパケットの先頭から問題の箇所までのバイト数を表します。
 
 #### 暗号化しない ESP
 

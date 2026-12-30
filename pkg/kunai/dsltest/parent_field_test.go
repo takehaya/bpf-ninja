@@ -83,8 +83,8 @@ func TestQuotedIPDispatch(t *testing.T) {
 		outer, inner          []byte
 		accepted, short, echo []byte
 	}{
-		{"eth/ipv4/icmp/ipv4", bytes.Clone(v4[:34]), v4[14:], []byte{3, 5}, []byte{4, 11, 12}, []byte{0, 8}},
-		{"eth/ipv6/icmp6/ipv6", bytes.Clone(v6[:54]), v6[14:], []byte{2}, []byte{1, 3, 4}, []byte{128, 129}},
+		{"eth/ipv4/icmp/ipv4", bytes.Clone(v4[:34]), v4[14:], []byte{3, 5, 11, 12}, []byte{4}, []byte{0, 8}},
+		{"eth/ipv6/icmp6/ipv6", bytes.Clone(v6[:54]), v6[14:], []byte{1, 2, 3, 4}, []byte{133}, []byte{128, 129}},
 	} {
 		t.Run(tc.expr, func(t *testing.T) {
 			r := New(t, tc.expr)

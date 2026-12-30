@@ -354,6 +354,11 @@ var dslEntryExprs = []string{
 	"eth/ipv6/icmp6 where icmp6.ra.flags & MANAGED != 0 and icmp6.ra.router_lifetime > 0",
 	"eth/ipv4/udp/esp[spi != 0]",
 	"eth/ipv6/udp/esp[spi == 0x11223344]",
+	// Quoted packets and Parameter Problem pointers (D-073).
+	"eth/ipv4/icmp[type == TIME_EXCEEDED]/ipv4[dst == 192.0.2.1]",
+	"eth/ipv6/icmp6/ipv6[dst == 2001:db8::1]",
+	"eth/ipv4/icmp[param.pointer == 9]",
+	"eth/ipv6/icmp6[param.pointer == 260]",
 	// The inner packet of ESP with NULL encryption (D-071).
 	"eth/ipv4/esp[spi == 0x1001]/ipv4/tcp",
 	"eth/ipv6/esp/ipv6/tcp[dport == 443]",

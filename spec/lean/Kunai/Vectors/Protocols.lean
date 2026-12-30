@@ -2694,8 +2694,8 @@ vector icmpEchoTrunc := {
 vector icmpOtherDefault4B := {
   id := "icmp-default-other-type-4b",
   ast := { layers := [P "eth", P "ipv4", .proto { name := "icmp", preds := [.cmp (f "type") .eq (.ident "TIME_EXCEEDED")] }] },
-  packet := eth 0x0800 ++ ipv4 1 ++ [11, 0, 0, 0], expected := .accept [],
-  note := "D-061: ICMP types without a dedicated aux branch accept at 4 bytes" }
+  packet := eth 0x0800 ++ ipv4 1 ++ [11, 0, 0, 0], expected := .reject,
+  note := "D-073: Time Exceeded requires the second word even for a type-only filter" }
 
 vector icmp6EchoReqAux := {
   id := "icmp6-aux-echo-req",
@@ -2742,7 +2742,7 @@ vector icmp6NsTrunc := {
 vector icmp6OtherDefault4B := {
   id := "icmp6-default-other-type-4b",
   ast := { layers := [P "eth", P "ipv6", .proto { name := "icmp6", preds := [.cmp (f "type") .eq (.ident "TIME_EXCEEDED")] }] },
-  packet := icmp6AuxPkt 3, expected := .accept [] }
+  packet := icmp6AuxPkt 3, expected := .reject }
 
 vector espUdpNatTDport := {
   id := "esp-udp-natt-dport",
@@ -3077,6 +3077,102 @@ def quicVectors : List Vector := [
   quicDcidIdEq, quicDcidIdBracket, quicDcidIdOtherLen, quicDcidIdOtherLenNot, quicDcidIdShort,
   quicDcidLongTrunc, quicScidTrunc, typQuicNotSelfVal, typQuicTerminal]
 
+-- IP packets quoted in ICMP errors (D-073) ----------------------------------
+
+def quote4Dst : Filter :=
+  { layers := icmpL ++ [.proto { name := "ipv4", preds := [.cmp (f "dst") .eq (.ipv4 0xc0000201)] }] }
+def quote6Dst : Filter :=
+  { layers := [P "eth", P "ipv6", P "icmp6",
+               .proto { name := "ipv6", preds := [.cmp (f "dst") .eq (.ipv6 0x20010db8000000000000000000000001)] }] }
+/-- The invoking UDP probe, starting after the two words of the error. -/
+def probe4 (dst : Nat := 0xc0000201) : Packet := ipv4 17 (dst := dst) (totalLength := 28) ++ udp 1234 33434
+def probe6 (dst : Nat := 0x20010db8000000000000000000000001) : Packet :=
+  ipv6 17 (dst := dst) (payloadLength := 8) ++ udp 1234 33434
+
+def quoted4 (typ : Nat) (word : Nat := 0) : Packet :=
+  eth 0x0800 ++ ipv4 1 (totalLength := 56) ++ [UInt8.ofNat typ, 0, 0, 0] ++ be 4 word
+def quoted6 (typ : Nat) (word : Nat := 0) : Packet :=
+  eth 0x86dd ++ ipv6 58 (payloadLength := 56) ++ [UInt8.ofNat typ, 0, 0, 0] ++ be 4 word
+
+vector quoteTime4 := {
+  id := "quote-time4", ast := quote4Dst,
+  packet := quoted4 11 ++ probe4, expected := .accept [] }
+vector quoteTime4Miss := {
+  id := "quote-time4-miss", ast := quote4Dst,
+  packet := quoted4 8 ++ probe4, expected := .reject }
+vector quoteOtherDst4 := {
+  id := "quote-other-dst4", ast := quote4Dst,
+  packet := quoted4 11 ++ probe4 0xc0000202, expected := .reject }
+vector quoteParam4 := {
+  id := "quote-param4", ast := quote4Dst,
+  packet := quoted4 12 0x09000000 ++ probe4, expected := .accept [] }
+vector quoteUnreach6 := {
+  id := "quote-unreach6", ast := quote6Dst,
+  packet := quoted6 1 ++ probe6, expected := .accept [] }
+vector quoteTime6 := {
+  id := "quote-time6", ast := quote6Dst,
+  packet := quoted6 3 ++ probe6, expected := .accept [] }
+vector quoteTime6Miss := {
+  id := "quote-time6-miss", ast := quote6Dst,
+  packet := quoted6 128 ++ probe6, expected := .reject }
+vector quoteOtherDst6 := {
+  id := "quote-other-dst6", ast := quote6Dst,
+  packet := quoted6 3 ++ probe6 0x20010db8000000000000000000000002, expected := .reject }
+vector quoteParam6 := {
+  id := "quote-param6", ast := quote6Dst,
+  packet := quoted6 4 6 ++ probe6, expected := .accept [] }
+
+-- The same second word is required even when the chain ends at ICMP.
+vector icmpTimestamp4B := {
+  id := "icmp-timestamp-4b", ast := icmpPred (.cmp (f "type") .eq (.ident "TIMESTAMP_REQUEST")),
+  packet := eth 0x0800 ++ ipv4 1 ++ [13, 0, 0, 0], expected := .accept [] }
+vector icmpTimeFull := {
+  id := "icmp-time-full", ast := icmpPred (.cmp (f "type") .eq (.ident "TIME_EXCEEDED")),
+  packet := icmpAuxPkt 11, expected := .accept [] }
+vector icmpParamShort := {
+  id := "icmp-param-short", ast := { layers := icmpL },
+  packet := (icmpAuxPkt 12 0 0x09000000).take 41, expected := .reject }
+vector icmp6UnreachShort := {
+  id := "icmp6-unreach-short", ast := { layers := [P "eth", P "ipv6", P "icmp6"] },
+  packet := icmp6AuxPkt 1 0 (be 3 0), expected := .reject }
+vector icmp6RS4B := {
+  id := "icmp6-rs-4b", ast := icmp6Pred (.cmp (f "type") .eq (.ident "ROUTER_SOLICIT")),
+  packet := icmp6AuxPkt 133, expected := .accept [] }
+vector icmp6TimeFull := {
+  id := "icmp6-time-full", ast := icmp6Pred (.cmp (f "type") .eq (.ident "TIME_EXCEEDED")),
+  packet := icmp6AuxPkt 3 0 (be 4 0), expected := .accept [] }
+vector icmp6ParamShort := {
+  id := "icmp6-param-short", ast := { layers := [P "eth", P "ipv6", P "icmp6"] },
+  packet := icmp6AuxPkt 4 0 (be 3 0), expected := .reject }
+
+def paramPointer (n : Nat) : Predicate := .cmp (fp ["param", "pointer"]) .eq (.int n)
+vector icmpParamPointer := {
+  id := "icmp-param-pointer", ast := icmpPred (paramPointer 9),
+  packet := icmpAuxPkt 12 0 0x09000000, expected := .accept [] }
+vector icmpParamPointerMiss := {
+  id := "icmp-param-pointer-miss", ast := icmpPred (paramPointer 9),
+  packet := icmpAuxPkt 5 0 0x09000000, expected := .reject }
+vector icmpParamOtherPointer := {
+  id := "icmp-param-other-pointer", ast := icmpPred (paramPointer 9),
+  packet := icmpAuxPkt 12 0 0x08000000, expected := .reject }
+vector icmp6ParamPointer := {
+  id := "icmp6-param-pointer", ast := icmp6Pred (paramPointer 260),
+  packet := icmp6AuxPkt 4 0 (be 4 260), expected := .accept [] }
+vector icmp6ParamPointerMiss := {
+  id := "icmp6-param-pointer-miss", ast := icmp6Pred (paramPointer 260),
+  packet := icmp6AuxPkt 2 0 (be 4 260), expected := .reject }
+vector icmp6ParamOtherPointer := {
+  id := "icmp6-param-other-pointer", ast := icmp6Pred (paramPointer 260),
+  packet := icmp6AuxPkt 4 0 (be 4 0x01000104), expected := .reject,
+  note := "Only the high byte of the 32-bit pointer differs" }
+
+def quoteVectors : List Vector := [
+  quoteTime4, quoteTime4Miss, quoteOtherDst4, quoteParam4,
+  quoteUnreach6, quoteTime6, quoteTime6Miss, quoteOtherDst6, quoteParam6,
+  icmpTimestamp4B, icmpTimeFull, icmpParamShort, icmp6UnreachShort, icmp6RS4B, icmp6TimeFull,
+  icmp6ParamShort, icmpParamPointer, icmpParamPointerMiss, icmpParamOtherPointer,
+  icmp6ParamPointer, icmp6ParamPointerMiss, icmp6ParamOtherPointer]
+
 -- ESP with NULL encryption (D-071) ------------------------------------------
 
 /-- ESP trailer: no padding, pad length 0, next header, 96-bit ICV. -/
@@ -3373,7 +3469,7 @@ def protocolVectors : List Vector :=
     ++ wideFieldIntVectors ++ namedConstVectors ++ conformanceFixVectors
     ++ llcVectors ++ snapVectors ++ stpVectors ++ isisVectors
     ++ edgeExtVectors ++ lldpVectors ++ lacpVectors ++ bfdVectors
-    ++ icmpAuxAndNatTVectors
+    ++ icmpAuxAndNatTVectors ++ quoteVectors
     ++ dnsVectors ++ wireguardVectors ++ ospfVectors ++ dhcpVectors ++ bgpVectors
     ++ quicVectors ++ espNullVectors ++ parentEdgeVectors ++ tunnelEdgeVectors
 

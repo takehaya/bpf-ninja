@@ -51,9 +51,9 @@ const bool KUNAI_IPV6_GTP_NO_CHECK  = true;
 const bool KUNAI_IPV6_UDP_NO_CHECK  = true;
 const bool KUNAI_IPV6_ESP_NO_CHECK  = true;
 
-// Packet Too Big is the only error for which Icmp6Parser consumes
-// the second word before the quoted IPv6 packet.
-const bit<8> KUNAI_IPV6_ICMP6_TYPE = 2;
+// These errors quote an IPv6 packet after the second word (spec D-073).
+const bool KUNAI_IPV6_ICMP6 = icmp6.type == 1 || icmp6.type == 2 ||
+                              icmp6.type == 3 || icmp6.type == 4;
 
 // Under NSH, next_proto 2 names IPv6 (RFC 8300 §2.2).
 const bit<8>  KUNAI_IPV6_NSH_NEXT_PROTO = 2;

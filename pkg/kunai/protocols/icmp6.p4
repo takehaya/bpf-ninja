@@ -5,13 +5,14 @@
 //   - ECHO_REQUEST     (128) -> `icmp6.echo_req` (`id`, `seq`, 4 B)
 //   - ECHO_REPLY       (129) -> `icmp6.echo_rep` (`id`, `seq`, 4 B)
 //   - PACKET_TOO_BIG     (2) -> `icmp6.ptb`      (`mtu`, 4 B)
+//   - PARAM_PROBLEM      (4) -> `icmp6.param`    (`pointer`, 4 B)
 //   - NEIGHBOR_SOLICIT (135) -> `icmp6.ns`       (`reserved`, `target`, 20 B)
 //   - NEIGHBOR_ADVERT  (136) -> `icmp6.na`       (`flags`, `reserved`, `target`, 20 B)
 //   - ROUTER_ADVERT    (134) -> `icmp6.ra`       (`cur_hop_limit`, `flags`, ..., 12 B)
 //
-// Other ICMPv6 types (error messages, MLD, RS, Redirect) accept after the
-// 4-byte common header, so `icmp6` is not self-validating; NDP options
-// past the fixed header are not walked (spec DECISIONS D-062).
+// DEST_UNREACH (1) and TIME_EXCEEDED (3) skip the unused word before
+// the quoted packet. Other types accept after the common header.
+// NDP options past the fixed header are not walked (spec D-062, D-073).
 
 // ICMPv6 message types (IANA ICMPv6 Parameters): RFC 4443 for the
 // error messages (1-4) and echo (128, 129), RFC 2710 for MLD
@@ -79,6 +80,11 @@ header icmp6_ptb_h {
     bit<32> mtu;
 }
 
+// Parameter Problem (RFC 4443 §3.4): byte offset into the invoking packet.
+header icmp6_param_h {
+    bit<32> pointer;
+}
+
 // Neighbor Solicitation body (RFC 4861 §4.3): Reserved + 128-bit Target Address.
 header icmp6_ns_h {
     bit<32>  reserved;
@@ -109,19 +115,23 @@ const bit<8> KUNAI_ICMP6_SRV6_NEXT_HEADER = 58;
 const bit<8> KUNAI_ICMP6_AH_NEXT_HEADER   = 58;
 
 parser Icmp6Parser(packet_in pkt,
-                   out icmp6_h      hdr,
-                   out icmp6_echo_h echo_req,
-                   out icmp6_echo_h echo_rep,
-                   out icmp6_ptb_h  ptb,
-                   out icmp6_ns_h   ns,
-                   out icmp6_na_h   na,
-                   out icmp6_ra_h   ra) {
+                   out icmp6_h       hdr,
+                   out icmp6_echo_h  echo_req,
+                   out icmp6_echo_h  echo_rep,
+                   out icmp6_ptb_h   ptb,
+                   out icmp6_param_h param,
+                   out icmp6_ns_h    ns,
+                   out icmp6_na_h    na,
+                   out icmp6_ra_h    ra) {
     state start {
         pkt.extract(hdr);
         transition select(hdr.type) {
             icmp6_type_t.ECHO_REQUEST:     parse_echo_req;
             icmp6_type_t.ECHO_REPLY:       parse_echo_rep;
             icmp6_type_t.PACKET_TOO_BIG:   parse_ptb;
+            icmp6_type_t.DEST_UNREACH:     skip_unused;
+            icmp6_type_t.TIME_EXCEEDED:    skip_unused;
+            icmp6_type_t.PARAM_PROBLEM:    parse_param;
             icmp6_type_t.NEIGHBOR_SOLICIT: parse_ns;
             icmp6_type_t.NEIGHBOR_ADVERT:  parse_na;
             icmp6_type_t.ROUTER_ADVERT:    parse_ra;
@@ -138,6 +148,14 @@ parser Icmp6Parser(packet_in pkt,
     }
     state parse_ptb {
         pkt.extract(ptb);
+        transition accept;
+    }
+    state skip_unused {
+        pkt.advance(32);
+        transition accept;
+    }
+    state parse_param {
+        pkt.extract(param);
         transition accept;
     }
     state parse_ns {

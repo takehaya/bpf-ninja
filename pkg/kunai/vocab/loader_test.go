@@ -236,7 +236,7 @@ func TestLoadBundledIcmpAuxAndEspNatT(t *testing.T) {
 	if icmp.IsSelfValidating() {
 		t.Error("icmp must remain non-self-validating (unknown types accept at 4B)")
 	}
-	for _, aux := range []string{"echo_req", "echo_rep", "unreach", "redirect"} {
+	for _, aux := range []string{"echo_req", "echo_rep", "unreach", "redirect", "param"} {
 		if _, ok := icmp.ParseStateMachine.AuxLayouts[aux]; !ok {
 			t.Errorf("icmp missing aux layout %q", aux)
 		}
@@ -246,7 +246,7 @@ func TestLoadBundledIcmpAuxAndEspNatT(t *testing.T) {
 	if icmp6.IsSelfValidating() {
 		t.Error("icmp6 must remain non-self-validating (unknown types accept at 4B)")
 	}
-	for _, aux := range []string{"echo_req", "echo_rep", "ptb", "ns", "na", "ra"} {
+	for _, aux := range []string{"echo_req", "echo_rep", "ptb", "param", "ns", "na", "ra"} {
 		if _, ok := icmp6.ParseStateMachine.AuxLayouts[aux]; !ok {
 			t.Errorf("icmp6 missing aux layout %q", aux)
 		}

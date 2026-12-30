@@ -493,6 +493,10 @@ Aux headers:
     id                   bit<16>   @0
     seq                  bit<16>   @2
     use: icmp.echo_req.<field>  or  icmp[echo_req.<field> == X]
+  param (icmp_param_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0xc)
+    pointer              bit<8>    @0
+    unused               bit<24>   @1
+    use: icmp.param.<field>  or  icmp[param.<field> == X]
   redirect (icmp_redirect_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x5)
     gateway              bit<32>   @0
     use: icmp.redirect.<field>  or  icmp[redirect.<field> == X]
@@ -564,6 +568,9 @@ Aux headers:
     reserved             bit<32>   @0
     target               bit<128>  @4
     use: icmp6.ns.<field>  or  icmp6[ns.<field> == X]
+  param (icmp6_param_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x4)
+    pointer              bit<32>   @0
+    use: icmp6.param.<field>  or  icmp6[param.<field> == X]
   ptb (icmp6_ptb_h, 4 bytes @ +4 from layer start) (gated: (byte@0 & 0xff) == 0x2)
     mtu                  bit<32>   @0
     use: icmp6.ptb.<field>  or  icmp6[ptb.<field> == X]

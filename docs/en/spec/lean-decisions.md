@@ -549,6 +549,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/icmp.p4`, vectors `icmp-aux-*`, `icmp-default-other-type-4b`
 - See D-070 for the quoted IPv4 packet after types 3 and 5.
+- See D-073 for the other error types that carry a quoted packet.
 
 ## D-062: ICMPv6 aux headers
 - Question: `icmp6` previously exposed only the 4-byte common header, leaving Echo `id`/`seq`, Packet Too Big `mtu`, and NDP (NS / NA / RA) target addresses and flags unreachable.
@@ -558,6 +559,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/icmp6.p4`, vectors `icmp6-aux-*`, `icmp6-default-other-type-4b`
 - See D-070 for the quoted IPv6 packet after Packet Too Big.
+- See D-073 for the other error types that carry a quoted packet.
 
 ## D-063: IPsec NAT-T over UDP (`udp` → `esp`)
 - Question: RFC 3948 multiplexes ESP and IKEv2 (whose leading 4-byte Non-ESP Marker is zero) over UDP port 4500.
@@ -622,6 +624,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - **Consequences** IP and SRv6 use protocol numbers 4 and 41. LLC selects IPv4 by both SAPs and UI control. Geneve selects IP by `protocol_type`. MPLS, GTP-U and direct UDP use explicit `NO_CHECK` edges for both IP versions. Only ICMP types 3 and 5 and ICMPv6 type 2 consume the second word before a quoted IP packet. VXLAN carries Ethernet.
 - **Status** Decided
 - **Reflected in** `ProtocolSpec.SelectDispatch`, `Eval/Check.lean` `checkEdge`, `Eval/Layer.lean` `dispatch`, vectors `edge-*` and `*-under-mpls-*`.
+- See D-073 for the other error types that carry a quoted packet.
 
 ## D-071: IP inside ESP without encryption (`esp` → `ipv4` / `ipv6`)
 - **Question** ESP with NULL encryption (RFC 2410) carries a readable inner packet in tunnel mode, but its header names neither the encryption nor the payload protocol. `next_header` is in the trailer, behind a payload and in front of an ICV of unknown length.
@@ -636,6 +639,13 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - **Consequences** Each pair uses one field constant in the child (D-070). Repeated NSH headers use the same field check after each context (D-037).
 - **Status** Decided
 - **Reflected in** `pkg/kunai/protocols/{nsh,mpls,gre}.p4`, vectors `tunnelEdgeVectors`.
+
+## D-073: Quoted packets in ICMP errors
+- **Question** Time Exceeded, Parameter Problem and ICMPv6 Destination Unreachable stopped at the common header. The quoted IP packet starts four bytes later.
+- **Decision** Read two words before `icmp/ipv4` for types 3, 5, 11 and 12 (RFC 792) and before `icmp6/ipv6` for types 1 through 4 (RFC 4443 §3). Skip the unused word with `pkt.advance(32)` as in the ERSPAN parser's fixed skip. Parameter Problem exposes `param.pointer` as 8 bits for ICMPv4 and 32 bits for ICMPv6.
+- **Consequences** Even when the filter ends at ICMP, types 11 and 12 in IPv4 and 1, 3 and 4 in IPv6 now require eight bytes. A shorter message fails even `icmp[type == 11]`. A complete header matches without a quote unless the filter asks for the inner packet. The default branch still accepts four bytes.
+- **Status** Decided
+- **Reflected in** `pkg/kunai/protocols/{icmp,icmp6,ipv4,ipv6}.p4`, vectors `quoteVectors`, `icmp-default-other-type-4b` and `icmp6-default-other-type-4b`.
 
 ## Candidate issues on the Go side (not changed in this work)
 

@@ -52,7 +52,7 @@ See [All bundled protocols](cli/generated/protocols.md) for the declared pairs a
 | `eth` | Ethernet II | DIX format, 14 bytes |
 | `ipv4`, `ipv6` | L3 | Both IP versions can follow `ipv4`, `ipv6` or `srv6` (protocol 4 or 41), and `mpls`, `gtp`, `udp` or `esp` (version check) |
 | `tcp`, `udp` | L4 | |
-| `icmp`, `icmp6` | Type/code filters plus message-specific aux headers (`echo_req` / `echo_rep`, ICMPv4 `unreach` / `redirect`, ICMPv6 `ptb` / `ns` / `na` / `ra`) | Match NDP targets with `icmp6[ns.target == fe80::1]` or Echo IDs with `icmp[echo_req.id == 0x1234]`. The parser reaches the quoted packet after eight bytes for `icmp/ipv4` (types 3 and 5) and `icmp6/ipv6` (type 2) only. |
+| `icmp`, `icmp6` | Type, code and message-specific aux headers. Both have `echo_req`, `echo_rep` and `param`. ICMPv4 also has `unreach` and `redirect`. ICMPv6 adds `ptb`, `ns`, `na` and `ra`. | `icmp/ipv4` (types 3, 5, 11, 12) and `icmp6/ipv6` (types 1–4) read the quoted packet after eight bytes. Use `icmp[echo_req.id == 0x1234]` for an Echo ID or `icmp6[ns.target == fe80::1]` for an NDP target. |
 | `vlan`, `qinq` | 802.1Q / 802.1ad | `qinq` tags can be stacked, as in `eth/qinq/qinq` and `eth/vlan/qinq` |
 | `cw` | EoMPLS control word | |
 | `mpls` | Label stack (details below) | Protocol 137 after `ipv4`, `ipv6`, `srv6` or `ah`. `udp/mpls` uses destination port 6635. `geneve/mpls` requires `protocol_type` 0x8847. |
@@ -93,6 +93,15 @@ The `quic` layer recognizes QUIC by the UDP port only, so a filter can match oth
 - The `fixed` bit is not checked. Adding `fixed == 1` leaves out some of the other traffic. Endpoints that agreed on RFC 9287 may clear the bit, and then you miss their packets.
 - Version 0 (`long.version == 0`) is a Version Negotiation packet. Its `long_type` does not name a packet type.
 - The 20-byte limit of v1 and v2 on connection IDs is not checked, and nothing behind `quic.scid.len` is read. A packet that ends inside the source connection ID still matches.
+
+#### Packets quoted in ICMP errors
+
+Use the inner IP header to filter errors by the destination of the original packet.
+For example, `eth/ipv4/icmp[type == TIME_EXCEEDED]/ipv4[dst == 192.0.2.1]` matches Time Exceeded replies to traceroute probes sent to 192.0.2.1.
+For all the error types in the table, Kunai requires the full eight-byte ICMP header.
+Even `icmp[type == 11]` fails to match a shorter message.
+
+For Parameter Problem, `icmp.param.pointer` (8 bits) and `icmp6.param.pointer` (32 bits) give the byte offset of the error from the start of the original packet.
 
 #### ESP without encryption
 

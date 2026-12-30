@@ -122,7 +122,7 @@ xdp_entry	eth/ipv4/(udp|tcp[options.valid])	-	code=13cbdc9ff5be45e2 meta=5ee214e
 xdp_entry	eth/ipv4/ah	-	code=9a0ffc55a372b62d meta=5ee214e8b4c27377 main=97 cb=0
 xdp_entry	eth/ipv4/ah/esp where esp.spi == 8194	-	code=7ca1ab633635463c meta=5ee214e8b4c27377 main=123 cb=0
 xdp_entry	eth/ipv4/ah/gre/ipv4/tcp	-	code=9d62eb809a690b76 meta=5ee214e8b4c27377 main=285 cb=0
-xdp_entry	eth/ipv4/ah/icmp[type == 8]	-	code=09d42184270c0a00 meta=5ee214e8b4c27377 main=197 cb=0
+xdp_entry	eth/ipv4/ah/icmp[type == 8]	-	code=8a23008ba9f42c0e meta=5ee214e8b4c27377 main=235 cb=0
 xdp_entry	eth/ipv4/ah/igmp	-	code=dc248b01900789c2 meta=5ee214e8b4c27377 main=111 cb=0
 xdp_entry	eth/ipv4/ah/ipv4/tcp where tcp.dport == 80	-	code=5ffba56eae3b33ef meta=5ee214e8b4c27377 main=247 cb=0
 xdp_entry	eth/ipv4/ah/mpls	-	code=6d3d20cc7d0f91ca meta=5ee214e8b4c27377 main=111 cb=0
@@ -170,21 +170,24 @@ xdp_entry	eth/ipv4/gre/ipv4/tcp where tcp.dport == 80	-	code=12d519990e408392 me
 xdp_entry	eth/ipv4/gre/mpls+/ipv4/tcp	-	code=b8e92633992518ab meta=5ee214e8b4c27377 main=294 cb=29
 xdp_entry	eth/ipv4/gre/nsh/ipv4/tcp	-	code=80f8c92308290b74 meta=5ee214e8b4c27377 main=319 cb=0
 xdp_entry	eth/ipv4/gre?/ipv4/tcp	-	code=428b008cf8e82cdc meta=5ee214e8b4c27377 main=261 cb=0
-xdp_entry	eth/ipv4/icmp	-	code=c44ffb2e30d5ec3d meta=5ee214e8b4c27377 main=153 cb=0
-xdp_entry	eth/ipv4/icmp where ECHO_REQUEST == icmp.type	-	code=8a60eb3aaee69e55 meta=5ee214e8b4c27377 main=164 cb=0
-xdp_entry	eth/ipv4/icmp where icmp.type == 8	-	code=2de19dee81639107 meta=5ee214e8b4c27377 main=164 cb=0
-xdp_entry	eth/ipv4/icmp where icmp.type == ECHO_REQUEST	-	code=2de19dee81639107 meta=5ee214e8b4c27377 main=164 cb=0
-xdp_entry	eth/ipv4/icmp/ipv4	-	code=c7aa6c72942cc0a5 meta=5ee214e8b4c27377 main=232 cb=0
-xdp_entry	eth/ipv4/icmp[echo_rep.id == 4660, echo_rep.seq == 6]	-	code=deafdc1a7759fff6 meta=5ee214e8b4c27377 main=185 cb=0
-xdp_entry	eth/ipv4/icmp[echo_req.id == 4660, echo_req.seq == 5]	-	code=3a85c77fa40ee62d meta=5ee214e8b4c27377 main=185 cb=0
-xdp_entry	eth/ipv4/icmp[echo_req.id == 4660]	-	code=4427552caeeda50c meta=5ee214e8b4c27377 main=169 cb=0
-xdp_entry	eth/ipv4/icmp[redirect.gateway == 192.168.1.1]	-	code=72fd50d71f6995bb meta=5ee214e8b4c27377 main=170 cb=0
-xdp_entry	eth/ipv4/icmp[type == ECHO_REPLY]	-	code=533b4f31c23fbe21 meta=5ee214e8b4c27377 main=160 cb=0
-xdp_entry	eth/ipv4/icmp[type == ECHO_REQUEST]	-	code=be527394c93f826f meta=5ee214e8b4c27377 main=160 cb=0
-xdp_entry	eth/ipv4/icmp[type == TIME_EXCEEDED]	-	code=bc22d22d6f225b06 meta=5ee214e8b4c27377 main=160 cb=0
-xdp_entry	eth/ipv4/icmp[type in [ECHO_REQUEST, 3, 11..12]]	-	code=a1dd41b0ec416646 meta=5ee214e8b4c27377 main=165 cb=0
-xdp_entry	eth/ipv4/icmp[type in [ECHO_REQUEST, ECHO_REPLY]]	-	code=5b1c423575997331 meta=5ee214e8b4c27377 main=163 cb=0
-xdp_entry	eth/ipv4/icmp[unreach.next_hop_mtu < 1500]	-	code=84820b945595d376 meta=5ee214e8b4c27377 main=170 cb=0
+xdp_entry	eth/ipv4/icmp	-	code=a54f931132514d64 meta=5ee214e8b4c27377 main=191 cb=0
+xdp_entry	eth/ipv4/icmp where ECHO_REQUEST == icmp.type	-	code=8339201e0b7ef46e meta=5ee214e8b4c27377 main=202 cb=0
+xdp_entry	eth/ipv4/icmp where icmp.type == 8	-	code=4e32d32768604919 meta=5ee214e8b4c27377 main=202 cb=0
+xdp_entry	eth/ipv4/icmp where icmp.type == ECHO_REQUEST	-	code=4e32d32768604919 meta=5ee214e8b4c27377 main=202 cb=0
+xdp_entry	eth/ipv4/icmp/ipv4	-	code=5fcb685ecceacbd4 meta=5ee214e8b4c27377 main=292 cb=0
+xdp_entry	eth/ipv4/icmp/ipv4[dst == 192.0.2.1]	-	code=7e6967927d0b6802 meta=5ee214e8b4c27377 main=301 cb=0
+xdp_entry	eth/ipv4/icmp[echo_rep.id == 4660, echo_rep.seq == 6]	-	code=cf6936706b5f076b meta=5ee214e8b4c27377 main=223 cb=0
+xdp_entry	eth/ipv4/icmp[echo_req.id == 4660, echo_req.seq == 5]	-	code=6cdfe17e5241940b meta=5ee214e8b4c27377 main=223 cb=0
+xdp_entry	eth/ipv4/icmp[echo_req.id == 4660]	-	code=8ddd9841c252d4f8 meta=5ee214e8b4c27377 main=207 cb=0
+xdp_entry	eth/ipv4/icmp[param.pointer == 9]	-	code=3fb822f53620adac meta=5ee214e8b4c27377 main=207 cb=0
+xdp_entry	eth/ipv4/icmp[redirect.gateway == 192.168.1.1]	-	code=cdcae39c0af0953c meta=5ee214e8b4c27377 main=208 cb=0
+xdp_entry	eth/ipv4/icmp[type == ECHO_REPLY]	-	code=6ee686333632e357 meta=5ee214e8b4c27377 main=198 cb=0
+xdp_entry	eth/ipv4/icmp[type == ECHO_REQUEST]	-	code=ee68c422df848e74 meta=5ee214e8b4c27377 main=198 cb=0
+xdp_entry	eth/ipv4/icmp[type == TIMESTAMP_REQUEST]	-	code=a1379e70de90c39e meta=5ee214e8b4c27377 main=198 cb=0
+xdp_entry	eth/ipv4/icmp[type == TIME_EXCEEDED]	-	code=c96daf0e3e89060a meta=5ee214e8b4c27377 main=198 cb=0
+xdp_entry	eth/ipv4/icmp[type in [ECHO_REQUEST, 3, 11..12]]	-	code=edc85b32d150d044 meta=5ee214e8b4c27377 main=203 cb=0
+xdp_entry	eth/ipv4/icmp[type in [ECHO_REQUEST, ECHO_REPLY]]	-	code=e44b3d23e4b31493 meta=5ee214e8b4c27377 main=201 cb=0
+xdp_entry	eth/ipv4/icmp[unreach.next_hop_mtu < 1500]	-	code=00b7ee676fe74458 meta=5ee214e8b4c27377 main=208 cb=0
 xdp_entry	eth/ipv4/igmp	-	code=b17a96460156a0da meta=5ee214e8b4c27377 main=74 cb=0
 xdp_entry	eth/ipv4/igmp where (igmp.type == 17) and (igmp.group == 0)	-	code=8021fe62d5678e0c meta=5ee214e8b4c27377 main=97 cb=0
 xdp_entry	eth/ipv4/igmp where igmp.group == 0	-	code=a796af451e72f46e meta=5ee214e8b4c27377 main=87 cb=0
@@ -591,24 +594,27 @@ xdp_entry	eth/ipv6+/tcp	-	code=0fa6e891ce7f984a meta=5ee214e8b4c27377 main=760 c
 xdp_entry	eth/ipv6/(ah|ipv6)/pim	-	code=585b4ad4344b4958 meta=5ee214e8b4c27377 main=390 cb=140
 xdp_entry	eth/ipv6/(ah|ipv6)/tcp where tcp.dport == 80	-	code=c75cd4003cdf7be9 meta=5ee214e8b4c27377 main=458 cb=140
 xdp_entry	eth/ipv6/(ipv6|ah)/tcp where tcp.dport == 80	-	code=f49b2636942d7abb meta=5ee214e8b4c27377 main=458 cb=140
-xdp_entry	eth/ipv6/ah/icmp6[type == 128]	-	code=6052bd3f54c42aa3 meta=5ee214e8b4c27377 main=319 cb=70
+xdp_entry	eth/ipv6/ah/icmp6[type == 128]	-	code=7db8687164dea479 meta=5ee214e8b4c27377 main=369 cb=70
 xdp_entry	eth/ipv6/ah/ipv6/tcp	-	code=22a7dac75c2fa959 meta=5ee214e8b4c27377 main=432 cb=140
 xdp_entry	eth/ipv6/ah/tcp	-	code=bfac533bb33905a8 meta=5ee214e8b4c27377 main=250 cb=70
 xdp_entry	eth/ipv6/ah/tcp where tcp.dport == 80	-	code=7c5c51fe0bdf3bb3 meta=5ee214e8b4c27377 main=263 cb=70
 xdp_entry	eth/ipv6/ah?/tcp where tcp.dport == 80	-	code=8133335d8ce60e28 meta=5ee214e8b4c27377 main=274 cb=70
 xdp_entry	eth/ipv6/gre/erspan/eth/ipv4/tcp	-	code=578bc1d237ef3f85 meta=5ee214e8b4c27377 main=470 cb=70
-xdp_entry	eth/ipv6/icmp6	-	code=0970563b1ddd5c9d meta=5ee214e8b4c27377 main=275 cb=70
-xdp_entry	eth/ipv6/icmp6 where ((icmp6.na.flags & ROUTER) != 0) and (icmp6.na.target == fc00:0000:0000:0000:0000:0000:0000:0002)	-	code=73dcaf522883e83a meta=5ee214e8b4c27377 main=328 cb=70
-xdp_entry	eth/ipv6/icmp6 where ((icmp6.ra.flags & MANAGED) != 0) and (icmp6.ra.router_lifetime == 1800)	-	code=f5589e069e651d4e meta=5ee214e8b4c27377 main=322 cb=70
-xdp_entry	eth/ipv6/icmp6/ipv6	-	code=9f041f18810a5661 meta=5ee214e8b4c27377 main=464 cb=140
-xdp_entry	eth/ipv6/icmp6[echo_rep.seq == 9]	-	code=025d61579f06b1f6 meta=5ee214e8b4c27377 main=291 cb=70
-xdp_entry	eth/ipv6/icmp6[echo_req.id == 43981, echo_req.seq == 9]	-	code=0f2f08490f04bf19 meta=5ee214e8b4c27377 main=307 cb=70
-xdp_entry	eth/ipv6/icmp6[ns.target == fc00:0000:0000:0000:0000:0000:0000:0002]	-	code=40fb7fc4f30e6ac1 meta=5ee214e8b4c27377 main=301 cb=70
-xdp_entry	eth/ipv6/icmp6[ns.target == fe80:0000:0000:0000:0000:0000:0000:0000/64]	-	code=04a3b5b697644bdf meta=5ee214e8b4c27377 main=292 cb=70
-xdp_entry	eth/ipv6/icmp6[ns.target == fe80:0000:0000:0000:0000:0000:0000:0001]	-	code=699a6d31fd407013 meta=5ee214e8b4c27377 main=301 cb=70
-xdp_entry	eth/ipv6/icmp6[ptb.mtu == 1280]	-	code=73f87d92e76f4b97 meta=5ee214e8b4c27377 main=291 cb=70
-xdp_entry	eth/ipv6/icmp6[type == NEIGHBOR_SOLICIT]	-	code=cd8a4fccc2ce0b04 meta=5ee214e8b4c27377 main=282 cb=70
-xdp_entry	eth/ipv6/icmp6[type == TIME_EXCEEDED]	-	code=1e094ec46e6fb8f4 meta=5ee214e8b4c27377 main=282 cb=70
+xdp_entry	eth/ipv6/icmp6	-	code=2fe1a18a39cbab59 meta=5ee214e8b4c27377 main=325 cb=70
+xdp_entry	eth/ipv6/icmp6 where ((icmp6.na.flags & ROUTER) != 0) and (icmp6.na.target == fc00:0000:0000:0000:0000:0000:0000:0002)	-	code=d71460e1058fbb4a meta=5ee214e8b4c27377 main=378 cb=70
+xdp_entry	eth/ipv6/icmp6 where ((icmp6.ra.flags & MANAGED) != 0) and (icmp6.ra.router_lifetime == 1800)	-	code=709de4e10763ffd9 meta=5ee214e8b4c27377 main=372 cb=70
+xdp_entry	eth/ipv6/icmp6/ipv6	-	code=546e918eb7398c21 meta=5ee214e8b4c27377 main=548 cb=140
+xdp_entry	eth/ipv6/icmp6/ipv6[dst == 2001:0db8:0000:0000:0000:0000:0000:0001]	-	code=2b7e1fe74a295a9c meta=5ee214e8b4c27377 main=574 cb=140
+xdp_entry	eth/ipv6/icmp6[echo_rep.seq == 9]	-	code=7472932896c4a0b2 meta=5ee214e8b4c27377 main=341 cb=70
+xdp_entry	eth/ipv6/icmp6[echo_req.id == 43981, echo_req.seq == 9]	-	code=1d49f8d369804404 meta=5ee214e8b4c27377 main=357 cb=70
+xdp_entry	eth/ipv6/icmp6[ns.target == fc00:0000:0000:0000:0000:0000:0000:0002]	-	code=482d7b7d972e980d meta=5ee214e8b4c27377 main=351 cb=70
+xdp_entry	eth/ipv6/icmp6[ns.target == fe80:0000:0000:0000:0000:0000:0000:0000/64]	-	code=17aee1e2053e3960 meta=5ee214e8b4c27377 main=342 cb=70
+xdp_entry	eth/ipv6/icmp6[ns.target == fe80:0000:0000:0000:0000:0000:0000:0001]	-	code=124e6dbd2edf94bf meta=5ee214e8b4c27377 main=351 cb=70
+xdp_entry	eth/ipv6/icmp6[param.pointer == 260]	-	code=98300f138ff99e4f meta=5ee214e8b4c27377 main=341 cb=70
+xdp_entry	eth/ipv6/icmp6[ptb.mtu == 1280]	-	code=0076ff6e67086dfa meta=5ee214e8b4c27377 main=341 cb=70
+xdp_entry	eth/ipv6/icmp6[type == NEIGHBOR_SOLICIT]	-	code=3d771106a6a9ae97 meta=5ee214e8b4c27377 main=332 cb=70
+xdp_entry	eth/ipv6/icmp6[type == ROUTER_SOLICIT]	-	code=9bc2556ade0e4d73 meta=5ee214e8b4c27377 main=332 cb=70
+xdp_entry	eth/ipv6/icmp6[type == TIME_EXCEEDED]	-	code=2f09493a1adfb9b0 meta=5ee214e8b4c27377 main=332 cb=70
 xdp_entry	eth/ipv6/ipv4	-	code=c9c718b3be920e06 meta=5ee214e8b4c27377 main=211 cb=70
 xdp_entry	eth/ipv6/ipv6*/tcp	-	code=0bd863797c9d8282 meta=5ee214e8b4c27377 main=955 cb=350
 xdp_entry	eth/ipv6/mpls	-	code=6adb7b86eb21b581 meta=5ee214e8b4c27377 main=158 cb=70
@@ -622,8 +628,8 @@ xdp_entry	eth/ipv6/srv6 where any(srv6.segments.addr == fc00::1)	-	code=2508ed02
 xdp_entry	eth/ipv6/srv6/ah/tcp	-	code=b05b18c21ff996c8 meta=5ee214e8b4c27377 main=313 cb=70
 xdp_entry	eth/ipv6/srv6/esp[spi == 287454020]	-	code=85b05731b6a6c667 meta=5ee214e8b4c27377 main=228 cb=70
 xdp_entry	eth/ipv6/srv6/gre/ipv4/tcp	-	code=79dba60f2a022673 meta=5ee214e8b4c27377 main=395 cb=70
-xdp_entry	eth/ipv6/srv6/icmp6	-	code=52420869a111f57c meta=5ee214e8b4c27377 main=338 cb=70
-xdp_entry	eth/ipv6/srv6/icmp6[type == ECHO_REQUEST]	-	code=7de538c0ce27a6ac meta=5ee214e8b4c27377 main=345 cb=70
+xdp_entry	eth/ipv6/srv6/icmp6	-	code=93bfc4b9c0d96d21 meta=5ee214e8b4c27377 main=388 cb=70
+xdp_entry	eth/ipv6/srv6/icmp6[type == ECHO_REQUEST]	-	code=5b74f160aae073d6 meta=5ee214e8b4c27377 main=395 cb=70
 xdp_entry	eth/ipv6/srv6/ipv6	-	code=569ab11db20fc9ff meta=5ee214e8b4c27377 main=396 cb=140
 xdp_entry	eth/ipv6/srv6/mpls	-	code=86fd4ced36d9216b meta=5ee214e8b4c27377 main=221 cb=70
 xdp_entry	eth/ipv6/srv6/ospf	-	code=8485ca22cfc8ef10 meta=5ee214e8b4c27377 main=262 cb=70

@@ -547,6 +547,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/icmp.p4`, vectors `icmp-aux-*`, `icmp-default-other-type-4b`
 - タイプ 3 と 5 に続く引用 IPv4 パケットは D-070 を参照。
+- 引用パケットを読むほかのエラーのタイプは D-073 を参照。
 
 ## D-062: ICMPv6 の aux ヘッダ
 - 論点: 既存の `icmp6` は先頭 4 byte のみで、Echo の `id`/`seq`、Packet Too Big の `mtu`、NDP (NS / NA / RA) の `target` (128 bit) やフラグが参照できなかった。
@@ -556,6 +557,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/icmp6.p4`, vectors `icmp6-aux-*`, `icmp6-default-other-type-4b`
 - Packet Too Big に続く引用 IPv6 パケットは D-070 を参照。
+- 引用パケットを読むほかのエラーのタイプは D-073 を参照。
 
 ## D-063: UDP 上の IPsec NAT-T (`udp` → `esp`)
 - 論点: RFC 3948 の IPsec NAT-Traversal は UDP port 4500 上で ESP と IKEv2 (先頭 4 byte が 0 の Non-ESP Marker) を多重化する。
@@ -620,6 +622,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - **帰結** IP と SRv6 はプロトコル番号 4 と 41、LLC は両 SAP と UI の制御値、Geneve は `protocol_type` で内側の IP を識別する。LLC 直下は IPv4 だけを扱う。MPLS、GTP-U、UDP 直下の IPv4 と IPv6 には `NO_CHECK` を宣言する。引用した IP の直前まで 2 語目を読むのは ICMP のタイプ 3 と 5、ICMPv6 のタイプ 2 だけである。VXLAN は Ethernet を運ぶ。
 - **状態** 決定
 - **反映先** `ProtocolSpec.SelectDispatch`、`Eval/Check.lean` の `checkEdge`、`Eval/Layer.lean` の `dispatch`、vectors `edge-*`、`*-under-mpls-*`。
+- 引用パケットを読むほかのエラーのタイプは D-073 を参照。
 
 ## D-071: 暗号化しない ESP の中の IP (`esp` → `ipv4` / `ipv6`)
 - **論点** NULL encryption (RFC 2410) の ESP は、トンネルモードなら内側のパケットを読める。しかし ESP のヘッダーには暗号の種類も中身のプロトコルも書かれていない。`next_header` は末尾にあり、その後ろの ICV の長さも分からない。
@@ -634,6 +637,13 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - **帰結** 組み合わせごとに子に定数を 1 つ宣言する (D-070)。NSH の繰り返しでも、コンテキストを読んだ後に同じフィールドを検査する (D-037)。
 - **状態** 決定
 - **反映先** `pkg/kunai/protocols/{nsh,mpls,gre}.p4`、vectors `tunnelEdgeVectors`。
+
+## D-073: ICMP エラーが引用するパケット
+- **論点** Time Exceeded、Parameter Problem、ICMPv6 の Destination Unreachable では共通ヘッダーまでしか読んでいなかった。引用された IP パケットはその 4 バイト後に始まる。
+- **決定** `icmp/ipv4` はタイプ 3、5、11、12 (RFC 792)、`icmp6/ipv6` はタイプ 1〜4 (RFC 4443 §3) で 2 語目まで読んでから IP に進む。未使用の語は ERSPAN の固定長部分と同様に `pkt.advance(32)` で読み飛ばす。Parameter Problem では `param.pointer` を ICMPv4 は 8 ビット、ICMPv6 は 32 ビットで読む。
+- **帰結** ICMP で終わるフィルタでも、ICMPv4 のタイプ 11、12 と ICMPv6 のタイプ 1、3、4 には 8 バイトが必要になる。例えば `icmp[type == 11]` でも 8 バイト未満なら一致しない。内側のパケットを指定しなければヘッダーだけで一致する。既定の分岐は引き続き 4 バイトで受理する。
+- **状態** 決定
+- **反映先** `pkg/kunai/protocols/{icmp,icmp6,ipv4,ipv6}.p4`、vectors `quoteVectors`、`icmp-default-other-type-4b`、`icmp6-default-other-type-4b`。
 
 ## Go 側への issue 候補 (この作業では変更しない)
 
