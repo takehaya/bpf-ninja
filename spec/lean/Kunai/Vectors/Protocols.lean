@@ -3479,19 +3479,32 @@ vector edgeAltVlanMpls := {
   id := "edge-alt-vlan-mpls",
   ast := { layers := [P "eth", .alt [{ name := "vlan" }, { name := "mpls" }], Pq "mpls" .plus] },
   packet := eth 0x8100 ++ vlan 1 0x8847 ++ tunnelMpls, expected := .accept [],
-  goStatus := .notImplemented, note := "Go cannot combine the VLAN EtherType check with MPLS self-dispatch" }
+  goStatus := .notImplemented, note := "Go refuses a chain-end self edge mixed with another parent in an alternation" }
 vector edgeAltGeneveMpls := {
   id := "edge-alt-geneve-mpls",
   ast := { layers := [P "eth", P "ipv4", P "udp", .alt [{ name := "geneve" }, { name := "mpls" }], Pq "mpls" .plus] },
   packet := tunnelUdp 6635 (mpls 99 0 ++ tunnelMpls), expected := .accept [],
-  goStatus := .notImplemented, note := "Go cannot combine the Geneve protocol check with MPLS self-dispatch" }
+  goStatus := .notImplemented, note := "Go refuses a chain-end self edge mixed with another parent in an alternation" }
+vector edgeAltGeneveMplsIpv4Geneve := {
+  id := "edge-alt-geneve-mpls-ipv4-geneve",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .alt [{ name := "geneve" }, { name := "mpls" }], P "ipv4"] },
+  packet := tunnelGeneve 0x0800 tunnelTcp, expected := .accept [] }
+vector edgeAltGeneveMplsIpv4Mpls := {
+  id := "edge-alt-geneve-mpls-ipv4-mpls",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .alt [{ name := "geneve" }, { name := "mpls" }], P "ipv4"] },
+  packet := tunnelUdp 6635 tunnelMpls, expected := .accept [] }
+vector edgeAltGeneveMplsIpv4Miss := {
+  id := "edge-alt-geneve-mpls-ipv4-miss",
+  ast := { layers := [P "eth", P "ipv4", P "udp", .alt [{ name := "geneve" }, { name := "mpls" }], P "ipv4"] },
+  packet := tunnelGeneve 0x86dd tunnelTcp, expected := .reject }
 
 def tunnelEdgeVectors : List Vector := [
   edgeGeneveNsh, edgeGeneveNshMiss, edgeNshNsh, edgeNshNshMiss,
   edgeGeneveMpls, edgeGeneveMplsMiss, edgeIpv4Mpls, edgeIpv4MplsMiss,
   edgeIpv6Mpls, edgeIpv6MplsMiss, edgeSrv6Mpls, edgeSrv6MplsMiss,
   edgeAhMpls, edgeAhMplsMiss, edgeUdpMpls, edgeUdpMplsMiss,
-  edgeUdpGre, edgeUdpGreMiss, edgeNshPlus, edgeAltVlanMpls, edgeAltGeneveMpls]
+  edgeUdpGre, edgeUdpGreMiss, edgeNshPlus, edgeAltVlanMpls, edgeAltGeneveMpls,
+  edgeAltGeneveMplsIpv4Geneve, edgeAltGeneveMplsIpv4Mpls, edgeAltGeneveMplsIpv4Miss]
 
 def protocolVectors : List Vector :=
   pfcpVectors ++ sctpVectors ++ arpVectors ++ nshVectors ++ erspanVectors ++ igmpVectors

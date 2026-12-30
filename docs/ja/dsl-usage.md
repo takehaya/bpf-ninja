@@ -538,9 +538,9 @@ codegen が enforce する MVP 制約は次のとおりです。
 - 各 alt には親からの Field dispatch const が必要で、NoCheck dispatch の alt は置けません。
 - ネストした alt group は flatten され、`(a|b|c|d)` と等価に扱われます。
 - header size は alt 間で異なっていても構いません。サイズが異なる場合、後続 layer の field 参照は実行時 offset 経由になります。
-- alt 後の layer は各 alt に対する dispatch const を持っている必要があります。VLAN/QinQ → IPv4 のように全 alt で揃っていれば単一チェックになります。IPv4/IPv6 → TCP のように field が異なる場合も、alt ごとの dispatch (diverged dispatch) として動きます。
+- alt 後の layer は各 alt に対する dispatch const を持っている必要があります。VLAN/QinQ → IPv4 のように全 alt で揃っていれば単一チェックになります。IPv4/IPv6 → TCP のように検査が異なる場合や、片方が `NO_CHECK` の場合も、alt ごとの dispatch (diverged dispatch) として動きます。
 
-直後の層に進むときに、検査する分岐と検査のない NoCheck の分岐が混じっていると、Go は `ErrNotImplemented` を返します。
+`mpls` のようにヘッダーのビットでスタックの終端を判定するプロトコルは、`mpls` と別の親が混じる alternation の直後には置けません。
 選択肢ごとにフィルタを分けてください。
 例えば、`eth/ipv4/udp/(geneve|mpls)/mpls+` は `eth/ipv4/udp/geneve/mpls+` と `eth/ipv4/udp/mpls/mpls+` に分けます。
 

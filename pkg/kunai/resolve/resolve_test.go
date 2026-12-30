@@ -846,6 +846,54 @@ func TestResolveAlternationSameFieldNameDifferentLayoutDiverges(t *testing.T) {
 	}
 }
 
+func TestResolveAlternationMixedNoCheckDispatch(t *testing.T) {
+	// Diverged alternation dispatches may include plain NO_CHECK or
+	// self-validating NO_CHECK branches, both directly and after
+	// dropping `{0,0}` layers.
+	cases := []struct {
+		expr      string
+		childIdx  int
+		wantTypes []vocab.DispatchType
+	}{
+		{"eth/ipv4/udp/(gre|vxlan)/eth", 4, []vocab.DispatchType{vocab.DispatchField, vocab.DispatchNoCheck}},
+		{"eth/ipv4/udp/(vxlan|gre)/eth", 4, []vocab.DispatchType{vocab.DispatchNoCheck, vocab.DispatchField}},
+		{"eth/(nsh|mpls)/mpls{0,0}/eth", 2, []vocab.DispatchType{vocab.DispatchField, vocab.DispatchNoCheck}},
+		{"eth/(mpls|nsh)/mpls{0,0}/eth", 2, []vocab.DispatchType{vocab.DispatchNoCheck, vocab.DispatchField}},
+		{"eth/ipv4/udp/(geneve|mpls)/ipv4", 4, []vocab.DispatchType{vocab.DispatchField, vocab.DispatchSelfValidating}},
+		{"eth/(vlan|mpls)/mpls?", 2, []vocab.DispatchType{vocab.DispatchField, vocab.DispatchNoCheck}},
+		{"eth/(mpls|vlan)/mpls?", 2, []vocab.DispatchType{vocab.DispatchNoCheck, vocab.DispatchField}},
+	}
+	for _, tc := range cases {
+		p := resolveOK(t, tc.expr, nil)
+		child := p.Layers[tc.childIdx]
+		if child.Unsupported != "" {
+			t.Errorf("%s: child.Unsupported = %q; want empty", tc.expr, child.Unsupported)
+		}
+		if child.Dispatch == nil || !child.Dispatch.IsAltDiverged {
+			t.Fatalf("%s: child.Dispatch = %+v; want IsAltDiverged", tc.expr, child.Dispatch)
+		}
+		if len(child.Dispatch.AltConsts) != len(tc.wantTypes) {
+			t.Fatalf("%s: len(AltConsts) = %d; want %d", tc.expr, len(child.Dispatch.AltConsts), len(tc.wantTypes))
+		}
+		for i, want := range tc.wantTypes {
+			if got := child.Dispatch.AltConsts[i].Type; got != want {
+				t.Errorf("%s: AltConsts[%d].Type = %v; want %v", tc.expr, i, got, want)
+			}
+		}
+	}
+
+	// An optional child cannot detect absence on a plain non-self NO_CHECK
+	// branch regardless of which alternative comes first.
+	for _, expr := range []string{
+		"eth/ipv4/udp/(gre|vxlan)/eth?",
+		"eth/ipv4/udp/(vxlan|gre)/eth?",
+		"eth/(nsh|mpls)/mpls{0,0}/eth?",
+		"eth/(mpls|nsh)/mpls{0,0}/eth?",
+	} {
+		resolveErr(t, expr, nil, "cannot detect absence")
+	}
+}
+
 func TestResolveCaptureBasic(t *testing.T) {
 	p := resolveOK(t, "eth/ipv4/tcp[dport==443] capture headers+64", nil)
 	if len(p.Captures) != 1 {

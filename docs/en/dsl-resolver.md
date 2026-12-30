@@ -54,8 +54,7 @@ On a NoCheck edge from a different protocol, the resolver selects `DispatchSelfV
 When the parent is an alternation, `selectAltParentDispatch` collects each alternative's const.
 If the kind, DNF dispatch clauses, and parent-tail field positions and widths all agree, one check is enough and `IsAltDiverged` is false.
 If they do not agree, it sets `IsAltDiverged`, and codegen chooses the check by the number of the alternative that matched.
-A branch can check a parent field while another probes the child, as in `eth/(mpls|ipv4)/ipv4?`.
-A plain NoCheck branch cannot participate in a diverged dispatch.
+A branch can check a parent field while another probes the child (`eth/(mpls|ipv4)/ipv4?`) or uses plain NoCheck (`eth/ipv4/udp/(gre|vxlan)/eth`).
 
 `flattenAltMembers` flattens nested alternations.
 An inner alternation with a quantifier is not flattened, and `checkChainShape` refuses it.
@@ -208,7 +207,7 @@ The limit values are in the table in [§7.1](dsl-limits.md#71-limits-and-errnoti
 | Gist of the message | Meaning |
 |---|---|
 | `alternation with N alts exceeds MVP cap 4` | The alternatives exceed `altCountCap`. |
-| `dispatch to "mpls" mixes checked and unchecked alternatives` | The next layer uses plain NoCheck after one alternative and a check after another. Write one filter per alternative. |
+| `"mpls" after the alternation (vlan\|mpls) mixes a self edge with other parents` | A layer with a chain-end rule follows an alternation that mixes the same protocol with another parent. Write one filter per alternative. |
 | `{1,9} on "ipv4" unrolls to 9 parser machines, more than the 8 supported` | The repetition of a layer with a parser machine exceeds `staticMachineChainCap`. |
 | `parser machine P self-loop depth N exceeds cap M`, `multi-state self-loop depth N exceeds cap M` | The iterations of a parser machine loop exceed the limit. |
 | `callback "..." has N branch instructions (threshold 64)` | The branches of a bpf_loop callback exceed `callbackBranchThreshold`. |

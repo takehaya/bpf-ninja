@@ -371,6 +371,7 @@ xdp_entry	eth/ipv4/tcp[ts.tsval in [10.0.0.0/8, 192.168.0.1]]	-	code=45f6114e00e
 xdp_entry	eth/ipv4/tcp[ts.tsval[24:32] == 1]	-	code=1e182f6e633bfd43 meta=5ee214e8b4c27377 main=187 cb=110
 xdp_entry	eth/ipv4/tcp{0,0}	-	code=8bc0f431048a95e8 meta=5ee214e8b4c27377 main=65 cb=0
 xdp_entry	eth/ipv4/udp	-	code=ba5551a24f2723d1 meta=5ee214e8b4c27377 main=74 cb=0
+xdp_entry	eth/ipv4/udp/(geneve|mpls)/ipv4	-	code=5774db34571d1a06 meta=5ee214e8b4c27377 main=232 cb=0
 xdp_entry	eth/ipv4/udp/bfd	-	code=a78473b831d4f95e meta=5ee214e8b4c27377 main=104 cb=0
 xdp_entry	eth/ipv4/udp/bfd where (bfd.flags & AUTH) != 0	-	code=f4eccb8de9e1a932 meta=5ee214e8b4c27377 main=122 cb=0
 xdp_entry	eth/ipv4/udp/bfd where (bfd.flags & POLL) != 0	-	code=5781b103d2fa81f6 meta=5ee214e8b4c27377 main=122 cb=0

@@ -214,16 +214,6 @@ func selectAltParentDispatch(child *ir.LayerInstance, alts []*ir.LayerInstance) 
 		AltConsts:     altConsts,
 		IsAltDiverged: diverged,
 	}
-	// Codegen's matched-member switch emits a field check or a child
-	// probe per member; it has no branch for a plain no-check member.
-	if diverged {
-		for _, c := range altConsts {
-			if c.Type == vocab.DispatchNoCheck {
-				child.Unsupported = fmt.Sprintf("dispatch to %q mixes checked and unchecked alternatives. Write one filter per alternative", spec.Name)
-				break
-			}
-		}
-	}
 	return choice, nil
 }
 

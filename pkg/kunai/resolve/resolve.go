@@ -238,7 +238,7 @@ func checkChainShape(layers []*ir.LayerInstance) error {
 		if i == 0 {
 			continue
 		}
-		if err := checkNoCheckAbsence(l, layers[i-1], l.Dispatch.Type); err != nil {
+		if err := checkParent(l, layers[i-1], nil, false); err != nil {
 			return err
 		}
 	}

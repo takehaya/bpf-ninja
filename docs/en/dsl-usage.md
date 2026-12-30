@@ -538,9 +538,9 @@ The codegen enforces these MVP restrictions:
 - Each alternative needs a Field dispatch const from the parent; an alternative with a NoCheck dispatch is not allowed
 - Nested alternation groups are flattened and treated as equivalent to `(a|b|c|d)`
 - Header sizes may differ between alternatives. When they do, field references in later layers use run-time offsets
-- The layer after the alternation must have a dispatch const for each alternative. When all alternatives share it (VLAN/QinQ → IPv4), it uses a single check. When the field differs (IPv4/IPv6 → TCP), it uses a per-alternative dispatch (diverged dispatch).
+- The layer after the alternation must have a dispatch const for each alternative. When all alternatives share it (VLAN/QinQ → IPv4), it uses a single check. When the checks differ, including when one alternative uses `NO_CHECK`, each alternative uses its own rule (diverged dispatch).
 
-If the next layer needs a check after one alternative and uses plain NoCheck after another, Go returns `ErrNotImplemented`.
+A protocol whose chain ends on a header bit, such as `mpls`, cannot follow an alternation that mixes `mpls` with other parents.
 Write one filter per alternative.
 For example, split `eth/ipv4/udp/(geneve|mpls)/mpls+` into `eth/ipv4/udp/geneve/mpls+` and `eth/ipv4/udp/mpls/mpls+`.
 

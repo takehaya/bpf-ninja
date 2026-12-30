@@ -88,7 +88,7 @@ func redispatch(l, parent *ir.LayerInstance) error {
 		m.Dispatch = choice
 	}
 	if l.Alternation == nil {
-		return checkNoCheckAbsence(l, parent, l.Dispatch.Type)
+		return checkParent(l, parent, nil, false)
 	}
 	return nil
 }
